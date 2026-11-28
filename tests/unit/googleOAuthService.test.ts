@@ -88,7 +88,7 @@ describe('server/googleOAuthService — PKCE, State Cookie, ReturnTo Sanitizer &
     assert.equal(verifyOAuthStateCookie(expiredCookie, secret), null);
   });
 
-  it('builds Google OAuth authorization URL with PKCE S256 and People gender/birthday scopes', () => {
+  it('builds Google OAuth authorization URL with PKCE S256 (default openid email profile, opt-in People scopes)', () => {
     const url = new URL(
       buildGoogleAuthorizationUrl({
         clientId: CLIENT_ID,
@@ -100,14 +100,26 @@ describe('server/googleOAuthService — PKCE, State Cookie, ReturnTo Sanitizer &
     );
     assert.equal(url.origin, 'https://accounts.google.com');
     assert.equal(url.searchParams.get('response_type'), 'code');
-    assert.equal(
-      url.searchParams.get('scope'),
-      'openid email profile https://www.googleapis.com/auth/user.gender.read https://www.googleapis.com/auth/user.birthday.read'
-    );
+    assert.equal(url.searchParams.get('scope'), 'openid email profile');
     assert.equal(url.searchParams.get('code_challenge_method'), 'S256');
     assert.equal(url.searchParams.get('code_challenge'), 'challenge_123');
     assert.equal(url.searchParams.get('state'), 'state_abc');
     assert.equal(url.searchParams.get('nonce'), 'nonce_xyz');
+
+    const withPeople = new URL(
+      buildGoogleAuthorizationUrl({
+        clientId: CLIENT_ID,
+        redirectUri: 'https://ainvtry.com/api/auth/google/callback',
+        state: 'state_abc',
+        nonce: 'nonce_xyz',
+        codeChallenge: 'challenge_123',
+        includePeopleScopes: true,
+      })
+    );
+    assert.equal(
+      withPeople.searchParams.get('scope'),
+      'openid email profile https://www.googleapis.com/auth/user.gender.read https://www.googleapis.com/auth/user.birthday.read'
+    );
   });
 
   it('extracts gender and birthday age group via Google People API with graceful fallback', async () => {

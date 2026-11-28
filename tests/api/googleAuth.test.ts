@@ -554,15 +554,14 @@ describe('Google OAuth 2.0 / OIDC (PKCE + ID Token + Account Linking) API Integr
     mockName = 'Atelier V2 Member';
     mockPeopleProfile = { gender: 'female', age: 28, ageGroup: '20s' };
 
-    // 1. OAuth start requests user.gender.read and user.birthday.read scopes
+    // 1. OAuth start defaults to verification-free openid email profile scope (People scopes are opt-in via env)
     const startRes = await fetch(`${baseUrl}/api/auth/google/start?returnTo=%2Fapp`, {
       redirect: 'manual',
     });
     assert.equal(startRes.status, 302);
     const authUrl = new URL(startRes.headers.get('location') || '');
     const scopes = authUrl.searchParams.get('scope') || '';
-    assert.ok(scopes.includes('https://www.googleapis.com/auth/user.gender.read'));
-    assert.ok(scopes.includes('https://www.googleapis.com/auth/user.birthday.read'));
+    assert.equal(scopes, 'openid email profile');
 
     const state = authUrl.searchParams.get('state') || '';
     const oauthCookie = getCookiePair(extractCookies(startRes), 'ainv_google_oauth');

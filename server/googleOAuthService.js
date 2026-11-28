@@ -128,19 +128,26 @@ export function verifyOAuthStateCookie(rawValue, secret) {
   }
 }
 
+export function isGooglePeopleScopesEnabled() {
+  return String(process.env.GOOGLE_OAUTH_ENABLE_PEOPLE_SCOPES || '').trim() === '1';
+}
+
 export function buildGoogleAuthorizationUrl({
   clientId,
   redirectUri,
   state,
   nonce,
   codeChallenge,
+  includePeopleScopes = isGooglePeopleScopesEnabled(),
 }) {
+  const scope = includePeopleScopes
+    ? 'openid email profile https://www.googleapis.com/auth/user.gender.read https://www.googleapis.com/auth/user.birthday.read'
+    : 'openid email profile';
   const params = new URLSearchParams({
     client_id: clientId,
     redirect_uri: redirectUri,
     response_type: 'code',
-    scope:
-      'openid email profile https://www.googleapis.com/auth/user.gender.read https://www.googleapis.com/auth/user.birthday.read',
+    scope,
     state,
     nonce,
     code_challenge: codeChallenge,
