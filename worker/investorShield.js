@@ -556,11 +556,11 @@ export function renderInvestorGateHtml({ lang = 'ko', theme = 'dark', configured
   const heading = isEn ? 'Investor Data Room' : '투자자 전용 사업계획서';
   const subtitle = configured
     ? isEn
-      ? 'This 22-slide Business Plan and unit economics brief is restricted to invited investors and partners. Enter your access passcode to unlock for 12 hours.'
-      : '본 22장 사업계획서 및 수익성 상세 지표는 초대된 투자자 · 파트너 전용 자료입니다. 전달받으신 접근 코드를 입력하시면 12시간 동안 열람하실 수 있습니다.'
+      ? 'This 24-slide Business Plan and unit economics brief is restricted to invited investors and partners. Enter your access passcode to unlock for 12 hours.'
+      : '본 24장 사업계획서 및 수익성 상세 지표는 초대된 투자자 · 파트너 전용 자료입니다. 전달받으신 접근 코드를 입력하시면 12시간 동안 열람하실 수 있습니다.'
     : isEn
-      ? 'This 22-slide Business Plan is shared privately by direct founder invitation. Request an access passcode via email below.'
-      : '본 22장 사업계획서는 창업자 직접 초대를 통해서만 열람하실 수 있습니다. 아래 이메일로 열람 코드를 요청해 주세요.';
+      ? 'This 24-slide Business Plan is shared privately by direct founder invitation. Request an access passcode via email below.'
+      : '본 24장 사업계획서는 창업자 직접 초대를 통해서만 열람하실 수 있습니다. 아래 이메일로 열람 코드를 요청해 주세요.';
   const privacyNotice = isEn
     ? 'Viewer name and organization are collected solely to verify invitations and log data-room access, and are never shared with third parties.'
     : '입력하신 성함과 소속은 초대 확인 및 데이터룸 열람 기록 목적으로만 수집되며 외부에 제공되지 않습니다.';
