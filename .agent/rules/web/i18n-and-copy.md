@@ -11,14 +11,14 @@ globs: "**/*.ts,**/*.tsx,**/*.js,**/*.jsx,**/*.html,**/manifest.webmanifest"
 - Never author, translate, or revise UI copy in isolation: inspect the calling component to verify UI role (button action, heading, status banner, error, or inline fragment), runtime interpolation values, and container width constraints.
 - Synchronize non-visible accessibility copy (`aria-label`, `aria-describedby` error/hint strings, `alt`, `<label>`, `<title>`/meta tags, and `aria-live` announcements) in lockstep with visible copy using natural target-language phrasing.
 - Verify revised or localized strings across narrow mobile and wide desktop viewports so expanded text wraps, truncates, or scales cleanly without overflowing or shifting controls.
-- Synchronize forward copy updates with reverse lookup maps (e.g., [`src/utils/i18n.ts`](../../src/utils/i18n.ts) `KO_TO_EN` dictionaries) and runtime emitters (`server/api.js`, `server/db.js`, `server/rbac.js`, `src/utils/standaloneFallback.ts`) so EN/KO toggling never drifts.
+- Synchronize forward copy updates with reverse lookup maps (e.g., [`src/utils/i18n.ts`](../../../src/utils/i18n.ts) `KO_TO_EN` dictionaries) and runtime emitters (`server/api.js`, `server/db.js`, `server/rbac.js`, `src/utils/standaloneFallback.ts`) so EN/KO toggling never drifts.
 - See skill: `i18n-sync`, `frontend-design-direction`, `frontend-a11y`.
 
 ## Terminology, Voice & Protected Terms
 
 - Batch copy and localization updates by feature against a single canonical glossary so shared domain concepts use one consistent term everywhere.
 - Enforce a unified product voice and register appropriate to the audience, and preserve explicit do-not-translate brand identifiers (`A inventory`, `Ainvtry`, `VALEXTRA`, etc.), material codes, and proper nouns verbatim.
-- Keep domain terminology synchronized between runtime UI strings and design/project specs ([`.stitch/DESIGN.md`](../../.stitch/DESIGN.md) / `SITE.md`).
+- Keep domain terminology synchronized between runtime UI strings and design/project specs ([`.stitch/DESIGN.md`](../../../.stitch/DESIGN.md) / `SITE.md`).
 
 ### Ainventory Korean Copy Standards (5 Core Rules)
 
@@ -34,4 +34,5 @@ globs: "**/*.ts,**/*.tsx,**/*.js,**/*.jsx,**/*.html,**/manifest.webmanifest"
 - Pair error, empty, and permission-blocked states with plain-language causes and concrete recovery/next actions rather than raw exception details, internal error codes, or developer/pipeline jargon.
 - Let clear control labels stand on their own; omit prose explaining UI chrome inside the UI, marketing buzzword clichés, and decorative prompts ("Scroll to explore", "Swipe down").
 - Omit redundant element-role words in `alt` and `aria-label` strings because assistive technologies announce roles automatically.
-- See skill: `accessibility`, `frontend-design-direction`, `taste-design`, `error-handling`.
+- **Mandatory Humanizer Gate:** Before uploading UI changes (Stitch upload, Git commit/push/PR, deploy) or sharing UI previews, screenshots, or summaries with the user, proofread all modified copy with `/humanizer` per [humanizer-ui-gate.md](./humanizer-ui-gate.md).
+- See skill: `humanizer`, `accessibility`, `frontend-design-direction`, `taste-design`, `error-handling`.

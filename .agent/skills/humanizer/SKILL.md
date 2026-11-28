@@ -15,28 +15,31 @@ metadata:
 ## When to Activate
 
 - 사용자가 `/humanizer`를 호출할 때
-- 홈페이지(`src/data/content.ts`, `site/index.html`), IR 데크(`docs/ir-deck/`), 사업계획서(`docs/*.md`) 등의 문구가 어색하거나 AI 느낌이 난다고 지적할 때
-- 투자자·고객 대상 문서를 배포하기 전 최종 카피 검수를 할 때
+- **UI 수정 작업 후 업로드(Git 커밋/푸시, PR, 배포, Stitch 업로드)하거나 사용자에게 결과물(미리보기, 스크린샷, Stitch 시안, 작업 요약)을 공유하기 전** ([`.agent/rules/web/humanizer-ui-gate.md`](../../rules/web/humanizer-ui-gate.md) 필수 법칙)
+- 앱 UI(`src/App.jsx`, `src/components/**`, `src/utils/i18n.ts`), 홈페이지(`src/data/content.ts`, `site/index.html`, `src/site/**`), IR 데크(`docs/ir-deck/`), 사업계획서(`docs/*.md`)의 문구가 어색하거나 AI 느낌이 날 때
+- 투자자나 고객 대상 문서를 배포하기 전 최종 카피 검수를 할 때
 
 ---
 
 ## Core Workflow (2-Pass Process)
 
-### Pass 1 — 전수 진단 & 수정 제안서 작성 (승인 우선 원칙)
-사용자가 "바로 수정해줘"라고 명시하지 않는 한, **실제 파일을 덮어쓰기 전에 먼저 Before / After 수정 제안서를 공유해 승인**을 받습니다.
+> **UI 수정 게이트 모드 (`.agent/rules/web/humanizer-ui-gate.md`)**: 사용자가 요청한 UI 수정 작업에서 **새로 추가하거나 바꾼 문구**는 업로드나 결과 공유 전에 바로 교정해 반영합니다. 단, 이번 작업 범위 밖의 기존 문구나 **대표님 직접 작성 보호 카피**는 아래 Pass 1 승인 절차를 거치지 않고 임의로 덮어쓰지 않습니다.
 
-1. 대상 파일(홈페이지, IR 데크, 문서 등)을 전수 읽고, 자동화 테스트(`tests/unit/siteContent.test.ts`, `tests/unit/syncIrDeck.test.ts`)의 제약 조건을 먼저 확인합니다.
+### Pass 1 — 전수 진단 & 수정 제안서 작성 (승인 우선 원칙)
+단독 카피 교정 작업에서 사용자가 "바로 수정해줘"라고 명시하지 않는 한, **실제 파일을 덮어쓰기 전에 먼저 Before / After 수정 제안서를 공유해 승인**을 받습니다.
+
+1. 대상 파일(앱 UI, 홈페이지, IR 데크, 문서 등)을 전수 읽고, 자동화 테스트(`tests/unit/siteContent.test.ts`, `tests/unit/syncIrDeck.test.ts`)의 제약 조건을 먼저 확인합니다.
 2. 아래 **24대 AI 문체 패턴**과 **문서 간 수치·사실 불일치**를 기준으로 실제 문제가 있는 구간만 선별합니다. (이미 자연스러운 문장은 억지로 고치지 않습니다.)
 3. 제안서를 아래 우선순위로 정리해 공유합니다.
    - **A. 불일치·오해 문구 (최우선)**: 문서 간 숫자 불일치, 오독 위험 표현(예: `EXIF 0% 제거`)
-   - **B. 홈페이지 카피 (KO/EN)**: 번역투·버즈워드·내부 용어 정리
+   - **B. 제품 UI 및 홈페이지 카피 (KO/EN)**: 번역투, 버즈워드, 내부 용어 정리
    - **C. IR 데크 카피 (KO/EN)**: 슬라이드별 문장 교정 및 영문 사전 연동
    - **D. 기타 문서 (선택)**
 
 ### Pass 2 — 승인 항목 반영, 리듬 검수 & 자동 검증
 1. 사용자가 **보존을 요청한 문구는 단 한 글자도 건드리지 않고**, 승인된 항목만 반영합니다.
 2. **소리 내어 읽기 점검(Founder Voice Pass)**: *"창업자가 투자자나 고객 앞에서 직접 이렇게 말할까?"*를 기준으로 문장 길이와 호흡을 다양화합니다.
-3. IR 데크를 수정했다면 반드시:
+3. 앱 UI 또는 홈페이지를 수정했다면 `src/utils/i18n.ts` 및 `src/data/content.ts`의 한영 번역 쌍을 맞추고, IR 데크를 수정했다면 반드시:
    - `docs/ir-deck/ir-deck-i18n.js`의 `TEXT_EN` · `RICH_HTML_EN`에 변경된 모든 국문 키를 1:1 반영 (누락 키 0건 확인)
    - `npm run ir:sync` 및 `npm run ir:sync:check` 실행 (호스팅 `site/public/ir/` 무드리프트 동기화)
    - `node --experimental-strip-types --test tests/unit/siteContent.test.ts tests/unit/syncIrDeck.test.ts` 및 `npm run verify:quick` 검증
@@ -87,7 +90,7 @@ metadata:
 
 1. **대표님 직접 작성 카피 보호 (명시적 요청 없이 수정 금지)**:
    - 홈페이지 히어로 & IR 표지: `"어서 오세요, 당신의 인벤토리에"`, `"손 안의 디지털 옷장"`, `"The CyberTrunk"`, `"Welcome to your"`, `"쇼핑 전엔 내 옷과 비교하고, 날씨에 맞게 미리 입혀보고, 잠든 옷은 현금과 기부로."`
-   - IR 목차(Slide 02) 및 마무리(Slide 22) 대표 카피
+   - IR 목차(Slide 02) 및 마무리 슬라이드 대표 카피
 2. **Three.js 3D 표기 규칙**: `docs/ir-deck/index.html`에서 `3D`는 반드시 같은 줄에 `Three.js`와 함께 표기합니다.
 3. **금지어 & 비공개 정보 보호**:
    - 비속어/은어 `"누끼"` 사용 금지

@@ -49,16 +49,17 @@ npm run hooks:install
 3. **디자인 계약 준수**: UI/CSS 변경 시 [.agent/rules/web/design-quality.md](.agent/rules/web/design-quality.md)와 더불어 프로젝트 고유 디자인 계약인 [src/contracts/carbonDesignContract.ts](src/contracts/carbonDesignContract.ts) 및 [src/styles/atelierTokens.css](src/styles/atelierTokens.css)의 무채색 미니멀·8pt 그리드·`tabular-nums` 원칙을 우선 준수합니다.
 4. **네이티브 플러그인 우선**: GitHub 작업은 MCP 중복 실행 대신 Antigravity 내장 `gh` CLI(`github` 스킬)를 우선 사용합니다.
 5. **Stitch-First UI 디자인 (필수 법칙)**: 앞으로 **모든 UI 디자인은 반드시 Google Stitch로 먼저 진행**합니다. Stitch에서 시안(기본 2종, 비파괴 생성)을 만들어 사용자가 선택한 뒤에만 코드에 반영하며, 디자인 시스템은 [.stitch/DESIGN.md](.stitch/DESIGN.md) 기반 자산을 사용합니다. 내재화된 공식 Stitch 스킬 16종(`generate-design`, `manage-design-system`, `design-md`, `extract-design-md`, `extract-static-html`, `code-to-design`, `upload-to-stitch`, `react-components`, `enhance-prompt`, `stitch-loop` 등)을 `.agent/skills/`에서 직접 호출하며, API 키는 절대 출력·커밋하지 않습니다. 상세: [.agent/rules/web/stitch-first-ui.md](.agent/rules/web/stitch-first-ui.md)
+6. **Humanizer UI 카피 사전 교정 (필수 법칙)**: 앞으로 **모든 UI 수정은 업로드(Git 커밋/푸시, PR, 배포, Stitch 업로드)하거나 사용자에게 결과물(미리보기, 스크린샷, Stitch 시안, 작업 요약)을 공유하기 전에 반드시 `/humanizer`([.agent/skills/humanizer/SKILL.md](.agent/skills/humanizer/SKILL.md))로 교정**합니다. 한영 번역 쌍 동기화, 대표님 직접 작성 카피 보호, Ainventory 카피 가드레일을 지키고 `npm run verify:quick` 통과 후 공유·업로드합니다. 상세: [.agent/rules/web/humanizer-ui-gate.md](.agent/rules/web/humanizer-ui-gate.md)
 
 ### 0-4. 컨텍스트 초과(`HTTP 400`) 방지를 위한 하위 원문 온디맨드 참조 인덱스
 루트 파일 비대화를 막기 위해 상세 원문은 `.agent/`(및 호환 심볼릭 링크 `.agents/`) 하위에 분리 배치되어 있습니다. 작업 성격에 맞는 파일만 `view_file` 또는 `/슬래시` 명령으로 온디맨드 열람하세요.
 
 | 계층 | 경로 | 구성 및 온디맨드 호출 시점 |
 | :--- | :--- | :--- |
-| **도메인 규칙 (28개)** | [.agent/rules/README.md](.agent/rules/README.md)<br/>`.agent/rules/{common,typescript,react,web}/*.md` | 공통 원칙(`common/` 10개) 및 파일 확장자별 상세 규칙(`typescript/` 5개, `react/` 5개, `web/` 7개) |
+| **도메인 규칙 (30개)** | [.agent/rules/README.md](.agent/rules/README.md)<br/>`.agent/rules/{common,typescript,react,web}/*.md` | 공통 원칙(`common/` 10개) 및 파일 확장자별 상세 규칙(`typescript/` 5개, `react/` 5개, `web/` 10개 — `stitch-first-ui.md`, `humanizer-ui-gate.md` 상시 적용) |
 | **역할별 에이전트 (32개)** | `.agent/agents/*.md` | `planner`, `architect`, `a11y-architect`, `typescript-reviewer`, `react-reviewer`, `react-build-resolver`, `build-error-resolver`, `performance-optimizer`, `tdd-guide`, `e2e-runner`, `code-reviewer`, `security-reviewer` 등 |
-| **슬래시 워크플로우 (72개)** | `.agent/workflows/*.md` | `/plan`, `/tdd`, `/e2e`, `/verify`, `/code-review`, `/build-fix`, `/react-review`, `/react-build`, `/react-test`, `/gradle-build`, `/refactor-clean`, `/security-scan`, `/pr` 등 |
-| **정본 스킬 원문 (84개: ECC 68 + Stitch 16)** | `.agent/skills/<name>/SKILL.md` | ECC(`tdd-workflow`, `e2e-testing`, `verification-loop`, `react-patterns`, `react-performance`, `react-testing`, `typescript-patterns`, `vite-patterns`, `frontend-design-direction`, `blender-motion-state-inspection`, `security-review` 등 68개) + Google Stitch(`generate-design`, `manage-design-system`, `code-to-design`, `extract-design-md`, `extract-static-html`, `upload-to-stitch`, `react-components`, `react-vite-dashboard`, `shadcn-ui`, `remotion`, `react-native`, `design-md`, `enhance-prompt`, `site-md`, `stitch-loop`, `taste-design` 16개) |
+| **슬래시 워크플로우 (73개)** | `.agent/workflows/*.md` | `/plan`, `/tdd`, `/e2e`, `/verify`, `/code-review`, `/build-fix`, `/react-review`, `/react-build`, `/react-test`, `/humanizer`, `/gradle-build`, `/refactor-clean`, `/security-scan`, `/pr` 등 |
+| **정본 스킬 원문 (85개: ECC 68 + Stitch 16 + Ainventory 1)** | `.agent/skills/<name>/SKILL.md` | ECC(`tdd-workflow`, `e2e-testing`, `verification-loop`, `react-patterns`, `react-performance`, `react-testing`, `typescript-patterns`, `vite-patterns`, `frontend-design-direction`, `blender-motion-state-inspection`, `security-review` 등 68개) + Google Stitch(`generate-design`, `manage-design-system`, `code-to-design`, `extract-design-md`, `extract-static-html`, `upload-to-stitch`, `react-components`, `react-vite-dashboard`, `shadcn-ui`, `remotion`, `react-native`, `design-md`, `enhance-prompt`, `site-md`, `stitch-loop`, `taste-design` 16개) + Ainventory(`humanizer` 1개) |
 | **모드 컨텍스트 (3개)** | `.agent/contexts/{dev,research,review}.md` | 구현 모드(`dev`), 탐색/리서치 모드(`research`), 코드 리뷰 모드(`review`) 전환 시 참조 |
 | **검증 훅 & MCP** | `.agent/hooks/*.mjs`, `.githooks/*`, `.agent/mcp/*` | 커밋/푸시 자동 품질 게이트, Stitch 스킬 무결성 검증(`verify-stitch-skills.mjs`) 및 MCP 서버 레퍼런스 카탈로그 |
 | **무수정 원본 아카이브 & 매니페스트** | [.agent/reference/CLAUDE.orig.md](.agent/reference/CLAUDE.orig.md), [.agent/reference/AGENTS.orig.md](.agent/reference/AGENTS.orig.md), [.agent/reference/stitch-skills.manifest.json](.agent/reference/stitch-skills.manifest.json) | 치환 전 ECC 원본 백업 및 내재화된 Stitch 스킬 업스트림 출처·커밋 매니페스트 |
@@ -148,9 +149,10 @@ Use the following skills when working on related files:
 |---------|-------|
 | `README.md` | `docs-governance` / `/update-docs` |
 | `.github/workflows/*.yml` | `delivery-gate` / `verification-loop` |
-| `*.tsx`, `*.jsx`, `src/components/**` | `react-patterns`, `react-performance`, `react-testing`, `react-components` — for React-specific work invoke `/react-review`, `/react-build`, `/react-test` |
+| `*.tsx`, `*.jsx`, `src/components/**` | `react-patterns`, `react-performance`, `react-testing`, `react-components`, `humanizer` (UI copy gate before upload/share) — for React-specific work invoke `/react-review`, `/react-build`, `/react-test` |
 | `*.ts`, `src/services/**`, `src/utils/**` | `typescript-patterns`, `vite-patterns`, `error-handling` |
-| `.stitch/**`, `site/**`, UI design flows | `generate-design`, `manage-design-system`, `design-md`, `extract-design-md`, `extract-static-html`, `code-to-design`, `upload-to-stitch`, `enhance-prompt`, `stitch-loop`, `site-md`, `taste-design` |
+| `src/utils/i18n.ts`, `src/data/content.ts`, `src/site/**`, `docs/ir-deck/**` | `humanizer`, `i18n-sync` (mandatory before upload or user share per `.agent/rules/web/humanizer-ui-gate.md`) |
+| `.stitch/**`, `site/**`, UI design flows | `generate-design`, `manage-design-system`, `design-md`, `extract-design-md`, `extract-static-html`, `code-to-design`, `upload-to-stitch`, `enhance-prompt`, `stitch-loop`, `site-md`, `taste-design`, `humanizer` |
 | `tests/e2e/**`, `playwright.config.ts` | `e2e-testing`, `browser-qa` |
 
 When spawning subagents, always pass conventions from the respective skill into the agent's prompt.
@@ -319,9 +321,9 @@ Troubleshoot failures: check test isolation → verify mocks → fix implementat
 ```text
 .agent/ (symlinked at .agents/)
 ├── agents/                  — 32 specialized subagents (TypeScript, React, Architecture, QA, Security, Perf)
-├── skills/                  — 84 canonical workflow skills (68 ECC + 16 Google Stitch Skills)
-├── workflows/               — 72 slash-command workflows (62 commands + 10 core shims)
-├── rules/                   — 28 domain guidelines (common + typescript + react + web)
+├── skills/                  — 85 canonical workflow skills (68 ECC + 16 Google Stitch Skills + 1 Ainventory humanizer)
+├── workflows/               — 73 slash-command workflows (62 commands + 10 core shims + 1 humanizer)
+├── rules/                   — 30 domain guidelines (common + typescript + react + web)
 ├── contexts/                — 3 operating mode contexts (dev, research, review)
 ├── hooks/                   — 5 Node ESM quality, security & Stitch-skill verification scripts
 ├── mcp/                     — Verbatim ECC MCP catalog + Ainventory MCP example config
