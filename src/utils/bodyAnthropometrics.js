@@ -166,23 +166,31 @@ function hasOwnShapeKey(key) {
   return typeof key === 'string' && Object.hasOwn(BODY_SHAPE_MAP, key);
 }
 
-// Legacy `body_type` (fit preference) values and loose aliases → 7 body shape keys
+// Legacy `body_type` (fit preference) and InBody matrix keys → 7 canonical body shape keys
 const BODY_SHAPE_ALIASES = {
   slim: 'ectomorph_thin',
   slim_lean: 'ectomorph_thin',
   slim_straight: 'ectomorph_thin',
   thin: 'ectomorph_thin',
+  lean: 'ectomorph_thin',
+  slightly_lean: 'ectomorph_thin',
   ectomorph: 'ectomorph_thin',
   regular: 'standard_balanced',
   standard: 'standard_balanced',
   balanced: 'standard_balanced',
   athletic: 'muscular_athletic',
+  athlete: 'muscular_athletic',
   athletic_muscular: 'muscular_athletic',
   muscular: 'muscular_athletic',
+  muscular_slim: 'muscular_athletic',
   mesomorph: 'muscular_athletic',
   relaxed: 'plus_curvy',
   plus: 'plus_curvy',
   curvy: 'plus_curvy',
+  chubby: 'plus_curvy',
+  chubby_top: 'plus_curvy',
+  chubby_right: 'plus_curvy',
+  obese: 'plus_curvy',
   inverted_triangle: 'upper_developed',
   pear: 'lower_developed',
 };

@@ -5,8 +5,8 @@
 import { SEASONAL_120_CATALOG } from './seasonal120Catalog.js';
 
 export const ONBOARDING_STEP_KEYS = Object.freeze([
+  'photo_capture',
   'identity_body',
-  'skin_face',
   'closet_seed',
   'first_tryon',
 ]);
@@ -36,7 +36,7 @@ export const ONBOARDING_SILHOUETTE_OPTIONS = Object.freeze([
   { key: 'plus_curvy', ko: '소프트', en: 'Soft', archetype: 'plus_size' },
 ]);
 
-// Size Korea demographic averages (cm / kg) for instant frictionless Step 1 defaults
+// Size Korea demographic averages (cm / kg) for instant frictionless defaults
 const DEMOGRAPHIC_BODY_AVERAGES = Object.freeze({
   male: {
     '10s': { heightCm: 173, weightKg: 66 },
@@ -95,14 +95,15 @@ export function getDefaultBodyStatsForDemographic(gender = 'male', ageGroup = '3
 
 /**
  * @param {string | null | undefined} rawStep
- * @returns {'identity_body' | 'skin_face' | 'closet_seed' | 'first_tryon'}
+ * @returns {'photo_capture' | 'identity_body' | 'closet_seed' | 'first_tryon'}
  */
 export function normalizeOnboardingStepKey(rawStep) {
   const s = String(rawStep || '').trim();
-  if (s === 'identity_body' || s === 'skin_face' || s === 'closet_seed' || s === 'first_tryon') {
+  if (s === 'photo_capture' || s === 'skin_face') return 'photo_capture';
+  if (s === 'identity_body' || s === 'closet_seed' || s === 'first_tryon') {
     return s;
   }
-  return 'identity_body';
+  return 'photo_capture';
 }
 
 /**
@@ -136,7 +137,7 @@ export function parseOnboardingStepsJson(rawJson) {
  * @param {Record<string, any> | null | undefined} userRow
  * @returns {{
  *   status: 'not_started' | 'in_progress' | 'deferred' | 'completed';
- *   currentStep: 'identity_body' | 'skin_face' | 'closet_seed' | 'first_tryon';
+ *   currentStep: 'photo_capture' | 'identity_body' | 'closet_seed' | 'first_tryon';
  *   steps: Record<string, boolean | string>;
  *   completedCount: number;
  *   totalSteps: number;
@@ -152,19 +153,22 @@ export function computeOnboardingSummary(userRow) {
 
   // Backfill inferred completion ticks for partial legacy data
   const effectiveSteps = { ...steps };
+  if (!effectiveSteps.photo_capture && effectiveSteps.skin_face) {
+    effectiveSteps.photo_capture = effectiveSteps.skin_face;
+  }
+  if (
+    !effectiveSteps.photo_capture &&
+    Boolean(userRow?.personal_color ?? userRow?.personalColor) &&
+    Boolean(userRow?.skin_tone_hex ?? userRow?.skinToneHex)
+  ) {
+    effectiveSteps.photo_capture = 'season';
+  }
   if (
     !effectiveSteps.identity_body &&
     (userRow?.gender === 'male' || userRow?.gender === 'female') &&
     Number(userRow?.height_cm ?? userRow?.heightCm ?? 0) >= 100
   ) {
     effectiveSteps.identity_body = true;
-  }
-  if (
-    !effectiveSteps.skin_face &&
-    Boolean(userRow?.personal_color ?? userRow?.personalColor) &&
-    Boolean(userRow?.skin_tone_hex ?? userRow?.skinToneHex)
-  ) {
-    effectiveSteps.skin_face = true;
   }
 
   let completedCount = 0;

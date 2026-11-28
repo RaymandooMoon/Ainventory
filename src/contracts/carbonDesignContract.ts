@@ -225,7 +225,7 @@ export interface UserProfile {
   starterCapsuleCount?: number;
   onboarding?: {
     status: 'not_started' | 'in_progress' | 'deferred' | 'completed';
-    currentStep: 'identity_body' | 'skin_face' | 'closet_seed' | 'first_tryon';
+    currentStep: 'photo_capture' | 'identity_body' | 'closet_seed' | 'first_tryon';
     steps: Record<string, boolean | string>;
     completedCount: number;
     totalSteps: number;
@@ -246,6 +246,14 @@ export interface UserProfile {
   bodyShapeLabelEn?: string | null;
   bodyShapeShortKo?: string | null;
   bodyFatPct?: number | null;
+  inbodyType?: {
+    key: string;
+    cellId?: string;
+    labelKo: string;
+    labelEn: string;
+    bmi: number;
+    bodyFatPct: number;
+  } | null;
   chestCm?: number | null;
   waistCm?: number | null;
   hipCm?: number | null;

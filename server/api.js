@@ -48,6 +48,7 @@ import {
   verifyGoogleIdTokenJwks,
   verifyOAuthStateCookie,
 } from './googleOAuthService.js';
+import { classifyInBodyType } from '../src/shared/inbodyBodyType.js';
 import {
   STARTER_CAPSULE_NOTE_TAG,
   computeOnboardingSummary,
@@ -647,6 +648,29 @@ export async function formatUserPayload(u) {
     personalColorLabelEn: pcProfile ? pcProfile.en : null,
     bodyFatPct:
       u.body_fat_pct !== null && u.body_fat_pct !== undefined ? Number(u.body_fat_pct) : null,
+    inbodyType:
+      u.height_cm && u.weight_kg
+        ? (() => {
+            const classified = classifyInBodyType({
+              gender: u.gender || 'male',
+              heightCm: Number(u.height_cm),
+              weightKg: Number(u.weight_kg),
+              bodyFatPct:
+                u.body_fat_pct !== null && u.body_fat_pct !== undefined
+                  ? Number(u.body_fat_pct)
+                  : null,
+              ageGroup: u.age_group || '30s',
+            });
+            return {
+              key: classified.key,
+              cellId: classified.cellId,
+              labelKo: classified.labelKo,
+              labelEn: classified.labelEn,
+              bmi: classified.bmi,
+              bodyFatPct: classified.bodyFatPct,
+            };
+          })()
+        : null,
     chestCm: u.chest_cm !== null && u.chest_cm !== undefined ? Number(u.chest_cm) : null,
     waistCm: u.waist_cm !== null && u.waist_cm !== undefined ? Number(u.waist_cm) : null,
     hipCm: u.hip_cm !== null && u.hip_cm !== undefined ? Number(u.hip_cm) : null,
@@ -3932,7 +3956,7 @@ export function createApiRouter(options = {}) {
 
       const nextSteps = { ...parseOnboardingStepsJson(prevRow.onboarding_steps_json) };
       if (body.personal_color || body.personalColor || body.skin_tone_hex || body.skinToneHex) {
-        nextSteps.skin_face = true;
+        nextSteps.photo_capture = nextSteps.photo_capture || 'season';
       }
       if (heightCm !== null || weightKg !== null || rawBodyShape !== undefined) {
         nextSteps.identity_body = true;
@@ -4047,6 +4071,7 @@ export function createApiRouter(options = {}) {
     resolveAuthorizedClosets,
     resolveManifestSlotAndGlb,
     parseGarmentRow,
+    onboardingPhotoAnalyzer: options.onboardingPhotoAnalyzer,
   });
 
   // Statistical wardrobe benchmarks endpoint

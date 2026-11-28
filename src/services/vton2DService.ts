@@ -133,6 +133,8 @@ export interface NormalizedVtonProfile {
   subTypeLabelKo: string;
   heightCm: number;
   weightKg: number;
+  bodyFatPct?: number | null;
+  inbodyType?: string | null;
   bodyShape: BodyShapeKey;
   shoulderScale: number;
   waistScale: number;
@@ -160,6 +162,8 @@ export interface GenderNeutralProfileInput extends PortraitLookupSources {
   personalColor?: string | null;
   heightCm?: number | null;
   weightKg?: number | null;
+  bodyFatPct?: number | null;
+  inbodyType?: string | null;
   bodyShape?: string | null;
   shoulderScale?: number | null;
   waistScale?: number | null;
@@ -1005,6 +1009,30 @@ export function normalizeGenderNeutralProfile(
       input?.user?.bodyShape ??
       baseSpec.archetypePreset
   );
+  const rawBodyFatCandidate =
+    input?.bodyFatPct ??
+    input?.profile?.bodyFatPct ??
+    input?.bodySpec?.bodyFatPct ??
+    input?.user?.bodyFatPct ??
+    null;
+  const parsedBodyFat =
+    rawBodyFatCandidate !== null &&
+    rawBodyFatCandidate !== undefined &&
+    Number.isFinite(Number(rawBodyFatCandidate))
+      ? Number(clamp(Number(rawBodyFatCandidate), 4, 55).toFixed(1))
+      : null;
+  const rawInbodyCandidate =
+    input?.inbodyType ??
+    input?.profile?.inbodyType ??
+    input?.bodySpec?.inbodyType ??
+    (typeof input?.user?.inbodyType === 'string'
+      ? input.user.inbodyType
+      : input?.user?.inbodyType?.key) ??
+    null;
+  const inbodyType =
+    typeof rawInbodyCandidate === 'string' && rawInbodyCandidate.trim()
+      ? rawInbodyCandidate.trim().toLowerCase()
+      : null;
 
   const shoulderScale = clamp(
     Number(
@@ -1086,6 +1114,8 @@ export function normalizeGenderNeutralProfile(
     subTypeLabelKo: closestPreset.subTypeLabelKo,
     heightCm,
     weightKg,
+    bodyFatPct: parsedBodyFat,
+    inbodyType,
     bodyShape,
     shoulderScale,
     waistScale,
@@ -6589,6 +6619,10 @@ export async function synthesizeGeminiMultiAngleVton(
                   heightCm: effectiveProfile.heightCm,
                   weightKg: effectiveProfile.weightKg,
                   bodyShape: effectiveProfile.bodyShape,
+                  ...(effectiveProfile.bodyFatPct !== null && effectiveProfile.bodyFatPct !== undefined
+                    ? { bodyFatPct: effectiveProfile.bodyFatPct }
+                    : {}),
+                  ...(effectiveProfile.inbodyType ? { inbodyType: effectiveProfile.inbodyType } : {}),
                   shoulderScale: effectiveProfile.shoulderScale,
                   waistScale: effectiveProfile.waistScale,
                   hipScale: effectiveProfile.hipScale,
@@ -6820,6 +6854,10 @@ export async function synthesizeGeminiMultiAngleVton(
                         heightCm: effectiveProfile.heightCm,
                         weightKg: effectiveProfile.weightKg,
                         bodyShape: effectiveProfile.bodyShape,
+                  ...(effectiveProfile.bodyFatPct !== null && effectiveProfile.bodyFatPct !== undefined
+                    ? { bodyFatPct: effectiveProfile.bodyFatPct }
+                    : {}),
+                  ...(effectiveProfile.inbodyType ? { inbodyType: effectiveProfile.inbodyType } : {}),
                         shoulderScale: effectiveProfile.shoulderScale,
                         waistScale: effectiveProfile.waistScale,
                         hipScale: effectiveProfile.hipScale,
@@ -7109,6 +7147,10 @@ export async function synthesizeGeminiMultiAngleVton(
                     heightCm: effectiveProfile.heightCm,
                     weightKg: effectiveProfile.weightKg,
                     bodyShape: effectiveProfile.bodyShape,
+                  ...(effectiveProfile.bodyFatPct !== null && effectiveProfile.bodyFatPct !== undefined
+                    ? { bodyFatPct: effectiveProfile.bodyFatPct }
+                    : {}),
+                  ...(effectiveProfile.inbodyType ? { inbodyType: effectiveProfile.inbodyType } : {}),
                     shoulderScale: effectiveProfile.shoulderScale,
                     waistScale: effectiveProfile.waistScale,
                     hipScale: effectiveProfile.hipScale,
@@ -7655,6 +7697,10 @@ export async function synthesizeProgressiveMultiAngleVton(
             heightCm: effectiveProfile.heightCm,
             weightKg: effectiveProfile.weightKg,
             bodyShape: effectiveProfile.bodyShape,
+                  ...(effectiveProfile.bodyFatPct !== null && effectiveProfile.bodyFatPct !== undefined
+                    ? { bodyFatPct: effectiveProfile.bodyFatPct }
+                    : {}),
+                  ...(effectiveProfile.inbodyType ? { inbodyType: effectiveProfile.inbodyType } : {}),
             shoulderScale: effectiveProfile.shoulderScale,
             waistScale: effectiveProfile.waistScale,
             hipScale: effectiveProfile.hipScale,
@@ -7784,6 +7830,10 @@ export async function synthesizeProgressiveMultiAngleVton(
             heightCm: effectiveProfile.heightCm,
             weightKg: effectiveProfile.weightKg,
             bodyShape: effectiveProfile.bodyShape,
+                  ...(effectiveProfile.bodyFatPct !== null && effectiveProfile.bodyFatPct !== undefined
+                    ? { bodyFatPct: effectiveProfile.bodyFatPct }
+                    : {}),
+                  ...(effectiveProfile.inbodyType ? { inbodyType: effectiveProfile.inbodyType } : {}),
             shoulderScale: effectiveProfile.shoulderScale,
             waistScale: effectiveProfile.waistScale,
             hipScale: effectiveProfile.hipScale,
@@ -8362,6 +8412,10 @@ export async function repairSingleVtonAngle(
           heightCm: effectiveProfile.heightCm,
           weightKg: effectiveProfile.weightKg,
           bodyShape: effectiveProfile.bodyShape,
+                  ...(effectiveProfile.bodyFatPct !== null && effectiveProfile.bodyFatPct !== undefined
+                    ? { bodyFatPct: effectiveProfile.bodyFatPct }
+                    : {}),
+                  ...(effectiveProfile.inbodyType ? { inbodyType: effectiveProfile.inbodyType } : {}),
           shoulderScale: effectiveProfile.shoulderScale,
           waistScale: effectiveProfile.waistScale,
           hipScale: effectiveProfile.hipScale,

@@ -1107,7 +1107,7 @@ export async function initDb() {
       profile_completed INTEGER NOT NULL DEFAULT 0,
       gender_locked INTEGER NOT NULL DEFAULT 0,
       onboarding_status TEXT NOT NULL DEFAULT 'not_started',
-      onboarding_step TEXT NOT NULL DEFAULT 'identity_body',
+      onboarding_step TEXT NOT NULL DEFAULT 'photo_capture',
       onboarding_steps_json TEXT NOT NULL DEFAULT '{}',
       onboarding_completed_at TEXT DEFAULT NULL,
       body_shape TEXT DEFAULT NULL,

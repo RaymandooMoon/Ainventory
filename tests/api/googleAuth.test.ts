@@ -92,6 +92,18 @@ describe('Google OAuth 2.0 / OIDC (PKCE + ID Token + Account Linking) API Integr
   };
 
   const fakeGooglePeopleFetcher = async () => mockPeopleProfile;
+  const fakeOnboardingPhotoAnalyzer = async () => ({
+    gender: 'female',
+    ageGroup: '20s',
+    estimatedHeightCm: 164,
+    estimatedWeightKg: 54,
+    estimatedBodyFatPct: 21.0,
+    inbodyType: 'slim',
+    photoScope: 'upper_body',
+    confidence: 'high',
+    summaryKo: '균형 잡힌 슬림 실루엣과 낮은 체지방 비율',
+    summaryEn: 'Slender balanced silhouette with lean body composition',
+  });
 
   before(async () => {
     const app = express();
@@ -102,6 +114,7 @@ describe('Google OAuth 2.0 / OIDC (PKCE + ID Token + Account Linking) API Integr
         verifyGoogleIdToken: fakeGoogleVerifier,
         exchangeGoogleAuthCode: fakeGoogleCodeExchanger,
         fetchGooglePeopleProfile: fakeGooglePeopleFetcher,
+        onboardingPhotoAnalyzer: fakeOnboardingPhotoAnalyzer,
       })
     );
     await new Promise<void>((resolve) => {
@@ -560,35 +573,62 @@ describe('Google OAuth 2.0 / OIDC (PKCE + ID Token + Account Linking) API Integr
     assert.equal(cbRes.status, 302);
     const sessionCookie = getCookiePair(extractCookies(cbRes), 'ainventory_token');
 
-    // 2. /auth/me reflects Google People API prefill (female, 20s) with genderLocked=false & onboarding not_started
+    // 2. /auth/me reflects Google People API prefill (female, 20s) with genderLocked=false & onboarding at photo_capture
     const me1 = await (await fetch(`${baseUrl}/api/auth/me`, { headers: { Cookie: sessionCookie } })).json();
     assert.equal(me1.user.gender, 'female');
     assert.equal(me1.user.ageGroup, '20s');
     assert.equal(me1.user.age, 28);
     assert.equal(me1.user.genderLocked, false);
     assert.equal(me1.user.onboarding.status, 'not_started');
+    assert.equal(me1.user.onboarding.currentStep, 'photo_capture');
 
-    // 3. Step 1 confirms body + locks gender permanently
-    const step1Res = await fetch(`${baseUrl}/api/auth/onboarding`, {
+    // 2b. Step 1 ephemeral photo AI pre-analysis rejects non-images and returns zero-storage InBody estimate
+    const badPhotoRes = await fetch(`${baseUrl}/api/auth/onboarding/analyze-photo`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Cookie: sessionCookie },
+      body: JSON.stringify({ imageDataUrl: 'not-an-image' }),
+    });
+    assert.equal(badPhotoRes.status, 400);
+
+    const tinyJpegDataUrl = 'data:image/jpeg;base64,/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAA==';
+    const photoAnalyzeRes = await fetch(`${baseUrl}/api/auth/onboarding/analyze-photo`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Cookie: sessionCookie },
+      body: JSON.stringify({ imageDataUrl: tinyJpegDataUrl }),
+    });
+    assert.equal(photoAnalyzeRes.status, 200);
+    const photoAnalyzeBody = await photoAnalyzeRes.json();
+    assert.equal(photoAnalyzeBody.analyzedByAi, true);
+    assert.equal(photoAnalyzeBody.storedOnServer, false);
+    assert.equal(photoAnalyzeBody.estimate.gender, 'female');
+    assert.equal(photoAnalyzeBody.estimate.inbodyType, 'slim');
+    assert.equal(photoAnalyzeBody.estimate.inbodyLabelKo, '날씬');
+
+    // 3. Step 2 confirms InBody body composition + locks gender permanently
+    const step2Res = await fetch(`${baseUrl}/api/auth/onboarding`, {
       method: 'PATCH',
       headers: { 'Content-Type': 'application/json', Cookie: sessionCookie },
       body: JSON.stringify({
         status: 'in_progress',
-        currentStep: 'skin_face',
+        currentStep: 'closet_seed',
         gender: 'female',
         lockGender: true,
         ageGroup: '20s',
-        heightCm: 163,
-        weightKg: 53,
-        bodyShape: 'standard_balanced',
-        stepsPatch: { identity_body: true },
+        heightCm: 164,
+        weightKg: 54,
+        bodyFatPct: 21.0,
+        inbodyType: 'slim',
+        stepsPatch: { photo_capture: 'photo', identity_body: true },
       }),
     });
-    assert.equal(step1Res.status, 200);
-    const step1Body = await step1Res.json();
-    assert.equal(step1Body.user.genderLocked, true);
-    assert.equal(step1Body.user.onboarding.status, 'in_progress');
-    assert.equal(step1Body.user.onboarding.currentStep, 'skin_face');
+    assert.equal(step2Res.status, 200);
+    const step2Body = await step2Res.json();
+    assert.equal(step2Body.user.genderLocked, true);
+    assert.equal(step2Body.user.bodyFatPct, 21);
+    assert.equal(step2Body.user.inbodyType.key, 'slim');
+    assert.equal(step2Body.user.inbodyType.labelKo, '날씬');
+    assert.equal(step2Body.user.onboarding.status, 'in_progress');
+    assert.equal(step2Body.user.onboarding.currentStep, 'closet_seed');
 
     // 4. Attempting to mutate gender after confirmation fails with 403 GENDER_LOCKED on BOTH onboarding and profile endpoints
     const badOnboardingGender = await fetch(`${baseUrl}/api/auth/onboarding`, {
@@ -633,7 +673,7 @@ describe('Google OAuth 2.0 / OIDC (PKCE + ID Token + Account Linking) API Integr
     });
     assert.equal((await capsuleRes2.json()).insertedCount, 0);
 
-    // 6. Explicit completion & reset preserves genderLocked=true
+    // 6. Explicit completion & reset returns to photo_capture while preserving genderLocked=true
     const completeRes = await fetch(`${baseUrl}/api/auth/onboarding/complete`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', Cookie: sessionCookie },
@@ -651,6 +691,7 @@ describe('Google OAuth 2.0 / OIDC (PKCE + ID Token + Account Linking) API Integr
     });
     const resetBody = await resetRes.json();
     assert.equal(resetBody.user.onboarding.status, 'in_progress');
+    assert.equal(resetBody.user.onboarding.currentStep, 'photo_capture');
     assert.equal(resetBody.user.genderLocked, true);
 
     // 7. One-tap starter capsule cleanup removes all 6 starter garments

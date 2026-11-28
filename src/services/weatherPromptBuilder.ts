@@ -1,3 +1,4 @@
+import { classifyInBodyType } from '../shared/inbodyBodyType.js';
 import { resolveBagCarryAnatomy, type DominantHand } from './vtonQualityControl.ts';
 
 export type WeatherMode =
@@ -606,6 +607,8 @@ export type CanonicalAvatarGender = 'male' | 'female' | 'unisex';
 export interface CanonicalCharacterIdentityParams {
   heightCm?: number | null;
   weightKg?: number | null;
+  bodyFatPct?: number | null;
+  inbodyType?: string | null;
   gender?: CanonicalAvatarGender | string | null;
   framePreset?: string | null;
   dominantHand?: DominantHand | string | null;
@@ -780,6 +783,27 @@ export function buildCanonicalCharacterIdentityPromptBlock(
         ? 'GENDER & ADULT SKELETAL LOCK: Explicit FEMALE adult presentation (gender=female, graceful adult feminine shoulder/waist/pelvis proportions and adult female facial bone structure — NEVER drift into juvenile chibi proportions).'
         : `GENDER & ADULT SKELETAL LOCK: Balanced modern adult presentation (gender=unisex, ${headRatioStr}-head adult proportions, facialHair=${facialHair} — NEVER drift into juvenile chibi proportions).`;
 
+  const hasInBodySignal =
+    (params.bodyFatPct !== null &&
+      params.bodyFatPct !== undefined &&
+      Number.isFinite(Number(params.bodyFatPct))) ||
+    Boolean(params.inbodyType && String(params.inbodyType).trim());
+  const inbodyInfo = hasInBodySignal
+    ? classifyInBodyType({
+        gender,
+        heightCm: safeHeightCm,
+        weightKg: safeWeightKg,
+        bodyFatPct:
+          params.bodyFatPct !== null && params.bodyFatPct !== undefined
+            ? Number(params.bodyFatPct)
+            : null,
+        explicitInBodyKey: params.inbodyType || null,
+      })
+    : null;
+  const inbodyLockLine = inbodyInfo
+    ? `INBODY BODY-TYPE & COMPOSITION LOCK: ${inbodyInfo.labelEn} (${inbodyInfo.labelKo}) · BMI ${inbodyInfo.bmi.toFixed(1)} · Body Fat ${inbodyInfo.bodyFatPct.toFixed(1)}% — ${inbodyInfo.vtonPromptDescriptor}.`
+    : '';
+
   const proportionLine = `ADULT CRANIAL-TO-BODY PROPORTION & BMI LOCK: Strictly ${headRatioStr} heads tall (${headRatioStr}-head adult fashion stature, full-length adult legs ~48% of total height) — ${bmiBuildDescriptor} (bodyShape=${bodyShape}, skinTone=${skinHex}${params.mstLevel ? `, MST-${params.mstLevel}` : ''}${params.mstUndertone ? `-${params.mstUndertone}` : ''}).`;
 
   const hairLockLine = buildCanonicalHairLockDirective({
@@ -797,6 +821,7 @@ export function buildCanonicalCharacterIdentityPromptBlock(
       'STRICT ART-STYLE & PROPORTION PROHIBITIONS: (1) NEVER render photorealistic human photography, real human skin pores, or real catalog model faces — DO NOT copy photographic realism from garment packshots onto the character\'s head/skin; (2) NEVER render chibi, super-deformed, 5-head/6-head short-legged cartoon figures, or thick black ink outlines; (3) NEVER render Western comic-book crosshatching or anime big-eye distortion.',
       CRISP_GARMENT_WEAVE_SHARPNESS_LOCK,
       proportionLine,
+      ...(inbodyLockLine ? [inbodyLockLine] : []),
       genderPresentationLine,
       handednessLockLine,
       hairLockLine,
@@ -809,6 +834,7 @@ export function buildCanonicalCharacterIdentityPromptBlock(
     `STRICT PROPORTION PROHIBITIONS: Maintain ${headRatioStr} heads tall (${headRatioStr}-head adult proportions) — NEVER render chibi, cartoon/CGI plastic skin, or compressed short-legged figures.`,
     CRISP_GARMENT_WEAVE_SHARPNESS_LOCK,
     proportionLine,
+    ...(inbodyLockLine ? [inbodyLockLine] : []),
     genderPresentationLine,
     handednessLockLine,
     hairLockLine,

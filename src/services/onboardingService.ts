@@ -1,15 +1,42 @@
 import type { GarmentRecord, UserProfile } from '../contracts/carbonDesignContract.ts';
 import {
   ONBOARDING_STEP_KEYS,
+  normalizeOnboardingStepKey,
   type selectStarterCapsule6,
 } from '../shared/onboardingStarterCapsule.js';
 import { apiFetch, isSiteDemoUser } from '../utils/api.ts';
 
-export type OnboardingStepKey = 'identity_body' | 'skin_face' | 'closet_seed' | 'first_tryon';
+export type OnboardingStepKey = 'photo_capture' | 'identity_body' | 'closet_seed' | 'first_tryon';
 export type OnboardingStatus = 'not_started' | 'in_progress' | 'deferred' | 'completed';
 export type OnboardingPresentation = 'none' | 'wizard' | 'banner';
 
 export type StarterCapsulePreviewItem = ReturnType<typeof selectStarterCapsule6>[number];
+
+export interface OnboardingPhotoEstimate {
+  gender: 'male' | 'female';
+  genderLocked: boolean;
+  ageGroup: '10s' | '20s' | '30s' | '40s' | '50s' | '60s';
+  heightCm: number;
+  weightKg: number;
+  bodyFatPct: number;
+  bmi: number;
+  inbodyType: string;
+  inbodyCellId: string;
+  inbodyLabelKo: string;
+  inbodyLabelEn: string;
+  bodyShape: string;
+  photoScope: 'face_only' | 'upper_body' | 'full_body';
+  confidence: 'high' | 'medium' | 'low';
+  summaryKo: string;
+  summaryEn: string;
+}
+
+export interface OnboardingPhotoAnalysisResponse {
+  ok: boolean;
+  analyzedByAi: boolean;
+  storedOnServer: boolean;
+  estimate: OnboardingPhotoEstimate;
+}
 
 export interface OnboardingStepPatchPayload {
   status?: 'in_progress' | 'deferred';
@@ -21,6 +48,8 @@ export interface OnboardingStepPatchPayload {
   age?: number;
   heightCm?: number;
   weightKg?: number;
+  bodyFatPct?: number;
+  inbodyType?: string;
   bodyShape?: string;
   personalColor?: string;
   skinToneHex?: string;
@@ -58,7 +87,7 @@ export function isEligibleForOnboarding(user: UserProfile | null | undefined): b
 }
 
 /**
- * Determines whether to show the Onboarding 2.0 wizard, the slim top Resume banner, or nothing.
+ * Determines whether to show the Onboarding 2.1 wizard, the slim top Resume banner, or nothing.
  * - New signups (`google_new`, `not_started` + `!profileCompleted`, or `in_progress`) -> `'wizard'`
  * - Deferred users or legacy pre-v2 0-garment incomplete accounts -> `'banner'`
  * - Completed or demo accounts -> `'none'`
@@ -97,7 +126,7 @@ export function resolveInitialOnboardingStep(
   liveGarmentCount?: number | null
 ): OnboardingStepKey {
   const ob = user?.onboarding;
-  const rawStep = ob?.currentStep;
+  const rawStep = ob?.currentStep ? normalizeOnboardingStepKey(ob.currentStep) : null;
   if (
     (ob?.status === 'in_progress' || ob?.status === 'deferred') &&
     rawStep &&
@@ -107,13 +136,14 @@ export function resolveInitialOnboardingStep(
   }
 
   const steps = ob?.steps || {};
+  if (!steps.photo_capture && !steps.skin_face) return 'photo_capture';
+
   const hasLockedOrCompleteBody =
     Boolean(steps.identity_body) &&
     Boolean(user?.genderLocked) &&
     Boolean(user?.ageGroup && user.ageGroup !== 'unspecified') &&
     Number(user?.heightCm || 0) >= 100;
   if (!hasLockedOrCompleteBody) return 'identity_body';
-  if (!steps.skin_face) return 'skin_face';
 
   const count =
     typeof liveGarmentCount === 'number' ? liveGarmentCount : Number(user?.garmentCount ?? 0);
@@ -123,8 +153,20 @@ export function resolveInitialOnboardingStep(
 }
 
 export function getOnboardingStepIndex(step: OnboardingStepKey): number {
-  const idx = ONBOARDING_STEP_KEYS.indexOf(step);
+  const normalized = normalizeOnboardingStepKey(step);
+  const idx = ONBOARDING_STEP_KEYS.indexOf(normalized);
   return idx >= 0 ? idx : 0;
+}
+
+export async function analyzeOnboardingPhoto(payload: {
+  imageDataUrl: string;
+  hintGender?: string | null;
+  hintAgeGroup?: string | null;
+}): Promise<OnboardingPhotoAnalysisResponse> {
+  return apiFetch<OnboardingPhotoAnalysisResponse>('/auth/onboarding/analyze-photo', {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
 }
 
 export async function saveOnboardingProgress(

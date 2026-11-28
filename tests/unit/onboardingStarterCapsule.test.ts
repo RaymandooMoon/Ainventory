@@ -1,6 +1,11 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import {
+  INBODY_MATRIX_CELLS,
+  classifyInBodyType,
+  getRepresentativeMetricsForInBodyCell,
+} from '../../src/shared/inbodyBodyType.js';
+import {
   computeOnboardingSummary,
   getDefaultBodyStatsForDemographic,
   normalizeOnboardingAgeGroup,
@@ -10,8 +15,9 @@ import {
   resolveInitialOnboardingStep,
   resolveOnboardingPresentation,
 } from '../../src/services/onboardingService.ts';
+import { buildCanonicalCharacterIdentityPromptBlock } from '../../src/services/weatherPromptBuilder.ts';
 
-describe('Onboarding 2.0 shared demographics, starter capsule, and presentation state', () => {
+describe('Onboarding 2.1 shared demographics, InBody 2D matrix, starter capsule, and presentation state', () => {
   it('computes demographic default body stats across gender and age groups', () => {
     const male30s = getDefaultBodyStatsForDemographic('male', '30s');
     const female20s = getDefaultBodyStatsForDemographic('female', '20s');
@@ -21,6 +27,63 @@ describe('Onboarding 2.0 shared demographics, starter capsule, and presentation 
     assert.equal(female20s.weightKg, 54);
     assert.equal(normalizeOnboardingAgeGroup(null, 27), '20s');
     assert.equal(normalizeOnboardingAgeGroup(null, 65), '60s');
+  });
+
+  it('classifies all 11 InBody 2D matrix cells accurately and round-trips tapped cell metrics for both genders', () => {
+    // Spot-check clinical male thresholds (10% / 15% / 20% BF, 18.5 / 21.5 / 25.0 BMI)
+    assert.equal(
+      classifyInBodyType({ gender: 'male', heightCm: 175, weightKg: 82, bodyFatPct: 11.5 }).key,
+      'athlete'
+    );
+    assert.equal(
+      classifyInBodyType({ gender: 'male', heightCm: 175, weightKg: 72, bodyFatPct: 12.0 }).key,
+      'muscular'
+    );
+    assert.equal(
+      classifyInBodyType({ gender: 'male', heightCm: 175, weightKg: 74, bodyFatPct: 17.5 }).key,
+      'balanced'
+    );
+    assert.equal(
+      classifyInBodyType({ gender: 'male', heightCm: 175, weightKg: 62, bodyFatPct: 23.0 }).key,
+      'skinny_fat'
+    );
+    assert.equal(
+      classifyInBodyType({ gender: 'male', heightCm: 175, weightKg: 85, bodyFatPct: 26.0 }).key,
+      'obese'
+    );
+
+    // Every interactive cell round-trips cleanly for both male & female
+    for (const gender of ['male', 'female'] as const) {
+      const h = gender === 'female' ? 163 : 175;
+      for (const cell of INBODY_MATRIX_CELLS) {
+        const rep = getRepresentativeMetricsForInBodyCell(cell.id, gender, h);
+        const classified = classifyInBodyType({
+          gender,
+          heightCm: h,
+          weightKg: rep.weightKg,
+          bodyFatPct: rep.bodyFatPct,
+        });
+        assert.equal(
+          classified.cellId,
+          cell.id,
+          `Expected ${gender} cell ${cell.id} round-trip, got ${classified.cellId}`
+        );
+      }
+    }
+  });
+
+  it('injects INBODY BODY-TYPE & COMPOSITION LOCK into AI character identity prompt when bodyFatPct is provided', () => {
+    const prompt = buildCanonicalCharacterIdentityPromptBlock({
+      gender: 'male',
+      heightCm: 176,
+      weightKg: 74,
+      bodyFatPct: 12.5,
+      inbodyType: 'muscular',
+      bodyShape: 'muscular_athletic',
+    });
+    assert.ok(prompt.includes('INBODY BODY-TYPE & COMPOSITION LOCK'));
+    assert.ok(prompt.includes('근육형'));
+    assert.ok(prompt.includes('Body Fat 12.5%'));
   });
 
   it('curates 6 balanced starter capsule garments (1 outer, 2 top, 2 bottom, 1 shoes) with studio webp assets', () => {
@@ -47,7 +110,7 @@ describe('Onboarding 2.0 shared demographics, starter capsule, and presentation 
     }
   });
 
-  it('resolves wizard vs slim banner vs none presentation states accurately', () => {
+  it('resolves photo-first step order and wizard vs slim banner vs none presentation states accurately', () => {
     const newGoogleUser = {
       id: 10,
       username: 'google_newuser',
@@ -58,12 +121,12 @@ describe('Onboarding 2.0 shared demographics, starter capsule, and presentation 
       garmentCount: 0,
       onboarding: computeOnboardingSummary({
         onboarding_status: 'not_started',
-        onboarding_step: 'identity_body',
+        onboarding_step: 'photo_capture',
         onboarding_steps_json: '{}',
       }),
     };
     assert.equal(resolveOnboardingPresentation(newGoogleUser, 0, 'google_new'), 'wizard');
-    assert.equal(resolveInitialOnboardingStep(newGoogleUser, 0), 'identity_body');
+    assert.equal(resolveInitialOnboardingStep(newGoogleUser, 0), 'photo_capture');
 
     // Legacy pre-v2 user who saved skin tone once (profileCompleted=true) yet still has 0 garments
     const legacyZeroItemUser = {
@@ -81,6 +144,7 @@ describe('Onboarding 2.0 shared demographics, starter capsule, and presentation 
     };
     assert.equal(resolveOnboardingPresentation(legacyZeroItemUser, 0, null), 'banner');
     assert.equal(legacyZeroItemUser.onboarding.completedCount, 1);
+    assert.equal(resolveInitialOnboardingStep(legacyZeroItemUser, 0), 'identity_body');
 
     // Deferred user gets slim resume banner
     const deferredUser = {
@@ -88,7 +152,7 @@ describe('Onboarding 2.0 shared demographics, starter capsule, and presentation 
       onboarding: computeOnboardingSummary({
         onboarding_status: 'deferred',
         onboarding_step: 'closet_seed',
-        onboarding_steps_json: JSON.stringify({ identity_body: true, skin_face: 'photo' }),
+        onboarding_steps_json: JSON.stringify({ photo_capture: 'photo', identity_body: true }),
       }),
     };
     assert.equal(resolveOnboardingPresentation(deferredUser, 0, null), 'banner');

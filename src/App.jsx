@@ -229,7 +229,7 @@ export default function App() {
   const [profileModalOpen, setProfileModalOpen] = useState(false);
   const [profileModalTab, setProfileModalTab] = useState('skin');
   const [onboardingOpen, setOnboardingOpen] = useState(false);
-  const [onboardingStep, setOnboardingStep] = useState('identity_body');
+  const [onboardingStep, setOnboardingStep] = useState('photo_capture');
 
   const [accountSheetOpen, setAccountSheetOpen] = useState(false);
   const [megascansLabOpen, setMegascansLabOpen] = useState(false);
@@ -1216,13 +1216,8 @@ export default function App() {
       );
       const shouldAutoOnboard =
         !demoAccount && presentation === 'wizard' && !onboardingAutoPromptedRef.current;
-      if (demoAccount) {
-        void prefetchSampleGarments();
-        void import('./services/vton2DService.ts')
-          .then((m) => m.loadShowcaseDemoVtonSlices('stylized_isometric'))
-          .catch(() => {});
-      }
-      startLoginPortalTransition(() => {
+
+      const commitLoggedInState = () => {
         setOauthErrorCode('');
         setSampleDemoMode(Boolean(loggedInUser?.isOfflineFallback));
         if (!loggedInUser?.isOfflineFallback && !loggedInUser?.isSampleDemo) {
@@ -1254,9 +1249,25 @@ export default function App() {
         if (!isEmbedMode && typeof window !== 'undefined') {
           window.history.replaceState({}, '', toAppPath('/', appBasePath));
         }
-      });
+      };
+
+      if (shouldAutoOnboard) {
+        clearPortalTimers();
+        setLoginPortal(null);
+        commitLoggedInState();
+        setShowAuthScreen(false);
+        return;
+      }
+
+      if (demoAccount) {
+        void prefetchSampleGarments();
+        void import('./services/vton2DService.ts')
+          .then((m) => m.loadShowcaseDemoVtonSlices('stylized_isometric'))
+          .catch(() => {});
+      }
+      startLoginPortalTransition(commitLoggedInState);
     },
-    [appBasePath, isEmbedMode, startLoginPortalTransition, syncAccountToAvatar]
+    [appBasePath, clearPortalTimers, isEmbedMode, startLoginPortalTransition, syncAccountToAvatar]
   );
 
   const handleOnboardingUserUpdated = useCallback(
@@ -1280,14 +1291,14 @@ export default function App() {
           const res = await resetOnboardingFlow();
           if (res?.user) {
             setUser(res.user);
-            setOnboardingStep('identity_body');
+            setOnboardingStep('photo_capture');
             setOnboardingOpen(true);
             return;
           }
         } catch {
           // Open locally at step 1 even if reset call failed transiently
         }
-        setOnboardingStep('identity_body');
+        setOnboardingStep('photo_capture');
         setOnboardingOpen(true);
         return;
       }
@@ -1495,8 +1506,9 @@ export default function App() {
     return <div className="hig-boot-screen" aria-busy="true" />;
   }
 
+  const isOnboardingLoginGate = Boolean(onboardingOpen && user && !showAuthScreen);
   const shouldRenderLogin = showAuthScreen || Boolean(loginPortal);
-  const shouldRenderAppShell = !showAuthScreen || Boolean(loginPortal);
+  const shouldRenderAppShell = (!showAuthScreen && !isOnboardingLoginGate) || Boolean(loginPortal);
 
   const portalShellClass =
     loginPortal?.phase === 'flying'
@@ -1532,6 +1544,24 @@ export default function App() {
             />
           </Suspense>
         </div>
+      )}
+
+      {isOnboardingLoginGate && (
+        <Suspense fallback={<div className="hig-boot-screen" aria-busy="true" />}>
+          <OnboardingWizardModal
+            open={onboardingOpen}
+            initialStep={onboardingStep}
+            backdropMode="login_gate"
+            user={user}
+            theme={resolvedTheme}
+            lang={lang}
+            onToggleTheme={handleToggleTheme}
+            onUserUpdated={handleOnboardingUserUpdated}
+            onClosetSeeded={handleClosetUpdated}
+            onDeferred={handleOnboardingDeferred}
+            onCompleted={handleOnboardingCompleted}
+          />
+        </Suspense>
       )}
 
       {loginPortal?.phase === 'revealing' && (
@@ -1708,23 +1738,6 @@ export default function App() {
             onDeleted={handleGarmentDeleted}
             onTryInOutfits={handleTryInOutfits}
             showToast={showToast}
-          />
-        </Suspense>
-      )}
-
-      {/* Onboarding 2.0: Variant A Apple Setup Sheet */}
-      {onboardingOpen && user && (
-        <Suspense fallback={null}>
-          <OnboardingWizardModal
-            open={onboardingOpen}
-            initialStep={onboardingStep}
-            user={user}
-            theme={resolvedTheme}
-            lang={lang}
-            onUserUpdated={handleOnboardingUserUpdated}
-            onClosetSeeded={handleClosetUpdated}
-            onDeferred={handleOnboardingDeferred}
-            onCompleted={handleOnboardingCompleted}
           />
         </Suspense>
       )}

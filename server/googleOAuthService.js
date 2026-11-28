@@ -565,7 +565,7 @@ export async function resolveOrCreateGoogleUser(
           gender, age_group, age, profile_completed, gender_locked,
           onboarding_status, onboarding_step, onboarding_steps_json,
           apple_sub, auth_provider
-        ) VALUES (?, ?, ?, ?, 'member', ?, ?, ?, ?, ?, ?, ?, 0, 0, 'not_started', 'identity_body', '{}', ?, 'google')
+        ) VALUES (?, ?, ?, ?, 'member', ?, ?, ?, ?, ?, ?, ?, 0, 0, 'not_started', 'photo_capture', '{}', ?, 'google')
       `)
       .run(
         username,

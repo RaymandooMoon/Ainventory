@@ -23,6 +23,7 @@ import {
   resolveBagCarryAnatomy,
 } from '../src/services/vtonQualityControl.ts';
 import { inferBagCarrySpec } from '../src/shared/garmentTaxonomy.js';
+import { classifyInBodyType } from '../src/shared/inbodyBodyType.js';
 import {
   buildSaggingVtonDirective,
   classifyUnderwearProfile,
@@ -1058,13 +1059,16 @@ export function normalizeVtonProfile(
     0.5
   );
   const bmi = roundToStep(weightKg / (heightCm / 100) ** 2, 0.1);
+  const rawBodyFat = src.bodyFatPct ?? src.body_fat_pct ?? anthro.bodyFatPct;
+  const bodyFatPct =
+    rawBodyFat !== null && rawBodyFat !== undefined && rawBodyFat !== '' && Number.isFinite(Number(rawBodyFat))
+      ? roundToStep(clampNumber(rawBodyFat, 4, 55, 18), 0.1)
+      : null;
+  const rawInbodyKey = src.inbodyType ?? src.inbody_type ?? null;
   const bodyShape = normalizeBodyShape(
     src.bodyShape ?? src.body_shape ?? rawAvatarSpec.archetypePreset,
     bmi
   );
-  const shapeDefaults =
-    DEFAULT_SCALES_BY_SHAPE[bodyShape] || DEFAULT_SCALES_BY_SHAPE.standard_balanced;
-
   const framePreset = normalizeEnumToken(
     rawAvatarSpec.framePreset,
     VALID_FRAME_PRESETS,
@@ -1074,10 +1078,25 @@ export function normalizeVtonProfile(
     src.gender ?? extraOptions?.gender,
     framePreset
   );
+  const inbodyProfile =
+    bodyFatPct !== null || rawInbodyKey
+      ? classifyInBodyType({
+          gender,
+          heightCm,
+          weightKg,
+          bodyFatPct,
+          explicitInBodyKey: rawInbodyKey,
+        })
+      : null;
+  const shapeDefaults =
+    inbodyProfile?.morphScales ||
+    DEFAULT_SCALES_BY_SHAPE[bodyShape] ||
+    DEFAULT_SCALES_BY_SHAPE.standard_balanced;
   const archetypePreset = normalizeEnumToken(
     rawAvatarSpec.archetypePreset,
     VALID_ARCHETYPES,
-    bmi >= 30 ? 'plus_size' : bodyShape === 'muscular' ? 'athletic' : 'rectangle'
+    inbodyProfile?.archetypePreset ||
+      (bmi >= 30 ? 'plus_size' : bodyShape === 'muscular' ? 'athletic' : 'rectangle')
   );
   const dominantHand = normalizeHandedness(
     extraOptions?.dominantHand ??
@@ -1255,6 +1274,9 @@ export function normalizeVtonProfile(
     heightCm,
     weightKg,
     bmi,
+    bodyFatPct,
+    inbodyType: inbodyProfile?.key || null,
+    inbodyProfile,
     bodyShape,
     shoulderScale,
     chestScale,
@@ -1593,6 +1615,10 @@ export function computeVtonHashes(normalizedProfile, resolvedSlots = {}) {
     personalColor: normalizedProfile.personalColor,
     heightCm: normalizedProfile.heightCm,
     weightKg: normalizedProfile.weightKg,
+    ...(normalizedProfile.bodyFatPct !== null && normalizedProfile.bodyFatPct !== undefined
+      ? { bodyFatPct: normalizedProfile.bodyFatPct }
+      : {}),
+    ...(normalizedProfile.inbodyType ? { inbodyType: normalizedProfile.inbodyType } : {}),
     bodyShape: normalizedProfile.bodyShape,
     shoulderScale: normalizedProfile.shoulderScale,
     chestScale: normalizedProfile.chestScale,
@@ -2021,6 +2047,8 @@ function buildEditorialStyleAndBodyPrompt(
   const canonicalCharacterBlock = buildCanonicalCharacterIdentityPromptBlock({
     heightCm: profile.heightCm,
     weightKg: profile.weightKg,
+    bodyFatPct: profile.bodyFatPct,
+    inbodyType: profile.inbodyType,
     gender: profile.gender,
     framePreset: profile.framePreset,
     dominantHand: profile.dominantHand || 'right',
@@ -2111,7 +2139,12 @@ function buildEditorialStyleAndBodyPrompt(
     weatherPoseBlock,
     '',
     'INCLUSIVE CASTING, PROPORTION & COMPLEXION LOCK (ZERO MODEL BIAS):',
-    `  * Stature & Mass: Exact Height ${profile.heightCm} cm (${statureCue}, legLengthScale=${profile.legLengthScale}), Exact Weight ${profile.weightKg} kg (BMI ${profile.bmi}), gender=${profile.gender || 'unisex'}`,
+    `  * Stature & Mass: Exact Height ${profile.heightCm} cm (${statureCue}, legLengthScale=${profile.legLengthScale}), Exact Weight ${profile.weightKg} kg (BMI ${profile.bmi}${profile.bodyFatPct !== null && profile.bodyFatPct !== undefined ? `, Body Fat ${profile.bodyFatPct}%` : ''}), gender=${profile.gender || 'unisex'}`,
+    ...(profile.inbodyProfile
+      ? [
+          `  * InBody Body Type: ${profile.inbodyProfile.labelEn} (${profile.inbodyProfile.labelKo}) — ${profile.inbodyProfile.vtonPromptDescriptor}`,
+        ]
+      : []),
     `  * Presentation & Silhouette: framePreset=${profile.framePreset}, archetypePreset=${profile.archetypePreset}, upperTorsoLine="${chestEditorial}", shape="${shapeDesc}"`,
     `  * Tailoring Proportions: shoulder=${profile.shoulderScale}, chest=${profile.chestScale}, waist=${profile.waistScale}, midsection=${profile.abdomenScale}, hip=${profile.hipScale}, armVolume=${profile.armMassScale}, legVolume=${profile.legMassScale}`,
     `  * ${softTissueLock}`,

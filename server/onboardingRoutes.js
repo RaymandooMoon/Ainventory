@@ -1,12 +1,22 @@
 import {
+  classifyInBodyType,
+  getDefaultBodyFatPctForDemographic,
+  normalizeInBodyTypeKey,
+} from '../src/shared/inbodyBodyType.js';
+import {
   STARTER_CAPSULE_NOTE_TAG,
+  getDefaultBodyStatsForDemographic,
   normalizeOnboardingAgeGroup,
   normalizeOnboardingStepKey,
   parseOnboardingStepsJson,
   selectStarterCapsule6,
 } from '../src/shared/onboardingStarterCapsule.js';
 import { normalizeHandednessConfig } from './db.js';
+import { getServerGeminiClient } from './geminiClient.js';
 import { normalizeBodyShapeKey } from './wardrobeStatsAndGenerator.js';
+
+const MAX_ONBOARDING_PHOTO_DATA_URL_LEN = 3_800_000;
+const PHOTO_DATA_URL_RE = /^data:(image\/(?:jpeg|jpg|png|webp));base64,([A-Za-z0-9+/=]+)$/;
 
 function parseBoundedNumber(raw, min, max) {
   if (raw === null || raw === undefined || raw === '') return null;
@@ -32,6 +42,86 @@ function isGenderLockEnforcedUser(userRow) {
   return true;
 }
 
+function extractJsonObject(rawText) {
+  const text = String(rawText || '').trim();
+  if (!text) return null;
+  const fenced = text.match(/```(?:json)?\s*([\s\S]*?)```/i);
+  const candidate = fenced ? fenced[1].trim() : text;
+  const firstBrace = candidate.indexOf('{');
+  const lastBrace = candidate.lastIndexOf('}');
+  if (firstBrace < 0 || lastBrace <= firstBrace) return null;
+  try {
+    return JSON.parse(candidate.slice(firstBrace, lastBrace + 1));
+  } catch {
+    return null;
+  }
+}
+
+async function analyzeOnboardingPhotoWithGemini({ mimeType, base64Data, hintGender, hintAgeGroup }) {
+  const client = getServerGeminiClient();
+  if (!client) {
+    return null;
+  }
+
+  const prompt = [
+    'You are an objective fashion tailoring assistant estimating initial apparel-fitting parameters from a single user photo.',
+    'Analyze the primary person in the photo and return STRICT JSON ONLY (no markdown, no commentary) with these exact keys:',
+    '{',
+    '  "gender": "male" | "female" | null,',
+    '  "ageGroup": "10s" | "20s" | "30s" | "40s" | "50s" | "60s" | null,',
+    '  "estimatedHeightCm": number,',
+    '  "estimatedWeightKg": number,',
+    '  "estimatedBodyFatPct": number,',
+    '  "inbodyType": "athlete" | "muscular" | "muscular_slim" | "slim" | "lean" | "slightly_lean" | "balanced" | "chubby" | "skinny_fat" | "obese",',
+    '  "photoScope": "face_only" | "upper_body" | "full_body",',
+    '  "confidence": "high" | "medium" | "low",',
+    '  "summaryKo": "1 short neutral Korean tailoring sentence (under 36 chars, respectful)",',
+    '  "summaryEn": "1 short neutral English tailoring sentence (under 70 chars, respectful)"',
+    '}',
+    'Guidelines:',
+    '- If only face/shoulders are visible, set photoScope="face_only" or "upper_body", infer gender/ageGroup carefully, and estimate realistic adult Korean demographic baseline height/weight/bodyFatPct aligned with facial/collar structure.',
+    '- Male InBody bodyFatPct bands: <10% very low, 10-15% low/athletic, 15-20% balanced, >=20% higher.',
+    '- Female InBody bodyFatPct bands: <18% very low, 18-23% low/athletic, 23-28% balanced, >=28% higher.',
+    hintGender ? `- Account hint gender (only fallback if visually ambiguous): ${hintGender}` : '',
+    hintAgeGroup ? `- Account hint ageGroup (only fallback if visually ambiguous): ${hintAgeGroup}` : '',
+  ]
+    .filter(Boolean)
+    .join('\n');
+
+  const timeoutPromise = new Promise((_, reject) => {
+    setTimeout(() => reject(new Error('Gemini photo pre-analysis timed out')), 12000);
+  });
+
+  const apiPromise = client.models.generateContent({
+    model: 'gemini-2.5-flash',
+    contents: [
+      {
+        role: 'user',
+        parts: [
+          { text: prompt },
+          {
+            inlineData: {
+              mimeType: mimeType === 'image/jpg' ? 'image/jpeg' : mimeType,
+              data: base64Data,
+            },
+          },
+        ],
+      },
+    ],
+    config: {
+      temperature: 0.15,
+      responseMimeType: 'application/json',
+    },
+  });
+
+  const response = await Promise.race([apiPromise, timeoutPromise]);
+  const text =
+    typeof response?.text === 'string'
+      ? response.text
+      : response?.candidates?.[0]?.content?.parts?.map((p) => p.text || '').join('') || '';
+  return extractJsonObject(text);
+}
+
 export function mountOnboardingRoutes(
   router,
   {
@@ -43,9 +133,140 @@ export function mountOnboardingRoutes(
     resolveAuthorizedClosets,
     resolveManifestSlotAndGlb,
     parseGarmentRow,
+    onboardingPhotoAnalyzer = null,
   }
 ) {
-  // 1. Progressive Onboarding Step Update (atomic body/skin/step persistence + permanent gender lock)
+  // 0. Ephemeral Photo-First AI Demographic & InBody Pre-Analysis (ZERO server/GCS/DB image storage!)
+  router.post(
+    '/auth/onboarding/analyze-photo',
+    requireStrictUserAuth,
+    requirePermission('profile:write'),
+    async (req, res) => {
+      const body = req.body && typeof req.body === 'object' ? req.body : {};
+      const rawDataUrl = String(body.imageDataUrl || '').trim();
+      if (!rawDataUrl || rawDataUrl.length > MAX_ONBOARDING_PHOTO_DATA_URL_LEN) {
+        return res.status(400).json({
+          ok: false,
+          error: '사진 형식이 올바르지 않거나 용량이 너무 큽니다.',
+          code: 'INVALID_PHOTO_PAYLOAD',
+        });
+      }
+      const match = rawDataUrl.match(PHOTO_DATA_URL_RE);
+      if (!match) {
+        return res.status(400).json({
+          ok: false,
+          error: 'JPEG, PNG 또는 WebP 이미지만 분석할 수 있습니다.',
+          code: 'UNSUPPORTED_PHOTO_FORMAT',
+        });
+      }
+      const [, mimeType, base64Data] = match;
+
+      const userRow = (await db.prepare('SELECT * FROM users WHERE id = ?').get(req.user.id)) || {};
+      const enforceLock = isGenderLockEnforcedUser(userRow);
+      const lockedGender =
+        enforceLock && Boolean(userRow.gender_locked) ? normalizeBinaryGender(userRow.gender) : null;
+      const hintGender =
+        lockedGender ||
+        normalizeBinaryGender(body.hintGender) ||
+        normalizeBinaryGender(userRow.gender);
+      const hintAgeGroup =
+        normalizeOnboardingAgeGroup(body.hintAgeGroup) ||
+        normalizeOnboardingAgeGroup(userRow.age_group, userRow.age);
+
+      let aiRaw = null;
+      let analyzedByAi = false;
+      try {
+        const analyzerFn =
+          typeof onboardingPhotoAnalyzer === 'function'
+            ? onboardingPhotoAnalyzer
+            : analyzeOnboardingPhotoWithGemini;
+        aiRaw = await analyzerFn({
+          mimeType,
+          base64Data,
+          hintGender,
+          hintAgeGroup,
+        });
+        analyzedByAi = Boolean(aiRaw && typeof aiRaw === 'object');
+      } catch {
+        aiRaw = null;
+        analyzedByAi = false;
+      }
+
+      const resolvedGender =
+        lockedGender ||
+        normalizeBinaryGender(aiRaw?.gender) ||
+        hintGender ||
+        'male';
+      const resolvedAgeGroup =
+        normalizeOnboardingAgeGroup(aiRaw?.ageGroup) ||
+        hintAgeGroup ||
+        '30s';
+      const demoDefaults = getDefaultBodyStatsForDemographic(resolvedGender, resolvedAgeGroup);
+      const defaultBf = getDefaultBodyFatPctForDemographic(resolvedGender, resolvedAgeGroup);
+
+      const estimatedHeightCm =
+        Math.round(
+          parseBoundedNumber(aiRaw?.estimatedHeightCm, 138, 208) ?? demoDefaults.heightCm
+        );
+      const estimatedWeightKg =
+        Math.round(
+          parseBoundedNumber(aiRaw?.estimatedWeightKg, 36, 145) ?? demoDefaults.weightKg
+        );
+      const estimatedBodyFatPct =
+        parseBoundedNumber(aiRaw?.estimatedBodyFatPct, 6, 44) ?? defaultBf;
+      const explicitInbody = normalizeInBodyTypeKey(aiRaw?.inbodyType);
+
+      const inbody = classifyInBodyType({
+        gender: resolvedGender,
+        heightCm: estimatedHeightCm,
+        weightKg: estimatedWeightKg,
+        bodyFatPct: estimatedBodyFatPct,
+        ageGroup: resolvedAgeGroup,
+        explicitInBodyKey: explicitInbody,
+      });
+
+      const photoScope = ['face_only', 'upper_body', 'full_body'].includes(String(aiRaw?.photoScope))
+        ? String(aiRaw.photoScope)
+        : 'face_only';
+      const confidence = ['high', 'medium', 'low'].includes(String(aiRaw?.confidence))
+        ? String(aiRaw.confidence)
+        : analyzedByAi
+          ? 'medium'
+          : 'low';
+
+      return res.json({
+        ok: true,
+        analyzedByAi,
+        storedOnServer: false,
+        estimate: {
+          gender: resolvedGender,
+          genderLocked: Boolean(lockedGender),
+          ageGroup: resolvedAgeGroup,
+          heightCm: estimatedHeightCm,
+          weightKg: estimatedWeightKg,
+          bodyFatPct: inbody.bodyFatPct,
+          bmi: inbody.bmi,
+          inbodyType: inbody.key,
+          inbodyCellId: inbody.cellId,
+          inbodyLabelKo: inbody.labelKo,
+          inbodyLabelEn: inbody.labelEn,
+          bodyShape: inbody.canonicalBodyShape,
+          photoScope,
+          confidence,
+          summaryKo:
+            typeof aiRaw?.summaryKo === 'string' && aiRaw.summaryKo.trim()
+              ? aiRaw.summaryKo.trim().slice(0, 80)
+              : inbody.summaryKo,
+          summaryEn:
+            typeof aiRaw?.summaryEn === 'string' && aiRaw.summaryEn.trim()
+              ? aiRaw.summaryEn.trim().slice(0, 120)
+              : inbody.summaryEn,
+        },
+      });
+    }
+  );
+
+  // 1. Progressive Onboarding Step Update (atomic photo/body/inbody/skin persistence + permanent gender lock)
   router.patch(
     '/auth/onboarding',
     requireStrictUserAuth,
@@ -61,6 +282,8 @@ export function mountOnboardingRoutes(
       const incomingAge = parseBoundedNumber(body.age, 8, 105);
       const incomingHeight = parseBoundedNumber(body.heightCm ?? body.height_cm, 100, 230);
       const incomingWeight = parseBoundedNumber(body.weightKg ?? body.weight_kg, 30, 180);
+      const incomingBodyFatPct = parseBoundedNumber(body.bodyFatPct ?? body.body_fat_pct, 4, 55);
+      const incomingInbodyKey = normalizeInBodyTypeKey(body.inbodyType ?? body.inbody_type);
       const rawBodyShape = body.bodyShape ?? body.body_shape;
       const incomingBodyShape =
         rawBodyShape !== undefined ? normalizeBodyShapeKey(rawBodyShape) : undefined;
@@ -117,8 +340,26 @@ export function mountOnboardingRoutes(
         const nextAge = incomingAge !== null ? Math.round(incomingAge) : (prevRow.age ?? null);
         const nextHeight = incomingHeight !== null ? incomingHeight : (prevRow.height_cm ?? null);
         const nextWeight = incomingWeight !== null ? incomingWeight : (prevRow.weight_kg ?? null);
-        const nextBodyShape =
+        const nextBodyFat =
+          incomingBodyFatPct !== null ? incomingBodyFatPct : (prevRow.body_fat_pct ?? null);
+
+        let nextBodyShape =
           incomingBodyShape !== undefined ? incomingBodyShape : (prevRow.body_shape ?? null);
+        if (
+          incomingBodyShape === undefined &&
+          (incomingInbodyKey || (incomingBodyFatPct !== null && nextHeight && nextWeight))
+        ) {
+          const derived = classifyInBodyType({
+            gender: nextGender || 'male',
+            heightCm: nextHeight || 174,
+            weightKg: nextWeight || 74,
+            bodyFatPct: nextBodyFat,
+            ageGroup: nextAgeGroup || '30s',
+            explicitInBodyKey: incomingInbodyKey,
+          });
+          nextBodyShape = derived.canonicalBodyShape;
+        }
+
         const nextPersonalColor = incomingPersonalColor || prevRow.personal_color || null;
         const nextSkinHex = incomingSkinHex || prevRow.skin_tone_hex || null;
         const nextHandedness =
@@ -148,6 +389,7 @@ export function mountOnboardingRoutes(
                 height_cm = ?,
                 weight_kg = ?,
                 body_shape = ?,
+                body_fat_pct = ?,
                 personal_color = ?,
                 skin_tone_hex = ?,
                 handedness = ?,
@@ -164,6 +406,7 @@ export function mountOnboardingRoutes(
             nextHeight,
             nextWeight,
             nextBodyShape,
+            nextBodyFat,
             nextPersonalColor,
             nextSkinHex,
             nextHandedness,
@@ -399,7 +642,7 @@ export function mountOnboardingRoutes(
     }
   );
 
-  // 6. Re-open Onboarding Guide (preserves gender_locked permanently)
+  // 6. Re-open Onboarding Guide (starts at photo_capture while preserving gender_locked permanently)
   router.post(
     '/auth/onboarding/reset',
     requireStrictUserAuth,
@@ -410,7 +653,7 @@ export function mountOnboardingRoutes(
           .prepare(`
             UPDATE users
             SET onboarding_status = 'in_progress',
-                onboarding_step = 'identity_body'
+                onboarding_step = 'photo_capture'
             WHERE id = ?
           `)
           .run(req.user.id);

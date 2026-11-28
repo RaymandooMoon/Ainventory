@@ -13,6 +13,8 @@ export interface BodyMorphSpec {
   heightCm: number;
   weightKg: number;
   bodyShape: BodyShapeKey;
+  bodyFatPct?: number | null;
+  inbodyType?: string | null;
   shoulderScale: number;
   waistScale: number;
   hipScale: number;
@@ -65,6 +67,7 @@ export function normalizeBodyShape(raw?: string | null): BodyShapeKey {
   if (
     s === 'slim' ||
     s === 'lean' ||
+    s === 'slightly_lean' ||
     s === 'ectomorph_thin' ||
     s === 'slim_lean' ||
     s === 'petite'
@@ -80,11 +83,20 @@ export function normalizeBodyShape(raw?: string | null): BodyShapeKey {
     s === 'apple' ||
     s === 'plus_size' ||
     s === 'curvy' ||
-    s === 'plus_curvy'
+    s === 'plus_curvy' ||
+    s === 'chubby' ||
+    s === 'obese'
   ) {
     return 'lower_developed';
   }
-  if (s === 'muscular' || s === 'athletic' || s === 'muscular_athletic' || s === 'athletic_muscular') {
+  if (
+    s === 'muscular' ||
+    s === 'athlete' ||
+    s === 'muscular_slim' ||
+    s === 'athletic' ||
+    s === 'muscular_athletic' ||
+    s === 'athletic_muscular'
+  ) {
     return 'muscular';
   }
   return 'standard_balanced';
@@ -97,6 +109,8 @@ export function getDefaultBodySpec(gender: 'male' | 'female' = 'male'): BodyMorp
     heightCm: isFemale ? 164 : 176,
     weightKg: isFemale ? 52 : 70,
     bodyShape: 'standard_balanced',
+    bodyFatPct: null,
+    inbodyType: null,
     shoulderScale: 1,
     waistScale: 1,
     hipScale: 1,
@@ -108,15 +122,22 @@ export function sanitizeBodySpec(partial?: Partial<BodyMorphSpec> | null): BodyM
   const def = getDefaultBodySpec(gender);
   const h = Number(partial?.heightCm);
   const w = Number(partial?.weightKg);
+  const bf = partial?.bodyFatPct !== null && partial?.bodyFatPct !== undefined ? Number(partial.bodyFatPct) : Number.NaN;
   const sh = Number(partial?.shoulderScale);
   const wa = Number(partial?.waistScale);
   const hi = Number(partial?.hipScale);
+  const inbodyType =
+    typeof partial?.inbodyType === 'string' && partial.inbodyType.trim()
+      ? partial.inbodyType.trim().toLowerCase()
+      : null;
 
   return {
     gender,
     heightCm: Number.isFinite(h) && h > 0 ? clamp(Math.round(h), 100, 230) : def.heightCm,
     weightKg: Number.isFinite(w) && w > 0 ? clamp(Math.round(w), 35, 160) : def.weightKg,
     bodyShape: normalizeBodyShape(partial?.bodyShape),
+    bodyFatPct: Number.isFinite(bf) && bf >= 4 && bf <= 55 ? Number(bf.toFixed(1)) : null,
+    inbodyType,
     shoulderScale: Number.isFinite(sh) && sh > 0 ? clamp(Number(sh.toFixed(2)), 0.75, 1.35) : 1,
     waistScale: Number.isFinite(wa) && wa > 0 ? clamp(Number(wa.toFixed(2)), 0.7, 1.35) : 1,
     hipScale: Number.isFinite(hi) && hi > 0 ? clamp(Number(hi.toFixed(2)), 0.8, 1.38) : 1,
@@ -158,6 +179,8 @@ export function deriveBodySpecFromUser(
     heightCm?: number | null;
     weightKg?: number | null;
     bodyShape?: string | null;
+    bodyFatPct?: number | null;
+    inbodyType?: { key?: string | null } | string | null;
     isSampleDemo?: boolean;
   } | null,
   current?: BodyMorphSpec | null
@@ -169,12 +192,18 @@ export function deriveBodySpecFromUser(
   const accountGender: 'male' | 'female' =
     user.gender === 'female' ? 'female' : user.gender === 'male' ? 'male' : base.gender;
   const def = getDefaultBodySpec(accountGender);
+  const rawInbody =
+    typeof user.inbodyType === 'string'
+      ? user.inbodyType
+      : user.inbodyType?.key ?? base.inbodyType ?? null;
   return sanitizeBodySpec({
     ...base,
     gender: accountGender,
     heightCm: user.heightCm ?? (base.gender === accountGender ? base.heightCm : def.heightCm),
     weightKg: user.weightKg ?? (base.gender === accountGender ? base.weightKg : def.weightKg),
     bodyShape: user.bodyShape ? normalizeBodyShape(user.bodyShape) : base.bodyShape,
+    bodyFatPct: user.bodyFatPct ?? base.bodyFatPct ?? null,
+    inbodyType: rawInbody,
   });
 }
 
