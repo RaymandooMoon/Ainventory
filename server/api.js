@@ -4324,12 +4324,6 @@ export function createApiRouter(options = {}) {
         await ensureLuxuryStreetSeeds(c);
         await ensureUnderwearAndSocksSeeds(c);
         await ensureCyberDemoLookSeeds(c);
-      } else {
-        const hasAny = await db.prepare('SELECT 1 FROM garments WHERE closet_owner = ? LIMIT 1').get(c);
-        if (hasAny) {
-          await ensureNewSubcategoryMaterialSeeds(c);
-          await ensureUnderwearAndSocksSeeds(c);
-        }
       }
     }
 
@@ -5072,11 +5066,6 @@ export function createApiRouter(options = {}) {
     if (closetOwner === 'sample' || closetOwner === 'husband' || closetOwner === 'wife') {
       await ensureNewSubcategoryMaterialSeeds(closetOwner);
       await ensureLuxuryStreetSeeds(closetOwner);
-      await ensureUnderwearAndSocksSeeds(closetOwner);
-    } else if (
-      await db.prepare('SELECT 1 FROM garments WHERE closet_owner = ? LIMIT 1').get(closetOwner)
-    ) {
-      await ensureNewSubcategoryMaterialSeeds(closetOwner);
       await ensureUnderwearAndSocksSeeds(closetOwner);
     }
 

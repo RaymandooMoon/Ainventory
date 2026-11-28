@@ -672,7 +672,8 @@ describe('Google OAuth 2.0 / OIDC (PKCE + ID Token + Account Linking) API Integr
     });
     assert.equal((await capsuleRes2.json()).insertedCount, 0);
 
-    // 5b. Calling /garments/ensure-material-seeds on a personal closet must NOT inject unwanted accessories/underwear
+    // 5b. Calling /garments/ensure-material-seeds, GET /garments, and GET /weather/recommendations
+    // on a personal closet must NEVER inject unwanted accessories/jewelry/underwear
     const autoSeedRes = await fetch(`${baseUrl}/api/garments/ensure-material-seeds`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', Cookie: sessionCookie },
@@ -683,6 +684,35 @@ describe('Google OAuth 2.0 / OIDC (PKCE + ID Token + Account Linking) API Integr
     assert.equal(autoSeedBody.inserted, 0);
     assert.equal(autoSeedBody.skippedPersonalCloset, true);
     assert.equal(autoSeedBody.garments.length, 6);
+
+    const listAfterSeedRes = await fetch(`${baseUrl}/api/garments`, {
+      headers: { Cookie: sessionCookie },
+    });
+    assert.equal(listAfterSeedRes.status, 200);
+    const listAfterSeedBody = await listAfterSeedRes.json();
+    assert.equal(listAfterSeedBody.garments.length, 6);
+    assert.equal(
+      listAfterSeedBody.garments.some(
+        (g: { category?: string }) =>
+          g.category === 'accessory' ||
+          g.category === 'jewelry' ||
+          g.category === 'underwear' ||
+          g.category === 'socks'
+      ),
+      false
+    );
+
+    const weatherRecRes = await fetch(`${baseUrl}/api/weather/recommendations?scenario=mild`, {
+      headers: { Cookie: sessionCookie },
+    });
+    assert.equal(weatherRecRes.status, 200);
+
+    const listAfterWeatherRes = await fetch(`${baseUrl}/api/garments`, {
+      headers: { Cookie: sessionCookie },
+    });
+    assert.equal(listAfterWeatherRes.status, 200);
+    const listAfterWeatherBody = await listAfterWeatherRes.json();
+    assert.equal(listAfterWeatherBody.garments.length, 6);
 
     // 6. Explicit completion & reset returns to photo_capture while preserving genderLocked=true
     const completeRes = await fetch(`${baseUrl}/api/auth/onboarding/complete`, {

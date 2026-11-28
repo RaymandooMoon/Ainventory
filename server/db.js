@@ -1638,7 +1638,16 @@ export async function seedIfEmpty(forceReset = false) {
             notes IN (
               '샘플 체험용 캡슐 아틀리에 아이템',
               '럭셔리 스트릿 · 힙합 캐주얼 캡슐 아이템',
-              '얇고 은은하게 비치는 화이트 실크-코튼 슬립 원피스 — 착용한 속옷 색상과 실루엣의 자연스러운 비침 시뮬레이션용'
+              '얇고 은은하게 비치는 화이트 실크-코튼 슬립 원피스 — 착용한 속옷 색상과 실루엣의 자연스러운 비침 시뮬레이션용',
+              '힙합 새깅 팬츠 스타일링에 최적화된 와이드 화이트 로고 밴드 남성 드로즈',
+              '스트릿·힙합 배기 데님 새깅 연출에 포인트가 되는 클래식 체크 우븐 트렁크',
+              '얇은 화이트 원피스·린넨 슬립 착용 시 속옷선(VPL)과 비침을 최소화하는 레이저컷 심리스',
+              '밝고 얇은 원피스/실크 스커트 착용 시 비침 및 레이스 라인(VPL) 시뮬레이션 확인용 블랙 레이스 세트',
+              '스니커즈·쇼츠·새깅 스트릿 코디와 매치하는 골지 화이트 스트라이프 크루 삭스',
+              '로퍼·메리제인·드레스 슈즈에 은은한 시어 텍스처를 더하는 드레스 삭스',
+              '얇은 화이트 린넨 원단으로 언더웨어 컬러·라인(VPL) 비침 시뮬레이션 테스트에 적합한 썸머 원피스',
+              '오프숄더·슬립·백리스 원피스 착용 시 어깨끈과 등 밴드 노출을 없애주는 스킨톤 스트랩리스 접착 누브라',
+              '타이트한 스커트·슬립 원피스·레깅스 착용 시 힙 속옷선(VPL)을 완벽히 없애는 레이저컷 T팬티'
             )
             OR image_url IN (
               '/seed/studio-hiphop-boxer-briefs.webp',
@@ -1647,6 +1656,7 @@ export async function seedIfEmpty(forceReset = false) {
               '/seed/studio-black-lace-set.webp',
               '/seed/studio-street-crew-socks.webp',
               '/seed/studio-sheer-dress-socks.webp',
+              '/seed/studio-nubra.webp',
               '/seed/studio-thong.webp'
             )
           )

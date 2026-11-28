@@ -255,7 +255,7 @@ export function isBagGarmentItem(item) {
   const sub = String(item.subcategory || '').toLowerCase().trim();
   const name = `${item.name || ''} ${item.name_en || ''}`.toLowerCase();
   if (cat === 'bag' || BAG_SUBCATEGORY_SET.has(sub)) return true;
-  if (cat === 'accessory' && /(백|가방|토트|브리프|클러치|백팩|더플|호보|메신저|bag|tote|briefcase|clutch|backpack|duffel|hobo|messenger|satchel|pouch)/i.test(name)) {
+  if (cat === 'accessory' && /(백|가방|토트|브리프백|브리프케이스|클러치|백팩|더플|호보|메신저|bag|tote|briefcase|clutch|backpack|duffel|hobo|messenger|satchel|pouch)/i.test(name)) {
     return true;
   }
   return false;
@@ -293,7 +293,7 @@ export function inferBagCarrySpec(item) {
       carryStyle = 'crossbody';
     } else if (sub === 'hobo' || /호보|숄더|hobo|shoulder/i.test(name)) {
       carryStyle = 'shoulder';
-    } else if (sub === 'briefcase' || /서류가방|브리프|briefcase|brief bag|attache/i.test(name)) {
+    } else if (sub === 'briefcase' || /서류가방|브리프백|브리프케이스|briefcase|brief bag|attache/i.test(name)) {
       carryStyle = 'hand_only';
     } else if (sub === 'tote' || /토트|쇼퍼|tote|shopper/i.test(name)) {
       carryStyle = 'hand_only';

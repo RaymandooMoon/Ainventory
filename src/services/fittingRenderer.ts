@@ -627,6 +627,26 @@ export function classifyAccessoryOrJewelryPart(
     .toLowerCase();
   const name = String(garment.name || '');
 
+  // Underwear, socks, and core apparel slots must never bleed into accessory/jewelry sub-slots
+  if (
+    isUnderwearGarment(garment) ||
+    isSocksGarment(garment) ||
+    cat === 'underwear' ||
+    cat === 'socks' ||
+    cat === 'top' ||
+    cat === 'tops' ||
+    cat === 'bottom' ||
+    cat === 'bottoms' ||
+    cat === 'outer' ||
+    cat === 'outerwear' ||
+    cat === 'shoes' ||
+    cat === 'footwear' ||
+    cat === 'dress' ||
+    cat === 'onepiece'
+  ) {
+    return null;
+  }
+
   if (isJewelryGarment(garment)) {
     if (sub === 'earring' || /귀걸이|이어링|이어커프|earring|ear\s*cuff/i.test(name)) {
       return 'earring';
@@ -696,7 +716,7 @@ export function classifyAccessoryOrJewelryPart(
       'crossbody',
       'shoulder_bag',
     ].includes(sub) ||
-    /가방|토트|브리프|크로스백|숄더백|백팩|클러치|파우치|서류가방|메신저|더플|위켄더|호보|bag|tote|briefcase|backpack|messenger|clutch|duffel|weekender|hobo|crossbody/i.test(
+    /가방|토트|브리프백|브리프케이스|크로스백|숄더백|백팩|클러치|파우치|서류가방|메신저|더플|위켄더|호보|bag|tote|briefcase|backpack|messenger|clutch|duffel|weekender|hobo|crossbody/i.test(
       name
     )
   ) {

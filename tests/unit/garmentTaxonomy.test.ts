@@ -6,12 +6,17 @@ import {
   LAYERED_10_CATALOG,
   WEAR_SLOTS_11,
   getPersonalColorLabels,
+  isBagGarmentItem,
   resolveMacroPersonalColor,
   resolveManifestSlotAndGlb,
   resolveStudioSeedUrl,
   upgradeStudioSeedToWebp,
 } from '../../src/shared/garmentTaxonomy.js';
-import { ACCESSORY_SUBTREE_SLOTS } from '../../src/services/fittingRenderer.ts';
+import {
+  ACCESSORY_SUBTREE_SLOTS,
+  classifyAccessoryOrJewelryPart,
+  doesGarmentMatchSubSlot,
+} from '../../src/services/fittingRenderer.ts';
 
 describe('garmentTaxonomy 11-slot & seed resolution', () => {
   it('defines 11 canonical wear slots and core categories', () => {
@@ -75,6 +80,39 @@ describe('garmentTaxonomy 11-slot & seed resolution', () => {
     assert.ok(cityNames.includes('서울 마포구 연남동'));
     assert.ok(cityNames.includes('부산 해운대구 우동'));
     assert.ok(cityNames.includes('제주 제주시 애월읍'));
+  });
+
+  it('never classifies underwear briefs or outerwear as bag/accessory slots while preserving briefcases', () => {
+    const laceBriefs = {
+      id: 904,
+      name: '제트 블랙 레이스 브라렛 & 브리프 세트',
+      category: 'underwear',
+      subcategory: 'lace_underwear',
+    };
+    const woolBriefcase = {
+      id: 1099,
+      name: '차콜 메리노 울 펠트 브리프백',
+      category: 'accessory',
+      subcategory: 'briefcase',
+    };
+    const beltedTrench = {
+      id: 201,
+      name: '카멜 벨트 트렌치 코트',
+      category: 'outer',
+      subcategory: 'trench_coat',
+    };
+
+    assert.equal(classifyAccessoryOrJewelryPart(laceBriefs), null);
+    assert.equal(doesGarmentMatchSubSlot(laceBriefs, 'accessory'), false);
+    assert.equal(doesGarmentMatchSubSlot(laceBriefs, 'underwear'), true);
+    assert.equal(isBagGarmentItem(laceBriefs), false);
+
+    assert.equal(classifyAccessoryOrJewelryPart(beltedTrench), null);
+    assert.equal(doesGarmentMatchSubSlot(beltedTrench, 'acc_belt'), false);
+
+    assert.equal(classifyAccessoryOrJewelryPart(woolBriefcase), 'bag');
+    assert.equal(doesGarmentMatchSubSlot(woolBriefcase, 'accessory'), true);
+    assert.equal(isBagGarmentItem(woolBriefcase), true);
   });
 });
 
