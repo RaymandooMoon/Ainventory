@@ -54,6 +54,8 @@ const OTP_TTL_MS = 10 * 60 * 1000;
 const RESEND_COOLDOWN_MS = 60 * 1000;
 const MAX_VERIFY_FAILS = 5;
 const UPSTREAM_TIMEOUT_MS = 26_000;
+const AI_ANALYZE_UPSTREAM_TIMEOUT_MS = 45_000;
+const VTON_UPSTREAM_TIMEOUT_MS = 115_000;
 const NOTIFY_TIMEOUT_MS = 8_000;
 const KV_INDEX_KEY = 'newsletter:index:v1';
 const KV_SUB_PREFIX = 'newsletter:sub:';
@@ -1692,8 +1694,17 @@ async function proxyApiRequest(request, env, fetchImpl) {
     init.body = await request.arrayBuffer();
   }
 
+  const proxyTimeoutMs =
+    incomingUrl.pathname === '/api/vton/synthesize'
+      ? VTON_UPSTREAM_TIMEOUT_MS
+      : incomingUrl.pathname === '/api/auth/onboarding/analyze-photo' ||
+          incomingUrl.pathname === '/api/garments/vision-analyze' ||
+          incomingUrl.pathname === '/api/shopping/analyze'
+        ? AI_ANALYZE_UPSTREAM_TIMEOUT_MS
+        : UPSTREAM_TIMEOUT_MS;
+
   try {
-    const upstreamRes = await fetchWithTimeout(fetchImpl, targetUrl, init, UPSTREAM_TIMEOUT_MS);
+    const upstreamRes = await fetchWithTimeout(fetchImpl, targetUrl, init, proxyTimeoutMs);
     const respHeaders = new Headers(upstreamRes.headers);
     copyMultiSetCookieHeaders(upstreamRes.headers, respHeaders);
     respHeaders.set('Cache-Control', 'no-store');
@@ -1706,10 +1717,17 @@ async function proxyApiRequest(request, env, fetchImpl) {
       status: upstreamRes.status,
       headers: respHeaders,
     });
-  } catch {
+  } catch (err) {
+    const isAbort = err && typeof err === 'object' && err.name === 'AbortError';
     return buildJsonResponse(
-      { ok: false, error: '업스트림 API에 연결할 수 없습니다.', code: 'UPSTREAM_UNAVAILABLE' },
-      503,
+      {
+        ok: false,
+        error: isAbort
+          ? '모델 생성 응답 시간이 초과되었습니다.'
+          : '업스트림 API에 연결할 수 없습니다.',
+        code: isAbort ? 'UPSTREAM_TIMEOUT' : 'UPSTREAM_UNAVAILABLE',
+      },
+      isAbort ? 504 : 503,
       request,
       env
     );

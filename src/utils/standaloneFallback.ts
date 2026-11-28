@@ -1551,10 +1551,7 @@ export async function handleStandaloneApiFallback(
   );
   const isSeededCloset = closet === 'sample' || closet === 'husband' || closet === 'wife';
   const rawCustomForCloset = loadCustomStandaloneGarments().filter((g) => g.closet_owner === closet);
-  const customForCloset =
-    !isSeededCloset && rawCustomForCloset.length > 0
-      ? ensureStandaloneMaterialSeedsForCloset(closet)
-      : rawCustomForCloset;
+  const customForCloset = rawCustomForCloset;
   const seededGarments: GarmentRecord[] = isSeededCloset
     ? [
         ...customForCloset,
@@ -1581,17 +1578,18 @@ export async function handleStandaloneApiFallback(
 
   if (pathname === '/garments/ensure-material-seeds' && method === 'POST') {
     const targetCloset = String(body.closet_owner || activeUser?.defaultCloset || closet);
+    const isBuiltIn =
+      targetCloset === 'sample' || targetCloset === 'husband' || targetCloset === 'wife';
+    if (!isBuiltIn && !body.explicitSeed) {
+      return { ok: true, inserted: 0, insertedCount: 0, skippedPersonalCloset: true, garments: rawCustomForCloset };
+    }
     const beforeLen = loadCustomStandaloneGarments().filter(
       (g) => g.closet_owner === targetCloset
     ).length;
-    const updatedForCloset =
-      targetCloset === 'sample' || targetCloset === 'husband' || targetCloset === 'wife'
-        ? STANDALONE_SAMPLE_GARMENTS.map((g) => ({ ...g, closet_owner: targetCloset }))
-        : ensureStandaloneMaterialSeedsForCloset(targetCloset);
-    const inserted =
-      targetCloset === 'sample' || targetCloset === 'husband' || targetCloset === 'wife'
-        ? 0
-        : Math.max(0, updatedForCloset.length - beforeLen);
+    const updatedForCloset = isBuiltIn
+      ? STANDALONE_SAMPLE_GARMENTS.map((g) => ({ ...g, closet_owner: targetCloset }))
+      : ensureStandaloneMaterialSeedsForCloset(targetCloset);
+    const inserted = isBuiltIn ? 0 : Math.max(0, updatedForCloset.length - beforeLen);
     return { ok: true, inserted, insertedCount: inserted, garments: updatedForCloset };
   }
 

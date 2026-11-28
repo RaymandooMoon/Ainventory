@@ -198,13 +198,17 @@ export default function WardrobeView({
     [filteredGarments, visibleCount]
   );
 
-  // Auto-seed 5 material items when user opens Jewelry or a specific Accessory/Jewelry sub-part that has 0 items
+  // Auto-seed 5 material items ONLY for built-in showcase closets (`sample`, `husband`, `wife`) —
+  // real member personal closets must stay clean until the user adds items explicitly.
   useEffect(() => {
     if (loading) return;
     if (activeCategory !== 'jewelry' && activeCategory !== 'accessory') return;
     if (categoryFilteredGarments.length > 0) return;
 
     const closetKey = activeCloset || 'sample';
+    const isBuiltInShowcaseCloset =
+      closetKey === 'sample' || closetKey === 'husband' || closetKey === 'wife';
+    if (!isBuiltInShowcaseCloset) return;
     const guardKey = `${closetKey}:${activeCategory}:${activeSubPart}`;
     if (ensuredSeedRef.current.has(guardKey)) return;
     ensuredSeedRef.current.add(guardKey);

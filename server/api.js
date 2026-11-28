@@ -4379,13 +4379,30 @@ export function createApiRouter(options = {}) {
         return res.status(writeAuthz.status).json({ error: writeAuthz.error });
       }
     }
+    const isBuiltInSeedCloset =
+      targetCloset === 'sample' || targetCloset === 'husband' || targetCloset === 'wife';
+    const explicitSeed = Boolean(req.body?.explicitSeed);
+
+    if (!isBuiltInSeedCloset && !explicitSeed) {
+      const rows = (
+        await db
+          .prepare('SELECT * FROM garments WHERE closet_owner = ? ORDER BY is_favorite DESC, id DESC')
+          .all(targetCloset)
+      ).map(parseGarmentRow);
+      return res.json({
+        ok: true,
+        inserted: 0,
+        insertedCount: 0,
+        skippedPersonalCloset: true,
+        garments: rows,
+      });
+    }
+
     const insertedCount =
       (await ensureNewSubcategoryMaterialSeeds(targetCloset)) +
       (await ensureLuxuryStreetSeeds(targetCloset)) +
       (await ensureUnderwearAndSocksSeeds(targetCloset)) +
-      (targetCloset === 'sample' || targetCloset === 'husband' || targetCloset === 'wife'
-        ? await ensureCyberDemoLookSeeds(targetCloset)
-        : 0);
+      (isBuiltInSeedCloset ? await ensureCyberDemoLookSeeds(targetCloset) : 0);
     const rows = (
       await db
         .prepare('SELECT * FROM garments WHERE closet_owner = ? ORDER BY is_favorite DESC, id DESC')

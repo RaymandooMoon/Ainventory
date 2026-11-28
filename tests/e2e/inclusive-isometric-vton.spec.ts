@@ -1537,7 +1537,7 @@ test.describe('Zero-Procedural Editorial Flat-Lay Board & 100% Gemini Multimodal
 
     const seedRes = await request.post('/api/garments/ensure-material-seeds', {
       headers: { Authorization: `Bearer ${token}` },
-      data: { closet_owner: freshCloset },
+      data: { closet_owner: freshCloset, explicitSeed: true },
     });
     expect(seedRes.ok()).toBeTruthy();
     const seedJson = await seedRes.json();

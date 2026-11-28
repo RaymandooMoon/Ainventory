@@ -8,6 +8,7 @@ import { computeHeightAwareStageFraming } from '../utils/stageFramingEngine.ts';
 import {
   apiFetch,
   getStoredToken,
+  isCookieSessionActive,
   isSampleDemoMode,
   isStaticStandaloneWithoutApi,
 } from '../utils/api.ts';
@@ -5465,7 +5466,7 @@ function buildVtonRequestAuthHeaders(
   extraHeaders: Record<string, string> = {}
 ): Record<string, string> {
   const headers: Record<string, string> = {};
-  if (isSampleDemoMode() || !getStoredToken()) {
+  if (isSampleDemoMode() || (!getStoredToken() && !isCookieSessionActive())) {
     headers['X-Demo-Mode'] = 'sample';
   }
   return { ...headers, ...extraHeaders };
@@ -6594,6 +6595,7 @@ export async function synthesizeGeminiMultiAngleVton(
             json = await apiFetch<VtonServerResponse>('/vton/synthesize', {
               method: 'POST',
               headers: reqHeaders,
+              timeoutMs: 120_000,
               ...(effectiveSignal ? { signal: effectiveSignal } : {}),
               body: JSON.stringify({
                 mode,
@@ -6662,15 +6664,26 @@ export async function synthesizeGeminiMultiAngleVton(
               serverErr && typeof serverErr === 'object' && 'status' in serverErr
                 ? Number((serverErr as { status?: number }).status)
                 : 0;
+            const isServerTimeout =
+              serverStatus === 408 ||
+              serverStatus === 504 ||
+              Boolean(
+                serverErr &&
+                  typeof serverErr === 'object' &&
+                  'isTimeout' in serverErr &&
+                  (serverErr as { isTimeout?: boolean }).isTimeout
+              );
             json = {
               ok: false,
               fallbackReason: isServerAbort
                 ? 'aborted'
-                : serverStatus === 413
-                  ? 'payload_too_large'
-                  : serverStatus > 0
-                    ? `http_${serverStatus}`
-                    : 'backend_unavailable',
+                : isServerTimeout
+                  ? 'vton_timeout'
+                  : serverStatus === 413
+                    ? 'payload_too_large'
+                    : serverStatus > 0
+                      ? `http_${serverStatus}`
+                      : 'backend_unavailable',
               compositeImageUrl: null,
             };
             rawComposite = null;

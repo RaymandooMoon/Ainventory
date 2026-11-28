@@ -2232,13 +2232,17 @@ export default function OutfitStudioView({
     placeBackdropData.photos,
   ]);
 
-  // Auto-seed 5 material items per newly created sub-slot (including rainy-day umbrellas) when empty
+  // Auto-seed 5 material items ONLY for built-in showcase closets (`sample`, `husband`, `wife`) —
+  // never pollute a real member's personal closet with unrequested accessories or underwear.
   useEffect(() => {
     const needsSubSlotCheck =
       isAccessorySlotKey(activeSlotKey) || isJewelrySlotKey(activeSlotKey);
     if (!needsSubSlotCheck && !isRainyWeatherActive) return;
 
     const closetKey = activeCloset || 'sample';
+    const isBuiltInShowcaseCloset =
+      closetKey === 'sample' || closetKey === 'husband' || closetKey === 'wife';
+    if (!isBuiltInShowcaseCloset) return;
     const checkSlot = isRainyWeatherActive && !needsSubSlotCheck ? 'acc_umbrella' : activeSlotKey;
     const matchingCount = garments.filter((g) => doesGarmentMatchSubSlot(g, checkSlot)).length;
     const umbrellaCount = isRainyWeatherActive

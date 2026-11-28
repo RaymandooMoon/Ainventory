@@ -68,6 +68,13 @@ export function formatStudioStatusMessage(reason: unknown, lang: StudioLang = 'k
   if (code === 'gemini_billing_required') {
     return pick(lang, 'AI 모델 생성 한도가 필요해요', 'AI model generation needs a quota');
   }
+  if (code === 'vton_timeout') {
+    return pick(
+      lang,
+      '모델 생성 시간이 조금 길어지고 있어요 — 다시 입혀보기를 눌러 주세요',
+      'Model generation timed out — tap Try again'
+    );
+  }
   if (code === 'gemini_http_429') {
     return pick(lang, '잠시 후 다시 입혀볼게요', 'We will try the fitting again shortly');
   }
@@ -89,6 +96,14 @@ export function resolveStudioStatusCapsule(
   const message = formatStudioStatusMessage(reason, lang);
   if (reason === 'empty_outfit') {
     return { message, action: null, actionLabel: '', offerSample: false };
+  }
+  if (reason === 'vton_timeout') {
+    return {
+      message,
+      action: 'retry',
+      actionLabel: pick(lang, '다시 입혀보기', 'Try again'),
+      offerSample: false,
+    };
   }
   if (isStudioKeyActionableReason(reason)) {
     return {

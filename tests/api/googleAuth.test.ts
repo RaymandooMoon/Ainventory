@@ -673,6 +673,18 @@ describe('Google OAuth 2.0 / OIDC (PKCE + ID Token + Account Linking) API Integr
     });
     assert.equal((await capsuleRes2.json()).insertedCount, 0);
 
+    // 5b. Calling /garments/ensure-material-seeds on a personal closet must NOT inject unwanted accessories/underwear
+    const autoSeedRes = await fetch(`${baseUrl}/api/garments/ensure-material-seeds`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Cookie: sessionCookie },
+      body: JSON.stringify({}),
+    });
+    assert.equal(autoSeedRes.status, 200);
+    const autoSeedBody = await autoSeedRes.json();
+    assert.equal(autoSeedBody.inserted, 0);
+    assert.equal(autoSeedBody.skippedPersonalCloset, true);
+    assert.equal(autoSeedBody.garments.length, 6);
+
     // 6. Explicit completion & reset returns to photo_capture while preserving genderLocked=true
     const completeRes = await fetch(`${baseUrl}/api/auth/onboarding/complete`, {
       method: 'POST',

@@ -141,6 +141,8 @@ async function requireVtonSessionOrSample(req, res, next) {
              u.default_closet,
              u.height_cm,
              u.weight_kg,
+             u.gender,
+             u.body_fat_pct,
              u.personal_color,
              u.skin_tone_hex,
              u.body_shape,
@@ -312,13 +314,19 @@ export function createVtonRouter(options = {}) {
       return res.status(400).json({ error: modeResult.error });
     }
 
-    // Merge authenticated user's non-gender DB anthropometrics underneath explicit client profile
+    // Merge authenticated user's DB anthropometrics underneath explicit client profile
     const userDefaults = req.vtonAuth.userRow
       ? {
           skinToneHex: req.vtonAuth.userRow.skin_tone_hex ?? undefined,
           personalColor: req.vtonAuth.userRow.personal_color ?? undefined,
           heightCm: req.vtonAuth.userRow.height_cm ?? undefined,
           weightKg: req.vtonAuth.userRow.weight_kg ?? undefined,
+          gender: req.vtonAuth.userRow.gender ?? undefined,
+          bodyFatPct:
+            req.vtonAuth.userRow.body_fat_pct !== null &&
+            req.vtonAuth.userRow.body_fat_pct !== undefined
+              ? Number(req.vtonAuth.userRow.body_fat_pct)
+              : undefined,
           bodyShape: req.vtonAuth.userRow.body_shape ?? undefined,
           handedness: req.vtonAuth.userRow.handedness ?? undefined,
         }

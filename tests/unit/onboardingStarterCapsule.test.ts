@@ -15,9 +15,16 @@ import {
   resolveInitialOnboardingStep,
   resolveOnboardingPresentation,
 } from '../../src/services/onboardingService.ts';
+import { resolveStudioStatusCapsule } from '../../src/services/studioStatusCapsule.ts';
 import { buildCanonicalCharacterIdentityPromptBlock } from '../../src/services/weatherPromptBuilder.ts';
 
 describe('Onboarding 2.1 shared demographics, InBody 2D matrix, starter capsule, and presentation state', () => {
+  it('maps vton_timeout cleanly to retry guidance instead of false AI-fitting-off copy', () => {
+    const capsule = resolveStudioStatusCapsule('vton_timeout', 'ko');
+    assert.equal(capsule.action, 'retry');
+    assert.ok(!capsule.message.includes('꺼져 있어요'));
+    assert.ok(capsule.message.includes('시간'));
+  });
   it('computes demographic default body stats across gender and age groups', () => {
     const male30s = getDefaultBodyStatsForDemographic('male', '30s');
     const female20s = getDefaultBodyStatsForDemographic('female', '20s');

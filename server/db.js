@@ -1625,6 +1625,34 @@ export async function seedIfEmpty(forceReset = false) {
     // Always keep the isolated 'sample' closet populated for read-only Sample Demo mode
     await ensureSampleClosetSeeded();
 
+    // Idempotent surgical cleanup: remove accidentally auto-seeded material accessories, luxury
+    // street seeds, and studio underwear/socks from personal member closets while strictly preserving
+    // user uploads, `[starter_capsule]` onboarding items, and manual sample imports.
+    await db
+      .prepare(`
+        DELETE FROM garments
+        WHERE closet_owner NOT IN ('sample', 'husband', 'wife')
+          AND COALESCE(notes, '') NOT LIKE '[starter_capsule]%'
+          AND COALESCE(notes, '') != '샘플 캡슐에서 가져온 아이템'
+          AND (
+            notes IN (
+              '샘플 체험용 캡슐 아틀리에 아이템',
+              '럭셔리 스트릿 · 힙합 캐주얼 캡슐 아이템',
+              '얇고 은은하게 비치는 화이트 실크-코튼 슬립 원피스 — 착용한 속옷 색상과 실루엣의 자연스러운 비침 시뮬레이션용'
+            )
+            OR image_url IN (
+              '/seed/studio-hiphop-boxer-briefs.webp',
+              '/seed/studio-check-boxers.webp',
+              '/seed/studio-seamless-nude-set.webp',
+              '/seed/studio-black-lace-set.webp',
+              '/seed/studio-street-crew-socks.webp',
+              '/seed/studio-sheer-dress-socks.webp',
+              '/seed/studio-thong.webp'
+            )
+          )
+      `)
+      .run();
+
     // Always ensure RBAC tables/mappings and the dedicated 'site_demo' user exist.
     // Its password is stored exclusively in process.env.SITE_DEMO_PASSWORD (server secret).
     // When SITE_DEMO_PASSWORD is unset, direct password login stays locked (non-matchable sentinel hash),

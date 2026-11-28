@@ -258,6 +258,7 @@ export class ApiError extends Error {
   status?: number;
   data?: Record<string, unknown>;
   isBackendUnavailable?: boolean;
+  isTimeout?: boolean;
 
   constructor(
     message: string,
@@ -265,6 +266,7 @@ export class ApiError extends Error {
       status?: number;
       data?: Record<string, unknown>;
       isBackendUnavailable?: boolean;
+      isTimeout?: boolean;
     }
   ) {
     super(message);
@@ -273,6 +275,9 @@ export class ApiError extends Error {
     if (options?.data !== undefined) this.data = options.data;
     if (options?.isBackendUnavailable !== undefined) {
       this.isBackendUnavailable = options.isBackendUnavailable;
+    }
+    if (options?.isTimeout !== undefined) {
+      this.isTimeout = options.isTimeout;
     }
   }
 }
@@ -430,7 +435,14 @@ async function rawNetworkFetch(
   } else if (token) {
     headers.Authorization = `Bearer ${token}`;
   }
-  const { timeoutMs = 12000, signal: externalSignal, ...fetchInit } = options;
+  const defaultTimeoutMs = normalizedPath.startsWith('/vton/synthesize')
+    ? 120_000
+    : normalizedPath === '/auth/onboarding/analyze-photo' ||
+        normalizedPath === '/garments/vision-analyze' ||
+        normalizedPath === '/shopping/analyze'
+      ? 45_000
+      : 15_000;
+  const { timeoutMs = defaultTimeoutMs, signal: externalSignal, ...fetchInit } = options;
   const controller =
     typeof AbortController !== 'undefined' && timeoutMs > 0 ? new AbortController() : null;
   let didTimeout = false;
@@ -498,18 +510,25 @@ async function rawNetworkFetch(
           })
         );
       }
+      const isVtonGatewayTimeout =
+        normalizedPath.startsWith('/vton/') &&
+        (res.status === 504 || data?.code === 'UPSTREAM_TIMEOUT');
       throw new ApiError(errorMessage, {
         status: res.status,
         data,
-        isBackendUnavailable: res.status === 502 || res.status === 503 || res.status === 504,
+        isTimeout: isVtonGatewayTimeout,
+        isBackendUnavailable:
+          !isVtonGatewayTimeout && (res.status === 502 || res.status === 503 || res.status === 504),
       });
     }
     return data;
   } catch (err) {
     if (didTimeout) {
+      const isVtonCall = normalizedPath.startsWith('/vton/');
       throw new ApiError('서버 응답 시간이 초과되었습니다.', {
-        status: 0,
-        isBackendUnavailable: true,
+        status: isVtonCall ? 408 : 0,
+        isTimeout: true,
+        isBackendUnavailable: !isVtonCall,
       });
     }
     throw err;
