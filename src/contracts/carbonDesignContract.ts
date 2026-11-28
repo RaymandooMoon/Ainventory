@@ -232,6 +232,11 @@ export interface UserProfile {
     completedAt?: string | null;
   };
   emailVerified?: boolean;
+  subscriptionTier?: 'free' | 'premium' | string;
+  isPremium?: boolean;
+  subscriptionSource?: string | null;
+  premiumUpgradedAt?: string | null;
+  cbtFreeUpgradeAvailable?: boolean;
   ageGroup?: string | null;
   age?: number | null;
   heightCm?: number | null;

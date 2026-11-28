@@ -1,0 +1,349 @@
+/* Apple HIG Monochrome Frosted Glass — Variant A 360° Premium & CBT Free Upgrade Modal */
+/* Syncs live with app transparency slider (--hig-nav-bg-opacity, --hig-overlay-blur) and Light/Dark theme. */
+
+.premium-cbt-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 1200;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: max(20px, env(safe-area-inset-top)) 16px max(24px, env(safe-area-inset-bottom));
+  background: rgba(0, 0, 0, 0.34);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+  animation: premiumCbtFadeIn 0.2s ease-out;
+}
+
+@keyframes premiumCbtFadeIn {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+.premium-cbt-sheet {
+  width: 100%;
+  max-width: 408px;
+  border-radius: 24px;
+  padding: 24px 22px 22px;
+  background: rgba(255, 255, 255, clamp(0.76, calc(var(--hig-nav-bg-opacity, 0.84) + 0.08), 0.96));
+  color: #1d1d1f;
+  border: 1px solid rgba(29, 29, 31, 0.12);
+  backdrop-filter: blur(var(--hig-overlay-blur, 28px)) saturate(145%);
+  -webkit-backdrop-filter: blur(var(--hig-overlay-blur, 28px)) saturate(145%);
+  box-shadow:
+    0 24px 64px rgba(0, 0, 0, 0.18),
+    0 2px 8px rgba(0, 0, 0, 0.06);
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  font-variant-numeric: tabular-nums;
+  animation: premiumCbtPopIn 0.24s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+[data-theme='dark'] .premium-cbt-sheet,
+.premium-cbt-backdrop[data-theme='dark'] .premium-cbt-sheet {
+  background: rgba(28, 28, 30, clamp(0.78, calc(var(--hig-nav-bg-opacity, 0.84) + 0.08), 0.96));
+  color: #f5f5f7;
+  border-color: rgba(255, 255, 255, 0.14);
+  box-shadow:
+    0 28px 72px rgba(0, 0, 0, 0.56),
+    inset 0 1px 0 rgba(255, 255, 255, 0.06);
+}
+
+@keyframes premiumCbtPopIn {
+  from {
+    opacity: 0;
+    transform: translateY(10px) scale(0.97);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+.premium-cbt-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.premium-cbt-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 10px;
+  border-radius: 999px;
+  font-size: 11.5px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  background: rgba(29, 29, 31, 0.07);
+  color: #1d1d1f;
+}
+
+[data-theme='dark'] .premium-cbt-pill,
+.premium-cbt-backdrop[data-theme='dark'] .premium-cbt-pill {
+  background: rgba(255, 255, 255, 0.1);
+  color: #f5f5f7;
+}
+
+.premium-cbt-close {
+  width: 34px;
+  height: 34px;
+  border-radius: 999px;
+  border: 1px solid rgba(29, 29, 31, 0.12);
+  background: transparent;
+  color: #6e6e73;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition: background 0.15s ease, color 0.15s ease;
+}
+
+.premium-cbt-close:hover {
+  background: rgba(29, 29, 31, 0.06);
+  color: #1d1d1f;
+}
+
+[data-theme='dark'] .premium-cbt-close,
+.premium-cbt-backdrop[data-theme='dark'] .premium-cbt-close {
+  border-color: rgba(255, 255, 255, 0.14);
+  color: #a1a1a6;
+}
+
+[data-theme='dark'] .premium-cbt-close:hover,
+.premium-cbt-backdrop[data-theme='dark'] .premium-cbt-close:hover {
+  background: rgba(255, 255, 255, 0.1);
+  color: #f5f5f7;
+}
+
+.premium-cbt-icon-ring {
+  width: 48px;
+  height: 48px;
+  border-radius: 14px;
+  background: rgba(29, 29, 31, 0.06);
+  border: 1px solid rgba(29, 29, 31, 0.1);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: #1d1d1f;
+}
+
+[data-theme='dark'] .premium-cbt-icon-ring,
+.premium-cbt-backdrop[data-theme='dark'] .premium-cbt-icon-ring {
+  background: rgba(255, 255, 255, 0.08);
+  border-color: rgba(255, 255, 255, 0.14);
+  color: #f5f5f7;
+}
+
+.premium-cbt-title {
+  margin: 0;
+  font-size: 19px;
+  font-weight: 700;
+  line-height: 1.34;
+  letter-spacing: -0.025em;
+}
+
+.premium-cbt-desc {
+  margin: 0;
+  font-size: 13.5px;
+  line-height: 1.56;
+  color: #6e6e73;
+  letter-spacing: -0.01em;
+}
+
+[data-theme='dark'] .premium-cbt-desc,
+.premium-cbt-backdrop[data-theme='dark'] .premium-cbt-desc {
+  color: #a1a1a6;
+}
+
+.premium-cbt-offer-card {
+  padding: 14px 16px;
+  border-radius: 16px;
+  background: rgba(29, 29, 31, 0.055);
+  border: 1px solid rgba(29, 29, 31, 0.1);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+[data-theme='dark'] .premium-cbt-offer-card,
+.premium-cbt-backdrop[data-theme='dark'] .premium-cbt-offer-card {
+  background: rgba(255, 255, 255, 0.075);
+  border-color: rgba(255, 255, 255, 0.12);
+}
+
+.premium-cbt-offer-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.premium-cbt-free-tag {
+  font-size: 11.5px;
+  font-weight: 700;
+  padding: 2px 9px;
+  border-radius: 999px;
+  background: #1d1d1f;
+  color: #ffffff;
+}
+
+[data-theme='dark'] .premium-cbt-free-tag,
+.premium-cbt-backdrop[data-theme='dark'] .premium-cbt-free-tag {
+  background: #f5f5f7;
+  color: #111113;
+}
+
+.premium-cbt-offer-sub {
+  font-size: 12.5px;
+  line-height: 1.5;
+  color: #6e6e73;
+}
+
+[data-theme='dark'] .premium-cbt-offer-sub,
+.premium-cbt-backdrop[data-theme='dark'] .premium-cbt-offer-sub {
+  color: #a1a1a6;
+}
+
+.premium-cbt-error {
+  margin: 0;
+  font-size: 12.5px;
+  color: #b42318;
+  background: rgba(180, 35, 24, 0.08);
+  padding: 8px 12px;
+  border-radius: 10px;
+}
+
+[data-theme='dark'] .premium-cbt-error,
+.premium-cbt-backdrop[data-theme='dark'] .premium-cbt-error {
+  color: #ff9f96;
+  background: rgba(255, 100, 90, 0.14);
+}
+
+.premium-cbt-actions {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 2px;
+}
+
+.premium-cbt-btn-primary {
+  min-height: 48px;
+  padding: 0 16px;
+  border-radius: 14px;
+  border: 0;
+  background: #1d1d1f;
+  color: #ffffff;
+  font-size: 14px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  transition: opacity 0.16s ease, transform 0.16s ease;
+}
+
+.premium-cbt-btn-primary:hover:not(:disabled) {
+  opacity: 0.9;
+}
+
+.premium-cbt-btn-primary:active:not(:disabled) {
+  transform: scale(0.99);
+}
+
+.premium-cbt-btn-primary:disabled {
+  opacity: 0.55;
+  cursor: wait;
+}
+
+[data-theme='dark'] .premium-cbt-btn-primary,
+.premium-cbt-backdrop[data-theme='dark'] .premium-cbt-btn-primary {
+  background: #f5f5f7;
+  color: #111113;
+}
+
+.premium-cbt-btn-secondary {
+  min-height: 44px;
+  padding: 0 14px;
+  border-radius: 14px;
+  border: 1px solid rgba(29, 29, 31, 0.12);
+  background: rgba(29, 29, 31, 0.05);
+  color: #1d1d1f;
+  font-size: 13.5px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background 0.15s ease;
+}
+
+.premium-cbt-btn-secondary:hover:not(:disabled) {
+  background: rgba(29, 29, 31, 0.09);
+}
+
+[data-theme='dark'] .premium-cbt-btn-secondary,
+.premium-cbt-backdrop[data-theme='dark'] .premium-cbt-btn-secondary {
+  border-color: rgba(255, 255, 255, 0.14);
+  background: rgba(255, 255, 255, 0.07);
+  color: #f5f5f7;
+}
+
+[data-theme='dark'] .premium-cbt-btn-secondary:hover:not(:disabled),
+.premium-cbt-backdrop[data-theme='dark'] .premium-cbt-btn-secondary:hover:not(:disabled) {
+  background: rgba(255, 255, 255, 0.12);
+}
+
+.premium-cbt-footnote {
+  margin: 0;
+  text-align: center;
+  font-size: 11.5px;
+  line-height: 1.45;
+  color: #6e6e73;
+}
+
+[data-theme='dark'] .premium-cbt-footnote,
+.premium-cbt-backdrop[data-theme='dark'] .premium-cbt-footnote {
+  color: #a1a1a6;
+}
+
+/* Compact monochrome 360° trigger chip inside Studio angle dock */
+.studio-angle-360-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 26px;
+  padding: 0 9px;
+  border-radius: 999px;
+  border: 1px solid rgba(29, 29, 31, 0.16);
+  background: rgba(255, 255, 255, 0.86);
+  color: #1d1d1f;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  cursor: pointer;
+  transition: transform 0.15s ease, opacity 0.15s ease;
+}
+
+.studio-angle-360-chip:hover:not(:disabled) {
+  transform: translateY(-0.5px);
+}
+
+.studio-angle-360-chip:disabled {
+  opacity: 0.72;
+  cursor: wait;
+}
+
+[data-theme='dark'] .studio-angle-360-chip,
+.studio-2d-vton-viewer[data-stage-theme='dark'] .studio-angle-360-chip {
+  border-color: rgba(255, 255, 255, 0.2);
+  background: rgba(28, 28, 30, 0.86);
+  color: #f5f5f7;
+}

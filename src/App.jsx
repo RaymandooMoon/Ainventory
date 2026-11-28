@@ -78,6 +78,8 @@ import {
 } from './utils/themeTransition.ts';
 import LoginPortalParticleWave from './components/auth/LoginPortalParticleWave.tsx';
 import OnboardingResumeBanner from './components/onboarding/OnboardingResumeBanner.tsx';
+import PremiumCbtUpgradeModal from './components/common/PremiumCbtUpgradeModal.tsx';
+import { CBT_FREE_UPGRADE_COPY, hasPremiumFeatureAccess } from './shared/premiumFeatures.js';
 import {
   clearOnboardingStarterCapsule,
   resetOnboardingFlow,
@@ -235,6 +237,9 @@ export default function App() {
   const [megascansLabOpen, setMegascansLabOpen] = useState(false);
   const [sampleImportOpen, setSampleImportOpen] = useState(false);
   const [permissionDeniedDetail, setPermissionDeniedDetail] = useState(null);
+  const [premiumPrompt, setPremiumPrompt] = useState(null);
+  const [upgradingPremium, setUpgradingPremium] = useState(false);
+  const [premiumUpgradeError, setPremiumUpgradeError] = useState(null);
 
   const [lang, setLang] = useState(() => getStoredLang());
   const langRef = useRef(lang);
@@ -1502,6 +1507,78 @@ export default function App() {
     setSampleImportOpen(false);
   }, []);
 
+  const handleRequestPremiumFeature = useCallback(
+    (featureKey, onUnlocked) => {
+      if (hasPremiumFeatureAccess(user)) {
+        onUnlocked?.();
+        return true;
+      }
+      setPremiumUpgradeError(null);
+      setPremiumPrompt({
+        featureKey: String(featureKey || 'general'),
+        onUnlocked: typeof onUnlocked === 'function' ? onUnlocked : null,
+      });
+      return false;
+    },
+    [user]
+  );
+
+  const handleClosePremiumPrompt = useCallback(() => {
+    if (upgradingPremium) return;
+    setPremiumUpgradeError(null);
+    setPremiumPrompt(null);
+  }, [upgradingPremium]);
+
+  const handleConfirmCbtPremiumUpgrade = useCallback(async () => {
+    if (upgradingPremium) return;
+    setUpgradingPremium(true);
+    setPremiumUpgradeError(null);
+    const pendingCallback = premiumPrompt?.onUnlocked || null;
+    try {
+      const res = await apiFetch('/auth/cbt-upgrade-premium', {
+        method: 'POST',
+        body: JSON.stringify({}),
+      });
+      if (res?.user) {
+        setUser((prev) => ({ ...(prev || {}), ...res.user }));
+      } else {
+        setUser((prev) =>
+          prev
+            ? {
+                ...prev,
+                subscriptionTier: 'premium',
+                isPremium: true,
+                subscriptionSource: 'cbt_free',
+              }
+            : prev
+        );
+      }
+      setPremiumPrompt(null);
+      showToast(
+        lang === 'en'
+          ? CBT_FREE_UPGRADE_COPY.upgradedToastEn
+          : CBT_FREE_UPGRADE_COPY.upgradedToastKo
+      );
+      if (pendingCallback) {
+        setTimeout(() => {
+          pendingCallback();
+        }, 40);
+      }
+    } catch (err) {
+      const msg =
+        err instanceof Error && err.message
+          ? err.message
+          : tx(
+              lang,
+              '업그레이드 처리 중 잠시 오류가 발생했어요. 다시 시도해 주세요.',
+              'Could not complete the upgrade right now. Please try again.'
+            );
+      setPremiumUpgradeError(msg);
+    } finally {
+      setUpgradingPremium(false);
+    }
+  }, [lang, premiumPrompt, showToast, upgradingPremium]);
+
   if (!authReady) {
     return <div className="hig-boot-screen" aria-busy="true" />;
   }
@@ -1641,6 +1718,7 @@ export default function App() {
               onOpenAccount={handleOpenAccountSheet}
               onSelectGarment={handleOpenGarmentDetail}
               onGarmentRegistered={handleGarmentRegistered}
+              onRequestPremiumFeature={handleRequestPremiumFeature}
               showToast={showToast}
             />
           )}
@@ -1665,6 +1743,7 @@ export default function App() {
               onConsumePreEquipped={handleConsumePreEquipped}
               onClosetUpdated={handleClosetUpdated}
               onNavigateTab={navigateTab}
+              onRequestPremiumFeature={handleRequestPremiumFeature}
               showToast={showToast}
             />
           )}
@@ -1681,6 +1760,7 @@ export default function App() {
               onOpenAccount={handleOpenAccountSheet}
               refreshKey={refreshKey}
               onClosetUpdated={handleClosetUpdated}
+              onRequestPremiumFeature={handleRequestPremiumFeature}
               showToast={showToast}
             />
           )}
@@ -1698,6 +1778,7 @@ export default function App() {
               onToggleTheme={handleToggleTheme}
               onOpenAccount={handleOpenAccountSheet}
               onSelectGarment={handleOpenGarmentDetail}
+              onRequestPremiumFeature={handleRequestPremiumFeature}
             />
           )}
 
@@ -1737,6 +1818,7 @@ export default function App() {
             onUpdated={handleGarmentUpdated}
             onDeleted={handleGarmentDeleted}
             onTryInOutfits={handleTryInOutfits}
+            onRequestPremiumFeature={handleRequestPremiumFeature}
             showToast={showToast}
           />
         </Suspense>
@@ -1777,6 +1859,7 @@ export default function App() {
             onOpenSampleImport={handleOpenSampleImport}
             onOpenAdminPage={handleOpenAdminPage}
             onOpenMegascansLab={canOpenMegascansLab ? handleOpenMegascansLab : undefined}
+            onRequestPremiumFeature={handleRequestPremiumFeature}
             onLogout={handleLogout}
             onAccountDeleted={handleAccountDeleted}
           />
@@ -1809,6 +1892,17 @@ export default function App() {
         user={user}
         lang={lang}
         onClose={() => setPermissionDeniedDetail(null)}
+      />
+
+      <PremiumCbtUpgradeModal
+        open={Boolean(premiumPrompt)}
+        featureKey={premiumPrompt?.featureKey || 'general'}
+        lang={lang}
+        theme={resolvedTheme}
+        upgrading={upgradingPremium}
+        errorMessage={premiumUpgradeError}
+        onConfirmUpgrade={handleConfirmCbtPremiumUpgrade}
+        onClose={handleClosePremiumPrompt}
       />
         </div>
       )}

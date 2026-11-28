@@ -62,6 +62,7 @@ function ItemDetailContent({
   onUpdated,
   onDeleted,
   onTryInOutfits,
+  onRequestPremiumFeature,
   showToast,
 }) {
   const initialDisplayName = localizeGarmentName(garment.name || '', lang);
@@ -805,6 +806,10 @@ function ItemDetailContent({
                 data-open-nearby-care-map="true"
                 onClick={() => {
                   triggerHaptic('selection');
+                  if (onRequestPremiumFeature) {
+                    onRequestPremiumFeature('smart_care', () => setCareMapOpen(true));
+                    return;
+                  }
                   setCareMapOpen(true);
                 }}
                 className="min-h-[42px] px-3 py-2 rounded-xl border border-black/15 dark:border-white/15 text-xs font-semibold flex items-center justify-center gap-1.5 hover:bg-black/5 dark:hover:bg-white/10 transition-colors"
@@ -903,6 +908,7 @@ export default function ItemDetailSheet({
   onUpdated,
   onDeleted,
   onTryInOutfits,
+  onRequestPremiumFeature,
   showToast,
 }) {
   if (!open || !garment) return null;
@@ -929,6 +935,7 @@ export default function ItemDetailSheet({
         onUpdated={onUpdated}
         onDeleted={onDeleted}
         onTryInOutfits={onTryInOutfits}
+        onRequestPremiumFeature={onRequestPremiumFeature}
         showToast={showToast}
       />
     </ResponsiveSheetModal>
