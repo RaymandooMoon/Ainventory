@@ -649,5 +649,32 @@
       "syncedAt": "2026-11-28T17:26:23.388591+00:00"
     }
   },
-  "updatedAt": "2026-11-28T17:31:36.619849+00:00"
+  "updatedAt": "2026-11-28T17:31:36.619849+00:00",
+  "competitiveRebuildAB": {
+    "generatedAt": "2026-11-28T18:31:46.918288+00:00",
+    "designSystem": "assets/343642396407500201",
+    "status": "AWAITING_USER_SELECTION",
+    "screens": [
+      {
+        "slug": "ir-comp-a-s17-vs-pp03",
+        "dir": "A",
+        "label": "A안 · 8각도 레이더 대비 + 5열 브랜드 로고 비교 매트릭스",
+        "screenId": "c6b9424607d94fac9bd3fa83f2535922",
+        "name": "projects/17500831115017553962/screens/c6b9424607d94fac9bd3fa83f2535922",
+        "title": "[Slide 17] Competitive Landscape — 기존 AI 피팅의 한계를 넘어선 올인원 옷장 (OLED Keynote)",
+        "width": "2560",
+        "height": "2048"
+      },
+      {
+        "slug": "ir-comp-b-s17-vs-pp03",
+        "dir": "B",
+        "label": "B안 · 2x2 시장 공백 맵 + Doppl 교훈(좌) × 5대 경쟁 우위 카드(우)",
+        "screenId": "10fc6c9cd74d4179abe31ba315290363",
+        "name": "projects/17500831115017553962/screens/10fc6c9cd74d4179abe31ba315290363",
+        "title": "[Slide 17] Competitive Landscape — 기존 피팅 앱의 한계와 iNVTRY 5대 우위 (OLED Keynote)",
+        "width": "2560",
+        "height": "2048"
+      }
+    ]
+  }
 }

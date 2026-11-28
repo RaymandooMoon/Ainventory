@@ -16,17 +16,17 @@
     '[data-i18n-rich="s03-h2"]':
       'From Shopping to Resale in <span class="serif-accent">One Digital Closet</span>',
     '[data-i18n-rich="s04-h2"]':
-      '<span class="serif-accent">6 Everyday Friction Points</span> in Getting Dressed',
+      '<span class="serif-accent">6 Everyday Painpoints</span> in Getting Dressed',
     '[data-i18n-rich="s04a-h2"]':
       'In-Store Duplicate Buys &amp; <span class="serif-accent">Online Apparel Return Losses</span>',
     '[data-i18n-rich="s04b-h2"]':
       '8 AI Try-On Apps Tested, <span class="serif-accent">0 Multi-Angle</span>',
     '[data-i18n-rich="s04c-h2"]':
-      'Morning Outfit Stress &amp; <span class="serif-accent">Face / Home Photo Leak Fear</span>',
+      'Morning Outfit Stress &amp; <span class="serif-accent">Personal Photo / GPS Exposure</span>',
     '[data-i18n-rich="s04d-h2"]':
       'Care &amp; Resale Hassle × <span class="serif-accent">EU Apparel Waste Ban</span>',
     '[data-i18n-rich="s05-h2"]':
-      '6 Everyday Pains, <span class="serif-accent">Solved in iNVTRY</span>',
+      '6 Everyday Painpoints, <span class="serif-accent">Solved in iNVTRY</span>',
     '[data-i18n-rich="s06-h2"]':
       '<span class="serif-accent">6 Everyday Use Cases</span>',
     '[data-i18n-rich="s07-h2"]':
@@ -2162,6 +2162,39 @@
     '팀 및 보안 계획 — 1인 풀스택 실행력과 출시 전 보안 준비': 'Team & Security — Solo full-stack delivery & pre-launch hardening',
     '03 · 수익성 검증 · 시드 준비': '03 · Margin Proof · Seed Ready',
     '수익성 검증 · 시드 라운드 준비': 'Unit margin validation · Seed round prep',
+    // v5.4b Empty-space fill + Painpoint naming + Privacy copy refinement + Slide 10 1:1 solution mapping
+    '04 · Painpoint 개요 — 옷장에서 매일 겪는 6가지 Painpoint': '04 · Painpoints — 6 Everyday Wardrobe Painpoints',
+    '05 · Painpoint 01 + 02 — 매장 중복 구매 · 온라인 반품': '05 · Painpoints 01 + 02 — In-Store Duplicates & Online Returns',
+    '06 · Painpoint 03 — 기존 AI 피팅 앱의 한계': '06 · Painpoint 03 — Limits of Existing AI Try-On Apps',
+    '07 · Painpoint 04 + 05 — 아침 코디 피로 · 개인 사진 · 위치정보 노출': '07 · Painpoints 04 + 05 — Morning Stress & Photo/GPS Exposure',
+    '08 · Painpoint 06 — 세탁·중고 판매 번거로움 · EU 규제': '08 · Painpoint 06 — Care/Resale Hassle & EU Ban',
+    '09 · Solution — 6가지 Painpoint, iNVTRY 하나로': '09 · Solution — 6 Painpoints, Solved in iNVTRY',
+    '6가지 Painpoint와 근거': '6 Painpoints & Evidence',
+    'PART 01 · Painpoint 개요': 'PART 01 · PAINPOINTS OVERVIEW',
+    '개인 사진 · 위치 노출': 'Personal Photo & GPS Exposure',
+    'PART 01 · Painpoint 01 + 02 · 근거': 'PART 01 · PAINPOINT 01 + 02 · EVIDENCE',
+    '번거로운 반품 뒤 재구매 포기': 'Stop buying after frustrating return',
+    'PART 01 · Painpoint 03 · 근거': 'PART 01 · PAINPOINT 03 · EVIDENCE',
+    'PART 01 · Painpoint 04 + 05 · 근거': 'PART 01 · PAINPOINT 04 + 05 · EVIDENCE',
+    '05 · 개인 사진 · 위치정보 노출': '05 · Personal Photo & GPS Exposure',
+    '기존 앱의 개인 사진 · 위치정보 외부 전송 경로': 'How existing apps send personal photos & GPS to cloud servers',
+    'PART 01 · Painpoint 06 · 근거': 'PART 01 · PAINPOINT 06 · EVIDENCE',
+    'Laitala ’14 · 조기 방치 의류': 'Laitala ’14 · Discarded early',
+    '안 입는 옷 중 재사용 가능': 'Unworn yet still wearable',
+    'Vermeyen ’25 · 양호한 상태': 'Vermeyen ’25 · Good condition',
+    'PART 02 · 서비스 흐름 · 6 Painpoints 해결': 'PART 02 · USER JOURNEY · SOLVING ALL 6 PAINPOINTS',
+    'Painpoint 01 해결': 'Solves PP 01',
+    '매장에서 내 옷을 바로 확인해 비슷한 옷 중복 구매를 예방합니다': 'Check your closet in-store to prevent duplicate buys',
+    'Painpoint 05 해결': 'Solves PP 05',
+    '방 배경과 위치정보를 폰에서 지워 개인 사진 노출 없이 옷만 정리합니다': 'Wipes room BG & GPS on-device for safe closet intake',
+    'Painpoint 02·04 해결': 'Solves PP 02·04',
+    '날씨·장소에 맞춰 내 옷으로 미리 입어봐 아침 고민과 반품을 줄입니다': 'Preview outfits for live weather to cut stress & returns',
+    'Painpoint 03 해결': 'Solves PP 03',
+    '앞·옆·뒤 8각도 겹쳐 입기를 기록해 정면 1벌 피팅의 한계를 넘습니다': 'Log 8-angle layered looks beyond 0° single-item limits',
+    'Painpoint 06 해결': 'Solves PP 06',
+    '소재별 세탁 안내와 가까운 세탁소를 연결해 잘못된 세탁 손상을 막습니다': 'Pairs fabric care with nearby cleaners to avoid damage',
+    '보유·세탁 이력을 그대로 담아 재촬영·실측 없이 바로 팔고 기부합니다': 'Attach wear & care logs to resell or donate without reshooting',
+    '서비스 흐름 — 6가지 Painpoint를 쇼핑부터 판매까지 단계별로 해결합니다 (출시 · 베타 · 개발 예정 구분)': 'User Journey — Solves all 6 Painpoints step by step from shopping to resale (Live · Beta · Planned)',
   };
 
   const ATTR_EN = {

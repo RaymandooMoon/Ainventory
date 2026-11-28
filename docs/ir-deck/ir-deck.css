@@ -1995,18 +1995,55 @@ html, body {
 }
 
 .s06-cap {
-  padding: 10px 14px;
+  padding: 8px 13px 9px;
   display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
+  flex-direction: column;
+  gap: 3.5px;
   background: var(--bg-surface);
   border-top: 1px solid var(--hairline);
 }
 
+.s06-cap-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  min-width: 0;
+}
+
 .s06-cap-title {
-  font-size: 13.5px;
-  font-weight: 720;
+  font-size: 13px;
+  font-weight: 740;
+  color: var(--ink-primary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.s06-pp-pill {
+  padding: 2px 7px;
+  border-radius: 999px;
+  font-family: var(--font-mono);
+  font-size: 9.2px;
+  font-weight: 750;
+  white-space: nowrap;
+  flex-shrink: 0;
+  background: var(--accent-live-soft);
+  color: var(--accent-live);
+  border: 1px solid rgba(52, 211, 153, 0.32);
+}
+
+.s06-pp-pill--gold {
+  background: var(--accent-gold-soft);
+  color: var(--accent-gold);
+  border-color: var(--hairline-gold);
+}
+
+.s06-cap-sol {
+  font-size: 10.6px;
+  line-height: 1.34;
+  color: var(--ink-secondary);
+  font-weight: 520;
 }
 
 /* ============================================================================
@@ -7975,8 +8012,8 @@ html, body {
 
 .ppb-hero-strip {
   display: grid;
-  grid-template-columns: 142px minmax(0, 1fr) minmax(0, 1fr);
-  gap: 9px;
+  grid-template-columns: 160px minmax(0, 1fr) minmax(0, 1fr);
+  gap: 10px;
   align-items: stretch;
   flex: none;
 }
@@ -7987,7 +8024,7 @@ html, body {
   overflow: hidden;
   border: 1px solid var(--hairline-strong);
   background: #0a0b0e;
-  height: 92px;
+  height: 108px;
 }
 
 .ppb-clay-thumb img {
@@ -8001,16 +8038,16 @@ html, body {
   background: var(--bg-recessed);
   border: 1px solid var(--hairline);
   border-radius: 10px;
-  padding: 10px 12px;
+  padding: 10px 13px;
   display: flex;
   flex-direction: column;
   justify-content: center;
-  gap: 3px;
+  gap: 4px;
   min-width: 0;
 }
 
 .ppb-kpi-lbl {
-  font-size: 10px;
+  font-size: 10.5px;
   font-weight: 650;
   color: var(--ink-muted);
   white-space: nowrap;
@@ -8021,7 +8058,7 @@ html, body {
 .ppb-kpi-val {
   font-family: var(--font-mono);
   font-variant-numeric: tabular-nums;
-  font-size: 24px;
+  font-size: 25.5px;
   font-weight: 800;
   letter-spacing: -0.025em;
   line-height: 1.05;
@@ -8033,7 +8070,7 @@ html, body {
 .ppb-kpi-val.gold-accent { color: var(--accent-gold); }
 
 .ppb-kpi-sub {
-  font-size: 10px;
+  font-size: 10.5px;
   color: var(--ink-secondary);
   white-space: nowrap;
   overflow: hidden;
@@ -8046,9 +8083,9 @@ html, body {
   background: var(--bg-recessed);
   border: 1px solid var(--hairline);
   border-radius: 11px;
-  padding: 10px 12px;
+  padding: 8px 12px;
   display: flex;
-  align-items: center;
+  align-items: stretch;
   justify-content: center;
 }
 
@@ -8071,7 +8108,7 @@ html, body {
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  padding: 8px 10px;
+  padding: 9px 11px;
   border-radius: 9px;
   background: var(--bg-recessed);
   border: 1px solid var(--hairline);
@@ -8081,19 +8118,19 @@ html, body {
 .ppb-logo-brand {
   display: inline-flex;
   align-items: center;
-  gap: 7px;
+  gap: 8px;
   min-width: 0;
 }
 
 .ppb-monogram {
-  width: 24px;
-  height: 24px;
+  width: 26px;
+  height: 26px;
   border-radius: 6px;
   display: inline-flex;
   align-items: center;
   justify-content: center;
   font-family: var(--font-mono);
-  font-size: 9.5px;
+  font-size: 10px;
   font-weight: 800;
   letter-spacing: -0.02em;
   flex-shrink: 0;
@@ -8119,7 +8156,7 @@ html, body {
 :root[data-theme='light'] .ppb-monogram--violet { color: #6d28d9; }
 
 .ppb-brand-name {
-  font-size: 11.5px;
+  font-size: 12px;
   font-weight: 700;
   color: var(--ink-primary);
   white-space: nowrap;
@@ -8128,9 +8165,9 @@ html, body {
 }
 
 .ppb-flag {
-  padding: 2.5px 7px;
+  padding: 3px 7.5px;
   border-radius: 6px;
-  font-size: 9.5px;
+  font-size: 10px;
   font-weight: 700;
   white-space: nowrap;
   flex-shrink: 0;
