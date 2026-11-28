@@ -5166,24 +5166,24 @@ html, body {
 }
 
 .s14-specs-hero {
-  flex: 1.05 1 0;
-  min-height: 200px;
+  flex: 0.92 1 0;
+  min-height: 175px;
 }
 
 .s14-tiers-panel {
-  flex: 0.95 1 0;
-  padding: 11px 13px;
+  flex: 1.08 1 0;
+  padding: 9px 12px;
   display: flex;
   flex-direction: column;
   justify-content: space-between;
-  gap: 6px;
+  gap: 4px;
   min-height: 0;
 }
 
 .s14-tiers-panel .s14-tier {
-  padding: 6px 10px;
-  grid-template-columns: 112px 1fr;
-  gap: 10px;
+  padding: 4.5px 9px;
+  grid-template-columns: 118px 1fr;
+  gap: 8px;
 }
 
 /* Slide 15 — 3 Large Visual Acquisition Channel Cards */
@@ -7724,6 +7724,663 @@ html, body {
 }
 :root[data-layout='mobile'] .arch7-compare-box {
   width: 100%;
+  height: 150px;
+}
+
+/* ============================================================================
+ * Slides 04-08 — Painpoints B-Direction (Slide 10 Clay Dioramas + Brand Logo Wall)
+ * ============================================================================ */
+
+/* --- Slide 04: 3x2 Clay Storyboard x Big-Number Cards (matches Slide 10 rhythm) --- */
+.ppb-s04-grid {
+  flex: 1 1 auto;
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-rows: repeat(2, minmax(0, 1fr));
+  gap: 14px;
+  min-height: 0;
+}
+
+.ppb-s04-card {
+  position: relative;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  cursor: pointer;
+  transition: transform 180ms ease, border-color 180ms ease, box-shadow 180ms ease;
+}
+
+.ppb-s04-card:hover,
+.ppb-s04-card:focus-visible {
+  transform: translateY(-2px);
+  border-color: var(--hairline-gold);
+  box-shadow: 0 12px 28px rgba(0, 0, 0, 0.28);
+  outline: none;
+}
+
+.ppb-s04-art {
+  position: relative;
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: hidden;
+  background: #0a0b0e;
+}
+
+.ppb-s04-art img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+  transition: transform 320ms ease;
+}
+
+.ppb-s04-card:hover .ppb-s04-art img {
+  transform: scale(1.03);
+}
+
+.ppb-s04-art::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(
+    180deg,
+    rgba(5, 5, 8, 0.34) 0%,
+    rgba(5, 5, 8, 0.04) 42%,
+    rgba(5, 5, 8, 0.62) 100%
+  );
+  pointer-events: none;
+}
+
+.ppb-s04-top {
+  position: absolute;
+  top: 9px;
+  left: 10px;
+  right: 10px;
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.ppb-s04-num {
+  padding: 2.5px 8px;
+  border-radius: 999px;
+  background: rgba(5, 5, 8, 0.78);
+  color: #f5f5f7;
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+}
+
+.ppb-s04-stat-pill {
+  padding: 3px 9px;
+  border-radius: 999px;
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  font-size: 12px;
+  font-weight: 800;
+  letter-spacing: -0.01em;
+  background: rgba(12, 12, 16, 0.86);
+  color: #f87171;
+  border: 1px solid rgba(248, 113, 113, 0.42);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+}
+
+.ppb-s04-stat-pill--gold {
+  color: #e8cda0;
+  border-color: rgba(214, 184, 137, 0.48);
+}
+
+.ppb-s04-cap {
+  padding: 10px 13px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  background: var(--bg-surface);
+  border-top: 1px solid var(--hairline);
+}
+
+.ppb-s04-title-wrap {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+}
+
+.ppb-s04-ico {
+  width: 22px;
+  height: 22px;
+  border-radius: 6px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  background: var(--accent-danger-soft);
+  color: var(--accent-danger);
+  border: 1px solid rgba(248, 113, 113, 0.28);
+}
+
+.ppb-s04-ico--gold {
+  background: var(--accent-gold-soft);
+  color: var(--accent-gold);
+  border-color: var(--hairline-gold);
+}
+
+.ppb-s04-ico svg {
+  width: 13px;
+  height: 13px;
+}
+
+.ppb-s04-title {
+  font-size: 13.5px;
+  font-weight: 740;
+  color: var(--ink-primary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.ppb-s04-sub {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-weight: 600;
+  color: var(--ink-muted);
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+/* --- Slides 05 & 07: B-Direction Dual Split + Clay Diorama + 2x2 Brand Logo Tiles --- */
+.ppb-dual-grid {
+  flex: 1 1 auto;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px;
+  min-height: 0;
+}
+
+.ppb-dual-col {
+  display: flex;
+  flex-direction: column;
+  gap: 11px;
+  padding: 14px 16px 13px;
+  min-height: 0;
+  min-width: 0;
+}
+
+.ppb-col-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding-bottom: 8px;
+  border-bottom: 1px solid var(--hairline);
+  flex: none;
+}
+
+.ppb-col-head-l {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.ppb-head-ico {
+  width: 26px;
+  height: 26px;
+  border-radius: 7px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  background: var(--accent-danger-soft);
+  color: var(--accent-danger);
+  border: 1px solid rgba(248, 113, 113, 0.3);
+}
+
+.ppb-head-ico--gold {
+  background: var(--accent-gold-soft);
+  color: var(--accent-gold);
+  border-color: var(--hairline-gold);
+}
+
+.ppb-head-ico svg {
+  width: 14px;
+  height: 14px;
+}
+
+.ppb-col-title {
+  font-size: 14.5px;
+  font-weight: 760;
+  color: var(--ink-primary);
+  white-space: nowrap;
+}
+
+.ppb-src-pill {
+  font-family: var(--font-mono);
+  font-size: 9.5px;
+  font-weight: 700;
+  color: var(--ink-muted);
+  padding: 2.5px 8px;
+  border-radius: 999px;
+  background: var(--bg-recessed);
+  border: 1px solid var(--hairline);
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.ppb-hero-strip {
+  display: grid;
+  grid-template-columns: 142px minmax(0, 1fr) minmax(0, 1fr);
+  gap: 9px;
+  align-items: stretch;
+  flex: none;
+}
+
+.ppb-clay-thumb {
+  position: relative;
+  border-radius: 10px;
+  overflow: hidden;
+  border: 1px solid var(--hairline-strong);
+  background: #0a0b0e;
+  height: 92px;
+}
+
+.ppb-clay-thumb img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.ppb-kpi {
+  background: var(--bg-recessed);
+  border: 1px solid var(--hairline);
+  border-radius: 10px;
+  padding: 10px 12px;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 3px;
+  min-width: 0;
+}
+
+.ppb-kpi-lbl {
+  font-size: 10px;
+  font-weight: 650;
+  color: var(--ink-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.ppb-kpi-val {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  font-size: 24px;
+  font-weight: 800;
+  letter-spacing: -0.025em;
+  line-height: 1.05;
+  color: var(--ink-primary);
+  white-space: nowrap;
+}
+
+.ppb-kpi-val.danger-accent { color: var(--accent-danger); }
+.ppb-kpi-val.gold-accent { color: var(--accent-gold); }
+
+.ppb-kpi-sub {
+  font-size: 10px;
+  color: var(--ink-secondary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.ppb-chart-box {
+  flex: 1 1 auto;
+  min-height: 0;
+  background: var(--bg-recessed);
+  border: 1px solid var(--hairline);
+  border-radius: 11px;
+  padding: 10px 12px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.ppb-chart-svg {
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+
+/* 2x2 Brand Logo Tile Grid (replaces dense text tables) */
+.ppb-logo-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+  flex: none;
+}
+
+.ppb-logo-tile {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 10px;
+  border-radius: 9px;
+  background: var(--bg-recessed);
+  border: 1px solid var(--hairline);
+  min-width: 0;
+}
+
+.ppb-logo-brand {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+}
+
+.ppb-monogram {
+  width: 24px;
+  height: 24px;
+  border-radius: 6px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-family: var(--font-mono);
+  font-size: 9.5px;
+  font-weight: 800;
+  letter-spacing: -0.02em;
+  flex-shrink: 0;
+  background: var(--bg-elevated);
+  color: var(--ink-primary);
+  border: 1px solid var(--hairline-strong);
+}
+
+.ppb-monogram--dark { background: #18181b; color: #f5f5f7; border-color: rgba(255,255,255,0.18); }
+.ppb-monogram--green { background: rgba(34, 197, 94, 0.14); color: #4ade80; border-color: rgba(74, 222, 128, 0.34); }
+.ppb-monogram--pink { background: rgba(244, 114, 182, 0.14); color: #f472b6; border-color: rgba(244, 114, 182, 0.34); }
+.ppb-monogram--red { background: rgba(248, 113, 113, 0.14); color: #f87171; border-color: rgba(248, 113, 113, 0.34); }
+.ppb-monogram--blue { background: rgba(96, 165, 250, 0.14); color: #60a5fa; border-color: rgba(96, 165, 250, 0.34); }
+.ppb-monogram--gold { background: rgba(214, 184, 137, 0.15); color: var(--accent-gold); border-color: var(--hairline-gold); }
+.ppb-monogram--orange { background: rgba(251, 146, 60, 0.15); color: #fb923c; border-color: rgba(251, 146, 60, 0.35); }
+.ppb-monogram--violet { background: rgba(167, 139, 250, 0.15); color: #a78bfa; border-color: rgba(167, 139, 250, 0.35); }
+
+:root[data-theme='light'] .ppb-monogram--green { color: #15803d; }
+:root[data-theme='light'] .ppb-monogram--pink { color: #be185d; }
+:root[data-theme='light'] .ppb-monogram--red { color: #b91c1c; }
+:root[data-theme='light'] .ppb-monogram--blue { color: #1d4ed8; }
+:root[data-theme='light'] .ppb-monogram--orange { color: #c2410c; }
+:root[data-theme='light'] .ppb-monogram--violet { color: #6d28d9; }
+
+.ppb-brand-name {
+  font-size: 11.5px;
+  font-weight: 700;
+  color: var(--ink-primary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.ppb-flag {
+  padding: 2.5px 7px;
+  border-radius: 6px;
+  font-size: 9.5px;
+  font-weight: 700;
+  white-space: nowrap;
+  flex-shrink: 0;
+  background: var(--accent-danger-soft);
+  color: var(--accent-danger);
+  border: 1px solid rgba(248, 113, 113, 0.3);
+}
+
+.ppb-flag--gold {
+  background: var(--accent-gold-soft);
+  color: var(--accent-gold);
+  border-color: var(--hairline-gold);
+}
+
+.ppb-flag--solid {
+  background: var(--accent-danger);
+  color: #ffffff;
+  border-color: var(--accent-danger);
+}
+
+/* --- Slides 06 & 08: B-Direction Single-Painpoint Showcase + Brand Logo Wall --- */
+.ppb-single-col {
+  flex: 1 1 auto;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-height: 0;
+}
+
+.ppb-single-hero {
+  flex: 1.05 1 0;
+  display: grid;
+  grid-template-columns: 280px minmax(0, 1fr) 232px;
+  gap: 13px;
+  min-height: 0;
+}
+
+.ppb-clay-hero {
+  position: relative;
+  border-radius: 14px;
+  overflow: hidden;
+  border: 1px solid var(--hairline-strong);
+  background: #0a0b0e;
+  min-height: 0;
+}
+
+.ppb-clay-hero img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.ppb-clay-hero-tag {
+  position: absolute;
+  left: 10px;
+  bottom: 10px;
+  padding: 3px 9px;
+  border-radius: 999px;
+  font-family: var(--font-mono);
+  font-size: 9.5px;
+  font-weight: 700;
+  background: rgba(5, 5, 8, 0.8);
+  color: #f5f5f7;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+}
+
+.ppb-single-viz {
+  padding: 12px 14px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 0;
+}
+
+.ppb-single-kpis {
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+  min-height: 0;
+}
+
+.ppb-single-kpis .ppb-kpi {
+  flex: 1 1 0;
+  background: var(--bg-surface);
+  padding: 10px 14px;
+}
+
+.ppb-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 9px 14px;
+  border-radius: 11px;
+  background: var(--bg-surface);
+  border: 1px solid rgba(248, 113, 113, 0.32);
+  flex: none;
+}
+
+.ppb-banner--gold {
+  border-color: var(--hairline-gold);
+}
+
+.ppb-banner-l {
+  display: inline-flex;
+  align-items: center;
+  gap: 9px;
+  min-width: 0;
+}
+
+.ppb-banner-text {
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--ink-primary);
+  white-space: nowrap;
+}
+
+.ppb-banner-sub {
+  font-size: 11px;
+  color: var(--ink-secondary);
+  white-space: nowrap;
+}
+
+/* 4x2 (8 apps) and 5x1 (5 services) Brand Logo Wall */
+.ppb-wall-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 9px;
+  flex: none;
+}
+
+.ppb-wall-grid--5 {
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+}
+
+.ppb-wall-card {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 10px 10px 9px;
+  border-radius: 11px;
+  background: var(--bg-surface);
+  border: 1px solid var(--hairline);
+  text-align: center;
+  min-width: 0;
+}
+
+.ppb-wall-card--alert {
+  border-color: rgba(248, 113, 113, 0.45);
+  background: linear-gradient(180deg, var(--accent-danger-soft) 0%, var(--bg-surface) 80%);
+}
+
+.ppb-wall-top {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  max-width: 100%;
+}
+
+.ppb-wall-name {
+  font-size: 12px;
+  font-weight: 740;
+  color: var(--ink-primary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.ppb-wall-meta {
+  font-family: var(--font-mono);
+  font-size: 9px;
+  color: var(--ink-muted);
+  white-space: nowrap;
+}
+
+.ppb-wall-card .ppb-flag {
+  width: 100%;
+  text-align: center;
+  padding: 3px 6px;
+}
+
+.ppb-insight-rail {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 9px;
+  flex: none;
+}
+
+.ppb-insight-chip {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 11px;
+  border-radius: 9px;
+  background: var(--bg-recessed);
+  border: 1px solid var(--hairline);
+  min-width: 0;
+}
+
+.ppb-insight-chip svg {
+  width: 14px;
+  height: 14px;
+  color: var(--accent-gold);
+  flex-shrink: 0;
+}
+
+.ppb-insight-chip strong {
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--ink-primary);
+  white-space: nowrap;
+}
+
+.ppb-insight-chip span {
+  font-size: 10px;
+  color: var(--ink-secondary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* 4:3 & Mobile adaptations for .ppb-* */
+:root[data-ratio='4-3'] .ppb-hero-strip {
+  grid-template-columns: 116px minmax(0, 1fr) minmax(0, 1fr);
+}
+:root[data-ratio='4-3'] .ppb-kpi-val {
+  font-size: 20px;
+}
+:root[data-ratio='4-3'] .ppb-single-hero {
+  grid-template-columns: 220px minmax(0, 1fr) 196px;
+}
+
+:root[data-layout='mobile'] .ppb-s04-grid,
+:root[data-layout='mobile'] .ppb-dual-grid,
+:root[data-layout='mobile'] .ppb-single-hero,
+:root[data-layout='mobile'] .ppb-insight-rail {
+  grid-template-columns: 1fr;
+}
+:root[data-layout='mobile'] .ppb-wall-grid,
+:root[data-layout='mobile'] .ppb-wall-grid--5 {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+:root[data-layout='mobile'] .ppb-hero-strip {
+  grid-template-columns: 1fr 1fr;
+}
+:root[data-layout='mobile'] .ppb-clay-thumb {
+  grid-column: 1 / -1;
   height: 150px;
 }
 
