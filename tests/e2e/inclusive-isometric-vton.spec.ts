@@ -813,7 +813,7 @@ test.describe('Zero-Procedural Editorial Flat-Lay Board & 100% Gemini Multimodal
       slots?: Record<string, { packshotDataUrl?: string; image_url?: string }>;
     };
     expect(firstPayload.styleMode).toBe('stylized_isometric');
-    expect(firstPayload.turnaroundSheet).toBe(true);
+    expect(firstPayload.turnaroundSheet).toBe(false);
     expect(firstPayload.avatarSpec?.anthropometrics?.heightCm).toBeGreaterThanOrEqual(140);
     const topSlotPayload = firstPayload.slots?.top;
     expect(topSlotPayload?.packshotDataUrl || topSlotPayload?.image_url).toMatch(

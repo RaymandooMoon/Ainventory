@@ -599,8 +599,9 @@ export function computeChromaticProjection(
 const KNOWN_STUDIO_KEY_RGBS: ReadonlyArray<readonly [number, number, number]> = [
   [148, 163, 184], // #94A3B8 cool slate
   [94, 156, 126],  // #5E9C7E sage matte green
-  [179, 131, 104], // #B38368 muted terracotta
+  [179, 131, 104], // #B38368 legacy warm terracotta (retired for new renders, supported for legacy cache)
   [142, 111, 158], // #8E6F9E muted plum
+  [77, 121, 184],  // #4D79B8 studio cobalt blue (skin-orthogonal)
 ];
 
 function detectDominantInteriorStudioKeyRgb(
@@ -614,6 +615,7 @@ function detectDominantInteriorStudioKeyRgb(
   let greenKeySamples = 0;
   let slateKeySamples = 0;
   let plumKeySamples = 0;
+  let cobaltKeySamples = 0;
   let terraKeySamples = 0;
 
   for (let y = 0; y < h; y += step) {
@@ -627,10 +629,17 @@ function detectDominantInteriorStudioKeyRgb(
       const b = d[i + 2];
 
       const inCentralNeckOrChestBand =
-        Math.abs(x - w * 0.5) <= w * 0.14 && y >= h * 0.14 && y <= h * 0.46;
+        Math.abs(x - w * 0.5) <= w * 0.16 && y >= h * 0.04 && y <= h * 0.46;
 
       if (g > r + 8 && g > b + 4 && b >= r && Math.hypot(r - 94, g - 156, b - 126) <= 68) {
         greenKeySamples += 1;
+      } else if (
+        !inCentralNeckOrChestBand &&
+        b > r + 40 &&
+        b > g + 24 &&
+        Math.hypot(r - 77, g - 121, b - 184) <= 28
+      ) {
+        cobaltKeySamples += 1;
       } else if (
         !inCentralNeckOrChestBand &&
         b > r + 10 &&
@@ -659,6 +668,9 @@ function detectDominantInteriorStudioKeyRgb(
   if (greenKeySamples >= 4 && greenKeySamples <= maxPocketSamples) {
     return { rgb: KNOWN_STUDIO_KEY_RGBS[1], detected: true }; // #5E9C7E
   }
+  if (cobaltKeySamples >= 4 && cobaltKeySamples <= maxPocketSamples) {
+    return { rgb: KNOWN_STUDIO_KEY_RGBS[4], detected: true }; // #4D79B8
+  }
   if (slateKeySamples >= 4 && slateKeySamples <= maxPocketSamples) {
     return { rgb: KNOWN_STUDIO_KEY_RGBS[0], detected: true }; // #94A3B8
   }
@@ -669,6 +681,7 @@ function detectDominantInteriorStudioKeyRgb(
     terraKeySamples >= 4 &&
     terraKeySamples <= maxPocketSamples &&
     greenKeySamples < 4 &&
+    cobaltKeySamples < 4 &&
     slateKeySamples < 4
   ) {
     return { rgb: KNOWN_STUDIO_KEY_RGBS[2], detected: true }; // #B38368
@@ -804,8 +817,17 @@ function purgeEnclosedBackdropHoles(
           umbChromaDist <= 0.048 &&
           Math.abs(r - b - (eR - eB)) <= 12 &&
           r - b <= 28));
+    const inAnatomicalFaceCoreBand =
+      !inUmbrellaUnderCanopyZone &&
+      pxY >= subjectTopY + 0.01 * subjectHeight &&
+      pxY <= subjectTopY + 0.28 * subjectHeight &&
+      Math.abs(pxX - torsoCenterX) <= Math.max(subjectWidth * 0.28, torsoMidWidth * 0.55);
+    const isHumanSkinTone = r > g && g >= b - 3 && r - b >= 14 && r >= 68;
+    if (inAnatomicalFaceCoreBand && isHumanSkinTone && !bypassWarmGuardForUmbrella && bgDist > 11) {
+      continue;
+    }
     if (!backdropIsWarm && !bypassWarmGuardForUmbrella) {
-      if (r > g && g >= b - 3 && r - b >= 14 && r >= 68) continue;
+      if (isHumanSkinTone) continue;
       if (r > b + 16 && g > b + 8 && lum < 155) continue;
       if (eB >= eR && r > b + 8 && g >= b + 4 && lum >= 165) continue;
       if (eB >= eR + 6 && r >= b && g >= b - 2 && lum >= 120) continue;
@@ -1093,9 +1115,20 @@ function purgeEnclosedBackdropHoles(
       meanG >= meanB + 10 &&
       meanB >= meanR &&
       Math.hypot(meanR - 94, meanG - 156, meanB - 126) <= 72;
+    const isChromaticShoeCleftPocket =
+      seedIsChromaticStudioKey &&
+      cy >= subjectTopY + 0.52 * subjectHeight &&
+      !isOffCenterLowerLegComponent &&
+      Math.abs(cx - torsoCenterX) <= Math.max(subjectWidth * 0.24, torsoMidWidth * 0.42) &&
+      area <= Math.round(nPx * 0.085) &&
+      meanChroma.projRatio >= 0.58 &&
+      meanChroma.perpChroma <= Math.min(9.5, meanChroma.maxPerpAllowed) &&
+      meanDistToBg <= 28 &&
+      meanStepDiff <= 8.0;
     const isChromaticBackdropHole =
       isLowerLegCleftPocket ||
       isStrongGreenSmallGap ||
+      isChromaticShoeCleftPocket ||
       (!isOffCenterLowerLegComponent &&
         seedExpSat >= 42 &&
         meanSat >= 28 &&
@@ -1478,6 +1511,24 @@ export function cutoutStudioBackdropToRgba(
       return;
     }
 
+    // Anatomical Face-Core & Skin Shield: on warm skin-adjacent backdrops (e.g. legacy terracotta #B38368),
+    // prevent outer BFS from ever walking across jawline/cheek/neck/hand skin tones (`bgDist > 12`).
+    const px = p - py * w;
+    const isWarmSkinAdjacentBg = eR > eG + 6 && eG > eB + 6 && eR - eB >= 20;
+    const isSkinLocus = r > g && g >= b - 4 && r - b >= 12 && r >= 68;
+    if (isWarmSkinAdjacentBg && isSkinLocus) {
+      const inAnatomicalFaceCore =
+        py >= Math.round(h * 0.02) &&
+        py <= Math.round(h * 0.28) &&
+        Math.abs(px - w * 0.5) <= w * 0.24;
+      if (inAnatomicalFaceCore && bgDist > 11) {
+        return;
+      }
+      if (bgDist > 15 && (lum > expLum + 8 || sobel[p] >= 9)) {
+        return;
+      }
+    }
+
     if (bgDist <= localTol && matchesChromaticKey) {
       bgMask[p] = 1;
       queue[tail++] = p;
@@ -1501,19 +1552,26 @@ export function cutoutStudioBackdropToRgba(
       const maxDarkShift =
         isGreenExp && g >= r + 12 && g >= b + 10
           ? 56
-          : inShoeContactFloorZone
-            ? 38
-            : 22;
+          : inShoeContactFloorZone && isChromaticBg
+            ? 54
+            : inShoeContactFloorZone
+              ? 38
+              : 22;
       const maxChromaLimit =
         isGreenExp && g >= r + 12 && g >= b + 10
           ? 0.088
-          : isChromaticBg
-            ? 0.058
-            : 0.048;
+          : inShoeContactFloorZone && isChromaticBg
+            ? 0.088
+            : isChromaticBg
+              ? 0.058
+              : 0.048;
       if (lum >= expLum - maxDarkShift && lum <= expLum + 2 && lum > 36 && lum < 244) {
         const sat = Math.max(r, g, b) - Math.min(r, g, b);
         const minChromaticShadowSat = isChromaticBg ? Math.max(14, Math.round(bgSat * 0.35)) : 0;
-        if (sat >= minChromaticShadowSat && sat <= (isGreenExp ? 52 : isChromaticBg ? 36 : 26)) {
+        const maxChromaticShadowSat = isChromaticBg
+          ? Math.max(52, Math.round(bgSat * 1.15))
+          : 26;
+        if (sat >= minChromaticShadowSat && sat <= maxChromaticShadowSat) {
           const chromaDist = Math.hypot(
             r / lum - eR / expLum,
             g / lum - eG / expLum,

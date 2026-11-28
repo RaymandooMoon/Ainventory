@@ -608,6 +608,10 @@ export async function formatUserPayload(u) {
     }
   }
   const onboarding = computeOnboardingSummary(u);
+  const rawSubTier = String(u.subscription_tier || 'free').trim().toLowerCase();
+  const isPremium = rbac.roleCode === 'admin' || rawSubTier === 'premium';
+  const subscriptionTier = isPremium ? 'premium' : 'free';
+  const cbtFreeUpgradeAvailable = process.env.CBT_FREE_PREMIUM_UPGRADE !== '0';
 
   return {
     id: u.id,
@@ -620,6 +624,11 @@ export async function formatUserPayload(u) {
     permissionOverrides: rbac.overrides || {},
     adminContactEmail: rbac.adminContactEmail || getAdminContactEmail(),
     isSiteDemo: rbac.roleCode === SITE_DEMO_ROLE_CODE,
+    subscriptionTier,
+    isPremium,
+    subscriptionSource: u.subscription_source || (rbac.roleCode === 'admin' ? 'admin' : null),
+    premiumUpgradedAt: u.premium_upgraded_at || null,
+    cbtFreeUpgradeAvailable,
     authProvider: u.auth_provider || 'email',
     linkedProviders,
     defaultCloset: u.default_closet,
@@ -3315,6 +3324,44 @@ export function createApiRouter(options = {}) {
 
   router.get('/auth/me', requireStrictUserAuth, (req, res) => {
     res.json({ user: req.user });
+  });
+
+  // CBT Free Premium Upgrade (idempotent, strict user auth — excludes site_demo)
+  router.post('/auth/cbt-upgrade-premium', requireStrictUserAuth, async (req, res) => {
+    const cbtEnabled = process.env.CBT_FREE_PREMIUM_UPGRADE !== '0';
+    if (!cbtEnabled) {
+      return res.status(403).json({
+        ok: false,
+        code: 'CBT_UPGRADE_ENDED',
+        error: 'CBT 무료 프리미엄 업그레이드 기간이 종료되었습니다.',
+      });
+    }
+    const existing = await db.prepare('SELECT * FROM users WHERE id = ?').get(req.user.id);
+    if (!existing) {
+      return res.status(404).json({ ok: false, error: '사용자를 찾을 수 없습니다.' });
+    }
+    const alreadyPremium =
+      existing.role === 'admin' ||
+      String(existing.subscription_tier || 'free').trim().toLowerCase() === 'premium';
+    if (!alreadyPremium) {
+      const nowIso = new Date().toISOString();
+      await db
+        .prepare(
+          `UPDATE users
+           SET subscription_tier = 'premium',
+               subscription_source = 'cbt_free',
+               premium_upgraded_at = COALESCE(premium_upgraded_at, ?)
+           WHERE id = ?`
+        )
+        .run(nowIso, req.user.id);
+    }
+    const updated = await db.prepare('SELECT * FROM users WHERE id = ?').get(req.user.id);
+    return res.json({
+      ok: true,
+      upgraded: !alreadyPremium,
+      alreadyPremium,
+      user: await formatUserPayload(updated),
+    });
   });
 
   router.get('/auth/permissions', (req, res) => {

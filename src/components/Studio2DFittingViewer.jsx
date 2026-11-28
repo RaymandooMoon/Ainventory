@@ -2219,7 +2219,8 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
             viewAngleDeg: 0,
             styleMode: liveSnap.styleMode,
             weather: liveSnap.weather,
-            turnaroundSheet: true,
+            turnaroundSheet: false,
+            frontOnlyFastMode: true,
             turnaroundLayout: 'turnaround_4x2',
             theme: liveSnap.resolvedTheme,
             legacyMode: liveSnap.rawLegacyMode,
@@ -2246,7 +2247,7 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
               flashJustLitAngle(payload.angleDeg);
               const readyLen = Array.isArray(payload.readyAngles) ? payload.readyAngles.length : 1;
               setReadyTurnaroundCount(readyLen);
-              const stillStreaming = readyLen < TURNAROUND_ANGLES.length;
+              const stillStreaming = false;
               setProgressiveBgAnglesLoading(stillStreaming);
 
               if (payload.isMasterAnchor) {
@@ -2280,7 +2281,11 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
         pendingWeatherApproveRef.current = null;
         pendingScenarioApproveRef.current = null;
         setProgressiveBgAnglesLoading(false);
-        setReadyTurnaroundCount(TURNAROUND_ANGLES.length);
+        const readySliceCount = Math.max(
+          1,
+          Object.keys(outcome.angleSlices || {}).length || (outcome.imageUrl ? 1 : 0)
+        );
+        setReadyTurnaroundCount(readySliceCount);
 
         if (outcome.ok && outcome.imageUrl) {
           completedProgressiveKeysRef.current.add(liveSnap.scenarioVtonKey);

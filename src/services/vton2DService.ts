@@ -182,6 +182,7 @@ export interface AiVtonSynthesisRequest extends GenderNeutralProfileInput {
   weather?: Record<string, any> | string | null;
   turnaroundSheet?: boolean;
   turnaroundLayout?: 'turnaround_4x2' | 'turnaround_3x2';
+  frontOnlyFastMode?: boolean;
   theme?: 'light' | 'dark';
   legacyMode?: unknown;
   mode?: unknown;
@@ -5614,10 +5615,11 @@ async function buildMultimodalSlotsPayload(
       const shouldMirrorBagAsset = Boolean(
         isBag && handedness === 'left' && bagCarrySpec?.bag_carry_style !== 'backpack'
       );
-      // Fast-path: `/seed/*` packshots already live on the Express server's local disk & RAM LRU cache.
+      // Fast-path: `/seed/*` and `/uploads/*` packshots already live on the Express server / GCS bucket.
       // Skip redundant client HTTP fetch + canvas re-encoding + multi-MB JSON upload unless mirroring a left-handed bag.
       const canUseServerLocalSeed =
-        !shouldMirrorBagAsset && canonicalUrl.startsWith('/seed/');
+        !shouldMirrorBagAsset &&
+        (canonicalUrl.startsWith('/seed/') || canonicalUrl.startsWith('/uploads/'));
       const rawInlineDataUrl = canUseServerLocalSeed
         ? null
         : await encodeImageUrlToInlineDataUrl(canonicalUrl);
@@ -7805,8 +7807,8 @@ export async function synthesizeProgressiveMultiAngleVton(
     }
   };
 
-  // Single-Shot High-Res 8-Angle 4x2 Nano Banana 2.1 Mode (1 API call -> slice 8 angles locally, $0 QC retries)
-  const useSingleShot4x2Sheet = request.turnaroundSheet !== false;
+  // Single-Shot High-Res 8-Angle 4x2 Nano Banana 2.1 Mode (only when explicitly requested & not in Fast 0° Front-First mode)
+  const useSingleShot4x2Sheet = !request.frontOnlyFastMode && request.turnaroundSheet !== false;
   if (useSingleShot4x2Sheet) {
     const sheetController = new AbortController();
     const sheetTimeoutId = setTimeout(() => sheetController.abort(), 135_000);
@@ -8161,6 +8163,40 @@ export async function synthesizeProgressiveMultiAngleVton(
     });
   } else {
     rawMasterAnchorUrl = collectedSlices[0];
+  }
+
+  // Option 1 Fast Front-First Mode: complete immediately after 0° Front Master Anchor (~5–8s).
+  // 360° full turnaround expansion stays strictly on-demand (Premium feature / CBT free upgrade).
+  if (request.frontOnlyFastMode) {
+    const finalZeroUrl = collectedSlices[0] || null;
+    if (!finalZeroUrl) {
+      return buildEmptyOutcome('gemini_synthesis_failed');
+    }
+    return {
+      ok: true,
+      fallbackToFlatLay: false,
+      frontOnlyDegraded: false,
+      reason: null,
+      mode,
+      provider: 'gemini-vton',
+      styleMode,
+      angleDeg: 0,
+      weatherMood,
+      effectiveWeather,
+      avatarConfigHash: profile.avatarConfigHash,
+      outfitComboId,
+      cacheKey: zeroCacheKey,
+      fromCache: frontFromCache,
+      cacheLayer: frontFromCache ? 'server' : 'fresh',
+      imageUrl: finalZeroUrl,
+      angleSlices: { ...collectedSlices },
+      equippedCount: equippedGarments.length,
+      equippedSlotKeys,
+      profile,
+      handedness: profile.dominantHand,
+      bagAssetMirrored,
+      createdAt: Date.now(),
+    };
   }
 
   // Track raw generated images per angle so downstream sequential waves can condition on

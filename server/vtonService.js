@@ -307,10 +307,22 @@ const GEMINI_TIMEOUT_MS = 90000;
 const MAX_TOTAL_SYNTHESIS_MS = 120000;
 const MAX_MEM_CACHE = 32;
 const MAX_DISK_CACHE = 120;
-const CACHE_SCHEMA_VERSION = 'v25-nanobanana-4x2-arms-down-lookbook';
+const CACHE_SCHEMA_VERSION = 'v26-fast-front-skin-safe-key';
 const CUTOUT_STAGE_HEX = '#94A3B8';
 const VALID_SHEET_IMAGE_SIZES = new Set(['1K', '2K', '4K']);
 const VALID_THINKING_LEVELS = new Set(['MINIMAL', 'LOW', 'MEDIUM', 'HIGH']);
+const POSE_BLUEPRINT_4X2_MALE_WEBP_PATH = path.join(
+  ROOT_DIR,
+  'server',
+  'assets',
+  'turnaround-4x2-pose-blueprint.webp'
+);
+const POSE_BLUEPRINT_4X2_FEMALE_WEBP_PATH = path.join(
+  ROOT_DIR,
+  'server',
+  'assets',
+  'turnaround-4x2-pose-blueprint-female.webp'
+);
 const POSE_BLUEPRINT_4X2_MALE_PATH = path.join(
   ROOT_DIR,
   'server',
@@ -333,13 +345,16 @@ export function resolveTurnaroundSheetImageSize() {
 }
 
 export function resolveTurnaroundThinkingLevel() {
-  const raw = String(readServerEnvVar('GEMINI_VTON_THINKING_LEVEL') || '')
+  const raw = String(readServerEnvVar('GEMINI_VTON_THINKING_LEVEL') || 'MINIMAL')
     .trim()
     .toUpperCase();
-  if (!raw || raw === 'OFF' || raw === 'NONE' || raw === 'DISABLED' || raw === 'AUTO' || raw === 'DEFAULT') {
+  if (raw === 'OFF' || raw === 'NONE' || raw === 'DISABLED') {
     return null;
   }
-  return VALID_THINKING_LEVELS.has(raw) ? raw : null;
+  if (raw === 'AUTO' || raw === 'DEFAULT') {
+    return 'MINIMAL';
+  }
+  return VALID_THINKING_LEVELS.has(raw) ? raw : 'MINIMAL';
 }
 
 /**
@@ -356,11 +371,16 @@ export function buildServerPoseBlueprintPart(profile = null) {
     return { ...cached };
   }
   try {
-    const targetPath =
-      isFemale && fs.existsSync(POSE_BLUEPRINT_4X2_FEMALE_PATH)
-        ? POSE_BLUEPRINT_4X2_FEMALE_PATH
-        : POSE_BLUEPRINT_4X2_MALE_PATH;
-    if (!fs.existsSync(targetPath)) return null;
+    const candidates = isFemale
+      ? [
+          POSE_BLUEPRINT_4X2_FEMALE_WEBP_PATH,
+          POSE_BLUEPRINT_4X2_FEMALE_PATH,
+          POSE_BLUEPRINT_4X2_MALE_WEBP_PATH,
+          POSE_BLUEPRINT_4X2_MALE_PATH,
+        ]
+      : [POSE_BLUEPRINT_4X2_MALE_WEBP_PATH, POSE_BLUEPRINT_4X2_MALE_PATH];
+    const targetPath = candidates.find((p) => fs.existsSync(p)) || '';
+    if (!targetPath) return null;
     const buffer = fs.readFileSync(targetPath);
     const mimeType = detectImageMimeType(buffer);
     if (!mimeType || buffer.length === 0) return null;
@@ -1741,6 +1761,39 @@ function getCacheEntry(cacheKey) {
   }
 }
 
+async function getCacheEntryAsync(cacheKey) {
+  const localHit = getCacheEntry(cacheKey);
+  if (localHit) return localHit;
+  if (!SAFE_CACHE_KEY_RE.test(cacheKey)) return null;
+  if (!storage?.scratchBucket || typeof storage.getVtonCache !== 'function') {
+    return null;
+  }
+  try {
+    const rawBuf = await storage.getVtonCache(`${cacheKey}.json`);
+    if (!rawBuf || rawBuf.length === 0) return null;
+    const parsed = JSON.parse(rawBuf.toString('utf8'));
+    if (
+      !parsed ||
+      typeof parsed.dataUrl !== 'string' ||
+      !parsed.dataUrl.startsWith('data:image/')
+    ) {
+      return null;
+    }
+    const entry = {
+      cacheKey,
+      kind: parsed.kind === 'base' ? 'base' : 'combo',
+      model: String(parsed.model || 'gemini-nano-banana-2.1'),
+      dataUrl: parsed.dataUrl,
+      createdAt: Number(parsed.createdAt) || Date.now(),
+      lastAccessedAt: Date.now(),
+    };
+    setMemCacheEntry(cacheKey, entry);
+    return entry;
+  } catch {
+    return null;
+  }
+}
+
 function setMemCacheEntry(cacheKey, entry) {
   if (memCache.has(cacheKey)) {
     memCache.delete(cacheKey);
@@ -1815,12 +1868,28 @@ function setCacheEntry(cacheKey, { kind, model, dataUrl }) {
   const entry = {
     cacheKey,
     kind: kind === 'base' ? 'base' : 'combo',
-    model: String(model || 'gemini-2.5-flash-image'),
+    model: String(model || 'gemini-nano-banana-2.1'),
     dataUrl,
     createdAt: now,
     lastAccessedAt: now,
   };
   setMemCacheEntry(cacheKey, entry);
+
+  const payload = JSON.stringify({
+    cacheKey,
+    kind: entry.kind,
+    model: entry.model,
+    createdAt: entry.createdAt,
+    dataUrl: entry.dataUrl,
+  });
+
+  if (storage?.scratchBucket && typeof storage.putVtonCache === 'function') {
+    void storage
+      .putVtonCache(`${cacheKey}.json`, Buffer.from(payload, 'utf8'), 'application/json')
+      .catch(() => {
+        // Best-effort GCS scratch write; RAM/disk cache still active
+      });
+  }
 
   if (!ensureDiskCacheDir()) return;
   const cacheRoot = path.resolve(VTON_CACHE_DIR);
@@ -1834,13 +1903,6 @@ function setCacheEntry(cacheKey, { kind, model, dataUrl }) {
   if (!tmpPath.startsWith(`${cacheRoot}${path.sep}`)) return;
 
   try {
-    const payload = JSON.stringify({
-      cacheKey,
-      kind: entry.kind,
-      model: entry.model,
-      createdAt: entry.createdAt,
-      dataUrl: entry.dataUrl,
-    });
     fs.writeFileSync(tmpPath, payload, 'utf8');
     fs.renameSync(tmpPath, targetPath);
     sweepDiskCache();
@@ -3155,9 +3217,9 @@ async function generateWithGeminiModelChain(
     const is4x2Sheet = isTurnaroundSheet && options?.turnaroundLayout !== 'turnaround_3x2';
     const sheetAspectRatio = is4x2Sheet ? '4:3' : '3:2';
     const sheetImageSize = resolveTurnaroundSheetImageSize();
-    const sheetThinkingLevel = isTurnaroundSheet ? resolveTurnaroundThinkingLevel() : null;
+    const sheetThinkingLevel = resolveTurnaroundThinkingLevel();
     // gemini-nano-banana-2.1 rejects thinkingLevel LOW/MEDIUM with HTTP 400 INVALID_ARGUMENT;
-    // omit thinkingConfig by default and only forward explicitly supported overrides.
+    // default to MINIMAL (lowest latency) and fall back seamlessly if rejected.
     const effectiveThinkingLevel =
       sheetThinkingLevel &&
       (model !== 'gemini-nano-banana-2.1' ||
@@ -3222,6 +3284,20 @@ async function generateWithGeminiModelChain(
           ]
       : supportsImageSize
         ? [
+            ...(hasThinkingCfg
+              ? [
+                  {
+                    responseModalities: ['IMAGE'],
+                    imageConfig: { aspectRatio: '3:4', imageSize: '1K' },
+                    ...thinkingCfgObj,
+                  },
+                  {
+                    responseModalities: ['TEXT', 'IMAGE'],
+                    imageConfig: { aspectRatio: '3:4', imageSize: '1K' },
+                    ...thinkingCfgObj,
+                  },
+                ]
+              : []),
             {
               responseModalities: ['IMAGE'],
               imageConfig: { aspectRatio: '3:4', imageSize: '1K' },
@@ -3544,10 +3620,10 @@ export async function synthesizeVtonLook(params = {}) {
     return buildFallbackResult('empty_outfit');
   }
 
-  // 1. Server Cache Lookup
+  // 1. Server Cache Lookup (L1 RAM -> L2 Local Disk -> L3 GCS Scratch Bucket)
   if (!forceRefresh) {
-    const cachedCombo = getCacheEntry(comboCacheKey);
-    const cachedBase = includeBaseModel ? getCacheEntry(baseCacheKey) : null;
+    const cachedCombo = await getCacheEntryAsync(comboCacheKey);
+    const cachedBase = includeBaseModel ? await getCacheEntryAsync(baseCacheKey) : null;
 
     if (cachedCombo && (!includeBaseModel || cachedBase)) {
       return {
@@ -3609,9 +3685,9 @@ export async function synthesizeVtonLook(params = {}) {
 
   const runTask = (async () => {
     try {
-      const existingCombo = !forceRefresh ? getCacheEntry(comboCacheKey) : null;
+      const existingCombo = !forceRefresh ? await getCacheEntryAsync(comboCacheKey) : null;
       const existingBase =
-        !forceRefresh && includeBaseModel ? getCacheEntry(baseCacheKey) : null;
+        !forceRefresh && includeBaseModel ? await getCacheEntryAsync(baseCacheKey) : null;
 
       if (isBaseOnlyLook) {
         let baseGen = existingCombo
@@ -3637,7 +3713,7 @@ export async function synthesizeVtonLook(params = {}) {
           const singleProfile = { ...normalizedProfile, turnaroundSheet: false };
           const singleHashes = computeVtonHashes(singleProfile, resolvedSlots);
           finalBaseCacheKey = `base-${singleHashes.baseHash}`;
-          const cachedSingle = !forceRefresh ? getCacheEntry(finalBaseCacheKey) : null;
+          const cachedSingle = !forceRefresh ? await getCacheEntryAsync(finalBaseCacheKey) : null;
           baseGen = cachedSingle
             ? { ok: true, model: cachedSingle.model, dataUrl: cachedSingle.dataUrl, cached: true }
             : await generateWithGeminiModelChain(
@@ -3747,7 +3823,7 @@ export async function synthesizeVtonLook(params = {}) {
         };
         const singleHashes = computeVtonHashes(singleProfile, resolvedSlots);
         const singleKey = `combo-${singleHashes.comboHash}`;
-        const cachedSingle = !forceRefresh ? getCacheEntry(singleKey) : null;
+        const cachedSingle = !forceRefresh ? await getCacheEntryAsync(singleKey) : null;
         if (cachedSingle) {
           comboRes = {
             ok: true,

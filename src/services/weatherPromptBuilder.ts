@@ -47,8 +47,8 @@ export const CUTOUT_STAGE_BACKDROP_HEX = '#94A3B8';
 export const COLLISION_SAFE_STUDIO_KEY_CANDIDATES = [
   '#94A3B8',
   '#5E9C7E',
-  '#B38368',
   '#8E6F9E',
+  '#4D79B8',
 ] as const;
 
 export interface StudioKeySlotColorDescriptor {
@@ -255,15 +255,13 @@ export function selectOptimalStudioKeyHex(
         Math.hypot(r - cRgb[0], g - cRgb[1], b - cRgb[2])
       )
     );
-    // Prefer cool-green/mauve studio keys over warm terracotta when garment clearance is healthy
-    // so human skin tones (R > G > B) maintain maximal chromatic separation during matting.
-    const candidateIsWarmSkinAdjacent = cRgb[0] > cRgb[1] + 8 && cRgb[1] > cRgb[2] + 8;
-    const skinSafetyBonus = candidateIsWarmSkinAdjacent ? 0 : 24;
-    // When light-blue/sky denim is equipped (and no plum/mauve clothes are worn), green studio bounce
-    // pushes shaded denim folds closer to #5E9C7E; penalize #5E9C7E so #8E6F9E mauve wins cleanly.
+    // All non-default candidates (#5E9C7E green, #8E6F9E mauve, #4D79B8 cobalt) are orthogonal to human skin tones.
+    // Penalize #5E9C7E and #4D79B8 when blue/sky denim is worn so #8E6F9E mauve wins cleanly.
     const greenDenimBouncePenalty =
       candidateHex === '#5E9C7E' && hasBlueDenimOrCyan && !hasPlumOrMauve ? 26 : 0;
-    const score = minDist + (minDist >= 48 ? skinSafetyBonus : 0) - greenDenimBouncePenalty;
+    const cobaltBlueDenimPenalty =
+      candidateHex === '#4D79B8' && hasBlueDenimOrCyan && !hasPlumOrMauve ? 34 : 0;
+    const score = minDist - greenDenimBouncePenalty - cobaltBlueDenimPenalty;
     if (score > bestScore) {
       bestScore = score;
       bestHex = candidateHex;

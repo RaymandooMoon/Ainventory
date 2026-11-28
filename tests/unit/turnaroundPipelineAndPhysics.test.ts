@@ -20,11 +20,11 @@ import {
 } from '../../src/utils/turnaroundPhysics.ts';
 
 describe('4x2 Nano Banana Blueprint Pipeline & Thinking Level', () => {
-  it('omits turnaround thinking level by default (avoiding unsupported LOW 400 on nano-banana-2.1) and respects explicit GEMINI_VTON_THINKING_LEVEL overrides', () => {
+  it('defaults turnaround thinking level to MINIMAL for fast synthesis and respects explicit GEMINI_VTON_THINKING_LEVEL overrides', () => {
     const prev = process.env.GEMINI_VTON_THINKING_LEVEL;
     try {
       delete process.env.GEMINI_VTON_THINKING_LEVEL;
-      assert.equal(resolveTurnaroundThinkingLevel(), null);
+      assert.equal(resolveTurnaroundThinkingLevel(), 'MINIMAL');
 
       process.env.GEMINI_VTON_THINKING_LEVEL = 'high';
       assert.equal(resolveTurnaroundThinkingLevel(), 'HIGH');
@@ -42,7 +42,7 @@ describe('4x2 Nano Banana Blueprint Pipeline & Thinking Level', () => {
       assert.equal(resolveTurnaroundThinkingLevel(), null);
 
       process.env.GEMINI_VTON_THINKING_LEVEL = 'invalid_value';
-      assert.equal(resolveTurnaroundThinkingLevel(), null);
+      assert.equal(resolveTurnaroundThinkingLevel(), 'MINIMAL');
     } finally {
       if (prev === undefined) {
         delete process.env.GEMINI_VTON_THINKING_LEVEL;
@@ -52,17 +52,18 @@ describe('4x2 Nano Banana Blueprint Pipeline & Thinking Level', () => {
     }
   });
 
-  it('loads the static 800x600 (4:3) 3D clay mannequin pose blueprint for 4x2 sheets only', () => {
+  it('loads the lightweight 4:3 3D clay mannequin pose blueprint (WebP) for 4x2 sheets only', () => {
     const profile4x2 = normalizeVtonProfile({
       turnaroundSheet: true,
       turnaroundLayout: 'turnaround_4x2',
     });
     const part = buildServerPoseBlueprintPart(profile4x2);
     assert.ok(part, 'Expected pose blueprint part for 4x2 turnaround');
-    assert.equal(part.mimeType, 'image/png');
-    const pngBuf = Buffer.from(part.data, 'base64');
-    assert.equal(pngBuf.readUInt32BE(16), 800);
-    assert.equal(pngBuf.readUInt32BE(20), 600);
+    assert.equal(part.mimeType, 'image/webp');
+    const webpBuf = Buffer.from(part.data, 'base64');
+    assert.equal(webpBuf.subarray(0, 4).toString('ascii'), 'RIFF');
+    assert.equal(webpBuf.subarray(8, 12).toString('ascii'), 'WEBP');
+    assert.ok(webpBuf.length < 40_000, `Expected lightweight <40KB blueprint, got ${webpBuf.length}`);
 
     const profile3x2 = normalizeVtonProfile({
       turnaroundSheet: true,
