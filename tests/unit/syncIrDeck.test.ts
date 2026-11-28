@@ -118,8 +118,8 @@ describe('Living IR Deck auto-sync & terminology guardrails', () => {
     assert.ok(!/420\+|410\+|428개|data-ir-bind="tests\./.test(html), 'IR deck must not display internal 420+ test count metrics');
     const ninetySixMatches = html.match(/96%/g) ?? [];
     assert.equal(ninetySixMatches.length, 1, 'IR deck must mention 96% image-size reduction strictly once');
-    const slide08Match = html.match(/<section id="slide-08"[\s\S]*?<\/section>/);
-    assert.ok(slide08Match && slide08Match[0].includes('96%'), 'the sole 96% reduction mention must live inside Slide 08 core tech');
+    const slide09Match = html.match(/<section id="slide-09"[\s\S]*?<\/section>/);
+    assert.ok(slide09Match && slide09Match[0].includes('96%'), 'the sole 96% reduction mention must live inside Slide 15 (#slide-09) security EXIF proof');
     assert.ok(html.includes('id="ir-mobile-bottom-nav"') && html.includes('id="ir-mobile-sheet"'), 'IR deck must include single-DOM synced mobile nav and settings sheet');
     assert.ok(js.includes('MOBILE_BREAKPOINT') && js.includes('data-layout'), 'ir-deck.js must auto-sync desktop and mobile layouts from the same single DOM');
   });

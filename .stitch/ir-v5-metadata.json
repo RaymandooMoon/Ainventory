@@ -17,12 +17,6 @@
   "redesignedSlidesCount": 18,
   "themeShowcasesCount": 3,
   "sourceSlides": {
-    "2": {
-      "slide": 2,
-      "id": "12182959715155606732",
-      "title": "[Source 02] 목차 (Current IR)",
-      "sourceScreen": "projects/17500831115017553962/screens/12182959715155606732"
-    },
     "1": {
       "slide": 1,
       "id": "1820915521391417952",
@@ -31,6 +25,12 @@
       "sourceScreen": "projects/17500831115017553962/screens/1820915521391417952",
       "width": "2560",
       "height": "1600"
+    },
+    "2": {
+      "slide": 2,
+      "id": "12182959715155606732",
+      "title": "[Source 02] 목차 (Current IR)",
+      "sourceScreen": "projects/17500831115017553962/screens/12182959715155606732"
     },
     "3": {
       "slide": 3,
@@ -178,18 +178,18 @@
     }
   },
   "redesignedSlides": {
-    "3": {
-      "slide": 3,
-      "id": "e130d968c9534c15a9a7eb8241245144",
-      "sourceScreen": "projects/17500831115017553962/screens/e130d968c9534c15a9a7eb8241245144",
-      "title": "[Slide 03] Executive Summary — 4 Radial Gauges & 5-Node Closed-Loop OS",
+    "1": {
+      "slide": 1,
+      "id": "17165492438490414700",
+      "sourceScreen": "projects/17500831115017553962/screens/17165492438490414700",
+      "title": "[v5.2 Infographic 01] [Slide 01] Visual Cover — 내 옷장을 디지털 자산으로 (Haute Keynote)",
       "width": "2560",
-      "height": "2048",
-      "pngPath": "/home/antigravity/RaymandooMoon/Ainventory/.stitch/designs/ir-v52-infographic/slide-03-v52.png",
-      "htmlPath": "/home/antigravity/RaymandooMoon/Ainventory/.stitch/designs/ir-v52-infographic/slide-03-v52.html",
-      "injectedLiveSlots": 0,
-      "expectedLiveSlots": 0,
-      "elapsedSec": 88.8
+      "height": "1600",
+      "pngPath": "/home/antigravity/RaymandooMoon/Ainventory/.stitch/designs/ir-v52-infographic/slide-01-v52.png",
+      "htmlPath": "/home/antigravity/RaymandooMoon/Ainventory/.stitch/designs/ir-v52-infographic/slide-01-v52.html",
+      "injectedLiveSlots": 2,
+      "expectedLiveSlots": 2,
+      "elapsedSec": 100
     },
     "2": {
       "slide": 2,
@@ -204,6 +204,19 @@
       "expectedLiveSlots": 0,
       "elapsedSec": 94.9
     },
+    "3": {
+      "slide": 3,
+      "id": "e130d968c9534c15a9a7eb8241245144",
+      "sourceScreen": "projects/17500831115017553962/screens/e130d968c9534c15a9a7eb8241245144",
+      "title": "[Slide 03] Executive Summary — 4 Radial Gauges & 5-Node Closed-Loop OS",
+      "width": "2560",
+      "height": "2048",
+      "pngPath": "/home/antigravity/RaymandooMoon/Ainventory/.stitch/designs/ir-v52-infographic/slide-03-v52.png",
+      "htmlPath": "/home/antigravity/RaymandooMoon/Ainventory/.stitch/designs/ir-v52-infographic/slide-03-v52.html",
+      "injectedLiveSlots": 0,
+      "expectedLiveSlots": 0,
+      "elapsedSec": 88.8
+    },
     "4": {
       "slide": 4,
       "id": "f5d1c7bbaca94f5caae798eb91832f26",
@@ -216,19 +229,6 @@
       "injectedLiveSlots": 0,
       "expectedLiveSlots": 0,
       "elapsedSec": 98.4
-    },
-    "1": {
-      "slide": 1,
-      "id": "17165492438490414700",
-      "sourceScreen": "projects/17500831115017553962/screens/17165492438490414700",
-      "title": "[v5.2 Infographic 01] [Slide 01] Visual Cover — 내 옷장을 디지털 자산으로 (Haute Keynote)",
-      "width": "2560",
-      "height": "1600",
-      "pngPath": "/home/antigravity/RaymandooMoon/Ainventory/.stitch/designs/ir-v52-infographic/slide-01-v52.png",
-      "htmlPath": "/home/antigravity/RaymandooMoon/Ainventory/.stitch/designs/ir-v52-infographic/slide-01-v52.html",
-      "injectedLiveSlots": 2,
-      "expectedLiveSlots": 2,
-      "elapsedSec": 100.0
     },
     "5": {
       "slide": 5,
@@ -256,6 +256,19 @@
       "expectedLiveSlots": 6,
       "elapsedSec": 174.2
     },
+    "7": {
+      "slide": 7,
+      "id": "955128525935856055",
+      "sourceScreen": "projects/17500831115017553962/screens/955128525935856055",
+      "title": "[v5.2 Infographic 07] [Slide 07] Live Showcase — 실구동 프로덕션 앱 (Apple 4-Device Keynote)",
+      "width": "2560",
+      "height": "1600",
+      "pngPath": "/home/antigravity/RaymandooMoon/Ainventory/.stitch/designs/ir-v52-infographic/slide-07-v52.png",
+      "htmlPath": "/home/antigravity/RaymandooMoon/Ainventory/.stitch/designs/ir-v52-infographic/slide-07-v52.html",
+      "injectedLiveSlots": 4,
+      "expectedLiveSlots": 4,
+      "elapsedSec": 198.1
+    },
     "8": {
       "slide": 8,
       "id": "7885634474903659407",
@@ -281,19 +294,6 @@
       "injectedLiveSlots": 0,
       "expectedLiveSlots": 0,
       "elapsedSec": 95.5
-    },
-    "7": {
-      "slide": 7,
-      "id": "955128525935856055",
-      "sourceScreen": "projects/17500831115017553962/screens/955128525935856055",
-      "title": "[v5.2 Infographic 07] [Slide 07] Live Showcase — 실구동 프로덕션 앱 (Apple 4-Device Keynote)",
-      "width": "2560",
-      "height": "1600",
-      "pngPath": "/home/antigravity/RaymandooMoon/Ainventory/.stitch/designs/ir-v52-infographic/slide-07-v52.png",
-      "htmlPath": "/home/antigravity/RaymandooMoon/Ainventory/.stitch/designs/ir-v52-infographic/slide-07-v52.html",
-      "injectedLiveSlots": 4,
-      "expectedLiveSlots": 4,
-      "elapsedSec": 198.1
     },
     "10": {
       "slide": 10,
@@ -347,6 +347,19 @@
       "expectedLiveSlots": 0,
       "elapsedSec": 117.2
     },
+    "14": {
+      "slide": 14,
+      "id": "3376457504528926680",
+      "sourceScreen": "projects/17500831115017553962/screens/3376457504528926680",
+      "title": "[v5.2 Infographic 14] [Slide 14] Traction — 6-Tier 풀스택 검증 완료 (Live Demo & Stack Infographic)",
+      "width": "2560",
+      "height": "1640",
+      "pngPath": "/home/antigravity/RaymandooMoon/Ainventory/.stitch/designs/ir-v52-infographic/slide-14-v52.png",
+      "htmlPath": "/home/antigravity/RaymandooMoon/Ainventory/.stitch/designs/ir-v52-infographic/slide-14-v52.html",
+      "injectedLiveSlots": 1,
+      "expectedLiveSlots": 1,
+      "elapsedSec": 117.7
+    },
     "15": {
       "slide": 15,
       "id": "be5190e4c9324887bcffac5f70da18f8",
@@ -358,7 +371,7 @@
       "htmlPath": "/home/antigravity/RaymandooMoon/Ainventory/.stitch/designs/ir-v52-infographic/slide-15-v52.html",
       "injectedLiveSlots": 0,
       "expectedLiveSlots": 0,
-      "elapsedSec": 93.0
+      "elapsedSec": 93
     },
     "16": {
       "slide": 16,
@@ -373,19 +386,6 @@
       "expectedLiveSlots": 0,
       "elapsedSec": 109.8
     },
-    "18": {
-      "slide": 18,
-      "id": "5771253448597787515",
-      "sourceScreen": "projects/17500831115017553962/screens/5771253448597787515",
-      "title": "[v5.2 Infographic 18] [Slide 18] Closing & Demo — 감사합니다 (OLED Keynote · Live Demo Stage)",
-      "width": "2560",
-      "height": "1640",
-      "pngPath": "/home/antigravity/RaymandooMoon/Ainventory/.stitch/designs/ir-v52-infographic/slide-18-v52.png",
-      "htmlPath": "/home/antigravity/RaymandooMoon/Ainventory/.stitch/designs/ir-v52-infographic/slide-18-v52.html",
-      "injectedLiveSlots": 2,
-      "expectedLiveSlots": 2,
-      "elapsedSec": 93.7
-    },
     "17": {
       "slide": 17,
       "id": "134d922d918a466f968343f9e5c9571c",
@@ -399,18 +399,18 @@
       "expectedLiveSlots": 0,
       "elapsedSec": 111.3
     },
-    "14": {
-      "slide": 14,
-      "id": "3376457504528926680",
-      "sourceScreen": "projects/17500831115017553962/screens/3376457504528926680",
-      "title": "[v5.2 Infographic 14] [Slide 14] Traction — 6-Tier 풀스택 검증 완료 (Live Demo & Stack Infographic)",
+    "18": {
+      "slide": 18,
+      "id": "5771253448597787515",
+      "sourceScreen": "projects/17500831115017553962/screens/5771253448597787515",
+      "title": "[v5.2 Infographic 18] [Slide 18] Closing & Demo — 감사합니다 (OLED Keynote · Live Demo Stage)",
       "width": "2560",
       "height": "1640",
-      "pngPath": "/home/antigravity/RaymandooMoon/Ainventory/.stitch/designs/ir-v52-infographic/slide-14-v52.png",
-      "htmlPath": "/home/antigravity/RaymandooMoon/Ainventory/.stitch/designs/ir-v52-infographic/slide-14-v52.html",
-      "injectedLiveSlots": 1,
-      "expectedLiveSlots": 1,
-      "elapsedSec": 117.7
+      "pngPath": "/home/antigravity/RaymandooMoon/Ainventory/.stitch/designs/ir-v52-infographic/slide-18-v52.png",
+      "htmlPath": "/home/antigravity/RaymandooMoon/Ainventory/.stitch/designs/ir-v52-infographic/slide-18-v52.html",
+      "injectedLiveSlots": 2,
+      "expectedLiveSlots": 2,
+      "elapsedSec": 93.7
     }
   },
   "themeShowcases": {
@@ -444,5 +444,141 @@
       "pngPath": "/home/antigravity/RaymandooMoon/Ainventory/.stitch/designs/ir-v52-infographic/v52-light-s10.png",
       "htmlPath": "/home/antigravity/RaymandooMoon/Ainventory/.stitch/designs/ir-v52-infographic/v52-light-s10.html"
     }
+  },
+  "archSpecsRedesignAB": {
+    "generatedAt": "2026-11-28T15:40:13.480Z",
+    "designSystem": "assets/343642396407500201",
+    "screens": [
+      {
+        "slug": "ir-arch-a-s12-hub",
+        "dir": "A",
+        "id": "f9c7c1e930024f36afc263db94bc81c4",
+        "title": "[Slide 12] System Architecture Hub — 7-Tier Blueprint, Security & Google API (OLED Keynote)",
+        "width": 2560,
+        "height": 2048
+      },
+      {
+        "slug": "ir-arch-a-s13-specs",
+        "dir": "A",
+        "id": "d392f0cffae949e4bd1ce41f7ddac19d",
+        "title": "[Slide 13] Engineering Specs — 아키텍처 7계층이 증명하는 6대 엔지니어링 스펙 (OLED Keynote)",
+        "width": 2560,
+        "height": 2048
+      },
+      {
+        "slug": "ir-arch-b-s12a-blueprint",
+        "dir": "B",
+        "id": "17579adcc26b49468b8e4a1631fb5281",
+        "title": "[Slide 12-1] 아키텍처 1편 — 전체 시스템 구성도 & 7계층 수직 전개도 (OLED Keynote)",
+        "width": 2560,
+        "height": 2048
+      },
+      {
+        "slug": "ir-arch-b-s12b-privacy",
+        "dir": "B",
+        "id": "8923a59b2d4d40cd8d176b04cf7da490",
+        "title": "[Slide 12-2] 4중 보안 방어선 & 온디바이스 실증 (OLED Keynote)",
+        "width": 2560,
+        "height": 2048
+      },
+      {
+        "slug": "ir-arch-b-s12c-apis",
+        "dir": "B",
+        "id": "256b25a683394a5f9fabd03b3e50b834",
+        "title": "[Slide 12-3] Architecture Part 3 — 6-Node Google API × Three.js Integration Map (OLED Keynote)",
+        "width": 2560,
+        "height": 2048
+      },
+      {
+        "slug": "ir-arch-b-s13-specs",
+        "dir": "B",
+        "id": "56e26882b1b24f03801d03b922da0e9e",
+        "title": "[Slide 13] Engineering Specs — 아키텍처 7계층에서 도출된 6대 실측 스펙과 핵심 역량 (OLED Keynote)",
+        "width": 2560,
+        "height": 2048
+      }
+    ]
+  },
+  "archSpecsRedesignB2Visual": {
+    "generatedAt": "2026-11-28T15:52:00.900Z",
+    "designSystem": "assets/343642396407500201",
+    "screens": [
+      {
+        "slug": "ir-arch-b2-s12a-blueprint",
+        "id": "2087a2e301764408a3d4c0582e534312",
+        "title": "[Slide 12-1] 아키텍처 1편 — 앱 한 화면에서 펼쳐지는 7계층 시스템 구성도 (Visual Tech Blueprint)",
+        "width": 2560,
+        "height": 2048
+      },
+      {
+        "slug": "ir-arch-b2-s12b-privacy",
+        "id": "bf27da2970ab4945bcdf1863282d9abb",
+        "title": "[Slide 12-2] 4중 보안 방어선 & 온디바이스 실증 (OLED Keynote v2)",
+        "width": 2560,
+        "height": 2472
+      },
+      {
+        "slug": "ir-arch-b2-s12c-apis",
+        "id": "b432c93118734d5c90389f9579f14d1d",
+        "title": "[Slide 12-3] Architecture Part 3 — 계층에 바로 붙는 Google API 6종 시그널 맵 (OLED Keynote)",
+        "width": 2560,
+        "height": 2048
+      },
+      {
+        "slug": "ir-arch-b2-s13-specs",
+        "id": "acf0357c922a44689898c9d0bf2bdf63",
+        "title": "[Slide 13] Engineering Specs — 7계층이 만드는 6대 실측 스펙 (Visual Keynote)",
+        "width": 2560,
+        "height": 2048
+      }
+    ]
+  },
+  "archSpecsRedesignB3Fixes": {
+    "generatedAt": "2026-11-28T16:03:14.486Z",
+    "screens": [
+      {
+        "slug": "ir-arch-b3-s12a-blueprint",
+        "label": "12-1 구성도 v3 (좌측 폭 축소 · 거버넌스 가로 정방향 · 칩 1줄 고정)",
+        "screenId": "9ae0f47740824c8489a792418e915495",
+        "title": "[Slide 12-1] 아키텍처 1편 — 앱 한 화면에서 펼쳐지는 7계층 시스템 구성도 (Visual Tech Blueprint)"
+      },
+      {
+        "slug": "ir-arch-b3-s13-specs",
+        "label": "13 스펙 v3 (21관절 제거 → 8각도 45° · 11슬롯 · 1줄 정돈)",
+        "screenId": "ae88fb6834ea4b1780eec54c1ecc7f82",
+        "title": "[Slide 13] Engineering Specs — 7계층이 만드는 6대 실측 스펙 (Visual Keynote v2)"
+      }
+    ]
+  },
+  "archSpecsRedesignB4Unified": {
+    "generatedAt": "2026-11-28T16:18:41.731Z",
+    "projectId": "17500831115017553962",
+    "designSystem": "assets/343642396407500201",
+    "screens": [
+      {
+        "slug": "ir-arch-b4-s12-blueprint",
+        "label": "Slide 12 (① 구성도)",
+        "screenId": "0f5927b4f1c0494ca91370528d38682c",
+        "title": "[Slide 12-1] 아키텍처 1편 — 앱 한 화면에서 펼쳐지는 7계층 시스템 구성도 (Visual Tech Blueprint)"
+      },
+      {
+        "slug": "ir-arch-b4-s13-apis",
+        "label": "Slide 13 (② Google API)",
+        "screenId": "01c87d21b32149ffb253ca0bb84559f0",
+        "title": "[Slide 13] Architecture 2/4 — 7계층에 바로 붙는 Google API 6종 시그널 맵 (OLED Keynote)"
+      },
+      {
+        "slug": "ir-arch-b4-s14-specs",
+        "label": "Slide 14 (③ 스펙)",
+        "screenId": "00b5173515a746faa96f6a7916778a8c",
+        "title": "[Slide 14] Engineering Specs — 7계층이 만드는 6대 실측 스펙 (Visual Keynote)"
+      },
+      {
+        "slug": "ir-arch-b4-s15-privacy",
+        "label": "Slide 15 (④ 보안 — 마지막 배치)",
+        "screenId": "2a0d4733797a49f9a25175f341cb9817",
+        "title": "[Slide 15] Architecture Part 4 — 4중 보안 방어선 & 온디바이스 실증 (OLED Keynote)"
+      }
+    ]
   }
 }

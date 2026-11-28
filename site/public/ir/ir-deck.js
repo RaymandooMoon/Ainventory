@@ -441,6 +441,7 @@
     if (clamped === 0) {
       syncLiveHeroFrame(true);
     }
+    triggerArch7Entrance(clamped);
     syncUrl();
   }
 
@@ -634,7 +635,10 @@
         touchStartY = e.touches[0].clientY;
         const targetEl = e.target instanceof Element ? e.target : null;
         touchInsideScrollable = Boolean(
-          targetEl && targetEl.closest('.s07-grid--5, .s11-matrix-card, .pp-table-scroll')
+          targetEl &&
+            targetEl.closest(
+              '.s07-grid--5, .s11-matrix-card, .pp-table-scroll, .arch7-compare-box'
+            )
         );
       },
       { passive: true }
@@ -651,6 +655,71 @@
       },
       { passive: true }
     );
+  }
+
+  /* =========================================================================
+   * Unified 7-Layer Architecture Series (Slides 12–15) Interactions
+   * - App -> 7-Layer unfolding choreography on Slide 12 (+ replay button)
+   * - Staggered pillar rise on Slide 14
+   * - Bidirectional tier cross-highlight between locked left tower & right UI
+   * - Interactive EXIF Before/After garment slider on Slide 15
+   * ========================================================================= */
+  const archIntroTower = document.getElementById('arch7-tower-intro');
+  const archReplayBtn = document.getElementById('arch7-replay-intro');
+  const archSpecPillars = document.getElementById('arch7-spec-pillars');
+
+  function replayClass(el, cls) {
+    if (!el || prefersReducedMotion()) return;
+    el.classList.remove(cls);
+    void el.offsetWidth;
+    el.classList.add(cls);
+  }
+
+  function triggerArch7Entrance(slideIdx) {
+    const activeSection = slots[slideIdx]?.querySelector('section[data-arch-slide]');
+    if (!activeSection) return;
+    const kind = activeSection.getAttribute('data-arch-slide');
+    if (kind === 'blueprint') {
+      replayClass(archIntroTower, 'is-unfolding');
+    } else if (kind === 'specs') {
+      replayClass(archSpecPillars, 'is-rising');
+    }
+  }
+
+  if (archReplayBtn) {
+    archReplayBtn.addEventListener('click', () => {
+      replayClass(archIntroTower, 'is-unfolding');
+    });
+  }
+
+  document.querySelectorAll('section[data-arch-slide]').forEach((slideEl) => {
+    const tierEls = Array.from(slideEl.querySelectorAll('[data-arch-tier]'));
+    const setHoveredTier = (tier) => {
+      tierEls.forEach((node) => {
+        const match = tier !== null && node.getAttribute('data-arch-tier') === tier;
+        node.classList.toggle('is-hover', match);
+      });
+    };
+    tierEls.forEach((node) => {
+      const tier = node.getAttribute('data-arch-tier');
+      if (!tier) return;
+      node.addEventListener('mouseenter', () => setHoveredTier(tier));
+      node.addEventListener('mouseleave', () => setHoveredTier(null));
+      node.addEventListener('click', () => {
+        const already = node.classList.contains('is-hover');
+        setHoveredTier(already ? null : tier);
+      });
+    });
+  });
+
+  const exifRange = document.getElementById('arch7-exif-range');
+  const exifCompare = document.getElementById('arch7-exif-compare');
+  if (exifRange && exifCompare) {
+    const syncSplit = () => {
+      exifCompare.style.setProperty('--split', `${exifRange.value}%`);
+    };
+    exifRange.addEventListener('input', syncSplit);
+    syncSplit();
   }
 
   window.addEventListener(

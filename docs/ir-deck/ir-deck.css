@@ -6420,9 +6420,1336 @@ html, body {
 }
 
 /* ============================================================================
+ * Unified 4-Slide Architecture -> API -> Specs -> Security (.arch7-*)
+ * Pixel-locked left 7-layer tower shared across Slides 12, 13, 14, 15
+ * ============================================================================ */
+.arch7-head-row {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 16px;
+  width: 100%;
+}
+
+.arch7-steps {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 6px;
+  border-radius: 999px;
+  background: var(--bg-surface);
+  border: 1px solid var(--hairline);
+  box-shadow: var(--panel-specular);
+  flex-shrink: 0;
+}
+
+.arch7-step-btn {
+  appearance: none;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--ink-muted);
+  font-family: var(--font-sans);
+  font-size: 11px;
+  font-weight: 600;
+  padding: 4px 10px;
+  border-radius: 999px;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: color 180ms ease, background 180ms ease, border-color 180ms ease;
+}
+
+.arch7-step-btn:hover {
+  color: var(--ink-primary);
+}
+
+.arch7-step-btn.is-active {
+  color: var(--accent-live);
+  background: var(--accent-live-soft);
+  border-color: var(--accent-live-border);
+  font-weight: 700;
+}
+
+.arch7-step-sep {
+  color: var(--ink-muted);
+  opacity: 0.45;
+  font-size: 10px;
+  user-select: none;
+}
+
+.arch7-grid {
+  flex: 1 1 auto;
+  display: grid;
+  grid-template-columns: 336px minmax(0, 1fr);
+  gap: 18px;
+  min-height: 0;
+  align-items: stretch;
+}
+
+/* --- Left Locked 7-Layer Architecture Tower (Exact Canonical Model) --- */
+.arch7-tower {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  padding: 13px 14px 11px;
+  border-radius: 16px;
+  background: var(--bg-surface);
+  border: 1px solid var(--hairline-strong);
+  box-shadow: var(--panel-specular), var(--card-shadow);
+  min-height: 0;
+  position: relative;
+  overflow: hidden;
+}
+
+.arch7-tower-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding-bottom: 8px;
+  border-bottom: 1px solid var(--hairline);
+  margin-bottom: 8px;
+}
+
+.arch7-tower-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: 0.1em;
+  color: var(--accent-gold);
+}
+
+.arch7-tower-mode {
+  font-family: var(--font-mono);
+  font-size: 9.5px;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  color: var(--ink-muted);
+}
+
+.arch7-surface {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 9px 11px;
+  border-radius: 11px;
+  background: var(--bg-elevated);
+  border: 1px solid var(--hairline-strong);
+  margin-bottom: 8px;
+  transform-origin: center top;
+  position: relative;
+  z-index: 2;
+}
+
+.arch7-surface-left {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.arch7-surface-icon {
+  width: 28px;
+  height: 28px;
+  border-radius: 8px;
+  background: var(--bg-recessed);
+  border: 1px solid var(--hairline);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--ink-primary);
+  flex-shrink: 0;
+}
+
+.arch7-surface-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+}
+
+.arch7-surface-name {
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--ink-primary);
+  line-height: 1.2;
+}
+
+.arch7-surface-sub {
+  font-size: 9.5px;
+  color: var(--ink-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.arch7-live-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 8px;
+  border-radius: 999px;
+  font-size: 9.5px;
+  font-weight: 700;
+  color: var(--accent-live);
+  background: var(--accent-live-soft);
+  border: 1px solid var(--accent-live-border);
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.arch7-live-pill::before {
+  content: '';
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: var(--accent-live);
+}
+
+.arch7-stack {
+  position: relative;
+  flex: 1 1 auto;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 2px 0;
+  min-height: 0;
+}
+
+/* Continuous vertical spine connecting 01 -> 06 exactly like canonical model */
+.arch7-stack::before {
+  content: '';
+  position: absolute;
+  left: 14px;
+  top: 16px;
+  bottom: 16px;
+  width: 1px;
+  background: linear-gradient(
+    180deg,
+    var(--hairline-strong) 0%,
+    var(--accent-live-border) 50%,
+    var(--hairline-strong) 100%
+  );
+  pointer-events: none;
+  z-index: 0;
+}
+
+.arch7-layer {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 10px 8px 10px;
+  border-radius: 10px;
+  background: var(--bg-recessed);
+  border: 1px solid var(--hairline);
+  cursor: pointer;
+  transition:
+    border-color 200ms ease,
+    background 200ms ease,
+    opacity 200ms ease,
+    transform 200ms ease,
+    box-shadow 200ms ease;
+}
+
+.arch7-layer-left {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.arch7-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--ink-muted);
+  opacity: 0.45;
+  flex-shrink: 0;
+  transition: background 200ms ease, box-shadow 200ms ease, opacity 200ms ease;
+}
+
+.arch7-layer-name {
+  font-size: 11.5px;
+  font-weight: 700;
+  color: var(--ink-primary);
+  white-space: nowrap;
+}
+
+.arch7-core-tag {
+  padding: 1.5px 6px;
+  border-radius: 999px;
+  font-size: 9px;
+  font-weight: 800;
+  color: #050507;
+  background: var(--accent-live);
+  letter-spacing: 0.02em;
+  white-space: nowrap;
+}
+
+.arch7-layer-sub {
+  font-size: 9.5px;
+  color: var(--ink-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.arch7-layer-pill {
+  padding: 2px 7px;
+  border-radius: 999px;
+  font-size: 9.5px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  border: 1px solid var(--hairline);
+  background: var(--bg-elevated);
+  color: var(--ink-secondary);
+}
+
+/* Layer states */
+.arch7-layer.is-dim {
+  opacity: 0.36;
+}
+
+.arch7-layer.is-dim:hover {
+  opacity: 0.72;
+}
+
+.arch7-layer.is-lit,
+.arch7-layer.is-hover {
+  opacity: 1;
+  background: var(--accent-live-soft);
+  border-color: var(--accent-live-border);
+  box-shadow: 0 0 0 1px rgba(104, 198, 148, 0.14);
+}
+
+.arch7-layer.is-lit .arch7-dot,
+.arch7-layer.is-hover .arch7-dot {
+  background: var(--accent-live);
+  opacity: 1;
+  box-shadow: 0 0 8px var(--accent-live);
+}
+
+.arch7-layer.is-lit .arch7-layer-sub,
+.arch7-layer.is-lit .arch7-layer-pill {
+  color: var(--accent-live);
+  border-color: var(--accent-live-border);
+  background: var(--accent-live-soft);
+}
+
+.arch7-layer.is-gold {
+  opacity: 1;
+  background: var(--accent-gold-soft);
+  border-color: var(--hairline-gold);
+}
+
+.arch7-layer.is-gold .arch7-dot {
+  background: var(--accent-gold);
+  opacity: 1;
+  box-shadow: 0 0 8px var(--accent-gold);
+}
+
+.arch7-layer.is-gold .arch7-layer-sub,
+.arch7-layer.is-gold .arch7-layer-pill {
+  color: var(--accent-gold);
+  border-color: var(--hairline-gold);
+  background: var(--accent-gold-soft);
+}
+
+/* 07 Governance Guardrail Footer Box (Upright Horizontal) */
+.arch7-gov {
+  margin-top: 8px;
+  padding: 8px 11px;
+  border-radius: 10px;
+  background: var(--bg-elevated);
+  border: 1px solid var(--hairline-gold);
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  cursor: pointer;
+  transition: border-color 200ms ease, background 200ms ease, opacity 200ms ease;
+}
+
+.arch7-gov.is-dim {
+  opacity: 0.38;
+  border-color: var(--hairline);
+}
+
+.arch7-gov.is-lit,
+.arch7-gov.is-hover {
+  opacity: 1;
+  background: var(--accent-live-soft);
+  border-color: var(--accent-live-border);
+}
+
+.arch7-gov-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.arch7-gov-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--accent-gold);
+}
+
+.arch7-gov.is-lit .arch7-gov-title {
+  color: var(--accent-live);
+}
+
+.arch7-gov-badge {
+  padding: 1.5px 7px;
+  border-radius: 999px;
+  font-size: 9px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  color: var(--accent-live);
+  background: var(--accent-live-soft);
+  border: 1px solid var(--accent-live-border);
+  white-space: nowrap;
+}
+
+.arch7-gov-sub {
+  font-size: 9.5px;
+  color: var(--ink-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.arch7-tower-foot {
+  margin-top: 8px;
+  padding-top: 6px;
+  border-top: 1px solid var(--hairline);
+  min-height: 26px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  font-size: 9.5px;
+  color: var(--ink-muted);
+}
+
+.arch7-tower-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  color: var(--accent-live);
+  font-weight: 600;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.arch7-tower-status::before {
+  content: '';
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: var(--accent-live);
+  flex-shrink: 0;
+}
+
+.arch7-replay-btn {
+  appearance: none;
+  border: 1px solid var(--hairline-strong);
+  background: var(--bg-elevated);
+  color: var(--ink-secondary);
+  font-family: var(--font-sans);
+  font-size: 9.5px;
+  font-weight: 600;
+  padding: 2px 8px;
+  border-radius: 999px;
+  cursor: pointer;
+  white-space: nowrap;
+  flex-shrink: 0;
+  transition: color 160ms ease, border-color 160ms ease;
+}
+
+.arch7-replay-btn:hover {
+  color: var(--ink-primary);
+  border-color: var(--accent-gold);
+}
+
+/* --- Opening App -> 7-Layer Unfolding Choreography (Slide 12) --- */
+@keyframes arch7SurfaceTilt {
+  0% {
+    transform: perspective(640px) rotateX(26deg) scale(1.03);
+    border-color: var(--accent-gold);
+    box-shadow: 0 12px 28px rgba(214, 184, 137, 0.22);
+  }
+  55% {
+    transform: perspective(640px) rotateX(10deg) scale(1.01);
+    border-color: var(--accent-live-border);
+  }
+  100% {
+    transform: perspective(640px) rotateX(0deg) scale(1);
+  }
+}
+
+@keyframes arch7LayerUnfold {
+  0% {
+    opacity: 0;
+    transform: translateY(-28px) scaleY(0.84);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0) scaleY(1);
+  }
+}
+
+.arch7-tower.is-unfolding .arch7-surface {
+  animation: arch7SurfaceTilt 820ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.arch7-tower.is-unfolding .arch7-layer,
+.arch7-tower.is-unfolding .arch7-gov {
+  animation: arch7LayerUnfold 520ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  animation-delay: calc(180ms + var(--tier-idx, 0) * 85ms);
+}
+
+@keyframes arch7PillarRise {
+  0% {
+    opacity: 0;
+    transform: translateY(18px) scaleY(0.75);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0) scaleY(1);
+  }
+}
+
+.arch7-pillars.is-rising .arch7-pillar {
+  transform-origin: bottom center;
+  animation: arch7PillarRise 540ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  animation-delay: calc(80ms + var(--p-idx, 0) * 70ms);
+}
+
+/* --- Slide 12 Right: 7 Single-Line Tech-Logo Swimlanes --- */
+.arch7-swimlanes {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 8px;
+  min-height: 0;
+}
+
+.arch7-lane {
+  flex: 1 1 0;
+  display: grid;
+  grid-template-columns: 126px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 10px;
+  padding: 0 14px;
+  border-radius: 12px;
+  background: var(--bg-surface);
+  border: 1px solid var(--hairline);
+  box-shadow: var(--panel-specular);
+  transition: border-color 180ms ease, background 180ms ease, transform 180ms ease;
+}
+
+.arch7-lane.is-core,
+.arch7-lane.is-hover {
+  background: var(--accent-live-soft);
+  border-color: var(--accent-live-border);
+  box-shadow: inset 3px 0 0 var(--accent-live), var(--panel-specular);
+}
+
+.arch7-lane.is-gov {
+  border-color: var(--hairline-gold);
+}
+
+.arch7-lane-id {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--ink-primary);
+  white-space: nowrap;
+}
+
+.arch7-lane-num {
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  font-weight: 700;
+  color: var(--ink-muted);
+}
+
+.arch7-lane.is-core .arch7-lane-id,
+.arch7-lane.is-core .arch7-lane-num {
+  color: var(--accent-live);
+}
+
+.arch7-lane.is-gov .arch7-lane-id,
+.arch7-lane.is-gov .arch7-lane-num {
+  color: var(--accent-gold);
+}
+
+.arch7-chips {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: nowrap;
+  overflow: hidden;
+  min-width: 0;
+}
+
+.arch7-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 5px 9px;
+  border-radius: 8px;
+  background: var(--bg-elevated);
+  border: 1px solid var(--hairline);
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--ink-primary);
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.arch7-chip svg {
+  width: 13px;
+  height: 13px;
+  flex-shrink: 0;
+}
+
+.arch7-scale-pill {
+  padding: 4px 10px;
+  border-radius: 999px;
+  font-size: 10px;
+  font-weight: 700;
+  color: var(--ink-muted);
+  background: var(--bg-recessed);
+  border: 1px solid var(--hairline);
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.arch7-scale-pill--live {
+  color: var(--accent-live);
+  background: var(--accent-live-soft);
+  border-color: var(--accent-live-border);
+}
+
+.arch7-scale-pill--gold {
+  color: var(--accent-gold);
+  background: var(--accent-gold-soft);
+  border-color: var(--hairline-gold);
+}
+
+/* --- Slide 13 Right: Google API 2x3 Logo Cards --- */
+.arch7-api-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-template-rows: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+  min-height: 0;
+}
+
+.arch7-api-card {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 14px 16px;
+  border-radius: 14px;
+  background: var(--bg-surface);
+  border: 1px solid var(--hairline);
+  box-shadow: var(--panel-specular);
+  transition: border-color 180ms ease, background 180ms ease;
+}
+
+.arch7-api-card:hover {
+  border-color: var(--accent-live-border);
+  background: var(--bg-elevated);
+}
+
+.arch7-api-card.is-planned {
+  border-style: dashed;
+}
+
+.arch7-api-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.arch7-api-brand {
+  display: inline-flex;
+  align-items: center;
+  gap: 9px;
+  min-width: 0;
+}
+
+.arch7-api-ico {
+  width: 32px;
+  height: 32px;
+  border-radius: 9px;
+  background: var(--bg-elevated);
+  border: 1px solid var(--hairline);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.arch7-api-ico svg {
+  width: 17px;
+  height: 17px;
+}
+
+.arch7-api-name {
+  font-size: 13.5px;
+  font-weight: 700;
+  color: var(--ink-primary);
+  line-height: 1.2;
+}
+
+.arch7-api-sub {
+  font-size: 10px;
+  color: var(--ink-muted);
+}
+
+.arch7-api-badges {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  flex-shrink: 0;
+}
+
+.arch7-tier-tag {
+  padding: 2px 7px;
+  border-radius: 6px;
+  font-size: 9.5px;
+  font-weight: 700;
+  color: var(--ink-secondary);
+  background: var(--bg-recessed);
+  border: 1px solid var(--hairline);
+  white-space: nowrap;
+}
+
+.arch7-api-strip {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: nowrap;
+  padding: 6px 9px;
+  border-radius: 9px;
+  background: var(--bg-recessed);
+  border: 1px solid var(--hairline);
+}
+
+.arch7-mini-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 7px;
+  border-radius: 6px;
+  font-size: 10px;
+  font-weight: 600;
+  color: var(--ink-primary);
+  background: var(--bg-elevated);
+  border: 1px solid var(--hairline);
+  white-space: nowrap;
+}
+
+.arch7-mini-chip--live {
+  color: var(--accent-live);
+  background: var(--accent-live-soft);
+  border-color: var(--accent-live-border);
+}
+
+.arch7-mini-chip--gold {
+  color: var(--accent-gold);
+  background: var(--accent-gold-soft);
+  border-color: var(--hairline-gold);
+}
+
+.arch7-api-desc {
+  font-size: 11.5px;
+  color: var(--ink-secondary);
+  line-height: 1.35;
+}
+
+/* --- Slide 14 Right: 6 Ascending Spec Pillars + Tech Logo Ribbon + 2x4 Capabilities --- */
+.arch7-spec-col {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 11px;
+  min-height: 0;
+}
+
+.arch7-pillars {
+  flex: 1.08 1 0;
+  display: grid;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  gap: 9px;
+  align-items: end;
+  min-height: 0;
+  padding-top: 4px;
+}
+
+.arch7-pillar {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  padding: 11px 10px 10px;
+  border-radius: 13px;
+  background: var(--bg-surface);
+  border: 1px solid var(--hairline);
+  box-shadow: var(--panel-specular);
+  height: var(--p-h, 85%);
+  cursor: pointer;
+  transition: border-color 180ms ease, transform 180ms ease;
+}
+
+.arch7-pillar:hover {
+  transform: translateY(-2px);
+  border-color: var(--hairline-gold);
+}
+
+.arch7-pillar--live {
+  border-color: var(--accent-live-border);
+  background: linear-gradient(180deg, var(--accent-live-soft) 0%, var(--bg-surface) 75%);
+}
+
+.arch7-pillar--gold {
+  border-color: var(--hairline-gold);
+  background: linear-gradient(180deg, var(--accent-gold-soft) 0%, var(--bg-surface) 75%);
+}
+
+.arch7-pillar-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px;
+}
+
+.arch7-pillar-tier {
+  font-size: 9.5px;
+  font-weight: 700;
+  color: var(--ink-muted);
+  white-space: nowrap;
+}
+
+.arch7-pillar--live .arch7-pillar-tier { color: var(--accent-live); }
+.arch7-pillar--gold .arch7-pillar-tier { color: var(--accent-gold); }
+
+.arch7-pillar-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--ink-muted);
+  opacity: 0.5;
+}
+
+.arch7-pillar--live .arch7-pillar-dot { background: var(--accent-live); opacity: 1; }
+.arch7-pillar--gold .arch7-pillar-dot { background: var(--accent-gold); opacity: 1; }
+
+.arch7-pillar-body {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.arch7-pillar-val {
+  font-size: 18px;
+  font-weight: 800;
+  letter-spacing: -0.02em;
+  font-variant-numeric: tabular-nums;
+  color: var(--ink-primary);
+  line-height: 1.1;
+  white-space: nowrap;
+}
+
+.arch7-pillar--live .arch7-pillar-val { color: var(--accent-live); }
+.arch7-pillar--gold .arch7-pillar-val { color: var(--accent-gold); }
+
+.arch7-pillar-sub {
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+  color: var(--ink-primary);
+  line-height: 1.25;
+  white-space: nowrap;
+}
+
+.arch7-pillar-note {
+  font-size: 9.2px;
+  color: var(--ink-muted);
+  line-height: 1.28;
+  min-height: 25px;
+}
+
+.arch7-logo-ribbon {
+  display: grid;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.arch7-logo-pill {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  padding: 6px 6px;
+  border-radius: 9px;
+  background: var(--bg-surface);
+  border: 1px solid var(--hairline);
+  font-size: 10.5px;
+  font-weight: 700;
+  color: var(--ink-primary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.arch7-logo-pill--gold {
+  border-color: var(--hairline-gold);
+  color: var(--accent-gold);
+}
+
+.arch7-logo-pill svg {
+  width: 13px;
+  height: 13px;
+  flex-shrink: 0;
+}
+
+.arch7-cap-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.arch7-cap-card {
+  padding: 12px 14px;
+  border-radius: 14px;
+  background: var(--bg-surface);
+  border: 1px solid var(--hairline);
+  box-shadow: var(--panel-specular);
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+}
+
+.arch7-cap-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.arch7-cap-title {
+  font-size: 12.5px;
+  font-weight: 700;
+  color: var(--ink-primary);
+}
+
+.arch7-cap-tiles {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 7px;
+}
+
+.arch7-cap-tile {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 8px 9px;
+  border-radius: 9px;
+  background: var(--bg-recessed);
+  border: 1px solid var(--hairline);
+}
+
+.arch7-cap-tile svg {
+  width: 14px;
+  height: 14px;
+  margin-top: 2px;
+  flex-shrink: 0;
+  color: var(--accent-live);
+}
+
+.arch7-cap-card--gold .arch7-cap-tile svg {
+  color: var(--accent-gold);
+}
+
+.arch7-cap-tile strong {
+  display: block;
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--ink-primary);
+  line-height: 1.25;
+}
+
+.arch7-cap-tile span {
+  display: block;
+  font-size: 9.5px;
+  color: var(--ink-muted);
+  line-height: 1.28;
+}
+
+/* --- Slide 15 Right: Interactive EXIF Photo Slider + 2x2 Big-Number Shield Cards --- */
+.arch7-sec-col {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 12px;
+  min-height: 0;
+}
+
+.arch7-exif-card {
+  display: grid;
+  grid-template-columns: 164px minmax(0, 1fr);
+  gap: 16px;
+  padding: 13px 16px;
+  border-radius: 14px;
+  background: var(--bg-surface);
+  border: 1px solid var(--accent-live-border);
+  box-shadow: var(--panel-specular);
+  align-items: center;
+}
+
+.arch7-compare-box {
+  position: relative;
+  width: 164px;
+  height: 126px;
+  border-radius: 11px;
+  overflow: hidden;
+  border: 1px solid var(--hairline-strong);
+  background:
+    repeating-conic-gradient(rgba(128, 128, 140, 0.14) 0% 25%, transparent 0% 50%)
+    50% / 14px 14px;
+  user-select: none;
+}
+
+.arch7-compare-layer {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.arch7-compare-layer img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  pointer-events: none;
+}
+
+.arch7-compare-layer--after img {
+  object-fit: contain;
+  padding: 6px;
+}
+
+.arch7-compare-layer--before {
+  clip-path: inset(0 calc(100% - var(--split, 50%)) 0 0);
+}
+
+.arch7-compare-divider {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: var(--split, 50%);
+  width: 2px;
+  background: var(--accent-gold);
+  box-shadow: 0 0 8px rgba(0, 0, 0, 0.45);
+  pointer-events: none;
+}
+
+.arch7-compare-knob {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  background: var(--ink-primary);
+  color: var(--bg-canvas);
+  border: 1.5px solid var(--accent-gold);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 10px;
+  font-weight: 800;
+}
+
+.arch7-compare-tag {
+  position: absolute;
+  bottom: 5px;
+  padding: 1.5px 6px;
+  border-radius: 5px;
+  font-size: 9px;
+  font-weight: 700;
+  backdrop-filter: blur(8px);
+  pointer-events: none;
+}
+
+.arch7-compare-tag--l {
+  left: 5px;
+  color: #fff;
+  background: rgba(180, 56, 50, 0.85);
+}
+
+.arch7-compare-tag--r {
+  right: 5px;
+  color: #050507;
+  background: var(--accent-live);
+}
+
+.arch7-compare-range {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  opacity: 0;
+  cursor: ew-resize;
+  z-index: 4;
+}
+
+.arch7-exif-body {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+
+.arch7-exif-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.arch7-exif-title {
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--ink-primary);
+}
+
+.arch7-exif-pct {
+  font-size: 20px;
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+  color: var(--accent-live);
+}
+
+.arch7-exif-flow {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+  align-items: center;
+  gap: 10px;
+}
+
+.arch7-exif-box {
+  padding: 7px 10px;
+  border-radius: 9px;
+  border: 1px solid var(--hairline);
+  background: var(--bg-recessed);
+}
+
+.arch7-exif-box--before { border-color: var(--accent-danger-border); }
+.arch7-exif-box--after { border-color: var(--accent-live-border); background: var(--accent-live-soft); }
+
+.arch7-exif-box strong {
+  display: block;
+  font-size: 11.5px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  color: var(--ink-primary);
+}
+
+.arch7-exif-box span {
+  display: block;
+  font-size: 9.5px;
+  color: var(--ink-muted);
+}
+
+.arch7-exif-meter {
+  height: 7px;
+  border-radius: 999px;
+  background: var(--accent-danger-soft);
+  border: 1px solid var(--hairline);
+  overflow: hidden;
+  position: relative;
+}
+
+.arch7-exif-meter-fill {
+  width: 96%;
+  height: 100%;
+  border-radius: 999px;
+  background: linear-gradient(90deg, var(--accent-danger) 0%, var(--accent-gold) 45%, var(--accent-live) 100%);
+}
+
+.arch7-shield-grid {
+  flex: 1 1 auto;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-template-rows: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+  min-height: 0;
+}
+
+.arch7-shield-card {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  padding: 15px 17px;
+  border-radius: 14px;
+  background: var(--bg-surface);
+  border: 1px solid var(--hairline);
+  box-shadow: var(--panel-specular);
+  cursor: pointer;
+  transition: border-color 180ms ease, background 180ms ease;
+}
+
+.arch7-shield-card:hover {
+  border-color: var(--accent-live-border);
+  background: var(--bg-elevated);
+}
+
+.arch7-shield-card--live {
+  border-color: var(--accent-live-border);
+  background: linear-gradient(155deg, var(--accent-live-soft) 0%, var(--bg-surface) 72%);
+}
+
+.arch7-shield-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.arch7-shield-big {
+  font-size: 27px;
+  font-weight: 800;
+  letter-spacing: -0.025em;
+  font-variant-numeric: tabular-nums;
+  color: var(--ink-primary);
+  line-height: 1.1;
+}
+
+.arch7-shield-card--live .arch7-shield-big {
+  color: var(--accent-live);
+}
+
+.arch7-shield-line {
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--ink-secondary);
+  line-height: 1.38;
+}
+
+.arch7-shield-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding-top: 7px;
+  border-top: 1px solid var(--hairline);
+  font-size: 9.5px;
+  font-weight: 600;
+  color: var(--ink-muted);
+}
+
+/* --- 4:3 Ratio Adaptation --- */
+:root[data-ratio='4-3'] .arch7-grid {
+  grid-template-columns: 286px minmax(0, 1fr);
+  gap: 13px;
+}
+:root[data-ratio='4-3'] .arch7-lane {
+  grid-template-columns: 102px minmax(0, 1fr) auto;
+  padding: 0 10px;
+}
+:root[data-ratio='4-3'] .arch7-chip {
+  padding: 4px 6px;
+  font-size: 10px;
+}
+:root[data-ratio='4-3'] .arch7-pillar-val {
+  font-size: 15px;
+}
+
+/* --- Mobile Layout Adaptation --- */
+:root[data-layout='mobile'] .arch7-head-row {
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 10px;
+}
+:root[data-layout='mobile'] .arch7-grid {
+  grid-template-columns: 1fr;
+  gap: 14px;
+}
+:root[data-layout='mobile'] .arch7-lane {
+  grid-template-columns: 1fr;
+  padding: 10px 12px;
+  gap: 6px;
+}
+:root[data-layout='mobile'] .arch7-chips {
+  flex-wrap: wrap;
+}
+:root[data-layout='mobile'] .arch7-api-grid,
+:root[data-layout='mobile'] .arch7-cap-grid,
+:root[data-layout='mobile'] .arch7-shield-grid,
+:root[data-layout='mobile'] .arch7-exif-card {
+  grid-template-columns: 1fr;
+}
+:root[data-layout='mobile'] .arch7-pillars {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  align-items: stretch;
+}
+:root[data-layout='mobile'] .arch7-pillar {
+  height: auto;
+}
+:root[data-layout='mobile'] .arch7-logo-ribbon {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+:root[data-layout='mobile'] .arch7-compare-box {
+  width: 100%;
+  height: 150px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .arch7-tower.is-unfolding .arch7-surface,
+  .arch7-tower.is-unfolding .arch7-layer,
+  .arch7-tower.is-unfolding .arch7-gov,
+  .arch7-pillars.is-rising .arch7-pillar {
+    animation: none !important;
+  }
+}
+
+/* ============================================================================
  * Print / PDF Export Mode
  * ============================================================================ */
 @media print {
+  .arch7-replay-btn,
+  .arch7-compare-range {
+    display: none !important;
+  }
+  .arch7-tower.is-unfolding .arch7-surface,
+  .arch7-tower.is-unfolding .arch7-layer,
+  .arch7-tower.is-unfolding .arch7-gov,
+  .arch7-pillars.is-rising .arch7-pillar {
+    animation: none !important;
+  }
   .ir-toolbar,
   .ir-progress-track,
   .ir-mobile-bottom-nav,
