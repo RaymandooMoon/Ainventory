@@ -55,14 +55,14 @@
     "clientEdge": "React 19 · Capacitor 8 · Three.js 0.187 · MediaPipe WASM(얼굴 0B) · IndexedDB"
   },
   "tests": {
-    "suiteCount": 71,
-    "unitSuites": 54,
-    "apiSuites": 11,
+    "suiteCount": 73,
+    "unitSuites": 55,
+    "apiSuites": 12,
     "e2eSuites": 6,
-    "caseCount": 474,
-    "roundedPlus": "470+",
-    "summaryShort": "71개 묶음 · 474개 검증 통과",
-    "summaryLine": "자동 품질 검증 71개 묶음(474개 항목) · 웹·앱"
+    "caseCount": 482,
+    "roundedPlus": "480+",
+    "summaryShort": "73개 묶음 · 482개 검증 통과",
+    "summaryLine": "자동 품질 검증 73개 묶음(482개 항목) · 웹·앱"
   },
   "garment": {
     "beforeBytes": 582332,
