@@ -10,6 +10,7 @@ import {
   Loader2,
   Palette,
   RotateCcw,
+  ShieldCheck,
   SlidersHorizontal,
   Sparkles,
   Upload,
@@ -17,6 +18,8 @@ import {
   UserRound,
 } from 'lucide-react';
 import { CARBON_DOM_CONTRACT } from '../contracts/carbonDesignContract.ts';
+import { isReturningAccountWithoutLocalFace } from '../utils/deviceFacePrivacyNotice.ts';
+import '../styles/deviceFaceNotice.css';
 import {
   AVATAR_ARCHETYPE_OPTIONS,
   AVATAR_FRAME_OPTIONS,
@@ -1631,6 +1634,38 @@ function ProfileModalContent({
                   </span>
                 </div>
               )}
+              {!pendingPhotoForRealism &&
+                !analyzing &&
+                !errorMsg &&
+                isReturningAccountWithoutLocalFace({
+                  user,
+                  hasLocalFacePhoto: Boolean(hasPhotoForEmptyCheck),
+                  hasMemorizedFaceMeta: Boolean(memorizedAt),
+                }) && (
+                  <div
+                    className="dfp-inline-card"
+                    data-device-face-privacy-notice="true"
+                    role="status"
+                  >
+                    <ShieldCheck size={16} className="dfp-inline-icon" aria-hidden="true" />
+                    <div className="dfp-inline-copy">
+                      <strong>
+                        {tx(
+                          lang,
+                          '새 기기에서는 얼굴 사진을 한 번만 다시 등록해 주세요',
+                          'Add your face photo once on this device'
+                        )}
+                      </strong>
+                      <p>
+                        {tx(
+                          lang,
+                          '개인정보 보호를 위해 얼굴 사진은 서버에 저장하지 않고 기기 안에만 보관해요. 등록하신 옷장과 피부톤, 체형 정보는 그대로 유지됩니다.',
+                          'For your privacy, face photos stay only on your device and are never saved on our servers. Your wardrobe, skin tone, and body profile remain synced.'
+                        )}
+                      </p>
+                    </div>
+                  </div>
+                )}
               <div className="atelier-section-head">
                 <div className="atelier-section-title-group">
                   <span className="atelier-section-title">
@@ -2064,13 +2099,13 @@ function ProfileModalContent({
                           ? manualFaceBox || analysisResult?.manualFaceBoxUsed
                             ? tx(
                                 lang,
-                                '교정한 내 얼굴만 단독 추출되어 새로고침 후에도 유지됩니다',
-                                'Your isolated face stays memorized even after refresh'
+                                '교정한 내 얼굴만 이 기기에 안전하게 보관돼요 (서버 미저장)',
+                                'Your isolated face stays safely on this device only (never stored on servers)'
                               )
                             : tx(
                                 lang,
-                                'AI 피팅 시 본인 얼굴만 분리 반영되며 새로고침 후에도 기억됩니다',
-                                'Isolated face applies to AI Try-On and persists across refresh'
+                                '이 기기에만 안전하게 보관되며 새로고침 후에도 유지돼요 (서버 미저장)',
+                                'Stored safely on this device only and kept after refresh (never saved on servers)'
                               )
                           : tx(
                               lang,

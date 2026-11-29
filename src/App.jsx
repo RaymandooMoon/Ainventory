@@ -26,7 +26,11 @@ import {
   getStoredSkinProfile,
   saveStoredSkinProfile,
 } from './services/skinToneAnalyzer.ts';
-import { loadMemorizedFaceIdentity } from './services/faceMemoryStore.ts';
+import {
+  FACE_MEMORY_EVENT,
+  hasMemorizedFaceMetaSync,
+  loadMemorizedFaceIdentity,
+} from './services/faceMemoryStore.ts';
 import {
   apiFetch,
   getPrefetchedSampleGarments,
@@ -85,8 +89,13 @@ import {
   computeCircleRevealRadius,
   runCircularThemeTransition,
 } from './utils/themeTransition.ts';
+import {
+  dismissDeviceFaceNotice,
+  shouldShowFloatingDeviceFaceNotice,
+} from './utils/deviceFacePrivacyNotice.ts';
 import LoginPortalParticleWave from './components/auth/LoginPortalParticleWave.tsx';
 import OnboardingResumeBanner from './components/onboarding/OnboardingResumeBanner.tsx';
+import DeviceFacePrivacyBanner from './components/common/DeviceFacePrivacyBanner.tsx';
 import PremiumCbtUpgradeModal from './components/common/PremiumCbtUpgradeModal.tsx';
 import { CBT_FREE_UPGRADE_COPY, hasPremiumFeatureAccess } from './shared/premiumFeatures.js';
 import {
@@ -292,6 +301,11 @@ export default function App() {
 
   const [skinProfile, setSkinProfile] = useState(() => getStoredSkinProfile());
   const [bodySpec, setBodySpec] = useState(() => getStoredBodySpec());
+  const [faceMemoryChecked, setFaceMemoryChecked] = useState(false);
+  const [hasMemorizedFaceMeta, setHasMemorizedFaceMeta] = useState(() =>
+    hasMemorizedFaceMetaSync()
+  );
+  const [deviceFaceNoticeDismissedUserId, setDeviceFaceNoticeDismissedUserId] = useState(null);
   const [profileModalOpen, setProfileModalOpen] = useState(false);
   const [profileModalTab, setProfileModalTab] = useState('skin');
   const [onboardingOpen, setOnboardingOpen] = useState(false);
@@ -386,12 +400,17 @@ export default function App() {
         setRefreshKey((k) => k + 1);
       }
     });
+    const onFaceMemoryChanged = () => {
+      setHasMemorizedFaceMeta(hasMemorizedFaceMetaSync());
+    };
+    window.addEventListener(FACE_MEMORY_EVENT, onFaceMemoryChanged);
 
     // Hydrate memorized face identity from IndexedDB so refreshing the page restores my face seamlessly
     let memoryCancelled = false;
     loadMemorizedFaceIdentity()
       .then((memory) => {
         if (memoryCancelled || !memory?.singleFacePortraitDataUrl) return;
+        setHasMemorizedFaceMeta(true);
         const currentSkin = getStoredSkinProfile();
         if (currentSkin.portraitDataUrl === memory.singleFacePortraitDataUrl) return;
         const snap = memory.analysisSnapshot;
@@ -426,10 +445,16 @@ export default function App() {
           },
         });
       })
-      .catch(() => {});
+      .catch(() => {})
+      .finally(() => {
+        if (!memoryCancelled) {
+          setFaceMemoryChecked(true);
+        }
+      });
 
     return () => {
       memoryCancelled = true;
+      window.removeEventListener(FACE_MEMORY_EVENT, onFaceMemoryChanged);
       unsubTheme();
       unsubSync();
     };
@@ -1999,16 +2024,62 @@ export default function App() {
             </div>
           }
         >
-          {!onboardingOpen &&
-            (activeTab === 'outfits' || activeTab === 'closet') &&
-            resolveOnboardingPresentation(user, garments.length, null) === 'banner' && (
-              <OnboardingResumeBanner
-                user={user}
-                garmentCount={garments.length}
+          {(() => {
+            const showOnboardingResume =
+              !onboardingOpen &&
+              (activeTab === 'outfits' || activeTab === 'closet') &&
+              resolveOnboardingPresentation(user, garments.length, null) === 'banner';
+
+            if (showOnboardingResume) {
+              return (
+                <OnboardingResumeBanner
+                  user={user}
+                  garmentCount={garments.length}
+                  lang={lang}
+                  onResume={() => void handleOpenOnboardingGuide({ resetIfCompleted: false })}
+                />
+              );
+            }
+
+            const showDeviceFaceBanner =
+              (activeTab === 'outfits' || activeTab === 'closet') &&
+              shouldShowFloatingDeviceFaceNotice({
+                user,
+                hasLocalFacePhoto: Boolean(
+                  skinProfile?.portraitDataUrl ||
+                    getAvatarSpecSnapshot().spec?.appearance?.facePhotoUrl
+                ),
+                hasMemorizedFaceMeta,
+                faceMemoryChecked,
+                isEmbedMode,
+                onboardingOpen,
+                onboardingBannerVisible: showOnboardingResume,
+                dismissedInSession:
+                  deviceFaceNoticeDismissedUserId !== null &&
+                  String(deviceFaceNoticeDismissedUserId) === String(user?.id ?? ''),
+              });
+
+            if (!showDeviceFaceBanner) return null;
+
+            return (
+              <DeviceFacePrivacyBanner
                 lang={lang}
-                onResume={() => void handleOpenOnboardingGuide({ resetIfCompleted: false })}
+                onRegisterFace={() => {
+                  if (user?.id) {
+                    dismissDeviceFaceNotice(user.id);
+                    setDeviceFaceNoticeDismissedUserId(user.id);
+                  }
+                  handleOpenProfileModal('skin');
+                }}
+                onDismiss={() => {
+                  if (user?.id) {
+                    dismissDeviceFaceNotice(user.id);
+                    setDeviceFaceNoticeDismissedUserId(user.id);
+                  }
+                }}
               />
-            )}
+            );
+          })()}
 
           {activeTab === 'closet' && (
             <WardrobeView
