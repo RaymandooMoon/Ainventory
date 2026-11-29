@@ -186,11 +186,16 @@ describe('ainvtry.com official site content & icon-first architecture contract',
         'Must expand resale concept to luxury/purchase-record verified authentic resale'
       );
 
+      // 03 Core Features (IR Page 10 Fit · Care 6-step loop + IR Page 06 8-peer audit)
+      assert.equal(copy.coreFeatures.steps.length, 6);
+      assert.equal(copy.coreFeatures.kpis.length, 3);
+      assert.equal(copy.coreFeatures.peers.length, 8);
+      assert.equal(copy.coreFeatures.insights.length, 3);
+
       // Hygiene & anti-AI / anti-leak / anti-trademark / line-break safety guards
       assert.ok(!serialized.includes('누끼'), 'Must avoid informal 누끼 slang');
       assert.ok(!serialized.includes('모두의 창업'), 'Must not leak internal program strategy report');
-      assert.ok(!serialized.includes('쇼미룩'), 'Must not mention external competitor names');
-      assert.ok(!serialized.includes('스타일봇'), 'Must not mention external competitor names');
+      assert.ok(!serialized.includes('쇼미룩'), 'Must not mention legacy unlisted app names');
       assert.ok(!/burberry/i.test(serialized), 'Must never contain third-party luxury brand trademarks');
       assert.ok(!serialized.includes('Capacitor 6'), 'Must reference Capacitor 8');
       assert.ok(!serialized.includes('concierge@'), 'Must use verified raymond@ainvtry.com');

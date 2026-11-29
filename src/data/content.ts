@@ -354,6 +354,71 @@ export interface SiteBusinessModelSummary {
   readonly footnote: string;
 }
 
+export interface SiteCoreFeatureStep {
+  readonly id: 'buy' | 'scan' | 'weather' | 'share' | 'care' | 'resale';
+  readonly step: string;
+  readonly icon: SiteIconKey;
+  readonly shortTitle: string;
+  readonly title: string;
+  readonly status: JourneyCutStatus;
+  readonly statusLabel: string;
+  readonly painTag: string;
+  readonly techTag: string;
+  readonly detail: string;
+  readonly pose: StudioPoseId;
+  readonly turntableDeg: number;
+}
+
+export type PeerMonogramTone = 'pink' | 'violet' | 'gold' | 'blue' | 'red' | 'neutral';
+
+export interface SitePeerAppItem {
+  readonly id: string;
+  readonly monogram: string;
+  readonly tone: PeerMonogramTone;
+  readonly name: string;
+  readonly region: string;
+  readonly shortLimit: string;
+  readonly fullLimit: string;
+  readonly detail: string;
+  readonly alert?: boolean;
+}
+
+export interface SitePeerInsightItem {
+  readonly id: string;
+  readonly icon: SiteIconKey;
+  readonly title: string;
+  readonly citation: string;
+  readonly summary: string;
+}
+
+export interface SiteCoreFeaturesCopy {
+  readonly fitCareEyebrow: string;
+  readonly fitCareTitle: string;
+  readonly fitCareSummary: string;
+  readonly steps: readonly SiteCoreFeatureStep[];
+  readonly compareEyebrow: string;
+  readonly compareTitle: string;
+  readonly compareSummary: string;
+  readonly kpis: readonly {
+    readonly id: string;
+    readonly icon: SiteIconKey;
+    readonly value: string;
+    readonly shortLabel: string;
+    readonly label: string;
+    readonly sub: string;
+    readonly tone: 'danger' | 'gold';
+  }[];
+  readonly invtryRowTitle: string;
+  readonly invtryBadges: readonly {
+    readonly icon: SiteIconKey;
+    readonly label: string;
+  }[];
+  readonly dopplBanner: string;
+  readonly peers: readonly SitePeerAppItem[];
+  readonly insights: readonly SitePeerInsightItem[];
+  readonly sourceFootnote: string;
+}
+
 export interface SiteCopy {
   readonly nav: {
     readonly homeAria: string;
@@ -376,6 +441,8 @@ export interface SiteCopy {
     readonly archBlueprint: string;
     readonly archPrivacy: string;
     readonly archMaps: string;
+    readonly archMetrics: string;
+    readonly archMetricsFull: string;
     readonly benchKpi: string;
     readonly benchMatrix: string;
     readonly benchFitting: string;
@@ -420,6 +487,7 @@ export interface SiteCopy {
       readonly intelligence: SitePillarCopy;
     };
   };
+  readonly coreFeatures: SiteCoreFeaturesCopy;
   readonly architecture: {
     readonly badge: string;
     readonly blueprintTitle: string;
@@ -612,7 +680,7 @@ export const SITE_COPY: Readonly<Record<SiteLang, SiteCopy>> = {
       homeAria: 'Return to first page',
       studio: 'Studio',
       technology: 'Architecture',
-      metrics: 'Specs',
+      metrics: 'Features',
       about: 'About',
       silkLuxury: 'Luxury',
       silkAurora: 'Aurora',
@@ -629,10 +697,12 @@ export const SITE_COPY: Readonly<Record<SiteLang, SiteCopy>> = {
       archBlueprint: 'Blueprint',
       archPrivacy: 'Privacy',
       archMaps: 'Google API × Three.js 3D',
+      archMetrics: 'Metrics',
+      archMetricsFull: '7-Layer Metrics & Tech Stack',
       benchKpi: 'Metrics',
       benchMatrix: 'Stack',
-      benchFitting: 'Three.js 3D',
-      benchCare: 'Care',
+      benchFitting: 'Fit · Care',
+      benchCare: 'vs. Peers',
       aboutJourney: 'Journey',
       aboutMission: 'Pain Points',
       aboutFounder: 'Business Model',
@@ -800,6 +870,244 @@ export const SITE_COPY: Readonly<Record<SiteLang, SiteCopy>> = {
           ],
         },
       },
+    },
+    coreFeatures: {
+      fitCareEyebrow: '6-Step Closet Loop',
+      fitCareTitle: 'Buy, Fit, Care & Resell in 6 Steps',
+      fitCareSummary: 'One continuous loop linking in-store duplicate checks, 8-angle layered fitting, laundry care, and resale.',
+      steps: [
+        {
+          id: 'buy',
+          step: '01',
+          icon: 'shoppingBag',
+          shortTitle: '3s Dup Check',
+          title: '3-Sec In-Store Duplicate Check',
+          status: 'live',
+          statusLabel: 'Live',
+          painTag: 'PP 01',
+          techTag: 'CIELAB ΔE',
+          detail: 'Compare store finds against your closet in 3 seconds to avoid buying near-duplicates.',
+          pose: 'stand',
+          turntableDeg: 0,
+        },
+        {
+          id: 'scan',
+          step: '02',
+          icon: 'imageMinus',
+          shortTitle: 'Cutout · Tag',
+          title: 'On-Device Cutout · Care Tag OCR',
+          status: 'hybrid',
+          statusLabel: 'Beta',
+          painTag: 'PP 05',
+          techTag: '24 KB WebP',
+          detail: 'Strip room backgrounds and GPS EXIF on-device so only clean garment cutouts are stored.',
+          pose: 'stand',
+          turntableDeg: 315,
+        },
+        {
+          id: 'weather',
+          step: '03',
+          icon: 'cloudSun',
+          shortTitle: 'Weather 4-Layer',
+          title: 'Weather-Matched 4-Layer Fitting',
+          status: 'live',
+          statusLabel: 'Live',
+          painTag: 'PP 02 · 04',
+          techTag: '3D · 120FPS',
+          detail: 'Preview up to 4 real layers against live weather and venue context to cut morning stress and returns.',
+          pose: 'walk',
+          turntableDeg: 25,
+        },
+        {
+          id: 'share',
+          step: '04',
+          icon: 'rotate3d',
+          shortTitle: 'OOTD · 8-Angle',
+          title: 'OOTD Calendar · 8-Angle Share',
+          status: 'live',
+          statusLabel: 'Live',
+          painTag: 'PP 03',
+          techTag: '8-Angle VTON',
+          detail: 'Log daily looks and inspect front, side, and back silhouettes across 8 angles beyond flat front renders.',
+          pose: 'walk',
+          turntableDeg: 135,
+        },
+        {
+          id: 'care',
+          step: '05',
+          icon: 'droplets',
+          shortTitle: 'Laundry · Pickup',
+          title: 'Nearby Cleaners · Doorstep Pickup',
+          status: 'todo',
+          statusLabel: 'Planned',
+          painTag: 'PP 06',
+          techTag: 'Places API',
+          detail: 'Match fabric care guides with nearby dry cleaners to prevent wash damage and shrink losses.',
+          pose: 'rain',
+          turntableDeg: 20,
+        },
+        {
+          id: 'resale',
+          step: '06',
+          icon: 'refreshCw',
+          shortTitle: '1-Tap Resale',
+          title: '1-Tap Unworn Resale & Donation',
+          status: 'todo',
+          statusLabel: 'Planned',
+          painTag: 'PP 06',
+          techTag: 'CPW · History',
+          detail: 'Carry over wear and care history directly into resale or donation listings without re-shooting.',
+          pose: 'stand',
+          turntableDeg: 340,
+        },
+      ],
+      compareEyebrow: '8-App Peer Audit',
+      compareTitle: '8 Existing AI Try-On Apps, 0 Multi-Angle',
+      compareSummary: 'Real audit of 4 Korean and 4 global apps shows why standalone 0° try-on fails retention.',
+      kpis: [
+        {
+          id: 'angles',
+          icon: 'rotate3d',
+          value: '0 / 8',
+          shortLabel: 'Multi-Angle',
+          label: 'Multi-Angle Peers',
+          sub: '4 KR + 4 Global',
+          tone: 'danger',
+        },
+        {
+          id: 'wait',
+          icon: 'layers',
+          value: '~30s',
+          shortLabel: '1-Item Wait',
+          label: 'Per-Item Wait',
+          sub: '75% no closet/layer',
+          tone: 'gold',
+        },
+        {
+          id: 'doppl',
+          icon: 'trendingDown',
+          value: '10 mo',
+          shortLabel: 'Doppl Closed',
+          label: 'Google Doppl',
+          sub: 'Ended Apr 30, ’26',
+          tone: 'danger',
+        },
+      ],
+      invtryRowTitle: 'iNVTRY Standard',
+      invtryBadges: [
+        { icon: 'rotate3d', label: '8-Angle' },
+        { icon: 'layers', label: '4-Layer' },
+        { icon: 'shirt', label: 'Own Closet' },
+        { icon: 'shieldCheck', label: '0B Face' },
+      ],
+      dopplBanner: 'Google Labs Doppl closed after 10 months (Apr ’26) — proving standalone try-on without a daily closet loses retention.',
+      peers: [
+        {
+          id: 'ably',
+          monogram: 'AB',
+          tone: 'pink',
+          name: 'ABLY AI',
+          region: 'KR Commerce',
+          shortLimit: '0° only · No closet',
+          fullLimit: '0° Front Only · No Closet',
+          detail: 'Locked to single-item store previews with no personal wardrobe sync or side/back silhouette checks.',
+        },
+        {
+          id: 'drap',
+          monogram: 'DV',
+          tone: 'violet',
+          name: 'Drap VTON',
+          region: 'KR App',
+          shortLimit: '~30s · Max 2',
+          fullLimit: '~30s Wait · Max 2 Items',
+          detail: 'Requires ~30 seconds per render and caps combinations at 2 garments without multi-angle inspection.',
+        },
+        {
+          id: 'acloset',
+          monogram: 'AC',
+          tone: 'gold',
+          name: 'Acloset',
+          region: 'KR Closet',
+          shortLimit: '2D flat · 100 cap',
+          fullLimit: '2D Collage · 100-Item Cap',
+          detail: 'Relies on flat 2D cutouts rather than 3D/multi-angle fit and gates closets above 100 items.',
+        },
+        {
+          id: 'stylebot',
+          monogram: 'SB',
+          tone: 'blue',
+          name: 'Stylebot',
+          region: 'KR Lookbook',
+          shortLimit: 'No self try-on',
+          fullLimit: 'No Personal Try-On',
+          detail: 'Offers curated lookbook recommendations without rendering garments on the user’s body.',
+        },
+        {
+          id: 'google-vton',
+          monogram: 'G',
+          tone: 'blue',
+          name: 'Google Try-On',
+          region: 'Global',
+          shortLimit: '0° 1-item · No layer',
+          fullLimit: '0° Single Item · No Layering',
+          detail: 'Evaluates one catalog SKU at a time from a front view without combining owned pieces.',
+        },
+        {
+          id: 'doppl',
+          monogram: 'Dp',
+          tone: 'red',
+          name: 'Google Doppl',
+          region: 'Global Labs',
+          shortLimit: 'Closed ’26.04',
+          fullLimit: 'Shut Down Apr ’26 (10 mo)',
+          detail: 'Launched Jun ’25 and shut down Apr 30 ’26—showing novelty try-on apps churn without daily closet utility.',
+          alert: true,
+        },
+        {
+          id: 'alta',
+          monogram: 'AW',
+          tone: 'neutral',
+          name: 'Alta · Whering',
+          region: 'US / UK',
+          shortLimit: '2D flat collage',
+          fullLimit: '2D Flat Collage Only',
+          detail: 'Organizes digital closets via flat sticker boards with no 8-angle drape or body-fit verification.',
+        },
+        {
+          id: 'indyx',
+          monogram: 'IN',
+          tone: 'neutral',
+          name: 'Indyx',
+          region: 'US Closet',
+          shortLimit: 'Stylist $60+',
+          fullLimit: 'Paid Human Stylist $60+',
+          detail: 'Depends on paid human styling sessions ($60+) instead of instant automated 3D/AI layering.',
+        },
+      ],
+      insights: [
+        {
+          id: 'chen24',
+          icon: 'compass',
+          title: 'Front-Only Limit',
+          citation: 'Chen ’24 (69 studies)',
+          summary: 'Multi-angle visual checks drive purchase intent far more than single front snapshots.',
+        },
+        {
+          id: 'cvpr25',
+          icon: 'layers',
+          title: '2D Layer Distortion',
+          citation: 'He et al., CVPR ’25',
+          summary: 'Flat 2D VTON breaks hemline, drape, and multi-layer alignment when rotated.',
+        },
+        {
+          id: 'frontiers26',
+          icon: 'trendingDown',
+          title: 'Standalone Churn',
+          citation: 'Frontiers in AI ’26 · Doppl',
+          summary: 'Without an everyday closet loop, generative try-on remains a short-lived novelty.',
+        },
+      ],
+      sourceFootnote: 'Sources: Chen (2024) · He et al. (CVPR 2025) · Frontiers in AI (2026) · Google Merchant · Doppl Sunset (’26.04)',
     },
     architecture: {
       badge: '6-Tier',
@@ -1571,9 +1879,9 @@ export const SITE_COPY: Readonly<Record<SiteLang, SiteCopy>> = {
     mission: {
       eyebrow: 'Mission',
       badge: 'Circular',
-      slogan: 'Wear what you own. Circulate with trust.',
-      headingLead: 'Wear more. ',
-      headingAccent: 'Circulate with trust.',
+      slogan: 'Wear more, circulate the rest.',
+      headingLead: 'Wear more, ',
+      headingAccent: 'circulate the rest.',
       commitments: [
         { id: 'wear', icon: 'shirt', num: '01', title: 'Wear First', tag: '8-CUT', detail: 'Style owned clothes first.' },
         { id: 'cpw', icon: 'barChart', num: '02', title: 'Know Value', tag: 'CPW', detail: 'Track cost per wear.' },
@@ -1819,7 +2127,7 @@ export const SITE_COPY: Readonly<Record<SiteLang, SiteCopy>> = {
       homeAria: '첫 페이지로 돌아가기',
       studio: '스튜디오',
       technology: '아키텍처',
-      metrics: '스펙',
+      metrics: '핵심 기능',
       about: '소개',
       silkLuxury: '럭셔리',
       silkAurora: '오로라',
@@ -1836,10 +2144,12 @@ export const SITE_COPY: Readonly<Record<SiteLang, SiteCopy>> = {
       archBlueprint: '구성도',
       archPrivacy: '보안',
       archMaps: 'Google API × Three.js 3D',
+      archMetrics: '지표 · 스택',
+      archMetricsFull: '7계층 6대 실측 지표 · 기술 스택',
       benchKpi: '지표',
       benchMatrix: '스택',
-      benchFitting: 'Three.js 3D',
-      benchCare: '케어',
+      benchFitting: '피팅 · 케어',
+      benchCare: '기존 앱 비교',
       aboutJourney: '여정',
       aboutMission: '페인포인트',
       aboutFounder: '비즈니스 모델',
@@ -2007,6 +2317,244 @@ export const SITE_COPY: Readonly<Record<SiteLang, SiteCopy>> = {
           ],
         },
       },
+    },
+    coreFeatures: {
+      fitCareEyebrow: '6단계 옷장 순환',
+      fitCareTitle: '옷을 사고, 입고, 되파는 6단계',
+      fitCareSummary: '매장 중복 확인부터 8각도 4겹 피팅, 세탁 케어, 원클릭 판매까지 하나의 흐름으로 잇습니다.',
+      steps: [
+        {
+          id: 'buy',
+          step: '01',
+          icon: 'shoppingBag',
+          shortTitle: '3초 중복 확인',
+          title: '매장에서 3초 중복 확인',
+          status: 'live',
+          statusLabel: '출시',
+          painTag: 'PP 01',
+          techTag: 'CIELAB ΔE',
+          detail: '매장에서 내 옷을 바로 확인해 비슷한 옷 중복 구매를 예방합니다.',
+          pose: 'stand',
+          turntableDeg: 0,
+        },
+        {
+          id: 'scan',
+          step: '02',
+          icon: 'imageMinus',
+          shortTitle: '배경 · 라벨',
+          title: '자동 배경 제거 · 세탁 라벨 인식',
+          status: 'hybrid',
+          statusLabel: '베타',
+          painTag: 'PP 05',
+          techTag: '24 KB WebP',
+          detail: '방 배경과 위치정보를 폰에서 지워 개인 사진 노출 없이 옷만 정리합니다.',
+          pose: 'stand',
+          turntableDeg: 315,
+        },
+        {
+          id: 'weather',
+          step: '03',
+          icon: 'cloudSun',
+          shortTitle: '날씨 · 4겹 피팅',
+          title: '오늘 날씨에 맞춰 레이어드 피팅',
+          status: 'live',
+          statusLabel: '출시',
+          painTag: 'PP 02 · 04',
+          techTag: '3D · 120FPS',
+          detail: '날씨 · 장소에 맞춰 내 옷으로 미리 입어봐 아침 고민과 반품을 줄입니다.',
+          pose: 'walk',
+          turntableDeg: 25,
+        },
+        {
+          id: 'share',
+          step: '04',
+          icon: 'rotate3d',
+          shortTitle: 'OOTD · 8각도',
+          title: 'OOTD 캘린더 기록 · 8각도 공유',
+          status: 'live',
+          statusLabel: '출시',
+          painTag: 'PP 03',
+          techTag: '8방향 VTON',
+          detail: '앞 · 옆 · 뒤 8각도 겹쳐 입기를 기록해 정면 1벌 피팅의 한계를 넘습니다.',
+          pose: 'walk',
+          turntableDeg: 135,
+        },
+        {
+          id: 'care',
+          step: '05',
+          icon: 'droplets',
+          shortTitle: '세탁소 · 수거',
+          title: '주변 세탁소 찾기 · 방문 수거',
+          status: 'todo',
+          statusLabel: '예정',
+          painTag: 'PP 06',
+          techTag: 'Places API',
+          detail: '소재별 세탁 안내와 가까운 세탁소를 연결해 잘못된 세탁 손상을 막습니다.',
+          pose: 'rain',
+          turntableDeg: 20,
+        },
+        {
+          id: 'resale',
+          step: '06',
+          icon: 'refreshCw',
+          shortTitle: '판매 · 기부',
+          title: '잠든 옷 원클릭 판매 · 기부',
+          status: 'todo',
+          statusLabel: '예정',
+          painTag: 'PP 06',
+          techTag: 'CPW · 이력',
+          detail: '보유 · 세탁 이력을 그대로 담아 재촬영 · 실측 없이 바로 팔고 기부합니다.',
+          pose: 'stand',
+          turntableDeg: 340,
+        },
+      ],
+      compareEyebrow: '실측 8종 비교',
+      compareTitle: '기존 AI 피팅 앱 8종, 다각도 지원 0개',
+      compareSummary: '국내 4종과 해외 4종을 실측한 결과, 내 옷장 없는 정면 0° 단품 피팅은 일회성 체험에 머뭅니다.',
+      kpis: [
+        {
+          id: 'angles',
+          icon: 'rotate3d',
+          value: '0 / 8',
+          shortLabel: '다각도 지원',
+          label: '다각도 지원 앱',
+          sub: '국내 4종 + 해외 4종',
+          tone: 'danger',
+        },
+        {
+          id: 'wait',
+          icon: 'layers',
+          value: '~30초',
+          shortLabel: '1벌 대기',
+          label: '1벌 생성 대기',
+          sub: '옷장 · 겹침 미지원 75%',
+          tone: 'gold',
+        },
+        {
+          id: 'doppl',
+          icon: 'trendingDown',
+          value: '10개월',
+          shortLabel: 'Doppl 종료',
+          label: 'Google Doppl',
+          sub: '’26.04.30 공식 종료',
+          tone: 'danger',
+        },
+      ],
+      invtryRowTitle: 'iNVTRY 기준',
+      invtryBadges: [
+        { icon: 'rotate3d', label: '8각도' },
+        { icon: 'layers', label: '4겹 레이어드' },
+        { icon: 'shirt', label: '내 옷장' },
+        { icon: 'shieldCheck', label: '0B 로컬' },
+      ],
+      dopplBanner: 'Google Labs Doppl은 출시 10개월 만에 종료(’26.04.30) — 일상 옷장 없는 단독 피팅 앱의 구조적 한계를 보여줍니다.',
+      peers: [
+        {
+          id: 'ably',
+          monogram: 'AB',
+          tone: 'pink',
+          name: '에이블리 AI',
+          region: 'KR 커머스',
+          shortLimit: '0° 정면 · 옷장 ✕',
+          fullLimit: '0° 정면만 · 옷장 ✕',
+          detail: '판매 상품 1벌의 정면 합성만 제공해 내 옷과 겹쳐 보거나 옆 · 뒷모습을 확인할 수 없습니다.',
+        },
+        {
+          id: 'drap',
+          monogram: 'DV',
+          tone: 'violet',
+          name: '드랩 뷔통',
+          region: 'KR 앱',
+          shortLimit: '~30초 · 2벌',
+          fullLimit: '~30초 대기 · 최대 2벌',
+          detail: '1회 생성에 약 30초가 걸리고 최대 2벌로 제한되어 다각도 레이어드 확인이 어렵습니다.',
+        },
+        {
+          id: 'acloset',
+          monogram: 'AC',
+          tone: 'gold',
+          name: '에이클로젯',
+          region: 'KR 옷장',
+          shortLimit: '2D 평면 · 100벌',
+          fullLimit: '2D 평면 · 100벌 제한',
+          detail: '평면 콜라주 위주로 실제 핏과 기장을 보기 어렵고, 100벌 이상 등록 시 유료 제한이 걸립니다.',
+        },
+        {
+          id: 'stylebot',
+          monogram: 'SB',
+          tone: 'blue',
+          name: '스타일봇',
+          region: 'KR 룩북',
+          shortLimit: '직접 피팅 ✕',
+          fullLimit: '직접 피팅 없음',
+          detail: '스타일 추천 룩북 위주이며 내 체형에 직접 입혀보는 가상 피팅을 지원하지 않습니다.',
+        },
+        {
+          id: 'google-vton',
+          monogram: 'G',
+          tone: 'blue',
+          name: 'Google Try-On',
+          region: 'Global',
+          shortLimit: '0° 1벌 · 겹침 ✕',
+          fullLimit: '0° 1벌 제한 · 겹침 ✕',
+          detail: '쇼핑몰 단품 1벌의 정면만 보여주어 보유 의류와의 레이어드 매칭이 불가능합니다.',
+        },
+        {
+          id: 'doppl',
+          monogram: 'Dp',
+          tone: 'red',
+          name: 'Google Doppl',
+          region: 'Global 실험',
+          shortLimit: '’26.04 종료',
+          fullLimit: '’26.04 서비스 종료 (10개월)',
+          detail: '2025년 6월 출시 후 10개월 만에 종료되어, 옷장 없는 단독 피팅 앱의 이탈 한계를 드러냈습니다.',
+          alert: true,
+        },
+        {
+          id: 'alta',
+          monogram: 'AW',
+          tone: 'neutral',
+          name: 'Alta · Whering',
+          region: 'US / UK',
+          shortLimit: '2D 평면 콜라주',
+          fullLimit: '2D 평면 콜라주',
+          detail: '스티커형 평면 보드 조합에 머물러 입체적인 핏과 옆 · 뒷모습 실루엣을 검증하기 어렵습니다.',
+        },
+        {
+          id: 'indyx',
+          monogram: 'IN',
+          tone: 'neutral',
+          name: 'Indyx',
+          region: 'US 옷장',
+          shortLimit: '유료 코디 $60+',
+          fullLimit: '유료 스타일리스트 $60+',
+          detail: '자동 AI 피팅 대신 1회 $60 이상 유료 스타일리스트 매칭에 의존합니다.',
+        },
+      ],
+      insights: [
+        {
+          id: 'chen24',
+          icon: 'compass',
+          title: '정면 1장 한계',
+          citation: 'Chen ’24 (69편 분석)',
+          summary: '정면 1컷보다 다각도 검증이 가능할 때 실제 구매 의향이 유의미하게 상승합니다.',
+        },
+        {
+          id: 'cvpr25',
+          icon: 'layers',
+          title: '각도 · 겹침 왜곡',
+          citation: 'He et al., CVPR ’25',
+          summary: '기존 2D 피팅은 시점을 돌리면 핏과 기장, 레이어 경계가 무너집니다.',
+        },
+        {
+          id: 'frontiers26',
+          icon: 'trendingDown',
+          title: '단독 앱 이탈',
+          citation: 'Frontiers in AI ’26 · Doppl',
+          summary: '일상 옷장 관리와 연결되지 않으면 호기심 체험 후 빠르게 이탈합니다.',
+        },
+      ],
+      sourceFootnote: '출처: Chen (2024, 69편 분석) · He et al. (CVPR 2025) · Frontiers in AI (2026) · Google Merchant · Doppl 종료(’26.04)',
     },
     architecture: {
       badge: '6계층',
@@ -2778,9 +3326,9 @@ export const SITE_COPY: Readonly<Record<SiteLang, SiteCopy>> = {
     mission: {
       eyebrow: '미션',
       badge: '순환',
-      slogan: '가진 옷을 더 잘 입고, 안 입는 옷은 다시 순환',
-      headingLead: '가진 옷을 더 잘 입고, ',
-      headingAccent: '안 입는 옷은 다시 순환',
+      slogan: '가진 옷은 더 잘 입고, 잠든 옷은 순환',
+      headingLead: '가진 옷은 더 잘 입고, ',
+      headingAccent: '잠든 옷은 순환',
       commitments: [
         { id: 'wear', icon: 'shirt', num: '01', title: '내 옷 먼저', tag: '코디', detail: '가진 옷으로 먼저 코디합니다.' },
         { id: 'cpw', icon: 'barChart', num: '02', title: '옷장 가치', tag: '비용', detail: '1회 착용 비용과 안 입는 옷을 파악합니다.' },

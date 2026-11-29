@@ -9,14 +9,15 @@ export interface StageInteractionState {
   studioPose: 'stand' | 'walk' | 'rain';
   studioModelMode: 'dressform' | 'mannequin';
   studioAngleRad: number;
-  architectureSubtab: 'blueprint' | 'privacy' | 'maps';
+  architectureSubtab: 'blueprint' | 'maps' | 'metrics' | 'privacy';
+  architectureMetricsMode: 'kpi' | 'stack';
   architectureTier: number; // 0..6 (01 Client -> 07 Governance)
   architectureMode: 'mvp' | 'prod';
   architectureTechIndex: number | null; // 0..N active tech icon synced between 3D blades & HUD
   privacyShieldId: 'biometric' | 'oidc' | 'vault' | 'exif';
   googleApiIndex: number; // 0..5
   weatherMood: 'sunny' | 'rain' | 'wind';
-  specsSubtab: 'kpi' | 'matrix' | 'fitting' | 'care';
+  specsSubtab: 'fitting' | 'care';
   specsFocusedIndex: number; // 0..5
   aboutSubtab: 'journey' | 'mission' | 'founder' | 'connect';
   aboutJourneyIndex: number; // 0..5
@@ -31,13 +32,14 @@ export const DEFAULT_STAGE_INTERACTION_STATE: Readonly<StageInteractionState> = 
   studioModelMode: 'mannequin',
   studioAngleRad: 0,
   architectureSubtab: 'blueprint',
+  architectureMetricsMode: 'kpi',
   architectureTier: 3, // 04 iNVTRY Core active by default
   architectureMode: 'mvp',
   architectureTechIndex: null,
   privacyShieldId: 'biometric',
   googleApiIndex: 0,
   weatherMood: 'rain',
-  specsSubtab: 'kpi',
+  specsSubtab: 'fitting',
   specsFocusedIndex: 0,
   aboutSubtab: 'journey',
   aboutJourneyIndex: 0,

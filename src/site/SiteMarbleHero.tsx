@@ -255,25 +255,9 @@ const SiteMarbleHero = memo(function SiteMarbleHero({
     () => Boolean(hideMarble) || isNoMarbleQueryEnabled(),
     [hideMarble]
   );
-  const isSpecsThreeBackground =
-    activeStage === 'specs' &&
-    (interaction.specsSubtab === 'fitting' || interaction.specsSubtab === 'care');
   const effectiveThreeStage: StageId =
-    activeStage === 'studio'
-      ? 'hero'
-      : isSpecsThreeBackground
-        ? 'studio'
-        : activeStage;
-  const effectiveInteraction: StageInteractionState = useMemo(
-    () =>
-      isSpecsThreeBackground
-        ? {
-            ...interaction,
-            studioSubtab: interaction.specsSubtab === 'care' ? 'intelligence' : 'atelier',
-          }
-        : interaction,
-    [interaction, isSpecsThreeBackground]
-  );
+    activeStage === 'studio' || activeStage === 'specs' ? 'hero' : activeStage;
+  const effectiveInteraction: StageInteractionState = interaction;
 
   const controllerRef = useRef<LoginThreeController | null>(null);
   const inputDiagGetterRef = useRef<(() => MarbleInputDiagnostics) | null>(null);
@@ -822,33 +806,7 @@ const SiteMarbleHero = memo(function SiteMarbleHero({
     return undefined;
   }, [effectiveThreeStage, hideMarbleForCleanCapture, syncStageTransition]);
 
-  // Proactively pre-warm & register hidden studioStage when entering Specs so Three.js 3D opens instantly
-  // Skip speculative background pre-instantiation on iOS WebKit to avoid Jetsam memory pressure (loads on demand).
-  useEffect(() => {
-    if (activeStage !== 'specs' || isIosSafariRuntime()) return undefined;
-    let cancelled = false;
-    void preloadStageModule('studio')
-      .then((factory) => {
-        if (cancelled) return;
-        const liveRig = rigRef.current;
-        if (!liveRig || liveRig.director.getStage('studio')) return;
-        const stageMod = factory({
-          onModelLoaded: () => {
-            controllerRef.current?.requestRender?.();
-          },
-        });
-        liveRig.director.registerStage(stageMod);
-        if (activeStageRef.current === 'studio') {
-          syncStageTransition(liveRig, 'studio');
-        }
-      })
-      .catch(() => {
-        // Best-effort prefetch; clicking Three.js 3D retries on demand if offline
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [activeStage, syncStageTransition]);
+  // 03 Core Features renders as a centered full-canvas editorial deck with no 3D mannequin model.
 
   // Sync Luxury/Aurora mood & Dark/Light theme into active 3D stage and studio lights
   useEffect(() => {

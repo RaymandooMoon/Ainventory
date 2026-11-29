@@ -348,7 +348,7 @@ describe('Cloudflare Worker Anti-Scraper Shield & Investor Data-Room Passcode Ga
     assert.match(logoutRes.headers.get('Set-Cookie') || '', /Max-Age=0/);
   });
 
-  it('removes Google hint from gate HTML (KO & EN), shows 24-slide count and privacy notice, records KV access logs, and protects /api/investor/logs', async () => {
+  it('shows Google visitor passcode hint in gate HTML (KO & EN), shows 24-slide count and privacy notice, records KV access logs, and protects /api/investor/logs', async () => {
     const assets = createFakeAssets();
     const browserUa =
       'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 Chrome/131.0.0.0 Safari/537.36';
@@ -372,7 +372,7 @@ describe('Cloudflare Worker Anti-Scraper Shield & Investor Data-Room Passcode Ga
       NEWSLETTER_KV: mockKv,
     };
 
-    // 1. Gate HTML (KO & EN) omits Google hint, shows 24 slides, and discloses viewer collection purpose
+    // 1. Gate HTML (KO & EN) shows Google visitor passcode hint, 24 slides, and discloses viewer collection purpose
     const gateRes = await worker.fetch(
       new Request('https://www.ainvtry.com/ir/?lang=ko', {
         headers: { 'User-Agent': browserUa, Accept: 'text/html' },
@@ -382,7 +382,7 @@ describe('Cloudflare Worker Anti-Scraper Shield & Investor Data-Room Passcode Ga
     );
     assert.equal(gateRes.status, 401);
     const gateHtml = await gateRes.text();
-    assert.doesNotMatch(gateHtml, /Google/i);
+    assert.match(gateHtml, /Google에서 오셨다면/);
     assert.match(gateHtml, /24장/);
     assert.match(gateHtml, /데이터룸 열람 기록 목적으로만 수집/);
 
@@ -395,7 +395,7 @@ describe('Cloudflare Worker Anti-Scraper Shield & Investor Data-Room Passcode Ga
     );
     assert.equal(gateEnRes.status, 401);
     const gateEnHtml = await gateEnRes.text();
-    assert.doesNotMatch(gateEnHtml, /Google/i);
+    assert.match(gateEnHtml, /Visiting from Google\?/);
     assert.match(gateEnHtml, /24-slide/);
     assert.match(gateEnHtml, /never shared with third parties/);
 

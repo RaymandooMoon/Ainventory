@@ -355,12 +355,17 @@ function SiteStageHudPanel({
     if (activeStage === 'architecture') {
       const tabs: readonly SubtabOption<StageInteractionState['architectureSubtab']>[] = [
         { id: 'blueprint', label: copy.subtabs.archBlueprint },
-        { id: 'privacy', label: copy.subtabs.archPrivacy },
         {
           id: 'maps',
           label: 'Google API',
           fullLabel: copy.subtabs.archMaps,
         },
+        {
+          id: 'metrics',
+          label: copy.subtabs.archMetrics,
+          fullLabel: copy.subtabs.archMetricsFull,
+        },
+        { id: 'privacy', label: copy.subtabs.archPrivacy },
       ];
       return {
         ariaLabel: 'Architecture modules',
@@ -374,13 +379,19 @@ function SiteStageHudPanel({
 
     if (activeStage === 'specs') {
       const tabs: readonly SubtabOption<StageInteractionState['specsSubtab']>[] = [
-        { id: 'kpi', label: copy.subtabs.benchKpi },
-        { id: 'matrix', label: copy.subtabs.benchMatrix },
-        { id: 'fitting', label: copy.subtabs.benchFitting },
-        { id: 'care', label: copy.subtabs.benchCare },
+        {
+          id: 'fitting',
+          label: copy.subtabs.benchFitting,
+          fullLabel: copy.coreFeatures.fitCareTitle,
+        },
+        {
+          id: 'care',
+          label: copy.subtabs.benchCare,
+          fullLabel: copy.coreFeatures.compareTitle,
+        },
       ];
       return {
-        ariaLabel: 'Specification views',
+        ariaLabel: lang === 'ko' ? '핵심 기능 슬라이드' : 'Core feature slides',
         prefix: 'hud-specs-tab',
         tabs,
         current: interaction.specsSubtab,

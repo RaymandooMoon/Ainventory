@@ -1123,7 +1123,7 @@ export function createSpecsStage(): StageModule {
       if (typeof patch.specsFocusedIndex === 'number') {
         focusedIndex = clampPillarIndex(patch.specsFocusedIndex);
         introClock = INTRO_UNFOLD_END;
-      } else if (patch.specsSubtab !== undefined) {
+      } else if (patch.architectureSubtab !== undefined || patch.specsSubtab !== undefined) {
         introClock = INTRO_UNFOLD_END;
       }
     },

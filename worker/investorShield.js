@@ -564,13 +564,21 @@ export function renderInvestorGateHtml({ lang = 'ko', theme = 'dark', configured
   const privacyNotice = isEn
     ? 'Viewer name and organization are collected solely to verify invitations and log data-room access, and are never shared with third parties.'
     : '입력하신 성함과 소속은 초대 확인 및 데이터룸 열람 기록 목적으로만 수집되며 외부에 제공되지 않습니다.';
+  const googleHintHtml = configured
+    ? `<p class="google-hint">${
+        isEn
+          ? '<strong>Visiting from Google?</strong> Enter <strong>Google</strong> as the access passcode.'
+          : '<strong>Google에서 오셨다면</strong> 비밀번호(접근 코드)에 <strong>Google</strong>을 입력해 주세요.'
+      }</p>`
+    : '';
 
   const formHtml = configured
     ? `<form id="ir-gate-form" novalidate>
-        <label class="field-label" for="ir-passcode">${isEn ? 'Access Passcode' : '접근 코드'}</label>
-        <input id="ir-passcode" name="passcode" type="password" autocomplete="one-time-code" required placeholder="${isEn ? 'Enter investor passcode' : '투자자 접근 코드를 입력하세요'}" />
+        ${googleHintHtml}
+        <label class="field-label" for="ir-passcode">${isEn ? 'Access Passcode' : '접근 코드 (비밀번호)'}</label>
+        <input id="ir-passcode" name="passcode" type="password" autocomplete="one-time-code" required placeholder="${isEn ? 'Enter passcode (Google visitors: Google)' : '접근 코드 입력 (Google 방문 시 Google)'}" />
         <label class="field-label" for="ir-label">${isEn ? 'Name / Organization (Optional)' : '성함 / 소속 (선택)'}</label>
-        <input id="ir-label" name="label" type="text" maxlength="64" autocomplete="organization" placeholder="${isEn ? 'e.g. Kim · Partner VC' : '예: 홍길동 · ○○벤처스'}" />
+        <input id="ir-label" name="label" type="text" maxlength="64" autocomplete="organization" placeholder="${isEn ? 'e.g. Google · Kim / Partner VC' : '예: Google · 홍길동 / ○○벤처스'}" />
         <p class="privacy-note">${privacyNotice}</p>
         <p id="ir-gate-error" class="error-msg" role="alert" aria-live="polite"></p>
         <button id="ir-gate-submit" type="submit" class="btn-primary">${isEn ? 'Unlock Business Plan' : '사업계획서 열람하기'}</button>
@@ -621,10 +629,24 @@ export function renderInvestorGateHtml({ lang = 'ko', theme = 'dark', configured
       letter-spacing: -0.02em;
     }
     .sub {
-      margin: 0 0 24px;
+      margin: 0 0 18px;
       font-size: 13.5px;
       line-height: 1.6;
       color: ${muted};
+    }
+    .google-hint {
+      margin: 0 0 16px;
+      padding: 10px 12px;
+      border-radius: 10px;
+      border: 1px solid ${gold};
+      background: ${isLight ? 'rgba(138,107,56,0.08)' : 'rgba(214,184,137,0.1)'};
+      font-size: 12.5px;
+      line-height: 1.5;
+      color: ${ink};
+    }
+    .google-hint strong {
+      color: ${gold};
+      font-weight: 700;
     }
     .field-label {
       display: block;

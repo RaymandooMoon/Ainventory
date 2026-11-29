@@ -23,7 +23,7 @@ import {
   type SiteRevenuePillar,
   type SiteTheme,
 } from '../siteContent.ts';
-import { SiteIcon, type SiteIconKey } from '../SiteIcon.tsx';
+import { SiteIcon } from '../SiteIcon.tsx';
 import { SiteNewsletterForm } from '../SiteNewsletterModal.tsx';
 import { HudSpotlightDeck, type HudSpotlightItem } from './HudSpotlightDeck.tsx';
 
@@ -33,40 +33,13 @@ interface InvestorBriefData {
   readonly businessModel: SiteBusinessModelSummary;
 }
 
-const PILLAR_ICONS: readonly SiteIconKey[] = [
-  'imageMinus',
-  'zap',
-  'server',
-  'box',
-  'database',
-  'checkCircle',
-];
-
-const STACK_CARD_TO_PILLAR_INDEX: Readonly<Record<string, number>> = {
-  runtime: 0,
-  mobile: 1,
-  backend: 2,
-  three: 3,
-  ai: 4,
-  maps: 5,
-};
-
-const PILLAR_INDEX_TO_STACK_CARD_ID: readonly string[] = [
-  'runtime',
-  'mobile',
-  'backend',
-  'three',
-  'ai',
-  'maps',
-];
-
 function prefersReducedMotion(): boolean {
   if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return false;
   return window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 }
 
 /* ==========================================================================
- * 3. SPECS STAGE HUD (Metrics | Stack | Three.js 3D | Care)
+ * 3. CORE FEATURES STAGE HUD (Fit · Care [IR p.10] | vs. Peers [IR p.06])
  * ========================================================================== */
 
 export interface SpecsStageHudProps {
@@ -76,128 +49,211 @@ export interface SpecsStageHudProps {
   readonly onUpdateInteraction: (patch: Partial<StageInteractionState>) => void;
 }
 
-export function SpecsStageHud({ copy, interaction, onUpdateInteraction }: SpecsStageHudProps) {
-  const [fittingFeatId, setFittingFeatId] = useState<string>(
-    copy.capabilities.pillars.atelier.features[0].id
-  );
-  const [careFeatId, setCareFeatId] = useState<string>(
-    copy.capabilities.pillars.intelligence.features[0].id
-  );
-  const stack = copy.stack;
-  const focusedPillarIdx = Math.max(0, Math.min(5, interaction.specsFocusedIndex));
-
-  if (interaction.specsSubtab === 'kpi') {
-    const activePillarId = `pillar-${focusedPillarIdx}`;
-
-    const pillarItems: HudSpotlightItem[] = stack.pillars3d.map((pillar, idx) => ({
-      id: `pillar-${idx}`,
-      icon: PILLAR_ICONS[idx] ?? 'gauge',
-      title: pillar.title,
-      badge: pillar.value,
-      badgeTone: 'gold',
-      body: <p className="hud-body-copy">{pillar.detail}</p>,
-    }));
-
-    return (
-      <div className="hud-stack">
-        <HudSpotlightDeck
-          items={pillarItems}
-          activeId={activePillarId}
-          onSelect={(id) => {
-            const idx = Number(id.replace('pillar-', ''));
-            if (Number.isFinite(idx) && idx >= 0 && idx < stack.pillars3d.length) {
-              onUpdateInteraction({ specsFocusedIndex: idx });
-            }
-          }}
-          ariaLabel={stack.heading}
-        />
-      </div>
-    );
-  }
-
-  if (interaction.specsSubtab === 'fitting') {
-    const pillar = copy.capabilities.pillars.atelier;
-    const items: HudSpotlightItem[] = pillar.features.map((feat) => ({
-      id: feat.id,
-      icon: feat.icon,
-      title: feat.label,
-      body: <p className="hud-body-copy">{feat.detail}</p>,
-    }));
-
-    return (
-      <div className="hud-stack">
-        <HudSpotlightDeck
-          items={items}
-          activeId={fittingFeatId}
-          onSelect={setFittingFeatId}
-          ariaLabel={pillar.title}
-        />
-      </div>
-    );
-  }
+export function SpecsStageHud({ copy, interaction }: SpecsStageHudProps) {
+  const cf = copy.coreFeatures;
+  const [activeStepId, setActiveStepId] = useState<string>(cf.steps[0].id);
+  const [activePeerId, setActivePeerId] = useState<string>('doppl');
 
   if (interaction.specsSubtab === 'care') {
-    const carePillar = copy.capabilities.pillars.intelligence;
-    const careItems: HudSpotlightItem[] = carePillar.features.map((feat) => ({
-      id: feat.id,
-      icon: feat.icon,
-      title: feat.label,
-      body: <p className="hud-body-copy">{feat.detail}</p>,
-    }));
+    const selectedPeer = cf.peers.find((peer) => peer.id === activePeerId) ?? cf.peers[5] ?? cf.peers[0];
 
     return (
-      <div className="hud-stack">
-        <div className="hud-grid-2">
-          <div className="hud-card hud-kpi-card">
-            <span className="hud-metric-chip-label">{copy.interactive.cpwLabel}</span>
-            <div className="hud-kpi-val-row">
-              <strong className="hud-kpi-big">{copy.interactive.cpwValue}</strong>
-              <span className="hud-gold-badge">{copy.interactive.cpwDelta}</span>
-            </div>
+      <div className="hud-stack hud-cf-compare">
+        <header className="hud-cf-head">
+          <div className="hud-cf-head-row">
+            <span className="hud-cf-eyebrow">{cf.compareEyebrow}</span>
           </div>
+          <h3 className="hud-cf-title">{cf.compareTitle}</h3>
+          <p className="hud-cf-summary hud-cf-desktop-only">{cf.compareSummary}</p>
+        </header>
 
-          <div className="hud-card hud-kpi-card">
-            <span className="hud-metric-chip-label">{copy.interactive.balanceLabel}</span>
-            <div className="hud-kpi-val-row">
-              <strong className="hud-kpi-big">{copy.interactive.balanceValue}</strong>
+        {/* Top 3 Icon-First Empirical KPIs (IR Page 06) */}
+        <div className="hud-peer-kpi-strip" role="list">
+          {cf.kpis.map((kpi) => (
+            <div
+              key={kpi.id}
+              role="listitem"
+              className={`hud-peer-kpi-card hud-peer-kpi-card--${kpi.tone}`}
+            >
+              <div className="hud-peer-kpi-top">
+                <span className="hud-peer-kpi-icon">
+                  <SiteIcon name={kpi.icon} size={14} />
+                </span>
+                <strong className="hud-peer-kpi-val">{kpi.value}</strong>
+              </div>
+              <span className="hud-peer-kpi-lbl hud-cf-mobile-only">{kpi.shortLabel}</span>
+              <span className="hud-peer-kpi-lbl hud-cf-desktop-only">{kpi.label}</span>
+              <span className="hud-peer-kpi-sub hud-cf-desktop-only">{kpi.sub}</span>
             </div>
+          ))}
+        </div>
+
+        {/* Highlighted iNVTRY Standard Bar */}
+        <div className="hud-peer-invtry-bar">
+          <div className="hud-peer-invtry-lead">
+            <span className="hud-peer-invtry-mark">
+              <SiteIcon name="sparkles" size={14} />
+            </span>
+            <strong className="hud-peer-invtry-title">{cf.invtryRowTitle}</strong>
+          </div>
+          <div className="hud-peer-invtry-badges">
+            {cf.invtryBadges.map((badge) => (
+              <span key={badge.label} className="hud-peer-invtry-chip">
+                <SiteIcon name={badge.icon} size={12} />
+                <span>{badge.label}</span>
+              </span>
+            ))}
           </div>
         </div>
 
-        <HudSpotlightDeck
-          items={careItems}
-          activeId={careFeatId}
-          onSelect={setCareFeatId}
-          ariaLabel={carePillar.title}
-        />
+        {/* Selected Peer Editorial Explanation — TOP (above selector buttons) */}
+        <section
+          className={`hud-explain-stage hud-peer-focus ${selectedPeer.alert ? 'is-alert' : ''}`}
+          aria-live="polite"
+        >
+          <div className="hud-explain-meta">
+            <span className={`hud-peer-mono hud-peer-mono--${selectedPeer.tone}`}>
+              {selectedPeer.monogram}
+            </span>
+            <strong className="hud-explain-title">{selectedPeer.name}</strong>
+            <span className="hud-explain-sep" aria-hidden="true">·</span>
+            <span className="hud-explain-tag">{selectedPeer.region}</span>
+            <span className="hud-explain-sep" aria-hidden="true">·</span>
+            <span className={`hud-explain-limit ${selectedPeer.alert ? 'is-alert' : ''}`}>
+              {selectedPeer.fullLimit}
+            </span>
+          </div>
+          <p className="hud-explain-copy">{selectedPeer.detail}</p>
+        </section>
+
+        {/* 8 Existing AI Try-On & Closet Peers Selector Buttons (IR Page 06) */}
+        <div className="hud-peer-grid" role="list" aria-label={cf.compareTitle}>
+          {cf.peers.map((peer) => {
+            const isSelected = peer.id === selectedPeer.id;
+            return (
+              <button
+                key={peer.id}
+                type="button"
+                role="listitem"
+                aria-pressed={isSelected}
+                className={`hud-peer-card ${peer.alert ? 'is-alert' : ''} ${isSelected ? 'is-active' : ''}`}
+                onClick={() => {
+                  triggerHaptic('selection');
+                  setActivePeerId(peer.id);
+                }}
+              >
+                <div className="hud-peer-card-top">
+                  <span className={`hud-peer-mono hud-peer-mono--${peer.tone}`}>{peer.monogram}</span>
+                  <div className="hud-peer-name-col">
+                    <span className="hud-peer-name">{peer.name}</span>
+                    <span className="hud-peer-region hud-cf-desktop-only">{peer.region}</span>
+                  </div>
+                </div>
+                <span className="hud-peer-limit hud-cf-mobile-only">{peer.shortLimit}</span>
+                <span className="hud-peer-limit hud-cf-desktop-only">{peer.fullLimit}</span>
+              </button>
+            );
+          })}
+        </div>
+
+        {/* 3 Empirical / Academic Evidence Insights (IR Page 06) */}
+        <div className="hud-peer-insights">
+          {cf.insights.map((ins) => (
+            <div key={ins.id} className="hud-peer-insight-card">
+              <div className="hud-peer-insight-head">
+                <span className="hud-peer-insight-icon">
+                  <SiteIcon name={ins.icon} size={13} />
+                </span>
+                <strong className="hud-peer-insight-title">{ins.title}</strong>
+                <span className="hud-peer-insight-cite">{ins.citation}</span>
+              </div>
+              <p className="hud-peer-insight-copy hud-cf-desktop-only">{ins.summary}</p>
+            </div>
+          ))}
+        </div>
+
+        <p className="hud-peer-footnote hud-cf-desktop-only">{cf.sourceFootnote}</p>
       </div>
     );
   }
 
-  // Specs Subtab 2: Tech Stack (synced bidirectionally with 3D pillar focus & wheel scroll)
-  const activeStackId = PILLAR_INDEX_TO_STACK_CARD_ID[focusedPillarIdx] ?? stack.cards[0].id;
-  const stackItems: HudSpotlightItem[] = stack.cards.map((card) => ({
-    id: card.id,
-    icon: card.icon,
-    title: card.metric,
-    badge: card.title,
-    badgeTone: 'gold',
-    body: <p className="hud-body-copy">{card.detail}</p>,
-  }));
+  // Default subtab: Unified Fitting + Care 6-Step Loop (IR Page 10)
+  const selectedStep = cf.steps.find((s) => s.id === activeStepId) ?? cf.steps[0];
 
   return (
-    <div className="hud-stack">
-      <HudSpotlightDeck
-        items={stackItems}
-        activeId={activeStackId}
-        onSelect={(cardId) => {
-          const pillar = STACK_CARD_TO_PILLAR_INDEX[cardId];
-          if (typeof pillar === 'number') {
-            onUpdateInteraction({ specsFocusedIndex: pillar });
-          }
-        }}
-        ariaLabel="Tech stack modules"
-      />
+    <div className="hud-stack hud-cf-fitcare">
+      <header className="hud-cf-head">
+        <div className="hud-cf-head-row">
+          <span className="hud-cf-eyebrow">{cf.fitCareEyebrow}</span>
+          <div className="hud-cf-kpi-pills">
+            <span className="hud-cf-kpi-pill">
+              <SiteIcon name="coins" size={12} />
+              <strong>{copy.interactive.cpwValue}</strong>
+              <span className="hud-cf-kpi-delta">{copy.interactive.cpwDelta}</span>
+            </span>
+            <span className="hud-cf-kpi-pill">
+              <SiteIcon name="gauge" size={12} />
+              <strong>{copy.interactive.balanceValue}</strong>
+            </span>
+          </div>
+        </div>
+        <h3 className="hud-cf-title">{cf.fitCareTitle}</h3>
+        <p className="hud-cf-summary hud-cf-desktop-only">{cf.fitCareSummary}</p>
+      </header>
+
+      {/* Selected Step Editorial Explanation — TOP (above selector buttons) */}
+      <section className="hud-explain-stage hud-cf-explain" aria-live="polite">
+        <div className="hud-explain-meta">
+          <span className="hud-explain-num">{selectedStep.step}</span>
+          <span className={`hud-explain-status is-${selectedStep.status}`}>
+            {selectedStep.statusLabel}
+          </span>
+          <span className="hud-explain-sep" aria-hidden="true">·</span>
+          <span className="hud-explain-accent">{selectedStep.painTag}</span>
+          <span className="hud-explain-sep" aria-hidden="true">·</span>
+          <span className="hud-explain-tag">{selectedStep.techTag}</span>
+        </div>
+        <h4 className="hud-explain-headline">{selectedStep.title}</h4>
+        <p className="hud-explain-copy">{selectedStep.detail}</p>
+      </section>
+
+      {/* 6 Tactile Selector Buttons — BOTTOM */}
+      <div className="hud-cf-step-list" role="list" aria-label={cf.fitCareTitle}>
+        {cf.steps.map((step) => {
+          const isSelected = step.id === selectedStep.id;
+          return (
+            <button
+              key={step.id}
+              type="button"
+              role="listitem"
+              aria-pressed={isSelected}
+              className={`hud-cf-step-card ${isSelected ? 'is-active' : ''}`}
+              onClick={() => {
+                triggerHaptic('selection');
+                setActiveStepId(step.id);
+              }}
+            >
+              <div className="hud-cf-step-top">
+                <span className="hud-cf-step-icon-box" aria-hidden="true">
+                  <SiteIcon name={step.icon} size={16} />
+                </span>
+                <span className="hud-cf-step-num">{step.step}</span>
+                <span className={`hud-cf-status hud-cf-status--${step.status}`}>
+                  {step.statusLabel}
+                </span>
+              </div>
+
+              <div className="hud-cf-step-body">
+                <span className="hud-cf-step-title hud-cf-mobile-only">{step.shortTitle}</span>
+                <span className="hud-cf-step-title hud-cf-desktop-only">{step.title}</span>
+                <span className="hud-cf-step-sub hud-cf-desktop-only">
+                  {step.painTag} · {step.techTag}
+                </span>
+              </div>
+            </button>
+          );
+        })}
+      </div>
     </div>
   );
 }
@@ -408,89 +464,94 @@ export function AboutStageHud({
           </div>
         </div>
 
-        <div
-          className={`hud-journey-stage ${journeyPhotoExpanded ? 'is-expanded' : ''}`}
-          data-cut-status={activeCut.status}
-        >
-          <img
-            src={activeCut.imageSrc}
-            alt={activeCut.imageAlt}
-            width={960}
-            height={720}
-            decoding="sync"
-            className="hud-journey-img"
-          />
-          <div className="hud-journey-scrim" aria-hidden="true" />
-
-          <div className="hud-journey-top">
-            <div className="hud-journey-badges">
-              <span className="hud-gold-badge">{activeCut.num}</span>
-              <span className={`hud-status-pill is-${activeCut.status}`}>
-                {activeCut.shortStatusLabel}
-              </span>
-            </div>
-            <div className="hud-journey-controls">
-              <button
-                type="button"
-                className="hud-icon-step-btn"
-                aria-label={journey.prevLabel}
-                onClick={() => selectCut((activeIdx - 1 + journey.cuts.length) % journey.cuts.length)}
-              >
-                <ChevronLeft size={13} aria-hidden="true" />
-              </button>
-              <button
-                type="button"
-                className="hud-icon-step-btn"
-                aria-label={journey.nextCutLabel}
-                onClick={() => selectCut((activeIdx + 1) % journey.cuts.length)}
-              >
-                <ChevronRight size={13} aria-hidden="true" />
-              </button>
-              <button
-                type="button"
-                className="hud-auto-btn"
-                aria-pressed={journeyAutoPlay}
-                onClick={() => {
-                  triggerHaptic('selection');
-                  setJourneyAutoPlay((prev) => !prev);
-                }}
-              >
-                {journeyAutoPlay ? (
-                  <Pause size={11} aria-hidden="true" />
-                ) : (
-                  <Play size={11} aria-hidden="true" />
-                )}
-                <span>{journeyAutoPlay ? journey.pausePlayLabel : journey.autoPlayLabel}</span>
-              </button>
-              <button
-                type="button"
-                className="hud-icon-step-btn"
-                aria-pressed={journeyPhotoExpanded}
-                aria-label={
-                  journeyPhotoExpanded
-                    ? lang === 'ko'
-                      ? '사진 기본 크기로 축소'
-                      : 'Shrink illustration'
-                    : lang === 'ko'
-                      ? '사진 크게 보기'
-                      : 'Expand illustration'
-                }
-                onClick={() => {
-                  triggerHaptic('selection');
-                  setJourneyPhotoExpanded((prev) => !prev);
-                }}
-              >
-                {journeyPhotoExpanded ? (
-                  <Minimize2 size={13} aria-hidden="true" />
-                ) : (
-                  <Maximize2 size={13} aria-hidden="true" />
-                )}
-              </button>
-            </div>
+        <div className="hud-journey-card" data-cut-status={activeCut.status}>
+          <div
+            className={`hud-journey-stage ${journeyPhotoExpanded ? 'is-expanded' : ''}`}
+          >
+            <img
+              src={activeCut.imageSrc}
+              alt={activeCut.imageAlt}
+              width={960}
+              height={720}
+              decoding="sync"
+              className="hud-journey-img"
+              onClick={() => {
+                triggerHaptic('selection');
+                setJourneyPhotoExpanded((prev) => !prev);
+              }}
+            />
           </div>
 
-          <div className="hud-speech-bubble">
-            <p>{activeCut.speechBubble}</p>
+          <div className="hud-journey-bar">
+            <p className="hud-journey-caption">{activeCut.speechBubble}</p>
+            <div className="hud-journey-toolbar">
+              <div className="hud-journey-badges">
+                <span className="hud-gold-badge">{activeCut.num}</span>
+                <span className={`hud-status-pill is-${activeCut.status}`}>
+                  {activeCut.shortStatusLabel}
+                </span>
+              </div>
+              <div className="hud-journey-controls">
+                <button
+                  type="button"
+                  className="hud-journey-ctrl-btn"
+                  aria-label={journey.prevLabel}
+                  onClick={() =>
+                    selectCut((activeIdx - 1 + journey.cuts.length) % journey.cuts.length)
+                  }
+                >
+                  <ChevronLeft size={13} aria-hidden="true" />
+                </button>
+                <button
+                  type="button"
+                  className="hud-journey-ctrl-btn"
+                  aria-label={journey.nextCutLabel}
+                  onClick={() => selectCut((activeIdx + 1) % journey.cuts.length)}
+                >
+                  <ChevronRight size={13} aria-hidden="true" />
+                </button>
+                <button
+                  type="button"
+                  className="hud-journey-ctrl-btn is-labeled"
+                  aria-pressed={journeyAutoPlay}
+                  onClick={() => {
+                    triggerHaptic('selection');
+                    setJourneyAutoPlay((prev) => !prev);
+                  }}
+                >
+                  {journeyAutoPlay ? (
+                    <Pause size={10} aria-hidden="true" />
+                  ) : (
+                    <Play size={10} aria-hidden="true" />
+                  )}
+                  <span>{journeyAutoPlay ? journey.pausePlayLabel : journey.autoPlayLabel}</span>
+                </button>
+                <button
+                  type="button"
+                  className="hud-journey-ctrl-btn"
+                  aria-pressed={journeyPhotoExpanded}
+                  aria-label={
+                    journeyPhotoExpanded
+                      ? lang === 'ko'
+                        ? '사진 기본 크기로 축소'
+                        : 'Shrink illustration'
+                      : lang === 'ko'
+                        ? '사진 크게 보기'
+                        : 'Expand illustration'
+                  }
+                  onClick={() => {
+                    triggerHaptic('selection');
+                    setJourneyPhotoExpanded((prev) => !prev);
+                  }}
+                >
+                  {journeyPhotoExpanded ? (
+                    <Minimize2 size={12} aria-hidden="true" />
+                  ) : (
+                    <Maximize2 size={12} aria-hidden="true" />
+                  )}
+                </button>
+              </div>
+            </div>
           </div>
         </div>
 
@@ -531,6 +592,16 @@ export function AboutStageHud({
             </button>
           </div>
 
+          <div className="hud-explain-stage hud-loop-active-card" aria-live="polite">
+            <div className="hud-explain-meta">
+              <span className="hud-explain-num">{activeLoopNode.num}</span>
+              <strong className="hud-explain-title">{activeLoopNode.title}</strong>
+              <span className="hud-explain-sep" aria-hidden="true">·</span>
+              <span className="hud-explain-accent">{activeLoopNode.subtitle}</span>
+            </div>
+            <p className="hud-explain-copy">{activeLoopNode.detail}</p>
+          </div>
+
           <div className="hud-loop-pills" role="tablist" aria-label={mission.centerTitle}>
             {mission.loopNodes.map((node, idx) => {
               const isSelected = idx === interaction.aboutLoopIndex;
@@ -551,15 +622,6 @@ export function AboutStageHud({
                 </button>
               );
             })}
-          </div>
-
-          <div className="hud-card hud-loop-active-card">
-            <div className="hud-loop-active-head">
-              <SiteIcon name={activeLoopNode.icon} size={15} />
-              <strong>{activeLoopNode.title}</strong>
-              <span className="hud-gold-badge">{activeLoopNode.subtitle}</span>
-            </div>
-            <p className="hud-body-copy">{activeLoopNode.detail}</p>
           </div>
         </section>
 
@@ -676,15 +738,6 @@ export function AboutStageHud({
             <span>{vision.directCta}</span>
             <ArrowUpRight size={14} aria-hidden="true" />
           </a>
-          <a
-            href={`${SITE_IR_DECK_HREF}?lang=${lang}&theme=${theme}&mood=${mood}`}
-            target="_blank"
-            rel="noopener noreferrer"
-            className="hud-founder-cta hud-founder-cta--secondary"
-          >
-            <FileText size={14} aria-hidden="true" />
-            <span>{vision.irDeckCta}</span>
-          </a>
         </div>
       </div>
     );
@@ -789,8 +842,8 @@ export function AboutStageHud({
           <>
             <p className="hud-pain-detail">
               {isKo
-                ? '상세 요금 · 수수료율 · 단위 경제성이 열렸습니다. 22장 사업계획서(/ir/)도 12시간 동안 바로 열람하실 수 있습니다.'
-                : 'Detailed pricing, take rates, and unit economics are unlocked. Your 12-hour session also unlocks the 22-slide Business Plan (/ir/).'}
+                ? '상세 요금 · 수수료율 · 단위 경제성이 열렸습니다. 24장 사업계획서(/ir/)도 12시간 동안 바로 열람하실 수 있습니다.'
+                : 'Detailed pricing, take rates, and unit economics are unlocked. Your 12-hour session also unlocks the 24-slide Business Plan (/ir/).'}
             </p>
             <div className="hud-ir-unlock-actions">
               <a
@@ -818,11 +871,11 @@ export function AboutStageHud({
             <p className="hud-pain-detail">
               {investorGateConfigured
                 ? isKo
-                  ? '전달받으신 투자자 접근 코드를 입력하면 상세 요금 · 수수료율 · 단위 경제성과 22장 사업계획서가 함께 열립니다.'
-                  : 'Enter your investor passcode to unlock detailed pricing, take rates, unit economics, and the 22-slide Business Plan.'
+                  ? '전달받으신 투자자 접근 코드를 입력하면 상세 요금 · 수수료율 · 단위 경제성과 24장 사업계획서가 함께 열립니다. Google에서 오셨다면 비밀번호에 "Google"을 입력해 주세요.'
+                  : 'Enter your investor passcode to unlock detailed pricing, take rates, unit economics, and the 24-slide Business Plan. Visiting from Google? Enter "Google" as the passcode.'
                 : isKo
-                  ? '상세 단위 경제성과 22장 사업계획서는 창업자 직접 초대를 통해서만 제공됩니다.'
-                  : 'Detailed unit economics and the 22-slide Business Plan are shared privately by founder invitation.'}
+                  ? '상세 단위 경제성과 24장 사업계획서는 창업자 직접 초대를 통해서만 제공됩니다.'
+                  : 'Detailed unit economics and the 24-slide Business Plan are shared privately by founder invitation.'}
             </p>
 
             {investorGateConfigured && (
@@ -858,7 +911,11 @@ export function AboutStageHud({
                     className="hud-ir-unlock-input"
                     value={investorPasscode}
                     onChange={(e) => setInvestorPasscode(e.target.value)}
-                    placeholder={isKo ? '투자자 접근 코드 입력' : 'Enter investor passcode'}
+                    placeholder={
+                      isKo
+                        ? '접근 코드 입력 (Google 방문 시 Google)'
+                        : 'Enter passcode (Google visitors: Google)'
+                    }
                     aria-label={isKo ? '투자자 접근 코드' : 'Investor access passcode'}
                     autoComplete="one-time-code"
                     disabled={investorUnlockBusy}

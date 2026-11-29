@@ -1137,6 +1137,53 @@ describe('AinvtryStageDirector', () => {
       `Google APIs must bind to real tiers: MediaPipe(01) > Weather(04) > Vertex(06) (${mediaPipeY.toFixed(2)} > ${weatherY.toFixed(2)} > ${vertexY.toFixed(2)})`
     );
 
+    // Metrics (6대 지표) & Core Stack (핵심 스택) -> real Blueprint 7-tier anchors
+    const kpiClientY = stage.getMarbleAnchor(0, {
+      ...DEFAULT_STAGE_INTERACTION_STATE,
+      architectureSubtab: 'metrics',
+      architectureMetricsMode: 'kpi',
+      specsFocusedIndex: 0,
+    }).y;
+    const kpiCoreY = stage.getMarbleAnchor(0, {
+      ...DEFAULT_STAGE_INTERACTION_STATE,
+      architectureSubtab: 'metrics',
+      architectureMetricsMode: 'kpi',
+      specsFocusedIndex: 3,
+    }).y;
+    const kpiDataY = stage.getMarbleAnchor(0, {
+      ...DEFAULT_STAGE_INTERACTION_STATE,
+      architectureSubtab: 'metrics',
+      architectureMetricsMode: 'kpi',
+      specsFocusedIndex: 4,
+    }).y;
+    assert.ok(
+      kpiClientY > kpiCoreY && kpiCoreY > kpiDataY,
+      `Metrics KPI must descend real Blueprint tiers: 01 Client > 04 Core > 05/06 Data (${kpiClientY.toFixed(2)} > ${kpiCoreY.toFixed(2)} > ${kpiDataY.toFixed(2)})`
+    );
+
+    const stackClientY = stage.getMarbleAnchor(0, {
+      ...DEFAULT_STAGE_INTERACTION_STATE,
+      architectureSubtab: 'metrics',
+      architectureMetricsMode: 'stack',
+      specsFocusedIndex: 0,
+    }).y;
+    const stackThreeY = stage.getMarbleAnchor(0, {
+      ...DEFAULT_STAGE_INTERACTION_STATE,
+      architectureSubtab: 'metrics',
+      architectureMetricsMode: 'stack',
+      specsFocusedIndex: 3,
+    }).y;
+    const stackAiComputeY = stage.getMarbleAnchor(0, {
+      ...DEFAULT_STAGE_INTERACTION_STATE,
+      architectureSubtab: 'metrics',
+      architectureMetricsMode: 'stack',
+      specsFocusedIndex: 4,
+    }).y;
+    assert.ok(
+      stackClientY > stackThreeY && stackThreeY > stackAiComputeY,
+      `Core Stack must descend real Blueprint tiers: React(01) > Three.js(04) > AI Compute(06) (${stackClientY.toFixed(2)} > ${stackThreeY.toFixed(2)} > ${stackAiComputeY.toFixed(2)})`
+    );
+
     stage.dispose();
   });
 

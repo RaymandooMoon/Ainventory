@@ -347,8 +347,8 @@ describe('Apple iOS Safari / iPhone Air compatibility contract', () => {
       'iOS WebKit must dispose inactive 3D stages to prevent WKWebView Jetsam crashes'
     );
     assert.ok(
-      heroSrc.includes("if (activeStage !== 'specs' || isIosSafariRuntime()) return undefined;"),
-      'iOS WebKit must skip speculative background studioStage GLB pre-instantiation'
+      !heroSrc.includes("preloadStageModule('studio')"),
+      'SiteMarbleHero must not speculatively pre-instantiate studioStage GLB on 03 Core Features'
     );
 
     // 4. PMREM bypass + lazy 1x sprites on iOS + hidden Studio iframe release on iOS

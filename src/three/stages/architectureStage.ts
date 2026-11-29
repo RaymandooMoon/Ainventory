@@ -207,6 +207,30 @@ const PRIVACY_SHIELD_SPECS: Readonly<
   exif: { index: 3, label: '07 GOV · EXIF & Erase', tierIndex: 6 },
 };
 
+interface MetricsTierSpec {
+  readonly label: string;
+  readonly tierIndex: number;
+  readonly secondaryTierIndex: number | null;
+}
+
+const METRICS_KPI_SPECS: readonly MetricsTierSpec[] = [
+  { label: '01 CLIENT · 582→24 KB (-96%)', tierIndex: 0, secondaryTierIndex: null },
+  { label: '02 EDGE · HTTP/3 · Brotli', tierIndex: 1, secondaryTierIndex: null },
+  { label: '03 GATEWAY · Express 5 · Gzip', tierIndex: 2, secondaryTierIndex: null },
+  { label: '04 CORE · 21-Bone · 28 Morph', tierIndex: 3, secondaryTierIndex: null },
+  { label: '05/06 DATA · IndexedDB + SQL', tierIndex: 4, secondaryTierIndex: 5 },
+  { label: '07 GOV · 460+ · 69 Suites', tierIndex: 6, secondaryTierIndex: null },
+];
+
+const METRICS_STACK_SPECS: readonly MetricsTierSpec[] = [
+  { label: '01 CLIENT · React 19 · TS 7', tierIndex: 0, secondaryTierIndex: null },
+  { label: '01/02 HYBRID · Capacitor 8', tierIndex: 1, secondaryTierIndex: 0 },
+  { label: '03/06 SERVER · Express 5 · SQL', tierIndex: 2, secondaryTierIndex: 5 },
+  { label: '04 CORE 3D · Three.js 0.187', tierIndex: 3, secondaryTierIndex: null },
+  { label: '04/06 COMPUTE · Enterprise AI', tierIndex: 5, secondaryTierIndex: 3 },
+  { label: '04 GEO · Google Maps APIs', tierIndex: 3, secondaryTierIndex: null },
+];
+
 const getSlabCenterY = (slabIndex: number): number =>
   TOWER_CENTER_Y + ((SLAB_COUNT - 1) * 0.5 - slabIndex) * TIER_SPACING;
 
@@ -218,15 +242,31 @@ const GOV_FRAME_H = GOV_TOP_Y - GOV_BOT_Y;
 const getTierCenterY = (index: number): number =>
   index >= SLAB_COUNT ? TOWER_CENTER_Y : getSlabCenterY(index);
 
+const resolveActiveMetricsSpec = (state: StageInteractionState): MetricsTierSpec => {
+  const specs = state.architectureMetricsMode === 'stack' ? METRICS_STACK_SPECS : METRICS_KPI_SPECS;
+  const idx = THREE.MathUtils.clamp(Math.round(state.specsFocusedIndex), 0, specs.length - 1);
+  return specs[idx];
+};
+
 const resolveActiveTierIndex = (state: StageInteractionState): number => {
   if (state.architectureSubtab === 'maps') {
     const apiIdx = THREE.MathUtils.clamp(Math.round(state.googleApiIndex), 0, MAPS_API_SPECS.length - 1);
     return MAPS_API_SPECS[apiIdx].tierIndex;
   }
+  if (state.architectureSubtab === 'metrics') {
+    return resolveActiveMetricsSpec(state).tierIndex;
+  }
   if (state.architectureSubtab === 'privacy') {
     return PRIVACY_SHIELD_SPECS[state.privacyShieldId]?.tierIndex ?? 0;
   }
   return THREE.MathUtils.clamp(Math.round(state.architectureTier), 0, TIER_COUNT - 1);
+};
+
+const resolveSecondaryTierIndex = (state: StageInteractionState): number | null => {
+  if (state.architectureSubtab === 'metrics') {
+    return resolveActiveMetricsSpec(state).secondaryTierIndex;
+  }
+  return null;
 };
 
 const fract = (n: number): number => n - Math.floor(n);
@@ -935,6 +975,7 @@ export function createArchitectureStage(): StageModule {
   let prodBlend = 0;
   let privacyBlend = 0;
   let mapsBlend = 0;
+  let metricsBlend = 0;
   let rainBlend = 0;
   let windBlend = 0;
   let sunnyBlend = 0;
@@ -1268,6 +1309,29 @@ export function createArchitectureStage(): StageModule {
     return handle;
   });
 
+  const metricsCalloutOpts = { accent: true, width: 320, height: 54, worldHeight: 0.23 } as const;
+  const metricsKpiLabels: FloatingLabelHandle[] = METRICS_KPI_SPECS.map((spec) => {
+    const handle = createFloatingLabelSprite(spec.label, metricsCalloutOpts);
+    handle.sprite.position.set(0, getTierCenterY(spec.tierIndex) + 0.02, 1.0);
+    handle.sprite.material.depthTest = false;
+    handle.sprite.renderOrder = 27;
+    handle.sprite.material.opacity = 0;
+    handle.sprite.visible = false;
+    labelGroup.add(handle.sprite);
+    return handle;
+  });
+
+  const metricsStackLabels: FloatingLabelHandle[] = METRICS_STACK_SPECS.map((spec) => {
+    const handle = createFloatingLabelSprite(spec.label, metricsCalloutOpts);
+    handle.sprite.position.set(0, getTierCenterY(spec.tierIndex) + 0.02, 1.0);
+    handle.sprite.material.depthTest = false;
+    handle.sprite.renderOrder = 27;
+    handle.sprite.material.opacity = 0;
+    handle.sprite.visible = false;
+    labelGroup.add(handle.sprite);
+    return handle;
+  });
+
   const floorGrid = createArchitecturalFloorGrid();
   towerPivot.add(floorGrid.group);
 
@@ -1341,6 +1405,12 @@ export function createArchitectureStage(): StageModule {
       label.setHighlight(true, currentTheme);
     }
     for (const label of privacyShieldLabels) {
+      label.setHighlight(true, currentTheme);
+    }
+    for (const label of metricsKpiLabels) {
+      label.setHighlight(true, currentTheme);
+    }
+    for (const label of metricsStackLabels) {
       label.setHighlight(true, currentTheme);
     }
 
@@ -1532,6 +1602,7 @@ export function createArchitectureStage(): StageModule {
 
     const { architectureSubtab, architectureMode, weatherMood } = ctx.interaction;
     const activeIdx = resolveActiveTierIndex(ctx.interaction);
+    const secondaryIdx = resolveSecondaryTierIndex(ctx.interaction);
 
     // Sync MVP vs Prod GPU tech blades immediately on mode toggle & replay horizontal unfurl
     const nextArchMode: ArchStackMode = architectureMode === 'prod' ? 'prod' : 'mvp';
@@ -1585,6 +1656,16 @@ export function createArchitectureStage(): StageModule {
     const aspect = ctx.camera instanceof THREE.PerspectiveCamera ? ctx.camera.aspect : 1.5;
     const isNarrowSplit = aspect < 0.85;
 
+    const targetMaps = architectureSubtab === 'maps' ? 1 : 0;
+    const targetMetrics = architectureSubtab === 'metrics' ? 1 : 0;
+    prodBlend = THREE.MathUtils.lerp(prodBlend, architectureMode === 'prod' ? 1 : 0, smooth);
+    privacyBlend = THREE.MathUtils.lerp(privacyBlend, architectureSubtab === 'privacy' ? 1 : 0, smooth);
+    mapsBlend = THREE.MathUtils.lerp(mapsBlend, targetMaps, smooth);
+    metricsBlend = THREE.MathUtils.lerp(metricsBlend, targetMetrics, smooth);
+    rainBlend = THREE.MathUtils.lerp(rainBlend, targetMaps * (weatherMood === 'rain' ? 1 : 0), smooth);
+    windBlend = THREE.MathUtils.lerp(windBlend, targetMaps * (weatherMood === 'wind' ? 1 : 0), smooth);
+    sunnyBlend = THREE.MathUtils.lerp(sunnyBlend, targetMaps * (weatherMood === 'sunny' ? 1 : 0), smooth);
+
     // Update activeWeights first so we can compute exact collision-free vertical accordion layout
     const govActiveWeight = THREE.MathUtils.lerp(
       activeWeights[GOV_TIER_INDEX],
@@ -1595,15 +1676,16 @@ export function createArchitectureStage(): StageModule {
 
     const slabGap = TIER_SPACING - TIER_HEIGHT;
     const activeHeightBoost = isNarrowSplit ? 1.82 : 2.55; // Slab stretches to ~2.82x (mobile) / ~3.55x (desktop) tall!
-    const heightExpandFactor = (1 - mapsBlend) * (1 - privacyBlend) * drawerIntroGate;
+    const heightExpandFactor = (1 - mapsBlend) * (1 - privacyBlend) * (1 - metricsBlend) * drawerIntroGate;
 
     let totalStackH = (SLAB_COUNT - 1) * slabGap;
     for (let i = 0; i < SLAB_COUNT; i += 1) {
       const isSelected = i === activeIdx;
+      const isSecondary = i === secondaryIdx;
       const isHovered = hoveredTierIndex === i;
       activeWeights[i] = THREE.MathUtils.lerp(
         activeWeights[i],
-        isSelected ? 1 : isHovered ? 0.35 : 0,
+        isSelected ? 1 : isSecondary ? 0.62 : isHovered ? 0.35 : 0,
         smooth
       );
       const expandW = isSelected ? activeWeights[i] : Math.max(0, activeWeights[i] - 0.35) / 0.65;
@@ -1629,7 +1711,7 @@ export function createArchitectureStage(): StageModule {
     const govLiftY = isNarrowSplit ? 0.58 : 0.54;
     const settledTowerOffsetY =
       activeIdx === GOV_TIER_INDEX
-        ? govLiftY * (1 - privacyBlend * 0.65)
+        ? govLiftY * (1 - privacyBlend * 0.65 - metricsBlend * 0.65)
         : THREE.MathUtils.clamp(-activeDynamicY * 0.48, -0.78, 0.78);
     const targetTowerOffsetY = THREE.MathUtils.lerp(0.08, settledTowerOffsetY, pivotEase);
     towerOffsetY = instant
@@ -1637,21 +1719,15 @@ export function createArchitectureStage(): StageModule {
       : THREE.MathUtils.lerp(towerOffsetY, targetTowerOffsetY, smooth);
     // Slightly scale tower on desktop when 07 Governance is selected so both the full 3D cage and bottom drawer clear top/bottom docks
     const targetTowerScale =
-      activeIdx === GOV_TIER_INDEX && !isNarrowSplit ? THREE.MathUtils.lerp(1, 0.82, pivotEase) : 1;
+      activeIdx === GOV_TIER_INDEX && !isNarrowSplit && architectureSubtab === 'blueprint'
+        ? THREE.MathUtils.lerp(1, 0.82, pivotEase)
+        : 1;
     const nextTowerScale = instant
       ? targetTowerScale
       : THREE.MathUtils.lerp(towerPivot.scale.x, targetTowerScale, smooth);
     towerPivot.scale.setScalar(nextTowerScale);
     towerPivot.position.y = towerOffsetY;
     labelGroup.position.y = towerOffsetY;
-
-    const targetMaps = architectureSubtab === 'maps' ? 1 : 0;
-    prodBlend = THREE.MathUtils.lerp(prodBlend, architectureMode === 'prod' ? 1 : 0, smooth);
-    privacyBlend = THREE.MathUtils.lerp(privacyBlend, architectureSubtab === 'privacy' ? 1 : 0, smooth);
-    mapsBlend = THREE.MathUtils.lerp(mapsBlend, targetMaps, smooth);
-    rainBlend = THREE.MathUtils.lerp(rainBlend, targetMaps * (weatherMood === 'rain' ? 1 : 0), smooth);
-    windBlend = THREE.MathUtils.lerp(windBlend, targetMaps * (weatherMood === 'wind' ? 1 : 0), smooth);
-    sunnyBlend = THREE.MathUtils.lerp(sunnyBlend, targetMaps * (weatherMood === 'sunny' ? 1 : 0), smooth);
 
     const targetLightY = isStageEntered && !instant ? ctx.marbleMesh.position.y : activeDynamicY + towerOffsetY;
     marbleLight.position.set(0, THREE.MathUtils.lerp(marbleLight.position.y, targetLightY, fast), 0);
@@ -1719,14 +1795,14 @@ export function createArchitectureStage(): StageModule {
       tier.blueprintLabel.sprite.position.y = dynamicCenterY + 0.02;
       tier.blueprintLabel.sprite.material.opacity = THREE.MathUtils.lerp(
         tier.blueprintLabel.sprite.material.opacity,
-        blueprintLabelTarget * (1 - mapsBlend) * (1 - privacyBlend),
+        blueprintLabelTarget * (1 - mapsBlend) * (1 - privacyBlend) * (1 - metricsBlend),
         fast
       );
       tier.blueprintLabel.sprite.visible = tier.blueprintLabel.sprite.material.opacity > 0.015;
 
       // True 3D horizontally sliding Tech Drawer centered INSIDE the tall expanded glass prism (blueprint mode only)
       const drawerTargetOp = isSelected
-        ? (1 - mapsBlend) * (1 - privacyBlend) * drawerIntroGate
+        ? (1 - mapsBlend) * (1 - privacyBlend) * (1 - metricsBlend) * drawerIntroGate
         : 0;
       if (isSelected && drawerTargetOp > 0.02) {
         drawerOpacities[i] = snap
@@ -1789,6 +1865,49 @@ export function createArchitectureStage(): StageModule {
       label.sprite.material.opacity = snap
         ? targetOp
         : THREE.MathUtils.lerp(label.sprite.material.opacity, targetOp, fast);
+      label.sprite.visible = label.sprite.material.opacity > 0.015;
+    }
+
+    // Dynamic Metrics & Core Stack callouts anchored directly to each layer's REAL Blueprint tier (01..07)
+    const isStackMetricsMode = ctx.interaction.architectureMetricsMode === 'stack';
+    const activeMetricsIdx = THREE.MathUtils.clamp(
+      Math.round(ctx.interaction.specsFocusedIndex),
+      0,
+      METRICS_KPI_SPECS.length - 1
+    );
+    const metricsCalloutAlpha = architectureSubtab === 'metrics' ? Math.max(metricsBlend, 0.82) * drawerIntroGate : 0;
+    for (let k = 0; k < metricsKpiLabels.length; k += 1) {
+      const label = metricsKpiLabels[k];
+      const spec = METRICS_KPI_SPECS[k];
+      const targetTierY =
+        spec.tierIndex < SLAB_COUNT
+          ? (spec.secondaryTierIndex !== null
+              ? (slabCentersY[spec.tierIndex] + slabCentersY[spec.secondaryTierIndex]) * 0.5
+              : slabCentersY[spec.tierIndex]) * nextTowerScale
+          : TOWER_CENTER_Y * nextTowerScale;
+      label.sprite.position.set(0, targetTierY + 0.04, 1.06);
+      const isActiveCallout = !isStackMetricsMode && k === activeMetricsIdx && architectureSubtab === 'metrics';
+      const targetOp = isActiveCallout ? 0.98 * metricsCalloutAlpha : 0;
+      label.sprite.material.opacity = snap
+        ? targetOp
+        : isActiveCallout
+          ? THREE.MathUtils.lerp(label.sprite.material.opacity, targetOp, Math.min(1, fast * 1.45))
+          : 0;
+      label.sprite.visible = label.sprite.material.opacity > 0.015;
+    }
+    for (let k = 0; k < metricsStackLabels.length; k += 1) {
+      const label = metricsStackLabels[k];
+      const spec = METRICS_STACK_SPECS[k];
+      const targetTierY =
+        (spec.tierIndex < SLAB_COUNT ? slabCentersY[spec.tierIndex] : TOWER_CENTER_Y) * nextTowerScale;
+      label.sprite.position.set(0, targetTierY + 0.04, 1.06);
+      const isActiveCallout = isStackMetricsMode && k === activeMetricsIdx && architectureSubtab === 'metrics';
+      const targetOp = isActiveCallout ? 0.98 * metricsCalloutAlpha : 0;
+      label.sprite.material.opacity = snap
+        ? targetOp
+        : isActiveCallout
+          ? THREE.MathUtils.lerp(label.sprite.material.opacity, targetOp, Math.min(1, fast * 1.45))
+          : 0;
       label.sprite.visible = label.sprite.material.opacity > 0.015;
     }
 
@@ -1950,18 +2069,21 @@ export function createArchitectureStage(): StageModule {
     lastReducedMotion = ctx.reducedMotion;
     lastSelectedTierIdx = resolveActiveTierIndex(ctx.interaction);
 
-    // Start the 2-phase intro: Top-surface iNVTRY logo showcase -> sideways layer reveal
-    introClock = ctx.reducedMotion ? INTRO_PIVOT_END : 0;
+    // Start the 2-phase intro on Blueprint: Top-surface iNVTRY logo showcase -> sideways layer reveal.
+    // When entering directly into Maps / Metrics / Privacy, pivot upright immediately so mapped tiers & callouts are visible at frame 0.
+    const skipTopLogoIntro =
+      ctx.reducedMotion || ctx.interaction.architectureSubtab !== 'blueprint';
+    introClock = skipTopLogoIntro ? INTRO_PIVOT_END : 0;
     userDraggedDuringIntro = false;
     targetYaw = DEFAULT_TOWER_YAW;
     currentYaw = DEFAULT_TOWER_YAW;
-    towerPivot.rotation.x = ctx.reducedMotion ? 0 : INTRO_TOP_PITCH;
-    towerPivot.rotation.y = ctx.reducedMotion ? DEFAULT_TOWER_YAW : 0;
+    towerPivot.rotation.x = skipTopLogoIntro ? 0 : INTRO_TOP_PITCH;
+    towerPivot.rotation.y = skipTopLogoIntro ? DEFAULT_TOWER_YAW : 0;
     hoveredTierIndex = null;
     tapPulse = 0.45;
 
     for (let i = 0; i < TIER_COUNT; i += 1) {
-      drawerUnfurls[i] = ctx.reducedMotion && i === lastSelectedTierIdx ? 1 : 0;
+      drawerUnfurls[i] = skipTopLogoIntro && i === lastSelectedTierIdx ? 1 : 0;
       drawerOpacities[i] = 0;
     }
 
@@ -1995,10 +2117,13 @@ export function createArchitectureStage(): StageModule {
     if (
       patch.architectureSubtab === 'privacy' ||
       patch.architectureSubtab === 'maps' ||
+      patch.architectureSubtab === 'metrics' ||
       patch.privacyShieldId !== undefined ||
-      patch.googleApiIndex !== undefined
+      patch.googleApiIndex !== undefined ||
+      patch.specsFocusedIndex !== undefined ||
+      patch.architectureMetricsMode !== undefined
     ) {
-      // Immediately pivot tower upright when inspecting Privacy Vault Shield or Google API tiers
+      // Immediately pivot tower upright when inspecting Privacy Vault Shield, Google API, or Metrics tiers
       introClock = INTRO_PIVOT_END;
       tapPulse = 0.78;
     } else if (patch.architectureTier !== undefined || patch.architectureSubtab !== undefined) {
@@ -2050,6 +2175,31 @@ export function createArchitectureStage(): StageModule {
       return;
     }
 
+    if (ctx.interaction.architectureSubtab === 'metrics') {
+      const specs =
+        ctx.interaction.architectureMetricsMode === 'stack' ? METRICS_STACK_SPECS : METRICS_KPI_SPECS;
+      const matching = specs
+        .map((s, idx) => ({ idx, tierIndex: s.tierIndex, secondaryTierIndex: s.secondaryTierIndex }))
+        .filter((entry) => entry.tierIndex === hitTier || entry.secondaryTierIndex === hitTier);
+      if (matching.length > 0) {
+        const curPos = matching.findIndex((e) => e.idx === ctx.interaction.specsFocusedIndex);
+        const nextEntry = matching[(curPos + 1) % matching.length];
+        ctx.emitUiSync({ specsFocusedIndex: nextEntry.idx });
+      } else {
+        let closestIdx = 0;
+        let bestDist = Infinity;
+        for (let k = 0; k < specs.length; k += 1) {
+          const d = Math.abs(specs[k].tierIndex - hitTier);
+          if (d < bestDist) {
+            bestDist = d;
+            closestIdx = k;
+          }
+        }
+        ctx.emitUiSync({ specsFocusedIndex: closestIdx });
+      }
+      return;
+    }
+
     if (ctx.interaction.architectureSubtab === 'privacy') {
       const exactMatch = PRIVACY_SHIELD_ORDER.find(
         (key) => PRIVACY_SHIELD_SPECS[key].tierIndex === hitTier
@@ -2083,6 +2233,12 @@ export function createArchitectureStage(): StageModule {
       label.dispose();
     }
     for (const label of privacyShieldLabels) {
+      label.dispose();
+    }
+    for (const label of metricsKpiLabels) {
+      label.dispose();
+    }
+    for (const label of metricsStackLabels) {
       label.dispose();
     }
     topLogoDarkTex.dispose();

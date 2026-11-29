@@ -2,7 +2,7 @@ import { Fragment, useEffect, useMemo, useState, type CSSProperties } from 'reac
 import { CloudSun, SlidersHorizontal } from 'lucide-react';
 import type { StageInteractionState } from '../../three/ainvtryStageDirector.ts';
 import { triggerHaptic } from '../../utils/nativeBridge.ts';
-import { SiteIcon } from '../SiteIcon.tsx';
+import { SiteIcon, type SiteIconKey } from '../SiteIcon.tsx';
 import {
   STUDIO_GARMENT_ASSETS,
   type SiteBlueprintNode,
@@ -200,8 +200,35 @@ export function StudioStageHud({
   );
 }
 
+const ARCH_PILLAR_ICONS: readonly SiteIconKey[] = [
+  'imageMinus',
+  'zap',
+  'server',
+  'box',
+  'database',
+  'checkCircle',
+];
+
+const ARCH_STACK_CARD_TO_PILLAR_INDEX: Readonly<Record<string, number>> = {
+  runtime: 0,
+  mobile: 1,
+  backend: 2,
+  three: 3,
+  ai: 4,
+  maps: 5,
+};
+
+const ARCH_PILLAR_INDEX_TO_STACK_CARD_ID: readonly string[] = [
+  'runtime',
+  'mobile',
+  'backend',
+  'three',
+  'ai',
+  'maps',
+];
+
 /* ==========================================================================
- * 2. ARCHITECTURE STAGE HUD (Blueprint | Privacy | Maps)
+ * 2. ARCHITECTURE STAGE HUD (Blueprint | Google API | Metrics & Stack | Privacy)
  * ========================================================================== */
 
 export interface ArchitectureStageHudProps {
@@ -225,6 +252,7 @@ export function ArchitectureStageHud({
   const [selectedNodeId, setSelectedNodeId] = useState<string>('core-vton');
   const [selectedTechId, setSelectedTechId] = useState<string | null>(null);
   const [splitPct, setSplitPct] = useState<number>(52);
+  const metricsMode = interaction.architectureMetricsMode;
 
   const allBlueprintNodes = useMemo<readonly SiteBlueprintNode[]>(
     () => [...arch.tiers.flatMap((tier) => tier.nodes), ...arch.governance],
@@ -338,6 +366,22 @@ export function ArchitectureStageHud({
             </span>
           </div>
 
+          <div className={`hud-tech-detail-collapse ${activeTech ? 'is-open' : ''}`}>
+            <div className="hud-tech-detail-collapse-inner">
+              {activeTech && (
+                <div className="hud-explain-stage hud-tech-detail-card">
+                  <div className="hud-explain-meta">
+                    <SiteIcon name={activeTech.icon} size={13} />
+                    <strong className="hud-explain-title">{activeTech.name}</strong>
+                    <span className="hud-explain-sep" aria-hidden="true">·</span>
+                    <span className="hud-explain-accent">{activeTech.badge}</span>
+                  </div>
+                  <p className="hud-explain-copy">{getTechItemDescription(activeTech, lang)}</p>
+                </div>
+              )}
+            </div>
+          </div>
+
           <div className="hud-tech-icon-strip hud-tech-icon-strip--icons-only" role="list">
             {unifiedItems.map((tech, idx) => {
               const isFocused = activeTech?.id === tech.id;
@@ -385,21 +429,6 @@ export function ArchitectureStageHud({
                 </Fragment>
               );
             })}
-          </div>
-
-          <div className={`hud-tech-detail-collapse ${activeTech ? 'is-open' : ''}`}>
-            <div className="hud-tech-detail-collapse-inner">
-              {activeTech && (
-                <div className="hud-tech-detail-card">
-                  <div className="hud-tech-detail-title">
-                    <SiteIcon name={activeTech.icon} size={14} />
-                    <strong>{activeTech.name}</strong>
-                    <span className="hud-tech-detail-tag">{activeTech.badge}</span>
-                  </div>
-                  <p className="hud-tech-detail-copy">{getTechItemDescription(activeTech, lang)}</p>
-                </div>
-              )}
-            </div>
           </div>
         </div>
       );
@@ -470,6 +499,7 @@ export function ArchitectureStageHud({
 
           <div className="hud-spot-body">
             <div className="hud-spot-stack">
+              <p className="hud-explain-copy hud-tier-spec-explain">{specText}</p>
               <div className="hud-tier-nodes">
                 {activeNodes.map((node, nodeIdx) => {
                   const isNodeSelected = currentNode.id === node.id;
@@ -497,11 +527,181 @@ export function ArchitectureStageHud({
                   );
                 })}
               </div>
-              <p className="hud-body-copy">{specText}</p>
               {renderUnifiedTierTechExpansion(currentNode, activeNodes, activeNum)}
             </div>
           </div>
         </section>
+      </div>
+    );
+  }
+
+  if (interaction.architectureSubtab === 'metrics') {
+    const stack = copy.stack;
+    const focusedPillarIdx = Math.max(
+      0,
+      Math.min(stack.pillars3d.length - 1, interaction.specsFocusedIndex)
+    );
+    const activePillarId = `pillar-${focusedPillarIdx}`;
+    const activeStackId =
+      ARCH_PILLAR_INDEX_TO_STACK_CARD_ID[focusedPillarIdx] ?? stack.cards[0].id;
+
+    const pillarItems: HudSpotlightItem[] = stack.pillars3d.map((pillar, idx) => {
+      const pairedCard = stack.cards[idx];
+      return {
+        id: `pillar-${idx}`,
+        icon: ARCH_PILLAR_ICONS[idx] ?? 'gauge',
+        title: pillar.title,
+        badge: pillar.value,
+        badgeTone: 'gold',
+        body: (
+          <div className="hud-spot-stack">
+            <p className="hud-body-copy">{pillar.detail}</p>
+            {pairedCard && (
+              <button
+                type="button"
+                className="hud-metrics-pair-btn"
+                onClick={() => {
+                  triggerHaptic('selection');
+                  onUpdateInteraction({
+                    specsFocusedIndex: idx,
+                    architectureMetricsMode: 'stack',
+                  });
+                }}
+              >
+                <SiteIcon name={pairedCard.icon} size={13} />
+                <span className="hud-metrics-pair-meta">
+                  <strong>{pairedCard.metric}</strong>
+                  <span aria-hidden="true">·</span>
+                  <span>{pairedCard.title}</span>
+                </span>
+              </button>
+            )}
+          </div>
+        ),
+      };
+    });
+
+    const stackItems: HudSpotlightItem[] = stack.cards.map((card, idx) => {
+      const pairedPillar = stack.pillars3d[idx];
+      return {
+        id: card.id,
+        icon: card.icon,
+        title: card.metric,
+        badge: card.title,
+        badgeTone: 'gold',
+        body: (
+          <div className="hud-spot-stack">
+            <span className="hud-tier-binding-tag">{card.eyebrow}</span>
+            <p className="hud-body-copy">{card.detail}</p>
+            {pairedPillar && (
+              <button
+                type="button"
+                className="hud-metrics-pair-btn"
+                onClick={() => {
+                  triggerHaptic('selection');
+                  onUpdateInteraction({
+                    specsFocusedIndex: idx,
+                    architectureMetricsMode: 'kpi',
+                  });
+                }}
+              >
+                <SiteIcon name={ARCH_PILLAR_ICONS[idx] ?? 'gauge'} size={13} />
+                <span className="hud-metrics-pair-meta">
+                  <strong>{pairedPillar.value}</strong>
+                  <span aria-hidden="true">·</span>
+                  <span>{pairedPillar.title}</span>
+                </span>
+              </button>
+            )}
+          </div>
+        ),
+      };
+    });
+
+    return (
+      <div className="hud-stack">
+        <div
+          className="hud-metrics-mode-rail"
+          role="tablist"
+          aria-label={copy.subtabs.archMetricsFull}
+        >
+          <button
+            type="button"
+            role="tab"
+            aria-selected={metricsMode === 'kpi'}
+            className={`hud-tier-index-btn ${metricsMode === 'kpi' ? 'is-active' : ''}`}
+            onClick={() => {
+              triggerHaptic('selection');
+              onUpdateInteraction({ architectureMetricsMode: 'kpi' });
+            }}
+          >
+            <span>{lang === 'ko' ? '6대 지표' : '6 Metrics'}</span>
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={metricsMode === 'stack'}
+            className={`hud-tier-index-btn ${metricsMode === 'stack' ? 'is-active' : ''}`}
+            onClick={() => {
+              triggerHaptic('selection');
+              onUpdateInteraction({ architectureMetricsMode: 'stack' });
+            }}
+          >
+            <span>{lang === 'ko' ? '핵심 스택' : 'Core Stack'}</span>
+          </button>
+        </div>
+
+        {metricsMode === 'kpi' ? (
+          <>
+            <HudSpotlightDeck
+              items={pillarItems}
+              activeId={activePillarId}
+              onSelect={(id) => {
+                const idx = Number(id.replace('pillar-', ''));
+                if (Number.isFinite(idx) && idx >= 0 && idx < stack.pillars3d.length) {
+                  onUpdateInteraction({ specsFocusedIndex: idx });
+                }
+              }}
+              ariaLabel={stack.heading}
+            />
+
+            <div className="hud-arch-stack-strip" aria-label={copy.subtabs.benchMatrix}>
+              {stack.cards.map((card, idx) => {
+                const isSelected = focusedPillarIdx === idx;
+                return (
+                  <button
+                    key={card.id}
+                    type="button"
+                    aria-pressed={isSelected}
+                    className={`hud-arch-stack-chip ${isSelected ? 'is-active' : ''}`}
+                    onClick={() => {
+                      triggerHaptic('selection');
+                      onUpdateInteraction({
+                        specsFocusedIndex: idx,
+                        architectureMetricsMode: 'stack',
+                      });
+                    }}
+                  >
+                    <SiteIcon name={card.icon} size={13} />
+                    <span>{card.metric}</span>
+                  </button>
+                );
+              })}
+            </div>
+          </>
+        ) : (
+          <HudSpotlightDeck
+            items={stackItems}
+            activeId={activeStackId}
+            onSelect={(cardId) => {
+              const pillar = ARCH_STACK_CARD_TO_PILLAR_INDEX[cardId];
+              if (typeof pillar === 'number') {
+                onUpdateInteraction({ specsFocusedIndex: pillar });
+              }
+            }}
+            ariaLabel={copy.subtabs.benchMatrix}
+          />
+        )}
       </div>
     );
   }

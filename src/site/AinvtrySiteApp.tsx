@@ -592,14 +592,12 @@ export default function AinvtrySiteApp() {
       let patch: Partial<StageInteractionState> | null = null;
 
       if (stage === 'specs') {
-        if (prev.specsSubtab === 'fitting' || prev.specsSubtab === 'care') {
-          patch = { studioAngleRad: prev.studioAngleRad + dir * (Math.PI * 0.25) };
-        } else {
-          patch = { specsFocusedIndex: (prev.specsFocusedIndex + dir + 6) % 6 };
-        }
+        patch = { studioAngleRad: prev.studioAngleRad + dir * (Math.PI * 0.25) };
       } else if (stage === 'architecture') {
         if (prev.architectureSubtab === 'maps') {
           patch = { googleApiIndex: (prev.googleApiIndex + dir + 6) % 6 };
+        } else if (prev.architectureSubtab === 'metrics') {
+          patch = { specsFocusedIndex: (prev.specsFocusedIndex + dir + 6) % 6 };
         } else if (prev.architectureSubtab === 'privacy') {
           const shields: readonly SitePrivacyShield['id'][] = ['biometric', 'oidc', 'vault', 'exif'];
           const curIdx = Math.max(0, shields.indexOf(prev.privacyShieldId));
@@ -929,7 +927,7 @@ export default function AinvtrySiteApp() {
             onStageUiSync={handleUpdateInteraction}
             viewportRootRef={rootRef}
             reducedMotionOverride={motionOverrideEnabled}
-            hideMarble={isIrCoverEmbed}
+            hideMarble={isIrCoverEmbed || activeStage === 'specs'}
             onGyroStatusChange={handleGyroStatusChange}
             onGyroRequesterReady={handleGyroRequesterReady}
           />
@@ -1270,10 +1268,8 @@ export default function AinvtrySiteApp() {
               const isStudioLaunch = pill.stageId === 'studio';
               const stageIndex = String(idx + 1).padStart(2, '0');
               const handleWarmPill = () => {
+                if (pill.stageId === 'specs') return;
                 warmStageModule(pill.stageId);
-                if (pill.stageId === 'specs') {
-                  warmStageModule('studio');
-                }
               };
               return (
                 <button

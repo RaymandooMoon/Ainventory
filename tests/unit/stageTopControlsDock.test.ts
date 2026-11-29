@@ -15,18 +15,18 @@ function makeInteraction(patch: Partial<StageInteractionState> = {}): StageInter
 }
 
 describe('getTopControlsDockKind', () => {
-  it('returns studio-3d when Specs stage is on 3D Fitting or Care Three.js background subtabs', () => {
+  it('returns none for 03 Core Features (specs) stage since 3D model is disabled', () => {
     assert.equal(
       getTopControlsDockKind('specs', makeInteraction({ specsSubtab: 'fitting' }), SITE_COPY.en),
-      'studio-3d'
+      'none'
     );
     assert.equal(
       getTopControlsDockKind('specs', makeInteraction({ specsSubtab: 'care' }), SITE_COPY.ko),
-      'studio-3d'
+      'none'
     );
   });
 
-  it('returns none for Studio live-app-only stage and Specs Metrics/Stack subtabs', () => {
+  it('returns none for Studio live-app-only stage and Architecture Metrics & Stack subtab', () => {
     assert.equal(
       getTopControlsDockKind('studio', makeInteraction({ studioSubtab: 'preview' }), SITE_COPY.en),
       'none'
@@ -36,11 +36,19 @@ describe('getTopControlsDockKind', () => {
       'none'
     );
     assert.equal(
-      getTopControlsDockKind('specs', makeInteraction({ specsSubtab: 'kpi' }), SITE_COPY.en),
+      getTopControlsDockKind(
+        'architecture',
+        makeInteraction({ architectureSubtab: 'metrics' }),
+        SITE_COPY.en
+      ),
       'none'
     );
     assert.equal(
-      getTopControlsDockKind('specs', makeInteraction({ specsSubtab: 'matrix' }), SITE_COPY.ko),
+      getTopControlsDockKind(
+        'architecture',
+        makeInteraction({ architectureSubtab: 'metrics' }),
+        SITE_COPY.ko
+      ),
       'none'
     );
   });
