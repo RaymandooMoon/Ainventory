@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   CalendarPlus,
   Check,
@@ -96,6 +96,8 @@ import StoreModal from './StoreModal.jsx';
 import Studio25DCanvas from './Studio25DCanvas.jsx';
 import StudioWeatherAlertBanner from './StudioWeatherAlertBanner.jsx';
 import StudioUvSuggestionCard from './StudioUvSuggestionCard.jsx';
+
+const AddGarmentModal = lazy(() => import('./AddGarmentModal.jsx'));
 import {
   TOP_TUCK_MODES,
   getTopTuckOptionMeta,
@@ -1171,10 +1173,18 @@ export default function OutfitStudioView({
   preEquippedGarment,
   onConsumePreEquipped,
   onClosetUpdated,
+  onGarmentRegistered,
   onNavigateTab,
   onRequestPremiumFeature,
   showToast,
 }) {
+  const [addGarmentModalOpen, setAddGarmentModalOpen] = useState(false);
+  const handleOpenAddGarment = useCallback(() => {
+    if (!guardUserPermission(user, 'btn:closet:add')) return;
+    triggerHaptic('selection');
+    setAddGarmentModalOpen(true);
+  }, [user]);
+
   const preEquipWishlistId = preEquippedGarment?.is_wishlist ? Number(preEquippedGarment.id) : null;
   const [wishlistDrawerState, setWishlistDrawerState] = useState(() => ({
     preEquipId: preEquipWishlistId,
@@ -4525,6 +4535,7 @@ export default function OutfitStudioView({
             }}
             onRequestPremiumFeature={onRequestPremiumFeature}
             onOpenMobileDrawer={() => setMobileSheetOpen(true)}
+            onOpenAddGarment={handleOpenAddGarment}
             mobileDrawerOpen={mobileSheetOpen}
             saggingFit={effectiveSaggingFit}
             topTuckMode={effectiveTopTuckMode}
@@ -5462,6 +5473,24 @@ export default function OutfitStudioView({
           </div>
         </div>
       </ResponsiveSheetModal>
+
+      {addGarmentModalOpen && (
+        <Suspense fallback={null}>
+          <AddGarmentModal
+            open={addGarmentModalOpen}
+            activeCloset={activeCloset}
+            isWishlistMode={false}
+            isSharedCloset={false}
+            lang={lang}
+            onClose={() => setAddGarmentModalOpen(false)}
+            onRegistered={(created) => {
+              onGarmentRegistered?.(created, false);
+              onClosetUpdated?.();
+            }}
+            showToast={showToast}
+          />
+        </Suspense>
+      )}
     </section>
   );
 }

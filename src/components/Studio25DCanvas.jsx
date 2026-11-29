@@ -51,6 +51,7 @@ const Studio25DCanvas = memo(function Studio25DCanvas({
   onOpenBackgroundPicker,
   onRequestPremiumFeature,
   onOpenMobileDrawer,
+  onOpenAddGarment,
   mobileDrawerOpen = false,
   lang,
   forceRefresh = false,
@@ -118,6 +119,7 @@ const Studio25DCanvas = memo(function Studio25DCanvas({
       onOpenBackgroundPicker={onOpenBackgroundPicker}
       onRequestPremiumFeature={onRequestPremiumFeature}
       onOpenMobileDrawer={onOpenMobileDrawer}
+      onOpenAddGarment={onOpenAddGarment}
       mobileDrawerOpen={mobileDrawerOpen}
       lang={lang}
       forceRefresh={forceRefresh}

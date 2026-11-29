@@ -17,6 +17,7 @@ import {
   Layers,
   Map as MapIcon,
   MapPin,
+  Plus,
   RefreshCw,
   Shirt,
   SlidersHorizontal,
@@ -341,6 +342,7 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
   onOpenBackgroundPicker,
   onRequestPremiumFeature,
   onOpenMobileDrawer,
+  onOpenAddGarment,
   mobileDrawerOpen = false,
   lang,
   saggingFit = false,
@@ -3702,6 +3704,7 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
       }
       data-first-look-countdown={isHoldingForFirstLookCountdown ? 'true' : 'false'}
       data-has-bg-picker={showStageBgPickerBtn ? 'true' : 'false'}
+      data-has-add-garment={onOpenAddGarment ? 'true' : 'false'}
       data-stage-bg-id={resolvedBgItem.id}
       data-stage-bg-tier={resolvedBgItem.tier}
       data-stage-outdoor={isStageOutdoor ? 'true' : 'false'}
@@ -5072,6 +5075,36 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
         </button>
       </div>
 
+      {/* Bottom-Right Quick Add Clothing (+) Button — mirrors bottom-left HUD above angle dock */}
+      {typeof onOpenAddGarment === 'function' && !placeMapAdjusterOpen && (
+        <button
+          type="button"
+          data-studio-add-garment-btn="true"
+          className={`studio-bottom-right-add-btn ${
+            activeHudTouchId === 'add-garment' ? 'is-interacting' : ''
+          }`.trim()}
+          aria-label={isEn ? 'Add new item' : '새 옷 추가'}
+          title={isEn ? 'Add new item' : '새 옷 추가'}
+          onPointerDown={(e) => {
+            e.stopPropagation();
+            handleHudTouchStart('add-garment');
+          }}
+          onPointerUp={handleHudTouchEnd}
+          onPointerCancel={handleHudTouchEnd}
+          onPointerLeave={handleHudTouchEnd}
+          onClick={(e) => {
+            e.stopPropagation();
+            setHistoryOpen(false);
+            setLookMenuOpen(false);
+            setDensityMenuOpen(false);
+            setRationaleOpen(false);
+            onOpenAddGarment();
+          }}
+        >
+          <Plus size={19} strokeWidth={2.35} aria-hidden="true" />
+        </button>
+      )}
+
       {/* 3s Auto-Dismiss Toast for Front-Only Degraded Multi-Angle Fallback */}
       {frontOnlyToastVisible && (
         <div
@@ -5201,50 +5234,81 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
             {isEn ? 'Back' : '뒷모습'}
           </button>
 
-          <div style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
-            <button
-              type="button"
-              data-angle-center-reset="true"
-              data-angle-ready={scrollbarLighting.frontReady ? 'true' : 'false'}
-              className={`studio-angle-center-pill tabular-nums ${
-                viewAngleDeg === 0 && Math.abs(angleScrollDeg) <= 12 ? 'is-front' : ''
-              } ${scrollbarLighting.frontReady ? 'is-ready-lit' : ''} ${
-                justLitAngles.includes(0) ? 'is-just-lit' : ''
-              }`.trim()}
-              title={isEn ? 'Reset to 0° Front' : '0° 정면으로 이동'}
-              onPointerDown={() => triggerHaptic('selection')}
-              onClick={() => handleJumpAngleScroll(0)}
-            >
-              <span>{centerAngleReadout}</span>
-            </button>
+          {(() => {
+            const isAtFront = viewAngleDeg === 0 && Math.abs(angleScrollDeg) <= 12;
+            const canTrigger360 =
+              readyCanonicalAngles.length <= 1 && !isDemoAccount && Boolean(resolvedAiImageUrl);
+            const isUnified360Action = canTrigger360 && isAtFront;
+            const isLoading360 = canTrigger360 && progressiveBgAnglesLoading;
 
-            {readyCanonicalAngles.length <= 1 && !isDemoAccount && Boolean(resolvedAiImageUrl) && (
+            return (
               <button
                 type="button"
-                data-angle-360-trigger="true"
-                className="studio-angle-360-chip tabular-nums"
-                disabled={progressiveBgAnglesLoading}
-                title={isEn ? 'Generate 360° full angles' : '360° 전체 각도 보기'}
-                aria-label={isEn ? 'Generate 360° full angles' : '360° 전체 각도 보기'}
-                onPointerDown={() => triggerHaptic('selection')}
-                onClick={() => trigger360OrPrompt(180)}
-              >
-                <RefreshCw
-                  size={11}
-                  strokeWidth={2}
-                  className={progressiveBgAnglesLoading ? 'animate-spin' : ''}
-                  aria-hidden="true"
-                />
-                <span>
-                  {progressiveBgAnglesLoading
+                data-angle-center-reset="true"
+                data-angle-360-trigger={canTrigger360 ? 'true' : undefined}
+                data-angle-ready={scrollbarLighting.frontReady ? 'true' : 'false'}
+                disabled={isLoading360}
+                className={`studio-angle-center-pill tabular-nums ${
+                  isAtFront ? 'is-front' : ''
+                } ${scrollbarLighting.frontReady ? 'is-ready-lit' : ''} ${
+                  justLitAngles.includes(0) ? 'is-just-lit' : ''
+                } ${isUnified360Action ? 'is-unified-360' : ''} ${
+                  isLoading360 ? 'is-loading-360' : ''
+                }`.trim()}
+                title={
+                  isUnified360Action
                     ? isEn
-                      ? '360°...'
-                      : '360° 생성 중'
-                    : '360°'}
-                </span>
+                      ? '0° Front · Tap for 360° full angles'
+                      : '0° 정면 · 눌러서 360° 전체 각도 보기'
+                    : isEn
+                      ? 'Reset to 0° Front'
+                      : '0° 정면으로 이동'
+                }
+                aria-label={
+                  isUnified360Action
+                    ? isEn
+                      ? '0° Front · Tap for 360° full angles'
+                      : '0° 정면 · 눌러서 360° 전체 각도 보기'
+                    : isEn
+                      ? 'Reset to 0° Front'
+                      : '0° 정면으로 이동'
+                }
+                onPointerDown={() => triggerHaptic('selection')}
+                onClick={() => {
+                  if (isUnified360Action) {
+                    trigger360OrPrompt(180);
+                    return;
+                  }
+                  handleJumpAngleScroll(0);
+                }}
+              >
+                {isLoading360 ? (
+                  <span className="studio-angle-unified-360">
+                    <RefreshCw
+                      size={10.5}
+                      strokeWidth={2.2}
+                      className="animate-spin"
+                      aria-hidden="true"
+                    />
+                    <span>{isEn ? '360°...' : '360° 생성 중'}</span>
+                  </span>
+                ) : (
+                  <>
+                    <span>{centerAngleReadout}</span>
+                    {isUnified360Action && (
+                      <>
+                        <span className="studio-angle-unified-sep" aria-hidden="true" />
+                        <span className="studio-angle-unified-360">
+                          <RefreshCw size={10.5} strokeWidth={2.2} aria-hidden="true" />
+                          <span>360°</span>
+                        </span>
+                      </>
+                    )}
+                  </>
+                )}
               </button>
-            )}
-          </div>
+            );
+          })()}
 
           <button
             type="button"

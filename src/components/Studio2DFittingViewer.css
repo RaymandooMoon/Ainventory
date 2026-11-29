@@ -4612,19 +4612,110 @@ html[data-vibrancy-fallback='solid']
 }
 
 /* ==========================================================================
-   5A. BOTTOM-LEFT HUD STACK: SINGLE LOOK 1/2 SELECTOR + SAVED AI HISTORY
+   5A. BOTTOM-LEFT HUD STACK & BOTTOM-RIGHT QUICK ADD CLOTHING (+) BUTTON
    ========================================================================== */
 .studio-bottom-left-hud-stack {
   position: absolute;
   left: 12px;
   right: auto;
-  bottom: 64px;
+  bottom: 72px;
   z-index: 76;
   display: flex;
   flex-direction: column;
   align-items: flex-start;
   gap: 8px;
   pointer-events: none;
+}
+
+.studio-bottom-right-add-btn {
+  position: absolute;
+  right: 12px;
+  bottom: 72px;
+  z-index: 76;
+  width: 38px;
+  min-width: 38px;
+  height: 38px;
+  min-height: 38px;
+  padding: 0;
+  border-radius: 12px;
+  background: rgba(34, 33, 30, clamp(0.15, var(--hig-nav-bg-opacity, 0.66), 0.96));
+  border: 1px solid rgba(255, 255, 255, 0.24);
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.16);
+  backdrop-filter: blur(var(--hig-overlay-blur, 8px));
+  -webkit-backdrop-filter: blur(var(--hig-overlay-blur, 8px));
+  color: #f7f7f5;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  pointer-events: auto;
+  outline: none;
+  transition: transform 0.14s var(--spring-ease), background-color 0.16s var(--spring-ease),
+    border-color 0.16s var(--spring-ease), box-shadow 0.16s var(--spring-ease), opacity 0.18s ease;
+}
+
+.studio-bottom-right-add-btn::after {
+  content: '';
+  position: absolute;
+  inset: -4px;
+}
+
+.studio-2d-vton-viewer[data-stage-theme='light'] .studio-bottom-right-add-btn {
+  background: rgba(255, 255, 255, clamp(0.15, var(--hig-nav-bg-opacity, 0.72), 0.96));
+  border-color: rgba(28, 28, 30, 0.16);
+  color: #1d1d1f;
+  box-shadow: 0 4px 14px rgba(15, 23, 42, 0.08);
+}
+
+.studio-bottom-right-add-btn:hover {
+  background: rgba(34, 33, 30, 0.82);
+  border-color: rgba(255, 255, 255, 0.4);
+  transform: translateY(-1px);
+}
+
+.studio-2d-vton-viewer[data-stage-theme='light'] .studio-bottom-right-add-btn:hover {
+  background: rgba(255, 255, 255, 0.88);
+  border-color: rgba(28, 28, 30, 0.28);
+}
+
+.studio-bottom-right-add-btn:active,
+.studio-bottom-right-add-btn.is-interacting {
+  transform: scale(0.95);
+}
+
+.studio-bottom-right-add-btn:focus-visible {
+  outline: 2px solid #ffffff;
+  outline-offset: 2px;
+}
+
+.studio-2d-vton-viewer[data-stage-theme='light'] .studio-bottom-right-add-btn:focus-visible {
+  outline-color: #1d1d1f;
+}
+
+.studio-2d-vton-viewer[data-lookbook-overlay='true'] .studio-bottom-right-add-btn {
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+}
+
+.studio-2d-vton-viewer[data-stage-view='flatlay'][data-angle-dock-visible='false']:not([data-lookbook-overlay='true'])
+  .studio-bottom-right-add-btn {
+  bottom: 12px;
+}
+
+.studio-2d-vton-viewer[data-stage-view='flatlay'][data-angle-dock-visible='false'][data-has-status-capsule='true']:not([data-lookbook-overlay='true'])
+  .studio-bottom-right-add-btn {
+  bottom: 66px;
+}
+
+.studio-2d-vton-viewer[data-has-add-garment='true'][data-angle-dock-visible='true']
+  .studio-worn-slots-dock-shell {
+  bottom: 118px;
+}
+
+.studio-2d-vton-viewer[data-has-add-garment='true'][data-angle-dock-visible='false']
+  .studio-worn-slots-dock-shell {
+  bottom: 60px;
 }
 
 .studio-weather-look-dock {
@@ -4877,16 +4968,28 @@ html[data-vibrancy-fallback='solid']
 }
 
 .studio-angle-scroll-labels {
-  display: flex;
+  display: grid;
+  grid-template-columns: 1fr auto 1fr;
   align-items: center;
-  justify-content: space-between;
   gap: 8px;
-  min-height: 18px;
+  min-height: 22px;
+}
+
+.studio-angle-scroll-labels > :first-child {
+  justify-self: start;
+}
+
+.studio-angle-scroll-labels > .studio-angle-center-pill {
+  justify-self: center;
+}
+
+.studio-angle-scroll-labels > :last-child {
+  justify-self: end;
 }
 
 .studio-angle-end-label {
   position: relative;
-  min-height: 18px;
+  min-height: 22px;
   padding: 0 5px;
   border-radius: var(--radius-pill);
   background: transparent;
@@ -4934,29 +5037,30 @@ html[data-vibrancy-fallback='solid']
 
 .studio-angle-center-pill {
   position: relative;
-  min-height: 18px;
-  height: 18px;
-  padding: 0 10px;
+  min-height: 22px;
+  height: 22px;
+  padding: 0 11px;
   border-radius: var(--radius-pill);
   background: rgba(255, 255, 255, 0.14);
   border: 1px solid rgba(255, 255, 255, 0.18);
   color: #ffffff;
-  font-size: 0.59rem;
+  font-size: 0.6rem;
   font-weight: 740;
   letter-spacing: -0.01em;
   display: inline-flex;
   align-items: center;
   justify-content: center;
+  gap: 6px;
   white-space: nowrap;
   cursor: pointer;
   transition: background-color 0.16s var(--spring-ease), color 0.16s var(--spring-ease),
-    transform 0.14s var(--spring-ease);
+    transform 0.14s var(--spring-ease), opacity 0.16s ease;
 }
 
 .studio-angle-center-pill::after {
   content: '';
   position: absolute;
-  inset: -12px -6px;
+  inset: -10px -6px;
 }
 
 .studio-angle-center-pill.is-front {
@@ -4965,7 +5069,32 @@ html[data-vibrancy-fallback='solid']
   border-color: #ffffff;
 }
 
-.studio-angle-center-pill:active {
+.studio-angle-center-pill.is-unified-360 {
+  padding: 0 11px;
+}
+
+.studio-angle-center-pill.is-loading-360,
+.studio-angle-center-pill:disabled {
+  opacity: 0.78;
+  cursor: wait;
+}
+
+.studio-angle-unified-sep {
+  width: 1px;
+  height: 10px;
+  background: currentColor;
+  opacity: 0.24;
+  flex-shrink: 0;
+}
+
+.studio-angle-unified-360 {
+  display: inline-flex;
+  align-items: center;
+  gap: 3.5px;
+  font-weight: 760;
+}
+
+.studio-angle-center-pill:active:not(:disabled) {
   transform: scale(0.95);
 }
 
@@ -5411,10 +5540,10 @@ html[data-vibrancy-fallback='solid']
   }
 
   .studio-vton-compare-btn {
-    width: 38px;
-    min-width: 38px;
-    height: 38px;
-    min-height: 38px;
+    width: 36px;
+    min-width: 36px;
+    height: 36px;
+    min-height: 36px;
     padding: 0;
   }
 
@@ -5549,18 +5678,45 @@ html[data-vibrancy-fallback='solid']
   }
 
   .studio-2d-vton-viewer[data-stage-view='flatlay'][data-angle-dock-visible='false'][data-has-status-capsule='true']:not([data-lookbook-overlay='true'])
-    .studio-bottom-left-hud-stack {
+    .studio-bottom-left-hud-stack,
+  .studio-2d-vton-viewer[data-stage-view='flatlay'][data-angle-dock-visible='false'][data-has-status-capsule='true']:not([data-lookbook-overlay='true'])
+    .studio-bottom-right-add-btn {
     bottom: 108px;
   }
 
   .studio-bottom-left-hud-stack {
     left: 10px;
     right: auto;
-    bottom: 60px;
+    bottom: 68px;
+    gap: 7px;
+  }
+
+  .studio-bottom-right-add-btn {
+    right: 10px;
+    bottom: 68px;
+    width: 36px;
+    min-width: 36px;
+    height: 36px;
+    min-height: 36px;
+  }
+
+  .studio-2d-vton-viewer[data-has-add-garment='true'][data-angle-dock-visible='true']
+    .studio-worn-slots-dock-shell {
+    bottom: 112px;
+  }
+
+  .studio-2d-vton-viewer[data-has-add-garment='true'][data-angle-dock-visible='false']
+    .studio-worn-slots-dock-shell {
+    bottom: 56px;
+  }
+
+  .studio-stage-inline-pill-stack {
     gap: 7px;
   }
 
   .studio-look-selector-btn,
+  .studio-stage-hud-chip-btn,
+  .studio-stage-map-toggle-btn,
   .studio-2d-vton-viewer [data-vton-history-btn='true'].is-bottom-left-docked {
     width: 36px;
     min-width: 36px;
@@ -6383,9 +6539,10 @@ html[data-vibrancy-fallback='solid']
 /* Top Stage HUD & Floating Action Hit Targets (Zero Neighbor Overlap, 1:1 Mirror Symmetry) */
 @media (min-width: 1061px) {
   .hig-outfits-screen .studio-vton-compare-btn {
-    width: 40px;
-    height: 40px;
-    min-height: 40px;
+    width: 38px;
+    min-width: 38px;
+    height: 38px;
+    min-height: 38px;
   }
 
   .hig-outfits-screen [data-vton-zoom-level='true'],
@@ -6403,9 +6560,10 @@ html[data-vibrancy-fallback='solid']
 @media (max-width: 1060px) {
   .hig-outfits-screen .studio-vton-compare-btn {
     position: relative;
-    width: 38px;
-    height: 38px;
-    min-height: 38px;
+    width: 36px;
+    min-width: 36px;
+    height: 36px;
+    min-height: 36px;
   }
 
   .hig-outfits-screen [data-vton-zoom-level='true'],
@@ -6938,7 +7096,12 @@ html[data-vibrancy-fallback='solid']
 @media (max-width: 599px) {
   .studio-2d-vton-viewer[data-stage-view='ai-vton'] .studio-worn-slots-dock-shell,
   .studio-2d-vton-viewer[data-angle-dock-visible='true'] .studio-worn-slots-dock-shell {
-    bottom: 66px;
+    bottom: 72px;
+  }
+
+  .studio-2d-vton-viewer[data-has-add-garment='true'][data-stage-view='ai-vton'] .studio-worn-slots-dock-shell,
+  .studio-2d-vton-viewer[data-has-add-garment='true'][data-angle-dock-visible='true'] .studio-worn-slots-dock-shell {
+    bottom: 112px;
   }
 
   .studio-2d-vton-viewer[data-stage-view='flatlay'][data-has-status-capsule='true']:not([data-lookbook-overlay='true'])
@@ -6954,6 +7117,12 @@ html[data-vibrancy-fallback='solid']
     bottom: 108px;
   }
 
+  .studio-2d-vton-viewer[data-stage-view='flatlay'][data-angle-dock-visible='false'][data-has-status-capsule='true']:not([data-lookbook-overlay='true'])
+    .studio-bottom-right-add-btn {
+    right: 10px;
+    bottom: 108px;
+  }
+
   .studio-2d-vton-viewer[data-stage-view='ai-vton'][data-has-status-capsule='true'][data-angle-dock-visible='false']
     .studio-bottom-left-hud-stack {
     left: 10px;
@@ -6962,8 +7131,19 @@ html[data-vibrancy-fallback='solid']
   }
 
   .studio-2d-vton-viewer[data-stage-view='ai-vton'][data-has-status-capsule='true'][data-angle-dock-visible='false']
+    .studio-bottom-right-add-btn {
+    right: 10px;
+    bottom: 92px;
+  }
+
+  .studio-2d-vton-viewer[data-stage-view='ai-vton'][data-has-status-capsule='true'][data-angle-dock-visible='false']
     .studio-worn-slots-dock-shell {
     bottom: 72px;
+  }
+
+  .studio-2d-vton-viewer[data-has-add-garment='true'][data-stage-view='ai-vton'][data-has-status-capsule='true'][data-angle-dock-visible='false']
+    .studio-worn-slots-dock-shell {
+    bottom: 136px;
   }
 
   .editorial-flatlay-board.is-post-login-reveal .editorial-flatlay-collage {
@@ -7215,6 +7395,14 @@ html[data-vibrancy-fallback='solid']
 
   .hig-outfits-screen:has([data-store-free-draw-bubble='true']) .studio-stage-top-hud {
     top: 14px;
+  }
+
+  .hig-outfits-screen:has([data-store-free-draw-bubble='true']) .studio-top-left-vton-utility-stack {
+    top: 57px;
+  }
+
+  .hig-outfits-screen:has([data-store-free-draw-bubble='true']) .studio-worn-slots-dock-shell {
+    top: 58px;
   }
 
   .store-free-draw-bubble {
@@ -9240,13 +9428,13 @@ html[data-vibrancy-fallback='solid']
 /* Upper-Left Original View + Fix + Real-Time 3-Step Backdrop Blur Stack */
 .studio-top-left-vton-utility-stack {
   position: absolute;
-  top: 56px;
+  top: 58px;
   left: 12px;
   z-index: 60;
   display: flex;
   flex-direction: column;
   align-items: flex-start;
-  gap: 6px;
+  gap: 8px;
   pointer-events: none;
 }
 
@@ -9744,9 +9932,9 @@ html[data-vibrancy-fallback='solid']
 
 @media (max-width: 1060px) {
   .studio-top-left-vton-utility-stack {
-    top: 52px;
+    top: 53px;
     left: 10px;
-    gap: 6px;
+    gap: 7px;
   }
 
   .studio-sv-map-sheet {
@@ -9791,7 +9979,7 @@ html[data-vibrancy-fallback='solid']
   display: flex;
   flex-direction: column;
   align-items: flex-start;
-  gap: 6px;
+  gap: 8px;
   pointer-events: auto;
 }
 
@@ -10266,6 +10454,21 @@ html[data-vibrancy-fallback='solid']
 .studio-original-lightbox-backdrop[data-stage-theme='light'] .studio-vton-fix-chip:focus-visible,
 .studio-original-lightbox-backdrop[data-stage-theme='light'] .studio-vton-fix-action:focus-visible {
   outline-color: #1d1d1f;
+}
+
+@media (max-width: 1060px) {
+  .studio-stage-inline-pill-stack {
+    gap: 7px;
+  }
+
+  .studio-vton-original-link,
+  .studio-stage-map-toggle-btn,
+  .studio-stage-hud-chip-btn {
+    width: 36px;
+    min-width: 36px;
+    height: 36px;
+    min-height: 36px;
+  }
 }
 
 /* iOS Safari CoreAnimation compositor fast-path over live Studio WebGL canvases */

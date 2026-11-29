@@ -2056,6 +2056,7 @@ export default function App() {
               preEquippedGarment={preEquippedGarment}
               onConsumePreEquipped={handleConsumePreEquipped}
               onClosetUpdated={handleClosetUpdated}
+              onGarmentRegistered={handleGarmentRegistered}
               onNavigateTab={navigateTab}
               onRequestPremiumFeature={handleRequestPremiumFeature}
               showToast={showToast}
