@@ -7035,8 +7035,12 @@ export async function synthesizeGeminiMultiAngleVton(
             continue;
           }
         } else if (rawComposite) {
+          const singleStudioKeyHex = selectOptimalStudioKeyHex(
+            extractStudioKeyColorInputs(serializedSlots)
+          );
           const cutoutComposite = await ensureTransparentCutout(
-            await removeModelBackgroundToPng(rawComposite)
+            await removeModelBackgroundToPng(rawComposite, { studioKeyHex: singleStudioKeyHex }),
+            { studioKeyHex: singleStudioKeyHex }
           );
           const singleMap: Partial<Record<TurnaroundAngleDeg, string>> = {
             [angleDeg]: cutoutComposite,
@@ -7928,8 +7932,12 @@ export async function synthesizeProgressiveMultiAngleVton(
           });
         }
       } else {
+        const fastStudioKeyHex = selectOptimalStudioKeyHex(
+          extractStudioKeyColorInputs(serializedSlots)
+        );
         const zeroCut = await ensureTransparentCutout(
-          await removeModelBackgroundToPng(rawComposite)
+          await removeModelBackgroundToPng(rawComposite, { studioKeyHex: fastStudioKeyHex }),
+          { studioKeyHex: fastStudioKeyHex }
         );
         if (request.signal?.aborted) return buildEmptyOutcome('aborted');
         const zeroMap: Partial<Record<TurnaroundAngleDeg, string>> = { 0: zeroCut };
@@ -8497,7 +8505,13 @@ export async function repairSingleVtonAngle(
       };
     }
 
-    const rawCut = await ensureTransparentCutout(await removeModelBackgroundToPng(rawComposite));
+    const angleStudioKeyHex = selectOptimalStudioKeyHex(
+      extractStudioKeyColorInputs(serializedSlots)
+    );
+    const rawCut = await ensureTransparentCutout(
+      await removeModelBackgroundToPng(rawComposite, { studioKeyHex: angleStudioKeyHex }),
+      { studioKeyHex: angleStudioKeyHex }
+    );
     if (request.signal?.aborted) {
       return { ok: false, angleDeg: targetAngle, imageUrl: null, model: null, reason: 'aborted' };
     }

@@ -24,6 +24,7 @@ export interface CutoutOptions {
   skipAiModel?: boolean;
   aiTimeoutMs?: number;
   inferredBackdropRgb?: readonly [number, number, number] | null;
+  studioKeyHex?: string | null;
 }
 
 const DEFAULT_MAX_DIMENSION = 2048;
@@ -38,6 +39,59 @@ const IMGLY_MAX_CONSECUTIVE_FAILURES = 3;
 const IMGLY_CIRCUIT_COOLDOWN_MS = 60_000;
 let imglyFailureCount = 0;
 let imglyCircuitOpenUntil = 0;
+let imglyWebGpuProbeResult: boolean | null = null;
+let imglyWebGpuCircuitBroken = false;
+
+export function parseStudioKeyHexToRgb(
+  rawHex?: string | null
+): readonly [number, number, number] | null {
+  if (typeof rawHex !== 'string') return null;
+  const clean = rawHex.trim();
+  if (/^#[0-9a-fA-F]{6}$/.test(clean)) {
+    return [
+      Number.parseInt(clean.slice(1, 3), 16),
+      Number.parseInt(clean.slice(3, 5), 16),
+      Number.parseInt(clean.slice(5, 7), 16),
+    ] as const;
+  }
+  if (/^#[0-9a-fA-F]{3}$/.test(clean)) {
+    return [
+      Number.parseInt(`${clean[1]}${clean[1]}`, 16),
+      Number.parseInt(`${clean[2]}${clean[2]}`, 16),
+      Number.parseInt(`${clean[3]}${clean[3]}`, 16),
+    ] as const;
+  }
+  return null;
+}
+
+function isGreenStudioKeyRgb(r: number, g: number, b: number): boolean {
+  return g > r + 12 && g > b + 6;
+}
+
+/**
+ * Matches vivid studio cobalt key `#4D79B8` (B-R=107, B-G=63) and bright/shaded cobalt bounce
+ * without matching cool slate `#94A3B8` (B-R=36, B-G=21) or muted indigo/mid-blue denim.
+ */
+function isCobaltStudioKeyRgb(r: number, g: number, b: number): boolean {
+  return b >= r + 52 && b >= g + 26;
+}
+
+function isMauveStudioKeyRgb(r: number, g: number, b: number): boolean {
+  const sat = Math.max(r, g, b) - Math.min(r, g, b);
+  return r >= g + 16 && b >= g + 16 && sat >= 26;
+}
+
+export function resolvePreferredImglyDevice(options?: {
+  hasWebGpu?: boolean;
+  webGpuBroken?: boolean;
+}): 'gpu' | 'cpu' {
+  const webGpuBroken = options?.webGpuBroken ?? imglyWebGpuCircuitBroken;
+  if (webGpuBroken) return 'cpu';
+  if (typeof options?.hasWebGpu === 'boolean') {
+    return options.hasWebGpu ? 'gpu' : 'cpu';
+  }
+  return imglyWebGpuProbeResult === true ? 'gpu' : 'cpu';
+}
 
 function clampByte(value: number): number {
   return value < 0 ? 0 : value > 255 ? 255 : Math.round(value);
@@ -635,9 +689,8 @@ function detectDominantInteriorStudioKeyRgb(
         greenKeySamples += 1;
       } else if (
         !inCentralNeckOrChestBand &&
-        b > r + 40 &&
-        b > g + 24 &&
-        Math.hypot(r - 77, g - 121, b - 184) <= 28
+        isCobaltStudioKeyRgb(r, g, b) &&
+        (Math.hypot(r - 77, g - 121, b - 184) <= 98 || (b >= 145 && b >= r + 58 && b >= g + 30))
       ) {
         cobaltKeySamples += 1;
       } else if (
@@ -650,7 +703,7 @@ function detectDominantInteriorStudioKeyRgb(
         !inCentralNeckOrChestBand &&
         r > g + 8 &&
         b > g + 8 &&
-        Math.hypot(r - 142, g - 111, b - 158) <= 20
+        Math.hypot(r - 142, g - 111, b - 158) <= 24
       ) {
         plumKeySamples += 1;
       } else if (
@@ -665,10 +718,11 @@ function detectDominantInteriorStudioKeyRgb(
   }
 
   const maxPocketSamples = Math.max(8, Math.round(opaqueSamples * 0.24));
+  const maxCobaltPocketSamples = Math.max(6, Math.round(opaqueSamples * 0.14));
   if (greenKeySamples >= 4 && greenKeySamples <= maxPocketSamples) {
     return { rgb: KNOWN_STUDIO_KEY_RGBS[1], detected: true }; // #5E9C7E
   }
-  if (cobaltKeySamples >= 4 && cobaltKeySamples <= maxPocketSamples) {
+  if (cobaltKeySamples >= 2 && cobaltKeySamples <= maxCobaltPocketSamples) {
     return { rgb: KNOWN_STUDIO_KEY_RGBS[4], detected: true }; // #4D79B8
   }
   if (slateKeySamples >= 4 && slateKeySamples <= maxPocketSamples) {
@@ -783,10 +837,11 @@ function purgeEnclosedBackdropHoles(
     const isChromaticGreenKey = eG > eR + 12 && eG > eB + 6;
     const isChromaticStudioKey = chroma.isChromaticKey;
 
-    // Guard 1A: Protect pure highlights (white shirts, sneakers, snow crystals, eye sclera)
+    // Guard 1A: Protect pure neutral highlights (white shirts, sneakers, snow crystals, eye sclera)
     // and deep darks (obsidian coats, dark hair, pupils) against mid-tone studio backdrops.
+    const pxSat = Math.max(r, g, b) - Math.min(r, g, b);
     if (expLum >= 58 && expLum <= 212) {
-      if (lum >= 220 || lum <= 44) continue;
+      if ((lum >= 220 && pxSat <= 26) || lum <= 44) continue;
     }
 
     // Zone flag for negative-space pockets trapped under an open umbrella canopy beside head/shoulders
@@ -878,10 +933,12 @@ function purgeEnclosedBackdropHoles(
 
     // Guard 1F: Protect blue/indigo/sky denim and neutral/grey fabrics on chromatic studio keys,
     // and never punch non-vivid backdrop holes inside off-center left/right pant legs.
+    const isChromaticCobaltKey = isCobaltStudioKeyRgb(eR, eG, eB);
+    const isChromaticMauveKey = isMauveStudioKeyRgb(eR, eG, eB);
     const passesChromaticCandidateGuard =
       !isChromaticStudioKey ||
       bgDist <= 10 ||
-      (chroma.projRatio >= 0.54 && chroma.perpChroma <= chroma.maxPerpAllowed);
+      (chroma.projRatio >= 0.48 && chroma.perpChroma <= chroma.maxPerpAllowed);
     const isStrongGreenBackdropPixel =
       isChromaticGreenKey &&
       g >= r + 14 &&
@@ -889,11 +946,27 @@ function purgeEnclosedBackdropHoles(
       chroma.projRatio >= 0.54 &&
       chroma.perpChroma <= Math.min(9.5, chroma.maxPerpAllowed) &&
       bgDist <= 28;
+    const isStrongCobaltBackdropPixel =
+      isChromaticCobaltKey &&
+      b >= r + 42 &&
+      b >= g + 20 &&
+      chroma.projRatio >= 0.44 &&
+      chroma.perpChroma <= Math.min(16.5, chroma.maxPerpAllowed) &&
+      bgDist <= 185;
+    const isStrongMauveBackdropPixel =
+      isChromaticMauveKey &&
+      r >= g + 14 &&
+      b >= g + 14 &&
+      chroma.projRatio >= 0.52 &&
+      chroma.perpChroma <= Math.min(11, chroma.maxPerpAllowed) &&
+      bgDist <= 68;
+    const isStrongChromaticBackdropPixel =
+      isStrongGreenBackdropPixel || isStrongCobaltBackdropPixel || isStrongMauveBackdropPixel;
 
     if (isChromaticGreenKey && b >= g - 4 && b >= r + 14) {
       continue;
     }
-    if (inOffCenterLowerGarmentLeg && !isStrongGreenBackdropPixel && bgDist > 18) {
+    if (inOffCenterLowerGarmentLeg && !isStrongChromaticBackdropPixel && bgDist > 18) {
       continue;
     }
 
@@ -904,17 +977,21 @@ function purgeEnclosedBackdropHoles(
 
     const effectiveHoleTol = inUmbrellaUnderCanopyZone
       ? Math.min(28, holePixelTol)
-      : inOffCenterLowerGarmentLeg
-        ? isStrongGreenBackdropPixel
-          ? 28
-          : 16
-        : isChromaticStudioKey
-          ? inUpperGarmentBand && !isChromaticGreenKey
-            ? Math.min(18, holePixelTol)
-            : holePixelTol
-          : inNeutralLegCleftBand
-            ? 16
-            : Math.min(11, holePixelTol);
+      : isStrongCobaltBackdropPixel
+        ? 185
+        : isStrongMauveBackdropPixel
+          ? 68
+          : inOffCenterLowerGarmentLeg
+            ? isStrongGreenBackdropPixel
+              ? 28
+              : 16
+            : isChromaticStudioKey
+              ? inUpperGarmentBand && !isChromaticGreenKey
+                ? Math.min(18, holePixelTol)
+                : holePixelTol
+              : inNeutralLegCleftBand
+                ? 16
+                : Math.min(11, holePixelTol);
     if (bgDist <= effectiveHoleTol && passesChromaticCandidateGuard) {
       candidate[p] = 1;
       candidateTotal += 1;
@@ -941,16 +1018,20 @@ function purgeEnclosedBackdropHoles(
 
     const allowShadedChromaBand =
       !inOffCenterLowerGarmentLeg &&
-      (isChromaticGreenKey || inUmbrellaUnderCanopyZone || inCentralLegCleftZone);
+      (isChromaticGreenKey ||
+        isChromaticCobaltKey ||
+        isChromaticMauveKey ||
+        inUmbrellaUnderCanopyZone ||
+        inCentralLegCleftZone);
     if (
       (isChromaticStudioKey || inUmbrellaUnderCanopyZone) &&
       allowShadedChromaBand &&
       (!isChromaticStudioKey ||
-        (chroma.projRatio >= 0.52 && chroma.perpChroma <= chroma.maxPerpAllowed)) &&
+        (chroma.projRatio >= 0.5 && chroma.perpChroma <= chroma.maxPerpAllowed)) &&
       lum >= expLum - 52 &&
-      lum <= expLum + 18 &&
+      lum <= expLum + (isChromaticCobaltKey ? 95 : 18) &&
       lum > 42 &&
-      lum < 218
+      lum < 236
     ) {
       const sat = Math.max(r, g, b) - Math.min(r, g, b);
       const satTol = Math.max(22, Math.round(expSat * 0.45));
@@ -963,9 +1044,11 @@ function purgeEnclosedBackdropHoles(
         const maxChromaDist =
           isChromaticGreenKey && g >= r + 14 && g >= b + 12
             ? 0.095
-            : inUmbrellaUnderCanopyZone
-              ? 0.088
-              : 0.062;
+            : isChromaticCobaltKey && b >= r + 42 && b >= g + 20
+              ? 0.095
+              : inUmbrellaUnderCanopyZone
+                ? 0.088
+                : 0.062;
         if (chromaDist <= maxChromaDist) {
           candidate[p] = 1;
           candidateTotal += 1;
@@ -1003,6 +1086,7 @@ function purgeEnclosedBackdropHoles(
     let sumB = 0;
     let perimeterFgCount = 0;
     let sharpBoundaryCount = 0;
+    let skinNeighborCount = 0;
     let touchesOuterBg = false;
 
     while (qHead < qTail) {
@@ -1050,7 +1134,13 @@ function purgeEnclosedBackdropHoles(
           const qi = q * 4;
           if (d[qi + 3] > 80) {
             perimeterFgCount += 1;
-            const edgeJump = Math.hypot(pr - d[qi], pg - d[qi + 1], pb - d[qi + 2]);
+            const qr = d[qi];
+            const qg = d[qi + 1];
+            const qb = d[qi + 2];
+            if (qr > qg && qg >= qb - 3 && qr - qb >= 14 && qr >= 68) {
+              skinNeighborCount += 1;
+            }
+            const edgeJump = Math.hypot(pr - qr, pg - qg, pb - qb);
             if (edgeJump >= 12) {
               sharpBoundaryCount += 1;
             }
@@ -1060,7 +1150,7 @@ function purgeEnclosedBackdropHoles(
     }
 
     const area = qTail;
-    if (area < minArea || area > maxArea) continue;
+    if (area < 4 || area > maxArea) continue;
 
     const meanR = sumR / area;
     const meanG = sumG / area;
@@ -1082,12 +1172,15 @@ function purgeEnclosedBackdropHoles(
     const seedExpSat = Math.max(sER, sEG, sEB) - Math.min(sER, sEG, sEB);
     const meanChroma = computeChromaticProjection(meanR, meanG, meanB, sER, sEG, sEB);
     const seedIsChromaticStudioKey = meanChroma.isChromaticKey;
+    const seedIsCobaltKey = isCobaltStudioKeyRgb(sER, sEG, sEB);
+    const seedIsMauveKey = isMauveStudioKeyRgb(sER, sEG, sEB);
+
     // Fundamental chromatic-projection gate: on a chromatic studio key, an interior island MUST
     // match the backdrop's chroma direction (rejecting neutral grey/beige/denim creases).
     if (
       seedIsChromaticStudioKey &&
       meanDistToBg > 10 &&
-      (meanChroma.projRatio < 0.52 || meanChroma.perpChroma > meanChroma.maxPerpAllowed)
+      (meanChroma.projRatio < 0.44 || meanChroma.perpChroma > meanChroma.maxPerpAllowed)
     ) {
       continue;
     }
@@ -1107,6 +1200,41 @@ function purgeEnclosedBackdropHoles(
       meanChroma.perpChroma <= Math.min(9.5, meanChroma.maxPerpAllowed) &&
       meanDistToBg <= 32 &&
       area <= Math.round(nPx * 0.03);
+    const isStrongCobaltSmallGap =
+      seedIsCobaltKey &&
+      meanB >= meanR + 42 &&
+      meanB >= meanG + 20 &&
+      meanChroma.projRatio >= 0.44 &&
+      meanChroma.perpChroma <= Math.min(16.5, meanChroma.maxPerpAllowed) &&
+      meanDistToBg <= 185 &&
+      area <= Math.round(nPx * 0.045);
+    const isStrongMauveSmallGap =
+      seedIsMauveKey &&
+      meanR >= meanG + 14 &&
+      meanB >= meanG + 14 &&
+      meanChroma.projRatio >= 0.52 &&
+      meanChroma.perpChroma <= Math.min(11, meanChroma.maxPerpAllowed) &&
+      meanDistToBg <= 68 &&
+      area <= Math.round(nPx * 0.03);
+    const isSkinAdjacentChromaticSlit =
+      seedIsChromaticStudioKey &&
+      skinNeighborCount >= 3 &&
+      cy >= subjectTopY + 0.42 * subjectHeight &&
+      cy <= subjectTopY + 0.72 * subjectHeight &&
+      area <= Math.round(nPx * 0.015) &&
+      meanChroma.projRatio >= 0.44 &&
+      meanChroma.perpChroma <= Math.min(16.5, meanChroma.maxPerpAllowed) &&
+      (isStrongGreenSmallGap || isStrongCobaltSmallGap || isStrongMauveSmallGap || meanDistToBg <= 42);
+    const isStrongChromaticSmallGap =
+      isStrongGreenSmallGap ||
+      isStrongCobaltSmallGap ||
+      isStrongMauveSmallGap ||
+      isSkinAdjacentChromaticSlit;
+
+    if (!isSkinAdjacentChromaticSlit && !isStrongCobaltSmallGap && area < minArea) {
+      continue;
+    }
+
     const isLowerLegCleftPocket =
       cy >= subjectTopY + 0.46 * subjectHeight &&
       !isOffCenterLowerLegComponent &&
@@ -1118,16 +1246,21 @@ function purgeEnclosedBackdropHoles(
     const isChromaticShoeCleftPocket =
       seedIsChromaticStudioKey &&
       cy >= subjectTopY + 0.52 * subjectHeight &&
-      !isOffCenterLowerLegComponent &&
-      Math.abs(cx - torsoCenterX) <= Math.max(subjectWidth * 0.24, torsoMidWidth * 0.42) &&
-      area <= Math.round(nPx * 0.085) &&
-      meanChroma.projRatio >= 0.58 &&
-      meanChroma.perpChroma <= Math.min(9.5, meanChroma.maxPerpAllowed) &&
-      meanDistToBg <= 28 &&
-      meanStepDiff <= 8.0;
+      ((!isOffCenterLowerLegComponent &&
+        Math.abs(cx - torsoCenterX) <= Math.max(subjectWidth * 0.24, torsoMidWidth * 0.42) &&
+        area <= Math.round(nPx * 0.085) &&
+        meanChroma.projRatio >= 0.58 &&
+        meanChroma.perpChroma <= Math.min(9.5, meanChroma.maxPerpAllowed) &&
+        meanDistToBg <= 28 &&
+        meanStepDiff <= 8.0) ||
+        (cy >= subjectTopY + 0.72 * subjectHeight &&
+          Math.abs(cx - torsoCenterX) <= Math.max(subjectWidth * 0.38, torsoMidWidth * 0.58) &&
+          area <= Math.round(nPx * 0.085) &&
+          (isStrongCobaltSmallGap || isStrongGreenSmallGap || isStrongMauveSmallGap) &&
+          meanStepDiff <= 28.0));
     const isChromaticBackdropHole =
       isLowerLegCleftPocket ||
-      isStrongGreenSmallGap ||
+      isStrongChromaticSmallGap ||
       isChromaticShoeCleftPocket ||
       (!isOffCenterLowerLegComponent &&
         seedExpSat >= 42 &&
@@ -1144,7 +1277,7 @@ function purgeEnclosedBackdropHoles(
     if ((cy >= subjectFootwearBandY || cy >= canvasFootwearBandY) && !isChromaticBackdropHole && startsInShoeBand) {
       continue;
     }
-    if (isOffCenterLowerLegComponent && !isStrongGreenSmallGap && meanDistToBg > 18) {
+    if (isOffCenterLowerLegComponent && !isStrongChromaticSmallGap && meanDistToBg > 18) {
       continue;
     }
 
@@ -1167,17 +1300,22 @@ function purgeEnclosedBackdropHoles(
       !isChromaticBackdropHole &&
       !isOverheadUmbrellaHole &&
       cy < subjectTopY + 0.56 * subjectHeight;
-    const maxAllowedStepDiff = isChromaticBackdropHole
-      ? 11.5
-      : isOverheadUmbrellaHole
-        ? 10.5
-        : isUpperNonGreenPocket
-          ? 5.5
-          : seedIsChromaticStudioKey
-            ? 8.5
-            : isNeutralLegCleftPocket
-              ? 7.5
-              : 4.5;
+    const maxAllowedStepDiff =
+      isSkinAdjacentChromaticSlit || isStrongCobaltSmallGap
+        ? 30.0
+        : isChromaticShoeCleftPocket
+          ? 24.0
+          : isChromaticBackdropHole
+            ? 12.5
+            : isOverheadUmbrellaHole
+              ? 10.5
+              : isUpperNonGreenPocket
+                ? 5.5
+                : seedIsChromaticStudioKey
+                  ? 8.5
+                  : isNeutralLegCleftPocket
+                    ? 7.5
+                    : 4.5;
     if (meanStepDiff > maxAllowedStepDiff) continue;
 
     // Guard 4: Protect micro eye-sclera / eyewear specular regions inside the upper-center face core
@@ -1191,30 +1329,35 @@ function purgeEnclosedBackdropHoles(
     }
 
     // Guard 2: Verify strong foreground edge enclosure & close match to expected row backdrop
-    const maxAllowedMeanDist = isChromaticBackdropHole
-      ? 72
-      : isOverheadUmbrellaHole
-        ? 52
-        : isUpperNonGreenPocket
-          ? 16
-          : isNeutralLegCleftPocket
-            ? 28
-            : !seedIsChromaticStudioKey
-              ? 11
-              : touchesOuterBg
-                ? Math.min(28, holePixelTol * 0.95)
-                : Math.min(26, holePixelTol * 0.9);
+    const maxAllowedMeanDist =
+      isSkinAdjacentChromaticSlit || isStrongCobaltSmallGap
+        ? 185
+        : isChromaticBackdropHole
+          ? 72
+          : isOverheadUmbrellaHole
+            ? 52
+            : isUpperNonGreenPocket
+              ? 16
+              : isNeutralLegCleftPocket
+                ? 28
+                : !seedIsChromaticStudioKey
+                  ? 11
+                  : touchesOuterBg
+                    ? Math.min(28, holePixelTol * 0.95)
+                    : Math.min(26, holePixelTol * 0.9);
     if (meanDistToBg > maxAllowedMeanDist) continue;
 
-    const minSharpRatio = isChromaticBackdropHole
-      ? 0.34
-      : isOverheadUmbrellaHole
-        ? 0.28
-        : isUpperNonGreenPocket
-          ? 0.58
-          : seedIsChromaticStudioKey || isNeutralLegCleftPocket
-            ? 0.45
-            : 0.62;
+    const minSharpRatio = isSkinAdjacentChromaticSlit
+      ? 0.28
+      : isChromaticBackdropHole
+        ? 0.34
+        : isOverheadUmbrellaHole
+          ? 0.28
+          : isUpperNonGreenPocket
+            ? 0.58
+            : seedIsChromaticStudioKey || isNeutralLegCleftPocket
+              ? 0.45
+              : 0.62;
     const sharpRatio = perimeterFgCount > 0 ? sharpBoundaryCount / perimeterFgCount : 0;
     if (!touchesOuterBg && (perimeterFgCount < 4 || sharpRatio < minSharpRatio)) continue;
 
@@ -1228,7 +1371,152 @@ function purgeEnclosedBackdropHoles(
 }
 
 /**
- * Pure RGBA buffer implementation of the V4 Global Hole-Aware Studio Matting Engine
+ * Neutralizes 1–2px chromatic studio key color spill (cobalt `#4D79B8`, green `#5E9C7E`,
+ * mauve `#8E6F9E`) along transparent foreground contours while preserving garments whose
+ * own interior color genuinely shares that hue (e.g., blue denim or green jackets).
+ */
+function despillChromaticOutlinePixels(
+  d: Uint8ClampedArray,
+  w: number,
+  h: number,
+  bgMask: Uint8Array,
+  keyR: number,
+  keyG: number,
+  keyB: number
+): number {
+  const isGreenKey = isGreenStudioKeyRgb(keyR, keyG, keyB);
+  const isCobaltKey = isCobaltStudioKeyRgb(keyR, keyG, keyB);
+  const isMauveKey = isMauveStudioKeyRgb(keyR, keyG, keyB);
+  if (!isGreenKey && !isCobaltKey && !isMauveKey) return 0;
+
+  const nPx = w * h;
+  const ring = new Uint8Array(nPx);
+  for (let y = 0; y < h; y += 1) {
+    const rowOff = y * w;
+    for (let x = 0; x < w; x += 1) {
+      const p = rowOff + x;
+      if (bgMask[p] || d[p * 4 + 3] <= CORNER_ALPHA_OPAQUE_THRESHOLD) continue;
+      if (
+        (x > 0 && bgMask[p - 1]) ||
+        (x < w - 1 && bgMask[p + 1]) ||
+        (y > 0 && bgMask[p - w]) ||
+        (y < h - 1 && bgMask[p + w])
+      ) {
+        ring[p] = 1;
+      }
+    }
+  }
+
+  let despilled = 0;
+  for (let y = 0; y < h; y += 1) {
+    const rowOff = y * w;
+    for (let x = 0; x < w; x += 1) {
+      const p = rowOff + x;
+      if (ring[p] !== 1) continue;
+      const i = p * 4;
+      const r = d[i];
+      const g = d[i + 1];
+      const b = d[i + 2];
+      const a = d[i + 3];
+
+      const spill =
+        (isCobaltKey && b >= Math.max(r, g) + 12 && b >= r + 18) ||
+        (isGreenKey && g >= Math.max(r, b) + 6 && !(b >= r + 14)) ||
+        (isMauveKey && r >= g + 10 && b >= g + 10);
+      if (!spill) continue;
+
+      // Sample solid interior foreground (1–3px inward) to ensure we never despill genuinely colored fabric
+      let fgR = 0;
+      let fgG = 0;
+      let fgB = 0;
+      let fgCnt = 0;
+      const y0 = Math.max(0, y - 3);
+      const y1 = Math.min(h - 1, y + 3);
+      const x0 = Math.max(0, x - 3);
+      const x1 = Math.min(w - 1, x + 3);
+      for (let yy = y0; yy <= y1; yy += 1) {
+        const ro = yy * w;
+        for (let xx = x0; xx <= x1; xx += 1) {
+          const q = ro + xx;
+          if (!bgMask[q] && ring[q] === 0 && d[q * 4 + 3] > 210) {
+            const qi = q * 4;
+            fgR += d[qi];
+            fgG += d[qi + 1];
+            fgB += d[qi + 2];
+            fgCnt += 1;
+          }
+        }
+      }
+      if (fgCnt === 0) {
+        // Isolated 1px pure chromatic residue speckle on outer edge -> knock out cleanly
+        const pxChroma = computeChromaticProjection(r, g, b, keyR, keyG, keyB);
+        if (pxChroma.projRatio >= 0.42 && pxChroma.perpChroma <= pxChroma.maxPerpAllowed * 1.15) {
+          d[i] = 0;
+          d[i + 1] = 0;
+          d[i + 2] = 0;
+          d[i + 3] = 0;
+          despilled += 1;
+        }
+        continue;
+      }
+
+      const inv = 1 / fgCnt;
+      const avgFgR = fgR * inv;
+      const avgFgG = fgG * inv;
+      const avgFgB = fgB * inv;
+
+      if (isCobaltKey) {
+        // Skip genuinely blue garments (e.g. blue denim jeans or royal blue coats)
+        if (avgFgB - avgFgR >= 30 && avgFgB - avgFgG >= 14) continue;
+        const pxChroma = computeChromaticProjection(r, g, b, keyR, keyG, keyB);
+        if (
+          pxChroma.projRatio >= 0.56 &&
+          pxChroma.perpChroma <= Math.min(13, pxChroma.maxPerpAllowed) &&
+          b >= r + 36 &&
+          b >= g + 18 &&
+          a < 235
+        ) {
+          // Pure translucent cobalt fringe pixel -> zero out cleanly
+          d[i] = 0;
+          d[i + 1] = 0;
+          d[i + 2] = 0;
+          d[i + 3] = 0;
+          despilled += 1;
+          continue;
+        }
+        const fgBlueExcess = Math.max(0, avgFgB - Math.max(avgFgR, avgFgG));
+        const allowedB = Math.round(Math.max(r, g) + Math.min(5, fgBlueExcess + 2));
+        if (b > allowedB) {
+          d[i + 2] = clampByte(allowedB);
+          if (avgFgR > avgFgG + 6 && avgFgG >= avgFgB - 2) {
+            // Warm skin boundary (hands/fingers): gently nudge toward interior skin warmth
+            d[i] = clampByte(r * 0.65 + avgFgR * 0.35);
+            d[i + 1] = clampByte(g * 0.65 + avgFgG * 0.35);
+          }
+          despilled += 1;
+        }
+      } else if (isGreenKey) {
+        if (avgFgG - Math.max(avgFgR, avgFgB) >= 14) continue;
+        const allowedG = Math.round(Math.max(r, b) + 2);
+        if (g > allowedG) {
+          d[i + 1] = clampByte(allowedG);
+          despilled += 1;
+        }
+      } else if (isMauveKey) {
+        if (avgFgR - avgFgG >= 14 && avgFgB - avgFgG >= 14) continue;
+        const neutralBase = Math.round((r + b) * 0.5);
+        if (g < neutralBase - 4) {
+          d[i + 1] = clampByte(Math.round(g * 0.35 + neutralBase * 0.65));
+          despilled += 1;
+        }
+      }
+    }
+  }
+  return despilled;
+}
+
+/**
+ * Pure RGBA buffer implementation of the V5 Global Hole-Aware Studio Matting Engine
  * (usable directly in Node unit tests and delegated to by `applyV4HoleAwareMattingOnCanvas`).
  */
 export function cutoutStudioBackdropToRgba(
@@ -1255,20 +1543,25 @@ export function cutoutStudioBackdropToRgba(
   const bgMask = new Uint8Array(nPx);
 
   if (bgModel.alreadyTransparent) {
-    // Outer perimeter is already transparent (e.g., cached V3 slice or @imgly output),
-    // but enclosed interior studio backdrop islands (#94A3B8, #5E9C7E, #D8CFC4, etc.) may still be trapped inside!
+    // Outer perimeter is already transparent (e.g., cached V3/V4 slice or @imgly output),
+    // but enclosed interior studio backdrop islands (#4D79B8, #94A3B8, #5E9C7E, #8E6F9E, #D8CFC4)
+    // and chromatic 1px fringes (under shoes, between fingers) may still remain!
     const detectedKey = detectDominantInteriorStudioKeyRgb(d, w, h);
-    const hasExplicitInferredKey =
-      !detectedKey.detected &&
-      Array.isArray(options.inferredBackdropRgb) &&
-      options.inferredBackdropRgb.length === 3;
-    if (!detectedKey.detected && !hasExplicitInferredKey) {
+    const explicitHexRgb = parseStudioKeyHexToRgb(options.studioKeyHex);
+    const explicitInferredRgb =
+      Array.isArray(options.inferredBackdropRgb) && options.inferredBackdropRgb.length === 3
+        ? (options.inferredBackdropRgb as readonly [number, number, number])
+        : null;
+    const resolvedKeyRgb = detectedKey.detected
+      ? detectedKey.rgb
+      : explicitInferredRgb ?? explicitHexRgb;
+    if (!resolvedKeyRgb) {
       return { modified: false, purgedHolePixels: 0 };
     }
-    const [keyR, keyG, keyB] = detectedKey.detected
-      ? detectedKey.rgb
-      : (options.inferredBackdropRgb as readonly [number, number, number]);
-    const isGreenKey = keyG > keyR + 14 && keyG > keyB + 8;
+    const [keyR, keyG, keyB] = resolvedKeyRgb;
+    const isGreenKey = isGreenStudioKeyRgb(keyR, keyG, keyB);
+    const isCobaltKey = isCobaltStudioKeyRgb(keyR, keyG, keyB);
+    const isMauveKey = isMauveStudioKeyRgb(keyR, keyG, keyB);
     let transparentCount = 0;
     for (let p = 0; p < nPx; p += 1) {
       expRArr[p] = keyR;
@@ -1292,87 +1585,139 @@ export function cutoutStudioBackdropToRgba(
       expBArr,
       tolerance
     );
-    if (purgedHolePixels === 0) {
-      return { modified: false, purgedHolePixels: 0 };
-    }
 
     // Feather & decontaminate ONLY the 1–2px ring around newly purged interior holes (`bgMask === 2`)
-    const holeRing = new Uint8Array(nPx);
-    for (let y = 0; y < h; y += 1) {
-      const rowOff = y * w;
-      for (let x = 0; x < w; x += 1) {
-        const p = rowOff + x;
-        if (bgMask[p]) continue;
-        if (
-          (x > 0 && bgMask[p - 1] === 2) ||
-          (x < w - 1 && bgMask[p + 1] === 2) ||
-          (y > 0 && bgMask[p - w] === 2) ||
-          (y < h - 1 && bgMask[p + w] === 2)
-        ) {
-          holeRing[p] = 1;
+    if (purgedHolePixels > 0) {
+      const holeRing = new Uint8Array(nPx);
+      const rebuildHoleRing = () => {
+        holeRing.fill(0);
+        for (let y = 0; y < h; y += 1) {
+          const rowOff = y * w;
+          for (let x = 0; x < w; x += 1) {
+            const p = rowOff + x;
+            if (bgMask[p]) continue;
+            if (
+              (x > 0 && bgMask[p - 1] === 2) ||
+              (x < w - 1 && bgMask[p + 1] === 2) ||
+              (y > 0 && bgMask[p - w] === 2) ||
+              (y < h - 1 && bgMask[p + w] === 2)
+            ) {
+              holeRing[p] = 1;
+            }
+          }
         }
-      }
-    }
-    const innerTol = Math.max(9, tolerance * 0.55);
-    const outerTol = tolerance + featherSpan;
-    for (let p = 0; p < nPx; p += 1) {
-      const i = p * 4;
-      if (bgMask[p] === 2) {
-        d[i] = 0;
-        d[i + 1] = 0;
-        d[i + 2] = 0;
-        d[i + 3] = 0;
-        continue;
-      }
-      if (holeRing[p] === 1) {
-        const r = d[i];
-        const g = d[i + 1];
-        const b = d[i + 2];
-        const origAlpha = d[i + 3] / 255;
-        const dist = Math.hypot(r - keyR, g - keyG, b - keyB);
-        const holeChroma = computeChromaticProjection(r, g, b, keyR, keyG, keyB);
-        const hasChromaticSpill =
-          !holeChroma.isChromaticKey ||
-          (holeChroma.projRatio >= 0.24 && holeChroma.perpChroma <= holeChroma.maxPerpAllowed * 1.15);
-        if (dist < outerTol && hasChromaticSpill) {
-          const ramp = clamp01((dist - innerTol) / Math.max(1, outerTol - innerTol));
-          const alpha = clamp01(origAlpha * Math.max(0.2, ramp * 0.9));
-          const outAlpha = clampByte(alpha * 255);
-          if (outAlpha <= 5) {
-            d[i] = 0;
-            d[i + 1] = 0;
-            d[i + 2] = 0;
-            d[i + 3] = 0;
-          } else {
-            const isBlueDenimEdge = b >= g - 2 && b >= r + 12;
-            const origWasNotMagenta = g >= Math.min(r, b) - 2;
-            const safeAlpha = isGreenKey && isBlueDenimEdge ? Math.max(0.58, alpha) : Math.max(0.18, alpha);
-            let uR = clampByte((r - (1 - safeAlpha) * keyR) / safeAlpha);
-            let uG = clampByte((g - (1 - safeAlpha) * keyG) / safeAlpha);
-            const uB = clampByte((b - (1 - safeAlpha) * keyB) / safeAlpha);
-            if (isGreenKey && !isBlueDenimEdge) {
-              if (uG > Math.max(uR, uB) + 4) {
-                uG = Math.max(uR, uB) + 4;
-              }
-              if (origWasNotMagenta) {
-                const minOther = Math.min(uR, uB);
-                if (uG < minOther - 2) {
-                  uG = minOther - 1;
-                }
-                if (uR - uG > Math.max(0, r - g) + 8) {
-                  uR = clampByte(uG + Math.max(0, r - g) + 6);
+      };
+
+      // Prune orphaned 1–2px anti-aliased puddle-rim filaments (e.g. outer edge of a purged floor puddle)
+      // that lack solid interior foreground support in their 3x3 neighborhood.
+      for (let pass = 0; pass < 3; pass += 1) {
+        rebuildHoleRing();
+        let prunedInPass = 0;
+        for (let y = 1; y < h - 1; y += 1) {
+          const rowOff = y * w;
+          for (let x = 1; x < w - 1; x += 1) {
+            const p = rowOff + x;
+            if (holeRing[p] !== 1) continue;
+            let solidSupport = 0;
+            let touchesOuter = false;
+            for (let dy = -1; dy <= 1; dy += 1) {
+              const rOff = (y + dy) * w;
+              for (let dx = -1; dx <= 1; dx += 1) {
+                if (dx === 0 && dy === 0) continue;
+                const q = rOff + x + dx;
+                if (bgMask[q] === 1) {
+                  touchesOuter = true;
+                } else if (!bgMask[q] && holeRing[q] === 0 && d[q * 4 + 3] > 160) {
+                  solidSupport += 1;
                 }
               }
             }
-            d[i] = uR;
-            d[i + 1] = uG;
-            d[i + 2] = uB;
-            d[i + 3] = outAlpha;
+            if (solidSupport === 0 || (solidSupport === 1 && touchesOuter)) {
+              bgMask[p] = 2;
+              prunedInPass += 1;
+            }
           }
-        } else if (isGreenKey && !(b >= r + 12) && g > Math.max(r, b) + 6) {
-          d[i + 1] = Math.round((Math.max(r, b) + g) * 0.5);
+        }
+        if (prunedInPass === 0) break;
+      }
+      rebuildHoleRing();
+      const innerTol = Math.max(9, tolerance * 0.55);
+      const outerTol = isCobaltKey ? tolerance + featherSpan + 24 : tolerance + featherSpan;
+      for (let p = 0; p < nPx; p += 1) {
+        const i = p * 4;
+        if (bgMask[p] === 2) {
+          d[i] = 0;
+          d[i + 1] = 0;
+          d[i + 2] = 0;
+          d[i + 3] = 0;
+          continue;
+        }
+        if (holeRing[p] === 1) {
+          const r = d[i];
+          const g = d[i + 1];
+          const b = d[i + 2];
+          const origAlpha = d[i + 3] / 255;
+          const dist = Math.hypot(r - keyR, g - keyG, b - keyB);
+          const holeChroma = computeChromaticProjection(r, g, b, keyR, keyG, keyB);
+          const hasChromaticSpill =
+            !holeChroma.isChromaticKey ||
+            (holeChroma.projRatio >= 0.24 && holeChroma.perpChroma <= holeChroma.maxPerpAllowed * 1.15);
+          if (dist < outerTol && hasChromaticSpill) {
+            const ramp = clamp01((dist - innerTol) / Math.max(1, outerTol - innerTol));
+            const alpha = clamp01(origAlpha * Math.max(0.2, ramp * 0.9));
+            const outAlpha = clampByte(alpha * 255);
+            if (outAlpha <= 5) {
+              d[i] = 0;
+              d[i + 1] = 0;
+              d[i + 2] = 0;
+              d[i + 3] = 0;
+            } else {
+              const isBlueDenimEdge = b >= g - 2 && b >= r + 12;
+              const origWasNotMagenta = g >= Math.min(r, b) - 2;
+              const safeAlpha = isGreenKey && isBlueDenimEdge ? Math.max(0.58, alpha) : Math.max(0.18, alpha);
+              let uR = clampByte((r - (1 - safeAlpha) * keyR) / safeAlpha);
+              let uG = clampByte((g - (1 - safeAlpha) * keyG) / safeAlpha);
+              let uB = clampByte((b - (1 - safeAlpha) * keyB) / safeAlpha);
+              if (isGreenKey && !isBlueDenimEdge) {
+                if (uG > Math.max(uR, uB) + 4) {
+                  uG = Math.max(uR, uB) + 4;
+                }
+                if (origWasNotMagenta) {
+                  const minOther = Math.min(uR, uB);
+                  if (uG < minOther - 2) {
+                    uG = minOther - 1;
+                  }
+                  if (uR - uG > Math.max(0, r - g) + 8) {
+                    uR = clampByte(uG + Math.max(0, r - g) + 6);
+                  }
+                }
+              } else if (isCobaltKey && uB > Math.max(uR, uG) + 4) {
+                uB = clampByte(Math.round((uR + uG) * 0.5 + 3));
+              } else if (isMauveKey && uR > uG + 8 && uB > uG + 8) {
+                uG = Math.max(uG, Math.round((uR + uB) * 0.5) - 3);
+              }
+              d[i] = uR;
+              d[i + 1] = uG;
+              d[i + 2] = uB;
+              d[i + 3] = outAlpha;
+            }
+          } else if (isGreenKey && !(b >= r + 12) && g > Math.max(r, b) + 6) {
+            d[i + 1] = Math.round((Math.max(r, b) + g) * 0.5);
+          } else if (isCobaltKey && b > Math.max(r, g) + 12) {
+            d[i + 2] = Math.round((Math.max(r, g) + b) * 0.5);
+          }
         }
       }
+    }
+
+    // Universal outer-edge despill along chromatic key boundaries (e.g. cobalt sole/trouser fringe)
+    const despilledOuterPixels =
+      isCobaltKey || isGreenKey || isMauveKey
+        ? despillChromaticOutlinePixels(d, w, h, bgMask, keyR, keyG, keyB)
+        : 0;
+
+    if (purgedHolePixels === 0 && despilledOuterPixels === 0) {
+      return { modified: false, purgedHolePixels: 0 };
     }
     return { modified: true, purgedHolePixels };
   }
@@ -1858,12 +2203,16 @@ export function cutoutStudioBackdropToRgba(
 }
 
 /**
- * Reconciles `@imgly/background-removal` output against a coherent chromatic studio backdrop:
- * If semantic AI segmentation falsely eroded neutral/grey garments, shoes, or limbs connected to
- * the main subject (`aiAlpha < 200`) where the original pixel strongly contradicts the studio key
- * (`projRatio < 0.32 || perpChroma > maxPerpAllowed * 1.15 || bgDist > 48`) and V4 chromatic
- * matting confirms solid foreground, restores those connected pixels cleanly from `origData`
- * without re-introducing disconnected margin artifacts or true chromatic backdrop holes.
+ * V5 Bidirectional AI × Studio-Backdrop Reconciler (`reconcileAiCutoutWithStudioBackdrop`):
+ * 1) False-Negative Restoration: If semantic AI segmentation (`@imgly`) falsely eroded neutral/grey
+ *    garments, shoes, or limbs connected to the main subject (`aiAlpha < 200`) where `origData`
+ *    contradicts the studio key and V4/V5 matting confirms solid foreground, restores those pixels.
+ * 2) False-Positive Boundary Erosion: Using `origData`'s exact row-wise scanline backdrop model
+ *    `expectedBg(x, y)`, floods inward from transparent AI borders (`aiAlpha <= 15`) across any
+ *    residual chromatic studio key puddles (e.g. cobalt/green/mauve floor puddles between shoes)
+ *    left opaque by `@imgly`, while strictly protecting skin, white sneakers, and neutral garments.
+ * 3) Universal 1–2px Chromatic Boundary Despill: Neutralizes cobalt/green/mauve edge halos on
+ *    sneaker soles, trouser cuffs, and finger edges without shifting true garment colors.
  */
 export function reconcileAiCutoutWithStudioBackdrop(
   origData: Uint8ClampedArray,
@@ -1871,140 +2220,305 @@ export function reconcileAiCutoutWithStudioBackdrop(
   w: number,
   h: number,
   options: CutoutOptions = {}
-): { restoredPixels: number } {
+): { restoredPixels: number; purgedAiFpPixels: number } {
   const nPx = w * h;
   if (w < 16 || h < 16 || origData.length < nPx * 4 || aiData.length < nPx * 4) {
-    return { restoredPixels: 0 };
+    return { restoredPixels: 0, purgedAiFpPixels: 0 };
   }
 
   const bgModel = buildScanlineBackdropModel(origData, w, h);
   if (bgModel.alreadyTransparent || !bgModel.hasCoherentRowBackdrop) {
-    return { restoredPixels: 0 };
+    return { restoredPixels: 0, purgedAiFpPixels: 0 };
   }
 
   const midRow = Math.floor(h * 0.5);
   const sampleER = (bgModel.leftR[midRow] + bgModel.rightR[midRow]) * 0.5;
   const sampleEG = (bgModel.leftG[midRow] + bgModel.rightG[midRow]) * 0.5;
   const sampleEB = (bgModel.leftB[midRow] + bgModel.rightB[midRow]) * 0.5;
-  if (!isChromaticStudioBackdropRgb(sampleER, sampleEG, sampleEB)) {
-    return { restoredPixels: 0 };
+  const explicitKeyRgb = parseStudioKeyHexToRgb(options.studioKeyHex);
+  const refKeyR = isChromaticStudioBackdropRgb(sampleER, sampleEG, sampleEB)
+    ? sampleER
+    : (explicitKeyRgb?.[0] ?? sampleER);
+  const refKeyG = isChromaticStudioBackdropRgb(sampleER, sampleEG, sampleEB)
+    ? sampleEG
+    : (explicitKeyRgb?.[1] ?? sampleEG);
+  const refKeyB = isChromaticStudioBackdropRgb(sampleER, sampleEG, sampleEB)
+    ? sampleEB
+    : (explicitKeyRgb?.[2] ?? sampleEB);
+  if (!isChromaticStudioBackdropRgb(refKeyR, refKeyG, refKeyB)) {
+    return { restoredPixels: 0, purgedAiFpPixels: 0 };
   }
 
   const v4Copy = new Uint8ClampedArray(origData);
   const v4Res = cutoutStudioBackdropToRgba(v4Copy, w, h, options);
-  if (!v4Res.modified) {
-    return { restoredPixels: 0 };
-  }
-
   const invW = w > 1 ? 1 / (w - 1) : 0;
-  const canRestore = new Uint8Array(nPx);
-  let candidateCount = 0;
-
-  for (let y = 0; y < h; y += 1) {
-    const lR = bgModel.leftR[y];
-    const lG = bgModel.leftG[y];
-    const lB = bgModel.leftB[y];
-    const dR = bgModel.rightR[y] - lR;
-    const dG = bgModel.rightG[y] - lG;
-    const dB = bgModel.rightB[y] - lB;
-    const rowOff = y * w;
-    for (let x = 0; x < w; x += 1) {
-      const p = rowOff + x;
-      const i = p * 4;
-      if (aiData[i + 3] >= 200) continue;
-      if (v4Copy[i + 3] < 220) continue;
-
-      const t = x * invW;
-      const eR = lR + dR * t;
-      const eG = lG + dG * t;
-      const eB = lB + dB * t;
-      const r = origData[i];
-      const g = origData[i + 1];
-      const b = origData[i + 2];
-      const bgDist = Math.hypot(r - eR, g - eG, b - eB);
-      const chroma = computeChromaticProjection(r, g, b, eR, eG, eB);
-
-      const clearlyNonBackdrop =
-        !chroma.isChromaticKey ||
-        bgDist > 48 ||
-        chroma.projRatio < 0.32 ||
-        chroma.perpChroma > chroma.maxPerpAllowed * 1.15;
-      if (clearlyNonBackdrop) {
-        canRestore[p] = 1;
-        candidateCount += 1;
-      }
-    }
-  }
-
-  if (candidateCount === 0) {
-    return { restoredPixels: 0 };
-  }
-
-  // BFS from solid AI subject pixels (`aiAlpha >= 200`) into connected `canRestore` regions
-  // so only garment/limb holes attached to the real subject are restored (never stray margin specks).
-  const restored = new Uint8Array(nPx);
-  const queue = new Int32Array(nPx);
-  let head = 0;
-  let tail = 0;
-
-  for (let y = 0; y < h; y += 1) {
-    const rowOff = y * w;
-    for (let x = 0; x < w; x += 1) {
-      const p = rowOff + x;
-      if (!canRestore[p]) continue;
-      const touchesAiFg =
-        (x > 0 && aiData[(p - 1) * 4 + 3] >= 200) ||
-        (x < w - 1 && aiData[(p + 1) * 4 + 3] >= 200) ||
-        (y > 0 && aiData[(p - w) * 4 + 3] >= 200) ||
-        (y < h - 1 && aiData[(p + w) * 4 + 3] >= 200);
-      if (touchesAiFg) {
-        restored[p] = 1;
-        queue[tail++] = p;
-      }
-    }
-  }
-
-  while (head < tail) {
-    const p = queue[head++];
-    const x = p % w;
-    const y = (p - x) / w;
-    if (x > 0 && canRestore[p - 1] && !restored[p - 1]) {
-      restored[p - 1] = 1;
-      queue[tail++] = p - 1;
-    }
-    if (x < w - 1 && canRestore[p + 1] && !restored[p + 1]) {
-      restored[p + 1] = 1;
-      queue[tail++] = p + 1;
-    }
-    if (y > 0 && canRestore[p - w] && !restored[p - w]) {
-      restored[p - w] = 1;
-      queue[tail++] = p - w;
-    }
-    if (y < h - 1 && canRestore[p + w] && !restored[p + w]) {
-      restored[p + w] = 1;
-      queue[tail++] = p + w;
-    }
-  }
 
   let restoredPixels = 0;
-  for (let p = 0; p < nPx; p += 1) {
-    if (!restored[p]) continue;
-    const i = p * 4;
-    aiData[i] = v4Copy[i];
-    aiData[i + 1] = v4Copy[i + 1];
-    aiData[i + 2] = v4Copy[i + 2];
-    aiData[i + 3] = v4Copy[i + 3];
-    restoredPixels += 1;
+  if (v4Res.modified) {
+    const canRestore = new Uint8Array(nPx);
+    let candidateCount = 0;
+
+    for (let y = 0; y < h; y += 1) {
+      const lR = bgModel.leftR[y];
+      const lG = bgModel.leftG[y];
+      const lB = bgModel.leftB[y];
+      const dR = bgModel.rightR[y] - lR;
+      const dG = bgModel.rightG[y] - lG;
+      const dB = bgModel.rightB[y] - lB;
+      const rowOff = y * w;
+      for (let x = 0; x < w; x += 1) {
+        const p = rowOff + x;
+        const i = p * 4;
+        if (aiData[i + 3] >= 200) continue;
+        if (v4Copy[i + 3] < 220) continue;
+
+        const t = x * invW;
+        const eR = lR + dR * t;
+        const eG = lG + dG * t;
+        const eB = lB + dB * t;
+        const r = origData[i];
+        const g = origData[i + 1];
+        const b = origData[i + 2];
+        const bgDist = Math.hypot(r - eR, g - eG, b - eB);
+        const chroma = computeChromaticProjection(r, g, b, eR, eG, eB);
+
+        const clearlyNonBackdrop =
+          !chroma.isChromaticKey ||
+          bgDist > 48 ||
+          chroma.projRatio < 0.32 ||
+          chroma.perpChroma > chroma.maxPerpAllowed * 1.15;
+        if (clearlyNonBackdrop) {
+          canRestore[p] = 1;
+          candidateCount += 1;
+        }
+      }
+    }
+
+    if (candidateCount > 0) {
+      // BFS from solid AI subject pixels (`aiAlpha >= 200`) into connected `canRestore` regions
+      // so only garment/limb holes attached to the real subject are restored (never stray margin specks).
+      const restored = new Uint8Array(nPx);
+      const queue = new Int32Array(nPx);
+      let head = 0;
+      let tail = 0;
+
+      for (let y = 0; y < h; y += 1) {
+        const rowOff = y * w;
+        for (let x = 0; x < w; x += 1) {
+          const p = rowOff + x;
+          if (!canRestore[p]) continue;
+          const touchesAiFg =
+            (x > 0 && aiData[(p - 1) * 4 + 3] >= 200) ||
+            (x < w - 1 && aiData[(p + 1) * 4 + 3] >= 200) ||
+            (y > 0 && aiData[(p - w) * 4 + 3] >= 200) ||
+            (y < h - 1 && aiData[(p + w) * 4 + 3] >= 200);
+          if (touchesAiFg) {
+            restored[p] = 1;
+            queue[tail++] = p;
+          }
+        }
+      }
+
+      while (head < tail) {
+        const p = queue[head++];
+        const x = p % w;
+        const y = (p - x) / w;
+        if (x > 0 && canRestore[p - 1] && !restored[p - 1]) {
+          restored[p - 1] = 1;
+          queue[tail++] = p - 1;
+        }
+        if (x < w - 1 && canRestore[p + 1] && !restored[p + 1]) {
+          restored[p + 1] = 1;
+          queue[tail++] = p + 1;
+        }
+        if (y > 0 && canRestore[p - w] && !restored[p - w]) {
+          restored[p - w] = 1;
+          queue[tail++] = p - w;
+        }
+        if (y < h - 1 && canRestore[p + w] && !restored[p + w]) {
+          restored[p + w] = 1;
+          queue[tail++] = p + w;
+        }
+      }
+
+      for (let p = 0; p < nPx; p += 1) {
+        if (!restored[p]) continue;
+        const i = p * 4;
+        aiData[i] = v4Copy[i];
+        aiData[i + 1] = v4Copy[i + 1];
+        aiData[i + 2] = v4Copy[i + 2];
+        aiData[i + 3] = v4Copy[i + 3];
+        restoredPixels += 1;
+      }
+    }
   }
 
-  return { restoredPixels };
+  // Pass 2 (V5 FP Boundary Erosion): Erode boundary-connected chromatic studio backdrop puddles
+  // left opaque by @imgly (e.g. cobalt floor puddles between shoes or green/mauve shadow pockets).
+  const isGreenBg = isGreenStudioKeyRgb(refKeyR, refKeyG, refKeyB);
+  const isCobaltBg = isCobaltStudioKeyRgb(refKeyR, refKeyG, refKeyB);
+  const isMauveBg = isMauveStudioKeyRgb(refKeyR, refKeyG, refKeyB);
+  const backdropIsWarm = refKeyR > refKeyG + 8 && refKeyG > refKeyB + 8 && refKeyR - refKeyB >= 24;
+
+  const canPurgeFp = new Uint8Array(nPx);
+  let fpCandidates = 0;
+  if (isGreenBg || isCobaltBg || isMauveBg) {
+    const floorBandY = Math.round(h * 0.72);
+    for (let y = 0; y < h; y += 1) {
+      const lR = bgModel.leftR[y];
+      const lG = bgModel.leftG[y];
+      const lB = bgModel.leftB[y];
+      const dR = bgModel.rightR[y] - lR;
+      const dG = bgModel.rightG[y] - lG;
+      const dB = bgModel.rightB[y] - lB;
+      const rowOff = y * w;
+      const inFloorZone = y >= floorBandY;
+      for (let x = 0; x < w; x += 1) {
+        const p = rowOff + x;
+        const i = p * 4;
+        if (aiData[i + 3] <= CORNER_ALPHA_OPAQUE_THRESHOLD) continue;
+
+        const t = x * invW;
+        const eR = lR + dR * t;
+        const eG = lG + dG * t;
+        const eB = lB + dB * t;
+        const r = origData[i];
+        const g = origData[i + 1];
+        const b = origData[i + 2];
+
+        const lum = 0.299 * r + 0.587 * g + 0.114 * b;
+        const sat = Math.max(r, g, b) - Math.min(r, g, b);
+        // Protect pure white sneakers/shirts, deep blacks, and human skin tones
+        if ((lum >= 224 && sat <= 24) || lum <= 36) continue;
+        if (!backdropIsWarm && r > g && g >= b - 3 && r - b >= 14 && r >= 68) continue;
+        // Protect blue denim against green studio key
+        if (isGreenBg && b >= g - 4 && b >= r + 14) continue;
+
+        const bgDist = Math.hypot(r - eR, g - eG, b - eB);
+        const chroma = computeChromaticProjection(r, g, b, eR, eG, eB);
+        if (!chroma.isChromaticKey) continue;
+
+        const matchesCobalt =
+          isCobaltBg &&
+          b >= r + 42 &&
+          b >= g + 20 &&
+          chroma.projRatio >= 0.44 &&
+          chroma.perpChroma <= Math.min(16.5, chroma.maxPerpAllowed * 1.1) &&
+          bgDist <= (inFloorZone ? 185 : 150);
+        const matchesGreen =
+          isGreenBg &&
+          g >= r + 14 &&
+          g >= b + 8 &&
+          chroma.projRatio >= 0.5 &&
+          chroma.perpChroma <= Math.min(11, chroma.maxPerpAllowed) &&
+          bgDist <= (inFloorZone ? 76 : 42);
+        const matchesMauve =
+          isMauveBg &&
+          r >= g + 14 &&
+          b >= g + 14 &&
+          chroma.projRatio >= 0.5 &&
+          chroma.perpChroma <= Math.min(11, chroma.maxPerpAllowed) &&
+          bgDist <= (inFloorZone ? 72 : 42);
+
+        if (matchesCobalt || matchesGreen || matchesMauve) {
+          canPurgeFp[p] = 1;
+          fpCandidates += 1;
+        }
+      }
+    }
+  }
+
+  let purgedAiFpPixels = 0;
+  if (fpCandidates > 0) {
+    const fpVisited = new Uint8Array(nPx);
+    const fpQueue = new Int32Array(Math.min(nPx, fpCandidates + 16));
+    let fpHead = 0;
+    let fpTail = 0;
+
+    // Seed from any `canPurgeFp` pixel touching an already-transparent AI pixel (`aiAlpha <= 15`) or canvas edge
+    for (let y = 0; y < h; y += 1) {
+      const rowOff = y * w;
+      for (let x = 0; x < w; x += 1) {
+        const p = rowOff + x;
+        if (!canPurgeFp[p]) continue;
+        const touchesTransparent =
+          x === 0 ||
+          x === w - 1 ||
+          y === 0 ||
+          y === h - 1 ||
+          aiData[(p - 1) * 4 + 3] <= CORNER_ALPHA_OPAQUE_THRESHOLD ||
+          aiData[(p + 1) * 4 + 3] <= CORNER_ALPHA_OPAQUE_THRESHOLD ||
+          aiData[(p - w) * 4 + 3] <= CORNER_ALPHA_OPAQUE_THRESHOLD ||
+          aiData[(p + w) * 4 + 3] <= CORNER_ALPHA_OPAQUE_THRESHOLD;
+        if (touchesTransparent) {
+          fpVisited[p] = 1;
+          fpQueue[fpTail++] = p;
+        }
+      }
+    }
+
+    while (fpHead < fpTail) {
+      const p = fpQueue[fpHead++];
+      const x = p % w;
+      const y = (p - x) / w;
+      if (x > 0 && canPurgeFp[p - 1] && !fpVisited[p - 1]) {
+        fpVisited[p - 1] = 1;
+        fpQueue[fpTail++] = p - 1;
+      }
+      if (x < w - 1 && canPurgeFp[p + 1] && !fpVisited[p + 1]) {
+        fpVisited[p + 1] = 1;
+        fpQueue[fpTail++] = p + 1;
+      }
+      if (y > 0 && canPurgeFp[p - w] && !fpVisited[p - w]) {
+        fpVisited[p - w] = 1;
+        fpQueue[fpTail++] = p - w;
+      }
+      if (y < h - 1 && canPurgeFp[p + w] && !fpVisited[p + w]) {
+        fpVisited[p + w] = 1;
+        fpQueue[fpTail++] = p + w;
+      }
+    }
+
+    // Safety cap: never erase > 18% of image area in FP erosion pass
+    if (fpTail > 0 && fpTail <= Math.round(nPx * 0.18)) {
+      for (let k = 0; k < fpTail; k += 1) {
+        const p = fpQueue[k];
+        const i = p * 4;
+        aiData[i] = 0;
+        aiData[i + 1] = 0;
+        aiData[i + 2] = 0;
+        aiData[i + 3] = 0;
+        purgedAiFpPixels += 1;
+      }
+    }
+  }
+
+  // Pass 3 (V5 Universal Chromatic Boundary Despill): Clean 1px chromatic spill on sneaker soles,
+  // trouser cuffs, and finger edges left by @imgly or newly exposed by FP erosion.
+  const finalBgMask = new Uint8Array(nPx);
+  for (let p = 0; p < nPx; p += 1) {
+    if (aiData[p * 4 + 3] <= CORNER_ALPHA_OPAQUE_THRESHOLD) {
+      finalBgMask[p] = 1;
+    }
+  }
+  const despilledPixels = despillChromaticOutlinePixels(
+    aiData,
+    w,
+    h,
+    finalBgMask,
+    refKeyR,
+    refKeyG,
+    refKeyB
+  );
+
+  return { restoredPixels, purgedAiFpPixels: purgedAiFpPixels + despilledPixels };
 }
 
 /**
- * V4 Global Hole-Aware Pure-JS Matting Engine:
+ * V5 Global Hole-Aware Pure-JS Matting Engine:
  * - Pass 1: Row-wise Scanline Background Interpolation `expectedBg(x, y)` + 4-Border 8-Connected BFS with Sobel Edge Barrier
- * - Pass 2: Enclosed Interior Hole Connected-Component Detection & Purge (`alpha = 0` inside umbrella/arm/leg/strap loops, protecting footwear zone)
- * - Pass 3 & 4: 1–2px Boundary Soft Alpha Ramp + Linear Color Unmixing (`C_clean = clamp((C_orig - (1 - alpha) * C_bg) / alpha)`)
+ * - Pass 2: Enclosed Interior Hole Connected-Component Detection & Purge (`alpha = 0` inside umbrella/arm/finger/leg/shoe loops)
+ * - Pass 3 & 4: 1–2px Boundary Soft Alpha Ramp + Universal Color Unmixing & Despill (`C_clean = clamp((C_orig - (1 - alpha) * C_bg) / alpha)`)
  */
 export function applyV4HoleAwareMattingOnCanvas(
   canvas: HTMLCanvasElement,
@@ -2034,7 +2548,7 @@ export function applyV3ScanlineMattingOnCanvas(
 
 /**
  * Backward-compatible entry point used across VTON turnaround slicing and cache cleanup,
- * backed by the V4 Scanline-Interpolated + Enclosed-Hole Purge + Color Unmixing matting engine.
+ * backed by the V5 Scanline-Interpolated + Enclosed-Hole Purge + Universal Despill matting engine.
  */
 export function applyCornerBfsCutoutOnCanvas(
   canvas: HTMLCanvasElement,
@@ -2044,7 +2558,7 @@ export function applyCornerBfsCutoutOnCanvas(
 }
 
 /**
- * Zero-dependency V4 Scanline Flood-Fill + Enclosed-Hole Purge + Color Unmixing cutout returning RGBA PNG DataURL.
+ * Zero-dependency V5 Scanline Flood-Fill + Enclosed-Hole Purge + Color Unmixing cutout returning RGBA PNG DataURL.
  */
 export async function cornerBfsFloodFillCutout(
   imageSource: string | Blob,
@@ -2060,6 +2574,61 @@ export async function cornerBfsFloodFillCutout(
   } finally {
     canvas.width = 0;
     canvas.height = 0;
+  }
+}
+
+async function probeImglyWebGpuAvailable(): Promise<boolean> {
+  if (imglyWebGpuProbeResult !== null) return imglyWebGpuProbeResult;
+  if (typeof navigator === 'undefined') {
+    imglyWebGpuProbeResult = false;
+    return false;
+  }
+  const gpuNav = (navigator as unknown as {
+    gpu?: { requestAdapter?: () => Promise<unknown | null> };
+  }).gpu;
+  if (!gpuNav || typeof gpuNav.requestAdapter !== 'function') {
+    imglyWebGpuProbeResult = false;
+    return false;
+  }
+  try {
+    const adapter = await Promise.race([
+      gpuNav.requestAdapter(),
+      new Promise<null>((resolve) => setTimeout(() => resolve(null), 500)),
+    ]);
+    imglyWebGpuProbeResult = Boolean(adapter);
+  } catch {
+    imglyWebGpuProbeResult = false;
+  }
+  return imglyWebGpuProbeResult;
+}
+
+async function runImglyWithDevice(
+  removeFn: (blob: Blob, cfg: Record<string, unknown>) => Promise<Blob>,
+  inputBlob: Blob,
+  device: 'gpu' | 'cpu',
+  publicPath: string | undefined,
+  timeoutMs: number
+): Promise<Blob | null> {
+  let timerId: ReturnType<typeof setTimeout> | null = null;
+  try {
+    const removalTask = removeFn(inputBlob, {
+      model: 'isnet_fp16',
+      device,
+      ...(publicPath ? { publicPath } : {}),
+      output: {
+        format: 'image/png',
+        quality: 0.92,
+      },
+    });
+    const timeoutTask = new Promise<never>((_, reject) => {
+      timerId = setTimeout(() => {
+        reject(new Error(`imgly_${device}_timeout`));
+      }, timeoutMs);
+    });
+    const outBlob = await Promise.race([removalTask, timeoutTask]);
+    return outBlob && outBlob.size > 0 ? outBlob : null;
+  } finally {
+    if (timerId) clearTimeout(timerId);
   }
 }
 
@@ -2081,60 +2650,65 @@ async function tryImglySemanticCutout(
   });
   if (!inputBlob) return null;
 
-  let timerId: ReturnType<typeof setTimeout> | null = null;
   try {
     const publicPath = resolveImglyPublicPath();
-    const removalTask = (async () => {
-      const mod = await import('@imgly/background-removal');
-      const removeFn = mod.removeBackground ?? mod.default;
-      if (typeof removeFn !== 'function') {
-        throw new Error('removeBackground export missing');
+    const mod = await import('@imgly/background-removal');
+    const removeFn = (mod.removeBackground ?? mod.default) as unknown as
+      | ((blob: Blob, cfg: Record<string, unknown>) => Promise<Blob>)
+      | undefined;
+    if (typeof removeFn !== 'function') {
+      throw new Error('removeBackground export missing');
+    }
+
+    // Option C: Prefer WebGPU (`device: 'gpu'`) when adapter is available, with instant safe CPU fallback.
+    const hasWebGpu = await probeImglyWebGpuAvailable();
+    const preferredDevice = resolvePreferredImglyDevice({ hasWebGpu });
+    if (preferredDevice === 'gpu') {
+      try {
+        const gpuBlob = await runImglyWithDevice(
+          removeFn,
+          inputBlob,
+          'gpu',
+          publicPath,
+          Math.min(timeoutMs, 3200)
+        );
+        if (gpuBlob) {
+          imglyFailureCount = 0;
+          imglyCircuitOpenUntil = 0;
+          return gpuBlob;
+        }
+      } catch {
+        // Trip WebGPU-only circuit breaker and fall back seamlessly to CPU WASM
+        imglyWebGpuCircuitBroken = true;
       }
-      return removeFn(inputBlob, {
-        model: 'isnet_fp16',
-        device: 'cpu',
-        ...(publicPath ? { publicPath } : {}),
-        output: {
-          format: 'image/png',
-          quality: 0.92,
-        },
-      });
-    })();
+    }
 
-    const timeoutTask = new Promise<never>((_, reject) => {
-      timerId = setTimeout(() => {
-        reject(new Error('imgly_timeout'));
-      }, timeoutMs);
-    });
-
-    const outBlob = await Promise.race([removalTask, timeoutTask]);
-    if (outBlob && outBlob.size > 0) {
+    const cpuBlob = await runImglyWithDevice(removeFn, inputBlob, 'cpu', publicPath, timeoutMs);
+    if (cpuBlob) {
       imglyFailureCount = 0;
       imglyCircuitOpenUntil = 0;
-      return outBlob;
+      return cpuBlob;
     }
     return null;
   } catch {
     // Open cooldown circuit after repeated failures so subpath/offline/WASM-constrained
-    // environments fall back instantaneously to the V4 Pure-JS Hole-Aware Matting Engine,
+    // environments fall back instantaneously to the V5 Pure-JS Hole-Aware Matting Engine,
     // while still recovering automatically after IMGLY_CIRCUIT_COOLDOWN_MS.
     imglyFailureCount += 1;
     if (imglyFailureCount >= IMGLY_MAX_CONSECUTIVE_FAILURES) {
       imglyCircuitOpenUntil = Date.now() + IMGLY_CIRCUIT_COOLDOWN_MS;
     }
     return null;
-  } finally {
-    if (timerId) clearTimeout(timerId);
   }
 }
 
 /**
  * Primary Model Background Removal Service:
  * 1) Downscales `> 2048px` inputs to prevent mobile/WebView OOM.
- * 2) Attempts subpath-safe `@imgly/background-removal` (`isnet_fp16`) semantic segmentation.
- * 3) Reconciles AI cutouts against chromatic studio backdrops so neutral/grey garments are never eroded,
- *    then enforces V4 Scanline BFS + Enclosed-Hole Purge + Color Unmixing so neither outer corners nor
- *    trapped interior gaps (under umbrellas, between limbs/straps) remain opaque.
+ * 2) Attempts subpath-safe `@imgly/background-removal` (`isnet_fp16`) semantic segmentation
+ *    using WebGPU acceleration when available, with instant safe CPU WASM fallback.
+ * 3) Runs V5 Bidirectional AI × Chroma reconciliation (FN garment restoration + FP chromatic puddle
+ *    erosion + universal despill), followed by V5 Enclosed-Hole Purge for finger slits & shoe gaps.
  */
 export async function removeModelBackgroundToPng(
   imageSource: string | Blob,
@@ -2190,8 +2764,8 @@ export async function removeModelBackgroundToPng(
           const totalSampled = Math.max(1, Math.floor(aiData.length / 16));
           const opaqueRatio = opaquePixels / totalSampled;
 
-          // Ensure AI segmentation did not wipe the subject, reconcile any false-negative
-          // garment erosion against the chromatic studio backdrop, and run V4 hole-aware cleanup!
+          // Ensure AI segmentation did not wipe the subject, run V5 bidirectional reconciliation
+          // (FN restore + FP chroma puddle erosion + universal despill), then enclosed-hole purge!
           if (opaqueRatio >= 0.025 && opaqueRatio <= 0.97) {
             if (origPixels && aiCanvas.width === canvas.width && aiCanvas.height === canvas.height) {
               const reconciled = reconcileAiCutoutWithStudioBackdrop(
@@ -2201,7 +2775,7 @@ export async function removeModelBackgroundToPng(
                 aiCanvas.height,
                 mattingOptions
               );
-              if (reconciled.restoredPixels > 0) {
+              if (reconciled.restoredPixels > 0 || reconciled.purgedAiFpPixels > 0) {
                 aiCtx.putImageData(aiImageData, 0, 0);
               }
             }
@@ -2228,9 +2802,8 @@ export async function removeModelBackgroundToPng(
 /**
  * Alpha & Enclosed-Hole Verification Guard (`ensureTransparentCutout`):
  * Inspects the 4 corner pixels `(2,2)`, `(w-3,2)`, `(2,h-3)`, `(w-3,h-3)` AND checks for
- * trapped interior studio-backdrop holes across newly generated and cached images.
- * If ANY corner pixel has `alpha > 15` (or interior holes were purged, or source is non-PNG),
- * returns a clean RGBA PNG DataURL (`data:image/png;base64,...`).
+ * trapped interior studio-backdrop holes (finger slits, under-shoe puddles) and chromatic edge
+ * spill across newly generated and cached images.
  */
 export async function ensureTransparentCutout(
   imageSource: string | Blob,
@@ -2278,9 +2851,9 @@ export async function ensureTransparentCutout(
         (imageSource.startsWith('data:image/png') || imageSource.startsWith('data:image/webp')) &&
         areFourCornersTransparent(d, w, h, CORNER_ALPHA_OPAQUE_THRESHOLD)
       ) {
-        // Even when outer corners are already transparent, purge any trapped enclosed holes!
+        // Even when outer corners are already transparent, purge any trapped enclosed holes & edge spill!
         const holeSweep = applyV4HoleAwareMattingOnCanvas(canvas, options);
-        if (holeSweep.modified && holeSweep.purgedHolePixels > 0) {
+        if (holeSweep.modified) {
           if (imageSource.startsWith('data:image/webp')) {
             const webpOut = canvas.toDataURL('image/webp', 0.9);
             if (webpOut.startsWith('data:image/webp;base64,')) {
