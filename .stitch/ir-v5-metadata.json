@@ -653,7 +653,9 @@
   "competitiveRebuildAB": {
     "generatedAt": "2026-11-28T18:31:46.918288+00:00",
     "designSystem": "assets/343642396407500201",
-    "status": "AWAITING_USER_SELECTION",
+    "status": "APPROVED_B_IMPLEMENTED",
+    "selectedDirection": "B",
+    "selectedScreenId": "10fc6c9cd74d4179abe31ba315290363",
     "screens": [
       {
         "slug": "ir-comp-a-s17-vs-pp03",
