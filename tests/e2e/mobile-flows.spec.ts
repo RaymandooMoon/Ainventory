@@ -210,6 +210,8 @@ test.describe('Apple HIG Inventory-First IA & 2.5D Pipeline E2E', () => {
     );
 
     await page.locator(`#${CARBON_DOM_CONTRACT.wardrobeOpenAddBtnId}`).click();
+    await expect(page.locator('[data-acq-entry-chooser="true"]')).toBeVisible();
+    await page.locator('[data-acq-entry="existing"]').click();
 
     const frontFileInput = page.locator(`#${CARBON_DOM_CONTRACT.wardrobeGalleryInputId}`);
     await frontFileInput.setInputFiles({

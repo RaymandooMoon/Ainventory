@@ -1,0 +1,1096 @@
+import React, { useMemo, useRef, useState } from 'react';
+import {
+  AlertCircle,
+  Barcode,
+  Camera,
+  Check,
+  ChevronLeft,
+  Clipboard,
+  ExternalLink,
+  Globe,
+  Image as ImageIcon,
+  Loader2,
+  Lock,
+  RefreshCw,
+  Ruler,
+  ScanLine,
+  ShieldCheck,
+  Store,
+  Tag,
+  X,
+} from 'lucide-react';
+import { apiFetch } from '../utils/api.ts';
+import { localizeApiMessage, tx } from '../utils/i18n.ts';
+import { triggerHaptic } from '../utils/nativeBridge.ts';
+import { detectBarcodeFromImageDataUrl } from '../utils/barcodeScanner.ts';
+import {
+  extractSizeMeasurements,
+  formatMeasurementEntries,
+  getAcquisitionBadgeLabel,
+} from '../shared/garmentAcquisition.js';
+import '../styles/garmentAcquisition.css';
+
+const SCREENSHOT_SLOTS = [
+  { key: 'main', required: true, ko: '대표 상품 화면', en: 'Main product page', hintKo: '상품 사진과 이름, 가격', hintEn: 'Photo, title & price' },
+  { key: 'back', required: false, ko: '뒷면 사진 화면', en: 'Back view', hintKo: '뒷모습 이미지 (선택)', hintEn: 'Back photo (optional)' },
+  { key: 'size', required: false, ko: '사이즈 실측표', en: 'Size chart', hintKo: '실측 cm 표 (선택)', hintEn: 'Measurements (optional)' },
+  { key: 'care', required: false, ko: '소재와 세탁 정보', en: 'Fabric & care', hintKo: '소재 혼용률, 세탁법 (선택)', hintEn: 'Composition & care' },
+];
+
+function compressUploadedImage(file, maxEdge = 1440, quality = 0.86) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onerror = () => reject(new Error('이미지 파일을 읽지 못했어요.'));
+    reader.onload = () => {
+      const img = new Image();
+      img.onerror = () => reject(new Error('지원하지 않는 이미지 형식이에요.'));
+      img.onload = () => {
+        const scale = Math.min(1, maxEdge / Math.max(img.width, img.height, 1));
+        const width = Math.max(1, Math.round(img.width * scale));
+        const height = Math.max(1, Math.round(img.height * scale));
+        const canvas = document.createElement('canvas');
+        canvas.width = width;
+        canvas.height = height;
+        const ctx = canvas.getContext('2d');
+        if (!ctx) {
+          resolve(String(reader.result || ''));
+          return;
+        }
+        ctx.fillStyle = '#FFFFFF';
+        ctx.fillRect(0, 0, width, height);
+        ctx.drawImage(img, 0, 0, width, height);
+        resolve(canvas.toDataURL('image/jpeg', quality));
+      };
+      img.src = String(reader.result || '');
+    };
+    reader.readAsDataURL(file);
+  });
+}
+
+export default function NewAcquisitionWizard({
+  wishlistClosetKey,
+  fallbackClosetKey,
+  lang = 'ko',
+  onBackToChoice,
+  onSwitchToExisting,
+  onRegistered,
+  onClose,
+  showToast,
+}) {
+  const isEn = lang === 'en';
+  const [channel, setChannel] = useState('offline'); // 'offline' | 'online'
+  const [onlineInputMode, setOnlineInputMode] = useState('url'); // 'url' | 'capture'
+
+  // Offline tag/barcode state
+  const [tagPrimaryImg, setTagPrimaryImg] = useState(null);
+  const [tagSecondaryImg, setTagSecondaryImg] = useState(null);
+  const [detectedBarcode, setDetectedBarcode] = useState('');
+  const [manualQuery, setManualQuery] = useState('');
+
+  // Online URL & capture state
+  const [productUrl, setProductUrl] = useState('');
+  const [captureNotice, setCaptureNotice] = useState('');
+  const [screenshots, setScreenshots] = useState({
+    main: null,
+    back: null,
+    size: null,
+    care: null,
+  });
+
+  // Lookup & Review state
+  const [busy, setBusy] = useState(false);
+  const [errorMsg, setErrorMsg] = useState('');
+  const [lookupToken, setLookupToken] = useState('');
+  const [snapshot, setSnapshot] = useState(null);
+  const [duplicateCheck, setDuplicateCheck] = useState(null);
+  const [selectedSize, setSelectedSize] = useState('');
+  const [wishlistPriority, setWishlistPriority] = useState('medium');
+  const [personalNote, setPersonalNote] = useState('');
+  const [saving, setSaving] = useState(false);
+
+  const tagPrimaryRef = useRef(null);
+  const tagSecondaryRef = useRef(null);
+  const shotInputRefs = useRef({});
+
+  const resetResult = () => {
+    setLookupToken('');
+    setSnapshot(null);
+    setDuplicateCheck(null);
+    setSelectedSize('');
+    setErrorMsg('');
+  };
+
+  const applyLookupSuccess = (token, snap, dup) => {
+    setLookupToken(token);
+    setSnapshot(snap);
+    setDuplicateCheck(dup || null);
+    const sizes = Array.isArray(snap?.available_sizes) ? snap.available_sizes : [];
+    const tagSize = String(snap?.detected_tag_size || '').trim();
+    const matchedTagSize =
+      tagSize && sizes.find((s) => s.toUpperCase() === tagSize.toUpperCase());
+    setSelectedSize(matchedTagSize || (sizes.length === 1 ? sizes[0] : ''));
+    setErrorMsg('');
+  };
+
+  const handleTagPhotoFile = async (slot, file) => {
+    if (!file) return;
+    setErrorMsg('');
+    try {
+      const dataUrl = await compressUploadedImage(file, 1440, 0.88);
+      if (slot === 'primary') {
+        setTagPrimaryImg(dataUrl);
+      } else {
+        setTagSecondaryImg(dataUrl);
+      }
+      const barcodeRes = await detectBarcodeFromImageDataUrl(dataUrl);
+      if (barcodeRes?.rawValue) {
+        setDetectedBarcode(barcodeRes.rawValue);
+        showToast?.(
+          tx(
+            lang,
+            `바코드를 읽었어요 (${barcodeRes.rawValue})`,
+            `Barcode scanned (${barcodeRes.rawValue})`
+          )
+        );
+      }
+    } catch (err) {
+      setErrorMsg(err?.message || tx(lang, '사진을 불러오지 못했어요.', 'Failed to read photo.'));
+    }
+  };
+
+  const handleRunOfflineLookup = async () => {
+    const tagImages = [tagPrimaryImg, tagSecondaryImg].filter(Boolean);
+    if (tagImages.length === 0 && !detectedBarcode.trim() && !manualQuery.trim()) {
+      setErrorMsg(
+        tx(
+          lang,
+          '상품 택이나 바코드 사진을 올리거나 품번을 입력해 주세요.',
+          'Upload a tag or barcode photo, or enter a style code.'
+        )
+      );
+      return;
+    }
+    triggerHaptic('selection');
+    setBusy(true);
+    setErrorMsg('');
+    try {
+      const res = await apiFetch('/garments/tag-inspect', {
+        method: 'POST',
+        body: JSON.stringify({
+          tag_images: tagImages,
+          detected_barcode: detectedBarcode.trim(),
+          manual_query: manualQuery.trim(),
+          lang,
+        }),
+      });
+      if (res?.found && res?.official_lookup_token && res?.snapshot) {
+        applyLookupSuccess(res.official_lookup_token, res.snapshot, res.duplicate_check);
+        triggerHaptic('medium');
+      } else {
+        setErrorMsg(
+          res?.reason ||
+            tx(
+              lang,
+              '인터넷에서 일치하는 공식 상품을 찾지 못했어요. 품번을 직접 입력하거나 기존 옷 등록으로 전환해 보세요.',
+              'No matching official product found. Enter the style code or switch to owned item registration.'
+            )
+        );
+      }
+    } catch (err) {
+      setErrorMsg(
+        localizeApiMessage(err?.message, lang) ||
+          tx(lang, '공식 정보를 조회하지 못했어요.', 'Official lookup failed.')
+      );
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handlePasteUrl = async () => {
+    try {
+      if (navigator.clipboard?.readText) {
+        const text = (await navigator.clipboard.readText()).trim();
+        if (text) {
+          setProductUrl(text);
+          triggerHaptic('selection');
+          return;
+        }
+      }
+    } catch {
+      // clipboard permission denied
+    }
+    showToast?.(
+      tx(lang, '입력창을 길게 눌러 링크를 붙여넣어 주세요.', 'Paste the product link into the field.')
+    );
+  };
+
+  const handleRunOnlineUrlLookup = async () => {
+    const trimmed = productUrl.trim();
+    if (!trimmed.startsWith('https://')) {
+      setErrorMsg(
+        tx(lang, 'https://로 시작하는 쇼핑몰 상품 링크를 넣어주세요.', 'Enter a valid https:// product link.')
+      );
+      return;
+    }
+    triggerHaptic('selection');
+    setBusy(true);
+    setErrorMsg('');
+    setCaptureNotice('');
+    try {
+      const res = await apiFetch('/garments/url-ingest', {
+        method: 'POST',
+        body: JSON.stringify({ url: trimmed, lang }),
+      });
+      if (res?.status === 'ready' && res?.official_lookup_token && res?.snapshot) {
+        applyLookupSuccess(res.official_lookup_token, res.snapshot, res.duplicate_check);
+        triggerHaptic('medium');
+      } else if (res?.status === 'requires_capture') {
+        setCaptureNotice(
+          res.message ||
+            tx(
+              lang,
+              '로그인이 필요하거나 접근이 제한된 사이트예요. 상품 화면을 캡처해 올려주세요.',
+              'This store requires login or restricts direct access. Upload screenshots of the product page.'
+            )
+        );
+        setOnlineInputMode('capture');
+      } else {
+        setErrorMsg(
+          tx(lang, '링크에서 정보를 읽지 못했어요. 화면 캡처로 올려주세요.', 'Could not read the link. Upload screenshots instead.')
+        );
+        setOnlineInputMode('capture');
+      }
+    } catch (err) {
+      setErrorMsg(
+        localizeApiMessage(err?.message, lang) ||
+          tx(lang, '링크를 분석하지 못했어요.', 'Could not analyze link.')
+      );
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleScreenshotFile = async (slotKey, file) => {
+    if (!file) return;
+    setErrorMsg('');
+    try {
+      const dataUrl = await compressUploadedImage(file, 1440, 0.86);
+      setScreenshots((prev) => ({ ...prev, [slotKey]: dataUrl }));
+    } catch (err) {
+      setErrorMsg(err?.message || tx(lang, '캡처 이미지를 불러오지 못했어요.', 'Failed to load screenshot.'));
+    }
+  };
+
+  const handleRunScreenshotIngest = async () => {
+    const orderedShots = [
+      screenshots.main,
+      screenshots.back,
+      screenshots.size,
+      screenshots.care,
+    ].filter(Boolean);
+    if (orderedShots.length === 0) {
+      setErrorMsg(
+        tx(lang, '대표 상품 화면 캡처를 1장 이상 올려주세요.', 'Upload at least one product screenshot.')
+      );
+      return;
+    }
+    triggerHaptic('selection');
+    setBusy(true);
+    setErrorMsg('');
+    try {
+      const res = await apiFetch('/garments/screenshot-ingest', {
+        method: 'POST',
+        body: JSON.stringify({
+          screenshots: orderedShots,
+          source_url: productUrl.trim(),
+          lang,
+        }),
+      });
+      if (res?.found && res?.official_lookup_token && res?.snapshot) {
+        applyLookupSuccess(res.official_lookup_token, res.snapshot, res.duplicate_check);
+        triggerHaptic('medium');
+      } else {
+        setErrorMsg(
+          res?.reason ||
+            tx(
+              lang,
+              '캡처에서 상품 정보를 충분히 읽지 못했어요. 상품 사진과 이름이 보이게 다시 캡처해 주세요.',
+              'Could not extract product details. Make sure the product photo and title are clearly visible.'
+            )
+        );
+      }
+    } catch (err) {
+      setErrorMsg(
+        localizeApiMessage(err?.message, lang) ||
+          tx(lang, '캡처 분석 중 오류가 발생했어요.', 'Screenshot analysis failed.')
+      );
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const selectedMeasurements = useMemo(() => {
+    if (!snapshot || !selectedSize) return [];
+    const metrics = extractSizeMeasurements(snapshot.size_chart || {}, selectedSize);
+    return formatMeasurementEntries({ unit: 'cm', selected_size: selectedSize, metrics }, lang);
+  }, [snapshot, selectedSize, lang]);
+
+  const handleSaveOfficialItem = async () => {
+    if (!lookupToken || !snapshot) return;
+    if (!selectedSize.trim()) {
+      setErrorMsg(tx(lang, '사이즈를 먼저 선택해 주세요.', 'Select a size first.'));
+      return;
+    }
+    setSaving(true);
+    setErrorMsg('');
+    try {
+      const targetCloset = wishlistClosetKey || fallbackClosetKey;
+      const res = await apiFetch('/garments', {
+        method: 'POST',
+        body: JSON.stringify({
+          closet_owner: targetCloset,
+          official_lookup_token: lookupToken,
+          size: selectedSize.trim(),
+          wishlist_priority: wishlistPriority,
+          fit_note: personalNote.trim(),
+          memo: personalNote.trim(),
+          notes: personalNote.trim(),
+        }),
+      });
+      triggerHaptic('medium');
+      showToast?.(
+        tx(
+          lang,
+          '공식 정보로 사고 싶은 옷에 담았어요.',
+          'Saved to your wishlist with locked official specs.'
+        )
+      );
+      onRegistered?.(res?.garment || null, true);
+      onClose?.();
+    } catch (err) {
+      setErrorMsg(
+        localizeApiMessage(err?.message, lang) ||
+          tx(lang, '저장에 실패했어요. 다시 시도해 주세요.', 'Failed to save item.')
+      );
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  // STEP B: Size Selection + Read-Only Official Spec Review + Duplicate Comparison
+  if (snapshot && lookupToken) {
+    const sourceBadge = getAcquisitionBadgeLabel(snapshot.acquisition_type, lang);
+    const hasDuplicates = Boolean(duplicateCheck && duplicateCheck.similar_count > 0);
+
+    return (
+      <div className="acq-wizard" data-official-review-step="true">
+        <div className="acq-top-nav">
+          <button
+            type="button"
+            className="acq-back-link"
+            onClick={resetResult}
+            disabled={saving}
+          >
+            <ChevronLeft size={15} aria-hidden="true" />
+            <span>{isEn ? 'Re-scan / Retry' : '다시 조회'}</span>
+          </button>
+          <span className="acq-locked-badge" data-official-locked-badge="true">
+            <Lock size={11} aria-hidden="true" />
+            <span>{isEn ? 'Official info locked' : '공식 정보 잠금'}</span>
+          </span>
+        </div>
+
+        {/* Front & Back Official Photos */}
+        <div className="acq-photo-pair">
+          <div className="acq-photo-card">
+            {snapshot.front_image_data ? (
+              <img src={snapshot.front_image_data} alt={snapshot.official_name || 'Front'} />
+            ) : (
+              <div className="acq-photo-empty">
+                <ImageIcon size={20} aria-hidden="true" />
+                <span>{isEn ? 'No official front image' : '공식 앞면 사진 없음'}</span>
+              </div>
+            )}
+            <div className="acq-photo-cap">
+              <span>{isEn ? 'Front' : '앞면'}</span>
+              <Lock size={11} aria-hidden="true" />
+            </div>
+          </div>
+
+          <div className="acq-photo-card">
+            {snapshot.back_image_data ? (
+              <img src={snapshot.back_image_data} alt={`${snapshot.official_name || 'Back'} back`} />
+            ) : (
+              <div className="acq-photo-empty">
+                <ImageIcon size={20} aria-hidden="true" />
+                <span>{isEn ? 'No official back photo' : '공식 뒷면 사진 없음'}</span>
+              </div>
+            )}
+            <div className="acq-photo-cap">
+              <span>{isEn ? 'Back' : '뒷면'}</span>
+              <Lock size={11} aria-hidden="true" />
+            </div>
+          </div>
+        </div>
+
+        {/* Size Selection (Required before saving) */}
+        <div className="acq-panel" data-official-size-picker="true">
+          <h4 className="acq-panel-title">
+            <Ruler size={15} aria-hidden="true" />
+            <span>{isEn ? 'Select your size' : '사이즈를 선택해 주세요'}</span>
+          </h4>
+          <p className="acq-panel-sub">
+            {isEn
+              ? 'Selecting a size fills in its official measurements automatically. Official details cannot be edited after lookup.'
+              : '사이즈를 고르면 해당 사이즈의 공식 실측이 자동으로 채워져요. 불러온 공식 정보는 수정할 수 없어요.'}
+          </p>
+          <div className="acq-size-chips" role="radiogroup" aria-label={isEn ? 'Official size' : '공식 사이즈 선택'}>
+            {(snapshot.available_sizes || []).map((sz) => {
+              const active = selectedSize === sz;
+              return (
+                <button
+                  key={sz}
+                  type="button"
+                  role="radio"
+                  aria-checked={active}
+                  data-official-size-option={sz}
+                  className={`acq-size-chip ${active ? 'is-active' : ''}`}
+                  onClick={() => {
+                    triggerHaptic('selection');
+                    setSelectedSize(sz);
+                    setErrorMsg('');
+                  }}
+                >
+                  {sz}
+                </button>
+              );
+            })}
+          </div>
+
+          {selectedSize && (
+            <div data-official-measurements-preview="true">
+              {selectedMeasurements.length > 0 ? (
+                <div className="acq-measure-grid">
+                  {selectedMeasurements.map((entry) => (
+                    <div key={entry.key} className="acq-measure-item">
+                      <span className="acq-spec-label">{entry.label}</span>
+                      <span className="acq-spec-val tabular-nums">
+                        {entry.value} {entry.unit}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              ) : (
+                <p className="acq-panel-sub">
+                  {isEn
+                    ? `Selected size ${selectedSize} (No official cm measurement table published by this store).`
+                    : `선택 사이즈 ${selectedSize} (공식 페이지에 상세 실측표가 없는 상품이에요)`}
+                </p>
+              )}
+            </div>
+          )}
+        </div>
+
+        {/* Owned Closet Duplicate Comparison Banner */}
+        {duplicateCheck && (
+          <div className="acq-dup-banner" data-official-duplicate-banner="true">
+            <div className="acq-mode-row">
+              <strong style={{ fontSize: 13 }}>
+                {hasDuplicates
+                  ? isEn
+                    ? `${duplicateCheck.similar_count} similar item(s) already in your closet`
+                    : `내 옷장에 비슷한 옷이 ${duplicateCheck.similar_count}벌 있어요`
+                  : isEn
+                    ? 'No overlapping item found in your closet'
+                    : '내 옷장에 겹치는 비슷한 옷이 없어요'}
+              </strong>
+              <span className="acq-mode-pill">
+                {hasDuplicates
+                  ? isEn
+                    ? `Match ${duplicateCheck.max_similarity}%`
+                    : `유사도 ${duplicateCheck.max_similarity}%`
+                  : isEn
+                    ? 'Fresh pick'
+                    : '신규 조합'}
+              </span>
+            </div>
+            {hasDuplicates && Array.isArray(duplicateCheck.similar_items) && (
+              <div className="acq-dup-items">
+                {duplicateCheck.similar_items.map((item) => (
+                  <span key={item.id} className="acq-dup-chip">
+                    <span
+                      className="acq-color-swatch"
+                      style={{ background: item.color_hex || '#3B3D42', marginRight: 0 }}
+                    />
+                    <span>{item.name}</span>
+                  </span>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* Read-Only Locked Official Specifications */}
+        <div className="acq-panel" data-official-locked-specs="true">
+          <div className="acq-mode-row">
+            <h4 className="acq-panel-title">
+              <ShieldCheck size={15} aria-hidden="true" />
+              <span>{isEn ? 'Auto-filled official specs' : '자동 기입된 공식 정보'}</span>
+            </h4>
+            <span className="acq-mode-pill">{sourceBadge}</span>
+          </div>
+
+          <div className="acq-spec-grid">
+            <div className="acq-spec-cell is-full">
+              <span className="acq-spec-label">{isEn ? 'Product name' : '상품명'}</span>
+              <span className="acq-spec-val">{snapshot.official_name || '-'}</span>
+            </div>
+            <div className="acq-spec-cell">
+              <span className="acq-spec-label">{isEn ? 'Brand' : '브랜드'}</span>
+              <span className="acq-spec-val">{snapshot.brand || '-'}</span>
+            </div>
+            <div className="acq-spec-cell">
+              <span className="acq-spec-label">{isEn ? 'Color' : '색상'}</span>
+              <span className="acq-spec-val">
+                <span
+                  className="acq-color-swatch"
+                  style={{ background: snapshot.color_hex || '#3B3D42' }}
+                />
+                {snapshot.color_name || '-'}
+              </span>
+            </div>
+            <div className="acq-spec-cell">
+              <span className="acq-spec-label">{isEn ? 'Style code / Barcode' : '품번 / 바코드'}</span>
+              <span className="acq-spec-val tabular-nums">
+                {[snapshot.product_code, snapshot.barcode].filter(Boolean).join(' / ') || '-'}
+              </span>
+            </div>
+            <div className="acq-spec-cell">
+              <span className="acq-spec-label">{isEn ? 'Retail price' : '공식 정가'}</span>
+              <span className="acq-spec-val tabular-nums">
+                {snapshot.retail_price_krw > 0
+                  ? `₩${Number(snapshot.retail_price_krw).toLocaleString('ko-KR')}`
+                  : '-'}
+              </span>
+            </div>
+            <div className="acq-spec-cell is-full">
+              <span className="acq-spec-label">{isEn ? 'Material & composition' : '소재와 혼용률'}</span>
+              <span className="acq-spec-val">
+                {[snapshot.fabric, snapshot.material_composition].filter(Boolean).join(' · ') || '-'}
+              </span>
+            </div>
+            <div className="acq-spec-cell is-full">
+              <span className="acq-spec-label">{isEn ? 'Washing & care' : '세탁과 관리'}</span>
+              <span className="acq-spec-val">
+                {snapshot.care_tip || (isEn ? 'Follow official care label' : '공식 세탁 기준 반영')}
+              </span>
+            </div>
+          </div>
+
+          {snapshot.official_source_url && (
+            <a
+              href={snapshot.official_source_url}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="acq-back-link"
+              style={{ alignSelf: 'flex-start', textDecoration: 'none' }}
+            >
+              <ExternalLink size={13} aria-hidden="true" />
+              <span>{isEn ? 'View official source page' : '공식 출처 페이지 보기'}</span>
+            </a>
+          )}
+        </div>
+
+        {/* Optional Personal Note & Wishlist Priority (Editable personal metadata only) */}
+        <div className="acq-panel">
+          <div className="acq-mode-row">
+            <span className="acq-spec-label">{isEn ? 'Wishlist priority' : '구매 관심도'}</span>
+            <div className="acq-size-chips">
+              {[
+                { key: 'high', ko: '높음', en: 'High' },
+                { key: 'medium', ko: '보통', en: 'Medium' },
+                { key: 'low', ko: '낮음', en: 'Low' },
+              ].map((opt) => (
+                <button
+                  key={opt.key}
+                  type="button"
+                  className={`acq-size-chip ${wishlistPriority === opt.key ? 'is-active' : ''}`}
+                  style={{ minHeight: 34, padding: '0 10px', fontSize: 12 }}
+                  onClick={() => setWishlistPriority(opt.key)}
+                >
+                  {isEn ? opt.en : opt.ko}
+                </button>
+              ))}
+            </div>
+          </div>
+          <input
+            type="text"
+            className="acq-url-input"
+            maxLength={240}
+            value={personalNote}
+            onChange={(e) => setPersonalNote(e.target.value)}
+            placeholder={
+              isEn
+                ? 'Optional personal memo (e.g., Tried on in store, sleeves fit well)'
+                : '개인 메모 (선택, 예: 매장에서 입어보니 소매가 딱 맞았어요)'
+            }
+          />
+        </div>
+
+        {errorMsg && (
+          <div className="acq-notice-box" role="alert">
+            <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontWeight: 600 }}>
+              <AlertCircle size={14} aria-hidden="true" />
+              {errorMsg}
+            </span>
+          </div>
+        )}
+
+        <button
+          type="button"
+          className="acq-primary-btn"
+          data-official-save-btn="true"
+          disabled={saving || !selectedSize}
+          onClick={handleSaveOfficialItem}
+        >
+          {saving ? <Loader2 size={16} className="animate-spin" /> : <Check size={16} />}
+          <span>
+            {saving
+              ? isEn
+                ? 'Saving to wishlist...'
+                : '사고 싶은 옷에 저장 중...'
+              : isEn
+                ? 'Save to Wishlist (Locked official specs)'
+                : '사고 싶은 옷에 저장'}
+          </span>
+        </button>
+      </div>
+    );
+  }
+
+  // STEP A: Offline (Tag/Barcode) vs Online (URL / Storefront Capture)
+  return (
+    <div className="acq-wizard" data-new-acquisition-wizard="true">
+      <div className="acq-top-nav">
+        <button
+          type="button"
+          className="acq-back-link"
+          onClick={onBackToChoice}
+          disabled={busy}
+        >
+          <ChevronLeft size={15} aria-hidden="true" />
+          <span>{isEn ? 'Registration type' : '등록 방식 선택'}</span>
+        </button>
+        <span className="acq-locked-badge">
+          <Tag size={11} aria-hidden="true" />
+          <span>{isEn ? 'Saves to Wishlist' : '사고 싶은 옷 저장'}</span>
+        </span>
+      </div>
+
+      {/* Offline vs Online Channel Switch */}
+      <div
+        className="acq-channel-seg"
+        role="tablist"
+        aria-label={isEn ? 'Purchase channel' : '취득 경로 선택'}
+      >
+        <button
+          type="button"
+          role="tab"
+          aria-selected={channel === 'offline'}
+          data-acq-channel="offline"
+          className={`acq-channel-btn ${channel === 'offline' ? 'is-active' : ''}`}
+          disabled={busy}
+          onClick={() => {
+            triggerHaptic('selection');
+            setChannel('offline');
+            setErrorMsg('');
+          }}
+        >
+          <Store size={15} aria-hidden="true" />
+          <span>{isEn ? 'Offline store' : '오프라인 매장'}</span>
+        </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={channel === 'online'}
+          data-acq-channel="online"
+          className={`acq-channel-btn ${channel === 'online' ? 'is-active' : ''}`}
+          disabled={busy}
+          onClick={() => {
+            triggerHaptic('selection');
+            setChannel('online');
+            setErrorMsg('');
+          }}
+        >
+          <Globe size={15} aria-hidden="true" />
+          <span>{isEn ? 'Online store' : '온라인 쇼핑몰'}</span>
+        </button>
+      </div>
+
+      {channel === 'offline' ? (
+        <div className="acq-panel" data-acq-offline-panel="true">
+          <h4 className="acq-panel-title">
+            <Barcode size={16} aria-hidden="true" />
+            <span>{isEn ? 'Scan or upload hang tag / barcode' : '택이나 바코드 사진을 올려주세요'}</span>
+          </h4>
+          <p className="acq-panel-sub">
+            {isEn
+              ? 'Take a close-up of the price tag, barcode, or style code. We look up the official photos, measurements, color, and care info automatically.'
+              : '가격택, 바코드, 품번이 잘 보이게 가까이 찍어 주세요. 공식 앞뒷면 사진과 실측, 색상, 세탁 정보를 자동으로 불러와요.'}
+          </p>
+
+          <input
+            ref={tagPrimaryRef}
+            type="file"
+            accept="image/*"
+            hidden
+            onChange={(e) => {
+              const f = e.target.files?.[0];
+              e.target.value = '';
+              if (f) void handleTagPhotoFile('primary', f);
+            }}
+          />
+          <input
+            ref={tagSecondaryRef}
+            type="file"
+            accept="image/*"
+            hidden
+            onChange={(e) => {
+              const f = e.target.files?.[0];
+              e.target.value = '';
+              if (f) void handleTagPhotoFile('secondary', f);
+            }}
+          />
+
+          <div className="acq-capture-grid">
+            <div
+              role="button"
+              tabIndex={0}
+              className={`acq-upload-box ${tagPrimaryImg ? 'has-image' : ''}`}
+              data-acq-tag-upload="primary"
+              onClick={() => tagPrimaryRef.current?.click()}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' || e.key === ' ') {
+                  e.preventDefault();
+                  tagPrimaryRef.current?.click();
+                }
+              }}
+            >
+              {tagPrimaryImg ? (
+                <>
+                  <img src={tagPrimaryImg} alt="Tag primary" className="acq-upload-preview" />
+                  <button
+                    type="button"
+                    className="acq-upload-remove"
+                    aria-label={isEn ? 'Remove tag photo' : '택 사진 삭제'}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      setTagPrimaryImg(null);
+                    }}
+                  >
+                    <X size={13} />
+                  </button>
+                </>
+              ) : (
+                <>
+                  <Camera size={20} aria-hidden="true" />
+                  <span className="acq-upload-label">{isEn ? 'Price tag / Barcode' : '가격택 / 바코드'}</span>
+                  <span className="acq-upload-hint">{isEn ? 'Required (or enter code)' : '품번과 바코드가 보이게'}</span>
+                </>
+              )}
+            </div>
+
+            <div
+              role="button"
+              tabIndex={0}
+              className={`acq-upload-box ${tagSecondaryImg ? 'has-image' : ''}`}
+              data-acq-tag-upload="secondary"
+              onClick={() => tagSecondaryRef.current?.click()}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' || e.key === ' ') {
+                  e.preventDefault();
+                  tagSecondaryRef.current?.click();
+                }
+              }}
+            >
+              {tagSecondaryImg ? (
+                <>
+                  <img src={tagSecondaryImg} alt="Tag secondary" className="acq-upload-preview" />
+                  <button
+                    type="button"
+                    className="acq-upload-remove"
+                    aria-label={isEn ? 'Remove second tag photo' : '보조 택 사진 삭제'}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      setTagSecondaryImg(null);
+                    }}
+                  >
+                    <X size={13} />
+                  </button>
+                </>
+              ) : (
+                <>
+                  <ScanLine size={20} aria-hidden="true" />
+                  <span className="acq-upload-label">{isEn ? 'Care / Inner tag' : '품번 / 세탁탭 (선택)'}</span>
+                  <span className="acq-upload-hint">{isEn ? 'Improves accuracy' : '함께 올리면 더 정확해요'}</span>
+                </>
+              )}
+            </div>
+          </div>
+
+          {detectedBarcode && (
+            <div className="acq-barcode-chip" data-detected-barcode={detectedBarcode}>
+              <Barcode size={14} aria-hidden="true" />
+              <span className="tabular-nums">
+                {isEn ? `Scanned barcode: ${detectedBarcode}` : `인식된 바코드: ${detectedBarcode}`}
+              </span>
+            </div>
+          )}
+
+          <input
+            type="text"
+            className="acq-url-input"
+            data-acq-manual-query="true"
+            value={manualQuery}
+            onChange={(e) => setManualQuery(e.target.value)}
+            maxLength={140}
+            placeholder={
+              isEn
+                ? 'Optional brand + style code (e.g., COS 1234567001)'
+                : '선택: 브랜드와 품번 직접 입력 (예: 유니클로 465185)'
+            }
+          />
+
+          <button
+            type="button"
+            className="acq-primary-btn"
+            data-acq-offline-submit="true"
+            disabled={busy || (!tagPrimaryImg && !tagSecondaryImg && !detectedBarcode.trim() && !manualQuery.trim())}
+            onClick={handleRunOfflineLookup}
+          >
+            {busy ? <Loader2 size={16} className="animate-spin" /> : <ScanLine size={16} />}
+            <span>
+              {busy
+                ? isEn
+                  ? 'Looking up official product info...'
+                  : '인터넷에서 공식 정보를 찾는 중...'
+                : isEn
+                  ? 'Fetch official product info'
+                  : '공식 상품 정보 불러오기'}
+            </span>
+          </button>
+        </div>
+      ) : onlineInputMode === 'url' ? (
+        <div className="acq-panel" data-acq-online-url-panel="true">
+          <h4 className="acq-panel-title">
+            <Globe size={16} aria-hidden="true" />
+            <span>{isEn ? 'Paste the product page link' : '쇼핑몰 상품 링크를 붙여넣어 주세요'}</span>
+          </h4>
+          <p className="acq-panel-sub">
+            {isEn
+              ? 'We fetch the official photos, colors, size chart, and care guide directly from the link. If the site requires login, we guide you to upload screenshots instead.'
+              : '링크에서 공식 앞뒷면 사진과 사이즈 실측표, 색상, 세탁 정보를 자동으로 정리해요. 로그인이 필요한 사이트면 화면 캡처로 바로 이어집니다.'}
+          </p>
+
+          <div className="acq-url-row">
+            <input
+              type="url"
+              className="acq-url-input"
+              data-acq-online-url-input="true"
+              value={productUrl}
+              onChange={(e) => setProductUrl(e.target.value)}
+              placeholder="https://..."
+              maxLength={500}
+            />
+            <button
+              type="button"
+              className="acq-paste-btn"
+              onClick={handlePasteUrl}
+              disabled={busy}
+            >
+              <Clipboard size={14} style={{ display: 'inline', marginRight: 4 }} aria-hidden="true" />
+              {isEn ? 'Paste' : '붙여넣기'}
+            </button>
+          </div>
+
+          <button
+            type="button"
+            className="acq-primary-btn"
+            data-acq-online-url-submit="true"
+            disabled={busy || !productUrl.trim()}
+            onClick={handleRunOnlineUrlLookup}
+          >
+            {busy ? <Loader2 size={16} className="animate-spin" /> : <Globe size={16} />}
+            <span>
+              {busy
+                ? isEn
+                  ? 'Reading product page...'
+                  : '쇼핑몰 상품 정보를 불러오는 중...'
+                : isEn
+                  ? 'Import from link'
+                  : '링크에서 공식 정보 불러오기'}
+            </span>
+          </button>
+
+          <button
+            type="button"
+            className="acq-secondary-btn"
+            data-acq-switch-capture="true"
+            disabled={busy}
+            onClick={() => {
+              triggerHaptic('selection');
+              setCaptureNotice('');
+              setErrorMsg('');
+              setOnlineInputMode('capture');
+            }}
+          >
+            <ImageIcon size={15} aria-hidden="true" />
+            <span>
+              {isEn
+                ? 'Login-only or app store? Upload screenshots instead'
+                : '로그인이 필요하거나 앱 전용인가요? 화면 캡처로 올리기'}
+            </span>
+          </button>
+        </div>
+      ) : (
+        <div className="acq-panel" data-acq-online-capture-panel="true">
+          <div className="acq-mode-row">
+            <h4 className="acq-panel-title">
+              <ImageIcon size={16} aria-hidden="true" />
+              <span>{isEn ? 'Upload store screenshots' : '쇼핑몰 화면 캡처를 올려주세요'}</span>
+            </h4>
+            <button
+              type="button"
+              className="acq-back-link"
+              style={{ minHeight: 30, fontSize: 11.5 }}
+              onClick={() => {
+                setOnlineInputMode('url');
+                setErrorMsg('');
+              }}
+              disabled={busy}
+            >
+              <RefreshCw size={12} aria-hidden="true" />
+              <span>{isEn ? 'Try link' : '링크 입력'}</span>
+            </button>
+          </div>
+
+          {captureNotice && (
+            <div className="acq-notice-box" data-acq-capture-notice="true">
+              <span>{captureNotice}</span>
+            </div>
+          )}
+
+          <p className="acq-panel-sub">
+            {isEn
+              ? 'Upload 1 to 4 screenshots (product photo, back view, size chart, and care info). We remove app menus and organize the official details automatically.'
+              : '상품 대표 화면(필수)과 뒷면 사진, 실측표, 세탁 정보 화면을 최대 4장까지 올려 주세요. 앱 메뉴나 버튼은 빼고 공식 정보만 정리해 드려요.'}
+          </p>
+
+          <div className="acq-capture-grid">
+            {SCREENSHOT_SLOTS.map((slot) => {
+              const preview = screenshots[slot.key];
+              return (
+                <div key={slot.key}>
+                  <input
+                    ref={(el) => {
+                      shotInputRefs.current[slot.key] = el;
+                    }}
+                    type="file"
+                    accept="image/*"
+                    hidden
+                    onChange={(e) => {
+                      const f = e.target.files?.[0];
+                      e.target.value = '';
+                      if (f) void handleScreenshotFile(slot.key, f);
+                    }}
+                  />
+                  <div
+                    role="button"
+                    tabIndex={0}
+                    className={`acq-upload-box ${preview ? 'has-image' : ''}`}
+                    data-acq-screenshot-slot={slot.key}
+                    onClick={() => shotInputRefs.current[slot.key]?.click()}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' || e.key === ' ') {
+                        e.preventDefault();
+                        shotInputRefs.current[slot.key]?.click();
+                      }
+                    }}
+                  >
+                    {preview ? (
+                      <>
+                        <img src={preview} alt={isEn ? slot.en : slot.ko} className="acq-upload-preview" />
+                        <button
+                          type="button"
+                          className="acq-upload-remove"
+                          aria-label={isEn ? `Remove ${slot.en}` : `${slot.ko} 삭제`}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setScreenshots((prev) => ({ ...prev, [slot.key]: null }));
+                          }}
+                        >
+                          <X size={13} />
+                        </button>
+                      </>
+                    ) : (
+                      <>
+                        <ImageIcon size={18} aria-hidden="true" />
+                        <span className="acq-upload-label">
+                          {isEn ? slot.en : slot.ko}
+                          {slot.required ? ' *' : ''}
+                        </span>
+                        <span className="acq-upload-hint">{isEn ? slot.hintEn : slot.hintKo}</span>
+                      </>
+                    )}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+
+          <button
+            type="button"
+            className="acq-primary-btn"
+            data-acq-capture-submit="true"
+            disabled={busy || !screenshots.main}
+            onClick={handleRunScreenshotIngest}
+          >
+            {busy ? <Loader2 size={16} className="animate-spin" /> : <ScanLine size={16} />}
+            <span>
+              {busy
+                ? isEn
+                  ? 'Reading official details...'
+                  : '캡처에서 공식 정보 읽어오는 중...'
+                : isEn
+                  ? 'Import official details from screenshots'
+                  : '캡처로 공식 정보 불러오기'}
+            </span>
+          </button>
+        </div>
+      )}
+
+      {errorMsg && (
+        <div className="acq-notice-box" role="alert" data-acq-error-box="true">
+          <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontWeight: 600 }}>
+            <AlertCircle size={14} aria-hidden="true" />
+            {errorMsg}
+          </span>
+          {onSwitchToExisting && (
+            <button
+              type="button"
+              className="acq-secondary-btn"
+              style={{ marginTop: 4 }}
+              onClick={onSwitchToExisting}
+            >
+              <span>
+                {isEn
+                  ? 'Switch to Owned Item Registration'
+                  : '기존에 있던 옷으로 직접 등록하기'}
+              </span>
+            </button>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}

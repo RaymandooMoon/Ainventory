@@ -4,17 +4,22 @@ import {
   ArrowRight,
   Camera,
   Check,
+  ChevronLeft,
   Globe,
   ImagePlus,
   Loader2,
   Lock,
   Plus,
+  ScanLine,
   Search,
   ShieldCheck,
+  Shirt,
   Sparkles,
   Tag,
   X,
 } from 'lucide-react';
+import NewAcquisitionWizard from './NewAcquisitionWizard.jsx';
+import '../styles/garmentAcquisition.css';
 import {
   CARBON_DOM_CONTRACT,
   WARDROBE_CATEGORY_OPTIONS,
@@ -2512,9 +2517,10 @@ function AddGarmentForm({
   );
 }
 
-export default function AddGarmentModal({
-  open,
+function AddGarmentModalContent({
   activeCloset,
+  realClosetKey,
+  wishlistClosetKey,
   isWishlistMode = false,
   isSharedCloset = false,
   lang = 'ko',
@@ -2522,29 +2528,179 @@ export default function AddGarmentModal({
   onRegistered,
   showToast,
 }) {
+  const [entryMode, setEntryMode] = useState('choose'); // 'choose' | 'new_acquisition' | 'existing'
+  const effectiveRealCloset = realClosetKey || activeCloset;
+  const effectiveWishlistCloset = wishlistClosetKey || activeCloset;
+
+  const modalTitle =
+    entryMode === 'new_acquisition'
+      ? tx(lang, '신규 취득 등록', 'New Acquisition')
+      : entryMode === 'existing'
+        ? tx(lang, '기존에 있던 옷 등록', 'Add Owned Item')
+        : tx(lang, '옷 등록 방식 선택', 'Choose how to add');
+
   return (
     <ResponsiveSheetModal
-      open={open}
+      open
       onClose={onClose}
       lang={lang}
-      title={
-        isWishlistMode
-          ? tx(lang, '사고 싶은 옷 담기', 'Add to Wishlist')
-          : tx(lang, '옷 등록 가이드', 'Guided Add Item')
-      }
+      title={modalTitle}
       maxWidth={540}
     >
-      {open && (
-        <AddGarmentForm
-          activeCloset={activeCloset}
-          isWishlistMode={isWishlistMode}
-          isSharedCloset={isSharedCloset}
+      {entryMode === 'choose' ? (
+        <div className="acq-chooser-wrap" data-acq-entry-chooser="true">
+          <div className="acq-chooser-head">
+            <h3 className="acq-chooser-title">
+              {tx(lang, '어떤 옷을 등록할까요?', 'Which item are you adding?')}
+            </h3>
+            <p className="acq-chooser-desc">
+              {tx(
+                lang,
+                '새로 살 옷은 공식 정보를 자동으로 불러와 사고 싶은 옷에 담고, 이미 가진 옷은 사진으로 내 옷장에 등록해요.',
+                'Pull official specs for new items into your wishlist, or register clothes you already own with photos.'
+              )}
+            </p>
+          </div>
+
+          <div className="acq-mode-grid">
+            <button
+              type="button"
+              className="acq-mode-card is-primary"
+              data-acq-entry="new_acquisition"
+              onClick={() => {
+                triggerHaptic('selection');
+                setEntryMode('new_acquisition');
+              }}
+            >
+              <span className="acq-mode-icon" aria-hidden="true">
+                <ScanLine size={21} />
+              </span>
+              <span className="acq-mode-body">
+                <span className="acq-mode-row">
+                  <span className="acq-mode-name">
+                    {tx(lang, '신규 취득', 'New Acquisition')}
+                  </span>
+                  <span className="acq-mode-pill">
+                    {tx(lang, '사고 싶은 옷', 'Wishlist')}
+                  </span>
+                </span>
+                <p className="acq-mode-copy">
+                  {tx(
+                    lang,
+                    '매장 택과 바코드 사진, 온라인 쇼핑몰 링크, 화면 캡처로 공식 사진과 실측, 세탁 정보를 자동으로 불러와요. 내 옷장과 중복 여부도 바로 비교해 드려요.',
+                    'Use a store tag or barcode photo, a product link, or store screenshots to pull official photos, measurements, and care info, and compare with your closet.'
+                  )}
+                </p>
+              </span>
+            </button>
+
+            <button
+              type="button"
+              className="acq-mode-card"
+              data-acq-entry="existing"
+              onClick={() => {
+                triggerHaptic('selection');
+                setEntryMode('existing');
+              }}
+            >
+              <span className="acq-mode-icon" aria-hidden="true">
+                <Shirt size={21} />
+              </span>
+              <span className="acq-mode-body">
+                <span className="acq-mode-row">
+                  <span className="acq-mode-name">
+                    {tx(lang, '기존에 있던 옷 등록', 'Add Owned Item')}
+                  </span>
+                  <span className="acq-mode-pill">
+                    {tx(lang, '내 옷장', 'My Closet')}
+                  </span>
+                </span>
+                <p className="acq-mode-copy">
+                  {tx(
+                    lang,
+                    '이미 갖고 있는 옷의 앞면과 뒷면 사진을 찍어 등록해요. 목 라벨이나 내부 세탁탭은 필요할 때만 선택해서 추가할 수 있어요.',
+                    'Take front and back photos of clothes you already own. Neck labels and inner care tags are optional.'
+                  )}
+                </p>
+              </span>
+            </button>
+          </div>
+        </div>
+      ) : entryMode === 'new_acquisition' ? (
+        <NewAcquisitionWizard
+          wishlistClosetKey={effectiveWishlistCloset}
+          fallbackClosetKey={activeCloset}
           lang={lang}
+          onBackToChoice={() => {
+            triggerHaptic('selection');
+            setEntryMode('choose');
+          }}
+          onSwitchToExisting={() => {
+            triggerHaptic('selection');
+            setEntryMode('existing');
+          }}
+          onRegistered={(created) => onRegistered?.(created, true)}
           onClose={onClose}
-          onRegistered={onRegistered}
           showToast={showToast}
         />
+      ) : (
+        <div className="acq-wizard" data-acq-existing-flow="true">
+          <div className="acq-top-nav">
+            <button
+              type="button"
+              className="acq-back-link"
+              onClick={() => {
+                triggerHaptic('selection');
+                setEntryMode('choose');
+              }}
+            >
+              <ChevronLeft size={15} aria-hidden="true" />
+              <span>{tx(lang, '등록 방식 선택', 'Registration type')}</span>
+            </button>
+            <span className="acq-locked-badge">
+              <span>{tx(lang, '내 옷장 저장', 'Saves to Closet')}</span>
+            </span>
+          </div>
+          <AddGarmentForm
+            activeCloset={effectiveRealCloset}
+            isWishlistMode={isWishlistMode && !realClosetKey}
+            isSharedCloset={isSharedCloset}
+            lang={lang}
+            onClose={onClose}
+            onRegistered={(created) => onRegistered?.(created, false)}
+            showToast={showToast}
+          />
+        </div>
       )}
     </ResponsiveSheetModal>
+  );
+}
+
+export default function AddGarmentModal({
+  open,
+  activeCloset,
+  realClosetKey = '',
+  wishlistClosetKey = '',
+  isWishlistMode = false,
+  isSharedCloset = false,
+  lang = 'ko',
+  onClose,
+  onRegistered,
+  showToast,
+}) {
+  if (!open) return null;
+
+  return (
+    <AddGarmentModalContent
+      activeCloset={activeCloset}
+      realClosetKey={realClosetKey}
+      wishlistClosetKey={wishlistClosetKey}
+      isWishlistMode={isWishlistMode}
+      isSharedCloset={isSharedCloset}
+      lang={lang}
+      onClose={onClose}
+      onRegistered={onRegistered}
+      showToast={showToast}
+    />
   );
 }

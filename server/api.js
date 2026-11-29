@@ -87,6 +87,18 @@ import {
   lookupOfficialGarmentOnWeb,
 } from './garmentVisionService.js';
 import {
+  buildAuthoritativeOfficialGarmentData,
+  ingestOnlineProductUrl,
+  ingestOnlineScreenshots,
+  inspectGarmentTagAndLookup,
+  resolveOfficialSnapshotForUser,
+} from './officialAcquisitionService.js';
+import {
+  detectOfficialLockedPatchViolations,
+  normalizeAcquisitionType,
+  normalizeOfficialMeasurementsPayload,
+} from '../src/shared/garmentAcquisition.js';
+import {
   autocompletePlaces,
   getPlaceDetails,
   getServerGoogleMapsApiKey,
@@ -487,6 +499,23 @@ function sanitizeGarmentDetailsInput(raw) {
   if (typeof obj.belt_compatible === 'boolean') {
     clean.belt_compatible = obj.belt_compatible;
   }
+  if (obj.care_profile && typeof obj.care_profile === 'object' && !Array.isArray(obj.care_profile)) {
+    const cp = obj.care_profile;
+    clean.care_profile = {
+      ...(cp.washMethod ? { washMethod: String(cp.washMethod).trim().slice(0, 32) } : {}),
+      ...(Number.isFinite(Number(cp.waterTempC)) ? { waterTempC: Number(cp.waterTempC) } : {}),
+      ...(cp.tumbleDry ? { tumbleDry: String(cp.tumbleDry).trim().slice(0, 32) } : {}),
+      ...(cp.bleach ? { bleach: String(cp.bleach).trim().slice(0, 32) } : {}),
+      ...(cp.iron ? { iron: String(cp.iron).trim().slice(0, 32) } : {}),
+      ...(cp.colorBleedRisk ? { colorBleedRisk: String(cp.colorBleedRisk).trim().slice(0, 24) } : {}),
+      ...(cp.colorGroup ? { colorGroup: String(cp.colorGroup).trim().slice(0, 24) } : {}),
+      ...(typeof cp.needsLaundryNet === 'boolean' ? { needsLaundryNet: cp.needsLaundryNet } : {}),
+      ...(cp.source ? { source: String(cp.source).trim().slice(0, 32) } : {}),
+      ...(typeof cp.careLabelImageUrl === 'string' && cp.careLabelImageUrl.startsWith('data:image/')
+        ? { careLabelImageUrl: cp.careLabelImageUrl.slice(0, 120000) }
+        : {}),
+    };
+  }
   return clean;
 }
 
@@ -518,6 +547,7 @@ function parseGarmentRow(row) {
   const bagSpec = inferBagCarrySpec(row);
   const resolvedNotes = row.notes || '';
   const garmentDetails = safeParseJsonObject(row.garment_details_json);
+  const officialMeasurements = normalizeOfficialMeasurementsPayload(row.official_measurements_json);
   const seasonalMeta = SEASONAL_120_BY_IMAGE_URL[imageUrl] || null;
   return {
     ...row,
@@ -554,6 +584,10 @@ function parseGarmentRow(row) {
     garment_details: garmentDetails,
     official_source_url: row.official_source_url || '',
     cutout_source: row.cutout_source || 'local',
+    acquisition_type: normalizeAcquisitionType(row.acquisition_type),
+    official_locked: Boolean(Number(row.official_locked || 0) === 1),
+    barcode: row.barcode || '',
+    official_measurements: officialMeasurements,
     owner_user_id:
       row.owner_user_id !== null && row.owner_user_id !== undefined
         ? Number(row.owner_user_id)
@@ -4476,6 +4510,166 @@ export function createApiRouter(options = {}) {
     }
   });
 
+  async function evaluateSnapshotDuplicatesForUser(req, snapshot) {
+    if (!snapshot) return null;
+    try {
+      const realClosetKey =
+        req.userClosetAuth?.personalCloset ||
+        req.user?.defaultCloset ||
+        null;
+      if (!realClosetKey || isWishlistClosetKey(realClosetKey)) return null;
+      const ownedRows = await db
+        .prepare('SELECT * FROM garments WHERE closet_owner = ?')
+        .all(realClosetKey);
+      const ownedItems = ownedRows.map(parseGarmentRow);
+      const analysis = analyzeShoppingCandidate(
+        {
+          name: snapshot.official_name || '',
+          category: snapshot.category || 'top',
+          subcategory: snapshot.subcategory || 'shirt',
+          color_name: snapshot.color_name || '',
+          color_hex: snapshot.color_hex || '#3B3D42',
+          price: Number(snapshot.retail_price_krw || 0),
+        },
+        ownedItems,
+        []
+      );
+      return {
+        verdict: analysis.verdict,
+        similar_count: Number(analysis.similar_count || 0),
+        max_similarity: Number(analysis.max_similarity || 0),
+        similar_items: (analysis.similar_items || []).slice(0, 3).map((item) => ({
+          id: item.id,
+          name: item.name,
+          brand: item.brand || '',
+          color_name: item.color_name || '',
+          color_hex: item.color_hex || '',
+          similarity: item.similarity,
+        })),
+      };
+    } catch {
+      return null;
+    }
+  }
+
+  // Offline New Acquisition: Hang Tag / Barcode OCR + Official Web Catalog Lookup
+  router.post(
+    '/garments/tag-inspect',
+    requireStrictUserAuth,
+    requirePermission('vision:analyze', '사이트 데모 권한에서는 택·바코드 공식 조회를 사용할 수 없습니다.'),
+    async (req, res) => {
+      const rate = checkRateLimit(
+        `garmenttaginspect:${req.user?.id || req.ip || 'local'}`,
+        MAX_GARMENT_WRITES_PER_WINDOW
+      );
+      if (!rate.allowed) {
+        return res.status(429).json({
+          error: `공식 상품 조회 요청이 너무 많습니다. ${rate.retryAfterSec}초 후 다시 시도해 주세요.`,
+          code: 'RATE_LIMITED',
+        });
+      }
+      try {
+        const {
+          tag_images = [],
+          detected_barcode = '',
+          manual_query = '',
+          lang = 'ko',
+        } = req.body || {};
+        const result = await inspectGarmentTagAndLookup({
+          userId: req.user?.id,
+          tagImages: tag_images,
+          detectedBarcode: detected_barcode,
+          manualQuery: manual_query,
+          lang: lang === 'en' ? 'en' : 'ko',
+        });
+        const duplicateCheck = result?.found
+          ? await evaluateSnapshotDuplicatesForUser(req, result.snapshot)
+          : null;
+        res.json({ ok: true, ...result, duplicate_check: duplicateCheck });
+      } catch (err) {
+        const status = Number(err?.status) || 500;
+        res.status(status).json({
+          error: err?.message || '택·바코드 공식 정보 조회 중 오류가 발생했습니다.',
+        });
+      }
+    }
+  );
+
+  // Online New Acquisition (Path A): Direct Product Link Parsing with Login/Bot Detection
+  router.post(
+    '/garments/url-ingest',
+    requireStrictUserAuth,
+    requirePermission('vision:analyze', '사이트 데모 권한에서는 쇼핑몰 링크 조회를 사용할 수 없습니다.'),
+    async (req, res) => {
+      const rate = checkRateLimit(
+        `garmenturlingest:${req.user?.id || req.ip || 'local'}`,
+        MAX_GARMENT_WRITES_PER_WINDOW
+      );
+      if (!rate.allowed) {
+        return res.status(429).json({
+          error: `쇼핑몰 링크 조회 요청이 너무 많습니다. ${rate.retryAfterSec}초 후 다시 시도해 주세요.`,
+          code: 'RATE_LIMITED',
+        });
+      }
+      try {
+        const { url = '', lang = 'ko' } = req.body || {};
+        const result = await ingestOnlineProductUrl({
+          userId: req.user?.id,
+          url,
+          lang: lang === 'en' ? 'en' : 'ko',
+        });
+        const duplicateCheck =
+          result?.status === 'ready' && result?.snapshot
+            ? await evaluateSnapshotDuplicatesForUser(req, result.snapshot)
+            : null;
+        res.json({ ok: true, ...result, duplicate_check: duplicateCheck });
+      } catch (err) {
+        const status = Number(err?.status) || 500;
+        res.status(status).json({
+          error: err?.message || '쇼핑몰 링크 분석 중 오류가 발생했습니다.',
+        });
+      }
+    }
+  );
+
+  // Online New Acquisition (Path B): Storefront Screenshot Multi-OCR + Studio Packshot Crop
+  router.post(
+    '/garments/screenshot-ingest',
+    requireStrictUserAuth,
+    requirePermission('vision:analyze', '사이트 데모 권한에서는 쇼핑몰 캡처 분석을 사용할 수 없습니다.'),
+    async (req, res) => {
+      const rate = checkRateLimit(
+        `garmentshot:${req.user?.id || req.ip || 'local'}`,
+        MAX_GARMENT_WRITES_PER_WINDOW
+      );
+      if (!rate.allowed) {
+        return res.status(429).json({
+          error: `캡처 분석 요청이 너무 많습니다. ${rate.retryAfterSec}초 후 다시 시도해 주세요.`,
+          code: 'RATE_LIMITED',
+        });
+      }
+      try {
+        const { screenshots = [], source_url = '', lang = 'ko' } = req.body || {};
+        const result = await ingestOnlineScreenshots({
+          userId: req.user?.id,
+          screenshots,
+          sourceUrl: source_url,
+          lang: lang === 'en' ? 'en' : 'ko',
+        });
+        const duplicateCheck =
+          result?.found && result?.snapshot
+            ? await evaluateSnapshotDuplicatesForUser(req, result.snapshot)
+            : null;
+        res.json({ ok: true, ...result, duplicate_check: duplicateCheck });
+      } catch (err) {
+        const status = Number(err?.status) || 500;
+        res.status(status).json({
+          error: err?.message || '쇼핑몰 캡처 분석 중 오류가 발생했습니다.',
+        });
+      }
+    }
+  );
+
   // Garments CRUD
   router.get('/garments', async (req, res) => {
     const authz = resolveAuthorizedClosets(req, req.query.closet, { mode: 'read' });
@@ -4659,11 +4853,39 @@ export function createApiRouter(options = {}) {
       back_image_url,
       original_front_data,
       original_front_url,
+      official_lookup_token = '',
       notes = '',
       memo,
     } = req.body || {};
 
-    const authz = resolveAuthorizedClosets(req, closet_owner, { mode: 'write' });
+    let officialAuthData = null;
+    if (official_lookup_token && String(official_lookup_token).trim()) {
+      const resolvedSnap = resolveOfficialSnapshotForUser(
+        String(official_lookup_token).trim(),
+        req.user?.id
+      );
+      if (!resolvedSnap) {
+        return res.status(400).json({
+          error: '공식 조회 세션이 만료되었어요. 택이나 링크를 다시 조회해 주세요.',
+          code: 'OFFICIAL_TOKEN_EXPIRED',
+        });
+      }
+      try {
+        officialAuthData = buildAuthoritativeOfficialGarmentData(resolvedSnap, size);
+      } catch (err) {
+        return res.status(Number(err?.status) || 400).json({
+          error: err?.message || '사이즈를 선택해 주세요.',
+        });
+      }
+    }
+
+    // New official acquisitions always route to the user's private wishlist closet ('사고 싶은 옷')
+    const requestedClosetTarget =
+      officialAuthData && req.userClosetAuth?.wishlistCloset
+        ? req.userClosetAuth.wishlistCloset
+        : closet_owner;
+
+    const authz = resolveAuthorizedClosets(req, requestedClosetTarget, { mode: 'write' });
     if (!authz.ok) {
       return res.status(authz.status).json({ error: authz.error });
     }
@@ -4673,11 +4895,54 @@ export function createApiRouter(options = {}) {
     const resolvedOwnershipScope = targetIsWishlist
       ? 'personal'
       : normalizeOwnershipScope(ownership_scope, 'personal');
-    const resolvedWishlistUrl = sanitizeSafeHttpsUrl(wishlist_url);
+
+    const finalName = officialAuthData ? officialAuthData.name : name;
+    const finalBrand = officialAuthData ? officialAuthData.brand : brand;
+    const finalSize = officialAuthData ? officialAuthData.size : size;
+    const finalCategoryInput = officialAuthData ? officialAuthData.category : category;
+    const finalSubcategoryInput = officialAuthData ? officialAuthData.subcategory : subcategory;
+    const finalColorName = officialAuthData ? officialAuthData.color_name : color_name;
+    const finalColorHex = officialAuthData ? officialAuthData.color_hex : color_hex;
+    const finalSeasons = officialAuthData ? officialAuthData.seasons : seasons;
+    const finalMinTemp = officialAuthData ? officialAuthData.min_temp : min_temp;
+    const finalMaxTemp = officialAuthData ? officialAuthData.max_temp : max_temp;
+    const finalWaterResistant = officialAuthData ? officialAuthData.water_resistant : water_resistant;
+    const finalFormality = officialAuthData ? officialAuthData.formality : formality;
+    const finalFabric = officialAuthData ? officialAuthData.fabric : fabric;
+    const finalFit = officialAuthData ? officialAuthData.fit : fit;
+    const finalTextureFeel = officialAuthData ? officialAuthData.texture_feel : texture_feel;
+    const finalComposition = officialAuthData
+      ? officialAuthData.material_composition
+      : material_composition;
+    const finalThickness = officialAuthData ? officialAuthData.thickness : thickness;
+    const finalStyleMood = officialAuthData ? officialAuthData.style_mood : style_mood;
+    const finalProductCode = officialAuthData ? officialAuthData.product_code : product_code;
+    const finalCareTip = officialAuthData ? officialAuthData.care_tip : care_tip;
+    const finalOfficialSourceUrl = officialAuthData
+      ? officialAuthData.official_source_url
+      : official_source_url;
+    const finalCutoutSource = officialAuthData ? officialAuthData.cutout_source : cutout_source;
+    const finalDetailsInput = officialAuthData ? officialAuthData.garment_details : garment_details;
+    const finalAcquisitionType = officialAuthData ? officialAuthData.acquisition_type : 'existing';
+    const finalOfficialLocked = officialAuthData ? 1 : 0;
+    const finalBarcode = officialAuthData ? officialAuthData.barcode : '';
+    const finalOfficialMeasurementsJson = officialAuthData
+      ? officialAuthData.official_measurements_json
+      : '{}';
+    const finalPrice =
+      officialAuthData && (!price || Number(price) <= 0) ? officialAuthData.price : price;
+    const finalPurchaseStore =
+      officialAuthData && !String(purchase_store || '').trim()
+        ? officialAuthData.purchase_store
+        : purchase_store;
+
+    const resolvedWishlistUrl = sanitizeSafeHttpsUrl(
+      wishlist_url || (officialAuthData ? officialAuthData.official_source_url : '')
+    );
     const resolvedWishlistPriority = normalizeWishlistPriority(wishlist_priority, 'medium');
     const resolvedStatus = targetIsWishlist ? 'wishlist' : String(status || 'active').trim();
 
-    if (!name || !String(name).trim()) {
+    if (!finalName || !String(finalName).trim()) {
       return res.status(400).json({ error: '옷 이름을 입력해 주세요.' });
     }
 
@@ -4689,28 +4954,30 @@ export function createApiRouter(options = {}) {
       accessory: 'bag',
       jewelry: 'necklace',
     };
-    const resolvedCategory = String(category || 'top').trim();
+    const resolvedCategory = String(finalCategoryInput || 'top').trim();
     const resolvedSubcategory = String(
-      subcategory || defaultSubMap[resolvedCategory] || 'knit'
+      finalSubcategoryInput || defaultSubMap[resolvedCategory] || 'knit'
     ).trim();
     const resolvedNotes = String(memo !== undefined ? memo : notes || '')
       .trim()
       .slice(0, 500);
 
     const fallbackSeed = getStudioSeedImageForGarment(resolvedCategory, resolvedSubcategory);
-    const uploadRes = await saveDataUrlImage(image_data || image_url, targetCloset, fallbackSeed);
+    const frontSourceInput = officialAuthData
+      ? officialAuthData.front_image_data || ''
+      : image_data || image_url;
+    const uploadRes = await saveDataUrlImage(frontSourceInput, targetCloset, fallbackSeed);
     if (!uploadRes.ok) {
       return res.status(uploadRes.status).json({ error: uploadRes.error });
     }
     const savedUrl = uploadRes.url;
 
     let savedBackUrl = null;
-    if (back_image_data || back_image_url) {
-      const backUploadRes = await saveDataUrlImage(
-        back_image_data || back_image_url,
-        targetCloset,
-        ''
-      );
+    const backSourceInput = officialAuthData
+      ? officialAuthData.back_image_data || ''
+      : back_image_data || back_image_url;
+    if (backSourceInput) {
+      const backUploadRes = await saveDataUrlImage(backSourceInput, targetCloset, '');
       if (!backUploadRes.ok) {
         return res.status(backUploadRes.status).json({ error: backUploadRes.error });
       }
@@ -4718,7 +4985,7 @@ export function createApiRouter(options = {}) {
     }
 
     let savedOriginalFrontUrl = null;
-    if (original_front_data || original_front_url) {
+    if (!officialAuthData && (original_front_data || original_front_url)) {
       const origRes = await saveDataUrlImage(
         original_front_data || original_front_url,
         targetCloset,
@@ -4736,14 +5003,14 @@ export function createApiRouter(options = {}) {
         : savedUrl.startsWith('/uploads/');
 
     const bagSpec = inferBagCarrySpec({
-      name,
+      name: finalName,
       category: resolvedCategory,
       subcategory: resolvedSubcategory,
       notes: resolvedNotes,
       has_strap: req.body?.has_strap,
       bag_carry_style: req.body?.bag_carry_style,
     });
-    const cleanDetails = sanitizeGarmentDetailsInput(garment_details);
+    const cleanDetails = sanitizeGarmentDetailsInput(finalDetailsInput);
 
     const result = await db
       .prepare(`
@@ -4756,29 +5023,30 @@ export function createApiRouter(options = {}) {
           back_image_url, original_front_url, fit, texture_feel, material_composition,
           thickness, style_mood, purchase_date, purchase_store, product_code,
           care_tip, fit_note, garment_details_json, official_source_url, cutout_source,
-          owner_user_id, ownership_scope, source_closet_key, wishlist_url, wishlist_priority
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+          owner_user_id, ownership_scope, source_closet_key, wishlist_url, wishlist_priority,
+          acquisition_type, official_locked, barcode, official_measurements_json
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       `)
       .run(
         targetCloset,
-        String(name).trim().slice(0, 120),
+        String(finalName).trim().slice(0, 120),
         resolvedCategory,
         resolvedSubcategory,
-        String(color_name).trim().slice(0, 32),
-        String(color_hex).trim().slice(0, 16),
-        JSON.stringify(Array.isArray(seasons) ? seasons : ['봄', '가을']),
-        Number.isFinite(Number(min_temp)) ? Number(min_temp) : 8,
-        Number.isFinite(Number(max_temp)) ? Number(max_temp) : 20,
-        water_resistant ? 1 : 0,
-        String(formality || 'smart').trim().slice(0, 24),
-        String(brand || '').trim().slice(0, 80),
-        String(size || '').trim().slice(0, 32),
-        Math.max(0, Number(price) || 0),
+        String(finalColorName).trim().slice(0, 32),
+        String(finalColorHex).trim().slice(0, 16),
+        JSON.stringify(Array.isArray(finalSeasons) ? finalSeasons : ['봄', '가을']),
+        Number.isFinite(Number(finalMinTemp)) ? Number(finalMinTemp) : 8,
+        Number.isFinite(Number(finalMaxTemp)) ? Number(finalMaxTemp) : 20,
+        finalWaterResistant ? 1 : 0,
+        String(finalFormality || 'smart').trim().slice(0, 24),
+        String(finalBrand || '').trim().slice(0, 80),
+        String(finalSize || '').trim().slice(0, 32),
+        Math.max(0, Number(finalPrice) || 0),
         targetIsWishlist ? 0 : Math.max(0, Number(wear_count) || 0),
         resolvedStatus,
         savedUrl,
         resolvedNotes,
-        String(fabric || 'cotton').trim().slice(0, 48),
+        String(finalFabric || 'cotton').trim().slice(0, 48),
         slot_key || spec.slotKey,
         base_glb || spec.baseGlb,
         physics_preset || spec.physicsPreset,
@@ -4787,24 +5055,28 @@ export function createApiRouter(options = {}) {
         bagSpec.isBag ? bagSpec.bag_carry_style : null,
         savedBackUrl,
         savedOriginalFrontUrl,
-        String(fit || '').trim().slice(0, 32),
-        String(texture_feel || '').trim().slice(0, 32),
-        String(material_composition || '').trim().slice(0, 140),
-        String(thickness || 'medium').trim().slice(0, 24),
-        String(style_mood || 'minimal').trim().slice(0, 32),
+        String(finalFit || '').trim().slice(0, 32),
+        String(finalTextureFeel || '').trim().slice(0, 32),
+        String(finalComposition || '').trim().slice(0, 140),
+        String(finalThickness || 'medium').trim().slice(0, 24),
+        String(finalStyleMood || 'minimal').trim().slice(0, 32),
         String(purchase_date || '').trim().slice(0, 20),
-        String(purchase_store || '').trim().slice(0, 80),
-        String(product_code || '').trim().slice(0, 64),
-        String(care_tip || '').trim().slice(0, 240),
+        String(finalPurchaseStore || '').trim().slice(0, 80),
+        String(finalProductCode || '').trim().slice(0, 64),
+        String(finalCareTip || '').trim().slice(0, 240),
         String(fit_note || '').trim().slice(0, 300),
         JSON.stringify(cleanDetails),
-        sanitizeSafeHttpsUrl(official_source_url),
-        String(cutout_source || 'local').trim().slice(0, 32),
+        sanitizeSafeHttpsUrl(finalOfficialSourceUrl),
+        String(finalCutoutSource || 'local').trim().slice(0, 32),
         resolvedOwnerUserId,
         resolvedOwnershipScope,
         req.user.defaultCloset || targetCloset,
         resolvedWishlistUrl,
-        resolvedWishlistPriority
+        resolvedWishlistPriority,
+        finalAcquisitionType,
+        finalOfficialLocked,
+        finalBarcode,
+        finalOfficialMeasurementsJson
       );
 
     const created = await db
@@ -4831,6 +5103,17 @@ export function createApiRouter(options = {}) {
     }
 
     const body = req.body || {};
+    const isOfficialLocked = Number(existing.official_locked || 0) === 1;
+    if (isOfficialLocked) {
+      const violations = detectOfficialLockedPatchViolations(existing, body);
+      if (violations.length > 0) {
+        return res.status(403).json({
+          error: '공식 정보로 등록된 항목은 수정할 수 없어요. 개인 메모와 구매 정보만 바꿀 수 있어요.',
+          code: 'OFFICIAL_LOCKED_FIELD',
+          lockedFields: violations,
+        });
+      }
+    }
     const defaultSubMap = {
       top: 'knit',
       bottom: 'slacks',
@@ -4951,15 +5234,21 @@ export function createApiRouter(options = {}) {
         ? normalizeWishlistPriority(body.wishlist_priority, existing.wishlist_priority || 'medium')
         : existing.wishlist_priority || 'medium';
 
-    const nextBagSpec = inferBagCarrySpec({
-      name: nextName,
-      category: nextCategory,
-      subcategory: nextSubcategory,
-      notes: nextNotes,
-      has_strap: body.has_strap !== undefined ? body.has_strap : existing.has_strap,
-      bag_carry_style:
-        body.bag_carry_style !== undefined ? body.bag_carry_style : existing.bag_carry_style,
-    });
+    const nextBagSpec = isOfficialLocked
+      ? {
+          isBag: existing.has_strap !== null || existing.bag_carry_style !== null,
+          has_strap: Boolean(existing.has_strap),
+          bag_carry_style: existing.bag_carry_style || null,
+        }
+      : inferBagCarrySpec({
+          name: nextName,
+          category: nextCategory,
+          subcategory: nextSubcategory,
+          notes: nextNotes,
+          has_strap: body.has_strap !== undefined ? body.has_strap : existing.has_strap,
+          bag_carry_style:
+            body.bag_carry_style !== undefined ? body.bag_carry_style : existing.bag_carry_style,
+        });
 
     await db
       .prepare(`

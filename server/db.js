@@ -1199,6 +1199,10 @@ export async function initDb() {
       garment_details_json TEXT DEFAULT '{}',
       official_source_url TEXT DEFAULT '',
       cutout_source TEXT DEFAULT 'local',
+      acquisition_type TEXT NOT NULL DEFAULT 'existing',
+      official_locked INTEGER NOT NULL DEFAULT 0,
+      barcode TEXT DEFAULT '',
+      official_measurements_json TEXT DEFAULT '{}',
       created_at TEXT NOT NULL DEFAULT (datetime('now'))
     );
 
@@ -1335,6 +1339,10 @@ export async function initDb() {
     "ALTER TABLE garments ADD COLUMN garment_details_json TEXT DEFAULT '{}'",
     "ALTER TABLE garments ADD COLUMN official_source_url TEXT DEFAULT ''",
     "ALTER TABLE garments ADD COLUMN cutout_source TEXT DEFAULT 'local'",
+    "ALTER TABLE garments ADD COLUMN acquisition_type TEXT NOT NULL DEFAULT 'existing'",
+    'ALTER TABLE garments ADD COLUMN official_locked INTEGER NOT NULL DEFAULT 0',
+    "ALTER TABLE garments ADD COLUMN barcode TEXT DEFAULT ''",
+    "ALTER TABLE garments ADD COLUMN official_measurements_json TEXT DEFAULT '{}'",
     "ALTER TABLE wear_logs ADD COLUMN status TEXT NOT NULL DEFAULT 'worn'",
     'ALTER TABLE newsletter_subscribers ADD COLUMN verified_at TEXT DEFAULT NULL',
     'ALTER TABLE newsletter_subscribers ADD COLUMN verification_code_hash TEXT DEFAULT NULL',

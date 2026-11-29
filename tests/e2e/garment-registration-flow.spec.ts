@@ -208,6 +208,10 @@ test.describe('Guided 2-Photo Garment Registration, Hybrid Cutout, Web Match & M
     });
     expect(sheetAlpha).toBeGreaterThanOrEqual(0.92);
 
+    // Choose "기존에 있던 옷 등록" from the 2-mode acquisition entry chooser
+    await expect(page.locator('[data-acq-entry-chooser="true"]')).toBeVisible();
+    await page.locator('[data-acq-entry="existing"]').click();
+
     // Step 0: Start CTA stays disabled until both Front and Back photos are chosen
     const startBtn = page.locator('.hig-capture-step button.hig-primary-cta-btn');
     await expect(startBtn).toBeDisabled();

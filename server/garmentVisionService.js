@@ -331,6 +331,16 @@ async function fetchVerifiedImageAsDataUrl(imageUrl) {
   };
 }
 
+export {
+  validateSafePublicHttpsUrl,
+  safeExternalFetch,
+  extractProductImageUrlsFromHtml,
+  fetchVerifiedImageAsDataUrl,
+  normalizeHex,
+  normalizeMaterial,
+  parseJsonLoose,
+};
+
 /**
  * 1) Multimodal Front + Back + Optional Neck/Care Tag Garment Analysis via Gemini 4 Hydrogen
  */

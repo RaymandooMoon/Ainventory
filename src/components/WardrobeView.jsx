@@ -827,12 +827,22 @@ export default function WardrobeView({
       <AddGarmentModal
         open={addModalOpen}
         activeCloset={targetAddClosetKey}
+        realClosetKey={activeCloset}
+        wishlistClosetKey={wishlistClosetKey}
         isWishlistMode={isWishlistMode}
         isSharedCloset={isSharedCloset}
         lang={lang}
         onClose={() => setAddModalOpen(false)}
-        onRegistered={(created) => {
-          onGarmentRegistered?.(created, isWishlistMode);
+        onRegistered={(created, savedToWishlist) => {
+          const isWish = Boolean(
+            savedToWishlist !== undefined ? savedToWishlist : created?.is_wishlist || isWishlistMode
+          );
+          onGarmentRegistered?.(created, isWish);
+          if (isWish && !isWishlistMode && wishlistClosetKey) {
+            onChangeWardrobeMode?.('wishlist');
+          } else if (!isWish && isWishlistMode) {
+            onChangeWardrobeMode?.('real');
+          }
         }}
         showToast={showToast}
       />
