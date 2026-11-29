@@ -1165,6 +1165,7 @@ export default function OutfitStudioView({
   onConsumePreEquipped,
   onClosetUpdated,
   onNavigateTab,
+  onRequestPremiumFeature,
   showToast,
 }) {
   const preEquipWishlistId = preEquippedGarment?.is_wishlist ? Number(preEquippedGarment.id) : null;
@@ -4436,15 +4437,30 @@ export default function OutfitStudioView({
             placeBackdrop={activePlaceBackdrop}
             onUpdatePlaceBackdropBlur={(blurPx) => handleUpdatePlaceBackdropPref({ blurPx })}
             placeMapAdjusterOpen={mapAdjusterOpen}
-            onTogglePlaceMapAdjuster={() => setMapAdjusterOpen((prev) => !prev)}
+            onTogglePlaceMapAdjuster={() => {
+              if (mapAdjusterOpen) {
+                setMapAdjusterOpen(false);
+                return;
+              }
+              if (onRequestPremiumFeature) {
+                onRequestPremiumFeature('place_backdrop', () => setMapAdjusterOpen(true));
+                return;
+              }
+              setMapAdjusterOpen(true);
+            }}
             onClosePlaceMapAdjuster={() => setMapAdjusterOpen(false)}
             onSelectPlaceMapSpot={handleSelectPlaceMapSpot}
             onChangePlaceBackdropHeading={handleChangePlaceBackdropHeading}
             onResetPlaceMapSpot={handleResetPlaceMapSpot}
             onOpenBackgroundPicker={() => {
               if (!guardUserPermission(user, 'btn:outfits:stage_bg')) return;
+              if (onRequestPremiumFeature) {
+                onRequestPremiumFeature('place_backdrop', () => setBgPickerOpen(true));
+                return;
+              }
               setBgPickerOpen(true);
             }}
+            onRequestPremiumFeature={onRequestPremiumFeature}
             onOpenMobileDrawer={() => setMobileSheetOpen(true)}
             mobileDrawerOpen={mobileSheetOpen}
             saggingFit={effectiveSaggingFit}

@@ -1327,6 +1327,33 @@ export async function handleStandaloneApiFallback(
     return { ok: true };
   }
 
+  if (pathname === '/auth/cbt-upgrade-premium' && method === 'POST') {
+    const activeUser = getActiveSessionUser();
+    if (!activeUser || activeUser.isSampleDemo) {
+      throw createHttpError('로그인이 필요합니다.', 401);
+    }
+    const alreadyPremium = Boolean(
+      activeUser.role === 'admin' ||
+        activeUser.isPremium ||
+        activeUser.subscriptionTier === 'premium'
+    );
+    const updatedUser = {
+      ...activeUser,
+      subscriptionTier: 'premium',
+      isPremium: true,
+      subscriptionSource: 'cbt_free',
+      premiumUpgradedAt: activeUser.premiumUpgradedAt || new Date().toISOString(),
+      cbtFreeUpgradeAvailable: true,
+    };
+    setActiveSessionUser(updatedUser);
+    return {
+      ok: true,
+      upgraded: !alreadyPremium,
+      alreadyPremium,
+      user: updatedUser,
+    };
+  }
+
   if (pathname === '/auth/password' && (method === 'POST' || method === 'PUT')) {
     const activeUser = getActiveSessionUser();
     if (!activeUser || activeUser.isSampleDemo) {

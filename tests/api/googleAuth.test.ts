@@ -13,9 +13,10 @@ delete process.env.VITE_GOOGLE_CLIENT_ID;
 delete process.env.GOOGLE_CLIENT_SECRET;
 delete process.env.OAUTH_STATE_SECRET;
 
-const [{ default: express }, { createApiRouter }, dbMod] = await Promise.all([
+const [{ default: express }, { createApiRouter }, { createVtonRouter }, dbMod] = await Promise.all([
   import('express'),
   import('../../server/api.js'),
+  import('../../server/vtonRouter.js'),
   import('../../server/db.js'),
 ]);
 
@@ -108,6 +109,7 @@ describe('Google OAuth 2.0 / OIDC (PKCE + ID Token + Account Linking) API Integr
   before(async () => {
     const app = express();
     app.disable('x-powered-by');
+    app.use('/api/vton', createVtonRouter());
     app.use(
       '/api',
       createApiRouter({
@@ -744,6 +746,63 @@ describe('Google OAuth 2.0 / OIDC (PKCE + ID Token + Account Linking) API Integr
     const cleanupBody = await cleanupRes.json();
     assert.equal(cleanupBody.removedCount, 6);
     assert.equal(cleanupBody.user.starterCapsuleCount, 0);
+
+    // 8. 360° turnaround requires Premium -> 403 PREMIUM_REQUIRED_360 for free users,
+    // and CBT free upgrade (POST /api/auth/cbt-upgrade-premium) unlocks it idempotently
+    assert.equal(cleanupBody.user.subscriptionTier, 'free');
+    assert.equal(cleanupBody.user.isPremium, false);
+    assert.equal(cleanupBody.user.cbtFreeUpgradeAvailable, true);
+
+    const blocked360Res = await fetch(`${baseUrl}/api/vton/synthesize`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Cookie: sessionCookie },
+      body: JSON.stringify({
+        turnaroundSheet: true,
+        turnaroundLayout: 'turnaround_4x2',
+        slots: { top: { name: '화이트 셔츠', category: 'top', color_name: '화이트' } },
+      }),
+    });
+    assert.equal(blocked360Res.status, 403);
+    const blocked360Body = await blocked360Res.json();
+    assert.equal(blocked360Body.code, 'PREMIUM_REQUIRED_360');
+    assert.equal(blocked360Body.cbtFreeUpgradeAvailable, true);
+
+    const upgradeRes = await fetch(`${baseUrl}/api/auth/cbt-upgrade-premium`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Cookie: sessionCookie },
+      body: JSON.stringify({}),
+    });
+    assert.equal(upgradeRes.status, 200);
+    const upgradeBody = await upgradeRes.json();
+    assert.equal(upgradeBody.ok, true);
+    assert.equal(upgradeBody.upgraded, true);
+    assert.equal(upgradeBody.alreadyPremium, false);
+    assert.equal(upgradeBody.user.subscriptionTier, 'premium');
+    assert.equal(upgradeBody.user.isPremium, true);
+    assert.equal(upgradeBody.user.subscriptionSource, 'cbt_free');
+
+    // Second CBT upgrade call is idempotent
+    const upgradeAgainRes = await fetch(`${baseUrl}/api/auth/cbt-upgrade-premium`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Cookie: sessionCookie },
+      body: JSON.stringify({}),
+    });
+    assert.equal(upgradeAgainRes.status, 200);
+    const upgradeAgainBody = await upgradeAgainRes.json();
+    assert.equal(upgradeAgainBody.upgraded, false);
+    assert.equal(upgradeAgainBody.alreadyPremium, true);
+
+    // After premium upgrade, 360° request is NO LONGER blocked by 403 PREMIUM_REQUIRED_360
+    const unlocked360Res = await fetch(`${baseUrl}/api/vton/synthesize`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Cookie: sessionCookie },
+      body: JSON.stringify({
+        turnaroundSheet: true,
+        turnaroundLayout: 'turnaround_4x2',
+        slots: { top: { name: '화이트 셔츠', category: 'top', color_name: '화이트' } },
+      }),
+    });
+    assert.notEqual(unlocked360Res.status, 403);
 
     mockPeopleProfile = { gender: null, age: null, ageGroup: null };
   });

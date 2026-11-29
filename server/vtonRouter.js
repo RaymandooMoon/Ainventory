@@ -130,7 +130,9 @@ async function requireVtonSessionOrSample(req, res, next) {
              u.personal_color,
              u.skin_tone_hex,
              u.body_shape,
-             u.handedness
+             u.handedness,
+             u.subscription_tier,
+             u.subscription_source
            FROM sessions s
            JOIN users u ON u.id = s.user_id
            WHERE s.token = ?`
@@ -464,6 +466,27 @@ export function createVtonRouter(options = {}) {
       isSampleGuest: req.vtonAuth.isSampleGuest,
       isAuthenticated: req.vtonAuth.isAuthenticated,
     };
+    const userRow = req.vtonAuth?.userRow || null;
+    const isAdminUser = req.vtonAuth?.roleCode === 'admin' || userRow?.role === 'admin';
+    const isPremiumMember =
+      isAdminUser || String(userRow?.subscription_tier || 'free').trim().toLowerCase() === 'premium';
+    const cbtFreeUpgradeAvailable = process.env.CBT_FREE_PREMIUM_UPGRADE !== '0';
+
+    if (
+      req.vtonSynthesisParams.turnaroundSheet &&
+      req.vtonAuth?.isAuthenticated &&
+      !req.vtonAuth?.isSampleGuest &&
+      !isPremiumMember
+    ) {
+      return res.status(403).json({
+        ok: false,
+        code: 'PREMIUM_REQUIRED_360',
+        error: '360° 전체 각도 피팅은 프리미엄 계정에서 이용할 수 있어요.',
+        subscriptionTier: 'free',
+        cbtFreeUpgradeAvailable,
+      });
+    }
+
     return next();
   }
 

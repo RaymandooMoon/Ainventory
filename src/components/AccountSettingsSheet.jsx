@@ -77,6 +77,7 @@ function AccountSettingsContent({
   onOpenSampleImport,
   onOpenAdminPage,
   onOpenMegascansLab,
+  onRequestPremiumFeature,
   onLogout,
   onAccountDeleted,
   onOpenLegalDoc,
@@ -449,10 +450,39 @@ function AccountSettingsContent({
               {lang === 'en'
                 ? user?.roleMeta?.nameEn || (isSiteDemo ? 'Site Demo Role' : user?.role || 'Member')
                 : user?.roleMeta?.nameKo || (isSiteDemo ? '사이트 데모 권한' : user?.role || '일반 회원')}
+              {user?.isPremium && !isSiteDemo ? (
+                <span
+                  style={{
+                    marginLeft: 6,
+                    padding: '2px 7px',
+                    borderRadius: 999,
+                    fontSize: 10.5,
+                    fontWeight: 700,
+                    background: theme === 'dark' ? '#f5f5f7' : '#1d1d1f',
+                    color: theme === 'dark' ? '#111113' : '#ffffff',
+                  }}
+                >
+                  {user?.subscriptionSource === 'cbt_free'
+                    ? tx(lang, '프리미엄 · CBT', 'Premium · CBT')
+                    : tx(lang, '프리미엄', 'Premium')}
+                </span>
+              ) : null}
             </div>
           </div>
           <BrandLogo effectiveTheme={theme} className="is-compact" alt="iNVTRY" />
         </div>
+        {!isSiteDemo && !user?.isPremium && onRequestPremiumFeature && (
+          <button
+            type="button"
+            className="hig-secondary-btn"
+            data-account-cbt-upgrade-btn="true"
+            style={{ width: '100%', marginTop: 12, justifyContent: 'space-between' }}
+            onClick={() => onRequestPremiumFeature('general')}
+          >
+            <span>{tx(lang, 'CBT 기간 프리미엄 무료 업그레이드', 'Upgrade to Premium free (CBT)')}</span>
+            <span style={{ fontSize: 11, fontWeight: 700 }}>{tx(lang, '무료', 'Free')}</span>
+          </button>
+        )}
         {isSiteDemo && (
           <div className="hig-caption" style={{ marginTop: 8, opacity: 0.85 }}>
             {tx(

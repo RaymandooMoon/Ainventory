@@ -127,9 +127,12 @@ describe('server/storageAdapter.js — Local Disk & GCS 3-Zone Adapter', () => {
     assert.equal(signedRequests.length, 1);
 
     await storage.putVtonCache('closet_g1-sheet.png', Buffer.from('png'));
+    const cachedBuf = await storage.getVtonCache('closet_g1-sheet.png');
+    assert.equal(cachedBuf?.toString('utf8'), 'png');
     const purged = await storage.deleteVtonCacheByOwnerPrefix('closet_g1');
     assert.equal(purged, 1);
     assert.equal(savedObjects.has('invtry-vton-scratch/vton-cache/closet_g1-sheet.png'), false);
+    assert.equal(await storage.getVtonCache('closet_g1-sheet.png'), null);
 
     await storage.deleteUpload('closet_g1-jacket.webp');
     assert.equal(savedObjects.has('invtry-user-private/uploads/closet_g1-jacket.webp'), false);

@@ -29,9 +29,18 @@ export default function StatsView({
   onToggleTheme,
   onOpenAccount,
   onSelectGarment,
+  onRequestPremiumFeature,
 }) {
   const handleGuardedSelectGarment = (garment) => {
     if (!guardUserPermission(user, 'btn:stats:detail')) return;
+    onSelectGarment?.(garment);
+  };
+  const handlePremiumSleeperSelect = (garment) => {
+    if (!guardUserPermission(user, 'btn:stats:detail')) return;
+    if (onRequestPremiumFeature) {
+      onRequestPremiumFeature('wardrobe_analytics', () => onSelectGarment?.(garment));
+      return;
+    }
     onSelectGarment?.(garment);
   };
   const [activeOutfitCount, setActiveOutfitCount] = useState(0);
@@ -217,7 +226,7 @@ export default function StatsView({
         <UnwornSleeperCard
           garments={garments}
           lang={lang}
-          onSelectGarment={handleGuardedSelectGarment}
+          onSelectGarment={handlePremiumSleeperSelect}
           bentoIndex={5}
         />
       </div>

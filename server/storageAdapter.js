@@ -179,6 +179,36 @@ export function createStorageAdapter({
       return { url: `/uploads/${filename}`, expiresInSec: clampedTtl, storage: 'local' };
     },
 
+    async getVtonCache(key) {
+      const safeKey = normalizeCacheKey(key);
+      if (!safeKey) return null;
+
+      if (cleanScratchBucket) {
+        try {
+          const client = await getStorageClient();
+          const file = client.bucket(cleanScratchBucket).file(`vton-cache/${safeKey}`);
+          const [exists] = await file.exists();
+          if (!exists) return null;
+          const [buf] = await file.download();
+          return Buffer.isBuffer(buf) ? buf : Buffer.from(buf);
+        } catch (err) {
+          if (err?.code === 404) return null;
+          return null;
+        }
+      }
+
+      if (!vtonCacheDir) return null;
+      const root = path.resolve(vtonCacheDir);
+      const target = path.resolve(root, safeKey);
+      if (!target.startsWith(`${root}${path.sep}`)) return null;
+      if (!fs.existsSync(target)) return null;
+      try {
+        return fs.readFileSync(target);
+      } catch {
+        return null;
+      }
+    },
+
     async putVtonCache(key, buffer, contentType = 'application/octet-stream') {
       const safeKey = normalizeCacheKey(key);
       if (!safeKey) throw new Error('Invalid VTON cache key');

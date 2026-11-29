@@ -580,5 +580,103 @@
         "title": "[Slide 15] Architecture Part 4 — 4중 보안 방어선 & 온디바이스 실증 (OLED Keynote)"
       }
     ]
+  },
+  "painpointsRedesignAB": {
+    "ir-pp-a-s04-overview": {
+      "id": "d0d0aa96b47d419ab9890a96b3fd71bb",
+      "sourceScreen": "projects/17500831115017553962/screens/d0d0aa96b47d419ab9890a96b3fd71bb",
+      "title": "[Slide 04] Problem — 옷장에서 매일 겪는 6가지 불편 (OLED Noir Keynote)",
+      "direction": "A",
+      "label": "A안 · Slide 04 (6가지 불편 전체 요약)",
+      "designSystem": "assets/343642396407500201",
+      "width": "2560",
+      "height": "2048",
+      "syncedAt": "2026-11-28T17:26:23.388591+00:00"
+    },
+    "ir-pp-a-s05-pp12": {
+      "id": "abc3674f107443938b15395adc1e2266",
+      "sourceScreen": "projects/17500831115017553962/screens/abc3674f107443938b15395adc1e2266",
+      "title": "[Slide 05] Problem — 매장 중복 구매와 온라인 반품 손실 (Keynote Infographic)",
+      "direction": "A",
+      "label": "A안 · Slide 05 (불편 01+02 · 아이콘·로고 카드형)",
+      "designSystem": "assets/343642396407500201",
+      "width": "2560",
+      "height": "2048",
+      "syncedAt": "2026-11-28T17:31:36.619849+00:00"
+    },
+    "ir-pp-a-s06-pp3": {
+      "id": "e825f9ef670c41499d7efb63688d5a5f",
+      "sourceScreen": "projects/17500831115017553962/screens/e825f9ef670c41499d7efb63688d5a5f",
+      "title": "[Slide 06] 기존 AI 피팅 앱의 한계 — 8대 브랜드 로고 카드 그리드 & 레이더 인포그래픽 (OLED Keynote)",
+      "direction": "A",
+      "label": "A안 · Slide 06 (불편 03 · 8개 앱 로고 매트릭스형)",
+      "designSystem": "assets/343642396407500201",
+      "width": "2560",
+      "height": "2048",
+      "syncedAt": "2026-11-28T17:26:23.388591+00:00"
+    },
+    "ir-pp-b-s04-overview": {
+      "id": "c38a4394aa4b4e1abb8670b3aec1e59e",
+      "sourceScreen": "projects/17500831115017553962/screens/c38a4394aa4b4e1abb8670b3aec1e59e",
+      "title": "[Slide 04] 옷장에서 매일 겪는 6가지 불편 (3x2 Infographic Poster Keynote)",
+      "direction": "B",
+      "label": "B안 · Slide 04 (초간결 인포그래픽 포스터형)",
+      "designSystem": "assets/343642396407500201",
+      "width": "2560",
+      "height": "2048",
+      "syncedAt": "2026-11-28T17:26:23.388591+00:00"
+    },
+    "ir-pp-b-s05-pp12": {
+      "id": "01877e15242f44249a7e67f926559f98",
+      "sourceScreen": "projects/17500831115017553962/screens/01877e15242f44249a7e67f926559f98",
+      "title": "[Slide 05] Problem — 매장 중복 구매와 온라인 반품 손실 (Standalone Keynote Infographic)",
+      "direction": "B",
+      "label": "B안 · Slide 05 (불편 01+02 · 대형 차트 + 2x2 로고 타일)",
+      "designSystem": "assets/343642396407500201",
+      "width": "2560",
+      "height": "2048",
+      "syncedAt": "2026-11-28T17:31:36.619849+00:00"
+    },
+    "ir-pp-b-s06-pp3": {
+      "id": "a4dae43afc624273a272c2a2eeb344cb",
+      "sourceScreen": "projects/17500831115017553962/screens/a4dae43afc624273a272c2a2eeb344cb",
+      "title": "[Slide 06] 기존 AI 피팅 앱 8종 다각도 지원 0개 (OLED Keynote)",
+      "direction": "B",
+      "label": "B안 · Slide 06 (불편 03 · 8각도 레이더 + 로고 월)",
+      "designSystem": "assets/343642396407500201",
+      "width": "2560",
+      "height": "2172",
+      "syncedAt": "2026-11-28T17:26:23.388591+00:00"
+    }
+  },
+  "updatedAt": "2026-11-28T17:31:36.619849+00:00",
+  "competitiveRebuildAB": {
+    "generatedAt": "2026-11-28T18:31:46.918288+00:00",
+    "designSystem": "assets/343642396407500201",
+    "status": "APPROVED_B_IMPLEMENTED",
+    "selectedDirection": "B",
+    "selectedScreenId": "10fc6c9cd74d4179abe31ba315290363",
+    "screens": [
+      {
+        "slug": "ir-comp-a-s17-vs-pp03",
+        "dir": "A",
+        "label": "A안 · 8각도 레이더 대비 + 5열 브랜드 로고 비교 매트릭스",
+        "screenId": "c6b9424607d94fac9bd3fa83f2535922",
+        "name": "projects/17500831115017553962/screens/c6b9424607d94fac9bd3fa83f2535922",
+        "title": "[Slide 17] Competitive Landscape — 기존 AI 피팅의 한계를 넘어선 올인원 옷장 (OLED Keynote)",
+        "width": "2560",
+        "height": "2048"
+      },
+      {
+        "slug": "ir-comp-b-s17-vs-pp03",
+        "dir": "B",
+        "label": "B안 · 2x2 시장 공백 맵 + Doppl 교훈(좌) × 5대 경쟁 우위 카드(우)",
+        "screenId": "10fc6c9cd74d4179abe31ba315290363",
+        "name": "projects/17500831115017553962/screens/10fc6c9cd74d4179abe31ba315290363",
+        "title": "[Slide 17] Competitive Landscape — 기존 피팅 앱의 한계와 iNVTRY 5대 우위 (OLED Keynote)",
+        "width": "2560",
+        "height": "2048"
+      }
+    ]
   }
 }

@@ -82,6 +82,7 @@ export default function CalendarView({
   onOpenAccount,
   refreshKey,
   onClosetUpdated,
+  onRequestPremiumFeature,
   showToast,
 }) {
   const [logs, setLogs] = useState([]);
@@ -411,7 +412,13 @@ export default function CalendarView({
             <button
               type="button"
               className="hig-circle-icon-btn is-subtle"
-              onClick={handleExportIcs}
+              onClick={() => {
+                if (onRequestPremiumFeature) {
+                  onRequestPremiumFeature('calendar_export', handleExportIcs);
+                  return;
+                }
+                handleExportIcs();
+              }}
               aria-label={tx(lang, '캘린더 내보내기', 'Export Calendar (.ics)')}
             >
               <Download size={18} />

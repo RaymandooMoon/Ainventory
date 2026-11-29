@@ -331,6 +331,7 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
   onChangePlaceBackdropHeading,
   onResetPlaceMapSpot,
   onOpenBackgroundPicker,
+  onRequestPremiumFeature,
   onOpenMobileDrawer,
   mobileDrawerOpen = false,
   lang,
@@ -466,6 +467,12 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
     [onViewAngleChange]
   );
 
+  const expanding360Ref = useRef(false);
+  const latestReadyTurnaroundCountRef = useRef(0);
+  const latestResolvedAiUrlRef = useRef(null);
+  const latestIsDemoAccountRef = useRef(false);
+  const triggerExpand360Ref = useRef(null);
+
   const handleSwipeRotate = useCallback(
     ({ stepSign, fastFlick, velocityPxPerMs, startOffsetDeg = 0 }) => {
       clearSpinTimers();
@@ -473,6 +480,21 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
       setIsScrubbingScroll(false);
       const sign = stepSign >= 0 ? 1 : -1;
       const startAngle = viewAngleRef.current;
+
+      // Fast 0° Front-First mode: swiping the mannequin prompts Premium/CBT or triggers on-demand 360°
+      if (
+        latestReadyTurnaroundCountRef.current <= 1 &&
+        !latestIsDemoAccountRef.current &&
+        Boolean(latestResolvedAiUrlRef.current)
+      ) {
+        angleScrollRef.current = 0;
+        setAngleScrollDeg(0);
+        setScrollResidualYawDeg(0);
+        commitAngleDeg(0);
+        triggerExpand360Ref.current?.(fastFlick ? 180 : sign * 90);
+        return;
+      }
+
       flashSwipeAngleBadge();
 
       const reducedMotion =
@@ -599,6 +621,22 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
     setIsScrubbingScroll(false);
     setAngularVelocityDegPerSec(0);
     const curScroll = angleScrollRef.current;
+
+    // Fast 0° Front-First mode: dragging away from 0° when only front is loaded prompts Premium/CBT or expands 360°
+    if (
+      Math.abs(curScroll) >= 24 &&
+      latestReadyTurnaroundCountRef.current <= 1 &&
+      !latestIsDemoAccountRef.current &&
+      Boolean(latestResolvedAiUrlRef.current)
+    ) {
+      angleScrollRef.current = 0;
+      setAngleScrollDeg(0);
+      setScrollResidualYawDeg(0);
+      commitAngleDeg(0);
+      triggerExpand360Ref.current?.(curScroll);
+      return;
+    }
+
     if (Math.abs(curScroll) >= 158) {
       const snappedEnd = curScroll < 0 ? -180 : 180;
       angleScrollRef.current = snappedEnd;
@@ -664,10 +702,19 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
     };
 
     inertiaRafRef.current = requestAnimationFrame(settleFrame);
-  }, [clearSpinTimers]);
+  }, [clearSpinTimers, commitAngleDeg]);
 
   const handleJumpAngleScroll = useCallback(
     (targetSignedDeg) => {
+      if (
+        Math.abs(targetSignedDeg) >= 20 &&
+        latestReadyTurnaroundCountRef.current <= 1 &&
+        !latestIsDemoAccountRef.current &&
+        Boolean(latestResolvedAiUrlRef.current)
+      ) {
+        triggerExpand360Ref.current?.(targetSignedDeg);
+        return;
+      }
       clearSpinTimers();
       isScrubbingScrollRef.current = false;
       setIsScrubbingScroll(false);
@@ -2219,7 +2266,8 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
             viewAngleDeg: 0,
             styleMode: liveSnap.styleMode,
             weather: liveSnap.weather,
-            turnaroundSheet: true,
+            turnaroundSheet: false,
+            frontOnlyFastMode: true,
             turnaroundLayout: 'turnaround_4x2',
             theme: liveSnap.resolvedTheme,
             legacyMode: liveSnap.rawLegacyMode,
@@ -2246,7 +2294,7 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
               flashJustLitAngle(payload.angleDeg);
               const readyLen = Array.isArray(payload.readyAngles) ? payload.readyAngles.length : 1;
               setReadyTurnaroundCount(readyLen);
-              const stillStreaming = readyLen < TURNAROUND_ANGLES.length;
+              const stillStreaming = false;
               setProgressiveBgAnglesLoading(stillStreaming);
 
               if (payload.isMasterAnchor) {
@@ -2280,7 +2328,11 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
         pendingWeatherApproveRef.current = null;
         pendingScenarioApproveRef.current = null;
         setProgressiveBgAnglesLoading(false);
-        setReadyTurnaroundCount(TURNAROUND_ANGLES.length);
+        const readySliceCount = Math.max(
+          1,
+          Object.keys(outcome.angleSlices || {}).length || (outcome.imageUrl ? 1 : 0)
+        );
+        setReadyTurnaroundCount(readySliceCount);
 
         if (outcome.ok && outcome.imageUrl) {
           completedProgressiveKeysRef.current.add(liveSnap.scenarioVtonKey);
@@ -2903,17 +2955,157 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
   );
   const effectiveOriginalModalOpen = Boolean(originalModalOpen && originalModalImageUrl);
 
-  const handleOpenOriginalImage = useCallback((e) => {
-    e.preventDefault();
-    e.stopPropagation();
-    triggerHaptic('selection');
-    setHistoryOpen(false);
-    setLookMenuOpen(false);
-    setDensityMenuOpen(false);
-    setRationaleOpen(false);
-    setOriginalModalZoomed(false);
-    setOriginalModalOpen(true);
-  }, []);
+  const expand360TurnaroundNow = useCallback(
+    async (targetSignedDeg = 180) => {
+      if (expanding360Ref.current) return;
+      const liveSnap = latestInputsRef.current;
+      if (!liveSnap || !liveSnap.slots || Object.values(liveSnap.slots).filter(Boolean).length === 0) {
+        return;
+      }
+      expanding360Ref.current = true;
+      setProgressiveBgAnglesLoading(true);
+      setStatusToast(
+        isEn
+          ? 'Generating 360° full angles...'
+          : '360° 전체 각도를 생성하고 있어요...'
+      );
+      const controller = new AbortController();
+      try {
+        const outcome = await synthesizeProgressiveMultiAngleVton(
+          {
+            slots: liveSnap.slots,
+            skinProfile: liveSnap.skinProfile,
+            bodySpec: liveSnap.bodySpec,
+            user: liveSnap.user,
+            avatarSpec: liveSnap.resolvedAvatarSpec,
+            avatarConfigHash: liveSnap.resolvedAvatarHash,
+            viewAngleDeg: 0,
+            styleMode: liveSnap.styleMode,
+            weather: liveSnap.weather,
+            turnaroundSheet: true,
+            frontOnlyFastMode: false,
+            turnaroundLayout: 'turnaround_4x2',
+            theme: liveSnap.resolvedTheme,
+            legacyMode: liveSnap.rawLegacyMode,
+            saggingFit: Boolean(liveSnap.saggingFit),
+            forceRefresh: false,
+            signal: controller.signal,
+          },
+          {
+            onAngleReady: (payload) => {
+              if (!payload?.imageUrl) return;
+              preloadImageUrls([payload.imageUrl]);
+              recordScenarioVtonSnapshot(
+                liveSnap.scenarioVtonKey,
+                payload.angleDeg,
+                payload.imageUrl,
+                payload.allSlices || null,
+                {
+                  frontOnlyDegraded: false,
+                  notificationPopup: null,
+                  sheetImageUrl: payload.sheetImageUrl || null,
+                }
+              );
+              flashJustLitAngle(payload.angleDeg);
+              const readyLen = Array.isArray(payload.readyAngles) ? payload.readyAngles.length : 1;
+              setReadyTurnaroundCount(readyLen);
+            },
+          }
+        );
+
+        if (outcome.ok && outcome.angleSlices && Object.keys(outcome.angleSlices).length > 1) {
+          preloadImageUrls(Object.values(outcome.angleSlices));
+          recordScenarioVtonSnapshot(
+            liveSnap.scenarioVtonKey,
+            0,
+            outcome.imageUrl || latestResolvedAiUrlRef.current,
+            outcome.angleSlices,
+            {
+              frontOnlyDegraded: false,
+              notificationPopup: null,
+              sheetImageUrl: outcome.sheetImageUrl || null,
+            }
+          );
+          setReadyTurnaroundCount(TURNAROUND_ANGLES.length);
+          latestReadyTurnaroundCountRef.current = TURNAROUND_ANGLES.length;
+          setStatusToast(null);
+          if (Math.abs(targetSignedDeg) >= 20) {
+            const nextScroll = resolveSignedAngleScrollState(targetSignedDeg);
+            angleScrollRef.current = nextScroll.clampedScrollDeg;
+            setAngleScrollDeg(nextScroll.clampedScrollDeg);
+            setScrollResidualYawDeg(0);
+            commitAngleDeg(nextScroll.angle360);
+            flashSwipeAngleBadge();
+          }
+        } else {
+          setStatusToast(
+            isEn
+              ? 'Could not generate 360° angles right now. Please try again.'
+              : '360° 각도를 불러오지 못했어요. 잠시 후 다시 시도해 주세요.'
+          );
+        }
+      } catch {
+        setStatusToast(
+          isEn
+            ? 'Could not generate 360° angles right now. Please try again.'
+            : '360° 각도를 불러오지 못했어요. 잠시 후 다시 시도해 주세요.'
+        );
+      } finally {
+        expanding360Ref.current = false;
+        setProgressiveBgAnglesLoading(false);
+      }
+    },
+    [
+      commitAngleDeg,
+      flashJustLitAngle,
+      flashSwipeAngleBadge,
+      isEn,
+      recordScenarioVtonSnapshot,
+    ]
+  );
+
+  const trigger360OrPrompt = useCallback(
+    (targetSignedDeg = 180) => {
+      if (expanding360Ref.current) {
+        setStatusToast(
+          isEn
+            ? 'Generating 360° full angles...'
+            : '360° 전체 각도를 생성하고 있어요...'
+        );
+        return;
+      }
+      if (onRequestPremiumFeature) {
+        onRequestPremiumFeature('turnaround_360', () => {
+          void expand360TurnaroundNow(targetSignedDeg);
+        });
+        return;
+      }
+      void expand360TurnaroundNow(targetSignedDeg);
+    },
+    [expand360TurnaroundNow, isEn, onRequestPremiumFeature]
+  );
+
+  const handleOpenOriginalImage = useCallback(
+    (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      triggerHaptic('selection');
+      const openModal = () => {
+        setHistoryOpen(false);
+        setLookMenuOpen(false);
+        setDensityMenuOpen(false);
+        setRationaleOpen(false);
+        setOriginalModalZoomed(false);
+        setOriginalModalOpen(true);
+      };
+      if (onRequestPremiumFeature) {
+        onRequestPremiumFeature('original_hd', openModal);
+        return;
+      }
+      openModal();
+    },
+    [onRequestPremiumFeature]
+  );
 
   const handleCloseOriginalModal = useCallback((e) => {
     e?.stopPropagation?.();
@@ -3001,6 +3193,13 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
     styleMode,
     vtonEffectiveWeather,
   ]);
+
+  useEffect(() => {
+    latestReadyTurnaroundCountRef.current = readyCanonicalAngles.length;
+    latestResolvedAiUrlRef.current = resolvedAiImageUrl || null;
+    latestIsDemoAccountRef.current = Boolean(isDemoAccount);
+    triggerExpand360Ref.current = trigger360OrPrompt;
+  }, [readyCanonicalAngles.length, resolvedAiImageUrl, isDemoAccount, trigger360OrPrompt]);
 
   const scrollbarLighting = useMemo(
     () => computeScrollbarLightingState(readyCanonicalAngles),
@@ -4869,21 +5068,50 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
             {isEn ? 'Back' : '뒷모습'}
           </button>
 
-          <button
-            type="button"
-            data-angle-center-reset="true"
-            data-angle-ready={scrollbarLighting.frontReady ? 'true' : 'false'}
-            className={`studio-angle-center-pill tabular-nums ${
-              viewAngleDeg === 0 && Math.abs(angleScrollDeg) <= 12 ? 'is-front' : ''
-            } ${scrollbarLighting.frontReady ? 'is-ready-lit' : ''} ${
-              justLitAngles.includes(0) ? 'is-just-lit' : ''
-            }`.trim()}
-            title={isEn ? 'Reset to 0° Front' : '0° 정면으로 이동'}
-            onPointerDown={() => triggerHaptic('selection')}
-            onClick={() => handleJumpAngleScroll(0)}
-          >
-            <span>{centerAngleReadout}</span>
-          </button>
+          <div style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+            <button
+              type="button"
+              data-angle-center-reset="true"
+              data-angle-ready={scrollbarLighting.frontReady ? 'true' : 'false'}
+              className={`studio-angle-center-pill tabular-nums ${
+                viewAngleDeg === 0 && Math.abs(angleScrollDeg) <= 12 ? 'is-front' : ''
+              } ${scrollbarLighting.frontReady ? 'is-ready-lit' : ''} ${
+                justLitAngles.includes(0) ? 'is-just-lit' : ''
+              }`.trim()}
+              title={isEn ? 'Reset to 0° Front' : '0° 정면으로 이동'}
+              onPointerDown={() => triggerHaptic('selection')}
+              onClick={() => handleJumpAngleScroll(0)}
+            >
+              <span>{centerAngleReadout}</span>
+            </button>
+
+            {readyCanonicalAngles.length <= 1 && !isDemoAccount && Boolean(resolvedAiImageUrl) && (
+              <button
+                type="button"
+                data-angle-360-trigger="true"
+                className="studio-angle-360-chip tabular-nums"
+                disabled={progressiveBgAnglesLoading}
+                title={isEn ? 'Generate 360° full angles' : '360° 전체 각도 보기'}
+                aria-label={isEn ? 'Generate 360° full angles' : '360° 전체 각도 보기'}
+                onPointerDown={() => triggerHaptic('selection')}
+                onClick={() => trigger360OrPrompt(180)}
+              >
+                <RefreshCw
+                  size={11}
+                  strokeWidth={2}
+                  className={progressiveBgAnglesLoading ? 'animate-spin' : ''}
+                  aria-hidden="true"
+                />
+                <span>
+                  {progressiveBgAnglesLoading
+                    ? isEn
+                      ? '360°...'
+                      : '360° 생성 중'
+                    : '360°'}
+                </span>
+              </button>
+            )}
+          </div>
 
           <button
             type="button"

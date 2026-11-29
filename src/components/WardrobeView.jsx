@@ -86,6 +86,7 @@ export default function WardrobeView({
   onOpenAccount,
   onSelectGarment,
   onGarmentRegistered,
+  onRequestPremiumFeature,
   showToast,
 }) {
   const [activeCategory, setActiveCategory] = useState('all');
@@ -364,6 +365,10 @@ export default function WardrobeView({
             onClick={() => {
               if (!guardUserPermission(user, 'btn:closet:laundry')) return;
               triggerHaptic('selection');
+              if (onRequestPremiumFeature) {
+                onRequestPremiumFeature('smart_care', () => setLaundryModalOpen(true));
+                return;
+              }
               setLaundryModalOpen(true);
             }}
           >

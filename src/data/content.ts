@@ -2754,7 +2754,7 @@ export const SITE_COPY: Readonly<Record<SiteLang, SiteCopy>> = {
           icon: 'cloudRain',
           code: 'PAIN 04',
           metric: '앱 4개 분산',
-          title: '날씨 · 장소(TPO)와 단절된 코디',
+          title: '날씨 · 장소와 따로 노는 코디',
           detail: '날씨, 지도, 옷장 앱을 따로 열어야 해 아침마다 옷 고르는 부담이 큽니다.',
         },
         {
