@@ -18,6 +18,7 @@ import {
   hasPermission,
 } from './rbac.js';
 import { getAuthorizedClosetsForUser } from './closetService.js';
+import { normalizeTopTuckMode } from '../src/shared/topTuckMode.js';
 
 const RATE_WINDOW_MS = 10 * 60 * 1000; // 10 minutes
 const MAX_SYNTHESES_PER_WINDOW = 360;
@@ -457,6 +458,12 @@ export function createVtonRouter(options = {}) {
           payload.sagging_fit ??
           rawClientProfile.saggingFit ??
           false
+      ),
+      topTuckMode: normalizeTopTuckMode(
+        payload.topTuckMode ??
+          payload.top_tuck_mode ??
+          rawClientProfile.topTuckMode ??
+          'auto'
       ),
       correctionHint:
         typeof payload.correctionHint === 'string'

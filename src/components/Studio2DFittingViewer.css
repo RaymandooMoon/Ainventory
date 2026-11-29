@@ -9766,6 +9766,26 @@ html[data-vibrancy-fallback='solid']
   cursor: wait;
 }
 
+.studio-vton-style-options-btn {
+  position: relative;
+  padding: 0;
+}
+
+.studio-vton-style-options-dot {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  width: 6px;
+  height: 6px;
+  border-radius: 999px;
+  background: currentColor;
+  box-shadow: 0 0 0 1.5px rgba(255, 255, 255, 0.85);
+}
+
+[data-stage-theme='dark'] .studio-vton-style-options-dot {
+  box-shadow: 0 0 0 1.5px rgba(24, 24, 27, 0.9);
+}
+
 /* In-Stage Bottom-Left Styling Density & Style Note ("코디안") Icon-Only Buttons & Glass Popovers */
 .studio-stage-inline-pill-stack {
   display: flex;

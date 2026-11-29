@@ -64,6 +64,8 @@ const Studio25DCanvas = memo(function Studio25DCanvas({
   onUserOrbit,
   gender,
   saggingFit = false,
+  topTuckMode = 'auto',
+  onTopTuckModeChange,
   stylingPref = null,
   onUpdateStylingPref,
   selectedPlace = null,
@@ -126,6 +128,8 @@ const Studio25DCanvas = memo(function Studio25DCanvas({
       onUserOrbit={onUserOrbit}
       gender={gender}
       saggingFit={saggingFit}
+      topTuckMode={topTuckMode}
+      onTopTuckModeChange={onTopTuckModeChange}
       stylingPref={stylingPref}
       onUpdateStylingPref={onUpdateStylingPref}
       selectedPlace={selectedPlace}

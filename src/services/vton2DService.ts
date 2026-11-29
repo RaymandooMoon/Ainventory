@@ -4,6 +4,11 @@ import {
   inferBagCarrySpec,
   resolveStudioSeedUrl,
 } from '../shared/garmentTaxonomy.js';
+import {
+  type TopTuckMode,
+  normalizeTopTuckMode,
+  resolveTopTuckHashToken,
+} from '../shared/topTuckMode.js';
 import { computeHeightAwareStageFraming } from '../utils/stageFramingEngine.ts';
 import {
   apiFetch,
@@ -189,6 +194,7 @@ export interface AiVtonSynthesisRequest extends GenderNeutralProfileInput {
   forceRefresh?: boolean;
   masterAnchorDataUrl?: string | null;
   saggingFit?: boolean;
+  topTuckMode?: TopTuckMode;
   correctionHint?: string | null;
   skipVisionQc?: boolean;
   signal?: AbortSignal;
@@ -1131,7 +1137,7 @@ export function computeOutfitComboId(
   // oxlint-disable-next-line typescript/no-explicit-any
   slots?: Record<string, any> | null,
   handedness?: unknown,
-  options?: { saggingFit?: boolean } | null
+  options?: { saggingFit?: boolean; topTuckMode?: TopTuckMode } | null
 ): {
   outfitComboId: string;
   equippedSlotKeys: string[];
@@ -1188,7 +1194,11 @@ export function computeOutfitComboId(
     .join('|');
   const handSig = hasBag && normalizedHand === 'left' ? `${baseSig}|hand:left` : baseSig;
   const sagSig = options?.saggingFit ? `${handSig}|sag:3` : handSig;
-  const rawSig = isUnderwearLookbook ? `${sagSig}|uwlb:2` : sagSig;
+  const tuckToken = resolveTopTuckHashToken(options?.topTuckMode, slots, {
+    saggingFit: Boolean(options?.saggingFit),
+  });
+  const tuckSig = tuckToken ? `${sagSig}|tuck:${tuckToken}` : sagSig;
+  const rawSig = isUnderwearLookbook ? `${tuckSig}|uwlb:2` : tuckSig;
 
   return {
     outfitComboId: `outfit_${fnvHashHex(rawSig)}`,
@@ -6301,7 +6311,7 @@ export async function synthesizeGeminiMultiAngleVton(
   const { outfitComboId, equippedSlotKeys, equippedGarments } = computeOutfitComboId(
     request.slots,
     profile.dominantHand,
-    { saggingFit: Boolean(request.saggingFit) }
+    { saggingFit: Boolean(request.saggingFit), topTuckMode: normalizeTopTuckMode(request.topTuckMode) }
   );
   const hasEquippedBag = equippedGarments.some(({ slotKey, garment }) =>
     isBagGarmentItem({
@@ -6609,6 +6619,7 @@ export async function synthesizeGeminiMultiAngleVton(
                   : {}),
                 weather: serializedWeatherPayload,
                 saggingFit: Boolean(request.saggingFit),
+                topTuckMode: normalizeTopTuckMode(request.topTuckMode),
                 profileKey: serverProfileConfig.profileKey,
                 handedness: effectiveProfile.dominantHand,
                 avatarSpec: effectiveProfile.avatarSpec,
@@ -6855,6 +6866,7 @@ export async function synthesizeGeminiMultiAngleVton(
                       turnaroundSheet: false,
                       weather: serializedWeatherPayload,
                       saggingFit: Boolean(request.saggingFit),
+                topTuckMode: normalizeTopTuckMode(request.topTuckMode),
                       profileKey: serverProfileConfig.profileKey,
                       handedness: effectiveProfile.dominantHand,
                       avatarSpec: effectiveProfile.avatarSpec,
@@ -7152,6 +7164,7 @@ export async function synthesizeGeminiMultiAngleVton(
                   turnaroundSheet: false,
                   weather: serializedWeatherPayload,
                   saggingFit: Boolean(request.saggingFit),
+                topTuckMode: normalizeTopTuckMode(request.topTuckMode),
                   profileKey: serverProfileConfig.profileKey,
                   handedness: effectiveProfile.dominantHand,
                   avatarSpec: effectiveProfile.avatarSpec,
@@ -7478,7 +7491,7 @@ export async function synthesizeProgressiveMultiAngleVton(
   const { outfitComboId, equippedSlotKeys, equippedGarments } = computeOutfitComboId(
     request.slots,
     profile.dominantHand,
-    { saggingFit: Boolean(request.saggingFit) }
+    { saggingFit: Boolean(request.saggingFit), topTuckMode: normalizeTopTuckMode(request.topTuckMode) }
   );
   const hasEquippedBag = equippedGarments.some(({ slotKey, garment }) =>
     isBagGarmentItem({
@@ -7695,6 +7708,7 @@ export async function synthesizeProgressiveMultiAngleVton(
           ...(singleOpts?.skipVisionQc ? { skipVisionQc: true } : {}),
           weather: serializedWeatherPayload,
           saggingFit: Boolean(request.saggingFit),
+                topTuckMode: normalizeTopTuckMode(request.topTuckMode),
           profileKey: serverProfileConfig.profileKey,
           handedness: activeAngleHandedness,
           avatarSpec: effectiveProfile.avatarSpec,
@@ -7834,6 +7848,7 @@ export async function synthesizeProgressiveMultiAngleVton(
           skipVisionQc: true,
           weather: serializedWeatherPayload,
           saggingFit: Boolean(request.saggingFit),
+                topTuckMode: normalizeTopTuckMode(request.topTuckMode),
           ...(request.correctionHint ? { correctionHint: String(request.correctionHint).trim().slice(0, 360) } : {}),
           profileKey: serverProfileConfig.profileKey,
           handedness: effectiveProfile.dominantHand,
@@ -8392,7 +8407,7 @@ export async function repairSingleVtonAngle(
   const { outfitComboId, equippedGarments } = computeOutfitComboId(
     request.slots,
     profile.dominantHand,
-    { saggingFit: Boolean(request.saggingFit) }
+    { saggingFit: Boolean(request.saggingFit), topTuckMode: normalizeTopTuckMode(request.topTuckMode) }
   );
   if (equippedGarments.length === 0) {
     return { ok: false, angleDeg: targetAngle, imageUrl: null, model: null, reason: 'empty_outfit' };
@@ -8451,6 +8466,7 @@ export async function repairSingleVtonAngle(
         skipVisionQc: true,
         weather: serializedWeatherPayload,
         saggingFit: Boolean(request.saggingFit),
+                topTuckMode: normalizeTopTuckMode(request.topTuckMode),
         ...(correctionHint.trim()
           ? { correctionHint: correctionHint.trim().slice(0, 360) }
           : {}),

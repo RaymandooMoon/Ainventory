@@ -97,6 +97,13 @@ import Studio25DCanvas from './Studio25DCanvas.jsx';
 import StudioWeatherAlertBanner from './StudioWeatherAlertBanner.jsx';
 import StudioUvSuggestionCard from './StudioUvSuggestionCard.jsx';
 import {
+  TOP_TUCK_MODES,
+  getTopTuckOptionMeta,
+  isTopTuckEligible,
+  normalizeTopTuckMode,
+  resolveEffectiveTopTuckMode,
+} from '../shared/topTuckMode.js';
+import {
   STYLING_PREF_EVENT,
   applyStylingDensityFilter,
   getStoredSelectedPlace,
@@ -1236,6 +1243,7 @@ export default function OutfitStudioView({
   const [manualRainUmbrellaCleared, setManualRainUmbrellaCleared] = useState(false);
   const [lookStyleConfig, setLookStyleConfig] = useState(() => readStoredLookStyleConfig());
   const [saggingFit, setSaggingFit] = useState(false);
+  const [topTuckMode, setTopTuckMode] = useState('auto');
   const [streetSaggingPrompt, setStreetSaggingPrompt] = useState(false);
   const [underwearSimModalOpen, setUnderwearSimModalOpen] = useState(false);
 
@@ -2542,6 +2550,14 @@ export default function OutfitStudioView({
     [slots.bottom]
   );
   const effectiveSaggingFit = isBottomSaggingEligible && saggingFit;
+  const topTuckEligible = useMemo(
+    () => isTopTuckEligible(slots, { saggingFit: effectiveSaggingFit }),
+    [slots, effectiveSaggingFit]
+  );
+  const effectiveTopTuckMode = useMemo(
+    () => resolveEffectiveTopTuckMode(topTuckMode, slots, { saggingFit: effectiveSaggingFit }),
+    [topTuckMode, slots, effectiveSaggingFit]
+  );
 
   const underwearInteraction = useMemo(() => {
     const outerTarget = slots.onepiece || slots.bottom || slots.top || null;
@@ -3433,8 +3449,37 @@ export default function OutfitStudioView({
     );
   }, [effectiveSaggingFit, slots.underwear, findPreferredHipHopUnderwear, garments, lang, showToast]);
 
+  const handleCycleTopTuckMode = useCallback(() => {
+    triggerHaptic('selection');
+    const currentIdx = TOP_TUCK_MODES.indexOf(effectiveTopTuckMode);
+    const nextMode = TOP_TUCK_MODES[(currentIdx + 1) % TOP_TUCK_MODES.length];
+    setTopTuckMode(nextMode);
+    if (nextMode === 'tuck_out') {
+      showToast?.(
+        tx(
+          lang,
+          '상의 빼입으로 바꿨어요. 다음 AI 피팅부터 반영됩니다.',
+          'Set top to untucked. Applies on your next AI Try-On.'
+        )
+      );
+    } else if (nextMode === 'tuck_in') {
+      showToast?.(
+        tx(
+          lang,
+          '상의 넣입으로 바꿨어요. 다음 AI 피팅부터 반영됩니다.',
+          'Set top to tucked in. Applies on your next AI Try-On.'
+        )
+      );
+    } else {
+      showToast?.(
+        tx(lang, '상의 연출을 자동으로 돌렸어요.', 'Top styling reset to auto.')
+      );
+    }
+  }, [effectiveTopTuckMode, lang, showToast]);
+
   const renderFitToolsMicroBar = () => {
-    if (!isBottomSaggingEligible && !underwearInteraction) return null;
+    if (!topTuckEligible && !isBottomSaggingEligible && !underwearInteraction) return null;
+    const activeTuckMeta = getTopTuckOptionMeta(effectiveTopTuckMode);
     const vplStatusLabel =
       underwearInteraction?.riskLevel === 'high'
         ? tx(lang, '비침·VPL 주의', 'VPL / Sheer')
@@ -3443,6 +3488,24 @@ export default function OutfitStudioView({
           : tx(lang, '비침·VPL 안정', 'VPL Clean');
     return (
       <div className="atelier-fit-micro-bar" data-fit-tools-micro-bar="true">
+        {topTuckEligible && (
+          <button
+            type="button"
+            data-top-tuck-micro-toggle="true"
+            data-top-tuck-mode={effectiveTopTuckMode}
+            aria-pressed={effectiveTopTuckMode !== 'auto'}
+            className={`atelier-fit-micro-btn ${effectiveTopTuckMode !== 'auto' ? 'is-active' : ''}`}
+            onClick={handleCycleTopTuckMode}
+          >
+            <span>
+              {tx(
+                lang,
+                `상의 · ${activeTuckMeta.shortKo}`,
+                `Top · ${activeTuckMeta.shortEn}`
+              )}
+            </span>
+          </button>
+        )}
         {isBottomSaggingEligible && (
           <button
             type="button"
@@ -4464,6 +4527,8 @@ export default function OutfitStudioView({
             onOpenMobileDrawer={() => setMobileSheetOpen(true)}
             mobileDrawerOpen={mobileSheetOpen}
             saggingFit={effectiveSaggingFit}
+            topTuckMode={effectiveTopTuckMode}
+            onTopTuckModeChange={(nextMode) => setTopTuckMode(normalizeTopTuckMode(nextMode))}
             stylingPref={stylingPref}
             onUpdateStylingPref={handleUpdateStylingPref}
             selectedPlace={selectedPlace}

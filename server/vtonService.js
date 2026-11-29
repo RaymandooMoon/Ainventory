@@ -29,6 +29,11 @@ import {
   classifyUnderwearProfile,
   evaluateUnderwearOuterInteraction,
 } from '../src/shared/underwearStylingEngine.js';
+import {
+  buildTopTuckPromptDirectives,
+  normalizeTopTuckMode,
+  resolveEffectiveTopTuckMode,
+} from '../src/shared/topTuckMode.js';
 
 export const VTON_MODE = '2d-vton';
 export const VTON_STYLE_PRESET = 'photorealistic';
@@ -1273,6 +1278,9 @@ export function normalizeVtonProfile(
     : 'single';
 
   const saggingFit = Boolean(extraOptions?.saggingFit ?? src.saggingFit ?? false);
+  const topTuckMode = normalizeTopTuckMode(
+    extraOptions?.topTuckMode ?? src.topTuckMode ?? 'auto'
+  );
 
   return {
     viewAngleDeg,
@@ -1281,6 +1289,7 @@ export function normalizeVtonProfile(
     turnaroundSheet,
     turnaroundLayout,
     saggingFit,
+    topTuckMode,
     avatarConfigHash: rawAvatarHash || null,
     gender,
     framePreset,
@@ -1616,12 +1625,19 @@ export function computeVtonHashes(normalizedProfile, resolvedSlots = {}) {
   );
   const isUnderwearLookbook = hasUnderwearSlots && !hasOuterClothingSlots;
 
+  const effectiveTopTuckMode = resolveEffectiveTopTuckMode(
+    normalizedProfile.topTuckMode,
+    resolvedSlots,
+    { saggingFit: Boolean(normalizedProfile.saggingFit) }
+  );
+
   const basePayload = {
     v: CACHE_SCHEMA_VERSION,
     styleMode,
     weatherKey,
     layoutKey,
     saggingFit: normalizedProfile.saggingFit ? 'v3-low-hip-baggy-sag' : false,
+    ...(effectiveTopTuckMode !== 'auto' ? { topTuckMode: effectiveTopTuckMode } : {}),
     underwearLookbook: isUnderwearLookbook ? 'v2-intimates-lookbook' : false,
     avatarConfigHash: normalizedProfile.avatarConfigHash || null,
     gender: normalizedProfile.gender || 'unisex',
@@ -2313,7 +2329,7 @@ function buildBaseModelParts(profile) {
   return parts;
 }
 
-function buildCompositeLookParts(profile, resolvedSlots) {
+export function buildCompositeLookParts(profile, resolvedSlots) {
   const equippedKeys = PROMPT_SLOT_ORDER.filter((slot) => Boolean(resolvedSlots[slot]));
   if (equippedKeys.length === 0) {
     return buildBaseModelParts(profile);
@@ -2380,6 +2396,12 @@ function buildCompositeLookParts(profile, resolvedSlots) {
     underwear: resolvedSlots.underwear || null,
   });
   const isSaggingActive = Boolean(precheckSaggingDirective);
+  const topTuckDirectives = buildTopTuckPromptDirectives(profile.topTuckMode, {
+    slots: resolvedSlots,
+    topItem: resolvedSlots.top || resolvedSlots.top_mid || null,
+    bottomItem: resolvedSlots.bottom || null,
+    saggingFit: isSaggingActive,
+  });
 
   if (!profile.turnaroundSheet && profile.masterAnchorPart && profile.viewAngleDeg !== 0) {
     const bagLockForAngle = hasEquippedBag
@@ -2390,6 +2412,7 @@ function buildCompositeLookParts(profile, resolvedSlots) {
         ? ` DEEP SAGGING REAR-VIEW CONTINUITY LOCK FOR ${canonicalBagAngle}°: Preserve the EXACT v3 hip-hop sagging silhouette from the front anchor — keep the normal-length top's rear bottom hem 100% FLAT, STRAIGHT, AND UNGATHERED at hip-bone/wrist level (never cropped up at ribs, never bunched/rolled), clearly expose the bright contrast elastic underwear waistband + tall 10–14cm upper boxer seat across the upper buttocks, drop the pants waistband LOW down at knuckle height across the LOWER BUTTOCKS, place the rear pockets conspicuously LOW near the upper hamstrings with a wide baggy drop-crotch hanging below the fingertips, and keep heavy stacked fabric folds pooling over the footwear heels.`
         : ` DEEP SAGGING ANGLE CONTINUITY LOCK FOR ${canonicalBagAngle}°: Keep the normal-length top's bottom hem 100% FLAT, STRAIGHT, AND UNGATHERED at hip-bone/wrist level (never cropped at stomach, never rolled/cinched), preserve the low-hip contrast elastic underwear waistband + tall 10–14cm exposed boxer body from wrist to knuckle level, deeply low-slung baggy pants waistband dropped down to knuckle/upper-thigh level, extreme deep drop-crotch hanging below fingertips near mid-thigh, wide slouchy baggy legs, and heavy ankle stacking over the footwear.`
       : '';
+    const topTuckAngleLock = topTuckDirectives ? ` ${topTuckDirectives.angleLock}` : '';
     const rearLockWarning = isSingleRearAngle
       ? ' ABSOLUTE REAR-VIEW ORIENTATION LOCK: The model MUST be turned STRICTLY AWAY from the camera showing ONLY the BACK of their head/hair, BACK of their coat/shoulders, and BACK of their trousers/heels. STRICTLY ZERO front face, ZERO eyes, ZERO nose/mouth facing camera, ZERO front shirt/chest buttons!'
       : canonicalBagAngle === 45 || canonicalBagAngle === 315
@@ -2397,7 +2420,7 @@ function buildCompositeLookParts(profile, resolvedSlots) {
         : '';
     parts.push({
       text: `[MASTER CHARACTER & OUTFIT ANCHOR — 0° FRONT VIEW ATTACHED IMMEDIATELY BELOW]:
-THIS ATTACHED IMAGE IS THE EXACT MASTER 0° FRONT CHARACTER & OUTFIT. Rotate THIS EXACT SAME person to the requested ${canonicalBagAngle}° camera angle while preserving 100% identical hairstyle/hair color, skin tone, body proportions, exact coat/top/bottom/shoes colors and fabric textures, and exact anatomical side/carry-style of every bag, watch, and accessory.${bagLockForAngle}${saggingAngleLock}${rearLockWarning}`,
+THIS ATTACHED IMAGE IS THE EXACT MASTER 0° FRONT CHARACTER & OUTFIT. Rotate THIS EXACT SAME person to the requested ${canonicalBagAngle}° camera angle while preserving 100% identical hairstyle/hair color, skin tone, body proportions, exact coat/top/bottom/shoes colors and fabric textures, and exact anatomical side/carry-style of every bag, watch, and accessory.${bagLockForAngle}${saggingAngleLock}${topTuckAngleLock}${rearLockWarning}`,
     });
     parts.push({
       inlineData: {
@@ -2631,6 +2654,9 @@ THIS ATTACHED IMAGE IS THE ALREADY-VERIFIED ${secLabel} VIEW OF THIS EXACT SAME 
   if (precheckSaggingDirective) {
     layeringRules.push(`- ${precheckSaggingDirective}`);
   }
+  if (topTuckDirectives) {
+    layeringRules.push(`- ${topTuckDirectives.globalRule}`);
+  }
 
   const outerForUnderwearCheck =
     resolvedSlots.onepiece || resolvedSlots.dress || resolvedSlots.bottom || resolvedSlots.top || null;
@@ -2680,6 +2706,14 @@ THIS ATTACHED IMAGE IS THE ALREADY-VERIFIED ${secLabel} VIEW OF THIS EXACT SAME 
         placementCue = `${placementCue} Keep front cleanly unbuttoned/open with flat straight ungathered vertical hems (NEVER bunched/cinched) so the low-hip exposed sagging underwear and deeply low-slung baggy pants remain clearly legible.`;
       } else if (slot === 'acc_belt') {
         placementCue = `threaded through the DEEPLY LOW-SLUNG sagged pants waistband down at knuckle / upper-thigh height (well below the exposed underwear — NEVER at the natural waist)`;
+      }
+    } else if (topTuckDirectives) {
+      if (slot === 'top' || slot === 'top_mid') {
+        placementCue = `${placementCue ? `${placementCue} ` : ''}${topTuckDirectives.topPlacementCue}`;
+      } else if (slot === 'bottom') {
+        placementCue = `${placementCue ? `${placementCue} ` : ''}${topTuckDirectives.bottomPlacementCue}`;
+      } else if (slot === 'outer' || slot === 'outer_mid') {
+        placementCue = `${placementCue ? `${placementCue} ` : ''}${topTuckDirectives.outerPlacementCue}`;
       }
     }
     const mirrorNote = item.bagAssetMirrored
@@ -2731,6 +2765,8 @@ THIS ATTACHED IMAGE IS THE ALREADY-VERIFIED ${secLabel} VIEW OF THIS EXACT SAME 
         }
       } else if (isSaggingActive && slot === 'top') {
         packshotDirective = `${specLine} Reproduce the exact ${item.fabric} texture, ${item.colorName} color, crewneck collar, and relaxed streetwear sleeves from the reference photo immediately below (${viewScopeText}), draping it as a FULL-LENGTH loose boxy streetwear top ending cleanly with a dead-flat straight horizontal hem at hip-bone/wrist height (NEVER cropped at ribs, NEVER bunched/tucked). Do NOT render any text or labels in the output image:`;
+      } else if (topTuckDirectives && (slot === 'top' || slot === 'top_mid')) {
+        packshotDirective = `${specLine} Reproduce the exact silhouette, ${item.fabric} texture, and ${item.colorName} color from the reference image immediately below (${viewScopeText}). ${topTuckDirectives.packshotTopHint} Do NOT render any text or labels in the output image:`;
       } else {
         packshotDirective = `${specLine} Reproduce the exact silhouette, ${item.fabric} texture, and ${item.colorName} color from the reference image immediately below (${viewScopeText}). Do NOT render any text or labels in the output image:`;
       }
@@ -3542,6 +3578,7 @@ export async function synthesizeVtonLook(params = {}) {
       secondaryAnchorAngleDeg:
         params.secondaryAnchorAngleDeg ?? rawProfile?.secondaryAnchorAngleDeg ?? null,
       saggingFit: Boolean(params.saggingFit ?? rawProfile?.saggingFit ?? false),
+      topTuckMode: normalizeTopTuckMode(params.topTuckMode ?? rawProfile?.topTuckMode ?? 'auto'),
       qcCorrectionHint: params.qcCorrectionHint ?? null,
     }
   );

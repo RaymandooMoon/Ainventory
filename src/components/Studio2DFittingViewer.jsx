@@ -18,6 +18,7 @@ import {
   Map as MapIcon,
   MapPin,
   RefreshCw,
+  Shirt,
   SlidersHorizontal,
   Snowflake,
   Sparkles,
@@ -122,8 +123,15 @@ import {
   scheduleAfterFirstPaint,
   staggeredImagePreload,
 } from '../utils/resourcePriority.ts';
+import {
+  getTopTuckOptionMeta,
+  isTopTuckEligible,
+  normalizeTopTuckMode,
+  resolveEffectiveTopTuckMode,
+} from '../shared/topTuckMode.js';
 import EditorialFlatLayBoard from './EditorialFlatLayBoard.jsx';
 import FittingAtelierBackdrop from './FittingAtelierBackdrop.tsx';
+import FittingStyleOptionsModal from './FittingStyleOptionsModal.jsx';
 import StageGroundDeck from './FittingWeatherGroundDeck.tsx';
 import StageStreetViewMapSheet from './StageStreetViewMapSheet.tsx';
 import StudioGarmentImage from './StudioGarmentImage.jsx';
@@ -336,6 +344,8 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
   mobileDrawerOpen = false,
   lang,
   saggingFit = false,
+  topTuckMode = 'auto',
+  onTopTuckModeChange,
   forceRefresh = false,
   forceRefreshNonce = 0,
   mode,
@@ -788,6 +798,9 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
   const [statusToast, setStatusToast] = useState(null);
   const [retryNonce, setRetryNonce] = useState(0);
   const [fixModalOpen, setFixModalOpen] = useState(false);
+  const [styleOptionsModalOpen, setStyleOptionsModalOpen] = useState(false);
+  const [styleModalContext, setStyleModalContext] = useState('generate');
+  const [localTopTuckMode, setLocalTopTuckMode] = useState(() => normalizeTopTuckMode(topTuckMode));
   const [fixPresetKeys, setFixPresetKeys] = useState(['coat_length']);
   const [fixCustomNote, setFixCustomNote] = useState('');
   const [isRepairingAngle, setIsRepairingAngle] = useState(false);
@@ -1155,12 +1168,20 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
       !rationaleOpen &&
       !originalModalOpen &&
       !fixModalOpen &&
+      !styleOptionsModalOpen &&
       !placeMapAdjusterOpen
     ) {
       return undefined;
     }
     const handleKeyDown = (ev) => {
       if (ev.key !== 'Escape' || ev.defaultPrevented) return;
+      if (styleOptionsModalOpen) {
+        ev.preventDefault();
+        ev.stopPropagation();
+        ev.stopImmediatePropagation?.();
+        setStyleOptionsModalOpen(false);
+        return;
+      }
       if (fixModalOpen) {
         ev.preventDefault();
         ev.stopPropagation();
@@ -1204,6 +1225,7 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
     rationaleOpen,
     originalModalOpen,
     fixModalOpen,
+    styleOptionsModalOpen,
     placeMapAdjusterOpen,
     onClosePlaceMapAdjuster,
   ]);
@@ -1336,10 +1358,29 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
   }, [vtonSlots]);
   const hasEquippedBag = Boolean(equippedBagEntry);
 
+  const controlledTopTuckMode = onTopTuckModeChange
+    ? normalizeTopTuckMode(topTuckMode)
+    : localTopTuckMode;
+  const topTuckEligible = useMemo(
+    () => isTopTuckEligible(vtonSlots, { saggingFit: Boolean(saggingFit) }),
+    [vtonSlots, saggingFit]
+  );
+  const effectiveTopTuckMode = useMemo(
+    () =>
+      resolveEffectiveTopTuckMode(controlledTopTuckMode, vtonSlots, {
+        saggingFit: Boolean(saggingFit),
+      }),
+    [controlledTopTuckMode, vtonSlots, saggingFit]
+  );
+
   const normalizedScenarioKey = scenarioKey || 'live';
   const { outfitComboId } = useMemo(
-    () => computeOutfitComboId(vtonSlots, activeHandedness, { saggingFit: Boolean(saggingFit) }),
-    [vtonSlots, activeHandedness, saggingFit]
+    () =>
+      computeOutfitComboId(vtonSlots, activeHandedness, {
+        saggingFit: Boolean(saggingFit),
+        topTuckMode: effectiveTopTuckMode,
+      }),
+    [vtonSlots, activeHandedness, saggingFit, effectiveTopTuckMode]
   );
   const scenarioVtonKey = `${normalizedScenarioKey}|${isStageOutdoor ? 'outdoor' : 'indoor'}|${outfitComboId}|${styleMode}|${resolvedAvatarHash}`;
 
@@ -1595,6 +1636,7 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
     resolvedTheme,
     rawLegacyMode,
     saggingFit: Boolean(saggingFit),
+    topTuckMode: effectiveTopTuckMode,
     forceRefresh,
     resolvedLang,
     onAiLookGenerated,
@@ -1621,6 +1663,7 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
       resolvedTheme,
       rawLegacyMode,
       saggingFit: Boolean(saggingFit),
+      topTuckMode: effectiveTopTuckMode,
       forceRefresh,
       resolvedLang,
       onAiLookGenerated,
@@ -2272,6 +2315,7 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
             theme: liveSnap.resolvedTheme,
             legacyMode: liveSnap.rawLegacyMode,
             saggingFit: Boolean(liveSnap.saggingFit),
+            topTuckMode: normalizeTopTuckMode(liveSnap.topTuckMode),
             correctionHint: pendingCorrectionHintRef.current || null,
             forceRefresh: isForceBypass,
             signal: controller.signal,
@@ -2469,6 +2513,41 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
     [equippedCount, clearFrontOnlyFallbackState, showToast]
   );
 
+  const runApprovedStagedSynthesis = useCallback(
+    ({ forceBypass = false } = {}) => {
+      if (!guardUserPermission(user, 'btn:outfits:ai_vton')) {
+        return;
+      }
+      if (equippedCount === 0) {
+        showToast('empty_outfit');
+        return;
+      }
+      if (forceBypass) {
+        delete scenarioVtonSnapshotsRef.current[scenarioVtonKey];
+        completedProgressiveKeysRef.current.delete(scenarioVtonKey);
+      }
+      configBlockedRef.current = false;
+      clearFirstLookCountdown();
+      userCanceledPreGenRef.current = false;
+      clearFrontOnlyFallbackState();
+      setPinnedHistoryItem(null);
+      setStagedNeedsApply(false);
+      setStatusToast(null);
+      userApprovedGenRef.current = true;
+      forceBypassCacheRef.current = Boolean(forceBypass);
+      setStageMode('ai-vton');
+      setRetryNonce((n) => n + 1);
+    },
+    [
+      user,
+      equippedCount,
+      scenarioVtonKey,
+      clearFirstLookCountdown,
+      clearFrontOnlyFallbackState,
+      showToast,
+    ]
+  );
+
   const handleApproveStagedSynthesis = useCallback(
     (e) => {
       e?.stopPropagation?.();
@@ -2479,19 +2558,57 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
         showToast('empty_outfit');
         return;
       }
-      configBlockedRef.current = false;
-      clearFirstLookCountdown();
-      userCanceledPreGenRef.current = false;
-      clearFrontOnlyFallbackState();
-      setPinnedHistoryItem(null);
-      setStagedNeedsApply(false);
-      setStatusToast(null);
-      userApprovedGenRef.current = true;
-      forceBypassCacheRef.current = false;
-      setStageMode('ai-vton');
-      setRetryNonce((n) => n + 1);
+      if (topTuckEligible) {
+        triggerHaptic('selection');
+        setHistoryOpen(false);
+        setLookMenuOpen(false);
+        setDensityMenuOpen(false);
+        setRationaleOpen(false);
+        setStyleModalContext('generate');
+        setStyleOptionsModalOpen(true);
+        return;
+      }
+      runApprovedStagedSynthesis({ forceBypass: false });
     },
-    [user, equippedCount, clearFirstLookCountdown, clearFrontOnlyFallbackState, showToast]
+    [user, equippedCount, topTuckEligible, runApprovedStagedSynthesis, showToast]
+  );
+
+  const handleOpenStyleOptionsModal = useCallback(
+    (e) => {
+      e?.stopPropagation?.();
+      if (!guardUserPermission(user, 'btn:outfits:ai_vton')) {
+        return;
+      }
+      if (equippedCount === 0) {
+        showToast('empty_outfit');
+        return;
+      }
+      triggerHaptic('selection');
+      setHistoryOpen(false);
+      setLookMenuOpen(false);
+      setDensityMenuOpen(false);
+      setRationaleOpen(false);
+      setStyleModalContext('restyle');
+      setStyleOptionsModalOpen(true);
+    },
+    [user, equippedCount, showToast]
+  );
+
+  const handleConfirmStyleOptions = useCallback(
+    (chosenMode) => {
+      const normalizedNext = normalizeTopTuckMode(chosenMode);
+      const isSameModeRestyle =
+        styleModalContext === 'restyle' && normalizedNext === effectiveTopTuckMode;
+      setStyleOptionsModalOpen(false);
+      setLocalTopTuckMode(normalizedNext);
+      onTopTuckModeChange?.(normalizedNext);
+      latestInputsRef.current = {
+        ...latestInputsRef.current,
+        topTuckMode: normalizedNext,
+      };
+      runApprovedStagedSynthesis({ forceBypass: isSameModeRestyle });
+    },
+    [styleModalContext, effectiveTopTuckMode, onTopTuckModeChange, runApprovedStagedSynthesis]
   );
 
   const handleRetryAiSynthesis = useCallback(
@@ -2616,6 +2733,7 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
             weather,
             theme: resolvedTheme,
             saggingFit: Boolean(saggingFit),
+            topTuckMode: effectiveTopTuckMode,
           },
           targetAngle,
           frontAnchorUrl,
@@ -2677,6 +2795,7 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
       weather,
       resolvedTheme,
       saggingFit,
+      effectiveTopTuckMode,
       buildCombinedFixDirective,
       recordScenarioVtonSnapshot,
       flashJustLitAngle,
@@ -2984,6 +3103,7 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
             theme: liveSnap.resolvedTheme,
             legacyMode: liveSnap.rawLegacyMode,
             saggingFit: Boolean(liveSnap.saggingFit),
+            topTuckMode: normalizeTopTuckMode(liveSnap.topTuckMode),
             forceRefresh: false,
             signal: controller.signal,
           },
@@ -3959,9 +4079,10 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
         </div>
       </div>
 
-      {/* Upper-Left Vertical Icon Stack: Original -> Map Spot Adjuster -> Fix */}
+      {/* Upper-Left Vertical Icon Stack: Original -> Map Spot Adjuster -> Fix -> Top Tuck Style */}
       {(showOriginalImageLink ||
-        (placeBackdrop?.active && typeof onTogglePlaceMapAdjuster === 'function')) && (
+        (placeBackdrop?.active && typeof onTogglePlaceMapAdjuster === 'function') ||
+        (topTuckEligible && Boolean(resolvedAiImageUrl))) && (
         <div
           className="studio-top-left-vton-utility-stack"
           data-top-left-vton-utility="true"
@@ -4053,6 +4174,34 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
               <Wrench size={15} strokeWidth={2.05} aria-hidden="true" />
             </button>
           )}
+
+          {topTuckEligible && (showOriginalImageLink || Boolean(resolvedAiImageUrl)) && (() => {
+            const activeTuckMeta = getTopTuckOptionMeta(effectiveTopTuckMode);
+            const tuckLabel = isEn
+              ? `Top styling (Current: ${activeTuckMeta.labelEn})`
+              : `상의 연출 설정 (현재: ${activeTuckMeta.labelKo})`;
+            return (
+              <button
+                type="button"
+                data-vton-style-options-trigger="true"
+                data-top-tuck-mode={effectiveTopTuckMode}
+                aria-haspopup="dialog"
+                aria-expanded={styleOptionsModalOpen}
+                aria-label={tuckLabel}
+                title={tuckLabel}
+                className={`studio-vton-original-link studio-vton-style-options-btn ${
+                  effectiveTopTuckMode !== 'auto' ? 'is-active' : ''
+                }`.trim()}
+                disabled={aiLoading || isRepairingAngle}
+                onClick={handleOpenStyleOptionsModal}
+              >
+                <Shirt size={15} strokeWidth={2.05} aria-hidden="true" />
+                {effectiveTopTuckMode !== 'auto' && (
+                  <span className="studio-vton-style-options-dot" aria-hidden="true" />
+                )}
+              </button>
+            );
+          })()}
         </div>
       )}
 
@@ -5470,6 +5619,17 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
           </div>,
           document.body
         )}
+      <FittingStyleOptionsModal
+        open={styleOptionsModalOpen && topTuckEligible}
+        lang={resolvedLang}
+        theme={resolvedTheme}
+        initialMode={effectiveTopTuckMode}
+        topGarment={vtonSlots?.top || vtonSlots?.top_mid || null}
+        bottomGarment={vtonSlots?.bottom || null}
+        isRegenerateContext={styleModalContext === 'restyle' && Boolean(resolvedAiImageUrl)}
+        onConfirm={handleConfirmStyleOptions}
+        onClose={() => setStyleOptionsModalOpen(false)}
+      />
     </div>
   );
 });
