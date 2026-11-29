@@ -1,14 +1,19 @@
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
 import { describe, it } from 'node:test';
+import { getNativeSeedHex } from '../../src/shared/garmentTaxonomy.js';
 import {
   INBODY_MATRIX_CELLS,
   classifyInBodyType,
   getRepresentativeMetricsForInBodyCell,
 } from '../../src/shared/inbodyBodyType.js';
 import {
+  STARTER_STYLE_PRESETS,
   computeOnboardingSummary,
   getDefaultBodyStatsForDemographic,
   normalizeOnboardingAgeGroup,
+  normalizeStarterStyleKey,
   selectStarterCapsule6,
 } from '../../src/shared/onboardingStarterCapsule.js';
 import {
@@ -93,28 +98,66 @@ describe('Onboarding 2.1 shared demographics, InBody 2D matrix, starter capsule,
     assert.ok(prompt.includes('Body Fat 12.5%'));
   });
 
-  it('curates 6 balanced starter capsule garments (1 outer, 2 top, 2 bottom, 1 shoes) with studio webp assets', () => {
-    for (const gender of ['male', 'female'] as const) {
-      for (const personalColor of ['spring_warm', 'summer_cool', 'autumn_warm', 'winter_cool']) {
-        const items = selectStarterCapsule6({ personalColor, gender, ageGroup: '30s' });
-        assert.equal(items.length, 6);
-        const counts = items.reduce<Record<string, number>>((acc, item) => {
-          acc[item.category] = (acc[item.category] || 0) + 1;
-          return acc;
-        }, {});
-        assert.equal(counts.outer, 1);
-        assert.equal(counts.top, 2);
-        assert.equal(counts.bottom, 2);
-        assert.equal(counts.shoes, 1);
-        for (const item of items) {
-          assert.ok(String(item.image_url).endsWith('.webp'));
-          if (gender === 'male') {
-            assert.ok(!String(item.subcategory).includes('skirt'));
-            assert.ok(!String(item.name).includes('스커트'));
+  it('curates 6 balanced high-res starter capsule garments across all 6 styles (Business Casual to Hip-Hop)', () => {
+    assert.equal(STARTER_STYLE_PRESETS.length, 6);
+    assert.equal(normalizeStarterStyleKey('hip-hop'), 'hiphop');
+    assert.equal(normalizeStarterStyleKey('street'), 'urban_street');
+    assert.equal(normalizeStarterStyleKey('formal'), 'formal_office');
+    assert.equal(normalizeStarterStyleKey('unknown_style'), 'business_casual');
+
+    const publicDir = path.resolve(process.cwd(), 'public');
+    for (const preset of STARTER_STYLE_PRESETS) {
+      for (const gender of ['male', 'female'] as const) {
+        for (const personalColor of ['spring_warm', 'summer_cool', 'autumn_warm', 'winter_cool']) {
+          const items = selectStarterCapsule6({
+            style: preset.key,
+            personalColor,
+            gender,
+            ageGroup: '30s',
+          });
+          assert.equal(items.length, 6, `${preset.key}/${gender}/${personalColor} must return 6 items`);
+          const counts = items.reduce<Record<string, number>>((acc, item) => {
+            acc[item.category] = (acc[item.category] || 0) + 1;
+            return acc;
+          }, {});
+          assert.equal(counts.outer, 1);
+          assert.equal(counts.top, 2);
+          assert.equal(counts.bottom, 2);
+          assert.equal(counts.shoes, 1);
+          for (const item of items) {
+            const imgUrl = String(item.image_url);
+            assert.ok(imgUrl.endsWith('.webp'), `Expected .webp for ${item.key}`);
+            assert.ok(!imgUrl.startsWith('/seed/s4-'), `Legacy low-res s4 asset disallowed: ${imgUrl}`);
+            assert.ok(
+              fs.existsSync(path.join(publicDir, imgUrl.replace(/^\//, ''))),
+              `Missing starter asset on disk: ${imgUrl}`
+            );
+            assert.ok(
+              Boolean(getNativeSeedHex(imgUrl)),
+              `Missing native hex registration in garmentTaxonomy for ${imgUrl}`
+            );
+            if (gender === 'male') {
+              assert.ok(!String(item.subcategory).includes('skirt'));
+              assert.ok(!String(item.name).includes('스커트'));
+            }
           }
         }
       }
     }
+
+    // Verify business_casual and hiphop return genuinely distinct wardrobes
+    const bizUrls = new Set(
+      selectStarterCapsule6({ style: 'business_casual', gender: 'male', personalColor: 'winter_cool' }).map(
+        (i) => i.image_url
+      )
+    );
+    const hiphopUrls = new Set(
+      selectStarterCapsule6({ style: 'hiphop', gender: 'male', personalColor: 'winter_cool' }).map(
+        (i) => i.image_url
+      )
+    );
+    const overlap = [...hiphopUrls].filter((u) => bizUrls.has(u));
+    assert.equal(overlap.length, 0);
   });
 
   it('resolves photo-first step order and wizard vs slim banner vs none presentation states accurately', () => {

@@ -9,6 +9,13 @@ import { apiFetch, isSiteDemoUser } from '../utils/api.ts';
 export type OnboardingStepKey = 'photo_capture' | 'identity_body' | 'closet_seed' | 'first_tryon';
 export type OnboardingStatus = 'not_started' | 'in_progress' | 'deferred' | 'completed';
 export type OnboardingPresentation = 'none' | 'wizard' | 'banner';
+export type StarterStyleKey =
+  | 'business_casual'
+  | 'formal_office'
+  | 'minimal_daily'
+  | 'relaxed_casual'
+  | 'urban_street'
+  | 'hiphop';
 
 export type StarterCapsulePreviewItem = ReturnType<typeof selectStarterCapsule6>[number];
 
@@ -63,8 +70,10 @@ export interface OnboardingUserResponse {
 
 export interface StarterCapsuleImportResponse {
   ok?: boolean;
+  style?: StarterStyleKey;
   count?: number;
   insertedCount?: number;
+  replacedCount?: number;
   garments?: GarmentRecord[];
   user?: UserProfile;
 }
@@ -182,6 +191,7 @@ export async function importOnboardingStarterCapsule(params?: {
   personalColor?: string;
   gender?: string;
   ageGroup?: string;
+  style?: StarterStyleKey;
 }): Promise<StarterCapsuleImportResponse> {
   return apiFetch<StarterCapsuleImportResponse>('/auth/onboarding/starter-capsule', {
     method: 'POST',
@@ -209,4 +219,20 @@ export async function resetOnboardingFlow(): Promise<OnboardingUserResponse> {
     method: 'POST',
     body: JSON.stringify({}),
   });
+}
+
+export function formatStarterSlotLabel(category: string, lang: string): string {
+  const isEn = lang === 'en';
+  switch (category) {
+    case 'outer':
+      return isEn ? 'Outer' : '아우터';
+    case 'top':
+      return isEn ? 'Top' : '상의';
+    case 'bottom':
+      return isEn ? 'Bottom' : '하의';
+    case 'shoes':
+      return isEn ? 'Shoes' : '신발';
+    default:
+      return category;
+  }
 }

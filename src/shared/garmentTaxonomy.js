@@ -25,6 +25,10 @@ import {
   SEASONAL_120_CATALOG,
   SEASONAL_120_NATIVE_HEX_MAP,
 } from './seasonal120Catalog.js';
+import {
+  STARTER_HD_GARMENTS,
+  STARTER_HD_NATIVE_HEX_MAP,
+} from './starterStyleCatalog.js';
 
 export {
   ACCESSORY_JEWELRY_BY_SUBCATEGORY,
@@ -40,6 +44,8 @@ export {
   SEASONAL_120_BY_SEASON,
   SEASONAL_120_CATALOG,
   SEASONAL_120_NATIVE_HEX_MAP,
+  STARTER_HD_GARMENTS,
+  STARTER_HD_NATIVE_HEX_MAP,
 };
 
 export const WEAR_SLOTS_11 = [
@@ -532,6 +538,7 @@ const RAW_NATIVE_SEED_HEX = {
   ...ACCESSORY_JEWELRY_NATIVE_HEX_MAP,
   ...LAYERED_10_NATIVE_HEX_MAP,
   ...LUXURY_STREET_NATIVE_HEX_MAP,
+  ...STARTER_HD_NATIVE_HEX_MAP,
 };
 
 export function upgradeStudioSeedToWebp(url) {

@@ -268,7 +268,7 @@ function encodeCanvasObjectUrl(canvas) {
 }
 
 function getGarmentTintedPackshot(srcUrl, targetHex, shouldTint = true, subcategory = '') {
-  const key = `v4|${srcUrl}|${shouldTint ? (targetHex || '').toUpperCase() : 'RAW_CUTOUT'}`;
+  const key = `v5|${srcUrl}|${shouldTint ? (targetHex || '').toUpperCase() : 'RAW_CUTOUT'}`;
   const cached = readLruCachedUrl(key);
   if (cached) {
     return Promise.resolve(cached);
@@ -288,7 +288,7 @@ function getGarmentTintedPackshot(srcUrl, targetHex, shouldTint = true, subcateg
       enqueuePackshotWork(async () => {
         let canvas = null;
         try {
-          const maxSide = 280;
+          const maxSide = 560;
           const scale = Math.min(
             1,
             maxSide / Math.max(img.naturalWidth || 1, img.naturalHeight || 1)
@@ -563,13 +563,15 @@ function getGarmentTintedPackshot(srcUrl, targetHex, shouldTint = true, subcateg
           const meanFgLum = Math.max(42, Math.min(215, fgLumSum / fgWeightSum));
           const tgt = hexToRgb(targetHex);
           const tgtLum = 0.299 * tgt.r + 0.587 * tgt.g + 0.114 * tgt.b;
+          const isVeryLightTarget = tgtLum > 215;
           const specStart = preserveDial ? 182 : 208;
           const specEnd = preserveDial ? 216 : 242;
           const specStrength = preserveDial ? 0.96 : 0.78;
-          const exp = tgtLum < 45 ? 0.76 : 0.92;
+          const exp = tgtLum < 45 ? 0.76 : isVeryLightTarget ? 1.12 : 0.92;
           const shadeLut = new Float32Array(256);
           for (let l = 0; l < 256; l++) {
-            shadeLut[l] = Math.pow(Math.min(2.2, Math.max(0.12, l / meanFgLum)), exp);
+            const ratio = Math.min(isVeryLightTarget ? 1.12 : 2.2, Math.max(0.12, l / meanFgLum));
+            shadeLut[l] = Math.pow(ratio, exp);
           }
 
           for (let p = 0; p < nPx; p++) {
@@ -587,11 +589,15 @@ function getGarmentTintedPackshot(srcUrl, targetHex, shouldTint = true, subcateg
             const blend = m * (1 - metalSpecularProtect) * 0.88;
             const shadeRatio = shadeLut[Math.min(255, Math.max(0, lum | 0))];
             const darkSheen = tgtLum < 42 ? Math.max(0, (lum - meanFgLum * 0.92) * 0.24) : 0;
-            const specLift = Math.max(0, (lum - meanFgLum * 1.18) * 0.28) + darkSheen;
+            const highlightBoost = isVeryLightTarget
+              ? Math.max(0, (lum - meanFgLum * 1.24) * 0.08)
+              : Math.max(0, (lum - meanFgLum * 1.18) * 0.28);
+            const specLift = highlightBoost + darkSheen;
+            const channelCap = isVeryLightTarget ? 250 : 255;
 
-            const nr = Math.min(255, Math.max(0, tgt.r * shadeRatio + specLift));
-            const ng = Math.min(255, Math.max(0, tgt.g * shadeRatio + specLift));
-            const nb = Math.min(255, Math.max(0, tgt.b * shadeRatio + specLift));
+            const nr = Math.min(channelCap, Math.max(0, tgt.r * shadeRatio + specLift));
+            const ng = Math.min(channelCap, Math.max(0, tgt.g * shadeRatio + specLift));
+            const nb = Math.min(channelCap, Math.max(0, tgt.b * shadeRatio + specLift));
 
             d[i] = Math.round(r * (1 - blend) + nr * blend);
             d[i + 1] = Math.round(g * (1 - blend) + ng * blend);
@@ -705,12 +711,13 @@ const StudioGarmentImage = memo(function StudioGarmentImage({
     return true;
   }, [resolvedSrc, targetHex, isTintableCatalogSeed]);
 
-  // All `/seed/{studio,layer,s4,s5,st,cyber}-*.webp` files have pre-baked VP8X RGBA alpha; `.jpg`, `.png`,
-  // `store-*.jpg`, and user uploads run Canvas RGBA background removal!
+  // All `/seed/{starter,studio,layer,s4,s5,st,cyber}-*.webp` files have pre-baked VP8X RGBA alpha;
+  // `.jpg`, `.png`, `store-*.jpg`, and user uploads run Canvas RGBA background removal.
   const isKnownPreBakedStudioWebp =
     isTintableCatalogSeed &&
     resolvedSrc.endsWith('.webp') &&
-    (resolvedSrc.startsWith('/seed/studio-') ||
+    (resolvedSrc.startsWith('/seed/starter-') ||
+      resolvedSrc.startsWith('/seed/studio-') ||
       resolvedSrc.startsWith('/seed/layer-') ||
       resolvedSrc.startsWith('/seed/s4-') ||
       resolvedSrc.startsWith('/seed/s5-') ||
@@ -719,7 +726,7 @@ const StudioGarmentImage = memo(function StudioGarmentImage({
   const needsCanvasProcessing =
     isCutoutEligibleSource && (!isKnownPreBakedStudioWebp || shouldTintSeed);
 
-  const cacheKey = `v4|${resolvedSrc}|${shouldTintSeed ? targetHex.toUpperCase() : 'RAW_CUTOUT'}`;
+  const cacheKey = `v5|${resolvedSrc}|${shouldTintSeed ? targetHex.toUpperCase() : 'RAW_CUTOUT'}`;
 
   const imagePriorityProps = resolveImageLoadingProps({ eager, priority: fetchPriority });
   const containerRef = useRef(null);

@@ -6,8 +6,10 @@ import {
 import {
   STARTER_CAPSULE_NOTE_TAG,
   getDefaultBodyStatsForDemographic,
+  getStarterStyleMeta,
   normalizeOnboardingAgeGroup,
   normalizeOnboardingStepKey,
+  normalizeStarterStyleKey,
   parseOnboardingStepsJson,
   selectStarterCapsule6,
 } from '../src/shared/onboardingStarterCapsule.js';
@@ -444,19 +446,26 @@ export function mountOnboardingRoutes(
     }
   );
 
-  // 2. Preview Personalized 6-Piece Starter Capsule
+  // 2. Preview Personalized 6-Piece Starter Capsule (supports style presets)
   router.get('/auth/onboarding/starter-capsule', requireStrictUserAuth, async (req, res) => {
     const userRow = (await db.prepare('SELECT * FROM users WHERE id = ?').get(req.user.id)) || {};
+    const prevSteps = parseOnboardingStepsJson(userRow.onboarding_steps_json);
     const personalColor = String(
       req.query?.personalColor || userRow.personal_color || 'autumn_warm'
     ).trim();
     const gender = normalizeBinaryGender(req.query?.gender || userRow.gender) || 'male';
     const ageGroup =
       normalizeOnboardingAgeGroup(req.query?.ageGroup || userRow.age_group, userRow.age) || '30s';
+    const style = normalizeStarterStyleKey(
+      req.query?.style || req.query?.starterStyle || prevSteps.starter_style
+    );
+    const styleMeta = getStarterStyleMeta(style);
 
-    const items = selectStarterCapsule6({ personalColor, gender, ageGroup });
+    const items = selectStarterCapsule6({ style, personalColor, gender, ageGroup });
     return res.json({
       ok: true,
+      style,
+      styleMeta,
       personalColor,
       gender,
       ageGroup,
@@ -464,7 +473,7 @@ export function mountOnboardingRoutes(
     });
   });
 
-  // 3. Import Personalized 6-Piece Starter Capsule (idempotent, tagged for 1-tap cleanup)
+  // 3. Import Personalized 6-Piece Starter Capsule (style-aware, idempotent, tagged for 1-tap cleanup)
   router.post(
     '/auth/onboarding/starter-capsule',
     requireStrictUserAuth,
@@ -479,6 +488,7 @@ export function mountOnboardingRoutes(
 
       const result = await db.transaction(async () => {
         const userRow = (await db.prepare('SELECT * FROM users WHERE id = ?').get(req.user.id)) || {};
+        const prevSteps = parseOnboardingStepsJson(userRow.onboarding_steps_json);
         const personalColor = String(
           body.personalColor || body.personal_color || userRow.personal_color || 'autumn_warm'
         ).trim();
@@ -489,21 +499,27 @@ export function mountOnboardingRoutes(
             body.ageGroup || body.age_group || userRow.age_group,
             userRow.age
           ) || '30s';
+        const style = normalizeStarterStyleKey(
+          body.style || body.starterStyle || body.starter_style || prevSteps.starter_style
+        );
+        const styleMeta = getStarterStyleMeta(style);
 
-        const curated = selectStarterCapsule6({ personalColor, gender, ageGroup });
+        const curated = selectStarterCapsule6({ style, personalColor, gender, ageGroup });
+        const curatedUrlSet = new Set(curated.map((item) => item.image_url));
         const existingRows = await db
-          .prepare('SELECT image_url FROM garments WHERE closet_owner = ?')
+          .prepare('SELECT id, image_url, notes FROM garments WHERE closet_owner = ?')
           .all(closetOwner);
         const existingUrls = new Set(existingRows.map((r) => String(r.image_url || '')));
 
         const mergedSteps = {
-          ...parseOnboardingStepsJson(userRow.onboarding_steps_json),
+          ...prevSteps,
           closet_seed: 'capsule',
+          starter_style: style,
         };
         const nextStatus =
           userRow.onboarding_status === 'completed' ? 'completed' : 'in_progress';
 
-        // Canonical lock order: update users first before inserting garments
+        // Canonical lock order: update users first before mutating garments
         await db
           .prepare(
             `UPDATE users
@@ -513,6 +529,29 @@ export function mountOnboardingRoutes(
              WHERE id = ?`
           )
           .run(nextStatus, 'first_tryon', JSON.stringify(mergedSteps), req.user.id);
+
+        // If the user switched starter styles, replace ONLY prior [starter_capsule] items
+        // that are not part of the newly chosen style (never touch user-uploaded garments)
+        const staleStarterRows = existingRows.filter(
+          (r) =>
+            String(r.notes || '').startsWith(STARTER_CAPSULE_NOTE_TAG) &&
+            !curatedUrlSet.has(String(r.image_url || ''))
+        );
+        let replacedCount = 0;
+        if (staleStarterRows.length > 0) {
+          const deleteByIdStmt = db.prepare(
+            'DELETE FROM garments WHERE id = ? AND closet_owner = ? AND notes LIKE ?'
+          );
+          for (const stale of staleStarterRows) {
+            const info = await deleteByIdStmt.run(
+              stale.id,
+              closetOwner,
+              `${STARTER_CAPSULE_NOTE_TAG}%`
+            );
+            replacedCount += Number(info?.changes || 0);
+            existingUrls.delete(String(stale.image_url || ''));
+          }
+        }
 
         const insertStmt = db.prepare(`
           INSERT INTO garments (
@@ -542,7 +581,7 @@ export function mountOnboardingRoutes(
             item.brand,
             item.price,
             item.image_url,
-            `${STARTER_CAPSULE_NOTE_TAG} 온보딩 맞춤 스타터 캡슐`,
+            `${STARTER_CAPSULE_NOTE_TAG} ${styleMeta.ko} 기본 옷`,
             item.fabric || 'cotton',
             spec.slotKey,
             spec.baseGlb,
@@ -556,13 +595,23 @@ export function mountOnboardingRoutes(
         }
 
         const updatedUser = await db.prepare('SELECT * FROM users WHERE id = ?').get(req.user.id);
-        return { curatedCount: curated.length, insertedGarments, updatedUser };
+        return {
+          style,
+          styleMeta,
+          curatedCount: curated.length,
+          insertedGarments,
+          replacedCount,
+          updatedUser,
+        };
       });
 
       return res.status(201).json({
         ok: true,
+        style: result.style,
+        styleMeta: result.styleMeta,
         count: result.curatedCount,
         insertedCount: result.insertedGarments.length,
+        replacedCount: result.replacedCount,
         garments: result.insertedGarments,
         user: await formatUserPayload(result.updatedUser),
       });

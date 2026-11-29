@@ -663,16 +663,63 @@ describe('Google OAuth 2.0 / OIDC (PKCE + ID Token + Account Linking) API Integr
     });
     assert.equal(capsuleRes1.status, 201);
     const capsuleBody1 = await capsuleRes1.json();
+    assert.equal(capsuleBody1.style, 'business_casual');
     assert.equal(capsuleBody1.insertedCount, 6);
     assert.equal(capsuleBody1.user.starterCapsuleCount, 6);
 
-    // Second call is idempotent (0 duplicates)
+    // Second call with same style is idempotent (0 duplicates, 0 replaced)
     const capsuleRes2 = await fetch(`${baseUrl}/api/auth/onboarding/starter-capsule`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', Cookie: sessionCookie },
       body: JSON.stringify({ personalColor: 'summer_cool', gender: 'female', ageGroup: '20s' }),
     });
-    assert.equal((await capsuleRes2.json()).insertedCount, 0);
+    const capsuleBody2 = await capsuleRes2.json();
+    assert.equal(capsuleBody2.insertedCount, 0);
+    assert.equal(capsuleBody2.replacedCount, 0);
+
+    // Previewing Hip-Hop style returns 6 Hip-Hop studio packshots
+    const hiphopPreviewRes = await fetch(
+      `${baseUrl}/api/auth/onboarding/starter-capsule?style=hiphop&gender=female&personalColor=summer_cool`,
+      { headers: { Cookie: sessionCookie } }
+    );
+    assert.equal(hiphopPreviewRes.status, 200);
+    const hiphopPreviewBody = await hiphopPreviewRes.json();
+    assert.equal(hiphopPreviewBody.style, 'hiphop');
+    assert.equal(hiphopPreviewBody.items.length, 6);
+
+    // Switching style to Hip-Hop replaces prior starter items cleanly (still 6 starter items)
+    const hiphopImportRes = await fetch(`${baseUrl}/api/auth/onboarding/starter-capsule`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Cookie: sessionCookie },
+      body: JSON.stringify({
+        style: 'hiphop',
+        personalColor: 'summer_cool',
+        gender: 'female',
+        ageGroup: '20s',
+      }),
+    });
+    assert.equal(hiphopImportRes.status, 201);
+    const hiphopImportBody = await hiphopImportRes.json();
+    assert.equal(hiphopImportBody.style, 'hiphop');
+    assert.equal(hiphopImportBody.replacedCount, 6);
+    assert.equal(hiphopImportBody.insertedCount, 6);
+    assert.equal(hiphopImportBody.user.starterCapsuleCount, 6);
+    assert.equal(hiphopImportBody.user.onboarding.steps.starter_style, 'hiphop');
+
+    // Re-posting Hip-Hop style stays idempotent
+    const hiphopRepeatRes = await fetch(`${baseUrl}/api/auth/onboarding/starter-capsule`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Cookie: sessionCookie },
+      body: JSON.stringify({
+        style: 'hiphop',
+        personalColor: 'summer_cool',
+        gender: 'female',
+        ageGroup: '20s',
+      }),
+    });
+    const hiphopRepeatBody = await hiphopRepeatRes.json();
+    assert.equal(hiphopRepeatBody.insertedCount, 0);
+    assert.equal(hiphopRepeatBody.replacedCount, 0);
 
     // 5b. Calling /garments/ensure-material-seeds, GET /garments, and GET /weather/recommendations
     // on a personal closet must NEVER inject unwanted accessories/jewelry/underwear
