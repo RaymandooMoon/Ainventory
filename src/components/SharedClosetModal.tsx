@@ -1,0 +1,665 @@
+import { useState } from 'react';
+import {
+  Check,
+  Copy,
+  GitMerge,
+  Loader2,
+  LogOut,
+  Mail,
+  MessageSquareShare,
+  Trash2,
+  Users,
+} from 'lucide-react';
+import {
+  type ClosetInviteMode,
+  type ClosetsOverview,
+  type RealClosetSummary,
+  buildInviteShareMessage,
+  copyTextToClipboard,
+  createClosetInvitationApi,
+  leaveSharedClosetApi,
+  removeClosetMemberApi,
+  renameClosetApi,
+  revokeClosetInvitationApi,
+  shareInviteViaMessage,
+} from '../services/closetService.ts';
+import { localizeApiMessage, tx } from '../utils/i18n.ts';
+import { triggerHaptic } from '../utils/nativeBridge.ts';
+import { ResponsiveSheetModal } from './common/AppUI.jsx';
+
+interface SharedClosetModalProps {
+  open: boolean;
+  onClose: () => void;
+  user: { id?: number; displayName?: string; username?: string } | null;
+  activeCloset: RealClosetSummary | null;
+  lang?: string;
+  onOverviewUpdated: (overview: ClosetsOverview, switchToClosetKey?: string) => void;
+  showToast?: (msg: string) => void;
+}
+
+interface SharedClosetModalContentProps {
+  onClose: () => void;
+  user: { id?: number; displayName?: string; username?: string } | null;
+  activeCloset: RealClosetSummary;
+  lang: string;
+  onOverviewUpdated: (overview: ClosetsOverview, switchToClosetKey?: string) => void;
+  showToast?: (msg: string) => void;
+}
+
+function SharedClosetModalContent({
+  onClose,
+  user,
+  activeCloset,
+  lang,
+  onOverviewUpdated,
+  showToast,
+}: SharedClosetModalContentProps) {
+  const [inviteMode, setInviteMode] = useState<ClosetInviteMode>('invite');
+  const [deliveryTab, setDeliveryTab] = useState<'email' | 'message'>('email');
+  const [inviteeEmail, setInviteeEmail] = useState('');
+  const [sharedClosetName, setSharedClosetName] = useState(() =>
+    activeCloset.closetType === 'shared'
+      ? activeCloset.name
+      : tx(lang, '우리 옷장', 'Our Closet')
+  );
+  const [generatedInviteUrl, setGeneratedInviteUrl] = useState('');
+  const [generatedMode, setGeneratedMode] = useState<ClosetInviteMode>('invite');
+  const [busy, setBusy] = useState(false);
+  const [errorMsg, setErrorMsg] = useState('');
+  const [renameOpen, setRenameOpen] = useState(false);
+  const [renameValue, setRenameValue] = useState(() => activeCloset.name || '');
+  const [confirmLeave, setConfirmLeave] = useState(false);
+
+  const isShared = activeCloset.closetType === 'shared';
+  const isOwner = activeCloset.myRole === 'owner';
+  const canLeave = isShared && !activeCloset.isDefaultPersonal;
+  const inviterName = user?.displayName || user?.username || tx(lang, '나', 'Me');
+
+  const handleSendEmailInvite = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (busy) return;
+    setErrorMsg('');
+    const cleanEmail = inviteeEmail.trim();
+    if (!cleanEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
+      setErrorMsg(tx(lang, '올바른 이메일 주소를 입력해 주세요.', 'Enter a valid email address.'));
+      return;
+    }
+
+    setBusy(true);
+    try {
+      const res = await createClosetInvitationApi({
+        closetKey: activeCloset.closetKey,
+        mode: inviteMode,
+        channel: 'email',
+        inviteeEmail: cleanEmail,
+        sharedClosetName: inviteMode === 'merge' ? sharedClosetName.trim() : undefined,
+        lang,
+      });
+      setGeneratedInviteUrl(res.inviteUrl);
+      setGeneratedMode(inviteMode);
+      setInviteeEmail('');
+      onOverviewUpdated(res);
+      triggerHaptic('light');
+      showToast?.(
+        res.emailSent
+          ? tx(lang, '초대 메일을 보냈어요.', 'Invitation email sent.')
+          : tx(
+              lang,
+              '초대 링크를 만들었어요. 아래 링크를 복사해 바로 보내실 수 있어요.',
+              'Invite link ready. Copy and share the link below.'
+            )
+      );
+    } catch (err) {
+      setErrorMsg(
+        localizeApiMessage((err as Error)?.message, lang) ||
+          tx(lang, '초대 메일을 보내지 못했어요.', 'Could not send invitation email.')
+      );
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const ensureMessageInviteUrl = async (): Promise<string | null> => {
+    if (generatedInviteUrl && generatedMode === inviteMode) {
+      return generatedInviteUrl;
+    }
+    setBusy(true);
+    setErrorMsg('');
+    try {
+      const res = await createClosetInvitationApi({
+        closetKey: activeCloset.closetKey,
+        mode: inviteMode,
+        channel: 'message',
+        sharedClosetName: inviteMode === 'merge' ? sharedClosetName.trim() : undefined,
+        lang,
+      });
+      setGeneratedInviteUrl(res.inviteUrl);
+      setGeneratedMode(inviteMode);
+      onOverviewUpdated(res);
+      return res.inviteUrl;
+    } catch (err) {
+      setErrorMsg(
+        localizeApiMessage((err as Error)?.message, lang) ||
+          tx(lang, '초대 링크를 만들지 못했어요.', 'Could not create invite link.')
+      );
+      return null;
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleShareViaMessage = async () => {
+    const url = await ensureMessageInviteUrl();
+    if (!url) return;
+    const outcome = await shareInviteViaMessage({
+      inviterName,
+      closetName:
+        inviteMode === 'merge' ? sharedClosetName.trim() || activeCloset.name : activeCloset.name,
+      mode: inviteMode,
+      inviteUrl: url,
+      lang,
+    });
+    triggerHaptic('light');
+    if (outcome === 'copied') {
+      showToast?.(tx(lang, '초대 메시지를 복사했어요. 메신저에 붙여 넣어 보내세요.', 'Invite message copied.'));
+    } else {
+      showToast?.(tx(lang, '메시지 공유 창을 열었어요.', 'Opened message share sheet.'));
+    }
+  };
+
+  const handleCopyInviteLink = async () => {
+    const url = await ensureMessageInviteUrl();
+    if (!url) return;
+    const copied = await copyTextToClipboard(url);
+    triggerHaptic('selection');
+    showToast?.(
+      copied
+        ? tx(lang, '초대 링크를 복사했어요.', 'Invite link copied.')
+        : tx(lang, '링크 복사에 실패했어요. 아래 주소를 직접 복사해 주세요.', 'Copy failed. Copy the link shown below.')
+    );
+  };
+
+  const handleRevokeInvite = async (invitationId: number) => {
+    if (busy) return;
+    setBusy(true);
+    try {
+      const overview = await revokeClosetInvitationApi(invitationId);
+      onOverviewUpdated(overview);
+      showToast?.(tx(lang, '대기 중인 초대를 취소했어요.', 'Pending invitation cancelled.'));
+    } catch (err) {
+      setErrorMsg(
+        localizeApiMessage((err as Error)?.message, lang) ||
+          tx(lang, '초대를 취소하지 못했어요.', 'Failed to cancel invitation.')
+      );
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleRenameSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (busy || !renameValue.trim()) return;
+    setBusy(true);
+    try {
+      const overview = await renameClosetApi(activeCloset.closetKey, renameValue.trim());
+      onOverviewUpdated(overview);
+      setRenameOpen(false);
+      showToast?.(tx(lang, '옷장 이름을 바꿨어요.', 'Closet renamed.'));
+    } catch (err) {
+      setErrorMsg(
+        localizeApiMessage((err as Error)?.message, lang) ||
+          tx(lang, '옷장 이름을 바꾸지 못했어요.', 'Could not rename this closet.')
+      );
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleLeaveShared = async () => {
+    if (busy) return;
+    setBusy(true);
+    try {
+      const res = await leaveSharedClosetApi(activeCloset.closetKey, true);
+      const nextPersonal = res.realClosets.find((c) => c.isDefaultPersonal)?.closetKey;
+      onOverviewUpdated(res, nextPersonal);
+      showToast?.(
+        res.reclaimedCount > 0
+          ? tx(
+              lang,
+              `공유 옷장에서 나갔어요. 내 옷 ${res.reclaimedCount}벌을 내 옷장으로 옮겼어요.`,
+              `Left shared closet and moved ${res.reclaimedCount} items back to your closet.`
+            )
+          : tx(lang, '공유 옷장에서 나갔어요.', 'Left shared closet.')
+      );
+      onClose();
+    } catch (err) {
+      setErrorMsg(
+        localizeApiMessage((err as Error)?.message, lang) ||
+          tx(lang, '공유 옷장에서 나가지 못했어요.', 'Could not leave this shared closet.')
+      );
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleRemoveMember = async (memberUserId: number, memberName: string) => {
+    if (busy) return;
+    setBusy(true);
+    try {
+      const res = await removeClosetMemberApi(activeCloset.closetKey, memberUserId);
+      onOverviewUpdated(res);
+      showToast?.(
+        tx(lang, `${memberName}님과의 공유를 해제했어요.`, `Removed ${memberName} from this closet.`)
+      );
+    } catch (err) {
+      setErrorMsg(
+        localizeApiMessage((err as Error)?.message, lang) ||
+          tx(lang, '멤버를 내보내지 못했어요.', 'Could not remove this member.')
+      );
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const previewMsg = buildInviteShareMessage({
+    inviterName,
+    closetName:
+      inviteMode === 'merge' ? sharedClosetName.trim() || activeCloset.name : activeCloset.name,
+    mode: inviteMode,
+    inviteUrl: generatedInviteUrl || 'https://ainvtry.com/app/invite/...',
+    lang,
+  });
+
+  return (
+    <div className="sc-sheet-stack">
+        {/* Current Members & Rename */}
+        <div className="sc-card-box">
+          <div className="sc-member-row">
+            <span className="sc-section-label">
+              {tx(
+                lang,
+                `함께 쓰는 멤버 (${activeCloset.memberCount}명)`,
+                `Members (${activeCloset.memberCount})`
+              )}
+            </span>
+            <button
+              type="button"
+              className="text-xs underline opacity-75 cursor-pointer bg-transparent border-0 text-inherit"
+              onClick={() => setRenameOpen((prev) => !prev)}
+            >
+              {tx(lang, '이름 변경', 'Rename')}
+            </button>
+          </div>
+
+          {renameOpen && (
+            <form onSubmit={handleRenameSubmit} className="flex gap-2">
+              <input
+                type="text"
+                value={renameValue}
+                onChange={(e) => setRenameValue(e.target.value)}
+                maxLength={60}
+                placeholder={tx(lang, '새 옷장 이름', 'New closet name')}
+                className="sc-input"
+              />
+              <button
+                type="submit"
+                disabled={busy || !renameValue.trim()}
+                className="sc-primary-pill"
+                style={{ width: 'auto', flexShrink: 0 }}
+              >
+                {tx(lang, '저장', 'Save')}
+              </button>
+            </form>
+          )}
+
+          {activeCloset.members.map((member) => {
+            const initial = (member.displayName || member.username || '?').slice(0, 1).toUpperCase();
+            return (
+              <div key={member.userId} className="sc-member-row">
+                <div className="sc-member-info">
+                  <span className="sc-member-avatar" aria-hidden="true">
+                    {initial}
+                  </span>
+                  <div className="min-w-0">
+                    <div className="text-sm font-semibold truncate">
+                      {member.displayName}
+                      {member.isMe ? tx(lang, ' (나)', ' (You)') : ''}
+                    </div>
+                    <div className="text-xs opacity-65">
+                      {member.role === 'owner'
+                        ? tx(lang, '관리자 · 공동 편집', 'Owner · Can edit')
+                        : tx(lang, '멤버 · 공동 편집', 'Member · Can edit')}
+                    </div>
+                  </div>
+                </div>
+                {isShared && isOwner && !member.isMe && (
+                  <button
+                    type="button"
+                    disabled={busy}
+                    className="text-xs underline opacity-70 cursor-pointer bg-transparent border-0 text-inherit"
+                    onClick={() => void handleRemoveMember(member.userId, member.displayName)}
+                  >
+                    {tx(lang, '내보내기', 'Remove')}
+                  </button>
+                )}
+              </div>
+            );
+          })}
+
+          <div className="text-xs opacity-65 pt-1">
+            {tx(
+              lang,
+              '착용 캘린더, 체형과 피부톤 프로필, 사고 싶은 옷은 각자 따로 보관돼요.',
+              'Your wear calendar, body profile, and wishlist always stay private to you.'
+            )}
+          </div>
+        </div>
+
+        {/* Connection Mode Selector (Invite vs Merge) */}
+        <div className="flex flex-col gap-2">
+          <span className="sc-section-label">{tx(lang, '초대 방식 선택', 'Choose how to connect')}</span>
+
+          <button
+            type="button"
+            className={`sc-mode-card ${inviteMode === 'invite' ? 'is-selected' : ''}`}
+            data-invite-mode="invite"
+            aria-pressed={inviteMode === 'invite'}
+            onClick={() => {
+              triggerHaptic('selection');
+              setInviteMode('invite');
+              setGeneratedInviteUrl('');
+            }}
+          >
+            <div className="sc-mode-card-head">
+              <span className="inline-flex items-center gap-2">
+                <Users size={15} aria-hidden="true" />
+                <span>{tx(lang, '내 옷장에 초대하기', 'Invite to this closet')}</span>
+              </span>
+              {inviteMode === 'invite' && <Check size={15} aria-hidden="true" />}
+            </div>
+            <span className="sc-mode-card-desc">
+              {tx(
+                lang,
+                '상대방이 지금 보고 있는 옷장을 함께 보고 정리할 수 있어요.',
+                'Let your partner view, add, and manage clothes in this closet together.'
+              )}
+            </span>
+          </button>
+
+          <button
+            type="button"
+            className={`sc-mode-card ${inviteMode === 'merge' ? 'is-selected' : ''}`}
+            data-invite-mode="merge"
+            aria-pressed={inviteMode === 'merge'}
+            onClick={() => {
+              triggerHaptic('selection');
+              setInviteMode('merge');
+              setGeneratedInviteUrl('');
+            }}
+          >
+            <div className="sc-mode-card-head">
+              <span className="inline-flex items-center gap-2">
+                <GitMerge size={15} aria-hidden="true" />
+                <span>{tx(lang, '서로의 옷장 합치기', 'Merge two closets')}</span>
+              </span>
+              {inviteMode === 'merge' && <Check size={15} aria-hidden="true" />}
+            </div>
+            <span className="sc-mode-card-desc">
+              {tx(
+                lang,
+                '두 사람의 옷을 하나의 공유 옷장으로 모아요. 옷마다 원래 주인이 표시돼요.',
+                'Combine both wardrobes into one shared closet while keeping each item’s owner tag.'
+              )}
+            </span>
+          </button>
+
+          {inviteMode === 'merge' && !isShared && (
+            <div className="pt-1">
+              <label className="sc-section-label block mb-1.5" htmlFor="shared-closet-name-input">
+                {tx(lang, '합쳐질 공유 옷장 이름', 'Shared closet name')}
+              </label>
+              <input
+                id="shared-closet-name-input"
+                type="text"
+                value={sharedClosetName}
+                onChange={(e) => setSharedClosetName(e.target.value)}
+                maxLength={60}
+                placeholder={tx(lang, '예: 우리 옷장', 'e.g. Our Closet')}
+                className="sc-input"
+              />
+            </div>
+          )}
+        </div>
+
+        {/* Delivery Channels: Email | Message */}
+        <div className="flex flex-col gap-3">
+          <div className="sc-mode-segment" role="tablist" aria-label={tx(lang, '초대 전달 방식', 'Delivery method')}>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={deliveryTab === 'email'}
+              className={`sc-mode-segment-btn ${deliveryTab === 'email' ? 'is-active' : ''}`}
+              onClick={() => {
+                triggerHaptic('selection');
+                setDeliveryTab('email');
+              }}
+            >
+              <Mail size={14} aria-hidden="true" />
+              <span>{tx(lang, '이메일로 보내기', 'Send by email')}</span>
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={deliveryTab === 'message'}
+              className={`sc-mode-segment-btn ${deliveryTab === 'message' ? 'is-active' : ''}`}
+              onClick={() => {
+                triggerHaptic('selection');
+                setDeliveryTab('message');
+              }}
+            >
+              <MessageSquareShare size={14} aria-hidden="true" />
+              <span>{tx(lang, '메시지로 공유하기', 'Share via message')}</span>
+            </button>
+          </div>
+
+          {deliveryTab === 'email' ? (
+            <form onSubmit={handleSendEmailInvite} className="flex flex-col gap-2.5">
+              <input
+                type="email"
+                value={inviteeEmail}
+                onChange={(e) => setInviteeEmail(e.target.value)}
+                placeholder={tx(lang, '받는 사람 이메일 주소', 'Recipient email address')}
+                aria-label={tx(lang, '받는 사람 이메일 주소', 'Recipient email address')}
+                className="sc-input"
+                required
+              />
+              <button type="submit" disabled={busy} className="sc-primary-pill">
+                {busy ? <Loader2 size={16} className="animate-spin" /> : <Mail size={15} />}
+                <span>{tx(lang, '초대 메일 보내기', 'Send invitation email')}</span>
+              </button>
+            </form>
+          ) : (
+            <div className="flex flex-col gap-2.5">
+              <div className="sc-inline-link-box">{previewMsg}</div>
+              <div className="sc-btn-row-2">
+                <button
+                  type="button"
+                  disabled={busy}
+                  className="sc-primary-pill"
+                  onClick={() => void handleShareViaMessage()}
+                >
+                  {busy ? <Loader2 size={15} className="animate-spin" /> : <MessageSquareShare size={15} />}
+                  <span>{tx(lang, '메시지로 공유', 'Share message')}</span>
+                </button>
+                <button
+                  type="button"
+                  disabled={busy}
+                  className="sc-secondary-pill"
+                  onClick={() => void handleCopyInviteLink()}
+                >
+                  <Copy size={15} />
+                  <span>{tx(lang, '초대 링크 복사', 'Copy link')}</span>
+                </button>
+              </div>
+            </div>
+          )}
+
+          {generatedInviteUrl && (
+            <div className="sc-card-box">
+              <span className="sc-section-label">
+                {tx(lang, '발급된 초대 링크 (7일간 유효)', 'Active invite link (valid for 7 days)')}
+              </span>
+              <div className="sc-inline-link-box">{generatedInviteUrl}</div>
+              <button
+                type="button"
+                className="sc-secondary-pill"
+                onClick={async () => {
+                  await copyTextToClipboard(generatedInviteUrl);
+                  showToast?.(tx(lang, '초대 링크를 복사했어요.', 'Invite link copied.'));
+                }}
+              >
+                <Copy size={14} />
+                <span>{tx(lang, '링크 복사', 'Copy link')}</span>
+              </button>
+            </div>
+          )}
+
+          {errorMsg && (
+            <p className="text-xs text-red-500 font-medium" role="alert">
+              {errorMsg}
+            </p>
+          )}
+        </div>
+
+        {/* Pending Invitations */}
+        {activeCloset.pendingInvitations.length > 0 && (
+          <div className="sc-card-box">
+            <span className="sc-section-label">
+              {tx(
+                lang,
+                `대기 중인 초대 (${activeCloset.pendingInvitations.length}건)`,
+                `Pending invitations (${activeCloset.pendingInvitations.length})`
+              )}
+            </span>
+            {activeCloset.pendingInvitations.map((inv) => (
+              <div key={inv.id} className="sc-member-row text-xs">
+                <div className="min-w-0">
+                  <div className="font-semibold truncate">
+                    {inv.inviteeEmail ||
+                      (inv.mode === 'merge'
+                        ? tx(lang, '옷장 합치기 링크', 'Merge invite link')
+                        : tx(lang, '공유 초대 링크', 'Share invite link'))}
+                  </div>
+                  <div className="opacity-65">
+                    {inv.mode === 'merge'
+                      ? tx(lang, '서로의 옷장 합치기', 'Merge closets')
+                      : tx(lang, '내 옷장에 초대', 'Invite to closet')}
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  disabled={busy}
+                  className="inline-flex items-center gap-1 text-xs underline opacity-75 cursor-pointer bg-transparent border-0 text-inherit"
+                  onClick={() => void handleRevokeInvite(inv.id)}
+                >
+                  <Trash2 size={13} aria-hidden="true" />
+                  <span>{tx(lang, '취소', 'Revoke')}</span>
+                </button>
+              </div>
+            ))}
+          </div>
+        )}
+
+        {/* Leave Shared Closet */}
+        {canLeave && (
+          <div className="pt-2 border-t border-black/10 dark:border-white/10">
+            {!confirmLeave ? (
+              <button
+                type="button"
+                className="sc-secondary-pill"
+                onClick={() => setConfirmLeave(true)}
+              >
+                <LogOut size={15} aria-hidden="true" />
+                <span>{tx(lang, '이 공유 옷장 나가기', 'Leave this shared closet')}</span>
+              </button>
+            ) : (
+              <div className="sc-card-box">
+                <p className="text-xs leading-relaxed">
+                  {tx(
+                    lang,
+                    '공유 옷장에서 나가면 내가 원래 등록한 옷은 내 개인 옷장으로 안전하게 되돌아와요.',
+                    'Leaving returns items owned by you back to your personal closet.'
+                  )}
+                </p>
+                <div className="sc-btn-row-2">
+                  <button
+                    type="button"
+                    className="sc-secondary-pill"
+                    onClick={() => setConfirmLeave(false)}
+                  >
+                    {tx(lang, '취소', 'Cancel')}
+                  </button>
+                  <button
+                    type="button"
+                    disabled={busy}
+                    className="sc-primary-pill"
+                    onClick={() => void handleLeaveShared()}
+                  >
+                    {tx(lang, '나가기 확인', 'Confirm leave')}
+                  </button>
+                </div>
+              </div>
+            )}
+          </div>
+        )}
+      </div>
+  );
+}
+
+/**
+ * Variant A Shared Closet Invite & Merge Management Sheet
+ * Supports:
+ *  - Mode 1: Invite partner into current closet (`invite`)
+ *  - Mode 2: Merge two users' real closets into a shared closet (`merge`)
+ *  - Delivery via Email (Resend / preview) or Message/Link (Web Share API, SMS, Copy)
+ *  - Member roster, pending invite revocation, rename, and leave with item reclamation
+ */
+export default function SharedClosetModal({
+  open,
+  onClose,
+  user,
+  activeCloset,
+  lang = 'ko',
+  onOverviewUpdated,
+  showToast,
+}: SharedClosetModalProps) {
+  if (!activeCloset) return null;
+
+  return (
+    <ResponsiveSheetModal
+      id="shared-closet-modal"
+      open={open}
+      onClose={onClose}
+      lang={lang}
+      eyebrow={activeCloset.name}
+      title={tx(lang, '옷장 함께 쓰기', 'Share Closet')}
+      maxWidth={500}
+      actions={null}
+      footer={null}
+      expandable={false}
+      onExpandedChange={undefined}
+    >
+      {open ? (
+        <SharedClosetModalContent
+          key={`${activeCloset.closetKey}:${activeCloset.name}:${lang}`}
+          onClose={onClose}
+          user={user}
+          activeCloset={activeCloset}
+          lang={lang}
+          onOverviewUpdated={onOverviewUpdated}
+          showToast={showToast}
+        />
+      ) : null}
+    </ResponsiveSheetModal>
+  );
+}

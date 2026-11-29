@@ -26,6 +26,7 @@ import {
 import {
   buildExternalBrowserUrl,
   buildGoogleOAuthStartUrl,
+  buildInviteRoutePath,
   detectInAppBrowser,
   formatOAuthErrorMessage,
   isMountedUnderAppRoute,
@@ -107,6 +108,8 @@ export default function LoginView({
   portalPhase = 'idle',
   onPortalTargetResolved,
   initialAuthError = '',
+  initialAuthMode = 'login',
+  pendingInviteToken = '',
 }) {
   const isEn = lang === 'en';
   const isLocalHost =
@@ -116,7 +119,7 @@ export default function LoginView({
   const hasAppleClientId = Boolean(import.meta.env.VITE_APPLE_CLIENT_ID);
 
   const [authStage, setAuthStage] = useState(() =>
-    initialAuthError
+    initialAuthError || pendingInviteToken
       ? 'auth'
       : resolveInitialAuthStage(typeof window !== 'undefined' ? window.location.search : '')
   ); // 'intro' | 'auth'
@@ -126,7 +129,16 @@ export default function LoginView({
     return normalizeLoginThreeVariant(params.get('login_motion'));
   });
   const [variantChangeOrigin, setVariantChangeOrigin] = useState(null);
-  const [authMode, setAuthMode] = useState('login'); // 'login' | 'register'
+  const [authMode, setAuthMode] = useState(() =>
+    initialAuthMode === 'register' ? 'register' : 'login'
+  ); // 'login' | 'register'
+
+  useEffect(() => {
+    if (pendingInviteToken) {
+      setAuthStage('auth');
+      setAuthMode(initialAuthMode === 'register' ? 'register' : 'login');
+    }
+  }, [pendingInviteToken, initialAuthMode]);
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
 
@@ -571,7 +583,7 @@ export default function LoginView({
       setLoadingAction('google');
       triggerHaptic('light');
       const startUrl = buildGoogleOAuthStartUrl({
-        returnTo: '/app',
+        returnTo: pendingInviteToken ? buildInviteRoutePath(pendingInviteToken, '/app') : '/app',
         apiBaseUrl: getConfiguredApiBaseUrl() || '/api',
       });
       window.location.assign(startUrl);

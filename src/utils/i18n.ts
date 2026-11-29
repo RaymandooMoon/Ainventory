@@ -1027,6 +1027,38 @@ const API_ERROR_KO_TO_EN: Readonly<Record<string, string>> = {
     'Cannot unlink Google while it is your only sign-in method.',
   '성별은 최초 확정 이후 변경할 수 없습니다.':
     'Gender cannot be changed once confirmed during setup.',
+  '다른 사용자의 사고 싶은 옷에는 접근할 수 없습니다.':
+    'You cannot access another user’s private wishlist.',
+  '사고 싶은 옷이나 샘플 옷장은 공유할 수 없습니다. 내 옷장이나 공유 옷장을 선택해 주세요.':
+    'Private wishlists and sample closets cannot be shared. Choose a personal or shared closet instead.',
+  '올바른 이메일 주소를 입력해 주세요.': 'Please enter a valid email address.',
+  '본인 이메일로는 초대할 수 없습니다.': 'You cannot send an invitation to your own email.',
+  '해당 옷장에 초대할 권한이 없습니다.': 'You do not have permission to invite people to this closet.',
+  '개인 위시 옷장은 공유할 수 없습니다.': 'Private wishlists cannot be shared.',
+  '유효하지 않은 초대 링크입니다.': 'This invitation link is not valid.',
+  '초대 링크를 찾을 수 없습니다.': 'Invitation link not found.',
+  '이미 사용되었거나 취소된 초대 링크입니다.': 'This invitation link was already used or revoked.',
+  '만료된 초대 링크입니다. 새 초대를 요청해 주세요.':
+    'This invitation link has expired. Please request a new link.',
+  '본인이 만든 초대는 수락할 수 없습니다.': 'You cannot accept your own invitation.',
+  '이미 처리된 초대 링크입니다.': 'This invitation has already been processed.',
+  '데모 계정으로는 공유 옷장 초대를 수락할 수 없습니다.':
+    'Demo accounts cannot accept shared closet invitations.',
+  '취소할 대기 초대를 찾을 수 없습니다.': 'Pending invitation not found.',
+  '참여 중인 공유 옷장을 찾을 수 없습니다.': 'Shared closet not found.',
+  '개인 옷장이나 위시 옷장은 나갈 수 없습니다.': 'You cannot leave your personal or wishlist closet.',
+  '본인의 기본 옷장을 공유 중입니다. 다른 멤버를 먼저 내보낸 뒤 개인 옷장으로 되돌려 주세요.':
+    'Remove other members first before returning your default closet to personal.',
+  '옷장 관리자만 멤버를 내보낼 수 있습니다.': 'Only the closet owner can remove members.',
+  '사고 싶은 옷에 담긴 아이템만 구매 완료로 옮길 수 있습니다.':
+    'Only items from your private wishlist can be moved as purchased.',
+  '선택한 옷장에 옮길 권한이 없습니다.': 'You do not have permission to move items to that closet.',
+  '사고 싶은 옷은 구매 완료 후 착용을 기록할 수 있습니다.':
+    'Mark wishlist items as purchased before logging wears.',
+  '사고 싶은 옷은 착용 캘린더에 기록할 수 없습니다.':
+    'Wishlist items cannot be logged on your wear calendar.',
+  '통계는 보유 중인 옷장 기준으로만 집계됩니다.':
+    'Wardrobe analytics are calculated only for owned closets.',
 };
 
 export function localizeApiMessage(

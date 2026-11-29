@@ -2,6 +2,7 @@ import express from 'express';
 import fs from 'node:fs';
 import path from 'node:path';
 import { createApiRouter } from './api.js';
+import { getAuthorizedClosetsForUser } from './closetService.js';
 import { createCorsMiddleware } from './cors.js';
 import db, { DB_DIALECT, ROOT_DIR, UPLOADS_DIR, closeAndFlushDatabase, storage } from './db.js';
 import { createJsonGzipMiddleware } from './httpCompression.js';
@@ -112,19 +113,6 @@ function extractUploadAuthToken(req) {
   }
 }
 
-function getAllowedClosetsForUpload(userRow) {
-  if (!userRow) return [];
-  const defaultCloset = String(userRow.default_closet || '').trim();
-  if (userRow.role === 'site_demo') return ['sample'];
-  if (userRow.role === 'admin') {
-    return Array.from(new Set(['husband', 'wife', 'sample', defaultCloset].filter(Boolean)));
-  }
-  if (defaultCloset === 'husband' || defaultCloset === 'wife') {
-    return ['husband', 'wife', 'sample'];
-  }
-  return Array.from(new Set([defaultCloset, 'sample'].filter(Boolean)));
-}
-
 function inferImageContentType(filename) {
   const ext = path.extname(filename).toLowerCase();
   if (ext === '.webp') return 'image/webp';
@@ -170,7 +158,8 @@ app.use(
             res.status(401).type('text/plain').send('Session expired');
             return;
           }
-          const allowedClosets = getAllowedClosetsForUpload(session);
+          const closetAuth = await getAuthorizedClosetsForUser(db, session, session.role);
+          const allowedClosets = closetAuth.allReadable;
           if (allowedClosets.length === 0) {
             res.status(403).type('text/plain').send('Forbidden');
             return;

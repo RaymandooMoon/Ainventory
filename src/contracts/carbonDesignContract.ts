@@ -211,6 +211,7 @@ export interface UserProfile {
   permissions?: string[];
   defaultCloset: string;
   closetName?: string | null;
+  wishlistClosetKey?: string | null;
   isSampleDemo?: boolean;
   isSiteDemo?: boolean;
   authProvider?: string | null;

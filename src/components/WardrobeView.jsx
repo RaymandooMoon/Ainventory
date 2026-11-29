@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Plus, RotateCcw, Search, WashingMachine, X } from 'lucide-react';
+import { Layers, Lock, Plus, RotateCcw, Search, Users, WashingMachine, X } from 'lucide-react';
 import {
   CARBON_DOM_CONTRACT,
   WARDROBE_PILL_FILTERS,
@@ -13,7 +13,7 @@ import {
   LAUNDRY_BASKET_EVENT,
   loadLaundryBasket,
 } from '../services/laundryBasketStore.ts';
-import { apiFetch } from '../utils/api.ts';
+import { apiFetch, isSiteDemoUser } from '../utils/api.ts';
 import { guardUserPermission } from '../utils/accessControl.ts';
 import {
   localizeBrandName,
@@ -24,11 +24,13 @@ import {
 import { triggerHaptic } from '../utils/nativeBridge.ts';
 import { computeNextVisibleBatch } from '../utils/resourcePriority.ts';
 import AddGarmentModal from './AddGarmentModal.jsx';
+import ClosetSwitcherDropdown from './ClosetSwitcherDropdown.tsx';
 import GarmentObject25D from './GarmentObject25D.jsx';
 import NearbyCareMapModal from './NearbyCareMapModal.jsx';
 import SmartLaundryBasketModal from './SmartLaundryBasketModal.jsx';
 import AppHeaderBrand from './common/AppHeaderBrand.tsx';
 import { TopRightUtilityActions } from './common/AppUI.jsx';
+import '../styles/sharedClosetWishlist.css';
 
 const WARDROBE_INITIAL_VISIBLE = 16;
 const WARDROBE_VISIBLE_BATCH = 20;
@@ -62,12 +64,20 @@ const SORT_OPTIONS = [
 ];
 
 /**
- * MY WARDROBE — Apple HIG Inventory-First Closet Screen
+ * MY WARDROBE — Apple HIG Inventory-First Closet Screen (Variant A Shared & Wishlist)
  */
 export default function WardrobeView({
   user,
   activeCloset,
   garments = [],
+  wishlistGarments = [],
+  realClosets = [],
+  wishlistClosetKey = null,
+  wardrobeMode = 'real',
+  onChangeWardrobeMode,
+  onSelectRealCloset,
+  onOpenShareModal,
+  onTryInOutfits,
   loading = false,
   theme = 'light',
   lang = 'ko',
@@ -81,6 +91,16 @@ export default function WardrobeView({
 }) {
   const [activeCategory, setActiveCategory] = useState('all');
   const [activeSubPart, setActiveSubPart] = useState('all');
+  const ownerFilterScope = `${activeCloset || ''}:${wardrobeMode}`;
+  const [ownerFilterSelection, setOwnerFilterSelection] = useState({
+    scope: ownerFilterScope,
+    value: 'all',
+  }); // 'all' | 'me' | 'shared' | `u:${id}`
+  const ownerFilter =
+    ownerFilterSelection.scope === ownerFilterScope ? ownerFilterSelection.value : 'all';
+  const setOwnerFilter = (nextValue) => {
+    setOwnerFilterSelection({ scope: ownerFilterScope, value: nextValue });
+  };
   const [searchQuery, setSearchQuery] = useState('');
   const [searchOpen, setSearchOpen] = useState(false);
   const [sortBy, setSortBy] = useState('recent');
@@ -89,6 +109,35 @@ export default function WardrobeView({
   const [laundryCount, setLaundryCount] = useState(() => loadLaundryBasket().garmentIds.length);
   const [careMapState, setCareMapState] = useState({ open: false, garment: null, serviceType: null });
   const ensuredSeedRef = useRef(new Set());
+
+  const isMemberAccount = Boolean(
+    user && Number(user.id) > 0 && !user.isSampleDemo && !isSiteDemoUser(user)
+  );
+  const isWishlistMode = isMemberAccount && wardrobeMode === 'wishlist' && Boolean(wishlistClosetKey);
+  const activeRealClosetMeta = useMemo(
+    () => realClosets.find((c) => c.closetKey === activeCloset) || realClosets[0] || null,
+    [realClosets, activeCloset]
+  );
+  const isSharedCloset = Boolean(
+    !isWishlistMode && activeRealClosetMeta?.closetType === 'shared'
+  );
+  const displaySourceGarments = isWishlistMode ? wishlistGarments : garments;
+  const targetAddClosetKey = isWishlistMode && wishlistClosetKey ? wishlistClosetKey : activeCloset;
+
+  const ownerFilterOptions = useMemo(() => {
+    if (!isSharedCloset || !activeRealClosetMeta) return [];
+    const members = Array.isArray(activeRealClosetMeta.members) ? activeRealClosetMeta.members : [];
+    const others = members.filter((m) => !m.isMe);
+    return [
+      { key: 'all', label: tx(lang, '전체', 'All') },
+      { key: 'me', label: tx(lang, '내 옷', 'Mine') },
+      ...others.map((m) => ({
+        key: `u:${m.userId}`,
+        label: m.displayName || m.username,
+      })),
+      { key: 'shared', label: tx(lang, '함께 입는 옷', 'Shared') },
+    ];
+  }, [isSharedCloset, activeRealClosetMeta, lang]);
 
   useEffect(() => {
     const syncBasketCount = (ev) => {
@@ -103,28 +152,50 @@ export default function WardrobeView({
     };
   }, []);
 
+  const ownerFilteredGarments = useMemo(() => {
+    if (!isSharedCloset || ownerFilter === 'all') return displaySourceGarments;
+    const myUserId = Number(user?.id || 0);
+    if (ownerFilter === 'shared') {
+      return displaySourceGarments.filter((item) => item.ownership_scope === 'shared');
+    }
+    if (ownerFilter === 'me') {
+      return displaySourceGarments.filter(
+        (item) =>
+          item.ownership_scope !== 'shared' &&
+          Number(item.owner_user_id || myUserId) === myUserId
+      );
+    }
+    if (ownerFilter.startsWith('u:')) {
+      const targetUid = Number(ownerFilter.slice(2));
+      return displaySourceGarments.filter(
+        (item) => item.ownership_scope !== 'shared' && Number(item.owner_user_id) === targetUid
+      );
+    }
+    return displaySourceGarments;
+  }, [displaySourceGarments, isSharedCloset, ownerFilter, user?.id]);
+
   const categoryFilteredGarments = useMemo(() => {
-    if (activeCategory === 'all') return garments;
+    if (activeCategory === 'all') return ownerFilteredGarments;
     if (activeCategory === 'jewelry') {
-      return garments.filter((item) => {
+      return ownerFilteredGarments.filter((item) => {
         if (!isJewelryGarment(item)) return false;
         if (activeSubPart === 'all') return true;
         return classifyAccessoryOrJewelryPart(item) === activeSubPart;
       });
     }
     if (activeCategory === 'accessory') {
-      return garments.filter((item) => {
+      return ownerFilteredGarments.filter((item) => {
         if (isJewelryGarment(item)) return false;
         if (normalizeWardrobeCategoryKey(item.category) !== 'accessory') return false;
         if (activeSubPart === 'all') return true;
         return classifyAccessoryOrJewelryPart(item) === activeSubPart;
       });
     }
-    return garments.filter(
+    return ownerFilteredGarments.filter(
       (item) =>
         !isJewelryGarment(item) && normalizeWardrobeCategoryKey(item.category) === activeCategory
     );
-  }, [garments, activeCategory, activeSubPart]);
+  }, [ownerFilteredGarments, activeCategory, activeSubPart]);
 
   const filteredGarments = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
@@ -140,6 +211,7 @@ export default function WardrobeView({
             item.fabric,
             item.subcategory,
             item.memo,
+            item.owner_display_name,
           ]
             .filter(Boolean)
             .join(' ')
@@ -164,12 +236,17 @@ export default function WardrobeView({
     return searched;
   }, [categoryFilteredGarments, searchQuery, sortBy, lang]);
 
+  const wishlistTotalBudget = useMemo(
+    () => wishlistGarments.reduce((acc, item) => acc + Number(item.price || 0), 0),
+    [wishlistGarments]
+  );
+
   const [visibleCount, setVisibleCount] = useState(WARDROBE_INITIAL_VISIBLE);
   const loadMoreSentinelRef = useRef(null);
 
   useEffect(() => {
     setVisibleCount(WARDROBE_INITIAL_VISIBLE);
-  }, [activeCategory, activeSubPart, searchQuery, sortBy, activeCloset]);
+  }, [activeCategory, activeSubPart, ownerFilter, searchQuery, sortBy, activeCloset, wardrobeMode]);
 
   const hasMoreGarments = visibleCount < filteredGarments.length;
 
@@ -202,7 +279,7 @@ export default function WardrobeView({
   // Auto-seed 5 material items ONLY for built-in showcase closets (`sample`, `husband`, `wife`) —
   // real member personal closets must stay clean until the user adds items explicitly.
   useEffect(() => {
-    if (loading) return;
+    if (loading || isWishlistMode) return;
     if (activeCategory !== 'jewelry' && activeCategory !== 'accessory') return;
     if (categoryFilteredGarments.length > 0) return;
 
@@ -237,6 +314,7 @@ export default function WardrobeView({
     categoryFilteredGarments.length,
     loading,
     activeCloset,
+    isWishlistMode,
     onGarmentRegistered,
   ]);
 
@@ -248,7 +326,10 @@ export default function WardrobeView({
         : null;
 
   const hasActiveFilterOrSearch =
-    activeCategory !== 'all' || activeSubPart !== 'all' || searchQuery.trim().length > 0;
+    activeCategory !== 'all' ||
+    activeSubPart !== 'all' ||
+    ownerFilter !== 'all' ||
+    searchQuery.trim().length > 0;
 
   // Search + sort stay folded until requested; an active query keeps them visible.
   const toolbarOpen = searchOpen || searchQuery.length > 0;
@@ -302,7 +383,20 @@ export default function WardrobeView({
 
         <div className="hig-top-bar-titles">
           <h1 className="sr-only">Closet</h1>
-          <AppHeaderBrand effectiveTheme={theme} lang={lang} />
+          {isMemberAccount && realClosets.length > 0 ? (
+            <ClosetSwitcherDropdown
+              realClosets={realClosets}
+              activeRealClosetKey={activeCloset}
+              lang={lang}
+              onSelectCloset={(key) => {
+                onSelectRealCloset?.(key);
+                onChangeWardrobeMode?.('real');
+              }}
+              onOpenShareModal={() => onOpenShareModal?.()}
+            />
+          ) : (
+            <AppHeaderBrand effectiveTheme={theme} lang={lang} />
+          )}
         </div>
 
         <div className="hig-top-bar-actions">
@@ -312,23 +406,141 @@ export default function WardrobeView({
             onOpenProfile={onOpenProfile}
             onOpenAccount={onOpenAccount}
             extraActions={
-              <button
-                id={CARBON_DOM_CONTRACT.wardrobeOpenAddBtnId}
-                type="button"
-                className="hig-circle-icon-btn"
-                aria-label={tx(lang, '옷 등록', 'Add Item')}
-                onClick={() => {
-                  if (!guardUserPermission(user, 'btn:closet:add')) return;
-                  triggerHaptic('selection');
-                  setAddModalOpen(true);
-                }}
-              >
-                <Plus size={21} strokeWidth={2.2} />
-              </button>
+              <>
+                {isMemberAccount && (
+                  <button
+                    type="button"
+                    className="hig-circle-icon-btn"
+                    data-open-shared-closet-btn="true"
+                    aria-label={tx(lang, '옷장 함께 쓰기', 'Share closet')}
+                    onClick={() => {
+                      triggerHaptic('selection');
+                      onOpenShareModal?.();
+                    }}
+                  >
+                    <Users size={18} strokeWidth={2.1} />
+                  </button>
+                )}
+                <button
+                  id={CARBON_DOM_CONTRACT.wardrobeOpenAddBtnId}
+                  type="button"
+                  className="hig-circle-icon-btn"
+                  aria-label={
+                    isWishlistMode
+                      ? tx(lang, '사고 싶은 옷 담기', 'Add wishlist item')
+                      : tx(lang, '옷 등록', 'Add Item')
+                  }
+                  onClick={() => {
+                    if (!guardUserPermission(user, 'btn:closet:add')) return;
+                    triggerHaptic('selection');
+                    setAddModalOpen(true);
+                  }}
+                >
+                  <Plus size={21} strokeWidth={2.2} />
+                </button>
+              </>
             }
           />
         </div>
       </header>
+
+      {/* Variant A: 2-Way Segmented Mode Control (Real Closet | Private Wishlist) */}
+      {isMemberAccount && wishlistClosetKey && (
+        <div className="sc-mode-segment-wrap">
+          <div
+            className="sc-mode-segment"
+            role="tablist"
+            aria-label={tx(lang, '옷장 보기 전환', 'Switch closet mode')}
+          >
+            <button
+              type="button"
+              role="tab"
+              aria-selected={!isWishlistMode}
+              data-wardrobe-mode-tab="real"
+              className={`sc-mode-segment-btn ${!isWishlistMode ? 'is-active' : ''}`}
+              onClick={() => {
+                triggerHaptic('selection');
+                onChangeWardrobeMode?.('real');
+              }}
+            >
+              <span>{tx(lang, `옷장 (${garments.length})`, `Closet (${garments.length})`)}</span>
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={isWishlistMode}
+              data-wardrobe-mode-tab="wishlist"
+              className={`sc-mode-segment-btn ${isWishlistMode ? 'is-active' : ''}`}
+              onClick={() => {
+                triggerHaptic('selection');
+                onChangeWardrobeMode?.('wishlist');
+              }}
+            >
+              <Lock size={13} strokeWidth={2.2} aria-hidden="true" />
+              <span>
+                {tx(
+                  lang,
+                  `사고 싶은 옷 (${wishlistGarments.length})`,
+                  `Wishlist (${wishlistGarments.length})`
+                )}
+              </span>
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* Private Wishlist Info Strip */}
+      {isWishlistMode && (
+        <div className="sc-wishlist-privacy-strip" role="note">
+          <span className="sc-wishlist-privacy-left">
+            <Lock size={14} strokeWidth={2.1} aria-hidden="true" />
+            <span>
+              {tx(
+                lang,
+                '나만 볼 수 있는 공간이에요. 공유 옷장 멤버에게는 보이지 않아요.',
+                'Private to you. Shared closet members cannot see your wishlist.'
+              )}
+            </span>
+          </span>
+          {wishlistTotalBudget > 0 && (
+            <span className="sc-wishlist-budget">
+              {tx(
+                lang,
+                `${wishlistTotalBudget.toLocaleString('ko-KR')}원`,
+                `₩${wishlistTotalBudget.toLocaleString('en-US')}`
+              )}
+            </span>
+          )}
+        </div>
+      )}
+
+      {/* Shared Closet Owner Filter Row */}
+      {isSharedCloset && ownerFilterOptions.length > 0 && (
+        <div
+          className="sc-owner-rail"
+          role="group"
+          aria-label={tx(lang, '소유자별 보기', 'Filter by owner')}
+        >
+          {ownerFilterOptions.map((opt) => {
+            const active = ownerFilter === opt.key;
+            return (
+              <button
+                key={opt.key}
+                type="button"
+                aria-pressed={active}
+                data-owner-filter-chip={opt.key}
+                className={`sc-owner-chip ${active ? 'is-active' : ''}`}
+                onClick={() => {
+                  triggerHaptic('selection');
+                  setOwnerFilter(opt.key);
+                }}
+              >
+                {opt.label}
+              </button>
+            );
+          })}
+        </div>
+      )}
 
       {/* Progressive Disclosure: Search + Sort live behind the header toggle */}
       <div
@@ -394,7 +606,7 @@ export default function WardrobeView({
           id={CARBON_DOM_CONTRACT.wardrobeItemCountId}
           className="hig-item-count tabular-nums"
         >
-          {garments.length} ITEMS
+          {displaySourceGarments.length} ITEMS
         </span>
       </div>
 
@@ -456,7 +668,7 @@ export default function WardrobeView({
       )}
 
       {/* Main 2~4 Column Squircle Inventory Grid */}
-      {loading && garments.length === 0 ? (
+      {loading && displaySourceGarments.length === 0 ? (
         <div className="hig-wardrobe-grid" aria-busy="true">
           {[1, 2, 3, 4, 5, 6].map((n) => (
             <div key={n} className="hig-squircle-skeleton" />
@@ -469,7 +681,13 @@ export default function WardrobeView({
               <span>
                 {searchQuery.trim()
                   ? tx(lang, '검색 조건에 맞는 의류가 없습니다', 'No matching items found')
-                  : tx(lang, '등록된 의류가 없습니다', 'No Items')}
+                  : isWishlistMode
+                    ? tx(
+                        lang,
+                        '사고 싶은 옷을 미리 담아 내 옷과 맞춰 보세요',
+                        'Save pieces you are eyeing and test them with your own clothes'
+                      )
+                    : tx(lang, '등록된 의류가 없습니다', 'No Items')}
               </span>
               <div className="hig-empty-actions">
                 {hasActiveFilterOrSearch && (
@@ -479,6 +697,7 @@ export default function WardrobeView({
                     onClick={() => {
                       setActiveCategory('all');
                       setActiveSubPart('all');
+                      setOwnerFilter('all');
                       setSearchQuery('');
                     }}
                   >
@@ -495,7 +714,11 @@ export default function WardrobeView({
                   }}
                 >
                   <Plus size={15} />
-                  <span>{tx(lang, '+ 옷 등록', '+ Add Item')}</span>
+                  <span>
+                    {isWishlistMode
+                      ? tx(lang, '+ 사고 싶은 옷 담기', '+ Add to Wishlist')
+                      : tx(lang, '+ 옷 등록', '+ Add Item')}
+                  </span>
                 </button>
               </div>
             </div>
@@ -512,41 +735,83 @@ export default function WardrobeView({
                   normalizeWardrobeCategoryKey(item.category) === 'accessory';
                 const materialText =
                   isAccOrJwl && item.fabric ? localizeMaterialLabel(item.fabric, lang) : '';
-                const subtitle = [displayBrand, materialText].filter(Boolean).join(' · ');
+                const priceText =
+                  isWishlistMode && Number(item.price || 0) > 0
+                    ? tx(
+                        lang,
+                        `${Number(item.price).toLocaleString('ko-KR')}원`,
+                        `₩${Number(item.price).toLocaleString('en-US')}`
+                      )
+                    : '';
+                const subtitle = [displayBrand, priceText || materialText].filter(Boolean).join(' · ');
                 const wearCount = Number(item.wear_count || 0);
                 const isAboveFold = idx < WARDROBE_HIGH_PRIORITY_COUNT;
 
+                const myUid = Number(user?.id || 0);
+                const ownerBadge = isSharedCloset
+                  ? item.ownership_scope === 'shared'
+                    ? tx(lang, '함께', 'Shared')
+                    : Number(item.owner_user_id || myUid) === myUid
+                      ? tx(lang, '나', 'Me')
+                      : item.owner_display_name || tx(lang, '멤버', 'Member')
+                  : null;
+
                 return (
-                  <button
-                    key={item.id}
-                    type="button"
-                    data-garment-id={item.id}
-                    className="hig-wardrobe-card"
-                    style={{ '--card-stagger': Math.min(idx, 11) }}
-                    onClick={() => {
-                      triggerHaptic('selection');
-                      onSelectGarment?.(item);
-                    }}
-                  >
-                    <div className={CARBON_DOM_CONTRACT.cutoutTileClass}>
-                      <GarmentObject25D
-                        item={item}
-                        alt={displayName}
-                        padding="13%"
-                        eager={isAboveFold}
-                        fetchPriority={isAboveFold ? 'high' : 'low'}
-                      />
-                      {wearCount > 0 && (
-                        <span className="hig-card-wear-badge tabular-nums">
-                          {tx(lang, `${wearCount}회`, `${wearCount}×`)}
-                        </span>
-                      )}
-                    </div>
-                    <div className="hig-garment-meta">
-                      <span className="hig-garment-name">{displayName}</span>
-                      {subtitle ? <span className="hig-garment-brand">{subtitle}</span> : null}
-                    </div>
-                  </button>
+                  <div key={item.id} className="flex flex-col">
+                    <button
+                      type="button"
+                      data-garment-id={item.id}
+                      className="hig-wardrobe-card"
+                      style={{ '--card-stagger': Math.min(idx, 11) }}
+                      onClick={() => {
+                        triggerHaptic('selection');
+                        onSelectGarment?.(item);
+                      }}
+                    >
+                      <div
+                        className={`${CARBON_DOM_CONTRACT.cutoutTileClass} ${isWishlistMode ? 'sc-wishlist-tile' : ''}`.trim()}
+                      >
+                        <GarmentObject25D
+                          item={item}
+                          alt={displayName}
+                          padding="13%"
+                          eager={isAboveFold}
+                          fetchPriority={isAboveFold ? 'high' : 'low'}
+                        />
+                        {ownerBadge && <span className="sc-card-owner-badge">{ownerBadge}</span>}
+                        {isWishlistMode && (
+                          <span className="sc-card-owner-badge">
+                            {tx(lang, '구매 예정', 'Wish')}
+                          </span>
+                        )}
+                        {!isWishlistMode && wearCount > 0 && (
+                          <span className="hig-card-wear-badge tabular-nums">
+                            {tx(lang, `${wearCount}회`, `${wearCount}×`)}
+                          </span>
+                        )}
+                      </div>
+                      <div className="hig-garment-meta">
+                        <span className="hig-garment-name">{displayName}</span>
+                        {subtitle ? (
+                          <span className="hig-garment-brand tabular-nums">{subtitle}</span>
+                        ) : null}
+                      </div>
+                    </button>
+                    {isWishlistMode && onTryInOutfits && (
+                      <button
+                        type="button"
+                        className="sc-card-try-btn"
+                        data-wish-try-btn={item.id}
+                        onClick={() => {
+                          triggerHaptic('selection');
+                          onTryInOutfits(item);
+                        }}
+                      >
+                        <Layers size={13} aria-hidden="true" />
+                        <span>{tx(lang, '내 옷과 맞춰보기', 'Try with my clothes')}</span>
+                      </button>
+                    )}
+                  </div>
                 );
               })}
               {hasMoreGarments && (
@@ -563,11 +828,13 @@ export default function WardrobeView({
 
       <AddGarmentModal
         open={addModalOpen}
-        activeCloset={activeCloset}
+        activeCloset={targetAddClosetKey}
+        isWishlistMode={isWishlistMode}
+        isSharedCloset={isSharedCloset}
         lang={lang}
         onClose={() => setAddModalOpen(false)}
         onRegistered={(created) => {
-          onGarmentRegistered?.(created);
+          onGarmentRegistered?.(created, isWishlistMode);
         }}
         showToast={showToast}
       />

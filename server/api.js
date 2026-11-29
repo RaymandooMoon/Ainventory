@@ -55,6 +55,15 @@ import {
   parseOnboardingStepsJson,
 } from '../src/shared/onboardingStarterCapsule.js';
 import { mountOnboardingRoutes } from './onboardingRoutes.js';
+import { mountClosetRoutes } from './closetRoutes.js';
+import {
+  buildWishlistClosetKey,
+  ensureUserPersonalAndWishlistClosets,
+  getAuthorizedClosetsForUser,
+  isWishlistClosetKey,
+  normalizeOwnershipScope,
+  normalizeWishlistPriority,
+} from './closetService.js';
 import {
   SITE_DEMO_ROLE_CODE,
   assignUserRole,
@@ -545,6 +554,16 @@ function parseGarmentRow(row) {
     garment_details: garmentDetails,
     official_source_url: row.official_source_url || '',
     cutout_source: row.cutout_source || 'local',
+    owner_user_id:
+      row.owner_user_id !== null && row.owner_user_id !== undefined
+        ? Number(row.owner_user_id)
+        : null,
+    owner_display_name: row.owner_display_name || null,
+    ownership_scope: normalizeOwnershipScope(row.ownership_scope, 'personal'),
+    source_closet_key: row.source_closet_key || null,
+    wishlist_url: row.wishlist_url || '',
+    wishlist_priority: normalizeWishlistPriority(row.wishlist_priority, 'medium'),
+    is_wishlist: isWishlistClosetKey(row.closet_owner),
     slot_key: row.slot_key || manifestSpec.slotKey,
     base_glb: row.base_glb || manifestSpec.baseGlb,
     physics_preset: row.physics_preset || manifestSpec.physicsPreset,
@@ -633,6 +652,10 @@ export async function formatUserPayload(u) {
     linkedProviders,
     defaultCloset: u.default_closet,
     closetName: u.closet_name || null,
+    wishlistClosetKey:
+      rbac.roleCode === SITE_DEMO_ROLE_CODE || u.default_closet === 'sample'
+        ? null
+        : buildWishlistClosetKey(u.id),
     verifiedAt: u.verified_at || null,
     verificationHash: u.verification_hash || null,
     ageGroup: u.age_group || null,
@@ -789,12 +812,70 @@ export function resolveAuthorizedClosets(req, requestedCloset, options = {}) {
   const userCloset = String(req.user.defaultCloset || '').trim();
   const isAdmin = req.user.role === 'admin';
   const isCoupleMember = userCloset === 'husband' || userCloset === 'wife';
+  const closetAuth = req.userClosetAuth || null;
+  const myWishlistKey =
+    closetAuth?.wishlistCloset ||
+    (Number.isInteger(Number(req.user.id)) && Number(req.user.id) > 0
+      ? buildWishlistClosetKey(req.user.id)
+      : null);
+
+  // Strict 1-per-user private wishlist check: NEVER allow reading/writing another user's wishlist
+  if (rawReq && isWishlistClosetKey(rawReq)) {
+    if (!myWishlistKey || rawReq !== myWishlistKey) {
+      return {
+        ok: false,
+        status: 403,
+        error: '다른 사용자의 사고 싶은 옷에는 접근할 수 없습니다.',
+      };
+    }
+    return {
+      ok: true,
+      primaryCloset: myWishlistKey,
+      closets: [myWishlistKey],
+      isAllCouple: false,
+      isWishlist: true,
+    };
+  }
+
+  // Shared closet membership check (supports 2+ members across personal/shared closets)
+  if (rawReq && closetAuth) {
+    if (mode === 'write' && closetAuth.allWritable.includes(rawReq)) {
+      return {
+        ok: true,
+        primaryCloset: rawReq,
+        closets: [rawReq],
+        isAllCouple: false,
+        isShared: closetAuth.sharedClosets.includes(rawReq),
+      };
+    }
+    if (mode === 'read' && closetAuth.allReadable.includes(rawReq)) {
+      return {
+        ok: true,
+        primaryCloset: rawReq,
+        closets: [rawReq],
+        isAllCouple: false,
+        isShared: closetAuth.sharedClosets.includes(rawReq),
+      };
+    }
+  }
 
   // 2. Admin account
   if (isAdmin) {
     const target = rawReq || userCloset || 'husband';
-    const adminAllowedRead = new Set(['husband', 'wife', 'sample', 'all', userCloset].filter(Boolean));
-    const adminAllowedWrite = new Set(['husband', 'wife', userCloset].filter(Boolean));
+    const adminAllowedRead = new Set([
+      'husband',
+      'wife',
+      'sample',
+      'all',
+      userCloset,
+      ...(closetAuth?.allReadable || []),
+    ].filter(Boolean));
+    const adminAllowedWrite = new Set([
+      'husband',
+      'wife',
+      userCloset,
+      ...(closetAuth?.allWritable || []),
+    ].filter(Boolean));
     if (mode === 'write') {
       if (!adminAllowedWrite.has(target)) {
         return {
@@ -854,7 +935,7 @@ export function resolveAuthorizedClosets(req, requestedCloset, options = {}) {
     };
   }
 
-  // 4. Personal user ('closet_*'): strictly own closet (plus read-only 'sample' on GET)
+  // 4. Personal user ('closet_*'): own closet + joined shared closets + read-only 'sample' on GET
   const target = rawReq || userCloset;
   if (!userCloset) {
     return { ok: false, status: 403, error: '유효한 개인 옷장 정보가 없습니다.' };
@@ -911,11 +992,22 @@ async function requireAuth(req, res, next) {
       // If caller explicitly sent X-Demo-Mode: sample while logged in, keep user auth but mark sample header if needed
       req.userRow = session;
       req.user = await formatUserPayload(session);
+      req.userClosetAuth = await getAuthorizedClosetsForUser(db, session, req.user.role);
       req.token = token;
       req.isSampleGuest = false;
       req.isSampleDemo = false;
       return next();
     }
+  }
+
+  // Public shared-closet invitation preview route (safe metadata only, works before login/signup)
+  if (req.method === 'GET' && /^\/closets\/invitations\/[^/]+$/.test(req.path)) {
+    req.userRow = null;
+    req.user = null;
+    req.userClosetAuth = null;
+    req.isSampleGuest = false;
+    req.isSampleDemo = false;
+    return next();
   }
 
   // Unauthenticated Sample Closet Demo Mode: ONLY allow 'sample' (never 'husband'/'wife'!)
@@ -1046,6 +1138,7 @@ function appendSetCookieHeader(res, cookieStr) {
 }
 
 async function issueUserSession(req, res, userRow, options = {}) {
+  await ensureUserPersonalAndWishlistClosets(db, userRow);
   const { ttlMs = 30 * 24 * 60 * 60 * 1000, setCookie = true } = options;
   const token = crypto.randomBytes(32).toString('hex');
   const expires = new Date(Date.now() + ttlMs).toISOString();
@@ -3715,6 +3808,7 @@ export function createApiRouter(options = {}) {
     }
 
     const closetKey = userRow.default_closet;
+    const wishlistKey = buildWishlistClosetKey(userId);
     const isDedicatedCloset =
       Boolean(closetKey) &&
       closetKey !== 'husband' &&
@@ -3722,13 +3816,17 @@ export function createApiRouter(options = {}) {
       closetKey !== 'sample';
 
     const uploadUrlsToCleanup = new Set();
-    if (isDedicatedCloset) {
+    const closestsToPurge = [
+      ...(isDedicatedCloset ? [closetKey] : []),
+      ...(wishlistKey ? [wishlistKey] : []),
+    ];
+    for (const purgeKey of closestsToPurge) {
       const userGarments = await db
         .prepare('SELECT image_url, back_image_url, original_front_url FROM garments WHERE closet_owner = ?')
-        .all(closetKey);
+        .all(purgeKey);
       const userChecks = await db
         .prepare('SELECT image_url FROM shopping_checks WHERE closet_owner = ?')
-        .all(closetKey);
+        .all(purgeKey);
       for (const g of userGarments) {
         for (const u of [g.image_url, g.back_image_url, g.original_front_url]) {
           if (u && String(u).startsWith('/uploads/')) {
@@ -3744,12 +3842,22 @@ export function createApiRouter(options = {}) {
     }
 
     await db.transaction(async () => {
+      for (const purgeKey of closestsToPurge) {
+        await db.prepare('DELETE FROM garments WHERE closet_owner = ?').run(purgeKey);
+        await db.prepare('DELETE FROM outfits WHERE closet_owner = ?').run(purgeKey);
+        await db.prepare('DELETE FROM wear_logs WHERE closet_owner = ?').run(purgeKey);
+        await db.prepare('DELETE FROM shopping_checks WHERE closet_owner = ?').run(purgeKey);
+        await db.prepare('DELETE FROM packing_lists WHERE closet_owner = ?').run(purgeKey);
+      }
+      await db.prepare('DELETE FROM closet_invitations WHERE inviter_user_id = ?').run(userId);
+      await db.prepare('DELETE FROM closet_members WHERE user_id = ?').run(userId);
+      if (wishlistKey) {
+        await db.prepare('DELETE FROM closets WHERE closet_key = ?').run(wishlistKey);
+      }
       if (isDedicatedCloset) {
-        await db.prepare('DELETE FROM garments WHERE closet_owner = ?').run(closetKey);
-        await db.prepare('DELETE FROM outfits WHERE closet_owner = ?').run(closetKey);
-        await db.prepare('DELETE FROM wear_logs WHERE closet_owner = ?').run(closetKey);
-        await db.prepare('DELETE FROM shopping_checks WHERE closet_owner = ?').run(closetKey);
-        await db.prepare('DELETE FROM packing_lists WHERE closet_owner = ?').run(closetKey);
+        await db
+          .prepare("DELETE FROM closets WHERE closet_key = ? AND closet_type = 'personal'")
+          .run(closetKey);
       }
       await db.prepare('DELETE FROM user_identities WHERE user_id = ?').run(userId);
       await db.prepare('DELETE FROM user_roles WHERE user_id = ?').run(userId);
@@ -4121,6 +4229,16 @@ export function createApiRouter(options = {}) {
     onboardingPhotoAnalyzer: options.onboardingPhotoAnalyzer,
   });
 
+  mountClosetRoutes(router, {
+    db,
+    outboxDir: OUTBOX_DIR,
+    requireStrictUserAuth,
+    requirePermission,
+    checkRateLimit,
+    parseGarmentRow,
+    inviteEmailSender: options.inviteEmailSender,
+  });
+
   // Statistical wardrobe benchmarks endpoint
   router.get('/wardrobe/benchmarks', async (req, res) => {
     const ageGroup = normalizeAgeGroupKey(
@@ -4374,24 +4492,53 @@ export function createApiRouter(options = {}) {
       }
     }
 
-    const { category = 'all', q = '' } = req.query;
-    const inSpec = buildClosetInClause(authz.closets, 'closet_owner');
-    let sql = `SELECT * FROM garments WHERE ${inSpec.clause}`;
+    const { category = 'all', q = '', include_wishlist = '0' } = req.query;
+    const inSpec = buildClosetInClause(authz.closets, 'g.closet_owner');
+    let sql = `SELECT g.*, u.display_name AS owner_display_name
+               FROM garments g
+               LEFT JOIN users u ON u.id = g.owner_user_id
+               WHERE ${inSpec.clause}`;
     const params = [...inSpec.params];
 
     if (category && category !== 'all') {
-      sql += ' AND category = ?';
+      sql += ' AND g.category = ?';
       params.push(String(category));
     }
     if (q && String(q).trim()) {
-      sql += ' AND (name LIKE ? OR brand LIKE ? OR color_name LIKE ? OR notes LIKE ?)';
+      sql += ' AND (g.name LIKE ? OR g.brand LIKE ? OR g.color_name LIKE ? OR g.notes LIKE ?)';
       const like = `%${String(q).trim()}%`;
       params.push(like, like, like, like);
     }
-    sql += ' ORDER BY is_favorite DESC, id DESC';
+    sql += ' ORDER BY g.is_favorite DESC, g.id DESC';
 
     const rows = (await db.prepare(sql).all(...params)).map(parseGarmentRow);
-    res.json({ garments: rows, isSampleDemo: Boolean(req.isSampleDemo || authz.primaryCloset === 'sample') });
+
+    let wishlistGarments;
+    if (
+      String(include_wishlist) === '1' &&
+      req.userClosetAuth?.wishlistCloset &&
+      !authz.isWishlist
+    ) {
+      const wishKey = req.userClosetAuth.wishlistCloset;
+      wishlistGarments = (
+        await db
+          .prepare(
+            `SELECT g.*, u.display_name AS owner_display_name
+             FROM garments g
+             LEFT JOIN users u ON u.id = g.owner_user_id
+             WHERE g.closet_owner = ?
+             ORDER BY g.is_favorite DESC, g.id DESC`
+          )
+          .all(wishKey)
+      ).map(parseGarmentRow);
+    }
+
+    res.json({
+      garments: rows,
+      ...(wishlistGarments !== undefined ? { wishlistGarments } : {}),
+      isWishlist: Boolean(authz.isWishlist),
+      isSampleDemo: Boolean(req.isSampleDemo || authz.primaryCloset === 'sample'),
+    });
   });
 
   router.post(
@@ -4499,6 +4646,9 @@ export function createApiRouter(options = {}) {
       garment_details = {},
       official_source_url = '',
       cutout_source = 'local',
+      ownership_scope = 'personal',
+      wishlist_url = '',
+      wishlist_priority = 'medium',
       slot_key,
       base_glb,
       physics_preset,
@@ -4518,6 +4668,14 @@ export function createApiRouter(options = {}) {
       return res.status(authz.status).json({ error: authz.error });
     }
     const targetCloset = authz.primaryCloset;
+    const targetIsWishlist = isWishlistClosetKey(targetCloset);
+    const resolvedOwnerUserId = Number(req.user.id) > 0 ? Number(req.user.id) : null;
+    const resolvedOwnershipScope = targetIsWishlist
+      ? 'personal'
+      : normalizeOwnershipScope(ownership_scope, 'personal');
+    const resolvedWishlistUrl = sanitizeSafeHttpsUrl(wishlist_url);
+    const resolvedWishlistPriority = normalizeWishlistPriority(wishlist_priority, 'medium');
+    const resolvedStatus = targetIsWishlist ? 'wishlist' : String(status || 'active').trim();
 
     if (!name || !String(name).trim()) {
       return res.status(400).json({ error: '옷 이름을 입력해 주세요.' });
@@ -4597,8 +4755,9 @@ export function createApiRouter(options = {}) {
           has_strap, bag_carry_style,
           back_image_url, original_front_url, fit, texture_feel, material_composition,
           thickness, style_mood, purchase_date, purchase_store, product_code,
-          care_tip, fit_note, garment_details_json, official_source_url, cutout_source
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+          care_tip, fit_note, garment_details_json, official_source_url, cutout_source,
+          owner_user_id, ownership_scope, source_closet_key, wishlist_url, wishlist_priority
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       `)
       .run(
         targetCloset,
@@ -4615,8 +4774,8 @@ export function createApiRouter(options = {}) {
         String(brand || '').trim().slice(0, 80),
         String(size || '').trim().slice(0, 32),
         Math.max(0, Number(price) || 0),
-        Math.max(0, Number(wear_count) || 0),
-        String(status || 'active').trim(),
+        targetIsWishlist ? 0 : Math.max(0, Number(wear_count) || 0),
+        resolvedStatus,
         savedUrl,
         resolvedNotes,
         String(fabric || 'cotton').trim().slice(0, 48),
@@ -4640,10 +4799,22 @@ export function createApiRouter(options = {}) {
         String(fit_note || '').trim().slice(0, 300),
         JSON.stringify(cleanDetails),
         sanitizeSafeHttpsUrl(official_source_url),
-        String(cutout_source || 'local').trim().slice(0, 32)
+        String(cutout_source || 'local').trim().slice(0, 32),
+        resolvedOwnerUserId,
+        resolvedOwnershipScope,
+        req.user.defaultCloset || targetCloset,
+        resolvedWishlistUrl,
+        resolvedWishlistPriority
       );
 
-    const created = await db.prepare('SELECT * FROM garments WHERE id = ?').get(result.lastInsertRowid);
+    const created = await db
+      .prepare(
+        `SELECT g.*, u.display_name AS owner_display_name
+         FROM garments g
+         LEFT JOIN users u ON u.id = g.owner_user_id
+         WHERE g.id = ?`
+      )
+      .get(result.lastInsertRowid);
     res.status(201).json({ garment: parseGarmentRow(created) });
   });
 
@@ -4767,6 +4938,18 @@ export function createApiRouter(options = {}) {
       body.official_source_url !== undefined
         ? sanitizeSafeHttpsUrl(body.official_source_url)
         : existing.official_source_url || '';
+    const nextOwnershipScope =
+      body.ownership_scope !== undefined
+        ? normalizeOwnershipScope(body.ownership_scope, existing.ownership_scope || 'personal')
+        : existing.ownership_scope || 'personal';
+    const nextWishlistUrl =
+      body.wishlist_url !== undefined
+        ? sanitizeSafeHttpsUrl(body.wishlist_url)
+        : existing.wishlist_url || '';
+    const nextWishlistPriority =
+      body.wishlist_priority !== undefined
+        ? normalizeWishlistPriority(body.wishlist_priority, existing.wishlist_priority || 'medium')
+        : existing.wishlist_priority || 'medium';
 
     const nextBagSpec = inferBagCarrySpec({
       name: nextName,
@@ -4787,7 +4970,8 @@ export function createApiRouter(options = {}) {
             color_name = ?, color_hex = ?, fabric = ?, seasons = ?, min_temp = ?, max_temp = ?,
             formality = ?, fit = ?, texture_feel = ?, material_composition = ?, thickness = ?,
             style_mood = ?, purchase_date = ?, purchase_store = ?, product_code = ?,
-            care_tip = ?, fit_note = ?, garment_details_json = ?, official_source_url = ?
+            care_tip = ?, fit_note = ?, garment_details_json = ?, official_source_url = ?,
+            ownership_scope = ?, wishlist_url = ?, wishlist_priority = ?
         WHERE id = ?
       `)
       .run(
@@ -4823,10 +5007,20 @@ export function createApiRouter(options = {}) {
         nextFitNote,
         nextDetailsJson,
         nextOfficialUrl,
+        nextOwnershipScope,
+        nextWishlistUrl,
+        nextWishlistPriority,
         id
       );
 
-    const updated = await db.prepare('SELECT * FROM garments WHERE id = ?').get(id);
+    const updated = await db
+      .prepare(
+        `SELECT g.*, u.display_name AS owner_display_name
+         FROM garments g
+         LEFT JOIN users u ON u.id = g.owner_user_id
+         WHERE g.id = ?`
+      )
+      .get(id);
     res.json({ garment: parseGarmentRow(updated) });
   });
 
@@ -4840,6 +5034,9 @@ export function createApiRouter(options = {}) {
     if (!existing) return res.status(404).json({ error: '아이템을 찾을 수 없습니다.' });
     if (!canWriteClosetOwner(req, existing.closet_owner)) {
       return res.status(403).json({ error: '다른 사용자의 옷장 아이템은 착용 기록할 수 없습니다.' });
+    }
+    if (isWishlistClosetKey(existing.closet_owner)) {
+      return res.status(400).json({ error: '사고 싶은 옷은 구매 완료 후 착용을 기록할 수 있습니다.' });
     }
 
     const todayStr = new Date().toISOString().slice(0, 10);
@@ -4900,9 +5097,13 @@ export function createApiRouter(options = {}) {
       req.isSampleGuest || req.isSampleDemo || req.headers['x-demo-mode'] === 'sample'
     );
 
-    const rawCloset = isSampleGuestMode
+    const requestedClosetRaw = isSampleGuestMode
       ? req.body?.closet_owner || 'sample'
       : req.body?.closet_owner || req.user?.defaultCloset;
+    const rawCloset =
+      !isSampleGuestMode && isWishlistClosetKey(requestedClosetRaw)
+        ? req.user?.defaultCloset
+        : requestedClosetRaw;
 
     const shouldPersistHistory = !isSampleGuestMode && req.body?.save_history !== false;
     const authz = resolveAuthorizedClosets(req, rawCloset, {
@@ -5176,22 +5377,39 @@ export function createApiRouter(options = {}) {
     if (!authz.ok) {
       return res.status(authz.status).json({ error: authz.error });
     }
-    const inSpec = buildClosetInClause(authz.closets, 'closet_owner');
+    const myWishlistKey = req.userClosetAuth?.wishlistCloset || null;
+    const outfitClosets = [...authz.closets];
+    if (
+      myWishlistKey &&
+      !authz.isWishlist &&
+      authz.primaryCloset !== 'sample' &&
+      !outfitClosets.includes(myWishlistKey)
+    ) {
+      outfitClosets.push(myWishlistKey);
+    }
+
+    const inSpec = buildClosetInClause(outfitClosets, 'closet_owner');
     const rows = await db
       .prepare(`SELECT * FROM outfits WHERE ${inSpec.clause} ORDER BY id DESC`)
       .all(...inSpec.params);
 
+    const readableGarmentClosets = Array.from(
+      new Set([...outfitClosets, ...(req.userClosetAuth?.realClosets || [])])
+    );
+    const garmentInSpec = buildClosetInClause(readableGarmentClosets, 'closet_owner');
     const garmentRows = await db
-      .prepare(`SELECT * FROM garments WHERE ${inSpec.clause}`)
-      .all(...inSpec.params);
+      .prepare(`SELECT * FROM garments WHERE ${garmentInSpec.clause}`)
+      .all(...garmentInSpec.params);
     const garmentMap = new Map(garmentRows.map((g) => [g.id, parseGarmentRow(g)]));
 
     const outfits = rows.map((o) => {
       const ids = safeParseJsonArray(o.item_ids, []).map(Number).filter(Boolean);
+      const items = ids.map((id) => garmentMap.get(id)).filter(Boolean);
       return {
         ...o,
+        includes_wishlist: Boolean(o.includes_wishlist || items.some((it) => it.is_wishlist)),
         item_ids: ids,
-        items: ids.map((id) => garmentMap.get(id)).filter(Boolean),
+        items,
       };
     });
 
@@ -5222,33 +5440,54 @@ export function createApiRouter(options = {}) {
       return res.status(400).json({ error: '코디 이름을 입력하고 의류를 선택해 주세요.' });
     }
 
+    const myWishlistKey = req.userClosetAuth?.wishlistCloset || buildWishlistClosetKey(req.user.id);
     const readAuthz = resolveAuthorizedClosets(req, targetCloset, { mode: 'read' });
+    const candidateClosets = Array.from(
+      new Set([
+        ...readAuthz.closets,
+        ...(myWishlistKey ? [myWishlistKey] : []),
+      ])
+    );
+    const allowedInSpec = buildClosetInClause(candidateClosets, 'closet_owner');
     const allowedGarmentRows = await db
-      .prepare(`SELECT id FROM garments WHERE ${buildClosetInClause(readAuthz.closets).clause}`)
-      .all(...readAuthz.closets);
-    const allowedGarmentIds = new Set(allowedGarmentRows.map((r) => Number(r.id)));
+      .prepare(`SELECT id, closet_owner FROM garments WHERE ${allowedInSpec.clause}`)
+      .all(...allowedInSpec.params);
+    const allowedClosetById = new Map(
+      allowedGarmentRows.map((r) => [Number(r.id), String(r.closet_owner || '')])
+    );
     const cleanIds = item_ids
       .map(Number)
-      .filter((id) => Number.isFinite(id) && allowedGarmentIds.has(id));
+      .filter((id) => Number.isFinite(id) && allowedClosetById.has(id));
     if (cleanIds.length < 1) {
       return res.status(400).json({ error: '선택한 의류 권한을 확인할 수 없습니다.' });
     }
 
+    const includesWishlist = cleanIds.some((id) => isWishlistClosetKey(allowedClosetById.get(id)));
+    // Isolate any outfit containing wishlist pieces to the author's private wishlist closet
+    // so shared-closet members never see another user's private wishlist items.
+    const storageCloset =
+      includesWishlist && myWishlistKey ? myWishlistKey : targetCloset;
+
     const result = await db
       .prepare(`
-        INSERT INTO outfits (closet_owner, title, occasion, season, item_ids, memo)
-        VALUES (?, ?, ?, ?, ?, ?)
+        INSERT INTO outfits (closet_owner, title, occasion, season, item_ids, memo, includes_wishlist)
+        VALUES (?, ?, ?, ?, ?, ?, ?)
       `)
       .run(
-        targetCloset,
+        storageCloset,
         String(title).trim().slice(0, 120),
         String(occasion || '데일리').trim().slice(0, 40),
         String(season || '봄/가을').trim().slice(0, 40),
         JSON.stringify(cleanIds),
-        String(memo || '').trim().slice(0, 500)
+        String(memo || '').trim().slice(0, 500),
+        includesWishlist ? 1 : 0
       );
 
-    res.status(201).json({ id: result.lastInsertRowid });
+    res.status(201).json({
+      id: result.lastInsertRowid,
+      includes_wishlist: includesWishlist,
+      closet_owner: storageCloset,
+    });
   });
 
   router.delete(
@@ -5279,9 +5518,16 @@ export function createApiRouter(options = {}) {
       )
       .all(...inSpec.params);
 
+    const realGarmentClosets = Array.from(
+      new Set([
+        ...authz.closets.filter((c) => !isWishlistClosetKey(c)),
+        ...(req.userClosetAuth?.realClosets || []),
+      ])
+    );
+    const garmentInSpec = buildClosetInClause(realGarmentClosets, 'closet_owner');
     const garmentRows = await db
-      .prepare(`SELECT * FROM garments WHERE ${inSpec.clause}`)
-      .all(...inSpec.params);
+      .prepare(`SELECT * FROM garments WHERE ${garmentInSpec.clause}`)
+      .all(...garmentInSpec.params);
     const garmentMap = new Map(garmentRows.map((g) => [g.id, parseGarmentRow(g)]));
 
     const logs = rows.map((log) => {
@@ -5356,6 +5602,9 @@ export function createApiRouter(options = {}) {
     if (!authz.ok) {
       return res.status(authz.status).json({ error: authz.error });
     }
+    if (isWishlistClosetKey(authz.primaryCloset)) {
+      return res.status(400).json({ error: '사고 싶은 옷은 착용 캘린더에 기록할 수 없습니다.' });
+    }
     const targetCloset = authz.primaryCloset;
 
     let validOutfitId = null;
@@ -5379,11 +5628,15 @@ export function createApiRouter(options = {}) {
       }
     }
 
-    // Filter item_ids to caller's authorized garments — NEVER fabricate 3 random garments when empty!
+    // Filter item_ids to caller's authorized REAL garments (personal + shared, excluding wishlist)
     if (resolvedIds.length > 0) {
+      const allowedRealClosets = Array.from(
+        new Set([targetCloset, ...(req.userClosetAuth?.realClosets || [])])
+      ).filter((c) => !isWishlistClosetKey(c));
+      const realInSpec = buildClosetInClause(allowedRealClosets, 'closet_owner');
       const ownedRows = await db
-        .prepare('SELECT id FROM garments WHERE closet_owner = ?')
-        .all(targetCloset);
+        .prepare(`SELECT id FROM garments WHERE ${realInSpec.clause}`)
+        .all(...realInSpec.params);
       const ownedGarments = new Set(ownedRows.map((r) => Number(r.id)));
       resolvedIds = resolvedIds.filter((gid) => ownedGarments.has(gid));
     }
@@ -5659,7 +5912,11 @@ export function createApiRouter(options = {}) {
     if (!authz.ok) {
       return res.status(authz.status).json({ error: authz.error });
     }
-    const inSpec = buildClosetInClause(authz.closets, 'closet_owner');
+    const realOnlyClosets = authz.closets.filter((c) => !isWishlistClosetKey(c));
+    if (realOnlyClosets.length === 0) {
+      return res.status(400).json({ error: '통계는 보유 중인 옷장 기준으로만 집계됩니다.' });
+    }
+    const inSpec = buildClosetInClause(realOnlyClosets, 'closet_owner');
     const garments = (
       await db.prepare(`SELECT * FROM garments WHERE ${inSpec.clause}`).all(...inSpec.params)
     ).map(parseGarmentRow);

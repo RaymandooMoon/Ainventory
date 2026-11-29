@@ -17,6 +17,7 @@ import {
   assignUserRole,
   ensureRbacSchemaAndSeeds,
 } from './rbac.js';
+import { ensureClosetSchemaAndBackfill } from './closetService.js';
 import { createStorageAdapter } from './storageAdapter.js';
 import {
   generateStatisticalWardrobeForUser,
@@ -1504,6 +1505,7 @@ export async function initDb() {
   }
 
   await ensureRbacSchemaAndSeeds(db);
+  await ensureClosetSchemaAndBackfill(db);
 }
 
 /**
