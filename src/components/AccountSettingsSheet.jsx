@@ -1376,6 +1376,7 @@ export default function AccountSettingsSheet({
   onOpenSampleImport,
   onOpenAdminPage,
   onOpenMegascansLab,
+  onRequestPremiumFeature,
   onLogout,
   onAccountDeleted,
 }) {
@@ -1406,6 +1407,7 @@ export default function AccountSettingsSheet({
             onOpenSampleImport={onOpenSampleImport}
             onOpenAdminPage={onOpenAdminPage}
             onOpenMegascansLab={onOpenMegascansLab}
+            onRequestPremiumFeature={onRequestPremiumFeature}
             onLogout={onLogout}
             onAccountDeleted={onAccountDeleted}
             onOpenLegalDoc={setLegalDoc}
