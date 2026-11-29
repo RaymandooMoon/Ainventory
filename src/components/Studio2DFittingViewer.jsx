@@ -3085,13 +3085,6 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
     [expand360TurnaroundNow, isEn, onRequestPremiumFeature]
   );
 
-  useEffect(() => {
-    latestReadyTurnaroundCountRef.current = readyCanonicalAngles.length;
-    latestResolvedAiUrlRef.current = resolvedAiImageUrl || null;
-    latestIsDemoAccountRef.current = Boolean(isDemoAccount);
-    triggerExpand360Ref.current = trigger360OrPrompt;
-  }, [readyCanonicalAngles.length, resolvedAiImageUrl, isDemoAccount, trigger360OrPrompt]);
-
   const handleOpenOriginalImage = useCallback(
     (e) => {
       e.preventDefault();
@@ -3200,6 +3193,13 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
     styleMode,
     vtonEffectiveWeather,
   ]);
+
+  useEffect(() => {
+    latestReadyTurnaroundCountRef.current = readyCanonicalAngles.length;
+    latestResolvedAiUrlRef.current = resolvedAiImageUrl || null;
+    latestIsDemoAccountRef.current = Boolean(isDemoAccount);
+    triggerExpand360Ref.current = trigger360OrPrompt;
+  }, [readyCanonicalAngles.length, resolvedAiImageUrl, isDemoAccount, trigger360OrPrompt]);
 
   const scrollbarLighting = useMemo(
     () => computeScrollbarLightingState(readyCanonicalAngles),
