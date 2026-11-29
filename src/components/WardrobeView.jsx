@@ -379,6 +379,20 @@ export default function WardrobeView({
               </span>
             )}
           </button>
+          {isMemberAccount && (
+            <button
+              type="button"
+              className="hig-circle-icon-btn is-subtle"
+              data-open-shared-closet-btn="true"
+              aria-label={tx(lang, '옷장 함께 쓰기', 'Share closet')}
+              onClick={() => {
+                triggerHaptic('selection');
+                onOpenShareModal?.();
+              }}
+            >
+              <Users size={18} strokeWidth={2.1} />
+            </button>
+          )}
         </div>
 
         <div className="hig-top-bar-titles">
@@ -406,39 +420,23 @@ export default function WardrobeView({
             onOpenProfile={onOpenProfile}
             onOpenAccount={onOpenAccount}
             extraActions={
-              <>
-                {isMemberAccount && (
-                  <button
-                    type="button"
-                    className="hig-circle-icon-btn"
-                    data-open-shared-closet-btn="true"
-                    aria-label={tx(lang, '옷장 함께 쓰기', 'Share closet')}
-                    onClick={() => {
-                      triggerHaptic('selection');
-                      onOpenShareModal?.();
-                    }}
-                  >
-                    <Users size={18} strokeWidth={2.1} />
-                  </button>
-                )}
-                <button
-                  id={CARBON_DOM_CONTRACT.wardrobeOpenAddBtnId}
-                  type="button"
-                  className="hig-circle-icon-btn"
-                  aria-label={
-                    isWishlistMode
-                      ? tx(lang, '사고 싶은 옷 담기', 'Add wishlist item')
-                      : tx(lang, '옷 등록', 'Add Item')
-                  }
-                  onClick={() => {
-                    if (!guardUserPermission(user, 'btn:closet:add')) return;
-                    triggerHaptic('selection');
-                    setAddModalOpen(true);
-                  }}
-                >
-                  <Plus size={21} strokeWidth={2.2} />
-                </button>
-              </>
+              <button
+                id={CARBON_DOM_CONTRACT.wardrobeOpenAddBtnId}
+                type="button"
+                className="hig-circle-icon-btn"
+                aria-label={
+                  isWishlistMode
+                    ? tx(lang, '사고 싶은 옷 담기', 'Add wishlist item')
+                    : tx(lang, '옷 등록', 'Add Item')
+                }
+                onClick={() => {
+                  if (!guardUserPermission(user, 'btn:closet:add')) return;
+                  triggerHaptic('selection');
+                  setAddModalOpen(true);
+                }}
+              >
+                <Plus size={21} strokeWidth={2.2} />
+              </button>
             }
           />
         </div>

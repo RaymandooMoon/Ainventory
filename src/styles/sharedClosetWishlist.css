@@ -9,6 +9,8 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
+  max-width: 100%;
+  min-width: 0;
 }
 
 .sc-switcher-btn {
@@ -16,17 +18,24 @@
   align-items: center;
   gap: 6px;
   min-height: 36px;
-  max-width: 196px;
+  max-width: 100%;
+  min-width: 0;
   padding: 0 12px;
   border-radius: 9999px;
-  border: 1px solid var(--hig-border, rgba(29, 29, 31, 0.1));
-  background: var(--hig-surface, #f5f5f7);
-  color: var(--hig-text, #1d1d1f);
+  border: 1px solid var(--glass-border, rgba(29, 29, 31, 0.1));
+  background: var(--bg-surface, #f5f5f7);
+  color: var(--ink-primary, #1d1d1f);
   font-size: 0.82rem;
   font-weight: 600;
   letter-spacing: -0.01em;
   cursor: pointer;
   transition: transform 150ms cubic-bezier(0.2, 0.8, 0.2, 1), background-color 150ms ease, border-color 150ms ease;
+}
+
+[data-theme='dark'] .sc-switcher-btn {
+  background: var(--bg-surface, #1c1c1e);
+  color: var(--ink-primary, #f5f5f7);
+  border-color: rgba(255, 255, 255, 0.14);
 }
 
 .sc-switcher-btn:active {
@@ -42,9 +51,61 @@
 .sc-switcher-count {
   font-size: 0.72rem;
   font-weight: 500;
-  color: var(--hig-text-secondary, #6e6e73);
+  color: var(--ink-secondary, #6e6e73);
   font-variant-numeric: tabular-nums;
   flex-shrink: 0;
+}
+
+/* Mobile & Compact Closet Top Bar: prevent left/right utility groups from overlapping center switcher */
+@media (max-width: 720px) {
+  .hig-closet-screen .hig-top-bar {
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    gap: 6px;
+  }
+
+  .hig-closet-screen .hig-top-bar-titles {
+    width: 100%;
+    min-width: 0;
+  }
+
+  .hig-closet-screen .sc-switcher-btn {
+    padding: 0 10px;
+    gap: 4px;
+    font-size: 0.78rem;
+  }
+}
+
+@media (max-width: 640px) {
+  .hig-closet-screen .hig-top-bar-left,
+  .hig-closet-screen .hig-top-right-utility-group {
+    gap: 4px;
+  }
+
+  .hig-closet-screen .hig-top-bar-left .hig-circle-icon-btn,
+  .hig-closet-screen .hig-top-right-utility-group .hig-circle-icon-btn,
+  .hig-closet-screen .hig-profile-quick-pill {
+    position: relative;
+    width: 34px;
+    min-width: 34px;
+    height: 34px;
+    min-height: 34px;
+    padding: 0;
+    border-radius: 9999px;
+    justify-content: center;
+  }
+
+  .hig-closet-screen .hig-top-bar-left .hig-circle-icon-btn::after,
+  .hig-closet-screen .hig-top-right-utility-group .hig-circle-icon-btn::after,
+  .hig-closet-screen .hig-profile-quick-pill::after {
+    content: '';
+    position: absolute;
+    inset: -5px;
+    border-radius: 9999px;
+  }
+
+  .hig-closet-screen .hig-profile-quick-label {
+    display: none;
+  }
 }
 
 .sc-switcher-menu {
