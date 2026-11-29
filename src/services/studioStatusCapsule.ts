@@ -85,6 +85,20 @@ export function formatStudioStatusMessage(reason: unknown, lang: StudioLang = 'k
       'Could not render the look — try another combination'
     );
   }
+  if (code === 'generating_360') {
+    return pick(
+      lang,
+      '360° 전체 각도를 생성하고 있어요...',
+      'Generating 360° full angles...'
+    );
+  }
+  if (code === 'turnaround_360_failed') {
+    return pick(
+      lang,
+      '360° 각도를 불러오지 못했어요. 다시 시도해 주세요',
+      'Could not load 360° angles. Please try again'
+    );
+  }
   return pick(lang, '플랫레이 룩북으로 보여드릴게요', 'Showing your flat-lay lookbook');
 }
 
@@ -94,7 +108,7 @@ export function resolveStudioStatusCapsule(
   lang: StudioLang = 'ko'
 ): StudioStatusCapsuleSpec {
   const message = formatStudioStatusMessage(reason, lang);
-  if (reason === 'empty_outfit') {
+  if (reason === 'empty_outfit' || reason === 'generating_360' || reason === 'turnaround_360_failed') {
     return { message, action: null, actionLabel: '', offerSample: false };
   }
   if (reason === 'vton_timeout') {

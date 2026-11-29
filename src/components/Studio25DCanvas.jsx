@@ -49,6 +49,7 @@ const Studio25DCanvas = memo(function Studio25DCanvas({
   onChangePlaceBackdropHeading,
   onResetPlaceMapSpot,
   onOpenBackgroundPicker,
+  onRequestPremiumFeature,
   onOpenMobileDrawer,
   mobileDrawerOpen = false,
   lang,
@@ -113,6 +114,7 @@ const Studio25DCanvas = memo(function Studio25DCanvas({
       onChangePlaceBackdropHeading={onChangePlaceBackdropHeading}
       onResetPlaceMapSpot={onResetPlaceMapSpot}
       onOpenBackgroundPicker={onOpenBackgroundPicker}
+      onRequestPremiumFeature={onRequestPremiumFeature}
       onOpenMobileDrawer={onOpenMobileDrawer}
       mobileDrawerOpen={mobileDrawerOpen}
       lang={lang}

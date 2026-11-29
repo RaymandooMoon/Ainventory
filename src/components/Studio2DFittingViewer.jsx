@@ -2964,11 +2964,7 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
       }
       expanding360Ref.current = true;
       setProgressiveBgAnglesLoading(true);
-      setStatusToast(
-        isEn
-          ? 'Generating 360° full angles...'
-          : '360° 전체 각도를 생성하고 있어요...'
-      );
+      setStatusToast({ reason: 'generating_360', ts: Date.now() });
       const controller = new AbortController();
       try {
         const outcome = await synthesizeProgressiveMultiAngleVton(
@@ -3038,18 +3034,10 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
             flashSwipeAngleBadge();
           }
         } else {
-          setStatusToast(
-            isEn
-              ? 'Could not generate 360° angles right now. Please try again.'
-              : '360° 각도를 불러오지 못했어요. 잠시 후 다시 시도해 주세요.'
-          );
+          showToast('turnaround_360_failed');
         }
       } catch {
-        setStatusToast(
-          isEn
-            ? 'Could not generate 360° angles right now. Please try again.'
-            : '360° 각도를 불러오지 못했어요. 잠시 후 다시 시도해 주세요.'
-        );
+        showToast('turnaround_360_failed');
       } finally {
         expanding360Ref.current = false;
         setProgressiveBgAnglesLoading(false);
@@ -3059,19 +3047,15 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
       commitAngleDeg,
       flashJustLitAngle,
       flashSwipeAngleBadge,
-      isEn,
       recordScenarioVtonSnapshot,
+      showToast,
     ]
   );
 
   const trigger360OrPrompt = useCallback(
     (targetSignedDeg = 180) => {
       if (expanding360Ref.current) {
-        setStatusToast(
-          isEn
-            ? 'Generating 360° full angles...'
-            : '360° 전체 각도를 생성하고 있어요...'
-        );
+        setStatusToast({ reason: 'generating_360', ts: Date.now() });
         return;
       }
       if (onRequestPremiumFeature) {
@@ -3082,7 +3066,7 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
       }
       void expand360TurnaroundNow(targetSignedDeg);
     },
-    [expand360TurnaroundNow, isEn, onRequestPremiumFeature]
+    [expand360TurnaroundNow, onRequestPremiumFeature]
   );
 
   const handleOpenOriginalImage = useCallback(
