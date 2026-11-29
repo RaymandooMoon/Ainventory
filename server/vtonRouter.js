@@ -14,10 +14,10 @@ import {
   sanitizeQcLogString,
 } from './vtonQcMiddleware.js';
 import {
-  SITE_DEMO_ROLE_CODE,
   getUserRbacContext,
   hasPermission,
 } from './rbac.js';
+import { getAuthorizedClosetsForUser } from './closetService.js';
 
 const RATE_WINDOW_MS = 10 * 60 * 1000; // 10 minutes
 const MAX_SYNTHESES_PER_WINDOW = 360;
@@ -106,22 +106,6 @@ function extractAuthToken(req) {
   }
 }
 
-function resolveAuthorizedClosetsForUser(userRow, resolvedRoleCode = null) {
-  const defaultCloset = String(userRow?.default_closet || '').trim();
-  const role = String(resolvedRoleCode || userRow?.role || 'member').trim();
-
-  if (role === SITE_DEMO_ROLE_CODE) {
-    return ['sample'];
-  }
-  if (role === 'admin') {
-    return [...new Set(['husband', 'wife', 'sample', defaultCloset].filter(Boolean))];
-  }
-  if (defaultCloset === 'husband' || defaultCloset === 'wife') {
-    return ['husband', 'wife', 'sample'];
-  }
-  return [...new Set([defaultCloset, 'sample'].filter(Boolean))];
-}
-
 /**
  * Read-only session resolution middleware for `/api/vton/*`.
  * Allows authenticated users OR unauthenticated Sample Demo guests (`X-Demo-Mode: sample`).
@@ -155,13 +139,14 @@ async function requireVtonSessionOrSample(req, res, next) {
 
       if (session && session.expires_at && new Date(session.expires_at) >= new Date()) {
         const rbac = await getUserRbacContext(db, session);
+        const closetAuth = await getAuthorizedClosetsForUser(db, session, rbac.roleCode);
         req.vtonAuth = {
           isAuthenticated: true,
           isSampleGuest: false,
           userRow: session,
           roleCode: rbac.roleCode,
           permissions: rbac.permissions,
-          authorizedClosets: resolveAuthorizedClosetsForUser(session, rbac.roleCode),
+          authorizedClosets: closetAuth.allReadable,
         };
         return next();
       }

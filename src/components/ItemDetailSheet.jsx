@@ -1,10 +1,22 @@
 import { useEffect, useState } from 'react';
-import { Check, ExternalLink, Layers, MapPin, Trash2, WashingMachine } from 'lucide-react';
+import {
+  Check,
+  ExternalLink,
+  Layers,
+  Loader2,
+  Lock,
+  MapPin,
+  SearchCheck,
+  ShoppingBag,
+  Trash2,
+  WashingMachine,
+} from 'lucide-react';
 import {
   CARBON_DOM_CONTRACT,
   WARDROBE_CATEGORY_OPTIONS,
   normalizeWardrobeCategoryKey,
 } from '../contracts/carbonDesignContract.ts';
+import { promoteWishlistGarmentApi } from '../services/closetService.ts';
 import {
   LAUNDRY_BASKET_EVENT,
   loadLaundryBasket,
@@ -57,13 +69,25 @@ const CARE_TUMBLE_OPTIONS = [
 function ItemDetailContent({
   user,
   garment,
+  realClosets = [],
+  activeRealClosetKey = '',
   lang = 'ko',
   onClose,
   onUpdated,
   onDeleted,
+  onPromotedToCloset,
   onTryInOutfits,
   showToast,
 }) {
+  const isWishlistItem = Boolean(garment.is_wishlist);
+  const activeRealClosetMeta =
+    realClosets.find((c) => c.closetKey === activeRealClosetKey) || realClosets[0] || null;
+  const isInSharedCloset = Boolean(
+    !isWishlistItem &&
+      realClosets.some(
+        (c) => c.closetKey === garment.closet_owner && c.closetType === 'shared'
+      )
+  );
   const initialDisplayName = localizeGarmentName(garment.name || '', lang);
   const initialDisplayBrand = localizeBrandName(garment.brand || '', lang);
   const rawMemoSource = garment.fit_note || garment.memo || garment.notes || '';
@@ -89,6 +113,18 @@ function ItemDetailContent({
   const [careTip, setCareTip] = useState(() => garment.care_tip || '');
   const [garmentDetails, setGarmentDetails] = useState(() => garment.garment_details || {});
   const [careProfile, setCareProfile] = useState(() => resolveGarmentCareProfile(garment));
+  const [ownershipScope, setOwnershipScope] = useState(
+    () => garment.ownership_scope || 'personal'
+  );
+  const [wishlistUrl, setWishlistUrl] = useState(() => garment.wishlist_url || '');
+  const [dupChecking, setDupChecking] = useState(false);
+  const [dupAnalysis, setDupAnalysis] = useState(null);
+  const [promoteOpen, setPromoteOpen] = useState(false);
+  const [promoteTargetKey, setPromoteTargetKey] = useState(
+    () => activeRealClosetKey || activeRealClosetMeta?.closetKey || user?.defaultCloset || ''
+  );
+  const [promoteScope, setPromoteScope] = useState('personal');
+  const [promoting, setPromoting] = useState(false);
   const [careMapOpen, setCareMapOpen] = useState(false);
   const [inLaundryBasket, setInLaundryBasket] = useState(() =>
     loadLaundryBasket().garmentIds.includes(Number(garment.id))
@@ -124,6 +160,63 @@ function ItemDetailContent({
   const detailTags = formatGarmentDetailsSummary(garmentDetails, category, lang);
   const fitLabel = FIT_OPTIONS.find((o) => o.key === fit);
 
+  const handleCheckDuplicate = async () => {
+    if (dupChecking) return;
+    setDupChecking(true);
+    try {
+      const targetRealKey =
+        activeRealClosetKey || activeRealClosetMeta?.closetKey || user?.defaultCloset || 'sample';
+      const res = await apiFetch('/shopping/analyze', {
+        method: 'POST',
+        body: JSON.stringify({
+          closet_owner: targetRealKey,
+          save_history: false,
+          candidate_name: name.trim() || garment.name,
+          category,
+          subcategory: garment.subcategory || 'knit',
+          color_name: garment.color_name || '차콜',
+          color_hex: garment.color_hex || '#2F3136',
+          price: Math.max(0, Number(String(price).replace(/[^0-9]/g, '')) || 0),
+          image_url: garment.image_url,
+        }),
+      });
+      setDupAnalysis(res?.analysis || null);
+      triggerHaptic('selection');
+    } catch (err) {
+      showToast?.(
+        localizeApiMessage(err?.message, lang) ||
+          tx(lang, '중복 확인을 완료하지 못했어요.', 'Could not check duplicates.')
+      );
+    } finally {
+      setDupChecking(false);
+    }
+  };
+
+  const handlePromoteToCloset = async () => {
+    if (promoting || !promoteTargetKey) return;
+    setPromoting(true);
+    try {
+      const res = await promoteWishlistGarmentApi(Number(garment.id), {
+        targetClosetKey: promoteTargetKey,
+        ownershipScope: promoteScope,
+        purchaseStore: purchaseStore.trim(),
+      });
+      triggerHaptic('medium');
+      onPromotedToCloset?.(res.garment, promoteTargetKey);
+      onClose?.();
+      showToast?.(
+        tx(lang, '구매 완료 처리되어 옷장으로 옮겼어요.', 'Moved to your closet as purchased.')
+      );
+    } catch (err) {
+      showToast?.(
+        localizeApiMessage(err?.message, lang) ||
+          tx(lang, '옷장으로 옮기지 못했어요.', 'Failed to move item to closet.')
+      );
+    } finally {
+      setPromoting(false);
+    }
+  };
+
   const handleSave = async (e) => {
     e.preventDefault();
     if (!guardUserPermission(user, 'btn:closet:edit_delete')) return;
@@ -158,6 +251,8 @@ function ItemDetailContent({
         product_code: productCode.trim(),
         material_composition: materialComposition.trim(),
         care_tip: careTip.trim(),
+        ownership_scope: ownershipScope,
+        wishlist_url: wishlistUrl.trim(),
         garment_details: {
           ...(garmentDetails && typeof garmentDetails === 'object' ? garmentDetails : {}),
           care_profile: careProfile,
@@ -196,7 +291,7 @@ function ItemDetailContent({
     try {
       await apiFetch(`/garments/${garment.id}`, { method: 'DELETE' });
       triggerHaptic('medium');
-      onDeleted?.(garment.id);
+      onDeleted?.(garment.id, isWishlistItem);
       onClose?.();
       showToast?.(tx(lang, '아이템이 삭제되었습니다.', 'Item deleted.'));
     } catch (err) {
@@ -282,19 +377,29 @@ function ItemDetailContent({
       <div className="hig-detail-kpi-strip tabular-nums">
         <div className="hig-detail-kpi-cell">
           <span className="hig-detail-kpi-label">
-            {tx(lang, '착용 횟수', 'WEARS')}
+            {isWishlistItem ? tx(lang, '상태', 'STATUS') : tx(lang, '착용 횟수', 'WEARS')}
           </span>
           <span className="hig-detail-kpi-value">
-            {tx(lang, `${wearCount}회`, `${wearCount}×`)}
+            {isWishlistItem
+              ? tx(lang, '구매 예정', 'Wishlist')
+              : tx(lang, `${wearCount}회`, `${wearCount}×`)}
           </span>
         </div>
         <div className="hig-detail-kpi-cell">
           <span className="hig-detail-kpi-label">
-            {purchasePrice > 0
-              ? tx(lang, '1회 착용가', 'COST / WEAR')
-              : tx(lang, '시즌', 'SEASON')}
+            {isWishlistItem
+              ? tx(lang, '예상 가격', 'EST. PRICE')
+              : purchasePrice > 0
+                ? tx(lang, '1회 착용가', 'COST / WEAR')
+                : tx(lang, '시즌', 'SEASON')}
           </span>
-          <span className="hig-detail-kpi-value">{cpwText}</span>
+          <span className="hig-detail-kpi-value">
+            {isWishlistItem
+              ? purchasePrice > 0
+                ? `₩${purchasePrice.toLocaleString('ko-KR')}`
+                : '-'
+              : cpwText}
+          </span>
         </div>
         <div className="hig-detail-kpi-cell">
           <span className="hig-detail-kpi-label">
@@ -306,8 +411,8 @@ function ItemDetailContent({
         </div>
       </div>
 
-      {/* Unboxed Spec Summary Line (Fit + Wearing Details + Official Link) */}
-      {(fitLabel || detailTags.length > 0 || garment.official_source_url) && (
+      {/* Unboxed Spec Summary Line (Fit + Wearing Details + Official/Wishlist Link) */}
+      {(fitLabel || detailTags.length > 0 || garment.official_source_url || garment.wishlist_url) && (
         <div className="hig-detail-spec-strip">
           <div className="hig-detail-spec-text">
             {[
@@ -318,14 +423,18 @@ function ItemDetailContent({
               .filter(Boolean)
               .join(' · ')}
           </div>
-          {garment.official_source_url && (
+          {(garment.wishlist_url || garment.official_source_url) && (
             <a
-              href={garment.official_source_url}
+              href={garment.wishlist_url || garment.official_source_url}
               target="_blank"
               rel="noopener noreferrer"
               className="hig-web-source-link"
             >
-              <span>{tx(lang, '공식 페이지', 'Official Page')}</span>
+              <span>
+                {garment.wishlist_url
+                  ? tx(lang, '상품 페이지', 'Product Link')
+                  : tx(lang, '공식 페이지', 'Official Page')}
+              </span>
               <ExternalLink size={11} />
             </a>
           )}
@@ -343,11 +452,171 @@ function ItemDetailContent({
         }}
       >
         <Layers size={18} />
-        <span>{tx(lang, '코디 스튜디오에서 입어보기', 'Try in Outfits')}</span>
+        <span>
+          {isWishlistItem
+            ? tx(lang, '내 옷과 맞춰보기', 'Try with my clothes')
+            : tx(lang, '코디 스튜디오에서 입어보기', 'Try in Outfits')}
+        </span>
       </button>
+
+      {/* Wishlist Dedicated Actions: Duplicate Check + Promote to Real Closet */}
+      {isWishlistItem && (
+        <div className="sc-sheet-stack">
+          <div className="sc-btn-row-2">
+            <button
+              type="button"
+              disabled={dupChecking}
+              className="sc-secondary-pill"
+              data-wish-dup-check-btn="true"
+              onClick={() => void handleCheckDuplicate()}
+            >
+              {dupChecking ? <Loader2 size={15} className="animate-spin" /> : <SearchCheck size={15} />}
+              <span>{tx(lang, '중복 확인', 'Check duplicates')}</span>
+            </button>
+            <button
+              type="button"
+              className="sc-secondary-pill"
+              data-wish-promote-toggle-btn="true"
+              onClick={() => {
+                triggerHaptic('selection');
+                setPromoteOpen((prev) => !prev);
+              }}
+            >
+              <ShoppingBag size={15} />
+              <span>{tx(lang, '구매 완료 · 옮기기', 'Bought · Move')}</span>
+            </button>
+          </div>
+
+          {dupAnalysis && (
+            <div className="sc-dup-result-box" role="status">
+              <div className="flex items-center justify-between font-semibold">
+                <span>
+                  {dupAnalysis.similarCount > 0
+                    ? tx(
+                        lang,
+                        `옷장에 비슷한 옷이 ${dupAnalysis.similarCount}벌 있어요`,
+                        `${dupAnalysis.similarCount} similar item(s) in your closet`
+                      )
+                    : tx(lang, '옷장에 겹치는 옷이 없어요', 'No duplicate items found')}
+                </span>
+                <span className="tabular-nums">
+                  {tx(lang, `유사도 ${dupAnalysis.maxSimilarity || 0}%`, `${dupAnalysis.maxSimilarity || 0}% match`)}
+                </span>
+              </div>
+              {dupAnalysis.summary && <p className="text-xs opacity-75 m-0">{dupAnalysis.summary}</p>}
+            </div>
+          )}
+
+          {promoteOpen && realClosets.length > 0 && (
+            <div className="sc-card-box">
+              <span className="sc-section-label">
+                {tx(lang, '어느 옷장으로 옮길까요?', 'Choose target closet')}
+              </span>
+              <div className="hig-quick-size-chips">
+                {realClosets.map((c) => (
+                  <button
+                    key={c.closetKey}
+                    type="button"
+                    className={`hig-mini-chip ${promoteTargetKey === c.closetKey ? 'active' : ''}`}
+                    onClick={() => setPromoteTargetKey(c.closetKey)}
+                  >
+                    {c.name}
+                  </button>
+                ))}
+              </div>
+              {realClosets.find((c) => c.closetKey === promoteTargetKey)?.closetType === 'shared' && (
+                <>
+                  <span className="sc-section-label">
+                    {tx(lang, '소유 구분', 'Ownership')}
+                  </span>
+                  <div className="hig-quick-size-chips">
+                    <button
+                      type="button"
+                      className={`hig-mini-chip ${promoteScope === 'personal' ? 'active' : ''}`}
+                      onClick={() => setPromoteScope('personal')}
+                    >
+                      {tx(lang, '내 옷', 'Mine')}
+                    </button>
+                    <button
+                      type="button"
+                      className={`hig-mini-chip ${promoteScope === 'shared' ? 'active' : ''}`}
+                      onClick={() => setPromoteScope('shared')}
+                    >
+                      {tx(lang, '함께 입는 옷', 'Shared')}
+                    </button>
+                  </div>
+                </>
+              )}
+              <button
+                type="button"
+                disabled={promoting || !promoteTargetKey}
+                className="sc-primary-pill"
+                data-wish-promote-confirm-btn="true"
+                onClick={() => void handlePromoteToCloset()}
+              >
+                {promoting ? <Loader2 size={15} className="animate-spin" /> : <Check size={15} />}
+                <span>{tx(lang, '구매 완료 · 옷장으로 옮기기', 'Confirm purchase & move')}</span>
+              </button>
+            </div>
+          )}
+
+          <div className="flex items-center gap-1.5 text-xs opacity-65 px-1">
+            <Lock size={12} aria-hidden="true" />
+            <span>
+              {tx(
+                lang,
+                '사고 싶은 옷에 보관 중이에요. 공유 옷장 멤버에게는 보이지 않아요.',
+                'Stored in your private wishlist. Shared closet members cannot see it.'
+              )}
+            </span>
+          </div>
+        </div>
+      )}
 
       {/* Editable Metadata Form */}
       <form onSubmit={handleSave} className="hig-detail-edit-form">
+        {isInSharedCloset && (
+          <div className="hig-field-group">
+            <span className="hig-field-label">
+              {tx(lang, '공유 옷장 소유 구분', 'Ownership in Shared Closet')}
+            </span>
+            <div className="hig-quick-size-chips">
+              <button
+                type="button"
+                className={`hig-mini-chip ${ownershipScope === 'personal' ? 'active' : ''}`}
+                onClick={() => setOwnershipScope('personal')}
+              >
+                {garment.owner_display_name
+                  ? tx(lang, `${garment.owner_display_name} 옷`, `${garment.owner_display_name}'s`)
+                  : tx(lang, '개인 옷', 'Personal')}
+              </button>
+              <button
+                type="button"
+                className={`hig-mini-chip ${ownershipScope === 'shared' ? 'active' : ''}`}
+                onClick={() => setOwnershipScope('shared')}
+              >
+                {tx(lang, '함께 입는 옷', 'Shared')}
+              </button>
+            </div>
+          </div>
+        )}
+
+        {isWishlistItem && (
+          <div className="hig-field-group">
+            <label htmlFor="detail-wishlist-url-input" className="hig-field-label">
+              {tx(lang, '상품 링크 (선택)', 'Product Link (Optional)')}
+            </label>
+            <input
+              id="detail-wishlist-url-input"
+              type="url"
+              className="hig-native-input"
+              placeholder="https://..."
+              value={wishlistUrl}
+              onChange={(e) => setWishlistUrl(e.target.value)}
+              maxLength={500}
+            />
+          </div>
+        )}
         <div className="hig-field-grid-2">
           <div className="hig-field-group">
             <label htmlFor="detail-name-input" className="hig-field-label">
@@ -897,11 +1166,14 @@ function ItemDetailContent({
 export default function ItemDetailSheet({
   user,
   garment,
+  realClosets = [],
+  activeRealClosetKey = '',
   open,
   lang = 'ko',
   onClose,
   onUpdated,
   onDeleted,
+  onPromotedToCloset,
   onTryInOutfits,
   showToast,
 }) {
@@ -924,10 +1196,13 @@ export default function ItemDetailSheet({
         key={`${garment.id}-${lang}`}
         user={user}
         garment={garment}
+        realClosets={realClosets}
+        activeRealClosetKey={activeRealClosetKey}
         lang={lang}
         onClose={onClose}
         onUpdated={onUpdated}
         onDeleted={onDeleted}
+        onPromotedToCloset={onPromotedToCloset}
         onTryInOutfits={onTryInOutfits}
         showToast={showToast}
       />

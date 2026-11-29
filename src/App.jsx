@@ -46,10 +46,19 @@ import {
   detectAppBasePath,
   formatOAuthErrorMessage,
   isMountedUnderAppRoute,
+  parseInviteTokenFromPath,
   parseOAuthCallbackParams,
   stripAppBasePath,
   toAppPath,
 } from './utils/appRouter.ts';
+import {
+  clearPendingInviteToken,
+  fetchClosetsOverview,
+  loadPendingInviteToken,
+  loadStoredRealClosetKey,
+  savePendingInviteToken,
+  saveStoredRealClosetKey,
+} from './services/closetService.ts';
 import { scheduleIdleTask } from './utils/resourcePriority.ts';
 import {
   getStoredLang,
@@ -104,6 +113,8 @@ const OnboardingWizardModal = lazy(
   () => import('./components/onboarding/OnboardingWizardModal.tsx')
 );
 const AdminMegascansLabModal = lazy(() => import('./components/three/AdminMegascansLabModal.tsx'));
+const SharedClosetModal = lazy(() => import('./components/SharedClosetModal.tsx'));
+const InviteLandingOverlay = lazy(() => import('./components/InviteLandingOverlay.tsx'));
 
 const DEFAULT_LOCAL_USER = {
   id: 0,
@@ -136,6 +147,7 @@ function parseAppLocation() {
       basePath: '',
       tab: 'outfits',
       itemId: null,
+      inviteToken: null,
       showAuth: false,
       authResult: null,
       authError: null,
@@ -146,6 +158,20 @@ function parseAppLocation() {
   const subPath = stripAppBasePath(pathname, basePath);
   const params = new URLSearchParams(search);
   const { authResult, authError } = parseOAuthCallbackParams(search);
+
+  const inviteToken = parseInviteTokenFromPath(subPath);
+  if (inviteToken) {
+    return {
+      basePath,
+      tab: 'closet',
+      itemId: null,
+      inviteToken,
+      showAuth: false,
+      authResult,
+      authError,
+    };
+  }
+
   if (
     subPath === '/login' ||
     subPath === '/login/' ||
@@ -153,7 +179,15 @@ function parseAppLocation() {
     params.get('verify_token') ||
     Boolean(authError)
   ) {
-    return { basePath, tab: 'outfits', itemId: null, showAuth: true, authResult, authError };
+    return {
+      basePath,
+      tab: 'outfits',
+      itemId: null,
+      inviteToken: null,
+      showAuth: true,
+      authResult,
+      authError,
+    };
   }
 
   const itemMatch = subPath.match(/^\/item\/(-?\d+)\/?$/);
@@ -162,6 +196,7 @@ function parseAppLocation() {
       basePath,
       tab: 'closet',
       itemId: Number(itemMatch[1]),
+      inviteToken: null,
       showAuth: false,
       authResult,
       authError,
@@ -171,6 +206,7 @@ function parseAppLocation() {
     basePath,
     tab: resolveInitialTabFromPath(subPath),
     itemId: null,
+    inviteToken: null,
     showAuth: false,
     authResult,
     authError,
@@ -185,6 +221,15 @@ export default function App() {
   const [oauthErrorCode, setOauthErrorCode] = useState(() => initialLoc.authError || '');
   const onboardingAutoPromptedRef = useRef(false);
 
+  const [pendingInviteToken, setPendingInviteToken] = useState(() => {
+    if (initialLoc.inviteToken) {
+      savePendingInviteToken(initialLoc.inviteToken);
+      return initialLoc.inviteToken;
+    }
+    return loadPendingInviteToken();
+  });
+  const [inviteAuthMode, setInviteAuthMode] = useState('register');
+
   const [shouldProbeSession] = useState(() => {
     if (isEmbedMode && initialLoc.showAuth) {
       setSampleDemoMode(false);
@@ -192,8 +237,8 @@ export default function App() {
     }
     const token = Boolean(getStoredToken());
     if (token) return true;
-    // Under /app (ainvtry.com/app), always probe HttpOnly cookie session via /auth/me first
-    if (isAppRouteMount || Boolean(initialLoc.authResult)) {
+    // Under /app (ainvtry.com/app) or invite link, always probe HttpOnly cookie session via /auth/me first
+    if (isAppRouteMount || Boolean(initialLoc.authResult) || Boolean(initialLoc.inviteToken)) {
       setSampleDemoMode(false);
       return true;
     }
@@ -208,7 +253,9 @@ export default function App() {
   );
   const [authReady, setAuthReady] = useState(() => !shouldProbeSession);
   const [showAuthScreen, setShowAuthScreen] = useState(
-    () => initialLoc.showAuth || (isAppRouteMount && !initialLoc.authResult)
+    () =>
+      !initialLoc.inviteToken &&
+      (initialLoc.showAuth || (isAppRouteMount && !initialLoc.authResult))
   );
   const [loginPortal, setLoginPortal] = useState(null);
 
@@ -217,7 +264,24 @@ export default function App() {
   const [preEquippedGarment, setPreEquippedGarment] = useState(null);
   const [studioSessionKey, setStudioSessionKey] = useState(0);
 
+  const [closetsOverview, setClosetsOverview] = useState({
+    realClosets: [],
+    wishlistCloset: {
+      id: 0,
+      closetKey: null,
+      closetType: 'wishlist',
+      name: '사고 싶은 옷',
+      isPrivate: true,
+      itemCount: 0,
+      totalPrice: 0,
+    },
+  });
+  const [activeRealClosetKey, setActiveRealClosetKey] = useState('');
+  const [wardrobeMode, setWardrobeMode] = useState('real'); // 'real' | 'wishlist'
+  const [sharedClosetModalOpen, setSharedClosetModalOpen] = useState(false);
+
   const [garments, setGarments] = useState(() => getPrefetchedSampleGarments() || []);
+  const [wishlistGarments, setWishlistGarments] = useState([]);
   const [garmentsLoading, setGarmentsLoading] = useState(
     () => !(getPrefetchedSampleGarments()?.length > 0)
   );
@@ -366,11 +430,15 @@ export default function App() {
     };
   }, []);
 
-  // Browser URL <-> Tab / Item Detail Route Synchronization
+  // Browser URL <-> Tab / Item Detail / Invite Route Synchronization
   useEffect(() => {
     if (isEmbedMode) return undefined;
     const handlePopState = () => {
       const loc = parseAppLocation();
+      if (loc.inviteToken) {
+        savePendingInviteToken(loc.inviteToken);
+        setPendingInviteToken(loc.inviteToken);
+      }
       setShowAuthScreen(loc.showAuth);
       setActiveTab(loc.tab);
       setSelectedItemId(loc.itemId);
@@ -394,13 +462,14 @@ export default function App() {
           setShowAuthScreen(false);
           syncAccountToAvatar(data.user);
 
+          const hasPendingInvite = Boolean(initialLoc.inviteToken || loadPendingInviteToken());
           const presentation = resolveOnboardingPresentation(
             data.user,
             data.user.garmentCount,
             initialLoc.authResult
           );
           const shouldAutoOnboard =
-            !onboardingAutoPromptedRef.current && presentation === 'wizard';
+            !hasPendingInvite && !onboardingAutoPromptedRef.current && presentation === 'wizard';
           if (shouldAutoOnboard) {
             onboardingAutoPromptedRef.current = true;
             setOnboardingStep(resolveInitialOnboardingStep(data.user, data.user.garmentCount));
@@ -417,7 +486,7 @@ export default function App() {
             showToast(formatOAuthErrorMessage(initialLoc.authError, langRef.current));
           }
 
-          if (!isEmbedMode && typeof window !== 'undefined') {
+          if (!isEmbedMode && typeof window !== 'undefined' && !initialLoc.inviteToken) {
             const subPath = stripAppBasePath(window.location.pathname, appBasePath);
             if (
               subPath === '/login' ||
@@ -432,7 +501,12 @@ export default function App() {
         } else {
           setStoredToken(null);
           setCookieSessionActive(false);
-          if (isAppRouteMount) {
+          if (initialLoc.inviteToken) {
+            // Keep unauthenticated visitor on InviteLandingOverlay so they see inviter preview first
+            setSampleDemoMode(false);
+            setUser(null);
+            setShowAuthScreen(false);
+          } else if (isAppRouteMount) {
             setSampleDemoMode(false);
             setUser(null);
             setShowAuthScreen(true);
@@ -449,7 +523,11 @@ export default function App() {
         if (cancelled) return;
         setStoredToken(null);
         setCookieSessionActive(false);
-        if (isAppRouteMount) {
+        if (initialLoc.inviteToken) {
+          setSampleDemoMode(false);
+          setUser(null);
+          setShowAuthScreen(false);
+        } else if (isAppRouteMount) {
           // Confirmed Option A: unauthenticated `/app` visit shows Login screen first (with Sample Closet button)
           setSampleDemoMode(false);
           setUser(null);
@@ -475,6 +553,7 @@ export default function App() {
     appBasePath,
     initialLoc.authError,
     initialLoc.authResult,
+    initialLoc.inviteToken,
     isAppRouteMount,
     isEmbedMode,
     shouldProbeSession,
@@ -508,7 +587,58 @@ export default function App() {
     };
   }, [authReady, user?.id]);
 
-  const activeCloset = user?.defaultCloset || 'sample';
+  // Hydrate shared closets + private wishlist overview for authenticated members
+  const isAuthenticatedMember = Boolean(
+    user && Number(user.id) > 0 && !user.isSampleDemo && !isSiteDemoUser(user)
+  );
+
+  useEffect(() => {
+    if (!authReady || !isAuthenticatedMember) {
+      setClosetsOverview({
+        realClosets: [],
+        wishlistCloset: {
+          id: 0,
+          closetKey: null,
+          closetType: 'wishlist',
+          name: '사고 싶은 옷',
+          isPrivate: true,
+          itemCount: 0,
+          totalPrice: 0,
+        },
+      });
+      setActiveRealClosetKey('');
+      setWishlistGarments([]);
+      return undefined;
+    }
+
+    let cancelled = false;
+    fetchClosetsOverview()
+      .then((overview) => {
+        if (cancelled) return;
+        setClosetsOverview(overview);
+        setActiveRealClosetKey((prev) => {
+          const validKeys = new Set(overview.realClosets.map((c) => c.closetKey));
+          if (prev && validKeys.has(prev)) return prev;
+          const stored = loadStoredRealClosetKey(user.id);
+          if (stored && validKeys.has(stored)) return stored;
+          const firstShared = overview.realClosets.find((c) => c.closetType === 'shared');
+          if (firstShared) return firstShared.closetKey;
+          return user.defaultCloset || overview.realClosets[0]?.closetKey || '';
+        });
+      })
+      .catch(() => {
+        // Offline fallback keeps defaultCloset active
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [authReady, isAuthenticatedMember, user?.id, user?.defaultCloset, refreshKey]);
+
+  const activeCloset = activeRealClosetKey || user?.defaultCloset || 'sample';
+  const personalCalendarCloset = user?.defaultCloset || activeCloset;
+  const wishlistClosetKey =
+    closetsOverview.wishlistCloset?.closetKey || user?.wishlistClosetKey || null;
 
   // Quietly pre-warm sample garments & active landing chunk during browser idle while user is on Login screen
   useEffect(() => {
@@ -531,13 +661,15 @@ export default function App() {
     };
   }, [showAuthScreen, isEmbedMode]);
 
-  // Load inventory garments for Closet, Detail, Outfits, Calendar & Stats (also hydrates instantly from prefetch!)
+  // Load inventory garments (+ private wishlist when authenticated) for Closet, Detail, Outfits, Calendar & Stats
   useEffect(() => {
     if (!authReady || (showAuthScreen && !loginPortal)) return undefined;
+    if (!user && pendingInviteToken) return undefined;
     let cancelled = false;
     let settled = false;
     const seqAtStart = garmentsMutationSeqRef.current;
     const q = encodeURIComponent(activeCloset);
+    const includeWishParam = isAuthenticatedMember ? '&include_wishlist=1' : '';
 
     if (activeCloset === 'sample') {
       const prefetched = getPrefetchedSampleGarments();
@@ -563,7 +695,7 @@ export default function App() {
           }, 2200)
         : null;
 
-    apiFetch(`/garments?closet=${q}`, { timeoutMs: 8000 })
+    apiFetch(`/garments?closet=${q}${includeWishParam}`, { timeoutMs: 8000 })
       .then((res) => {
         if (cancelled || garmentsMutationSeqRef.current !== seqAtStart) return;
         settled = true;
@@ -576,6 +708,9 @@ export default function App() {
               setGarments(fallbackList);
             }
           });
+        }
+        if (Array.isArray(res?.wishlistGarments)) {
+          setWishlistGarments(res.wishlistGarments);
         }
       })
       .catch((err) => {
@@ -604,12 +739,26 @@ export default function App() {
         window.clearTimeout(provisionalFallbackTimer);
       }
     };
-  }, [activeCloset, authReady, showAuthScreen, loginPortal, refreshKey, showToast]);
+  }, [
+    activeCloset,
+    authReady,
+    isAuthenticatedMember,
+    loginPortal,
+    pendingInviteToken,
+    refreshKey,
+    showAuthScreen,
+    showToast,
+    user,
+  ]);
 
   const selectedGarment = useMemo(() => {
     if (selectedItemId === null || selectedItemId === undefined) return null;
-    return garments.find((g) => Number(g.id) === Number(selectedItemId)) || null;
-  }, [garments, selectedItemId]);
+    return (
+      garments.find((g) => Number(g.id) === Number(selectedItemId)) ||
+      wishlistGarments.find((g) => Number(g.id) === Number(selectedItemId)) ||
+      null
+    );
+  }, [garments, wishlistGarments, selectedItemId]);
 
   const handleApplySkinProfile = useCallback(
     async (nextProfile, options = {}) => {
@@ -1160,6 +1309,8 @@ export default function App() {
       accountSheetOpen ||
       megascansLabOpen ||
       sampleImportOpen ||
+      sharedClosetModalOpen ||
+      Boolean(pendingInviteToken) ||
       permissionDeniedDetail !== null
   );
   const antiGravityModalPausedRef = useRef(antiGravityModalPaused);
@@ -1209,13 +1360,17 @@ export default function App() {
   const handleLoginSuccess = useCallback(
     (loggedInUser) => {
       const demoAccount = isDemoVtonAccount(loggedInUser);
+      const activePendingInvite = pendingInviteToken || loadPendingInviteToken();
       const presentation = resolveOnboardingPresentation(
         loggedInUser,
         loggedInUser?.garmentCount,
         null
       );
       const shouldAutoOnboard =
-        !demoAccount && presentation === 'wizard' && !onboardingAutoPromptedRef.current;
+        !activePendingInvite &&
+        !demoAccount &&
+        presentation === 'wizard' &&
+        !onboardingAutoPromptedRef.current;
 
       const commitLoggedInState = () => {
         setOauthErrorCode('');
@@ -1237,7 +1392,7 @@ export default function App() {
           // Ignore storage restrictions inside sandboxed embed iframes
         }
         setSelectedItemId(null);
-        setActiveTab('outfits');
+        setActiveTab(activePendingInvite ? 'closet' : 'outfits');
         if (shouldAutoOnboard) {
           onboardingAutoPromptedRef.current = true;
           setOnboardingStep(
@@ -1246,12 +1401,12 @@ export default function App() {
           setOnboardingOpen(true);
         }
         setRefreshKey((k) => k + 1);
-        if (!isEmbedMode && typeof window !== 'undefined') {
+        if (!isEmbedMode && typeof window !== 'undefined' && !activePendingInvite) {
           window.history.replaceState({}, '', toAppPath('/', appBasePath));
         }
       };
 
-      if (shouldAutoOnboard) {
+      if (shouldAutoOnboard || activePendingInvite) {
         clearPortalTimers();
         setLoginPortal(null);
         commitLoggedInState();
@@ -1267,7 +1422,14 @@ export default function App() {
       }
       startLoginPortalTransition(commitLoggedInState);
     },
-    [appBasePath, clearPortalTimers, isEmbedMode, startLoginPortalTransition, syncAccountToAvatar]
+    [
+      appBasePath,
+      clearPortalTimers,
+      isEmbedMode,
+      pendingInviteToken,
+      startLoginPortalTransition,
+      syncAccountToAvatar,
+    ]
   );
 
   const handleOnboardingUserUpdated = useCallback(
@@ -1377,6 +1539,7 @@ export default function App() {
     clearPortalTimers();
     setLoginPortal(null);
     setMegascansLabOpen(false);
+    setSharedClosetModalOpen(false);
     setOnboardingOpen(false);
     onboardingAutoPromptedRef.current = false;
     try {
@@ -1390,6 +1553,9 @@ export default function App() {
     setCookieSessionActive(false);
     setSampleDemoMode(false);
     setUser(null);
+    setActiveRealClosetKey('');
+    setWardrobeMode('real');
+    setWishlistGarments([]);
     setShowAuthScreen(true);
     if (!isEmbedMode && typeof window !== 'undefined') {
       window.history.replaceState({}, '', buildAppLoginPath(appBasePath));
@@ -1400,42 +1566,63 @@ export default function App() {
     garmentsMutationSeqRef.current += 1;
     setAccountSheetOpen(false);
     setMegascansLabOpen(false);
+    setSharedClosetModalOpen(false);
     setStoredToken(null);
     setCookieSessionActive(false);
     setSampleDemoMode(false);
     setUser(null);
+    setActiveRealClosetKey('');
+    setWardrobeMode('real');
     setGarments([]);
+    setWishlistGarments([]);
     setShowAuthScreen(true);
     if (!isEmbedMode && typeof window !== 'undefined') {
       window.history.replaceState({}, '', buildAppLoginPath(appBasePath));
     }
   }, [appBasePath, isEmbedMode]);
 
-  const handleGarmentRegistered = useCallback((created) => {
+  const handleGarmentRegistered = useCallback((created, isWishlistTarget = false) => {
     if (created) {
       garmentsMutationSeqRef.current += 1;
-      setGarments((prev) => [
-        created,
-        ...prev.filter((g) => Number(g.id) !== Number(created.id)),
-      ]);
-    } else {
-      setRefreshKey((k) => k + 1);
+      if (isWishlistTarget || created.is_wishlist) {
+        setWishlistGarments((prev) => [
+          created,
+          ...prev.filter((g) => Number(g.id) !== Number(created.id)),
+        ]);
+      } else {
+        setGarments((prev) => [
+          created,
+          ...prev.filter((g) => Number(g.id) !== Number(created.id)),
+        ]);
+      }
     }
+    setRefreshKey((k) => k + 1);
   }, []);
 
   const handleGarmentUpdated = useCallback((updated) => {
     if (!updated) return;
     garmentsMutationSeqRef.current += 1;
-    setGarments((prev) =>
-      prev.map((g) => (Number(g.id) === Number(updated.id) ? { ...g, ...updated } : g))
-    );
+    if (updated.is_wishlist) {
+      setWishlistGarments((prev) =>
+        prev.map((g) => (Number(g.id) === Number(updated.id) ? { ...g, ...updated } : g))
+      );
+    } else {
+      setGarments((prev) =>
+        prev.map((g) => (Number(g.id) === Number(updated.id) ? { ...g, ...updated } : g))
+      );
+    }
   }, []);
 
   const handleGarmentDeleted = useCallback(
-    (deletedId) => {
+    (deletedId, wasWishlist = false) => {
       garmentsMutationSeqRef.current += 1;
-      setGarments((prev) => prev.filter((g) => Number(g.id) !== Number(deletedId)));
+      if (wasWishlist) {
+        setWishlistGarments((prev) => prev.filter((g) => Number(g.id) !== Number(deletedId)));
+      } else {
+        setGarments((prev) => prev.filter((g) => Number(g.id) !== Number(deletedId)));
+      }
       setSelectedItemId(null);
+      setRefreshKey((k) => k + 1);
       if (
         !isEmbedMode &&
         typeof window !== 'undefined' &&
@@ -1445,6 +1632,88 @@ export default function App() {
       }
     },
     [appBasePath, isEmbedMode]
+  );
+
+  const handleGarmentPromotedToCloset = useCallback(
+    (promotedGarment, targetClosetKey) => {
+      if (!promotedGarment) return;
+      garmentsMutationSeqRef.current += 1;
+      setWishlistGarments((prev) =>
+        prev.filter((g) => Number(g.id) !== Number(promotedGarment.id))
+      );
+      if (targetClosetKey && targetClosetKey === activeCloset) {
+        setGarments((prev) => [
+          promotedGarment,
+          ...prev.filter((g) => Number(g.id) !== Number(promotedGarment.id)),
+        ]);
+      }
+      setSelectedItemId(null);
+      setRefreshKey((k) => k + 1);
+    },
+    [activeCloset]
+  );
+
+  const handleSelectRealCloset = useCallback(
+    (nextKey) => {
+      if (!nextKey) return;
+      setActiveRealClosetKey(nextKey);
+      saveStoredRealClosetKey(user?.id, nextKey);
+      setWardrobeMode('real');
+    },
+    [user?.id]
+  );
+
+  const handleClosetsOverviewUpdated = useCallback(
+    (nextOverview, switchToClosetKey) => {
+      if (nextOverview?.realClosets) {
+        setClosetsOverview({
+          realClosets: nextOverview.realClosets,
+          wishlistCloset: nextOverview.wishlistCloset || closetsOverview.wishlistCloset,
+        });
+      }
+      if (switchToClosetKey) {
+        setActiveRealClosetKey(switchToClosetKey);
+        saveStoredRealClosetKey(user?.id, switchToClosetKey);
+        setWardrobeMode('real');
+      }
+      setRefreshKey((k) => k + 1);
+    },
+    [closetsOverview.wishlistCloset, user?.id]
+  );
+
+  const handleInviteAccepted = useCallback(
+    (res) => {
+      clearPendingInviteToken();
+      setPendingInviteToken(null);
+      if (res?.realClosets) {
+        setClosetsOverview({
+          realClosets: res.realClosets,
+          wishlistCloset: res.wishlistCloset || closetsOverview.wishlistCloset,
+        });
+      }
+      const nextKey = res?.closet?.closetKey;
+      if (nextKey) {
+        setActiveRealClosetKey(nextKey);
+        saveStoredRealClosetKey(user?.id, nextKey);
+      }
+      setWardrobeMode('real');
+      setActiveTab('closet');
+      setRefreshKey((k) => k + 1);
+      if (!isEmbedMode && typeof window !== 'undefined') {
+        window.history.replaceState({}, '', toAppPath('/closet', appBasePath));
+      }
+      const closetTitle = res?.closet?.name || tx(lang, '공유 옷장', 'Shared Closet');
+      showToast(
+        res?.mode === 'merge'
+          ? tx(
+              lang,
+              `${closetTitle}으로 옷장을 합쳤어요.`,
+              `Merged wardrobes into ${closetTitle}.`
+            )
+          : tx(lang, `${closetTitle}에 입장했어요.`, `Joined ${closetTitle}.`)
+      );
+    },
+    [appBasePath, closetsOverview.wishlistCloset, isEmbedMode, lang, showToast, user?.id]
   );
 
   const handleClosetUpdated = useCallback(() => {
@@ -1506,9 +1775,16 @@ export default function App() {
     return <div className="hig-boot-screen" aria-busy="true" />;
   }
 
-  const isOnboardingLoginGate = Boolean(onboardingOpen && user && !showAuthScreen);
+  const isOnboardingLoginGate = Boolean(onboardingOpen && user && !showAuthScreen && !pendingInviteToken);
   const shouldRenderLogin = showAuthScreen || Boolean(loginPortal);
-  const shouldRenderAppShell = (!showAuthScreen && !isOnboardingLoginGate) || Boolean(loginPortal);
+  const shouldRenderInviteOverlay = Boolean(pendingInviteToken && !showAuthScreen && !loginPortal);
+  const shouldRenderAppShell =
+    Boolean(user) && ((!showAuthScreen && !isOnboardingLoginGate) || Boolean(loginPortal));
+
+  const activeRealClosetMeta =
+    closetsOverview.realClosets.find((c) => c.closetKey === activeCloset) ||
+    closetsOverview.realClosets[0] ||
+    null;
 
   const portalShellClass =
     loginPortal?.phase === 'flying'
@@ -1519,6 +1795,33 @@ export default function App() {
 
   return (
     <>
+      {shouldRenderInviteOverlay && pendingInviteToken && (
+        <Suspense fallback={<div className="hig-boot-screen" aria-busy="true" />}>
+          <InviteLandingOverlay
+            token={pendingInviteToken}
+            user={user}
+            lang={lang}
+            onRequireAuth={(mode) => {
+              setInviteAuthMode(mode);
+              setShowAuthScreen(true);
+            }}
+            onAccepted={handleInviteAccepted}
+            onDismiss={() => {
+              clearPendingInviteToken();
+              setPendingInviteToken(null);
+              if (!user) {
+                setShowAuthScreen(true);
+                if (!isEmbedMode && typeof window !== 'undefined') {
+                  window.history.replaceState({}, '', buildAppLoginPath(appBasePath));
+                }
+              } else if (!isEmbedMode && typeof window !== 'undefined') {
+                window.history.replaceState({}, '', toAppPath('/closet', appBasePath));
+              }
+            }}
+          />
+        </Suspense>
+      )}
+
       {shouldRenderLogin && (
         <div
           ref={portalOverlayRef}
@@ -1541,6 +1844,8 @@ export default function App() {
               portalPhase={loginPortal?.phase || 'idle'}
               onPortalTargetResolved={handlePortalTargetResolved}
               initialAuthError={oauthErrorCode}
+              initialAuthMode={inviteAuthMode}
+              pendingInviteToken={pendingInviteToken || ''}
             />
           </Suspense>
         </div>
@@ -1633,6 +1938,14 @@ export default function App() {
               user={user}
               activeCloset={activeCloset}
               garments={garments}
+              wishlistGarments={wishlistGarments}
+              realClosets={closetsOverview.realClosets}
+              wishlistClosetKey={wishlistClosetKey}
+              wardrobeMode={wardrobeMode}
+              onChangeWardrobeMode={setWardrobeMode}
+              onSelectRealCloset={handleSelectRealCloset}
+              onOpenShareModal={() => setSharedClosetModalOpen(true)}
+              onTryInOutfits={handleTryInOutfits}
               loading={garmentsLoading}
               theme={resolvedTheme}
               lang={lang}
@@ -1651,6 +1964,7 @@ export default function App() {
               user={user}
               activeCloset={activeCloset}
               garments={garments}
+              wishlistGarments={wishlistGarments}
               theme={resolvedTheme}
               lang={lang}
               skinProfile={skinProfile}
@@ -1672,7 +1986,7 @@ export default function App() {
           {activeTab === 'calendar' && (
             <CalendarView
               user={user}
-              activeCloset={activeCloset}
+              activeCloset={personalCalendarCloset}
               garments={garments}
               theme={resolvedTheme}
               lang={lang}
@@ -1731,12 +2045,30 @@ export default function App() {
           <ItemDetailSheet
             user={user}
             garment={selectedGarment}
+            realClosets={closetsOverview.realClosets}
+            activeRealClosetKey={activeCloset}
             open={Boolean(selectedGarment)}
             lang={lang}
             onClose={handleCloseGarmentDetail}
             onUpdated={handleGarmentUpdated}
             onDeleted={handleGarmentDeleted}
+            onPromotedToCloset={handleGarmentPromotedToCloset}
             onTryInOutfits={handleTryInOutfits}
+            showToast={showToast}
+          />
+        </Suspense>
+      )}
+
+      {/* Variant A Shared Closet Invite & Merge Management Sheet */}
+      {sharedClosetModalOpen && isAuthenticatedMember && activeRealClosetMeta && (
+        <Suspense fallback={null}>
+          <SharedClosetModal
+            open={sharedClosetModalOpen}
+            onClose={() => setSharedClosetModalOpen(false)}
+            user={user}
+            activeCloset={activeRealClosetMeta}
+            lang={lang}
+            onOverviewUpdated={handleClosetsOverviewUpdated}
             showToast={showToast}
           />
         </Suspense>

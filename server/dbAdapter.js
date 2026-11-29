@@ -14,6 +14,7 @@ const TABLES_WITHOUT_AUTO_ID = new Set([
   'role_permissions',
   'user_roles',
   'user_permission_overrides',
+  'closet_members',
 ]);
 
 /**

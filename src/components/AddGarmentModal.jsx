@@ -93,7 +93,15 @@ const JEWELRY_SUBTYPE_OPTIONS = [
 
 const QUICK_SIZES = ['XS', 'S', 'M', 'L', 'XL', 'FREE'];
 
-function AddGarmentForm({ activeCloset, lang = 'ko', onClose, onRegistered, showToast }) {
+function AddGarmentForm({
+  activeCloset,
+  isWishlistMode = false,
+  isSharedCloset = false,
+  lang = 'ko',
+  onClose,
+  onRegistered,
+  showToast,
+}) {
   const frontGalleryRef = useRef(null);
   const frontCameraRef = useRef(null);
   const backGalleryRef = useRef(null);
@@ -179,6 +187,9 @@ function AddGarmentForm({ activeCloset, lang = 'ko', onClose, onRegistered, show
   const [price, setPrice] = useState('');
   const [purchaseDate, setPurchaseDate] = useState('');
   const [purchaseStore, setPurchaseStore] = useState('');
+  const [ownershipScope, setOwnershipScope] = useState('personal');
+  const [wishlistUrl, setWishlistUrl] = useState('');
+  const [wishlistPriority, setWishlistPriority] = useState('medium');
   const [size, setSize] = useState('');
   const [materialComposition, setMaterialComposition] = useState('');
   const [careTip, setCareTip] = useState('');
@@ -870,6 +881,9 @@ function AddGarmentForm({ activeCloset, lang = 'ko', onClose, onRegistered, show
             },
           },
           official_source_url: officialSourceUrl.trim(),
+          ownership_scope: isSharedCloset && !isWishlistMode ? ownershipScope : 'personal',
+          wishlist_url: isWishlistMode ? wishlistUrl.trim() : '',
+          wishlist_priority: isWishlistMode ? wishlistPriority : 'medium',
           cutout_source: usingOfficialPhoto ? 'official_web' : cutoutSource,
           image_data: primaryFrontImage,
           back_image_data: resolvedBackImage,
@@ -2159,6 +2173,70 @@ function AddGarmentForm({ activeCloset, lang = 'ko', onClose, onRegistered, show
                 </div>
               </div>
 
+              {isWishlistMode && (
+                <div className="hig-field-grid-2">
+                  <div className="hig-field-group">
+                    <label htmlFor="add-garment-wishlist-url" className="hig-field-label">
+                      {tx(lang, '상품 링크 (선택)', 'Product Link (Optional)')}
+                    </label>
+                    <input
+                      id="add-garment-wishlist-url"
+                      type="url"
+                      className="hig-native-input"
+                      placeholder="https://..."
+                      value={wishlistUrl}
+                      onChange={(e) => setWishlistUrl(e.target.value)}
+                      maxLength={500}
+                    />
+                  </div>
+                  <div className="hig-field-group">
+                    <span className="hig-field-label">
+                      {tx(lang, '구매 관심도', 'Priority')}
+                    </span>
+                    <div className="hig-quick-size-chips">
+                      {[
+                        { key: 'high', ko: '꼭 사고 싶어요', en: 'Must Have' },
+                        { key: 'medium', ko: '고민 중', en: 'Considering' },
+                        { key: 'low', ko: '참고용', en: 'Later' },
+                      ].map((opt) => (
+                        <button
+                          key={opt.key}
+                          type="button"
+                          className={`hig-mini-chip ${wishlistPriority === opt.key ? 'active' : ''}`}
+                          onClick={() => setWishlistPriority(opt.key)}
+                        >
+                          {tx(lang, opt.ko, opt.en)}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                </div>
+              )}
+
+              {isSharedCloset && !isWishlistMode && (
+                <div className="hig-field-group">
+                  <span className="hig-field-label">
+                    {tx(lang, '공유 옷장 소유 구분', 'Ownership in Shared Closet')}
+                  </span>
+                  <div className="hig-quick-size-chips">
+                    <button
+                      type="button"
+                      className={`hig-mini-chip ${ownershipScope === 'personal' ? 'active' : ''}`}
+                      onClick={() => setOwnershipScope('personal')}
+                    >
+                      {tx(lang, '내 옷', 'Mine')}
+                    </button>
+                    <button
+                      type="button"
+                      className={`hig-mini-chip ${ownershipScope === 'shared' ? 'active' : ''}`}
+                      onClick={() => setOwnershipScope('shared')}
+                    >
+                      {tx(lang, '함께 입는 옷', 'Shared')}
+                    </button>
+                  </div>
+                </div>
+              )}
+
               <div className="hig-quick-size-chips">
                 {QUICK_SIZES.map((sz) => (
                   <button
@@ -2437,6 +2515,8 @@ function AddGarmentForm({ activeCloset, lang = 'ko', onClose, onRegistered, show
 export default function AddGarmentModal({
   open,
   activeCloset,
+  isWishlistMode = false,
+  isSharedCloset = false,
   lang = 'ko',
   onClose,
   onRegistered,
@@ -2447,12 +2527,18 @@ export default function AddGarmentModal({
       open={open}
       onClose={onClose}
       lang={lang}
-      title={tx(lang, '옷 등록 가이드', 'Guided Add Item')}
+      title={
+        isWishlistMode
+          ? tx(lang, '사고 싶은 옷 담기', 'Add to Wishlist')
+          : tx(lang, '옷 등록 가이드', 'Guided Add Item')
+      }
       maxWidth={540}
     >
       {open && (
         <AddGarmentForm
           activeCloset={activeCloset}
+          isWishlistMode={isWishlistMode}
+          isSharedCloset={isSharedCloset}
           lang={lang}
           onClose={onClose}
           onRegistered={onRegistered}

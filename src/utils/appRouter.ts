@@ -79,6 +79,23 @@ export function buildAppLoginPath(basePath?: string): string {
 }
 
 /**
+ * Extracts a shared-closet invitation token from an internal app subPath (`/invite/:token`).
+ */
+export function parseInviteTokenFromPath(subPath?: string): string | null {
+  const raw = String(subPath ?? stripAppBasePath()).trim();
+  const match = raw.match(/^\/invite\/([A-Za-z0-9_-]{16,128})\/?$/);
+  return match ? match[1] : null;
+}
+
+/**
+ * Builds the canonical invite route path (`/app/invite/:token` under `/app`, `/invite/:token` at root).
+ */
+export function buildInviteRoutePath(token: string, basePath?: string): string {
+  const cleanToken = String(token || '').trim();
+  return toAppPath(`/invite/${encodeURIComponent(cleanToken)}`, basePath);
+}
+
+/**
  * Builds the server-side Google OAuth 2.0 PKCE start URL on the same origin.
  */
 export function buildGoogleOAuthStartUrl(options?: {

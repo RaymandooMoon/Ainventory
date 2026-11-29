@@ -10,6 +10,7 @@ import {
   Flame,
   Loader2,
   LocateFixed,
+  Lock,
   MapPin,
   Moon,
   Plus,
@@ -137,6 +138,7 @@ import {
 import AppHeaderBrand from './common/AppHeaderBrand.tsx';
 import { ResponsiveSheetModal, TopRightUtilityActions } from './common/AppUI.jsx';
 import '../styles/atelierTokens.css';
+import '../styles/sharedClosetWishlist.css';
 import './OutfitWardrobeDrawer.css';
 
 const DEFAULT_CITIES = [
@@ -1148,6 +1150,7 @@ export default function OutfitStudioView({
   user,
   activeCloset,
   garments = [],
+  wishlistGarments = [],
   theme = 'light',
   lang = 'ko',
   skinProfile,
@@ -1164,6 +1167,31 @@ export default function OutfitStudioView({
   onNavigateTab,
   showToast,
 }) {
+  const preEquipWishlistId = preEquippedGarment?.is_wishlist ? Number(preEquippedGarment.id) : null;
+  const [wishlistDrawerState, setWishlistDrawerState] = useState(() => ({
+    preEquipId: preEquipWishlistId,
+    enabled: Boolean(preEquipWishlistId),
+  }));
+  const includeWishlistInDrawer =
+    preEquipWishlistId !== null && wishlistDrawerState.preEquipId !== preEquipWishlistId
+      ? true
+      : wishlistDrawerState.enabled;
+  const setIncludeWishlistInDrawer = (updater) => {
+    setWishlistDrawerState((prev) => {
+      const current =
+        preEquipWishlistId !== null && prev.preEquipId !== preEquipWishlistId ? true : prev.enabled;
+      const nextEnabled = typeof updater === 'function' ? Boolean(updater(current)) : Boolean(updater);
+      return { preEquipId: preEquipWishlistId, enabled: nextEnabled };
+    });
+  };
+
+  const drawerGarmentPool = useMemo(
+    () =>
+      includeWishlistInDrawer && wishlistGarments.length > 0
+        ? [...garments, ...wishlistGarments]
+        : garments,
+    [garments, wishlistGarments, includeWishlistInDrawer]
+  );
   const {
     spec: storedAvatarSpec,
     avatarConfigHash: storedAvatarHash,
@@ -2289,7 +2317,9 @@ export default function OutfitStudioView({
       return next;
     }
 
-    const byId = new Map(garments.map((g) => [Number(g.id), g]));
+    const byId = new Map(
+      [...garments, ...wishlistGarments].map((g) => [Number(g.id), g])
+    );
     for (const key of ALL_EQUIPPABLE_SLOT_KEYS) {
       const cur = baseSlots[key];
       if (!cur) continue;
@@ -2321,11 +2351,21 @@ export default function OutfitStudioView({
     rawSlots,
     hasExplicitSlotState,
     garments,
+    wishlistGarments,
     isDemoShowcaseAccount,
     isRainyWeatherActive,
     isEquippedStageOutdoor,
     manualRainUmbrellaCleared,
   ]);
+
+  const equippedWishlistCount = useMemo(
+    () =>
+      ALL_EQUIPPABLE_SLOT_KEYS.reduce(
+        (acc, key) => (slots[key]?.is_wishlist ? acc + 1 : acc),
+        0
+      ),
+    [slots]
+  );
 
   const equippedTitleSig = useMemo(
     () =>
@@ -2384,7 +2424,7 @@ export default function OutfitStudioView({
 
   const rawSlotGarmentCount = useMemo(
     () =>
-      garments.filter((g) => {
+      drawerGarmentPool.filter((g) => {
         if (!isWearableStudioGarment(g) || !doesGarmentMatchSubSlot(g, activeSlotKey)) {
           return false;
         }
@@ -2396,13 +2436,13 @@ export default function OutfitStudioView({
         }
         return true;
       }).length,
-    [garments, activeSlotKey, activeProfileGender]
+    [drawerGarmentPool, activeSlotKey, activeProfileGender]
   );
 
   const slotGarments = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     const isUnderwearTab = activeSlotKey === 'underwear' || activeSlotKey === 'underwear_top';
-    const filtered = garments.filter((g) => {
+    const filtered = drawerGarmentPool.filter((g) => {
       if (!isWearableStudioGarment(g)) return false;
       if (!doesGarmentMatchSubSlot(g, activeSlotKey)) return false;
       if (isUnderwearTab && !doesUnderwearMatchGender(g, activeProfileGender)) {
@@ -2443,7 +2483,7 @@ export default function OutfitStudioView({
     // Exclude currently equipped slot item so "착용 중" appears ONLY once in .atelier-pinned-equipped-dock
     return filtered.filter((item) => Number(item.id) !== Number(equippedId));
   }, [
-    garments,
+    drawerGarmentPool,
     activeSlotKey,
     activeProfileGender,
     occasionFilter,
@@ -3659,6 +3699,7 @@ export default function OutfitStudioView({
     occasionFilter !== 'all' || seasonFilter !== 'all' || searchQuery.trim().length > 0;
 
   const renderDrawerHeader = (isMobileSheet, inputRef) => (
+    <>
     <div className="atelier-drawer-header">
       <div className="atelier-drawer-title-group">
         <button
@@ -3703,21 +3744,58 @@ export default function OutfitStudioView({
           </span>
         </button>
       </div>
-      <button
-        type="button"
-        className={`atelier-drawer-filter-btn ${hasActiveDrawerFilter ? 'has-active-filter' : ''}`.trim()}
-        aria-label={tx(lang, '의류 검색 및 필터 포커스', 'Focus search and filters')}
-        title={tx(lang, '검색 및 필터', 'Search & Filters')}
-        onClick={() => {
-          triggerHaptic('selection');
-          setDrawerSearchOpen(true);
-          requestAnimationFrame(() => inputRef?.current?.focus?.());
-        }}
-      >
-        <Filter size={15} />
-        {hasActiveDrawerFilter && <span className="atelier-drawer-filter-dot" aria-hidden="true" />}
-      </button>
+      <div className="flex items-center gap-1.5">
+        {wishlistGarments.length > 0 && (
+          <button
+            type="button"
+            data-studio-wishlist-toggle="true"
+            aria-pressed={includeWishlistInDrawer}
+            className={`sc-studio-wish-toggle ${includeWishlistInDrawer ? 'is-active' : ''}`}
+            onClick={() => {
+              triggerHaptic('selection');
+              setIncludeWishlistInDrawer((prev) => !prev);
+            }}
+          >
+            <Lock size={11} aria-hidden="true" />
+            <span>
+              {tx(
+                lang,
+                `사고 싶은 옷 (${wishlistGarments.length})`,
+                `Wishlist (${wishlistGarments.length})`
+              )}
+            </span>
+          </button>
+        )}
+        <button
+          type="button"
+          className={`atelier-drawer-filter-btn ${hasActiveDrawerFilter ? 'has-active-filter' : ''}`.trim()}
+          aria-label={tx(lang, '의류 검색 및 필터 포커스', 'Focus search and filters')}
+          title={tx(lang, '검색 및 필터', 'Search & Filters')}
+          onClick={() => {
+            triggerHaptic('selection');
+            setDrawerSearchOpen(true);
+            requestAnimationFrame(() => inputRef?.current?.focus?.());
+          }}
+        >
+          <Filter size={15} />
+          {hasActiveDrawerFilter && <span className="atelier-drawer-filter-dot" aria-hidden="true" />}
+        </button>
+      </div>
     </div>
+    {equippedWishlistCount > 0 && (
+      <div className="px-3 pb-2">
+        <div className="sc-studio-wish-banner" role="status">
+          <span>
+            {tx(
+              lang,
+              `구매 예정 ${equippedWishlistCount}벌 착용 중 · 저장 시 나만 보기로 보관돼요`,
+              `Trying ${equippedWishlistCount} wishlist item(s) · Saved outfits stay private`
+            )}
+          </span>
+        </div>
+      </div>
+    )}
+    </>
   );
 
   const renderOccasionTabs = () => (
@@ -4148,6 +4226,11 @@ export default function OutfitStudioView({
                   eager={idx < 4}
                   fetchPriority={idx < 4 ? 'auto' : 'low'}
                 />
+                {item.is_wishlist && (
+                  <span className="sc-studio-wish-badge">
+                    {tx(lang, '구매 예정', 'Wish')}
+                  </span>
+                )}
                 {isExpanded && (
                   <span className="atelier-packshot-selected-tag">
                     {tx(lang, '선택', 'Pick')}
