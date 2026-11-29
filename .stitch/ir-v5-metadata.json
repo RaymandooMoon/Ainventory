@@ -678,5 +678,34 @@
         "height": "2048"
       }
     ]
+  },
+  "solutionSlide09AB": {
+    "generatedAt": "2026-11-29T03:25:43.352085+00:00",
+    "designSystem": "assets/343642396407500201",
+    "status": "APPROVED_B_CENTER_HUB_IMPLEMENTED",
+    "selectedDirection": "B_CENTER_HUB",
+    "selectedScreenId": "79402cc15ffa444196db6ca24e47150c",
+    "screens": [
+      {
+        "slug": "ir-s09-sol-a-left-rows",
+        "dir": "A",
+        "label": "A안 · 좌측 대형 6행 1:1 대조 리스트(64%) × 우측 단일 모바일 라이브 쇼케이스(36%)",
+        "screenId": "6ac3626056fe4f6f95fa9874a90f88f6",
+        "name": "projects/17500831115017553962/screens/6ac3626056fe4f6f95fa9874a90f88f6",
+        "title": "[Slide 09] Solution Overview — 6가지 Painpoint, iNVTRY 하나로 (OLED Keynote)",
+        "width": "2560",
+        "height": "2048"
+      },
+      {
+        "slug": "ir-s09-sol-b-left-grid",
+        "dir": "B",
+        "label": "B안 · 좌측 2×3 대형 솔루션 카드 그리드(66%) × 우측 6→1 허브 + 모바일 프리뷰(34%)",
+        "screenId": "79402cc15ffa444196db6ca24e47150c",
+        "name": "projects/17500831115017553962/screens/79402cc15ffa444196db6ca24e47150c",
+        "title": "[Slide 09] Solution — 6가지 Painpoint, iNVTRY 하나로 (OLED Keynote)",
+        "width": "2560",
+        "height": "2048"
+      }
+    ]
   }
 }

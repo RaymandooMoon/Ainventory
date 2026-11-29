@@ -1399,7 +1399,7 @@
       </div>
 
       <!-- ================================================================== -->
-      <!-- SLIDE 09 (05) — SOLUTION (6 PAINPOINTS, 1 SOLUTION)                -->
+      <!-- SLIDE 09 (05) — SOLUTION (OPTION B CENTER HUB: 3 + LIVE APP + 3)   -->
       <!-- ================================================================== -->
       <div class="ir-slide-slot">
         <section id="slide-05" class="ir-slide" data-slide="9">
@@ -1411,72 +1411,138 @@
           </header>
 
           <div class="s-body">
-            <div class="s05-visual-stage">
-              <div class="s05-showcase-left">
-                <div class="browser-frame s05-site-big">
-                  <div class="browser-viewport">
-                    <img
-                      src="../../site/public/assets/previews/site-live-studio-ko-dark.webp"
-                      data-light-src="../../site/public/assets/previews/site-live-studio-ko-light.webp"
-                      data-dark-src="../../site/public/assets/previews/site-live-studio-ko-dark.webp"
-                      data-light-src-en="../../site/public/assets/previews/site-live-studio-en-light.webp"
-                      data-dark-src-en="../../site/public/assets/previews/site-live-studio-en-dark.webp"
-                      alt="www.ainvtry.com 실구동 라이브 스튜디오 캡처"
-                    />
+            <div class="sol9-hub">
+              <!-- Converging signal traces linking all 6 solution cards into the center live app -->
+              <svg class="sol9-wires" viewBox="0 0 1184 536" preserveAspectRatio="none" aria-hidden="true">
+                <!-- Left 3 traces (01, 02, 03 -> center phone) -->
+                <path class="sol9-wire" d="M 428 86 C 454 86, 452 152, 474 152" />
+                <path class="sol9-wire" d="M 428 268 L 474 268" />
+                <path class="sol9-wire sol9-wire--gold" d="M 428 450 C 454 450, 452 384, 474 384" />
+                <!-- Right 3 traces (04, 05, 06 -> center phone) -->
+                <path class="sol9-wire" d="M 756 86 C 730 86, 732 152, 710 152" />
+                <path class="sol9-wire sol9-wire--live" d="M 756 268 L 710 268" />
+                <path class="sol9-wire" d="M 756 450 C 730 450, 732 384, 710 384" />
+
+                <!-- Card-edge anchor nodes -->
+                <circle class="sol9-dot" cx="428" cy="86" r="3.5" />
+                <circle class="sol9-dot" cx="428" cy="268" r="3.5" />
+                <circle class="sol9-dot sol9-dot--gold" cx="428" cy="450" r="4" />
+                <circle class="sol9-dot" cx="756" cy="86" r="3.5" />
+                <circle class="sol9-dot sol9-dot--live" cx="756" cy="268" r="4" />
+                <circle class="sol9-dot" cx="756" cy="450" r="3.5" />
+
+                <!-- Inward convergence pointers at the phone bezel -->
+                <polygon class="sol9-tip" points="476,152 469,148 469,156" />
+                <polygon class="sol9-tip" points="476,268 469,264 469,272" />
+                <polygon class="sol9-tip sol9-tip--gold" points="476,384 469,380 469,388" />
+                <polygon class="sol9-tip" points="708,152 715,148 715,156" />
+                <polygon class="sol9-tip sol9-tip--live" points="708,268 715,264 715,272" />
+                <polygon class="sol9-tip" points="708,384 715,380 715,388" />
+              </svg>
+
+              <!-- Left Column: Painpoint 01 ~ 03 Solution Cards -->
+              <div class="sol9-col sol9-col--left">
+                <article class="sol9-card">
+                  <div class="sol9-card-top">
+                    <span class="sol9-tag"><i aria-hidden="true"></i>01 · 매장 중복 구매</span>
+                    <span class="sol9-ico" aria-hidden="true">
+                      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M6 2 3 6v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V6l-3-4z" /><line x1="3" y1="6" x2="21" y2="6" /><path d="M16 10a4 4 0 0 1-8 0" /></svg>
+                    </span>
                   </div>
-                </div>
-                <div class="device-frame s05-phone-big">
-                  <div class="device-screen">
-                    <div class="device-island"></div>
-                    <img
-                      src="../../site/public/assets/previews/app-fitting-live-ko-dark.webp"
-                      data-light-src="../../site/public/assets/previews/app-fitting-live-ko-light.webp"
-                      data-dark-src="../../site/public/assets/previews/app-fitting-live-ko-dark.webp"
-                      data-light-src-en="../../site/public/assets/previews/app-fitting-live-en-light.webp"
-                      data-dark-src-en="../../site/public/assets/previews/app-fitting-live-en-dark.webp"
-                      alt="실구동 iNVTRY 8각도 레이어드 피팅 라이브 캡처"
-                    />
+                  <strong class="sol9-card-title">3초 만에 내 옷과 비교</strong>
+                  <p class="sol9-card-desc">매장에서 가진 옷을 바로 확인합니다</p>
+                </article>
+
+                <article class="sol9-card">
+                  <div class="sol9-card-top">
+                    <span class="sol9-tag"><i aria-hidden="true"></i>02 · 온라인 반품 손실</span>
+                    <span class="sol9-ico" aria-hidden="true">
+                      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 12a9 9 0 1 0 3-6.7L3 8" /><path d="M3 3v5h5" /></svg>
+                    </span>
                   </div>
-                </div>
+                  <strong class="sol9-card-title">구매 전 내 옷과 AI 코디</strong>
+                  <p class="sol9-card-desc">결제 전에 기존 옷과 어울림을 점검합니다</p>
+                </article>
+
+                <article class="sol9-card sol9-card--gold">
+                  <div class="sol9-card-top">
+                    <span class="sol9-tag"><i aria-hidden="true"></i>03 · 기존 AI 피팅 한계</span>
+                    <span class="sol9-ico sol9-ico--gold" aria-hidden="true">
+                      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polygon points="12 2 2 7 12 12 22 7 12 2" /><polyline points="2 17 12 22 22 17" /><polyline points="2 12 12 17 22 12" /></svg>
+                    </span>
+                  </div>
+                  <strong class="sol9-card-title sol9-card-title--gold">8각도 · Three.js 3D 피팅</strong>
+                  <p class="sol9-card-desc">앞·옆·뒤 4겹 이상 겹쳐 입기를 확인합니다</p>
+                </article>
               </div>
 
-              <div class="s05-pairs">
-                <div class="panel s05-pair">
-                  <span class="s05-pair-before">01 매장 중복 구매</span>
-                  <span class="s05-pair-arrow">→</span>
-                  <strong class="s05-pair-after">3초 만에 내 옷과 비교</strong>
+              <!-- Center Hero: Live iNVTRY App Hub -->
+              <div class="sol9-center">
+                <div class="sol9-hub-badge">
+                  <i aria-hidden="true"></i>
+                  <span>6가지 해결 → 이 앱 하나로</span>
                 </div>
-                <div class="panel s05-pair">
-                  <span class="s05-pair-before">02 온라인 반품 손실</span>
-                  <span class="s05-pair-arrow">→</span>
-                  <strong class="s05-pair-after">구매 전 내 옷과 AI 코디</strong>
+
+                <div class="sol9-phone-wrap">
+                  <div class="sol9-phone-glow" aria-hidden="true"></div>
+                  <div class="device-frame sol9-phone">
+                    <div class="device-screen">
+                      <div class="device-island"></div>
+                      <img
+                        src="../../site/public/assets/previews/app-fitting-live-ko-dark.webp"
+                        data-light-src="../../site/public/assets/previews/app-fitting-live-ko-light.webp"
+                        data-dark-src="../../site/public/assets/previews/app-fitting-live-ko-dark.webp"
+                        data-light-src-en="../../site/public/assets/previews/app-fitting-live-en-light.webp"
+                        data-dark-src-en="../../site/public/assets/previews/app-fitting-live-en-dark.webp"
+                        alt="실구동 iNVTRY 8각도 레이어드 피팅 라이브 캡처"
+                      />
+                    </div>
+                  </div>
                 </div>
-                <div class="panel s05-pair">
-                  <span class="s05-pair-before">03 기존 AI 피팅 앱 한계</span>
-                  <span class="s05-pair-arrow">→</span>
-                  <strong class="s05-pair-after gold-accent">8각도 레이어드 · Three.js 3D</strong>
-                </div>
-                <div class="panel s05-pair">
-                  <span class="s05-pair-before">04 날씨·옷장 따로 확인</span>
-                  <span class="s05-pair-arrow">→</span>
-                  <strong class="s05-pair-after">실시간 날씨·거리 배경 반영</strong>
-                </div>
-                <div class="panel panel--live s05-pair">
-                  <span class="s05-pair-before">05 얼굴·위치 유출 불안</span>
-                  <span class="s05-pair-arrow">→</span>
-                  <strong class="s05-pair-after live-accent">얼굴 원본 0B · 기기 내 전처리</strong>
-                </div>
-                <div class="panel s05-pair">
-                  <span class="s05-pair-before">06 번거로운 세탁·중고 판매</span>
-                  <span class="s05-pair-arrow">→</span>
-                  <strong class="s05-pair-after">세탁·착용 이력 연계 (개발 예정)</strong>
-                </div>
+
+                <span class="sol9-hub-url">www.ainvtry.com/app · Web · Android</span>
+              </div>
+
+              <!-- Right Column: Painpoint 04 ~ 06 Solution Cards -->
+              <div class="sol9-col sol9-col--right">
+                <article class="sol9-card">
+                  <div class="sol9-card-top">
+                    <span class="sol9-tag"><i aria-hidden="true"></i>04 · 날씨 · 옷장 따로 확인</span>
+                    <span class="sol9-ico" aria-hidden="true">
+                      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M20 16.2A4.5 4.5 0 0 0 17.5 8h-1.8A7 7 0 1 0 4 14.9" /><path d="M16 14v6" /><path d="M8 14v6" /><path d="M12 16v6" /></svg>
+                    </span>
+                  </div>
+                  <strong class="sol9-card-title">실시간 날씨 · 거리 무대</strong>
+                  <p class="sol9-card-desc">오늘 비·바람과 외출 장소 배경을 반영합니다</p>
+                </article>
+
+                <article class="sol9-card sol9-card--live">
+                  <div class="sol9-card-top">
+                    <span class="sol9-tag"><i aria-hidden="true"></i>05 · 개인 사진 · 위치 노출</span>
+                    <span class="sol9-ico sol9-ico--live" aria-hidden="true">
+                      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z" /><path d="m9 12 2 2 4-4" /></svg>
+                    </span>
+                  </div>
+                  <strong class="sol9-card-title sol9-card-title--live">얼굴 0B · 폰 안 전처리</strong>
+                  <p class="sol9-card-desc">방 배경과 GPS를 폰 안에서 자동 삭제합니다</p>
+                </article>
+
+                <article class="sol9-card">
+                  <div class="sol9-card-top">
+                    <span class="sol9-tag"><i aria-hidden="true"></i>06 · 번거로운 세탁 · 판매</span>
+                    <span class="sol9-ico" aria-hidden="true">
+                      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="23 4 23 10 17 10" /><polyline points="1 20 1 14 7 14" /><path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15" /></svg>
+                    </span>
+                  </div>
+                  <strong class="sol9-card-title">세탁 · 이력 판매 (예정)</strong>
+                  <p class="sol9-card-desc">착용·세탁 기록으로 재촬영 없이 정리합니다</p>
+                </article>
               </div>
             </div>
           </div>
           <footer class="s-foot">
             <span class="s-foot-brand">iNVTRY 사업계획서</span>
-            <span>Solution — 6가지 옷장 문제를 비교·피팅·보안·순환까지 iNVTRY 하나로</span>
+            <span>Solution — 6가지 옷장 문제를 비교 · 피팅 · 보안 · 순환까지 iNVTRY 앱 하나로 해결합니다</span>
             <span class="s-foot-num">09 / 24</span>
           </footer>
         </section>

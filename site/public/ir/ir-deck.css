@@ -9077,6 +9077,386 @@ html, body {
   white-space: normal;
 }
 
+/* ============================================================================
+ * Slide 09 (#slide-05) — Solution Center Hub (Option B Cards 3 + Live App + 3)
+ * ============================================================================ */
+.sol9-hub {
+  position: relative;
+  flex: 1 1 auto;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 264px minmax(0, 1fr);
+  column-gap: 32px;
+  align-items: stretch;
+}
+
+.sol9-wires {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+  z-index: 1;
+}
+
+.sol9-wire {
+  fill: none;
+  stroke: var(--hairline-strong);
+  stroke-width: 1.5;
+  stroke-dasharray: 4 3;
+}
+
+.sol9-wire--gold {
+  stroke: var(--accent-gold);
+  stroke-opacity: 0.72;
+  stroke-dasharray: none;
+  stroke-width: 1.75;
+}
+
+.sol9-wire--live {
+  stroke: var(--accent-live);
+  stroke-opacity: 0.75;
+  stroke-dasharray: none;
+  stroke-width: 1.75;
+}
+
+.sol9-dot {
+  fill: var(--bg-surface);
+  stroke: var(--accent-gold);
+  stroke-width: 1.6;
+}
+
+.sol9-dot--gold {
+  fill: var(--accent-gold);
+  stroke: var(--accent-gold);
+}
+
+.sol9-dot--live {
+  fill: var(--accent-live);
+  stroke: var(--accent-live);
+}
+
+.sol9-tip {
+  fill: var(--ink-muted);
+}
+
+.sol9-tip--gold {
+  fill: var(--accent-gold);
+}
+
+.sol9-tip--live {
+  fill: var(--accent-live);
+}
+
+.sol9-col {
+  position: relative;
+  z-index: 2;
+  display: grid;
+  grid-template-rows: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+  min-height: 0;
+  min-width: 0;
+}
+
+.sol9-card {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 16px 20px 17px;
+  border-radius: 15px;
+  background: var(--bg-surface);
+  border: 1px solid var(--hairline);
+  min-height: 0;
+  min-width: 0;
+}
+
+.sol9-card--gold {
+  border-color: var(--hairline-gold);
+  background: linear-gradient(135deg, var(--bg-surface) 45%, rgba(214, 184, 137, 0.1) 100%);
+  box-shadow: inset 0 0 0 1px rgba(214, 184, 137, 0.12);
+}
+
+.sol9-card--live {
+  border-color: rgba(52, 211, 153, 0.44);
+  background: linear-gradient(135deg, rgba(52, 211, 153, 0.09) 0%, var(--bg-surface) 58%);
+  box-shadow: inset 0 0 0 1px rgba(52, 211, 153, 0.14);
+}
+
+.sol9-card-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.sol9-tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  font-family: var(--font-mono);
+  font-size: 12.6px;
+  font-weight: 720;
+  color: var(--accent-danger);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.sol9-tag i {
+  width: 6.5px;
+  height: 6.5px;
+  border-radius: 50%;
+  background: var(--accent-danger);
+  flex-shrink: 0;
+  display: inline-block;
+}
+
+.sol9-ico {
+  width: 30px;
+  height: 30px;
+  border-radius: 8px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  background: var(--bg-recessed);
+  border: 1px solid var(--hairline);
+  color: var(--ink-secondary);
+}
+
+.sol9-ico svg {
+  width: 15px;
+  height: 15px;
+}
+
+.sol9-ico--gold {
+  color: var(--accent-gold);
+  background: var(--accent-gold-soft);
+  border-color: var(--hairline-gold);
+}
+
+.sol9-ico--live {
+  color: var(--accent-live);
+  background: var(--accent-live-soft);
+  border-color: rgba(52, 211, 153, 0.36);
+}
+
+.sol9-card-title {
+  font-size: 20.5px;
+  font-weight: 800;
+  line-height: 1.2;
+  letter-spacing: -0.025em;
+  color: var(--ink-primary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.sol9-card-title--gold {
+  color: var(--accent-gold);
+}
+
+.sol9-card-title--live {
+  color: var(--accent-live);
+}
+
+.sol9-card-desc {
+  margin: 0;
+  font-size: 13.2px;
+  font-weight: 520;
+  line-height: 1.38;
+  color: var(--ink-secondary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* Center Hero Smartphone Hub */
+.sol9-center {
+  position: relative;
+  z-index: 3;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-height: 0;
+}
+
+.sol9-hub-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 5.5px 14px;
+  border-radius: 999px;
+  background: var(--bg-elevated);
+  border: 1px solid var(--hairline-gold);
+  font-family: var(--font-mono);
+  font-size: 11.4px;
+  font-weight: 760;
+  color: var(--ink-primary);
+  white-space: nowrap;
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.28);
+}
+
+.sol9-hub-badge i {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--accent-live);
+  box-shadow: 0 0 0 3px rgba(52, 211, 153, 0.22);
+  display: inline-block;
+}
+
+.sol9-phone-wrap {
+  position: relative;
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+}
+
+.sol9-phone-glow {
+  position: absolute;
+  width: 246px;
+  height: 410px;
+  border-radius: 48px;
+  background: radial-gradient(circle at 50% 42%, rgba(214, 184, 137, 0.24) 0%, rgba(52, 211, 153, 0.14) 48%, transparent 74%);
+  filter: blur(18px);
+  pointer-events: none;
+}
+
+.sol9-phone {
+  position: relative;
+  width: 224px;
+  height: 444px;
+  border-radius: 30px;
+  padding: 6px;
+  border: 1.8px solid var(--accent-gold);
+  background: #0a0b0f;
+  box-shadow: 0 22px 48px rgba(0, 0, 0, 0.6), 0 0 0 1px rgba(255, 255, 255, 0.08);
+  z-index: 2;
+}
+
+.sol9-phone .device-screen {
+  border-radius: 23px;
+  padding-top: 14px;
+  background: #090a0d;
+  overflow: hidden;
+  width: 100%;
+  height: 100%;
+  position: relative;
+}
+
+:root[data-theme='light'] .sol9-phone .device-screen {
+  background: #f8f7f4;
+}
+
+.sol9-phone .device-screen img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: top center;
+  display: block;
+}
+
+.sol9-phone .device-island {
+  width: 44px;
+  height: 8px;
+  top: 4px;
+  z-index: 3;
+}
+
+.sol9-hub-url {
+  font-family: var(--font-mono);
+  font-size: 10.2px;
+  font-weight: 660;
+  color: var(--ink-muted);
+  padding: 3.5px 11px;
+  border-radius: 999px;
+  background: var(--bg-surface);
+  border: 1px solid var(--hairline);
+  white-space: nowrap;
+}
+
+/* Light Theme WCAG AA+ Overrides */
+:root[data-theme='light'] .sol9-tag {
+  color: #b91c1c;
+}
+:root[data-theme='light'] .sol9-tag i {
+  background: #b91c1c;
+}
+:root[data-theme='light'] .sol9-card--gold {
+  background: linear-gradient(135deg, var(--bg-surface) 46%, rgba(180, 83, 9, 0.08) 100%);
+  border-color: rgba(180, 83, 9, 0.36);
+}
+:root[data-theme='light'] .sol9-card-title--gold,
+:root[data-theme='light'] .sol9-ico--gold {
+  color: #92400e;
+}
+:root[data-theme='light'] .sol9-card--live {
+  background: linear-gradient(135deg, rgba(4, 120, 87, 0.08) 0%, var(--bg-surface) 60%);
+  border-color: rgba(4, 120, 87, 0.38);
+}
+:root[data-theme='light'] .sol9-card-title--live,
+:root[data-theme='light'] .sol9-ico--live {
+  color: #047857;
+}
+:root[data-theme='light'] .sol9-wire--gold {
+  stroke: #b45309;
+}
+:root[data-theme='light'] .sol9-wire--live {
+  stroke: #047857;
+}
+:root[data-theme='light'] .sol9-phone {
+  box-shadow: 0 20px 42px rgba(24, 24, 27, 0.18), 0 0 0 1px rgba(180, 83, 9, 0.25);
+}
+:root[data-theme='light'] .sol9-hub-badge {
+  box-shadow: 0 4px 12px rgba(24, 24, 27, 0.08);
+}
+
+:root[data-ratio='4-3'] .sol9-hub {
+  grid-template-columns: minmax(0, 1fr) 216px minmax(0, 1fr);
+  column-gap: 18px;
+}
+:root[data-ratio='4-3'] .sol9-phone {
+  width: 184px;
+  height: 362px;
+}
+:root[data-ratio='4-3'] .sol9-card {
+  padding: 13px 14px;
+}
+:root[data-ratio='4-3'] .sol9-card-title {
+  font-size: 16.5px;
+}
+:root[data-ratio='4-3'] .sol9-card-desc {
+  font-size: 11.4px;
+}
+:root[data-layout='mobile'] .sol9-hub {
+  grid-template-columns: 1fr;
+  gap: 14px;
+}
+:root[data-layout='mobile'] .sol9-wires {
+  display: none;
+}
+:root[data-layout='mobile'] .sol9-center {
+  order: -1;
+}
+:root[data-layout='mobile'] .sol9-phone {
+  width: 196px;
+  height: 386px;
+}
+:root[data-layout='mobile'] .sol9-card-title {
+  font-size: 18px;
+  white-space: normal;
+}
+:root[data-layout='mobile'] .sol9-card-desc {
+  white-space: normal;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .arch7-tower.is-unfolding .arch7-surface,
   .arch7-tower.is-unfolding .arch7-layer,
