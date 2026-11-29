@@ -3,6 +3,7 @@ import {
   ArrowLeft,
   Camera,
   Check,
+  ChevronRight,
   Loader2,
   Lock,
   Moon,
@@ -19,7 +20,9 @@ import {
   ONBOARDING_AGE_GROUP_OPTIONS,
   ONBOARDING_STEP_KEYS,
   getDefaultBodyStatsForDemographic,
+  getStarterStyleMeta,
   normalizeOnboardingAgeGroup,
+  normalizeStarterStyleKey,
   selectStarterCapsule6,
 } from '../../shared/onboardingStarterCapsule.js';
 import { type AvatarArchetypePreset, patchAvatarSpec } from '../../services/avatarSpecStore.ts';
@@ -28,8 +31,10 @@ import { findClosestMstFromHex, getMstSwatch } from '../../services/monkSkinTone
 import {
   type OnboardingPhotoEstimate,
   type OnboardingStepKey,
+  type StarterStyleKey,
   analyzeOnboardingPhoto,
   completeOnboardingFlow,
+  formatStarterSlotLabel,
   getOnboardingStepIndex,
   importOnboardingStarterCapsule,
   saveOnboardingProgress,
@@ -55,6 +60,7 @@ import BrandLogo from '../auth/BrandLogo.tsx';
 import type { LoginThreeVariantId } from '../auth/loginThreeVariants.ts';
 import '../auth/loginAtelier.css';
 import InBodyMatrixChart from './InBodyMatrixChart.tsx';
+import StarterStylePickerModal from './StarterStylePickerModal.tsx';
 import './onboardingAtelier.css';
 
 const LoginBackdropCanvas = lazy(() => import('../auth/LoginBackdropCanvas.tsx'));
@@ -171,6 +177,15 @@ export default function OnboardingWizardModal({
   const [aiEstimate, setAiEstimate] = useState<OnboardingPhotoEstimate | null>(null);
   const [analyzingPhoto, setAnalyzingPhoto] = useState<boolean>(false);
 
+  const savedStarterStyle = user.onboarding?.steps?.starter_style;
+  const [starterStyle, setStarterStyle] = useState<StarterStyleKey>(() =>
+    normalizeStarterStyleKey(typeof savedStarterStyle === 'string' ? savedStarterStyle : 'business_casual')
+  );
+  const [stylePickerConfirmed, setStylePickerConfirmed] = useState<boolean>(
+    typeof savedStarterStyle === 'string' && savedStarterStyle.length > 0
+  );
+  const [stylePickerMode, setStylePickerMode] = useState<'closed' | 'select' | 'continue'>('closed');
+
   const [closetChoice, setClosetChoice] = useState<'capsule' | 'upload' | 'empty'>('capsule');
   const [saving, setSaving] = useState<boolean>(false);
   const [errorMsg, setErrorMsg] = useState<string>('');
@@ -205,9 +220,11 @@ export default function OnboardingWizardModal({
     [gender, heightCm, weightKg, bodyFatPct, ageGroup]
   );
 
+  const starterStyleMeta = useMemo(() => getStarterStyleMeta(starterStyle), [starterStyle]);
+
   const starterCapsulePreview = useMemo(
-    () => selectStarterCapsule6({ personalColor, gender, ageGroup }),
-    [personalColor, gender, ageGroup]
+    () => selectStarterCapsule6({ style: starterStyle, personalColor, gender, ageGroup }),
+    [starterStyle, personalColor, gender, ageGroup]
   );
 
   const stepIndex = getOnboardingStepIndex(step);
@@ -477,10 +494,17 @@ export default function OnboardingWizardModal({
 
       if (step === 'closet_seed') {
         if (closetChoice === 'capsule') {
+          if (!stylePickerConfirmed) {
+            setSaving(false);
+            triggerHaptic('selection');
+            setStylePickerMode('continue');
+            return;
+          }
           const res = await importOnboardingStarterCapsule({
             personalColor,
             gender,
             ageGroup,
+            style: starterStyle,
           });
           if (res?.user) onUserUpdated(res.user);
           onClosetSeeded?.();
@@ -502,6 +526,7 @@ export default function OnboardingWizardModal({
         photo_capture: photoAnalyzed ? 'photo' : 'manual',
         identity_body: true,
         closet_seed: closetChoice,
+        ...(closetChoice === 'capsule' ? { starter_style: starterStyle } : {}),
         first_tryon: true,
       });
       if (res?.user) onUserUpdated(res.user);
@@ -516,6 +541,48 @@ export default function OnboardingWizardModal({
         localizeApiMessage(raw, lang) ||
           tx(lang, '설정을 저장하지 못했습니다. 다시 시도해 주세요.', 'Could not save setup progress.')
       );
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleConfirmStarterStyle = async (pickedStyle: StarterStyleKey) => {
+    const mode = stylePickerMode;
+    setStarterStyle(pickedStyle);
+    setStylePickerConfirmed(true);
+    setClosetChoice('capsule');
+
+    if (mode !== 'continue') {
+      setStylePickerMode('closed');
+      return;
+    }
+
+    if (saving) return;
+    setErrorMsg('');
+    setSaving(true);
+    try {
+      const res = await importOnboardingStarterCapsule({
+        personalColor,
+        gender,
+        ageGroup,
+        style: pickedStyle,
+      });
+      if (res?.user) onUserUpdated(res.user);
+      onClosetSeeded?.();
+      setStylePickerMode('closed');
+      triggerHaptic('selection');
+      setStep('first_tryon');
+    } catch (err) {
+      const raw = err instanceof Error ? err.message : '';
+      setErrorMsg(
+        localizeApiMessage(raw, lang) ||
+          tx(
+            lang,
+            '기본 옷을 담지 못했습니다. 다시 시도해 주세요.',
+            'Could not add starter pieces. Please try again.'
+          )
+      );
+      setStylePickerMode('closed');
     } finally {
       setSaving(false);
     }
@@ -536,7 +603,9 @@ export default function OnboardingWizardModal({
     }
     if (step === 'closet_seed') {
       if (closetChoice === 'capsule') {
-        return tx(lang, '스타터 캡슐 6벌 담고 계속', 'Add 6-Piece Capsule & Continue');
+        return stylePickerConfirmed
+          ? tx(lang, `${starterStyleMeta.ko} 6벌 담고 계속`, `Add ${starterStyleMeta.en} (6) & Continue`)
+          : tx(lang, '기본 옷 스타일 고르기', 'Choose Starter Style');
       }
       if (closetChoice === 'upload') {
         return tx(lang, '내 옷 등록 준비하고 계속', 'Continue to Upload');
@@ -550,7 +619,7 @@ export default function OnboardingWizardModal({
 
   const closetSummaryLabel =
     closetChoice === 'capsule'
-      ? tx(lang, '맞춤 스타터 캡슐 6벌', '6-Piece Tailored Capsule')
+      ? tx(lang, `${starterStyleMeta.ko} 기본 옷 6벌`, `${starterStyleMeta.en} Starter Set (6)`)
       : closetChoice === 'upload'
         ? tx(lang, '내 옷 사진 1장 등록', 'Upload My Own Garment')
         : tx(lang, '빈 옷장으로 시작', 'Empty Closet');
@@ -963,7 +1032,7 @@ export default function OnboardingWizardModal({
           </>
         )}
 
-        {/* STEP 3: FIRST CLOSET (OPTION B HERO: TAILORED 6-PIECE STARTER CAPSULE) */}
+        {/* STEP 3: FIRST CLOSET (STYLE-CURATED 6-PIECE HD STARTER WARDROBE) */}
         {step === 'closet_seed' && (
           <>
             <div className="ob-step-head">
@@ -974,8 +1043,8 @@ export default function OnboardingWizardModal({
               <p className="ob-subtitle">
                 {tx(
                   lang,
-                  '바로 가상 피팅을 체험할 수 있게 내 톤과 연령대에 맞춘 기본 캡슐 6벌을 준비했어요.',
-                  'We curated 6 versatile staples matched to your tone and style so you can try on immediately.'
+                  '원하는 스타일의 기본 옷 6벌을 고르면 바로 가상 피팅을 체험할 수 있어요.',
+                  'Pick a starter style to fill 6 studio garments and try on right away.'
                 )}
               </p>
             </div>
@@ -987,21 +1056,22 @@ export default function OnboardingWizardModal({
               onClick={() => {
                 triggerHaptic('selection');
                 setClosetChoice('capsule');
+                setStylePickerMode('select');
               }}
             >
               <div className="ob-hero-card-row" style={{ alignItems: 'flex-start' }}>
                 <div>
                   <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
                     <span style={{ fontSize: '0.88rem', fontWeight: 660 }}>
-                      {tx(lang, '내 톤 맞춤 스타터 캡슐 6벌 담기', 'Add Tailored 6-Piece Starter Capsule')}
+                      {tx(lang, '기본 옷 6벌로 시작하기', 'Start with 6 Starter Pieces')}
                     </span>
-                    <span className="ob-badge-mono">{tx(lang, '가장 빠른 체험', 'Fastest Start')}</span>
+                    <span className="ob-badge-mono">{tx(lang, '스타일 선택', '6 Styles')}</span>
                   </div>
                   <p className="ob-subtitle" style={{ marginTop: 4, fontSize: '0.76rem' }}>
                     {tx(
                       lang,
-                      '샘플 표시 · 나중에 설정에서 1탭으로 일괄 정리 가능',
-                      'Marked as starter items · One-tap cleanup anytime in Settings'
+                      '비즈니스 캐주얼부터 힙합까지 선택 가능 · 설정에서 한 번에 정리할 수 있어요',
+                      'Choose from Business Casual to Hip-Hop · One-tap cleanup anytime in Settings'
                     )}
                   </p>
                 </div>
@@ -1010,17 +1080,45 @@ export default function OnboardingWizardModal({
                 </span>
               </div>
 
+              <div className="ob-style-trigger-bar">
+                <div className="ob-style-trigger-left">
+                  <div className="ob-style-swatch-row" aria-hidden="true">
+                    {starterStyleMeta.swatches.map((hex) => (
+                      <span
+                        key={`trigger-${starterStyleMeta.key}-${hex}`}
+                        className="ob-style-swatch"
+                        style={{ backgroundColor: hex }}
+                      />
+                    ))}
+                  </div>
+                  <span className="ob-style-trigger-name">
+                    {isEn ? starterStyleMeta.en : starterStyleMeta.ko}
+                  </span>
+                </div>
+                <span className="ob-style-trigger-action">
+                  <span>
+                    {stylePickerConfirmed
+                      ? tx(lang, '스타일 변경', 'Change Style')
+                      : tx(lang, '스타일 고르기', 'Choose Style')}
+                  </span>
+                  <ChevronRight size={14} aria-hidden="true" />
+                </span>
+              </div>
+
               <div className="ob-capsule-grid">
                 {starterCapsulePreview.map((item) => (
-                  <div key={item.key} className="ob-capsule-tile">
+                  <div key={`${starterStyle}-${item.key}`} className="ob-capsule-tile">
                     <div className="ob-capsule-thumb">
                       <img
                         src={withPublicBaseUrl(item.image_url)}
                         alt={isEn ? item.name_en : item.name}
-                        loading="lazy"
+                        loading="eager"
+                        decoding="async"
                       />
                     </div>
-                    <span className="ob-capsule-slot">{item.category}</span>
+                    <span className="ob-capsule-slot">
+                      {formatStarterSlotLabel(item.category, lang)}
+                    </span>
                   </div>
                 ))}
               </div>
@@ -1165,104 +1263,127 @@ export default function OnboardingWizardModal({
     </div>
   );
 
+  const stylePickerModalNode =
+    stylePickerMode !== 'closed' ? (
+      <StarterStylePickerModal
+        key={`style-picker-${stylePickerMode}-${starterStyle}`}
+        selectedStyle={starterStyle}
+        personalColor={personalColor}
+        gender={gender}
+        ageGroup={ageGroup}
+        theme={effectiveTheme}
+        lang={lang}
+        confirmLabelMode={stylePickerMode === 'continue' ? 'continue' : 'select'}
+        submitting={saving}
+        onConfirm={(pickedStyle) => void handleConfirmStarterStyle(pickedStyle)}
+        onClose={() => setStylePickerMode('closed')}
+      />
+    ) : null;
+
   // Full-Screen Login-Backdrop Gate (same Three.js silk cloth + glass marble backdrop as LoginView!)
   if (backdropMode === 'login_gate') {
     return (
-      <div
-        className="atelier-auth-root ob-gate-root"
-        data-auth-theme={effectiveTheme}
-        data-theme={effectiveTheme}
-        data-onboarding-gate="true"
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby="ob-step-title"
-      >
-        <Suspense
-          fallback={
-            <div
-              className="atelier-backdrop-stage is-webgl-fallback"
-              data-motion-theme={effectiveTheme}
-              data-motion-variant={motionVariant}
-              aria-hidden="true"
-            />
-          }
+      <>
+        <div
+          className="atelier-auth-root ob-gate-root"
+          data-auth-theme={effectiveTheme}
+          data-theme={effectiveTheme}
+          data-onboarding-gate="true"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="ob-step-title"
         >
-          <LoginBackdropCanvas
-            effectiveTheme={effectiveTheme}
-            lang={lang}
-            stage="auth"
-            motionVariant={motionVariant}
-          />
-        </Suspense>
-
-        <header className="ob-gate-topbar">
-          <div className="ob-gate-topbar-group">
-            <button
-              type="button"
-              className="ob-topbar-pill"
-              onClick={() => {
-                triggerHaptic('selection');
-                setMotionVariant((prev) => (prev === 'luxury' ? 'aurora' : 'luxury'));
-              }}
-            >
-              <Sparkles size={13} />
-              <span>
-                {motionVariant === 'luxury'
-                  ? tx(lang, '럭셔리', 'Luxury')
-                  : tx(lang, '오로라', 'Aurora')}
-              </span>
-            </button>
-          </div>
-
-          <div className="ob-gate-topbar-group">
-            <label className="ob-topbar-pill ob-opacity-pill" data-onboarding-opacity-control="true">
-              <span className="ob-opacity-label">{tx(lang, '투명도', 'Glass')}</span>
-              <input
-                type="range"
-                className="ob-opacity-range"
-                min={MIN_NAV_OPACITY}
-                max={MAX_NAV_OPACITY}
-                step={0.05}
-                value={navOpacity}
-                aria-label={tx(lang, '메뉴 불투명도 조절', 'Adjust menu glass opacity')}
-                onChange={(e) => {
-                  const nextVal = saveStoredNavOpacity(Number(e.target.value));
-                  setNavOpacity(nextVal);
-                }}
+          <Suspense
+            fallback={
+              <div
+                className="atelier-backdrop-stage is-webgl-fallback"
+                data-motion-theme={effectiveTheme}
+                data-motion-variant={motionVariant}
+                aria-hidden="true"
               />
-              <span className="ob-opacity-pct">{Math.round(navOpacity * 100)}%</span>
-            </label>
+            }
+          >
+            <LoginBackdropCanvas
+              effectiveTheme={effectiveTheme}
+              lang={lang}
+              stage="auth"
+              motionVariant={motionVariant}
+            />
+          </Suspense>
 
-            {onToggleTheme && (
+          <header className="ob-gate-topbar">
+            <div className="ob-gate-topbar-group">
               <button
                 type="button"
                 className="ob-topbar-pill"
-                aria-label={tx(lang, '테마 전환', 'Toggle theme')}
                 onClick={() => {
                   triggerHaptic('selection');
-                  onToggleTheme();
+                  setMotionVariant((prev) => (prev === 'luxury' ? 'aurora' : 'luxury'));
                 }}
               >
-                {effectiveTheme === 'dark' ? <Sun size={14} /> : <Moon size={14} />}
+                <Sparkles size={13} />
+                <span>
+                  {motionVariant === 'luxury'
+                    ? tx(lang, '럭셔리', 'Luxury')
+                    : tx(lang, '오로라', 'Aurora')}
+                </span>
               </button>
-            )}
-          </div>
-        </header>
+            </div>
 
-        <div className="ob-gate-stage-wrap">{sheetNode}</div>
-      </div>
+            <div className="ob-gate-topbar-group">
+              <label className="ob-topbar-pill ob-opacity-pill" data-onboarding-opacity-control="true">
+                <span className="ob-opacity-label">{tx(lang, '투명도', 'Glass')}</span>
+                <input
+                  type="range"
+                  className="ob-opacity-range"
+                  min={MIN_NAV_OPACITY}
+                  max={MAX_NAV_OPACITY}
+                  step={0.05}
+                  value={navOpacity}
+                  aria-label={tx(lang, '메뉴 불투명도 조절', 'Adjust menu glass opacity')}
+                  onChange={(e) => {
+                    const nextVal = saveStoredNavOpacity(Number(e.target.value));
+                    setNavOpacity(nextVal);
+                  }}
+                />
+                <span className="ob-opacity-pct">{Math.round(navOpacity * 100)}%</span>
+              </label>
+
+              {onToggleTheme && (
+                <button
+                  type="button"
+                  className="ob-topbar-pill"
+                  aria-label={tx(lang, '테마 전환', 'Toggle theme')}
+                  onClick={() => {
+                    triggerHaptic('selection');
+                    onToggleTheme();
+                  }}
+                >
+                  {effectiveTheme === 'dark' ? <Sun size={14} /> : <Moon size={14} />}
+                </button>
+              )}
+            </div>
+          </header>
+
+          <div className="ob-gate-stage-wrap">{sheetNode}</div>
+        </div>
+        {stylePickerModalNode}
+      </>
     );
   }
 
   return (
-    <div
-      className="ob-overlay"
-      data-theme={effectiveTheme}
-      role="dialog"
-      aria-modal="true"
-      aria-labelledby="ob-step-title"
-    >
-      {sheetNode}
-    </div>
+    <>
+      <div
+        className="ob-overlay"
+        data-theme={effectiveTheme}
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="ob-step-title"
+      >
+        {sheetNode}
+      </div>
+      {stylePickerModalNode}
+    </>
   );
 }

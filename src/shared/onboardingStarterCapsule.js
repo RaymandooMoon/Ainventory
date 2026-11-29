@@ -2,7 +2,21 @@
  * Shared Onboarding 2.0 constants, demographic body defaults, and personalized
  * 6-piece starter capsule curator (consumed by both Node Express and React UI).
  */
-import { SEASONAL_120_CATALOG } from './seasonal120Catalog.js';
+import {
+  STARTER_HD_GARMENTS,
+  STARTER_STYLE_PRESETS,
+  getStarterStyleMeta,
+  normalizeStarterStyleKey,
+  selectStarterCapsuleByStyle,
+} from './starterStyleCatalog.js';
+
+export {
+  STARTER_HD_GARMENTS,
+  STARTER_STYLE_PRESETS,
+  getStarterStyleMeta,
+  normalizeStarterStyleKey,
+  selectStarterCapsuleByStyle,
+};
 
 export const ONBOARDING_STEP_KEYS = Object.freeze([
   'photo_capture',
@@ -189,105 +203,21 @@ export function computeOnboardingSummary(userRow) {
   };
 }
 
-const SEASON_COLOR_AFFINITY = Object.freeze({
-  spring_warm: ['베이지', '아이보리', '크림', '올리브', '카멜', '화이트', '라이트', '스카이'],
-  summer_cool: ['화이트', '라이트', '그레이', '실버', '스카이', '네이비', '차콜', '라벤더'],
-  autumn_warm: ['카멜', '브라운', '베이지', '올리브', '버건디', '차콜', '아이보리', '네이비'],
-  winter_cool: ['블랙', '화이트', '차콜', '네이비', '그레이', '실버', '버건디', '인디고'],
-});
-
-const FEMININE_ONLY_SUBCATS = new Set(['skirt', 'pleated_skirt', 'midi_skirt', 'mini_skirt', 'dress', 'heels', 'mary_jane']);
-
-function scoreStarterItem(item, { personalColor, gender, ageGroup }) {
-  let score = 0;
-  const pc = String(personalColor || 'autumn_warm').toLowerCase();
-  const affinityTokens = SEASON_COLOR_AFFINITY[pc] || SEASON_COLOR_AFFINITY.autumn_warm;
-  const colorLabel = String(item.color_name || '').toLowerCase();
-  const nameLower = String(item.name || '').toLowerCase();
-
-  for (let i = 0; i < affinityTokens.length; i += 1) {
-    if (colorLabel.includes(affinityTokens[i].toLowerCase())) {
-      score += 18 - i;
-      break;
-    }
-  }
-
-  const ag = normalizeOnboardingAgeGroup(ageGroup) || '30s';
-  const formality = String(item.formality || 'smart').toLowerCase();
-  if (ag === '10s' || ag === '20s') {
-    if (formality === 'casual' || formality === 'smart') score += 10;
-  } else if (ag === '30s' || ag === '40s') {
-    if (formality === 'smart' || formality === 'formal') score += 12;
-  } else {
-    if (formality === 'formal' || formality === 'smart') score += 12;
-  }
-
-  // Prefer versatile 2+ season staples for an immediately usable capsule
-  if (Array.isArray(item.seasons) && item.seasons.length >= 2) {
-    score += 6;
-  }
-
-  const sub = String(item.subcategory || '').toLowerCase();
-  if (gender === 'male' && (FEMININE_ONLY_SUBCATS.has(sub) || nameLower.includes('스커트') || nameLower.includes('원피스'))) {
-    score -= 1000;
-  }
-
-  return score;
-}
-
 /**
- * Curates a balanced 6-piece monochrome/personal-color starter capsule
- * (1 outer, 2 tops, 2 bottoms, 1 shoes) using authentic `.webp` studio cutouts.
+ * Curates a balanced 6-piece editorial starter capsule
+ * (1 outer, 2 tops, 2 bottoms, 1 shoes) matched to style preset, gender,
+ * and personal color using crisp 640x800 studio `.webp` packshots.
  */
 export function selectStarterCapsule6({
+  style = 'business_casual',
   personalColor = 'autumn_warm',
   gender = 'male',
   ageGroup = '30s',
 } = {}) {
-  const ctx = { personalColor, gender, ageGroup };
-  const slotQuotas = [
-    { category: 'outer', count: 1 },
-    { category: 'top', count: 2 },
-    { category: 'bottom', count: 2 },
-    { category: 'shoes', count: 1 },
-  ];
-
-  const picked = [];
-  const usedKeys = new Set();
-  const usedSubcats = new Set();
-
-  for (const { category, count } of slotQuotas) {
-    const candidates = SEASONAL_120_CATALOG.filter(
-      (item) => item.category === category && !usedKeys.has(item.key) && Boolean(item.image_url)
-    )
-      .map((item) => ({ item, score: scoreStarterItem(item, ctx) }))
-      .filter((entry) => entry.score > -500)
-      .sort((a, b) => b.score - a.score || a.item.idOffset - b.item.idOffset);
-
-    let added = 0;
-    for (const { item } of candidates) {
-      if (added >= count) break;
-      // Encourage subcategory variety inside top/bottom pairs (e.g. shirt + knit, slacks + denim)
-      if (count > 1 && added > 0 && usedSubcats.has(`${category}:${item.subcategory}`) && candidates.length > count + 2) {
-        continue;
-      }
-      picked.push(item);
-      usedKeys.add(item.key);
-      usedSubcats.add(`${category}:${item.subcategory}`);
-      added += 1;
-    }
-
-    // Backfill if diversity skip left slot short
-    if (added < count) {
-      for (const { item } of candidates) {
-        if (added >= count) break;
-        if (usedKeys.has(item.key)) continue;
-        picked.push(item);
-        usedKeys.add(item.key);
-        added += 1;
-      }
-    }
-  }
-
-  return picked;
+  return selectStarterCapsuleByStyle({
+    style,
+    personalColor,
+    gender,
+    ageGroup,
+  });
 }
