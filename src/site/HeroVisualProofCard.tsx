@@ -22,7 +22,7 @@ const PROOF_MODES: readonly ProofMode[] = ['vton', 'exif'];
 /**
  * Spatial Editorial Noir visual proof showcase rendered on the HERO stage.
  * - `vton` mode: pairs real 24 KB background-removed garment input on a neutral architectural
- *   stone studio surface with the live 8-angle 2D VTON fitting output.
+ *   stone studio surface with the live multi-angle 2D VTON fitting output.
  * - `exif` mode: interactive Before/After wipe proving client-side 582 KB -> 24 KB WebP (-96%)
  *   EXIF/GPS & background stripping before cloud inference.
  */

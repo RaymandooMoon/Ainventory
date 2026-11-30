@@ -2,6 +2,7 @@ import { Suspense, lazy, useCallback, useEffect, useRef, useState, type CSSPrope
 import {
   ArrowRight,
   BarChart3,
+  Camera,
   ChevronsUpDown,
   Compass,
   Gamepad2,
@@ -9,6 +10,7 @@ import {
   Home,
   Mail,
   Moon,
+  Palette,
   Sparkles,
   Sun,
   X,
@@ -64,6 +66,7 @@ import {
   type SiteLang,
   type SitePrivacyShield,
   type SiteTheme,
+  type SiteVisualStyle,
 } from './siteContent.ts';
 import {
   createStageSwitchTracker,
@@ -77,6 +80,26 @@ const MIN_UI_ALPHA = 0.02;
 const MAX_UI_ALPHA = 0.96;
 const DEFAULT_UI_ALPHA = 0.5;
 const SITE_MOTION_OVERRIDE_KEY = 'ainvtry_site_3d_motion_override';
+const SITE_VISUAL_STYLE_KEY = 'ainvtry_site_visual';
+
+function readStoredVisualStyle(): SiteVisualStyle {
+  if (typeof window === 'undefined') return 'real';
+  try {
+    const saved = window.localStorage.getItem(SITE_VISUAL_STYLE_KEY);
+    return saved === 'clay' ? 'clay' : 'real';
+  } catch {
+    return 'real';
+  }
+}
+
+function writeStoredVisualStyle(visual: SiteVisualStyle): void {
+  if (typeof window === 'undefined') return;
+  try {
+    window.localStorage.setItem(SITE_VISUAL_STYLE_KEY, visual);
+  } catch {
+    // Ignore storage quota/private-mode errors
+  }
+}
 
 function readStoredMotionOverride(): boolean {
   if (typeof window === 'undefined') return false;
@@ -159,6 +182,7 @@ function readInitialCoverEmbedConfig(): {
   readonly theme: SiteTheme;
   readonly lang: SiteLang;
   readonly mood: LoginThreeVariantId;
+  readonly visual: SiteVisualStyle;
 } {
   if (typeof window === 'undefined') {
     return {
@@ -166,6 +190,7 @@ function readInitialCoverEmbedConfig(): {
       theme: 'dark',
       lang: 'en',
       mood: DEFAULT_LOGIN_THREE_VARIANT,
+      visual: 'real',
     };
   }
   const params = new URLSearchParams(window.location.search);
@@ -173,11 +198,18 @@ function readInitialCoverEmbedConfig(): {
   const rawTheme = params.get('theme');
   const rawLang = params.get('lang');
   const rawMood = params.get('mood');
+  const rawVisual = params.get('visual');
   return {
     isIrCoverEmbed,
     theme: rawTheme === 'light' || rawTheme === 'dark' ? rawTheme : 'dark',
     lang: rawLang === 'ko' || rawLang === 'en' ? rawLang : isIrCoverEmbed ? 'ko' : 'en',
     mood: rawMood ? normalizeLoginThreeVariant(rawMood) : DEFAULT_LOGIN_THREE_VARIANT,
+    visual:
+      rawVisual === 'real' || rawVisual === 'clay'
+        ? rawVisual
+        : isIrCoverEmbed
+          ? 'real'
+          : readStoredVisualStyle(),
   };
 }
 
@@ -186,15 +218,18 @@ export default function AinvtrySiteApp() {
   const isIrCoverEmbed = initialCoverConfig.isIrCoverEmbed;
   const [theme, setTheme] = useState<SiteTheme>(initialCoverConfig.theme);
   const [lang, setLang] = useState<SiteLang>(initialCoverConfig.lang);
+  const [visualStyle, setVisualStyle] = useState<SiteVisualStyle>(initialCoverConfig.visual);
   const [heroThreeReady, setHeroThreeReady] = useState(false);
   const lastSyncedCoverStateRef = useRef<{
     lang: SiteLang;
     theme: SiteTheme;
     mood: LoginThreeVariantId;
+    visual: SiteVisualStyle;
   }>({
     lang: initialCoverConfig.lang,
     theme: initialCoverConfig.theme,
     mood: initialCoverConfig.mood,
+    visual: initialCoverConfig.visual,
   });
 
   useEffect(() => {
@@ -401,12 +436,13 @@ export default function AinvtrySiteApp() {
 
   useEffect(() => {
     document.documentElement.dataset.siteTheme = theme;
+    document.documentElement.dataset.siteVisual = visualStyle;
     document.documentElement.lang = lang;
     const metaTheme = document.querySelector('meta[name="theme-color"]');
     if (metaTheme) {
       metaTheme.setAttribute('content', theme === 'dark' ? '#000000' : '#FFFFFF');
     }
-  }, [theme, lang]);
+  }, [theme, lang, visualStyle]);
 
   // Bidirectional same-origin bridge for IR Deck Slide 01 live first-screen sync
   useEffect(() => {
@@ -423,6 +459,7 @@ export default function AinvtrySiteApp() {
             lang?: string;
             theme?: string;
             mood?: string;
+            visual?: string;
             resetHero?: boolean;
           }
         | null
@@ -440,10 +477,20 @@ export default function AinvtrySiteApp() {
         data.mood === 'luxury' || data.mood === 'aurora'
           ? data.mood
           : lastSyncedCoverStateRef.current.mood;
-      lastSyncedCoverStateRef.current = { lang: nextLang, theme: nextTheme, mood: nextMood };
+      const nextVisual: SiteVisualStyle =
+        data.visual === 'real' || data.visual === 'clay'
+          ? data.visual
+          : lastSyncedCoverStateRef.current.visual;
+      lastSyncedCoverStateRef.current = {
+        lang: nextLang,
+        theme: nextTheme,
+        mood: nextMood,
+        visual: nextVisual,
+      };
       setTheme(nextTheme);
       setLang(nextLang);
       setMotionVariant(nextMood);
+      setVisualStyle(nextVisual);
       if (data.resetHero && activeStageRef.current !== 'hero') {
         setActiveStage('hero');
       }
@@ -474,6 +521,7 @@ export default function AinvtrySiteApp() {
         lang: initialCoverConfig.lang,
         theme: initialCoverConfig.theme,
         mood: initialCoverConfig.mood,
+        visual: initialCoverConfig.visual,
       },
       targetOrigin
     );
@@ -489,15 +537,20 @@ export default function AinvtrySiteApp() {
       return;
     }
     const synced = lastSyncedCoverStateRef.current;
-    if (synced.lang === lang && synced.theme === theme && synced.mood === motionVariant) {
+    if (
+      synced.lang === lang &&
+      synced.theme === theme &&
+      synced.mood === motionVariant &&
+      synced.visual === visualStyle
+    ) {
       return;
     }
-    lastSyncedCoverStateRef.current = { lang, theme, mood: motionVariant };
+    lastSyncedCoverStateRef.current = { lang, theme, mood: motionVariant, visual: visualStyle };
     window.parent.postMessage(
-      { type: 'invtry:ir-cover-state', lang, theme, mood: motionVariant },
+      { type: 'invtry:ir-cover-state', lang, theme, mood: motionVariant, visual: visualStyle },
       window.location.origin
     );
-  }, [isIrCoverEmbed, lang, theme, motionVariant]);
+  }, [isIrCoverEmbed, lang, theme, motionVariant, visualStyle]);
 
   // Escape key smoothly returns from any 3D stage back to HERO (when modals are closed)
   useEffect(() => {
@@ -767,6 +820,15 @@ export default function AinvtrySiteApp() {
     setLang((prev) => (prev === 'en' ? 'ko' : 'en'));
   }, []);
 
+  const handleToggleVisualStyle = useCallback(() => {
+    triggerHaptic('selection');
+    setVisualStyle((prev) => {
+      const next: SiteVisualStyle = prev === 'real' ? 'clay' : 'real';
+      writeStoredVisualStyle(next);
+      return next;
+    });
+  }, []);
+
   const handleCloseLegal = useCallback(() => {
     setLegalDoc(null);
   }, []);
@@ -895,6 +957,7 @@ export default function AinvtrySiteApp() {
       className="site-root"
       style={{ '--site-ui-alpha': uiAlpha.toFixed(3) } as CSSProperties}
       data-site-theme={theme}
+      data-site-visual={visualStyle}
       data-active-view={activeView}
       data-active-stage={activeStage}
       data-embed-mode={isIrCoverEmbed ? 'ir-cover' : undefined}
@@ -1053,6 +1116,49 @@ export default function AinvtrySiteApp() {
                 className="site-utility-pill"
                 data-marble-target="true"
                 data-marble-action="click"
+                data-testid="site-visual-style-toggle"
+                aria-pressed={visualStyle === 'clay'}
+                onClick={handleToggleVisualStyle}
+                title={
+                  lang === 'en'
+                    ? visualStyle === 'real'
+                      ? 'Switch visuals to Clay illustration'
+                      : 'Switch visuals to Photorealistic'
+                    : visualStyle === 'real'
+                      ? '클레이 일러스트 스타일로 전환'
+                      : '실사 스타일로 전환'
+                }
+                aria-label={
+                  lang === 'en'
+                    ? visualStyle === 'real'
+                      ? 'Visual style: Photo. Switch to Clay.'
+                      : 'Visual style: Clay. Switch to Photo.'
+                    : visualStyle === 'real'
+                      ? '이미지 스타일: 실사. 클레이로 전환'
+                      : '이미지 스타일: 클레이. 실사로 전환'
+                }
+              >
+                {visualStyle === 'real' ? (
+                  <Camera size={13} aria-hidden="true" />
+                ) : (
+                  <Palette size={13} aria-hidden="true" />
+                )}
+                <span>
+                  {visualStyle === 'real'
+                    ? lang === 'en'
+                      ? 'Photo'
+                      : '실사'
+                    : lang === 'en'
+                      ? 'Clay'
+                      : '클레이'}
+                </span>
+              </button>
+              <span className="site-utility-sep" aria-hidden="true" />
+              <button
+                type="button"
+                className="site-utility-pill"
+                data-marble-target="true"
+                data-marble-action="click"
                 onClick={handleToggleLang}
                 aria-label={lang === 'en' ? 'Switch language to Korean' : '영어로 전환'}
               >
@@ -1111,15 +1217,22 @@ export default function AinvtrySiteApp() {
                     <span className="site-hero-brand-line" aria-label={copy.hero.titleAccent}>
                       <SiteBrandMark theme={theme} size="hero" />
                     </span>
+                    {isIrCoverEmbed && (
+                      <span className="site-hero-ir-wordmark">
+                        {lang === 'ko'
+                          ? '손 안에 들고 다니는 나의 옷장'
+                          : 'Your real closet, always in your hand'}
+                      </span>
+                    )}
                   </h1>
 
-                  <p className="site-hero-subtitle">{copy.hero.subtitle}</p>
+                  {!isIrCoverEmbed && <p className="site-hero-subtitle">{copy.hero.subtitle}</p>}
 
                   {!isIrCoverEmbed && (
                     <div className="site-hero-actions" data-no-marble="true">
                       <a
                         id="site-hero-ir-deck-btn"
-                        href={`${SITE_IR_DECK_HREF}?lang=${lang}&theme=${theme}&mood=${motionVariant}`}
+                        href={`${SITE_IR_DECK_HREF}?lang=${lang}&theme=${theme}&mood=${motionVariant}&visual=${visualStyle}`}
                         target="_blank"
                         rel="noopener noreferrer"
                         className="site-hero-cta site-hero-cta--primary"
@@ -1226,6 +1339,7 @@ export default function AinvtrySiteApp() {
                 lang={lang}
                 theme={theme}
                 mood={motionVariant}
+                visualStyle={visualStyle}
                 betaMailto={betaMailto}
                 interaction={stageInteraction}
                 selectedPrivacyShield={selectedPrivacyShield}

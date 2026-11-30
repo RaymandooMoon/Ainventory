@@ -20,6 +20,7 @@ import cfStep06Img from '../../assets/images/cf_step_06_resale_1795959843941.jpg
 import type { StageInteractionState } from '../../three/ainvtryStageDirector.ts';
 import { triggerHaptic } from '../../utils/nativeBridge.ts';
 import {
+  resolveVisualAssetSrc,
   SITE_IR_DECK_HREF,
   SITE_META,
   type SiteBusinessModelSummary,
@@ -28,18 +29,28 @@ import {
   type SiteMood,
   type SiteRevenuePillar,
   type SiteTheme,
+  type SiteVisualStyle,
 } from '../siteContent.ts';
 import { SiteIcon } from '../SiteIcon.tsx';
 import { SiteNewsletterForm } from '../SiteNewsletterModal.tsx';
 import { HudSpotlightDeck, type HudSpotlightItem } from './HudSpotlightDeck.tsx';
 
-const CORE_FEATURE_VISUALS: Readonly<Record<string, string>> = {
+const CORE_FEATURE_VISUALS_REAL: Readonly<Record<string, string>> = {
   buy: cfStep01Img,
   scan: cfStep02Img,
   weather: cfStep03Img,
   share: cfStep04Img,
   care: cfStep05Img,
   resale: cfStep06Img,
+};
+
+const CORE_FEATURE_VISUALS_CLAY: Readonly<Record<string, string>> = {
+  buy: '/assets/journey/clay-cut-01-v1.webp',
+  scan: '/assets/journey/clay-cut-02-v1.webp',
+  weather: '/assets/journey/clay-cut-03-v1.webp',
+  share: '/assets/journey/clay-cut-04-v1.webp',
+  care: '/assets/journey/clay-cut-05-v1.webp',
+  resale: '/assets/journey/clay-cut-06-v1.webp',
 };
 
 interface InvestorBriefData {
@@ -60,11 +71,12 @@ function prefersReducedMotion(): boolean {
 export interface SpecsStageHudProps {
   readonly copy: SiteCopy;
   readonly lang: SiteLang;
+  readonly visualStyle: SiteVisualStyle;
   readonly interaction: StageInteractionState;
   readonly onUpdateInteraction: (patch: Partial<StageInteractionState>) => void;
 }
 
-export function SpecsStageHud({ copy, lang, interaction }: SpecsStageHudProps) {
+export function SpecsStageHud({ copy, lang, visualStyle, interaction }: SpecsStageHudProps) {
   const cf = copy.coreFeatures;
   const [activeStepId, setActiveStepId] = useState<string>(cf.steps[0].id);
   const [activePeerId, setActivePeerId] = useState<string>('doppl');
@@ -72,11 +84,11 @@ export function SpecsStageHud({ copy, lang, interaction }: SpecsStageHudProps) {
   if (interaction.specsSubtab === 'care') {
     const selectedPeer = cf.peers.find((peer) => peer.id === activePeerId) ?? cf.peers[5] ?? cf.peers[0];
     const compareVisualCaption =
-      lang === 'ko' ? 'iNVTRY 8각도 · 4겹 레이어 스튜디오' : 'iNVTRY 8-Angle · 4-Layer Studio';
+      lang === 'ko' ? 'iNVTRY 다각도 · 4겹 레이어 스튜디오' : 'iNVTRY Multi-Angle · 4-Layer Studio';
 
     return (
       <div className="hud-stack hud-cf-compare">
-        {/* Top Hero: Metrics + iNVTRY Standard (Left) & Editorial 8-Angle Proof Visual (Right, non-mobile) */}
+        {/* Top Hero: Metrics + iNVTRY Standard (Left) & Editorial Multi-Angle Proof Visual (Right, non-mobile) */}
         <div className="hud-compare-hero">
           <div className="hud-compare-hero-main">
             <header className="hud-cf-head">
@@ -130,7 +142,7 @@ export function SpecsStageHud({ copy, lang, interaction }: SpecsStageHudProps) {
           <figure className="hud-compare-visual-stage">
             <div className="hud-cf-visual-frame hud-compare-visual-frame">
               <img
-                src={cfStep04Img}
+                src={visualStyle === 'clay' ? '/assets/painpoints/pain-cut-03.webp' : cfStep04Img}
                 alt={compareVisualCaption}
                 referrerPolicy="no-referrer"
                 className="hud-cf-visual-img"
@@ -217,7 +229,11 @@ export function SpecsStageHud({ copy, lang, interaction }: SpecsStageHudProps) {
 
   // Default subtab: Unified Fitting + Care 6-Step Loop (IR Page 10)
   const selectedStep = cf.steps.find((s) => s.id === activeStepId) ?? cf.steps[0];
-  const selectedVisual = CORE_FEATURE_VISUALS[selectedStep.id] ?? cfStep01Img;
+  const featureVisuals =
+    visualStyle === 'clay' ? CORE_FEATURE_VISUALS_CLAY : CORE_FEATURE_VISUALS_REAL;
+  const selectedVisual =
+    featureVisuals[selectedStep.id] ??
+    (visualStyle === 'clay' ? '/assets/journey/clay-cut-01-v1.webp' : cfStep01Img);
 
   return (
     <div className="hud-stack hud-cf-fitcare">
@@ -341,6 +357,7 @@ export interface AboutStageHudProps {
   readonly lang: SiteLang;
   readonly theme: SiteTheme;
   readonly mood: SiteMood;
+  readonly visualStyle: SiteVisualStyle;
   readonly betaMailto: string;
   readonly interaction: StageInteractionState;
   readonly onUpdateInteraction: (patch: Partial<StageInteractionState>) => void;
@@ -351,6 +368,7 @@ export function AboutStageHud({
   lang,
   theme,
   mood,
+  visualStyle,
   betaMailto,
   interaction,
   onUpdateInteraction,
@@ -543,7 +561,7 @@ export function AboutStageHud({
             className={`hud-journey-stage ${journeyPhotoExpanded ? 'is-expanded' : ''}`}
           >
             <img
-              src={activeCut.imageSrc}
+              src={resolveVisualAssetSrc(activeCut.imageSrc, visualStyle)}
               alt={activeCut.imageAlt}
               width={960}
               height={720}
@@ -822,7 +840,7 @@ export function AboutStageHud({
   const activeRevenuePillars = investorBrief ? investorBrief.revenuePillars : vision.revenuePillars;
   const bm = investorBrief ? investorBrief.businessModel : vision.businessModel;
   const isKo = lang === 'ko';
-  const irDeckUrl = `${SITE_IR_DECK_HREF}?lang=${lang}&theme=${theme}&mood=${mood}`;
+  const irDeckUrl = `${SITE_IR_DECK_HREF}?lang=${lang}&theme=${theme}&mood=${mood}&visual=${visualStyle}`;
   const passcodeMailto = `mailto:${SITE_META.contactEmail}?subject=${encodeURIComponent(
     'iNVTRY Investor Data Room Access Request'
   )}`;

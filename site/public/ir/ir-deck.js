@@ -10,6 +10,7 @@
     lang: 'ainvtry_ir_lang',
     theme: 'ainvtry_ir_theme',
     mood: 'ainvtry_ir_mood',
+    visual: 'ainvtry_ir_visual',
     ratio: 'ainvtry_ir_ratio',
   };
 
@@ -98,16 +99,48 @@
         : safeStorageGet(STORAGE_KEYS.mood) === 'aurora'
           ? 'aurora'
           : 'luxury';
+  const initialVisual =
+    params.get('visual') === 'clay'
+      ? 'clay'
+      : params.get('visual') === 'real'
+        ? 'real'
+        : safeStorageGet(STORAGE_KEYS.visual) === 'clay'
+          ? 'clay'
+          : 'real';
   const initialTheme = resolveInitialTheme(params);
   const initialLang = resolveInitialLang(params);
   const initialView = params.get('view') === 'scroll' ? 'scroll' : 'deck';
+  function detectDeviceLayout() {
+    const vw = Math.min(
+      window.innerWidth || Infinity,
+      document.documentElement.clientWidth || Infinity
+    );
+    if (vw <= MOBILE_BREAKPOINT) return 'mobile';
+    const ua = typeof navigator !== 'undefined' ? navigator.userAgent || '' : '';
+    const uaDataMobile = Boolean(
+      typeof navigator !== 'undefined' &&
+        navigator.userAgentData &&
+        navigator.userAgentData.mobile
+    );
+    const isMobileUa =
+      /Android|webOS|iPhone|iPod|BlackBerry|IEMobile|Opera Mini|Mobile/i.test(ua);
+    const isCoarseTouch =
+      typeof window.matchMedia === 'function' &&
+      window.matchMedia('(pointer: coarse)').matches &&
+      window.matchMedia('(hover: none)').matches;
+    const minScreen =
+      typeof window.screen !== 'undefined'
+        ? Math.min(window.screen.width || Infinity, window.screen.height || Infinity)
+        : Infinity;
+    if (uaDataMobile || isMobileUa || (isCoarseTouch && minScreen <= 900)) {
+      return 'mobile';
+    }
+    return 'desktop';
+  }
+
   const paramLayout = params.get('layout');
   let layoutUserPinned = paramLayout === 'mobile' || paramLayout === 'desktop';
-  const initialLayout = layoutUserPinned
-    ? paramLayout
-    : window.innerWidth <= MOBILE_BREAKPOINT
-      ? 'mobile'
-      : 'desktop';
+  const initialLayout = layoutUserPinned ? paramLayout : detectDeviceLayout();
   const parsedSlide = Number.parseInt(params.get('slide') || '1', 10);
 
   let currentIndex = Number.isFinite(parsedSlide)
@@ -116,6 +149,7 @@
   let currentRatio = initialRatio;
   let currentTheme = initialTheme;
   let currentMood = initialMood;
+  let currentVisual = initialVisual;
   let currentLang = initialLang;
   let currentView = initialView;
   let currentLayout = initialLayout;
@@ -225,6 +259,15 @@
         img.setAttribute('src', nextSrc);
       }
     });
+    document.querySelectorAll('img[data-real-src][data-clay-src]').forEach((img) => {
+      const nextSrc =
+        currentVisual === 'clay'
+          ? img.getAttribute('data-clay-src')
+          : img.getAttribute('data-real-src');
+      if (nextSrc && img.getAttribute('src') !== nextSrc) {
+        img.setAttribute('src', nextSrc);
+      }
+    });
   }
 
   function syncUrl() {
@@ -233,6 +276,7 @@
     nextParams.set('lang', currentLang);
     nextParams.set('theme', currentTheme);
     nextParams.set('mood', currentMood);
+    nextParams.set('visual', currentVisual);
     nextParams.set('ratio', currentRatio);
     nextParams.set('view', currentView);
     if (layoutUserPinned) {
@@ -354,6 +398,20 @@
     syncUrl();
   }
 
+  function applyVisual(visual) {
+    currentVisual = visual === 'clay' ? 'clay' : 'real';
+    root.setAttribute('data-visual', currentVisual);
+    safeStorageSet(STORAGE_KEYS.visual, currentVisual);
+    document.querySelectorAll('[data-set-visual]').forEach((btn) => {
+      const active = btn.getAttribute('data-set-visual') === currentVisual;
+      btn.classList.toggle('is-active', active);
+      btn.setAttribute('aria-pressed', active ? 'true' : 'false');
+    });
+    syncMediaAssets();
+    syncLiveHeroFrame(false);
+    syncUrl();
+  }
+
   function commitTheme(theme) {
     currentTheme = theme === 'dark' ? 'dark' : 'light';
     root.setAttribute('data-theme', currentTheme);
@@ -451,6 +509,7 @@
     q.set('lang', currentLang);
     q.set('theme', currentTheme);
     q.set('mood', currentMood);
+    q.set('visual', currentVisual);
     return `/?${q.toString()}`;
   }
 
@@ -471,6 +530,7 @@
           lang: currentLang,
           theme: currentTheme,
           mood: currentMood,
+          visual: currentVisual,
           resetHero: Boolean(resetHero),
         },
         window.location.origin
@@ -497,6 +557,9 @@
         }
         if ((data.mood === 'luxury' || data.mood === 'aurora') && data.mood !== currentMood) {
           applyMood(data.mood);
+        }
+        if ((data.visual === 'real' || data.visual === 'clay') && data.visual !== currentVisual) {
+          applyVisual(data.visual);
         }
         if ((data.lang === 'ko' || data.lang === 'en') && data.lang !== currentLang) {
           applyLang(data.lang);
@@ -527,6 +590,9 @@
   });
   document.querySelectorAll('[data-set-mood]').forEach((btn) => {
     btn.addEventListener('click', () => applyMood(btn.getAttribute('data-set-mood') || 'luxury'));
+  });
+  document.querySelectorAll('[data-set-visual]').forEach((btn) => {
+    btn.addEventListener('click', () => applyVisual(btn.getAttribute('data-set-visual') || 'real'));
   });
   document.querySelectorAll('[data-set-theme]').forEach((btn) => {
     btn.addEventListener('click', (e) => applyTheme(btn.getAttribute('data-set-theme') || 'light', e));
@@ -607,6 +673,8 @@
       applyTheme(currentTheme === 'light' ? 'dark' : 'light');
     } else if (e.key === 'r' || e.key === 'R') {
       applyRatio(currentRatio === '16-9' ? '4-3' : '16-9');
+    } else if (e.key === 'v' || e.key === 'V') {
+      applyVisual(currentVisual === 'real' ? 'clay' : 'real');
     }
   });
 
@@ -722,25 +790,25 @@
     syncSplit();
   }
 
-  window.addEventListener(
-    'resize',
-    () => {
-      if (!layoutUserPinned) {
-        const autoLayout = window.innerWidth <= MOBILE_BREAKPOINT ? 'mobile' : 'desktop';
-        if (autoLayout !== currentLayout) {
-          applyLayout(autoLayout, false);
-          return;
-        }
+  function handleViewportChange() {
+    if (!layoutUserPinned) {
+      const autoLayout = detectDeviceLayout();
+      if (autoLayout !== currentLayout) {
+        applyLayout(autoLayout, false);
+        return;
       }
-      updateScale();
-    },
-    { passive: true }
-  );
+    }
+    updateScale();
+  }
+
+  window.addEventListener('resize', handleViewportChange, { passive: true });
+  window.addEventListener('orientationchange', handleViewportChange, { passive: true });
 
   // Initialize state cleanly
   applyLayout(currentLayout, layoutUserPinned);
   applyRatio(currentRatio);
   applyMood(currentMood);
+  applyVisual(currentVisual);
   commitTheme(currentTheme);
   applyLang(currentLang);
   applyView(currentView);

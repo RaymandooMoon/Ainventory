@@ -744,6 +744,39 @@ html[data-ios-safari='true'] .site-live-app-stage {
   width: clamp(190px, 24vw, 310px);
 }
 
+.site-hero-ir-wordmark {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 8px 22px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  background: rgba(12, 12, 16, 0.56);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  color: rgba(255, 255, 255, 0.96);
+  font-size: clamp(15px, 1.45vw, 19px);
+  font-weight: 700;
+  letter-spacing: -0.02em;
+  line-height: 1.25;
+}
+
+.site-hero-ir-wordmark-dot {
+  color: #e5c485;
+  font-weight: 800;
+}
+
+.site-root[data-site-theme='light'] .site-hero-ir-wordmark {
+  border-color: rgba(15, 23, 42, 0.16);
+  background: rgba(255, 255, 255, 0.78);
+  color: #0f172a;
+}
+
+.site-root[data-site-theme='light'] .site-hero-ir-wordmark-dot {
+  color: #b4832c;
+}
+
 .site-hero-title-line {
   display: inline;
 }

@@ -188,6 +188,24 @@ function collectAssetHashes(repoRoot) {
     'site/public/assets/journey/clay-cut-04-v1.webp',
     'site/public/assets/journey/clay-cut-05-v1.webp',
     'site/public/assets/journey/clay-cut-06-v1.webp',
+    'site/public/assets/journey/real-cut-01-v1.webp',
+    'site/public/assets/journey/real-cut-02-v1.webp',
+    'site/public/assets/journey/real-cut-03-v1.webp',
+    'site/public/assets/journey/real-cut-04-v1.webp',
+    'site/public/assets/journey/real-cut-05-v1.webp',
+    'site/public/assets/journey/real-cut-06-v1.webp',
+    'site/public/assets/painpoints/pain-real-01.webp',
+    'site/public/assets/painpoints/pain-real-02.webp',
+    'site/public/assets/painpoints/pain-real-03.webp',
+    'site/public/assets/painpoints/pain-real-04.webp',
+    'site/public/assets/painpoints/pain-real-05.webp',
+    'site/public/assets/painpoints/pain-real-06.webp',
+    'site/public/assets/moats/moat-real-01.webp',
+    'site/public/assets/moats/moat-real-02.webp',
+    'site/public/assets/moats/moat-real-03.webp',
+    'site/public/assets/moats/moat-clay-01.webp',
+    'site/public/assets/moats/moat-clay-02.webp',
+    'site/public/assets/moats/moat-clay-03.webp',
   ];
 
   const hashes = {};
@@ -272,7 +290,7 @@ export async function collectIrDeckSnapshot(repoRoot = REPO_ROOT) {
     three: cleanSemver(deps.three),
     threeMinor: majorMinor(deps.three),
     threeBadge: `Three.js ${majorMinor(deps.three)}`,
-    threeVtonTag: `Three.js ${majorMinor(deps.three)} · 8각도 AI 가상 피팅`,
+    threeVtonTag: `Three.js ${majorMinor(deps.three)} · 다각도 AI 가상 피팅`,
     stackShort: `React ${majorOnly(deps.react)} · Vite ${majorOnly(deps.vite)} · Express ${majorOnly(deps.express)} · Capacitor ${majorOnly(deps['@capacitor/core'])} (Web·Android 우선, iOS 예정)`,
     clientEdge: `React ${majorOnly(deps.react)} · Capacitor ${majorOnly(deps['@capacitor/core'])} · Three.js ${majorMinor(deps.three)} · MediaPipe WASM(기기 내 피부톤) · IndexedDB`,
   };

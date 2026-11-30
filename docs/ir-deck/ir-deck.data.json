@@ -14,7 +14,7 @@
     "locationDate": "대한민국 서울 · 2026.11"
   },
   "hero": {
-    "kicker": "손 안의 디지털 옷장",
+    "kicker": "The CyberTrunk",
     "titleLead": "어서 오세요, 당신의 인벤토리에",
     "titleAccent": "iNVTRY",
     "subtitle": "쇼핑 전엔 내 옷과 비교하고, 날씨에 맞게 미리 입혀보고, 잠든 옷은 현금과 기부로.",
@@ -50,7 +50,7 @@
     "three": "0.187.0",
     "threeMinor": "0.187",
     "threeBadge": "Three.js 0.187",
-    "threeVtonTag": "Three.js 0.187 · 8각도 AI 가상 피팅",
+    "threeVtonTag": "Three.js 0.187 · 다각도 AI 가상 피팅",
     "stackShort": "React 19 · Vite 8 · Express 5 · Capacitor 8 (Web·Android 우선, iOS 예정)",
     "clientEdge": "React 19 · Capacitor 8 · Three.js 0.187 · MediaPipe WASM(기기 내 피부톤) · IndexedDB"
   },
@@ -209,7 +209,25 @@
       "site/public/assets/journey/clay-cut-03-v1.webp": "1ab31b12b1c8",
       "site/public/assets/journey/clay-cut-04-v1.webp": "6879fc46f371",
       "site/public/assets/journey/clay-cut-05-v1.webp": "999eebed7a76",
-      "site/public/assets/journey/clay-cut-06-v1.webp": "7df5f8b3036d"
+      "site/public/assets/journey/clay-cut-06-v1.webp": "7df5f8b3036d",
+      "site/public/assets/journey/real-cut-01-v1.webp": "1028f1705927",
+      "site/public/assets/journey/real-cut-02-v1.webp": "50f5c8df2838",
+      "site/public/assets/journey/real-cut-03-v1.webp": "c93ce57417d5",
+      "site/public/assets/journey/real-cut-04-v1.webp": "b890da5d0f11",
+      "site/public/assets/journey/real-cut-05-v1.webp": "20d40dcea68e",
+      "site/public/assets/journey/real-cut-06-v1.webp": "75c6384e3a9e",
+      "site/public/assets/painpoints/pain-real-01.webp": "99205eefa3e6",
+      "site/public/assets/painpoints/pain-real-02.webp": "775c6264358e",
+      "site/public/assets/painpoints/pain-real-03.webp": "569227308455",
+      "site/public/assets/painpoints/pain-real-04.webp": "6c4dc30f0f7d",
+      "site/public/assets/painpoints/pain-real-05.webp": "2a2c98c211e3",
+      "site/public/assets/painpoints/pain-real-06.webp": "d210a7382976",
+      "site/public/assets/moats/moat-real-01.webp": "799ef0fd0e74",
+      "site/public/assets/moats/moat-real-02.webp": "75a0c1c36cd8",
+      "site/public/assets/moats/moat-real-03.webp": "a591afc142dc",
+      "site/public/assets/moats/moat-clay-01.webp": "950592311fdb",
+      "site/public/assets/moats/moat-clay-02.webp": "266de507ba04",
+      "site/public/assets/moats/moat-clay-03.webp": "ce9267859cac"
     },
     "missing": []
   }

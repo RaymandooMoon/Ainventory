@@ -5,6 +5,7 @@ export type { SiteIconKey };
 export type SiteLang = 'en' | 'ko';
 export type SiteTheme = 'dark' | 'light';
 export type SiteMood = 'luxury' | 'aurora';
+export type SiteVisualStyle = 'real' | 'clay';
 export type LegalDocKind = 'privacy' | 'terms';
 export type SiteViewId = 'home' | 'studio' | 'technology' | 'benchmarks' | 'about';
 export type SiteStageId = 'hero' | 'studio' | 'architecture' | 'specs' | 'about';
@@ -28,6 +29,17 @@ export function resolveAppPreviewSrc(
   theme: SiteTheme
 ): string {
   return `/assets/previews/${PREVIEW_FILE_PREFIX[screenId]}-${lang}-${theme}.webp`;
+}
+
+export function resolveVisualAssetSrc(src: string, visualStyle: SiteVisualStyle): string {
+  if (visualStyle === 'clay') {
+    return src
+      .replace('/assets/journey/real-cut-', '/assets/journey/clay-cut-')
+      .replace('/assets/painpoints/pain-real-', '/assets/painpoints/pain-cut-');
+  }
+  return src
+    .replace('/assets/journey/clay-cut-', '/assets/journey/real-cut-')
+    .replace('/assets/painpoints/pain-cut-', '/assets/painpoints/pain-real-');
 }
 
 export function viewIdToStageId(viewId: SiteViewId): SiteStageId {
@@ -720,11 +732,11 @@ export const SITE_COPY: Readonly<Record<SiteLang, SiteCopy>> = {
           tabLabel: 'Fitting',
           title: 'Multi-Angle Fit',
           caption: 'Layer shirt, knit, blazer, and long coat for today’s weather.',
-          metricTag: '8 Views',
+          metricTag: 'Multi-Angle',
           imageAlt: 'iNVTRY multi-angle fitting view',
           locationTag: 'Seoul · Myeongdong',
           hudMetrics: [
-            { label: 'Angles', value: '8 Views · 45°', emphasis: true },
+            { label: 'Angles', value: 'Front · Side · Back', emphasis: true },
             { label: 'City', value: 'Seoul · Myeongdong' },
           ],
         },
@@ -785,10 +797,10 @@ export const SITE_COPY: Readonly<Record<SiteLang, SiteCopy>> = {
       secondaryCta: 'Contact Founder',
       proofTabVton: '2D VTON',
       proofTabExif: 'EXIF -96%',
-      proofBadgeVton: '8-ANGLE 2D VTON · LIVE PREVIEW',
+      proofBadgeVton: 'MULTI-ANGLE 2D VTON · LIVE PREVIEW',
       proofBadgeExif: 'CLIENT WEBP · EXIF STRIPPED',
       proofInputLabel: 'Clean Cutout · 24 KB',
-      proofOutputLabel: 'Live 8-Angle Fitting',
+      proofOutputLabel: 'Live Multi-Angle Fitting',
       proofFooterCta: 'Open Live App',
       proofMetrics: [
         { value: '582→24 KB', label: 'No-EXIF WebP' },
@@ -814,9 +826,9 @@ export const SITE_COPY: Readonly<Record<SiteLang, SiteCopy>> = {
             {
               id: 'angles',
               icon: 'rotate3d',
-              label: '8-Angle View',
-              tag: '45°',
-              detail: 'Check front, side, and back silhouettes across 8 angles.',
+              label: 'Multi-Angle View',
+              tag: '360°',
+              detail: 'Check front, side, and back silhouettes from every angle.',
             },
             {
               id: 'rig',
@@ -872,21 +884,21 @@ export const SITE_COPY: Readonly<Record<SiteLang, SiteCopy>> = {
       },
     },
     coreFeatures: {
-      fitCareEyebrow: '6-Step Closet Loop',
+      fitCareEyebrow: '6-Step Garment Care',
       fitCareTitle: 'Buy, Fit, Care & Resell in 6 Steps',
-      fitCareSummary: 'One continuous loop linking in-store duplicate checks, 8-angle layered fitting, laundry care, and resale.',
+      fitCareSummary: 'One continuous loop linking live in-store & online duplicate checks, multi-angle layered fitting, laundry care, and resale.',
       steps: [
         {
           id: 'buy',
           step: '01',
           icon: 'shoppingBag',
-          shortTitle: '3s Dup Check',
-          title: '3-Sec In-Store Duplicate Check',
+          shortTitle: 'Live Dup Check',
+          title: 'Live In-Store & Online Dup Check',
           status: 'live',
           statusLabel: 'Live',
           painTag: 'PP 01',
           techTag: 'CIELAB ΔE',
-          detail: 'Compare store finds against your closet in 3 seconds to avoid buying near-duplicates.',
+          detail: 'Compare in-store and online finds against your closet in real time to avoid buying near-duplicates.',
           pose: 'stand',
           turntableDeg: 0,
         },
@@ -922,13 +934,13 @@ export const SITE_COPY: Readonly<Record<SiteLang, SiteCopy>> = {
           id: 'share',
           step: '04',
           icon: 'rotate3d',
-          shortTitle: 'OOTD · 8-Angle',
-          title: 'OOTD Calendar · 8-Angle Share',
+          shortTitle: 'OOTD · Share',
+          title: 'OOTD Calendar · Outfit Share',
           status: 'live',
           statusLabel: 'Live',
           painTag: 'PP 03',
-          techTag: '8-Angle VTON',
-          detail: 'Log daily looks and inspect front, side, and back silhouettes across 8 angles beyond flat front renders.',
+          techTag: 'Multi-Angle VTON',
+          detail: 'Log daily looks and inspect front, side, and back silhouettes from multiple angles beyond flat front renders.',
           pose: 'walk',
           turntableDeg: 135,
         },
@@ -995,7 +1007,7 @@ export const SITE_COPY: Readonly<Record<SiteLang, SiteCopy>> = {
       ],
       invtryRowTitle: 'iNVTRY Standard',
       invtryBadges: [
-        { icon: 'rotate3d', label: '8-Angle' },
+        { icon: 'rotate3d', label: 'Multi-Angle' },
         { icon: 'layers', label: '4-Layer' },
         { icon: 'shirt', label: 'Own Closet' },
         { icon: 'shieldCheck', label: '0B Face' },
@@ -1071,7 +1083,7 @@ export const SITE_COPY: Readonly<Record<SiteLang, SiteCopy>> = {
           region: 'US / UK',
           shortLimit: '2D flat collage',
           fullLimit: '2D Flat Collage Only',
-          detail: 'Organizes digital closets via flat sticker boards with no 8-angle drape or body-fit verification.',
+          detail: 'Organizes digital closets via flat sticker boards with no multi-angle drape or body-fit verification.',
         },
         {
           id: 'indyx',
@@ -1110,8 +1122,8 @@ export const SITE_COPY: Readonly<Record<SiteLang, SiteCopy>> = {
       sourceFootnote: 'Sources: Chen (2024) · He et al. (CVPR 2025) · Frontiers in AI (2026) · Google Merchant · Doppl Sunset (’26.04)',
     },
     architecture: {
-      badge: '6-Tier',
-      blueprintTitle: '6-Tier System',
+      badge: '7-Tier',
+      blueprintTitle: '7-Tier System',
       modeDevLabel: 'MVP',
       modeProdLabel: 'Prod GPU',
       devTag: 'MVP',
@@ -1209,7 +1221,7 @@ export const SITE_COPY: Readonly<Record<SiteLang, SiteCopy>> = {
               label: 'Three.js · VTON',
               shortSub: '3D Fit',
               highlight: true,
-              devSpec: 'Three.js 21-bone + No-Training 8-angle VTON.',
+              devSpec: 'Three.js 21-bone + No-Training multi-angle VTON.',
               prodSpec: 'Zero-training VTON orchestrator + PBR 3D viewport.',
             },
             {
@@ -1268,7 +1280,7 @@ export const SITE_COPY: Readonly<Record<SiteLang, SiteCopy>> = {
               icon: 'workflow',
               label: 'Queue',
               shortSub: 'Async',
-              devSpec: 'Streaming 8-cut VTON & idempotent retries.',
+              devSpec: 'Streaming multi-angle VTON & idempotent retries.',
               prodSpec: 'Cloud Pub/Sub GPU jobs & dead-letter queue.',
             },
           ],
@@ -1460,9 +1472,9 @@ export const SITE_COPY: Readonly<Record<SiteLang, SiteCopy>> = {
           role: 'VTON',
           theaterHeadline: 'No-Training VTON',
           theaterTelemetry: 'Paid No-Training',
-          detail: 'EXIF-free tagging & 8-cut 2K VTON.',
+          detail: 'EXIF-free tagging & multi-angle 2K VTON.',
           compliance: '0-Day',
-          sceneChips: ['8-Cut VTON'],
+          sceneChips: ['Multi-Angle VTON'],
         },
         {
           id: 'mediapipe',
@@ -1559,14 +1571,14 @@ export const SITE_COPY: Readonly<Record<SiteLang, SiteCopy>> = {
           icon: 'box',
           value: '21-Bone',
           label: 'Three.js 3D Rig',
-          detail: '21 bones, 28 body morphs, SpringBone cloth & 8-angle 45° rig.',
+          detail: '21 bones, 28 body morphs, SpringBone cloth & multi-angle rig.',
         },
         {
           id: 'tests',
           icon: 'checkCircle',
           value: '460+',
           label: 'Auto Tests',
-          detail: '69 unit, API, RBAC & mobile WebGL E2E test suites.',
+          detail: '78 unit, API, RBAC & mobile WebGL E2E test suites.',
         },
         {
           id: 'apis',
@@ -1599,15 +1611,15 @@ export const SITE_COPY: Readonly<Record<SiteLang, SiteCopy>> = {
           icon: 'box',
           shortLabel: '21-BONE 3D',
           label: 'Three.js 3D Rig',
-          valueText: '21-Bone · 8-Cut',
-          detail: '21 bones, 28 morphs, SpringBone cloth, 11 slots & 8 cuts.',
+          valueText: '21-Bone · Multi-Angle',
+          detail: '21 bones, 28 morphs, SpringBone cloth, 11 slots & multi-angle rotation.',
         },
         {
           id: 'qa',
           icon: 'checkCircle',
           shortLabel: '460+ TESTS',
           label: 'QA Gate',
-          valueText: '69 Suites',
+          valueText: '78 Suites',
           detail: 'oxlint, strict TS 7, RBAC API & mobile WebGL Playwright E2E.',
         },
       ],
@@ -1642,7 +1654,7 @@ export const SITE_COPY: Readonly<Record<SiteLang, SiteCopy>> = {
           label: '21-BONE 3D',
           value: '21-Bone · 28 Morph',
           title: '04 Core · Three.js 3D Rig',
-          detail: 'Three.js 0.187 WebGL2 skeletal motion, SpringBone physics & 8-angle 45° VTON.',
+          detail: 'Three.js 0.187 WebGL2 skeletal motion, SpringBone physics & multi-angle VTON.',
           normalizedHeight: 0.88,
         },
         {
@@ -1656,9 +1668,9 @@ export const SITE_COPY: Readonly<Record<SiteLang, SiteCopy>> = {
         {
           index: 5,
           label: '460+ TESTS',
-          value: '460+ · 69 Suites',
+          value: '460+ · 78 Suites',
           title: '07 Governance · Automated QA',
-          detail: 'oxlint, TS 7 strict & 69 unit, API, RBAC & mobile WebGL Playwright E2E suites.',
+          detail: 'oxlint, TS 7 strict & 78 unit, API, RBAC & mobile WebGL Playwright E2E suites.',
           normalizedHeight: 0.92,
         },
       ],
@@ -1704,7 +1716,7 @@ export const SITE_COPY: Readonly<Record<SiteLang, SiteCopy>> = {
           icon: 'sparkles',
           eyebrow: '04/06 Compute',
           metric: 'Enterprise AI',
-          title: '8-Angle VTON Pipeline',
+          title: 'Multi-Angle VTON Pipeline',
           detail: 'Paid-tier 2K layered synthesis, angle QC & 11-slot garment metadata tagging.',
           boundary: '0-Day',
         },
@@ -1770,7 +1782,7 @@ export const SITE_COPY: Readonly<Record<SiteLang, SiteCopy>> = {
           imageAlt: 'Rainy-day trench coat preview on a real street',
           speechBubble: '“Rain ahead — preview my coat.”',
           apiChips: ['Weather'],
-          detail: '8-cut layered fit on your real street.',
+          detail: 'Multi-angle layered fit on your real street.',
         },
         {
           id: 'share',
@@ -1878,24 +1890,24 @@ export const SITE_COPY: Readonly<Record<SiteLang, SiteCopy>> = {
     },
     mission: {
       eyebrow: 'Mission',
-      badge: 'Circular',
-      slogan: 'Wear more, circulate the rest.',
+      badge: 'Inventory',
+      slogan: 'Wear more, cash in or donate the rest.',
       headingLead: 'Wear more, ',
-      headingAccent: 'circulate the rest.',
+      headingAccent: 'cash in or donate the rest.',
       commitments: [
-        { id: 'wear', icon: 'shirt', num: '01', title: 'Wear First', tag: '8-CUT', detail: 'Style owned clothes first.' },
+        { id: 'wear', icon: 'shirt', num: '01', title: 'Wear First', tag: 'STYLE', detail: 'Style owned clothes first.' },
         { id: 'cpw', icon: 'barChart', num: '02', title: 'Know Value', tag: 'CPW', detail: 'Track cost per wear.' },
         { id: 'resale', icon: 'badgeCheck', num: '03', title: 'Resale', tag: 'TO-DO', detail: 'Authentic receipt resale roadmap.' },
       ],
       centerKicker: 'iNVTRY LOOP',
-      centerTitle: 'iNVTRY Loop',
-      centerSub: 'Circular Closet',
+      centerTitle: 'Wardrobe Flow',
+      centerSub: 'Inventory Care',
       autoPlayLabel: 'Auto',
       pausePlayLabel: 'Pause',
       loopNodes: [
         { id: 'closet', icon: 'shirt', num: '01', title: 'Closet', subtitle: 'Sort', detail: 'Auto-sorted studio photos.' },
         { id: 'weather', icon: 'cloudSun', num: '02', title: 'Weather', subtitle: 'City', detail: 'Live local street & weather.' },
-        { id: 'avatar', icon: 'personStanding', num: '03', title: '8-Cut Fit', subtitle: 'Layers', detail: '4+ layers across 8 angles.' },
+        { id: 'avatar', icon: 'personStanding', num: '03', title: 'Layered Fit', subtitle: '4+ Layers', detail: '4+ layers from front, side, and back.' },
         { id: 'calendar', icon: 'calendar', num: '04', title: 'Calendar', subtitle: 'Log', detail: 'Daily outfit wear logs.' },
         { id: 'cpw', icon: 'coins', num: '05', title: 'Value', subtitle: 'CPW', detail: 'Cost per wear & idle alerts.' },
       ],
@@ -1912,14 +1924,14 @@ export const SITE_COPY: Readonly<Record<SiteLang, SiteCopy>> = {
       quote: '',
       roadmapTitle: 'Roadmap',
       milestones: [
-        { id: 'stage-1', icon: 'checkCircle', phase: 'LIVE 01', status: 'done', title: '8-Cut Fit & Local Tone', tag: 'LIVE', detail: '8-cut layers, auto-sort, 0B skin tone.' },
+        { id: 'stage-1', icon: 'checkCircle', phase: 'LIVE 01', status: 'done', title: 'Layered Fit & Local Tone', tag: 'LIVE', detail: 'Multi-angle layers, auto-sort, 0B skin tone.' },
         { id: 'stage-2', icon: 'shieldCheck', phase: 'LIVE 02', status: 'done', title: 'Weather · Care Map · Wipe', tag: 'LIVE', detail: 'Local weather, care map, 1-tap erase.' },
         { id: 'stage-3', icon: 'rocket', phase: 'TO-DO', status: 'active', title: 'Tag · Calendar · Resale', tag: 'TO-DO', detail: 'Model code scan, Calendar, pickup, Authentic resale.' },
       ],
       moatsTitle: 'Strengths',
       moats: [
         { id: 'mvp', icon: 'smartphone', title: 'Cross-Platform', tag: 'LIVE', detail: 'Web & Android first (iOS planned).' },
-        { id: 'layer360', icon: 'layers', title: '8-Cut Layers', tag: '4+', detail: 'Deep coat layering.' },
+        { id: 'layer360', icon: 'layers', title: 'Multi-Layer', tag: '4+', detail: 'Deep coat layering.' },
         { id: 'provenance', icon: 'badgeCheck', title: 'Authentic Resale', tag: 'TO-DO', detail: 'Receipt-backed resale roadmap.' },
         { id: 'privacy', icon: 'lock', title: 'Privacy First', tag: '0B', detail: 'On-device biometrics.' },
       ],
@@ -1934,7 +1946,7 @@ export const SITE_COPY: Readonly<Record<SiteLang, SiteCopy>> = {
           title: 'iNVTRY Pro Subscription',
           mechanism: 'Pro Tier · Private Beta',
           detail:
-            '8-angle layered try-on, live street backdrops, cost-per-wear tracking, and upcoming garment care guides.',
+            'Multi-angle layered try-on, live street backdrops, cost-per-wear tracking, and upcoming garment care guides.',
         },
         {
           id: 'affiliate',
@@ -1965,14 +1977,14 @@ export const SITE_COPY: Readonly<Record<SiteLang, SiteCopy>> = {
         },
       ],
       businessModel: {
-        eyebrow: 'CIRCULAR WARDROBE LOOP',
+        eyebrow: 'ALL-IN-ONE WARDROBE FLOW',
         headline: 'Subscription · Gap Commerce · Authentic Resale · Brand SDK',
-        funnelTitle: 'How the Loop Works',
+        funnelTitle: '4 Steps from Daily Wear to Resale',
         funnelSteps: [
           { step: '01', label: 'On-Device Setup', value: 'Local Prep' },
           { step: '02', label: 'Daily Closet Habit', value: 'Everyday Use' },
           { step: '03', label: 'Pro & Gap Styling', value: 'Subscription' },
-          { step: '04', label: 'Resale & Renewal', value: 'Circular Loop' },
+          { step: '04', label: 'Resale & Renewal', value: 'Resell · Donate' },
         ],
         costTitle: '3 Ways We Keep AI Costs Low',
         marginValue: 'IR Brief',
@@ -2006,7 +2018,7 @@ export const SITE_COPY: Readonly<Record<SiteLang, SiteCopy>> = {
         {
           id: 'faq-vton',
           question: 'How does 2D VTON differ from Three.js 3D?',
-          answer: 'Photorealistic 4+ layer fitting runs via 8-angle 2D VTON, while Three.js 3D powers interactive garment motion and live weather previews.',
+          answer: 'Photorealistic 4+ layer fitting runs via multi-angle 2D VTON, while Three.js 3D powers interactive garment motion and live weather previews.',
         },
         {
           id: 'faq-platform',
@@ -2167,11 +2179,11 @@ export const SITE_COPY: Readonly<Record<SiteLang, SiteCopy>> = {
           tabLabel: '피팅',
           title: '가상 피팅',
           caption: '오늘 날씨에 맞춰 셔츠부터 롱코트까지 겹쳐 입어봅니다.',
-          metricTag: '8방향',
+          metricTag: '다각도',
           imageAlt: 'iNVTRY 가상 피팅 화면',
           locationTag: '서울 · 명동',
           hudMetrics: [
-            { label: '보기', value: '앞 · 옆 · 뒤 8방향', emphasis: true },
+            { label: '보기', value: '앞 · 옆 · 뒤 다각도', emphasis: true },
             { label: '지역', value: '서울 · 명동' },
           ],
         },
@@ -2222,7 +2234,7 @@ export const SITE_COPY: Readonly<Record<SiteLang, SiteCopy>> = {
       ],
     },
     hero: {
-      kicker: '손 안의 디지털 옷장',
+      kicker: 'The CyberTrunk',
       titleLead: '어서 오세요, 당신의 인벤토리에',
       titleAccent: 'iNVTRY',
       titleTail: '',
@@ -2232,10 +2244,10 @@ export const SITE_COPY: Readonly<Record<SiteLang, SiteCopy>> = {
       secondaryCta: '창업자 문의',
       proofTabVton: '2D VTON',
       proofTabExif: 'EXIF -96%',
-      proofBadgeVton: '8방향 2D VTON · 라이브 프리뷰',
+      proofBadgeVton: '다각도 2D VTON · 라이브 프리뷰',
       proofBadgeExif: '로컬 WebP · 위치정보(EXIF) 삭제',
       proofInputLabel: '배경 제거 · 24 KB',
-      proofOutputLabel: '실시간 8방향 피팅',
+      proofOutputLabel: '실시간 다각도 피팅',
       proofFooterCta: '라이브 앱 열기',
       proofMetrics: [
         { value: '582→24 KB', label: 'EXIF 제거 WebP' },
@@ -2261,9 +2273,9 @@ export const SITE_COPY: Readonly<Record<SiteLang, SiteCopy>> = {
             {
               id: 'angles',
               icon: 'rotate3d',
-              label: '앞 · 옆 · 뒤 8방향',
-              tag: '45°',
-              detail: '45° 간격 8방향 뷰로 앞모습부터 뒤태까지 또렷하게 확인합니다.',
+              label: '앞 · 옆 · 뒤 다각도',
+              tag: '360°',
+              detail: '다각도 실사 뷰로 앞모습부터 뒤태까지 또렷하게 확인합니다.',
             },
             {
               id: 'rig',
@@ -2277,7 +2289,7 @@ export const SITE_COPY: Readonly<Record<SiteLang, SiteCopy>> = {
               icon: 'gauge',
               label: '가벼운 실행',
               tag: '배터리',
-              detail: '모바일에서도 매끄럽게 구동되고, 멈추면 배터리를 아낍니다.',
+              detail: '모바일에서도 부드럽게 움직이고, 멈추면 배터리를 아낍니다.',
             },
           ],
         },
@@ -2319,21 +2331,21 @@ export const SITE_COPY: Readonly<Record<SiteLang, SiteCopy>> = {
       },
     },
     coreFeatures: {
-      fitCareEyebrow: '6단계 옷장 순환',
+      fitCareEyebrow: '6단계 의류 관리',
       fitCareTitle: '옷을 사고, 입고, 되파는 6단계',
-      fitCareSummary: '매장 중복 확인부터 8각도 4겹 피팅, 세탁 케어, 원클릭 판매까지 하나의 흐름으로 잇습니다.',
+      fitCareSummary: '온 · 오프라인 실시간 중복 확인부터 다각도 4겹 피팅, 세탁 케어, 원클릭 판매까지 하나의 흐름으로 잇습니다.',
       steps: [
         {
           id: 'buy',
           step: '01',
           icon: 'shoppingBag',
-          shortTitle: '3초 중복 확인',
-          title: '매장에서 3초 중복 확인',
+          shortTitle: '실시간 중복 확인',
+          title: '온 · 오프라인 실시간 중복 확인',
           status: 'live',
           statusLabel: '출시',
           painTag: 'PP 01',
           techTag: 'CIELAB ΔE',
-          detail: '매장에서 내 옷을 바로 확인해 비슷한 옷 중복 구매를 예방합니다.',
+          detail: '매장과 온라인 쇼핑 중 내 옷을 실시간으로 비교해 비슷한 옷 중복 구매를 예방합니다.',
           pose: 'stand',
           turntableDeg: 0,
         },
@@ -2369,13 +2381,13 @@ export const SITE_COPY: Readonly<Record<SiteLang, SiteCopy>> = {
           id: 'share',
           step: '04',
           icon: 'rotate3d',
-          shortTitle: 'OOTD · 8각도',
-          title: 'OOTD 캘린더 기록 · 8각도 공유',
+          shortTitle: 'OOTD · 공유',
+          title: 'OOTD 캘린더 기록 · 코디 공유',
           status: 'live',
           statusLabel: '출시',
           painTag: 'PP 03',
-          techTag: '8방향 VTON',
-          detail: '앞 · 옆 · 뒤 8각도 겹쳐 입기를 기록해 정면 1벌 피팅의 한계를 넘습니다.',
+          techTag: '다각도 VTON',
+          detail: '앞 · 옆 · 뒤 다각도 겹쳐 입기를 기록해 정면 1벌 피팅의 한계를 넘습니다.',
           pose: 'walk',
           turntableDeg: 135,
         },
@@ -2442,7 +2454,7 @@ export const SITE_COPY: Readonly<Record<SiteLang, SiteCopy>> = {
       ],
       invtryRowTitle: 'iNVTRY 기준',
       invtryBadges: [
-        { icon: 'rotate3d', label: '8각도' },
+        { icon: 'rotate3d', label: '다각도' },
         { icon: 'layers', label: '4겹 레이어드' },
         { icon: 'shirt', label: '내 옷장' },
         { icon: 'shieldCheck', label: '0B 로컬' },
@@ -2537,7 +2549,7 @@ export const SITE_COPY: Readonly<Record<SiteLang, SiteCopy>> = {
           icon: 'compass',
           title: '정면 1장 한계',
           citation: 'Chen ’24 (69편 분석)',
-          summary: '정면 1컷보다 다각도 검증이 가능할 때 실제 구매 의향이 유의미하게 상승합니다.',
+          summary: '정면 한 장보다 옆 · 뒷모습까지 확인할 때 구매 결정이 훨씬 쉬워집니다.',
         },
         {
           id: 'cvpr25',
@@ -2557,8 +2569,8 @@ export const SITE_COPY: Readonly<Record<SiteLang, SiteCopy>> = {
       sourceFootnote: '출처: Chen (2024, 69편 분석) · He et al. (CVPR 2025) · Frontiers in AI (2026) · Google Merchant · Doppl 종료(’26.04)',
     },
     architecture: {
-      badge: '6계층',
-      blueprintTitle: '6계층 시스템',
+      badge: '7계층',
+      blueprintTitle: '7계층 시스템',
       modeDevLabel: 'MVP',
       modeProdLabel: '상용 GPU',
       devTag: 'MVP',
@@ -2656,7 +2668,7 @@ export const SITE_COPY: Readonly<Record<SiteLang, SiteCopy>> = {
               label: 'Three.js · VTON',
               shortSub: '3D 피팅',
               highlight: true,
-              devSpec: 'Three.js 21관절 + 무학습 8방향 VTON.',
+              devSpec: 'Three.js 21관절 + 무학습 다각도 VTON.',
               prodSpec: '무학습 VTON 오케스트레이터 + PBR 3D 뷰포트.',
             },
             {
@@ -2715,7 +2727,7 @@ export const SITE_COPY: Readonly<Record<SiteLang, SiteCopy>> = {
               icon: 'workflow',
               label: '큐',
               shortSub: '비동기',
-              devSpec: '8방향 VTON 스트리밍 · 멱등 재시도.',
+              devSpec: '다각도 VTON 스트리밍 · 멱등 재시도.',
               prodSpec: 'Cloud Pub/Sub GPU 큐 · Dead-Letter 큐.',
             },
           ],
@@ -2907,9 +2919,9 @@ export const SITE_COPY: Readonly<Record<SiteLang, SiteCopy>> = {
           role: 'VTON',
           theaterHeadline: '무학습 VTON',
           theaterTelemetry: '유료 무학습',
-          detail: 'EXIF 제거 분류 · 8방향 2K 피팅.',
+          detail: 'EXIF 제거 분류 · 다각도 2K 피팅.',
           compliance: '0일 폐기',
-          sceneChips: ['8방향'],
+          sceneChips: ['다각도'],
         },
         {
           id: 'mediapipe',
@@ -3006,14 +3018,14 @@ export const SITE_COPY: Readonly<Record<SiteLang, SiteCopy>> = {
           icon: 'box',
           value: '21관절',
           label: 'Three.js 3D 리그',
-          detail: '21관절 · 28종 체형 모프 · SpringBone 물리 · 8방향 45° 회전.',
+          detail: '21관절 · 28종 체형 모프 · SpringBone 물리 · 다각도 회전.',
         },
         {
           id: 'tests',
           icon: 'checkCircle',
           value: '460+',
           label: '자동 테스트',
-          detail: '69개 단위 · API · RBAC · 모바일 WebGL E2E 테스트 스위트.',
+          detail: '78개 단위 · API · RBAC · 모바일 WebGL E2E 테스트 스위트.',
         },
         {
           id: 'apis',
@@ -3046,15 +3058,15 @@ export const SITE_COPY: Readonly<Record<SiteLang, SiteCopy>> = {
           icon: 'box',
           shortLabel: '21-BONE 3D',
           label: 'Three.js 3D 리그',
-          valueText: '21관절 · 8방향',
-          detail: '21관절 · 28모프 · SpringBone 물리 · 11슬롯 · 8방향 회전.',
+          valueText: '21관절 · 다각도',
+          detail: '21관절 · 28모프 · SpringBone 물리 · 11슬롯 · 다각도 회전.',
         },
         {
           id: 'qa',
           icon: 'checkCircle',
           shortLabel: '460+ TESTS',
           label: '자동 검증 게이트',
-          valueText: '69개 스위트',
+          valueText: '78개 스위트',
           detail: 'oxlint · TS 7 strict · RBAC API · 모바일 WebGL Playwright E2E.',
         },
       ],
@@ -3089,7 +3101,7 @@ export const SITE_COPY: Readonly<Record<SiteLang, SiteCopy>> = {
           label: '21-BONE 3D',
           value: '21관절 · 28모프',
           title: '04 코어 · Three.js 3D 리그',
-          detail: 'Three.js 0.187 WebGL2 스켈레탈 모션, SpringBone 의류 물리 및 8방향 45° 피팅.',
+          detail: 'Three.js 0.187 WebGL2 스켈레탈 모션, SpringBone 의류 물리 및 다각도 피팅.',
           normalizedHeight: 0.88,
         },
         {
@@ -3103,9 +3115,9 @@ export const SITE_COPY: Readonly<Record<SiteLang, SiteCopy>> = {
         {
           index: 5,
           label: '460+ TESTS',
-          value: '460+ · 69 스위트',
+          value: '460+ · 78 스위트',
           title: '07 거버넌스 · 자동 검증 게이트',
-          detail: 'oxlint · TS 7 strict 및 69개 단위 · API · RBAC · 모바일 WebGL E2E 스위트.',
+          detail: 'oxlint · TS 7 strict 및 78개 단위 · API · RBAC · 모바일 WebGL E2E 스위트.',
           normalizedHeight: 0.92,
         },
       ],
@@ -3151,8 +3163,8 @@ export const SITE_COPY: Readonly<Record<SiteLang, SiteCopy>> = {
           icon: 'sparkles',
           eyebrow: '04/06 추론',
           metric: '엔터프라이즈 AI',
-          title: '8방향 VTON 파이프라인',
-          detail: '유료 무학습 2K 레이어드 합성, 8방향 자동 검수 및 11슬롯 메타데이터 태깅.',
+          title: '다각도 VTON 파이프라인',
+          detail: '유료 무학습 2K 레이어드 합성, 다각도 자동 검수 및 11슬롯 메타데이터 태깅.',
           boundary: '0일 보관',
         },
         {
@@ -3325,18 +3337,18 @@ export const SITE_COPY: Readonly<Record<SiteLang, SiteCopy>> = {
     },
     mission: {
       eyebrow: '미션',
-      badge: '순환',
-      slogan: '가진 옷은 더 잘 입고, 잠든 옷은 순환',
+      badge: '인벤토리',
+      slogan: '가진 옷은 더 잘 입고, 잠든 옷은 현금과 기부로',
       headingLead: '가진 옷은 더 잘 입고, ',
-      headingAccent: '잠든 옷은 순환',
+      headingAccent: '잠든 옷은 현금과 기부로',
       commitments: [
         { id: 'wear', icon: 'shirt', num: '01', title: '내 옷 먼저', tag: '코디', detail: '가진 옷으로 먼저 코디합니다.' },
         { id: 'cpw', icon: 'barChart', num: '02', title: '옷장 가치', tag: '비용', detail: '1회 착용 비용과 안 입는 옷을 파악합니다.' },
         { id: 'resale', icon: 'badgeCheck', num: '03', title: '믿고 판매', tag: '로드맵', detail: '구매 기록과 사진 기반 리셀을 준비합니다.' },
       ],
       centerKicker: 'iNVTRY LOOP',
-      centerTitle: '옷장 순환 흐름',
-      centerSub: '순환 옷장',
+      centerTitle: '의류 관리 흐름',
+      centerSub: '인벤토리 관리',
       autoPlayLabel: '자동',
       pausePlayLabel: '정지',
       loopNodes: [
@@ -3344,7 +3356,7 @@ export const SITE_COPY: Readonly<Record<SiteLang, SiteCopy>> = {
         { id: 'weather', icon: 'cloudSun', num: '02', title: '실시간 날씨', subtitle: '도시', detail: '지금 있는 도시의 기온과 거리를 반영합니다.' },
         { id: 'avatar', icon: 'personStanding', num: '03', title: '레이어드 피팅', subtitle: '4겹+', detail: '셔츠부터 롱코트까지 여러 겹을 미리 입어봅니다.' },
         { id: 'calendar', icon: 'calendar', num: '04', title: '착용 기록', subtitle: '캘린더', detail: '날짜별로 오늘 입은 코디를 기록합니다.' },
-        { id: 'cpw', icon: 'coins', num: '05', title: '가치 · 리셀', subtitle: '순환', detail: '1회 착용 비용을 보고 안 입는 옷을 정리합니다.' },
+        { id: 'cpw', icon: 'coins', num: '05', title: '가치 · 리셀', subtitle: '판매 · 기부', detail: '1회 착용 비용을 보고 안 입는 옷을 정리합니다.' },
       ],
       exits: [
         { id: 'resale', icon: 'badgeCheck', title: '정품 인증 리셀', subtitle: 'TO-DO', detail: '미착용 알림(LIVE) 및 이력 기반 리셀 준비.' },
@@ -3381,7 +3393,7 @@ export const SITE_COPY: Readonly<Record<SiteLang, SiteCopy>> = {
           title: 'iNVTRY Pro 구독',
           mechanism: 'Pro 구독 · 비공개',
           detail:
-            '8방향 여러 겹 가상 피팅, 실시간 거리 배경, 1회 착용 비용 분석과 세탁 · 관리 안내를 제공합니다.',
+            '다각도 여러 겹 가상 피팅, 실시간 거리 배경, 1회 착용 비용 분석과 세탁 · 관리 안내를 제공합니다.',
         },
         {
           id: 'affiliate',
@@ -3412,14 +3424,14 @@ export const SITE_COPY: Readonly<Record<SiteLang, SiteCopy>> = {
         },
       ],
       businessModel: {
-        eyebrow: 'CIRCULAR WARDROBE LOOP',
+        eyebrow: 'ALL-IN-ONE WARDROBE FLOW',
         headline: '구독 · 맞춤 쇼핑 · 인증 리셀 · 브랜드 제휴로 이어지는 수익 구조',
-        funnelTitle: '옷이 순환하는 4단계',
+        funnelTitle: '매일 쓰고 되파는 4단계',
         funnelSteps: [
           { step: '01', label: '기기 내 촬영 · 정리', value: '로컬 처리' },
           { step: '02', label: '매일 쓰는 옷장', value: '데일리 습관' },
           { step: '03', label: '구독 · 맞춤 코디', value: '구독 전환' },
-          { step: '04', label: '안 입는 옷 리셀', value: '옷장 순환' },
+          { step: '04', label: '안 입는 옷 리셀', value: '판매 · 기부' },
         ],
         costTitle: '서버 비용을 줄이는 3가지 구조',
         marginValue: 'IR 공개',
@@ -3453,7 +3465,7 @@ export const SITE_COPY: Readonly<Record<SiteLang, SiteCopy>> = {
         {
           id: 'faq-vton',
           question: '2D VTON과 Three.js 3D의 역할 차이는 무엇인가요?',
-          answer: '여러 겹을 실사로 입어보는 8방향 피팅은 2D VTON이 맡고, 옷감의 움직임과 실시간 날씨 우산 연출은 Three.js 3D가 처리합니다.',
+          answer: '여러 겹을 실사로 입어보는 다각도 피팅은 2D VTON이 맡고, 옷감의 움직임과 실시간 날씨 우산 연출은 Three.js 3D가 처리합니다.',
         },
         {
           id: 'faq-platform',
@@ -3537,7 +3549,7 @@ export const SITE_COPY: Readonly<Record<SiteLang, SiteCopy>> = {
         },
         {
           heading: '2. OAuth 토큰 관리 및 스토리지 접근 권한 분리',
-          body: 'Apple · Google OAuth 로그인 시 서버가 OIDC 서명을 직접 검증하며 외부 IdP Access/Refresh 토큰은 저장하지 않고 미검증 이메일 자동 병합을 금지합니다. 내부 세션은 HttpOnly 쿠키와 Rate Limit으로 보호되며, 모든 옷장 API 및 파일 스토리지는 사용자별 테넌트 권한 검증으로 타 계정 접근을 원천 차단합니다.',
+          body: 'Apple · Google OAuth 로그인 시 서버가 OIDC 서명을 직접 검증하며 외부 IdP Access/Refresh 토큰은 저장하지 않고 미검증 이메일 자동 병합을 금지합니다. 내부 세션은 HttpOnly 쿠키와 Rate Limit으로 보호되며, 모든 옷장 API 및 파일 스토리지는 사용자별 테넌트 권한 검증으로 타 계정 접근을 차단합니다.',
         },
         {
           heading: '3. 제3자 AI API 비식별화 · 무학습 추론 및 보유기간',

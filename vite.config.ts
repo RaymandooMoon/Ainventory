@@ -1,3 +1,5 @@
+import fs from 'node:fs';
+import path from 'node:path';
 import react from '@vitejs/plugin-react';
 import tailwindcss from '@tailwindcss/vite';
 import {
@@ -8,6 +10,24 @@ import {
   type PreviewServer,
   type ViteDevServer,
 } from 'vite';
+
+const SITE_INDEX_HTML = path.resolve(import.meta.dirname, 'site/index.html');
+const SITE_PUBLIC_DIR = path.resolve(import.meta.dirname, 'site/public');
+const STATIC_MIME_TYPES: Record<string, string> = {
+  '.html': 'text/html; charset=utf-8',
+  '.css': 'text/css; charset=utf-8',
+  '.js': 'application/javascript; charset=utf-8',
+  '.mjs': 'application/javascript; charset=utf-8',
+  '.json': 'application/json; charset=utf-8',
+  '.webp': 'image/webp',
+  '.png': 'image/png',
+  '.jpg': 'image/jpeg',
+  '.jpeg': 'image/jpeg',
+  '.svg': 'image/svg+xml',
+  '.ico': 'image/x-icon',
+  '.woff2': 'font/woff2',
+  '.glb': 'model/gltf-binary',
+};
 
 function ainventoryBackendPlugin(): Plugin {
   const createBackendApp = async () => {
@@ -65,13 +85,62 @@ function ainventoryBackendPlugin(): Plugin {
       process.env.ALLOW_DEV_OTP_PREVIEW ??= 'true';
       server.middlewares.use((req, res, next) => {
         if (req.method === 'GET' && req.url) {
-          const [pathname, search = ''] = req.url.split('?');
+          const [rawPath, search = ''] = req.url.split('?');
+          const pathname = decodeURIComponent(rawPath);
           const params = new URLSearchParams(search);
-          if (pathname === '/' && params.get('embed') !== '1') {
+
+          // Serve live official site Hero (site/index.html) for Slide 01 iframe (?embed=ir-cover)
+          if (pathname === '/' && params.get('embed') === 'ir-cover') {
+            try {
+              const rawHtml = fs.readFileSync(SITE_INDEX_HTML, 'utf8');
+              void server
+                .transformIndexHtml(req.url, rawHtml)
+                .then((transformed) => {
+                  res.statusCode = 200;
+                  res.setHeader('Content-Type', 'text/html; charset=utf-8');
+                  res.setHeader('Cache-Control', 'no-cache');
+                  res.end(transformed);
+                })
+                .catch(next);
+              return;
+            } catch (err) {
+              next(err);
+              return;
+            }
+          }
+
+          // Redirect preview root (/) to hosted /ir/
+          if (pathname === '/' && !params.has('embed')) {
             res.statusCode = 302;
-            res.setHeader('Location', search ? `/app?${search}` : '/app');
+            res.setHeader('Location', search ? `/ir/?${search}` : '/ir/');
             res.end();
             return;
+          }
+
+          // Serve site/public static files for /ir/* and /assets/* (matching ainvtry.com/ir/)
+          if (
+            pathname === '/ir' ||
+            pathname === '/ir/' ||
+            pathname.startsWith('/ir/') ||
+            pathname.startsWith('/assets/')
+          ) {
+            const relPath =
+              pathname === '/ir' || pathname === '/ir/'
+                ? 'ir/index.html'
+                : pathname.replace(/^\/+/, '');
+            const resolved = path.resolve(SITE_PUBLIC_DIR, relPath);
+            if (
+              resolved.startsWith(`${SITE_PUBLIC_DIR}${path.sep}`) &&
+              fs.existsSync(resolved) &&
+              fs.statSync(resolved).isFile()
+            ) {
+              const ext = path.extname(resolved).toLowerCase();
+              res.statusCode = 200;
+              res.setHeader('Content-Type', STATIC_MIME_TYPES[ext] || 'application/octet-stream');
+              res.setHeader('Cache-Control', ext === '.html' ? 'no-cache' : 'public, max-age=300');
+              fs.createReadStream(resolved).pipe(res);
+              return;
+            }
           }
         }
         next();

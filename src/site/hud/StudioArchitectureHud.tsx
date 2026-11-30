@@ -4,11 +4,13 @@ import type { StageInteractionState } from '../../three/ainvtryStageDirector.ts'
 import { triggerHaptic } from '../../utils/nativeBridge.ts';
 import { SiteIcon, type SiteIconKey } from '../SiteIcon.tsx';
 import {
+  resolveVisualAssetSrc,
   STUDIO_GARMENT_ASSETS,
   type SiteBlueprintNode,
   type SiteCopy,
   type SiteLang,
   type SitePrivacyShield,
+  type SiteVisualStyle,
 } from '../siteContent.ts';
 import { useLiveLocalContext } from '../useLiveLocalContext.ts';
 import {
@@ -234,6 +236,7 @@ const ARCH_PILLAR_INDEX_TO_STACK_CARD_ID: readonly string[] = [
 export interface ArchitectureStageHudProps {
   readonly copy: SiteCopy;
   readonly lang: SiteLang;
+  readonly visualStyle: SiteVisualStyle;
   readonly interaction: StageInteractionState;
   readonly selectedPrivacyShield: SitePrivacyShield['id'];
   readonly onSelectPrivacyShield: (id: SitePrivacyShield['id']) => void;
@@ -243,6 +246,7 @@ export interface ArchitectureStageHudProps {
 export function ArchitectureStageHud({
   copy,
   lang,
+  visualStyle,
   interaction,
   selectedPrivacyShield,
   onSelectPrivacyShield,
@@ -810,7 +814,7 @@ export function ArchitectureStageHud({
           {node.id === 'streetview' && node.coordinates && (
             <div className="hud-media-banner">
               <img
-                src="/assets/journey/clay-cut-03-v1.webp"
+                src={resolveVisualAssetSrc('/assets/journey/clay-cut-03-v1.webp', visualStyle)}
                 alt={node.theaterHeadline}
                 width={960}
                 height={720}
@@ -835,7 +839,7 @@ export function ArchitectureStageHud({
           {node.id === 'calendar' && (
             <div className="hud-media-banner">
               <img
-                src="/assets/journey/clay-cut-04-v1.webp"
+                src={resolveVisualAssetSrc('/assets/journey/clay-cut-04-v1.webp', visualStyle)}
                 alt={node.theaterHeadline}
                 width={960}
                 height={720}

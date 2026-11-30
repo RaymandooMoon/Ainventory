@@ -6,7 +6,14 @@ import { SpecsStageHud, AboutStageHud } from './hud/SpecsAboutHud.tsx';
 import { StageTopControlsDock } from './hud/StageTopControlsDock.tsx';
 import { ArchitectureStageHud } from './hud/StudioArchitectureHud.tsx';
 import { getTopControlsDockKind } from './hud/topControlsDockState.ts';
-import type { SiteCopy, SiteLang, SiteMood, SitePrivacyShield, SiteTheme } from './siteContent.ts';
+import type {
+  SiteCopy,
+  SiteLang,
+  SiteMood,
+  SitePrivacyShield,
+  SiteTheme,
+  SiteVisualStyle,
+} from './siteContent.ts';
 
 export interface SiteStageHudProps {
   readonly activeStage: ActiveStageId;
@@ -14,6 +21,7 @@ export interface SiteStageHudProps {
   readonly lang: SiteLang;
   readonly theme: SiteTheme;
   readonly mood: SiteMood;
+  readonly visualStyle: SiteVisualStyle;
   readonly betaMailto: string;
   readonly interaction: StageInteractionState;
   readonly selectedPrivacyShield: SitePrivacyShield['id'];
@@ -100,6 +108,7 @@ function SiteStageHudPanel({
   lang,
   theme,
   mood,
+  visualStyle,
   betaMailto,
   interaction,
   selectedPrivacyShield,
@@ -499,6 +508,7 @@ function SiteStageHudPanel({
           <ArchitectureStageHud
             copy={copy}
             lang={lang}
+            visualStyle={visualStyle}
             interaction={interaction}
             selectedPrivacyShield={selectedPrivacyShield}
             onSelectPrivacyShield={onSelectPrivacyShield}
@@ -510,6 +520,7 @@ function SiteStageHudPanel({
           <SpecsStageHud
             copy={copy}
             lang={lang}
+            visualStyle={visualStyle}
             interaction={interaction}
             onUpdateInteraction={onUpdateInteraction}
           />
@@ -521,6 +532,7 @@ function SiteStageHudPanel({
             lang={lang}
             theme={theme}
             mood={mood}
+            visualStyle={visualStyle}
             betaMailto={betaMailto}
             interaction={interaction}
             onUpdateInteraction={onUpdateInteraction}
