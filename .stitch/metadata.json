@@ -4,7 +4,7 @@
   "title": "A inventory UI rev",
   "visibility": "PRIVATE",
   "createTime": "2026-11-16T15:16:01.899610Z",
-  "updateTime": "2026-11-28T15:27:14.338Z",
+  "updateTime": "2026-11-30T02:55:38.774Z",
   "projectType": "TEXT_TO_UI_PRO",
   "origin": "WEB",
   "deviceType": "DESKTOP",
@@ -238,8 +238,8 @@
       "customColor": "#ffffff"
     }
   ],
-  "lastSyncTime": "2026-11-25T17:31:09Z",
-  "screenCount": 35,
+  "lastSyncTime": "2026-11-30T02:55:38.774Z",
+  "screenCount": 45,
   "screens": {
     "site-hero-variant-a": {
       "id": "576bdec0e56c4f099df84debd60440c4",
@@ -813,6 +813,94 @@
       "renderWidth": 780,
       "renderHeight": 2046,
       "syncedAt": "2026-11-28T15:27:14.338Z"
+    },
+    "cbt-cloud-feedback-a": {
+      "id": "ea39f0f5148f45a98b1ac83d6b03a742",
+      "sourceScreen": "projects/11505180160165595336/screens/ea39f0f5148f45a98b1ac83d6b03a742",
+      "title": "iNVTRY — 피드백 모달 & 의견 보내기 (Variant A: 모바일 풀블리드)",
+      "screenType": "DESIGN",
+      "deviceType": "MOBILE",
+      "designSystem": "assets/98bc4c44edea4f0898f4a037ca720090",
+      "pair": "cloud-feedback",
+      "direction": "A",
+      "screenLabel": "CBT Cloud Feedback · A안 (미니멀 유리 구름 — 하단 시트형)",
+      "x": 0,
+      "y": 46733,
+      "width": 780,
+      "height": 1966,
+      "renderWidth": 780,
+      "renderHeight": 1966,
+      "localFiles": {
+        "html": ".stitch/designs/cbt-cloud-feedback-a.html",
+        "png": ".stitch/designs/cbt-cloud-feedback-a.png"
+      },
+      "syncedAt": "2026-11-30T02:55:38.774Z"
+    },
+    "cbt-cloud-feedback-b": {
+      "id": "5b2f6bf2625c4fdf942b7fec8a431940",
+      "sourceScreen": "projects/11505180160165595336/screens/5b2f6bf2625c4fdf942b7fec8a431940",
+      "title": "iNVTRY — 피드백 모달 & 말랑 구름 컴패니언 HUD",
+      "screenType": "DESIGN",
+      "deviceType": "MOBILE",
+      "designSystem": "assets/98bc4c44edea4f0898f4a037ca720090",
+      "pair": "cloud-feedback",
+      "direction": "B",
+      "screenLabel": "CBT Cloud Feedback · B안 (말랑 구름 버블 — 컴팩트 플로팅 카드형)",
+      "x": 900,
+      "y": 46733,
+      "width": 780,
+      "height": 1768,
+      "renderWidth": 780,
+      "renderHeight": 1768,
+      "localFiles": {
+        "html": ".stitch/designs/cbt-cloud-feedback-b.html",
+        "png": ".stitch/designs/cbt-cloud-feedback-b.png"
+      },
+      "syncedAt": "2026-11-30T02:55:38.774Z"
+    },
+    "cbt-store-check-a": {
+      "id": "f4cf8b0cef9f4d9599774c6a4a72cbc6",
+      "sourceScreen": "projects/11505180160165595336/screens/f4cf8b0cef9f4d9599774c6a4a72cbc6",
+      "title": "매장 빠른 확인 (중복 판독 & 보유 옷 비교 모달)",
+      "screenType": "DESIGN",
+      "deviceType": "MOBILE",
+      "designSystem": "assets/98bc4c44edea4f0898f4a037ca720090",
+      "pair": "store-check",
+      "direction": "A",
+      "screenLabel": "CBT Store Check · A안 (판정 요약 + 보유 옷 가로 비교 카드)",
+      "x": 0,
+      "y": 48741,
+      "width": 780,
+      "height": 1768,
+      "renderWidth": 780,
+      "renderHeight": 1768,
+      "localFiles": {
+        "html": ".stitch/designs/cbt-store-check-a.html",
+        "png": ".stitch/designs/cbt-store-check-a.png"
+      },
+      "syncedAt": "2026-11-30T02:55:38.774Z"
+    },
+    "cbt-store-check-b": {
+      "id": "7ed5e4cd637e41d983f3f3b162f741f0",
+      "sourceScreen": "projects/11505180160165595336/screens/7ed5e4cd637e41d983f3f3b162f741f0",
+      "title": "iNVTRY — 내 옷과 바로 비교 (Variant B: 나란히 비교 렌즈)",
+      "screenType": "DESIGN",
+      "deviceType": "MOBILE",
+      "designSystem": "assets/98bc4c44edea4f0898f4a037ca720090",
+      "pair": "store-check",
+      "direction": "B",
+      "screenLabel": "CBT Store Check · B안 (나란히 비교 렌즈 + 속성 차이 태그)",
+      "x": 900,
+      "y": 48741,
+      "width": 780,
+      "height": 1768,
+      "renderWidth": 780,
+      "renderHeight": 1768,
+      "localFiles": {
+        "html": ".stitch/designs/cbt-store-check-b.html",
+        "png": ".stitch/designs/cbt-store-check-b.png"
+      },
+      "syncedAt": "2026-11-30T02:55:38.774Z"
     }
   },
   "metadata": {

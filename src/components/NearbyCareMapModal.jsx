@@ -24,6 +24,11 @@ import { triggerHaptic } from '../utils/nativeBridge.ts';
 import { ResponsiveSheetModal } from './common/AppUI.jsx';
 
 const DEFAULT_SEOUL_CENTER = { lat: 37.5665, lng: 126.978 };
+const GOOGLE_MAPS_MAP_ID =
+  typeof import.meta.env.VITE_GOOGLE_MAPS_MAP_ID === 'string' &&
+  import.meta.env.VITE_GOOGLE_MAPS_MAP_ID.trim()
+    ? import.meta.env.VITE_GOOGLE_MAPS_MAP_ID.trim()
+    : undefined;
 
 const CARE_SERVICE_TABS = [
   { key: 'dry_clean', ko: '드라이클리닝', en: 'Dry Cleaning' },
@@ -257,7 +262,7 @@ export default function NearbyCareMapModal({
             >
               <GoogleMap
                 style={{ width: '100%', height: '100%' }}
-                mapId="DEMO_MAP_ID"
+                {...(GOOGLE_MAPS_MAP_ID ? { mapId: GOOGLE_MAPS_MAP_ID } : {})}
                 defaultZoom={14}
                 center={mapCenter}
                 gestureHandling="greedy"

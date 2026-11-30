@@ -124,8 +124,45 @@ import {
   normalizeAgeGroupKey,
   normalizeBodyShapeKey,
 } from './wardrobeStatsAndGenerator.js';
+import { sendPasswordResetEmail, sendVerificationOtpEmail } from './mailer.js';
+import {
+  EMAIL_OTP_COOLDOWN_MS,
+  PASSWORD_RESET_COOLDOWN_MS,
+  PASSWORD_RESET_TTL_MS,
+  addCbtAllowlistEmail,
+  consumeEmailOtp,
+  createCbtInviteCode,
+  createEmailOtp,
+  createPasswordResetToken,
+  deleteCbtInviteCode,
+  ensureCbtGateTables,
+  getEmailOtpRecord,
+  getPasswordResetRecord,
+  isCbtGateEnabled,
+  listCbtAllowlistEmails,
+  listCbtInviteCodes,
+  normalizeGateEmail,
+  redeemCbtInviteCode,
+  removeCbtAllowlistEmail,
+  validateCbtAccess,
+  verifyAndConsumePasswordResetToken,
+  verifyEmailOtp,
+} from './cbtGateService.js';
+import {
+  buildSignedFeedbackScreenshotUrl,
+  createFeedbackReport,
+  ensureCbtFeedbackTable,
+  getCbtDailyHealthStats,
+  getFeedbackById,
+  getPendingBatchForTriage,
+  listFeedbackReports,
+  updateFeedbackTriage,
+  verifyFeedbackScreenshotToken,
+} from './cbtFeedbackService.js';
 
 await initDb();
+await ensureCbtGateTables(db);
+await ensureCbtFeedbackTable(db);
 
 // Curated 4-Season + Multi-Part Accessories & Jewelry Capsule Catalog
 export const SAMPLE_CAPSULE_CATALOG = [
@@ -169,10 +206,9 @@ const LEGACY_SAMPLE_KEY_ALIASES = {
   sample_gloves_leather: 's4_winter_31_black_nappa_gloves',
 };
 
-// Rate limiting & OTP memory stores with bounded sweep (Requirement 10.b)
+// Rate limiting memory store with bounded sweep (OTPs and reset tokens are DB-backed)
 const rateBuckets = new Map();
-const emailOtpPending = new Map();
-const RESEND_COOLDOWN_MS = 60 * 1000;
+const RESEND_COOLDOWN_MS = EMAIL_OTP_COOLDOWN_MS;
 const WINDOW_MS = 10 * 60 * 1000;
 const OTP_TTL_MS = 10 * 60 * 1000;
 const MAX_DISPATCH_PER_WINDOW = 5;
@@ -253,15 +289,6 @@ function timingSafeStringEquals(expected, provided) {
   const bufB = Buffer.from(provided, 'utf8');
   if (bufA.length === 0 || bufA.length !== bufB.length) return false;
   return crypto.timingSafeEqual(bufA, bufB);
-}
-
-function escapeHtml(raw) {
-  return String(raw ?? '')
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;')
-    .replace(/'/g, '&#39;');
 }
 
 function sanitizeSafeSlug(raw, fallback = 'member') {
@@ -1276,6 +1303,18 @@ export function createApiRouter(options = {}) {
   const googleVerifier = options.verifyGoogleIdToken || verifyGoogleIdToken;
   const googleCodeExchanger = options.exchangeGoogleAuthCode || exchangeGoogleAuthCode;
   const googlePeopleFetcher = options.fetchGooglePeopleProfile || fetchGooglePeopleProfile;
+  const mailerOptions = {
+    ...(options.mailFetchImpl ? { fetchImpl: options.mailFetchImpl } : {}),
+    outboxDir: options.outboxDir || OUTBOX_DIR,
+  };
+  const extractInviteCode = (req) =>
+    String(
+      req.body?.inviteCode ??
+        req.body?.invite_code ??
+        req.body?.cbtInviteCode ??
+        req.headers?.['x-cbt-invite-code'] ??
+        ''
+    ).trim();
 
   // Health check
   router.get('/health', (_req, res) => {
@@ -1918,59 +1957,10 @@ export function createApiRouter(options = {}) {
     }
   });
 
-  const writeVerificationOutboxHtml = ({
-    username,
-    email,
-    displayName,
-    verifyToken,
-    verificationCode,
-    verifyUrl,
-  }) => {
-    const safeUserSlug = sanitizeSafeSlug(username, 'member');
-    const outboxFile = `${safeUserSlug}-verify.html`;
-    const outboxRoot = path.resolve(OUTBOX_DIR);
-    const fullOutboxPath = path.resolve(outboxRoot, outboxFile);
-    if (!fullOutboxPath.startsWith(`${outboxRoot}${path.sep}`)) {
-      return;
-    }
-
-    const safeDisplayName = escapeHtml(displayName || safeUserSlug);
-    const safeCode = escapeHtml(verificationCode);
-    const safeUrl = escapeHtml(verifyUrl);
-    const safeUsername = escapeHtml(username);
-    const safeEmail = escapeHtml(email);
-    const safeTokenPrefix = escapeHtml(String(verifyToken || '').slice(0, 12));
-
-    const html = `<!doctype html>
-<html lang="ko">
-<head><meta charset="utf-8"><title>[A inventory] 이메일 회원가입 인증 안내</title></head>
-<body style="font-family: -apple-system, BlinkMacSystemFont, sans-serif; background:#F5F5F7; padding:32px; color:#1D1D1F;">
-  <div style="max-width:520px; margin:0 auto; background:#FFFFFF; border-radius:18px; padding:28px;">
-    <p style="font-size:12px; letter-spacing:0.08em; color:#86868B; margin:0 0 8px;">A INVENTORY</p>
-    <h1 style="font-size:20px; margin:0 0 12px;">${safeDisplayName}님, 이메일 인증을 완료해 주세요</h1>
-    <p style="font-size:14px; line-height:1.6; color:#515154;">아래 6자리 인증번호를 입력하거나 인증 링크를 열면 계정이 즉시 활성화됩니다.</p>
-    <div style="margin:20px 0; padding:18px; background:#F5F5F7; border-radius:12px; text-align:center;">
-      <span style="display:block; font-size:12px; color:#86868B; margin-bottom:4px;">6자리 인증코드</span>
-      <strong style="font-size:28px; letter-spacing:0.28em; font-variant-numeric:tabular-nums; color:#1D1D1F;">${safeCode}</strong>
-    </div>
-    <p style="font-size:13px; color:#86868B;">인증 링크: <a href="${safeUrl}">${safeUrl}</a></p>
-    <small style="color:#86868B;">계정: @${safeUsername} (${safeEmail}) · Token: ${safeTokenPrefix}...</small>
-  </div>
-</body>
-</html>`;
-    try {
-      fs.writeFileSync(fullOutboxPath, html, 'utf8');
-    } catch {
-      // ignore outbox write error
-    }
-  };
-
-  // Pre-registration Email OTP Step 1: Send 6-digit OTP with 60s cooldown & rate limiting (Req 5 & 10.b)
+  // Pre-registration Email OTP Step 1: Send 6-digit OTP persisted in email_otp_codes via Resend
   router.post('/auth/send-verification', async (req, res) => {
-    sweepBoundedMap(emailOtpPending, OTP_TTL_MS);
-
-    const cleanEmail = String(req.body?.email || '').trim().toLowerCase();
-    if (!cleanEmail || cleanEmail.length > 160 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
+    const cleanEmail = normalizeGateEmail(req.body?.email || '');
+    if (!cleanEmail) {
       return res.status(400).json({ error: '유효한 이메일 주소를 입력해 주세요.' });
     }
 
@@ -1990,17 +1980,17 @@ export function createApiRouter(options = {}) {
       return res.status(409).json({ error: '이미 가입된 이메일 주소입니다.' });
     }
 
-    const prev = emailOtpPending.get(cleanEmail);
-    if (prev && Date.now() - prev.lastSentAt < RESEND_COOLDOWN_MS) {
-      const retryAfterSec = Math.max(
-        1,
-        Math.ceil((RESEND_COOLDOWN_MS - (Date.now() - prev.lastSentAt)) / 1000)
-      );
-      return res.status(429).json({
-        error: `재발송 쿨타임 중입니다. ${retryAfterSec}초 후에 다시 요청해 주세요.`,
-        code: 'RESEND_COOLDOWN',
-        retryAfterSec,
-      });
+    const prevOtp = await getEmailOtpRecord(db, cleanEmail);
+    if (prevOtp?.created_at) {
+      const elapsedMs = Date.now() - Date.parse(prevOtp.created_at);
+      if (Number.isFinite(elapsedMs) && elapsedMs < RESEND_COOLDOWN_MS) {
+        const retryAfterSec = Math.max(1, Math.ceil((RESEND_COOLDOWN_MS - elapsedMs) / 1000));
+        return res.status(429).json({
+          error: `재발송 쿨타임 중입니다. ${retryAfterSec}초 후에 다시 요청해 주세요.`,
+          code: 'RESEND_COOLDOWN',
+          retryAfterSec,
+        });
+      }
     }
 
     const rate = checkRateLimit(`preotp:${cleanEmail}`, MAX_DISPATCH_PER_WINDOW);
@@ -2012,29 +2002,33 @@ export function createApiRouter(options = {}) {
       });
     }
 
-    const verificationCode = String(crypto.randomInt(100000, 1000000));
     const verifyToken = crypto.randomBytes(24).toString('hex');
-    const tempUser = sanitizeSafeSlug(cleanEmail.split('@')[0], 'member');
-    writeVerificationOutboxHtml({
-      username: tempUser,
+    const created = await createEmailOtp(db, {
       email: cleanEmail,
-      displayName: tempUser,
-      verifyToken,
-      verificationCode,
-      verifyUrl: `/?verify_token=${verifyToken}`,
-    });
-
-    const now = Date.now();
-    emailOtpPending.set(cleanEmail, {
-      code: verificationCode,
-      token: verifyToken,
-      createdAt: now,
-      expiresAt: now + OTP_TTL_MS,
-      lastSentAt: now,
-      failCount: 0,
-      verified: false,
+      purpose: 'register',
+      payload: { token: verifyToken },
+      ttlMs: OTP_TTL_MS,
     });
     rateBuckets.delete(`preotpfail:${cleanEmail}`);
+
+    const lang = String(req.body?.lang || 'ko').trim().toLowerCase() === 'en' ? 'en' : 'ko';
+    const mailResult = await sendVerificationOtpEmail(
+      {
+        to: cleanEmail,
+        code: created.code,
+        lang,
+        expiresMinutes: Math.round(OTP_TTL_MS / 60_000),
+      },
+      mailerOptions
+    );
+    if (mailResult.provider === 'missing_key') {
+      console.error('[Auth Mailer] RESEND_API_KEY is missing in production (send-verification)');
+      return res.status(503).json({
+        ok: false,
+        error: '이메일 발송 서비스가 아직 구성되지 않았습니다.',
+        code: 'RESEND_API_KEY_NOT_CONFIGURED',
+      });
+    }
 
     const payload = {
       ok: true,
@@ -2042,18 +2036,19 @@ export function createApiRouter(options = {}) {
       cooldownSec: 60,
       expiresInSec: Math.floor(OTP_TTL_MS / 1000),
       remainingResends: rate.remaining,
+      delivered: mailResult.delivered,
+      mailProvider: mailResult.provider,
     };
     if (isDevOtpPreviewAllowed()) {
-      payload.devPreviewCode = verificationCode;
+      payload.devPreviewCode = created.code;
+      payload.devOtpCode = created.code;
     }
     res.json(payload);
   });
 
-  // Pre-registration Email OTP Step 2: Verify 6-digit OTP with TTL & attempt rate limiting (Req 10.b)
-  router.post('/auth/verify-email-code', (req, res) => {
-    sweepBoundedMap(emailOtpPending, OTP_TTL_MS);
-
-    const cleanEmail = String(req.body?.email || '').trim().toLowerCase();
+  // Pre-registration Email OTP Step 2: Verify 6-digit OTP persisted in email_otp_codes
+  router.post('/auth/verify-email-code', async (req, res) => {
+    const cleanEmail = normalizeGateEmail(req.body?.email || '');
     const code = String(req.body?.code || '').trim();
     if (!cleanEmail || !code) {
       return res.status(400).json({ error: '이메일과 6자리 인증코드를 입력해 주세요.' });
@@ -2068,49 +2063,31 @@ export function createApiRouter(options = {}) {
       });
     }
 
-    const pending = emailOtpPending.get(cleanEmail);
-    if (!pending) {
-      return res.status(400).json({ error: '유효한 인증코드 요청 내역이 없습니다. 먼저 인증번호를 요청해 주세요.' });
-    }
-    if (Date.now() > pending.expiresAt) {
-      emailOtpPending.delete(cleanEmail);
-      return res.status(400).json({
-        error: '인증코드 유효시간(10분)이 만료되었습니다. 인증번호를 다시 요청해 주세요.',
-        code: 'OTP_EXPIRED',
-      });
-    }
-    if (pending.failCount >= MAX_VERIFY_FAILS_PER_WINDOW) {
-      emailOtpPending.delete(cleanEmail);
-      return res.status(429).json({
-        error: `인증번호 입력 실패 횟수(${MAX_VERIFY_FAILS_PER_WINDOW}회)를 초과했습니다. 인증번호를 다시 발송해 주세요.`,
-        code: 'OTP_ATTEMPTS_EXCEEDED',
-      });
-    }
-
-    if (!timingSafeStringEquals(pending.code, code)) {
-      pending.failCount += 1;
-      const failRes = checkRateLimit(`preotpfail:${cleanEmail}`, MAX_VERIFY_FAILS_PER_WINDOW);
-      if (pending.failCount >= MAX_VERIFY_FAILS_PER_WINDOW) {
-        emailOtpPending.delete(cleanEmail);
-      } else {
-        emailOtpPending.set(cleanEmail, pending);
+    const verified = await verifyEmailOtp(db, {
+      email: cleanEmail,
+      code,
+      purpose: 'register',
+      markVerified: true,
+      maxAttempts: MAX_VERIFY_FAILS_PER_WINDOW,
+    });
+    if (!verified.ok) {
+      if (verified.code === 'OTP_MISMATCH') {
+        checkRateLimit(`preotpfail:${cleanEmail}`, MAX_VERIFY_FAILS_PER_WINDOW);
       }
-      return res.status(400).json({
-        error: `인증코드 6자리가 일치하지 않습니다. (남은 시도 ${failRes.remaining}회)`,
-        remainingAttempts: failRes.remaining,
+      return res.status(verified.status || 400).json({
+        error: verified.error,
+        code: verified.code,
+        ...(verified.remainingAttempts !== undefined
+          ? { remainingAttempts: verified.remainingAttempts }
+          : {}),
       });
     }
 
-    pending.verified = true;
-    pending.expiresAt = Date.now() + OTP_TTL_MS;
-    emailOtpPending.set(cleanEmail, pending);
     res.json({ ok: true, verified: true });
   });
 
-  // Pre-registration Email OTP Step 3: Complete sign-up with EMPTY personal closet (Req 5 & 8.a)
+  // Pre-registration Email OTP Step 3: Complete sign-up with EMPTY personal closet + CBT gate enforcement
   router.post('/auth/register-email', async (req, res) => {
-    sweepBoundedMap(emailOtpPending, OTP_TTL_MS);
-
     const ipRate = checkRateLimit(`regemail:${req.ip || 'local'}`, 12);
     if (!ipRate.allowed) {
       return res.status(429).json({
@@ -2135,30 +2112,27 @@ export function createApiRouter(options = {}) {
       body_shape: rawBodyShapeSnake,
     } = req.body || {};
 
-    const cleanEmail = String(email).trim().toLowerCase();
-    const pending = emailOtpPending.get(cleanEmail);
-    if (!pending || Date.now() > pending.expiresAt) {
-      if (pending) emailOtpPending.delete(cleanEmail);
-      return res.status(400).json({ error: '이메일 인증코드가 만료되었거나 확인되지 않았습니다.' });
-    }
-    if (pending.failCount >= MAX_VERIFY_FAILS_PER_WINDOW) {
-      emailOtpPending.delete(cleanEmail);
-      return res.status(429).json({
-        error: '인증번호 실패 횟수를 초과했습니다. 인증번호를 다시 요청해 주세요.',
-        code: 'OTP_ATTEMPTS_EXCEEDED',
-      });
-    }
-
+    const cleanEmail = normalizeGateEmail(email);
     const codeStr = String(code || '').trim();
-    if (!pending.verified) {
-      if (!timingSafeStringEquals(pending.code, codeStr)) {
-        pending.failCount += 1;
+    const otpCheck = await verifyEmailOtp(db, {
+      email: cleanEmail,
+      code: codeStr,
+      purpose: 'register',
+      consume: false,
+      acceptAlreadyVerified: true,
+      maxAttempts: MAX_VERIFY_FAILS_PER_WINDOW,
+    });
+    if (!otpCheck.ok) {
+      if (otpCheck.code === 'OTP_MISMATCH') {
         checkRateLimit(`preotpfail:${cleanEmail}`, MAX_VERIFY_FAILS_PER_WINDOW);
-        if (pending.failCount >= MAX_VERIFY_FAILS_PER_WINDOW) {
-          emailOtpPending.delete(cleanEmail);
-        }
-        return res.status(400).json({ error: '이메일 인증코드 확인이 필요합니다.' });
       }
+      return res.status(otpCheck.status || 400).json({
+        error:
+          otpCheck.code === 'OTP_NOT_FOUND' || otpCheck.code === 'OTP_EXPIRED'
+            ? '이메일 인증코드가 만료되었거나 확인되지 않았습니다.'
+            : otpCheck.error,
+        code: otpCheck.code,
+      });
     }
 
     const pwStr = typeof password === 'string' ? password : String(password ?? '');
@@ -2173,6 +2147,15 @@ export function createApiRouter(options = {}) {
       .get(cleanEmail);
     if (existingEmail) {
       return res.status(409).json({ error: '이미 가입된 이메일 주소입니다.' });
+    }
+
+    const inviteCode = extractInviteCode(req);
+    const gateCheck = await validateCbtAccess(db, { email: cleanEmail, inviteCode });
+    if (!gateCheck.allowed) {
+      return res.status(gateCheck.status || 403).json({
+        error: gateCheck.error,
+        code: gateCheck.code,
+      });
     }
 
     let baseUsername = sanitizeSafeSlug(cleanEmail.split('@')[0], 'member').slice(0, 20);
@@ -2200,34 +2183,55 @@ export function createApiRouter(options = {}) {
     const nowIso = new Date().toISOString();
     const vHash = computeVerificationHash(cleanUsername, cleanEmail, nowIso);
 
-    const createdUser = await db.transaction(async () => {
-      await db
-        .prepare(`
-          INSERT INTO users (
-            username, email, password_hash, display_name, role, default_closet,
-            closet_name, verification_token, verification_code, verified_at, verification_hash,
-            gender, height_cm, weight_kg, body_shape, profile_completed, auth_provider, verify_last_sent_at, verify_send_count, verify_fail_count
-          ) VALUES (?, ?, ?, ?, 'member', ?, ?, NULL, NULL, ?, ?, ?, ?, ?, ?, 1, 'email', ?, 1, 0)
-        `)
-        .run(
-          cleanUsername,
-          cleanEmail,
-          hashPassword(pwStr),
-          cleanDisplayName,
-          closetKey,
-          cleanClosetName,
-          nowIso,
-          vHash,
-          cleanGender,
-          cleanHeightCm,
-          cleanWeightKg,
-          cleanBodyShape,
-          nowIso
-        );
-      return db.prepare('SELECT * FROM users WHERE username = ?').get(cleanUsername);
-    });
+    let createdUser;
+    try {
+      createdUser = await db.transaction(async () => {
+        if (gateCheck.matchedBy === 'invite_code') {
+          const redeemed = await redeemCbtInviteCode(db, gateCheck.inviteCode);
+          if (!redeemed.ok) {
+            const gateErr = new Error(redeemed.error);
+            gateErr.status = redeemed.status || 403;
+            gateErr.code = redeemed.code;
+            throw gateErr;
+          }
+        }
+        const inserted = await db
+          .prepare(`
+            INSERT INTO users (
+              username, email, password_hash, display_name, role, default_closet,
+              closet_name, verification_token, verification_code, verified_at, verification_hash,
+              gender, height_cm, weight_kg, body_shape, profile_completed, auth_provider, verify_last_sent_at, verify_send_count, verify_fail_count
+            ) VALUES (?, ?, ?, ?, 'member', ?, ?, NULL, NULL, ?, ?, ?, ?, ?, ?, 1, 'email', ?, 1, 0)
+          `)
+          .run(
+            cleanUsername,
+            cleanEmail,
+            hashPassword(pwStr),
+            cleanDisplayName,
+            closetKey,
+            cleanClosetName,
+            nowIso,
+            vHash,
+            cleanGender,
+            cleanHeightCm,
+            cleanWeightKg,
+            cleanBodyShape,
+            nowIso
+          );
+        const createdId = Number(inserted?.lastInsertRowid || 0);
+        if (createdId > 0) {
+          await assignUserRole(db, createdId, 'member');
+        }
+        return db.prepare('SELECT * FROM users WHERE username = ?').get(cleanUsername);
+      });
+    } catch (err) {
+      if (err?.status === 403 && err?.code) {
+        return res.status(403).json({ error: err.message, code: err.code });
+      }
+      throw err;
+    }
 
-    emailOtpPending.delete(cleanEmail);
+    await consumeEmailOtp(db, cleanEmail);
     const sessionToken = await issueUserSession(req, res, createdUser);
 
     res.status(201).json({
@@ -2237,7 +2241,7 @@ export function createApiRouter(options = {}) {
     });
   });
 
-  // 1. Email-verified registration (creates EMPTY personal closet_<username>, enforces dispatch rate limit)
+  // 1. Email-verified registration (creates EMPTY personal closet_<username>, persists OTP in DB + sends Resend mail)
   router.post('/auth/register', async (req, res) => {
     const {
       username = '',
@@ -2247,6 +2251,7 @@ export function createApiRouter(options = {}) {
       displayName = '',
       closet_name = '',
       closetName = '',
+      lang = 'ko',
     } = req.body || {};
 
     const ipKey = `reg:${req.ip || 'local'}`;
@@ -2259,7 +2264,7 @@ export function createApiRouter(options = {}) {
     }
 
     const cleanUsername = sanitizeSafeSlug(username, '');
-    const cleanEmail = String(email).trim().toLowerCase();
+    const cleanEmail = normalizeGateEmail(email);
     const cleanDisplayName = String(display_name || displayName || cleanUsername)
       .trim()
       .slice(0, 60);
@@ -2270,7 +2275,7 @@ export function createApiRouter(options = {}) {
     if (!cleanUsername || cleanUsername.length < 2) {
       return res.status(400).json({ error: '아이디는 영문/숫자 2자 이상으로 입력해 주세요.' });
     }
-    if (!cleanEmail || cleanEmail.length > 160 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
+    if (!cleanEmail) {
       return res.status(400).json({ error: '유효한 이메일 주소를 입력해 주세요.' });
     }
     if (pwStr.length < MIN_PASSWORD_LEN || pwStr.length > MAX_PASSWORD_LEN) {
@@ -2290,40 +2295,85 @@ export function createApiRouter(options = {}) {
       return res.status(409).json({ error: '이미 가입된 이메일 주소입니다.' });
     }
 
+    const inviteCode = extractInviteCode(req);
+    const gateCheck = await validateCbtAccess(db, { email: cleanEmail, inviteCode });
+    if (!gateCheck.allowed) {
+      return res.status(gateCheck.status || 403).json({
+        error: gateCheck.error,
+        code: gateCheck.code,
+      });
+    }
+
     const closetKey = `closet_${cleanUsername}`;
     const verifyToken = crypto.randomBytes(24).toString('hex');
     const verificationCode = String(crypto.randomInt(100000, 1000000));
     const nowIso = new Date().toISOString();
 
-    await db
-      .prepare(`
-        INSERT INTO users (
-          username, email, password_hash, display_name, role, default_closet,
-          closet_name, verification_token, verification_code, verified_at, verification_hash,
-          profile_completed, auth_provider, verify_last_sent_at, verify_send_count, verify_fail_count
-        ) VALUES (?, ?, ?, ?, 'member', ?, ?, ?, ?, NULL, NULL, 0, 'email', ?, 1, 0)
-      `)
-      .run(
-        cleanUsername,
-        cleanEmail,
-        hashPassword(pwStr),
-        cleanDisplayName,
-        closetKey,
-        cleanClosetName,
-        verifyToken,
-        verificationCode,
-        nowIso
-      );
+    try {
+      await db.transaction(async () => {
+        if (gateCheck.matchedBy === 'invite_code') {
+          const redeemed = await redeemCbtInviteCode(db, gateCheck.inviteCode);
+          if (!redeemed.ok) {
+            const gateErr = new Error(redeemed.error);
+            gateErr.status = redeemed.status || 403;
+            gateErr.code = redeemed.code;
+            throw gateErr;
+          }
+        }
+        const inserted = await db
+          .prepare(`
+            INSERT INTO users (
+              username, email, password_hash, display_name, role, default_closet,
+              closet_name, verification_token, verification_code, verified_at, verification_hash,
+              profile_completed, auth_provider, verify_last_sent_at, verify_send_count, verify_fail_count
+            ) VALUES (?, ?, ?, ?, 'member', ?, ?, ?, ?, NULL, NULL, 0, 'email', ?, 1, 0)
+          `)
+          .run(
+            cleanUsername,
+            cleanEmail,
+            hashPassword(pwStr),
+            cleanDisplayName,
+            closetKey,
+            cleanClosetName,
+            verifyToken,
+            verificationCode,
+            nowIso
+          );
+        const createdId = Number(inserted?.lastInsertRowid || 0);
+        if (createdId > 0) {
+          await assignUserRole(db, createdId, 'member');
+        }
+      });
+    } catch (err) {
+      if (err?.status === 403 && err?.code) {
+        return res.status(403).json({ error: err.message, code: err.code });
+      }
+      throw err;
+    }
+
+    await createEmailOtp(db, {
+      email: cleanEmail,
+      code: verificationCode,
+      purpose: 'verify_account',
+      payload: { username: cleanUsername, token: verifyToken },
+      ttlMs: OTP_TTL_MS,
+    });
 
     const verifyUrl = `/?verify_token=${verifyToken}`;
-    writeVerificationOutboxHtml({
-      username: cleanUsername,
-      email: cleanEmail,
-      displayName: cleanDisplayName,
-      verifyToken,
-      verificationCode,
-      verifyUrl,
-    });
+    const fullVerifyUrl = `${resolvePublicOrigin(req)}${verifyUrl}`;
+    const mailResult = await sendVerificationOtpEmail(
+      {
+        to: cleanEmail,
+        code: verificationCode,
+        lang: String(lang || 'ko').trim().toLowerCase() === 'en' ? 'en' : 'ko',
+        expiresMinutes: Math.round(OTP_TTL_MS / 60_000),
+        verifyUrl: fullVerifyUrl,
+      },
+      mailerOptions
+    );
+    if (mailResult.provider === 'missing_key') {
+      console.error('[Auth Mailer] RESEND_API_KEY is missing in production (register)');
+    }
 
     const allowPreview = isDevOtpPreviewAllowed();
     const responsePayload = {
@@ -2333,6 +2383,8 @@ export function createApiRouter(options = {}) {
       displayName: cleanDisplayName,
       defaultCloset: closetKey,
       cooldownSec: 60,
+      delivered: mailResult.delivered,
+      mailProvider: mailResult.provider,
       user: {
         username: cleanUsername,
         email: cleanEmail,
@@ -2358,12 +2410,13 @@ export function createApiRouter(options = {}) {
       responsePayload.verificationCode = verificationCode;
       responsePayload.verifyUrl = verifyUrl;
       responsePayload.devPreviewCode = verificationCode;
+      responsePayload.devOtpCode = verificationCode;
     }
 
     res.status(201).json(responsePayload);
   });
 
-  // 1b. Resend email verification with 60s cooldown & window rate limiting (Requirement 10.b)
+  // 1b. Resend email verification with 60s cooldown, DB OTP persistence & Resend delivery
   router.post('/auth/resend-verification', async (req, res) => {
     const ipRate = checkRateLimit(`resendip:${req.ip || 'local'}`, MAX_DISPATCH_PER_WINDOW * 3);
     if (!ipRate.allowed) {
@@ -2427,21 +2480,45 @@ export function createApiRouter(options = {}) {
       .run(verifyToken, verificationCode, nowIso, user.id);
     rateBuckets.delete(`otpfail:${user.id}`);
 
+    if (user.email) {
+      await createEmailOtp(db, {
+        email: user.email,
+        code: verificationCode,
+        purpose: 'verify_account',
+        payload: { username: user.username, token: verifyToken },
+        ttlMs: OTP_TTL_MS,
+      });
+    }
+
     const verifyUrl = `/?verify_token=${verifyToken}`;
-    writeVerificationOutboxHtml({
-      username: user.username,
-      email: user.email,
-      displayName: user.display_name,
-      verifyToken,
-      verificationCode,
-      verifyUrl,
-    });
+    const fullVerifyUrl = `${resolvePublicOrigin(req)}${verifyUrl}`;
+    const lang = String(req.body?.lang || 'ko').trim().toLowerCase() === 'en' ? 'en' : 'ko';
+    const mailResult = await sendVerificationOtpEmail(
+      {
+        to: user.email,
+        code: verificationCode,
+        lang,
+        expiresMinutes: Math.round(OTP_TTL_MS / 60_000),
+        verifyUrl: fullVerifyUrl,
+      },
+      mailerOptions
+    );
+    if (mailResult.provider === 'missing_key') {
+      console.error('[Auth Mailer] RESEND_API_KEY is missing in production (resend-verification)');
+      return res.status(503).json({
+        ok: false,
+        error: '이메일 발송 서비스가 아직 구성되지 않았습니다.',
+        code: 'RESEND_API_KEY_NOT_CONFIGURED',
+      });
+    }
 
     const allowPreview = isDevOtpPreviewAllowed();
     const payload = {
       ok: true,
       cooldownSec: 60,
       remainingResends: rate.remaining,
+      delivered: mailResult.delivered,
+      mailProvider: mailResult.provider,
       user: {
         username: user.username,
         email: user.email,
@@ -2462,6 +2539,7 @@ export function createApiRouter(options = {}) {
     };
     if (allowPreview) {
       payload.devPreviewCode = verificationCode;
+      payload.devOtpCode = verificationCode;
     }
 
     res.json(payload);
@@ -2506,7 +2584,7 @@ export function createApiRouter(options = {}) {
     });
   });
 
-  // 3. Complete email verification with OTP TTL & attempt rate limiting (Requirement 10.b)
+  // 3. Complete email verification with DB OTP check, TTL & attempt rate limiting
   router.post('/auth/verify-email', async (req, res) => {
     const token = String(req.body?.token || '').trim();
     const code = String(req.body?.code || '').trim();
@@ -2533,26 +2611,52 @@ export function createApiRouter(options = {}) {
         });
       }
 
-      if (
-        !candidate.verified_at &&
-        candidate.verify_last_sent_at &&
-        Date.now() - new Date(candidate.verify_last_sent_at).getTime() > OTP_TTL_MS
-      ) {
-        return res.status(400).json({
-          error: '인증코드 유효시간(10분)이 만료되었습니다. 재발송 후 다시 시도해 주세요.',
-          code: 'OTP_EXPIRED',
+      const dbOtpRow = candidate.email ? await getEmailOtpRecord(db, candidate.email) : null;
+      if (dbOtpRow && dbOtpRow.purpose === 'verify_account') {
+        const otpRes = await verifyEmailOtp(db, {
+          email: candidate.email,
+          code,
+          purpose: 'verify_account',
+          consume: false,
+          maxAttempts: MAX_VERIFY_FAILS_PER_WINDOW,
         });
-      }
+        if (!otpRes.ok) {
+          if (otpRes.code === 'OTP_MISMATCH') {
+            checkRateLimit(`otpfail:${candidate.id}`, MAX_VERIFY_FAILS_PER_WINDOW);
+            await db
+              .prepare('UPDATE users SET verify_fail_count = COALESCE(verify_fail_count, 0) + 1 WHERE id = ?')
+              .run(candidate.id);
+          }
+          return res.status(otpRes.status || 400).json({
+            error: otpRes.error,
+            code: otpRes.code,
+            ...(otpRes.remainingAttempts !== undefined
+              ? { remainingAttempts: otpRes.remainingAttempts }
+              : {}),
+          });
+        }
+      } else {
+        if (
+          !candidate.verified_at &&
+          candidate.verify_last_sent_at &&
+          Date.now() - new Date(candidate.verify_last_sent_at).getTime() > OTP_TTL_MS
+        ) {
+          return res.status(400).json({
+            error: '인증코드 유효시간(10분)이 만료되었습니다. 재발송 후 다시 시도해 주세요.',
+            code: 'OTP_EXPIRED',
+          });
+        }
 
-      if (!timingSafeStringEquals(candidate.verification_code || '', code)) {
-        const failRes = checkRateLimit(`otpfail:${candidate.id}`, MAX_VERIFY_FAILS_PER_WINDOW);
-        await db
-          .prepare('UPDATE users SET verify_fail_count = COALESCE(verify_fail_count, 0) + 1 WHERE id = ?')
-          .run(candidate.id);
-        return res.status(400).json({
-          error: `인증코드 6자리가 일치하지 않습니다. (남은 시도 ${failRes.remaining}회)`,
-          remainingAttempts: failRes.remaining,
-        });
+        if (!timingSafeStringEquals(candidate.verification_code || '', code)) {
+          const failRes = checkRateLimit(`otpfail:${candidate.id}`, MAX_VERIFY_FAILS_PER_WINDOW);
+          await db
+            .prepare('UPDATE users SET verify_fail_count = COALESCE(verify_fail_count, 0) + 1 WHERE id = ?')
+            .run(candidate.id);
+          return res.status(400).json({
+            error: `인증코드 6자리가 일치하지 않습니다. (남은 시도 ${failRes.remaining}회)`,
+            remainingAttempts: failRes.remaining,
+          });
+        }
       }
       user = candidate;
     } else if (token) {
@@ -2593,6 +2697,10 @@ export function createApiRouter(options = {}) {
       `)
       .run(verifiedAt, verificationHash, user.id);
 
+    if (user.email) {
+      await consumeEmailOtp(db, user.email);
+    }
+
     const updatedUser = await db.prepare('SELECT * FROM users WHERE id = ?').get(user.id);
     const sessionToken =
       issueSession && updatedUser ? await issueUserSession(req, res, updatedUser) : null;
@@ -2606,6 +2714,164 @@ export function createApiRouter(options = {}) {
       verificationHash,
       sessionToken,
       user: sessionToken ? await formatUserPayload(updatedUser) : undefined,
+    });
+  });
+
+  // 3b. Password Reset Step 1: Request 6-digit code via Resend (never leaks account existence in production)
+  router.post('/auth/password-reset/request', async (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    const cleanEmail = normalizeGateEmail(req.body?.email || '');
+    if (!cleanEmail) {
+      return res.status(400).json({ error: '유효한 이메일 주소를 입력해 주세요.', code: 'INVALID_EMAIL' });
+    }
+
+    const ipRate = checkRateLimit(`pwresetip:${req.ip || 'local'}`, MAX_DISPATCH_PER_WINDOW * 3);
+    if (!ipRate.allowed) {
+      return res.status(429).json({
+        error: `비밀번호 재설정 요청이 너무 많습니다. ${ipRate.retryAfterSec}초 후 다시 시도해 주세요.`,
+        code: 'RATE_LIMITED',
+        retryAfterSec: ipRate.retryAfterSec,
+      });
+    }
+
+    const emailRate = checkRateLimit(`pwreset:${cleanEmail}`, MAX_DISPATCH_PER_WINDOW);
+    if (!emailRate.allowed) {
+      return res.status(429).json({
+        error: `요청 한도를 초과했습니다. ${emailRate.retryAfterSec}초 후 다시 시도해 주세요.`,
+        code: 'RATE_LIMITED',
+        retryAfterSec: emailRate.retryAfterSec,
+      });
+    }
+
+    if (
+      String(process.env.NODE_ENV || '').trim().toLowerCase() === 'production' &&
+      !String(process.env.RESEND_API_KEY || '').trim()
+    ) {
+      return res.status(503).json({
+        ok: false,
+        error: '이메일 발송 서비스가 아직 구성되지 않았습니다.',
+        code: 'RESEND_API_KEY_NOT_CONFIGURED',
+      });
+    }
+
+    const prevToken = await getPasswordResetRecord(db, cleanEmail);
+    if (prevToken?.created_at) {
+      const elapsedMs = Date.now() - Date.parse(prevToken.created_at);
+      if (Number.isFinite(elapsedMs) && elapsedMs < PASSWORD_RESET_COOLDOWN_MS) {
+        const retryAfterSec = Math.max(1, Math.ceil((PASSWORD_RESET_COOLDOWN_MS - elapsedMs) / 1000));
+        return res.status(429).json({
+          error: `재발송 쿨타임 중입니다. ${retryAfterSec}초 후에 다시 요청해 주세요.`,
+          code: 'RESEND_COOLDOWN',
+          retryAfterSec,
+        });
+      }
+    }
+
+    const user = await db
+      .prepare('SELECT id, username, email, role FROM users WHERE lower(email) = ?')
+      .get(cleanEmail);
+
+    let devCode = null;
+    if (user && user.role !== SITE_DEMO_ROLE_CODE && user.username !== 'site_demo') {
+      const created = await createPasswordResetToken(db, {
+        email: cleanEmail,
+        ttlMs: PASSWORD_RESET_TTL_MS,
+      });
+      const lang = String(req.body?.lang || 'ko').trim().toLowerCase() === 'en' ? 'en' : 'ko';
+      await sendPasswordResetEmail(
+        {
+          to: cleanEmail,
+          code: created.code,
+          lang,
+          expiresMinutes: Math.round(PASSWORD_RESET_TTL_MS / 60_000),
+        },
+        mailerOptions
+      );
+      if (isDevOtpPreviewAllowed()) {
+        devCode = created.code;
+      }
+    }
+
+    const payload = {
+      ok: true,
+      cooldownSec: 60,
+      expiresInSec: Math.floor(PASSWORD_RESET_TTL_MS / 1000),
+      message: '비밀번호 재설정 안내를 발송했습니다. 이메일 받은편지함을 확인해 주세요.',
+    };
+    if (devCode && isDevOtpPreviewAllowed()) {
+      payload.devOtpCode = devCode;
+      payload.devPreviewCode = devCode;
+    }
+    return res.json(payload);
+  });
+
+  // 3c. Password Reset Step 2: Verify 6-digit code, update password hash, revoke all active sessions
+  router.post('/auth/password-reset/confirm', async (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    const ipRate = checkRateLimit(`pwresetconfirm:${req.ip || 'local'}`, MAX_AUTH_ATTEMPTS_PER_WINDOW);
+    if (!ipRate.allowed) {
+      return res.status(429).json({
+        error: `요청이 너무 많습니다. ${ipRate.retryAfterSec}초 후 다시 시도해 주세요.`,
+        code: 'RATE_LIMITED',
+        retryAfterSec: ipRate.retryAfterSec,
+      });
+    }
+
+    const cleanEmail = normalizeGateEmail(req.body?.email || '');
+    const code = String(req.body?.code || '').trim();
+    const rawNewPassword = req.body?.newPassword ?? req.body?.password ?? '';
+    const nextPassword = typeof rawNewPassword === 'string' ? rawNewPassword : String(rawNewPassword);
+
+    if (!cleanEmail || !code) {
+      return res.status(400).json({
+        error: '이메일과 6자리 재설정 코드를 입력해 주세요.',
+        code: 'RESET_CODE_REQUIRED',
+      });
+    }
+    if (nextPassword.length < MIN_PASSWORD_LEN || nextPassword.length > MAX_PASSWORD_LEN) {
+      return res.status(400).json({
+        error: `새 비밀번호는 ${MIN_PASSWORD_LEN}자 이상 ${MAX_PASSWORD_LEN}자 이하로 입력해 주세요.`,
+        code: 'INVALID_NEW_PASSWORD',
+      });
+    }
+
+    const tokenResult = await verifyAndConsumePasswordResetToken(db, {
+      email: cleanEmail,
+      code,
+    });
+    if (!tokenResult.ok) {
+      return res.status(tokenResult.status || 400).json({
+        error: tokenResult.error,
+        code: tokenResult.code,
+        ...(tokenResult.remainingAttempts !== undefined
+          ? { remainingAttempts: tokenResult.remainingAttempts }
+          : {}),
+      });
+    }
+
+    const user = await db
+      .prepare('SELECT id, username, email, role FROM users WHERE lower(email) = ?')
+      .get(cleanEmail);
+    if (!user || user.role === SITE_DEMO_ROLE_CODE || user.username === 'site_demo') {
+      return res.status(400).json({
+        error: '비밀번호를 재설정할 수 없는 계정입니다.',
+        code: 'RESET_NOT_ALLOWED',
+      });
+    }
+
+    const nextHash = hashPassword(nextPassword);
+    await db.transaction(async () => {
+      await db.prepare('UPDATE users SET password_hash = ? WHERE id = ?').run(nextHash, user.id);
+      await db.prepare('DELETE FROM sessions WHERE user_id = ?').run(user.id);
+    });
+
+    rateBuckets.delete(`login:${req.ip || 'local'}:${cleanEmail}`);
+    rateBuckets.delete(`login:${req.ip || 'local'}:${String(user.username || '').toLowerCase()}`);
+
+    return res.json({
+      ok: true,
+      sessionsRevoked: true,
+      message: '비밀번호가 재설정되었습니다. 새 비밀번호로 다시 로그인해 주세요.',
     });
   });
 
@@ -2998,6 +3264,7 @@ export function createApiRouter(options = {}) {
     const nonce = crypto.randomBytes(24).toString('base64url');
     const { codeVerifier, codeChallenge } = createPkceChallenge();
     const redirectUri = `${resolvePublicOrigin(req)}/api/auth/google/callback`;
+    const inviteCode = String(req.query?.inviteCode || req.query?.cbtInviteCode || '').trim().slice(0, 64);
 
     const signedCookie = signOAuthStateCookie(
       {
@@ -3007,6 +3274,7 @@ export function createApiRouter(options = {}) {
         returnTo,
         linkUserId,
         redirectUri,
+        ...(inviteCode ? { inviteCode } : {}),
       },
       stateSecret
     );
@@ -3025,6 +3293,92 @@ export function createApiRouter(options = {}) {
     });
     return res.redirect(302, authorizationUrl);
   });
+
+  async function resolveGoogleUserWithCbtGate(claims, { linkUserId = null, peopleProfile = null, inviteCode = '' } = {}) {
+    if (linkUserId || !isCbtGateEnabled()) {
+      return resolveOrCreateGoogleUser(db, claims, {
+        hashPassword,
+        computeVerificationHash,
+        assignUserRole,
+        linkUserId,
+        peopleProfile,
+      });
+    }
+
+    const resolvedSub = String(claims?.sub || '').trim();
+    const resolvedEmail = String(claims?.email || '').trim().toLowerCase();
+    const existingIdentity = resolvedSub
+      ? await db
+          .prepare("SELECT user_id FROM user_identities WHERE provider = 'google' AND provider_sub = ?")
+          .get(resolvedSub)
+      : null;
+    const existingGoogleUser = existingIdentity
+      ? await db.prepare('SELECT id FROM users WHERE id = ?').get(existingIdentity.user_id)
+      : resolvedSub
+        ? await db
+            .prepare("SELECT id FROM users WHERE apple_sub = ? AND auth_provider = 'google'")
+            .get(resolvedSub)
+        : null;
+    const existingEmailUser = resolvedEmail
+      ? await db.prepare('SELECT id FROM users WHERE lower(email) = ?').get(resolvedEmail)
+      : null;
+
+    if (existingGoogleUser || existingEmailUser) {
+      return resolveOrCreateGoogleUser(db, claims, {
+        hashPassword,
+        computeVerificationHash,
+        assignUserRole,
+        linkUserId: null,
+        peopleProfile,
+      });
+    }
+
+    const gateCheck = await validateCbtAccess(db, { email: resolvedEmail, inviteCode });
+    if (!gateCheck.allowed) {
+      return {
+        ok: false,
+        status: gateCheck.status || 403,
+        code: gateCheck.code,
+        error: gateCheck.error,
+      };
+    }
+
+    try {
+      return await db.transaction(async () => {
+        if (gateCheck.matchedBy === 'invite_code') {
+          const redeemed = await redeemCbtInviteCode(db, gateCheck.inviteCode);
+          if (!redeemed.ok) {
+            const abortErr = new Error(redeemed.error);
+            abortErr.resolvedFailure = {
+              ok: false,
+              status: redeemed.status || 403,
+              code: redeemed.code,
+              error: redeemed.error,
+            };
+            throw abortErr;
+          }
+        }
+        const resolved = await resolveOrCreateGoogleUser(db, claims, {
+          hashPassword,
+          computeVerificationHash,
+          assignUserRole,
+          linkUserId: null,
+          peopleProfile,
+        });
+        if (!resolved.ok) {
+          const abortErr = new Error(resolved.error || 'google_auth_failed');
+          abortErr.resolvedFailure = resolved;
+          throw abortErr;
+        }
+        return resolved;
+      });
+    } catch (err) {
+      if (err?.resolvedFailure) {
+        return err.resolvedFailure;
+      }
+      throw err;
+    }
+  }
 
   // 4c-2. Google OAuth 2.0 Authorization Code + PKCE Callback
   router.get('/auth/google/callback', async (req, res) => {
@@ -3127,12 +3481,10 @@ export function createApiRouter(options = {}) {
           }))
         : null;
 
-    const resolved = await resolveOrCreateGoogleUser(db, claims, {
-      hashPassword,
-      computeVerificationHash,
-      assignUserRole,
+    const resolved = await resolveGoogleUserWithCbtGate(claims, {
       linkUserId: oauthState.linkUserId || null,
       peopleProfile,
+      inviteCode: String(oauthState.inviteCode || ''),
     });
     if (!resolved.ok) {
       return res.redirect(
@@ -3208,10 +3560,8 @@ export function createApiRouter(options = {}) {
       });
     }
 
-    const resolved = await resolveOrCreateGoogleUser(db, claims, {
-      hashPassword,
-      computeVerificationHash,
-      assignUserRole,
+    const resolved = await resolveGoogleUserWithCbtGate(claims, {
+      inviteCode: extractInviteCode(req),
     });
     if (!resolved.ok) {
       return res.status(resolved.status || 400).json({
@@ -3446,6 +3796,206 @@ export function createApiRouter(options = {}) {
     }
   });
 
+  // =========================================================================
+  // CBT Invite Gate Status & CBT Feedback / Daily Batch Triage Endpoints
+  // =========================================================================
+  router.get('/cbt/gate-status', (_req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    res.json({
+      ok: true,
+      gateEnabled: isCbtGateEnabled(),
+    });
+  });
+
+  async function resolveOptionalSessionUser(req) {
+    const token = getAuthToken(req);
+    if (!token) return null;
+    try {
+      const session = await db
+        .prepare(`
+          SELECT s.expires_at, u.id, u.username, u.email, u.display_name, u.role
+          FROM sessions s
+          JOIN users u ON u.id = s.user_id
+          WHERE s.token = ?
+        `)
+        .get(token);
+      if (session && new Date(session.expires_at) >= new Date()) {
+        return session;
+      }
+    } catch {
+      return null;
+    }
+    return null;
+  }
+
+  function matchesCbtBatchToken(req) {
+    const configured = String(process.env.CBT_BATCH_API_TOKEN || '').trim();
+    if (!configured) return false;
+    const authHeader = String(req.headers?.authorization || '').trim();
+    const match = authHeader.match(/^Bearer\s+(.+)$/i);
+    if (!match) return false;
+    return timingSafeStringEquals(configured, match[1].trim());
+  }
+
+  async function requireAdminOrBatchToken(req, res, next) {
+    if (matchesCbtBatchToken(req)) {
+      req.cbtBatchAuth = true;
+      return next();
+    }
+    return requireAuth(req, res, () => {
+      requireStrictUserAuth(req, res, () => {
+        requireAdmin(req, res, next);
+      });
+    });
+  }
+
+  async function requireAdminOrBatchOrSignedScreenshot(req, res, next) {
+    const sig = typeof req.query?.sig === 'string' ? req.query.sig : '';
+    const exp = typeof req.query?.exp === 'string' ? req.query.exp : '';
+    if (sig && exp && verifyFeedbackScreenshotToken(req.params.id, sig, exp)) {
+      req.cbtSignedScreenshot = true;
+      return next();
+    }
+    return requireAdminOrBatchToken(req, res, next);
+  }
+
+  // CBT Feedback submission (authenticated users AND guest/onboarding crash reports, rate-limited 10/10min)
+  router.post('/cbt/feedback', async (req, res) => {
+    res.setHeader('Cache-Control', 'private, no-store');
+    const sessionUser = await resolveOptionalSessionUser(req);
+    const rateKey = sessionUser?.id
+      ? `cbtfb:u:${sessionUser.id}`
+      : `cbtfb:ip:${req.ip || 'local'}`;
+    const rate = checkRateLimit(rateKey, 10);
+    if (!rate.allowed) {
+      return res.status(429).json({
+        ok: false,
+        error: `피드백 제출 한도(10분당 10회)를 초과했습니다. ${rate.retryAfterSec}초 후 다시 시도해 주세요.`,
+        code: 'RATE_LIMITED',
+        retryAfterSec: rate.retryAfterSec,
+      });
+    }
+
+    const body = req.body || {};
+    const result = await createFeedbackReport(
+      db,
+      storage,
+      {
+        user_id: sessionUser?.id ? String(sessionUser.id) : null,
+        user_email: sessionUser?.email || body.userEmail || body.user_email || body.email || null,
+        user_display_name:
+          sessionUser?.display_name ||
+          body.userDisplayName ||
+          body.user_display_name ||
+          body.displayName ||
+          null,
+        category: body.category,
+        severity: body.severity,
+        message: body.message,
+        screenshotDataUrl: body.screenshotDataUrl ?? body.screenshot ?? body.screenshotBase64 ?? null,
+        route: body.route,
+        viewport: body.viewport,
+        device_info: body.deviceInfo ?? body.device_info,
+        app_version: body.appVersion ?? body.app_version,
+        diagnostics: body.diagnostics ?? body.diagnostics_json,
+      },
+      {
+        publicOrigin: resolvePublicOrigin(req),
+        mailOptions: mailerOptions,
+      }
+    );
+
+    if (!result.ok) {
+      return res.status(result.status || 400).json({
+        ok: false,
+        error: result.error,
+        code: result.code,
+      });
+    }
+
+    return res.status(201).json({
+      ok: true,
+      id: result.id,
+      notifiedImmediately: result.notifiedImmediately,
+    });
+  });
+
+  // Daily Batch Triage Feed (Admin RBAC OR CBT_BATCH_API_TOKEN Bearer token)
+  router.get('/admin/cbt-feedback/batch', requireAdminOrBatchToken, async (req, res) => {
+    res.setHeader('Cache-Control', 'private, no-store');
+    const rawSince =
+      typeof req.query?.sinceIso === 'string'
+        ? req.query.sinceIso.trim()
+        : typeof req.query?.since === 'string'
+          ? req.query.since.trim()
+          : '';
+    const publicOrigin = resolvePublicOrigin(req);
+
+    const [pendingReports, healthStats] = await Promise.all([
+      getPendingBatchForTriage(db, { sinceIso: rawSince || null }),
+      getCbtDailyHealthStats(db, { sinceIso: rawSince || null }),
+    ]);
+
+    const reports = pendingReports.map((report) => ({
+      ...report,
+      screenshotUrl: report.screenshot_key
+        ? buildSignedFeedbackScreenshotUrl(publicOrigin, report.id)
+        : null,
+    }));
+
+    return res.json({
+      ok: true,
+      generatedAt: new Date().toISOString(),
+      sinceIso: healthStats.sinceIso,
+      count: reports.length,
+      reports,
+      healthStats,
+    });
+  });
+
+  // Secure CBT Feedback Screenshot Retrieval (Admin RBAC OR CBT_BATCH_API_TOKEN OR 7-day HMAC signed query)
+  router.get(
+    '/admin/cbt-feedback/:id/screenshot',
+    requireAdminOrBatchOrSignedScreenshot,
+    async (req, res) => {
+      const report = await getFeedbackById(db, req.params.id);
+      if (!report || !report.screenshot_key) {
+        return res.status(404).json({
+          ok: false,
+          error: '첨부된 스크린샷을 찾을 수 없습니다.',
+          code: 'NOT_FOUND',
+        });
+      }
+      const fileData = await storage.readUploadBuffer(report.screenshot_key);
+      if (!fileData?.buffer) {
+        return res.status(404).json({
+          ok: false,
+          error: '스크린샷 파일을 찾을 수 없습니다.',
+          code: 'NOT_FOUND',
+        });
+      }
+      res.setHeader('Content-Type', fileData.contentType || 'image/webp');
+      res.setHeader('Cache-Control', 'private, max-age=300');
+      res.setHeader('X-Content-Type-Options', 'nosniff');
+      res.setHeader('Content-Disposition', 'inline');
+      return res.send(fileData.buffer);
+    }
+  );
+
+  // CBT Feedback Triage Patch (Admin RBAC OR CBT_BATCH_API_TOKEN Bearer token)
+  router.patch('/admin/cbt-feedback/:id/triage', requireAdminOrBatchToken, async (req, res) => {
+    res.setHeader('Cache-Control', 'private, no-store');
+    const result = await updateFeedbackTriage(db, req.params.id, req.body || {});
+    if (!result.ok) {
+      return res.status(result.status || 400).json({
+        ok: false,
+        error: result.error,
+        code: result.code,
+      });
+    }
+    return res.json({ ok: true, report: result.report });
+  });
+
   // Protected or Guest Sample Demo routes below
   router.use(requireAuth);
 
@@ -3624,10 +4174,16 @@ export function createApiRouter(options = {}) {
     }
 
     const signed = await storage.getSignedUploadUrl(filename, 900);
+    const expiresInSec = Number(signed.expiresInSec || 900);
+    const expiresAt =
+      typeof signed.expiresAt === 'string' && signed.expiresAt
+        ? signed.expiresAt
+        : new Date(Date.now() + expiresInSec * 1000).toISOString();
     return res.json({
       ok: true,
       url: signed.url,
-      expiresAt: signed.expiresAt,
+      expiresInSec,
+      expiresAt,
       mode: storage.mode,
     });
   });
@@ -3949,12 +4505,14 @@ export function createApiRouter(options = {}) {
       }
     }
 
-    // Clear in-memory OTP & rate limit state for email/user
+    // Clear DB-backed OTP/reset tokens & rate limit state for email/user
     if (userRow.email) {
       const cleanEmail = String(userRow.email).trim().toLowerCase();
-      emailOtpPending.delete(cleanEmail);
+      await db.prepare('DELETE FROM email_otp_codes WHERE email = ?').run(cleanEmail);
+      await db.prepare('DELETE FROM password_reset_tokens WHERE email = ?').run(cleanEmail);
       rateBuckets.delete(`preotp:${cleanEmail}`);
       rateBuckets.delete(`preotpfail:${cleanEmail}`);
+      rateBuckets.delete(`pwreset:${cleanEmail}`);
     }
     rateBuckets.delete(`resend:${userId}`);
     rateBuckets.delete(`otpfail:${userId}`);
@@ -6342,10 +6900,14 @@ export function createApiRouter(options = {}) {
       username,
       password,
       display_name,
+      displayName,
+      email,
       role = 'member',
       default_closet,
+      defaultCloset,
     } = req.body || {};
-    if (!username || !password || !display_name) {
+    const resolvedDisplayName = String(display_name || displayName || '').trim();
+    if (!username || !password || !resolvedDisplayName) {
       return res.status(400).json({ error: '아이디, 비밀번호, 이름을 모두 입력해 주세요.' });
     }
     const cleanU = sanitizeSafeSlug(username, '');
@@ -6359,16 +6921,19 @@ export function createApiRouter(options = {}) {
       });
     }
 
+    const cleanDisplayName = resolvedDisplayName.slice(0, 60);
     const assignedRole =
       role === 'admin' ? 'admin' : role === 'site_demo' ? 'site_demo' : 'member';
+    const rawCloset = default_closet || defaultCloset;
     const assignedCloset =
       assignedRole === 'site_demo'
         ? 'sample'
-        : default_closet && String(default_closet).trim()
-          ? String(default_closet).trim()
+        : rawCloset && String(rawCloset).trim()
+          ? String(rawCloset).trim()
           : `closet_${cleanU}`;
+    const userEmail = normalizeGateEmail(email) || `${cleanU}@ainventory.kr`;
     const nowIso = new Date().toISOString();
-    const vHash = computeVerificationHash(cleanU, `${cleanU}@ainventory.kr`, nowIso);
+    const vHash = computeVerificationHash(cleanU, userEmail, nowIso);
     try {
       const inserted = await db
         .prepare(`
@@ -6379,12 +6944,12 @@ export function createApiRouter(options = {}) {
         `)
         .run(
           cleanU,
-          `${cleanU}@ainventory.kr`,
+          userEmail,
           hashPassword(pwStr),
-          String(display_name).trim().slice(0, 60),
+          cleanDisplayName,
           assignedRole,
           assignedCloset,
-          `${String(display_name).trim().slice(0, 60)}의 옷장`,
+          `${cleanDisplayName}의 옷장`,
           nowIso,
           vHash
         );
@@ -6392,7 +6957,20 @@ export function createApiRouter(options = {}) {
       if (insertedId > 0) {
         await assignUserRole(db, insertedId, assignedRole);
       }
-      res.status(201).json({ ok: true, id: insertedId, role: assignedRole });
+      res.status(201).json({
+        ok: true,
+        id: insertedId,
+        role: assignedRole,
+        user: {
+          id: insertedId,
+          username: cleanU,
+          email: userEmail,
+          display_name: cleanDisplayName,
+          displayName: cleanDisplayName,
+          role: assignedRole,
+          default_closet: assignedCloset,
+        },
+      });
     } catch (err) {
       const msg = String(err?.message || '');
       if (err?.code === '23505' || /UNIQUE constraint failed|duplicate key value/i.test(msg)) {
@@ -6598,6 +7176,134 @@ export function createApiRouter(options = {}) {
       return res.json({ ok: true, deletedId: id });
     }
   );
+
+  // Admin CBT Invite Code Gate CRUD
+  router.get('/admin/cbt/invites', requireStrictUserAuth, requireAdmin, async (_req, res) => {
+    res.setHeader('Cache-Control', 'private, no-store');
+    const invites = await listCbtInviteCodes(db);
+    return res.json({
+      ok: true,
+      gateEnabled: isCbtGateEnabled(),
+      invites,
+    });
+  });
+
+  router.post('/admin/cbt/invites', requireStrictUserAuth, requireAdmin, async (req, res) => {
+    res.setHeader('Cache-Control', 'private, no-store');
+    const body = req.body || {};
+    const result = await createCbtInviteCode(db, {
+      code: body.code || '',
+      label: body.label || '',
+      maxUses: body.maxUses ?? body.max_uses ?? 1,
+      expiresAt: body.expiresAt ?? body.expires_at ?? null,
+      createdBy: req.user?.username || 'admin',
+    });
+    if (!result.ok) {
+      return res.status(result.status || 400).json({
+        ok: false,
+        error: result.error,
+        code: result.code,
+      });
+    }
+    return res.status(201).json({ ok: true, invite: result.invite });
+  });
+
+  router.delete(
+    '/admin/cbt/invites/:code',
+    requireStrictUserAuth,
+    requireAdmin,
+    async (req, res) => {
+      res.setHeader('Cache-Control', 'private, no-store');
+      const result = await deleteCbtInviteCode(db, req.params.code);
+      if (!result.ok) {
+        return res.status(result.status || 400).json({
+          ok: false,
+          error: result.error,
+          code: result.code,
+        });
+      }
+      return res.json({ ok: true, deletedCode: result.deletedCode });
+    }
+  );
+
+  // Admin CBT Allowlist Email CRUD
+  router.get('/admin/cbt/allowlist', requireStrictUserAuth, requireAdmin, async (_req, res) => {
+    res.setHeader('Cache-Control', 'private, no-store');
+    const allowlist = await listCbtAllowlistEmails(db);
+    return res.json({
+      ok: true,
+      gateEnabled: isCbtGateEnabled(),
+      allowlist,
+    });
+  });
+
+  router.post('/admin/cbt/allowlist', requireStrictUserAuth, requireAdmin, async (req, res) => {
+    res.setHeader('Cache-Control', 'private, no-store');
+    const body = req.body || {};
+    const result = await addCbtAllowlistEmail(db, {
+      email: body.email || '',
+      note: body.note || '',
+      createdBy: req.user?.username || 'admin',
+    });
+    if (!result.ok) {
+      return res.status(result.status || 400).json({
+        ok: false,
+        error: result.error,
+        code: result.code,
+      });
+    }
+    return res.status(201).json({ ok: true, entry: result.entry });
+  });
+
+  router.delete(
+    '/admin/cbt/allowlist/:email',
+    requireStrictUserAuth,
+    requireAdmin,
+    async (req, res) => {
+      res.setHeader('Cache-Control', 'private, no-store');
+      const result = await removeCbtAllowlistEmail(db, req.params.email);
+      if (!result.ok) {
+        return res.status(result.status || 400).json({
+          ok: false,
+          error: result.error,
+          code: result.code,
+        });
+      }
+      return res.json({ ok: true, deletedEmail: result.deletedEmail });
+    }
+  );
+
+  // Admin CBT Feedback Inbox listing
+  router.get('/admin/cbt-feedback', requireStrictUserAuth, requireAdmin, async (req, res) => {
+    res.setHeader('Cache-Control', 'private, no-store');
+    const publicOrigin = resolvePublicOrigin(req);
+    const listed = await listFeedbackReports(db, {
+      status: typeof req.query?.status === 'string' ? req.query.status : undefined,
+      category: typeof req.query?.category === 'string' ? req.query.category : undefined,
+      severity: typeof req.query?.severity === 'string' ? req.query.severity : undefined,
+      triageBucket:
+        typeof req.query?.triageBucket === 'string'
+          ? req.query.triageBucket
+          : typeof req.query?.triage_bucket === 'string'
+            ? req.query.triage_bucket
+            : undefined,
+      limit: req.query?.limit,
+      offset: req.query?.offset,
+    });
+    const reports = listed.reports.map((report) => ({
+      ...report,
+      screenshotUrl: report.screenshot_key
+        ? buildSignedFeedbackScreenshotUrl(publicOrigin, report.id)
+        : null,
+    }));
+    return res.json({
+      ok: true,
+      total: listed.total,
+      limit: listed.limit,
+      offset: listed.offset,
+      reports,
+    });
+  });
 
   router.use((err, req, res, _next) => {
     const status = Number(err?.status || err?.statusCode) || 500;

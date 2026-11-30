@@ -1,0 +1,770 @@
+/**
+ * server/cbtFeedbackService.js
+ * ---------------------------------------------------------------------------
+ * CBT feedback persistence, sanitized diagnostics, screenshot storage (<=2MB),
+ * immediate P0 crash founder alerting, signed 7-day screenshot URLs, and daily
+ * triage batch / health statistics helpers.
+ *
+ * Compatible with both SQLite (`node:sqlite` / `sql.js`) and PostgreSQL via `dbAdapter.js`.
+ */
+
+import crypto from 'node:crypto';
+import { sendCbtImmediateAlertEmail } from './mailer.js';
+
+export const FEEDBACK_CATEGORIES = new Set(['bug', 'improvement', 'other', 'crash']);
+export const FEEDBACK_SEVERITIES = new Set(['p0_crash', 'high', 'normal']);
+export const FEEDBACK_STATUSES = new Set([
+  'new',
+  'triaged',
+  'pr_opened',
+  'resolved',
+  'needs_founder',
+  'dismissed',
+]);
+export const FEEDBACK_TRIAGE_BUCKETS = new Set(['founder_required', 'agent_auto', 'needs_info']);
+
+export const MAX_FEEDBACK_SCREENSHOT_BYTES = 2 * 1024 * 1024;
+export const DEFAULT_SIGNED_SCREENSHOT_TTL_MS = 7 * 24 * 60 * 60 * 1000;
+const MAX_DIAGNOSTICS_JSON_CHARS = 16 * 1024;
+
+function resolveScreenshotSigningSecret(env = process.env) {
+  const configured = String(
+    env?.CBT_SCREENSHOT_SIGNING_SECRET ||
+      env?.CBT_BATCH_API_TOKEN ||
+      env?.OAUTH_STATE_SECRET ||
+      ''
+  ).trim();
+  if (configured) return configured;
+  if (String(env?.NODE_ENV || '').trim().toLowerCase() !== 'production') {
+    return 'dev-cbt-screenshot-signing-secret-do-not-use-in-prod';
+  }
+  return '';
+}
+
+export function signFeedbackScreenshotToken(
+  reportId,
+  ttlMs = DEFAULT_SIGNED_SCREENSHOT_TTL_MS,
+  env = process.env
+) {
+  const idNum = Number(reportId);
+  if (!Number.isInteger(idNum) || idNum <= 0) return null;
+  const secret = resolveScreenshotSigningSecret(env);
+  if (!secret) return null;
+
+  const clampedTtl = Math.max(60_000, Math.min(14 * 24 * 60 * 60 * 1000, Number(ttlMs) || DEFAULT_SIGNED_SCREENSHOT_TTL_MS));
+  const exp = Date.now() + clampedTtl;
+  const sig = crypto
+    .createHmac('sha256', secret)
+    .update(`cbt-fb-ss-v1:${idNum}:${exp}`)
+    .digest('base64url');
+  return {
+    sig,
+    exp,
+    expiresAt: new Date(exp).toISOString(),
+    query: `sig=${encodeURIComponent(sig)}&exp=${exp}`,
+  };
+}
+
+export function verifyFeedbackScreenshotToken(reportId, sig, exp, env = process.env) {
+  const idNum = Number(reportId);
+  const expNum = Number(exp);
+  if (!Number.isInteger(idNum) || idNum <= 0) return false;
+  if (!Number.isFinite(expNum) || expNum <= Date.now()) return false;
+  if (typeof sig !== 'string' || !sig.trim()) return false;
+
+  const secret = resolveScreenshotSigningSecret(env);
+  if (!secret) return false;
+
+  const expected = crypto
+    .createHmac('sha256', secret)
+    .update(`cbt-fb-ss-v1:${idNum}:${expNum}`)
+    .digest('base64url');
+
+  const bufA = Buffer.from(expected, 'utf8');
+  const bufB = Buffer.from(sig.trim(), 'utf8');
+  if (bufA.length === 0 || bufA.length !== bufB.length) return false;
+  return crypto.timingSafeEqual(bufA, bufB);
+}
+
+export function buildSignedFeedbackScreenshotUrl(
+  publicOrigin,
+  reportId,
+  ttlMs = DEFAULT_SIGNED_SCREENSHOT_TTL_MS,
+  env = process.env
+) {
+  const token = signFeedbackScreenshotToken(reportId, ttlMs, env);
+  if (!token) return null;
+  const cleanOrigin = String(publicOrigin || '').trim().replace(/\/+$/, '');
+  const basePath = `/api/admin/cbt-feedback/${reportId}/screenshot?${token.query}`;
+  return cleanOrigin ? `${cleanOrigin}${basePath}` : basePath;
+}
+
+function scrubSecretStrings(value, depth = 0) {
+  if (depth > 5) return '[truncated]';
+  if (value === null || value === undefined) return value;
+  if (typeof value === 'string') {
+    return value
+      .replace(/Bearer\s+[A-Za-z0-9._~+/=-]{8,}/gi, 'Bearer [REDACTED]')
+      .replace(/\b(re|sk|ghp|gho|AIza)[A-Za-z0-9_-]{12,}\b/g, '$1_[REDACTED]')
+      .replace(/(ainventory_token|authorization|password|cookie)\s*[:=]\s*[^\s;,&"']+/gi, '$1=[REDACTED]')
+      .slice(0, 1200);
+  }
+  if (typeof value === 'number' || typeof value === 'boolean') return value;
+  if (Array.isArray(value)) {
+    return value.slice(0, 40).map((entry) => scrubSecretStrings(entry, depth + 1));
+  }
+  if (typeof value === 'object') {
+    const out = {};
+    const entries = Object.entries(value).slice(0, 40);
+    for (const [k, v] of entries) {
+      if (/password|secret|token|cookie|authorization|apikey|api_key/i.test(k)) {
+        out[k] = '[REDACTED]';
+      } else {
+        out[k] = scrubSecretStrings(v, depth + 1);
+      }
+    }
+    return out;
+  }
+  return String(value).slice(0, 200);
+}
+
+function sanitizeDiagnosticsJson(rawDiagnostics) {
+  if (rawDiagnostics === null || rawDiagnostics === undefined || rawDiagnostics === '') {
+    return null;
+  }
+  let parsed = rawDiagnostics;
+  if (typeof rawDiagnostics === 'string') {
+    try {
+      parsed = JSON.parse(rawDiagnostics);
+    } catch {
+      parsed = { raw: rawDiagnostics.slice(0, 2000) };
+    }
+  }
+  const scrubbed = scrubSecretStrings(parsed);
+  let serialized = '';
+  try {
+    serialized = JSON.stringify(scrubbed);
+  } catch {
+    return null;
+  }
+  if (serialized.length > MAX_DIAGNOSTICS_JSON_CHARS) {
+    return JSON.stringify({
+      truncated: true,
+      preview: serialized.slice(0, MAX_DIAGNOSTICS_JSON_CHARS - 80),
+    });
+  }
+  return serialized;
+}
+
+function detectImageFromMagicBytes(buf) {
+  if (!Buffer.isBuffer(buf) || buf.length < 12) return null;
+  // WebP: RIFF....WEBP
+  if (
+    buf.subarray(0, 4).toString('ascii') === 'RIFF' &&
+    buf.subarray(8, 12).toString('ascii') === 'WEBP'
+  ) {
+    return { ext: 'webp', contentType: 'image/webp' };
+  }
+  // JPEG: FF D8 FF
+  if (buf[0] === 0xff && buf[1] === 0xd8 && buf[2] === 0xff) {
+    return { ext: 'jpg', contentType: 'image/jpeg' };
+  }
+  // PNG: 89 50 4E 47 0D 0A 1A 0A
+  if (
+    buf[0] === 0x89 &&
+    buf[1] === 0x50 &&
+    buf[2] === 0x4e &&
+    buf[3] === 0x47 &&
+    buf[4] === 0x0d &&
+    buf[5] === 0x0a &&
+    buf[6] === 0x1a &&
+    buf[7] === 0x0a
+  ) {
+    return { ext: 'png', contentType: 'image/png' };
+  }
+  return null;
+}
+
+function decodeAndValidateScreenshot(rawScreenshot) {
+  if (!rawScreenshot || typeof rawScreenshot !== 'string') {
+    return { ok: true, buffer: null, ext: null, contentType: null };
+  }
+  const trimmed = rawScreenshot.trim();
+  if (!trimmed) {
+    return { ok: true, buffer: null, ext: null, contentType: null };
+  }
+
+  let base64Body = trimmed;
+  const dataUrlMatch = trimmed.match(/^data:(image\/(?:webp|jpeg|jpg|png));base64,([A-Za-z0-9+/=\s]+)$/i);
+  if (dataUrlMatch) {
+    base64Body = dataUrlMatch[2].replace(/\s+/g, '');
+  } else if (trimmed.startsWith('data:')) {
+    return {
+      ok: false,
+      status: 400,
+      code: 'INVALID_SCREENSHOT_TYPE',
+      error: '스크린샷은 WebP, JPEG, PNG 형식만 첨부할 수 있습니다.',
+    };
+  } else {
+    base64Body = trimmed.replace(/\s+/g, '');
+  }
+
+  // Quick pre-check before allocating full decoded buffer
+  const approxBytes = Math.ceil((base64Body.length * 3) / 4);
+  if (approxBytes > MAX_FEEDBACK_SCREENSHOT_BYTES + 4096) {
+    return {
+      ok: false,
+      status: 413,
+      code: 'SCREENSHOT_TOO_LARGE',
+      error: '스크린샷 용량은 최대 2MB까지 첨부할 수 있습니다.',
+    };
+  }
+
+  const buffer = Buffer.from(base64Body, 'base64');
+  if (buffer.length === 0 || buffer.length > MAX_FEEDBACK_SCREENSHOT_BYTES) {
+    return {
+      ok: false,
+      status: buffer.length > MAX_FEEDBACK_SCREENSHOT_BYTES ? 413 : 400,
+      code: buffer.length > MAX_FEEDBACK_SCREENSHOT_BYTES ? 'SCREENSHOT_TOO_LARGE' : 'INVALID_SCREENSHOT',
+      error:
+        buffer.length > MAX_FEEDBACK_SCREENSHOT_BYTES
+          ? '스크린샷 용량은 최대 2MB까지 첨부할 수 있습니다.'
+          : '유효한 이미지 스크린샷 데이터가 아닙니다.',
+    };
+  }
+
+  const detected = detectImageFromMagicBytes(buffer);
+  if (!detected) {
+    return {
+      ok: false,
+      status: 400,
+      code: 'INVALID_SCREENSHOT_BYTES',
+      error: '지원되는 이미지 파일(WebP, JPEG, PNG)이 아닙니다.',
+    };
+  }
+
+  return { ok: true, buffer, ext: detected.ext, contentType: detected.contentType };
+}
+
+function formatFeedbackRow(row) {
+  if (!row) return null;
+  let diagnostics = null;
+  if (row.diagnostics_json) {
+    try {
+      diagnostics = JSON.parse(row.diagnostics_json);
+    } catch {
+      diagnostics = null;
+    }
+  }
+  return {
+    id: Number(row.id),
+    user_id: row.user_id ?? null,
+    user_email: row.user_email ?? null,
+    user_display_name: row.user_display_name ?? null,
+    category: row.category,
+    severity: row.severity,
+    message: row.message,
+    screenshot_key: row.screenshot_key ?? null,
+    hasScreenshot: Boolean(row.screenshot_key),
+    route: row.route ?? null,
+    viewport: row.viewport ?? null,
+    device_info: row.device_info ?? null,
+    app_version: row.app_version ?? null,
+    diagnostics_json: row.diagnostics_json ?? null,
+    diagnostics,
+    status: row.status,
+    triage_bucket: row.triage_bucket ?? null,
+    triage_summary: row.triage_summary ?? null,
+    triage_recommendation: row.triage_recommendation ?? null,
+    github_issue_url: row.github_issue_url ?? null,
+    github_pr_url: row.github_pr_url ?? null,
+    notified_immediately: Number(row.notified_immediately || 0) === 1,
+    digest_sent_at: row.digest_sent_at ?? null,
+    created_at: row.created_at,
+    updated_at: row.updated_at,
+  };
+}
+
+function isSafeGithubUrl(raw) {
+  if (raw === null || raw === undefined || raw === '') return true;
+  if (typeof raw !== 'string') return false;
+  const clean = raw.trim();
+  if (!clean) return true;
+  try {
+    const parsed = new URL(clean);
+    return parsed.protocol === 'https:' && parsed.hostname.toLowerCase() === 'github.com';
+  } catch {
+    return false;
+  }
+}
+
+export async function ensureCbtFeedbackTable(db) {
+  await db.exec(`
+    CREATE TABLE IF NOT EXISTS cbt_feedback_reports (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      user_id TEXT,
+      user_email TEXT,
+      user_display_name TEXT,
+      category TEXT NOT NULL DEFAULT 'bug',
+      severity TEXT NOT NULL DEFAULT 'normal',
+      message TEXT NOT NULL,
+      screenshot_key TEXT,
+      route TEXT,
+      viewport TEXT,
+      device_info TEXT,
+      app_version TEXT,
+      diagnostics_json TEXT,
+      status TEXT NOT NULL DEFAULT 'new',
+      triage_bucket TEXT,
+      triage_summary TEXT,
+      triage_recommendation TEXT,
+      github_issue_url TEXT,
+      github_pr_url TEXT,
+      notified_immediately INTEGER NOT NULL DEFAULT 0,
+      digest_sent_at TEXT,
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_cbt_feedback_status ON cbt_feedback_reports(status);
+    CREATE INDEX IF NOT EXISTS idx_cbt_feedback_created ON cbt_feedback_reports(created_at);
+    CREATE INDEX IF NOT EXISTS idx_cbt_feedback_digest ON cbt_feedback_reports(digest_sent_at);
+  `);
+}
+
+export async function createFeedbackReport(db, storage, payload = {}, options = {}) {
+  const rawCategory = String(payload.category || 'bug').trim().toLowerCase();
+  const category = FEEDBACK_CATEGORIES.has(rawCategory) ? rawCategory : 'bug';
+
+  const rawSeverity = String(payload.severity || '').trim().toLowerCase();
+  const severity = FEEDBACK_SEVERITIES.has(rawSeverity)
+    ? rawSeverity
+    : category === 'crash'
+      ? 'p0_crash'
+      : 'normal';
+
+  const message = String(payload.message || '').trim().slice(0, 4000);
+  if (!message) {
+    return {
+      ok: false,
+      status: 400,
+      code: 'MESSAGE_REQUIRED',
+      error: '피드백 내용을 입력해 주세요.',
+    };
+  }
+
+  const rawScreenshot =
+    payload.screenshotDataUrl ?? payload.screenshot ?? payload.screenshotBase64 ?? null;
+  const decodedShot = decodeAndValidateScreenshot(rawScreenshot);
+  if (!decodedShot.ok) {
+    return decodedShot;
+  }
+
+  let screenshotKey = null;
+  if (decodedShot.buffer && storage && typeof storage.putUpload === 'function') {
+    const filename = `cbt-fb-${Date.now()}-${crypto.randomBytes(6).toString('hex')}.${decodedShot.ext}`;
+    await storage.putUpload(filename, decodedShot.buffer, decodedShot.contentType);
+    screenshotKey = filename;
+  }
+
+  const userId =
+    payload.user_id !== undefined && payload.user_id !== null
+      ? String(payload.user_id).slice(0, 64)
+      : payload.userId !== undefined && payload.userId !== null
+        ? String(payload.userId).slice(0, 64)
+        : null;
+  const userEmail =
+    String(payload.user_email || payload.userEmail || '').trim().toLowerCase().slice(0, 160) || null;
+  const userDisplayName =
+    String(payload.user_display_name || payload.userDisplayName || '').trim().slice(0, 80) || null;
+  const route = String(payload.route || '').trim().slice(0, 240) || null;
+  const viewport = String(payload.viewport || '').trim().slice(0, 80) || null;
+  const deviceInfo =
+    String(payload.device_info || payload.deviceInfo || '').trim().slice(0, 240) || null;
+  const appVersion =
+    String(payload.app_version || payload.appVersion || '').trim().slice(0, 64) || null;
+  const diagnosticsJson = sanitizeDiagnosticsJson(
+    payload.diagnostics_json ?? payload.diagnostics ?? null
+  );
+
+  const shouldNotifyImmediately = category === 'crash' || severity === 'p0_crash';
+  const nowIso = new Date().toISOString();
+
+  const inserted = await db
+    .prepare(`
+      INSERT INTO cbt_feedback_reports (
+        user_id, user_email, user_display_name,
+        category, severity, message, screenshot_key,
+        route, viewport, device_info, app_version, diagnostics_json,
+        status, notified_immediately, created_at, updated_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'new', ?, ?, ?)
+    `)
+    .run(
+      userId,
+      userEmail,
+      userDisplayName,
+      category,
+      severity,
+      message,
+      screenshotKey,
+      route,
+      viewport,
+      deviceInfo,
+      appVersion,
+      diagnosticsJson,
+      shouldNotifyImmediately ? 1 : 0,
+      nowIso,
+      nowIso
+    );
+
+  const reportId = Number(inserted?.lastInsertRowid || 0);
+  const savedRow = reportId > 0 ? await getFeedbackById(db, reportId) : null;
+
+  if (shouldNotifyImmediately && savedRow) {
+    const screenshotUrl = savedRow.screenshot_key
+      ? buildSignedFeedbackScreenshotUrl(options.publicOrigin || '', savedRow.id)
+      : null;
+    // Non-blocking immediate P0 alert to founder
+    Promise.resolve()
+      .then(() =>
+        sendCbtImmediateAlertEmail(
+          { report: savedRow, screenshotUrl },
+          options.mailOptions || {}
+        )
+      )
+      .then((res) => {
+        if (!res?.delivered && res?.provider === 'resend') {
+          console.error('[CBT Feedback] Immediate P0 alert delivery failed:', res.error || res.status);
+        }
+      })
+      .catch((err) => {
+        console.error('[CBT Feedback] Immediate P0 alert error:', err?.message || err);
+      });
+  }
+
+  return {
+    ok: true,
+    id: reportId,
+    notifiedImmediately: shouldNotifyImmediately,
+    screenshotKey,
+    report: savedRow,
+  };
+}
+
+export async function getFeedbackById(db, id) {
+  const numId = Number(id);
+  if (!Number.isInteger(numId) || numId <= 0) return null;
+  const row = await db
+    .prepare('SELECT * FROM cbt_feedback_reports WHERE id = ?')
+    .get(numId);
+  return formatFeedbackRow(row);
+}
+
+export async function listFeedbackReports(db, filters = {}) {
+  const conditions = [];
+  const params = [];
+
+  if (filters.status && FEEDBACK_STATUSES.has(String(filters.status))) {
+    conditions.push('status = ?');
+    params.push(String(filters.status));
+  }
+  if (filters.category && FEEDBACK_CATEGORIES.has(String(filters.category))) {
+    conditions.push('category = ?');
+    params.push(String(filters.category));
+  }
+  if (filters.severity && FEEDBACK_SEVERITIES.has(String(filters.severity))) {
+    conditions.push('severity = ?');
+    params.push(String(filters.severity));
+  }
+  const bucket = filters.triageBucket || filters.triage_bucket;
+  if (bucket && FEEDBACK_TRIAGE_BUCKETS.has(String(bucket))) {
+    conditions.push('triage_bucket = ?');
+    params.push(String(bucket));
+  }
+
+  const whereClause = conditions.length > 0 ? `WHERE ${conditions.join(' AND ')}` : '';
+  const limit = Math.max(1, Math.min(500, Number(filters.limit) || 100));
+  const offset = Math.max(0, Number(filters.offset) || 0);
+
+  const [rows, totalRow] = await Promise.all([
+    db
+      .prepare(
+        `SELECT * FROM cbt_feedback_reports
+         ${whereClause}
+         ORDER BY created_at DESC, id DESC
+         LIMIT ? OFFSET ?`
+      )
+      .all(...params, limit, offset),
+    db
+      .prepare(`SELECT COUNT(*) AS cnt FROM cbt_feedback_reports ${whereClause}`)
+      .get(...params),
+  ]);
+
+  return {
+    reports: rows.map(formatFeedbackRow),
+    total: Number(totalRow?.cnt || 0),
+    limit,
+    offset,
+  };
+}
+
+export async function getPendingBatchForTriage(db, { sinceIso = null } = {}) {
+  const cleanSince = typeof sinceIso === 'string' && sinceIso.trim() ? sinceIso.trim() : null;
+  const sql = cleanSince
+    ? `SELECT * FROM cbt_feedback_reports
+       WHERE digest_sent_at IS NULL AND created_at >= ?
+       ORDER BY
+         CASE severity WHEN 'p0_crash' THEN 0 WHEN 'high' THEN 1 ELSE 2 END ASC,
+         created_at ASC,
+         id ASC
+       LIMIT 200`
+    : `SELECT * FROM cbt_feedback_reports
+       WHERE digest_sent_at IS NULL
+       ORDER BY
+         CASE severity WHEN 'p0_crash' THEN 0 WHEN 'high' THEN 1 ELSE 2 END ASC,
+         created_at ASC,
+         id ASC
+       LIMIT 200`;
+
+  const rows = cleanSince
+    ? await db.prepare(sql).all(cleanSince)
+    : await db.prepare(sql).all();
+
+  return rows.map(formatFeedbackRow);
+}
+
+export async function updateFeedbackTriage(db, id, patch = {}) {
+  const numId = Number(id);
+  if (!Number.isInteger(numId) || numId <= 0) {
+    return { ok: false, status: 400, code: 'INVALID_ID', error: '유효하지 않은 리포트 ID입니다.' };
+  }
+
+  const existing = await getFeedbackById(db, numId);
+  if (!existing) {
+    return { ok: false, status: 404, code: 'NOT_FOUND', error: '피드백 리포트를 찾을 수 없습니다.' };
+  }
+
+  const sets = [];
+  const params = [];
+
+  if (patch.status !== undefined) {
+    const nextStatus = String(patch.status).trim();
+    if (!FEEDBACK_STATUSES.has(nextStatus)) {
+      return {
+        ok: false,
+        status: 400,
+        code: 'INVALID_STATUS',
+        error: '유효하지 않은 피드백 상태 값입니다.',
+      };
+    }
+    sets.push('status = ?');
+    params.push(nextStatus);
+  }
+
+  const rawBucket = patch.triage_bucket !== undefined ? patch.triage_bucket : patch.triageBucket;
+  if (rawBucket !== undefined) {
+    if (rawBucket === null || rawBucket === '') {
+      sets.push('triage_bucket = NULL');
+    } else {
+      const nextBucket = String(rawBucket).trim();
+      if (!FEEDBACK_TRIAGE_BUCKETS.has(nextBucket)) {
+        return {
+          ok: false,
+          status: 400,
+          code: 'INVALID_TRIAGE_BUCKET',
+          error: '유효하지 않은 분류 버킷 값입니다.',
+        };
+      }
+      sets.push('triage_bucket = ?');
+      params.push(nextBucket);
+    }
+  }
+
+  const rawSummary = patch.triage_summary !== undefined ? patch.triage_summary : patch.triageSummary;
+  if (rawSummary !== undefined) {
+    sets.push('triage_summary = ?');
+    params.push(rawSummary === null ? null : String(rawSummary).trim().slice(0, 2000));
+  }
+
+  const rawRec =
+    patch.triage_recommendation !== undefined
+      ? patch.triage_recommendation
+      : patch.triageRecommendation;
+  if (rawRec !== undefined) {
+    sets.push('triage_recommendation = ?');
+    params.push(rawRec === null ? null : String(rawRec).trim().slice(0, 2000));
+  }
+
+  const rawIssueUrl =
+    patch.github_issue_url !== undefined ? patch.github_issue_url : patch.githubIssueUrl;
+  if (rawIssueUrl !== undefined) {
+    if (!isSafeGithubUrl(rawIssueUrl)) {
+      return {
+        ok: false,
+        status: 400,
+        code: 'INVALID_GITHUB_URL',
+        error: 'GitHub 이슈 링크는 https://github.com/... 형식이어야 합니다.',
+      };
+    }
+    sets.push('github_issue_url = ?');
+    params.push(rawIssueUrl ? String(rawIssueUrl).trim().slice(0, 400) : null);
+  }
+
+  const rawPrUrl = patch.github_pr_url !== undefined ? patch.github_pr_url : patch.githubPrUrl;
+  if (rawPrUrl !== undefined) {
+    if (!isSafeGithubUrl(rawPrUrl)) {
+      return {
+        ok: false,
+        status: 400,
+        code: 'INVALID_GITHUB_URL',
+        error: 'GitHub PR 링크는 https://github.com/... 형식이어야 합니다.',
+      };
+    }
+    sets.push('github_pr_url = ?');
+    params.push(rawPrUrl ? String(rawPrUrl).trim().slice(0, 400) : null);
+  }
+
+  const rawDigestSentAt =
+    patch.digest_sent_at !== undefined ? patch.digest_sent_at : patch.digestSentAt;
+  if (patch.markDigestSent === true) {
+    sets.push('digest_sent_at = ?');
+    params.push(new Date().toISOString());
+  } else if (rawDigestSentAt !== undefined) {
+    sets.push('digest_sent_at = ?');
+    params.push(rawDigestSentAt ? String(rawDigestSentAt).trim().slice(0, 64) : null);
+  }
+
+  if (sets.length === 0) {
+    return { ok: true, report: existing };
+  }
+
+  const nowIso = new Date().toISOString();
+  sets.push('updated_at = ?');
+  params.push(nowIso, numId);
+
+  await db
+    .prepare(`UPDATE cbt_feedback_reports SET ${sets.join(', ')} WHERE id = ?`)
+    .run(...params);
+
+  const updated = await getFeedbackById(db, numId);
+  return { ok: true, report: updated };
+}
+
+export async function markFeedbackDigestSent(db, ids = []) {
+  const cleanIds = (Array.isArray(ids) ? ids : [])
+    .map((v) => Number(v))
+    .filter((v) => Number.isInteger(v) && v > 0);
+  if (cleanIds.length === 0) return 0;
+
+  const nowIso = new Date().toISOString();
+  const placeholders = cleanIds.map(() => '?').join(', ');
+  const info = await db
+    .prepare(
+      `UPDATE cbt_feedback_reports
+       SET digest_sent_at = ?, updated_at = ?
+       WHERE id IN (${placeholders})`
+    )
+    .run(nowIso, nowIso, ...cleanIds);
+
+  return Number(info?.changes || 0);
+}
+
+async function tableExists(db, tableName) {
+  try {
+    if (db?.dialect === 'postgres') {
+      const row = await db
+        .prepare('SELECT to_regclass(?) AS reg')
+        .get(`public.${tableName}`);
+      return Boolean(row?.reg);
+    }
+    const row = await db
+      .prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = ?")
+      .get(tableName);
+    return Boolean(row?.name);
+  } catch {
+    return false;
+  }
+}
+
+export async function getCbtDailyHealthStats(db, { sinceIso = null } = {}) {
+  const resolvedSinceIso =
+    typeof sinceIso === 'string' && sinceIso.trim()
+      ? sinceIso.trim()
+      : new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString();
+
+  const [recentReports, pendingRow] = await Promise.all([
+    db
+      .prepare(
+        `SELECT category, severity, status, notified_immediately
+         FROM cbt_feedback_reports
+         WHERE created_at >= ?`
+      )
+      .all(resolvedSinceIso),
+    db
+      .prepare('SELECT COUNT(*) AS cnt FROM cbt_feedback_reports WHERE digest_sent_at IS NULL')
+      .get(),
+  ]);
+
+  const byCategory = { bug: 0, improvement: 0, other: 0, crash: 0 };
+  const bySeverity = { p0_crash: 0, high: 0, normal: 0 };
+  const byStatus = {};
+  let immediateAlertsSent = 0;
+
+  for (const r of recentReports) {
+    if (Object.hasOwn(byCategory, r.category)) {
+      byCategory[r.category] += 1;
+    }
+    if (Object.hasOwn(bySeverity, r.severity)) {
+      bySeverity[r.severity] += 1;
+    }
+    byStatus[r.status] = (byStatus[r.status] || 0) + 1;
+    if (Number(r.notified_immediately || 0) === 1) {
+      immediateAlertsSent += 1;
+    }
+  }
+
+  let newUsersCount = 0;
+  let totalUsersCount = 0;
+  try {
+    const [newUsersRow, totalUsersRow] = await Promise.all([
+      db.prepare('SELECT COUNT(*) AS cnt FROM users WHERE created_at >= ?').get(resolvedSinceIso),
+      db.prepare('SELECT COUNT(*) AS cnt FROM users').get(),
+    ]);
+    newUsersCount = Number(newUsersRow?.cnt || 0);
+    totalUsersCount = Number(totalUsersRow?.cnt || 0);
+  } catch {
+    // Non-fatal if users table is unavailable in isolated unit tests
+  }
+
+  let aiUsage = null;
+  if (await tableExists(db, 'ai_usage_logs')) {
+    try {
+      const usageRow = await db
+        .prepare('SELECT COUNT(*) AS cnt FROM ai_usage_logs WHERE created_at >= ?')
+        .get(resolvedSinceIso);
+      aiUsage = { totalCallsSince: Number(usageRow?.cnt || 0) };
+    } catch {
+      try {
+        const usageRow = await db.prepare('SELECT COUNT(*) AS cnt FROM ai_usage_logs').get();
+        aiUsage = { totalCallsTotal: Number(usageRow?.cnt || 0) };
+      } catch {
+        aiUsage = null;
+      }
+    }
+  }
+
+  return {
+    sinceIso: resolvedSinceIso,
+    totalReportsSince: recentReports.length,
+    pendingDigestCount: Number(pendingRow?.cnt || 0),
+    immediateAlertsSent,
+    byCategory,
+    bySeverity,
+    byStatus,
+    users: {
+      newUsersSince: newUsersCount,
+      totalUsers: totalUsersCount,
+    },
+    aiUsage,
+  };
+}

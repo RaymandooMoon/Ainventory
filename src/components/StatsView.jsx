@@ -19,6 +19,7 @@ import './stats/statsBento.css';
 
 export default function StatsView({
   user,
+  activeCloset,
   garments = [],
   theme,
   lang = 'ko',
@@ -46,7 +47,7 @@ export default function StatsView({
   const [activeOutfitCount, setActiveOutfitCount] = useState(0);
   const [wearLogCount, setWearLogCount] = useState(0);
 
-  const closetOwner = garments[0]?.closet_owner || 'sample';
+  const closetOwner = activeCloset || garments[0]?.closet_owner || 'sample';
 
   useEffect(() => {
     let cancelled = false;

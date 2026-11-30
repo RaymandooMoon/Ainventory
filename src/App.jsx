@@ -3,6 +3,7 @@ import { BarChart3, Calendar, Layers, LayoutGrid, ShieldCheck } from 'lucide-rea
 import { CARBON_DOM_CONTRACT } from './contracts/carbonDesignContract.ts';
 import { SampleImportSheet, StatusCapsule } from './components/common/AppUI.jsx';
 import PermissionDeniedModal from './components/PermissionDeniedModal.jsx';
+import AppErrorBoundary from './components/AppErrorBoundary.tsx';
 import { BottomTabBar } from './components/ui/BottomTabBar.tsx';
 import {
   guardUserPermission,
@@ -1896,7 +1897,7 @@ export default function App() {
         : '';
 
   return (
-    <>
+    <AppErrorBoundary>
       {shouldRenderInviteOverlay && pendingInviteToken && (
         <Suspense fallback={<div className="hig-boot-screen" aria-busy="true" />}>
           <InviteLandingOverlay
@@ -2154,6 +2155,7 @@ export default function App() {
           {activeTab === 'stats' && (
             <StatsView
               user={user}
+              activeCloset={activeCloset}
               garments={garments}
               theme={resolvedTheme}
               lang={lang}
@@ -2310,6 +2312,6 @@ export default function App() {
       />
         </div>
       )}
-    </>
+    </AppErrorBoundary>
   );
 }

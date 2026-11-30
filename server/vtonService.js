@@ -312,7 +312,22 @@ const GEMINI_TIMEOUT_MS = 90000;
 const MAX_TOTAL_SYNTHESIS_MS = 120000;
 const MAX_MEM_CACHE = 32;
 const MAX_DISK_CACHE = 120;
+const DEFAULT_LOCAL_VTON_CACHE_TTL_MS = 24 * 60 * 60 * 1000;
+export const LOCAL_VTON_CACHE_TTL_MS =
+  Number(process.env.VTON_LOCAL_CACHE_TTL_MS) > 0
+    ? Number(process.env.VTON_LOCAL_CACHE_TTL_MS)
+    : DEFAULT_LOCAL_VTON_CACHE_TTL_MS;
 const CACHE_SCHEMA_VERSION = 'v26-fast-front-skin-safe-key';
+
+function resolveLocalVtonCacheTtlMs(overrideTtlMs) {
+  if (overrideTtlMs !== undefined && overrideTtlMs !== null) {
+    const parsed = Number(overrideTtlMs);
+    if (Number.isFinite(parsed) && parsed > 0) return parsed;
+  }
+  const envVal = Number(process.env.VTON_LOCAL_CACHE_TTL_MS);
+  if (Number.isFinite(envVal) && envVal > 0) return envVal;
+  return LOCAL_VTON_CACHE_TTL_MS;
+}
 const CUTOUT_STAGE_HEX = '#94A3B8';
 const VALID_SHEET_IMAGE_SIZES = new Set(['1K', '2K', '4K']);
 const VALID_THINKING_LEVELS = new Set(['MINIMAL', 'LOW', 'MEDIUM', 'HIGH']);
@@ -1729,24 +1744,54 @@ export function computeVtonHashes(normalizedProfile, resolvedSlots = {}) {
   return { baseHash, comboHash };
 }
 
+let lastDiskSweepAtMs = 0;
+
+function maybeSweepDiskCacheOnRead(nowMs, ttlMs) {
+  const sweepIntervalMs = Math.min(ttlMs, 15 * 60 * 1000);
+  if (nowMs - lastDiskSweepAtMs < sweepIntervalMs) return;
+  lastDiskSweepAtMs = nowMs;
+  sweepDiskCache();
+}
+
 function getCacheEntry(cacheKey) {
   if (!SAFE_CACHE_KEY_RE.test(cacheKey)) return null;
 
+  const now = Date.now();
+  const ttlMs = resolveLocalVtonCacheTtlMs();
+
   const memHit = memCache.get(cacheKey);
   if (memHit && typeof memHit.dataUrl === 'string' && memHit.dataUrl.startsWith('data:image/')) {
-    memCache.delete(cacheKey);
-    memHit.lastAccessedAt = Date.now();
-    memCache.set(cacheKey, memHit);
-    return memHit;
+    const createdAt = Number(memHit.createdAt) || 0;
+    if (createdAt > 0 && now - createdAt > ttlMs) {
+      memCache.delete(cacheKey);
+    } else {
+      memCache.delete(cacheKey);
+      const refreshedHit = { ...memHit, lastAccessedAt: now };
+      memCache.set(cacheKey, refreshedHit);
+      return refreshedHit;
+    }
   }
 
   if (!ensureDiskCacheDir()) return null;
+  maybeSweepDiskCacheOnRead(now, ttlMs);
+
   const cacheRoot = path.resolve(VTON_CACHE_DIR);
   const filePath = path.resolve(VTON_CACHE_DIR, `${cacheKey}.json`);
   if (!filePath.startsWith(`${cacheRoot}${path.sep}`)) return null;
 
   try {
     if (!fs.existsSync(filePath)) return null;
+    const st = fs.statSync(filePath);
+    if (!st.isFile() || now - st.mtimeMs > ttlMs) {
+      try {
+        fs.unlinkSync(filePath);
+      } catch {
+        // ignore expired cache unlink race
+      }
+      memCache.delete(cacheKey);
+      return null;
+    }
+
     const raw = fs.readFileSync(filePath, 'utf8');
     const parsed = JSON.parse(raw);
     if (
@@ -1756,19 +1801,29 @@ function getCacheEntry(cacheKey) {
     ) {
       return null;
     }
-    const nowSec = new Date();
+    const parsedCreatedAt = Number(parsed.createdAt) || st.mtimeMs;
+    if (now - parsedCreatedAt > ttlMs) {
+      try {
+        fs.unlinkSync(filePath);
+      } catch {
+        // ignore expired cache unlink race
+      }
+      memCache.delete(cacheKey);
+      return null;
+    }
     try {
-      fs.utimesSync(filePath, nowSec, nowSec);
+      // Update access time only while preserving creation/write mtime so 24h TTL remains strict
+      fs.utimesSync(filePath, new Date(now), st.mtime);
     } catch {
-      // ignore mtime touch failure
+      // ignore atime touch failure
     }
     const entry = {
       cacheKey,
       kind: parsed.kind === 'base' ? 'base' : 'combo',
       model: String(parsed.model || 'gemini-2.5-flash-image'),
       dataUrl: parsed.dataUrl,
-      createdAt: Number(parsed.createdAt) || Date.now(),
-      lastAccessedAt: Date.now(),
+      createdAt: parsedCreatedAt,
+      lastAccessedAt: now,
     };
     setMemCacheEntry(cacheKey, entry);
     return entry;
@@ -1822,12 +1877,25 @@ function setMemCacheEntry(cacheKey, entry) {
   memCache.set(cacheKey, entry);
 }
 
-function sweepDiskCache() {
-  if (!ensureDiskCacheDir()) return;
-  const cacheRoot = path.resolve(VTON_CACHE_DIR);
+/**
+ * Sweeps expired temporary VTON disk cache entries (older than `ttlMs` by `mtimeMs`),
+ * stale `.tmp` files, and LRU overflow entries above `maxEntries`.
+ */
+export function sweepLocalVtonDiskCache({
+  cacheDir = VTON_CACHE_DIR,
+  ttlMs = resolveLocalVtonCacheTtlMs(),
+  nowMs = Date.now(),
+  maxEntries = MAX_DISK_CACHE,
+} = {}) {
+  const summary = { removedExpired: 0, removedOverflow: 0, remaining: 0 };
+  if (!cacheDir || !fs.existsSync(cacheDir)) return summary;
+
+  const cacheRoot = path.resolve(cacheDir);
+  const effectiveTtlMs = resolveLocalVtonCacheTtlMs(ttlMs);
+  const effectiveMaxEntries = Math.max(1, Math.floor(Number(maxEntries) || MAX_DISK_CACHE));
+
   try {
     const names = fs.readdirSync(cacheRoot);
-    const now = Date.now();
     const jsonFiles = [];
 
     for (const name of names) {
@@ -1837,7 +1905,7 @@ function sweepDiskCache() {
       if (name.endsWith('.tmp')) {
         try {
           const st = fs.statSync(fullPath);
-          if (now - st.mtimeMs > 5 * 60 * 1000) {
+          if (nowMs - st.mtimeMs > 5 * 60 * 1000) {
             fs.unlinkSync(fullPath);
           }
         } catch {
@@ -1852,28 +1920,59 @@ function sweepDiskCache() {
 
       try {
         const st = fs.statSync(fullPath);
-        if (st.isFile()) {
-          jsonFiles.push({ fullPath, mtimeMs: st.mtimeMs });
+        if (!st.isFile()) continue;
+
+        if (nowMs - st.mtimeMs > effectiveTtlMs) {
+          try {
+            fs.unlinkSync(fullPath);
+            summary.removedExpired += 1;
+          } catch {
+            // ignore unlink race
+          }
+          if (cacheRoot === path.resolve(VTON_CACHE_DIR)) {
+            memCache.delete(baseKey);
+          }
+          continue;
         }
+
+        jsonFiles.push({ fullPath, baseKey, mtimeMs: st.mtimeMs });
       } catch {
         // ignore stat race
       }
     }
 
-    if (jsonFiles.length > MAX_DISK_CACHE) {
+    if (jsonFiles.length > effectiveMaxEntries) {
       const sortedFiles = [...jsonFiles].sort((a, b) => a.mtimeMs - b.mtimeMs);
-      const excessCount = sortedFiles.length - MAX_DISK_CACHE;
+      const excessCount = sortedFiles.length - effectiveMaxEntries;
       for (let i = 0; i < excessCount; i += 1) {
         try {
           fs.unlinkSync(sortedFiles[i].fullPath);
+          summary.removedOverflow += 1;
         } catch {
           // ignore unlink race
         }
+        if (cacheRoot === path.resolve(VTON_CACHE_DIR)) {
+          memCache.delete(sortedFiles[i].baseKey);
+        }
       }
     }
+
+    summary.remaining = Math.max(0, jsonFiles.length - summary.removedOverflow);
   } catch {
     // ignore sweep error
   }
+  return summary;
+}
+
+function sweepDiskCache() {
+  if (!ensureDiskCacheDir()) return;
+  lastDiskSweepAtMs = Date.now();
+  sweepLocalVtonDiskCache({
+    cacheDir: VTON_CACHE_DIR,
+    ttlMs: resolveLocalVtonCacheTtlMs(),
+    nowMs: lastDiskSweepAtMs,
+    maxEntries: MAX_DISK_CACHE,
+  });
 }
 
 function setCacheEntry(cacheKey, { kind, model, dataUrl }) {
@@ -3697,7 +3796,16 @@ export async function synthesizeVtonLook(params = {}) {
     }
   }
 
-  // 2. Check Gemini / Vertex AI configuration
+  // 2. Defense-in-depth: never invoke paid Gemini / Vertex AI synthesis for unauthenticated sample guests
+  if (
+    authContext.isSampleGuest &&
+    !authContext.isAuthenticated &&
+    !(process.env.VTON_ALLOW_MOCK_SAMPLE === 'true' && process.env.NODE_ENV !== 'production')
+  ) {
+    return buildFallbackResult('auth_required_for_vton');
+  }
+
+  // 3. Check Gemini / Vertex AI configuration
   const apiKey = resolveGeminiApiKey();
   const vertexCfg = resolveVertexAiConfig();
   if (!apiKey && !vertexCfg.enabled) {

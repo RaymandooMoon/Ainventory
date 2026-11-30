@@ -1,6 +1,7 @@
 import express from 'express';
 import fs from 'node:fs';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { createApiRouter } from './api.js';
 import { getAuthorizedClosetsForUser } from './closetService.js';
 import { createCorsMiddleware } from './cors.js';
@@ -121,6 +122,96 @@ function inferImageContentType(filename) {
   return 'application/octet-stream';
 }
 
+export function createGcsUploadHandler({
+  db: targetDb = db,
+  storage: targetStorage = storage,
+  getAuthorizedClosets = getAuthorizedClosetsForUser,
+} = {}) {
+  return async function gcsUploadHandler(req, res, next) {
+    if (req.method !== 'GET' && req.method !== 'HEAD') {
+      res.status(405).end();
+      return;
+    }
+    const filename = String(req.path || '').replace(/^\/+/, '');
+    if (!/^[a-zA-Z0-9._-]{4,160}$/.test(filename) || filename.includes('..')) {
+      res.status(400).type('text/plain').send('Invalid upload filename');
+      return;
+    }
+    const token = extractUploadAuthToken(req);
+    if (!token) {
+      res.status(401).type('text/plain').send('Authentication required');
+      return;
+    }
+    try {
+      const session = await targetDb
+        .prepare(`
+          SELECT s.expires_at, u.id, u.role, u.default_closet
+          FROM sessions s
+          JOIN users u ON u.id = s.user_id
+          WHERE s.token = ?
+        `)
+        .get(token);
+      if (!session || new Date(session.expires_at) < new Date()) {
+        res.status(401).type('text/plain').send('Session expired');
+        return;
+      }
+      const closetAuth = await getAuthorizedClosets(targetDb, session, session.role);
+      const allowedClosets = closetAuth.allReadable;
+      if (allowedClosets.length === 0) {
+        res.status(403).type('text/plain').send('Forbidden');
+        return;
+      }
+      const uploadUrl = `/uploads/${filename}`;
+      const placeholders = allowedClosets.map(() => '?').join(', ');
+      const ownedGarment = await targetDb
+        .prepare(
+          `SELECT id FROM garments
+           WHERE closet_owner IN (${placeholders})
+             AND (image_url = ? OR back_image_url = ? OR original_front_url = ?)
+           LIMIT 1`
+        )
+        .get(...allowedClosets, uploadUrl, uploadUrl, uploadUrl);
+      const ownedCheck = ownedGarment
+        ? ownedGarment
+        : await targetDb
+            .prepare(
+              `SELECT id FROM shopping_checks
+               WHERE closet_owner IN (${placeholders}) AND image_url = ?
+               LIMIT 1`
+            )
+            .get(...allowedClosets, uploadUrl);
+
+      if (!ownedCheck) {
+        res.status(404).type('text/plain').send('Not Found');
+        return;
+      }
+
+      const fileObj = await targetStorage.readUploadBuffer(filename);
+      if (!fileObj || !fileObj.buffer) {
+        res.status(404).type('text/plain').send('Not Found');
+        return;
+      }
+      const rawBuffer = Buffer.isBuffer(fileObj.buffer)
+        ? fileObj.buffer
+        : Buffer.from(fileObj.buffer);
+      const contentType =
+        (typeof fileObj.contentType === 'string' && fileObj.contentType.trim()) ||
+        inferImageContentType(filename);
+
+      res.setHeader('Content-Type', contentType);
+      res.setHeader('Content-Length', String(rawBuffer.length));
+      res.setHeader('Cache-Control', 'private, max-age=300');
+      if (req.method === 'HEAD') {
+        res.status(200).end();
+        return;
+      }
+      res.status(200).send(rawBuffer);
+    } catch (err) {
+      next(err);
+    }
+  };
+}
+
 app.use(
   '/uploads',
   uploadsCorsMiddleware,
@@ -130,82 +221,7 @@ app.use(
     next();
   },
   storage.mode === 'gcs'
-    ? async (req, res, next) => {
-        if (req.method !== 'GET' && req.method !== 'HEAD') {
-          res.status(405).end();
-          return;
-        }
-        const filename = String(req.path || '').replace(/^\/+/, '');
-        if (!/^[a-zA-Z0-9._-]{4,160}$/.test(filename) || filename.includes('..')) {
-          res.status(400).type('text/plain').send('Invalid upload filename');
-          return;
-        }
-        const token = extractUploadAuthToken(req);
-        if (!token) {
-          res.status(401).type('text/plain').send('Authentication required');
-          return;
-        }
-        try {
-          const session = await db
-            .prepare(`
-              SELECT s.expires_at, u.id, u.role, u.default_closet
-              FROM sessions s
-              JOIN users u ON u.id = s.user_id
-              WHERE s.token = ?
-            `)
-            .get(token);
-          if (!session || new Date(session.expires_at) < new Date()) {
-            res.status(401).type('text/plain').send('Session expired');
-            return;
-          }
-          const closetAuth = await getAuthorizedClosetsForUser(db, session, session.role);
-          const allowedClosets = closetAuth.allReadable;
-          if (allowedClosets.length === 0) {
-            res.status(403).type('text/plain').send('Forbidden');
-            return;
-          }
-          const uploadUrl = `/uploads/${filename}`;
-          const placeholders = allowedClosets.map(() => '?').join(', ');
-          const ownedGarment = await db
-            .prepare(
-              `SELECT id FROM garments
-               WHERE closet_owner IN (${placeholders})
-                 AND (image_url = ? OR back_image_url = ? OR original_front_url = ?)
-               LIMIT 1`
-            )
-            .get(...allowedClosets, uploadUrl, uploadUrl, uploadUrl);
-          const ownedCheck = ownedGarment
-            ? ownedGarment
-            : await db
-                .prepare(
-                  `SELECT id FROM shopping_checks
-                   WHERE closet_owner IN (${placeholders}) AND image_url = ?
-                   LIMIT 1`
-                )
-                .get(...allowedClosets, uploadUrl);
-
-          if (!ownedCheck) {
-            res.status(404).type('text/plain').send('Not Found');
-            return;
-          }
-
-          const buffer = await storage.readUploadBuffer(filename);
-          if (!buffer) {
-            res.status(404).type('text/plain').send('Not Found');
-            return;
-          }
-          res.setHeader('Content-Type', inferImageContentType(filename));
-          res.setHeader('Cache-Control', 'private, max-age=300');
-          if (req.method === 'HEAD') {
-            res.setHeader('Content-Length', String(buffer.length));
-            res.status(200).end();
-            return;
-          }
-          res.status(200).send(buffer);
-        } catch (err) {
-          next(err);
-        }
-      }
+    ? createGcsUploadHandler({ db, storage, getAuthorizedClosets: getAuthorizedClosetsForUser })
     : express.static(UPLOADS_DIR, { fallthrough: false })
 );
 
@@ -282,45 +298,58 @@ app.use((err, req, res, _next) => {
   res.status(status).type('text/plain').send(status >= 500 ? 'Internal Server Error' : 'Bad Request');
 });
 
-const sessionSweepTimer = setInterval(async () => {
+function isDirectEntrypoint() {
+  if (!process.argv[1]) return false;
   try {
-    await db
-      .prepare('DELETE FROM sessions WHERE expires_at <= ?')
-      .run(new Date().toISOString());
-  } catch (err) {
-    console.warn('[Server] Expired session sweep warning:', err?.message || err);
+    return fs.realpathSync(process.argv[1]) === fs.realpathSync(fileURLToPath(import.meta.url));
+  } catch {
+    return path.resolve(process.argv[1]) === path.resolve(fileURLToPath(import.meta.url));
   }
-}, SESSION_SWEEP_INTERVAL_MS);
-sessionSweepTimer.unref();
-
-const server = app.listen(PORT, HOST, () => {
-  process.stdout.write(
-    `[A inventory 2.5D] Server listening on http://${HOST}:${PORT} (db=${DB_DIALECT}, storage=${storage.mode})\n`
-  );
-});
-server.keepAliveTimeout = 65000;
-
-let shuttingDown = false;
-function handleGracefulShutdown(signal) {
-  if (shuttingDown) return;
-  shuttingDown = true;
-  clearInterval(sessionSweepTimer);
-  process.stdout.write(`[A inventory 2.5D] Received ${signal}, flushing database and closing server...\n`);
-  const finalize = async () => {
-    try {
-      await closeAndFlushDatabase();
-    } catch {
-      // best-effort flush
-    }
-    process.exit(0);
-  };
-  server.close(() => {
-    void finalize();
-  });
-  setTimeout(() => {
-    void finalize();
-  }, 5000).unref();
 }
 
-process.on('SIGTERM', () => handleGracefulShutdown('SIGTERM'));
-process.on('SIGINT', () => handleGracefulShutdown('SIGINT'));
+export { app };
+
+if (isDirectEntrypoint()) {
+  const sessionSweepTimer = setInterval(async () => {
+    try {
+      await db
+        .prepare('DELETE FROM sessions WHERE expires_at <= ?')
+        .run(new Date().toISOString());
+    } catch (err) {
+      console.warn('[Server] Expired session sweep warning:', err?.message || err);
+    }
+  }, SESSION_SWEEP_INTERVAL_MS);
+  sessionSweepTimer.unref();
+
+  const server = app.listen(PORT, HOST, () => {
+    process.stdout.write(
+      `[A inventory 2.5D] Server listening on http://${HOST}:${PORT} (db=${DB_DIALECT}, storage=${storage.mode})\n`
+    );
+  });
+  server.keepAliveTimeout = 65000;
+
+  let shuttingDown = false;
+  function handleGracefulShutdown(signal) {
+    if (shuttingDown) return;
+    shuttingDown = true;
+    clearInterval(sessionSweepTimer);
+    process.stdout.write(`[A inventory 2.5D] Received ${signal}, flushing database and closing server...\n`);
+    const finalize = async () => {
+      try {
+        await closeAndFlushDatabase();
+      } catch {
+        // best-effort flush
+      }
+      process.exit(0);
+    };
+    server.close(() => {
+      void finalize();
+    });
+    setTimeout(() => {
+      void finalize();
+    }, 5000).unref();
+  }
+
+  process.on('SIGTERM', () => handleGracefulShutdown('SIGTERM'));
+  process.on('SIGINT', () => handleGracefulShutdown('SIGINT'));
+}

@@ -121,6 +121,7 @@ export default function LoginView({
     (window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1');
   const isDev = Boolean(import.meta.env.DEV) || isLocalHost;
   const hasAppleClientId = Boolean(import.meta.env.VITE_APPLE_CLIENT_ID);
+  const showAppleSignIn = !(import.meta.env.PROD && !import.meta.env.VITE_APPLE_CLIENT_ID);
 
   const [authStage, setAuthStage] = useState(() =>
     initialAuthError || pendingInviteToken
@@ -146,6 +147,29 @@ export default function LoginView({
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
 
+  // Inline Forgot Password flow state (Email Login mode)
+  const [resetMode, setResetMode] = useState(false);
+  const [resetEmail, setResetEmail] = useState('');
+  const [resetCode, setResetCode] = useState('');
+  const [resetNewPassword, setResetNewPassword] = useState('');
+  const [resetCodeSent, setResetCodeSent] = useState(false);
+  const [resetCooldownSec, setResetCooldownSec] = useState(0);
+  const [resetDevPreviewCode, setResetDevPreviewCode] = useState('');
+  const [resetInfoMessage, setResetInfoMessage] = useState('');
+  const [resetSuccessMessage, setResetSuccessMessage] = useState('');
+
+  // Conditional CBT Invite Gate state (fetched fail-safe from GET /api/cbt/gate-status)
+  const [cbtGateStatus, setCbtGateStatus] = useState({ gateEnabled: false, required: false });
+  const [cbtInviteCode, setCbtInviteCode] = useState(() => {
+    if (typeof window === 'undefined') return '';
+    try {
+      const params = new URLSearchParams(window.location.search);
+      return String(params.get('inviteCode') || params.get('cbt_code') || '').trim();
+    } catch {
+      return '';
+    }
+  });
+
   // Sign-Up & Email OTP States (synced with anthropometric 2D/VTON avatar profile)
   const [regEmail, setRegEmail] = useState('');
   const [regDisplayName, setRegDisplayName] = useState('');
@@ -161,11 +185,11 @@ export default function LoginView({
   const [cooldownSec, setCooldownSec] = useState(0);
 
   // Exception UX States: Loading Action, Inline Validation Errors, Server Alert & Micro-Shake
-  const [loadingAction, setLoadingAction] = useState(null); // 'login' | 'google' | 'apple' | 'otp-send' | 'otp-verify' | 'register' | 'sample' | null
+  const [loadingAction, setLoadingAction] = useState(null); // 'login' | 'google' | 'apple' | 'otp-send' | 'otp-verify' | 'register' | 'reset-request' | 'reset-confirm' | 'sample' | null
   const [error, setError] = useState(() =>
     initialAuthError ? formatOAuthErrorMessage(initialAuthError, lang) : ''
   );
-  const [lastAttempt, setLastAttempt] = useState(null); // 'login' | 'google' | 'apple' | 'otp-send' | 'otp-verify' | 'register' | null
+  const [lastAttempt, setLastAttempt] = useState(null); // 'login' | 'google' | 'apple' | 'otp-send' | 'otp-verify' | 'register' | 'reset-request' | 'reset-confirm' | null
   const [fieldErrors, setFieldErrors] = useState({});
   const [isShaking, setIsShaking] = useState(false);
   const [legalModalDoc, setLegalModalDoc] = useState(null); // null | 'privacy' | 'terms'
@@ -180,9 +204,13 @@ export default function LoginView({
 
   const usernameRef = useRef(null);
   const passwordRef = useRef(null);
+  const resetEmailRef = useRef(null);
+  const resetCodeRef = useRef(null);
+  const resetPasswordRef = useRef(null);
   const regEmailRef = useRef(null);
   const regOtpRef = useRef(null);
   const regPasswordRef = useRef(null);
+  const cbtInviteCodeRef = useRef(null);
   const shakeTimerRef = useRef(null);
   const brandLogoRef = useRef(null);
   const authRootRef = useRef(null);
@@ -199,6 +227,19 @@ export default function LoginView({
         }
       })
       .catch(() => {});
+    apiFetch('/cbt/gate-status', { timeoutMs: 3500 })
+      .then((res) => {
+        if (!cancelled && res && typeof res === 'object') {
+          const gateEnabled = Boolean(res.gateEnabled ?? res.enabled ?? false);
+          const required = Boolean(res.required ?? gateEnabled);
+          setCbtGateStatus({ gateEnabled, required });
+        }
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setCbtGateStatus({ gateEnabled: false, required: false });
+        }
+      });
     return () => {
       cancelled = true;
     };
@@ -403,6 +444,14 @@ export default function LoginView({
     return () => clearInterval(timer);
   }, [cooldownSec]);
 
+  useEffect(() => {
+    if (resetCooldownSec <= 0) return undefined;
+    const timer = setInterval(() => {
+      setResetCooldownSec((prev) => Math.max(0, prev - 1));
+    }, 1000);
+    return () => clearInterval(timer);
+  }, [resetCooldownSec]);
+
   const clearFieldError = (key) => {
     setFieldErrors((prev) => {
       if (!prev[key]) return prev;
@@ -575,6 +624,7 @@ export default function LoginView({
     if (loading) return;
     setError('');
     setFieldErrors({});
+    const trimmedInviteCode = cbtInviteCode.trim();
 
     // Production same-origin OAuth 2.0 Authorization Code + PKCE flow (Safari ITP & iOS/Android safe)
     if (
@@ -586,10 +636,13 @@ export default function LoginView({
       setLastAttempt('google');
       setLoadingAction('google');
       triggerHaptic('light');
-      const startUrl = buildGoogleOAuthStartUrl({
+      const baseStartUrl = buildGoogleOAuthStartUrl({
         returnTo: pendingInviteToken ? buildInviteRoutePath(pendingInviteToken, '/app') : '/app',
         apiBaseUrl: getConfiguredApiBaseUrl() || '/api',
       });
+      const startUrl = trimmedInviteCode
+        ? `${baseStartUrl}&inviteCode=${encodeURIComponent(trimmedInviteCode)}`
+        : baseStartUrl;
       window.location.assign(startUrl);
       return;
     }
@@ -611,7 +664,10 @@ export default function LoginView({
       const credential = await requestGoogleIdToken({ clientId: resolvedGoogleClientId });
       const data = await apiFetch('/auth/google', {
         method: 'POST',
-        body: JSON.stringify({ credential }),
+        body: JSON.stringify({
+          credential,
+          ...(trimmedInviteCode ? { inviteCode: trimmedInviteCode } : {}),
+        }),
       });
       setStoredToken(data.token);
       triggerHaptic('light');
@@ -674,14 +730,14 @@ export default function LoginView({
   };
 
   const handleAppleSignIn = async () => {
-    if (loading) return;
+    if (loading || !showAppleSignIn) return;
     setError('');
     setFieldErrors({});
     if (!isDev && !hasAppleClientId) {
       setError(
         isEn
-          ? 'Apple Sign-In client ID is not configured in this build. Please sign up with email or try the Sample Closet.'
-          : '현재 빌드에 Apple 로그인 클라이언트가 설정되지 않았습니다. 회원가입 탭의 이메일 인증 또는 샘플 옷장 체험을 이용해 주세요.'
+          ? 'Apple Sign-In is not available in this build. Please sign in with Google or email.'
+          : '이 빌드에서는 Apple 로그인을 사용할 수 없어요. Google이나 이메일로 로그인해 주세요.'
       );
       triggerValidationShake();
       return;
@@ -708,6 +764,159 @@ export default function LoginView({
     } finally {
       setLoadingAction(null);
     }
+  };
+
+  const handleOpenForgotPassword = () => {
+    setError('');
+    setFieldErrors({});
+    setResetSuccessMessage('');
+    setResetInfoMessage('');
+    if (!resetEmail && username.trim().includes('@')) {
+      setResetEmail(username.trim());
+    }
+    setResetMode(true);
+    triggerHaptic('selection');
+    setTimeout(() => {
+      resetEmailRef.current?.focus();
+    }, 20);
+  };
+
+  const handleCloseForgotPassword = () => {
+    setResetMode(false);
+    setResetCodeSent(false);
+    setResetCode('');
+    setResetNewPassword('');
+    setResetDevPreviewCode('');
+    setResetInfoMessage('');
+    setError('');
+    setFieldErrors({});
+    triggerHaptic('selection');
+  };
+
+  const handleRequestPasswordReset = async () => {
+    if (loading || resetCooldownSec > 0) return;
+    setError('');
+    setResetInfoMessage('');
+    const cleanEmail = resetEmail.trim();
+    if (!cleanEmail || !cleanEmail.includes('@')) {
+      setFieldErrors((prev) => ({
+        ...prev,
+        resetEmail: isEn
+          ? 'Please enter the email address for your account.'
+          : '가입한 이메일 주소를 입력해 주세요.',
+      }));
+      triggerValidationShake();
+      resetEmailRef.current?.focus();
+      return;
+    }
+
+    clearFieldError('resetEmail');
+    setLastAttempt('reset-request');
+    setLoadingAction('reset-request');
+    try {
+      const res = await apiFetch('/auth/password-reset/request', {
+        method: 'POST',
+        body: JSON.stringify({ email: cleanEmail }),
+      });
+      setResetCodeSent(true);
+      setResetCooldownSec(Number(res?.resendCooldownSec || 60));
+      if (isDev && res?.devPreviewCode) {
+        setResetDevPreviewCode(String(res.devPreviewCode));
+        setResetCode(String(res.devPreviewCode));
+      }
+      setResetInfoMessage(
+        isEn
+          ? 'We sent a 6-digit code to your email. Check your inbox.'
+          : '입력한 이메일로 6자리 코드를 보냈어요. 메일함을 확인해 주세요.'
+      );
+      triggerHaptic('light');
+      setTimeout(() => {
+        resetCodeRef.current?.focus();
+      }, 20);
+    } catch (err) {
+      setError(localizeApiMessage(err.message, lang));
+      triggerValidationShake();
+    } finally {
+      setLoadingAction(null);
+    }
+  };
+
+  const executeConfirmPasswordReset = async () => {
+    if (loading) return;
+    setError('');
+    const cleanEmail = resetEmail.trim();
+    const cleanCode = resetCode.trim();
+    const nextErrors = {};
+
+    if (!cleanEmail || !cleanEmail.includes('@')) {
+      nextErrors.resetEmail = isEn
+        ? 'Please enter a valid email address.'
+        : '유효한 이메일 주소를 입력해 주세요.';
+    }
+    if (!cleanCode) {
+      nextErrors.resetCode = isEn
+        ? 'Please enter the 6-digit reset code.'
+        : '6자리 재설정 코드를 입력해 주세요.';
+    }
+    if (resetNewPassword.length < 4) {
+      nextErrors.resetNewPassword = isEn
+        ? 'New password must be at least 4 characters.'
+        : '새 비밀번호는 4자 이상 입력해 주세요.';
+    }
+
+    if (Object.keys(nextErrors).length > 0) {
+      setFieldErrors(nextErrors);
+      triggerValidationShake();
+      if (nextErrors.resetEmail) {
+        resetEmailRef.current?.focus();
+      } else if (nextErrors.resetCode) {
+        resetCodeRef.current?.focus();
+      } else {
+        resetPasswordRef.current?.focus();
+      }
+      return;
+    }
+
+    setFieldErrors({});
+    setLastAttempt('reset-confirm');
+    setLoadingAction('reset-confirm');
+    try {
+      await apiFetch('/auth/password-reset/confirm', {
+        method: 'POST',
+        body: JSON.stringify({
+          email: cleanEmail,
+          code: cleanCode,
+          newPassword: resetNewPassword,
+        }),
+      });
+      setUsername(cleanEmail);
+      setPassword('');
+      setResetMode(false);
+      setResetCodeSent(false);
+      setResetCode('');
+      setResetNewPassword('');
+      setResetDevPreviewCode('');
+      setResetInfoMessage('');
+      setResetSuccessMessage(
+        isEn
+          ? 'Your password has been changed. Sign in with the new one.'
+          : '비밀번호를 바꿨어요. 새 비밀번호로 로그인해 주세요.'
+      );
+      triggerHaptic('medium');
+      setTimeout(() => {
+        passwordRef.current?.focus();
+      }, 20);
+    } catch (err) {
+      setError(localizeApiMessage(err.message, lang));
+      triggerValidationShake();
+    } finally {
+      setLoadingAction(null);
+    }
+  };
+
+  const handleConfirmPasswordReset = (e) => {
+    e.preventDefault();
+    executeConfirmPasswordReset();
   };
 
   const handleSendOtp = async () => {
@@ -788,6 +997,7 @@ export default function LoginView({
     if (loading) return;
     setError('');
     const nextErrors = {};
+    const trimmedInviteCode = cbtInviteCode.trim();
     if (!regEmail.trim() || !regEmail.includes('@')) {
       nextErrors.regEmail = isEn
         ? 'Please enter a valid email address.'
@@ -804,6 +1014,12 @@ export default function LoginView({
       }
     }
 
+    if (cbtGateStatus.gateEnabled && cbtGateStatus.required && !trimmedInviteCode) {
+      nextErrors.cbtInviteCode = isEn
+        ? 'Please enter your CBT invite code.'
+        : 'CBT 초대 코드를 입력해 주세요.';
+    }
+
     if (regPassword.length < 4) {
       nextErrors.regPassword = isEn
         ? 'Password must be at least 4 characters.'
@@ -817,6 +1033,8 @@ export default function LoginView({
         regEmailRef.current?.focus();
       } else if (nextErrors.otpCode) {
         regOtpRef.current?.focus();
+      } else if (nextErrors.cbtInviteCode) {
+        cbtInviteCodeRef.current?.focus();
       } else {
         regPasswordRef.current?.focus();
       }
@@ -840,6 +1058,7 @@ export default function LoginView({
           gender: regGender,
           heightCm: Number(regHeightCm) || undefined,
           weightKg: Number(regWeightKg) || undefined,
+          ...(trimmedInviteCode ? { inviteCode: trimmedInviteCode } : {}),
         }),
       });
       setStoredToken(data.token);
@@ -885,8 +1104,20 @@ export default function LoginView({
       executeRegister();
       return;
     }
+    if (lastAttempt === 'reset-request') {
+      handleRequestPasswordReset();
+      return;
+    }
+    if (lastAttempt === 'reset-confirm') {
+      executeConfirmPasswordReset();
+      return;
+    }
     if (authMode === 'login') {
-      usernameRef.current?.focus();
+      if (resetMode) {
+        resetEmailRef.current?.focus();
+      } else {
+        usernameRef.current?.focus();
+      }
     } else {
       regEmailRef.current?.focus();
     }
@@ -1112,43 +1343,45 @@ export default function LoginView({
                 lang={lang}
               />
 
-              <button
-                id={CARBON_DOM_CONTRACT.appleSignInBtnId}
-                type="button"
-                aria-label="Sign in with Apple"
-                className="atelier-secondary-btn"
-                disabled={loading}
-                aria-busy={loadingAction === 'apple'}
-                onClick={handleAppleSignIn}
-              >
-                {loadingAction === 'apple' ? (
-                  <Loader2 size={16} className="atelier-spin" />
-                ) : (
-                  <svg
-                    width="15"
-                    height="18"
-                    viewBox="0 0 170 202"
-                    fill="currentColor"
-                    aria-hidden="true"
-                    style={{ flexShrink: 0, marginTop: -2 }}
-                  >
-                    <path d="M150.37 130.25c-2.45 5.66-5.35 10.87-8.71 15.66-4.58 6.53-8.33 11.05-11.22 13.56-4.48 4.12-9.28 6.23-14.42 6.35-3.69 0-8.14-1.05-13.32-3.18-5.19-2.12-9.97-3.17-14.34-3.17-4.58 0-9.49 1.05-14.75 3.17-5.26 2.13-9.5 3.24-12.74 3.35-4.92.22-9.84-1.95-14.75-6.52-3.13-2.73-7.04-7.41-11.73-14.04-5.03-7.08-9.17-15.29-12.41-24.65-3.47-10.11-5.2-19.9-5.2-29.38 0-10.86 2.71-20.22 8.13-28.07 4.25-6.27 9.91-11.22 16.99-14.84 7.08-3.62 14.72-5.49 22.92-5.61 4.48 0 10.35 1.39 17.61 4.14 7.26 2.75 11.94 4.17 14.04 4.26 1.56 0 6.84-1.64 15.83-4.91 8.49-3.04 15.65-4.3 21.48-3.8 15.87 1.28 27.79 7.55 35.75 18.8-14.2 8.6-21.22 20.62-21.05 36.06.17 12.02 4.49 22.02 12.96 29.99 3.86 3.67 8.47 6.5 13.84 8.5-1.11 3.24-2.29 6.32-3.54 9.24zM119.22 31.01c0 9.42-3.44 18.21-10.31 26.36-8.28 9.69-18.31 15.27-29.21 14.37-.14-1.13-.22-2.32-.22-3.58 0-9.04 3.93-18.71 10.92-26.64 3.49-4.01 7.93-7.34 13.32-10 5.38-2.62 10.48-4.07 15.29-4.35.14 1.3.21 2.58.21 3.84z" />
-                  </svg>
-                )}
-                <span>
-                  {loadingAction === 'apple'
-                    ? isEn
-                      ? 'Connecting with Apple...'
-                      : 'Apple 계정 연결 중...'
-                    : isEn
-                      ? hasAppleClientId
-                        ? 'Continue with Apple'
-                        : 'Continue with Apple (Sandbox)'
-                      : hasAppleClientId
-                        ? 'Apple로 계속하기'
-                        : 'Apple로 계속하기 (개발 샌드박스)'}
-                </span>
-              </button>
+              {showAppleSignIn && (
+                <button
+                  id={CARBON_DOM_CONTRACT.appleSignInBtnId}
+                  type="button"
+                  aria-label="Sign in with Apple"
+                  className="atelier-secondary-btn"
+                  disabled={loading}
+                  aria-busy={loadingAction === 'apple'}
+                  onClick={handleAppleSignIn}
+                >
+                  {loadingAction === 'apple' ? (
+                    <Loader2 size={16} className="atelier-spin" />
+                  ) : (
+                    <svg
+                      width="15"
+                      height="18"
+                      viewBox="0 0 170 202"
+                      fill="currentColor"
+                      aria-hidden="true"
+                      style={{ flexShrink: 0, marginTop: -2 }}
+                    >
+                      <path d="M150.37 130.25c-2.45 5.66-5.35 10.87-8.71 15.66-4.58 6.53-8.33 11.05-11.22 13.56-4.48 4.12-9.28 6.23-14.42 6.35-3.69 0-8.14-1.05-13.32-3.18-5.19-2.12-9.97-3.17-14.34-3.17-4.58 0-9.49 1.05-14.75 3.17-5.26 2.13-9.5 3.24-12.74 3.35-4.92.22-9.84-1.95-14.75-6.52-3.13-2.73-7.04-7.41-11.73-14.04-5.03-7.08-9.17-15.29-12.41-24.65-3.47-10.11-5.2-19.9-5.2-29.38 0-10.86 2.71-20.22 8.13-28.07 4.25-6.27 9.91-11.22 16.99-14.84 7.08-3.62 14.72-5.49 22.92-5.61 4.48 0 10.35 1.39 17.61 4.14 7.26 2.75 11.94 4.17 14.04 4.26 1.56 0 6.84-1.64 15.83-4.91 8.49-3.04 15.65-4.3 21.48-3.8 15.87 1.28 27.79 7.55 35.75 18.8-14.2 8.6-21.22 20.62-21.05 36.06.17 12.02 4.49 22.02 12.96 29.99 3.86 3.67 8.47 6.5 13.84 8.5-1.11 3.24-2.29 6.32-3.54 9.24zM119.22 31.01c0 9.42-3.44 18.21-10.31 26.36-8.28 9.69-18.31 15.27-29.21 14.37-.14-1.13-.22-2.32-.22-3.58 0-9.04 3.93-18.71 10.92-26.64 3.49-4.01 7.93-7.34 13.32-10 5.38-2.62 10.48-4.07 15.29-4.35.14 1.3.21 2.58.21 3.84z" />
+                    </svg>
+                  )}
+                  <span>
+                    {loadingAction === 'apple'
+                      ? isEn
+                        ? 'Connecting with Apple...'
+                        : 'Apple 계정 연결 중...'
+                      : isEn
+                        ? hasAppleClientId
+                          ? 'Continue with Apple'
+                          : 'Continue with Apple (Sandbox)'
+                        : hasAppleClientId
+                          ? 'Apple로 계속하기'
+                          : 'Apple로 계속하기 (개발 샌드박스)'}
+                  </span>
+                </button>
+              )}
             </div>
 
             {/* '또는' Divider */}
@@ -1171,6 +1404,7 @@ export default function LoginView({
                 className={`atelier-seg-tab ${authMode === 'login' ? 'is-active' : ''}`}
                 onClick={() => {
                   setAuthMode('login');
+                  setResetMode(false);
                   setError('');
                   setFieldErrors({});
                 }}
@@ -1187,6 +1421,8 @@ export default function LoginView({
                 className={`atelier-seg-tab ${authMode === 'register' ? 'is-active' : ''}`}
                 onClick={() => {
                   setAuthMode('register');
+                  setResetMode(false);
+                  setResetSuccessMessage('');
                   setError('');
                   setFieldErrors({});
                 }}
@@ -1195,8 +1431,8 @@ export default function LoginView({
               </button>
             </div>
 
-            {/* Mode 1: Minimal Sign-In Form */}
-            {authMode === 'login' && (
+            {/* Mode 1: Minimal Sign-In Form + Inline Forgot Password Flow */}
+            {authMode === 'login' && !resetMode && (
               <form
                 id="auth-panel-login"
                 role="tabpanel"
@@ -1205,6 +1441,15 @@ export default function LoginView({
                 noValidate
                 className="atelier-form"
               >
+                {resetSuccessMessage && (
+                  <div role="status" aria-live="polite" className="atelier-inline-note">
+                    <div className="atelier-inline-note-main">
+                      <CheckCircle2 size={14} className="atelier-inline-note-icon" />
+                      <p className="atelier-inline-note-text">{resetSuccessMessage}</p>
+                    </div>
+                  </div>
+                )}
+
                 <AuthFieldInput
                   ref={usernameRef}
                   id="login-username"
@@ -1237,6 +1482,36 @@ export default function LoginView({
                   autoComplete="current-password"
                   disabled={loading}
                 />
+
+                <div
+                  style={{
+                    display: 'flex',
+                    justifyContent: 'flex-end',
+                    marginTop: '-4px',
+                  }}
+                >
+                  <button
+                    id="forgot-password-toggle-btn"
+                    type="button"
+                    disabled={loading}
+                    onClick={handleOpenForgotPassword}
+                    style={{
+                      minHeight: '36px',
+                      padding: '4px 6px',
+                      border: 0,
+                      background: 'transparent',
+                      color: 'var(--atelier-ink-secondary)',
+                      fontFamily: 'inherit',
+                      fontSize: '12.5px',
+                      fontWeight: 600,
+                      cursor: loading ? 'not-allowed' : 'pointer',
+                      textDecoration: 'underline',
+                      textUnderlineOffset: '3px',
+                    }}
+                  >
+                    {isEn ? 'Forgot password?' : '비밀번호를 잊으셨나요?'}
+                  </button>
+                </div>
 
                 {/* Slim Inline System Note at bottom of form (role="status", aria-live="polite") */}
                 {error && (
@@ -1273,6 +1548,215 @@ export default function LoginView({
                     <span>{tr(lang, 'loginSubmit')}</span>
                   )}
                 </button>
+              </form>
+            )}
+
+            {authMode === 'login' && resetMode && (
+              <form
+                id="auth-panel-password-reset"
+                role="tabpanel"
+                aria-labelledby={CARBON_DOM_CONTRACT.authTabLoginId}
+                onSubmit={handleConfirmPasswordReset}
+                noValidate
+                className="atelier-form"
+              >
+                <div
+                  style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'space-between',
+                    gap: '8px',
+                  }}
+                >
+                  <strong
+                    style={{
+                      fontSize: '14.5px',
+                      fontWeight: 700,
+                      color: 'var(--atelier-ink-primary)',
+                    }}
+                  >
+                    {isEn ? 'Reset password' : '비밀번호 재설정'}
+                  </strong>
+                  <button
+                    id="forgot-password-back-btn"
+                    type="button"
+                    disabled={loading}
+                    onClick={handleCloseForgotPassword}
+                    style={{
+                      minHeight: '36px',
+                      padding: '4px 6px',
+                      border: 0,
+                      background: 'transparent',
+                      color: 'var(--atelier-ink-secondary)',
+                      fontFamily: 'inherit',
+                      fontSize: '12.5px',
+                      fontWeight: 600,
+                      cursor: loading ? 'not-allowed' : 'pointer',
+                    }}
+                  >
+                    {isEn ? 'Back to sign in' : '로그인으로'}
+                  </button>
+                </div>
+
+                <p
+                  style={{
+                    margin: 0,
+                    fontSize: '12.5px',
+                    lineHeight: 1.5,
+                    color: 'var(--atelier-ink-secondary)',
+                    wordBreak: 'keep-all',
+                  }}
+                >
+                  {isEn
+                    ? 'Enter your email and we will send a 6-digit reset code.'
+                    : '가입한 이메일을 입력하면 6자리 재설정 코드를 보내드릴게요.'}
+                </p>
+
+                <div className="atelier-inline-row">
+                  <AuthFieldInput
+                    ref={resetEmailRef}
+                    id="reset-email-input"
+                    type="email"
+                    value={resetEmail}
+                    onValueChange={(next) => {
+                      setResetEmail(next);
+                      clearFieldError('resetEmail');
+                    }}
+                    lang={lang}
+                    errorText={fieldErrors.resetEmail}
+                    placeholder="name@example.com"
+                    aria-label={isEn ? 'Account email' : '가입 이메일'}
+                    autoComplete="email"
+                    disabled={loading}
+                  />
+
+                  <button
+                    id="reset-send-code-btn"
+                    type="button"
+                    className="atelier-inline-btn"
+                    disabled={loading || resetCooldownSec > 0}
+                    aria-busy={loadingAction === 'reset-request'}
+                    onClick={handleRequestPasswordReset}
+                  >
+                    {loadingAction === 'reset-request' ? (
+                      <Loader2 size={15} className="atelier-spin" />
+                    ) : (
+                      <Mail size={15} />
+                    )}
+                    <span>
+                      {loadingAction === 'reset-request'
+                        ? isEn
+                          ? 'Sending...'
+                          : '발송 중...'
+                        : resetCooldownSec > 0
+                          ? isEn
+                            ? `Resend ${resetCooldownSec}s`
+                            : `재발송 ${resetCooldownSec}초`
+                          : resetCodeSent
+                            ? isEn
+                              ? 'Resend'
+                              : '재발송'
+                            : isEn
+                              ? 'Send Code'
+                              : '코드 발송'}
+                    </span>
+                  </button>
+                </div>
+
+                {resetInfoMessage && (
+                  <div role="status" aria-live="polite" className="atelier-inline-note">
+                    <div className="atelier-inline-note-main">
+                      <CheckCircle2 size={14} className="atelier-inline-note-icon" />
+                      <p className="atelier-inline-note-text">{resetInfoMessage}</p>
+                    </div>
+                  </div>
+                )}
+
+                {isDev && resetDevPreviewCode && (
+                  <span className="atelier-dev-otp-hint">
+                    {isEn
+                      ? `Local dev code: ${resetDevPreviewCode}`
+                      : `로컬 테스트 코드: ${resetDevPreviewCode}`}
+                  </span>
+                )}
+
+                {resetCodeSent && (
+                  <>
+                    <AuthFieldInput
+                      ref={resetCodeRef}
+                      id="reset-code-input"
+                      type="text"
+                      inputMode="numeric"
+                      maxLength={6}
+                      tabular
+                      value={resetCode}
+                      onValueChange={(next) => {
+                        setResetCode(next);
+                        clearFieldError('resetCode');
+                      }}
+                      lang={lang}
+                      errorText={fieldErrors.resetCode}
+                      placeholder={isEn ? '6-digit reset code' : '6자리 재설정 코드'}
+                      aria-label={isEn ? '6-digit reset code' : '6자리 재설정 코드'}
+                      autoComplete="one-time-code"
+                      disabled={loading}
+                    />
+
+                    <AuthFieldInput
+                      ref={resetPasswordRef}
+                      id="reset-new-password-input"
+                      type="password"
+                      value={resetNewPassword}
+                      onValueChange={(next) => {
+                        setResetNewPassword(next);
+                        clearFieldError('resetNewPassword');
+                      }}
+                      lang={lang}
+                      errorText={fieldErrors.resetNewPassword}
+                      placeholder={isEn ? 'New password (4+ chars)' : '새 비밀번호 (4자 이상)'}
+                      aria-label={isEn ? 'New password' : '새 비밀번호'}
+                      autoComplete="new-password"
+                      disabled={loading}
+                    />
+                  </>
+                )}
+
+                {error && (
+                  <div role="status" aria-live="polite" className="atelier-inline-note">
+                    <div className="atelier-inline-note-main">
+                      <AlertCircle size={14} className="atelier-inline-note-icon" />
+                      <p className="atelier-inline-note-text">{error}</p>
+                    </div>
+                    <button
+                      type="button"
+                      className="atelier-inline-note-retry-btn"
+                      disabled={loading}
+                      onClick={handleRetryAfterError}
+                    >
+                      <RotateCcw size={12} />
+                      <span>{isEn ? 'Retry' : '다시 시도'}</span>
+                    </button>
+                  </div>
+                )}
+
+                {resetCodeSent && (
+                  <button
+                    id="reset-confirm-btn"
+                    type="submit"
+                    className="atelier-primary-btn"
+                    disabled={loading}
+                    aria-busy={loadingAction === 'reset-confirm'}
+                  >
+                    {loadingAction === 'reset-confirm' ? (
+                      <>
+                        <Loader2 size={18} className="atelier-spin" />
+                        <span>{isEn ? 'Updating password...' : '비밀번호 변경 중...'}</span>
+                      </>
+                    ) : (
+                      <span>{isEn ? 'Update password' : '비밀번호 변경'}</span>
+                    )}
+                  </button>
+                )}
               </form>
             )}
 
@@ -1521,6 +2005,33 @@ export default function LoginView({
                   autoComplete="new-password"
                   disabled={loading}
                 />
+
+                {cbtGateStatus.gateEnabled && (
+                  <AuthFieldInput
+                    ref={cbtInviteCodeRef}
+                    id="register-cbt-invite-code-input"
+                    type="text"
+                    value={cbtInviteCode}
+                    onValueChange={(next) => {
+                      setCbtInviteCode(next);
+                      clearFieldError('cbtInviteCode');
+                    }}
+                    lang={lang}
+                    errorText={fieldErrors.cbtInviteCode}
+                    placeholder={
+                      isEn
+                        ? cbtGateStatus.required
+                          ? 'CBT Invite Code'
+                          : 'CBT Invite Code (optional)'
+                        : cbtGateStatus.required
+                          ? 'CBT 초대 코드'
+                          : 'CBT 초대 코드 (선택)'
+                    }
+                    aria-label={isEn ? 'CBT Invite Code' : 'CBT 초대 코드'}
+                    autoComplete="off"
+                    disabled={loading}
+                  />
+                )}
 
                 {/* Slim Inline System Note at bottom of register form */}
                 {error && (

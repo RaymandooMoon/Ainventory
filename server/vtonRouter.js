@@ -18,6 +18,7 @@ import {
   hasPermission,
 } from './rbac.js';
 import { getAuthorizedClosetsForUser } from './closetService.js';
+import { checkAndConsumeAiQuota } from './aiQuotaService.js';
 import { normalizeTopTuckMode } from '../src/shared/topTuckMode.js';
 
 const RATE_WINDOW_MS = 10 * 60 * 1000; // 10 minutes
@@ -108,75 +109,77 @@ function extractAuthToken(req) {
 }
 
 /**
- * Read-only session resolution middleware for `/api/vton/*`.
+ * Read-only session resolution middleware factory for `/api/vton/*`.
  * Allows authenticated users OR unauthenticated Sample Demo guests (`X-Demo-Mode: sample`).
  */
-async function requireVtonSessionOrSample(req, res, next) {
-  const token = extractAuthToken(req);
-  if (token) {
-    try {
-      const session = await db
-        .prepare(
-          `SELECT
-             s.token,
-             s.expires_at,
-             u.id,
-             u.username,
-             u.role,
-             u.default_closet,
-             u.height_cm,
-             u.weight_kg,
-             u.gender,
-             u.body_fat_pct,
-             u.personal_color,
-             u.skin_tone_hex,
-             u.body_shape,
-             u.handedness,
-             u.subscription_tier,
-             u.subscription_source
-           FROM sessions s
-           JOIN users u ON u.id = s.user_id
-           WHERE s.token = ?`
-        )
-        .get(token);
+function createRequireVtonSessionOrSample(targetDb = db) {
+  return async function requireVtonSessionOrSample(req, res, next) {
+    const token = extractAuthToken(req);
+    if (token) {
+      try {
+        const session = await targetDb
+          .prepare(
+            `SELECT
+               s.token,
+               s.expires_at,
+               u.id,
+               u.username,
+               u.role,
+               u.default_closet,
+               u.height_cm,
+               u.weight_kg,
+               u.gender,
+               u.body_fat_pct,
+               u.personal_color,
+               u.skin_tone_hex,
+               u.body_shape,
+               u.handedness,
+               u.subscription_tier,
+               u.subscription_source
+             FROM sessions s
+             JOIN users u ON u.id = s.user_id
+             WHERE s.token = ?`
+          )
+          .get(token);
 
-      if (session && session.expires_at && new Date(session.expires_at) >= new Date()) {
-        const rbac = await getUserRbacContext(db, session);
-        const closetAuth = await getAuthorizedClosetsForUser(db, session, rbac.roleCode);
-        req.vtonAuth = {
-          isAuthenticated: true,
-          isSampleGuest: false,
-          userRow: session,
-          roleCode: rbac.roleCode,
-          permissions: rbac.permissions,
-          authorizedClosets: closetAuth.allReadable,
-        };
-        return next();
+        if (session && session.expires_at && new Date(session.expires_at) >= new Date()) {
+          const rbac = await getUserRbacContext(targetDb, session);
+          const closetAuth = await getAuthorizedClosetsForUser(targetDb, session, rbac.roleCode);
+          req.vtonAuth = {
+            isAuthenticated: true,
+            isSampleGuest: false,
+            userRow: session,
+            roleCode: rbac.roleCode,
+            permissions: rbac.permissions,
+            authorizedClosets: closetAuth.allReadable,
+          };
+          return next();
+        }
+      } catch {
+        // Fall through to sample-header check if session lookup fails
       }
-    } catch {
-      // Fall through to sample-header check if session lookup fails
     }
-  }
 
-  const demoHeader = String(req.headers?.['x-demo-mode'] || '')
-    .trim()
-    .toLowerCase();
-  const allowedRoute =
-    (req.method === 'GET' && req.path === '/status') ||
-    (req.method === 'POST' && req.path === '/synthesize') ||
-    (req.method === 'POST' && req.path === '/qc-failure-log');
+    const demoHeader = String(req.headers?.['x-demo-mode'] || '')
+      .trim()
+      .toLowerCase();
+    const allowedRoute =
+      (req.method === 'GET' && req.path === '/status') ||
+      (req.method === 'POST' && req.path === '/synthesize') ||
+      (req.method === 'POST' && req.path === '/qc-failure-log');
 
-  if (demoHeader === 'sample' && allowedRoute) {
-    req.vtonAuth = {
-      isAuthenticated: false,
-      isSampleGuest: true,
-      userRow: null,
-      authorizedClosets: ['sample'],
-    };
-    return next();
-  }
+    if (demoHeader === 'sample' && allowedRoute) {
+      req.vtonAuth = {
+        isAuthenticated: false,
+        isSampleGuest: true,
+        userRow: null,
+        authorizedClosets: ['sample'],
+      };
+      return next();
+    }
 
-  return res.status(401).json({ error: '로그인이 필요합니다.' });
+    return res.status(401).json({ error: '로그인이 필요합니다.' });
+  };
 }
 
 function validateRequestedClosetScope(vtonAuth, rawRequestedCloset) {
@@ -240,6 +243,8 @@ function normalizeSynthesisMode(rawMode) {
 
 export function createVtonRouter(options = {}) {
   const router = express.Router();
+  const targetDb = options.db || db;
+  const requireVtonSessionOrSample = createRequireVtonSessionOrSample(targetDb);
   const vtonJsonParser = express.json({ limit: '15mb' });
   const synthesizeLook = options.synthesizeVtonLookImpl || synthesizeVtonLook;
   const invalidateCache = options.invalidateVtonCacheImpl || invalidateVtonCacheEntry;
@@ -498,10 +503,30 @@ export function createVtonRouter(options = {}) {
   }
 
   function requireVtonSynthesizePermission(req, res, next) {
-    if (
-      req.vtonAuth?.isAuthenticated &&
-      !hasPermission(req.vtonAuth.permissions, 'vton:synthesize')
-    ) {
+    if (!req.vtonAuth?.isAuthenticated) {
+      const hasInjectedMockSynthesizer =
+        typeof options.synthesizeVtonLookImpl === 'function' && !options.enforceSampleAuthGate;
+      const allowLocalMockSample =
+        process.env.VTON_ALLOW_MOCK_SAMPLE === 'true' && process.env.NODE_ENV !== 'production';
+      const hasLivePaidProvider = Boolean(getVtonServiceStatus().geminiConfigured);
+      const mustBlockSampleGuest =
+        !allowLocalMockSample &&
+        !hasInjectedMockSynthesizer &&
+        (process.env.NODE_ENV === 'production' ||
+          hasLivePaidProvider ||
+          Boolean(options.enforceSampleAuthGate));
+
+      if (mustBlockSampleGuest) {
+        return res.status(401).json({
+          error: 'AUTH_REQUIRED_FOR_VTON',
+          code: 'AUTH_REQUIRED_FOR_VTON',
+          message: '로그인 후 AI 피팅을 이용할 수 있습니다.',
+        });
+      }
+      return next();
+    }
+
+    if (!hasPermission(req.vtonAuth.permissions, 'vton:synthesize')) {
       return res.status(403).json({
         error:
           '사이트 데모 권한에서는 AI 가상 피팅 합성을 실행할 수 없습니다. 로컬 3D/2.5D 피팅 미리보기를 이용해 주세요.',
@@ -513,12 +538,49 @@ export function createVtonRouter(options = {}) {
     return next();
   }
 
+  async function enforceVtonDailyQuota(req, res, next) {
+    if (!req.vtonAuth?.isAuthenticated || !req.vtonAuth.userRow?.id) {
+      return next();
+    }
+    try {
+      const is360 = Boolean(req.vtonSynthesisParams?.turnaroundSheet);
+      const units = is360 ? 2 : 1;
+      const quota = await checkAndConsumeAiQuota(targetDb, {
+        userId: req.vtonAuth.userRow.id,
+        role: req.vtonAuth.roleCode || req.vtonAuth.userRow.role || 'member',
+        feature: 'vton_synthesize',
+        units,
+        meta: {
+          turnaroundSheet: is360,
+          turnaroundLayout: req.vtonSynthesisParams?.turnaroundLayout || null,
+          viewAngleDeg: req.vtonSynthesisParams?.viewAngleDeg ?? 0,
+        },
+      });
+      if (!quota.allowed) {
+        return res.status(429).json({
+          error: 'DAILY_VTON_QUOTA_EXCEEDED',
+          code: 'DAILY_VTON_QUOTA_EXCEEDED',
+          used: quota.used,
+          limit: quota.limit,
+          remaining: quota.remaining,
+          resetAtIso: quota.resetAtIso,
+          message: '오늘 AI 피팅 이용 한도에 도달했습니다. 내일 다시 이용해 주세요.',
+        });
+      }
+      req.vtonQuota = quota;
+      return next();
+    } catch (err) {
+      return next(err);
+    }
+  }
+
   router.post(
     '/synthesize',
     requireVtonSessionOrSample,
     requireVtonSynthesizePermission,
     vtonJsonParser,
     prepareVtonSynthesisParams,
+    enforceVtonDailyQuota,
     vtonQualityControlMiddleware,
     (_req, res) => {
       res.setHeader('Cache-Control', 'private, no-store');

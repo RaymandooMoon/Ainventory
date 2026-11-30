@@ -15,6 +15,12 @@ import {
 import { tx } from '../utils/i18n.ts';
 import { triggerHaptic } from '../utils/nativeBridge.ts';
 
+const GOOGLE_MAPS_MAP_ID: string | undefined =
+  typeof import.meta.env.VITE_GOOGLE_MAPS_MAP_ID === 'string' &&
+  import.meta.env.VITE_GOOGLE_MAPS_MAP_ID.trim()
+    ? import.meta.env.VITE_GOOGLE_MAPS_MAP_ID.trim()
+    : undefined;
+
 export interface StreetViewMapSelectionPayload {
   lat: number;
   lng: number;
@@ -298,7 +304,7 @@ const StageStreetViewMapSheet = memo(function StageStreetViewMapSheet({
             <GoogleMap
               defaultCenter={{ lat: pinPos.lat, lng: pinPos.lng }}
               defaultZoom={17}
-              mapId="DEMO_MAP_ID"
+              {...(GOOGLE_MAPS_MAP_ID ? { mapId: GOOGLE_MAPS_MAP_ID } : {})}
               internalUsageAttributionIds={['gmp_mcp_codeassist_v1_aistudio']}
               gestureHandling="greedy"
               disableDefaultUI={true}

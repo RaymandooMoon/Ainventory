@@ -9,6 +9,31 @@ const MAX_REMOTE_HTML_BYTES = 400 * 1024;
 const MAX_REMOTE_IMAGE_BYTES = 4 * 1024 * 1024;
 const REMOTE_FETCH_TIMEOUT_MS = 5500;
 
+export const DEFAULT_GEMINI_GARMENT_VISION_MODEL = 'gemini-4-hydrogen';
+export const DEFAULT_GEMINI_GARMENT_LOOKUP_MODEL = 'gemini-4-hydrogen';
+export const DEFAULT_GEMINI_STUDIO_CUTOUT_MODEL = 'gemini-3.1-flash-lite-image';
+
+export function resolveGarmentVisionModel() {
+  return (
+    String(process.env.GEMINI_GARMENT_VISION_MODEL || '').trim() ||
+    DEFAULT_GEMINI_GARMENT_VISION_MODEL
+  );
+}
+
+export function resolveGarmentLookupModel() {
+  return (
+    String(process.env.GEMINI_GARMENT_LOOKUP_MODEL || '').trim() ||
+    DEFAULT_GEMINI_GARMENT_LOOKUP_MODEL
+  );
+}
+
+export function resolveStudioCutoutModel() {
+  return (
+    String(process.env.GEMINI_STUDIO_CUTOUT_MODEL || '').trim() ||
+    DEFAULT_GEMINI_STUDIO_CUTOUT_MODEL
+  );
+}
+
 const ALLOWED_CATEGORIES = new Set(['top', 'bottom', 'outer', 'shoes', 'accessory', 'jewelry']);
 const ALLOWED_MATERIALS = new Set([
   'Corduroy',
@@ -422,7 +447,7 @@ export async function analyzeGarmentPhotos({
   }
 
   const response = await ai.models.generateContent({
-    model: 'gemini-4-hydrogen',
+    model: resolveGarmentVisionModel(),
     contents: { parts },
     config: {
       thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
@@ -731,7 +756,7 @@ export async function lookupOfficialGarmentOnWeb({
     .join('\n');
 
   const response = await ai.models.generateContent({
-    model: 'gemini-4-hydrogen',
+    model: resolveGarmentLookupModel(),
     contents: prompt,
     config: {
       thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
@@ -850,8 +875,9 @@ export async function generateStudioCutoutImage({
   const viewLabel = side === 'back' ? 'BACK view' : 'FRONT view';
   const garmentHint = [colorName, material, category].filter(Boolean).join(' ').trim() || 'garment';
 
+  const cutoutModel = resolveStudioCutoutModel();
   const response = await ai.models.generateContent({
-    model: 'gemini-3.1-flash-lite-image',
+    model: cutoutModel,
     contents: [
       {
         inlineData: {
@@ -889,6 +915,6 @@ export async function generateStudioCutoutImage({
   const mimeType = imagePart.inlineData.mimeType || 'image/png';
   return {
     studioImageDataUrl: `data:${mimeType};base64,${imagePart.inlineData.data}`,
-    model: 'gemini-3.1-flash-lite-image',
+    model: cutoutModel,
   };
 }

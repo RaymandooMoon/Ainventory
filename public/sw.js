@@ -1,14 +1,23 @@
 /**
- * Ainvtry Offline-First Minigame Service Worker (`public/sw.js`)
+ * Ainvtry Offline-First App Shell & Minigame Service Worker (`public/sw.js`)
  * Mirrors `site/public/sw.js` for standalone app / GitHub Pages / Express builds.
  */
 
-const CACHE_NAME = 'ainvtry-minigame-offline-v1';
+const CACHE_NAME = 'ainvtry-offline-v3';
+const APP_SHELL_CACHE_KEY = '/app';
 const EXCLUDED_SEGMENTS = ['/api', '/ir', '/uploads'];
 
 function isExcludedPath(pathname) {
   return EXCLUDED_SEGMENTS.some(
     (seg) => pathname === seg || pathname.startsWith(`${seg}/`)
+  );
+}
+
+function isAppNavigationPath(pathname) {
+  return (
+    pathname === '/app' ||
+    pathname === '/app/' ||
+    pathname.startsWith('/app/')
   );
 }
 
@@ -44,10 +53,10 @@ function extractAssetUrlsFromHtml(htmlText, baseUrl) {
   return Array.from(urls);
 }
 
-async function warmMinigameCache(minigamePath = '/minigame/') {
+async function warmHtmlAndAssets(targetPath, aliasPaths = []) {
   try {
     const cache = await caches.open(CACHE_NAME);
-    const targetUrl = new URL(minigamePath, self.location.origin).href;
+    const targetUrl = new URL(targetPath, self.location.origin).href;
     const htmlRes = await fetch(targetUrl, {
       credentials: 'same-origin',
       cache: 'no-cache',
@@ -55,8 +64,9 @@ async function warmMinigameCache(minigamePath = '/minigame/') {
     if (!htmlRes.ok) return;
 
     await cache.put(targetUrl, htmlRes.clone());
-    if (targetUrl.endsWith('/minigame/')) {
-      await cache.put(targetUrl.slice(0, -1), htmlRes.clone());
+    for (const alias of aliasPaths) {
+      const aliasUrl = new URL(alias, self.location.origin).href;
+      await cache.put(aliasUrl, htmlRes.clone());
     }
 
     const htmlText = await htmlRes.text();
@@ -74,6 +84,15 @@ async function warmMinigameCache(minigamePath = '/minigame/') {
   }
 }
 
+async function warmMinigameCache(minigamePath = '/minigame/') {
+  const aliases = minigamePath.endsWith('/minigame/') ? [minigamePath.slice(0, -1)] : [];
+  await warmHtmlAndAssets(minigamePath, aliases);
+}
+
+async function warmAppShellCache(appPath = APP_SHELL_CACHE_KEY) {
+  await warmHtmlAndAssets(appPath, ['/app', '/app/']);
+}
+
 self.addEventListener('install', (event) => {
   event.waitUntil(
     warmMinigameCache(self.registration.scope + 'minigame/').then(() => self.skipWaiting())
@@ -87,7 +106,11 @@ self.addEventListener('activate', (event) => {
       .then((keys) =>
         Promise.all(
           keys
-            .filter((k) => k.startsWith('ainvtry-minigame-') && k !== CACHE_NAME)
+            .filter(
+              (k) =>
+                (k.startsWith('ainvtry-minigame-') || k.startsWith('ainvtry-offline-')) &&
+                k !== CACHE_NAME
+            )
             .map((k) => caches.delete(k))
         )
       )
@@ -100,6 +123,9 @@ self.addEventListener('message', (event) => {
   if (data && data.type === 'WARM_MINIGAME') {
     const path = typeof data.minigameUrl === 'string' ? data.minigameUrl : '/minigame/';
     event.waitUntil(warmMinigameCache(path));
+  } else if (data && data.type === 'WARM_APP_SHELL') {
+    const path = typeof data.appUrl === 'string' ? data.appUrl : APP_SHELL_CACHE_KEY;
+    event.waitUntil(warmAppShellCache(path));
   }
 });
 
@@ -118,6 +144,36 @@ self.addEventListener('fetch', (event) => {
   if (isExcludedPath(url.pathname)) return;
 
   if (request.mode === 'navigate') {
+    if (isAppNavigationPath(url.pathname)) {
+      event.respondWith(
+        fetch(request)
+          .then((networkRes) => {
+            if (networkRes.ok && networkRes.status === 200) {
+              const shellCopy = networkRes.clone();
+              const slashCopy = networkRes.clone();
+              const appKeyUrl = new URL(APP_SHELL_CACHE_KEY, self.location.origin).href;
+              const appSlashUrl = new URL('/app/', self.location.origin).href;
+              void caches.open(CACHE_NAME).then((cache) =>
+                Promise.all([cache.put(appKeyUrl, shellCopy), cache.put(appSlashUrl, slashCopy)])
+              );
+            }
+            return networkRes;
+          })
+          .catch(async () => {
+            const cache = await caches.open(CACHE_NAME);
+            const appShellCached =
+              (await cache.match(APP_SHELL_CACHE_KEY, { ignoreVary: true, ignoreSearch: true })) ||
+              (await cache.match('/app/', { ignoreVary: true, ignoreSearch: true }));
+            if (appShellCached) return appShellCached;
+            return new Response(
+              '<!doctype html><html lang="ko"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><body style="background:#ffffff;color:#1d1d1f;font-family:-apple-system,BlinkMacSystemFont,system-ui,sans-serif;display:grid;place-items:center;min-height:100vh;margin:0;padding:24px"><div style="max-width:340px;text-align:center"><h1 style="font-size:20px;margin:0 0 8px">오프라인 상태예요</h1><p style="font-size:14px;color:#58585d;margin:0">네트워크에 다시 연결한 뒤 화면을 새로고침해 주세요.</p></div></body></html>',
+              { status: 503, headers: { 'Content-Type': 'text/html; charset=utf-8' } }
+            );
+          })
+      );
+      return;
+    }
+
     event.respondWith(
       fetch(request)
         .then((networkRes) => {
@@ -130,13 +186,16 @@ self.addEventListener('fetch', (event) => {
         .catch(async () => {
           const cache = await caches.open(CACHE_NAME);
           const exact =
-            (await cache.match(request, { ignoreVary: true })) ||
-            (await cache.match(url.href, { ignoreVary: true }));
+            (await cache.match(request, { ignoreVary: true, ignoreSearch: true })) ||
+            (await cache.match(url.href, { ignoreVary: true, ignoreSearch: true }));
           if (exact) return exact;
           const fallback =
-            (await cache.match(self.registration.scope + 'minigame/', { ignoreVary: true })) ||
-            (await cache.match('/minigame/', { ignoreVary: true })) ||
-            (await cache.match('/minigame', { ignoreVary: true }));
+            (await cache.match(self.registration.scope + 'minigame/', {
+              ignoreVary: true,
+              ignoreSearch: true,
+            })) ||
+            (await cache.match('/minigame/', { ignoreVary: true, ignoreSearch: true })) ||
+            (await cache.match('/minigame', { ignoreVary: true, ignoreSearch: true }));
           if (fallback) return fallback;
           return new Response(
             '<!doctype html><html><body style="background:#070510;color:#fff;font-family:system-ui;display:grid;place-items:center;min-height:100vh;margin:0"><div style="text-align:center"><h1>Offline</h1><p>Reconnect briefly to cache the 3D Apple Box minigame.</p></div></body></html>',
@@ -150,6 +209,8 @@ self.addEventListener('fetch', (event) => {
   if (
     url.pathname.startsWith('/assets/') ||
     url.pathname.includes('/assets/') ||
+    url.pathname.startsWith('/icons/') ||
+    url.pathname.includes('/icons/') ||
     url.pathname.endsWith('/icon.svg') ||
     url.pathname.endsWith('.webmanifest')
   ) {

@@ -115,7 +115,12 @@ export function buildClosetInviteEmailPayload({
 </html>`;
 
   return {
-    from: fromEmail || process.env.CLOSET_INVITE_FROM_EMAIL || process.env.NEWSLETTER_FROM_EMAIL || DEFAULT_FROM_EMAIL,
+    from:
+      fromEmail ||
+      process.env.CLOSET_INVITE_FROM_EMAIL ||
+      process.env.RESEND_FROM_EMAIL ||
+      process.env.NEWSLETTER_FROM_EMAIL ||
+      DEFAULT_FROM_EMAIL,
     to: [inviteeEmail],
     reply_to: replyToEmail || DEFAULT_REPLY_TO,
     subject,

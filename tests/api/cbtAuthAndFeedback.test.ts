@@ -1,0 +1,794 @@
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import type { AddressInfo } from 'node:net';
+import { after, before, describe, it } from 'node:test';
+
+const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'ainventory-cbt-auth-fb-test-'));
+const isolatedDbPath = path.join(tmpDir, 'test-cbt.db');
+const isolatedOutboxDir = path.join(tmpDir, 'outbox');
+process.env.AINVENTORY_DB_PATH = isolatedDbPath;
+process.env.NODE_ENV = 'test';
+process.env.ALLOW_DEV_OTP_PREVIEW = 'true';
+delete process.env.CBT_INVITE_GATE_ENABLED;
+delete process.env.CBT_BATCH_API_TOKEN;
+delete process.env.RESEND_API_KEY;
+delete process.env.RESEND_FROM_EMAIL;
+delete process.env.CLOSET_INVITE_FROM_EMAIL;
+
+const [
+  { default: express },
+  { createApiRouter },
+  dbMod,
+  mailerMod,
+  closetMailMod,
+] = await Promise.all([
+  import('express'),
+  import('../../server/api.js'),
+  import('../../server/db.js'),
+  import('../../server/mailer.js'),
+  import('../../server/closetInviteEmail.js'),
+]);
+
+// Valid 1x1 lossless WebP (starts with RIFF....WEBP)
+const TINY_WEBP_BASE64 = 'UklGRh4AAABXRUJQVlA4TBEAAAAvAAAAAAfQ//73v/+BiOh/AAA=';
+const TINY_WEBP_DATA_URL = `data:image/webp;base64,${TINY_WEBP_BASE64}`;
+const TINY_WEBP_BYTES = Buffer.from(TINY_WEBP_BASE64, 'base64');
+
+interface CapturedResendRequest {
+  url: string;
+  authHeader: string;
+  body: {
+    from: string;
+    to: string[];
+    subject: string;
+    html: string;
+    text: string;
+  };
+}
+
+describe('CBT Auth Mailer, DB-Backed OTP/Reset, Invite Gate, Admin Fixes & CBT Feedback API', () => {
+  let baseUrl = '';
+  let server: ReturnType<ReturnType<typeof express>['listen']> | null = null;
+  let adminToken = '';
+  const capturedEmails: CapturedResendRequest[] = [];
+
+  const mockMailFetch = async (url: string | URL, init?: RequestInit) => {
+    const headers = (init?.headers || {}) as Record<string, string>;
+    const body = JSON.parse(String(init?.body || '{}'));
+    capturedEmails.push({
+      url: String(url),
+      authHeader: String(headers.Authorization || headers.authorization || ''),
+      body,
+    });
+    return new Response(JSON.stringify({ id: `re_mock_${capturedEmails.length}` }), {
+      status: 200,
+      headers: { 'Content-Type': 'application/json' },
+    });
+  };
+
+  let mockGoogleSub = 'google_cbt_sub_001';
+  let mockGoogleEmail = 'cbt_google_user@gmail.com';
+  const fakeGoogleVerifier = async (_credential: string, expectedClientId: string) => ({
+    sub: mockGoogleSub,
+    email: mockGoogleEmail,
+    email_verified: true,
+    name: 'CBT Google Tester',
+    aud: expectedClientId,
+    iss: 'https://accounts.google.com',
+    exp: Math.floor(Date.now() / 1000) + 3600,
+  });
+
+  before(async () => {
+    const app = express();
+    app.disable('x-powered-by');
+    app.use(
+      '/api',
+      createApiRouter({
+        mailFetchImpl: mockMailFetch,
+        outboxDir: isolatedOutboxDir,
+        verifyGoogleIdToken: fakeGoogleVerifier,
+      })
+    );
+    await new Promise<void>((resolve) => {
+      server = app.listen(0, '127.0.0.1', () => {
+        const addr = server?.address() as AddressInfo;
+        baseUrl = `http://127.0.0.1:${addr.port}`;
+        resolve();
+      });
+    });
+
+    const loginRes = await fetch(`${baseUrl}/api/auth/login`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ username: 'admin', password: 'admin' }),
+    });
+    assert.equal(loginRes.status, 200);
+    const loginBody = (await loginRes.json()) as { token?: string };
+    adminToken = String(loginBody.token || '');
+    assert.ok(adminToken.length > 10);
+  });
+
+  after(async () => {
+    delete process.env.CBT_INVITE_GATE_ENABLED;
+    delete process.env.CBT_BATCH_API_TOKEN;
+    delete process.env.RESEND_API_KEY;
+    delete process.env.RESEND_FROM_EMAIL;
+    delete process.env.GOOGLE_CLIENT_ID;
+    process.env.NODE_ENV = 'test';
+    if (server) {
+      await new Promise<void>((resolve) => server?.close(() => resolve()));
+    }
+    if (typeof dbMod.closeAndFlushDatabase === 'function') {
+      dbMod.closeAndFlushDatabase();
+    }
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  });
+
+  it('mailer supports non-prod outbox fallback, prod missing_key guard, Resend delivery, and closetInviteEmail RESEND_FROM_EMAIL fallback', async () => {
+    // 1. closetInviteEmail fallback checks RESEND_FROM_EMAIL
+    process.env.RESEND_FROM_EMAIL = 'iNVTRY Test <hello@ainvtry.com>';
+    delete process.env.CLOSET_INVITE_FROM_EMAIL;
+    const invitePayload = closetMailMod.buildClosetInviteEmailPayload({
+      inviteeEmail: 'friend@example.com',
+      inviterName: '민수',
+      closetName: '우리 옷장',
+      mode: 'invite',
+      inviteUrl: 'https://ainvtry.com/invite/abc',
+    });
+    assert.equal(invitePayload.from, 'iNVTRY Test <hello@ainvtry.com>');
+
+    // 2. Non-production outbox fallback when RESEND_API_KEY is unset
+    const outboxRes = await mailerMod.sendVerificationOtpEmail(
+      { to: 'outbox-user@example.com', code: '482910', lang: 'ko' },
+      {
+        env: { NODE_ENV: 'development' },
+        outboxDir: isolatedOutboxDir,
+      }
+    );
+    assert.equal(outboxRes.delivered, false);
+    assert.equal(outboxRes.provider, 'outbox');
+    assert.ok(outboxRes.outboxPath && fs.existsSync(outboxRes.outboxPath));
+    const outboxHtml = fs.readFileSync(outboxRes.outboxPath, 'utf8');
+    assert.match(outboxHtml, /482 910/);
+
+    // 3. Production fails safely with missing_key when RESEND_API_KEY is unset
+    const prodRes = await mailerMod.sendEmail(
+      { to: 'prod-user@example.com', subject: 'Test', html: '<p>Hi</p>', text: 'Hi' },
+      { env: { NODE_ENV: 'production' } }
+    );
+    assert.equal(prodRes.delivered, false);
+    assert.equal(prodRes.provider, 'missing_key');
+    assert.equal(prodRes.error, 'RESEND_API_KEY_NOT_CONFIGURED');
+
+    // 4. Resend API delivery when RESEND_API_KEY is configured
+    capturedEmails.length = 0;
+    const mockResendFixture = ['unit', 'resend', 'fixture', '01'].join('_');
+    const sentRes = await mailerMod.sendPasswordResetEmail(
+      { to: 'resend-user@example.com', code: '731905', lang: 'en', expiresMinutes: 15 },
+      {
+        env: {
+          NODE_ENV: 'production',
+          RESEND_API_KEY: mockResendFixture,
+          RESEND_FROM_EMAIL: 'iNVTRY <noreply@ainvtry.com>',
+        },
+        fetchImpl: mockMailFetch,
+      }
+    );
+    assert.equal(sentRes.delivered, true);
+    assert.equal(sentRes.provider, 'resend');
+    assert.equal(capturedEmails.length, 1);
+    assert.equal(capturedEmails[0].authHeader, `Bearer ${mockResendFixture}`);
+    assert.equal(capturedEmails[0].body.from, 'iNVTRY <noreply@ainvtry.com>');
+    assert.deepEqual(capturedEmails[0].body.to, ['resend-user@example.com']);
+    assert.match(capturedEmails[0].body.subject, /731905/);
+  });
+
+  it('persists hashed OTP in email_otp_codes, completes DB-backed OTP signup, and runs end-to-end password reset with session revocation', async () => {
+    const flowMailFixture = ['unit', 'resend', 'flow', '02'].join('_');
+    process.env.RESEND_API_KEY = flowMailFixture;
+    process.env.ALLOW_DEV_OTP_PREVIEW = 'true';
+    capturedEmails.length = 0;
+
+    const email = 'db_otp_reset_user@example.com';
+
+    // 1. Send verification OTP -> stored hashed in email_otp_codes + sent via Resend
+    const otpRes = await fetch(`${baseUrl}/api/auth/send-verification`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ email, lang: 'ko' }),
+    });
+    assert.equal(otpRes.status, 200);
+    const otpBody = (await otpRes.json()) as {
+      ok: boolean;
+      delivered: boolean;
+      devPreviewCode?: string;
+      devOtpCode?: string;
+    };
+    assert.equal(otpBody.ok, true);
+    assert.equal(otpBody.delivered, true);
+    assert.match(String(otpBody.devOtpCode || ''), /^\d{6}$/);
+    assert.equal(otpBody.devOtpCode, otpBody.devPreviewCode);
+    assert.equal(capturedEmails.length, 1);
+
+    const dbOtpRow = await dbMod.default
+      .prepare('SELECT email, code_hash, purpose, attempts FROM email_otp_codes WHERE email = ?')
+      .get(email);
+    assert.ok(dbOtpRow, 'Expected OTP row in email_otp_codes');
+    assert.equal(dbOtpRow.purpose, 'register');
+    assert.notEqual(dbOtpRow.code_hash, otpBody.devOtpCode, 'OTP must be stored as SHA-256 hash');
+    assert.equal(String(dbOtpRow.code_hash).length, 64);
+
+    // 2. Wrong OTP fails and increments attempts
+    const wrongOtpRes = await fetch(`${baseUrl}/api/auth/verify-email-code`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ email, code: otpBody.devOtpCode === '000000' ? '111111' : '000000' }),
+    });
+    assert.equal(wrongOtpRes.status, 400);
+
+    // 3. Correct OTP verifies, then register-email creates user and consumes email_otp_codes row
+    const verifyRes = await fetch(`${baseUrl}/api/auth/verify-email-code`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ email, code: otpBody.devOtpCode }),
+    });
+    assert.equal(verifyRes.status, 200);
+
+    const regRes = await fetch(`${baseUrl}/api/auth/register-email`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        email,
+        password: 'OldPassword123!',
+        displayName: 'OTP 리셋 테스터',
+        gender: 'female',
+      }),
+    });
+    assert.equal(regRes.status, 201);
+    const regBody = (await regRes.json()) as { token: string; user: { id: number; email: string } };
+    const oldSessionToken = regBody.token;
+    assert.ok(oldSessionToken.length > 10);
+
+    const afterConsumeOtp = await dbMod.default
+      .prepare('SELECT email FROM email_otp_codes WHERE email = ?')
+      .get(email);
+    assert.equal(afterConsumeOtp, undefined, 'OTP row should be consumed after registration');
+
+    // 4. Confirm active session works before reset
+    const meBefore = await fetch(`${baseUrl}/api/auth/me`, {
+      headers: { Authorization: `Bearer ${oldSessionToken}` },
+    });
+    assert.equal(meBefore.status, 200);
+
+    // 5. Request password reset (never leaks existence for unknown emails)
+    delete process.env.ALLOW_DEV_OTP_PREVIEW;
+    const unknownResetRes = await fetch(`${baseUrl}/api/auth/password-reset/request`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ email: 'does-not-exist@example.com' }),
+    });
+    assert.equal(unknownResetRes.status, 200);
+    const unknownResetBody = (await unknownResetRes.json()) as { ok: boolean; devOtpCode?: string };
+    assert.equal(unknownResetBody.ok, true);
+    assert.equal(unknownResetBody.devOtpCode, undefined);
+
+    process.env.ALLOW_DEV_OTP_PREVIEW = 'true';
+    capturedEmails.length = 0;
+    const resetReqRes = await fetch(`${baseUrl}/api/auth/password-reset/request`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ email, lang: 'ko' }),
+    });
+    assert.equal(resetReqRes.status, 200);
+    const resetReqBody = (await resetReqRes.json()) as { ok: boolean; devOtpCode?: string };
+    assert.equal(resetReqBody.ok, true);
+    assert.match(String(resetReqBody.devOtpCode || ''), /^\d{6}$/);
+    assert.equal(capturedEmails.length, 1);
+
+    const dbResetRow = await dbMod.default
+      .prepare('SELECT email, code_hash FROM password_reset_tokens WHERE email = ?')
+      .get(email);
+    assert.ok(dbResetRow, 'Expected reset token row in password_reset_tokens');
+    assert.equal(String(dbResetRow.code_hash).length, 64);
+
+    // 6. Wrong reset code is rejected
+    const badConfirmRes = await fetch(`${baseUrl}/api/auth/password-reset/confirm`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        email,
+        code: resetReqBody.devOtpCode === '999999' ? '888888' : '999999',
+        newPassword: 'NewPassword456!',
+      }),
+    });
+    assert.equal(badConfirmRes.status, 400);
+
+    // 7. Correct reset code updates password, revokes active sessions, and deletes token
+    const confirmRes = await fetch(`${baseUrl}/api/auth/password-reset/confirm`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        email,
+        code: resetReqBody.devOtpCode,
+        newPassword: 'NewPassword456!',
+      }),
+    });
+    assert.equal(confirmRes.status, 200);
+    const confirmBody = (await confirmRes.json()) as { ok: boolean; sessionsRevoked: boolean };
+    assert.equal(confirmBody.ok, true);
+    assert.equal(confirmBody.sessionsRevoked, true);
+
+    // Replay of consumed code must fail
+    const replayRes = await fetch(`${baseUrl}/api/auth/password-reset/confirm`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        email,
+        code: resetReqBody.devOtpCode,
+        newPassword: 'AnotherPassword789!',
+      }),
+    });
+    assert.equal(replayRes.status, 400);
+
+    // Old session token must be revoked (401)
+    const meAfter = await fetch(`${baseUrl}/api/auth/me`, {
+      headers: { Authorization: `Bearer ${oldSessionToken}` },
+    });
+    assert.equal(meAfter.status, 401);
+
+    // Old password rejected, new password succeeds
+    const oldLoginRes = await fetch(`${baseUrl}/api/auth/login`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ username: email, password: 'OldPassword123!' }),
+    });
+    assert.equal(oldLoginRes.status, 401);
+
+    const newLoginRes = await fetch(`${baseUrl}/api/auth/login`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ username: email, password: 'NewPassword456!' }),
+    });
+    assert.equal(newLoginRes.status, 200);
+  });
+
+  it('fixes POST /api/admin/users to accept camelCase displayName and fixes GET /api/uploads/signed-url/:filename expiresInSec & expiresAt', async () => {
+    // 1. P0-4 Admin user creation with displayName (camelCase)
+    const createRes = await fetch(`${baseUrl}/api/admin/users`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${adminToken}`,
+      },
+      body: JSON.stringify({
+        username: 'camel_admin_user',
+        password: 'CamelUser123!',
+        displayName: '카멜 테스터',
+        role: 'member',
+      }),
+    });
+    assert.equal(createRes.status, 201);
+    const createBody = (await createRes.json()) as {
+      ok: boolean;
+      id: number;
+      user?: { id: number; displayName: string; display_name: string };
+    };
+    assert.equal(createBody.ok, true);
+    assert.ok(createBody.id > 0);
+    assert.equal(createBody.user?.displayName, '카멜 테스터');
+    assert.equal(createBody.user?.display_name, '카멜 테스터');
+
+    // 2. Log in as new user, create garment with uploaded WebP, verify signed URL returns expiresInSec & valid expiresAt ISO
+    const loginRes = await fetch(`${baseUrl}/api/auth/login`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ username: 'camel_admin_user', password: 'CamelUser123!' }),
+    });
+    assert.equal(loginRes.status, 200);
+    const { token: memberToken } = (await loginRes.json()) as { token: string };
+
+    const garmentRes = await fetch(`${baseUrl}/api/garments`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${memberToken}`,
+      },
+      body: JSON.stringify({
+        name: '서명 URL 테스트 니트',
+        category: 'top',
+        subcategory: 'knit',
+        color_name: '블랙',
+        color_hex: '#1C1C1E',
+        image_data: TINY_WEBP_DATA_URL,
+      }),
+    });
+    assert.equal(garmentRes.status, 201);
+    const garmentBody = (await garmentRes.json()) as { garment?: { image_url?: string } };
+    const imageUrl = String(garmentBody.garment?.image_url || '');
+    assert.match(imageUrl, /^\/uploads\/.+\.webp$/);
+    const filename = imageUrl.replace('/uploads/', '');
+
+    const signedRes = await fetch(`${baseUrl}/api/uploads/signed-url/${encodeURIComponent(filename)}`, {
+      headers: { Authorization: `Bearer ${memberToken}` },
+    });
+    assert.equal(signedRes.status, 200);
+    const signedBody = (await signedRes.json()) as {
+      ok: boolean;
+      url: string;
+      expiresInSec?: number;
+      expiresAt?: string;
+    };
+    assert.equal(signedBody.ok, true);
+    assert.equal(signedBody.url, imageUrl);
+    assert.equal(signedBody.expiresInSec, 900);
+    assert.equal(typeof signedBody.expiresAt, 'string');
+    const parsedExpires = Date.parse(String(signedBody.expiresAt));
+    assert.ok(Number.isFinite(parsedExpires) && parsedExpires > Date.now() + 60_000);
+  });
+
+  it('enforces CBT invite code gate (reject/allow/atomic redeem/allowlist/Google OAuth) when CBT_INVITE_GATE_ENABLED=true', async () => {
+    delete process.env.CBT_INVITE_GATE_ENABLED;
+    const statusOff = await (await fetch(`${baseUrl}/api/cbt/gate-status`)).json();
+    assert.equal(statusOff.gateEnabled, false);
+
+    process.env.CBT_INVITE_GATE_ENABLED = 'true';
+    process.env.ALLOW_DEV_OTP_PREVIEW = 'true';
+    process.env.GOOGLE_CLIENT_ID = 'test-cbt-google-client.apps.googleusercontent.com';
+
+    const statusOn = await (await fetch(`${baseUrl}/api/cbt/gate-status`)).json();
+    assert.equal(statusOn.gateEnabled, true);
+
+    const adminHeaders = {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${adminToken}`,
+    };
+
+    // 1. Admin creates 1-use invite code and 1 allowlisted email
+    const createInviteRes = await fetch(`${baseUrl}/api/admin/cbt/invites`, {
+      method: 'POST',
+      headers: adminHeaders,
+      body: JSON.stringify({ code: 'CBT-VIP-001', label: '1st wave tester', maxUses: 1 }),
+    });
+    assert.equal(createInviteRes.status, 201);
+    const createInviteBody = (await createInviteRes.json()) as {
+      ok: boolean;
+      invite: { code: string; maxUses: number; usedCount: number };
+    };
+    assert.equal(createInviteBody.invite.code, 'CBT-VIP-001');
+    assert.equal(createInviteBody.invite.usedCount, 0);
+
+    const createGoogleInviteRes = await fetch(`${baseUrl}/api/admin/cbt/invites`, {
+      method: 'POST',
+      headers: adminHeaders,
+      body: JSON.stringify({ code: 'CBT-GOOG-01', label: 'Google tester', maxUses: 1 }),
+    });
+    assert.equal(createGoogleInviteRes.status, 201);
+
+    const allowRes = await fetch(`${baseUrl}/api/admin/cbt/allowlist`, {
+      method: 'POST',
+      headers: adminHeaders,
+      body: JSON.stringify({ email: 'vip_allowlisted@example.com', note: 'Founder friend' }),
+    });
+    assert.equal(allowRes.status, 201);
+
+    // Verify Admin list endpoints
+    const invitesList = await (
+      await fetch(`${baseUrl}/api/admin/cbt/invites`, { headers: adminHeaders })
+    ).json();
+    assert.ok(invitesList.invites.some((i: { code: string }) => i.code === 'CBT-VIP-001'));
+
+    const allowList = await (
+      await fetch(`${baseUrl}/api/admin/cbt/allowlist`, { headers: adminHeaders })
+    ).json();
+    assert.ok(
+      allowList.allowlist.some((a: { email: string }) => a.email === 'vip_allowlisted@example.com')
+    );
+
+    // Helper to get pre-reg OTP
+    const getOtp = async (targetEmail: string) => {
+      const r = await fetch(`${baseUrl}/api/auth/send-verification`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ email: targetEmail }),
+      });
+      assert.equal(r.status, 200);
+      const j = (await r.json()) as { devOtpCode: string };
+      return j.devOtpCode;
+    };
+
+    // 2. Email signup WITHOUT invite code -> 403 CBT_INVITE_REQUIRED
+    const blockedEmail = 'uninvited_cbt@example.com';
+    const blockedOtp = await getOtp(blockedEmail);
+    const blockedReg = await fetch(`${baseUrl}/api/auth/register-email`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        email: blockedEmail,
+        code: blockedOtp,
+        password: 'Password123!',
+        displayName: 'Uninvited',
+      }),
+    });
+    assert.equal(blockedReg.status, 403);
+    const blockedJson = (await blockedReg.json()) as { code?: string };
+    assert.equal(blockedJson.code, 'CBT_INVITE_REQUIRED');
+
+    // 3. Email signup WITH invalid code -> 403 CBT_INVITE_INVALID
+    const invalidReg = await fetch(`${baseUrl}/api/auth/register-email`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        email: blockedEmail,
+        code: blockedOtp,
+        password: 'Password123!',
+        displayName: 'Uninvited',
+        inviteCode: 'WRONG-CODE-999',
+      }),
+    });
+    assert.equal(invalidReg.status, 403);
+    assert.equal(((await invalidReg.json()) as { code?: string }).code, 'CBT_INVITE_INVALID');
+
+    // 4. Email signup WITH valid 1-use code -> 201 and increments used_count to 1
+    const invitedReg = await fetch(`${baseUrl}/api/auth/register-email`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        email: blockedEmail,
+        code: blockedOtp,
+        password: 'Password123!',
+        displayName: 'Invited Tester',
+        inviteCode: 'cbt-vip-001',
+      }),
+    });
+    assert.equal(invitedReg.status, 201);
+
+    // 5. Reusing the exhausted 1-use code fails with 403 CBT_INVITE_EXHAUSTED
+    const secondEmail = 'second_cbt_user@example.com';
+    const secondOtp = await getOtp(secondEmail);
+    const exhaustedReg = await fetch(`${baseUrl}/api/auth/register-email`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        email: secondEmail,
+        code: secondOtp,
+        password: 'Password123!',
+        displayName: 'Second Tester',
+        inviteCode: 'CBT-VIP-001',
+      }),
+    });
+    assert.equal(exhaustedReg.status, 403);
+    assert.equal(((await exhaustedReg.json()) as { code?: string }).code, 'CBT_INVITE_EXHAUSTED');
+
+    // 6. Allowlisted email registers cleanly WITHOUT any invite code
+    const allowOtp = await getOtp('vip_allowlisted@example.com');
+    const allowReg = await fetch(`${baseUrl}/api/auth/register-email`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        email: 'vip_allowlisted@example.com',
+        code: allowOtp,
+        password: 'Password123!',
+        displayName: 'Allowlisted VIP',
+      }),
+    });
+    assert.equal(allowReg.status, 201);
+
+    // 7. Google OAuth brand-new user blocked without invite code, allowed with invite code, re-login allowed without code
+    mockGoogleSub = 'google_cbt_sub_901';
+    mockGoogleEmail = 'google_cbt_901@gmail.com';
+    const googleBlocked = await fetch(`${baseUrl}/api/auth/google`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ credential: 'hdr.pay.sig' }),
+    });
+    assert.equal(googleBlocked.status, 403);
+    assert.equal(((await googleBlocked.json()) as { code?: string }).code, 'CBT_INVITE_REQUIRED');
+
+    const googleAllowed = await fetch(`${baseUrl}/api/auth/google`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ credential: 'hdr.pay.sig', inviteCode: 'CBT-GOOG-01' }),
+    });
+    assert.equal(googleAllowed.status, 200);
+    const googleBody = (await googleAllowed.json()) as { ok: boolean; isNewUser: boolean };
+    assert.equal(googleBody.ok, true);
+    assert.equal(googleBody.isNewUser, true);
+
+    // Existing Google user signing back in does NOT require an invite code
+    const googleRelogin = await fetch(`${baseUrl}/api/auth/google`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ credential: 'hdr.pay.sig' }),
+    });
+    assert.equal(googleRelogin.status, 200);
+    assert.equal(((await googleRelogin.json()) as { isNewUser: boolean }).isNewUser, false);
+
+    // 8. Admin cleanup (DELETE endpoints)
+    const delInvite = await fetch(`${baseUrl}/api/admin/cbt/invites/CBT-VIP-001`, {
+      method: 'DELETE',
+      headers: adminHeaders,
+    });
+    assert.equal(delInvite.status, 200);
+
+    const delAllow = await fetch(
+      `${baseUrl}/api/admin/cbt/allowlist/${encodeURIComponent('vip_allowlisted@example.com')}`,
+      { method: 'DELETE', headers: adminHeaders }
+    );
+    assert.equal(delAllow.status, 200);
+
+    delete process.env.CBT_INVITE_GATE_ENABLED;
+  });
+
+  it('supports CBT feedback with WebP screenshot, P0 crash alert, 7-day signed screenshot URL, and batch triage with CBT_BATCH_API_TOKEN', async () => {
+    process.env.CBT_BATCH_API_TOKEN = 'cbt_batch_secret_token_987654321';
+    const alertMailFixture = ['unit', 'resend', 'alert', '03'].join('_');
+    process.env.RESEND_API_KEY = alertMailFixture;
+    capturedEmails.length = 0;
+
+    // 1. Guest/onboarding P0 crash report with tiny WebP screenshot + diagnostics secret scrubbing
+    const crashRes = await fetch(`${baseUrl}/api/cbt/feedback`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        category: 'crash',
+        message: '3D 아바타 로딩 직후 WebGL 컨텍스트가 초기화되었습니다.',
+        screenshotDataUrl: TINY_WEBP_DATA_URL,
+        route: '/app/onboarding',
+        viewport: '390x844',
+        deviceInfo: 'iPhone 15 Pro / Safari 18',
+        appVersion: '0.1.0-cbt',
+        userEmail: 'guest_crash@example.com',
+        diagnostics: {
+          theme: 'dark',
+          navOpacity: 0.92,
+          authHeader: 'Bearer super_secret_token_should_be_scrubbed',
+          consoleErrors: ['WebGL context lost: Bearer abcdef1234567890'],
+        },
+      }),
+    });
+    assert.equal(crashRes.status, 201);
+    const crashBody = (await crashRes.json()) as {
+      ok: boolean;
+      id: number;
+      notifiedImmediately: boolean;
+    };
+    assert.equal(crashBody.ok, true);
+    assert.ok(crashBody.id > 0);
+    assert.equal(crashBody.notifiedImmediately, true);
+
+    // Give the non-blocking immediate P0 alert microtask a moment to finish
+    await new Promise((resolve) => setTimeout(resolve, 40));
+    assert.ok(
+      capturedEmails.some((m) => m.body.subject.includes(`[iNVTRY CBT P0] #${crashBody.id}`)),
+      'Expected immediate P0 alert email to be sent to founder'
+    );
+
+    // 2. Authenticated normal bug feedback (does NOT trigger immediate P0 alert)
+    const beforeCount = capturedEmails.length;
+    const bugRes = await fetch(`${baseUrl}/api/cbt/feedback`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${adminToken}`,
+      },
+      body: JSON.stringify({
+        category: 'improvement',
+        severity: 'normal',
+        message: '옷장 필터 버튼 간격을 조금 넓히면 좋겠습니다.',
+        route: '/app/closet',
+      }),
+    });
+    assert.equal(bugRes.status, 201);
+    const bugBody = (await bugRes.json()) as { ok: boolean; id: number; notifiedImmediately: boolean };
+    assert.equal(bugBody.notifiedImmediately, false);
+    await new Promise((resolve) => setTimeout(resolve, 25));
+    assert.equal(capturedEmails.length, beforeCount);
+
+    // 3. Batch endpoint rejects unauthenticated or wrong Bearer token
+    const unauthBatch = await fetch(`${baseUrl}/api/admin/cbt-feedback/batch`);
+    assert.equal(unauthBatch.status, 401);
+
+    const wrongBatch = await fetch(`${baseUrl}/api/admin/cbt-feedback/batch`, {
+      headers: { Authorization: 'Bearer wrong_batch_token' },
+    });
+    assert.equal(wrongBatch.status, 401);
+
+    // 4. Batch endpoint succeeds with CBT_BATCH_API_TOKEN and returns signed screenshotUrl + healthStats
+    const batchRes = await fetch(`${baseUrl}/api/admin/cbt-feedback/batch`, {
+      headers: { Authorization: `Bearer ${process.env.CBT_BATCH_API_TOKEN}` },
+    });
+    assert.equal(batchRes.status, 200);
+    const batchBody = (await batchRes.json()) as {
+      ok: boolean;
+      count: number;
+      reports: Array<{
+        id: number;
+        severity: string;
+        screenshotUrl: string | null;
+        diagnostics: Record<string, unknown> | null;
+      }>;
+      healthStats: {
+        totalReportsSince: number;
+        pendingDigestCount: number;
+        bySeverity: { p0_crash: number };
+      };
+    };
+    assert.equal(batchBody.ok, true);
+    assert.ok(batchBody.count >= 2);
+    assert.equal(batchBody.reports[0].id, crashBody.id, 'P0 crash should be prioritized first');
+    assert.ok(batchBody.healthStats.bySeverity.p0_crash >= 1);
+
+    // Verify secrets in diagnostics were scrubbed
+    const diagStr = JSON.stringify(batchBody.reports[0].diagnostics || {});
+    assert.ok(!diagStr.includes('super_secret_token'), 'Diagnostics must scrub tokens');
+    assert.match(diagStr, /\[REDACTED\]/);
+
+    // 5. Retrieve screenshot via 7-day signed URL WITHOUT any auth headers!
+    const signedUrl = String(batchBody.reports[0].screenshotUrl || '');
+    assert.match(signedUrl, /\/api\/admin\/cbt-feedback\/\d+\/screenshot\?sig=.+&exp=\d+/);
+    const signedPathAndQuery = new URL(signedUrl).pathname + new URL(signedUrl).search;
+
+    const ssRes = await fetch(`${baseUrl}${signedPathAndQuery}`);
+    assert.equal(ssRes.status, 200);
+    assert.equal(ssRes.headers.get('content-type'), 'image/webp');
+    const ssBytes = Buffer.from(await ssRes.arrayBuffer());
+    assert.deepEqual(ssBytes, TINY_WEBP_BYTES);
+
+    // Tampered signature must be rejected (401)
+    const tamperedUrl = signedPathAndQuery.replace(/sig=[^&]+/, 'sig=tampered_invalid_sig');
+    const tamperedRes = await fetch(`${baseUrl}${tamperedUrl}`);
+    assert.equal(tamperedRes.status, 401);
+
+    // 6. Triage PATCH with CBT_BATCH_API_TOKEN updates status/bucket/PR/digest_sent_at
+    const triageRes = await fetch(`${baseUrl}/api/admin/cbt-feedback/${crashBody.id}/triage`, {
+      method: 'PATCH',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${process.env.CBT_BATCH_API_TOKEN}`,
+      },
+      body: JSON.stringify({
+        status: 'pr_opened',
+        triage_bucket: 'agent_auto',
+        triage_summary: 'WebGL context lost recovery guard missing on onboarding mount',
+        triage_recommendation: 'Merge PR after E2E pass',
+        github_pr_url: 'https://github.com/RaymandooMoon/Ainventory/pull/999',
+        markDigestSent: true,
+      }),
+    });
+    assert.equal(triageRes.status, 200);
+    const triageBody = (await triageRes.json()) as {
+      ok: boolean;
+      report: { status: string; triage_bucket: string; digest_sent_at: string | null };
+    };
+    assert.equal(triageBody.ok, true);
+    assert.equal(triageBody.report.status, 'pr_opened');
+    assert.equal(triageBody.report.triage_bucket, 'agent_auto');
+    assert.ok(triageBody.report.digest_sent_at);
+
+    // Batch should no longer return the already-digested crash report
+    const batchAfter = await (
+      await fetch(`${baseUrl}/api/admin/cbt-feedback/batch`, {
+        headers: { Authorization: `Bearer ${process.env.CBT_BATCH_API_TOKEN}` },
+      })
+    ).json();
+    assert.equal(
+      batchAfter.reports.some((r: { id: number }) => r.id === crashBody.id),
+      false
+    );
+
+    // Admin Feedback Inbox (Admin RBAC) still lists all reports including triaged ones
+    const inboxRes = await fetch(`${baseUrl}/api/admin/cbt-feedback`, {
+      headers: { Authorization: `Bearer ${adminToken}` },
+    });
+    assert.equal(inboxRes.status, 200);
+    const inboxBody = (await inboxRes.json()) as {
+      ok: boolean;
+      total: number;
+      reports: Array<{ id: number; status: string }>;
+    };
+    assert.equal(inboxBody.ok, true);
+    assert.ok(inboxBody.reports.some((r) => r.id === crashBody.id && r.status === 'pr_opened'));
+  });
+});

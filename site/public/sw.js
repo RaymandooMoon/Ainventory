@@ -1,20 +1,27 @@
 /**
- * Ainvtry Offline-First Minigame Service Worker (`sw.js`)
+ * Ainvtry Offline-First App Shell & Minigame Service Worker (`site/public/sw.js`)
  * ---------------------------------------------------------------------------
- * Enables Chrome Dino / Edge Surf style offline play for `/minigame` (3D Apple Box):
- * - Silently pre-caches `/minigame/` HTML and its referenced JS/CSS chunks on install & warm.
- * - Uses Network-First for HTML navigations (always fresh when online, cached offline).
- * - Uses Cache-First for immutable `/assets/*` bundles & icons.
- * - Strictly bypasses `/api/*`, `/app`, `/app/*`, `/ir`, `/ir/*`, and `/uploads/*` to preserve security & freshness.
+ * - Provides Network-First `/app` SPA shell caching with offline HTML fallback.
+ * - Preserves Chrome Dino / Edge Surf style offline play for `/minigame` (3D Apple Box).
+ * - Uses Cache-First for immutable `/assets/*`, `/icons/*`, and manifest assets.
+ * - Strictly bypasses `/api/*`, `/ir/*`, and `/uploads/*` to preserve security & freshness.
  */
 
-const CACHE_NAME = 'ainvtry-minigame-offline-v2';
-
-const EXCLUDED_SEGMENTS = ['/api', '/app', '/ir', '/uploads'];
+const CACHE_NAME = 'ainvtry-offline-v3';
+const APP_SHELL_CACHE_KEY = '/app';
+const EXCLUDED_SEGMENTS = ['/api', '/ir', '/uploads'];
 
 function isExcludedPath(pathname) {
   return EXCLUDED_SEGMENTS.some(
     (seg) => pathname === seg || pathname.startsWith(`${seg}/`)
+  );
+}
+
+function isAppNavigationPath(pathname) {
+  return (
+    pathname === '/app' ||
+    pathname === '/app/' ||
+    pathname.startsWith('/app/')
   );
 }
 
@@ -50,21 +57,20 @@ function extractAssetUrlsFromHtml(htmlText, baseUrl) {
   return Array.from(urls);
 }
 
-async function warmMinigameCache(minigamePath = '/minigame/') {
+async function warmHtmlAndAssets(targetPath, aliasPaths = []) {
   try {
     const cache = await caches.open(CACHE_NAME);
-    const targetUrl = new URL(minigamePath, self.location.origin).href;
+    const targetUrl = new URL(targetPath, self.location.origin).href;
     const htmlRes = await fetch(targetUrl, {
       credentials: 'same-origin',
       cache: 'no-cache',
     });
     if (!htmlRes.ok) return;
 
-    const cloneForCache = htmlRes.clone();
-    await cache.put(targetUrl, cloneForCache);
-    // Also alias `/minigame` without trailing slash for offline navigation parity
-    if (targetUrl.endsWith('/minigame/')) {
-      await cache.put(targetUrl.slice(0, -1), htmlRes.clone());
+    await cache.put(targetUrl, htmlRes.clone());
+    for (const alias of aliasPaths) {
+      const aliasUrl = new URL(alias, self.location.origin).href;
+      await cache.put(aliasUrl, htmlRes.clone());
     }
 
     const htmlText = await htmlRes.text();
@@ -82,6 +88,15 @@ async function warmMinigameCache(minigamePath = '/minigame/') {
   }
 }
 
+async function warmMinigameCache(minigamePath = '/minigame/') {
+  const aliases = minigamePath.endsWith('/minigame/') ? [minigamePath.slice(0, -1)] : [];
+  await warmHtmlAndAssets(minigamePath, aliases);
+}
+
+async function warmAppShellCache(appPath = APP_SHELL_CACHE_KEY) {
+  await warmHtmlAndAssets(appPath, ['/app', '/app/']);
+}
+
 self.addEventListener('install', (event) => {
   event.waitUntil(
     warmMinigameCache('/minigame/').then(() => self.skipWaiting())
@@ -95,7 +110,11 @@ self.addEventListener('activate', (event) => {
       .then((keys) =>
         Promise.all(
           keys
-            .filter((k) => k.startsWith('ainvtry-minigame-') && k !== CACHE_NAME)
+            .filter(
+              (k) =>
+                (k.startsWith('ainvtry-minigame-') || k.startsWith('ainvtry-offline-')) &&
+                k !== CACHE_NAME
+            )
             .map((k) => caches.delete(k))
         )
       )
@@ -108,6 +127,9 @@ self.addEventListener('message', (event) => {
   if (data && data.type === 'WARM_MINIGAME') {
     const path = typeof data.minigameUrl === 'string' ? data.minigameUrl : '/minigame/';
     event.waitUntil(warmMinigameCache(path));
+  } else if (data && data.type === 'WARM_APP_SHELL') {
+    const path = typeof data.appUrl === 'string' ? data.appUrl : APP_SHELL_CACHE_KEY;
+    event.waitUntil(warmAppShellCache(path));
   }
 });
 
@@ -127,6 +149,36 @@ self.addEventListener('fetch', (event) => {
 
   // 1) Navigation requests: Network-first so online builds stay fresh; fall back to cached shell offline
   if (request.mode === 'navigate') {
+    if (isAppNavigationPath(url.pathname)) {
+      event.respondWith(
+        fetch(request)
+          .then((networkRes) => {
+            if (networkRes.ok && networkRes.status === 200) {
+              const shellCopy = networkRes.clone();
+              const slashCopy = networkRes.clone();
+              const appKeyUrl = new URL(APP_SHELL_CACHE_KEY, self.location.origin).href;
+              const appSlashUrl = new URL('/app/', self.location.origin).href;
+              void caches.open(CACHE_NAME).then((cache) =>
+                Promise.all([cache.put(appKeyUrl, shellCopy), cache.put(appSlashUrl, slashCopy)])
+              );
+            }
+            return networkRes;
+          })
+          .catch(async () => {
+            const cache = await caches.open(CACHE_NAME);
+            const appShellCached =
+              (await cache.match(APP_SHELL_CACHE_KEY, { ignoreVary: true, ignoreSearch: true })) ||
+              (await cache.match('/app/', { ignoreVary: true, ignoreSearch: true }));
+            if (appShellCached) return appShellCached;
+            return new Response(
+              '<!doctype html><html lang="ko"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><body style="background:#ffffff;color:#1d1d1f;font-family:-apple-system,BlinkMacSystemFont,system-ui,sans-serif;display:grid;place-items:center;min-height:100vh;margin:0;padding:24px"><div style="max-width:340px;text-align:center"><h1 style="font-size:20px;margin:0 0 8px">오프라인 상태예요</h1><p style="font-size:14px;color:#58585d;margin:0">네트워크에 다시 연결한 뒤 화면을 새로고침해 주세요.</p></div></body></html>',
+              { status: 503, headers: { 'Content-Type': 'text/html; charset=utf-8' } }
+            );
+          })
+      );
+      return;
+    }
+
     event.respondWith(
       fetch(request)
         .then((networkRes) => {
@@ -155,10 +207,12 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  // 2) Static assets (`/assets/*`, icons, styles): Cache-first with background refresh
+  // 2) Static assets (`/assets/*`, `/icons/*`, icons, manifests): Cache-first with network fallback
   if (
     url.pathname.startsWith('/assets/') ||
     url.pathname.includes('/assets/') ||
+    url.pathname.startsWith('/icons/') ||
+    url.pathname.includes('/icons/') ||
     url.pathname.endsWith('/icon.svg') ||
     url.pathname.endsWith('.webmanifest')
   ) {

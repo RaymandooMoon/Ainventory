@@ -413,8 +413,8 @@ function AddGarmentForm({
         const visionRes = await apiFetch('/garments/vision-analyze', {
           method: 'POST',
           body: JSON.stringify({
-            front_image: frontPreview || null,
-            back_image: backPreview || null,
+            front_image: frontCutout?.cutoutDataUrl || frontPreview || null,
+            back_image: backCutout?.cutoutDataUrl || backPreview || null,
             tag_images: tagPreviews,
             lang,
           }),
@@ -457,7 +457,7 @@ function AddGarmentForm({
     }
   };
 
-  // Start Track A (AI Vision Analysis) + Track B (Sequential Cutout Queue: Front -> Back) + Track C (Web Lookup)
+  // Start Privacy-First On-Device Cutout Queue (Front -> Back) -> AI Vision Analysis -> Web Lookup
   const startAnalysisAndGuidedFlow = () => {
     if (!frontPreview || !backPreview) {
       showToast?.(
@@ -476,57 +476,70 @@ function AddGarmentForm({
     setShowOriginal(false);
     const runId = ++cutoutRunIdRef.current;
 
-    // Track B: Sequential non-blocking background cutout queue (Front priority 1 -> Back priority 2)
-    (async () => {
-      setCutoutStatusFront('processing_local');
-      try {
-        const frontRes = await runOnDeviceMlCutout(frontPreview, {
-          targetSizePx: 640,
-          paddingRatio: 0.1,
-        });
-        if (!mountedRef.current || cutoutRunIdRef.current !== runId) return;
-        setFrontCutout(frontRes);
-        setCutoutStatusFront('ready_local');
-        setCutoutSource(frontRes.providerId === 'ondevice-ml-cutout-v1' ? 'local_ml' : 'client_fast');
-        if (frontRes.quality?.needsStudioRefinement) {
-          setNeedsStudioFront(true);
-        }
-      } catch {
-        if (!mountedRef.current || cutoutRunIdRef.current !== runId) return;
-        setCutoutStatusFront('needs_studio');
-        setNeedsStudioFront(true);
-      }
-
-      if (!mountedRef.current || cutoutRunIdRef.current !== runId) return;
-      setCutoutStatusBack('processing_local');
-      try {
-        const backRes = await runOnDeviceMlCutout(backPreview, {
-          targetSizePx: 640,
-          paddingRatio: 0.1,
-        });
-        if (!mountedRef.current || cutoutRunIdRef.current !== runId) return;
-        setBackCutout(backRes);
-        setCutoutStatusBack('ready_local');
-        if (backRes.quality?.needsStudioRefinement) {
-          setNeedsStudioBack(true);
-        }
-      } catch {
-        if (!mountedRef.current || cutoutRunIdRef.current !== runId) return;
-        setCutoutStatusBack('needs_studio');
-        setNeedsStudioBack(true);
-      }
-    })();
-
-    // Track A: Immediate server-side Gemini Vision multimodal analysis
     (async () => {
       setAnalysisStatus('analyzing');
       setAnalysisNote('');
+
+      let frontCutoutPreview = frontCutout?.cutoutDataUrl || null;
+      let backCutoutPreview = backCutout?.cutoutDataUrl || null;
+
+      // Track B (Privacy-First): Strip room backgrounds on-device BEFORE Vision API upload
+      if (!frontCutoutPreview) {
+        setCutoutStatusFront('processing_local');
+        try {
+          const frontRes = await runOnDeviceMlCutout(frontPreview, {
+            targetSizePx: 640,
+            paddingRatio: 0.1,
+          });
+          if (!mountedRef.current || cutoutRunIdRef.current !== runId) return;
+          setFrontCutout(frontRes);
+          frontCutoutPreview = frontRes?.cutoutDataUrl || null;
+          setCutoutStatusFront('ready_local');
+          setCutoutSource(frontRes.providerId === 'ondevice-ml-cutout-v1' ? 'local_ml' : 'client_fast');
+          if (frontRes.quality?.needsStudioRefinement) {
+            setNeedsStudioFront(true);
+          }
+        } catch {
+          if (!mountedRef.current || cutoutRunIdRef.current !== runId) return;
+          setCutoutStatusFront('needs_studio');
+          setNeedsStudioFront(true);
+        }
+      }
+
+      if (!mountedRef.current || cutoutRunIdRef.current !== runId) return;
+
+      if (!backCutoutPreview) {
+        setCutoutStatusBack('processing_local');
+        try {
+          const backRes = await runOnDeviceMlCutout(backPreview, {
+            targetSizePx: 640,
+            paddingRatio: 0.1,
+          });
+          if (!mountedRef.current || cutoutRunIdRef.current !== runId) return;
+          setBackCutout(backRes);
+          backCutoutPreview = backRes?.cutoutDataUrl || null;
+          setCutoutStatusBack('ready_local');
+          if (backRes.quality?.needsStudioRefinement) {
+            setNeedsStudioBack(true);
+          }
+        } catch {
+          if (!mountedRef.current || cutoutRunIdRef.current !== runId) return;
+          setCutoutStatusBack('needs_studio');
+          setNeedsStudioBack(true);
+        }
+      }
+
+      if (!mountedRef.current || cutoutRunIdRef.current !== runId) return;
+
+      // Track A: Server-side Vision analysis prefers on-device cutout WebP to avoid uploading room backgrounds
+      const visionFrontImage = frontCutoutPreview || frontPreview;
+      const visionBackImage = backCutoutPreview || backPreview;
       try {
         const res = await apiFetch('/garments/vision-analyze', {
           method: 'POST',
           body: JSON.stringify({
-            front_image: frontPreview,
-            back_image: backPreview,
+            front_image: visionFrontImage,
+            back_image: visionBackImage,
             tag_images: tagPreviews,
             lang,
           }),

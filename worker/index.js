@@ -45,6 +45,7 @@ const ALLOWED_ORIGINS = new Set([
   'https://ainvtry.com',
   'https://www.ainvtry.com',
   'https://raymandoomoon.github.io',
+  'https://localhost',
 ]);
 
 const MAX_BODY_BYTES = 8 * 1024;

@@ -13,12 +13,16 @@ import {
   parseOnboardingStepsJson,
   selectStarterCapsule6,
 } from '../src/shared/onboardingStarterCapsule.js';
+import { checkAndConsumeAiQuota } from './aiQuotaService.js';
 import { normalizeHandednessConfig } from './db.js';
 import { getServerGeminiClient } from './geminiClient.js';
 import { normalizeBodyShapeKey } from './wardrobeStatsAndGenerator.js';
 
 const MAX_ONBOARDING_PHOTO_DATA_URL_LEN = 3_800_000;
 const PHOTO_DATA_URL_RE = /^data:(image\/(?:jpeg|jpg|png|webp));base64,([A-Za-z0-9+/=]+)$/;
+const ONBOARDING_PHOTO_RATE_WINDOW_MS = 10 * 60 * 1000; // 10 minutes
+const ONBOARDING_PHOTO_RATE_MAX = 10;
+const MAX_ONBOARDING_RATE_BUCKETS = 2048;
 
 function parseBoundedNumber(raw, min, max) {
   if (raw === null || raw === undefined || raw === '') return null;
@@ -124,6 +128,22 @@ async function analyzeOnboardingPhotoWithGemini({ mimeType, base64Data, hintGend
   return extractJsonObject(text);
 }
 
+/**
+ * @param {any} router
+ * @param {{
+ *   db: any;
+ *   saveServerProfileConfig: (...args: any[]) => any;
+ *   formatUserPayload: (...args: any[]) => any;
+ *   requireStrictUserAuth: any;
+ *   requirePermission: any;
+ *   resolveAuthorizedClosets: (...args: any[]) => any;
+ *   resolveManifestSlotAndGlb: (...args: any[]) => any;
+ *   parseGarmentRow: (...args: any[]) => any;
+ *   onboardingPhotoAnalyzer?: ((args: any) => Promise<any>) | null;
+ *   photoRateWindowMs?: number;
+ *   photoRateMax?: number;
+ * }} deps
+ */
 export function mountOnboardingRoutes(
   router,
   {
@@ -136,14 +156,82 @@ export function mountOnboardingRoutes(
     resolveManifestSlotAndGlb,
     parseGarmentRow,
     onboardingPhotoAnalyzer = null,
+    photoRateWindowMs = ONBOARDING_PHOTO_RATE_WINDOW_MS,
+    photoRateMax = ONBOARDING_PHOTO_RATE_MAX,
   }
 ) {
+  /** @type {Map<string, { windowStart: number; count: number; lastAt: number }>} */
+  const photoRateBuckets = new Map();
+
+  function sweepPhotoRateBuckets(nowMs) {
+    if (photoRateBuckets.size > 256) {
+      for (const [key, entry] of photoRateBuckets.entries()) {
+        if (nowMs - entry.windowStart > photoRateWindowMs) {
+          photoRateBuckets.delete(key);
+        }
+      }
+    }
+    while (photoRateBuckets.size >= MAX_ONBOARDING_RATE_BUCKETS) {
+      const oldestKey = photoRateBuckets.keys().next().value;
+      if (oldestKey === undefined) break;
+      photoRateBuckets.delete(oldestKey);
+    }
+  }
+
+  function checkPhotoRateLimit(keys) {
+    const nowMs = Date.now();
+    sweepPhotoRateBuckets(nowMs);
+    const activeEntries = [];
+    for (const key of keys) {
+      const entry = photoRateBuckets.get(key);
+      if (entry && nowMs - entry.windowStart <= photoRateWindowMs) {
+        if (entry.count >= photoRateMax) {
+          const retryAfterSec = Math.max(
+            1,
+            Math.ceil((entry.windowStart + photoRateWindowMs - nowMs) / 1000)
+          );
+          return { allowed: false, retryAfterSec };
+        }
+        activeEntries.push({ key, entry });
+      } else {
+        activeEntries.push({ key, entry: null });
+      }
+    }
+    for (const { key, entry } of activeEntries) {
+      photoRateBuckets.set(
+        key,
+        entry
+          ? { windowStart: entry.windowStart, count: entry.count + 1, lastAt: nowMs }
+          : { windowStart: nowMs, count: 1, lastAt: nowMs }
+      );
+    }
+    return { allowed: true, retryAfterSec: 0 };
+  }
+
   // 0. Ephemeral Photo-First AI Demographic & InBody Pre-Analysis (ZERO server/GCS/DB image storage!)
   router.post(
     '/auth/onboarding/analyze-photo',
     requireStrictUserAuth,
     requirePermission('profile:write'),
     async (req, res) => {
+      const clientIp = String(req.ip || req.socket?.remoteAddress || 'local')
+        .trim()
+        .slice(0, 96);
+      const rateCheck = checkPhotoRateLimit([
+        `onboarding:photo:user:${req.user.id}`,
+        `onboarding:photo:ip:${clientIp}`,
+      ]);
+      if (!rateCheck.allowed) {
+        res.setHeader('Retry-After', String(rateCheck.retryAfterSec));
+        return res.status(429).json({
+          ok: false,
+          error: 'RATE_LIMITED',
+          code: 'RATE_LIMITED',
+          retryAfterSec: rateCheck.retryAfterSec,
+          message: `사진 분석 요청이 너무 많습니다. ${rateCheck.retryAfterSec}초 후 다시 시도해 주세요.`,
+        });
+      }
+
       const body = req.body && typeof req.body === 'object' ? req.body : {};
       const rawDataUrl = String(body.imageDataUrl || '').trim();
       if (!rawDataUrl || rawDataUrl.length > MAX_ONBOARDING_PHOTO_DATA_URL_LEN) {
@@ -164,6 +252,25 @@ export function mountOnboardingRoutes(
       const [, mimeType, base64Data] = match;
 
       const userRow = (await db.prepare('SELECT * FROM users WHERE id = ?').get(req.user.id)) || {};
+      const quota = await checkAndConsumeAiQuota(db, {
+        userId: req.user.id,
+        role: req.user.role || userRow.role || 'member',
+        feature: 'onboarding_vision',
+        units: 1,
+      });
+      if (!quota.allowed) {
+        return res.status(429).json({
+          ok: false,
+          error: 'DAILY_ONBOARDING_QUOTA_EXCEEDED',
+          code: 'DAILY_ONBOARDING_QUOTA_EXCEEDED',
+          used: quota.used,
+          limit: quota.limit,
+          remaining: quota.remaining,
+          resetAtIso: quota.resetAtIso,
+          message: '오늘 사진 분석 이용 한도에 도달했습니다. 내일 다시 이용해 주세요.',
+        });
+      }
+
       const enforceLock = isGenderLockEnforcedUser(userRow);
       const lockedGender =
         enforceLock && Boolean(userRow.gender_locked) ? normalizeBinaryGender(userRow.gender) : null;

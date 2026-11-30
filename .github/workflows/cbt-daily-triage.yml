@@ -1,0 +1,117 @@
+name: CBT Daily Triage & 08:00 KST Digest
+
+on:
+  schedule:
+    # UTC 22:45 = KST 07:45 every morning -> triage completes and briefing arrives by 08:00 KST
+    - cron: '45 22 * * *'
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: '드라이런 모드 (GitHub 이슈/PR/이메일/백엔드 반영 없이 시뮬레이션)'
+        required: false
+        default: false
+        type: boolean
+      since_iso:
+        description: '조회 시작 시각 ISO (비워두면 최근 24시간 자동 조회)'
+        required: false
+        default: ''
+        type: string
+
+permissions:
+  contents: write
+  issues: write
+  pull-requests: write
+
+concurrency:
+  group: cbt-daily-triage
+  cancel-in-progress: false
+
+jobs:
+  cbt-triage-and-digest:
+    name: Daily CBT Triage & Founder Briefing (08:00 KST)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+
+      - name: Set up Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Check CBT batch token configuration
+        id: config
+        shell: bash
+        env:
+          HAS_BATCH_TOKEN: ${{ secrets.CBT_BATCH_API_TOKEN != '' }}
+          DRY_RUN: ${{ inputs.dry_run || false }}
+        run: |
+          if [ "$HAS_BATCH_TOKEN" = "true" ]; then
+            echo "configured=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "configured=false" >> "$GITHUB_OUTPUT"
+            echo "::warning::CBT_BATCH_API_TOKEN secret is not configured yet. Skipping live CBT triage & daily digest cleanly."
+            {
+              echo "## CBT Daily Triage & 08:00 KST Digest (Pending Secret Setup)"
+              echo ""
+              echo "- **Status:** Skipped cleanly (\`CBT_BATCH_API_TOKEN\` 미등록)"
+              echo "- **Required Secrets:** \`CBT_BATCH_API_TOKEN\`, \`RESEND_API_KEY\`"
+              echo "- **Optional Secrets/Vars:** \`CBT_API_BASE_URL\`, \`GEMINI_API_KEY\`, \`RESEND_FROM_EMAIL\`, \`CBT_FOUNDER_EMAIL\`, \`CBT_ENABLE_AUTO_PR\`"
+            } >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - name: Install dependencies (only when safe auto-PR verification is enabled)
+        if: steps.config.outputs.configured == 'true' && vars.CBT_ENABLE_AUTO_PR == 'true' && inputs.dry_run != true
+        run: npm ci
+
+      - name: Run CBT feedback batch triage
+        if: steps.config.outputs.configured == 'true'
+        shell: bash
+        env:
+          CBT_API_BASE_URL: ${{ secrets.CBT_API_BASE_URL || vars.CBT_API_BASE_URL || 'https://ainvtry.com' }}
+          CBT_BATCH_API_TOKEN: ${{ secrets.CBT_BATCH_API_TOKEN }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          GEMINI_TRIAGE_MODEL: ${{ vars.GEMINI_TRIAGE_MODEL || 'gemini-2.5-flash' }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          ENABLE_AUTO_PR: ${{ vars.CBT_ENABLE_AUTO_PR || 'false' }}
+          DRY_RUN: ${{ inputs.dry_run || false }}
+          SINCE_ISO: ${{ inputs.since_iso || '' }}
+        run: |
+          ARGS=(--out /tmp/cbt-triage.json)
+          if [ "$DRY_RUN" = "true" ]; then
+            ARGS+=(--dry-run)
+          fi
+          if [ -n "$SINCE_ISO" ]; then
+            ARGS+=(--since "$SINCE_ISO")
+          fi
+          node scripts/cbt-triage-batch.mjs "${ARGS[@]}"
+
+      - name: Send 08:00 KST founder daily digest email
+        if: steps.config.outputs.configured == 'true'
+        shell: bash
+        env:
+          CBT_API_BASE_URL: ${{ secrets.CBT_API_BASE_URL || vars.CBT_API_BASE_URL || 'https://ainvtry.com' }}
+          CBT_BATCH_API_TOKEN: ${{ secrets.CBT_BATCH_API_TOKEN }}
+          RESEND_API_KEY: ${{ secrets.RESEND_API_KEY }}
+          RESEND_FROM_EMAIL: ${{ secrets.RESEND_FROM_EMAIL || vars.RESEND_FROM_EMAIL }}
+          CBT_FOUNDER_EMAIL: ${{ secrets.CBT_FOUNDER_EMAIL || vars.CBT_FOUNDER_EMAIL || secrets.NOTIFY_TO_EMAIL || vars.NOTIFY_TO_EMAIL }}
+          DRY_RUN: ${{ inputs.dry_run || false }}
+        run: |
+          ARGS=(--in /tmp/cbt-triage.json --out-html /tmp/cbt-daily-digest.html)
+          if [ "$DRY_RUN" = "true" ]; then
+            ARGS+=(--dry-run)
+          fi
+          node scripts/cbt-daily-digest.mjs "${ARGS[@]}"
+
+      - name: Upload dry-run digest HTML preview artifact
+        if: steps.config.outputs.configured == 'true' && inputs.dry_run == true
+        uses: actions/upload-artifact@v4
+        with:
+          name: cbt-daily-digest-preview
+          path: /tmp/cbt-daily-digest.html
+          retention-days: 7
+          if-no-files-found: ignore
