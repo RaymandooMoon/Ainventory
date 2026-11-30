@@ -107,6 +107,9 @@ function AddGarmentForm({
   onRegistered,
   showToast,
 }) {
+  const isWishlistTarget = Boolean(
+    isWishlistMode || String(activeCloset || '').includes('__wishlist')
+  );
   const frontGalleryRef = useRef(null);
   const frontCameraRef = useRef(null);
   const backGalleryRef = useRef(null);
@@ -459,13 +462,20 @@ function AddGarmentForm({
 
   // Start Privacy-First On-Device Cutout Queue (Front -> Back) -> AI Vision Analysis -> Web Lookup
   const startAnalysisAndGuidedFlow = () => {
-    if (!frontPreview || !backPreview) {
+    const requiresBackPhoto = !isWishlistTarget;
+    if (!frontPreview || (requiresBackPhoto && !backPreview)) {
       showToast?.(
-        tx(
-          lang,
-          '앞면과 뒷면 사진 2장을 모두 촬영하거나 선택해 주세요.',
-          'Please capture or select both front and back photos.'
-        )
+        isWishlistTarget
+          ? tx(
+              lang,
+              '위시리스트는 앞면 사진 1장만 있어도 바로 담을 수 있어요.',
+              'Wishlist items only need 1 front photo.'
+            )
+          : tx(
+              lang,
+              '앞면과 뒷면 사진 2장을 모두 촬영하거나 선택해 주세요.',
+              'Please capture or select both front and back photos.'
+            )
       );
       return;
     }
@@ -508,7 +518,7 @@ function AddGarmentForm({
 
       if (!mountedRef.current || cutoutRunIdRef.current !== runId) return;
 
-      if (!backCutoutPreview) {
+      if (backPreview && !backCutoutPreview) {
         setCutoutStatusBack('processing_local');
         try {
           const backRes = await runOnDeviceMlCutout(backPreview, {
@@ -833,9 +843,16 @@ function AddGarmentForm({
 
   const handleSubmit = async (e) => {
     e?.preventDefault?.();
-    if (!frontPreview || !backPreview) {
+    const requiresBackPhoto = !isWishlistTarget;
+    if (!frontPreview || (requiresBackPhoto && !backPreview)) {
       showToast?.(
-        tx(lang, '앞면과 뒷면 사진 2장이 모두 필요합니다.', 'Both front and back photos are required.')
+        isWishlistTarget
+          ? tx(
+              lang,
+              '위시리스트는 앞면 사진 1장만 있어도 바로 담을 수 있어요.',
+              'Wishlist items only need 1 front photo.'
+            )
+          : tx(lang, '앞면과 뒷면 사진 2장이 모두 필요합니다.', 'Both front and back photos are required.')
       );
       setStep(0);
       return;
@@ -857,7 +874,7 @@ function AddGarmentForm({
           ? officialImageCutout || webMatch.official_image_data
           : frontCutout?.cutoutDataUrl || frontPreview;
 
-      const resolvedBackImage = backCutout?.cutoutDataUrl || backPreview;
+      const resolvedBackImage = backCutout?.cutoutDataUrl || backPreview || null;
       const preservedOriginalFront = usingOfficialPhoto
         ? frontCutout?.cutoutDataUrl || frontPreview
         : null;
@@ -899,12 +916,12 @@ function AddGarmentForm({
             },
           },
           official_source_url: officialSourceUrl.trim(),
-          ownership_scope: isSharedCloset && !isWishlistMode ? ownershipScope : 'personal',
-          wishlist_url: isWishlistMode ? wishlistUrl.trim() : '',
-          wishlist_priority: isWishlistMode ? wishlistPriority : 'medium',
+          ownership_scope: isSharedCloset && !isWishlistTarget ? ownershipScope : 'personal',
+          wishlist_url: isWishlistTarget ? wishlistUrl.trim() : '',
+          wishlist_priority: isWishlistTarget ? wishlistPriority : 'medium',
           cutout_source: usingOfficialPhoto ? 'official_web' : cutoutSource,
           image_data: primaryFrontImage,
-          back_image_data: resolvedBackImage,
+          ...(resolvedBackImage ? { back_image_data: resolvedBackImage } : {}),
           ...(preservedOriginalFront ? { original_front_data: preservedOriginalFront } : {}),
           custom_texture: true,
           ...(isBagSelection
@@ -917,7 +934,7 @@ function AddGarmentForm({
       });
 
       triggerHaptic('medium');
-      onRegistered?.(res?.garment);
+      onRegistered?.(res?.garment, isWishlistTarget);
       onClose?.();
     } catch (err) {
       showToast?.(
@@ -934,19 +951,70 @@ function AddGarmentForm({
   const hasOfficialSync =
     webLookupStatus === 'applied_all' || webLookupStatus === 'applied_info_only';
 
-  const stepperState = useMemo(
-    () =>
-      buildGarmentRegistrationStepperState({
-        hasFront: Boolean(frontPreview),
-        hasBack: Boolean(backPreview),
-        hasNeckTag: Boolean(neckTagPreview),
-        hasCareLabel: Boolean(careLabelPreview),
-        hasOfficialSync,
-        currentFormStep: step,
-        lang,
+  const stepperState = useMemo(() => {
+    const base = buildGarmentRegistrationStepperState({
+      hasFront: Boolean(frontPreview),
+      hasBack: Boolean(backPreview),
+      hasNeckTag: Boolean(neckTagPreview),
+      hasCareLabel: Boolean(careLabelPreview),
+      hasOfficialSync,
+      currentFormStep: step,
+      lang,
+    });
+    if (!isWishlistTarget) return base;
+
+    const hasFront = Boolean(frontPreview);
+    const hasBack = Boolean(backPreview);
+    const hasLabel = Boolean(neckTagPreview || careLabelPreview || hasOfficialSync);
+    let progressPct = hasFront ? 70 : 0;
+    if (hasBack) progressPct = Math.min(100, progressPct + 10);
+    if (hasLabel) progressPct = Math.min(100, progressPct + 10);
+    if (hasFront && step >= 1) progressPct = Math.min(100, progressPct + (step >= 3 ? 20 : 10));
+
+    return {
+      ...base,
+      canSave: hasFront,
+      requiredCapturedCount: hasFront ? 1 : 0,
+      requiredTotalCount: 1,
+      progressPct,
+      missingRequirementText: hasFront
+        ? tx(
+            lang,
+            '앞면 사진 1장 준비 완료 · 바로 위시리스트에 담을 수 있어요.',
+            'Front photo ready · Ready to save to wishlist.'
+          )
+        : tx(
+            lang,
+            '위시리스트는 앞면 사진 1장만 있어도 바로 담을 수 있어요.',
+            'Wishlist items only need 1 front photo.'
+          ),
+      stages: base.stages.map((stage) => {
+        if (stage.id === 'back') {
+          return {
+            ...stage,
+            required: false,
+            status: hasBack ? 'done' : hasFront ? 'optional_ready' : 'pending',
+          };
+        }
+        if (stage.id === 'save') {
+          return {
+            ...stage,
+            status: hasFront && step >= 1 ? 'active' : hasFront ? 'optional_ready' : 'pending',
+          };
+        }
+        return stage;
       }),
-    [frontPreview, backPreview, neckTagPreview, careLabelPreview, hasOfficialSync, step, lang]
-  );
+    };
+  }, [
+    frontPreview,
+    backPreview,
+    neckTagPreview,
+    careLabelPreview,
+    hasOfficialSync,
+    step,
+    lang,
+    isWishlistTarget,
+  ]);
 
   const currentSyncValues = useMemo(
     () => ({
@@ -1113,10 +1181,11 @@ function AddGarmentForm({
       {/* ==================== STEP 0: MANDATORY FRONT + BACK + OPTIONAL TAG CAPTURE ==================== */}
       {step === 0 && (
         <div className="hig-capture-step" id={CARBON_DOM_CONTRACT.addGarmentPreviewId}>
-          {/* Mandatory Front 1 + Back 1 Capture Guide Banner */}
+          {/* Mandatory Front 1 + Back 1 Capture Guide Banner (or 1-Photo Front-Only Guide for Wishlist) */}
           <div
             className={`hig-mandatory-guide-banner ${stepperState.canSave ? 'is-complete' : ''}`}
             data-front-back-guide="true"
+            data-wishlist-single-photo={isWishlistTarget ? 'true' : 'false'}
             role="status"
             aria-live="polite"
           >
@@ -1124,11 +1193,17 @@ function AddGarmentForm({
               <div className="hig-mandatory-guide-title">
                 {stepperState.canSave ? <ShieldCheck size={15} /> : <Lock size={14} />}
                 <span>
-                  {tx(
-                    lang,
-                    '필수 촬영 가이드 · 앞면 1장 + 뒷면 1장',
-                    'Required Capture Guide · 1 Front + 1 Back'
-                  )}
+                  {isWishlistTarget
+                    ? tx(
+                        lang,
+                        '위시리스트 빠른 촬영 · 앞면 사진 1장 필수',
+                        'Wishlist Quick Capture · 1 Front Photo Required'
+                      )
+                    : tx(
+                        lang,
+                        '필수 촬영 가이드 · 앞면 1장 + 뒷면 1장',
+                        'Required Capture Guide · 1 Front + 1 Back'
+                      )}
                 </span>
               </div>
               <div className="hig-mandatory-guide-chips tabular-nums">
@@ -1138,22 +1213,36 @@ function AddGarmentForm({
                 </span>
                 <span className={`hig-guide-chip ${backPreview ? 'is-done' : ''}`}>
                   {backPreview ? <Check size={11} /> : null}
-                  {tx(lang, '뒷면 1장', 'Back 1')}
+                  {isWishlistTarget
+                    ? tx(lang, '뒷면 (선택)', 'Back (Optional)')
+                    : tx(lang, '뒷면 1장', 'Back 1')}
                 </span>
               </div>
             </div>
             <p className="hig-capture-lead">
-              {stepperState.canSave
-                ? tx(
-                    lang,
-                    '앞·뒷면 필수 사진 2장이 모두 준비되었어요. 바로 저장하거나 AI 자동 분석으로 상세 정보를 채워 보세요.',
-                    'Both required photos are ready. Save now or launch AI Guided Registration to auto-fill specs.'
-                  )
-                : tx(
-                    lang,
-                    '정확한 360° 가상 피팅과 핏 분석을 위해 앞면 1장과 뒷면 1장을 평평하게 펼쳐 모두 촬영해 주세요. 두 장이 모두 등록되어야 저장 버튼이 활성화됩니다.',
-                    'Lay the garment flat and capture both 1 front and 1 back photo for accurate 360° virtual try-on. Save unlocks once both photos are added.'
-                  )}
+              {isWishlistTarget
+                ? stepperState.canSave
+                  ? tx(
+                      lang,
+                      '앞면 사진 1장이 준비되었어요. 위시리스트는 앞면 사진 1장만 있어도 바로 담을 수 있어요.',
+                      'Your front photo is ready. Wishlist items only need 1 front photo.'
+                    )
+                  : tx(
+                      lang,
+                      '위시리스트는 앞면 사진 1장만 있어도 바로 담을 수 있어요. 뒷면 사진은 원할 때만 추가해 주세요.',
+                      'Wishlist items only need 1 front photo. Add a back photo only if you want.'
+                    )
+                : stepperState.canSave
+                  ? tx(
+                      lang,
+                      '앞·뒷면 필수 사진 2장이 모두 준비되었어요. 바로 저장하거나 AI 자동 분석으로 상세 정보를 채워 보세요.',
+                      'Both required photos are ready. Save now or launch AI Guided Registration to auto-fill specs.'
+                    )
+                  : tx(
+                      lang,
+                      '정확한 360° 가상 피팅과 핏 분석을 위해 앞면 1장과 뒷면 1장을 평평하게 펼쳐 모두 촬영해 주세요. 두 장이 모두 등록되어야 저장 버튼이 활성화됩니다.',
+                      'Lay the garment flat and capture both 1 front and 1 back photo for accurate 360° virtual try-on. Save unlocks once both photos are added.'
+                    )}
             </p>
           </div>
 
@@ -1206,16 +1295,22 @@ function AddGarmentForm({
               </div>
             </div>
 
-            {/* Slot 2: Back (Required) */}
+            {/* Slot 2: Back (Required for Real Closet, Optional for Wishlist) */}
             <div
-              className={`hig-capture-slot-card ${backPreview ? 'is-filled' : frontPreview ? 'is-next' : ''}`}
+              className={`hig-capture-slot-card ${backPreview ? 'is-filled' : frontPreview && !isWishlistTarget ? 'is-next' : ''}`}
             >
               <div className="hig-capture-slot-header">
                 <span className="hig-capture-slot-title">
                   {tx(lang, '2. 뒷면 사진', '2. Back View')}
                 </span>
                 <span className={`hig-capture-required-dot ${backPreview ? 'is-done' : ''}`}>
-                  {backPreview ? tx(lang, '필수 · 완료', 'Required · Done') : tx(lang, '필수 1장', 'Required')}
+                  {isWishlistTarget
+                    ? backPreview
+                      ? tx(lang, '선택 · 완료', 'Optional · Done')
+                      : tx(lang, '선택', 'Optional')
+                    : backPreview
+                      ? tx(lang, '필수 · 완료', 'Required · Done')
+                      : tx(lang, '필수 1장', 'Required')}
                 </span>
               </div>
 
@@ -1424,7 +1519,7 @@ function AddGarmentForm({
               <span>
                 {!frontPreview
                   ? tx(lang, '1. 앞면 사진을 먼저 선택해 주세요', '1. Select front photo first')
-                  : !backPreview
+                  : !backPreview && !isWishlistTarget
                     ? tx(lang, '2. 뒷면 사진도 한 장 선택해 주세요', '2. Select back photo too')
                     : tx(lang, 'AI 자동 분석 & 등록 가이드 시작', 'Start AI Guided Registration')}
               </span>
@@ -1442,8 +1537,12 @@ function AddGarmentForm({
                 {submitting
                   ? tx(lang, '옷장에 저장 중...', 'Saving...')
                   : stepperState.canSave
-                    ? tx(lang, '앞·뒷면 사진으로 바로 저장', 'Save Now with Front & Back')
-                    : tx(lang, '저장 (앞면 1장 + 뒷면 1장 필수)', 'Save Locked (Front + Back Required)')}
+                    ? isWishlistTarget && !backPreview
+                      ? tx(lang, '앞면 사진 1장으로 위시에 담기', 'Save to Wishlist with 1 Photo')
+                      : tx(lang, '앞·뒷면 사진으로 바로 저장', 'Save Now with Front & Back')
+                    : isWishlistTarget
+                      ? tx(lang, '저장 (앞면 사진 1장 필수)', 'Save Locked (1 Front Photo Required)')
+                      : tx(lang, '저장 (앞면 1장 + 뒷면 1장 필수)', 'Save Locked (Front + Back Required)')}
               </span>
             </button>
           </div>
@@ -2191,7 +2290,7 @@ function AddGarmentForm({
                 </div>
               </div>
 
-              {isWishlistMode && (
+              {isWishlistTarget && (
                 <div className="hig-field-grid-2">
                   <div className="hig-field-group">
                     <label htmlFor="add-garment-wishlist-url" className="hig-field-label">
@@ -2231,7 +2330,7 @@ function AddGarmentForm({
                 </div>
               )}
 
-              {isSharedCloset && !isWishlistMode && (
+              {isSharedCloset && !isWishlistTarget && (
                 <div className="hig-field-group">
                   <span className="hig-field-label">
                     {tx(lang, '공유 옷장 소유 구분', 'Ownership in Shared Closet')}
@@ -2541,16 +2640,21 @@ function AddGarmentModalContent({
   onRegistered,
   showToast,
 }) {
-  const [entryMode, setEntryMode] = useState('choose'); // 'choose' | 'new_acquisition' | 'existing'
+  const [entryMode, setEntryMode] = useState('choose'); // 'choose' | 'new_acquisition' | 'wishlist_photo' | 'existing'
   const effectiveRealCloset = realClosetKey || activeCloset;
   const effectiveWishlistCloset = wishlistClosetKey || activeCloset;
+  const hasWishlistTarget = Boolean(
+    wishlistClosetKey || isWishlistMode || String(activeCloset || '').includes('__wishlist')
+  );
 
   const modalTitle =
     entryMode === 'new_acquisition'
       ? tx(lang, '신규 취득 등록', 'New Acquisition')
-      : entryMode === 'existing'
-        ? tx(lang, '기존에 있던 옷 등록', 'Add Owned Item')
-        : tx(lang, '옷 등록 방식 선택', 'Choose how to add');
+      : entryMode === 'wishlist_photo'
+        ? tx(lang, '사진 1장으로 위시 담기', 'Quick 1-Photo Wishlist')
+        : entryMode === 'existing'
+          ? tx(lang, '기존에 있던 옷 등록', 'Add Owned Item')
+          : tx(lang, '옷 등록 방식 선택', 'Choose how to add');
 
   return (
     <ResponsiveSheetModal
@@ -2607,6 +2711,39 @@ function AddGarmentModalContent({
               </span>
             </button>
 
+            {hasWishlistTarget && (
+              <button
+                type="button"
+                className="acq-mode-card"
+                data-acq-entry="wishlist_photo"
+                onClick={() => {
+                  triggerHaptic('selection');
+                  setEntryMode('wishlist_photo');
+                }}
+              >
+                <span className="acq-mode-icon" aria-hidden="true">
+                  <Camera size={21} />
+                </span>
+                <span className="acq-mode-body">
+                  <span className="acq-mode-row">
+                    <span className="acq-mode-name">
+                      {tx(lang, '사진 1장으로 위시 담기', 'Quick 1-Photo Wishlist')}
+                    </span>
+                    <span className="acq-mode-pill">
+                      {tx(lang, '사고 싶은 옷', 'Wishlist')}
+                    </span>
+                  </span>
+                  <p className="acq-mode-copy">
+                    {tx(
+                      lang,
+                      '위시리스트는 앞면 사진 1장만 있어도 바로 담을 수 있어요. 매장에서 찍은 사진이나 캡처로 빠르게 기록해 두세요.',
+                      'Wishlist items only need 1 front photo. Save a store snap or screenshot in seconds.'
+                    )}
+                  </p>
+                </span>
+              </button>
+            )}
+
             <button
               type="button"
               className="acq-mode-card"
@@ -2656,6 +2793,34 @@ function AddGarmentModalContent({
           onClose={onClose}
           showToast={showToast}
         />
+      ) : entryMode === 'wishlist_photo' ? (
+        <div className="acq-wizard" data-acq-wishlist-photo-flow="true">
+          <div className="acq-top-nav">
+            <button
+              type="button"
+              className="acq-back-link"
+              onClick={() => {
+                triggerHaptic('selection');
+                setEntryMode('choose');
+              }}
+            >
+              <ChevronLeft size={15} aria-hidden="true" />
+              <span>{tx(lang, '등록 방식 선택', 'Registration type')}</span>
+            </button>
+            <span className="acq-locked-badge">
+              <span>{tx(lang, '사고 싶은 옷 저장', 'Saves to Wishlist')}</span>
+            </span>
+          </div>
+          <AddGarmentForm
+            activeCloset={effectiveWishlistCloset}
+            isWishlistMode
+            isSharedCloset={false}
+            lang={lang}
+            onClose={onClose}
+            onRegistered={(created) => onRegistered?.(created, true)}
+            showToast={showToast}
+          />
+        </div>
       ) : (
         <div className="acq-wizard" data-acq-existing-flow="true">
           <div className="acq-top-nav">
@@ -2680,7 +2845,9 @@ function AddGarmentModalContent({
             isSharedCloset={isSharedCloset}
             lang={lang}
             onClose={onClose}
-            onRegistered={(created) => onRegistered?.(created, false)}
+            onRegistered={(created, savedToWish) =>
+              onRegistered?.(created, Boolean(savedToWish ?? (isWishlistMode && !realClosetKey)))
+            }
             showToast={showToast}
           />
         </div>

@@ -127,6 +127,7 @@ const OnboardingWizardModal = lazy(
 const AdminMegascansLabModal = lazy(() => import('./components/three/AdminMegascansLabModal.tsx'));
 const SharedClosetModal = lazy(() => import('./components/SharedClosetModal.tsx'));
 const InviteLandingOverlay = lazy(() => import('./components/InviteLandingOverlay.tsx'));
+const CbtFloatingCloudWidget = lazy(() => import('./components/CbtFloatingCloudWidget.tsx'));
 
 const DEFAULT_LOCAL_USER = {
   id: 0,
@@ -2311,6 +2312,17 @@ export default function App() {
         onClose={handleClosePremiumPrompt}
       />
         </div>
+      )}
+
+      {!isEmbedMode && (
+        <Suspense fallback={null}>
+          <CbtFloatingCloudWidget
+            lang={lang}
+            theme={resolvedTheme}
+            activeTab={activeTab}
+            user={user}
+          />
+        </Suspense>
       )}
     </AppErrorBoundary>
   );

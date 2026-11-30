@@ -167,6 +167,7 @@ export default function StoreThreeGachaStage({
           alpha: true,
           antialias: cachedSw === false,
           powerPreference: 'high-performance',
+          preserveDrawingBuffer: true,
         });
       } catch {
         return;
@@ -768,8 +769,18 @@ export default function StoreThreeGachaStage({
       lastTimeSec = performance.now() * 0.001;
       requestRender();
     };
+    const onBeforeScreenshot = () => {
+      if (disposed || contextLost) return;
+      try {
+        advanceScene(performance.now() * 0.001);
+        renderer.render(scene, camera);
+      } catch {
+        // Non-fatal if WebGL context is unavailable during screenshot capture
+      }
+    };
     canvas.addEventListener('webglcontextlost', onContextLost, false);
     canvas.addEventListener('webglcontextrestored', onContextRestored, false);
+    window.addEventListener('ainvtry:before-screenshot', onBeforeScreenshot);
 
     requestRender();
 
@@ -781,6 +792,7 @@ export default function StoreThreeGachaStage({
         resizeObserver?.disconnect();
         canvas.removeEventListener('webglcontextlost', onContextLost, false);
         canvas.removeEventListener('webglcontextrestored', onContextRestored, false);
+        window.removeEventListener('ainvtry:before-screenshot', onBeforeScreenshot);
         megascansSession.dispose();
         stoneBumpTex?.dispose();
         scene.environment = null;

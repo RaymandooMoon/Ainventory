@@ -3936,12 +3936,26 @@ export function createApiRouter(options = {}) {
       getCbtDailyHealthStats(db, { sinceIso: rawSince || null }),
     ]);
 
-    const reports = pendingReports.map((report) => ({
-      ...report,
-      screenshotUrl: report.screenshot_key
+    const reports = pendingReports.map((report) => {
+      const signedScreenshot = report.screenshot_key
         ? buildSignedFeedbackScreenshotUrl(publicOrigin, report.id)
-        : null,
-    }));
+        : null;
+      return {
+        ...report,
+        userEmail: report.userEmail ?? report.user_email ?? null,
+        userDisplayName: report.userDisplayName ?? report.user_display_name ?? null,
+        deviceInfo: report.deviceInfo ?? report.device_info ?? '',
+        appVersion: report.appVersion ?? report.app_version ?? '',
+        createdAt: report.createdAt ?? report.created_at ?? null,
+        triageBucket: report.triageBucket ?? report.triage_bucket ?? null,
+        triageSummary: report.triageSummary ?? report.triage_summary ?? null,
+        triageRecommendation: report.triageRecommendation ?? report.triage_recommendation ?? null,
+        githubIssueUrl: report.githubIssueUrl ?? report.github_issue_url ?? null,
+        githubPrUrl: report.githubPrUrl ?? report.github_pr_url ?? null,
+        screenshotUrl: signedScreenshot,
+        screenshotSignedUrl: signedScreenshot,
+      };
+    });
 
     return res.json({
       ok: true,

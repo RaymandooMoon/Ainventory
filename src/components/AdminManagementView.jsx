@@ -1,8 +1,10 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   Check,
+  KeyRound,
   Lock,
   Mail,
+  MessageSquareText,
   RefreshCw,
   RotateCcw,
   Search,
@@ -19,6 +21,8 @@ import { buildNewsletterSubscribersCsv } from '../utils/newsletterCsv.ts';
 import AppHeaderBrand from './common/AppHeaderBrand.tsx';
 import { TopRightUtilityActions } from './common/AppUI.jsx';
 import AdminNewsletterPanel from './admin/AdminNewsletterPanel.tsx';
+import AdminCbtFeedbackPanel from './admin/AdminCbtFeedbackPanel.tsx';
+import AdminCbtGatePanel from './admin/AdminCbtGatePanel.tsx';
 
 const EMPTY_NEWSLETTER_OVERVIEW = {
   total: 0,
@@ -35,6 +39,7 @@ const EMPTY_NEWSLETTER_OVERVIEW = {
  * - Per-user Menu Access & Per-Menu Button Permission toggles persisted to SQLite
  * - Role-level default permission management & user role reassignment
  * - Official site newsletter subscriber management & CSV export
+ * - CBT feedback triage inbox & invite gate management
  * - Quick new user creation
  */
 export default function AdminManagementView({
@@ -53,7 +58,10 @@ export default function AdminManagementView({
   const [newsletterError, setNewsletterError] = useState('');
   const [loading, setLoading] = useState(true);
   const [errorMsg, setErrorMsg] = useState('');
-  const [subTab, setSubTab] = useState('users'); // 'users' | 'roles' | 'newsletter'
+  const [subTab, setSubTab] = useState('users'); // 'users' | 'roles' | 'newsletter' | 'feedback' | 'cbt_gate'
+  const [cbtRefreshKey, setCbtRefreshKey] = useState(0);
+  const [feedbackCount, setFeedbackCount] = useState(null);
+  const [cbtGateCount, setCbtGateCount] = useState(null);
   const [selectedUserId, setSelectedUserId] = useState(null);
   const [selectedRoleCode, setSelectedRoleCode] = useState('site_demo');
   const [searchQuery, setSearchQuery] = useState('');
@@ -320,11 +328,13 @@ export default function AdminManagementView({
     if (creatingUser) return;
     setCreatingUser(true);
     try {
+      const resolvedDisplayName = newDisplayName.trim() || newUsername.trim();
       const created = await apiFetch('/admin/users', {
         method: 'POST',
         body: JSON.stringify({
           username: newUsername.trim(),
-          displayName: newDisplayName.trim() || newUsername.trim(),
+          display_name: resolvedDisplayName,
+          displayName: resolvedDisplayName,
           password: newPassword,
           role: newRole,
         }),
@@ -493,6 +503,7 @@ export default function AdminManagementView({
             onClick={() => {
               triggerHaptic('selection');
               loadOverview();
+              setCbtRefreshKey((k) => k + 1);
             }}
           >
             <RefreshCw size={17} className={loading ? 'animate-spin' : ''} />
@@ -531,7 +542,7 @@ export default function AdminManagementView({
             </p>
           </div>
 
-          <div className="admin-console-seg" role="tablist">
+          <div className="admin-console-seg" role="tablist" style={{ flexWrap: 'wrap' }}>
             <button
               type="button"
               role="tab"
@@ -566,6 +577,34 @@ export default function AdminManagementView({
               <span>{tx(lang, '뉴스레터 구독자', 'Newsletter')}</span>
               <span className="admin-console-seg-count">{newsletterData.activeCount}</span>
             </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={subTab === 'feedback'}
+              data-admin-subtab="feedback"
+              onClick={() => setSubTab('feedback')}
+              className={`admin-console-seg-btn ${subTab === 'feedback' ? 'is-active' : ''}`}
+            >
+              <MessageSquareText size={14} />
+              <span>{tx(lang, 'CBT 피드백함', 'CBT Feedback')}</span>
+              {feedbackCount !== null && (
+                <span className="admin-console-seg-count">{feedbackCount}</span>
+              )}
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={subTab === 'cbt_gate'}
+              data-admin-subtab="cbt_gate"
+              onClick={() => setSubTab('cbt_gate')}
+              className={`admin-console-seg-btn ${subTab === 'cbt_gate' ? 'is-active' : ''}`}
+            >
+              <KeyRound size={14} />
+              <span>{tx(lang, 'CBT 초대 관리', 'CBT Invites')}</span>
+              {cbtGateCount !== null && (
+                <span className="admin-console-seg-count">{cbtGateCount}</span>
+              )}
+            </button>
           </div>
         </div>
 
@@ -596,7 +635,11 @@ export default function AdminManagementView({
 
         {errorMsg && <div className="admin-console-error">{errorMsg}</div>}
 
-        {loading && !overview && subTab !== 'newsletter' ? (
+        {loading &&
+        !overview &&
+        subTab !== 'newsletter' &&
+        subTab !== 'feedback' &&
+        subTab !== 'cbt_gate' ? (
           <div className="admin-console-loading">
             <div className="hig-spinner" />
             <span>{tx(lang, '권한 매트릭스 로딩 중...', 'Loading access matrix...')}</span>
@@ -915,6 +958,22 @@ export default function AdminManagementView({
             onToggleStatus={handleToggleSubscriberStatus}
             onDelete={handleDeleteSubscriber}
             onExportCsv={handleExportSubscribersCsv}
+          />
+        ) : subTab === 'feedback' ? (
+          /* ======================== CBT FEEDBACK INBOX ======================== */
+          <AdminCbtFeedbackPanel
+            lang={lang}
+            refreshKey={cbtRefreshKey}
+            showToast={showToast}
+            onCountChange={setFeedbackCount}
+          />
+        ) : subTab === 'cbt_gate' ? (
+          /* ======================== CBT INVITE GATE ======================== */
+          <AdminCbtGatePanel
+            lang={lang}
+            refreshKey={cbtRefreshKey}
+            showToast={showToast}
+            onCountChange={setCbtGateCount}
           />
         ) : (
           /* ======================== ROLE DEFAULTS MATRIX ======================== */

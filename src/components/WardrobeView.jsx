@@ -1,5 +1,15 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Layers, Lock, Plus, RotateCcw, Search, Users, WashingMachine, X } from 'lucide-react';
+import {
+  Layers,
+  Lock,
+  Plus,
+  RotateCcw,
+  ScanSearch,
+  Search,
+  Users,
+  WashingMachine,
+  X,
+} from 'lucide-react';
 import {
   CARBON_DOM_CONTRACT,
   WARDROBE_PILL_FILTERS,
@@ -28,6 +38,7 @@ import ClosetSwitcherDropdown from './ClosetSwitcherDropdown.tsx';
 import GarmentObject25D from './GarmentObject25D.jsx';
 import NearbyCareMapModal from './NearbyCareMapModal.jsx';
 import SmartLaundryBasketModal from './SmartLaundryBasketModal.jsx';
+import StoreQuickCheckModal from './StoreQuickCheckModal.tsx';
 import AppHeaderBrand from './common/AppHeaderBrand.tsx';
 import { TopRightUtilityActions } from './common/AppUI.jsx';
 import '../styles/sharedClosetWishlist.css';
@@ -86,6 +97,7 @@ export default function WardrobeView({
   onOpenAccount,
   onSelectGarment,
   onGarmentRegistered,
+  onClosetUpdated,
   onRequestPremiumFeature,
   showToast,
 }) {
@@ -105,6 +117,7 @@ export default function WardrobeView({
   const [searchOpen, setSearchOpen] = useState(false);
   const [sortBy, setSortBy] = useState('recent');
   const [addModalOpen, setAddModalOpen] = useState(false);
+  const [storeCheckOpen, setStoreCheckOpen] = useState(false);
   const [laundryModalOpen, setLaundryModalOpen] = useState(false);
   const [laundryCount, setLaundryCount] = useState(() => loadLaundryBasket().garmentIds.length);
   const [careMapState, setCareMapState] = useState({ open: false, garment: null, serviceType: null });
@@ -442,46 +455,64 @@ export default function WardrobeView({
         </div>
       </header>
 
-      {/* Variant A: 2-Way Segmented Mode Control (Real Closet | Private Wishlist) */}
-      {isMemberAccount && wishlistClosetKey && (
+      {/* Variant A: 2-Way Segmented Mode Control (Real Closet | Private Wishlist) + In-Store Quick Check */}
+      {isMemberAccount && (
         <div className="sc-mode-segment-wrap">
-          <div
-            className="sc-mode-segment"
-            role="tablist"
-            aria-label={tx(lang, '옷장 보기 전환', 'Switch closet mode')}
-          >
+          <div className="store-check-mode-row">
+            {wishlistClosetKey && (
+              <div
+                className="sc-mode-segment"
+                role="tablist"
+                aria-label={tx(lang, '옷장 보기 전환', 'Switch closet mode')}
+              >
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={!isWishlistMode}
+                  data-wardrobe-mode-tab="real"
+                  className={`sc-mode-segment-btn ${!isWishlistMode ? 'is-active' : ''}`}
+                  onClick={() => {
+                    triggerHaptic('selection');
+                    onChangeWardrobeMode?.('real');
+                  }}
+                >
+                  <span>{tx(lang, `옷장 (${garments.length})`, `Closet (${garments.length})`)}</span>
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={isWishlistMode}
+                  data-wardrobe-mode-tab="wishlist"
+                  className={`sc-mode-segment-btn ${isWishlistMode ? 'is-active' : ''}`}
+                  onClick={() => {
+                    triggerHaptic('selection');
+                    onChangeWardrobeMode?.('wishlist');
+                  }}
+                >
+                  <Lock size={13} strokeWidth={2.2} aria-hidden="true" />
+                  <span>
+                    {tx(
+                      lang,
+                      `사고 싶은 옷 (${wishlistGarments.length})`,
+                      `Wishlist (${wishlistGarments.length})`
+                    )}
+                  </span>
+                </button>
+              </div>
+            )}
             <button
               type="button"
-              role="tab"
-              aria-selected={!isWishlistMode}
-              data-wardrobe-mode-tab="real"
-              className={`sc-mode-segment-btn ${!isWishlistMode ? 'is-active' : ''}`}
+              className="store-check-entry-btn"
+              data-store-quick-check-btn="true"
+              aria-label={tx(lang, '매장 빠른 확인 열기', 'Open Store Quick Check')}
               onClick={() => {
+                if (!guardUserPermission(user, 'shopping:write')) return;
                 triggerHaptic('selection');
-                onChangeWardrobeMode?.('real');
+                setStoreCheckOpen(true);
               }}
             >
-              <span>{tx(lang, `옷장 (${garments.length})`, `Closet (${garments.length})`)}</span>
-            </button>
-            <button
-              type="button"
-              role="tab"
-              aria-selected={isWishlistMode}
-              data-wardrobe-mode-tab="wishlist"
-              className={`sc-mode-segment-btn ${isWishlistMode ? 'is-active' : ''}`}
-              onClick={() => {
-                triggerHaptic('selection');
-                onChangeWardrobeMode?.('wishlist');
-              }}
-            >
-              <Lock size={13} strokeWidth={2.2} aria-hidden="true" />
-              <span>
-                {tx(
-                  lang,
-                  `사고 싶은 옷 (${wishlistGarments.length})`,
-                  `Wishlist (${wishlistGarments.length})`
-                )}
-              </span>
+              <ScanSearch size={16} strokeWidth={2.2} aria-hidden="true" />
+              <span>{tx(lang, '매장 확인', 'Store Check')}</span>
             </button>
           </div>
         </div>
@@ -856,6 +887,24 @@ export default function WardrobeView({
         onOpenCareMap={(garment, serviceType) => {
           setLaundryModalOpen(false);
           setCareMapState({ open: true, garment, serviceType });
+        }}
+        showToast={showToast}
+      />
+
+      <StoreQuickCheckModal
+        open={storeCheckOpen}
+        onClose={() => setStoreCheckOpen(false)}
+        user={user}
+        lang={lang}
+        theme={theme}
+        garments={garments}
+        activeCloset={activeCloset}
+        wishlistClosetKey={wishlistClosetKey}
+        onClosetUpdated={(created) => {
+          if (created) {
+            onGarmentRegistered?.(created, true);
+          }
+          onClosetUpdated?.(created);
         }}
         showToast={showToast}
       />

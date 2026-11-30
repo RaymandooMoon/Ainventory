@@ -52,17 +52,17 @@
     "threeBadge": "Three.js 0.187",
     "threeVtonTag": "Three.js 0.187 · 8각도 AI 가상 피팅",
     "stackShort": "React 19 · Vite 8 · Express 5 · Capacitor 8 (Web·Android 우선, iOS 예정)",
-    "clientEdge": "React 19 · Capacitor 8 · Three.js 0.187 · MediaPipe WASM(얼굴 0B) · IndexedDB"
+    "clientEdge": "React 19 · Capacitor 8 · Three.js 0.187 · MediaPipe WASM(기기 내 피부톤) · IndexedDB"
   },
   "tests": {
-    "suiteCount": 82,
-    "unitSuites": 63,
+    "suiteCount": 85,
+    "unitSuites": 66,
     "apiSuites": 13,
     "e2eSuites": 6,
-    "caseCount": 546,
-    "roundedPlus": "540+",
-    "summaryShort": "82개 묶음 · 546개 검증 통과",
-    "summaryLine": "자동 품질 검증 82개 묶음(546개 항목) · 웹·앱"
+    "caseCount": 570,
+    "roundedPlus": "570+",
+    "summaryShort": "85개 묶음 · 570개 검증 통과",
+    "summaryLine": "자동 품질 검증 85개 묶음(570개 항목) · 웹·앱"
   },
   "garment": {
     "beforeBytes": 582332,

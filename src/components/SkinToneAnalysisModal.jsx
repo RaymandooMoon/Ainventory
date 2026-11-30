@@ -1918,6 +1918,24 @@ function ProfileModalContent({
                 </div>
               </div>
 
+              <div
+                className="dfp-inline-card"
+                data-face-privacy-disclosure="true"
+                role="note"
+                aria-label={tx(lang, '얼굴 사진 개인정보 안내', 'Face photo privacy notice')}
+              >
+                <ShieldCheck size={15} className="dfp-inline-icon" aria-hidden="true" />
+                <div className="dfp-inline-copy">
+                  <p>
+                    {tx(
+                      lang,
+                      '피부톤 분석은 기기 안에서만 처리돼 외부로 나가지 않아요. 가상 피팅에 얼굴을 적용할 때만 일시적으로 쓰이고 서버 DB에는 남지 않으며, 언제든 바로 지울 수 있어요.',
+                      'Skin-tone analysis stays 100% on your device. Your photo is only used transiently when you opt into virtual try-on, never stored in our server database, and can be cleared anytime.'
+                    )}
+                  </p>
+                </div>
+              </div>
+
               {/* Collapsible Sample Portrait Rail (Zero WASM pure_ts_integral presets) */}
               {sampleRailOpen && (
                 <div className="skin-sample-test-rail">
@@ -2099,13 +2117,13 @@ function ProfileModalContent({
                           ? manualFaceBox || analysisResult?.manualFaceBoxUsed
                             ? tx(
                                 lang,
-                                '교정한 내 얼굴만 이 기기에 안전하게 보관돼요 (서버 미저장)',
-                                'Your isolated face stays safely on this device only (never stored on servers)'
+                                '교정한 내 얼굴만 이 기기에 보관돼요 (서버 DB 미저장)',
+                                'Your isolated face stays on this device only (never saved in server DB)'
                               )
                             : tx(
                                 lang,
-                                '이 기기에만 안전하게 보관되며 새로고침 후에도 유지돼요 (서버 미저장)',
-                                'Stored safely on this device only and kept after refresh (never saved on servers)'
+                                '이 기기에만 보관되며 새로고침 후에도 유지돼요 (서버 DB 미저장)',
+                                'Saved on this device only and kept after refresh (never saved in server DB)'
                               )
                           : tx(
                               lang,
@@ -2130,9 +2148,11 @@ function ProfileModalContent({
                       type="button"
                       data-reset-face-photo-btn="true"
                       className="avatar-switch-btn is-subtle"
+                      aria-label={tx(lang, '등록한 얼굴 사진 바로 지우기', 'Clear saved face photo')}
+                      title={tx(lang, '등록한 얼굴 사진 바로 지우기', 'Clear saved face photo')}
                       onClick={handleResetFacePhoto}
                     >
-                      {tx(lang, '초기화', 'Reset')}
+                      {tx(lang, '사진 삭제', 'Clear')}
                     </button>
                     <button
                       type="button"

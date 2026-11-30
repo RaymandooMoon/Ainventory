@@ -274,7 +274,7 @@ export async function collectIrDeckSnapshot(repoRoot = REPO_ROOT) {
     threeBadge: `Three.js ${majorMinor(deps.three)}`,
     threeVtonTag: `Three.js ${majorMinor(deps.three)} · 8각도 AI 가상 피팅`,
     stackShort: `React ${majorOnly(deps.react)} · Vite ${majorOnly(deps.vite)} · Express ${majorOnly(deps.express)} · Capacitor ${majorOnly(deps['@capacitor/core'])} (Web·Android 우선, iOS 예정)`,
-    clientEdge: `React ${majorOnly(deps.react)} · Capacitor ${majorOnly(deps['@capacitor/core'])} · Three.js ${majorMinor(deps.three)} · MediaPipe WASM(얼굴 0B) · IndexedDB`,
+    clientEdge: `React ${majorOnly(deps.react)} · Capacitor ${majorOnly(deps['@capacitor/core'])} · Three.js ${majorMinor(deps.three)} · MediaPipe WASM(기기 내 피부톤) · IndexedDB`,
   };
 
   /** @type {Record<string, { num: string, shortTitle: string, status: string, label: string, badgeClass: string }>} */

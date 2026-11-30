@@ -1,0 +1,1319 @@
+import { useCallback, useEffect, useId, useRef, useState } from 'react';
+import type { ChangeEvent } from 'react';
+import { createPortal } from 'react-dom';
+import {
+  Camera,
+  Check,
+  Clock,
+  ImagePlus,
+  Loader2,
+  RotateCcw,
+  SlidersHorizontal,
+  X,
+} from 'lucide-react';
+import type { GarmentRecord, WardrobeCategoryKey } from '../contracts/carbonDesignContract.ts';
+import {
+  prepareUploadPreview,
+  runOnDeviceMlCutout,
+} from '../services/backgroundRemovalService.ts';
+import { resolveStudioSeedUrl } from '../shared/garmentTaxonomy.js';
+import { guardUserPermission } from '../utils/accessControl.ts';
+import { apiFetch, isSiteDemoUser } from '../utils/api.ts';
+import { localizeApiMessage, localizeGarmentName, tx } from '../utils/i18n.ts';
+import { triggerHaptic, withPublicBaseUrl } from '../utils/nativeBridge.ts';
+import './StoreQuickCheckModal.css';
+
+export interface StoreQuickCheckUser {
+  id?: number | string;
+  username?: string | null;
+  role?: string | null;
+  isSiteDemo?: boolean;
+  isSampleDemo?: boolean;
+  defaultCloset?: string | null;
+  permissions?: string[] | null;
+}
+
+export interface SimilarGarmentMatch extends Partial<GarmentRecord> {
+  id: number;
+  name: string;
+  category?: string;
+  subcategory?: string;
+  image_url?: string;
+  wear_count?: number;
+  similarity: number;
+  cpw?: number;
+}
+
+export interface PairingOutfitRecommendation {
+  key: string;
+  label: string;
+  existingItems: Array<Partial<GarmentRecord>>;
+}
+
+export interface ShoppingAnalysisPayload {
+  verdict: 'skip' | 'consider' | 'buy' | string;
+  confidenceLabel?: string;
+  headline?: string;
+  summary?: string;
+  recommendation?: string;
+  similarCount: number;
+  maxSimilarity: number;
+  similarItems: SimilarGarmentMatch[];
+  closestOtherItems?: SimilarGarmentMatch[];
+  compatibleCount?: number;
+  pairingOutfits: PairingOutfitRecommendation[];
+  partnerInsight?: string | null;
+  estimatedCpw10Wears?: number | null;
+}
+
+export interface ShoppingAnalyzeResponse {
+  checkId: number | null;
+  isSampleDemo?: boolean;
+  candidate?: {
+    closet_owner?: string;
+    candidate_name?: string;
+    category?: string;
+    subcategory?: string;
+    color_name?: string;
+    color_hex?: string;
+    price?: number;
+    image_url?: string;
+  };
+  analysis?: ShoppingAnalysisPayload;
+}
+
+export interface ShoppingHistoryItem {
+  id: number;
+  closet_owner?: string;
+  image_url?: string;
+  candidate_name?: string;
+  category?: string;
+  subcategory?: string;
+  color_name?: string;
+  color_hex?: string;
+  price?: number;
+  verdict?: string;
+  similar_count?: number;
+  max_similarity?: number;
+  decision?: string;
+  created_at?: string;
+}
+
+export interface StoreQuickCheckModalProps {
+  open: boolean;
+  onClose: () => void;
+  user?: StoreQuickCheckUser | null;
+  lang?: 'ko' | 'en' | string;
+  theme?: 'light' | 'dark' | string;
+  garments?: GarmentRecord[];
+  activeCloset?: string | null;
+  wishlistClosetKey?: string | null;
+  onClosetUpdated?: (createdWishlistGarment?: GarmentRecord | null) => void;
+  showToast?: (message: string) => void;
+}
+
+interface QuickCategoryOption {
+  key: WardrobeCategoryKey;
+  ko: string;
+  en: string;
+  defaultSubcategory: string;
+}
+
+const QUICK_CATEGORY_OPTIONS: readonly QuickCategoryOption[] = [
+  { key: 'outer', ko: '아우터', en: 'Outer', defaultSubcategory: 'jacket' },
+  { key: 'top', ko: '상의', en: 'Top', defaultSubcategory: 'knit' },
+  { key: 'bottom', ko: '하의', en: 'Bottom', defaultSubcategory: 'slacks' },
+  { key: 'shoes', ko: '신발', en: 'Shoes', defaultSubcategory: 'sneakers' },
+  { key: 'accessory', ko: '가방', en: 'Bag', defaultSubcategory: 'bag' },
+];
+
+interface VisionAnalyzeResponse {
+  ok?: boolean;
+  analysis?: {
+    category?: string;
+    subcategory?: string;
+    name_ko?: string;
+    name_en?: string;
+    color_name?: string;
+    color_hex?: string;
+    material?: string;
+    fit?: string;
+  };
+}
+
+function resolveAssetUrl(
+  rawUrl: string | null | undefined,
+  category = 'top',
+  subcategory = 'knit'
+): string {
+  const trimmed = typeof rawUrl === 'string' ? rawUrl.trim() : '';
+  if (!trimmed) {
+    return withPublicBaseUrl(resolveStudioSeedUrl('', category, subcategory));
+  }
+  if (trimmed.startsWith('data:') || trimmed.startsWith('blob:')) {
+    return trimmed;
+  }
+  return withPublicBaseUrl(trimmed);
+}
+
+function hasKoreanBatchim(word: string): boolean {
+  const clean = word.trim();
+  if (!clean) return false;
+  const code = clean.charCodeAt(clean.length - 1);
+  if (code < 0xac00 || code > 0xd7a3) return false;
+  return (code - 0xac00) % 28 !== 0;
+}
+
+function normalizeQuickCategory(raw?: string | null): WardrobeCategoryKey {
+  const val = String(raw || '')
+    .trim()
+    .toLowerCase();
+  if (val === 'outer' || val === 'outerwear') return 'outer';
+  if (val === 'bottom' || val === 'bottoms') return 'bottom';
+  if (val === 'shoes' || val === 'footwear') return 'shoes';
+  if (val === 'accessory' || val === 'bag' || val === 'accessories') return 'accessory';
+  return 'top';
+}
+
+function defaultSubcategoryFor(category: WardrobeCategoryKey): string {
+  const match = QUICK_CATEGORY_OPTIONS.find((opt) => opt.key === category);
+  return match ? match.defaultSubcategory : 'knit';
+}
+
+function categoryLabel(category: WardrobeCategoryKey, lang: string): string {
+  const match = QUICK_CATEGORY_OPTIONS.find((opt) => opt.key === category);
+  if (!match) return lang === 'en' ? 'Item' : '아이템';
+  return lang === 'en' ? match.en : match.ko;
+}
+
+function localizePairingLabel(rawLabel: string | undefined, idx: number, lang: string): string {
+  const clean = String(rawLabel || '').trim();
+  if (lang === 'en') {
+    if (/출근|스마트/.test(clean)) return 'Work Smart Look';
+    if (/주말|캐주얼/.test(clean)) return 'Weekend Casual';
+    if (/데일리/.test(clean)) return 'Daily Ready Look';
+    if (idx === 0) return 'Work Smart Look';
+    if (idx === 1) return 'Weekend Casual';
+    return 'Daily Pairing';
+  }
+  if (/출근|스마트/.test(clean)) return '출근 단정 코디';
+  if (/주말|캐주얼/.test(clean)) return '주말 캐주얼 코디';
+  if (/데일리/.test(clean)) return '데일리 추천 코디';
+  return clean || (idx === 0 ? '출근 단정 코디' : '주말 캐주얼 코디');
+}
+
+function formatDecisionBadge(
+  decision: string | undefined,
+  lang: string
+): { label: string; isStrong: boolean } {
+  const val = String(decision || '').toLowerCase();
+  if (val === 'skip' || val === 'passed') {
+    return { label: tx(lang, '안 삼', 'Skipped'), isStrong: false };
+  }
+  if (val === 'wishlist') {
+    return { label: tx(lang, '위시 저장', 'Wishlisted'), isStrong: true };
+  }
+  if (val === 'bought' || val === 'buy') {
+    return { label: tx(lang, '구매', 'Bought'), isStrong: true };
+  }
+  return { label: tx(lang, '보류', 'Pending'), isStrong: false };
+}
+
+function formatHistoryDate(rawDate: string | undefined, lang: string): string {
+  if (!rawDate) return '';
+  const parsed = new Date(rawDate);
+  if (Number.isNaN(parsed.getTime())) return '';
+  return parsed.toLocaleDateString(lang === 'en' ? 'en-US' : 'ko-KR', {
+    month: 'short',
+    day: 'numeric',
+  });
+}
+
+function buildVerdictPresentation(
+  analysis: ShoppingAnalysisPayload,
+  lang: string
+): { pillText: string; guidance: string; isClear: boolean } {
+  const similarCount = Number(analysis.similarCount) || 0;
+  const maxSim = Math.max(0, Math.min(100, Math.round(Number(analysis.maxSimilarity) || 0)));
+  const topMatch = Array.isArray(analysis.similarItems) ? analysis.similarItems[0] : undefined;
+
+  if (maxSim < 40 && similarCount === 0) {
+    return {
+      isClear: true,
+      pillText: tx(lang, '겹치는 옷이 없어요 · 새로운 스타일', 'No overlap · New style'),
+      guidance:
+        lang === 'en'
+          ? 'No close match in your closet yet. This adds a fresh piece to your wardrobe.'
+          : analysis.recommendation ||
+            '옷장에 겹치는 스타일이 없어요. 새 포인트로 활용하기 좋아요.',
+    };
+  }
+
+  const pillText =
+    similarCount > 0
+      ? tx(
+          lang,
+          `비슷한 옷 ${similarCount}벌 있어요 · 중복도 ${maxSim}%`,
+          `${similarCount} similar in closet · ${maxSim}% match`
+        )
+      : tx(
+          lang,
+          `비슷한 분위기예요 · 중복도 ${maxSim}%`,
+          `Close vibe · ${maxSim}% match`
+        );
+
+  if (topMatch?.name) {
+    const localizedName = localizeGarmentName(topMatch.name, lang);
+    const guidance =
+      lang === 'en'
+        ? `You already own a similar ${localizedName}. Check the fit before deciding.`
+        : `집에 비슷한 ${localizedName}${hasKoreanBatchim(localizedName) ? '이' : '가'} 있어요. 핏이 겹칠 수 있으니 한 번 더 확인해 보세요.`;
+    return { isClear: false, pillText, guidance };
+  }
+
+  return {
+    isClear: false,
+    pillText,
+    guidance:
+      lang === 'en'
+        ? 'Compare the color and silhouette with your closet before buying.'
+        : analysis.recommendation ||
+          analysis.summary ||
+          '비슷한 분위기의 옷이 있는지 한 번 더 비교해 보세요.',
+  };
+}
+
+async function compressPhotoToWebp(file: File, maxSide = 960, quality = 0.84): Promise<string> {
+  const rawUrl = await new Promise<string>((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result || ''));
+    reader.onerror = () => reject(new Error('Failed to read image file'));
+    reader.readAsDataURL(file);
+  });
+
+  try {
+    const img = await new Promise<HTMLImageElement>((resolve, reject) => {
+      const el = new Image();
+      el.onload = () => resolve(el);
+      el.onerror = () => reject(new Error('Failed to decode image'));
+      el.src = rawUrl;
+    });
+
+    const srcW = img.naturalWidth || img.width || 640;
+    const srcH = img.naturalHeight || img.height || 640;
+    const scale = Math.min(1, maxSide / Math.max(srcW, srcH));
+    const width = Math.max(16, Math.round(srcW * scale));
+    const height = Math.max(16, Math.round(srcH * scale));
+
+    const canvas = document.createElement('canvas');
+    canvas.width = width;
+    canvas.height = height;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) {
+      return await prepareUploadPreview(file, maxSide, quality);
+    }
+
+    ctx.fillStyle = '#F6F5F3';
+    ctx.fillRect(0, 0, width, height);
+    ctx.imageSmoothingEnabled = true;
+    ctx.imageSmoothingQuality = 'high';
+    ctx.drawImage(img, 0, 0, width, height);
+
+    const webp = canvas.toDataURL('image/webp', quality);
+    const encoded = webp.startsWith('data:image/webp')
+      ? webp
+      : canvas.toDataURL('image/jpeg', quality);
+    canvas.width = 0;
+    canvas.height = 0;
+    return encoded;
+  } catch {
+    return await prepareUploadPreview(file, maxSide, quality);
+  }
+}
+
+async function runFastCutoutWithTimeout(
+  sourceDataUrl: string,
+  fileNameHint: string,
+  timeoutMs = 3500
+) {
+  let timer: ReturnType<typeof setTimeout> | null = null;
+  try {
+    return await Promise.race([
+      runOnDeviceMlCutout(sourceDataUrl, {
+        targetSizePx: 640,
+        paddingRatio: 0.1,
+        fileNameHint,
+      }),
+      new Promise<null>((resolve) => {
+        timer = setTimeout(() => resolve(null), timeoutMs);
+      }),
+    ]);
+  } catch {
+    return null;
+  } finally {
+    if (timer !== null) clearTimeout(timer);
+  }
+}
+
+export default function StoreQuickCheckModal({
+  open,
+  onClose,
+  user = null,
+  lang = 'ko',
+  theme = 'light',
+  garments = [],
+  activeCloset = null,
+  wishlistClosetKey = null,
+  onClosetUpdated,
+  showToast,
+}: StoreQuickCheckModalProps) {
+  const titleId = useId();
+  const cameraInputRef = useRef<HTMLInputElement | null>(null);
+  const albumInputRef = useRef<HTMLInputElement | null>(null);
+  const mountedRef = useRef(true);
+  const runIdRef = useRef(0);
+  const categoryTouchedRef = useRef(false);
+  const nameTouchedRef = useRef(false);
+
+  const [viewTab, setViewTab] = useState<'check' | 'history'>('check');
+  const [selectedCategory, setSelectedCategory] = useState<WardrobeCategoryKey>('outer');
+  const [subcategory, setSubcategory] = useState<string>('jacket');
+  const [candidateName, setCandidateName] = useState<string>('');
+  const [priceInput, setPriceInput] = useState<string>('');
+  const [colorName, setColorName] = useState<string>('차콜');
+  const [colorHex, setColorHex] = useState<string>('#3A3B3E');
+  const [photoPreview, setPhotoPreview] = useState<string>('');
+  const [processedImage, setProcessedImage] = useState<string>('');
+  const [analyzing, setAnalyzing] = useState<boolean>(false);
+  const [analyzeStatusText, setAnalyzeStatusText] = useState<string>('');
+  const [errorText, setErrorText] = useState<string>('');
+  const [result, setResult] = useState<ShoppingAnalyzeResponse | null>(null);
+  const [adjustOpen, setAdjustOpen] = useState<boolean>(false);
+  const [decisionBusy, setDecisionBusy] = useState<'skip' | 'wishlist' | null>(null);
+  const [decisionStatus, setDecisionStatus] = useState<{
+    type: 'skip' | 'wishlist';
+    message: string;
+  } | null>(null);
+
+  const [historyItems, setHistoryItems] = useState<ShoppingHistoryItem[]>([]);
+  const [historyLoading, setHistoryLoading] = useState<boolean>(false);
+
+  const isMemberAccount = Boolean(
+    user && Number(user.id) > 0 && !user.isSampleDemo && !isSiteDemoUser(user)
+  );
+
+  const rawCloset = String(activeCloset || user?.defaultCloset || 'sample').trim();
+  const targetRealCloset =
+    !rawCloset || rawCloset === 'all' || rawCloset.includes('__wishlist')
+      ? String(user?.defaultCloset || 'sample').trim() || 'sample'
+      : rawCloset;
+
+  const effectiveWishlistKey =
+    wishlistClosetKey && String(wishlistClosetKey).trim()
+      ? String(wishlistClosetKey).trim()
+      : user?.id && Number(user.id) > 0
+        ? `user_${user.id}__wishlist`
+        : '';
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      runIdRef.current += 1;
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!open) return;
+    const onKeyDown = (ev: KeyboardEvent) => {
+      if (ev.key === 'Escape') {
+        onClose();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [open, onClose]);
+
+  const fetchHistory = useCallback(async () => {
+    setHistoryLoading(true);
+    try {
+      const data = await apiFetch<{ history?: ShoppingHistoryItem[] }>(
+        `/shopping/history?closet=${encodeURIComponent(targetRealCloset)}`
+      );
+      if (mountedRef.current) {
+        setHistoryItems(Array.isArray(data?.history) ? data.history : []);
+      }
+    } catch {
+      if (mountedRef.current) {
+        setHistoryItems([]);
+      }
+    } finally {
+      if (mountedRef.current) {
+        setHistoryLoading(false);
+      }
+    }
+  }, [targetRealCloset]);
+
+  const resetForNewCheck = useCallback(() => {
+    runIdRef.current += 1;
+    categoryTouchedRef.current = false;
+    nameTouchedRef.current = false;
+    setViewTab('check');
+    setPhotoPreview('');
+    setProcessedImage('');
+    setResult(null);
+    setErrorText('');
+    setAdjustOpen(false);
+    setDecisionStatus(null);
+    setAnalyzing(false);
+    setCandidateName('');
+    setPriceInput('');
+  }, []);
+
+  const runShoppingAnalyze = useCallback(
+    async (params: {
+      imageData: string;
+      category: WardrobeCategoryKey;
+      subcategory: string;
+      name: string;
+      colorName: string;
+      colorHex: string;
+      price: number;
+      runId: number;
+    }) => {
+      const res = await apiFetch<ShoppingAnalyzeResponse>('/shopping/analyze', {
+        method: 'POST',
+        body: JSON.stringify({
+          closet_owner: targetRealCloset,
+          save_history: isMemberAccount,
+          candidate_name: params.name,
+          category: params.category,
+          subcategory: params.subcategory,
+          color_name: params.colorName,
+          color_hex: params.colorHex,
+          price: params.price,
+          image_data: params.imageData,
+        }),
+      });
+      if (!mountedRef.current || runIdRef.current !== params.runId) return;
+      setResult(res);
+      setDecisionStatus(null);
+      setAdjustOpen(false);
+      triggerHaptic('medium');
+    },
+    [isMemberAccount, targetRealCloset]
+  );
+
+  const handlePhotoSelected = async (ev: ChangeEvent<HTMLInputElement>) => {
+    const file = ev.target.files?.[0];
+    ev.target.value = '';
+    if (!file) return;
+
+    const runId = ++runIdRef.current;
+    setErrorText('');
+    setResult(null);
+    setDecisionStatus(null);
+    setViewTab('check');
+    setAnalyzing(true);
+    setAnalyzeStatusText(tx(lang, '사진을 정리하고 있어요...', 'Preparing your photo...'));
+    triggerHaptic('selection');
+
+    try {
+      const compressedWebp = await compressPhotoToWebp(file, 960, 0.84);
+      if (!mountedRef.current || runIdRef.current !== runId) return;
+      setPhotoPreview(compressedWebp);
+
+      let nextImage = compressedWebp;
+      let nextCategory: WardrobeCategoryKey = selectedCategory;
+      let nextSubcategory = subcategory;
+      let nextColorName = colorName;
+      let nextColorHex = colorHex;
+      let nextName = candidateName.trim();
+
+      setAnalyzeStatusText(
+        tx(lang, '색감과 형태를 읽고 있어요...', 'Reading color and silhouette...')
+      );
+      const cutoutRes = await runFastCutoutWithTimeout(compressedWebp, file.name, 3500);
+      if (!mountedRef.current || runIdRef.current !== runId) return;
+
+      if (cutoutRes?.cutoutDataUrl) {
+        nextImage = cutoutRes.cutoutDataUrl;
+        if (cutoutRes.dominantColorName) nextColorName = cutoutRes.dominantColorName;
+        if (cutoutRes.dominantColorHex) nextColorHex = cutoutRes.dominantColorHex;
+        if (!categoryTouchedRef.current && cutoutRes.suggestedCategory) {
+          nextCategory = normalizeQuickCategory(cutoutRes.suggestedCategory);
+          nextSubcategory = defaultSubcategoryFor(nextCategory);
+        }
+        if (!nameTouchedRef.current && !nextName && cutoutRes.suggestedName) {
+          nextName = cutoutRes.suggestedName;
+        }
+      }
+
+      setProcessedImage(nextImage);
+
+      if (isMemberAccount) {
+        try {
+          const visionRes = await apiFetch<VisionAnalyzeResponse>('/garments/vision-analyze', {
+            method: 'POST',
+            timeoutMs: 12000,
+            headers: { 'X-Silent-Permission-Check': '1' },
+            body: JSON.stringify({
+              front_image: nextImage,
+              back_image: null,
+              tag_images: [],
+              lang: lang === 'en' ? 'en' : 'ko',
+            }),
+          });
+          if (!mountedRef.current || runIdRef.current !== runId) return;
+          const v = visionRes?.analysis;
+          if (v) {
+            if (!categoryTouchedRef.current && v.category) {
+              nextCategory = normalizeQuickCategory(v.category);
+              nextSubcategory = v.subcategory || defaultSubcategoryFor(nextCategory);
+            } else if (v.subcategory) {
+              nextSubcategory = v.subcategory;
+            }
+            if (v.color_name) nextColorName = v.color_name;
+            if (v.color_hex) nextColorHex = v.color_hex;
+            if (!nameTouchedRef.current && !nextName) {
+              const autoName = lang === 'en' ? v.name_en || v.name_ko : v.name_ko || v.name_en;
+              if (autoName) nextName = autoName;
+            }
+          }
+        } catch {
+          // Graceful fallback: proceed immediately with local color + selected category
+        }
+      }
+
+      if (!nextName) {
+        nextName =
+          lang === 'en'
+            ? `${nextColorName} ${categoryLabel(nextCategory, 'en')}`
+            : `${nextColorName} ${categoryLabel(nextCategory, 'ko')}`;
+      }
+
+      setSelectedCategory(nextCategory);
+      setSubcategory(nextSubcategory);
+      setColorName(nextColorName);
+      setColorHex(nextColorHex);
+      if (!nameTouchedRef.current) {
+        setCandidateName(nextName);
+      }
+
+      setAnalyzeStatusText(
+        tx(lang, '내 옷장과 비교하고 있어요...', 'Comparing with your closet...')
+      );
+      const parsedPrice = Math.max(0, Number(String(priceInput).replace(/[^0-9]/g, '')) || 0);
+      await runShoppingAnalyze({
+        imageData: nextImage,
+        category: nextCategory,
+        subcategory: nextSubcategory,
+        name: nextName,
+        colorName: nextColorName,
+        colorHex: nextColorHex,
+        price: parsedPrice,
+        runId,
+      });
+    } catch (err) {
+      if (!mountedRef.current || runIdRef.current !== runId) return;
+      const msg =
+        localizeApiMessage((err as Error)?.message, lang) ||
+        tx(lang, '사진을 비교하지 못했어요. 다시 시도해 주세요.', 'Could not compare this photo. Please try again.');
+      setErrorText(msg);
+      showToast?.(msg);
+    } finally {
+      if (mountedRef.current && runIdRef.current === runId) {
+        setAnalyzing(false);
+      }
+    }
+  };
+
+  const handleRecompare = async () => {
+    const imgSource = processedImage || photoPreview || result?.candidate?.image_url || '';
+    if (!imgSource || analyzing) return;
+    const runId = ++runIdRef.current;
+    setAnalyzing(true);
+    setErrorText('');
+    setAnalyzeStatusText(tx(lang, '다시 비교하고 있어요...', 'Re-comparing with your closet...'));
+    try {
+      const parsedPrice = Math.max(0, Number(String(priceInput).replace(/[^0-9]/g, '')) || 0);
+      const resolvedName =
+        candidateName.trim() ||
+        `${colorName} ${categoryLabel(selectedCategory, lang)}`;
+      await runShoppingAnalyze({
+        imageData: imgSource,
+        category: selectedCategory,
+        subcategory: subcategory || defaultSubcategoryFor(selectedCategory),
+        name: resolvedName,
+        colorName,
+        colorHex,
+        price: parsedPrice,
+        runId,
+      });
+    } catch (err) {
+      if (!mountedRef.current || runIdRef.current !== runId) return;
+      const msg =
+        localizeApiMessage((err as Error)?.message, lang) ||
+        tx(lang, '다시 비교하지 못했어요.', 'Could not re-run comparison.');
+      setErrorText(msg);
+      showToast?.(msg);
+    } finally {
+      if (mountedRef.current && runIdRef.current === runId) {
+        setAnalyzing(false);
+      }
+    }
+  };
+
+  const handleSkipDecision = async () => {
+    if (decisionBusy) return;
+    setDecisionBusy('skip');
+    try {
+      if (result?.checkId && isMemberAccount) {
+        await apiFetch('/shopping/decision', {
+          method: 'POST',
+          body: JSON.stringify({
+            checkId: result.checkId,
+            decision: 'skip',
+          }),
+        });
+      }
+      if (!mountedRef.current) return;
+      triggerHaptic('medium');
+      const msg = tx(
+        lang,
+        '패스로 기록했어요. 중복 구매를 막았네요!',
+        'Marked as skipped. Good call avoiding a duplicate!'
+      );
+      setDecisionStatus({ type: 'skip', message: msg });
+      showToast?.(msg);
+    } catch (err) {
+      if (!mountedRef.current) return;
+      showToast?.(
+        localizeApiMessage((err as Error)?.message, lang) ||
+          tx(lang, '결정을 저장하지 못했어요.', 'Could not record decision.')
+      );
+    } finally {
+      if (mountedRef.current) setDecisionBusy(null);
+    }
+  };
+
+  const handleSaveToWishlist = async () => {
+    if (decisionBusy) return;
+    if (!guardUserPermission(user, 'btn:closet:add')) return;
+    if (!effectiveWishlistKey) {
+      showToast?.(
+        tx(
+          lang,
+          '로그인하면 나만의 위시리스트에 바로 담을 수 있어요.',
+          'Sign in to save items directly to your private wishlist.'
+        )
+      );
+      return;
+    }
+
+    setDecisionBusy('wishlist');
+    try {
+      const parsedPrice = Math.max(0, Number(String(priceInput).replace(/[^0-9]/g, '')) || 0);
+      const resolvedName =
+        candidateName.trim() ||
+        result?.candidate?.candidate_name ||
+        `${colorName} ${categoryLabel(selectedCategory, lang)}`;
+      const frontImageData = processedImage || photoPreview || result?.candidate?.image_url || '';
+
+      const createRes = await apiFetch<{ garment?: GarmentRecord }>('/garments', {
+        method: 'POST',
+        body: JSON.stringify({
+          closet_owner: effectiveWishlistKey,
+          name: resolvedName,
+          category: selectedCategory,
+          subcategory: subcategory || defaultSubcategoryFor(selectedCategory),
+          color_name: colorName || '차콜',
+          color_hex: colorHex || '#3A3B3E',
+          price: parsedPrice,
+          seasons: ['봄', '가을'],
+          wishlist_priority: 'medium',
+          notes: tx(lang, '매장 빠른 확인에서 저장', 'Saved from Store Quick Check'),
+          image_data: frontImageData,
+          custom_texture: true,
+        }),
+      });
+
+      if (result?.checkId && isMemberAccount) {
+        await apiFetch('/shopping/decision', {
+          method: 'POST',
+          body: JSON.stringify({
+            checkId: result.checkId,
+            decision: 'wishlist',
+          }),
+        }).catch(() => {});
+      }
+
+      if (!mountedRef.current) return;
+      triggerHaptic('medium');
+      onClosetUpdated?.(createRes?.garment || null);
+      const msg = tx(lang, '위시리스트에 담았어요.', 'Saved to your wishlist.');
+      setDecisionStatus({ type: 'wishlist', message: msg });
+      showToast?.(msg);
+    } catch (err) {
+      if (!mountedRef.current) return;
+      showToast?.(
+        localizeApiMessage((err as Error)?.message, lang) ||
+          tx(lang, '위시리스트에 담지 못했어요.', 'Could not save to wishlist.')
+      );
+    } finally {
+      if (mountedRef.current) setDecisionBusy(null);
+    }
+  };
+
+  if (!open) return null;
+
+  const analysis = result?.analysis || null;
+  const verdictUi = analysis ? buildVerdictPresentation(analysis, lang) : null;
+  const similarItems = Array.isArray(analysis?.similarItems) ? analysis.similarItems : [];
+  const pairingOutfits = Array.isArray(analysis?.pairingOutfits) ? analysis.pairingOutfits : [];
+  const scannedThumbSrc = resolveAssetUrl(
+    processedImage || photoPreview || result?.candidate?.image_url,
+    selectedCategory,
+    subcategory
+  );
+  const ownedCountHint = garments.length;
+
+  const modalContent = (
+    <div
+      className="store-check-backdrop"
+      data-theme={theme === 'dark' ? 'dark' : 'light'}
+      data-store-quick-check-modal="true"
+      onClick={(ev) => {
+        if (ev.target === ev.currentTarget) onClose();
+      }}
+    >
+      <div
+        className="store-check-sheet"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby={titleId}
+      >
+        <div className="store-check-grabber" aria-hidden="true" />
+
+        <input
+          ref={cameraInputRef}
+          type="file"
+          accept="image/*"
+          capture="environment"
+          className="sr-only-input"
+          data-store-check-camera-input="true"
+          onChange={(ev) => void handlePhotoSelected(ev)}
+        />
+        <input
+          ref={albumInputRef}
+          type="file"
+          accept="image/*"
+          className="sr-only-input"
+          data-store-check-album-input="true"
+          onChange={(ev) => void handlePhotoSelected(ev)}
+        />
+
+        {/* Header */}
+        <header className="store-check-header">
+          <h2 id={titleId} className="store-check-title">
+            {viewTab === 'history'
+              ? tx(lang, '최근 확인 기록', 'Recent Checks')
+              : tx(lang, '매장 빠른 확인', 'Store Quick Check')}
+          </h2>
+
+          <div className="store-check-header-actions">
+            <button
+              type="button"
+              className={`store-check-floating-pill ${viewTab === 'history' ? 'is-active' : ''}`}
+              data-store-check-history-toggle="true"
+              aria-pressed={viewTab === 'history'}
+              aria-label={tx(lang, '최근 확인 기록', 'Recent Checks')}
+              onClick={() => {
+                triggerHaptic('selection');
+                const nextTab = viewTab === 'history' ? 'check' : 'history';
+                setViewTab(nextTab);
+                if (nextTab === 'history') {
+                  void fetchHistory();
+                }
+              }}
+            >
+              <Clock size={16} aria-hidden="true" />
+              <span>{tx(lang, '최근 기록', 'History')}</span>
+            </button>
+            <button
+              type="button"
+              className="store-check-floating-pill is-icon-only"
+              data-store-check-close-btn="true"
+              aria-label={tx(lang, '닫기', 'Close')}
+              onClick={onClose}
+            >
+              <X size={18} aria-hidden="true" />
+            </button>
+          </div>
+        </header>
+
+        {/* Body */}
+        <div className="store-check-body">
+          {viewTab === 'history' ? (
+            <section className="store-check-section" data-store-check-history-panel="true">
+              {historyLoading ? (
+                <div className="store-check-empty-box">
+                  <Loader2 size={18} className="animate-spin inline-block mr-2" />
+                  <span>{tx(lang, '최근 확인 기록을 불러오고 있어요...', 'Loading recent checks...')}</span>
+                </div>
+              ) : historyItems.length === 0 ? (
+                <div className="store-check-empty-box">
+                  <p className="m-0">
+                    {tx(
+                      lang,
+                      '아직 매장에서 확인한 기록이 없어요. 사진 1장으로 바로 비교해 보세요.',
+                      'No checks yet. Snap one photo in store to compare with your closet.'
+                    )}
+                  </p>
+                </div>
+              ) : (
+                <div className="store-check-history-list">
+                  {historyItems.map((row) => {
+                    const badge = formatDecisionBadge(row.decision, lang);
+                    const dateLabel = formatHistoryDate(row.created_at, lang);
+                    const simPct = Math.round(Number(row.max_similarity) || 0);
+                    const simCount = Number(row.similar_count) || 0;
+                    return (
+                      <div
+                        key={row.id}
+                        className="store-check-history-card"
+                        data-store-check-history-row={row.id}
+                      >
+                        <img
+                          src={resolveAssetUrl(row.image_url, row.category, row.subcategory)}
+                          alt={row.candidate_name || tx(lang, '확인한 옷', 'Checked item')}
+                          className="store-check-history-thumb"
+                        />
+                        <div className="store-check-history-info">
+                          <span className="store-check-history-name">
+                            {localizeGarmentName(row.candidate_name || '', lang) ||
+                              tx(lang, '매장 확인 아이템', 'Checked Item')}
+                          </span>
+                          <span className="store-check-history-sub tabular-nums">
+                            {tx(
+                              lang,
+                              `비슷한 옷 ${simCount}벌 · 중복도 ${simPct}%${dateLabel ? ` · ${dateLabel}` : ''}`,
+                              `${simCount} similar · ${simPct}% match${dateLabel ? ` · ${dateLabel}` : ''}`
+                            )}
+                          </span>
+                        </div>
+                        <span
+                          className={`store-check-decision-badge ${badge.isStrong ? 'is-strong' : ''}`}
+                        >
+                          {badge.label}
+                        </span>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+
+              <button
+                type="button"
+                className="store-check-btn-primary"
+                onClick={() => {
+                  triggerHaptic('selection');
+                  setViewTab('check');
+                }}
+              >
+                <Camera size={17} aria-hidden="true" />
+                <span>{tx(lang, '새 옷 확인하기', 'Check an Item')}</span>
+              </button>
+            </section>
+          ) : analyzing ? (
+            /* Analyzing State */
+            <div className="store-check-loading-card" role="status" aria-live="polite">
+              {photoPreview ? (
+                <img
+                  src={photoPreview}
+                  alt={tx(lang, '촬영한 옷 미리보기', 'Captured photo preview')}
+                  className="store-check-loading-thumb"
+                />
+              ) : null}
+              <Loader2 size={24} className="animate-spin" aria-hidden="true" />
+              <p className="store-check-loading-text">{analyzeStatusText}</p>
+              <p className="store-check-loading-sub tabular-nums">
+                {ownedCountHint > 0
+                  ? tx(
+                      lang,
+                      `보유한 옷 ${ownedCountHint}벌과 색감·카테고리를 대조하고 있어요.`,
+                      `Comparing against ${ownedCountHint} items in your closet.`
+                    )
+                  : tx(lang, '내 옷장 기준으로 중복도를 계산하고 있어요.', 'Checking overlap against your closet.')}
+              </p>
+            </div>
+          ) : !analysis ? (
+            /* Step 1: 1-Photo Quick Capture */
+            <div className="store-check-capture-card" data-store-check-step="capture">
+              <p className="store-check-capture-lead">
+                {tx(
+                  lang,
+                  '앞면 사진 1장만 찍으면 내 옷장과 바로 비교해 드려요. 뒷면 사진은 필요 없어요.',
+                  'Take one front photo to compare with your closet right away. No back photo needed.'
+                )}
+              </p>
+
+              <div className="store-check-capture-cta-grid">
+                <button
+                  type="button"
+                  className="store-check-capture-btn is-primary"
+                  data-store-check-camera-btn="true"
+                  onClick={() => {
+                    triggerHaptic('selection');
+                    cameraInputRef.current?.click();
+                  }}
+                >
+                  <Camera size={22} aria-hidden="true" />
+                  <span>{tx(lang, '카메라로 찍기', 'Take Photo')}</span>
+                </button>
+                <button
+                  type="button"
+                  className="store-check-capture-btn"
+                  data-store-check-album-btn="true"
+                  onClick={() => {
+                    triggerHaptic('selection');
+                    albumInputRef.current?.click();
+                  }}
+                >
+                  <ImagePlus size={22} aria-hidden="true" />
+                  <span>{tx(lang, '앨범에서 고르기', 'Choose Photo')}</span>
+                </button>
+              </div>
+
+              <div className="store-check-field-group">
+                <span className="store-check-field-label">
+                  {tx(lang, '카테고리 (선택)', 'Category (Optional)')}
+                </span>
+                <div className="store-check-chip-row" role="group" aria-label={tx(lang, '카테고리 선택', 'Select category')}>
+                  {QUICK_CATEGORY_OPTIONS.map((opt) => {
+                    const active = selectedCategory === opt.key;
+                    return (
+                      <button
+                        key={opt.key}
+                        type="button"
+                        aria-pressed={active}
+                        data-store-check-cat={opt.key}
+                        className={`store-check-chip ${active ? 'is-active' : ''}`}
+                        onClick={() => {
+                          triggerHaptic('selection');
+                          categoryTouchedRef.current = true;
+                          setSelectedCategory(opt.key);
+                          setSubcategory(opt.defaultSubcategory);
+                        }}
+                      >
+                        {tx(lang, opt.ko, opt.en)}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              <div className="store-check-input-row">
+                <input
+                  type="text"
+                  className="store-check-input"
+                  value={candidateName}
+                  onChange={(ev) => {
+                    nameTouchedRef.current = true;
+                    setCandidateName(ev.target.value);
+                  }}
+                  placeholder={tx(lang, '옷 이름 (선택)', 'Item name (optional)')}
+                  aria-label={tx(lang, '옷 이름', 'Item name')}
+                />
+                <input
+                  type="text"
+                  inputMode="numeric"
+                  className="store-check-input tabular-nums"
+                  value={priceInput}
+                  onChange={(ev) => setPriceInput(ev.target.value.replace(/[^0-9]/g, ''))}
+                  placeholder={tx(lang, '가격 원 (선택)', 'Price KRW')}
+                  aria-label={tx(lang, '가격', 'Price')}
+                />
+              </div>
+
+              {errorText ? (
+                <div className="store-check-empty-box" role="alert">
+                  {errorText}
+                </div>
+              ) : null}
+            </div>
+          ) : (
+            /* Step 2: Stitch Option A Result View */
+            <>
+              {/* Top Verdict Summary Card */}
+              <section
+                className="store-check-verdict-card"
+                data-store-check-step="result"
+                role="status"
+                aria-live="polite"
+              >
+                <div className="store-check-scanned-thumb-wrap">
+                  <img
+                    src={scannedThumbSrc}
+                    alt={candidateName || tx(lang, '방금 찍은 옷', 'Scanned garment')}
+                    className="store-check-scanned-thumb"
+                  />
+                  <span className="store-check-scanned-badge">
+                    {tx(lang, '방금 찍은 옷', 'Scanned')}
+                  </span>
+                </div>
+
+                <div className="store-check-verdict-content">
+                  <span
+                    className={`store-check-verdict-pill tabular-nums ${verdictUi?.isClear ? 'is-clear' : ''}`}
+                    data-store-check-verdict-pill="true"
+                  >
+                    <span className="store-check-verdict-dot" aria-hidden="true" />
+                    <span>{verdictUi?.pillText}</span>
+                  </span>
+                  <p className="store-check-verdict-copy">{verdictUi?.guidance}</p>
+                </div>
+              </section>
+
+              {decisionStatus ? (
+                <div
+                  className="store-check-confirm-banner"
+                  role="status"
+                  data-store-check-decision-confirm={decisionStatus.type}
+                >
+                  <Check size={16} aria-hidden="true" />
+                  <span>{decisionStatus.message}</span>
+                </div>
+              ) : null}
+
+              {/* Quick Utility Row: Retake / Edit Details */}
+              <div className="store-check-utility-row">
+                <button
+                  type="button"
+                  className="store-check-floating-pill"
+                  onClick={() => {
+                    triggerHaptic('selection');
+                    resetForNewCheck();
+                  }}
+                >
+                  <RotateCcw size={14} aria-hidden="true" />
+                  <span>{tx(lang, '다른 옷 찍기', 'Check Another')}</span>
+                </button>
+                <button
+                  type="button"
+                  className={`store-check-floating-pill ${adjustOpen ? 'is-active' : ''}`}
+                  aria-expanded={adjustOpen}
+                  onClick={() => {
+                    triggerHaptic('selection');
+                    setAdjustOpen((prev) => !prev);
+                  }}
+                >
+                  <SlidersHorizontal size={14} aria-hidden="true" />
+                  <span>{tx(lang, '분류·가격 수정', 'Edit Details')}</span>
+                </button>
+              </div>
+
+              {adjustOpen ? (
+                <div className="store-check-adjust-box">
+                  <div className="store-check-chip-row">
+                    {QUICK_CATEGORY_OPTIONS.map((opt) => {
+                      const active = selectedCategory === opt.key;
+                      return (
+                        <button
+                          key={opt.key}
+                          type="button"
+                          aria-pressed={active}
+                          className={`store-check-chip ${active ? 'is-active' : ''}`}
+                          onClick={() => {
+                            categoryTouchedRef.current = true;
+                            setSelectedCategory(opt.key);
+                            setSubcategory(opt.defaultSubcategory);
+                          }}
+                        >
+                          {tx(lang, opt.ko, opt.en)}
+                        </button>
+                      );
+                    })}
+                  </div>
+                  <div className="store-check-input-row">
+                    <input
+                      type="text"
+                      className="store-check-input"
+                      value={candidateName}
+                      onChange={(ev) => {
+                        nameTouchedRef.current = true;
+                        setCandidateName(ev.target.value);
+                      }}
+                      placeholder={tx(lang, '옷 이름', 'Item name')}
+                    />
+                    <input
+                      type="text"
+                      inputMode="numeric"
+                      className="store-check-input tabular-nums"
+                      value={priceInput}
+                      onChange={(ev) => setPriceInput(ev.target.value.replace(/[^0-9]/g, ''))}
+                      placeholder={tx(lang, '가격 (원)', 'Price KRW')}
+                    />
+                  </div>
+                  <button
+                    type="button"
+                    className="store-check-btn-secondary"
+                    onClick={() => void handleRecompare()}
+                  >
+                    <span>{tx(lang, '이 조건으로 다시 비교', 'Compare Again')}</span>
+                  </button>
+                </div>
+              ) : null}
+
+              {/* Middle Section: Similar Owned Garments */}
+              <section className="store-check-section" data-store-check-similar-section="true">
+                <div className="store-check-section-head">
+                  <h3 className="store-check-section-title">
+                    {tx(lang, '내 옷장 비슷한 옷', 'Similar in Your Closet')}
+                  </h3>
+                  <span className="store-check-section-count tabular-nums">
+                    {tx(lang, `${similarItems.length}벌`, `${similarItems.length} items`)}
+                  </span>
+                </div>
+
+                {similarItems.length > 0 ? (
+                  <div className="store-check-similar-rail">
+                    {similarItems.map((item) => {
+                      const simPct = Math.round(Number(item.similarity) || 0);
+                      const wearCount = Math.max(0, Number(item.wear_count) || 0);
+                      const itemTitle = localizeGarmentName(item.name, lang);
+                      return (
+                        <article
+                          key={item.id}
+                          className="store-check-item-card"
+                          data-store-check-similar-card={item.id}
+                        >
+                          <div className="store-check-item-media">
+                            <img
+                              src={resolveAssetUrl(item.image_url, item.category, item.subcategory)}
+                              alt={itemTitle}
+                              className="store-check-item-img"
+                              loading="lazy"
+                            />
+                            <span
+                              className={`store-check-sim-badge tabular-nums ${simPct >= 80 ? 'is-high' : ''}`}
+                            >
+                              {simPct}%
+                            </span>
+                          </div>
+                          <div className="store-check-item-meta">
+                            <span className="store-check-item-name">{itemTitle}</span>
+                            <span className="store-check-item-wear tabular-nums">
+                              {tx(lang, `${wearCount}회 착용`, `Worn ${wearCount}×`)}
+                            </span>
+                          </div>
+                        </article>
+                      );
+                    })}
+                  </div>
+                ) : (
+                  <div className="store-check-empty-box">
+                    {tx(
+                      lang,
+                      '비슷한 옷이 없어요. 지금 옷장과 겹치지 않는 스타일이에요.',
+                      'No closely matching items found in your closet.'
+                    )}
+                  </div>
+                )}
+              </section>
+
+              {/* Lower Section: Pairing Outfits */}
+              <section className="store-check-section" data-store-check-pairing-section="true">
+                <div className="store-check-section-head">
+                  <h3 className="store-check-section-title">
+                    {tx(lang, '내 옷과 어울리는 코디', 'Outfits with Your Closet')}
+                  </h3>
+                </div>
+
+                {pairingOutfits.length > 0 ? (
+                  <div className="store-check-pairing-rail">
+                    {pairingOutfits.map((outfit, idx) => {
+                      const items = Array.isArray(outfit.existingItems)
+                        ? outfit.existingItems
+                        : [];
+                      const outfitTitle = localizePairingLabel(outfit.label, idx, lang);
+                      return (
+                        <article
+                          key={outfit.key || `pair-${idx}`}
+                          className="store-check-pairing-card"
+                          data-store-check-pairing-card={outfit.key || idx}
+                        >
+                          <div className="store-check-pairing-thumbs">
+                            {items.slice(0, 3).map((g, gIdx) => (
+                              <div
+                                key={`${outfit.key}-${g.id ?? gIdx}`}
+                                className="store-check-pairing-thumb"
+                              >
+                                <img
+                                  src={resolveAssetUrl(g.image_url, g.category, g.subcategory)}
+                                  alt={localizeGarmentName(g.name || '', lang)}
+                                  loading="lazy"
+                                />
+                              </div>
+                            ))}
+                          </div>
+                          <div className="store-check-pairing-meta">
+                            <span className="store-check-pairing-title">{outfitTitle}</span>
+                            <span className="store-check-pairing-owned tabular-nums">
+                              {tx(lang, `보유 ${items.length}벌`, `${items.length} owned`)}
+                            </span>
+                          </div>
+                        </article>
+                      );
+                    })}
+                  </div>
+                ) : (
+                  <div className="store-check-empty-box">
+                    {tx(
+                      lang,
+                      '옷장에 다른 카테고리 옷을 추가하면 어울리는 코디 조합을 바로 보여드려요.',
+                      'Add items in other categories to preview outfit pairings.'
+                    )}
+                  </div>
+                )}
+              </section>
+            </>
+          )}
+        </div>
+
+        {/* Sticky Bottom 2-Button Decision Bar (Visible on Result Step) */}
+        {viewTab === 'check' && analysis && !analyzing ? (
+          <footer className="store-check-sticky-bar" data-store-check-decision-bar="true">
+            <button
+              type="button"
+              className="store-check-btn-secondary"
+              data-store-check-skip-btn="true"
+              disabled={decisionBusy !== null}
+              onClick={() => void handleSkipDecision()}
+            >
+              {decisionBusy === 'skip' ? (
+                <Loader2 size={16} className="animate-spin" aria-hidden="true" />
+              ) : null}
+              <span>{tx(lang, '안 살게요', 'Skip it')}</span>
+            </button>
+            <button
+              type="button"
+              className="store-check-btn-primary"
+              data-store-check-wishlist-btn="true"
+              disabled={decisionBusy !== null}
+              onClick={() => void handleSaveToWishlist()}
+            >
+              {decisionBusy === 'wishlist' ? (
+                <Loader2 size={16} className="animate-spin" aria-hidden="true" />
+              ) : null}
+              <span>{tx(lang, '위시에 담기', 'Save to Wishlist')}</span>
+            </button>
+          </footer>
+        ) : null}
+      </div>
+    </div>
+  );
+
+  if (typeof document === 'undefined') return modalContent;
+  return createPortal(modalContent, document.body);
+}

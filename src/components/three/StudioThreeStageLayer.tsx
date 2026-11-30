@@ -494,7 +494,7 @@ export default function StudioThreeStageLayer({
           alpha: true,
           antialias: cachedSw === false,
           powerPreference: isIosSafari ? 'default' : 'high-performance',
-          preserveDrawingBuffer: isIosSafari,
+          preserveDrawingBuffer: true,
         });
       } catch {
         onWebGlAvailabilityChangeRef.current?.(false);
@@ -1506,8 +1506,20 @@ export default function StudioThreeStageLayer({
         lastTimeSec = performance.now() * 0.001;
         requestRender();
       };
+      const onBeforeScreenshot = () => {
+        if (disposed || contextLost) return;
+        try {
+          if (!propsRef.current.paused) {
+            stepScene(performance.now() * 0.001);
+          }
+          renderer.render(scene, camera);
+        } catch {
+          // Non-fatal if WebGL context is unavailable during screenshot capture
+        }
+      };
       canvas.addEventListener('webglcontextlost', onContextLost, false);
       canvas.addEventListener('webglcontextrestored', onContextRestored, false);
+      window.addEventListener('ainvtry:before-screenshot', onBeforeScreenshot);
 
       if (!propsRef.current.paused) {
         requestRender();
@@ -1522,6 +1534,7 @@ export default function StudioThreeStageLayer({
         resizeObserver?.disconnect();
         canvas.removeEventListener('webglcontextlost', onContextLost, false);
         canvas.removeEventListener('webglcontextrestored', onContextRestored, false);
+        window.removeEventListener('ainvtry:before-screenshot', onBeforeScreenshot);
         megascansSession.dispose();
         stoneBumpTex?.dispose();
         scene.environment = null;

@@ -533,10 +533,10 @@
                 <div class="s03-kpi-top">
                   <span class="s03-kpi-kicker">TECH 02</span>
                   <span class="s03-kpi-subhead live-accent">On-Device 보안</span>
-                  <span class="s03-kpi-val live-accent">얼굴 0 Bytes</span>
-                  <span class="s03-kpi-lbl">피부톤 기기 내 분석</span>
+                  <span class="s03-kpi-val live-accent">얼굴 DB 0건</span>
+                  <span class="s03-kpi-lbl">피부톤 기기 내 100% · 24시간 삭제</span>
                 </div>
-                <p class="s03-kpi-desc">MediaPipe WASM으로 얼굴 피부톤 분석과 배경·위치정보(EXIF) 삭제를 기기 안에서 끝내 얼굴 원본이 밖으로 나가지 않습니다.</p>
+                <p class="s03-kpi-desc">MediaPipe WASM 피부톤 분석과 배경 · 위치정보(EXIF) 삭제를 기기 안에서 끝냅니다. 얼굴 사진은 서버 DB에 남기지 않고, 피팅 임시 캐시도 24시간 내 자동 삭제합니다.</p>
               </div>
               <div class="panel s03-kpi-tile">
                 <div class="s03-kpi-top">
@@ -1523,8 +1523,8 @@
                       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z" /><path d="m9 12 2 2 4-4" /></svg>
                     </span>
                   </div>
-                  <strong class="sol9-card-title sol9-card-title--live">얼굴 0B · 폰 안 전처리</strong>
-                  <p class="sol9-card-desc">방 배경과 GPS를 폰 안에서 자동 삭제합니다</p>
+                  <strong class="sol9-card-title sol9-card-title--live">얼굴 DB 0건 · 폰 안 전처리</strong>
+                  <p class="sol9-card-desc">피부톤 분석과 배경 · GPS 삭제는 폰 안에서 끝내고, 피팅 임시 캐시는 24시간 내 자동 삭제합니다</p>
                 </article>
 
                 <article class="sol9-card">
@@ -1615,7 +1615,7 @@
 
               <article class="panel s06-cut">
                 <div class="s06-art">
-                  <img src="/assets/journey/clay-cut-04-v1.webp" alt="OOTD 캘린더 · 8각도 공유" />
+                  <img src="/assets/journey/clay-cut-04-v1.webp" alt="착용 캘린더 · 일정(.ics) 내보내기" />
                   <div class="s06-art-top">
                     <span class="s06-cut-id">04</span>
                     <span class="badge badge--live" data-ir-bind="journey.share.badge">출시</span>
@@ -1623,10 +1623,10 @@
                 </div>
                 <div class="s06-cap">
                   <div class="s06-cap-head">
-                    <span class="s06-cap-title">OOTD 캘린더 기록 · 8각도 공유</span>
+                    <span class="s06-cap-title">착용 캘린더 · 일정(.ics) 내보내기</span>
                     <span class="s06-pp-pill">Painpoint 03 해결</span>
                   </div>
-                  <p class="s06-cap-sol">앞·옆·뒤 8각도 겹쳐 입기를 기록해 정면 1벌 피팅의 한계를 넘습니다</p>
+                  <p class="s06-cap-sol">8각도 레이어드 착장을 캘린더에 기록하고 일정(.ics)으로 내보냅니다 (SNS 자동 태그 공유 예정)</p>
                 </div>
               </article>
 
@@ -1777,13 +1777,13 @@
                       data-dark-src="/assets/previews/app-profile-ko-dark.webp"
                       data-light-src-en="/assets/previews/app-profile-en-light.webp"
                       data-dark-src-en="/assets/previews/app-profile-en-dark.webp"
-                      alt="0B 얼굴 · 체형 볼트 라이브 캡처"
+                      alt="기기 내 피부톤 · 체형 분석 라이브 캡처"
                     />
                   </div>
                 </div>
                 <div class="s07-cap">
                   <span class="s07-cap-title"><span class="mono gold-accent">05</span> 얼굴 피부톤 안심 분석</span>
-                  <span class="s07-cap-sub">얼굴 사진 외부 전송 0건</span>
+                  <span class="s07-cap-sub">피부톤 기기 내 100% · 얼굴 DB 0건</span>
                 </div>
               </div>
             </div>
@@ -1865,7 +1865,7 @@
                   </div>
                   <div class="arch7-layer" data-arch-tier="5" style="--tier-idx:4">
                     <span class="arch7-layer-left"><span class="arch7-dot"></span><span class="arch7-layer-name">05 기초 · 스토리지</span></span>
-                    <span class="arch7-layer-sub">3-Zone · SSE Stream</span>
+                    <span class="arch7-layer-sub">3-Zone · Staged 8-Angle</span>
                   </div>
                   <div class="arch7-layer" data-arch-tier="6" style="--tier-idx:5">
                     <span class="arch7-layer-left"><span class="arch7-dot"></span><span class="arch7-layer-name">06 데이터 · AI</span></span>
@@ -1938,8 +1938,8 @@
                 <div class="arch7-lane" data-arch-tier="5">
                   <span class="arch7-lane-id"><span class="arch7-lane-num">05</span><span>기초 · 스토리지</span></span>
                   <div class="arch7-chips">
-                    <span class="arch7-chip"><svg viewBox="0 0 24 24" fill="none" stroke="#60A5FA" stroke-width="2" aria-hidden="true"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg><span>내 옷장만 접근 · 4MB</span></span>
-                    <span class="arch7-chip"><svg viewBox="0 0 24 24" fill="none" stroke="#34D399" stroke-width="2" aria-hidden="true"><polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/></svg><span>8각도 SSE 스트리밍</span></span>
+                    <span class="arch7-chip"><svg viewBox="0 0 24 24" fill="none" stroke="#60A5FA" stroke-width="2" aria-hidden="true"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg><span>내 옷장만 접근 · 5MB</span></span>
+                    <span class="arch7-chip"><svg viewBox="0 0 24 24" fill="none" stroke="#34D399" stroke-width="2" aria-hidden="true"><polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/></svg><span>단계별 8각도 렌더링</span></span>
                     <span class="arch7-chip"><svg viewBox="0 0 24 24" fill="none" stroke="#94A3B8" stroke-width="2" aria-hidden="true"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/></svg><span>오류 추적 로그</span></span>
                   </div>
                   <span class="arch7-scale-pill">GCS · Pub/Sub 예정</span>
@@ -2043,7 +2043,7 @@
                   </div>
                   <div class="arch7-layer is-dim" data-arch-tier="5">
                     <span class="arch7-layer-left"><span class="arch7-dot"></span><span class="arch7-layer-name">05 기초 · 스토리지</span></span>
-                    <span class="arch7-layer-sub">3-Zone · SSE Stream</span>
+                    <span class="arch7-layer-sub">3-Zone · Staged 8-Angle</span>
                   </div>
                   <div class="arch7-layer is-lit" data-arch-tier="6">
                     <span class="arch7-layer-left"><span class="arch7-dot"></span><span class="arch7-layer-name">06 데이터 · AI</span></span>
@@ -2172,10 +2172,10 @@
                     </div>
                   </div>
                   <div class="arch7-api-strip">
-                    <span class="arch7-mini-chip arch7-mini-chip--live">얼굴 원본 0 Bytes</span>
-                    <span class="arch7-mini-chip">PCCS 12톤 피부톤</span>
+                    <span class="arch7-mini-chip arch7-mini-chip--live">피부톤 기기 내 100%</span>
+                    <span class="arch7-mini-chip">4계절 8세부톤 · MST 10단계</span>
                   </div>
-                  <p class="arch7-api-desc">얼굴 사진을 서버로 보내지 않고 폰 메모리 안에서 바로 피부톤 분석</p>
+                  <p class="arch7-api-desc">피부톤 분석은 기기 안에서만 처리해 외부로 보내지 않고, 얼굴 사진은 서버 DB에 저장하지 않음</p>
                 </article>
 
                 <article class="arch7-api-card is-planned" data-arch-tier="4">
@@ -2475,7 +2475,7 @@
                 <div class="arch7-stack">
                   <div class="arch7-layer is-lit" data-arch-tier="1">
                     <span class="arch7-layer-left"><span class="arch7-dot"></span><span class="arch7-layer-name">01 클라이언트</span></span>
-                    <span class="arch7-layer-pill">얼굴 0B</span>
+                    <span class="arch7-layer-pill">얼굴 DB 0건</span>
                   </div>
                   <div class="arch7-layer is-dim" data-arch-tier="2">
                     <span class="arch7-layer-left"><span class="arch7-dot"></span><span class="arch7-layer-name">02 엣지 · CDN</span></span>
@@ -2569,11 +2569,11 @@
                       <span class="arch7-tier-tag">01 클라이언트 · 온디바이스</span>
                       <span class="badge badge--live">적용</span>
                     </div>
-                    <div class="arch7-shield-big">0 Bytes</div>
-                    <p class="arch7-shield-line">얼굴은 폰에서만 분석하고 서버로 안 보냅니다</p>
+                    <div class="arch7-shield-big">얼굴 DB 0건</div>
+                    <p class="arch7-shield-line">피부톤 분석 기기 내 100% · 얼굴 DB 저장 0건 · 피팅 임시 캐시 24시간 자동 삭제</p>
                     <div class="arch7-shield-foot">
                       <span>MediaPipe WASM 로컬</span>
-                      <span>메모리 즉시 휘발</span>
+                      <span>언제든 1탭 즉시 삭제</span>
                     </div>
                   </article>
 
@@ -2586,7 +2586,7 @@
                     <p class="arch7-shield-line">Apple·Google 로그인 확인만 하고 토큰은 저장 안 합니다</p>
                     <div class="arch7-shield-foot">
                       <span>Stateless OIDC</span>
-                      <span>세션 12시간 만료</span>
+                      <span>IR 보안 게이트 12시간 · 앱 세션 자동 만료</span>
                     </div>
                   </article>
 
@@ -2801,7 +2801,7 @@
                           </svg>
                         </div>
                         <strong class="cmpb-hero-name">iNVTRY · 올인원</strong>
-                        <span class="cmpb-hero-sub">5단계 순환 옷장 · 얼굴 0B</span>
+                        <span class="cmpb-hero-sub">5단계 순환 옷장 · 얼굴 DB 0건</span>
                       </div>
 
                       <!-- Q3 Bottom-Left: Closet Apps -->
@@ -2911,7 +2911,7 @@
                     </div>
                     <span class="cmpb-old">✕ 얼굴 · 집 사진 서버 전송</span>
                     <span class="cmpb-arrow" aria-hidden="true">→</span>
-                    <span class="cmpb-win">✓ 얼굴 0B 폰 안 분석 · GPS 삭제</span>
+                    <span class="cmpb-win">✓ 피부톤 기기 내 100% · 얼굴 DB 0건 · GPS 삭제</span>
                   </article>
 
                   <!-- Card 05 -->
@@ -3188,7 +3188,7 @@
                 <div class="panel s14-tiers-panel">
                   <div class="s14-tier">
                     <span class="s14-tier-name gold-accent">01 · 사용자 기기</span>
-                    <span class="s14-tier-stack" data-ir-bind="versions.clientEdge">React 19 · Capacitor 8 · Three.js 0.187 · MediaPipe WASM(얼굴 0B) · IndexedDB</span>
+                    <span class="s14-tier-stack" data-ir-bind="versions.clientEdge">React 19 · Capacitor 8 · Three.js 0.187 · MediaPipe WASM(기기 내 피부톤) · IndexedDB</span>
                   </div>
                   <div class="s14-tier">
                     <span class="s14-tier-name gold-accent">02 · 로그인 보안</span>
@@ -3300,8 +3300,8 @@
                 </div>
                 <div class="s15-ch-body">
                   <span class="mono gold-accent s15-ch-kicker">고객 유입 02</span>
-                  <strong class="s15-ch-title">OOTD 캘린더 · 8각도 공유</strong>
-                  <span class="s15-ch-sub">매일 코디 기록 보상 · SNS 공유로 자연 유입</span>
+                  <strong class="s15-ch-title">착용 캘린더 · 8각도 기록</strong>
+                  <span class="s15-ch-sub">매일 코디 기록 · 일정(.ics) 내보내기 · SNS 공유 확장(예정)</span>
                 </div>
               </article>
 

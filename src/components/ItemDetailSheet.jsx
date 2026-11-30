@@ -24,7 +24,7 @@ import {
   loadLaundryBasket,
   toggleLaundryBasketItem,
 } from '../services/laundryBasketStore.ts';
-import { apiFetch } from '../utils/api.ts';
+import { apiFetch, isSiteDemoUser } from '../utils/api.ts';
 import { guardUserPermission } from '../utils/accessControl.ts';
 import {
   formatCareSummaryTokens,
@@ -39,8 +39,12 @@ import {
   localizeMaterialLabel,
   tx,
 } from '../utils/i18n.ts';
-import { triggerHaptic } from '../utils/nativeBridge.ts';
-import { BAG_CARRY_STYLES, inferBagCarrySpec } from '../shared/garmentTaxonomy.js';
+import { triggerHaptic, withPublicBaseUrl } from '../utils/nativeBridge.ts';
+import {
+  BAG_CARRY_STYLES,
+  inferBagCarrySpec,
+  resolveStudioSeedUrl,
+} from '../shared/garmentTaxonomy.js';
 import {
   FIT_OPTIONS,
   GARMENT_MATERIAL_OPTIONS,
@@ -55,6 +59,18 @@ import GarmentObject25D from './GarmentObject25D.jsx';
 import NearbyCareMapModal from './NearbyCareMapModal.jsx';
 import { ResponsiveSheetModal } from './common/AppUI.jsx';
 import '../styles/garmentAcquisition.css';
+import './StoreQuickCheckModal.css';
+
+function resolveAssetUrl(rawUrl, category = 'top', subcategory = 'knit') {
+  const trimmed = typeof rawUrl === 'string' ? rawUrl.trim() : '';
+  if (!trimmed) {
+    return withPublicBaseUrl(resolveStudioSeedUrl('', category, subcategory));
+  }
+  if (trimmed.startsWith('data:') || trimmed.startsWith('blob:')) {
+    return trimmed;
+  }
+  return withPublicBaseUrl(trimmed);
+}
 
 const QUICK_SIZES = ['XS', 'S', 'M', 'L', 'XL', 'FREE'];
 
@@ -130,6 +146,9 @@ function ItemDetailContent({
   const [wishlistUrl, setWishlistUrl] = useState(() => garment.wishlist_url || '');
   const [dupChecking, setDupChecking] = useState(false);
   const [dupAnalysis, setDupAnalysis] = useState(null);
+  const [dupCheckId, setDupCheckId] = useState(null);
+  const [dupDecision, setDupDecision] = useState(null);
+  const [dupDecisionBusy, setDupDecisionBusy] = useState(false);
   const [promoteOpen, setPromoteOpen] = useState(false);
   const [promoteTargetKey, setPromoteTargetKey] = useState(
     () => activeRealClosetKey || activeRealClosetMeta?.closetKey || user?.defaultCloset || ''
@@ -177,11 +196,14 @@ function ItemDetailContent({
     try {
       const targetRealKey =
         activeRealClosetKey || activeRealClosetMeta?.closetKey || user?.defaultCloset || 'sample';
+      const isMember = Boolean(
+        user && Number(user.id) > 0 && !user.isSampleDemo && !isSiteDemoUser(user)
+      );
       const res = await apiFetch('/shopping/analyze', {
         method: 'POST',
         body: JSON.stringify({
           closet_owner: targetRealKey,
-          save_history: false,
+          save_history: isMember,
           candidate_name: name.trim() || garment.name,
           category,
           subcategory: garment.subcategory || 'knit',
@@ -192,6 +214,8 @@ function ItemDetailContent({
         }),
       });
       setDupAnalysis(res?.analysis || null);
+      setDupCheckId(res?.checkId ?? null);
+      setDupDecision(null);
       triggerHaptic('selection');
     } catch (err) {
       showToast?.(
@@ -200,6 +224,51 @@ function ItemDetailContent({
       );
     } finally {
       setDupChecking(false);
+    }
+  };
+
+  const handleDupDecision = async (decision) => {
+    if (dupDecisionBusy) return;
+    setDupDecisionBusy(true);
+    try {
+      if (dupCheckId) {
+        await apiFetch('/shopping/decision', {
+          method: 'POST',
+          body: JSON.stringify({
+            checkId: dupCheckId,
+            decision,
+          }),
+        });
+      }
+      setDupDecision(decision);
+      triggerHaptic('medium');
+      if (decision === 'skip') {
+        showToast?.(
+          tx(
+            lang,
+            '패스로 기록했어요. 중복 구매를 막았네요!',
+            'Marked as skipped. Good call avoiding a duplicate!'
+          )
+        );
+      } else {
+        if (realClosets.length > 0) {
+          setPromoteOpen(true);
+        }
+        showToast?.(
+          tx(
+            lang,
+            '구매 결정으로 기록했어요. 아래에서 옷장으로 바로 옮길 수 있어요.',
+            'Recorded as buying. You can move it to your closet below.'
+          )
+        );
+      }
+    } catch (err) {
+      showToast?.(
+        localizeApiMessage(err?.message, lang) ||
+          tx(lang, '결정을 저장하지 못했어요.', 'Could not save decision.')
+      );
+    } finally {
+      setDupDecisionBusy(false);
     }
   };
 
@@ -573,7 +642,7 @@ function ItemDetailContent({
           </div>
 
           {dupAnalysis && (
-            <div className="sc-dup-result-box" role="status">
+            <div className="sc-dup-result-box" role="status" data-item-dup-result="true">
               <div className="flex items-center justify-between font-semibold">
                 <span>
                   {dupAnalysis.similarCount > 0
@@ -589,6 +658,118 @@ function ItemDetailContent({
                 </span>
               </div>
               {dupAnalysis.summary && <p className="text-xs opacity-75 m-0">{dupAnalysis.summary}</p>}
+
+              {Array.isArray(dupAnalysis.similarItems) && dupAnalysis.similarItems.length > 0 && (
+                <div data-item-dup-similar="true">
+                  <div className="sc-dup-sub-heading">
+                    <span>{tx(lang, '내 옷장 비슷한 옷', 'Similar in Your Closet')}</span>
+                    <span className="tabular-nums opacity-70">
+                      {tx(lang, `${dupAnalysis.similarItems.length}벌`, `${dupAnalysis.similarItems.length} items`)}
+                    </span>
+                  </div>
+                  <div className="sc-dup-similar-rail">
+                    {dupAnalysis.similarItems.map((simItem) => {
+                      const simTitle = localizeGarmentName(simItem.name || '', lang);
+                      const simPct = Math.round(Number(simItem.similarity) || 0);
+                      const wears = Math.max(0, Number(simItem.wear_count) || 0);
+                      return (
+                        <div
+                          key={simItem.id}
+                          className="sc-dup-similar-card"
+                          data-item-dup-similar-card={simItem.id}
+                        >
+                          <div className="sc-dup-similar-media">
+                            <img
+                              src={resolveAssetUrl(simItem.image_url, simItem.category, simItem.subcategory)}
+                              alt={simTitle}
+                              loading="lazy"
+                            />
+                            <span className="sc-dup-similar-pct tabular-nums">{simPct}%</span>
+                          </div>
+                          <span className="sc-dup-similar-name">{simTitle}</span>
+                          <span className="text-[11px] opacity-60 tabular-nums">
+                            {tx(lang, `${wears}회 착용`, `Worn ${wears}×`)}
+                          </span>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+
+              {Array.isArray(dupAnalysis.pairingOutfits) && dupAnalysis.pairingOutfits.length > 0 && (
+                <div data-item-dup-pairings="true">
+                  <div className="sc-dup-sub-heading">
+                    <span>{tx(lang, '내 옷과 어울리는 코디', 'Outfits with Your Closet')}</span>
+                  </div>
+                  <div className="sc-dup-pairing-list">
+                    {dupAnalysis.pairingOutfits.map((outfit, idx) => {
+                      const existing = Array.isArray(outfit.existingItems)
+                        ? outfit.existingItems
+                        : [];
+                      const label =
+                        lang === 'en'
+                          ? idx === 0
+                            ? 'Daily Pairing'
+                            : idx === 1
+                              ? 'Work Smart'
+                              : 'Weekend Casual'
+                          : outfit.label || tx(lang, '추천 코디', 'Outfit Pairing');
+                      return (
+                        <div
+                          key={outfit.key || `dup-pair-${idx}`}
+                          className="sc-dup-pairing-card"
+                          data-item-dup-pairing-card={outfit.key || idx}
+                        >
+                          <div className="sc-dup-pairing-thumbs">
+                            {existing.slice(0, 3).map((g, gIdx) => (
+                              <div
+                                key={`${outfit.key || idx}-${g.id ?? gIdx}`}
+                                className="sc-dup-pairing-thumb"
+                              >
+                                <img
+                                  src={resolveAssetUrl(g.image_url, g.category, g.subcategory)}
+                                  alt={localizeGarmentName(g.name || '', lang)}
+                                  loading="lazy"
+                                />
+                              </div>
+                            ))}
+                          </div>
+                          <div className="flex items-center justify-between gap-2 text-[11px]">
+                            <span className="font-semibold truncate">{label}</span>
+                            <span className="opacity-65 shrink-0 tabular-nums">
+                              {tx(lang, `보유 ${existing.length}벌`, `${existing.length} owned`)}
+                            </span>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+
+              <div className="sc-dup-decision-row" data-item-dup-decisions="true">
+                <button
+                  type="button"
+                  className="sc-dup-decision-btn"
+                  data-item-dup-skip-btn="true"
+                  disabled={dupDecisionBusy}
+                  onClick={() => void handleDupDecision('skip')}
+                >
+                  {dupDecision === 'skip' ? <Check size={14} aria-hidden="true" /> : null}
+                  <span>{tx(lang, '안 살게요', 'Skip it')}</span>
+                </button>
+                <button
+                  type="button"
+                  className="sc-dup-decision-btn is-primary"
+                  data-item-dup-buy-btn="true"
+                  disabled={dupDecisionBusy}
+                  onClick={() => void handleDupDecision('bought')}
+                >
+                  {dupDecision === 'bought' ? <Check size={14} aria-hidden="true" /> : null}
+                  <span>{tx(lang, '구매할게요', "I'll buy it")}</span>
+                </button>
+              </div>
             </div>
           )}
 

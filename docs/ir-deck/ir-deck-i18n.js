@@ -2201,7 +2201,7 @@
     'PART 03 · 경쟁 서비스 비교 · Painpoint 03 해결': 'PART 03 · COMPETITIVE LANDSCAPE · SOLVING PAINPOINT 03',
     '2×2 시장 포지셔닝': '2×2 MARKET POSITIONING',
     '비어 있는 영역': 'OPEN MARKET GAP',
-    '▲ 개인정보 보호 · 구매부터 판매까지': '▲ 0B Privacy · Full Lifecycle',
+    '▲ 개인정보 보호 · 구매부터 판매까지': '▲ Privacy-First · Full Lifecycle',
     '▼ 단일 기능 · 서버 업로드': '▼ Single Feature · Cloud Upload',
     '◀ 2D 정면': '◀ 2D Front',
     '8각도 · Three.js 3D ▶': '8-Angle · Three.js 3D ▶',
@@ -2256,6 +2256,33 @@
     '세탁 · 이력 판매 (예정)': 'Care & Log Resale (Planned)',
     '착용·세탁 기록으로 재촬영 없이 정리합니다': 'Resell or donate with wear & care logs, no reshoot',
     'Solution — 6가지 의류 고민을 비교 · 피팅 · 보안 · 순환까지 iNVTRY 앱 하나로 해결합니다': 'Solution — Solves all 6 wardrobe painpoints in one app from comparison and try-on to privacy and resale',
+    // v5.6 Privacy & Technical Spec Honesty Sync (Face DB 0, .ics Calendar, 5MB, 4-Season/MST-10, Staged 8-Angle)
+    '얼굴 DB 0건': 'Zero Face DB',
+    '피부톤 기기 내 100% · 24시간 삭제': '100% On-Device Tone · 24h Purge',
+    'MediaPipe WASM 피부톤 분석과 배경 · 위치정보(EXIF) 삭제를 기기 안에서 끝냅니다. 얼굴 사진은 서버 DB에 남기지 않고, 피팅 임시 캐시도 24시간 내 자동 삭제합니다.':
+      'Runs MediaPipe WASM skin-tone analysis and background/EXIF removal 100% on-device. Face photos are never saved in our server DB, and try-on temp cache auto-purges within 24h.',
+    '얼굴 DB 0건 · 폰 안 전처리': 'Zero Face DB · On-Device Prep',
+    '피부톤 분석과 배경 · GPS 삭제는 폰 안에서 끝내고, 피팅 임시 캐시는 24시간 내 자동 삭제합니다':
+      'Skin-tone analysis and BG/GPS removal stay on-device; try-on temp cache auto-purges within 24h',
+    '착용 캘린더 · 일정(.ics) 내보내기': 'Wear Calendar · .ics Export',
+    '8각도 레이어드 착장을 캘린더에 기록하고 일정(.ics)으로 내보냅니다 (SNS 자동 태그 공유 예정)':
+      'Log 8-angle layered looks on your calendar and export .ics schedules (auto-tagged SNS share planned)',
+    '피부톤 기기 내 100% · 얼굴 DB 0건': '100% On-Device Tone · Zero Face DB',
+    '내 옷장만 접근 · 5MB': 'Owner-Only Closet · 5MB',
+    '단계별 8각도 렌더링': 'Staged 8-Angle Rendering',
+    '피부톤 기기 내 100%': '100% On-Device Skin Tone',
+    '4계절 8세부톤 · MST 10단계': '4-Season 8-Subtype · 10-Level MST',
+    '피부톤 분석은 기기 안에서만 처리해 외부로 보내지 않고, 얼굴 사진은 서버 DB에 저장하지 않음':
+      'Analyzes skin tone 100% on-device with zero upload and never stores face photos in our server DB',
+    '피부톤 분석 기기 내 100% · 얼굴 DB 저장 0건 · 피팅 임시 캐시 24시간 자동 삭제':
+      '100% on-device skin tone · Zero server face DB · 24h auto-purge try-on cache',
+    '언제든 1탭 즉시 삭제': '1-Tap Instant Clear',
+    'IR 보안 게이트 12시간 · 앱 세션 자동 만료': 'IR Gate 12h · Auto-Expiring App Session',
+    '5단계 순환 옷장 · 얼굴 DB 0건': '5-Stage Circular Closet · Zero Face DB',
+    '✓ 피부톤 기기 내 100% · 얼굴 DB 0건 · GPS 삭제': '✓ 100% on-device tone · Zero face DB · GPS wiped',
+    '착용 캘린더 · 8각도 기록': 'Wear Calendar · 8-Angle Logs',
+    '매일 코디 기록 · 일정(.ics) 내보내기 · SNS 공유 확장(예정)':
+      'Daily outfit logs · .ics export · SNS sharing (Planned)',
   };
 
   const ATTR_EN = {
@@ -2364,6 +2391,8 @@
     '기존 앱에서 얼굴과 집 위치 사진이 외부 서버로 올라가는 경로와 EXIF 미준수 비율': 'Cloud upload path for face and home photos with EXIF non-compliance rate',
     '재촬영과 실측, 세탁 라벨 확인이 번거로워 쌓여 있는 의류 클레이 디오라마': 'Clay diorama of garments stacked due to reshoot, sizing, and care-tag friction',
     '기존 중고 의류 판매 4단계 번거로움과 구매를 망설이는 주요 이유': '4-step resale listing friction and top secondhand buyer barriers',
+    '착용 캘린더 · 일정(.ics) 내보내기': 'Wear calendar and .ics schedule export',
+    '기기 내 피부톤 · 체형 분석 라이브 캡처': 'Live capture of on-device skin tone and body profile',
   };
 
   function formatBoundEn(key, koText) {
@@ -2390,7 +2419,7 @@
       case 'versions.stackShort':
         return raw.replace('(Web·Android 우선, iOS 예정)', '(Web & Android First, iOS Planned)');
       case 'versions.clientEdge':
-        return raw.replace('얼굴 0B', 'Face 0B');
+        return raw.replace('얼굴 0B', '100% On-Device Tone');
       case 'journey.buy.badge':
       case 'journey.scan.badge':
       case 'journey.weather.badge':
