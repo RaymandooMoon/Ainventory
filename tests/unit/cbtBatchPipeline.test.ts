@@ -456,6 +456,104 @@ describe('CBT 08:00 KST daily digest email rendering & delivery', () => {
     assert.match(text, /PR 바로가기: https:\/\/github\.com\/RaymandooMoon\/Ainventory\/pull\/305/);
   });
 
+  test('renders extra attached images in buildIssueMarkdown, runTriageBatch, and both HTML/plain-text daily digest emails', async () => {
+    const att0 = 'https://ainvtry.com/api/admin/cbt-feedback/77/screenshot?att=0&sig=sig0&exp=1900000000';
+    const att1 = 'https://ainvtry.com/api/admin/cbt-feedback/77/screenshot?att=1&sig=sig1&exp=1900000000';
+
+    const multiReport = makeReport({
+      id: 77,
+      category: 'policy',
+      severity: 'high',
+      message: '구독 플랜 안내 화면에 캡처 2장을 추가로 첨부했습니다.',
+      screenshotSignedUrl:
+        'https://ainvtry.com/api/admin/cbt-feedback/77/screenshot?sig=primary&exp=1900000000',
+      attachmentSignedUrls: [att0, 'javascript:alert(9)', att1],
+    });
+
+    // 1. buildIssueMarkdown lists primary screenshot + sanitized extra attachments beneath it
+    const triage = classifyFeedbackHeuristic(multiReport);
+    const issueMd = buildIssueMarkdown(multiReport, triage);
+    assert.match(issueMd, /- \[스크린샷 보기\]\(https:\/\/ainvtry\.com\/api\/admin\/cbt-feedback\/77\/screenshot\?sig=primary&exp=1900000000\)/);
+    assert.match(issueMd, /- \[추가 이미지 1\]\(https:\/\/ainvtry\.com\/api\/admin\/cbt-feedback\/77\/screenshot\?att=0&sig=sig0&exp=1900000000\)/);
+    assert.match(issueMd, /- \[추가 이미지 2\]\(https:\/\/ainvtry\.com\/api\/admin\/cbt-feedback\/77\/screenshot\?att=1&sig=sig1&exp=1900000000\)/);
+    assert.ok(!issueMd.includes('javascript:alert(9)'), 'Unsafe attachment URL must be stripped');
+    assert.ok(
+      issueMd.indexOf('[스크린샷 보기]') < issueMd.indexOf('[추가 이미지 1]') &&
+        issueMd.indexOf('[추가 이미지 1]') < issueMd.indexOf('[추가 이미지 2]'),
+      'Extra image links should appear in order right beneath primary screenshot'
+    );
+
+    // 2. buildIssueMarkdown still renders attachment section when primary screenshot is absent
+    const extraOnlyMd = buildIssueMarkdown(
+      makeReport({ id: 78, screenshotSignedUrl: null, attachmentUrls: [att0] }),
+      triage
+    );
+    assert.match(extraOnlyMd, /### 첨부 스크린샷/);
+    assert.match(extraOnlyMd, /- \[추가 이미지 1\]/);
+    assert.ok(!extraOnlyMd.includes('[스크린샷 보기]'));
+
+    // 3. runTriageBatch preserves sanitized attachmentSignedUrls on enriched items (including attachmentUrls fallback)
+    const batchFetch = (async (url: string | URL) => {
+      if (String(url).includes('/api/admin/cbt-feedback/batch')) {
+        return new Response(
+          JSON.stringify({
+            ok: true,
+            sinceIso: '2026-11-28T23:00:00.000Z',
+            reports: [
+              makeReport({
+                id: 77,
+                category: 'policy',
+                message: '유료 플랜 안내 이미지 첨부',
+                screenshotSignedUrl:
+                  'https://ainvtry.com/api/admin/cbt-feedback/77/screenshot?sig=primary&exp=1900000000',
+                attachmentUrls: [att0, 'data:text/html,<script>', att1],
+              }),
+            ],
+            healthStats: sampleHealth,
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } }
+        );
+      }
+      return new Response(JSON.stringify({ ok: true }), { status: 200 });
+    }) as typeof fetch;
+
+    const batchOutcome = await runTriageBatch({
+      apiBaseUrl: 'https://ainvtry.com',
+      batchApiToken: 'unit_batch_multi_token',
+      dryRun: true,
+      fetchImpl: batchFetch,
+    });
+    assert.equal(batchOutcome.founderItems.length, 1);
+    assert.deepEqual(batchOutcome.founderItems[0].attachmentSignedUrls, [att0, att1]);
+
+    // 4. renderDailyDigestEmail renders monochrome pill buttons + plain-text links for extra images
+    const { html, text } = renderDailyDigestEmail({
+      dateKst: '2026-11-30',
+      founderItems: [
+        {
+          ...batchOutcome.founderItems[0],
+          githubIssueUrl: 'https://github.com/RaymandooMoon/Ainventory/issues/404',
+        },
+      ],
+      agentAutoItems: [],
+      prItems: [],
+      healthStats: { ...sampleHealth, totalReports24h: 1 },
+      repoUrl: 'https://github.com/RaymandooMoon/Ainventory',
+    });
+
+    assert.match(html, /스크린샷 보기 \(7일 만료\)/);
+    assert.match(html, /추가 이미지 1 보기/);
+    assert.match(html, /추가 이미지 2 보기/);
+    assert.ok(html.includes('att=0&amp;sig=sig0&amp;exp=1900000000'));
+    assert.ok(html.includes('att=1&amp;sig=sig1&amp;exp=1900000000'));
+    assert.ok(
+      html.indexOf('스크린샷 보기 (7일 만료)') < html.indexOf('추가 이미지 1 보기') &&
+        html.indexOf('추가 이미지 1 보기') < html.indexOf('추가 이미지 2 보기')
+    );
+    assert.match(text, /추가 이미지 1 보기: https:\/\/ainvtry\.com\/api\/admin\/cbt-feedback\/77\/screenshot\?att=0&sig=sig0&exp=1900000000/);
+    assert.match(text, /추가 이미지 2 보기: https:\/\/ainvtry\.com\/api\/admin\/cbt-feedback\/77\/screenshot\?att=1&sig=sig1&exp=1900000000/);
+  });
+
   test('sendDailyDigest sends via Resend API and patches markDigestSent=true for included reports', async () => {
     const calls: Array<{ url: string; method: string; body: Record<string, unknown> }> = [];
     const mockFetch = (async (url: string | URL, init?: RequestInit) => {

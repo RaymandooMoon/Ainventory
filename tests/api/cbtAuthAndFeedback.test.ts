@@ -791,4 +791,229 @@ describe('CBT Auth Mailer, DB-Backed OTP/Reset, Invite Gate, Admin Fixes & CBT F
     assert.equal(inboxBody.ok, true);
     assert.ok(inboxBody.reports.some((r) => r.id === crashBody.id && r.status === 'pr_opened'));
   });
+
+  it('supports up to 3 extra image attachments with index-scoped signed URLs, tampering rejection, >3 rejection, and idempotent schema migration', async () => {
+    const batchAuthValue = ['cbt', 'batch', 'multi', 'img', '987654'].join('_');
+    process.env.CBT_BATCH_API_TOKEN = batchAuthValue;
+
+    const TINY_PNG_BASE64 =
+      'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=';
+    const TINY_PNG_DATA_URL = `data:image/png;base64,${TINY_PNG_BASE64}`;
+    const TINY_PNG_BYTES = Buffer.from(TINY_PNG_BASE64, 'base64');
+
+    const TINY_JPEG_BYTES = Buffer.from([
+      0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46, 0x49, 0x46, 0x00, 0x01, 0x01, 0x00, 0x00,
+      0x01, 0x00, 0x01, 0x00, 0x00, 0xff, 0xd9,
+    ]);
+    const TINY_JPEG_DATA_URL = `data:image/jpeg;base64,${TINY_JPEG_BYTES.toString('base64')}`;
+
+    // 1. Reject > 3 attachments cleanly with HTTP 400 TOO_MANY_ATTACHMENTS
+    const tooManyRes = await fetch(`${baseUrl}/api/cbt/feedback`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${adminToken}`,
+      },
+      body: JSON.stringify({
+        category: 'bug',
+        message: '첨부 이미지 초과 테스트',
+        attachments: [
+          TINY_PNG_DATA_URL,
+          TINY_JPEG_DATA_URL,
+          TINY_WEBP_DATA_URL,
+          TINY_PNG_DATA_URL,
+        ],
+      }),
+    });
+    assert.equal(tooManyRes.status, 400);
+    const tooManyBody = (await tooManyRes.json()) as { ok: boolean; code?: string };
+    assert.equal(tooManyBody.ok, false);
+    assert.equal(tooManyBody.code, 'TOO_MANY_ATTACHMENTS');
+
+    // 2. Reject invalid image magic bytes inside attachments with HTTP 400
+    const badMagicRes = await fetch(`${baseUrl}/api/cbt/feedback`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${adminToken}`,
+      },
+      body: JSON.stringify({
+        category: 'bug',
+        message: '잘못된 첨부 바이트 테스트',
+        attachments: [`data:image/png;base64,${Buffer.from('plain-text-not-png').toString('base64')}`],
+      }),
+    });
+    assert.equal(badMagicRes.status, 400);
+    const badMagicBody = (await badMagicRes.json()) as { ok: boolean; code?: string };
+    assert.equal(badMagicBody.ok, false);
+    assert.equal(badMagicBody.code, 'INVALID_SCREENSHOT_BYTES');
+
+    // 3. Submit report with primary WebP screenshot + 2 extra attachments (PNG + JPEG)
+    const createRes = await fetch(`${baseUrl}/api/cbt/feedback`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${adminToken}`,
+      },
+      body: JSON.stringify({
+        category: 'bug',
+        severity: 'high',
+        message: '스튜디오 피팅 화면에서 추가 이미지 2장을 함께 첨부합니다.',
+        screenshotDataUrl: TINY_WEBP_DATA_URL,
+        attachments: [TINY_PNG_DATA_URL, TINY_JPEG_DATA_URL],
+        route: '/app#studio',
+        viewport: '390x844',
+      }),
+    });
+    assert.equal(createRes.status, 201);
+    const createBody = (await createRes.json()) as {
+      ok: boolean;
+      id: number;
+      notifiedImmediately: boolean;
+      attachmentCount: number;
+    };
+    assert.equal(createBody.ok, true);
+    assert.ok(createBody.id > 0);
+    assert.equal(createBody.notifiedImmediately, false);
+    assert.equal(createBody.attachmentCount, 2);
+
+    // 4. GET /api/admin/cbt-feedback/batch exposes attachmentCount, attachmentUrls, and attachmentSignedUrls
+    const batchRes = await fetch(`${baseUrl}/api/admin/cbt-feedback/batch`, {
+      headers: { Authorization: `Bearer ${batchAuthValue}` },
+    });
+    assert.equal(batchRes.status, 200);
+    const batchBody = (await batchRes.json()) as {
+      ok: boolean;
+      reports: Array<{
+        id: number;
+        screenshotUrl: string | null;
+        screenshotSignedUrl: string | null;
+        attachmentCount: number;
+        attachmentUrls: string[];
+        attachmentSignedUrls: string[];
+      }>;
+    };
+    const multiReport = batchBody.reports.find((r) => r.id === createBody.id);
+    assert.ok(multiReport, 'Expected multi-image report in batch payload');
+    assert.equal(multiReport.attachmentCount, 2);
+    assert.equal(multiReport.attachmentUrls.length, 2);
+    assert.equal(multiReport.attachmentSignedUrls.length, 2);
+    assert.deepEqual(multiReport.attachmentUrls, multiReport.attachmentSignedUrls);
+    assert.match(
+      multiReport.attachmentSignedUrls[0],
+      new RegExp(`/api/admin/cbt-feedback/${createBody.id}/screenshot\\?att=0&sig=.+&exp=\\d+`)
+    );
+    assert.match(
+      multiReport.attachmentSignedUrls[1],
+      new RegExp(`/api/admin/cbt-feedback/${createBody.id}/screenshot\\?att=1&sig=.+&exp=\\d+`)
+    );
+
+    // 5. GET /api/admin/cbt-feedback (Admin Inbox) also includes attachmentCount & signed attachment URLs
+    const inboxRes = await fetch(`${baseUrl}/api/admin/cbt-feedback`, {
+      headers: { Authorization: `Bearer ${adminToken}` },
+    });
+    assert.equal(inboxRes.status, 200);
+    const inboxBody = (await inboxRes.json()) as {
+      ok: boolean;
+      reports: Array<{
+        id: number;
+        attachmentCount: number;
+        attachmentUrls: string[];
+        attachmentSignedUrls: string[];
+      }>;
+    };
+    const inboxMulti = inboxBody.reports.find((r) => r.id === createBody.id);
+    assert.ok(inboxMulti, 'Expected multi-image report in admin inbox');
+    assert.equal(inboxMulti.attachmentCount, 2);
+    assert.equal(inboxMulti.attachmentUrls.length, 2);
+    assert.equal(inboxMulti.attachmentSignedUrls.length, 2);
+
+    // 6. Fetch attachment 0 (PNG) and attachment 1 (JPEG) via signed URLs WITHOUT auth headers
+    const att0Url = new URL(multiReport.attachmentSignedUrls[0]);
+    const att0Res = await fetch(`${baseUrl}${att0Url.pathname}${att0Url.search}`);
+    assert.equal(att0Res.status, 200);
+    assert.equal(att0Res.headers.get('content-type'), 'image/png');
+    assert.deepEqual(Buffer.from(await att0Res.arrayBuffer()), TINY_PNG_BYTES);
+
+    const att1Url = new URL(multiReport.attachmentSignedUrls[1]);
+    const att1Res = await fetch(`${baseUrl}${att1Url.pathname}${att1Url.search}`);
+    assert.equal(att1Res.status, 200);
+    assert.equal(att1Res.headers.get('content-type'), 'image/jpeg');
+    assert.deepEqual(Buffer.from(await att1Res.arrayBuffer()), TINY_JPEG_BYTES);
+
+    // Primary screenshot still works via its own signed URL
+    const primaryUrl = new URL(String(multiReport.screenshotUrl));
+    const primaryRes = await fetch(`${baseUrl}${primaryUrl.pathname}${primaryUrl.search}`);
+    assert.equal(primaryRes.status, 200);
+    assert.equal(primaryRes.headers.get('content-type'), 'image/webp');
+    assert.deepEqual(Buffer.from(await primaryRes.arrayBuffer()), TINY_WEBP_BYTES);
+
+    // 7. Cross-index signature tampering MUST fail with 401
+    // 7a. Using att=0's signature to read att=1
+    const tamperedIdxSearch = att0Url.search.replace('att=0', 'att=1');
+    const tamperedIdxRes = await fetch(`${baseUrl}${att0Url.pathname}${tamperedIdxSearch}`);
+    assert.equal(tamperedIdxRes.status, 401);
+
+    // 7b. Dropping att=0 from att=0's signature to read primary screenshot
+    const strippedAttSearch = att0Url.search.replace('att=0&', '');
+    const strippedAttRes = await fetch(`${baseUrl}${att0Url.pathname}${strippedAttSearch}`);
+    assert.equal(strippedAttRes.status, 401);
+
+    // 7c. Adding att=0 to primary screenshot's signature to read attachment 0
+    const primaryAsAttRes = await fetch(`${baseUrl}${primaryUrl.pathname}${primaryUrl.search}&att=0`);
+    assert.equal(primaryAsAttRes.status, 401);
+
+    // 8. Admin/Batch Bearer auth supports ?att= and ?index=, validates bounds and syntax
+    const adminAttRes = await fetch(
+      `${baseUrl}/api/admin/cbt-feedback/${createBody.id}/screenshot?index=1`,
+      { headers: { Authorization: `Bearer ${adminToken}` } }
+    );
+    assert.equal(adminAttRes.status, 200);
+    assert.deepEqual(Buffer.from(await adminAttRes.arrayBuffer()), TINY_JPEG_BYTES);
+
+    const outOfRangeRes = await fetch(
+      `${baseUrl}/api/admin/cbt-feedback/${createBody.id}/screenshot?att=2`,
+      { headers: { Authorization: `Bearer ${adminToken}` } }
+    );
+    assert.equal(outOfRangeRes.status, 404);
+
+    const invalidIdxRes = await fetch(
+      `${baseUrl}/api/admin/cbt-feedback/${createBody.id}/screenshot?att=not-a-number`,
+      { headers: { Authorization: `Bearer ${adminToken}` } }
+    );
+    assert.equal(invalidIdxRes.status, 400);
+
+    // 9. Idempotent schema migration adds attachment_keys_json on legacy tables safely
+    const [{ createDatabaseAdapter }, fbServiceMod] = await Promise.all([
+      import('../../server/dbAdapter.js'),
+      import('../../server/cbtFeedbackService.js'),
+    ]);
+    const legacyDbPath = path.join(tmpDir, 'legacy-cbt.db');
+    const legacyHandle = await createDatabaseAdapter({ dbPath: legacyDbPath });
+    try {
+      await legacyHandle.db.exec(`
+        CREATE TABLE cbt_feedback_reports (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          category TEXT NOT NULL DEFAULT 'bug',
+          severity TEXT NOT NULL DEFAULT 'normal',
+          message TEXT NOT NULL,
+          screenshot_key TEXT,
+          status TEXT NOT NULL DEFAULT 'new',
+          notified_immediately INTEGER NOT NULL DEFAULT 0,
+          digest_sent_at TEXT,
+          created_at TEXT NOT NULL,
+          updated_at TEXT NOT NULL
+        );
+      `);
+      // First run migrates column; second run must be idempotent without throwing
+      await fbServiceMod.ensureCbtFeedbackTable(legacyHandle.db);
+      await fbServiceMod.ensureCbtFeedbackTable(legacyHandle.db);
+      const cols = (await legacyHandle.db
+        .prepare('PRAGMA table_info(cbt_feedback_reports)')
+        .all()) as Array<{ name: string }>;
+      assert.ok(cols.some((c) => c.name === 'attachment_keys_json'));
+    } finally {
+      await legacyHandle.db.close();
+    }
+  });
 });

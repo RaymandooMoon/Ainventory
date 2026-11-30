@@ -24,8 +24,24 @@ export const FEEDBACK_STATUSES = new Set([
 export const FEEDBACK_TRIAGE_BUCKETS = new Set(['founder_required', 'agent_auto', 'needs_info']);
 
 export const MAX_FEEDBACK_SCREENSHOT_BYTES = 2 * 1024 * 1024;
+export const MAX_EXTRA_FEEDBACK_ATTACHMENTS = 3;
 export const DEFAULT_SIGNED_SCREENSHOT_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 const MAX_DIAGNOSTICS_JSON_CHARS = 16 * 1024;
+
+function normalizeAttachmentIndex(rawIndex) {
+  if (rawIndex === null || rawIndex === undefined || rawIndex === '') {
+    return { valid: true, index: null };
+  }
+  const str = String(rawIndex).trim();
+  if (!/^\d+$/.test(str)) {
+    return { valid: false, index: null };
+  }
+  const num = Number(str);
+  if (!Number.isInteger(num) || num < 0 || num >= MAX_EXTRA_FEEDBACK_ATTACHMENTS) {
+    return { valid: false, index: null };
+  }
+  return { valid: true, index: num };
+}
 
 function resolveScreenshotSigningSecret(env = process.env) {
   const configured = String(
@@ -44,40 +60,67 @@ function resolveScreenshotSigningSecret(env = process.env) {
 export function signFeedbackScreenshotToken(
   reportId,
   ttlMs = DEFAULT_SIGNED_SCREENSHOT_TTL_MS,
-  env = process.env
+  env = process.env,
+  attachmentIndex = null
 ) {
   const idNum = Number(reportId);
   if (!Number.isInteger(idNum) || idNum <= 0) return null;
+  const normalizedAtt = normalizeAttachmentIndex(attachmentIndex);
+  if (!normalizedAtt.valid) return null;
+  const attIdx = normalizedAtt.index;
   const secret = resolveScreenshotSigningSecret(env);
   if (!secret) return null;
 
   const clampedTtl = Math.max(60_000, Math.min(14 * 24 * 60 * 60 * 1000, Number(ttlMs) || DEFAULT_SIGNED_SCREENSHOT_TTL_MS));
   const exp = Date.now() + clampedTtl;
+  const signingInput =
+    attIdx === null
+      ? `cbt-fb-ss-v1:${idNum}:${exp}`
+      : `cbt-fb-ss-v1:${idNum}:att:${attIdx}:${exp}`;
   const sig = crypto
     .createHmac('sha256', secret)
-    .update(`cbt-fb-ss-v1:${idNum}:${exp}`)
+    .update(signingInput)
     .digest('base64url');
+  const query =
+    attIdx === null
+      ? `sig=${encodeURIComponent(sig)}&exp=${exp}`
+      : `att=${attIdx}&sig=${encodeURIComponent(sig)}&exp=${exp}`;
   return {
     sig,
     exp,
+    attachmentIndex: attIdx,
     expiresAt: new Date(exp).toISOString(),
-    query: `sig=${encodeURIComponent(sig)}&exp=${exp}`,
+    query,
   };
 }
 
-export function verifyFeedbackScreenshotToken(reportId, sig, exp, env = process.env) {
+export function verifyFeedbackScreenshotToken(
+  reportId,
+  sig,
+  exp,
+  env = process.env,
+  attachmentIndex = null
+) {
   const idNum = Number(reportId);
   const expNum = Number(exp);
   if (!Number.isInteger(idNum) || idNum <= 0) return false;
   if (!Number.isFinite(expNum) || expNum <= Date.now()) return false;
   if (typeof sig !== 'string' || !sig.trim()) return false;
 
+  const normalizedAtt = normalizeAttachmentIndex(attachmentIndex);
+  if (!normalizedAtt.valid) return false;
+  const attIdx = normalizedAtt.index;
+
   const secret = resolveScreenshotSigningSecret(env);
   if (!secret) return false;
 
+  const signingInput =
+    attIdx === null
+      ? `cbt-fb-ss-v1:${idNum}:${expNum}`
+      : `cbt-fb-ss-v1:${idNum}:att:${attIdx}:${expNum}`;
   const expected = crypto
     .createHmac('sha256', secret)
-    .update(`cbt-fb-ss-v1:${idNum}:${expNum}`)
+    .update(signingInput)
     .digest('base64url');
 
   const bufA = Buffer.from(expected, 'utf8');
@@ -90,13 +133,34 @@ export function buildSignedFeedbackScreenshotUrl(
   publicOrigin,
   reportId,
   ttlMs = DEFAULT_SIGNED_SCREENSHOT_TTL_MS,
-  env = process.env
+  env = process.env,
+  attachmentIndex = null
 ) {
-  const token = signFeedbackScreenshotToken(reportId, ttlMs, env);
+  const token = signFeedbackScreenshotToken(reportId, ttlMs, env, attachmentIndex);
   if (!token) return null;
   const cleanOrigin = String(publicOrigin || '').trim().replace(/\/+$/, '');
   const basePath = `/api/admin/cbt-feedback/${reportId}/screenshot?${token.query}`;
   return cleanOrigin ? `${cleanOrigin}${basePath}` : basePath;
+}
+
+export function buildSignedFeedbackAttachmentUrls(
+  publicOrigin,
+  reportId,
+  attachmentCount,
+  ttlMs = DEFAULT_SIGNED_SCREENSHOT_TTL_MS,
+  env = process.env
+) {
+  const count = Math.max(
+    0,
+    Math.min(MAX_EXTRA_FEEDBACK_ATTACHMENTS, Math.floor(Number(attachmentCount) || 0))
+  );
+  if (count <= 0) return [];
+  const urls = [];
+  for (let idx = 0; idx < count; idx += 1) {
+    const url = buildSignedFeedbackScreenshotUrl(publicOrigin, reportId, ttlMs, env, idx);
+    if (url) urls.push(url);
+  }
+  return urls;
 }
 
 function scrubSecretStrings(value, depth = 0) {
@@ -246,6 +310,21 @@ function decodeAndValidateScreenshot(rawScreenshot) {
   return { ok: true, buffer, ext: detected.ext, contentType: detected.contentType };
 }
 
+function parseAttachmentKeysJson(raw) {
+  if (!raw) return [];
+  if (Array.isArray(raw)) {
+    return raw.map((item) => (typeof item === 'string' ? item.trim() : '')).filter(Boolean);
+  }
+  if (typeof raw !== 'string') return [];
+  try {
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    return parsed.map((item) => (typeof item === 'string' ? item.trim() : '')).filter(Boolean);
+  } catch {
+    return [];
+  }
+}
+
 function formatFeedbackRow(row) {
   if (!row) return null;
   let diagnostics = null;
@@ -256,6 +335,7 @@ function formatFeedbackRow(row) {
       diagnostics = null;
     }
   }
+  const attachmentKeys = parseAttachmentKeysJson(row.attachment_keys_json);
   return {
     id: Number(row.id),
     user_id: row.user_id ?? null,
@@ -266,6 +346,11 @@ function formatFeedbackRow(row) {
     message: row.message,
     screenshot_key: row.screenshot_key ?? null,
     hasScreenshot: Boolean(row.screenshot_key),
+    attachment_keys_json: row.attachment_keys_json ?? null,
+    attachment_keys: attachmentKeys,
+    attachmentKeys,
+    attachmentCount: attachmentKeys.length,
+    hasAttachments: attachmentKeys.length > 0,
     route: row.route ?? null,
     viewport: row.viewport ?? null,
     device_info: row.device_info ?? null,
@@ -309,6 +394,7 @@ export async function ensureCbtFeedbackTable(db) {
       severity TEXT NOT NULL DEFAULT 'normal',
       message TEXT NOT NULL,
       screenshot_key TEXT,
+      attachment_keys_json TEXT,
       route TEXT,
       viewport TEXT,
       device_info TEXT,
@@ -330,6 +416,17 @@ export async function ensureCbtFeedbackTable(db) {
     CREATE INDEX IF NOT EXISTS idx_cbt_feedback_created ON cbt_feedback_reports(created_at);
     CREATE INDEX IF NOT EXISTS idx_cbt_feedback_digest ON cbt_feedback_reports(digest_sent_at);
   `);
+
+  // Safe idempotent migration for pre-existing SQLite & PostgreSQL databases
+  // (dbAdapter.js translates SQLite ALTER TABLE ADD COLUMN to PG ADD COLUMN IF NOT EXISTS)
+  try {
+    await db.exec('ALTER TABLE cbt_feedback_reports ADD COLUMN attachment_keys_json TEXT');
+  } catch (err) {
+    const msg = String(err?.message || '');
+    if (!/duplicate column|already exists/i.test(msg)) {
+      throw err;
+    }
+  }
 }
 
 export async function createFeedbackReport(db, storage, payload = {}, options = {}) {
@@ -360,12 +457,70 @@ export async function createFeedbackReport(db, storage, payload = {}, options = 
     return decodedShot;
   }
 
+  const decodedAttachments = [];
+  if (payload.attachments !== undefined && payload.attachments !== null) {
+    if (!Array.isArray(payload.attachments)) {
+      return {
+        ok: false,
+        status: 400,
+        code: 'INVALID_ATTACHMENTS',
+        error: '추가 이미지는 배열 형식이어야 합니다.',
+      };
+    }
+    if (payload.attachments.length > MAX_EXTRA_FEEDBACK_ATTACHMENTS) {
+      return {
+        ok: false,
+        status: 400,
+        code: 'TOO_MANY_ATTACHMENTS',
+        error: `추가 이미지는 최대 ${MAX_EXTRA_FEEDBACK_ATTACHMENTS}장까지 첨부할 수 있습니다.`,
+      };
+    }
+    for (const rawEntry of payload.attachments) {
+      if (rawEntry === null || rawEntry === undefined || rawEntry === '') {
+        continue;
+      }
+      const candidate =
+        typeof rawEntry === 'string'
+          ? rawEntry
+          : rawEntry && typeof rawEntry === 'object' && typeof rawEntry.dataUrl === 'string'
+            ? rawEntry.dataUrl
+            : null;
+      if (candidate === null) {
+        return {
+          ok: false,
+          status: 400,
+          code: 'INVALID_SCREENSHOT',
+          error: '유효한 이미지 첨부 데이터가 아닙니다.',
+        };
+      }
+      const decodedAtt = decodeAndValidateScreenshot(candidate);
+      if (!decodedAtt.ok) {
+        return decodedAtt;
+      }
+      if (decodedAtt.buffer) {
+        decodedAttachments.push(decodedAtt);
+      }
+    }
+  }
+
   let screenshotKey = null;
   if (decodedShot.buffer && storage && typeof storage.putUpload === 'function') {
     const filename = `cbt-fb-${Date.now()}-${crypto.randomBytes(6).toString('hex')}.${decodedShot.ext}`;
     await storage.putUpload(filename, decodedShot.buffer, decodedShot.contentType);
     screenshotKey = filename;
   }
+
+  const attachmentKeys = [];
+  if (decodedAttachments.length > 0 && storage && typeof storage.putUpload === 'function') {
+    const nowStamp = Date.now();
+    for (let idx = 0; idx < decodedAttachments.length; idx += 1) {
+      const decodedAtt = decodedAttachments[idx];
+      const filename = `cbt-fb-${nowStamp}-att-${idx}-${crypto.randomBytes(5).toString('hex')}.${decodedAtt.ext}`;
+      await storage.putUpload(filename, decodedAtt.buffer, decodedAtt.contentType);
+      attachmentKeys.push(filename);
+    }
+  }
+  const attachmentKeysJson = attachmentKeys.length > 0 ? JSON.stringify(attachmentKeys) : null;
 
   const userId =
     payload.user_id !== undefined && payload.user_id !== null
@@ -394,10 +549,10 @@ export async function createFeedbackReport(db, storage, payload = {}, options = 
     .prepare(`
       INSERT INTO cbt_feedback_reports (
         user_id, user_email, user_display_name,
-        category, severity, message, screenshot_key,
+        category, severity, message, screenshot_key, attachment_keys_json,
         route, viewport, device_info, app_version, diagnostics_json,
         status, notified_immediately, created_at, updated_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'new', ?, ?, ?)
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'new', ?, ?, ?)
     `)
     .run(
       userId,
@@ -407,6 +562,7 @@ export async function createFeedbackReport(db, storage, payload = {}, options = 
       severity,
       message,
       screenshotKey,
+      attachmentKeysJson,
       route,
       viewport,
       deviceInfo,
@@ -447,6 +603,8 @@ export async function createFeedbackReport(db, storage, payload = {}, options = 
     id: reportId,
     notifiedImmediately: shouldNotifyImmediately,
     screenshotKey,
+    attachmentCount: attachmentKeys.length,
+    attachmentKeys,
     report: savedRow,
   };
 }

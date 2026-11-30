@@ -59,6 +59,24 @@ export function sanitizeHttpUrl(rawUrl) {
 }
 
 /**
+ * Sanitize an array of external HTTP(S) URLs (deduplicated, bounded).
+ * @param {unknown} rawUrls
+ * @returns {string[]}
+ */
+function sanitizeHttpUrlArray(rawUrls) {
+  if (!Array.isArray(rawUrls)) return [];
+  const out = [];
+  for (const entry of rawUrls) {
+    const safe = sanitizeHttpUrl(entry);
+    if (safe && !out.includes(safe)) {
+      out.push(safe);
+    }
+    if (out.length >= 5) break;
+  }
+  return out;
+}
+
+/**
  * Mask email addresses before writing to CI logs or step summaries.
  * @param {string} addr
  * @returns {string}
@@ -231,7 +249,8 @@ function renderFounderCardHtml(item) {
   const deviceInfo = escapeHtml(item.deviceInfo || '-');
   const appVersion = escapeHtml(item.appVersion || '-');
   const reporter = escapeHtml(item.userDisplayName || '익명 테스터');
-  const screenshotUrl = sanitizeHttpUrl(item.screenshotSignedUrl);
+  const screenshotUrl = sanitizeHttpUrl(item.screenshotSignedUrl || item.screenshotUrl);
+  const attachmentUrls = sanitizeHttpUrlArray(item.attachmentSignedUrls || item.attachmentUrls);
   const issueUrl = sanitizeHttpUrl(item.githubIssueUrl);
 
   const actionButtons = [];
@@ -240,6 +259,11 @@ function renderFounderCardHtml(item) {
       `<a href="${escapeHtml(screenshotUrl)}" style="display:inline-block;margin:0 8px 6px 0;padding:8px 14px;border-radius:999px;background:#111114;color:#ffffff;font-size:12px;font-weight:600;text-decoration:none;">스크린샷 보기 (7일 만료)</a>`
     );
   }
+  attachmentUrls.forEach((attUrl, idx) => {
+    actionButtons.push(
+      `<a href="${escapeHtml(attUrl)}" class="btn-secondary" style="display:inline-block;margin:0 8px 6px 0;padding:8px 14px;border-radius:999px;background:#f4f4f5;color:#18181b;border:1px solid #d4d4d8;font-size:12px;font-weight:600;text-decoration:none;">추가 이미지 ${idx + 1} 보기</a>`
+    );
+  });
   if (issueUrl) {
     actionButtons.push(
       `<a href="${escapeHtml(issueUrl)}" class="btn-secondary" style="display:inline-block;margin:0 8px 6px 0;padding:8px 14px;border-radius:999px;background:#f4f4f5;color:#18181b;border:1px solid #d4d4d8;font-size:12px;font-weight:600;text-decoration:none;">GitHub 이슈 보기</a>`
@@ -286,6 +310,7 @@ function renderAgentCardHtml(item, hasPr) {
   const route = escapeHtml(item.route || '-');
   const prUrl = sanitizeHttpUrl(item.githubPrUrl);
   const issueUrl = sanitizeHttpUrl(item.githubIssueUrl);
+  const attachmentUrls = sanitizeHttpUrlArray(item.attachmentSignedUrls || item.attachmentUrls);
   const suspectedFiles = Array.isArray(item.suspectedFiles)
     ? item.suspectedFiles.slice(0, 3).map((f) => escapeHtml(f))
     : [];
@@ -305,6 +330,11 @@ function renderAgentCardHtml(item, hasPr) {
       `<a href="${escapeHtml(prUrl)}" style="display:inline-block;margin:0 8px 6px 0;padding:8px 14px;border-radius:999px;background:#111114;color:#ffffff;font-size:12px;font-weight:600;text-decoration:none;">PR 바로가기</a>`
     );
   }
+  attachmentUrls.forEach((attUrl, idx) => {
+    buttons.push(
+      `<a href="${escapeHtml(attUrl)}" class="btn-secondary" style="display:inline-block;margin:0 8px 6px 0;padding:8px 14px;border-radius:999px;background:#f4f4f5;color:#18181b;border:1px solid #d4d4d8;font-size:12px;font-weight:600;text-decoration:none;">추가 이미지 ${idx + 1} 보기</a>`
+    );
+  });
   if (issueUrl) {
     buttons.push(
       `<a href="${escapeHtml(issueUrl)}" class="btn-secondary" style="display:inline-block;margin:0 8px 6px 0;padding:8px 14px;border-radius:999px;background:#f4f4f5;color:#18181b;border:1px solid #d4d4d8;font-size:12px;font-weight:600;text-decoration:none;">GitHub 이슈 보기</a>`
@@ -629,8 +659,14 @@ export function renderDailyDigestEmail({
       if (item.triageRecommendation) {
         textLines.push(`    판단 포인트: ${item.triageRecommendation}`);
       }
-      const shot = sanitizeHttpUrl(item.screenshotSignedUrl);
+      const shot = sanitizeHttpUrl(item.screenshotSignedUrl || item.screenshotUrl);
       if (shot) textLines.push(`    스크린샷(7일 만료): ${shot}`);
+      const extraAttachments = sanitizeHttpUrlArray(
+        item.attachmentSignedUrls || item.attachmentUrls
+      );
+      extraAttachments.forEach((attUrl, idx) => {
+        textLines.push(`    추가 이미지 ${idx + 1} 보기: ${attUrl}`);
+      });
       const issue = sanitizeHttpUrl(item.githubIssueUrl);
       if (issue) textLines.push(`    GitHub 이슈: ${issue}`);
     }
@@ -642,11 +678,23 @@ export function renderDailyDigestEmail({
   } else {
     for (const item of resolvedPrItems) {
       textLines.push(`  #${item.id} [PR 열림 · 검증 통과] ${item.triageSummary || item.message}`);
+      const extraAttachments = sanitizeHttpUrlArray(
+        item.attachmentSignedUrls || item.attachmentUrls
+      );
+      extraAttachments.forEach((attUrl, idx) => {
+        textLines.push(`    추가 이미지 ${idx + 1} 보기: ${attUrl}`);
+      });
       if (item.githubPrUrl) textLines.push(`    PR 바로가기: ${item.githubPrUrl}`);
       if (item.githubIssueUrl) textLines.push(`    GitHub 이슈: ${item.githubIssueUrl}`);
     }
     for (const item of queuedAgentItems) {
       textLines.push(`  #${item.id} [이슈 등록 · 처리 대기] ${item.triageSummary || item.message}`);
+      const extraAttachments = sanitizeHttpUrlArray(
+        item.attachmentSignedUrls || item.attachmentUrls
+      );
+      extraAttachments.forEach((attUrl, idx) => {
+        textLines.push(`    추가 이미지 ${idx + 1} 보기: ${attUrl}`);
+      });
       if (item.githubIssueUrl) textLines.push(`    GitHub 이슈: ${item.githubIssueUrl}`);
     }
   }

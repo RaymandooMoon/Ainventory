@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { ArrowRight, Camera, CameraOff, Check, ShieldCheck, X } from 'lucide-react';
+import { ArrowRight, Camera, CameraOff, Check, Plus, ShieldCheck, X } from 'lucide-react';
 import {
   getConfiguredApiBaseUrl,
   getStoredToken,
@@ -8,12 +8,14 @@ import {
 import {
   CLOUD_POSITION_STORAGE_KEY,
   DEFAULT_CLOUD_POS_RATIO,
+  MAX_EXTRA_FEEDBACK_ATTACHMENTS,
   OPEN_FEEDBACK_EVENT,
   type ClampCloudBounds,
   type CloudPosition,
   type CloudPositionRatio,
   captureAppViewportScreenshot,
   clampCloudPosition,
+  compressImageFileToDataUrl,
   getRecentDiagnostics,
   installDiagnosticsCollector,
   isDragExceeded,
@@ -30,6 +32,12 @@ export interface CbtFloatingCloudWidgetProps {
 }
 
 type FeedbackCategory = 'bug' | 'improvement' | 'other';
+
+interface ExtraFeedbackImage {
+  readonly id: string;
+  readonly dataUrl: string;
+  readonly name: string;
+}
 
 interface DragSession {
   pointerId: number;
@@ -127,6 +135,27 @@ function buildDeviceInfoSummary(): string {
   return `${ua} | dpr=${dpr} | ${touch}`.slice(0, 240);
 }
 
+function extractClipboardImageFiles(clipboardData: DataTransfer | null | undefined): File[] {
+  if (!clipboardData) return [];
+  const found: File[] = [];
+  if (clipboardData.items && clipboardData.items.length > 0) {
+    for (const item of Array.from(clipboardData.items)) {
+      if (item.kind === 'file' && item.type.toLowerCase().startsWith('image/')) {
+        const file = item.getAsFile();
+        if (file) found.push(file);
+      }
+    }
+  }
+  if (found.length === 0 && clipboardData.files && clipboardData.files.length > 0) {
+    for (const file of Array.from(clipboardData.files)) {
+      if (!file.type || file.type.toLowerCase().startsWith('image/')) {
+        found.push(file);
+      }
+    }
+  }
+  return found;
+}
+
 const CATEGORY_OPTIONS: readonly {
   readonly id: FeedbackCategory;
   readonly labelKo: string;
@@ -158,7 +187,11 @@ export default function CbtFloatingCloudWidget({
   const [screenshotDataUrl, setScreenshotDataUrl] = useState<string | null>(null);
   const [captureWarning, setCaptureWarning] = useState<string | null>(null);
   const [includeScreenshot, setIncludeScreenshot] = useState(true);
-  const [previewExpanded, setPreviewExpanded] = useState(false);
+  const [expandedPreviewUrl, setExpandedPreviewUrl] = useState<string | null>(null);
+  const [expandedPreviewAlt, setExpandedPreviewAlt] = useState<string>('');
+  const [extraImages, setExtraImages] = useState<readonly ExtraFeedbackImage[]>([]);
+  const [isProcessingImages, setIsProcessingImages] = useState(false);
+  const [imageAttachNotice, setImageAttachNotice] = useState<string | null>(null);
 
   const [category, setCategory] = useState<FeedbackCategory>('bug');
   const [message, setMessage] = useState('');
@@ -168,6 +201,7 @@ export default function CbtFloatingCloudWidget({
 
   const fabRef = useRef<HTMLButtonElement | null>(null);
   const sheetRef = useRef<HTMLDivElement | null>(null);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
   const ratioRef = useRef<CloudPositionRatio>(readPersistedRatio());
   const posRef = useRef<CloudPosition>(position);
   const dragSessionRef = useRef<DragSession | null>(null);
@@ -175,6 +209,9 @@ export default function CbtFloatingCloudWidget({
   const settleTimerRef = useRef<number | null>(null);
   const autoCloseTimerRef = useRef<number | null>(null);
   const captureSeqRef = useRef<number>(0);
+  const latestAutoShotRef = useRef<string | null>(null);
+  const extraImagesRef = useRef<readonly ExtraFeedbackImage[]>([]);
+  const extraImageSeqRef = useRef<number>(0);
   const mountedRef = useRef<boolean>(true);
 
   useEffect(() => {
@@ -193,6 +230,10 @@ export default function CbtFloatingCloudWidget({
   useEffect(() => {
     posRef.current = position;
   }, [position]);
+
+  useEffect(() => {
+    extraImagesRef.current = extraImages;
+  }, [extraImages]);
 
   // Install lightweight global error & unhandledrejection ring buffer
   useEffect(() => {
@@ -221,16 +262,144 @@ export default function CbtFloatingCloudWidget({
     };
   }, [isEmbedded, lang]);
 
+  const openPreviewLightbox = useCallback((url: string, altText: string) => {
+    setExpandedPreviewUrl(url);
+    setExpandedPreviewAlt(altText);
+  }, []);
+
+  const closePreviewLightbox = useCallback(() => {
+    setExpandedPreviewUrl(null);
+    setExpandedPreviewAlt('');
+  }, []);
+
   const closeSheet = useCallback(() => {
+    captureSeqRef.current += 1;
     if (autoCloseTimerRef.current !== null) {
       window.clearTimeout(autoCloseTimerRef.current);
       autoCloseTimerRef.current = null;
     }
-    setPreviewExpanded(false);
+    latestAutoShotRef.current = null;
+    extraImagesRef.current = [];
+    setExpandedPreviewUrl(null);
+    setExpandedPreviewAlt('');
+    setExtraImages([]);
+    setIsProcessingImages(false);
+    setImageAttachNotice(null);
     setIsOpen(false);
     setSubmitted(false);
     setSubmitError(null);
   }, []);
+
+  const appendImageFiles = useCallback(
+    async (rawFiles: readonly Blob[]) => {
+      if (!rawFiles || rawFiles.length === 0) return;
+
+      const remaining = MAX_EXTRA_FEEDBACK_ATTACHMENTS - extraImagesRef.current.length;
+      if (remaining <= 0) {
+        setImageAttachNotice(
+          isEn
+            ? `You can add up to ${MAX_EXTRA_FEEDBACK_ATTACHMENTS} extra images.`
+            : `이미지는 최대 ${MAX_EXTRA_FEEDBACK_ATTACHMENTS}장까지 올릴 수 있어요.`
+        );
+        return;
+      }
+
+      const imageCandidates = rawFiles.filter(
+        (blob) => !blob.type || blob.type.toLowerCase().startsWith('image/')
+      );
+      if (imageCandidates.length === 0) {
+        setImageAttachNotice(
+          isEn
+            ? 'Only image files can be added.'
+            : '이미지 파일만 올릴 수 있어요.'
+        );
+        return;
+      }
+
+      const clipped = imageCandidates.length > remaining;
+      const batch = imageCandidates.slice(0, remaining);
+
+      setIsProcessingImages(true);
+      setImageAttachNotice(null);
+
+      try {
+        const compressed = await Promise.all(
+          batch.map(async (blob) => {
+            const dataUrl = await compressImageFileToDataUrl(blob);
+            if (!dataUrl) return null;
+            const fileName =
+              typeof File !== 'undefined' && blob instanceof File && blob.name
+                ? blob.name
+                : `image-${extraImageSeqRef.current + 1}`;
+            extraImageSeqRef.current += 1;
+            return {
+              id: `extra-${extraImageSeqRef.current}`,
+              dataUrl,
+              name: fileName,
+            } satisfies ExtraFeedbackImage;
+          })
+        );
+
+        if (!mountedRef.current) return;
+        const validItems = compressed.filter((item): item is ExtraFeedbackImage => item !== null);
+        if (validItems.length > 0) {
+          setExtraImages((prev) => {
+            const next = [...prev, ...validItems].slice(0, MAX_EXTRA_FEEDBACK_ATTACHMENTS);
+            extraImagesRef.current = next;
+            return next;
+          });
+        }
+
+        if (validItems.length === 0) {
+          setImageAttachNotice(
+            isEn
+              ? "Couldn't read that image. Try another photo."
+              : '이미지를 불러오지 못했어요. 다른 사진으로 시도해 주세요.'
+          );
+        } else if (clipped) {
+          setImageAttachNotice(
+            isEn
+              ? `Kept up to ${MAX_EXTRA_FEEDBACK_ATTACHMENTS} extra images.`
+              : `최대 ${MAX_EXTRA_FEEDBACK_ATTACHMENTS}장까지만 담겼어요.`
+          );
+        }
+      } finally {
+        if (mountedRef.current) {
+          setIsProcessingImages(false);
+        }
+      }
+    },
+    [isEn]
+  );
+
+  const handleFileInputChange = (event: React.ChangeEvent<HTMLInputElement>) => {
+    const selected = event.target.files ? Array.from(event.target.files) : [];
+    event.target.value = '';
+    if (selected.length > 0) {
+      void appendImageFiles(selected);
+    }
+  };
+
+  const handleRemoveExtraImage = (imageId: string) => {
+    const removed = extraImagesRef.current.find((item) => item.id === imageId);
+    if (removed && expandedPreviewUrl === removed.dataUrl) {
+      closePreviewLightbox();
+    }
+    setExtraImages((prev) => {
+      const next = prev.filter((item) => item.id !== imageId);
+      extraImagesRef.current = next;
+      return next;
+    });
+    setImageAttachNotice(null);
+  };
+
+  const handleSheetPaste = (event: React.ClipboardEvent<HTMLDivElement>) => {
+    if (submitted || submitting) return;
+    const imageFiles = extractClipboardImageFiles(event.clipboardData);
+    if (imageFiles.length === 0) return;
+    event.preventDefault();
+    void appendImageFiles(imageFiles);
+  };
 
   const openFeedbackSheet = useCallback((initialCategory?: FeedbackCategory) => {
     if (autoCloseTimerRef.current !== null) {
@@ -239,8 +408,6 @@ export default function CbtFloatingCloudWidget({
     }
 
     const seq = ++captureSeqRef.current;
-    // Start capture immediately FIRST so WebGL buffers flush and DOM snapshot runs cleanly
-    const capturePromise = captureAppViewportScreenshot();
 
     if (
       initialCategory === 'bug' ||
@@ -249,27 +416,67 @@ export default function CbtFloatingCloudWidget({
     ) {
       setCategory(initialCategory);
     }
+    extraImagesRef.current = [];
+    latestAutoShotRef.current = null;
     setSubmitted(false);
     setSubmitError(null);
-    setPreviewExpanded(false);
-    setScreenshotDataUrl(null);
+    setExpandedPreviewUrl(null);
+    setExpandedPreviewAlt('');
+    setExtraImages([]);
+    setIsProcessingImages(false);
+    setImageAttachNotice(null);
     setCaptureWarning(null);
     setIncludeScreenshot(true);
+    setScreenshotDataUrl(null);
     setIsCapturing(true);
     setIsOpen(true);
 
-    void capturePromise.then((result) => {
+    // Defer capture by one paint frame so the sheet opens instantaneously on tap
+    // without waiting on WebGL buffer flush or canvas encoding. Both instant composite
+    // and domToCanvas explicitly exclude `[data-cbt-feedback-sheet="true"]`.
+    const startCapture = () => {
       if (!mountedRef.current || captureSeqRef.current !== seq) return;
-      setIsCapturing(false);
-      if (result.dataUrl) {
-        setScreenshotDataUrl(result.dataUrl);
-        setCaptureWarning(null);
-      } else {
-        setScreenshotDataUrl(null);
-        setCaptureWarning(result.warning || 'capture_unavailable');
-        setIncludeScreenshot(false);
-      }
-    });
+      let receivedInstantPreview = false;
+
+      const capturePromise = captureAppViewportScreenshot({
+        onInstantPreview: (instant) => {
+          if (!mountedRef.current || captureSeqRef.current !== seq) return;
+          if (instant.dataUrl) {
+            receivedInstantPreview = true;
+            latestAutoShotRef.current = instant.dataUrl;
+            setScreenshotDataUrl(instant.dataUrl);
+            setCaptureWarning(null);
+            setIsCapturing(false);
+          }
+        },
+        shouldAbort: () => !mountedRef.current || captureSeqRef.current !== seq,
+      });
+
+      void capturePromise.then((result) => {
+        if (!mountedRef.current || captureSeqRef.current !== seq) return;
+        setIsCapturing(false);
+        if (result.dataUrl) {
+          const previousAutoShot = latestAutoShotRef.current;
+          latestAutoShotRef.current = result.dataUrl;
+          setScreenshotDataUrl(result.dataUrl);
+          if (previousAutoShot) {
+            setExpandedPreviewUrl((current) => (current === previousAutoShot ? result.dataUrl : current));
+          }
+          setCaptureWarning(null);
+        } else if (!receivedInstantPreview) {
+          latestAutoShotRef.current = null;
+          setScreenshotDataUrl(null);
+          setCaptureWarning(result.warning || 'capture_unavailable');
+          setIncludeScreenshot(false);
+        }
+      });
+    };
+
+    if (typeof window !== 'undefined' && typeof window.setTimeout === 'function') {
+      window.setTimeout(startCapture, 16);
+    } else {
+      startCapture();
+    }
   }, []);
 
   // Listen for programmatic `ainvtry:open-feedback` events
@@ -287,7 +494,7 @@ export default function CbtFloatingCloudWidget({
     };
   }, [isEmbedded, openFeedbackSheet]);
 
-  // Focus dialog surface on open and support Escape dismissal
+  // Focus dialog surface on open, support Escape dismissal, and catch window-level clipboard image paste
   useEffect(() => {
     if (!isOpen) return undefined;
 
@@ -297,8 +504,8 @@ export default function CbtFloatingCloudWidget({
 
     const handleKeyDown = (event: KeyboardEvent) => {
       if (event.key !== 'Escape') return;
-      if (previewExpanded) {
-        setPreviewExpanded(false);
+      if (expandedPreviewUrl) {
+        closePreviewLightbox();
         return;
       }
       if (!submitting) {
@@ -306,12 +513,37 @@ export default function CbtFloatingCloudWidget({
       }
     };
 
+    const handleWindowPaste = (event: ClipboardEvent) => {
+      if (submitted || submitting) return;
+      if (
+        sheetRef.current &&
+        event.target instanceof Node &&
+        sheetRef.current.contains(event.target)
+      ) {
+        return;
+      }
+      const imageFiles = extractClipboardImageFiles(event.clipboardData);
+      if (imageFiles.length === 0) return;
+      event.preventDefault();
+      void appendImageFiles(imageFiles);
+    };
+
     window.addEventListener('keydown', handleKeyDown);
+    window.addEventListener('paste', handleWindowPaste);
     return () => {
       window.clearTimeout(focusTimer);
       window.removeEventListener('keydown', handleKeyDown);
+      window.removeEventListener('paste', handleWindowPaste);
     };
-  }, [isOpen, previewExpanded, submitting, closeSheet]);
+  }, [
+    isOpen,
+    expandedPreviewUrl,
+    submitted,
+    submitting,
+    closePreviewLightbox,
+    closeSheet,
+    appendImageFiles,
+  ]);
 
   const handlePointerDown = (event: React.PointerEvent<HTMLButtonElement>) => {
     if (event.pointerType === 'mouse' && event.button !== 0) return;
@@ -400,7 +632,7 @@ export default function CbtFloatingCloudWidget({
 
   const handleSubmit = async (event: React.FormEvent<HTMLFormElement>) => {
     event.preventDefault();
-    if (submitting || submitted) return;
+    if (submitting || submitted || isProcessingImages) return;
 
     const trimmedMessage = message.trim();
     if (!trimmedMessage) return;
@@ -420,6 +652,7 @@ export default function CbtFloatingCloudWidget({
       category,
       message: trimmedMessage,
       screenshotDataUrl: includeScreenshot && screenshotDataUrl ? screenshotDataUrl : null,
+      attachments: extraImages.map((item) => item.dataUrl),
       route: buildCurrentRoute(activeTab),
       viewport:
         typeof window !== 'undefined'
@@ -464,8 +697,12 @@ export default function CbtFloatingCloudWidget({
       }
 
       if (!mountedRef.current) return;
+      extraImagesRef.current = [];
       setSubmitted(true);
       setMessage('');
+      setExtraImages([]);
+      setImageAttachNotice(null);
+      closePreviewLightbox();
       autoCloseTimerRef.current = window.setTimeout(() => {
         autoCloseTimerRef.current = null;
         if (mountedRef.current) {
@@ -575,6 +812,7 @@ export default function CbtFloatingCloudWidget({
             data-testid="cbt-feedback-sheet"
             data-cbt-feedback-sheet="true"
             data-feedback-capture-ignore="true"
+            onPaste={handleSheetPaste}
           >
             <div className="cbt-sheet-handle" aria-hidden="true" />
 
@@ -621,7 +859,12 @@ export default function CbtFloatingCloudWidget({
                         type="button"
                         className={`cbt-shot-thumb-btn${includeScreenshot ? '' : ' is-dimmed'}`}
                         aria-label={isEn ? 'Preview captured screen' : '캡처된 화면 크게 보기'}
-                        onClick={() => setPreviewExpanded(true)}
+                        onClick={() =>
+                          openPreviewLightbox(
+                            screenshotDataUrl,
+                            isEn ? 'Enlarged screen capture preview' : '확대된 화면 캡처 미리보기'
+                          )
+                        }
                       >
                         <img
                           className="cbt-shot-thumb-img"
@@ -657,6 +900,105 @@ export default function CbtFloatingCloudWidget({
                   >
                     <span className="cbt-switch-knob" aria-hidden="true" />
                   </button>
+                </div>
+
+                <div className="cbt-extra-images-card" data-testid="cbt-extra-images-section">
+                  <div className="cbt-extra-images-head">
+                    <div className="cbt-extra-images-titles">
+                      <span className="cbt-extra-images-title">
+                        {isEn
+                          ? `Add extra images (up to ${MAX_EXTRA_FEEDBACK_ATTACHMENTS})`
+                          : `다른 이미지 추가 (최대 ${MAX_EXTRA_FEEDBACK_ATTACHMENTS}장)`}
+                      </span>
+                      <span className="cbt-extra-images-tip">
+                        {isEn ? 'Paste supported' : '클립보드 붙여넣기 가능'}
+                      </span>
+                    </div>
+                    <span className="cbt-extra-images-count" aria-live="polite">
+                      {extraImages.length}/{MAX_EXTRA_FEEDBACK_ATTACHMENTS}
+                    </span>
+                  </div>
+
+                  <div className="cbt-extra-images-strip">
+                    {extraImages.map((item, idx) => (
+                      <div key={item.id} className="cbt-extra-thumb-item">
+                        <button
+                          type="button"
+                          className="cbt-extra-thumb-btn"
+                          aria-label={
+                            isEn
+                              ? `Preview added image ${idx + 1}`
+                              : `추가 이미지 ${idx + 1} 크게 보기`
+                          }
+                          onClick={() =>
+                            openPreviewLightbox(
+                              item.dataUrl,
+                              isEn
+                                ? `Added image ${idx + 1} preview`
+                                : `추가 이미지 ${idx + 1} 미리보기`
+                            )
+                          }
+                        >
+                          <img
+                            className="cbt-extra-thumb-img"
+                            src={item.dataUrl}
+                            alt={
+                              isEn ? `Added image ${idx + 1}` : `추가 이미지 ${idx + 1}`
+                            }
+                          />
+                        </button>
+                        <button
+                          type="button"
+                          className="cbt-extra-thumb-remove"
+                          aria-label={
+                            isEn ? `Remove image ${idx + 1}` : `추가 이미지 ${idx + 1} 삭제`
+                          }
+                          disabled={submitting}
+                          onClick={() => handleRemoveExtraImage(item.id)}
+                        >
+                          <X size={12} strokeWidth={2.4} aria-hidden="true" />
+                        </button>
+                      </div>
+                    ))}
+
+                    {extraImages.length < MAX_EXTRA_FEEDBACK_ATTACHMENTS && (
+                      <button
+                        type="button"
+                        className="cbt-extra-add-btn"
+                        data-testid="cbt-extra-add-btn"
+                        disabled={submitting || isProcessingImages}
+                        aria-label={isEn ? 'Add extra images' : '다른 이미지 추가'}
+                        onClick={() => fileInputRef.current?.click()}
+                      >
+                        <Plus size={15} strokeWidth={2.2} aria-hidden="true" />
+                        <span>
+                          {isProcessingImages
+                            ? isEn
+                              ? 'Preparing...'
+                              : '정리 중...'
+                            : isEn
+                              ? 'Add'
+                              : '사진 추가'}
+                        </span>
+                      </button>
+                    )}
+
+                    <input
+                      ref={fileInputRef}
+                      type="file"
+                      accept="image/*"
+                      multiple
+                      className="cbt-sr-only-input"
+                      aria-label={isEn ? 'Choose extra image files' : '추가 이미지 파일 선택'}
+                      onChange={handleFileInputChange}
+                    />
+                  </div>
+
+                  {imageAttachNotice && (
+                    <p className="cbt-extra-images-notice" role="status" aria-live="polite">
+                      {imageAttachNotice}
+                    </p>
+                  )}
                 </div>
 
                 <div
@@ -727,7 +1069,7 @@ export default function CbtFloatingCloudWidget({
                 <button
                   type="submit"
                   className="cbt-submit-btn"
-                  disabled={submitting || message.trim().length === 0}
+                  disabled={submitting || isProcessingImages || message.trim().length === 0}
                 >
                   <span>
                     {submitting
@@ -744,12 +1086,12 @@ export default function CbtFloatingCloudWidget({
             )}
           </div>
 
-          {previewExpanded && screenshotDataUrl && (
+          {expandedPreviewUrl && (
             <div
               className="cbt-preview-lightbox"
               data-cbt-feedback-sheet="true"
               data-feedback-capture-ignore="true"
-              onClick={() => setPreviewExpanded(false)}
+              onClick={closePreviewLightbox}
             >
               <div
                 className="cbt-preview-lightbox-inner"
@@ -757,13 +1099,16 @@ export default function CbtFloatingCloudWidget({
               >
                 <img
                   className="cbt-preview-lightbox-img"
-                  src={screenshotDataUrl}
-                  alt={isEn ? 'Enlarged screen capture preview' : '확대된 화면 캡처 미리보기'}
+                  src={expandedPreviewUrl}
+                  alt={
+                    expandedPreviewAlt ||
+                    (isEn ? 'Enlarged image preview' : '확대된 이미지 미리보기')
+                  }
                 />
                 <button
                   type="button"
                   className="cbt-preview-lightbox-close"
-                  onClick={() => setPreviewExpanded(false)}
+                  onClick={closePreviewLightbox}
                 >
                   {isEn ? 'Close preview' : '미리보기 닫기'}
                 </button>

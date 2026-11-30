@@ -149,6 +149,7 @@ import {
   verifyEmailOtp,
 } from './cbtGateService.js';
 import {
+  buildSignedFeedbackAttachmentUrls,
   buildSignedFeedbackScreenshotUrl,
   createFeedbackReport,
   ensureCbtFeedbackTable,
@@ -3849,10 +3850,41 @@ export function createApiRouter(options = {}) {
     });
   }
 
+  function parseFeedbackAttachmentQuery(query) {
+    const raw = query?.att !== undefined ? query.att : query?.index;
+    if (raw === undefined || raw === null || raw === '') {
+      return { hasAttachmentParam: false, valid: true, index: null };
+    }
+    if (typeof raw !== 'string') {
+      return { hasAttachmentParam: true, valid: false, index: null };
+    }
+    const trimmed = raw.trim();
+    if (!/^\d+$/.test(trimmed)) {
+      return { hasAttachmentParam: true, valid: false, index: null };
+    }
+    const idx = Number(trimmed);
+    if (!Number.isInteger(idx) || idx < 0) {
+      return { hasAttachmentParam: true, valid: false, index: null };
+    }
+    return { hasAttachmentParam: true, valid: true, index: idx };
+  }
+
   async function requireAdminOrBatchOrSignedScreenshot(req, res, next) {
     const sig = typeof req.query?.sig === 'string' ? req.query.sig : '';
     const exp = typeof req.query?.exp === 'string' ? req.query.exp : '';
-    if (sig && exp && verifyFeedbackScreenshotToken(req.params.id, sig, exp)) {
+    const attQuery = parseFeedbackAttachmentQuery(req.query);
+    if (
+      sig &&
+      exp &&
+      attQuery.valid &&
+      verifyFeedbackScreenshotToken(
+        req.params.id,
+        sig,
+        exp,
+        process.env,
+        attQuery.hasAttachmentParam ? attQuery.index : null
+      )
+    ) {
       req.cbtSignedScreenshot = true;
       return next();
     }
@@ -3893,6 +3925,7 @@ export function createApiRouter(options = {}) {
         severity: body.severity,
         message: body.message,
         screenshotDataUrl: body.screenshotDataUrl ?? body.screenshot ?? body.screenshotBase64 ?? null,
+        attachments: body.attachments,
         route: body.route,
         viewport: body.viewport,
         device_info: body.deviceInfo ?? body.device_info,
@@ -3917,6 +3950,7 @@ export function createApiRouter(options = {}) {
       ok: true,
       id: result.id,
       notifiedImmediately: result.notifiedImmediately,
+      attachmentCount: result.attachmentCount ?? 0,
     });
   });
 
@@ -3940,6 +3974,13 @@ export function createApiRouter(options = {}) {
       const signedScreenshot = report.screenshot_key
         ? buildSignedFeedbackScreenshotUrl(publicOrigin, report.id)
         : null;
+      const attachmentCount = Array.isArray(report.attachment_keys)
+        ? report.attachment_keys.length
+        : 0;
+      const attachmentSignedUrls =
+        attachmentCount > 0
+          ? buildSignedFeedbackAttachmentUrls(publicOrigin, report.id, attachmentCount)
+          : [];
       return {
         ...report,
         userEmail: report.userEmail ?? report.user_email ?? null,
@@ -3954,6 +3995,9 @@ export function createApiRouter(options = {}) {
         githubPrUrl: report.githubPrUrl ?? report.github_pr_url ?? null,
         screenshotUrl: signedScreenshot,
         screenshotSignedUrl: signedScreenshot,
+        attachmentCount,
+        attachmentUrls: attachmentSignedUrls,
+        attachmentSignedUrls,
       };
     });
 
@@ -3967,20 +4011,51 @@ export function createApiRouter(options = {}) {
     });
   });
 
-  // Secure CBT Feedback Screenshot Retrieval (Admin RBAC OR CBT_BATCH_API_TOKEN OR 7-day HMAC signed query)
+  // Secure CBT Feedback Screenshot & Extra Attachment Retrieval (Admin RBAC OR CBT_BATCH_API_TOKEN OR 7-day HMAC signed query)
   router.get(
     '/admin/cbt-feedback/:id/screenshot',
     requireAdminOrBatchOrSignedScreenshot,
     async (req, res) => {
+      const attQuery = parseFeedbackAttachmentQuery(req.query);
+      if (attQuery.hasAttachmentParam && !attQuery.valid) {
+        return res.status(400).json({
+          ok: false,
+          error: '유효하지 않은 첨부 이미지 인덱스입니다.',
+          code: 'INVALID_ATTACHMENT_INDEX',
+        });
+      }
+
       const report = await getFeedbackById(db, req.params.id);
-      if (!report || !report.screenshot_key) {
+      if (!report) {
         return res.status(404).json({
           ok: false,
           error: '첨부된 스크린샷을 찾을 수 없습니다.',
           code: 'NOT_FOUND',
         });
       }
-      const fileData = await storage.readUploadBuffer(report.screenshot_key);
+
+      let targetKey = report.screenshot_key;
+      if (attQuery.hasAttachmentParam) {
+        const attachmentKeys = Array.isArray(report.attachment_keys) ? report.attachment_keys : [];
+        if (attQuery.index < 0 || attQuery.index >= attachmentKeys.length) {
+          return res.status(404).json({
+            ok: false,
+            error: '첨부된 이미지를 찾을 수 없습니다.',
+            code: 'NOT_FOUND',
+          });
+        }
+        targetKey = attachmentKeys[attQuery.index];
+      }
+
+      if (!targetKey) {
+        return res.status(404).json({
+          ok: false,
+          error: '첨부된 스크린샷을 찾을 수 없습니다.',
+          code: 'NOT_FOUND',
+        });
+      }
+
+      const fileData = await storage.readUploadBuffer(targetKey);
       if (!fileData?.buffer) {
         return res.status(404).json({
           ok: false,
@@ -7304,12 +7379,26 @@ export function createApiRouter(options = {}) {
       limit: req.query?.limit,
       offset: req.query?.offset,
     });
-    const reports = listed.reports.map((report) => ({
-      ...report,
-      screenshotUrl: report.screenshot_key
+    const reports = listed.reports.map((report) => {
+      const signedScreenshot = report.screenshot_key
         ? buildSignedFeedbackScreenshotUrl(publicOrigin, report.id)
-        : null,
-    }));
+        : null;
+      const attachmentCount = Array.isArray(report.attachment_keys)
+        ? report.attachment_keys.length
+        : 0;
+      const attachmentSignedUrls =
+        attachmentCount > 0
+          ? buildSignedFeedbackAttachmentUrls(publicOrigin, report.id, attachmentCount)
+          : [];
+      return {
+        ...report,
+        screenshotUrl: signedScreenshot,
+        screenshotSignedUrl: signedScreenshot,
+        attachmentCount,
+        attachmentUrls: attachmentSignedUrls,
+        attachmentSignedUrls,
+      };
+    });
     return res.json({
       ok: true,
       total: listed.total,

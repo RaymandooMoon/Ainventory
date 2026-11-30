@@ -33,6 +33,9 @@ export interface CbtFeedbackReport {
   readonly screenshotKey?: string | null;
   readonly hasScreenshot?: boolean;
   readonly screenshotUrl?: string | null;
+  readonly attachmentCount?: number;
+  readonly attachmentKeys?: readonly string[];
+  readonly attachment_keys?: readonly string[];
   readonly route?: string | null;
   readonly viewport?: string | null;
   readonly device_info?: string | null;
@@ -66,16 +69,11 @@ export interface AdminCbtFeedbackPanelProps {
   readonly onCountChange?: (total: number) => void;
 }
 
-type FeedbackFilterId =
-  | 'all'
-  | 'new'
-  | 'needs_founder'
-  | 'agent_auto'
-  | 'pr_opened'
-  | 'resolved';
+type FeedbackFilterId = 'all' | 'new' | 'needs_founder' | 'agent_auto' | 'pr_opened' | 'resolved';
 
 interface ScreenshotLightboxState {
   readonly reportId: number;
+  readonly attachmentIndex: number | null;
   readonly loading: boolean;
   readonly objectUrl: string | null;
   readonly error: string;
@@ -152,6 +150,15 @@ function isSafeGithubHref(raw: string | null | undefined): raw is string {
 
 function hasAttachedScreenshot(report: CbtFeedbackReport): boolean {
   return Boolean(report.hasScreenshot || report.screenshot_key || report.screenshotKey);
+}
+
+function getExtraAttachmentCount(report: CbtFeedbackReport): number {
+  if (typeof report.attachmentCount === 'number' && Number.isFinite(report.attachmentCount)) {
+    return Math.max(0, Math.min(3, Math.floor(report.attachmentCount)));
+  }
+  if (Array.isArray(report.attachmentKeys)) return Math.min(3, report.attachmentKeys.length);
+  if (Array.isArray(report.attachment_keys)) return Math.min(3, report.attachment_keys.length);
+  return 0;
 }
 
 const CATEGORY_LABELS: Record<string, readonly [string, string]> = {
@@ -380,15 +387,18 @@ export default function AdminCbtFeedbackPanel({
     }
   };
 
-  const handleOpenScreenshot = async (report: CbtFeedbackReport) => {
-    if (!hasAttachedScreenshot(report)) return;
+  const handleOpenScreenshot = async (report: CbtFeedbackReport, attachmentIndex: number | null = null) => {
+    if (attachmentIndex === null && !hasAttachedScreenshot(report)) return;
+    if (attachmentIndex !== null && (attachmentIndex < 0 || attachmentIndex >= getExtraAttachmentCount(report))) {
+      return;
+    }
     triggerHaptic('selection');
     screenshotAbortRef.current?.abort();
     revokeActiveObjectUrl();
 
     const controller = new AbortController();
     screenshotAbortRef.current = controller;
-    setLightbox({ reportId: report.id, loading: true, objectUrl: null, error: '' });
+    setLightbox({ reportId: report.id, attachmentIndex, loading: true, objectUrl: null, error: '' });
 
     try {
       const token = getStoredToken();
@@ -396,7 +406,9 @@ export default function AdminCbtFeedbackPanel({
       const headers: Record<string, string> = {};
       if (token) headers.Authorization = `Bearer ${token}`;
 
-      const response = await fetch(`${apiBase}/admin/cbt-feedback/${report.id}/screenshot`, {
+      const baseUrl = `${apiBase}/admin/cbt-feedback/${report.id}/screenshot`;
+      const targetUrl = attachmentIndex === null ? baseUrl : `${baseUrl}?att=${attachmentIndex}`;
+      const response = await fetch(targetUrl, {
         method: 'GET',
         credentials: 'same-origin',
         headers,
@@ -405,11 +417,7 @@ export default function AdminCbtFeedbackPanel({
 
       if (!response.ok) {
         throw new Error(
-          tx(
-            lang,
-            `스크린샷을 불러오지 못했습니다. (${response.status})`,
-            `Could not load screenshot (${response.status}).`
-          )
+          tx(lang, `이미지를 불러오지 못했습니다. (${response.status})`, `Could not load image (${response.status}).`)
         );
       }
 
@@ -417,14 +425,14 @@ export default function AdminCbtFeedbackPanel({
       if (controller.signal.aborted) return;
       const objectUrl = URL.createObjectURL(blob);
       activeObjectUrlRef.current = objectUrl;
-      setLightbox({ reportId: report.id, loading: false, objectUrl, error: '' });
+      setLightbox({ reportId: report.id, attachmentIndex, loading: false, objectUrl, error: '' });
     } catch (err) {
       if (controller.signal.aborted) return;
       const msg =
         err instanceof Error && err.message
           ? err.message
-          : tx(lang, '스크린샷을 불러오지 못했습니다.', 'Could not load screenshot.');
-      setLightbox({ reportId: report.id, loading: false, objectUrl: null, error: msg });
+          : tx(lang, '이미지를 불러오지 못했습니다.', 'Could not load image.');
+      setLightbox({ reportId: report.id, attachmentIndex, loading: false, objectUrl: null, error: msg });
     }
   };
 
@@ -440,22 +448,10 @@ export default function AdminCbtFeedbackPanel({
   const filterPills: ReadonlyArray<{ id: FeedbackFilterId; label: string }> = [
     { id: 'all', label: tx(lang, `전체 (${filterCounts.all})`, `All (${filterCounts.all})`) },
     { id: 'new', label: tx(lang, `신규 (${filterCounts.new})`, `New (${filterCounts.new})`) },
-    {
-      id: 'needs_founder',
-      label: tx(lang, `대표님 확인 (${filterCounts.needs_founder})`, `Founder Review (${filterCounts.needs_founder})`),
-    },
-    {
-      id: 'agent_auto',
-      label: tx(lang, `안티 처리 (${filterCounts.agent_auto})`, `Auto Triage (${filterCounts.agent_auto})`),
-    },
-    {
-      id: 'pr_opened',
-      label: tx(lang, `PR 생성 (${filterCounts.pr_opened})`, `PR Opened (${filterCounts.pr_opened})`),
-    },
-    {
-      id: 'resolved',
-      label: tx(lang, `해결됨 (${filterCounts.resolved})`, `Resolved (${filterCounts.resolved})`),
-    },
+    { id: 'needs_founder', label: tx(lang, `대표님 확인 (${filterCounts.needs_founder})`, `Founder Review (${filterCounts.needs_founder})`) },
+    { id: 'agent_auto', label: tx(lang, `안티 처리 (${filterCounts.agent_auto})`, `Auto Triage (${filterCounts.agent_auto})`) },
+    { id: 'pr_opened', label: tx(lang, `PR 생성 (${filterCounts.pr_opened})`, `PR Opened (${filterCounts.pr_opened})`) },
+    { id: 'resolved', label: tx(lang, `해결됨 (${filterCounts.resolved})`, `Resolved (${filterCounts.resolved})`) },
   ];
 
   return (
@@ -573,24 +569,16 @@ export default function AdminCbtFeedbackPanel({
             const isCrash = report.category === 'crash' || report.severity === 'p0_crash';
             const bucketLabel = formatTriageBucketLabel(report.triage_bucket, lang);
             const hasShot = hasAttachedScreenshot(report);
-            const issueHref = isSafeGithubHref(report.github_issue_url)
-              ? report.github_issue_url
-              : null;
+            const extraAttachmentCount = getExtraAttachmentCount(report);
+            const issueHref = isSafeGithubHref(report.github_issue_url) ? report.github_issue_url : null;
             const prHref = isSafeGithubHref(report.github_pr_url) ? report.github_pr_url : null;
             const submitterLabel =
               report.user_display_name && report.user_email
                 ? `${report.user_display_name} (${report.user_email})`
-                : report.user_display_name ||
-                  report.user_email ||
-                  tx(lang, '익명 테스터', 'Anonymous Tester');
+                : report.user_display_name || report.user_email || tx(lang, '익명 테스터', 'Anonymous Tester');
 
             return (
-              <article
-                key={report.id}
-                role="listitem"
-                data-cbt-feedback-row={report.id}
-                style={STYLES.card}
-              >
+              <article key={report.id} role="listitem" data-cbt-feedback-row={report.id} style={STYLES.card}>
                 <div style={STYLES.cardHead}>
                   <div style={STYLES.badgeGroup}>
                     <span className="admin-console-handle-tag" style={STYLES.tabular}>
@@ -616,11 +604,7 @@ export default function AdminCbtFeedbackPanel({
                         className={`admin-console-status-chip ${
                           report.triage_bucket === 'agent_auto' ? 'is-allowed' : 'is-neutral'
                         }`}
-                        style={
-                          report.triage_bucket === 'founder_required'
-                            ? STYLES.founderChip
-                            : undefined
-                        }
+                        style={report.triage_bucket === 'founder_required' ? STYLES.founderChip : undefined}
                       >
                         {bucketLabel}
                       </span>
@@ -628,17 +612,11 @@ export default function AdminCbtFeedbackPanel({
                   </div>
 
                   <select
-                    aria-label={tx(
-                      lang,
-                      `피드백 #${report.id} 상태 변경`,
-                      `Update status for report #${report.id}`
-                    )}
+                    aria-label={tx(lang, `피드백 #${report.id} 상태 변경`, `Update status for report #${report.id}`)}
                     data-cbt-status-select={report.id}
                     value={report.status || 'new'}
                     disabled={busyReportId === report.id}
-                    onChange={(e) =>
-                      void handleStatusChange(report, e.target.value as CbtFeedbackStatus)
-                    }
+                    onChange={(e) => void handleStatusChange(report, e.target.value as CbtFeedbackStatus)}
                     className="hig-native-input admin-console-role-select"
                   >
                     {statusOptions.map((opt) => (
@@ -650,9 +628,7 @@ export default function AdminCbtFeedbackPanel({
                 </div>
 
                 <div className="admin-console-nl-meta" style={STYLES.tabular}>
-                  <strong style={{ color: 'var(--ink-primary)', fontWeight: 650 }}>
-                    {submitterLabel}
-                  </strong>
+                  <strong style={{ color: 'var(--ink-primary)', fontWeight: 650 }}>{submitterLabel}</strong>
                   {[report.route, report.viewport, report.device_info]
                     .filter((part): part is string => Boolean(part))
                     .map((part, idx) => (
@@ -662,9 +638,7 @@ export default function AdminCbtFeedbackPanel({
                       </span>
                     ))}
                   <span aria-hidden="true">·</span>
-                  <span className="admin-console-nl-date">
-                    {formatDateCompact(report.created_at)}
-                  </span>
+                  <span className="admin-console-nl-date">{formatDateCompact(report.created_at)}</span>
                 </div>
 
                 <p style={STYLES.messageBox}>{report.message}</p>
@@ -690,13 +664,13 @@ export default function AdminCbtFeedbackPanel({
                   </div>
                 )}
 
-                {(hasShot || issueHref || prHref) && (
+                {(hasShot || extraAttachmentCount > 0 || issueHref || prHref) && (
                   <div style={STYLES.footerRow}>
                     {hasShot && (
                       <button
                         type="button"
                         data-cbt-screenshot-btn={report.id}
-                        onClick={() => void handleOpenScreenshot(report)}
+                        onClick={() => void handleOpenScreenshot(report, null)}
                         className="admin-console-outline-btn"
                         style={{ minHeight: '36px' }}
                       >
@@ -704,6 +678,20 @@ export default function AdminCbtFeedbackPanel({
                         <span>{tx(lang, '스크린샷 보기', 'View Screenshot')}</span>
                       </button>
                     )}
+
+                    {Array.from({ length: extraAttachmentCount }, (_, idx) => (
+                      <button
+                        key={`${report.id}-att-${idx}`}
+                        type="button"
+                        data-cbt-attachment-btn={`${report.id}-${idx}`}
+                        onClick={() => void handleOpenScreenshot(report, idx)}
+                        className="admin-console-outline-btn"
+                        style={{ minHeight: '36px', fontVariantNumeric: 'tabular-nums' }}
+                      >
+                        <ImageIcon size={13} aria-hidden="true" />
+                        <span>{tx(lang, `추가 이미지 ${idx + 1}`, `Image ${idx + 1}`)}</span>
+                      </button>
+                    ))}
 
                     {issueHref && (
                       <a
@@ -743,7 +731,7 @@ export default function AdminCbtFeedbackPanel({
           className="perm-denied-backdrop"
           role="dialog"
           aria-modal="true"
-          aria-label={tx(lang, '첨부 스크린샷 미리보기', 'Attached screenshot preview')}
+          aria-label={tx(lang, '첨부 이미지 미리보기', 'Attached image preview')}
           data-cbt-screenshot-lightbox="true"
           onClick={(e) => {
             if (e.target === e.currentTarget) closeLightbox();
@@ -752,11 +740,13 @@ export default function AdminCbtFeedbackPanel({
           <div style={STYLES.lightboxCard}>
             <div style={STYLES.lightboxHead}>
               <span style={{ fontSize: '0.88rem', fontWeight: 700, fontVariantNumeric: 'tabular-nums' }}>
-                {tx(
-                  lang,
-                  `피드백 #${lightbox.reportId} 첨부 스크린샷`,
-                  `Report #${lightbox.reportId} Screenshot`
-                )}
+                {lightbox.attachmentIndex === null
+                  ? tx(lang, `피드백 #${lightbox.reportId} 첨부 스크린샷`, `Report #${lightbox.reportId} Screenshot`)
+                  : tx(
+                      lang,
+                      `피드백 #${lightbox.reportId} 추가 이미지 ${lightbox.attachmentIndex + 1}`,
+                      `Report #${lightbox.reportId} Image ${lightbox.attachmentIndex + 1}`
+                    )}
               </span>
               <button
                 type="button"
@@ -773,18 +763,22 @@ export default function AdminCbtFeedbackPanel({
               {lightbox.loading ? (
                 <div className="admin-console-loading" style={{ padding: '32px 16px' }}>
                   <div className="hig-spinner" />
-                  <span>{tx(lang, '스크린샷 불러오는 중...', 'Loading screenshot...')}</span>
+                  <span>{tx(lang, '이미지 불러오는 중...', 'Loading image...')}</span>
                 </div>
               ) : lightbox.error ? (
                 <div className="admin-console-error">{lightbox.error}</div>
               ) : lightbox.objectUrl ? (
                 <img
                   src={lightbox.objectUrl}
-                  alt={tx(
-                    lang,
-                    `피드백 #${lightbox.reportId} 첨부 스크린샷`,
-                    `Screenshot attached to report #${lightbox.reportId}`
-                  )}
+                  alt={
+                    lightbox.attachmentIndex === null
+                      ? tx(lang, `피드백 #${lightbox.reportId} 첨부 스크린샷`, `Screenshot attached to report #${lightbox.reportId}`)
+                      : tx(
+                          lang,
+                          `피드백 #${lightbox.reportId} 추가 이미지 ${lightbox.attachmentIndex + 1}`,
+                          `Extra image ${lightbox.attachmentIndex + 1} attached to report #${lightbox.reportId}`
+                        )
+                  }
                   style={STYLES.lightboxImg}
                 />
               ) : null}

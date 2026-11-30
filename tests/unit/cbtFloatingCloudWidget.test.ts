@@ -6,11 +6,16 @@ import {
   BEFORE_SCREENSHOT_EVENT,
   CLOUD_POSITION_STORAGE_KEY,
   DEFAULT_CLOUD_POS_RATIO,
+  DOM_CAPTURE_TIMEOUT_MS,
   DRAG_THRESHOLD_PX,
   MAX_DIAGNOSTICS_ENTRIES,
+  MAX_EXTRA_FEEDBACK_ATTACHMENTS,
   OPEN_FEEDBACK_EVENT,
+  captureAppViewportScreenshot,
+  captureInstantViewportSnapshot,
   clampCloudPosition,
   clearDiagnosticsForTests,
+  compressImageFileToDataUrl,
   getRecentDiagnostics,
   installDiagnosticsCollector,
   isDragExceeded,
@@ -394,6 +399,279 @@ describe('CBT Floating Cloud Feedback Widget & WebGL Capture', () => {
           !widgetSrc.includes(forbidden),
           `CbtFloatingCloudWidget.tsx must not include forbidden copy "${forbidden}"`
         );
+      }
+    });
+  });
+
+  describe('fast instant capture, off-screen filtering, and multi-image attachments', () => {
+    it('exports MAX_EXTRA_FEEDBACK_ATTACHMENTS=3, DOM_CAPTURE_TIMEOUT_MS=1400, captureInstantViewportSnapshot, and compressImageFileToDataUrl', async () => {
+      assert.equal(MAX_EXTRA_FEEDBACK_ATTACHMENTS, 3);
+      assert.equal(DOM_CAPTURE_TIMEOUT_MS, 1400);
+      assert.equal(typeof captureInstantViewportSnapshot, 'function');
+      assert.equal(typeof compressImageFileToDataUrl, 'function');
+      assert.equal(typeof captureAppViewportScreenshot, 'function');
+
+      // Graceful non-browser behavior (never throws)
+      const instant = captureInstantViewportSnapshot();
+      assert.equal(instant.dataUrl, null);
+      assert.equal(instant.warning, 'capture_unavailable_in_non_browser_env');
+
+      const compressed = await compressImageFileToDataUrl(new Blob(['hello'], { type: 'image/png' }));
+      assert.equal(compressed, null);
+    });
+
+    it('skips off-screen repeating list cards outside viewport while retaining visible list cards', () => {
+      const makeCard = (cls: string, rect: { top: number; bottom: number; left: number; right: number }) =>
+        ({
+          nodeType: 1,
+          tagName: 'DIV',
+          getAttribute: () => null,
+          classList: { contains: (name: string) => name === cls },
+          getBoundingClientRect: () => rect,
+        }) as unknown as Node;
+
+      assert.equal(
+        shouldIncludeNodeInCapture(
+          makeCard('hig-wardrobe-card', { top: 1200, bottom: 1420, left: 12, right: 180 })
+        ),
+        false
+      );
+      assert.equal(
+        shouldIncludeNodeInCapture(
+          makeCard('studio-garment-tile', { top: -300, bottom: -120, left: 12, right: 160 })
+        ),
+        false
+      );
+      assert.equal(
+        shouldIncludeNodeInCapture(
+          makeCard('hig-wardrobe-card', { top: 120, bottom: 320, left: 12, right: 180 })
+        ),
+        true
+      );
+      assert.equal(
+        shouldIncludeNodeInCapture(
+          makeCard('studio-garment-tile', { top: 640, bottom: 800, left: 20, right: 150 })
+        ),
+        true
+      );
+    });
+
+    it('uses zero-HTTP-refetch visible image cache, 1x scale, object-fit composite, and 1400ms timeout in screenCaptureService.ts', () => {
+      const serviceSrc = readText('src/utils/screenCaptureService.ts');
+
+      assert.match(serviceSrc, /export const MAX_EXTRA_FEEDBACK_ATTACHMENTS = 3;/);
+      assert.match(serviceSrc, /export const DOM_CAPTURE_TIMEOUT_MS = 1400;/);
+      assert.match(serviceSrc, /export function captureInstantViewportSnapshot\(\): ScreenCaptureResult/);
+      assert.match(serviceSrc, /export async function compressImageFileToDataUrl\(file: Blob \| File\)/);
+      assert.match(serviceSrc, /onInstantPreview\?\.\(instant\)/);
+      assert.match(serviceSrc, /Math\.min\(1,\s*MAX_CAPTURE_WIDTH_PX \/ viewportW\)/);
+      assert.match(serviceSrc, /drawMediaRespectingObjectFit/);
+      assert.match(serviceSrc, /objectFit === 'cover'/);
+      assert.match(serviceSrc, /objectFit === 'contain'/);
+      assert.match(serviceSrc, /buildVisibleSameOriginImageCache/);
+      assert.match(serviceSrc, /MAX_INLINED_CAPTURE_IMAGES = 24/);
+      assert.match(serviceSrc, /URL\.revokeObjectURL\(objectUrl\)/);
+    });
+
+    it('wires instant preview, multi-image attachments payload, clipboard paste, and glass add button in CbtFloatingCloudWidget', () => {
+      const widgetSrc = readText('src/components/CbtFloatingCloudWidget.tsx');
+      const cssSrc = readText('src/components/CbtFloatingCloudWidget.css');
+
+      assert.match(widgetSrc, /onInstantPreview:\s*\(instant\)\s*=>/);
+      assert.match(widgetSrc, /MAX_EXTRA_FEEDBACK_ATTACHMENTS/);
+      assert.match(widgetSrc, /compressImageFileToDataUrl/);
+      assert.match(widgetSrc, /attachments:\s*extraImages\.map\(\(item\)\s*=>\s*item\.dataUrl\)/);
+      assert.match(widgetSrc, /onPaste=\{handleSheetPaste\}/);
+      assert.match(widgetSrc, /window\.addEventListener\('paste',\s*handleWindowPaste\)/);
+      assert.match(widgetSrc, /type="file"[\s\S]*?accept="image\/\*"[\s\S]*?multiple/);
+      assert.match(widgetSrc, /다른 이미지 추가/);
+      assert.match(widgetSrc, /Add extra images/);
+      assert.match(widgetSrc, /클립보드 붙여넣기 가능/);
+      assert.match(widgetSrc, /Paste supported/);
+      assert.match(widgetSrc, /expandedPreviewUrl/);
+
+      // Glass-synced add button and 56x56px thumbnail strip CSS
+      assert.match(cssSrc, /\.cbt-extra-thumb-item\s*\{[\s\S]*?width:\s*56px;[\s\S]*?height:\s*56px;/);
+      assert.match(cssSrc, /\.cbt-extra-add-btn\s*\{[\s\S]*?min-height:\s*56px;[\s\S]*?var\(--hig-nav-bg-opacity/);
+      assert.match(cssSrc, /\.cbt-extra-add-btn\s*\{[\s\S]*?backdrop-filter:\s*blur\(var\(--hig-overlay-blur,\s*8px\)\);/);
+    });
+
+    it('supports ?att= multi-image attachment preview buttons and Blob lightbox in AdminCbtFeedbackPanel.tsx', () => {
+      const adminSrc = readText('src/components/admin/AdminCbtFeedbackPanel.tsx');
+
+      assert.match(adminSrc, /readonly attachmentCount\?: number;/);
+      assert.match(adminSrc, /readonly attachmentKeys\?: readonly string\[\];/);
+      assert.match(adminSrc, /readonly attachment_keys\?: readonly string\[\];/);
+      assert.match(adminSrc, /function getExtraAttachmentCount\(report: CbtFeedbackReport\): number/);
+      assert.match(adminSrc, /\$\{baseUrl\}\?att=\$\{attachmentIndex\}/);
+      assert.match(adminSrc, /data-cbt-attachment-btn=/);
+      assert.match(adminSrc, /추가 이미지 \$\{idx \+ 1\}/);
+      assert.match(adminSrc, /Image \$\{idx \+ 1\}/);
+      assert.ok(
+        adminSrc.split('\n').length <= 800,
+        'AdminCbtFeedbackPanel.tsx must remain <= 800 lines'
+      );
+    });
+
+    it('dispatches ainvtry:before-screenshot and respects object-fit cover/contain during captureInstantViewportSnapshot', () => {
+      const prevWindow = globalThis.window;
+      const prevDocument = globalThis.document;
+      const dispatched: string[] = [];
+      const drawCalls: number[][] = [];
+
+      const mockCoverImg = {
+        nodeType: 1,
+        tagName: 'IMG',
+        complete: true,
+        naturalWidth: 400,
+        naturalHeight: 200,
+        getAttribute: () => '/seed/cover.webp',
+        classList: { contains: () => false },
+        closest: () => null,
+        getBoundingClientRect: () => ({ left: 10, top: 20, width: 100, height: 100, right: 110, bottom: 120 }),
+        _fit: 'cover',
+      };
+      const mockContainImg = {
+        nodeType: 1,
+        tagName: 'IMG',
+        complete: true,
+        naturalWidth: 200,
+        naturalHeight: 100,
+        getAttribute: () => '/seed/contain.webp',
+        classList: { contains: () => false },
+        closest: () => null,
+        getBoundingClientRect: () => ({ left: 10, top: 140, width: 100, height: 100, right: 110, bottom: 240 }),
+        _fit: 'contain',
+      };
+
+      const makeCanvas = () => {
+        const ctx = {
+          fillStyle: '',
+          globalAlpha: 1,
+          imageSmoothingEnabled: true,
+          imageSmoothingQuality: 'high',
+          fillRect() {},
+          scale() {},
+          save() {},
+          restore() {},
+          beginPath() {},
+          rect() {},
+          clip() {},
+          drawImage(_src: unknown, ...nums: number[]) {
+            if (_src === mockCoverImg || _src === mockContainImg) {
+              drawCalls.push(nums);
+            }
+          },
+        };
+        return {
+          width: 0,
+          height: 0,
+          getContext: () => ctx,
+          toDataURL: (mime: string) =>
+            mime === 'image/webp' ? 'data:image/webp;base64,UklGRh4AAABXRUJQ' : 'data:image/jpeg;base64,/9j/',
+        };
+      };
+
+      Object.defineProperty(globalThis, 'window', {
+        configurable: true,
+        writable: true,
+        value: {
+          innerWidth: 390,
+          innerHeight: 844,
+          location: { href: 'https://ainvtry.com/', origin: 'https://ainvtry.com' },
+          dispatchEvent: (ev: Event) => {
+            dispatched.push(ev.type);
+            return true;
+          },
+          getComputedStyle: (el: { _fit?: string }) => ({
+            backgroundColor: '#ffffff',
+            display: 'block',
+            visibility: 'visible',
+            opacity: '1',
+            objectFit: el?._fit || 'fill',
+            objectPosition: '50% 50%',
+          }),
+        },
+      });
+      Object.defineProperty(globalThis, 'document', {
+        configurable: true,
+        writable: true,
+        value: {
+          body: {},
+          documentElement: { clientWidth: 390, clientHeight: 844, getAttribute: () => 'light' },
+          createElement: () => makeCanvas(),
+          querySelectorAll: () => [mockCoverImg, mockContainImg],
+        },
+      });
+
+      try {
+        const res = captureInstantViewportSnapshot();
+        assert.deepEqual(dispatched, [BEFORE_SCREENSHOT_EVENT]);
+        assert.equal(res.dataUrl, 'data:image/webp;base64,UklGRh4AAABXRUJQ');
+        assert.equal(res.width, 390);
+        assert.equal(res.height, 844);
+        assert.equal(drawCalls.length, 2);
+        // cover: 400x200 into 100x100 => center crop sx=100, sy=0, sw=200, sh=200
+        assert.deepEqual(drawCalls[0], [100, 0, 200, 200, 10, 20, 100, 100]);
+        // contain: 200x100 into 100x100 => letterbox rw=100, rh=50 at dy=140+25=165
+        assert.deepEqual(drawCalls[1], [0, 0, 200, 100, 10, 165, 100, 50]);
+      } finally {
+        Object.defineProperty(globalThis, 'window', { value: prevWindow, configurable: true, writable: true });
+        Object.defineProperty(globalThis, 'document', { value: prevDocument, configurable: true, writable: true });
+      }
+    });
+
+    it('always revokes object URLs in compressImageFileToDataUrl even on decode failure', async () => {
+      const prevWindow = globalThis.window;
+      const prevDocument = globalThis.document;
+      const prevImage = globalThis.Image;
+      const prevCreateBitmap = globalThis.createImageBitmap;
+      const prevCreateObj = URL.createObjectURL;
+      const prevRevokeObj = URL.revokeObjectURL;
+
+      const revoked: string[] = [];
+      Object.defineProperty(globalThis, 'window', {
+        configurable: true,
+        writable: true,
+        value: { setTimeout, clearTimeout },
+      });
+      Object.defineProperty(globalThis, 'document', {
+        configurable: true,
+        writable: true,
+        value: { documentElement: { getAttribute: () => 'light' } },
+      });
+      Object.defineProperty(globalThis, 'createImageBitmap', {
+        configurable: true,
+        writable: true,
+        value: undefined,
+      });
+      Object.defineProperty(globalThis, 'Image', {
+        configurable: true,
+        writable: true,
+        value: class MockImage {
+          decoding = '';
+          onerror: (() => void) | null = null;
+          set src(_val: string) {
+            queueMicrotask(() => this.onerror?.());
+          }
+        },
+      });
+      URL.createObjectURL = () => 'blob:mock-upload-1';
+      URL.revokeObjectURL = (url: string) => {
+        revoked.push(url);
+      };
+
+      try {
+        const result = await compressImageFileToDataUrl(new Blob(['bad-bytes'], { type: 'image/png' }));
+        assert.equal(result, null);
+        assert.deepEqual(revoked, ['blob:mock-upload-1']);
+      } finally {
+        URL.createObjectURL = prevCreateObj;
+        URL.revokeObjectURL = prevRevokeObj;
+        Object.defineProperty(globalThis, 'Image', { value: prevImage, configurable: true, writable: true });
+        Object.defineProperty(globalThis, 'createImageBitmap', { value: prevCreateBitmap, configurable: true, writable: true });
+        Object.defineProperty(globalThis, 'window', { value: prevWindow, configurable: true, writable: true });
+        Object.defineProperty(globalThis, 'document', { value: prevDocument, configurable: true, writable: true });
       }
     });
   });

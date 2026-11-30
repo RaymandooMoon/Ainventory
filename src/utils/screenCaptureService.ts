@@ -10,6 +10,18 @@ export const DRAG_THRESHOLD_PX = 8;
 export const MAX_DIAGNOSTICS_ENTRIES = 20;
 export const MAX_CAPTURE_WIDTH_PX = 1280;
 export const TARGET_SCREENSHOT_MAX_BYTES = 400 * 1024;
+export const MAX_EXTRA_FEEDBACK_ATTACHMENTS = 3;
+export const DOM_CAPTURE_TIMEOUT_MS = 1400;
+
+const MAX_INLINED_CAPTURE_IMAGES = 24;
+const OFFSCREEN_CARD_MARGIN_PX = 60;
+const SKIPPABLE_OFFSCREEN_CARD_CLASSES = [
+  'hig-wardrobe-card',
+  'studio-garment-tile',
+  'studio-mini-garment-card',
+  'atelier-packshot-card',
+  'atelier-unfolded-spec-card',
+] as const;
 
 export const DEFAULT_CLOUD_POS_RATIO = {
   xRatio: 0.04,
@@ -59,6 +71,11 @@ export interface ScreenCaptureResult {
   readonly height: number;
   readonly bytes?: number;
   readonly warning?: string;
+}
+
+export interface CaptureViewportOptions {
+  readonly onInstantPreview?: (res: ScreenCaptureResult) => void;
+  readonly shouldAbort?: () => boolean;
 }
 
 const TRANSPARENT_PIXEL_DATA_URL =
@@ -328,7 +345,7 @@ function isCrossOriginMapImage(el: Element): boolean {
 
 /**
  * Node filter passed to `modern-screenshot`'s `domToCanvas` to exclude the feedback
- * floating button, feedback modal/sheet, iframes, and cross-origin map tiles.
+ * floating button, feedback sheet, iframes, cross-origin map tiles, and off-screen list cards.
  */
 export function shouldIncludeNodeInCapture(node: Node): boolean {
   if (!node || node.nodeType !== 1) return true;
@@ -356,6 +373,30 @@ export function shouldIncludeNodeInCapture(node: Node): boolean {
 
   if (isCrossOriginMapImage(el)) {
     return false;
+  }
+
+  if (
+    el.classList &&
+    SKIPPABLE_OFFSCREEN_CARD_CLASSES.some((cls) => el.classList.contains(cls)) &&
+    typeof (el as HTMLElement).getBoundingClientRect === 'function'
+  ) {
+    const vh =
+      typeof window !== 'undefined'
+        ? window.innerHeight || document?.documentElement?.clientHeight || 844
+        : 844;
+    const vw =
+      typeof window !== 'undefined'
+        ? window.innerWidth || document?.documentElement?.clientWidth || 390
+        : 390;
+    const rect = (el as HTMLElement).getBoundingClientRect();
+    const offVertical = rect.bottom < -OFFSCREEN_CARD_MARGIN_PX || rect.top > vh + OFFSCREEN_CARD_MARGIN_PX;
+    const offHorizontal =
+      typeof rect.right === 'number' &&
+      typeof rect.left === 'number' &&
+      (rect.right < -OFFSCREEN_CARD_MARGIN_PX || rect.left > vw + OFFSCREEN_CARD_MARGIN_PX);
+    if (offVertical || offHorizontal) {
+      return false;
+    }
   }
 
   return true;
@@ -424,7 +465,7 @@ function scaleCanvasToMaxWidth(
   const outCanvas = document.createElement('canvas');
   outCanvas.width = outW;
   outCanvas.height = outH;
-  const ctx = outCanvas.getContext('2d');
+  const ctx = outCanvas.getContext('2d', { willReadFrequently: true });
   if (!ctx) {
     return source;
   }
@@ -476,6 +517,122 @@ function encodeCanvasUnderBudget(
   };
 }
 
+function encodeInstantCanvasFast(
+  canvas: HTMLCanvasElement,
+  bgColor: string
+): { dataUrl: string | null; width: number; height: number; bytes: number } {
+  // Composite canvas is already sized <= MAX_CAPTURE_WIDTH_PX and filled with bgColor;
+  // encode directly in a single pass to keep tap-to-preview under ~40ms.
+  const primary = tryExportCanvasDataUrl(canvas, 0.78);
+  if (primary) {
+    const bytes = estimateBase64Bytes(primary);
+    if (bytes <= TARGET_SCREENSHOT_MAX_BYTES) {
+      return { dataUrl: primary, width: canvas.width, height: canvas.height, bytes };
+    }
+    const medium = tryExportCanvasDataUrl(canvas, 0.56);
+    if (medium) {
+      const mediumBytes = estimateBase64Bytes(medium);
+      if (mediumBytes <= TARGET_SCREENSHOT_MAX_BYTES) {
+        return { dataUrl: medium, width: canvas.width, height: canvas.height, bytes: mediumBytes };
+      }
+    }
+    const downscaled = scaleCanvasToMaxWidth(
+      canvas,
+      Math.max(480, Math.round(canvas.width * 0.72)),
+      bgColor
+    );
+    const compact = tryExportCanvasDataUrl(downscaled, 0.56) || medium || primary;
+    return {
+      dataUrl: compact,
+      width: downscaled.width,
+      height: downscaled.height,
+      bytes: estimateBase64Bytes(compact),
+    };
+  }
+  return encodeCanvasUnderBudget(canvas, bgColor);
+}
+
+function parseObjectPositionRatio(token: string | undefined): number {
+  if (!token) return 0.5;
+  const lower = token.toLowerCase();
+  if (lower === 'left' || lower === 'top') return 0;
+  if (lower === 'right' || lower === 'bottom') return 1;
+  if (lower === 'center') return 0.5;
+  if (lower.endsWith('%')) {
+    const pct = Number.parseFloat(lower);
+    if (Number.isFinite(pct)) return clampUnit(pct / 100, 0.5);
+  }
+  return 0.5;
+}
+
+function drawMediaRespectingObjectFit(
+  ctx: CanvasRenderingContext2D,
+  source: CanvasImageSource,
+  srcW: number,
+  srcH: number,
+  rect: DOMRect,
+  objectFit: string,
+  objectPosition: string
+): void {
+  const { left: dx, top: dy, width: dw, height: dh } = rect;
+  if (srcW <= 0 || srcH <= 0 || dw <= 0 || dh <= 0) return;
+
+  const posParts = (objectPosition || '50% 50%').trim().split(/\s+/);
+  const posX = parseObjectPositionRatio(posParts[0]);
+  const posY = parseObjectPositionRatio(posParts[1] ?? posParts[0]);
+
+  if (objectFit === 'cover') {
+    const srcRatio = srcW / srcH;
+    const destRatio = dw / dh;
+    if (srcRatio > destRatio) {
+      const cropW = srcH * destRatio;
+      const sx = (srcW - cropW) * posX;
+      ctx.drawImage(source, sx, 0, cropW, srcH, dx, dy, dw, dh);
+    } else {
+      const cropH = srcW / destRatio;
+      const sy = (srcH - cropH) * posY;
+      ctx.drawImage(source, 0, sy, srcW, cropH, dx, dy, dw, dh);
+    }
+    return;
+  }
+
+  if (objectFit === 'contain' || objectFit === 'scale-down') {
+    const rawScale = Math.min(dw / srcW, dh / srcH);
+    const fitScale = objectFit === 'scale-down' ? Math.min(1, rawScale) : rawScale;
+    const rw = srcW * fitScale;
+    const rh = srcH * fitScale;
+    const rx = dx + (dw - rw) * posX;
+    const ry = dy + (dh - rh) * posY;
+    ctx.drawImage(source, 0, 0, srcW, srcH, rx, ry, rw, rh);
+    return;
+  }
+
+  if (objectFit === 'none') {
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(dx, dy, dw, dh);
+    ctx.clip();
+    ctx.drawImage(source, dx + (dw - srcW) * posX, dy + (dh - srcH) * posY, srcW, srcH);
+    ctx.restore();
+    return;
+  }
+
+  ctx.drawImage(source, 0, 0, srcW, srcH, dx, dy, dw, dh);
+}
+
+function resolveViewportMetrics() {
+  const viewportW = Math.max(
+    1,
+    Math.round(window.innerWidth || document.documentElement?.clientWidth || 390)
+  );
+  const viewportH = Math.max(
+    1,
+    Math.round(window.innerHeight || document.documentElement?.clientHeight || 844)
+  );
+  const captureScale = Math.min(1, MAX_CAPTURE_WIDTH_PX / viewportW) || 1;
+  return { viewportW, viewportH, captureScale, bgColor: resolveBodyBackgroundColor() };
+}
+
 function captureViaCanvasComposite(
   viewportW: number,
   viewportH: number,
@@ -488,7 +645,7 @@ function captureViaCanvasComposite(
     const canvas = document.createElement('canvas');
     canvas.width = outW;
     canvas.height = outH;
-    const ctx = canvas.getContext('2d');
+    const ctx = canvas.getContext('2d', { willReadFrequently: true });
     if (!ctx) return null;
 
     ctx.fillStyle = bgColor;
@@ -499,22 +656,59 @@ function captureViaCanvasComposite(
     for (const node of Array.from(nodes)) {
       if (!shouldIncludeNodeInCapture(node)) continue;
       const el = node as HTMLElement;
-      if (el.closest('[data-feedback-capture-ignore="true"], [data-cbt-feedback-sheet="true"]')) {
+      if (el.closest?.('[data-feedback-capture-ignore="true"], [data-cbt-feedback-sheet="true"]')) {
         continue;
       }
       const rect = el.getBoundingClientRect();
       if (rect.width <= 0 || rect.height <= 0) continue;
-      if (rect.bottom < 0 || rect.right < 0 || rect.top > viewportH || rect.left > viewportW) {
+      if (rect.bottom <= 0 || rect.right <= 0 || rect.top >= viewportH || rect.left >= viewportW) {
         continue;
       }
+
+      let objectFit = 'fill';
+      let objectPosition = '50% 50%';
+      let opacity = 1;
       try {
-        if (node instanceof HTMLCanvasElement) {
-          ctx.drawImage(node, rect.left, rect.top, rect.width, rect.height);
-        } else if (node instanceof HTMLImageElement && node.complete && node.naturalWidth > 0) {
-          ctx.drawImage(node, rect.left, rect.top, rect.width, rect.height);
+        const style = window.getComputedStyle?.(el);
+        if (style) {
+          if (style.display === 'none' || style.visibility === 'hidden') continue;
+          opacity = clampUnit(Number.parseFloat(style.opacity || '1'), 1);
+          if (opacity <= 0.01) continue;
+          objectFit = style.objectFit || 'fill';
+          objectPosition = style.objectPosition || '50% 50%';
         }
       } catch {
-        // Skip tainted cross-origin media cleanly
+        // Proceed with defaults
+      }
+
+      const isCanvas =
+        (typeof HTMLCanvasElement !== 'undefined' && node instanceof HTMLCanvasElement) ||
+        el.tagName?.toUpperCase() === 'CANVAS';
+      const isImage =
+        (typeof HTMLImageElement !== 'undefined' && node instanceof HTMLImageElement) ||
+        el.tagName?.toUpperCase() === 'IMG';
+
+      try {
+        ctx.save();
+        if (opacity < 1) ctx.globalAlpha = opacity;
+        if (isCanvas) {
+          const srcCanvas = node as HTMLCanvasElement;
+          if (srcCanvas.width > 0 && srcCanvas.height > 0) {
+            drawMediaRespectingObjectFit(
+              ctx, srcCanvas, srcCanvas.width, srcCanvas.height, rect, objectFit, objectPosition
+            );
+          }
+        } else if (isImage) {
+          const srcImg = node as HTMLImageElement;
+          if (srcImg.complete && srcImg.naturalWidth > 0 && srcImg.naturalHeight > 0) {
+            drawMediaRespectingObjectFit(
+              ctx, srcImg, srcImg.naturalWidth, srcImg.naturalHeight, rect, objectFit, objectPosition
+            );
+          }
+        }
+        ctx.restore();
+      } catch {
+        ctx.restore();
       }
     }
     return canvas;
@@ -523,16 +717,9 @@ function captureViaCanvasComposite(
   }
 }
 
-/**
- * Captures the currently visible application viewport cleanly:
- * 1. Dispatches `ainvtry:before-screenshot` synchronously so WebGL stages flush a fresh frame.
- * 2. Renders `document.body` (cropped to viewport) via `modern-screenshot`'s `domToCanvas`
- *    with `font: false` (no remote font stalls) and cross-origin skip filter.
- * 3. Falls back to fast direct Canvas+Image compositing if DOM serialization ever fails/times out.
- * 4. Scales cleanly to <= 1280px wide and encodes WebP (quality 0.82, JPEG fallback) <= 400KB.
- * Never throws unhandled errors.
- */
-export async function captureAppViewportScreenshot(): Promise<ScreenCaptureResult> {
+const INSTANT_PREVIEW_MAX_WIDTH_PX = 840;
+
+function captureInstantViewportSnapshotAtMaxWidth(maxWidthPx: number): ScreenCaptureResult {
   if (typeof window === 'undefined' || typeof document === 'undefined' || !document.body) {
     return {
       dataUrl: null,
@@ -543,26 +730,180 @@ export async function captureAppViewportScreenshot(): Promise<ScreenCaptureResul
   }
 
   try {
-    // Synchronously notify Three.js WebGL stages to paint a fresh frame into their preserved drawing buffer
     window.dispatchEvent(new CustomEvent(BEFORE_SCREENSHOT_EVENT));
   } catch {
-    // Non-fatal; proceed with DOM capture
+    // Non-fatal; proceed with canvas composite
   }
 
-  const viewportW = Math.max(
-    1,
-    Math.round(window.innerWidth || document.documentElement?.clientWidth || 390)
-  );
-  const viewportH = Math.max(
-    1,
-    Math.round(window.innerHeight || document.documentElement?.clientHeight || 844)
-  );
+  const { viewportW, viewportH, bgColor } = resolveViewportMetrics();
+  const safeMaxW = Math.max(320, Math.min(MAX_CAPTURE_WIDTH_PX, maxWidthPx));
+  const instantScale = Math.min(1, safeMaxW / viewportW) || 1;
+  const compositeCanvas = captureViaCanvasComposite(viewportW, viewportH, instantScale, bgColor);
+  if (!compositeCanvas || compositeCanvas.width === 0 || compositeCanvas.height === 0) {
+    return { dataUrl: null, width: 0, height: 0, warning: 'instant_capture_unavailable' };
+  }
+
+  const encoded = encodeInstantCanvasFast(compositeCanvas, bgColor);
+  if (!encoded.dataUrl) {
+    return { dataUrl: null, width: 0, height: 0, warning: 'instant_capture_encode_failed' };
+  }
+
+  return {
+    dataUrl: encoded.dataUrl,
+    width: encoded.width,
+    height: encoded.height,
+    bytes: encoded.bytes,
+  };
+}
+
+/**
+ * Synchronously captures a fast (~30-80ms) viewport snapshot by flushing WebGL stages
+ * and compositing visible canvases + decoded images with accurate `object-fit` geometry.
+ */
+export function captureInstantViewportSnapshot(): ScreenCaptureResult {
+  return captureInstantViewportSnapshotAtMaxWidth(MAX_CAPTURE_WIDTH_PX);
+}
+
+function yieldForNextPaint(): Promise<void> {
+  return new Promise((resolve) => {
+    if (typeof setTimeout === 'function') {
+      setTimeout(resolve, 60);
+    } else {
+      resolve();
+    }
+  });
+}
+
+function buildVisibleSameOriginImageCache(
+  viewportW: number,
+  viewportH: number,
+  origin: string
+): Map<string, string> {
+  const cache = new Map<string, string>();
+  const scratch = document.createElement('canvas');
+  const ctx = scratch.getContext('2d', { willReadFrequently: true });
+  if (!ctx) return cache;
+
+  const imgs = document.querySelectorAll('img');
+  const startedAt = typeof performance !== 'undefined' ? performance.now() : Date.now();
+  let cachedCount = 0;
+
+  for (const img of Array.from(imgs)) {
+    if (cachedCount >= MAX_INLINED_CAPTURE_IMAGES) break;
+    const elapsed = (typeof performance !== 'undefined' ? performance.now() : Date.now()) - startedAt;
+    if (elapsed > 140) break;
+    if (!img.complete || img.naturalWidth <= 0 || img.naturalHeight <= 0) continue;
+    if (img.closest?.('[data-feedback-capture-ignore="true"], [data-cbt-feedback-sheet="true"]')) {
+      continue;
+    }
+
+    const rect = img.getBoundingClientRect();
+    if (rect.width <= 0 || rect.height <= 0) continue;
+    if (
+      rect.bottom < -OFFSCREEN_CARD_MARGIN_PX ||
+      rect.top > viewportH + OFFSCREEN_CARD_MARGIN_PX ||
+      rect.right < -OFFSCREEN_CARD_MARGIN_PX ||
+      rect.left > viewportW + OFFSCREEN_CARD_MARGIN_PX
+    ) {
+      continue;
+    }
+
+    const rawAttrSrc = img.getAttribute('src') || '';
+    const effectiveSrc = img.currentSrc || rawAttrSrc;
+    if (!effectiveSrc || effectiveSrc.startsWith('data:') || effectiveSrc.startsWith('blob:')) {
+      continue;
+    }
+
+    let resolvedHref = '';
+    try {
+      const parsed = new URL(effectiveSrc, window.location.href);
+      if (origin && parsed.origin !== origin) continue;
+      resolvedHref = parsed.href;
+    } catch {
+      continue;
+    }
+
+    if (cache.has(resolvedHref)) {
+      if (rawAttrSrc && !cache.has(rawAttrSrc)) cache.set(rawAttrSrc, cache.get(resolvedHref)!);
+      continue;
+    }
+
+    try {
+      const maxDim = Math.min(
+        384,
+        Math.max(Math.round(rect.width * 1.25), Math.round(rect.height * 1.25), 128)
+      );
+      const scale = Math.min(1, maxDim / Math.max(img.naturalWidth, img.naturalHeight));
+      scratch.width = Math.max(1, Math.round(img.naturalWidth * scale));
+      scratch.height = Math.max(1, Math.round(img.naturalHeight * scale));
+      ctx.clearRect(0, 0, scratch.width, scratch.height);
+      ctx.drawImage(img, 0, 0, scratch.width, scratch.height);
+
+      let dataUrl = '';
+      try {
+        const webp = scratch.toDataURL('image/webp', 0.78);
+        if (webp.startsWith('data:image/webp;base64,')) dataUrl = webp;
+      } catch {
+        // Fallback below
+      }
+      if (!dataUrl) {
+        dataUrl = scratch.toDataURL('image/png');
+      }
+      if (dataUrl) {
+        cache.set(resolvedHref, dataUrl);
+        if (rawAttrSrc && rawAttrSrc !== resolvedHref) cache.set(rawAttrSrc, dataUrl);
+        cachedCount += 1;
+      }
+    } catch {
+      // Skip tainted or undecodable images without blocking capture
+    }
+  }
+
+  return cache;
+}
+
+/**
+ * Captures the currently visible application viewport with instant preview (< 80ms)
+ * followed by a fast, zero-HTTP-refetch 1x `domToCanvas` upgrade capped at 1,400ms.
+ * Never throws unhandled errors.
+ */
+export async function captureAppViewportScreenshot(
+  options?: CaptureViewportOptions
+): Promise<ScreenCaptureResult> {
+  if (typeof window === 'undefined' || typeof document === 'undefined' || !document.body) {
+    return {
+      dataUrl: null,
+      width: 0,
+      height: 0,
+      warning: 'capture_unavailable_in_non_browser_env',
+    };
+  }
+
+  const instant = captureInstantViewportSnapshotAtMaxWidth(INSTANT_PREVIEW_MAX_WIDTH_PX);
+  if (instant.dataUrl) {
+    try {
+      options?.onInstantPreview?.(instant);
+    } catch {
+      // Keep capture resilient even if callback throws
+    }
+  }
+
+  // Yield one paint macrotask so React commits & displays the open feedback sheet
+  // with the instant preview before starting background image caching & DOM cloning.
+  await yieldForNextPaint();
+  if (options?.shouldAbort?.()) {
+    return instant;
+  }
+
+  const { viewportW, viewportH, captureScale, bgColor } = resolveViewportMetrics();
   const scrollX = Math.max(0, Math.round(window.scrollX || document.documentElement?.scrollLeft || 0));
   const scrollY = Math.max(0, Math.round(window.scrollY || document.documentElement?.scrollTop || 0));
-  const dpr = Math.min(window.devicePixelRatio || 1, 2);
-  const captureScale = Math.min(dpr, MAX_CAPTURE_WIDTH_PX / viewportW) || 1;
-  const bgColor = resolveBodyBackgroundColor();
   const origin = window.location?.origin || '';
+  const visibleImageCache = buildVisibleSameOriginImageCache(viewportW, viewportH, origin);
+
+  if (options?.shouldAbort?.()) {
+    return instant;
+  }
 
   let rawCanvas: HTMLCanvasElement | null = null;
   let captureErrReason = '';
@@ -579,14 +920,11 @@ export async function captureAppViewportScreenshot(): Promise<ScreenCaptureResul
       font: false,
       style:
         scrollX > 0 || scrollY > 0
-          ? {
-              marginLeft: `${-scrollX}px`,
-              marginTop: `${-scrollY}px`,
-            }
+          ? { marginLeft: `${-scrollX}px`, marginTop: `${-scrollY}px` }
           : undefined,
       filter: shouldIncludeNodeInCapture,
-      timeout: 2500,
-      drawImageInterval: 20,
+      timeout: 1100,
+      drawImageInterval: 10,
       features: {
         copyScrollbar: false,
         restoreScrollPosition: false,
@@ -594,65 +932,154 @@ export async function captureAppViewportScreenshot(): Promise<ScreenCaptureResul
       fetchFn: async (url: string) => {
         if (!url) return TRANSPARENT_PIXEL_DATA_URL;
         if (url.startsWith('data:') || url.startsWith('blob:')) return false;
+        const directHit = visibleImageCache.get(url);
+        if (directHit) return directHit;
         try {
           const parsed = new URL(url, window.location.href);
-          if (origin && parsed.origin !== origin) {
-            return TRANSPARENT_PIXEL_DATA_URL;
-          }
+          const resolvedHit = visibleImageCache.get(parsed.href);
+          if (resolvedHit) return resolvedHit;
         } catch {
           return TRANSPARENT_PIXEL_DATA_URL;
         }
-        return false;
+        // Return transparent pixel for off-screen / cross-origin URLs => zero HTTP network refetches
+        return TRANSPARENT_PIXEL_DATA_URL;
       },
       fetch: {
         placeholderImage: TRANSPARENT_PIXEL_DATA_URL,
       },
     });
+    // Suppress late rejections if the hard timeout wins the race
+    capturePromise.catch(() => {});
 
     const timeoutPromise = new Promise<never>((_, reject) => {
       timeoutId = setTimeout(() => {
         reject(new Error('capture_timeout'));
-      }, 4500);
+      }, DOM_CAPTURE_TIMEOUT_MS);
     });
 
     try {
       rawCanvas = await Promise.race([capturePromise, timeoutPromise]);
     } finally {
-      if (timeoutId !== null) {
-        clearTimeout(timeoutId);
-      }
+      if (timeoutId !== null) clearTimeout(timeoutId);
     }
   } catch (err) {
     captureErrReason = err instanceof Error ? err.message : String(err || 'capture_failed');
   }
 
-  if (!rawCanvas || rawCanvas.width === 0 || rawCanvas.height === 0) {
-    rawCanvas = captureViaCanvasComposite(viewportW, viewportH, captureScale, bgColor);
+  if (rawCanvas && rawCanvas.width > 0 && rawCanvas.height > 0) {
+    const encoded = encodeCanvasUnderBudget(rawCanvas, bgColor);
+    if (encoded.dataUrl) {
+      return {
+        dataUrl: encoded.dataUrl,
+        width: encoded.width,
+        height: encoded.height,
+        bytes: encoded.bytes,
+      };
+    }
   }
 
-  if (!rawCanvas || rawCanvas.width === 0 || rawCanvas.height === 0) {
-    return {
-      dataUrl: null,
-      width: 0,
-      height: 0,
-      warning: scrubSecretText(captureErrReason || 'empty_capture_canvas', 160),
-    };
-  }
-
-  const encoded = encodeCanvasUnderBudget(rawCanvas, bgColor);
-  if (!encoded.dataUrl) {
-    return {
-      dataUrl: null,
-      width: 0,
-      height: 0,
-      warning: scrubSecretText(captureErrReason || 'canvas_encode_failed', 160),
-    };
+  if (instant.dataUrl) {
+    return instant;
   }
 
   return {
-    dataUrl: encoded.dataUrl,
-    width: encoded.width,
-    height: encoded.height,
-    bytes: encoded.bytes,
+    dataUrl: null,
+    width: 0,
+    height: 0,
+    warning: scrubSecretText(captureErrReason || instant.warning || 'empty_capture_canvas', 160),
   };
+}
+
+function drawDecodedSourceToCanvas(
+  source: CanvasImageSource,
+  srcW: number,
+  srcH: number,
+  bgColor: string
+): HTMLCanvasElement | null {
+  if (srcW <= 0 || srcH <= 0) return null;
+  const scale = Math.min(1, MAX_CAPTURE_WIDTH_PX / Math.max(srcW, srcH));
+  const outW = Math.max(1, Math.round(srcW * scale));
+  const outH = Math.max(1, Math.round(srcH * scale));
+  const canvas = document.createElement('canvas');
+  canvas.width = outW;
+  canvas.height = outH;
+  const ctx = canvas.getContext('2d', { willReadFrequently: true });
+  if (!ctx) return null;
+
+  ctx.fillStyle = bgColor;
+  ctx.fillRect(0, 0, outW, outH);
+  ctx.imageSmoothingEnabled = true;
+  ctx.imageSmoothingQuality = 'high';
+  ctx.drawImage(source, 0, 0, srcW, srcH, 0, 0, outW, outH);
+  return canvas;
+}
+
+/**
+ * Decodes a user-selected or clipboard-pasted image Blob/File, scales to <= 1280px,
+ * and compresses under 400KB (WebP with JPEG fallback). Always revokes object URLs cleanly.
+ */
+export async function compressImageFileToDataUrl(file: Blob | File): Promise<string | null> {
+  if (
+    typeof window === 'undefined' ||
+    typeof document === 'undefined' ||
+    !file ||
+    !(file instanceof Blob) ||
+    file.size <= 0 ||
+    file.size > 25 * 1024 * 1024
+  ) {
+    return null;
+  }
+
+  if (file.type && !file.type.toLowerCase().startsWith('image/')) {
+    return null;
+  }
+
+  const bgColor = resolveBodyBackgroundColor();
+
+  if (typeof createImageBitmap === 'function') {
+    let bitmap: ImageBitmap | null = null;
+    try {
+      bitmap = await createImageBitmap(file);
+      const canvas = drawDecodedSourceToCanvas(bitmap, bitmap.width, bitmap.height, bgColor);
+      if (canvas) {
+        const encoded = encodeCanvasUnderBudget(canvas, bgColor);
+        if (encoded.dataUrl) return encoded.dataUrl;
+      }
+    } catch {
+      // Fall through to HTMLImageElement + object URL path
+    } finally {
+      bitmap?.close?.();
+    }
+  }
+
+  if (typeof URL === 'undefined' || typeof URL.createObjectURL !== 'function') {
+    return null;
+  }
+
+  const objectUrl = URL.createObjectURL(file);
+  try {
+    const img = await new Promise<HTMLImageElement>((resolve, reject) => {
+      const el = new Image();
+      const timer = window.setTimeout(() => reject(new Error('image_decode_timeout')), 5000);
+      el.decoding = 'async';
+      el.onload = () => {
+        window.clearTimeout(timer);
+        resolve(el);
+      };
+      el.onerror = () => {
+        window.clearTimeout(timer);
+        reject(new Error('image_decode_error'));
+      };
+      el.src = objectUrl;
+    });
+
+    const canvas = drawDecodedSourceToCanvas(img, img.naturalWidth, img.naturalHeight, bgColor);
+    if (!canvas) return null;
+    const encoded = encodeCanvasUnderBudget(canvas, bgColor);
+    return encoded.dataUrl;
+  } catch {
+    return null;
+  } finally {
+    URL.revokeObjectURL(objectUrl);
+  }
 }

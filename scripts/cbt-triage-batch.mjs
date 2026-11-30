@@ -155,6 +155,24 @@ export function sanitizeHttpUrl(rawUrl) {
 }
 
 /**
+ * Sanitize an array of external HTTP(S) URLs (deduplicated, bounded).
+ * @param {unknown} rawUrls
+ * @returns {string[]}
+ */
+export function sanitizeUrlArray(rawUrls) {
+  if (!Array.isArray(rawUrls)) return [];
+  const out = [];
+  for (const entry of rawUrls) {
+    const safe = sanitizeHttpUrl(entry);
+    if (safe && !out.includes(safe)) {
+      out.push(safe);
+    }
+    if (out.length >= 5) break;
+  }
+  return out;
+}
+
+/**
  * Sanitize candidate relative repository file paths.
  * @param {unknown} files
  * @returns {string[]}
@@ -512,7 +530,8 @@ export async function classifyFeedbackWithGemini(report, apiKey, options = {}) {
     consoleErrors: Array.isArray(report?.diagnostics?.consoleErrors)
       ? report.diagnostics.consoleErrors.slice(0, 6).map((line) => String(line).slice(0, 300))
       : [],
-    hasScreenshot: Boolean(sanitizeHttpUrl(report?.screenshotSignedUrl)),
+    hasScreenshot: Boolean(sanitizeHttpUrl(report?.screenshotSignedUrl || report?.screenshotUrl)),
+    attachmentCount: sanitizeUrlArray(report?.attachmentSignedUrls || report?.attachmentUrls).length,
   };
 
   const prompt = [
@@ -659,7 +678,8 @@ export function buildIssueMarkdown(report, triage) {
   const deviceInfo = String(report?.deviceInfo || '-').trim() || '-';
   const appVersion = String(report?.appVersion || '-').trim() || '-';
   const createdAt = String(report?.createdAt || '-').trim() || '-';
-  const screenshotUrl = sanitizeHttpUrl(report?.screenshotSignedUrl);
+  const screenshotUrl = sanitizeHttpUrl(report?.screenshotSignedUrl || report?.screenshotUrl);
+  const attachmentUrls = sanitizeUrlArray(report?.attachmentSignedUrls || report?.attachmentUrls);
   const suspectedFiles = sanitizeSuspectedFiles(triage?.suspectedFiles);
 
   const consoleErrors = Array.isArray(report?.diagnostics?.consoleErrors)
@@ -713,12 +733,14 @@ export function buildIssueMarkdown(report, triage) {
     lines.push('', '```text', ...consoleErrors, '```');
   }
 
-  if (screenshotUrl) {
-    lines.push(
-      '',
-      '### 첨부 스크린샷 (서명 URL · 7일 유효)',
-      `- [스크린샷 보기](${screenshotUrl})`
-    );
+  if (screenshotUrl || attachmentUrls.length > 0) {
+    lines.push('', '### 첨부 스크린샷 (서명 URL · 7일 유효)');
+    if (screenshotUrl) {
+      lines.push(`- [스크린샷 보기](${screenshotUrl})`);
+    }
+    attachmentUrls.forEach((attUrl, idx) => {
+      lines.push(`- [추가 이미지 ${idx + 1}](${attUrl})`);
+    });
   }
 
   lines.push(
@@ -1386,7 +1408,8 @@ export async function runTriageBatch(options = {}) {
       deviceInfo: report.deviceInfo || '',
       appVersion: report.appVersion || '',
       diagnostics: report.diagnostics || {},
-      screenshotSignedUrl: sanitizeHttpUrl(report.screenshotSignedUrl),
+      screenshotSignedUrl: sanitizeHttpUrl(report.screenshotSignedUrl || report.screenshotUrl),
+      attachmentSignedUrls: sanitizeUrlArray(report.attachmentSignedUrls || report.attachmentUrls),
       createdAt: report.createdAt || null,
       status: nextStatus,
       triageBucket: triage.bucket,
