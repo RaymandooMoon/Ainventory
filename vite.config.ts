@@ -9,7 +9,7 @@ import {
 } from 'vite';
 
 function ainventoryBackendPlugin(): Plugin {
-  const mountApi = async (server: ViteDevServer | PreviewServer): Promise<void> => {
+  const createBackendApp = async () => {
     const [
       { default: express },
       { createApiRouter },
@@ -33,12 +33,33 @@ function ainventoryBackendPlugin(): Plugin {
     app.use('/api/vton', createVtonRouter());
     app.use('/api', createApiRouter());
     app.use('/uploads', express.static(UPLOADS_DIR, { maxAge: '1h' }));
-    server.middlewares.use(app);
+    return app;
+  };
+
+  const mountApiNonBlocking = (server: ViteDevServer | PreviewServer): void => {
+    const appPromise = createBackendApp();
+    appPromise.catch((err) => {
+      console.error('[ainventory-backend] Failed to initialize API router:', err);
+    });
+    server.middlewares.use((req, res, next) => {
+      const url = req.url || '';
+      if (!url.startsWith('/api') && !url.startsWith('/uploads')) {
+        next();
+        return;
+      }
+      appPromise
+        .then((app) => {
+          app(req, res, next);
+        })
+        .catch((err) => {
+          next(err);
+        });
+    });
   };
 
   return {
     name: 'ainventory-backend',
-    configureServer: async (server) => {
+    configureServer: (server) => {
       process.env.ALLOW_MOCK_APPLE_AUTH ??= 'true';
       process.env.ALLOW_DEV_OTP_PREVIEW ??= 'true';
       server.middlewares.use((req, res, next) => {
@@ -54,9 +75,11 @@ function ainventoryBackendPlugin(): Plugin {
         }
         next();
       });
-      await mountApi(server);
+      mountApiNonBlocking(server);
     },
-    configurePreviewServer: mountApi,
+    configurePreviewServer: (server) => {
+      mountApiNonBlocking(server);
+    },
   };
 }
 
