@@ -14,7 +14,7 @@
     '[data-i18n-rich="s02-h2"]':
       'Business Plan <span class="serif-accent">Agenda</span>',
     '[data-i18n-rich="s03-h2"]':
-      'From Shopping to Resale in <span class="serif-accent">One Digital Closet</span>',
+      'From Shopping to Resale in <span class="serif-accent">One Inventory</span>',
     '[data-i18n-rich="s04-h2"]':
       '<span class="serif-accent">6 Everyday Painpoints</span> in Getting Dressed',
     '[data-i18n-rich="s04a-h2"]':
@@ -1444,7 +1444,7 @@
     '매일 아침 코디 소요 시간': 'Daily Outfit Decision Time',
     '17분/일 · 연 103h': '17m/day · 103h/yr',
     '여성 17분 · 남성 13분 · 평생 약 6개월 소모': 'Women 17m · Men 13m · ~6 months over lifetime',
-    '옷장 스트레스 (Wardrobe Rage)': 'Wardrobe Rage Stress',
+    '코디 스트레스 (Wardrobe Rage)': 'Wardrobe Rage Stress',
     '62% 스트레스 경험 · 150벌+ 중 정기 착용 50% 미만': '62% face stress · under 50% of 150+ items worn',
     '매일 아침 4개 앱 컨텍스트 스위칭 (실시간 기온·강수·장소·옷장 단절)': 'Daily 4-App Context Switching (Live Weather, Venue & Closet Split)',
     '01 날씨 앱': '01 Weather',
@@ -1474,7 +1474,7 @@
     '2D 기온 콜라주': '2D temp collage',
     '평면 콜라주 · 목적지 거리·강수 연출 부재': 'Flat collage · no destination street or rain view',
     'SURVEY 04 · 결정 피로': 'SURVEY 04 · DECISION FATIGUE',
-    '성인 2,000명 조사에서 여성은 아침 17분(남성 13분, 연 103시간·평생 6개월)을 코디에 소모하며 62%가 옷장 스트레스를 경험.': 'Survey of 2,000 adults shows women spend 17m/day (men 13m; 103 hrs/yr, ~6 mo lifetime) with 62% facing wardrobe rage.',
+    '성인 2,000명 조사에서 여성은 아침 17분(남성 13분, 연 103시간·평생 6개월)을 코디에 소모하며 62%가 아침 코디 스트레스를 경험.': 'Survey of 2,000 adults shows women spend 17m/day (men 13m; 103 hrs/yr, ~6 mo lifetime) with 62% facing wardrobe rage.',
     'GAP 04 · 컨텍스트 단절': 'GAP 04 · CONTEXT SPLIT',
     '날씨·장소·옷장의 매일 아침 분절': 'Daily Split of Weather, Venue & Closet',
     '쇼핑은 월 2회지만 옷 입기는 매일 발생하는데도 날씨·지도·옷장·피팅 앱이 4개로 나뉘어 아침 인지 부하를 증폭.': 'Shopping is monthly, getting dressed is daily—yet 4 siloed apps compound morning cognitive load.',
@@ -1584,7 +1584,7 @@
     '05 얼굴·위치 유출 불안': '05 Face & GPS Leak Fear',
     '06 번거로운 세탁·중고 판매': '06 Care & Resale Friction',
     '세탁·착용 이력 인증 · 30초 판매·기부': 'Verified Log · 30s Sell/Donate',
-    'Solution — 6가지 옷장 문제를 비교·피팅·보안·순환까지 iNVTRY 하나로': 'Solution — Solving All 6 Wardrobe Painpoints in One iNVTRY App',
+    'Solution — 6가지 의류 고민을 비교·피팅·보안·순환까지 iNVTRY 하나로': 'Solution — Solving All 6 Wardrobe Painpoints in One iNVTRY App',
     // Slide 11 Updated KR+Global Peers
     '당근 · 번개장터 · Depop': 'Karrot · Bunjang · Depop',
     '에이클로젯 · Whering · Indyx': 'Acloset · Whering · Indyx',
@@ -1954,7 +1954,7 @@
     '개인정보보호법 준수': 'PIPA & Store Compliant',
     '④ 보안 — 개인정보보호법 · App Store 개인정보 정책 기준 설계': '④ Security — Architected for PIPA & App Store 5.1.1v compliance',
     // v5.4 Humanizer Pass + Painpoints B-Direction (Clay Diorama + Logo Tiles) + 7-Layer Consistency
-    '04 · 문제 정의 — 옷장에서 매일 겪는 6가지 불편': '04 · Problem — 6 Everyday Wardrobe Friction Points',
+    '04 · 문제 정의 — 옷을 사고 입으며 겪는 6가지 불편': '04 · Problem — 6 Everyday Wardrobe Friction Points',
     '05 · 문제 01 + 02 — 매장 중복 구매 · 온라인 반품': '05 · Problems 01 + 02 — In-Store Duplicates & Online Returns',
     '06 · 문제 03 — 기존 AI 피팅 앱의 한계': '06 · Problem 03 — Limits of Existing AI Try-On Apps',
     '07 · 문제 04 + 05 — 아침 코디 피로 · 사진 유출 걱정': '07 · Problems 04 + 05 — Morning Stress & Photo Leak Fear',
@@ -2063,13 +2063,13 @@
     '04 · 날씨·옷장 따로 확인': '04 · Split Weather & Closet',
     '아침 코디 시간': 'Morning Pick Time',
     '연 103시간 · 평생 6개월': '103 hrs/yr · 6 mos / lifetime',
-    '아침 옷장 스트레스': 'Morning Outfit Stress',
+    '아침 코디 스트레스': 'Morning Outfit Stress',
     '150벌 중 자주 입는 옷 <50%': '<50% of 150+ pieces worn often',
     '매일 아침 앱 4개를 따로 열어 확인': 'Checking 4 separate apps every morning',
     '기온 숫자만': 'Temp only',
     '정적인 목록': 'Static grid',
     '장소 따로 검색': 'Manual map check',
-    '매일 아침 옷장 스트레스 경험 (M&S, n=2,000)': 'Feel morning wardrobe stress (M&S, n=2,000)',
+    '매일 아침 코디 스트레스 경험 (M&S, n=2,000)': 'Feel morning wardrobe stress (M&S, n=2,000)',
     '보유 150벌+ 중 실제로 자주 입는 옷 비중': 'Share of 150+ owned items worn regularly',
     '애플 날씨': 'Apple Weather',
     '✕ 기온 숫자만': '✕ Temp numbers only',
@@ -2165,7 +2165,7 @@
     '03 · 수익성 검증 · 시드 준비': '03 · Margin Proof · Seed Ready',
     '수익성 검증 · 시드 라운드 준비': 'Unit margin validation · Seed round prep',
     // v5.4b Empty-space fill + Painpoint naming + Privacy copy refinement + Slide 10 1:1 solution mapping
-    '04 · Painpoint 개요 — 옷장에서 매일 겪는 6가지 Painpoint': '04 · Painpoints — 6 Everyday Wardrobe Painpoints',
+    '04 · Painpoint 개요 — 옷을 사고 입으며 겪는 6가지 Painpoint': '04 · Painpoints — 6 Everyday Wardrobe Painpoints',
     '05 · Painpoint 01 + 02 — 매장 중복 구매 · 온라인 반품': '05 · Painpoints 01 + 02 — In-Store Duplicates & Online Returns',
     '06 · Painpoint 03 — 기존 AI 피팅 앱의 한계': '06 · Painpoint 03 — Limits of Existing AI Try-On Apps',
     '07 · Painpoint 04 + 05 — 아침 코디 피로 · 개인 사진 · 위치정보 노출': '07 · Painpoints 04 + 05 — Morning Stress & Photo/GPS Exposure',
@@ -2255,7 +2255,7 @@
     '06 · 번거로운 세탁 · 판매': '06 · Care & Resale Hassle',
     '세탁 · 이력 판매 (예정)': 'Care & Log Resale (Planned)',
     '착용·세탁 기록으로 재촬영 없이 정리합니다': 'Resell or donate with wear & care logs, no reshoot',
-    'Solution — 6가지 옷장 문제를 비교 · 피팅 · 보안 · 순환까지 iNVTRY 앱 하나로 해결합니다': 'Solution — Solves all 6 wardrobe painpoints in one app from comparison and try-on to privacy and resale',
+    'Solution — 6가지 의류 고민을 비교 · 피팅 · 보안 · 순환까지 iNVTRY 앱 하나로 해결합니다': 'Solution — Solves all 6 wardrobe painpoints in one app from comparison and try-on to privacy and resale',
   };
 
   const ATTR_EN = {
@@ -2359,7 +2359,7 @@
     '8각도 중 정면 1곳만 밝고 7곳이 어두운 기존 AI 피팅 클레이 디오라마': 'Clay diorama showing only 1 of 8 camera angles lit in existing AI try-on apps',
     '기존 AI 피팅 앱 8종의 정면 0도 사각지대와 3단계 이탈 흐름': '0-degree front blind spot across 8 AI try-on apps and 3-step churn flow',
     '아침마다 앱 4개를 따로 확인하며 서두르는 클레이 디오라마': 'Clay diorama rushing through 4 separate apps every morning',
-    '매일 아침 4개 앱을 번갈아 확인하는 흐름과 아침 옷장 스트레스 비율': 'Daily 4-app morning routine and wardrobe stress rate',
+    '매일 아침 4개 앱을 번갈아 확인하는 흐름과 아침 코디 스트레스 비율': 'Daily 4-app morning routine and wardrobe stress rate',
     '셀카와 집 위치 정보가 외부 클라우드로 전송되는 장면': 'Scene of selfie and home location uploading to external servers',
     '기존 앱에서 얼굴과 집 위치 사진이 외부 서버로 올라가는 경로와 EXIF 미준수 비율': 'Cloud upload path for face and home photos with EXIF non-compliance rate',
     '재촬영과 실측, 세탁 라벨 확인이 번거로워 쌓여 있는 의류 클레이 디오라마': 'Clay diorama of garments stacked due to reshoot, sizing, and care-tag friction',

@@ -41,6 +41,19 @@ function ainventoryBackendPlugin(): Plugin {
     configureServer: async (server) => {
       process.env.ALLOW_MOCK_APPLE_AUTH ??= 'true';
       process.env.ALLOW_DEV_OTP_PREVIEW ??= 'true';
+      server.middlewares.use((req, res, next) => {
+        if (req.method === 'GET' && req.url) {
+          const [pathname, search = ''] = req.url.split('?');
+          const params = new URLSearchParams(search);
+          if (pathname === '/' && params.get('embed') !== '1') {
+            res.statusCode = 302;
+            res.setHeader('Location', search ? `/app?${search}` : '/app');
+            res.end();
+            return;
+          }
+        }
+        next();
+      });
       await mountApi(server);
     },
     configurePreviewServer: mountApi,

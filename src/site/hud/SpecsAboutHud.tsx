@@ -11,6 +11,12 @@ import {
   Play,
   Unlock,
 } from 'lucide-react';
+import cfStep01Img from '../../assets/images/cf_step_01_dupcheck_1795959838093.jpg';
+import cfStep02Img from '../../assets/images/cf_step_02_cutout_1795959841098.jpg';
+import cfStep03Img from '../../assets/images/cf_step_03_weather_1795959842064.jpg';
+import cfStep04Img from '../../assets/images/cf_step_04_angles_1795959842348.jpg';
+import cfStep05Img from '../../assets/images/cf_step_05_care_1795959843549.jpg';
+import cfStep06Img from '../../assets/images/cf_step_06_resale_1795959843941.jpg';
 import type { StageInteractionState } from '../../three/ainvtryStageDirector.ts';
 import { triggerHaptic } from '../../utils/nativeBridge.ts';
 import {
@@ -26,6 +32,15 @@ import {
 import { SiteIcon } from '../SiteIcon.tsx';
 import { SiteNewsletterForm } from '../SiteNewsletterModal.tsx';
 import { HudSpotlightDeck, type HudSpotlightItem } from './HudSpotlightDeck.tsx';
+
+const CORE_FEATURE_VISUALS: Readonly<Record<string, string>> = {
+  buy: cfStep01Img,
+  scan: cfStep02Img,
+  weather: cfStep03Img,
+  share: cfStep04Img,
+  care: cfStep05Img,
+  resale: cfStep06Img,
+};
 
 interface InvestorBriefData {
   readonly revenueNote: string;
@@ -49,61 +64,84 @@ export interface SpecsStageHudProps {
   readonly onUpdateInteraction: (patch: Partial<StageInteractionState>) => void;
 }
 
-export function SpecsStageHud({ copy, interaction }: SpecsStageHudProps) {
+export function SpecsStageHud({ copy, lang, interaction }: SpecsStageHudProps) {
   const cf = copy.coreFeatures;
   const [activeStepId, setActiveStepId] = useState<string>(cf.steps[0].id);
   const [activePeerId, setActivePeerId] = useState<string>('doppl');
 
   if (interaction.specsSubtab === 'care') {
     const selectedPeer = cf.peers.find((peer) => peer.id === activePeerId) ?? cf.peers[5] ?? cf.peers[0];
+    const compareVisualCaption =
+      lang === 'ko' ? 'iNVTRY 8각도 · 4겹 레이어 스튜디오' : 'iNVTRY 8-Angle · 4-Layer Studio';
 
     return (
       <div className="hud-stack hud-cf-compare">
-        <header className="hud-cf-head">
-          <div className="hud-cf-head-row">
-            <span className="hud-cf-eyebrow">{cf.compareEyebrow}</span>
-          </div>
-          <h3 className="hud-cf-title">{cf.compareTitle}</h3>
-          <p className="hud-cf-summary hud-cf-desktop-only">{cf.compareSummary}</p>
-        </header>
-
-        {/* Top 3 Icon-First Empirical KPIs (IR Page 06) */}
-        <div className="hud-peer-kpi-strip" role="list">
-          {cf.kpis.map((kpi) => (
-            <div
-              key={kpi.id}
-              role="listitem"
-              className={`hud-peer-kpi-card hud-peer-kpi-card--${kpi.tone}`}
-            >
-              <div className="hud-peer-kpi-top">
-                <span className="hud-peer-kpi-icon">
-                  <SiteIcon name={kpi.icon} size={14} />
-                </span>
-                <strong className="hud-peer-kpi-val">{kpi.value}</strong>
+        {/* Top Hero: Metrics + iNVTRY Standard (Left) & Editorial 8-Angle Proof Visual (Right, non-mobile) */}
+        <div className="hud-compare-hero">
+          <div className="hud-compare-hero-main">
+            <header className="hud-cf-head">
+              <div className="hud-cf-head-row">
+                <span className="hud-cf-eyebrow">{cf.compareEyebrow}</span>
               </div>
-              <span className="hud-peer-kpi-lbl hud-cf-mobile-only">{kpi.shortLabel}</span>
-              <span className="hud-peer-kpi-lbl hud-cf-desktop-only">{kpi.label}</span>
-              <span className="hud-peer-kpi-sub hud-cf-desktop-only">{kpi.sub}</span>
-            </div>
-          ))}
-        </div>
+              <h3 className="hud-cf-title">{cf.compareTitle}</h3>
+              <p className="hud-cf-summary hud-cf-desktop-only">{cf.compareSummary}</p>
+            </header>
 
-        {/* Highlighted iNVTRY Standard Bar */}
-        <div className="hud-peer-invtry-bar">
-          <div className="hud-peer-invtry-lead">
-            <span className="hud-peer-invtry-mark">
-              <SiteIcon name="sparkles" size={14} />
-            </span>
-            <strong className="hud-peer-invtry-title">{cf.invtryRowTitle}</strong>
+            {/* Top 3 Icon-First Empirical KPIs (IR Page 06) */}
+            <div className="hud-peer-kpi-strip" role="list">
+              {cf.kpis.map((kpi) => (
+                <div
+                  key={kpi.id}
+                  role="listitem"
+                  className={`hud-peer-kpi-card hud-peer-kpi-card--${kpi.tone}`}
+                >
+                  <div className="hud-peer-kpi-top">
+                    <span className="hud-peer-kpi-icon">
+                      <SiteIcon name={kpi.icon} size={14} />
+                    </span>
+                    <strong className="hud-peer-kpi-val">{kpi.value}</strong>
+                  </div>
+                  <span className="hud-peer-kpi-lbl hud-cf-mobile-only">{kpi.shortLabel}</span>
+                  <span className="hud-peer-kpi-lbl hud-cf-desktop-only">{kpi.label}</span>
+                  <span className="hud-peer-kpi-sub hud-cf-desktop-only">{kpi.sub}</span>
+                </div>
+              ))}
+            </div>
+
+            {/* Highlighted iNVTRY Standard Bar */}
+            <div className="hud-peer-invtry-bar">
+              <div className="hud-peer-invtry-lead">
+                <span className="hud-peer-invtry-mark">
+                  <SiteIcon name="sparkles" size={14} />
+                </span>
+                <strong className="hud-peer-invtry-title">{cf.invtryRowTitle}</strong>
+              </div>
+              <div className="hud-peer-invtry-badges">
+                {cf.invtryBadges.map((badge) => (
+                  <span key={badge.label} className="hud-peer-invtry-chip">
+                    <SiteIcon name={badge.icon} size={12} />
+                    <span>{badge.label}</span>
+                  </span>
+                ))}
+              </div>
+            </div>
           </div>
-          <div className="hud-peer-invtry-badges">
-            {cf.invtryBadges.map((badge) => (
-              <span key={badge.label} className="hud-peer-invtry-chip">
-                <SiteIcon name={badge.icon} size={12} />
-                <span>{badge.label}</span>
-              </span>
-            ))}
-          </div>
+
+          <figure className="hud-compare-visual-stage">
+            <div className="hud-cf-visual-frame hud-compare-visual-frame">
+              <img
+                src={cfStep04Img}
+                alt={compareVisualCaption}
+                referrerPolicy="no-referrer"
+                className="hud-cf-visual-img"
+              />
+            </div>
+            <figcaption className="hud-cf-visual-caption">
+              <span className="hud-explain-num">360°</span>
+              <span className="hud-explain-sep" aria-hidden="true">·</span>
+              <span>{compareVisualCaption}</span>
+            </figcaption>
+          </figure>
         </div>
 
         {/* Selected Peer Editorial Explanation — TOP (above selector buttons) */}
@@ -179,43 +217,79 @@ export function SpecsStageHud({ copy, interaction }: SpecsStageHudProps) {
 
   // Default subtab: Unified Fitting + Care 6-Step Loop (IR Page 10)
   const selectedStep = cf.steps.find((s) => s.id === activeStepId) ?? cf.steps[0];
+  const selectedVisual = CORE_FEATURE_VISUALS[selectedStep.id] ?? cfStep01Img;
 
   return (
     <div className="hud-stack hud-cf-fitcare">
-      <header className="hud-cf-head">
-        <div className="hud-cf-head-row">
-          <span className="hud-cf-eyebrow">{cf.fitCareEyebrow}</span>
-          <div className="hud-cf-kpi-pills">
-            <span className="hud-cf-kpi-pill">
-              <SiteIcon name="coins" size={12} />
-              <strong>{copy.interactive.cpwValue}</strong>
-              <span className="hud-cf-kpi-delta">{copy.interactive.cpwDelta}</span>
-            </span>
-            <span className="hud-cf-kpi-pill">
-              <SiteIcon name="gauge" size={12} />
-              <strong>{copy.interactive.balanceValue}</strong>
-            </span>
+      {/* Top Editorial Showcase: Explanation (Left/Top) + Synced Unobstructed Visual (Right/Middle, non-mobile) */}
+      <div className="hud-cf-showcase">
+        <div className="hud-cf-showcase-copy">
+          <header className="hud-cf-head">
+            <div className="hud-cf-head-row">
+              <span className="hud-cf-eyebrow">{cf.fitCareEyebrow}</span>
+              <div className="hud-cf-kpi-pills">
+                <span className="hud-cf-kpi-pill">
+                  <SiteIcon name="coins" size={12} />
+                  <strong>{copy.interactive.cpwValue}</strong>
+                  <span className="hud-cf-kpi-delta">{copy.interactive.cpwDelta}</span>
+                </span>
+                <span className="hud-cf-kpi-pill">
+                  <SiteIcon name="gauge" size={12} />
+                  <strong>{copy.interactive.balanceValue}</strong>
+                </span>
+              </div>
+            </div>
+            <h3 className="hud-cf-title">{cf.fitCareTitle}</h3>
+            <p className="hud-cf-summary hud-cf-desktop-only">{cf.fitCareSummary}</p>
+          </header>
+
+          {/* Selected Step Editorial Explanation — TOP (above selector buttons) */}
+          <section className="hud-explain-stage hud-cf-explain" aria-live="polite">
+            <div className="hud-explain-meta">
+              <span className="hud-explain-num">{selectedStep.step}</span>
+              <span className={`hud-explain-status is-${selectedStep.status}`}>
+                {selectedStep.statusLabel}
+              </span>
+              <span className="hud-explain-sep" aria-hidden="true">·</span>
+              <span className="hud-explain-accent">{selectedStep.painTag}</span>
+              <span className="hud-explain-sep" aria-hidden="true">·</span>
+              <span className="hud-explain-tag">{selectedStep.techTag}</span>
+            </div>
+            <h4 className="hud-explain-headline">{selectedStep.title}</h4>
+            <p className="hud-explain-copy">{selectedStep.detail}</p>
+          </section>
+
+          <div className="hud-cf-step-meter hud-cf-desktop-only" aria-hidden="true">
+            {cf.steps.map((step) => (
+              <span
+                key={step.id}
+                className={`hud-cf-step-meter-seg ${step.id === selectedStep.id ? 'is-active' : ''}`}
+              />
+            ))}
           </div>
         </div>
-        <h3 className="hud-cf-title">{cf.fitCareTitle}</h3>
-        <p className="hud-cf-summary hud-cf-desktop-only">{cf.fitCareSummary}</p>
-      </header>
 
-      {/* Selected Step Editorial Explanation — TOP (above selector buttons) */}
-      <section className="hud-explain-stage hud-cf-explain" aria-live="polite">
-        <div className="hud-explain-meta">
-          <span className="hud-explain-num">{selectedStep.step}</span>
-          <span className={`hud-explain-status is-${selectedStep.status}`}>
-            {selectedStep.statusLabel}
-          </span>
-          <span className="hud-explain-sep" aria-hidden="true">·</span>
-          <span className="hud-explain-accent">{selectedStep.painTag}</span>
-          <span className="hud-explain-sep" aria-hidden="true">·</span>
-          <span className="hud-explain-tag">{selectedStep.techTag}</span>
-        </div>
-        <h4 className="hud-explain-headline">{selectedStep.title}</h4>
-        <p className="hud-explain-copy">{selectedStep.detail}</p>
-      </section>
+        <figure className="hud-cf-visual-stage">
+          <div className="hud-cf-visual-frame">
+            <img
+              key={selectedStep.id}
+              src={selectedVisual}
+              alt={selectedStep.title}
+              referrerPolicy="no-referrer"
+              className="hud-cf-visual-img"
+            />
+          </div>
+          <figcaption className="hud-cf-visual-caption">
+            <span className="hud-explain-num">
+              {selectedStep.step} / 0{cf.steps.length}
+            </span>
+            <span className="hud-explain-sep" aria-hidden="true">·</span>
+            <span>{selectedStep.shortTitle}</span>
+            <span className="hud-explain-sep" aria-hidden="true">·</span>
+            <span className="hud-explain-tag">{selectedStep.techTag}</span>
+          </figcaption>
+        </figure>
+      </div>
 
       {/* 6 Tactile Selector Buttons — BOTTOM */}
       <div className="hud-cf-step-list" role="list" aria-label={cf.fitCareTitle}>

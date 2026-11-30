@@ -41,7 +41,11 @@ import GoogleSignInButton from './auth/GoogleSignInButton.tsx';
 import GoogleSignInFallbackModal from './auth/GoogleSignInFallbackModal.tsx';
 import { normalizeLoginThreeVariant } from './auth/loginThreeVariants.ts';
 import { LegalDisclosureModal } from './common/AppUI.jsx';
-import { isGoogleSignInConfigured, requestGoogleIdToken } from '../services/googleIdentity.ts';
+import {
+  getGoogleClientId,
+  isGoogleSignInConfigured,
+  requestGoogleIdToken,
+} from '../services/googleIdentity.ts';
 import { resolveInitialAuthStage } from '../utils/authStage.ts';
 import { capturePendingLogoFlight } from '../utils/logoTransition.ts';
 import './auth/loginAtelier.css';
@@ -590,8 +594,13 @@ export default function LoginView({
       return;
     }
 
+    // Resolve public client ID from either build-time VITE_GOOGLE_CLIENT_ID or runtime /api/auth/config
+    const resolvedGoogleClientId =
+      getGoogleClientId() ||
+      (serverAuthConfig?.googleClientId ? getGoogleClientId(serverAuthConfig.googleClientId) : null);
+
     // If Google Client ID is not configured (e.g. GitHub Pages static demo), surface fallback modal
-    if (!isGoogleSignInConfigured()) {
+    if (!resolvedGoogleClientId) {
       setGoogleFallbackOpen(true);
       return;
     }
@@ -599,7 +608,7 @@ export default function LoginView({
     setLastAttempt('google');
     setLoadingAction('google');
     try {
-      const credential = await requestGoogleIdToken();
+      const credential = await requestGoogleIdToken({ clientId: resolvedGoogleClientId });
       const data = await apiFetch('/auth/google', {
         method: 'POST',
         body: JSON.stringify({ credential }),
