@@ -3,6 +3,7 @@ import tailwindcss from '@tailwindcss/vite';
 import {
   defineConfig,
   loadEnv,
+  type Connect,
   type Plugin,
   type PreviewServer,
   type ViteDevServer,
@@ -49,7 +50,7 @@ function ainventoryBackendPlugin(): Plugin {
       }
       appPromise
         .then((app) => {
-          app(req, res, next);
+          (app as unknown as Connect.NextHandleFunction)(req, res, next);
         })
         .catch((err) => {
           next(err);
