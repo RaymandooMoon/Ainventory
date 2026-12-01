@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import {
+  Archive,
   Bell,
   Box,
   CloudOff,
@@ -81,6 +82,7 @@ function AccountSettingsContent({
   onOpenMegascansLab,
   onRequestPremiumFeature,
   onOpenProSubscription,
+  onOpenCareArchive,
   onLogout,
   onAccountDeleted,
   onOpenLegalDoc,
@@ -1221,6 +1223,49 @@ function AccountSettingsContent({
         </div>
       )}
 
+      {/* Wave 6: Stitch UI-8 Variant B — Wardrobe Care & Data Backup Hub */}
+      {onOpenCareArchive && (
+        <div className="hig-sheet-card" data-account-care-archive-card="true">
+          <div className="hig-caption" style={{ marginBottom: 6 }}>
+            <Archive size={13} style={{ verticalAlign: 'text-bottom', marginRight: 5 }} />
+            {tx(lang, '의류 케어 · 내 옷장 백업', 'Wardrobe Care & Backup')}
+          </div>
+          <p className="hig-caption" style={{ margin: '0 0 10px', wordBreak: 'keep-all' }}>
+            {tx(
+              lang,
+              '환절기 보관 체크리스트, 소재별 세탁 가이드와 JSON·CSV·룩북 백업을 한곳에서 이용해요.',
+              'Seasonal storage checklist, fabric care guides, and JSON/CSV/Lookbook exports.'
+            )}
+          </p>
+          <div className="hig-grid-2">
+            <button
+              type="button"
+              className="btn btn-secondary btn-sm"
+              data-open-care-btn="true"
+              onClick={() => {
+                triggerHaptic('selection');
+                onClose?.();
+                onOpenCareArchive('care');
+              }}
+            >
+              <span>{tx(lang, '의류 케어', 'Wardrobe Care')}</span>
+            </button>
+            <button
+              type="button"
+              className="btn btn-primary btn-sm"
+              data-open-backup-btn="true"
+              onClick={() => {
+                triggerHaptic('selection');
+                onClose?.();
+                onOpenCareArchive('backup');
+              }}
+            >
+              <span>{tx(lang, '데이터 백업', 'Data Backup')}</span>
+            </button>
+          </div>
+        </div>
+      )}
+
       {/* Light / Dark / System Appearance */}
       <div className="hig-sheet-card">
         <div className="hig-caption">{tx(lang, '화면 테마', 'Appearance')}</div>
@@ -1636,6 +1681,7 @@ export default function AccountSettingsSheet({
   onOpenMegascansLab,
   onRequestPremiumFeature,
   onOpenProSubscription,
+  onOpenCareArchive,
   onLogout,
   onAccountDeleted,
 }) {
@@ -1668,6 +1714,7 @@ export default function AccountSettingsSheet({
             onOpenMegascansLab={onOpenMegascansLab}
             onRequestPremiumFeature={onRequestPremiumFeature}
             onOpenProSubscription={onOpenProSubscription}
+            onOpenCareArchive={onOpenCareArchive}
             onLogout={onLogout}
             onAccountDeleted={onAccountDeleted}
             onOpenLegalDoc={setLegalDoc}

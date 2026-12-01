@@ -1925,8 +1925,8 @@ export const SITE_COPY: Readonly<Record<SiteLang, SiteCopy>> = {
       roadmapTitle: 'Roadmap',
       milestones: [
         { id: 'stage-1', icon: 'checkCircle', phase: 'LIVE 01', status: 'done', title: 'Layered Fit & Local Tone', tag: 'LIVE', detail: 'Multi-angle layers, auto-sort, 0B skin tone.' },
-        { id: 'stage-2', icon: 'shieldCheck', phase: 'LIVE 02', status: 'done', title: 'Weather · Care Map · Wipe', tag: 'LIVE', detail: 'Local weather, care map, 1-tap erase.' },
-        { id: 'stage-3', icon: 'rocket', phase: 'TO-DO', status: 'active', title: 'Tag · Calendar · Resale', tag: 'TO-DO', detail: 'Model code scan, Calendar, pickup, Authentic resale.' },
+        { id: 'stage-2', icon: 'shieldCheck', phase: 'LIVE 02', status: 'done', title: 'Calendar · Care · Backup · Wipe', tag: 'LIVE', detail: 'Outfit calendar, travel pack, fabric care & doorstep pickup, data backup, 1-tap erase.' },
+        { id: 'stage-3', icon: 'rocket', phase: 'TO-DO', status: 'active', title: 'Model Code · Authentic Resale · Partner API', tag: 'TO-DO', detail: 'Care-tag model code scan, receipt-verified Authentic resale, brand partner API.' },
       ],
       moatsTitle: 'Strengths',
       moats: [
@@ -3372,8 +3372,8 @@ export const SITE_COPY: Readonly<Record<SiteLang, SiteCopy>> = {
       roadmapTitle: '로드맵',
       milestones: [
         { id: 'stage-1', icon: 'checkCircle', phase: 'LIVE 01', status: 'done', title: '레이어드 피팅 · 온디바이스 피부톤', tag: 'LIVE', detail: '여러 겹 가상 피팅, 자동 분류, 기기 내 피부톤 분석.' },
-        { id: 'stage-2', icon: 'shieldCheck', phase: 'LIVE 02', status: 'done', title: '실시간 날씨 · 세탁 지도 · 즉시 삭제', tag: 'LIVE', detail: '내 지역 날씨 · 거리 배경, 주변 세탁소 찾기, 탈퇴 시 즉시 삭제.' },
-        { id: 'stage-3', icon: 'rocket', phase: 'TO-DO', status: 'active', title: '택 스캔 · 캘린더 · 방문수거 · 리셀', tag: 'TO-DO', detail: '모델명 스캔, 코디 캘린더, 방문수거, 정품 인증 리셀.' },
+        { id: 'stage-2', icon: 'shieldCheck', phase: 'LIVE 02', status: 'done', title: '캘린더 · 의류 케어 · 데이터 백업', tag: 'LIVE', detail: '코디 캘린더, 여행 패킹, 소재 케어 · 방문수거 연결, 데이터 백업, 탈퇴 시 즉시 삭제.' },
+        { id: 'stage-3', icon: 'rocket', phase: 'TO-DO', status: 'active', title: '모델명 스캔 · 정품 인증 리셀 · 파트너 API', tag: 'TO-DO', detail: '세탁택 모델명 스캔, 구매 이력 기반 정품 인증 리셀, 브랜드 제휴 API.' },
       ],
       moatsTitle: '강점',
       moats: [

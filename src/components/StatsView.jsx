@@ -27,6 +27,7 @@ import {
   InteractiveCompositionWidget,
   WardrobeHeroSummaryCard,
 } from './stats/StatsSvgWidgets.jsx';
+import GapAffiliateSheet from './GapAffiliateSheet.tsx';
 import ResaleListingKitModal from './ResaleListingKitModal.tsx';
 import './stats/statsBento.css';
 
@@ -44,6 +45,7 @@ export default function StatsView({
   onOpenAccount,
   onSelectGarment,
   onStyleGarment,
+  onOpenOutfits,
   onOpenResaleKit,
   onRequestPremiumFeature,
 }) {
@@ -64,6 +66,7 @@ export default function StatsView({
   const [analytics, setAnalytics] = useState(null);
   const [resaleGarment, setResaleGarment] = useState(null);
   const [gapPanelOpen, setGapPanelOpen] = useState(true);
+  const [gapSheetKey, setGapSheetKey] = useState(null);
   const [savedGapKeys, setSavedGapKeys] = useState({});
   const [savingGapKey, setSavingGapKey] = useState(null);
 
@@ -326,20 +329,31 @@ export default function StatsView({
                       <span className="stats-gap-price">
                         {tx(lang, `예상 ${formatKRW(rec.estimatedPriceKrw)}`, `Est. ${formatKRW(rec.estimatedPriceKrw)}`)}
                       </span>
-                      <button
-                        type="button"
-                        className={`stats-gap-wish-btn ${isSaved ? 'is-saved' : ''}`}
-                        data-gap-save-btn={rec.key}
-                        disabled={savingGapKey === rec.key || isSaved}
-                        onClick={() => void handleSaveGapToWishlist(rec)}
-                      >
-                        {isSaved ? <Check size={13} /> : <Plus size={13} />}
-                        <span>
-                          {isSaved
-                            ? tx(lang, '위시에 담김', 'In Wishlist')
-                            : tx(lang, '위시에 후보 담기', 'Add to Wishlist')}
-                        </span>
-                      </button>
+                      <div className="stats-gap-card-actions">
+                        <button
+                          type="button"
+                          className="stats-gap-explore-btn"
+                          data-gap-open-sheet-btn={rec.key}
+                          onClick={() => setGapSheetKey(rec.key)}
+                        >
+                          <span>{tx(lang, '제휴 탐색', 'Explore')}</span>
+                          <ChevronRight size={12} aria-hidden="true" />
+                        </button>
+                        <button
+                          type="button"
+                          className={`stats-gap-wish-btn ${isSaved ? 'is-saved' : ''}`}
+                          data-gap-save-btn={rec.key}
+                          disabled={savingGapKey === rec.key || isSaved}
+                          onClick={() => void handleSaveGapToWishlist(rec)}
+                        >
+                          {isSaved ? <Check size={13} /> : <Plus size={13} />}
+                          <span>
+                            {isSaved
+                              ? tx(lang, '위시에 담김', 'In Wishlist')
+                              : tx(lang, '위시에 후보 담기', 'Add to Wishlist')}
+                          </span>
+                        </button>
+                      </div>
                     </div>
                   </article>
                 );
@@ -467,6 +481,21 @@ export default function StatsView({
           bentoIndex={5}
         />
       </div>
+
+      <GapAffiliateSheet
+        open={Boolean(gapSheetKey)}
+        initialKey={gapSheetKey}
+        recommendations={gapRecommendations}
+        savedGapKeys={savedGapKeys}
+        savingGapKey={savingGapKey}
+        lang={lang}
+        onClose={() => setGapSheetKey(null)}
+        onSaveAndTry={async (rec) => {
+          await handleSaveGapToWishlist(rec);
+          setGapSheetKey(null);
+          onOpenOutfits?.();
+        }}
+      />
 
       <ResaleListingKitModal
         open={Boolean(resaleGarment)}

@@ -1206,4 +1206,33 @@
   border-color: var(--ink-primary);
 }
 
+.stats-gap-card-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+}
+
+.stats-gap-explore-btn {
+  min-height: 34px;
+  padding: 0 11px;
+  border-radius: 999px;
+  border: 1px solid var(--card-border);
+  background: transparent;
+  color: var(--ink-primary);
+  font-size: 0.74rem;
+  font-weight: 680;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.stats-gap-explore-btn:hover {
+  background: rgba(128, 128, 128, 0.1);
+}
+
+
 

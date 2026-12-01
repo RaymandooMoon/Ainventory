@@ -55,14 +55,14 @@
     "clientEdge": "React 19 · Capacitor 8 · Three.js 0.187 · MediaPipe WASM(기기 내 피부톤) · IndexedDB"
   },
   "tests": {
-    "suiteCount": 96,
-    "unitSuites": 72,
-    "apiSuites": 18,
+    "suiteCount": 98,
+    "unitSuites": 73,
+    "apiSuites": 19,
     "e2eSuites": 6,
-    "caseCount": 623,
-    "roundedPlus": "620+",
-    "summaryShort": "96개 묶음 · 623개 검증 통과",
-    "summaryLine": "자동 품질 검증 96개 묶음(623개 항목) · 웹·앱"
+    "caseCount": 631,
+    "roundedPlus": "630+",
+    "summaryShort": "98개 묶음 · 631개 검증 통과",
+    "summaryLine": "자동 품질 검증 98개 묶음(631개 항목) · 웹·앱"
   },
   "garment": {
     "beforeBytes": 582332,
@@ -135,14 +135,14 @@
       "status": "done",
       "badgeText": "2단계 · 구현 완료",
       "badgeClass": "badge badge--live",
-      "title": "실시간 날씨 · 세탁 지도 · 즉시 삭제"
+      "title": "캘린더 · 의류 케어 · 데이터 백업"
     },
     "stage-3": {
       "phase": "TO-DO",
       "status": "active",
       "badgeText": "3단계 · 개발 예정",
       "badgeClass": "badge badge--gold",
-      "title": "택 스캔 · 캘린더 · 방문수거 · 리셀"
+      "title": "모델명 스캔 · 정품 인증 리셀 · 파트너 API"
     }
   },
   "roadmapPillText": "1·2단계 개발 완료",

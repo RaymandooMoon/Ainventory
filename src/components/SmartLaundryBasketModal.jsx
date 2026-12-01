@@ -24,6 +24,7 @@ import {
   toggleLaundryBasketItem,
 } from '../services/laundryBasketStore.ts';
 import { apiFetch } from '../utils/api.ts';
+import { resolveFabricCareGuide } from '../services/garmentCareAndExport.ts';
 import {
   extractRecentCalendarGarmentIds,
   formatCareSummaryTokens,
@@ -40,6 +41,7 @@ export default function SmartLaundryBasketModal({
   garments = [],
   lang = 'ko',
   onOpenCareMap,
+  onOpenCareArchive,
   showToast,
 }) {
   const [basket, setBasket] = useState(() => loadLaundryBasket());
@@ -224,6 +226,22 @@ export default function SmartLaundryBasketModal({
                 : tx(lang, '옷장에서 직접 담기', 'Add from Closet')}
             </span>
           </button>
+
+          {onOpenCareArchive && (
+            <button
+              type="button"
+              data-laundry-open-care-archive="true"
+              onClick={() => {
+                triggerHaptic('selection');
+                onClose?.();
+                onOpenCareArchive('care');
+              }}
+              className="min-h-[44px] px-3.5 py-2 rounded-xl border border-black/12 dark:border-white/15 text-xs font-semibold flex items-center gap-1.5 whitespace-nowrap shrink-0 hover:bg-black/5 dark:hover:bg-white/10 transition-colors"
+            >
+              <ShieldCheck size={14} />
+              <span>{tx(lang, '소재별 케어 · 보관 가이드', 'Fabric Care & Storage Guide')}</span>
+            </button>
+          )}
 
           {basketGarments.length > 0 && (
             <button
@@ -412,6 +430,10 @@ export default function SmartLaundryBasketModal({
                   <div className="divide-y divide-black/6 dark:divide-white/8">
                     {bucket.items.map(({ garment, care }) => {
                       const tokens = formatCareSummaryTokens(care, lang);
+                      const fabricGuide = resolveFabricCareGuide(
+                        garment.fabric || garment.name,
+                        garment.category
+                      );
                       return (
                         <div
                           key={garment.id}
@@ -435,6 +457,9 @@ export default function SmartLaundryBasketModal({
                               </div>
                               <div className="text-[11px] text-neutral-500 dark:text-neutral-400 truncate tabular-nums">
                                 {tokens.join(' · ')}
+                              </div>
+                              <div className="text-[10.5px] text-neutral-500 dark:text-neutral-400 truncate">
+                                {lang === 'en' ? fabricGuide.shortTagEn : fabricGuide.shortTagKo}
                               </div>
                               {care.source === 'inferred' && (
                                 <div className="text-[10px] text-neutral-400 dark:text-neutral-500">

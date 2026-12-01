@@ -4,6 +4,21 @@ import {
   normalizeWardrobeCategoryKey,
 } from '../contracts/carbonDesignContract.ts';
 
+export interface AffiliateSearchLink {
+  id: 'musinsa' | '29cm' | 'ssg' | 'brand_search';
+  labelKo: string;
+  labelEn: string;
+  url: string;
+}
+
+export interface MatchedOwnedItemSummary {
+  id?: number;
+  name: string;
+  category: WardrobeCategoryKey;
+  wearCount: number;
+  imageUrl?: string | null;
+}
+
 export interface WardrobeGapRecommendation {
   key: string;
   titleKo: string;
@@ -19,7 +34,41 @@ export interface WardrobeGapRecommendation {
   reasonEn: string;
   unlockOutfitsCount: number;
   estimatedPriceKrw: number;
+  estimatedCpwKrw: number;
   priorityScore: number;
+  matchedOwnedItems: MatchedOwnedItemSummary[];
+  affiliateLinks: AffiliateSearchLink[];
+}
+
+export function buildAffiliateSearchLinks(queryKo: string, queryEn: string): AffiliateSearchLink[] {
+  const qKo = encodeURIComponent(String(queryKo || '').trim());
+  const qEn = encodeURIComponent(String(queryEn || queryKo || '').trim());
+  return [
+    {
+      id: 'musinsa',
+      labelKo: '무신사',
+      labelEn: 'Musinsa',
+      url: `https://www.musinsa.com/search/goods?keyword=${qKo}&utm_source=ainvtry&utm_medium=gap_engine`,
+    },
+    {
+      id: '29cm',
+      labelKo: '29CM',
+      labelEn: '29CM',
+      url: `https://search.29cm.co.kr/?keyword=${qKo}&utm_source=ainvtry&utm_medium=gap_engine`,
+    },
+    {
+      id: 'ssg',
+      labelKo: 'SSG',
+      labelEn: 'SSG',
+      url: `https://www.ssg.com/search.ssg?query=${qKo}&utm_source=ainvtry&utm_medium=gap_engine`,
+    },
+    {
+      id: 'brand_search',
+      labelKo: '브랜드 검색',
+      labelEn: 'Web Search',
+      url: `https://www.google.com/search?q=${qEn}+official`,
+    },
+  ];
 }
 
 interface EssentialBlueprint {
@@ -200,6 +249,44 @@ function estimateUnlockedOutfits(
   return Math.min(14, Math.max(3, Math.round((tops + bottoms) * 1.4)));
 }
 
+function pickComplementaryOwnedItems(
+  garments: Array<Partial<GarmentRecord>>,
+  targetCategory: WardrobeCategoryKey
+): MatchedOwnedItemSummary[] {
+  const priorityByCat: Record<WardrobeCategoryKey, WardrobeCategoryKey[]> = {
+    outer: ['top', 'bottom', 'shoes'],
+    top: ['bottom', 'outer', 'shoes'],
+    bottom: ['top', 'outer', 'shoes'],
+    shoes: ['bottom', 'top', 'outer'],
+    accessory: ['outer', 'top', 'bottom'],
+  };
+  const order = priorityByCat[targetCategory] || ['top', 'bottom', 'shoes'];
+  const picked: MatchedOwnedItemSummary[] = [];
+  const usedIds = new Set<string>();
+
+  for (const cat of order) {
+    const match = garments
+      .filter((g) => normalizeWardrobeCategoryKey(g.category) === cat && g.name)
+      .sort((a, b) => (Number(b.wear_count) || 0) - (Number(a.wear_count) || 0))[0];
+    if (match) {
+      const key = `${match.id ?? match.name}`;
+      if (!usedIds.has(key)) {
+        usedIds.add(key);
+        picked.push({
+          id: typeof match.id === 'number' ? match.id : undefined,
+          name: String(match.name),
+          category: cat,
+          wearCount: Math.max(0, Number(match.wear_count) || 0),
+          imageUrl: match.image_url || null,
+        });
+      }
+    }
+    if (picked.length >= 3) break;
+  }
+
+  return picked;
+}
+
 /**
  * Analyzes an owned wardrobe to find the highest-leverage missing capsule
  * pieces (0 duplicates) ranked by outfit unlock count and category balance.
@@ -250,7 +337,10 @@ export function analyzeWardrobeGaps(
       reasonEn: bp.reasonEn(counts),
       unlockOutfitsCount,
       estimatedPriceKrw: bp.estimatedPriceKrw,
+      estimatedCpwKrw: Math.round(bp.estimatedPriceKrw / 40),
       priorityScore,
+      matchedOwnedItems: pickComplementaryOwnedItems(list, bp.category),
+      affiliateLinks: buildAffiliateSearchLinks(bp.titleKo, bp.titleEn),
     });
   }
 

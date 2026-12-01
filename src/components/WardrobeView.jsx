@@ -103,6 +103,7 @@ export default function WardrobeView({
   onGarmentRegistered,
   onClosetUpdated,
   onRequestPremiumFeature,
+  onOpenCareArchive,
   showToast,
 }) {
   const [activeCategory, setActiveCategory] = useState('all');
@@ -920,6 +921,7 @@ export default function WardrobeView({
           setLaundryModalOpen(false);
           setCareMapState({ open: true, garment, serviceType });
         }}
+        onOpenCareArchive={onOpenCareArchive}
         showToast={showToast}
       />
 

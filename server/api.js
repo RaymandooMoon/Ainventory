@@ -4335,6 +4335,91 @@ export function createApiRouter(options = {}) {
     return res.json(result);
   });
 
+  // Wave 6: Portable Wardrobe Data Backup Export (JSON, privacy-stripped)
+  router.get('/account/export', requireStrictUserAuth, async (req, res) => {
+    res.setHeader('Cache-Control', 'private, no-store');
+    const userId = req.user.id;
+    const userRow = await db.prepare('SELECT * FROM users WHERE id = ?').get(userId);
+    if (!userRow) {
+      return res.status(404).json({ ok: false, error: '사용자를 찾을 수 없습니다.' });
+    }
+    const wishlistKey = buildWishlistClosetKey(userId);
+    const ownedClosets = Array.from(
+      new Set([userRow.default_closet, wishlistKey].filter(Boolean))
+    );
+    let garments = [];
+    let outfits = [];
+    let wearLogs = [];
+    let packingLists = [];
+    if (ownedClosets.length > 0) {
+      const inSpec = buildClosetInClause(ownedClosets, 'closet_owner');
+      const [gRows, oRows, wRows, pRows] = await Promise.all([
+        db
+          .prepare(`SELECT * FROM garments WHERE ${inSpec.clause} ORDER BY id DESC`)
+          .all(...inSpec.params),
+        db
+          .prepare(`SELECT * FROM outfits WHERE ${inSpec.clause} ORDER BY id DESC`)
+          .all(...inSpec.params),
+        db
+          .prepare(`SELECT * FROM wear_logs WHERE ${inSpec.clause} ORDER BY worn_date DESC, id DESC`)
+          .all(...inSpec.params),
+        db
+          .prepare(`SELECT * FROM packing_lists WHERE ${inSpec.clause} ORDER BY id DESC`)
+          .all(...inSpec.params),
+      ]);
+      garments = gRows.map((g) => ({
+        ...g,
+        seasons: safeParseJsonArray(g.seasons, []),
+      }));
+      outfits = oRows.map((o) => ({
+        ...o,
+        item_ids: safeParseJsonArray(o.item_ids, []),
+      }));
+      wearLogs = wRows.map((w) => ({
+        ...w,
+        item_ids: safeParseJsonArray(w.item_ids, []),
+      }));
+      packingLists = pRows.map((p) => ({
+        ...p,
+        items: safeParseJsonArray(p.items_json, []),
+      }));
+    }
+    const notificationPrefs = await getNotificationPrefs(db, userId);
+    const safeUser = {
+      id: userRow.id,
+      username: userRow.username || null,
+      displayName: userRow.display_name || null,
+      email: userRow.email || null,
+      defaultCloset: userRow.default_closet || null,
+      wishlistClosetKey: wishlistKey || null,
+      heightCm: userRow.height_cm ?? null,
+      weightKg: userRow.weight_kg ?? null,
+      personalColor: userRow.personal_color || null,
+      subscriptionTier: userRow.subscription_tier || 'free',
+      createdAt: userRow.created_at || null,
+    };
+
+    return res.json({
+      ok: true,
+      backup: {
+        schema: 'invtry.wardrobe.backup.v1',
+        exportedAt: new Date().toISOString(),
+        user: safeUser,
+        summary: {
+          garmentCount: garments.length,
+          outfitCount: outfits.length,
+          wearLogCount: wearLogs.length,
+          packingListCount: packingLists.length,
+        },
+        garments,
+        outfits,
+        wearLogs,
+        packingLists,
+        notificationPrefs,
+      },
+    });
+  });
+
   // CBT Free Premium Upgrade (idempotent, strict user auth — excludes site_demo)
   router.post('/auth/cbt-upgrade-premium', requireStrictUserAuth, async (req, res) => {
     const cbtEnabled = process.env.CBT_FREE_PREMIUM_UPGRADE !== '0';

@@ -23,6 +23,9 @@ export type ProductEventName =
   | 'ootd_card_shared'
   | 'packing_list_created'
   | 'gap_rec_clicked'
+  | 'affiliate_gap_clicked'
+  | 'care_pickup_clicked'
+  | 'wardrobe_data_exported'
   | 'pro_modal_viewed'
   | 'pro_checkout_started'
   | 'app_session_ping';

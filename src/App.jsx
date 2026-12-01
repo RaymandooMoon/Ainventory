@@ -130,6 +130,10 @@ const AdminMegascansLabModal = lazy(() => import('./components/three/AdminMegasc
 const SharedClosetModal = lazy(() => import('./components/SharedClosetModal.tsx'));
 const InviteLandingOverlay = lazy(() => import('./components/InviteLandingOverlay.tsx'));
 const CbtFloatingCloudWidget = lazy(() => import('./components/CbtFloatingCloudWidget.tsx'));
+const WardrobeCareArchiveSheet = lazy(
+  () => import('./components/WardrobeCareArchiveSheet.tsx')
+);
+const NearbyCareMapModal = lazy(() => import('./components/NearbyCareMapModal.jsx'));
 
 const DEFAULT_LOCAL_USER = {
   id: 0,
@@ -321,6 +325,8 @@ export default function App() {
   const [permissionDeniedDetail, setPermissionDeniedDetail] = useState(null);
   const [premiumPrompt, setPremiumPrompt] = useState(null);
   const [proSubscriptionModalOpen, setProSubscriptionModalOpen] = useState(false);
+  const [careArchiveModal, setCareArchiveModal] = useState({ open: false, tab: 'care' });
+  const [careArchiveMapOpen, setCareArchiveMapOpen] = useState(false);
   const [upgradingPremium, setUpgradingPremium] = useState(false);
   const [premiumUpgradeError, setPremiumUpgradeError] = useState(null);
 
@@ -2259,6 +2265,9 @@ export default function App() {
               onSelectGarment={handleOpenGarmentDetail}
               onGarmentRegistered={handleGarmentRegistered}
               onRequestPremiumFeature={handleRequestPremiumFeature}
+              onOpenCareArchive={(tab = 'care') =>
+                setCareArchiveModal({ open: true, tab })
+              }
               showToast={showToast}
             />
           )}
@@ -2322,6 +2331,7 @@ export default function App() {
               onOpenAccount={handleOpenAccountSheet}
               onSelectGarment={handleOpenGarmentDetail}
               onStyleGarment={handleTryInOutfits}
+              onOpenOutfits={() => navigateTab('outfits')}
               onRequestPremiumFeature={handleRequestPremiumFeature}
             />
           )}
@@ -2423,6 +2433,9 @@ export default function App() {
             onOpenMegascansLab={canOpenMegascansLab ? handleOpenMegascansLab : undefined}
             onRequestPremiumFeature={handleRequestPremiumFeature}
             onOpenProSubscription={() => setProSubscriptionModalOpen(true)}
+            onOpenCareArchive={(tab = 'care') =>
+              setCareArchiveModal({ open: true, tab })
+            }
             onLogout={handleLogout}
             onAccountDeleted={handleAccountDeleted}
           />
@@ -2477,6 +2490,33 @@ export default function App() {
         onUserUpdated={(updated) => setUser((prev) => ({ ...(prev || {}), ...updated }))}
         showToast={showToast}
       />
+
+      {careArchiveModal.open && (
+        <Suspense fallback={null}>
+          <WardrobeCareArchiveSheet
+            open={careArchiveModal.open}
+            initialTab={careArchiveModal.tab}
+            onClose={() => setCareArchiveModal((prev) => ({ ...prev, open: false }))}
+            user={user}
+            garments={garments}
+            lang={lang}
+            onOpenCareMap={() => setCareArchiveMapOpen(true)}
+            showToast={showToast}
+          />
+        </Suspense>
+      )}
+
+      {careArchiveMapOpen && (
+        <Suspense fallback={null}>
+          <NearbyCareMapModal
+            open={careArchiveMapOpen}
+            onClose={() => setCareArchiveMapOpen(false)}
+            garment={garments[0] || null}
+            initialServiceType="dry_clean"
+            lang={lang}
+          />
+        </Suspense>
+      )}
         </div>
       )}
 
