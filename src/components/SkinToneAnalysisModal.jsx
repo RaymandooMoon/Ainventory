@@ -586,13 +586,44 @@ function ProfileModalContent({
 
   const handleConfirmPhotoGuideRegister = () => {
     triggerHaptic('medium');
+    setErrorMsg('');
     setPhotoGuideModalOpen(false);
     setPendingPhotoForRealism(true);
     setActiveTab('skin');
+    galleryInputRef.current?.click?.();
     if (typeof window !== 'undefined') {
       window.requestAnimationFrame(() => {
         faceHeroSectionRef.current?.scrollIntoView?.({ behavior: 'smooth', block: 'start' });
-        galleryInputRef.current?.click?.();
+      });
+    }
+  };
+
+  const handleConfirmPhotoGuideCamera = () => {
+    triggerHaptic('medium');
+    setErrorMsg('');
+    setPhotoGuideModalOpen(false);
+    setPendingPhotoForRealism(true);
+    setActiveTab('skin');
+    cameraInputRef.current?.click?.();
+    if (typeof navigator !== 'undefined' && navigator.permissions?.query) {
+      navigator.permissions
+        .query({ name: 'camera' })
+        .then((status) => {
+          if (status.state === 'denied') {
+            setErrorMsg(
+              tx(
+                lang,
+                '카메라 접근 권한이 거부되어 촬영할 수 없습니다. 다른 사진 파일을 선택하거나 수동 피부톤 선택으로 이동해 주세요.',
+                'Camera permission is denied. Please choose another photo from your device or select your skin tone manually.'
+              )
+            );
+          }
+        })
+        .catch(() => {});
+    }
+    if (typeof window !== 'undefined') {
+      window.requestAnimationFrame(() => {
+        faceHeroSectionRef.current?.scrollIntoView?.({ behavior: 'smooth', block: 'start' });
       });
     }
   };
@@ -1379,7 +1410,7 @@ function ProfileModalContent({
               </span>
               <span className="profile-ai-status-chip">
                 {isFacePhotoActive
-                  ? tx(lang, '본인 사진 등록됨', 'Photo Registered')
+                  ? tx(lang, '사진 등록됨', 'Photo Registered')
                   : tx(lang, '사진 미등록 · 기본', 'No Photo · Default')}
               </span>
             </div>
@@ -1424,8 +1455,8 @@ function ProfileModalContent({
               {effectiveDraftVtonStyle === 'photorealistic'
                 ? tx(
                     lang,
-                    '등록된 본인 사진의 이목구비와 헤어를 반영한 실사 피팅을 생성합니다.',
-                    'Generates photorealistic try-ons reflecting your registered portrait photo.'
+                    '등록된 사진의 이목구비와 헤어를 반영한 실사 피팅을 생성합니다.',
+                    'Generates photorealistic try-ons reflecting the registered portrait photo.'
                   )
                 : tx(
                     lang,
@@ -1606,6 +1637,24 @@ function ProfileModalContent({
           </div>
         </section>
 
+        <input
+          ref={galleryInputRef}
+          id="skin-portrait-file-input"
+          type="file"
+          accept="image/*"
+          className="sr-only-input"
+          onChange={handleFileChange}
+        />
+        <input
+          ref={cameraInputRef}
+          id="skin-portrait-camera-input"
+          type="file"
+          accept="image/*"
+          capture="user"
+          className="sr-only-input"
+          onChange={handleFileChange}
+        />
+
         {/* TAB 1: Unified Editorial Photo Analysis Hero + 3 White-Track Sliders + Monk 1-10 Spectrum */}
         {activeTab === 'skin' && (
           <>
@@ -1628,8 +1677,8 @@ function ProfileModalContent({
                   <span>
                     {tx(
                       lang,
-                      '아래 업로드 또는 촬영 버튼으로 본인 사진을 등록하면 실사 모델로 자동 연결됩니다.',
-                      'Upload or take your photo below to automatically enable Photorealistic Model.'
+                      '아래 업로드 또는 촬영 버튼으로 사진을 등록하면 실사 모델로 자동 연결됩니다.',
+                      'Upload or take a photo below to automatically enable Photorealistic Model.'
                     )}
                   </span>
                 </div>
@@ -1746,24 +1795,6 @@ function ProfileModalContent({
                   </div>
                 )}
               </div>
-
-              <input
-                ref={galleryInputRef}
-                id="skin-portrait-file-input"
-                type="file"
-                accept="image/*"
-                className="sr-only-input"
-                onChange={handleFileChange}
-              />
-              <input
-                ref={cameraInputRef}
-                id="skin-portrait-camera-input"
-                type="file"
-                accept="image/*"
-                capture="user"
-                className="sr-only-input"
-                onChange={handleFileChange}
-              />
 
               <div className="atelier-face-hero-grid">
                 {/* Left Column: Square Rounded Portrait Container + AvatarSpec Card + Pin Frame + SVG Landmark Mesh */}
@@ -2579,34 +2610,43 @@ function ProfileModalContent({
                 <Camera size={18} strokeWidth={2.2} />
               </span>
               <h3 id="profile-photo-guide-title" className="profile-error-modal-title">
-                {tx(lang, '본인 사진 등록 안내', 'Register Your Photo')}
+                {tx(lang, '사진 등록 안내', 'Register a Photo')}
               </h3>
             </div>
             <p id="profile-photo-guide-desc" className="profile-error-modal-desc">
               {tx(
                 lang,
-                '실사 모델 피팅은 등록된 본인 사진을 기반으로 얼굴과 헤어스타일을 자연스럽게 구현합니다. 본인 사진을 등록하고 실사 모델을 사용하시겠어요?',
-                'Photorealistic Model fitting renders your likeness from a registered portrait photo. Would you like to register your photo now?'
+                '실사 모델 피팅은 등록된 사진을 기반으로 얼굴과 헤어스타일을 자연스럽게 구현합니다. 사진을 촬영하거나 업로드해 실사 모델을 사용하시겠어요?',
+                'Photorealistic Model fitting renders facial features and hairstyle naturally from a registered portrait photo. Would you like to take or upload a photo now?'
               )}
             </p>
             <div className="profile-photo-guide-actions">
               <button
                 type="button"
-                data-photo-guide-cancel-btn="true"
-                className="profile-photo-guide-secondary-btn"
-                onClick={handleDismissPhotoGuideModal}
+                data-photo-guide-camera-btn="true"
+                className="profile-error-confirm-btn profile-photo-guide-primary-btn"
+                onClick={handleConfirmPhotoGuideCamera}
               >
-                {tx(lang, '캐릭터 시뮬레이션 유지', 'Keep Simulation')}
+                <Camera size={14} aria-hidden="true" />
+                <span>{tx(lang, '즉석 촬영', 'Take Photo')}</span>
               </button>
               <button
                 ref={photoGuideRegisterBtnRef}
                 type="button"
                 data-photo-guide-register-btn="true"
-                className="profile-error-confirm-btn profile-photo-guide-primary-btn"
+                className="profile-error-confirm-btn profile-photo-guide-primary-btn profile-photo-guide-upload-btn"
                 onClick={handleConfirmPhotoGuideRegister}
               >
                 <Upload size={14} aria-hidden="true" />
-                <span>{tx(lang, '본인 사진 등록하기', 'Register Photo')}</span>
+                <span>{tx(lang, '사진 업로드', 'Upload Photo')}</span>
+              </button>
+              <button
+                type="button"
+                data-photo-guide-cancel-btn="true"
+                className="profile-photo-guide-secondary-btn profile-photo-guide-cancel-btn"
+                onClick={handleDismissPhotoGuideModal}
+              >
+                {tx(lang, '캐릭터 시뮬레이션 유지', 'Keep Simulation')}
               </button>
             </div>
           </div>

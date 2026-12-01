@@ -740,12 +740,13 @@ test.describe('Zero-Procedural Editorial Flat-Lay Board & 100% Gemini Multimodal
     await profileStyleSeg.locator('[data-vton-style-toggle="photorealistic"]').click();
     const photoGuideModal = page.locator('[data-photo-guide-modal="true"]');
     await expect(photoGuideModal).toBeVisible();
-    await expect(photoGuideModal).toContainText(/본인 사진 등록 안내|Register Your Photo/);
+    await expect(photoGuideModal).toContainText(/사진 등록 안내|Register a Photo/);
+    await expect(photoGuideModal.locator('[data-photo-guide-camera-btn="true"]')).toBeVisible();
     await expect(
       profileStyleSeg.locator('[data-vton-style-toggle="stylized_isometric"]')
     ).toHaveAttribute('aria-pressed', 'true');
 
-    // Clicking [본인 사진 등록하기] closes popup & auto-enables `실사 모델` once a portrait photo is uploaded!
+    // Clicking [사진 업로드] closes popup & auto-enables `실사 모델` once a portrait photo is uploaded!
     await photoGuideModal.locator('[data-photo-guide-register-btn="true"]').click();
     await expect(photoGuideModal).toHaveCount(0);
     await profileSheet.locator('#skin-portrait-file-input').setInputFiles({

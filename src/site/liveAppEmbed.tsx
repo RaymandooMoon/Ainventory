@@ -1,9 +1,9 @@
 import { StrictMode } from 'react';
-import { createRoot } from 'react-dom/client';
 import '../index.css';
 import App from '../App.jsx';
 import { setStoredLang } from '../utils/i18n.ts';
 import { applyIosSafariDocumentFlag } from '../utils/iosSafariCompat.ts';
+import { mountReactRoot } from '../utils/mountReactRoot.ts';
 import { applyThemePreference } from '../utils/nativeBridge.ts';
 import type { SiteLang, SiteTheme } from './siteContent.ts';
 
@@ -78,7 +78,8 @@ if (typeof window !== 'undefined') {
 
 const rootEl = document.getElementById('root');
 if (rootEl) {
-  createRoot(rootEl).render(
+  mountReactRoot(
+    rootEl,
     <StrictMode>
       <App />
     </StrictMode>

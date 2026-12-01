@@ -1,7 +1,7 @@
 import { StrictMode, Suspense, lazy } from 'react'
-import { createRoot } from 'react-dom/client'
 import { isMinigamePathname } from './minigame/fruitBoxEngine.ts'
 import { applyIosSafariDocumentFlag } from './utils/iosSafariCompat.ts'
+import { mountReactRoot } from './utils/mountReactRoot.ts'
 import { registerOfflineMinigameServiceWorker } from './utils/offlineGameBridge.ts'
 import './index.css'
 import App from './App.jsx'
@@ -37,7 +37,8 @@ if (typeof window !== 'undefined') {
 const isMiniGameRoute =
   typeof window !== 'undefined' && isMinigamePathname(window.location.pathname)
 
-createRoot(document.getElementById('root')).render(
+mountReactRoot(
+  document.getElementById('root'),
   <StrictMode>
     {isMiniGameRoute ? (
       <Suspense fallback={<div style={{ minHeight: '100dvh', background: '#060410' }} />}>
@@ -46,7 +47,7 @@ createRoot(document.getElementById('root')).render(
     ) : (
       <App />
     )}
-  </StrictMode>,
+  </StrictMode>
 )
 
 

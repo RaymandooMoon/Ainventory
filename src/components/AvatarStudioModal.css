@@ -2757,15 +2757,19 @@ html[data-theme='dark']
   padding-top: 4px;
 }
 
+.profile-photo-guide-cancel-btn {
+  grid-column: 1 / -1;
+}
+
 .profile-photo-guide-secondary-btn {
   min-width: 0;
   min-height: 44px;
-  padding: 8px 10px;
+  padding: 8px 12px;
   border-radius: 12px;
   border: 1px solid var(--profile-hairline-strong);
   background: var(--profile-surface-pill);
   color: var(--profile-ink-primary);
-  font-size: 0.78rem;
+  font-size: 0.8rem;
   font-weight: 660;
   line-height: 1.25;
   text-align: center;
@@ -2801,7 +2805,7 @@ html[data-theme='dark']
   text-overflow: ellipsis;
 }
 
-@media (max-width: 460px) {
+@media (max-width: 340px) {
   .profile-photo-guide-actions {
     grid-template-columns: 1fr;
   }

@@ -1,6 +1,6 @@
 import { StrictMode } from 'react';
-import { createRoot } from 'react-dom/client';
 import { applyIosSafariDocumentFlag } from '../utils/iosSafariCompat.ts';
+import { mountReactRoot } from '../utils/mountReactRoot.ts';
 import AppErrorBoundary from '../components/AppErrorBoundary.tsx';
 import '../index.css';
 import App from '../App.jsx';
@@ -57,7 +57,8 @@ if (typeof window !== 'undefined') {
 
 const rootEl = document.getElementById('root');
 if (rootEl) {
-  createRoot(rootEl).render(
+  mountReactRoot(
+    rootEl,
     <StrictMode>
       <AppErrorBoundary>
         <App />
