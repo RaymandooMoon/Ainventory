@@ -1,0 +1,378 @@
+/* ==========================================================================
+   BatchGarmentUploadSheet — Stitch UI-1 Variant B (Compact 2-Col Photo Grid)
+   Monochrome Apple HIG · Light/Dark Auto-Adaptive · Live Opacity Sync
+   ========================================================================== */
+
+.batch-upload-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 1240;
+  background: rgba(0, 0, 0, 0.44);
+  backdrop-filter: blur(calc(var(--hig-overlay-blur, 18px) * 0.45));
+  -webkit-backdrop-filter: blur(calc(var(--hig-overlay-blur, 18px) * 0.45));
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  padding: 0;
+}
+
+@media (min-width: 640px) {
+  .batch-upload-backdrop {
+    align-items: center;
+    padding: 20px;
+  }
+}
+
+.batch-upload-sheet {
+  width: 100%;
+  max-width: 520px;
+  max-height: min(92dvh, 840px);
+  display: flex;
+  flex-direction: column;
+  border-radius: 26px 26px 0 0;
+  background: color-mix(
+    in srgb,
+    var(--card-bg, #ffffff) calc(76% + var(--hig-nav-bg-opacity, 0.5) * 24%),
+    transparent
+  );
+  backdrop-filter: blur(var(--hig-overlay-blur, 22px)) saturate(180%);
+  -webkit-backdrop-filter: blur(var(--hig-overlay-blur, 22px)) saturate(180%);
+  border: 1px solid var(--card-border, rgba(29, 29, 31, 0.1));
+  box-shadow: 0 24px 60px rgba(0, 0, 0, 0.22);
+  color: var(--ink-primary, #1d1d1f);
+  overflow: hidden;
+  animation: batchSheetIn 0.28s cubic-bezier(0.32, 0.72, 0, 1) both;
+}
+
+@media (min-width: 640px) {
+  .batch-upload-sheet {
+    border-radius: 26px;
+  }
+}
+
+@keyframes batchSheetIn {
+  from {
+    opacity: 0;
+    transform: translateY(20px) scale(0.985);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+.batch-upload-handle {
+  width: 38px;
+  height: 4px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--ink-primary, #1d1d1f) 18%, transparent);
+  margin: 10px auto 4px;
+  flex-shrink: 0;
+}
+
+.batch-upload-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 8px 20px 12px;
+}
+
+.batch-upload-title {
+  margin: 0;
+  font-size: 1.2rem;
+  font-weight: 760;
+  letter-spacing: -0.025em;
+  line-height: 1.25;
+  word-break: keep-all;
+}
+
+.batch-upload-sub {
+  margin: 4px 0 0;
+  font-size: 0.8rem;
+  color: var(--ink-secondary, #515154);
+  line-height: 1.4;
+  word-break: keep-all;
+}
+
+.batch-upload-close-btn {
+  width: 36px;
+  height: 36px;
+  min-width: 36px;
+  border-radius: 999px;
+  border: 1px solid var(--card-border, rgba(29, 29, 31, 0.1));
+  background: var(--bg-surface, #f5f5f7);
+  color: var(--ink-primary, #1d1d1f);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+}
+
+.batch-upload-controls {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 0 20px 12px;
+  flex-wrap: wrap;
+}
+
+.batch-upload-segment {
+  display: inline-flex;
+  padding: 3px;
+  border-radius: 999px;
+  background: var(--bg-surface, #f5f5f7);
+  border: 1px solid var(--card-border, rgba(29, 29, 31, 0.08));
+}
+
+.batch-upload-seg-btn {
+  min-height: 34px;
+  padding: 0 14px;
+  border: none;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--ink-secondary, #515154);
+  font-size: 0.78rem;
+  font-weight: 650;
+  cursor: pointer;
+  transition: background 0.18s ease, color 0.18s ease, box-shadow 0.18s ease;
+  word-break: keep-all;
+}
+
+.batch-upload-seg-btn.is-active {
+  background: var(--card-bg, #ffffff);
+  color: var(--ink-primary, #1d1d1f);
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.08);
+}
+
+.batch-upload-status-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 12px;
+  border-radius: 999px;
+  background: var(--bg-surface, #f5f5f7);
+  border: 1px solid var(--card-border, rgba(29, 29, 31, 0.08));
+  font-size: 0.75rem;
+  font-weight: 650;
+  color: var(--ink-primary, #1d1d1f);
+  font-variant-numeric: tabular-nums;
+}
+
+.batch-upload-status-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 999px;
+  background: var(--ink-primary, #1d1d1f);
+}
+
+.batch-upload-body {
+  flex: 1 1 auto;
+  overflow-y: auto;
+  padding: 4px 20px 18px;
+}
+
+.batch-upload-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.batch-upload-card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px;
+  border-radius: 20px;
+  background: var(--bg-surface, #f5f5f7);
+  border: 1px solid var(--card-border, rgba(29, 29, 31, 0.08));
+  min-width: 0;
+}
+
+.batch-upload-card.is-error {
+  border-color: color-mix(in srgb, var(--ink-primary, #1d1d1f) 35%, transparent);
+}
+
+.batch-upload-card-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.batch-upload-cat-chip {
+  min-height: 26px;
+  padding: 0 9px;
+  border-radius: 999px;
+  border: 1px solid var(--card-border, rgba(29, 29, 31, 0.1));
+  background: var(--card-bg, #ffffff);
+  color: var(--ink-primary, #1d1d1f);
+  font-size: 0.71rem;
+  font-weight: 680;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.batch-upload-remove-btn {
+  width: 26px;
+  height: 26px;
+  border-radius: 999px;
+  border: 1px solid var(--card-border, rgba(29, 29, 31, 0.08));
+  background: var(--card-bg, #ffffff);
+  color: var(--ink-secondary, #515154);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+}
+
+.batch-upload-media {
+  position: relative;
+  aspect-ratio: 1 / 1;
+  border-radius: 14px;
+  background: var(--card-bg, #ffffff);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+  padding: 10%;
+}
+
+.batch-upload-media img {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+
+.batch-upload-index {
+  position: absolute;
+  right: 8px;
+  bottom: 6px;
+  font-size: 0.7rem;
+  font-weight: 700;
+  color: var(--ink-muted, #86868b);
+  font-variant-numeric: tabular-nums;
+}
+
+.batch-upload-processing-badge {
+  position: absolute;
+  left: 8px;
+  bottom: 6px;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 7px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--card-bg, #ffffff) 92%, transparent);
+  border: 1px solid var(--card-border, rgba(29, 29, 31, 0.1));
+  font-size: 0.66rem;
+  font-weight: 650;
+  color: var(--ink-primary, #1d1d1f);
+}
+
+.batch-upload-name-input {
+  width: 100%;
+  border: none;
+  background: transparent;
+  padding: 2px 0;
+  color: var(--ink-primary, #1d1d1f);
+  font-size: 0.82rem;
+  font-weight: 700;
+  letter-spacing: -0.015em;
+  outline: none;
+}
+
+.batch-upload-name-input:focus {
+  box-shadow: inset 0 -1.5px 0 var(--ink-primary, #1d1d1f);
+}
+
+.batch-upload-meta-line {
+  font-size: 0.71rem;
+  color: var(--ink-secondary, #515154);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.batch-upload-add-tile {
+  min-height: 196px;
+  border-radius: 20px;
+  border: 1.5px dashed color-mix(in srgb, var(--ink-primary, #1d1d1f) 24%, transparent);
+  background: transparent;
+  color: var(--ink-primary, #1d1d1f);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  cursor: pointer;
+  padding: 16px;
+  text-align: center;
+  transition: background 0.18s ease, border-color 0.18s ease;
+}
+
+.batch-upload-add-tile:hover {
+  background: var(--bg-surface, #f5f5f7);
+  border-color: color-mix(in srgb, var(--ink-primary, #1d1d1f) 46%, transparent);
+}
+
+.batch-upload-add-tile.is-full-span {
+  grid-column: 1 / -1;
+  min-height: 220px;
+}
+
+.batch-upload-add-label {
+  font-size: 0.84rem;
+  font-weight: 700;
+  word-break: keep-all;
+}
+
+.batch-upload-add-hint {
+  font-size: 0.73rem;
+  color: var(--ink-secondary, #515154);
+  word-break: keep-all;
+}
+
+.batch-upload-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 20px calc(14px + env(safe-area-inset-bottom, 0px));
+  border-top: 1px solid var(--card-border, rgba(29, 29, 31, 0.08));
+  background: color-mix(
+    in srgb,
+    var(--card-bg, #ffffff) calc(var(--hig-nav-bg-opacity, 0.94) * 100%),
+    transparent
+  );
+}
+
+.batch-upload-footer-hint {
+  font-size: 0.74rem;
+  color: var(--ink-secondary, #515154);
+  word-break: keep-all;
+}
+
+.batch-upload-submit-btn {
+  min-height: 44px;
+  padding: 0 20px;
+  border: none;
+  border-radius: 999px;
+  background: var(--ink-primary, #1d1d1f);
+  color: var(--card-bg, #ffffff);
+  font-size: 0.85rem;
+  font-weight: 720;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  cursor: pointer;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.batch-upload-submit-btn:disabled {
+  opacity: 0.42;
+  cursor: not-allowed;
+}

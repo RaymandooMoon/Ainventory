@@ -99,6 +99,20 @@ export interface ShoppingHistoryItem {
   created_at?: string;
 }
 
+export interface StoreQuickCheckStudioPayload {
+  candidate: {
+    name: string;
+    category: WardrobeCategoryKey;
+    subcategory: string;
+    color_name: string;
+    color_hex: string;
+    price: number;
+    image_url: string;
+  };
+  pairingOutfit: PairingOutfitRecommendation | null;
+  similarItems: SimilarGarmentMatch[];
+}
+
 export interface StoreQuickCheckModalProps {
   open: boolean;
   onClose: () => void;
@@ -109,6 +123,7 @@ export interface StoreQuickCheckModalProps {
   activeCloset?: string | null;
   wishlistClosetKey?: string | null;
   onClosetUpdated?: (createdWishlistGarment?: GarmentRecord | null) => void;
+  onTryInStudio?: (payload: StoreQuickCheckStudioPayload) => void;
   showToast?: (message: string) => void;
 }
 
@@ -365,6 +380,7 @@ export default function StoreQuickCheckModal({
   activeCloset = null,
   wishlistClosetKey = null,
   onClosetUpdated,
+  onTryInStudio,
   showToast,
 }: StoreQuickCheckModalProps) {
   const titleId = useId();
@@ -1228,6 +1244,48 @@ export default function StoreQuickCheckModal({
                   <h3 className="store-check-section-title">
                     {tx(lang, '내 옷과 어울리는 코디', 'Outfits with Your Closet')}
                   </h3>
+                  {onTryInStudio ? (
+                    <button
+                      type="button"
+                      className="store-check-btn-secondary"
+                      data-store-check-try-studio-btn="true"
+                      style={{
+                        minHeight: 36,
+                        padding: '0 12px',
+                        fontSize: 12,
+                        fontWeight: 600,
+                        flex: '0 0 auto',
+                      }}
+                      onClick={() => {
+                        triggerHaptic('selection');
+                        const parsedPrice = Math.max(
+                          0,
+                          Number(String(priceInput).replace(/[^0-9]/g, '')) || 0
+                        );
+                        const resolvedName =
+                          candidateName.trim() ||
+                          result?.candidate?.candidate_name ||
+                          `${colorName} ${categoryLabel(selectedCategory, lang)}`;
+                        const imageUrl =
+                          processedImage || photoPreview || result?.candidate?.image_url || '';
+                        onTryInStudio({
+                          candidate: {
+                            name: resolvedName,
+                            category: selectedCategory,
+                            subcategory: subcategory || defaultSubcategoryFor(selectedCategory),
+                            color_name: colorName || '차콜',
+                            color_hex: colorHex || '#3A3B3E',
+                            price: parsedPrice,
+                            image_url: imageUrl,
+                          },
+                          pairingOutfit: pairingOutfits[0] || null,
+                          similarItems,
+                        });
+                      }}
+                    >
+                      <span>{tx(lang, '내 옷과 바로 입어보기', 'Try with My Closet')}</span>
+                    </button>
+                  ) : null}
                 </div>
 
                 {pairingOutfits.length > 0 ? (

@@ -1,7 +1,8 @@
-import { useEffect, useState } from 'react';
-import { Moon, Palette, SlidersHorizontal, Sun } from 'lucide-react';
+import { useEffect, useMemo, useState } from 'react';
+import { ChevronRight, Moon, Palette, ShieldCheck, SlidersHorizontal, Sparkles, Sun } from 'lucide-react';
+import { normalizeWardrobeCategoryKey } from '../contracts/carbonDesignContract.ts';
 import { translateSubTypeLabel } from '../services/skinToneAnalyzer.ts';
-import { apiFetch } from '../utils/api.ts';
+import { apiFetch, formatKRW } from '../utils/api.ts';
 import { guardUserPermission } from '../utils/accessControl.ts';
 import { tx } from '../utils/i18n.ts';
 import AppHeaderBrand from './common/AppHeaderBrand.tsx';
@@ -30,6 +31,8 @@ export default function StatsView({
   onToggleTheme,
   onOpenAccount,
   onSelectGarment,
+  onStyleGarment,
+  onOpenResaleKit,
   onRequestPremiumFeature,
 }) {
   const handleGuardedSelectGarment = (garment) => {
@@ -46,6 +49,7 @@ export default function StatsView({
   };
   const [activeOutfitCount, setActiveOutfitCount] = useState(0);
   const [wearLogCount, setWearLogCount] = useState(0);
+  const [analytics, setAnalytics] = useState(null);
 
   const closetOwner = activeCloset || garments[0]?.closet_owner || 'sample';
 
@@ -54,17 +58,20 @@ export default function StatsView({
     const q = encodeURIComponent(closetOwner);
     (async () => {
       try {
-        const [outRes, calRes] = await Promise.all([
+        const [outRes, calRes, analyticsRes] = await Promise.all([
           apiFetch(`/outfits?closet=${q}`),
           apiFetch(`/calendar?closet=${q}`),
+          apiFetch(`/analytics?closet=${q}`).catch(() => null),
         ]);
         if (cancelled) return;
         setActiveOutfitCount(Array.isArray(outRes?.outfits) ? outRes.outfits.length : 0);
         setWearLogCount(Array.isArray(calRes?.logs) ? calRes.logs.length : 0);
+        setAnalytics(analyticsRes || null);
       } catch {
         if (!cancelled) {
           setActiveOutfitCount(0);
           setWearLogCount(0);
+          setAnalytics(null);
         }
       }
     })();
@@ -72,6 +79,40 @@ export default function StatsView({
       cancelled = true;
     };
   }, [closetOwner, garments.length]);
+
+  const savedMoney = Math.max(0, Number(analytics?.savedMoney) || 0);
+  const passedCount = Math.max(0, Number(analytics?.passedCount) || 0);
+  const wornItemsCount = useMemo(
+    () => garments.filter((g) => (Number(g.wear_count) || 0) > 0).length,
+    [garments]
+  );
+  const utilizationPct =
+    garments.length > 0 ? Math.round((wornItemsCount / garments.length) * 100) : 0;
+  const ringRadius = 34;
+  const ringCircumference = 2 * Math.PI * ringRadius;
+  const ringDashOffset = ringCircumference * (1 - Math.max(0, Math.min(1, utilizationPct / 100)));
+
+  const gapHintText = useMemo(() => {
+    const counts = { top: 0, bottom: 0, outer: 0, shoes: 0, accessory: 0 };
+    for (const g of garments) {
+      const k = normalizeWardrobeCategoryKey(g.category);
+      if (Object.hasOwn(counts, k)) counts[k] += 1;
+    }
+    if (counts.shoes === 0) {
+      return tx(lang, '뉴트럴 로퍼나 스니커즈를 더하면 코디 조합이 크게 늘어나요', 'Add neutral loafers or sneakers to unlock more outfits');
+    }
+    if (counts.outer === 0) {
+      return tx(lang, '간절기 아우터 1벌을 더하면 계절별 활용도가 높아져요', 'Adding 1 transitional jacket boosts seasonal outfits');
+    }
+    if (counts.bottom < 2) {
+      return tx(lang, '베이직 하의 1벌을 보강하면 상의 매칭 폭이 넓어져요', 'Add 1 versatile bottom to multiply top pairings');
+    }
+    return tx(
+      lang,
+      `현재 보유 ${garments.length}벌 기준 · 잠자는 옷부터 오늘 코디에 연결해 보세요`,
+      `Based on ${garments.length} items · Start styling your unworn pieces today`
+    );
+  }, [garments, lang]);
 
   const diagnosisLabel =
     lang === 'en'
@@ -111,13 +152,91 @@ export default function StatsView({
       </header>
 
       <div className="hig-sub-header-row">
-        <h1 className="hig-screen-title hig-sub-screen-title">STATS</h1>
+        <h1 className="hig-screen-title hig-sub-screen-title">
+          {tx(lang, '내 옷장 리포트', 'WARDROBE REPORT')}
+        </h1>
         <span className="hig-item-count tabular-nums">
-          {tx(lang, `${garments.length}개 아이템`, `${garments.length} ITEMS`)}
+          {tx(lang, `${garments.length}벌 보유`, `${garments.length} ITEMS`)}
         </span>
       </div>
 
       <div className="stats-bento-grid">
+        {/* 0. Stitch UI-2 Variant B: Split Mindful Savings KPI + Utilization Ring + Gap Teaser */}
+        <div className="stats-span-12 stats-mindful-wrap" data-stats-mindful-bento="true">
+          <div className="stats-mindful-split">
+            <article className="stats-mindful-card" data-stats-savings-card="true">
+              <span className="stats-mindful-label">
+                {tx(lang, '중복 방지 절약액', 'Mindful Savings')}
+              </span>
+              <strong className="stats-mindful-value" data-stats-saved-money="true">
+                {savedMoney > 0 ? formatKRW(savedMoney) : tx(lang, '0원', '₩0')}
+              </strong>
+              <span className="stats-mindful-note">
+                <ShieldCheck size={14} aria-hidden="true" />
+                <span>
+                  {passedCount > 0
+                    ? tx(lang, `매장 패스 ${passedCount}건 방어`, `${passedCount} duplicates avoided`)
+                    : tx(lang, '매장 빠른 확인 연동 중', 'Synced with Store Check')}
+                </span>
+              </span>
+            </article>
+
+            <article className="stats-mindful-card" data-stats-utilization-card="true">
+              <span className="stats-mindful-label">
+                {tx(lang, '옷장 활용률', 'Closet Utilization')}
+              </span>
+              <div className="stats-mini-ring-wrap">
+                <svg className="stats-mini-ring-svg" viewBox="0 0 84 84" aria-hidden="true">
+                  <circle
+                    cx="42"
+                    cy="42"
+                    r={ringRadius}
+                    fill="none"
+                    stroke="var(--bg-tertiary)"
+                    strokeWidth="7"
+                  />
+                  <circle
+                    cx="42"
+                    cy="42"
+                    r={ringRadius}
+                    fill="none"
+                    stroke="var(--ink-primary)"
+                    strokeWidth="7"
+                    strokeLinecap="round"
+                    strokeDasharray={ringCircumference}
+                    strokeDashoffset={ringDashOffset}
+                  />
+                </svg>
+                <strong className="stats-mini-ring-pct">{utilizationPct}%</strong>
+              </div>
+              <span className="stats-mindful-note" style={{ justifyContent: 'center' }}>
+                {tx(
+                  lang,
+                  `${wornItemsCount} / ${garments.length}벌 착용 완료`,
+                  `${wornItemsCount} / ${garments.length} worn`
+                )}
+              </span>
+            </article>
+          </div>
+
+          <button
+            type="button"
+            className="stats-gap-teaser-strip"
+            data-stats-gap-teaser="true"
+            onClick={() => {
+              const sleeperEl = document.querySelector('[data-stats-sleeper-gallery="true"]');
+              sleeperEl?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+            }}
+          >
+            <span className="stats-gap-teaser-left">
+              <Sparkles size={15} aria-hidden="true" />
+              <span className="stats-gap-teaser-tag">{tx(lang, '옷장 진단', 'Audit')}</span>
+              <span>{gapHintText}</span>
+            </span>
+            <ChevronRight size={16} aria-hidden="true" />
+          </button>
+        </div>
+
         {/* 1. Wardrobe Vitality Hero Card + Utilization Gauge Ring (Span 7) */}
         <WardrobeHeroSummaryCard
           garments={garments}
@@ -223,11 +342,14 @@ export default function StatsView({
           bentoIndex={4}
         />
 
-        {/* 6. Unworn Sleeper Archive Ranking (Span 6) */}
+        {/* 6. Unworn Sleeper Horizontal Gallery (Span 6) */}
         <UnwornSleeperCard
           garments={garments}
+          sleepingGarments={analytics?.sleepingGarments || analytics?.sleepingItems || []}
           lang={lang}
           onSelectGarment={handlePremiumSleeperSelect}
+          onStyleGarment={onStyleGarment}
+          onOpenResaleKit={onOpenResaleKit}
           bentoIndex={5}
         />
       </div>

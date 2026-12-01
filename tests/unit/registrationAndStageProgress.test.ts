@@ -8,7 +8,7 @@ import {
 } from '../../src/utils/garmentRegistrationStepper.ts';
 import { computeVtonStageProgress } from '../../src/utils/vtonStageProgress.ts';
 
-test('garment registration stepper locks save until BOTH front and back photos are uploaded', () => {
+test('garment registration stepper unlocks save with 1 front photo by default and supports optional 2-photo strict mode', () => {
   const empty = buildGarmentRegistrationStepperState({
     hasFront: false,
     hasBack: false,
@@ -20,9 +20,10 @@ test('garment registration stepper locks save until BOTH front and back photos a
   });
   assert.equal(empty.canSave, false);
   assert.equal(empty.requiredCapturedCount, 0);
-  assert.equal(empty.requiredTotalCount, 2);
+  assert.equal(empty.requiredTotalCount, 1);
   assert.equal(empty.stages[0].status, 'active');
-  assert.match(empty.missingRequirementText, /앞면 1장 \+ 뒷면 1장/);
+  assert.equal(empty.stages[1].required, false);
+  assert.match(empty.missingRequirementText, /앞면 사진 1장/);
 
   const frontOnly = buildGarmentRegistrationStepperState({
     hasFront: true,
@@ -33,11 +34,11 @@ test('garment registration stepper locks save until BOTH front and back photos a
     currentFormStep: 0,
     lang: 'ko',
   });
-  assert.equal(frontOnly.canSave, false);
+  assert.equal(frontOnly.canSave, true);
   assert.equal(frontOnly.requiredCapturedCount, 1);
   assert.equal(frontOnly.stages[0].status, 'done');
-  assert.equal(frontOnly.stages[1].status, 'active');
-  assert.match(frontOnly.missingRequirementText, /뒷면/);
+  assert.equal(frontOnly.stages[1].status, 'optional_ready');
+  assert.match(frontOnly.missingRequirementText, /앞면 사진 준비 완료/);
 
   const backOnly = buildGarmentRegistrationStepperState({
     hasFront: false,
@@ -49,8 +50,23 @@ test('garment registration stepper locks save until BOTH front and back photos a
     lang: 'ko',
   });
   assert.equal(backOnly.canSave, false);
-  assert.equal(backOnly.requiredCapturedCount, 1);
+  assert.equal(backOnly.requiredCapturedCount, 0);
   assert.match(backOnly.missingRequirementText, /앞면/);
+
+  const strictTwoPhoto = buildGarmentRegistrationStepperState({
+    hasFront: true,
+    hasBack: false,
+    hasNeckTag: false,
+    hasCareLabel: false,
+    hasOfficialSync: false,
+    currentFormStep: 0,
+    requireBackPhoto: true,
+    lang: 'ko',
+  });
+  assert.equal(strictTwoPhoto.canSave, false);
+  assert.equal(strictTwoPhoto.requiredTotalCount, 2);
+  assert.equal(strictTwoPhoto.stages[1].required, true);
+  assert.match(strictTwoPhoto.missingRequirementText, /뒷면/);
 
   const ready = buildGarmentRegistrationStepperState({
     hasFront: true,
@@ -62,7 +78,7 @@ test('garment registration stepper locks save until BOTH front and back photos a
     lang: 'ko',
   });
   assert.equal(ready.canSave, true);
-  assert.equal(ready.requiredCapturedCount, 2);
+  assert.equal(ready.requiredCapturedCount, 1);
   assert.equal(ready.stages[0].status, 'done');
   assert.equal(ready.stages[1].status, 'done');
   assert.equal(ready.stages[2].status, 'done');

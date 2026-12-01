@@ -112,22 +112,20 @@ describe('In-Store 3-Second Duplicate Check (Stitch Option A) — UI & Opacity C
     assert.match(detailSrc, /구매할게요/);
   });
 
-  it('allows 1-photo front-only Wishlist save in AddGarmentModal.jsx while keeping Real Closet 2-photo validation intact', () => {
+  it('allows 1-photo front-only save in AddGarmentModal.jsx for both Wishlist and Real Closet (back photo optional)', () => {
     const addModalSrc = readRepoFile('src/components/AddGarmentModal.jsx');
 
     assert.match(
       addModalSrc,
       /const isWishlistTarget = Boolean\(\s*isWishlistMode \|\| String\(activeCloset \|\| ''\)\.includes\('__wishlist'\)\s*\);/
     );
-    assert.match(addModalSrc, /const requiresBackPhoto = !isWishlistTarget;/);
+    assert.match(addModalSrc, /const requiresBackPhoto = false;/);
     assert.match(addModalSrc, /if \(!frontPreview \|\| \(requiresBackPhoto && !backPreview\)\)/);
     assert.match(addModalSrc, /위시리스트는 앞면 사진 1장만 있어도 바로 담을 수 있어요\./);
     assert.match(addModalSrc, /Wishlist items only need 1 front photo\./);
     assert.match(addModalSrc, /\.\.\.\(resolvedBackImage \? \{ back_image_data: resolvedBackImage \} : \{\}\)/);
     assert.match(addModalSrc, /data-acq-entry="wishlist_photo"/);
-    // Real closet 2-photo rule remains explicitly enforced
-    assert.match(addModalSrc, /앞면과 뒷면 사진 2장이 모두 필요합니다\./);
-    assert.match(addModalSrc, /앞면과 뒷면 사진 2장을 모두 촬영하거나 선택해 주세요\./);
+    assert.match(addModalSrc, /앞면 사진 1장만 있으면 바로 등록할 수 있어요\./);
   });
 
   it('wires permission-guarded monochrome Store Check entry button and StoreQuickCheckModal in WardrobeView.jsx', () => {

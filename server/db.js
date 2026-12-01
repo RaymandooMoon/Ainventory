@@ -1360,6 +1360,24 @@ export async function initDb() {
     }
   }
 
+  // Core query-path indexes (SQLite + PostgreSQL compatible, idempotent on startup)
+  const coreIndexStatements = [
+    'CREATE INDEX IF NOT EXISTS idx_garments_closet_owner ON garments (closet_owner)',
+    'CREATE INDEX IF NOT EXISTS idx_outfits_closet_owner ON outfits (closet_owner)',
+    'CREATE INDEX IF NOT EXISTS idx_wear_logs_closet_date ON wear_logs (closet_owner, worn_date)',
+    'CREATE INDEX IF NOT EXISTS idx_shopping_checks_closet_decision ON shopping_checks (closet_owner, decision)',
+    'CREATE INDEX IF NOT EXISTS idx_sessions_user_id ON sessions (user_id)',
+    'CREATE INDEX IF NOT EXISTS idx_sessions_expires_at ON sessions (expires_at)',
+    'CREATE INDEX IF NOT EXISTS idx_users_email ON users (email)',
+  ];
+  for (const stmt of coreIndexStatements) {
+    try {
+      await db.exec(stmt);
+    } catch {
+      // Ignore if index already exists or backend rejects duplicate DDL
+    }
+  }
+
   // Idempotent backfill of legacy users.apple_sub rows into normalized user_identities table
   try {
     await db.exec(`

@@ -1122,6 +1122,44 @@ export default function App() {
     [appBasePath, isEmbedMode]
   );
 
+  const handleTryStoreCandidateInStudio = useCallback(
+    (payload) => {
+      const candidate = payload?.candidate;
+      if (!candidate) return;
+      const syntheticCandidate = {
+        id: -9001,
+        closet_owner: activeCloset || 'sample',
+        name: candidate.name,
+        category: candidate.category,
+        subcategory: candidate.subcategory,
+        color_name: candidate.color_name,
+        color_hex: candidate.color_hex,
+        price: candidate.price || 0,
+        image_url: candidate.image_url,
+        is_wishlist: true,
+        is_store_preview: true,
+        __pairingItems: Array.isArray(payload?.pairingOutfit?.existingItems)
+          ? payload.pairingOutfit.existingItems
+          : [],
+      };
+      setPreEquippedGarment(syntheticCandidate);
+      setStudioSessionKey((k) => k + 1);
+      setSelectedItemId(null);
+      setActiveTab('outfits');
+      showToast?.(
+        tx(
+          lang,
+          '매장 옷을 내 옷장 조합과 함께 스튜디오에 불러왔어요.',
+          'Loaded the store item with matching closet pieces in Studio.'
+        )
+      );
+      if (!isEmbedMode && typeof window !== 'undefined') {
+        window.history.pushState({}, '', toAppPath('/outfits', appBasePath));
+      }
+    },
+    [activeCloset, appBasePath, isEmbedMode, lang, showToast]
+  );
+
   const handleToggleTheme = useCallback(
     (event) => {
       const next = resolvedTheme === 'dark' ? 'light' : 'dark';
@@ -2096,6 +2134,7 @@ export default function App() {
               onSelectRealCloset={handleSelectRealCloset}
               onOpenShareModal={() => setSharedClosetModalOpen(true)}
               onTryInOutfits={handleTryInOutfits}
+              onTryStoreCandidateInStudio={handleTryStoreCandidateInStudio}
               loading={garmentsLoading}
               theme={resolvedTheme}
               lang={lang}
@@ -2167,6 +2206,7 @@ export default function App() {
               onToggleTheme={handleToggleTheme}
               onOpenAccount={handleOpenAccountSheet}
               onSelectGarment={handleOpenGarmentDetail}
+              onStyleGarment={handleTryInOutfits}
               onRequestPremiumFeature={handleRequestPremiumFeature}
             />
           )}

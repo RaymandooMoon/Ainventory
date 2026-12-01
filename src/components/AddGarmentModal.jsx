@@ -460,9 +460,9 @@ function AddGarmentForm({
     }
   };
 
-  // Start Privacy-First On-Device Cutout Queue (Front -> Back) -> AI Vision Analysis -> Web Lookup
+  // Start Privacy-First On-Device Cutout Queue (Front -> optional Back) -> AI Vision Analysis -> Web Lookup
   const startAnalysisAndGuidedFlow = () => {
-    const requiresBackPhoto = !isWishlistTarget;
+    const requiresBackPhoto = false;
     if (!frontPreview || (requiresBackPhoto && !backPreview)) {
       showToast?.(
         isWishlistTarget
@@ -473,8 +473,8 @@ function AddGarmentForm({
             )
           : tx(
               lang,
-              '앞면과 뒷면 사진 2장을 모두 촬영하거나 선택해 주세요.',
-              'Please capture or select both front and back photos.'
+              '앞면 사진 1장을 먼저 촬영하거나 선택해 주세요.',
+              'Please capture or select 1 front photo first.'
             )
       );
       return;
@@ -843,7 +843,7 @@ function AddGarmentForm({
 
   const handleSubmit = async (e) => {
     e?.preventDefault?.();
-    const requiresBackPhoto = !isWishlistTarget;
+    const requiresBackPhoto = false;
     if (!frontPreview || (requiresBackPhoto && !backPreview)) {
       showToast?.(
         isWishlistTarget
@@ -852,7 +852,11 @@ function AddGarmentForm({
               '위시리스트는 앞면 사진 1장만 있어도 바로 담을 수 있어요.',
               'Wishlist items only need 1 front photo.'
             )
-          : tx(lang, '앞면과 뒷면 사진 2장이 모두 필요합니다.', 'Both front and back photos are required.')
+          : tx(
+              lang,
+              '앞면 사진 1장만 있으면 바로 등록할 수 있어요.',
+              'Only 1 front photo is required to register.'
+            )
       );
       setStep(0);
       return;
@@ -1201,8 +1205,8 @@ function AddGarmentForm({
                       )
                     : tx(
                         lang,
-                        '필수 촬영 가이드 · 앞면 1장 + 뒷면 1장',
-                        'Required Capture Guide · 1 Front + 1 Back'
+                        '빠른 촬영 가이드 · 앞면 1장 필수 · 뒷면 선택',
+                        'Quick Capture · 1 Front Required · Back Optional'
                       )}
                 </span>
               </div>
@@ -1213,9 +1217,7 @@ function AddGarmentForm({
                 </span>
                 <span className={`hig-guide-chip ${backPreview ? 'is-done' : ''}`}>
                   {backPreview ? <Check size={11} /> : null}
-                  {isWishlistTarget
-                    ? tx(lang, '뒷면 (선택)', 'Back (Optional)')
-                    : tx(lang, '뒷면 1장', 'Back 1')}
+                  {tx(lang, '뒷면 (선택 · 360°)', 'Back (Optional · 360°)')}
                 </span>
               </div>
             </div>
@@ -1233,15 +1235,21 @@ function AddGarmentForm({
                       'Wishlist items only need 1 front photo. Add a back photo only if you want.'
                     )
                 : stepperState.canSave
-                  ? tx(
-                      lang,
-                      '앞·뒷면 필수 사진 2장이 모두 준비되었어요. 바로 저장하거나 AI 자동 분석으로 상세 정보를 채워 보세요.',
-                      'Both required photos are ready. Save now or launch AI Guided Registration to auto-fill specs.'
-                    )
+                  ? backPreview
+                    ? tx(
+                        lang,
+                        '앞·뒷면 사진 2장이 모두 준비되었어요. 바로 저장하거나 AI 자동 분석으로 상세 정보를 채워 보세요.',
+                        'Front and back photos are ready. Save now or launch AI Guided Registration to auto-fill specs.'
+                      )
+                    : tx(
+                        lang,
+                        '앞면 사진 1장이 준비되어 바로 저장할 수 있어요. 360° 정밀 피팅이 필요하면 뒷면 사진도 추가해 보세요.',
+                        'Your front photo is ready to save right away. Add an optional back photo for sharper 360° fit.'
+                      )
                   : tx(
                       lang,
-                      '정확한 360° 가상 피팅과 핏 분석을 위해 앞면 1장과 뒷면 1장을 평평하게 펼쳐 모두 촬영해 주세요. 두 장이 모두 등록되어야 저장 버튼이 활성화됩니다.',
-                      'Lay the garment flat and capture both 1 front and 1 back photo for accurate 360° virtual try-on. Save unlocks once both photos are added.'
+                      '앞면 사진 1장만 평평하게 펼쳐 올리면 바로 등록할 수 있어요. 뒷면 사진은 360° 정밀 피팅이 필요할 때 선택해 주세요.',
+                      'Lay the garment flat and add 1 front photo to save right away. Back photo is optional for 360° accuracy.'
                     )}
             </p>
           </div>
@@ -1295,22 +1303,18 @@ function AddGarmentForm({
               </div>
             </div>
 
-            {/* Slot 2: Back (Required for Real Closet, Optional for Wishlist) */}
+            {/* Slot 2: Back (Optional for 360° accuracy) */}
             <div
-              className={`hig-capture-slot-card ${backPreview ? 'is-filled' : frontPreview && !isWishlistTarget ? 'is-next' : ''}`}
+              className={`hig-capture-slot-card ${backPreview ? 'is-filled' : ''}`}
             >
               <div className="hig-capture-slot-header">
                 <span className="hig-capture-slot-title">
                   {tx(lang, '2. 뒷면 사진', '2. Back View')}
                 </span>
                 <span className={`hig-capture-required-dot ${backPreview ? 'is-done' : ''}`}>
-                  {isWishlistTarget
-                    ? backPreview
-                      ? tx(lang, '선택 · 완료', 'Optional · Done')
-                      : tx(lang, '선택', 'Optional')
-                    : backPreview
-                      ? tx(lang, '필수 · 완료', 'Required · Done')
-                      : tx(lang, '필수 1장', 'Required')}
+                  {backPreview
+                    ? tx(lang, '선택 · 완료', 'Optional · Done')
+                    : tx(lang, '선택 · 360°', 'Optional · 360°')}
                 </span>
               </div>
 
@@ -1519,9 +1523,7 @@ function AddGarmentForm({
               <span>
                 {!frontPreview
                   ? tx(lang, '1. 앞면 사진을 먼저 선택해 주세요', '1. Select front photo first')
-                  : !backPreview && !isWishlistTarget
-                    ? tx(lang, '2. 뒷면 사진도 한 장 선택해 주세요', '2. Select back photo too')
-                    : tx(lang, 'AI 자동 분석 & 등록 가이드 시작', 'Start AI Guided Registration')}
+                  : tx(lang, 'AI 자동 분석 & 등록 가이드 시작', 'Start AI Guided Registration')}
               </span>
               {stepperState.canSave && <ArrowRight size={16} />}
             </button>
@@ -1539,10 +1541,10 @@ function AddGarmentForm({
                   : stepperState.canSave
                     ? isWishlistTarget && !backPreview
                       ? tx(lang, '앞면 사진 1장으로 위시에 담기', 'Save to Wishlist with 1 Photo')
-                      : tx(lang, '앞·뒷면 사진으로 바로 저장', 'Save Now with Front & Back')
-                    : isWishlistTarget
-                      ? tx(lang, '저장 (앞면 사진 1장 필수)', 'Save Locked (1 Front Photo Required)')
-                      : tx(lang, '저장 (앞면 1장 + 뒷면 1장 필수)', 'Save Locked (Front + Back Required)')}
+                      : backPreview
+                        ? tx(lang, '앞·뒷면 사진으로 바로 저장', 'Save Now with Front & Back')
+                        : tx(lang, '앞면 사진 1장으로 바로 저장', 'Save Now with 1 Front Photo')
+                    : tx(lang, '저장 (앞면 사진 1장 필수)', 'Save Locked (1 Front Photo Required)')}
               </span>
             </button>
           </div>
@@ -2768,8 +2770,8 @@ function AddGarmentModalContent({
                 <p className="acq-mode-copy">
                   {tx(
                     lang,
-                    '이미 갖고 있는 옷의 앞면과 뒷면 사진을 찍어 등록해요. 목 라벨이나 내부 세탁탭은 필요할 때만 선택해서 추가할 수 있어요.',
-                    'Take front and back photos of clothes you already own. Neck labels and inner care tags are optional.'
+                    '이미 갖고 있는 옷은 앞면 사진 1장만 올려도 바로 등록돼요. 뒷면 사진이나 목 라벨·세탁탭은 필요할 때만 선택해서 추가할 수 있어요.',
+                    'Register clothes you already own with just 1 front photo. Back photos, neck labels, and care tags are optional.'
                   )}
                 </p>
               </span>
@@ -2779,6 +2781,7 @@ function AddGarmentModalContent({
       ) : entryMode === 'new_acquisition' ? (
         <NewAcquisitionWizard
           wishlistClosetKey={effectiveWishlistCloset}
+          realClosetKey={effectiveRealCloset}
           fallbackClosetKey={activeCloset}
           lang={lang}
           onBackToChoice={() => {
@@ -2789,7 +2792,9 @@ function AddGarmentModalContent({
             triggerHaptic('selection');
             setEntryMode('existing');
           }}
-          onRegistered={(created) => onRegistered?.(created, true)}
+          onRegistered={(created, savedToWish) =>
+            onRegistered?.(created, savedToWish !== undefined ? Boolean(savedToWish) : true)
+          }
           onClose={onClose}
           showToast={showToast}
         />

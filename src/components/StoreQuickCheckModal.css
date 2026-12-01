@@ -8,11 +8,12 @@
 .store-check-mode-row {
   display: flex;
   align-items: center;
+  flex-wrap: wrap;
   gap: 8px;
 }
 
 .store-check-mode-row .sc-mode-segment {
-  flex: 1 1 auto;
+  flex: 1 1 210px;
   min-width: 0;
 }
 

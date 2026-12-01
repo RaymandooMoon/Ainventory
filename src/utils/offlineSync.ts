@@ -392,10 +392,11 @@ async function listCacheEntriesByPrefix(
   }, []);
 }
 
-function resolveCachePrefixForMutationPath(mutationPath: string): string | null {
+export function resolveCachePrefixForMutationPath(mutationPath: string): string | null {
   if (mutationPath.startsWith('/garments')) return '/garments';
   if (mutationPath.startsWith('/outfits')) return '/outfits';
-  if (mutationPath.startsWith('/wear-logs')) return '/wear-logs';
+  if (mutationPath.startsWith('/calendar')) return '/calendar';
+  if (mutationPath.startsWith('/wear-logs')) return '/calendar';
   if (mutationPath.startsWith('/packing-lists')) return '/packing-lists';
   if (mutationPath.startsWith('/shopping')) return '/shopping/history';
   return null;

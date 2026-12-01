@@ -284,6 +284,24 @@ const FlatLayLookbookSurface = memo(function FlatLayLookbookSurface({
               <Check size={14} strokeWidth={2.5} aria-hidden="true" />
               <span>{isEn ? 'Save' : '저장'}</span>
             </button>
+            {typeof outfitSaveBar.onLogWornToday === 'function' ? (
+              <button
+                type="button"
+                data-studio-worn-today-btn="true"
+                className="editorial-flatlay-save-submit"
+                style={{
+                  background: 'var(--bg-surface, rgba(255,255,255,0.14))',
+                  color: 'var(--ink-primary, #1d1d1f)',
+                  border: '1px solid var(--card-border, rgba(29,29,31,0.14))',
+                }}
+                disabled={Boolean(outfitSaveBar.loggingWornToday) || !outfitSaveBar.canSave}
+                aria-label={isEn ? 'Log worn today' : '오늘 이 코디 입었어요'}
+                title={isEn ? 'Log worn today' : '오늘 이 코디 입었어요'}
+                onClick={() => outfitSaveBar.onLogWornToday?.()}
+              >
+                <span>{isEn ? 'Wore Today' : '오늘 입었어요'}</span>
+              </button>
+            ) : null}
           </form>
         ) : (
           <div className="editorial-flatlay-header-right">

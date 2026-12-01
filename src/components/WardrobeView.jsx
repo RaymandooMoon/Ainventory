@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  Images,
   Layers,
   Lock,
   Plus,
@@ -34,6 +35,7 @@ import {
 import { triggerHaptic } from '../utils/nativeBridge.ts';
 import { computeNextVisibleBatch } from '../utils/resourcePriority.ts';
 import AddGarmentModal from './AddGarmentModal.jsx';
+import BatchGarmentUploadSheet from './BatchGarmentUploadSheet.tsx';
 import ClosetSwitcherDropdown from './ClosetSwitcherDropdown.tsx';
 import GarmentObject25D from './GarmentObject25D.jsx';
 import NearbyCareMapModal from './NearbyCareMapModal.jsx';
@@ -89,6 +91,7 @@ export default function WardrobeView({
   onSelectRealCloset,
   onOpenShareModal,
   onTryInOutfits,
+  onTryStoreCandidateInStudio,
   loading = false,
   theme = 'light',
   lang = 'ko',
@@ -117,6 +120,7 @@ export default function WardrobeView({
   const [searchOpen, setSearchOpen] = useState(false);
   const [sortBy, setSortBy] = useState('recent');
   const [addModalOpen, setAddModalOpen] = useState(false);
+  const [batchUploadOpen, setBatchUploadOpen] = useState(false);
   const [storeCheckOpen, setStoreCheckOpen] = useState(false);
   const [laundryModalOpen, setLaundryModalOpen] = useState(false);
   const [laundryCount, setLaundryCount] = useState(() => loadLaundryBasket().garmentIds.length);
@@ -500,6 +504,20 @@ export default function WardrobeView({
                 </button>
               </div>
             )}
+            <button
+              type="button"
+              className="store-check-entry-btn"
+              data-batch-upload-btn="true"
+              aria-label={tx(lang, '옷 여러 벌 한 번에 올리기', 'Open Batch Garment Upload')}
+              onClick={() => {
+                if (!guardUserPermission(user, 'btn:closet:add')) return;
+                triggerHaptic('selection');
+                setBatchUploadOpen(true);
+              }}
+            >
+              <Images size={16} strokeWidth={2.2} aria-hidden="true" />
+              <span>{tx(lang, '일괄 등록', 'Batch Add')}</span>
+            </button>
             <button
               type="button"
               className="store-check-entry-btn"
@@ -891,6 +909,27 @@ export default function WardrobeView({
         showToast={showToast}
       />
 
+      <BatchGarmentUploadSheet
+        open={batchUploadOpen}
+        onClose={() => setBatchUploadOpen(false)}
+        activeCloset={activeCloset}
+        wishlistClosetKey={wishlistClosetKey}
+        defaultTarget={isWishlistMode ? 'wishlist' : 'closet'}
+        lang={lang}
+        onBatchRegistered={(createdList, savedToWishlist) => {
+          for (const created of createdList) {
+            onGarmentRegistered?.(created, savedToWishlist);
+          }
+          onClosetUpdated?.(createdList[0] || null);
+          if (savedToWishlist && !isWishlistMode && wishlistClosetKey) {
+            onChangeWardrobeMode?.('wishlist');
+          } else if (!savedToWishlist && isWishlistMode) {
+            onChangeWardrobeMode?.('real');
+          }
+        }}
+        showToast={showToast}
+      />
+
       <StoreQuickCheckModal
         open={storeCheckOpen}
         onClose={() => setStoreCheckOpen(false)}
@@ -906,6 +945,14 @@ export default function WardrobeView({
           }
           onClosetUpdated?.(created);
         }}
+        onTryInStudio={
+          onTryStoreCandidateInStudio
+            ? (payload) => {
+                setStoreCheckOpen(false);
+                onTryStoreCandidateInStudio(payload);
+              }
+            : undefined
+        }
         showToast={showToast}
       />
 

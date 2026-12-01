@@ -9,7 +9,6 @@ const WEATHER_KO_TO_EN = {
   맑음: 'Clear',
   쾌청: 'Sunny',
   '구름 조금': 'Partly Cloudy',
-  '구름 조금': 'Partly Cloudy',
   '구름 많음': 'Mostly Cloudy',
   흐림: 'Cloudy',
   비: 'Rain',
@@ -19,6 +18,46 @@ const WEATHER_KO_TO_EN = {
   쌀쌀함: 'Chilly',
   포근함: 'Mild',
 };
+
+export function inferWeatherKey(rawSummary) {
+  const s = String(rawSummary || '').trim().toLowerCase();
+  if (!s) return '';
+  if (/비|소나기|rain|shower|drizzle/.test(s)) return 'rain';
+  if (/눈|snow|sleet/.test(s)) return 'snow';
+  if (/구름\s*조금|구름조금|partly/.test(s)) return 'partly';
+  if (/흐림|구름|안개|cloud|overcast|fog/.test(s)) return 'cloudy';
+  if (/맑음|쾌청|clear|sun/.test(s)) return 'clear';
+  return '';
+}
+
+export function resolveDefaultWeatherFields(liveWeather) {
+  if (!liveWeather || typeof liveWeather !== 'object') {
+    return { weatherKey: 'clear', tempInput: '' };
+  }
+  const inferred = inferWeatherKey(
+    liveWeather.condition || liveWeather.label || liveWeather.weather_summary || liveWeather.summary
+  );
+  const weatherKey = inferred || 'clear';
+  let rawTemp =
+    liveWeather.tempCurrent ??
+    liveWeather.temp_c ??
+    liveWeather.tempAvg ??
+    liveWeather.feelsLikeTemp;
+  if (rawTemp === undefined || rawTemp === null || rawTemp === '') {
+    const tMax = Number(liveWeather.tempMax);
+    const tMin = Number(liveWeather.tempMin);
+    if (Number.isFinite(tMax) && Number.isFinite(tMin)) {
+      rawTemp = (tMax + tMin) / 2;
+    } else if (Number.isFinite(tMax)) {
+      rawTemp = tMax;
+    }
+  }
+  const tempInput =
+    rawTemp !== undefined && rawTemp !== null && rawTemp !== '' && Number.isFinite(Number(rawTemp))
+      ? String(Math.round(Number(rawTemp)))
+      : '';
+  return { weatherKey, tempInput };
+}
 
 export function parseIsoDateLocal(dateStr) {
   const match = String(dateStr || '').match(/^(\d{4})-(\d{2})-(\d{2})$/);

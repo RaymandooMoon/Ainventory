@@ -27,6 +27,7 @@ export interface GarmentStepperInput {
   hasCareLabel?: boolean;
   hasOfficialSync?: boolean;
   currentFormStep?: number;
+  requireBackPhoto?: boolean;
   lang?: 'ko' | 'en' | string;
 }
 
@@ -107,49 +108,82 @@ export function buildGarmentRegistrationStepperState(
   const isEn = input.lang === 'en';
   const hasFront = Boolean(input.hasFront);
   const hasBack = Boolean(input.hasBack);
+  const requireBack = Boolean(input.requireBackPhoto);
   const hasLabel = Boolean(input.hasNeckTag || input.hasCareLabel);
   const hasOfficialSync = Boolean(input.hasOfficialSync);
   const currentStep = Number(input.currentFormStep || 0);
 
-  const requiredCapturedCount = (hasFront ? 1 : 0) + (hasBack ? 1 : 0);
-  const requiredTotalCount = 2;
-  const canSave = hasFront && hasBack;
+  const requiredCapturedCount = requireBack
+    ? (hasFront ? 1 : 0) + (hasBack ? 1 : 0)
+    : hasFront
+      ? 1
+      : 0;
+  const requiredTotalCount = requireBack ? 2 : 1;
+  const canSave = requireBack ? hasFront && hasBack : hasFront;
 
   let progressPct = 0;
-  if (hasFront) progressPct += 35;
-  if (hasBack) progressPct += 35;
-  if (hasLabel || hasOfficialSync) progressPct += 15;
-  if (canSave && currentStep >= 1) {
-    progressPct = Math.min(100, progressPct + (currentStep >= 3 ? 15 : 10));
-  }
-  if (canSave && currentStep >= 3 && (hasLabel || hasOfficialSync)) {
-    progressPct = 100;
+  if (requireBack) {
+    if (hasFront) progressPct += 35;
+    if (hasBack) progressPct += 35;
+    if (hasLabel || hasOfficialSync) progressPct += 15;
+    if (canSave && currentStep >= 1) {
+      progressPct = Math.min(100, progressPct + (currentStep >= 3 ? 15 : 10));
+    }
+    if (canSave && currentStep >= 3 && (hasLabel || hasOfficialSync)) {
+      progressPct = 100;
+    }
+  } else {
+    if (hasFront) progressPct += 65;
+    if (hasBack) progressPct += 15;
+    if (hasLabel || hasOfficialSync) progressPct += 10;
+    if (canSave && currentStep >= 1) {
+      progressPct = Math.min(100, progressPct + (currentStep >= 3 ? 15 : 10));
+    }
+    if (canSave && currentStep >= 3) {
+      progressPct = 100;
+    }
   }
 
   let missingRequirementText: string;
-  if (!hasFront && !hasBack) {
-    missingRequirementText = isEn
-      ? 'Capture 1 front + 1 back photo to unlock Save.'
-      : '앞면 1장 + 뒷면 1장을 모두 촬영해야 저장할 수 있어요.';
+  if (requireBack) {
+    if (!hasFront && !hasBack) {
+      missingRequirementText = isEn
+        ? 'Capture 1 front + 1 back photo to unlock Save.'
+        : '앞면 1장 + 뒷면 1장을 모두 촬영해야 저장할 수 있어요.';
+    } else if (!hasFront) {
+      missingRequirementText = isEn
+        ? '1 front photo is still required before saving.'
+        : '앞면 사진 1장을 추가로 등록해야 저장할 수 있어요.';
+    } else if (!hasBack) {
+      missingRequirementText = isEn
+        ? '1 back photo is still required before saving.'
+        : '뒷면 사진 1장을 추가로 등록해야 저장할 수 있어요.';
+    } else {
+      missingRequirementText = isEn
+        ? 'Front + back required photos complete · Ready to save'
+        : '필수 앞·뒷면 2장 촬영 완료 · 저장 가능';
+    }
   } else if (!hasFront) {
     missingRequirementText = isEn
-      ? '1 front photo is still required before saving.'
-      : '앞면 사진 1장을 추가로 등록해야 저장할 수 있어요.';
+      ? 'Add 1 front photo to save right away (back photo is optional for 360° fit).'
+      : '앞면 사진 1장만 올리면 바로 저장할 수 있어요 (뒷면은 360° 피팅 정확도 선택).';
   } else if (!hasBack) {
     missingRequirementText = isEn
-      ? '1 back photo is still required before saving.'
-      : '뒷면 사진 1장을 추가로 등록해야 저장할 수 있어요.';
+      ? 'Front photo ready · Save now or add an optional back photo for 360° fit.'
+      : '앞면 사진 준비 완료 · 바로 저장하거나 뒷면 사진을 추가해 360° 피팅 정확도를 높여 보세요.';
   } else {
     missingRequirementText = isEn
-      ? 'Front + back required photos complete · Ready to save'
-      : '필수 앞·뒷면 2장 촬영 완료 · 저장 가능';
+      ? 'Front + back photos complete · Ready for 360° try-on & save'
+      : '앞·뒷면 사진 준비 완료 · 360° 피팅 및 저장 가능';
   }
 
   const frontStatus: GarmentStepperStageStatus = hasFront ? 'done' : 'active';
   const backStatus: GarmentStepperStageStatus = hasBack
     ? 'done'
     : hasFront
-      ? 'active'
+      ? requireBack
+        ? 'active'
+        : 'optional_ready'
       : 'pending';
   const labelStatus: GarmentStepperStageStatus =
     hasOfficialSync || hasLabel
@@ -178,7 +212,7 @@ export function buildGarmentRegistrationStepperState(
       index: 2,
       label: isEn ? 'Back Photo' : '뒷면 촬영',
       shortLabel: isEn ? 'Back' : '뒷면',
-      required: true,
+      required: requireBack,
       status: backStatus,
     },
     {

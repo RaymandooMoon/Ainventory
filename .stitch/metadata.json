@@ -4,7 +4,7 @@
   "title": "A inventory UI rev",
   "visibility": "PRIVATE",
   "createTime": "2026-11-16T15:16:01.899610Z",
-  "updateTime": "2026-11-30T02:55:38.774Z",
+  "updateTime": "2026-12-01T01:17:04.258Z",
   "projectType": "TEXT_TO_UI_PRO",
   "origin": "WEB",
   "deviceType": "DESKTOP",
@@ -238,8 +238,8 @@
       "customColor": "#ffffff"
     }
   ],
-  "lastSyncTime": "2026-11-30T02:55:38.774Z",
-  "screenCount": 45,
+  "lastSyncTime": "2026-12-01T01:17:04.258Z",
+  "screenCount": 57,
   "screens": {
     "site-hero-variant-a": {
       "id": "576bdec0e56c4f099df84debd60440c4",
@@ -901,6 +901,270 @@
         "png": ".stitch/designs/cbt-store-check-b.png"
       },
       "syncedAt": "2026-11-30T02:55:38.774Z"
+    },
+    "wave-ui1-batch-upload-a": {
+      "id": "f163345e5ad644b89f0e60602c94bd46",
+      "sourceScreen": "projects/11505180160165595336/screens/f163345e5ad644b89f0e60602c94bd46",
+      "title": "iNVTRY — 옷 여러 벌 한 번에 올리기 (Variant A: Editorial Queue List Sheet)",
+      "screenType": "DESIGN",
+      "deviceType": "MOBILE",
+      "designSystem": "assets/98bc4c44edea4f0898f4a037ca720090",
+      "pair": "ui1-batch-upload",
+      "direction": "A",
+      "screenLabel": "UI-1 · 일괄 의류 등록 큐 A안 (에디토리얼 세로 큐 리스트)",
+      "x": 0,
+      "y": 65431,
+      "width": 780,
+      "height": 1768,
+      "renderWidth": 780,
+      "renderHeight": 1768,
+      "localFiles": {
+        "html": ".stitch/designs/wave_plan/wave-ui1-batch-upload-a.html",
+        "png": ".stitch/designs/wave_plan/wave-ui1-batch-upload-a.png"
+      },
+      "syncedAt": "2026-12-01T01:17:04.258Z"
+    },
+    "wave-ui1-batch-upload-b": {
+      "id": "9e3cb81a8a074cbfa7ae99e67bb85e62",
+      "sourceScreen": "projects/11505180160165595336/screens/9e3cb81a8a074cbfa7ae99e67bb85e62",
+      "title": "iNVTRY — 빠른 일괄 등록 (Variant B: 콤팩트 2열 포토 그리드 시트)",
+      "screenType": "DESIGN",
+      "deviceType": "MOBILE",
+      "designSystem": "assets/98bc4c44edea4f0898f4a037ca720090",
+      "pair": "ui1-batch-upload",
+      "direction": "B",
+      "screenLabel": "UI-1 · 일괄 의류 등록 큐 B안 (컴팩트 2열 썸네일 그리드)",
+      "x": 900,
+      "y": 65431,
+      "width": 2560,
+      "height": 2048,
+      "renderWidth": 2560,
+      "renderHeight": 2048,
+      "localFiles": {
+        "html": ".stitch/designs/wave_plan/wave-ui1-batch-upload-b.html",
+        "png": ".stitch/designs/wave_plan/wave-ui1-batch-upload-b.png"
+      },
+      "syncedAt": "2026-12-01T01:17:04.258Z"
+    },
+    "wave-ui2-stats-savings-a": {
+      "id": "64876467d0634dedb84c9edb4ebc381a",
+      "sourceScreen": "projects/11505180160165595336/screens/64876467d0634dedb84c9edb4ebc381a",
+      "title": "iNVTRY — 통계 (Variant A: 절약 리포트 & 오래 안 입은 옷)",
+      "screenType": "DESIGN",
+      "deviceType": "MOBILE",
+      "designSystem": "assets/98bc4c44edea4f0898f4a037ca720090",
+      "pair": "ui2-stats-savings",
+      "direction": "A",
+      "screenLabel": "UI-2 · 통계 절약 금액 & 잠자는 옷 A안 (상단 KPI 히어로 + 세로 액션 리스트)",
+      "x": 0,
+      "y": 67719,
+      "width": 780,
+      "height": 2098,
+      "renderWidth": 780,
+      "renderHeight": 2098,
+      "localFiles": {
+        "html": ".stitch/designs/wave_plan/wave-ui2-stats-savings-a.html",
+        "png": ".stitch/designs/wave_plan/wave-ui2-stats-savings-a.png"
+      },
+      "syncedAt": "2026-12-01T01:17:04.258Z"
+    },
+    "wave-ui2-stats-savings-b": {
+      "id": "3867fe0e0b17476dbcf847b932fce9f8",
+      "sourceScreen": "projects/11505180160165595336/screens/3867fe0e0b17476dbcf847b932fce9f8",
+      "title": "iNVTRY — 내 옷장 리포트 & 잠자는 옷 깨우기 (통계 탭 Variant B)",
+      "screenType": "DESIGN",
+      "deviceType": "MOBILE",
+      "designSystem": "assets/98bc4c44edea4f0898f4a037ca720090",
+      "pair": "ui2-stats-savings",
+      "direction": "B",
+      "screenLabel": "UI-2 · 통계 절약 금액 & 잠자는 옷 B안 (분할 벤토 KPI + 가로 스와이프 액션 카드)",
+      "x": 900,
+      "y": 67719,
+      "width": 780,
+      "height": 1978,
+      "renderWidth": 780,
+      "renderHeight": 1978,
+      "localFiles": {
+        "html": ".stitch/designs/wave_plan/wave-ui2-stats-savings-b.html",
+        "png": ".stitch/designs/wave_plan/wave-ui2-stats-savings-b.png"
+      },
+      "syncedAt": "2026-12-01T01:17:04.258Z"
+    },
+    "wave-ui3-resale-ootd-a": {
+      "id": "1f7d55cdfa3342288d0f8efad0b3b053",
+      "sourceScreen": "projects/11505180160165595336/screens/1f7d55cdfa3342288d0f8efad0b3b053",
+      "title": "iNVTRY — 판매 · 공유 카드 만들기 (Variant A: 원탭 중고 판매 키트 & OOTD 공유 카드)",
+      "screenType": "DESIGN",
+      "deviceType": "MOBILE",
+      "designSystem": "assets/98bc4c44edea4f0898f4a037ca720090",
+      "pair": "ui3-resale-ootd",
+      "direction": "A",
+      "screenLabel": "UI-3 · 중고 판매 키트 & OOTD 공유 A안 (세그먼트 탭 · 정사각 실측 스펙 카드)",
+      "x": 0,
+      "y": 69937,
+      "width": 2560,
+      "height": 2048,
+      "renderWidth": 2560,
+      "renderHeight": 2048,
+      "localFiles": {
+        "html": ".stitch/designs/wave_plan/wave-ui3-resale-ootd-a.html",
+        "png": ".stitch/designs/wave_plan/wave-ui3-resale-ootd-a.png"
+      },
+      "syncedAt": "2026-12-01T01:17:04.258Z"
+    },
+    "wave-ui3-resale-ootd-b": {
+      "id": "acf9505fdc84413caa3be1122b7935b1",
+      "sourceScreen": "projects/11505180160165595336/screens/acf9505fdc84413caa3be1122b7935b1",
+      "title": "iNVTRY — 공유 스튜디오 (Variant B: Editorial 9:16 OOTD 카드)",
+      "screenType": "DESIGN",
+      "deviceType": "MOBILE",
+      "designSystem": "assets/98bc4c44edea4f0898f4a037ca720090",
+      "pair": "ui3-resale-ootd",
+      "direction": "B",
+      "screenLabel": "UI-3 · 중고 판매 키트 & OOTD 공유 B안 (에디토리얼 9:16 OOTD 스튜디오 · 플랫폼 칩)",
+      "x": 900,
+      "y": 69937,
+      "width": 780,
+      "height": 1768,
+      "renderWidth": 780,
+      "renderHeight": 1768,
+      "localFiles": {
+        "html": ".stitch/designs/wave_plan/wave-ui3-resale-ootd-b.html",
+        "png": ".stitch/designs/wave_plan/wave-ui3-resale-ootd-b.png"
+      },
+      "syncedAt": "2026-12-01T01:17:04.258Z"
+    },
+    "wave-ui4-travel-packing-a": {
+      "id": "681624a2dd3d47b29f32a252f80e5371",
+      "sourceScreen": "projects/11505180160165595336/screens/681624a2dd3d47b29f32a252f80e5371",
+      "title": "iNVTRY — 여행 짐 싸기 & 패킹 체크리스트 (Variant A)",
+      "screenType": "DESIGN",
+      "deviceType": "MOBILE",
+      "designSystem": "assets/98bc4c44edea4f0898f4a037ca720090",
+      "pair": "ui4-travel-packing",
+      "direction": "A",
+      "screenLabel": "UI-4 · 여행 패킹 체크리스트 A안 (일정·날씨 요약 + 코디 체크리스트)",
+      "x": 0,
+      "y": 71945,
+      "width": 2560,
+      "height": 2048,
+      "renderWidth": 2560,
+      "renderHeight": 2048,
+      "localFiles": {
+        "html": ".stitch/designs/wave_plan/wave-ui4-travel-packing-a.html",
+        "png": ".stitch/designs/wave_plan/wave-ui4-travel-packing-a.png"
+      },
+      "syncedAt": "2026-12-01T01:17:04.258Z"
+    },
+    "wave-ui4-travel-packing-b": {
+      "id": "bb0307d17604401a86043474076138aa",
+      "sourceScreen": "projects/11505180160165595336/screens/bb0307d17604401a86043474076138aa",
+      "title": "iNVTRY — 도쿄 여행 짐 목록 (Variant B: 카테고리 아코디언 뷰)",
+      "screenType": "DESIGN",
+      "deviceType": "MOBILE",
+      "designSystem": "assets/98bc4c44edea4f0898f4a037ca720090",
+      "pair": "ui4-travel-packing",
+      "direction": "B",
+      "screenLabel": "UI-4 · 여행 패킹 체크리스트 B안 (카테고리 아코디언 패킹 백 뷰)",
+      "x": 900,
+      "y": 71945,
+      "width": 2560,
+      "height": 2048,
+      "renderWidth": 2560,
+      "renderHeight": 2048,
+      "localFiles": {
+        "html": ".stitch/designs/wave_plan/wave-ui4-travel-packing-b.html",
+        "png": ".stitch/designs/wave_plan/wave-ui4-travel-packing-b.png"
+      },
+      "syncedAt": "2026-12-01T01:17:04.258Z"
+    },
+    "wave-ui5-pro-billing-a": {
+      "id": "57e16cef6d1f43d489096dbc72a50fc9",
+      "sourceScreen": "projects/11505180160165595336/screens/57e16cef6d1f43d489096dbc72a50fc9",
+      "title": "iNVTRY — 멤버십 및 AI 사용량 (Variant A)",
+      "screenType": "DESIGN",
+      "deviceType": "MOBILE",
+      "designSystem": "assets/98bc4c44edea4f0898f4a037ca720090",
+      "pair": "ui5-pro-billing",
+      "direction": "A",
+      "screenLabel": "UI-5 · Pro 구독 & AI 한도 A안 (잔여 한도 바 + Free vs Pro 2열 비교)",
+      "x": 0,
+      "y": 74233,
+      "width": 780,
+      "height": 2028,
+      "renderWidth": 780,
+      "renderHeight": 2028,
+      "localFiles": {
+        "html": ".stitch/designs/wave_plan/wave-ui5-pro-billing-a.html",
+        "png": ".stitch/designs/wave_plan/wave-ui5-pro-billing-a.png"
+      },
+      "syncedAt": "2026-12-01T01:17:04.258Z"
+    },
+    "wave-ui5-pro-billing-b": {
+      "id": "8b4c0f3e2c3a4554b7881039546b5937",
+      "sourceScreen": "projects/11505180160165595336/screens/8b4c0f3e2c3a4554b7881039546b5937",
+      "title": "iNVTRY — Pro 멤버십 시트 (Variant B: 싱글 포커스)",
+      "screenType": "DESIGN",
+      "deviceType": "MOBILE",
+      "designSystem": "assets/98bc4c44edea4f0898f4a037ca720090",
+      "pair": "ui5-pro-billing",
+      "direction": "B",
+      "screenLabel": "UI-5 · Pro 구독 & AI 한도 B안 (원형 잔여 게이지 + 단일 집중 멤버십 카드)",
+      "x": 900,
+      "y": 74233,
+      "width": 780,
+      "height": 1768,
+      "renderWidth": 780,
+      "renderHeight": 1768,
+      "localFiles": {
+        "html": ".stitch/designs/wave_plan/wave-ui5-pro-billing-b.html",
+        "png": ".stitch/designs/wave_plan/wave-ui5-pro-billing-b.png"
+      },
+      "syncedAt": "2026-12-01T01:17:04.258Z"
+    },
+    "wave-ui6-admin-analytics-a": {
+      "id": "6484a60dc0e440b8bf91423bd1aee16a",
+      "sourceScreen": "projects/11505180160165595336/screens/6484a60dc0e440b8bf91423bd1aee16a",
+      "title": "iNVTRY Admin — CBT 지표 · 잔존율 (Variant A: 벤토 대시보드)",
+      "screenType": "DESIGN",
+      "deviceType": "DESKTOP",
+      "designSystem": "assets/98bc4c44edea4f0898f4a037ca720090",
+      "pair": "ui6-admin-analytics",
+      "direction": "A",
+      "screenLabel": "UI-6 · 어드민 CBT 퍼널·코호트 A안 (4 KPI + 전체폭 퍼널·코호트 테이블)",
+      "x": 0,
+      "y": 76241,
+      "width": 2560,
+      "height": 3026,
+      "renderWidth": 2560,
+      "renderHeight": 3026,
+      "localFiles": {
+        "html": ".stitch/designs/wave_plan/wave-ui6-admin-analytics-a.html",
+        "png": ".stitch/designs/wave_plan/wave-ui6-admin-analytics-a.png"
+      },
+      "syncedAt": "2026-12-01T01:17:04.258Z"
+    },
+    "wave-ui6-admin-analytics-b": {
+      "id": "49de2265e6bf4e10bb3a0eaee0b38c9a",
+      "sourceScreen": "projects/11505180160165595336/screens/49de2265e6bf4e10bb3a0eaee0b38c9a",
+      "title": "iNVTRY 관리자 콘솔 — CBT 지표 · 잔존율 (Variant B: 컴팩트 스플릿 운영 대시보드)",
+      "screenType": "DESIGN",
+      "deviceType": "DESKTOP",
+      "designSystem": "assets/98bc4c44edea4f0898f4a037ca720090",
+      "pair": "ui6-admin-analytics",
+      "direction": "B",
+      "screenLabel": "UI-6 · 어드민 CBT 퍼널·코호트 B안 (좌우 2단 분할 운영 콘솔 + 이탈 히트맵)",
+      "x": 1600,
+      "y": 76241,
+      "width": 2560,
+      "height": 2570,
+      "renderWidth": 2560,
+      "renderHeight": 2570,
+      "localFiles": {
+        "html": ".stitch/designs/wave_plan/wave-ui6-admin-analytics-b.html",
+        "png": ".stitch/designs/wave_plan/wave-ui6-admin-analytics-b.png"
+      },
+      "syncedAt": "2026-12-01T01:17:04.258Z"
     }
   },
   "metadata": {

@@ -741,6 +741,20 @@ function buildInitialStudioSlots(garments, preEquippedGarment, preferDemoShowcas
       bottom: preIsNonSwimOnepiece ? null : findFirst('bottom'),
       shoes: findFirst('shoes'),
     };
+    const pairingItems = Array.isArray(preEquippedGarment.__pairingItems)
+      ? preEquippedGarment.__pairingItems
+      : [];
+    for (const pairItem of pairingItems) {
+      if (!pairItem) continue;
+      const resolvedPair =
+        wearableList.find((g) => Number(g.id) === Number(pairItem.id)) || pairItem;
+      if (resolvedPair && isWearableStudioGarment(resolvedPair)) {
+        const pairSlot = mapGarmentToDefaultSubSlot(resolvedPair);
+        if (pairSlot && pairSlot !== targetSlot) {
+          next[pairSlot] = resolvedPair;
+        }
+      }
+    }
     next[targetSlot] = preEquippedGarment;
     return next;
   }
@@ -1321,6 +1335,7 @@ export default function OutfitStudioView({
   const [goldTitleAnimNonce, setGoldTitleAnimNonce] = useState(0);
   const [isGoldTitleWriting, setIsGoldTitleWriting] = useState(false);
   const [savingOutfit, setSavingOutfit] = useState(false);
+  const [loggingWornToday, setLoggingWornToday] = useState(false);
   const [calendarSavedModal, setCalendarSavedModal] = useState(null);
   const hasCustomOutfitTitleRef = useRef(false);
   const outfitTitleRef = useRef('');
@@ -3250,13 +3265,14 @@ export default function OutfitStudioView({
   const handleSaveOutfit = async (e) => {
     e?.preventDefault?.();
     if (!guardUserPermission(user, 'btn:outfits:save')) return;
-    if (equippedItems.length === 0) return;
+    const ownedEquipped = equippedItems.filter((g) => Number(g.id) > 0);
+    if (ownedEquipped.length === 0) return;
     setSavingOutfit(true);
     try {
       const title =
         outfitTitle.trim() ||
         localizeOutfitTitle(activeRecommendation?.title, lang) ||
-        equippedItems
+        ownedEquipped
           .slice(0, 2)
           .map((g) => resolveGarmentDisplayName(g, lang))
           .join(' · ');
@@ -3267,7 +3283,7 @@ export default function OutfitStudioView({
           title,
           occasion: 'Daily',
           season: '봄/가을',
-          item_ids: equippedItems.map((g) => g.id),
+          item_ids: ownedEquipped.map((g) => g.id),
         }),
       });
 
@@ -3284,7 +3300,7 @@ export default function OutfitStudioView({
           closet_owner: activeCloset || 'sample',
           worn_date: targetDate,
           outfit_id: savedOutfitRes?.id ?? null,
-          item_ids: equippedItems.map((g) => g.id),
+          item_ids: ownedEquipped.map((g) => g.id),
           weather_summary: weather?.condition || SHORT_SCENARIO_LABELS[scenarioKey]?.ko || '예보',
           temp_c:
             typeof weather?.avgTemp === 'number' && Number.isFinite(weather.avgTemp)
@@ -3315,6 +3331,56 @@ export default function OutfitStudioView({
       );
     } finally {
       setSavingOutfit(false);
+    }
+  };
+
+  const handleLogWornToday = async () => {
+    if (!guardUserPermission(user, 'btn:calendar:log_wear')) return;
+    const ownedEquipped = equippedItems.filter((g) => Number(g.id) > 0);
+    if (ownedEquipped.length === 0 || loggingWornToday) return;
+    setLoggingWornToday(true);
+    try {
+      const todayKey = getLocalDateKey(new Date());
+      const title =
+        outfitTitle.trim() ||
+        localizeOutfitTitle(activeRecommendation?.title, lang) ||
+        ownedEquipped
+          .slice(0, 2)
+          .map((g) => resolveGarmentDisplayName(g, lang))
+          .join(' · ');
+      await apiFetch('/calendar', {
+        method: 'POST',
+        body: JSON.stringify({
+          closet_owner: activeCloset || 'sample',
+          worn_date: todayKey,
+          outfit_id: null,
+          item_ids: ownedEquipped.map((g) => g.id),
+          weather_summary: weather?.condition || SHORT_SCENARIO_LABELS[scenarioKey]?.ko || '맑음',
+          temp_c:
+            typeof weather?.avgTemp === 'number' && Number.isFinite(weather.avgTemp)
+              ? Math.round(weather.avgTemp)
+              : null,
+          status: 'worn',
+          note: title,
+        }),
+      });
+      markTodayOutfitGenerated();
+      triggerHaptic('medium');
+      onClosetUpdated?.();
+      showToast?.(
+        tx(
+          lang,
+          '오늘 이 코디 착용을 기록했어요. 옷장 통계에 바로 반영됩니다.',
+          'Logged as worn today. Your closet stats are updated.'
+        )
+      );
+    } catch (err) {
+      showToast?.(
+        localizeApiMessage(err?.message, lang) ||
+          tx(lang, '오늘 착용 기록에 실패했어요.', 'Could not log today wear.')
+      );
+    } finally {
+      setLoggingWornToday(false);
     }
   };
 
@@ -4558,6 +4624,8 @@ export default function OutfitStudioView({
               },
               onSave: handleSaveOutfit,
               saving: savingOutfit,
+              onLogWornToday: handleLogWornToday,
+              loggingWornToday,
               canSave: equippedItems.length > 0,
               isGoldTitleWriting,
               goldTitleAnimNonce,

@@ -1,0 +1,439 @@
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import type { AddressInfo } from 'node:net';
+import { after, before, describe, it } from 'node:test';
+
+const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'ainventory-wave1-core-test-'));
+const isolatedDbPath = path.join(tmpDir, 'wave1-core.db');
+process.env.AINVENTORY_DB_PATH = isolatedDbPath;
+process.env.FORCE_SQLJS = '1';
+process.env.NODE_ENV = 'test';
+process.env.ALLOW_DEV_OTP_PREVIEW = 'true';
+
+const [{ default: express }, { createApiRouter }, dbMod, officialAcqMod] = await Promise.all([
+  import('express'),
+  import('../../server/api.js'),
+  import('../../server/db.js'),
+  import('../../server/officialAcquisitionService.js'),
+]);
+
+const TINY_PNG_DATA_URL =
+  'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==';
+
+interface TestUser {
+  id: number;
+  token: string;
+  email: string;
+  displayName: string;
+  defaultCloset: string;
+  wishlistClosetKey: string;
+}
+
+describe('Wave 1 Retention Core Backend (Indexes, Analytics Skip/Passed, Shared Partner Insight, Atomic Calendar PATCH, Official Save Target)', () => {
+  let baseUrl = '';
+  let server: ReturnType<ReturnType<typeof express>['listen']> | null = null;
+  const db = dbMod.default;
+
+  async function registerEmailUser(
+    email: string,
+    displayName: string,
+    password = 'Password123!'
+  ): Promise<TestUser> {
+    const otpRes = await fetch(`${baseUrl}/api/auth/send-verification`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ email }),
+    });
+    assert.equal(otpRes.status, 200);
+    const otpBody = (await otpRes.json()) as {
+      devPreviewCode?: string;
+      devCode?: string;
+      code?: string;
+    };
+    const code = String(otpBody.devPreviewCode || otpBody.devCode || otpBody.code || '');
+    assert.ok(code.length >= 4);
+
+    const regRes = await fetch(`${baseUrl}/api/auth/register-email`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ email, code, password, displayName, gender: 'male' }),
+    });
+    assert.equal(regRes.status, 201);
+    const regBody = (await regRes.json()) as {
+      token: string;
+      user: {
+        id: number;
+        email: string;
+        displayName: string;
+        defaultCloset: string;
+        wishlistClosetKey: string;
+      };
+    };
+    return {
+      id: regBody.user.id,
+      token: regBody.token,
+      email: regBody.user.email,
+      displayName: regBody.user.displayName,
+      defaultCloset: regBody.user.defaultCloset,
+      wishlistClosetKey: regBody.user.wishlistClosetKey,
+    };
+  }
+
+  async function createGarment(
+    token: string,
+    closetOwner: string,
+    name: string,
+    extra: Record<string, unknown> = {}
+  ) {
+    const res = await fetch(`${baseUrl}/api/garments`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${token}`,
+      },
+      body: JSON.stringify({
+        closet_owner: closetOwner,
+        name,
+        category: 'outer',
+        subcategory: 'coat',
+        color_name: '차콜',
+        color_hex: '#2F3136',
+        brand: 'LEMAIRE',
+        price: 320000,
+        image_data: TINY_PNG_DATA_URL,
+        ...extra,
+      }),
+    });
+    return {
+      status: res.status,
+      body: (await res.json()) as { garment?: Record<string, unknown>; error?: string },
+    };
+  }
+
+  before(async () => {
+    await dbMod.initDb();
+    const app = express();
+    app.use(express.json({ limit: '10mb' }));
+    app.use('/api', createApiRouter());
+    await new Promise<void>((resolve) => {
+      server = app.listen(0, '127.0.0.1', () => {
+        const addr = server?.address() as AddressInfo;
+        baseUrl = `http://127.0.0.1:${addr.port}`;
+        resolve();
+      });
+    });
+  });
+
+  after(async () => {
+    if (server) {
+      await new Promise<void>((resolve) => server?.close(() => resolve()));
+    }
+    if (typeof dbMod.closeAndFlushDatabase === 'function') {
+      dbMod.closeAndFlushDatabase();
+    }
+    try {
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    } catch {
+      // Ignore cleanup race
+    }
+  });
+
+  it('creates all 7 Wave 1 core SQLite performance indexes idempotently', async () => {
+    const rows = (await db
+      .prepare("SELECT name FROM sqlite_master WHERE type = 'index'")
+      .all()) as Array<{ name: string }>;
+    const names = new Set(rows.map((r) => r.name));
+
+    const expectedIndexes = [
+      'idx_garments_closet_owner',
+      'idx_outfits_closet_owner',
+      'idx_wear_logs_closet_date',
+      'idx_shopping_checks_closet_decision',
+      'idx_sessions_user_id',
+      'idx_sessions_expires_at',
+      'idx_users_email',
+    ];
+    for (const idxName of expectedIndexes) {
+      assert.ok(names.has(idxName), `Expected index ${idxName} to exist`);
+    }
+  });
+
+  it('counts both skip and passed shopping checks in GET /api/analytics and exposes sleepingGarments', async () => {
+    const user = await registerEmailUser('analytics-wave1@example.com', '절약테스터');
+    await createGarment(user.token, user.defaultCloset, '올리브 울 가디건', {
+      category: 'top',
+      subcategory: 'knit',
+      price: 129000,
+    });
+
+    // Seed two shopping checks: one with 'skip' (StoreQuickCheckModal), one with 'passed' (legacy)
+    await db
+      .prepare(
+        `INSERT INTO shopping_checks (closet_owner, image_url, candidate_name, category, subcategory, color_name, color_hex, price, verdict, decision)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+      )
+      .run(
+        user.defaultCloset,
+        TINY_PNG_DATA_URL,
+        '차콜 울 코트',
+        'outer',
+        'coat',
+        '차콜',
+        '#2F3136',
+        180000,
+        'skip',
+        'skip'
+      );
+    await db
+      .prepare(
+        `INSERT INTO shopping_checks (closet_owner, image_url, candidate_name, category, subcategory, color_name, color_hex, price, verdict, decision)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+      )
+      .run(
+        user.defaultCloset,
+        TINY_PNG_DATA_URL,
+        '블랙 첼시 부츠',
+        'shoes',
+        'boots',
+        '블랙',
+        '#18181B',
+        95000,
+        'skip',
+        'passed'
+      );
+    await db
+      .prepare(
+        `INSERT INTO shopping_checks (closet_owner, image_url, candidate_name, category, subcategory, color_name, color_hex, price, verdict, decision)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+      )
+      .run(
+        user.defaultCloset,
+        TINY_PNG_DATA_URL,
+        '화이트 셔츠',
+        'top',
+        'shirt',
+        '화이트',
+        '#F5F5F5',
+        70000,
+        'buy',
+        'bought'
+      );
+
+    const res = await fetch(
+      `${baseUrl}/api/analytics?closet=${encodeURIComponent(user.defaultCloset)}`,
+      {
+        headers: { Authorization: `Bearer ${user.token}` },
+      }
+    );
+    assert.equal(res.status, 200);
+    const body = (await res.json()) as {
+      passedCount: number;
+      savedMoney: number;
+      sleepingItems: Array<Record<string, unknown>>;
+      sleepingGarments: Array<Record<string, unknown>>;
+    };
+    assert.equal(body.passedCount, 2);
+    assert.equal(body.savedMoney, 275000);
+    assert.ok(Array.isArray(body.sleepingGarments));
+    assert.equal(body.sleepingGarments.length, body.sleepingItems.length);
+  });
+
+  it('atomically edits wear logs via PATCH /api/calendar/:id with accurate wear_count reconciliation', async () => {
+    const user = await registerEmailUser('calendar-patch@example.com', '캘린더테스터');
+    const g1Res = await createGarment(user.token, user.defaultCloset, '네이비 싱글 재킷');
+    const g2Res = await createGarment(user.token, user.defaultCloset, '크림 캐시미어 니트', {
+      category: 'top',
+      subcategory: 'knit',
+    });
+    assert.equal(g1Res.status, 201);
+    assert.equal(g2Res.status, 201);
+    const g1Id = Number(g1Res.body.garment?.id);
+    const g2Id = Number(g2Res.body.garment?.id);
+
+    // Create initial worn entry with g1
+    const createRes = await fetch(`${baseUrl}/api/calendar`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${user.token}`,
+      },
+      body: JSON.stringify({
+        closet_owner: user.defaultCloset,
+        worn_date: '2026-11-28',
+        item_ids: [g1Id],
+        status: 'worn',
+        weather_summary: '맑음',
+        temp_c: 12,
+        note: '초기 메모',
+      }),
+    });
+    assert.equal(createRes.status, 201);
+    const created = (await createRes.json()) as { id: number };
+    const logId = Number(created.id);
+    assert.ok(logId > 0);
+
+    // Atomically PATCH to switch from g1 -> g2, change date, weather, temp, and note
+    const patchRes = await fetch(`${baseUrl}/api/calendar/${logId}`, {
+      method: 'PATCH',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${user.token}`,
+      },
+      body: JSON.stringify({
+        worn_date: '2026-11-29',
+        item_ids: [g2Id],
+        status: 'worn',
+        weather_summary: '흐림',
+        temp_c: 9,
+        note: '원자적 수정 완료',
+      }),
+    });
+    assert.equal(patchRes.status, 200);
+    const patched = (await patchRes.json()) as {
+      log: {
+        id: number;
+        worn_date: string;
+        item_ids: number[];
+        weather_summary: string;
+        temp_c: number;
+        note: string;
+      };
+    };
+    assert.equal(patched.log.id, logId, 'PATCH must preserve existing log ID');
+    assert.equal(patched.log.worn_date, '2026-11-29');
+    assert.deepEqual(patched.log.item_ids, [g2Id]);
+    assert.equal(patched.log.weather_summary, '흐림');
+    assert.equal(patched.log.temp_c, 9);
+    assert.equal(patched.log.note, '원자적 수정 완료');
+
+    // Verify wear_count was decremented on g1 (0) and incremented on g2 (1)
+    const g1Row = (await db.prepare('SELECT wear_count FROM garments WHERE id = ?').get(g1Id)) as {
+      wear_count: number;
+    };
+    const g2Row = (await db
+      .prepare('SELECT wear_count, last_worn_date FROM garments WHERE id = ?')
+      .get(g2Id)) as { wear_count: number; last_worn_date: string | null };
+    assert.equal(Number(g1Row.wear_count), 0);
+    assert.equal(Number(g2Row.wear_count), 1);
+    assert.equal(g2Row.last_worn_date, '2026-11-29');
+  });
+
+  it('produces real Shared Closet partnerInsight for co-members in POST /api/shopping/analyze', async () => {
+    const alice = await registerEmailUser('alice-shared@example.com', '민지');
+    const bob = await registerEmailUser('bob-shared@example.com', '준호');
+
+    // Create shared closet invitation via real /api/closets/invitations route
+    const inviteRes = await fetch(`${baseUrl}/api/closets/invitations`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${alice.token}`,
+      },
+      body: JSON.stringify({
+        closetKey: alice.defaultCloset,
+        mode: 'invite',
+        channel: 'link',
+        inviteeEmail: bob.email,
+        lang: 'ko',
+      }),
+    });
+    assert.equal(inviteRes.status, 201);
+    const inviteBody = (await inviteRes.json()) as { inviteUrl: string };
+    const inviteToken = inviteBody.inviteUrl.split('/invite/')[1] || '';
+    assert.ok(inviteToken.length > 10);
+
+    const acceptRes = await fetch(
+      `${baseUrl}/api/closets/invitations/${encodeURIComponent(inviteToken)}/accept`,
+      {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${bob.token}`,
+        },
+      }
+    );
+    assert.equal(acceptRes.status, 200);
+    const acceptBody = (await acceptRes.json()) as { closet: { closetKey: string; closetType: string } };
+    const sharedKey = String(acceptBody.closet.closetKey);
+    assert.equal(acceptBody.closet.closetType, 'shared');
+
+    // Bob puts a charcoal coat into the shared closet
+    const bobCoat = await createGarment(bob.token, sharedKey, '차콜 울 맥코트', {
+      category: 'outer',
+      subcategory: 'coat',
+      color_name: '차콜',
+      color_hex: '#2F3136',
+      ownership_scope: 'shared',
+    });
+    assert.equal(bobCoat.status, 201);
+
+    // Alice runs shopping/analyze on a similar charcoal coat -> should detect Bob's item in shared closet!
+    const analyzeRes = await fetch(`${baseUrl}/api/shopping/analyze`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${alice.token}`,
+      },
+      body: JSON.stringify({
+        closet_owner: alice.defaultCloset,
+        candidate_name: '차콜 싱글 울 코트',
+        category: 'outer',
+        subcategory: 'coat',
+        color_name: '차콜',
+        color_hex: '#2F3136',
+        price: 290000,
+        image_data: TINY_PNG_DATA_URL,
+      }),
+    });
+    assert.equal(analyzeRes.status, 200);
+    const analyzeBody = (await analyzeRes.json()) as {
+      analysis?: { partnerInsight?: string | null };
+    };
+    assert.ok(
+      analyzeBody.analysis?.partnerInsight &&
+        analyzeBody.analysis.partnerInsight.includes('차콜 울 맥코트'),
+      `Expected partnerInsight referencing co-member coat '차콜 울 맥코트', got: ${analyzeBody.analysis?.partnerInsight}`
+    );
+  });
+
+  it('allows saving official_lookup_token garments directly to owned closet when save_target is closet', async () => {
+    const user = await registerEmailUser('official-closet@example.com', '직접저장테스터');
+    const token = officialAcqMod.issueOfficialSnapshotToken(user.id, {
+      acquisition_type: 'new_online_url',
+      brand: 'COS',
+      official_name: '메리노 울 크루넥 니트',
+      category: 'top',
+      subcategory: 'knit',
+      color_name: '차콜',
+      color_hex: '#36383B',
+      fabric: 'Wool',
+      available_sizes: ['M', 'L'],
+      size_chart: { M: { total_length: 67, chest: 55 } },
+      retail_price_krw: 135000,
+      front_image_data: null,
+      back_image_data: null,
+    });
+
+    const saveRes = await fetch(`${baseUrl}/api/garments`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${user.token}`,
+      },
+      body: JSON.stringify({
+        closet_owner: user.defaultCloset,
+        save_target: 'closet',
+        official_lookup_token: token,
+        size: 'M',
+      }),
+    });
+    assert.equal(saveRes.status, 201);
+    const savedBody = (await saveRes.json()) as { garment: Record<string, unknown> };
+    assert.equal(savedBody.garment.closet_owner, user.defaultCloset);
+    assert.equal(savedBody.garment.is_wishlist, false);
+    assert.equal(savedBody.garment.official_locked, true);
+    assert.equal(savedBody.garment.name, '메리노 울 크루넥 니트');
+  });
+});

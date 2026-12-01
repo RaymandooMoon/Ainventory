@@ -1,5 +1,5 @@
 import { useMemo } from 'react';
-import { Award, Clock } from 'lucide-react';
+import { ArrowRight, Award, Clock, Layers, Tag } from 'lucide-react';
 import { formatKRW } from '../../utils/api.ts';
 import { localizeBrandName, localizeGarmentName, tx } from '../../utils/i18n.ts';
 import { triggerHaptic } from '../../utils/nativeBridge.ts';
@@ -151,33 +151,60 @@ export function MostWornRankingCard({
   );
 }
 
+function estimateDaysUnworn(item) {
+  if (Number.isFinite(Number(item?.daysUnworn)) && Number(item.daysUnworn) > 0) {
+    return Math.round(Number(item.daysUnworn));
+  }
+  const refDate = item?.last_worn_date || item?.created_at;
+  if (!refDate) return null;
+  const parsed = new Date(refDate);
+  if (Number.isNaN(parsed.getTime())) return null;
+  const diffDays = Math.floor((Date.now() - parsed.getTime()) / 86400000);
+  return diffDays > 0 ? diffDays : null;
+}
+
 export function UnwornSleeperCard({
   garments = [],
+  sleepingGarments = [],
   lang = 'ko',
   onSelectGarment,
+  onStyleGarment,
+  onOpenResaleKit,
   bentoIndex = 5,
 }) {
-  const { sleepers, strictlyUnwornCount } = useMemo(() => {
+  const { sleepers, strictlyUnwornCount, estimatedRecoveryKrw } = useMemo(() => {
+    const garmentById = new Map(garments.map((g) => [Number(g.id), g]));
+    const serverMerged = (Array.isArray(sleepingGarments) ? sleepingGarments : [])
+      .map((s) => {
+        const full = garmentById.get(Number(s.id));
+        return full ? { ...full, ...s } : s;
+      })
+      .filter(Boolean);
+
     const strictlyUnworn = garments.filter((g) => (Number(g.wear_count) || 0) === 0);
-    // Sleepers: 0 wears first, then low-rotation items (<= 3 wears), prioritized by higher purchase price
-    const candidates = garments
+    const localFallback = garments
       .filter((g) => (Number(g.wear_count) || 0) <= 3)
       .sort((a, b) => {
         const wearDiff = (Number(a.wear_count) || 0) - (Number(b.wear_count) || 0);
         if (wearDiff !== 0) return wearDiff;
         return (Number(b.price) || 0) - (Number(a.price) || 0);
-      })
-      .slice(0, 5);
+      });
+
+    const merged = serverMerged.length > 0 ? serverMerged : localFallback;
+    const topSleepers = merged.slice(0, 8);
+    const totalPrice = topSleepers.reduce((sum, g) => sum + Math.max(0, Number(g.price) || 0), 0);
 
     return {
-      sleepers: candidates,
+      sleepers: topSleepers,
       strictlyUnwornCount: strictlyUnworn.length,
+      estimatedRecoveryKrw: Math.round((totalPrice * 0.55) / 1000) * 1000,
     };
-  }, [garments]);
+  }, [garments, sleepingGarments]);
 
   return (
     <article
       className="stats-bento-card stats-span-6"
+      data-stats-sleeper-gallery="true"
       style={{ '--bento-idx': bentoIndex }}
     >
       <div className="stats-card-head">
@@ -186,7 +213,7 @@ export function UnwornSleeperCard({
             {tx(lang, '미착용 · 저빈도 큐레이션', 'DORMANT ARCHIVE RADAR')}
           </span>
           <h2 className="stats-card-title">
-            {tx(lang, '잠자는 옷장 아이템', 'Unworn Sleeper Archive')}
+            {tx(lang, '잠자는 옷 깨우기', 'Wake Up Unworn Pieces')}
           </h2>
         </div>
 
@@ -195,9 +222,11 @@ export function UnwornSleeperCard({
           <span>
             {garments.length === 0
               ? tx(lang, '스캔 대기', 'STANDBY')
-              : strictlyUnwornCount > 0
-                ? tx(lang, `미착용 ${strictlyUnwornCount}벌`, `${strictlyUnwornCount} UNWORN`)
-                : tx(lang, '순환 양호', 'LOW SLEEPERS')}
+              : sleepers.length > 0
+                ? tx(lang, `45일+ · ${sleepers.length}벌`, `45d+ · ${sleepers.length}`)
+                : strictlyUnwornCount > 0
+                  ? tx(lang, `미착용 ${strictlyUnwornCount}벌`, `${strictlyUnwornCount} UNWORN`)
+                  : tx(lang, '순환 양호', 'ACTIVE')}
           </span>
         </span>
       </div>
@@ -210,8 +239,8 @@ export function UnwornSleeperCard({
           <p className="stats-zero-desc">
             {tx(
               lang,
-              '구매 후 오랫동안 입지 않은 아이템이나 착용 빈도가 낮은 의류를 자동 감지하여 다음 코디에 우선 추천합니다.',
-              'Automatically surfaces unworn or low-rotation investment pieces so you can style them into upcoming looks.'
+              '구매 후 오랫동안 입지 않은 아이템이나 착용 빈도가 낮은 의류를 자동 감지하여 오늘의 코디나 중고 정리로 바로 연결해 드려요.',
+              'Automatically surfaces unworn or low-rotation pieces so you can style them today or prepare a resale listing.'
             )}
           </p>
         </div>
@@ -223,68 +252,119 @@ export function UnwornSleeperCard({
           <p className="stats-zero-desc">
             {tx(
               lang,
-              '보유 중인 모든 의류가 4회 이상 고르게 착용되고 있습니다. 이상적인 캡슐 옷장 밸런스입니다.',
-              'Every garment in your closet has 4+ wears. Your capsule wardrobe is operating at peak efficiency.'
+              '보유 중인 모든 의류가 고르게 착용되고 있어요. 이상적인 캡슐 옷장 밸런스입니다.',
+              'Every garment in your closet is getting steady rotation.'
             )}
           </p>
         </div>
       ) : (
-        <div className="stats-rank-list">
-          {sleepers.map((item, idx) => {
-            const wears = Number(item.wear_count) || 0;
-            // Progress toward target 10-wear milestone
-            const milestonePct = Math.max(6, Math.min(100, Math.round((wears / 10) * 100)));
-            const price = Number(item.price) || 0;
-            const displayName = localizeGarmentName(item.name, lang);
-            const displayBrand = localizeBrandName(item.brand, lang);
+        <>
+          <div className="stats-sleeper-rail" role="list" aria-label={tx(lang, '잠자는 옷 목록', 'Unworn pieces')}>
+            {sleepers.map((item) => {
+              const wears = Number(item.wear_count) || 0;
+              const price = Number(item.price) || 0;
+              const days = estimateDaysUnworn(item);
+              const displayName = localizeGarmentName(item.name, lang);
+              const catTag = String(item.category || 'ITEM').toUpperCase();
 
-            return (
+              return (
+                <div
+                  key={item.id}
+                  role="listitem"
+                  className="stats-sleeper-gallery-card"
+                  data-sleeper-card={item.id}
+                >
+                  <div className="stats-sleeper-card-head">
+                    <span className="stats-sleeper-cat">{catTag}</span>
+                    <span className="stats-sleeper-days-pill">
+                      {days
+                        ? tx(lang, `${days}일 미착용`, `${days}d unworn`)
+                        : wears === 0
+                          ? tx(lang, '미착용', 'Unworn')
+                          : tx(lang, `${wears}회 착용`, `${wears} wears`)}
+                    </span>
+                  </div>
+
+                  <button
+                    type="button"
+                    className="stats-sleeper-media-btn"
+                    onClick={() => {
+                      triggerHaptic('selection');
+                      onSelectGarment?.(item);
+                    }}
+                  >
+                    <GarmentObject25D item={item} alt={displayName} padding="10%" />
+                  </button>
+
+                  <div className="stats-sleeper-info">
+                    <span className="stats-sleeper-name">{displayName}</span>
+                    <span className="stats-sleeper-meta">
+                      {tx(lang, `착용 ${wears}회`, `${wears} wears`)}
+                      {price > 0 ? ` · ${formatKRW(price)}` : ''}
+                    </span>
+                  </div>
+
+                  <div className="stats-sleeper-actions">
+                    <button
+                      type="button"
+                      className="stats-sleeper-btn-primary"
+                      data-sleeper-style-btn={item.id}
+                      onClick={() => {
+                        triggerHaptic('selection');
+                        if (onStyleGarment) onStyleGarment(item);
+                        else onSelectGarment?.(item);
+                      }}
+                    >
+                      <Layers size={13} aria-hidden="true" />
+                      <span>{tx(lang, '오늘 코디하기', 'Style Today')}</span>
+                    </button>
+                    <button
+                      type="button"
+                      className="stats-sleeper-btn-secondary"
+                      data-sleeper-resale-btn={item.id}
+                      onClick={() => {
+                        triggerHaptic('selection');
+                        if (onOpenResaleKit) onOpenResaleKit(item);
+                        else onSelectGarment?.(item);
+                      }}
+                    >
+                      <Tag size={13} aria-hidden="true" />
+                      <span>{tx(lang, '중고 판매 글', 'Resale Listing')}</span>
+                    </button>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+
+          {estimatedRecoveryKrw > 0 && (
+            <div className="stats-recovery-banner" data-stats-recovery-banner="true">
+              <div className="stats-recovery-left">
+                <span className="stats-recovery-label">
+                  {tx(lang, '방치 의류 회수 예상액', 'Estimated Resale Value')}
+                </span>
+                <strong className="stats-recovery-val">
+                  {formatKRW(estimatedRecoveryKrw)}
+                </strong>
+              </div>
               <button
-                key={item.id}
                 type="button"
-                className="stats-rank-row"
+                className="stats-recovery-cta"
                 onClick={() => {
                   triggerHaptic('selection');
-                  onSelectGarment?.(item);
+                  const first = sleepers[0];
+                  if (first) {
+                    if (onOpenResaleKit) onOpenResaleKit(first);
+                    else onSelectGarment?.(first);
+                  }
                 }}
               >
-                <span className="stats-rank-idx">
-                  {String(idx + 1).padStart(2, '0')}
-                </span>
-
-                <div className="stats-rank-thumb">
-                  <GarmentObject25D item={item} alt={displayName} padding="11%" />
-                </div>
-
-                <div className="stats-rank-info">
-                  <div className="stats-rank-name-line">
-                    <span className="stats-rank-name">{displayName}</span>
-                    {displayBrand && (
-                      <span className="stats-rank-brand">· {displayBrand}</span>
-                    )}
-                  </div>
-                  <div className="stats-rank-progress-track">
-                    <div
-                      className="stats-rank-progress-fill is-muted"
-                      style={{ width: `${milestonePct}%` }}
-                    />
-                  </div>
-                </div>
-
-                <div className="stats-rank-metrics">
-                  <strong className="stats-rank-primary-val">
-                    {wears === 0
-                      ? tx(lang, '미착용', 'Unworn')
-                      : tx(lang, `${wears}회 착용`, `${wears} wears`)}
-                  </strong>
-                  <span className="stats-rank-sub-val">
-                    {price > 0 ? formatKRW(price) : tx(lang, '코디 추천 대상', 'Ready to style')}
-                  </span>
-                </div>
+                <span>{tx(lang, '정리 살펴보기', 'Review')}</span>
+                <ArrowRight size={13} aria-hidden="true" />
               </button>
-            );
-          })}
-        </div>
+            </div>
+          )}
+        </>
       )}
     </article>
   );

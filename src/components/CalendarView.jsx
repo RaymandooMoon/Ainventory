@@ -96,6 +96,7 @@ export default function CalendarView({
   const [selectedDate, setSelectedDate] = useState(todayStr);
   const [drawerEntryId, setDrawerEntryId] = useState(null);
   const [drawerOpen, setDrawerOpen] = useState(false);
+  const [liveWeather, setLiveWeather] = useState(null);
   const [economyState, setEconomyState] = useState(() => loadStoredEconomyState());
 
   const reloadSeqRef = useRef(0);
@@ -163,23 +164,26 @@ export default function CalendarView({
 
   const fetchCalendarData = useCallback(async () => {
     const q = encodeURIComponent(activeCloset || 'sample');
-    const [calRes, outRes] = await Promise.all([
+    const [calRes, outRes, weatherRes] = await Promise.all([
       apiFetch(`/calendar?closet=${q}`),
       apiFetch(`/outfits?closet=${q}`),
+      apiFetch(`/weather/recommendations?closet=${q}&day_target=today`).catch(() => null),
     ]);
     return {
       nextLogs: calRes.logs || [],
       nextOutfits: outRes.outfits || [],
+      nextWeather: weatherRes?.weather || null,
     };
   }, [activeCloset]);
 
   const reloadCalendar = useCallback(async () => {
     const seq = ++reloadSeqRef.current;
     try {
-      const { nextLogs, nextOutfits } = await fetchCalendarData();
+      const { nextLogs, nextOutfits, nextWeather } = await fetchCalendarData();
       if (seq === reloadSeqRef.current) {
         setLogs(nextLogs);
         setOutfits(nextOutfits);
+        if (nextWeather) setLiveWeather(nextWeather);
       }
       return nextLogs;
     } catch (err) {
@@ -202,10 +206,11 @@ export default function CalendarView({
     const seq = ++reloadSeqRef.current;
     (async () => {
       try {
-        const { nextLogs, nextOutfits } = await fetchCalendarData();
+        const { nextLogs, nextOutfits, nextWeather } = await fetchCalendarData();
         if (cancelled || seq !== reloadSeqRef.current) return;
         setLogs(nextLogs);
         setOutfits(nextOutfits);
+        if (nextWeather) setLiveWeather(nextWeather);
       } catch (err) {
         if (!cancelled && seq === reloadSeqRef.current) {
           showToast?.(
@@ -275,42 +280,18 @@ export default function CalendarView({
           : garments.slice(0, 2).map((g) => Number(g.id));
 
       if (existingEntry) {
-        const prevIds = Array.isArray(existingEntry.item_ids)
-          ? existingEntry.item_ids.map(Number)
-          : [];
-        const sameItems =
-          prevIds.length === fallbackItemIds.length &&
-          prevIds.every((val, i) => val === Number(fallbackItemIds[i]));
-        const sameMeta =
-          String(existingEntry.worn_date || '') === String(worn_date) &&
-          Number(existingEntry.outfit_id || 0) === Number(outfit_id || 0) &&
-          String(existingEntry.note || '').trim() === String(note || '').trim() &&
-          String(existingEntry.weather_summary || '').trim() ===
-            String(weather_summary || '').trim() &&
-          (existingEntry.temp_c ?? null) === (temp_c ?? null) &&
-          sameItems;
-
-        if (sameMeta && existingEntry.status !== status) {
-          await apiFetch(`/calendar/${existingEntry.id}`, {
-            method: 'PATCH',
-            body: JSON.stringify({ status }),
-          });
-        } else {
-          await apiFetch(`/calendar/${existingEntry.id}`, { method: 'DELETE' });
-          await apiFetch('/calendar', {
-            method: 'POST',
-            body: JSON.stringify({
-              closet_owner: activeCloset || 'sample',
-              worn_date,
-              outfit_id,
-              item_ids: fallbackItemIds,
-              status,
-              weather_summary,
-              temp_c,
-              note,
-            }),
-          });
-        }
+        await apiFetch(`/calendar/${existingEntry.id}`, {
+          method: 'PATCH',
+          body: JSON.stringify({
+            worn_date,
+            outfit_id,
+            item_ids: fallbackItemIds,
+            status,
+            weather_summary,
+            temp_c,
+            note,
+          }),
+        });
       } else {
         await apiFetch('/calendar', {
           method: 'POST',
@@ -550,6 +531,7 @@ export default function CalendarView({
         outfits={outfits}
         garments={garments}
         garmentMap={garmentMap}
+        liveWeather={liveWeather}
         lang={lang}
         saving={saving}
         onSaveEntry={handleSaveDrawerEntry}

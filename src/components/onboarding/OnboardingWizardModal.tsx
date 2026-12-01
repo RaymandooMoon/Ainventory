@@ -1218,6 +1218,94 @@ export default function OnboardingWizardModal({
               <span className="ob-badge-mono">READY</span>
             </div>
 
+            {/* Live Starter Capsule Look Preview Stage */}
+            <div
+              className="ob-summary-card"
+              data-onboarding-live-preview="true"
+              style={{ gap: 12 }}
+            >
+              <div
+                style={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                  gap: 8,
+                }}
+              >
+                <span style={{ fontSize: '0.78rem', fontWeight: 720, letterSpacing: '0.04em' }}>
+                  {tx(lang, '첫 스타터 코디 미리보기', 'LIVE STARTER LOOK PREVIEW')}
+                </span>
+                <span className="ob-badge-mono" style={{ fontSize: '0.68rem' }}>
+                  {isEn ? starterStyleMeta.en : starterStyleMeta.ko}
+                </span>
+              </div>
+              <div
+                style={{
+                  display: 'grid',
+                  gridTemplateColumns: 'repeat(4, minmax(0, 1fr))',
+                  gap: 8,
+                }}
+              >
+                {starterCapsulePreview.slice(0, 4).map((piece, idx) => (
+                  <div
+                    key={`${starterStyle}-${piece.key || idx}`}
+                    data-onboarding-preview-piece={idx}
+                    style={{
+                      borderRadius: 14,
+                      background: 'rgba(128, 128, 128, 0.08)',
+                      border: '1px solid rgba(128, 128, 128, 0.14)',
+                      padding: 8,
+                      display: 'flex',
+                      flexDirection: 'column',
+                      alignItems: 'center',
+                      gap: 5,
+                      textAlign: 'center',
+                    }}
+                  >
+                    <div
+                      style={{
+                        width: '100%',
+                        aspectRatio: '1 / 1',
+                        borderRadius: 10,
+                        background: 'rgba(255,255,255,0.75)',
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                        overflow: 'hidden',
+                        padding: 4,
+                      }}
+                    >
+                      <img
+                        src={withPublicBaseUrl(piece.image_url)}
+                        alt={isEn ? piece.name_en || piece.name : piece.name}
+                        style={{ width: '100%', height: '100%', objectFit: 'contain' }}
+                      />
+                    </div>
+                    <span
+                      style={{
+                        fontSize: '0.68rem',
+                        fontWeight: 650,
+                        lineHeight: 1.2,
+                        whiteSpace: 'nowrap',
+                        overflow: 'hidden',
+                        textOverflow: 'ellipsis',
+                        maxWidth: '100%',
+                      }}
+                    >
+                      {formatStarterSlotLabel(piece.category, lang)}
+                    </span>
+                  </div>
+                ))}
+              </div>
+              <div className="ob-micro-hint" style={{ textAlign: 'center' }}>
+                {tx(
+                  lang,
+                  `체형(${heightCm}cm · ${weightKg}kg)과 ${isEn ? seasonMeta.labelEn : seasonMeta.labelKo} 톤을 반영해 스튜디오에서 바로 피팅됩니다.`,
+                  `Synced to your ${heightCm}cm · ${weightKg}kg build and ${seasonMeta.labelEn} palette in Studio.`
+                )}
+              </div>
+            </div>
+
             <div className="ob-summary-card">
               <div className="ob-summary-row">
                 <span className="ob-micro-hint">{tx(lang, '인바디 체형', 'InBody Type')}</span>

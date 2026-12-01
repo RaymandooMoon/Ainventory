@@ -27,7 +27,9 @@ import { pushBackHandler, triggerHaptic } from '../../utils/nativeBridge.ts';
 import GarmentObject25D from '../GarmentObject25D.jsx';
 import { StackedGarmentPreview } from './CalendarLookbookGrid.jsx';
 import {
+  inferWeatherKey,
   parseIsoDateLocal,
+  resolveDefaultWeatherFields,
   resolveEntryItems,
   shiftIsoDate,
 } from './calendarHelpers.js';
@@ -42,17 +44,6 @@ const WEATHER_PRESETS = [
 
 const DOW_FULL_EN = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
 const DOW_FULL_KO = ['일요일', '월요일', '화요일', '수요일', '목요일', '금요일', '토요일'];
-
-function inferWeatherKey(rawSummary) {
-  const s = String(rawSummary || '').trim().toLowerCase();
-  if (!s) return '';
-  if (/비|소나기|rain|shower|drizzle/.test(s)) return 'rain';
-  if (/눈|snow|sleet/.test(s)) return 'snow';
-  if (/구름\s*조금|구름조금|partly/.test(s)) return 'partly';
-  if (/흐림|구름|안개|cloud|overcast|fog/.test(s)) return 'cloudy';
-  if (/맑음|쾌청|clear|sun/.test(s)) return 'clear';
-  return '';
-}
 
 function getCategoryDisplayLabel(rawCategory, lang = 'ko') {
   const key = normalizeWardrobeCategoryKey(rawCategory);
@@ -79,6 +70,7 @@ function buildInitialDrawerState({
   garmentMap,
   lang,
   todayStr,
+  liveWeather,
 }) {
   let targetEntry = null;
   if (initialEntryId !== null && initialEntryId !== undefined) {
@@ -108,13 +100,14 @@ function buildInitialDrawerState({
     };
   }
 
+  const defaultWeather = resolveDefaultWeatherFields(liveWeather);
   const defaultOutfit = outfits[0] || null;
   if (defaultOutfit) {
     return {
       activeEntryKey: 'new',
       status: selectedDate > todayStr ? 'planned' : 'worn',
-      weatherKey: 'clear',
-      tempInput: '',
+      weatherKey: defaultWeather.weatherKey,
+      tempInput: defaultWeather.tempInput,
       noteInput: '',
       selectedOutfitId: String(defaultOutfit.id),
       selectedItemIds: Array.isArray(defaultOutfit.item_ids)
@@ -127,8 +120,8 @@ function buildInitialDrawerState({
   return {
     activeEntryKey: 'new',
     status: selectedDate > todayStr ? 'planned' : 'worn',
-    weatherKey: 'clear',
-    tempInput: '',
+    weatherKey: defaultWeather.weatherKey,
+    tempInput: defaultWeather.tempInput,
     noteInput: '',
     selectedOutfitId: '',
     selectedItemIds: garments.slice(0, 2).map((g) => Number(g.id)),
@@ -147,6 +140,7 @@ function SlideOverDrawerSession({
   outfits,
   garments,
   garmentMap,
+  liveWeather,
   lang,
   saving,
   onSaveEntry,
@@ -163,8 +157,19 @@ function SlideOverDrawerSession({
         garmentMap,
         lang,
         todayStr,
+        liveWeather,
       }),
-    [selectedDate, initialEntryId, dateEntries, outfits, garments, garmentMap, lang, todayStr]
+    [
+      selectedDate,
+      initialEntryId,
+      dateEntries,
+      outfits,
+      garments,
+      garmentMap,
+      lang,
+      todayStr,
+      liveWeather,
+    ]
   );
 
   const [activeEntryKey, setActiveEntryKey] = useState(initialState.activeEntryKey);
@@ -200,10 +205,11 @@ function SlideOverDrawerSession({
 
   const selectNewTab = () => {
     triggerHaptic('selection');
+    const defaultWeather = resolveDefaultWeatherFields(liveWeather);
     setActiveEntryKey('new');
     setStatus(selectedDate > todayStr ? 'planned' : 'worn');
-    setWeatherKey('clear');
-    setTempInput('');
+    setWeatherKey(defaultWeather.weatherKey);
+    setTempInput(defaultWeather.tempInput);
     setNoteInput('');
     const defaultOutfit = outfits[0] || null;
     if (defaultOutfit) {
@@ -672,6 +678,7 @@ export default function CalendarSlideOverDrawer({
   outfits = [],
   garments = [],
   garmentMap,
+  liveWeather = null,
   lang = 'ko',
   saving = false,
   onSaveEntry,
@@ -788,6 +795,7 @@ export default function CalendarSlideOverDrawer({
         outfits={outfits}
         garments={garments}
         garmentMap={garmentMap}
+        liveWeather={liveWeather}
         lang={lang}
         saving={saving}
         onSaveEntry={onSaveEntry}

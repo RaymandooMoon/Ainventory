@@ -5526,11 +5526,13 @@ export function createApiRouter(options = {}) {
       }
     }
 
-    // New official acquisitions always route to the user's private wishlist closet ('사고 싶은 옷')
+    const explicitSaveTarget = String(req.body?.save_target || '').trim().toLowerCase();
+    // New official acquisitions default to the user's private wishlist closet ('사고 싶은 옷'),
+    // unless the user explicitly selects save_target='closet' to save directly to their owned closet.
     const requestedClosetTarget =
-      officialAuthData && req.userClosetAuth?.wishlistCloset
+      officialAuthData && explicitSaveTarget !== 'closet' && req.userClosetAuth?.wishlistCloset
         ? req.userClosetAuth.wishlistCloset
-        : closet_owner;
+        : closet_owner || req.userClosetAuth?.personalCloset || 'sample';
 
     const authz = resolveAuthorizedClosets(req, requestedClosetTarget, { mode: 'write' });
     if (!authz.ok) {
@@ -6080,13 +6082,66 @@ export function createApiRouter(options = {}) {
       await db.prepare('SELECT * FROM garments WHERE closet_owner = ?').all(closetOwner)
     ).map(parseGarmentRow);
 
-    // Only compare partner closet when inside the husband/wife couple closets
+    // Compare partner closet: demo husband/wife fallback OR real shared-closet co-members
     let partnerItems = [];
     if (closetOwner === 'husband' || closetOwner === 'wife') {
       const partnerClosetKey = closetOwner === 'husband' ? 'wife' : 'husband';
       partnerItems = (
         await db.prepare('SELECT * FROM garments WHERE closet_owner = ?').all(partnerClosetKey)
       ).map(parseGarmentRow);
+    } else if (req.user?.id) {
+      const callerUid = Number(req.user.id);
+      const partnerGarmentMap = new Map();
+
+      // 1) Inside a shared closet, items owned by co-members count as partner items
+      for (const item of closetItems) {
+        if (
+          item.owner_user_id !== null &&
+          item.owner_user_id !== undefined &&
+          Number(item.owner_user_id) > 0 &&
+          Number(item.owner_user_id) !== callerUid
+        ) {
+          partnerGarmentMap.set(Number(item.id), item);
+        }
+      }
+
+      // 2) Also check co-members' personal/shared closets linked via shared closet_members
+      try {
+        const partnerUserRows = await db
+          .prepare(`
+            SELECT DISTINCT cm2.user_id, u.default_closet
+            FROM closet_members cm1
+            JOIN closets c ON c.id = cm1.closet_id AND c.closet_type = 'shared'
+            JOIN closet_members cm2 ON cm2.closet_id = cm1.closet_id AND cm2.user_id != cm1.user_id
+            JOIN users u ON u.id = cm2.user_id
+            WHERE cm1.user_id = ?
+          `)
+          .all(callerUid);
+
+        const partnerClosetKeys = Array.from(
+          new Set(
+            partnerUserRows
+              .map((r) => String(r.default_closet || '').trim())
+              .filter((k) => k && k !== closetOwner && !isWishlistClosetKey(k))
+          )
+        );
+        if (partnerClosetKeys.length > 0) {
+          const pIn = buildClosetInClause(partnerClosetKeys, 'closet_owner');
+          const pRows = await db
+            .prepare(`SELECT * FROM garments WHERE ${pIn.clause}`)
+            .all(...pIn.params);
+          for (const row of pRows) {
+            const parsed = parseGarmentRow(row);
+            if (!partnerGarmentMap.has(Number(parsed.id))) {
+              partnerGarmentMap.set(Number(parsed.id), parsed);
+            }
+          }
+        }
+      } catch {
+        // Non-fatal if shared closet tables are unavailable in minimal DB setups
+      }
+
+      partnerItems = Array.from(partnerGarmentMap.values());
     }
 
     const analysis = analyzeShoppingCandidate(
@@ -6651,26 +6706,85 @@ export function createApiRouter(options = {}) {
       return res.status(403).json({ error: '다른 사용자의 일정 기록은 수정할 수 없습니다.' });
     }
 
-    const nextStatus = req.body?.status === 'planned' ? 'planned' : 'worn';
+    const body = req.body || {};
+    const nextStatus =
+      body.status === 'planned' || body.status === 'worn' ? body.status : existing.status || 'worn';
+    const nextDate =
+      body.worn_date !== undefined && /^\d{4}-\d{2}-\d{2}$/.test(String(body.worn_date))
+        ? String(body.worn_date)
+        : existing.worn_date;
+    const nextWeather =
+      body.weather_summary !== undefined
+        ? String(body.weather_summary || '').slice(0, 120)
+        : existing.weather_summary || '';
+    const nextTemp =
+      body.temp_c !== undefined
+        ? body.temp_c !== null && body.temp_c !== ''
+          ? Number(body.temp_c)
+          : null
+        : existing.temp_c;
+    const nextNote =
+      body.note !== undefined ? String(body.note || '').trim().slice(0, 500) : existing.note || '';
 
-    await db.transaction(async () => {
-      if (existing.status === 'planned' && nextStatus === 'worn') {
-        const ids = safeParseJsonArray(existing.item_ids, [])
-          .map(Number)
-          .filter((n) => Number.isFinite(n) && n > 0);
-        const updateGarment = db.prepare(`
-          UPDATE garments
-          SET wear_count = wear_count + 1,
-              last_worn_date = CASE
-                WHEN last_worn_date IS NULL OR last_worn_date < ? THEN ?
-                ELSE last_worn_date
-              END
-          WHERE id = ? AND closet_owner = ?
-        `);
-        for (const gid of ids) {
-          await updateGarment.run(existing.worn_date, existing.worn_date, gid, existing.closet_owner);
+    let nextOutfitId = existing.outfit_id ? Number(existing.outfit_id) : null;
+    if (body.outfit_id !== undefined) {
+      if (body.outfit_id === null || body.outfit_id === '') {
+        nextOutfitId = null;
+      } else {
+        const outfitRow = await db.prepare('SELECT * FROM outfits WHERE id = ?').get(Number(body.outfit_id));
+        if (!outfitRow) return res.status(404).json({ error: '선택한 코디를 찾을 수 없습니다.' });
+        if (!canWriteClosetOwner(req, outfitRow.closet_owner)) {
+          return res.status(403).json({ error: '다른 사용자의 코디는 연결할 수 없습니다.' });
         }
-        if (existing.outfit_id) {
+        nextOutfitId = Number(body.outfit_id);
+      }
+    }
+
+    const prevItemIds = safeParseJsonArray(existing.item_ids, [])
+      .map(Number)
+      .filter((n) => Number.isFinite(n) && n > 0);
+    let nextItemIds = prevItemIds;
+    if (Array.isArray(body.item_ids)) {
+      const candidateIds = body.item_ids.map(Number).filter((n) => Number.isFinite(n) && n > 0);
+      if (candidateIds.length > 0) {
+        const allowedRealClosets = Array.from(
+          new Set([existing.closet_owner, ...(req.userClosetAuth?.realClosets || [])])
+        ).filter((c) => !isWishlistClosetKey(c));
+        const realInSpec = buildClosetInClause(allowedRealClosets, 'closet_owner');
+        const ownedRows = await db
+          .prepare(`SELECT id FROM garments WHERE ${realInSpec.clause}`)
+          .all(...realInSpec.params);
+        const ownedGarments = new Set(ownedRows.map((r) => Number(r.id)));
+        nextItemIds = candidateIds.filter((gid) => ownedGarments.has(gid));
+      } else {
+        nextItemIds = [];
+      }
+    }
+
+    const updatedLog = await db.transaction(async () => {
+      const incGarment = db.prepare(`
+        UPDATE garments
+        SET wear_count = wear_count + 1,
+            last_worn_date = CASE
+              WHEN last_worn_date IS NULL OR last_worn_date < ? THEN ?
+              ELSE last_worn_date
+            END
+        WHERE id = ? AND closet_owner = ?
+      `);
+      const decGarment = db.prepare(`
+        UPDATE garments
+        SET wear_count = CASE WHEN wear_count > 0 THEN wear_count - 1 ELSE 0 END
+        WHERE id = ? AND closet_owner = ?
+      `);
+
+      const wasWorn = existing.status === 'worn';
+      const willBeWorn = nextStatus === 'worn';
+
+      if (!wasWorn && willBeWorn) {
+        for (const gid of nextItemIds) {
+          await incGarment.run(nextDate, nextDate, gid, existing.closet_owner);
+        }
+        if (nextOutfitId) {
           await db
             .prepare(`
               UPDATE outfits
@@ -6681,18 +6795,72 @@ export function createApiRouter(options = {}) {
                   END
               WHERE id = ? AND closet_owner = ?
             `)
-            .run(
-              existing.worn_date,
-              existing.worn_date,
-              Number(existing.outfit_id),
-              existing.closet_owner
-            );
+            .run(nextDate, nextDate, nextOutfitId, existing.closet_owner);
+        }
+      } else if (wasWorn && !willBeWorn) {
+        for (const gid of prevItemIds) {
+          await decGarment.run(gid, existing.closet_owner);
+        }
+        if (existing.outfit_id) {
+          await db
+            .prepare(`
+              UPDATE outfits
+              SET wear_count = CASE WHEN wear_count > 0 THEN wear_count - 1 ELSE 0 END
+              WHERE id = ? AND closet_owner = ?
+            `)
+            .run(Number(existing.outfit_id), existing.closet_owner);
+        }
+      } else if (wasWorn && willBeWorn) {
+        const prevSet = new Set(prevItemIds);
+        const nextSet = new Set(nextItemIds);
+        for (const gid of nextSet) {
+          if (!prevSet.has(gid)) {
+            await incGarment.run(nextDate, nextDate, gid, existing.closet_owner);
+          }
+        }
+        for (const gid of prevSet) {
+          if (!nextSet.has(gid)) {
+            await decGarment.run(gid, existing.closet_owner);
+          }
         }
       }
-      await db.prepare('UPDATE wear_logs SET status = ? WHERE id = ?').run(nextStatus, id);
+
+      await db
+        .prepare(`
+          UPDATE wear_logs
+          SET worn_date = ?,
+              outfit_id = ?,
+              item_ids = ?,
+              weather_summary = ?,
+              temp_c = ?,
+              note = ?,
+              status = ?
+          WHERE id = ?
+        `)
+        .run(
+          nextDate,
+          nextOutfitId,
+          JSON.stringify(nextItemIds),
+          nextWeather,
+          Number.isFinite(nextTemp) ? nextTemp : null,
+          nextNote,
+          nextStatus,
+          id
+        );
+
+      const rawUpdated = await db.prepare('SELECT * FROM wear_logs WHERE id = ?').get(id);
+      if (!rawUpdated) return null;
+      let parsedItemIds = [];
+      try {
+        const parsed = JSON.parse(rawUpdated.item_ids || '[]');
+        if (Array.isArray(parsed)) parsedItemIds = parsed;
+      } catch {
+        parsedItemIds = [];
+      }
+      return { ...rawUpdated, item_ids: parsedItemIds };
     });
 
-    res.json({ ok: true, status: nextStatus });
+    res.json({ ok: true, id, status: nextStatus, log: updatedLog });
   });
 
   router.delete(
@@ -6909,7 +7077,9 @@ export function createApiRouter(options = {}) {
       .sort((a, b) => b.count - a.count);
 
     const passedChecks = await db
-      .prepare(`SELECT * FROM shopping_checks WHERE ${inSpec.clause} AND decision = 'passed'`)
+      .prepare(
+        `SELECT * FROM shopping_checks WHERE ${inSpec.clause} AND LOWER(TRIM(COALESCE(decision, ''))) IN ('passed', 'skip')`
+      )
       .all(...inSpec.params);
     const savedMoney = passedChecks.reduce((acc, c) => acc + (c.price || 0), 0);
 
@@ -6925,6 +7095,7 @@ export function createApiRouter(options = {}) {
       cpwRanking: cpwRanking.slice(0, 20),
       bestValueItems,
       sleepingItems,
+      sleepingGarments: sleepingItems,
       categoryDist,
       sortedCategories,
       categoryDistribution: sortedCategories,
