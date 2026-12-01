@@ -13,9 +13,9 @@ export async function ensureScaleGuardTables(db) {
   await db.exec(`
     CREATE TABLE IF NOT EXISTS rate_limit_buckets (
       bucket_key TEXT PRIMARY KEY,
-      window_start_ms INTEGER NOT NULL,
+      window_start_ms BIGINT NOT NULL,
       count INTEGER NOT NULL DEFAULT 1,
-      expires_at_ms INTEGER NOT NULL
+      expires_at_ms BIGINT NOT NULL
     )
   `);
 
@@ -28,7 +28,7 @@ export async function ensureScaleGuardTables(db) {
     CREATE TABLE IF NOT EXISTS distributed_locks (
       lock_key TEXT PRIMARY KEY,
       owner_id TEXT NOT NULL,
-      expires_at_ms INTEGER NOT NULL
+      expires_at_ms BIGINT NOT NULL
     )
   `);
 

@@ -35,6 +35,8 @@
     "megascans:init": "python3 scripts/sync-megascans.py --init-inbox",
     "megascans:sync": "python3 scripts/sync-megascans.py",
     "megascans:check": "python3 scripts/sync-megascans.py --check",
+    "secrets:sync": "node scripts/send-pending-secrets-email.mjs --sync-md",
+    "secrets:check": "node scripts/send-pending-secrets-email.mjs --check-md",
     "hooks:install": "git config core.hooksPath .githooks && chmod +x .githooks/* .agent/hooks/*.mjs"
   },
   "dependencies": {

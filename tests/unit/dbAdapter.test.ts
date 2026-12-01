@@ -57,6 +57,21 @@ describe('server/dbAdapter.js — SQLite & PostgreSQL Dual Adapter', () => {
       appendReturningIdIfNeeded('INSERT INTO sessions (token, user_id) VALUES ($1, $2)'),
       'INSERT INTO sessions (token, user_id) VALUES ($1, $2)'
     );
+    for (const table of [
+      'schema_migrations',
+      'notification_prefs',
+      'rate_limit_buckets',
+      'distributed_locks',
+      'user_economy_state',
+      'vton_jobs',
+      'email_otp_codes',
+      'password_reset_tokens',
+      'cbt_invite_codes',
+      'cbt_allowlist_emails',
+    ]) {
+      const sql = `INSERT INTO ${table} (col) VALUES ($1) ON CONFLICT DO NOTHING`;
+      assert.equal(appendReturningIdIfNeeded(sql), sql, `Expected no RETURNING id for ${table}`);
+    }
     assert.equal(
       appendReturningIdIfNeeded('UPDATE users SET display_name = $1 WHERE id = $2'),
       'UPDATE users SET display_name = $1 WHERE id = $2'

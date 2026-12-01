@@ -1533,18 +1533,16 @@ export async function initDb() {
   await ensureRbacSchemaAndSeeds(db);
   await ensureClosetSchemaAndBackfill(db);
 
-  // Wave 4: Multi-instance safe schema migration ledger (guarded by pg_advisory_lock on PostgreSQL)
-  let pgAdvisoryLocked = false;
-  if (DB_DIALECT === 'postgres') {
-    try {
-      await db.prepare('SELECT pg_advisory_lock(88421001)').get();
-      pgAdvisoryLocked = true;
-    } catch {
-      pgAdvisoryLocked = false;
+  // Wave 4: Multi-instance safe schema migration ledger (guarded by pg_advisory_xact_lock inside transaction)
+  const recordBaselineMigrations = async (targetDb) => {
+    if (DB_DIALECT === 'postgres') {
+      try {
+        await targetDb.prepare('SELECT pg_advisory_xact_lock(88421001)').get();
+      } catch {
+        // Non-fatal if advisory lock is unavailable
+      }
     }
-  }
-  try {
-    await db.exec(`
+    await targetDb.exec(`
       CREATE TABLE IF NOT EXISTS schema_migrations (
         version TEXT PRIMARY KEY,
         description TEXT NOT NULL,
@@ -1558,21 +1556,18 @@ export async function initDb() {
       ['20261201_004_wave4_push_scale', 'Wave 4 push_subscriptions, notification_prefs & rate_limit_buckets'],
     ];
     const nowIso = new Date().toISOString();
-    const recordMigration = db.prepare(
+    const recordMigration = targetDb.prepare(
       `INSERT OR IGNORE INTO schema_migrations (version, description, applied_at)
        VALUES (?, ?, ?)`
     );
     for (const [ver, desc] of baselineMigrations) {
       await recordMigration.run(ver, desc, nowIso);
     }
-  } finally {
-    if (pgAdvisoryLocked) {
-      try {
-        await db.prepare('SELECT pg_advisory_unlock(88421001)').get();
-      } catch {
-        // ignore unlock error on shutdown
-      }
-    }
+  };
+  if (typeof db.transaction === 'function') {
+    await db.transaction(recordBaselineMigrations);
+  } else {
+    await recordBaselineMigrations(db);
   }
 }
 

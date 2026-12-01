@@ -15,6 +15,16 @@ const TABLES_WITHOUT_AUTO_ID = new Set([
   'user_roles',
   'user_permission_overrides',
   'closet_members',
+  'email_otp_codes',
+  'password_reset_tokens',
+  'cbt_invite_codes',
+  'cbt_allowlist_emails',
+  'user_economy_state',
+  'vton_jobs',
+  'notification_prefs',
+  'rate_limit_buckets',
+  'distributed_locks',
+  'schema_migrations',
 ]);
 
 /**

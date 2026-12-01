@@ -1,0 +1,80 @@
+# iNVTRY 운영 환경 시크릿 · 환경변수 설정 체크리스트
+
+> 이 문서는 [`docs/PRODUCTION_SECRETS_CHECKLIST.json`](PRODUCTION_SECRETS_CHECKLIST.json)에서 자동 생성됩니다(`npm run secrets:sync`).
+> 새로운 운영 시크릿이 추가되어 `main`에 반영될 때마다 GitHub Actions([`pending-secrets-notify.yml`](../.github/workflows/pending-secrets-notify.yml))가 미등록 항목을 모아 대표님 이메일(`raymond@ainvtry.com`)로 자동 발송합니다.
+
+- **최종 갱신일**: `2026-12-01`
+- **미등록(대기) 항목**: **15건** (P0: 5건 · P1: 6건 · P2: 4건)
+- **체크리스트 내 완료 항목**: 0건
+- **GitHub Secrets 설정 경로**: https://github.com/RaymandooMoon/Ainventory/settings/secrets/actions
+- **GCP Secret Manager 경로**: https://console.cloud.google.com/security/secret-manager?project=ainventory-514018
+
+---
+
+## 10초 빠른 시작: 자동 이메일부터 먼저 켜기
+
+현재 Cloud Run에 이미 연결된 **Resend API 키**(`AINVENTORY_RESEND_API_KEY`) 1개만 GitHub Actions Secret에 복사하면, 앞으로 새 시크릿이 생길 때마다 모아서 이메일로 받아보실 수 있고 매일 08:00 KST CBT 브리핑 메일도 활성화됩니다.
+
+```bash
+# 1) GitHub Actions Secret에 Resend API 키 등록 (자동 이메일 활성화)
+gh secret set RESEND_API_KEY --repo RaymandooMoon/Ainventory
+
+# 2) 등록 직후 체크리스트 이메일 즉시 시험 발송
+gh workflow run pending-secrets-notify.yml --repo RaymandooMoon/Ainventory
+```
+
+---
+
+## P0 · 자동 이메일 및 CBT 일일 배치 (가장 먼저 등록 추천)
+
+이 항목들을 등록하면 새 시크릿 자동 알림과 매일 08:00 KST CBT 브리핑이 바로 동작합니다.
+
+| 상태 | 키 이름 | 등록 위치 | 용도 및 활성화 기능 | 발급 / 설정 방법 |
+| :---: | :--- | :--- | :--- | :--- |
+| ⬜ 미등록 | `RESEND_API_KEY` | GitHub Actions Secret | 이 시크릿 체크리스트 자동 이메일 발송과 매일 오전 8시 CBT 일일 브리핑 이메일을 켭니다. (가장 먼저 등록 추천) | 이미 Cloud Run Secret Manager(AINVENTORY_RESEND_API_KEY)에 등록된 Resend API 키를 그대로 복사해 등록하세요. |
+| ⬜ 미등록 | `CBT_BATCH_API_TOKEN` | GitHub Actions Secret, GCP Secret Manager (Cloud Run) | 매일 08:00 KST CBT 피드백 자동 분류·리텐션 브리핑과 07:30 KST 날씨 코디 알림 배치의 API 인증에 사용합니다. | 터미널에서 `openssl rand -hex 32`로 무작위 64자 토큰을 생성해 GitHub과 Cloud Run 양쪽에 동일하게 등록하세요. |
+| ⬜ 미등록 | `GEMINI_API_KEY` | GitHub Actions Secret | 매일 아침 배치에서 CBT 테스터 피드백을 AI로 자동 분류·요약하고 대표님 확인 항목을 추려냅니다. | Cloud Run(AINVENTORY_GEMINI_API_KEY) 또는 Google AI Studio의 기존 Gemini API 키를 그대로 등록하세요. |
+| ⬜ 미등록 | `CBT_FOUNDER_EMAIL` | GitHub Actions Variable | CBT 브리핑 및 미등록 시크릿 체크리스트 수신 이메일을 지정합니다. 미설정 시 기본값(raymond@ainvtry.com)으로 발송됩니다. | 수신 이메일 주소를 그대로 입력하면 됩니다. (여러 주소는 쉼표로 구분) |
+| ⬜ 미등록 | `GMAIL_USER / GMAIL_APP_PASSWORD` | GitHub Actions Secret | 코드 푸시 직후 Gmail SMTP로 즉시 알림 메일을 받고 싶을 때 사용합니다. (Resend만 사용한다면 생략 가능) | Google 계정 -> 보안 -> 2단계 인증 -> 앱 비밀번호 16자리 발급 후 등록하세요. |
+
+---
+
+## P1 · 실서비스 핵심 기능 활성화 (결제 · Apple 로그인 · 푸시 · 지도)
+
+미등록 상태에서도 앱·CBT는 정상 작동하며, 실결제/정식 오픈 시점에 맞춰 차례대로 등록하시면 됩니다.
+
+| 상태 | 키 이름 | 등록 위치 | 용도 및 활성화 기능 | 발급 / 설정 방법 |
+| :---: | :--- | :--- | :--- | :--- |
+| ⬜ 미등록 | `TOSS_CLIENT_KEY / TOSS_SECRET_KEY` | GCP Secret Manager (Cloud Run), Render Env | Pro 멤버십(월 ₩5,900 / 연 ₩59,000) 토스페이먼츠 실결제 승인 및 정기결제를 활성화합니다. | 토스페이먼츠 개발자센터 -> 내 개발정보에서 클라이언트 키와 시크릿 키를 확인하세요. |
+| ⬜ 미등록 | `PORTONE_STORE_ID / PORTONE_API_SECRET / PORTONE_WEBHOOK_SECRET` | GCP Secret Manager (Cloud Run), Render Env | 포트원 v2 통합 결제 검증 및 멱등 웹훅(`POST /api/billing/webhook/portone`) 서명 검증을 활성화합니다. | 포트원 관리자 콘솔 -> 결제 연동 -> 식별코드/API Keys에서 Store ID, V2 API Secret, Webhook Secret을 발급하세요. |
+| ⬜ 미등록 | `APPLE_CLIENT_ID / VITE_APPLE_CLIENT_ID` | GCP Secret Manager (Cloud Run), Cloudflare Build Env | 웹과 iOS 앱에서 Sign in with Apple 버튼을 정식 활성화하고 Apple JWKS 서명을 검증합니다. | Apple Developer Portal -> Certificates, Identifiers & Profiles -> Identifiers에서 Services ID(예: com.ainventory.web)를 생성하세요. |
+| ⬜ 미등록 | `VAPID_PUBLIC_KEY / VAPID_PRIVATE_KEY` | GCP Secret Manager (Cloud Run), GitHub Actions Secret | 매일 07:30 KST 날씨 코디 추천 및 주간 잠자는 옷 리마인더 브라우저 푸시 알림을 실발송합니다. | 터미널에서 `npx web-push generate-vapid-keys` 실행 후 공개키/비밀키 쌍을 Cloud Run과 GitHub Secrets에 등록하세요. |
+| ⬜ 미등록 | `VITE_GOOGLE_MAPS_MAP_ID` | Cloudflare Build Env, GitHub Actions Variable | 세탁·수선 매장 지도와 스트리트뷰 배경에 커스텀 무채색 Apple HIG 지도 스타일을 적용합니다. | Google Cloud Console -> Google Maps Platform -> Map Management에서 Vector Map ID를 생성하세요. |
+| ⬜ 미등록 | `CBT_INVITE_GATE_ENABLED` | Cloud Run Env | 초대코드가 있는 CBT 테스터만 가입할 수 있도록 게이트를 켤 때 `1`로 설정합니다. (미설정 시 오픈 가입) | 별도 발급 없이 `1`(초대제 켜기) 또는 `0`(오픈 가입)으로 설정하세요. |
+
+---
+
+## P2 · 네이티브 스토어 배포 · 글로벌 결제 · 운영 튜닝
+
+iOS TestFlight 자동 업로드, 해외 Stripe 결제, AI 쿼터 커스터마이징 등 확장 시점에 등록하는 선택 키입니다.
+
+| 상태 | 키 이름 | 등록 위치 | 용도 및 활성화 기능 | 발급 / 설정 방법 |
+| :---: | :--- | :--- | :--- | :--- |
+| ⬜ 미등록 | `APPLE_CERTIFICATE_BASE64 / APPLE_PROVISIONING_PROFILE_BASE64 / APP_STORE_CONNECT_API_KEY` | GitHub Actions Secret | GitHub Actions(`ios-testflight.yml`)에서 서명된 iOS IPA를 빌드해 Apple TestFlight로 자동 업로드합니다. | Apple Developer Program 가입 후 Distribution 인증서(.p12), Provisioning Profile(.mobileprovision), App Store Connect API Key(.p8)를 Base64 인코딩해 등록하세요. |
+| ⬜ 미등록 | `STRIPE_PUBLISHABLE_KEY / STRIPE_SECRET_KEY` | GCP Secret Manager (Cloud Run), Render Env | 해외 사용자 대상 달러 결제(Stripe)를 열 때 사용합니다. 국내 CBT·초기 런칭 단계에서는 토스/포트원만으로 충분합니다. | Stripe Dashboard -> Developers -> API keys에서 발급하세요. |
+| ⬜ 미등록 | `FREE_DAILY_VTON_LIMIT / PRO_MONTHLY_VTON_LIMIT / PRO_MONTHLY_VISION_LIMIT` | Cloud Run Env, Render Env | 기본 한도(Free VTON 일 3회·비전 일 15회 / Pro VTON 월 60회·비전 월 300회)를 운영 상황에 맞게 조정할 때만 설정합니다. | 숫자 값으로 직접 지정 (예: FREE_DAILY_VTON_LIMIT=3, PRO_MONTHLY_VTON_LIMIT=60) |
+| ⬜ 미등록 | `NEWSLETTER_WEBHOOK_URL / NEWSLETTER_WEBHOOK_SECRET / NEWSLETTER_SYNC_SECRET` | GCP Secret Manager (Cloud Run), Render Env | 공식 홈페이지 뉴스레터 구독자를 외부 CRM(Notion/Slack/Zapier 등)으로 자동 동기화할 때 설정합니다. | 연동할 외부 웹훅 URL과 서명 검증용 무작위 시크릿을 생성해 등록하세요. |
+
+---
+
+## 이미 등록 완료되어 동작 중인 운영 설정 (참고)
+
+- **GitHub Actions Secrets (2개)**: `STITCH_API_KEY`, `VITE_GEMINI_API_KEY`
+- **GitHub Actions Variables (11개)**: `GCP_PROJECT_ID`, `GCP_REGION`, `GCP_ARTIFACT_REGISTRY_REPO`, `GCP_CLOUD_RUN_DEPLOY_SA`, `GCP_CLOUD_RUN_RUNTIME_SA`, `GCP_CLOUD_RUN_SERVICE`, `GCP_CLOUD_SQL_CONNECTION`, `GCP_GCS_PRIVATE_BUCKET`, `GCP_GCS_SCRATCH_BUCKET`, `GCP_WORKLOAD_IDENTITY_PROVIDER`, `VITE_API_BASE_URL`
+- **GCP Cloud Run Secret Manager (9개)**: `DATABASE_URL (AINVENTORY_DATABASE_URL)`, `GOOGLE_CLIENT_ID (AINVENTORY_GOOGLE_CLIENT_ID)`, `GOOGLE_CLIENT_SECRET (AINVENTORY_GOOGLE_CLIENT_SECRET)`, `OAUTH_STATE_SECRET (AINVENTORY_OAUTH_STATE_SECRET)`, `GEMINI_API_KEY (AINVENTORY_GEMINI_API_KEY)`, `GOOGLE_MAPS_API_KEY (AINVENTORY_GOOGLE_MAPS_API_KEY)`, `RESEND_API_KEY (AINVENTORY_RESEND_API_KEY)`, `SITE_DEMO_PASSWORD (AINVENTORY_SITE_DEMO_PASSWORD)`, `ADMIN_INITIAL_PASSWORD (AINVENTORY_ADMIN_INITIAL_PASSWORD)`
+
+---
+
+## 등록 완료 처리 방법
+
+시크릿을 등록하신 뒤 [`docs/PRODUCTION_SECRETS_CHECKLIST.json`](PRODUCTION_SECRETS_CHECKLIST.json)에서 해당 항목의 `"status"`를 `"registered"`로 바꾸고 `npm run secrets:sync`를 실행하거나, Antigravity에게 "방금 OO 키 등록했어"라고 말씀해 주시면 즉시 완료 처리해 드립니다.
