@@ -66,8 +66,10 @@ import {
   tx,
 } from '../utils/i18n.ts';
 import { triggerHaptic, withPublicBaseUrl } from '../utils/nativeBridge.ts';
+import { trackProductEvent } from '../utils/productTelemetry.ts';
 import { computeNextVisibleBatch } from '../utils/resourcePriority.ts';
 import { buildAutoOutfitTitle } from '../utils/outfitTitleGenerator.ts';
+import ResaleListingKitModal from './ResaleListingKitModal.tsx';
 import {
   getLocalDateKey,
   incrementTomorrowPromptShownCount,
@@ -1336,6 +1338,7 @@ export default function OutfitStudioView({
   const [isGoldTitleWriting, setIsGoldTitleWriting] = useState(false);
   const [savingOutfit, setSavingOutfit] = useState(false);
   const [loggingWornToday, setLoggingWornToday] = useState(false);
+  const [ootdShareOpen, setOotdShareOpen] = useState(false);
   const [calendarSavedModal, setCalendarSavedModal] = useState(null);
   const hasCustomOutfitTitleRef = useRef(false);
   const outfitTitleRef = useRef('');
@@ -3312,6 +3315,10 @@ export default function OutfitStudioView({
       });
 
       markTodayOutfitGenerated();
+      trackProductEvent('outfit_saved', {
+        itemCount: ownedEquipped.length,
+        dayTarget,
+      });
       hasCustomOutfitTitleRef.current = false;
       setOutfitTitle('');
       triggerHaptic('medium');
@@ -3365,6 +3372,10 @@ export default function OutfitStudioView({
         }),
       });
       markTodayOutfitGenerated();
+      trackProductEvent('wear_logged', {
+        source: 'studio_quick',
+        itemCount: ownedEquipped.length,
+      });
       triggerHaptic('medium');
       onClosetUpdated?.();
       showToast?.(
@@ -4626,6 +4637,10 @@ export default function OutfitStudioView({
               saving: savingOutfit,
               onLogWornToday: handleLogWornToday,
               loggingWornToday,
+              onOpenOotdShare: () => {
+                triggerHaptic('selection');
+                setOotdShareOpen(true);
+              },
               canSave: equippedItems.length > 0,
               isGoldTitleWriting,
               goldTitleAnimNonce,
@@ -5559,6 +5574,25 @@ export default function OutfitStudioView({
           />
         </Suspense>
       )}
+
+      <ResaleListingKitModal
+        open={ootdShareOpen}
+        onClose={() => setOotdShareOpen(false)}
+        initialTab="ootd"
+        outfitGarments={equippedItems}
+        outfitTitle={
+          outfitTitle.trim() ||
+          localizeOutfitTitle(activeRecommendation?.title, lang) ||
+          tx(lang, '오늘의 코디', 'Today Look')
+        }
+        weatherLabel={
+          weather?.condition
+            ? `${weather.condition}${typeof weather?.avgTemp === 'number' && Number.isFinite(weather.avgTemp) ? ` ${Math.round(weather.avgTemp)}°C` : ''}`
+            : ''
+        }
+        lang={lang}
+        showToast={showToast}
+      />
     </section>
   );
 }

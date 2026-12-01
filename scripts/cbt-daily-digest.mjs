@@ -473,6 +473,65 @@ function wrapEmailHtml({ dateKst, title, lead, bodyHtml, repoUrl }) {
 </html>`;
 }
 
+function renderRetentionSummaryHtml(retentionSummary) {
+  if (!retentionSummary || typeof retentionSummary !== 'object') return '';
+  const kpi = retentionSummary.kpis || retentionSummary.kpi || {};
+  const funnel = Array.isArray(retentionSummary.funnel) ? retentionSummary.funnel.slice(0, 7) : [];
+  const totalUsers = Number(kpi.totalRegisteredUsers ?? kpi.totalMembers ?? 0);
+  const wau = Number(kpi.activeUsers7d ?? kpi.wau ?? 0);
+  const d7 = Number(kpi.d7RetentionPct ?? 0).toFixed(1);
+  const avgItems = Number(kpi.avgWardrobeItems ?? 0).toFixed(1);
+
+  const funnelRows = funnel
+    .map((step) => {
+      const pct = Math.max(0, Math.min(100, Number(step.pct || 0)));
+      const cnt = Number(step.count ?? step.users ?? 0);
+      return `<tr>
+        <td style="padding:5px 0;font-size:12px;color:#3f3f46;width:44%;">${escapeHtml(step.labelKo || step.key || '')}</td>
+        <td style="padding:5px 8px;width:36%;">
+          <div style="height:6px;background:#e4e4e7;border-radius:999px;overflow:hidden;">
+            <div style="height:100%;width:${pct}%;background:#18181b;border-radius:999px;"></div>
+          </div>
+        </td>
+        <td style="padding:5px 0;font-size:12px;font-weight:600;color:#111114;text-align:right;font-variant-numeric:tabular-nums;">${cnt}명 (${pct.toFixed(0)}%)</td>
+      </tr>`;
+    })
+    .join('');
+
+  return `<div class="text-primary" style="font-size:15px;font-weight:700;color:#111114;margin:22px 0 10px;">📈 CBT 활성화 · 리텐션 요약 (최근 30일)</div>
+  <table role="presentation" width="100%" cellspacing="0" cellpadding="0" class="item-card" style="margin-bottom:16px;background:#fafafa;border:1px solid #e4e4e7;border-radius:12px;">
+    <tr>
+      <td style="padding:14px 16px;">
+        <div style="font-size:12px;color:#3f3f46;margin-bottom:10px;font-variant-numeric:tabular-nums;">
+          가입 <strong style="color:#111114;">${totalUsers}명</strong> · 7일 활성(WAU) <strong style="color:#111114;">${wau}명</strong> · D7 잔존 <strong style="color:#111114;">${d7}%</strong> · 1인 평균 옷 <strong style="color:#111114;">${avgItems}벌</strong>
+        </div>
+        ${
+          funnelRows
+            ? `<table role="presentation" width="100%" cellspacing="0" cellpadding="0">${funnelRows}</table>`
+            : ''
+        }
+      </td>
+    </tr>
+  </table>`;
+}
+
+function renderRetentionSummaryText(retentionSummary) {
+  if (!retentionSummary || typeof retentionSummary !== 'object') return [];
+  const kpi = retentionSummary.kpis || retentionSummary.kpi || {};
+  const funnel = Array.isArray(retentionSummary.funnel) ? retentionSummary.funnel.slice(0, 7) : [];
+  const lines = [
+    '',
+    '[CBT 활성화 · 리텐션 요약 (최근 30일)]',
+    `- 가입: ${Number(kpi.totalRegisteredUsers ?? kpi.totalMembers ?? 0)}명 | 7일 활성(WAU): ${Number(kpi.activeUsers7d ?? kpi.wau ?? 0)}명 | D7 잔존: ${Number(kpi.d7RetentionPct ?? 0).toFixed(1)}% | 1인 평균 옷: ${Number(kpi.avgWardrobeItems ?? 0).toFixed(1)}벌`,
+  ];
+  for (const step of funnel) {
+    lines.push(
+      `  · ${step.labelKo || step.key}: ${Number(step.count ?? step.users ?? 0)}명 (${Number(step.pct || 0).toFixed(0)}%)`
+    );
+  }
+  return lines;
+}
+
 /**
  * Pure renderer for the daily 08:00 KST CBT founder digest email.
  * Always produces a valid `{ subject, html, text }` payload — including a clean
@@ -484,8 +543,9 @@ function wrapEmailHtml({ dateKst, title, lead, bodyHtml, repoUrl }) {
  *   agentAutoItems?: Array<Record<string, any>>,
  *   prItems?: Array<Record<string, any>>,
  *   healthStats?: Record<string, any>,
+ *   retentionSummary?: Record<string, any> | null,
  *   repoUrl?: string
- * }} params
+ * }} [params]
  * @returns {{ subject: string, html: string, text: string }}
  */
 export function renderDailyDigestEmail({
@@ -494,6 +554,7 @@ export function renderDailyDigestEmail({
   agentAutoItems = [],
   prItems = [],
   healthStats = {},
+  retentionSummary = null,
   repoUrl = DEFAULT_REPO_URL,
 } = {}) {
   const safeFounderItems = Array.isArray(founderItems) ? founderItems : [];
@@ -503,6 +564,8 @@ export function renderDailyDigestEmail({
   const total = founderCount + agentCount;
   const health = normalizeHealth(healthStats);
   const safeRepoUrl = sanitizeHttpUrl(repoUrl) || DEFAULT_REPO_URL;
+  const retentionHtml = renderRetentionSummaryHtml(retentionSummary);
+  const retentionTextLines = renderRetentionSummaryText(retentionSummary);
 
   // Case 1: 0 new reports -> 1-screen daily health summary (Founder Choice #4)
   if (total === 0) {
@@ -541,7 +604,10 @@ export function renderDailyDigestEmail({
       kpiRowHtml,
       `<div class="text-primary" style="font-size:14px;font-weight:700;color:#111114;margin:0 0 10px;">📊 전일 CBT 헬스 &amp; AI 비용 가드 요약</div>`,
       renderHealthSectionHtml(health),
-    ].join('\n');
+      retentionHtml,
+    ]
+      .filter(Boolean)
+      .join('\n');
 
     const html = wrapEmailHtml({ dateKst, title, lead, bodyHtml, repoUrl: safeRepoUrl });
 
@@ -558,6 +624,7 @@ export function renderDailyDigestEmail({
       `- 전일 AI 총 호출량: ${health.aiUsage.totalCalls}회 (이용자 ${health.aiUsage.uniqueUsers}명 · 1인 평균 ${health.aiUsage.avgCallsPerUser}회)`,
       `- 가상 피팅 (vton_synthesize): ${health.aiUsage.vtonCalls}회`,
       `- 의류 분석 (garment_vision): ${health.aiUsage.visionCalls}회`,
+      ...retentionTextLines,
       '',
       `CBT 이슈 목록: ${safeRepoUrl}/issues?q=is%3Aissue+label%3Acbt-feedback`,
     ];
@@ -630,7 +697,15 @@ export function renderDailyDigestEmail({
     renderHealthSectionHtml(health),
   ].join('\n');
 
-  const bodyHtml = [summaryStripHtml, founderSectionHtml, agentSectionHtml, healthSectionHtml].join('\n');
+  const bodyHtml = [
+    summaryStripHtml,
+    founderSectionHtml,
+    agentSectionHtml,
+    healthSectionHtml,
+    retentionHtml,
+  ]
+    .filter(Boolean)
+    .join('\n');
   const html = wrapEmailHtml({ dateKst, title, lead, bodyHtml, repoUrl: safeRepoUrl });
 
   // Plain-text twin
@@ -706,7 +781,8 @@ export function renderDailyDigestEmail({
     `- 활성 테스터: ${health.activeTesters24h}명`,
     `- AI 총 호출량: ${health.aiUsage.totalCalls}회 (이용자 ${health.aiUsage.uniqueUsers}명 · 1인 평균 ${health.aiUsage.avgCallsPerUser}회)`,
     `- 가상 피팅 (vton_synthesize): ${health.aiUsage.vtonCalls}회`,
-    `- 의류 분석 (garment_vision): ${health.aiUsage.visionCalls}회`
+    `- 의류 분석 (garment_vision): ${health.aiUsage.visionCalls}회`,
+    ...retentionTextLines
   );
 
   return { subject, html, text: textLines.join('\n') };
@@ -828,12 +904,40 @@ export async function sendDailyDigest(options = {}) {
   const agentAutoItems = Array.isArray(triageData?.agentAutoItems) ? triageData.agentAutoItems : [];
   const prItems = Array.isArray(triageData?.prItems) ? triageData.prItems : [];
 
+  const apiBaseUrl = String(options.apiBaseUrl ?? env.CBT_API_BASE_URL ?? '').trim();
+  const batchApiToken = String(options.batchApiToken ?? env.CBT_BATCH_API_TOKEN ?? '').trim();
+
+  let retentionSummary = triageData?.retentionSummary || options.retentionSummary || null;
+  const shouldFetchRetention =
+    options.includeRetentionSummary === true || env.CBT_INCLUDE_RETENTION_SUMMARY === 'true';
+  if (!retentionSummary && shouldFetchRetention && apiBaseUrl && batchApiToken) {
+    try {
+      const analyticsRes = await fetchWithTimeout(
+        fetchImpl,
+        `${apiBaseUrl.replace(/\/+$/, '')}/api/admin/cbt-analytics?days=30`,
+        {
+          method: 'GET',
+          headers: { Authorization: `Bearer ${batchApiToken}` },
+        }
+      );
+      if (analyticsRes.ok) {
+        const analyticsJson = await analyticsRes.json();
+        if (analyticsJson?.kpis || analyticsJson?.kpi) {
+          retentionSummary = analyticsJson;
+        }
+      }
+    } catch {
+      // Non-fatal: continue sending digest without retention block
+    }
+  }
+
   const rendered = renderDailyDigestEmail({
     dateKst: triageData?.dateKst || formatKstDate(),
     founderItems,
     agentAutoItems,
     prItems,
     healthStats: triageData?.healthStats || {},
+    retentionSummary,
     repoUrl: triageData?.repoUrl || DEFAULT_REPO_URL,
   });
 
@@ -898,12 +1002,11 @@ export async function sendDailyDigest(options = {}) {
   }
 
   const includedItems = [...founderItems, ...prItems, ...agentAutoItems];
-  const apiBaseUrl = String(options.apiBaseUrl ?? env.CBT_API_BASE_URL ?? 'https://ainvtry.com').trim();
-  const batchApiToken = String(options.batchApiToken ?? env.CBT_BATCH_API_TOKEN ?? '').trim();
+  const markBaseUrl = apiBaseUrl || 'https://ainvtry.com';
 
   const markedDigestCount = await markReportsDigestSent({
     items: includedItems,
-    apiBaseUrl,
+    apiBaseUrl: markBaseUrl,
     batchApiToken,
     fetchImpl,
   });
@@ -949,6 +1052,7 @@ async function main() {
     inPath: args.inPath,
     outHtmlPath: args.outHtmlPath || undefined,
     dryRun: args.dryRun,
+    includeRetentionSummary: true,
   });
 
   if (outcome.skipped) {

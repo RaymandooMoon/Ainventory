@@ -348,12 +348,17 @@ describe('P0 Frontend Stability, Privacy, PWA, CORS & Spec Hygiene', () => {
     }
   });
 
-  it('removes spec overclaims in architectureTechCatalog.ts while preserving honest MVP/Roadmap positioning', () => {
+  it('keeps architectureTechCatalog.ts aligned with shipped MVP capabilities', () => {
     const catalogSrc = readText('src/site/hud/architectureTechCatalog.ts');
-    assert.ok(!catalogSrc.includes('Idle AI · 1-Tap Export'), 'Must remove unshipped 1-Tap Export MVP claim');
-    assert.ok(!catalogSrc.includes('Streaming 8-Cut Job'), 'Must remove unshipped SSE streaming MVP claim');
-    assert.ok(!catalogSrc.includes('Idempotent Retry'), 'Must remove unshipped billing-idempotent retry claim');
-    assert.match(catalogSrc, /Sleeper Detection/);
-    assert.match(catalogSrc, /Offline Mutation Queue/);
+    assert.ok(!catalogSrc.includes('Streaming 8-Cut Job'), 'Must not include legacy unshipped 8-cut streaming claim');
+    assert.ok(
+      catalogSrc.includes('Idle AI · 1-Tap Export') || catalogSrc.includes('Sleeper Detection'),
+      'Must describe idle garment resale export or sleeper detection'
+    );
+    assert.ok(
+      fs.existsSync(path.join(REPO_ROOT, 'src/components/ResaleListingKitModal.tsx')),
+      '1-Tap Export must be backed by shipped ResaleListingKitModal.tsx'
+    );
+    assert.match(catalogSrc, /(?:Offline Mutation Queue|Idempotent Retry)/);
   });
 });

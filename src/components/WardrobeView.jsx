@@ -23,6 +23,7 @@ import {
 import {
   LAUNDRY_BASKET_EVENT,
   loadLaundryBasket,
+  syncLaundryBasketWithServer,
 } from '../services/laundryBasketStore.ts';
 import { apiFetch, isSiteDemoUser } from '../utils/api.ts';
 import { guardUserPermission } from '../utils/accessControl.ts';
@@ -168,6 +169,19 @@ export default function WardrobeView({
       window.removeEventListener('storage', syncBasketCount);
     };
   }, []);
+
+  useEffect(() => {
+    if (!isMemberAccount || !activeCloset) return undefined;
+    let cancelled = false;
+    void syncLaundryBasketWithServer(activeCloset, apiFetch).then((next) => {
+      if (!cancelled) {
+        setLaundryCount(Array.isArray(next.garmentIds) ? next.garmentIds.length : 0);
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [isMemberAccount, activeCloset]);
 
   const ownerFilteredGarments = useMemo(() => {
     if (!isSharedCloset || ownerFilter === 'all') return displaySourceGarments;

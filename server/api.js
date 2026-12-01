@@ -160,10 +160,24 @@ import {
   updateFeedbackTriage,
   verifyFeedbackScreenshotToken,
 } from './cbtFeedbackService.js';
+import {
+  computeCbtAnalyticsReport,
+  ensureProductAnalyticsTables,
+  recordProductEvents,
+} from './productAnalyticsService.js';
+import {
+  ensureUserStateTables,
+  getClosetLaundryBasket,
+  getUserEconomyState,
+  replaceClosetLaundryBasket,
+  upsertUserEconomyState,
+} from './userStateService.js';
 
 await initDb();
 await ensureCbtGateTables(db);
 await ensureCbtFeedbackTable(db);
+await ensureProductAnalyticsTables(db);
+await ensureUserStateTables(db);
 
 // Curated 4-Season + Multi-Part Accessories & Jewelry Capsule Catalog
 export const SAMPLE_CAPSULE_CATALOG = [
@@ -4085,6 +4099,14 @@ export function createApiRouter(options = {}) {
     return res.json({ ok: true, report: result.report });
   });
 
+  // Wave 2: Admin CBT Activation Funnel & Cohort Retention Analytics (Admin OR Batch Digest Token)
+  router.get('/admin/cbt-analytics', requireAdminOrBatchToken, async (req, res) => {
+    res.setHeader('Cache-Control', 'private, no-store');
+    const lookbackDays = Number(req.query?.lookbackDays || req.query?.days) || 56;
+    const report = await computeCbtAnalyticsReport(db, { lookbackDays });
+    res.json({ ok: true, ...report });
+  });
+
   // Protected or Guest Sample Demo routes below
   router.use(requireAuth);
 
@@ -7106,6 +7128,60 @@ export function createApiRouter(options = {}) {
       savedMoney,
       passedCount: passedChecks.length,
     });
+  });
+
+  // Wave 2: Product Telemetry Event Ingestion
+  router.post('/telemetry/events', async (req, res) => {
+    const rawEvents = Array.isArray(req.body?.events)
+      ? req.body.events
+      : req.body?.event_name || req.body?.eventName
+        ? [req.body]
+        : [];
+    const uid =
+      req.user && Number(req.user.id) > 0 && !req.isSampleDemo ? Number(req.user.id) : null;
+    const result = await recordProductEvents(db, {
+      userId: uid,
+      sessionId: req.body?.session_id || null,
+      platform: req.body?.platform || 'web',
+      events: rawEvents,
+    });
+    res.status(202).json({ ok: true, ...result });
+  });
+
+  // Wave 2: Cloud-Synced User Economy State (i Coin Balance, Attendance Streak, Unlocked Backgrounds)
+  router.get('/user/economy', requireStrictUserAuth, async (req, res) => {
+    const state = await getUserEconomyState(db, req.user.id);
+    res.json({ ok: true, state, economy: state });
+  });
+
+  router.put('/user/economy', requireStrictUserAuth, async (req, res) => {
+    const merge = Boolean(req.body?.merge);
+    const state = await upsertUserEconomyState(db, req.user.id, req.body || {}, { merge });
+    res.json({ ok: true, state, economy: state });
+  });
+
+  // Wave 2: Cloud-Synced Personal & Shared Closet Laundry Basket
+  router.get('/laundry-basket', requireStrictUserAuth, async (req, res) => {
+    const authz = resolveAuthorizedClosets(req, req.query?.closet, { mode: 'read' });
+    if (!authz.ok) {
+      return res.status(authz.status).json({ error: authz.error });
+    }
+    const basket = await getClosetLaundryBasket(db, authz.primaryCloset);
+    res.json({ ok: true, basket });
+  });
+
+  router.put('/laundry-basket', requireStrictUserAuth, async (req, res) => {
+    const closetTarget = req.body?.closet_owner || req.body?.closet || req.user.defaultCloset;
+    const authz = resolveAuthorizedClosets(req, closetTarget, { mode: 'write' });
+    if (!authz.ok) {
+      return res.status(authz.status).json({ error: authz.error });
+    }
+    const basket = await replaceClosetLaundryBasket(db, authz.primaryCloset, {
+      garmentIds: req.body?.garmentIds || [],
+      lastWashedByGarmentId: req.body?.lastWashedByGarmentId || {},
+      updatedByUserId: req.user.id,
+    });
+    res.json({ ok: true, basket });
   });
 
   // Admin routes

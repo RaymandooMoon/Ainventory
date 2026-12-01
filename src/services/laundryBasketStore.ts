@@ -131,3 +131,48 @@ export function clearLaundryBasket(): LaundryBasketState {
     garmentIds: [],
   });
 }
+
+export async function syncLaundryBasketWithServer(
+  closetKey: string,
+  fetcher: (path: string, init?: RequestInit) => Promise<unknown>
+): Promise<LaundryBasketState> {
+  const local = loadLaundryBasket();
+  const cleanKey = String(closetKey || '').trim();
+  if (!cleanKey) return local;
+  try {
+    const res = (await fetcher(
+      `/laundry-basket?closet=${encodeURIComponent(cleanKey)}`
+    )) as { basket?: Partial<LaundryBasketState> };
+    const remote = res?.basket ? sanitizeState(res.basket) : null;
+    if (remote && (remote.garmentIds.length > 0 || Object.keys(remote.lastWashedByGarmentId).length > 0)) {
+      return persistLaundryBasket(remote);
+    }
+    if (local.garmentIds.length > 0 || Object.keys(local.lastWashedByGarmentId).length > 0) {
+      await pushLaundryBasketToServer(cleanKey, local, fetcher);
+    }
+  } catch {
+    // Offline fallback: retain localStorage state
+  }
+  return local;
+}
+
+export async function pushLaundryBasketToServer(
+  closetKey: string,
+  state: LaundryBasketState,
+  fetcher: (path: string, init?: RequestInit) => Promise<unknown>
+): Promise<void> {
+  const cleanKey = String(closetKey || '').trim();
+  if (!cleanKey) return;
+  try {
+    await fetcher('/laundry-basket', {
+      method: 'PUT',
+      body: JSON.stringify({
+        closet_owner: cleanKey,
+        garmentIds: state.garmentIds,
+        lastWashedByGarmentId: state.lastWashedByGarmentId,
+      }),
+    });
+  } catch {
+    // Non-blocking background sync
+  }
+}

@@ -21,6 +21,7 @@ import { guardUserPermission } from '../utils/accessControl.ts';
 import { apiFetch, isSiteDemoUser } from '../utils/api.ts';
 import { localizeApiMessage, localizeGarmentName, tx } from '../utils/i18n.ts';
 import { triggerHaptic, withPublicBaseUrl } from '../utils/nativeBridge.ts';
+import { trackProductEvent } from '../utils/productTelemetry.ts';
 import './StoreQuickCheckModal.css';
 
 export interface StoreQuickCheckUser {
@@ -695,6 +696,7 @@ export default function StoreQuickCheckModal({
       }
       if (!mountedRef.current) return;
       triggerHaptic('medium');
+      trackProductEvent('store_check_completed', { decision: 'skip', category: selectedCategory });
       const msg = tx(
         lang,
         '패스로 기록했어요. 중복 구매를 막았네요!',
@@ -763,6 +765,7 @@ export default function StoreQuickCheckModal({
           }),
         }).catch(() => {});
       }
+      trackProductEvent('store_check_completed', { decision: 'wishlist', category: selectedCategory });
 
       if (!mountedRef.current) return;
       triggerHaptic('medium');

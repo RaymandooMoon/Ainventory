@@ -9,7 +9,7 @@ import {
   useRef,
   useState,
 } from 'react';
-import { ArrowLeft, Check, MoveHorizontal, X } from 'lucide-react';
+import { ArrowLeft, Check, MoveHorizontal, Share2, X } from 'lucide-react';
 import { CARBON_DOM_CONTRACT } from '../contracts/carbonDesignContract.ts';
 import { getMstSwatch } from '../services/monkSkinTone.ts';
 import {
@@ -300,6 +300,25 @@ const FlatLayLookbookSurface = memo(function FlatLayLookbookSurface({
                 onClick={() => outfitSaveBar.onLogWornToday?.()}
               >
                 <span>{isEn ? 'Wore Today' : '오늘 입었어요'}</span>
+              </button>
+            ) : null}
+            {typeof outfitSaveBar.onOpenOotdShare === 'function' ? (
+              <button
+                type="button"
+                data-studio-ootd-card-btn="true"
+                className="editorial-flatlay-save-submit"
+                style={{
+                  background: 'var(--bg-surface, rgba(255,255,255,0.14))',
+                  color: 'var(--ink-primary, #1d1d1f)',
+                  border: '1px solid var(--card-border, rgba(29,29,31,0.14))',
+                  padding: '0 9px',
+                }}
+                disabled={!outfitSaveBar.canSave}
+                aria-label={isEn ? 'Create OOTD share card' : 'OOTD 카드 만들기'}
+                title={isEn ? 'Create OOTD share card' : 'OOTD 카드'}
+                onClick={() => outfitSaveBar.onOpenOotdShare?.()}
+              >
+                <Share2 size={13} strokeWidth={2.2} aria-hidden="true" />
               </button>
             ) : null}
           </form>

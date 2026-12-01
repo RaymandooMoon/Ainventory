@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Check, Coins, Download, Flame, Plus } from 'lucide-react';
+import { Check, Coins, Download, Flame, Luggage, Plus } from 'lucide-react';
 import {
   apiFetch,
   getConfiguredApiBaseUrl,
@@ -14,6 +14,7 @@ import {
   tx,
 } from '../utils/i18n.ts';
 import { triggerHaptic } from '../utils/nativeBridge.ts';
+import { trackProductEvent } from '../utils/productTelemetry.ts';
 import {
   ATTENDANCE_DAILY_REWARD_I,
   ATTENDANCE_STREAK_30_BONUS_I,
@@ -30,6 +31,7 @@ import {
   shiftIsoMonth,
 } from './calendar/calendarHelpers.js';
 import CalendarSlideOverDrawer from './calendar/CalendarSlideOverDrawer.jsx';
+import TravelPackingSheet from './TravelPackingSheet.tsx';
 import AppHeaderBrand from './common/AppHeaderBrand.tsx';
 import { TopRightUtilityActions } from './common/AppUI.jsx';
 import './calendar/calendarEditorial.css';
@@ -96,11 +98,13 @@ export default function CalendarView({
   const [selectedDate, setSelectedDate] = useState(todayStr);
   const [drawerEntryId, setDrawerEntryId] = useState(null);
   const [drawerOpen, setDrawerOpen] = useState(false);
+  const [packingOpen, setPackingOpen] = useState(false);
   const [liveWeather, setLiveWeather] = useState(null);
   const [economyState, setEconomyState] = useState(() => loadStoredEconomyState());
 
   const reloadSeqRef = useRef(0);
   const icsRevokeTimerRef = useRef(null);
+  const isMemberAccount = Boolean(user && Number(user.id) > 0 && !user.isSampleDemo);
 
   useEffect(() => {
     const syncEconomy = (ev) => {
@@ -121,6 +125,59 @@ export default function CalendarView({
     };
   }, []);
 
+  // Cloud-sync user economy state (i balance, streak, attendance dates) on mount
+  useEffect(() => {
+    if (!isMemberAccount) return undefined;
+    let cancelled = false;
+    (async () => {
+      try {
+        const res = await apiFetch('/user/economy');
+        const remote = res?.state || res?.economy;
+        if (cancelled || !remote) return;
+        const local = loadStoredEconomyState();
+        const mergedDates = Array.from(
+          new Set([...(local.attendanceDates || []), ...(remote.attendanceDates || [])])
+        ).sort();
+        const mergedOwned = Array.from(
+          new Set([...(local.ownedBackgroundIds || []), ...(remote.ownedBackgroundIds || [])])
+        );
+        const merged = {
+          ...local,
+          iBalance: Math.max(Number(local.iBalance) || 0, Number(remote.iBalance) || 0),
+          attendanceStreak: Math.max(
+            Number(local.attendanceStreak) || 0,
+            Number(remote.attendanceStreak) || 0
+          ),
+          attendanceDates: mergedDates,
+          ownedBackgroundIds: mergedOwned,
+          freeDrawDate:
+            local.freeDrawDate && remote.freeDrawDate
+              ? local.freeDrawDate >= remote.freeDrawDate
+                ? local.freeDrawDate
+                : remote.freeDrawDate
+              : local.freeDrawDate || remote.freeDrawDate || null,
+        };
+        const saved = saveStoredEconomyState(merged);
+        if (!cancelled) setEconomyState(saved);
+        if (
+          !remote.synced ||
+          saved.iBalance > (Number(remote.iBalance) || 0) ||
+          saved.attendanceDates.length > (remote.attendanceDates?.length || 0)
+        ) {
+          void apiFetch('/user/economy', {
+            method: 'PUT',
+            body: JSON.stringify({ ...saved, merge: true }),
+          }).catch(() => {});
+        }
+      } catch {
+        // Offline fallback keeps localStorage state
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [isMemberAccount]);
+
   const attendanceClaimedToday = economyState.attendanceDates.includes(todayStr);
 
   const handleClaimAttendance = useCallback(() => {
@@ -133,6 +190,12 @@ export default function CalendarView({
     }
     const saved = saveStoredEconomyState(res.nextState);
     setEconomyState(saved);
+    if (isMemberAccount) {
+      void apiFetch('/user/economy', {
+        method: 'PUT',
+        body: JSON.stringify({ ...saved, merge: true }),
+      }).catch(() => {});
+    }
     triggerHaptic(res.streak7BonusI > 0 || res.streak30BonusI > 0 ? 'heavy' : 'medium');
 
     if (res.streak30BonusI > 0) {
@@ -160,7 +223,7 @@ export default function CalendarView({
         )
       );
     }
-  }, [economyState, todayStr, lang, showToast, user]);
+  }, [economyState, todayStr, lang, showToast, user, isMemberAccount]);
 
   const fetchCalendarData = useCallback(async () => {
     const q = encodeURIComponent(activeCloset || 'sample');
@@ -306,6 +369,7 @@ export default function CalendarView({
             note,
           }),
         });
+        trackProductEvent('wear_logged', { status, source: 'calendar' });
       }
 
       triggerHaptic('selection');
@@ -389,6 +453,19 @@ export default function CalendarView({
     <section className="hig-screen-container" aria-label="Calendar">
       <header className="hig-top-bar">
         <div className="hig-top-bar-left ui-nav-utility-group">
+          <button
+            type="button"
+            className="hig-circle-icon-btn is-subtle"
+            data-calendar-packing-btn="true"
+            onClick={() => {
+              triggerHaptic('selection');
+              setPackingOpen(true);
+            }}
+            aria-label={tx(lang, '여행 짐 싸기', 'Travel Packing')}
+            title={tx(lang, '여행 짐 싸기', 'Travel Packing')}
+          >
+            <Luggage size={18} />
+          </button>
           {logs.length > 0 && (
             <button
               type="button"
@@ -536,6 +613,14 @@ export default function CalendarView({
         saving={saving}
         onSaveEntry={handleSaveDrawerEntry}
         onDeleteEntry={handleDeleteDrawerEntry}
+      />
+
+      <TravelPackingSheet
+        open={packingOpen}
+        onClose={() => setPackingOpen(false)}
+        activeCloset={activeCloset}
+        lang={lang}
+        showToast={showToast}
       />
     </section>
   );

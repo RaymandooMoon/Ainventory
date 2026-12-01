@@ -11,6 +11,7 @@ import {
 import { apiFetch } from '../utils/api.ts';
 import { localizeApiMessage, tx } from '../utils/i18n.ts';
 import { pushBackHandler, triggerHaptic } from '../utils/nativeBridge.ts';
+import { trackProductEvent } from '../utils/productTelemetry.ts';
 import './BatchGarmentUploadSheet.css';
 
 export const MAX_BATCH_UPLOAD_ITEMS = 10;
@@ -417,6 +418,10 @@ export default function BatchGarmentUploadSheet({
 
       if (created.length > 0) {
         triggerHaptic('medium');
+        trackProductEvent('batch_upload_completed', {
+          count: created.length,
+          target: isWish ? 'wishlist' : 'closet',
+        });
         onBatchRegistered?.(created, isWish);
         showToast?.(
           isWish

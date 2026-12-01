@@ -32,6 +32,7 @@ import {
 import { apiFetch } from '../utils/api.ts';
 import { localizeApiMessage, tx } from '../utils/i18n.ts';
 import { triggerHaptic } from '../utils/nativeBridge.ts';
+import { trackProductEvent } from '../utils/productTelemetry.ts';
 import {
   BAG_CARRY_STYLES,
   BAG_SUBCATEGORY_SET,
@@ -938,6 +939,10 @@ function AddGarmentForm({
       });
 
       triggerHaptic('medium');
+      trackProductEvent('garment_added', {
+        category,
+        target: isWishlistTarget ? 'wishlist' : 'closet',
+      });
       onRegistered?.(res?.garment, isWishlistTarget);
       onClose?.();
     } catch (err) {

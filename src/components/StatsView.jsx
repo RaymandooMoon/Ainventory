@@ -16,6 +16,7 @@ import {
   InteractiveCompositionWidget,
   WardrobeHeroSummaryCard,
 } from './stats/StatsSvgWidgets.jsx';
+import ResaleListingKitModal from './ResaleListingKitModal.tsx';
 import './stats/statsBento.css';
 
 export default function StatsView({
@@ -50,6 +51,7 @@ export default function StatsView({
   const [activeOutfitCount, setActiveOutfitCount] = useState(0);
   const [wearLogCount, setWearLogCount] = useState(0);
   const [analytics, setAnalytics] = useState(null);
+  const [resaleGarment, setResaleGarment] = useState(null);
 
   const closetOwner = activeCloset || garments[0]?.closet_owner || 'sample';
 
@@ -349,10 +351,21 @@ export default function StatsView({
           lang={lang}
           onSelectGarment={handlePremiumSleeperSelect}
           onStyleGarment={onStyleGarment}
-          onOpenResaleKit={onOpenResaleKit}
+          onOpenResaleKit={(g) => {
+            if (onOpenResaleKit) onOpenResaleKit(g);
+            else setResaleGarment(g);
+          }}
           bentoIndex={5}
         />
       </div>
+
+      <ResaleListingKitModal
+        open={Boolean(resaleGarment)}
+        onClose={() => setResaleGarment(null)}
+        initialTab="resale"
+        garment={resaleGarment}
+        lang={lang}
+      />
     </section>
   );
 }

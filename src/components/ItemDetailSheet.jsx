@@ -10,6 +10,7 @@ import {
   SearchCheck,
   ShieldCheck,
   ShoppingBag,
+  Tag,
   Trash2,
   WashingMachine,
 } from 'lucide-react';
@@ -22,6 +23,7 @@ import { promoteWishlistGarmentApi } from '../services/closetService.ts';
 import {
   LAUNDRY_BASKET_EVENT,
   loadLaundryBasket,
+  pushLaundryBasketToServer,
   toggleLaundryBasketItem,
 } from '../services/laundryBasketStore.ts';
 import { apiFetch, isSiteDemoUser } from '../utils/api.ts';
@@ -57,6 +59,7 @@ import {
 } from '../shared/garmentAcquisition.js';
 import GarmentObject25D from './GarmentObject25D.jsx';
 import NearbyCareMapModal from './NearbyCareMapModal.jsx';
+import ResaleListingKitModal from './ResaleListingKitModal.tsx';
 import { ResponsiveSheetModal } from './common/AppUI.jsx';
 import '../styles/garmentAcquisition.css';
 import './StoreQuickCheckModal.css';
@@ -156,6 +159,7 @@ function ItemDetailContent({
   const [promoteScope, setPromoteScope] = useState('personal');
   const [promoting, setPromoting] = useState(false);
   const [careMapOpen, setCareMapOpen] = useState(false);
+  const [resaleKitOpen, setResaleKitOpen] = useState(false);
   const [inLaundryBasket, setInLaundryBasket] = useState(() =>
     loadLaundryBasket().garmentIds.includes(Number(garment.id))
   );
@@ -612,6 +616,22 @@ function ItemDetailContent({
             : tx(lang, '코디 스튜디오에서 입어보기', 'Try in Outfits')}
         </span>
       </button>
+
+      {!isWishlistItem && (
+        <button
+          type="button"
+          className="sc-secondary-pill"
+          data-item-resale-kit-btn="true"
+          style={{ width: '100%', justifyContent: 'center' }}
+          onClick={() => {
+            triggerHaptic('selection');
+            setResaleKitOpen(true);
+          }}
+        >
+          <Tag size={15} aria-hidden="true" />
+          <span>{tx(lang, '중고 판매 키트 · OOTD 카드', 'Resale Kit · OOTD Card')}</span>
+        </button>
+      )}
 
       {/* Wishlist Dedicated Actions: Duplicate Check + Promote to Real Closet */}
       {isWishlistItem && (
@@ -1366,8 +1386,13 @@ function ItemDetailContent({
                 onClick={() => {
                   if (!guardUserPermission(user, 'btn:closet:laundry')) return;
                   triggerHaptic('selection');
-                  const { added } = toggleLaundryBasketItem(Number(garment.id));
+                  const { state, added } = toggleLaundryBasketItem(Number(garment.id));
                   setInLaundryBasket(added);
+                  void pushLaundryBasketToServer(
+                    garment.closet_owner || activeRealClosetKey || 'sample',
+                    state,
+                    apiFetch
+                  );
                   showToast?.(
                     added
                       ? tx(lang, '스마트 세탁 바구니에 담았습니다.', 'Added to Smart Laundry Basket.')
@@ -1484,6 +1509,21 @@ function ItemDetailContent({
           },
         }}
         lang={lang}
+      />
+
+      <ResaleListingKitModal
+        open={resaleKitOpen}
+        onClose={() => setResaleKitOpen(false)}
+        initialTab="resale"
+        garment={{
+          ...garment,
+          name,
+          brand,
+          fabric,
+          price: Number(price) || garment.price || 0,
+        }}
+        lang={lang}
+        showToast={showToast}
       />
     </div>
   );

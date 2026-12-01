@@ -18,7 +18,9 @@ import {
   clearLaundryBasket,
   loadLaundryBasket,
   markLaundryItemsWashed,
+  pushLaundryBasketToServer,
   removeFromLaundryBasket,
+  syncLaundryBasketWithServer,
   toggleLaundryBasketItem,
 } from '../services/laundryBasketStore.ts';
 import { apiFetch } from '../utils/api.ts';
@@ -58,10 +60,16 @@ export default function SmartLaundryBasketModal({
   }, []);
 
   useEffect(() => {
-    if (open) {
-      setBasket(loadLaundryBasket());
-    }
-  }, [open]);
+    if (!open) return undefined;
+    let active = true;
+    setBasket(loadLaundryBasket());
+    void syncLaundryBasketWithServer(activeCloset, apiFetch).then((synced) => {
+      if (active) setBasket(synced);
+    });
+    return () => {
+      active = false;
+    };
+  }, [open, activeCloset]);
 
   const garmentById = useMemo(() => {
     const dict = {};
@@ -124,6 +132,7 @@ export default function SmartLaundryBasketModal({
       }
       const { state, addedCount } = addManyToLaundryBasket(validIds);
       setBasket(state);
+      void pushLaundryBasketToServer(activeCloset, state, apiFetch);
       triggerHaptic('medium');
       showToast?.(
         addedCount > 0
@@ -156,6 +165,7 @@ export default function SmartLaundryBasketModal({
       const ids = bucket.items.map((entry) => Number(entry.garment.id));
       const next = markLaundryItemsWashed(ids);
       setBasket(next);
+      void pushLaundryBasketToServer(activeCloset, next, apiFetch);
       triggerHaptic('medium');
       showToast?.(
         tx(
@@ -165,7 +175,7 @@ export default function SmartLaundryBasketModal({
         )
       );
     },
-    [lang, showToast]
+    [activeCloset, lang, showToast]
   );
 
   return (
@@ -220,7 +230,9 @@ export default function SmartLaundryBasketModal({
               type="button"
               onClick={() => {
                 triggerHaptic('warning');
-                setBasket(clearLaundryBasket());
+                const cleared = clearLaundryBasket();
+                setBasket(cleared);
+                void pushLaundryBasketToServer(activeCloset, cleared, apiFetch);
               }}
               className="min-h-[44px] px-3 py-2 rounded-xl text-xs font-medium text-neutral-500 hover:text-neutral-900 dark:hover:text-white flex items-center gap-1 ml-auto whitespace-nowrap shrink-0"
             >
@@ -251,6 +263,7 @@ export default function SmartLaundryBasketModal({
                       triggerHaptic('selection');
                       const { state } = toggleLaundryBasketItem(Number(item.id));
                       setBasket(state);
+                      void pushLaundryBasketToServer(activeCloset, state, apiFetch);
                     }}
                     className={`min-h-[44px] px-2.5 py-1.5 rounded-xl border text-left flex items-center gap-2 transition-colors ${
                       selected
@@ -440,7 +453,9 @@ export default function SmartLaundryBasketModal({
                             aria-label={tx(lang, '바구니에서 제외', 'Remove from basket')}
                             onClick={() => {
                               triggerHaptic('selection');
-                              setBasket(removeFromLaundryBasket(Number(garment.id)));
+                              const next = removeFromLaundryBasket(Number(garment.id));
+                              setBasket(next);
+                              void pushLaundryBasketToServer(activeCloset, next, apiFetch);
                             }}
                             className="min-w-[40px] min-h-[40px] rounded-xl flex items-center justify-center text-neutral-400 hover:text-neutral-900 dark:hover:text-white hover:bg-black/5 dark:hover:bg-white/10 transition-colors shrink-0"
                           >

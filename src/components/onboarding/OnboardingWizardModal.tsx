@@ -40,6 +40,7 @@ import {
   saveOnboardingProgress,
 } from '../../services/onboardingService.ts';
 import { type BodyShapeKey, saveStoredBodySpec } from '../../services/parametricAvatar3D.ts';
+import { trackProductEvent } from '../../utils/productTelemetry.ts';
 import {
   SEASON_BEST_SWATCHES,
   analyzePortraitSkinTone,
@@ -530,6 +531,10 @@ export default function OnboardingWizardModal({
         first_tryon: true,
       });
       if (res?.user) onUserUpdated(res.user);
+      trackProductEvent('onboarding_complete', {
+        closetChoice,
+        photoMode: photoAnalyzed ? 'photo' : 'manual',
+      });
       triggerHaptic('medium');
       onCompleted({
         user: res?.user,

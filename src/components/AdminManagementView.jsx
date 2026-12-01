@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
+  BarChart3,
   Check,
   KeyRound,
   Lock,
@@ -21,6 +22,7 @@ import { buildNewsletterSubscribersCsv } from '../utils/newsletterCsv.ts';
 import AppHeaderBrand from './common/AppHeaderBrand.tsx';
 import { TopRightUtilityActions } from './common/AppUI.jsx';
 import AdminNewsletterPanel from './admin/AdminNewsletterPanel.tsx';
+import AdminCbtAnalyticsPanel from './admin/AdminCbtAnalyticsPanel.tsx';
 import AdminCbtFeedbackPanel from './admin/AdminCbtFeedbackPanel.tsx';
 import AdminCbtGatePanel from './admin/AdminCbtGatePanel.tsx';
 
@@ -605,6 +607,17 @@ export default function AdminManagementView({
                 <span className="admin-console-seg-count">{cbtGateCount}</span>
               )}
             </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={subTab === 'analytics'}
+              data-admin-subtab="analytics"
+              onClick={() => setSubTab('analytics')}
+              className={`admin-console-seg-btn ${subTab === 'analytics' ? 'is-active' : ''}`}
+            >
+              <BarChart3 size={14} />
+              <span>{tx(lang, 'CBT 지표 · 잔존율', 'CBT Analytics')}</span>
+            </button>
           </div>
         </div>
 
@@ -639,7 +652,8 @@ export default function AdminManagementView({
         !overview &&
         subTab !== 'newsletter' &&
         subTab !== 'feedback' &&
-        subTab !== 'cbt_gate' ? (
+        subTab !== 'cbt_gate' &&
+        subTab !== 'analytics' ? (
           <div className="admin-console-loading">
             <div className="hig-spinner" />
             <span>{tx(lang, '권한 매트릭스 로딩 중...', 'Loading access matrix...')}</span>
@@ -975,6 +989,9 @@ export default function AdminManagementView({
             showToast={showToast}
             onCountChange={setCbtGateCount}
           />
+        ) : subTab === 'analytics' ? (
+          /* ======================== CBT FUNNEL & COHORT RETENTION ======================== */
+          <AdminCbtAnalyticsPanel lang={lang} refreshKey={cbtRefreshKey} />
         ) : (
           /* ======================== ROLE DEFAULTS MATRIX ======================== */
           <div className="admin-console-panel">
