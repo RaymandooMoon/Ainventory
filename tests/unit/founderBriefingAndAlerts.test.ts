@@ -7,6 +7,7 @@ import {
   deliverResendEmail,
   getKstNowParts,
   loadPendingSecretsSummary,
+  loadUserProcessMapSummary,
   probeHealthEndpoints,
   renderCriticalAlertEmail,
   renderFounderBriefingEmail,
@@ -43,9 +44,12 @@ describe('Founder Twice-Daily Briefing (08:00 & 18:00 KST) & Immediate Critical 
     assert.ok(alertWorkflow.includes("cron: '*/15 * * * *'"), 'must monitor live prod every 15 min');
   });
 
-  it('renders healthy and escalated twice-daily executive briefings with pending secrets & actions', () => {
+  it('renders healthy and escalated twice-daily executive briefings with pending secrets, UPM coverage & actions', () => {
     const secrets = loadPendingSecretsSummary();
     assert.ok(secrets.pendingCount >= 1, 'should load live pending secrets checklist');
+    const upm = loadUserProcessMapSummary();
+    assert.equal(upm.available, true, 'should load live user-process-map.summary.json');
+    assert.ok(upm.total >= 31 && upm.e2eCovered >= 24, 'should carry live UPM E2E coverage');
 
     const healthy = renderFounderBriefingEmail({
       slot: 'morning',
@@ -71,11 +75,15 @@ describe('Founder Twice-Daily Briefing (08:00 & 18:00 KST) & Immediate Critical 
       },
       secrets,
       cbt: { available: false },
+      upm,
     });
 
     assert.match(healthy.subject, /^\[iNVTRY\] 모닝 리포트/);
     assert.ok(healthy.html.includes('모닝 리포트 (오전 08:00)'));
     assert.ok(healthy.html.includes('Cloud Run API (Seoul)'));
+    assert.ok(healthy.html.includes('6. 실행형 유저 프로세스 맵 커버리지'));
+    assert.ok(healthy.html.includes('USER_PROCESS_MAP.md'));
+    assert.ok(healthy.text.includes('[5. 실행형 유저 프로세스 맵]'));
     assert.equal(healthy.hasCritical, false);
 
     const outageBriefing = renderFounderBriefingEmail({

@@ -56,3 +56,13 @@ Rate gaps by impact:
 2. critical gaps
 3. improvement suggestions
 4. positive observations
+
+## 5. User Process Map (UPM) QC Audit (Checker Role)
+
+When reviewing changes touched by `process-map-curator` or introducing new user-facing processes (flagged by `scripts/detect-process-map-drift.mjs`), act as the independent **read-only QC Checker** (strict Maker-Checker separation — never edit files yourself):
+
+1. **Deterministic Gate First**: Run `npm run upm:check` (read-only verification) to confirm zero broken file paths, zero hallucinated `data-*` selectors, zero missing `UPM-ID` markers in E2E files, and zero doc drift.
+2. **Entry / Exit Fidelity Check**: Compare each added/updated journey's `entry` (route + user trigger + selector) and `exit` (outcome + selector + API endpoints) in `src/contracts/userProcessMap.ts` against the real UI component and Express route. Flag mismatches with exact `file:line` evidence.
+3. **Behavioral Test Depth Check**: Inspect every test listed in `coverage.e2e` and `coverage.api` for the changed `UPM-ID`s. **REJECT** shell tests that only check page load or no-throw without asserting the declared `exit` state, persistence, or failure/permission-denied edge case.
+4. **Verdict**: End your report with an explicit **`UPM QC VERDICT: PASS`** or **`UPM QC VERDICT: REJECT`** listing concrete fixes for `process-map-curator`.
+

@@ -1,0 +1,158 @@
+# iNVTRY 실행형 유저 프로세스 맵 (User Process Map)
+
+> **자동 생성 정본 문서** — 원본은 [`src/contracts/userProcessMap.ts`](../src/contracts/userProcessMap.ts) 입니다. 직접 편집하지 말고 `npm run upm:sync`로 갱신하세요.
+> **인터랙티브 시각화 뷰어**: [`docs/user-process-map.html`](./user-process-map.html) · **검증 명령**: `npm run upm:check` · **영향 E2E 타깃**: `npm run upm:affected`
+
+## 1. 실시간 커버리지 요약
+
+| 지표 | 현황 | 비고 |
+| :--- | :---: | :--- |
+| **전체 유저 여정** | **31개** | 8개 서비스 도메인 |
+| **Playwright 브라우저 E2E 커버리지** | **25 / 31 (81%)** | P0 핵심 여정 14/14 E2E 완료 |
+| **API · 단위 테스트 커버리지** | **31 / 31 (100%)** | 전 도메인 계약 검증 |
+| **E2E 추가 보강 후보** | **6개** | `UPM-AUTH-04`, `UPM-AUTH-05`, `UPM-CLOSET-02`, `UPM-CLOSET-03`, `UPM-CLOSET-06`, `UPM-OPS-02` |
+
+## 2. 전체 서비스 유저 프로세스 다이어그램
+
+```mermaid
+flowchart TD
+    START(["서비스 진입 (ainvtry.com / iOS · Android)"])
+    HUB{"메인 4탭 허브 (Outfits · Closet · Calendar · Stats)"}
+    subgraph DOM_A["A. 진입 · 인증 · 온보딩 (5개)"]
+        UPM_AUTH_01["UPM-AUTH-01 [E2E] 이메일 OTP 인증 회원가입 · 로그인"]
+        UPM_AUTH_02["UPM-AUTH-02 [E2E] Google / Apple OAuth 소셜 로그인 및 네이티브 안전 브라우저"]
+        UPM_AUTH_03["UPM-AUTH-03 [E2E] 데모 옷장 게스트 체험 및 RBAC 권한 가드"]
+        UPM_AUTH_04["UPM-AUTH-04 [API] 신규 회원 4단계 초기 온보딩 위자드"]
+        UPM_AUTH_05["UPM-AUTH-05 [API] 공유 옷장 초대 링크 수락 (/invite/:token)"]
+    end
+    subgraph DOM_B["B. 내 옷장 · 의류 수집 (6개)"]
+        UPM_CLOSET_01["UPM-CLOSET-01 [E2E] 앞·뒤 2장 촬영 AI 의류 등록 및 배경 정리"]
+        UPM_CLOSET_02["UPM-CLOSET-02 [API] 일괄 다중 의류 업로드 (최대 10벌 큐)"]
+        UPM_CLOSET_03["UPM-CLOSET-03 [API] 온라인 쇼핑몰 URL · 스크린샷 수집 등록"]
+        UPM_CLOSET_04["UPM-CLOSET-04 [E2E] 오프라인 매장 빠른 중복 판독 · 패스 절약 기록"]
+        UPM_CLOSET_05["UPM-CLOSET-05 [E2E] 의류 상세 조회 · 정보 수정 · 삭제 (/item/:id)"]
+        UPM_CLOSET_06["UPM-CLOSET-06 [API] 공동 옷장 스위처 · 위시리스트 → 실옷장 구매 승격"]
+    end
+    subgraph DOM_C["C. AI 피팅 스튜디오 (5개)"]
+        UPM_STUDIO_01["UPM-STUDIO-01 [E2E] 평면 룩북(Flat-Lay) 다중 레이어 조합 · 코디 저장"]
+        UPM_STUDIO_02["UPM-STUDIO-02 [E2E] 360도 AI VTON 비동기 합성 · 중복 락 · 실패 자동 환불"]
+        UPM_STUDIO_03["UPM-STUDIO-03 [E2E] 실시간 날씨 · 목적지 스트리트뷰 무대 연출 및 내일 코디 추천"]
+        UPM_STUDIO_04["UPM-STUDIO-04 [E2E] 배경 스토어 · 무료/i코인 뽑기 및 클라우드 경제 동기화"]
+        UPM_STUDIO_05["UPM-STUDIO-05 [E2E] 10사과(APPLE 10) 3D/2D 미니게임 플레이 (/minigame)"]
+    end
+    subgraph DOM_D["D. 캘린더 · 여행 패킹 (3개)"]
+        UPM_CAL_01["UPM-CAL-01 [E2E] OOTD 일자별 착용 기록 추가 · 원자적 수정 · 삭제"]
+        UPM_CAL_02["UPM-CAL-02 [E2E] 캘린더 일일 출석 체크(+10 i) 및 .ics 외부 캘린더 내보내기"]
+        UPM_CAL_03["UPM-CAL-03 [E2E] AI 여행 패킹 리스트 생성 · 체크 · 관리"]
+    end
+    subgraph DOM_E["E. 리포트 · 리셀 · 제휴 (4개)"]
+        UPM_STATS_01["UPM-STATS-01 [E2E] 내 옷장 리포트(중복방지 절약액 · 활용률 · 결품 위시 담기)"]
+        UPM_STATS_02["UPM-STATS-02 [E2E] 옷장 빈틈 제휴 탐색 시트 · 위시 저장 후 스튜디오 이동"]
+        UPM_STATS_03["UPM-STATS-03 [E2E] 잠자는 옷 리셀 판매 키트(당근·번개·KREAM) & OOTD 공유 카드"]
+        UPM_STATS_04["UPM-STATS-04 [E2E] 온디바이스 얼굴 피부톤 분석(0B 업로드) · 체형 프로필 저장"]
+    end
+    subgraph DOM_F["F. 의류 케어 · 데이터 백업 (2개)"]
+        UPM_CARE_01["UPM-CARE-01 [E2E] 스마트 세탁 바구니 코스 분류 · 주변 세탁소 지도 · 소재 가이드 연동"]
+        UPM_CARE_02["UPM-CARE-02 [E2E] 환절기 의류 케어 체크리스트 · 방문수거 · JSON/CSV/룩북 백업"]
+    end
+    subgraph DOM_G["G. 구독 · 계정 · 알림 · PIPA 삭제 (4개)"]
+        UPM_ACCT_01["UPM-ACCT-01 [E2E] iNVTRY Pro 구독 결제/해지 · 7일 청약철회 · 네이티브 IAP 3.1.1 가드"]
+        UPM_ACCT_02["UPM-ACCT-02 [E2E] 매일 07:30 날씨 코디 · 잠자는 옷 주간 웹푸시 알림 설정"]
+        UPM_ACCT_03["UPM-ACCT-03 [E2E] 비밀번호 변경 · Google 계정 연동/해제 · 화면 테마/투명도 조정"]
+        UPM_ACCT_04["UPM-ACCT-04 [E2E] 계정 및 모든 개인 데이터 즉시 영구 삭제 (PIPA / 스토어 5.1.1)"]
+    end
+    subgraph DOM_H["H. CBT 피드백 · 관리자 (2개)"]
+        UPM_OPS_01["UPM-OPS-01 [E2E] CBT 플로팅 구름 위젯 스크린샷 · 다중 이미지 버그/의견 제보"]
+        UPM_OPS_02["UPM-OPS-02 [API] 관리자 RBAC 권한 · CBT 초대코드 · D1/D7 코호트 분석 (/admin)"]
+    end
+    START --> DOM_A
+    DOM_A --> HUB
+    HUB --> DOM_B
+    HUB --> DOM_C
+    HUB --> DOM_D
+    HUB --> DOM_E
+    DOM_B --> DOM_F
+    DOM_E --> DOM_C
+    HUB --> DOM_G
+    HUB --> DOM_H
+```
+
+## 3. 도메인별 시작점(Entry) · 끝점(Exit) · 테스트 임플란트 매트릭스
+
+### A. 진입 · 인증 · 온보딩 (3/5 E2E)
+
+| UPM-ID | 우선순위 | 여정 | 시작점 (Entry) | 끝점 (Exit) | 임플란트 테스트 |
+| :--- | :---: | :--- | :--- | :--- | :--- |
+| `UPM-AUTH-01` | **P0** | 이메일 OTP 인증 회원가입 · 로그인 | `/?auth=1`<br/>로그인 화면에서 이메일 인증 코드 발송 및 가입/로그인 제출 | 인증 세션 저장 후 메인 스튜디오(/) 안착 | **E2E**: `login-3d-silk.spec.ts`, `mobile-flows.spec.ts`<br/>API/Unit: `cbtAuthAndFeedback.test.ts`, `wave5LiveWiringAndLocks.test.ts` |
+| `UPM-AUTH-02` | **P0** | Google / Apple OAuth 소셜 로그인 및 네이티브 안전 브라우저 | `/?auth=1&stage=auth`<br/>로그인 화면(인트로 시작하기 통과 후)에서 Google 또는 Apple 계속하기 버튼 선택<br/>`#google-sign-in-btn` | 소셜 계정 세션 발급 및 인증된 앱 메인 진입 | **E2E**: `user-process-map-journeys.spec.ts`<br/>API/Unit: `googleAuth.test.ts`, `wave4PushScaleAndAuth.test.ts` |
+| `UPM-AUTH-03` | **P1** | 데모 옷장 게스트 체험 및 RBAC 권한 가드 | `/`<br/>로그인 없이 데모 옷장 체험 진입 또는 ?demo_vton=1 진입 | 로그인 장벽 없이 피팅·옷장 핵심 경험 제공 및 비인가 변경 차단 | **E2E**: `inclusive-isometric-vton.spec.ts`, `mobile-flows.spec.ts`<br/>API/Unit: `rbacSiteDemo.test.ts`, `demoVtonAccount.test.ts` |
+| `UPM-AUTH-04` | **P1** | 신규 회원 4단계 초기 온보딩 위자드 | `/`<br/>최초 가입 직후 온보딩 게이트 자동 오픈<br/>`[data-onboarding-gate="true"]` | onboardingCompleted=true 저장 후 온보딩 모달 종료 및 맞춤형 스튜디오 안착 | **E2E**: _미커버_<br/>API/Unit: `profileHandednessVton.test.ts`, `onboardingStarterCapsule.test.ts` |
+| `UPM-AUTH-05` | **P1** | 공유 옷장 초대 링크 수락 (/invite/:token) | `/invite/:token`<br/>가족·파트너가 보낸 초대 링크 진입 (비로그인 시 이메일 가입 후 수락)<br/>`[data-invite-accept-btn="true"]` | 공동 옷장 멤버 합류 완료 및 초대 오버레이 종료 후 옷장 스위처 반영 | **E2E**: _미커버_<br/>API/Unit: `sharedClosetAndWishlist.test.ts`, `appRouter.test.ts` |
+
+### B. 내 옷장 · 의류 수집 (3/6 E2E)
+
+| UPM-ID | 우선순위 | 여정 | 시작점 (Entry) | 끝점 (Exit) | 임플란트 테스트 |
+| :--- | :---: | :--- | :--- | :--- | :--- |
+| `UPM-CLOSET-01` | **P0** | 앞·뒤 2장 촬영 AI 의류 등록 및 배경 정리 | `/closet`<br/>내 옷장 (+) 의류 등록 버튼 선택 | 내 옷장 그리드에 신규 의류 카드 노출 및 상세 시트 연결<br/>`[data-garment-id]` | **E2E**: `garment-registration-flow.spec.ts`, `mobile-flows.spec.ts`<br/>API/Unit: `garmentMetadataCrud.test.ts`, `wave1CoreFixes.test.ts` |
+| `UPM-CLOSET-02` | **P1** | 일괄 다중 의류 업로드 (최대 10벌 큐) | `/closet`<br/>옷장 툴바 [일괄 등록] 버튼 탭<br/>`[data-batch-upload-btn="true"]` | 배치 시트 종료 및 신규 등록 의류 카드가 옷장 그리드에 반영<br/>`[data-garment-id]` | **E2E**: _미커버_<br/>API/Unit: `wave1RetentionCore.test.ts`, `wave1CoreFixes.test.ts` |
+| `UPM-CLOSET-03` | **P1** | 온라인 쇼핑몰 URL · 스크린샷 수집 등록 | `/closet`<br/>의류 등록 시 온라인 링크·스크린샷 가져오기(NewAcquisitionWizard) 선택<br/>`[data-acq-entry="new_acquisition"]` | 공식 메타데이터가 잠금 보존된 의류 레코드 생성 및 그리드 반영<br/>`[data-garment-id]` | **E2E**: _미커버_<br/>API/Unit: `wave1RetentionCore.test.ts`, `garmentAcquisition.test.ts` |
+| `UPM-CLOSET-04` | **P0** | 오프라인 매장 빠른 중복 판독 · 패스 절약 기록 | `/closet`<br/>옷장 상단 [매장 중복 확인] 버튼 탭<br/>`[data-store-quick-check-btn="true"]` | 중복 판독 모달·이력 패널 정상 동작 및 절약액 통계 반영<br/>`[data-store-quick-check-modal="true"]` | **E2E**: `user-process-map-journeys.spec.ts`<br/>API/Unit: `wave1RetentionCore.test.ts`, `storeQuickCheck.test.ts` |
+| `UPM-CLOSET-05` | **P0** | 의류 상세 조회 · 정보 수정 · 삭제 (/item/:id) | `/closet`<br/>옷장 그리드에서 의류 카드 탭<br/>`[data-garment-id]` | 수정 사항 즉시 반영 또는 삭제 후 그리드에서 제거 | **E2E**: `mobile-flows.spec.ts`, `garment-registration-flow.spec.ts`<br/>API/Unit: `garmentMetadataCrud.test.ts`, `garmentMetadataEngine.test.ts` |
+| `UPM-CLOSET-06` | **P1** | 공동 옷장 스위처 · 위시리스트 → 실옷장 구매 승격 | `/closet`<br/>위시리스트 탭 전환 또는 공동 옷장 공유 버튼 탭<br/>`[data-wardrobe-mode-tab="wishlist"]` | 위시리스트 아이템이 실옷장으로 이동하거나 공동 옷장 동기화 완료 | **E2E**: _미커버_<br/>API/Unit: `sharedClosetAndWishlist.test.ts`, `closetService.test.ts` |
+
+### C. AI 피팅 스튜디오 (5/5 E2E)
+
+| UPM-ID | 우선순위 | 여정 | 시작점 (Entry) | 끝점 (Exit) | 임플란트 테스트 |
+| :--- | :---: | :--- | :--- | :--- | :--- |
+| `UPM-STUDIO-01` | **P0** | 평면 룩북(Flat-Lay) 다중 레이어 조합 · 코디 저장 | `/`<br/>피팅 스튜디오 하단 서랍에서 상의·하의·아우터·신발·액세서리 장착 | 착장 조합 저장 완료 및 캘린더·히스토리에서 즉시 재사용 가능 | **E2E**: `inclusive-isometric-vton.spec.ts`, `vton-2d-viewer.spec.ts`<br/>API/Unit: `garmentMetadataCrud.test.ts`, `vtonUiRefinements.test.ts` |
+| `UPM-STUDIO-02` | **P0** | 360도 AI VTON 비동기 합성 · 중복 락 · 실패 자동 환불 | `/`<br/>피팅 스튜디오에서 AI 가상 피팅 실행 및 8각도 회전 탐색 | 8각도 포토리얼 피팅 결과 렌더링 또는 실패 시 크레딧 손실 0원 복구 | **E2E**: `inclusive-isometric-vton.spec.ts`, `vton-2d-viewer.spec.ts`<br/>API/Unit: `wave3VtonJobsAndBilling.test.ts`, `wave5LiveWiringAndLocks.test.ts` |
+| `UPM-STUDIO-03` | **P1** | 실시간 날씨 · 목적지 스트리트뷰 무대 연출 및 내일 코디 추천 | `/`<br/>스튜디오 상단 날씨 캡슐·장소 검색 또는 오후 8시 내일 코디 팝업 선택 | 날씨 레이어·스트리트뷰 배경 및 날씨 추천 착장 즉시 반영 | **E2E**: `mobile-flows.spec.ts`, `inclusive-isometric-vton.spec.ts`<br/>API/Unit: `serverSecurityAndEnvelope.test.ts`, `liveWeatherResolution.test.ts` |
+| `UPM-STUDIO-04` | **P2** | 배경 스토어 · 무료/i코인 뽑기 및 클라우드 경제 동기화 | `/`<br/>스튜디오 배경 스토어 버튼 선택 | 획득한 아키텍처 스테이지 배경 즉시 적용 및 서버 동기화 완료 | **E2E**: `mobile-flows.spec.ts`<br/>API/Unit: `wave2GrowthAndSync.test.ts`, `storeAndAttendance.test.ts` |
+| `UPM-STUDIO-05` | **P2** | 10사과(APPLE 10) 3D/2D 미니게임 플레이 (/minigame) | `/minigame`<br/>/minigame 경로 진입 후 게임 시작 버튼 클릭 | 오류 없이 보드 인터랙션 및 점수 갱신 완료 | **E2E**: `minigame-apple-3d.spec.ts`<br/>API/Unit: `fruitBoxEngine.test.ts`, `fruitBoxStorage.test.ts` |
+
+### D. 캘린더 · 여행 패킹 (3/3 E2E)
+
+| UPM-ID | 우선순위 | 여정 | 시작점 (Entry) | 끝점 (Exit) | 임플란트 테스트 |
+| :--- | :---: | :--- | :--- | :--- | :--- |
+| `UPM-CAL-01` | **P0** | OOTD 일자별 착용 기록 추가 · 원자적 수정 · 삭제 | `/calendar`<br/>캘린더 날짜 셀 선택 후 슬라이드 드로어에서 착용 의류 저장<br/>`[data-calendar-date]` | 캘린더 날짜 셀(.has-entry) 반영, 수정·삭제 및 누적 착용 횟수 정확 동기화<br/>`[data-calendar-date].has-entry` | **E2E**: `user-process-map-journeys.spec.ts`<br/>API/Unit: `wave1RetentionCore.test.ts`, `wave1CoreFixes.test.ts` |
+| `UPM-CAL-02` | **P2** | 캘린더 일일 출석 체크(+10 i) 및 .ics 외부 캘린더 내보내기 | `/calendar`<br/>캘린더 상단 출석 체크 카드 버튼 또는 .ics 내보내기 버튼 탭<br/>`[data-calendar-attendance-btn="true"]` | 출석 잔액·연속 일수 UI 갱신 및 서버 경제 상태 동기화<br/>`[data-calendar-attendance-card="true"]` | **E2E**: `mobile-flows.spec.ts`<br/>API/Unit: `wave2GrowthAndSync.test.ts`, `storeAndAttendance.test.ts` |
+| `UPM-CAL-03` | **P1** | AI 여행 패킹 리스트 생성 · 체크 · 관리 | `/calendar`<br/>캘린더 상단 [여행 패킹] 버튼 탭<br/>`[data-calendar-packing-btn="true"]` | 생성된 여행 패킹 요약 카드 및 일자별 체크리스트 영속 저장<br/>`[data-packing-summary="true"]` | **E2E**: `user-process-map-journeys.spec.ts`<br/>API/Unit: `wave2GrowthAndSync.test.ts`, `wave2ResaleOotdPacking.test.ts` |
+
+### E. 리포트 · 리셀 · 제휴 (4/4 E2E)
+
+| UPM-ID | 우선순위 | 여정 | 시작점 (Entry) | 끝점 (Exit) | 임플란트 테스트 |
+| :--- | :---: | :--- | :--- | :--- | :--- |
+| `UPM-STATS-01` | **P0** | 내 옷장 리포트(중복방지 절약액 · 활용률 · 결품 위시 담기) | `/stats`<br/>하단 [리포트] 탭 진입 후 결품 추천 카드에서 [위시에 후보 담기] 선택<br/>`[data-stats-mindful-bento="true"]` | 절약액·활용률 정상 표시 및 결품 추천 아이템 위시리스트 영속 저장(.is-saved)<br/>`[data-gap-save-btn].is-saved` | **E2E**: `wave-commercial-flows.spec.ts`<br/>API/Unit: `wave1RetentionCore.test.ts`, `wave3GapEngineAndProUi.test.ts` |
+| `UPM-STATS-02` | **P0** | 옷장 빈틈 제휴 탐색 시트 · 위시 저장 후 스튜디오 이동 | `/stats`<br/>결품 추천 카드 [제휴 탐색] 버튼 탭<br/>`[data-gap-open-sheet-btn]` | 4개 제휴 링크 노출 및 위시 저장 후 피팅 스튜디오 전환<br/>`[data-gap-affiliate-sheet="true"]` | **E2E**: `wave-commercial-flows.spec.ts`<br/>API/Unit: `wave6AccountExport.test.ts`, `wave6CareAffiliateAndBackup.test.ts` |
+| `UPM-STATS-03` | **P1** | 잠자는 옷 리셀 판매 키트(당근·번개·KREAM) & OOTD 공유 카드 | `/stats`<br/>잠자는 옷 카드에서 [리셀 키트] 버튼 탭<br/>`[data-sleeper-resale-btn]` | 리셀 판매 스펙 카드·플랫폼 문구 및 OOTD 카드 프리뷰 정상 동작<br/>`[data-resale-ootd-modal="true"]` | **E2E**: `user-process-map-journeys.spec.ts`<br/>API/Unit: `wave2GrowthAndSync.test.ts`, `wave2ResaleOotdPacking.test.ts` |
+| `UPM-STATS-04` | **P0** | 온디바이스 얼굴 피부톤 분석(0B 업로드) · 체형 프로필 저장 | `/stats`<br/>우측 상단 프로필 버튼 또는 [사진 · 피부톤 / 체형 설정] 탭 | 퍼스널 컬러·체형 스펙 저장 및 아바타·피팅 스튜디오 동기화 | **E2E**: `mobile-flows.spec.ts`, `inclusive-isometric-vton.spec.ts`<br/>API/Unit: `profileHandednessVton.test.ts`, `monkSkinTone.test.ts` |
+
+### F. 의류 케어 · 데이터 백업 (2/2 E2E)
+
+| UPM-ID | 우선순위 | 여정 | 시작점 (Entry) | 끝점 (Exit) | 임플란트 테스트 |
+| :--- | :---: | :--- | :--- | :--- | :--- |
+| `UPM-CARE-01` | **P1** | 스마트 세탁 바구니 코스 분류 · 주변 세탁소 지도 · 소재 가이드 연동 | `/closet`<br/>옷장 상단 세탁 바구니 아이콘 버튼 탭<br/>`[data-laundry-basket-toggle="true"]` | 세탁 바구니 서버 동기화(PUT /api/laundry-basket) 및 케어 가이드 전환<br/>`[data-laundry-open-care-archive="true"]` | **E2E**: `user-process-map-journeys.spec.ts`<br/>API/Unit: `wave2GrowthAndSync.test.ts`, `smartLaundryAndTpoSuite.test.ts` |
+| `UPM-CARE-02` | **P0** | 환절기 의류 케어 체크리스트 · 방문수거 · JSON/CSV/룩북 백업 | `/stats`<br/>계정 설정 -> [의류 케어] 또는 [데이터 백업] 탭<br/>`[data-account-care-archive-card="true"]` | 체크리스트 진행률 갱신 및 민감정보 0건 포터블 백업 다운로드 준비 완료<br/>`[data-care-archive-sheet="true"]` | **E2E**: `wave-commercial-flows.spec.ts`<br/>API/Unit: `wave6AccountExport.test.ts`, `wave6CareAffiliateAndBackup.test.ts` |
+
+### G. 구독 · 계정 · 알림 · PIPA 삭제 (4/4 E2E)
+
+| UPM-ID | 우선순위 | 여정 | 시작점 (Entry) | 끝점 (Exit) | 임플란트 테스트 |
+| :--- | :---: | :--- | :--- | :--- | :--- |
+| `UPM-ACCT-01` | **P0** | iNVTRY Pro 구독 결제/해지 · 7일 청약철회 · 네이티브 IAP 3.1.1 가드 | `/stats`<br/>계정 설정 -> [멤버십 · AI 사용량 및 Pro 업그레이드] 탭<br/>`[data-account-pro-billing-btn="true"]` | 할당량·7일 청약철회 고지 노출 및 체크아웃 호출 응답 상태 메시지 표시<br/>`[data-pro-status-message="true"]` | **E2E**: `wave-commercial-flows.spec.ts`<br/>API/Unit: `wave3VtonJobsAndBilling.test.ts`, `wave3GapEngineAndProUi.test.ts` |
+| `UPM-ACCT-02` | **P1** | 매일 07:30 날씨 코디 · 잠자는 옷 주간 웹푸시 알림 설정 | `/stats`<br/>계정 설정 -> [알림 설정] 토글 스위치 탭<br/>`[data-account-notifications-card="true"]` | 알림 토글 상태(aria-checked) 서버 영속 저장(dailyWeatherEnabled) 및 재조회 일치<br/>`[data-notif-toggle="daily_weather"][aria-checked]` | **E2E**: `user-process-map-journeys.spec.ts`<br/>API/Unit: `wave4PushScaleAndAuth.test.ts`, `wave5LiveWiringAndLocks.test.ts` |
+| `UPM-ACCT-03` | **P2** | 비밀번호 변경 · Google 계정 연동/해제 · 화면 테마/투명도 조정 | `/stats`<br/>계정 설정에서 테마·투명도 슬라이더 또는 비밀번호/계정 연결 조작 | 테마·투명도 전 화면 동기화 및 보안 설정 안전 업데이트 | **E2E**: `mobile-flows.spec.ts`<br/>API/Unit: `googleAuth.test.ts`, `p0FrontendFixes.test.ts` |
+| `UPM-ACCT-04` | **P0** | 계정 및 모든 개인 데이터 즉시 영구 삭제 (PIPA / 스토어 5.1.1) | `/stats`<br/>계정 설정 최하단 [계정 영구 삭제] 2단계 확인 실행 | 계정 영구 삭제 완료 및 로그아웃/초기 화면 전환 | **E2E**: `mobile-flows.spec.ts`<br/>API/Unit: `cbtAuthAndFeedback.test.ts`, `p0FrontendFixes.test.ts` |
+
+### H. CBT 피드백 · 관리자 (1/2 E2E)
+
+| UPM-ID | 우선순위 | 여정 | 시작점 (Entry) | 끝점 (Exit) | 임플란트 테스트 |
+| :--- | :---: | :--- | :--- | :--- | :--- |
+| `UPM-OPS-01` | **P1** | CBT 플로팅 구름 위젯 스크린샷 · 다중 이미지 버그/의견 제보 | `/stats`<br/>화면 우측 하단 플로팅 구름 버튼 탭<br/>`[data-testid="cbt-cloud-fab"]` | POST /api/cbt/feedback 2xx 접수 완료 및 전송 확인 화면 표시<br/>`[data-testid="cbt-feedback-sheet"]` | **E2E**: `user-process-map-journeys.spec.ts`<br/>API/Unit: `cbtAuthAndFeedback.test.ts`, `cbtFloatingCloudWidget.test.ts` |
+| `UPM-OPS-02` | **P1** | 관리자 RBAC 권한 · CBT 초대코드 · D1/D7 코호트 분석 (/admin) | `/admin`<br/>관리자 계정으로 하단 [Admin] 탭 진입<br/>`[data-admin-management-page="true"]` | 관리자 서브탭 전환 및 권한·CBT 정책 실시간 반영<br/>`[data-admin-subtab="analytics"]` | **E2E**: _미커버_<br/>API/Unit: `wave2GrowthAndSync.test.ts`, `rbacSiteDemo.test.ts` |
+
+## 4. 자동 유지보수 · QC 거버넌스
+
+- **0.2초 사전 감지기**: `scripts/detect-process-map-drift.mjs`가 신규 화면·라우트·API·권한·이벤트 변경 시에만 업데이트 필요 경고를 발생시킵니다.
+- **전담 큐레이터 (Maker)**: `.agent/agents/process-map-curator.md`가 `git diff` 기반으로 `src/contracts/userProcessMap.ts` 갱신 및 `UPM-ID` 임플란트를 수행합니다.
+- **기존 QC 감사 (Checker)**: `.agent/agents/pr-test-analyzer.md` (Section 5: UPM QC Audit) 및 `.agent/agents/agent-evaluator.md`가 시작·끝점 실존성과 테스트 행동 검증 품질을 교차 검사합니다.
+

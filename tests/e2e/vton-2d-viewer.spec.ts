@@ -424,7 +424,7 @@ test.describe('2D Editorial Fashion Virtual Try-On Viewer & Scope-Safe Pipeline'
     await expect(angleInput).toHaveValue('-180');
   });
 
-  test('3. Light/Dark theme CSS variable inheritance (zero hardcoded dark background in light mode) & VTON API contract', async ({
+  test('3. [UPM-STUDIO-02] Light/Dark theme CSS variable inheritance (zero hardcoded dark background in light mode) & VTON API contract', async ({
     page,
     request,
   }) => {
@@ -1025,7 +1025,7 @@ test.describe('2D Editorial Fashion Virtual Try-On Viewer & Scope-Safe Pipeline'
     await expect(studioCanvas.locator('[data-wet-mirror-reflection="true"]')).toBeVisible();
   });
 
-  test('7. WS-2: Flat-Lay Lookbook overlay (`data-lookbook-overlay="true"`) elevates board above competing HUDs while preserving interactive Weather Capsule & History controls', async ({
+  test('7. [UPM-STUDIO-01] WS-2: Flat-Lay Lookbook overlay (`data-lookbook-overlay="true"`) elevates board above competing HUDs while preserving interactive Weather Capsule & History controls', async ({
     page,
   }) => {
     await page.route('**/api/vton/synthesize', async (route) => {

@@ -62,7 +62,7 @@ function createTestGarmentPngBuffer(): Buffer {
 }
 
 test.describe('Apple HIG Inventory-First IA & 2.5D Pipeline E2E', () => {
-  test('1. Default Outfits home, top-left brand non-overlap, Closet squircle 2.5D grid without MY WARDROBE, and zero 3D/MediaPipe loads', async ({
+  test('1. [UPM-AUTH-03] Default Outfits home, top-left brand non-overlap, Closet squircle 2.5D grid without MY WARDROBE, and zero 3D/MediaPipe loads', async ({
     page,
   }) => {
     const forbiddenAssetRequests: string[] = [];
@@ -163,7 +163,7 @@ test.describe('Apple HIG Inventory-First IA & 2.5D Pipeline E2E', () => {
     expect(pageErrors).toEqual([]);
   });
 
-  test('2. Full User Flow: + Register -> Grid Exposure -> /item/:id Detail (2.5D Tilt & Edit) -> Outfits Studio Combination -> Delete', async ({
+  test('2. [UPM-CLOSET-01][UPM-CLOSET-05] Full User Flow: + Register -> Grid Exposure -> /item/:id Detail (2.5D Tilt & Edit) -> Outfits Studio Combination -> Delete', async ({
     page,
   }) => {
     await loginAsLiveMember(page);
@@ -395,7 +395,7 @@ test.describe('Apple HIG Inventory-First IA & 2.5D Pipeline E2E', () => {
     await expect(motionStage).toHaveAttribute('data-motion-theme', 'light');
   });
 
-  test('4. Tomorrow Weather AI Outfit Styling on 2.5D Character & Portrait Skin-Tone Mannequin Switching', async ({
+  test('4. [UPM-STUDIO-03][UPM-STATS-04] Tomorrow Weather AI Outfit Styling on 2.5D Character & Portrait Skin-Tone Mannequin Switching', async ({
     page,
   }) => {
     const forbiddenAssetRequests: string[] = [];
@@ -718,7 +718,7 @@ test.describe('Apple HIG Inventory-First IA & 2.5D Pipeline E2E', () => {
     expect(forbiddenAssetRequests).toEqual([]);
   });
 
-  test('5. Signup anthropometric info automatically configures the gender-neutral 2D model', async ({
+  test('5. [UPM-AUTH-01][UPM-ACCT-04] Signup anthropometric info automatically configures the gender-neutral 2D model', async ({
     page,
   }) => {
     await page.goto('/?auth=1');
@@ -1357,7 +1357,7 @@ test.describe('Apple HIG Inventory-First IA & 2.5D Pipeline E2E', () => {
     await expect(tomorrowModal).toHaveCount(0);
   });
 
-  test('10. Nav bar 50% default opacity + Settings slider, 10 architectural stage backgrounds, Store free-draw speech bubble & gacha, and Calendar attendance (+10 i)', async ({
+  test('10. [UPM-ACCT-03][UPM-STUDIO-04][UPM-CAL-02] Nav bar 50% default opacity + Settings slider, 10 architectural stage backgrounds, Store free-draw speech bubble & gacha, and Calendar attendance (+10 i)', async ({
     page,
   }) => {
     await loginAsLiveMember(page);

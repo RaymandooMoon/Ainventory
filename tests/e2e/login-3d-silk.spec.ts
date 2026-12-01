@@ -166,7 +166,7 @@ test.describe('Login 3D PBR Silk Backdrop, Responsive Glass UX & Portal Transiti
     expect(pageErrors).toEqual([]);
   });
 
-  test('3. Login triggers concentric silk-wave portal transition and settles cleanly on Outfits studio', async ({
+  test('3. [UPM-AUTH-01] Login triggers concentric silk-wave portal transition and settles cleanly on Outfits studio', async ({
     page,
   }) => {
     const pageErrors: string[] = [];

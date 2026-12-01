@@ -1,26 +1,39 @@
 import { expect, test } from '@playwright/test';
+import {
+  assertJourneyEntry,
+  assertJourneyExit,
+  journeyTitle,
+  pureDomLaunchOptions,
+} from './helpers/processMap.ts';
 
 /**
  * Official Wave 1–6 Commercial Flow E2E Regression Suite
  * Covers:
- * 1) Wave 1/3/6: StatsView Mindful Savings KPI + Gap Recommendations + Stitch UI-7 A GapAffiliateSheet
- * 2) Wave 3/5/7: Account Settings -> Stitch UI-5 A ProSubscriptionModal + Legal Refund Disclosure
- * 3) Wave 4/6: Account Settings -> Notifications + Stitch UI-8 B WardrobeCareArchiveSheet (Care + Backup Tabs)
+ * 1) [UPM-STATS-01][UPM-STATS-02] StatsView Mindful Savings KPI + Gap Recommendations + Stitch UI-7 A GapAffiliateSheet
+ * 2) [UPM-ACCT-01] Account Settings -> Stitch UI-5 A ProSubscriptionModal + Legal Refund Disclosure
+ * 3) [UPM-CARE-02] Account Settings -> Stitch UI-8 B WardrobeCareArchiveSheet (Care + Backup Tabs)
  */
-test.describe('Wave 1-6 Commercial Flows E2E', () => {
-  // Keep SwiftShader headless framebuffers lean while preserving exact mobile viewports
-  test.use({ deviceScaleFactor: 1 });
+test.use({
+  deviceScaleFactor: 1,
+  serviceWorkers: 'block',
+  launchOptions: pureDomLaunchOptions(),
+});
 
-  test.beforeEach(async ({ page }) => {
+test.describe('Wave 1-6 Commercial Flows E2E', () => {
+
+  let seededToken = '';
+  let seededUser: ({ defaultCloset: string } & Record<string, unknown>) | null = null;
+
+  test.beforeAll(async ({ request }) => {
     const email = `wave-e2e-${Date.now()}-${Math.random().toString(36).slice(2, 7)}@example.com`;
-    const otpRes = await page.request.post('/api/auth/send-verification', {
+    const otpRes = await request.post('/api/auth/send-verification', {
       data: { email },
     });
     expect(otpRes.ok()).toBeTruthy();
     const otpBody = (await otpRes.json()) as { devPreviewCode?: string; code?: string };
     const code = String(otpBody.devPreviewCode || otpBody.code || '');
 
-    const regRes = await page.request.post('/api/auth/register-email', {
+    const regRes = await request.post('/api/auth/register-email', {
       data: {
         email,
         code,
@@ -36,7 +49,7 @@ test.describe('Wave 1-6 Commercial Flows E2E', () => {
     };
 
     const authHeaders = { Authorization: `Bearer ${regBody.token}` };
-    const onboardRes = await page.request.post('/api/auth/onboarding/complete', {
+    const onboardRes = await request.post('/api/auth/onboarding/complete', {
       headers: authHeaders,
       data: {
         steps: {
@@ -51,7 +64,8 @@ test.describe('Wave 1-6 Commercial Flows E2E', () => {
     const onboardBody = (await onboardRes.json().catch(() => ({}))) as {
       user?: Record<string, unknown>;
     };
-    const readyUser = {
+    seededToken = regBody.token;
+    seededUser = {
       ...regBody.user,
       ...(onboardBody?.user || {}),
       onboardingCompleted: true,
@@ -88,7 +102,7 @@ test.describe('Wave 1-6 Commercial Flows E2E', () => {
         price: 249000,
       },
     ]) {
-      const gRes = await page.request.post('/api/garments', {
+      const gRes = await request.post('/api/garments', {
         headers: authHeaders,
         data: {
           closet_owner: regBody.user.defaultCloset,
@@ -98,7 +112,9 @@ test.describe('Wave 1-6 Commercial Flows E2E', () => {
       });
       expect(gRes.ok()).toBeTruthy();
     }
+  });
 
+  test.beforeEach(async ({ page }) => {
     await page.addInitScript(
       ({ token, user }) => {
         localStorage.setItem('ainventory_auth_token', token);
@@ -109,73 +125,113 @@ test.describe('Wave 1-6 Commercial Flows E2E', () => {
         localStorage.setItem('ainventory_onboarding_v2_done', '1');
         localStorage.setItem('ainventory_studio_tutorial_seen', '1');
       },
-      { token: regBody.token, user: readyUser }
+      { token: seededToken, user: seededUser }
     );
   });
 
-  test('renders Mindful Savings bento and opens Stitch UI-7 A GapAffiliateSheet with 4 store links', async ({
-    page,
-  }) => {
-    await page.goto('/stats', { waitUntil: 'domcontentloaded' });
-    await expect(page.locator('[data-stats-mindful-bento="true"]')).toBeVisible({ timeout: 15000 });
-    await expect(page.locator('.hig-item-count')).toContainText('3', { timeout: 15000 });
-    await expect(page.locator('[data-stats-gap-cards="true"]')).toBeVisible({ timeout: 15000 });
+  test(
+    journeyTitle(
+      ['UPM-STATS-01', 'UPM-STATS-02'],
+      'renders Mindful Savings bento, saves gap candidate to wishlist, and opens Stitch UI-7 A GapAffiliateSheet with 4 store links'
+    ),
+    async ({ page }) => {
+      await page.goto('/stats', { waitUntil: 'domcontentloaded' });
+      await assertJourneyEntry(page, 'UPM-STATS-01');
+      await expect(page.locator('.hig-item-count')).toContainText('3', { timeout: 15000 });
+      await expect(page.locator('[data-stats-gap-cards="true"]')).toBeVisible({ timeout: 15000 });
 
-    const firstExplore = page.locator('[data-gap-open-sheet-btn]').first();
-    await firstExplore.click();
-    await expect(page.locator('[data-gap-affiliate-sheet="true"]')).toBeVisible({ timeout: 10000 });
-    await expect(page.locator('[data-gap-matched-owned="true"]')).toBeVisible();
-    await expect(
-      page.locator('[data-gap-affiliate-links="true"] [data-affiliate-mall]')
-    ).toHaveCount(4);
-    await expect(page.locator('[data-gap-sheet-save-try-btn="true"]')).toBeVisible();
+      // Exercise real Step 2 of UPM-STATS-01: one-tap save gap candidate to wishlist (POST /api/garments)
+      const firstSaveBtn = page.locator('[data-gap-save-btn]').first();
+      const saveWishlistResPromise = page.waitForResponse(
+        (res) => res.url().includes('/api/garments') && res.request().method() === 'POST',
+        { timeout: 15000 }
+      );
+      await firstSaveBtn.click();
+      const saveWishlistRes = await saveWishlistResPromise;
+      expect(saveWishlistRes.ok()).toBeTruthy();
+      await assertJourneyExit(page, 'UPM-STATS-01', { timeout: 10000 });
 
-    await page.locator('[data-gap-affiliate-sheet="true"] .gap-sheet-close').click();
-    await expect(page.locator('[data-gap-affiliate-sheet="true"]')).toHaveCount(0);
-  });
+      await assertJourneyEntry(page, 'UPM-STATS-02');
+      const firstExplore = page.locator('[data-gap-open-sheet-btn]').first();
+      await firstExplore.click();
+      await assertJourneyExit(page, 'UPM-STATS-02', { timeout: 10000 });
+      await expect(page.locator('[data-gap-matched-owned="true"]')).toBeVisible();
+      await expect(
+        page.locator('[data-gap-affiliate-links="true"] [data-affiliate-mall]')
+      ).toHaveCount(4);
+      await expect(page.locator('[data-gap-sheet-save-try-btn="true"]')).toBeVisible();
 
-  test('opens Stitch UI-5 A ProSubscriptionModal with E-Commerce 7-day refund disclosure', async ({
-    page,
-  }) => {
-    await page.goto('/stats', { waitUntil: 'domcontentloaded' });
-    await expect(page.locator('[data-stats-mindful-bento="true"]')).toBeVisible({ timeout: 15000 });
-    await page.locator('button[aria-label*="계정"], button[aria-label*="Account"]').first().click();
+      await page.locator('[data-gap-affiliate-sheet="true"] .gap-sheet-close').click();
+      await expect(page.locator('[data-gap-affiliate-sheet="true"]')).toHaveCount(0);
+    }
+  );
 
-    const proBtn = page.locator('[data-account-pro-billing-btn="true"]');
-    await expect(proBtn).toBeVisible({ timeout: 10000 });
-    await proBtn.click();
+  test(
+    journeyTitle(
+      'UPM-ACCT-01',
+      'opens Stitch UI-5 A ProSubscriptionModal, verifies usage meter & 7-day refund disclosure, and completes checkout flow'
+    ),
+    async ({ page }) => {
+      await page.goto('/stats', { waitUntil: 'domcontentloaded' });
+      await assertJourneyEntry(page, 'UPM-STATS-01');
+      await page.locator('button[aria-label*="계정"], button[aria-label*="Account"]').first().click();
 
-    await expect(page.locator('[data-pro-subscription-modal="true"]')).toBeVisible({
-      timeout: 10000,
-    });
-    await expect(page.locator('[data-pro-checkout-btn="true"]')).toBeVisible();
-    await expect(page.locator('[data-pro-legal-disclosure="true"]')).toBeVisible();
-  });
+      await assertJourneyEntry(page, 'UPM-ACCT-01', { timeout: 10000 });
+      await page.locator('[data-account-pro-billing-btn="true"]').click();
 
-  test('opens Stitch UI-8 B WardrobeCareArchiveSheet from Account Settings and verifies Care + Backup tabs', async ({
-    page,
-  }) => {
-    await page.goto('/stats', { waitUntil: 'domcontentloaded' });
-    await expect(page.locator('[data-stats-mindful-bento="true"]')).toBeVisible({ timeout: 15000 });
-    await page.locator('button[aria-label*="계정"], button[aria-label*="Account"]').first().click();
+      await expect(page.locator('[data-pro-subscription-modal="true"]')).toBeVisible({
+        timeout: 10000,
+      });
+      await expect(page.locator('[data-pro-usage-meter="true"]')).toBeVisible();
+      await expect(page.locator('[data-pro-legal-disclosure="true"]')).toBeVisible();
 
-    await expect(page.locator('[data-account-care-archive-card="true"]')).toBeVisible({
-      timeout: 10000,
-    });
-    await page.locator('[data-open-care-btn="true"]').click();
-    await expect(page.locator('[data-care-archive-sheet="true"]')).toBeVisible({ timeout: 10000 });
+      const checkoutBtn = page.locator('[data-pro-checkout-btn="true"]');
+      await expect(checkoutBtn).toBeVisible();
 
-    // Toggle seasonal checklist item & inspect fabric care pills + pickup partners
-    await page.locator('[data-seasonal-check-id]').first().click();
-    await expect(page.locator('[data-seasonal-checklist-progress="true"]')).toContainText('/3');
-    await page.locator('[data-fabric-pill="cashmere"]').click();
-    await expect(page.locator('[data-pickup-partner]')).toHaveCount(3);
+      const checkoutPromise = page.waitForResponse(
+        (res) => res.url().includes('/api/billing/checkout') && res.request().method() === 'POST',
+        { timeout: 15000 }
+      );
+      const confirmPromise = page.waitForResponse(
+        (res) => res.url().includes('/api/billing/confirm') && res.request().method() === 'POST',
+        { timeout: 15000 }
+      );
+      await checkoutBtn.click();
+      const [checkoutRes, confirmRes] = await Promise.all([checkoutPromise, confirmPromise]);
+      expect(checkoutRes.ok()).toBeTruthy();
+      expect(confirmRes.ok()).toBeTruthy();
 
-    // Switch to Backup tab & verify JSON / CSV / Lookbook buttons
-    await page.locator('[data-care-archive-tab="backup"]').click();
-    await expect(page.locator('[data-wardrobe-backup-panel="true"]')).toBeVisible();
-    await expect(page.locator('[data-export-btn="json"]')).toBeVisible();
-    await expect(page.locator('[data-export-btn="csv"]')).toBeVisible();
-    await expect(page.locator('[data-export-btn="lookbook"]')).toBeVisible();
-  });
+      await assertJourneyExit(page, 'UPM-ACCT-01', { timeout: 10000 });
+    }
+  );
+
+  test(
+    journeyTitle(
+      'UPM-CARE-02',
+      'opens Stitch UI-8 B WardrobeCareArchiveSheet from Account Settings and verifies Care + Backup tabs'
+    ),
+    async ({ page }) => {
+      await page.goto('/stats', { waitUntil: 'domcontentloaded' });
+      await assertJourneyEntry(page, 'UPM-STATS-01');
+      await page.locator('button[aria-label*="계정"], button[aria-label*="Account"]').first().click();
+
+      await assertJourneyEntry(page, 'UPM-CARE-02', { timeout: 10000 });
+      await page.locator('[data-open-care-btn="true"]').click();
+      await assertJourneyExit(page, 'UPM-CARE-02', { timeout: 10000 });
+      await expect(page.locator('[data-care-archive-sheet="true"]')).toBeVisible();
+
+      // Toggle seasonal checklist item & inspect fabric care pills + pickup partners
+      await page.locator('[data-seasonal-check-id]').first().click();
+      await expect(page.locator('[data-seasonal-checklist-progress="true"]')).toContainText('/3');
+      await page.locator('[data-fabric-pill="cashmere"]').click();
+      await expect(page.locator('[data-pickup-partner]')).toHaveCount(3);
+
+      // Switch to Backup tab & verify JSON / CSV / Lookbook buttons
+      await page.locator('[data-care-archive-tab="backup"]').click();
+      await expect(page.locator('[data-wardrobe-backup-panel="true"]')).toBeVisible();
+      await expect(page.locator('[data-export-btn="json"]')).toBeVisible();
+      await expect(page.locator('[data-export-btn="csv"]')).toBeVisible();
+      await expect(page.locator('[data-export-btn="lookbook"]')).toBeVisible();
+    }
+  );
 });

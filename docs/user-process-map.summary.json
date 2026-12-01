@@ -1,0 +1,82 @@
+{
+  "total": 31,
+  "e2eCovered": 25,
+  "apiOrUnitCovered": 31,
+  "e2ePct": 81,
+  "p0Total": 14,
+  "p0E2eCovered": 14,
+  "uncoveredE2eIds": [
+    "UPM-AUTH-04",
+    "UPM-AUTH-05",
+    "UPM-CLOSET-02",
+    "UPM-CLOSET-03",
+    "UPM-CLOSET-06",
+    "UPM-OPS-02"
+  ],
+  "byDomain": [
+    {
+      "domain": "auth",
+      "code": "A",
+      "labelKo": "진입 · 인증 · 온보딩",
+      "total": 5,
+      "e2eCovered": 3,
+      "apiOrUnitCovered": 5
+    },
+    {
+      "domain": "closet",
+      "code": "B",
+      "labelKo": "내 옷장 · 의류 수집",
+      "total": 6,
+      "e2eCovered": 3,
+      "apiOrUnitCovered": 6
+    },
+    {
+      "domain": "studio",
+      "code": "C",
+      "labelKo": "AI 피팅 스튜디오",
+      "total": 5,
+      "e2eCovered": 5,
+      "apiOrUnitCovered": 5
+    },
+    {
+      "domain": "calendar",
+      "code": "D",
+      "labelKo": "캘린더 · 여행 패킹",
+      "total": 3,
+      "e2eCovered": 3,
+      "apiOrUnitCovered": 3
+    },
+    {
+      "domain": "stats",
+      "code": "E",
+      "labelKo": "리포트 · 리셀 · 제휴",
+      "total": 4,
+      "e2eCovered": 4,
+      "apiOrUnitCovered": 4
+    },
+    {
+      "domain": "care",
+      "code": "F",
+      "labelKo": "의류 케어 · 데이터 백업",
+      "total": 2,
+      "e2eCovered": 2,
+      "apiOrUnitCovered": 2
+    },
+    {
+      "domain": "account",
+      "code": "G",
+      "labelKo": "구독 · 계정 · 알림 · PIPA 삭제",
+      "total": 4,
+      "e2eCovered": 4,
+      "apiOrUnitCovered": 4
+    },
+    {
+      "domain": "ops",
+      "code": "H",
+      "labelKo": "CBT 피드백 · 관리자",
+      "total": 2,
+      "e2eCovered": 1,
+      "apiOrUnitCovered": 2
+    }
+  ]
+}

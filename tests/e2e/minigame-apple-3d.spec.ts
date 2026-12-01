@@ -1,7 +1,7 @@
 import { expect, test } from '@playwright/test';
 
 test.describe('APPLE 10 Neon 3D / Paper 2D minigame (/minigame)', () => {
-  test('renders /minigame title overlay, starts 3D WebGL board, handles drag selection, hint, soft tint, and reset without errors', async ({
+  test('[UPM-STUDIO-05] renders /minigame title overlay, starts 3D WebGL board, handles drag selection, hint, soft tint, and reset without errors', async ({
     page,
   }) => {
     const pageErrors: string[] = [];

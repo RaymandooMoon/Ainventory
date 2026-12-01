@@ -53,6 +53,7 @@ Use tools to verify claims:
 - Check test output for pass/fail status
 - Verify that files the agent claims to have created actually exist
 - Cross-reference claims against project conventions (check existing files for patterns)
+- For feature waves or User Process Map updates: verify `npm run upm:check` passes with zero hallucinated selectors, routes, or broken `UPM-ID` test anchors (and review `pr-test-analyzer`'s UPM QC verdict)
 
 ### Step 3: Score Each Axis
 

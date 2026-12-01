@@ -609,7 +609,7 @@ test.describe('Zero-Procedural Editorial Flat-Lay Board & 100% Gemini Multimodal
     await expect(modelStage).toHaveAttribute('data-weight-kg', '103');
   });
 
-  test('3. Editorial Flat-Lay Board 0ms 1:1 slot sync, aspect-ratio preservation, swimwear + flip-flops, and instant unequip', async ({
+  test('3. [UPM-STUDIO-01] Editorial Flat-Lay Board 0ms 1:1 slot sync, aspect-ratio preservation, swimwear + flip-flops, and instant unequip', async ({
     page,
   }) => {
     await loginAsLiveMember(page);
@@ -966,7 +966,7 @@ test.describe('Zero-Procedural Editorial Flat-Lay Board & 100% Gemini Multimodal
     await expect(studioCanvas.locator('[data-flatlay-item-slot="shoes"]')).toBeVisible();
   });
 
-  test('6. Live AI VTON Test Showcase (?demo_vton=1) defaults to Cyberpunk Female Demo Showcase (S+ Neo-Seoul 50%, 7 items, 8-angle WebP), unfolds Lookbook on tap, and unlocks Photorealistic in Profile', async ({
+  test('6. [UPM-AUTH-03] Live AI VTON Test Showcase (?demo_vton=1) defaults to Cyberpunk Female Demo Showcase (S+ Neo-Seoul 50%, 7 items, 8-angle WebP), unfolds Lookbook on tap, and unlocks Photorealistic in Profile', async ({
     page,
   }) => {
     await page.goto('/outfits?demo_vton=1');
@@ -1014,7 +1014,7 @@ test.describe('Zero-Procedural Editorial Flat-Lay Board & 100% Gemini Multimodal
     await expect(aiImg).toHaveAttribute('src', /\/seed\/demo-cyber-female-(0|90)\.webp(?:\?v=\d+)?$/);
   });
 
-  test('7. Server-Side Gemini VTON Resilience: zero browser API key exposure, graceful Flat-Lay fallback on gemini_network_error, and 1-click retry recovery into 360° turnaround', async ({
+  test('7. [UPM-STUDIO-02] Server-Side Gemini VTON Resilience: zero browser API key exposure, graceful Flat-Lay fallback on gemini_network_error, and 1-click retry recovery into 360° turnaround', async ({
     page,
   }) => {
     const mockTurnaroundDataUrl = buildMockTurnaround2x2PngDataUrl(77);
@@ -1701,7 +1701,7 @@ test.describe('Zero-Procedural Editorial Flat-Lay Board & 100% Gemini Multimodal
     expect(hangulLeaks).toEqual([]);
   });
 
-  test('11. 3-Layer Weather Fitting Room & V4 Hole-Aware Cutout: 45° horizontal camera lock, wide-open umbrella rain physics, enclosed interior hole (#94A3B8 -> alpha 0) matting, and top Refresh cache-bypass', async ({
+  test('11. [UPM-STUDIO-03] 3-Layer Weather Fitting Room & V4 Hole-Aware Cutout: 45° horizontal camera lock, wide-open umbrella rain physics, enclosed interior hole (#94A3B8 -> alpha 0) matting, and top Refresh cache-bypass', async ({
     page,
   }) => {
     // (A) Unit-verify weather prompt builder, 45° horizontal full-body camera lock & realtime normalization rules
@@ -2019,7 +2019,7 @@ test.describe('Zero-Procedural Editorial Flat-Lay Board & 100% Gemini Multimodal
     await expect(page.locator('.hig-top-bar-left [data-open-store-btn="true"]')).toBeVisible();
   });
 
-  test('12. Unified Profile Height Direct Input & Error Modal Popup: validates empty/NaN/out-of-range (<100, >230) and storage/save failures via alertdialog modal', async ({
+  test('12. [UPM-STATS-04] Unified Profile Height Direct Input & Error Modal Popup: validates empty/NaN/out-of-range (<100, >230) and storage/save failures via alertdialog modal', async ({
     page,
   }) => {
     await page.goto('/outfits');

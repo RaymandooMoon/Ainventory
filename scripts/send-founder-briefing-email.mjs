@@ -35,6 +35,7 @@ import { pathToFileURL } from 'node:url';
 
 const REPO_ROOT = path.resolve(import.meta.dirname, '..');
 const SECRETS_JSON_PATH = path.join(REPO_ROOT, 'docs', 'PRODUCTION_SECRETS_CHECKLIST.json');
+const UPM_SUMMARY_JSON_PATH = path.join(REPO_ROOT, 'docs', 'user-process-map.summary.json');
 
 const RESEND_API_URL = 'https://api.resend.com/emails';
 const DEFAULT_RECIPIENT = 'raymond@ainvtry.com';
@@ -226,6 +227,43 @@ export function loadPendingSecretsSummary(jsonPath = SECRETS_JSON_PATH) {
       pendingCount: 0,
       byPriority: { P0: 0, P1: 0, P2: 0, P3: 0 },
       topPriorityItems: [],
+    };
+  }
+}
+
+export function loadUserProcessMapSummary(jsonPath = UPM_SUMMARY_JSON_PATH) {
+  try {
+    const raw = fs.readFileSync(jsonPath, 'utf8');
+    const parsed = JSON.parse(raw);
+    const total = Number(parsed?.total || 0);
+    const e2eCovered = Number(parsed?.e2eCovered || 0);
+    const apiOrUnitCovered = Number(parsed?.apiOrUnitCovered || 0);
+    const e2ePct = Number(parsed?.e2ePct || 0);
+    const p0Total = Number(parsed?.p0Total || 0);
+    const p0E2eCovered = Number(parsed?.p0E2eCovered || 0);
+    const uncoveredE2eIds = Array.isArray(parsed?.uncoveredE2eIds)
+      ? parsed.uncoveredE2eIds.map(String)
+      : [];
+    return {
+      available: total > 0,
+      total,
+      e2eCovered,
+      apiOrUnitCovered,
+      e2ePct,
+      p0Total,
+      p0E2eCovered,
+      uncoveredE2eIds,
+    };
+  } catch {
+    return {
+      available: false,
+      total: 0,
+      e2eCovered: 0,
+      apiOrUnitCovered: 0,
+      e2ePct: 0,
+      p0Total: 0,
+      p0E2eCovered: 0,
+      uncoveredE2eIds: [],
     };
   }
 }
@@ -482,6 +520,18 @@ export function buildExecutiveActionItems({ health, github, secrets, cbt }) {
   return actions;
 }
 
+/**
+ * @param {{
+ *   slot?: string,
+ *   now?: Date,
+ *   repo?: string,
+ *   health: any,
+ *   github: any,
+ *   secrets: any,
+ *   cbt: any,
+ *   upm?: ReturnType<typeof loadUserProcessMapSummary>,
+ * }} options
+ */
 export function renderFounderBriefingEmail({
   slot = 'morning',
   now = new Date(),
@@ -490,6 +540,7 @@ export function renderFounderBriefingEmail({
   github,
   secrets,
   cbt,
+  upm = loadUserProcessMapSummary(),
 }) {
   const kst = getKstNowParts(now);
   const slotTitle = slot === 'morning' ? '모닝 리포트 (오전 08:00)' : '이브닝 리포트 (오후 18:00)';
@@ -615,6 +666,23 @@ export function renderFounderBriefingEmail({
         </ul>`
       : '';
 
+  const upmSectionHtml = upm?.available
+    ? `<h3 style="margin:22px 0 10px 0;font-size:14px;font-weight:700;color:#1D1D1F;">6. 실행형 유저 프로세스 맵 커버리지</h3>
+      <div style="padding:12px 14px;border:1px solid #EAEAEF;border-radius:12px;font-size:12.5px;color:#1D1D1F;line-height:1.6;">
+        <div>
+          <strong>전체 여정:</strong> ${upm.total}개 ·
+          <strong>E2E:</strong> ${upm.e2eCovered}/${upm.total} (${upm.e2ePct}%) ·
+          <strong>P0 E2E:</strong> ${upm.p0E2eCovered}/${upm.p0Total} ·
+          <strong>API·단위:</strong> ${upm.apiOrUnitCovered}/${upm.total}
+        </div>
+        ${
+          upm.uncoveredE2eIds.length > 0
+            ? `<div style="margin-top:5px;font-size:11.5px;color:#6E6E73;">E2E 보강 후보: ${upm.uncoveredE2eIds.map((id) => `<code>${escapeHtml(id)}</code>`).join(', ')}</div>`
+            : ''
+        }
+      </div>`
+    : '';
+
   const html = `<!doctype html>
 <html lang="ko">
 <head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"></head>
@@ -662,9 +730,12 @@ export function renderFounderBriefingEmail({
         ${secretsTopHtml}
       </div>
 
+      ${upmSectionHtml}
+
       <div style="margin-top:22px;padding-top:16px;border-top:1px solid #EAEAEF;font-size:11.5px;color:#86868B;line-height:1.6;">
         매일 오전 08:00 · 오후 18:00 KST 정기 보고되며, 배포 실패·서비스 장애·긴급 보안 이슈는 즉시 별도 알림 메일이 발송됩니다.<br/>
         <a href="https://github.com/${escapeHtml(repo)}/actions" style="color:#1D1D1F;">GitHub Actions 보기</a> ·
+        <a href="https://github.com/${escapeHtml(repo)}/blob/main/docs/USER_PROCESS_MAP.md" style="color:#1D1D1F;">유저 프로세스 맵</a> ·
         <a href="https://github.com/${escapeHtml(repo)}/blob/main/docs/PRODUCTION_SECRETS_CHECKLIST.md" style="color:#1D1D1F;">운영 시크릿 체크리스트</a> ·
         <a href="https://ainvtry.com" style="color:#1D1D1F;">ainvtry.com</a>
       </div>
@@ -692,6 +763,11 @@ export function renderFounderBriefingEmail({
     ...(github?.recentCommits || []).map((c) => `- ${c.sha} ${c.message} (${c.author})`),
     '',
     `[4. 미등록 운영 시크릿] 총 ${secrets?.pendingCount ?? 0}건 (P0:${secrets?.byPriority?.P0 ?? 0}, P1:${secrets?.byPriority?.P1 ?? 0}, P2:${secrets?.byPriority?.P2 ?? 0}, P3:${secrets?.byPriority?.P3 ?? 0})`,
+    ...(upm?.available
+      ? [
+          `[5. 실행형 유저 프로세스 맵] 전체 ${upm.total}개 · E2E ${upm.e2eCovered}/${upm.total} (${upm.e2ePct}%) · P0 E2E ${upm.p0E2eCovered}/${upm.p0Total}`,
+        ]
+      : []),
     `Actions: https://github.com/${repo}/actions`,
   ];
 
@@ -1238,6 +1314,7 @@ async function main() {
     }),
   ]);
   const secrets = loadPendingSecretsSummary();
+  const upm = loadUserProcessMapSummary();
 
   const rendered = renderFounderBriefingEmail({
     slot,
@@ -1246,6 +1323,7 @@ async function main() {
     github,
     secrets,
     cbt,
+    upm,
   });
 
   const outcome = await deliverResendEmail({

@@ -320,6 +320,41 @@ if (!lintResult.ok) {
   hasBlockingError = true;
 }
 
+// 4. Fast (<0.2s) deterministic User Process Map drift & sync check
+const upmDriftScript = path.resolve(process.cwd(), 'scripts', 'detect-process-map-drift.mjs');
+if (fs.existsSync(upmDriftScript)) {
+  const driftRes = spawnSync(process.execPath, [upmDriftScript], {
+    encoding: 'utf8',
+    timeout: 10000,
+  });
+  const driftOut = `${driftRes.stdout || ''}${driftRes.stderr || ''}`.trim();
+  if (driftOut && driftOut.includes('UPM_UPDATE_REQUIRED')) {
+    console.warn(driftOut);
+  }
+}
+
+const upmSyncScript = path.resolve(process.cwd(), 'scripts', 'sync-user-process-map.mjs');
+if (
+  fs.existsSync(upmSyncScript) &&
+  stagedFiles.some(
+    (f) =>
+      f === 'src/contracts/userProcessMap.ts' ||
+      f === 'docs/USER_PROCESS_MAP.md' ||
+      f === 'docs/user-process-map.html' ||
+      f === 'docs/user-process-map.summary.json'
+  )
+) {
+  const checkRes = spawnSync(
+    process.execPath,
+    ['--experimental-strip-types', upmSyncScript, '--check'],
+    { encoding: 'utf8', timeout: 15000 }
+  );
+  if (checkRes.status !== 0) {
+    console.error('[Pre-Commit] User Process Map integrity check failed:\n' + (checkRes.stderr || checkRes.stdout));
+    hasBlockingError = true;
+  }
+}
+
 if (hasBlockingError) {
   process.exit(1);
 }

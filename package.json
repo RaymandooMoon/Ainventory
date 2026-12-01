@@ -39,6 +39,10 @@
     "secrets:check": "node scripts/send-pending-secrets-email.mjs --check-md",
     "briefing:dry-run": "node scripts/send-founder-briefing-email.mjs --mode briefing --dry-run",
     "briefing:watchdog:dry-run": "node scripts/send-founder-briefing-email.mjs --mode watchdog --dry-run",
+    "upm:sync": "node --experimental-strip-types scripts/sync-user-process-map.mjs",
+    "upm:check": "node --experimental-strip-types scripts/sync-user-process-map.mjs --check",
+    "upm:drift": "node scripts/detect-process-map-drift.mjs",
+    "upm:affected": "node --experimental-strip-types scripts/sync-user-process-map.mjs --affected-grep",
     "hooks:install": "git config core.hooksPath .githooks && chmod +x .githooks/* .agent/hooks/*.mjs"
   },
   "dependencies": {

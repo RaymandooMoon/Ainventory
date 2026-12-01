@@ -84,7 +84,7 @@ test.describe('Guided 2-Photo Garment Registration, Hybrid Cutout, Web Match & M
     }, authToken);
   });
 
-  test('1. Floor-shot corduroy pants (Front+Back+Tag) -> Vision AI + Web Proposal + AI Studio Cutout -> Closet & ItemDetailSheet Front/Back/Original + No Bleed/CPW Clip', async ({
+  test('1. [UPM-CLOSET-01][UPM-CLOSET-05] Floor-shot corduroy pants (Front+Back+Tag) -> Vision AI + Web Proposal + AI Studio Cutout -> Closet & ItemDetailSheet Front/Back/Original + No Bleed/CPW Clip', async ({
     page,
   }) => {
     const pageErrors: string[] = [];
