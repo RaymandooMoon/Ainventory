@@ -234,6 +234,13 @@ export function createStorageAdapter({
       return true;
     },
 
+    buildOwnerVtonCacheKey(ownerPrefix, key) {
+      const cleanPrefix = String(ownerPrefix || '').replace(/[^a-zA-Z0-9_-]/g, '');
+      const safeKey = normalizeCacheKey(key);
+      if (!safeKey) throw new Error('Invalid VTON cache key');
+      return cleanPrefix ? `${cleanPrefix}/${safeKey}` : safeKey;
+    },
+
     async deleteVtonCacheByOwnerPrefix(ownerPrefix) {
       const cleanPrefix = String(ownerPrefix || '').replace(/[^a-zA-Z0-9_-]/g, '');
       if (!cleanPrefix) return 0;
@@ -243,19 +250,25 @@ export function createStorageAdapter({
       if (cleanScratchBucket) {
         const client = await getStorageClient();
         const bucket = client.bucket(cleanScratchBucket);
-        const [files] = await bucket.getFiles({ prefix: 'vton-cache/' });
-        for (const file of files || []) {
-          if (file.name.includes(cleanPrefix)) {
-            await file.delete({ ignoreNotFound: true });
-            deletedCount += 1;
-          }
+        // Prefix-scoped lookup avoids full-bucket scans across all users
+        const [scopedFiles] = await bucket.getFiles({ prefix: `vton-cache/${cleanPrefix}/` });
+        for (const file of scopedFiles || []) {
+          await file.delete({ ignoreNotFound: true });
+          deletedCount += 1;
+        }
+        // Backwards-compatible flat-prefix sweep for legacy keys starting with ownerPrefix
+        const [legacyFiles] = await bucket.getFiles({ prefix: `vton-cache/${cleanPrefix}` });
+        for (const file of legacyFiles || []) {
+          if (file.name.startsWith(`vton-cache/${cleanPrefix}/`)) continue;
+          await file.delete({ ignoreNotFound: true });
+          deletedCount += 1;
         }
       }
 
       if (vtonCacheDir && fs.existsSync(vtonCacheDir)) {
         const cacheRoot = path.resolve(vtonCacheDir);
         for (const entry of fs.readdirSync(cacheRoot)) {
-          if (!entry.includes(cleanPrefix)) continue;
+          if (entry !== cleanPrefix && !entry.includes(cleanPrefix)) continue;
           const target = path.resolve(cacheRoot, entry);
           if (target.startsWith(`${cacheRoot}${path.sep}`)) {
             fs.rmSync(target, { recursive: true, force: true });

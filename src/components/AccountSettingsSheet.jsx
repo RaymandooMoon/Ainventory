@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import {
+  Bell,
   Box,
   CloudOff,
   FileText,
@@ -39,6 +40,7 @@ import {
   applyThemePreference,
   emitStatusCapsule,
   getStoredThemePreference,
+  openExternalOAuthUrl,
   triggerHaptic,
 } from '../utils/nativeBridge.ts';
 import { getOfflineQueueCount, purgeAllLocalUserData } from '../utils/offlineSync.ts';
@@ -119,6 +121,16 @@ function AccountSettingsContent({
   const [googleOAuthCodeFlowEnabled, setGoogleOAuthCodeFlowEnabled] = useState(false);
   const [confirmUnlinkGoogle, setConfirmUnlinkGoogle] = useState(false);
   const [unlinkingGoogle, setUnlinkingGoogle] = useState(false);
+  const [notifPrefs, setNotifPrefs] = useState(() => ({
+    loaded: false,
+    saving: false,
+    dailyWeatherEnabled: false,
+    dailyWeatherHourKst: 7,
+    sleeperWeeklyEnabled: false,
+    subscriptionCount: 0,
+    vapidPublicKey: null,
+    webPushConfigured: false,
+  }));
 
   useEffect(() => {
     let active = true;
@@ -133,6 +145,133 @@ function AccountSettingsContent({
       active = false;
     };
   }, []);
+
+  useEffect(() => {
+    if (!canManageLinkedAccounts) return undefined;
+    let active = true;
+    apiFetch('/notifications/prefs', { timeoutMs: 3500 })
+      .then((res) => {
+        if (!active || !res || typeof res !== 'object') return;
+        const p = res.prefs || {};
+        setNotifPrefs({
+          loaded: true,
+          saving: false,
+          dailyWeatherEnabled: Boolean(p.dailyWeatherEnabled),
+          dailyWeatherHourKst: Number(p.dailyWeatherHourKst ?? 7),
+          sleeperWeeklyEnabled: Boolean(p.sleeperWeeklyEnabled),
+          subscriptionCount: Number(p.subscriptionCount || 0),
+          vapidPublicKey: res.vapidPublicKey || null,
+          webPushConfigured: Boolean(res.webPushConfigured),
+        });
+      })
+      .catch(() => {
+        if (active) setNotifPrefs((prev) => ({ ...prev, loaded: true }));
+      });
+    return () => {
+      active = false;
+    };
+  }, [canManageLinkedAccounts]);
+
+  const registerWebPushIfAvailable = async (vapidPublicKey) => {
+    if (typeof window === 'undefined' || !('Notification' in window)) return;
+    try {
+      let permission = window.Notification.permission;
+      if (permission === 'default') {
+        permission = await window.Notification.requestPermission();
+      }
+      if (permission !== 'granted') return;
+      if (!vapidPublicKey || !('serviceWorker' in navigator) || !('PushManager' in window)) return;
+      const registration = await navigator.serviceWorker.ready;
+      const padding = '='.repeat((4 - (vapidPublicKey.length % 4)) % 4);
+      const base64 = (vapidPublicKey + padding).replace(/-/g, '+').replace(/_/g, '/');
+      const raw = window.atob(base64);
+      const keyArray = new Uint8Array(raw.length);
+      for (let i = 0; i < raw.length; i += 1) {
+        keyArray[i] = raw.charCodeAt(i);
+      }
+      const existingSub = await registration.pushManager.getSubscription();
+      const subscription =
+        existingSub ||
+        (await registration.pushManager.subscribe({
+          userVisibleOnly: true,
+          applicationServerKey: keyArray,
+        }));
+      const json = subscription.toJSON();
+      if (json?.endpoint) {
+        await apiFetch('/notifications/push/subscribe', {
+          method: 'POST',
+          body: JSON.stringify({
+            endpoint: json.endpoint,
+            keys: json.keys || {},
+            platform: 'web',
+          }),
+        });
+      }
+    } catch {
+      // Preference still saves cleanly even when browser push or VAPID is unavailable
+    }
+  };
+
+  const handleToggleNotification = async (field) => {
+    if (notifPrefs.saving) return;
+    const nextDaily =
+      field === 'daily_weather' ? !notifPrefs.dailyWeatherEnabled : notifPrefs.dailyWeatherEnabled;
+    const nextSleeper =
+      field === 'sleeper_weekly' ? !notifPrefs.sleeperWeeklyEnabled : notifPrefs.sleeperWeeklyEnabled;
+    const enabling =
+      (field === 'daily_weather' && nextDaily) || (field === 'sleeper_weekly' && nextSleeper);
+
+    setNotifPrefs((prev) => ({
+      ...prev,
+      saving: true,
+      dailyWeatherEnabled: nextDaily,
+      sleeperWeeklyEnabled: nextSleeper,
+    }));
+    triggerHaptic('selection');
+
+    try {
+      if (enabling && notifPrefs.vapidPublicKey) {
+        await registerWebPushIfAvailable(notifPrefs.vapidPublicKey);
+      }
+      const res = await apiFetch('/notifications/prefs', {
+        method: 'PUT',
+        body: JSON.stringify({
+          dailyWeatherEnabled: nextDaily,
+          sleeperWeeklyEnabled: nextSleeper,
+        }),
+      });
+      const saved = res?.prefs || {};
+      setNotifPrefs((prev) => ({
+        ...prev,
+        loaded: true,
+        saving: false,
+        dailyWeatherEnabled:
+          saved.dailyWeatherEnabled !== undefined ? Boolean(saved.dailyWeatherEnabled) : nextDaily,
+        sleeperWeeklyEnabled:
+          saved.sleeperWeeklyEnabled !== undefined ? Boolean(saved.sleeperWeeklyEnabled) : nextSleeper,
+        subscriptionCount: Number(saved.subscriptionCount ?? prev.subscriptionCount ?? 0),
+      }));
+      emitStatusCapsule(
+        enabling
+          ? tx(lang, '알림 설정을 켰어요', 'Notification enabled')
+          : tx(lang, '알림 설정을 껐어요', 'Notification paused')
+      );
+    } catch (err) {
+      setNotifPrefs((prev) => ({
+        ...prev,
+        saving: false,
+        dailyWeatherEnabled:
+          field === 'daily_weather' ? !nextDaily : prev.dailyWeatherEnabled,
+        sleeperWeeklyEnabled:
+          field === 'sleeper_weekly' ? !nextSleeper : prev.sleeperWeeklyEnabled,
+      }));
+      triggerHaptic('warning');
+      emitStatusCapsule(
+        localizeApiMessage(err?.message, lang) ||
+          tx(lang, '알림 설정을 저장하지 못했어요', 'Could not save notification preference')
+      );
+    }
+  };
 
   useEffect(() => {
     if (!canManageLinkedAccounts || isAdminUser) return undefined;
@@ -173,7 +312,7 @@ function AccountSettingsContent({
       mode: 'link',
       apiBaseUrl: getConfiguredApiBaseUrl() || '/api',
     });
-    window.location.assign(startUrl);
+    void openExternalOAuthUrl(startUrl);
   };
 
   const handleUnlinkGoogleAccount = async () => {
@@ -977,6 +1116,110 @@ function AccountSettingsContent({
           </button>
         </div>
       </div>
+
+      {/* Wave 4: Push & Daily Weather / Weekly Sleeper Reminder Preferences */}
+      {canManageLinkedAccounts && (
+        <div className="hig-sheet-card" data-account-notifications-card="true">
+          <div className="hig-caption" style={{ marginBottom: 8 }}>
+            <Bell size={13} style={{ verticalAlign: 'text-bottom', marginRight: 5 }} />
+            {tx(lang, '알림 설정', 'Notifications')}
+          </div>
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+            {[
+              {
+                field: 'daily_weather',
+                checked: notifPrefs.dailyWeatherEnabled,
+                title: tx(
+                  lang,
+                  '매일 아침 날씨 코디 알림 (07:30)',
+                  'Morning Weather Outfit Alert (07:30)'
+                ),
+                desc: tx(
+                  lang,
+                  '출근 전 오늘 기온에 맞는 추천 코디를 알려드려요.',
+                  'Daily outfit pick matched to morning weather.'
+                ),
+              },
+              {
+                field: 'sleeper_weekly',
+                checked: notifPrefs.sleeperWeeklyEnabled,
+                title: tx(lang, '잠자는 옷 주간 알림', 'Weekly Idle Wardrobe Reminder'),
+                desc: tx(
+                  lang,
+                  '30일 이상 안 입은 옷을 주 1회 정리할 수 있게 알려드려요.',
+                  'Weekly nudge for garments unworn for 30+ days.'
+                ),
+              },
+            ].map((item) => (
+              <div
+                key={item.field}
+                className="hig-sheet-row-between"
+                style={{ gap: 12, alignItems: 'center' }}
+              >
+                <div style={{ minWidth: 0, flex: 1 }}>
+                  <div
+                    className="hig-body"
+                    style={{ fontWeight: 620, wordBreak: 'keep-all' }}
+                  >
+                    {item.title}
+                  </div>
+                  <div className="hig-caption" style={{ wordBreak: 'keep-all' }}>
+                    {item.desc}
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={item.checked}
+                  aria-label={item.title}
+                  data-notif-toggle={item.field}
+                  disabled={notifPrefs.saving}
+                  onClick={() => void handleToggleNotification(item.field)}
+                  style={{
+                    position: 'relative',
+                    width: 44,
+                    height: 26,
+                    borderRadius: 999,
+                    border: '1px solid var(--border-subtle, rgba(128,128,128,0.28))',
+                    background: item.checked
+                      ? theme === 'dark'
+                        ? '#f5f5f7'
+                        : '#111111'
+                      : theme === 'dark'
+                        ? 'rgba(255,255,255,0.12)'
+                        : 'rgba(0,0,0,0.08)',
+                    padding: 0,
+                    flexShrink: 0,
+                    cursor: notifPrefs.saving ? 'wait' : 'pointer',
+                    transition: 'background-color 180ms ease',
+                  }}
+                >
+                  <span
+                    aria-hidden="true"
+                    style={{
+                      position: 'absolute',
+                      top: 2,
+                      left: item.checked ? 20 : 2,
+                      width: 20,
+                      height: 20,
+                      borderRadius: '50%',
+                      background: item.checked
+                        ? theme === 'dark'
+                          ? '#111111'
+                          : '#ffffff'
+                        : theme === 'dark'
+                          ? '#e5e5ea'
+                          : '#ffffff',
+                      boxShadow: '0 1px 3px rgba(0,0,0,0.22)',
+                      transition: 'left 180ms ease',
+                    }}
+                  />
+                </button>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
 
       {/* Light / Dark / System Appearance */}
       <div className="hig-sheet-card">

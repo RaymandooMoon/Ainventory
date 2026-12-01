@@ -185,6 +185,16 @@ import {
   processPortoneWebhookEvent,
   verifyPortoneWebhookSignature,
 } from './billingService.js';
+import {
+  deletePushSubscription,
+  ensurePushTables,
+  getNotificationPrefs,
+  getVapidConfig,
+  listDispatchCandidates,
+  upsertNotificationPrefs,
+  upsertPushSubscription,
+} from './pushNotificationService.js';
+import { ensureScaleGuardTables } from './rateLimitStore.js';
 
 await initDb();
 await ensureCbtGateTables(db);
@@ -194,6 +204,8 @@ await ensureUserStateTables(db);
 await ensureAiQuotaTable(db);
 await ensureVtonJobsTable(db);
 await ensureBillingTables(db);
+await ensurePushTables(db);
+await ensureScaleGuardTables(db);
 
 // Curated 4-Season + Multi-Part Accessories & Jewelry Capsule Catalog
 export const SAMPLE_CAPSULE_CATALOG = [
@@ -1256,7 +1268,12 @@ function clearSessionCookie(req, res) {
   );
 }
 
-async function verifyAppleIdentityToken(idToken, expectedClientId) {
+export function resetAppleJwksCacheForTest() {
+  appleJwksCache = { fetchedAt: 0, keys: [] };
+}
+
+export async function verifyAppleIdentityToken(idToken, expectedClientId, options = {}) {
+  const fetchImpl = typeof options.fetchImpl === 'function' ? options.fetchImpl : fetch;
   if (!idToken || typeof idToken !== 'string') {
     throw new Error('Missing Apple identity token');
   }
@@ -1287,12 +1304,12 @@ async function verifyAppleIdentityToken(idToken, expectedClientId) {
   }
 
   let publicKey = null;
-  if (process.env.APPLE_PUBLIC_KEY_PEM) {
+  if (process.env.APPLE_PUBLIC_KEY_PEM && !options.ignoreEnvPem) {
     publicKey = crypto.createPublicKey(process.env.APPLE_PUBLIC_KEY_PEM);
   } else {
     if (!header.kid) throw new Error('Apple token missing key id');
-    if (Date.now() - appleJwksCache.fetchedAt > 60 * 60 * 1000 || appleJwksCache.keys.length === 0) {
-      const res = await fetch('https://appleid.apple.com/auth/keys', {
+    const refreshAppleJwks = async () => {
+      const res = await fetchImpl('https://appleid.apple.com/auth/keys', {
         signal: AbortSignal.timeout(4500),
       });
       if (!res.ok) throw new Error(`Failed to fetch Apple JWKS (${res.status})`);
@@ -1301,8 +1318,20 @@ async function verifyAppleIdentityToken(idToken, expectedClientId) {
         fetchedAt: Date.now(),
         keys: Array.isArray(body?.keys) ? body.keys : [],
       };
+    };
+
+    let refreshedInCall = false;
+    if (Date.now() - appleJwksCache.fetchedAt > 60 * 60 * 1000 || appleJwksCache.keys.length === 0) {
+      await refreshAppleJwks();
+      refreshedInCall = true;
     }
-    const jwk = appleJwksCache.keys.find((k) => k.kid === header.kid && k.kty === 'RSA');
+
+    let jwk = appleJwksCache.keys.find((k) => k.kid === header.kid && k.kty === 'RSA');
+    // Auto-refresh Apple JWKS once on unknown kid cache miss (handles Apple key rotation gracefully)
+    if (!jwk && !refreshedInCall) {
+      await refreshAppleJwks();
+      jwk = appleJwksCache.keys.find((k) => k.kid === header.kid && k.kty === 'RSA');
+    }
     if (!jwk) throw new Error('Matching Apple JWK not found');
     publicKey = crypto.createPublicKey({ key: jwk, format: 'jwk' });
   }
@@ -3170,6 +3199,7 @@ export function createApiRouter(options = {}) {
     ).trim();
     const googleClientSecret = String(process.env.GOOGLE_CLIENT_SECRET || '').trim();
     const appleClientId = String(process.env.APPLE_CLIENT_ID || '').trim();
+    const vapid = getVapidConfig();
     res.json({
       ok: true,
       googleEnabled: Boolean(googleClientId),
@@ -3178,6 +3208,10 @@ export function createApiRouter(options = {}) {
         googleClientId && (googleClientSecret || options.exchangeGoogleAuthCode)
       ),
       appleEnabled: Boolean(appleClientId || isMockAppleAuthAllowed()),
+      appleSignInConfigured: Boolean(appleClientId),
+      appleClientId: appleClientId || null,
+      webPushConfigured: vapid.configured,
+      vapidPublicKey: vapid.publicKey,
       dbDialect: DB_DIALECT,
       storageMode: storage.mode,
     });
@@ -4150,6 +4184,20 @@ export function createApiRouter(options = {}) {
     return res.status(200).json(outcome);
   });
 
+  // Wave 4: Daily Weather & Weekly Sleeper Push Dispatch Candidates (Admin OR Batch Token)
+  router.get('/admin/notifications/candidates', requireAdminOrBatchToken, async (req, res) => {
+    res.setHeader('Cache-Control', 'private, no-store');
+    const kind = req.query?.kind === 'sleeper_weekly' ? 'sleeper_weekly' : 'daily_weather';
+    const candidates = await listDispatchCandidates(db, { kind });
+    const vapid = getVapidConfig();
+    return res.json({
+      ok: true,
+      kind,
+      vapidConfigured: vapid.configured,
+      candidates,
+    });
+  });
+
   // Protected or Guest Sample Demo routes below
   router.use(requireAuth);
 
@@ -4223,6 +4271,38 @@ export function createApiRouter(options = {}) {
       subscription,
       user: updatedUser ? await formatUserPayload(updatedUser) : null,
     });
+  });
+
+  // Wave 4: Push & Daily Weather / Weekly Sleeper Notification Preferences
+  router.get('/notifications/prefs', requireStrictUserAuth, async (req, res) => {
+    res.setHeader('Cache-Control', 'private, no-store');
+    const prefs = await getNotificationPrefs(db, req.user.id);
+    const vapid = getVapidConfig();
+    return res.json({
+      ok: true,
+      prefs,
+      vapidPublicKey: vapid.publicKey,
+      webPushConfigured: vapid.configured,
+    });
+  });
+
+  router.put('/notifications/prefs', requireStrictUserAuth, async (req, res) => {
+    const prefs = await upsertNotificationPrefs(db, req.user.id, req.body || {});
+    return res.json({ ok: true, prefs });
+  });
+
+  router.post('/notifications/push/subscribe', requireStrictUserAuth, async (req, res) => {
+    const result = await upsertPushSubscription(db, req.user.id, req.body || {});
+    if (!result.ok) {
+      return res.status(result.status || 400).json(result);
+    }
+    return res.status(201).json(result);
+  });
+
+  router.delete('/notifications/push/subscribe', requireStrictUserAuth, async (req, res) => {
+    const endpoint = String(req.body?.endpoint || req.query?.endpoint || '').trim();
+    const result = await deletePushSubscription(db, req.user.id, endpoint);
+    return res.json(result);
   });
 
   // CBT Free Premium Upgrade (idempotent, strict user auth — excludes site_demo)

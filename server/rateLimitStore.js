@@ -1,0 +1,182 @@
+/**
+ * server/rateLimitStore.js
+ * ---------------------------------------------------------------------------
+ * Multi-instance Cloud Run scale hardening: DB-backed shared rate limiting and
+ * distributed TTL locks (compatible with both SQLite and Cloud SQL PostgreSQL 16).
+ */
+
+const initializedDbs = new WeakSet();
+
+export async function ensureScaleGuardTables(db) {
+  if (!db || typeof db.exec !== 'function') return;
+
+  await db.exec(`
+    CREATE TABLE IF NOT EXISTS rate_limit_buckets (
+      bucket_key TEXT PRIMARY KEY,
+      window_start_ms INTEGER NOT NULL,
+      count INTEGER NOT NULL DEFAULT 1,
+      expires_at_ms INTEGER NOT NULL
+    )
+  `);
+
+  await db.exec(`
+    CREATE INDEX IF NOT EXISTS idx_rate_limit_expires
+      ON rate_limit_buckets (expires_at_ms)
+  `);
+
+  await db.exec(`
+    CREATE TABLE IF NOT EXISTS distributed_locks (
+      lock_key TEXT PRIMARY KEY,
+      owner_id TEXT NOT NULL,
+      expires_at_ms INTEGER NOT NULL
+    )
+  `);
+
+  initializedDbs.add(db);
+}
+
+async function ensureLazy(db) {
+  if (db && typeof db === 'object' && initializedDbs.has(db)) return;
+  await ensureScaleGuardTables(db);
+}
+
+/**
+ * Atomically checks and increments a shared DB-backed fixed-window rate bucket.
+ *
+ * @param {any} db
+ * @param {string} bucketKey
+ * @param {{ maxCount: number; windowMs: number; nowMs?: number }} options
+ */
+export async function consumeDistributedRateLimit(
+  db,
+  bucketKey,
+  { maxCount = 60, windowMs = 60_000, nowMs = Date.now() } = {}
+) {
+  await ensureLazy(db);
+  const key = String(bucketKey || '').trim().slice(0, 160);
+  if (!key) {
+    return { allowed: true, count: 0, remaining: maxCount, retryAfterSec: 0 };
+  }
+  const currentMs = Number.isFinite(Number(nowMs)) ? Number(nowMs) : Date.now();
+  const safeMax = Math.max(1, Math.floor(Number(maxCount) || 60));
+  const safeWindow = Math.max(1000, Math.floor(Number(windowMs) || 60_000));
+
+  const work = async (txDb) => {
+    const existing = await txDb
+      .prepare('SELECT window_start_ms, count, expires_at_ms FROM rate_limit_buckets WHERE bucket_key = ?')
+      .get(key);
+
+    if (!existing || currentMs >= Number(existing.expires_at_ms || 0)) {
+      const expiresAt = currentMs + safeWindow;
+      await txDb
+        .prepare(
+          `INSERT INTO rate_limit_buckets (bucket_key, window_start_ms, count, expires_at_ms)
+           VALUES (?, ?, 1, ?)
+           ON CONFLICT(bucket_key) DO UPDATE SET
+             window_start_ms = excluded.window_start_ms,
+             count = 1,
+             expires_at_ms = excluded.expires_at_ms`
+        )
+        .run(key, currentMs, expiresAt);
+      return {
+        allowed: true,
+        count: 1,
+        remaining: Math.max(0, safeMax - 1),
+        retryAfterSec: 0,
+      };
+    }
+
+    const currentCount = Number(existing.count || 0);
+    if (currentCount >= safeMax) {
+      const retryAfterSec = Math.max(
+        1,
+        Math.ceil((Number(existing.expires_at_ms) - currentMs) / 1000)
+      );
+      return {
+        allowed: false,
+        count: currentCount,
+        remaining: 0,
+        retryAfterSec,
+      };
+    }
+
+    const nextCount = currentCount + 1;
+    await txDb
+      .prepare('UPDATE rate_limit_buckets SET count = ? WHERE bucket_key = ?')
+      .run(nextCount, key);
+
+    return {
+      allowed: true,
+      count: nextCount,
+      remaining: Math.max(0, safeMax - nextCount),
+      retryAfterSec: 0,
+    };
+  };
+
+  return typeof db.transaction === 'function' ? db.transaction(work) : work(db);
+}
+
+/**
+ * Acquires a shared TTL-bounded distributed lock across Cloud Run instances
+ * (e.g. preventing duplicate concurrent VTON runs for identical outfit hashes).
+ */
+export async function acquireDistributedLock(
+  db,
+  lockKey,
+  { ownerId = 'worker', ttlMs = 90_000, nowMs = Date.now() } = {}
+) {
+  await ensureLazy(db);
+  const key = String(lockKey || '').trim().slice(0, 160);
+  const owner = String(ownerId || 'worker').trim().slice(0, 80);
+  const currentMs = Number.isFinite(Number(nowMs)) ? Number(nowMs) : Date.now();
+  const expiresAt = currentMs + Math.max(1000, Math.floor(Number(ttlMs) || 90_000));
+
+  const work = async (txDb) => {
+    const existing = await txDb
+      .prepare('SELECT owner_id, expires_at_ms FROM distributed_locks WHERE lock_key = ?')
+      .get(key);
+
+    if (existing && currentMs < Number(existing.expires_at_ms || 0) && existing.owner_id !== owner) {
+      return {
+        acquired: false,
+        ownerId: String(existing.owner_id),
+        expiresAtMs: Number(existing.expires_at_ms),
+      };
+    }
+
+    await txDb
+      .prepare(
+        `INSERT INTO distributed_locks (lock_key, owner_id, expires_at_ms)
+         VALUES (?, ?, ?)
+         ON CONFLICT(lock_key) DO UPDATE SET
+           owner_id = excluded.owner_id,
+           expires_at_ms = excluded.expires_at_ms`
+      )
+      .run(key, owner, expiresAt);
+
+    return { acquired: true, ownerId: owner, expiresAtMs: expiresAt };
+  };
+
+  return typeof db.transaction === 'function' ? db.transaction(work) : work(db);
+}
+
+/**
+ * Releases a distributed lock, optionally scoped to the current ownerId.
+ *
+ * @param {any} db
+ * @param {string} lockKey
+ * @param {string | null} [ownerId]
+ */
+export async function releaseDistributedLock(db, lockKey, ownerId = null) {
+  await ensureLazy(db);
+  const key = String(lockKey || '').trim().slice(0, 160);
+  if (!key) return false;
+  if (ownerId) {
+    await db
+      .prepare('DELETE FROM distributed_locks WHERE lock_key = ? AND owner_id = ?')
+      .run(key, String(ownerId));
+  } else {
+    await db.prepare('DELETE FROM distributed_locks WHERE lock_key = ?').run(key);
+  }
+  return true;
+}

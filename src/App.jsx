@@ -77,6 +77,7 @@ import {
   emitStatusCapsule,
   getStoredThemePreference,
   initNativeBackBridge,
+  initNativeDeepLinkListener,
   subscribeThemeChange,
   triggerHaptic,
 } from './utils/nativeBridge.ts';
@@ -394,6 +395,7 @@ export default function App() {
   // Native shell + theme + nav bar opacity + offline sync listener
   useEffect(() => {
     void initNativeBackBridge();
+    void initNativeDeepLinkListener();
     applyNavOpacityCss(getStoredNavOpacity());
 
     const unsubTheme = subscribeThemeChange((effective) => {

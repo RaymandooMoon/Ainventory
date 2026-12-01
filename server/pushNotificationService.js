@@ -1,0 +1,246 @@
+/**
+ * server/pushNotificationService.js
+ * ---------------------------------------------------------------------------
+ * Web Push (VAPID) + Native Capacitor Push subscription storage & user
+ * notification preference management (Daily 07:30 KST Weather Outfit & Weekly
+ * Sleeper Garment Reminders).
+ */
+
+const initializedDbs = new WeakSet();
+
+export async function ensurePushTables(db) {
+  if (!db || typeof db.exec !== 'function') return;
+
+  await db.exec(`
+    CREATE TABLE IF NOT EXISTS push_subscriptions (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      user_id INTEGER NOT NULL,
+      endpoint TEXT NOT NULL UNIQUE,
+      p256dh TEXT,
+      auth TEXT,
+      platform TEXT NOT NULL DEFAULT 'web',
+      native_token TEXT,
+      created_at TEXT NOT NULL DEFAULT (datetime('now')),
+      updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+    )
+  `);
+
+  await db.exec(`
+    CREATE INDEX IF NOT EXISTS idx_push_subscriptions_user
+      ON push_subscriptions (user_id)
+  `);
+
+  await db.exec(`
+    CREATE TABLE IF NOT EXISTS notification_prefs (
+      user_id INTEGER PRIMARY KEY,
+      daily_weather_enabled INTEGER NOT NULL DEFAULT 0,
+      daily_weather_hour_kst INTEGER NOT NULL DEFAULT 7,
+      sleeper_weekly_enabled INTEGER NOT NULL DEFAULT 0,
+      updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+    )
+  `);
+
+  initializedDbs.add(db);
+}
+
+async function ensureLazy(db) {
+  if (db && typeof db === 'object' && initializedDbs.has(db)) return;
+  await ensurePushTables(db);
+}
+
+export function getVapidConfig() {
+  const publicKey = String(process.env.VAPID_PUBLIC_KEY || '').trim();
+  const privateKey = String(process.env.VAPID_PRIVATE_KEY || '').trim();
+  const subject = String(process.env.VAPID_SUBJECT || 'mailto:raymond@ainvtry.com').trim();
+  return {
+    configured: Boolean(publicKey && privateKey),
+    publicKey: publicKey || null,
+    subject,
+  };
+}
+
+export async function getNotificationPrefs(db, userId) {
+  await ensureLazy(db);
+  const uid = Number(userId);
+  if (!Number.isFinite(uid) || uid <= 0) {
+    return {
+      dailyWeatherEnabled: false,
+      dailyWeatherHourKst: 7,
+      sleeperWeeklyEnabled: false,
+      subscriptionCount: 0,
+    };
+  }
+
+  const [prefRow, subCountRow] = await Promise.all([
+    db.prepare('SELECT * FROM notification_prefs WHERE user_id = ?').get(uid),
+    db.prepare('SELECT COUNT(*) AS c FROM push_subscriptions WHERE user_id = ?').get(uid),
+  ]);
+
+  return {
+    dailyWeatherEnabled: Boolean(Number(prefRow?.daily_weather_enabled || 0)),
+    dailyWeatherHourKst: Math.max(5, Math.min(22, Number(prefRow?.daily_weather_hour_kst ?? 7))),
+    sleeperWeeklyEnabled: Boolean(Number(prefRow?.sleeper_weekly_enabled || 0)),
+    subscriptionCount: Math.max(0, Number(subCountRow?.c || 0)),
+    updatedAt: prefRow?.updated_at || null,
+  };
+}
+
+export async function upsertNotificationPrefs(db, userId, payload = {}) {
+  await ensureLazy(db);
+  const uid = Number(userId);
+  if (!Number.isFinite(uid) || uid <= 0) {
+    throw new Error('Valid userId required');
+  }
+
+  const current = await getNotificationPrefs(db, uid);
+  const dailyWeatherEnabled =
+    payload.dailyWeatherEnabled !== undefined
+      ? Boolean(payload.dailyWeatherEnabled)
+      : payload.daily_weather_enabled !== undefined
+        ? Boolean(payload.daily_weather_enabled)
+        : current.dailyWeatherEnabled;
+  const dailyWeatherHourKst = Math.max(
+    5,
+    Math.min(
+      22,
+      Math.round(
+        Number(
+          payload.dailyWeatherHourKst ??
+            payload.daily_weather_hour_kst ??
+            current.dailyWeatherHourKst ??
+            7
+        ) || 7
+      )
+    )
+  );
+  const sleeperWeeklyEnabled =
+    payload.sleeperWeeklyEnabled !== undefined
+      ? Boolean(payload.sleeperWeeklyEnabled)
+      : payload.sleeper_weekly_enabled !== undefined
+        ? Boolean(payload.sleeper_weekly_enabled)
+        : current.sleeperWeeklyEnabled;
+
+  const nowIso = new Date().toISOString();
+
+  await db
+    .prepare(
+      `INSERT INTO notification_prefs (user_id, daily_weather_enabled, daily_weather_hour_kst, sleeper_weekly_enabled, updated_at)
+       VALUES (?, ?, ?, ?, ?)
+       ON CONFLICT(user_id) DO UPDATE SET
+         daily_weather_enabled = excluded.daily_weather_enabled,
+         daily_weather_hour_kst = excluded.daily_weather_hour_kst,
+         sleeper_weekly_enabled = excluded.sleeper_weekly_enabled,
+         updated_at = excluded.updated_at`
+    )
+    .run(uid, dailyWeatherEnabled ? 1 : 0, dailyWeatherHourKst, sleeperWeeklyEnabled ? 1 : 0, nowIso);
+
+  return getNotificationPrefs(db, uid);
+}
+
+export async function upsertPushSubscription(db, userId, payload = {}) {
+  await ensureLazy(db);
+  const uid = Number(userId);
+  const endpoint = String(payload.endpoint || '').trim();
+  const platform = String(payload.platform || 'web').trim().toLowerCase().slice(0, 24) || 'web';
+  const nativeToken = payload.nativeToken ? String(payload.nativeToken).trim().slice(0, 512) : null;
+  const effectiveEndpoint = endpoint || (nativeToken ? `native://${platform}/${nativeToken}` : '');
+
+  if (!effectiveEndpoint || effectiveEndpoint.length > 1000) {
+    return { ok: false, status: 400, error: '유효한 푸시 구독 엔드포인트가 필요합니다.' };
+  }
+  if (
+    !effectiveEndpoint.startsWith('https://') &&
+    !effectiveEndpoint.startsWith('native://')
+  ) {
+    return { ok: false, status: 400, error: 'HTTPS 또는 네이티브 푸시 엔드포인트만 허용됩니다.' };
+  }
+
+  const p256dh = String(payload.keys?.p256dh || payload.p256dh || '').trim().slice(0, 256) || null;
+  const auth = String(payload.keys?.auth || payload.auth || '').trim().slice(0, 256) || null;
+  const nowIso = new Date().toISOString();
+
+  await db
+    .prepare(
+      `INSERT INTO push_subscriptions (user_id, endpoint, p256dh, auth, platform, native_token, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+       ON CONFLICT(endpoint) DO UPDATE SET
+         user_id = excluded.user_id,
+         p256dh = excluded.p256dh,
+         auth = excluded.auth,
+         platform = excluded.platform,
+         native_token = excluded.native_token,
+         updated_at = excluded.updated_at`
+    )
+    .run(uid, effectiveEndpoint, p256dh, auth, platform, nativeToken, nowIso, nowIso);
+
+  const prefs = await getNotificationPrefs(db, uid);
+  return { ok: true, endpoint: effectiveEndpoint, platform, prefs };
+}
+
+export async function deletePushSubscription(db, userId, endpoint) {
+  await ensureLazy(db);
+  const uid = Number(userId);
+  const cleanEndpoint = String(endpoint || '').trim();
+  if (cleanEndpoint) {
+    await db
+      .prepare('DELETE FROM push_subscriptions WHERE user_id = ? AND endpoint = ?')
+      .run(uid, cleanEndpoint);
+  } else {
+    await db.prepare('DELETE FROM push_subscriptions WHERE user_id = ?').run(uid);
+  }
+  return { ok: true, prefs: await getNotificationPrefs(db, uid) };
+}
+
+export async function listDispatchCandidates(db, { kind = 'daily_weather' } = {}) {
+  await ensureLazy(db);
+  const col = kind === 'sleeper_weekly' ? 'sleeper_weekly_enabled' : 'daily_weather_enabled';
+  const rows = await db
+    .prepare(
+      `SELECT
+         p.user_id,
+         u.display_name,
+         u.default_closet,
+         p.daily_weather_hour_kst,
+         s.endpoint,
+         s.p256dh,
+         s.auth,
+         s.platform,
+         s.native_token
+       FROM notification_prefs p
+       JOIN users u ON u.id = p.user_id
+       JOIN push_subscriptions s ON s.user_id = p.user_id
+       WHERE p.${col} = 1`
+    )
+    .all();
+
+  return (rows || []).map((r) => ({
+    userId: Number(r.user_id),
+    displayName: r.display_name || '사용자',
+    defaultCloset: r.default_closet || 'sample',
+    hourKst: Number(r.daily_weather_hour_kst ?? 7),
+    endpoint: String(r.endpoint),
+    platform: String(r.platform || 'web'),
+    hasWebPushKeys: Boolean(r.p256dh && r.auth),
+  }));
+}
+
+export function buildReminderPayload({ kind = 'daily_weather', displayName = '', weatherText = '' } = {}) {
+  if (kind === 'sleeper_weekly') {
+    return {
+      title: '옷장에서 오래 쉬고 있는 옷을 꺼내 볼까요?',
+      body: displayName
+        ? `${displayName}님, 30일 이상 안 입은 옷으로 오늘 코디를 맞추거나 판매 키트를 만들어 보세요.`
+        : '30일 이상 안 입은 옷으로 오늘 코디를 맞추거나 판매 키트를 만들어 보세요.',
+      url: '/app#stats',
+      tag: 'ainventory-sleeper-weekly',
+    };
+  }
+  return {
+    title: '오늘 날씨에 맞는 코디가 준비됐어요',
+    body: weatherText
+      ? `${weatherText} · 내 옷장 기준 추천 코디를 1초 만에 확인해 보세요.`
+      : '출근 전 내 옷장 기준 오늘의 추천 코디를 바로 확인해 보세요.',
+    url: '/app#outfits',
+    tag: 'ainventory-daily-weather',
+  };
+}

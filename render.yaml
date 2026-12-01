@@ -29,3 +29,27 @@ services:
         sync: false
       - key: NEWSLETTER_SYNC_SECRET
         sync: false
+      # Optional Wave 3-4: Pro Billing (Toss Payments / PortOne), Apple Sign-In, Web Push (VAPID), AI Quotas
+      - key: TOSS_CLIENT_KEY
+        sync: false
+      - key: TOSS_SECRET_KEY
+        sync: false
+      - key: PORTONE_STORE_ID
+        sync: false
+      - key: PORTONE_API_SECRET
+        sync: false
+      - key: PORTONE_WEBHOOK_SECRET
+        sync: false
+      - key: APPLE_CLIENT_ID
+        sync: false
+      - key: VAPID_PUBLIC_KEY
+        sync: false
+      - key: VAPID_PRIVATE_KEY
+        sync: false
+      - key: FREE_DAILY_VTON_LIMIT
+        sync: false
+      - key: PRO_MONTHLY_VTON_LIMIT
+        sync: false
+      - key: PRO_MONTHLY_VISION_LIMIT
+        sync: false
+

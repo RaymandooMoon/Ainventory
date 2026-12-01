@@ -1,0 +1,347 @@
+import assert from 'node:assert/strict';
+import crypto from 'node:crypto';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import type { AddressInfo } from 'node:net';
+import { after, before, describe, it } from 'node:test';
+
+const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'ainventory-wave4-test-'));
+const isolatedDbPath = path.join(tmpDir, 'wave4.db');
+process.env.AINVENTORY_DB_PATH = isolatedDbPath;
+process.env.FORCE_SQLJS = '1';
+process.env.NODE_ENV = 'test';
+process.env.ALLOW_DEV_OTP_PREVIEW = 'true';
+process.env.CBT_BATCH_API_TOKEN = 'wave4-test-batch-token-secret';
+
+const [
+  { default: express },
+  { createApiRouter, resetAppleJwksCacheForTest, verifyAppleIdentityToken },
+  dbMod,
+  rateLimitMod,
+  storageMod,
+  reminderMod,
+] = await Promise.all([
+  import('express'),
+  import('../../server/api.js'),
+  import('../../server/db.js'),
+  import('../../server/rateLimitStore.js'),
+  import('../../server/storageAdapter.js'),
+  import('../../scripts/send-daily-reminders.mjs'),
+]);
+
+interface TestUser {
+  id: number;
+  token: string;
+  email: string;
+}
+
+function signTestAppleJwt(
+  privateKey: crypto.KeyObject,
+  kid: string,
+  payload: Record<string, unknown>
+): string {
+  const headerB64 = Buffer.from(JSON.stringify({ alg: 'RS256', kid, typ: 'JWT' })).toString(
+    'base64url'
+  );
+  const payloadB64 = Buffer.from(JSON.stringify(payload)).toString('base64url');
+  const sig = crypto
+    .sign('RSA-SHA256', Buffer.from(`${headerB64}.${payloadB64}`, 'utf8'), privateKey)
+    .toString('base64url');
+  return `${headerB64}.${payloadB64}.${sig}`;
+}
+
+describe('Wave 4 Push Notifications, Apple JWKS Rotation, Distributed Scale Guards & Storage Prefix', () => {
+  let baseUrl = '';
+  let server: ReturnType<ReturnType<typeof express>['listen']> | null = null;
+  let member: TestUser | null = null;
+
+  async function registerUser(email: string, displayName: string): Promise<TestUser> {
+    const otpRes = await fetch(`${baseUrl}/api/auth/send-verification`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ email }),
+    });
+    assert.equal(otpRes.status, 200);
+    const otpBody = (await otpRes.json()) as { devPreviewCode?: string; code?: string };
+    const code = String(otpBody.devPreviewCode || otpBody.code || '');
+
+    const regRes = await fetch(`${baseUrl}/api/auth/register-email`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        email,
+        code,
+        password: 'Password123!',
+        displayName,
+        gender: 'female',
+      }),
+    });
+    assert.equal(regRes.status, 201);
+    const regBody = (await regRes.json()) as { token: string; user: { id: number; email: string } };
+    return { id: regBody.user.id, token: regBody.token, email: regBody.user.email };
+  }
+
+  before(async () => {
+    await dbMod.initDb();
+    const app = express();
+    app.use(express.json({ limit: '5mb' }));
+    app.use('/api', createApiRouter());
+    await new Promise<void>((resolve) => {
+      server = app.listen(0, '127.0.0.1', () => {
+        const addr = server?.address() as AddressInfo;
+        baseUrl = `http://127.0.0.1:${addr.port}`;
+        resolve();
+      });
+    });
+    member = await registerUser('wave4.member@example.com', 'Wave4 Member');
+  });
+
+  after(async () => {
+    await new Promise<void>((resolve) => {
+      if (server) server.close(() => resolve());
+      else resolve();
+    });
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  });
+
+  it('persists user notification prefs, push subscriptions, and exposes batch dispatch candidates', async () => {
+    assert.ok(member);
+
+    // 1) Initial defaults
+    const getRes = await fetch(`${baseUrl}/api/notifications/prefs`, {
+      headers: { Authorization: `Bearer ${member.token}` },
+    });
+    assert.equal(getRes.status, 200);
+    const getBody = (await getRes.json()) as {
+      ok: boolean;
+      prefs: {
+        dailyWeatherEnabled: boolean;
+        sleeperWeeklyEnabled: boolean;
+        subscriptionCount: number;
+      };
+    };
+    assert.equal(getBody.ok, true);
+    assert.equal(getBody.prefs.dailyWeatherEnabled, false);
+    assert.equal(getBody.prefs.sleeperWeeklyEnabled, false);
+
+    // 2) Enable daily weather & weekly sleeper preferences
+    const putRes = await fetch(`${baseUrl}/api/notifications/prefs`, {
+      method: 'PUT',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${member.token}`,
+      },
+      body: JSON.stringify({
+        dailyWeatherEnabled: true,
+        dailyWeatherHourKst: 7,
+        sleeperWeeklyEnabled: true,
+      }),
+    });
+    assert.equal(putRes.status, 200);
+    const putBody = (await putRes.json()) as {
+      ok: boolean;
+      prefs: { dailyWeatherEnabled: boolean; sleeperWeeklyEnabled: boolean };
+    };
+    assert.equal(putBody.prefs.dailyWeatherEnabled, true);
+    assert.equal(putBody.prefs.sleeperWeeklyEnabled, true);
+
+    // 3) Reject unsafe non-HTTPS endpoint
+    const badSubRes = await fetch(`${baseUrl}/api/notifications/push/subscribe`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${member.token}`,
+      },
+      body: JSON.stringify({ endpoint: 'http://insecure.example/push' }),
+    });
+    assert.equal(badSubRes.status, 400);
+
+    // 4) Register valid Web Push endpoint
+    const subEndpoint = 'https://fcm.googleapis.com/fcm/send/wave4-test-endpoint-001';
+    const subRes = await fetch(`${baseUrl}/api/notifications/push/subscribe`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${member.token}`,
+      },
+      body: JSON.stringify({
+        endpoint: subEndpoint,
+        keys: { p256dh: 'test-p256dh-key', auth: 'test-auth-secret' },
+        platform: 'web',
+      }),
+    });
+    assert.equal(subRes.status, 201);
+    const subBody = (await subRes.json()) as {
+      ok: boolean;
+      prefs: { subscriptionCount: number };
+    };
+    assert.equal(subBody.ok, true);
+    assert.equal(subBody.prefs.subscriptionCount, 1);
+
+    // 5) Candidates route rejects anonymous caller
+    const unauthCand = await fetch(`${baseUrl}/api/admin/notifications/candidates?kind=daily_weather`);
+    assert.equal(unauthCand.status, 401);
+
+    // 6) Candidates route succeeds with CBT_BATCH_API_TOKEN and integrates with reminder script dry-run
+    const batchResult = await reminderMod.runDailyReminderBatch({
+      dryRun: true,
+      kind: 'daily_weather',
+      apiBaseUrl: baseUrl,
+      batchApiToken: 'wave4-test-batch-token-secret',
+    });
+    assert.equal(batchResult.ok, true);
+    assert.equal(batchResult.skipped, false);
+    assert.equal(batchResult.candidates, 1);
+    assert.equal(batchResult.dispatched, 0);
+    assert.equal(batchResult.previews?.[0]?.userId, member.id);
+
+    // 7) Delete subscription cleanly
+    const delRes = await fetch(`${baseUrl}/api/notifications/push/subscribe`, {
+      method: 'DELETE',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${member.token}`,
+      },
+      body: JSON.stringify({ endpoint: subEndpoint }),
+    });
+    assert.equal(delRes.status, 200);
+    const delBody = (await delRes.json()) as { ok: boolean; prefs: { subscriptionCount: number } };
+    assert.equal(delBody.prefs.subscriptionCount, 0);
+  });
+
+  it('auto-refreshes Apple JWKS cache once when an unknown rotated kid arrives', async () => {
+    resetAppleJwksCacheForTest();
+    const pairA = crypto.generateKeyPairSync('rsa', { modulusLength: 2048 });
+    const pairB = crypto.generateKeyPairSync('rsa', { modulusLength: 2048 });
+    const jwkA = { ...(pairA.publicKey.export({ format: 'jwk' }) as Record<string, unknown>), kid: 'apple-kid-a' };
+    const jwkB = { ...(pairB.publicKey.export({ format: 'jwk' }) as Record<string, unknown>), kid: 'apple-kid-b' };
+
+    let fetchCount = 0;
+    const mockFetch = async () => {
+      fetchCount += 1;
+      const keys = fetchCount === 1 ? [jwkA] : [jwkA, jwkB];
+      return new Response(JSON.stringify({ keys }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    };
+
+    const exp = Math.floor(Date.now() / 1000) + 600;
+    const tokenA = signTestAppleJwt(pairA.privateKey, 'apple-kid-a', {
+      iss: 'https://appleid.apple.com',
+      aud: 'com.ainventory.web',
+      sub: 'apple-sub-a',
+      email: 'a@privaterelay.appleid.com',
+      exp,
+    });
+    const claimsA = await verifyAppleIdentityToken(tokenA, 'com.ainventory.web', {
+      fetchImpl: mockFetch,
+      ignoreEnvPem: true,
+    });
+    assert.equal(claimsA.sub, 'apple-sub-a');
+    assert.equal(fetchCount, 1);
+
+    // Rotated key B is not in cache yet -> should trigger exactly 1 automatic refresh & verify!
+    const tokenB = signTestAppleJwt(pairB.privateKey, 'apple-kid-b', {
+      iss: 'https://appleid.apple.com',
+      aud: 'com.ainventory.web',
+      sub: 'apple-sub-b',
+      email: 'b@privaterelay.appleid.com',
+      exp,
+    });
+    const claimsB = await verifyAppleIdentityToken(tokenB, 'com.ainventory.web', {
+      fetchImpl: mockFetch,
+      ignoreEnvPem: true,
+    });
+    assert.equal(claimsB.sub, 'apple-sub-b');
+    assert.equal(fetchCount, 2);
+  });
+
+  it('enforces DB-backed distributed rate limiting and TTL locks across workers', async () => {
+    const db = dbMod.default;
+    const baseMs = 1_750_000_000_000;
+    const key = `wave4-rl-${Date.now()}`;
+
+    const r1 = await rateLimitMod.consumeDistributedRateLimit(db, key, {
+      maxCount: 2,
+      windowMs: 10_000,
+      nowMs: baseMs,
+    });
+    const r2 = await rateLimitMod.consumeDistributedRateLimit(db, key, {
+      maxCount: 2,
+      windowMs: 10_000,
+      nowMs: baseMs + 1000,
+    });
+    const r3 = await rateLimitMod.consumeDistributedRateLimit(db, key, {
+      maxCount: 2,
+      windowMs: 10_000,
+      nowMs: baseMs + 2000,
+    });
+    assert.equal(r1.allowed, true);
+    assert.equal(r2.allowed, true);
+    assert.equal(r3.allowed, false);
+    assert.ok(r3.retryAfterSec >= 1);
+
+    // Window expiry resets counter cleanly
+    const r4 = await rateLimitMod.consumeDistributedRateLimit(db, key, {
+      maxCount: 2,
+      windowMs: 10_000,
+      nowMs: baseMs + 11_000,
+    });
+    assert.equal(r4.allowed, true);
+    assert.equal(r4.count, 1);
+
+    // Distributed TTL lock mutual exclusion
+    const lockKey = `vton-lock-${Date.now()}`;
+    const l1 = await rateLimitMod.acquireDistributedLock(db, lockKey, {
+      ownerId: 'instance-a',
+      ttlMs: 5_000,
+      nowMs: baseMs,
+    });
+    const l2 = await rateLimitMod.acquireDistributedLock(db, lockKey, {
+      ownerId: 'instance-b',
+      ttlMs: 5_000,
+      nowMs: baseMs + 1_000,
+    });
+    assert.equal(l1.acquired, true);
+    assert.equal(l2.acquired, false);
+
+    // After release, instance-b can acquire immediately
+    await rateLimitMod.releaseDistributedLock(db, lockKey, 'instance-a');
+    const l3 = await rateLimitMod.acquireDistributedLock(db, lockKey, {
+      ownerId: 'instance-b',
+      ttlMs: 5_000,
+      nowMs: baseMs + 1_500,
+    });
+    assert.equal(l3.acquired, true);
+  });
+
+  it('records Wave 1-4 schema_migrations versions and scopes VTON cache keys by owner prefix', async () => {
+    const db = dbMod.default;
+    const rows = (await db
+      .prepare('SELECT version FROM schema_migrations ORDER BY version ASC')
+      .all()) as Array<{ version: string }>;
+    const versions = rows.map((r) => r.version);
+    assert.ok(versions.includes('20261201_001_wave1_indexes'));
+    assert.ok(versions.includes('20261201_002_wave2_growth_sync'));
+    assert.ok(versions.includes('20261201_003_wave3_vton_billing'));
+    assert.ok(versions.includes('20261201_004_wave4_push_scale'));
+
+    const localDir = fs.mkdtempSync(path.join(tmpDir, 'vton-prefix-'));
+    const adapter = storageMod.createStorageAdapter({ vtonCacheDir: localDir });
+    const scopedKey = adapter.buildOwnerVtonCacheKey('user_42', 'look_front_abc.webp');
+    assert.equal(scopedKey, 'user_42/look_front_abc.webp');
+
+    await adapter.putVtonCache(scopedKey, Buffer.from('user42-img'), 'image/webp');
+    await adapter.putVtonCache('user_99/look_front_xyz.webp', Buffer.from('user99-img'), 'image/webp');
+
+    const deletedCount = await adapter.deleteVtonCacheByOwnerPrefix('user_42');
+    assert.equal(deletedCount, 1);
+    assert.equal(await adapter.getVtonCache(scopedKey), null);
+    assert.equal(
+      (await adapter.getVtonCache('user_99/look_front_xyz.webp'))?.toString('utf8'),
+      'user99-img'
+    );
+  });
+});

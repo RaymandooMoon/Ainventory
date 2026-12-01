@@ -129,6 +129,98 @@ export async function initNativeBackBridge(): Promise<void> {
   return capBackBindingInFlight;
 }
 
+let capDeepLinkListenerBound = false;
+let capDeepLinkBindingInFlight: Promise<void> | null = null;
+
+/**
+ * Returns true when running inside a Capacitor iOS or Android native shell.
+ */
+export async function isNativeCapacitorApp(): Promise<boolean> {
+  if (typeof window === 'undefined') return false;
+  try {
+    const { Capacitor } = await import('@capacitor/core');
+    return Boolean(Capacitor.isNativePlatform());
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Opens an external OAuth authorization URL safely:
+ * - On Capacitor iOS/Android: opens ASWebAuthenticationSession / Chrome Custom Tabs
+ *   via `@capacitor/browser` so Google OAuth never triggers `403 disallowed_useragent`.
+ * - On standard web browsers: performs a normal top-level navigation.
+ */
+export async function openExternalOAuthUrl(
+  url: string
+): Promise<'native_browser' | 'web_redirect'> {
+  if (typeof window === 'undefined' || !url) return 'web_redirect';
+  const absoluteUrl = url.startsWith('http://') || url.startsWith('https://')
+    ? url
+    : new URL(url, window.location.origin).toString();
+  try {
+    const native = await isNativeCapacitorApp();
+    if (native) {
+      const { Browser } = await import('@capacitor/browser');
+      await Browser.open({ url: absoluteUrl, presentationStyle: 'popover' });
+      return 'native_browser';
+    }
+  } catch {
+    // Fall back to standard redirect if Browser plugin is unavailable
+  }
+  window.location.assign(url);
+  return 'web_redirect';
+}
+
+/**
+ * Binds Capacitor native `appUrlOpen` deep-link handler (`ainventory://`,
+ * `com.ainventory.app://`, and verified Android App Links / iOS Universal Links)
+ * and closes any active in-app OAuth Browser sheet cleanly.
+ */
+export async function initNativeDeepLinkListener(
+  onDeepLink?: (url: string) => void
+): Promise<void> {
+  if (capDeepLinkListenerBound || typeof window === 'undefined') return;
+  if (capDeepLinkBindingInFlight) return capDeepLinkBindingInFlight;
+
+  capDeepLinkBindingInFlight = (async () => {
+    try {
+      const native = await isNativeCapacitorApp();
+      if (!native) return;
+      const { App: CapApp } = await import('@capacitor/app');
+      await CapApp.addListener('appUrlOpen', async ({ url }) => {
+        if (!url) return;
+        try {
+          const { Browser } = await import('@capacitor/browser');
+          await Browser.close();
+        } catch {
+          // Ignore when no browser sheet was open
+        }
+        if (typeof onDeepLink === 'function') {
+          onDeepLink(url);
+          return;
+        }
+        try {
+          const parsed = new URL(url);
+          const nextPath = `${parsed.pathname || '/app'}${parsed.search || ''}${parsed.hash || ''}`;
+          if (nextPath.startsWith('/')) {
+            window.location.assign(nextPath);
+          }
+        } catch {
+          // Ignore malformed deep-link URL
+        }
+      });
+      capDeepLinkListenerBound = true;
+    } catch {
+      // Standard web runtime or plugin unavailable
+    } finally {
+      capDeepLinkBindingInFlight = null;
+    }
+  })();
+
+  return capDeepLinkBindingInFlight;
+}
+
 export function pushBackHandler(handlerFn: BackHandlerFn): () => void {
   backHandlers = [...backHandlers, handlerFn];
   return () => {

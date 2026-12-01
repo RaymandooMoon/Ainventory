@@ -32,7 +32,7 @@ import {
   isMountedUnderAppRoute,
 } from '../utils/appRouter.ts';
 import { localizeApiMessage, tr } from '../utils/i18n.ts';
-import { triggerHaptic } from '../utils/nativeBridge.ts';
+import { openExternalOAuthUrl, triggerHaptic } from '../utils/nativeBridge.ts';
 import { scheduleAfterFirstPaint, scheduleIdleTask } from '../utils/resourcePriority.ts';
 import AccountEmailConflictModal from './auth/AccountEmailConflictModal.tsx';
 import AuthFieldInput from './auth/AuthFieldInput.tsx';
@@ -643,7 +643,7 @@ export default function LoginView({
       const startUrl = trimmedInviteCode
         ? `${baseStartUrl}&inviteCode=${encodeURIComponent(trimmedInviteCode)}`
         : baseStartUrl;
-      window.location.assign(startUrl);
+      await openExternalOAuthUrl(startUrl);
       return;
     }
 
@@ -729,11 +729,46 @@ export default function LoginView({
     }
   };
 
+  const loadAppleSignInSdk = () =>
+    new Promise((resolve, reject) => {
+      if (typeof window === 'undefined') {
+        reject(new Error('Browser window unavailable'));
+        return;
+      }
+      if (window.AppleID?.auth) {
+        resolve(window.AppleID.auth);
+        return;
+      }
+      const existing = document.querySelector('script[data-appleid-auth-sdk="true"]');
+      if (existing) {
+        existing.addEventListener('load', () => resolve(window.AppleID?.auth), { once: true });
+        existing.addEventListener('error', () => reject(new Error('Failed to load Apple Auth SDK')), {
+          once: true,
+        });
+        return;
+      }
+      const script = document.createElement('script');
+      script.src =
+        'https://appleid.cdn-apple.com/appleauth/static/jsapi/appleid/1/en_US/appleid.auth.js';
+      script.async = true;
+      script.defer = true;
+      script.dataset.appleidAuthSdk = 'true';
+      script.onload = () => {
+        if (window.AppleID?.auth) resolve(window.AppleID.auth);
+        else reject(new Error('Apple Auth SDK did not initialize'));
+      };
+      script.onerror = () => reject(new Error('Failed to load Apple Auth SDK'));
+      document.head.appendChild(script);
+    });
+
   const handleAppleSignIn = async () => {
     if (loading || !showAppleSignIn) return;
     setError('');
     setFieldErrors({});
-    if (!isDev && !hasAppleClientId) {
+    const resolvedAppleClientId = String(
+      import.meta.env.VITE_APPLE_CLIENT_ID || serverAuthConfig?.appleClientId || ''
+    ).trim();
+    if (!isDev && !hasAppleClientId && !resolvedAppleClientId) {
       setError(
         isEn
           ? 'Apple Sign-In is not available in this build. Please sign in with Google or email.'
@@ -743,23 +778,59 @@ export default function LoginView({
       return;
     }
 
+    const trimmedInviteCode = cbtInviteCode.trim();
     setLastAttempt('apple');
     setLoadingAction('apple');
     try {
-      const data = await apiFetch('/auth/apple', {
-        method: 'POST',
-        body: JSON.stringify({
+      let bodyPayload = null;
+      if (resolvedAppleClientId) {
+        const appleAuth = await loadAppleSignInSdk();
+        appleAuth.init({
+          clientId: resolvedAppleClientId,
+          scope: 'name email',
+          redirectURI: `${window.location.origin}/app`,
+          usePopup: true,
+        });
+        const appleRes = await appleAuth.signIn();
+        const idToken = String(appleRes?.authorization?.id_token || '').trim();
+        if (!idToken) {
+          throw new Error(
+            isEn
+              ? 'Could not receive Apple identity token. Please try again.'
+              : 'Apple 인증 토큰을 받지 못했습니다. 다시 시도해 주세요.'
+          );
+        }
+        const firstName = String(appleRes?.user?.name?.firstName || '').trim();
+        const lastName = String(appleRes?.user?.name?.lastName || '').trim();
+        const combinedName = [lastName, firstName].filter(Boolean).join(' ').trim();
+        bodyPayload = {
+          id_token: idToken,
+          ...(combinedName ? { fullName: combinedName } : {}),
+          ...(trimmedInviteCode ? { inviteCode: trimmedInviteCode } : {}),
+        };
+      } else {
+        // Explicit localhost dev sandbox only (blocked on server in production)
+        bodyPayload = {
           appleSub: 'apple_hig_member_01',
           email: 'apple.user@privaterelay.appleid.com',
           fullName: isEn ? 'Apple Member' : 'Apple 사용자',
-        }),
+          ...(trimmedInviteCode ? { inviteCode: trimmedInviteCode } : {}),
+        };
+      }
+
+      const data = await apiFetch('/auth/apple', {
+        method: 'POST',
+        body: JSON.stringify(bodyPayload),
       });
       setStoredToken(data.token);
       triggerHaptic('light');
       capturePendingLogoFlight(brandLogoRef.current);
       onLoginSuccess(data.user);
     } catch (err) {
-      setError(localizeApiMessage(err.message, lang));
+      if (err?.error === 'popup_closed_by_user' || err?.error === 'user_cancelled_authorize') {
+        return;
+      }
+      setError(localizeApiMessage(err?.message || String(err || ''), lang));
       triggerValidationShake();
     } finally {
       setLoadingAction(null);
