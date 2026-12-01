@@ -4,8 +4,8 @@
 > 새로운 운영 시크릿이 추가되어 `main`에 반영될 때마다 GitHub Actions([`pending-secrets-notify.yml`](../.github/workflows/pending-secrets-notify.yml))가 미등록 항목을 모아 대표님 이메일(`raymond@ainvtry.com`)로 자동 발송합니다.
 
 - **최종 갱신일**: `2026-12-01`
-- **미등록(대기) 항목**: **15건** (P0: 5건 · P1: 6건 · P2: 4건)
-- **체크리스트 내 완료 항목**: 0건
+- **미등록(대기) 항목**: **14건** (P0: 4건 · P1: 6건 · P2: 4건)
+- **체크리스트 내 완료 항목**: 1건
 - **GitHub Secrets 설정 경로**: https://github.com/RaymandooMoon/Ainventory/settings/secrets/actions
 - **GCP Secret Manager 경로**: https://console.cloud.google.com/security/secret-manager?project=ainventory-514018
 
@@ -31,7 +31,7 @@ gh workflow run pending-secrets-notify.yml --repo RaymandooMoon/Ainventory
 
 | 상태 | 키 이름 | 등록 위치 | 용도 및 활성화 기능 | 발급 / 설정 방법 |
 | :---: | :--- | :--- | :--- | :--- |
-| ⬜ 미등록 | `RESEND_API_KEY` | GitHub Actions Secret | 이 시크릿 체크리스트 자동 이메일 발송과 매일 오전 8시 CBT 일일 브리핑 이메일을 켭니다. (가장 먼저 등록 추천) | 이미 Cloud Run Secret Manager(AINVENTORY_RESEND_API_KEY)에 등록된 Resend API 키를 그대로 복사해 등록하세요. |
+| ✅ 완료 | `RESEND_API_KEY` | GitHub Actions Secret | 이 시크릿 체크리스트 자동 이메일 발송과 매일 오전 8시 CBT 일일 브리핑 이메일을 켭니다. (등록 완료) | 이미 Cloud Run Secret Manager(AINVENTORY_RESEND_API_KEY)에 등록된 Resend API 키를 그대로 복사해 등록하세요. |
 | ⬜ 미등록 | `CBT_BATCH_API_TOKEN` | GitHub Actions Secret, GCP Secret Manager (Cloud Run) | 매일 08:00 KST CBT 피드백 자동 분류·리텐션 브리핑과 07:30 KST 날씨 코디 알림 배치의 API 인증에 사용합니다. | 터미널에서 `openssl rand -hex 32`로 무작위 64자 토큰을 생성해 GitHub과 Cloud Run 양쪽에 동일하게 등록하세요. |
 | ⬜ 미등록 | `GEMINI_API_KEY` | GitHub Actions Secret | 매일 아침 배치에서 CBT 테스터 피드백을 AI로 자동 분류·요약하고 대표님 확인 항목을 추려냅니다. | Cloud Run(AINVENTORY_GEMINI_API_KEY) 또는 Google AI Studio의 기존 Gemini API 키를 그대로 등록하세요. |
 | ⬜ 미등록 | `CBT_FOUNDER_EMAIL` | GitHub Actions Variable | CBT 브리핑 및 미등록 시크릿 체크리스트 수신 이메일을 지정합니다. 미설정 시 기본값(raymond@ainvtry.com)으로 발송됩니다. | 수신 이메일 주소를 그대로 입력하면 됩니다. (여러 주소는 쉼표로 구분) |
@@ -69,7 +69,7 @@ iOS TestFlight 자동 업로드, 해외 Stripe 결제, AI 쿼터 커스터마이
 
 ## 이미 등록 완료되어 동작 중인 운영 설정 (참고)
 
-- **GitHub Actions Secrets (2개)**: `STITCH_API_KEY`, `VITE_GEMINI_API_KEY`
+- **GitHub Actions Secrets (3개)**: `RESEND_API_KEY`, `STITCH_API_KEY`, `VITE_GEMINI_API_KEY`
 - **GitHub Actions Variables (11개)**: `GCP_PROJECT_ID`, `GCP_REGION`, `GCP_ARTIFACT_REGISTRY_REPO`, `GCP_CLOUD_RUN_DEPLOY_SA`, `GCP_CLOUD_RUN_RUNTIME_SA`, `GCP_CLOUD_RUN_SERVICE`, `GCP_CLOUD_SQL_CONNECTION`, `GCP_GCS_PRIVATE_BUCKET`, `GCP_GCS_SCRATCH_BUCKET`, `GCP_WORKLOAD_IDENTITY_PROVIDER`, `VITE_API_BASE_URL`
 - **GCP Cloud Run Secret Manager (9개)**: `DATABASE_URL (AINVENTORY_DATABASE_URL)`, `GOOGLE_CLIENT_ID (AINVENTORY_GOOGLE_CLIENT_ID)`, `GOOGLE_CLIENT_SECRET (AINVENTORY_GOOGLE_CLIENT_SECRET)`, `OAUTH_STATE_SECRET (AINVENTORY_OAUTH_STATE_SECRET)`, `GEMINI_API_KEY (AINVENTORY_GEMINI_API_KEY)`, `GOOGLE_MAPS_API_KEY (AINVENTORY_GOOGLE_MAPS_API_KEY)`, `RESEND_API_KEY (AINVENTORY_RESEND_API_KEY)`, `SITE_DEMO_PASSWORD (AINVENTORY_SITE_DEMO_PASSWORD)`, `ADMIN_INITIAL_PASSWORD (AINVENTORY_ADMIN_INITIAL_PASSWORD)`
 
