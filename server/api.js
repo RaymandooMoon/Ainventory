@@ -172,29 +172,22 @@ import {
   replaceClosetLaundryBasket,
   upsertUserEconomyState,
 } from './userStateService.js';
-import { ensureAiQuotaTable, getUserAiQuotaSnapshot } from './aiQuotaService.js';
+import { ensureAiQuotaTable } from './aiQuotaService.js';
 import { ensureVtonJobsTable } from './vtonJobService.js';
 import {
   BILLING_PLANS,
-  cancelUserSubscription,
-  confirmCheckoutPayment,
-  createCheckoutOrder,
   ensureBillingTables,
   getBillingProviderConfig,
-  getUserSubscriptionStatus,
   processPortoneWebhookEvent,
   verifyPortoneWebhookSignature,
 } from './billingService.js';
 import {
-  deletePushSubscription,
   ensurePushTables,
-  getNotificationPrefs,
   getVapidConfig,
   listDispatchCandidates,
   pruneExpiredPushSubscription,
-  upsertNotificationPrefs,
-  upsertPushSubscription,
 } from './pushNotificationService.js';
+import { registerBillingAndAccountRoutes } from './billingAndAccountRouter.js';
 import {
   consumeDistributedRateLimit,
   ensureScaleGuardTables,
@@ -4235,189 +4228,14 @@ export function createApiRouter(options = {}) {
     res.json({ user: req.user });
   });
 
-  // Wave 3: Live AI Quota Usage & Refund Snapshot (Stitch UI-5 A)
-  router.get('/auth/quota', requireStrictUserAuth, async (req, res) => {
-    res.setHeader('Cache-Control', 'private, no-store');
-    const userRow = await db.prepare('SELECT id, role, subscription_tier FROM users WHERE id = ?').get(req.user.id);
-    const snapshot = await getUserAiQuotaSnapshot(db, {
-      userId: req.user.id,
-      role: userRow?.role || req.user.role || 'member',
-      subscriptionTier: userRow?.subscription_tier || req.user.subscriptionTier || 'free',
-    });
-    res.json({ ok: true, ...snapshot });
-  });
-
-  // Wave 3: User Subscription & Toss/PortOne Checkout Lifecycle
-  router.get('/billing/status', requireStrictUserAuth, async (req, res) => {
-    res.setHeader('Cache-Control', 'private, no-store');
-    const subscription = await getUserSubscriptionStatus(db, req.user.id);
-    res.json({
-      ok: true,
-      subscription,
-      plans: Object.values(BILLING_PLANS),
-      providerConfig: getBillingProviderConfig(),
-    });
-  });
-
-  router.post('/billing/checkout', requireStrictUserAuth, async (req, res) => {
-    const planKey = String(req.body?.planKey || req.body?.plan_key || 'pro_monthly').trim();
-    const provider = String(req.body?.provider || 'toss_portone').trim();
-    const result = await createCheckoutOrder(db, {
-      userId: req.user.id,
-      planKey,
-      provider,
-    });
-    if (!result.ok) {
-      return res.status(result.status || 400).json(result);
-    }
-    return res.status(201).json(result);
-  });
-
-  router.post('/billing/confirm', requireStrictUserAuth, async (req, res) => {
-    const orderId = String(req.body?.orderId || req.body?.order_id || '').trim();
-    const paymentKey = String(req.body?.paymentKey || req.body?.payment_key || '').trim();
-    const provider = String(req.body?.provider || 'toss_portone').trim();
-    const result = await confirmCheckoutPayment(db, {
-      userId: req.user.id,
-      orderId,
-      paymentKey,
-      provider,
-    });
-    if (!result.ok) {
-      return res.status(result.status || 400).json(result);
-    }
-    const updatedUser = await db.prepare('SELECT * FROM users WHERE id = ?').get(req.user.id);
-    return res.json({
-      ...result,
-      user: updatedUser ? await formatUserPayload(updatedUser) : null,
-    });
-  });
-
-  router.post('/billing/cancel', requireStrictUserAuth, async (req, res) => {
-    const subscription = await cancelUserSubscription(db, req.user.id);
-    const updatedUser = await db.prepare('SELECT * FROM users WHERE id = ?').get(req.user.id);
-    return res.json({
-      ok: true,
-      subscription,
-      user: updatedUser ? await formatUserPayload(updatedUser) : null,
-    });
-  });
-
-  // Wave 4: Push & Daily Weather / Weekly Sleeper Notification Preferences
-  router.get('/notifications/prefs', requireStrictUserAuth, async (req, res) => {
-    res.setHeader('Cache-Control', 'private, no-store');
-    const prefs = await getNotificationPrefs(db, req.user.id);
-    const vapid = getVapidConfig();
-    return res.json({
-      ok: true,
-      prefs,
-      vapidPublicKey: vapid.publicKey,
-      webPushConfigured: vapid.configured,
-    });
-  });
-
-  router.put('/notifications/prefs', requireStrictUserAuth, async (req, res) => {
-    const prefs = await upsertNotificationPrefs(db, req.user.id, req.body || {});
-    return res.json({ ok: true, prefs });
-  });
-
-  router.post('/notifications/push/subscribe', requireStrictUserAuth, async (req, res) => {
-    const result = await upsertPushSubscription(db, req.user.id, req.body || {});
-    if (!result.ok) {
-      return res.status(result.status || 400).json(result);
-    }
-    return res.status(201).json(result);
-  });
-
-  router.delete('/notifications/push/subscribe', requireStrictUserAuth, async (req, res) => {
-    const endpoint = String(req.body?.endpoint || req.query?.endpoint || '').trim();
-    const result = await deletePushSubscription(db, req.user.id, endpoint);
-    return res.json(result);
-  });
-
-  // Wave 6: Portable Wardrobe Data Backup Export (JSON, privacy-stripped)
-  router.get('/account/export', requireStrictUserAuth, async (req, res) => {
-    res.setHeader('Cache-Control', 'private, no-store');
-    const userId = req.user.id;
-    const userRow = await db.prepare('SELECT * FROM users WHERE id = ?').get(userId);
-    if (!userRow) {
-      return res.status(404).json({ ok: false, error: '사용자를 찾을 수 없습니다.' });
-    }
-    const wishlistKey = buildWishlistClosetKey(userId);
-    const ownedClosets = Array.from(
-      new Set([userRow.default_closet, wishlistKey].filter(Boolean))
-    );
-    let garments = [];
-    let outfits = [];
-    let wearLogs = [];
-    let packingLists = [];
-    if (ownedClosets.length > 0) {
-      const inSpec = buildClosetInClause(ownedClosets, 'closet_owner');
-      const [gRows, oRows, wRows, pRows] = await Promise.all([
-        db
-          .prepare(`SELECT * FROM garments WHERE ${inSpec.clause} ORDER BY id DESC`)
-          .all(...inSpec.params),
-        db
-          .prepare(`SELECT * FROM outfits WHERE ${inSpec.clause} ORDER BY id DESC`)
-          .all(...inSpec.params),
-        db
-          .prepare(`SELECT * FROM wear_logs WHERE ${inSpec.clause} ORDER BY worn_date DESC, id DESC`)
-          .all(...inSpec.params),
-        db
-          .prepare(`SELECT * FROM packing_lists WHERE ${inSpec.clause} ORDER BY id DESC`)
-          .all(...inSpec.params),
-      ]);
-      garments = gRows.map((g) => ({
-        ...g,
-        seasons: safeParseJsonArray(g.seasons, []),
-      }));
-      outfits = oRows.map((o) => ({
-        ...o,
-        item_ids: safeParseJsonArray(o.item_ids, []),
-      }));
-      wearLogs = wRows.map((w) => ({
-        ...w,
-        item_ids: safeParseJsonArray(w.item_ids, []),
-      }));
-      packingLists = pRows.map((p) => ({
-        ...p,
-        items: safeParseJsonArray(p.items_json, []),
-      }));
-    }
-    const notificationPrefs = await getNotificationPrefs(db, userId);
-    const safeUser = {
-      id: userRow.id,
-      username: userRow.username || null,
-      displayName: userRow.display_name || null,
-      email: userRow.email || null,
-      defaultCloset: userRow.default_closet || null,
-      wishlistClosetKey: wishlistKey || null,
-      heightCm: userRow.height_cm ?? null,
-      weightKg: userRow.weight_kg ?? null,
-      personalColor: userRow.personal_color || null,
-      subscriptionTier: userRow.subscription_tier || 'free',
-      createdAt: userRow.created_at || null,
-    };
-
-    return res.json({
-      ok: true,
-      backup: {
-        schema: 'invtry.wardrobe.backup.v1',
-        exportedAt: new Date().toISOString(),
-        user: safeUser,
-        summary: {
-          garmentCount: garments.length,
-          outfitCount: outfits.length,
-          wearLogCount: wearLogs.length,
-          packingListCount: packingLists.length,
-        },
-        garments,
-        outfits,
-        wearLogs,
-        packingLists,
-        notificationPrefs,
-      },
-    });
+  // Wave 3-6 Modular Billing, Quota, Notification Prefs & Account Export Routes
+  registerBillingAndAccountRoutes(router, {
+    db,
+    requireStrictUserAuth,
+    formatUserPayload,
+    buildWishlistClosetKey,
+    buildClosetInClause,
+    safeParseJsonArray,
   });
 
   // CBT Free Premium Upgrade (idempotent, strict user auth — excludes site_demo)

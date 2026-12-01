@@ -13,7 +13,11 @@ import {
 } from 'lucide-react';
 import { apiFetch } from '../utils/api.ts';
 import { localizeApiMessage, tx } from '../utils/i18n.ts';
-import { pushBackHandler, triggerHaptic } from '../utils/nativeBridge.ts';
+import {
+  isNativeCapacitorApp,
+  pushBackHandler,
+  triggerHaptic,
+} from '../utils/nativeBridge.ts';
 import { trackProductEvent } from '../utils/productTelemetry.ts';
 import './ProSubscriptionModal.css';
 
@@ -78,6 +82,7 @@ export default function ProSubscriptionModal({
   const [quota, setQuota] = useState<QuotaSnapshotResponse | null>(null);
   const [billingStatus, setBillingStatus] = useState<BillingStatusResponse | null>(null);
   const [statusMessage, setStatusMessage] = useState<string>('');
+  const [isNativeShell, setIsNativeShell] = useState<boolean>(false);
 
   const isPro = Boolean(user?.isPremium || billingStatus?.subscription?.isPremium);
   const cbtFreeAvailable =
@@ -100,9 +105,20 @@ export default function ProSubscriptionModal({
 
   useEffect(() => {
     if (!open) return;
+    let active = true;
     setStatusMessage('');
     trackProductEvent('pro_modal_viewed', { isPro });
     void loadSnapshot();
+    void isNativeCapacitorApp()
+      .then((native) => {
+        if (active) setIsNativeShell(native);
+      })
+      .catch(() => {
+        if (active) setIsNativeShell(false);
+      });
+    return () => {
+      active = false;
+    };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open]);
 
@@ -617,30 +633,50 @@ export default function ProSubscriptionModal({
           </div>
         ) : null}
 
-        {/* Checkout & CBT Upgrade CTAs */}
+        {/* Checkout & CBT Upgrade CTAs (Native Store IAP Guideline 3.1.1 Guard) */}
         <div className="pro-cta-stack">
           {!isPro ? (
             <>
-              <button
-                type="button"
-                className="pro-cta-primary"
-                data-pro-checkout-btn="true"
-                disabled={Boolean(busyAction)}
-                onClick={() => void handleTossProCheckout()}
-              >
-                {busyAction === 'checkout' ? (
-                  <Loader2 size={16} className="animate-spin" />
-                ) : null}
-                <span>
-                  {billingCycle === 'yearly'
-                    ? tx(lang, 'iNVTRY Pro 연간 시작하기 (59,000원)', 'Start Pro Yearly (₩59,000)')
-                    : tx(lang, 'iNVTRY Pro 시작하기 (월 6,900원)', 'Start iNVTRY Pro (₩6,900/mo)')}
-                </span>
-              </button>
+              {isNativeShell ? (
+                <div
+                  className="pro-status-msg"
+                  data-pro-native-iap-guard="true"
+                  role="note"
+                  style={{ textAlign: 'left', lineHeight: 1.55, wordBreak: 'keep-all' }}
+                >
+                  <strong style={{ display: 'block', marginBottom: 4 }}>
+                    {tx(lang, '앱 스토어 구독 결제 준비 중', 'In-App Subscription Coming Soon')}
+                  </strong>
+                  <span>
+                    {tx(
+                      lang,
+                      '현재 CBT 기간에는 아래 무료 체험으로 모든 Pro 기능을 바로 열 수 있어요. 정식 스토어 인앱 결제 연동 전까지 외부 결제 링크는 앱 안에서 표시하지 않아요.',
+                      'Unlock every Pro feature free during CBT below. External web checkout links remain hidden inside the native app to comply with App Store and Play Store policies.'
+                    )}
+                  </span>
+                </div>
+              ) : (
+                <button
+                  type="button"
+                  className="pro-cta-primary"
+                  data-pro-checkout-btn="true"
+                  disabled={Boolean(busyAction)}
+                  onClick={() => void handleTossProCheckout()}
+                >
+                  {busyAction === 'checkout' ? (
+                    <Loader2 size={16} className="animate-spin" />
+                  ) : null}
+                  <span>
+                    {billingCycle === 'yearly'
+                      ? tx(lang, 'iNVTRY Pro 연간 시작하기 (59,000원)', 'Start Pro Yearly (₩59,000)')
+                      : tx(lang, 'iNVTRY Pro 시작하기 (월 6,900원)', 'Start iNVTRY Pro (₩6,900/mo)')}
+                  </span>
+                </button>
+              )}
               {cbtFreeAvailable ? (
                 <button
                   type="button"
-                  className="pro-cta-secondary"
+                  className={isNativeShell ? 'pro-cta-primary' : 'pro-cta-secondary'}
                   data-pro-cbt-free-btn="true"
                   disabled={Boolean(busyAction)}
                   onClick={() => void handleCbtFreeUpgrade()}
@@ -665,34 +701,38 @@ export default function ProSubscriptionModal({
             </button>
           )}
 
-          <div className="pro-cta-footnote">
-            <Lock size={12} aria-hidden="true" />
-            <span>
-              {tx(
-                lang,
-                '토스페이먼츠 안전 결제 · 포트원 지원 · 언제든 1탭 해지',
-                'Secured by Toss Payments / PortOne · Cancel anytime in 1 tap'
-              )}
-            </span>
-          </div>
-          <p
-            className="pro-cta-footnote"
-            data-pro-legal-disclosure="true"
-            style={{
-              margin: '6px 0 0 0',
-              fontSize: 11,
-              lineHeight: 1.5,
-              opacity: 0.72,
-              textAlign: 'center',
-              wordBreak: 'keep-all',
-            }}
-          >
-            {tx(
-              lang,
-              '구독은 선택한 주기로 자동 갱신되며 다음 결제일 전 언제든 해지할 수 있어요. 결제 후 AI 횟수를 사용하지 않았다면 7일 이내 청약철회 및 전액 환불이 가능합니다.',
-              'Renews automatically each billing cycle and can be canceled anytime before renewal. Full refund within 7 days if no Pro AI credits were used.'
-            )}
-          </p>
+          {!isNativeShell ? (
+            <>
+              <div className="pro-cta-footnote">
+                <Lock size={12} aria-hidden="true" />
+                <span>
+                  {tx(
+                    lang,
+                    '토스페이먼츠 안전 결제 · 포트원 지원 · 언제든 1탭 해지',
+                    'Secured by Toss Payments / PortOne · Cancel anytime in 1 tap'
+                  )}
+                </span>
+              </div>
+              <p
+                className="pro-cta-footnote"
+                data-pro-legal-disclosure="true"
+                style={{
+                  margin: '6px 0 0 0',
+                  fontSize: 11,
+                  lineHeight: 1.5,
+                  opacity: 0.72,
+                  textAlign: 'center',
+                  wordBreak: 'keep-all',
+                }}
+              >
+                {tx(
+                  lang,
+                  '구독은 선택한 주기로 자동 갱신되며 다음 결제일 전 언제든 해지할 수 있어요. 결제 후 AI 횟수를 사용하지 않았다면 7일 이내 청약철회 및 전액 환불이 가능합니다.',
+                  'Renews automatically each billing cycle and can be canceled anytime before renewal. Full refund within 7 days if no Pro AI credits were used.'
+                )}
+              </p>
+            </>
+          ) : null}
         </div>
       </section>
     </div>

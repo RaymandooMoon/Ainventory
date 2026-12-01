@@ -193,12 +193,6 @@ export default defineConfig(({ mode }) => {
             if (normId.includes('node_modules/lucide-react/')) {
               return 'vendor-icons';
             }
-            if (
-              normId.includes('node_modules/@imgly/') ||
-              normId.includes('node_modules/onnxruntime-web/')
-            ) {
-              return 'vendor-imgly';
-            }
             if (normId.includes('node_modules/@mediapipe/')) {
               return 'vendor-mediapipe';
             }
