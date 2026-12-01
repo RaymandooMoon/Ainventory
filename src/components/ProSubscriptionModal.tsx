@@ -38,6 +38,8 @@ interface BillingStatusResponse {
   providerConfig?: {
     mode: 'live' | 'sandbox';
     cbtFreeUpgradeAvailable: boolean;
+    tossClientKey?: string | null;
+    portoneStoreId?: string | null;
   };
   subscription?: {
     tier: 'free' | 'premium';
@@ -123,6 +125,36 @@ export default function ProSubscriptionModal({
     };
   }, [open, busyAction, onClose]);
 
+  const loadExternalScriptOnce = (src: string, attr: string) =>
+    new Promise<void>((resolve, reject) => {
+      if (typeof document === 'undefined') {
+        reject(new Error('Browser document unavailable'));
+        return;
+      }
+      const existing = document.querySelector(`script[${attr}="true"]`);
+      if (existing) {
+        if (existing.getAttribute('data-loaded') === '1') {
+          resolve();
+          return;
+        }
+        existing.addEventListener('load', () => resolve(), { once: true });
+        existing.addEventListener('error', () => reject(new Error('결제 SDK를 불러오지 못했어요.')), {
+          once: true,
+        });
+        return;
+      }
+      const script = document.createElement('script');
+      script.src = src;
+      script.async = true;
+      script.setAttribute(attr, 'true');
+      script.onload = () => {
+        script.setAttribute('data-loaded', '1');
+        resolve();
+      };
+      script.onerror = () => reject(new Error('결제 SDK를 불러오지 못했어요.'));
+      document.head.appendChild(script);
+    });
+
   const handleTossProCheckout = async () => {
     if (busyAction) return;
     setBusyAction('checkout');
@@ -133,15 +165,83 @@ export default function ProSubscriptionModal({
     try {
       const checkoutRes = await apiFetch<{
         ok?: boolean;
-        checkout?: { orderId: string; mode: string; amountKrw: number };
+        checkout?: {
+          orderId: string;
+          mode: string;
+          amountKrw: number;
+          orderName?: string;
+          tossClientKey?: string | null;
+          portoneStoreId?: string | null;
+        };
       }>('/billing/checkout', {
         method: 'POST',
         body: JSON.stringify({ planKey, provider: 'toss_portone' }),
       });
 
-      const orderId = checkoutRes?.checkout?.orderId;
+      const checkout = checkoutRes?.checkout;
+      const orderId = checkout?.orderId;
       if (!orderId) {
         throw new Error(tx(lang, '결제 주문을 만들지 못했어요.', 'Could not start checkout.'));
+      }
+
+      const resolvedTossKey = checkout?.tossClientKey || billingStatus?.providerConfig?.tossClientKey;
+      const resolvedPortoneStoreId =
+        checkout?.portoneStoreId || billingStatus?.providerConfig?.portoneStoreId;
+      const orderName =
+        checkout?.orderName ||
+        (billingCycle === 'yearly' ? 'iNVTRY Pro 연간 멤버십' : 'iNVTRY Pro 월간 멤버십');
+      const amountKrw = Number(checkout?.amountKrw || (billingCycle === 'yearly' ? 59000 : 6900));
+
+      // Live Toss Payments v2 browser payment window when live PG keys are configured
+      if (checkout?.mode === 'live' && resolvedTossKey && typeof window !== 'undefined') {
+        await loadExternalScriptOnce('https://js.tosspayments.com/v2/standard', 'data-toss-sdk');
+        // oxlint-disable-next-line typescript/no-explicit-any
+        const TossPaymentsCtor = (window as any).TossPayments;
+        if (typeof TossPaymentsCtor === 'function') {
+          const tossPayments = TossPaymentsCtor(resolvedTossKey);
+          const payment = tossPayments.payment({
+            customerKey: `invtry_user_${user?.id || 'member'}`,
+          });
+          await payment.requestPayment({
+            method: 'CARD',
+            amount: { currency: 'KRW', value: amountKrw },
+            orderId,
+            orderName,
+            successUrl: `${window.location.origin}/app?billing=success`,
+            failUrl: `${window.location.origin}/app?billing=fail`,
+            customerEmail: user?.email || undefined,
+            customerName: user?.displayName || undefined,
+          });
+          return;
+        }
+      }
+
+      // Live PortOne v2 browser SDK flow when PortOne store ID is configured
+      let livePaymentKey = `toss_${orderId}`;
+      if (checkout?.mode === 'live' && resolvedPortoneStoreId && typeof window !== 'undefined') {
+        await loadExternalScriptOnce('https://cdn.portone.io/v2/browser-sdk.js', 'data-portone-sdk');
+        // oxlint-disable-next-line typescript/no-explicit-any
+        const PortOne = (window as any).PortOne;
+        if (PortOne && typeof PortOne.requestPayment === 'function') {
+          const payRes = await PortOne.requestPayment({
+            storeId: resolvedPortoneStoreId,
+            paymentId: orderId,
+            orderName,
+            totalAmount: amountKrw,
+            currency: 'CURRENCY_KRW',
+            payMethod: 'CARD',
+            customer: {
+              fullName: user?.displayName || undefined,
+              email: user?.email || undefined,
+            },
+          });
+          if (payRes?.code) {
+            throw new Error(
+              payRes?.message || tx(lang, '결제가 취소되었어요.', 'Checkout was cancelled.')
+            );
+          }
+          livePaymentKey = String(payRes?.paymentId || orderId);
+        }
       }
 
       const confirmRes = await apiFetch<{
@@ -153,7 +253,7 @@ export default function ProSubscriptionModal({
         method: 'POST',
         body: JSON.stringify({
           orderId,
-          paymentKey: `toss_${orderId}`,
+          paymentKey: livePaymentKey,
           provider: 'toss_portone',
         }),
       });
@@ -570,11 +670,29 @@ export default function ProSubscriptionModal({
             <span>
               {tx(
                 lang,
-                '토스페이먼츠 안전 결제 · 언제든 1탭 해지',
-                'Secured by Toss Payments · Cancel anytime in 1 tap'
+                '토스페이먼츠 안전 결제 · 포트원 지원 · 언제든 1탭 해지',
+                'Secured by Toss Payments / PortOne · Cancel anytime in 1 tap'
               )}
             </span>
           </div>
+          <p
+            className="pro-cta-footnote"
+            data-pro-legal-disclosure="true"
+            style={{
+              margin: '6px 0 0 0',
+              fontSize: 11,
+              lineHeight: 1.5,
+              opacity: 0.72,
+              textAlign: 'center',
+              wordBreak: 'keep-all',
+            }}
+          >
+            {tx(
+              lang,
+              '구독은 선택한 주기로 자동 갱신되며 다음 결제일 전 언제든 해지할 수 있어요. 결제 후 AI 횟수를 사용하지 않았다면 7일 이내 청약철회 및 전액 환불이 가능합니다.',
+              'Renews automatically each billing cycle and can be canceled anytime before renewal. Full refund within 7 days if no Pro AI credits were used.'
+            )}
+          </p>
         </div>
       </section>
     </div>

@@ -191,6 +191,19 @@ export async function deletePushSubscription(db, userId, endpoint) {
   return { ok: true, prefs: await getNotificationPrefs(db, uid) };
 }
 
+/**
+ * Removes an expired/revoked Web Push subscription endpoint (HTTP 404/410 from push service).
+ */
+export async function pruneExpiredPushSubscription(db, endpoint) {
+  await ensureLazy(db);
+  const cleanEndpoint = String(endpoint || '').trim();
+  if (!cleanEndpoint) return { ok: false, pruned: 0 };
+  const res = await db
+    .prepare('DELETE FROM push_subscriptions WHERE endpoint = ?')
+    .run(cleanEndpoint);
+  return { ok: true, pruned: Number(res?.changes || 0), endpoint: cleanEndpoint };
+}
+
 export async function listDispatchCandidates(db, { kind = 'daily_weather' } = {}) {
   await ensureLazy(db);
   const col = kind === 'sleeper_weekly' ? 'sleeper_weekly_enabled' : 'daily_weather_enabled';
@@ -213,24 +226,64 @@ export async function listDispatchCandidates(db, { kind = 'daily_weather' } = {}
     )
     .all();
 
-  return (rows || []).map((r) => ({
-    userId: Number(r.user_id),
-    displayName: r.display_name || '사용자',
-    defaultCloset: r.default_closet || 'sample',
-    hourKst: Number(r.daily_weather_hour_kst ?? 7),
-    endpoint: String(r.endpoint),
-    platform: String(r.platform || 'web'),
-    hasWebPushKeys: Boolean(r.p256dh && r.auth),
-  }));
+  const sleeperByCloset = new Map();
+  if (kind === 'sleeper_weekly' && Array.isArray(rows) && rows.length > 0) {
+    const cutoffIso = new Date(Date.now() - 30 * 24 * 60 * 60 * 1000).toISOString().slice(0, 10);
+    const uniqueClosets = [...new Set(rows.map((r) => String(r.default_closet || '')).filter(Boolean))];
+    for (const closetKey of uniqueClosets) {
+      try {
+        const sleeper = await db
+          .prepare(
+            `SELECT name
+             FROM garments
+             WHERE closet_owner = ?
+               AND COALESCE(status, 'active') = 'active'
+               AND (last_worn_date IS NULL OR last_worn_date = '' OR last_worn_date <= ?)
+             ORDER BY COALESCE(wear_count, 0) ASC, id ASC
+             LIMIT 1`
+          )
+          .get(closetKey, cutoffIso);
+        if (sleeper?.name) {
+          sleeperByCloset.set(closetKey, String(sleeper.name).trim());
+        }
+      } catch {
+        // Non-fatal if garments lookup fails
+      }
+    }
+  }
+
+  return (rows || []).map((r) => {
+    const defaultCloset = r.default_closet || 'sample';
+    return {
+      userId: Number(r.user_id),
+      displayName: r.display_name || '사용자',
+      defaultCloset,
+      hourKst: Number(r.daily_weather_hour_kst ?? 7),
+      endpoint: String(r.endpoint),
+      p256dh: r.p256dh ? String(r.p256dh) : null,
+      auth: r.auth ? String(r.auth) : null,
+      nativeToken: r.native_token ? String(r.native_token) : null,
+      platform: String(r.platform || 'web'),
+      hasWebPushKeys: Boolean(r.p256dh && r.auth),
+      sleeperGarmentName: sleeperByCloset.get(defaultCloset) || null,
+    };
+  });
 }
 
-export function buildReminderPayload({ kind = 'daily_weather', displayName = '', weatherText = '' } = {}) {
+export function buildReminderPayload({
+  kind = 'daily_weather',
+  displayName = '',
+  weatherText = '',
+  sleeperGarmentName = '',
+} = {}) {
   if (kind === 'sleeper_weekly') {
+    const cleanGarment = String(sleeperGarmentName || '').trim();
+    const prefix = displayName ? `${displayName}님, ` : '';
     return {
       title: '옷장에서 오래 쉬고 있는 옷을 꺼내 볼까요?',
-      body: displayName
-        ? `${displayName}님, 30일 이상 안 입은 옷으로 오늘 코디를 맞추거나 판매 키트를 만들어 보세요.`
-        : '30일 이상 안 입은 옷으로 오늘 코디를 맞추거나 판매 키트를 만들어 보세요.',
+      body: cleanGarment
+        ? `${prefix}30일 넘게 안 입은 '${cleanGarment}'으로 오늘 코디를 맞추거나 판매 키트를 만들어 보세요.`
+        : `${prefix}30일 이상 안 입은 옷으로 오늘 코디를 맞추거나 판매 키트를 만들어 보세요.`,
       url: '/app#stats',
       tag: 'ainventory-sleeper-weekly',
     };

@@ -4,7 +4,7 @@
 > 새로운 운영 시크릿이 추가되어 `main`에 반영될 때마다 GitHub Actions([`pending-secrets-notify.yml`](../.github/workflows/pending-secrets-notify.yml))가 미등록 항목을 모아 대표님 이메일(`raymond@ainvtry.com`)로 자동 발송합니다.
 
 - **최종 갱신일**: `2026-12-01`
-- **미등록(대기) 항목**: **14건** (P0: 4건 · P1: 6건 · P2: 4건)
+- **미등록(대기) 항목**: **15건** (P0: 4건 · P1: 6건 · P2: 5건)
 - **체크리스트 내 완료 항목**: 1건
 - **GitHub Secrets 설정 경로**: https://github.com/RaymandooMoon/Ainventory/settings/secrets/actions
 - **GCP Secret Manager 경로**: https://console.cloud.google.com/security/secret-manager?project=ainventory-514018
@@ -64,6 +64,7 @@ iOS TestFlight 자동 업로드, 해외 Stripe 결제, AI 쿼터 커스터마이
 | ⬜ 미등록 | `STRIPE_PUBLISHABLE_KEY / STRIPE_SECRET_KEY` | GCP Secret Manager (Cloud Run), Render Env | 해외 사용자 대상 달러 결제(Stripe)를 열 때 사용합니다. 국내 CBT·초기 런칭 단계에서는 토스/포트원만으로 충분합니다. | Stripe Dashboard -> Developers -> API keys에서 발급하세요. |
 | ⬜ 미등록 | `FREE_DAILY_VTON_LIMIT / PRO_MONTHLY_VTON_LIMIT / PRO_MONTHLY_VISION_LIMIT` | Cloud Run Env, Render Env | 기본 한도(Free VTON 일 3회·비전 일 15회 / Pro VTON 월 60회·비전 월 300회)를 운영 상황에 맞게 조정할 때만 설정합니다. | 숫자 값으로 직접 지정 (예: FREE_DAILY_VTON_LIMIT=3, PRO_MONTHLY_VTON_LIMIT=60) |
 | ⬜ 미등록 | `NEWSLETTER_WEBHOOK_URL / NEWSLETTER_WEBHOOK_SECRET / NEWSLETTER_SYNC_SECRET` | GCP Secret Manager (Cloud Run), Render Env | 공식 홈페이지 뉴스레터 구독자를 외부 CRM(Notion/Slack/Zapier 등)으로 자동 동기화할 때 설정합니다. | 연동할 외부 웹훅 URL과 서명 검증용 무작위 시크릿을 생성해 등록하세요. |
+| ⬜ 미등록 | `APPLE_TEAM_ID / ANDROID_SHA256_CERT_FINGERPRINT` | Cloudflare Workers Variable | https://ainvtry.com/.well-known/apple-app-site-association 및 assetlinks.json에 정식 앱 서명 ID를 주입해 iOS Universal Links와 Android App Links를 활성화합니다. | Apple Developer Membership Team ID(10자리)와 Google Play App Signing SHA-256 지문을 Cloudflare Workers 환경변수에 등록하세요. |
 
 ---
 

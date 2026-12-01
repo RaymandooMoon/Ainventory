@@ -20,6 +20,7 @@
       "/ir",
       "/ir/*",
       "/assets/*",
+      "/.well-known/*",
       "/sitemap.xml",
       "/sitemap_index.xml",
       "!/assets/brand/*",

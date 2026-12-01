@@ -191,10 +191,14 @@ import {
   getNotificationPrefs,
   getVapidConfig,
   listDispatchCandidates,
+  pruneExpiredPushSubscription,
   upsertNotificationPrefs,
   upsertPushSubscription,
 } from './pushNotificationService.js';
-import { ensureScaleGuardTables } from './rateLimitStore.js';
+import {
+  consumeDistributedRateLimit,
+  ensureScaleGuardTables,
+} from './rateLimitStore.js';
 
 await initDb();
 await ensureCbtGateTables(db);
@@ -309,6 +313,19 @@ function checkRateLimit(bucketKey, maxCount) {
   entry.count += 1;
   entry.lastAt = now;
   return { allowed: true, remaining: maxCount - entry.count, retryAfterSec: 0 };
+}
+
+async function checkDistributedRateLimit(bucketKey, maxCount, windowMs = WINDOW_MS) {
+  const useDistributed =
+    DB_DIALECT === 'postgres' || process.env.USE_DISTRIBUTED_RATE_LIMIT === '1';
+  if (useDistributed) {
+    try {
+      return await consumeDistributedRateLimit(db, bucketKey, { maxCount, windowMs });
+    } catch {
+      // Safe fallback to in-memory limiter if DB bucket query fails
+    }
+  }
+  return checkRateLimit(bucketKey, maxCount);
 }
 
 function peekRateLimitBlocked(bucketKey, maxCount) {
@@ -2024,7 +2041,10 @@ export function createApiRouter(options = {}) {
       return res.status(400).json({ error: '유효한 이메일 주소를 입력해 주세요.' });
     }
 
-    const ipRate = checkRateLimit(`preotpip:${req.ip || 'local'}`, MAX_DISPATCH_PER_WINDOW * 3);
+    const ipRate = await checkDistributedRateLimit(
+      `preotpip:${req.ip || 'local'}`,
+      MAX_DISPATCH_PER_WINDOW * 3
+    );
     if (!ipRate.allowed) {
       return res.status(429).json({
         error: `인증 요청이 너무 많습니다. ${ipRate.retryAfterSec}초 후 다시 시도해 주세요.`,
@@ -2053,7 +2073,7 @@ export function createApiRouter(options = {}) {
       }
     }
 
-    const rate = checkRateLimit(`preotp:${cleanEmail}`, MAX_DISPATCH_PER_WINDOW);
+    const rate = await checkDistributedRateLimit(`preotp:${cleanEmail}`, MAX_DISPATCH_PER_WINDOW);
     if (!rate.allowed) {
       return res.status(429).json({
         error: `인증 메일 발송 한도(10분당 ${MAX_DISPATCH_PER_WINDOW}회)를 초과했습니다. ${rate.retryAfterSec}초 후 다시 시도해 주세요.`,
@@ -4196,6 +4216,16 @@ export function createApiRouter(options = {}) {
       vapidConfigured: vapid.configured,
       candidates,
     });
+  });
+
+  // Wave 5: Prune expired/revoked push subscriptions (HTTP 404/410 from Web Push service)
+  router.delete('/admin/notifications/subscriptions', requireAdminOrBatchToken, async (req, res) => {
+    const endpoint = String(req.body?.endpoint || req.query?.endpoint || '').trim();
+    if (!endpoint) {
+      return res.status(400).json({ ok: false, error: 'endpoint is required' });
+    }
+    const outcome = await pruneExpiredPushSubscription(db, endpoint);
+    return res.json(outcome);
   });
 
   // Protected or Guest Sample Demo routes below

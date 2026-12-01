@@ -1,3 +1,4 @@
+import crypto from 'node:crypto';
 import express from 'express';
 import db from './db.js';
 import {
@@ -25,6 +26,11 @@ import {
   getVtonJobById,
   subscribeVtonJobUpdates,
 } from './vtonJobService.js';
+import {
+  acquireDistributedLock,
+  consumeDistributedRateLimit,
+  releaseDistributedLock,
+} from './rateLimitStore.js';
 import { normalizeTopTuckMode } from '../src/shared/topTuckMode.js';
 
 const RATE_WINDOW_MS = 10 * 60 * 1000; // 10 minutes
@@ -281,8 +287,24 @@ export function createVtonRouter(options = {}) {
     return res.status(200).json(getVtonServiceStatus());
   });
 
-  function prepareVtonSynthesisParams(req, res, next) {
-    const ipRate = checkIpRateLimit(
+  async function checkVtonRateLimit(bucketKey, maxCount) {
+    const useDistributed =
+      targetDb?.dialect === 'postgres' || process.env.USE_DISTRIBUTED_RATE_LIMIT === '1';
+    if (useDistributed) {
+      try {
+        return await consumeDistributedRateLimit(targetDb, bucketKey, {
+          maxCount,
+          windowMs: RATE_WINDOW_MS,
+        });
+      } catch {
+        // Safe in-memory fallback if DB bucket query fails transiently
+      }
+    }
+    return checkIpRateLimit(bucketKey, maxCount);
+  }
+
+  async function prepareVtonSynthesisParams(req, res, next) {
+    const ipRate = await checkVtonRateLimit(
       `vton:synth:${resolveClientIp(req)}`,
       MAX_SYNTHESES_PER_WINDOW
     );
@@ -603,7 +625,7 @@ export function createVtonRouter(options = {}) {
     }
   );
 
-  // Wave 3: Asynchronous VTON Job Queue (202 Accepted + Auto Quota Refund on Failure)
+  // Wave 3 + Wave 5: Asynchronous VTON Job Queue (202 Accepted + Distributed Duplicate Lock + Auto Quota Refund)
   router.post(
     '/jobs',
     requireVtonSessionOrSample,
@@ -612,17 +634,48 @@ export function createVtonRouter(options = {}) {
     prepareVtonSynthesisParams,
     enforceVtonDailyQuota,
     async (req, res, next) => {
+      const userId = req.vtonAuth?.userRow?.id ?? null;
+      const synthParams = req.vtonSynthesisParams;
+      const lockOwner = `vton-job-${crypto.randomBytes(6).toString('hex')}`;
+      const slotSignature = Object.keys(synthParams?.slots || {})
+        .sort()
+        .map((k) => `${k}:${synthParams.slots[k]?.id ?? synthParams.slots[k]?.name ?? ''}`)
+        .join('|');
+      const lockHash = crypto
+        .createHash('sha1')
+        .update(`${userId ?? 'guest'}|${synthParams?.viewAngleDeg ?? 0}|${synthParams?.turnaroundSheet ? 'sheet' : 'single'}|${slotSignature}`)
+        .digest('hex')
+        .slice(0, 20);
+      const lockKey = `vton:joblock:${userId ?? 'guest'}:${lockHash}`;
+
+      let lockAcquired = false;
       try {
-        const synthParams = req.vtonSynthesisParams;
+        const lockResult = await acquireDistributedLock(targetDb, lockKey, {
+          ownerId: lockOwner,
+          ttlMs: 90_000,
+        });
+        if (!lockResult?.acquired) {
+          return res.status(409).json({
+            ok: false,
+            code: 'VTON_JOB_ALREADY_RUNNING',
+            error: '같은 코디를 이미 생성하고 있어요. 잠시만 기다려 주세요.',
+          });
+        }
+        lockAcquired = true;
+
         const job = await enqueueVtonJob(targetDb, {
-          userId: req.vtonAuth?.userRow?.id ?? null,
+          userId,
           params: synthParams,
           quotaUnits: Number(req.vtonQuotaUnitsConsumed || 0),
           executor: async (reportProgress) => {
-            await reportProgress(60, 'AI 피팅 모델이 착장을 렌더링하고 있어요');
-            const synthesized = await synthesizeLook(synthParams);
-            await reportProgress(92, '배경과 조명을 자연스럽게 마무리하고 있어요');
-            return synthesized;
+            try {
+              await reportProgress(60, 'AI 피팅 모델이 착장을 렌더링하고 있어요');
+              const synthesized = await synthesizeLook(synthParams);
+              await reportProgress(92, '배경과 조명을 자연스럽게 마무리하고 있어요');
+              return synthesized;
+            } finally {
+              await releaseDistributedLock(targetDb, lockKey, lockOwner).catch(() => {});
+            }
           },
         });
         res.setHeader('Cache-Control', 'private, no-store');
@@ -632,6 +685,9 @@ export function createVtonRouter(options = {}) {
           quota: req.vtonQuota || null,
         });
       } catch (err) {
+        if (lockAcquired) {
+          await releaseDistributedLock(targetDb, lockKey, lockOwner).catch(() => {});
+        }
         return next(err);
       }
     }

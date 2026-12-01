@@ -1,0 +1,31 @@
+{
+  "applinks": {
+    "apps": [],
+    "details": [
+      {
+        "appIDs": [
+          "APPLE_TEAM_ID_PLACEHOLDER.com.ainventory.app"
+        ],
+        "components": [
+          {
+            "/": "/app",
+            "comment": "Open Ainventory web app entry in native iOS app"
+          },
+          {
+            "/": "/app/*",
+            "comment": "Open OAuth callback, shared closet invite, and tab deep links"
+          },
+          {
+            "/": "/invite/*",
+            "comment": "Open shared closet invitation links directly in native iOS app"
+          }
+        ]
+      }
+    ]
+  },
+  "webcredentials": {
+    "apps": [
+      "APPLE_TEAM_ID_PLACEHOLDER.com.ainventory.app"
+    ]
+  }
+}

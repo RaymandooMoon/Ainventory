@@ -7696,11 +7696,8 @@ export async function synthesizeProgressiveMultiAngleVton(
         : effectiveProfile.dominantHand;
 
     try {
-      const json = await apiFetch<VtonServerResponse>('/vton/synthesize', {
-        method: 'POST',
-        headers: reqHeaders,
-        signal: angleController.signal,
-        body: JSON.stringify({
+      const json = await requestVtonViaAsyncQueue(
+        {
           mode,
           styleMode,
           viewAngleDeg: targetAngle,
@@ -7708,7 +7705,7 @@ export async function synthesizeProgressiveMultiAngleVton(
           ...(singleOpts?.skipVisionQc ? { skipVisionQc: true } : {}),
           weather: serializedWeatherPayload,
           saggingFit: Boolean(request.saggingFit),
-                topTuckMode: normalizeTopTuckMode(request.topTuckMode),
+          topTuckMode: normalizeTopTuckMode(request.topTuckMode),
           profileKey: serverProfileConfig.profileKey,
           handedness: activeAngleHandedness,
           avatarSpec: effectiveProfile.avatarSpec,
@@ -7730,10 +7727,10 @@ export async function synthesizeProgressiveMultiAngleVton(
             heightCm: effectiveProfile.heightCm,
             weightKg: effectiveProfile.weightKg,
             bodyShape: effectiveProfile.bodyShape,
-                  ...(effectiveProfile.bodyFatPct !== null && effectiveProfile.bodyFatPct !== undefined
-                    ? { bodyFatPct: effectiveProfile.bodyFatPct }
-                    : {}),
-                  ...(effectiveProfile.inbodyType ? { inbodyType: effectiveProfile.inbodyType } : {}),
+            ...(effectiveProfile.bodyFatPct !== null && effectiveProfile.bodyFatPct !== undefined
+              ? { bodyFatPct: effectiveProfile.bodyFatPct }
+              : {}),
+            ...(effectiveProfile.inbodyType ? { inbodyType: effectiveProfile.inbodyType } : {}),
             shoulderScale: effectiveProfile.shoulderScale,
             waistScale: effectiveProfile.waistScale,
             hipScale: effectiveProfile.hipScale,
@@ -7749,8 +7746,13 @@ export async function synthesizeProgressiveMultiAngleVton(
           },
           slots: serializedSlots,
           forceRefresh: Boolean(request.forceRefresh),
-        }),
-      });
+        },
+        {
+          headers: reqHeaders,
+          signal: angleController.signal,
+          preferAsync: targetAngle === 0,
+        }
+      );
       const resolvedBagHand: 'right' | 'left' | null =
         json?.effectiveBagHandedness === 'left' || json?.effectiveBagHandedness === 'right'
           ? json.effectiveBagHandedness
@@ -8685,6 +8687,112 @@ export async function pollVtonJobStatus(
   }
   throw new Error('VTON job polling timed out');
 }
+
+/**
+ * Wave 5: Submits a VTON synthesis request through the resilient async job queue
+ * (`POST /api/vton/jobs` -> poll until completed/failed) so mobile backgrounding
+ * never drops results or loses AI quota. Automatically falls back to synchronous
+ * `POST /api/vton/synthesize` if the async endpoint is unavailable (e.g. 404/405).
+ */
+export async function requestVtonViaAsyncQueue(
+  // oxlint-disable-next-line typescript/no-explicit-any
+  payload: Record<string, any>,
+  {
+    headers,
+    signal,
+    onProgress,
+    preferAsync = true,
+  }: {
+    headers?: Record<string, string>;
+    signal?: AbortSignal;
+    onProgress?: (job: AsyncVtonJobSnapshot) => void;
+    preferAsync?: boolean;
+  } = {}
+): Promise<VtonServerResponse> {
+  const isSampleHeader =
+    String(headers?.['X-Demo-Mode'] || headers?.['x-demo-mode'] || '').toLowerCase() === 'sample';
+  const forceSync =
+    typeof window !== 'undefined' &&
+    Boolean((window as Window & { __ainventoryForceSyncVton?: boolean }).__ainventoryForceSyncVton);
+
+  if (preferAsync && !isSampleHeader && !forceSync) {
+    try {
+      const created = await apiFetch<{ ok?: boolean; job?: AsyncVtonJobSnapshot }>('/vton/jobs', {
+        method: 'POST',
+        headers,
+        signal,
+        body: JSON.stringify(payload),
+      });
+      const job = created?.job || null;
+      if (job?.id) {
+        if (typeof window !== 'undefined') {
+          try {
+            window.sessionStorage.setItem(
+              ACTIVE_VTON_JOB_SESSION_KEY,
+              JSON.stringify({ jobId: job.id, startedAt: Date.now() })
+            );
+          } catch {
+            // ignore storage errors
+          }
+        }
+        onProgress?.(job);
+        const finalJob =
+          job.status === 'completed' || job.status === 'failed'
+            ? job
+            : await pollVtonJobStatus(job.id, { onProgress, signal });
+
+        if (finalJob.status === 'completed' && finalJob.result) {
+          return finalJob.result as VtonServerResponse;
+        }
+        if (finalJob.status === 'failed') {
+          const refundedMsg = finalJob.quotaRefunded
+            ? '생성에 실패해 AI 횟수를 자동 환불했어요'
+            : finalJob.errorMessage || '가상 피팅 생성에 실패했어요';
+          const err = new Error(refundedMsg) as Error & { quotaRefunded?: boolean };
+          err.quotaRefunded = Boolean(finalJob.quotaRefunded);
+          throw err;
+        }
+      }
+    } catch (err) {
+      const status = Number((err as { status?: number })?.status || 0);
+      // Graceful fallback only when async route is absent (404/405); rethrow real quota/conflict/auth errors
+      if (status !== 404 && status !== 405) {
+        throw err;
+      }
+    }
+  }
+
+  return apiFetch<VtonServerResponse>('/vton/synthesize', {
+    method: 'POST',
+    headers,
+    signal,
+    body: JSON.stringify(payload),
+  });
+}
+
+/**
+ * Wave 5: Checks sessionStorage on Studio mount for an interrupted in-flight VTON job
+ * (e.g. mobile Safari/Capacitor reload) and polls it cleanly to completion/refund.
+ */
+export async function resumeActiveVtonJobIfAny(options?: {
+  onProgress?: (job: AsyncVtonJobSnapshot) => void;
+  signal?: AbortSignal;
+}): Promise<AsyncVtonJobSnapshot | null> {
+  const active = getActiveVtonJobFromSession();
+  if (!active?.jobId) return null;
+  try {
+    return await pollVtonJobStatus(active.jobId, {
+      onProgress: options?.onProgress,
+      signal: options?.signal,
+      intervalMs: 1400,
+      maxWaitMs: 60_000,
+    });
+  } catch {
+    clearActiveVtonJobSession();
+    return null;
+  }
+}
+
 
 
 

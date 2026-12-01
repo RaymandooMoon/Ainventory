@@ -1881,6 +1881,74 @@ export function createWorkerHandler(fetchImpl = fetch) {
         return proxyUploadsRequest(request, env, fetchImpl);
       }
 
+      if (url.pathname === '/.well-known/apple-app-site-association') {
+        const teamId = String(env?.APPLE_TEAM_ID || 'APPLE_TEAM_ID_PLACEHOLDER').trim();
+        const appId = `${teamId}.com.ainventory.app`;
+        return new Response(
+          JSON.stringify(
+            {
+              applinks: {
+                apps: [],
+                details: [
+                  {
+                    appIDs: [appId],
+                    components: [
+                      { '/': '/app', comment: 'Open Ainventory app entry' },
+                      { '/': '/app/*', comment: 'Open OAuth callback and app deep links' },
+                      { '/': '/invite/*', comment: 'Open shared closet invite links' },
+                    ],
+                  },
+                ],
+              },
+              webcredentials: { apps: [appId] },
+            },
+            null,
+            2
+          ),
+          {
+            status: 200,
+            headers: {
+              'Content-Type': 'application/json; charset=utf-8',
+              'Cache-Control': 'public, max-age=3600',
+              'X-Content-Type-Options': 'nosniff',
+            },
+          }
+        );
+      }
+
+      if (url.pathname === '/.well-known/assetlinks.json') {
+        const rawFingerprints = String(
+          env?.ANDROID_SHA256_CERT_FINGERPRINT || 'ANDROID_SHA256_CERT_FINGERPRINT_PLACEHOLDER'
+        )
+          .split(',')
+          .map((s) => s.trim())
+          .filter(Boolean);
+        return new Response(
+          JSON.stringify(
+            [
+              {
+                relation: ['delegate_permission/common.handle_all_urls'],
+                target: {
+                  namespace: 'android_app',
+                  package_name: 'com.ainventory.app',
+                  sha256_cert_fingerprints: rawFingerprints,
+                },
+              },
+            ],
+            null,
+            2
+          ),
+          {
+            status: 200,
+            headers: {
+              'Content-Type': 'application/json; charset=utf-8',
+              'Cache-Control': 'public, max-age=3600',
+              'X-Content-Type-Options': 'nosniff',
+            },
+          }
+        );
+      }
+
       if (isInvestorDeckPath(url.pathname)) {
         return handleProtectedIrRoute(request, url, env, { sha256Hex, verifyEdgeToken }, ctx);
       }

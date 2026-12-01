@@ -65,7 +65,8 @@
     "react-dom": "^19.3.1",
     "sql.js": "^1.15.2",
     "tailwindcss": "^4.3.5",
-    "three": "^0.187.0"
+    "three": "^0.187.0",
+    "web-push": "^4.0.0"
   },
   "devDependencies": {
     "@capacitor/cli": "^8.6.0",

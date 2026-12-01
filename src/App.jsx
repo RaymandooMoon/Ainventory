@@ -623,6 +623,117 @@ export default function App() {
     };
   }, [authReady, user?.id]);
 
+  // Wave 5: Complete Toss Payments live redirect checkout (?billing=success&paymentKey=...&orderId=...)
+  useEffect(() => {
+    if (!authReady || !user?.id || user?.isSampleDemo || typeof window === 'undefined') {
+      return undefined;
+    }
+    const params = new URLSearchParams(window.location.search);
+    const billingResult = params.get('billing');
+    if (billingResult !== 'success' && billingResult !== 'fail') return undefined;
+
+    let cancelled = false;
+    const stripBillingParams = () => {
+      params.delete('billing');
+      params.delete('paymentKey');
+      params.delete('orderId');
+      params.delete('amount');
+      params.delete('code');
+      params.delete('message');
+      const nextSearch = params.toString();
+      const nextUrl = `${window.location.pathname}${nextSearch ? `?${nextSearch}` : ''}${window.location.hash || ''}`;
+      window.history.replaceState(window.history.state, '', nextUrl);
+    };
+
+    if (billingResult === 'fail') {
+      const failMsg =
+        params.get('message') ||
+        tx(lang, '결제가 취소되었거나 완료되지 않았어요.', 'Payment was cancelled or incomplete.');
+      stripBillingParams();
+      emitStatusCapsule(failMsg);
+      return undefined;
+    }
+
+    const paymentKey = String(params.get('paymentKey') || '').trim();
+    const orderId = String(params.get('orderId') || '').trim();
+    stripBillingParams();
+    if (!paymentKey || !orderId) return undefined;
+
+    apiFetch('/billing/confirm', {
+      method: 'POST',
+      body: JSON.stringify({ orderId, paymentKey, provider: 'toss_portone' }),
+    })
+      .then((res) => {
+        if (cancelled) return;
+        if (res?.user) {
+          setUser((prev) => ({ ...(prev || {}), ...res.user }));
+        }
+        triggerHaptic('success');
+        emitStatusCapsule(
+          tx(lang, 'iNVTRY Pro 결제가 완료되었어요', 'iNVTRY Pro subscription is now active')
+        );
+      })
+      .catch((err) => {
+        if (cancelled) return;
+        triggerHaptic('warning');
+        emitStatusCapsule(
+          localizeApiMessage(err?.message, lang) ||
+            tx(lang, '결제 승인 확인에 실패했어요.', 'Could not confirm payment.')
+        );
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [authReady, user?.id, user?.isSampleDemo, lang]);
+
+  // Wave 5: Lazy-resume any interrupted in-flight async VTON job across reloads/tab switches
+  useEffect(() => {
+    if (!authReady || !user?.id || user?.isSampleDemo || typeof window === 'undefined') {
+      return undefined;
+    }
+    let hasPendingJob = false;
+    try {
+      hasPendingJob = Boolean(window.sessionStorage.getItem('ainventory_active_vton_job_v1'));
+    } catch {
+      hasPendingJob = false;
+    }
+    if (!hasPendingJob) return undefined;
+
+    const controller = new AbortController();
+    emitStatusCapsule(
+      tx(lang, '진행 중이던 AI 피팅 결과를 확인하고 있어요', 'Checking your in-progress AI try-on')
+    );
+    import('./services/vton2DService.ts')
+      .then((mod) => mod.resumeActiveVtonJobIfAny({ signal: controller.signal }))
+      .then((finalJob) => {
+        if (controller.signal.aborted || !finalJob) return;
+        if (finalJob.status === 'completed') {
+          triggerHaptic('success');
+          emitStatusCapsule(
+            tx(lang, '이전 AI 피팅이 완료되었어요', 'Your previous AI try-on is ready')
+          );
+          setRefreshKey((k) => k + 1);
+        } else if (finalJob.status === 'failed') {
+          triggerHaptic('warning');
+          emitStatusCapsule(
+            finalJob.quotaRefunded
+              ? tx(
+                  lang,
+                  '피팅 생성에 실패해 AI 횟수를 자동 환불했어요',
+                  'Try-on failed — AI credit automatically refunded'
+                )
+              : tx(lang, '피팅 생성을 완료하지 못했어요', 'Could not finish the AI try-on')
+          );
+        }
+      })
+      .catch(() => {});
+
+    return () => {
+      controller.abort();
+    };
+  }, [authReady, user?.id, user?.isSampleDemo, lang]);
+
   // Hydrate shared closets + private wishlist overview for authenticated members
   const isAuthenticatedMember = Boolean(
     user && Number(user.id) > 0 && !user.isSampleDemo && !isSiteDemoUser(user)
