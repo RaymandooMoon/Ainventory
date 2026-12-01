@@ -445,30 +445,59 @@ export async function sendPendingSecretsEmail(options = {}) {
     };
   }
 
-  const res = await fetchImpl(RESEND_API_URL, {
-    method: 'POST',
-    headers: {
-      Authorization: `Bearer ${resendApiKey}`,
-      'Content-Type': 'application/json',
-    },
-    body: JSON.stringify({
-      from: fromEmail,
-      to: recipients,
-      subject: rendered.subject,
-      text: rendered.text,
-      html: rendered.html,
-    }),
-    signal: AbortSignal.timeout(12_000),
-  });
+  const sendWithFrom = async (sender) => {
+    const res = await fetchImpl(RESEND_API_URL, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${resendApiKey}`,
+        'Content-Type': 'application/json',
+        'User-Agent': 'ainventory-ops/1.0',
+      },
+      body: JSON.stringify({
+        from: sender,
+        to: recipients,
+        subject: rendered.subject,
+        text: rendered.text,
+        html: rendered.html,
+      }),
+      signal: AbortSignal.timeout(12_000),
+    });
+    if (res.ok) return { ok: true, status: res.status, message: '' };
+    let detail = '';
+    try {
+      const errBody = await res.json();
+      detail = String(errBody?.message || errBody?.name || '').slice(0, 240);
+    } catch {
+      detail = '';
+    }
+    return { ok: false, status: res.status, message: detail };
+  };
 
-  if (!res.ok) {
-    throw new Error(`Resend API delivery failed with HTTP ${res.status}`);
+  let delivery = await sendWithFrom(fromEmail);
+  let usedFrom = fromEmail;
+
+  // Automatic fallback to Resend's built-in onboarding sender if custom domain isn't verified yet
+  if (
+    !delivery.ok &&
+    delivery.status === 403 &&
+    !fromEmail.toLowerCase().includes('onboarding@resend.dev') &&
+    /domain|verify|verified/i.test(delivery.message)
+  ) {
+    usedFrom = 'iNVTRY Ops <onboarding@resend.dev>';
+    delivery = await sendWithFrom(usedFrom);
+  }
+
+  if (!delivery.ok) {
+    throw new Error(
+      `Resend API delivery failed with HTTP ${delivery.status}${delivery.message ? `: ${delivery.message}` : ''}`
+    );
   }
 
   return {
     sent: true,
     dryRun: false,
     skipped: false,
+    usedFrom,
     pendingCount: rendered.pendingCount,
     newlyAddedCount: rendered.newlyAddedCount,
     subject: rendered.subject,
