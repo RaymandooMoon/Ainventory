@@ -1,0 +1,151 @@
+name: Critical Incident Immediate Email Alert
+
+on:
+  workflow_run:
+    workflows:
+      - 'Deploy Ainventory API to GCP Cloud Run (Seoul)'
+      - 'Deploy Ainventory to GitHub Pages'
+      - 'CI Verify & Firebase Test Lab Robo'
+      - 'Pending Production Secrets Checklist Emailer'
+    branches:
+      - main
+    types:
+      - completed
+  issues:
+    types:
+      - opened
+      - labeled
+  schedule:
+    # Live production health watchdog every 15 minutes (auto-deduplicated via prod-incident issue)
+    - cron: '*/15 * * * *'
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: '실행 모드 (watchdog = 실시간 헬스 감시, critical-alert = 긴급 알림 테스트)'
+        required: false
+        default: 'watchdog'
+        type: choice
+        options:
+          - watchdog
+          - critical-alert
+      dry_run:
+        description: '드라이런 모드 (이메일 미발송)'
+        required: false
+        default: true
+        type: boolean
+
+permissions:
+  contents: read
+  actions: read
+  issues: write
+
+concurrency:
+  group: critical-incident-${{ github.event_name }}-${{ github.event.workflow_run.id || github.event.issue.number || 'watchdog' }}
+  cancel-in-progress: false
+
+jobs:
+  workflow-failure-alert:
+    name: Immediate Alert on Main Deploy / CI Failure
+    if: github.event_name == 'workflow_run' && (github.event.workflow_run.conclusion == 'failure' || github.event.workflow_run.conclusion == 'timed_out')
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Send immediate workflow failure alert email
+        env:
+          RESEND_API_KEY: ${{ secrets.RESEND_API_KEY }}
+          RESEND_FROM_EMAIL: ${{ secrets.RESEND_FROM_EMAIL || vars.RESEND_FROM_EMAIL }}
+          CBT_FOUNDER_EMAIL: ${{ secrets.CBT_FOUNDER_EMAIL || vars.CBT_FOUNDER_EMAIL || secrets.NOTIFY_TO_EMAIL || vars.NOTIFY_TO_EMAIL }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          WORKFLOW_NAME: ${{ github.event.workflow_run.name }}
+          RUN_ID: ${{ github.event.workflow_run.id }}
+          HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
+          RUN_URL: ${{ github.event.workflow_run.html_url }}
+        run: |
+          node scripts/send-founder-briefing-email.mjs \
+            --mode critical-alert \
+            --alert-kind workflow_failure \
+            --workflow-name "${WORKFLOW_NAME}" \
+            --run-id "${RUN_ID}" \
+            --head-sha "${HEAD_SHA}" \
+            --action-url "${RUN_URL}"
+
+  critical-issue-alert:
+    name: Immediate Alert on Critical / Security Issue
+    if: >-
+      github.event_name == 'issues' && (
+        contains(github.event.issue.labels.*.name, 'critical') ||
+        contains(github.event.issue.labels.*.name, 'sev-0') ||
+        contains(github.event.issue.labels.*.name, 'security') ||
+        contains(github.event.issue.labels.*.name, 'p0-bug') ||
+        contains(github.event.issue.labels.*.name, 'outage')
+      )
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Send immediate critical issue alert email
+        env:
+          RESEND_API_KEY: ${{ secrets.RESEND_API_KEY }}
+          RESEND_FROM_EMAIL: ${{ secrets.RESEND_FROM_EMAIL || vars.RESEND_FROM_EMAIL }}
+          CBT_FOUNDER_EMAIL: ${{ secrets.CBT_FOUNDER_EMAIL || vars.CBT_FOUNDER_EMAIL || secrets.NOTIFY_TO_EMAIL || vars.NOTIFY_TO_EMAIL }}
+          ISSUE_NUMBER: ${{ github.event.issue.number }}
+          ISSUE_TITLE: ${{ github.event.issue.title }}
+          ISSUE_URL: ${{ github.event.issue.html_url }}
+          ISSUE_LABEL: ${{ github.event.label.name || 'critical' }}
+        run: |
+          node scripts/send-founder-briefing-email.mjs \
+            --mode critical-alert \
+            --alert-kind critical_issue \
+            --issue-number "${ISSUE_NUMBER}" \
+            --issue-label "${ISSUE_LABEL}" \
+            --title "${ISSUE_TITLE}" \
+            --action-url "${ISSUE_URL}"
+
+  production-health-watchdog:
+    name: Live Production Health Watchdog (15-min)
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Run live health watchdog or manual critical alert test
+        env:
+          RESEND_API_KEY: ${{ secrets.RESEND_API_KEY }}
+          RESEND_FROM_EMAIL: ${{ secrets.RESEND_FROM_EMAIL || vars.RESEND_FROM_EMAIL }}
+          CBT_FOUNDER_EMAIL: ${{ secrets.CBT_FOUNDER_EMAIL || vars.CBT_FOUNDER_EMAIL || secrets.NOTIFY_TO_EMAIL || vars.NOTIFY_TO_EMAIL }}
+          CBT_API_BASE_URL: ${{ secrets.CBT_API_BASE_URL || vars.CBT_API_BASE_URL || 'https://ainvtry.com' }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          DISPATCH_MODE: ${{ inputs.mode || 'watchdog' }}
+          DRY_RUN: ${{ inputs.dry_run || false }}
+        run: |
+          if [ "${DISPATCH_MODE}" = "critical-alert" ]; then
+            ARGS=(--mode critical-alert --alert-kind outage --title "긴급 알림 수동 테스트" --summary "대표님 긴급 알림 수신 테스트입니다.")
+          else
+            ARGS=(--mode watchdog)
+          fi
+          if [ "${DRY_RUN}" = "true" ]; then
+            ARGS+=(--dry-run)
+          fi
+          node scripts/send-founder-briefing-email.mjs "${ARGS[@]}"
