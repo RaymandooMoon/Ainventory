@@ -98,6 +98,7 @@ import LoginPortalParticleWave from './components/auth/LoginPortalParticleWave.t
 import OnboardingResumeBanner from './components/onboarding/OnboardingResumeBanner.tsx';
 import DeviceFacePrivacyBanner from './components/common/DeviceFacePrivacyBanner.tsx';
 import PremiumCbtUpgradeModal from './components/common/PremiumCbtUpgradeModal.tsx';
+import ProSubscriptionModal from './components/ProSubscriptionModal.tsx';
 import { CBT_FREE_UPGRADE_COPY, hasPremiumFeatureAccess } from './shared/premiumFeatures.js';
 import {
   clearOnboardingStarterCapsule,
@@ -318,6 +319,7 @@ export default function App() {
   const [sampleImportOpen, setSampleImportOpen] = useState(false);
   const [permissionDeniedDetail, setPermissionDeniedDetail] = useState(null);
   const [premiumPrompt, setPremiumPrompt] = useState(null);
+  const [proSubscriptionModalOpen, setProSubscriptionModalOpen] = useState(false);
   const [upgradingPremium, setUpgradingPremium] = useState(false);
   const [premiumUpgradeError, setPremiumUpgradeError] = useState(null);
 
@@ -2307,6 +2309,7 @@ export default function App() {
             onOpenAdminPage={handleOpenAdminPage}
             onOpenMegascansLab={canOpenMegascansLab ? handleOpenMegascansLab : undefined}
             onRequestPremiumFeature={handleRequestPremiumFeature}
+            onOpenProSubscription={() => setProSubscriptionModalOpen(true)}
             onLogout={handleLogout}
             onAccountDeleted={handleAccountDeleted}
           />
@@ -2350,6 +2353,16 @@ export default function App() {
         errorMessage={premiumUpgradeError}
         onConfirmUpgrade={handleConfirmCbtPremiumUpgrade}
         onClose={handleClosePremiumPrompt}
+      />
+
+      <ProSubscriptionModal
+        open={proSubscriptionModalOpen}
+        onClose={() => setProSubscriptionModalOpen(false)}
+        user={user}
+        lang={lang}
+        theme={resolvedTheme}
+        onUserUpdated={(updated) => setUser((prev) => ({ ...(prev || {}), ...updated }))}
+        showToast={showToast}
       />
         </div>
       )}

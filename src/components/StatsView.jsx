@@ -1,10 +1,21 @@
 import { useEffect, useMemo, useState } from 'react';
-import { ChevronRight, Moon, Palette, ShieldCheck, SlidersHorizontal, Sparkles, Sun } from 'lucide-react';
-import { normalizeWardrobeCategoryKey } from '../contracts/carbonDesignContract.ts';
+import {
+  Check,
+  ChevronRight,
+  Moon,
+  Palette,
+  Plus,
+  ShieldCheck,
+  SlidersHorizontal,
+  Sparkles,
+  Sun,
+} from 'lucide-react';
 import { translateSubTypeLabel } from '../services/skinToneAnalyzer.ts';
+import { analyzeWardrobeGaps } from '../services/wardrobeGapEngine.ts';
 import { apiFetch, formatKRW } from '../utils/api.ts';
 import { guardUserPermission } from '../utils/accessControl.ts';
 import { tx } from '../utils/i18n.ts';
+import { trackProductEvent } from '../utils/productTelemetry.ts';
 import AppHeaderBrand from './common/AppHeaderBrand.tsx';
 import { TopRightUtilityActions } from './common/AppUI.jsx';
 import {
@@ -52,6 +63,9 @@ export default function StatsView({
   const [wearLogCount, setWearLogCount] = useState(0);
   const [analytics, setAnalytics] = useState(null);
   const [resaleGarment, setResaleGarment] = useState(null);
+  const [gapPanelOpen, setGapPanelOpen] = useState(true);
+  const [savedGapKeys, setSavedGapKeys] = useState({});
+  const [savingGapKey, setSavingGapKey] = useState(null);
 
   const closetOwner = activeCloset || garments[0]?.closet_owner || 'sample';
 
@@ -94,27 +108,65 @@ export default function StatsView({
   const ringCircumference = 2 * Math.PI * ringRadius;
   const ringDashOffset = ringCircumference * (1 - Math.max(0, Math.min(1, utilizationPct / 100)));
 
+  const gapRecommendations = useMemo(() => analyzeWardrobeGaps(garments, 3), [garments]);
+
   const gapHintText = useMemo(() => {
-    const counts = { top: 0, bottom: 0, outer: 0, shoes: 0, accessory: 0 };
-    for (const g of garments) {
-      const k = normalizeWardrobeCategoryKey(g.category);
-      if (Object.hasOwn(counts, k)) counts[k] += 1;
-    }
-    if (counts.shoes === 0) {
-      return tx(lang, '뉴트럴 로퍼나 스니커즈를 더하면 코디 조합이 크게 늘어나요', 'Add neutral loafers or sneakers to unlock more outfits');
-    }
-    if (counts.outer === 0) {
-      return tx(lang, '간절기 아우터 1벌을 더하면 계절별 활용도가 높아져요', 'Adding 1 transitional jacket boosts seasonal outfits');
-    }
-    if (counts.bottom < 2) {
-      return tx(lang, '베이직 하의 1벌을 보강하면 상의 매칭 폭이 넓어져요', 'Add 1 versatile bottom to multiply top pairings');
+    const topGap = gapRecommendations[0];
+    if (topGap) {
+      return tx(
+        lang,
+        `${topGap.titleKo} 1벌이면 새 코디 +${topGap.unlockOutfitsCount}개가 열려요`,
+        `1 ${topGap.titleEn} unlocks +${topGap.unlockOutfitsCount} new outfits`
+      );
     }
     return tx(
       lang,
       `현재 보유 ${garments.length}벌 기준 · 잠자는 옷부터 오늘 코디에 연결해 보세요`,
       `Based on ${garments.length} items · Start styling your unworn pieces today`
     );
-  }, [garments, lang]);
+  }, [gapRecommendations, garments.length, lang]);
+
+  const handleSaveGapToWishlist = async (rec) => {
+    if (savingGapKey || savedGapKeys[rec.key]) return;
+    trackProductEvent('gap_rec_clicked', {
+      gapKey: rec.key,
+      category: rec.category,
+      unlockOutfitsCount: rec.unlockOutfitsCount,
+    });
+    const targetWishlist = user?.wishlistClosetKey;
+    if (!targetWishlist) {
+      setSavedGapKeys((prev) => ({ ...prev, [rec.key]: true }));
+      return;
+    }
+    setSavingGapKey(rec.key);
+    try {
+      await apiFetch('/garments', {
+        method: 'POST',
+        body: JSON.stringify({
+          closet_owner: targetWishlist,
+          name: lang === 'en' ? rec.titleEn : rec.titleKo,
+          category: rec.category,
+          subcategory: rec.subcategory,
+          color_name: lang === 'en' ? rec.colorNameEn : rec.colorNameKo,
+          color_hex: rec.colorHex,
+          fabric: rec.fabric,
+          price: rec.estimatedPriceKrw,
+          seasons: rec.seasons,
+          wishlist_priority: 'high',
+          notes: tx(
+            lang,
+            `옷장 결품 추천 (+${rec.unlockOutfitsCount}개 새 코디)`,
+            `Wardrobe Gap Pick (+${rec.unlockOutfitsCount} new outfits)`
+          ),
+        }),
+      });
+      setSavedGapKeys((prev) => ({ ...prev, [rec.key]: true }));
+    } catch {
+      // Non-blocking fallback
+    } finally {
+      setSavingGapKey(null);
+    }
+  };
 
   const diagnosisLabel =
     lang === 'en'
@@ -163,7 +215,7 @@ export default function StatsView({
       </div>
 
       <div className="stats-bento-grid">
-        {/* 0. Stitch UI-2 Variant B: Split Mindful Savings KPI + Utilization Ring + Gap Teaser */}
+        {/* 0. Stitch UI-2 Variant B: Split Mindful Savings KPI + Utilization Ring + Wave 3 Gap Picks */}
         <div className="stats-span-12 stats-mindful-wrap" data-stats-mindful-bento="true">
           <div className="stats-mindful-split">
             <article className="stats-mindful-card" data-stats-savings-card="true">
@@ -225,18 +277,75 @@ export default function StatsView({
             type="button"
             className="stats-gap-teaser-strip"
             data-stats-gap-teaser="true"
-            onClick={() => {
-              const sleeperEl = document.querySelector('[data-stats-sleeper-gallery="true"]');
-              sleeperEl?.scrollIntoView({ behavior: 'smooth', block: 'center' });
-            }}
+            aria-expanded={gapPanelOpen}
+            onClick={() => setGapPanelOpen((prev) => !prev)}
           >
             <span className="stats-gap-teaser-left">
               <Sparkles size={15} aria-hidden="true" />
-              <span className="stats-gap-teaser-tag">{tx(lang, '옷장 진단', 'Audit')}</span>
+              <span className="stats-gap-teaser-tag">{tx(lang, '결품 추천', 'Gap Picks')}</span>
               <span>{gapHintText}</span>
             </span>
-            <ChevronRight size={16} aria-hidden="true" />
+            <ChevronRight
+              size={16}
+              aria-hidden="true"
+              style={{
+                transform: gapPanelOpen ? 'rotate(90deg)' : 'none',
+                transition: 'transform 0.2s ease',
+              }}
+            />
           </button>
+
+          {gapPanelOpen && gapRecommendations.length > 0 ? (
+            <div className="stats-gap-grid" data-stats-gap-cards="true">
+              {gapRecommendations.map((rec) => {
+                const isSaved = Boolean(savedGapKeys[rec.key]);
+                return (
+                  <article key={rec.key} className="stats-gap-card" data-gap-rec-key={rec.key}>
+                    <div className="stats-gap-card-top">
+                      <span className="stats-gap-swatch-row">
+                        <span
+                          className="stats-gap-swatch"
+                          style={{ backgroundColor: rec.colorHex }}
+                          aria-hidden="true"
+                        />
+                        <span className="stats-sleeper-cat">
+                          {lang === 'en' ? rec.colorNameEn : rec.colorNameKo} · {rec.fabric}
+                        </span>
+                      </span>
+                      <span className="stats-gap-unlock-pill">
+                        {tx(lang, `+${rec.unlockOutfitsCount} 코디`, `+${rec.unlockOutfitsCount} looks`)}
+                      </span>
+                    </div>
+                    <h3 className="stats-gap-card-title">
+                      {lang === 'en' ? rec.titleEn : rec.titleKo}
+                    </h3>
+                    <p className="stats-gap-card-reason">
+                      {lang === 'en' ? rec.reasonEn : rec.reasonKo}
+                    </p>
+                    <div className="stats-gap-card-foot">
+                      <span className="stats-gap-price">
+                        {tx(lang, `예상 ${formatKRW(rec.estimatedPriceKrw)}`, `Est. ${formatKRW(rec.estimatedPriceKrw)}`)}
+                      </span>
+                      <button
+                        type="button"
+                        className={`stats-gap-wish-btn ${isSaved ? 'is-saved' : ''}`}
+                        data-gap-save-btn={rec.key}
+                        disabled={savingGapKey === rec.key || isSaved}
+                        onClick={() => void handleSaveGapToWishlist(rec)}
+                      >
+                        {isSaved ? <Check size={13} /> : <Plus size={13} />}
+                        <span>
+                          {isSaved
+                            ? tx(lang, '위시에 담김', 'In Wishlist')
+                            : tx(lang, '위시에 후보 담기', 'Add to Wishlist')}
+                        </span>
+                      </button>
+                    </div>
+                  </article>
+                );
+              })}
+            </div>
+          ) : null}
         </div>
 
         {/* 1. Wardrobe Vitality Hero Card + Utilization Gauge Ring (Span 7) */}

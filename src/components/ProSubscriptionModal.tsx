@@ -1,0 +1,584 @@
+import { useCallback, useEffect, useId, useState } from 'react';
+import { createPortal } from 'react-dom';
+import {
+  Check,
+  Info,
+  Loader2,
+  Lock,
+  ShieldCheck,
+  Sparkles,
+  Wand2,
+  X,
+  Zap,
+} from 'lucide-react';
+import { apiFetch } from '../utils/api.ts';
+import { localizeApiMessage, tx } from '../utils/i18n.ts';
+import { pushBackHandler, triggerHaptic } from '../utils/nativeBridge.ts';
+import { trackProductEvent } from '../utils/productTelemetry.ts';
+import './ProSubscriptionModal.css';
+
+interface QuotaMetric {
+  used: number;
+  limit: number;
+  remaining: number;
+  period: 'daily' | 'monthly';
+  resetAtIso?: string;
+}
+
+interface QuotaSnapshotResponse {
+  ok?: boolean;
+  tier?: 'free' | 'pro';
+  vton?: QuotaMetric;
+  vision?: QuotaMetric;
+  totalRefunded?: number;
+}
+
+interface BillingStatusResponse {
+  ok?: boolean;
+  providerConfig?: {
+    mode: 'live' | 'sandbox';
+    cbtFreeUpgradeAvailable: boolean;
+  };
+  subscription?: {
+    tier: 'free' | 'premium';
+    isPremium: boolean;
+    activePlanKey: string;
+    subscriptionSource?: string | null;
+    expiresAt?: string | null;
+  };
+}
+
+export interface ProSubscriptionModalProps {
+  open: boolean;
+  onClose: () => void;
+  // oxlint-disable-next-line typescript/no-explicit-any
+  user?: Record<string, any> | null;
+  lang?: 'ko' | 'en' | string;
+  theme?: 'light' | 'dark' | string;
+  // oxlint-disable-next-line typescript/no-explicit-any
+  onUserUpdated?: (updatedUser: Record<string, any>) => void;
+  showToast?: (message: string) => void;
+}
+
+export default function ProSubscriptionModal({
+  open,
+  onClose,
+  user = null,
+  lang = 'ko',
+  theme = 'light',
+  onUserUpdated,
+  showToast,
+}: ProSubscriptionModalProps) {
+  const titleId = useId();
+  const [billingCycle, setBillingCycle] = useState<'monthly' | 'yearly'>('monthly');
+  const [loading, setLoading] = useState(false);
+  const [busyAction, setBusyAction] = useState<'checkout' | 'cbt' | 'cancel' | null>(null);
+  const [quota, setQuota] = useState<QuotaSnapshotResponse | null>(null);
+  const [billingStatus, setBillingStatus] = useState<BillingStatusResponse | null>(null);
+  const [statusMessage, setStatusMessage] = useState<string>('');
+
+  const isPro = Boolean(user?.isPremium || billingStatus?.subscription?.isPremium);
+  const cbtFreeAvailable =
+    billingStatus?.providerConfig?.cbtFreeUpgradeAvailable ??
+    user?.cbtFreeUpgradeAvailable !== false;
+
+  const loadSnapshot = useCallback(async () => {
+    setLoading(true);
+    try {
+      const [quotaRes, statusRes] = await Promise.all([
+        apiFetch<QuotaSnapshotResponse>('/auth/quota').catch(() => null),
+        apiFetch<BillingStatusResponse>('/billing/status').catch(() => null),
+      ]);
+      if (quotaRes) setQuota(quotaRes);
+      if (statusRes) setBillingStatus(statusRes);
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!open) return;
+    setStatusMessage('');
+    trackProductEvent('pro_modal_viewed', { isPro });
+    void loadSnapshot();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open]);
+
+  useEffect(() => {
+    if (!open) return undefined;
+    const popBack = pushBackHandler(() => {
+      if (!busyAction) onClose();
+      return true;
+    });
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && !busyAction) {
+        e.stopPropagation();
+        onClose();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => {
+      popBack();
+      window.removeEventListener('keydown', onKeyDown);
+    };
+  }, [open, busyAction, onClose]);
+
+  const handleTossProCheckout = async () => {
+    if (busyAction) return;
+    setBusyAction('checkout');
+    setStatusMessage('');
+    const planKey = billingCycle === 'yearly' ? 'pro_yearly' : 'pro_monthly';
+    trackProductEvent('pro_checkout_started', { planKey, provider: 'toss_portone' });
+
+    try {
+      const checkoutRes = await apiFetch<{
+        ok?: boolean;
+        checkout?: { orderId: string; mode: string; amountKrw: number };
+      }>('/billing/checkout', {
+        method: 'POST',
+        body: JSON.stringify({ planKey, provider: 'toss_portone' }),
+      });
+
+      const orderId = checkoutRes?.checkout?.orderId;
+      if (!orderId) {
+        throw new Error(tx(lang, '결제 주문을 만들지 못했어요.', 'Could not start checkout.'));
+      }
+
+      const confirmRes = await apiFetch<{
+        ok?: boolean;
+        sandbox?: boolean;
+        // oxlint-disable-next-line typescript/no-explicit-any
+        user?: Record<string, any>;
+      }>('/billing/confirm', {
+        method: 'POST',
+        body: JSON.stringify({
+          orderId,
+          paymentKey: `toss_${orderId}`,
+          provider: 'toss_portone',
+        }),
+      });
+
+      if (confirmRes?.user) {
+        onUserUpdated?.(confirmRes.user);
+      }
+      await loadSnapshot();
+      triggerHaptic('medium');
+      const msg = confirmRes?.sandbox
+        ? tx(
+            lang,
+            'iNVTRY Pro 테스트 결제가 완료되어 360° 피팅과 월 60회 한도가 열렸어요.',
+            'iNVTRY Pro sandbox checkout complete. 360° try-on and 60 monthly credits unlocked.'
+          )
+        : tx(
+            lang,
+            'iNVTRY Pro 구독이 시작되었어요.',
+            'Welcome to iNVTRY Pro. All Pro limits are active.'
+          );
+      setStatusMessage(msg);
+      showToast?.(msg);
+    } catch (err) {
+      const msg =
+        localizeApiMessage((err as Error)?.message, lang) ||
+        tx(lang, '결제 진행 중 문제가 생겼어요.', 'Could not complete checkout.');
+      setStatusMessage(msg);
+      showToast?.(msg);
+    } finally {
+      setBusyAction(null);
+    }
+  };
+
+  const handleCbtFreeUpgrade = async () => {
+    if (busyAction) return;
+    setBusyAction('cbt');
+    setStatusMessage('');
+    try {
+      // oxlint-disable-next-line typescript/no-explicit-any
+      const res = await apiFetch<{ ok?: boolean; user?: Record<string, any> }>(
+        '/auth/cbt-upgrade-premium',
+        {
+          method: 'POST',
+          body: JSON.stringify({}),
+        }
+      );
+      if (res?.user) {
+        onUserUpdated?.(res.user);
+      }
+      await loadSnapshot();
+      triggerHaptic('medium');
+      const msg = tx(
+        lang,
+        'CBT 기간 무료 Pro 혜택이 적용되었어요.',
+        'Free CBT Pro access is now active on your account.'
+      );
+      setStatusMessage(msg);
+      showToast?.(msg);
+    } catch (err) {
+      const msg =
+        localizeApiMessage((err as Error)?.message, lang) ||
+        tx(lang, '업그레이드에 실패했어요.', 'Upgrade failed.');
+      setStatusMessage(msg);
+    } finally {
+      setBusyAction(null);
+    }
+  };
+
+  const handleCancelPlan = async () => {
+    if (busyAction) return;
+    setBusyAction('cancel');
+    setStatusMessage('');
+    try {
+      // oxlint-disable-next-line typescript/no-explicit-any
+      const res = await apiFetch<{ ok?: boolean; user?: Record<string, any> }>('/billing/cancel', {
+        method: 'POST',
+        body: JSON.stringify({}),
+      });
+      if (res?.user) onUserUpdated?.(res.user);
+      await loadSnapshot();
+      triggerHaptic('selection');
+      const msg = tx(lang, 'Pro 구독 해지가 완료되었어요.', 'Your Pro plan has been canceled.');
+      setStatusMessage(msg);
+      showToast?.(msg);
+    } catch (err) {
+      setStatusMessage(localizeApiMessage((err as Error)?.message, lang) || '');
+    } finally {
+      setBusyAction(null);
+    }
+  };
+
+  if (!open) return null;
+
+  const vtonQuota = quota?.vton || {
+    used: 0,
+    limit: isPro ? 60 : 3,
+    remaining: isPro ? 60 : 3,
+    period: isPro ? 'monthly' : 'daily',
+  };
+  const visionQuota = quota?.vision || {
+    used: 0,
+    limit: isPro ? 300 : 15,
+    remaining: isPro ? 300 : 15,
+    period: isPro ? 'monthly' : 'daily',
+  };
+
+  const vtonPct = vtonQuota.limit > 0 ? Math.min(100, Math.round((vtonQuota.remaining / vtonQuota.limit) * 100)) : 0;
+  const visionPct =
+    visionQuota.limit > 0 ? Math.min(100, Math.round((visionQuota.remaining / visionQuota.limit) * 100)) : 0;
+
+  const modalNode = (
+    <div
+      className="pro-sub-backdrop"
+      data-theme={theme}
+      data-pro-subscription-modal="true"
+      onClick={() => {
+        if (!busyAction) onClose();
+      }}
+    >
+      <section
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby={titleId}
+        className="pro-sub-sheet"
+        onClick={(e) => e.stopPropagation()}
+      >
+        <div className="pro-sub-handle" aria-hidden="true" />
+
+        <header className="pro-sub-header">
+          <div>
+            <span className="pro-sub-eyebrow">iNVTRY ATELIER</span>
+            <div className="pro-sub-title-row">
+              <h2 id={titleId} className="pro-sub-title">
+                {tx(lang, '멤버십 및 AI 사용량', 'Membership & AI Usage')}
+              </h2>
+              <span className="pro-sub-beta-pill">CBT BETA</span>
+            </div>
+          </div>
+          <button
+            type="button"
+            className="pro-sub-close-btn"
+            aria-label={tx(lang, '닫기', 'Close')}
+            disabled={Boolean(busyAction)}
+            onClick={onClose}
+          >
+            <X size={16} />
+          </button>
+        </header>
+
+        {/* AI Usage Meter Card (Stitch UI-5 A) */}
+        <div className="pro-usage-card" data-pro-usage-meter="true">
+          <div className="pro-usage-top">
+            <span className="pro-usage-heading">
+              {vtonQuota.period === 'monthly'
+                ? tx(lang, '이번 달 남은 AI 횟수', 'Monthly AI credits left')
+                : tx(lang, '오늘 남은 AI 횟수', 'Daily AI credits left')}
+            </span>
+            <span className="pro-usage-status-pill">
+              {isPro
+                ? user?.subscriptionSource === 'cbt_free'
+                  ? tx(lang, 'CBT 무료 체험 중', 'CBT Pro Active')
+                  : tx(lang, 'iNVTRY Pro 이용 중', 'iNVTRY Pro Active')
+                : tx(lang, 'Free 플랜', 'Free Plan')}
+            </span>
+          </div>
+
+          <div className="pro-meter-block">
+            <div className="pro-meter-row">
+              <span>{tx(lang, '가상 피팅', 'AI Try-On')}</span>
+              <span className="pro-meter-num" data-pro-vton-remaining="true">
+                {loading
+                  ? '…'
+                  : tx(
+                      lang,
+                      `${vtonQuota.remaining} / ${vtonQuota.limit}회 남음`,
+                      `${vtonQuota.remaining} / ${vtonQuota.limit} left`
+                    )}
+              </span>
+            </div>
+            <div className="pro-meter-track">
+              <div className="pro-meter-fill" style={{ width: `${vtonPct}%` }} />
+            </div>
+          </div>
+
+          <div className="pro-meter-block">
+            <div className="pro-meter-row">
+              <span>{tx(lang, '옷 사진 자동 분석', 'Auto Garment Scan')}</span>
+              <span className="pro-meter-num" data-pro-vision-remaining="true">
+                {loading
+                  ? '…'
+                  : tx(
+                      lang,
+                      `${visionQuota.remaining} / ${visionQuota.limit}회 남음`,
+                      `${visionQuota.remaining} / ${visionQuota.limit} left`
+                    )}
+              </span>
+            </div>
+            <div className="pro-meter-track">
+              <div className="pro-meter-fill" style={{ width: `${visionPct}%` }} />
+            </div>
+          </div>
+
+          <div className="pro-usage-refund-note">
+            <Info size={14} aria-hidden="true" />
+            <span>
+              {tx(
+                lang,
+                '생성 실패 시 AI 횟수는 자동 환불돼요.',
+                'Failed generations are refunded to your quota right away.'
+              )}
+            </span>
+          </div>
+        </div>
+
+        {/* Plan Comparison (Stitch UI-5 A 2-Column) */}
+        <div className="pro-compare-head">
+          <h3 className="pro-compare-title">{tx(lang, '플랜 비교', 'Compare Plans')}</h3>
+          <div className="pro-cycle-toggle" role="tablist" aria-label="Billing Cycle">
+            <button
+              type="button"
+              role="tab"
+              aria-selected={billingCycle === 'monthly'}
+              data-pro-cycle="monthly"
+              className={`pro-cycle-btn ${billingCycle === 'monthly' ? 'is-active' : ''}`}
+              onClick={() => setBillingCycle('monthly')}
+            >
+              {tx(lang, '월간', 'Monthly')}
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={billingCycle === 'yearly'}
+              data-pro-cycle="yearly"
+              className={`pro-cycle-btn ${billingCycle === 'yearly' ? 'is-active' : ''}`}
+              onClick={() => setBillingCycle('yearly')}
+            >
+              {tx(lang, '연간 -29%', 'Yearly -29%')}
+            </button>
+          </div>
+        </div>
+
+        <div className="pro-plan-grid">
+          <article className="pro-plan-card" data-pro-plan-card="free">
+            <div className="pro-plan-top">
+              <span className="pro-plan-name">Free</span>
+            </div>
+            <div className="pro-plan-price">{tx(lang, '무료', 'Free')}</div>
+            <ul className="pro-plan-list">
+              <li>
+                <Check size={14} aria-hidden="true" />
+                <span>{tx(lang, '정면 가상 피팅 일 3회', '3 front try-ons / day')}</span>
+              </li>
+              <li>
+                <Check size={14} aria-hidden="true" />
+                <span>{tx(lang, '의류 분석 일 15회', '15 garment scans / day')}</span>
+              </li>
+              <li>
+                <Check size={14} aria-hidden="true" />
+                <span>{tx(lang, '옷장 · 캘린더 무제한', 'Unlimited closet & calendar')}</span>
+              </li>
+            </ul>
+            <div className="pro-plan-badge-foot">
+              {!isPro ? tx(lang, '현재 이용 중', 'Current Plan') : tx(lang, '기본 플랜', 'Basic Tier')}
+            </div>
+          </article>
+
+          <article className="pro-plan-card is-pro" data-pro-plan-card="pro">
+            <div className="pro-plan-top">
+              <span className="pro-plan-name">iNVTRY Pro</span>
+              <span className="pro-plan-rec-pill">{tx(lang, '추천', 'Best')}</span>
+            </div>
+            <div className="pro-plan-price">
+              {billingCycle === 'yearly'
+                ? tx(lang, '연 59,000원 (월 4,917원)', '₩59,000 / yr')
+                : tx(lang, '월 6,900원', '₩6,900 / mo')}
+            </div>
+            <ul className="pro-plan-list">
+              <li>
+                <Check size={14} aria-hidden="true" />
+                <span>{tx(lang, '360° 8각도 피팅 월 60회', '60 360° try-ons / mo')}</span>
+              </li>
+              <li>
+                <Check size={14} aria-hidden="true" />
+                <span>{tx(lang, '의류 자동 분석 월 300회', '300 auto scans / mo')}</span>
+              </li>
+              <li>
+                <Check size={14} aria-hidden="true" />
+                <span>{tx(lang, '결품 추천 · 상세 통계', 'Gap picks & full stats')}</span>
+              </li>
+            </ul>
+            <div className="pro-plan-badge-foot">
+              {isPro
+                ? tx(lang, '활성화됨', 'Active')
+                : tx(lang, '부가세(VAT) 포함', 'VAT included')}
+            </div>
+          </article>
+        </div>
+
+        {/* Pro Atelier Exclusive Benefits (Humanized Copy — Zero Forbidden Jargon) */}
+        <div className="pro-benefits-card">
+          <div className="pro-benefits-heading">
+            <Sparkles size={15} aria-hidden="true" />
+            <span>{tx(lang, 'Pro 전용 혜택', 'Pro Benefits')}</span>
+          </div>
+          <div className="pro-benefit-row">
+            <span className="pro-benefit-icon" aria-hidden="true">
+              <ShieldCheck size={15} />
+            </span>
+            <div>
+              <div className="pro-benefit-title">
+                {tx(lang, '기기 안 얼굴 사진 보호', 'On-Device Face Privacy')}
+              </div>
+              <div className="pro-benefit-sub">
+                {tx(
+                  lang,
+                  '얼굴 사진 원본을 외부로 저장하지 않고 기기 안에서 안전하게 처리해요.',
+                  'Your portrait stays on your device instead of being stored for training.'
+                )}
+              </div>
+            </div>
+          </div>
+          <div className="pro-benefit-row">
+            <span className="pro-benefit-icon" aria-hidden="true">
+              <Wand2 size={15} />
+            </span>
+            <div>
+              <div className="pro-benefit-title">
+                {tx(lang, '옷 사진 원탭 자동 배경 정리', 'One-Tap Clean Photo Prep')}
+              </div>
+              <div className="pro-benefit-sub">
+                {tx(
+                  lang,
+                  '바닥 컷과 옷걸이 사진도 깔끔한 옷장 이미지로 바로 정리해요.',
+                  'Turns floor or hanger shots into crisp studio wardrobe cards.'
+                )}
+              </div>
+            </div>
+          </div>
+          <div className="pro-benefit-row">
+            <span className="pro-benefit-icon" aria-hidden="true">
+              <Zap size={15} />
+            </span>
+            <div>
+              <div className="pro-benefit-title">
+                {tx(lang, '백그라운드 AI 피팅 대기열', 'Background AI Try-On Queue')}
+              </div>
+              <div className="pro-benefit-sub">
+                {tx(
+                  lang,
+                  '다른 화면을 보다가 돌아와도 완성된 피팅 결과를 바로 확인할 수 있어요.',
+                  'Keep browsing while your try-on finishes in the background.'
+                )}
+              </div>
+            </div>
+          </div>
+        </div>
+
+        {statusMessage ? (
+          <div className="pro-status-msg" role="status" data-pro-status-message="true">
+            {statusMessage}
+          </div>
+        ) : null}
+
+        {/* Checkout & CBT Upgrade CTAs */}
+        <div className="pro-cta-stack">
+          {!isPro ? (
+            <>
+              <button
+                type="button"
+                className="pro-cta-primary"
+                data-pro-checkout-btn="true"
+                disabled={Boolean(busyAction)}
+                onClick={() => void handleTossProCheckout()}
+              >
+                {busyAction === 'checkout' ? (
+                  <Loader2 size={16} className="animate-spin" />
+                ) : null}
+                <span>
+                  {billingCycle === 'yearly'
+                    ? tx(lang, 'iNVTRY Pro 연간 시작하기 (59,000원)', 'Start Pro Yearly (₩59,000)')
+                    : tx(lang, 'iNVTRY Pro 시작하기 (월 6,900원)', 'Start iNVTRY Pro (₩6,900/mo)')}
+                </span>
+              </button>
+              {cbtFreeAvailable ? (
+                <button
+                  type="button"
+                  className="pro-cta-secondary"
+                  data-pro-cbt-free-btn="true"
+                  disabled={Boolean(busyAction)}
+                  onClick={() => void handleCbtFreeUpgrade()}
+                >
+                  {busyAction === 'cbt' ? <Loader2 size={14} className="animate-spin" /> : null}
+                  <span>
+                    {tx(lang, 'CBT 테스터 무료 체험으로 먼저 열기', 'Unlock Free CBT Trial First')}
+                  </span>
+                </button>
+              ) : null}
+            </>
+          ) : (
+            <button
+              type="button"
+              className="pro-cta-secondary"
+              data-pro-cancel-btn="true"
+              disabled={Boolean(busyAction)}
+              onClick={() => void handleCancelPlan()}
+            >
+              {busyAction === 'cancel' ? <Loader2 size={14} className="animate-spin" /> : null}
+              <span>{tx(lang, '구독 해지하기', 'Cancel Subscription')}</span>
+            </button>
+          )}
+
+          <div className="pro-cta-footnote">
+            <Lock size={12} aria-hidden="true" />
+            <span>
+              {tx(
+                lang,
+                '토스페이먼츠 안전 결제 · 언제든 1탭 해지',
+                'Secured by Toss Payments · Cancel anytime in 1 tap'
+              )}
+            </span>
+          </div>
+        </div>
+      </section>
+    </div>
+  );
+
+  return typeof document !== 'undefined' ? createPortal(modalNode, document.body) : modalNode;
+}

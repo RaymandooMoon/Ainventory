@@ -19,6 +19,12 @@ import {
 } from './rbac.js';
 import { getAuthorizedClosetsForUser } from './closetService.js';
 import { checkAndConsumeAiQuota } from './aiQuotaService.js';
+import {
+  enqueueVtonJob,
+  ensureVtonJobsTable,
+  getVtonJobById,
+  subscribeVtonJobUpdates,
+} from './vtonJobService.js';
 import { normalizeTopTuckMode } from '../src/shared/topTuckMode.js';
 
 const RATE_WINDOW_MS = 10 * 60 * 1000; // 10 minutes
@@ -480,8 +486,8 @@ export function createVtonRouter(options = {}) {
     };
     const userRow = req.vtonAuth?.userRow || null;
     const isAdminUser = req.vtonAuth?.roleCode === 'admin' || userRow?.role === 'admin';
-    const isPremiumMember =
-      isAdminUser || String(userRow?.subscription_tier || 'free').trim().toLowerCase() === 'premium';
+    const rawTier = String(userRow?.subscription_tier || 'free').trim().toLowerCase();
+    const isPremiumMember = isAdminUser || rawTier === 'premium' || rawTier === 'pro';
     const cbtFreeUpgradeAvailable = process.env.CBT_FREE_PREMIUM_UPGRADE !== '0';
 
     if (
@@ -548,6 +554,7 @@ export function createVtonRouter(options = {}) {
       const quota = await checkAndConsumeAiQuota(targetDb, {
         userId: req.vtonAuth.userRow.id,
         role: req.vtonAuth.roleCode || req.vtonAuth.userRow.role || 'member',
+        subscriptionTier: req.vtonAuth.userRow.subscription_tier || 'free',
         feature: 'vton_synthesize',
         units,
         meta: {
@@ -563,16 +570,24 @@ export function createVtonRouter(options = {}) {
           used: quota.used,
           limit: quota.limit,
           remaining: quota.remaining,
+          period: quota.period,
+          tier: quota.tier,
           resetAtIso: quota.resetAtIso,
-          message: '오늘 AI 피팅 이용 한도에 도달했습니다. 내일 다시 이용해 주세요.',
+          message:
+            quota.period === 'monthly'
+              ? '이번 달 AI 피팅 이용 한도에 도달했습니다.'
+              : '오늘 AI 피팅 이용 한도에 도달했습니다. 내일 다시 이용해 주세요.',
         });
       }
       req.vtonQuota = quota;
+      req.vtonQuotaUnitsConsumed = units;
       return next();
     } catch (err) {
       return next(err);
     }
   }
+
+  void ensureVtonJobsTable(targetDb).catch(() => {});
 
   router.post(
     '/synthesize',
@@ -587,6 +602,110 @@ export function createVtonRouter(options = {}) {
       return res.status(200).json(res.locals.vtonResult);
     }
   );
+
+  // Wave 3: Asynchronous VTON Job Queue (202 Accepted + Auto Quota Refund on Failure)
+  router.post(
+    '/jobs',
+    requireVtonSessionOrSample,
+    requireVtonSynthesizePermission,
+    vtonJsonParser,
+    prepareVtonSynthesisParams,
+    enforceVtonDailyQuota,
+    async (req, res, next) => {
+      try {
+        const synthParams = req.vtonSynthesisParams;
+        const job = await enqueueVtonJob(targetDb, {
+          userId: req.vtonAuth?.userRow?.id ?? null,
+          params: synthParams,
+          quotaUnits: Number(req.vtonQuotaUnitsConsumed || 0),
+          executor: async (reportProgress) => {
+            await reportProgress(60, 'AI 피팅 모델이 착장을 렌더링하고 있어요');
+            const synthesized = await synthesizeLook(synthParams);
+            await reportProgress(92, '배경과 조명을 자연스럽게 마무리하고 있어요');
+            return synthesized;
+          },
+        });
+        res.setHeader('Cache-Control', 'private, no-store');
+        return res.status(202).json({
+          ok: true,
+          job,
+          quota: req.vtonQuota || null,
+        });
+      } catch (err) {
+        return next(err);
+      }
+    }
+  );
+
+  function canAccessVtonJob(req, job) {
+    if (!job) return false;
+    if (job.userId === null) return true;
+    const isAdmin = req.vtonAuth?.roleCode === 'admin' || req.vtonAuth?.userRow?.role === 'admin';
+    if (isAdmin) return true;
+    return Number(req.vtonAuth?.userRow?.id || 0) === Number(job.userId);
+  }
+
+  router.get('/jobs/:id', requireVtonSessionOrSample, async (req, res, next) => {
+    try {
+      const job = await getVtonJobById(targetDb, req.params.id);
+      if (!job) {
+        return res.status(404).json({ ok: false, error: '피팅 작업을 찾을 수 없습니다.' });
+      }
+      if (!canAccessVtonJob(req, job)) {
+        return res.status(403).json({ ok: false, error: '해당 피팅 작업에 접근할 수 없습니다.' });
+      }
+      res.setHeader('Cache-Control', 'private, no-store');
+      return res.status(200).json({ ok: true, job });
+    } catch (err) {
+      return next(err);
+    }
+  });
+
+  router.get('/jobs/:id/stream', requireVtonSessionOrSample, async (req, res, next) => {
+    try {
+      const job = await getVtonJobById(targetDb, req.params.id);
+      if (!job) {
+        return res.status(404).json({ ok: false, error: '피팅 작업을 찾을 수 없습니다.' });
+      }
+      if (!canAccessVtonJob(req, job)) {
+        return res.status(403).json({ ok: false, error: '해당 피팅 작업에 접근할 수 없습니다.' });
+      }
+
+      res.setHeader('Content-Type', 'text/event-stream');
+      res.setHeader('Cache-Control', 'no-cache, no-transform');
+      res.setHeader('Connection', 'keep-alive');
+      res.flushHeaders?.();
+
+      const writeEvent = (snapshot) => {
+        res.write(`data: ${JSON.stringify(snapshot)}\n\n`);
+      };
+
+      writeEvent(job);
+      if (job.status === 'completed' || job.status === 'failed') {
+        res.end();
+        return;
+      }
+
+      const unsubscribe = subscribeVtonJobUpdates(job.id, (updated) => {
+        writeEvent(updated);
+        if (updated.status === 'completed' || updated.status === 'failed') {
+          unsubscribe();
+          res.end();
+        }
+      });
+
+      const keepAliveTimer = setInterval(() => {
+        res.write(': ping\n\n');
+      }, 15000);
+
+      req.on('close', () => {
+        clearInterval(keepAliveTimer);
+        unsubscribe();
+      });
+    } catch (err) {
+      return next(err);
+    }
+  });
 
   const qcLogJsonParser = express.json({ limit: '64kb' });
 

@@ -172,12 +172,28 @@ import {
   replaceClosetLaundryBasket,
   upsertUserEconomyState,
 } from './userStateService.js';
+import { ensureAiQuotaTable, getUserAiQuotaSnapshot } from './aiQuotaService.js';
+import { ensureVtonJobsTable } from './vtonJobService.js';
+import {
+  BILLING_PLANS,
+  cancelUserSubscription,
+  confirmCheckoutPayment,
+  createCheckoutOrder,
+  ensureBillingTables,
+  getBillingProviderConfig,
+  getUserSubscriptionStatus,
+  processPortoneWebhookEvent,
+  verifyPortoneWebhookSignature,
+} from './billingService.js';
 
 await initDb();
 await ensureCbtGateTables(db);
 await ensureCbtFeedbackTable(db);
 await ensureProductAnalyticsTables(db);
 await ensureUserStateTables(db);
+await ensureAiQuotaTable(db);
+await ensureVtonJobsTable(db);
+await ensureBillingTables(db);
 
 // Curated 4-Season + Multi-Part Accessories & Jewelry Capsule Catalog
 export const SAMPLE_CAPSULE_CATALOG = [
@@ -704,7 +720,7 @@ export async function formatUserPayload(u) {
   }
   const onboarding = computeOnboardingSummary(u);
   const rawSubTier = String(u.subscription_tier || 'free').trim().toLowerCase();
-  const isPremium = rbac.roleCode === 'admin' || rawSubTier === 'premium';
+  const isPremium = rbac.roleCode === 'admin' || rawSubTier === 'premium' || rawSubTier === 'pro';
   const subscriptionTier = isPremium ? 'premium' : 'free';
   const cbtFreeUpgradeAvailable = process.env.CBT_FREE_PREMIUM_UPGRADE !== '0';
 
@@ -4107,11 +4123,106 @@ export function createApiRouter(options = {}) {
     res.json({ ok: true, ...report });
   });
 
+  // Wave 3: Public Billing Plans & Toss Payments / PortOne Idempotent Webhook
+  router.get('/billing/plans', (_req, res) => {
+    res.setHeader('Cache-Control', 'public, max-age=300');
+    res.json({
+      ok: true,
+      plans: Object.values(BILLING_PLANS),
+      providerConfig: getBillingProviderConfig(),
+    });
+  });
+
+  router.post('/billing/webhook/portone', async (req, res) => {
+    const sig = String(
+      req.headers['webhook-signature'] ||
+        req.headers['x-portone-signature'] ||
+        req.headers['x-toss-signature'] ||
+        ''
+    );
+    if (!verifyPortoneWebhookSignature(req.body, sig)) {
+      return res.status(401).json({ ok: false, error: 'Invalid webhook signature' });
+    }
+    const outcome = await processPortoneWebhookEvent(db, req.body || {});
+    if (!outcome.ok) {
+      return res.status(outcome.status || 400).json(outcome);
+    }
+    return res.status(200).json(outcome);
+  });
+
   // Protected or Guest Sample Demo routes below
   router.use(requireAuth);
 
   router.get('/auth/me', requireStrictUserAuth, (req, res) => {
     res.json({ user: req.user });
+  });
+
+  // Wave 3: Live AI Quota Usage & Refund Snapshot (Stitch UI-5 A)
+  router.get('/auth/quota', requireStrictUserAuth, async (req, res) => {
+    res.setHeader('Cache-Control', 'private, no-store');
+    const userRow = await db.prepare('SELECT id, role, subscription_tier FROM users WHERE id = ?').get(req.user.id);
+    const snapshot = await getUserAiQuotaSnapshot(db, {
+      userId: req.user.id,
+      role: userRow?.role || req.user.role || 'member',
+      subscriptionTier: userRow?.subscription_tier || req.user.subscriptionTier || 'free',
+    });
+    res.json({ ok: true, ...snapshot });
+  });
+
+  // Wave 3: User Subscription & Toss/PortOne Checkout Lifecycle
+  router.get('/billing/status', requireStrictUserAuth, async (req, res) => {
+    res.setHeader('Cache-Control', 'private, no-store');
+    const subscription = await getUserSubscriptionStatus(db, req.user.id);
+    res.json({
+      ok: true,
+      subscription,
+      plans: Object.values(BILLING_PLANS),
+      providerConfig: getBillingProviderConfig(),
+    });
+  });
+
+  router.post('/billing/checkout', requireStrictUserAuth, async (req, res) => {
+    const planKey = String(req.body?.planKey || req.body?.plan_key || 'pro_monthly').trim();
+    const provider = String(req.body?.provider || 'toss_portone').trim();
+    const result = await createCheckoutOrder(db, {
+      userId: req.user.id,
+      planKey,
+      provider,
+    });
+    if (!result.ok) {
+      return res.status(result.status || 400).json(result);
+    }
+    return res.status(201).json(result);
+  });
+
+  router.post('/billing/confirm', requireStrictUserAuth, async (req, res) => {
+    const orderId = String(req.body?.orderId || req.body?.order_id || '').trim();
+    const paymentKey = String(req.body?.paymentKey || req.body?.payment_key || '').trim();
+    const provider = String(req.body?.provider || 'toss_portone').trim();
+    const result = await confirmCheckoutPayment(db, {
+      userId: req.user.id,
+      orderId,
+      paymentKey,
+      provider,
+    });
+    if (!result.ok) {
+      return res.status(result.status || 400).json(result);
+    }
+    const updatedUser = await db.prepare('SELECT * FROM users WHERE id = ?').get(req.user.id);
+    return res.json({
+      ...result,
+      user: updatedUser ? await formatUserPayload(updatedUser) : null,
+    });
+  });
+
+  router.post('/billing/cancel', requireStrictUserAuth, async (req, res) => {
+    const subscription = await cancelUserSubscription(db, req.user.id);
+    const updatedUser = await db.prepare('SELECT * FROM users WHERE id = ?').get(req.user.id);
+    return res.json({
+      ok: true,
+      subscription,
+      user: updatedUser ? await formatUserPayload(updatedUser) : null,
+    });
   });
 
   // CBT Free Premium Upgrade (idempotent, strict user auth — excludes site_demo)

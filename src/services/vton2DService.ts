@@ -8588,4 +8588,103 @@ export async function repairSingleVtonAngle(
   }
 }
 
+export interface AsyncVtonJobSnapshot {
+  id: string;
+  userId: number | null;
+  status: 'queued' | 'running' | 'completed' | 'failed' | string;
+  progressPct: number;
+  stageLabel: string;
+  // oxlint-disable-next-line typescript/no-explicit-any
+  result?: Record<string, any> | null;
+  errorMessage?: string | null;
+  quotaUnits?: number;
+  quotaRefunded?: boolean;
+}
+
+const ACTIVE_VTON_JOB_SESSION_KEY = 'ainventory_active_vton_job_v1';
+
+export function getActiveVtonJobFromSession(): { jobId: string; startedAt: number } | null {
+  if (typeof window === 'undefined') return null;
+  try {
+    const raw = window.sessionStorage.getItem(ACTIVE_VTON_JOB_SESSION_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as { jobId?: string; startedAt?: number };
+    if (!parsed?.jobId || Date.now() - Number(parsed.startedAt || 0) > 10 * 60 * 1000) {
+      window.sessionStorage.removeItem(ACTIVE_VTON_JOB_SESSION_KEY);
+      return null;
+    }
+    return { jobId: String(parsed.jobId), startedAt: Number(parsed.startedAt || Date.now()) };
+  } catch {
+    return null;
+  }
+}
+
+export function clearActiveVtonJobSession(): void {
+  if (typeof window === 'undefined') return;
+  try {
+    window.sessionStorage.removeItem(ACTIVE_VTON_JOB_SESSION_KEY);
+  } catch {
+    // ignore
+  }
+}
+
+export async function submitAsyncVtonJob(
+  // oxlint-disable-next-line typescript/no-explicit-any
+  payload: Record<string, any>
+): Promise<AsyncVtonJobSnapshot | null> {
+  const res = await apiFetch<{ ok?: boolean; job?: AsyncVtonJobSnapshot }>('/vton/jobs', {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+  const job = res?.job || null;
+  if (job?.id && typeof window !== 'undefined') {
+    try {
+      window.sessionStorage.setItem(
+        ACTIVE_VTON_JOB_SESSION_KEY,
+        JSON.stringify({ jobId: job.id, startedAt: Date.now() })
+      );
+    } catch {
+      // ignore
+    }
+  }
+  return job;
+}
+
+export async function pollVtonJobStatus(
+  jobId: string,
+  {
+    onProgress,
+    intervalMs = 1200,
+    maxWaitMs = 95_000,
+    signal,
+  }: {
+    onProgress?: (job: AsyncVtonJobSnapshot) => void;
+    intervalMs?: number;
+    maxWaitMs?: number;
+    signal?: AbortSignal;
+  } = {}
+): Promise<AsyncVtonJobSnapshot> {
+  const startedAt = Date.now();
+  while (Date.now() - startedAt < maxWaitMs) {
+    if (signal?.aborted) {
+      throw new Error('VTON job polling aborted');
+    }
+    const res = await apiFetch<{ ok?: boolean; job?: AsyncVtonJobSnapshot }>(
+      `/vton/jobs/${encodeURIComponent(jobId)}`
+    );
+    const job = res?.job;
+    if (!job) {
+      throw new Error('VTON job not found');
+    }
+    onProgress?.(job);
+    if (job.status === 'completed' || job.status === 'failed') {
+      clearActiveVtonJobSession();
+      return job;
+    }
+    await new Promise((r) => setTimeout(r, intervalMs));
+  }
+  throw new Error('VTON job polling timed out');
+}
+
+
 

@@ -78,6 +78,7 @@ function AccountSettingsContent({
   onOpenAdminPage,
   onOpenMegascansLab,
   onRequestPremiumFeature,
+  onOpenProSubscription,
   onLogout,
   onAccountDeleted,
   onOpenLegalDoc,
@@ -471,16 +472,30 @@ function AccountSettingsContent({
           </div>
           <BrandLogo effectiveTheme={theme} className="is-compact" alt="iNVTRY" />
         </div>
-        {!isSiteDemo && !user?.isPremium && onRequestPremiumFeature && (
+        {!isSiteDemo && (onOpenProSubscription || onRequestPremiumFeature) && (
           <button
             type="button"
             className="hig-secondary-btn"
+            data-account-pro-billing-btn="true"
             data-account-cbt-upgrade-btn="true"
             style={{ width: '100%', marginTop: 12, justifyContent: 'space-between' }}
-            onClick={() => onRequestPremiumFeature('general')}
+            onClick={() => {
+              if (onOpenProSubscription) {
+                onClose?.();
+                onOpenProSubscription();
+              } else {
+                onRequestPremiumFeature?.('general');
+              }
+            }}
           >
-            <span>{tx(lang, 'CBT 기간 프리미엄 무료 업그레이드', 'Upgrade to Premium free (CBT)')}</span>
-            <span style={{ fontSize: 11, fontWeight: 700 }}>{tx(lang, '무료', 'Free')}</span>
+            <span>
+              {user?.isPremium
+                ? tx(lang, '멤버십 · AI 사용량 확인', 'Membership & AI Usage')
+                : tx(lang, '멤버십 · AI 사용량 및 Pro 업그레이드', 'Membership, AI Usage & Pro')}
+            </span>
+            <span style={{ fontSize: 11, fontWeight: 700 }}>
+              {user?.isPremium ? tx(lang, 'Pro', 'Pro') : tx(lang, '보기', 'View')}
+            </span>
           </button>
         )}
         {isSiteDemo && (
@@ -1377,6 +1392,7 @@ export default function AccountSettingsSheet({
   onOpenAdminPage,
   onOpenMegascansLab,
   onRequestPremiumFeature,
+  onOpenProSubscription,
   onLogout,
   onAccountDeleted,
 }) {
@@ -1408,6 +1424,7 @@ export default function AccountSettingsSheet({
             onOpenAdminPage={onOpenAdminPage}
             onOpenMegascansLab={onOpenMegascansLab}
             onRequestPremiumFeature={onRequestPremiumFeature}
+            onOpenProSubscription={onOpenProSubscription}
             onLogout={onLogout}
             onAccountDeleted={onAccountDeleted}
             onOpenLegalDoc={setLegalDoc}
