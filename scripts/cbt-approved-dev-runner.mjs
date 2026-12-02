@@ -879,8 +879,12 @@ async function sendOutcomeEmail({ resendApiKey, fromEmail, toEmail, email, dryRu
       },
       12000
     );
+    if (!res.ok) {
+      process.stderr.write(`[antigravity-dev] Outcome email delivery failed (HTTP ${res.status})\n`);
+    }
     return res.ok;
-  } catch {
+  } catch (err) {
+    process.stderr.write(`[antigravity-dev] Outcome email error: ${err?.message || err}\n`);
     return false;
   }
 }
@@ -1263,7 +1267,7 @@ export async function runApprovedDevPipeline(options = {}) {
     git(['config', 'user.email', '41898282+github-actions[bot]@users.noreply.github.com']);
     git(['add', '--', ...changedFiles]);
     git(['commit', '-m', commitMessage]);
-    git(['push', '--force-with-lease', 'origin', branchName]);
+    git(['push', '--force', 'origin', branchName]);
 
     const issueMatch = String(report.github_issue_url || report.githubIssueUrl || '').match(/\/issues\/(\d+)/);
     const issueRef = issueMatch ? `Closes #${issueMatch[1]}` : '';
