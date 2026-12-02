@@ -420,3 +420,137 @@ test.describe('Executable User Process Map — Social OAuth E2E', () => {
     }
   );
 });
+
+test.describe('Executable User Process Map — CBT Founder 1-Click Approval E2E', () => {
+  test.use({ reducedMotion: 'reduce' });
+
+  test(
+    journeyTitle(
+      'UPM-OPS-04',
+      'renders Admin approval block and executes signed 1-click founder approval flow'
+    ),
+    async ({ page }) => {
+      // 1. Authenticate as seeded admin
+      const loginRes = await page.request.post('/api/auth/login', {
+        data: { username: 'admin', password: 'admin' },
+      });
+      expect(loginRes.ok()).toBeTruthy();
+      const loginBody = (await loginRes.json()) as {
+        token: string;
+        user: Record<string, unknown>;
+      };
+      expect(loginBody.token).toBeTruthy();
+      const adminHeaders = { Authorization: `Bearer ${loginBody.token}` };
+
+      // 2. Seed a CBT feedback item + structured improvement plan
+      const uniqueTag = `UPM-OPS-04-${Date.now()}`;
+      const createRes = await page.request.post('/api/cbt/feedback', {
+        data: {
+          category: 'improvement',
+          severity: 'normal',
+          message: `[${uniqueTag}] 설정을 변경해도 하단 문구는 바뀌지 않음`,
+          route: '/app#outfits',
+          viewport: '393x852',
+          deviceInfo: 'Playwright Mobile',
+          appVersion: '0.1.0-cbt',
+        },
+      });
+      expect(createRes.status()).toBe(201);
+      const created = (await createRes.json()) as { ok: boolean; id: number };
+      expect(created.ok).toBe(true);
+
+      const patchRes = await page.request.patch(`/api/admin/cbt-feedback/${created.id}/triage`, {
+        headers: adminHeaders,
+        data: {
+          status: 'triaged',
+          triageBucket: 'founder_required',
+          triageSummary: `[${uniqueTag}] 설정 변경 시 하단 문구 미갱신`,
+          triageRecommendation: '승인 시 안티그라비티가 상태 바인딩을 수정합니다.',
+          triagePlan: {
+            rootCauseKo: '설정 변경 상태가 하단 문구 계산식에 반영되지 않습니다.',
+            proposedFixKo: '단일 파생 상태로 연결해 즉시 갱신합니다.',
+            implementationSteps: ['상태 확인', '바인딩 수정', '검증 후 배포'],
+            targetFiles: ['src/components/OutfitStudioView.jsx'],
+            deployImpactKo: '프론트엔드 UI만 반영',
+            riskLevel: 'low',
+          },
+        },
+      });
+      expect(patchRes.ok()).toBeTruthy();
+
+      // 3. Fetch single-report detail with signed 7-day approvalUrl
+      const detailRes = await page.request.get(`/api/admin/cbt-feedback/${created.id}`, {
+        headers: adminHeaders,
+      });
+      expect(detailRes.ok()).toBeTruthy();
+      const detail = (await detailRes.json()) as {
+        ok: boolean;
+        report: { approvalUrl?: string; approval_status?: string | null };
+      };
+      expect(detail.ok).toBe(true);
+      expect(detail.report.approvalUrl).toMatch(
+        /\/api\/admin\/cbt-feedback\/\d+\/approve\?sig=.+&exp=\d+/
+      );
+
+      // 4. Verify Admin Console /admin CBT feedback tab exposes the real approval block & CTA
+      await page.addInitScript(
+        ({ token, user }) => {
+          localStorage.setItem('ainventory_auth_token', token);
+          localStorage.setItem('ainventory_token', token);
+          localStorage.setItem(
+            'ainventory_user',
+            JSON.stringify({ ...user, onboardingCompleted: true, profileCompleted: true })
+          );
+          localStorage.setItem('ainventory_onboarding_done', '1');
+          localStorage.setItem('ainventory_onboarding_v2_done', '1');
+          localStorage.setItem('ainventory_lang_v1', 'ko');
+        },
+        { token: loginBody.token, user: loginBody.user }
+      );
+      await page.goto('/admin', { waitUntil: 'domcontentloaded' });
+      const feedbackTab = page.locator('[data-admin-subtab="feedback"]');
+      await expect(feedbackTab).toBeVisible({ timeout: 15000 });
+      await feedbackTab.click();
+      await assertJourneyEntry(page, 'UPM-OPS-04', { timeout: 15000 });
+      await assertJourneyExit(page, 'UPM-OPS-04', { timeout: 15000 });
+      await expect(
+        page.locator(`[data-cbt-approval-block="${created.id}"]`)
+      ).toBeVisible({ timeout: 15000 });
+      await expect(
+        page.locator(`[data-cbt-approve-deploy-btn="${created.id}"]`)
+      ).toBeVisible({ timeout: 15000 });
+
+      // 5. Open read-only signed confirmation page (CSP script-free & prefetcher-safe GET)
+      const parsedApproval = new URL(String(detail.report.approvalUrl));
+      await page.goto(`${parsedApproval.pathname}${parsedApproval.search}`, {
+        waitUntil: 'domcontentloaded',
+      });
+      await expect(page.locator('body')).toContainText('안티 개선 방안 (제안)');
+      expect(await page.locator('script').count()).toBe(0);
+
+      const afterGetRes = await page.request.get(`/api/admin/cbt-feedback/${created.id}`, {
+        headers: adminHeaders,
+      });
+      const afterGetBody = (await afterGetRes.json()) as {
+        report: { approval_status?: string | null };
+      };
+      expect(afterGetBody.report.approval_status).toBeNull();
+
+      // 6. Submit real HTML form POST to approve & verify persisted status
+      await page.locator('#founderNote').fill('UPM-OPS-04 E2E 승인 테스트');
+      await page.locator('button[name="decision"][value="approve"]').click();
+      await expect(page.locator('.banner')).toBeVisible({ timeout: 15000 });
+      await expect(page.locator('body')).toContainText('이미 승인되어 처리 중이거나 배포가 완료된 항목입니다.');
+
+      const afterPostRes = await page.request.get(`/api/admin/cbt-feedback/${created.id}`, {
+        headers: adminHeaders,
+      });
+      const afterPostBody = (await afterPostRes.json()) as {
+        report: { status?: string; approval_status?: string; founder_note?: string };
+      };
+      expect(afterPostBody.report.status).toBe('approved_for_dev');
+      expect(afterPostBody.report.approval_status).toBe('approved');
+      expect(afterPostBody.report.founder_note).toBe('UPM-OPS-04 E2E 승인 테스트');
+    }
+  );
+});

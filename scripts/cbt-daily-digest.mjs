@@ -131,6 +131,8 @@ function formatCategoryLabel(category) {
   const key = String(category || '').trim().toLowerCase();
   const map = {
     bug: '버그',
+    crash: '크래시',
+    improvement: '개선 제안',
     ui: '화면·UX',
     ux: '화면·UX',
     feature: '기능 제안',
@@ -155,7 +157,7 @@ function formatCategoryLabel(category) {
  */
 function formatSeverityBadge(severity) {
   const key = String(severity || 'normal').trim().toLowerCase();
-  if (key === 'critical' || key === 'blocker') {
+  if (key === 'critical' || key === 'blocker' || key === 'p0_crash') {
     return { label: '긴급', bg: '#fef2f2', fg: '#991b1b', border: '#fecaca' };
   }
   if (key === 'high') {
@@ -165,6 +167,93 @@ function formatSeverityBadge(severity) {
     return { label: '낮음', bg: '#f4f4f5', fg: '#52525b', border: '#e4e4e7' };
   }
   return { label: '보통', bg: '#f4f4f5', fg: '#3f3f46', border: '#e4e4e7' };
+}
+
+/**
+ * Format risk level badge for improvement plans.
+ * @param {string | undefined | null} riskLevel
+ */
+function formatRiskBadge(riskLevel) {
+  const key = String(riskLevel || 'medium').trim().toLowerCase();
+  if (key === 'low') {
+    return { label: '리스크 낮음', bg: '#f0fdf4', fg: '#166534', border: '#bbf7d0' };
+  }
+  if (key === 'high') {
+    return { label: '리스크 높음', bg: '#fef2f2', fg: '#991b1b', border: '#fecaca' };
+  }
+  return { label: '리스크 보통', bg: '#f4f4f5', fg: '#3f3f46', border: '#e4e4e7' };
+}
+
+/**
+ * Normalize structured improvement plan payload safely.
+ * @param {unknown} rawPlan
+ */
+function resolveItemPlan(item) {
+  const raw = item?.triagePlan || item?.triage_plan || item?.improvementPlan;
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  const rootCauseKo = String(raw.rootCauseKo ?? raw.root_cause_ko ?? '').trim();
+  const proposedFixKo = String(raw.proposedFixKo ?? raw.proposed_fix_ko ?? '').trim();
+  const deployImpactKo = String(raw.deployImpactKo ?? raw.deploy_impact_ko ?? '').trim();
+  const steps = Array.isArray(raw.implementationSteps ?? raw.implementation_steps)
+    ? (raw.implementationSteps ?? raw.implementation_steps)
+        .map((s) => String(s || '').trim())
+        .filter(Boolean)
+        .slice(0, 4)
+    : [];
+  const files = Array.isArray(raw.targetFiles ?? raw.target_files)
+    ? (raw.targetFiles ?? raw.target_files)
+        .map((f) => String(f || '').trim())
+        .filter(Boolean)
+        .slice(0, 4)
+    : [];
+  const riskLevel = String(raw.riskLevel ?? raw.risk_level ?? 'medium').trim().toLowerCase();
+  if (!rootCauseKo && !proposedFixKo && steps.length === 0) return null;
+  return { rootCauseKo, proposedFixKo, deployImpactKo, steps, files, riskLevel };
+}
+
+/**
+ * Render structured improvement plan block inside an email card.
+ * @param {ReturnType<typeof resolveItemPlan>} plan
+ * @returns {string}
+ */
+function renderImprovementPlanHtml(plan) {
+  if (!plan) return '';
+  const risk = formatRiskBadge(plan.riskLevel);
+  const stepsHtml =
+    plan.steps.length > 0
+      ? `<ol style="margin:6px 0 0;padding-left:18px;font-size:12px;line-height:1.55;color:#27272a;" class="text-secondary">${plan.steps
+          .map((step) => `<li style="margin-bottom:3px;">${escapeHtml(step)}</li>`)
+          .join('')}</ol>`
+      : '';
+  const filesLine =
+    plan.files.length > 0
+      ? `<div class="text-muted" style="margin-top:6px;font-size:11px;line-height:1.5;color:#52525b;">예상 수정 파일 · <code style="font-family:ui-monospace,SFMono-Regular,Menlo,monospace;">${plan.files
+          .map(escapeHtml)
+          .join(', ')}</code></div>`
+      : '';
+  const impactLine = plan.deployImpactKo
+    ? `<div class="text-muted" style="margin-top:4px;font-size:11px;line-height:1.5;color:#52525b;">배포 영향 · ${escapeHtml(plan.deployImpactKo)}</div>`
+    : '';
+
+  return `<div class="plan-box" style="margin:0 0 12px;padding:11px 13px;background:#ffffff;border:1px solid #e4e4e7;border-radius:10px;">
+    <div style="margin-bottom:6px;">
+      <strong class="text-primary" style="font-size:12px;color:#111114;margin-right:6px;">개선 방안 (안티 제안)</strong>
+      <span style="display:inline-block;padding:1px 7px;border-radius:999px;background:${risk.bg};color:${risk.fg};border:1px solid ${risk.border};font-size:10px;font-weight:600;">${escapeHtml(risk.label)}</span>
+    </div>
+    ${
+      plan.rootCauseKo
+        ? `<div class="text-secondary" style="font-size:12px;line-height:1.55;color:#27272a;margin-bottom:4px;"><strong class="text-primary" style="color:#111114;">원인 추정</strong> · ${escapeHtml(plan.rootCauseKo)}</div>`
+        : ''
+    }
+    ${
+      plan.proposedFixKo
+        ? `<div class="text-secondary" style="font-size:12px;line-height:1.55;color:#27272a;margin-bottom:4px;"><strong class="text-primary" style="color:#111114;">수정 방향</strong> · ${escapeHtml(plan.proposedFixKo)}</div>`
+        : ''
+    }
+    ${stepsHtml}
+    ${filesLine}
+    ${impactLine}
+  </div>`;
 }
 
 /**
@@ -242,8 +331,10 @@ function renderFounderCardHtml(item) {
   const message = escapeHtml(item.message || '(내용 없음)');
   const summary = escapeHtml(item.triageSummary || '');
   const recommendation = escapeHtml(
-    item.triageRecommendation || '대표님 확인 후 처리 방향을 결정해 주세요.'
+    item.triageRecommendation || '개선 방안을 검토한 뒤 승인 여부를 결정해 주세요.'
   );
+  const plan = resolveItemPlan(item);
+  const planHtml = renderImprovementPlanHtml(plan);
   const route = escapeHtml(item.route || '-');
   const viewport = escapeHtml(item.viewport || '-');
   const deviceInfo = escapeHtml(item.deviceInfo || '-');
@@ -252,8 +343,14 @@ function renderFounderCardHtml(item) {
   const screenshotUrl = sanitizeHttpUrl(item.screenshotSignedUrl || item.screenshotUrl);
   const attachmentUrls = sanitizeHttpUrlArray(item.attachmentSignedUrls || item.attachmentUrls);
   const issueUrl = sanitizeHttpUrl(item.githubIssueUrl);
+  const approvalUrl = sanitizeHttpUrl(item.approvalUrl);
 
   const actionButtons = [];
+  if (approvalUrl) {
+    actionButtons.push(
+      `<a href="${escapeHtml(approvalUrl)}" class="btn-approve" style="display:inline-block;margin:0 8px 6px 0;padding:9px 15px;border-radius:999px;background:#166534;color:#ffffff;font-size:12px;font-weight:700;text-decoration:none;">✓ 승인 · 안티 개발·배포</a>`
+    );
+  }
   if (screenshotUrl) {
     actionButtons.push(
       `<a href="${escapeHtml(screenshotUrl)}" style="display:inline-block;margin:0 8px 6px 0;padding:8px 14px;border-radius:999px;background:#111114;color:#ffffff;font-size:12px;font-weight:600;text-decoration:none;">스크린샷 보기 (7일 만료)</a>`
@@ -289,9 +386,10 @@ function renderFounderCardHtml(item) {
         <div class="text-muted" style="font-size:12px;line-height:1.55;color:#52525b;margin-bottom:8px;">
           제보자 ${reporter} · 화면 <code style="font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:11px;">${route}</code> · ${deviceInfo} (${viewport}) · v${appVersion}
         </div>
-        <div class="hint-box" style="padding:9px 12px;background:#f4f4f5;border-radius:8px;font-size:12px;line-height:1.55;color:#27272a;margin-bottom:${actionButtons.length > 0 ? '12px' : '0'};">
-          <strong style="color:#111114;">추천 판단 포인트</strong> · ${recommendation}
+        <div class="hint-box" style="padding:9px 12px;background:#f4f4f5;border-radius:8px;font-size:12px;line-height:1.55;color:#27272a;margin-bottom:${planHtml || actionButtons.length > 0 ? '10px' : '0'};">
+          <strong class="text-primary" style="color:#111114;">판단 포인트</strong> · ${recommendation}
         </div>
+        ${planHtml}
         ${actionButtons.length > 0 ? `<div>${actionButtons.join('')}</div>` : ''}
       </td>
     </tr>
@@ -307,9 +405,12 @@ function renderFounderCardHtml(item) {
 function renderAgentCardHtml(item, hasPr) {
   const summary = escapeHtml(item.triageSummary || item.message || '(요약 없음)');
   const recommendation = escapeHtml(item.triageRecommendation || '');
+  const plan = resolveItemPlan(item);
+  const planHtml = renderImprovementPlanHtml(plan);
   const route = escapeHtml(item.route || '-');
   const prUrl = sanitizeHttpUrl(item.githubPrUrl);
   const issueUrl = sanitizeHttpUrl(item.githubIssueUrl);
+  const approvalUrl = sanitizeHttpUrl(item.approvalUrl);
   const attachmentUrls = sanitizeHttpUrlArray(item.attachmentSignedUrls || item.attachmentUrls);
   const suspectedFiles = Array.isArray(item.suspectedFiles)
     ? item.suspectedFiles.slice(0, 3).map((f) => escapeHtml(f))
@@ -317,7 +418,7 @@ function renderAgentCardHtml(item, hasPr) {
 
   const statusBadge = hasPr
     ? `<span style="display:inline-block;padding:2px 8px;border-radius:999px;background:#f0fdf4;color:#166534;border:1px solid #bbf7d0;font-size:11px;font-weight:600;margin-right:6px;">PR 열림 · 검증 통과</span>`
-    : `<span style="display:inline-block;padding:2px 8px;border-radius:999px;background:#f4f4f5;color:#3f3f46;border:1px solid #d4d4d8;font-size:11px;font-weight:600;margin-right:6px;">이슈 등록 · 처리 대기</span>`;
+    : `<span style="display:inline-block;padding:2px 8px;border-radius:999px;background:#f4f4f5;color:#3f3f46;border:1px solid #d4d4d8;font-size:11px;font-weight:600;margin-right:6px;">이슈 등록 · 승인 대기</span>`;
 
   const verifyBadge =
     hasPr || item.verificationPassed
@@ -325,6 +426,11 @@ function renderAgentCardHtml(item, hasPr) {
       : '';
 
   const buttons = [];
+  if (!hasPr && approvalUrl) {
+    buttons.push(
+      `<a href="${escapeHtml(approvalUrl)}" class="btn-approve" style="display:inline-block;margin:0 8px 6px 0;padding:9px 15px;border-radius:999px;background:#166534;color:#ffffff;font-size:12px;font-weight:700;text-decoration:none;">✓ 승인 · 안티 개발·배포</a>`
+    );
+  }
   if (prUrl) {
     buttons.push(
       `<a href="${escapeHtml(prUrl)}" style="display:inline-block;margin:0 8px 6px 0;padding:8px 14px;border-radius:999px;background:#111114;color:#ffffff;font-size:12px;font-weight:600;text-decoration:none;">PR 바로가기</a>`
@@ -355,13 +461,14 @@ function renderAgentCardHtml(item, hasPr) {
             ? `<div class="text-muted" style="font-size:12px;line-height:1.55;color:#52525b;margin-bottom:6px;">${recommendation}</div>`
             : ''
         }
-        <div class="text-muted" style="font-size:12px;line-height:1.55;color:#71717a;margin-bottom:${buttons.length > 0 ? '10px' : '0'};">
+        <div class="text-muted" style="font-size:12px;line-height:1.55;color:#71717a;margin-bottom:${planHtml || buttons.length > 0 ? '10px' : '0'};">
           화면 <code style="font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:11px;">${route}</code>${
             suspectedFiles.length > 0
               ? ` · 의심 파일 <code style="font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:11px;">${suspectedFiles.join(', ')}</code>`
               : ''
           }
         </div>
+        ${planHtml}
         ${buttons.length > 0 ? `<div>${buttons.join('')}</div>` : ''}
       </td>
     </tr>
@@ -440,8 +547,11 @@ function wrapEmailHtml({ dateKst, title, lead, bodyHtml, repoUrl }) {
       .item-card, .kpi-cell { background-color: #18181b !important; border-color: #27272a !important; }
       .quote-box { background-color: #111114 !important; color: #e4e4e7 !important; border-left-color: #d6b889 !important; }
       .hint-box { background-color: #27272a !important; color: #e4e4e7 !important; }
+      .plan-box { background-color: #111114 !important; border-color: #27272a !important; }
       .text-primary { color: #f5f5f7 !important; }
+      .text-secondary { color: #d4d4d8 !important; }
       .text-muted { color: #a1a1aa !important; }
+      .btn-approve { background-color: #15803d !important; color: #ffffff !important; }
       .btn-secondary { background-color: #27272a !important; color: #f5f5f7 !important; border-color: #3f3f46 !important; }
       .divider { border-color: #27272a !important; }
     }
@@ -463,7 +573,7 @@ function wrapEmailHtml({ dateKst, title, lead, bodyHtml, repoUrl }) {
     </tr>
     <tr>
       <td style="padding:16px 26px;border-top:1px solid #e5e5ea;font-size:12px;line-height:1.55;color:#71717a;" class="divider text-muted">
-        매일 오전 8시(KST) 자동 발송 · 자동 수정 PR은 검증 통과 후에도 <code style="font-family:ui-monospace,SFMono-Regular,Menlo,monospace;">main</code>에 자동 병합되지 않습니다.<br />
+        매일 오전 8시(KST) 자동 발송 · 각 카드의 승인 버튼을 누르면 확인 화면을 거쳐 안티그라비티가 개발·검증·배포를 진행합니다.<br />
         <a href="${escapeHtml(safeRepoUrl)}/issues?q=is%3Aissue+label%3Acbt-feedback" style="color:#52525b;text-decoration:underline;">CBT 이슈 목록</a> ·
         <a href="${escapeHtml(safeRepoUrl)}/pulls" style="color:#52525b;text-decoration:underline;">열린 PR 확인</a>
       </td>
@@ -734,6 +844,20 @@ export function renderDailyDigestEmail({
       if (item.triageRecommendation) {
         textLines.push(`    판단 포인트: ${item.triageRecommendation}`);
       }
+      const plan = resolveItemPlan(item);
+      if (plan) {
+        if (plan.rootCauseKo) textLines.push(`    원인 추정: ${plan.rootCauseKo}`);
+        if (plan.proposedFixKo) textLines.push(`    개선 방안: ${plan.proposedFixKo}`);
+        plan.steps.forEach((step, idx) => {
+          textLines.push(`      ${idx + 1}. ${step}`);
+        });
+        if (plan.files.length > 0) {
+          textLines.push(`    예상 수정 파일: ${plan.files.join(', ')}`);
+        }
+        if (plan.deployImpactKo) textLines.push(`    배포 영향: ${plan.deployImpactKo}`);
+      }
+      const approval = sanitizeHttpUrl(item.approvalUrl);
+      if (approval) textLines.push(`    승인 · 안티 개발·배포: ${approval}`);
       const shot = sanitizeHttpUrl(item.screenshotSignedUrl || item.screenshotUrl);
       if (shot) textLines.push(`    스크린샷(7일 만료): ${shot}`);
       const extraAttachments = sanitizeHttpUrlArray(
@@ -763,7 +887,13 @@ export function renderDailyDigestEmail({
       if (item.githubIssueUrl) textLines.push(`    GitHub 이슈: ${item.githubIssueUrl}`);
     }
     for (const item of queuedAgentItems) {
-      textLines.push(`  #${item.id} [이슈 등록 · 처리 대기] ${item.triageSummary || item.message}`);
+      textLines.push(`  #${item.id} [이슈 등록 · 승인 대기] ${item.triageSummary || item.message}`);
+      const plan = resolveItemPlan(item);
+      if (plan?.proposedFixKo) {
+        textLines.push(`    개선 방안: ${plan.proposedFixKo}`);
+      }
+      const approval = sanitizeHttpUrl(item.approvalUrl);
+      if (approval) textLines.push(`    승인 · 안티 개발·배포: ${approval}`);
       const extraAttachments = sanitizeHttpUrlArray(
         item.attachmentSignedUrls || item.attachmentUrls
       );
@@ -842,6 +972,7 @@ async function markReportsDigestSent({ items, apiBaseUrl, batchApiToken, fetchIm
       triageBucket: item.triageBucket || 'founder_required',
       triageSummary: item.triageSummary || null,
       triageRecommendation: item.triageRecommendation || null,
+      ...(item.triagePlan ? { triagePlan: item.triagePlan } : {}),
       githubIssueUrl: item.githubIssueUrl || null,
       githubPrUrl: item.githubPrUrl || null,
       markDigestSent: true,

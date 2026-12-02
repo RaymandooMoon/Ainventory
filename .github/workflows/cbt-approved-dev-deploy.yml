@@ -1,0 +1,294 @@
+name: Antigravity CBT Approved Dev & Deploy
+
+on:
+  workflow_dispatch:
+    inputs:
+      report_id:
+        description: '승인된 CBT 피드백 리포트 ID'
+        required: true
+        type: string
+      approval_mode:
+        description: '실행 모드 (auto_deploy: 검증 통과 시 자동 병합·배포 / pr_only: PR만 생성)'
+        required: false
+        default: 'auto_deploy'
+        type: choice
+        options:
+          - 'auto_deploy'
+          - 'pr_only'
+      founder_note:
+        description: '대표님 추가 지시사항 (선택)'
+        required: false
+        default: ''
+        type: string
+      dry_run:
+        description: '드라이런 모드 (로컬 패치·검증만 시뮬레이션, 푸시/병합 없음)'
+        required: false
+        default: false
+        type: boolean
+  issues:
+    types: [labeled]
+
+permissions: {}
+
+concurrency:
+  group: cbt-approved-dev-${{ inputs.report_id || github.event.issue.number || 'run' }}
+  cancel-in-progress: false
+
+jobs:
+  antigravity-dev:
+    name: Antigravity Autonomous Dev & Verify
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    permissions:
+      contents: write
+      issues: write
+      pull-requests: write
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event_name == 'issues' && github.event.label.name == 'antigravity:approved' && github.event.sender.login == github.repository_owner)
+    outputs:
+      status: ${{ steps.runner.outputs.status }}
+      merged: ${{ steps.runner.outputs.merged }}
+      backend_changed: ${{ steps.runner.outputs.backend_changed }}
+      frontend_changed: ${{ steps.runner.outputs.frontend_changed }}
+      pr_url: ${{ steps.runner.outputs.pr_url }}
+      commit_sha: ${{ steps.runner.outputs.commit_sha }}
+    steps:
+      - name: Resolve approved CBT report ID
+        id: resolve
+        shell: bash
+        env:
+          INPUT_REPORT_ID: ${{ inputs.report_id || '' }}
+          ISSUE_TITLE: ${{ github.event.issue.title || '' }}
+        run: |
+          set -euo pipefail
+          REPORT_ID="${INPUT_REPORT_ID}"
+          if [ -z "${REPORT_ID}" ] && [ -n "${ISSUE_TITLE}" ]; then
+            REPORT_ID="$(printf '%s' "${ISSUE_TITLE}" | sed -nE 's/.*\[CBT #([0-9]+)\].*/\1/p' | head -n 1)"
+          fi
+          if ! [[ "${REPORT_ID}" =~ ^[0-9]+$ ]]; then
+            echo "::warning::Could not resolve numeric CBT report_id from workflow input or issue title."
+            echo "valid=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          echo "valid=true" >> "$GITHUB_OUTPUT"
+          echo "report_id=${REPORT_ID}" >> "$GITHUB_OUTPUT"
+
+      - name: Checkout repository
+        if: steps.resolve.outputs.valid == 'true'
+        uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 0
+
+      - name: Set up Node.js 22
+        if: steps.resolve.outputs.valid == 'true'
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+
+      - name: Install dependencies
+        if: steps.resolve.outputs.valid == 'true'
+        run: npm ci
+
+      - name: Run Antigravity Autonomous Dev & Verify Loop
+        id: runner
+        if: steps.resolve.outputs.valid == 'true'
+        shell: bash
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          REPORT_ID: ${{ steps.resolve.outputs.report_id }}
+          APPROVAL_MODE: ${{ github.event_name == 'issues' && 'pr_only' || inputs.approval_mode || 'pr_only' }}
+          ALLOW_ISSUE_LABEL_APPROVAL: ${{ github.event_name == 'issues' && 'true' || 'false' }}
+          FOUNDER_NOTE: ${{ inputs.founder_note || '' }}
+          DRY_RUN: ${{ inputs.dry_run || false }}
+          CBT_API_BASE_URL: ${{ secrets.CBT_API_BASE_URL || vars.CBT_API_BASE_URL || 'https://ainvtry.com' }}
+          CBT_BATCH_API_TOKEN: ${{ secrets.CBT_BATCH_API_TOKEN }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY || secrets.VITE_GEMINI_API_KEY }}
+          GEMINI_DEV_MODEL: ${{ vars.GEMINI_DEV_MODEL || 'gemini-2.5-pro' }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          RESEND_API_KEY: ${{ secrets.RESEND_API_KEY }}
+          RESEND_FROM_EMAIL: ${{ secrets.RESEND_FROM_EMAIL || vars.RESEND_FROM_EMAIL }}
+          CBT_FOUNDER_EMAIL: ${{ secrets.CBT_FOUNDER_EMAIL || vars.CBT_FOUNDER_EMAIL || secrets.NOTIFY_TO_EMAIL || vars.NOTIFY_TO_EMAIL }}
+        run: |
+          set -euo pipefail
+          ARGS=(--report-id "${REPORT_ID}" --mode "${APPROVAL_MODE}" --out /tmp/antigravity-dev-outcome.json)
+          if [ -n "${FOUNDER_NOTE}" ]; then
+            ARGS+=(--founder-note "${FOUNDER_NOTE}")
+          fi
+          if [ "${DRY_RUN}" = "true" ]; then
+            ARGS+=(--dry-run)
+          fi
+          node scripts/cbt-approved-dev-runner.mjs "${ARGS[@]}"
+
+  deploy-cloud-run:
+    name: Deploy Updated API to GCP Cloud Run (Seoul)
+    needs: antigravity-dev
+    permissions:
+      contents: read
+      id-token: write
+    if: >-
+      needs.antigravity-dev.outputs.merged == 'true' &&
+      needs.antigravity-dev.outputs.backend_changed == 'true' &&
+      vars.GCP_PROJECT_ID != '' &&
+      vars.GCP_WORKLOAD_IDENTITY_PROVIDER != '' &&
+      vars.GCP_CLOUD_RUN_DEPLOY_SA != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout merged main commit
+        uses: actions/checkout@v4
+        with:
+          ref: main
+
+      - name: Authenticate to Google Cloud (Keyless WIF OIDC)
+        uses: google-github-actions/auth@v2
+        with:
+          workload_identity_provider: ${{ vars.GCP_WORKLOAD_IDENTITY_PROVIDER }}
+          service_account: ${{ vars.GCP_CLOUD_RUN_DEPLOY_SA }}
+
+      - name: Set up Cloud SDK
+        uses: google-github-actions/setup-gcloud@v2
+
+      - name: Configure Docker for Artifact Registry
+        run: |
+          REGION="${{ vars.GCP_REGION || 'asia-northeast3' }}"
+          gcloud auth configure-docker "${REGION}-docker.pkg.dev" --quiet
+
+      - name: Build and push container image
+        id: image
+        env:
+          GCP_PROJECT_ID: ${{ vars.GCP_PROJECT_ID }}
+          GCP_REGION: ${{ vars.GCP_REGION || 'asia-northeast3' }}
+          AR_REPO: ${{ vars.GCP_ARTIFACT_REGISTRY_REPO || 'ainventory' }}
+          RUN_SERVICE: ${{ vars.GCP_CLOUD_RUN_SERVICE || 'ainventory-api' }}
+        run: |
+          set -euo pipefail
+          COMMIT_SHA="$(git rev-parse HEAD)"
+          IMAGE_URI="${GCP_REGION}-docker.pkg.dev/${GCP_PROJECT_ID}/${AR_REPO}/${RUN_SERVICE}:${COMMIT_SHA}"
+          docker build --platform linux/amd64 -t "${IMAGE_URI}" .
+          docker push "${IMAGE_URI}"
+          echo "uri=${IMAGE_URI}" >> "${GITHUB_OUTPUT}"
+
+      - name: Deploy to Cloud Run (Seoul asia-northeast3)
+        id: deploy
+        env:
+          GCP_PROJECT_ID: ${{ vars.GCP_PROJECT_ID }}
+          GCP_REGION: ${{ vars.GCP_REGION || 'asia-northeast3' }}
+          RUN_SERVICE: ${{ vars.GCP_CLOUD_RUN_SERVICE || 'ainventory-api' }}
+          RUNTIME_SA: ${{ vars.GCP_CLOUD_RUN_RUNTIME_SA }}
+          DEPLOY_SA: ${{ vars.GCP_CLOUD_RUN_DEPLOY_SA }}
+          SQL_CONN: ${{ vars.GCP_CLOUD_SQL_CONNECTION }}
+          GCS_PRIVATE: ${{ vars.GCP_GCS_PRIVATE_BUCKET }}
+          GCS_SCRATCH: ${{ vars.GCP_GCS_SCRATCH_BUCKET }}
+          CBT_BATCH_SECRET_ENABLED: ${{ vars.CBT_BATCH_SECRET_ENABLED || 'false' }}
+        run: |
+          set -euo pipefail
+          SERVICE_JSON_TMP="$(mktemp)"
+          trap 'rm -f "${SERVICE_JSON_TMP}"' EXIT
+          gcloud run services describe "${RUN_SERVICE}" \
+            --project="${GCP_PROJECT_ID}" \
+            --region="${GCP_REGION}" \
+            --format=json > "${SERVICE_JSON_TMP}" || : > "${SERVICE_JSON_TMP}"
+
+          ENABLED_OPTIONAL_SECRETS=()
+          while IFS= read -r candidate_secret; do
+            [[ -z "${candidate_secret}" ]] && continue
+            if [[ -n "$(gcloud secrets versions list "${candidate_secret}" \
+              --project="${GCP_PROJECT_ID}" \
+              --filter="state=ENABLED" \
+              --limit=1 \
+              --format="value(name)" 2>/dev/null || true)" ]]; then
+              ENABLED_OPTIONAL_SECRETS+=("${candidate_secret}")
+            fi
+          done < <(node scripts/resolve-cloud-run-secrets.mjs --list-optional)
+
+          RESOLVE_ARGS=(
+            --service-json-file "${SERVICE_JSON_TMP}"
+            --enabled-secrets "$(IFS=,; echo "${ENABLED_OPTIONAL_SECRETS[*]-}")"
+          )
+          if [[ "${CBT_BATCH_SECRET_ENABLED}" == "true" ]]; then
+            RESOLVE_ARGS+=(--enable-cbt-batch)
+          fi
+          SECRETS_SPEC="$(node scripts/resolve-cloud-run-secrets.mjs "${RESOLVE_ARGS[@]}")"
+
+          DEPLOY_ARGS=(
+            run deploy "${RUN_SERVICE}"
+            --project="${GCP_PROJECT_ID}"
+            --region="${GCP_REGION}"
+            --image="${{ steps.image.outputs.uri }}"
+            --platform=managed
+            --allow-unauthenticated
+            --port=8080
+            --cpu=1
+            --memory=512Mi
+            --concurrency=80
+            --timeout=120
+            --min-instances=0
+            --max-instances=5
+            --service-account="${RUNTIME_SA}"
+            --set-env-vars="^|^NODE_ENV=production|TRUST_PROXY=1|SEED_DEMO_DATA=false|APP_PUBLIC_ORIGIN=https://ainvtry.com|CORS_ALLOWED_ORIGINS=https://ainvtry.com,https://www.ainvtry.com,https://raymandoomoon.github.io,https://localhost,capacitor://localhost|GCS_PRIVATE_BUCKET=${GCS_PRIVATE}|GCS_SCRATCH_BUCKET=${GCS_SCRATCH}|RESEND_FROM_EMAIL=iNVTRY <newsletter@ainvtry.com>|OPS_BRIEFING_FROM_EMAIL=iNVTRY Ops <newsletter@ainvtry.com>|NEWSLETTER_NOTIFY_EMAIL=raymond@ainvtry.com|OPS_SCHEDULER_SA_EMAILS=${RUNTIME_SA},${DEPLOY_SA}"
+            --update-secrets="${SECRETS_SPEC}"
+          )
+          if [[ -n "${SQL_CONN}" ]]; then
+            DEPLOY_ARGS+=(--add-cloudsql-instances="${SQL_CONN}")
+          fi
+          gcloud "${DEPLOY_ARGS[@]}"
+          SERVICE_URL="$(gcloud run services describe "${RUN_SERVICE}" --project="${GCP_PROJECT_ID}" --region="${GCP_REGION}" --format='value(status.url)')"
+          curl -fsS --max-time 15 "${SERVICE_URL}/api/build-info"
+
+  deploy-pages:
+    name: Deploy Updated Web Atelier to GitHub Pages
+    needs: antigravity-dev
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    if: >-
+      needs.antigravity-dev.outputs.merged == 'true' &&
+      needs.antigravity-dev.outputs.frontend_changed == 'true'
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - name: Checkout merged main commit
+        uses: actions/checkout@v4
+        with:
+          ref: main
+
+      - name: Set up Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+
+      - name: ConfigurVITE_STATIC_STANDALONE: '1'
+        run: |
+          set -euo pipefail
+          npm ci
+          npx vite build --base=/Ainventory/
+          cp dist/index.html dist/404.html
+          touch dist/.nojekyll
+
+      - name: Upload GitHub Pages artifact
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: dist
+
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4
+h dist/.nojekyll
+
+      - name: Upload GitHub Pages artifact
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: dist
+
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4

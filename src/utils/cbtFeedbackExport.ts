@@ -9,6 +9,15 @@
 
 import { sanitizeCsvCell } from './newsletterCsv.ts';
 
+export interface CbtFeedbackImprovementPlan {
+  readonly rootCauseKo?: string;
+  readonly proposedFixKo?: string;
+  readonly implementationSteps?: readonly string[];
+  readonly targetFiles?: readonly string[];
+  readonly deployImpactKo?: string;
+  readonly riskLevel?: 'low' | 'medium' | 'high' | string;
+}
+
 export interface CbtFeedbackExportReport {
   readonly id: number;
   readonly user_id?: string | null;
@@ -31,6 +40,12 @@ export interface CbtFeedbackExportReport {
   readonly triage_bucket?: string | null;
   readonly triage_summary?: string | null;
   readonly triage_recommendation?: string | null;
+  readonly triage_plan?: CbtFeedbackImprovementPlan | null;
+  readonly triagePlan?: CbtFeedbackImprovementPlan | null;
+  readonly approval_status?: string | null;
+  readonly approval_mode?: string | null;
+  readonly workflow_run_url?: string | null;
+  readonly deploy_commit_sha?: string | null;
   readonly github_issue_url?: string | null;
   readonly github_pr_url?: string | null;
   readonly notified_immediately?: boolean;

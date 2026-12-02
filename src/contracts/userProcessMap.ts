@@ -968,7 +968,7 @@ export const USER_PROCESS_MAP: readonly UserProcessJourney[] = Object.freeze([
     },
   },
 
-  // ==================== H. CBT 피드백 · 관리자 (3) ====================
+  // ==================== H. CBT 피드백 · 관리자 (4) ====================
   {
     id: 'UPM-OPS-01',
     domain: 'ops',
@@ -1058,6 +1058,44 @@ export const USER_PROCESS_MAP: readonly UserProcessJourney[] = Object.freeze([
       e2e: [],
       api: ['tests/api/opsBriefingRouter.test.ts'],
       unit: ['tests/unit/founderBriefingAndAlerts.test.ts'],
+    },
+  },
+  {
+    id: 'UPM-OPS-04',
+    domain: 'ops',
+    priority: 'P1',
+    titleKo: 'CBT 개선 방안 · 대표 1클릭 승인 · 안티그라비티 자동 개발/배포',
+    titleEn: 'CBT Improvement Plan, Founder 1-Click Approval & Antigravity Auto Dev/Deploy',
+    actor: 'admin',
+    entry: {
+      route: '/admin, /api/admin/cbt-feedback/:id/approve',
+      triggerLabelKo: '브리핑 이메일 7일 서명 승인 링크 열람 또는 관리자 CBT 피드백함 승인 버튼 클릭',
+      selector: '[data-cbt-approve-deploy-btn]',
+    },
+    steps: [
+      'GET /api/admin/cbt-feedback/:id 단건 상세·개선 방안(triagePlan)·7일 HMAC 서명 승인 링크(approvalUrl) 조회',
+      'GET /api/admin/cbt-feedback/:id/approve 읽기 전용 확인 페이지(이메일 프리페처 차단·무스크립트 CSP)에서 실행 모드(auto_deploy / pr_only) 선택',
+      'POST /api/admin/cbt-feedback/:id/approve 승인·보류 기록 및 중복 실행 방지 후 .github/workflows/cbt-approved-dev-deploy.yml 호출 -> scripts/cbt-approved-dev-runner.mjs 코드 수정·검증·PR/배포 실행',
+    ],
+    exit: {
+      outcomeKo: '승인·보류 상태 영속 저장, GitHub Actions 개발·배포 워크플로우 실행 및 관리자 승인 블록 상태 반영',
+      selector: '[data-cbt-approval-block]',
+      apiEndpoints: [
+        'GET /api/admin/cbt-feedback/:id',
+        'GET /api/admin/cbt-feedback/:id/approve',
+        'POST /api/admin/cbt-feedback/:id/approve',
+      ],
+    },
+    sourceFiles: [
+      'server/cbtApprovalService.js',
+      'server/cbtFeedbackService.js',
+      'src/components/admin/AdminCbtApprovalBlock.tsx',
+      'scripts/cbt-approved-dev-runner.mjs',
+    ],
+    coverage: {
+      e2e: ['tests/e2e/user-process-map-journeys.spec.ts'],
+      api: ['tests/api/cbtAuthAndFeedback.test.ts'],
+      unit: ['tests/unit/cbtApprovedDevRunner.test.ts'],
     },
   },
 ]);

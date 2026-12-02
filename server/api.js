@@ -149,6 +149,7 @@ import {
   verifyEmailOtp,
 } from './cbtGateService.js';
 import {
+  buildSignedFeedbackApprovalUrl,
   buildSignedFeedbackAttachmentUrls,
   buildSignedFeedbackScreenshotUrl,
   createFeedbackReport,
@@ -160,6 +161,7 @@ import {
   updateFeedbackTriage,
   verifyFeedbackScreenshotToken,
 } from './cbtFeedbackService.js';
+import { registerCbtApprovalRoutes } from './cbtApprovalService.js';
 import {
   computeCbtAnalyticsReport,
   ensureProductAnalyticsTables,
@@ -4061,6 +4063,7 @@ export function createApiRouter(options = {}) {
         attachmentCount > 0
           ? buildSignedFeedbackAttachmentUrls(publicOrigin, report.id, attachmentCount)
           : [];
+      const approvalUrl = buildSignedFeedbackApprovalUrl(publicOrigin, report.id);
       return {
         ...report,
         userEmail: report.userEmail ?? report.user_email ?? null,
@@ -4071,6 +4074,13 @@ export function createApiRouter(options = {}) {
         triageBucket: report.triageBucket ?? report.triage_bucket ?? null,
         triageSummary: report.triageSummary ?? report.triage_summary ?? null,
         triageRecommendation: report.triageRecommendation ?? report.triage_recommendation ?? null,
+        triagePlan: report.triagePlan ?? report.triage_plan ?? null,
+        approvalStatus: report.approvalStatus ?? report.approval_status ?? null,
+        approvalMode: report.approvalMode ?? report.approval_mode ?? null,
+        approvalUrl,
+        workflowRunUrl: report.workflowRunUrl ?? report.workflow_run_url ?? null,
+        deployCommitSha: report.deployCommitSha ?? report.deploy_commit_sha ?? null,
+        deployedAt: report.deployedAt ?? report.deployed_at ?? null,
         githubIssueUrl: report.githubIssueUrl ?? report.github_issue_url ?? null,
         githubPrUrl: report.githubPrUrl ?? report.github_pr_url ?? null,
         screenshotUrl: signedScreenshot,
@@ -4110,6 +4120,29 @@ export function createApiRouter(options = {}) {
 
   // GCP Cloud Scheduler Exact-Time Ops Endpoints (08:00/18:00 KST Briefing & 15-min Health Watchdog)
   registerOpsBriefingRoutes(router, { db });
+
+  // CBT Feedback Founder 1-Click Approval Gate & Single-Report Detail
+  registerCbtApprovalRoutes(router, {
+    db,
+    resolvePublicOrigin,
+    requireAdminOrBatchToken,
+    authenticateAdminSession: async (req) => {
+      const sessionUser = await resolveOptionalSessionUser(req);
+      if (!sessionUser) return { ok: false };
+      if (sessionUser.role === 'admin') {
+        return { ok: true, email: sessionUser.email || sessionUser.username || 'admin' };
+      }
+      try {
+        const rbac = await getUserRbacContext(db, sessionUser);
+        if (hasPermission({ ...sessionUser, ...rbac }, 'admin:manage_users')) {
+          return { ok: true, email: sessionUser.email || sessionUser.username || 'admin' };
+        }
+      } catch {
+        // Ignore RBAC lookup error
+      }
+      return { ok: false };
+    },
+  });
 
   // Secure CBT Feedback Screenshot & Extra Attachment Retrieval (Admin RBAC OR CBT_BATCH_API_TOKEN OR 7-day HMAC signed query)
   router.get(
@@ -7784,6 +7817,7 @@ export function createApiRouter(options = {}) {
         attachmentCount > 0
           ? buildSignedFeedbackAttachmentUrls(publicOrigin, report.id, attachmentCount)
           : [];
+      const approvalUrl = buildSignedFeedbackApprovalUrl(publicOrigin, report.id);
       return {
         ...report,
         screenshotUrl: signedScreenshot,
@@ -7791,6 +7825,7 @@ export function createApiRouter(options = {}) {
         attachmentCount,
         attachmentUrls: attachmentSignedUrls,
         attachmentSignedUrls,
+        approvalUrl,
       };
     });
     return res.json({

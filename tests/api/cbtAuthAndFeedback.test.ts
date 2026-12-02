@@ -1012,8 +1012,175 @@ describe('CBT Auth Mailer, DB-Backed OTP/Reset, Invite Gate, Admin Fixes & CBT F
         .prepare('PRAGMA table_info(cbt_feedback_reports)')
         .all()) as Array<{ name: string }>;
       assert.ok(cols.some((c) => c.name === 'attachment_keys_json'));
+      assert.ok(cols.some((c) => c.name === 'triage_plan_json'));
+      assert.ok(cols.some((c) => c.name === 'approval_status'));
     } finally {
       await legacyHandle.db.close();
+    }
+  });
+
+  // [UPM-OPS-04] CBT improvement plan, founder 1-click approval & Antigravity autonomous dev/deploy
+  it('CBT improvement plan persistence, single-report fetch, and signed 1-click approval gate (GET read-only + POST idempotent)', async () => {
+    const batchToken = 'test-cbt-approval-batch-token-999';
+    process.env.CBT_BATCH_API_TOKEN = batchToken;
+    try {
+      const createRes = await fetch(`${baseUrl}/api/cbt/feedback`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          category: 'improvement',
+          severity: 'normal',
+          message: '설정을 변경해도 하단 문구는 바뀌지 않음',
+          route: '/app#outfits',
+          viewport: '411x862',
+          deviceInfo: 'Android Chrome',
+          appVersion: '0.1.0-cbt',
+        }),
+      });
+      assert.equal(createRes.status, 201);
+      const created = (await createRes.json()) as { ok: boolean; id: number };
+      assert.equal(created.ok, true);
+
+      // 1. Persist structured improvement plan via PATCH /triage
+      const patchRes = await fetch(`${baseUrl}/api/admin/cbt-feedback/${created.id}/triage`, {
+        method: 'PATCH',
+        headers: {
+          Authorization: `Bearer ${batchToken}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          status: 'triaged',
+          triageBucket: 'founder_required',
+          triageSummary: '[/app#outfits] 설정 변경 시 하단 문구 미갱신',
+          triageRecommendation: '승인 시 안티그라비티가 상태 바인딩을 수정합니다.',
+          triagePlan: {
+            rootCauseKo: '설정 변경 상태가 하단 문구 계산식에 반영되지 않습니다.',
+            proposedFixKo: '단일 파생 상태로 연결해 즉시 갱신합니다.',
+            implementationSteps: ['상태 확인', '바인딩 수정', '검증 및 배포'],
+            targetFiles: ['src/components/OutfitStudioView.jsx'],
+            deployImpactKo: '프론트엔드 UI만 반영',
+            riskLevel: 'low',
+          },
+        }),
+      });
+      assert.equal(patchRes.status, 200);
+      const patched = (await patchRes.json()) as {
+        ok: boolean;
+        report: { triagePlan?: { rootCauseKo?: string } };
+      };
+      assert.equal(patched.ok, true);
+      assert.match(String(patched.report?.triagePlan?.rootCauseKo || ''), /하단 문구/);
+
+      // 2. Single-report detail endpoint returns triagePlan + signed approvalUrl (auth guarded)
+      const unauthDetail = await fetch(`${baseUrl}/api/admin/cbt-feedback/${created.id}`);
+      assert.equal(unauthDetail.status, 401);
+
+      const detailRes = await fetch(`${baseUrl}/api/admin/cbt-feedback/${created.id}`, {
+        headers: { Authorization: `Bearer ${batchToken}` },
+      });
+      assert.equal(detailRes.status, 200);
+      const detail = (await detailRes.json()) as {
+        ok: boolean;
+        report: { approvalUrl?: string; triagePlan?: { proposedFixKo?: string }; approval_status?: string | null };
+      };
+      assert.equal(detail.ok, true);
+      assert.ok(detail.report.approvalUrl);
+      assert.match(detail.report.approvalUrl, /\/api\/admin\/cbt-feedback\/\d+\/approve\?sig=.+&exp=\d+/);
+
+      // 3. GET /approve is strictly read-only (safe against email prefetchers) & rejects tampered signatures
+      const approvalUrl = new URL(detail.report.approvalUrl);
+      const tamperedRes = await fetch(
+        `${baseUrl}${approvalUrl.pathname}?sig=tampered&exp=${approvalUrl.searchParams.get('exp')}`
+      );
+      assert.equal(tamperedRes.status, 401);
+
+      const landingRes = await fetch(`${baseUrl}${approvalUrl.pathname}${approvalUrl.search}`);
+      assert.equal(landingRes.status, 200);
+      assert.equal(landingRes.headers.get('x-frame-options'), 'DENY');
+      assert.equal(landingRes.headers.get('referrer-policy'), 'no-referrer');
+      assert.match(String(landingRes.headers.get('content-security-policy') || ''), /frame-ancestors 'none'/);
+      const landingHtml = await landingRes.text();
+      assert.match(landingHtml, /안티 개선 방안 \(제안\)/);
+      assert.match(landingHtml, /승인 · 안티 개발 및 배포 실행/);
+      assert.ok(!/<script\b/i.test(landingHtml), 'Landing page must remain script-free for CSP');
+
+      // Verify GET did NOT mutate approval_status
+      const afterGetDetail = (await (
+        await fetch(`${baseUrl}/api/admin/cbt-feedback/${created.id}`, {
+          headers: { Authorization: `Bearer ${batchToken}` },
+        })
+      ).json()) as { report: { approval_status?: string | null } };
+      assert.equal(afterGetDetail.report.approval_status, null);
+
+      // 4. POST /approve via signed form parameters records approval and prevents duplicate triggers
+      const postRes = await fetch(`${baseUrl}/api/admin/cbt-feedback/${created.id}/approve`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+        body: JSON.stringify({
+          sig: approvalUrl.searchParams.get('sig'),
+          exp: approvalUrl.searchParams.get('exp'),
+          decision: 'approve',
+          mode: 'auto_deploy',
+          founderNote: '하단 문구를 즉시 반영해 주세요.',
+        }),
+      });
+      assert.equal(postRes.status, 200);
+      const postBody = (await postRes.json()) as {
+        ok: boolean;
+        alreadyApproved: boolean;
+        report: { status: string; approval_status: string; approval_mode: string; founder_note: string };
+      };
+      assert.equal(postBody.ok, true);
+      assert.equal(postBody.alreadyApproved, false);
+      assert.equal(postBody.report.status, 'approved_for_dev');
+      assert.equal(postBody.report.approval_status, 'approved');
+      assert.equal(postBody.report.approval_mode, 'auto_deploy');
+      assert.equal(postBody.report.founder_note, '하단 문구를 즉시 반영해 주세요.');
+
+      // Duplicate POST (even with forceRetry=true on email link) is cleanly idempotent
+      const dupRes = await fetch(`${baseUrl}/api/admin/cbt-feedback/${created.id}/approve`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+        body: JSON.stringify({
+          sig: approvalUrl.searchParams.get('sig'),
+          exp: approvalUrl.searchParams.get('exp'),
+          decision: 'approve',
+          forceRetry: true,
+        }),
+      });
+      assert.equal(dupRes.status, 200);
+      const dupBody = (await dupRes.json()) as { alreadyApproved: boolean };
+      assert.equal(dupBody.alreadyApproved, true);
+
+      // 5. Reject/hold flow works via Admin Bearer session on a fresh report
+      const secondCreated = (await (
+        await fetch(`${baseUrl}/api/cbt/feedback`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ category: 'other', message: '보류 테스트용 피드백입니다.' }),
+        })
+      ).json()) as { id: number };
+      const holdRes = await fetch(`${baseUrl}/api/admin/cbt-feedback/${secondCreated.id}/approve`, {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${adminToken}`,
+          'Content-Type': 'application/json',
+          Accept: 'application/json',
+        },
+        body: JSON.stringify({ decision: 'reject', founderNote: '다음 스프린트에 검토' }),
+      });
+      assert.equal(holdRes.status, 200);
+      const holdBody = (await holdRes.json()) as {
+        ok: boolean;
+        decision: string;
+        report: { status: string; approval_status: string };
+      };
+      assert.equal(holdBody.ok, true);
+      assert.equal(holdBody.decision, 'reject');
+      assert.equal(holdBody.report.status, 'dismissed');
+      assert.equal(holdBody.report.approval_status, 'rejected');
+    } finally {
+      delete process.env.CBT_BATCH_API_TOKEN;
     }
   });
 });

@@ -23,13 +23,17 @@ import {
 } from '../../utils/cbtFeedbackExport.ts';
 import { tx } from '../../utils/i18n.ts';
 import { triggerHaptic } from '../../utils/nativeBridge.ts';
+import AdminCbtApprovalBlock from './AdminCbtApprovalBlock.tsx';
 import { CBT_FEEDBACK_STYLES as STYLES } from './adminCbtFeedbackStyles.ts';
 
 export type CbtFeedbackStatus =
   | 'new'
   | 'needs_founder'
   | 'triaged'
+  | 'approved_for_dev'
+  | 'in_progress'
   | 'pr_opened'
+  | 'deployed'
   | 'resolved'
   | 'dismissed';
 
@@ -48,6 +52,7 @@ interface CbtFeedbackListResponse {
 
 interface CbtFeedbackPatchResponse {
   readonly ok?: boolean;
+  readonly dispatched?: boolean;
   readonly report?: CbtFeedbackReport;
 }
 
@@ -103,7 +108,10 @@ const STATUS_LABELS: Record<string, readonly [string, string]> = {
   new: ['신규', 'New'],
   needs_founder: ['대표님 확인', 'Founder Review'],
   triaged: ['안티 처리', 'Auto Triage'],
+  approved_for_dev: ['승인됨', 'Approved'],
+  in_progress: ['안티 개발 중', 'In Progress'],
   pr_opened: ['PR 생성', 'PR Opened'],
+  deployed: ['배포 완료', 'Deployed'],
   resolved: ['해결됨', 'Resolved'],
   dismissed: ['보류', 'Dismissed'],
 };
@@ -315,28 +323,39 @@ export default function AdminCbtFeedbackPanel({
     setBusyReportId(report.id);
     triggerHaptic('selection');
     try {
-      const res = await apiFetch<CbtFeedbackPatchResponse>(
-        `/admin/cbt-feedback/${report.id}/triage`,
-        {
-          method: 'PATCH',
-          body: JSON.stringify({ status: nextStatus }),
-        }
-      );
+      const res = await apiFetch<CbtFeedbackPatchResponse>(`/admin/cbt-feedback/${report.id}/triage`, {
+        method: 'PATCH',
+        body: JSON.stringify({ status: nextStatus }),
+      });
       const updated = res?.report || { ...report, status: nextStatus };
       setReports((prev) => prev.map((item) => (item.id === report.id ? updated : item)));
+      showToast?.(tx(lang, `피드백 #${report.id} 상태를 '${formatStatusLabel(nextStatus, lang)}'(으)로 변경했습니다.`, `Updated report #${report.id} to ${formatStatusLabel(nextStatus, lang)}.`));
+    } catch (err) {
+      showToast?.(err instanceof Error && err.message ? err.message : tx(lang, '피드백 상태를 변경하지 못했습니다.', 'Could not update feedback status.'));
+    } finally {
+      setBusyReportId(null);
+    }
+  };
+
+  const handleApproveReport = async (report: CbtFeedbackReport, mode: 'auto_deploy' | 'pr_only') => {
+    if (busyReportId !== null) return;
+    setBusyReportId(report.id);
+    triggerHaptic('selection');
+    try {
+      const res = await apiFetch<CbtFeedbackPatchResponse>(`/admin/cbt-feedback/${report.id}/approve`, {
+        method: 'POST',
+        body: JSON.stringify({ decision: 'approve', mode }),
+      });
+      if (res?.report) {
+        setReports((prev) => prev.map((item) => (item.id === report.id ? res.report! : item)));
+      }
       showToast?.(
-        tx(
-          lang,
-          `피드백 #${report.id} 상태를 '${formatStatusLabel(nextStatus, lang)}'(으)로 변경했습니다.`,
-          `Updated report #${report.id} to ${formatStatusLabel(nextStatus, lang)}.`
-        )
+        res?.dispatched
+          ? tx(lang, `#${report.id} 승인 완료 — 안티그라비티 개발·배포를 시작했습니다.`, `Approved #${report.id} — Antigravity pipeline started.`)
+          : tx(lang, `#${report.id} 승인을 저장했습니다 (자동 호출 토큰 설정 필요).`, `Saved approval for #${report.id} (dispatch token needed).`)
       );
     } catch (err) {
-      const msg =
-        err instanceof Error && err.message
-          ? err.message
-          : tx(lang, '피드백 상태를 변경하지 못했습니다.', 'Could not update feedback status.');
-      showToast?.(msg);
+      showToast?.(err instanceof Error && err.message ? err.message : tx(lang, '승인 처리에 실패했습니다.', 'Could not approve report.'));
     } finally {
       setBusyReportId(null);
     }
@@ -344,41 +363,26 @@ export default function AdminCbtFeedbackPanel({
 
   const handleOpenScreenshot = async (report: CbtFeedbackReport, attachmentIndex: number | null = null) => {
     if (attachmentIndex === null && !hasAttachedScreenshot(report)) return;
-    if (attachmentIndex !== null && (attachmentIndex < 0 || attachmentIndex >= getExtraAttachmentCount(report))) {
-      return;
-    }
+    if (attachmentIndex !== null && (attachmentIndex < 0 || attachmentIndex >= getExtraAttachmentCount(report))) return;
     triggerHaptic('selection');
     if (!lightbox && document.activeElement instanceof HTMLElement) {
       previousFocusRef.current = document.activeElement;
     }
     screenshotAbortRef.current?.abort();
     revokeActiveObjectUrl();
-
     const controller = new AbortController();
     screenshotAbortRef.current = controller;
     setLightbox({ reportId: report.id, attachmentIndex, loading: true, objectUrl: null, error: '' });
-
     try {
       const token = getStoredToken();
-      const apiBase = getConfiguredApiBaseUrl();
       const headers: Record<string, string> = {};
       if (token) headers.Authorization = `Bearer ${token}`;
-
-      const baseUrl = `${apiBase}/admin/cbt-feedback/${report.id}/screenshot`;
+      const baseUrl = `${getConfiguredApiBaseUrl()}/admin/cbt-feedback/${report.id}/screenshot`;
       const targetUrl = attachmentIndex === null ? baseUrl : `${baseUrl}?att=${attachmentIndex}`;
-      const response = await fetch(targetUrl, {
-        method: 'GET',
-        credentials: 'same-origin',
-        headers,
-        signal: controller.signal,
-      });
-
+      const response = await fetch(targetUrl, { method: 'GET', credentials: 'same-origin', headers, signal: controller.signal });
       if (!response.ok) {
-        throw new Error(
-          tx(lang, `이미지를 불러오지 못했습니다. (${response.status})`, `Could not load image (${response.status}).`)
-        );
+        throw new Error(tx(lang, `이미지를 불러오지 못했습니다. (${response.status})`, `Could not load image (${response.status}).`));
       }
-
       const blob = await response.blob();
       if (controller.signal.aborted) return;
       const objectUrl = URL.createObjectURL(blob);
@@ -386,11 +390,13 @@ export default function AdminCbtFeedbackPanel({
       setLightbox({ reportId: report.id, attachmentIndex, loading: false, objectUrl, error: '' });
     } catch (err) {
       if (controller.signal.aborted) return;
-      const msg =
-        err instanceof Error && err.message
-          ? err.message
-          : tx(lang, '이미지를 불러오지 못했습니다.', 'Could not load image.');
-      setLightbox({ reportId: report.id, attachmentIndex, loading: false, objectUrl: null, error: msg });
+      setLightbox({
+        reportId: report.id,
+        attachmentIndex,
+        loading: false,
+        objectUrl: null,
+        error: err instanceof Error && err.message ? err.message : tx(lang, '이미지를 불러오지 못했습니다.', 'Could not load image.'),
+      });
     }
   };
 
@@ -398,7 +404,10 @@ export default function AdminCbtFeedbackPanel({
     { value: 'new', label: tx(lang, '신규', 'New') },
     { value: 'needs_founder', label: tx(lang, '대표님 확인', 'Founder Review') },
     { value: 'triaged', label: tx(lang, '안티 처리', 'Auto Triage') },
+    { value: 'approved_for_dev', label: tx(lang, '승인됨', 'Approved') },
+    { value: 'in_progress', label: tx(lang, '안티 개발 중', 'In Progress') },
     { value: 'pr_opened', label: tx(lang, 'PR 생성', 'PR Opened') },
+    { value: 'deployed', label: tx(lang, '배포 완료', 'Deployed') },
     { value: 'resolved', label: tx(lang, '해결됨', 'Resolved') },
     { value: 'dismissed', label: tx(lang, '보류', 'Dismissed') },
   ];
@@ -437,41 +446,28 @@ export default function AdminCbtFeedbackPanel({
             className="admin-console-outline-btn admin-console-nl-export-btn"
             data-cbt-feedback-export-csv="true"
             disabled={loading || visibleCount === 0}
-            aria-label={tx(
-              lang,
-              `CSV 내보내기, 현재 표시된 CBT 피드백 ${visibleCount}건`,
-              `Export CSV, ${visibleCount} visible CBT feedback ${visibleReportWord}`
-            )}
+            aria-label={tx(lang, `CSV 내보내기, 현재 표시된 CBT 피드백 ${visibleCount}건`, `Export CSV, ${visibleCount} visible CBT feedback ${visibleReportWord}`)}
             onClick={() => handleExportFeedback('csv')}
           >
             <Download size={14} aria-hidden="true" />
             <span>{tx(lang, `CSV 내보내기 (${visibleCount})`, `Export CSV (${visibleCount})`)}</span>
           </button>
-
           <button
             type="button"
             className="admin-console-outline-btn admin-console-nl-export-btn"
             data-cbt-feedback-export-json="true"
             disabled={loading || visibleCount === 0}
-            aria-label={tx(
-              lang,
-              `JSON 내보내기, 현재 표시된 CBT 피드백 ${visibleCount}건`,
-              `Export JSON, ${visibleCount} visible CBT feedback ${visibleReportWord}`
-            )}
+            aria-label={tx(lang, `JSON 내보내기, 현재 표시된 CBT 피드백 ${visibleCount}건`, `Export JSON, ${visibleCount} visible CBT feedback ${visibleReportWord}`)}
             onClick={() => handleExportFeedback('json')}
           >
             <Download size={14} aria-hidden="true" />
             <span>{tx(lang, `JSON 내보내기 (${visibleCount})`, `Export JSON (${visibleCount})`)}</span>
           </button>
-
           <button
             type="button"
             className="admin-console-outline-btn admin-console-nl-export-btn"
             disabled={loading}
-            onClick={() => {
-              triggerHaptic('selection');
-              void loadReports();
-            }}
+            onClick={() => { triggerHaptic('selection'); void loadReports(); }}
           >
             <RefreshCw size={14} className={loading ? 'animate-spin' : ''} aria-hidden="true" />
             <span>{tx(lang, '새로고침', 'Refresh')}</span>
@@ -659,6 +655,13 @@ export default function AdminCbtFeedbackPanel({
                   </div>
                 )}
 
+                <AdminCbtApprovalBlock
+                  report={report}
+                  lang={lang}
+                  busy={busyReportId !== null}
+                  onApprove={(target, mode) => void handleApproveReport(target, mode)}
+                />
+
                 {(hasShot || extraAttachmentCount > 0 || issueHref || prHref) && (
                   <div style={STYLES.footerRow}>
                     {hasShot && (
@@ -769,12 +772,8 @@ export default function AdminCbtFeedbackPanel({
                   src={lightbox.objectUrl}
                   alt={
                     lightbox.attachmentIndex === null
-                      ? tx(lang, `피드백 #${lightbox.reportId} 첨부 스크린샷`, `Screenshot attached to report #${lightbox.reportId}`)
-                      : tx(
-                          lang,
-                          `피드백 #${lightbox.reportId} 추가 이미지 ${lightbox.attachmentIndex + 1}`,
-                          `Extra image ${lightbox.attachmentIndex + 1} attached to report #${lightbox.reportId}`
-                        )
+                      ? tx(lang, `피드백 #${lightbox.reportId} 첨부 스크린샷`, `Report #${lightbox.reportId} screenshot`)
+                      : tx(lang, `피드백 #${lightbox.reportId} 추가 이미지 ${lightbox.attachmentIndex + 1}`, `Report #${lightbox.reportId} image ${lightbox.attachmentIndex + 1}`)
                   }
                   style={STYLES.lightboxImg}
                 />

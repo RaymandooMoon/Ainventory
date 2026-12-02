@@ -32,6 +32,7 @@ export const BASE_CLOUD_RUN_SECRETS = Object.freeze([
 
 export const OPTIONAL_CLOUD_RUN_SECRETS = Object.freeze([
   { envName: 'CBT_BATCH_API_TOKEN', secretName: 'AINVENTORY_CBT_BATCH_API_TOKEN', version: 'latest' },
+  { envName: 'GITHUB_ACTIONS_DISPATCH_TOKEN', secretName: 'AINVENTORY_GITHUB_ACTIONS_DISPATCH_TOKEN', version: 'latest' },
   { envName: 'TOSS_CLIENT_KEY', secretName: 'AINVENTORY_TOSS_CLIENT_KEY', version: 'latest' },
   { envName: 'TOSS_SECRET_KEY', secretName: 'AINVENTORY_TOSS_SECRET_KEY', version: 'latest' },
   { envName: 'PORTONE_STORE_ID', secretName: 'AINVENTORY_PORTONE_STORE_ID', version: 'latest' },

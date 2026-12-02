@@ -16,17 +16,32 @@ export const FEEDBACK_SEVERITIES = new Set(['p0_crash', 'high', 'normal']);
 export const FEEDBACK_STATUSES = new Set([
   'new',
   'triaged',
+  'approved_for_dev',
+  'in_progress',
   'pr_opened',
+  'deployed',
   'resolved',
   'needs_founder',
   'dismissed',
 ]);
 export const FEEDBACK_TRIAGE_BUCKETS = new Set(['founder_required', 'agent_auto', 'needs_info']);
+export const FEEDBACK_APPROVAL_STATUSES = new Set([
+  'pending',
+  'approved',
+  'rejected',
+  'running',
+  'pr_opened',
+  'deployed',
+  'failed',
+]);
+export const FEEDBACK_APPROVAL_MODES = new Set(['auto_deploy', 'pr_only']);
 
 export const MAX_FEEDBACK_SCREENSHOT_BYTES = 2 * 1024 * 1024;
 export const MAX_EXTRA_FEEDBACK_ATTACHMENTS = 3;
 export const DEFAULT_SIGNED_SCREENSHOT_TTL_MS = 7 * 24 * 60 * 60 * 1000;
+export const DEFAULT_SIGNED_APPROVAL_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 const MAX_DIAGNOSTICS_JSON_CHARS = 16 * 1024;
+const MAX_TRIAGE_PLAN_JSON_CHARS = 8 * 1024;
 
 function normalizeAttachmentIndex(rawIndex) {
   if (rawIndex === null || rawIndex === undefined || rawIndex === '') {
@@ -53,6 +68,21 @@ function resolveScreenshotSigningSecret(env = process.env) {
   if (configured) return configured;
   if (String(env?.NODE_ENV || '').trim().toLowerCase() !== 'production') {
     return 'dev-cbt-screenshot-signing-secret-do-not-use-in-prod';
+  }
+  return '';
+}
+
+function resolveApprovalSigningSecret(env = process.env) {
+  const configured = String(
+    env?.CBT_APPROVAL_SIGNING_SECRET ||
+      env?.CBT_SCREENSHOT_SIGNING_SECRET ||
+      env?.CBT_BATCH_API_TOKEN ||
+      env?.OAUTH_STATE_SECRET ||
+      ''
+  ).trim();
+  if (configured) return configured;
+  if (String(env?.NODE_ENV || '').trim().toLowerCase() !== 'production') {
+    return 'dev-cbt-approval-signing-secret-do-not-use-in-prod';
   }
   return '';
 }
@@ -161,6 +191,131 @@ export function buildSignedFeedbackAttachmentUrls(
     if (url) urls.push(url);
   }
   return urls;
+}
+
+export function signFeedbackApprovalToken(
+  reportId,
+  ttlMs = DEFAULT_SIGNED_APPROVAL_TTL_MS,
+  env = process.env
+) {
+  const idNum = Number(reportId);
+  if (!Number.isInteger(idNum) || idNum <= 0) return null;
+  const secret = resolveApprovalSigningSecret(env);
+  if (!secret) return null;
+
+  const clampedTtl = Math.max(
+    60_000,
+    Math.min(14 * 24 * 60 * 60 * 1000, Number(ttlMs) || DEFAULT_SIGNED_APPROVAL_TTL_MS)
+  );
+  const exp = Date.now() + clampedTtl;
+  const signingInput = `cbt-fb-approve-v1:${idNum}:${exp}`;
+  const sig = crypto.createHmac('sha256', secret).update(signingInput).digest('base64url');
+  return {
+    sig,
+    exp,
+    expiresAt: new Date(exp).toISOString(),
+    query: `sig=${encodeURIComponent(sig)}&exp=${exp}`,
+  };
+}
+
+export function verifyFeedbackApprovalToken(reportId, sig, exp, env = process.env) {
+  const idNum = Number(reportId);
+  const expNum = Number(exp);
+  if (!Number.isInteger(idNum) || idNum <= 0) return false;
+  if (!Number.isFinite(expNum) || expNum <= Date.now()) return false;
+  if (typeof sig !== 'string' || !sig.trim()) return false;
+
+  const secret = resolveApprovalSigningSecret(env);
+  if (!secret) return false;
+
+  const signingInput = `cbt-fb-approve-v1:${idNum}:${expNum}`;
+  const expected = crypto.createHmac('sha256', secret).update(signingInput).digest('base64url');
+  const bufA = Buffer.from(expected, 'utf8');
+  const bufB = Buffer.from(sig.trim(), 'utf8');
+  if (bufA.length === 0 || bufA.length !== bufB.length) return false;
+  return crypto.timingSafeEqual(bufA, bufB);
+}
+
+export function buildSignedFeedbackApprovalUrl(
+  publicOrigin,
+  reportId,
+  ttlMs = DEFAULT_SIGNED_APPROVAL_TTL_MS,
+  env = process.env
+) {
+  const token = signFeedbackApprovalToken(reportId, ttlMs, env);
+  if (!token) return null;
+  const cleanOrigin = String(publicOrigin || '').trim().replace(/\/+$/, '');
+  const basePath = `/api/admin/cbt-feedback/${reportId}/approve?${token.query}`;
+  return cleanOrigin ? `${cleanOrigin}${basePath}` : basePath;
+}
+
+export function normalizeImprovementPlan(rawPlan) {
+  if (rawPlan === null || rawPlan === undefined || rawPlan === '') return null;
+  let parsed = rawPlan;
+  if (typeof rawPlan === 'string') {
+    const trimmed = rawPlan.trim();
+    if (!trimmed) return null;
+    try {
+      parsed = JSON.parse(trimmed);
+    } catch {
+      return {
+        rootCauseKo: '',
+        proposedFixKo: trimmed.slice(0, 600),
+        implementationSteps: [],
+        targetFiles: [],
+        deployImpactKo: '',
+        riskLevel: 'medium',
+      };
+    }
+  }
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return null;
+
+  const rootCauseKo = String(parsed.rootCauseKo ?? parsed.root_cause_ko ?? '').trim().slice(0, 500);
+  const proposedFixKo = String(parsed.proposedFixKo ?? parsed.proposed_fix_ko ?? '').trim().slice(0, 600);
+  const deployImpactKo = String(parsed.deployImpactKo ?? parsed.deploy_impact_ko ?? '').trim().slice(0, 300);
+  const rawSteps = Array.isArray(parsed.implementationSteps ?? parsed.implementation_steps)
+    ? (parsed.implementationSteps ?? parsed.implementation_steps)
+    : [];
+  const implementationSteps = rawSteps
+    .map((step) => String(step || '').trim().slice(0, 240))
+    .filter(Boolean)
+    .slice(0, 5);
+  const rawFiles = Array.isArray(parsed.targetFiles ?? parsed.target_files)
+    ? (parsed.targetFiles ?? parsed.target_files)
+    : [];
+  const targetFiles = [];
+  for (const rawFile of rawFiles) {
+    const cleaned = String(rawFile || '')
+      .trim()
+      .replace(/^\.\//, '')
+      .replace(/\\/g, '/');
+    if (
+      cleaned &&
+      !cleaned.startsWith('/') &&
+      !cleaned.includes('..') &&
+      cleaned.length <= 160 &&
+      /^[A-Za-z0-9_./-]+$/.test(cleaned) &&
+      !targetFiles.includes(cleaned)
+    ) {
+      targetFiles.push(cleaned);
+    }
+    if (targetFiles.length >= 6) break;
+  }
+  const rawRisk = String(parsed.riskLevel ?? parsed.risk_level ?? 'medium').trim().toLowerCase();
+  const riskLevel = rawRisk === 'low' || rawRisk === 'high' ? rawRisk : 'medium';
+
+  if (!rootCauseKo && !proposedFixKo && implementationSteps.length === 0) {
+    return null;
+  }
+
+  return {
+    rootCauseKo,
+    proposedFixKo,
+    implementationSteps,
+    targetFiles,
+    deployImpactKo,
+    riskLevel,
+  };
 }
 
 function scrubSecretStrings(value, depth = 0) {
@@ -335,6 +490,7 @@ function formatFeedbackRow(row) {
       diagnostics = null;
     }
   }
+  const triagePlan = normalizeImprovementPlan(row.triage_plan_json);
   const attachmentKeys = parseAttachmentKeysJson(row.attachment_keys_json);
   return {
     id: Number(row.id),
@@ -361,6 +517,25 @@ function formatFeedbackRow(row) {
     triage_bucket: row.triage_bucket ?? null,
     triage_summary: row.triage_summary ?? null,
     triage_recommendation: row.triage_recommendation ?? null,
+    triage_plan_json: row.triage_plan_json ?? null,
+    triage_plan: triagePlan,
+    triagePlan,
+    approval_status: row.approval_status ?? null,
+    approvalStatus: row.approval_status ?? null,
+    approval_mode: row.approval_mode ?? null,
+    approvalMode: row.approval_mode ?? null,
+    approved_at: row.approved_at ?? null,
+    approvedAt: row.approved_at ?? null,
+    approved_by: row.approved_by ?? null,
+    approvedBy: row.approved_by ?? null,
+    founder_note: row.founder_note ?? null,
+    founderNote: row.founder_note ?? null,
+    workflow_run_url: row.workflow_run_url ?? null,
+    workflowRunUrl: row.workflow_run_url ?? null,
+    deploy_commit_sha: row.deploy_commit_sha ?? null,
+    deployCommitSha: row.deploy_commit_sha ?? null,
+    deployed_at: row.deployed_at ?? null,
+    deployedAt: row.deployed_at ?? null,
     github_issue_url: row.github_issue_url ?? null,
     github_pr_url: row.github_pr_url ?? null,
     notified_immediately: Number(row.notified_immediately || 0) === 1,
@@ -404,6 +579,15 @@ export async function ensureCbtFeedbackTable(db) {
       triage_bucket TEXT,
       triage_summary TEXT,
       triage_recommendation TEXT,
+      triage_plan_json TEXT,
+      approval_status TEXT,
+      approval_mode TEXT,
+      approved_at TEXT,
+      approved_by TEXT,
+      founder_note TEXT,
+      workflow_run_url TEXT,
+      deploy_commit_sha TEXT,
+      deployed_at TEXT,
       github_issue_url TEXT,
       github_pr_url TEXT,
       notified_immediately INTEGER NOT NULL DEFAULT 0,
@@ -419,12 +603,26 @@ export async function ensureCbtFeedbackTable(db) {
 
   // Safe idempotent migration for pre-existing SQLite & PostgreSQL databases
   // (dbAdapter.js translates SQLite ALTER TABLE ADD COLUMN to PG ADD COLUMN IF NOT EXISTS)
-  try {
-    await db.exec('ALTER TABLE cbt_feedback_reports ADD COLUMN attachment_keys_json TEXT');
-  } catch (err) {
-    const msg = String(err?.message || '');
-    if (!/duplicate column|already exists/i.test(msg)) {
-      throw err;
+  const migrationColumns = [
+    'attachment_keys_json TEXT',
+    'triage_plan_json TEXT',
+    'approval_status TEXT',
+    'approval_mode TEXT',
+    'approved_at TEXT',
+    'approved_by TEXT',
+    'founder_note TEXT',
+    'workflow_run_url TEXT',
+    'deploy_commit_sha TEXT',
+    'deployed_at TEXT',
+  ];
+  for (const colDef of migrationColumns) {
+    try {
+      await db.exec(`ALTER TABLE cbt_feedback_reports ADD COLUMN ${colDef}`);
+    } catch (err) {
+      const msg = String(err?.message || '');
+      if (!/duplicate column|already exists/i.test(msg)) {
+        throw err;
+      }
     }
   }
 }
@@ -751,6 +949,127 @@ export async function updateFeedbackTriage(db, id, patch = {}) {
   if (rawRec !== undefined) {
     sets.push('triage_recommendation = ?');
     params.push(rawRec === null ? null : String(rawRec).trim().slice(0, 2000));
+  }
+
+  const rawPlan =
+    patch.triage_plan_json !== undefined
+      ? patch.triage_plan_json
+      : patch.triage_plan !== undefined
+        ? patch.triage_plan
+        : patch.triagePlan;
+  if (rawPlan !== undefined) {
+    if (rawPlan === null || rawPlan === '') {
+      sets.push('triage_plan_json = NULL');
+    } else {
+      const normalizedPlan = normalizeImprovementPlan(rawPlan);
+      if (!normalizedPlan) {
+        return {
+          ok: false,
+          status: 400,
+          code: 'INVALID_TRIAGE_PLAN',
+          error: '개선 방안 데이터 형식이 올바르지 않습니다.',
+        };
+      }
+      const serializedPlan = JSON.stringify(normalizedPlan);
+      if (serializedPlan.length > MAX_TRIAGE_PLAN_JSON_CHARS) {
+        return {
+          ok: false,
+          status: 400,
+          code: 'TRIAGE_PLAN_TOO_LARGE',
+          error: '개선 방안 데이터가 허용 크기를 초과했습니다.',
+        };
+      }
+      sets.push('triage_plan_json = ?');
+      params.push(serializedPlan);
+    }
+  }
+
+  const rawApprovalStatus =
+    patch.approval_status !== undefined ? patch.approval_status : patch.approvalStatus;
+  if (rawApprovalStatus !== undefined) {
+    if (rawApprovalStatus === null || rawApprovalStatus === '') {
+      sets.push('approval_status = NULL');
+    } else {
+      const nextApprovalStatus = String(rawApprovalStatus).trim();
+      if (!FEEDBACK_APPROVAL_STATUSES.has(nextApprovalStatus)) {
+        return {
+          ok: false,
+          status: 400,
+          code: 'INVALID_APPROVAL_STATUS',
+          error: '유효하지 않은 승인 상태 값입니다.',
+        };
+      }
+      sets.push('approval_status = ?');
+      params.push(nextApprovalStatus);
+    }
+  }
+
+  const rawApprovalMode =
+    patch.approval_mode !== undefined ? patch.approval_mode : patch.approvalMode;
+  if (rawApprovalMode !== undefined) {
+    if (rawApprovalMode === null || rawApprovalMode === '') {
+      sets.push('approval_mode = NULL');
+    } else {
+      const nextApprovalMode = String(rawApprovalMode).trim();
+      if (!FEEDBACK_APPROVAL_MODES.has(nextApprovalMode)) {
+        return {
+          ok: false,
+          status: 400,
+          code: 'INVALID_APPROVAL_MODE',
+          error: '유효하지 않은 승인 배포 모드입니다.',
+        };
+      }
+      sets.push('approval_mode = ?');
+      params.push(nextApprovalMode);
+    }
+  }
+
+  const rawApprovedAt = patch.approved_at !== undefined ? patch.approved_at : patch.approvedAt;
+  if (rawApprovedAt !== undefined) {
+    sets.push('approved_at = ?');
+    params.push(rawApprovedAt ? String(rawApprovedAt).trim().slice(0, 64) : null);
+  }
+
+  const rawApprovedBy = patch.approved_by !== undefined ? patch.approved_by : patch.approvedBy;
+  if (rawApprovedBy !== undefined) {
+    sets.push('approved_by = ?');
+    params.push(rawApprovedBy ? String(rawApprovedBy).trim().slice(0, 120) : null);
+  }
+
+  const rawFounderNote = patch.founder_note !== undefined ? patch.founder_note : patch.founderNote;
+  if (rawFounderNote !== undefined) {
+    sets.push('founder_note = ?');
+    params.push(rawFounderNote === null ? null : String(rawFounderNote).trim().slice(0, 1000) || null);
+  }
+
+  const rawWorkflowRunUrl =
+    patch.workflow_run_url !== undefined ? patch.workflow_run_url : patch.workflowRunUrl;
+  if (rawWorkflowRunUrl !== undefined) {
+    if (!isSafeGithubUrl(rawWorkflowRunUrl)) {
+      return {
+        ok: false,
+        status: 400,
+        code: 'INVALID_GITHUB_URL',
+        error: 'GitHub Actions 실행 링크는 https://github.com/... 형식이어야 합니다.',
+      };
+    }
+    sets.push('workflow_run_url = ?');
+    params.push(rawWorkflowRunUrl ? String(rawWorkflowRunUrl).trim().slice(0, 400) : null);
+  }
+
+  const rawDeployCommitSha =
+    patch.deploy_commit_sha !== undefined ? patch.deploy_commit_sha : patch.deployCommitSha;
+  if (rawDeployCommitSha !== undefined) {
+    sets.push('deploy_commit_sha = ?');
+    params.push(
+      rawDeployCommitSha ? String(rawDeployCommitSha).trim().replace(/[^a-fA-F0-9]/g, '').slice(0, 40) || null : null
+    );
+  }
+
+  const rawDeployedAt = patch.deployed_at !== undefined ? patch.deployed_at : patch.deployedAt;
+  if (rawDeployedAt !== undefined) {
+    sets.push('deployed_at = ?');
+    params.push(rawDeployedAt ? String(rawDeployedAt).trim().slice(0, 64) : null);
   }
 
   const rawIssueUrl =

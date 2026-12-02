@@ -1,8 +1,8 @@
 {
-  "total": 32,
-  "e2eCovered": 25,
-  "apiOrUnitCovered": 32,
-  "e2ePct": 78,
+  "total": 33,
+  "e2eCovered": 26,
+  "apiOrUnitCovered": 33,
+  "e2ePct": 79,
   "p0Total": 14,
   "p0E2eCovered": 14,
   "uncoveredE2eIds": [
@@ -75,9 +75,9 @@
       "domain": "ops",
       "code": "H",
       "labelKo": "CBT 피드백 · 관리자",
-      "total": 3,
-      "e2eCovered": 1,
-      "apiOrUnitCovered": 3
+      "total": 4,
+      "e2eCovered": 2,
+      "apiOrUnitCovered": 4
     }
   ]
 }
