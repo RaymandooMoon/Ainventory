@@ -68,6 +68,8 @@ describe('server/dbAdapter.js — SQLite & PostgreSQL Dual Adapter', () => {
       'password_reset_tokens',
       'cbt_invite_codes',
       'cbt_allowlist_emails',
+      'ops_briefing_dispatches',
+      'ops_watchdog_state',
     ]) {
       const sql = `INSERT INTO ${table} (col) VALUES ($1) ON CONFLICT DO NOTHING`;
       assert.equal(appendReturningIdIfNeeded(sql), sql, `Expected no RETURNING id for ${table}`);

@@ -188,6 +188,7 @@ import {
   pruneExpiredPushSubscription,
 } from './pushNotificationService.js';
 import { registerBillingAndAccountRoutes } from './billingAndAccountRouter.js';
+import { registerOpsBriefingRoutes } from './opsBriefingRouter.js';
 import {
   consumeDistributedRateLimit,
   ensureScaleGuardTables,
@@ -3909,6 +3910,8 @@ export function createApiRouter(options = {}) {
   function matchesCbtBatchToken(req) {
     const configured = String(process.env.CBT_BATCH_API_TOKEN || '').trim();
     if (!configured) return false;
+    const headerToken = String(req.headers?.['x-cbt-batch-token'] || '').trim();
+    if (headerToken && timingSafeStringEquals(configured, headerToken)) return true;
     const authHeader = String(req.headers?.authorization || '').trim();
     const match = authHeader.match(/^Bearer\s+(.+)$/i);
     if (!match) return false;
@@ -4087,6 +4090,26 @@ export function createApiRouter(options = {}) {
       healthStats,
     });
   });
+
+  // Lightweight CBT Daily Health Stats for Founder Briefing (Admin RBAC OR CBT_BATCH_API_TOKEN)
+  router.get('/admin/cbt-feedback/daily-health', requireAdminOrBatchToken, async (req, res) => {
+    res.setHeader('Cache-Control', 'private, no-store');
+    const rawSince =
+      typeof req.query?.sinceIso === 'string'
+        ? req.query.sinceIso.trim()
+        : typeof req.query?.since === 'string'
+          ? req.query.since.trim()
+          : '';
+    const stats = await getCbtDailyHealthStats(db, { sinceIso: rawSince || null });
+    return res.json({
+      ok: true,
+      generatedAt: new Date().toISOString(),
+      stats,
+    });
+  });
+
+  // GCP Cloud Scheduler Exact-Time Ops Endpoints (08:00/18:00 KST Briefing & 15-min Health Watchdog)
+  registerOpsBriefingRoutes(router, { db });
 
   // Secure CBT Feedback Screenshot & Extra Attachment Retrieval (Admin RBAC OR CBT_BATCH_API_TOKEN OR 7-day HMAC signed query)
   router.get(

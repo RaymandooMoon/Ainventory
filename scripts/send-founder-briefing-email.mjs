@@ -212,8 +212,10 @@ export function loadPendingSecretsSummary(jsonPath = SECRETS_JSON_PATH) {
       .map((item) => ({
         key: String(item.key || ''),
         priority: String(item.priority || 'P1'),
-        feature: String(item.feature || ''),
-        target: String(item.target || ''),
+        feature: String(item.feature || item.category || '').trim(),
+        target: Array.isArray(item.targets)
+          ? item.targets.map((t) => String(t || '').trim()).filter(Boolean).join(', ')
+          : String(item.target || '').trim(),
       }));
     return {
       totalCount: items.length,
@@ -269,15 +271,17 @@ export function loadUserProcessMapSummary(jsonPath = UPM_SUMMARY_JSON_PATH) {
 }
 
 async function fetchGitHubJson(url, token, fetchImpl = fetch) {
-  if (!token) return null;
   try {
+    const headers = {
+      Accept: 'application/vnd.github+json',
+      'X-GitHub-Api-Version': '2022-11-28',
+      'User-Agent': 'iNVTRY-FounderBriefing/1.0',
+    };
+    if (token) {
+      headers.Authorization = `Bearer ${token}`;
+    }
     const res = await fetchImpl(url, {
-      headers: {
-        Authorization: `Bearer ${token}`,
-        Accept: 'application/vnd.github+json',
-        'X-GitHub-Api-Version': '2022-11-28',
-        'User-Agent': 'iNVTRY-FounderBriefing/1.0',
-      },
+      headers,
       signal: AbortSignal.timeout(10000),
     });
     if (!res.ok) return null;
@@ -294,18 +298,6 @@ export async function collectGitHubOperationalSnapshot({
   now = new Date(),
   fetchImpl = fetch,
 } = {}) {
-  const empty = {
-    available: false,
-    recentCommits: [],
-    latestWorkflows: [],
-    failedRunsRecent: [],
-    openPrCount: 0,
-    openPrs: [],
-    openIssuesCount: 0,
-    criticalOpenIssues: [],
-  };
-  if (!githubToken) return empty;
-
   const sinceIso = new Date(now.getTime() - lookbackHours * 60 * 60 * 1000).toISOString();
   const apiBase = `https://api.github.com/repos/${repo}`;
 
@@ -340,6 +332,10 @@ export async function collectGitHubOperationalSnapshot({
   const latestWorkflows = trackedNames
     .map((n) => latestByName.get(n))
     .filter(Boolean);
+
+  const degradedLatestWorkflows = latestWorkflows.filter((w) =>
+    ['failure', 'timed_out', 'cancelled'].includes(String(w.conclusion || ''))
+  );
 
   const failedRunsRecent = runs
     .filter(
@@ -397,11 +393,34 @@ export async function collectGitHubOperationalSnapshot({
     recentCommits,
     commitsInWindowCount: commitsInWindow.length,
     latestWorkflows,
+    degradedLatestWorkflows,
     failedRunsRecent,
     openPrCount: Array.isArray(prsData) ? prsData.length : 0,
     openPrs,
     openIssuesCount: pureIssues.length,
     criticalOpenIssues,
+  };
+}
+
+export function formatCbtHealthStats(rawStats) {
+  if (!rawStats || typeof rawStats !== 'object') {
+    return { available: false, reason: 'unavailable' };
+  }
+  const stats = rawStats.stats || rawStats.healthStats || rawStats;
+  const users = stats.users || {};
+  const bySeverity = stats.bySeverity || {};
+  const openCriticalFromSeverity =
+    Number(bySeverity.p0_crash || 0) + Number(bySeverity.high || 0);
+  return {
+    available: true,
+    totalUsers: Number(stats.totalUsers ?? stats.usersTotal ?? users.totalUsers ?? 0),
+    newUsers24h: Number(stats.newUsers24h ?? stats.usersLast24h ?? users.newUsersSince ?? 0),
+    newFeedback24h: Number(
+      stats.newFeedback24h ?? stats.feedbackLast24h ?? stats.totalReportsSince ?? 0
+    ),
+    openCriticalFeedback: Number(
+      stats.openCritical ?? stats.criticalOpen ?? openCriticalFromSeverity
+    ),
   };
 }
 
@@ -417,6 +436,7 @@ export async function collectOptionalCbtHealth({
   try {
     const res = await fetchImpl(`${base}/api/admin/cbt-feedback/daily-health`, {
       headers: {
+        Authorization: `Bearer ${batchToken}`,
         'X-CBT-Batch-Token': batchToken,
         Accept: 'application/json',
         'User-Agent': 'iNVTRY-FounderBriefing/1.0',
@@ -427,14 +447,7 @@ export async function collectOptionalCbtHealth({
       return { available: false, reason: `http_${res.status}` };
     }
     const body = await res.json();
-    const stats = body?.stats || body || {};
-    return {
-      available: true,
-      totalUsers: Number(stats.totalUsers ?? stats.usersTotal ?? 0),
-      newUsers24h: Number(stats.newUsers24h ?? stats.usersLast24h ?? 0),
-      newFeedback24h: Number(stats.newFeedback24h ?? stats.feedbackLast24h ?? 0),
-      openCriticalFeedback: Number(stats.openCritical ?? stats.criticalOpen ?? 0),
-    };
+    return formatCbtHealthStats(body);
   } catch {
     return { available: false, reason: 'network_error' };
   }
@@ -446,7 +459,7 @@ export async function fetchFailedWorkflowStepDetails({
   githubToken = '',
   fetchImpl = fetch,
 } = {}) {
-  if (!runId || !githubToken) return [];
+  if (!runId) return [];
   const data = await fetchGitHubJson(
     `https://api.github.com/repos/${repo}/actions/runs/${runId}/jobs?per_page=20`,
     githubToken,
@@ -480,11 +493,21 @@ export function buildExecutiveActionItems({ health, github, secrets, cbt }) {
       });
     }
   }
-  if (github?.failedRunsRecent?.length > 0) {
-    const names = Array.from(new Set(github.failedRunsRecent.map((r) => r.name))).join(', ');
+  const latestDegraded = Array.isArray(github?.degradedLatestWorkflows)
+    ? github.degradedLatestWorkflows
+    : (Array.isArray(github?.latestWorkflows) ? github.latestWorkflows : []).filter((w) =>
+        ['failure', 'timed_out', 'cancelled'].includes(String(w?.conclusion || ''))
+      );
+  const problemWorkflowNames = Array.from(
+    new Set([
+      ...(Array.isArray(github?.failedRunsRecent) ? github.failedRunsRecent.map((r) => r.name) : []),
+      ...latestDegraded.map((w) => w.name),
+    ])
+  ).filter(Boolean);
+  if (problemWorkflowNames.length > 0) {
     actions.push({
       level: 'high',
-      text: `[배포·CI 실패] 최근 실행 실패 워크플로우 확인 필요: ${names}`,
+      text: `[배포·CI 점검] 최신 실행이 실패 또는 시간 초과(취소)된 워크플로우: ${problemWorkflowNames.join(', ')}`,
     });
   }
   if (github?.criticalOpenIssues?.length > 0) {
@@ -590,18 +613,31 @@ export function renderFounderBriefingEmail({
     })
     .join('');
 
+  const formatWorkflowStatus = (conclusion) => {
+    const normalized = String(conclusion || '').toLowerCase();
+    if (normalized === 'success') {
+      return { label: '성공', pillBg: '#F2F2F7', pillFg: '#1D1D1F' };
+    }
+    if (['in_progress', 'queued', 'waiting', 'pending', 'requested'].includes(normalized)) {
+      return { label: '진행 중', pillBg: '#E5E5EA', pillFg: '#1D1D1F' };
+    }
+    if (normalized === 'cancelled') {
+      return { label: '시간 초과·취소', pillBg: '#D97706', pillFg: '#FFFFFF' };
+    }
+    if (normalized === 'timed_out') {
+      return { label: '시간 초과', pillBg: '#DC2626', pillFg: '#FFFFFF' };
+    }
+    if (normalized === 'failure') {
+      return { label: '실패', pillBg: '#DC2626', pillFg: '#FFFFFF' };
+    }
+    return { label: normalized || '확인', pillBg: '#DC2626', pillFg: '#FFFFFF' };
+  };
+
   const workflowRowsHtml =
     github?.latestWorkflows?.length > 0
       ? github.latestWorkflows
           .map((w) => {
-            const ok = w.conclusion === 'success';
-            const pillBg = ok ? '#F2F2F7' : w.conclusion === 'in_progress' ? '#E5E5EA' : '#DC2626';
-            const pillFg = ok || w.conclusion === 'in_progress' ? '#1D1D1F' : '#FFFFFF';
-            const label = ok
-              ? '성공'
-              : w.conclusion === 'in_progress'
-                ? '진행 중'
-                : w.conclusion || '확인';
+            const { label, pillBg, pillFg } = formatWorkflowStatus(w.conclusion);
             return `<tr>
               <td style="padding:8px 10px;border-bottom:1px solid #EAEAEF;font-size:12.5px;color:#1D1D1F;">
                 <a href="${escapeHtml(w.htmlUrl)}" style="color:#1D1D1F;text-decoration:none;font-weight:600;">${escapeHtml(w.name)}</a>
@@ -658,10 +694,10 @@ export function renderFounderBriefingEmail({
     secrets?.topPriorityItems?.length > 0
       ? `<ul style="margin:8px 0 0 0;padding-left:18px;font-size:12px;line-height:1.6;color:#3A3A3C;">
           ${secrets.topPriorityItems
-            .map(
-              (s) =>
-                `<li><strong>[${escapeHtml(s.priority)}]</strong> <code>${escapeHtml(s.key)}</code> · ${escapeHtml(s.feature)}</li>`
-            )
+            .map((s) => {
+              const featureSuffix = s.feature ? ` · ${escapeHtml(s.feature)}` : '';
+              return `<li><strong>[${escapeHtml(s.priority)}]</strong> <code>${escapeHtml(s.key)}</code>${featureSuffix}</li>`;
+            })
             .join('')}
         </ul>`
       : '';
@@ -757,15 +793,20 @@ export function renderFounderBriefingEmail({
     ),
     '',
     '[2. 최근 배포 · CI]',
-    ...(github?.latestWorkflows || []).map((w) => `- ${w.name}: ${w.conclusion} (${w.headSha})`),
+    ...(github?.latestWorkflows || []).map(
+      (w) => `- ${w.name}: ${formatWorkflowStatus(w.conclusion).label} (${w.headSha})`
+    ),
     '',
     `[3. 최근 커밋 (${github?.commitsInWindowCount ?? 0}건 신규) · PR ${github?.openPrCount ?? 0} · 이슈 ${github?.openIssuesCount ?? 0}]`,
     ...(github?.recentCommits || []).map((c) => `- ${c.sha} ${c.message} (${c.author})`),
     '',
-    `[4. 미등록 운영 시크릿] 총 ${secrets?.pendingCount ?? 0}건 (P0:${secrets?.byPriority?.P0 ?? 0}, P1:${secrets?.byPriority?.P1 ?? 0}, P2:${secrets?.byPriority?.P2 ?? 0}, P3:${secrets?.byPriority?.P3 ?? 0})`,
+    cbt?.available
+      ? `[4. CBT 사용자 · 피드백] 누적 회원 ${cbt.totalUsers}명 · 24h 신규 +${cbt.newUsers24h}명 · 24h 피드백 ${cbt.newFeedback24h}건 · 주요 미해결 ${cbt.openCriticalFeedback}건`
+      : '[4. CBT 사용자 · 피드백] CBT_BATCH_API_TOKEN 미등록 또는 DB 직접 조회 비활성화',
+    `[5. 미등록 운영 시크릿] 총 ${secrets?.pendingCount ?? 0}건 (P0:${secrets?.byPriority?.P0 ?? 0}, P1:${secrets?.byPriority?.P1 ?? 0}, P2:${secrets?.byPriority?.P2 ?? 0}, P3:${secrets?.byPriority?.P3 ?? 0})`,
     ...(upm?.available
       ? [
-          `[5. 실행형 유저 프로세스 맵] 전체 ${upm.total}개 · E2E ${upm.e2eCovered}/${upm.total} (${upm.e2ePct}%) · P0 E2E ${upm.p0E2eCovered}/${upm.p0Total}`,
+          `[6. 실행형 유저 프로세스 맵] 전체 ${upm.total}개 · E2E ${upm.e2eCovered}/${upm.total} (${upm.e2ePct}%) · P0 E2E ${upm.p0E2eCovered}/${upm.p0Total}`,
         ]
       : []),
     `Actions: https://github.com/${repo}/actions`,
@@ -1199,6 +1240,67 @@ export function parseCliArgs(argv = []) {
   return args;
 }
 
+export async function executeFounderBriefing({
+  slot: rawSlot = 'auto',
+  siteOrigin = DEFAULT_SITE_ORIGIN,
+  repo = DEFAULT_REPO,
+  githubToken = '',
+  batchToken = '',
+  cbtOverride = null,
+  resendApiKey = '',
+  toEmail = DEFAULT_RECIPIENT,
+  fromEmail = DEFAULT_FROM_EMAIL,
+  dryRun = false,
+  outHtmlPath = '',
+  now = new Date(),
+  fetchImpl = fetch,
+} = {}) {
+  const slot = resolveBriefingSlot(rawSlot, now);
+  const lookbackHours = slot === 'morning' ? 14 : 10;
+  const [health, github, cbt] = await Promise.all([
+    probeHealthEndpoints({ siteOrigin, retries: 1, retryDelayMs: 2500, fetchImpl }),
+    collectGitHubOperationalSnapshot({ repo, githubToken, lookbackHours, now, fetchImpl }),
+    cbtOverride
+      ? Promise.resolve(formatCbtHealthStats(cbtOverride))
+      : collectOptionalCbtHealth({ apiBaseUrl: siteOrigin, batchToken, fetchImpl }),
+  ]);
+  const secrets = loadPendingSecretsSummary();
+  const upm = loadUserProcessMapSummary();
+
+  const rendered = renderFounderBriefingEmail({
+    slot,
+    now,
+    repo,
+    health,
+    github,
+    secrets,
+    cbt,
+    upm,
+  });
+
+  const outcome = await deliverResendEmail({
+    ...rendered,
+    toEmail,
+    fromEmail,
+    resendApiKey,
+    dryRun,
+    outHtmlPath,
+    fetchImpl,
+  });
+
+  return {
+    slot,
+    kst: getKstNowParts(now),
+    health,
+    github,
+    cbt,
+    secrets,
+    upm,
+    rendered,
+    outcome,
+  };
+}
+
 async function main() {
   const args = parseCliArgs(process.argv.slice(2));
   const env = process.env;
@@ -1303,34 +1405,15 @@ async function main() {
   }
 
   // Default: Twice-Daily Founder Executive Briefing (08:00 KST / 18:00 KST)
-  const slot = resolveBriefingSlot(args.slot);
-  const lookbackHours = slot === 'morning' ? 14 : 10;
-  const [health, github, cbt] = await Promise.all([
-    probeHealthEndpoints({ siteOrigin, retries: 1, retryDelayMs: 2500 }),
-    collectGitHubOperationalSnapshot({ repo, githubToken, lookbackHours }),
-    collectOptionalCbtHealth({
-      apiBaseUrl: siteOrigin,
-      batchToken: String(env.CBT_BATCH_API_TOKEN || '').trim(),
-    }),
-  ]);
-  const secrets = loadPendingSecretsSummary();
-  const upm = loadUserProcessMapSummary();
-
-  const rendered = renderFounderBriefingEmail({
-    slot,
+  const { slot, outcome } = await executeFounderBriefing({
+    slot: args.slot,
+    siteOrigin,
     repo,
-    health,
-    github,
-    secrets,
-    cbt,
-    upm,
-  });
-
-  const outcome = await deliverResendEmail({
-    ...rendered,
+    githubToken,
+    batchToken: String(env.CBT_BATCH_API_TOKEN || '').trim(),
+    resendApiKey,
     toEmail,
     fromEmail,
-    resendApiKey,
     dryRun: args.dryRun,
     outHtmlPath: args.outHtmlPath,
   });

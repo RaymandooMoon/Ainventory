@@ -850,7 +850,7 @@ export async function getCbtDailyHealthStats(db, { sinceIso = null } = {}) {
       ? sinceIso.trim()
       : new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString();
 
-  const [recentReports, pendingRow] = await Promise.all([
+  const [recentReports, pendingRow, openCriticalRow] = await Promise.all([
     db
       .prepare(
         `SELECT category, severity, status, notified_immediately
@@ -860,6 +860,13 @@ export async function getCbtDailyHealthStats(db, { sinceIso = null } = {}) {
       .all(resolvedSinceIso),
     db
       .prepare('SELECT COUNT(*) AS cnt FROM cbt_feedback_reports WHERE digest_sent_at IS NULL')
+      .get(),
+    db
+      .prepare(
+        `SELECT COUNT(*) AS cnt FROM cbt_feedback_reports
+         WHERE severity IN ('p0_crash', 'high')
+           AND status NOT IN ('resolved', 'closed', 'wontfix')`
+      )
       .get(),
   ]);
 
@@ -915,6 +922,7 @@ export async function getCbtDailyHealthStats(db, { sinceIso = null } = {}) {
     sinceIso: resolvedSinceIso,
     totalReportsSince: recentReports.length,
     pendingDigestCount: Number(pendingRow?.cnt || 0),
+    openCritical: Number(openCriticalRow?.cnt || 0),
     immediateAlertsSent,
     byCategory,
     bySeverity,

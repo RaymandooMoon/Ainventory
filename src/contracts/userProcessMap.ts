@@ -119,7 +119,7 @@ export const USER_PROCESS_DOMAINS: readonly UserProcessDomainMeta[] = Object.fre
     code: 'H',
     labelKo: 'CBT 피드백 · 관리자',
     labelEn: 'CBT Feedback & Admin Console',
-    routeHint: 'Floating Cloud, /admin',
+    routeHint: 'Floating Cloud, /admin, /api/ops/*',
   },
 ]);
 
@@ -968,7 +968,7 @@ export const USER_PROCESS_MAP: readonly UserProcessJourney[] = Object.freeze([
     },
   },
 
-  // ==================== H. CBT 피드백 · 관리자 (2) ====================
+  // ==================== H. CBT 피드백 · 관리자 (3) ====================
   {
     id: 'UPM-OPS-01',
     domain: 'ops',
@@ -1023,6 +1023,41 @@ export const USER_PROCESS_MAP: readonly UserProcessJourney[] = Object.freeze([
       e2e: [],
       api: ['tests/api/wave2GrowthAndSync.test.ts', 'tests/api/rbacSiteDemo.test.ts'],
       unit: ['tests/unit/adminCbtPanels.test.ts'],
+    },
+  },
+  {
+    id: 'UPM-OPS-03',
+    domain: 'ops',
+    priority: 'P1',
+    titleKo: '대표 정시 운영 브리핑(08:00·18:00 KST) 및 15분 장애 감시 알림',
+    titleEn: 'Automated Founder Executive Briefing & Live Health Watchdog',
+    actor: 'admin',
+    entry: {
+      route: '/api/ops/founder-briefing',
+      triggerLabelKo: 'GCP Cloud Scheduler(OIDC) 또는 운영 토큰으로 정시 브리핑·15분 장애 감시 호출',
+    },
+    steps: [
+      'Google OIDC ID 토큰(허용 SA·aud 검증) 또는 OPS_CRON_TOKEN·CBT_BATCH_API_TOKEN 인증',
+      'GET /api/admin/cbt-feedback/daily-health CBT 일일 지표 조회 및 POST /api/ops/founder-briefing 슬롯별 멱등 이메일 발송',
+      'POST /api/ops/health-watchdog 핵심 엔드포인트 15분 점검 및 장애 중복 차단·복구 알림 발송',
+    ],
+    exit: {
+      outcomeKo: '브리핑 슬롯별 1회 발송(ops_briefing_dispatches) 및 장애·복구 상태 기록(ops_watchdog_state)',
+      apiEndpoints: [
+        'GET /api/admin/cbt-feedback/daily-health',
+        'POST /api/ops/founder-briefing',
+        'POST /api/ops/health-watchdog',
+      ],
+    },
+    sourceFiles: [
+      'server/opsBriefingRouter.js',
+      'server/api.js',
+      'scripts/send-founder-briefing-email.mjs',
+    ],
+    coverage: {
+      e2e: [],
+      api: ['tests/api/opsBriefingRouter.test.ts'],
+      unit: ['tests/unit/founderBriefingAndAlerts.test.ts'],
     },
   },
 ]);

@@ -25,6 +25,8 @@ const TABLES_WITHOUT_AUTO_ID = new Set([
   'rate_limit_buckets',
   'distributed_locks',
   'schema_migrations',
+  'ops_briefing_dispatches',
+  'ops_watchdog_state',
 ]);
 
 /**

@@ -30,9 +30,9 @@ permissions:
 
 jobs:
   web-verify:
-    name: Web Lint, Typecheck, Build & E2E
+    name: Web Lint, Typecheck, Unit/API Tests & Build
     runs-on: ubuntu-latest
-    timeout-minutes: 25
+    timeout-minutes: 15
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -43,7 +43,7 @@ jobs:
           node-version: '22'
           cache: 'npm'
 
-      - name: Install, lint, typecheck, build, and run Playwright E2E
+      - name: Install, lint, typecheck, test, and build
         shell: bash
         run: |
           set -euo pipefail
@@ -58,23 +58,11 @@ jobs:
           echo "=== [3/5] npx tsc --noEmit ===" | tee -a /tmp/web-verify.log
           npx tsc --noEmit 2>&1 | tee -a /tmp/web-verify.log
 
-          echo "=== [4/5] npm run build ===" | tee -a /tmp/web-verify.log
-          npm run build 2>&1 | tee -a /tmp/web-verify.log
+          echo "=== [4/5] npm run test (unit + API) ===" | tee -a /tmp/web-verify.log
+          npm run test 2>&1 | tee -a /tmp/web-verify.log
 
-          echo "=== [5/5] Playwright Chromium E2E ===" | tee -a /tmp/web-verify.log
-          if [[ -x "/opt/google/chrome/chrome" ]]; then
-            export PLAYWRIGHT_CHROMIUM_PATH="/opt/google/chrome/chrome"
-            echo "Using preinstalled Google Chrome: ${PLAYWRIGHT_CHROMIUM_PATH}" | tee -a /tmp/web-verify.log
-          elif command -v google-chrome-stable >/dev/null 2>&1; then
-            export PLAYWRIGHT_CHROMIUM_PATH="$(command -v google-chrome-stable)"
-            echo "Using preinstalled Google Chrome: ${PLAYWRIGHT_CHROMIUM_PATH}" | tee -a /tmp/web-verify.log
-          elif command -v chromium >/dev/null 2>&1; then
-            export PLAYWRIGHT_CHROMIUM_PATH="$(command -v chromium)"
-            echo "Using preinstalled Chromium: ${PLAYWRIGHT_CHROMIUM_PATH}" | tee -a /tmp/web-verify.log
-          else
-            PLAYWRIGHT_DOWNLOAD_CONNECTION_TIMEOUT=20000 npx playwright install chromium 2>&1 | tee -a /tmp/web-verify.log
-          fi
-          npm run test:e2e 2>&1 | tee -a /tmp/web-verify.log
+          echo "=== [5/5] npm run build ===" | tee -a /tmp/web-verify.log
+          npm run build 2>&1 | tee -a /tmp/web-verify.log
 
       - name: Upload web-dist artifact
         if: success()
@@ -117,6 +105,50 @@ jobs:
           name: web-verify-logs
           path: /tmp/web-verify-tail60.log
           retention-days: 7
+
+  web-e2e:
+    name: Playwright E2E (${{ matrix.project }} shard ${{ matrix.shard }})
+    needs: web-verify
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        project: [ios-notch, android-foldable]
+        shard: ['1/2', '2/2']
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+
+      - name: Install Node dependencies
+        run: npm ci
+
+      - name: Download web-dist artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: web-dist
+          path: dist
+
+      - name: Run sharded Playwright Chromium E2E
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ -x "/opt/google/chrome/chrome" ]]; then
+            export PLAYWRIGHT_CHROMIUM_PATH="/opt/google/chrome/chrome"
+          elif command -v google-chrome-stable >/dev/null 2>&1; then
+            export PLAYWRIGHT_CHROMIUM_PATH="$(command -v google-chrome-stable)"
+          elif command -v chromium >/dev/null 2>&1; then
+            export PLAYWRIGHT_CHROMIUM_PATH="$(command -v chromium)"
+          else
+            PLAYWRIGHT_DOWNLOAD_CONNECTION_TIMEOUT=20000 npx playwright install chromium
+          fi
+          npx playwright test --project="${{ matrix.project }}" --shard="${{ matrix.shard }}"
 
   firebase-test-lab:
     name: Android Unit Tests, Debug APK & Firebase Test Lab Robo
@@ -345,6 +377,7 @@ jobs:
     name: Push CI Result Email Notification
     needs:
       - web-verify
+      - web-e2e
       - firebase-test-lab
     if: always() && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
     runs-on: ubuntu-latest

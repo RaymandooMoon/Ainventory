@@ -7,10 +7,10 @@
 
 | 지표 | 현황 | 비고 |
 | :--- | :---: | :--- |
-| **전체 유저 여정** | **31개** | 8개 서비스 도메인 |
-| **Playwright 브라우저 E2E 커버리지** | **25 / 31 (81%)** | P0 핵심 여정 14/14 E2E 완료 |
-| **API · 단위 테스트 커버리지** | **31 / 31 (100%)** | 전 도메인 계약 검증 |
-| **E2E 추가 보강 후보** | **6개** | `UPM-AUTH-04`, `UPM-AUTH-05`, `UPM-CLOSET-02`, `UPM-CLOSET-03`, `UPM-CLOSET-06`, `UPM-OPS-02` |
+| **전체 유저 여정** | **32개** | 8개 서비스 도메인 |
+| **Playwright 브라우저 E2E 커버리지** | **25 / 32 (78%)** | P0 핵심 여정 14/14 E2E 완료 |
+| **API · 단위 테스트 커버리지** | **32 / 32 (100%)** | 전 도메인 계약 검증 |
+| **E2E 추가 보강 후보** | **7개** | `UPM-AUTH-04`, `UPM-AUTH-05`, `UPM-CLOSET-02`, `UPM-CLOSET-03`, `UPM-CLOSET-06`, `UPM-OPS-02`, `UPM-OPS-03` |
 
 ## 2. 전체 서비스 유저 프로세스 다이어그램
 
@@ -61,9 +61,10 @@ flowchart TD
         UPM_ACCT_03["UPM-ACCT-03 [E2E] 비밀번호 변경 · Google 계정 연동/해제 · 화면 테마/투명도 조정"]
         UPM_ACCT_04["UPM-ACCT-04 [E2E] 계정 및 모든 개인 데이터 즉시 영구 삭제 (PIPA / 스토어 5.1.1)"]
     end
-    subgraph DOM_H["H. CBT 피드백 · 관리자 (2개)"]
+    subgraph DOM_H["H. CBT 피드백 · 관리자 (3개)"]
         UPM_OPS_01["UPM-OPS-01 [E2E] CBT 플로팅 구름 위젯 스크린샷 · 다중 이미지 버그/의견 제보"]
         UPM_OPS_02["UPM-OPS-02 [API] 관리자 RBAC 권한 · CBT 초대코드 · D1/D7 코호트 분석 (/admin)"]
+        UPM_OPS_03["UPM-OPS-03 [API] 대표 정시 운영 브리핑(08:00·18:00 KST) 및 15분 장애 감시 알림"]
     end
     START --> DOM_A
     DOM_A --> HUB
@@ -143,12 +144,13 @@ flowchart TD
 | `UPM-ACCT-03` | **P2** | 비밀번호 변경 · Google 계정 연동/해제 · 화면 테마/투명도 조정 | `/stats`<br/>계정 설정에서 테마·투명도 슬라이더 또는 비밀번호/계정 연결 조작 | 테마·투명도 전 화면 동기화 및 보안 설정 안전 업데이트 | **E2E**: `mobile-flows.spec.ts`<br/>API/Unit: `googleAuth.test.ts`, `p0FrontendFixes.test.ts` |
 | `UPM-ACCT-04` | **P0** | 계정 및 모든 개인 데이터 즉시 영구 삭제 (PIPA / 스토어 5.1.1) | `/stats`<br/>계정 설정 최하단 [계정 영구 삭제] 2단계 확인 실행 | 계정 영구 삭제 완료 및 로그아웃/초기 화면 전환 | **E2E**: `mobile-flows.spec.ts`<br/>API/Unit: `cbtAuthAndFeedback.test.ts`, `p0FrontendFixes.test.ts` |
 
-### H. CBT 피드백 · 관리자 (1/2 E2E)
+### H. CBT 피드백 · 관리자 (1/3 E2E)
 
 | UPM-ID | 우선순위 | 여정 | 시작점 (Entry) | 끝점 (Exit) | 임플란트 테스트 |
 | :--- | :---: | :--- | :--- | :--- | :--- |
 | `UPM-OPS-01` | **P1** | CBT 플로팅 구름 위젯 스크린샷 · 다중 이미지 버그/의견 제보 | `/stats`<br/>화면 우측 하단 플로팅 구름 버튼 탭<br/>`[data-testid="cbt-cloud-fab"]` | POST /api/cbt/feedback 2xx 접수 완료 및 전송 확인 화면 표시<br/>`[data-testid="cbt-feedback-sheet"]` | **E2E**: `user-process-map-journeys.spec.ts`<br/>API/Unit: `cbtAuthAndFeedback.test.ts`, `cbtFloatingCloudWidget.test.ts` |
 | `UPM-OPS-02` | **P1** | 관리자 RBAC 권한 · CBT 초대코드 · D1/D7 코호트 분석 (/admin) | `/admin`<br/>관리자 계정으로 하단 [Admin] 탭 진입<br/>`[data-admin-management-page="true"]` | 관리자 서브탭 전환 및 권한·CBT 정책 실시간 반영<br/>`[data-admin-subtab="analytics"]` | **E2E**: _미커버_<br/>API/Unit: `wave2GrowthAndSync.test.ts`, `rbacSiteDemo.test.ts` |
+| `UPM-OPS-03` | **P1** | 대표 정시 운영 브리핑(08:00·18:00 KST) 및 15분 장애 감시 알림 | `/api/ops/founder-briefing`<br/>GCP Cloud Scheduler(OIDC) 또는 운영 토큰으로 정시 브리핑·15분 장애 감시 호출 | 브리핑 슬롯별 1회 발송(ops_briefing_dispatches) 및 장애·복구 상태 기록(ops_watchdog_state) | **E2E**: _미커버_<br/>API/Unit: `opsBriefingRouter.test.ts`, `founderBriefingAndAlerts.test.ts` |
 
 ## 4. 자동 유지보수 · QC 거버넌스
 

@@ -15,9 +15,8 @@ on:
     types:
       - opened
       - labeled
-  schedule:
-    # Live production health watchdog every 15 minutes (auto-deduplicated via prod-incident issue)
-    - cron: '*/15 * * * *'
+  # 15-minute live health watchdog is now scheduled via GCP Cloud Scheduler
+  # (scripts/setup-gcp-scheduler.sh -> Cloud Run POST /api/ops/health-watchdog).
   workflow_dispatch:
     inputs:
       mode:

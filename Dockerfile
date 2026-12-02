@@ -20,6 +20,9 @@ COPY src/services ./src/services
 COPY src/shared ./src/shared
 COPY src/utils ./src/utils
 COPY public/seed ./public/seed
+COPY scripts/send-founder-briefing-email.mjs ./scripts/send-founder-briefing-email.mjs
+COPY docs/PRODUCTION_SECRETS_CHECKLIST.json ./docs/PRODUCTION_SECRETS_CHECKLIST.json
+COPY docs/user-process-map.summary.json ./docs/user-process-map.summary.json
 
 # Prepare writable data/uploads/cache directory owned by unprivileged node user (local fallback / tmp)
 RUN mkdir -p /app/data/uploads /app/data/outbox /app/data/vton-cache \

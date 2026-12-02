@@ -1,11 +1,9 @@
 name: Founder Executive Briefing (08:00 & 18:00 KST)
 
+# Exact-time 08:00 / 18:00 KST delivery is now scheduled via GCP Cloud Scheduler
+# (scripts/setup-gcp-scheduler.sh -> Cloud Run POST /api/ops/founder-briefing).
+# This GitHub Actions workflow remains active for manual on-demand dispatch & dry-run previews.
 on:
-  schedule:
-    # 23:00 UTC = 08:00 KST (Morning Executive Briefing)
-    - cron: '0 23 * * *'
-    # 09:00 UTC = 18:00 KST (Evening Executive Briefing)
-    - cron: '0 9 * * *'
   workflow_dispatch:
     inputs:
       slot:

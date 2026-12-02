@@ -1,0 +1,105 @@
+#!/usr/bin/env bash
+# scripts/setup-gcp-scheduler.sh
+# ---------------------------------------------------------------------------
+# Idempotently creates or updates the 3 GCP Cloud Scheduler jobs (free tier:
+# 3 jobs/month = $0) in Seoul (asia-northeast3) with exact Asia/Seoul timing:
+#   1. ainventory-founder-briefing-morning  -> 08:00 KST daily
+#   2. ainventory-founder-briefing-evening  -> 18:00 KST daily
+#   3. ainventory-health-watchdog           -> every 15 minutes
+#
+# Required env vars (or pass via flags/defaults):
+#   GCP_PROJECT_ID   (default: ainventory-514018)
+#   GCP_REGION       (default: asia-northeast3)
+#   SERVICE_URL      (auto-discovered from Cloud Run service if omitted)
+#   RUNTIME_SA       (default: ainventory-api-run@ainventory-514018.iam.gserviceaccount.com)
+
+set -euo pipefail
+
+GCP_PROJECT_ID="${GCP_PROJECT_ID:-ainventory-514018}"
+GCP_REGION="${GCP_REGION:-asia-northeast3}"
+RUN_SERVICE="${GCP_CLOUD_RUN_SERVICE:-ainventory-api}"
+RUNTIME_SA="${RUNTIME_SA:-ainventory-api-run@${GCP_PROJECT_ID}.iam.gserviceaccount.com}"
+SERVICE_URL="${SERVICE_URL:-}"
+
+if [[ -z "${SERVICE_URL}" ]]; then
+  SERVICE_URL="$(gcloud run services describe "${RUN_SERVICE}" \
+    --project="${GCP_PROJECT_ID}" \
+    --region="${GCP_REGION}" \
+    --format='value(status.url)')"
+fi
+
+SERVICE_URL="${SERVICE_URL%/}"
+if [[ -z "${SERVICE_URL}" ]]; then
+  echo "ERROR: Unable to resolve Cloud Run SERVICE_URL." >&2
+  exit 1
+fi
+
+upsert_http_job() {
+  local job_name="$1"
+  local schedule="$2"
+  local path="$3"
+  local body="$4"
+  local description="$5"
+  local target_uri="${SERVICE_URL}${path}"
+
+  if gcloud scheduler jobs describe "${job_name}" \
+    --project="${GCP_PROJECT_ID}" \
+    --location="${GCP_REGION}" >/dev/null 2>&1; then
+    echo "[scheduler] Updating ${job_name} (${schedule} Asia/Seoul -> ${target_uri})"
+    gcloud scheduler jobs update http "${job_name}" \
+      --project="${GCP_PROJECT_ID}" \
+      --location="${GCP_REGION}" \
+      --schedule="${schedule}" \
+      --time-zone="Asia/Seoul" \
+      --uri="${target_uri}" \
+      --http-method="POST" \
+      --update-headers="Content-Type=application/json" \
+      --message-body="${body}" \
+      --oidc-service-account-email="${RUNTIME_SA}" \
+      --oidc-token-audience="${SERVICE_URL}" \
+      --attempt-deadline="60s" \
+      --max-retry-attempts=2 \
+      --description="${description}" \
+      --quiet
+  else
+    echo "[scheduler] Creating ${job_name} (${schedule} Asia/Seoul -> ${target_uri})"
+    gcloud scheduler jobs create http "${job_name}" \
+      --project="${GCP_PROJECT_ID}" \
+      --location="${GCP_REGION}" \
+      --schedule="${schedule}" \
+      --time-zone="Asia/Seoul" \
+      --uri="${target_uri}" \
+      --http-method="POST" \
+      --headers="Content-Type=application/json" \
+      --message-body="${body}" \
+      --oidc-service-account-email="${RUNTIME_SA}" \
+      --oidc-token-audience="${SERVICE_URL}" \
+      --attempt-deadline="60s" \
+      --max-retry-attempts=2 \
+      --description="${description}" \
+      --quiet
+  fi
+}
+
+upsert_http_job \
+  "ainventory-founder-briefing-morning" \
+  "0 8 * * *" \
+  "/api/ops/founder-briefing" \
+  '{"slot":"morning"}' \
+  "iNVTRY Founder Morning Executive Briefing (08:00 KST exact)"
+
+upsert_http_job \
+  "ainventory-founder-briefing-evening" \
+  "0 18 * * *" \
+  "/api/ops/founder-briefing" \
+  '{"slot":"evening"}' \
+  "iNVTRY Founder Evening Executive Briefing (18:00 KST exact)"
+
+upsert_http_job \
+  "ainventory-health-watchdog" \
+  "*/15 * * * *" \
+  "/api/ops/health-watchdog" \
+  '{}' \
+  "iNVTRY Live Production Health Watchdog (15-min interval)"
+
+echo "[scheduler] All 3 Cloud Scheduler jobs verified in ${GCP_PROJECT_ID}/${GCP_REGION}."
