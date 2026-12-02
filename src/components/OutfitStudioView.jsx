@@ -3160,6 +3160,7 @@ export default function OutfitStudioView({
         personalColor: preset.personalColor,
       },
     });
+    setStudioSessionKey((k) => k + 1);
   };
 
   const handleLogTomorrowCalendar = async () => {
