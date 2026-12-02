@@ -43,8 +43,8 @@ const REPO_ROOT = path.resolve(__dirname, '..');
 
 const GITHUB_API_BASE = 'https://api.github.com';
 const RESEND_API_URL = 'https://api.resend.com/emails';
-const DEFAULT_DEV_MODEL = 'gemini-2.5-pro';
-const FALLBACK_DEV_MODEL = 'gemini-2.5-flash';
+const DEFAULT_DEV_MODEL = 'gemini-4-hydrogen';
+const FALLBACK_DEV_MODELS = ['gemini-4-hydrogen', 'gemini-3.1-flash-lite', 'gemini-2.5-pro', 'gemini-2.5-flash'];
 const DEFAULT_FROM_EMAIL = 'iNVTRY Antigravity <newsletter@ainvtry.com>';
 const DEFAULT_FOUNDER_EMAIL = 'raymond@ainvtry.com';
 const DEFAULT_TIMEOUT_MS = 45000;
@@ -287,9 +287,45 @@ function buildCompactRepoIndex(repoRoot = REPO_ROOT) {
   return collected;
 }
 
+async function discoverLiveGeminiTextModel(apiKey, fetchImpl) {
+  try {
+    const res = await fetchWithTimeout(
+      fetchImpl,
+      'https://generativelanguage.googleapis.com/v1beta/models?pageSize=100',
+      {
+        method: 'GET',
+        headers: { 'x-goog-api-key': apiKey, Accept: 'application/json' },
+      },
+      12000
+    );
+    if (!res.ok) return null;
+    const data = await res.json();
+    const candidates = (Array.isArray(data?.models) ? data.models : [])
+      .filter((m) => Array.isArray(m?.supportedGenerationMethods) && m.supportedGenerationMethods.includes('generateContent'))
+      .map((m) => String(m?.name || '').replace(/^models\//, ''))
+      .filter((name) => /^gemini-/i.test(name) && !/(image|tts|embedding|aqa|vision|audio|live|veo)/i.test(name));
+    if (candidates.length === 0) return null;
+    const preferred =
+      candidates.find((n) => /gemini-4/i.test(n)) ||
+      candidates.find((n) => /pro/i.test(n)) ||
+      candidates.find((n) => /flash/i.test(n)) ||
+      candidates[0];
+    return preferred || null;
+  } catch {
+    return null;
+  }
+}
+
 async function callGeminiJson({ prompt, apiKey, models, fetchImpl, timeoutMs = 60000 }) {
+  const tried = new Set();
+  const queue = Array.from(new Set(models.filter(Boolean)));
   let lastError = 'gemini_no_models';
-  for (const model of models) {
+  let sawOnly404 = true;
+
+  for (let i = 0; i < queue.length; i += 1) {
+    const model = queue[i];
+    if (tried.has(model)) continue;
+    tried.add(model);
     const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`;
     try {
       const res = await fetchWithTimeout(
@@ -312,9 +348,17 @@ async function callGeminiJson({ prompt, apiKey, models, fetchImpl, timeoutMs = 6
         timeoutMs
       );
       if (!res.ok) {
+        if (res.status !== 404) sawOnly404 = false;
         lastError = `${model}:http_${res.status}`;
+        if (i === queue.length - 1 && sawOnly404) {
+          const discovered = await discoverLiveGeminiTextModel(apiKey, fetchImpl);
+          if (discovered && !tried.has(discovered)) {
+            queue.push(discovered);
+          }
+        }
         continue;
       }
+      sawOnly404 = false;
       const body = await res.json();
       const rawText = (body?.candidates?.[0]?.content?.parts || [])
         .map((part) => String(part?.text || ''))
@@ -323,6 +367,7 @@ async function callGeminiJson({ prompt, apiKey, models, fetchImpl, timeoutMs = 6
       if (parsed) return { parsed, model, lastError: null };
       lastError = `${model}:invalid_json`;
     } catch (err) {
+      sawOnly404 = false;
       lastError = `${model}:${err?.name === 'AbortError' ? 'timeout' : 'network_error'}`;
     }
   }
@@ -817,7 +862,7 @@ export async function runApprovedDevPipeline(options = {}) {
     options.geminiApiKey ?? env.GEMINI_API_KEY ?? env.VITE_GEMINI_API_KEY ?? ''
   ).trim();
   const primaryModel = String(options.geminiModel ?? env.GEMINI_DEV_MODEL ?? DEFAULT_DEV_MODEL).trim() || DEFAULT_DEV_MODEL;
-  const models = primaryModel === FALLBACK_DEV_MODEL ? [primaryModel] : [primaryModel, FALLBACK_DEV_MODEL];
+  const models = Array.from(new Set([primaryModel, ...FALLBACK_DEV_MODELS]));
   const githubToken = String(options.githubToken ?? env.GITHUB_TOKEN ?? '').trim();
   const githubRepository = sanitizeRepoSlug(
     options.githubRepository ?? env.GITHUB_REPOSITORY ?? 'RaymandooMoon/Ainventory'
@@ -1301,6 +1346,29 @@ async function main() {
   process.stdout.write(
     `[antigravity-dev] Report #${result.reportId} -> status=${result.status} merged=${result.merged} files=${result.changedFiles.length}${result.failureReason ? ` reason=${result.failureReason}` : ''}\n`
   );
+  if (!result.ok && result.failureReason) {
+    process.stdout.write(`::warning::Antigravity dev skipped deploy for CBT #${result.reportId}: ${result.failureReason}\n`);
+  }
+  const summaryPath = String(process.env.GITHUB_STEP_SUMMARY || '').trim();
+  if (summaryPath) {
+    try {
+      const lines = [
+        `## Antigravity CBT #${result.reportId} Dev & Deploy Outcome`,
+        '',
+        `- **Status:** \`${result.status}\``,
+        `- **Merged to main:** \`${result.merged}\``,
+        `- **Changed files (${result.changedFiles.length}):** ${result.changedFiles.length > 0 ? result.changedFiles.map((f) => `\`${f}\``).join(', ') : '없음'}`,
+        result.prUrl ? `- **PR:** ${result.prUrl}` : '',
+        result.commitSha ? `- **Commit:** \`${String(result.commitSha).slice(0, 7)}\`` : '',
+        result.failureReason ? `- **Hold/Failure Reason:** ${result.failureReason}` : '',
+      ]
+        .filter(Boolean)
+        .join('\n');
+      fs.appendFileSync(summaryPath, `${lines}\n`, 'utf8');
+    } catch {
+      // Non-fatal in CI
+    }
+  }
   if (!result.ok && !result.dryRun) {
     process.exitCode = 0; // Keep workflow summary clean while alerting founder via email
   }

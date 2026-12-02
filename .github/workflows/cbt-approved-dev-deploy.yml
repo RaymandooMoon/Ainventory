@@ -106,7 +106,7 @@ jobs:
           CBT_API_BASE_URL: ${{ secrets.CBT_API_BASE_URL || vars.CBT_API_BASE_URL || 'https://ainvtry.com' }}
           CBT_BATCH_API_TOKEN: ${{ secrets.CBT_BATCH_API_TOKEN }}
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY || secrets.VITE_GEMINI_API_KEY }}
-          GEMINI_DEV_MODEL: ${{ vars.GEMINI_DEV_MODEL || 'gemini-2.5-pro' }}
+          GEMINI_DEV_MODEL: ${{ vars.GEMINI_DEV_MODEL || 'gemini-4-hydrogen' }}
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GITHUB_REPOSITORY: ${{ github.repository }}
           RESEND_API_KEY: ${{ secrets.RESEND_API_KEY }}

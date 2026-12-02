@@ -32,8 +32,9 @@ const __dirname = path.dirname(__filename);
 const REPO_ROOT = path.resolve(__dirname, '..');
 
 const DEFAULT_OUT_PATH = '/tmp/cbt-triage-result.json';
-const DEFAULT_GEMINI_MODEL = 'gemini-2.5-flash';
-const DEFAULT_TIMEOUT_MS = 15000;
+const DEFAULT_GEMINI_MODEL = 'gemini-4-hydrogen';
+const FALLBACK_TRIAGE_MODELS = ['gemini-4-hydrogen', 'gemini-3.1-flash-lite', 'gemini-2.5-flash'];
+const DEFAULT_TIMEOUT_MS = 20000;
 const GITHUB_API_BASE = 'https://api.github.com';
 
 const POLICY_PRICING_PATTERNS = [
@@ -790,9 +791,11 @@ export async function classifyFeedbackWithGemini(report, apiKey, options = {}) {
   }
 
   const fetchImpl = options.fetchImpl || fetch;
-  const model = String(options.model || process.env.GEMINI_TRIAGE_MODEL || DEFAULT_GEMINI_MODEL).trim() || DEFAULT_GEMINI_MODEL;
+  const primaryModel =
+    String(options.model || process.env.GEMINI_TRIAGE_MODEL || DEFAULT_GEMINI_MODEL).trim() ||
+    DEFAULT_GEMINI_MODEL;
+  const candidateModels = Array.from(new Set([primaryModel, ...FALLBACK_TRIAGE_MODELS]));
   const timeoutMs = Number(options.timeoutMs) > 0 ? Number(options.timeoutMs) : DEFAULT_TIMEOUT_MS;
-  const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`;
 
   const reportPayload = {
     id: report?.id ?? null,
@@ -843,91 +846,101 @@ export async function classifyFeedbackWithGemini(report, apiKey, options = {}) {
       : []),
   ].join('\n');
 
-  try {
-    const res = await fetchWithTimeout(
-      fetchImpl,
-      endpoint,
-      {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'x-goog-api-key': trimmedKey,
-        },
-        body: JSON.stringify({
-          contents: [{ role: 'user', parts: [{ text: prompt }] }],
-          generationConfig: {
-            temperature: 0.1,
-            responseMimeType: 'application/json',
+  let lastFallbackReason = 'gemini_no_models';
+  for (const model of candidateModels) {
+    const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`;
+    try {
+      const res = await fetchWithTimeout(
+        fetchImpl,
+        endpoint,
+        {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'x-goog-api-key': trimmedKey,
           },
-        }),
-      },
-      timeoutMs
-    );
-
-    if (!res.ok) {
-      return { ...heuristic, fallbackReason: `gemini_http_${res.status}` };
-    }
-
-    const body = await res.json();
-    const parts = body?.candidates?.[0]?.content?.parts;
-    const rawText = Array.isArray(parts)
-      ? parts.map((part) => String(part?.text || '')).join('\n')
-      : '';
-    const parsed = extractJsonObject(rawText);
-
-    if (!parsed) {
-      return { ...heuristic, fallbackReason: 'gemini_invalid_json' };
-    }
-
-    const parsedBucket = parsed.bucket === 'founder_required' || parsed.bucket === 'agent_auto'
-      ? parsed.bucket
-      : null;
-    const summaryKo = String(parsed.summaryKo || '').replace(/\s+/g, ' ').trim();
-    const recommendationKo = String(parsed.recommendationKo || '').replace(/\s+/g, ' ').trim();
-    const rawConfidence = Number(parsed.confidence);
-
-    if (!parsedBucket || !summaryKo || !recommendationKo || Number.isNaN(rawConfidence)) {
-      return { ...heuristic, fallbackReason: 'gemini_incomplete_schema' };
-    }
-
-    const confidence = Math.max(0, Math.min(1, Math.round(rawConfidence * 100) / 100));
-    const geminiFiles = sanitizeSuspectedFiles(parsed.suspectedFiles);
-    const mergedFiles = geminiFiles.length > 0 ? geminiFiles : heuristic.suspectedFiles;
-    const improvementPlan =
-      normalizeImprovementPlan(parsed.improvementPlan, mergedFiles) || heuristic.improvementPlan;
-
-    // Hard safety override: never let LLM route policy/pricing/auth/privacy/security/data-loss to agent_auto
-    const hardFounder = detectHardFounderSignal(report);
-    if (hardFounder.matched && parsedBucket === 'agent_auto') {
-      return {
-        bucket: 'founder_required',
-        summaryKo,
-        recommendationKo: `${recommendationKo} (보안·정책 보호 기준에 따라 대표님 확인 항목으로 고정했습니다.)`,
-        confidence: Math.max(confidence, 0.9),
-        suspectedFiles: mergedFiles,
-        improvementPlan: {
-          ...improvementPlan,
-          riskLevel: 'high',
+          body: JSON.stringify({
+            contents: [{ role: 'user', parts: [{ text: prompt }] }],
+            generationConfig: {
+              temperature: 0.1,
+              responseMimeType: 'application/json',
+            },
+          }),
         },
-        source: 'gemini',
-        reason: `guardrail_override_${hardFounder.reason}`,
-      };
-    }
+        timeoutMs
+      );
 
-    return {
-      bucket: parsedBucket,
-      summaryKo,
-      recommendationKo,
-      confidence,
-      suspectedFiles: mergedFiles,
-      improvementPlan,
-      source: 'gemini',
-      reason: 'gemini_classified',
-    };
-  } catch (error) {
-    const reason = error?.name === 'AbortError' ? 'gemini_timeout' : 'gemini_network_error';
-    return { ...heuristic, fallbackReason: reason };
+      if (!res.ok) {
+        lastFallbackReason = `gemini_http_${res.status}`;
+        if (res.status === 404 || res.status === 429 || res.status >= 500) {
+          continue;
+        }
+        return { ...heuristic, fallbackReason: lastFallbackReason };
+      }
+
+      const body = await res.json();
+      const parts = body?.candidates?.[0]?.content?.parts;
+      const rawText = Array.isArray(parts)
+        ? parts.map((part) => String(part?.text || '')).join('\n')
+        : '';
+      const parsed = extractJsonObject(rawText);
+
+      if (!parsed) {
+        lastFallbackReason = 'gemini_invalid_json';
+        continue;
+      }
+
+      const parsedBucket = parsed.bucket === 'founder_required' || parsed.bucket === 'agent_auto'
+        ? parsed.bucket
+        : null;
+      const summaryKo = String(parsed.summaryKo || '').replace(/\s+/g, ' ').trim();
+      const recommendationKo = String(parsed.recommendationKo || '').replace(/\s+/g, ' ').trim();
+      const rawConfidence = Number(parsed.confidence);
+
+      if (!parsedBucket || !summaryKo || !recommendationKo || Number.isNaN(rawConfidence)) {
+        lastFallbackReason = 'gemini_incomplete_schema';
+        continue;
+      }
+
+      const confidence = Math.max(0, Math.min(1, Math.round(rawConfidence * 100) / 100));
+      const geminiFiles = sanitizeSuspectedFiles(parsed.suspectedFiles);
+      const mergedFiles = geminiFiles.length > 0 ? geminiFiles : heuristic.suspectedFiles;
+      const improvementPlan =
+        normalizeImprovementPlan(parsed.improvementPlan, mergedFiles) || heuristic.improvementPlan;
+
+      // Hard safety override: never let LLM route policy/pricing/auth/privacy/security/data-loss to agent_auto
+      const hardFounder = detectHardFounderSignal(report);
+      if (hardFounder.matched && parsedBucket === 'agent_auto') {
+        return {
+          bucket: 'founder_required',
+          summaryKo,
+          recommendationKo: `${recommendationKo} (보안·정책 보호 기준에 따라 대표님 확인 항목으로 고정했습니다.)`,
+          confidence: Math.max(confidence, 0.9),
+          suspectedFiles: mergedFiles,
+          improvementPlan: {
+            ...improvementPlan,
+            riskLevel: 'high',
+          },
+          source: 'gemini',
+          reason: `guardrail_override_${hardFounder.reason}`,
+        };
+      }
+
+      return {
+        bucket: parsedBucket,
+        summaryKo,
+        recommendationKo,
+        confidence,
+        suspectedFiles: mergedFiles,
+        improvementPlan,
+        source: 'gemini',
+        reason: 'gemini_classified',
+      };
+    } catch (error) {
+      lastFallbackReason = error?.name === 'AbortError' ? 'gemini_timeout' : 'gemini_network_error';
+    }
   }
+  return { ...heuristic, fallbackReason: lastFallbackReason };
 }
 
 /**
