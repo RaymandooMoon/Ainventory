@@ -142,7 +142,7 @@ export function formatShoeSizeHint(mm: number, lang: 'ko' | 'en' = 'ko'): string
   return lang === 'en' ? `Approx. EU ${eu}` : `약 EU ${eu}`;
 }
 
-const UNSAFE_SIZE_CONTROL_CHARS_RE = /[\u0000-\u001F\u007F\u202A-\u202E\u2066-\u2069]/g;
+const UNSAFE_SIZE_CONTROL_CHARS_RE = /[\p{Cc}\u202A-\u202E\u2066-\u2069]/gu;
 
 export function sanitizeSizeTagInput(raw: unknown): string {
   return String(raw ?? '')

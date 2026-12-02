@@ -211,17 +211,15 @@ test('P1-1: Studio2DFittingViewer exposes labeled top-tuck trigger pre-generatio
     'Top-tuck trigger button must render before generation when topTuckEligible is true'
   );
 
-  // Visible text label on top-tuck trigger (not icon-only)
+  // Visible text label on top-tuck trigger (not icon-only) & inline staged-bar shortcut
   assert.ok(
     viewerSrc.includes('studio-vton-style-options-label') &&
       viewerSrc.includes('넣입·빼입'),
     'Top-tuck button must show a visible Korean/English text label (e.g. 넣입·빼입 / 빼입 / 넣입)'
   );
-
-  // Profile modal event must not blindly force userApprovedGenRef=true when uncached non-demo topTuckEligible is in auto mode
   assert.ok(
-    viewerSrc.includes('shouldStageForTopTuckChoice'),
-    'Profile style/config update listeners must respect top-tuck staging for uncached non-demo outfits'
+    viewerSrc.includes('data-vton-staged-tuck-btn="true"'),
+    'Staged CTA bar must expose an inline top-tuck option button when topTuckEligible'
   );
 });
 

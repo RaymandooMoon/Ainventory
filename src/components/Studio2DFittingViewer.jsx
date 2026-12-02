@@ -1125,24 +1125,17 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
   useEffect(() => {
     const handleStylePrefUpdated = () => {
       const nextPref = getStoredVtonStylePreference();
-      const snap = latestInputsRef.current;
-      const shouldStageForTopTuckChoice = Boolean(
-        !isDemoAccount &&
-          !demoShowcaseEnabled &&
-          snap?.topTuckEligible &&
-          normalizeTopTuckMode(snap?.topTuckMode) === 'auto'
-      );
       setStoredStylePref(nextPref);
       setHistoryOverrideStyle(null);
       setPinnedHistoryItem(null);
       clearFrontOnlyFallbackState();
-      userApprovedGenRef.current = !shouldStageForTopTuckChoice;
+      userApprovedGenRef.current = true;
       forceBypassCacheRef.current = false;
       setStageMode('ai-vton');
     };
     window.addEventListener(VTON_STYLE_PREF_EVENT, handleStylePrefUpdated);
     return () => window.removeEventListener(VTON_STYLE_PREF_EVENT, handleStylePrefUpdated);
-  }, [clearFrontOnlyFallbackState, isDemoAccount, demoShowcaseEnabled]);
+  }, [clearFrontOnlyFallbackState]);
 
   // Sync server-side profile configuration (`handedness`) updates immediately into VTON pipeline
   useEffect(() => {
@@ -1152,20 +1145,13 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
       if (resolvedAvatarSpec?.dominantHand === nextHand) {
         return;
       }
-      const snap = latestInputsRef.current;
-      const shouldStageForTopTuckChoice = Boolean(
-        !isDemoAccount &&
-          !demoShowcaseEnabled &&
-          snap?.topTuckEligible &&
-          normalizeTopTuckMode(snap?.topTuckMode) === 'auto'
-      );
       scenarioVtonSnapshotsRef.current = {};
       completedProgressiveKeysRef.current.clear();
       setScenarioSnapEpoch((n) => n + 1);
       patchAvatarSpec({ dominantHand: nextHand });
       setPinnedHistoryItem(null);
       clearFrontOnlyFallbackState();
-      userApprovedGenRef.current = !shouldStageForTopTuckChoice;
+      userApprovedGenRef.current = true;
       forceBypassCacheRef.current = false;
       setStageMode('ai-vton');
       setRetryNonce((n) => n + 1);
@@ -1173,7 +1159,7 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
     window.addEventListener(PROFILE_CONFIG_UPDATED_EVENT, handleProfileConfigUpdated);
     return () =>
       window.removeEventListener(PROFILE_CONFIG_UPDATED_EVENT, handleProfileConfigUpdated);
-  }, [resolvedAvatarSpec?.dominantHand, clearFrontOnlyFallbackState, isDemoAccount, demoShowcaseEnabled]);
+  }, [resolvedAvatarSpec?.dominantHand, clearFrontOnlyFallbackState]);
 
   // Dismiss open `기록`, `Look 1/2`, `밀도`, `스타일 노트` popover, bottom Google Map adjuster, `원본 보기`, or `교정` modal cleanly on Escape key
   useEffect(() => {
@@ -4342,6 +4328,35 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
               <Sparkles size={12} />
               <span>{isEn ? 'Generate AI Try-On' : '이 코디 AI 피팅 생성'}</span>
             </button>
+            {topTuckEligible && (() => {
+              const stagedTuckMeta = getTopTuckOptionMeta(effectiveTopTuckMode);
+              const stagedTuckLabel =
+                effectiveTopTuckMode === 'auto'
+                  ? isEn
+                    ? 'Tuck'
+                    : '넣입·빼입'
+                  : isEn
+                    ? stagedTuckMeta.shortEn
+                    : stagedTuckMeta.shortKo;
+              return (
+                <button
+                  type="button"
+                  data-vton-staged-tuck-btn="true"
+                  aria-haspopup="dialog"
+                  aria-expanded={styleOptionsModalOpen}
+                  aria-label={
+                    isEn
+                      ? `${stagedTuckLabel} · Choose top hem styling`
+                      : `${stagedTuckLabel} · 상의 연출 선택`
+                  }
+                  className={`studio-vton-autogen-btn ${effectiveTopTuckMode !== 'auto' ? 'is-active' : ''}`}
+                  onClick={handleOpenStyleOptionsModal}
+                >
+                  <Shirt size={11} aria-hidden="true" />
+                  <span>{stagedTuckLabel}</span>
+                </button>
+              );
+            })()}
             <button
               type="button"
               data-vton-autogen-toggle="true"
