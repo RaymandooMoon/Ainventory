@@ -2365,8 +2365,12 @@ export default function OutfitStudioView({
     }
 
     // Automatically equip first available umbrella ONLY on open-sky outdoor stages during rain
-    // (unless user explicitly unequipped it). Enclosed-ceiling indoor stages suppress umbrella action.
-    const shouldAutoEquipUmbrella = isRainyWeatherActive && isEquippedStageOutdoor;
+    // (unless user explicitly unequipped it). Enclosed-ceiling indoor stages suppress umbrella action,
+    // and the unauthenticated static 7-item Demo Showcase look stays intact under live weather until a scenario is chosen.
+    const shouldAutoEquipUmbrella =
+      isRainyWeatherActive &&
+      isEquippedStageOutdoor &&
+      !(isDemoShowcaseAccount && scenarioKey === 'live');
     if (shouldAutoEquipUmbrella && !manualRainUmbrellaCleared && !next.acc_umbrella) {
       const firstUmbrella =
         garments.find((g) => isWearableStudioGarment(g) && isUmbrellaGarment(g)) || null;
@@ -2390,6 +2394,7 @@ export default function OutfitStudioView({
     garments,
     wishlistGarments,
     isDemoShowcaseAccount,
+    scenarioKey,
     isRainyWeatherActive,
     isEquippedStageOutdoor,
     manualRainUmbrellaCleared,

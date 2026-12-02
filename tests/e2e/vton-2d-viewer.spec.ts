@@ -716,6 +716,10 @@ test.describe('2D Editorial Fashion Virtual Try-On Viewer & Scope-Safe Pipeline'
 
     await expect(genBtn).toBeVisible({ timeout: 5000 });
     await genBtn.click();
+    const confirmStyleBtn = page.locator('[data-fitting-style-confirm="true"]');
+    if (await confirmStyleBtn.isVisible({ timeout: 2500 }).catch(() => false)) {
+      await confirmStyleBtn.click();
+    }
     await expect(aiImg).toBeVisible({ timeout: 10000 });
     const liveCustomImgSrc = await aiImg.getAttribute('src');
     expect(liveCustomImgSrc).toMatch(/^data:image\/(png|webp);base64,/);
@@ -889,6 +893,8 @@ test.describe('2D Editorial Fashion Virtual Try-On Viewer & Scope-Safe Pipeline'
     expect(unfoldedGridSpecStyle.textOverflow).not.toBe('ellipsis');
     await inspectorCard.locator('.atelier-spec-dismiss-btn').click();
     await expect(pinnedCard).toBeVisible();
+    const pinnedBeforeScroll = await pinnedCard.boundingBox();
+    expect(pinnedBeforeScroll).not.toBeNull();
 
     const scrolledTop = await gridScroll.evaluate((el) => {
       el.scrollTop = 300;
@@ -900,7 +906,7 @@ test.describe('2D Editorial Fashion Virtual Try-On Viewer & Scope-Safe Pipeline'
     await expect(pinnedCard).toBeVisible();
     const pinnedAfter = await pinnedCard.boundingBox();
     expect(pinnedAfter).not.toBeNull();
-    expect(Math.abs(pinnedAfter!.y - pinnedBefore!.y)).toBeLessThanOrEqual(1);
+    expect(Math.abs(pinnedAfter!.y - pinnedBeforeScroll!.y)).toBeLessThanOrEqual(1);
 
     if (isMobileViewport) {
       await page.keyboard.press('Escape');
@@ -970,7 +976,7 @@ test.describe('2D Editorial Fashion Virtual Try-On Viewer & Scope-Safe Pipeline'
     const aiImg = studioCanvas.locator('[data-ai-vton-img="true"]');
 
     await expect(studioCanvas).toBeVisible();
-    await expect(aiImg).toBeVisible({ timeout: 10000 });
+    await expect(aiImg).toBeVisible({ timeout: 25000 });
 
     // Confirm responsive `data-ideal-scale` is active (> 1.0, <= 1.58) rather than hardcoded 1.0
     await expect

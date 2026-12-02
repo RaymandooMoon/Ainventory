@@ -2107,7 +2107,7 @@ export default function App() {
               portalPhase={loginPortal?.phase || 'idle'}
               onPortalTargetResolved={handlePortalTargetResolved}
               initialAuthError={oauthErrorCode}
-              initialAuthMode={inviteAuthMode}
+              initialAuthMode={pendingInviteToken ? inviteAuthMode : 'login'}
               pendingInviteToken={pendingInviteToken || ''}
             />
           </Suspense>

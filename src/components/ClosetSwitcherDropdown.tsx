@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { Check, ChevronDown, Users } from 'lucide-react';
 import type { RealClosetSummary } from '../services/closetService.ts';
-import { tx } from '../utils/i18n.ts';
+import { localizeClosetName, tx } from '../utils/i18n.ts';
 import { triggerHaptic } from '../utils/nativeBridge.ts';
 
 interface ClosetSwitcherDropdownProps {
@@ -51,7 +51,7 @@ export default function ClosetSwitcherDropdown({
     return null;
   }
 
-  const label = activeClosetObj.name || tx(lang, '내 옷장', 'My Closet');
+  const label = localizeClosetName(activeClosetObj.name, lang) || tx(lang, '내 옷장', 'My Closet');
   const memberBadge =
     activeClosetObj.closetType === 'shared'
       ? tx(lang, `${activeClosetObj.memberCount}명`, `${activeClosetObj.memberCount}`)
@@ -107,7 +107,9 @@ export default function ClosetSwitcherDropdown({
                 }}
               >
                 <span className="sc-switcher-option-main">
-                  <span className="sc-switcher-option-title">{closet.name}</span>
+                  <span className="sc-switcher-option-title">
+                    {localizeClosetName(closet.name, lang) || tx(lang, '내 옷장', 'My Closet')}
+                  </span>
                   <span className="sc-switcher-option-sub">
                     {subLabel} · {tx(lang, `${closet.itemCount}벌`, `${closet.itemCount} items`)}
                   </span>

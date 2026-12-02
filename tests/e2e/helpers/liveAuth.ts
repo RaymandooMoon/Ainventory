@@ -18,6 +18,8 @@ let cachedLiveToken = '';
 export interface LiveAuthOptions {
   lang?: 'ko' | 'en';
   resetProfile?: boolean;
+  ensurePremium?: boolean;
+  forceSyncVton?: boolean;
 }
 
 /**
@@ -37,7 +39,7 @@ export async function loginAsLiveMember(
   page: Page,
   options: LiveAuthOptions = {}
 ): Promise<string> {
-  const { lang = 'ko', resetProfile = true } = options;
+  const { lang = 'ko', resetProfile = true, ensurePremium = true, forceSyncVton = true } = options;
 
   let token = cachedLiveToken;
   let userPayload: Record<string, unknown> | null = null;
@@ -68,6 +70,12 @@ export async function loginAsLiveMember(
     expect(token.length).toBeGreaterThan(10);
     cachedLiveToken = token;
     userPayload = loginJson.user || null;
+  }
+
+  if (ensurePremium && userPayload?.isPremium !== true) {
+    await page.request.post('/api/auth/cbt-upgrade-premium', {
+      headers: { Authorization: `Bearer ${token}` },
+    });
   }
 
   if (resetProfile) {
@@ -107,14 +115,17 @@ export async function loginAsLiveMember(
   }
 
   await page.addInitScript(
-    ({ authToken, initialLang }) => {
+    ({ authToken, initialLang, useSyncVton }) => {
       window.localStorage.setItem('ainventory_auth_token', authToken);
       window.localStorage.setItem('ainventory_sample_demo_mode', '0');
       if (!window.localStorage.getItem('ainventory_lang_v1')) {
         window.localStorage.setItem('ainventory_lang_v1', initialLang);
       }
+      if (useSyncVton) {
+        (window as unknown as { __ainventoryForceSyncVton?: boolean }).__ainventoryForceSyncVton = true;
+      }
     },
-    { authToken: token, initialLang: lang }
+    { authToken: token, initialLang: lang, useSyncVton: forceSyncVton }
   );
 
   return token;

@@ -265,7 +265,14 @@ export default function WardrobeView({
         )
       );
     }
-    return searched;
+    return [...searched].sort((a, b) => {
+      const aId = Number(a.id || 0);
+      const bId = Number(b.id || 0);
+      const aTemp = aId < 0 ? 1 : 0;
+      const bTemp = bId < 0 ? 1 : 0;
+      if (aTemp !== bTemp) return bTemp - aTemp;
+      return bId - aId;
+    });
   }, [categoryFilteredGarments, searchQuery, sortBy, lang]);
 
   const wishlistTotalBudget = useMemo(

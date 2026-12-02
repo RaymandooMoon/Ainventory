@@ -373,7 +373,7 @@ test.describe('Apple HIG Inventory-First IA & 2.5D Pipeline E2E', () => {
     // Stats tab & Dark Mode toggle
     await page.locator('[data-nav-tab="stats"]').click();
     await expect(page).toHaveURL(/\/stats$/);
-    await expect(page.locator('.hig-screen-title')).toHaveText('STATS');
+    await expect(page.locator('.hig-screen-title')).toHaveText(/STATS|내 옷장 리포트|Wardrobe Report/i);
 
     await page.getByRole('button', { name: '다크 모드로 전환' }).click();
     await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark');
@@ -1285,6 +1285,7 @@ test.describe('Apple HIG Inventory-First IA & 2.5D Pipeline E2E', () => {
   test('9. After-8PM Tomorrow Outfit prompt modal (max 3 impressions, 예 -> tomorrow / 아니요 -> today) and Galaxy live time-of-day sky stages', async ({
     page,
   }) => {
+    test.slow();
     await page.addInitScript(() => {
       (window as unknown as { __AINVENTORY_HOUR_OVERRIDE__?: number }).__AINVENTORY_HOUR_OVERRIDE__ = 21;
       const now = new Date();

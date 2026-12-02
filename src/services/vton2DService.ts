@@ -7671,6 +7671,14 @@ export async function synthesizeProgressiveMultiAngleVton(
   ): Promise<{
     rawImageUrl: string | null;
     cutoutUrl: string | null;
+    angleSlices?: Partial<Record<TurnaroundAngleDeg, string>> | null;
+    sheetImageUrl?: string | null;
+    frontOnlyDegraded?: boolean;
+    fallbackView?: string | null;
+    notificationPopup?: VtonNotificationPopup | null;
+    qcAttempts?: number;
+    qcReasons?: string[];
+    failedAngles?: number[];
     modelName: string;
     cached: boolean;
     latencyMs: number;
@@ -7782,6 +7790,43 @@ export async function synthesizeProgressiveMultiAngleVton(
           effectiveBagHandedness: resolvedBagHand,
         };
       }
+      const isDegradedFrontOnly =
+        Boolean(json?.frontOnlyDegraded) || json?.fallbackView === 'positive-only';
+      const isSheetPayload =
+        targetAngle === 0 &&
+        !isDegradedFrontOnly &&
+        (json?.layout === 'turnaround_4x2' ||
+          json?.layout === 'turnaround_3x2' ||
+          json?.layout === 'turnaround_2x2');
+      if (isSheetPayload) {
+        const sliced = await sliceTurnaround2x2Sheet(rawUrl, {
+          layout: json.layout,
+          hasEquippedBag,
+        });
+        if (request.signal?.aborted) {
+          return {
+            rawImageUrl: null,
+            cutoutUrl: null,
+            modelName: String(json?.model || 'gemini-nano-banana-2.1'),
+            cached: false,
+            latencyMs: 0,
+            reason: 'aborted',
+            effectiveBagHandedness: resolvedBagHand,
+          };
+        }
+        return {
+          rawImageUrl: rawUrl,
+          cutoutUrl: sliced[0] || null,
+          angleSlices: sliced,
+          sheetImageUrl: rawUrl,
+          frontOnlyDegraded: false,
+          modelName: String(json?.model || 'gemini-nano-banana-2.1'),
+          cached: Boolean(json?.cached),
+          latencyMs: Number(json?.latencyMs) || 0,
+          reason: null,
+          effectiveBagHandedness: resolvedBagHand,
+        };
+      }
       const cutout = await ensureTransparentCutout(await removeModelBackgroundToPng(rawUrl));
       const singleMap: Partial<Record<TurnaroundAngleDeg, string>> = {
         [targetAngle]: cutout,
@@ -7794,10 +7839,17 @@ export async function synthesizeProgressiveMultiAngleVton(
       return {
         rawImageUrl: rawUrl,
         cutoutUrl: normalizedCutout,
+        sheetImageUrl: rawUrl,
+        frontOnlyDegraded: isDegradedFrontOnly,
+        fallbackView: json?.fallbackView || null,
+        notificationPopup: json?.notificationPopup || null,
+        qcAttempts: Number(json?.qcAttempts) || 0,
+        qcReasons: Array.isArray(json?.qcReasons) ? json.qcReasons : [],
+        failedAngles: Array.isArray(json?.failedAngles) ? json.failedAngles : [],
         modelName: String(json?.model || 'gemini-nano-banana-2.1'),
         cached: Boolean(json?.cached),
         latencyMs: Number(json?.latencyMs) || 0,
-        reason: null,
+        reason: isDegradedFrontOnly ? json?.fallbackReason || 'qc_front_only_fallback' : null,
         effectiveBagHandedness: resolvedBagHand,
       };
     } catch (err) {
@@ -8151,6 +8203,13 @@ export async function synthesizeProgressiveMultiAngleVton(
   let rawMasterAnchorUrl: string | null = null;
   let frontFromCache = Boolean(collectedSlices[0]);
   let syncedBagHandedness: 'right' | 'left' | null = null;
+  let frontSheetImageUrl: string | null = null;
+  let frontDegradedState: {
+    fallbackView: string;
+    notificationPopup: VtonNotificationPopup;
+    qcAttempts: number;
+    reason: string;
+  } | null = null;
   if (!collectedSlices[0]) {
     const frontRes = await synthesizeSingleAngleOnServer(0, null);
     if (request.signal?.aborted || frontRes.reason === 'aborted') {
@@ -8162,37 +8221,130 @@ export async function synthesizeProgressiveMultiAngleVton(
     rawMasterAnchorUrl = frontRes.rawImageUrl;
     frontFromCache = frontRes.cached;
     syncedBagHandedness = frontRes.effectiveBagHandedness;
-    collectedSlices[0] = frontRes.cutoutUrl;
-    await persistSingleSlice(0, frontRes.cutoutUrl, frontRes.modelName);
+    frontSheetImageUrl = frontRes.sheetImageUrl || null;
 
-    if (characterAnchorKey) {
+    if (frontRes.frontOnlyDegraded) {
+      collectedSlices[0] = frontRes.cutoutUrl;
+      const qcAttempts = frontRes.qcAttempts || 3;
+      const fallbackReason = frontRes.reason || 'qc_front_only_fallback';
+      logVtonQcFailure({
+        outfitComboId,
+        avatarConfigHash: profile.avatarConfigHash,
+        attempts: qcAttempts,
+        reasons:
+          frontRes.qcReasons && frontRes.qcReasons.length > 0
+            ? frontRes.qcReasons
+            : [fallbackReason],
+        failedAngles: frontRes.failedAngles || [],
+        frontOnlyFallback: true,
+      });
+      if (!isStaticStandaloneWithoutApi()) {
+        void apiFetch('/vton/qc-failure-log', {
+          method: 'POST',
+          headers: buildVtonRequestAuthHeaders({
+            'Content-Type': 'application/json',
+            'X-Profile-Key': serverProfileConfig.profileKey,
+          }),
+          body: JSON.stringify({
+            comboHash: outfitComboId,
+            avatarConfigHash: profile.avatarConfigHash,
+            attempts: qcAttempts,
+            reasons:
+              frontRes.qcReasons && frontRes.qcReasons.length > 0
+                ? frontRes.qcReasons
+                : [fallbackReason],
+            failedAngles: frontRes.failedAngles || [],
+            equippedSlots: equippedSlotKeys,
+            handedness: profile.dominantHand,
+            frontOnlyFallback: true,
+            provider: 'server-vton-qc',
+            model: frontRes.modelName,
+          }),
+        }).catch(() => {});
+      }
+      frontDegradedState = {
+        fallbackView: frontRes.fallbackView || 'positive-only',
+        notificationPopup: frontRes.notificationPopup ?? {
+          code: 'QC_FRONT_ONLY_FALLBACK',
+          durationMs: 3000,
+          messageKo: '일시적인 통신 오류로 정면 모습만 표시됩니다.',
+          messageEn: 'Due to a temporary connection issue, only the front view is shown.',
+        },
+        qcAttempts,
+        reason: fallbackReason,
+      };
+    } else if (frontRes.angleSlices && Object.keys(frontRes.angleSlices).length > 1) {
+      const nowTs = Date.now();
+      const entriesToPersist: CachedAiVtonSlice[] = [];
+      for (const angle of TURNAROUND_ANGLES) {
+        const sliceUrl = frontRes.angleSlices[angle];
+        if (!sliceUrl) continue;
+        const entryCacheKey = buildAiVtonCacheKey({
+          avatarConfigHash: profile.avatarConfigHash,
+          outfitComboId,
+          styleMode,
+          effectiveWeather,
+          angleDeg: angle,
+        });
+        markCacheKeyTransparentVerified(entryCacheKey);
+        collectedSlices[angle] = sliceUrl;
+        entriesToPersist.push({
+          cacheKey: entryCacheKey,
+          avatarConfigHash: profile.avatarConfigHash,
+          outfitComboId,
+          styleMode,
+          angleDeg: angle,
+          weatherMood,
+          effectiveWeather,
+          imageUrl: sliceUrl,
+          sheetImageUrl: angle === 0 ? frontRes.sheetImageUrl || frontRes.rawImageUrl : null,
+          outfitLabel,
+          garmentLabels,
+          slotGarmentIds,
+          equippedCount: equippedGarments.length,
+          model: frontRes.modelName,
+          updatedAt: nowTs,
+        });
+      }
+      if (entriesToPersist.length > 0) {
+        await persistAiVtonSlices(entriesToPersist);
+      }
+    } else {
+      collectedSlices[0] = frontRes.cutoutUrl;
+      await persistSingleSlice(0, frontRes.cutoutUrl, frontRes.modelName);
+    }
+
+    if (characterAnchorKey && collectedSlices[0]) {
       const anchorBackdropHex = selectOptimalStudioKeyHex(
         extractStudioKeyColorInputs(serializedSlots)
       );
       void saveCharacterIdentityAnchorFromZeroSlice({
         anchorKey: characterAnchorKey,
-        zeroSliceDataUrl: frontRes.cutoutUrl,
+        zeroSliceDataUrl: collectedSlices[0],
         backdropHex: anchorBackdropHex,
       });
     }
 
-    callbacks?.onAngleReady?.({
-      angleDeg: 0,
-      imageUrl: frontRes.cutoutUrl,
-      isMasterAnchor: true,
-      readyAngles: getReadyAnglesList(),
-      elapsedMs: Date.now() - startedAt,
-      allSlices: { ...collectedSlices },
-      fromCache: frontRes.cached,
-      serverLatencyMs: frontRes.latencyMs,
-    });
+    if (!frontDegradedState && collectedSlices[0]) {
+      callbacks?.onAngleReady?.({
+        angleDeg: 0,
+        imageUrl: collectedSlices[0],
+        isMasterAnchor: true,
+        readyAngles: getReadyAnglesList(),
+        elapsedMs: Date.now() - startedAt,
+        allSlices: { ...collectedSlices },
+        fromCache: frontRes.cached,
+        serverLatencyMs: frontRes.latencyMs,
+        sheetImageUrl: frontSheetImageUrl,
+      });
+    }
   } else {
     rawMasterAnchorUrl = collectedSlices[0];
   }
 
   // Option 1 Fast Front-First Mode: complete immediately after 0° Front Master Anchor (~5–8s).
   // 360° full turnaround expansion stays strictly on-demand (Premium feature / CBT free upgrade).
-  if (request.frontOnlyFastMode) {
+  if (request.frontOnlyFastMode || frontDegradedState) {
     const finalZeroUrl = collectedSlices[0] || null;
     if (!finalZeroUrl) {
       return buildEmptyOutcome('gemini_synthesis_failed');
@@ -8200,8 +8352,15 @@ export async function synthesizeProgressiveMultiAngleVton(
     return {
       ok: true,
       fallbackToFlatLay: false,
-      frontOnlyDegraded: false,
-      reason: null,
+      frontOnlyDegraded: Boolean(frontDegradedState),
+      ...(frontDegradedState
+        ? {
+            fallbackView: frontDegradedState.fallbackView,
+            notificationPopup: frontDegradedState.notificationPopup,
+            qcAttempts: frontDegradedState.qcAttempts,
+            reason: frontDegradedState.reason,
+          }
+        : { reason: null }),
       mode,
       provider: 'gemini-vton',
       styleMode,
@@ -8214,6 +8373,7 @@ export async function synthesizeProgressiveMultiAngleVton(
       fromCache: frontFromCache,
       cacheLayer: frontFromCache ? 'server' : 'fresh',
       imageUrl: finalZeroUrl,
+      sheetImageUrl: frontSheetImageUrl,
       angleSlices: { ...collectedSlices },
       equippedCount: equippedGarments.length,
       equippedSlotKeys,

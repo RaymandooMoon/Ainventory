@@ -986,6 +986,44 @@ export function localizeUserName(
   return replaceKoreanPhrasesAndRomanize(raw);
 }
 
+const CLOSET_NAME_KO_TO_EN: Readonly<Record<string, string>> = {
+  '남편의 사이버 아틀리에': "Husband's Cyber Atelier",
+  '아내의 시그니처 옷장': "Wife's Signature Closet",
+  '내 옷장': 'My Closet',
+  '공유 옷장': 'Shared Closet',
+  '샘플 옷장': 'Sample Closet',
+  '부부 공유 옷장': 'Couple Shared Closet',
+};
+
+export function localizeClosetName(
+  closetName: string | undefined | null,
+  lang: string = 'ko'
+): string {
+  const raw = String(closetName ?? '').trim();
+  if (!raw || lang !== 'en' || !HANGUL_REGEX.test(raw)) return raw;
+
+  if (Object.hasOwn(CLOSET_NAME_KO_TO_EN, raw)) {
+    return CLOSET_NAME_KO_TO_EN[raw];
+  }
+  const personalMatch = raw.match(/^(.+?)의\s*옷장$/);
+  if (personalMatch) {
+    return `${localizeUserName(personalMatch[1], 'en')}'s Closet`;
+  }
+  return replaceKoreanPhrasesAndRomanize(raw);
+}
+
+export function localizeSeason(
+  season: string | undefined | null,
+  lang: string = 'ko'
+): string {
+  const raw = String(season ?? '').trim();
+  if (!raw || lang !== 'en' || !HANGUL_REGEX.test(raw)) return raw;
+  if (Object.hasOwn(SEASON_KO_TO_EN, raw)) {
+    return SEASON_KO_TO_EN[raw];
+  }
+  return replaceKoreanPhrasesAndRomanize(raw);
+}
+
 const API_ERROR_KO_TO_EN: Readonly<Record<string, string>> = {
   '아이디(이메일) 또는 비밀번호가 올바르지 않습니다.': 'Invalid username/email or password.',
   '유효한 이메일 주소를 입력해 주세요.': 'Please enter a valid email address.',

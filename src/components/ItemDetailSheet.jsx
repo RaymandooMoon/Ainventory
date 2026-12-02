@@ -39,6 +39,7 @@ import {
   localizeGarmentMemo,
   localizeGarmentName,
   localizeMaterialLabel,
+  localizeSeason,
   tx,
 } from '../utils/i18n.ts';
 import { triggerHaptic, withPublicBaseUrl } from '../utils/nativeBridge.ts';
@@ -414,7 +415,7 @@ function ItemDetailContent({
     purchasePrice > 0
       ? `₩${Math.round(purchasePrice / Math.max(1, wearCount)).toLocaleString('ko-KR')}`
       : Array.isArray(garment.seasons) && garment.seasons.length > 0
-        ? garment.seasons.join('·')
+        ? garment.seasons.map((s) => localizeSeason(s, lang)).join('·')
         : tx(lang, '사계절', 'All-Season');
 
   return (

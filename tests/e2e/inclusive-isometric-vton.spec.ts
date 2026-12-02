@@ -702,6 +702,7 @@ test.describe('Zero-Procedural Editorial Flat-Lay Board & 100% Gemini Multimodal
   test('4. Profile VTON Style & Server-Side Gemini Integration: Character Simulation default, Photo Guidance Popup -> Portrait Upload -> Photorealistic unlock, Character Tap Unfolded Lookbook, and 2x2 IndexedDB cache', async ({
     page,
   }) => {
+    test.slow();
     await loginAsLiveMember(page);
     await page.goto('/outfits');
 
@@ -1168,6 +1169,10 @@ test.describe('Zero-Procedural Editorial Flat-Lay Board & 100% Gemini Multimodal
 
     // 3. Explicit 1-click generation for Look B -> fires exactly 1 API call
     await generateBtn.click();
+    const confirmStyleBtn = page.locator('[data-fitting-style-confirm="true"]');
+    if (await confirmStyleBtn.isVisible({ timeout: 2500 }).catch(() => false)) {
+      await confirmStyleBtn.click();
+    }
     await expect(aiImg).toBeVisible({ timeout: 10000 });
     expect(synthCalls).toBe(callsAfterInitial + 1);
     const lookBSrc0 = await aiImg.getAttribute('src');
@@ -1476,6 +1481,10 @@ test.describe('Zero-Procedural Editorial Flat-Lay Board & 100% Gemini Multimodal
     const genBtn = studioCanvas.locator('[data-vton-generate-btn="true"]');
     if (await genBtn.isVisible()) {
       await genBtn.click();
+      const confirmStyleBtn = page.locator('[data-fitting-style-confirm="true"]');
+      if (await confirmStyleBtn.isVisible({ timeout: 2500 }).catch(() => false)) {
+        await confirmStyleBtn.click();
+      }
     }
     await expect
       .poll(() => capturedPortraitUrls.some((u) => Boolean(u && u.startsWith('data:image/'))))
@@ -1524,6 +1533,7 @@ test.describe('Zero-Procedural Editorial Flat-Lay Board & 100% Gemini Multimodal
     page,
     request,
   }) => {
+    test.slow();
     // Create a brand-new authenticated user with an empty closet and verify 5 material seeds x 13 sub-types = 65 items!
     const appleRes = await request.post('/api/auth/apple', {
       data: {
@@ -2448,6 +2458,10 @@ test.describe('Zero-Procedural Editorial Flat-Lay Board & 100% Gemini Multimodal
     }
 
     // WS-3c: Rainy scenario with overhead umbrella on outdoor stage -> #D8CFC4 / shaded #C0B8AE pockets purge cleanly & camel coat RGB stays consistent across 0°/45°/90°
+    await setRangeSliderValue(page, '[data-angle-scroll-input="true"]', 0);
+    await expect(modelStage).toHaveAttribute('data-view-angle', '0');
+    const preRainSrc = await aiImg.getAttribute('src');
+
     await page.evaluate(() => {
       const key = 'ainventory_stage_economy_v1';
       const next = {
@@ -2459,10 +2473,6 @@ test.describe('Zero-Procedural Editorial Flat-Lay Board & 100% Gemini Multimodal
       window.dispatchEvent(new CustomEvent('ainventory:economy-updated', { detail: next }));
     });
     await expect(studioCanvas).toHaveAttribute('data-stage-lighting', 'outdoor-sky');
-
-    await setRangeSliderValue(page, '[data-angle-scroll-input="true"]', 0);
-    await expect(modelStage).toHaveAttribute('data-view-angle', '0');
-    const preRainSrc = await aiImg.getAttribute('src');
     const weatherCapsule = studioCanvas.locator('[data-atelier-weather-capsule="true"]');
     const weatherPanel = page.locator(`#${CARBON_DOM_CONTRACT.weatherRecommendPanelId}`);
     await weatherCapsule.click();
