@@ -580,8 +580,28 @@ function sanitizeGarmentDetailsInput(raw) {
   if (typeof obj.belt_compatible === 'boolean') {
     clean.belt_compatible = obj.belt_compatible;
   }
+  const allowedSizeSystems = new Set(['inch', 'kr_women', 'alpha', 'kr_numeric', 'shoe_mm', 'custom']);
+  if (typeof obj.size_system === 'string' && allowedSizeSystems.has(obj.size_system.trim())) {
+    clean.size_system = obj.size_system.trim();
+  }
+  const parsedWaistInch = Number(obj.waist_inch);
+  if (
+    clean.size_system === 'inch' &&
+    Number.isInteger(parsedWaistInch) &&
+    parsedWaistInch >= 23 &&
+    parsedWaistInch <= 42
+  ) {
+    clean.waist_inch = parsedWaistInch;
+  }
   if (obj.care_profile && typeof obj.care_profile === 'object' && !Array.isArray(obj.care_profile)) {
     const cp = obj.care_profile;
+    const safeCareLabelUrl =
+      typeof cp.careLabelImageUrl === 'string' &&
+      cp.careLabelImageUrl.length <= 120000 &&
+      (/^data:image\/(?:png|jpeg|jpg|webp);base64,[A-Za-z0-9+/=\s]+$/i.test(cp.careLabelImageUrl) ||
+        /^\/uploads\/[A-Za-z0-9_.-]+\.(?:png|jpe?g|webp)$/i.test(cp.careLabelImageUrl))
+        ? cp.careLabelImageUrl
+        : null;
     clean.care_profile = {
       ...(cp.washMethod ? { washMethod: String(cp.washMethod).trim().slice(0, 32) } : {}),
       ...(Number.isFinite(Number(cp.waterTempC)) ? { waterTempC: Number(cp.waterTempC) } : {}),
@@ -592,9 +612,7 @@ function sanitizeGarmentDetailsInput(raw) {
       ...(cp.colorGroup ? { colorGroup: String(cp.colorGroup).trim().slice(0, 24) } : {}),
       ...(typeof cp.needsLaundryNet === 'boolean' ? { needsLaundryNet: cp.needsLaundryNet } : {}),
       ...(cp.source ? { source: String(cp.source).trim().slice(0, 32) } : {}),
-      ...(typeof cp.careLabelImageUrl === 'string' && cp.careLabelImageUrl.startsWith('data:image/')
-        ? { careLabelImageUrl: cp.careLabelImageUrl.slice(0, 120000) }
-        : {}),
+      ...(safeCareLabelUrl ? { careLabelImageUrl: safeCareLabelUrl } : {}),
     };
   }
   return clean;
@@ -5234,8 +5252,15 @@ export function createApiRouter(options = {}) {
       res.json({ ok: true, analysis });
     } catch (err) {
       const status = Number(err?.status) || 500;
+      const safeClientMsg =
+        status >= 400 &&
+        status < 500 &&
+        typeof err?.message === 'string' &&
+        !/[A-Z0-9_]{4,}_(?:KEY|TOKEN|SECRET)/.test(err.message)
+          ? err.message
+          : 'AI 의류 분석 중 일시적인 오류가 발생했습니다. 잠시 후 다시 시도해 주세요.';
       res.status(status).json({
-        error: err?.message || 'AI 의류 분석 중 오류가 발생했습니다.',
+        error: safeClientMsg,
       });
     }
   });
@@ -5320,8 +5345,15 @@ export function createApiRouter(options = {}) {
       res.json({ ok: true, ...result });
     } catch (err) {
       const status = Number(err?.status) || 500;
+      const safeClientMsg =
+        status >= 400 &&
+        status < 500 &&
+        typeof err?.message === 'string' &&
+        !/[A-Z0-9_]{4,}_(?:KEY|TOKEN|SECRET)/.test(err.message)
+          ? err.message
+          : 'AI 스튜디오 배경 제거 보정 중 일시적인 오류가 발생했습니다.';
       res.status(status).json({
-        error: err?.message || 'AI 스튜디오 배경 제거 보정 중 오류가 발생했습니다.',
+        error: safeClientMsg,
       });
     }
   });

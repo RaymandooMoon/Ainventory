@@ -119,6 +119,9 @@ const PROMPT_SLOT_ORDER = Object.freeze([
   'acc_umbrella',
 ]);
 
+const STANDALONE_TOP_PLACEMENT_DIRECTIVE =
+  'worn as the SOLE OUTERMOST upper-body garment over the torso with FULL shoulders, chest, sleeves, and cuffs 100% uncovered and directly visible — ZERO jacket, ZERO blazer, ZERO cardigan, ZERO coat, and ZERO extra layer worn over it';
+
 const ANATOMICAL_SLOT_PLACEMENT_DIRECTIVES = Object.freeze({
   top: 'worn as the innermost base top over the torso (collar/cuffs peeking cleanly beneath any mid-layer or outerwear)',
   top_mid:
@@ -1568,17 +1571,37 @@ export async function resolveEquippedVtonSlots(rawInput = {}, authContext = {}) 
     const fitNote = sanitizeText(rawItem.fit_note ?? rawItem.fitNote, 180, '');
     let garmentDetails = {};
     const rawDetails = rawItem.garment_details ?? rawItem.garment_details_json;
+    let parsedRawDetails = null;
     if (rawDetails && typeof rawDetails === 'object' && !Array.isArray(rawDetails)) {
-      garmentDetails = rawDetails;
+      parsedRawDetails = rawDetails;
     } else if (typeof rawDetails === 'string' && rawDetails.trim()) {
       try {
         const parsedDetails = JSON.parse(rawDetails);
         if (parsedDetails && typeof parsedDetails === 'object' && !Array.isArray(parsedDetails)) {
-          garmentDetails = parsedDetails;
+          parsedRawDetails = parsedDetails;
         }
       } catch {
-        garmentDetails = {};
+        parsedRawDetails = null;
       }
+    }
+    if (parsedRawDetails) {
+      const cleanToken = (v, maxLen = 32) =>
+        sanitizeText(v, maxLen, '').replace(/[\r\n\t]+/g, ' ').trim();
+      const waistType = cleanToken(parsedRawDetails.waist_type, 24);
+      const rise = cleanToken(parsedRawDetails.rise, 24);
+      const lengthProfile = cleanToken(parsedRawDetails.length_profile, 24);
+      const tuckIn = cleanToken(parsedRawDetails.tuck_in, 16);
+      const backDetail = cleanToken(parsedRawDetails.back_detail, 80);
+      garmentDetails = {
+        ...(waistType ? { waist_type: waistType } : {}),
+        ...(typeof parsedRawDetails.belt_compatible === 'boolean'
+          ? { belt_compatible: parsedRawDetails.belt_compatible }
+          : {}),
+        ...(rise ? { rise } : {}),
+        ...(lengthProfile ? { length_profile: lengthProfile } : {}),
+        ...(tuckIn ? { tuck_in: tuckIn } : {}),
+        ...(backDetail ? { back_detail: backDetail } : {}),
+      };
     }
 
     resolvedSlots[slot] = {
@@ -1728,6 +1751,13 @@ export function computeVtonHashes(normalizedProfile, resolvedSlots = {}) {
     }))
   );
 
+  const isStandaloneNoOuterLook =
+    !isUnderwearLookbook &&
+    !resolvedSlots.outer &&
+    !resolvedSlots.outer_mid &&
+    !resolvedSlots.top_mid &&
+    Boolean(resolvedSlots.top || resolvedSlots.onepiece || resolvedSlots.dress);
+
   const comboHash = sha256Hex(
     JSON.stringify({
       v: CACHE_SCHEMA_VERSION,
@@ -1737,6 +1767,7 @@ export function computeVtonHashes(normalizedProfile, resolvedSlots = {}) {
       studioKeyHex,
       baseHash,
       masterAnchorHash: normalizedProfile.masterAnchorHash || null,
+      ...(isStandaloneNoOuterLook ? { noOuterLock: 'v1-no-outer' } : {}),
       slots: sortedSlotSignatures,
     })
   );
@@ -2658,6 +2689,29 @@ THIS ATTACHED IMAGE IS THE ALREADY-VERIFIED ${secLabel} VIEW OF THIS EXACT SAME 
     layeringRules.push(
       `- CRITICAL OUTERMOST COAT HEM-LENGTH & 8-CELL SILHOUETTE INVARIANCE LOCK: Render the outermost ${outerItem.colorName} ${outerItem.fabric} ${outerItem.subcategory || 'coat'} (${outerItem.name}) with 100% IDENTICAL silhouette, EXACT SAME HEM LENGTH (e.g., if it is a long coat/parka reaching mid-thigh or knee in 0° Front, it MUST remain that exact long mid-thigh/knee hem length across ALL views — NEVER shrink or swap it into a short waist-length ribbed bomber jacket in 90°/135°/180°/225°/270°/315°!), EXACT SAME hood/collar color, and uniform ${outerItem.colorName} outer fabric on BOTH sleeves, BOTH shoulders, front panels, and full back across EVERY view (${viewScopeText}).`
     );
+  } else if (!hasAnyOuter && !hasTopMid && (hasTop || hasOnepiece) && !isUnderwearLookbookMode) {
+    const soleUpperItem = resolvedSlots.top || onepieceItem;
+    const rawUpperDesc = soleUpperItem
+      ? `${soleUpperItem.colorName} ${soleUpperItem.subcategory || soleUpperItem.category}`.trim()
+      : 'equipped top';
+    const soleUpperDesc = rawUpperDesc.replace(/[\r\n\t]+/g, ' ').slice(0, 60) || 'equipped top';
+    const upperIdentity = `${soleUpperItem?.subcategory || ''} ${soleUpperItem?.name || ''}`.toLowerCase();
+    const forbiddenOuterTokens = ['NO jacket', 'NO blazer', 'NO suit coat', 'NO coat'];
+    if (!/(?:cardigan|가디건)/.test(upperIdentity)) forbiddenOuterTokens.push('NO cardigan');
+    if (!/(?:vest|베스트|조끼)/.test(upperIdentity)) forbiddenOuterTokens.push('NO vest');
+    if (!/(?:hoodie|sweatshirt|후드)/.test(upperIdentity)) forbiddenOuterTokens.push('NO hoodie');
+    const forbiddenListText = forbiddenOuterTokens.join(', ');
+    layeringRules.push(
+      `- STRICT NO-OUTERWEAR & EXACT EQUIPPED ITEM-COUNT LOCK (ZERO OUTERWEAR EQUIPPED — equipped count: ${equippedKeys.length}): ${forbiddenListText}, and NO unequipped extra layer is equipped! Even if the weather mood or ambient temperature feels cool, NEVER hallucinate, drape, or invent ANY jacket, blazer, suit coat, or outer layer over the ${soleUpperDesc}. Keep BOTH shoulders, full sleeves, chest, and back of the ${soleUpperDesc} 100% uncovered and directly visible across EVERY view (${viewScopeText}).`
+    );
+  } else if (!hasAnyOuter && hasTopMid && !isUnderwearLookbookMode) {
+    const midDesc = `${resolvedSlots.top_mid.colorName} ${resolvedSlots.top_mid.subcategory || 'knit'}`
+      .replace(/[\r\n\t]+/g, ' ')
+      .trim()
+      .slice(0, 60);
+    layeringRules.push(
+      `- STRICT NO-OUTERWEAR LOCK (ZERO COAT/BLAZER EQUIPPED — equipped count: ${equippedKeys.length}): The mid-layer ${midDesc} is the OUTERMOST upper garment — NEVER hallucinate or add an unequipped jacket, blazer, or overcoat on top of it across EVERY view (${viewScopeText}).`
+    );
   }
   if (is4x2TurnaroundSheet) {
     layeringRules.push(
@@ -2793,7 +2847,9 @@ THIS ATTACHED IMAGE IS THE ALREADY-VERIFIED ${secLabel} VIEW OF THIS EXACT SAME 
     let placementCue =
       item.isBag || slot === 'accessory'
         ? bagAnatomy.slotPrompt
-        : ANATOMICAL_SLOT_PLACEMENT_DIRECTIVES[slot] || '';
+        : slot === 'top' && !hasAnyOuter && !hasTopMid
+          ? STANDALONE_TOP_PLACEMENT_DIRECTIVE
+          : ANATOMICAL_SLOT_PLACEMENT_DIRECTIVES[slot] || '';
     if (isSaggingActive) {
       if (slot === 'underwear') {
         placementCue = `HERO EXPOSED SAGGING LAYER (DO NOT HIDE — LOW-HIP PLACEMENT): Worn LOW ON THE HIP BONES at WRIST-BONE height (5–7cm below the navel — NEVER hiked high onto the stomach!) so BOTH the full contrast elastic waistband (keeping any BRIGHT CRISP WHITE waistband & dark graphic chevron/stripe lines from the photo 100% pure white — NEVER greyed or darkened!) AND a tall 10cm–14cm vertical section of the main underwear knit/plaid body extend cleanly from WRIST height down to KNUCKLE height all the way around (0° front, 45°/315° quarter, 90°/270° side, AND 180° back) directly ABOVE the deeply low-slung sagging pants waistband.`;
@@ -3695,6 +3751,8 @@ export async function synthesizeVtonLook(params = {}) {
   const equippedBagSlot =
     Object.values(resolvedSlots).find((item) => Boolean(item?.isBag)) || null;
   const hasEquippedBag = Boolean(equippedBagSlot);
+  const hasEquippedOuter = Boolean(resolvedSlots.outer || resolvedSlots.outer_mid);
+  const hasEquippedTopMid = Boolean(resolvedSlots.top_mid);
   const bagHasStrap = equippedBagSlot ? equippedBagSlot.hasStrap : null;
   const bagCarryStyle = equippedBagSlot ? equippedBagSlot.bagCarryStyle : null;
   const bagAssetMirrored = Boolean(
@@ -3750,6 +3808,9 @@ export async function synthesizeVtonLook(params = {}) {
     baseModelImageUrl: null,
     fallbackReason,
     equippedSlots,
+    hasEquippedBag,
+    hasEquippedOuter,
+    hasEquippedTopMid,
   });
 
   if (isBaseOnlyLook && !includeBaseModel) {
@@ -3790,6 +3851,8 @@ export async function synthesizeVtonLook(params = {}) {
         fallbackReason: null,
         equippedSlots,
         hasEquippedBag,
+        hasEquippedOuter,
+        hasEquippedTopMid,
         bagHasStrap,
         bagCarryStyle,
       };
@@ -4072,6 +4135,8 @@ export async function synthesizeVtonLook(params = {}) {
         fallbackReason: null,
         equippedSlots,
         hasEquippedBag,
+        hasEquippedOuter,
+        hasEquippedTopMid,
         bagHasStrap,
         bagCarryStyle,
         latencyMs: Number(comboRes.latencyMs) || 0,

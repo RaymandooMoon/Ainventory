@@ -159,11 +159,35 @@ function normalizeTemp(raw: unknown, fallback: 0 | 30 | 40 | 60): 0 | 30 | 40 | 
   return fallback;
 }
 
+const SAFE_CARE_LABEL_DATA_URL_RE =
+  /^data:image\/(?:png|jpeg|jpg|webp);base64,[A-Za-z0-9+/=\s]+$/i;
+const SAFE_CARE_LABEL_UPLOAD_PATH_RE =
+  /^\/uploads\/[A-Za-z0-9_.-]+\.(?:png|jpe?g|webp)$/i;
+const MAX_CARE_LABEL_URL_CHARS = 120_000;
+
+export function sanitizeCareLabelImageUrl(raw: unknown): string | null {
+  if (typeof raw !== 'string') return null;
+  const trimmed = raw.trim();
+  if (!trimmed || trimmed.length > MAX_CARE_LABEL_URL_CHARS) return null;
+  if (SAFE_CARE_LABEL_DATA_URL_RE.test(trimmed) || SAFE_CARE_LABEL_UPLOAD_PATH_RE.test(trimmed)) {
+    return trimmed;
+  }
+  return null;
+}
+
 export function sanitizeGarmentCareProfile(
   raw: Record<string, any> | null | undefined,
-  fallback: GarmentCareProfile
+  fallback?: GarmentCareProfile | null
 ): GarmentCareProfile {
-  if (!raw || typeof raw !== 'object') return fallback;
+  const safeFallback: GarmentCareProfile =
+    fallback && typeof fallback === 'object' ? fallback : inferGarmentCareProfile({});
+  const safeFallbackLabelUrl = sanitizeCareLabelImageUrl(safeFallback.careLabelImageUrl);
+  if (!raw || typeof raw !== 'object') {
+    return {
+      ...safeFallback,
+      careLabelImageUrl: safeFallbackLabelUrl,
+    };
+  }
   const washMethodRaw = String(raw.washMethod || raw.wash_method || '').trim() as WashMethod;
   const tumbleRaw = String(raw.tumbleDry || raw.tumble_dry || '').trim() as TumbleDryPolicy;
   const bleachRaw = String(raw.bleach || '').trim() as BleachPolicy;
@@ -172,39 +196,41 @@ export function sanitizeGarmentCareProfile(
   const groupRaw = String(raw.colorGroup || raw.color_group || '').trim() as ColorGroup;
   const sourceRaw = String(raw.source || '').trim() as CareProfileSource;
 
-  const washMethod = VALID_WASH_METHODS.has(washMethodRaw) ? washMethodRaw : fallback.washMethod;
+  const washMethod = VALID_WASH_METHODS.has(washMethodRaw) ? washMethodRaw : safeFallback.washMethod;
   const defaultTemp: 0 | 30 | 40 | 60 =
     washMethod === 'dry_clean_only' || washMethod === 'spot_clean'
       ? 0
       : washMethod === 'wool_delicate' || washMethod === 'hand_wash'
         ? 30
-        : fallback.waterTempC;
+        : safeFallback.waterTempC;
+
+  const sanitizedRawLabelUrl =
+    typeof raw.careLabelImageUrl === 'string'
+      ? sanitizeCareLabelImageUrl(raw.careLabelImageUrl)
+      : typeof raw.care_label_image_url === 'string'
+        ? sanitizeCareLabelImageUrl(raw.care_label_image_url)
+        : null;
 
   return {
     washMethod,
     waterTempC: normalizeTemp(raw.waterTempC ?? raw.water_temp_c, defaultTemp),
-    tumbleDry: VALID_TUMBLE.has(tumbleRaw) ? tumbleRaw : fallback.tumbleDry,
-    bleach: VALID_BLEACH.has(bleachRaw) ? bleachRaw : fallback.bleach,
-    iron: VALID_IRON.has(ironRaw) ? ironRaw : fallback.iron,
-    colorBleedRisk: VALID_BLEED.has(bleedRaw) ? bleedRaw : fallback.colorBleedRisk,
-    colorGroup: VALID_COLOR_GROUP.has(groupRaw) ? groupRaw : fallback.colorGroup,
+    tumbleDry: VALID_TUMBLE.has(tumbleRaw) ? tumbleRaw : safeFallback.tumbleDry,
+    bleach: VALID_BLEACH.has(bleachRaw) ? bleachRaw : safeFallback.bleach,
+    iron: VALID_IRON.has(ironRaw) ? ironRaw : safeFallback.iron,
+    colorBleedRisk: VALID_BLEED.has(bleedRaw) ? bleedRaw : safeFallback.colorBleedRisk,
+    colorGroup: VALID_COLOR_GROUP.has(groupRaw) ? groupRaw : safeFallback.colorGroup,
     needsLaundryNet:
       typeof raw.needsLaundryNet === 'boolean'
         ? raw.needsLaundryNet
         : typeof raw.needs_laundry_net === 'boolean'
           ? raw.needs_laundry_net
-          : fallback.needsLaundryNet,
+          : safeFallback.needsLaundryNet,
     source:
       sourceRaw === 'care_label_scan' || sourceRaw === 'user_edited' || sourceRaw === 'inferred'
         ? sourceRaw
-        : fallback.source,
-    careLabelImageUrl:
-      typeof raw.careLabelImageUrl === 'string'
-        ? raw.careLabelImageUrl
-        : typeof raw.care_label_image_url === 'string'
-          ? raw.care_label_image_url
-          : fallback.careLabelImageUrl || null,
-    note: typeof raw.note === 'string' ? raw.note.trim().slice(0, 180) : fallback.note,
+        : safeFallback.source,
+    careLabelImageUrl: sanitizedRawLabelUrl ?? safeFallbackLabelUrl,
+    note: typeof raw.note === 'string' ? raw.note.trim().slice(0, 180) : safeFallback.note,
   };
 }
 

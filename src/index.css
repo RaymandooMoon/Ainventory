@@ -1204,7 +1204,7 @@ img {
 .hig-primary-cta-btn {
   width: 100%;
   min-height: 48px;
-  padding: 0 22px;
+  padding: 0 18px;
   border-radius: var(--radius-pill);
   background: var(--accent-mono);
   color: var(--accent-mono-ink);
@@ -1216,6 +1216,11 @@ img {
   align-items: center;
   justify-content: center;
   gap: 8px;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  word-break: keep-all;
   transition: transform 0.22s var(--spring-ease), box-shadow 0.22s var(--spring-ease),
     opacity 0.2s ease;
 }
@@ -5375,6 +5380,9 @@ html[data-theme-transitioning='1'] *::after {
   font-size: 0.72rem;
   font-weight: 640;
   color: var(--ink-secondary);
+  white-space: nowrap;
+  word-break: keep-all;
+  flex-shrink: 0;
   transition: background-color 0.18s ease, color 0.18s ease;
 }
 
@@ -5399,6 +5407,9 @@ html[data-theme-transitioning='1'] *::after {
   display: inline-flex;
   align-items: center;
   gap: 5px;
+  white-space: nowrap;
+  word-break: keep-all;
+  flex-shrink: 0;
 }
 
 .hig-reg-mini-btn.active,
@@ -5747,12 +5758,13 @@ html[data-theme-transitioning='1'] *::after {
   align-items: center;
   gap: 8px;
   flex: 1;
+  min-width: 0;
   justify-content: flex-end;
 }
 
 .hig-guided-back-btn {
   min-height: 46px;
-  padding: 0 14px;
+  padding: 0 12px;
   border-radius: 14px;
   border: 1px solid var(--glass-border);
   background: var(--bg-elevated);
@@ -5761,24 +5773,323 @@ html[data-theme-transitioning='1'] *::after {
   font-weight: 640;
   display: inline-flex;
   align-items: center;
+  justify-content: center;
   gap: 5px;
+  white-space: nowrap;
+  word-break: keep-all;
+  flex-shrink: 0;
 }
 
 .hig-guided-quicksave-btn {
   min-height: 46px;
-  padding: 0 14px;
+  padding: 0 12px;
   border-radius: 14px;
   border: 1px solid var(--glass-border);
   background: transparent;
   color: var(--ink-secondary);
   font-size: 0.8rem;
   font-weight: 640;
+  white-space: nowrap;
+  word-break: keep-all;
+  flex-shrink: 0;
 }
 
 .hig-guided-next-btn {
   flex: 1;
   max-width: 220px;
   min-height: 46px;
+  padding: 0 14px;
+  white-space: nowrap;
+  word-break: keep-all;
+}
+
+@media (max-width: 480px) {
+  .hig-guided-footer {
+    gap: 6px;
+  }
+
+  .hig-guided-footer-right {
+    gap: 6px;
+  }
+
+  .hig-guided-back-btn,
+  .hig-guided-quicksave-btn {
+    padding: 0 10px;
+    font-size: 0.78rem;
+  }
+
+  .hig-guided-next-btn {
+    padding: 0 12px;
+    font-size: 0.84rem;
+  }
+}
+
+/* Reactive Wearing / Fit Summary Strip in AddGarmentModal Step 2 */
+.hig-fit-summary-strip {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px 12px;
+  border-radius: 14px;
+  background: var(--squircle-bg-color);
+  border: 1px solid var(--squircle-border);
+}
+
+.hig-fit-summary-label {
+  font-size: 0.72rem;
+  font-weight: 680;
+  color: var(--ink-secondary);
+  letter-spacing: -0.01em;
+}
+
+.hig-fit-summary-tokens {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.hig-fit-summary-chip {
+  display: inline-flex;
+  align-items: center;
+  min-height: 24px;
+  padding: 0 9px;
+  border-radius: 999px;
+  background: var(--bg-elevated);
+  border: 1px solid var(--glass-border);
+  color: var(--ink-primary);
+  font-size: 0.74rem;
+  font-weight: 640;
+  white-space: nowrap;
+  word-break: keep-all;
+}
+
+/* Category-Aware Multi-System Size Picker (Bottom Inch Slider, KR 44-88, Alpha, KR 85-115, Shoes mm) */
+.hig-size-picker {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px;
+  border-radius: 16px;
+  background: var(--squircle-bg-color);
+  border: 1px solid var(--squircle-border);
+}
+
+.hig-size-picker-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.hig-size-picker-active-badge {
+  display: inline-flex;
+  align-items: center;
+  min-height: 24px;
+  padding: 0 10px;
+  border-radius: 999px;
+  background: var(--ink-primary);
+  color: var(--bg-surface, #ffffff);
+  font-size: 0.76rem;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.hig-size-system-tabs {
+  display: flex;
+  flex-wrap: nowrap;
+  gap: 4px;
+  padding: 3px;
+  border-radius: 12px;
+  background: var(--bg-elevated);
+  border: 1px solid var(--glass-border);
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.hig-size-system-tabs::-webkit-scrollbar {
+  display: none;
+}
+
+.hig-size-system-tab {
+  flex: 1 0 auto;
+  min-height: 44px;
+  padding: 0 11px;
+  border-radius: 9px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--ink-secondary);
+  font-size: 0.76rem;
+  font-weight: 640;
+  white-space: nowrap;
+  word-break: keep-all;
+  cursor: pointer;
+  transition: background-color 0.16s ease, color 0.16s ease;
+}
+
+.hig-size-system-tab.is-active {
+  background: var(--ink-primary);
+  color: var(--bg-surface, #ffffff);
+  font-weight: 700;
+}
+
+.hig-size-tabpanel {
+  display: flex;
+  flex-direction: column;
+}
+
+.hig-size-slider-box {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: var(--bg-elevated);
+  border: 1px solid var(--glass-border);
+}
+
+.hig-size-slider-readout {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.hig-size-slider-value-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.hig-size-slider-value {
+  font-size: 1.25rem;
+  font-weight: 760;
+  color: var(--ink-primary);
+  letter-spacing: -0.02em;
+}
+
+.hig-size-slider-value.is-preview {
+  opacity: 0.56;
+}
+
+.hig-size-apply-default-btn {
+  position: relative;
+  min-height: 30px;
+  padding: 0 10px;
+  border-radius: 999px;
+  border: 1px solid var(--ink-primary);
+  background: var(--ink-primary);
+  color: var(--bg-surface, #ffffff);
+  font-size: 0.72rem;
+  font-weight: 680;
+  white-space: nowrap;
+  word-break: keep-all;
+  cursor: pointer;
+}
+
+.hig-size-apply-default-btn::after {
+  content: '';
+  position: absolute;
+  inset: -7px -4px;
+}
+
+.hig-size-slider-hint {
+  font-size: 0.76rem;
+  font-weight: 560;
+  color: var(--ink-secondary);
+  word-break: keep-all;
+}
+
+.hig-size-range-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.hig-size-step-btn {
+  min-width: 44px;
+  min-height: 44px;
+  border-radius: 11px;
+  border: 1px solid var(--glass-border);
+  background: var(--squircle-bg-color);
+  color: var(--ink-primary);
+  font-size: 1rem;
+  font-weight: 700;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  cursor: pointer;
+}
+
+.hig-size-step-btn:disabled {
+  opacity: 0.35;
+  cursor: not-allowed;
+}
+
+.hig-size-range-input {
+  flex: 1;
+  width: 100%;
+  min-height: 44px;
+  height: 44px;
+  accent-color: var(--ink-primary);
+  cursor: pointer;
+}
+
+.hig-size-scale-marks {
+  display: flex;
+  justify-content: space-between;
+  font-size: 0.7rem;
+  color: var(--ink-tertiary, var(--ink-secondary));
+}
+
+.hig-size-chip-grid {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.hig-size-option-chip {
+  min-height: 44px;
+  min-width: 52px;
+  padding: 0 12px;
+  border-radius: 11px;
+  border: 1px solid var(--glass-border);
+  background: var(--bg-elevated);
+  color: var(--ink-primary);
+  font-size: 0.8rem;
+  font-weight: 660;
+  display: inline-flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 1px;
+  white-space: nowrap;
+  word-break: keep-all;
+  cursor: pointer;
+  transition: background-color 0.16s ease, color 0.16s ease, border-color 0.16s ease;
+}
+
+.hig-size-option-chip.is-active {
+  background: var(--ink-primary);
+  border-color: var(--ink-primary);
+  color: var(--bg-surface, #ffffff);
+}
+
+.hig-size-option-sub {
+  font-size: 0.64rem;
+  font-weight: 540;
+  opacity: 0.72;
+}
+
+.hig-size-direct-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.hig-size-direct-input {
+  min-height: 44px;
 }
 
 /* ItemDetailSheet Front/Back Switcher & Spec Summary */

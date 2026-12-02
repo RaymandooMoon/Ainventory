@@ -1024,7 +1024,7 @@ function AccountSettingsContent({
             }}
           >
             <Palette size={14} />
-            <span>{tx(lang, '사진 · 피부톤', 'Photo & Skin')}</span>
+            <span>{tx(lang, '본인 사진 변경 · 피부톤', 'Change Photo & Skin')}</span>
           </button>
           <button
             id="settings-open-body-btn"

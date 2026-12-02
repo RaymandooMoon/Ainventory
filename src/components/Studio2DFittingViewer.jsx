@@ -1125,17 +1125,24 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
   useEffect(() => {
     const handleStylePrefUpdated = () => {
       const nextPref = getStoredVtonStylePreference();
+      const snap = latestInputsRef.current;
+      const shouldStageForTopTuckChoice = Boolean(
+        !isDemoAccount &&
+          !demoShowcaseEnabled &&
+          snap?.topTuckEligible &&
+          normalizeTopTuckMode(snap?.topTuckMode) === 'auto'
+      );
       setStoredStylePref(nextPref);
       setHistoryOverrideStyle(null);
       setPinnedHistoryItem(null);
       clearFrontOnlyFallbackState();
-      userApprovedGenRef.current = true;
+      userApprovedGenRef.current = !shouldStageForTopTuckChoice;
       forceBypassCacheRef.current = false;
       setStageMode('ai-vton');
     };
     window.addEventListener(VTON_STYLE_PREF_EVENT, handleStylePrefUpdated);
     return () => window.removeEventListener(VTON_STYLE_PREF_EVENT, handleStylePrefUpdated);
-  }, [clearFrontOnlyFallbackState]);
+  }, [clearFrontOnlyFallbackState, isDemoAccount, demoShowcaseEnabled]);
 
   // Sync server-side profile configuration (`handedness`) updates immediately into VTON pipeline
   useEffect(() => {
@@ -1145,13 +1152,20 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
       if (resolvedAvatarSpec?.dominantHand === nextHand) {
         return;
       }
+      const snap = latestInputsRef.current;
+      const shouldStageForTopTuckChoice = Boolean(
+        !isDemoAccount &&
+          !demoShowcaseEnabled &&
+          snap?.topTuckEligible &&
+          normalizeTopTuckMode(snap?.topTuckMode) === 'auto'
+      );
       scenarioVtonSnapshotsRef.current = {};
       completedProgressiveKeysRef.current.clear();
       setScenarioSnapEpoch((n) => n + 1);
       patchAvatarSpec({ dominantHand: nextHand });
       setPinnedHistoryItem(null);
       clearFrontOnlyFallbackState();
-      userApprovedGenRef.current = true;
+      userApprovedGenRef.current = !shouldStageForTopTuckChoice;
       forceBypassCacheRef.current = false;
       setStageMode('ai-vton');
       setRetryNonce((n) => n + 1);
@@ -1159,7 +1173,7 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
     window.addEventListener(PROFILE_CONFIG_UPDATED_EVENT, handleProfileConfigUpdated);
     return () =>
       window.removeEventListener(PROFILE_CONFIG_UPDATED_EVENT, handleProfileConfigUpdated);
-  }, [resolvedAvatarSpec?.dominantHand, clearFrontOnlyFallbackState]);
+  }, [resolvedAvatarSpec?.dominantHand, clearFrontOnlyFallbackState, isDemoAccount, demoShowcaseEnabled]);
 
   // Dismiss open `기록`, `Look 1/2`, `밀도`, `스타일 노트` popover, bottom Google Map adjuster, `원본 보기`, or `교정` modal cleanly on Escape key
   useEffect(() => {
@@ -1638,6 +1652,7 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
     resolvedTheme,
     rawLegacyMode,
     saggingFit: Boolean(saggingFit),
+    topTuckEligible,
     topTuckMode: effectiveTopTuckMode,
     forceRefresh,
     resolvedLang,
@@ -1665,6 +1680,7 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
       resolvedTheme,
       rawLegacyMode,
       saggingFit: Boolean(saggingFit),
+      topTuckEligible,
       topTuckMode: effectiveTopTuckMode,
       forceRefresh,
       resolvedLang,
@@ -2575,6 +2591,8 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
     [user, equippedCount, topTuckEligible, runApprovedStagedSynthesis, showToast]
   );
 
+  const resolvedAiImageUrlRef = useRef(null);
+
   const handleOpenStyleOptionsModal = useCallback(
     (e) => {
       e?.stopPropagation?.();
@@ -2590,7 +2608,7 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
       setLookMenuOpen(false);
       setDensityMenuOpen(false);
       setRationaleOpen(false);
-      setStyleModalContext('restyle');
+      setStyleModalContext(resolvedAiImageUrlRef.current ? 'restyle' : 'generate');
       setStyleOptionsModalOpen(true);
     },
     [user, equippedCount, showToast]
@@ -3017,6 +3035,10 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
     equippedCount > 0 && stageMode === 'ai-vton' && !isHoldingForFirstLookCountdown
       ? availableAiImageUrl
       : null;
+
+  useEffect(() => {
+    resolvedAiImageUrlRef.current = resolvedAiImageUrl;
+  }, [resolvedAiImageUrl]);
 
   const resolvedOriginalSheetUrl = useMemo(() => {
     void scenarioSnapEpoch;
@@ -4085,7 +4107,7 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
       {/* Upper-Left Vertical Icon Stack: Original -> Map Spot Adjuster -> Fix -> Top Tuck Style */}
       {(showOriginalImageLink ||
         (placeBackdrop?.active && typeof onTogglePlaceMapAdjuster === 'function') ||
-        (topTuckEligible && Boolean(resolvedAiImageUrl))) && (
+        (topTuckEligible && !postLoginRevealActive)) && (
         <div
           className="studio-top-left-vton-utility-stack"
           data-top-left-vton-utility="true"
@@ -4178,11 +4200,19 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
             </button>
           )}
 
-          {topTuckEligible && (showOriginalImageLink || Boolean(resolvedAiImageUrl)) && (() => {
+          {topTuckEligible && !postLoginRevealActive && (() => {
             const activeTuckMeta = getTopTuckOptionMeta(effectiveTopTuckMode);
+            const visibleChipText =
+              effectiveTopTuckMode === 'auto'
+                ? isEn
+                  ? 'Tuck'
+                  : '넣입·빼입'
+                : isEn
+                  ? activeTuckMeta.shortEn
+                  : activeTuckMeta.shortKo;
             const tuckLabel = isEn
-              ? `Top styling (Current: ${activeTuckMeta.labelEn})`
-              : `상의 연출 설정 (현재: ${activeTuckMeta.labelKo})`;
+              ? `${visibleChipText} · Top hem styling (Current: ${activeTuckMeta.labelEn})`
+              : `${visibleChipText} · 상의 연출 설정 (현재: ${activeTuckMeta.labelKo})`;
             return (
               <button
                 type="button"
@@ -4198,7 +4228,8 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
                 disabled={aiLoading || isRepairingAngle}
                 onClick={handleOpenStyleOptionsModal}
               >
-                <Shirt size={15} strokeWidth={2.05} aria-hidden="true" />
+                <Shirt size={14} strokeWidth={2.05} aria-hidden="true" />
+                <span className="studio-vton-style-options-label">{visibleChipText}</span>
                 {effectiveTopTuckMode !== 'auto' && (
                   <span className="studio-vton-style-options-dot" aria-hidden="true" />
                 )}
