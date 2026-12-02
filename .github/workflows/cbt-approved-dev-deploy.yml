@@ -90,7 +90,9 @@ jobs:
 
       - name: Install dependencies
         if: steps.resolve.outputs.valid == 'true'
-        run: npm ci
+        run: |
+          npm ci
+          python3 -c "import PIL" 2>/dev/null || python3 -m pip install --quiet --break-system-packages pillow
 
       - name: Run Antigravity Autonomous Dev & Verify Loop
         id: runner
