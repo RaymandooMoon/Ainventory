@@ -112,6 +112,88 @@ async function fetchWithTimeout(fetchImpl, url, init, timeoutMs = REQUEST_TIMEOU
   }
 }
 
+const DEFAULT_TRIAGE_WORKFLOW_FILE = 'cbt-daily-triage.yml';
+
+/**
+ * Trigger `.github/workflows/cbt-daily-triage.yml` immediately for a single newly
+ * submitted CBT feedback report so the founder receives the codebase-grounded
+ * improvement plan + 1-click approval button within ~30 seconds.
+ *
+ * Non-fatal & safe: skips cleanly in tests, when disabled via
+ * `CBT_INSTANT_TRIAGE_ON_SUBMIT=false`, or when no dispatch token is configured.
+ *
+ * @param {{
+ *   reportId: number | string,
+ *   env?: NodeJS.ProcessEnv,
+ *   fetchImpl?: typeof fetch,
+ * }} params
+ */
+export async function dispatchCbtInstantTriageWorkflow({
+  reportId,
+  env = process.env,
+  fetchImpl = fetch,
+}) {
+  const idNum = Number(reportId);
+  if (!Number.isInteger(idNum) || idNum <= 0) {
+    return { dispatched: false, reason: 'invalid_report_id' };
+  }
+  const flag = String(env.CBT_INSTANT_TRIAGE_ON_SUBMIT ?? 'true').trim().toLowerCase();
+  if (flag === 'false' || flag === '0' || flag === 'off') {
+    return { dispatched: false, reason: 'instant_triage_disabled' };
+  }
+  if (String(env.NODE_ENV || '').trim().toLowerCase() === 'test' && flag !== 'force') {
+    return { dispatched: false, reason: 'skipped_in_test_env' };
+  }
+
+  const dispatchToken = String(
+    env.GITHUB_ACTIONS_DISPATCH_TOKEN || env.GITHUB_TOKEN || ''
+  ).trim();
+  if (!dispatchToken) {
+    return { dispatched: false, reason: 'missing_github_dispatch_token' };
+  }
+
+  const repoSlug = sanitizeRepoSlug(env.GITHUB_REPOSITORY || DEFAULT_GITHUB_REPO);
+  const workflowFile =
+    String(env.CBT_TRIAGE_WORKFLOW_FILE || DEFAULT_TRIAGE_WORKFLOW_FILE).trim() ||
+    DEFAULT_TRIAGE_WORKFLOW_FILE;
+  const ref = String(env.CBT_DEV_WORKFLOW_REF || 'main').trim() || 'main';
+
+  try {
+    const res = await fetchWithTimeout(
+      fetchImpl,
+      `${GITHUB_API_BASE}/repos/${repoSlug}/actions/workflows/${encodeURIComponent(workflowFile)}/dispatches`,
+      {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${dispatchToken}`,
+          Accept: 'application/vnd.github+json',
+          'Content-Type': 'application/json',
+          'X-GitHub-Api-Version': '2022-11-28',
+          'User-Agent': 'iNVTRY-CBT-Instant-Trigger/1.0',
+        },
+        body: JSON.stringify({
+          ref,
+          inputs: {
+            report_id: String(idNum),
+            dry_run: 'false',
+          },
+        }),
+      }
+    );
+    if (res.ok || res.status === 204) {
+      return { dispatched: true, reason: null, repoSlug, reportId: idNum };
+    }
+    return { dispatched: false, reason: `github_dispatch_http_${res.status}`, repoSlug, reportId: idNum };
+  } catch (err) {
+    return {
+      dispatched: false,
+      reason: err?.name === 'AbortError' ? 'github_dispatch_timeout' : 'github_dispatch_network_error',
+      repoSlug,
+      reportId: idNum,
+    };
+  }
+}
+
 /**
  * Dispatch `.github/workflows/cbt-approved-dev-deploy.yml` via GitHub Actions REST API
  * and mirror the approval label/comment onto the linked GitHub Issue if available.

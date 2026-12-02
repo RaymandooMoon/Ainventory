@@ -161,7 +161,10 @@ import {
   updateFeedbackTriage,
   verifyFeedbackScreenshotToken,
 } from './cbtFeedbackService.js';
-import { registerCbtApprovalRoutes } from './cbtApprovalService.js';
+import {
+  dispatchCbtInstantTriageWorkflow,
+  registerCbtApprovalRoutes,
+} from './cbtApprovalService.js';
 import {
   computeCbtAnalyticsReport,
   ensureProductAnalyticsTables,
@@ -4026,6 +4029,30 @@ export function createApiRouter(options = {}) {
         error: result.error,
         code: result.code,
       });
+    }
+
+    // Non-blocking instant trigger: sends improvement plan + 1-click approval email within ~30s
+    // while keeping the 08:00 KST daily health/retention summary duplicate-free via digest_sent_at.
+    if (result.id > 0) {
+      Promise.resolve()
+        .then(() => dispatchCbtInstantTriageWorkflow({ reportId: result.id }))
+        .then((outcome) => {
+          if (
+            !outcome.dispatched &&
+            outcome.reason &&
+            outcome.reason !== 'skipped_in_test_env' &&
+            outcome.reason !== 'instant_triage_disabled' &&
+            outcome.reason !== 'missing_github_dispatch_token'
+          ) {
+            console.error(
+              `[CBT Feedback] Instant triage dispatch failed for #${result.id}:`,
+              outcome.reason
+            );
+          }
+        })
+        .catch((err) => {
+          console.error('[CBT Feedback] Instant triage dispatch error:', err?.message || err);
+        });
     }
 
     return res.status(201).json({

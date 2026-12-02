@@ -11,14 +11,20 @@ import {
 } from '../../server/cbtFeedbackService.js';
 import {
   dispatchAntigravityDevWorkflow,
+  dispatchCbtInstantTriageWorkflow,
   renderApprovalLandingPageHtml,
 } from '../../server/cbtApprovalService.js';
 import {
   buildIssueMarkdown,
   classifyFeedbackHeuristic,
   inferSuspectedFiles,
+  parseCliArgs as parseTriageCliArgs,
+  runTriageBatch,
 } from '../../scripts/cbt-triage-batch.mjs';
-import { renderDailyDigestEmail } from '../../scripts/cbt-daily-digest.mjs';
+import {
+  renderDailyDigestEmail,
+  sendDailyDigest,
+} from '../../scripts/cbt-daily-digest.mjs';
 import {
   applyExactEdits,
   buildScrubbedVerificationEnv,
@@ -393,5 +399,243 @@ describe('Antigravity autonomous dev runner safety guardrails and self-healing l
       'utf8'
     );
     assert.match(triageWorkflow, /secrets\.GEMINI_API_KEY \|\| secrets\.VITE_GEMINI_API_KEY/);
+    assert.match(triageWorkflow, /report_id:/);
+    assert.match(triageWorkflow, /format\('report-\{0\}', inputs\.report_id\)/);
+    assert.match(triageWorkflow, /\^\[\s*0-9\s*\]\+\$/);
+    assert.match(triageWorkflow, /--report-id "\$REPORT_ID"/);
+  });
+});
+
+describe('Instant per-report CBT triage trigger & duplicate-free daily digest', () => {
+  test('dispatchCbtInstantTriageWorkflow enforces env guards and dispatches cbt-daily-triage.yml with report_id', async () => {
+    const dispatchCred = ['unit', 'test', 'dispatch', 'cred'].join('_');
+
+    const badId = await dispatchCbtInstantTriageWorkflow({
+      reportId: 0,
+      env: { GITHUB_ACTIONS_DISPATCH_TOKEN: dispatchCred },
+    });
+    assert.equal(badId.dispatched, false);
+    assert.equal(badId.reason, 'invalid_report_id');
+
+    const testEnvSkipped = await dispatchCbtInstantTriageWorkflow({
+      reportId: 42,
+      env: { NODE_ENV: 'test', GITHUB_ACTIONS_DISPATCH_TOKEN: dispatchCred },
+    });
+    assert.equal(testEnvSkipped.dispatched, false);
+    assert.equal(testEnvSkipped.reason, 'skipped_in_test_env');
+
+    const disabledSkipped = await dispatchCbtInstantTriageWorkflow({
+      reportId: 42,
+      env: {
+        NODE_ENV: 'production',
+        CBT_INSTANT_TRIAGE_ON_SUBMIT: 'false',
+        GITHUB_ACTIONS_DISPATCH_TOKEN: dispatchCred,
+      },
+    });
+    assert.equal(disabledSkipped.dispatched, false);
+    assert.equal(disabledSkipped.reason, 'instant_triage_disabled');
+
+    const missingToken = await dispatchCbtInstantTriageWorkflow({
+      reportId: 42,
+      env: { NODE_ENV: 'production' },
+    });
+    assert.equal(missingToken.dispatched, false);
+    assert.equal(missingToken.reason, 'missing_github_dispatch_token');
+
+    const calls: Array<{ url: string; method: string; body: Record<string, unknown> }> = [];
+    const mockFetch = (async (url: string | URL, init?: RequestInit) => {
+      calls.push({
+        url: String(url),
+        method: String(init?.method || 'GET'),
+        body: init?.body ? JSON.parse(String(init.body)) : {},
+      });
+      return new Response(null, { status: 204 });
+    }) as typeof fetch;
+
+    const ok = await dispatchCbtInstantTriageWorkflow({
+      reportId: 42,
+      env: {
+        NODE_ENV: 'production',
+        GITHUB_REPOSITORY: 'RaymandooMoon/Ainventory',
+        GITHUB_ACTIONS_DISPATCH_TOKEN: dispatchCred,
+      },
+      fetchImpl: mockFetch,
+    });
+    assert.equal(ok.dispatched, true);
+    assert.equal(calls.length, 1);
+    assert.match(calls[0].url, /actions\/workflows\/cbt-daily-triage\.yml\/dispatches$/);
+    assert.deepEqual(calls[0].body, {
+      ref: 'main',
+      inputs: {
+        report_id: '42',
+        dry_run: 'false',
+      },
+    });
+  });
+
+  test('runTriageBatch single-report mode normalizes snake_case fields, sets mode=instant, and skips already-digested reports', async () => {
+    const cli = parseTriageCliArgs(['--report-id', '42', '--dry-run']);
+    assert.equal(cli.reportId, 42);
+    assert.equal(cli.dryRun, true);
+    assert.throws(() => parseTriageCliArgs(['--report-id', 'abc']), /Invalid --report-id/);
+
+    const batchCred = ['unit', 'test', 'batch', 'cred'].join('_');
+    const fetchedUrls: string[] = [];
+    const mockFetchUnsent = (async (url: string | URL) => {
+      const target = String(url);
+      fetchedUrls.push(target);
+      if (target.endsWith('/api/admin/cbt-feedback/42')) {
+        return new Response(
+          JSON.stringify({
+            ok: true,
+            report: {
+              id: 42,
+              user_display_name: 'Moon Raymond',
+              category: 'improvement',
+              severity: 'normal',
+              message: '설정을 변경해도 하단 문구는 바뀌지 않음',
+              route: '/app#outfits',
+              viewport: '411x862',
+              device_info: 'Android Chrome',
+              app_version: '0.1.0-cbt',
+              digest_sent_at: null,
+              approvalUrl: 'https://ainvtry.com/api/admin/cbt-feedback/42/approve?sig=ok&exp=1999999999000',
+            },
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } }
+        );
+      }
+      if (target.endsWith('/api/admin/cbt-feedback/daily-health')) {
+        return new Response(
+          JSON.stringify({
+            ok: true,
+            healthStats: { totalReports24h: 1, crashCount24h: 0, activeTesters24h: 1, aiUsage: { totalCalls: 2 } },
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } }
+        );
+      }
+      return new Response(JSON.stringify({ ok: true }), { status: 200 });
+    }) as typeof fetch;
+
+    const unsentResult = await runTriageBatch({
+      apiBaseUrl: 'https://ainvtry.com',
+      batchApiToken: batchCred,
+      reportId: 42,
+      dryRun: true,
+      fetchImpl: mockFetchUnsent,
+    });
+    assert.equal(unsentResult.skipped, false);
+    assert.equal(unsentResult.mode, 'instant');
+    assert.equal(unsentResult.reportId, 42);
+    assert.equal(unsentResult.totals.total, 1);
+    assert.equal(unsentResult.founderItems[0].userDisplayName, 'Moon Raymond');
+    assert.equal(unsentResult.founderItems[0].deviceInfo, 'Android Chrome');
+    assert.ok(fetchedUrls.some((u) => u.endsWith('/api/admin/cbt-feedback/42')));
+
+    const mockFetchAlreadySent = (async () =>
+      new Response(
+        JSON.stringify({
+          ok: true,
+          report: {
+            id: 42,
+            category: 'improvement',
+            message: '이미 발송된 제보',
+            digest_sent_at: '2026-12-02T01:00:00.000Z',
+          },
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } }
+      )) as typeof fetch;
+
+    const skippedDuplicate = await runTriageBatch({
+      apiBaseUrl: 'https://ainvtry.com',
+      batchApiToken: batchCred,
+      reportId: 42,
+      dryRun: true,
+      fetchImpl: mockFetchAlreadySent,
+    });
+    assert.equal(skippedDuplicate.skipped, true);
+    assert.equal(skippedDuplicate.skipReason, 'report_already_digested');
+    assert.equal(skippedDuplicate.mode, 'instant');
+  });
+
+  test('renderDailyDigestEmail & sendDailyDigest produce focused instant email and mark digest_sent_at without fetching retention', async () => {
+    const triage = classifyFeedbackHeuristic({
+      id: 42,
+      category: 'improvement',
+      route: '/app#outfits',
+      message: '설정을 변경해도 하단 문구는 바뀌지 않음',
+    });
+    const item = {
+      id: 42,
+      category: 'improvement',
+      severity: 'normal',
+      userDisplayName: 'Moon Raymond',
+      route: '/app#outfits',
+      viewport: '411x862',
+      deviceInfo: 'Android Chrome',
+      appVersion: '0.1.0-cbt',
+      message: '설정을 변경해도 하단 문구는 바뀌지 않음',
+      triageSummary: triage.summaryKo,
+      triageRecommendation: triage.recommendationKo,
+      triagePlan: triage.improvementPlan,
+      approvalUrl: 'https://ainvtry.com/api/admin/cbt-feedback/42/approve?sig=oksig&exp=1999999999000',
+    };
+
+    const rendered = renderDailyDigestEmail({
+      mode: 'instant',
+      dateKst: '2026-12-02',
+      founderItems: [item],
+    });
+    assert.match(rendered.subject, /^\[iNVTRY CBT 즉시 제보\] #42 개선 제안 · /);
+    assert.match(rendered.html, /iNVTRY CBT · INSTANT REPORT · 2026-12-02/);
+    assert.match(rendered.html, /새 CBT 제보 #42이 접수되었습니다\./);
+    assert.match(rendered.html, /✓ 승인 · 안티 개발·배포/);
+    assert.ok(!rendered.html.includes('한눈에 보는 요약'), 'Instant email should omit daily 5-KPI strip');
+    assert.ok(!rendered.html.includes('안티 자동 처리 후보 항목은 없습니다'), 'Instant email should omit empty agent section');
+    assert.match(rendered.text, /승인 · 안티 개발·배포: https:\/\/ainvtry\.com\/api\/admin\/cbt-feedback\/42\/approve/);
+
+    const emptySkip = await sendDailyDigest({
+      triageData: {
+        mode: 'instant',
+        dateKst: '2026-12-02',
+        founderItems: [],
+        agentAutoItems: [],
+        prItems: [],
+      },
+      dryRun: true,
+    });
+    assert.equal(emptySkip.skipped, true);
+    assert.equal(emptySkip.skipReason, 'instant_report_empty');
+
+    const calledUrls: string[] = [];
+    const mockDeliveryFetch = (async (url: string | URL) => {
+      calledUrls.push(String(url));
+      return new Response(JSON.stringify({ id: 'email_instant_1' }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    }) as typeof fetch;
+
+    const mailCred = ['unit', 'test', 'mail', 'cred'].join('_');
+    const batchCred = ['unit', 'test', 'batch', 'cred'].join('_');
+    const delivered = await sendDailyDigest({
+      triageData: {
+        mode: 'instant',
+        dateKst: '2026-12-02',
+        founderItems: [item],
+        agentAutoItems: [],
+        prItems: [],
+      },
+      includeRetentionSummary: true,
+      resendApiKey: mailCred,
+      apiBaseUrl: 'https://ainvtry.com',
+      batchApiToken: batchCred,
+      fetchImpl: mockDeliveryFetch,
+    });
+    assert.equal(delivered.sent, true);
+    assert.equal(delivered.mode, 'instant');
+    assert.equal(delivered.markedDigestCount, 1);
+    assert.ok(!calledUrls.some((u) => u.includes('/api/admin/cbt-analytics')), 'Instant mode must skip 30-day retention query');
+    assert.ok(calledUrls.some((u) => u.endsWith('/api/admin/cbt-feedback/42/triage')));
   });
 });

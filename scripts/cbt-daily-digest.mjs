@@ -526,11 +526,34 @@ function renderHealthSectionHtml(health) {
 
 /**
  * Wrap body HTML in dark/light-safe Apple HIG monochrome email shell.
- * @param {{ dateKst: string, title: string, lead: string, bodyHtml: string, repoUrl: string }} params
+ * @param {{
+ *   dateKst: string,
+ *   title: string,
+ *   lead: string,
+ *   bodyHtml: string,
+ *   repoUrl: string,
+ *   eyebrow?: string,
+ *   docTitle?: string,
+ *   footerNote?: string
+ * }} params
  * @returns {string}
  */
-function wrapEmailHtml({ dateKst, title, lead, bodyHtml, repoUrl }) {
+function wrapEmailHtml({
+  dateKst,
+  title,
+  lead,
+  bodyHtml,
+  repoUrl,
+  eyebrow,
+  docTitle,
+  footerNote,
+}) {
   const safeRepoUrl = sanitizeHttpUrl(repoUrl) || DEFAULT_REPO_URL;
+  const resolvedEyebrow = eyebrow || `iNVTRY CBT · 08:00 KST BRIEFING · ${dateKst}`;
+  const resolvedDocTitle = docTitle || `iNVTRY CBT 일일 브리핑 (${dateKst})`;
+  const resolvedFooterNote =
+    footerNote ||
+    '매일 오전 8시(KST) 자동 발송 · 각 카드의 승인 버튼을 누르면 확인 화면을 거쳐 안티그라비티가 개발·검증·배포를 진행합니다.';
   return `<!doctype html>
 <html lang="ko">
 <head>
@@ -538,7 +561,7 @@ function wrapEmailHtml({ dateKst, title, lead, bodyHtml, repoUrl }) {
   <meta name="viewport" content="width=device-width,initial-scale=1" />
   <meta name="color-scheme" content="light dark" />
   <meta name="supported-color-schemes" content="light dark" />
-  <title>iNVTRY CBT 일일 브리핑 (${escapeHtml(dateKst)})</title>
+  <title>${escapeHtml(resolvedDocTitle)}</title>
   <style>
     :root { color-scheme: light dark; supported-color-schemes: light dark; }
     @media (prefers-color-scheme: dark) {
@@ -561,7 +584,7 @@ function wrapEmailHtml({ dateKst, title, lead, bodyHtml, repoUrl }) {
   <table role="presentation" width="100%" cellspacing="0" cellpadding="0" class="email-shell" style="max-width:640px;margin:0 auto;background:#ffffff;border:1px solid #e5e5ea;border-radius:16px;overflow:hidden;">
     <tr>
       <td style="padding:26px 26px 20px;border-bottom:1px solid #e5e5ea;" class="divider">
-        <div style="font-size:11px;font-weight:700;letter-spacing:0.12em;text-transform:uppercase;color:#8e734b;margin-bottom:8px;">iNVTRY CBT · 08:00 KST BRIEFING · ${escapeHtml(dateKst)}</div>
+        <div style="font-size:11px;font-weight:700;letter-spacing:0.12em;text-transform:uppercase;color:#8e734b;margin-bottom:8px;">${escapeHtml(resolvedEyebrow)}</div>
         <h1 class="text-primary" style="margin:0 0 8px;font-size:20px;line-height:1.35;font-weight:700;color:#111114;">${escapeHtml(title)}</h1>
         <p class="text-muted" style="margin:0;font-size:14px;line-height:1.6;color:#52525b;">${escapeHtml(lead)}</p>
       </td>
@@ -573,7 +596,7 @@ function wrapEmailHtml({ dateKst, title, lead, bodyHtml, repoUrl }) {
     </tr>
     <tr>
       <td style="padding:16px 26px;border-top:1px solid #e5e5ea;font-size:12px;line-height:1.55;color:#71717a;" class="divider text-muted">
-        매일 오전 8시(KST) 자동 발송 · 각 카드의 승인 버튼을 누르면 확인 화면을 거쳐 안티그라비티가 개발·검증·배포를 진행합니다.<br />
+        ${escapeHtml(resolvedFooterNote)}<br />
         <a href="${escapeHtml(safeRepoUrl)}/issues?q=is%3Aissue+label%3Acbt-feedback" style="color:#52525b;text-decoration:underline;">CBT 이슈 목록</a> ·
         <a href="${escapeHtml(safeRepoUrl)}/pulls" style="color:#52525b;text-decoration:underline;">열린 PR 확인</a>
       </td>
@@ -643,11 +666,13 @@ function renderRetentionSummaryText(retentionSummary) {
 }
 
 /**
- * Pure renderer for the daily 08:00 KST CBT founder digest email.
+ * Pure renderer for both the daily 08:00 KST CBT founder digest email and the
+ * per-report instant alert email (`mode: 'instant'`).
  * Always produces a valid `{ subject, html, text }` payload — including a clean
- * 1-screen health summary when 0 new items arrived.
+ * 1-screen health summary when 0 new items arrived in daily mode.
  *
  * @param {{
+ *   mode?: 'daily' | 'instant',
  *   dateKst?: string,
  *   founderItems?: Array<Record<string, any>>,
  *   agentAutoItems?: Array<Record<string, any>>,
@@ -659,6 +684,7 @@ function renderRetentionSummaryText(retentionSummary) {
  * @returns {{ subject: string, html: string, text: string }}
  */
 export function renderDailyDigestEmail({
+  mode = 'daily',
   dateKst = formatKstDate(),
   founderItems = [],
   agentAutoItems = [],
@@ -667,6 +693,7 @@ export function renderDailyDigestEmail({
   retentionSummary = null,
   repoUrl = DEFAULT_REPO_URL,
 } = {}) {
+  const resolvedMode = mode === 'instant' ? 'instant' : 'daily';
   const safeFounderItems = Array.isArray(founderItems) ? founderItems : [];
   const { resolvedPrItems, queuedAgentItems } = partitionAgentItems(prItems, agentAutoItems);
   const founderCount = safeFounderItems.length;
@@ -676,6 +703,90 @@ export function renderDailyDigestEmail({
   const safeRepoUrl = sanitizeHttpUrl(repoUrl) || DEFAULT_REPO_URL;
   const retentionHtml = renderRetentionSummaryHtml(retentionSummary);
   const retentionTextLines = renderRetentionSummaryText(retentionSummary);
+
+  // Case 0: Instant per-report alert -> crisp single-card layout with improvement plan + 1-click approval CTA
+  if (resolvedMode === 'instant' && total > 0) {
+    const allInstantItems = [...safeFounderItems, ...resolvedPrItems, ...queuedAgentItems];
+    const primaryItem = allInstantItems[0];
+    const rawSummary = String(primaryItem.triageSummary || primaryItem.message || '')
+      .replace(/\s+/g, ' ')
+      .trim();
+    const shortSummary =
+      rawSummary.length > 48 ? `${rawSummary.slice(0, 47)}…` : rawSummary || '새 제보 접수';
+    const subject = `[iNVTRY CBT 즉시 제보] #${primaryItem.id} ${formatCategoryLabel(primaryItem.category)} · ${shortSummary}`;
+    const title = `새 CBT 제보 #${primaryItem.id}이 접수되었습니다.`;
+    const lead =
+      '안티그라비티가 원인과 개선 방안을 정리했습니다. 확인 후 승인 버튼을 누르면 바로 개발·검증·배포를 진행합니다.';
+
+    const bodyHtml = allInstantItems
+      .map((item) =>
+        sanitizeHttpUrl(item?.githubPrUrl)
+          ? renderAgentCardHtml(item, true)
+          : renderFounderCardHtml(item)
+      )
+      .join('\n');
+
+    const html = wrapEmailHtml({
+      dateKst,
+      title,
+      lead,
+      bodyHtml,
+      repoUrl: safeRepoUrl,
+      eyebrow: `iNVTRY CBT · INSTANT REPORT · ${dateKst}`,
+      docTitle: `iNVTRY CBT 즉시 제보 #${primaryItem.id}`,
+      footerNote:
+        'CBT 제보 접수 시 즉시 발송됩니다 · 승인 버튼을 누르면 확인 화면을 거쳐 안티그라비티가 개발·검증·배포를 진행하며, 이미 발송된 건은 오전 8시 요약에서 중복 발송되지 않습니다.',
+    });
+
+    const textLines = [
+      subject,
+      '============================================================',
+      title,
+      lead,
+      '',
+    ];
+    for (const item of allInstantItems) {
+      textLines.push(
+        `#${item.id} [${formatCategoryLabel(item.category)}] ${item.triageSummary || item.message}`
+      );
+      textLines.push(`원문: ${item.message}`);
+      textLines.push(
+        `환경: ${item.route || '-'} | ${item.deviceInfo || '-'} (${item.viewport || '-'}) | v${item.appVersion || '-'}`
+      );
+      if (item.triageRecommendation) {
+        textLines.push(`판단 포인트: ${item.triageRecommendation}`);
+      }
+      const plan = resolveItemPlan(item);
+      if (plan) {
+        if (plan.rootCauseKo) textLines.push(`원인 추정: ${plan.rootCauseKo}`);
+        if (plan.proposedFixKo) textLines.push(`개선 방안: ${plan.proposedFixKo}`);
+        plan.steps.forEach((step, idx) => {
+          textLines.push(`  ${idx + 1}. ${step}`);
+        });
+        if (plan.files.length > 0) {
+          textLines.push(`예상 수정 파일: ${plan.files.join(', ')}`);
+        }
+        if (plan.deployImpactKo) textLines.push(`배포 영향: ${plan.deployImpactKo}`);
+      }
+      const approval = sanitizeHttpUrl(item.approvalUrl);
+      if (approval) textLines.push(`승인 · 안티 개발·배포: ${approval}`);
+      const shot = sanitizeHttpUrl(item.screenshotSignedUrl || item.screenshotUrl);
+      if (shot) textLines.push(`스크린샷(7일 만료): ${shot}`);
+      const extraAttachments = sanitizeHttpUrlArray(
+        item.attachmentSignedUrls || item.attachmentUrls
+      );
+      extraAttachments.forEach((attUrl, idx) => {
+        textLines.push(`추가 이미지 ${idx + 1} 보기: ${attUrl}`);
+      });
+      const pr = sanitizeHttpUrl(item.githubPrUrl);
+      if (pr) textLines.push(`PR 바로가기: ${pr}`);
+      const issue = sanitizeHttpUrl(item.githubIssueUrl);
+      if (issue) textLines.push(`GitHub 이슈: ${issue}`);
+      textLines.push('');
+    }
+
+    return { subject, html, text: textLines.join('\n').trimEnd() };
+  }
 
   // Case 1: 0 new reports -> 1-screen daily health summary (Founder Choice #4)
   if (total === 0) {
@@ -1009,6 +1120,8 @@ async function markReportsDigestSent({ items, apiBaseUrl, batchApiToken, fetchIm
  *   toEmail?: string,
  *   apiBaseUrl?: string,
  *   batchApiToken?: string,
+ *   includeRetentionSummary?: boolean,
+ *   retentionSummary?: Record<string, any> | null,
  *   fetchImpl?: typeof fetch
  * }} [options]
  */
@@ -1026,21 +1139,36 @@ export async function sendDailyDigest(options = {}) {
       sent: false,
       skipped: true,
       skipReason: triageData.skipReason || 'triage_batch_skipped',
+      mode: triageData?.mode === 'instant' ? 'instant' : 'daily',
       subject: '',
       markedDigestCount: 0,
     };
   }
 
+  const mode = triageData?.mode === 'instant' ? 'instant' : 'daily';
   const founderItems = Array.isArray(triageData?.founderItems) ? triageData.founderItems : [];
   const agentAutoItems = Array.isArray(triageData?.agentAutoItems) ? triageData.agentAutoItems : [];
   const prItems = Array.isArray(triageData?.prItems) ? triageData.prItems : [];
 
+  if (mode === 'instant' && founderItems.length + agentAutoItems.length + prItems.length === 0) {
+    return {
+      sent: false,
+      skipped: true,
+      skipReason: 'instant_report_empty',
+      mode,
+      subject: '',
+      markedDigestCount: 0,
+    };
+  }
+
   const apiBaseUrl = String(options.apiBaseUrl ?? env.CBT_API_BASE_URL ?? '').trim();
   const batchApiToken = String(options.batchApiToken ?? env.CBT_BATCH_API_TOKEN ?? '').trim();
 
-  let retentionSummary = triageData?.retentionSummary || options.retentionSummary || null;
+  let retentionSummary =
+    mode === 'instant' ? null : triageData?.retentionSummary || options.retentionSummary || null;
   const shouldFetchRetention =
-    options.includeRetentionSummary === true || env.CBT_INCLUDE_RETENTION_SUMMARY === 'true';
+    mode !== 'instant' &&
+    (options.includeRetentionSummary === true || env.CBT_INCLUDE_RETENTION_SUMMARY === 'true');
   if (!retentionSummary && shouldFetchRetention && apiBaseUrl && batchApiToken) {
     try {
       const analyticsRes = await fetchWithTimeout(
@@ -1063,6 +1191,7 @@ export async function sendDailyDigest(options = {}) {
   }
 
   const rendered = renderDailyDigestEmail({
+    mode,
     dateKst: triageData?.dateKst || formatKstDate(),
     founderItems,
     agentAutoItems,
@@ -1092,6 +1221,7 @@ export async function sendDailyDigest(options = {}) {
       sent: false,
       dryRun: true,
       skipped: false,
+      mode,
       subject: rendered.subject,
       html: rendered.html,
       text: rendered.text,
@@ -1107,6 +1237,7 @@ export async function sendDailyDigest(options = {}) {
       dryRun: false,
       skipped: true,
       skipReason: 'missing_resend_api_key',
+      mode,
       subject: rendered.subject,
       recipients: recipients.map(maskEmail),
       markedDigestCount: 0,
@@ -1146,6 +1277,7 @@ export async function sendDailyDigest(options = {}) {
     sent: true,
     dryRun: false,
     skipped: false,
+    mode,
     subject: rendered.subject,
     recipients: recipients.map(maskEmail),
     markedDigestCount,
@@ -1185,13 +1317,15 @@ async function main() {
     dryRun: args.dryRun,
     includeRetentionSummary: true,
   });
+  const summaryTitle =
+    outcome.mode === 'instant' ? 'CBT Instant Report Alert' : 'CBT 08:00 KST Daily Digest';
 
   if (outcome.skipped) {
     process.stdout.write(
-      `::notice::CBT daily digest skipped cleanly (${outcome.skipReason}).\n`
+      `::notice::${summaryTitle} skipped cleanly (${outcome.skipReason}).\n`
     );
     appendStepSummary(
-      `## CBT 08:00 KST Daily Digest (Skipped)\n\n- **Reason:** \`${outcome.skipReason}\`\n`
+      `## ${summaryTitle} (Skipped)\n\n- **Reason:** \`${outcome.skipReason}\`\n`
     );
     return;
   }
@@ -1201,7 +1335,7 @@ async function main() {
       `[cbt-digest] DRY-RUN Subject: ${outcome.subject}\n[cbt-digest] Recipients: ${outcome.recipients.join(', ')}${outcome.outHtmlPath ? ` | HTML preview: ${outcome.outHtmlPath}` : ''}\n`
     );
     appendStepSummary(
-      `## CBT 08:00 KST Daily Digest (Dry Run)\n\n- **Subject:** ${outcome.subject}\n- **Recipients:** ${outcome.recipients.join(', ')}\n`
+      `## ${summaryTitle} (Dry Run)\n\n- **Subject:** ${outcome.subject}\n- **Recipients:** ${outcome.recipients.join(', ')}\n`
     );
     return;
   }
@@ -1210,7 +1344,7 @@ async function main() {
     `[cbt-digest] Sent "${outcome.subject}" to ${outcome.recipients.join(', ')} (digest_sent marked: ${outcome.markedDigestCount})\n`
   );
   appendStepSummary(
-    `## CBT 08:00 KST Daily Digest Sent\n\n- **Subject:** ${outcome.subject}\n- **Recipients:** ${outcome.recipients.join(', ')}\n- **Marked digest_sent:** ${outcome.markedDigestCount}\n`
+    `## ${summaryTitle} Sent\n\n- **Subject:** ${outcome.subject}\n- **Recipients:** ${outcome.recipients.join(', ')}\n- **Marked digest_sent:** ${outcome.markedDigestCount}\n`
   );
 }
 

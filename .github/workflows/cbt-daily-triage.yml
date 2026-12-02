@@ -26,6 +26,11 @@ on:
         required: false
         default: false
         type: boolean
+      report_id:
+        description: '단건 즉시 분석·발송할 CBT 제보 ID (비워두면 일일 배치 조회)'
+        required: false
+        default: ''
+        type: string
 
 permissions:
   contents: write
@@ -33,7 +38,7 @@ permissions:
   pull-requests: write
 
 concurrency:
-  group: cbt-daily-triage
+  group: cbt-daily-triage-${{ inputs.report_id != '' && format('report-{0}', inputs.report_id) || 'daily' }}
   cancel-in-progress: false
 
 jobs:
@@ -92,12 +97,19 @@ jobs:
           SINCE_ISO: ${{ inputs.since_iso || '' }}
           INCLUDE_ALL_PENDING: ${{ inputs.include_all_pending || false }}
           INCLUDE_SENT: ${{ inputs.include_sent || false }}
+          REPORT_ID: ${{ inputs.report_id || '' }}
         run: |
           ARGS=(--out /tmp/cbt-triage.json)
           if [ "$DRY_RUN" = "true" ]; then
             ARGS+=(--dry-run)
           fi
-          if [ -n "$SINCE_ISO" ]; then
+          if [ -n "$REPORT_ID" ]; then
+            if [[ ! "$REPORT_ID" =~ ^[0-9]+$ ]]; then
+              echo "::error::Invalid report_id input (must be a positive integer)"
+              exit 1
+            fi
+            ARGS+=(--report-id "$REPORT_ID")
+          elif [ -n "$SINCE_ISO" ]; then
             ARGS+=(--since "$SINCE_ISO")
           elif [ "$INCLUDE_ALL_PENDING" = "true" ]; then
             ARGS+=(--all-pending)

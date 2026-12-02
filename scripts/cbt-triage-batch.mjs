@@ -1539,7 +1539,42 @@ function normalizeHealthStats(rawStats, fallbackReportCount) {
 }
 
 /**
- * Execute the CBT batch triage pipeline.
+ * Normalize a single CBT report object from either `/batch` (camelCase) or
+ * `GET /api/admin/cbt-feedback/:id` (snake_case DB columns) into a uniform shape.
+ * @param {Record<string, any>} raw
+ */
+function normalizeSingleReportRecord(raw) {
+  if (!raw || typeof raw !== 'object') return {};
+  return {
+    ...raw,
+    id: raw.id,
+    userEmail: raw.userEmail ?? raw.user_email ?? null,
+    userDisplayName: raw.userDisplayName ?? raw.user_display_name ?? '익명 테스터',
+    category: raw.category ?? 'general',
+    severity: raw.severity ?? 'normal',
+    message: String(raw.message ?? ''),
+    route: raw.route ?? '',
+    viewport: raw.viewport ?? '',
+    deviceInfo: raw.deviceInfo ?? raw.device_info ?? '',
+    appVersion: raw.appVersion ?? raw.app_version ?? '',
+    diagnostics: raw.diagnostics || {},
+    screenshotSignedUrl: raw.screenshotSignedUrl ?? raw.screenshotUrl ?? null,
+    attachmentSignedUrls: raw.attachmentSignedUrls ?? raw.attachmentUrls ?? [],
+    approvalUrl: raw.approvalUrl ?? null,
+    createdAt: raw.createdAt ?? raw.created_at ?? null,
+    status: raw.status ?? 'new',
+    triageBucket: raw.triageBucket ?? raw.triage_bucket ?? null,
+    triageSummary: raw.triageSummary ?? raw.triage_summary ?? null,
+    triageRecommendation: raw.triageRecommendation ?? raw.triage_recommendation ?? null,
+    triagePlan: raw.triagePlan ?? raw.triage_plan ?? null,
+    githubIssueUrl: raw.githubIssueUrl ?? raw.github_issue_url ?? null,
+    githubPrUrl: raw.githubPrUrl ?? raw.github_pr_url ?? null,
+    digestSentAt: raw.digestSentAt ?? raw.digest_sent_at ?? null,
+  };
+}
+
+/**
+ * Execute the CBT batch (or single-report instant) triage pipeline.
  *
  * @param {{
  *   apiBaseUrl?: string,
@@ -1551,6 +1586,8 @@ function normalizeHealthStats(rawStats, fallbackReportCount) {
  *   enableAutoPr?: boolean,
  *   sinceIso?: string,
  *   includeAllPending?: boolean,
+ *   includeSent?: boolean,
+ *   reportId?: number | string,
  *   dryRun?: boolean,
  *   fixturePath?: string,
  *   outPath?: string,
@@ -1579,6 +1616,15 @@ export async function runTriageBatch(options = {}) {
       : String(env.ENABLE_AUTO_PR || '').toLowerCase() === 'true';
   const includeAllPending = Boolean(options.includeAllPending);
   const includeSent = Boolean(options.includeSent);
+  const parsedReportId =
+    options.reportId !== undefined && options.reportId !== null && String(options.reportId).trim() !== ''
+      ? Number(options.reportId)
+      : null;
+  if (parsedReportId !== null && (!Number.isInteger(parsedReportId) || parsedReportId <= 0)) {
+    throw new Error(`Invalid reportId: ${String(options.reportId)}`);
+  }
+  const reportId = parsedReportId;
+  const mode = reportId ? 'instant' : 'daily';
   const rawSinceIso = String(options.sinceIso || '').trim();
   const sinceIso = rawSinceIso || (includeAllPending ? '' : computeDefaultSinceIso(now));
   const outPath = options.outPath ? String(options.outPath) : '';
@@ -1588,64 +1634,124 @@ export async function runTriageBatch(options = {}) {
     ? `https://github.com/${githubRepository}`
     : 'https://github.com/RaymandooMoon/Ainventory';
 
+  const writeAndReturnSkipped = (skipReason) => {
+    const skippedResult = {
+      ok: true,
+      skipped: true,
+      skipReason,
+      mode,
+      reportId,
+      dryRun,
+      generatedAt: now.toISOString(),
+      dateKst,
+      sinceIso: sinceIso || computeDefaultSinceIso(now),
+      repoUrl,
+      healthStats: normalizeHealthStats(null, 0),
+      totals: { total: 0, founderRequired: 0, agentAuto: 0, prOpened: 0 },
+      founderItems: [],
+      agentAutoItems: [],
+      prItems: [],
+      processedReportIds: [],
+    };
+    if (outPath) {
+      fs.mkdirSync(path.dirname(path.resolve(outPath)), { recursive: true });
+      fs.writeFileSync(path.resolve(outPath), `${JSON.stringify(skippedResult, null, 2)}\n`, 'utf8');
+    }
+    return skippedResult;
+  };
+
   let batchPayload = null;
 
   if (fixturePath) {
     const raw = fs.readFileSync(path.resolve(fixturePath), 'utf8');
-    batchPayload = JSON.parse(raw);
+    const parsedFixture = JSON.parse(raw);
+    if (reportId && Array.isArray(parsedFixture?.reports)) {
+      batchPayload = {
+        ...parsedFixture,
+        reports: parsedFixture.reports.filter((item) => Number(item?.id) === reportId),
+      };
+    } else {
+      batchPayload = parsedFixture;
+    }
   } else {
     if (!batchApiToken || !apiBaseUrl) {
-      const skippedResult = {
-        ok: true,
-        skipped: true,
-        skipReason: 'missing_cbt_batch_config',
-        dryRun,
-        generatedAt: now.toISOString(),
-        dateKst,
-        sinceIso: sinceIso || computeDefaultSinceIso(now),
-        repoUrl,
-        healthStats: normalizeHealthStats(null, 0),
-        totals: { total: 0, founderRequired: 0, agentAuto: 0, prOpened: 0 },
-        founderItems: [],
-        agentAutoItems: [],
-        prItems: [],
-        processedReportIds: [],
-      };
-      if (outPath) {
-        fs.mkdirSync(path.dirname(path.resolve(outPath)), { recursive: true });
-        fs.writeFileSync(path.resolve(outPath), `${JSON.stringify(skippedResult, null, 2)}\n`, 'utf8');
-      }
-      return skippedResult;
+      return writeAndReturnSkipped('missing_cbt_batch_config');
     }
 
     const base = apiBaseUrl.replace(/\/+$/, '');
-    const queryParams = new URLSearchParams();
-    if (sinceIso) queryParams.set('since', sinceIso);
-    if (includeSent) queryParams.set('includeSent', 'true');
-    const queryStr = queryParams.toString();
-    const batchUrl = queryStr
-      ? `${base}/api/admin/cbt-feedback/batch?${queryStr}`
-      : `${base}/api/admin/cbt-feedback/batch`;
-    const res = await fetchWithTimeout(
-      fetchImpl,
-      batchUrl,
-      {
-        method: 'GET',
-        headers: {
-          Authorization: `Bearer ${batchApiToken}`,
-          Accept: 'application/json',
-        },
-      },
-      DEFAULT_TIMEOUT_MS
-    );
+    const authHeaders = {
+      Authorization: `Bearer ${batchApiToken}`,
+      Accept: 'application/json',
+    };
 
-    if (!res.ok) {
-      throw new Error(`CBT batch fetch failed with HTTP ${res.status}`);
+    if (reportId) {
+      const singleUrl = `${base}/api/admin/cbt-feedback/${encodeURIComponent(String(reportId))}`;
+      const singleRes = await fetchWithTimeout(
+        fetchImpl,
+        singleUrl,
+        { method: 'GET', headers: authHeaders },
+        DEFAULT_TIMEOUT_MS
+      );
+      if (!singleRes.ok) {
+        throw new Error(`CBT single report fetch failed for #${reportId} with HTTP ${singleRes.status}`);
+      }
+      const singleJson = await singleRes.json();
+      const singleReport = normalizeSingleReportRecord(singleJson?.report || singleJson);
+      if (!singleReport?.id) {
+        throw new Error(`CBT single report payload missing id for #${reportId}`);
+      }
+      if (!includeSent && singleReport.digestSentAt) {
+        return writeAndReturnSkipped('report_already_digested');
+      }
+
+      let fetchedHealth = null;
+      try {
+        const healthRes = await fetchWithTimeout(
+          fetchImpl,
+          `${base}/api/admin/cbt-feedback/daily-health`,
+          { method: 'GET', headers: authHeaders },
+          DEFAULT_TIMEOUT_MS
+        );
+        if (healthRes.ok) {
+          const healthJson = await healthRes.json();
+          fetchedHealth = healthJson?.healthStats || healthJson || null;
+        }
+      } catch {
+        // Non-fatal: instant alert still proceeds without 24h health stats
+      }
+
+      batchPayload = {
+        reports: [singleReport],
+        sinceIso: singleReport.createdAt || sinceIso,
+        healthStats: fetchedHealth,
+      };
+    } else {
+      const queryParams = new URLSearchParams();
+      if (sinceIso) queryParams.set('since', sinceIso);
+      if (includeSent) queryParams.set('includeSent', 'true');
+      const queryStr = queryParams.toString();
+      const batchUrl = queryStr
+        ? `${base}/api/admin/cbt-feedback/batch?${queryStr}`
+        : `${base}/api/admin/cbt-feedback/batch`;
+      const res = await fetchWithTimeout(
+        fetchImpl,
+        batchUrl,
+        {
+          method: 'GET',
+          headers: authHeaders,
+        },
+        DEFAULT_TIMEOUT_MS
+      );
+
+      if (!res.ok) {
+        throw new Error(`CBT batch fetch failed with HTTP ${res.status}`);
+      }
+      batchPayload = await res.json();
     }
-    batchPayload = await res.json();
   }
 
-  const reports = Array.isArray(batchPayload?.reports) ? batchPayload.reports : [];
+  const rawReports = Array.isArray(batchPayload?.reports) ? batchPayload.reports : [];
+  const reports = rawReports.map(normalizeSingleReportRecord);
   const resolvedSinceIso = String(batchPayload?.sinceIso || sinceIso);
   const healthStats = normalizeHealthStats(batchPayload?.healthStats, reports.length);
 
@@ -1773,6 +1879,8 @@ export async function runTriageBatch(options = {}) {
     ok: true,
     skipped: false,
     skipReason: null,
+    mode,
+    reportId,
     dryRun,
     generatedAt: now.toISOString(),
     dateKst,
@@ -1808,6 +1916,7 @@ export function parseCliArgs(argv) {
     dryRun: false,
     includeAllPending: false,
     includeSent: false,
+    reportId: null,
     fixturePath: '',
     outPath: DEFAULT_OUT_PATH,
     sinceIso: '',
@@ -1820,6 +1929,13 @@ export function parseCliArgs(argv) {
       parsed.includeAllPending = true;
     } else if (arg === '--include-sent') {
       parsed.includeSent = true;
+    } else if (arg === '--report-id' && argv[i + 1]) {
+      const candidate = Number(argv[i + 1]);
+      if (!Number.isInteger(candidate) || candidate <= 0) {
+        throw new Error(`Invalid --report-id value: ${argv[i + 1]}`);
+      }
+      parsed.reportId = candidate;
+      i += 1;
     } else if (arg === '--fixture' && argv[i + 1]) {
       parsed.fixturePath = argv[i + 1];
       i += 1;
@@ -1840,20 +1956,25 @@ async function main() {
     dryRun: args.dryRun,
     includeAllPending: args.includeAllPending,
     includeSent: args.includeSent,
+    reportId: args.reportId ?? undefined,
     fixturePath: args.fixturePath || undefined,
     outPath: args.outPath,
     sinceIso: args.sinceIso || undefined,
   });
 
   if (result.skipped) {
+    const detail =
+      result.skipReason === 'report_already_digested'
+        ? `Report #${result.reportId} was already delivered in an earlier briefing.`
+        : 'Configure CBT_BATCH_API_TOKEN in GitHub Actions Secrets to activate live daily triage.';
     process.stdout.write(
-      `::notice::CBT triage batch skipped cleanly (${result.skipReason}). Configure CBT_BATCH_API_TOKEN in GitHub Actions Secrets to activate live daily triage.\n`
+      `::notice::CBT triage batch skipped cleanly (${result.skipReason}). ${detail}\n`
     );
     return;
   }
 
   process.stdout.write(
-    `[cbt-triage] ${result.dryRun ? 'DRY-RUN ' : ''}Completed (${result.dateKst} KST): total=${result.totals.total}, founder=${result.totals.founderRequired}, agent=${result.totals.agentAuto} (pr=${result.totals.prOpened}) -> ${args.outPath}\n`
+    `[cbt-triage] ${result.dryRun ? 'DRY-RUN ' : ''}Completed (${result.mode}${result.reportId ? ` #${result.reportId}` : ''}, ${result.dateKst} KST): total=${result.totals.total}, founder=${result.totals.founderRequired}, agent=${result.totals.agentAuto} (pr=${result.totals.prOpened}) -> ${args.outPath}\n`
   );
 }
 
