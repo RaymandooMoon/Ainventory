@@ -649,6 +649,47 @@ export function buildScrubbedVerificationEnv(sourceEnv = process.env) {
 }
 
 /**
+ * Extract the exact failing blocks from verbose verification output (especially 500+ test
+ * Node TAP streams where `out.slice(-3000)` only shows trailing passing suites).
+ * @param {string} rawOutput
+ * @param {string} scriptName
+ * @returns {string}
+ */
+export function extractFocusedVerificationError(rawOutput, scriptName = '') {
+  const text = String(rawOutput || '').trim();
+  if (!text) return '';
+  if (scriptName === 'test:unit' || /\bnot ok \d+\s+-/.test(text)) {
+    const lines = text.split('\n');
+    const blocks = [];
+    for (let i = 0; i < lines.length; i += 1) {
+      if (/^\s*not ok \d+\s+-/.test(lines[i])) {
+        const block = [];
+        if (i > 0 && /^\s*# Subtest:/.test(lines[i - 1])) {
+          block.push(lines[i - 1]);
+        }
+        block.push(lines[i]);
+        let j = i + 1;
+        while (j < lines.length && block.length < 32) {
+          const line = lines[j];
+          block.push(line);
+          if (/^\s*\.\.\.\s*$/.test(line)) {
+            break;
+          }
+          j += 1;
+        }
+        blocks.push(block.join('\n'));
+        i = j;
+        if (blocks.join('\n\n').length >= 3200) break;
+      }
+    }
+    if (blocks.length > 0) {
+      return blocks.join('\n\n').slice(0, 3500);
+    }
+  }
+  return text.slice(-3000);
+}
+
+/**
  * Run strict verification gate: lint + typecheck + test:unit + build + verify:secrets.
  */
 function defaultRunVerificationGate(repoRoot = REPO_ROOT) {
@@ -663,13 +704,16 @@ function defaultRunVerificationGate(repoRoot = REPO_ROOT) {
         stdio: 'pipe',
         encoding: 'utf8',
         timeout: 240000,
+        maxBuffer: 16 * 1024 * 1024,
       });
     } catch (err) {
       const out = `${err?.stdout || ''}\n${err?.stderr || ''}`.trim();
       return {
         ok: false,
         failedStep: scriptName,
-        errorOutput: out.slice(-3000) || String(err?.message || 'verification failed'),
+        errorOutput:
+          extractFocusedVerificationError(out, scriptName) ||
+          String(err?.message || 'verification failed'),
       };
     }
   }

@@ -30,6 +30,7 @@ import {
   buildScrubbedVerificationEnv,
   buildSmartFileContext,
   detectDeployTargets,
+  extractFocusedVerificationError,
   isSafeEditableRepoFile,
   renderDevOutcomeEmail,
   runApprovedDevPipeline,
@@ -292,6 +293,19 @@ describe('Antigravity autonomous dev runner safety guardrails and self-healing l
     assert.equal(windowedCtx.windowed, true);
     assert.match(windowedCtx.content, /verbatim lines/);
     assert.match(windowedCtx.content, /handleAvatarFaceReset/);
+
+    const verboseTap = [
+      'TAP version 13',
+      '    # Subtest: avatar re-registration resets stale character state',
+      '    not ok 42 - avatar re-registration resets stale character state',
+      '      ---',
+      '      error: Expected true to equal false',
+      '      ...',
+      ...Array.from({ length: 180 }, (_, idx) => `ok ${idx + 50} - unrelated passing test ${idx}\n  ---\n  duration_ms: 1.0\n  ...`),
+    ].join('\n');
+    const focused = extractFocusedVerificationError(verboseTap, 'test:unit');
+    assert.match(focused, /not ok 42 - avatar re-registration/);
+    assert.match(focused, /Expected true to equal false/);
   });
 
   test('applies exact edits transactionally and self-heals on second verification attempt in dry-run', async () => {
