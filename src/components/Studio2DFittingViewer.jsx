@@ -4093,7 +4093,10 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
       {/* Upper-Left Vertical Icon Stack: Original -> Map Spot Adjuster -> Fix -> Top Tuck Style */}
       {(showOriginalImageLink ||
         (placeBackdrop?.active && typeof onTogglePlaceMapAdjuster === 'function') ||
-        (topTuckEligible && !postLoginRevealActive)) && (
+        (topTuckEligible &&
+          !postLoginRevealActive &&
+          !hasStagedBarVisible &&
+          !hasPinnedBannerVisible)) && (
         <div
           className="studio-top-left-vton-utility-stack"
           data-top-left-vton-utility="true"
@@ -4186,7 +4189,10 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
             </button>
           )}
 
-          {topTuckEligible && !postLoginRevealActive && (() => {
+          {topTuckEligible &&
+            !postLoginRevealActive &&
+            !hasStagedBarVisible &&
+            !hasPinnedBannerVisible && (() => {
             const activeTuckMeta = getTopTuckOptionMeta(effectiveTopTuckMode);
             const visibleChipText =
               effectiveTopTuckMode === 'auto'
