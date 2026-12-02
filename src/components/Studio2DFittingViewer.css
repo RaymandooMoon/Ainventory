@@ -9956,22 +9956,40 @@ html[data-vibrancy-fallback='solid']
 
 .studio-vton-style-options-btn {
   position: relative;
-  padding: 0;
+  width: auto;
+  min-width: 38px;
+  padding: 0 10px;
+  gap: 5px;
+  border-radius: 999px;
+  white-space: nowrap;
+  word-break: keep-all;
+}
+
+.studio-vton-style-options-btn.is-active {
+  background: #1d1d1f;
+  border-color: rgba(255, 255, 255, 0.36);
+  color: #f7f7f5;
+}
+
+.studio-2d-vton-viewer[data-stage-theme='light'] .studio-vton-style-options-btn.is-active {
+  background: #1d1d1f;
+  border-color: #1d1d1f;
+  color: #ffffff;
+}
+
+.studio-vton-style-options-label {
+  font-size: 0.72rem;
+  font-weight: 660;
+  letter-spacing: -0.015em;
+  line-height: 1;
 }
 
 .studio-vton-style-options-dot {
-  position: absolute;
-  top: 6px;
-  right: 6px;
-  width: 6px;
-  height: 6px;
+  width: 5px;
+  height: 5px;
   border-radius: 999px;
   background: currentColor;
-  box-shadow: 0 0 0 1.5px rgba(255, 255, 255, 0.85);
-}
-
-[data-stage-theme='dark'] .studio-vton-style-options-dot {
-  box-shadow: 0 0 0 1.5px rgba(24, 24, 27, 0.9);
+  flex-shrink: 0;
 }
 
 /* In-Stage Bottom-Left Styling Density & Style Note ("코디안") Icon-Only Buttons & Glass Popovers */
@@ -10468,6 +10486,12 @@ html[data-vibrancy-fallback='solid']
     min-width: 36px;
     height: 36px;
     min-height: 36px;
+  }
+
+  .studio-vton-original-link.studio-vton-style-options-btn {
+    width: auto;
+    min-width: 44px;
+    padding: 0 10px;
   }
 }
 

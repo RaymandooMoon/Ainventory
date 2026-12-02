@@ -409,10 +409,17 @@ export function createVtonRouter(options = {}) {
       ...(payload.waistScale !== undefined ? { waistScale: payload.waistScale } : {}),
       ...(payload.hipScale !== undefined ? { hipScale: payload.hipScale } : {}),
       ...rawClientProfile,
+      qcCorrectionHint: undefined,
       viewAngleDeg,
       ...(avatarConfigHash ? { avatarConfigHash } : {}),
       ...(rawAvatarSpec ? { avatarSpec: rawAvatarSpec } : {}),
     };
+
+    const sanitizedCorrectionHint =
+      typeof payload.correctionHint === 'string'
+        ? payload.correctionHint.replace(/[\r\n\t]+/g, ' ').trim().slice(0, 360)
+        : '';
+    const requestedSkipVisionQc = Boolean(payload.skipVisionQc ?? false);
 
     req.vtonSynthesisParams = {
       mode: modeResult.mode,
@@ -464,7 +471,8 @@ export function createVtonRouter(options = {}) {
         payload.secondary_anchor_angle_deg ??
         rawClientProfile.secondaryAnchorAngleDeg ??
         null,
-      skipVisionQc: Boolean(payload.skipVisionQc ?? false),
+      skipVisionQc: requestedSkipVisionQc,
+      skipCacheWrite: Boolean(sanitizedCorrectionHint || requestedSkipVisionQc),
       slots: payload.slots,
       equipped: payload.equipped,
       equippedSlots: payload.equippedSlots,
@@ -498,10 +506,7 @@ export function createVtonRouter(options = {}) {
           rawClientProfile.topTuckMode ??
           'auto'
       ),
-      correctionHint:
-        typeof payload.correctionHint === 'string'
-          ? payload.correctionHint.replace(/[\r\n\t]+/g, ' ').trim().slice(0, 360)
-          : '',
+      correctionHint: sanitizedCorrectionHint,
       authorizedClosets: req.vtonAuth.authorizedClosets,
       isSampleGuest: req.vtonAuth.isSampleGuest,
       isAuthenticated: req.vtonAuth.isAuthenticated,

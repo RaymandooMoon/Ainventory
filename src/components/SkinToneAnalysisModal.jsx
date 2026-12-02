@@ -1408,11 +1408,38 @@ function ProfileModalContent({
               <span className="profile-ai-row-title">
                 {tx(lang, 'AI 피팅 모델', 'AI Fitting Model')}
               </span>
-              <span className="profile-ai-status-chip">
-                {isFacePhotoActive
-                  ? tx(lang, '사진 등록됨', 'Photo Registered')
-                  : tx(lang, '사진 미등록 · 기본', 'No Photo · Default')}
-              </span>
+              <div className="profile-ai-head-actions">
+                <span className="profile-ai-status-chip">
+                  {isFacePhotoActive
+                    ? tx(lang, '사진 등록됨', 'Photo Registered')
+                    : tx(lang, '사진 미등록 · 기본', 'No Photo · Default')}
+                </span>
+                <button
+                  type="button"
+                  data-profile-change-photo-btn="true"
+                  className="profile-ai-photo-action-btn"
+                  onClick={() => {
+                    setErrorMsg('');
+                    setActiveTab('skin');
+                    handleOpenGallery();
+                    if (typeof window !== 'undefined') {
+                      window.requestAnimationFrame(() => {
+                        faceHeroSectionRef.current?.scrollIntoView?.({
+                          behavior: 'smooth',
+                          block: 'start',
+                        });
+                      });
+                    }
+                  }}
+                >
+                  <Camera size={12} strokeWidth={2.2} aria-hidden="true" />
+                  <span>
+                    {isFacePhotoActive
+                      ? tx(lang, '사진 변경', 'Change Photo')
+                      : tx(lang, '사진 등록', 'Add Photo')}
+                  </span>
+                </button>
+              </div>
             </div>
 
             <div

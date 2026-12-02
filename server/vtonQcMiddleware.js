@@ -76,18 +76,23 @@ function paethPredictor(a, b, c) {
   return c;
 }
 
+const ALLOWED_QC_IMAGE_DATA_URL_RE =
+  /^data:(image\/(?:png|jpeg|jpg|webp));base64,([A-Za-z0-9+/=\s]+)$/i;
+const MAX_QC_IMAGE_DATA_URL_CHARS = 14 * 1024 * 1024;
+
 /**
- * Parses a base64 `data:image/...;base64,...` URI into `{ mimeType, buffer }`.
+ * Parses a base64 raster `data:image/(png|jpeg|webp);base64,...` URI into `{ mimeType, buffer }`.
  */
 export function parseImageDataUrl(dataUrl) {
-  if (typeof dataUrl !== 'string') return null;
-  const match = dataUrl.match(/^data:(image\/[a-zA-Z0-9.+-]+);base64,([A-Za-z0-9+/=\s]+)$/);
+  if (typeof dataUrl !== 'string' || dataUrl.length > MAX_QC_IMAGE_DATA_URL_CHARS) return null;
+  const match = dataUrl.match(ALLOWED_QC_IMAGE_DATA_URL_RE);
   if (!match) return null;
   try {
     const buffer = Buffer.from(match[2].replace(/\s+/g, ''), 'base64');
     if (buffer.length < 16) return null;
+    const rawMime = match[1].toLowerCase();
     return {
-      mimeType: match[1].toLowerCase(),
+      mimeType: rawMime === 'image/jpg' ? 'image/jpeg' : rawMime,
       buffer,
     };
   } catch {
@@ -193,15 +198,16 @@ export function decodePngBufferToRgba(buffer) {
   else if (colorType === 6) channels = 4;
   else return null;
 
+  const rowBytes = width * channels;
+  const expectedBytes = (rowBytes + 1) * height;
+
   let inflated;
   try {
-    inflated = zlib.inflateSync(Buffer.concat(idatChunks));
+    inflated = zlib.inflateSync(Buffer.concat(idatChunks), { maxOutputLength: expectedBytes });
   } catch {
     return null;
   }
 
-  const rowBytes = width * channels;
-  const expectedBytes = (rowBytes + 1) * height;
   if (inflated.length < expectedBytes) return null;
 
   const raw = new Uint8Array(height * rowBytes);
@@ -715,6 +721,11 @@ export function validateSynthesizedVtonPayload(result) {
 export function buildQcCorrectionHint(reasons = []) {
   const tokens = Array.isArray(reasons) ? reasons.join(' ') : String(reasons || '');
   const cues = [];
+  if (tokens.includes('hallucinated_outerwear')) {
+    cues.push(
+      'CRITICAL NO-OUTERWEAR FIX: The previous attempt hallucinated an UNEQUIPPED jacket, blazer, coat, or cardigan over the shirt/top! NO outerwear is equipped — remove the invented jacket/blazer completely and render ONLY the equipped top with BOTH shoulders, full sleeves, and torso 100% uncovered.'
+    );
+  }
   if (tokens.includes('split_outerwear_color') || tokens.includes('outerwear_palette_drift')) {
     cues.push(
       'CRITICAL FIX: Render the equipped outer coat/jacket in ONE IDENTICAL unified color and fabric across BOTH left & right halves and ALL 6 angles — NEVER split left/right coat colors and NEVER swap outer coat for inner jacket on side/back views.'
@@ -831,6 +842,8 @@ const EXPECTED_FACING_BY_ANGLE = Object.freeze({
  *   verdict: Record<string, any> | null | undefined;
  *   canonicalAngle?: number;
  *   hasEquippedBag?: boolean;
+ *   hasEquippedOuter?: boolean;
+ *   hasEquippedTopMid?: boolean;
  *   anatomy?: { perAngleScreenSide?: Record<number, string>; bagCarryStyle?: string } | null;
  * }} params
  */
@@ -838,6 +851,8 @@ export function evaluateVisionQcVerdict({
   verdict,
   canonicalAngle = 0,
   hasEquippedBag = false,
+  hasEquippedOuter = true,
+  hasEquippedTopMid = false,
   anatomy = null,
 }) {
   const reasons = [];
@@ -918,6 +933,14 @@ export function evaluateVisionQcVerdict({
     if (verdict?.strapMatchesSpec === false) {
       reasons.push(`${canonicalAngle}:bag_strap_mismatch`);
     }
+  }
+
+  if (
+    !hasEquippedOuter &&
+    !hasEquippedTopMid &&
+    (verdict?.hallucinatedOuterwear === true || verdict?.defectCode === 'hallucinated_outerwear')
+  ) {
+    reasons.push(`${canonicalAngle}:hallucinated_outerwear`);
   }
 
   if (verdict?.outfitConsistent === false) {
@@ -1047,6 +1070,8 @@ function buildCombinedAbortSignal(timeoutMs, callerSignal = null) {
  * @param {string | null} [options.masterAnchorDataUrl]
  * @param {number} [options.viewAngleDeg]
  * @param {boolean} [options.hasEquippedBag]
+ * @param {boolean} [options.hasEquippedOuter]
+ * @param {boolean} [options.hasEquippedTopMid]
  * @param {string} [options.dominantHand]
  * @param {boolean | null} [options.bagHasStrap]
  * @param {string | null} [options.bagCarryStyle]
@@ -1061,6 +1086,8 @@ export async function runGeminiVisionAngleQc({
   masterAnchorDataUrl = null,
   viewAngleDeg = 0,
   hasEquippedBag = false,
+  hasEquippedOuter = true,
+  hasEquippedTopMid = false,
   dominantHand = 'right',
   bagHasStrap = null,
   bagCarryStyle = null,
@@ -1182,6 +1209,9 @@ export async function runGeminiVisionAngleQc({
           : '2. BAG CHECK: No bag equipped; set bagObservedImageSide="occluded_or_none", bagSideValid=true, armpitTuckDetected=false, strapMatchesSpec=true.',
         '3. OUTFIT & FULL-BODY CHECK: Verify full head-to-shoe framing (not cropped at waist/thigh) and consistent coat/outfit colors matching the reference (if provided). Set outfitConsistent=false if coat color changed dramatically or body is cropped.',
         '4. CLEAN CANVAS / NO TEXT CHECK: Set hasTextOrLabels=true if ANY text, Korean/English captions, garment spec labels, or #hex color codes are drawn anywhere in the image.',
+        !hasEquippedOuter && !hasEquippedTopMid
+          ? '5. NO-OUTERWEAR INVENTORY LOCK (REQUIRED): The user equipped ZERO outerwear (NO jacket, NO blazer, NO suit coat, NO coat, NO cardigan, NO vest). Set hallucinatedOuterwear=true and defectCode="hallucinated_outerwear" if the model is wearing ANY jacket, blazer, suit coat, coat, cardigan, or extra outer layer over their shirt/top!'
+          : '5. OUTERWEAR CHECK: Outerwear or mid-layer is equipped; set hallucinatedOuterwear=false.',
         'Return strict JSON only.',
       ].join('\n'),
     });
@@ -1218,10 +1248,15 @@ export async function runGeminiVisionAngleQc({
       strapMatchesSpec: { type: Type.BOOLEAN },
       outfitConsistent: { type: Type.BOOLEAN },
       hasTextOrLabels: { type: Type.BOOLEAN },
+      hallucinatedOuterwear: {
+        type: Type.BOOLEAN,
+        description:
+          'true ONLY when zero outerwear is equipped yet an unequipped jacket, blazer, suit coat, coat, or cardigan is worn over the top',
+      },
       defectCode: {
         type: Type.STRING,
         description:
-          'One of: none, front_face_in_rear_view, reversed_horizontal_facing, head_only_turn, wrong_orientation, wrong_bag_side, bag_armpit_tuck, bag_strap_mismatch, outfit_mismatch, cropped_body, text_overlay_in_image',
+          'One of: none, front_face_in_rear_view, reversed_horizontal_facing, head_only_turn, wrong_orientation, wrong_bag_side, bag_armpit_tuck, bag_strap_mismatch, hallucinated_outerwear, outfit_mismatch, cropped_body, text_overlay_in_image',
       },
     },
     required: [
@@ -1236,6 +1271,7 @@ export async function runGeminiVisionAngleQc({
       'strapMatchesSpec',
       'outfitConsistent',
       'hasTextOrLabels',
+      'hallucinatedOuterwear',
       'defectCode',
     ],
   };
@@ -1285,6 +1321,8 @@ export async function runGeminiVisionAngleQc({
         verdict,
         canonicalAngle,
         hasEquippedBag,
+        hasEquippedOuter,
+        hasEquippedTopMid,
         anatomy,
       });
       return {
@@ -1298,11 +1336,11 @@ export async function runGeminiVisionAngleQc({
       if (signal?.aborted) {
         return { ok: true, skipped: true, aborted: true, reasons: [] };
       }
+      if (anchor && i + 1 < attempts.length) {
+        // Retry once without the anchor image if multi-image payload timed out or rejected the anchor
+        continue;
+      }
       if (isAbortOrTimeoutError(err)) {
-        // Retry once without the anchor image if the multi-image payload timed out
-        if (i + 1 < attempts.length) {
-          continue;
-        }
         // Vision QC timed out even on the lightweight candidate-only pass: degrade gracefully
         // without emitting a noisy abort error or throwing away a pixel-verified image.
         return {
@@ -1488,20 +1526,36 @@ export function createVtonQcMiddleware({
 
         const report = validateSynthesizedVtonPayload(result);
 
+        const equippedList = Array.isArray(result.equippedSlots) ? result.equippedSlots : [];
         const hasEquippedBagForQc = Boolean(
-          result.hasEquippedBag ||
-            (Array.isArray(result.equippedSlots) &&
-              result.equippedSlots.includes('accessory'))
+          result.hasEquippedBag || equippedList.includes('accessory')
         );
+        const hasEquippedOuterForQc =
+          typeof result.hasEquippedOuter === 'boolean'
+            ? result.hasEquippedOuter
+            : equippedList.length === 0 ||
+              equippedList.includes('outer') ||
+              equippedList.includes('outer_mid');
+        const hasEquippedTopMidForQc =
+          typeof result.hasEquippedTopMid === 'boolean'
+            ? result.hasEquippedTopMid
+            : equippedList.includes('top_mid');
+        const needsNoOuterwearQc =
+          !hasEquippedOuterForQc &&
+          !hasEquippedTopMidForQc &&
+          (equippedList.includes('top') ||
+            equippedList.includes('onepiece') ||
+            equippedList.includes('dress'));
 
-        // Run Multimodal Vision Orientation & Bag-Side QC on all live non-0° angles AND on 0° Master Anchor
-        // whenever a bag is equipped (so 0° NEVER locks in a swapped-hand or armpit-tucked bag that would
-        // contradict every downstream 45°..315° angle!).
+        // Run Multimodal Vision Orientation, Bag-Side, and No-Outerwear QC on all live non-0° angles
+        // AND on 0° Master Anchor whenever a bag is equipped OR zero outerwear is equipped (so 0° NEVER
+        // locks in a swapped-hand bag or hallucinated jacket over a standalone shirt!).
         const shouldRunVisionQc =
           report.ok &&
           !baseParams.skipVisionQc &&
           !result.cached &&
-          (isSingleNonZeroAngle || (hasEquippedBagForQc && !baseParams.turnaroundSheet)) &&
+          (isSingleNonZeroAngle ||
+            ((hasEquippedBagForQc || needsNoOuterwearQc) && !baseParams.turnaroundSheet)) &&
           (typeof visionQcImpl === 'function' || Boolean(getServerGeminiApiKey()));
 
         if (shouldRunVisionQc) {
@@ -1512,6 +1566,8 @@ export function createVtonQcMiddleware({
             masterAnchorDataUrl: isSingleNonZeroAngle ? baseParams.masterAnchorDataUrl || null : null,
             viewAngleDeg: result.viewAngleDeg ?? baseParams.viewAngleDeg ?? 0,
             hasEquippedBag: hasEquippedBagForQc,
+            hasEquippedOuter: hasEquippedOuterForQc,
+            hasEquippedTopMid: hasEquippedTopMidForQc,
             dominantHand: result.handedness || baseParams.handedness || 'right',
             bagHasStrap: result.bagHasStrap ?? null,
             bagCarryStyle: result.bagCarryStyle ?? null,
@@ -1525,6 +1581,7 @@ export function createVtonQcMiddleware({
           }
           if (visionReport && visionReport.ok === false) {
             report.ok = false;
+            report.frontValid = false;
             report.reasons = [
               ...(Array.isArray(report.reasons) ? report.reasons : []),
               ...(Array.isArray(visionReport.reasons) ? visionReport.reasons : ['wrong_orientation']),
@@ -1660,9 +1717,15 @@ export function createVtonQcMiddleware({
       }
 
       let positiveOnlyImageUrl = bestFrontCutoutUrl;
+      const isHallucinatedOuterwearSingleFront =
+        !baseParams.turnaroundSheet &&
+        Number(baseParams.viewAngleDeg ?? 0) === 0 &&
+        Array.isArray(lastReport?.reasons) &&
+        lastReport.reasons.some((r) => String(r).includes('hallucinated_outerwear'));
 
-      // If even 0° inside all 3 sheets failed, request one dedicated 0° front single portrait rescue
-      if (!positiveOnlyImageUrl) {
+      // If even 0° inside all sheets failed, request one dedicated 0° front single portrait rescue.
+      // Skip the un-QC'd 4th call when 0° already failed strictly on hallucinated_outerwear.
+      if (!positiveOnlyImageUrl && !isHallucinatedOuterwearSingleFront) {
         try {
           const singleRescue = await synthesizeLook({
             ...baseParams,

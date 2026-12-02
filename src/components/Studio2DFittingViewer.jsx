@@ -1638,6 +1638,7 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
     resolvedTheme,
     rawLegacyMode,
     saggingFit: Boolean(saggingFit),
+    topTuckEligible,
     topTuckMode: effectiveTopTuckMode,
     forceRefresh,
     resolvedLang,
@@ -1665,6 +1666,7 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
       resolvedTheme,
       rawLegacyMode,
       saggingFit: Boolean(saggingFit),
+      topTuckEligible,
       topTuckMode: effectiveTopTuckMode,
       forceRefresh,
       resolvedLang,
@@ -2575,6 +2577,8 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
     [user, equippedCount, topTuckEligible, runApprovedStagedSynthesis, showToast]
   );
 
+  const resolvedAiImageUrlRef = useRef(null);
+
   const handleOpenStyleOptionsModal = useCallback(
     (e) => {
       e?.stopPropagation?.();
@@ -2590,7 +2594,7 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
       setLookMenuOpen(false);
       setDensityMenuOpen(false);
       setRationaleOpen(false);
-      setStyleModalContext('restyle');
+      setStyleModalContext(resolvedAiImageUrlRef.current ? 'restyle' : 'generate');
       setStyleOptionsModalOpen(true);
     },
     [user, equippedCount, showToast]
@@ -3017,6 +3021,10 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
     equippedCount > 0 && stageMode === 'ai-vton' && !isHoldingForFirstLookCountdown
       ? availableAiImageUrl
       : null;
+
+  useEffect(() => {
+    resolvedAiImageUrlRef.current = resolvedAiImageUrl;
+  }, [resolvedAiImageUrl]);
 
   const resolvedOriginalSheetUrl = useMemo(() => {
     void scenarioSnapEpoch;
@@ -4085,7 +4093,10 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
       {/* Upper-Left Vertical Icon Stack: Original -> Map Spot Adjuster -> Fix -> Top Tuck Style */}
       {(showOriginalImageLink ||
         (placeBackdrop?.active && typeof onTogglePlaceMapAdjuster === 'function') ||
-        (topTuckEligible && Boolean(resolvedAiImageUrl))) && (
+        (topTuckEligible &&
+          !postLoginRevealActive &&
+          !hasStagedBarVisible &&
+          !hasPinnedBannerVisible)) && (
         <div
           className="studio-top-left-vton-utility-stack"
           data-top-left-vton-utility="true"
@@ -4178,11 +4189,22 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
             </button>
           )}
 
-          {topTuckEligible && (showOriginalImageLink || Boolean(resolvedAiImageUrl)) && (() => {
+          {topTuckEligible &&
+            !postLoginRevealActive &&
+            !hasStagedBarVisible &&
+            !hasPinnedBannerVisible && (() => {
             const activeTuckMeta = getTopTuckOptionMeta(effectiveTopTuckMode);
+            const visibleChipText =
+              effectiveTopTuckMode === 'auto'
+                ? isEn
+                  ? 'Tuck'
+                  : '넣입·빼입'
+                : isEn
+                  ? activeTuckMeta.shortEn
+                  : activeTuckMeta.shortKo;
             const tuckLabel = isEn
-              ? `Top styling (Current: ${activeTuckMeta.labelEn})`
-              : `상의 연출 설정 (현재: ${activeTuckMeta.labelKo})`;
+              ? `${visibleChipText} · Top hem styling (Current: ${activeTuckMeta.labelEn})`
+              : `${visibleChipText} · 상의 연출 설정 (현재: ${activeTuckMeta.labelKo})`;
             return (
               <button
                 type="button"
@@ -4198,7 +4220,8 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
                 disabled={aiLoading || isRepairingAngle}
                 onClick={handleOpenStyleOptionsModal}
               >
-                <Shirt size={15} strokeWidth={2.05} aria-hidden="true" />
+                <Shirt size={14} strokeWidth={2.05} aria-hidden="true" />
+                <span className="studio-vton-style-options-label">{visibleChipText}</span>
                 {effectiveTopTuckMode !== 'auto' && (
                   <span className="studio-vton-style-options-dot" aria-hidden="true" />
                 )}
@@ -4311,6 +4334,35 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
               <Sparkles size={12} />
               <span>{isEn ? 'Generate AI Try-On' : '이 코디 AI 피팅 생성'}</span>
             </button>
+            {topTuckEligible && (() => {
+              const stagedTuckMeta = getTopTuckOptionMeta(effectiveTopTuckMode);
+              const stagedTuckLabel =
+                effectiveTopTuckMode === 'auto'
+                  ? isEn
+                    ? 'Tuck'
+                    : '넣입·빼입'
+                  : isEn
+                    ? stagedTuckMeta.shortEn
+                    : stagedTuckMeta.shortKo;
+              return (
+                <button
+                  type="button"
+                  data-vton-staged-tuck-btn="true"
+                  aria-haspopup="dialog"
+                  aria-expanded={styleOptionsModalOpen}
+                  aria-label={
+                    isEn
+                      ? `${stagedTuckLabel} · Choose top hem styling`
+                      : `${stagedTuckLabel} · 상의 연출 선택`
+                  }
+                  className={`studio-vton-autogen-btn ${effectiveTopTuckMode !== 'auto' ? 'is-active' : ''}`}
+                  onClick={handleOpenStyleOptionsModal}
+                >
+                  <Shirt size={11} aria-hidden="true" />
+                  <span>{stagedTuckLabel}</span>
+                </button>
+              );
+            })()}
             <button
               type="button"
               data-vton-autogen-toggle="true"

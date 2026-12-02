@@ -70,6 +70,12 @@ import {
   inferGarmentCareProfile,
   sanitizeGarmentCareProfile,
 } from '../utils/garmentCareEngine.ts';
+import {
+  buildGarmentFitSummaryTokens,
+  sanitizeAnalysisErrorMessage,
+  syncGarmentNameWithWaistType,
+} from '../utils/garmentFitSummary.ts';
+import GarmentSizePicker from './garment/GarmentSizePicker.tsx';
 
 const ACCESSORY_SUBTYPE_OPTIONS = [
   { key: 'bag', ko: '크로스·숄더백', en: 'Crossbody / Shoulder' },
@@ -96,8 +102,6 @@ const JEWELRY_SUBTYPE_OPTIONS = [
   { key: 'ring', ko: '반지 · 링', en: 'Ring' },
   { key: 'brooch', ko: '브로치 · 코사지', en: 'Brooch' },
 ];
-
-const QUICK_SIZES = ['XS', 'S', 'M', 'L', 'XL', 'FREE'];
 
 function AddGarmentForm({
   activeCloset,
@@ -601,12 +605,25 @@ function AddGarmentForm({
         }
         if (!dirty.has('careTip') && a.care_tip) setCareTip(a.care_tip);
         if (!dirty.has('careProfile') && a.care_profile && typeof a.care_profile === 'object') {
+          const inferredCareFallback = inferGarmentCareProfile({
+            name: lang === 'en' ? a.name_en || a.name_ko : a.name_ko || a.name_en,
+            category: a.category,
+            subcategory: a.subcategory,
+            fabric: a.material,
+            material_composition: a.material_composition,
+            color_name: a.color_name,
+            color_hex: a.color_hex,
+            care_tip: a.care_tip,
+          });
           setCareProfileOverride(
-            sanitizeGarmentCareProfile({
-              ...a.care_profile,
-              source: careLabelPreview ? 'care_label_scan' : a.care_profile.source || 'inferred',
-              ...(careLabelPreview ? { careLabelImageUrl: careLabelPreview } : {}),
-            })
+            sanitizeGarmentCareProfile(
+              {
+                ...a.care_profile,
+                source: careLabelPreview ? 'care_label_scan' : a.care_profile.source || 'inferred',
+                ...(careLabelPreview ? { careLabelImageUrl: careLabelPreview } : {}),
+              },
+              inferredCareFallback
+            )
           );
         }
 
@@ -646,12 +663,11 @@ function AddGarmentForm({
         if (!mountedRef.current || cutoutRunIdRef.current !== runId) return;
         setAnalysisStatus('fallback');
         setAnalysisNote(
-          localizeApiMessage(err?.message, lang) ||
-            tx(
-              lang,
-              'AI 분석에 실패해 수동 입력 모드로 전환했습니다.',
-              'AI analysis unavailable; please review fields manually.'
-            )
+          sanitizeAnalysisErrorMessage(
+            err?.message,
+            localizeApiMessage(err?.message, lang),
+            lang
+          )
         );
       }
     })();
@@ -707,8 +723,15 @@ function AddGarmentForm({
         if (side === 'front') setCutoutStatusFront(frontCutout ? 'ready_local' : 'needs_studio');
         else setCutoutStatusBack(backCutout ? 'ready_local' : 'needs_studio');
         showToast?.(
-          localizeApiMessage(err?.message, lang) ||
-            tx(lang, 'AI 스튜디오 보정에 실패했습니다.', 'AI Studio cutout failed.')
+          sanitizeAnalysisErrorMessage(
+            err?.message,
+            localizeApiMessage(err?.message, lang),
+            lang,
+            {
+              ko: 'AI 스튜디오 보정을 완료하지 못했어요. 잠시 후 다시 시도해 주세요.',
+              en: 'Could not finish AI Studio cutout. Please try again shortly.',
+            }
+          )
         );
       }
     } finally {
@@ -832,6 +855,9 @@ function AddGarmentForm({
 
   const updateDetailField = (key, value) => {
     markDirty('garmentDetails');
+    if (analysisStatus === 'fallback') {
+      setAnalysisNote('');
+    }
     setGarmentDetails((prev) => {
       const next = { ...prev, [key]: value };
       if (key === 'waist_type') {
@@ -840,6 +866,9 @@ function AddGarmentForm({
       }
       return next;
     });
+    if (key === 'waist_type' && !dirtyFieldsRef.current.has('name')) {
+      setName((prevName) => syncGarmentNameWithWaistType(prevName, value, lang));
+    }
   };
 
   const handleSubmit = async (e) => {
@@ -1903,14 +1932,16 @@ function AddGarmentForm({
                     <div className="hig-grid-2" style={{ marginTop: 8 }}>
                       <button
                         type="button"
+                        aria-pressed={garmentDetails.belt_compatible === false}
                         className={`hig-filter-pill ${garmentDetails.belt_compatible === false ? 'active' : ''}`}
                         onClick={() => updateDetailField('belt_compatible', false)}
                       >
-                        {tx(lang, '벨트 불가 (밴딩/루프 없음)', 'No Belt')}
+                        {tx(lang, '벨트 불가', 'No Belt')}
                       </button>
                       <button
                         type="button"
-                        className={`hig-filter-pill ${garmentDetails.belt_compatible !== false ? 'active' : ''}`}
+                        aria-pressed={garmentDetails.belt_compatible === true}
+                        className={`hig-filter-pill ${garmentDetails.belt_compatible === true ? 'active' : ''}`}
                         onClick={() => updateDetailField('belt_compatible', true)}
                       >
                         {tx(lang, '벨트 착용 가능', 'Belt Compatible')}
@@ -1925,6 +1956,7 @@ function AddGarmentForm({
                         <button
                           key={opt.key}
                           type="button"
+                          aria-pressed={garmentDetails.rise === opt.key}
                           className={`hig-filter-pill ${garmentDetails.rise === opt.key ? 'active' : ''}`}
                           onClick={() => updateDetailField('rise', opt.key)}
                         >
@@ -1941,6 +1973,7 @@ function AddGarmentForm({
                         <button
                           key={opt.key}
                           type="button"
+                          aria-pressed={garmentDetails.length_profile === opt.key}
                           className={`hig-filter-pill ${garmentDetails.length_profile === opt.key ? 'active' : ''}`}
                           onClick={() => updateDetailField('length_profile', opt.key)}
                         >
@@ -1961,6 +1994,7 @@ function AddGarmentForm({
                         <button
                           key={opt.key}
                           type="button"
+                          aria-pressed={garmentDetails.neckline === opt.key}
                           className={`hig-filter-pill ${garmentDetails.neckline === opt.key ? 'active' : ''}`}
                           onClick={() => updateDetailField('neckline', opt.key)}
                         >
@@ -1976,6 +2010,7 @@ function AddGarmentForm({
                         <button
                           key={opt.key}
                           type="button"
+                          aria-pressed={garmentDetails.sleeve_length === opt.key}
                           className={`hig-filter-pill ${garmentDetails.sleeve_length === opt.key ? 'active' : ''}`}
                           onClick={() => updateDetailField('sleeve_length', opt.key)}
                         >
@@ -1996,6 +2031,7 @@ function AddGarmentForm({
                         <button
                           key={opt.key}
                           type="button"
+                          aria-pressed={garmentDetails.coat_length === opt.key}
                           className={`hig-filter-pill ${garmentDetails.coat_length === opt.key ? 'active' : ''}`}
                           onClick={() => updateDetailField('coat_length', opt.key)}
                         >
@@ -2011,6 +2047,7 @@ function AddGarmentForm({
                         <button
                           key={opt.key}
                           type="button"
+                          aria-pressed={garmentDetails.closure_type === opt.key}
                           className={`hig-filter-pill ${garmentDetails.closure_type === opt.key ? 'active' : ''}`}
                           onClick={() => updateDetailField('closure_type', opt.key)}
                         >
@@ -2019,6 +2056,7 @@ function AddGarmentForm({
                       ))}
                       <button
                         type="button"
+                        aria-pressed={waterResistant}
                         className={`hig-filter-pill ${waterResistant ? 'active' : ''}`}
                         onClick={() => {
                           markDirty('waterResistant');
@@ -2040,6 +2078,7 @@ function AddGarmentForm({
                       <button
                         key={opt.key}
                         type="button"
+                        aria-pressed={garmentDetails.heel_height === opt.key}
                         className={`hig-filter-pill ${garmentDetails.heel_height === opt.key ? 'active' : ''}`}
                         onClick={() => updateDetailField('heel_height', opt.key)}
                       >
@@ -2049,6 +2088,39 @@ function AddGarmentForm({
                   </div>
                 </div>
               )}
+
+              {/* Live Reactive Wearing / Fit Summary Strip */}
+              {(() => {
+                const summaryTokens = buildGarmentFitSummaryTokens({
+                  category,
+                  garmentDetails,
+                  waterResistant,
+                  lang,
+                });
+                return (
+                  <div
+                    className={summaryTokens.length > 0 ? 'hig-fit-summary-strip' : 'sr-only-input'}
+                    data-garment-fit-summary="true"
+                    role="status"
+                    aria-live="polite"
+                  >
+                    {summaryTokens.length > 0 && (
+                      <>
+                        <span className="hig-fit-summary-label">
+                          {tx(lang, '현재 적용된 착용 설정', 'Active Fit Settings')}
+                        </span>
+                        <div className="hig-fit-summary-tokens">
+                          {summaryTokens.map((token) => (
+                            <span key={token} className="hig-fit-summary-chip">
+                              {token}
+                            </span>
+                          ))}
+                        </div>
+                      </>
+                    )}
+                  </div>
+                );
+              })()}
 
               {/* Seasons & Thickness */}
               <div className="hig-field-group">
@@ -2262,39 +2334,43 @@ function AddGarmentForm({
                 </div>
               </div>
 
-              <div className="hig-field-grid-2">
-                <div className="hig-field-group">
-                  <label htmlFor="add-garment-store-input" className="hig-field-label">
-                    {tx(lang, '구매처 (선택)', 'Store / Platform')}
-                  </label>
-                  <input
-                    id="add-garment-store-input"
-                    type="text"
-                    className="hig-native-input"
-                    placeholder={tx(lang, '예: 29CM, 성수 매장', 'e.g. SSENSE, Flagship')}
-                    value={purchaseStore}
-                    onChange={(e) => setPurchaseStore(e.target.value)}
-                    maxLength={80}
-                  />
-                </div>
+              <div className="hig-field-group">
+                <label htmlFor="add-garment-store-input" className="hig-field-label">
+                  {tx(lang, '구매처 (선택)', 'Store / Platform')}
+                </label>
+                <input
+                  id="add-garment-store-input"
+                  type="text"
+                  className="hig-native-input"
+                  placeholder={tx(lang, '예: 29CM, 성수 매장', 'e.g. SSENSE, Flagship')}
+                  value={purchaseStore}
+                  onChange={(e) => setPurchaseStore(e.target.value)}
+                  maxLength={80}
+                />
+              </div>
 
-                <div className="hig-field-group">
-                  <label htmlFor="add-garment-size-input" className="hig-field-label">
-                    {tx(lang, '사이즈 태그', 'Size Tag')}
-                  </label>
-                  <input
-                    id="add-garment-size-input"
-                    type="text"
-                    className="hig-native-input tabular-nums"
-                    placeholder="M / 30 / 100"
-                    value={size}
-                    onChange={(e) => {
-                      markDirty('size');
-                      setSize(e.target.value);
-                    }}
-                    maxLength={32}
-                  />
-                </div>
+              <div className="hig-field-group">
+                <GarmentSizePicker
+                  category={category}
+                  value={size}
+                  lang={lang}
+                  onChange={(nextSize, meta) => {
+                    markDirty('size');
+                    setSize(nextSize);
+                    if (meta?.sizeSystem) {
+                      setGarmentDetails((prev) => {
+                        const { waist_inch: _prevWaist, ...rest } = prev || {};
+                        return {
+                          ...rest,
+                          size_system: meta.sizeSystem,
+                          ...(meta.sizeSystem === 'inch' && typeof meta.waistInch === 'number'
+                            ? { waist_inch: meta.waistInch }
+                            : {}),
+                        };
+                      });
+                    }
+                  }}
+                />
               </div>
 
               {isWishlistTarget && (
@@ -2360,22 +2436,6 @@ function AddGarmentForm({
                   </div>
                 </div>
               )}
-
-              <div className="hig-quick-size-chips">
-                {QUICK_SIZES.map((sz) => (
-                  <button
-                    key={sz}
-                    type="button"
-                    className={`hig-mini-chip ${size === sz ? 'active' : ''}`}
-                    onClick={() => {
-                      markDirty('size');
-                      setSize(sz);
-                    }}
-                  >
-                    {sz}
-                  </button>
-                ))}
-              </div>
 
               <div className="hig-field-group">
                 <label htmlFor="add-garment-comp-input" className="hig-field-label">
