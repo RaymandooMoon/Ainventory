@@ -1679,7 +1679,9 @@ async function proxyApiRequest(request, env, fetchImpl) {
   const upstreamOrigin = resolveUpstreamOrigin(env);
   const targetUrl = `${upstreamOrigin}${incomingUrl.pathname}${incomingUrl.search}`;
 
-  const forwardHeaders = buildForwardedProxyHeaders(request, incomingUrl, [
+  const isOpsOrAdminRoute =
+    incomingUrl.pathname.startsWith('/api/admin/') || incomingUrl.pathname.startsWith('/api/ops/');
+  const allowedProxyHeaders = [
     'accept',
     'accept-language',
     'authorization',
@@ -1689,7 +1691,9 @@ async function proxyApiRequest(request, env, fetchImpl) {
     'user-agent',
     'x-demo-mode',
     'x-profile-key',
-  ]);
+    ...(isOpsOrAdminRoute ? ['x-cbt-batch-token', 'x-ops-token'] : []),
+  ];
+  const forwardHeaders = buildForwardedProxyHeaders(request, incomingUrl, allowedProxyHeaders);
 
   const init = {
     method: request.method,

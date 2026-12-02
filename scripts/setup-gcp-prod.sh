@@ -378,6 +378,7 @@ SECRET_NAMES=(
   "AINVENTORY_RESEND_API_KEY"
   "AINVENTORY_SITE_DEMO_PASSWORD"
   "AINVENTORY_ADMIN_INITIAL_PASSWORD"
+  "AINVENTORY_CBT_BATCH_API_TOKEN"
 )
 for secret_name in "${SECRET_NAMES[@]}"; do
   if [[ "${DRY_RUN}" == "true" ]]; then
@@ -395,6 +396,11 @@ for secret_name in "${SECRET_NAMES[@]}"; do
       log_info "Secret '${secret_name}' already exists (reusing)."
     fi
   fi
+  run_cmd gcloud secrets add-iam-policy-binding "${secret_name}" \
+    --project="${PROJECT_ID}" \
+    --member="serviceAccount:${DEPLOY_SA_EMAIL}" \
+    --role="roles/secretmanager.viewer" \
+    --quiet
 done
 
 log_step "8/8 Binding existing GitHub OIDC Workload Identity Pool to Cloud Run Deploy SA"

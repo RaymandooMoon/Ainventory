@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import type { CSSProperties } from 'react';
 import {
   AlertTriangle,
+  Download,
   ExternalLink,
   Image as ImageIcon,
   Inbox,
@@ -10,8 +10,20 @@ import {
   X,
 } from 'lucide-react';
 import { apiFetch, getConfiguredApiBaseUrl, getStoredToken } from '../../utils/api.ts';
+import {
+  buildCbtFeedbackCsv,
+  buildCbtFeedbackExportFilename,
+  buildCbtFeedbackJson,
+  downloadCbtFeedbackFile,
+  formatCbtDateCompact,
+  getFeedbackExtraAttachmentCount,
+  matchesCbtFeedbackFilter,
+  type CbtFeedbackExportReport,
+  type CbtFeedbackFilterId,
+} from '../../utils/cbtFeedbackExport.ts';
 import { tx } from '../../utils/i18n.ts';
 import { triggerHaptic } from '../../utils/nativeBridge.ts';
+import { CBT_FEEDBACK_STYLES as STYLES } from './adminCbtFeedbackStyles.ts';
 
 export type CbtFeedbackStatus =
   | 'new'
@@ -21,34 +33,11 @@ export type CbtFeedbackStatus =
   | 'resolved'
   | 'dismissed';
 
-export interface CbtFeedbackReport {
-  readonly id: number;
-  readonly user_id?: string | null;
-  readonly user_email?: string | null;
-  readonly user_display_name?: string | null;
-  readonly category: string;
-  readonly severity?: string | null;
-  readonly message: string;
-  readonly screenshot_key?: string | null;
-  readonly screenshotKey?: string | null;
-  readonly hasScreenshot?: boolean;
+export interface CbtFeedbackReport extends CbtFeedbackExportReport {
   readonly screenshotUrl?: string | null;
   readonly attachmentCount?: number;
   readonly attachmentKeys?: readonly string[];
   readonly attachment_keys?: readonly string[];
-  readonly route?: string | null;
-  readonly viewport?: string | null;
-  readonly device_info?: string | null;
-  readonly app_version?: string | null;
-  readonly status: string;
-  readonly triage_bucket?: string | null;
-  readonly triage_summary?: string | null;
-  readonly triage_recommendation?: string | null;
-  readonly github_issue_url?: string | null;
-  readonly github_pr_url?: string | null;
-  readonly notified_immediately?: boolean;
-  readonly created_at?: string | null;
-  readonly updated_at?: string | null;
 }
 
 interface CbtFeedbackListResponse {
@@ -69,71 +58,12 @@ export interface AdminCbtFeedbackPanelProps {
   readonly onCountChange?: (total: number) => void;
 }
 
-type FeedbackFilterId = 'all' | 'new' | 'needs_founder' | 'agent_auto' | 'pr_opened' | 'resolved';
-
 interface ScreenshotLightboxState {
   readonly reportId: number;
   readonly attachmentIndex: number | null;
   readonly loading: boolean;
   readonly objectUrl: string | null;
   readonly error: string;
-}
-
-const STYLES: Record<string, CSSProperties> = {
-  card: {
-    display: 'flex', flexDirection: 'column', gap: '10px', padding: '14px 16px',
-    borderRadius: '16px', border: '1px solid var(--card-border)', background: 'var(--bg-elevated)',
-  },
-  cardHead: {
-    display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: '10px',
-  },
-  badgeGroup: { display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '6px' },
-  inlineChip: { display: 'inline-flex', alignItems: 'center', gap: '4px' },
-  founderChip: { background: 'var(--accent-mono)', color: 'var(--accent-mono-ink)' },
-  tabular: { fontVariantNumeric: 'tabular-nums' },
-  messageBox: {
-    margin: 0, padding: '10px 12px', borderRadius: '12px', background: 'var(--bg-surface)',
-    border: '1px solid var(--card-border)', color: 'var(--ink-primary)',
-    fontSize: '0.84rem', lineHeight: 1.55, whiteSpace: 'pre-wrap', wordBreak: 'break-word',
-  },
-  triageBox: {
-    display: 'flex', flexDirection: 'column', gap: '6px', padding: '10px 12px', borderRadius: '12px',
-    border: '1px solid var(--card-border)', background: 'var(--card-subtle)',
-    fontSize: '0.78rem', lineHeight: 1.5, color: 'var(--ink-secondary)',
-  },
-  footerRow: { display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '8px' },
-  linkBtn: { minHeight: '36px', textDecoration: 'none' },
-  lightboxCard: {
-    width: '100%', maxWidth: '760px', maxHeight: '88vh', borderRadius: '22px',
-    border: '1px solid var(--card-border)', background: 'var(--bg-elevated)',
-    color: 'var(--ink-primary)', boxShadow: 'var(--elevation-lg)',
-    overflow: 'hidden', display: 'flex', flexDirection: 'column',
-  },
-  lightboxHead: {
-    display: 'flex', alignItems: 'center', justifyContent: 'space-between',
-    gap: '12px', padding: '14px 18px', borderBottom: '1px solid var(--card-border)',
-  },
-  lightboxBody: {
-    padding: '16px', overflow: 'auto', display: 'flex', alignItems: 'center',
-    justifyContent: 'center', minHeight: '220px', background: 'var(--bg-surface)',
-  },
-  lightboxImg: {
-    maxWidth: '100%', maxHeight: '72vh', objectFit: 'contain',
-    borderRadius: '12px', border: '1px solid var(--card-border)',
-  },
-};
-
-function formatDateCompact(raw: string | null | undefined): string {
-  if (!raw) return '—';
-  const normalized = raw.includes('T') ? raw : `${raw.replace(' ', 'T')}Z`;
-  const parsed = new Date(normalized);
-  if (Number.isNaN(parsed.getTime())) return String(raw).slice(0, 16);
-  const yyyy = parsed.getFullYear();
-  const mm = String(parsed.getMonth() + 1).padStart(2, '0');
-  const dd = String(parsed.getDate()).padStart(2, '0');
-  const hh = String(parsed.getHours()).padStart(2, '0');
-  const min = String(parsed.getMinutes()).padStart(2, '0');
-  return `${yyyy}-${mm}-${dd} ${hh}:${min}`;
 }
 
 function isSafeGithubHref(raw: string | null | undefined): raw is string {
@@ -153,12 +83,7 @@ function hasAttachedScreenshot(report: CbtFeedbackReport): boolean {
 }
 
 function getExtraAttachmentCount(report: CbtFeedbackReport): number {
-  if (typeof report.attachmentCount === 'number' && Number.isFinite(report.attachmentCount)) {
-    return Math.max(0, Math.min(3, Math.floor(report.attachmentCount)));
-  }
-  if (Array.isArray(report.attachmentKeys)) return Math.min(3, report.attachmentKeys.length);
-  if (Array.isArray(report.attachment_keys)) return Math.min(3, report.attachment_keys.length);
-  return 0;
+  return getFeedbackExtraAttachmentCount(report);
 }
 
 const CATEGORY_LABELS: Record<string, readonly [string, string]> = {
@@ -199,29 +124,6 @@ function formatStatusLabel(status: string | undefined, lang: string): string {
   return pair ? tx(lang, pair[0], pair[1]) : status || tx(lang, '신규', 'New');
 }
 
-function matchesFeedbackFilter(report: CbtFeedbackReport, filter: FeedbackFilterId): boolean {
-  const status = String(report.status || '').toLowerCase();
-  const bucket = String(report.triage_bucket || '').toLowerCase();
-  const isClosed = status === 'resolved' || status === 'dismissed';
-
-  switch (filter) {
-    case 'all':
-      return true;
-    case 'new':
-      return status === 'new';
-    case 'needs_founder':
-      return status === 'needs_founder' || (bucket === 'founder_required' && !isClosed);
-    case 'agent_auto':
-      return (bucket === 'agent_auto' || status === 'triaged') && bucket !== 'founder_required' && !isClosed;
-    case 'pr_opened':
-      return status === 'pr_opened';
-    case 'resolved':
-      return isClosed;
-    default:
-      return true;
-  }
-}
-
 export default function AdminCbtFeedbackPanel({
   lang = 'ko',
   refreshKey = 0,
@@ -229,20 +131,26 @@ export default function AdminCbtFeedbackPanel({
   onCountChange,
 }: AdminCbtFeedbackPanelProps) {
   const [reports, setReports] = useState<readonly CbtFeedbackReport[]>([]);
+  const [totalCount, setTotalCount] = useState(0);
   const [loading, setLoading] = useState(true);
   const [errorMsg, setErrorMsg] = useState('');
   const [searchQuery, setSearchQuery] = useState('');
-  const [statusFilter, setStatusFilter] = useState<FeedbackFilterId>('all');
+  const [statusFilter, setStatusFilter] = useState<CbtFeedbackFilterId>('all');
   const [busyReportId, setBusyReportId] = useState<number | null>(null);
   const [lightbox, setLightbox] = useState<ScreenshotLightboxState | null>(null);
 
   const activeObjectUrlRef = useRef<string | null>(null);
   const screenshotAbortRef = useRef<AbortController | null>(null);
+  const listAbortRef = useRef<AbortController | null>(null);
+  const closeLightboxBtnRef = useRef<HTMLButtonElement | null>(null);
+  const previousFocusRef = useRef<HTMLElement | null>(null);
   const onCountChangeRef = useRef(onCountChange);
+  const langRef = useRef(lang);
 
   useEffect(() => {
     onCountChangeRef.current = onCountChange;
-  }, [onCountChange]);
+    langRef.current = lang;
+  }, [onCountChange, lang]);
 
   const revokeActiveObjectUrl = useCallback(() => {
     if (activeObjectUrlRef.current) {
@@ -256,83 +164,101 @@ export default function AdminCbtFeedbackPanel({
     screenshotAbortRef.current = null;
     revokeActiveObjectUrl();
     setLightbox(null);
+    const prev = previousFocusRef.current;
+    previousFocusRef.current = null;
+    if (prev && typeof prev.focus === 'function' && prev.isConnected) {
+      prev.focus();
+    }
   }, [revokeActiveObjectUrl]);
 
   useEffect(() => {
     return () => {
+      listAbortRef.current?.abort();
+      listAbortRef.current = null;
       screenshotAbortRef.current?.abort();
       screenshotAbortRef.current = null;
       revokeActiveObjectUrl();
     };
   }, [revokeActiveObjectUrl]);
 
+  const isLightboxOpen = lightbox !== null;
   useEffect(() => {
-    if (!lightbox) return undefined;
+    if (!isLightboxOpen) return undefined;
+    closeLightboxBtnRef.current?.focus();
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key === 'Escape') closeLightbox();
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [lightbox, closeLightbox]);
+  }, [isLightboxOpen, closeLightbox]);
 
-  const fetchReportsPayload = useCallback(async () => {
-    const res = await apiFetch<CbtFeedbackListResponse>('/admin/cbt-feedback?limit=200');
+  const fetchReportsPayload = useCallback(async (signal?: AbortSignal) => {
+    const res = await apiFetch<CbtFeedbackListResponse>('/admin/cbt-feedback?limit=200', { signal });
     const nextReports = Array.isArray(res?.reports) ? res.reports : [];
     const total = typeof res?.total === 'number' ? res.total : nextReports.length;
     return { nextReports, total };
   }, []);
 
+  const resolveLoadError = useCallback(
+    (err: unknown) =>
+      err instanceof Error && err.message
+        ? err.message
+        : tx(langRef.current, 'CBT 피드백 목록을 불러오지 못했습니다.', 'Could not load CBT feedback.'),
+    []
+  );
+
   const loadReports = useCallback(async () => {
+    listAbortRef.current?.abort();
+    const controller = new AbortController();
+    listAbortRef.current = controller;
     setLoading(true);
     setErrorMsg('');
     try {
-      const { nextReports, total } = await fetchReportsPayload();
+      const { nextReports, total } = await fetchReportsPayload(controller.signal);
+      if (controller.signal.aborted) return;
       setReports(nextReports);
+      setTotalCount(total);
       onCountChangeRef.current?.(total);
     } catch (err) {
-      const msg =
-        err instanceof Error && err.message
-          ? err.message
-          : tx(lang, 'CBT 피드백 목록을 불러오지 못했습니다.', 'Could not load CBT feedback.');
-      setErrorMsg(msg);
+      if (controller.signal.aborted) return;
+      setErrorMsg(resolveLoadError(err));
     } finally {
-      setLoading(false);
+      if (!controller.signal.aborted) setLoading(false);
     }
-  }, [fetchReportsPayload, lang]);
+  }, [fetchReportsPayload, resolveLoadError]);
 
   useEffect(() => {
-    let cancelled = false;
-    fetchReportsPayload()
+    listAbortRef.current?.abort();
+    const controller = new AbortController();
+    listAbortRef.current = controller;
+    fetchReportsPayload(controller.signal)
       .then(({ nextReports, total }) => {
-        if (cancelled) return;
+        if (controller.signal.aborted) return;
         setErrorMsg('');
         setReports(nextReports);
+        setTotalCount(total);
         onCountChangeRef.current?.(total);
       })
       .catch((err: unknown) => {
-        if (cancelled) return;
-        const msg =
-          err instanceof Error && err.message
-            ? err.message
-            : tx(lang, 'CBT 피드백 목록을 불러오지 못했습니다.', 'Could not load CBT feedback.');
-        setErrorMsg(msg);
+        if (!controller.signal.aborted) setErrorMsg(resolveLoadError(err));
       })
       .finally(() => {
-        if (!cancelled) setLoading(false);
+        if (!controller.signal.aborted) setLoading(false);
       });
     return () => {
-      cancelled = true;
+      controller.abort();
+      if (listAbortRef.current === controller) listAbortRef.current = null;
     };
-  }, [fetchReportsPayload, lang, refreshKey]);
+  }, [fetchReportsPayload, resolveLoadError, refreshKey]);
 
   const filterCounts = useMemo(
     () => ({
       all: reports.length,
-      new: reports.filter((r) => matchesFeedbackFilter(r, 'new')).length,
-      needs_founder: reports.filter((r) => matchesFeedbackFilter(r, 'needs_founder')).length,
-      agent_auto: reports.filter((r) => matchesFeedbackFilter(r, 'agent_auto')).length,
-      pr_opened: reports.filter((r) => matchesFeedbackFilter(r, 'pr_opened')).length,
-      resolved: reports.filter((r) => matchesFeedbackFilter(r, 'resolved')).length,
+      new: reports.filter((r) => matchesCbtFeedbackFilter(r, 'new')).length,
+      needs_founder: reports.filter((r) => matchesCbtFeedbackFilter(r, 'needs_founder')).length,
+      agent_auto: reports.filter((r) => matchesCbtFeedbackFilter(r, 'agent_auto')).length,
+      pr_opened: reports.filter((r) => matchesCbtFeedbackFilter(r, 'pr_opened')).length,
+      resolved: reports.filter((r) => matchesCbtFeedbackFilter(r, 'resolved')).length,
     }),
     [reports]
   );
@@ -340,7 +266,7 @@ export default function AdminCbtFeedbackPanel({
   const filteredReports = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     return reports.filter((report) => {
-      if (!matchesFeedbackFilter(report, statusFilter)) return false;
+      if (!matchesCbtFeedbackFilter(report, statusFilter)) return false;
       if (!q) return true;
       return (
         String(report.id).includes(q) ||
@@ -354,6 +280,35 @@ export default function AdminCbtFeedbackPanel({
       );
     });
   }, [reports, searchQuery, statusFilter]);
+
+  const handleExportFeedback = (format: 'csv' | 'json') => {
+    if (filteredReports.length === 0) return;
+    triggerHaptic('selection');
+    try {
+      const content =
+        format === 'csv'
+          ? buildCbtFeedbackCsv(filteredReports)
+          : buildCbtFeedbackJson(filteredReports, {
+              filter: statusFilter,
+              searchQuery,
+              totalCount: totalCount || reports.length,
+            });
+      const mime = format === 'csv' ? 'text/csv;charset=utf-8;' : 'application/json;charset=utf-8;';
+      downloadCbtFeedbackFile(content, mime, buildCbtFeedbackExportFilename(format));
+      const label = format.toUpperCase();
+      const count = filteredReports.length;
+      const reportWord = count === 1 ? 'report' : 'reports';
+      showToast?.(
+        tx(
+          lang,
+          `CBT 피드백 ${count}건을 ${label} 파일로 저장했습니다.`,
+          `Saved ${count} CBT feedback ${reportWord} as ${label}.`
+        )
+      );
+    } catch {
+      showToast?.(tx(lang, '피드백 파일을 저장하지 못했습니다.', 'Could not save the feedback file.'));
+    }
+  };
 
   const handleStatusChange = async (report: CbtFeedbackReport, nextStatus: CbtFeedbackStatus) => {
     if (busyReportId !== null || report.status === nextStatus) return;
@@ -393,6 +348,9 @@ export default function AdminCbtFeedbackPanel({
       return;
     }
     triggerHaptic('selection');
+    if (!lightbox && document.activeElement instanceof HTMLElement) {
+      previousFocusRef.current = document.activeElement;
+    }
     screenshotAbortRef.current?.abort();
     revokeActiveObjectUrl();
 
@@ -445,7 +403,7 @@ export default function AdminCbtFeedbackPanel({
     { value: 'dismissed', label: tx(lang, '보류', 'Dismissed') },
   ];
 
-  const filterPills: ReadonlyArray<{ id: FeedbackFilterId; label: string }> = [
+  const filterPills: ReadonlyArray<{ id: CbtFeedbackFilterId; label: string }> = [
     { id: 'all', label: tx(lang, `전체 (${filterCounts.all})`, `All (${filterCounts.all})`) },
     { id: 'new', label: tx(lang, `신규 (${filterCounts.new})`, `New (${filterCounts.new})`) },
     { id: 'needs_founder', label: tx(lang, `대표님 확인 (${filterCounts.needs_founder})`, `Founder Review (${filterCounts.needs_founder})`) },
@@ -453,6 +411,9 @@ export default function AdminCbtFeedbackPanel({
     { id: 'pr_opened', label: tx(lang, `PR 생성 (${filterCounts.pr_opened})`, `PR Opened (${filterCounts.pr_opened})`) },
     { id: 'resolved', label: tx(lang, `해결됨 (${filterCounts.resolved})`, `Resolved (${filterCounts.resolved})`) },
   ];
+
+  const visibleCount = filteredReports.length;
+  const visibleReportWord = visibleCount === 1 ? 'report' : 'reports';
 
   return (
     <div className="admin-console-panel admin-console-nl-panel" data-admin-cbt-feedback-panel="true">
@@ -470,18 +431,52 @@ export default function AdminCbtFeedbackPanel({
           </p>
         </div>
 
-        <button
-          type="button"
-          className="admin-console-outline-btn admin-console-nl-export-btn"
-          disabled={loading}
-          onClick={() => {
-            triggerHaptic('selection');
-            void loadReports();
-          }}
-        >
-          <RefreshCw size={14} className={loading ? 'animate-spin' : ''} aria-hidden="true" />
-          <span>{tx(lang, '새로고침', 'Refresh')}</span>
-        </button>
+        <div className="admin-console-nl-head-actions">
+          <button
+            type="button"
+            className="admin-console-outline-btn admin-console-nl-export-btn"
+            data-cbt-feedback-export-csv="true"
+            disabled={loading || visibleCount === 0}
+            aria-label={tx(
+              lang,
+              `CSV 내보내기, 현재 표시된 CBT 피드백 ${visibleCount}건`,
+              `Export CSV, ${visibleCount} visible CBT feedback ${visibleReportWord}`
+            )}
+            onClick={() => handleExportFeedback('csv')}
+          >
+            <Download size={14} aria-hidden="true" />
+            <span>{tx(lang, `CSV 내보내기 (${visibleCount})`, `Export CSV (${visibleCount})`)}</span>
+          </button>
+
+          <button
+            type="button"
+            className="admin-console-outline-btn admin-console-nl-export-btn"
+            data-cbt-feedback-export-json="true"
+            disabled={loading || visibleCount === 0}
+            aria-label={tx(
+              lang,
+              `JSON 내보내기, 현재 표시된 CBT 피드백 ${visibleCount}건`,
+              `Export JSON, ${visibleCount} visible CBT feedback ${visibleReportWord}`
+            )}
+            onClick={() => handleExportFeedback('json')}
+          >
+            <Download size={14} aria-hidden="true" />
+            <span>{tx(lang, `JSON 내보내기 (${visibleCount})`, `Export JSON (${visibleCount})`)}</span>
+          </button>
+
+          <button
+            type="button"
+            className="admin-console-outline-btn admin-console-nl-export-btn"
+            disabled={loading}
+            onClick={() => {
+              triggerHaptic('selection');
+              void loadReports();
+            }}
+          >
+            <RefreshCw size={14} className={loading ? 'animate-spin' : ''} aria-hidden="true" />
+            <span>{tx(lang, '새로고침', 'Refresh')}</span>
+          </button>
+        </div>
       </div>
 
       <div className="admin-console-nl-meta-strip">
@@ -502,7 +497,7 @@ export default function AdminCbtFeedbackPanel({
         ))}
       </div>
 
-      {errorMsg && <div className="admin-console-error">{errorMsg}</div>}
+      {errorMsg && <div className="admin-console-error" role="alert">{errorMsg}</div>}
 
       <div className="admin-console-nl-toolbar">
         <div className="admin-console-search-wrap admin-console-nl-search">
@@ -615,7 +610,7 @@ export default function AdminCbtFeedbackPanel({
                     aria-label={tx(lang, `피드백 #${report.id} 상태 변경`, `Update status for report #${report.id}`)}
                     data-cbt-status-select={report.id}
                     value={report.status || 'new'}
-                    disabled={busyReportId === report.id}
+                    disabled={busyReportId !== null}
                     onChange={(e) => void handleStatusChange(report, e.target.value as CbtFeedbackStatus)}
                     className="hig-native-input admin-console-role-select"
                   >
@@ -638,7 +633,7 @@ export default function AdminCbtFeedbackPanel({
                       </span>
                     ))}
                   <span aria-hidden="true">·</span>
-                  <span className="admin-console-nl-date">{formatDateCompact(report.created_at)}</span>
+                  <span className="admin-console-nl-date">{formatCbtDateCompact(report.created_at)}</span>
                 </div>
 
                 <p style={STYLES.messageBox}>{report.message}</p>
@@ -672,7 +667,7 @@ export default function AdminCbtFeedbackPanel({
                         data-cbt-screenshot-btn={report.id}
                         onClick={() => void handleOpenScreenshot(report, null)}
                         className="admin-console-outline-btn"
-                        style={{ minHeight: '36px' }}
+                        style={STYLES.actionBtn}
                       >
                         <ImageIcon size={13} aria-hidden="true" />
                         <span>{tx(lang, '스크린샷 보기', 'View Screenshot')}</span>
@@ -686,7 +681,7 @@ export default function AdminCbtFeedbackPanel({
                         data-cbt-attachment-btn={`${report.id}-${idx}`}
                         onClick={() => void handleOpenScreenshot(report, idx)}
                         className="admin-console-outline-btn"
-                        style={{ minHeight: '36px', fontVariantNumeric: 'tabular-nums' }}
+                        style={STYLES.actionBtnTabular}
                       >
                         <ImageIcon size={13} aria-hidden="true" />
                         <span>{tx(lang, `추가 이미지 ${idx + 1}`, `Image ${idx + 1}`)}</span>
@@ -749,10 +744,12 @@ export default function AdminCbtFeedbackPanel({
                     )}
               </span>
               <button
+                ref={closeLightboxBtnRef}
                 type="button"
                 className="admin-console-outline-btn"
+                style={STYLES.actionBtn}
                 onClick={closeLightbox}
-                aria-label={tx(lang, '미리보기 닫기', 'Close preview')}
+                aria-label={tx(lang, '닫기, 미리보기 닫기', 'Close, close preview')}
               >
                 <X size={14} aria-hidden="true" />
                 <span>{tx(lang, '닫기', 'Close')}</span>
@@ -766,7 +763,7 @@ export default function AdminCbtFeedbackPanel({
                   <span>{tx(lang, '이미지 불러오는 중...', 'Loading image...')}</span>
                 </div>
               ) : lightbox.error ? (
-                <div className="admin-console-error">{lightbox.error}</div>
+                <div className="admin-console-error" role="alert">{lightbox.error}</div>
               ) : lightbox.objectUrl ? (
                 <img
                   src={lightbox.objectUrl}

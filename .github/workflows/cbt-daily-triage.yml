@@ -16,6 +16,11 @@ on:
         required: false
         default: ''
         type: string
+      include_all_pending:
+        description: '기간 제한 없이 미분류 누적 CBT 피드백 전체 조회 (초기 동기화용)'
+        required: false
+        default: false
+        type: boolean
 
 permissions:
   contents: write
@@ -80,6 +85,7 @@ jobs:
           ENABLE_AUTO_PR: ${{ vars.CBT_ENABLE_AUTO_PR || 'false' }}
           DRY_RUN: ${{ inputs.dry_run || false }}
           SINCE_ISO: ${{ inputs.since_iso || '' }}
+          INCLUDE_ALL_PENDING: ${{ inputs.include_all_pending || false }}
         run: |
           ARGS=(--out /tmp/cbt-triage.json)
           if [ "$DRY_RUN" = "true" ]; then
@@ -87,6 +93,8 @@ jobs:
           fi
           if [ -n "$SINCE_ISO" ]; then
             ARGS+=(--since "$SINCE_ISO")
+          elif [ "$INCLUDE_ALL_PENDING" = "true" ]; then
+            ARGS+=(--all-pending)
           fi
           node scripts/cbt-triage-batch.mjs "${ARGS[@]}"
 

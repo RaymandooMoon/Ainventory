@@ -1240,6 +1240,7 @@ function normalizeHealthStats(rawStats, fallbackReportCount) {
  *   githubRepository?: string,
  *   enableAutoPr?: boolean,
  *   sinceIso?: string,
+ *   includeAllPending?: boolean,
  *   dryRun?: boolean,
  *   fixturePath?: string,
  *   outPath?: string,
@@ -1264,7 +1265,9 @@ export async function runTriageBatch(options = {}) {
     options.enableAutoPr !== undefined
       ? Boolean(options.enableAutoPr)
       : String(env.ENABLE_AUTO_PR || '').toLowerCase() === 'true';
-  const sinceIso = String(options.sinceIso || '').trim() || computeDefaultSinceIso(now);
+  const includeAllPending = Boolean(options.includeAllPending);
+  const rawSinceIso = String(options.sinceIso || '').trim();
+  const sinceIso = rawSinceIso || (includeAllPending ? '' : computeDefaultSinceIso(now));
   const outPath = options.outPath ? String(options.outPath) : '';
   const fixturePath = options.fixturePath ? String(options.fixturePath) : '';
   const dateKst = formatKstDate(now);
@@ -1286,7 +1289,7 @@ export async function runTriageBatch(options = {}) {
         dryRun,
         generatedAt: now.toISOString(),
         dateKst,
-        sinceIso,
+        sinceIso: sinceIso || computeDefaultSinceIso(now),
         repoUrl,
         healthStats: normalizeHealthStats(null, 0),
         totals: { total: 0, founderRequired: 0, agentAuto: 0, prOpened: 0 },
@@ -1303,7 +1306,9 @@ export async function runTriageBatch(options = {}) {
     }
 
     const base = apiBaseUrl.replace(/\/+$/, '');
-    const batchUrl = `${base}/api/admin/cbt-feedback/batch?since=${encodeURIComponent(sinceIso)}`;
+    const batchUrl = sinceIso
+      ? `${base}/api/admin/cbt-feedback/batch?since=${encodeURIComponent(sinceIso)}`
+      : `${base}/api/admin/cbt-feedback/batch`;
     const res = await fetchWithTimeout(
       fetchImpl,
       batchUrl,
@@ -1472,6 +1477,7 @@ export async function runTriageBatch(options = {}) {
 export function parseCliArgs(argv) {
   const parsed = {
     dryRun: false,
+    includeAllPending: false,
     fixturePath: '',
     outPath: DEFAULT_OUT_PATH,
     sinceIso: '',
@@ -1480,6 +1486,8 @@ export function parseCliArgs(argv) {
     const arg = argv[i];
     if (arg === '--dry-run') {
       parsed.dryRun = true;
+    } else if (arg === '--all-pending') {
+      parsed.includeAllPending = true;
     } else if (arg === '--fixture' && argv[i + 1]) {
       parsed.fixturePath = argv[i + 1];
       i += 1;
@@ -1498,6 +1506,7 @@ async function main() {
   const args = parseCliArgs(process.argv.slice(2));
   const result = await runTriageBatch({
     dryRun: args.dryRun,
+    includeAllPending: args.includeAllPending,
     fixturePath: args.fixturePath || undefined,
     outPath: args.outPath,
     sinceIso: args.sinceIso || undefined,
