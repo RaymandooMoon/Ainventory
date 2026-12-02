@@ -238,7 +238,9 @@ function floodFillBackgroundMask(
     }
 
     const dist = Math.hypot(r - bgR, g - bgG, b - bgB);
-    if (dist <= distLimit) {
+    // 피부 톤 보호: 밝은 피부색이 배경으로 오분류되지 않도록 임계값 강화
+    const isSkinTone = r > g && g >= b - 3 && r - b >= 14 && r >= 68;
+    if (dist <= distLimit && !isSkinTone) {
       bgMask[p] = 1;
       queue[tail++] = p;
       return;
