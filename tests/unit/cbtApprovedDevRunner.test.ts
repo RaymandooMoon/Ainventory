@@ -392,6 +392,16 @@ describe('Antigravity autonomous dev runner safety guardrails and self-healing l
     assert.match(devWorkflow, /scripts\/cbt-approved-dev-runner\.mjs/);
     assert.match(devWorkflow, /deploy-cloud-run:/);
     assert.match(devWorkflow, /deploy-pages:/);
+    assert.match(devWorkflow, /uses: actions\/configure-pages@v5/);
+    assert.equal(
+      (devWorkflow.match(/Deploy to GitHub Pages/g) || []).length,
+      1,
+      'deploy-pages step must appear exactly once without duplicated YAML lines'
+    );
+    assert.ok(
+      !devWorkflow.split('\n').some((line) => /^[^\s#]/.test(line) && !/^[a-zA-Z0-9_-]+:/.test(line)),
+      'cbt-approved-dev-deploy.yml must not contain stray top-level non-YAML lines'
+    );
     assert.match(devWorkflow, /secrets\.GEMINI_API_KEY \|\| secrets\.VITE_GEMINI_API_KEY/);
 
     const triageWorkflow = fs.readFileSync(

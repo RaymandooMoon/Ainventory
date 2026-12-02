@@ -266,23 +266,18 @@ jobs:
           node-version: '22'
           cache: 'npm'
 
-      - name: ConfigurVITE_STATIC_STANDALONE: '1'
+      - name: Configure GitHub Pages
+        uses: actions/configure-pages@v5
+
+      - name: Build static web bundle
+        env:
+          VITE_STATIC_STANDALONE: '1'
         run: |
           set -euo pipefail
           npm ci
           npx vite build --base=/Ainventory/
           cp dist/index.html dist/404.html
           touch dist/.nojekyll
-
-      - name: Upload GitHub Pages artifact
-        uses: actions/upload-pages-artifact@v3
-        with:
-          path: dist
-
-      - name: Deploy to GitHub Pages
-        id: deployment
-        uses: actions/deploy-pages@v4
-h dist/.nojekyll
 
       - name: Upload GitHub Pages artifact
         uses: actions/upload-pages-artifact@v3

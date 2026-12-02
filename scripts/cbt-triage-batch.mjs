@@ -1787,6 +1787,12 @@ export async function runTriageBatch(options = {}) {
           model: geminiModel,
         });
 
+    if (triage.fallbackReason) {
+      process.stderr.write(
+        `[cbt-triage] Gemini fallback for #${report.id}: ${triage.fallbackReason}\n`
+      );
+    }
+
     const { issueUrl, issueNumber } = await ensureGithubIssue({
       report,
       triage,

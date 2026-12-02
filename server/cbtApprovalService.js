@@ -879,6 +879,20 @@ export function registerCbtApprovalRoutes(
       fetchImpl,
     });
 
+    let finalApprovedReport = approvedReport;
+    const isMissingToken = dispatchOutcome.reason === 'missing_github_dispatch_token';
+    if (!dispatchOutcome.dispatched && !isMissingToken) {
+      const failedUpdate = await updateFeedbackTriage(db, report.id, {
+        status: 'approved_for_dev',
+        approvalStatus: 'failed',
+        approvalMode,
+        approvedAt: new Date().toISOString(),
+        approvedBy: access.actor,
+        founderNote: founderNote || null,
+      });
+      finalApprovedReport = failedUpdate.report || approvedReport;
+    }
+
     if (asJson) {
       return res.json({
         ok: true,
@@ -888,11 +902,11 @@ export function registerCbtApprovalRoutes(
         dispatchReason: dispatchOutcome.reason,
         actionsUrl: dispatchOutcome.actionsUrl,
         issueLabeled: dispatchOutcome.issueLabeled,
-        report: approvedReport,
+        report: finalApprovedReport,
       });
     }
 
-    const urls = enrichReportUrls(req, approvedReport);
+    const urls = enrichReportUrls(req, finalApprovedReport);
     const banner = dispatchOutcome.dispatched
       ? {
           tone: 'ok',
@@ -902,18 +916,24 @@ export function registerCbtApprovalRoutes(
               ? '코드 수정 후 lint·typecheck·unit test·build를 모두 통과하면 main에 자동 병합하고 프로덕션에 배포한 뒤 결과 메일을 보내드립니다.'
               : '코드 수정 및 검증을 마친 뒤 리뷰용 PR을 생성하고 결과 메일을 보내드립니다.',
         }
-      : {
-          tone: 'warn',
-          title: `승인이 기록되었습니다 (GitHub 자동 호출 시크릿 미설정).`,
-          body: `Cloud Run에 GITHUB_ACTIONS_DISPATCH_TOKEN이 아직 연결되지 않아 자동 호출을 건너뛰었습니다 (${dispatchOutcome.reason || 'missing_token'}). 아래 버튼에서 워크플로우를 바로 실행하거나 시크릿을 등록해 주세요.`,
-        };
+      : isMissingToken
+        ? {
+            tone: 'warn',
+            title: '승인이 기록되었습니다 (GitHub 자동 호출 시크릿 미설정).',
+            body: `Cloud Run에 GITHUB_ACTIONS_DISPATCH_TOKEN이 아직 연결되지 않아 자동 호출을 건너뛰었습니다 (${dispatchOutcome.reason}). 아래 버튼에서 워크플로우를 바로 실행하거나 시크릿을 등록해 주세요.`,
+          }
+        : {
+            tone: 'warn',
+            title: '승인이 기록되었으나 GitHub Actions 자동 호출에 실패했습니다.',
+            body: `GitHub 워크플로우 실행 요청 중 오류가 발생했습니다 (${dispatchOutcome.reason || 'dispatch_failed'}). 잠시 후 이 페이지에서 다시 승인 버튼을 누르거나 아래 버튼에서 워크플로우 상태를 확인해 주세요.`,
+          };
 
     return res
       .status(200)
       .type('text/html; charset=utf-8')
       .send(
         renderApprovalLandingPageHtml({
-          report: approvedReport,
+          report: finalApprovedReport,
           sig: access.sig,
           exp: access.exp,
           statusBanner: banner,
