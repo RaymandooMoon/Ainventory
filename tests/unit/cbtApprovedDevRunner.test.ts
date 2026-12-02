@@ -282,7 +282,7 @@ describe('Antigravity autonomous dev runner safety guardrails and self-healing l
     assert.equal(fullCtx.windowed, false);
     assert.equal(fullCtx.content.length, largeSource.length);
 
-    const hugeSynthetic = `${'const paddingLine = 1;\n'.repeat(12000)}function handleAvatarFaceReset() { return true; }\n`;
+    const hugeSynthetic = `${'const paddingLine = 1;\n'.repeat(18000)}function handleAvatarFaceReset() { return true; }\n`;
     const windowedCtx = buildSmartFileContext(
       'src/components/HugeDemo.jsx',
       hugeSynthetic,

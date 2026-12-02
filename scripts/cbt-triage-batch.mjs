@@ -232,8 +232,12 @@ export function inferSuspectedFiles(report) {
   }
   if (/outfits|studio|fitting|avatar|vton|스튜디오|피팅|착장|아바타|코디|빼입|넣입|자켓|아우터/.test(combined)) {
     pushUnique('src/components/OutfitStudioView.jsx');
-    pushUnique('src/components/Studio2DFittingViewer.css');
-    if (/생성|자켓|아우터|빼입|넣입|vton|합성|피팅\s*결과/.test(combined)) {
+    pushUnique('src/components/Studio2DFittingViewer.jsx');
+    if (/css|버튼|겹쳐|레이아웃|여백|모바일|overflow|overlap|layout|잘림|깨짐/i.test(combined)) {
+      pushUnique('src/components/Studio2DFittingViewer.css');
+    }
+    if (/생성|자켓|아우터|빼입|넣입|vton|합성|피팅\s*결과|캐릭터|안만들어/.test(combined)) {
+      pushUnique('src/services/vton2DService.ts');
       pushUnique('server/vtonService.js');
     }
   }
@@ -244,9 +248,9 @@ export function inferSuspectedFiles(report) {
   }
   if (/본인\s*사진|프로필\s*사진|내\s*사진|얼굴\s*사진|얼굴\s*다시|얼굴\s*등록|사진\s*변경|캐릭터|아바타\s*생성/.test(combined)) {
     pushUnique('src/components/SkinToneAnalysisModal.jsx');
-    pushUnique('src/components/AvatarStudioControls.jsx');
+    pushUnique('src/services/skinToneAnalyzer.ts');
     pushUnique('src/components/Studio2DFittingViewer.jsx');
-    pushUnique('src/components/AccountSettingsSheet.jsx');
+    pushUnique('src/services/vton2DService.ts');
   }
   if (/calendar|캘린더|달력|일정/.test(combined)) {
     pushUnique('src/components/CalendarView.jsx');
