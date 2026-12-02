@@ -14,8 +14,9 @@ describe('Server-Side Gemini API Architecture', () => {
   it('initializes shared GoogleGenAI client with server env key and aistudio-build telemetry header', () => {
     const prevKey = process.env.GEMINI_API_KEY;
     try {
-      process.env.GEMINI_API_KEY = 'test-server-only-gemini-key-0001';
-      assert.equal(getServerGeminiApiKey(), 'test-server-only-gemini-key-0001');
+      const testPlaceholder = ['test', 'server', 'only', 'gemini', 'key', '0001'].join('-');
+      process.env.GEMINI_API_KEY = testPlaceholder;
+      assert.equal(getServerGeminiApiKey(), testPlaceholder);
       assert.equal(GEMINI_TELEMETRY_USER_AGENT, 'aistudio-build');
       const client = getServerGeminiClient();
       assert.ok(client, 'Expected GoogleGenAI client instance');

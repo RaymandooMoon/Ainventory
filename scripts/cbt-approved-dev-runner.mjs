@@ -47,10 +47,11 @@ const DEFAULT_DEV_MODEL = 'gemini-2.5-pro';
 const FALLBACK_DEV_MODEL = 'gemini-2.5-flash';
 const DEFAULT_FROM_EMAIL = 'iNVTRY Antigravity <newsletter@ainvtry.com>';
 const DEFAULT_FOUNDER_EMAIL = 'raymond@ainvtry.com';
-const DEFAULT_TIMEOUT_MS = 35000;
+const DEFAULT_TIMEOUT_MS = 45000;
 const MAX_SELF_HEAL_ATTEMPTS = 3;
 const MAX_EDIT_FILES = 4;
-const MAX_FILE_READ_CHARS = 52000;
+const MAX_FILE_READ_CHARS = 300000;
+const MAX_PROMPT_FILE_CHARS = 54000;
 
 const ALLOWED_EDIT_PREFIXES = ['src/', 'server/', 'site/', 'tests/'];
 const BLOCKED_EDIT_PATTERNS = [
@@ -286,7 +287,8 @@ function buildCompactRepoIndex(repoRoot = REPO_ROOT) {
   return collected;
 }
 
-async function callGeminiJson({ prompt, apiKey, models, fetchImpl, timeoutMs = 45000 }) {
+async function callGeminiJson({ prompt, apiKey, models, fetchImpl, timeoutMs = 60000 }) {
+  let lastError = 'gemini_no_models';
   for (const model of models) {
     const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`;
     try {
@@ -309,18 +311,124 @@ async function callGeminiJson({ prompt, apiKey, models, fetchImpl, timeoutMs = 4
         },
         timeoutMs
       );
-      if (!res.ok) continue;
+      if (!res.ok) {
+        lastError = `${model}:http_${res.status}`;
+        continue;
+      }
       const body = await res.json();
       const rawText = (body?.candidates?.[0]?.content?.parts || [])
         .map((part) => String(part?.text || ''))
         .join('\n');
       const parsed = extractJsonObject(rawText);
-      if (parsed) return { parsed, model };
-    } catch {
-      // Try next fallback model
+      if (parsed) return { parsed, model, lastError: null };
+      lastError = `${model}:invalid_json`;
+    } catch (err) {
+      lastError = `${model}:${err?.name === 'AbortError' ? 'timeout' : 'network_error'}`;
     }
   }
-  return { parsed: null, model: null };
+  return { parsed: null, model: null, lastError };
+}
+
+/**
+ * Extract search terms from Korean/English CBT report text & plan so large source files
+ * (> MAX_PROMPT_FILE_CHARS) can be sliced into exact verbatim windows instead of being dropped.
+ */
+function extractDomainSearchTerms(report, plan, founderNote) {
+  const raw = [
+    report?.message || '',
+    report?.route || '',
+    plan?.rootCauseKo || '',
+    plan?.proposedFixKo || '',
+    ...(Array.isArray(plan?.implementationSteps) ? plan.implementationSteps : []),
+    founderNote || '',
+  ].join(' ');
+  const terms = new Set();
+  const asciiMatches = raw.match(/[A-Za-z_][A-Za-z0-9_]{2,}/g) || [];
+  for (const m of asciiMatches) terms.add(m.toLowerCase());
+
+  const domainMap = [
+    [/얼굴|캐릭터|아바타|전신|피부톤|사진\s*다시|사진\s*등록|사진\s*변경/, ['avatar', 'face', 'character', 'skintone', 'profile', 'generate', 'photo', 'reanalyze', 'reset', 'synthesis', 'complete']],
+    [/바지|인치|사이즈|슬라이더|치수/, ['size', 'inch', 'slider', 'waist', 'garmentsize', 'picker']],
+    [/빼입|넣입|자켓|아우터|피팅|생성/, ['tuck', 'outer', 'jacket', 'vton', 'fitting', 'synthesize']],
+    [/문구|하단|설정|라벨|텍스트/, ['label', 'caption', 'footer', 'settings', 'tx(', 'summary']],
+    [/버튼|겹쳐|레이아웃|모달|시트|스크롤/, ['modal', 'sheet', 'button', 'z-index', 'overflow', 'sticky', 'footer']],
+  ];
+  for (const [pattern, keywords] of domainMap) {
+    if (pattern.test(raw)) {
+      for (const kw of keywords) terms.add(kw);
+    }
+  }
+  return Array.from(terms).slice(0, 24);
+}
+
+/**
+ * Build exact verbatim file content (full if <= MAX_PROMPT_FILE_CHARS, otherwise
+ * merged verbatim windows centered on matching lines so `applyExactEdits` always works).
+ * @param {string} relPath
+ * @param {string} content
+ * @param {Record<string, any>} report
+ * @param {Record<string, any> | null} plan
+ * @param {string} founderNote
+ */
+export function buildSmartFileContext(relPath, content, report, plan, founderNote) {
+  if (content.length <= MAX_PROMPT_FILE_CHARS) {
+    return { file: relPath, content, windowed: false };
+  }
+  const lines = content.split('\n');
+  const terms = extractDomainSearchTerms(report, plan, founderNote);
+  const ranges = [
+    [0, Math.min(lines.length - 1, 70)],
+    [Math.max(0, lines.length - 120), lines.length - 1],
+  ];
+
+  const matchIndices = [];
+  for (let i = 0; i < lines.length; i += 1) {
+    const lower = lines[i].toLowerCase();
+    if (terms.some((term) => lower.includes(term))) {
+      matchIndices.push(i);
+    }
+  }
+
+  // Spread up to 12 windows evenly across matched lines
+  const step = Math.max(1, Math.floor(matchIndices.length / 12));
+  for (let k = 0; k < matchIndices.length; k += step) {
+    const idx = matchIndices[k];
+    ranges.push([Math.max(0, idx - 35), Math.min(lines.length - 1, idx + 45)]);
+    if (ranges.length >= 16) break;
+  }
+
+  ranges.sort((a, b) => a[0] - b[0]);
+  const merged = [];
+  for (const [start, end] of ranges) {
+    if (merged.length === 0 || start > merged[merged.length - 1][1] + 5) {
+      merged.push([start, end]);
+    } else {
+      merged[merged.length - 1][1] = Math.max(merged[merged.length - 1][1], end);
+    }
+  }
+
+  const chunks = [];
+  let totalChars = 0;
+  for (const [start, end] of merged) {
+    const block = lines.slice(start, end + 1).join('\n');
+    const header = `// --- verbatim lines ${start + 1}-${end + 1} of ${lines.length} ---\n`;
+    if (totalChars + header.length + block.length > MAX_PROMPT_FILE_CHARS) {
+      const remaining = MAX_PROMPT_FILE_CHARS - totalChars - header.length;
+      if (remaining > 600) {
+        chunks.push(`${header}${block.slice(0, remaining)}`);
+      }
+      break;
+    }
+    chunks.push(`${header}${block}`);
+    totalChars += header.length + block.length + 2;
+  }
+
+  return {
+    file: relPath,
+    windowed: true,
+    note: `대용량 파일(${content.length}자)의 핵심 원문 구간 발췌입니다. find 문자열은 각 구간 내부의 연속 원문 그대로 사용하세요.`,
+    content: chunks.join('\n\n'),
+  };
 }
 
 function neutralizeUntrustedPromptText(raw, maxLen = 1500) {
@@ -439,14 +547,14 @@ async function requestImplementationPatch({
     '</target_files>',
   ].join('\n');
 
-  const { parsed, model } = await callGeminiJson({
+  const { parsed, model, lastError } = await callGeminiJson({
     prompt,
     apiKey,
     models,
     fetchImpl,
-    timeoutMs: 60000,
+    timeoutMs: 90000,
   });
-  return { parsed, model };
+  return { parsed, model, lastError };
 }
 
 /**
@@ -883,12 +991,14 @@ export async function runApprovedDevPipeline(options = {}) {
     .map((relPath) => {
       const content = fs.readFileSync(path.resolve(repoRoot, relPath), 'utf8');
       if (content.length > MAX_FILE_READ_CHARS) return null;
-      return { file: relPath, content };
+      return buildSmartFileContext(relPath, content, report, plan, founderNote);
     })
     .filter(Boolean);
 
   if (fileContexts.length === 0) {
-    return finalizeFailure('자동 수정 가능한 대상 소스 파일을 찾지 못했습니다.');
+    return finalizeFailure(
+      `자동 수정 가능한 대상 소스 파일을 찾지 못했습니다 (후보: ${targetFiles.join(', ') || '없음'}).`
+    );
   }
 
   const allowedFileSet = new Set(fileContexts.map((f) => f.file));
@@ -900,7 +1010,7 @@ export async function runApprovedDevPipeline(options = {}) {
   let changedFiles = [];
 
   for (let attempt = 1; attempt <= MAX_SELF_HEAL_ATTEMPTS; attempt += 1) {
-    const { parsed } = await requestImplementationPatch({
+    const { parsed, lastError } = await requestImplementationPatch({
       report,
       plan,
       founderNote,
@@ -913,7 +1023,11 @@ export async function runApprovedDevPipeline(options = {}) {
     });
 
     if (!parsed || parsed.canImplement !== true || !Array.isArray(parsed.edits) || parsed.edits.length === 0) {
-      previousError = parsed?.reasonKo || '구체적인 코드 패치를 생성하지 못했습니다.';
+      previousError =
+        parsed?.reasonKo ||
+        (lastError
+          ? `Gemini 코드 생성 응답 실패 (${lastError})`
+          : '구체적인 코드 패치를 생성하지 못했습니다.');
       continue;
     }
 
@@ -1185,7 +1299,7 @@ async function main() {
     dryRun: args.dryRun,
   });
   process.stdout.write(
-    `[antigravity-dev] Report #${result.reportId} -> status=${result.status} merged=${result.merged} files=${result.changedFiles.length}\n`
+    `[antigravity-dev] Report #${result.reportId} -> status=${result.status} merged=${result.merged} files=${result.changedFiles.length}${result.failureReason ? ` reason=${result.failureReason}` : ''}\n`
   );
   if (!result.ok && !result.dryRun) {
     process.exitCode = 0; // Keep workflow summary clean while alerting founder via email

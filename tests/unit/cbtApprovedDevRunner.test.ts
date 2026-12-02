@@ -28,6 +28,7 @@ import {
 import {
   applyExactEdits,
   buildScrubbedVerificationEnv,
+  buildSmartFileContext,
   detectDeployTargets,
   isSafeEditableRepoFile,
   renderDevOutcomeEmail,
@@ -264,6 +265,22 @@ describe('Antigravity autonomous dev runner safety guardrails and self-healing l
       backendChanged: true,
       frontendChanged: true,
     });
+
+    const largeSource = fs.readFileSync(
+      path.join(REPO_ROOT, 'src/components/SkinToneAnalysisModal.jsx'),
+      'utf8'
+    );
+    const smartCtx = buildSmartFileContext(
+      'src/components/SkinToneAnalysisModal.jsx',
+      largeSource,
+      { message: '얼굴 다시 등록한뒤에 캐릭터가 안만들어져요', route: '/app#outfits' },
+      null,
+      ''
+    );
+    assert.equal(smartCtx.file, 'src/components/SkinToneAnalysisModal.jsx');
+    assert.equal(smartCtx.windowed, true);
+    assert.ok(smartCtx.content.length > 5000 && smartCtx.content.length <= 56000);
+    assert.match(smartCtx.content, /verbatim lines/);
   });
 
   test('applies exact edits transactionally and self-heals on second verification attempt in dry-run', async () => {

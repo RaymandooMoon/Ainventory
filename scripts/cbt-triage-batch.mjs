@@ -241,8 +241,10 @@ export function inferSuspectedFiles(report) {
     pushUnique('src/components/ItemDetailSheet.jsx');
     pushUnique('src/components/OutfitStudioView.jsx');
   }
-  if (/본인\s*사진|프로필\s*사진|내\s*사진|얼굴\s*사진|사진\s*변경/.test(combined)) {
+  if (/본인\s*사진|프로필\s*사진|내\s*사진|얼굴\s*사진|얼굴\s*다시|얼굴\s*등록|사진\s*변경|캐릭터|아바타\s*생성/.test(combined)) {
     pushUnique('src/components/SkinToneAnalysisModal.jsx');
+    pushUnique('src/components/AvatarStudioControls.jsx');
+    pushUnique('src/components/Studio2DFittingViewer.jsx');
     pushUnique('src/components/AccountSettingsSheet.jsx');
   }
   if (/calendar|캘린더|달력|일정/.test(combined)) {
