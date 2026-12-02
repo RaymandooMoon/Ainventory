@@ -110,6 +110,39 @@ describe('Cloudflare Worker Anti-Scraper Shield & Investor Data-Room Passcode Ga
     assert.equal(browserRoot.status, 200);
     assert.match(browserRoot.headers.get('X-Robots-Tag') || '', /noai/);
     assert.match(browserRoot.headers.get('Vary') || '', /User-Agent/);
+
+    // Program/startup verification clients (Google for Startups, NVIDIA Inception, standard HTTP clients)
+    // can read public root / (200 OK) while staying strictly blocked (403) on /ir/*, /app, and /assets/*.js
+    for (const verifierUa of [
+      'Google-Extended',
+      'python-requests/2.32.3',
+      'Go-http-client/2.0',
+      'curl/8.5.0',
+    ]) {
+      const publicRootRes = await worker.fetch(
+        new Request('https://www.ainvtry.com/', {
+          headers: { 'User-Agent': verifierUa },
+        }),
+        { ASSETS: assets }
+      );
+      assert.equal(publicRootRes.status, 200, `Expected ${verifierUa} to read public root /`);
+
+      const protectedIrRes = await worker.fetch(
+        new Request('https://www.ainvtry.com/ir/', {
+          headers: { 'User-Agent': verifierUa },
+        }),
+        { ASSETS: assets, IR_ACCESS_PASSCODE: 'test-passcode-99' }
+      );
+      assert.equal(protectedIrRes.status, 403, `Expected ${verifierUa} to remain blocked on /ir/`);
+
+      const protectedAppRes = await worker.fetch(
+        new Request('https://ainvtry.com/app', {
+          headers: { 'User-Agent': verifierUa },
+        }),
+        { ASSETS: assets }
+      );
+      assert.equal(protectedAppRes.status, 403, `Expected ${verifierUa} to remain blocked on /app`);
+    }
   });
 
   it('blocks direct non-browser JS bundle scraping and removes /sitemap.xml with 404', async () => {

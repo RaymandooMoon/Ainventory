@@ -24,6 +24,7 @@ import {
   buildRemovedSitemapResponse,
   handleInvestorApiRoute,
   handleProtectedIrRoute,
+  isAllowedPublicLandingVerifier,
   isAuthorizedBrowserBundleFetch,
   isBlockedAiScraper,
   isInvestorDeckPath,
@@ -31,7 +32,11 @@ import {
   resetInvestorShieldForTests,
 } from './investorShield.js';
 
-export { isAuthorizedBrowserBundleFetch, isBlockedAiScraper };
+export {
+  isAllowedPublicLandingVerifier,
+  isAuthorizedBrowserBundleFetch,
+  isBlockedAiScraper,
+};
 
 const DEFAULT_UPSTREAM_ORIGIN = 'https://ainventory-api-2xrmog66nq-du.a.run.app';
 const DEFAULT_SITE_ORIGIN = 'https://ainvtry.com';
@@ -1953,7 +1958,12 @@ export function createWorkerHandler(fetchImpl = fetch) {
         return handleProtectedIrRoute(request, url, env, { sha256Hex, verifyEdgeToken }, ctx);
       }
 
-      if (isBlockedAiScraper(request.headers.get('user-agent'))) {
+      const isPublicLandingHtml = url.pathname === '/' || url.pathname === '/index.html';
+      const requestUserAgent = request.headers.get('user-agent');
+      if (
+        isBlockedAiScraper(requestUserAgent) &&
+        !(isPublicLandingHtml && isAllowedPublicLandingVerifier(requestUserAgent))
+      ) {
         return buildForbiddenScraperResponse();
       }
 

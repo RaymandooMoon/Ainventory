@@ -32,8 +32,15 @@ export function resetInvestorShieldForTests() {
   irUnlockFailBuckets.clear();
 }
 
+const PUBLIC_LANDING_VERIFIER_UA_RE =
+  /\b(?:Google-Extended|GoogleOther|Google-InspectionTool|python-requests|python-urllib|httpx|aiohttp|Go-http-client|libwww-perl)\b|curl\/|wget\//i;
+
 export function isBlockedAiScraper(userAgent) {
   return AI_SCRAPER_UA_RE.test(String(userAgent || ''));
+}
+
+export function isAllowedPublicLandingVerifier(userAgent) {
+  return PUBLIC_LANDING_VERIFIER_UA_RE.test(String(userAgent || ''));
 }
 
 export function isJsBundleAssetPath(pathname) {
