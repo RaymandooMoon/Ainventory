@@ -270,17 +270,28 @@ describe('Antigravity autonomous dev runner safety guardrails and self-healing l
       path.join(REPO_ROOT, 'src/components/SkinToneAnalysisModal.jsx'),
       'utf8'
     );
-    const smartCtx = buildSmartFileContext(
+    const fullCtx = buildSmartFileContext(
       'src/components/SkinToneAnalysisModal.jsx',
       largeSource,
       { message: '얼굴 다시 등록한뒤에 캐릭터가 안만들어져요', route: '/app#outfits' },
       null,
       ''
     );
-    assert.equal(smartCtx.file, 'src/components/SkinToneAnalysisModal.jsx');
-    assert.equal(smartCtx.windowed, true);
-    assert.ok(smartCtx.content.length > 5000 && smartCtx.content.length <= 56000);
-    assert.match(smartCtx.content, /verbatim lines/);
+    assert.equal(fullCtx.file, 'src/components/SkinToneAnalysisModal.jsx');
+    assert.equal(fullCtx.windowed, false);
+    assert.equal(fullCtx.content.length, largeSource.length);
+
+    const hugeSynthetic = `${'const paddingLine = 1;\n'.repeat(12000)}function handleAvatarFaceReset() { return true; }\n`;
+    const windowedCtx = buildSmartFileContext(
+      'src/components/HugeDemo.jsx',
+      hugeSynthetic,
+      { message: '얼굴 다시 등록한뒤에 캐릭터가 안만들어져요', route: '/app#outfits' },
+      null,
+      ''
+    );
+    assert.equal(windowedCtx.windowed, true);
+    assert.match(windowedCtx.content, /verbatim lines/);
+    assert.match(windowedCtx.content, /handleAvatarFaceReset/);
   });
 
   test('applies exact edits transactionally and self-heals on second verification attempt in dry-run', async () => {

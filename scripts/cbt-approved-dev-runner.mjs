@@ -49,9 +49,11 @@ const DEFAULT_FROM_EMAIL = 'iNVTRY Antigravity <newsletter@ainvtry.com>';
 const DEFAULT_FOUNDER_EMAIL = 'raymond@ainvtry.com';
 const DEFAULT_TIMEOUT_MS = 45000;
 const MAX_SELF_HEAL_ATTEMPTS = 3;
-const MAX_EDIT_FILES = 4;
-const MAX_FILE_READ_CHARS = 300000;
-const MAX_PROMPT_FILE_CHARS = 54000;
+const MAX_FILE_FETCH_TURNS = 2;
+const MAX_EDIT_FILES = 6;
+const MAX_FILE_READ_CHARS = 350000;
+const MAX_PROMPT_FILE_CHARS = 240000;
+const MAX_TOTAL_CONTEXT_CHARS = 720000;
 
 const ALLOWED_EDIT_PREFIXES = ['src/', 'server/', 'site/', 'tests/'];
 const BLOCKED_EDIT_PATTERNS = [
@@ -267,10 +269,26 @@ async function fetchWithTimeout(fetchImpl, url, init, timeoutMs = DEFAULT_TIMEOU
  * List candidate files under key directories so Gemini can discover exact file paths.
  */
 function buildCompactRepoIndex(repoRoot = REPO_ROOT) {
-  const roots = ['src/components', 'src/utils', 'src/styles', 'server'];
+  const roots = [
+    'src/components',
+    'src/services',
+    'src/store',
+    'src/hooks',
+    'src/utils',
+    'src/styles',
+    'server',
+  ];
   const collected = [];
+  for (const topFile of ['src/App.jsx', 'src/App.tsx', 'src/main.jsx', 'src/main.tsx']) {
+    if (
+      fs.existsSync(path.resolve(repoRoot, topFile)) &&
+      isSafeEditableRepoFile(topFile, repoRoot)
+    ) {
+      collected.push(topFile);
+    }
+  }
   const walk = (dirRel, depth = 0) => {
-    if (depth > 2 || collected.length >= 160) return;
+    if (depth > 2 || collected.length >= 300) return;
     const absDir = path.resolve(repoRoot, dirRel);
     if (!fs.existsSync(absDir)) return;
     for (const entry of fs.readdirSync(absDir, { withFileTypes: true })) {
@@ -280,7 +298,7 @@ function buildCompactRepoIndex(repoRoot = REPO_ROOT) {
       } else if (/\.(tsx?|jsx?|css)$/.test(entry.name) && isSafeEditableRepoFile(childRel, repoRoot)) {
         collected.push(childRel);
       }
-      if (collected.length >= 160) break;
+      if (collected.length >= 300) break;
     }
   };
   for (const r of roots) walk(r, 0);
@@ -526,7 +544,7 @@ async function discoverTargetFiles({ report, plan, founderNote, repoIndex, apiKe
     '</repo_index>',
   ].join('\n');
 
-  const { parsed } = await callGeminiJson({ prompt, apiKey, models, fetchImpl, timeoutMs: 25000 });
+  const { parsed } = await callGeminiJson({ prompt, apiKey, models, fetchImpl, timeoutMs: 45000 });
   const picked = sanitizeSuspectedFiles(parsed?.files).filter((f) =>
     isSafeEditableRepoFile(f, repoRoot)
   );
@@ -539,13 +557,16 @@ async function discoverTargetFiles({ report, plan, founderNote, repoIndex, apiKe
 }
 
 /**
- * Request exact code edits from Gemini, including previous verification errors when self-healing.
+ * Request exact code edits from Gemini, including previous verification errors when self-healing
+ * and optional `requestMoreFiles` dynamic file loading.
  */
 async function requestImplementationPatch({
   report,
   plan,
   founderNote,
   fileContexts,
+  repoIndex = [],
+  canRequestMoreFiles = false,
   previousError,
   attempt,
   apiKey,
@@ -561,9 +582,11 @@ async function requestImplementationPatch({
     '2. find 문자열은 대상 파일 원문에 정확히 1회만 등장하는 연속 블록이어야 합니다.',
     '3. TypeScript strict 모드와 oxlint 규칙을 반드시 지키고, UI 문구는 자연스러운 한국어·영어 쌍(tx/i18n)을 유지하세요.',
     '4. Apple HIG 무채색 미니멀 디자인 토큰을 유지하고, 과장된 표현이나 console.log를 남기지 마세요.',
-    '5. 제공된 파일만으로 안전하게 해결할 수 없다면 canImplement: false와 reasonKo를 반환하세요.',
+    canRequestMoreFiles
+      ? '5. 다른 파일을 추가로 읽어야 정확한 원인을 파악하고 수정할 수 있다면 canImplement: false와 함께 requestMoreFiles: ["src/..."] 배열(최대 4개, <repo_index>에 있는 경로만)을 반환하세요. 즉시 해당 파일 원문을 추가로 제공해 드립니다.'
+      : '5. 제공된 파일만으로 안전하게 해결할 수 없다면 canImplement: false와 reasonKo를 반환하세요.',
     '6. 반드시 아래 JSON 스키마만 출력하세요:',
-    '{"canImplement":true|false,"reasonKo":"string","summaryKo":"string","commitMessage":"fix(cbt): ...","edits":[{"file":"src/...","find":"...","replace":"..."}]}',
+    '{"canImplement":true|false,"reasonKo":"string","requestMoreFiles":["src/..."],"summaryKo":"string","commitMessage":"fix(cbt): ...","edits":[{"file":"src/...","find":"...","replace":"..."}]}',
     '',
     `현재 시도: ${attempt}/${MAX_SELF_HEAL_ATTEMPTS}`,
     ...(previousError
@@ -587,6 +610,9 @@ async function requestImplementationPatch({
     '<founder_note>',
     neutralizeUntrustedPromptText(founderNote || report.founderNote || report.founder_note || '', 1000),
     '</founder_note>',
+    ...(canRequestMoreFiles && repoIndex.length > 0
+      ? ['<repo_index>', JSON.stringify(repoIndex), '</repo_index>']
+      : []),
     '<target_files>',
     JSON.stringify(fileContexts),
     '</target_files>',
@@ -597,7 +623,7 @@ async function requestImplementationPatch({
     apiKey,
     models,
     fetchImpl,
-    timeoutMs: 90000,
+    timeoutMs: 120000,
   });
   return { parsed, model, lastError };
 }
@@ -1032,13 +1058,29 @@ export async function runApprovedDevPipeline(options = {}) {
     fetchImpl,
     repoRoot,
   });
-  const fileContexts = targetFiles
-    .map((relPath) => {
-      const content = fs.readFileSync(path.resolve(repoRoot, relPath), 'utf8');
-      if (content.length > MAX_FILE_READ_CHARS) return null;
-      return buildSmartFileContext(relPath, content, report, plan, founderNote);
-    })
-    .filter(Boolean);
+  const fileContexts = [];
+  const allowedFileSet = new Set();
+  let totalContextChars = 0;
+
+  const tryAddFileContext = (relPath) => {
+    if (!isSafeEditableRepoFile(relPath, repoRoot) || allowedFileSet.has(relPath)) return false;
+    const absPath = path.resolve(repoRoot, relPath);
+    if (!fs.existsSync(absPath) || !fs.statSync(absPath).isFile()) return false;
+    const content = fs.readFileSync(absPath, 'utf8');
+    if (content.length > MAX_FILE_READ_CHARS) return false;
+    const ctx = buildSmartFileContext(relPath, content, report, plan, founderNote);
+    if (fileContexts.length > 0 && totalContextChars + ctx.content.length > MAX_TOTAL_CONTEXT_CHARS) {
+      return false;
+    }
+    fileContexts.push(ctx);
+    allowedFileSet.add(relPath);
+    totalContextChars += ctx.content.length;
+    return true;
+  };
+
+  for (const relPath of targetFiles) {
+    tryAddFileContext(relPath);
+  }
 
   if (fileContexts.length === 0) {
     return finalizeFailure(
@@ -1046,26 +1088,47 @@ export async function runApprovedDevPipeline(options = {}) {
     );
   }
 
-  const allowedFileSet = new Set(fileContexts.map((f) => f.file));
-
-  // 3. Multi-attempt implementation & self-healing verification loop
+  // 3. Multi-attempt implementation & self-healing verification loop (with dynamic file fetch turns)
   let previousError = '';
   let winningPatch = null;
   let winningOriginals = null;
   let changedFiles = [];
+  let fileFetchTurns = 0;
 
   for (let attempt = 1; attempt <= MAX_SELF_HEAL_ATTEMPTS; attempt += 1) {
+    const canRequestMoreFiles = fileFetchTurns < MAX_FILE_FETCH_TURNS;
     const { parsed, lastError } = await requestImplementationPatch({
       report,
       plan,
       founderNote,
       fileContexts,
+      repoIndex,
+      canRequestMoreFiles,
       previousError,
       attempt,
       apiKey: geminiApiKey,
       models,
       fetchImpl,
     });
+
+    if (
+      canRequestMoreFiles &&
+      parsed &&
+      parsed.canImplement !== true &&
+      Array.isArray(parsed.requestMoreFiles) &&
+      parsed.requestMoreFiles.length > 0
+    ) {
+      const requested = sanitizeSuspectedFiles(parsed.requestMoreFiles).slice(0, 4);
+      let addedCount = 0;
+      for (const reqFile of requested) {
+        if (tryAddFileContext(reqFile)) addedCount += 1;
+      }
+      if (addedCount > 0) {
+        fileFetchTurns += 1;
+        attempt -= 1; // Do not consume a patch/verify attempt for a file-discovery turn
+        continue;
+      }
+    }
 
     if (!parsed || parsed.canImplement !== true || !Array.isArray(parsed.edits) || parsed.edits.length === 0) {
       previousError =
