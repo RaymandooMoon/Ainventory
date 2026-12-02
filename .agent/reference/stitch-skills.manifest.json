@@ -10,14 +10,15 @@
   },
   "internalizedAt": "2026-11-25",
   "canonicalDirectory": ".agent/skills",
-  "symlinkDirectory": ".agents/skills",
+  "symlinkDirectory": null,
   "adaptations": [
     "Normalized 8 upstream `stitch::<slug>` frontmatter names to lowercase kebab-case `<slug>` matching directory names for full Agent Skills open-standard compatibility (Antigravity, Claude Code, Codex, Cursor, OpenCode).",
     "Added provenance `metadata` (`origin`, `plugin`, `upstream_name`, `upstream_commit`, `license`) to all 16 SKILL.md frontmatters.",
     "Resolved `<SKILL_DIR>` and `stitch-skills/plugins/...` script paths to concrete `.agent/skills/<name>/...` paths.",
     "Enhanced `upload-to-stitch/scripts/upload_to_stitch.py` to support reading `STITCH_API_KEY` from the environment when `--api-key` is omitted (aligning with `.agent/rules/web/stitch-first-ui.md` secret hygiene) while preserving `--api-key` compatibility.",
     "Added Ainventory project adaptation notes referencing Stitch project `projects/11505180160165595336`, design system asset `assets/98bc4c44edea4f0898f4a037ca720090`, `.stitch/DESIGN.md`, and `.agent/rules/web/stitch-first-ui.md`.",
-    "Fixed broken relative repository links in `shadcn-ui/README.md`."
+    "Fixed broken relative repository links in `shadcn-ui/README.md`.",
+    "Removed duplicate root `.agents -> .agent` symlink to prevent 4x workspace indexing timeouts (`context deadline exceeded`) in Antigravity Remote Conversations."
   ],
   "plugins": {
     "stitch-design": [

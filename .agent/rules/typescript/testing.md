@@ -1,6 +1,6 @@
 ---
-trigger: glob
-globs: "**/*.ts,**/*.tsx,**/*.js,**/*.jsx"
+trigger: model_decision
+description: "TypeScript unit, API, and Playwright E2E testing conventions"
 ---
 # TypeScript/JavaScript Testing
 

@@ -1,6 +1,6 @@
 ---
-trigger: glob
-globs: "**/*.ts,**/*.tsx,**/*.js,**/*.jsx"
+trigger: model_decision
+description: "TypeScript design patterns: discriminated unions, typed API envelopes, and repository interfaces"
 ---
 # TypeScript/JavaScript Patterns
 

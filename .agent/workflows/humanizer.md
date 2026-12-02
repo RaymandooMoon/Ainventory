@@ -9,7 +9,7 @@ argument-hint: "[target files or topic, e.g. homepage & IR deck]"
 
 ## Execution Steps
 
-1. Read the canonical skill instructions at `.agent/skills/humanizer/SKILL.md` (symlinked at `.agents/skills/humanizer/SKILL.md`) and the mandatory UI gate rule at `.agent/rules/web/humanizer-ui-gate.md`.
+1. Read the canonical skill instructions at `.agent/skills/humanizer/SKILL.md` and the mandatory UI gate rule at `.agent/rules/web/humanizer-ui-gate.md`.
 2. Identify the target copy surfaces from `$ARGUMENTS` (covering App UI `src/App.jsx` + `src/components/**` + `src/utils/i18n.ts`, Stitch designs `.stitch/**`, homepage `site/index.html` + `src/data/content.ts` + `src/site/hud/`, and IR deck `docs/ir-deck/index.html` + `docs/ir-deck/ir-deck-i18n.js`).
 3. Respect all **Ainventory Project Guardrails** in `.agent/skills/humanizer/SKILL.md`:
    - Never overwrite founder-authored Hero/Cover copy (`"어서 오세요, 당신의 인벤토리에"`, `"The CyberTrunk"`, etc.) unless explicitly requested.

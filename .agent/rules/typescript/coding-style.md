@@ -1,6 +1,6 @@
 ---
-trigger: glob
-globs: "**/*.ts,**/*.tsx,**/*.js,**/*.jsx"
+trigger: model_decision
+description: "TypeScript/JavaScript strict typing, narrowing, immutability, and module hygiene"
 ---
 # TypeScript/JavaScript Coding Style
 

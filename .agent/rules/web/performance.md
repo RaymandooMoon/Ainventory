@@ -1,6 +1,6 @@
 ---
-trigger: glob
-globs: "**/*.css,**/*.scss,**/*.sass,**/*.less,**/*.html,**/*.tsx,**/*.jsx,**/*.vue,**/*.svelte"
+trigger: model_decision
+description: "Web performance budgets, asset/image optimization, bundle splitting, and 60fps rendering"
 ---
 > This file extends [common/performance.md](../common/performance.md) with web-specific performance content.
 

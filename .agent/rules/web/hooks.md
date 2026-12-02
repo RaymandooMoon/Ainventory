@@ -1,6 +1,6 @@
 ---
-trigger: glob
-globs: "**/*.css,**/*.scss,**/*.sass,**/*.less,**/*.html,**/*.tsx,**/*.jsx,**/*.vue,**/*.svelte"
+trigger: model_decision
+description: "Frontend post-edit checks for CSS/HTML/UI accessibility, console cleanliness, and responsive viewports"
 ---
 > This file extends [common/hooks.md](../common/hooks.md) with web-specific hook recommendations.
 

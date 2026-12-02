@@ -1,6 +1,6 @@
 ---
-trigger: glob
-globs: "**/*.test.tsx,**/*.test.jsx,**/*.spec.tsx,**/*.spec.jsx,**/__tests__/**/*.ts,**/__tests__/**/*.tsx"
+trigger: model_decision
+description: "React component testing, behavioral assertions, accessibility checks, and E2E boundaries"
 ---
 # React Testing
 

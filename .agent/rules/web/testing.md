@@ -1,6 +1,6 @@
 ---
-trigger: glob
-globs: "**/*.css,**/*.scss,**/*.sass,**/*.less,**/*.html,**/*.tsx,**/*.jsx,**/*.vue,**/*.svelte"
+trigger: model_decision
+description: "Browser UI and mobile viewport Playwright verification standards"
 ---
 > This file extends [common/testing.md](../common/testing.md) with web-specific testing content.
 

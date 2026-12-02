@@ -1,6 +1,6 @@
 ---
-trigger: glob
-globs: "**/*.ts,**/*.tsx,**/*.js,**/*.jsx"
+trigger: model_decision
+description: "Post-edit verification workflow for TypeScript/JavaScript files (oxlint and tsc --noEmit)"
 ---
 # TypeScript/JavaScript Hooks
 

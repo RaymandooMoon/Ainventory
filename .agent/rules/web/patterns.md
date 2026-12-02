@@ -1,6 +1,6 @@
 ---
-trigger: glob
-globs: "**/*.css,**/*.scss,**/*.sass,**/*.less,**/*.html,**/*.tsx,**/*.jsx,**/*.vue,**/*.svelte"
+trigger: model_decision
+description: "Frontend state, progressive enhancement, Core Web Vitals, and resilient UI patterns"
 ---
 > This file extends [common/patterns.md](../common/patterns.md) with web-specific patterns.
 

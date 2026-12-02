@@ -7,7 +7,7 @@ tools:
   - find_by_name
   - run_command
   - write_to_file
-model: pro
+model: inherit
 ---
 
 ## Tool guardrails

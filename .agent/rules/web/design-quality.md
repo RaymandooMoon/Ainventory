@@ -1,6 +1,6 @@
 ---
-trigger: glob
-globs: "**/*.css,**/*.scss,**/*.sass,**/*.less,**/*.html,**/*.tsx,**/*.jsx,**/*.vue,**/*.svelte"
+trigger: model_decision
+description: "Apple HIG monochrome visual quality, 8pt grid, typography, contrast, and 44px touch targets"
 ---
 > This file extends [common/patterns.md](../common/patterns.md) with web-specific design-quality guidance.
 

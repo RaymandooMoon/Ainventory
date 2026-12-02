@@ -1,6 +1,6 @@
 ---
-trigger: glob
-globs: "**/*.tsx,**/*.jsx,**/components/**/*.ts,**/components/**/*.js,**/app/**/*.tsx,**/pages/**/*.tsx"
+trigger: model_decision
+description: "React architectural patterns, state placement, error boundaries, and accessible UI composition"
 ---
 # React Patterns
 

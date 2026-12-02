@@ -1,6 +1,6 @@
 ---
-trigger: glob
-globs: "**/*.ts,**/*.tsx,**/*.js,**/*.jsx,**/*.html,**/manifest.webmanifest"
+trigger: model_decision
+description: "Korean/English UI copy standards, translation synchronization, and Ainventory copy guardrails"
 ---
 > This file extends [common/coding-style.md](../common/coding-style.md) and [web/design-quality.md](./design-quality.md) with UI copy, localization, and Korean proofreading governance.
 

@@ -355,6 +355,63 @@ if (
   }
 }
 
+// 5. Antigravity harness health gate (block .agents symlink & <user_rules> truncation overflow)
+if (
+  stagedFiles.some(
+    (f) => f === '.agents' || f.startsWith('.agents/') || f === 'AGENTS.md' || f.startsWith('.agent/rules/'),
+  )
+) {
+  if (stagedFiles.some((f) => f === '.agents' || f.startsWith('.agents/'))) {
+    console.error(
+      '[Pre-Commit] BLOCKED .agents symlink/directory: use .agent/ only to prevent Antigravity indexing deadlocks.',
+    );
+    hasBlockingError = true;
+  }
+  const stagedSet = new Set(stagedFiles);
+  const agentsContent = getFileContent('AGENTS.md', stagedSet.has('AGENTS.md'));
+  let alwaysOnBytes = 0;
+  if (agentsContent !== null) {
+    const agentsBytes = Buffer.byteLength(agentsContent, 'utf8');
+    alwaysOnBytes += agentsBytes;
+    if (agentsBytes > 12_000) {
+      console.error(
+        `[Pre-Commit] AGENTS.md is ${agentsBytes} bytes (limit 12,000) — keep details in .agent/ to prevent <user_rules> truncation.`,
+      );
+      hasBlockingError = true;
+    }
+  }
+  const rulesRoot = path.resolve(process.cwd(), '.agent', 'rules');
+  const walkRuleFiles = (dir) => {
+    if (!fs.existsSync(dir)) return [];
+    const out = [];
+    for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+      const full = path.join(dir, entry.name);
+      if (entry.isDirectory()) out.push(...walkRuleFiles(full));
+      else if (entry.isFile() && entry.name.endsWith('.md')) out.push(full);
+    }
+    return out;
+  };
+  for (const fullRulePath of walkRuleFiles(rulesRoot)) {
+    const relRulePath = path.relative(process.cwd(), fullRulePath).replace(/\\/g, '/');
+    const ruleContent = getFileContent(relRulePath, stagedSet.has(relRulePath));
+    if (ruleContent === null) continue;
+    const fmMatch = ruleContent.match(/^---\r?\n([\s\S]*?)\r?\n---/);
+    const triggerMatch = fmMatch ? fmMatch[1].match(/^trigger:\s*(\S+)/m) : null;
+    if (!triggerMatch) {
+      console.error(`[Pre-Commit] ${relRulePath} is missing YAML frontmatter trigger: field.`);
+      hasBlockingError = true;
+    } else if (triggerMatch[1] === 'always_on') {
+      alwaysOnBytes += Buffer.byteLength(ruleContent, 'utf8');
+    }
+  }
+  if (alwaysOnBytes > 22_000) {
+    console.error(
+      `[Pre-Commit] Combined AGENTS.md + always_on rules = ${alwaysOnBytes} bytes (limit 22,000) — exceeds <user_rules> budget.`,
+    );
+    hasBlockingError = true;
+  }
+}
+
 if (hasBlockingError) {
   process.exit(1);
 }

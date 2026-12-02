@@ -1,6 +1,6 @@
 ---
-trigger: glob
-globs: "**/*.tsx,**/*.jsx,**/components/**/*.ts,**/app/**/*.ts,**/pages/**/*.ts"
+trigger: model_decision
+description: "React XSS prevention, safe URL/HTML handling, and client-side secret/token hygiene"
 ---
 # React Security
 

@@ -1,3 +1,7 @@
+---
+trigger: manual
+description: "Reference documentation for .agent/rules directory layout and layered override conventions"
+---
 # Rules
 
 ## Structure

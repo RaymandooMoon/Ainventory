@@ -1,3 +1,7 @@
+---
+trigger: model_decision
+description: "Executable User Process Map (UPM) SSOT drift pre-check, process-map-curator Maker update, and pr-test-analyzer QC gate"
+---
 # Executable User Process Map (UPM) Governance & Maker-Checker Gate
 
 ## Purpose

@@ -35,7 +35,7 @@ All new or changed UI design (screens, layouts, components, visual redesigns) MU
 
 ## Internalized Stitch Skills (`google-labs-code/stitch-skills`)
 
-All 16 official skills from `google-labs-code/stitch-skills` (Apache-2.0 — [.agent/LICENSE-STITCH-SKILLS.md](../../LICENSE-STITCH-SKILLS.md)) are internalized under `.agent/skills/` (`.agents/skills/`). Prefer these local skills at each stage of the Stitch-First workflow:
+All 16 official skills from `google-labs-code/stitch-skills` (Apache-2.0 — [.agent/LICENSE-STITCH-SKILLS.md](../../LICENSE-STITCH-SKILLS.md)) are internalized under `.agent/skills/`. Prefer these local skills at each stage of the Stitch-First workflow:
 
 | Workflow Stage | Local Skill(s) in `.agent/skills/` |
 | :--- | :--- |

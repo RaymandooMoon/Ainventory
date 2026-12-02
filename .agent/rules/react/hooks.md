@@ -1,6 +1,6 @@
 ---
-trigger: glob
-globs: "**/*.tsx,**/*.jsx,**/hooks/**/*.ts,**/hooks/**/*.js,**/use-*.ts,**/use-*.tsx"
+trigger: model_decision
+description: "React hooks rules of hooks, dependency arrays, custom hook extraction, and effect hygiene"
 ---
 # React Hooks
 

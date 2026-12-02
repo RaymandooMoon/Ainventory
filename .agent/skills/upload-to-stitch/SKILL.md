@@ -40,7 +40,7 @@ Use `list_projects` to find the correct `projectId` (Ainventory default: `115051
 
 Per [.agent/rules/web/stitch-first-ui.md](../../rules/web/stitch-first-ui.md), **never print, log, or commit the Stitch API key**. Prefer loading `STITCH_API_KEY` into the environment directly from gitignored local configs:
 - **Ainventory local env**: `.env.local` (`STITCH_API_KEY=...`, gitignored)
-- **Antigravity**: `~/.gemini/config/mcp_config.json`, gitignored `.agent/mcp_config.json` (`.agents/mcp_config.json`), `.gemini/antigravity/mcp_config.json`, or `.gemini/jetski/mcp_config.json`
+- **Antigravity**: `~/.gemini/config/mcp_config.json`, gitignored `.agent/mcp_config.json`, `.gemini/antigravity/mcp_config.json`, or `.gemini/jetski/mcp_config.json`
 - **Gemini CLI**: `~/.gemini/settings.json` or `~/.gemini/extensions/Stitch/gemini-extension.json`
 - **Claude Code**: `~/.claude.json`
 

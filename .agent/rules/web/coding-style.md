@@ -1,6 +1,6 @@
 ---
-trigger: glob
-globs: "**/*.css,**/*.scss,**/*.sass,**/*.less,**/*.html,**/*.tsx,**/*.jsx,**/*.vue,**/*.svelte"
+trigger: model_decision
+description: "Web HTML/CSS semantic markup, responsive layout, custom properties, and stylesheet structure"
 ---
 > This file extends [common/coding-style.md](../common/coding-style.md) with web-specific frontend content.
 

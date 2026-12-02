@@ -1,6 +1,6 @@
 ---
-trigger: glob
-globs: "**/*.ts,**/*.tsx,**/*.js,**/*.jsx"
+trigger: model_decision
+description: "TypeScript/Node.js secret handling, schema input validation, and dependency security"
 ---
 # TypeScript/JavaScript Security
 

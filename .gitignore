@@ -47,9 +47,12 @@ playwright/.cache/
 __pycache__/
 *.pyc
 
+# Prevent duplicate .agents -> .agent symlink (causes 4x workspace indexing timeout in Antigravity)
+.agents
+.agents/
+
 # Local MCP server credentials (never commit real API keys!)
 .agent/mcp_config.json
-.agents/mcp_config.json
 .mcp.json
 
 # Quixel Megascans (Fab Standard License: never redistribute raw/synced assets in public repos)

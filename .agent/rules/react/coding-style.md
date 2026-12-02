@@ -1,6 +1,6 @@
 ---
-trigger: glob
-globs: "**/*.tsx,**/*.jsx,**/components/**/*.ts,**/components/**/*.js,**/hooks/**/*.ts,**/hooks/**/*.js"
+trigger: model_decision
+description: "React 19 component coding style, immutability, props typing, and JSX composition rules"
 ---
 # React Coding Style
 
