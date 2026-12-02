@@ -4045,10 +4045,14 @@ export function createApiRouter(options = {}) {
         : typeof req.query?.since === 'string'
           ? req.query.since.trim()
           : '';
+    const includeSent =
+      String(req.query?.includeSent ?? req.query?.include_sent ?? '')
+        .trim()
+        .toLowerCase() === 'true';
     const publicOrigin = resolvePublicOrigin(req);
 
     const [pendingReports, healthStats] = await Promise.all([
-      getPendingBatchForTriage(db, { sinceIso: rawSince || null }),
+      getPendingBatchForTriage(db, { sinceIso: rawSince || null, includeSent }),
       getCbtDailyHealthStats(db, { sinceIso: rawSince || null }),
     ]);
 

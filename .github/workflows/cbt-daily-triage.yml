@@ -21,6 +21,11 @@ on:
         required: false
         default: false
         type: boolean
+      include_sent:
+        description: '이미 브리핑 발송된 미해결 CBT 제보도 개선 방안·승인 버튼 포함해 재브리핑'
+        required: false
+        default: false
+        type: boolean
 
 permissions:
   contents: write
@@ -86,6 +91,7 @@ jobs:
           DRY_RUN: ${{ inputs.dry_run || false }}
           SINCE_ISO: ${{ inputs.since_iso || '' }}
           INCLUDE_ALL_PENDING: ${{ inputs.include_all_pending || false }}
+          INCLUDE_SENT: ${{ inputs.include_sent || false }}
         run: |
           ARGS=(--out /tmp/cbt-triage.json)
           if [ "$DRY_RUN" = "true" ]; then
@@ -95,6 +101,9 @@ jobs:
             ARGS+=(--since "$SINCE_ISO")
           elif [ "$INCLUDE_ALL_PENDING" = "true" ]; then
             ARGS+=(--all-pending)
+          fi
+          if [ "$INCLUDE_SENT" = "true" ]; then
+            ARGS+=(--include-sent)
           fi
           node scripts/cbt-triage-batch.mjs "${ARGS[@]}"
 

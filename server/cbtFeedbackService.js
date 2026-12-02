@@ -864,28 +864,30 @@ export async function listFeedbackReports(db, filters = {}) {
   };
 }
 
-export async function getPendingBatchForTriage(db, { sinceIso = null } = {}) {
+export async function getPendingBatchForTriage(db, { sinceIso = null, includeSent = false } = {}) {
   const cleanSince = typeof sinceIso === 'string' && sinceIso.trim() ? sinceIso.trim() : null;
-  const sql = cleanSince
-    ? `SELECT * FROM cbt_feedback_reports
-       WHERE digest_sent_at IS NULL AND created_at >= ?
-       ORDER BY
-         CASE severity WHEN 'p0_crash' THEN 0 WHEN 'high' THEN 1 ELSE 2 END ASC,
-         created_at ASC,
-         id ASC
-       LIMIT 200`
-    : `SELECT * FROM cbt_feedback_reports
-       WHERE digest_sent_at IS NULL
+  const conditions = [];
+  const params = [];
+
+  if (includeSent) {
+    conditions.push("status NOT IN ('deployed', 'resolved', 'dismissed')");
+  } else {
+    conditions.push('digest_sent_at IS NULL');
+  }
+  if (cleanSince) {
+    conditions.push('created_at >= ?');
+    params.push(cleanSince);
+  }
+
+  const sql = `SELECT * FROM cbt_feedback_reports
+       WHERE ${conditions.join(' AND ')}
        ORDER BY
          CASE severity WHEN 'p0_crash' THEN 0 WHEN 'high' THEN 1 ELSE 2 END ASC,
          created_at ASC,
          id ASC
        LIMIT 200`;
 
-  const rows = cleanSince
-    ? await db.prepare(sql).all(cleanSince)
-    : await db.prepare(sql).all();
-
+  const rows = await db.prepare(sql).all(...params);
   return rows.map(formatFeedbackRow);
 }
 

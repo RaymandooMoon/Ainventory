@@ -1578,6 +1578,7 @@ export async function runTriageBatch(options = {}) {
       ? Boolean(options.enableAutoPr)
       : String(env.ENABLE_AUTO_PR || '').toLowerCase() === 'true';
   const includeAllPending = Boolean(options.includeAllPending);
+  const includeSent = Boolean(options.includeSent);
   const rawSinceIso = String(options.sinceIso || '').trim();
   const sinceIso = rawSinceIso || (includeAllPending ? '' : computeDefaultSinceIso(now));
   const outPath = options.outPath ? String(options.outPath) : '';
@@ -1618,8 +1619,12 @@ export async function runTriageBatch(options = {}) {
     }
 
     const base = apiBaseUrl.replace(/\/+$/, '');
-    const batchUrl = sinceIso
-      ? `${base}/api/admin/cbt-feedback/batch?since=${encodeURIComponent(sinceIso)}`
+    const queryParams = new URLSearchParams();
+    if (sinceIso) queryParams.set('since', sinceIso);
+    if (includeSent) queryParams.set('includeSent', 'true');
+    const queryStr = queryParams.toString();
+    const batchUrl = queryStr
+      ? `${base}/api/admin/cbt-feedback/batch?${queryStr}`
       : `${base}/api/admin/cbt-feedback/batch`;
     const res = await fetchWithTimeout(
       fetchImpl,
@@ -1802,6 +1807,7 @@ export function parseCliArgs(argv) {
   const parsed = {
     dryRun: false,
     includeAllPending: false,
+    includeSent: false,
     fixturePath: '',
     outPath: DEFAULT_OUT_PATH,
     sinceIso: '',
@@ -1812,6 +1818,8 @@ export function parseCliArgs(argv) {
       parsed.dryRun = true;
     } else if (arg === '--all-pending') {
       parsed.includeAllPending = true;
+    } else if (arg === '--include-sent') {
+      parsed.includeSent = true;
     } else if (arg === '--fixture' && argv[i + 1]) {
       parsed.fixturePath = argv[i + 1];
       i += 1;
@@ -1831,6 +1839,7 @@ async function main() {
   const result = await runTriageBatch({
     dryRun: args.dryRun,
     includeAllPending: args.includeAllPending,
+    includeSent: args.includeSent,
     fixturePath: args.fixturePath || undefined,
     outPath: args.outPath,
     sinceIso: args.sinceIso || undefined,

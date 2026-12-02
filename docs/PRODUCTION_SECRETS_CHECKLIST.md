@@ -4,8 +4,8 @@
 > 새로운 운영 시크릿이 추가되어 `main`에 반영될 때마다 GitHub Actions([`pending-secrets-notify.yml`](../.github/workflows/pending-secrets-notify.yml))가 미등록 항목을 모아 대표님 이메일(`raymond@ainvtry.com`)로 자동 발송합니다.
 
 - **최종 갱신일**: `2026-12-01`
-- **미등록(대기) 항목**: **16건** (P0: 5건 · P1: 6건 · P2: 5건)
-- **체크리스트 내 완료 항목**: 1건
+- **미등록(대기) 항목**: **14건** (P0: 3건 · P1: 6건 · P2: 5건)
+- **체크리스트 내 완료 항목**: 3건
 - **GitHub Secrets 설정 경로**: https://github.com/RaymandooMoon/Ainventory/settings/secrets/actions
 - **GCP Secret Manager 경로**: https://console.cloud.google.com/security/secret-manager?project=ainventory-514018
 
@@ -32,8 +32,8 @@ gh workflow run pending-secrets-notify.yml --repo RaymandooMoon/Ainventory
 | 상태 | 키 이름 | 등록 위치 | 용도 및 활성화 기능 | 발급 / 설정 방법 |
 | :---: | :--- | :--- | :--- | :--- |
 | ✅ 완료 | `RESEND_API_KEY` | GitHub Actions Secret | 이 시크릿 체크리스트 자동 이메일 발송과 매일 오전 8시 CBT 일일 브리핑 이메일을 켭니다. (등록 완료) | 이미 Cloud Run Secret Manager(AINVENTORY_RESEND_API_KEY)에 등록된 Resend API 키를 그대로 복사해 등록하세요. |
-| ⬜ 미등록 | `CBT_BATCH_API_TOKEN` | GitHub Actions Secret, GCP Secret Manager (Cloud Run) | 매일 08:00 KST CBT 피드백 자동 분류·리텐션 브리핑과 07:30 KST 날씨 코디 알림 배치의 API 인증에 사용합니다. | `./scripts/setup-cbt-batch-sync.sh --enable-scheduler --trigger-triage` 실행 시 무작위 64자 토큰을 자동 생성해 GCP Secret Manager·Cloud Run·GitHub Secrets 양쪽에 동일 등록하고 누적 피드백까지 즉시 동기화합니다. |
-| ⬜ 미등록 | `GITHUB_ACTIONS_DISPATCH_TOKEN` | GCP Secret Manager (Cloud Run) | 대표님이 CBT 브리핑 이메일 또는 관리자 화면에서 [승인 · 안티 개발·배포] 버튼을 누르면 Cloud Run이 GitHub Actions(cbt-approved-dev-deploy.yml)를 즉시 실행하고 이슈 라벨을 기록할 때 사용합니다. | GitHub Settings -> Developer settings -> Fine-grained personal access tokens에서 RaymandooMoon/Ainventory 리포지토리 전용으로 Actions(Read and write), Issues(Read and write), Contents(Read) 권한 토큰을 발급한 뒤 `./scripts/setup-cbt-approval-dispatch.sh`를 실행해 Cloud Run에 연결하세요. |
+| ✅ 완료 | `CBT_BATCH_API_TOKEN` | GitHub Actions Secret, GCP Secret Manager (Cloud Run) | 매일 08:00 KST CBT 피드백 자동 분류·리텐션 브리핑과 07:30 KST 날씨 코디 알림 배치의 API 인증에 사용합니다. (등록 완료) | `./scripts/setup-cbt-batch-sync.sh --enable-scheduler --trigger-triage` 실행 시 무작위 64자 토큰을 자동 생성해 GCP Secret Manager·Cloud Run·GitHub Secrets 양쪽에 동일 등록하고 누적 피드백까지 즉시 동기화합니다. |
+| ✅ 완료 | `GITHUB_ACTIONS_DISPATCH_TOKEN` | GCP Secret Manager (Cloud Run) | 대표님이 CBT 브리핑 이메일 또는 관리자 화면에서 [승인 · 안티 개발·배포] 버튼을 누르면 Cloud Run이 GitHub Actions(cbt-approved-dev-deploy.yml)를 즉시 실행하고 이슈 라벨을 기록할 때 사용합니다. (등록 완료) | GitHub Settings -> Developer settings -> Fine-grained personal access tokens에서 RaymandooMoon/Ainventory 리포지토리 전용으로 Actions(Read and write), Issues(Read and write), Contents(Read) 권한 토큰을 발급한 뒤 `./scripts/setup-cbt-approval-dispatch.sh`를 실행해 Cloud Run에 연결하세요. |
 | ⬜ 미등록 | `GEMINI_API_KEY` | GitHub Actions Secret | 매일 아침 배치에서 CBT 테스터 피드백을 AI로 자동 분류·요약하고 대표님 확인 항목을 추려냅니다. | Cloud Run(AINVENTORY_GEMINI_API_KEY) 또는 Google AI Studio의 기존 Gemini API 키를 그대로 등록하세요. |
 | ⬜ 미등록 | `CBT_FOUNDER_EMAIL` | GitHub Actions Variable | CBT 브리핑 및 미등록 시크릿 체크리스트 수신 이메일을 지정합니다. 미설정 시 기본값(raymond@ainvtry.com)으로 발송됩니다. | 수신 이메일 주소를 그대로 입력하면 됩니다. (여러 주소는 쉼표로 구분) |
 | ⬜ 미등록 | `GMAIL_USER / GMAIL_APP_PASSWORD` | GitHub Actions Secret | 코드 푸시 직후 Gmail SMTP로 즉시 알림 메일을 받고 싶을 때 사용합니다. (Resend만 사용한다면 생략 가능) | Google 계정 -> 보안 -> 2단계 인증 -> 앱 비밀번호 16자리 발급 후 등록하세요. |
