@@ -195,7 +195,8 @@ describe('Option 1 + Option 2 Turnaround Morphing Engine', () => {
     assert.equal(field.contourWidth, MORPH_SILHOUETTE_BANDS);
     assert.equal(field.flowWidth, MORPH_FLOW_W);
     assert.equal(field.flowHeight, MORPH_FLOW_H);
-    assert.ok(elapsedMs < 120, `Pairwise optical flow took too long: ${elapsedMs.toFixed(1)}ms`);
+    const maxElapsedMs = process.env.CI ? 500 : 120;
+    assert.ok(elapsedMs < maxElapsedMs, `Pairwise optical flow took too long: ${elapsedMs.toFixed(1)}ms`);
 
     // Contour texture encodes wider A and narrower B at torso band
     const cOff = torsoBand * 4;
