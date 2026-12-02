@@ -17,12 +17,12 @@ export interface NewsletterSubscriberRow {
   readonly unsubscribed_at?: string | null;
 }
 
-const FORMULA_TRIGGER_RE = /^[\s]*[=+\-@\t\r]/;
+const FORMULA_TRIGGER_RE = /^[\s\u0000-\u001f\u200b-\u200d]*[=+\-@\t\r]/;
 
 export function sanitizeCsvCell(value: unknown): string {
   const raw = value === null || value === undefined ? '' : String(value);
   const safe = FORMULA_TRIGGER_RE.test(raw) ? `'${raw}` : raw;
-  if (/[",\r\n]/.test(safe)) {
+  if (/[",\t\r\n]/.test(safe)) {
     return `"${safe.replace(/"/g, '""')}"`;
   }
   return safe;

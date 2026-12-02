@@ -23,6 +23,7 @@ on:
       - 'src/services/**'
       - 'src/shared/**'
       - 'src/utils/**'
+      - 'scripts/resolve-cloud-run-secrets.mjs'
       - 'scripts/send-founder-briefing-email.mjs'
       - 'scripts/setup-gcp-scheduler.sh'
       - 'docs/PRODUCTION_SECRETS_CHECKLIST.json'
@@ -87,8 +88,55 @@ jobs:
           GCS_PRIVATE: ${{ vars.GCP_GCS_PRIVATE_BUCKET }}
           GCS_SCRATCH: ${{ vars.GCP_GCS_SCRATCH_BUCKET }}
           MIN_INSTANCES: ${{ inputs.min_instances || '0' }}
+          CBT_BATCH_SECRET_ENABLED: ${{ vars.CBT_BATCH_SECRET_ENABLED || 'false' }}
         run: |
           set -euo pipefail
+          SERVICE_JSON_TMP="$(mktemp)"
+          DESCRIBE_ERR_TMP="$(mktemp)"
+          trap 'rm -f "${SERVICE_JSON_TMP}" "${DESCRIBE_ERR_TMP}"' EXIT
+
+          # Preserve any optional secrets already mounted on the live service (e.g. CBT_BATCH_API_TOKEN)
+          if ! gcloud run services describe "${RUN_SERVICE}" \
+            --project="${GCP_PROJECT_ID}" \
+            --region="${GCP_REGION}" \
+            --format=json > "${SERVICE_JSON_TMP}" 2> "${DESCRIBE_ERR_TMP}"; then
+            if grep -qiE "NOT_FOUND|could not be found|cannot find service" "${DESCRIBE_ERR_TMP}"; then
+              : > "${SERVICE_JSON_TMP}"
+            else
+              cat "${DESCRIBE_ERR_TMP}" >&2
+              echo "ERROR: Failed to inspect existing Cloud Run service '${RUN_SERVICE}' before deploy." >&2
+              exit 1
+            fi
+          fi
+
+          # Best-effort auto-detection of enabled optional secrets when deploy SA has secretmanager.viewer
+          ENABLED_OPTIONAL_SECRETS=()
+          while IFS= read -r candidate_secret; do
+            [[ -z "${candidate_secret}" ]] && continue
+            if [[ -n "$(gcloud secrets versions list "${candidate_secret}" \
+              --project="${GCP_PROJECT_ID}" \
+              --filter="state=ENABLED" \
+              --limit=1 \
+              --format="value(name)" 2>/dev/null || true)" ]]; then
+              ENABLED_OPTIONAL_SECRETS+=("${candidate_secret}")
+            fi
+          done < <(node scripts/resolve-cloud-run-secrets.mjs --list-optional)
+
+          RESOLVE_ARGS=(
+            --service-json-file "${SERVICE_JSON_TMP}"
+            --enabled-secrets "$(IFS=,; echo "${ENABLED_OPTIONAL_SECRETS[*]-}")"
+          )
+          if [[ "${CBT_BATCH_SECRET_ENABLED}" == "true" ]]; then
+            RESOLVE_ARGS+=(--enable-cbt-batch)
+          fi
+
+          SECRETS_SPEC="$(node scripts/resolve-cloud-run-secrets.mjs "${RESOLVE_ARGS[@]}")"
+          if [[ "${SECRETS_SPEC}" == *"CBT_BATCH_API_TOKEN="* ]]; then
+            echo "[deploy] Binding CBT_BATCH_API_TOKEN from GCP Secret Manager (AINVENTORY_CBT_BATCH_API_TOKEN)."
+          else
+            echo "::notice::AINVENTORY_CBT_BATCH_API_TOKEN is not mounted/enabled yet; deploying with base secrets cleanly. Run scripts/setup-cbt-batch-sync.sh to activate live CBT batch sync."
+          fi
+
           DEPLOY_ARGS=(
             run deploy "${RUN_SERVICE}"
             --project="${GCP_PROJECT_ID}"
@@ -105,10 +153,7 @@ jobs:
             --max-instances=5
             --service-account="${RUNTIME_SA}"
             --set-env-vars="^|^NODE_ENV=production|TRUST_PROXY=1|SEED_DEMO_DATA=false|APP_PUBLIC_ORIGIN=https://ainvtry.com|CORS_ALLOWED_ORIGINS=https://ainvtry.com,https://www.ainvtry.com,https://raymandoomoon.github.io,https://localhost,capacitor://localhost|GCS_PRIVATE_BUCKET=${GCS_PRIVATE}|GCS_SCRATCH_BUCKET=${GCS_SCRATCH}|RESEND_FROM_EMAIL=iNVTRY <newsletter@ainvtry.com>|OPS_BRIEFING_FROM_EMAIL=iNVTRY Ops <newsletter@ainvtry.com>|NEWSLETTER_NOTIFY_EMAIL=raymond@ainvtry.com|OPS_SCHEDULER_SA_EMAILS=${RUNTIME_SA},${DEPLOY_SA}"
-            # Optional Wave 3-4 Secret Manager bindings (append once created in GCP Secret Manager):
-            #   TOSS_CLIENT_KEY, TOSS_SECRET_KEY, PORTONE_STORE_ID, PORTONE_API_SECRET,
-            #   PORTONE_WEBHOOK_SECRET, APPLE_CLIENT_ID, VAPID_PUBLIC_KEY, VAPID_PRIVATE_KEY
-            --set-secrets="DATABASE_URL=AINVENTORY_DATABASE_URL:latest,GOOGLE_CLIENT_ID=AINVENTORY_GOOGLE_CLIENT_ID:latest,GOOGLE_CLIENT_SECRET=AINVENTORY_GOOGLE_CLIENT_SECRET:latest,OAUTH_STATE_SECRET=AINVENTORY_OAUTH_STATE_SECRET:latest,GEMINI_API_KEY=AINVENTORY_GEMINI_API_KEY:latest,GOOGLE_MAPS_API_KEY=AINVENTORY_GOOGLE_MAPS_API_KEY:latest,RESEND_API_KEY=AINVENTORY_RESEND_API_KEY:latest,SITE_DEMO_PASSWORD=AINVENTORY_SITE_DEMO_PASSWORD:latest,ADMIN_INITIAL_PASSWORD=AINVENTORY_ADMIN_INITIAL_PASSWORD:latest"
+            --update-secrets="${SECRETS_SPEC}"
           )
           if [[ -n "${SQL_CONN}" ]]; then
             DEPLOY_ARGS+=(--add-cloudsql-instances="${SQL_CONN}")
