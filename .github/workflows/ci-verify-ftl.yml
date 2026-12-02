@@ -211,9 +211,9 @@ jobs:
           FTL_VERSION: ${{ vars.FTL_OS_VERSION || '34' }}
         run: |
           set -euo pipefail
-          if [[ -z "${WIF_PROVIDER}" && -z "${SA_EMAIL}" && -z "${RESULTS_BUCKET}" ]]; then
+          if [[ -z "${SA_EMAIL}" && -z "${RESULTS_BUCKET}" ]]; then
             echo "ftl_enabled=false" >> "${GITHUB_OUTPUT}"
-            echo "::notice::Android JVM unit tests and debug APK build succeeded. Skipping cloud Firebase Test Lab Robo step because optional GCP OIDC repository variables are not configured yet (run ./scripts/setup-gcp-github-ci.sh to enable)."
+            echo "::notice::Android JVM unit tests and debug APK build succeeded. Skipping cloud Firebase Test Lab Robo step because optional FTL repository variables (GCP_SERVICE_ACCOUNT, FTL_RESULTS_BUCKET) are not configured yet (run ./scripts/setup-gcp-github-ci.sh to enable)."
             {
               echo "## Android Verification Summary (\`firebase-test-lab\`)"
               echo ""
