@@ -1,0 +1,392 @@
+import React, { useMemo, useState } from 'react';
+import {
+  Award,
+  Camera,
+  Check,
+  CloudSun,
+  Coins,
+  Gem,
+  Layers,
+  Lock,
+  Palette,
+  RotateCcw,
+  Shield,
+  Sparkles,
+  Tag,
+  X,
+} from 'lucide-react';
+import {
+  type ProgressionSkillNodeView,
+  type ProgressionSnapshot,
+  allocateAtelierSkill,
+  respecAtelierSkills,
+  updateAtelierTitle,
+} from '../../services/possessionCaptureService';
+
+interface AtelierMasterySheetProps {
+  open: boolean;
+  progression: ProgressionSnapshot | null;
+  lang?: 'ko' | 'en';
+  onProgressionChange: (next: ProgressionSnapshot) => void;
+  onClose: () => void;
+}
+
+function renderSkillIcon(skillId: string, unlocked: boolean) {
+  const size = 18;
+  switch (skillId) {
+    case 'curator_palette_eye':
+      return <Palette size={size} />;
+    case 'curator_weather_oracle':
+      return <CloudSun size={size} />;
+    case 'curator_ai_synergy':
+      return <Sparkles size={size} />;
+    case 'curator_runway_muse':
+      return <Award size={size} />;
+    case 'archivist_tactile_proof':
+      return <Camera size={size} />;
+    case 'archivist_set_resonance':
+      return <Layers size={size} />;
+    case 'archivist_master_appraiser':
+      return <Shield size={size} />;
+    case 'archivist_runeword_forging':
+      return <Gem size={size} />;
+    case 'economist_cpw_insight':
+      return <Coins size={size} />;
+    case 'economist_impulse_shield':
+      return <Shield size={size} />;
+    case 'economist_fabric_alchemist':
+      return <Tag size={size} />;
+    case 'economist_vault_patron':
+      return <Award size={size} />;
+    default:
+      return unlocked ? <Check size={size} /> : <Lock size={size} />;
+  }
+}
+
+export default function AtelierMasterySheet({
+  open,
+  progression,
+  lang = 'ko',
+  onProgressionChange,
+  onClose,
+}: AtelierMasterySheetProps) {
+  const isEn = lang === 'en';
+  const [selectedSkillId, setSelectedSkillId] = useState<string>('archivist_tactile_proof');
+  const [busy, setBusy] = useState(false);
+  const [confirmRespec, setConfirmRespec] = useState(false);
+  const [statusMessage, setStatusMessage] = useState('');
+
+  const nodesByBranch = useMemo(() => {
+    const map: Record<string, ProgressionSkillNodeView[]> = {
+      curator: [],
+      archivist: [],
+      economist: [],
+    };
+    for (const node of progression?.nodes || []) {
+      if (!map[node.branch]) map[node.branch] = [];
+      map[node.branch].push(node);
+    }
+    for (const key of Object.keys(map)) {
+      map[key].sort((a, b) => a.tier - b.tier);
+    }
+    return map;
+  }, [progression]);
+
+  const selectedNode = useMemo(() => {
+    const list = progression?.nodes || [];
+    return list.find((n) => n.id === selectedSkillId) || list[0] || null;
+  }, [progression, selectedSkillId]);
+
+  if (!open || !progression) return null;
+
+  const xpSpan = Math.max(1, progression.xpIntoLevel + progression.xpNeededForNext);
+  const activeTitleLabel = isEn
+    ? progression.activeTitle.nameEn
+    : progression.activeTitle.nameKo;
+
+  const handleAllocate = async (skillId: string) => {
+    if (busy) return;
+    setBusy(true);
+    setStatusMessage('');
+    try {
+      const res = await allocateAtelierSkill(skillId);
+      if (res.ok && res.progression) {
+        onProgressionChange(res.progression);
+        setStatusMessage(
+          isEn ? 'Skill unlocked.' : '스킬을 해금했습니다.'
+        );
+      } else {
+        setStatusMessage(res.error || (isEn ? 'Could not unlock skill.' : '스킬을 해금하지 못했습니다.'));
+      }
+    } catch {
+      setStatusMessage(isEn ? 'Network error. Try again.' : '잠시 후 다시 시도해 주세요.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleRespec = async () => {
+    if (busy) return;
+    if (!confirmRespec) {
+      setConfirmRespec(true);
+      return;
+    }
+    setBusy(true);
+    setStatusMessage('');
+    try {
+      const res = await respecAtelierSkills();
+      if (res.ok && res.progression) {
+        onProgressionChange(res.progression);
+        setConfirmRespec(false);
+        setStatusMessage(
+          isEn ? 'All skill points have been refunded.' : '투자한 스킬 포인트를 모두 되돌렸습니다.'
+        );
+      } else {
+        setStatusMessage(res.error || (isEn ? 'Could not reset skills.' : '스킬을 초기화하지 못했습니다.'));
+      }
+    } catch {
+      setStatusMessage(isEn ? 'Network error. Try again.' : '잠시 후 다시 시도해 주세요.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleTitleSelect = async (titleId: string) => {
+    if (busy || titleId === progression.activeTitle.id) return;
+    setBusy(true);
+    try {
+      const res = await updateAtelierTitle(titleId);
+      if (res.ok && res.progression) {
+        onProgressionChange(res.progression);
+      }
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <div
+      className="atelier-mastery-backdrop"
+      role="dialog"
+      aria-modal="true"
+      aria-label={isEn ? 'Atelier Mastery & Skill Tree' : '아틀리에 레벨 & 스킬트리'}
+      data-atelier-mastery-sheet="true"
+      onClick={(e) => {
+        if (e.target === e.currentTarget) onClose();
+      }}
+    >
+      <div className="atelier-mastery-sheet">
+        <div className="atelier-mastery-header">
+          <div>
+            <div className="atelier-mastery-level-row">
+              <span className="atelier-mastery-level">Lv.{progression.level}</span>
+              <span className="atelier-mastery-title">{activeTitleLabel}</span>
+            </div>
+          </div>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+            <span className="atelier-mastery-sp-pill" data-available-sp={progression.availableSkillPoints}>
+              {isEn ? `SP ${progression.availableSkillPoints}` : `잔여 SP ${progression.availableSkillPoints}`}
+            </span>
+            <button
+              type="button"
+              onClick={onClose}
+              aria-label={isEn ? 'Close' : '닫기'}
+              style={{
+                width: 34,
+                height: 34,
+                borderRadius: '9999px',
+                border: '1px solid rgba(161,161,170,0.28)',
+                background: 'transparent',
+                color: 'inherit',
+                display: 'inline-flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                cursor: 'pointer',
+              }}
+            >
+              <X size={16} />
+            </button>
+          </div>
+        </div>
+
+        {/* XP progress bar */}
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+          <div className="atelier-xp-bar-track">
+            <div
+              className="atelier-xp-bar-fill"
+              style={{ width: `${Math.min(100, Math.max(2, progression.progressPct))}%` }}
+            />
+          </div>
+          <div className="atelier-xp-meta">
+            <span>
+              {progression.isMaxLevel
+                ? isEn
+                  ? 'MAX LEVEL'
+                  : '최고 레벨 달성'
+                : `${progression.xpIntoLevel.toLocaleString()} / ${xpSpan.toLocaleString()} XP`}
+            </span>
+            <span>
+              {isEn
+                ? `Total ${progression.totalXp.toLocaleString()} XP`
+                : `누적 ${progression.totalXp.toLocaleString()} XP`}
+            </span>
+          </div>
+        </div>
+
+        {/* Unlocked title selector */}
+        <div className="atelier-title-strip" role="radiogroup" aria-label={isEn ? 'Titles' : '칭호 선택'}>
+          {progression.allTitles.map((t) => {
+            const isUnlocked = progression.level >= t.minLevel;
+            const isActive = progression.activeTitle.id === t.id;
+            return (
+              <button
+                key={t.id}
+                type="button"
+                role="radio"
+                aria-checked={isActive}
+                disabled={!isUnlocked || busy}
+                onClick={() => void handleTitleSelect(t.id)}
+                className={`atelier-title-chip ${isActive ? 'is-active' : ''}`}
+              >
+                {isEn ? t.nameEn : t.nameKo}
+                {!isUnlocked ? ` · Lv.${t.minLevel}` : ''}
+              </button>
+            );
+          })}
+        </div>
+
+        {/* 3-Branch Minimalist Circular Skill Matrix (Variant A) */}
+        <div className="atelier-skill-matrix">
+          {progression.branches.map((branch) => {
+            const branchNodes = nodesByBranch[branch.id] || [];
+            return (
+              <div key={branch.id} className="atelier-skill-branch">
+                <div className="atelier-skill-branch-title">
+                  {isEn ? branch.nameEn : branch.nameKo}
+                </div>
+                <div className="atelier-skill-column">
+                  {branchNodes.map((node, idx) => {
+                    const isSelected = selectedNode?.id === node.id;
+                    return (
+                      <React.Fragment key={node.id}>
+                        {idx > 0 && (
+                          <div
+                            className={`atelier-skill-connector ${node.unlocked ? 'is-active' : ''}`}
+                            aria-hidden="true"
+                          />
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setSelectedSkillId(node.id);
+                            setConfirmRespec(false);
+                          }}
+                          data-skill-node={node.id}
+                          className={[
+                            'atelier-skill-node',
+                            node.unlocked ? 'is-unlocked' : '',
+                            !node.unlocked && node.canUnlock ? 'is-unlockable' : '',
+                            isSelected ? 'is-selected' : '',
+                          ]
+                            .filter(Boolean)
+                            .join(' ')}
+                          aria-label={isEn ? node.nameEn : node.nameKo}
+                        >
+                          {renderSkillIcon(node.id, node.unlocked)}
+                        </button>
+                        <span className="atelier-skill-node-caption">
+                          {isEn ? node.nameEn : node.nameKo}
+                        </span>
+                      </React.Fragment>
+                    );
+                  })}
+                </div>
+              </div>
+            );
+          })}
+        </div>
+
+        {/* Selected skill inspector & unlock CTA */}
+        {selectedNode && (
+          <div className="atelier-skill-detail">
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+              <div style={{ fontWeight: 680, fontSize: '0.9375rem' }}>
+                {isEn ? selectedNode.nameEn : selectedNode.nameKo}
+              </div>
+              <span style={{ fontSize: '0.75rem', color: '#a1a1aa', fontVariantNumeric: 'tabular-nums' }}>
+                T{selectedNode.tier} · Lv.{selectedNode.minLevel}+
+              </span>
+            </div>
+            <p style={{ margin: 0, fontSize: '0.8125rem', lineHeight: 1.5, color: 'inherit', opacity: 0.86 }}>
+              {isEn ? selectedNode.descEn : selectedNode.descKo}
+            </p>
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10, marginTop: 4 }}>
+              <span style={{ fontSize: '0.75rem', color: '#a1a1aa' }}>
+                {selectedNode.unlocked
+                  ? isEn
+                    ? 'Active'
+                    : '적용 중'
+                  : selectedNode.canUnlock
+                    ? isEn
+                      ? 'Ready to unlock (1 SP)'
+                      : '1 SP로 해금할 수 있습니다'
+                    : selectedNode.lockReasonKo || (isEn ? 'Locked' : '조건 미충족')}
+              </span>
+              {!selectedNode.unlocked && (
+                <button
+                  type="button"
+                  disabled={!selectedNode.canUnlock || busy}
+                  onClick={() => void handleAllocate(selectedNode.id)}
+                  data-skill-allocate-btn="true"
+                  style={{
+                    height: 36,
+                    padding: '0 14px',
+                    borderRadius: 9999,
+                    border: 'none',
+                    background: selectedNode.canUnlock ? 'var(--rarity-unique-text)' : 'rgba(161,161,170,0.22)',
+                    color: selectedNode.canUnlock ? '#000000' : '#a1a1aa',
+                    fontSize: '0.8125rem',
+                    fontWeight: 680,
+                    cursor: selectedNode.canUnlock ? 'pointer' : 'not-allowed',
+                  }}
+                >
+                  {isEn ? 'Unlock · 1 SP' : '1 SP 투자'}
+                </button>
+              )}
+            </div>
+          </div>
+        )}
+
+        {statusMessage && (
+          <div style={{ fontSize: '0.75rem', color: 'var(--rarity-unique-text)' }}>{statusMessage}</div>
+        )}
+
+        <div className="atelier-mastery-footer">
+          <span style={{ fontSize: '0.8125rem', color: '#a1a1aa', fontVariantNumeric: 'tabular-nums' }}>
+            {isEn
+              ? `Balance ${progression.iBalance.toLocaleString()} i`
+              : `보유 ${progression.iBalance.toLocaleString()} i`}
+          </span>
+          <button
+            type="button"
+            className="atelier-respec-btn"
+            disabled={busy || progression.spentSkillPoints === 0 || progression.iBalance < progression.respecCostI}
+            onClick={() => void handleRespec()}
+            data-skill-respec-btn="true"
+          >
+            <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+              <RotateCcw size={14} />
+              {confirmRespec
+                ? isEn
+                  ? `Confirm reset (${progression.respecCostI} i)`
+                  : `한 번 더 눌러 초기화 (${progression.respecCostI} i)`
+                : isEn
+                  ? `Reset skills · ${progression.respecCostI} i`
+                  : `스킬 초기화 · ${progression.respecCostI} i`}
+            </span>
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}

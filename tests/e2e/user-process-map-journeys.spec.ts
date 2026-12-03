@@ -353,6 +353,142 @@ test.describe('Executable User Process Map — 7 Core P0/P1 Journeys E2E', () =>
       expect(submitRes.ok()).toBeTruthy();
     }
   );
+
+  test(
+    journeyTitle(
+      'UPM-CLOSET-07',
+      'opens Live Camera Proof of Physical Possession, verifies dual-frame proof, and filters Magic grade in closet'
+    ),
+    async ({ page }) => {
+      const authHeaders = { Authorization: `Bearer ${session.token}` };
+      const benchRes = await page.request.get('/api/inventory/benchmarks');
+      expect(benchRes.ok()).toBeTruthy();
+      const benchBody = (await benchRes.json()) as {
+        ok: boolean;
+        benchmarks?: Record<string, { p50: number; p75: number; p95: number }>;
+      };
+      expect(benchBody.ok).toBe(true);
+      expect(benchBody.benchmarks?.outer?.p95).toBeGreaterThan(0);
+
+      await page.goto('/closet', { waitUntil: 'domcontentloaded' });
+      await assertJourneyEntry(page, 'UPM-CLOSET-07');
+
+      const firstCard = page.locator('[data-garment-id]').first();
+      await expect(firstCard).toBeVisible({ timeout: 15000 });
+      const garmentIdAttr = await firstCard.getAttribute('data-garment-id');
+      const garmentId = Number(garmentIdAttr);
+      expect(Number.isInteger(garmentId) && garmentId > 0).toBe(true);
+
+      await firstCard.click();
+      await expect(page.locator('[data-item-detail-rarity-panel="true"]')).toBeVisible({
+        timeout: 10000,
+      });
+      const verifyBtn = page.locator('[data-verify-possession-btn="true"]');
+      await expect(verifyBtn).toBeVisible({ timeout: 10000 });
+      await verifyBtn.click();
+      await expect(page.locator('[data-live-possession-camera="true"]')).toBeVisible({
+        timeout: 10000,
+      });
+      await expect(page.locator('[data-live-camera-shutter="true"]')).toBeVisible({
+        timeout: 10000,
+      });
+
+      // Execute real server-side dual-frame capture-proof session -> verify -> apply possession
+      const sessRes = await page.request.post('/api/capture-proof/sessions', {
+        headers: authHeaders,
+        data: { purpose: 'possession_verify', garmentId },
+      });
+      expect(sessRes.status()).toBe(201);
+      const sessBody = (await sessRes.json()) as { challengeId: string };
+
+      const jpegMagic = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46, 0x49, 0x46, 0x00, 0x01]);
+      const frameA =
+        'data:image/jpeg;base64,' +
+        Buffer.concat([jpegMagic, Buffer.from('E2E-LIVE-FRAME-A-' + 'A'.repeat(240))]).toString('base64');
+      const frameB =
+        'data:image/jpeg;base64,' +
+        Buffer.concat([jpegMagic, Buffer.from('E2E-LIVE-FRAME-B-' + 'B'.repeat(240))]).toString('base64');
+
+      const verifyRes = await page.request.post('/api/capture-proof/verify', {
+        headers: authHeaders,
+        data: {
+          challengeId: sessBody.challengeId,
+          frameADataUrl: frameA,
+          frameBDataUrl: frameB,
+          cameraMeta: { deviceLabel: 'Back Triple Camera', liveStream: true },
+          motionDelta: 0.41,
+        },
+      });
+      expect(verifyRes.status()).toBe(200);
+      const verifyBody = (await verifyRes.json()) as { captureProofToken: string };
+      expect(verifyBody.captureProofToken).toMatch(/^pop1\./);
+
+      const applyRes = await page.request.post(`/api/garments/${garmentId}/verify-possession`, {
+        headers: authHeaders,
+        data: { captureProofToken: verifyBody.captureProofToken },
+      });
+      expect(applyRes.status()).toBe(200);
+      const applyBody = (await applyRes.json()) as {
+        ok: boolean;
+        garment: { possession_verified: boolean };
+        rarity: { tier: string };
+      };
+      expect(applyBody.ok).toBe(true);
+      expect(applyBody.garment.possession_verified).toBe(true);
+      expect(applyBody.rarity.tier).toBe('magic');
+
+      await page.goto('/closet', { waitUntil: 'domcontentloaded' });
+      await page.locator('[data-rarity-filter="magic"]').click();
+      await assertJourneyExit(page, 'UPM-CLOSET-07', { timeout: 15000 });
+      await expect(
+        page.locator(`[data-garment-id="${garmentId}"][data-inventory-grade="magic"]`)
+      ).toBeVisible({ timeout: 15000 });
+    }
+  );
+
+  test(
+    journeyTitle(
+      'UPM-CLOSET-08',
+      'opens Atelier Mastery skill tree from closet pill, allocates a Tier 1 skill, and verifies progression sync'
+    ),
+    async ({ page }) => {
+      const authHeaders = { Authorization: `Bearer ${session.token}` };
+      await page.goto('/closet', { waitUntil: 'domcontentloaded' });
+      await assertJourneyEntry(page, 'UPM-CLOSET-08');
+
+      await page.locator('[data-atelier-mastery-trigger="true"]').click();
+      await assertJourneyExit(page, 'UPM-CLOSET-08', { timeout: 10000 });
+
+      const skillNode = page.locator('[data-skill-node="archivist_tactile_proof"]');
+      await expect(skillNode).toBeVisible({ timeout: 10000 });
+      await skillNode.click();
+
+      const allocateBtn = page.locator('[data-skill-allocate-btn="true"]');
+      await expect(allocateBtn).toBeVisible({ timeout: 10000 });
+      await expect(allocateBtn).toBeEnabled({ timeout: 10000 });
+      const allocPromise = page.waitForResponse(
+        (res) =>
+          res.url().includes('/api/progression/skills/allocate') &&
+          res.request().method() === 'POST',
+        { timeout: 15000 }
+      );
+      await allocateBtn.click();
+      const allocRes = await allocPromise;
+      expect(allocRes.ok()).toBeTruthy();
+
+      await expect(skillNode).toHaveClass(/is-unlocked/, { timeout: 10000 });
+
+      const progRes = await page.request.get('/api/progression', { headers: authHeaders });
+      expect(progRes.ok()).toBeTruthy();
+      const progBody = (await progRes.json()) as {
+        ok: boolean;
+        progression: { spentSkillPoints: number; activePerks: { tactileProof: boolean } };
+      };
+      expect(progBody.ok).toBe(true);
+      expect(progBody.progression.activePerks.tactileProof).toBe(true);
+      expect(progBody.progression.spentSkillPoints).toBeGreaterThanOrEqual(1);
+    }
+  );
 });
 
 test.describe('Executable User Process Map — Social OAuth E2E', () => {

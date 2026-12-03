@@ -5,7 +5,6 @@ import {
   Camera,
   Check,
   Clock,
-  ImagePlus,
   Loader2,
   RotateCcw,
   SlidersHorizontal,
@@ -379,14 +378,13 @@ export default function StoreQuickCheckModal({
   theme = 'light',
   garments = [],
   activeCloset = null,
-  wishlistClosetKey = null,
+  wishlistClosetKey: _wishlistClosetKey = null,
   onClosetUpdated,
   onTryInStudio,
   showToast,
 }: StoreQuickCheckModalProps) {
   const titleId = useId();
   const cameraInputRef = useRef<HTMLInputElement | null>(null);
-  const albumInputRef = useRef<HTMLInputElement | null>(null);
   const mountedRef = useRef(true);
   const runIdRef = useRef(0);
   const categoryTouchedRef = useRef(false);
@@ -406,9 +404,9 @@ export default function StoreQuickCheckModal({
   const [errorText, setErrorText] = useState<string>('');
   const [result, setResult] = useState<ShoppingAnalyzeResponse | null>(null);
   const [adjustOpen, setAdjustOpen] = useState<boolean>(false);
-  const [decisionBusy, setDecisionBusy] = useState<'skip' | 'wishlist' | null>(null);
+  const [decisionBusy, setDecisionBusy] = useState<'skip' | 'bought' | null>(null);
   const [decisionStatus, setDecisionStatus] = useState<{
-    type: 'skip' | 'wishlist';
+    type: 'skip' | 'bought';
     message: string;
   } | null>(null);
 
@@ -424,13 +422,6 @@ export default function StoreQuickCheckModal({
     !rawCloset || rawCloset === 'all' || rawCloset.includes('__wishlist')
       ? String(user?.defaultCloset || 'sample').trim() || 'sample'
       : rawCloset;
-
-  const effectiveWishlistKey =
-    wishlistClosetKey && String(wishlistClosetKey).trim()
-      ? String(wishlistClosetKey).trim()
-      : user?.id && Number(user.id) > 0
-        ? `user_${user.id}__wishlist`
-        : '';
 
   useEffect(() => {
     mountedRef.current = true;
@@ -715,21 +706,11 @@ export default function StoreQuickCheckModal({
     }
   };
 
-  const handleSaveToWishlist = async () => {
+  const handleRegisterBought = async () => {
     if (decisionBusy) return;
     if (!guardUserPermission(user, 'btn:closet:add')) return;
-    if (!effectiveWishlistKey) {
-      showToast?.(
-        tx(
-          lang,
-          '로그인하면 나만의 위시리스트에 바로 담을 수 있어요.',
-          'Sign in to save items directly to your private wishlist.'
-        )
-      );
-      return;
-    }
 
-    setDecisionBusy('wishlist');
+    setDecisionBusy('bought');
     try {
       const parsedPrice = Math.max(0, Number(String(priceInput).replace(/[^0-9]/g, '')) || 0);
       const resolvedName =
@@ -741,7 +722,8 @@ export default function StoreQuickCheckModal({
       const createRes = await apiFetch<{ garment?: GarmentRecord }>('/garments', {
         method: 'POST',
         body: JSON.stringify({
-          closet_owner: effectiveWishlistKey,
+          closet_owner: targetRealCloset,
+          save_target: 'closet',
           name: resolvedName,
           category: selectedCategory,
           subcategory: subcategory || defaultSubcategoryFor(selectedCategory),
@@ -749,8 +731,7 @@ export default function StoreQuickCheckModal({
           color_hex: colorHex || '#3A3B3E',
           price: parsedPrice,
           seasons: ['봄', '가을'],
-          wishlist_priority: 'medium',
-          notes: tx(lang, '매장 빠른 확인에서 저장', 'Saved from Store Quick Check'),
+          notes: tx(lang, '매장 확인 후 구매 등록', 'Registered after Store Quick Check'),
           image_data: frontImageData,
           custom_texture: true,
         }),
@@ -761,23 +742,23 @@ export default function StoreQuickCheckModal({
           method: 'POST',
           body: JSON.stringify({
             checkId: result.checkId,
-            decision: 'wishlist',
+            decision: 'bought',
           }),
         }).catch(() => {});
       }
-      trackProductEvent('store_check_completed', { decision: 'wishlist', category: selectedCategory });
+      trackProductEvent('store_check_completed', { decision: 'bought', category: selectedCategory });
 
       if (!mountedRef.current) return;
       triggerHaptic('medium');
       onClosetUpdated?.(createRes?.garment || null);
-      const msg = tx(lang, '위시리스트에 담았어요.', 'Saved to your wishlist.');
-      setDecisionStatus({ type: 'wishlist', message: msg });
+      const msg = tx(lang, '내 옷장에 등록했어요.', 'Added to your closet.');
+      setDecisionStatus({ type: 'bought', message: msg });
       showToast?.(msg);
     } catch (err) {
       if (!mountedRef.current) return;
       showToast?.(
         localizeApiMessage((err as Error)?.message, lang) ||
-          tx(lang, '위시리스트에 담지 못했어요.', 'Could not save to wishlist.')
+          tx(lang, '옷장에 등록하지 못했어요.', 'Could not save to your closet.')
       );
     } finally {
       if (mountedRef.current) setDecisionBusy(null);
@@ -821,14 +802,6 @@ export default function StoreQuickCheckModal({
           capture="environment"
           className="sr-only-input"
           data-store-check-camera-input="true"
-          onChange={(ev) => void handlePhotoSelected(ev)}
-        />
-        <input
-          ref={albumInputRef}
-          type="file"
-          accept="image/*"
-          className="sr-only-input"
-          data-store-check-album-input="true"
           onChange={(ev) => void handlePhotoSelected(ev)}
         />
 
@@ -977,7 +950,7 @@ export default function StoreQuickCheckModal({
                 )}
               </p>
 
-              <div className="store-check-capture-cta-grid">
+              <div className="store-check-capture-cta-grid" style={{ gridTemplateColumns: '1fr' }}>
                 <button
                   type="button"
                   className="store-check-capture-btn is-primary"
@@ -988,19 +961,7 @@ export default function StoreQuickCheckModal({
                   }}
                 >
                   <Camera size={22} aria-hidden="true" />
-                  <span>{tx(lang, '카메라로 찍기', 'Take Photo')}</span>
-                </button>
-                <button
-                  type="button"
-                  className="store-check-capture-btn"
-                  data-store-check-album-btn="true"
-                  onClick={() => {
-                    triggerHaptic('selection');
-                    albumInputRef.current?.click();
-                  }}
-                >
-                  <ImagePlus size={22} aria-hidden="true" />
-                  <span>{tx(lang, '앨범에서 고르기', 'Choose Photo')}</span>
+                  <span>{tx(lang, '라이브 카메라로 찍기', 'Take Live Photo')}</span>
                 </button>
               </div>
 
@@ -1360,14 +1321,14 @@ export default function StoreQuickCheckModal({
             <button
               type="button"
               className="store-check-btn-primary"
-              data-store-check-wishlist-btn="true"
+              data-store-check-bought-btn="true"
               disabled={decisionBusy !== null}
-              onClick={() => void handleSaveToWishlist()}
+              onClick={() => void handleRegisterBought()}
             >
-              {decisionBusy === 'wishlist' ? (
+              {decisionBusy === 'bought' ? (
                 <Loader2 size={16} className="animate-spin" aria-hidden="true" />
               ) : null}
-              <span>{tx(lang, '위시에 담기', 'Save to Wishlist')}</span>
+              <span>{tx(lang, '구매 완료 · 옷장 등록', 'Bought · Add to Closet')}</span>
             </button>
           </footer>
         ) : null}

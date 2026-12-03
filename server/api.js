@@ -194,6 +194,20 @@ import {
 } from './pushNotificationService.js';
 import { registerBillingAndAccountRoutes } from './billingAndAccountRouter.js';
 import { registerOpsBriefingRoutes } from './opsBriefingRouter.js';
+import { registerPhase1Routes } from './phase1Router.js';
+import {
+  computeBufferSha256,
+  decodeImageDataUrl,
+  ensurePossessionProofTable,
+  getCategoryPriceBenchmarks,
+  verifyAndConsumePossessionProof,
+} from './possessionProofService.js';
+import {
+  awardProgressionXp,
+  ensureProgressionTables,
+  getProgressionSnapshot,
+} from './progressionService.js';
+import { computeGarmentInventoryGrade } from '../src/shared/inventoryRarityEngine.js';
 import {
   consumeDistributedRateLimit,
   ensureScaleGuardTables,
@@ -209,6 +223,8 @@ await ensureVtonJobsTable(db);
 await ensureBillingTables(db);
 await ensurePushTables(db);
 await ensureScaleGuardTables(db);
+await ensurePossessionProofTable(db);
+await ensureProgressionTables(db);
 
 // Curated 4-Season + Multi-Part Accessories & Jewelry Capsule Catalog
 export const SAMPLE_CAPSULE_CATALOG = [
@@ -710,6 +726,15 @@ function parseGarmentRow(row) {
     is_favorite: Boolean(row.is_favorite),
     has_strap: bagSpec.isBag ? bagSpec.has_strap : null,
     bag_carry_style: bagSpec.isBag ? bagSpec.bag_carry_style : null,
+    possession_verified: Boolean(Number(row.possession_verified || 0) === 1),
+    possession_proof_id: row.possession_proof_id || null,
+    possession_verified_at: row.possession_verified_at || null,
+    authenticity_status: String(row.authenticity_status || 'none'),
+    authenticity_partner: row.authenticity_partner || null,
+    authenticity_submission_id: row.authenticity_submission_id || null,
+    authenticity_verified_at: row.authenticity_verified_at || null,
+    inventory_grade: String(row.inventory_grade || 'normal'),
+    custom_rune_note: row.custom_rune_note || '',
     cpw,
   };
 }
@@ -4343,6 +4368,15 @@ export function createApiRouter(options = {}) {
     safeParseJsonArray,
   });
 
+  // Premium Main Update Phase 1: Proof of Physical Possession + Inflation-Proof Rarity + Atelier Progression
+  registerPhase1Routes(router, {
+    db,
+    requireStrictUserAuth,
+    requirePermission,
+    checkRateLimit,
+    parseGarmentRow,
+  });
+
   // CBT Free Premium Upgrade (idempotent, strict user auth — excludes site_demo)
   router.post('/auth/cbt-upgrade-premium', requireStrictUserAuth, async (req, res) => {
     const cbtEnabled = process.env.CBT_FREE_PREMIUM_UPGRADE !== '0';
@@ -5617,7 +5651,21 @@ export function createApiRouter(options = {}) {
     }
     sql += ' ORDER BY g.is_favorite DESC, g.id DESC';
 
-    const rows = (await db.prepare(sql).all(...params)).map(parseGarmentRow);
+    const rawRows = (await db.prepare(sql).all(...params)).map(parseGarmentRow);
+    const benchmarks = await getCategoryPriceBenchmarks(db);
+    let activePerks = {};
+    if (req.user?.id && Number(req.user.id) > 0 && req.user?.role !== SITE_DEMO_ROLE_CODE) {
+      try {
+        const snap = await getProgressionSnapshot(db, req.user.id);
+        activePerks = snap.activePerks || {};
+      } catch {
+        activePerks = {};
+      }
+    }
+    const rows = rawRows.map((item) => ({
+      ...item,
+      rarity: computeGarmentInventoryGrade(item, rawRows, { benchmarks, activePerks }),
+    }));
 
     let wishlistGarments;
     if (
@@ -5641,6 +5689,7 @@ export function createApiRouter(options = {}) {
 
     res.json({
       garments: rows,
+      benchmarks,
       ...(wishlistGarments !== undefined ? { wishlistGarments } : {}),
       isWishlist: Boolean(authz.isWishlist),
       isSampleDemo: Boolean(req.isSampleDemo || authz.primaryCloset === 'sample'),
@@ -5766,9 +5815,55 @@ export function createApiRouter(options = {}) {
       original_front_data,
       original_front_url,
       official_lookup_token = '',
+      captureProofToken = '',
+      uploadSource = '',
+      custom_rune_note = '',
       notes = '',
       memo,
     } = req.body || {};
+
+    const normalizedUploadSource = String(uploadSource || '').trim().toLowerCase();
+    if (normalizedUploadSource === 'gallery') {
+      return res.status(403).json({
+        ok: false,
+        code: 'GALLERY_UPLOAD_FORBIDDEN',
+        error: '갤러리 업로드는 지원하지 않습니다. 라이브 카메라로 실물을 촬영하거나 공식 상품 링크로 등록해 주세요.',
+      });
+    }
+
+    const trimmedProofToken = String(captureProofToken || '').trim();
+    let possessionVerified = 0;
+    let possessionProofId = null;
+    let possessionVerifiedAt = null;
+    if (trimmedProofToken || normalizedUploadSource === 'live_camera') {
+      const proofSourceDataUrl =
+        typeof original_front_data === 'string' && original_front_data.startsWith('data:image/')
+          ? original_front_data
+          : typeof image_data === 'string' && image_data.startsWith('data:image/')
+            ? image_data
+            : '';
+      const decodedProofFrame = decodeImageDataUrl(proofSourceDataUrl);
+      if (!decodedProofFrame) {
+        return res.status(422).json({
+          ok: false,
+          code: 'POSSESSION_PROOF_IMAGE_REQUIRED',
+          error: '실물 인증 등록에는 라이브 카메라로 촬영한 원본 이미지가 필요합니다.',
+        });
+      }
+      const expectedImageSha256 = computeBufferSha256(decodedProofFrame.buffer);
+      const proof = await verifyAndConsumePossessionProof(db, {
+        token: trimmedProofToken,
+        userId: req.user.id,
+        expectedPurpose: 'closet_register',
+        expectedImageSha256,
+      });
+      if (!proof.ok) {
+        return res.status(proof.status || 422).json(proof);
+      }
+      possessionVerified = 1;
+      possessionProofId = proof.challengeId;
+      possessionVerifiedAt = new Date().toISOString();
+    }
 
     let officialAuthData = null;
     if (official_lookup_token && String(official_lookup_token).trim()) {
@@ -5925,6 +6020,26 @@ export function createApiRouter(options = {}) {
       bag_carry_style: req.body?.bag_carry_style,
     });
     const cleanDetails = sanitizeGarmentDetailsInput(finalDetailsInput);
+    const cleanRuneNote = String(custom_rune_note || '').trim().slice(0, 80);
+
+    const benchmarks = await getCategoryPriceBenchmarks(db);
+    const existingClosetRows = await db
+      .prepare('SELECT id, brand, category, subcategory, price, wear_count, possession_verified, authenticity_status FROM garments WHERE closet_owner = ?')
+      .all(targetCloset);
+    const initialGrade = computeGarmentInventoryGrade(
+      {
+        brand: String(finalBrand || '').trim(),
+        category: resolvedCategory,
+        subcategory: resolvedSubcategory,
+        price: Math.max(0, Number(finalPrice) || 0),
+        wear_count: targetIsWishlist ? 0 : Math.max(0, Number(wear_count) || 0),
+        possession_verified: possessionVerified,
+        authenticity_status: 'none',
+        custom_rune_note: cleanRuneNote,
+      },
+      existingClosetRows,
+      { benchmarks }
+    );
 
     const result = await db
       .prepare(`
@@ -5938,8 +6053,9 @@ export function createApiRouter(options = {}) {
           thickness, style_mood, purchase_date, purchase_store, product_code,
           care_tip, fit_note, garment_details_json, official_source_url, cutout_source,
           owner_user_id, ownership_scope, source_closet_key, wishlist_url, wishlist_priority,
-          acquisition_type, official_locked, barcode, official_measurements_json
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+          acquisition_type, official_locked, barcode, official_measurements_json,
+          possession_verified, possession_proof_id, possession_verified_at, inventory_grade, custom_rune_note
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       `)
       .run(
         targetCloset,
@@ -5990,7 +6106,12 @@ export function createApiRouter(options = {}) {
         finalAcquisitionType,
         finalOfficialLocked,
         finalBarcode,
-        finalOfficialMeasurementsJson
+        finalOfficialMeasurementsJson,
+        possessionVerified,
+        possessionProofId,
+        possessionVerifiedAt,
+        initialGrade.tier,
+        cleanRuneNote
       );
 
     const created = await db
@@ -6001,7 +6122,39 @@ export function createApiRouter(options = {}) {
          WHERE g.id = ?`
       )
       .get(result.lastInsertRowid);
-    res.status(201).json({ garment: parseGarmentRow(created) });
+
+    const xpAwards = [];
+    if (!targetIsWishlist && Number(req.user?.id) > 0 && req.user?.role !== SITE_DEMO_ROLE_CODE) {
+      try {
+        xpAwards.push(
+          await awardProgressionXp(db, {
+            userId: req.user.id,
+            actionType: 'garment_register',
+            eventKey: `garment_register:${req.user.id}:${result.lastInsertRowid}`,
+            meta: { garmentId: Number(result.lastInsertRowid) },
+          })
+        );
+        if (possessionVerified === 1) {
+          xpAwards.push(
+            await awardProgressionXp(db, {
+              userId: req.user.id,
+              actionType: 'possession_verify',
+              eventKey: `possession_verify:${req.user.id}:${result.lastInsertRowid}`,
+              meta: { garmentId: Number(result.lastInsertRowid), source: 'live_camera_register' },
+            })
+          );
+        }
+      } catch {
+        // Progression XP is non-blocking for garment persistence
+      }
+    }
+
+    const parsedCreated = parseGarmentRow(created);
+    res.status(201).json({
+      garment: { ...parsedCreated, rarity: initialGrade },
+      rarity: initialGrade,
+      xpAwards,
+    });
   });
 
   router.patch(
@@ -6147,6 +6300,10 @@ export function createApiRouter(options = {}) {
       body.wishlist_priority !== undefined
         ? normalizeWishlistPriority(body.wishlist_priority, existing.wishlist_priority || 'medium')
         : existing.wishlist_priority || 'medium';
+    const nextCustomRuneNote =
+      body.custom_rune_note !== undefined
+        ? String(body.custom_rune_note).trim().slice(0, 80)
+        : existing.custom_rune_note || '';
 
     const nextBagSpec = isOfficialLocked
       ? {
@@ -6174,7 +6331,7 @@ export function createApiRouter(options = {}) {
             formality = ?, fit = ?, texture_feel = ?, material_composition = ?, thickness = ?,
             style_mood = ?, purchase_date = ?, purchase_store = ?, product_code = ?,
             care_tip = ?, fit_note = ?, garment_details_json = ?, official_source_url = ?,
-            ownership_scope = ?, wishlist_url = ?, wishlist_priority = ?
+            ownership_scope = ?, wishlist_url = ?, wishlist_priority = ?, custom_rune_note = ?
         WHERE id = ?
       `)
       .run(
@@ -6213,6 +6370,7 @@ export function createApiRouter(options = {}) {
         nextOwnershipScope,
         nextWishlistUrl,
         nextWishlistPriority,
+        nextCustomRuneNote,
         id
       );
 
@@ -6537,7 +6695,26 @@ export function createApiRouter(options = {}) {
       );
     });
 
-    res.json({ ok: true, createdGarment });
+    let xpAward = null;
+    const normalizedDecision = safeDecision.toLowerCase();
+    if (
+      (normalizedDecision === 'passed' || normalizedDecision === 'skip') &&
+      Number(req.user?.id) > 0 &&
+      req.user?.role !== SITE_DEMO_ROLE_CODE
+    ) {
+      try {
+        xpAward = await awardProgressionXp(db, {
+          userId: req.user.id,
+          actionType: 'impulse_defend',
+          eventKey: `impulse_defend:${req.user.id}:${check.id}`,
+          meta: { checkId: check.id, decision: normalizedDecision },
+        });
+      } catch {
+        xpAward = null;
+      }
+    }
+
+    res.json({ ok: true, createdGarment, xpAward });
   });
 
   // Weather & AI Styling Recommendations (Requirement 7.b & 8.a)
@@ -6956,7 +7133,25 @@ export function createApiRouter(options = {}) {
       return insert.lastInsertRowid;
     });
 
-    res.status(201).json({ ok: true, id: insertedId, status: resolvedStatus });
+    let xpAward = null;
+    if (
+      resolvedStatus === 'worn' &&
+      Number(req.user?.id) > 0 &&
+      req.user?.role !== SITE_DEMO_ROLE_CODE
+    ) {
+      try {
+        xpAward = await awardProgressionXp(db, {
+          userId: req.user.id,
+          actionType: 'wear_log',
+          eventKey: `wear_log:${req.user.id}:${cleanDate}:${insertedId}`,
+          meta: { wearLogId: Number(insertedId), wornDate: cleanDate },
+        });
+      } catch {
+        xpAward = null;
+      }
+    }
+
+    res.status(201).json({ ok: true, id: insertedId, status: resolvedStatus, xpAward });
   });
 
   router.patch(

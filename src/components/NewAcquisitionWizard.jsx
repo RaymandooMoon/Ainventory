@@ -68,10 +68,10 @@ function compressUploadedImage(file, maxEdge = 1440, quality = 0.86) {
 }
 
 export default function NewAcquisitionWizard({
-  wishlistClosetKey,
+  wishlistClosetKey: _wishlistClosetKey,
   realClosetKey,
   fallbackClosetKey,
-  defaultSaveTarget = 'wishlist',
+  defaultSaveTarget: _defaultSaveTarget = 'closet',
   lang = 'ko',
   onBackToChoice,
   onSwitchToExisting,
@@ -106,10 +106,6 @@ export default function NewAcquisitionWizard({
   const [snapshot, setSnapshot] = useState(null);
   const [duplicateCheck, setDuplicateCheck] = useState(null);
   const [selectedSize, setSelectedSize] = useState('');
-  const [saveTarget, setSaveTarget] = useState(
-    defaultSaveTarget === 'closet' ? 'closet' : 'wishlist'
-  );
-  const [wishlistPriority, setWishlistPriority] = useState('medium');
   const [personalNote, setPersonalNote] = useState('');
   const [saving, setSaving] = useState(false);
 
@@ -349,18 +345,14 @@ export default function NewAcquisitionWizard({
     setSaving(true);
     setErrorMsg('');
     try {
-      const isClosetTarget = saveTarget === 'closet';
-      const targetCloset = isClosetTarget
-        ? realClosetKey || fallbackClosetKey
-        : wishlistClosetKey || fallbackClosetKey;
+      const targetCloset = realClosetKey || fallbackClosetKey;
       const res = await apiFetch('/garments', {
         method: 'POST',
         body: JSON.stringify({
           closet_owner: targetCloset,
-          save_target: isClosetTarget ? 'closet' : 'wishlist',
+          save_target: 'closet',
           official_lookup_token: lookupToken,
           size: selectedSize.trim(),
-          ...(isClosetTarget ? {} : { wishlist_priority: wishlistPriority }),
           fit_note: personalNote.trim(),
           memo: personalNote.trim(),
           notes: personalNote.trim(),
@@ -368,19 +360,13 @@ export default function NewAcquisitionWizard({
       });
       triggerHaptic('medium');
       showToast?.(
-        isClosetTarget
-          ? tx(
-              lang,
-              '공식 정보로 내 옷장에 바로 저장했어요.',
-              'Saved straight to your closet with locked official specs.'
-            )
-          : tx(
-              lang,
-              '공식 정보로 사고 싶은 옷에 담았어요.',
-              'Saved to your wishlist with locked official specs.'
-            )
+        tx(
+          lang,
+          '공식 정보로 내 옷장에 저장했어요. 나중에 라이브 카메라로 실물 인증을 진행할 수 있어요.',
+          'Saved to your closet with official specs. Verify physical possession via live camera anytime.'
+        )
       );
-      onRegistered?.(res?.garment || null, !isClosetTarget);
+      onRegistered?.(res?.garment || null, false, res?.xpAwards || null);
       onClose?.();
     } catch (err) {
       setErrorMsg(
@@ -620,63 +606,12 @@ export default function NewAcquisitionWizard({
         <div className="acq-panel" data-official-save-target-panel="true">
           <div className="acq-mode-row">
             <span className="acq-spec-label">{isEn ? 'Save to' : '저장할 위치'}</span>
-            <div
-              className="acq-size-chips"
-              role="radiogroup"
-              aria-label={isEn ? 'Save destination' : '저장할 위치 선택'}
-            >
-              <button
-                type="button"
-                role="radio"
-                aria-checked={saveTarget === 'closet'}
-                data-official-save-target="closet"
-                className={`acq-size-chip ${saveTarget === 'closet' ? 'is-active' : ''}`}
-                style={{ minHeight: 34, padding: '0 10px', fontSize: 12 }}
-                onClick={() => {
-                  triggerHaptic('selection');
-                  setSaveTarget('closet');
-                }}
-              >
-                {isEn ? 'Save to My Closet' : '내 옷장에 바로 저장'}
-              </button>
-              <button
-                type="button"
-                role="radio"
-                aria-checked={saveTarget === 'wishlist'}
-                data-official-save-target="wishlist"
-                className={`acq-size-chip ${saveTarget === 'wishlist' ? 'is-active' : ''}`}
-                style={{ minHeight: 34, padding: '0 10px', fontSize: 12 }}
-                onClick={() => {
-                  triggerHaptic('selection');
-                  setSaveTarget('wishlist');
-                }}
-              >
-                {isEn ? 'Add to Wishlist' : '위시리스트에 담기'}
-              </button>
+            <div className="acq-size-chips">
+              <span className="acq-spec-label" data-official-save-target="closet">
+                {isEn ? 'Saves directly to My Closet' : '내 옷장에 바로 저장'}
+              </span>
             </div>
           </div>
-          {saveTarget === 'wishlist' && (
-            <div className="acq-mode-row">
-              <span className="acq-spec-label">{isEn ? 'Wishlist priority' : '구매 관심도'}</span>
-              <div className="acq-size-chips">
-                {[
-                  { key: 'high', ko: '높음', en: 'High' },
-                  { key: 'medium', ko: '보통', en: 'Medium' },
-                  { key: 'low', ko: '낮음', en: 'Low' },
-                ].map((opt) => (
-                  <button
-                    key={opt.key}
-                    type="button"
-                    className={`acq-size-chip ${wishlistPriority === opt.key ? 'is-active' : ''}`}
-                    style={{ minHeight: 34, padding: '0 10px', fontSize: 12 }}
-                    onClick={() => setWishlistPriority(opt.key)}
-                  >
-                    {isEn ? opt.en : opt.ko}
-                  </button>
-                ))}
-              </div>
-            </div>
-          )}
           <input
             type="text"
             className="acq-url-input"
@@ -710,20 +645,12 @@ export default function NewAcquisitionWizard({
           {saving ? <Loader2 size={16} className="animate-spin" /> : <Check size={16} />}
           <span>
             {saving
-              ? saveTarget === 'closet'
-                ? isEn
-                  ? 'Saving to your closet...'
-                  : '내 옷장에 저장 중...'
-                : isEn
-                  ? 'Saving to wishlist...'
-                  : '사고 싶은 옷에 저장 중...'
-              : saveTarget === 'closet'
-                ? isEn
-                  ? 'Save directly to My Closet'
-                  : '내 옷장에 바로 저장'
-                : isEn
-                  ? 'Save to Wishlist (Locked official specs)'
-                  : '사고 싶은 옷에 저장'}
+              ? isEn
+                ? 'Saving to your closet...'
+                : '내 옷장에 저장 중...'
+              : isEn
+                ? 'Save to My Closet'
+                : '내 옷장에 저장'}
           </span>
         </button>
       </div>
@@ -805,6 +732,7 @@ export default function NewAcquisitionWizard({
             ref={tagPrimaryRef}
             type="file"
             accept="image/*"
+            capture="environment"
             hidden
             onChange={(e) => {
               const f = e.target.files?.[0];
@@ -816,6 +744,7 @@ export default function NewAcquisitionWizard({
             ref={tagSecondaryRef}
             type="file"
             accept="image/*"
+            capture="environment"
             hidden
             onChange={(e) => {
               const f = e.target.files?.[0];

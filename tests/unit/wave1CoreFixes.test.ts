@@ -49,24 +49,24 @@ describe('Wave 1 Non-UI Frontend & Offline Sync Core Fixes', () => {
     assert.match(src, /const defaultWeather = resolveDefaultWeatherFields\(liveWeather\)/);
   });
 
-  it('preserves all 8 file inputs and CARBON_DOM_CONTRACT IDs while allowing 1-photo save in AddGarmentModal.jsx', () => {
+  it('enforces 4 live-camera-only inputs + LivePossessionCamera (zero gallery uploads) in AddGarmentModal.jsx', () => {
     const src = readRepoFile('src/components/AddGarmentModal.jsx');
     const fileInputMatches = src.match(/type="file"/g) || [];
-    assert.equal(fileInputMatches.length, 8, 'Must preserve exact 8 file input slots (front/back/neck/care gallery+camera)');
-    assert.match(src, /CARBON_DOM_CONTRACT\.wardrobeGalleryInputId/);
+    assert.equal(fileInputMatches.length, 4, 'Must only expose 4 camera-capture inputs (front/back/neck/care) with zero gallery inputs');
+    assert.doesNotMatch(src, /CARBON_DOM_CONTRACT\.wardrobeGalleryInputId/);
     assert.match(src, /CARBON_DOM_CONTRACT\.wardrobeCameraInputId/);
     assert.match(src, /CARBON_DOM_CONTRACT\.wardrobeSubmitAddBtnId/);
+    assert.match(src, /<LivePossessionCamera/);
     assert.match(src, /const requiresBackPhoto = false;/);
     assert.match(src, /realClosetKey=\{effectiveRealCloset\}/);
   });
 
-  it('adds owned-closet vs wishlist destination toggle in NewAcquisitionWizard.jsx', () => {
+  it('saves official acquisitions directly to owned closet (no wishlist toggle) in NewAcquisitionWizard.jsx', () => {
     const src = readRepoFile('src/components/NewAcquisitionWizard.jsx');
     assert.match(src, /data-official-save-target="closet"/);
-    assert.match(src, /data-official-save-target="wishlist"/);
+    assert.doesNotMatch(src, /data-official-save-target="wishlist"/);
     assert.match(src, /내 옷장에 바로 저장/);
-    assert.match(src, /위시리스트에 담기/);
-    assert.match(src, /save_target:\s*isClosetTarget \? 'closet' : 'wishlist'/);
+    assert.match(src, /save_target:\s*'closet'/);
   });
 
   it('exposes onTryInStudio callback and Try with My Closet button in StoreQuickCheckModal.tsx', () => {

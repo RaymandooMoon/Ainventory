@@ -27,6 +27,13 @@ const TABLES_WITHOUT_AUTO_ID = new Set([
   'schema_migrations',
   'ops_briefing_dispatches',
   'ops_watchdog_state',
+  'capture_proof_challenges',
+  'category_price_benchmarks',
+  'user_progression',
+  'user_skill_allocations',
+  'mcp_oauth_clients',
+  'mcp_oauth_codes',
+  'mcp_oauth_tokens',
 ]);
 
 /**

@@ -14,10 +14,10 @@ describe('In-Store 3-Second Duplicate Check (Stitch Option A) — UI & Opacity C
   it('implements Step 1 one-photo WebP capture, optional vision analysis, and Step 2 Stitch Option A result cards', () => {
     const modalSrc = readRepoFile('src/components/StoreQuickCheckModal.tsx');
 
-    // Step 1: 1-photo Camera + Album capture (no back photo required) + WebP downscale + category chips
+    // Step 1: 1-photo Live Camera capture (zero gallery album input) + WebP downscale + category chips
     assert.match(modalSrc, /accept="image\/\*".*capture="environment"|capture="environment"/s);
     assert.match(modalSrc, /data-store-check-camera-input="true"/);
-    assert.match(modalSrc, /data-store-check-album-input="true"/);
+    assert.doesNotMatch(modalSrc, /data-store-check-album-input="true"/);
     assert.match(modalSrc, /image\/webp/);
     assert.match(modalSrc, /runOnDeviceMlCutout/);
     assert.match(modalSrc, /\/garments\/vision-analyze/);
@@ -50,15 +50,17 @@ describe('In-Store 3-Second Duplicate Check (Stitch Option A) — UI & Opacity C
     assert.match(modalSrc, /위시 저장/);
     assert.match(modalSrc, /구매/);
 
-    // Sticky bottom 2-button decision bar (Skip & Save to Wishlist with 1 photo)
+    // Sticky bottom 2-button decision bar (Skip & Bought -> Add to Owned Closet, Zero Wishlist / Zero Gallery)
     assert.match(modalSrc, /안 살게요/);
     assert.match(modalSrc, /패스로 기록했어요\. 중복 구매를 막았네요!/);
     assert.match(modalSrc, /decision:\s*'skip'/);
-    assert.match(modalSrc, /위시에 담기/);
-    assert.match(modalSrc, /closet_owner:\s*effectiveWishlistKey/);
-    assert.match(modalSrc, /decision:\s*'wishlist'/);
+    assert.match(modalSrc, /구매 완료 · 옷장 등록/);
+    assert.match(modalSrc, /closet_owner:\s*targetRealCloset/);
+    assert.match(modalSrc, /decision:\s*'bought'/);
+    assert.doesNotMatch(modalSrc, /data-store-check-album-btn/);
+    assert.doesNotMatch(modalSrc, /data-store-check-wishlist-btn/);
     assert.match(modalSrc, /onClosetUpdated\?\.\(/);
-    assert.match(modalSrc, /위시리스트에 담았어요\./);
+    assert.match(modalSrc, /내 옷장에 등록했어요\./);
   });
 
   it('syncs sheet and floating pill surfaces live with --hig-nav-bg-opacity and --hig-overlay-blur in light & dark themes', () => {
@@ -112,19 +114,15 @@ describe('In-Store 3-Second Duplicate Check (Stitch Option A) — UI & Opacity C
     assert.match(detailSrc, /구매할게요/);
   });
 
-  it('allows 1-photo front-only save in AddGarmentModal.jsx for both Wishlist and Real Closet (back photo optional)', () => {
+  it('enforces live-camera 1-photo registration (zero gallery uploads, zero wishlist entry) in AddGarmentModal.jsx', () => {
     const addModalSrc = readRepoFile('src/components/AddGarmentModal.jsx');
 
-    assert.match(
-      addModalSrc,
-      /const isWishlistTarget = Boolean\(\s*isWishlistMode \|\| String\(activeCloset \|\| ''\)\.includes\('__wishlist'\)\s*\);/
-    );
+    assert.match(addModalSrc, /LivePossessionCamera/);
+    assert.match(addModalSrc, /data-live-front-camera-btn="true"/);
     assert.match(addModalSrc, /const requiresBackPhoto = false;/);
     assert.match(addModalSrc, /if \(!frontPreview \|\| \(requiresBackPhoto && !backPreview\)\)/);
-    assert.match(addModalSrc, /위시리스트는 앞면 사진 1장만 있어도 바로 담을 수 있어요\./);
-    assert.match(addModalSrc, /Wishlist items only need 1 front photo\./);
     assert.match(addModalSrc, /\.\.\.\(resolvedBackImage \? \{ back_image_data: resolvedBackImage \} : \{\}\)/);
-    assert.match(addModalSrc, /data-acq-entry="wishlist_photo"/);
+    assert.doesNotMatch(addModalSrc, /data-acq-entry="wishlist_photo"/);
     assert.match(addModalSrc, /앞면 사진 1장만 있으면 바로 등록할 수 있어요\./);
   });
 
@@ -139,7 +137,7 @@ describe('In-Store 3-Second Duplicate Check (Stitch Option A) — UI & Opacity C
     assert.match(wardrobeSrc, /guardUserPermission\(user,\s*'shopping:write'\)/);
     assert.match(
       wardrobeSrc,
-      /<StoreQuickCheckModal[\s\S]*?user=\{user\}[\s\S]*?lang=\{lang\}[\s\S]*?theme=\{theme\}[\s\S]*?garments=\{garments\}[\s\S]*?activeCloset=\{activeCloset\}[\s\S]*?wishlistClosetKey=\{wishlistClosetKey\}[\s\S]*?onClosetUpdated=/
+      /<StoreQuickCheckModal[\s\S]*?user=\{user\}[\s\S]*?lang=\{lang\}[\s\S]*?theme=\{theme\}[\s\S]*?garments=\{garments\}[\s\S]*?activeCloset=\{activeCloset\}[\s\S]*?onClosetUpdated=/
     );
   });
 

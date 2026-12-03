@@ -1,0 +1,635 @@
+/* ============================================================================
+ * src/styles/inventoryRarity.css
+ * Variant A — Atelier Precision (Minimal Hairline)
+ * Haute Atelier v5 OLED Black (#000000) / Paper White (#FFFFFF)
+ * Diablo II-inspired Inventory Rarity Frames + Atelier Mastery Skill Tree +
+ * Live Camera Proof of Physical Possession Viewfinder
+ * ============================================================================ */
+
+:root {
+  --rarity-normal-border: rgba(245, 245, 247, 0.14);
+  --rarity-normal-text: #f5f5f7;
+  --rarity-magic-border: rgba(96, 165, 250, 0.62);
+  --rarity-magic-text: #6ea8fe;
+  --rarity-magic-pill-bg: rgba(96, 165, 250, 0.14);
+  --rarity-rare-border: rgba(250, 204, 21, 0.66);
+  --rarity-rare-text: #f2ca6b;
+  --rarity-rare-pill-bg: rgba(250, 204, 21, 0.14);
+  --rarity-set-border: rgba(74, 222, 128, 0.68);
+  --rarity-set-text: #4cd98b;
+  --rarity-set-pill-bg: rgba(74, 222, 128, 0.14);
+  --rarity-unique-border: rgba(216, 179, 118, 0.8);
+  --rarity-unique-text: #d8b376;
+  --rarity-unique-pill-bg: rgba(216, 179, 118, 0.16);
+  --rarity-crafted-border: rgba(251, 146, 60, 0.78);
+  --rarity-crafted-text: #fb923c;
+  --rarity-crafted-pill-bg: rgba(251, 146, 60, 0.16);
+  --rarity-unidentified-border: rgba(245, 245, 247, 0.24);
+  --rarity-unidentified-text: #a1a1aa;
+}
+
+[data-theme='light'] {
+  --rarity-normal-border: rgba(29, 29, 31, 0.1);
+  --rarity-normal-text: #1d1d1f;
+  --rarity-magic-border: rgba(37, 99, 235, 0.48);
+  --rarity-magic-text: #1d4ed8;
+  --rarity-magic-pill-bg: rgba(37, 99, 235, 0.09);
+  --rarity-rare-border: rgba(180, 83, 9, 0.52);
+  --rarity-rare-text: #92400e;
+  --rarity-rare-pill-bg: rgba(180, 83, 9, 0.09);
+  --rarity-set-border: rgba(21, 128, 61, 0.5);
+  --rarity-set-text: #15803d;
+  --rarity-set-pill-bg: rgba(21, 128, 61, 0.09);
+  --rarity-unique-border: rgba(154, 114, 58, 0.68);
+  --rarity-unique-text: #7c5624;
+  --rarity-unique-pill-bg: rgba(154, 114, 58, 0.12);
+  --rarity-crafted-border: rgba(194, 65, 12, 0.62);
+  --rarity-crafted-text: #c2410c;
+  --rarity-crafted-pill-bg: rgba(194, 65, 12, 0.1);
+  --rarity-unidentified-border: rgba(29, 29, 31, 0.22);
+  --rarity-unidentified-text: #52525b;
+}
+
+/* --- Variant A: 1px Metallic Hairline Card Frames --- */
+.wardrobe-card.inv-grade-normal,
+.hig-wardrobe-card.inv-grade-normal {
+  border: 1px solid var(--rarity-normal-border);
+}
+
+.wardrobe-card.inv-grade-unidentified,
+.hig-wardrobe-card.inv-grade-unidentified {
+  border: 1px dashed var(--rarity-unidentified-border);
+}
+
+.wardrobe-card.inv-grade-magic,
+.hig-wardrobe-card.inv-grade-magic {
+  border: 1px solid var(--rarity-magic-border);
+}
+
+.wardrobe-card.inv-grade-rare,
+.hig-wardrobe-card.inv-grade-rare {
+  border: 1px solid var(--rarity-rare-border);
+}
+
+.wardrobe-card.inv-grade-set,
+.hig-wardrobe-card.inv-grade-set {
+  border: 1px solid var(--rarity-set-border);
+}
+
+.wardrobe-card.inv-grade-unique,
+.hig-wardrobe-card.inv-grade-unique {
+  border: 1px solid var(--rarity-unique-border);
+}
+
+.wardrobe-card.inv-grade-crafted,
+.hig-wardrobe-card.inv-grade-crafted {
+  border: 1px solid var(--rarity-crafted-border);
+}
+
+/* Item name color tint by grade */
+.inv-rarity-name.inv-grade-magic {
+  color: var(--rarity-magic-text);
+}
+
+.inv-rarity-name.inv-grade-rare {
+  color: var(--rarity-rare-text);
+}
+
+.inv-rarity-name.inv-grade-set {
+  color: var(--rarity-set-text);
+}
+
+.inv-rarity-name.inv-grade-unique {
+  color: var(--rarity-unique-text);
+}
+
+.inv-rarity-name.inv-grade-crafted {
+  color: var(--rarity-crafted-text);
+}
+
+/* Subtle micro-pill grade badge */
+.inv-rarity-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 7px;
+  border-radius: 9999px;
+  font-size: 0.6875rem;
+  font-weight: 640;
+  line-height: 1.3;
+  letter-spacing: -0.005em;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.inv-rarity-pill.inv-grade-magic {
+  background: var(--rarity-magic-pill-bg);
+  color: var(--rarity-magic-text);
+  border: 1px solid var(--rarity-magic-border);
+}
+
+.inv-rarity-pill.inv-grade-rare {
+  background: var(--rarity-rare-pill-bg);
+  color: var(--rarity-rare-text);
+  border: 1px solid var(--rarity-rare-border);
+}
+
+.inv-rarity-pill.inv-grade-set {
+  background: var(--rarity-set-pill-bg);
+  color: var(--rarity-set-text);
+  border: 1px solid var(--rarity-set-border);
+}
+
+.inv-rarity-pill.inv-grade-unique {
+  background: var(--rarity-unique-pill-bg);
+  color: var(--rarity-unique-text);
+  border: 1px solid var(--rarity-unique-border);
+}
+
+.inv-rarity-pill.inv-grade-crafted {
+  background: var(--rarity-crafted-pill-bg);
+  color: var(--rarity-crafted-text);
+  border: 1px solid var(--rarity-crafted-border);
+}
+
+.inv-rarity-pill.inv-grade-unidentified {
+  background: transparent;
+  color: var(--rarity-unidentified-text);
+  border: 1px dashed var(--rarity-unidentified-border);
+}
+
+/* Rarity filter bar & Wardrobe Mastery entry pill */
+.inv-rarity-filter-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  overflow-x: auto;
+  padding: 4px 0 8px;
+  scrollbar-width: none;
+}
+
+.inv-rarity-filter-bar::-webkit-scrollbar {
+  display: none;
+}
+
+.inv-rarity-filter-chip {
+  flex: 0 0 auto;
+  height: 32px;
+  padding: 0 12px;
+  border-radius: 9999px;
+  border: 1px solid var(--rarity-normal-border);
+  background: transparent;
+  color: var(--text-secondary, #a1a1aa);
+  font-size: 0.75rem;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+  transition: background-color 140ms ease, color 140ms ease, border-color 140ms ease;
+}
+
+.inv-rarity-filter-chip.is-active {
+  background: var(--text-primary, #f5f5f7);
+  color: var(--bg-canvas, #000000);
+  border-color: var(--text-primary, #f5f5f7);
+}
+
+.inv-mastery-trigger-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 32px;
+  padding: 0 12px;
+  border-radius: 9999px;
+  border: 1px solid var(--rarity-unique-border);
+  background: var(--rarity-unique-pill-bg);
+  color: var(--rarity-unique-text);
+  font-size: 0.75rem;
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+/* --- Variant A: Atelier Mastery Level-Up & 3-Branch Skill Tree Sheet --- */
+.atelier-mastery-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 1200;
+  background: rgba(0, 0, 0, 0.72);
+  backdrop-filter: blur(10px);
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  padding: 16px;
+}
+
+@media (min-width: 720px) {
+  .atelier-mastery-backdrop {
+    align-items: center;
+  }
+}
+
+.atelier-mastery-sheet {
+  width: 100%;
+  max-width: 560px;
+  max-height: 90dvh;
+  overflow-y: auto;
+  background: #0a0a0c;
+  color: #f5f5f7;
+  border: 1px solid rgba(245, 245, 247, 0.14);
+  border-radius: 24px;
+  padding: 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+[data-theme='light'] .atelier-mastery-sheet {
+  background: #ffffff;
+  color: #1d1d1f;
+  border-color: rgba(29, 29, 31, 0.12);
+}
+
+.atelier-mastery-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.atelier-mastery-level-row {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.atelier-mastery-level {
+  font-size: 1.5rem;
+  font-weight: 720;
+  letter-spacing: -0.03em;
+  font-variant-numeric: tabular-nums;
+}
+
+.atelier-mastery-title {
+  font-size: 1rem;
+  font-weight: 640;
+  color: var(--rarity-unique-text);
+}
+
+.atelier-mastery-sp-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 5px 10px;
+  border-radius: 9999px;
+  border: 1px solid rgba(245, 245, 247, 0.16);
+  font-size: 0.75rem;
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+}
+
+[data-theme='light'] .atelier-mastery-sp-pill {
+  border-color: rgba(29, 29, 31, 0.14);
+}
+
+.atelier-xp-bar-track {
+  width: 100%;
+  height: 4px;
+  border-radius: 9999px;
+  background: rgba(245, 245, 247, 0.12);
+  overflow: hidden;
+}
+
+[data-theme='light'] .atelier-xp-bar-track {
+  background: rgba(29, 29, 31, 0.1);
+}
+
+.atelier-xp-bar-fill {
+  height: 100%;
+  border-radius: 9999px;
+  background: var(--rarity-unique-text);
+  transition: width 260ms ease;
+}
+
+.atelier-xp-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 0.75rem;
+  color: #a1a1aa;
+  font-variant-numeric: tabular-nums;
+}
+
+[data-theme='light'] .atelier-xp-meta {
+  color: #515154;
+}
+
+.atelier-title-strip {
+  display: flex;
+  gap: 6px;
+  overflow-x: auto;
+  padding-bottom: 2px;
+  scrollbar-width: none;
+}
+
+.atelier-title-strip::-webkit-scrollbar {
+  display: none;
+}
+
+.atelier-title-chip {
+  flex: 0 0 auto;
+  height: 30px;
+  padding: 0 10px;
+  border-radius: 9999px;
+  border: 1px solid rgba(245, 245, 247, 0.14);
+  background: transparent;
+  color: inherit;
+  font-size: 0.75rem;
+  font-weight: 560;
+  cursor: pointer;
+}
+
+[data-theme='light'] .atelier-title-chip {
+  border-color: rgba(29, 29, 31, 0.14);
+}
+
+.atelier-title-chip.is-active {
+  border-color: var(--rarity-unique-border);
+  background: var(--rarity-unique-pill-bg);
+  color: var(--rarity-unique-text);
+  font-weight: 660;
+}
+
+.atelier-title-chip:disabled {
+  opacity: 0.36;
+  cursor: not-allowed;
+}
+
+/* 3-column circular minimalist skill matrix */
+.atelier-skill-matrix {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 12px;
+  padding: 12px 0;
+  border-top: 1px solid rgba(245, 245, 247, 0.08);
+  border-bottom: 1px solid rgba(245, 245, 247, 0.08);
+}
+
+[data-theme='light'] .atelier-skill-matrix {
+  border-color: rgba(29, 29, 31, 0.08);
+}
+
+.atelier-skill-branch {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+}
+
+.atelier-skill-branch-title {
+  font-size: 0.8125rem;
+  font-weight: 660;
+  letter-spacing: -0.01em;
+}
+
+.atelier-skill-column {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+}
+
+.atelier-skill-connector {
+  width: 1px;
+  height: 18px;
+  background: rgba(245, 245, 247, 0.16);
+}
+
+[data-theme='light'] .atelier-skill-connector {
+  background: rgba(29, 29, 31, 0.16);
+}
+
+.atelier-skill-connector.is-active {
+  background: var(--rarity-unique-text);
+}
+
+.atelier-skill-node {
+  width: 48px;
+  height: 48px;
+  border-radius: 9999px;
+  border: 1px solid rgba(245, 245, 247, 0.18);
+  background: #141416;
+  color: #71717a;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  position: relative;
+  transition: transform 120ms ease, border-color 140ms ease, background-color 140ms ease;
+}
+
+[data-theme='light'] .atelier-skill-node {
+  border-color: rgba(29, 29, 31, 0.18);
+  background: #f5f5f7;
+  color: #636366;
+}
+
+.atelier-skill-node.is-selected {
+  box-shadow: 0 0 0 2px var(--rarity-unique-text);
+}
+
+.atelier-skill-node.is-unlocked {
+  background: #f5f5f7;
+  color: #000000;
+  border-color: #f5f5f7;
+}
+
+[data-theme='light'] .atelier-skill-node.is-unlocked {
+  background: #1d1d1f;
+  color: #ffffff;
+  border-color: #1d1d1f;
+}
+
+.atelier-skill-node.is-unlockable {
+  border-color: var(--rarity-unique-border);
+  color: var(--rarity-unique-text);
+}
+
+.atelier-skill-node-caption {
+  margin-top: 4px;
+  font-size: 0.6875rem;
+  font-weight: 560;
+  text-align: center;
+  max-width: 96px;
+  line-height: 1.25;
+  color: #a1a1aa;
+}
+
+[data-theme='light'] .atelier-skill-node-caption {
+  color: #515154;
+}
+
+.atelier-skill-detail {
+  padding: 14px;
+  border-radius: 16px;
+  border: 1px solid rgba(245, 245, 247, 0.12);
+  background: #121214;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+[data-theme='light'] .atelier-skill-detail {
+  border-color: rgba(29, 29, 31, 0.1);
+  background: #f5f5f7;
+}
+
+.atelier-mastery-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.atelier-respec-btn {
+  height: 44px;
+  padding: 0 18px;
+  border-radius: 9999px;
+  border: 1px solid rgba(245, 245, 247, 0.2);
+  background: #f5f5f7;
+  color: #000000;
+  font-size: 0.8125rem;
+  font-weight: 660;
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+}
+
+[data-theme='light'] .atelier-respec-btn {
+  background: #1d1d1f;
+  color: #ffffff;
+  border-color: #1d1d1f;
+}
+
+.atelier-respec-btn:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
+/* --- Live Possession Camera Viewfinder (Zero Gallery) --- */
+.live-cam-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 1300;
+  background: #000000;
+  color: #f5f5f7;
+  display: flex;
+  flex-direction: column;
+}
+
+.live-cam-topbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: max(14px, env(safe-area-inset-top)) 16px 12px;
+  border-bottom: 1px solid rgba(245, 245, 247, 0.12);
+}
+
+.live-cam-stage {
+  position: relative;
+  flex: 1;
+  overflow: hidden;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: #050506;
+}
+
+.live-cam-video {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.live-cam-frame-guide {
+  position: absolute;
+  inset: 12% 10%;
+  border: 1px solid rgba(245, 245, 247, 0.42);
+  border-radius: 20px;
+  pointer-events: none;
+}
+
+.live-cam-prompt-pill {
+  position: absolute;
+  top: 16px;
+  left: 50%;
+  transform: translateX(-50%);
+  padding: 8px 14px;
+  border-radius: 9999px;
+  background: rgba(0, 0, 0, 0.72);
+  border: 1px solid rgba(245, 245, 247, 0.22);
+  font-size: 0.8125rem;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.live-cam-controls {
+  padding: 18px 20px max(22px, env(safe-area-inset-bottom));
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  background: #000000;
+  border-top: 1px solid rgba(245, 245, 247, 0.12);
+}
+
+.live-cam-shutter {
+  width: 68px;
+  height: 68px;
+  border-radius: 9999px;
+  border: 3px solid #f5f5f7;
+  background: transparent;
+  padding: 4px;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.live-cam-shutter-inner {
+  width: 100%;
+  height: 100%;
+  border-radius: 9999px;
+  background: #f5f5f7;
+  transition: transform 120ms ease;
+}
+
+.live-cam-shutter:disabled {
+  opacity: 0.45;
+  cursor: wait;
+}
+
+/* --- Subtle Level-Up Toast --- */
+.atelier-levelup-toast {
+  position: fixed;
+  top: max(16px, env(safe-area-inset-top));
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 1400;
+  padding: 10px 16px;
+  border-radius: 9999px;
+  background: #121214;
+  color: #f5f5f7;
+  border: 1px solid var(--rarity-unique-border);
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 0.8125rem;
+  font-weight: 640;
+  font-variant-numeric: tabular-nums;
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.45);
+}
+
+[data-theme='light'] .atelier-levelup-toast {
+  background: #ffffff;
+  color: #1d1d1f;
+}

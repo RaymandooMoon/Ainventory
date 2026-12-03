@@ -4,7 +4,7 @@
 > 새로운 운영 시크릿이 추가되어 `main`에 반영될 때마다 GitHub Actions([`pending-secrets-notify.yml`](../.github/workflows/pending-secrets-notify.yml))가 미등록 항목을 모아 대표님 이메일(`raymond@ainvtry.com`)로 자동 발송합니다.
 
 - **최종 갱신일**: `2026-12-01`
-- **미등록(대기) 항목**: **14건** (P0: 3건 · P1: 6건 · P2: 5건)
+- **미등록(대기) 항목**: **20건** (P0: 6건 · P1: 8건 · P2: 6건)
 - **체크리스트 내 완료 항목**: 3건
 - **GitHub Secrets 설정 경로**: https://github.com/RaymandooMoon/Ainventory/settings/secrets/actions
 - **GCP Secret Manager 경로**: https://console.cloud.google.com/security/secret-manager?project=ainventory-514018
@@ -37,6 +37,9 @@ gh workflow run pending-secrets-notify.yml --repo RaymandooMoon/Ainventory
 | ⬜ 미등록 | `GEMINI_API_KEY` | GitHub Actions Secret | 매일 아침 배치에서 CBT 테스터 피드백을 AI로 자동 분류·요약하고 대표님 확인 항목을 추려냅니다. | Cloud Run(AINVENTORY_GEMINI_API_KEY) 또는 Google AI Studio의 기존 Gemini API 키를 그대로 등록하세요. |
 | ⬜ 미등록 | `CBT_FOUNDER_EMAIL` | GitHub Actions Variable | CBT 브리핑 및 미등록 시크릿 체크리스트 수신 이메일을 지정합니다. 미설정 시 기본값(raymond@ainvtry.com)으로 발송됩니다. | 수신 이메일 주소를 그대로 입력하면 됩니다. (여러 주소는 쉼표로 구분) |
 | ⬜ 미등록 | `GMAIL_USER / GMAIL_APP_PASSWORD` | GitHub Actions Secret | 코드 푸시 직후 Gmail SMTP로 즉시 알림 메일을 받고 싶을 때 사용합니다. (Resend만 사용한다면 생략 가능) | Google 계정 -> 보안 -> 2단계 인증 -> 앱 비밀번호 16자리 발급 후 등록하세요. |
+| ⬜ 미등록 | `POSSESSION_PROOF_SECRET` | GCP Secret Manager (Cloud Run) | 라이브 카메라 실물 촬영 증빙 토큰(pop1 HMAC-SHA256) 서명 및 검증에 사용합니다. 미설정 시 서버 OAuth 상태 시크릿에서 도메인 분리 파생 키로 안전 폴백됩니다. | 터미널에서 무작위 64자 시크릿을 생성해 GCP Secret Manager(AINVENTORY_POSSESSION_PROOF_SECRET)에 등록하세요. |
+| ⬜ 미등록 | `AI_CREDENTIAL_ENCRYPTION_KEY` | GCP Secret Manager (Cloud Run) | OpenRouter OAuth PKCE로 연결한 사용자의 API 키를 DB에 AES-256-GCM으로 암호화 저장하는 32바이트 마스터 키입니다. | 터미널에서 32바이트 hex 키(`openssl rand -hex 32`)를 생성해 GCP Secret Manager(AINVENTORY_AI_CREDENTIAL_ENCRYPTION_KEY)에 등록하세요. |
+| ⬜ 미등록 | `MCP_OAUTH_SIGNING_SECRET` | GCP Secret Manager (Cloud Run) | ChatGPT·Claude 연동용 Ainventory Remote MCP Server의 OAuth 2.1 인가 코드·리프레시 토큰 서명 및 해시에 사용합니다. | 터미널에서 무작위 64자 시크릿을 생성해 GCP Secret Manager(AINVENTORY_MCP_OAUTH_SIGNING_SECRET)에 등록하세요. |
 
 ---
 
@@ -52,6 +55,8 @@ gh workflow run pending-secrets-notify.yml --repo RaymandooMoon/Ainventory
 | ⬜ 미등록 | `VAPID_PUBLIC_KEY / VAPID_PRIVATE_KEY` | GCP Secret Manager (Cloud Run), GitHub Actions Secret | 매일 07:30 KST 날씨 코디 추천 및 주간 잠자는 옷 리마인더 브라우저 푸시 알림을 실발송합니다. | 터미널에서 `npx web-push generate-vapid-keys` 실행 후 공개키/비밀키 쌍을 Cloud Run과 GitHub Secrets에 등록하세요. |
 | ⬜ 미등록 | `VITE_GOOGLE_MAPS_MAP_ID` | Cloudflare Build Env, GitHub Actions Variable | 세탁·수선 매장 지도와 스트리트뷰 배경에 커스텀 무채색 Apple HIG 지도 스타일을 적용합니다. | Google Cloud Console -> Google Maps Platform -> Map Management에서 Vector Map ID를 생성하세요. |
 | ⬜ 미등록 | `CBT_INVITE_GATE_ENABLED` | Cloud Run Env | 초대코드가 있는 CBT 테스터만 가입할 수 있도록 게이트를 켤 때 `1`로 설정합니다. (미설정 시 오픈 가입) | 별도 발급 없이 `1`(초대제 켜기) 또는 `0`(오픈 가입)으로 설정하세요. |
+| ⬜ 미등록 | `LEGITGRAILS_API_KEY / LEGITGRAILS_WEBHOOK_SECRET` | GCP Secret Manager (Cloud Run) | 글로벌 1순위 정가품 감정 파트너(LegitGrails API v1) 주문 접수 및 웹훅 HMAC 서명 검증을 활성화합니다. | LegitGrails B2B Partner Portal에서 API Key와 Webhook Signing Secret을 발급받아 Cloud Run Secret Manager에 등록하세요. |
+| ⬜ 미등록 | `KR_AUTH_PARTNER_ENABLED / KR_AUTH_PARTNER_API_URL / KR_AUTH_PARTNER_API_KEY / KR_AUTH_PARTNER_WEBHOOK_SECRET` | GCP Secret Manager (Cloud Run), Cloud Run Env | 국내 정가품 감정 제휴사 API 연동 시 활성화하며, 등록 즉시 유저 감정기관 선택 화면에 국내 제휴사가 노출됩니다. | 국내 감정 제휴사 B2B 연동 승인 후 발급받은 Endpoint URL, API Key, Webhook Secret을 등록하세요. |
 
 ---
 
@@ -66,6 +71,7 @@ iOS TestFlight 자동 업로드, 해외 Stripe 결제, AI 쿼터 커스터마이
 | ⬜ 미등록 | `FREE_DAILY_VTON_LIMIT / PRO_MONTHLY_VTON_LIMIT / PRO_MONTHLY_VISION_LIMIT` | Cloud Run Env, Render Env | 기본 한도(Free VTON 일 3회·비전 일 15회 / Pro VTON 월 60회·비전 월 300회)를 운영 상황에 맞게 조정할 때만 설정합니다. | 숫자 값으로 직접 지정 (예: FREE_DAILY_VTON_LIMIT=3, PRO_MONTHLY_VTON_LIMIT=60) |
 | ⬜ 미등록 | `NEWSLETTER_WEBHOOK_URL / NEWSLETTER_WEBHOOK_SECRET / NEWSLETTER_SYNC_SECRET` | GCP Secret Manager (Cloud Run), Render Env | 공식 홈페이지 뉴스레터 구독자를 외부 CRM(Notion/Slack/Zapier 등)으로 자동 동기화할 때 설정합니다. | 연동할 외부 웹훅 URL과 서명 검증용 무작위 시크릿을 생성해 등록하세요. |
 | ⬜ 미등록 | `APPLE_TEAM_ID / ANDROID_SHA256_CERT_FINGERPRINT` | Cloudflare Workers Variable | https://ainvtry.com/.well-known/apple-app-site-association 및 assetlinks.json에 정식 앱 서명 ID를 주입해 iOS Universal Links와 Android App Links를 활성화합니다. | Apple Developer Membership Team ID(10자리)와 Google Play App Signing SHA-256 지문을 Cloudflare Workers 환경변수에 등록하세요. |
+| ⬜ 미등록 | `PRO_MONTHLY_AI_CREDITS / PRO_MONTHLY_AUTH_INCLUDED_CREDITS` | Cloud Run Env | Pro 멤버십 기본 포함 Managed AI 월간 크레딧(기본 200)과 정가품 검사 월간 우대 크레딧(기본 1)을 운영 상황에 맞게 조정합니다. | 숫자 값으로 직접 지정 (예: PRO_MONTHLY_AI_CREDITS=200, PRO_MONTHLY_AUTH_INCLUDED_CREDITS=1) |
 
 ---
 

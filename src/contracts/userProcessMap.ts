@@ -273,7 +273,7 @@ export const USER_PROCESS_MAP: readonly UserProcessJourney[] = Object.freeze([
     },
   },
 
-  // ==================== B. 내 옷장 · 의류 수집 (6) ====================
+  // ==================== B. 내 옷장 · 의류 수집 (8) ====================
   {
     id: 'UPM-CLOSET-01',
     domain: 'closet',
@@ -448,6 +448,93 @@ export const USER_PROCESS_MAP: readonly UserProcessJourney[] = Object.freeze([
       e2e: [],
       api: ['tests/api/sharedClosetAndWishlist.test.ts'],
       unit: ['tests/unit/closetService.test.ts'],
+    },
+  },
+  {
+    id: 'UPM-CLOSET-07',
+    domain: 'closet',
+    priority: 'P1',
+    titleKo: '라이브 카메라 실물 소유 인증 · 인벤토리 등급(Rarity) 필터',
+    titleEn: 'Live Camera Proof of Physical Possession & Inventory Rarity',
+    actor: 'member',
+    entry: {
+      route: '/closet',
+      triggerLabelKo: '내 옷장 등급 필터·의류 등록 라이브 촬영 또는 상세 시트 [라이브 실물 인증] 버튼 탭',
+      selector: '[data-rarity-filter-bar="true"]',
+    },
+    steps: [
+      '내 옷장 인벤토리 등급 필터([data-rarity-filter]) 및 1px 메탈릭 헤어라인 카드([data-inventory-grade]) 탐색',
+      '의류 등록([data-live-front-camera-btn="true"]) 또는 상세 시트([data-verify-possession-btn="true"])에서 LivePossessionCamera([data-live-possession-camera="true"]) 오픈',
+      'POST /api/capture-proof/sessions 챌린지 발급 -> 2프레임 모션 촬영([data-live-camera-shutter="true"]) -> POST /api/capture-proof/verify 단발성 pop1 토큰 검증 (가상카메라·정지프레임·갤러리 업로드 차단)',
+      'POST /api/garments/:id/verify-possession 실물 인증 적용 -> 매직(사파이어) 등급 승급, 카테고리별 가격 분위수(GET /api/inventory/benchmarks) 반영 및 +40 XP 지급',
+    ],
+    exit: {
+      outcomeKo: '실물 소유 인증 완료(possession_verified=true) 및 인벤토리 등급 프레임([data-inventory-grade="magic"])·필터 반영',
+      selector: '[data-inventory-grade="magic"]',
+      apiEndpoints: [
+        'POST /api/capture-proof/sessions',
+        'POST /api/capture-proof/verify',
+        'POST /api/garments/:id/verify-possession',
+        'GET /api/inventory/benchmarks',
+      ],
+    },
+    sourceFiles: [
+      'src/components/camera/LivePossessionCamera.tsx',
+      'src/components/AddGarmentModal.jsx',
+      'src/components/ItemDetailSheet.jsx',
+      'src/components/WardrobeView.jsx',
+      'src/services/possessionCaptureService.ts',
+      'src/shared/inventoryRarityEngine.js',
+      'server/phase1Router.js',
+      'server/possessionProofService.js',
+    ],
+    coverage: {
+      e2e: ['tests/e2e/user-process-map-journeys.spec.ts'],
+      api: ['tests/api/phase1PossessionAndProgression.test.ts'],
+      unit: ['tests/unit/inventoryRarityAndProgression.test.ts'],
+    },
+  },
+  {
+    id: 'UPM-CLOSET-08',
+    domain: 'closet',
+    priority: 'P1',
+    titleKo: '아틀리에 마스터리 레벨업(Lv.1–99) · 3계열 스킬트리',
+    titleEn: 'Atelier Mastery Level-Up (Lv.1–99) & 3-Branch Skill Tree',
+    actor: 'member',
+    entry: {
+      route: '/closet',
+      triggerLabelKo: '내 옷장 상단 [Lv.X · SP] 마스터리 배지 또는 레벨업 토스트 [스킬트리] 버튼 탭',
+      selector: '[data-atelier-mastery-trigger="true"]',
+    },
+    steps: [
+      'GET /api/progression 현재 레벨(Lv.1–99)·누적 XP·잔여 SP·해금 칭호 조회',
+      'AtelierMasterySheet([data-atelier-mastery-sheet="true"]) 오픈 -> 3계열(큐레이터·아키비스트·이코노미스트) 12개 스킬 노드([data-skill-node]) 탐색',
+      'POST /api/progression/skills/allocate 1 SP 투자([data-skill-allocate-btn="true"]) · 선행 티어 검증 및 패시브 퍽 활성화',
+      'PATCH /api/progression/title 해금 칭호 변경 및 POST /api/progression/skills/respec 50 i 스킬 초기화([data-skill-respec-btn="true"])',
+    ],
+    exit: {
+      outcomeKo: '아틀리에 마스터리 시트에서 스킬 해금·칭호 변경·초기화가 서버와 실시간 동기화됨',
+      selector: '[data-atelier-mastery-sheet="true"]',
+      apiEndpoints: [
+        'GET /api/progression',
+        'POST /api/progression/skills/allocate',
+        'POST /api/progression/skills/respec',
+        'PATCH /api/progression/title',
+      ],
+    },
+    sourceFiles: [
+      'src/components/progression/AtelierMasterySheet.tsx',
+      'src/components/progression/LevelUpToast.tsx',
+      'src/components/WardrobeView.jsx',
+      'src/services/possessionCaptureService.ts',
+      'src/shared/progressionEngine.js',
+      'server/phase1Router.js',
+      'server/progressionService.js',
+    ],
+    coverage: {
+      e2e: ['tests/e2e/user-process-map-journeys.spec.ts'],
+      api: ['tests/api/phase1PossessionAndProgression.test.ts'],
+      unit: ['tests/unit/inventoryRarityAndProgression.test.ts'],
     },
   },
 

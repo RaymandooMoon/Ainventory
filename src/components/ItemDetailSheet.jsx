@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import {
+  Camera,
   Check,
   ExternalLink,
   Layers,
@@ -26,6 +27,9 @@ import {
   pushLaundryBasketToServer,
   toggleLaundryBasketItem,
 } from '../services/laundryBasketStore.ts';
+import { verifyGarmentPossession } from '../services/possessionCaptureService.ts';
+import { computeGarmentInventoryGrade } from '../shared/inventoryRarityEngine.js';
+import LivePossessionCamera from './camera/LivePossessionCamera.tsx';
 import { apiFetch, isSiteDemoUser } from '../utils/api.ts';
 import { guardUserPermission } from '../utils/accessControl.ts';
 import {
@@ -105,10 +109,19 @@ function ItemDetailContent({
   onPromotedToCloset,
   onTryInOutfits,
   onRequestPremiumFeature,
+  onXpAwarded,
+  onProgressionUpdated,
   showToast,
 }) {
   const isWishlistItem = Boolean(garment.is_wishlist);
   const isOfficialLocked = Boolean(garment.official_locked);
+  const isPossessionVerified = Boolean(garment.possession_verified);
+  const rarity =
+    garment.rarity && garment.rarity.tokens
+      ? garment.rarity
+      : computeGarmentInventoryGrade(garment, [garment]);
+  const [liveVerifyOpen, setLiveVerifyOpen] = useState(false);
+  const [verifyingPossession, setVerifyingPossession] = useState(false);
   const officialMeasurementEntries = formatMeasurementEntries(garment.official_measurements, lang);
   const acquisitionBadgeText = getAcquisitionBadgeLabel(garment.acquisition_type, lang);
   const activeRealClosetMeta =
@@ -515,6 +528,111 @@ function ItemDetailContent({
           </span>
         </div>
       </div>
+
+      {/* Variant A Inventory Rarity & Live Physical Possession Verification */}
+      {!isWishlistItem && (
+        <div
+          className="acq-panel"
+          data-item-detail-rarity-panel="true"
+          style={{ display: 'flex', flexDirection: 'column', gap: 10 }}
+        >
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap' }}>
+            <span className={`inv-rarity-pill ${rarity.isUnidentified && rarity.tier === 'normal' ? 'inv-grade-unidentified' : rarity.tokens.cssClass}`}>
+              <ShieldCheck size={12} aria-hidden="true" />
+              <span>
+                {lang === 'en' ? rarity.tokens.labelEn : rarity.tokens.labelKo}
+                {rarity.isUnidentified ? (lang === 'en' ? ' · Unidentified' : ' · 미감정') : ''}
+              </span>
+            </span>
+            {isPossessionVerified ? (
+              <span style={{ fontSize: '0.75rem', opacity: 0.72 }}>
+                {tx(lang, '실물 소유 확인 완료', 'Physical ownership verified')}
+              </span>
+            ) : (
+              <button
+                type="button"
+                disabled={verifyingPossession}
+                data-verify-possession-btn="true"
+                onClick={() => {
+                  triggerHaptic('selection');
+                  setLiveVerifyOpen(true);
+                }}
+                style={{
+                  height: 34,
+                  padding: '0 12px',
+                  borderRadius: 9999,
+                  border: '1px solid var(--rarity-magic-border)',
+                  background: 'var(--rarity-magic-pill-bg)',
+                  color: 'var(--rarity-magic-text)',
+                  fontSize: '0.75rem',
+                  fontWeight: 660,
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: 6,
+                  cursor: 'pointer',
+                }}
+              >
+                {verifyingPossession ? (
+                  <Loader2 size={13} className="animate-spin" />
+                ) : (
+                  <Camera size={13} />
+                )}
+                <span>{tx(lang, '라이브 실물 인증 (+40 XP)', 'Verify Live (+40 XP)')}</span>
+              </button>
+            )}
+          </div>
+          {!isPossessionVerified && (
+            <p style={{ margin: 0, fontSize: '0.75rem', lineHeight: 1.45, opacity: 0.72 }}>
+              {tx(
+                lang,
+                '라이브 카메라로 옷 실물을 한 번 촬영하면 사파이어 실물 인증(매직) 테두리와 경험치가 적용됩니다.',
+                'Capture the garment once via live camera to unlock the sapphire Magic border and earn Atelier XP.'
+              )}
+            </p>
+          )}
+        </div>
+      )}
+
+      <LivePossessionCamera
+        open={liveVerifyOpen}
+        purpose="possession_verify"
+        garmentId={garment.id}
+        lang={lang}
+        title={tx(lang, '실물 소유 라이브 인증', 'Live Physical Verification')}
+        onCaptured={async (capture) => {
+          setLiveVerifyOpen(false);
+          setVerifyingPossession(true);
+          try {
+            const res = await verifyGarmentPossession(garment.id, capture.captureProofToken);
+            if (res?.ok && res.garment) {
+              triggerHaptic('medium');
+              onUpdated?.({ ...res.garment, rarity: res.rarity });
+              if (res.xpAward) onXpAwarded?.(res.xpAward);
+              if (res.progression) onProgressionUpdated?.(res.progression);
+              showToast?.(
+                tx(
+                  lang,
+                  '실물 인증이 완료되어 매직(사파이어) 등급이 적용되었어요.',
+                  'Physical possession verified — Magic grade unlocked.'
+                )
+              );
+            } else {
+              showToast?.(
+                res?.error ||
+                  tx(lang, '실물 인증을 완료하지 못했어요.', 'Could not verify physical possession.')
+              );
+            }
+          } catch (err) {
+            showToast?.(
+              localizeApiMessage(err?.message, lang) ||
+                tx(lang, '실물 인증 중 오류가 발생했어요.', 'Verification failed. Please retry.')
+            );
+          } finally {
+            setVerifyingPossession(false);
+          }
+        }}
+        onClose={() => setLiveVerifyOpen(false)}
+      />
 
       {/* Official Acquisition Badge & Locked Measurement Chart (cm) */}
       {(isOfficialLocked || officialMeasurementEntries.length > 0 || garment.barcode) && (
@@ -1543,6 +1661,8 @@ export default function ItemDetailSheet({
   onPromotedToCloset,
   onTryInOutfits,
   onRequestPremiumFeature,
+  onXpAwarded,
+  onProgressionUpdated,
   showToast,
 }) {
   if (!open || !garment) return null;
@@ -1573,6 +1693,8 @@ export default function ItemDetailSheet({
         onPromotedToCloset={onPromotedToCloset}
         onTryInOutfits={onTryInOutfits}
         onRequestPremiumFeature={onRequestPremiumFeature}
+        onXpAwarded={onXpAwarded}
+        onProgressionUpdated={onProgressionUpdated}
         showToast={showToast}
       />
     </ResponsiveSheetModal>

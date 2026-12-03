@@ -1,0 +1,284 @@
+import assert from 'node:assert/strict';
+import { describe, it } from 'node:test';
+import {
+  DEFAULT_CATEGORY_PRICE_BENCHMARKS,
+  INVENTORY_GRADE_TOKENS,
+  computeGarmentInventoryGrade,
+  resolveBenchmarkCategoryKey,
+  resolveBrandHeritageTier,
+  resolveCategoryPricePercentileBand,
+} from '../../src/shared/inventoryRarityEngine.js';
+import {
+  ATELIER_TITLES,
+  LEVEL_UP_REWARD_I,
+  SKILL_RESPEC_COST_I,
+  SKILL_TREE_BRANCHES,
+  SKILL_TREE_NODES,
+  canAllocateSkill,
+  computeActiveSkillPerks,
+  computeLevelFromXp,
+  xpRequiredForLevel,
+} from '../../src/shared/progressionEngine.js';
+import {
+  computeFrameDivergenceScore,
+  isVirtualCameraLabel,
+  signPossessionProofToken,
+  verifyPossessionProofToken,
+} from '../../server/possessionProofService.js';
+
+describe('[UPM-CLOSET-07] Inflation-Proof Diablo II Inventory Rarity Engine', () => {
+  it('resolves S/A/B brand heritage tiers across English and Korean aliases', () => {
+    assert.equal(resolveBrandHeritageTier('Hermès'), 'S');
+    assert.equal(resolveBrandHeritageTier('샤넬'), 'S');
+    assert.equal(resolveBrandHeritageTier('로로피아나'), 'S');
+    assert.equal(resolveBrandHeritageTier('The Row'), 'S');
+
+    assert.equal(resolveBrandHeritageTier('Acne Studios'), 'A');
+    assert.equal(resolveBrandHeritageTier('아워레가시'), 'A');
+    assert.equal(resolveBrandHeritageTier('우영미'), 'A');
+
+    assert.equal(resolveBrandHeritageTier('Uniqlo'), 'B');
+    assert.equal(resolveBrandHeritageTier('무신사 스탠다드'), 'B');
+    assert.equal(resolveBrandHeritageTier(''), 'B');
+  });
+
+  it('stays completely inflation-proof when category benchmarks scale 2x with market prices', () => {
+    const baseCategory = resolveBenchmarkCategoryKey({ category: 'outer', subcategory: 'coat' });
+    assert.equal(baseCategory, 'outer');
+
+    // Today: coat at 2,000,000 KRW is >= P95 (1,800,000)
+    assert.equal(
+      resolveCategoryPricePercentileBand('outer', 2_000_000, DEFAULT_CATEGORY_PRICE_BENCHMARKS),
+      'p95'
+    );
+
+    // 10 years later under 2x inflation: benchmark doubles, so 2,000,000 KRW is only P75, while 4,000,000 KRW is P95
+    const inflatedBenchmarks = {
+      ...DEFAULT_CATEGORY_PRICE_BENCHMARKS,
+      outer: {
+        p50: DEFAULT_CATEGORY_PRICE_BENCHMARKS.outer.p50 * 2,
+        p75: DEFAULT_CATEGORY_PRICE_BENCHMARKS.outer.p75 * 2,
+        p95: DEFAULT_CATEGORY_PRICE_BENCHMARKS.outer.p95 * 2,
+      },
+    };
+    assert.equal(
+      resolveCategoryPricePercentileBand('outer', 2_000_000, inflatedBenchmarks),
+      'p75'
+    );
+    assert.equal(
+      resolveCategoryPricePercentileBand('outer', 4_000_000, inflatedBenchmarks),
+      'p95'
+    );
+  });
+
+  it('marks unverified luxury items as Unidentified (미감정) instead of granting false Unique gold', () => {
+    const unverifiedHermes = {
+      id: 1,
+      brand: 'Hermes',
+      category: 'accessory',
+      subcategory: 'bag',
+      price: 12_000_000,
+      possession_verified: 0,
+      authenticity_status: 'none',
+    };
+    const grade = computeGarmentInventoryGrade(unverifiedHermes, [unverifiedHermes]);
+    assert.equal(grade.tier, 'normal');
+    assert.equal(grade.potentialTier, 'unique');
+    assert.equal(grade.isUnidentified, true);
+
+    // After Live Camera Physical Possession only -> Magic (blue), still Unidentified for authenticity
+    const possessionOnly = { ...unverifiedHermes, possession_verified: 1 };
+    const magicGrade = computeGarmentInventoryGrade(possessionOnly, [possessionOnly]);
+    assert.equal(magicGrade.tier, 'magic');
+    assert.equal(magicGrade.isUnidentified, true);
+    assert.equal(magicGrade.tokens.key, 'magic');
+
+    // After Authenticity Guard verification -> Unique (gold), Unidentified cleared
+    const authenticated = {
+      ...possessionOnly,
+      authenticity_status: 'authentic',
+    };
+    const uniqueGrade = computeGarmentInventoryGrade(authenticated, [authenticated]);
+    assert.equal(uniqueGrade.tier, 'unique');
+    assert.equal(uniqueGrade.isUnidentified, false);
+    assert.equal(uniqueGrade.tokens.labelEn, 'Unique · Haute Authentic');
+  });
+
+  it('activates Set (Emerald) for 2+ authenticated garments of the same brand and Crafted / Runeword on mastery', () => {
+    const jacket = {
+      id: 10,
+      brand: 'Lemaire',
+      category: 'outer',
+      subcategory: 'jacket',
+      price: 1_100_000,
+      possession_verified: 1,
+      authenticity_status: 'authentic',
+      wear_count: 4,
+    };
+    const trousers = {
+      id: 11,
+      brand: '르메르',
+      category: 'bottom',
+      subcategory: 'slacks',
+      price: 680_000,
+      possession_verified: 1,
+      authenticity_status: 'authentic',
+      wear_count: 5,
+    };
+
+    // Single authenticated A-tier item -> Rare (gold-amber)
+    const soloRare = computeGarmentInventoryGrade(jacket, [jacket]);
+    assert.equal(soloRare.tier, 'rare');
+
+    // Together with same-brand item (even KO alias '르메르') -> Set (emerald)
+    const setGrade = computeGarmentInventoryGrade(jacket, [jacket, trousers]);
+    assert.equal(setGrade.tier, 'set');
+    assert.equal(setGrade.setOwnedCount, 2);
+
+    // With official_locked + 20+ wears (mastery) + custom rune inscription -> Crafted / Runeword (copper-orange)
+    const wornMaster = {
+      ...jacket,
+      official_locked: 1,
+      wear_count: 32,
+      custom_rune_note: '2026 서울 아틀리에 시그니처',
+    };
+    const crafted = computeGarmentInventoryGrade(wornMaster, [wornMaster]);
+    assert.equal(crafted.tier, 'crafted');
+    assert.equal(crafted.hasMastery, true);
+    assert.equal(INVENTORY_GRADE_TOKENS.crafted.cssClass, 'inv-grade-crafted');
+  });
+});
+
+describe('[UPM-CLOSET-08] Atelier Mastery Level-Up & 3-Branch Skill Tree Engine', () => {
+  it('computes monotonic XP curve, level thresholds, and skill points cleanly', () => {
+    assert.equal(xpRequiredForLevel(1), 0);
+    assert.ok(xpRequiredForLevel(2) > xpRequiredForLevel(1));
+    assert.ok(xpRequiredForLevel(10) > xpRequiredForLevel(5));
+    assert.ok(xpRequiredForLevel(99) > xpRequiredForLevel(50));
+
+    const lv1 = computeLevelFromXp(0);
+    assert.equal(lv1.level, 1);
+    assert.equal(lv1.totalSkillPoints, 1);
+
+    const lv2Xp = xpRequiredForLevel(2);
+    const lv2 = computeLevelFromXp(lv2Xp);
+    assert.equal(lv2.level, 2);
+    assert.equal(lv2.totalSkillPoints, 2);
+
+    const lv15Xp = xpRequiredForLevel(15);
+    const lv15 = computeLevelFromXp(lv15Xp);
+    assert.equal(lv15.level, 15);
+    assert.equal(lv15.totalSkillPoints, 15);
+    assert.equal(SKILL_TREE_BRANCHES.length, 3);
+    assert.equal(SKILL_TREE_NODES.length, 12);
+    assert.ok(ATELIER_TITLES.length >= 5);
+    assert.equal(SKILL_RESPEC_COST_I, 50);
+    assert.equal(LEVEL_UP_REWARD_I, 15);
+  });
+
+  it('enforces level requirements, skill point budget, and tier prerequisites', () => {
+    // Tier 1 fails when 0 skill points remain
+    const noSp = canAllocateSkill({
+      level: 1,
+      totalSkillPoints: 0,
+      allocations: {},
+      skillId: 'archivist_tactile_proof',
+    });
+    assert.equal(noSp.ok, false);
+
+    // Tier 1 succeeds at Lv.1 with 1 starter SP
+    const okT1 = canAllocateSkill({
+      level: 1,
+      totalSkillPoints: 1,
+      allocations: {},
+      skillId: 'archivist_tactile_proof',
+    });
+    assert.equal(okT1.ok, true);
+
+    // Tier 2 fails without Tier 1 prerequisite even at Lv.10
+    const missingPrereq = canAllocateSkill({
+      level: 10,
+      totalSkillPoints: 10,
+      allocations: {},
+      skillId: 'archivist_set_resonance',
+    });
+    assert.equal(missingPrereq.ok, false);
+    assert.equal(missingPrereq.code, 'PREREQUISITE_MISSING');
+
+    // Tier 2 succeeds once Tier 1 is unlocked
+    const okT2 = canAllocateSkill({
+      level: 10,
+      totalSkillPoints: 10,
+      allocations: { archivist_tactile_proof: 1 },
+      skillId: 'archivist_set_resonance',
+    });
+    assert.equal(okT2.ok, true);
+
+    const perks = computeActiveSkillPerks({
+      archivist_tactile_proof: 1,
+      archivist_set_resonance: 1,
+      economist_cpw_insight: 1,
+    });
+    assert.equal(perks.tactileProof, true);
+    assert.equal(perks.possessionXpMultiplier, 1.25);
+    assert.equal(perks.setResonance, true);
+    assert.equal(perks.cpwInsight, true);
+    assert.equal(perks.runewordForging, false);
+  });
+});
+
+describe('[UPM-CLOSET-07] Proof of Physical Possession Cryptographic & Spoof Guard Primitives', () => {
+  it('blocks known virtual camera device labels while allowing genuine hardware cameras', () => {
+    assert.equal(isVirtualCameraLabel('OBS Virtual Camera'), true);
+    assert.equal(isVirtualCameraLabel('Snap Camera'), true);
+    assert.equal(isVirtualCameraLabel('ManyCam Virtual Webcam'), true);
+    assert.equal(isVirtualCameraLabel('Back Triple Camera'), false);
+    assert.equal(isVirtualCameraLabel('FaceTime HD Camera'), false);
+  });
+
+  it('detects identical static frames (0 divergence) vs genuine multi-frame live camera captures', () => {
+    const frameA = Buffer.alloc(1024, 0x20);
+    const frameSame = Buffer.alloc(1024, 0x20);
+    const frameMoved = Buffer.alloc(1024, 0xc8);
+
+    assert.equal(computeFrameDivergenceScore(frameA, frameSame), 0);
+    assert.ok(computeFrameDivergenceScore(frameA, frameMoved) > 0.1);
+  });
+
+  it('signs and verifies single-use pop1 tokens and rejects tampering or expiry', () => {
+    const testEnv = { POSSESSION_PROOF_SECRET: ['test', 'possession', 'hmac', 'unit'].join('_') };
+    const now = Date.now();
+    const token = signPossessionProofToken(
+      {
+        challengeId: 'ch-123',
+        userId: 7,
+        purpose: 'possession_verify',
+        garmentId: 42,
+        imageSha256: 'abc123',
+        exp: now + 60_000,
+      },
+      testEnv
+    );
+
+    const decoded = verifyPossessionProofToken(token, testEnv);
+    assert.ok(decoded);
+    assert.equal(decoded.challengeId, 'ch-123');
+    assert.equal(decoded.userId, 7);
+    assert.equal(decoded.garmentId, 42);
+
+    // Tampered token must fail
+    assert.equal(verifyPossessionProofToken(`${token.slice(0, -4)}ffff`, testEnv), null);
+
+    // Expired token must fail
+    const expired = signPossessionProofToken(
+      {
+        challengeId: 'ch-old',
+        userId: 7,
+        purpose: 'closet_register',
+        exp: now - 1000,
+      },
+      testEnv
+    );
+    assert.equal(verifyPossessionProofToken(expired, testEnv), null);
+  });
+});

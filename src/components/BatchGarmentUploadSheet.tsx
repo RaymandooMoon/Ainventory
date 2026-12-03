@@ -534,6 +534,7 @@ export default function BatchGarmentUploadSheet({
           ref={fileInputRef}
           type="file"
           accept="image/*"
+          capture="environment"
           multiple
           hidden
           data-batch-file-input="true"

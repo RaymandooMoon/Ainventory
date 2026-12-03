@@ -6,10 +6,8 @@ import {
   Check,
   ChevronLeft,
   Globe,
-  ImagePlus,
   Loader2,
   Lock,
-  Plus,
   ScanLine,
   Search,
   ShieldCheck,
@@ -19,6 +17,7 @@ import {
   X,
 } from 'lucide-react';
 import NewAcquisitionWizard from './NewAcquisitionWizard.jsx';
+import LivePossessionCamera from './camera/LivePossessionCamera.tsx';
 import '../styles/garmentAcquisition.css';
 import {
   CARBON_DOM_CONTRACT,
@@ -115,13 +114,9 @@ function AddGarmentForm({
   const isWishlistTarget = Boolean(
     isWishlistMode || String(activeCloset || '').includes('__wishlist')
   );
-  const frontGalleryRef = useRef(null);
   const frontCameraRef = useRef(null);
-  const backGalleryRef = useRef(null);
   const backCameraRef = useRef(null);
-  const tagGalleryRef = useRef(null);
   const tagCameraRef = useRef(null);
-  const careLabelGalleryRef = useRef(null);
   const careLabelCameraRef = useRef(null);
 
   const mountedRef = useRef(true);
@@ -136,8 +131,10 @@ function AddGarmentForm({
     };
   }, []);
 
-  // Step state: 0 = Capture (Front + Back required, Tags optional), 1 = Core, 2 = Wearing Details & Fit, 3 = Purchase & Care
+  // Step state: 0 = Live Capture, 1 = Core, 2 = Wearing Details & Fit, 3 = Purchase & Care
   const [step, setStep] = useState(0);
+  const [liveCameraOpen, setLiveCameraOpen] = useState(false);
+  const [captureProofToken, setCaptureProofToken] = useState('');
 
   // Captured raw compressed previews
   const [frontPreview, setFrontPreview] = useState(null);
@@ -955,8 +952,17 @@ function AddGarmentForm({
           wishlist_priority: isWishlistTarget ? wishlistPriority : 'medium',
           cutout_source: usingOfficialPhoto ? 'official_web' : cutoutSource,
           image_data: primaryFrontImage,
+          ...(captureProofToken
+            ? {
+                captureProofToken,
+                uploadSource: 'live_camera',
+                original_front_data: frontPreview,
+              }
+            : {}),
           ...(resolvedBackImage ? { back_image_data: resolvedBackImage } : {}),
-          ...(preservedOriginalFront ? { original_front_data: preservedOriginalFront } : {}),
+          ...(!captureProofToken && preservedOriginalFront
+            ? { original_front_data: preservedOriginalFront }
+            : {}),
           custom_texture: true,
           ...(isBagSelection
             ? {
@@ -970,9 +976,9 @@ function AddGarmentForm({
       triggerHaptic('medium');
       trackProductEvent('garment_added', {
         category,
-        target: isWishlistTarget ? 'wishlist' : 'closet',
+        target: 'closet',
       });
-      onRegistered?.(res?.garment, isWishlistTarget);
+      onRegistered?.(res?.garment, false, res?.xpAwards || null);
       onClose?.();
     } catch (err) {
       showToast?.(
@@ -1085,15 +1091,7 @@ function AddGarmentForm({
 
   return (
     <form onSubmit={handleSubmit} className="hig-add-garment-form hig-guided-reg-form">
-      {/* Hidden File Inputs — indices 0..5 preserved for E2E & CARBON_DOM_CONTRACT compatibility */}
-      <input
-        id={CARBON_DOM_CONTRACT.wardrobeGalleryInputId}
-        ref={frontGalleryRef}
-        type="file"
-        accept="image/*"
-        onChange={(e) => handlePickPhoto('front', e)}
-        className="sr-only-input"
-      />
+      {/* Live Camera-Only Inputs (Zero Gallery Upload Policy) */}
       <input
         id={CARBON_DOM_CONTRACT.wardrobeCameraInputId}
         ref={frontCameraRef}
@@ -1101,13 +1099,6 @@ function AddGarmentForm({
         accept="image/*"
         capture="environment"
         onChange={(e) => handlePickPhoto('front', e)}
-        className="sr-only-input"
-      />
-      <input
-        ref={backGalleryRef}
-        type="file"
-        accept="image/*"
-        onChange={(e) => handlePickPhoto('back', e)}
         className="sr-only-input"
       />
       <input
@@ -1119,25 +1110,11 @@ function AddGarmentForm({
         className="sr-only-input"
       />
       <input
-        ref={tagGalleryRef}
-        type="file"
-        accept="image/*"
-        onChange={(e) => handlePickPhoto('tag', e)}
-        className="sr-only-input"
-      />
-      <input
         ref={tagCameraRef}
         type="file"
         accept="image/*"
         capture="environment"
         onChange={(e) => handlePickPhoto('tag', e)}
-        className="sr-only-input"
-      />
-      <input
-        ref={careLabelGalleryRef}
-        type="file"
-        accept="image/*"
-        onChange={(e) => handlePickPhoto('care_label', e)}
         className="sr-only-input"
       />
       <input
@@ -1147,6 +1124,31 @@ function AddGarmentForm({
         capture="environment"
         onChange={(e) => handlePickPhoto('care_label', e)}
         className="sr-only-input"
+      />
+
+      <LivePossessionCamera
+        open={liveCameraOpen}
+        purpose="closet_register"
+        lang={lang}
+        title={tx(lang, '실물 앞면 라이브 촬영', 'Live Front Capture')}
+        onCaptured={(result) => {
+          setFrontPreview(result.frameADataUrl);
+          setCaptureProofToken(result.captureProofToken);
+          setFrontCutout(null);
+          setCutoutStatusFront('idle');
+          setNeedsStudioFront(false);
+          setUsingOfficialPhoto(false);
+          setLiveCameraOpen(false);
+          triggerHaptic('medium');
+          showToast?.(
+            tx(
+              lang,
+              '실물 촬영 확인이 완료되었어요. 등록하면 바로 실물 인증(매직) 등급이 적용됩니다.',
+              'Live physical capture verified. Saving will grant Magic (Verified) grade.'
+            )
+          );
+        }}
+        onClose={() => setLiveCameraOpen(false)}
       />
 
       {/* ==================== TOP VISUAL CAPTURE & REGISTRATION STEPPER ==================== */}
@@ -1309,9 +1311,9 @@ function AddGarmentForm({
                     <button
                       type="button"
                       className="hig-capture-retake-btn"
-                      onClick={() => frontGalleryRef.current?.click()}
+                      onClick={() => setLiveCameraOpen(true)}
                     >
-                      {tx(lang, '변경', 'Change')}
+                      {tx(lang, '다시 촬영', 'Retake')}
                     </button>
                   </>
                 ) : (
@@ -1319,18 +1321,11 @@ function AddGarmentForm({
                     <button
                       type="button"
                       className="hig-capture-mini-cta"
-                      onClick={() => frontCameraRef.current?.click()}
+                      data-live-front-camera-btn="true"
+                      onClick={() => setLiveCameraOpen(true)}
                     >
                       <Camera size={16} />
-                      <span>{tx(lang, '촬영', 'Camera')}</span>
-                    </button>
-                    <button
-                      type="button"
-                      className="hig-capture-mini-cta is-subtle"
-                      onClick={() => frontGalleryRef.current?.click()}
-                    >
-                      <ImagePlus size={16} />
-                      <span>{tx(lang, '앨범', 'Library')}</span>
+                      <span>{tx(lang, '라이브 촬영', 'Live Camera')}</span>
                     </button>
                   </div>
                 )}
@@ -1361,9 +1356,9 @@ function AddGarmentForm({
                     <button
                       type="button"
                       className="hig-capture-retake-btn"
-                      onClick={() => backGalleryRef.current?.click()}
+                      onClick={() => backCameraRef.current?.click()}
                     >
-                      {tx(lang, '변경', 'Change')}
+                      {tx(lang, '다시 촬영', 'Retake')}
                     </button>
                   </>
                 ) : (
@@ -1374,15 +1369,7 @@ function AddGarmentForm({
                       onClick={() => backCameraRef.current?.click()}
                     >
                       <Camera size={16} />
-                      <span>{tx(lang, '촬영', 'Camera')}</span>
-                    </button>
-                    <button
-                      type="button"
-                      className="hig-capture-mini-cta is-subtle"
-                      onClick={() => backGalleryRef.current?.click()}
-                    >
-                      <ImagePlus size={16} />
-                      <span>{tx(lang, '앨범', 'Library')}</span>
+                      <span>{tx(lang, '카메라 촬영', 'Camera')}</span>
                     </button>
                   </div>
                 )}
@@ -1446,16 +1433,7 @@ function AddGarmentForm({
                       ) : (
                         <Camera size={13} />
                       )}
-                      <span>{tx(lang, '촬영', 'Snap')}</span>
-                    </button>
-                    <button
-                      type="button"
-                      className="hig-reg-mini-btn"
-                      disabled={loadingSlot === 'tag'}
-                      onClick={() => tagGalleryRef.current?.click()}
-                    >
-                      <Plus size={13} />
-                      <span>{tx(lang, '앨범', 'Album')}</span>
+                      <span>{tx(lang, '카메라 촬영', 'Camera')}</span>
                     </button>
                   </div>
                 )}
@@ -1495,16 +1473,7 @@ function AddGarmentForm({
                       ) : (
                         <Camera size={13} />
                       )}
-                      <span>{tx(lang, '촬영', 'Snap')}</span>
-                    </button>
-                    <button
-                      type="button"
-                      className="hig-reg-mini-btn"
-                      disabled={loadingSlot === 'care_label'}
-                      onClick={() => careLabelGalleryRef.current?.click()}
-                    >
-                      <Plus size={13} />
-                      <span>{tx(lang, '앨범', 'Album')}</span>
+                      <span>{tx(lang, '카메라 촬영', 'Camera')}</span>
                     </button>
                   </div>
                 )}
@@ -2707,21 +2676,16 @@ function AddGarmentModalContent({
   onRegistered,
   showToast,
 }) {
-  const [entryMode, setEntryMode] = useState('choose'); // 'choose' | 'new_acquisition' | 'wishlist_photo' | 'existing'
+  const [entryMode, setEntryMode] = useState('choose'); // 'choose' | 'new_acquisition' | 'existing'
   const effectiveRealCloset = realClosetKey || activeCloset;
   const effectiveWishlistCloset = wishlistClosetKey || activeCloset;
-  const hasWishlistTarget = Boolean(
-    wishlistClosetKey || isWishlistMode || String(activeCloset || '').includes('__wishlist')
-  );
 
   const modalTitle =
     entryMode === 'new_acquisition'
-      ? tx(lang, '신규 취득 등록', 'New Acquisition')
-      : entryMode === 'wishlist_photo'
-        ? tx(lang, '사진 1장으로 위시 담기', 'Quick 1-Photo Wishlist')
-        : entryMode === 'existing'
-          ? tx(lang, '기존에 있던 옷 등록', 'Add Owned Item')
-          : tx(lang, '옷 등록 방식 선택', 'Choose how to add');
+      ? tx(lang, '공식 상품 정보로 등록', 'Add with Official Specs')
+      : entryMode === 'existing'
+        ? tx(lang, '라이브 카메라로 실물 등록', 'Add via Live Camera')
+        : tx(lang, '옷 등록 방식 선택', 'Choose how to add');
 
   return (
     <ResponsiveSheetModal
@@ -2735,13 +2699,13 @@ function AddGarmentModalContent({
         <div className="acq-chooser-wrap" data-acq-entry-chooser="true">
           <div className="acq-chooser-head">
             <h3 className="acq-chooser-title">
-              {tx(lang, '어떤 옷을 등록할까요?', 'Which item are you adding?')}
+              {tx(lang, '어떤 방식으로 등록할까요?', 'How would you like to add this item?')}
             </h3>
             <p className="acq-chooser-desc">
               {tx(
                 lang,
-                '새로 살 옷은 공식 정보를 자동으로 불러와 사고 싶은 옷에 담고, 이미 가진 옷은 사진으로 내 옷장에 등록해요.',
-                'Pull official specs for new items into your wishlist, or register clothes you already own with photos.'
+                '새로 구매한 옷은 공식 상품 링크나 바코드로 선명한 이미지를 불러오고, 이미 가진 옷은 라이브 카메라로 실물 촬영해 바로 인증받을 수 있어요.',
+                'Pull official product images and measurements for newly bought pieces, or use the live camera to verify items you already own.'
               )}
             </p>
           </div>
@@ -2762,54 +2726,21 @@ function AddGarmentModalContent({
               <span className="acq-mode-body">
                 <span className="acq-mode-row">
                   <span className="acq-mode-name">
-                    {tx(lang, '신규 취득', 'New Acquisition')}
+                    {tx(lang, '공식 상품 정보로 등록', 'Official Product Lookup')}
                   </span>
                   <span className="acq-mode-pill">
-                    {tx(lang, '사고 싶은 옷', 'Wishlist')}
+                    {tx(lang, '내 옷장', 'My Closet')}
                   </span>
                 </span>
                 <p className="acq-mode-copy">
                   {tx(
                     lang,
-                    '매장 택과 바코드 사진, 온라인 쇼핑몰 링크, 화면 캡처로 공식 사진과 실측, 세탁 정보를 자동으로 불러와요. 내 옷장과 중복 여부도 바로 비교해 드려요.',
-                    'Use a store tag or barcode photo, a product link, or store screenshots to pull official photos, measurements, and care info, and compare with your closet.'
+                    '상품 링크나 매장 택 바코드로 공식 사진, 실측, 세탁 정보를 자동으로 불러와 내 옷장에 담아요. 실물 인증은 나중에 라이브 카메라로 진행할 수 있어요.',
+                    'Import clean official photos, measurements, and care details via product link or barcode. You can verify physical possession via live camera anytime.'
                   )}
                 </p>
               </span>
             </button>
-
-            {hasWishlistTarget && (
-              <button
-                type="button"
-                className="acq-mode-card"
-                data-acq-entry="wishlist_photo"
-                onClick={() => {
-                  triggerHaptic('selection');
-                  setEntryMode('wishlist_photo');
-                }}
-              >
-                <span className="acq-mode-icon" aria-hidden="true">
-                  <Camera size={21} />
-                </span>
-                <span className="acq-mode-body">
-                  <span className="acq-mode-row">
-                    <span className="acq-mode-name">
-                      {tx(lang, '사진 1장으로 위시 담기', 'Quick 1-Photo Wishlist')}
-                    </span>
-                    <span className="acq-mode-pill">
-                      {tx(lang, '사고 싶은 옷', 'Wishlist')}
-                    </span>
-                  </span>
-                  <p className="acq-mode-copy">
-                    {tx(
-                      lang,
-                      '위시리스트는 앞면 사진 1장만 있어도 바로 담을 수 있어요. 매장에서 찍은 사진이나 캡처로 빠르게 기록해 두세요.',
-                      'Wishlist items only need 1 front photo. Save a store snap or screenshot in seconds.'
-                    )}
-                  </p>
-                </span>
-              </button>
-            )}
 
             <button
               type="button"
@@ -2826,17 +2757,17 @@ function AddGarmentModalContent({
               <span className="acq-mode-body">
                 <span className="acq-mode-row">
                   <span className="acq-mode-name">
-                    {tx(lang, '기존에 있던 옷 등록', 'Add Owned Item')}
+                    {tx(lang, '라이브 카메라로 실물 등록', 'Live Camera Registration')}
                   </span>
                   <span className="acq-mode-pill">
-                    {tx(lang, '내 옷장', 'My Closet')}
+                    {tx(lang, '실물 인증', 'Verified Own')}
                   </span>
                 </span>
                 <p className="acq-mode-copy">
                   {tx(
                     lang,
-                    '이미 갖고 있는 옷은 앞면 사진 1장만 올려도 바로 등록돼요. 뒷면 사진이나 목 라벨·세탁탭은 필요할 때만 선택해서 추가할 수 있어요.',
-                    'Register clothes you already own with just 1 front photo. Back photos, neck labels, and care tags are optional.'
+                    '갤러리 업로드 대신 라이브 카메라로 직접 촬영해 등록해요. 촬영 즉시 실물 인증(매직) 등급과 경험치를 받습니다.',
+                    'Capture directly with your live camera instead of gallery uploads. Instantly grants Magic (Verified) grade and Atelier XP.'
                   )}
                 </p>
               </span>
@@ -2848,6 +2779,7 @@ function AddGarmentModalContent({
           wishlistClosetKey={effectiveWishlistCloset}
           realClosetKey={effectiveRealCloset}
           fallbackClosetKey={activeCloset}
+          defaultSaveTarget="closet"
           lang={lang}
           onBackToChoice={() => {
             triggerHaptic('selection');
@@ -2857,40 +2789,12 @@ function AddGarmentModalContent({
             triggerHaptic('selection');
             setEntryMode('existing');
           }}
-          onRegistered={(created, savedToWish) =>
-            onRegistered?.(created, savedToWish !== undefined ? Boolean(savedToWish) : true)
+          onRegistered={(created, _savedToWish, xpAwards) =>
+            onRegistered?.(created, false, xpAwards)
           }
           onClose={onClose}
           showToast={showToast}
         />
-      ) : entryMode === 'wishlist_photo' ? (
-        <div className="acq-wizard" data-acq-wishlist-photo-flow="true">
-          <div className="acq-top-nav">
-            <button
-              type="button"
-              className="acq-back-link"
-              onClick={() => {
-                triggerHaptic('selection');
-                setEntryMode('choose');
-              }}
-            >
-              <ChevronLeft size={15} aria-hidden="true" />
-              <span>{tx(lang, '등록 방식 선택', 'Registration type')}</span>
-            </button>
-            <span className="acq-locked-badge">
-              <span>{tx(lang, '사고 싶은 옷 저장', 'Saves to Wishlist')}</span>
-            </span>
-          </div>
-          <AddGarmentForm
-            activeCloset={effectiveWishlistCloset}
-            isWishlistMode
-            isSharedCloset={false}
-            lang={lang}
-            onClose={onClose}
-            onRegistered={(created) => onRegistered?.(created, true)}
-            showToast={showToast}
-          />
-        </div>
       ) : (
         <div className="acq-wizard" data-acq-existing-flow="true">
           <div className="acq-top-nav">
@@ -2915,8 +2819,8 @@ function AddGarmentModalContent({
             isSharedCloset={isSharedCloset}
             lang={lang}
             onClose={onClose}
-            onRegistered={(created, savedToWish) =>
-              onRegistered?.(created, Boolean(savedToWish ?? (isWishlistMode && !realClosetKey)))
+            onRegistered={(created, _savedToWish, xpAwards) =>
+              onRegistered?.(created, false, xpAwards)
             }
             showToast={showToast}
           />

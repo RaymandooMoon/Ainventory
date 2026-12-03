@@ -113,6 +113,9 @@ import {
   syncAntiGravityExternalPause,
 } from './services/antiGravityMotion.ts';
 import { canAccessAdminMegascansLab } from './three/megascans/megascansCatalog.ts';
+import './styles/inventoryRarity.css';
+import { fetchProgressionSnapshot } from './services/possessionCaptureService.ts';
+import LevelUpToast from './components/progression/LevelUpToast.tsx';
 
 const LoginView = lazy(() => import('./components/LoginView.jsx'));
 const WardrobeView = lazy(() => import('./components/WardrobeView.jsx'));
@@ -134,6 +137,9 @@ const WardrobeCareArchiveSheet = lazy(
   () => import('./components/WardrobeCareArchiveSheet.tsx')
 );
 const NearbyCareMapModal = lazy(() => import('./components/NearbyCareMapModal.jsx'));
+const AtelierMasterySheet = lazy(
+  () => import('./components/progression/AtelierMasterySheet.tsx')
+);
 
 const DEFAULT_LOCAL_USER = {
   id: 0,
@@ -336,6 +342,26 @@ export default function App() {
     applyThemePreference(getStoredThemePreference())
   );
   const [gmpQuotaExceeded, setGmpQuotaExceeded] = useState(false);
+  const [progression, setProgression] = useState(null);
+  const [masterySheetOpen, setMasterySheetOpen] = useState(false);
+  const [recentXpAward, setRecentXpAward] = useState(null);
+
+  const refreshProgression = useCallback(async () => {
+    if (!user || Number(user.id) <= 0 || user.isSampleDemo || isSiteDemoUser(user)) {
+      setProgression(null);
+      return;
+    }
+    try {
+      const snap = await fetchProgressionSnapshot();
+      if (snap) setProgression(snap);
+    } catch {
+      // Non-fatal progression fetch
+    }
+  }, [user]);
+
+  useEffect(() => {
+    void refreshProgression();
+  }, [refreshProgression]);
 
   useEffect(() => {
     return subscribePermissionDenied((detail) => {
@@ -1772,23 +1798,42 @@ export default function App() {
     }
   }, [appBasePath, isEmbedMode]);
 
-  const handleGarmentRegistered = useCallback((created, isWishlistTarget = false) => {
-    if (created) {
-      garmentsMutationSeqRef.current += 1;
-      if (isWishlistTarget || created.is_wishlist) {
-        setWishlistGarments((prev) => [
-          created,
-          ...prev.filter((g) => Number(g.id) !== Number(created.id)),
-        ]);
-      } else {
-        setGarments((prev) => [
-          created,
-          ...prev.filter((g) => Number(g.id) !== Number(created.id)),
-        ]);
+  const handleGarmentRegistered = useCallback(
+    (created, isWishlistTarget = false, xpAwards = null) => {
+      if (created) {
+        garmentsMutationSeqRef.current += 1;
+        if (isWishlistTarget || created.is_wishlist) {
+          setWishlistGarments((prev) => [
+            created,
+            ...prev.filter((g) => Number(g.id) !== Number(created.id)),
+          ]);
+        } else {
+          setGarments((prev) => [
+            created,
+            ...prev.filter((g) => Number(g.id) !== Number(created.id)),
+          ]);
+        }
       }
-    }
-    setRefreshKey((k) => k + 1);
-  }, []);
+      if (Array.isArray(xpAwards)) {
+        const awarded = xpAwards.filter((a) => a && a.awarded && a.xpDelta > 0);
+        if (awarded.length > 0) {
+          const totalDelta = awarded.reduce((sum, a) => sum + Number(a.xpDelta || 0), 0);
+          const last = awarded[awarded.length - 1];
+          setRecentXpAward({
+            ...last,
+            xpDelta: totalDelta,
+            leveledUp: awarded.some((a) => a.leveledUp),
+            levelsGained: awarded.reduce((sum, a) => sum + Number(a.levelsGained || 0), 0),
+            skillPointsGained: awarded.reduce((sum, a) => sum + Number(a.skillPointsGained || 0), 0),
+            bonusIAwarded: awarded.reduce((sum, a) => sum + Number(a.bonusIAwarded || 0), 0),
+          });
+          void refreshProgression();
+        }
+      }
+      setRefreshKey((k) => k + 1);
+    },
+    [refreshProgression]
+  );
 
   const handleGarmentUpdated = useCallback((updated) => {
     if (!updated) return;
@@ -2260,6 +2305,8 @@ export default function App() {
               theme={resolvedTheme}
               lang={lang}
               skinProfile={skinProfile}
+              progression={progression}
+              onOpenMasterySheet={() => setMasterySheetOpen(true)}
               onOpenProfile={handleOpenProfileModal}
               onOpenAccount={handleOpenAccountSheet}
               onSelectGarment={handleOpenGarmentDetail}
@@ -2376,6 +2423,8 @@ export default function App() {
             onPromotedToCloset={handleGarmentPromotedToCloset}
             onTryInOutfits={handleTryInOutfits}
             onRequestPremiumFeature={handleRequestPremiumFeature}
+            onXpAwarded={(award) => setRecentXpAward(award)}
+            onProgressionUpdated={(nextProg) => setProgression(nextProg)}
             showToast={showToast}
           />
         </Suspense>
@@ -2530,6 +2579,25 @@ export default function App() {
           />
         </Suspense>
       )}
+
+      {masterySheetOpen && progression && (
+        <Suspense fallback={null}>
+          <AtelierMasterySheet
+            open={masterySheetOpen}
+            progression={progression}
+            lang={lang}
+            onProgressionChange={(nextProg) => setProgression(nextProg)}
+            onClose={() => setMasterySheetOpen(false)}
+          />
+        </Suspense>
+      )}
+
+      <LevelUpToast
+        award={recentXpAward}
+        lang={lang}
+        onOpenSkillTree={() => setMasterySheetOpen(true)}
+        onDismiss={() => setRecentXpAward(null)}
+      />
     </AppErrorBoundary>
   );
 }
