@@ -505,7 +505,7 @@ const NODE_TECH_CATALOG: Readonly<Record<string, NodeTechEntry>> = {
         icon: 'hardDrive',
         name: 'Isolated Media Path',
         badge: 'Storage',
-        descKo: '경로 탐색(Path Traversal)을 원천 차단한 소유자별 파일 저장소',
+        descKo: '경로 탐색(Path Traversal) 공격을 막는 소유자별 파일 저장소',
         descEn: 'Owner-isolated media paths hardened against traversal',
       },
     ],
