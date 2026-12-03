@@ -36,6 +36,8 @@ import {
 
 const ALLOWED_FINAL_VERDICTS = new Set(['authentic', 'counterfeit', 'inconclusive', 'cancelled']);
 const MAX_CAPTURED_ANGLES = 10;
+export const WEBHOOK_TIMESTAMP_TOLERANCE_MS = 5 * 60 * 1000;
+const WEBHOOK_TIMESTAMP_FIELDS = Object.freeze(['timestamp', 'event_timestamp', 'sent_at']);
 const initializedDbs = new WeakSet();
 
 class RollbackOutcomeError extends Error {
@@ -898,6 +900,47 @@ export async function applyAuthenticityVerdict(
 }
 
 /**
+ * Parse the webhook payload strictly from the HMAC-signed raw bytes so unsigned/re-serialized
+ * fields can never influence the verdict.
+ */
+function parseSignedWebhookBody(rawBody) {
+  try {
+    const text = Buffer.isBuffer(rawBody) ? rawBody.toString('utf8') : String(rawBody || '');
+    const parsed = JSON.parse(text);
+    return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+
+function parseWebhookTimestampMs(raw) {
+  if (typeof raw === 'number' && Number.isFinite(raw)) {
+    // Accept unix seconds or milliseconds
+    return raw < 1e12 ? raw * 1000 : raw;
+  }
+  if (typeof raw === 'string' && raw.trim()) {
+    const trimmed = raw.trim();
+    if (/^\d+$/.test(trimmed)) return parseWebhookTimestampMs(Number(trimmed));
+    const parsed = Date.parse(trimmed);
+    return Number.isFinite(parsed) ? parsed : null;
+  }
+  return null;
+}
+
+/**
+ * Replay window: when a signed timestamp field is present it MUST be within ±5 minutes.
+ * The persistent `authenticity_webhook_events` table acts as the nonce store (event_id).
+ */
+export function checkWebhookTimestampFreshness(body, nowMs = Date.now(), toleranceMs = WEBHOOK_TIMESTAMP_TOLERANCE_MS) {
+  const field = WEBHOOK_TIMESTAMP_FIELDS.find((key) => body?.[key] !== undefined && body?.[key] !== null);
+  if (!field) return { ok: true, present: false };
+  const tsMs = parseWebhookTimestampMs(body[field]);
+  if (tsMs === null) return { ok: false, present: true, reason: 'unparseable' };
+  if (Math.abs(nowMs - tsMs) > toleranceMs) return { ok: false, present: true, reason: 'stale' };
+  return { ok: true, present: true };
+}
+
+/**
  * Idempotent, HMAC-SHA256-verified partner webhook handler (strict raw Buffer verification).
  */
 export async function processAuthenticityPartnerWebhook(
@@ -910,7 +953,16 @@ export async function processAuthenticityPartnerWebhook(
     return { ok: false, status: 401, code: 'INVALID_WEBHOOK_SIGNATURE', error: 'Invalid webhook signature.' };
   }
 
-  const body = parsedBody && typeof parsedBody === 'object' ? parsedBody : {};
+  // `parsedBody` is intentionally ignored: only the signed raw bytes are trusted.
+  void parsedBody;
+  const body = parseSignedWebhookBody(rawBody);
+  if (!body) {
+    return { ok: false, status: 400, code: 'INVALID_WEBHOOK_PAYLOAD', error: 'Webhook body must be a JSON object.' };
+  }
+  const freshness = checkWebhookTimestampFreshness(body, nowMs);
+  if (!freshness.ok) {
+    return { ok: false, status: 401, code: 'WEBHOOK_TIMESTAMP_REJECTED', error: 'Webhook timestamp outside replay window.' };
+  }
   const externalOrderId = String(body.order_id || body.external_order_id || '').trim();
   const verdict = String(body.verdict || body.status || '').trim().toLowerCase();
   if (!externalOrderId || !ALLOWED_FINAL_VERDICTS.has(verdict)) {

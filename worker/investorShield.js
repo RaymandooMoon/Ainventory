@@ -16,6 +16,7 @@ const IR_TOKEN_PREFIX = 'irv1';
 const IR_SESSION_TTL_SEC = 12 * 60 * 60;
 const IR_FAIL_WINDOW_MS = 10 * 60 * 1000;
 const IR_MAX_UNLOCK_FAILS = 5;
+const IR_SESSION_CLOCK_SKEW_MS = 60 * 1000;
 const NOTIFY_TIMEOUT_MS = 8_000;
 const RESEND_API_URL = 'https://api.resend.com/emails';
 const DEFAULT_FROM_EMAIL = 'iNVTRY <newsletter@ainvtry.com>';
@@ -184,6 +185,33 @@ function recordUnlockFailure(ipKey, now = Date.now()) {
   return entry.count;
 }
 
+/**
+ * Cloudflare overwrites `CF-Connecting-IP` at the edge, so it cannot be spoofed by clients.
+ * `X-Forwarded-For` / `X-Real-IP` are deliberately ignored for rate-limit keys.
+ */
+export function resolveEdgeClientIp(request) {
+  const cfIp = String(request?.headers?.get('cf-connecting-ip') || '').trim();
+  return (cfIp || 'edge').slice(0, 64);
+}
+
+function isLoopbackHost(hostname) {
+  const host = String(hostname || '').toLowerCase();
+  return host === 'localhost' || host === '127.0.0.1' || host === '[::1]';
+}
+
+/** Secure flag is mandatory everywhere except plain-HTTP loopback development. */
+export function shouldUseSecureCookie(url) {
+  return url?.protocol === 'https:' || !isLoopbackHost(url?.hostname);
+}
+
+export function isInvestorSessionPayloadValid(payload, nowMs = Date.now()) {
+  if (!payload || typeof payload !== 'object' || payload.v !== 1) return false;
+  const exp = Number(payload.exp);
+  if (!Number.isFinite(exp) || exp <= nowMs) return false;
+  // Reject tokens claiming a lifetime beyond the issued TTL (forged/legacy long-lived payloads)
+  return exp <= nowMs + IR_SESSION_TTL_SEC * 1000 + IR_SESSION_CLOCK_SKEW_MS;
+}
+
 function buildInvestorCookieHeader(token, maxAgeSec, isSecure) {
   const parts = [
     `${IR_COOKIE_NAME}=${token}`,
@@ -210,7 +238,7 @@ export async function verifyInvestorSession(request, env, cryptoDeps) {
 
   const sessionSecret = await resolveInvestorSessionSecret(env, cryptoDeps.sha256Hex);
   const payload = await cryptoDeps.verifyEdgeToken(IR_TOKEN_PREFIX, rawToken, sessionSecret);
-  if (!payload || payload.v !== 1 || Number(payload.exp || 0) <= Date.now()) {
+  if (!isInvestorSessionPayloadValid(payload)) {
     return { authenticated: false, configured: true, label: '' };
   }
 
@@ -830,7 +858,7 @@ export async function handleInvestorApiRoute(request, url, env, ctx, fetchImpl, 
   }
 
   if (url.pathname === '/api/investor/logout' && request.method === 'POST') {
-    const clearCookie = buildInvestorCookieHeader('', 0, url.protocol === 'https:');
+    const clearCookie = buildInvestorCookieHeader('', 0, shouldUseSecureCookie(url));
     return buildJsonResponse(
       { ok: true, unlocked: false },
       200,
@@ -856,7 +884,7 @@ export async function handleInvestorApiRoute(request, url, env, ctx, fetchImpl, 
       );
     }
 
-    const clientIp = String(request.headers.get('cf-connecting-ip') || 'edge').slice(0, 64);
+    const clientIp = resolveEdgeClientIp(request);
     const failState = getUnlockFailState(clientIp);
     if (failState.blocked) {
       return buildJsonResponse(
@@ -950,7 +978,7 @@ export async function handleInvestorApiRoute(request, url, env, ctx, fetchImpl, 
     const cookieHeader = buildInvestorCookieHeader(
       token,
       IR_SESSION_TTL_SEC,
-      url.protocol === 'https:'
+      shouldUseSecureCookie(url)
     );
 
     const notifyPromise = notifyFounderInvestorAccess(
@@ -1021,6 +1049,17 @@ export async function handleInvestorApiRoute(request, url, env, ctx, fetchImpl, 
         extraNoIndex
       );
     }
+    const logsFailKey = `logs:${resolveEdgeClientIp(request)}`;
+    const logsFailState = getUnlockFailState(logsFailKey);
+    if (logsFailState.blocked) {
+      return buildJsonResponse(
+        { ok: false, code: 'RATE_LIMITED', retryAfterSec: logsFailState.retryAfterSec, error: 'Too many attempts' },
+        429,
+        request,
+        env,
+        { ...extraNoIndex, 'Retry-After': String(logsFailState.retryAfterSec) }
+      );
+    }
     const authHeader = String(request.headers.get('authorization') || '');
     const bearer = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : '';
     const supplied = bearer || String(request.headers.get('x-investor-admin-secret') || '').trim();
@@ -1031,6 +1070,7 @@ export async function handleInvestorApiRoute(request, url, env, ctx, fetchImpl, 
       timingSafeEqual
     );
     if (!matched) {
+      recordUnlockFailure(logsFailKey);
       return buildJsonResponse(
         { ok: false, code: 'UNAUTHORIZED', error: 'Unauthorized' },
         401,
@@ -1160,7 +1200,7 @@ export async function handleProtectedIrRoute(request, url, env, cryptoDeps, ctx)
     url.pathname === '/ir/' ||
     url.pathname === '/ir/index.html';
   if (isHtmlDoc && typeof cryptoDeps?.sha256Hex === 'function') {
-    const clientIp = String(request.headers.get('cf-connecting-ip') || 'edge').slice(0, 64);
+    const clientIp = resolveEdgeClientIp(request);
     const country = String(request.headers.get('cf-ipcountry') || request.cf?.country || '').slice(0, 16);
     const userAgent = String(request.headers.get('user-agent') || '').slice(0, 180);
     const viewLogPromise = cryptoDeps

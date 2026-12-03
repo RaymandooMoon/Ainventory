@@ -56,7 +56,21 @@ function isProductionRuntime(env = process.env) {
   );
 }
 
+const AES_256_KEY_BYTES = 32;
+
+function assertAes256Key(key) {
+  if (!Buffer.isBuffer(key) || key.length !== AES_256_KEY_BYTES) {
+    // Never include key material in the error message
+    throw new Error('AI credential encryption key must resolve to exactly 32 bytes');
+  }
+  return key;
+}
+
 function resolveEncryptionKeyBytes(env = process.env) {
+  return assertAes256Key(deriveEncryptionKeyBytes(env));
+}
+
+function deriveEncryptionKeyBytes(env) {
   const raw = String(env.AI_CREDENTIAL_ENCRYPTION_KEY || '').trim();
   const isProd = isProductionRuntime(env);
   if (raw) {
@@ -110,8 +124,10 @@ export function decryptCredentialSecret(serializedJson, env = process.env, aad =
     if (iv.length !== 12 || tag.length !== 16 || ct.length === 0) return null;
     const decipher = crypto.createDecipheriv('aes-256-gcm', key, iv);
     const cleanAad = String(aad || '').trim();
-    if (parsed.aad) {
-      if (!cleanAad) return null;
+    // AAD binding must match in BOTH directions: an AAD-bound envelope needs the AAD, and a
+    // caller that expects AAD binding must not accept an unbound (swappable) envelope.
+    if (Boolean(parsed.aad) !== Boolean(cleanAad)) return null;
+    if (cleanAad) {
       decipher.setAAD(Buffer.from(cleanAad, 'utf8'));
     }
     decipher.setAuthTag(tag);
@@ -208,6 +224,19 @@ export async function ensureAiCredentialTables(db) {
   await db.exec(`
     CREATE INDEX IF NOT EXISTS idx_ai_credit_ledger_user_period
       ON ai_credit_ledger (user_id, period_ym, id)
+  `);
+
+  try {
+    await db.exec('ALTER TABLE ai_credit_ledger ADD COLUMN refund_of_ledger_id INTEGER DEFAULT NULL');
+  } catch {
+    // Column already exists
+  }
+
+  // DB-level at-most-once guarantee: a debit ledger row can be refunded at most once
+  await db.exec(`
+    CREATE UNIQUE INDEX IF NOT EXISTS idx_ai_credit_ledger_refund_once
+      ON ai_credit_ledger (refund_of_ledger_id)
+      WHERE refund_of_ledger_id IS NOT NULL
   `);
 
   initializedDbs.add(db);
@@ -569,31 +598,76 @@ export async function consumeManagedAiCredit(
   });
 }
 
+/**
+ * Refund a single managed-credit debit at most once.
+ * - `ledgerId` (or `meta.ledgerId`) MUST reference an existing negative debit row owned by `userId`.
+ * - The refund amount is capped at the original debit and booked into the debit's own period.
+ * - Serialized per user (PostgreSQL `FOR UPDATE`) and backed by a unique partial index.
+ * Throws on invalid input so callers never mistake a rejected refund for success.
+ */
 export async function refundManagedAiCredit(
   db,
-  { userId, units = 1, reason = 'upstream_error_refund', periodYm = null, meta = null, nowMs = Date.now() }
+  { userId, ledgerId = null, units = 1, reason = 'upstream_error_refund', meta = null, nowMs = Date.now() }
 ) {
   await ensureLazy(db);
   const uid = Number(userId);
-  const amount = Math.max(1, Math.floor(Number(units) || 1));
-  const targetPeriodYm =
-    typeof periodYm === 'string' && /^\d{4}-\d{2}$/.test(periodYm)
-      ? periodYm
-      : getCurrentPeriodYm(nowMs);
-  await db
-    .prepare(
-      `INSERT INTO ai_credit_ledger (user_id, period_ym, delta, reason, meta_json, created_at)
-       VALUES (?, ?, ?, ?, ?, ?)`
-    )
-    .run(
-      uid,
-      targetPeriodYm,
-      amount,
-      String(reason).slice(0, 64),
-      meta ? JSON.stringify(meta).slice(0, 500) : null,
-      new Date(nowMs).toISOString()
-    );
-  return { ok: true, refunded: amount, periodYm: targetPeriodYm };
+  const debitId = Number(ledgerId ?? meta?.ledgerId);
+  if (!Number.isInteger(uid) || uid <= 0) {
+    throw new Error('refundManagedAiCredit: valid userId is required');
+  }
+  if (!Number.isInteger(debitId) || debitId <= 0) {
+    throw new Error('refundManagedAiCredit: debit ledgerId is required for idempotent refunds');
+  }
+  const requested = Math.max(1, Math.floor(Number(units) || 1));
+  const runTx =
+    typeof db.transaction === 'function' ? (fn) => db.transaction(fn) : (fn) => fn(db);
+
+  return runTx(async (tx) => {
+    const conn = tx || db;
+    if (conn.dialect === 'postgres') {
+      await conn.prepare('SELECT id FROM users WHERE id = ? FOR UPDATE').get(uid);
+    }
+    const debit = await conn
+      .prepare('SELECT id, delta, period_ym FROM ai_credit_ledger WHERE id = ? AND user_id = ? AND delta < 0')
+      .get(debitId, uid);
+    if (!debit) {
+      throw new Error('refundManagedAiCredit: debit ledger row not found for user');
+    }
+    const existing = await conn
+      .prepare('SELECT id, delta FROM ai_credit_ledger WHERE refund_of_ledger_id = ?')
+      .get(debitId);
+    if (existing) {
+      return {
+        ok: true,
+        refunded: 0,
+        alreadyRefunded: true,
+        periodYm: debit.period_ym,
+        refundLedgerId: Number(existing.id),
+      };
+    }
+    const amount = Math.min(requested, Math.abs(Number(debit.delta)));
+    const ins = await conn
+      .prepare(
+        `INSERT INTO ai_credit_ledger (user_id, period_ym, delta, reason, meta_json, refund_of_ledger_id, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?)`
+      )
+      .run(
+        uid,
+        debit.period_ym,
+        amount,
+        String(reason).slice(0, 64),
+        meta ? JSON.stringify(meta).slice(0, 500) : null,
+        debitId,
+        new Date(nowMs).toISOString()
+      );
+    return {
+      ok: true,
+      refunded: amount,
+      alreadyRefunded: false,
+      periodYm: debit.period_ym,
+      refundLedgerId: Number(ins?.lastInsertRowid || 0),
+    };
+  });
 }
 
 export async function getUserAiConnectionSummary(

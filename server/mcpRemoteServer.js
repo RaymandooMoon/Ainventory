@@ -23,6 +23,9 @@ const CONSENT_REQUEST_TTL_MS = 10 * 60 * 1000; // 10 minutes
 const AUTH_CODE_TTL_MS = 5 * 60 * 1000; // 5 minutes
 const ACCESS_TOKEN_TTL_MS = 30 * 24 * 60 * 60 * 1000; // 30 days
 const PKCE_VERIFIER_RE = /^[A-Za-z0-9._~-]{43,128}$/;
+// RFC 7636 §4.2: S256 challenge = BASE64URL(SHA256(verifier)) without padding -> exactly 43 chars
+const PKCE_S256_CHALLENGE_RE = /^[A-Za-z0-9_-]{43}$/;
+const MAX_REDIRECT_URIS = 10;
 const initializedDbs = new WeakSet();
 
 function sha256Hex(raw) {
@@ -47,6 +50,40 @@ function isValidOAuthRedirectUri(rawUri) {
   } catch {
     return false;
   }
+}
+
+export function isValidPkceS256Challenge(rawChallenge) {
+  return PKCE_S256_CHALLENGE_RE.test(String(rawChallenge || '').trim());
+}
+
+/**
+ * Resolve the scopes to grant for a client request. Requested scopes MUST be a subset of the
+ * scopes the client registered with (no escalation). Unknown scope tokens are ignored; an
+ * empty request defaults to the client's full registered scope set.
+ */
+export function resolveGrantedMcpScopes(requestedScope, clientScope) {
+  const clientAllowed = normalizeMcpScopes(clientScope);
+  const requested = String(requestedScope || '')
+    .split(/\s+/)
+    .map((s) => s.trim())
+    .filter((s) => MCP_ALLOWED_SCOPES.includes(s));
+  if (requested.length === 0) {
+    return { ok: true, scopes: clientAllowed };
+  }
+  const escalated = requested.filter((s) => !clientAllowed.includes(s));
+  if (escalated.length > 0) {
+    return { ok: false, escalated: Array.from(new Set(escalated)) };
+  }
+  return { ok: true, scopes: Array.from(new Set(requested)) };
+}
+
+function invalidScopeError() {
+  return {
+    ok: false,
+    status: 400,
+    error: 'invalid_scope',
+    error_description: 'Requested scope exceeds the scopes registered for this client.',
+  };
 }
 
 export function normalizeMcpScopes(rawScope) {
@@ -156,7 +193,7 @@ export async function createMcpConsentRequest(
     return { ok: false, status: 400, error: 'invalid_request', error_description: 'OAuth 2.1 requires PKCE S256 code_challenge.' };
   }
   const cleanChallenge = String(codeChallenge || '').trim();
-  if (cleanChallenge.length < 32 || cleanChallenge.length > 128) {
+  if (!isValidPkceS256Challenge(cleanChallenge)) {
     return { ok: false, status: 400, error: 'invalid_request', error_description: 'Invalid PKCE code_challenge.' };
   }
   const client = await db
@@ -176,8 +213,10 @@ export async function createMcpConsentRequest(
     return { ok: false, status: 400, error: 'invalid_redirect_uri', error_description: 'Unregistered redirect_uri.' };
   }
 
+  const grant = resolveGrantedMcpScopes(scope, client.scope);
+  if (!grant.ok) return invalidScopeError();
   const requestId = `mcp_req_${crypto.randomBytes(20).toString('base64url')}`;
-  const normalizedScope = normalizeMcpScopes(scope || client.scope).join(' ');
+  const normalizedScope = grant.scopes.join(' ');
   const expiresAt = new Date(nowMs + CONSENT_REQUEST_TTL_MS).toISOString();
   const cleanState = String(state || '').trim().slice(0, 256);
 
@@ -256,8 +295,12 @@ export async function consumeMcpConsentRequest(db, requestId, nowMs = Date.now()
  */
 export async function registerMcpOAuthClient(db, { clientName, redirectUris, scope }) {
   await ensureLazy(db);
-  const uris = Array.isArray(redirectUris) ? redirectUris.filter(isValidOAuthRedirectUri) : [];
-  if (uris.length === 0 || uris.length > 10) {
+  const rawUris = Array.isArray(redirectUris) ? redirectUris : [];
+  const uris = Array.from(
+    new Set(rawUris.filter((u) => typeof u === 'string').map((u) => u.trim()))
+  );
+  const allValid = uris.length === rawUris.length && uris.every(isValidOAuthRedirectUri);
+  if (!allValid || uris.length === 0 || uris.length > MAX_REDIRECT_URIS) {
     return {
       ok: false,
       status: 400,
@@ -313,7 +356,7 @@ export async function issueMcpAuthorizationCode(
     };
   }
   const cleanChallenge = String(codeChallenge || '').trim();
-  if (cleanChallenge.length < 32 || cleanChallenge.length > 128) {
+  if (!isValidPkceS256Challenge(cleanChallenge)) {
     return { ok: false, status: 400, error: 'invalid_request', error_description: 'Invalid PKCE code_challenge.' };
   }
 
@@ -335,9 +378,11 @@ export async function issueMcpAuthorizationCode(
     return { ok: false, status: 400, error: 'invalid_redirect_uri', error_description: 'Unregistered redirect_uri.' };
   }
 
+  const grant = resolveGrantedMcpScopes(scope, client.scope);
+  if (!grant.ok) return invalidScopeError();
   const rawCode = `mcp_code_${crypto.randomBytes(24).toString('base64url')}`;
   const codeHash = sha256Hex(rawCode);
-  const normalizedScope = normalizeMcpScopes(scope || client.scope).join(' ');
+  const normalizedScope = grant.scopes.join(' ');
   const expiresAt = new Date(nowMs + AUTH_CODE_TTL_MS).toISOString();
 
   await db
@@ -475,7 +520,9 @@ export async function authenticateMcpBearerToken(db, rawAuthHeader, nowMs = Date
   const row = await db
     .prepare('SELECT * FROM mcp_oauth_tokens WHERE token_hash = ? AND revoked_at IS NULL')
     .get(tokenHash);
-  if (!row || Date.parse(row.expires_at) < nowMs) return null;
+  if (!row || !timingSafeEquals(row.token_hash, tokenHash)) return null;
+  const expiresAtMs = Date.parse(row.expires_at);
+  if (!Number.isFinite(expiresAtMs) || expiresAtMs < nowMs) return null;
 
   const user = await db
     .prepare('SELECT id, username, display_name, role, default_closet, subscription_tier FROM users WHERE id = ?')
@@ -490,7 +537,9 @@ export async function authenticateMcpBearerToken(db, rawAuthHeader, nowMs = Date
     tokenId: row.token_id,
     clientId: row.client_id,
     clientName: row.client_name,
-    scopes: String(row.scope || '').split(/\s+/).filter(Boolean),
+    scopes: String(row.scope || '')
+      .split(/\s+/)
+      .filter((s) => MCP_ALLOWED_SCOPES.includes(s)),
     user,
   };
 }
@@ -662,7 +711,10 @@ export async function handleMcpJsonRpcRequest(db, authCtx, rpcBody) {
   if (method === 'tools/call') {
     const toolName = String(params.name || '').trim();
     const requiredScope = TOOL_REQUIRED_SCOPE[toolName];
-    if (requiredScope && !grantedScopes.has(requiredScope)) {
+    if (!requiredScope) {
+      return { jsonrpc: '2.0', id, error: { code: -32601, message: 'Unknown MCP tool' } };
+    }
+    if (!grantedScopes.has(requiredScope)) {
       return {
         jsonrpc: '2.0',
         id,
@@ -675,6 +727,10 @@ export async function handleMcpJsonRpcRequest(db, authCtx, rpcBody) {
         _requiredScope: requiredScope,
       };
     }
+  }
+
+  if (method !== 'resources/read' && method !== 'tools/call') {
+    return { jsonrpc: '2.0', id, error: { code: -32601, message: 'Unsupported MCP method' } };
   }
 
   const closetKey = String(authCtx.user.default_closet || 'sample');
@@ -897,7 +953,11 @@ export function mountMcpAndOAuthRoutes(
         });
       }
     } catch {
-      // Fail-open only on transient rate-limit backend error; fallback keeps running
+      // Shared limiter backend failed: degrade to the in-process bounded limiter (never fail open)
+      const local = fallbackLimiter(`mcp:${bucket}:${req.ip || 'anon'}`, maxPerWindow);
+      if (!local.allowed) {
+        return res.status(429).json({ error: 'too_many_requests', retryAfterSec: local.retryAfterSec || 60 });
+      }
     }
     return next();
   };
