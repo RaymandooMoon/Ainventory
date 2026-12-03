@@ -1359,6 +1359,284 @@ test.describe('2D Editorial Fashion Virtual Try-On Viewer & Scope-Safe Pipeline'
 
     await page.unrouteAll({ behavior: 'ignoreErrors' });
   });
+
+  test('12. [UPM-STUDIO-03] 3-zone top HUD (left icon staged controls, center Dynamic Island press-and-hold, right Look 1/2 + 1/2/3) & outfit explanation popup with custom-edit restore', async ({
+    page,
+  }) => {
+    let upgradedToPremium = false;
+
+    await page.route('**/api/auth/me', async (route) => {
+      const resp = await route.fetch();
+      const json = (await resp.json()) as Record<string, any>;
+      if (json?.user) {
+        json.user = {
+          ...json.user,
+          isPremium: upgradedToPremium,
+          subscriptionTier: upgradedToPremium ? 'premium' : 'free',
+          role: 'member',
+        };
+      }
+      await route.fulfill({ response: resp, json });
+    });
+
+    await page.route('**/api/weather/recommendations**', async (route) => {
+      const resp = await route.fetch();
+      const json = (await resp.json()) as Record<string, any>;
+      json.isPremiumAccess = upgradedToPremium;
+      if (!upgradedToPremium && Array.isArray(json.recommendations)) {
+        json.recommendations = json.recommendations.map((rec: Record<string, any>) => ({
+          ...rec,
+          variants: Array.isArray(rec.variants)
+            ? rec.variants.map((v: Record<string, any>, idx: number) =>
+                idx === 0
+                  ? { ...v, locked: false }
+                  : {
+                      id: v.id,
+                      variantIndex: idx,
+                      slotNumber: idx + 1,
+                      available: true,
+                      locked: true,
+                      tagKo: v.tagKo,
+                      tagEn: v.tagEn,
+                    }
+              )
+            : [],
+        }));
+      }
+      await route.fulfill({ response: resp, json });
+    });
+
+    await page.route('**/api/auth/cbt-upgrade-premium', async (route) => {
+      upgradedToPremium = true;
+      await route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({
+          ok: true,
+          upgraded: true,
+          user: { isPremium: true, subscriptionTier: 'premium' },
+        }),
+      });
+    });
+
+    const initialRecsResp = page.waitForResponse(
+      (r) =>
+        r.url().includes('/api/weather/recommendations') &&
+        r.request().method() === 'GET' &&
+        r.status() === 200
+    );
+    await page.goto('/outfits');
+    await initialRecsResp;
+
+    const studioCanvas = page.locator(`#${CARBON_DOM_CONTRACT.studio25dCanvasId}`);
+    const modelStage = page.locator(`#${CARBON_DOM_CONTRACT.character25dMannequinId}`);
+    const weatherCapsule = studioCanvas.locator('[data-atelier-weather-capsule="true"]');
+    const weatherPanel = page.locator(`#${CARBON_DOM_CONTRACT.weatherRecommendPanelId}`);
+    const lookSwitcher = studioCanvas.locator('[data-stage-look-switcher="true"]');
+    const stagedBar = studioCanvas.locator('[data-vton-staged-bar="true"]');
+
+    await expect(studioCanvas).toBeVisible();
+    await expect(weatherCapsule).toBeVisible();
+    await expect(lookSwitcher).toBeVisible();
+    await expect(modelStage).toHaveAttribute('data-outfit-combo', /.+/);
+
+    const measureTopHudGeometry = () =>
+      studioCanvas.evaluate((root) => {
+        const stageRect = root.getBoundingClientRect();
+        const leftSlot = root.querySelector('.studio-hud-left-slot')?.getBoundingClientRect();
+        const capsule = root
+          .querySelector('[data-atelier-weather-capsule="true"]')
+          ?.getBoundingClientRect();
+        const rightSlot = root.querySelector('.studio-vton-hud-right')?.getBoundingClientRect();
+        const stagedInLeft = Boolean(
+          root.querySelector('.studio-hud-left-slot [data-vton-staged-bar="true"]')
+        );
+        if (!leftSlot || !capsule || !rightSlot) return null;
+        return {
+          stagedInLeft,
+          leftGapPx: capsule.left - leftSlot.right,
+          rightGapPx: rightSlot.left - capsule.right,
+          centerDeltaPx: Math.abs(
+            capsule.left + capsule.width / 2 - (stageRect.left + stageRect.width / 2)
+          ),
+          leftRightOverlap: leftSlot.right > capsule.left + 1 || capsule.right > rightSlot.left + 1,
+        };
+      });
+
+    // 1. Verify single-row 3-zone geometry: leftSlot <= weatherCapsule <= rightSlot with zero overlap & centered pill
+    const initialHudGeom = await measureTopHudGeometry();
+    expect(initialHudGeom).not.toBeNull();
+    expect(initialHudGeom!.leftRightOverlap).toBe(false);
+    expect(initialHudGeom!.centerDeltaPx).toBeLessThanOrEqual(20);
+
+    // 2. Dynamic Island Weather Pill: Press-and-hold (>= 420ms) expands inline card without opening modal,
+    //    settings CTA transitions cleanly into `#weather-recommend-panel`, and quick tap opens settings directly
+    const islandCard = studioCanvas.locator('[data-weather-island-card="true"]');
+    await expect(islandCard).toHaveCount(0);
+    await weatherCapsule.dispatchEvent('pointerdown', {
+      pointerId: 1,
+      button: 0,
+      isPrimary: true,
+    });
+    await page.waitForTimeout(500);
+    await weatherCapsule.dispatchEvent('pointerup', {
+      pointerId: 1,
+      button: 0,
+      isPrimary: true,
+    });
+    await expect(islandCard).toBeVisible();
+    await expect(weatherCapsule).toHaveAttribute('data-weather-island-expanded', 'true');
+    await expect(weatherPanel).toHaveCount(0);
+
+    // Transition from expanded Dynamic Island -> Weather Settings modal
+    await islandCard.locator('[data-weather-island-open-settings="true"]').click();
+    await expect(islandCard).toHaveCount(0);
+    await expect(weatherPanel).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(weatherPanel).toHaveCount(0);
+
+    // Quick tap (< 420ms) opens `#weather-recommend-panel` directly without expanding inline island card
+    await weatherCapsule.click();
+    await expect(weatherPanel).toBeVisible();
+    await expect(islandCard).toHaveCount(0);
+    await page.keyboard.press('Escape');
+    await expect(weatherPanel).toHaveCount(0);
+
+    // 3. External right Look 1/2 switcher switches Look cleanly without unexpectedly opening explanation popup
+    const explainPopup = page.locator('[data-outfit-explanation-popup="true"]');
+    const vp = page.viewportSize();
+    const isMobileViewport = Boolean(vp && vp.width < 600);
+    const comboLook1Init = (await modelStage.getAttribute('data-outfit-combo')) || '';
+
+    if (isMobileViewport) {
+      const lookToggle = lookSwitcher.locator('[data-stage-look-toggle="true"]');
+      await expect(lookToggle).toHaveText('L1');
+      await lookToggle.click();
+      await expect(lookToggle).toHaveText('L2');
+      await expect(explainPopup).toHaveCount(0);
+      await lookToggle.click();
+      await expect(lookToggle).toHaveText('L1');
+      await expect(explainPopup).toHaveCount(0);
+    } else {
+      const look1Tab = lookSwitcher.locator('[data-stage-look-tab="1"]');
+      const look2Tab = lookSwitcher.locator('[data-stage-look-tab="2"]');
+      await expect(look1Tab).toHaveAttribute('aria-pressed', 'true');
+      await look2Tab.click();
+      await expect(look2Tab).toHaveAttribute('aria-pressed', 'true');
+      await expect(explainPopup).toHaveCount(0);
+      await look1Tab.click();
+      await expect(look1Tab).toHaveAttribute('aria-pressed', 'true');
+      await expect(explainPopup).toHaveCount(0);
+    }
+    expect(comboLook1Init.length).toBeGreaterThan(0);
+
+    // 4. External right [ 1 ] button applies Option 1 & opens Outfit Explanation Popup with overall + per-item notes
+    const var1Btn = lookSwitcher.locator('[data-stage-look-variant-btn="1"]');
+    const var2Btn = lookSwitcher.locator('[data-stage-look-variant-btn="2"]');
+    await expect(var1Btn).toBeVisible();
+    await expect(var2Btn).toHaveAttribute('data-look-variant-locked', 'true');
+
+    await var1Btn.click();
+    await expect(explainPopup).toBeVisible();
+    await expect(explainPopup).toHaveAttribute('data-custom-edited', 'false');
+    const overallText = (
+      await explainPopup.locator('[data-outfit-explanation-overall="true"]').innerText()
+    ).trim();
+    expect(overallText.length).toBeGreaterThanOrEqual(15);
+    const itemCount = await explainPopup.locator('[data-outfit-explanation-item]').count();
+    expect(itemCount).toBeGreaterThanOrEqual(2);
+
+    // Close via X button
+    await explainPopup.locator('[data-outfit-explanation-close="true"]').click();
+    await expect(explainPopup).toHaveCount(0);
+
+    // 5. Custom editing: removing an equipped top via wardrobe reveals icon-only left staged bar (unconditional check!)
+    //    AND marks Option 1 as edited; clicking [ 1 ] preserves edit & offers one-tap Restore
+    const comboOriginal = (await modelStage.getAttribute('data-outfit-combo')) || '';
+    const drawerRoot = isMobileViewport
+      ? page.locator('#outfit-mobile-wardrobe-sheet')
+      : page.locator(`#${CARBON_DOM_CONTRACT.studioSlotPickerId}`);
+
+    if (isMobileViewport) {
+      await studioCanvas.locator('[data-mobile-wardrobe-trigger="true"]').click();
+      await expect(drawerRoot).toBeVisible();
+      await drawerRoot.locator('[data-mobile-sheet-slot-tab="top"]').click();
+    } else {
+      await expect(drawerRoot).toBeVisible();
+      await drawerRoot.locator('[data-outfit-slot-tab="top"]').click();
+    }
+    const pinnedUnequipBtn = drawerRoot.locator('[data-pinned-unequip-btn="true"]');
+    await expect(pinnedUnequipBtn).toBeVisible();
+    await pinnedUnequipBtn.click();
+    if (isMobileViewport) {
+      await page.keyboard.press('Escape');
+      await expect(drawerRoot).toHaveCount(0);
+    }
+
+    await expect
+      .poll(async () => (await modelStage.getAttribute('data-outfit-combo')) || '')
+      .not.toBe(comboOriginal);
+    const comboAfterEdit = (await modelStage.getAttribute('data-outfit-combo')) || '';
+
+    // Unconditional left icon-only staged bar assertion + 3-zone non-overlap while staged bar is active
+    await expect(stagedBar).toBeVisible({ timeout: 5000 });
+    expect((await stagedBar.innerText()).trim()).toBe('');
+    const stagedHudGeom = await measureTopHudGeometry();
+    expect(stagedHudGeom).not.toBeNull();
+    expect(stagedHudGeom!.stagedInLeft).toBe(true);
+    expect(stagedHudGeom!.leftRightOverlap).toBe(false);
+    expect(stagedHudGeom!.centerDeltaPx).toBeLessThanOrEqual(20);
+
+    // Active Option 1 shows edited indicator; clicking [ 1 ] does NOT overwrite custom edit and displays live re-evaluation + Restore
+    await expect(var1Btn).toHaveAttribute('data-variant-edited', 'true');
+    await var1Btn.click();
+    await expect(explainPopup).toBeVisible();
+    await expect(explainPopup).toHaveAttribute('data-custom-edited', 'true');
+    await expect(explainPopup.locator('[data-outfit-explanation-edited-badge="true"]')).toBeVisible();
+    await expect(modelStage).toHaveAttribute('data-outfit-combo', comboAfterEdit);
+
+    // Clicking Restore brings back the original Option 1 combo cleanly
+    await explainPopup.locator('[data-outfit-explanation-restore="true"]').click();
+    await expect
+      .poll(async () => (await modelStage.getAttribute('data-outfit-combo')) || '')
+      .toBe(comboOriginal);
+    await expect(explainPopup).toHaveAttribute('data-custom-edited', 'false');
+    await expect(var1Btn).toHaveAttribute('data-variant-edited', 'false');
+    await explainPopup.locator('[data-outfit-explanation-close="true"]').click();
+    await expect(explainPopup).toHaveCount(0);
+
+    // 6. Clicking locked external [ 2 ] as Free user opens Premium upgrade modal; confirming unlocks, equips Option 2, & opens Option 2 Explanation Popup
+    await var2Btn.click();
+    const premiumModal = page.locator(
+      '[data-premium-cbt-modal="true"][data-premium-feature="ai_look_variants"]'
+    );
+    await expect(premiumModal).toBeVisible();
+    const unlockedResp = page.waitForResponse(
+      (r) =>
+        r.url().includes('/api/weather/recommendations') &&
+        r.request().method() === 'GET' &&
+        r.status() === 200
+    );
+    await premiumModal.locator('[data-premium-cbt-confirm-btn="true"]').click();
+    await expect(premiumModal).toHaveCount(0);
+    await unlockedResp;
+
+    await expect(var2Btn).toHaveAttribute('data-look-variant-locked', 'false');
+    await expect(var2Btn).toHaveAttribute('aria-pressed', 'true');
+    await expect
+      .poll(async () => (await modelStage.getAttribute('data-outfit-combo')) || '')
+      .not.toBe(comboOriginal);
+    await expect(explainPopup).toBeVisible();
+    await expect(explainPopup).toContainText(/2번|Option 2/);
+    const opt2Summary = (
+      await explainPopup.locator('[data-outfit-explanation-overall="true"]').innerText()
+    ).trim();
+    expect(opt2Summary.length).toBeGreaterThanOrEqual(15);
+    await explainPopup.locator('[data-outfit-explanation-close="true"]').click();
+    await expect(explainPopup).toHaveCount(0);
+
+    await page.unrouteAll({ behavior: 'ignoreErrors' });
+  });
 });
 
 

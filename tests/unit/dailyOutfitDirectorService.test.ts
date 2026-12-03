@@ -70,6 +70,13 @@ describe('Daily Outfit Director Service — 1x/Day DB Cache, Allowlist Validatio
             titleEn: 'Seongsu Layered Street',
             rationaleKo: '차분한 아이보리 이너와 매트 아우터 조합으로 오늘 날씨에 잘 어울려요.',
             rationaleEn: 'Balanced ivory inner and matte outer fit today weather.',
+            itemNotes: {
+              '102': {
+                ko: '매트 블랙 아우터로 찬 바람을 막아줘요.',
+                en: 'Matte black outer blocks chilly morning wind.',
+              },
+              '112': '밝은 아이보리 상의로 얼굴 톤을 정돈해줘요.',
+            },
           },
           {
             candidateId: 'C3',
@@ -123,22 +130,33 @@ describe('Daily Outfit Director Service — 1x/Day DB Cache, Allowlist Validatio
       allowLiveInTest: true,
     };
 
-    // First call -> invokes LLM once and persists cache
+    // First call -> invokes LLM once and persists cache (including directorItemNotes)
     const first = await curateDailyOutfitsWithDirector(sharedParams);
     assert.equal(fetchCalls, 1, 'First call must invoke LLM exactly once');
     assert.equal(first.directorMeta.directorUsed, true);
     assert.equal(first.directorMeta.cacheHit, false);
     assert.equal(first.look1Variants[0].candidateId, 'C2');
     assert.equal(first.look1Variants[0].directorTitleKo, '성수 카페 레이어드');
+    assert.equal(first.look1Variants[0].directorItemNotes?.['102']?.ko, '매트 블랙 아우터로 찬 바람을 막아줘요.');
+    assert.equal(first.look1Variants[0].directorItemNotes?.['112']?.ko, '밝은 아이보리 상의로 얼굴 톤을 정돈해줘요.');
     assert.equal(first.look2Variants[0].candidateId, 'D1');
 
-    // Second call with identical daily context -> DB cache hit, ZERO additional LLM calls!
+    // Second call with identical daily context -> DB cache hit, ZERO additional LLM calls & preserves directorItemNotes!
     const second = await curateDailyOutfitsWithDirector(sharedParams);
     assert.equal(fetchCalls, 1, 'Second call on same day must hit DB cache with 0 LLM calls');
     assert.equal(second.directorMeta.directorUsed, true);
     assert.equal(second.directorMeta.cacheHit, true);
     assert.equal(second.look1Variants[0].candidateId, 'C2');
     assert.equal(second.look1Variants[0].directorTitleKo, '성수 카페 레이어드');
+    assert.equal(
+      second.look1Variants[0].directorItemNotes?.['102']?.ko,
+      '매트 블랙 아우터로 찬 바람을 막아줘요.',
+      'SQLite cache round-trip must hydrate directorItemNotes accurately'
+    );
+    assert.equal(
+      second.look1Variants[0].directorItemNotes?.['112']?.ko,
+      '밝은 아이보리 상의로 얼굴 톤을 정돈해줘요.'
+    );
 
     // D-1 cached primary item IDs should expose ONLY Look 1 primary so 2-item slots alternate cleanly
     const cachedPrevIds = await getPreviousDayCachedItemIds(db, 'director_cache_user', '2026-12-03');
@@ -164,6 +182,17 @@ describe('Daily Outfit Director Service — 1x/Day DB Cache, Allowlist Validatio
           titleEn: 'Seamless Revolutionary\u2066 Winter Look',
           rationaleKo: '누끼 깔끔하게 파편화된 룩을 원천 차단했어요.',
           rationaleEn: 'Effortlessly delve into this tapestry winter fit.',
+          itemNotes: {
+            '302': {
+              ko: '혁신적\u202E 바람막이 역할로 체온을 지켜줘요.',
+              en: 'Seamless\u2066 wind barrier for cold commutes.',
+            },
+            '312': '압도적\u202E 아이보리 이너 레이어드',
+            '999999': {
+              ko: '옷장에 없는 가짜 아이템 설명',
+              en: 'Hallucinated garment note',
+            },
+          },
         },
         {
           candidateId: 'C2', // duplicate ID -> must be deduplicated!
@@ -182,6 +211,16 @@ describe('Daily Outfit Director Service — 1x/Day DB Cache, Allowlist Validatio
     assert.doesNotMatch(validated[0].directorTitleEn || '', /seamless|revolutionary|\u2066/i);
     assert.doesNotMatch(validated[0].directorRationaleKo || '', /누끼|파편화된|원천\s*차단/);
     assert.doesNotMatch(validated[0].directorRationaleEn || '', /effortlessly|delve|tapestry/i);
+    assert.ok(validated[0].directorItemNotes?.['302'], 'Real garment ID #302 itemNote must be preserved');
+    assert.ok(validated[0].directorItemNotes?.['312'], 'String-valued real garment ID #312 itemNote must be normalized');
+    assert.equal(
+      validated[0].directorItemNotes?.['999999'],
+      undefined,
+      'Hallucinated garment ID #999999 must be dropped by itemNotes allowlist'
+    );
+    assert.doesNotMatch(validated[0].directorItemNotes?.['302']?.ko || '', /혁신적|\u202E/);
+    assert.doesNotMatch(validated[0].directorItemNotes?.['302']?.en || '', /seamless|\u2066/i);
+    assert.doesNotMatch(validated[0].directorItemNotes?.['312']?.ko || '', /압도적|\u202E/);
   });
 
   it('falls back cleanly on HTTP 503 / AbortError with negative backoff (no retry storm), deduplicates concurrent requests, and hardens cache keys & prompt XML boundaries', async () => {

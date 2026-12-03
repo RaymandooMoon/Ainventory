@@ -542,4 +542,59 @@ describe('Outfit Styling Engine — Laws #1 & #2, Street vs Hip-Hop & 3-Variant 
       assert.notEqual(l1d2.loadoutBySlot[slot]?.id, l1d1.loadoutBySlot[slot]?.id, `2-item slot "${slot}" must alternate Primary across consecutive dates`);
     }
   });
+
+  it('forwards directorRationaleKo/En & directorItemNotes to unlocked variants and strips them completely from locked Free variants', () => {
+    const sampleVariants = [0, 1, 2].map((idx) => ({
+      candidateId: `C${idx + 1}`,
+      items: [makeGarment({ id: 900 + idx, name: `상의 ${idx + 1}`, category: 'top' })],
+      loadoutBySlot: { top: makeGarment({ id: 900 + idx, name: `상의 ${idx + 1}`, category: 'top' }) },
+      ensembleScore: 90 - idx,
+      directorTitleKo: `디렉터 제목 ${idx + 1}`,
+      directorRationaleKo: `전체 이유 ${idx + 1}`,
+      directorRationaleEn: `Overall rationale ${idx + 1}`,
+      directorItemNotes: {
+        [String(900 + idx)]: { ko: `아이템 이유 ${idx + 1}`, en: `Item reason ${idx + 1}` },
+      },
+    }));
+
+    const freeRec = buildLookRecommendationPayload({
+      lookId: 'commute',
+      lookIdx: 0,
+      presetKey: 'business_casual',
+      selectedVariants: sampleVariants,
+      weatherCtx: { avgTemp: 12, tempMin: 8, tempMax: 16 },
+      isPremium: false,
+    });
+    assert.ok(freeRec, 'Free payload should build cleanly');
+    assert.equal(freeRec.directorRationaleKo, '전체 이유 1');
+    assert.equal(freeRec.directorItemNotes?.['900']?.ko, '아이템 이유 1');
+    assert.equal(freeRec.variants[0].locked, false);
+    assert.equal(freeRec.variants[0].directorItemNotes?.['900']?.ko, '아이템 이유 1');
+    for (const lockedVar of [freeRec.variants[1], freeRec.variants[2]]) {
+      assert.equal(lockedVar.locked, true);
+      assert.equal('directorRationaleKo' in lockedVar, false, 'Locked Free variant must strip directorRationaleKo');
+      assert.equal('directorRationaleEn' in lockedVar, false, 'Locked Free variant must strip directorRationaleEn');
+      assert.equal('directorItemNotes' in lockedVar, false, 'Locked Free variant must strip directorItemNotes');
+      assert.equal('items' in lockedVar, false, 'Locked Free variant must strip items');
+    }
+
+    const premiumRec = buildLookRecommendationPayload({
+      lookId: 'commute',
+      lookIdx: 0,
+      presetKey: 'business_casual',
+      selectedVariants: sampleVariants,
+      weatherCtx: { avgTemp: 12, tempMin: 8, tempMax: 16 },
+      isPremium: true,
+    });
+    assert.ok(premiumRec, 'Premium payload should build cleanly');
+    assert.equal(premiumRec.variants[1].locked, false);
+    assert.equal(premiumRec.variants[1].directorRationaleKo, '전체 이유 2');
+    assert.equal(premiumRec.variants[1].directorItemNotes?.['901']?.ko, '아이템 이유 2');
+
+    // Re-applying Free paywall strips director notes from variants 2 & 3 while preserving variant 1
+    const [downgraded] = applyPaywallToRecommendations([premiumRec], false);
+    assert.equal(downgraded.variants[0].directorItemNotes?.['900']?.ko, '아이템 이유 1');
+    assert.equal('directorItemNotes' in downgraded.variants[1], false);
+    assert.equal('directorRationaleKo' in downgraded.variants[2], false);
+  });
 });

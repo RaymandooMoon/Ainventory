@@ -35,29 +35,17 @@ import {
 } from './outfitStylingScoring.js';
 
 export {
-  LOOK_STYLE_PRESETS,
-  LOOK_STYLE_PRESET_LIST,
-  VALID_LOOK_STYLE_KEYS,
-  VARIANT_SLOT_META,
-  classifyItemThermalTier,
-  computeFabricContrastScore,
-  computePaletteBalanceScore,
-  computePersonalColorBonus,
-  computeSilhouetteHarmonyScore,
-  computeStylePresetAffinityBonus,
-  computeTpoAffinityBonus,
-  deterministicUnitFloat,
-  extractCooldownContext,
-  hashStringDeterministic,
-  isBottomBeltCompatible,
-  normalizeRecommendationPresetKey,
-  parseGarmentDetails,
-  resolveGarmentTempRange,
-  resolveLookStylePresetKey,
-  scoreItemForPreset,
+  LOOK_STYLE_PRESETS, LOOK_STYLE_PRESET_LIST, VALID_LOOK_STYLE_KEYS, VARIANT_SLOT_META,
+  computePersonalColorBonus, computeStylePresetAffinityBonus, computeTpoAffinityBonus,
+  deterministicUnitFloat, extractCooldownContext, hashStringDeterministic,
+  isBottomBeltCompatible, normalizeRecommendationPresetKey, parseGarmentDetails,
+  resolveLookStylePresetKey, shiftIsoDate,
+} from './outfitStylingPresets.js';
+export {
+  classifyItemThermalTier, computeFabricContrastScore, computePaletteBalanceScore,
+  computeSilhouetteHarmonyScore, resolveGarmentTempRange, scoreItemForPreset,
   selectSlotCandidatePool,
-  shiftIsoDate,
-};
+} from './outfitStylingScoring.js';
 
 const BAG_SUBS = new Set(['bag', 'tote', 'crossbody', 'briefcase', 'backpack', 'messenger', 'clutch', 'duffel', 'hobo']);
 const HEAD_SUBS = new Set(['headwear', 'cap', 'hat', 'beanie', 'beret', 'bucket_hat']);
@@ -737,6 +725,9 @@ export function buildLookRecommendationPayload({
       loadoutBySlot: cand.loadoutBySlot,
       rationale: buildRationale(cand, vIdx),
       rationaleEn: cand.directorRationaleEn || null,
+      directorRationaleKo: cand.directorRationaleKo || null,
+      directorRationaleEn: cand.directorRationaleEn || null,
+      directorItemNotes: cand.directorItemNotes || null,
       suitabilityScore,
       personalColorSync: pcSync,
     };
@@ -756,6 +747,9 @@ export function buildLookRecommendationPayload({
     titleEn: primary.titleEn || preset.titleEn,
     directorTitleKo: primary.directorTitleKo || null,
     directorTitleEn: primary.directorTitleEn || null,
+    directorRationaleKo: primary.directorRationaleKo || null,
+    directorRationaleEn: primary.directorRationaleEn || null,
+    directorItemNotes: primary.directorItemNotes || null,
     items: primary.items || [],
     itemIds: primary.itemIds || [],
     loadoutBySlot: primary.loadoutBySlot || {},

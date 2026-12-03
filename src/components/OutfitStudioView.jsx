@@ -118,6 +118,8 @@ import StoreModal from './StoreModal.jsx';
 import Studio25DCanvas from './Studio25DCanvas.jsx';
 import StudioWeatherAlertBanner from './StudioWeatherAlertBanner.jsx';
 import StudioUvSuggestionCard from './StudioUvSuggestionCard.jsx';
+import OutfitExplanationPopup from './studio/OutfitExplanationPopup.tsx';
+import { buildOutfitExplanation } from '../shared/outfitExplanationBuilder.js';
 
 const AddGarmentModal = lazy(() => import('./AddGarmentModal.jsx'));
 import {
@@ -650,8 +652,20 @@ function mapWeatherRecToSlots(rec, allGarments, weather, options = {}) {
       : rawTop;
   next.top_mid = hasNonSwimOnepiece ? null : resolveItem(slotMap.top_mid);
   next.bottom = hasNonSwimOnepiece ? null : resolveItem(slotMap.bottom);
-  next.underwear_top = resolveItem(slotMap.underwear_top);
-  next.underwear = resolveItem(slotMap.underwear);
+  const rawUnderwearTop = resolveItem(slotMap.underwear_top);
+  const rawUnderwear = resolveItem(slotMap.underwear);
+  if (rawUnderwearTop) next.underwear_top = rawUnderwearTop;
+  if (rawUnderwear) {
+    const mappedUwSlot = mapGarmentToDefaultSubSlot(rawUnderwear);
+    if (mappedUwSlot === 'underwear_top' && !next.underwear_top) {
+      next.underwear_top = rawUnderwear;
+    } else if (
+      !next.underwear &&
+      (!next.underwear_top || Number(next.underwear_top.id) !== Number(rawUnderwear.id))
+    ) {
+      next.underwear = rawUnderwear;
+    }
+  }
   next.shoes = resolveItem(slotMap.shoes);
 
   const isBottomBeltAllowed = (bottomItem) => {
@@ -703,10 +717,18 @@ function mapWeatherRecToSlots(rec, allGarments, weather, options = {}) {
     next.acc_umbrella = candidateUmbrella;
   }
 
+  const assignedGarmentIds = new Set(
+    Object.values(next)
+      .filter((g) => g && g.id != null)
+      .map((g) => Number(g.id))
+  );
+
   if (Array.isArray(rec?.items)) {
     for (const raw of rec.items) {
       const item = resolveItem(raw);
       if (!item) continue;
+      const itemId = Number(item.id);
+      if (Number.isFinite(itemId) && assignedGarmentIds.has(itemId)) continue;
       const defaultKey = mapGarmentToDefaultSubSlot(item);
       if (defaultKey === 'acc_belt' && !isBottomBeltAllowed(next.bottom)) {
         continue;
@@ -714,6 +736,7 @@ function mapWeatherRecToSlots(rec, allGarments, weather, options = {}) {
       if (defaultKey === 'onepiece') {
         if (!next.onepiece) {
           next.onepiece = item;
+          assignedGarmentIds.add(itemId);
           if (!isSwimwearGarment(item)) {
             next.top = null;
             next.top_mid = null;
@@ -724,9 +747,11 @@ function mapWeatherRecToSlots(rec, allGarments, weather, options = {}) {
       } else if (defaultKey === 'top' || defaultKey === 'top_mid' || defaultKey === 'bottom') {
         if (!next[defaultKey] && !(next.onepiece && !isSwimwearGarment(next.onepiece))) {
           next[defaultKey] = item;
+          assignedGarmentIds.add(itemId);
         }
       } else if (!next[defaultKey]) {
         next[defaultKey] = item;
+        assignedGarmentIds.add(itemId);
       }
     }
   }
@@ -1196,6 +1221,9 @@ export default function OutfitStudioView({
   const [lookStyleConfig, setLookStyleConfig] = useState(() => readStoredLookStyleConfig());
   const isPremiumUser = useMemo(() => hasPremiumFeatureAccess(user), [user]);
   const [selectedVariantByLook, setSelectedVariantByLook] = useState({ 0: 0, 1: 0 });
+  const [lastAppliedLookIdx, setLastAppliedLookIdx] = useState(0);
+  const [userEditedFromRec, setUserEditedFromRec] = useState(() => Boolean(preEquippedGarment));
+  const [explanationPopupOpen, setExplanationPopupOpen] = useState(false);
   const selectedVariantByLookRef = useRef(selectedVariantByLook);
   useEffect(() => {
     selectedVariantByLookRef.current = selectedVariantByLook;
@@ -1794,6 +1822,8 @@ export default function OutfitStudioView({
           setInitialWeatherResolved(true);
           activeRecIdRef.current = chosenRec.id;
           setActiveRecId(chosenRec.id);
+          setLastAppliedLookIdx(chosenRecIdx);
+          setUserEditedFromRec(false);
         } else if (recs.length === 0 && !userModifiedSlotsRef.current && garments.length > 0) {
           setSlots((prev) =>
             Object.values(prev).some(Boolean)
@@ -2739,6 +2769,99 @@ export default function OutfitStudioView({
   const activeRecommendation =
     recommendations.find((r) => r.id === activeRecId) || recommendations[0] || null;
 
+  const activeLookIdx = useMemo(() => {
+    const idx = recommendations.findIndex((r) => r.id === activeRecId);
+    if (idx >= 0) return idx;
+    return lastAppliedLookIdx === 1 && recommendations[1] ? 1 : 0;
+  }, [recommendations, activeRecId, lastAppliedLookIdx]);
+
+  const effectiveActiveRec = recommendations[activeLookIdx] || recommendations[0] || null;
+
+  const activeVariantIdx = effectivePremiumAccess ? selectedVariantByLook[activeLookIdx] ?? 0 : 0;
+
+  const activeVariantObj = useMemo(() => {
+    const candidate = effectiveActiveRec?.variants?.[activeVariantIdx];
+    if (
+      candidate &&
+      !candidate.locked &&
+      candidate.available !== false &&
+      Array.isArray(candidate.items) &&
+      candidate.items.length > 0
+    ) {
+      return candidate;
+    }
+    return effectiveActiveRec;
+  }, [effectiveActiveRec, activeVariantIdx]);
+
+  const originalVariantItemIds = useMemo(() => {
+    if (!activeVariantObj || garments.length === 0) return new Set();
+    const rawMapped = mapWeatherRecToSlots(activeVariantObj, garments, weather, {
+      allowOutdoorUmbrella: isEquippedStageOutdoor,
+    });
+    const filtered = applyStylingDensityFilter(rawMapped, stylingPref, weather);
+    return new Set(
+      Object.values(filtered)
+        .filter(Boolean)
+        .map((g) => Number(g.id))
+        .filter((n) => Number.isFinite(n) && n > 0)
+    );
+  }, [activeVariantObj, garments, weather, isEquippedStageOutdoor, stylingPref]);
+
+  const isActiveVariantCustomEdited = useMemo(() => {
+    if (!userEditedFromRec || !effectiveActiveRec || originalVariantItemIds.size === 0) {
+      return false;
+    }
+    const currentIds = new Set(
+      Object.values(slots || {})
+        .filter(Boolean)
+        .map((g) => Number(g.id))
+        .filter((n) => Number.isFinite(n) && n > 0)
+    );
+    if (currentIds.size !== originalVariantItemIds.size) return true;
+    for (const id of currentIds) {
+      if (!originalVariantItemIds.has(id)) return true;
+    }
+    return false;
+  }, [userEditedFromRec, effectiveActiveRec, originalVariantItemIds, slots]);
+
+  const outfitExplanationData = useMemo(() => {
+    if (!explanationPopupOpen) return null;
+    const resolvedStyleKey =
+      effectiveActiveRec?.styleKey ||
+      effectiveActiveRec?.presetKey ||
+      effectiveActiveRec?.stylePreset ||
+      (activeLookIdx === 1 ? lookStyleConfig.look2Style : lookStyleConfig.look1Style);
+    return buildOutfitExplanation({
+      rec: effectiveActiveRec,
+      variant: activeVariantObj,
+      equippedSlots: slots,
+      weather,
+      lookIdx: activeLookIdx,
+      variantIdx: activeVariantIdx,
+      styleKey: resolvedStyleKey,
+      outfitTitle:
+        outfitTitle.trim() ||
+        localizeOutfitTitle(activeVariantObj?.title || effectiveActiveRec?.title, lang) ||
+        '',
+      isCustomEdited: isActiveVariantCustomEdited,
+      originalVariantItemIds,
+    });
+  }, [
+    explanationPopupOpen,
+    effectiveActiveRec,
+    activeVariantObj,
+    slots,
+    weather,
+    activeLookIdx,
+    activeVariantIdx,
+    lookStyleConfig.look1Style,
+    lookStyleConfig.look2Style,
+    outfitTitle,
+    lang,
+    isActiveVariantCustomEdited,
+    originalVariantItemIds,
+  ]);
+
   const resolvedCityDisplayLabel = useMemo(() => {
     if (selectedPlace?.name) {
       const tpoShort = lang === 'en' ? selectedPlace.tpoLabelEn : selectedPlace.tpoLabelKo;
@@ -3154,9 +3277,11 @@ export default function OutfitStudioView({
       triggerHaptic('selection');
       markTodayOutfitGenerated();
       userModifiedSlotsRef.current = false;
+      setUserEditedFromRec(false);
       setManualRainUmbrellaCleared(false);
       activeRecIdRef.current = rec.id;
       setActiveRecId(rec.id);
+      setLastAppliedLookIdx(recIndex);
       setSelectedVariantByLook((prev) => {
         const next = { ...prev, [recIndex]: targetVarIdx };
         selectedVariantByLookRef.current = next;
@@ -3191,9 +3316,10 @@ export default function OutfitStudioView({
   );
 
   const handleSelectLookVariant = useCallback(
-    (lookIndex, variantIdx) => {
+    (lookIndex, variantIdx, options = {}) => {
       const safeLookIdx = lookIndex === 1 ? 1 : 0;
       const safeVarIdx = Math.max(0, Math.min(2, Number(variantIdx) || 0));
+      const openExplanation = Boolean(options?.openExplanation);
       const rec = recommendations[safeLookIdx] || null;
       if (!rec) return;
 
@@ -3201,7 +3327,11 @@ export default function OutfitStudioView({
         triggerHaptic('selection');
         if (onRequestPremiumFeature) {
           onRequestPremiumFeature('ai_look_variants', () => {
-            pendingVariantUnlockRef.current = { lookIdx: safeLookIdx, variantIdx: safeVarIdx };
+            pendingVariantUnlockRef.current = {
+              lookIdx: safeLookIdx,
+              variantIdx: safeVarIdx,
+              openExplanation,
+            };
             setPendingUnlockTick((n) => n + 1);
           });
         }
@@ -3220,10 +3350,41 @@ export default function OutfitStudioView({
         return;
       }
 
+      // When user edited the currently active look+variant and clicks that same number,
+      // preserve their custom outfit and open the live re-evaluated explanation popup.
+      if (
+        openExplanation &&
+        isActiveVariantCustomEdited &&
+        safeLookIdx === activeLookIdx &&
+        safeVarIdx === activeVariantIdx
+      ) {
+        triggerHaptic('selection');
+        setExplanationPopupOpen(true);
+        return;
+      }
+
       handleApplyRecommendation(rec, safeVarIdx);
+      if (openExplanation) {
+        setExplanationPopupOpen(true);
+      }
     },
-    [recommendations, effectivePremiumAccess, onRequestPremiumFeature, handleApplyRecommendation, showToast, lang]
+    [
+      recommendations,
+      effectivePremiumAccess,
+      onRequestPremiumFeature,
+      handleApplyRecommendation,
+      showToast,
+      lang,
+      isActiveVariantCustomEdited,
+      activeLookIdx,
+      activeVariantIdx,
+    ]
   );
+
+  const handleRestoreActiveVariant = useCallback(() => {
+    if (!effectiveActiveRec) return;
+    handleApplyRecommendation(effectiveActiveRec, activeVariantIdx);
+  }, [effectiveActiveRec, activeVariantIdx, handleApplyRecommendation]);
 
   // Equip the clicked Option 2/3 immediately once the unlocked server/standalone payload arrives after CBT upgrade
   useEffect(() => {
@@ -3241,6 +3402,9 @@ export default function OutfitStudioView({
     ) {
       pendingVariantUnlockRef.current = null;
       handleApplyRecommendation(targetRec, pending.variantIdx);
+      if (pending.openExplanation) {
+        setExplanationPopupOpen(true);
+      }
     }
   }, [
     effectivePremiumAccess,
@@ -3286,6 +3450,7 @@ export default function OutfitStudioView({
   const handleToggleUvAccessorySlot = (slotKey, garment, isEquipped) => {
     if (!slotKey || !garment) return;
     userModifiedSlotsRef.current = true;
+    setUserEditedFromRec(true);
     setHasExplicitSlotState(true);
     setSlots((prev) => ({
       ...prev,
@@ -3333,9 +3498,11 @@ export default function OutfitStudioView({
     );
     if (targetRec && isTargetLookActive) {
       userModifiedSlotsRef.current = false;
+      setUserEditedFromRec(false);
       setManualRainUmbrellaCleared(false);
       activeRecIdRef.current = targetRec.id;
       setActiveRecId(targetRec.id);
+      setLastAppliedLookIdx(lookIndex);
       setHasExplicitSlotState(true);
       const rawMapped = mapWeatherRecToSlots(targetRec, garments, weather, {
         allowOutdoorUmbrella: isEquippedStageOutdoor,
@@ -3431,6 +3598,7 @@ export default function OutfitStudioView({
 
     setSelectedInspectorId(item?.id ?? null);
     userModifiedSlotsRef.current = true;
+    setUserEditedFromRec(true);
     markTodayOutfitGenerated();
     setActiveRecId(null);
     setHasExplicitSlotState(true);
@@ -3470,6 +3638,7 @@ export default function OutfitStudioView({
       setSelectedInspectorId((prev) => (prev === removedId ? null : prev));
     }
     userModifiedSlotsRef.current = true;
+    setUserEditedFromRec(true);
     setActiveRecId(null);
     setHasExplicitSlotState(true);
     if (slotKey === 'acc_umbrella') {
@@ -3631,6 +3800,7 @@ export default function OutfitStudioView({
       next.bottom = null;
     }
     userModifiedSlotsRef.current = true;
+    setUserEditedFromRec(true);
     setActiveRecId(null);
     setHasExplicitSlotState(true);
     if (next.acc_umbrella) {
@@ -3658,6 +3828,7 @@ export default function OutfitStudioView({
       }
       if (matchedCount === 0) return false;
       userModifiedSlotsRef.current = true;
+      setUserEditedFromRec(true);
       setActiveRecId(null);
       setHasExplicitSlotState(true);
       setManualRainUmbrellaCleared(!next.acc_umbrella);
@@ -4754,8 +4925,10 @@ export default function OutfitStudioView({
             weatherPopupOpen={weatherPopupOpen}
             recommendations={recommendations}
             activeRecId={activeRecId}
+            activeLookIdx={activeLookIdx}
             lookStyleConfig={lookStyleConfig}
             selectedVariantByLook={selectedVariantByLook}
+            isActiveVariantCustomEdited={isActiveVariantCustomEdited}
             onApplyRecommendation={handleApplyRecommendation}
             onSelectLookVariant={handleSelectLookVariant}
             onAiLookGenerated={(meta) => {
@@ -5907,6 +6080,14 @@ export default function OutfitStudioView({
         }
         lang={lang}
         showToast={showToast}
+      />
+
+      <OutfitExplanationPopup
+        open={explanationPopupOpen}
+        data={outfitExplanationData}
+        lang={lang === 'en' ? 'en' : 'ko'}
+        onClose={() => setExplanationPopupOpen(false)}
+        onRestoreOriginal={handleRestoreActiveVariant}
       />
     </section>
   );

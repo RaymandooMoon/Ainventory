@@ -320,8 +320,10 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
   weatherPopupOpen = false,
   recommendations = [],
   activeRecId = null,
+  activeLookIdx = 0,
   lookStyleConfig = null,
   selectedVariantByLook = null,
+  isActiveVariantCustomEdited = false,
   onApplyRecommendation,
   onSelectLookVariant,
   onAiLookGenerated,
@@ -3469,10 +3471,115 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
     return isEn ? 'Seoul' : '서울';
   }, [locationLabel, weather?.cityName, isEn]);
 
+  const compactIslandLocationLabel = useMemo(() => {
+    const raw = String(resolvedLocationLabel || '').trim();
+    if (!raw) return isEn ? 'Seoul' : '서울';
+    if (/^서울/.test(raw)) return '서울';
+    if (/^Seoul/i.test(raw)) return 'Seoul';
+    const firstPart = raw.split(/\s*·\s*/)[0].trim();
+    const firstToken = firstPart.split(/\s+/)[0].trim();
+    return firstToken.length > 7 ? `${firstToken.slice(0, 6)}…` : firstToken;
+  }, [resolvedLocationLabel, isEn]);
+
+  const [weatherIslandExpanded, setWeatherIslandExpanded] = useState(false);
+  const weatherLongPressTimerRef = useRef(null);
+  const weatherLongPressTriggeredRef = useRef(false);
+  const weatherIslandContainerRef = useRef(null);
+
+  const clearWeatherLongPressTimer = useCallback(() => {
+    if (weatherLongPressTimerRef.current !== null) {
+      clearTimeout(weatherLongPressTimerRef.current);
+      weatherLongPressTimerRef.current = null;
+    }
+  }, []);
+
+  useEffect(() => clearWeatherLongPressTimer, [clearWeatherLongPressTimer]);
+
+  useEffect(() => {
+    if (weatherPopupOpen && weatherIslandExpanded) {
+      setWeatherIslandExpanded(false);
+    }
+  }, [weatherPopupOpen, weatherIslandExpanded]);
+
+  useEffect(() => {
+    if (!weatherIslandExpanded) return undefined;
+    const handleOutsidePointerDown = (ev) => {
+      const container = weatherIslandContainerRef.current;
+      if (container && ev.target instanceof Node && container.contains(ev.target)) return;
+      setWeatherIslandExpanded(false);
+    };
+    const handleKeyDown = (ev) => {
+      if (ev.key === 'Escape') {
+        setWeatherIslandExpanded(false);
+      }
+    };
+    document.addEventListener('pointerdown', handleOutsidePointerDown, true);
+    window.addEventListener('keydown', handleKeyDown);
+    return () => {
+      document.removeEventListener('pointerdown', handleOutsidePointerDown, true);
+      window.removeEventListener('keydown', handleKeyDown);
+    };
+  }, [weatherIslandExpanded]);
+
+  const handleWeatherPillPointerDown = useCallback(
+    (e) => {
+      e.stopPropagation();
+      handleHudTouchStart('weather-capsule');
+      weatherLongPressTriggeredRef.current = false;
+      clearWeatherLongPressTimer();
+      weatherLongPressTimerRef.current = setTimeout(() => {
+        weatherLongPressTimerRef.current = null;
+        weatherLongPressTriggeredRef.current = true;
+        setHistoryOpen(false);
+        setLookMenuOpen(false);
+        setDensityMenuOpen(false);
+        setRationaleOpen(false);
+        setWeatherIslandExpanded(true);
+        triggerHaptic('medium');
+      }, 420);
+    },
+    [handleHudTouchStart, clearWeatherLongPressTimer]
+  );
+
+  const handleWeatherPillPointerEnd = useCallback(() => {
+    clearWeatherLongPressTimer();
+    handleHudTouchEnd();
+  }, [clearWeatherLongPressTimer, handleHudTouchEnd]);
+
+  const handleWeatherPillClick = useCallback(
+    (e) => {
+      e.stopPropagation();
+      if (weatherLongPressTriggeredRef.current) {
+        weatherLongPressTriggeredRef.current = false;
+        return;
+      }
+      if (weatherIslandExpanded) {
+        setWeatherIslandExpanded(false);
+        return;
+      }
+      setHistoryOpen(false);
+      setLookMenuOpen(false);
+      onOpenWeatherPopup?.();
+    },
+    [weatherIslandExpanded, onOpenWeatherPopup]
+  );
+
   const stageLookRecommendations = useMemo(
     () => (Array.isArray(recommendations) ? recommendations.slice(0, 2) : []),
     [recommendations]
   );
+
+  const resolvedActiveStageLookIdx = useMemo(() => {
+    const found = stageLookRecommendations.findIndex((r) => r.id === activeRecId);
+    if (found >= 0) return found;
+    return activeLookIdx === 1 && stageLookRecommendations[1] ? 1 : 0;
+  }, [stageLookRecommendations, activeRecId, activeLookIdx]);
+
+  const isStagePremiumUser = useMemo(() => hasPremiumFeatureAccess(user), [user]);
+  const activeStageRec = stageLookRecommendations[resolvedActiveStageLookIdx] || null;
+  const activeStageVariantIdx = isStagePremiumUser
+    ? selectedVariantByLook?.[resolvedActiveStageLookIdx] ?? 0
+    : 0;
 
   const capsuleTempC = useMemo(() => {
     if (
@@ -3709,7 +3816,6 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
       data-has-top-banner={
         isHoldingForFirstLookCountdown ||
         aiLoading ||
-        hasStagedBarVisible ||
         hasPinnedBannerVisible
           ? 'true'
           : 'false'
@@ -3925,8 +4031,10 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
         );
       })()}
 
-      {/* Layer 4 (z-55+): Symmetrical Slim Top HUD — Left [BG] Slot | Top-Center Weather Capsule | Right [Wardrobe Drawer] */}
-      <div className="studio-stage-top-hud">
+      {/* Layer 4 (z-55+): 3-Zone Dynamic Top HUD — Left [BG + Icon Controls] | Center [Dynamic Island Weather] | Right [Look 1/2 + 1·2·3 + Wardrobe] */}
+      <div
+        className={`studio-stage-top-hud ${weatherIslandExpanded ? 'is-weather-island-open' : ''}`.trim()}
+      >
         <div className="studio-hud-left-slot">
           {showStageBgPickerBtn && (
             <button
@@ -3963,6 +4071,7 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
               onPointerLeave={handleHudTouchEnd}
               onClick={(e) => {
                 e.stopPropagation();
+                setWeatherIslandExpanded(false);
                 setHistoryOpen(false);
                 setLookMenuOpen(false);
                 setDensityMenuOpen(false);
@@ -3972,79 +4081,390 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
             >
               <span className="studio-vton-history-icon-wrap">
                 {placeBackdrop?.active ? (
-                  <MapIcon size={17} strokeWidth={2.05} aria-hidden="true" />
+                  <MapIcon size={16} strokeWidth={2.05} aria-hidden="true" />
                 ) : (
-                  <Layers size={16} strokeWidth={2.05} aria-hidden="true" />
+                  <Layers size={15} strokeWidth={2.05} aria-hidden="true" />
                 )}
               </span>
             </button>
           )}
+
+          {hasStagedBarVisible && (
+            <div
+              className="studio-vton-staged-bar is-top-icon-bar"
+              data-vton-staged-bar="true"
+              role="region"
+              aria-label={isEn ? 'AI Try-On generation controls' : 'AI 피팅 생성 제어'}
+              onClick={(e) => e.stopPropagation()}
+            >
+              <button
+                type="button"
+                data-vton-generate-btn="true"
+                className={`studio-vton-generate-cta-btn is-icon-only ${
+                  activeHudTouchId === 'staged-gen' ? 'is-interacting' : ''
+                }`.trim()}
+                aria-label={isEn ? 'Generate AI Try-On' : '이 코디 AI 피팅 생성'}
+                title={isEn ? 'Generate AI Try-On' : '이 코디 AI 피팅 생성'}
+                onPointerDown={(e) => {
+                  e.stopPropagation();
+                  handleHudTouchStart('staged-gen');
+                }}
+                onPointerUp={handleHudTouchEnd}
+                onPointerCancel={handleHudTouchEnd}
+                onPointerLeave={handleHudTouchEnd}
+                onClick={handleApproveStagedSynthesis}
+              >
+                <Sparkles size={13} strokeWidth={2.15} aria-hidden="true" />
+              </button>
+              {topTuckEligible && (() => {
+                const stagedTuckMeta = getTopTuckOptionMeta(effectiveTopTuckMode);
+                const stagedTuckLabel =
+                  effectiveTopTuckMode === 'auto'
+                    ? isEn
+                      ? 'Tuck'
+                      : '넣입·빼입'
+                    : isEn
+                      ? stagedTuckMeta.shortEn
+                      : stagedTuckMeta.shortKo;
+                return (
+                  <button
+                    type="button"
+                    data-vton-staged-tuck-btn="true"
+                    aria-haspopup="dialog"
+                    aria-expanded={styleOptionsModalOpen}
+                    aria-label={
+                      isEn
+                        ? `${stagedTuckLabel} · Choose top hem styling`
+                        : `${stagedTuckLabel} · 상의 연출 선택`
+                    }
+                    title={
+                      isEn
+                        ? `${stagedTuckLabel} · Choose top hem styling`
+                        : `${stagedTuckLabel} · 상의 연출 선택`
+                    }
+                    className={`studio-vton-autogen-btn is-icon-only ${
+                      effectiveTopTuckMode !== 'auto' ? 'is-active' : ''
+                    } ${activeHudTouchId === 'staged-tuck' ? 'is-interacting' : ''}`.trim()}
+                    onPointerDown={(e) => {
+                      e.stopPropagation();
+                      handleHudTouchStart('staged-tuck');
+                    }}
+                    onPointerUp={handleHudTouchEnd}
+                    onPointerCancel={handleHudTouchEnd}
+                    onPointerLeave={handleHudTouchEnd}
+                    onClick={handleOpenStyleOptionsModal}
+                  >
+                    <Shirt size={12} strokeWidth={2.1} aria-hidden="true" />
+                  </button>
+                );
+              })()}
+              <button
+                type="button"
+                data-vton-autogen-toggle="true"
+                aria-pressed={autoGenEnabled}
+                aria-label={
+                  isEn
+                    ? `Auto Try-On ${autoGenEnabled ? 'ON' : 'OFF'}`
+                    : `자동 입히기 ${autoGenEnabled ? '켬' : '끔'}`
+                }
+                title={
+                  isEn
+                    ? `Auto Try-On ${autoGenEnabled ? 'ON' : 'OFF'} · Toggle automatic AI fitting`
+                    : `자동 입히기 ${autoGenEnabled ? '켬' : '끔'} · 옷 변경 시 자동 AI 피팅`
+                }
+                className={`studio-vton-autogen-btn is-icon-only ${autoGenEnabled ? 'is-active' : ''} ${
+                  activeHudTouchId === 'staged-autogen' ? 'is-interacting' : ''
+                }`.trim()}
+                onPointerDown={(e) => {
+                  e.stopPropagation();
+                  handleHudTouchStart('staged-autogen');
+                }}
+                onPointerUp={handleHudTouchEnd}
+                onPointerCancel={handleHudTouchEnd}
+                onPointerLeave={handleHudTouchEnd}
+                onClick={handleToggleAutoGen}
+              >
+                <Zap size={12} strokeWidth={2.1} aria-hidden="true" />
+              </button>
+            </div>
+          )}
         </div>
 
-        <div className="atelier-stage-brand-cluster">
+        <div className="atelier-stage-brand-cluster" ref={weatherIslandContainerRef}>
           <button
             type="button"
-            className={`atelier-weather-capsule is-top-center tabular-nums ${
-              weatherPopupOpen ? 'is-open' : ''
-            } ${activeHudTouchId === 'weather-capsule' ? 'is-interacting' : ''}`.trim()}
+            className={`atelier-weather-capsule is-top-center is-dynamic-island tabular-nums ${
+              weatherPopupOpen || weatherIslandExpanded ? 'is-open' : ''
+            } ${weatherIslandExpanded ? 'is-island-expanded' : ''} ${
+              activeHudTouchId === 'weather-capsule' ? 'is-interacting' : ''
+            }`.trim()}
             data-atelier-weather-capsule="true"
             data-weather-stage-badge={effectiveWeather}
+            data-weather-island-expanded={weatherIslandExpanded ? 'true' : 'false'}
             aria-haspopup="dialog"
-            aria-expanded={Boolean(weatherPopupOpen)}
+            aria-expanded={Boolean(weatherPopupOpen || weatherIslandExpanded)}
             aria-label={
               isEn
-                ? `${resolvedLocationLabel} ${capsuleTempC}°C, ${weatherBadgeMeta.curationLabel}. Open weather, location, and AI Look 1 & 2 settings`
-                : `${resolvedLocationLabel} ${capsuleTempC}°C, ${weatherBadgeMeta.curationLabel}. 날씨·위치 및 AI 코디 Look 1·2 설정 열기`
+                ? `${resolvedLocationLabel} ${capsuleTempC}°C, ${capsuleStatusWord}. Tap for weather settings or press and hold to expand details.`
+                : `${resolvedLocationLabel} ${capsuleTempC}°C, ${capsuleStatusWord}. 탭하면 날씨 설정을 열고, 길게 누르면 상세 날씨를 펼쳐요.`
             }
-            onPointerDown={(e) => {
-              e.stopPropagation();
-              handleHudTouchStart('weather-capsule');
-            }}
-            onPointerUp={handleHudTouchEnd}
-            onPointerCancel={handleHudTouchEnd}
-            onPointerLeave={handleHudTouchEnd}
-            onClick={(e) => {
-              e.stopPropagation();
-              setHistoryOpen(false);
-              setLookMenuOpen(false);
-              onOpenWeatherPopup?.();
-            }}
+            title={
+              isEn
+                ? 'Tap: Weather settings · Press & hold: Expand live weather'
+                : '탭: 날씨 설정 · 길게 누르기: 상세 날씨 펼치기'
+            }
+            onPointerDown={handleWeatherPillPointerDown}
+            onPointerUp={handleWeatherPillPointerEnd}
+            onPointerCancel={handleWeatherPillPointerEnd}
+            onPointerLeave={handleWeatherPillPointerEnd}
+            onContextMenu={(e) => e.preventDefault()}
+            onClick={handleWeatherPillClick}
           >
             <span className="atelier-weather-capsule-icon" aria-hidden="true">
               {renderWeatherCapsuleIcon(effectiveWeather, scenarioKey)}
             </span>
-            <div className="atelier-weather-capsule-metrics">
-              <div className="atelier-weather-capsule-primary-row tabular-nums">
-                <strong className="atelier-weather-capsule-temp">
-                  {resolvedLocationLabel} · {capsuleTempC}°C
-                  {capsuleFeelsLikeC !== null
-                    ? isEn
-                      ? ` (Feels ${capsuleFeelsLikeC}°)`
-                      : ` (체감 ${capsuleFeelsLikeC}°)`
-                    : ''}
-                </strong>
-                <span className="studio-weather-curation-dot" aria-hidden="true" />
-                <span className="atelier-weather-capsule-curation">
-                  {capsuleStatusWord}
-                </span>
-              </div>
-              <span
-                className="atelier-weather-capsule-sub tabular-nums"
-                data-weather-capsule-datetime="true"
-              >
-                {weatherCapsuleDateTimeLabel} · {weatherBadgeMeta.tempText}
-                {capsuleUvIndex !== null && capsuleUvIndex >= 3 ? ` · UV ${capsuleUvIndex}` : ''}
-              </span>
-            </div>
-            <ChevronDown
-              size={11}
-              className={`atelier-weather-capsule-chevron ${weatherPopupOpen ? 'is-open' : ''}`}
-              aria-hidden="true"
-            />
+            <strong className="atelier-weather-capsule-temp">
+              {compactIslandLocationLabel} · {capsuleTempC}°C
+            </strong>
+            <span className="sr-only" data-weather-capsule-datetime="true">
+              {weatherCapsuleDateTimeLabel} · {weatherBadgeMeta.tempText}
+            </span>
           </button>
+
+          {weatherIslandExpanded && (
+            <div
+              className="studio-weather-island-card tabular-nums"
+              data-weather-island-card="true"
+              role="region"
+              aria-label={isEn ? 'Expanded weather details' : '상세 날씨 정보'}
+              onPointerDown={(e) => e.stopPropagation()}
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div className="studio-weather-island-head">
+                <div className="studio-weather-island-loc">
+                  <span className="studio-weather-island-icon" aria-hidden="true">
+                    {renderWeatherCapsuleIcon(effectiveWeather, scenarioKey)}
+                  </span>
+                  <div className="studio-weather-island-loc-copy">
+                    <strong className="studio-weather-island-city">{resolvedLocationLabel}</strong>
+                    <span
+                      className="studio-weather-island-datetime"
+                      data-weather-island-datetime="true"
+                    >
+                      {weatherCapsuleDateTimeLabel}
+                    </span>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  className="studio-weather-island-close"
+                  data-weather-island-close="true"
+                  aria-label={isEn ? 'Close weather details' : '날씨 상세 닫기'}
+                  onClick={() => setWeatherIslandExpanded(false)}
+                >
+                  <X size={13} strokeWidth={2.2} aria-hidden="true" />
+                </button>
+              </div>
+
+              <div className="studio-weather-island-hero">
+                <span className="studio-weather-island-big-temp">{capsuleTempC}°C</span>
+                <div className="studio-weather-island-hero-meta">
+                  <span className="studio-weather-island-status">{capsuleStatusWord}</span>
+                  {capsuleFeelsLikeC !== null && (
+                    <span className="studio-weather-island-feels">
+                      {isEn ? `Feels ${capsuleFeelsLikeC}°` : `체감 ${capsuleFeelsLikeC}°`}
+                    </span>
+                  )}
+                </div>
+              </div>
+
+              <div className="studio-weather-island-metrics">
+                <div className="studio-weather-island-metric">
+                  <span>{isEn ? 'Range' : '기온'}</span>
+                  <strong>{weatherBadgeMeta.tempText}</strong>
+                </div>
+                {typeof weather?.precipProb === 'number' && Number.isFinite(weather.precipProb) && (
+                  <div className="studio-weather-island-metric">
+                    <span>{isEn ? 'Rain' : '강수'}</span>
+                    <strong>{Math.round(weather.precipProb)}%</strong>
+                  </div>
+                )}
+                {typeof weather?.windSpeed === 'number' && Number.isFinite(weather.windSpeed) && (
+                  <div className="studio-weather-island-metric">
+                    <span>{isEn ? 'Wind' : '바람'}</span>
+                    <strong>{Math.round(Number(weather.windSpeed))} km/h</strong>
+                  </div>
+                )}
+                {capsuleUvIndex !== null && (
+                  <div className="studio-weather-island-metric">
+                    <span>{isEn ? 'UV' : '자외선'}</span>
+                    <strong>UV {capsuleUvIndex}</strong>
+                  </div>
+                )}
+              </div>
+
+              {typeof weather?.weatherTip === 'string' && weather.weatherTip.trim() && (
+                <p className="studio-weather-island-tip">{weather.weatherTip.trim()}</p>
+              )}
+
+              <button
+                type="button"
+                className="studio-weather-island-settings-btn"
+                data-weather-island-open-settings="true"
+                onClick={() => {
+                  setWeatherIslandExpanded(false);
+                  onOpenWeatherPopup?.();
+                }}
+              >
+                <span>{isEn ? 'Weather, Place & Style Settings' : '날씨 · 위치 · 스타일 설정'}</span>
+                <ChevronDown size={12} strokeWidth={2.2} aria-hidden="true" />
+              </button>
+            </div>
+          )}
         </div>
 
         <div className="studio-vton-hud-right">
+          {stageLookRecommendations.length > 0 && onSelectLookVariant && (
+            <div
+              className="studio-stage-look-switcher tabular-nums"
+              data-stage-look-switcher="true"
+              role="group"
+              aria-label={
+                isEn
+                  ? 'Switch AI Look and options 1, 2, 3'
+                  : 'AI 코디 Look 전환 및 1·2·3 해설'
+              }
+              onPointerDown={(e) => e.stopPropagation()}
+              onClick={(e) => e.stopPropagation()}
+            >
+              {/* Desktop / Foldable (>= 600px): explicit Look 1 & Look 2 tabs */}
+              <div className="studio-stage-look-tabs-pair">
+                {stageLookRecommendations.map((rec, lIdx) => {
+                  const isLookActive = resolvedActiveStageLookIdx === lIdx;
+                  return (
+                    <button
+                      key={rec.id || `stage-look-${lIdx}`}
+                      type="button"
+                      className={`studio-stage-look-tab-btn ${isLookActive ? 'is-active' : ''}`}
+                      data-stage-look-tab={String(lIdx + 1)}
+                      aria-pressed={isLookActive}
+                      aria-label={`Look ${lIdx + 1}`}
+                      title={`Look ${lIdx + 1}`}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setWeatherIslandExpanded(false);
+                        const nextVarIdx = isStagePremiumUser
+                          ? selectedVariantByLook?.[lIdx] ?? 0
+                          : 0;
+                        onSelectLookVariant(lIdx, nextVarIdx, { openExplanation: false });
+                      }}
+                    >
+                      L{lIdx + 1}
+                    </button>
+                  );
+                })}
+              </div>
+
+              {/* Compact Mobile (< 600px): 1-tap L1 <-> L2 toggle so center Dynamic Island stays dead-center */}
+              {stageLookRecommendations.length > 1 ? (
+                <button
+                  type="button"
+                  className="studio-stage-look-toggle-btn"
+                  data-stage-look-toggle="true"
+                  aria-label={
+                    isEn
+                      ? `Look ${resolvedActiveStageLookIdx + 1} · Tap to switch to Look ${resolvedActiveStageLookIdx === 0 ? 2 : 1}`
+                      : `Look ${resolvedActiveStageLookIdx + 1} · 탭해서 Look ${resolvedActiveStageLookIdx === 0 ? 2 : 1}로 전환`
+                  }
+                  title={`Look ${resolvedActiveStageLookIdx + 1} ↔ Look ${resolvedActiveStageLookIdx === 0 ? 2 : 1}`}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    setWeatherIslandExpanded(false);
+                    const nextLookIdx = resolvedActiveStageLookIdx === 0 ? 1 : 0;
+                    const nextVarIdx = isStagePremiumUser
+                      ? selectedVariantByLook?.[nextLookIdx] ?? 0
+                      : 0;
+                    onSelectLookVariant(nextLookIdx, nextVarIdx, { openExplanation: false });
+                  }}
+                >
+                  L{resolvedActiveStageLookIdx + 1}
+                </button>
+              ) : (
+                <span className="studio-stage-look-toggle-btn is-static">L1</span>
+              )}
+
+              <span className="studio-stage-look-divider" aria-hidden="true" />
+
+              {[0, 1, 2].map((vIdx) => {
+                const isVariantLocked = vIdx > 0 && !isStagePremiumUser;
+                const isVariantUnavailable =
+                  !isVariantLocked &&
+                  vIdx > 0 &&
+                  activeStageRec?.variants?.[vIdx]?.available === false;
+                const isVariantSelected = !isVariantLocked && activeStageVariantIdx === vIdx;
+                const isVariantEdited = isVariantSelected && isActiveVariantCustomEdited;
+                return (
+                  <button
+                    key={`stage-var-${vIdx}`}
+                    type="button"
+                    className={`studio-stage-variant-btn ${isVariantSelected ? 'is-active' : ''} ${
+                      isVariantLocked ? 'is-locked' : ''
+                    } ${isVariantUnavailable ? 'is-unavailable' : ''} ${
+                      isVariantEdited ? 'is-edited' : ''
+                    }`.trim()}
+                    data-stage-look-variant-btn={String(vIdx + 1)}
+                    data-look-variant-locked={isVariantLocked ? 'true' : 'false'}
+                    data-variant-edited={isVariantEdited ? 'true' : 'false'}
+                    aria-pressed={isVariantSelected}
+                    aria-label={
+                      isVariantLocked
+                        ? isEn
+                          ? `Look ${resolvedActiveStageLookIdx + 1} option ${vIdx + 1} (Upgrade to Premium)`
+                          : `Look ${resolvedActiveStageLookIdx + 1}의 ${vIdx + 1}번 코디 (프리미엄 업그레이드)`
+                        : isVariantEdited
+                          ? isEn
+                            ? `View notes for your edited outfit (based on #${vIdx + 1})`
+                            : `직접 편집한 코디 이유 보기 (${vIdx + 1}번 기반)`
+                          : isEn
+                            ? `Apply Look ${resolvedActiveStageLookIdx + 1} option ${vIdx + 1} and view notes`
+                            : `Look ${resolvedActiveStageLookIdx + 1}의 ${vIdx + 1}번 코디 적용 및 이유 보기`
+                    }
+                    title={
+                      isVariantLocked
+                        ? isEn
+                          ? `Option ${vIdx + 1} · Premium`
+                          : `${vIdx + 1}번 코디 · 프리미엄`
+                        : isVariantEdited
+                          ? isEn
+                            ? `Edited (#${vIdx + 1}) · Tap for notes & restore`
+                            : `직접 편집됨 (${vIdx + 1}번) · 눌러서 해설 보기`
+                          : isEn
+                            ? `Option ${vIdx + 1} · Tap for outfit notes`
+                            : `${vIdx + 1}번 코디 · 눌러서 해설 보기`
+                    }
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      setWeatherIslandExpanded(false);
+                      onSelectLookVariant(resolvedActiveStageLookIdx, vIdx, {
+                        openExplanation: true,
+                      });
+                    }}
+                  >
+                    <span>{vIdx + 1}</span>
+                    {isVariantLocked && (
+                      <Lock
+                        size={7}
+                        strokeWidth={2.5}
+                        className="studio-stage-variant-lock"
+                        aria-hidden="true"
+                      />
+                    )}
+                  </button>
+                );
+              })}
+            </div>
+          )}
+
           {onOpenMobileDrawer && (
             <button
               type="button"
@@ -4066,6 +4486,7 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
               onPointerLeave={handleHudTouchEnd}
               onClick={(e) => {
                 e.stopPropagation();
+                setWeatherIslandExpanded(false);
                 setHistoryOpen(false);
                 setLookMenuOpen(false);
                 setDensityMenuOpen(false);
@@ -4074,8 +4495,8 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
               }}
             >
               <svg
-                width="17"
-                height="17"
+                width="16"
+                height="16"
                 viewBox="0 0 24 24"
                 fill="none"
                 stroke="currentColor"
@@ -4319,75 +4740,6 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
           }}
         />
       )}
-
-      {/* Smart Credit-Saver Staged CTA Bar */}
-      {hasStagedBarVisible && (
-          <div
-            className="studio-vton-staged-bar"
-            data-vton-staged-bar="true"
-            role="region"
-            aria-label={isEn ? 'AI Try-On generation controls' : 'AI 피팅 생성 제어'}
-            onClick={(e) => e.stopPropagation()}
-          >
-            <button
-              type="button"
-              data-vton-generate-btn="true"
-              className="studio-vton-generate-cta-btn"
-              onClick={handleApproveStagedSynthesis}
-            >
-              <Sparkles size={12} />
-              <span>{isEn ? 'Generate AI Try-On' : '이 코디 AI 피팅 생성'}</span>
-            </button>
-            {topTuckEligible && (() => {
-              const stagedTuckMeta = getTopTuckOptionMeta(effectiveTopTuckMode);
-              const stagedTuckLabel =
-                effectiveTopTuckMode === 'auto'
-                  ? isEn
-                    ? 'Tuck'
-                    : '넣입·빼입'
-                  : isEn
-                    ? stagedTuckMeta.shortEn
-                    : stagedTuckMeta.shortKo;
-              return (
-                <button
-                  type="button"
-                  data-vton-staged-tuck-btn="true"
-                  aria-haspopup="dialog"
-                  aria-expanded={styleOptionsModalOpen}
-                  aria-label={
-                    isEn
-                      ? `${stagedTuckLabel} · Choose top hem styling`
-                      : `${stagedTuckLabel} · 상의 연출 선택`
-                  }
-                  className={`studio-vton-autogen-btn ${effectiveTopTuckMode !== 'auto' ? 'is-active' : ''}`}
-                  onClick={handleOpenStyleOptionsModal}
-                >
-                  <Shirt size={11} aria-hidden="true" />
-                  <span>{stagedTuckLabel}</span>
-                </button>
-              );
-            })()}
-            <button
-              type="button"
-              data-vton-autogen-toggle="true"
-              aria-pressed={autoGenEnabled}
-              title={
-                isEn
-                  ? 'Toggle automatic AI fitting on garment change'
-                  : '옷 변경 시 자동 AI 피팅 켜기/끄기'
-              }
-              className={`studio-vton-autogen-btn ${autoGenEnabled ? 'is-active' : ''}`}
-              onClick={handleToggleAutoGen}
-            >
-              <Zap size={11} />
-              <span>
-                {isEn
-                  ? `Auto ${autoGenEnabled ? 'ON' : 'OFF'}`
-                  : `자동 입히기 ${autoGenEnabled ? '켬' : '끔'}`}
-              </span>
-            </button>
-          </div>
-        )}
 
       {/* Pinned History Banner when viewing a past generated outfit different from current wardrobe slots */}
       {hasPinnedBannerVisible && (

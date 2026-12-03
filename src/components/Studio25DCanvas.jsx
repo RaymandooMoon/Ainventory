@@ -27,8 +27,10 @@ const Studio25DCanvas = memo(function Studio25DCanvas({
   weatherPopupOpen = false,
   recommendations = [],
   activeRecId = null,
+  activeLookIdx = 0,
   lookStyleConfig = null,
   selectedVariantByLook = null,
+  isActiveVariantCustomEdited = false,
   onApplyRecommendation,
   onSelectLookVariant,
   onAiLookGenerated,
@@ -97,8 +99,10 @@ const Studio25DCanvas = memo(function Studio25DCanvas({
       weatherPopupOpen={weatherPopupOpen}
       recommendations={recommendations}
       activeRecId={activeRecId}
+      activeLookIdx={activeLookIdx}
       lookStyleConfig={lookStyleConfig}
       selectedVariantByLook={selectedVariantByLook}
+      isActiveVariantCustomEdited={isActiveVariantCustomEdited}
       onApplyRecommendation={onApplyRecommendation}
       onSelectLookVariant={onSelectLookVariant}
       onAiLookGenerated={onAiLookGenerated}
