@@ -55,7 +55,16 @@ describe('Wave 5 Async VTON Wiring, Live PG SDKs, E-Commerce Disclosure & .well-
   });
 
   it('wires requestVtonViaAsyncQueue and resumeActiveVtonJobIfAny across vton2DService.ts and App.jsx', () => {
-    const vtonSrc = readRepoFile('src/services/vton2DService.ts');
+    // vton2DService.ts is a barrel; the implementation lives in src/services/vton2d/*.ts
+    const vtonModuleDir = 'src/services/vton2d';
+    const vtonSrc = [
+      readRepoFile('src/services/vton2DService.ts'),
+      ...fs
+        .readdirSync(path.join(REPO_ROOT, vtonModuleDir))
+        .filter((name) => name.endsWith('.ts'))
+        .sort()
+        .map((name) => readRepoFile(`${vtonModuleDir}/${name}`)),
+    ].join('\n');
     assert.match(vtonSrc, /export async function requestVtonViaAsyncQueue/);
     assert.match(vtonSrc, /export async function resumeActiveVtonJobIfAny/);
     assert.match(vtonSrc, /await requestVtonViaAsyncQueue\(/);

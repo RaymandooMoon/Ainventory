@@ -237,7 +237,7 @@ export function inferSuspectedFiles(report) {
       pushUnique('src/components/Studio2DFittingViewer.css');
     }
     if (/생성|자켓|아우터|빼입|넣입|vton|합성|피팅\s*결과|캐릭터|안만들어/.test(combined)) {
-      pushUnique('src/services/vton2DService.ts');
+      pushUnique('src/services/vton2d/geminiSynthesis.ts');
       pushUnique('server/vtonService.js');
     }
   }
@@ -250,7 +250,7 @@ export function inferSuspectedFiles(report) {
     pushUnique('src/components/SkinToneAnalysisModal.jsx');
     pushUnique('src/services/skinToneAnalyzer.ts');
     pushUnique('src/components/Studio2DFittingViewer.jsx');
-    pushUnique('src/services/vton2DService.ts');
+    pushUnique('src/services/vton2d/profile.ts');
   }
   if (/calendar|캘린더|달력|일정/.test(combined)) {
     pushUnique('src/components/CalendarView.jsx');
