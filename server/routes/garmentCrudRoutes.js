@@ -1,0 +1,594 @@
+/**
+ * server/routes/garmentCrudRoutes.js — Garment list, material seed provisioning, and create endpoints.
+ * Extracted verbatim from `server/api.js#createApiRouter` (zero API behavior change; EDITABLE domain router).
+ */
+
+import {
+  getStudioSeedImageForGarment,
+  inferBagCarrySpec,
+  resolveManifestSlotAndGlb,
+} from '../../src/shared/garmentTaxonomy.js';
+import { computeGarmentInventoryGrade } from '../../src/shared/inventoryRarityEngine.js';
+import {
+  isWishlistClosetKey,
+  normalizeOwnershipScope,
+  normalizeWishlistPriority,
+} from '../closetService.js';
+import db, {
+  ensureCyberDemoLookSeeds,
+  ensureLuxuryStreetSeeds,
+  ensureNewSubcategoryMaterialSeeds,
+  ensureUnderwearAndSocksSeeds,
+} from '../db.js';
+import {
+  buildAuthoritativeOfficialGarmentData,
+  resolveOfficialSnapshotForUser,
+} from '../officialAcquisitionService.js';
+import {
+  computeBufferSha256,
+  decodeImageDataUrl,
+  getCategoryPriceBenchmarks,
+  verifyAndConsumePossessionProof,
+} from '../possessionProofService.js';
+import { awardProgressionXp, getProgressionSnapshot } from '../progressionService.js';
+import { SITE_DEMO_ROLE_CODE, hasPermission } from '../rbac.js';
+
+/**
+ * @param {import('express').Router} router
+ * @param {Record<string, any>} deps
+ */
+export function registerGarmentCrudRoutes(router, deps) {
+  const {
+    requireStrictUserAuth,
+    requirePermission,
+    resolveAuthorizedClosets,
+    buildClosetInClause,
+    parseGarmentRow,
+    checkRateLimit,
+    MAX_GARMENT_WRITES_PER_WINDOW,
+    sanitizeSafeHttpsUrl,
+    saveDataUrlImage,
+    sanitizeGarmentDetailsInput,
+  } = deps;
+
+  // Garments CRUD
+  router.get('/garments', async (req, res) => {
+    const authz = resolveAuthorizedClosets(req, req.query.closet, { mode: 'read' });
+    if (!authz.ok) {
+      return res.status(authz.status).json({ error: authz.error });
+    }
+
+    for (const c of authz.closets) {
+      if (c === 'sample' || c === 'husband' || c === 'wife') {
+        await ensureNewSubcategoryMaterialSeeds(c);
+        await ensureLuxuryStreetSeeds(c);
+        await ensureUnderwearAndSocksSeeds(c);
+        await ensureCyberDemoLookSeeds(c);
+      }
+    }
+
+    const { category = 'all', q = '', include_wishlist = '0' } = req.query;
+    const inSpec = buildClosetInClause(authz.closets, 'g.closet_owner');
+    let sql = `SELECT g.*, u.display_name AS owner_display_name
+               FROM garments g
+               LEFT JOIN users u ON u.id = g.owner_user_id
+               WHERE ${inSpec.clause}`;
+    const params = [...inSpec.params];
+
+    if (category && category !== 'all') {
+      sql += ' AND g.category = ?';
+      params.push(String(category));
+    }
+    if (q && String(q).trim()) {
+      sql += ' AND (g.name LIKE ? OR g.brand LIKE ? OR g.color_name LIKE ? OR g.notes LIKE ?)';
+      const like = `%${String(q).trim()}%`;
+      params.push(like, like, like, like);
+    }
+    sql += ' ORDER BY g.is_favorite DESC, g.id DESC';
+
+    const rawRows = (await db.prepare(sql).all(...params)).map(parseGarmentRow);
+    const benchmarks = await getCategoryPriceBenchmarks(db);
+    let activePerks = {};
+    if (req.user?.id && Number(req.user.id) > 0 && req.user?.role !== SITE_DEMO_ROLE_CODE) {
+      try {
+        const snap = await getProgressionSnapshot(db, req.user.id);
+        activePerks = snap.activePerks || {};
+      } catch {
+        activePerks = {};
+      }
+    }
+    const rows = rawRows.map((item) => ({
+      ...item,
+      rarity: computeGarmentInventoryGrade(item, rawRows, { benchmarks, activePerks }),
+    }));
+
+    let wishlistGarments;
+    if (
+      String(include_wishlist) === '1' &&
+      req.userClosetAuth?.wishlistCloset &&
+      !authz.isWishlist
+    ) {
+      const wishKey = req.userClosetAuth.wishlistCloset;
+      wishlistGarments = (
+        await db
+          .prepare(
+            `SELECT g.*, u.display_name AS owner_display_name
+             FROM garments g
+             LEFT JOIN users u ON u.id = g.owner_user_id
+             WHERE g.closet_owner = ?
+             ORDER BY g.is_favorite DESC, g.id DESC`
+          )
+          .all(wishKey)
+      ).map(parseGarmentRow);
+    }
+
+    res.json({
+      garments: rows,
+      benchmarks,
+      ...(wishlistGarments !== undefined ? { wishlistGarments } : {}),
+      isWishlist: Boolean(authz.isWishlist),
+      isSampleDemo: Boolean(req.isSampleDemo || authz.primaryCloset === 'sample'),
+    });
+  });
+
+  router.post(
+    '/garments/ensure-material-seeds',
+    (req, res, next) => {
+      if (req.user?.role === SITE_DEMO_ROLE_CODE && !hasPermission(req.user, 'closet:write')) {
+        return res.status(403).json({
+          error: '사이트 데모 권한에서는 옷장 아이템을 변경할 수 없습니다.',
+          code: 'PERMISSION_DENIED',
+          requiredPermission: 'closet:write',
+          role: req.user.role,
+        });
+      }
+      return next();
+    },
+    async (req, res) => {
+    const requestedCloset = req.body?.closet_owner || req.query.closet;
+    const authz = resolveAuthorizedClosets(req, requestedCloset, { mode: 'read' });
+    if (!authz.ok) {
+      return res.status(authz.status).json({ error: authz.error });
+    }
+    const targetCloset = authz.primaryCloset;
+    if (targetCloset !== 'sample') {
+      const writeAuthz = resolveAuthorizedClosets(req, targetCloset, { mode: 'write' });
+      if (!writeAuthz.ok) {
+        return res.status(writeAuthz.status).json({ error: writeAuthz.error });
+      }
+    }
+    const isBuiltInSeedCloset =
+      targetCloset === 'sample' || targetCloset === 'husband' || targetCloset === 'wife';
+    const explicitSeed = Boolean(req.body?.explicitSeed);
+
+    if (!isBuiltInSeedCloset && !explicitSeed) {
+      const rows = (
+        await db
+          .prepare('SELECT * FROM garments WHERE closet_owner = ? ORDER BY is_favorite DESC, id DESC')
+          .all(targetCloset)
+      ).map(parseGarmentRow);
+      return res.json({
+        ok: true,
+        inserted: 0,
+        insertedCount: 0,
+        skippedPersonalCloset: true,
+        garments: rows,
+      });
+    }
+
+    const insertedCount =
+      (await ensureNewSubcategoryMaterialSeeds(targetCloset)) +
+      (await ensureLuxuryStreetSeeds(targetCloset)) +
+      (await ensureUnderwearAndSocksSeeds(targetCloset)) +
+      (isBuiltInSeedCloset ? await ensureCyberDemoLookSeeds(targetCloset) : 0);
+    const rows = (
+      await db
+        .prepare('SELECT * FROM garments WHERE closet_owner = ? ORDER BY is_favorite DESC, id DESC')
+        .all(targetCloset)
+    ).map(parseGarmentRow);
+    res.json({ ok: true, inserted: insertedCount, insertedCount, garments: rows });
+  });
+
+  router.post(
+    '/garments',
+    requireStrictUserAuth,
+    requirePermission('closet:write'),
+    async (req, res) => {
+    const writeRate = checkRateLimit(
+      `garmentwrite:${req.user?.id || req.ip || 'local'}`,
+      MAX_GARMENT_WRITES_PER_WINDOW
+    );
+    if (!writeRate.allowed) {
+      return res.status(429).json({
+        error: `아이템 등록 요청이 너무 많습니다. ${writeRate.retryAfterSec}초 후 다시 시도해 주세요.`,
+        code: 'RATE_LIMITED',
+        retryAfterSec: writeRate.retryAfterSec,
+      });
+    }
+    const {
+      closet_owner = req.user.defaultCloset,
+      name,
+      category = 'top',
+      subcategory,
+      color_name = '블랙',
+      color_hex = '#1D1D1F',
+      seasons = ['봄', '가을'],
+      min_temp = 8,
+      max_temp = 20,
+      water_resistant = false,
+      formality = 'smart',
+      brand = '',
+      size = '',
+      price = 0,
+      wear_count = 0,
+      status = 'active',
+      fabric = 'cotton',
+      fit = '',
+      texture_feel = '',
+      material_composition = '',
+      thickness = 'medium',
+      style_mood = 'minimal',
+      purchase_date = '',
+      purchase_store = '',
+      product_code = '',
+      care_tip = '',
+      fit_note = '',
+      garment_details = {},
+      official_source_url = '',
+      cutout_source = 'local',
+      ownership_scope = 'personal',
+      wishlist_url = '',
+      wishlist_priority = 'medium',
+      slot_key,
+      base_glb,
+      physics_preset,
+      custom_texture,
+      image_data,
+      image_url,
+      back_image_data,
+      back_image_url,
+      original_front_data,
+      original_front_url,
+      official_lookup_token = '',
+      captureProofToken = '',
+      uploadSource = '',
+      notes = '',
+      memo,
+    } = req.body || {};
+
+    const normalizedUploadSource = String(uploadSource || '').trim().toLowerCase();
+    if (normalizedUploadSource === 'gallery') {
+      return res.status(403).json({
+        ok: false,
+        code: 'GALLERY_UPLOAD_FORBIDDEN',
+        error: '갤러리 업로드는 지원하지 않습니다. 라이브 카메라로 실물을 촬영하거나 공식 상품 링크로 등록해 주세요.',
+      });
+    }
+
+    const trimmedProofToken = String(captureProofToken || '').trim();
+    let possessionVerified = 0;
+    let possessionProofId = null;
+    let possessionVerifiedAt = null;
+    if (trimmedProofToken || normalizedUploadSource === 'live_camera') {
+      const proofSourceDataUrl =
+        typeof original_front_data === 'string' && original_front_data.startsWith('data:image/')
+          ? original_front_data
+          : typeof image_data === 'string' && image_data.startsWith('data:image/')
+            ? image_data
+            : '';
+      const decodedProofFrame = decodeImageDataUrl(proofSourceDataUrl);
+      if (!decodedProofFrame) {
+        return res.status(422).json({
+          ok: false,
+          code: 'POSSESSION_PROOF_IMAGE_REQUIRED',
+          error: '실물 인증 등록에는 라이브 카메라로 촬영한 원본 이미지가 필요합니다.',
+        });
+      }
+      const expectedImageSha256 = computeBufferSha256(decodedProofFrame.buffer);
+      const proof = await verifyAndConsumePossessionProof(db, {
+        token: trimmedProofToken,
+        userId: req.user.id,
+        expectedPurpose: 'closet_register',
+        expectedImageSha256,
+      });
+      if (!proof.ok) {
+        return res.status(proof.status || 422).json(proof);
+      }
+      possessionVerified = 1;
+      possessionProofId = proof.challengeId;
+      possessionVerifiedAt = new Date().toISOString();
+    }
+
+    let officialAuthData = null;
+    if (official_lookup_token && String(official_lookup_token).trim()) {
+      const resolvedSnap = resolveOfficialSnapshotForUser(
+        String(official_lookup_token).trim(),
+        req.user?.id
+      );
+      if (!resolvedSnap) {
+        return res.status(400).json({
+          error: '공식 조회 세션이 만료되었어요. 택이나 링크를 다시 조회해 주세요.',
+          code: 'OFFICIAL_TOKEN_EXPIRED',
+        });
+      }
+      try {
+        officialAuthData = buildAuthoritativeOfficialGarmentData(resolvedSnap, size);
+      } catch (err) {
+        return res.status(Number(err?.status) || 400).json({
+          error: err?.message || '사이즈를 선택해 주세요.',
+        });
+      }
+    }
+
+    const explicitSaveTarget = String(req.body?.save_target || '').trim().toLowerCase();
+    // New official acquisitions default to the user's private wishlist closet ('사고 싶은 옷'),
+    // unless the user explicitly selects save_target='closet' to save directly to their owned closet.
+    const requestedClosetTarget =
+      officialAuthData && explicitSaveTarget !== 'closet' && req.userClosetAuth?.wishlistCloset
+        ? req.userClosetAuth.wishlistCloset
+        : closet_owner || req.userClosetAuth?.personalCloset || 'sample';
+
+    const authz = resolveAuthorizedClosets(req, requestedClosetTarget, { mode: 'write' });
+    if (!authz.ok) {
+      return res.status(authz.status).json({ error: authz.error });
+    }
+    const targetCloset = authz.primaryCloset;
+    const targetIsWishlist = isWishlistClosetKey(targetCloset);
+    const resolvedOwnerUserId = Number(req.user.id) > 0 ? Number(req.user.id) : null;
+    const resolvedOwnershipScope = targetIsWishlist
+      ? 'personal'
+      : normalizeOwnershipScope(ownership_scope, 'personal');
+
+    const finalName = officialAuthData ? officialAuthData.name : name;
+    const finalBrand = officialAuthData ? officialAuthData.brand : brand;
+    const finalSize = officialAuthData ? officialAuthData.size : size;
+    const finalCategoryInput = officialAuthData ? officialAuthData.category : category;
+    const finalSubcategoryInput = officialAuthData ? officialAuthData.subcategory : subcategory;
+    const finalColorName = officialAuthData ? officialAuthData.color_name : color_name;
+    const finalColorHex = officialAuthData ? officialAuthData.color_hex : color_hex;
+    const finalSeasons = officialAuthData ? officialAuthData.seasons : seasons;
+    const finalMinTemp = officialAuthData ? officialAuthData.min_temp : min_temp;
+    const finalMaxTemp = officialAuthData ? officialAuthData.max_temp : max_temp;
+    const finalWaterResistant = officialAuthData ? officialAuthData.water_resistant : water_resistant;
+    const finalFormality = officialAuthData ? officialAuthData.formality : formality;
+    const finalFabric = officialAuthData ? officialAuthData.fabric : fabric;
+    const finalFit = officialAuthData ? officialAuthData.fit : fit;
+    const finalTextureFeel = officialAuthData ? officialAuthData.texture_feel : texture_feel;
+    const finalComposition = officialAuthData
+      ? officialAuthData.material_composition
+      : material_composition;
+    const finalThickness = officialAuthData ? officialAuthData.thickness : thickness;
+    const finalStyleMood = officialAuthData ? officialAuthData.style_mood : style_mood;
+    const finalProductCode = officialAuthData ? officialAuthData.product_code : product_code;
+    const finalCareTip = officialAuthData ? officialAuthData.care_tip : care_tip;
+    const finalOfficialSourceUrl = officialAuthData
+      ? officialAuthData.official_source_url
+      : official_source_url;
+    const finalCutoutSource = officialAuthData ? officialAuthData.cutout_source : cutout_source;
+    const finalDetailsInput = officialAuthData ? officialAuthData.garment_details : garment_details;
+    const finalAcquisitionType = officialAuthData ? officialAuthData.acquisition_type : 'existing';
+    const finalOfficialLocked = officialAuthData ? 1 : 0;
+    const finalBarcode = officialAuthData ? officialAuthData.barcode : '';
+    const finalOfficialMeasurementsJson = officialAuthData
+      ? officialAuthData.official_measurements_json
+      : '{}';
+    const finalPrice =
+      officialAuthData && (!price || Number(price) <= 0) ? officialAuthData.price : price;
+    const finalPurchaseStore =
+      officialAuthData && !String(purchase_store || '').trim()
+        ? officialAuthData.purchase_store
+        : purchase_store;
+
+    const resolvedWishlistUrl = sanitizeSafeHttpsUrl(
+      wishlist_url || (officialAuthData ? officialAuthData.official_source_url : '')
+    );
+    const resolvedWishlistPriority = normalizeWishlistPriority(wishlist_priority, 'medium');
+    const resolvedStatus = targetIsWishlist ? 'wishlist' : String(status || 'active').trim();
+
+    if (!finalName || !String(finalName).trim()) {
+      return res.status(400).json({ error: '옷 이름을 입력해 주세요.' });
+    }
+
+    const defaultSubMap = {
+      top: 'knit',
+      bottom: 'slacks',
+      outer: 'coat',
+      shoes: 'sneakers',
+      accessory: 'bag',
+      jewelry: 'necklace',
+    };
+    const resolvedCategory = String(finalCategoryInput || 'top').trim();
+    const resolvedSubcategory = String(
+      finalSubcategoryInput || defaultSubMap[resolvedCategory] || 'knit'
+    ).trim();
+    const resolvedNotes = String(memo !== undefined ? memo : notes || '')
+      .trim()
+      .slice(0, 500);
+
+    const fallbackSeed = getStudioSeedImageForGarment(resolvedCategory, resolvedSubcategory);
+    const frontSourceInput = officialAuthData
+      ? officialAuthData.front_image_data || ''
+      : image_data || image_url;
+    const uploadRes = await saveDataUrlImage(frontSourceInput, targetCloset, fallbackSeed);
+    if (!uploadRes.ok) {
+      return res.status(uploadRes.status).json({ error: uploadRes.error });
+    }
+    const savedUrl = uploadRes.url;
+
+    let savedBackUrl = null;
+    const backSourceInput = officialAuthData
+      ? officialAuthData.back_image_data || ''
+      : back_image_data || back_image_url;
+    if (backSourceInput) {
+      const backUploadRes = await saveDataUrlImage(backSourceInput, targetCloset, '');
+      if (!backUploadRes.ok) {
+        return res.status(backUploadRes.status).json({ error: backUploadRes.error });
+      }
+      savedBackUrl = backUploadRes.url || null;
+    }
+
+    let savedOriginalFrontUrl = null;
+    if (!officialAuthData && (original_front_data || original_front_url)) {
+      const origRes = await saveDataUrlImage(
+        original_front_data || original_front_url,
+        targetCloset,
+        ''
+      );
+      if (origRes.ok && origRes.url) {
+        savedOriginalFrontUrl = origRes.url;
+      }
+    }
+
+    const spec = resolveManifestSlotAndGlb(resolvedCategory, resolvedSubcategory);
+    const isCustomTex =
+      custom_texture !== undefined
+        ? Boolean(custom_texture)
+        : savedUrl.startsWith('/uploads/');
+
+    const bagSpec = inferBagCarrySpec({
+      name: finalName,
+      category: resolvedCategory,
+      subcategory: resolvedSubcategory,
+      notes: resolvedNotes,
+      has_strap: req.body?.has_strap,
+      bag_carry_style: req.body?.bag_carry_style,
+    });
+    const cleanDetails = sanitizeGarmentDetailsInput(finalDetailsInput);
+    // custom_rune_note is server-gated via PATCH /api/authenticity/garments/:garmentId/inscription (Archivist T4)
+    const cleanRuneNote = '';
+
+    const benchmarks = await getCategoryPriceBenchmarks(db);
+    const existingClosetRows = await db
+      .prepare('SELECT id, brand, category, subcategory, price, wear_count, possession_verified, authenticity_status FROM garments WHERE closet_owner = ?')
+      .all(targetCloset);
+    const initialGrade = computeGarmentInventoryGrade(
+      {
+        brand: String(finalBrand || '').trim(),
+        category: resolvedCategory,
+        subcategory: resolvedSubcategory,
+        price: Math.max(0, Number(finalPrice) || 0),
+        wear_count: targetIsWishlist ? 0 : Math.max(0, Number(wear_count) || 0),
+        possession_verified: possessionVerified,
+        authenticity_status: 'none',
+        custom_rune_note: cleanRuneNote,
+      },
+      existingClosetRows,
+      { benchmarks }
+    );
+
+    const result = await db
+      .prepare(`
+        INSERT INTO garments (
+          closet_owner, name, category, subcategory, color_name, color_hex,
+          seasons, min_temp, max_temp, water_resistant, formality,
+          brand, size, price, wear_count, status, image_url, notes,
+          fabric, slot_key, base_glb, physics_preset, custom_texture,
+          has_strap, bag_carry_style,
+          back_image_url, original_front_url, fit, texture_feel, material_composition,
+          thickness, style_mood, purchase_date, purchase_store, product_code,
+          care_tip, fit_note, garment_details_json, official_source_url, cutout_source,
+          owner_user_id, ownership_scope, source_closet_key, wishlist_url, wishlist_priority,
+          acquisition_type, official_locked, barcode, official_measurements_json,
+          possession_verified, possession_proof_id, possession_verified_at, inventory_grade, custom_rune_note
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      `)
+      .run(
+        targetCloset,
+        String(finalName).trim().slice(0, 120),
+        resolvedCategory,
+        resolvedSubcategory,
+        String(finalColorName).trim().slice(0, 32),
+        String(finalColorHex).trim().slice(0, 16),
+        JSON.stringify(Array.isArray(finalSeasons) ? finalSeasons : ['봄', '가을']),
+        Number.isFinite(Number(finalMinTemp)) ? Number(finalMinTemp) : 8,
+        Number.isFinite(Number(finalMaxTemp)) ? Number(finalMaxTemp) : 20,
+        finalWaterResistant ? 1 : 0,
+        String(finalFormality || 'smart').trim().slice(0, 24),
+        String(finalBrand || '').trim().slice(0, 80),
+        String(finalSize || '').trim().slice(0, 32),
+        Math.max(0, Number(finalPrice) || 0),
+        targetIsWishlist ? 0 : Math.max(0, Number(wear_count) || 0),
+        resolvedStatus,
+        savedUrl,
+        resolvedNotes,
+        String(finalFabric || 'cotton').trim().slice(0, 48),
+        slot_key || spec.slotKey,
+        base_glb || spec.baseGlb,
+        physics_preset || spec.physicsPreset,
+        isCustomTex ? 1 : 0,
+        bagSpec.isBag ? (bagSpec.has_strap ? 1 : 0) : null,
+        bagSpec.isBag ? bagSpec.bag_carry_style : null,
+        savedBackUrl,
+        savedOriginalFrontUrl,
+        String(finalFit || '').trim().slice(0, 32),
+        String(finalTextureFeel || '').trim().slice(0, 32),
+        String(finalComposition || '').trim().slice(0, 140),
+        String(finalThickness || 'medium').trim().slice(0, 24),
+        String(finalStyleMood || 'minimal').trim().slice(0, 32),
+        String(purchase_date || '').trim().slice(0, 20),
+        String(finalPurchaseStore || '').trim().slice(0, 80),
+        String(finalProductCode || '').trim().slice(0, 64),
+        String(finalCareTip || '').trim().slice(0, 240),
+        String(fit_note || '').trim().slice(0, 300),
+        JSON.stringify(cleanDetails),
+        sanitizeSafeHttpsUrl(finalOfficialSourceUrl),
+        String(finalCutoutSource || 'local').trim().slice(0, 32),
+        resolvedOwnerUserId,
+        resolvedOwnershipScope,
+        req.user.defaultCloset || targetCloset,
+        resolvedWishlistUrl,
+        resolvedWishlistPriority,
+        finalAcquisitionType,
+        finalOfficialLocked,
+        finalBarcode,
+        finalOfficialMeasurementsJson,
+        possessionVerified,
+        possessionProofId,
+        possessionVerifiedAt,
+        initialGrade.tier,
+        cleanRuneNote
+      );
+
+    const created = await db
+      .prepare(
+        `SELECT g.*, u.display_name AS owner_display_name
+         FROM garments g
+         LEFT JOIN users u ON u.id = g.owner_user_id
+         WHERE g.id = ?`
+      )
+      .get(result.lastInsertRowid);
+
+    const xpAwards = [];
+    if (!targetIsWishlist && Number(req.user?.id) > 0 && req.user?.role !== SITE_DEMO_ROLE_CODE) {
+      try {
+        xpAwards.push(
+          await awardProgressionXp(db, {
+            userId: req.user.id,
+            actionType: 'garment_register',
+            eventKey: `garment_register:${req.user.id}:${result.lastInsertRowid}`,
+            meta: { garmentId: Number(result.lastInsertRowid) },
+          })
+        );
+        if (possessionVerified === 1) {
+          xpAwards.push(
+            await awardProgressionXp(db, {
+              userId: req.user.id,
+              actionType: 'possession_verify',
+              eventKey: `possession_verify:${req.user.id}:${result.lastInsertRowid}`,
+              meta: { garmentId: Number(result.lastInsertRowid), source: 'live_camera_register' },
+            })
+          );
+        }
+      } catch {
+        // Progression XP is non-blocking for garment persistence
+      }
+    }
+
+    const parsedCreated = parseGarmentRow(created);
+    res.status(201).json({
+      garment: { ...parsedCreated, rarity: initialGrade },
+      rarity: initialGrade,
+      xpAwards,
+    });
+  });
+}

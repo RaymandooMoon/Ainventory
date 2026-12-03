@@ -1,0 +1,425 @@
+/**
+ * server/routes/garmentIngestRoutes.js
+ * ---------------------------------------------------------------------------
+ * Garment ingest endpoints (sample import, vision/tag/web lookup, URL/screenshot ingest).
+ *
+ * Extracted verbatim from `server/api.js#createApiRouter` (refactor/api-domain-routers)
+ * with zero API behavior change: identical paths, middleware order, and response
+ * schemas. The register call stays at the exact original position inside
+ * createApiRouter, so global guards mounted earlier there (e.g. `router.use(requireAuth)`)
+ * still run first. Closure/module helpers are injected through `deps`.
+ * CBT autonomous runner policy: EDITABLE domain router (scripts/cbt-approved-dev-runner.mjs).
+ */
+
+import { resolveManifestSlotAndGlb } from '../../src/shared/garmentTaxonomy.js';
+import { isWishlistClosetKey } from '../closetService.js';
+import db from '../db.js';
+import { analyzeShoppingCandidate } from '../engine.js';
+import {
+  analyzeGarmentPhotos,
+  generateStudioCutoutImage,
+  lookupOfficialGarmentOnWeb,
+} from '../garmentVisionService.js';
+import {
+  ingestOnlineProductUrl,
+  ingestOnlineScreenshots,
+  inspectGarmentTagAndLookup,
+} from '../officialAcquisitionService.js';
+
+/**
+ * @param {import('express').Router} router
+ * @param {Record<string, any>} deps
+ */
+export function registerGarmentIngestRoutes(router, deps) {
+  const {
+    requireStrictUserAuth,
+    requirePermission,
+    resolveAuthorizedClosets,
+    SAMPLE_CAPSULE_CATALOG,
+    LEGACY_SAMPLE_KEY_ALIASES,
+    parseGarmentRow,
+    checkRateLimit,
+    MAX_GARMENT_WRITES_PER_WINDOW,
+  } = deps;
+
+  // Selective Sample Import into Authorized Closet (Requirement 8.a)
+  router.post(
+    '/garments/import-samples',
+    requireStrictUserAuth,
+    requirePermission('closet:write'),
+    async (req, res) => {
+    const requestedCloset = req.body?.closet_owner || req.user.defaultCloset;
+    const authz = resolveAuthorizedClosets(req, requestedCloset, { mode: 'write' });
+    if (!authz.ok) {
+      return res.status(authz.status).json({ error: authz.error });
+    }
+    const closetOwner = authz.primaryCloset;
+
+    const requestedKeys = Array.isArray(req.body?.sample_keys) ? req.body.sample_keys : [];
+    const normalizedKeySet = new Set(
+      requestedKeys.map((k) => LEGACY_SAMPLE_KEY_ALIASES[String(k)] || String(k))
+    );
+    const selected =
+      normalizedKeySet.size > 0
+        ? SAMPLE_CAPSULE_CATALOG.filter((s) => normalizedKeySet.has(s.key))
+        : SAMPLE_CAPSULE_CATALOG;
+
+    const imported = await db.transaction(async () => {
+      const insertStmt = db.prepare(`
+        INSERT INTO garments (
+          closet_owner, name, category, subcategory, color_name, color_hex,
+          seasons, min_temp, max_temp, water_resistant, formality,
+          brand, price, wear_count, status, image_url, notes,
+          fabric, slot_key, base_glb, physics_preset, custom_texture
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 'active', ?, '샘플 캡슐에서 가져온 아이템', ?, ?, ?, ?, 0)
+      `);
+
+      const rows = [];
+      for (const item of selected) {
+        const spec = resolveManifestSlotAndGlb(item.category, item.subcategory);
+        const r = await insertStmt.run(
+          closetOwner,
+          item.name,
+          item.category,
+          item.subcategory,
+          item.color_name,
+          item.color_hex,
+          JSON.stringify(item.seasons),
+          item.min_temp,
+          item.max_temp,
+          item.water_resistant ? 1 : 0,
+          item.formality,
+          item.brand,
+          item.price,
+          item.image_url,
+          item.fabric || 'cotton',
+          spec.slotKey,
+          spec.baseGlb,
+          spec.physicsPreset
+        );
+        const row = await db.prepare('SELECT * FROM garments WHERE id = ?').get(r.lastInsertRowid);
+        if (row) rows.push(parseGarmentRow(row));
+      }
+      return rows;
+    });
+
+    res.status(201).json({ ok: true, count: imported.length, garments: imported });
+  });
+
+  // AI Garment Manifest Resolver Endpoint (Requirement 6.b — read-only computation, safe in sample demo too)
+  router.post('/garments/analyze', (req, res) => {
+    const {
+      category = 'top',
+      subcategory = 'knit',
+      color_name = '블랙',
+      color_hex = '#1D1D1F',
+      fabric = 'cotton',
+    } = req.body || {};
+    const spec = resolveManifestSlotAndGlb(category, subcategory);
+    res.json({
+      ok: true,
+      category,
+      subcategory,
+      color_name,
+      color_hex,
+      fabric,
+      slot_key: spec.slotKey,
+      base_glb: spec.baseGlb,
+      physics_preset: spec.physicsPreset,
+    });
+  });
+
+  // Multimodal Front + Back + Neck/Care Tag Vision Analysis (Server-side Gemini 4 Hydrogen)
+  router.post(
+    '/garments/vision-analyze',
+    requireStrictUserAuth,
+    requirePermission('vision:analyze', '사이트 데모 권한에서는 AI 의류 사진 분석을 사용할 수 없습니다.'),
+    async (req, res) => {
+    const rate = checkRateLimit(
+      `garmentvision:${req.user?.id || req.ip || 'local'}`,
+      MAX_GARMENT_WRITES_PER_WINDOW
+    );
+    if (!rate.allowed) {
+      return res.status(429).json({
+        error: `AI 의류 분석 요청이 너무 많습니다. ${rate.retryAfterSec}초 후 다시 시도해 주세요.`,
+        code: 'RATE_LIMITED',
+      });
+    }
+    try {
+      const { front_image, back_image = null, tag_images = [], lang = 'ko' } = req.body || {};
+      const analysis = await analyzeGarmentPhotos({
+        frontImage: front_image,
+        backImage: back_image,
+        tagImages: tag_images,
+        lang: lang === 'en' ? 'en' : 'ko',
+      });
+      res.json({ ok: true, analysis });
+    } catch (err) {
+      const status = Number(err?.status) || 500;
+      const safeClientMsg =
+        status >= 400 &&
+        status < 500 &&
+        typeof err?.message === 'string' &&
+        !/[A-Z0-9_]{4,}_(?:KEY|TOKEN|SECRET)/.test(err.message)
+          ? err.message
+          : 'AI 의류 분석 중 일시적인 오류가 발생했습니다. 잠시 후 다시 시도해 주세요.';
+      res.status(status).json({
+        error: safeClientMsg,
+      });
+    }
+  });
+
+  // Official Retail Product Web Search via Gemini Google Search Grounding + SSRF-Safe Image Fetch
+  router.post(
+    '/garments/web-lookup',
+    requireStrictUserAuth,
+    requirePermission('vision:analyze', '사이트 데모 권한에서는 외부 의류 웹 조회를 사용할 수 없습니다.'),
+    async (req, res) => {
+    const rate = checkRateLimit(
+      `garmentweblookup:${req.user?.id || req.ip || 'local'}`,
+      MAX_GARMENT_WRITES_PER_WINDOW
+    );
+    if (!rate.allowed) {
+      return res.status(429).json({
+        error: `공식 상품 검색 요청이 너무 많습니다. ${rate.retryAfterSec}초 후 다시 시도해 주세요.`,
+        code: 'RATE_LIMITED',
+      });
+    }
+    try {
+      const {
+        brand = '',
+        product_code = '',
+        query = '',
+        name = '',
+        category = '',
+        color_name = '',
+        material = '',
+        lang = 'ko',
+      } = req.body || {};
+      const match = await lookupOfficialGarmentOnWeb({
+        brand,
+        productCode: product_code,
+        query,
+        name,
+        category,
+        colorName: color_name,
+        material,
+        lang: lang === 'en' ? 'en' : 'ko',
+      });
+      res.json({ ok: true, match });
+    } catch (err) {
+      const status = Number(err?.status) || 500;
+      res.status(status).json({
+        error: err?.message || '공식 상품 검색 중 오류가 발생했습니다.',
+      });
+    }
+  });
+
+  // AI Studio Cutout Refinement (Server-side gemini-3.1-flash-lite-image)
+  router.post(
+    '/garments/studio-cutout',
+    requireStrictUserAuth,
+    requirePermission('vision:analyze', '사이트 데모 권한에서는 AI 스튜디오 배경 제거를 사용할 수 없습니다.'),
+    async (req, res) => {
+    const rate = checkRateLimit(
+      `garmentcutout:${req.user?.id || req.ip || 'local'}`,
+      MAX_GARMENT_WRITES_PER_WINDOW
+    );
+    if (!rate.allowed) {
+      return res.status(429).json({
+        error: `AI 스튜디오 보정 요청이 너무 많습니다. ${rate.retryAfterSec}초 후 다시 시도해 주세요.`,
+        code: 'RATE_LIMITED',
+      });
+    }
+    try {
+      const {
+        image_data,
+        category = 'garment',
+        side = 'front',
+        color_name = '',
+        material = '',
+      } = req.body || {};
+      const result = await generateStudioCutoutImage({
+        imageData: image_data,
+        category,
+        side: side === 'back' ? 'back' : 'front',
+        colorName: color_name,
+        material,
+      });
+      res.json({ ok: true, ...result });
+    } catch (err) {
+      const status = Number(err?.status) || 500;
+      const safeClientMsg =
+        status >= 400 &&
+        status < 500 &&
+        typeof err?.message === 'string' &&
+        !/[A-Z0-9_]{4,}_(?:KEY|TOKEN|SECRET)/.test(err.message)
+          ? err.message
+          : 'AI 스튜디오 배경 제거 보정 중 일시적인 오류가 발생했습니다.';
+      res.status(status).json({
+        error: safeClientMsg,
+      });
+    }
+  });
+
+  async function evaluateSnapshotDuplicatesForUser(req, snapshot) {
+    if (!snapshot) return null;
+    try {
+      const realClosetKey =
+        req.userClosetAuth?.personalCloset ||
+        req.user?.defaultCloset ||
+        null;
+      if (!realClosetKey || isWishlistClosetKey(realClosetKey)) return null;
+      const ownedRows = await db
+        .prepare('SELECT * FROM garments WHERE closet_owner = ?')
+        .all(realClosetKey);
+      const ownedItems = ownedRows.map(parseGarmentRow);
+      const analysis = analyzeShoppingCandidate(
+        {
+          name: snapshot.official_name || '',
+          category: snapshot.category || 'top',
+          subcategory: snapshot.subcategory || 'shirt',
+          color_name: snapshot.color_name || '',
+          color_hex: snapshot.color_hex || '#3B3D42',
+          price: Number(snapshot.retail_price_krw || 0),
+        },
+        ownedItems,
+        []
+      );
+      return {
+        verdict: analysis.verdict,
+        similar_count: Number(analysis.similar_count || 0),
+        max_similarity: Number(analysis.max_similarity || 0),
+        similar_items: (analysis.similar_items || []).slice(0, 3).map((item) => ({
+          id: item.id,
+          name: item.name,
+          brand: item.brand || '',
+          color_name: item.color_name || '',
+          color_hex: item.color_hex || '',
+          similarity: item.similarity,
+        })),
+      };
+    } catch {
+      return null;
+    }
+  }
+
+  // Offline New Acquisition: Hang Tag / Barcode OCR + Official Web Catalog Lookup
+  router.post(
+    '/garments/tag-inspect',
+    requireStrictUserAuth,
+    requirePermission('vision:analyze', '사이트 데모 권한에서는 택·바코드 공식 조회를 사용할 수 없습니다.'),
+    async (req, res) => {
+      const rate = checkRateLimit(
+        `garmenttaginspect:${req.user?.id || req.ip || 'local'}`,
+        MAX_GARMENT_WRITES_PER_WINDOW
+      );
+      if (!rate.allowed) {
+        return res.status(429).json({
+          error: `공식 상품 조회 요청이 너무 많습니다. ${rate.retryAfterSec}초 후 다시 시도해 주세요.`,
+          code: 'RATE_LIMITED',
+        });
+      }
+      try {
+        const {
+          tag_images = [],
+          detected_barcode = '',
+          manual_query = '',
+          lang = 'ko',
+        } = req.body || {};
+        const result = await inspectGarmentTagAndLookup({
+          userId: req.user?.id,
+          tagImages: tag_images,
+          detectedBarcode: detected_barcode,
+          manualQuery: manual_query,
+          lang: lang === 'en' ? 'en' : 'ko',
+        });
+        const duplicateCheck = result?.found
+          ? await evaluateSnapshotDuplicatesForUser(req, result.snapshot)
+          : null;
+        res.json({ ok: true, ...result, duplicate_check: duplicateCheck });
+      } catch (err) {
+        const status = Number(err?.status) || 500;
+        res.status(status).json({
+          error: err?.message || '택·바코드 공식 정보 조회 중 오류가 발생했습니다.',
+        });
+      }
+    }
+  );
+
+  // Online New Acquisition (Path A): Direct Product Link Parsing with Login/Bot Detection
+  router.post(
+    '/garments/url-ingest',
+    requireStrictUserAuth,
+    requirePermission('vision:analyze', '사이트 데모 권한에서는 쇼핑몰 링크 조회를 사용할 수 없습니다.'),
+    async (req, res) => {
+      const rate = checkRateLimit(
+        `garmenturlingest:${req.user?.id || req.ip || 'local'}`,
+        MAX_GARMENT_WRITES_PER_WINDOW
+      );
+      if (!rate.allowed) {
+        return res.status(429).json({
+          error: `쇼핑몰 링크 조회 요청이 너무 많습니다. ${rate.retryAfterSec}초 후 다시 시도해 주세요.`,
+          code: 'RATE_LIMITED',
+        });
+      }
+      try {
+        const { url = '', lang = 'ko' } = req.body || {};
+        const result = await ingestOnlineProductUrl({
+          userId: req.user?.id,
+          url,
+          lang: lang === 'en' ? 'en' : 'ko',
+        });
+        const duplicateCheck =
+          result?.status === 'ready' && result?.snapshot
+            ? await evaluateSnapshotDuplicatesForUser(req, result.snapshot)
+            : null;
+        res.json({ ok: true, ...result, duplicate_check: duplicateCheck });
+      } catch (err) {
+        const status = Number(err?.status) || 500;
+        res.status(status).json({
+          error: err?.message || '쇼핑몰 링크 분석 중 오류가 발생했습니다.',
+        });
+      }
+    }
+  );
+
+  // Online New Acquisition (Path B): Storefront Screenshot Multi-OCR + Studio Packshot Crop
+  router.post(
+    '/garments/screenshot-ingest',
+    requireStrictUserAuth,
+    requirePermission('vision:analyze', '사이트 데모 권한에서는 쇼핑몰 캡처 분석을 사용할 수 없습니다.'),
+    async (req, res) => {
+      const rate = checkRateLimit(
+        `garmentshot:${req.user?.id || req.ip || 'local'}`,
+        MAX_GARMENT_WRITES_PER_WINDOW
+      );
+      if (!rate.allowed) {
+        return res.status(429).json({
+          error: `캡처 분석 요청이 너무 많습니다. ${rate.retryAfterSec}초 후 다시 시도해 주세요.`,
+          code: 'RATE_LIMITED',
+        });
+      }
+      try {
+        const { screenshots = [], source_url = '', lang = 'ko' } = req.body || {};
+        const result = await ingestOnlineScreenshots({
+          userId: req.user?.id,
+          screenshots,
+          sourceUrl: source_url,
+          lang: lang === 'en' ? 'en' : 'ko',
+        });
+        const duplicateCheck =
+          result?.found && result?.snapshot
+            ? await evaluateSnapshotDuplicatesForUser(req, result.snapshot)
+            : null;
+        res.json({ ok: true, ...result, duplicate_check: duplicateCheck });
+      } catch (err) {
+        const status = Number(err?.status) || 500;
+        res.status(status).json({
+          error: err?.message || '쇼핑몰 캡처 분석 중 오류가 발생했습니다.',
+        });
+      }
+    }
+  );
+
+}
