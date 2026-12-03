@@ -600,7 +600,11 @@ function isSolidSkinPlateauPixel(
   x: number,
   y: number,
   bgMask: Uint8Array,
-  edgeRing: Uint8Array
+  edgeRing: Uint8Array,
+  cBgR: number,
+  cBgG: number,
+  cBgB: number,
+  minBgDist: number
 ): boolean {
   const p = y * w + x;
   const i = p * 4;
@@ -608,11 +612,17 @@ function isSolidSkinPlateauPixel(
   const g = d[i + 1];
   const b = d[i + 2];
   if (!isHumanSkinToneRgb(r, g, b)) return false;
+  if (Math.hypot(r - cBgR, g - cBgG, b - cBgB) < minBgDist) return false;
 
+  const minBgDistSq = minBgDist * minBgDist;
   const inBounds = (xx: number, yy: number) => xx >= 0 && yy >= 0 && xx < w && yy < h;
   const sameSolidColor = (q: number) => {
     if (bgMask[q] || d[q * 4 + 3] <= 200) return false;
     const qi = q * 4;
+    const dBgR = d[qi] - cBgR;
+    const dBgG = d[qi + 1] - cBgG;
+    const dBgB = d[qi + 2] - cBgB;
+    if (dBgR * dBgR + dBgG * dBgG + dBgB * dBgB < minBgDistSq) return false;
     const dr = d[qi] - r;
     const dg = d[qi + 1] - g;
     const db = d[qi + 2] - b;
@@ -2200,7 +2210,8 @@ export function cutoutStudioBackdropToRgba(
       const fgSample = sampleInteriorForeground(x, y);
       let usedLinearMatting = false;
 
-      if (isSolidSkinPlateauPixel(d, w, h, x, y, bgMask, edgeRing)) {
+      const minSkinBgDist = Math.max(16, innerTol * 0.75);
+      if (isSolidSkinPlateauPixel(d, w, h, x, y, bgMask, edgeRing, cBgR, cBgG, cBgB, minSkinBgDist)) {
         // Thin skin (forearm/finger/neck) bordering a garment: keep it fully opaque and color-true.
         alphaFactor = 1;
         usedLinearMatting = true;
@@ -2239,7 +2250,11 @@ export function cutoutStudioBackdropToRgba(
               alphaFactor = 1;
               usedLinearMatting = true;
             } else if (rawProj >= 0 && rawProj < 0.95 && perpSq <= 784) {
-              alphaFactor = ring === 1 ? clamp01(rawProj) : Math.max(0.55, clamp01(rawProj));
+              if (ring === 1 && (!ringChroma.isChromaticKey && dist <= Math.min(innerTol, 8) || rawProj < 0.04)) {
+                alphaFactor = 0;
+              } else {
+                alphaFactor = ring === 1 ? clamp01(rawProj) : Math.max(0.55, clamp01(rawProj));
+              }
               usedLinearMatting = true;
             }
           }

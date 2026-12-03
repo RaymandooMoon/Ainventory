@@ -130,4 +130,40 @@ describe('Issue #30 — skin touching garments survives alpha matting', () => {
     const blendAlpha = scene.data[(50 * W + 48) * 4 + 3];
     assert.ok(blendAlpha < 220, `blend pixel should stay soft, got alpha ${blendAlpha}`);
   });
+
+  it('never mistakes #D8CFC4 warm plaster under-umbrella Sobel ring pixels for a skin plateau', () => {
+    const cw = 140;
+    const ch = 144;
+    const data = new Uint8ClampedArray(cw * ch * 4);
+    const paintRect = (x0: number, x1: number, y0: number, y1: number, r: number, g: number, b: number) => {
+      for (let y = Math.round(y0); y <= Math.round(y1); y += 1) {
+        for (let x = Math.round(x0); x <= Math.round(x1); x += 1) {
+          const i = (y * cw + x) * 4;
+          data[i] = r;
+          data[i + 1] = g;
+          data[i + 2] = b;
+          data[i + 3] = 255;
+        }
+      }
+    };
+    paintRect(0, cw - 1, 0, ch - 1, 216, 207, 196);
+    const cx = cw / 2;
+    paintRect(cx - 46, cx + 46, 10, 26, 32, 36, 44);
+    paintRect(cx - 46, cx - 40, 26, 44, 32, 36, 44);
+    paintRect(cx + 40, cx + 46, 26, 44, 32, 36, 44);
+    paintRect(cx + 15, cx + 39, 27, 43, 192, 184, 174);
+    paintRect(cx - 9, cx + 9, 27, 43, 223, 186, 155);
+    paintRect(cx - 46, cx + 46, 44, 49, 176, 128, 72);
+    paintRect(cx - 19, cx + 19, 44, 92, 176, 128, 72);
+
+    cutoutStudioBackdropToRgba(data, cw, ch, { studioKeyHex: '#94A3B8' });
+    for (let y = 27; y <= 42; y += 1) {
+      for (let x = 36; x <= 50; x += 1) {
+        assert.equal(data[(y * cw + x) * 4 + 3], 0, `left under-canopy pixel (${x},${y}) must be 0 alpha`);
+      }
+      for (let x = 90; x <= 104; x += 1) {
+        assert.equal(data[(y * cw + x) * 4 + 3], 0, `right under-canopy pixel (${x},${y}) must be 0 alpha`);
+      }
+    }
+  });
 });
