@@ -61,11 +61,11 @@ function createFixtureNode(
 ): FixtureIgnitionNode {
   const colorHex = em.kelvinHex ?? defaultHex;
   const x1 = (em.xPct / 100 - 0.5) * BIOME_BACKDROP_W;
-  const y1 = BIOME_BACKDROP_Y + (0.5 - em.yPct / 100) * BIOME_BACKDROP_H;
+  const y1 = (0.5 - em.yPct / 100) * BIOME_BACKDROP_H;
   const isLinear = em.x2Pct !== undefined && em.y2Pct !== undefined;
   const x2 = isLinear ? ((em.x2Pct ?? em.xPct) / 100 - 0.5) * BIOME_BACKDROP_W : x1;
   const y2 = isLinear
-    ? BIOME_BACKDROP_Y + (0.5 - (em.y2Pct ?? em.yPct) / 100) * BIOME_BACKDROP_H
+    ? (0.5 - (em.y2Pct ?? em.yPct) / 100) * BIOME_BACKDROP_H
     : y1;
 
   const coreGeo = isLinear
@@ -79,13 +79,13 @@ function createFixtureNode(
     depthWrite: false,
   });
   const coreMesh = new THREE.Mesh(coreGeo, coreMat);
-  coreMesh.position.set((x1 + x2) * 0.5, (y1 + y2) * 0.5, BIOME_BACKDROP_Z + 0.14);
+  coreMesh.position.set((x1 + x2) * 0.5, (y1 + y2) * 0.5, 0.14);
   coreMesh.rotation.z = isLinear ? Math.atan2(y2 - y1, x2 - x1) : 0;
   parent.add(coreMesh);
 
   const haloRadius = Math.max(0.62, (em.radiusPct / 100) * BIOME_BACKDROP_W * 0.22);
   const haloMesh = createGlowPlane(glowTex, colorHex, haloRadius, haloRadius, 0);
-  haloMesh.position.set((x1 + x2) * 0.5, (y1 + y2) * 0.5, BIOME_BACKDROP_Z + 0.16);
+  haloMesh.position.set((x1 + x2) * 0.5, (y1 + y2) * 0.5, 0.16);
   parent.add(haloMesh);
 
   return {

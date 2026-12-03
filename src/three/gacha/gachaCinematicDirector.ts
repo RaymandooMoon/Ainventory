@@ -338,6 +338,10 @@ export class GachaCinematicDirector {
     this.renderer.setSize(safeW, safeH, false);
     this.composer?.setSize(safeW, safeH);
     this.bloomPass?.resolution.set(safeW, safeH);
+    if (this.biomeHandle && this.biomeHandle.group.visible) {
+      const p3 = clamp01((this.elapsed - ACT2_END_SEC) / (ACT3_END_SEC - ACT2_END_SEC));
+      this.biomeHandle.update(p3, this.elapsed, this.camera.aspect);
+    }
   }
 
   public getCurrentAct(): GachaCinematicAct {
@@ -535,6 +539,7 @@ export class GachaCinematicDirector {
     rig.shockwave2Mat.uniforms.uOpacity.value = 0;
     rig.bokehMat.uniforms.uOpacity.value = 0.25 + p * 0.45;
     rig.bokehMat.uniforms.uBurst.value = p * 0.25;
+    rig.bokehPoints.position.z = 0;
     rig.flashMat.uniforms.uOpacity.value = 0;
 
     if (this.bloomPass) this.bloomPass.strength = 0.65 + p * 0.5;
@@ -612,6 +617,7 @@ export class GachaCinematicDirector {
 
     rig.bokehMat.uniforms.uOpacity.value = 0.92;
     rig.bokehMat.uniforms.uBurst.value = 0.25 + easeOutCubic(p) * 0.95 + fakeSpike * 0.35;
+    rig.bokehPoints.position.z = 0;
 
     // Climax whiteout flash & fake-out shatter flash
     _tmpColor.setHex(pal.secondaryHex).lerp(new THREE.Color(0xffffff), 0.65);
@@ -633,7 +639,7 @@ export class GachaCinematicDirector {
     this.camera.updateProjectionMatrix();
   }
 
-  private evalAct3And4Biome(t: number, pal: GachaTierPalette): void {
+  private evalAct3And4Biome(t: number, _pal: GachaTierPalette): void {
     const rig = this.packRig;
     const p3 = clamp01((t - ACT2_END_SEC) / (ACT3_END_SEC - ACT2_END_SEC));
     const eased3 = easeInOutCubic(p3);
@@ -643,28 +649,28 @@ export class GachaCinematicDirector {
     rig.shockwave2Mat.uniforms.uOpacity.value = 0;
     rig.flashMat.uniforms.uOpacity.value = Math.max(0, (1 - p3 * 4.2) * 0.35);
 
-    // Subtle atmospheric glow + dreamy slow bokeh orbs behind the architectural stage
-    rig.burstMat.uniforms.uIntensity.value =
-      (1 - eased3) * 0.68 + (pal.tier === 'S+' || pal.tier === 'S' ? 0.2 : 0.08);
+    // Fade burst cleanly out as the destination stage photo becomes the full-bleed hero
+    rig.burstMat.uniforms.uIntensity.value = Math.max(0, (1 - eased3 * 1.15) * 0.68);
     rig.burstMat.uniforms.uExpand.value = 0.92;
-    rig.bokehMat.uniforms.uOpacity.value = 0.78 - eased3 * 0.24;
+    rig.bokehPoints.position.z = -3.8 * eased3;
+    rig.bokehMat.uniforms.uOpacity.value = 0.72 - eased3 * 0.38;
     rig.bokehMat.uniforms.uBurst.value = 1.15;
 
     if (this.bloomPass) {
-      this.bloomPass.strength = 0.82 - eased3 * 0.36;
+      this.bloomPass.strength = 0.82 - eased3 * 0.44;
     }
 
     if (this.biomeHandle) {
       this.biomeHandle.group.visible = true;
-      this.biomeHandle.update(p3, t);
+      this.biomeHandle.update(p3, t, this.camera.aspect);
     }
 
     const camZ = 4.35 - eased3 * 5.25;
-    const camY = 0.18 + eased3 * 0.22 + (p3 >= 1 ? Math.sin(t * 0.65) * 0.025 : 0);
-    const camX = p3 >= 1 ? Math.sin(t * 0.45) * 0.05 : 0;
+    const camY = 0.18 + eased3 * 0.17 + (p3 >= 1 ? Math.sin(t * 0.65) * 0.022 : 0);
+    const camX = p3 >= 1 ? Math.sin(t * 0.45) * 0.04 : 0;
     this.camera.fov = 42 - eased3 * 6;
     this.camera.position.set(camX, camY, camZ);
-    _tmpCamLook.set(0, 0.12 + eased3 * 0.12, camZ - 4.2);
+    _tmpCamLook.set(0, 0.12 + eased3 * 0.23, camZ - 4.2);
     this.camera.lookAt(_tmpCamLook);
     this.camera.updateProjectionMatrix();
   }

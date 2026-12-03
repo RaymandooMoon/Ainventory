@@ -33,20 +33,12 @@ export interface GachaBiomeStageOptions {
 export interface GachaBiomeHandle {
   readonly biomeId: GachaBiomeId;
   readonly group: THREE.Group;
-  update(act3Progress: number, timeSec: number): void;
+  update(act3Progress: number, timeSec: number, viewportAspect?: number): void;
   setBackdropTexture(tex: THREE.Texture): void;
   dispose(): void;
 }
 
 type BiomeTickFn = (act3Progress: number, timeSec: number) => void;
-
-interface RainSeed {
-  readonly x: number;
-  readonly y: number;
-  readonly z: number;
-  readonly speed: number;
-  readonly len: number;
-}
 
 interface MoteSeed {
   readonly x: number;
@@ -57,8 +49,16 @@ interface MoteSeed {
   readonly scale: number;
 }
 
+interface TrackedCorridorMaterial {
+  readonly material: THREE.Material;
+  readonly initialOpacity: number;
+}
+
 // Pre-allocated scratch transform outside animation loops (zero per-frame GC)
 const _biomeDummy = new THREE.Object3D();
+
+// Act 4 settled frustum height at z = BIOME_BACKDROP_Z (-11.6) from camZ = -0.90, fov = 36deg
+const ACT4_FRUSTUM_HEIGHT = 2 * Math.abs(BIOME_BACKDROP_Z - -0.9) * Math.tan((36 * Math.PI) / 360);
 
 /** Explicit 1:1 mapping of all 18 `STAGE_BACKGROUNDS` IDs into 6 architectural biomes. */
 export const BACKGROUND_TO_BIOME_MAP: Readonly<Record<string, GachaBiomeId>> = Object.freeze({
@@ -93,8 +93,8 @@ function createArchMaterial(
   metalness = 0.14
 ): THREE.Material {
   return isSoftwareGl
-    ? new THREE.MeshLambertMaterial({ color })
-    : new THREE.MeshStandardMaterial({ color, roughness, metalness });
+    ? new THREE.MeshLambertMaterial({ color, transparent: true, opacity: 1 })
+    : new THREE.MeshStandardMaterial({ color, roughness, metalness, transparent: true, opacity: 1 });
 }
 
 function createCorridorFloor(
@@ -111,47 +111,12 @@ function createCorridorFloor(
   parent.add(floor);
 }
 
-function buildCyberRainLayer(parent: THREE.Group, isSoftwareGl: boolean): BiomeTickFn {
-  const rainCount = isSoftwareGl ? 36 : 72;
-  const rainSeeds: RainSeed[] = [];
-  for (let i = 0; i < rainCount; i += 1) {
-    rainSeeds.push({
-      x: (((i * 37) % 100) / 100 - 0.5) * 6.4,
-      y: (i / rainCount) * 7.2,
-      z: -2.6 - ((i * 53) % 100) * 0.085,
-      speed: 4.8 + (i % 5) * 0.9,
-      len: 0.42 + (i % 4) * 0.14,
-    });
-  }
-  const rainMat = new THREE.MeshBasicMaterial({
-    color: 0x9cf7ff, transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false,
-  });
-  const rainMesh = new THREE.InstancedMesh(new THREE.BoxGeometry(0.014, 1, 0.014), rainMat, rainCount);
-  rainMesh.frustumCulled = false;
-  parent.add(rainMesh);
-
-  return (act3Progress: number, timeSec: number) => {
-    rainMat.opacity = smoothstep01(0.08, 0.72, act3Progress) * 0.44;
-    for (let i = 0; i < rainSeeds.length; i += 1) {
-      const s = rainSeeds[i];
-      const wrappedY = BIOME_FLOOR_Y + (((s.y - timeSec * s.speed) % 7.2) + 7.2) % 7.2;
-      _biomeDummy.position.set(s.x, wrappedY, s.z);
-      _biomeDummy.rotation.set(0, 0, -0.05);
-      _biomeDummy.scale.set(1, s.len, 1);
-      _biomeDummy.updateMatrix();
-      rainMesh.setMatrixAt(i, _biomeDummy.matrix);
-    }
-    rainMesh.instanceMatrix.needsUpdate = true;
-  };
-}
-
 function buildCyberpunkBiome(parent: THREE.Group, options: GachaBiomeStageOptions): BiomeTickFn {
   createCorridorFloor(parent, 0x0b0e18, options.isSoftwareGl, 0.14, 0.78);
   const towerMat = createArchMaterial(0x111521, options.isSoftwareGl, 0.34, 0.68);
   const neonColors = [0x00f5ff, 0xff2a85, 0xc8ff00, 0xa855f7];
-  const bladeMats: THREE.MeshBasicMaterial[] = [];
+  const glowMats: THREE.MeshBasicMaterial[] = [];
   const towerGeo = new THREE.BoxGeometry(0.92, 6.2, 1.05);
-  const bladeGeo = new THREE.BoxGeometry(0.08, 2.3, 0.16);
 
   for (let i = 0; i < 4; i += 1) {
     const zPos = -3.4 - i * 2.15;
@@ -159,37 +124,24 @@ function buildCyberpunkBiome(parent: THREE.Group, options: GachaBiomeStageOption
       const tower = new THREE.Mesh(towerGeo, towerMat);
       tower.position.set(side * (3.15 + (i % 2) * 0.25), BIOME_FLOOR_Y + 3.1, zPos);
       parent.add(tower);
-      const bladeMat = new THREE.MeshBasicMaterial({
-        color: neonColors[(i + (side > 0 ? 1 : 0)) % neonColors.length],
-        transparent: true,
-        opacity: 0,
-      });
-      bladeMats.push(bladeMat);
-      const blade = new THREE.Mesh(bladeGeo, bladeMat);
-      blade.position.set(side * 2.52, BIOME_FLOOR_Y + 2.4 + (i % 2) * 0.65, zPos + 0.2);
-      parent.add(blade);
+      const wash = createGlowPlane(
+        options.glowTex,
+        neonColors[(i + (side > 0 ? 1 : 0)) % neonColors.length],
+        1.5,
+        3.2,
+        0
+      );
+      wash.position.set(side * 2.55, BIOME_FLOOR_Y + 2.5 + (i % 2) * 0.55, zPos + 0.2);
+      glowMats.push(wash.material);
+      parent.add(wash);
     }
   }
 
-  for (const side of [-1, 1]) {
-    const stripMat = new THREE.MeshBasicMaterial({
-      color: side < 0 ? 0x00f5ff : 0xff2a85,
-      transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false,
-    });
-    bladeMats.push(stripMat);
-    const strip = new THREE.Mesh(new THREE.PlaneGeometry(0.24, 10.8), stripMat);
-    strip.rotation.x = -Math.PI * 0.5;
-    strip.position.set(side * 1.95, BIOME_FLOOR_Y + 0.02, -6.8);
-    parent.add(strip);
-  }
-
-  const tickRain = buildCyberRainLayer(parent, options.isSoftwareGl);
   return (act3Progress: number, timeSec: number) => {
-    const reveal = smoothstep01(0.08, 0.72, act3Progress);
-    for (let i = 0; i < bladeMats.length; i += 1) {
-      bladeMats[i].opacity = reveal * 0.86 * (0.88 + 0.12 * Math.sin(timeSec * (5.2 + i * 0.7) + i));
+    const reveal = smoothstep01(0.08, 0.62, act3Progress);
+    for (let i = 0; i < glowMats.length; i += 1) {
+      glowMats[i].opacity = reveal * 0.42 * (0.88 + 0.12 * Math.sin(timeSec * (4.2 + i * 0.6) + i));
     }
-    tickRain(act3Progress, timeSec);
   };
 }
 
@@ -197,7 +149,7 @@ function buildSeoulSkylineAndShafts(
   parent: THREE.Group,
   glowTex: THREE.Texture
 ): THREE.MeshBasicMaterial[] {
-  const skylineMat = new THREE.MeshBasicMaterial({ color: 0x0c0e13 });
+  const skylineMat = new THREE.MeshBasicMaterial({ color: 0x0c0e13, transparent: true, opacity: 1 });
   const widths = [1.4, 1.1, 1.7, 1.2, 1.5];
   const heights = [3.6, 5.2, 4.1, 5.6, 3.8];
   for (let i = 0; i < widths.length; i += 1) {
@@ -548,6 +500,33 @@ function attachBiomeArchitecture(
   return tickers;
 }
 
+function collectCorridorMaterials(root: THREE.Object3D): TrackedCorridorMaterial[] {
+  const seen = new Set<THREE.Material>();
+  const tracked: TrackedCorridorMaterial[] = [];
+  root.traverse((obj) => {
+    const raw = (obj as THREE.Mesh).material;
+    if (!raw) return;
+    const mats = Array.isArray(raw) ? raw : [raw];
+    for (const mat of mats) {
+      if (!mat || seen.has(mat)) continue;
+      seen.add(mat);
+      tracked.push({ material: mat, initialOpacity: mat.opacity });
+    }
+  });
+  return tracked;
+}
+
+function computeBackdropCoverScale(viewportAspect: number): number {
+  const clampedAspect = Math.max(0.4, Math.min(2.6, viewportAspect || 0.75));
+  const visW = ACT4_FRUSTUM_HEIGHT * clampedAspect;
+  const raw = Math.max(
+    1.04,
+    (visW * 1.08) / BIOME_BACKDROP_W,
+    (ACT4_FRUSTUM_HEIGHT * 1.08) / BIOME_BACKDROP_H
+  );
+  return Math.min(2.6, raw);
+}
+
 export function buildGachaBiomeStage(
   bg: StageBackgroundItem,
   options: GachaBiomeStageOptions
@@ -556,8 +535,18 @@ export function buildGachaBiomeStage(
   const group = new THREE.Group();
   group.name = `gacha-biome-${biomeId}`;
 
+  const corridorGroup = new THREE.Group();
+  corridorGroup.name = 'gacha-biome-corridor';
+  group.add(corridorGroup);
+
   const tierPal = resolveGachaTierPalette(bg.tier);
-  const tickers = attachBiomeArchitecture(group, biomeId, bg, options);
+  const tickers = attachBiomeArchitecture(corridorGroup, biomeId, bg, options);
+  const corridorMats = collectCorridorMaterials(corridorGroup);
+
+  const stagePlaneGroup = new THREE.Group();
+  stagePlaneGroup.name = 'gacha-biome-stage-plane';
+  stagePlaneGroup.position.set(0, BIOME_BACKDROP_Y, BIOME_BACKDROP_Z);
+  group.add(stagePlaneGroup);
 
   const backdropMat = new THREE.MeshBasicMaterial({
     color: options.backdropTex ? 0xffffff : tierPal.secondaryHex,
@@ -569,10 +558,9 @@ export function buildGachaBiomeStage(
     new THREE.PlaneGeometry(BIOME_BACKDROP_W, BIOME_BACKDROP_H),
     backdropMat
   );
-  backdropMesh.position.set(0, BIOME_BACKDROP_Y, BIOME_BACKDROP_Z);
-  group.add(backdropMesh);
+  stagePlaneGroup.add(backdropMesh);
 
-  const fixtureNodes = buildSequentialFixtureEmitters(group, bg, options.glowTex);
+  const fixtureNodes = buildSequentialFixtureEmitters(stagePlaneGroup, bg, options.glowTex);
   let disposed = false;
   let ownedBackdropTex: THREE.Texture | null = null;
 
@@ -596,13 +584,28 @@ export function buildGachaBiomeStage(
     });
   }
 
-  const update = (act3Progress: number, timeSec: number) => {
+  const update = (act3Progress: number, timeSec: number, viewportAspect = 0.75) => {
     const p = clamp01(act3Progress);
-    for (let i = 0; i < tickers.length; i += 1) tickers[i](p, timeSec);
+    const corridorFade = 1 - smoothstep01(0.5, 0.92, p);
+    if (corridorFade <= 0.005) {
+      corridorGroup.visible = false;
+    } else {
+      corridorGroup.visible = true;
+      for (let i = 0; i < tickers.length; i += 1) tickers[i](p, timeSec);
+      for (let i = 0; i < corridorMats.length; i += 1) {
+        const entry = corridorMats[i];
+        entry.material.opacity =
+          entry.initialOpacity > 0
+            ? entry.initialOpacity * corridorFade
+            : entry.material.opacity * corridorFade;
+      }
+    }
+
     const backdropAlpha = smoothstep01(0.06, 0.56, p);
-    backdropMat.opacity = backdropAlpha * 0.94;
-    backdropMesh.position.z = BIOME_BACKDROP_Z - (1 - backdropAlpha) * 1.4;
-    backdropMesh.scale.setScalar(0.94 + backdropAlpha * 0.06);
+    const coverScale = computeBackdropCoverScale(viewportAspect);
+    backdropMat.opacity = backdropAlpha * 0.96;
+    stagePlaneGroup.position.z = BIOME_BACKDROP_Z - (1 - backdropAlpha) * 1.4;
+    stagePlaneGroup.scale.setScalar(coverScale * (0.94 + backdropAlpha * 0.06));
     updateSequentialFixtureEmitters(fixtureNodes, p, timeSec);
   };
 
