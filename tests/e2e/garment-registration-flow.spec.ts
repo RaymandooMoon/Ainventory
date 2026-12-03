@@ -216,21 +216,24 @@ test.describe('Guided 2-Photo Garment Registration, Hybrid Cutout, Web Match & M
     const startBtn = page.locator('.hig-capture-step button.hig-primary-cta-btn');
     await expect(startBtn).toBeDisabled();
 
-    // Upload Front (camera-like filename should never leak into name input)
-    await page.locator(`#${CARBON_DOM_CONTRACT.wardrobeGalleryInputId}`).setInputFiles({
+    // Verify Zero Gallery Upload Policy: legacy gallery file input is removed
+    await expect(page.locator(`#${CARBON_DOM_CONTRACT.wardrobeGalleryInputId}`)).toHaveCount(0);
+
+    // Capture Front via Live Camera input (camera-like filename should never leak into name input)
+    await page.locator(`#${CARBON_DOM_CONTRACT.wardrobeCameraInputId}`).setInputFiles({
       name: 'IMG_20261121_179526.png',
       mimeType: 'image/png',
       buffer: floorShotFront,
     });
     await expect(startBtn).toBeDisabled();
 
-    // Upload Back + Optional Neck/Care Tag photo
-    await page.locator('.hig-add-garment-form input[type="file"]').nth(2).setInputFiles({
+    // Capture Back + Optional Neck/Care Tag via camera inputs (nth(1)=back, nth(2)=tag)
+    await page.locator('.hig-add-garment-form input[type="file"]').nth(1).setInputFiles({
       name: 'IMG_20261121_179527.png',
       mimeType: 'image/png',
       buffer: floorShotBack,
     });
-    await page.locator('.hig-add-garment-form input[type="file"]').nth(4).setInputFiles({
+    await page.locator('.hig-add-garment-form input[type="file"]').nth(2).setInputFiles({
       name: 'IMG_20261121_179528_tag.png',
       mimeType: 'image/png',
       buffer: tagPhoto,
@@ -243,8 +246,9 @@ test.describe('Guided 2-Photo Garment Registration, Hybrid Cutout, Web Match & M
 
     // Verify Vision AI payload contained front + back + 1 tag image
     await expect.poll(() => captured.vision !== null).toBe(true);
-    expect(Array.isArray(captured.vision?.tag_images)).toBe(true);
-    expect((captured.vision?.tag_images as unknown[]).length).toBe(1);
+    const visionTagImages = captured.vision?.tag_images;
+    expect(Array.isArray(visionTagImages)).toBe(true);
+    expect((visionTagImages as unknown[]).length).toBe(1);
 
     // Verify Vision AI pre-filled Step 1 fields & flagged AI Studio refinement recommendation
     await expect(page.locator('#add-garment-name-input')).toHaveValue('올리브 코듀로이 와이드 밴딩 팬츠');

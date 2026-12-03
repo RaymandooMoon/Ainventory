@@ -213,13 +213,14 @@ test.describe('Apple HIG Inventory-First IA & 2.5D Pipeline E2E', () => {
     await expect(page.locator('[data-acq-entry-chooser="true"]')).toBeVisible();
     await page.locator('[data-acq-entry="existing"]').click();
 
-    const frontFileInput = page.locator(`#${CARBON_DOM_CONTRACT.wardrobeGalleryInputId}`);
+    await expect(page.locator(`#${CARBON_DOM_CONTRACT.wardrobeGalleryInputId}`)).toHaveCount(0);
+    const frontFileInput = page.locator(`#${CARBON_DOM_CONTRACT.wardrobeCameraInputId}`);
     await frontFileInput.setInputFiles({
       name: 'navy-trench-front.png',
       mimeType: 'image/png',
       buffer: createTestGarmentPngBuffer(),
     });
-    const backFileInput = page.locator('.hig-add-garment-form input[type="file"]').nth(2);
+    const backFileInput = page.locator('.hig-add-garment-form input[type="file"]').nth(1);
     await backFileInput.setInputFiles({
       name: 'navy-trench-back.png',
       mimeType: 'image/png',

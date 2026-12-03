@@ -46,6 +46,7 @@ export default defineConfig({
       PORT: String(PORT),
       ALLOW_MOCK_APPLE_AUTH: 'true',
       ALLOW_DEV_OTP_PREVIEW: 'true',
+      ALLOW_SANDBOX_AUTH_SIMULATION: 'true',
       AINVENTORY_DB_PATH: process.env.AINVENTORY_DB_PATH || '/tmp/ainventory-e2e.sqlite',
     },
     url: `${BASE_URL}/api/health`,

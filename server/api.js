@@ -5866,7 +5866,6 @@ export function createApiRouter(options = {}) {
       official_lookup_token = '',
       captureProofToken = '',
       uploadSource = '',
-      custom_rune_note = '',
       notes = '',
       memo,
     } = req.body || {};

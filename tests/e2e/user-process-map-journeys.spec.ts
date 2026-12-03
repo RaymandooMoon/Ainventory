@@ -361,7 +361,9 @@ test.describe('Executable User Process Map — 7 Core P0/P1 Journeys E2E', () =>
     ),
     async ({ page }) => {
       const authHeaders = { Authorization: `Bearer ${session.token}` };
-      const benchRes = await page.request.get('/api/inventory/benchmarks');
+      const benchRes = await page.request.get('/api/inventory/benchmarks', {
+        headers: authHeaders,
+      });
       expect(benchRes.ok()).toBeTruthy();
       const benchBody = (await benchRes.json()) as {
         ok: boolean;
