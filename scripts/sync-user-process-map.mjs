@@ -405,13 +405,17 @@ function collectServerApiRoutes(rootDir) {
   };
   const routeRe =
     /(router|app)\.(get|post|put|patch|delete)\(\s*['"]([^'"]+)['"]/gi;
-  for (const ent of fs.readdirSync(serverDir, { withFileTypes: true })) {
-    if (!ent.isFile() || !ent.name.endsWith('.js') || ent.name.includes('.test.')) continue;
-    const content = fs.readFileSync(path.join(serverDir, ent.name), 'utf8');
-    const mountPrefix = mountPrefixByFile.get(ent.name) || '';
-    let m;
-    while ((m = routeRe.exec(content)) !== null) {
-      routes.add(normalizeRoute(m[1], m[2], m[3], mountPrefix));
+  const scanDirs = [serverDir, path.join(serverDir, 'routes')];
+  for (const dir of scanDirs) {
+    if (!fs.existsSync(dir)) continue;
+    for (const ent of fs.readdirSync(dir, { withFileTypes: true })) {
+      if (!ent.isFile() || !ent.name.endsWith('.js') || ent.name.includes('.test.')) continue;
+      const content = fs.readFileSync(path.join(dir, ent.name), 'utf8');
+      const mountPrefix = dir === serverDir ? mountPrefixByFile.get(ent.name) || '' : '';
+      let m;
+      while ((m = routeRe.exec(content)) !== null) {
+        routes.add(normalizeRoute(m[1], m[2], m[3], mountPrefix));
+      }
     }
   }
   return routes;

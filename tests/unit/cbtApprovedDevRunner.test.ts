@@ -237,6 +237,16 @@ describe('Antigravity autonomous dev runner safety guardrails and self-healing l
     assert.equal(isSafeEditableRepoFile('server/./rbac.js', REPO_ROOT), false);
     assert.equal(isSafeEditableRepoFile('server//cbtApprovalService.js', REPO_ROOT), false);
     assert.equal(isSafeEditableRepoFile('server/api.js', REPO_ROOT), false);
+    assert.equal(isSafeEditableRepoFile('server/routes/mapsRoutes.js', REPO_ROOT), false);
+    assert.equal(isSafeEditableRepoFile('server/routes/newsletterRoutes.js', REPO_ROOT), false);
+    assert.equal(isSafeEditableRepoFile('server/routes/newsletterSupport.js', REPO_ROOT), false);
+    assert.equal(isSafeEditableRepoFile('server/routes/garmentIngestRoutes.js', REPO_ROOT), true);
+    assert.equal(isSafeEditableRepoFile('server/routes/garmentCrudRoutes.js', REPO_ROOT), true);
+    assert.equal(isSafeEditableRepoFile('server/routes/garmentItemRoutes.js', REPO_ROOT), true);
+    assert.equal(isSafeEditableRepoFile('server/routes/shoppingRoutes.js', REPO_ROOT), true);
+    assert.equal(isSafeEditableRepoFile('server/routes/outfitRoutes.js', REPO_ROOT), true);
+    assert.equal(isSafeEditableRepoFile('server/routes/calendarRoutes.js', REPO_ROOT), true);
+    assert.equal(isSafeEditableRepoFile('server/routes/packingListRoutes.js', REPO_ROOT), true);
     assert.equal(isSafeEditableRepoFile('server/start.js', REPO_ROOT), false);
     assert.equal(isSafeEditableRepoFile('server/cbtApprovalService.js', REPO_ROOT), false);
     assert.equal(isSafeEditableRepoFile('../outside.js', REPO_ROOT), false);
