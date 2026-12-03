@@ -1478,11 +1478,18 @@ test.describe('Apple HIG Inventory-First IA & 2.5D Pipeline E2E', () => {
     await expect(studioCanvas).toHaveAttribute('data-stage-bg-id', 'c_atelier_plaster');
 
     // 4) Calendar tab -> Attendance check-in awards +10 i, increments streak, and stamps today
-    // Note: if the random Free Daily Draw above rolled already-unlocked `c_atelier_plaster`, duplicate refund awarded +5 i
+    // Note: prior tests or Atelier Mastery level-ups on the shared member account may already hold remote `i` credits,
+    // so wait for `/api/economy/state` hydration and verify exact relative deltas (+10 i attendance, -10 i or -5 i draw).
+    const econSyncPromise = page
+      .waitForResponse((res) => res.url().includes('/api/economy/state'), { timeout: 10000 })
+      .catch(() => null);
     await page.locator('[data-nav-tab="calendar"]').click();
     await expect(page.locator('[data-calendar-attendance-card="true"]')).toBeVisible();
+    await econSyncPromise;
     const calBalanceEl = page.locator('[data-calendar-i-balance="true"]');
-    await expect(calBalanceEl).toHaveText(/^(0|5) i$/);
+    await expect(calBalanceEl).toHaveText(/^\d+ i$/);
+    // Allow React state commit after remote economy sync settles
+    await page.waitForTimeout(250);
     const preAttendanceBalance = Number.parseInt((await calBalanceEl.innerText()).trim(), 10) || 0;
     const expectedPostAttendance = preAttendanceBalance + 10;
     const attendanceBtn = page.locator('[data-calendar-attendance-btn="true"]');
@@ -1494,7 +1501,7 @@ test.describe('Apple HIG Inventory-First IA & 2.5D Pipeline E2E', () => {
     await expect(attendanceBtn).toBeDisabled();
     await expect(page.locator('[data-calendar-attended="true"]').first()).toBeVisible();
 
-    // 5) Return to Outfits -> paid 10 i backdrop gacha draw works, spins roulette, supports Skip, & spends 10 i
+    // 5) Return to Outfits -> paid 10 i backdrop gacha draw works, spins roulette, supports Skip, & spends 10 i (+5 i if duplicate)
     await page.locator('[data-nav-tab="outfits"]').click();
     await page.locator('[data-open-store-btn="true"]').click();
     await expect(storeModal).toBeVisible();
@@ -1510,7 +1517,11 @@ test.describe('Apple HIG Inventory-First IA & 2.5D Pipeline E2E', () => {
       await skipSpinBtn.click();
     }
     await expect(storeModal.locator('[data-store-draw-result="true"]')).toBeVisible();
-    await expect(storeModal.locator('[data-store-balance="true"]')).toHaveText(/^(0|5|10) i$/);
+    const postDrawNoDup = Math.max(0, expectedPostAttendance - 10);
+    const postDrawWithDup = Math.max(0, expectedPostAttendance - 5);
+    await expect(storeModal.locator('[data-store-balance="true"]')).toHaveText(
+      new RegExp(`^(${postDrawNoDup}|${postDrawWithDup}) i$`)
+    );
   });
 });
 

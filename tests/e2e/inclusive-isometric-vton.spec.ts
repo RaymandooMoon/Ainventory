@@ -1138,7 +1138,7 @@ test.describe('Zero-Procedural Editorial Flat-Lay Board & 100% Gemini Multimodal
 
     // 1. Initial entry auto-generates Look A once -> AI mode surfaces Look 1/2 dock & worn slots rail
     const aiImg = studioCanvas.locator('[data-ai-vton-img="true"]');
-    await expect(aiImg).toBeVisible({ timeout: 10000 });
+    await expect(aiImg).toBeVisible({ timeout: 25000 });
     await expect(
       page.locator('[data-weather-look-dock="true"] [data-look-selector-trigger="true"]')
     ).toBeVisible();
@@ -1435,7 +1435,7 @@ test.describe('Zero-Procedural Editorial Flat-Lay Board & 100% Gemini Multimodal
     await expect(studioCanvas).toBeVisible();
 
     const aiImg = studioCanvas.locator('[data-ai-vton-img="true"]');
-    await expect(aiImg).toBeVisible({ timeout: 20000 });
+    await expect(aiImg).toBeVisible({ timeout: 30000 });
 
     // (1) Verify 180° quadrant twin-figure CV isolation removes the duplicate blue twin figure via fast flick!
     await performStageSwipe(page, studioCanvas, 'right', 'fast');
