@@ -114,7 +114,9 @@ import {
 } from './services/antiGravityMotion.ts';
 import { canAccessAdminMegascansLab } from './three/megascans/megascansCatalog.ts';
 import './styles/inventoryRarity.css';
+import './styles/alwaysOnAi.css';
 import { fetchProgressionSnapshot } from './services/possessionCaptureService.ts';
+import { exchangeOpenRouterPkce, fetchMcpOAuthConsentRequest } from './services/alwaysOnAiService.ts';
 import LevelUpToast from './components/progression/LevelUpToast.tsx';
 
 const LoginView = lazy(() => import('./components/LoginView.jsx'));
@@ -140,6 +142,8 @@ const NearbyCareMapModal = lazy(() => import('./components/NearbyCareMapModal.js
 const AtelierMasterySheet = lazy(
   () => import('./components/progression/AtelierMasterySheet.tsx')
 );
+const AlwaysOnClosetAiSheet = lazy(() => import('./components/ai/AlwaysOnClosetAiSheet.tsx'));
+const McpOAuthConsentModal = lazy(() => import('./components/ai/McpOAuthConsentModal.tsx'));
 
 const DEFAULT_LOCAL_USER = {
   id: 0,
@@ -396,6 +400,76 @@ export default function App() {
   const handleOpenAccountSheet = useCallback(() => {
     setAccountSheetOpen(true);
   }, []);
+
+  const [closetAiSheetOpen, setClosetAiSheetOpen] = useState(false);
+  const [mcpOAuthRequest, setMcpOAuthRequest] = useState(null);
+
+  // Phase 2 Track A & D: Handle OpenRouter PKCE callback & Remote MCP OAuth 2.1 consent redirect
+  useEffect(() => {
+    if (
+      typeof window === 'undefined' ||
+      !user ||
+      Number(user.id) <= 0 ||
+      user.isSampleDemo ||
+      isSiteDemoUser(user)
+    ) {
+      return;
+    }
+    const url = new URL(window.location.href);
+    const openRouterCode = url.searchParams.get('code');
+    const openRouterState = url.searchParams.get('openrouter_state');
+    if (openRouterCode && openRouterState) {
+      url.searchParams.delete('code');
+      url.searchParams.delete('openrouter_state');
+      window.history.replaceState({}, '', `${url.pathname}${url.search}${url.hash}`);
+      void (async () => {
+        try {
+          await exchangeOpenRouterPkce(openRouterCode, openRouterState);
+          showToast(
+            tx(langRef.current, 'OpenRouter 계정이 연결되었습니다.', 'OpenRouter account connected.')
+          );
+          setClosetAiSheetOpen(true);
+        } catch (err) {
+          showToast(
+            err?.message ||
+              tx(
+                langRef.current,
+                'OpenRouter 연결을 완료하지 못했습니다.',
+                'Failed to finish OpenRouter connection.'
+              )
+          );
+        }
+      })();
+      return;
+    }
+
+    const mcpConsentReqId = url.searchParams.get('mcp_oauth_req') || '';
+    if (mcpConsentReqId) {
+      void (async () => {
+        try {
+          const res = await fetchMcpOAuthConsentRequest(mcpConsentReqId);
+          if (res?.ok && res.consent) {
+            setMcpOAuthRequest({
+              consentRequestId: res.consent.requestId,
+              clientId: res.consent.clientId,
+              clientName: res.consent.clientName,
+              redirectUri: res.consent.redirectUri,
+              scope: res.consent.scope,
+              state: res.consent.state || '',
+            });
+          }
+        } catch {
+          showToast(
+            tx(
+              langRef.current,
+              '외부 AI 앱 연결 승인 요청이 만료되었거나 유효하지 않습니다.',
+              'The AI connector authorization request has expired or is invalid.'
+            )
+          );
+        }
+      })();
+    }
+  }, [user, showToast]);
 
   const syncAccountToAvatar = useCallback((accountUser) => {
     if (!accountUser || accountUser.isSampleDemo) return;
@@ -2307,6 +2381,11 @@ export default function App() {
               skinProfile={skinProfile}
               progression={progression}
               onOpenMasterySheet={() => setMasterySheetOpen(true)}
+              onOpenClosetAi={
+                user && Number(user.id) > 0 && !user.isSampleDemo && !isSiteDemoUser(user)
+                  ? () => setClosetAiSheetOpen(true)
+                  : undefined
+              }
               onOpenProfile={handleOpenProfileModal}
               onOpenAccount={handleOpenAccountSheet}
               onSelectGarment={handleOpenGarmentDetail}
@@ -2485,6 +2564,7 @@ export default function App() {
             onOpenCareArchive={(tab = 'care') =>
               setCareArchiveModal({ open: true, tab })
             }
+            onOpenClosetAi={() => setClosetAiSheetOpen(true)}
             onLogout={handleLogout}
             onAccountDeleted={handleAccountDeleted}
           />
@@ -2588,6 +2668,47 @@ export default function App() {
             lang={lang}
             onProgressionChange={(nextProg) => setProgression(nextProg)}
             onClose={() => setMasterySheetOpen(false)}
+          />
+        </Suspense>
+      )}
+
+      {closetAiSheetOpen && (
+        <Suspense fallback={null}>
+          <AlwaysOnClosetAiSheet
+            open={closetAiSheetOpen}
+            onClose={() => setClosetAiSheetOpen(false)}
+            garments={garments}
+            closetKey={activeCloset}
+            lang={lang}
+            onSelectGarment={handleOpenGarmentDetail}
+            onOpenConnectorSettings={handleOpenAccountSheet}
+          />
+        </Suspense>
+      )}
+
+      {mcpOAuthRequest && (
+        <Suspense fallback={null}>
+          <McpOAuthConsentModal
+            request={mcpOAuthRequest}
+            lang={lang}
+            onDismiss={() => {
+              setMcpOAuthRequest(null);
+              if (typeof window !== 'undefined') {
+                const cleanUrl = new URL(window.location.href);
+                [
+                  'mcp_oauth_req',
+                  'mcp_oauth',
+                  'client_id',
+                  'client_name',
+                  'redirect_uri',
+                  'code_challenge',
+                  'code_challenge_method',
+                  'scope',
+                  'state',
+                ].forEach((k) => cleanUrl.searchParams.delete(k));
+                window.history.replaceState({}, '', `${cleanUrl.pathname}${cleanUrl.search}${cleanUrl.hash}`);
+              }
+            }}
           />
         </Suspense>
       )}

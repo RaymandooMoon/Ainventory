@@ -1,8 +1,8 @@
 {
-  "total": 35,
-  "e2eCovered": 28,
-  "apiOrUnitCovered": 35,
-  "e2ePct": 80,
+  "total": 37,
+  "e2eCovered": 30,
+  "apiOrUnitCovered": 37,
+  "e2ePct": 81,
   "p0Total": 14,
   "p0E2eCovered": 14,
   "uncoveredE2eIds": [
@@ -27,9 +27,9 @@
       "domain": "closet",
       "code": "B",
       "labelKo": "내 옷장 · 의류 수집",
-      "total": 8,
-      "e2eCovered": 5,
-      "apiOrUnitCovered": 8
+      "total": 9,
+      "e2eCovered": 6,
+      "apiOrUnitCovered": 9
     },
     {
       "domain": "studio",
@@ -67,9 +67,9 @@
       "domain": "account",
       "code": "G",
       "labelKo": "구독 · 계정 · 알림 · PIPA 삭제",
-      "total": 4,
-      "e2eCovered": 4,
-      "apiOrUnitCovered": 4
+      "total": 5,
+      "e2eCovered": 5,
+      "apiOrUnitCovered": 5
     },
     {
       "domain": "ops",

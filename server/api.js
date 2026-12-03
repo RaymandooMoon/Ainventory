@@ -195,6 +195,9 @@ import {
 import { registerBillingAndAccountRoutes } from './billingAndAccountRouter.js';
 import { registerOpsBriefingRoutes } from './opsBriefingRouter.js';
 import { registerPhase1Routes } from './phase1Router.js';
+import { registerPhase2Routes } from './phase2Router.js';
+import { ensureAiCredentialTables } from './aiCredentialService.js';
+import { ensureMcpOAuthTables } from './mcpRemoteServer.js';
 import {
   computeBufferSha256,
   decodeImageDataUrl,
@@ -225,6 +228,8 @@ await ensurePushTables(db);
 await ensureScaleGuardTables(db);
 await ensurePossessionProofTable(db);
 await ensureProgressionTables(db);
+await ensureAiCredentialTables(db);
+await ensureMcpOAuthTables(db);
 
 // Curated 4-Season + Multi-Part Accessories & Jewelry Capsule Catalog
 export const SAMPLE_CAPSULE_CATALOG = [
@@ -330,7 +335,7 @@ function checkRateLimit(bucketKey, maxCount) {
   return { allowed: true, remaining: maxCount - entry.count, retryAfterSec: 0 };
 }
 
-async function checkDistributedRateLimit(bucketKey, maxCount, windowMs = WINDOW_MS) {
+export async function checkDistributedRateLimit(bucketKey, maxCount, windowMs = WINDOW_MS) {
   const useDistributed =
     DB_DIALECT === 'postgres' || process.env.USE_DISTRIBUTED_RATE_LIMIT === '1';
   if (useDistributed) {
@@ -4375,6 +4380,14 @@ export function createApiRouter(options = {}) {
     requirePermission,
     checkRateLimit,
     parseGarmentRow,
+  });
+
+  // Premium Main Update Phase 2: Always-On Closet AI (OpenRouter PKCE + Managed Credits + Remote MCP Consent)
+  registerPhase2Routes(router, {
+    db,
+    requireStrictUserAuth,
+    checkRateLimit: checkDistributedRateLimit,
+    resolvePublicOrigin,
   });
 
   // CBT Free Premium Upgrade (idempotent, strict user auth — excludes site_demo)

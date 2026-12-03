@@ -43,6 +43,7 @@ function collectSourceTextCache(rootDir) {
         if (ent.name === 'node_modules' || ent.name === 'dist') continue;
         walk(full);
       } else if (/\.(jsx|tsx|js|ts)$/.test(ent.name)) {
+        if (ent.name === 'userProcessMap.ts') continue;
         chunks.push(fs.readFileSync(full, 'utf8'));
       }
     }
@@ -389,24 +390,28 @@ function collectServerApiRoutes(rootDir) {
     }
   }
 
-  const normalizeRoute = (method, rawPath, mountPrefix = '') => {
-    const sub = String(rawPath || '')
-      .trim()
-      .replace(/^\/api(?=\/|$)/, '')
-      .replace(/\/+$/, '');
+  const normalizeRoute = (target, method, rawPath, mountPrefix = '') => {
+    const trimmed = String(rawPath || '').trim().replace(/\/+$/, '') || '/';
+    const upperMethod = String(method || '').toUpperCase();
+    // Root-mounted Express `app.*` routes outside `/api` (e.g. `/.well-known/*`, `/oauth/*`, `/mcp`)
+    if (String(target || '').toLowerCase() === 'app' && !mountPrefix && !/^\/api(\/|$)/.test(trimmed)) {
+      const withParamWildcard = trimmed.replace(/:[A-Za-z0-9_]+/g, ':param');
+      return `${upperMethod} ${withParamWildcard}`;
+    }
+    const sub = trimmed.replace(/^\/api(?=\/|$)/, '').replace(/\/+$/, '');
     const joined = `${mountPrefix}${sub.startsWith('/') || !sub ? sub : `/${sub}`}` || '/';
     const withParamWildcard = joined.replace(/:[A-Za-z0-9_]+/g, ':param');
-    return `${String(method || '').toUpperCase()} /api${withParamWildcard === '/' ? '' : withParamWildcard}`;
+    return `${upperMethod} /api${withParamWildcard === '/' ? '' : withParamWildcard}`;
   };
   const routeRe =
-    /(?:router|app)\.(get|post|put|patch|delete)\(\s*['"]([^'"]+)['"]/gi;
+    /(router|app)\.(get|post|put|patch|delete)\(\s*['"]([^'"]+)['"]/gi;
   for (const ent of fs.readdirSync(serverDir, { withFileTypes: true })) {
     if (!ent.isFile() || !ent.name.endsWith('.js') || ent.name.includes('.test.')) continue;
     const content = fs.readFileSync(path.join(serverDir, ent.name), 'utf8');
     const mountPrefix = mountPrefixByFile.get(ent.name) || '';
     let m;
     while ((m = routeRe.exec(content)) !== null) {
-      routes.add(normalizeRoute(m[1], m[2], mountPrefix));
+      routes.add(normalizeRoute(m[1], m[2], m[3], mountPrefix));
     }
   }
   return routes;

@@ -32,8 +32,11 @@ const TABLES_WITHOUT_AUTO_ID = new Set([
   'user_progression',
   'user_skill_allocations',
   'mcp_oauth_clients',
+  'mcp_oauth_consent_requests',
   'mcp_oauth_codes',
   'mcp_oauth_tokens',
+  'user_ai_credentials',
+  'openrouter_pkce_states',
 ]);
 
 /**
@@ -135,7 +138,8 @@ function normalizeRunParams(args) {
  * the exact same async contract as PostgreSQL.
  */
 function wrapSyncSqliteDriver(rawDb, driverName, closeSync) {
-  let txDepth = 0;
+  let txQueue = Promise.resolve();
+  const sqliteTxStorage = new AsyncLocalStorage();
 
   const adapter = {
     dialect: 'sqlite',
@@ -170,19 +174,41 @@ function wrapSyncSqliteDriver(rawDb, driverName, closeSync) {
       if (typeof fn !== 'function') {
         throw new TypeError('db.transaction requires a callback function');
       }
-      if (txDepth === 0) {
-        rawDb.exec('BEGIN IMMEDIATE;');
-        txDepth += 1;
+      const activeDepth = sqliteTxStorage.getStore() || 0;
+      if (activeDepth > 0) {
+        const spName = `sp_${activeDepth}`;
+        rawDb.exec(`SAVEPOINT ${spName};`);
         try {
-          const result = await fn(adapter);
-          txDepth -= 1;
+          const result = await sqliteTxStorage.run(activeDepth + 1, () => fn(adapter));
+          rawDb.exec(`RELEASE SAVEPOINT ${spName};`);
+          return result;
+        } catch (err) {
+          try {
+            rawDb.exec(`ROLLBACK TO SAVEPOINT ${spName};`);
+            rawDb.exec(`RELEASE SAVEPOINT ${spName};`);
+          } catch {
+            // ignore savepoint cleanup error
+          }
+          throw err;
+        }
+      }
+
+      let releaseMutex;
+      const acquired = txQueue;
+      txQueue = new Promise((resolve) => {
+        releaseMutex = resolve;
+      });
+      await acquired;
+      try {
+        rawDb.exec('BEGIN IMMEDIATE;');
+        try {
+          const result = await sqliteTxStorage.run(1, () => fn(adapter));
           rawDb.exec('COMMIT;');
           if (typeof rawDb._flushAfterCommit === 'function') {
             rawDb._flushAfterCommit();
           }
           return result;
         } catch (err) {
-          txDepth = Math.max(0, txDepth - 1);
           try {
             rawDb.exec('ROLLBACK;');
           } catch {
@@ -190,25 +216,8 @@ function wrapSyncSqliteDriver(rawDb, driverName, closeSync) {
           }
           throw err;
         }
-      }
-
-      const spName = `sp_${txDepth}`;
-      rawDb.exec(`SAVEPOINT ${spName};`);
-      txDepth += 1;
-      try {
-        const result = await fn(adapter);
-        txDepth -= 1;
-        rawDb.exec(`RELEASE SAVEPOINT ${spName};`);
-        return result;
-      } catch (err) {
-        txDepth -= 1;
-        try {
-          rawDb.exec(`ROLLBACK TO SAVEPOINT ${spName};`);
-          rawDb.exec(`RELEASE SAVEPOINT ${spName};`);
-        } catch {
-          // ignore savepoint cleanup error
-        }
-        throw err;
+      } finally {
+        releaseMutex();
       }
     },
     async close() {

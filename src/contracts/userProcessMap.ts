@@ -273,7 +273,7 @@ export const USER_PROCESS_MAP: readonly UserProcessJourney[] = Object.freeze([
     },
   },
 
-  // ==================== B. 내 옷장 · 의류 수집 (8) ====================
+  // ==================== B. 내 옷장 · 의류 수집 (9) ====================
   {
     id: 'UPM-CLOSET-01',
     domain: 'closet',
@@ -427,23 +427,28 @@ export const USER_PROCESS_MAP: readonly UserProcessJourney[] = Object.freeze([
     id: 'UPM-CLOSET-06',
     domain: 'closet',
     priority: 'P1',
-    titleKo: '공동 옷장 스위처 · 위시리스트 → 실옷장 구매 승격',
-    titleEn: 'Shared Closet Switch & Wishlist Promotion',
+    titleKo: '개인 · 공동 옷장 전환 및 가족·파트너 초대 관리',
+    titleEn: 'Owned & Shared Closet Switcher and Invitations',
     actor: 'member',
     entry: {
       route: '/closet',
-      triggerLabelKo: '위시리스트 탭 전환 또는 공동 옷장 공유 버튼 탭',
-      selector: '[data-wardrobe-mode-tab="wishlist"]',
+      triggerLabelKo: '내 옷장 헤더 옷장 전환 드롭다운 또는 공동 옷장 공유 버튼 탭',
+      selector: '[data-open-shared-closet-btn="true"]',
     },
     steps: [
-      '실옷장 / 위시리스트 모드 전환 및 공동 옷장 초대 관리(SharedClosetModal)',
-      '위시리스트 아이템 [스튜디오 입어보기] 또는 [구매 완료 -> 내 옷장 이동]',
+      '헤더 옷장 전환 드롭다운([data-closet-switcher-btn="true"])으로 개인 보유 옷장과 공동 옷장 간 전환 및 소유자별 필터([data-owner-filter-chip]) 적용',
+      '공동 옷장 공유 버튼([data-open-shared-closet-btn="true"])으로 SharedClosetModal 오픈 -> 초대 링크 생성([data-invite-mode="invite"]) 또는 옷장 합치기([data-invite-mode="merge"]) 실행',
     ],
     exit: {
-      outcomeKo: '위시리스트 아이템이 실옷장으로 이동하거나 공동 옷장 동기화 완료',
+      outcomeKo: '개인 보유 옷장 및 공동 옷장 전환·초대 링크 발급·멤버 동기화 완료',
       apiEndpoints: ['GET /api/closets', 'POST /api/closets/invitations'],
     },
-    sourceFiles: ['src/components/WardrobeView.jsx', 'src/components/SharedClosetModal.tsx', 'server/closetRoutes.js'],
+    sourceFiles: [
+      'src/components/WardrobeView.jsx',
+      'src/components/ClosetSwitcherDropdown.tsx',
+      'src/components/SharedClosetModal.tsx',
+      'server/closetRoutes.js',
+    ],
     coverage: {
       e2e: [],
       api: ['tests/api/sharedClosetAndWishlist.test.ts'],
@@ -535,6 +540,51 @@ export const USER_PROCESS_MAP: readonly UserProcessJourney[] = Object.freeze([
       e2e: ['tests/e2e/user-process-map-journeys.spec.ts'],
       api: ['tests/api/phase1PossessionAndProgression.test.ts'],
       unit: ['tests/unit/inventoryRarityAndProgression.test.ts'],
+    },
+  },
+  {
+    id: 'UPM-AI-01',
+    domain: 'closet',
+    priority: 'P1',
+    titleKo: 'Always-On 옷장 AI 채팅 & OpenRouter 1클릭 PKCE 연결',
+    titleEn: 'Always-On Closet AI Chat & OpenRouter 1-Click PKCE',
+    actor: 'member',
+    entry: {
+      route: '/closet',
+      triggerLabelKo: '내 옷장 상단 [옷장 AI] 버튼 탭 (또는 계정 설정 AI 커넥터 패널 진입)',
+      selector: '[data-closet-ai-trigger="true"]',
+    },
+    steps: [
+      'AlwaysOnClosetAiSheet([data-closet-ai-sheet="true"]) 오픈 -> GET /api/ai/status로 OpenRouter 연결 상태·잔여 기본 AI 크레딧 조회',
+      '빠른 추천 칩 또는 질문 입력([data-closet-ai-input="true"]) -> POST /api/ai/closet-chat 실행 (보유 의류·등급·착용 횟수 기반 코디 답변 및 인용 카드 노출)',
+      '계정 설정 AiConnectorSettingsPanel([data-ai-connector-panel="true"])에서 OpenRouter 1클릭 PKCE 시작(POST /api/ai/openrouter/start) -> 코드 교환·AES-256-GCM 암호화 저장(POST /api/ai/openrouter/exchange) -> 모델 변경(PATCH /api/ai/openrouter/model) · 연결 해제(DELETE /api/ai/openrouter)',
+    ],
+    exit: {
+      outcomeKo: '옷장 AI 채팅 시트([data-closet-ai-sheet="true"])에서 보유 의류 기반 답변 및 인용 카드가 렌더링되고, OpenRouter PKCE 연결 시 크레딧 차감 없이 대화 가능',
+      selector: '[data-closet-ai-sheet="true"]',
+      apiEndpoints: [
+        'GET /api/ai/status',
+        'POST /api/ai/openrouter/start',
+        'POST /api/ai/openrouter/exchange',
+        'PATCH /api/ai/openrouter/model',
+        'DELETE /api/ai/openrouter',
+        'POST /api/ai/closet-chat',
+      ],
+    },
+    sourceFiles: [
+      'src/components/WardrobeView.jsx',
+      'src/components/ai/AlwaysOnClosetAiSheet.tsx',
+      'src/components/ai/AiConnectorSettingsPanel.tsx',
+      'src/components/AccountSettingsSheet.jsx',
+      'src/services/alwaysOnAiService.ts',
+      'server/phase2Router.js',
+      'server/aiCredentialService.js',
+      'server/closetAiChatService.js',
+    ],
+    coverage: {
+      e2e: ['tests/e2e/user-process-map-journeys.spec.ts'],
+      api: ['tests/api/phase2AlwaysOnAiAndMcp.test.ts'],
+      unit: ['tests/unit/phase2AlwaysOnAiAndMcp.test.ts'],
     },
   },
 
@@ -943,7 +993,7 @@ export const USER_PROCESS_MAP: readonly UserProcessJourney[] = Object.freeze([
     },
   },
 
-  // ==================== G. 구독 · 계정 · 알림 · PIPA 삭제 (4) ====================
+  // ==================== G. 구독 · 계정 · 알림 · PIPA 삭제 (5) ====================
   {
     id: 'UPM-ACCT-01',
     domain: 'account',
@@ -1052,6 +1102,55 @@ export const USER_PROCESS_MAP: readonly UserProcessJourney[] = Object.freeze([
       e2e: ['tests/e2e/mobile-flows.spec.ts'],
       api: ['tests/api/cbtAuthAndFeedback.test.ts'],
       unit: ['tests/unit/p0FrontendFixes.test.ts'],
+    },
+  },
+  {
+    id: 'UPM-AI-02',
+    domain: 'account',
+    priority: 'P1',
+    titleKo: 'ChatGPT · Claude 원격 MCP 커넥터 (OAuth 2.1 + PKCE S256 + Streamable HTTP)',
+    titleEn: 'ChatGPT & Claude Remote MCP Connector (OAuth 2.1 + PKCE S256 + Streamable HTTP)',
+    actor: 'member',
+    entry: {
+      route: '/stats, /oauth/authorize',
+      triggerLabelKo: '계정 설정 AI 커넥터 패널의 MCP 카드에서 주소 복사 또는 외부 AI 앱 OAuth 승인 진입',
+      selector: '[data-ai-mcp-card="true"]',
+    },
+    steps: [
+      '계정 설정 AiConnectorSettingsPanel의 MCP 카드([data-ai-mcp-card="true"])에서 원격 엔드포인트([data-ai-mcp-endpoint="true"]) 확인 및 복사([data-ai-mcp-copy="true"])',
+      '외부 AI 클라이언트가 RFC 9728(GET /.well-known/oauth-protected-resource) · RFC 8414(GET /.well-known/oauth-authorization-server) 메타 조회 후 동적 등록(POST /oauth/register) 및 GET /oauth/authorize 진입',
+      'McpOAuthConsentModal([data-mcp-oauth-consent="true"])에서 권한 확인 후 [연결 승인]([data-mcp-oauth-approve="true"]) -> POST /api/ai/mcp/authorize 코드 발급 -> POST /oauth/token PKCE S256 토큰 교환',
+      'POST /mcp Streamable HTTP JSON-RPC로 옷장 검색·코디 추천·중복 구매 판독 실행 및 연결 클라이언트 조회(GET /api/ai/mcp/clients) · 해제(DELETE /api/ai/mcp/clients/:tokenId · POST /oauth/revoke)',
+    ],
+    exit: {
+      outcomeKo: 'OAuth 2.1 + PKCE S256 승인 모달([data-mcp-oauth-consent="true"])을 통해 외부 AI 앱 연결 완료 및 설정에서 즉시 해제 가능',
+      selector: '[data-mcp-oauth-consent="true"]',
+      apiEndpoints: [
+        'GET /.well-known/oauth-protected-resource',
+        'GET /.well-known/oauth-authorization-server',
+        'POST /oauth/register',
+        'GET /oauth/authorize',
+        'POST /api/ai/mcp/authorize',
+        'POST /oauth/token',
+        'POST /oauth/revoke',
+        'POST /mcp',
+        'GET /api/ai/mcp/clients',
+        'DELETE /api/ai/mcp/clients/:tokenId',
+      ],
+    },
+    sourceFiles: [
+      'src/components/ai/AiConnectorSettingsPanel.tsx',
+      'src/components/ai/McpOAuthConsentModal.tsx',
+      'src/components/AccountSettingsSheet.jsx',
+      'src/services/alwaysOnAiService.ts',
+      'server/mcpRemoteServer.js',
+      'server/phase2Router.js',
+      'worker/index.js',
+    ],
+    coverage: {
+      e2e: ['tests/e2e/user-process-map-journeys.spec.ts'],
+      api: ['tests/api/phase2AlwaysOnAiAndMcp.test.ts'],
+      unit: ['tests/unit/phase2AlwaysOnAiAndMcp.test.ts'],
     },
   },
 

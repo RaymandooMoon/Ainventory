@@ -1674,6 +1674,16 @@ function buildForwardedProxyHeaders(request, incomingUrl, allowedNames) {
   return forwardHeaders;
 }
 
+const MCP_AND_OAUTH_EXACT_PATHS = new Set([
+  '/mcp',
+  '/oauth/register',
+  '/oauth/authorize',
+  '/oauth/token',
+  '/oauth/revoke',
+  '/.well-known/oauth-protected-resource',
+  '/.well-known/oauth-authorization-server',
+]);
+
 async function proxyApiRequest(request, env, fetchImpl) {
   const incomingUrl = new URL(request.url);
   const upstreamOrigin = resolveUpstreamOrigin(env);
@@ -1681,12 +1691,15 @@ async function proxyApiRequest(request, env, fetchImpl) {
 
   const isOpsOrAdminRoute =
     incomingUrl.pathname.startsWith('/api/admin/') || incomingUrl.pathname.startsWith('/api/ops/');
+  const isMcpOrOAuthRoute = MCP_AND_OAUTH_EXACT_PATHS.has(incomingUrl.pathname);
   const allowedProxyHeaders = [
     'accept',
     'accept-language',
     'authorization',
     'content-type',
-    'cookie',
+    ...(isMcpOrOAuthRoute ? [] : ['cookie']),
+    'mcp-protocol-version',
+    'mcp-session-id',
     'origin',
     'user-agent',
     'x-demo-mode',
@@ -1709,19 +1722,28 @@ async function proxyApiRequest(request, env, fetchImpl) {
       ? VTON_UPSTREAM_TIMEOUT_MS
       : incomingUrl.pathname === '/api/auth/onboarding/analyze-photo' ||
           incomingUrl.pathname === '/api/garments/vision-analyze' ||
-          incomingUrl.pathname === '/api/shopping/analyze'
+          incomingUrl.pathname === '/api/shopping/analyze' ||
+          incomingUrl.pathname === '/api/ai/closet-chat'
         ? AI_ANALYZE_UPSTREAM_TIMEOUT_MS
         : UPSTREAM_TIMEOUT_MS;
 
   try {
     const upstreamRes = await fetchWithTimeout(fetchImpl, targetUrl, init, proxyTimeoutMs);
     const respHeaders = new Headers(upstreamRes.headers);
-    copyMultiSetCookieHeaders(upstreamRes.headers, respHeaders);
+    if (!isMcpOrOAuthRoute) {
+      copyMultiSetCookieHeaders(upstreamRes.headers, respHeaders);
+    }
     respHeaders.set('Cache-Control', 'no-store');
-    const corsOrigin = resolveCorsOrigin(request, env);
-    if (corsOrigin) {
-      respHeaders.set('Access-Control-Allow-Origin', corsOrigin);
-      respHeaders.set('Vary', 'Origin');
+    if (isMcpOrOAuthRoute) {
+      respHeaders.delete('Access-Control-Allow-Credentials');
+      respHeaders.set('Access-Control-Allow-Origin', '*');
+      respHeaders.set('Access-Control-Expose-Headers', 'WWW-Authenticate, MCP-Protocol-Version, Mcp-Session-Id');
+    } else {
+      const corsOrigin = resolveCorsOrigin(request, env);
+      if (corsOrigin) {
+        respHeaders.set('Access-Control-Allow-Origin', corsOrigin);
+        respHeaders.set('Vary', 'Origin');
+      }
     }
     return new Response(upstreamRes.body, {
       status: upstreamRes.status,
@@ -1956,6 +1978,26 @@ export function createWorkerHandler(fetchImpl = fetch) {
             },
           }
         );
+      }
+
+      // Phase 2 Track D: Exact 7 Remote MCP & OAuth 2.1 endpoints bypass AI scraper shield
+      // so ChatGPT, Claude, and other OAuth 2.1 MCP connectors can discover & invoke `/mcp`.
+      if (MCP_AND_OAUTH_EXACT_PATHS.has(url.pathname)) {
+        if (request.method === 'OPTIONS') {
+          return new Response(null, {
+            status: 204,
+            headers: {
+              'Access-Control-Allow-Origin': '*',
+              'Access-Control-Allow-Methods': 'GET, POST, DELETE, OPTIONS',
+              'Access-Control-Allow-Headers':
+                'Authorization, Content-Type, Accept, MCP-Protocol-Version, Mcp-Session-Id',
+              'Access-Control-Expose-Headers':
+                'WWW-Authenticate, MCP-Protocol-Version, Mcp-Session-Id',
+              'Access-Control-Max-Age': '86400',
+            },
+          });
+        }
+        return proxyApiRequest(request, env, fetchImpl);
       }
 
       if (isInvestorDeckPath(url.pathname)) {

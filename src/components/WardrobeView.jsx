@@ -6,6 +6,7 @@ import {
   RotateCcw,
   ScanSearch,
   Search,
+  Sparkles,
   Users,
   WashingMachine,
   X,
@@ -108,6 +109,7 @@ export default function WardrobeView({
   skinProfile,
   progression = null,
   onOpenMasterySheet,
+  onOpenClosetAi,
   onOpenProfile,
   onOpenAccount,
   onSelectGarment,
@@ -532,6 +534,20 @@ export default function WardrobeView({
                     `Lv.${progression.level} · ${progression.availableSkillPoints} SP`
                   )}
                 </span>
+              </button>
+            )}
+            {onOpenClosetAi && (
+              <button
+                type="button"
+                className="ai-closet-trigger-pill"
+                data-closet-ai-trigger="true"
+                onClick={() => {
+                  triggerHaptic('selection');
+                  onOpenClosetAi();
+                }}
+              >
+                <Sparkles size={13} aria-hidden="true" />
+                <span>{tx(lang, '옷장 AI', 'Closet AI')}</span>
               </button>
             )}
             <button

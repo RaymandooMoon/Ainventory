@@ -57,6 +57,20 @@ export function sanitizeAppReturnTo(rawReturnTo, fallback = '/app') {
 /**
  * Resolves the canonical public origin for constructing OAuth redirect_uri.
  */
+const TRUSTED_PROD_HOST_PATTERNS = [
+  /^ainvtry\.com$/i,
+  /^www\.ainvtry\.com$/i,
+  /^[a-z0-9-]+\.ainvtry\.com$/i,
+  /^ainventory[a-z0-9-]*\.a\.run\.app$/i,
+  /^(localhost|127\.0\.0\.1)(:\d+)?$/i,
+];
+
+function isTrustedPublicHost(host, isProduction) {
+  if (!/^[a-zA-Z0-9.:-]+$/.test(host)) return false;
+  if (!isProduction) return true;
+  return TRUSTED_PROD_HOST_PATTERNS.some((re) => re.test(host));
+}
+
 export function resolvePublicOrigin(req) {
   const envOrigin = String(process.env.APP_PUBLIC_ORIGIN || '').trim();
   if (envOrigin) {
@@ -69,18 +83,24 @@ export function resolvePublicOrigin(req) {
       // fall through
     }
   }
+  const isProd =
+    process.env.NODE_ENV === 'production' ||
+    Boolean(process.env.K_SERVICE) ||
+    process.env.RENDER === 'true';
   const forwardedProto = String(req?.headers?.['x-forwarded-proto'] || '')
     .split(',')[0]
     .trim()
     .toLowerCase();
-  const proto = forwardedProto === 'https' || req?.secure ? 'https' : 'http';
+  const proto = isProd || forwardedProto === 'https' || req?.secure ? 'https' : 'http';
   const rawHost = String(
     req?.headers?.['x-forwarded-host'] || req?.headers?.host || 'localhost:3000'
   )
     .split(',')[0]
     .trim();
-  const safeHost = /^[a-zA-Z0-9.:-]+$/.test(rawHost) ? rawHost : 'localhost:3000';
-  return `${proto}://${safeHost}`;
+  if (!isTrustedPublicHost(rawHost, isProd)) {
+    return isProd ? 'https://ainvtry.com' : 'http://localhost:3000';
+  }
+  return `${proto}://${rawHost}`;
 }
 
 export function resolveOAuthStateSecret() {

@@ -7,9 +7,9 @@
 
 | 지표 | 현황 | 비고 |
 | :--- | :---: | :--- |
-| **전체 유저 여정** | **35개** | 8개 서비스 도메인 |
-| **Playwright 브라우저 E2E 커버리지** | **28 / 35 (80%)** | P0 핵심 여정 14/14 E2E 완료 |
-| **API · 단위 테스트 커버리지** | **35 / 35 (100%)** | 전 도메인 계약 검증 |
+| **전체 유저 여정** | **37개** | 8개 서비스 도메인 |
+| **Playwright 브라우저 E2E 커버리지** | **30 / 37 (81%)** | P0 핵심 여정 14/14 E2E 완료 |
+| **API · 단위 테스트 커버리지** | **37 / 37 (100%)** | 전 도메인 계약 검증 |
 | **E2E 추가 보강 후보** | **7개** | `UPM-AUTH-04`, `UPM-AUTH-05`, `UPM-CLOSET-02`, `UPM-CLOSET-03`, `UPM-CLOSET-06`, `UPM-OPS-02`, `UPM-OPS-03` |
 
 ## 2. 전체 서비스 유저 프로세스 다이어그램
@@ -25,15 +25,16 @@ flowchart TD
         UPM_AUTH_04["UPM-AUTH-04 [API] 신규 회원 4단계 초기 온보딩 위자드"]
         UPM_AUTH_05["UPM-AUTH-05 [API] 공유 옷장 초대 링크 수락 (/invite/:token)"]
     end
-    subgraph DOM_B["B. 내 옷장 · 의류 수집 (8개)"]
+    subgraph DOM_B["B. 내 옷장 · 의류 수집 (9개)"]
         UPM_CLOSET_01["UPM-CLOSET-01 [E2E] 앞·뒤 2장 촬영 AI 의류 등록 및 배경 정리"]
         UPM_CLOSET_02["UPM-CLOSET-02 [API] 일괄 다중 의류 업로드 (최대 10벌 큐)"]
         UPM_CLOSET_03["UPM-CLOSET-03 [API] 온라인 쇼핑몰 URL · 스크린샷 수집 등록"]
         UPM_CLOSET_04["UPM-CLOSET-04 [E2E] 오프라인 매장 빠른 중복 판독 · 패스 절약 기록"]
         UPM_CLOSET_05["UPM-CLOSET-05 [E2E] 의류 상세 조회 · 정보 수정 · 삭제 (/item/:id)"]
-        UPM_CLOSET_06["UPM-CLOSET-06 [API] 공동 옷장 스위처 · 위시리스트 → 실옷장 구매 승격"]
+        UPM_CLOSET_06["UPM-CLOSET-06 [API] 개인 · 공동 옷장 전환 및 가족·파트너 초대 관리"]
         UPM_CLOSET_07["UPM-CLOSET-07 [E2E] 라이브 카메라 실물 소유 인증 · 인벤토리 등급(Rarity) 필터"]
         UPM_CLOSET_08["UPM-CLOSET-08 [E2E] 아틀리에 마스터리 레벨업(Lv.1–99) · 3계열 스킬트리"]
+        UPM_AI_01["UPM-AI-01 [E2E] Always-On 옷장 AI 채팅 & OpenRouter 1클릭 PKCE 연결"]
     end
     subgraph DOM_C["C. AI 피팅 스튜디오 (5개)"]
         UPM_STUDIO_01["UPM-STUDIO-01 [E2E] 평면 룩북(Flat-Lay) 다중 레이어 조합 · 코디 저장"]
@@ -57,11 +58,12 @@ flowchart TD
         UPM_CARE_01["UPM-CARE-01 [E2E] 스마트 세탁 바구니 코스 분류 · 주변 세탁소 지도 · 소재 가이드 연동"]
         UPM_CARE_02["UPM-CARE-02 [E2E] 환절기 의류 케어 체크리스트 · 방문수거 · JSON/CSV/룩북 백업"]
     end
-    subgraph DOM_G["G. 구독 · 계정 · 알림 · PIPA 삭제 (4개)"]
+    subgraph DOM_G["G. 구독 · 계정 · 알림 · PIPA 삭제 (5개)"]
         UPM_ACCT_01["UPM-ACCT-01 [E2E] iNVTRY Pro 구독 결제/해지 · 7일 청약철회 · 네이티브 IAP 3.1.1 가드"]
         UPM_ACCT_02["UPM-ACCT-02 [E2E] 매일 07:30 날씨 코디 · 잠자는 옷 주간 웹푸시 알림 설정"]
         UPM_ACCT_03["UPM-ACCT-03 [E2E] 비밀번호 변경 · Google 계정 연동/해제 · 화면 테마/투명도 조정"]
         UPM_ACCT_04["UPM-ACCT-04 [E2E] 계정 및 모든 개인 데이터 즉시 영구 삭제 (PIPA / 스토어 5.1.1)"]
+        UPM_AI_02["UPM-AI-02 [E2E] ChatGPT · Claude 원격 MCP 커넥터 (OAuth 2.1 + PKCE S256 + Streamable HTTP)"]
     end
     subgraph DOM_H["H. CBT 피드백 · 관리자 (4개)"]
         UPM_OPS_01["UPM-OPS-01 [E2E] CBT 플로팅 구름 위젯 스크린샷 · 다중 이미지 버그/의견 제보"]
@@ -93,7 +95,7 @@ flowchart TD
 | `UPM-AUTH-04` | **P1** | 신규 회원 4단계 초기 온보딩 위자드 | `/`<br/>최초 가입 직후 온보딩 게이트 자동 오픈<br/>`[data-onboarding-gate="true"]` | onboardingCompleted=true 저장 후 온보딩 모달 종료 및 맞춤형 스튜디오 안착 | **E2E**: _미커버_<br/>API/Unit: `profileHandednessVton.test.ts`, `onboardingStarterCapsule.test.ts` |
 | `UPM-AUTH-05` | **P1** | 공유 옷장 초대 링크 수락 (/invite/:token) | `/invite/:token`<br/>가족·파트너가 보낸 초대 링크 진입 (비로그인 시 이메일 가입 후 수락)<br/>`[data-invite-accept-btn="true"]` | 공동 옷장 멤버 합류 완료 및 초대 오버레이 종료 후 옷장 스위처 반영 | **E2E**: _미커버_<br/>API/Unit: `sharedClosetAndWishlist.test.ts`, `appRouter.test.ts` |
 
-### B. 내 옷장 · 의류 수집 (5/8 E2E)
+### B. 내 옷장 · 의류 수집 (6/9 E2E)
 
 | UPM-ID | 우선순위 | 여정 | 시작점 (Entry) | 끝점 (Exit) | 임플란트 테스트 |
 | :--- | :---: | :--- | :--- | :--- | :--- |
@@ -102,9 +104,10 @@ flowchart TD
 | `UPM-CLOSET-03` | **P1** | 온라인 쇼핑몰 URL · 스크린샷 수집 등록 | `/closet`<br/>의류 등록 시 온라인 링크·스크린샷 가져오기(NewAcquisitionWizard) 선택<br/>`[data-acq-entry="new_acquisition"]` | 공식 메타데이터가 잠금 보존된 의류 레코드 생성 및 그리드 반영<br/>`[data-garment-id]` | **E2E**: _미커버_<br/>API/Unit: `wave1RetentionCore.test.ts`, `garmentAcquisition.test.ts` |
 | `UPM-CLOSET-04` | **P0** | 오프라인 매장 빠른 중복 판독 · 패스 절약 기록 | `/closet`<br/>옷장 상단 [매장 중복 확인] 버튼 탭<br/>`[data-store-quick-check-btn="true"]` | 중복 판독 모달·이력 패널 정상 동작 및 절약액 통계 반영<br/>`[data-store-quick-check-modal="true"]` | **E2E**: `user-process-map-journeys.spec.ts`<br/>API/Unit: `wave1RetentionCore.test.ts`, `storeQuickCheck.test.ts` |
 | `UPM-CLOSET-05` | **P0** | 의류 상세 조회 · 정보 수정 · 삭제 (/item/:id) | `/closet`<br/>옷장 그리드에서 의류 카드 탭<br/>`[data-garment-id]` | 수정 사항 즉시 반영 또는 삭제 후 그리드에서 제거 | **E2E**: `mobile-flows.spec.ts`, `garment-registration-flow.spec.ts`<br/>API/Unit: `garmentMetadataCrud.test.ts`, `garmentMetadataEngine.test.ts` |
-| `UPM-CLOSET-06` | **P1** | 공동 옷장 스위처 · 위시리스트 → 실옷장 구매 승격 | `/closet`<br/>위시리스트 탭 전환 또는 공동 옷장 공유 버튼 탭<br/>`[data-wardrobe-mode-tab="wishlist"]` | 위시리스트 아이템이 실옷장으로 이동하거나 공동 옷장 동기화 완료 | **E2E**: _미커버_<br/>API/Unit: `sharedClosetAndWishlist.test.ts`, `closetService.test.ts` |
+| `UPM-CLOSET-06` | **P1** | 개인 · 공동 옷장 전환 및 가족·파트너 초대 관리 | `/closet`<br/>내 옷장 헤더 옷장 전환 드롭다운 또는 공동 옷장 공유 버튼 탭<br/>`[data-open-shared-closet-btn="true"]` | 개인 보유 옷장 및 공동 옷장 전환·초대 링크 발급·멤버 동기화 완료 | **E2E**: _미커버_<br/>API/Unit: `sharedClosetAndWishlist.test.ts`, `closetService.test.ts` |
 | `UPM-CLOSET-07` | **P1** | 라이브 카메라 실물 소유 인증 · 인벤토리 등급(Rarity) 필터 | `/closet`<br/>내 옷장 등급 필터·의류 등록 라이브 촬영 또는 상세 시트 [라이브 실물 인증] 버튼 탭<br/>`[data-rarity-filter-bar="true"]` | 실물 소유 인증 완료(possession_verified=true) 및 인벤토리 등급 프레임([data-inventory-grade="magic"])·필터 반영<br/>`[data-inventory-grade="magic"]` | **E2E**: `user-process-map-journeys.spec.ts`<br/>API/Unit: `phase1PossessionAndProgression.test.ts`, `inventoryRarityAndProgression.test.ts` |
 | `UPM-CLOSET-08` | **P1** | 아틀리에 마스터리 레벨업(Lv.1–99) · 3계열 스킬트리 | `/closet`<br/>내 옷장 상단 [Lv.X · SP] 마스터리 배지 또는 레벨업 토스트 [스킬트리] 버튼 탭<br/>`[data-atelier-mastery-trigger="true"]` | 아틀리에 마스터리 시트에서 스킬 해금·칭호 변경·초기화가 서버와 실시간 동기화됨<br/>`[data-atelier-mastery-sheet="true"]` | **E2E**: `user-process-map-journeys.spec.ts`<br/>API/Unit: `phase1PossessionAndProgression.test.ts`, `inventoryRarityAndProgression.test.ts` |
+| `UPM-AI-01` | **P1** | Always-On 옷장 AI 채팅 & OpenRouter 1클릭 PKCE 연결 | `/closet`<br/>내 옷장 상단 [옷장 AI] 버튼 탭 (또는 계정 설정 AI 커넥터 패널 진입)<br/>`[data-closet-ai-trigger="true"]` | 옷장 AI 채팅 시트([data-closet-ai-sheet="true"])에서 보유 의류 기반 답변 및 인용 카드가 렌더링되고, OpenRouter PKCE 연결 시 크레딧 차감 없이 대화 가능<br/>`[data-closet-ai-sheet="true"]` | **E2E**: `user-process-map-journeys.spec.ts`<br/>API/Unit: `phase2AlwaysOnAiAndMcp.test.ts`, `phase2AlwaysOnAiAndMcp.test.ts` |
 
 ### C. AI 피팅 스튜디오 (5/5 E2E)
 
@@ -140,7 +143,7 @@ flowchart TD
 | `UPM-CARE-01` | **P1** | 스마트 세탁 바구니 코스 분류 · 주변 세탁소 지도 · 소재 가이드 연동 | `/closet`<br/>옷장 상단 세탁 바구니 아이콘 버튼 탭<br/>`[data-laundry-basket-toggle="true"]` | 세탁 바구니 서버 동기화(PUT /api/laundry-basket) 및 케어 가이드 전환<br/>`[data-laundry-open-care-archive="true"]` | **E2E**: `user-process-map-journeys.spec.ts`<br/>API/Unit: `wave2GrowthAndSync.test.ts`, `smartLaundryAndTpoSuite.test.ts` |
 | `UPM-CARE-02` | **P0** | 환절기 의류 케어 체크리스트 · 방문수거 · JSON/CSV/룩북 백업 | `/stats`<br/>계정 설정 -> [의류 케어] 또는 [데이터 백업] 탭<br/>`[data-account-care-archive-card="true"]` | 체크리스트 진행률 갱신 및 민감정보 0건 포터블 백업 다운로드 준비 완료<br/>`[data-care-archive-sheet="true"]` | **E2E**: `wave-commercial-flows.spec.ts`<br/>API/Unit: `wave6AccountExport.test.ts`, `wave6CareAffiliateAndBackup.test.ts` |
 
-### G. 구독 · 계정 · 알림 · PIPA 삭제 (4/4 E2E)
+### G. 구독 · 계정 · 알림 · PIPA 삭제 (5/5 E2E)
 
 | UPM-ID | 우선순위 | 여정 | 시작점 (Entry) | 끝점 (Exit) | 임플란트 테스트 |
 | :--- | :---: | :--- | :--- | :--- | :--- |
@@ -148,6 +151,7 @@ flowchart TD
 | `UPM-ACCT-02` | **P1** | 매일 07:30 날씨 코디 · 잠자는 옷 주간 웹푸시 알림 설정 | `/stats`<br/>계정 설정 -> [알림 설정] 토글 스위치 탭<br/>`[data-account-notifications-card="true"]` | 알림 토글 상태(aria-checked) 서버 영속 저장(dailyWeatherEnabled) 및 재조회 일치<br/>`[data-notif-toggle="daily_weather"][aria-checked]` | **E2E**: `user-process-map-journeys.spec.ts`<br/>API/Unit: `wave4PushScaleAndAuth.test.ts`, `wave5LiveWiringAndLocks.test.ts` |
 | `UPM-ACCT-03` | **P2** | 비밀번호 변경 · Google 계정 연동/해제 · 화면 테마/투명도 조정 | `/stats`<br/>계정 설정에서 테마·투명도 슬라이더 또는 비밀번호/계정 연결 조작 | 테마·투명도 전 화면 동기화 및 보안 설정 안전 업데이트 | **E2E**: `mobile-flows.spec.ts`<br/>API/Unit: `googleAuth.test.ts`, `p0FrontendFixes.test.ts` |
 | `UPM-ACCT-04` | **P0** | 계정 및 모든 개인 데이터 즉시 영구 삭제 (PIPA / 스토어 5.1.1) | `/stats`<br/>계정 설정 최하단 [계정 영구 삭제] 2단계 확인 실행 | 계정 영구 삭제 완료 및 로그아웃/초기 화면 전환 | **E2E**: `mobile-flows.spec.ts`<br/>API/Unit: `cbtAuthAndFeedback.test.ts`, `p0FrontendFixes.test.ts` |
+| `UPM-AI-02` | **P1** | ChatGPT · Claude 원격 MCP 커넥터 (OAuth 2.1 + PKCE S256 + Streamable HTTP) | `/stats, /oauth/authorize`<br/>계정 설정 AI 커넥터 패널의 MCP 카드에서 주소 복사 또는 외부 AI 앱 OAuth 승인 진입<br/>`[data-ai-mcp-card="true"]` | OAuth 2.1 + PKCE S256 승인 모달([data-mcp-oauth-consent="true"])을 통해 외부 AI 앱 연결 완료 및 설정에서 즉시 해제 가능<br/>`[data-mcp-oauth-consent="true"]` | **E2E**: `user-process-map-journeys.spec.ts`<br/>API/Unit: `phase2AlwaysOnAiAndMcp.test.ts`, `phase2AlwaysOnAiAndMcp.test.ts` |
 
 ### H. CBT 피드백 · 관리자 (2/4 E2E)
 

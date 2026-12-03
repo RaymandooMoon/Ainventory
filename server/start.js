@@ -2,11 +2,13 @@ import express from 'express';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { createApiRouter } from './api.js';
+import { checkDistributedRateLimit, createApiRouter } from './api.js';
 import { getAuthorizedClosetsForUser } from './closetService.js';
 import { createCorsMiddleware } from './cors.js';
 import db, { DB_DIALECT, ROOT_DIR, UPLOADS_DIR, closeAndFlushDatabase, storage } from './db.js';
+import { resolvePublicOrigin } from './googleOAuthService.js';
 import { createJsonGzipMiddleware } from './httpCompression.js';
+import { mountMcpAndOAuthRoutes, sweepExpiredMcpOAuthRows } from './mcpRemoteServer.js';
 import { createVtonRouter } from './vtonRouter.js';
 
 const app = express();
@@ -97,6 +99,23 @@ app.use('/api/vton', createVtonRouter());
 app.use('/api', createApiRouter());
 app.use('/api', (_req, res) => {
   res.status(404).json({ error: 'API endpoint not found' });
+});
+
+// Phase 2 Track D: Ainventory Remote MCP Server (OAuth 2.1 + PKCE S256 + Streamable HTTP /mcp)
+app.use(['/mcp', '/oauth', '/.well-known/oauth-protected-resource', '/.well-known/oauth-authorization-server'], (req, res, next) => {
+  res.setHeader('Access-Control-Allow-Origin', '*');
+  res.setHeader('Access-Control-Allow-Methods', 'GET, POST, DELETE, OPTIONS');
+  res.setHeader('Access-Control-Allow-Headers', 'Authorization, Content-Type, Accept, MCP-Protocol-Version, Mcp-Session-Id');
+  res.setHeader('Access-Control-Expose-Headers', 'WWW-Authenticate, MCP-Protocol-Version, Mcp-Session-Id');
+  if (req.method === 'OPTIONS') return res.status(204).end();
+  return next();
+});
+app.use(['/mcp', '/oauth'], express.json({ limit: '512kb' }));
+app.use(['/mcp', '/oauth'], express.urlencoded({ extended: false, limit: '128kb' }));
+mountMcpAndOAuthRoutes(app, {
+  db,
+  resolveOrigin: resolvePublicOrigin,
+  checkRateLimit: checkDistributedRateLimit,
 });
 
 function extractUploadAuthToken(req) {
@@ -312,9 +331,10 @@ export { app };
 if (isDirectEntrypoint()) {
   const sessionSweepTimer = setInterval(async () => {
     try {
-      await db
-        .prepare('DELETE FROM sessions WHERE expires_at <= ?')
-        .run(new Date().toISOString());
+      const nowIso = new Date().toISOString();
+      await db.prepare('DELETE FROM sessions WHERE expires_at <= ?').run(nowIso);
+      await db.prepare('DELETE FROM openrouter_pkce_states WHERE expires_at <= ?').run(nowIso);
+      await sweepExpiredMcpOAuthRows(db);
     } catch (err) {
       console.warn('[Server] Expired session sweep warning:', err?.message || err);
     }

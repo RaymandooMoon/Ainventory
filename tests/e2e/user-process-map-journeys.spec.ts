@@ -489,6 +489,119 @@ test.describe('Executable User Process Map — 7 Core P0/P1 Journeys E2E', () =>
       expect(progBody.progression.spentSkillPoints).toBeGreaterThanOrEqual(1);
     }
   );
+
+  test(
+    journeyTitle(
+      'UPM-AI-01',
+      'opens Always-On Closet AI chat from closet pill, runs live chat, and verifies OpenRouter PKCE connector panel'
+    ),
+    async ({ page }) => {
+      const authHeaders = { Authorization: `Bearer ${session.token}` };
+      await page.goto('/closet', { waitUntil: 'domcontentloaded' });
+      await assertJourneyEntry(page, 'UPM-AI-01');
+
+      await page.locator('[data-closet-ai-trigger="true"]').click();
+      await assertJourneyExit(page, 'UPM-AI-01', { timeout: 10000 });
+      await expect(page.locator('[data-closet-ai-status-pill="true"]')).toBeVisible({
+        timeout: 10000,
+      });
+
+      const chatInput = page.locator('[data-closet-ai-input="true"]');
+      await expect(chatInput).toBeVisible({ timeout: 10000 });
+      await chatInput.fill('오늘 출근 코디 추천해줘');
+
+      const chatResPromise = page.waitForResponse(
+        (res) => res.url().includes('/api/ai/closet-chat') && res.request().method() === 'POST',
+        { timeout: 15000 }
+      );
+      await chatInput.press('Enter');
+      const chatRes = await chatResPromise;
+      expect(chatRes.ok()).toBeTruthy();
+
+      await expect(page.locator('[data-closet-ai-stream="true"] .ai-turn.is-assistant').first()).toBeVisible({
+        timeout: 10000,
+      });
+
+      // Open Account Settings AI Connector hub directly from Closet AI sheet
+      await page.locator('[data-closet-ai-open-settings="true"]').click();
+      await expect(page.locator('[data-ai-connector-panel="true"]')).toBeVisible({ timeout: 10000 });
+      await expect(page.locator('[data-ai-openrouter-connect="true"]')).toBeVisible({ timeout: 10000 });
+
+      // Verify OpenRouter PKCE start endpoint issues valid S256 authorize URL
+      const startRes = await page.request.post('/api/ai/openrouter/start', {
+        headers: authHeaders,
+        data: {},
+      });
+      expect(startRes.ok()).toBeTruthy();
+      const startBody = (await startRes.json()) as { ok: boolean; authorizeUrl: string };
+      expect(startBody.ok).toBe(true);
+      expect(startBody.authorizeUrl).toContain('https://openrouter.ai/');
+      expect(startBody.authorizeUrl).toContain('code_challenge_method=S256');
+    }
+  );
+
+  test(
+    journeyTitle(
+      'UPM-AI-02',
+      'renders Remote MCP card in Account Settings, validates OAuth 2.1 metadata, and opens MCP consent modal'
+    ),
+    async ({ page }) => {
+      // 1. Verify RFC 9728 + RFC 8414 discovery metadata
+      const prmRes = await page.request.get('/.well-known/oauth-protected-resource');
+      expect(prmRes.ok()).toBeTruthy();
+      const prmBody = (await prmRes.json()) as { resource: string; authorization_servers: string[] };
+      expect(prmBody.resource).toContain('/mcp');
+      expect(prmBody.authorization_servers.length).toBeGreaterThan(0);
+
+      const asmRes = await page.request.get('/.well-known/oauth-authorization-server');
+      expect(asmRes.ok()).toBeTruthy();
+      const asmBody = (await asmRes.json()) as {
+        authorization_endpoint: string;
+        token_endpoint: string;
+        registration_endpoint: string;
+        code_challenge_methods_supported: string[];
+      };
+      expect(asmBody.authorization_endpoint).toContain('/oauth/authorize');
+      expect(asmBody.token_endpoint).toContain('/oauth/token');
+      expect(asmBody.registration_endpoint).toContain('/oauth/register');
+      expect(asmBody.code_challenge_methods_supported).toContain('S256');
+
+      // 2. Verify Account Settings MCP card & endpoint copy button
+      await page.goto('/stats', { waitUntil: 'domcontentloaded' });
+      await assertJourneyEntry(page, 'UPM-STATS-01');
+      await page.locator('button[aria-label*="계정"], button[aria-label*="Account"]').first().click();
+
+      await assertJourneyEntry(page, 'UPM-AI-02', { timeout: 10000 });
+      await expect(page.locator('[data-ai-mcp-endpoint="true"]')).toContainText('/mcp');
+      await expect(page.locator('[data-ai-mcp-copy="true"]')).toBeVisible({ timeout: 10000 });
+
+      // 3. Dynamic Client Registration -> OAuth consent modal exit anchor
+      const dcrRes = await page.request.post('/oauth/register', {
+        data: {
+          client_name: 'Claude Desktop E2E',
+          redirect_uris: ['https://claude.ai/api/mcp/auth_callback'],
+        },
+      });
+      expect(dcrRes.status()).toBe(201);
+      const dcrBody = (await dcrRes.json()) as { client_id: string };
+      expect(dcrBody.client_id).toBeTruthy();
+
+      const authzParams = new URLSearchParams({
+        response_type: 'code',
+        client_id: dcrBody.client_id,
+        redirect_uri: 'https://claude.ai/api/mcp/auth_callback',
+        code_challenge: 'E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM',
+        code_challenge_method: 'S256',
+        scope: 'closet:read closet:style',
+        state: 'upm_ai_02_e2e',
+      });
+      await page.goto(`/oauth/authorize?${authzParams.toString()}`, { waitUntil: 'domcontentloaded' });
+      await assertJourneyExit(page, 'UPM-AI-02', { timeout: 10000 });
+      await expect(page.locator('[data-mcp-oauth-consent="true"]')).toContainText('Claude Desktop E2E');
+      await expect(page.locator('[data-mcp-oauth-approve="true"]')).toBeVisible({ timeout: 10000 });
+      await expect(page.locator('[data-mcp-oauth-approve="true"]')).toBeEnabled();
+    }
+  );
 });
 
 test.describe('Executable User Process Map — Social OAuth E2E', () => {

@@ -1,0 +1,1064 @@
+/**
+ * server/mcpRemoteServer.js
+ * ---------------------------------------------------------------------------
+ * Track D — Ainventory Remote MCP Server (OAuth 2.1 + PKCE S256 + RFC 7591
+ * Dynamic Client Registration + RFC 9728 Protected Resource Metadata +
+ * Streamable HTTP JSON-RPC 2.0 at `/mcp`).
+ *
+ * Allows ChatGPT Connectors and Claude Integrations to securely query the
+ * authenticated user's real owned wardrobe with scoped, revocable tokens.
+ * Tokens are stored ONLY as SHA-256 hashes in `mcp_oauth_tokens`.
+ */
+
+import crypto from 'node:crypto';
+import { computeGarmentInventoryGrade } from '../src/shared/inventoryRarityEngine.js';
+import { analyzeShoppingCandidate } from './engine.js';
+import { getCategoryPriceBenchmarks } from './possessionProofService.js';
+import { getProgressionSnapshot } from './progressionService.js';
+import { SITE_DEMO_ROLE_CODE } from './rbac.js';
+
+export const MCP_PROTOCOL_VERSION = '2025-03-26';
+export const MCP_ALLOWED_SCOPES = Object.freeze(['closet:read', 'closet:style']);
+const CONSENT_REQUEST_TTL_MS = 10 * 60 * 1000; // 10 minutes
+const AUTH_CODE_TTL_MS = 5 * 60 * 1000; // 5 minutes
+const ACCESS_TOKEN_TTL_MS = 30 * 24 * 60 * 60 * 1000; // 30 days
+const PKCE_VERIFIER_RE = /^[A-Za-z0-9._~-]{43,128}$/;
+const initializedDbs = new WeakSet();
+
+function sha256Hex(raw) {
+  return crypto.createHash('sha256').update(String(raw || ''), 'utf8').digest('hex');
+}
+
+function timingSafeEquals(a, b) {
+  const bufA = Buffer.from(String(a || ''), 'utf8');
+  const bufB = Buffer.from(String(b || ''), 'utf8');
+  if (bufA.length !== bufB.length) return false;
+  return crypto.timingSafeEqual(bufA, bufB);
+}
+
+function isValidOAuthRedirectUri(rawUri) {
+  try {
+    const parsed = new URL(String(rawUri || '').trim());
+    if (parsed.username || parsed.password || parsed.hash) return false;
+    const isLoopback = parsed.hostname === 'localhost' || parsed.hostname === '127.0.0.1';
+    if (parsed.protocol === 'https:') return true;
+    if (parsed.protocol === 'http:' && isLoopback) return true;
+    return false;
+  } catch {
+    return false;
+  }
+}
+
+export function normalizeMcpScopes(rawScope) {
+  const parts = String(rawScope || 'closet:read closet:style')
+    .split(/\s+/)
+    .map((s) => s.trim())
+    .filter((s) => MCP_ALLOWED_SCOPES.includes(s));
+  return parts.length > 0 ? Array.from(new Set(parts)) : ['closet:read'];
+}
+
+export async function ensureMcpOAuthTables(db) {
+  if (!db || typeof db.exec !== 'function') return;
+
+  await db.exec(`
+    CREATE TABLE IF NOT EXISTS mcp_oauth_clients (
+      client_id TEXT PRIMARY KEY,
+      client_name TEXT NOT NULL DEFAULT 'External AI Connector',
+      redirect_uris_json TEXT NOT NULL,
+      grant_types_json TEXT NOT NULL DEFAULT '["authorization_code"]',
+      scope TEXT NOT NULL DEFAULT 'closet:read closet:style',
+      created_at TEXT NOT NULL DEFAULT (datetime('now'))
+    )
+  `);
+
+  await db.exec(`
+    CREATE TABLE IF NOT EXISTS mcp_oauth_consent_requests (
+      request_id TEXT PRIMARY KEY,
+      client_id TEXT NOT NULL,
+      client_name TEXT NOT NULL DEFAULT 'External AI Connector',
+      redirect_uri TEXT NOT NULL,
+      scope TEXT NOT NULL,
+      code_challenge TEXT NOT NULL,
+      state TEXT NOT NULL DEFAULT '',
+      status TEXT NOT NULL DEFAULT 'pending',
+      expires_at TEXT NOT NULL,
+      created_at TEXT NOT NULL DEFAULT (datetime('now'))
+    )
+  `);
+
+  await db.exec(`
+    CREATE TABLE IF NOT EXISTS mcp_oauth_codes (
+      code_hash TEXT PRIMARY KEY,
+      client_id TEXT NOT NULL,
+      user_id INTEGER NOT NULL,
+      redirect_uri TEXT NOT NULL,
+      scope TEXT NOT NULL,
+      code_challenge TEXT NOT NULL,
+      code_challenge_method TEXT NOT NULL DEFAULT 'S256',
+      status TEXT NOT NULL DEFAULT 'issued',
+      expires_at TEXT NOT NULL,
+      created_at TEXT NOT NULL DEFAULT (datetime('now'))
+    )
+  `);
+
+  await db.exec(`
+    CREATE TABLE IF NOT EXISTS mcp_oauth_tokens (
+      token_id TEXT PRIMARY KEY,
+      token_hash TEXT NOT NULL UNIQUE,
+      client_id TEXT NOT NULL,
+      client_name TEXT NOT NULL DEFAULT 'External AI Connector',
+      user_id INTEGER NOT NULL,
+      scope TEXT NOT NULL,
+      issued_from_code_hash TEXT DEFAULT NULL,
+      revoked_at TEXT DEFAULT NULL,
+      expires_at TEXT NOT NULL,
+      last_used_at TEXT DEFAULT NULL,
+      created_at TEXT NOT NULL DEFAULT (datetime('now'))
+    )
+  `);
+
+  try {
+    await db.exec('ALTER TABLE mcp_oauth_tokens ADD COLUMN issued_from_code_hash TEXT DEFAULT NULL');
+  } catch {
+    // Column already exists
+  }
+
+  await db.exec(`
+    CREATE INDEX IF NOT EXISTS idx_mcp_oauth_tokens_user
+      ON mcp_oauth_tokens (user_id, revoked_at)
+  `);
+
+  initializedDbs.add(db);
+}
+
+async function ensureLazy(db) {
+  if (db && typeof db === 'object' && initializedDbs.has(db)) return;
+  await ensureMcpOAuthTables(db);
+}
+
+export async function sweepExpiredMcpOAuthRows(db, nowMs = Date.now()) {
+  await ensureLazy(db);
+  const nowIso = new Date(nowMs).toISOString();
+  await db.prepare('DELETE FROM mcp_oauth_consent_requests WHERE expires_at <= ?').run(nowIso);
+  await db.prepare('DELETE FROM mcp_oauth_codes WHERE expires_at <= ?').run(nowIso);
+}
+
+/**
+ * Create a short-lived server-backed consent request bound to authoritative DB client metadata
+ * so the frontend consent modal never trusts unsigned URL query parameters.
+ */
+export async function createMcpConsentRequest(
+  db,
+  { clientId, redirectUri, codeChallenge, codeChallengeMethod = 'S256', scope = '', state = '', nowMs = Date.now() }
+) {
+  await ensureLazy(db);
+  if (String(codeChallengeMethod || '').toUpperCase() !== 'S256') {
+    return { ok: false, status: 400, error: 'invalid_request', error_description: 'OAuth 2.1 requires PKCE S256 code_challenge.' };
+  }
+  const cleanChallenge = String(codeChallenge || '').trim();
+  if (cleanChallenge.length < 32 || cleanChallenge.length > 128) {
+    return { ok: false, status: 400, error: 'invalid_request', error_description: 'Invalid PKCE code_challenge.' };
+  }
+  const client = await db
+    .prepare('SELECT client_id, client_name, redirect_uris_json, scope FROM mcp_oauth_clients WHERE client_id = ?')
+    .get(String(clientId || '').trim());
+  if (!client) {
+    return { ok: false, status: 400, error: 'invalid_client', error_description: 'Unknown MCP client_id.' };
+  }
+  let allowedUris = [];
+  try {
+    allowedUris = JSON.parse(client.redirect_uris_json || '[]');
+  } catch {
+    allowedUris = [];
+  }
+  const cleanRedirect = String(redirectUri || '').trim();
+  if (!allowedUris.includes(cleanRedirect) || !isValidOAuthRedirectUri(cleanRedirect)) {
+    return { ok: false, status: 400, error: 'invalid_redirect_uri', error_description: 'Unregistered redirect_uri.' };
+  }
+
+  const requestId = `mcp_req_${crypto.randomBytes(20).toString('base64url')}`;
+  const normalizedScope = normalizeMcpScopes(scope || client.scope).join(' ');
+  const expiresAt = new Date(nowMs + CONSENT_REQUEST_TTL_MS).toISOString();
+  const cleanState = String(state || '').trim().slice(0, 256);
+
+  await db
+    .prepare(
+      `INSERT INTO mcp_oauth_consent_requests (
+        request_id, client_id, client_name, redirect_uri, scope, code_challenge, state, status, expires_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, 'pending', ?)`
+    )
+    .run(
+      requestId,
+      client.client_id,
+      String(client.client_name || 'External AI Connector'),
+      cleanRedirect,
+      normalizedScope,
+      cleanChallenge,
+      cleanState,
+      expiresAt
+    );
+
+  return {
+    ok: true,
+    requestId,
+    clientId: client.client_id,
+    clientName: String(client.client_name || 'External AI Connector'),
+    redirectUri: cleanRedirect,
+    scope: normalizedScope,
+    state: cleanState,
+    expiresAt,
+  };
+}
+
+export async function getMcpConsentRequest(db, requestId, nowMs = Date.now()) {
+  await ensureLazy(db);
+  const cleanId = String(requestId || '').trim();
+  if (!cleanId) return null;
+  const row = await db
+    .prepare('SELECT * FROM mcp_oauth_consent_requests WHERE request_id = ?')
+    .get(cleanId);
+  if (!row || row.status !== 'pending' || Date.parse(row.expires_at) < nowMs) {
+    return null;
+  }
+  return {
+    requestId: row.request_id,
+    clientId: row.client_id,
+    clientName: row.client_name,
+    redirectUri: row.redirect_uri,
+    scope: row.scope,
+    state: row.state || '',
+    expiresAt: row.expires_at,
+  };
+}
+
+export async function consumeMcpConsentRequest(db, requestId, nowMs = Date.now()) {
+  await ensureLazy(db);
+  const cleanId = String(requestId || '').trim();
+  if (!cleanId) return null;
+  const row = await db
+    .prepare('SELECT * FROM mcp_oauth_consent_requests WHERE request_id = ?')
+    .get(cleanId);
+  if (!row || row.status !== 'pending' || Date.parse(row.expires_at) < nowMs) {
+    return null;
+  }
+  const nowIso = new Date(nowMs).toISOString();
+  const res = await db
+    .prepare(
+      "UPDATE mcp_oauth_consent_requests SET status = 'consumed' WHERE request_id = ? AND status = 'pending' AND expires_at >= ?"
+    )
+    .run(cleanId, nowIso);
+  if (Number(res?.changes ?? 0) === 0) return null;
+  return row;
+}
+
+/**
+ * RFC 7591 Dynamic Client Registration for ChatGPT / Claude Remote MCP.
+ */
+export async function registerMcpOAuthClient(db, { clientName, redirectUris, scope }) {
+  await ensureLazy(db);
+  const uris = Array.isArray(redirectUris) ? redirectUris.filter(isValidOAuthRedirectUri) : [];
+  if (uris.length === 0 || uris.length > 10) {
+    return {
+      ok: false,
+      status: 400,
+      error: 'invalid_redirect_uri',
+      error_description: 'At least one valid HTTPS or localhost redirect_uri is required.',
+    };
+  }
+  const cleanName = String(clientName || 'External AI Connector').trim().slice(0, 80);
+  const scopes = normalizeMcpScopes(scope).join(' ');
+  const clientId = `mcp_cli_${crypto.randomBytes(16).toString('hex')}`;
+
+  await db
+    .prepare(
+      `INSERT INTO mcp_oauth_clients (client_id, client_name, redirect_uris_json, grant_types_json, scope)
+       VALUES (?, ?, ?, '["authorization_code"]', ?)`
+    )
+    .run(clientId, cleanName, JSON.stringify(uris), scopes);
+
+  return {
+    ok: true,
+    client_id: clientId,
+    client_name: cleanName,
+    redirect_uris: uris,
+    grant_types: ['authorization_code'],
+    response_types: ['code'],
+    token_endpoint_auth_method: 'none',
+    scope: scopes,
+  };
+}
+
+/**
+ * Issue single-use OAuth 2.1 PKCE S256 authorization code after authenticated user approval.
+ */
+export async function issueMcpAuthorizationCode(
+  db,
+  { clientId, userId, redirectUri, codeChallenge, codeChallengeMethod = 'S256', scope, nowMs = Date.now() }
+) {
+  await ensureLazy(db);
+  const uid = Number(userId);
+  if (!Number.isInteger(uid) || uid <= 0) {
+    return { ok: false, status: 401, error: 'access_denied', error_description: 'Authentication required.' };
+  }
+  const userRow = await db.prepare('SELECT id, role FROM users WHERE id = ?').get(uid);
+  if (!userRow || userRow.role === SITE_DEMO_ROLE_CODE) {
+    return { ok: false, status: 403, error: 'access_denied', error_description: 'Demo accounts cannot authorize MCP clients.' };
+  }
+  if (String(codeChallengeMethod || '').toUpperCase() !== 'S256') {
+    return {
+      ok: false,
+      status: 400,
+      error: 'invalid_request',
+      error_description: 'OAuth 2.1 requires PKCE S256 code_challenge_method.',
+    };
+  }
+  const cleanChallenge = String(codeChallenge || '').trim();
+  if (cleanChallenge.length < 32 || cleanChallenge.length > 128) {
+    return { ok: false, status: 400, error: 'invalid_request', error_description: 'Invalid PKCE code_challenge.' };
+  }
+
+  const client = await db
+    .prepare('SELECT * FROM mcp_oauth_clients WHERE client_id = ?')
+    .get(String(clientId || '').trim());
+  if (!client) {
+    return { ok: false, status: 400, error: 'invalid_client', error_description: 'Unknown MCP client_id.' };
+  }
+
+  let allowedUris = [];
+  try {
+    allowedUris = JSON.parse(client.redirect_uris_json || '[]');
+  } catch {
+    allowedUris = [];
+  }
+  const cleanRedirect = String(redirectUri || '').trim();
+  if (!allowedUris.includes(cleanRedirect) || !isValidOAuthRedirectUri(cleanRedirect)) {
+    return { ok: false, status: 400, error: 'invalid_redirect_uri', error_description: 'Unregistered redirect_uri.' };
+  }
+
+  const rawCode = `mcp_code_${crypto.randomBytes(24).toString('base64url')}`;
+  const codeHash = sha256Hex(rawCode);
+  const normalizedScope = normalizeMcpScopes(scope || client.scope).join(' ');
+  const expiresAt = new Date(nowMs + AUTH_CODE_TTL_MS).toISOString();
+
+  await db
+    .prepare(
+      `INSERT INTO mcp_oauth_codes (
+        code_hash, client_id, user_id, redirect_uri, scope, code_challenge, code_challenge_method, status, expires_at
+      ) VALUES (?, ?, ?, ?, ?, ?, 'S256', 'issued', ?)`
+    )
+    .run(codeHash, client.client_id, uid, cleanRedirect, normalizedScope, cleanChallenge, expiresAt);
+
+  return {
+    ok: true,
+    code: rawCode,
+    redirectUri: cleanRedirect,
+    scope: normalizedScope,
+    expiresAt,
+  };
+}
+
+/**
+ * Exchange OAuth 2.1 authorization code + PKCE `code_verifier` for a hashed Bearer MCP access token.
+ * Per OAuth 2.1 §4.1.3, replaying a consumed code revokes all tokens minted from that code,
+ * and failed PKCE/client/redirect checks immediately invalidate the code.
+ */
+export async function exchangeMcpAuthorizationCode(
+  db,
+  { clientId, code, redirectUri, codeVerifier, nowMs = Date.now() }
+) {
+  await ensureLazy(db);
+  const cleanCode = String(code || '').trim();
+  const cleanVerifier = String(codeVerifier || '').trim();
+  const cleanClientId = String(clientId || '').trim();
+  const cleanRedirect = String(redirectUri || '').trim();
+
+  if (!cleanCode || !cleanVerifier || !cleanClientId || !cleanRedirect) {
+    return { ok: false, status: 400, error: 'invalid_request', error_description: 'Missing required token parameters.' };
+  }
+  if (!PKCE_VERIFIER_RE.test(cleanVerifier)) {
+    return { ok: false, status: 400, error: 'invalid_request', error_description: 'Invalid PKCE code_verifier format.' };
+  }
+
+  const codeHash = sha256Hex(cleanCode);
+  const nowIso = new Date(nowMs).toISOString();
+  const row = await db.prepare('SELECT * FROM mcp_oauth_codes WHERE code_hash = ?').get(codeHash);
+  if (!row) {
+    return { ok: false, status: 400, error: 'invalid_grant', error_description: 'Invalid authorization code.' };
+  }
+  if (row.status === 'consumed') {
+    // OAuth 2.1 §4.1.3: replay detected -> revoke all tokens previously minted from this code
+    await db
+      .prepare('UPDATE mcp_oauth_tokens SET revoked_at = ? WHERE issued_from_code_hash = ? AND revoked_at IS NULL')
+      .run(nowIso, codeHash);
+    return { ok: false, status: 400, error: 'invalid_grant', error_description: 'Authorization code already consumed.' };
+  }
+  if (row.status !== 'issued') {
+    return { ok: false, status: 400, error: 'invalid_grant', error_description: 'Authorization code is no longer valid.' };
+  }
+  if (Date.parse(row.expires_at) < nowMs) {
+    await db
+      .prepare("UPDATE mcp_oauth_codes SET status = 'expired' WHERE code_hash = ? AND status = 'issued'")
+      .run(codeHash);
+    return { ok: false, status: 400, error: 'invalid_grant', error_description: 'Authorization code expired.' };
+  }
+  if (row.client_id !== cleanClientId || row.redirect_uri !== cleanRedirect) {
+    await db
+      .prepare("UPDATE mcp_oauth_codes SET status = 'failed' WHERE code_hash = ? AND status = 'issued'")
+      .run(codeHash);
+    return { ok: false, status: 400, error: 'invalid_grant', error_description: 'Invalid authorization code.' };
+  }
+
+  const computedChallenge = crypto.createHash('sha256').update(cleanVerifier, 'utf8').digest('base64url');
+  if (!timingSafeEquals(computedChallenge, row.code_challenge)) {
+    await db
+      .prepare("UPDATE mcp_oauth_codes SET status = 'failed' WHERE code_hash = ? AND status = 'issued'")
+      .run(codeHash);
+    return { ok: false, status: 400, error: 'invalid_grant', error_description: 'PKCE code_verifier mismatch.' };
+  }
+
+  const consumeRes = await db
+    .prepare(
+      "UPDATE mcp_oauth_codes SET status = 'consumed' WHERE code_hash = ? AND client_id = ? AND redirect_uri = ? AND status = 'issued' AND expires_at >= ?"
+    )
+    .run(codeHash, cleanClientId, cleanRedirect, nowIso);
+  if (Number(consumeRes?.changes ?? 0) === 0) {
+    await db
+      .prepare('UPDATE mcp_oauth_tokens SET revoked_at = ? WHERE issued_from_code_hash = ? AND revoked_at IS NULL')
+      .run(nowIso, codeHash);
+    return { ok: false, status: 400, error: 'invalid_grant', error_description: 'Authorization code already consumed.' };
+  }
+
+  const client = await db
+    .prepare('SELECT client_name FROM mcp_oauth_clients WHERE client_id = ?')
+    .get(cleanClientId);
+
+  const rawAccessToken = `ainv_mcp_${crypto.randomBytes(32).toString('base64url')}`;
+  const tokenHash = sha256Hex(rawAccessToken);
+  const tokenId = crypto.randomUUID();
+  const expiresAt = new Date(nowMs + ACCESS_TOKEN_TTL_MS).toISOString();
+
+  await db
+    .prepare(
+      `INSERT INTO mcp_oauth_tokens (
+        token_id, token_hash, client_id, client_name, user_id, scope, issued_from_code_hash, expires_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
+    )
+    .run(
+      tokenId,
+      tokenHash,
+      cleanClientId,
+      client?.client_name || 'External AI Connector',
+      Number(row.user_id),
+      row.scope,
+      codeHash,
+      expiresAt
+    );
+
+  return {
+    ok: true,
+    access_token: rawAccessToken,
+    token_type: 'Bearer',
+    expires_in: Math.round(ACCESS_TOKEN_TTL_MS / 1000),
+    scope: row.scope,
+    token_id: tokenId,
+  };
+}
+
+export async function authenticateMcpBearerToken(db, rawAuthHeader, nowMs = Date.now()) {
+  await ensureLazy(db);
+  const header = String(rawAuthHeader || '').trim();
+  if (!header.startsWith('Bearer ')) return null;
+  const token = header.slice(7).trim();
+  if (!token || token.length < 20) return null;
+
+  const tokenHash = sha256Hex(token);
+  const row = await db
+    .prepare('SELECT * FROM mcp_oauth_tokens WHERE token_hash = ? AND revoked_at IS NULL')
+    .get(tokenHash);
+  if (!row || Date.parse(row.expires_at) < nowMs) return null;
+
+  const user = await db
+    .prepare('SELECT id, username, display_name, role, default_closet, subscription_tier FROM users WHERE id = ?')
+    .get(Number(row.user_id));
+  if (!user || user.role === SITE_DEMO_ROLE_CODE) return null;
+
+  await db
+    .prepare('UPDATE mcp_oauth_tokens SET last_used_at = ? WHERE token_id = ?')
+    .run(new Date(nowMs).toISOString(), row.token_id);
+
+  return {
+    tokenId: row.token_id,
+    clientId: row.client_id,
+    clientName: row.client_name,
+    scopes: String(row.scope || '').split(/\s+/).filter(Boolean),
+    user,
+  };
+}
+
+export async function listUserMcpTokens(db, userId) {
+  await ensureLazy(db);
+  const rows = await db
+    .prepare(
+      `SELECT token_id, client_id, client_name, scope, expires_at, last_used_at, created_at
+       FROM mcp_oauth_tokens
+       WHERE user_id = ? AND revoked_at IS NULL
+       ORDER BY created_at DESC`
+    )
+    .all(Number(userId));
+  return (rows || []).map((r) => ({
+    tokenId: r.token_id,
+    clientId: r.client_id,
+    clientName: r.client_name,
+    scopes: String(r.scope || '').split(/\s+/).filter(Boolean),
+    expiresAt: r.expires_at,
+    lastUsedAt: r.last_used_at,
+    createdAt: r.created_at,
+  }));
+}
+
+export async function revokeUserMcpToken(db, { userId, tokenId }) {
+  await ensureLazy(db);
+  const res = await db
+    .prepare('UPDATE mcp_oauth_tokens SET revoked_at = ? WHERE token_id = ? AND user_id = ? AND revoked_at IS NULL')
+    .run(new Date().toISOString(), String(tokenId || '').trim(), Number(userId));
+  return { ok: Number(res?.changes ?? 0) > 0 };
+}
+
+export async function revokeMcpTokenByRawValue(db, rawToken) {
+  await ensureLazy(db);
+  const token = String(rawToken || '').trim();
+  if (!token) return { ok: true };
+  await db
+    .prepare('UPDATE mcp_oauth_tokens SET revoked_at = ? WHERE token_hash = ? AND revoked_at IS NULL')
+    .run(new Date().toISOString(), sha256Hex(token));
+  return { ok: true };
+}
+
+const MCP_TOOLS = Object.freeze([
+  {
+    name: 'search_closet',
+    description: 'Search the user owned Ainventory closet by category, brand, color, rarity grade, or keyword.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        query: { type: 'string', description: 'Optional keyword (name, brand, color, fabric)' },
+        category: { type: 'string', description: 'Optional category: outer, top, bottom, dress, shoes, accessory, jewelry' },
+        grade: { type: 'string', description: 'Optional rarity grade: normal, magic, rare, set, unique, crafted' },
+      },
+    },
+  },
+  {
+    name: 'get_outfit_recommendation',
+    description: 'Generate a cohesive outfit recommendation built strictly from the user owned garments.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        occasion: { type: 'string', description: 'Occasion e.g. office, weekend, formal, date' },
+        tempC: { type: 'number', description: 'Expected temperature in Celsius' },
+      },
+    },
+  },
+  {
+    name: 'get_closet_stats',
+    description: 'Return wardrobe statistics, rarity breakdown, Atelier Mastery level, and sleeping garments.',
+    inputSchema: { type: 'object', properties: {} },
+  },
+  {
+    name: 'check_duplicate_candidate',
+    description: 'Check whether a prospective purchase duplicates items already owned in the user closet.',
+    inputSchema: {
+      type: 'object',
+      required: ['name', 'category'],
+      properties: {
+        name: { type: 'string' },
+        category: { type: 'string' },
+        subcategory: { type: 'string' },
+        color_name: { type: 'string' },
+        price: { type: 'number' },
+      },
+    },
+  },
+]);
+
+const TOOL_REQUIRED_SCOPE = Object.freeze({
+  search_closet: 'closet:read',
+  get_closet_stats: 'closet:read',
+  get_outfit_recommendation: 'closet:style',
+  check_duplicate_candidate: 'closet:style',
+});
+
+/**
+ * Execute an MCP JSON-RPC 2.0 request for an authenticated MCP token context.
+ */
+export async function handleMcpJsonRpcRequest(db, authCtx, rpcBody) {
+  const id = rpcBody?.id ?? null;
+  const method = String(rpcBody?.method || '').trim();
+  const params = rpcBody?.params && typeof rpcBody.params === 'object' ? rpcBody.params : {};
+  const grantedScopes = new Set(Array.isArray(authCtx?.scopes) ? authCtx.scopes : []);
+
+  if (method === 'initialize') {
+    return {
+      jsonrpc: '2.0',
+      id,
+      result: {
+        protocolVersion: MCP_PROTOCOL_VERSION,
+        capabilities: {
+          tools: { listChanged: false },
+          resources: { listChanged: false },
+        },
+        serverInfo: {
+          name: 'Ainventory Closet MCP',
+          version: '2.5.0',
+        },
+      },
+    };
+  }
+
+  if (method === 'notifications/initialized' || method === 'ping') {
+    return { jsonrpc: '2.0', id, result: {} };
+  }
+
+  if (method === 'tools/list') {
+    const allowedTools = MCP_TOOLS.filter((tool) => {
+      const reqScope = TOOL_REQUIRED_SCOPE[tool.name];
+      return !reqScope || grantedScopes.has(reqScope);
+    });
+    return { jsonrpc: '2.0', id, result: { tools: allowedTools } };
+  }
+
+  if (method === 'resources/list') {
+    const resources = grantedScopes.has('closet:read')
+      ? [
+          {
+            uri: 'ainventory://closet/summary',
+            name: 'Owned Wardrobe Summary',
+            mimeType: 'application/json',
+            description: 'Structured summary of the user owned garments, rarity grades, and Atelier mastery.',
+          },
+        ]
+      : [];
+    return {
+      jsonrpc: '2.0',
+      id,
+      result: { resources },
+    };
+  }
+
+  // Enforce OAuth 2.1 scope BEFORE querying user wardrobe data
+  if (method === 'resources/read' && !grantedScopes.has('closet:read')) {
+    return {
+      jsonrpc: '2.0',
+      id,
+      error: {
+        code: -32003,
+        message: 'Forbidden: insufficient OAuth scope (closet:read required)',
+        data: { requiredScope: 'closet:read' },
+      },
+      _httpStatus: 403,
+      _requiredScope: 'closet:read',
+    };
+  }
+
+  if (method === 'tools/call') {
+    const toolName = String(params.name || '').trim();
+    const requiredScope = TOOL_REQUIRED_SCOPE[toolName];
+    if (requiredScope && !grantedScopes.has(requiredScope)) {
+      return {
+        jsonrpc: '2.0',
+        id,
+        error: {
+          code: -32003,
+          message: `Forbidden: insufficient OAuth scope (${requiredScope} required)`,
+          data: { requiredScope },
+        },
+        _httpStatus: 403,
+        _requiredScope: requiredScope,
+      };
+    }
+  }
+
+  const closetKey = String(authCtx.user.default_closet || 'sample');
+  const rawGarments = await db
+    .prepare('SELECT * FROM garments WHERE closet_owner = ? ORDER BY is_favorite DESC, id DESC LIMIT 120')
+    .all(closetKey);
+  const benchmarks = await getCategoryPriceBenchmarks(db);
+  const enriched = rawGarments.map((g) => ({
+    ...g,
+    rarity: computeGarmentInventoryGrade(g, rawGarments, { benchmarks }),
+  }));
+
+  if (method === 'resources/read') {
+    if (params.uri !== 'ainventory://closet/summary') {
+      return { jsonrpc: '2.0', id, error: { code: -32602, message: 'Unknown resource URI' } };
+    }
+    const progression = await getProgressionSnapshot(db, authCtx.user.id);
+    return {
+      jsonrpc: '2.0',
+      id,
+      result: {
+        contents: [
+          {
+            uri: 'ainventory://closet/summary',
+            mimeType: 'application/json',
+            text: JSON.stringify({
+              totalGarments: enriched.length,
+              atelierLevel: progression.level,
+              activeTitle: progression.activeTitle.nameEn,
+              items: enriched.slice(0, 50).map((g) => ({
+                id: g.id,
+                name: g.name,
+                brand: g.brand,
+                category: g.category,
+                color: g.color_name,
+                grade: g.rarity.tier,
+                possessionVerified: Boolean(Number(g.possession_verified || 0) === 1),
+                wearCount: Number(g.wear_count || 0),
+              })),
+            }),
+          },
+        ],
+      },
+    };
+  }
+
+  if (method === 'tools/call') {
+    const toolName = String(params.name || '').trim();
+    const args = params.arguments && typeof params.arguments === 'object' ? params.arguments : {};
+
+    if (toolName === 'search_closet') {
+      const q = String(args.query || '').trim().toLowerCase();
+      const cat = String(args.category || '').trim().toLowerCase();
+      const grade = String(args.grade || '').trim().toLowerCase();
+      const matched = enriched.filter((g) => {
+        if (cat && String(g.category || '').toLowerCase() !== cat) return false;
+        if (grade && g.rarity.tier !== grade) return false;
+        if (q) {
+          const hay = `${g.name} ${g.brand} ${g.color_name} ${g.fabric} ${g.subcategory}`.toLowerCase();
+          if (!hay.includes(q)) return false;
+        }
+        return true;
+      });
+      return {
+        jsonrpc: '2.0',
+        id,
+        result: {
+          content: [
+            {
+              type: 'text',
+              text: JSON.stringify({
+                count: matched.length,
+                items: matched.slice(0, 25).map((g) => ({
+                  id: g.id,
+                  name: g.name,
+                  brand: g.brand,
+                  category: g.category,
+                  color: g.color_name,
+                  grade: g.rarity.tier,
+                  wearCount: Number(g.wear_count || 0),
+                  price: Number(g.price || 0),
+                })),
+              }),
+            },
+          ],
+        },
+      };
+    }
+
+    if (toolName === 'get_outfit_recommendation') {
+      const tempC = Number.isFinite(Number(args.tempC)) ? Number(args.tempC) : 18;
+      const needOuter = tempC < 21;
+      const pick = (c) => enriched.find((g) => g.category === c) || null;
+      const outfit = [needOuter ? pick('outer') : null, pick('top'), pick('bottom'), pick('shoes')].filter(Boolean);
+      return {
+        jsonrpc: '2.0',
+        id,
+        result: {
+          content: [
+            {
+              type: 'text',
+              text: JSON.stringify({
+                occasion: String(args.occasion || 'daily'),
+                tempC,
+                pieces: outfit.map((g) => ({
+                  id: g.id,
+                  name: g.name,
+                  brand: g.brand,
+                  category: g.category,
+                  color: g.color_name,
+                  grade: g.rarity.tier,
+                })),
+              }),
+            },
+          ],
+        },
+      };
+    }
+
+    if (toolName === 'get_closet_stats') {
+      const progression = await getProgressionSnapshot(db, authCtx.user.id);
+      const gradeCounts = {};
+      for (const g of enriched) {
+        gradeCounts[g.rarity.tier] = (gradeCounts[g.rarity.tier] || 0) + 1;
+      }
+      const sleeping = enriched.filter((g) => Number(g.wear_count || 0) === 0).slice(0, 8);
+      return {
+        jsonrpc: '2.0',
+        id,
+        result: {
+          content: [
+            {
+              type: 'text',
+              text: JSON.stringify({
+                totalGarments: enriched.length,
+                verifiedPhysicalCount: enriched.filter((g) => Number(g.possession_verified || 0) === 1).length,
+                gradeCounts,
+                atelierLevel: progression.level,
+                atelierTitle: progression.activeTitle.nameEn,
+                sleepingGarmentCount: sleeping.length,
+              }),
+            },
+          ],
+        },
+      };
+    }
+
+    if (toolName === 'check_duplicate_candidate') {
+      const analysis = analyzeShoppingCandidate(
+        {
+          candidate_name: String(args.name || 'Candidate'),
+          category: String(args.category || 'top'),
+          subcategory: String(args.subcategory || ''),
+          color_name: String(args.color_name || '블랙'),
+          color_hex: '#1D1D1F',
+          price: Math.max(0, Number(args.price) || 0),
+        },
+        enriched
+      );
+      return {
+        jsonrpc: '2.0',
+        id,
+        result: {
+          content: [{ type: 'text', text: JSON.stringify(analysis) }],
+        },
+      };
+    }
+
+    return { jsonrpc: '2.0', id, error: { code: -32601, message: `Unknown MCP tool: ${toolName}` } };
+  }
+
+  return { jsonrpc: '2.0', id, error: { code: -32601, message: `Unsupported MCP method: ${method}` } };
+}
+
+function createBoundedFallbackRateLimiter(windowMs = 60_000, maxKeys = 10_000) {
+  const buckets = new Map();
+  return (key, maxCount) => {
+    const now = Date.now();
+    if (buckets.size >= maxKeys) {
+      for (const [k, v] of buckets) {
+        if (now - v.start > windowMs) buckets.delete(k);
+        if (buckets.size < maxKeys * 0.8) break;
+      }
+      if (buckets.size >= maxKeys) buckets.clear();
+    }
+    const existing = buckets.get(key);
+    if (!existing || now - existing.start > windowMs) {
+      buckets.set(key, { count: 1, start: now });
+      return { allowed: true, retryAfterSec: 0 };
+    }
+    if (existing.count >= maxCount) {
+      return {
+        allowed: false,
+        retryAfterSec: Math.max(1, Math.ceil((existing.start + windowMs - now) / 1000)),
+      };
+    }
+    existing.count += 1;
+    return { allowed: true, retryAfterSec: 0 };
+  };
+}
+
+/**
+ * Mounts public OAuth 2.1 metadata, DCR, authorize/token/revoke, and Streamable HTTP `/mcp`
+ * directly onto an Express `app` (used by both `server/start.js` and API integration tests).
+ */
+export function mountMcpAndOAuthRoutes(
+  app,
+  { db, resolveOrigin = (req) => `${req.protocol}://${req.get('host')}`, checkRateLimit = null }
+) {
+  const fallbackLimiter = createBoundedFallbackRateLimiter();
+  const limiterFn = typeof checkRateLimit === 'function' ? checkRateLimit : fallbackLimiter;
+
+  const enforceLimit = (bucket, maxPerWindow) => async (req, res, next) => {
+    try {
+      const resLimit = await Promise.resolve(limiterFn(`mcp:${bucket}:${req.ip || 'anon'}`, maxPerWindow));
+      if (resLimit && !resLimit.allowed) {
+        return res.status(429).json({
+          error: 'too_many_requests',
+          retryAfterSec: resLimit.retryAfterSec || 60,
+        });
+      }
+    } catch {
+      // Fail-open only on transient rate-limit backend error; fallback keeps running
+    }
+    return next();
+  };
+
+  // RFC 9728 Protected Resource Metadata
+  app.get('/.well-known/oauth-protected-resource', (req, res) => {
+    const origin = resolveOrigin(req);
+    res.setHeader('Cache-Control', 'public, max-age=300');
+    return res.json({
+      resource: `${origin}/mcp`,
+      authorization_servers: [origin],
+      scopes_supported: MCP_ALLOWED_SCOPES,
+      bearer_methods_supported: ['header'],
+    });
+  });
+
+  // RFC 8414 OAuth 2.1 Authorization Server Metadata
+  app.get('/.well-known/oauth-authorization-server', (req, res) => {
+    const origin = resolveOrigin(req);
+    res.setHeader('Cache-Control', 'public, max-age=300');
+    return res.json({
+      issuer: origin,
+      authorization_endpoint: `${origin}/oauth/authorize`,
+      token_endpoint: `${origin}/oauth/token`,
+      revocation_endpoint: `${origin}/oauth/revoke`,
+      registration_endpoint: `${origin}/oauth/register`,
+      response_types_supported: ['code'],
+      grant_types_supported: ['authorization_code'],
+      token_endpoint_auth_methods_supported: ['none'],
+      code_challenge_methods_supported: ['S256'],
+      scopes_supported: MCP_ALLOWED_SCOPES,
+    });
+  });
+
+  // RFC 7591 Dynamic Client Registration
+  app.post('/oauth/register', enforceLimit('register', 20), async (req, res) => {
+    const body = req.body || {};
+    const outcome = await registerMcpOAuthClient(db, {
+      clientName: body.client_name,
+      redirectUris: body.redirect_uris,
+      scope: body.scope,
+    });
+    if (!outcome.ok) {
+      return res.status(outcome.status || 400).json({
+        error: outcome.error,
+        error_description: outcome.error_description,
+      });
+    }
+    res.setHeader('Cache-Control', 'no-store');
+    return res.status(201).json(outcome);
+  });
+
+  // OAuth 2.1 Authorization Endpoint (creates server-backed consent request to prevent spoofing)
+  app.get('/oauth/authorize', enforceLimit('authorize', 40), async (req, res) => {
+    const origin = resolveOrigin(req);
+    const responseType = String(req.query?.response_type || '').trim();
+    if (responseType !== 'code') {
+      return res.status(400).json({
+        error: 'unsupported_response_type',
+        error_description: 'Only response_type=code is supported.',
+      });
+    }
+
+    const consent = await createMcpConsentRequest(db, {
+      clientId: req.query?.client_id,
+      redirectUri: req.query?.redirect_uri,
+      codeChallenge: req.query?.code_challenge,
+      codeChallengeMethod: req.query?.code_challenge_method,
+      scope: req.query?.scope,
+      state: req.query?.state,
+    });
+    if (!consent.ok) {
+      return res.status(consent.status || 400).json({
+        error: consent.error,
+        error_description: consent.error_description,
+      });
+    }
+
+    const params = new URLSearchParams({
+      mcp_oauth_req: consent.requestId,
+    });
+    res.setHeader('Cache-Control', 'no-store');
+    return res.redirect(302, `${origin}/app?${params.toString()}`);
+  });
+
+  // OAuth 2.1 Token Exchange (PKCE S256)
+  app.post('/oauth/token', enforceLimit('token', 30), async (req, res) => {
+    const body = req.body || {};
+    if (String(body.grant_type || '').trim() !== 'authorization_code') {
+      return res.status(400).json({
+        error: 'unsupported_grant_type',
+        error_description: 'Only grant_type=authorization_code is supported.',
+      });
+    }
+    const outcome = await exchangeMcpAuthorizationCode(db, {
+      clientId: body.client_id,
+      code: body.code,
+      redirectUri: body.redirect_uri,
+      codeVerifier: body.code_verifier,
+    });
+    if (!outcome.ok) {
+      return res.status(outcome.status || 400).json({
+        error: outcome.error,
+        error_description: outcome.error_description,
+      });
+    }
+    res.setHeader('Cache-Control', 'no-store');
+    res.setHeader('Pragma', 'no-cache');
+    return res.status(200).json(outcome);
+  });
+
+  // OAuth 2.1 Token Revocation
+  app.post('/oauth/revoke', enforceLimit('revoke', 30), async (req, res) => {
+    const rawToken = req.body?.token;
+    await revokeMcpTokenByRawValue(db, rawToken);
+    return res.status(200).json({ ok: true });
+  });
+
+  // Streamable HTTP MCP Endpoint (`GET /mcp` probe -> 401 if unauth, 405 POST-only if auth)
+  app.get('/mcp', enforceLimit('rpc', 60), async (req, res) => {
+    const origin = resolveOrigin(req);
+    const authCtx = await authenticateMcpBearerToken(db, req.headers.authorization);
+    if (!authCtx) {
+      res.setHeader(
+        'WWW-Authenticate',
+        `Bearer resource_metadata="${origin}/.well-known/oauth-protected-resource"`
+      );
+      return res.status(401).json({ error: 'unauthorized' });
+    }
+    res.setHeader('Allow', 'POST');
+    return res.status(405).json({ error: 'method_not_allowed', message: 'Use POST /mcp for Streamable HTTP JSON-RPC 2.0.' });
+  });
+
+  // Streamable HTTP MCP Endpoint (`POST /mcp`)
+  app.post('/mcp', enforceLimit('rpc', 90), async (req, res) => {
+    const origin = resolveOrigin(req);
+    const authCtx = await authenticateMcpBearerToken(db, req.headers.authorization);
+    if (!authCtx) {
+      res.setHeader(
+        'WWW-Authenticate',
+        `Bearer resource_metadata="${origin}/.well-known/oauth-protected-resource"`
+      );
+      return res.status(401).json({
+        jsonrpc: '2.0',
+        id: req.body?.id ?? null,
+        error: { code: -32001, message: 'Unauthorized: valid OAuth 2.1 Bearer token required' },
+      });
+    }
+
+    const rpcResponse = await handleMcpJsonRpcRequest(db, authCtx, req.body || {});
+    res.setHeader('Cache-Control', 'private, no-store');
+    res.setHeader('MCP-Protocol-Version', MCP_PROTOCOL_VERSION);
+    if (rpcResponse && rpcResponse._httpStatus === 403) {
+      const reqScope = rpcResponse._requiredScope || 'closet:read';
+      res.setHeader(
+        'WWW-Authenticate',
+        `Bearer error="insufficient_scope", scope="${reqScope}", resource_metadata="${origin}/.well-known/oauth-protected-resource"`
+      );
+      const { _httpStatus: _s, _requiredScope: _r, ...cleanBody } = rpcResponse;
+      return res.status(403).json(cleanBody);
+    }
+    return res.status(200).json(rpcResponse);
+  });
+}

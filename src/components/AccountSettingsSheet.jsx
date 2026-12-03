@@ -60,6 +60,7 @@ import {
 } from '../utils/stageBackgroundCatalog.ts';
 import { runCircularThemeTransition } from '../utils/themeTransition.ts';
 import BrandLogo from './auth/BrandLogo.tsx';
+import AiConnectorSettingsPanel from './ai/AiConnectorSettingsPanel.tsx';
 import { LegalDisclosureModal, ResponsiveSheetModal } from './common/AppUI.jsx';
 
 /**
@@ -83,6 +84,7 @@ function AccountSettingsContent({
   onRequestPremiumFeature,
   onOpenProSubscription,
   onOpenCareArchive,
+  onOpenClosetAi,
   onLogout,
   onAccountDeleted,
   onOpenLegalDoc,
@@ -649,6 +651,21 @@ function AccountSettingsContent({
           </div>
         )}
       </div>
+
+      {/* Phase 2: Always-On 옷장 AI 커넥터 (OpenRouter PKCE · Pro AI 크레딧 · Remote MCP) */}
+      {canManageLinkedAccounts && (
+        <AiConnectorSettingsPanel
+          lang={lang}
+          onOpenClosetAi={
+            onOpenClosetAi
+              ? () => {
+                  onClose?.();
+                  onOpenClosetAi();
+                }
+              : undefined
+          }
+        />
+      )}
 
       {/* Admin Dedicated Management Page Entry */}
       {isAdminUser && onOpenAdminPage && (
@@ -1682,6 +1699,7 @@ export default function AccountSettingsSheet({
   onRequestPremiumFeature,
   onOpenProSubscription,
   onOpenCareArchive,
+  onOpenClosetAi,
   onLogout,
   onAccountDeleted,
 }) {
@@ -1715,6 +1733,7 @@ export default function AccountSettingsSheet({
             onRequestPremiumFeature={onRequestPremiumFeature}
             onOpenProSubscription={onOpenProSubscription}
             onOpenCareArchive={onOpenCareArchive}
+            onOpenClosetAi={onOpenClosetAi}
             onLogout={onLogout}
             onAccountDeleted={onAccountDeleted}
             onOpenLegalDoc={setLegalDoc}

@@ -1,0 +1,641 @@
+/* ============================================================================
+ * src/styles/alwaysOnAi.css
+ * Phase 2 — Always-On Closet AI & Connector · MCP Hub
+ * Variant A: Atelier Precision (Minimal 1px Hairline, OLED Black / Paper White)
+ * ============================================================================ */
+
+:root {
+  --ai-sheet-bg: #000000;
+  --ai-card-bg: #0a0a0c;
+  --ai-card-elevated: #111114;
+  --ai-hairline: rgba(255, 255, 255, 0.13);
+  --ai-hairline-strong: rgba(255, 255, 255, 0.28);
+  --ai-ink: #f5f5f7;
+  --ai-ink-muted: #98989f;
+  --ai-accent-solid-bg: #f5f5f7;
+  --ai-accent-solid-ink: #0a0a0c;
+  --ai-connected-dot: #34d399;
+}
+
+[data-theme='light'] {
+  --ai-sheet-bg: #ffffff;
+  --ai-card-bg: #f8f8fa;
+  --ai-card-elevated: #f1f1f4;
+  --ai-hairline: rgba(29, 29, 31, 0.12);
+  --ai-hairline-strong: rgba(29, 29, 31, 0.28);
+  --ai-ink: #1d1d1f;
+  --ai-ink-muted: #6e6e73;
+  --ai-accent-solid-bg: #1d1d1f;
+  --ai-accent-solid-ink: #ffffff;
+  --ai-connected-dot: #15803d;
+}
+
+/* --- Wardrobe Header Trigger Pill (matches inv-mastery-trigger-pill) --- */
+.ai-closet-trigger-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 32px;
+  padding: 0 11px;
+  border-radius: 999px;
+  border: 1px solid var(--ai-hairline-strong);
+  background: var(--ai-card-bg);
+  color: var(--ai-ink);
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: border-color 140ms ease, background-color 140ms ease;
+}
+
+.ai-closet-trigger-pill:hover {
+  border-color: var(--ai-ink);
+}
+
+.ai-closet-trigger-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 999px;
+  background: var(--ai-connected-dot);
+  flex-shrink: 0;
+}
+
+/* --- Always-On Closet AI Chat Sheet (Variant A — Atelier Precision) --- */
+.ai-sheet-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 1240;
+  background: rgba(0, 0, 0, 0.72);
+  backdrop-filter: blur(8px);
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  padding: 0;
+}
+
+@media (min-width: 720px) {
+  .ai-sheet-backdrop {
+    align-items: center;
+    padding: 24px;
+  }
+}
+
+.ai-chat-sheet {
+  width: 100%;
+  max-width: 560px;
+  height: min(88dvh, 720px);
+  background: var(--ai-sheet-bg);
+  color: var(--ai-ink);
+  border: 1px solid var(--ai-hairline);
+  border-radius: 18px 18px 0 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+@media (min-width: 720px) {
+  .ai-chat-sheet {
+    border-radius: 18px;
+  }
+}
+
+.ai-chat-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 16px 16px 12px;
+  border-bottom: 1px solid var(--ai-hairline);
+}
+
+.ai-chat-header-left {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.ai-chat-title-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.ai-chat-title {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+  color: var(--ai-ink);
+}
+
+.ai-status-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 9px;
+  border-radius: 999px;
+  border: 1px solid var(--ai-hairline);
+  background: var(--ai-card-bg);
+  color: var(--ai-ink-muted);
+  font-size: 11px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ai-chat-header-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.ai-icon-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  border-radius: 999px;
+  border: 1px solid var(--ai-hairline);
+  background: transparent;
+  color: var(--ai-ink);
+  cursor: pointer;
+}
+
+.ai-icon-btn:hover {
+  border-color: var(--ai-hairline-strong);
+  background: var(--ai-card-bg);
+}
+
+.ai-quick-chips {
+  display: flex;
+  gap: 8px;
+  padding: 10px 16px;
+  overflow-x: auto;
+  border-bottom: 1px solid var(--ai-hairline);
+  scrollbar-width: none;
+}
+
+.ai-quick-chips::-webkit-scrollbar {
+  display: none;
+}
+
+.ai-quick-chip {
+  flex-shrink: 0;
+  padding: 6px 12px;
+  border-radius: 999px;
+  border: 1px solid var(--ai-hairline);
+  background: var(--ai-card-bg);
+  color: var(--ai-ink);
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: border-color 140ms ease;
+}
+
+.ai-quick-chip:hover {
+  border-color: var(--ai-hairline-strong);
+}
+
+.ai-chat-stream {
+  flex: 1;
+  overflow-y: auto;
+  padding: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.ai-empty-state {
+  margin: auto 0;
+  padding: 20px 16px;
+  border: 1px solid var(--ai-hairline);
+  border-radius: 14px;
+  background: var(--ai-card-bg);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.ai-empty-title {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 650;
+  color: var(--ai-ink);
+}
+
+.ai-empty-desc {
+  margin: 0;
+  font-size: 12.5px;
+  line-height: 1.5;
+  color: var(--ai-ink-muted);
+}
+
+.ai-turn {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.ai-turn.is-user {
+  align-items: flex-end;
+}
+
+.ai-turn.is-assistant {
+  align-items: flex-start;
+}
+
+.ai-bubble {
+  max-width: 90%;
+  padding: 10px 13px;
+  border-radius: 14px;
+  font-size: 13.5px;
+  line-height: 1.55;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.ai-turn.is-user .ai-bubble {
+  background: var(--ai-accent-solid-bg);
+  color: var(--ai-accent-solid-ink);
+  border: 1px solid transparent;
+}
+
+.ai-turn.is-assistant .ai-bubble {
+  background: var(--ai-card-bg);
+  color: var(--ai-ink);
+  border: 1px solid var(--ai-hairline);
+}
+
+.ai-turn-meta {
+  font-size: 11px;
+  color: var(--ai-ink-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+/* Inline Diablo II Rarity Hairline Mini-Cards inside AI reply */
+.ai-cited-grid {
+  width: 100%;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(190px, 1fr));
+  gap: 8px;
+}
+
+.ai-cited-card {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 10px;
+  border-radius: 12px;
+  border: 1px solid var(--rarity-normal-border, var(--ai-hairline));
+  background: var(--ai-card-bg);
+  color: var(--ai-ink);
+  text-align: left;
+  cursor: pointer;
+  transition: transform 120ms ease, border-color 140ms ease;
+}
+
+.ai-cited-card:hover {
+  transform: translateY(-1px);
+}
+
+.ai-cited-card[data-rarity-tier='magic'] {
+  border-color: var(--rarity-magic-border);
+}
+
+.ai-cited-card[data-rarity-tier='rare'] {
+  border-color: var(--rarity-rare-border);
+}
+
+.ai-cited-card[data-rarity-tier='set'] {
+  border-color: var(--rarity-set-border);
+}
+
+.ai-cited-card[data-rarity-tier='unique'] {
+  border-color: var(--rarity-unique-border);
+}
+
+.ai-cited-card[data-rarity-tier='crafted'] {
+  border-color: var(--rarity-crafted-border);
+}
+
+.ai-cited-thumb {
+  width: 40px;
+  height: 40px;
+  border-radius: 8px;
+  object-fit: cover;
+  background: var(--ai-card-elevated);
+  flex-shrink: 0;
+}
+
+.ai-cited-body {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.ai-cited-name {
+  font-size: 12.5px;
+  font-weight: 650;
+  color: var(--ai-ink);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.ai-cited-sub {
+  font-size: 11px;
+  color: var(--ai-ink-muted);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.ai-exhausted-banner {
+  margin: 0 16px 10px;
+  padding: 12px;
+  border-radius: 12px;
+  border: 1px solid var(--ai-hairline-strong);
+  background: var(--ai-card-bg);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.ai-exhausted-text {
+  margin: 0;
+  font-size: 12.5px;
+  line-height: 1.45;
+  color: var(--ai-ink);
+}
+
+.ai-composer {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 12px 16px calc(12px + env(safe-area-inset-bottom, 0px));
+  border-top: 1px solid var(--ai-hairline);
+  background: var(--ai-sheet-bg);
+}
+
+.ai-composer-input {
+  flex: 1;
+  min-width: 0;
+  height: 40px;
+  padding: 0 14px;
+  border-radius: 999px;
+  border: 1px solid var(--ai-hairline);
+  background: var(--ai-card-bg);
+  color: var(--ai-ink);
+  font-size: 13.5px;
+}
+
+.ai-composer-input:focus {
+  outline: none;
+  border-color: var(--ai-hairline-strong);
+}
+
+.ai-send-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 40px;
+  height: 40px;
+  border-radius: 999px;
+  border: 1px solid transparent;
+  background: var(--ai-accent-solid-bg);
+  color: var(--ai-accent-solid-ink);
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.ai-send-btn:disabled {
+  opacity: 0.42;
+  cursor: not-allowed;
+}
+
+/* --- AI Connector & MCP Hub Panel (Inside AccountSettingsSheet) --- */
+.ai-hub-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.ai-hub-module {
+  padding: 14px;
+  border-radius: 14px;
+  border: 1px solid var(--ai-hairline);
+  background: var(--ai-card-bg);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.ai-hub-row-between {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.ai-hub-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 13.5px;
+  font-weight: 700;
+  color: var(--ai-ink);
+}
+
+.ai-hub-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  border: 1px solid var(--ai-hairline);
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--ai-ink-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.ai-hub-badge.is-connected {
+  color: var(--ai-connected-dot);
+  border-color: var(--ai-connected-dot);
+}
+
+.ai-hub-desc {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--ai-ink-muted);
+}
+
+.ai-hub-code-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 10px;
+  border-radius: 10px;
+  border: 1px solid var(--ai-hairline);
+  background: var(--ai-sheet-bg);
+}
+
+.ai-hub-mono {
+  flex: 1;
+  min-width: 0;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 12px;
+  color: var(--ai-ink);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ai-hub-select {
+  width: 100%;
+  height: 36px;
+  padding: 0 10px;
+  border-radius: 10px;
+  border: 1px solid var(--ai-hairline);
+  background: var(--ai-sheet-bg);
+  color: var(--ai-ink);
+  font-size: 12.5px;
+}
+
+.ai-hub-progress-track {
+  width: 100%;
+  height: 5px;
+  border-radius: 999px;
+  background: var(--ai-hairline);
+  overflow: hidden;
+}
+
+.ai-hub-progress-fill {
+  height: 100%;
+  border-radius: 999px;
+  background: var(--ai-ink);
+  transition: width 220ms ease;
+}
+
+.ai-hub-btn-primary {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  height: 36px;
+  padding: 0 14px;
+  border-radius: 10px;
+  border: 1px solid transparent;
+  background: var(--ai-accent-solid-bg);
+  color: var(--ai-accent-solid-ink);
+  font-size: 12.5px;
+  font-weight: 650;
+  cursor: pointer;
+}
+
+.ai-hub-btn-ghost {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  height: 30px;
+  padding: 0 10px;
+  border-radius: 8px;
+  border: 1px solid var(--ai-hairline);
+  background: transparent;
+  color: var(--ai-ink);
+  font-size: 11.5px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.ai-hub-btn-ghost:hover {
+  border-color: var(--ai-hairline-strong);
+}
+
+.ai-mcp-client-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.ai-mcp-client-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 8px 10px;
+  border-radius: 10px;
+  border: 1px solid var(--ai-hairline);
+  background: var(--ai-sheet-bg);
+}
+
+.ai-mcp-client-meta {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.ai-mcp-client-name {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--ai-ink);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.ai-mcp-client-sub {
+  font-size: 11px;
+  color: var(--ai-ink-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+/* --- MCP OAuth 2.1 Consent Modal --- */
+.mcp-consent-card {
+  width: 100%;
+  max-width: 440px;
+  background: var(--ai-sheet-bg);
+  color: var(--ai-ink);
+  border: 1px solid var(--ai-hairline-strong);
+  border-radius: 18px;
+  padding: 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.mcp-consent-scope-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 12px;
+  border-radius: 12px;
+  border: 1px solid var(--ai-hairline);
+  background: var(--ai-card-bg);
+}
+
+.mcp-consent-scope-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12.5px;
+  color: var(--ai-ink);
+}
+
+.mcp-consent-actions {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
