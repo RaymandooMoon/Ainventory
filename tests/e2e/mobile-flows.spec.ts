@@ -1431,6 +1431,14 @@ test.describe('Apple HIG Inventory-First IA & 2.5D Pipeline E2E', () => {
     await drawBtn.click();
     const gachaPortal = page.locator('[data-gacha-cinematic-portal="true"]');
     await expect(gachaPortal).toBeVisible();
+    await expect(gachaPortal.locator('[data-gacha-pack-tear-zone="true"]')).toBeVisible();
+    const muteBtn = gachaPortal.locator('[data-gacha-mute-btn="true"]');
+    await expect(muteBtn).toBeVisible();
+    await expect(muteBtn).toHaveAttribute('aria-pressed', 'false');
+    await muteBtn.click();
+    await expect(muteBtn).toHaveAttribute('aria-pressed', 'true');
+    await muteBtn.click();
+    await expect(muteBtn).toHaveAttribute('aria-pressed', 'false');
     const freeSkipBtn = gachaPortal.locator('[data-store-skip-spin="true"]');
     await expect(freeSkipBtn).toBeVisible();
     await freeSkipBtn.click();

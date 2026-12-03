@@ -23,6 +23,7 @@ import {
   resolveGachaTierPalette,
 } from '../../three/gacha/gachaTierPalette.ts';
 import GachaMultiRevealGrid from './GachaMultiRevealGrid.tsx';
+import './GachaHoloCard.css';
 
 function prefersReducedMotionNow(): boolean {
   if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return false;
@@ -126,8 +127,8 @@ function PortalTiltCard({
     if (rect.width <= 0 || rect.height <= 0) return;
     const nx = Math.max(0, Math.min(1, (ev.clientX - rect.left) / rect.width));
     const ny = Math.max(0, Math.min(1, (ev.clientY - rect.top) / rect.height));
-    el.style.setProperty('--tilt-rx', `${((0.5 - ny) * 14).toFixed(2)}deg`);
-    el.style.setProperty('--tilt-ry', `${((nx - 0.5) * 16).toFixed(2)}deg`);
+    el.style.setProperty('--tilt-rx', `${((0.5 - ny) * 16).toFixed(2)}deg`);
+    el.style.setProperty('--tilt-ry', `${((nx - 0.5) * 18).toFixed(2)}deg`);
     el.style.setProperty('--glare-x', `${(nx * 100).toFixed(1)}%`);
     el.style.setProperty('--glare-y', `${(ny * 100).toFixed(1)}%`);
   }, []);
@@ -145,7 +146,7 @@ function PortalTiltCard({
     <div className="gacha-portal-card-stage">
       <div
         ref={cardRef}
-        className={`gacha-portal-card is-tier-${tierSlug}${isRainbowPrism ? ' is-rainbow-prism' : ''}`}
+        className={`gacha-portal-card is-flip-reveal is-tier-${tierSlug}${isRainbowPrism ? ' is-rainbow-prism' : ''}`}
         onPointerMove={handlePointerMove}
         onPointerLeave={handlePointerLeave}
       >
@@ -156,6 +157,8 @@ function PortalTiltCard({
           className="gacha-portal-card-img"
           draggable={false}
         />
+        <div className="gacha-portal-card-holo" aria-hidden="true" />
+        <div className="gacha-portal-card-sparkle" aria-hidden="true" />
         <div className="gacha-portal-card-glare" aria-hidden="true" />
         {isOutdoor ? (
           <span className="gacha-portal-outdoor-pill">

@@ -21,6 +21,7 @@ import { triggerHaptic, withPublicBaseUrl } from '../utils/nativeBridge.ts';
 import { ResponsiveSheetModal } from './common/AppUI.jsx';
 import GachaFullScreenPortal from './gacha/GachaFullScreenPortal.tsx';
 import StoreThreeGachaStage from './three/StoreThreeGachaStage.tsx';
+import { unlockGachaAudio } from '../three/gacha/gachaSoundEngine.ts';
 
 const PRISM_SLOT_META = {
   B: {
@@ -296,10 +297,12 @@ export default function StoreModal({
   };
 
   const handleTriggerDraw = () => {
+    unlockGachaAudio();
     launchCinematicOutcome(onPerformDraw?.());
   };
 
   const handleTriggerMultiDraw = () => {
+    unlockGachaAudio();
     const res = onPerformMultiDraw?.();
     if (!res) return;
     if (!res.ok || !res.highlightOutcome) {
@@ -318,6 +321,7 @@ export default function StoreModal({
   };
 
   const handleUsePrism = (prismTier) => {
+    unlockGachaAudio();
     launchCinematicOutcome(onConsumePrism?.(prismTier));
   };
 

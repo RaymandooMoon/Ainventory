@@ -95,6 +95,7 @@ export default function GachaMultiRevealGrid({
                 .join(' ')}
               style={
                 {
+                  '--card-idx': idx,
                   '--card-tier-color': palette.cssPrimary,
                   '--card-tier-glow': palette.cssGlowRgba,
                 } as CSSProperties

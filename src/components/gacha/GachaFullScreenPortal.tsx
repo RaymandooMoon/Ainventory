@@ -1,6 +1,13 @@
-import { type CSSProperties, useCallback, useEffect, useRef, useState } from 'react';
+import {
+  type CSSProperties,
+  type PointerEvent as ReactPointerEvent,
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+} from 'react';
 import { createPortal } from 'react-dom';
-import { FastForward, Gem } from 'lucide-react';
+import { ChevronRight, FastForward, Gem, Volume2, VolumeX } from 'lucide-react';
 import * as THREE from 'three';
 import {
   type GachaRollOutcome,
@@ -21,6 +28,16 @@ import {
   type GachaCinematicAct,
   GachaCinematicDirector,
 } from '../../three/gacha/gachaCinematicDirector.ts';
+import {
+  isGachaSfxMuted,
+  playCardFlipSfx,
+  playFakeoutShatterSfx,
+  playPackRipOpen,
+  playPackTearTick,
+  playTierImpactSfx,
+  setGachaSfxMuted,
+  unlockGachaAudio,
+} from '../../three/gacha/gachaSoundEngine.ts';
 import GachaPortalRevealHud from './GachaPortalRevealHud.tsx';
 import './GachaFullScreenPortal.css';
 
@@ -57,7 +74,7 @@ function resolveActStatusText(
 ): string {
   const prefix = batchCount > 1 ? tx(lang, `${batchCount}연속 · `, `${batchCount}× · `) : '';
   if (act === 'act1' || act === 'hitstop') {
-    return `${prefix}${tx(lang, '공간 프리즘 제련 중', 'Forging Spatial Prism')}`;
+    return `${prefix}${tx(lang, '아틀리에 팩 개봉 중', 'Opening Atelier Pack')}`;
   }
   if (act === 'act2') {
     return awakened
@@ -89,8 +106,11 @@ export default function GachaFullScreenPortal({
   const canvasMountRef = useRef<HTMLDivElement | null>(null);
   const directorRef = useRef<GachaCinematicDirector | null>(null);
   const outcomeRef = useRef<GachaRollOutcome | null>(outcome);
+  const isMultiRef = useRef<boolean>(Boolean(batchResults && batchResults.length > 1));
   const [act, setAct] = useState<GachaCinematicAct>('act1');
   const [awakened, setAwakened] = useState(false);
+  const [tearPct, setTearPct] = useState(0);
+  const [sfxMuted, setSfxMuted] = useState<boolean>(() => isGachaSfxMuted());
   const [webglUnavailable, setWebglUnavailable] = useState(false);
   const [isSoftwareGlAttr, setIsSoftwareGlAttr] = useState<boolean>(
     () => peekCachedSoftwareWebGl() ?? true
@@ -100,18 +120,64 @@ export default function GachaFullScreenPortal({
   const keepRef = useRef(onKeepInVault);
   const skippedBeforeBootRef = useRef(false);
   const contextLostRef = useRef(false);
+  const dragOriginRef = useRef<{ x: number; startTear: number; moved: boolean } | null>(null);
 
   useEffect(() => {
     outcomeRef.current = outcome;
+    isMultiRef.current = Boolean(batchResults && batchResults.length > 1);
     actRef.current = act;
     keepRef.current = onKeepInVault;
-  }, [outcome, act, onKeepInVault]);
+  }, [outcome, batchResults, act, onKeepInVault]);
+
+  const handleToggleMute = useCallback(() => {
+    void triggerHaptic('selection');
+    const next = setGachaSfxMuted(!sfxMuted);
+    setSfxMuted(next);
+    if (!next) unlockGachaAudio();
+  }, [sfxMuted]);
 
   const handleSkip = useCallback(() => {
     void triggerHaptic('selection');
     skippedBeforeBootRef.current = true;
     directorRef.current?.skipToAct4();
     setAct('act4');
+  }, []);
+
+  const handlePackPointerDown = useCallback((ev: ReactPointerEvent<HTMLDivElement>) => {
+    unlockGachaAudio();
+    const curTear = directorRef.current?.getTearProgress() ?? 0;
+    dragOriginRef.current = { x: ev.clientX, startTear: curTear, moved: false };
+    ev.currentTarget.setPointerCapture?.(ev.pointerId);
+  }, []);
+
+  const handlePackPointerMove = useCallback((ev: ReactPointerEvent<HTMLDivElement>) => {
+    const rect = ev.currentTarget.getBoundingClientRect();
+    if (rect.width > 0 && rect.height > 0) {
+      const nx = ((ev.clientX - rect.left) / rect.width) * 2 - 1;
+      const ny = ((ev.clientY - rect.top) / rect.height) * 2 - 1;
+      directorRef.current?.setPointerTilt(nx, ny);
+    }
+    const drag = dragOriginRef.current;
+    if (!drag) return;
+    const dx = ev.clientX - drag.x;
+    if (Math.abs(dx) > 8) drag.moved = true;
+    if (dx > 0) {
+      const span = Math.max(120, Math.min(260, rect.width * 0.55));
+      const nextP = Math.min(1, drag.startTear + dx / span);
+      directorRef.current?.setTearProgress(nextP);
+      setTearPct(Math.round(nextP * 100));
+    }
+  }, []);
+
+  const handlePackPointerUp = useCallback(() => {
+    const drag = dragOriginRef.current;
+    dragOriginRef.current = null;
+    if (!drag) return;
+    const cur = directorRef.current?.getTearProgress() ?? 0;
+    if (!drag.moved || cur >= 0.32) {
+      void triggerHaptic('medium');
+      directorRef.current?.triggerPackOpen();
+    }
   }, []);
 
   // Lock body scroll & wire capture-phase Escape / Android hardware back stack while portal is open
@@ -265,6 +331,12 @@ export default function GachaFullScreenPortal({
             if (disposed) return;
             settledOnAct4 = nextAct === 'act4';
             setAct(nextAct);
+            if (nextAct === 'act1') {
+              setTearPct(0);
+            } else if (nextAct === 'act4') {
+              const curTier = outcomeRef.current?.background.tier ?? 'C';
+              playCardFlipSfx(curTier, isMultiRef.current);
+            }
             if (isSoftwareGl && nextAct === 'act4') {
               cancelFrames();
               director.render();
@@ -275,8 +347,22 @@ export default function GachaFullScreenPortal({
           onHaptic: (style) => {
             void triggerHaptic(style);
           },
-          onFakeoutShatter: () => {
-            if (!disposed) setAwakened(true);
+          onTearProgress: (progress01) => {
+            if (disposed) return;
+            playPackTearTick(progress01);
+            setTearPct(Math.round(progress01 * 100));
+          },
+          onPackRipOpen: () => {
+            if (!disposed) playPackRipOpen();
+          },
+          onTierImpact: (tier) => {
+            if (!disposed) playTierImpactSfx(tier);
+          },
+          onFakeoutShatter: (realTier) => {
+            if (!disposed) {
+              setAwakened(true);
+              playFakeoutShatterSfx(realTier);
+            }
           },
           onThirdStageAwaken: () => {
             if (!disposed) setAwakened(true);
@@ -491,18 +577,59 @@ export default function GachaFullScreenPortal({
           ) : null}
         </div>
 
-        {act !== 'act4' ? (
+        <div className="gacha-portal-top-right">
           <button
             type="button"
-            className="gacha-portal-skip-btn"
-            data-store-skip-spin="true"
-            onClick={handleSkip}
+            className={`gacha-portal-mute-btn${sfxMuted ? ' is-muted' : ''}`}
+            data-gacha-mute-btn="true"
+            aria-pressed={sfxMuted}
+            aria-label={
+              sfxMuted
+                ? tx(lang, '뽑기 효과음 켜기', 'Unmute gacha sound effects')
+                : tx(lang, '뽑기 효과음 끄기', 'Mute gacha sound effects')
+            }
+            onClick={handleToggleMute}
           >
-            <span>{tx(lang, '건너뛰기', 'Skip')}</span>
-            <FastForward size={14} aria-hidden="true" />
+            {sfxMuted ? <VolumeX size={16} aria-hidden="true" /> : <Volume2 size={16} aria-hidden="true" />}
           </button>
-        ) : null}
+
+          {act !== 'act4' ? (
+            <button
+              type="button"
+              className="gacha-portal-skip-btn"
+              data-store-skip-spin="true"
+              onClick={handleSkip}
+            >
+              <span>{tx(lang, '건너뛰기', 'Skip')}</span>
+              <FastForward size={14} aria-hidden="true" />
+            </button>
+          ) : null}
+        </div>
       </div>
+
+      {act === 'act1' ? (
+        <div
+          className="gacha-pack-tear-overlay"
+          data-gacha-pack-tear-zone="true"
+          onPointerDown={handlePackPointerDown}
+          onPointerMove={handlePackPointerMove}
+          onPointerUp={handlePackPointerUp}
+          onPointerCancel={handlePackPointerUp}
+        >
+          <div className="gacha-pack-tear-guide">
+            <div className="gacha-pack-tear-track" aria-hidden="true">
+              <div className="gacha-pack-tear-fill" style={{ width: `${tearPct}%` }} />
+              {tearPct < 5 ? <div className="gacha-pack-tear-shimmer" /> : null}
+            </div>
+            <span className="gacha-pack-tear-pill">
+              <span>
+                {tx(lang, '오른쪽으로 밀거나 탭해 개봉', 'Swipe right or tap to tear open')}
+              </span>
+              <ChevronRight size={14} aria-hidden="true" />
+            </span>
+          </div>
+        </div>
+      ) : null}
 
       {act === 'act4' ? (
         <GachaPortalRevealHud
