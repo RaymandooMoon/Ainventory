@@ -249,6 +249,7 @@ export interface AiVtonSynthesisOutcome {
   fallbackView?: string;
   notificationPopup?: VtonNotificationPopup | null;
   qcAttempts?: number;
+  faceQualityScore?: number;
   reason: string | null;
   mode: CanonicalViewerMode;
   provider: VtonProviderId;
