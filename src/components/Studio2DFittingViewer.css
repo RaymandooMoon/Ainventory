@@ -7430,12 +7430,12 @@ html[data-vibrancy-fallback='solid']
   }
 }
 
-/* Tier Badges (S+ / S / A+ / A / B+ / B / C) — Monolithic Luxury Editorial Contrast */
+/* Tier Badges (S+ / S / A+ / A / B+ / B / C) — Unified Rarity Color Spectrum */
 .stage-tier-badge {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  min-width: 22px;
+  min-width: 24px;
   height: 22px;
   padding: 0 7px;
   border-radius: 999px;
@@ -7448,68 +7448,108 @@ html[data-vibrancy-fallback='solid']
 
 .stage-tier-badge.is-large {
   height: 26px;
-  padding: 0 10px;
-  font-size: 0.72rem;
+  padding: 0 11px;
+  font-size: 0.74rem;
 }
 
-.stage-tier-badge.is-tier-s,
-.stage-tier-badge.is-tier-s-plus {
-  background: linear-gradient(135deg, #f6d365 0%, #c89d28 100%);
+/* S (Unique / Rare): Haute Solar Gold (#F5D06B · #D8B27A) */
+.stage-tier-badge.is-tier-s {
+  background: linear-gradient(135deg, #f5d06b 0%, #d8b27a 100%);
   color: #161208;
-  box-shadow: 0 2px 10px rgba(212, 175, 55, 0.36);
+  box-shadow: 0 2px 10px rgba(245, 208, 107, 0.38);
 }
 
+/* S+ (Transcendent): Holographic 7-Color Rainbow Prism */
 .stage-tier-badge.is-tier-s-plus {
-  box-shadow: 0 0 0 1px rgba(255, 245, 200, 0.55), 0 3px 12px rgba(212, 175, 55, 0.48);
+  background: linear-gradient(
+    125deg,
+    #ff6b8b 0%,
+    #f5d06b 20%,
+    #4ade80 42%,
+    #38bdf8 64%,
+    #818cf8 82%,
+    #e879f9 100%
+  );
+  background-size: 200% 200%;
+  color: #0b0b10;
+  border: 1px solid rgba(255, 255, 255, 0.72);
+  box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.35), 0 3px 14px rgba(129, 140, 248, 0.42);
+  animation: stageRainbowPrismShift 4.5s linear infinite;
 }
 
-.stage-tier-badge.is-tier-a,
+@keyframes stageRainbowPrismShift {
+  0% {
+    background-position: 0% 50%;
+  }
+  50% {
+    background-position: 100% 50%;
+  }
+  100% {
+    background-position: 0% 50%;
+  }
+}
+
+/* A (Set): Emerald Green (#4ADE80) */
+.stage-tier-badge.is-tier-a {
+  background: linear-gradient(135deg, #4ade80 0%, #15803d 100%);
+  color: #041d0f;
+  box-shadow: 0 2px 10px rgba(74, 222, 128, 0.32);
+}
+
+/* A+ (Set+): Jade Neon (#34D399) */
 .stage-tier-badge.is-tier-a-plus {
-  background: linear-gradient(135deg, #e2e8f0 0%, #94a3b8 100%);
-  color: #0f172a;
+  background: linear-gradient(135deg, #6ee7b7 0%, #34d399 52%, #059669 100%);
+  color: #031f16;
+  border: 1px solid rgba(167, 243, 208, 0.65);
+  box-shadow: 0 2px 12px rgba(52, 211, 153, 0.4);
 }
 
-.stage-tier-badge.is-tier-a-plus {
-  background: linear-gradient(135deg, #f1f5f9 0%, #93c5fd 100%);
-  color: #0f172a;
-}
-
+/* B (Magic): Sapphire Blue (#60A5FA) */
 .stage-tier-badge.is-tier-b {
-  background: #27272a;
-  color: #f4f4f5;
-  border: 1px solid rgba(255, 255, 255, 0.18);
+  background: linear-gradient(135deg, #60a5fa 0%, #2563eb 100%);
+  color: #ffffff;
+  box-shadow: 0 2px 10px rgba(96, 165, 250, 0.32);
 }
 
+/* B+ (Magic+): Cyan-Blue Dual Aurora (#38BDF8) */
 .stage-tier-badge.is-tier-b-plus {
-  background: linear-gradient(135deg, #1e293b 0%, #334155 100%);
-  color: #e2e8f0;
-  border: 1px solid rgba(147, 197, 253, 0.44);
+  background: linear-gradient(135deg, #38bdf8 0%, #60a5fa 55%, #1d4ed8 100%);
+  color: #ffffff;
+  border: 1px solid rgba(186, 230, 253, 0.6);
+  box-shadow: 0 2px 12px rgba(56, 189, 248, 0.38);
 }
 
+/* C (Normal): Stone Gray / Silver Mist (#A1A1AA · #E4E0D8) */
 .stage-tier-badge.is-tier-c {
-  background: var(--bg-elevated);
-  color: var(--ink-secondary);
-  border: 1px solid var(--squircle-border-hover);
+  background: linear-gradient(135deg, #e4e0d8 0%, #a1a1aa 100%);
+  color: #18181b;
+  border: 1px solid rgba(161, 161, 170, 0.45);
 }
 
-/* Background Picker Modal */
+@media (prefers-reduced-motion: reduce) {
+  .stage-tier-badge.is-tier-s-plus {
+    animation: none;
+  }
+}
+
+/* Background Picker Modal & Stage Store Modal */
 /* Crisp solid-elevated Apple HIG sheet surfaces for Stage Background & Store modals (avoids GPU/SwiftShader backdrop-filter stalls over Three.js WebGL stage and prevents background bleed-through) */
 .ui-sheet-backdrop:has(#stage-background-picker-modal),
-.ui-sheet-backdrop:has(#stage-background-store-modal) {
+.ui-sheet-backdrop:has(#stage-store-modal) {
   backdrop-filter: none;
   -webkit-backdrop-filter: none;
   background: rgba(15, 18, 24, 0.46);
 }
 
 #stage-background-picker-modal,
-#stage-background-store-modal {
+#stage-store-modal {
   backdrop-filter: none;
   -webkit-backdrop-filter: none;
   background: rgba(250, 249, 246, 0.98);
 }
 
 [data-theme='dark'] #stage-background-picker-modal,
-[data-theme='dark'] #stage-background-store-modal {
+[data-theme='dark'] #stage-store-modal {
   background: rgba(24, 24, 27, 0.98);
 }
 
@@ -8450,6 +8490,39 @@ html[data-vibrancy-fallback='solid']
   transform: scale(0.98);
 }
 
+/* Unified 7-Tier Rarity Borders for Unlocked Cards */
+.stage-bg-card:not(.is-locked).is-tier-c {
+  border-color: rgba(161, 161, 170, 0.45);
+}
+
+.stage-bg-card:not(.is-locked).is-tier-b {
+  border-color: rgba(96, 165, 250, 0.56);
+}
+
+.stage-bg-card:not(.is-locked).is-tier-b-plus {
+  border-color: rgba(56, 189, 248, 0.72);
+  box-shadow: 0 0 0 1px rgba(56, 189, 248, 0.18);
+}
+
+.stage-bg-card:not(.is-locked).is-tier-a {
+  border-color: rgba(74, 222, 128, 0.6);
+}
+
+.stage-bg-card:not(.is-locked).is-tier-a-plus {
+  border-color: rgba(52, 211, 153, 0.76);
+  box-shadow: 0 0 0 1px rgba(52, 211, 153, 0.22);
+}
+
+.stage-bg-card:not(.is-locked).is-tier-s {
+  border-color: rgba(245, 208, 107, 0.78);
+  box-shadow: 0 0 0 1px rgba(216, 178, 122, 0.24);
+}
+
+.stage-bg-card:not(.is-locked).is-tier-s-plus {
+  border-color: rgba(129, 140, 248, 0.82);
+  box-shadow: 0 0 0 1px rgba(232, 121, 249, 0.26), 0 4px 16px rgba(56, 189, 248, 0.18);
+}
+
 .stage-bg-card.is-equipped {
   border-color: var(--ink-primary);
   box-shadow: 0 0 0 1.5px var(--ink-primary), var(--elevation-sm);
@@ -8479,6 +8552,56 @@ html[data-vibrancy-fallback='solid']
   position: absolute;
   top: 7px;
   left: 7px;
+}
+
+.stage-bg-stack-badge {
+  position: absolute;
+  top: 7px;
+  right: 7px;
+  min-width: 28px;
+  height: 22px;
+  padding: 0 7px;
+  border-radius: 999px;
+  background: rgba(12, 12, 16, 0.78);
+  color: #f7f7f5;
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  font-size: 0.66rem;
+  font-weight: 780;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  line-height: 1;
+}
+
+.stage-bg-stack-badge.is-near-synthesis {
+  background: rgba(245, 208, 107, 0.92);
+  color: #161208;
+  border-color: rgba(255, 247, 214, 0.8);
+}
+
+.stage-bg-picker-store-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.stage-bg-picker-prism-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-height: 28px;
+  padding: 0 10px;
+  border-radius: 999px;
+  background: rgba(245, 208, 107, 0.16);
+  border: 1px solid rgba(245, 208, 107, 0.52);
+  color: var(--ink-primary);
+  font-size: 0.7rem;
+  font-weight: 740;
+}
+
+.stage-bg-picker-store-btn {
+  min-height: 44px;
 }
 
 .stage-bg-equipped-pill {
@@ -8520,8 +8643,8 @@ html[data-vibrancy-fallback='solid']
 .stage-bg-card-meta {
   display: flex;
   flex-direction: column;
-  gap: 2px;
-  padding: 8px 4px 3px;
+  gap: 3px;
+  padding: 8px 4px 4px;
 }
 
 .stage-bg-card-title {
@@ -8550,6 +8673,61 @@ html[data-vibrancy-fallback='solid']
   font-size: 0.65rem;
   font-weight: 720;
   color: var(--ink-primary);
+}
+
+.stage-bg-stack-meter-wrap {
+  margin-top: 4px;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.stage-bg-stack-meter-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 0.63rem;
+  font-weight: 700;
+  color: var(--ink-secondary);
+}
+
+.stage-bg-stack-meter-track {
+  width: 100%;
+  height: 5px;
+  border-radius: 999px;
+  background: var(--bg-elevated);
+  overflow: hidden;
+}
+
+.stage-bg-stack-meter-fill {
+  height: 100%;
+  border-radius: 999px;
+  transition: width 0.25s ease;
+  background: #a1a1aa;
+}
+
+.stage-bg-stack-meter-fill.is-tier-b {
+  background: linear-gradient(90deg, #2563eb, #60a5fa);
+}
+
+.stage-bg-stack-meter-fill.is-tier-b-plus {
+  background: linear-gradient(90deg, #60a5fa, #38bdf8);
+}
+
+.stage-bg-stack-meter-fill.is-tier-a {
+  background: linear-gradient(90deg, #15803d, #4ade80);
+}
+
+.stage-bg-stack-meter-fill.is-tier-a-plus {
+  background: linear-gradient(90deg, #10b981, #34d399);
+}
+
+.stage-bg-stack-meter-fill.is-tier-s {
+  background: linear-gradient(90deg, #d8b27a, #f5d06b);
+}
+
+.stage-bg-stack-meter-fill.is-tier-s-plus {
+  background: linear-gradient(90deg, #ff6b8b, #f5d06b, #4ade80, #38bdf8, #818cf8, #e879f9);
 }
 
 /* Store Modal & Tiered Gacha FX */
@@ -8616,21 +8794,26 @@ html[data-vibrancy-fallback='solid']
   gap: 16px;
 }
 
-.stage-store-hero-card.has-reveal.is-tier-s,
+.stage-store-hero-card.has-reveal.is-tier-s {
+  border-color: rgba(245, 208, 107, 0.88);
+  box-shadow: 0 0 28px rgba(245, 208, 107, 0.28), var(--elevation-md);
+}
+
 .stage-store-hero-card.has-reveal.is-tier-s-plus {
-  border-color: rgba(212, 175, 55, 0.86);
-  box-shadow: 0 0 28px rgba(212, 175, 55, 0.28), var(--elevation-md);
+  border-color: rgba(129, 140, 248, 0.9);
+  box-shadow: 0 0 30px rgba(232, 121, 249, 0.28), var(--elevation-md);
 }
 
 .stage-store-hero-card.has-reveal.is-tier-a,
 .stage-store-hero-card.has-reveal.is-tier-a-plus {
-  border-color: rgba(148, 163, 184, 0.86);
-  box-shadow: 0 0 24px rgba(148, 163, 184, 0.24), var(--elevation-md);
+  border-color: rgba(74, 222, 128, 0.86);
+  box-shadow: 0 0 24px rgba(52, 211, 153, 0.24), var(--elevation-md);
 }
 
 .stage-store-hero-card.has-reveal.is-tier-b,
 .stage-store-hero-card.has-reveal.is-tier-b-plus {
-  border-color: rgba(96, 165, 250, 0.6);
+  border-color: rgba(96, 165, 250, 0.72);
+  box-shadow: 0 0 20px rgba(56, 189, 248, 0.2), var(--elevation-sm);
 }
 
 .stage-store-fx-overlay {
@@ -8645,31 +8828,48 @@ html[data-vibrancy-fallback='solid']
   opacity: 1;
   background: radial-gradient(
     circle at 50% 42%,
-    rgba(255, 232, 148, 0.86) 0%,
-    rgba(212, 175, 55, 0.44) 44%,
+    rgba(245, 208, 107, 0.82) 0%,
+    rgba(216, 178, 122, 0.42) 44%,
     transparent 74%
   );
   animation: gachaTierSBurst 1.15s cubic-bezier(0.22, 1, 0.36, 1) forwards;
 }
 
-.stage-store-hero-card.is-animating-a .stage-store-fx-overlay {
+.stage-store-hero-card.is-animating-s-plus .stage-store-fx-overlay {
+  opacity: 1;
+  background: conic-gradient(
+    from 0deg at 50% 50%,
+    rgba(255, 107, 139, 0.45),
+    rgba(245, 208, 107, 0.45),
+    rgba(74, 222, 128, 0.45),
+    rgba(56, 189, 248, 0.45),
+    rgba(129, 140, 248, 0.45),
+    rgba(232, 121, 249, 0.45),
+    rgba(255, 107, 139, 0.45)
+  );
+  animation: gachaTierSBurst 1.15s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+.stage-store-hero-card.is-animating-a .stage-store-fx-overlay,
+.stage-store-hero-card.is-animating-a-plus .stage-store-fx-overlay {
   opacity: 1;
   background: linear-gradient(
     115deg,
     transparent 12%,
-    rgba(226, 232, 240, 0.68) 48%,
-    rgba(191, 219, 254, 0.42) 56%,
+    rgba(74, 222, 128, 0.56) 48%,
+    rgba(52, 211, 153, 0.38) 56%,
     transparent 88%
   );
   animation: gachaTierASheen 1.05s cubic-bezier(0.22, 1, 0.36, 1) forwards;
 }
 
-.stage-store-hero-card.is-animating-b .stage-store-fx-overlay {
+.stage-store-hero-card.is-animating-b .stage-store-fx-overlay,
+.stage-store-hero-card.is-animating-b-plus .stage-store-fx-overlay {
   opacity: 1;
   background: radial-gradient(
     circle at 50% 50%,
-    rgba(147, 197, 253, 0.44) 0%,
-    rgba(59, 130, 246, 0.16) 54%,
+    rgba(96, 165, 250, 0.48) 0%,
+    rgba(56, 189, 248, 0.22) 54%,
     transparent 78%
   );
   animation: gachaTierBPulse 0.9s ease-out forwards;
@@ -8679,7 +8879,7 @@ html[data-vibrancy-fallback='solid']
   opacity: 1;
   background: radial-gradient(
     circle at 50% 50%,
-    rgba(255, 255, 255, 0.42) 0%,
+    rgba(228, 224, 216, 0.42) 0%,
     transparent 72%
   );
   animation: gachaTierCFlash 0.72s ease-out forwards;
@@ -8918,171 +9118,164 @@ html[data-vibrancy-fallback='solid']
   font-weight: 760;
 }
 
-/* Store Roulette / Slot-Machine Carousel Stage */
-.stage-store-roulette-stage {
+/* Synthesis Prism Vault (StoreModal Top Guaranteed Prism Dock) */
+.stage-prism-vault {
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: 10px;
+  padding: 14px;
+  border-radius: 18px;
+  background: var(--bg-surface);
+  border: 1px solid var(--squircle-border);
 }
 
-.stage-store-roulette-top {
+.stage-prism-vault-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.stage-prism-vault-title-row {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--ink-primary);
+  font-size: 0.82rem;
+  font-weight: 760;
+}
+
+.stage-prism-vault-note {
+  font-size: 0.68rem;
+  color: var(--ink-secondary);
+}
+
+.stage-prism-vault-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+}
+
+@media (max-width: 480px) {
+  .stage-prism-vault-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+.stage-prism-slot {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 10px;
+  border-radius: 14px;
+  background: var(--bg-elevated);
+  border: 1px solid var(--squircle-border);
+  transition: border-color 0.16s ease, box-shadow 0.16s ease;
+}
+
+.stage-prism-slot.has-stock.is-tier-b {
+  border-color: rgba(96, 165, 250, 0.72);
+  box-shadow: 0 0 14px rgba(96, 165, 250, 0.14);
+}
+
+.stage-prism-slot.has-stock.is-tier-a {
+  border-color: rgba(74, 222, 128, 0.72);
+  box-shadow: 0 0 14px rgba(74, 222, 128, 0.14);
+}
+
+.stage-prism-slot.has-stock.is-tier-s {
+  border-color: rgba(245, 208, 107, 0.8);
+  box-shadow: 0 0 16px rgba(245, 208, 107, 0.18);
+}
+
+.stage-prism-slot-top {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 10px;
+  gap: 6px;
 }
 
-.stage-store-roulette-status {
+.stage-prism-slot-count {
+  font-size: 0.9rem;
+  font-weight: 820;
+  color: var(--ink-primary);
+}
+
+.stage-prism-slot-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.stage-prism-slot-name {
+  font-size: 0.74rem;
+  font-weight: 740;
+  color: var(--ink-primary);
+  line-height: 1.25;
+}
+
+.stage-prism-slot-sub {
+  font-size: 0.65rem;
+  color: var(--ink-secondary);
+  line-height: 1.25;
+}
+
+.stage-prism-use-btn {
+  width: 100%;
+  min-height: 44px;
+  font-size: 0.74rem;
+  font-weight: 760;
+}
+
+/* Inventory Stack Filter & Sort Bar */
+.stage-inventory-filter-bar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  overflow-x: auto;
+  padding-bottom: 2px;
+  scrollbar-width: none;
+}
+
+.stage-inventory-filter-bar::-webkit-scrollbar {
+  display: none;
+}
+
+.stage-inventory-filter-chip {
+  flex: 0 0 auto;
+  min-width: 44px;
+  min-height: 44px;
+  padding: 0 13px;
+  border-radius: 999px;
+  background: var(--bg-surface);
+  border: 1px solid var(--squircle-border);
+  color: var(--ink-secondary);
+  font-size: 0.73rem;
+  font-weight: 700;
+  cursor: pointer;
   display: inline-flex;
   align-items: center;
-  gap: 8px;
-  min-width: 0;
+  justify-content: center;
+  gap: 5px;
+  transition: background 0.14s ease, color 0.14s ease, border-color 0.14s ease;
 }
 
-.stage-store-roulette-title {
-  font-size: 0.86rem;
-  font-weight: 760;
-  color: var(--ink-primary);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
+.stage-inventory-filter-chip.is-active {
+  background: var(--accent-mono);
+  color: var(--accent-mono-ink);
+  border-color: var(--accent-mono);
 }
 
-.stage-store-skip-btn {
-  flex-shrink: 0;
-}
-
-.stage-store-roulette-viewport {
-  position: relative;
-  width: 100%;
-  height: 158px;
+.stage-inventory-empty {
+  padding: 28px 16px;
   border-radius: 16px;
-  overflow: hidden;
-  background: var(--bg-elevated);
-  border: 1px solid var(--squircle-border);
-  display: flex;
-  align-items: center;
-  mask-image: linear-gradient(
-    90deg,
-    transparent 0%,
-    #000000 12%,
-    #000000 88%,
-    transparent 100%
-  );
-  -webkit-mask-image: linear-gradient(
-    90deg,
-    transparent 0%,
-    #000000 12%,
-    #000000 88%,
-    transparent 100%
-  );
-}
-
-.stage-store-roulette-needle {
-  position: absolute;
-  left: 50%;
-  top: 4px;
-  bottom: 4px;
-  width: 104px;
-  transform: translateX(-50%);
-  border-radius: 14px;
-  border: 2px solid var(--ink-primary);
-  box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.25), 0 6px 20px rgba(0, 0, 0, 0.2);
-  pointer-events: none;
-  z-index: 3;
-}
-
-.stage-store-roulette-needle::before,
-.stage-store-roulette-needle::after {
-  content: '';
-  position: absolute;
-  left: 50%;
-  transform: translateX(-50%);
-  width: 10px;
-  height: 10px;
-  background: var(--ink-primary);
-}
-
-.stage-store-roulette-needle::before {
-  top: -5px;
-  clip-path: polygon(50% 100%, 0 0, 100% 0);
-}
-
-.stage-store-roulette-needle::after {
-  bottom: -5px;
-  clip-path: polygon(50% 0, 0 100%, 100% 100%);
-}
-
-.stage-store-roulette-track {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  will-change: transform;
-  padding: 0;
-}
-
-.stage-store-roulette-card {
-  position: relative;
-  flex: 0 0 96px;
-  width: 96px;
-  height: 132px;
-  border-radius: 12px;
-  overflow: hidden;
   background: var(--bg-surface);
-  border: 1.5px solid var(--squircle-border);
-  opacity: 0.72;
-  transition: opacity 0.12s ease, border-color 0.12s ease;
-}
-
-.stage-store-roulette-card.is-center-active {
-  opacity: 1;
-  border-color: var(--ink-primary);
-}
-
-.stage-store-roulette-card.is-tier-s.is-center-active,
-.stage-store-roulette-card.is-tier-s-plus.is-center-active {
-  border-color: rgba(212, 175, 55, 0.96);
-  box-shadow: 0 0 16px rgba(212, 175, 55, 0.45);
-}
-
-.stage-store-roulette-card.is-tier-a.is-center-active,
-.stage-store-roulette-card.is-tier-a-plus.is-center-active {
-  border-color: rgba(148, 163, 184, 0.96);
-  box-shadow: 0 0 14px rgba(148, 163, 184, 0.36);
-}
-
-.stage-store-roulette-card.is-tier-b-plus.is-center-active {
-  border-color: rgba(147, 197, 253, 0.86);
-  box-shadow: 0 0 12px rgba(96, 165, 250, 0.32);
-}
-
-.stage-store-roulette-card img {
-  width: 100%;
-  height: 100%;
-  object-fit: cover;
-  display: block;
-}
-
-.stage-store-roulette-card .stage-tier-badge {
-  position: absolute;
-  top: 6px;
-  left: 6px;
-}
-
-.stage-store-roulette-card-label {
-  position: absolute;
-  left: 0;
-  right: 0;
-  bottom: 0;
-  padding: 14px 6px 5px;
-  background: linear-gradient(180deg, transparent 0%, rgba(10, 10, 14, 0.84) 100%);
-  color: #ffffff;
-  font-size: 0.62rem;
-  font-weight: 700;
-  line-height: 1.2;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  border: 1px dashed var(--squircle-border);
+  text-align: center;
+  font-size: 0.78rem;
+  color: var(--ink-secondary);
 }
 
 /* 3D Atelier Showcase Capsule / Objet Gacha Stage (StoreModal) */
@@ -9111,11 +9304,21 @@ html[data-vibrancy-fallback='solid']
 }
 
 .store-three-gacha-stage[data-gacha-tier='S'] {
-  border-color: rgba(212, 175, 55, 0.45);
+  border-color: rgba(245, 208, 107, 0.56);
 }
 
-.store-three-gacha-stage[data-gacha-tier='A'] {
-  border-color: rgba(148, 163, 184, 0.42);
+.store-three-gacha-stage[data-gacha-tier='S+'] {
+  border-color: rgba(129, 140, 248, 0.62);
+}
+
+.store-three-gacha-stage[data-gacha-tier='A'],
+.store-three-gacha-stage[data-gacha-tier='A+'] {
+  border-color: rgba(74, 222, 128, 0.52);
+}
+
+.store-three-gacha-stage[data-gacha-tier='B'],
+.store-three-gacha-stage[data-gacha-tier='B+'] {
+  border-color: rgba(96, 165, 250, 0.52);
 }
 
 .store-three-gacha-mount,

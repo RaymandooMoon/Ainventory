@@ -214,7 +214,10 @@ export interface StageBackgroundItem {
 
 export const DEFAULT_STAGE_BACKGROUND_ID = 'c_atelier_plaster';
 export const STORE_DRAW_COST_I = 10;
-export const DUPLICATE_REFUND_I = 5;
+export const DUPLICATE_REFUND_I = 0;
+export const SYNTHESIS_STACK_REQUIRED = 10;
+export type GuaranteedPrismTier = 'B' | 'A' | 'S';
+export const GUARANTEED_PRISM_TIERS: readonly GuaranteedPrismTier[] = ['B', 'A', 'S'] as const;
 export const ATTENDANCE_DAILY_REWARD_I = 10;
 export const ATTENDANCE_STREAK_7_BONUS_I = 50;
 export const ATTENDANCE_STREAK_30_BONUS_I = 200;
@@ -829,6 +832,10 @@ export function getLightingPresetMeta(
 export interface StageEconomyState {
   iBalance: number;
   unlockedIds: string[];
+  /** 배경 ID별 현재 합성 누적 스택 (0..9). 10 도달 즉시 -10 차감 후 상위 프리즘 +1 생성 */
+  ownedCounts: Record<string, number>;
+  /** +등급이 제외된 기본 등급(B / A / S) 확정 뽑기 프리즘 보유량 */
+  guaranteedPrisms: Record<GuaranteedPrismTier, number>;
   equippedBackgroundId: string;
   lastFreeDrawDate: string | null;
   attendanceDates: string[];
@@ -839,10 +846,40 @@ export interface StageEconomyState {
   lightingIntensity: number;
 }
 
+export function resolveSynthesisPrismTier(
+  tier: StageBackgroundTier | string
+): GuaranteedPrismTier {
+  const base = getBaseStageTier(tier);
+  if (base === 'C') return 'B';
+  if (base === 'B') return 'A';
+  return 'S';
+}
+
+export function getBackgroundStackCount(
+  state: Pick<StageEconomyState, 'ownedCounts'> | null | undefined,
+  backgroundId: string
+): number {
+  const raw = state?.ownedCounts?.[backgroundId];
+  return typeof raw === 'number' && Number.isFinite(raw) && raw >= 0 ? Math.floor(raw) : 0;
+}
+
+export function getTotalGuaranteedPrisms(
+  state: Pick<StageEconomyState, 'guaranteedPrisms'> | null | undefined
+): number {
+  const prisms = state?.guaranteedPrisms;
+  if (!prisms) return 0;
+  return GUARANTEED_PRISM_TIERS.reduce(
+    (sum, tier) => sum + Math.max(0, Math.floor(Number(prisms[tier]) || 0)),
+    0
+  );
+}
+
 export function createInitialEconomyState(): StageEconomyState {
   return {
     iBalance: 0,
     unlockedIds: [DEFAULT_STAGE_BACKGROUND_ID],
+    ownedCounts: { [DEFAULT_STAGE_BACKGROUND_ID]: 1 },
+    guaranteedPrisms: { B: 0, A: 0, S: 0 },
     equippedBackgroundId: DEFAULT_STAGE_BACKGROUND_ID,
     lastFreeDrawDate: null,
     attendanceDates: [],
@@ -852,6 +889,61 @@ export function createInitialEconomyState(): StageEconomyState {
     lightingPreset: DEFAULT_LIGHTING_PRESET,
     lightingIntensity: DEFAULT_LIGHTING_INTENSITY,
   };
+}
+
+function normalizeGuaranteedPrismsMap(
+  rawPrisms: Partial<Record<GuaranteedPrismTier, number>> | null | undefined
+): Record<GuaranteedPrismTier, number> {
+  const next: Record<GuaranteedPrismTier, number> = { B: 0, A: 0, S: 0 };
+  if (!rawPrisms || typeof rawPrisms !== 'object' || Array.isArray(rawPrisms)) {
+    return next;
+  }
+  for (const tier of GUARANTEED_PRISM_TIERS) {
+    const val = Number(rawPrisms[tier]);
+    next[tier] = Number.isFinite(val) && val >= 0 ? Math.floor(val) : 0;
+  }
+  return next;
+}
+
+function normalizeInventoryCountsAndSettle(
+  rawCounts: Record<string, number> | null | undefined,
+  unlockedSet: Set<string>,
+  prisms: Record<GuaranteedPrismTier, number>
+): { ownedCounts: Record<string, number>; guaranteedPrisms: Record<GuaranteedPrismTier, number> } {
+  const bgById = new Map(STAGE_BACKGROUNDS.map((b) => [b.id, b]));
+  const nextPrisms: Record<GuaranteedPrismTier, number> = { ...prisms };
+  const ownedCounts: Record<string, number> = {};
+  const hasRawOwnedCounts = Boolean(
+    rawCounts && typeof rawCounts === 'object' && !Array.isArray(rawCounts)
+  );
+
+  if (!hasRawOwnedCounts) {
+    for (const id of unlockedSet) {
+      ownedCounts[id] = 1;
+    }
+    return { ownedCounts, guaranteedPrisms: nextPrisms };
+  }
+
+  for (const [id, rawVal] of Object.entries(rawCounts || {})) {
+    const bg = bgById.get(id);
+    if (!bg) continue;
+    const parsed = Number(rawVal);
+    const safeCount = Number.isFinite(parsed) && parsed >= 0 ? Math.floor(parsed) : 0;
+    if (safeCount >= SYNTHESIS_STACK_REQUIRED) {
+      const crafted = Math.floor(safeCount / SYNTHESIS_STACK_REQUIRED);
+      const targetTier = resolveSynthesisPrismTier(bg.tier);
+      nextPrisms[targetTier] = (nextPrisms[targetTier] ?? 0) + crafted;
+      ownedCounts[id] = safeCount % SYNTHESIS_STACK_REQUIRED;
+      unlockedSet.add(id);
+    } else {
+      ownedCounts[id] = safeCount;
+      if (safeCount > 0) {
+        unlockedSet.add(id);
+      }
+    }
+  }
+
+  return { ownedCounts, guaranteedPrisms: nextPrisms };
 }
 
 export function normalizeEconomyState(
@@ -866,6 +958,14 @@ export function normalizeEconomyState(
       }
     }
   }
+
+  const basePrisms = normalizeGuaranteedPrismsMap(raw?.guaranteedPrisms);
+  const { ownedCounts, guaranteedPrisms } = normalizeInventoryCountsAndSettle(
+    raw?.ownedCounts,
+    unlockedSet,
+    basePrisms
+  );
+
   const equippedCandidate =
     typeof raw?.equippedBackgroundId === 'string' && unlockedSet.has(raw.equippedBackgroundId)
       ? raw.equippedBackgroundId
@@ -887,6 +987,8 @@ export function normalizeEconomyState(
         ? Math.floor(raw.iBalance)
         : 0,
     unlockedIds: Array.from(unlockedSet),
+    ownedCounts,
+    guaranteedPrisms,
     equippedBackgroundId: equippedCandidate,
     lastFreeDrawDate:
       typeof raw?.lastFreeDrawDate === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(raw.lastFreeDrawDate)
@@ -939,12 +1041,16 @@ export function hasFreeDailyDrawRemaining(
 
 export interface GachaRollOutcome {
   ok: boolean;
-  reason?: 'insufficient_i';
+  reason?: 'insufficient_i' | 'insufficient_prism';
   usedFreeDraw: boolean;
   costI: number;
   refundI: number;
   isNewUnlock: boolean;
   background: StageBackgroundItem;
+  previousStackCount: number;
+  newStackCount: number;
+  craftedPrismTier: GuaranteedPrismTier | null;
+  usedPrismTier: GuaranteedPrismTier | null;
   nextState: StageEconomyState;
 }
 
@@ -973,13 +1079,27 @@ export function getEligibleGachaPool(
   return STAGE_BACKGROUNDS.filter((item) => isPlusTierEligibleForDraw(item.tier, unlockedIds));
 }
 
+function pickWeightedFromPool(
+  pool: readonly StageBackgroundItem[],
+  fraction: number
+): StageBackgroundItem {
+  const safeFraction = Math.min(0.999999999, Math.max(0, fraction));
+  const poolWeight = pool.reduce((sum, item) => sum + item.weight, 0);
+  const targetInPool = safeFraction * Math.max(1, poolWeight);
+  let acc = 0;
+  for (const item of pool) {
+    acc += item.weight;
+    if (targetInPool < acc) {
+      return item;
+    }
+  }
+  return pool[pool.length - 1] || STAGE_BACKGROUNDS[STAGE_BACKGROUNDS.length - 1];
+}
+
 export function pickWeightedStageBackground(
   rng: () => number = Math.random,
   unlockedIds?: Iterable<string> | null
 ): StageBackgroundItem {
-  // Roll family bucket first (`S/S+` 3%, `A/A+` 17%, `B/B+` 35%, `C` 45% = 100%)
-  // and distribute that family's probability across currently eligible items in the family
-  // so `B+` has 0% chance until all base `B` items are unlocked (and likewise for `A+` / `S+`).
   const totalFamilyWeight = BASE_TIER_ORDER.reduce((sum, t) => sum + TIER_DROP_RATES[t], 0);
   const clampedRoll = Math.min(0.999999999, Math.max(0, rng())) * totalFamilyWeight;
 
@@ -995,10 +1115,7 @@ export function pickWeightedStageBackground(
   }
 
   const familyBucketWeight = Math.max(1, TIER_DROP_RATES[chosenFamily]);
-  const withinBucketFraction = Math.min(
-    0.999999999,
-    Math.max(0, (clampedRoll - familyStart) / familyBucketWeight)
-  );
+  const withinBucketFraction = (clampedRoll - familyStart) / familyBucketWeight;
 
   const familyEligible = STAGE_BACKGROUNDS.filter(
     (item) =>
@@ -1010,16 +1127,53 @@ export function pickWeightedStageBackground(
       ? familyEligible
       : STAGE_BACKGROUNDS.filter((item) => getBaseStageTier(item.tier) === chosenFamily);
 
-  const poolWeight = pool.reduce((sum, item) => sum + item.weight, 0);
-  const targetInPool = withinBucketFraction * Math.max(1, poolWeight);
-  let acc = 0;
-  for (const item of pool) {
-    acc += item.weight;
-    if (targetInPool < acc) {
-      return item;
-    }
+  return pickWeightedFromPool(pool, withinBucketFraction);
+}
+
+function applyBackgroundAcquisition(
+  state: StageEconomyState,
+  picked: StageBackgroundItem
+): {
+  isNewUnlock: boolean;
+  previousStackCount: number;
+  newStackCount: number;
+  craftedPrismTier: GuaranteedPrismTier | null;
+  nextUnlockedIds: string[];
+  nextOwnedCounts: Record<string, number>;
+  nextGuaranteedPrisms: Record<GuaranteedPrismTier, number>;
+} {
+  const alreadyUnlocked = state.unlockedIds.includes(picked.id);
+  const isNewUnlock = !alreadyUnlocked;
+  const nextUnlockedIds = isNewUnlock ? [...state.unlockedIds, picked.id] : [...state.unlockedIds];
+  const previousStackCount = getBackgroundStackCount(state, picked.id);
+  const incremented = previousStackCount + 1;
+
+  let newStackCount = incremented;
+  let craftedPrismTier: GuaranteedPrismTier | null = null;
+  const nextGuaranteedPrisms: Record<GuaranteedPrismTier, number> = { ...state.guaranteedPrisms };
+
+  if (incremented >= SYNTHESIS_STACK_REQUIRED) {
+    const craftedCount = Math.floor(incremented / SYNTHESIS_STACK_REQUIRED);
+    newStackCount = incremented % SYNTHESIS_STACK_REQUIRED;
+    craftedPrismTier = resolveSynthesisPrismTier(picked.tier);
+    nextGuaranteedPrisms[craftedPrismTier] =
+      (nextGuaranteedPrisms[craftedPrismTier] ?? 0) + craftedCount;
   }
-  return pool[pool.length - 1] || STAGE_BACKGROUNDS[STAGE_BACKGROUNDS.length - 1];
+
+  const nextOwnedCounts: Record<string, number> = {
+    ...state.ownedCounts,
+    [picked.id]: newStackCount,
+  };
+
+  return {
+    isNewUnlock,
+    previousStackCount,
+    newStackCount,
+    craftedPrismTier,
+    nextUnlockedIds,
+    nextOwnedCounts,
+    nextGuaranteedPrisms,
+  };
 }
 
 export function rollBackgroundGacha(
@@ -1032,6 +1186,8 @@ export function rollBackgroundGacha(
   const costI = usedFreeDraw ? 0 : STORE_DRAW_COST_I;
 
   if (!usedFreeDraw && normalized.iBalance < STORE_DRAW_COST_I) {
+    const equippedBg = getStageBackgroundById(normalized.equippedBackgroundId);
+    const currentStack = getBackgroundStackCount(normalized, equippedBg.id);
     return {
       ok: false,
       reason: 'insufficient_i',
@@ -1039,25 +1195,26 @@ export function rollBackgroundGacha(
       costI: STORE_DRAW_COST_I,
       refundI: 0,
       isNewUnlock: false,
-      background: getStageBackgroundById(normalized.equippedBackgroundId),
+      background: equippedBg,
+      previousStackCount: currentStack,
+      newStackCount: currentStack,
+      craftedPrismTier: null,
+      usedPrismTier: null,
       nextState: normalized,
     };
   }
 
   const picked = pickWeightedStageBackground(rng, normalized.unlockedIds);
-  const alreadyUnlocked = normalized.unlockedIds.includes(picked.id);
-  const isNewUnlock = !alreadyUnlocked;
-  const refundI = alreadyUnlocked ? DUPLICATE_REFUND_I : 0;
-  const nextUnlockedIds = isNewUnlock
-    ? [...normalized.unlockedIds, picked.id]
-    : normalized.unlockedIds;
+  const acquired = applyBackgroundAcquisition(normalized, picked);
+  const nextBalance = Math.max(0, normalized.iBalance - costI);
 
-  const nextBalance = Math.max(0, normalized.iBalance - costI + refundI);
   const nextState: StageEconomyState = {
     ...normalized,
     iBalance: nextBalance,
-    unlockedIds: nextUnlockedIds,
-    equippedBackgroundId: isNewUnlock ? picked.id : normalized.equippedBackgroundId,
+    unlockedIds: acquired.nextUnlockedIds,
+    ownedCounts: acquired.nextOwnedCounts,
+    guaranteedPrisms: acquired.nextGuaranteedPrisms,
+    equippedBackgroundId: normalized.equippedBackgroundId,
     lastFreeDrawDate: usedFreeDraw ? todayDateKey : normalized.lastFreeDrawDate,
     totalDraws: normalized.totalDraws + 1,
   };
@@ -1066,9 +1223,84 @@ export function rollBackgroundGacha(
     ok: true,
     usedFreeDraw,
     costI,
-    refundI,
-    isNewUnlock,
+    refundI: 0,
+    isNewUnlock: acquired.isNewUnlock,
     background: picked,
+    previousStackCount: acquired.previousStackCount,
+    newStackCount: acquired.newStackCount,
+    craftedPrismTier: acquired.craftedPrismTier,
+    usedPrismTier: null,
+    nextState,
+  };
+}
+
+export function consumeGuaranteedPrism(
+  state: StageEconomyState,
+  prismTier: GuaranteedPrismTier,
+  rng: () => number = Math.random
+): GachaRollOutcome {
+  const normalized = normalizeEconomyState(state);
+  const available = normalized.guaranteedPrisms[prismTier] ?? 0;
+
+  if (available < 1) {
+    const equippedBg = getStageBackgroundById(normalized.equippedBackgroundId);
+    const currentStack = getBackgroundStackCount(normalized, equippedBg.id);
+    return {
+      ok: false,
+      reason: 'insufficient_prism',
+      usedFreeDraw: false,
+      costI: 0,
+      refundI: 0,
+      isNewUnlock: false,
+      background: equippedBg,
+      previousStackCount: currentStack,
+      newStackCount: currentStack,
+      craftedPrismTier: null,
+      usedPrismTier: null,
+      nextState: normalized,
+    };
+  }
+
+  // Strictly exclude all '+' tiers from guaranteed prism draws (`B` / `A` / `S` base tiers only)
+  const basePool = STAGE_BACKGROUNDS.filter((bg) => bg.tier === prismTier);
+  const effectivePool =
+    prismTier === 'S'
+      ? (() => {
+          const unownedBaseS = basePool.filter((bg) => !normalized.unlockedIds.includes(bg.id));
+          return unownedBaseS.length > 0 ? unownedBaseS : basePool;
+        })()
+      : basePool;
+
+  const picked = pickWeightedFromPool(effectivePool, rng());
+  const deductedState: StageEconomyState = {
+    ...normalized,
+    guaranteedPrisms: {
+      ...normalized.guaranteedPrisms,
+      [prismTier]: Math.max(0, available - 1),
+    },
+  };
+  const acquired = applyBackgroundAcquisition(deductedState, picked);
+
+  const nextState: StageEconomyState = {
+    ...deductedState,
+    unlockedIds: acquired.nextUnlockedIds,
+    ownedCounts: acquired.nextOwnedCounts,
+    guaranteedPrisms: acquired.nextGuaranteedPrisms,
+    equippedBackgroundId: normalized.equippedBackgroundId,
+    totalDraws: normalized.totalDraws + 1,
+  };
+
+  return {
+    ok: true,
+    usedFreeDraw: false,
+    costI: 0,
+    refundI: 0,
+    isNewUnlock: acquired.isNewUnlock,
+    background: picked,
+    previousStackCount: acquired.previousStackCount,
+    newStackCount: acquired.newStackCount,
+    craftedPrismTier: acquired.craftedPrismTier,
+    usedPrismTier: prismTier,
     nextState,
   };
 }
@@ -1192,9 +1424,16 @@ export function createDemoCyberpunkEconomyState(
   const mergedUnlocked = Array.from(
     new Set([...normalized.unlockedIds, ...DEMO_CYBERPUNK_UNLOCKED_IDS])
   );
+  const mergedCounts: Record<string, number> = { ...normalized.ownedCounts };
+  for (const id of DEMO_CYBERPUNK_UNLOCKED_IDS) {
+    if (!(id in mergedCounts)) {
+      mergedCounts[id] = 1;
+    }
+  }
   return normalizeEconomyState({
     ...normalized,
     unlockedIds: mergedUnlocked,
+    ownedCounts: mergedCounts,
     equippedBackgroundId: DEMO_CYBERPUNK_STAGE_BACKGROUND_ID,
     lightingPreset: 'auto',
     lightingIntensity: DEMO_CYBERPUNK_LIGHTING_INTENSITY,

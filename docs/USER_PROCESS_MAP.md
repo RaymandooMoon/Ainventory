@@ -41,7 +41,7 @@ flowchart TD
         UPM_STUDIO_01["UPM-STUDIO-01 [E2E] 평면 룩북(Flat-Lay) 다중 레이어 조합 · 코디 저장"]
         UPM_STUDIO_02["UPM-STUDIO-02 [E2E] 360도 AI VTON 비동기 합성 · 중복 락 · 실패 자동 환불"]
         UPM_STUDIO_03["UPM-STUDIO-03 [E2E] 실시간 날씨 · 목적지 스트리트뷰 무대 연출 및 내일 코디 추천"]
-        UPM_STUDIO_04["UPM-STUDIO-04 [E2E] 배경 스토어 · 무료/i코인 뽑기 및 클라우드 경제 동기화"]
+        UPM_STUDIO_04["UPM-STUDIO-04 [E2E] 배경 스토어 · 풀스크린 3D 4막 시네마틱 뽑기 · 10스택 확정 프리즘 합성 및 클라우드 동기화"]
         UPM_STUDIO_05["UPM-STUDIO-05 [E2E] 10사과(APPLE 10) 3D/2D 미니게임 플레이 (/minigame)"]
     end
     subgraph DOM_D["D. 캘린더 · 여행 패킹 (3개)"]
@@ -118,7 +118,7 @@ flowchart TD
 | `UPM-STUDIO-01` | **P0** | 평면 룩북(Flat-Lay) 다중 레이어 조합 · 코디 저장 | `/`<br/>피팅 스튜디오 하단 서랍에서 상의·하의·아우터·신발·액세서리 장착 | 착장 조합 저장 완료 및 캘린더·히스토리에서 즉시 재사용 가능 | **E2E**: `inclusive-isometric-vton.spec.ts`, `vton-2d-viewer.spec.ts`<br/>API/Unit: `garmentMetadataCrud.test.ts`, `vtonUiRefinements.test.ts` |
 | `UPM-STUDIO-02` | **P0** | 360도 AI VTON 비동기 합성 · 중복 락 · 실패 자동 환불 | `/`<br/>피팅 스튜디오에서 AI 가상 피팅 실행 및 8각도 회전 탐색 | 8각도 포토리얼 피팅 결과 렌더링 또는 실패 시 크레딧 손실 0원 복구 | **E2E**: `inclusive-isometric-vton.spec.ts`, `vton-2d-viewer.spec.ts`<br/>API/Unit: `wave3VtonJobsAndBilling.test.ts`, `wave5LiveWiringAndLocks.test.ts` |
 | `UPM-STUDIO-03` | **P1** | 실시간 날씨 · 목적지 스트리트뷰 무대 연출 및 내일 코디 추천 | `/`<br/>스튜디오 상단 날씨 캡슐·장소 검색 또는 오후 8시 내일 코디 팝업 선택 | 날씨 레이어·스트리트뷰 배경 및 날씨 추천 착장 즉시 반영 | **E2E**: `mobile-flows.spec.ts`, `inclusive-isometric-vton.spec.ts`<br/>API/Unit: `serverSecurityAndEnvelope.test.ts`, `liveWeatherResolution.test.ts` |
-| `UPM-STUDIO-04` | **P2** | 배경 스토어 · 무료/i코인 뽑기 및 클라우드 경제 동기화 | `/`<br/>스튜디오 배경 스토어 버튼 선택 | 획득한 아키텍처 스테이지 배경 즉시 적용 및 서버 동기화 완료 | **E2E**: `mobile-flows.spec.ts`<br/>API/Unit: `wave2GrowthAndSync.test.ts`, `storeAndAttendance.test.ts` |
+| `UPM-STUDIO-04` | **P2** | 배경 스토어 · 풀스크린 3D 4막 시네마틱 뽑기 · 10스택 확정 프리즘 합성 및 클라우드 동기화 | `/`<br/>스튜디오 배경 스토어 버튼 선택<br/>`[data-open-store-btn="true"]` | 획득한 배경 인벤토리 스택·확정 프리즘·선택 착용 상태 반영 및 서버 동기화 완료<br/>`[data-store-draw-result="true"]` | **E2E**: `mobile-flows.spec.ts`<br/>API/Unit: `wave2GrowthAndSync.test.ts`, `storeAndAttendance.test.ts` |
 | `UPM-STUDIO-05` | **P2** | 10사과(APPLE 10) 3D/2D 미니게임 플레이 (/minigame) | `/minigame`<br/>/minigame 경로 진입 후 게임 시작 버튼 클릭 | 오류 없이 보드 인터랙션 및 점수 갱신 완료 | **E2E**: `minigame-apple-3d.spec.ts`<br/>API/Unit: `fruitBoxEngine.test.ts`, `fruitBoxStorage.test.ts` |
 
 ### D. 캘린더 · 여행 패킹 (3/3 E2E)

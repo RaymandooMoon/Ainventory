@@ -61,18 +61,27 @@ function buildSparkSeeds(): SparkSeed[] {
 }
 
 function resolveTierColors(tier: StageTierCode) {
-  if (tier === 'S' || tier === 'S+') {
-    _tierColor.setHex(tier === 'S+' ? 0xf8dc82 : 0xf5d06b);
-    _metalColor.setHex(0xe5bf62);
-  } else if (tier === 'A' || tier === 'A+') {
-    _tierColor.setHex(tier === 'A+' ? 0xe5effe : 0xd9e7fb);
-    _metalColor.setHex(0xcbd7e8);
-  } else if (tier === 'B' || tier === 'B+') {
-    _tierColor.setHex(tier === 'B+' ? 0xb4d4fd : 0x9ec5fb);
-    _metalColor.setHex(0xb8c5d6);
+  if (tier === 'S+') {
+    _tierColor.setHex(0xe879f9);
+    _metalColor.setHex(0xf5d06b);
+  } else if (tier === 'S') {
+    _tierColor.setHex(0xf5d06b);
+    _metalColor.setHex(0xd8b27a);
+  } else if (tier === 'A+') {
+    _tierColor.setHex(0x34d399);
+    _metalColor.setHex(0x4ade80);
+  } else if (tier === 'A') {
+    _tierColor.setHex(0x4ade80);
+    _metalColor.setHex(0x15803d);
+  } else if (tier === 'B+') {
+    _tierColor.setHex(0x38bdf8);
+    _metalColor.setHex(0x60a5fa);
+  } else if (tier === 'B') {
+    _tierColor.setHex(0x60a5fa);
+    _metalColor.setHex(0x2563eb);
   } else {
-    _tierColor.setHex(0xe4e0d8);
-    _metalColor.setHex(0xc8c3ba);
+    _tierColor.setHex(0xa1a1aa);
+    _metalColor.setHex(0xe4e0d8);
   }
 }
 

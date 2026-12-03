@@ -1359,10 +1359,13 @@ test.describe('Apple HIG Inventory-First IA & 2.5D Pipeline E2E', () => {
     await expect(tomorrowModal).toHaveCount(0);
   });
 
-  test('10. [UPM-ACCT-03][UPM-STUDIO-04][UPM-CAL-02] Nav bar 50% default opacity + Settings slider, 10 architectural stage backgrounds, Store free-draw speech bubble & gacha, and Calendar attendance (+10 i)', async ({
+  test('10. [UPM-ACCT-03][UPM-STUDIO-04][UPM-CAL-02] Nav bar 50% default opacity + Settings slider, 18 architectural stage backgrounds, Gacha V2 fullscreen 3D portal, 10-stack synthesis & B-prism draw, and Calendar attendance (+10 i)', async ({
     page,
-  }) => {
-    await loginAsLiveMember(page);
+  }, testInfo) => {
+    test.setTimeout(120000);
+    await loginAsLiveMember(page, {
+      account: testInfo.project.name === 'android-foldable' ? 'wife' : 'husband',
+    });
     await page.goto('/outfits');
 
     const studioCanvas = page.locator(`#${CARBON_DOM_CONTRACT.studio25dCanvasId}`);
@@ -1414,22 +1417,36 @@ test.describe('Apple HIG Inventory-First IA & 2.5D Pipeline E2E', () => {
     await freeBubble.click();
     const storeModal = page.locator('#stage-store-modal');
     await expect(storeModal).toBeVisible();
-    await expect(storeModal.locator('[data-store-balance="true"]')).toHaveText('0 i');
+    const storeBalanceEl = storeModal.locator('[data-store-balance="true"]');
+    await expect(storeBalanceEl).toHaveText(/^\d+ i$/);
+    const preFreeBalance = Number.parseInt((await storeBalanceEl.innerText()).trim(), 10) || 0;
     await expect(storeModal.locator('[data-store-collection-item]')).toHaveCount(18);
 
     const drawBtn = storeModal.locator('[data-store-draw-btn="true"]');
     await expect(drawBtn).toContainText(/무료 뽑기|Free Daily Draw/);
-    await drawBtn.click();
-    await expect(storeModal.locator('[data-store-phase="spinning"]')).toBeVisible();
-    await expect(storeModal.locator('[data-store-roulette-needle="true"]')).toBeVisible();
-    await expect(storeModal.locator('[data-store-draw-result="true"]')).toBeVisible({
-      timeout: 6000,
-    });
-    // First draw before collecting all base tiers must never drop a '+' tier (`S+`/`A+`/`B+`)
-    await expect(storeModal.locator('[data-store-reveal-tier]')).toHaveAttribute(
-      'data-store-reveal-tier',
-      /^[SABC]$/
+    const freeDrawPutPromise = page.waitForResponse(
+      (res) => res.url().includes('/api/user/economy') && res.request().method() === 'PUT',
+      { timeout: 25000 }
     );
+    await drawBtn.click();
+    const gachaPortal = page.locator('[data-gacha-cinematic-portal="true"]');
+    await expect(gachaPortal).toBeVisible();
+    const freeSkipBtn = gachaPortal.locator('[data-store-skip-spin="true"]');
+    await expect(freeSkipBtn).toBeVisible();
+    await freeSkipBtn.click();
+    await expect(gachaPortal).toHaveAttribute('data-gacha-act', 'act4', { timeout: 5000 });
+    await expect(gachaPortal.locator('[data-store-draw-result="true"]')).toBeVisible();
+    // First draw before collecting all base tiers must never drop a '+' tier (`S+`/`A+`/`B+`)
+    await expect(gachaPortal).toHaveAttribute('data-store-reveal-tier', /^[SABC]$/);
+    await expect(gachaPortal.locator('[data-store-equip-drawn="true"]')).toBeVisible();
+    await expect(gachaPortal.locator('[data-gacha-keep-btn="true"]')).toBeVisible();
+    const freePutRes = await freeDrawPutPromise;
+    expect(freePutRes.status()).toBe(200);
+    // Escape on Act 4 closes ONLY the fullscreen portal (keeping StoreModal open underneath)
+    await page.keyboard.press('Escape');
+    await expect(gachaPortal).toHaveCount(0);
+    await expect(storeModal).toBeVisible();
+    await expect(storeBalanceEl).toHaveText(`${preFreeBalance} i`);
     await page.keyboard.press('Escape');
     await expect(storeModal).toHaveCount(0);
     await expect(freeBubble).toHaveCount(0);
@@ -1478,18 +1495,14 @@ test.describe('Apple HIG Inventory-First IA & 2.5D Pipeline E2E', () => {
     await expect(studioCanvas).toHaveAttribute('data-stage-bg-id', 'c_atelier_plaster');
 
     // 4) Calendar tab -> Attendance check-in awards +10 i, increments streak, and stamps today
-    // Note: prior tests or Atelier Mastery level-ups on the shared member account may already hold remote `i` credits,
-    // so wait for `/api/economy/state` hydration and verify exact relative deltas (+10 i attendance, -10 i or -5 i draw).
     const econSyncPromise = page
-      .waitForResponse((res) => res.url().includes('/api/economy/state'), { timeout: 10000 })
+      .waitForResponse((res) => res.url().includes('/api/user/economy'), { timeout: 10000 })
       .catch(() => null);
     await page.locator('[data-nav-tab="calendar"]').click();
     await expect(page.locator('[data-calendar-attendance-card="true"]')).toBeVisible();
     await econSyncPromise;
     const calBalanceEl = page.locator('[data-calendar-i-balance="true"]');
     await expect(calBalanceEl).toHaveText(/^\d+ i$/);
-    // Allow React state commit after remote economy sync settles
-    await page.waitForTimeout(250);
     const preAttendanceBalance = Number.parseInt((await calBalanceEl.innerText()).trim(), 10) || 0;
     const expectedPostAttendance = preAttendanceBalance + 10;
     const attendanceBtn = page.locator('[data-calendar-attendance-btn="true"]');
@@ -1501,27 +1514,127 @@ test.describe('Apple HIG Inventory-First IA & 2.5D Pipeline E2E', () => {
     await expect(attendanceBtn).toBeDisabled();
     await expect(page.locator('[data-calendar-attended="true"]').first()).toBeVisible();
 
-    // 5) Return to Outfits -> paid 10 i backdrop gacha draw works, spins roulette, supports Skip, & spends 10 i (+5 i if duplicate)
+    // 5) Return to Outfits -> paid 10 i backdrop draw launches fullscreen 3D cinematic portal, supports strict Skip -> Act 4, and deducts exact 10 i (0 duplicate refund)
+    const studioEconGet = page
+      .waitForResponse(
+        (res) => res.url().includes('/api/user/economy') && res.request().method() === 'GET',
+        { timeout: 10000 }
+      )
+      .catch(() => null);
     await page.locator('[data-nav-tab="outfits"]').click();
+    await studioEconGet;
     await page.locator('[data-open-store-btn="true"]').click();
     await expect(storeModal).toBeVisible();
-    await expect(storeModal.locator('[data-store-balance="true"]')).toHaveText(
-      `${expectedPostAttendance} i`
-    );
+    await expect(storeBalanceEl).toHaveText(`${expectedPostAttendance} i`);
     await expect(storeModal.locator('[data-store-draw-btn="true"]')).toBeEnabled();
     await expect(storeModal.locator('[data-store-draw-btn="true"]')).toContainText('10 i');
-    await storeModal.locator('[data-store-draw-btn="true"]').click();
-    await expect(storeModal.locator('[data-store-phase="spinning"]')).toBeVisible();
-    const skipSpinBtn = storeModal.locator('[data-store-skip-spin="true"]');
-    if (await skipSpinBtn.isVisible()) {
-      await skipSpinBtn.click();
-    }
-    await expect(storeModal.locator('[data-store-draw-result="true"]')).toBeVisible();
-    const postDrawNoDup = Math.max(0, expectedPostAttendance - 10);
-    const postDrawWithDup = Math.max(0, expectedPostAttendance - 5);
-    await expect(storeModal.locator('[data-store-balance="true"]')).toHaveText(
-      new RegExp(`^(${postDrawNoDup}|${postDrawWithDup}) i$`)
+
+    const paidDrawPutPromise = page.waitForResponse(
+      (res) => res.url().includes('/api/user/economy') && res.request().method() === 'PUT',
+      { timeout: 25000 }
     );
+    await storeModal.locator('[data-store-draw-btn="true"]').click();
+    await expect(gachaPortal).toBeVisible();
+    const skipSpinBtn = gachaPortal.locator('[data-store-skip-spin="true"]');
+    await expect(skipSpinBtn).toBeVisible();
+    await skipSpinBtn.click();
+    await expect(gachaPortal).toHaveAttribute('data-gacha-act', 'act4', { timeout: 5000 });
+    await expect(gachaPortal.locator('[data-store-draw-result="true"]')).toBeVisible();
+    await expect(gachaPortal.locator('[data-store-equip-drawn="true"]')).toBeVisible();
+    await expect(gachaPortal.locator('[data-gacha-keep-btn="true"]')).toBeVisible();
+    const paidPutRes = await paidDrawPutPromise;
+    expect(paidPutRes.status()).toBe(200);
+    await gachaPortal.locator('[data-gacha-keep-btn="true"]').click();
+    await expect(gachaPortal).toHaveCount(0);
+
+    const expectedPostPaidDraw = Math.max(0, expectedPostAttendance - 10);
+    await expect(storeBalanceEl).toHaveText(`${expectedPostPaidDraw} i`);
+
+    // 6) Seed 9/10 stacks on both base B stages + 1 B-tier Guaranteed Prism + 10 i ->
+    //    deterministic 0 i B-prism draw triggers 9->10->0 synthesis crafting an A-tier prism!
+    const balanceForStep6 = expectedPostPaidDraw + 10;
+    await page.evaluate((bal) => {
+      const key = 'ainventory_stage_economy_v1';
+      const raw = window.localStorage.getItem(key);
+      const parsed = raw ? JSON.parse(raw) : {};
+      const next = {
+        ...parsed,
+        iBalance: bal,
+        unlockedIds: Array.from(
+          new Set([
+            ...(parsed.unlockedIds || []),
+            'c_atelier_plaster',
+            'b_seoul_cafe_terrace',
+            'b_minimal_loft_window',
+          ])
+        ),
+        ownedCounts: {
+          ...(parsed.ownedCounts || {}),
+          c_atelier_plaster: 9,
+          b_seoul_cafe_terrace: 9,
+          b_minimal_loft_window: 9,
+        },
+        guaranteedPrisms: { B: 1, A: 0, S: 0 },
+      };
+      window.localStorage.setItem(key, JSON.stringify(next));
+      window.dispatchEvent(new CustomEvent('ainventory:economy-updated', { detail: next }));
+    }, balanceForStep6);
+
+    await expect(storeModal.locator('[data-store-stack-badge="c_atelier_plaster"]')).toHaveText(
+      '×9'
+    );
+    await expect(storeModal.locator('[data-store-stack-meter="c_atelier_plaster"]')).toContainText(
+      '9/10'
+    );
+    await expect(storeModal.locator('[data-prism-count="B"]')).toHaveText('×1');
+    const prismUseBtnB = storeModal.locator('[data-prism-use-btn="B"]');
+    await expect(prismUseBtnB).toBeEnabled();
+
+    // Verify Near-Synthesis sort filter chip orders 9/10 stacks first
+    await storeModal.locator('[data-store-filter="near"]').click();
+    await expect(storeModal.locator('[data-store-collection-item]').first()).toHaveAttribute(
+      'data-bg-stack-count',
+      '9'
+    );
+    await storeModal.locator('[data-store-filter="all"]').click();
+
+    const prismPutPromise = page.waitForResponse(
+      (res) => res.url().includes('/api/user/economy') && res.request().method() === 'PUT',
+      { timeout: 25000 }
+    );
+    await prismUseBtnB.click();
+
+    await expect(gachaPortal).toBeVisible();
+    const prismSkipBtn = gachaPortal.locator('[data-store-skip-spin="true"]');
+    await expect(prismSkipBtn).toBeVisible();
+    await prismSkipBtn.click();
+    await expect(gachaPortal).toHaveAttribute('data-gacha-act', 'act4', { timeout: 5000 });
+    await expect(gachaPortal.locator('[data-store-draw-result="true"]')).toBeVisible();
+
+    // Guaranteed B Prism strictly drops base B-tier (never B+), triggers 9->10->0 synthesis crafting A-tier prism
+    await expect(gachaPortal).toHaveAttribute('data-gacha-tier', 'B');
+    await expect(gachaPortal).toHaveAttribute('data-gacha-used-prism', 'B');
+    await expect(gachaPortal).toHaveAttribute('data-gacha-crafted-prism', 'A');
+    await expect(gachaPortal.locator('[data-gacha-synthesis-banner="true"]')).toBeVisible();
+    await expect(gachaPortal.locator('[data-gacha-stack-gauge="true"]')).toContainText('10 / 10');
+    await expect(gachaPortal.locator('[data-gacha-redraw-btn="true"]')).toBeEnabled();
+    const prismPutRes = await prismPutPromise;
+    expect(prismPutRes.status()).toBe(200);
+
+    // Equip the newly synthesized 0-stack base B background permanently & close portal
+    await gachaPortal.locator('[data-store-equip-drawn="true"]').click();
+    await expect(gachaPortal).toHaveCount(0);
+
+    // Verify 0 i spent, B prism decremented 1->0 (disabled), and A prism crafted 0->1 (enabled)!
+    await expect(storeBalanceEl).toHaveText(`${balanceForStep6} i`);
+    await expect(storeModal.locator('[data-prism-count="B"]')).toHaveText('×0');
+    await expect(prismUseBtnB).toBeDisabled();
+    await expect(storeModal.locator('[data-prism-count="A"]')).toHaveText('×1');
+    await expect(storeModal.locator('[data-prism-use-btn="A"]')).toBeEnabled();
+
+    await page.keyboard.press('Escape');
+    await expect(storeModal).toHaveCount(0);
+    await expect(studioCanvas).toHaveAttribute('data-stage-bg-tier', 'B');
   });
 });
 

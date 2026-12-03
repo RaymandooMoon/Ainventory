@@ -1,0 +1,476 @@
+import { type CSSProperties, useCallback, useEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
+import { FastForward } from 'lucide-react';
+import * as THREE from 'three';
+import {
+  type GachaRollOutcome,
+  STORE_DRAW_COST_I,
+  tierToCssSlug,
+} from '../../utils/stageBackgroundCatalog.ts';
+import { tx } from '../../utils/i18n.ts';
+import { pushBackHandler, triggerHaptic } from '../../utils/nativeBridge.ts';
+import {
+  detectSoftwareWebGlFromContext,
+  peekCachedSoftwareWebGl,
+  scheduleAfterSoftwareDraw,
+} from '../three/threeRuntimeCapabilities.ts';
+import { resolveGachaTierPalette } from '../../three/gacha/gachaTierPalette.ts';
+import {
+  type GachaCinematicAct,
+  GachaCinematicDirector,
+} from '../../three/gacha/gachaCinematicDirector.ts';
+import GachaPortalRevealHud from './GachaPortalRevealHud.tsx';
+import './GachaFullScreenPortal.css';
+
+export interface GachaFullScreenPortalProps {
+  open: boolean;
+  lang?: string;
+  outcome: GachaRollOutcome | null;
+  equippedBackgroundId: string;
+  iBalance: number;
+  freeDrawAvailable: boolean;
+  drawCostI?: number;
+  onEquipBackground: (backgroundId: string) => void;
+  onKeepInVault: () => void;
+  onRedraw: () => void;
+}
+
+function prefersReducedMotionNow(): boolean {
+  if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return false;
+  return window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+}
+
+function resolveActStatusText(
+  act: GachaCinematicAct,
+  lang: string,
+  bgName: string,
+  awakened: boolean
+): string {
+  if (act === 'act1' || act === 'hitstop') {
+    return tx(lang, '공간 프리즘 제련 중', 'Forging Spatial Prism');
+  }
+  if (act === 'act2') {
+    return awakened
+      ? tx(lang, '등급 각성!', 'Tier Awakening!')
+      : tx(lang, '공간 포털 개방 중', 'Opening Spatial Portal');
+  }
+  return bgName;
+}
+
+export default function GachaFullScreenPortal({
+  open,
+  lang = 'ko',
+  outcome,
+  equippedBackgroundId,
+  iBalance,
+  freeDrawAvailable,
+  drawCostI = STORE_DRAW_COST_I,
+  onEquipBackground,
+  onKeepInVault,
+  onRedraw,
+}: GachaFullScreenPortalProps) {
+  const hasOutcome = Boolean(outcome);
+  const canvasMountRef = useRef<HTMLDivElement | null>(null);
+  const directorRef = useRef<GachaCinematicDirector | null>(null);
+  const outcomeRef = useRef<GachaRollOutcome | null>(outcome);
+  const [act, setAct] = useState<GachaCinematicAct>('act1');
+  const [awakened, setAwakened] = useState(false);
+  const [webglUnavailable, setWebglUnavailable] = useState(false);
+  const [isSoftwareGlAttr, setIsSoftwareGlAttr] = useState<boolean>(
+    () => peekCachedSoftwareWebGl() ?? true
+  );
+
+  const actRef = useRef<GachaCinematicAct>(act);
+  const keepRef = useRef(onKeepInVault);
+  const skippedBeforeBootRef = useRef(false);
+  const contextLostRef = useRef(false);
+
+  useEffect(() => {
+    outcomeRef.current = outcome;
+    actRef.current = act;
+    keepRef.current = onKeepInVault;
+  }, [outcome, act, onKeepInVault]);
+
+  const handleSkip = useCallback(() => {
+    void triggerHaptic('selection');
+    skippedBeforeBootRef.current = true;
+    directorRef.current?.skipToAct4();
+    setAct('act4');
+  }, []);
+
+  // Lock body scroll & wire capture-phase Escape / Android hardware back stack while portal is open
+  useEffect(() => {
+    if (!open || !hasOutcome) return undefined;
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+
+    const onKeyDown = (ev: KeyboardEvent) => {
+      if (ev.key !== 'Escape') return;
+      ev.preventDefault();
+      ev.stopPropagation();
+      ev.stopImmediatePropagation?.();
+      if (actRef.current === 'act4') keepRef.current();
+      else handleSkip();
+    };
+    window.addEventListener('keydown', onKeyDown, true);
+    const removeBack = pushBackHandler(() => {
+      if (actRef.current === 'act4') keepRef.current();
+      else handleSkip();
+      return true;
+    });
+
+    return () => {
+      document.body.style.overflow = prevOverflow;
+      window.removeEventListener('keydown', onKeyDown, true);
+      removeBack();
+    };
+  }, [open, hasOutcome, handleSkip]);
+
+  // Boot & own WebGLRenderer + GachaCinematicDirector once per portal session
+  useEffect(() => {
+    if (!open || !hasOutcome || !outcomeRef.current) return undefined;
+    const container = canvasMountRef.current;
+    if (!container) return undefined;
+
+    let disposed = false;
+    let bootRafId = 0;
+    let cleanupRenderer: (() => void) | null = null;
+
+    const bootPortalWebGl = () => {
+      if (disposed || !outcomeRef.current) return;
+
+      let contextLost = false;
+      let rafId = 0;
+      const swTimerRef = { current: 0 };
+      let fallbackTimerId = 0;
+      let settledOnAct4 = false;
+
+      const cancelFrames = () => {
+        if (rafId) {
+          cancelAnimationFrame(rafId);
+          rafId = 0;
+        }
+        if (swTimerRef.current) {
+          window.clearTimeout(swTimerRef.current);
+          swTimerRef.current = 0;
+        }
+        if (fallbackTimerId) {
+          window.clearTimeout(fallbackTimerId);
+          fallbackTimerId = 0;
+        }
+      };
+
+      const cachedSw = peekCachedSoftwareWebGl();
+      let renderer: THREE.WebGLRenderer | null = null;
+      try {
+        renderer = new THREE.WebGLRenderer({
+          alpha: false,
+          antialias: cachedSw === false,
+          powerPreference: 'high-performance',
+          preserveDrawingBuffer: true,
+        });
+      } catch {
+        renderer = null;
+      }
+
+      if (!renderer) {
+        const reduced = prefersReducedMotionNow();
+        setWebglUnavailable(true);
+        setAct(reduced ? 'act4' : 'act2');
+        fallbackTimerId = window.setTimeout(() => {
+          if (!disposed) setAct('act4');
+        }, reduced ? 16 : 900);
+        cleanupRenderer = () => {
+          cancelFrames();
+        };
+        return;
+      }
+
+      const isSoftwareGl = detectSoftwareWebGlFromContext(renderer.getContext());
+      setWebglUnavailable(false);
+      setIsSoftwareGlAttr(isSoftwareGl);
+      setAwakened(false);
+
+      renderer.outputColorSpace = THREE.SRGBColorSpace;
+      renderer.toneMapping = isSoftwareGl ? THREE.NoToneMapping : THREE.ACESFilmicToneMapping;
+      renderer.toneMappingExposure = 1.12;
+      renderer.setPixelRatio(isSoftwareGl ? 0.5 : Math.min(window.devicePixelRatio || 1, 2));
+
+      const canvas = renderer.domElement;
+      canvas.className = 'gacha-portal-canvas';
+      container.replaceChildren(canvas);
+
+      const computeTargetSize = () => {
+        const rawW = Math.max(1, container.clientWidth || window.innerWidth || 390);
+        const rawH = Math.max(1, container.clientHeight || window.innerHeight || 844);
+        return {
+          w: isSoftwareGl ? Math.min(240, rawW) : rawW,
+          h: isSoftwareGl ? Math.min(420, rawH) : rawH,
+        };
+      };
+
+      const initialSize = computeTargetSize();
+      let lastSizedW = initialSize.w;
+      let lastSizedH = initialSize.h;
+      renderer.setSize(initialSize.w, initialSize.h, false);
+
+      let lastSec = performance.now() * 0.001;
+      const tick = () => {
+        if (disposed || contextLost) return;
+        const nowSec = performance.now() * 0.001;
+        const dt = Math.max(0.001, nowSec - lastSec);
+        lastSec = nowSec;
+        director.update(dt);
+        director.render();
+
+        if (isSoftwareGl && settledOnAct4) {
+          return;
+        }
+        if (isSoftwareGl) {
+          scheduleAfterSoftwareDraw(renderer, tick, swTimerRef);
+        } else {
+          rafId = requestAnimationFrame(tick);
+        }
+      };
+
+      const wakeLoop = () => {
+        if (disposed || contextLost) return;
+        cancelFrames();
+        lastSec = performance.now() * 0.001;
+        tick();
+      };
+
+      let bootFinished = false;
+      const director = new GachaCinematicDirector({
+        renderer,
+        isSoftwareGl,
+        callbacks: {
+          onActChange: (nextAct) => {
+            if (disposed) return;
+            settledOnAct4 = nextAct === 'act4';
+            setAct(nextAct);
+            if (isSoftwareGl && nextAct === 'act4') {
+              cancelFrames();
+              director.render();
+            } else if (bootFinished && isSoftwareGl && nextAct === 'act1') {
+              wakeLoop();
+            }
+          },
+          onHaptic: (style) => {
+            void triggerHaptic(style);
+          },
+          onFakeoutShatter: () => {
+            if (!disposed) setAwakened(true);
+          },
+          onThirdStageAwaken: () => {
+            if (!disposed) setAwakened(true);
+          },
+        },
+      });
+      directorRef.current = director;
+
+      const initialOutcome = outcomeRef.current;
+      director.startSequence({
+        background: initialOutcome.background,
+        usedPrismTier: initialOutcome.usedPrismTier,
+        reducedMotion: prefersReducedMotionNow(),
+      });
+      if (skippedBeforeBootRef.current) {
+        director.skipToAct4();
+      }
+      bootFinished = true;
+
+      const handleResize = () => {
+        if (disposed || !container) return;
+        const nextSize = computeTargetSize();
+        if (nextSize.w === lastSizedW && nextSize.h === lastSizedH) return;
+        lastSizedW = nextSize.w;
+        lastSizedH = nextSize.h;
+        director.resize(nextSize.w, nextSize.h);
+        if (!contextLost) director.render();
+      };
+
+      const resizeObserver =
+        typeof ResizeObserver !== 'undefined' ? new ResizeObserver(handleResize) : null;
+      resizeObserver?.observe(container);
+      window.addEventListener('resize', handleResize);
+
+      const onContextLost = (ev: Event) => {
+        ev.preventDefault();
+        contextLost = true;
+        contextLostRef.current = true;
+        cancelFrames();
+        setWebglUnavailable(true);
+        const reduced = prefersReducedMotionNow();
+        fallbackTimerId = window.setTimeout(() => {
+          if (!disposed && contextLost) setAct('act4');
+        }, reduced ? 16 : 900);
+      };
+      const onContextRestored = () => {
+        contextLost = false;
+        contextLostRef.current = false;
+        cancelFrames();
+        setWebglUnavailable(false);
+        director.handleContextRestored();
+        wakeLoop();
+      };
+      const onBeforeScreenshot = () => {
+        if (disposed || contextLost) return;
+        try {
+          director.render();
+        } catch {
+          // Non-fatal if context unavailable during screenshot capture
+        }
+      };
+
+      canvas.addEventListener('webglcontextlost', onContextLost, false);
+      canvas.addEventListener('webglcontextrestored', onContextRestored, false);
+      window.addEventListener('ainvtry:before-screenshot', onBeforeScreenshot);
+      if (!settledOnAct4) {
+        tick();
+      } else {
+        director.render();
+      }
+
+      cleanupRenderer = () => {
+        directorRef.current = null;
+        contextLostRef.current = false;
+        cancelFrames();
+        resizeObserver?.disconnect();
+        window.removeEventListener('resize', handleResize);
+        canvas.removeEventListener('webglcontextlost', onContextLost, false);
+        canvas.removeEventListener('webglcontextrestored', onContextRestored, false);
+        window.removeEventListener('ainvtry:before-screenshot', onBeforeScreenshot);
+        director.dispose();
+        renderer.dispose();
+        container.replaceChildren();
+      };
+    };
+
+    let bootTimerId = 0;
+    bootRafId = requestAnimationFrame(() => {
+      bootRafId = 0;
+      if (disposed) return;
+      bootTimerId = window.setTimeout(() => {
+        bootTimerId = 0;
+        bootPortalWebGl();
+      }, 16);
+    });
+
+    return () => {
+      disposed = true;
+      skippedBeforeBootRef.current = false;
+      contextLostRef.current = false;
+      if (bootRafId) cancelAnimationFrame(bootRafId);
+      if (bootTimerId) window.clearTimeout(bootTimerId);
+      cleanupRenderer?.();
+    };
+  }, [open, hasOutcome]);
+
+  // Reuse active WebGLRenderer & director cleanly on subsequent redraws
+  const lastStartedOutcomeRef = useRef<GachaRollOutcome | null>(null);
+  useEffect(() => {
+    if (!open || !outcome) {
+      lastStartedOutcomeRef.current = null;
+      return;
+    }
+    if (lastStartedOutcomeRef.current === outcome) return;
+    const isSubsequent = lastStartedOutcomeRef.current !== null;
+    lastStartedOutcomeRef.current = outcome;
+    if (!isSubsequent) return;
+
+    skippedBeforeBootRef.current = false;
+    const resetId = window.setTimeout(() => {
+      setAwakened(false);
+      if (!directorRef.current || contextLostRef.current) setAct('act4');
+    }, 0);
+    if (directorRef.current && !contextLostRef.current) {
+      directorRef.current.startSequence({
+        background: outcome.background,
+        usedPrismTier: outcome.usedPrismTier,
+        reducedMotion: prefersReducedMotionNow(),
+      });
+    }
+    return () => {
+      window.clearTimeout(resetId);
+    };
+  }, [open, outcome]);
+
+  if (!open || !outcome || typeof document === 'undefined') {
+    return null;
+  }
+
+  const bg = outcome.background;
+  const palette = resolveGachaTierPalette(bg.tier);
+  const tierSlug = tierToCssSlug(bg.tier);
+  const bgTitle = lang === 'en' ? bg.nameEn : bg.nameKo;
+
+  const portalNode = (
+    <div
+      className={[
+        'gacha-portal-root',
+        `is-act-${act}`,
+        `is-tier-${tierSlug}`,
+        palette.isRainbowPrism ? 'is-rainbow-prism' : '',
+        webglUnavailable ? 'is-webgl-fallback' : '',
+      ]
+        .filter(Boolean)
+        .join(' ')}
+      style={
+        {
+          '--gacha-tier-primary': palette.cssPrimary,
+          '--gacha-tier-secondary': palette.cssSecondary,
+          '--gacha-tier-glow': palette.cssGlowRgba,
+        } as CSSProperties
+      }
+      role="dialog"
+      aria-modal="true"
+      aria-label={tx(lang, '공간 배경 시네마틱 포털', 'Spatial Stage Portal')}
+      data-gacha-cinematic-portal="true"
+      data-gacha-act={act}
+      data-gacha-tier={bg.tier}
+      data-gacha-used-prism={outcome.usedPrismTier || undefined}
+      data-gacha-crafted-prism={outcome.craftedPrismTier || undefined}
+      data-store-reveal-tier={act === 'act4' ? bg.tier : undefined}
+      data-software-gl={isSoftwareGlAttr ? 'true' : 'false'}
+    >
+      <div ref={canvasMountRef} className="gacha-portal-canvas-mount" aria-hidden="true" />
+      <div className="gacha-portal-vignette" aria-hidden="true" />
+
+      {act !== 'act4' ? (
+        <div className="gacha-portal-top-bar">
+          <div className="gacha-portal-act-pill" role="status" aria-live="polite">
+            <span className="gacha-portal-act-dot" aria-hidden="true" />
+            <span>{resolveActStatusText(act, lang, bgTitle, awakened)}</span>
+          </div>
+
+          <button
+            type="button"
+            className="gacha-portal-skip-btn"
+            data-store-skip-spin="true"
+            onClick={handleSkip}
+          >
+            <span>{tx(lang, '건너뛰기', 'Skip')}</span>
+            <FastForward size={14} aria-hidden="true" />
+          </button>
+        </div>
+      ) : (
+        <GachaPortalRevealHud
+          lang={lang}
+          outcome={outcome}
+          palette={palette}
+          tierSlug={tierSlug}
+          equippedBackgroundId={equippedBackgroundId}
+          iBalance={iBalance}
+          freeDrawAvailable={freeDrawAvailable}
+          drawCostI={drawCostI}
+          onEquipBackground={onEquipBackground}
+          onKeepInVault={onKeepInVault}
+          onRedraw={onRedraw}
+        />
+      )}
+    </div>
+  );
+
+  return createPortal(portalNode, document.body);
+}

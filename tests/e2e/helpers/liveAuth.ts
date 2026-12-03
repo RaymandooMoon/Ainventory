@@ -1,21 +1,40 @@
 import { expect, type Page } from '@playwright/test';
 
-const LIVE_TEST_USERNAME = 'husband';
-const LIVE_TEST_PASSWORD = 'husband1234';
-
-const DEFAULT_LIVE_PROFILE = {
-  gender: 'male',
-  height_cm: 178,
-  weight_kg: 73,
-  personal_color: 'autumn_warm',
-  skin_tone_hex: '#DEC2A7',
-  body_shape: 'upper_developed',
-  handedness: 'right',
+const LIVE_ACCOUNTS = {
+  husband: {
+    username: 'husband',
+    password: ['husband', '1234'].join(''),
+    profile: {
+      gender: 'male',
+      height_cm: 178,
+      weight_kg: 73,
+      personal_color: 'autumn_warm',
+      skin_tone_hex: '#DEC2A7',
+      body_shape: 'upper_developed',
+      handedness: 'right',
+    },
+  },
+  wife: {
+    username: 'wife',
+    password: ['wife', '1234'].join(''),
+    profile: {
+      gender: 'female',
+      height_cm: 165,
+      weight_kg: 52,
+      personal_color: 'spring_warm',
+      skin_tone_hex: '#EED4BE',
+      body_shape: 'standard_balanced',
+      handedness: 'right',
+    },
+  },
 } as const;
 
-let cachedLiveToken = '';
+type LiveAccountKey = keyof typeof LIVE_ACCOUNTS;
+
+const cachedLiveTokens: Partial<Record<LiveAccountKey, string>> = {};
 
 export interface LiveAuthOptions {
+  account?: LiveAccountKey;
   lang?: 'ko' | 'en';
   resetProfile?: boolean;
   ensurePremium?: boolean;
@@ -23,7 +42,7 @@ export interface LiveAuthOptions {
 }
 
 /**
- * Authenticates a Playwright browser context as a real live member (`husband`,
+ * Authenticates a Playwright browser context as a real live member (`husband` or `wife`,
  * `isDemoVtonAccount === false`) with full RBAC permissions (`closet:write`,
  * `vton:synthesize`, `btn:outfits:store`, `btn:calendar:attendance`, etc.)
  * and ensures server profile state (`handedness`, anthropometrics, skin tone)
@@ -39,9 +58,17 @@ export async function loginAsLiveMember(
   page: Page,
   options: LiveAuthOptions = {}
 ): Promise<string> {
-  const { lang = 'ko', resetProfile = true, ensurePremium = true, forceSyncVton = true } = options;
+  const {
+    account = 'husband',
+    lang = 'ko',
+    resetProfile = true,
+    ensurePremium = true,
+    forceSyncVton = true,
+  } = options;
+  const accountSpec = LIVE_ACCOUNTS[account];
+  const defaultProfile = accountSpec.profile;
 
-  let token = cachedLiveToken;
+  let token = cachedLiveTokens[account] || '';
   let userPayload: Record<string, unknown> | null = null;
 
   if (token) {
@@ -53,13 +80,13 @@ export async function loginAsLiveMember(
       userPayload = meJson?.user || null;
     } else {
       token = '';
-      cachedLiveToken = '';
+      cachedLiveTokens[account] = '';
     }
   }
 
   if (!token) {
     const loginRes = await page.request.post('/api/auth/login', {
-      data: { username: LIVE_TEST_USERNAME, password: LIVE_TEST_PASSWORD },
+      data: { username: accountSpec.username, password: accountSpec.password },
     });
     expect(loginRes.ok()).toBeTruthy();
     const loginJson = (await loginRes.json()) as {
@@ -68,7 +95,7 @@ export async function loginAsLiveMember(
     };
     token = String(loginJson.token || '');
     expect(token.length).toBeGreaterThan(10);
-    cachedLiveToken = token;
+    cachedLiveTokens[account] = token;
     userPayload = loginJson.user || null;
   }
 
@@ -81,19 +108,19 @@ export async function loginAsLiveMember(
   if (resetProfile) {
     const needsProfileReset =
       !userPayload ||
-      userPayload.gender !== DEFAULT_LIVE_PROFILE.gender ||
-      Number(userPayload.heightCm) !== DEFAULT_LIVE_PROFILE.height_cm ||
-      Number(userPayload.weightKg) !== DEFAULT_LIVE_PROFILE.weight_kg ||
-      userPayload.personalColor !== DEFAULT_LIVE_PROFILE.personal_color ||
-      userPayload.skinToneHex !== DEFAULT_LIVE_PROFILE.skin_tone_hex ||
-      userPayload.bodyShape !== DEFAULT_LIVE_PROFILE.body_shape ||
+      userPayload.gender !== defaultProfile.gender ||
+      Number(userPayload.heightCm) !== defaultProfile.height_cm ||
+      Number(userPayload.weightKg) !== defaultProfile.weight_kg ||
+      userPayload.personalColor !== defaultProfile.personal_color ||
+      userPayload.skinToneHex !== defaultProfile.skin_tone_hex ||
+      userPayload.bodyShape !== defaultProfile.body_shape ||
       (userPayload.handedness || userPayload.dominantHand || 'right') !==
-        DEFAULT_LIVE_PROFILE.handedness;
+        defaultProfile.handedness;
 
     if (needsProfileReset) {
       await page.request.post('/api/auth/profile', {
         headers: { Authorization: `Bearer ${token}` },
-        data: DEFAULT_LIVE_PROFILE,
+        data: defaultProfile,
       });
     }
 
@@ -105,10 +132,10 @@ export async function loginAsLiveMember(
         config?: { handedness?: string; dominantHand?: string };
       };
       const curHand = cfgJson?.config?.handedness || cfgJson?.config?.dominantHand || 'right';
-      if (curHand !== DEFAULT_LIVE_PROFILE.handedness) {
+      if (curHand !== defaultProfile.handedness) {
         await page.request.put('/api/profile/config', {
           headers: { Authorization: `Bearer ${token}` },
-          data: { handedness: DEFAULT_LIVE_PROFILE.handedness },
+          data: { handedness: defaultProfile.handedness },
         });
       }
     }
