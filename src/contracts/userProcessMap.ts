@@ -236,7 +236,7 @@ export const USER_PROCESS_MAP: readonly UserProcessJourney[] = Object.freeze([
     },
     sourceFiles: ['src/components/onboarding/OnboardingWizardModal.tsx', 'server/onboardingRoutes.js'],
     coverage: {
-      e2e: [],
+      e2e: ['tests/e2e/user-process-map-journeys.spec.ts'],
       api: ['tests/api/profileHandednessVton.test.ts'],
       unit: ['tests/unit/onboardingStarterCapsule.test.ts'],
     },
@@ -267,7 +267,7 @@ export const USER_PROCESS_MAP: readonly UserProcessJourney[] = Object.freeze([
       'server/closetRoutes.js',
     ],
     coverage: {
-      e2e: [],
+      e2e: ['tests/e2e/user-process-map-journeys.spec.ts'],
       api: ['tests/api/sharedClosetAndWishlist.test.ts'],
       unit: ['tests/unit/appRouter.test.ts'],
     },
@@ -328,7 +328,7 @@ export const USER_PROCESS_MAP: readonly UserProcessJourney[] = Object.freeze([
     },
     sourceFiles: ['src/components/BatchGarmentUploadSheet.tsx', 'src/components/WardrobeView.jsx'],
     coverage: {
-      e2e: [],
+      e2e: ['tests/e2e/user-process-map-journeys.spec.ts'],
       api: ['tests/api/wave1RetentionCore.test.ts'],
       unit: ['tests/unit/wave1CoreFixes.test.ts'],
     },
@@ -361,7 +361,7 @@ export const USER_PROCESS_MAP: readonly UserProcessJourney[] = Object.freeze([
     },
     sourceFiles: ['src/components/NewAcquisitionWizard.jsx', 'server/officialAcquisitionService.js'],
     coverage: {
-      e2e: [],
+      e2e: ['tests/e2e/user-process-map-journeys.spec.ts'],
       api: ['tests/api/wave1RetentionCore.test.ts'],
       unit: ['tests/unit/garmentAcquisition.test.ts'],
     },
@@ -450,7 +450,7 @@ export const USER_PROCESS_MAP: readonly UserProcessJourney[] = Object.freeze([
       'server/closetRoutes.js',
     ],
     coverage: {
-      e2e: [],
+      e2e: ['tests/e2e/user-process-map-journeys.spec.ts'],
       api: ['tests/api/sharedClosetAndWishlist.test.ts'],
       unit: ['tests/unit/closetService.test.ts'],
     },
@@ -1253,7 +1253,7 @@ export const USER_PROCESS_MAP: readonly UserProcessJourney[] = Object.freeze([
     },
     sourceFiles: ['src/components/AdminManagementView.jsx', 'server/productAnalyticsService.js', 'server/cbtGateService.js'],
     coverage: {
-      e2e: [],
+      e2e: ['tests/e2e/user-process-map-journeys.spec.ts'],
       api: ['tests/api/wave2GrowthAndSync.test.ts', 'tests/api/rbacSiteDemo.test.ts'],
       unit: ['tests/unit/adminCbtPanels.test.ts'],
     },
@@ -1288,7 +1288,7 @@ export const USER_PROCESS_MAP: readonly UserProcessJourney[] = Object.freeze([
       'scripts/send-founder-briefing-email.mjs',
     ],
     coverage: {
-      e2e: [],
+      e2e: ['tests/e2e/user-process-map-journeys.spec.ts'],
       api: ['tests/api/opsBriefingRouter.test.ts'],
       unit: ['tests/unit/founderBriefingAndAlerts.test.ts'],
     },

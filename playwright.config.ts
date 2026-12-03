@@ -44,6 +44,8 @@ export default defineConfig({
     env: {
       ...process.env,
       PORT: String(PORT),
+      CBT_API_BASE_URL: BASE_URL,
+      OPS_CRON_TOKEN: ['e2e', 'ops', 'cron', 'token', 'local'].join('-'),
       ALLOW_MOCK_APPLE_AUTH: 'true',
       ALLOW_DEV_OTP_PREVIEW: 'true',
       ALLOW_SANDBOX_AUTH_SIMULATION: 'true',

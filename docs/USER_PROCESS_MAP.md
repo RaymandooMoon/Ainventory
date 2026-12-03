@@ -8,9 +8,9 @@
 | 지표 | 현황 | 비고 |
 | :--- | :---: | :--- |
 | **전체 유저 여정** | **38개** | 8개 서비스 도메인 |
-| **Playwright 브라우저 E2E 커버리지** | **31 / 38 (82%)** | P0 핵심 여정 14/14 E2E 완료 |
+| **Playwright 브라우저 E2E 커버리지** | **38 / 38 (100%)** | P0 핵심 여정 14/14 E2E 완료 |
 | **API · 단위 테스트 커버리지** | **38 / 38 (100%)** | 전 도메인 계약 검증 |
-| **E2E 추가 보강 후보** | **7개** | `UPM-AUTH-04`, `UPM-AUTH-05`, `UPM-CLOSET-02`, `UPM-CLOSET-03`, `UPM-CLOSET-06`, `UPM-OPS-02`, `UPM-OPS-03` |
+| **E2E 추가 보강 후보** | **0개** | 없음 (100%) |
 
 ## 2. 전체 서비스 유저 프로세스 다이어그램
 
@@ -22,16 +22,16 @@ flowchart TD
         UPM_AUTH_01["UPM-AUTH-01 [E2E] 이메일 OTP 인증 회원가입 · 로그인"]
         UPM_AUTH_02["UPM-AUTH-02 [E2E] Google / Apple OAuth 소셜 로그인 및 네이티브 안전 브라우저"]
         UPM_AUTH_03["UPM-AUTH-03 [E2E] 데모 옷장 게스트 체험 및 RBAC 권한 가드"]
-        UPM_AUTH_04["UPM-AUTH-04 [API] 신규 회원 4단계 초기 온보딩 위자드"]
-        UPM_AUTH_05["UPM-AUTH-05 [API] 공유 옷장 초대 링크 수락 (/invite/:token)"]
+        UPM_AUTH_04["UPM-AUTH-04 [E2E] 신규 회원 4단계 초기 온보딩 위자드"]
+        UPM_AUTH_05["UPM-AUTH-05 [E2E] 공유 옷장 초대 링크 수락 (/invite/:token)"]
     end
     subgraph DOM_B["B. 내 옷장 · 의류 수집 (10개)"]
         UPM_CLOSET_01["UPM-CLOSET-01 [E2E] 앞·뒤 2장 촬영 AI 의류 등록 및 배경 정리"]
-        UPM_CLOSET_02["UPM-CLOSET-02 [API] 일괄 다중 의류 업로드 (최대 10벌 큐)"]
-        UPM_CLOSET_03["UPM-CLOSET-03 [API] 온라인 쇼핑몰 URL · 스크린샷 수집 등록"]
+        UPM_CLOSET_02["UPM-CLOSET-02 [E2E] 일괄 다중 의류 업로드 (최대 10벌 큐)"]
+        UPM_CLOSET_03["UPM-CLOSET-03 [E2E] 온라인 쇼핑몰 URL · 스크린샷 수집 등록"]
         UPM_CLOSET_04["UPM-CLOSET-04 [E2E] 오프라인 매장 빠른 중복 판독 · 패스 절약 기록"]
         UPM_CLOSET_05["UPM-CLOSET-05 [E2E] 의류 상세 조회 · 정보 수정 · 삭제 (/item/:id)"]
-        UPM_CLOSET_06["UPM-CLOSET-06 [API] 개인 · 공동 옷장 전환 및 가족·파트너 초대 관리"]
+        UPM_CLOSET_06["UPM-CLOSET-06 [E2E] 개인 · 공동 옷장 전환 및 가족·파트너 초대 관리"]
         UPM_CLOSET_07["UPM-CLOSET-07 [E2E] 라이브 카메라 실물 소유 인증 · 인벤토리 등급(Rarity) 필터"]
         UPM_CLOSET_08["UPM-CLOSET-08 [E2E] 아틀리에 마스터리 레벨업(Lv.1–99) · 3계열 스킬트리"]
         UPM_AI_01["UPM-AI-01 [E2E] Always-On 옷장 AI 채팅 & OpenRouter 1클릭 PKCE 연결"]
@@ -68,8 +68,8 @@ flowchart TD
     end
     subgraph DOM_H["H. CBT 피드백 · 관리자 (4개)"]
         UPM_OPS_01["UPM-OPS-01 [E2E] CBT 플로팅 구름 위젯 스크린샷 · 다중 이미지 버그/의견 제보"]
-        UPM_OPS_02["UPM-OPS-02 [API] 관리자 RBAC 권한 · CBT 초대코드 · D1/D7 코호트 분석 (/admin)"]
-        UPM_OPS_03["UPM-OPS-03 [API] 대표 정시 운영 브리핑(08:00·18:00 KST) 및 15분 장애 감시 알림"]
+        UPM_OPS_02["UPM-OPS-02 [E2E] 관리자 RBAC 권한 · CBT 초대코드 · D1/D7 코호트 분석 (/admin)"]
+        UPM_OPS_03["UPM-OPS-03 [E2E] 대표 정시 운영 브리핑(08:00·18:00 KST) 및 15분 장애 감시 알림"]
         UPM_OPS_04["UPM-OPS-04 [E2E] CBT 개선 방안 · 대표 1클릭 승인 · 안티그라비티 자동 개발/배포"]
     end
     START --> DOM_A
@@ -86,26 +86,26 @@ flowchart TD
 
 ## 3. 도메인별 시작점(Entry) · 끝점(Exit) · 테스트 임플란트 매트릭스
 
-### A. 진입 · 인증 · 온보딩 (3/5 E2E)
+### A. 진입 · 인증 · 온보딩 (5/5 E2E)
 
 | UPM-ID | 우선순위 | 여정 | 시작점 (Entry) | 끝점 (Exit) | 임플란트 테스트 |
 | :--- | :---: | :--- | :--- | :--- | :--- |
 | `UPM-AUTH-01` | **P0** | 이메일 OTP 인증 회원가입 · 로그인 | `/?auth=1`<br/>로그인 화면에서 이메일 인증 코드 발송 및 가입/로그인 제출 | 인증 세션 저장 후 메인 스튜디오(/) 안착 | **E2E**: `login-3d-silk.spec.ts`, `mobile-flows.spec.ts`<br/>API/Unit: `cbtAuthAndFeedback.test.ts`, `wave5LiveWiringAndLocks.test.ts` |
 | `UPM-AUTH-02` | **P0** | Google / Apple OAuth 소셜 로그인 및 네이티브 안전 브라우저 | `/?auth=1&stage=auth`<br/>로그인 화면(인트로 시작하기 통과 후)에서 Google 또는 Apple 계속하기 버튼 선택<br/>`#google-sign-in-btn` | 소셜 계정 세션 발급 및 인증된 앱 메인 진입 | **E2E**: `user-process-map-journeys.spec.ts`<br/>API/Unit: `googleAuth.test.ts`, `wave4PushScaleAndAuth.test.ts` |
 | `UPM-AUTH-03` | **P1** | 데모 옷장 게스트 체험 및 RBAC 권한 가드 | `/`<br/>로그인 없이 데모 옷장 체험 진입 또는 ?demo_vton=1 진입 | 로그인 장벽 없이 피팅·옷장 핵심 경험 제공 및 비인가 변경 차단 | **E2E**: `inclusive-isometric-vton.spec.ts`, `mobile-flows.spec.ts`<br/>API/Unit: `rbacSiteDemo.test.ts`, `demoVtonAccount.test.ts` |
-| `UPM-AUTH-04` | **P1** | 신규 회원 4단계 초기 온보딩 위자드 | `/`<br/>최초 가입 직후 온보딩 게이트 자동 오픈<br/>`[data-onboarding-gate="true"]` | onboardingCompleted=true 저장 후 온보딩 모달 종료 및 맞춤형 스튜디오 안착 | **E2E**: _미커버_<br/>API/Unit: `profileHandednessVton.test.ts`, `onboardingStarterCapsule.test.ts` |
-| `UPM-AUTH-05` | **P1** | 공유 옷장 초대 링크 수락 (/invite/:token) | `/invite/:token`<br/>가족·파트너가 보낸 초대 링크 진입 (비로그인 시 이메일 가입 후 수락)<br/>`[data-invite-accept-btn="true"]` | 공동 옷장 멤버 합류 완료 및 초대 오버레이 종료 후 옷장 스위처 반영 | **E2E**: _미커버_<br/>API/Unit: `sharedClosetAndWishlist.test.ts`, `appRouter.test.ts` |
+| `UPM-AUTH-04` | **P1** | 신규 회원 4단계 초기 온보딩 위자드 | `/`<br/>최초 가입 직후 온보딩 게이트 자동 오픈<br/>`[data-onboarding-gate="true"]` | onboardingCompleted=true 저장 후 온보딩 모달 종료 및 맞춤형 스튜디오 안착 | **E2E**: `user-process-map-journeys.spec.ts`<br/>API/Unit: `profileHandednessVton.test.ts`, `onboardingStarterCapsule.test.ts` |
+| `UPM-AUTH-05` | **P1** | 공유 옷장 초대 링크 수락 (/invite/:token) | `/invite/:token`<br/>가족·파트너가 보낸 초대 링크 진입 (비로그인 시 이메일 가입 후 수락)<br/>`[data-invite-accept-btn="true"]` | 공동 옷장 멤버 합류 완료 및 초대 오버레이 종료 후 옷장 스위처 반영 | **E2E**: `user-process-map-journeys.spec.ts`<br/>API/Unit: `sharedClosetAndWishlist.test.ts`, `appRouter.test.ts` |
 
-### B. 내 옷장 · 의류 수집 (7/10 E2E)
+### B. 내 옷장 · 의류 수집 (10/10 E2E)
 
 | UPM-ID | 우선순위 | 여정 | 시작점 (Entry) | 끝점 (Exit) | 임플란트 테스트 |
 | :--- | :---: | :--- | :--- | :--- | :--- |
 | `UPM-CLOSET-01` | **P0** | 앞·뒤 2장 촬영 AI 의류 등록 및 배경 정리 | `/closet`<br/>내 옷장 (+) 의류 등록 버튼 선택 | 내 옷장 그리드에 신규 의류 카드 노출 및 상세 시트 연결<br/>`[data-garment-id]` | **E2E**: `garment-registration-flow.spec.ts`, `mobile-flows.spec.ts`<br/>API/Unit: `garmentMetadataCrud.test.ts`, `wave1CoreFixes.test.ts` |
-| `UPM-CLOSET-02` | **P1** | 일괄 다중 의류 업로드 (최대 10벌 큐) | `/closet`<br/>옷장 툴바 [일괄 등록] 버튼 탭<br/>`[data-batch-upload-btn="true"]` | 배치 시트 종료 및 신규 등록 의류 카드가 옷장 그리드에 반영<br/>`[data-garment-id]` | **E2E**: _미커버_<br/>API/Unit: `wave1RetentionCore.test.ts`, `wave1CoreFixes.test.ts` |
-| `UPM-CLOSET-03` | **P1** | 온라인 쇼핑몰 URL · 스크린샷 수집 등록 | `/closet`<br/>의류 등록 시 온라인 링크·스크린샷 가져오기(NewAcquisitionWizard) 선택<br/>`[data-acq-entry="new_acquisition"]` | 공식 메타데이터가 잠금 보존된 의류 레코드 생성 및 그리드 반영<br/>`[data-garment-id]` | **E2E**: _미커버_<br/>API/Unit: `wave1RetentionCore.test.ts`, `garmentAcquisition.test.ts` |
+| `UPM-CLOSET-02` | **P1** | 일괄 다중 의류 업로드 (최대 10벌 큐) | `/closet`<br/>옷장 툴바 [일괄 등록] 버튼 탭<br/>`[data-batch-upload-btn="true"]` | 배치 시트 종료 및 신규 등록 의류 카드가 옷장 그리드에 반영<br/>`[data-garment-id]` | **E2E**: `user-process-map-journeys.spec.ts`<br/>API/Unit: `wave1RetentionCore.test.ts`, `wave1CoreFixes.test.ts` |
+| `UPM-CLOSET-03` | **P1** | 온라인 쇼핑몰 URL · 스크린샷 수집 등록 | `/closet`<br/>의류 등록 시 온라인 링크·스크린샷 가져오기(NewAcquisitionWizard) 선택<br/>`[data-acq-entry="new_acquisition"]` | 공식 메타데이터가 잠금 보존된 의류 레코드 생성 및 그리드 반영<br/>`[data-garment-id]` | **E2E**: `user-process-map-journeys.spec.ts`<br/>API/Unit: `wave1RetentionCore.test.ts`, `garmentAcquisition.test.ts` |
 | `UPM-CLOSET-04` | **P0** | 오프라인 매장 빠른 중복 판독 · 패스 절약 기록 | `/closet`<br/>옷장 상단 [매장 중복 확인] 버튼 탭<br/>`[data-store-quick-check-btn="true"]` | 중복 판독 모달·이력 패널 정상 동작 및 절약액 통계 반영<br/>`[data-store-quick-check-modal="true"]` | **E2E**: `user-process-map-journeys.spec.ts`<br/>API/Unit: `wave1RetentionCore.test.ts`, `storeQuickCheck.test.ts` |
 | `UPM-CLOSET-05` | **P0** | 의류 상세 조회 · 정보 수정 · 삭제 (/item/:id) | `/closet`<br/>옷장 그리드에서 의류 카드 탭<br/>`[data-garment-id]` | 수정 사항 즉시 반영 또는 삭제 후 그리드에서 제거 | **E2E**: `mobile-flows.spec.ts`, `garment-registration-flow.spec.ts`<br/>API/Unit: `garmentMetadataCrud.test.ts`, `garmentMetadataEngine.test.ts` |
-| `UPM-CLOSET-06` | **P1** | 개인 · 공동 옷장 전환 및 가족·파트너 초대 관리 | `/closet`<br/>내 옷장 헤더 옷장 전환 드롭다운 또는 공동 옷장 공유 버튼 탭<br/>`[data-open-shared-closet-btn="true"]` | 개인 보유 옷장 및 공동 옷장 전환·초대 링크 발급·멤버 동기화 완료 | **E2E**: _미커버_<br/>API/Unit: `sharedClosetAndWishlist.test.ts`, `closetService.test.ts` |
+| `UPM-CLOSET-06` | **P1** | 개인 · 공동 옷장 전환 및 가족·파트너 초대 관리 | `/closet`<br/>내 옷장 헤더 옷장 전환 드롭다운 또는 공동 옷장 공유 버튼 탭<br/>`[data-open-shared-closet-btn="true"]` | 개인 보유 옷장 및 공동 옷장 전환·초대 링크 발급·멤버 동기화 완료 | **E2E**: `user-process-map-journeys.spec.ts`<br/>API/Unit: `sharedClosetAndWishlist.test.ts`, `closetService.test.ts` |
 | `UPM-CLOSET-07` | **P1** | 라이브 카메라 실물 소유 인증 · 인벤토리 등급(Rarity) 필터 | `/closet`<br/>내 옷장 등급 필터·의류 등록 라이브 촬영 또는 상세 시트 [라이브 실물 인증] 버튼 탭<br/>`[data-rarity-filter-bar="true"]` | 실물 소유 인증 완료(possession_verified=true) 및 인벤토리 등급 프레임([data-inventory-grade="magic"])·필터 반영<br/>`[data-inventory-grade="magic"]` | **E2E**: `user-process-map-journeys.spec.ts`<br/>API/Unit: `phase1PossessionAndProgression.test.ts`, `inventoryRarityAndProgression.test.ts` |
 | `UPM-CLOSET-08` | **P1** | 아틀리에 마스터리 레벨업(Lv.1–99) · 3계열 스킬트리 | `/closet`<br/>내 옷장 상단 [Lv.X · SP] 마스터리 배지 또는 레벨업 토스트 [스킬트리] 버튼 탭<br/>`[data-atelier-mastery-trigger="true"]` | 아틀리에 마스터리 시트에서 스킬 해금·칭호 변경·초기화가 서버와 실시간 동기화됨<br/>`[data-atelier-mastery-sheet="true"]` | **E2E**: `user-process-map-journeys.spec.ts`<br/>API/Unit: `phase1PossessionAndProgression.test.ts`, `inventoryRarityAndProgression.test.ts` |
 | `UPM-AI-01` | **P1** | Always-On 옷장 AI 채팅 & OpenRouter 1클릭 PKCE 연결 | `/closet`<br/>내 옷장 상단 [옷장 AI] 버튼 탭 (또는 계정 설정 AI 커넥터 패널 진입)<br/>`[data-closet-ai-trigger="true"]` | 옷장 AI 채팅 시트([data-closet-ai-sheet="true"])에서 보유 의류 기반 답변 및 인용 카드가 렌더링되고, OpenRouter PKCE 연결 시 크레딧 차감 없이 대화 가능<br/>`[data-closet-ai-sheet="true"]` | **E2E**: `user-process-map-journeys.spec.ts`<br/>API/Unit: `phase2AlwaysOnAiAndMcp.test.ts`, `phase2AlwaysOnAiAndMcp.test.ts` |
@@ -155,13 +155,13 @@ flowchart TD
 | `UPM-ACCT-04` | **P0** | 계정 및 모든 개인 데이터 즉시 영구 삭제 (PIPA / 스토어 5.1.1) | `/stats`<br/>계정 설정 최하단 [계정 영구 삭제] 2단계 확인 실행 | 계정 영구 삭제 완료 및 로그아웃/초기 화면 전환 | **E2E**: `mobile-flows.spec.ts`<br/>API/Unit: `cbtAuthAndFeedback.test.ts`, `p0FrontendFixes.test.ts` |
 | `UPM-AI-02` | **P1** | ChatGPT · Claude 원격 MCP 커넥터 (OAuth 2.1 + PKCE S256 + Streamable HTTP) | `/stats, /oauth/authorize`<br/>계정 설정 AI 커넥터 패널의 MCP 카드에서 주소 복사 또는 외부 AI 앱 OAuth 승인 진입<br/>`[data-ai-mcp-card="true"]` | OAuth 2.1 + PKCE S256 승인 모달([data-mcp-oauth-consent="true"])을 통해 외부 AI 앱 연결 완료 및 설정에서 즉시 해제 가능<br/>`[data-mcp-oauth-consent="true"]` | **E2E**: `user-process-map-journeys.spec.ts`<br/>API/Unit: `phase2AlwaysOnAiAndMcp.test.ts`, `phase2AlwaysOnAiAndMcp.test.ts` |
 
-### H. CBT 피드백 · 관리자 (2/4 E2E)
+### H. CBT 피드백 · 관리자 (4/4 E2E)
 
 | UPM-ID | 우선순위 | 여정 | 시작점 (Entry) | 끝점 (Exit) | 임플란트 테스트 |
 | :--- | :---: | :--- | :--- | :--- | :--- |
 | `UPM-OPS-01` | **P1** | CBT 플로팅 구름 위젯 스크린샷 · 다중 이미지 버그/의견 제보 | `/stats`<br/>화면 우측 하단 플로팅 구름 버튼 탭<br/>`[data-testid="cbt-cloud-fab"]` | POST /api/cbt/feedback 2xx 접수 완료 및 전송 확인 화면 표시<br/>`[data-testid="cbt-feedback-sheet"]` | **E2E**: `user-process-map-journeys.spec.ts`<br/>API/Unit: `cbtAuthAndFeedback.test.ts`, `cbtFloatingCloudWidget.test.ts` |
-| `UPM-OPS-02` | **P1** | 관리자 RBAC 권한 · CBT 초대코드 · D1/D7 코호트 분석 (/admin) | `/admin`<br/>관리자 계정으로 하단 [Admin] 탭 진입<br/>`[data-admin-management-page="true"]` | 관리자 서브탭 전환 및 권한·CBT 정책 실시간 반영<br/>`[data-admin-subtab="analytics"]` | **E2E**: _미커버_<br/>API/Unit: `wave2GrowthAndSync.test.ts`, `rbacSiteDemo.test.ts` |
-| `UPM-OPS-03` | **P1** | 대표 정시 운영 브리핑(08:00·18:00 KST) 및 15분 장애 감시 알림 | `/api/ops/founder-briefing`<br/>GCP Cloud Scheduler(OIDC) 또는 운영 토큰으로 정시 브리핑·15분 장애 감시 호출 | 브리핑 슬롯별 1회 발송(ops_briefing_dispatches) 및 장애·복구 상태 기록(ops_watchdog_state) | **E2E**: _미커버_<br/>API/Unit: `opsBriefingRouter.test.ts`, `founderBriefingAndAlerts.test.ts` |
+| `UPM-OPS-02` | **P1** | 관리자 RBAC 권한 · CBT 초대코드 · D1/D7 코호트 분석 (/admin) | `/admin`<br/>관리자 계정으로 하단 [Admin] 탭 진입<br/>`[data-admin-management-page="true"]` | 관리자 서브탭 전환 및 권한·CBT 정책 실시간 반영<br/>`[data-admin-subtab="analytics"]` | **E2E**: `user-process-map-journeys.spec.ts`<br/>API/Unit: `wave2GrowthAndSync.test.ts`, `rbacSiteDemo.test.ts` |
+| `UPM-OPS-03` | **P1** | 대표 정시 운영 브리핑(08:00·18:00 KST) 및 15분 장애 감시 알림 | `/api/ops/founder-briefing`<br/>GCP Cloud Scheduler(OIDC) 또는 운영 토큰으로 정시 브리핑·15분 장애 감시 호출 | 브리핑 슬롯별 1회 발송(ops_briefing_dispatches) 및 장애·복구 상태 기록(ops_watchdog_state) | **E2E**: `user-process-map-journeys.spec.ts`<br/>API/Unit: `opsBriefingRouter.test.ts`, `founderBriefingAndAlerts.test.ts` |
 | `UPM-OPS-04` | **P1** | CBT 개선 방안 · 대표 1클릭 승인 · 안티그라비티 자동 개발/배포 | `/admin, /api/admin/cbt-feedback/:id/approve`<br/>브리핑 이메일 7일 서명 승인 링크 열람 또는 관리자 CBT 피드백함 승인 버튼 클릭<br/>`[data-cbt-approve-deploy-btn]` | 승인·보류 상태 영속 저장, GitHub Actions 개발·배포 워크플로우 실행 및 관리자 승인 블록 상태 반영<br/>`[data-cbt-approval-block]` | **E2E**: `user-process-map-journeys.spec.ts`<br/>API/Unit: `cbtAuthAndFeedback.test.ts`, `cbtApprovedDevRunner.test.ts` |
 
 ## 4. 자동 유지보수 · QC 거버넌스

@@ -786,6 +786,215 @@ test.describe('Executable User Process Map — 7 Core P0/P1 Journeys E2E', () =>
       }
     }
   );
+
+  test(
+    journeyTitle(
+      'UPM-CLOSET-02',
+      'opens BatchGarmentUploadSheet, queues 2 garments, and persists them via POST /api/garments'
+    ),
+    async ({ page }) => {
+      // Short-circuit ONNX/CDN download and vision AI so batch queue settles deterministically
+      await page.route('**/*imgly*', (route) => route.abort());
+      await page.route('**/api/vision/analyze-garment', async (route) => {
+        await route.fulfill({
+          status: 200,
+          contentType: 'application/json',
+          body: JSON.stringify({
+            analysis: {
+              name: '배치 테스트 울 니트',
+              brand: 'COS',
+              category: 'top',
+              subcategory: '니트',
+              color_name: '차콜',
+              color_hex: '#3A3A3C',
+              fabric: 'Wool 100%',
+              seasons: ['가을', '겨울'],
+            },
+          }),
+        });
+      });
+
+      await page.goto('/closet', { waitUntil: 'domcontentloaded' });
+      await assertJourneyEntry(page, 'UPM-CLOSET-02', { timeout: 15000 });
+      await page.locator('[data-batch-upload-btn="true"]').click();
+
+      const sheet = page.locator('[data-batch-upload-sheet="true"]');
+      await expect(sheet).toBeVisible({ timeout: 10000 });
+
+      // Minimal valid 1x1 PNG buffer
+      const tinyPng = Buffer.from(
+        'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==',
+        'base64'
+      );
+      await sheet.locator('[data-batch-file-input="true"]').setInputFiles([
+        { name: 'batch-knit-1.png', mimeType: 'image/png', buffer: tinyPng },
+        { name: 'batch-knit-2.png', mimeType: 'image/png', buffer: tinyPng },
+      ]);
+
+      await expect(sheet.locator('[data-batch-item-card="0"]')).toBeVisible({ timeout: 15000 });
+      await expect(sheet.locator('[data-batch-item-card="1"]')).toBeVisible({ timeout: 15000 });
+
+      const submitBtn = sheet.locator('[data-batch-submit-btn="true"]');
+      await expect(submitBtn).toBeEnabled({ timeout: 25000 });
+
+      const savePromise = page.waitForResponse(
+        (res) => res.url().includes('/api/garments') && res.request().method() === 'POST',
+        { timeout: 20000 }
+      );
+      await submitBtn.click();
+      const saveRes = await savePromise;
+      expect(saveRes.ok()).toBeTruthy();
+
+      await expect(sheet).toHaveCount(0, { timeout: 15000 });
+      await assertJourneyExit(page, 'UPM-CLOSET-02', { timeout: 15000 });
+    }
+  );
+
+  test(
+    journeyTitle(
+      'UPM-CLOSET-03',
+      'imports an online product via NewAcquisitionWizard URL ingest and saves official specs to My Closet'
+    ),
+    async ({ page }) => {
+      const tinyPngDataUrl =
+        'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==';
+
+      await page.route('**/api/garments/url-ingest', async (route) => {
+        await route.fulfill({
+          status: 200,
+          contentType: 'application/json',
+          body: JSON.stringify({
+            status: 'ready',
+            official_lookup_token: 'e2e_mock_url_token',
+            snapshot: {
+              source_channel: 'online_url',
+              official_name: '르메르 릴랙스 울 코트',
+              brand: 'LEMAIRE',
+              category: 'outer',
+              subcategory: '코트',
+              color_name: '다크 브라운',
+              color_hex: '#3E2F27',
+              fabric: 'Wool 100%',
+              material_composition: '버진 울 100%',
+              care_tip: '드라이클리닝 권장',
+              retail_price_krw: 1480000,
+              official_source_url: 'https://www.lemaire.fr/products/relaxed-wool-coat',
+              available_sizes: ['S', 'M', 'L'],
+              size_measurements: {
+                M: { chest_cm: 60, shoulder_cm: 49, length_cm: 112 },
+              },
+              front_image_data: tinyPngDataUrl,
+            },
+            duplicate_check: {
+              similar_count: 0,
+              max_similarity: 0,
+              similar_items: [],
+            },
+          }),
+        });
+      });
+
+      // Forward official snapshot fields to real POST /api/garments (replacing synthetic lookup token) so DB persistence runs end-to-end
+      await page.route('**/api/garments', async (route) => {
+        if (route.request().method() === 'POST') {
+          const payload = route.request().postDataJSON() as Record<string, unknown> | null;
+          if (payload && payload.official_lookup_token === 'e2e_mock_url_token') {
+            const { official_lookup_token: _ignored, ...rest } = payload;
+            await route.continue({
+              postData: JSON.stringify({
+                ...rest,
+                name: '르메르 릴랙스 울 코트',
+                brand: 'LEMAIRE',
+                category: 'outer',
+                subcategory: '코트',
+                color_name: '다크 브라운',
+                color_hex: '#3E2F27',
+                fabric: 'Wool 100%',
+                price: 1480000,
+                official_source_url: 'https://www.lemaire.fr/products/relaxed-wool-coat',
+              }),
+            });
+            return;
+          }
+        }
+        await route.continue();
+      });
+
+      await page.goto('/closet', { waitUntil: 'domcontentloaded' });
+      const addBtn = page.locator('#open-add-garment-btn');
+      await expect(addBtn).toBeVisible({ timeout: 15000 });
+      await addBtn.click();
+
+      await assertJourneyEntry(page, 'UPM-CLOSET-03', { timeout: 15000 });
+      await page.locator('[data-acq-entry="new_acquisition"]').click();
+
+      await page.locator('[data-acq-channel="online"]').click();
+      await expect(page.locator('[data-acq-online-url-panel="true"]')).toBeVisible({ timeout: 10000 });
+      await page
+        .locator('[data-acq-online-url-input="true"]')
+        .fill('https://www.lemaire.fr/products/relaxed-wool-coat');
+      await page.locator('[data-acq-online-url-submit="true"]').click();
+
+      await expect(page.locator('[data-official-locked-specs="true"]')).toBeVisible({ timeout: 15000 });
+      await expect(page.locator('[data-official-locked-specs="true"]')).toContainText('LEMAIRE');
+
+      await page.locator('[data-official-size-option="M"]').click();
+
+      const saveBtn = page.locator('[data-official-save-btn="true"]');
+      await expect(saveBtn).toBeEnabled({ timeout: 10000 });
+      const postPromise = page.waitForResponse(
+        (res) => res.url().endsWith('/api/garments') && res.request().method() === 'POST',
+        { timeout: 15000 }
+      );
+      await saveBtn.click();
+      const postRes = await postPromise;
+      expect(postRes.ok()).toBeTruthy();
+
+      await assertJourneyExit(page, 'UPM-CLOSET-03', { timeout: 15000 });
+    }
+  );
+
+  test(
+    journeyTitle(
+      'UPM-CLOSET-06',
+      'opens ClosetSwitcherDropdown & SharedClosetModal and issues a live shared-closet invitation link'
+    ),
+    async ({ page }) => {
+      await page.goto('/closet', { waitUntil: 'domcontentloaded' });
+
+      const switcherBtn = page.locator('[data-closet-switcher-btn="true"]');
+      await expect(switcherBtn).toBeVisible({ timeout: 15000 });
+      await switcherBtn.click();
+      await expect(page.locator('[data-closet-switcher-menu="true"], [role="menu"]').first()).toBeVisible({
+        timeout: 10000,
+      });
+      // Close switcher menu before clicking share button
+      await page.keyboard.press('Escape');
+
+      await assertJourneyEntry(page, 'UPM-CLOSET-06', { timeout: 15000 });
+      await page.locator('[data-open-shared-closet-btn="true"]').click();
+
+      await expect(page.locator('[data-invite-mode="invite"]')).toBeVisible({ timeout: 10000 });
+      await expect(page.locator('[data-invite-mode="merge"]')).toBeVisible({ timeout: 10000 });
+      await page.locator('[data-invite-mode="invite"]').click();
+
+      // Switch to message-link tab and generate real invitation via POST /api/closets/invitations
+      await page.locator('[role="tab"]', { hasText: /메시지로 공유|Share via message/ }).click();
+      const invitePromise = page.waitForResponse(
+        (res) =>
+          res.url().includes('/api/closets/invitations') && res.request().method() === 'POST',
+        { timeout: 15000 }
+      );
+      await page.locator('button', { hasText: /초대 링크 복사|Copy link/ }).click();
+      const inviteRes = await invitePromise;
+      expect(inviteRes.ok()).toBeTruthy();
+      const inviteBody = (await inviteRes.json()) as { invitation?: { token?: string }; inviteUrl?: string };
+      expect(inviteBody.invitation?.token || inviteBody.inviteUrl).toBeTruthy();
+      await expect(page.locator('.sc-inline-link-box').last()).toContainText('/invite/', {
+        timeout: 10000,
+      });
+    }
+  );
 });
 
 test.describe('Executable User Process Map — Social OAuth E2E', () => {
@@ -984,6 +1193,254 @@ test.describe('Executable User Process Map — CBT Founder 1-Click Approval E2E'
       expect(afterPostBody.report.status).toBe('approved_for_dev');
       expect(afterPostBody.report.approval_status).toBe('approved');
       expect(afterPostBody.report.founder_note).toBe('UPM-OPS-04 E2E 승인 테스트');
+    }
+  );
+
+  test(
+    journeyTitle(
+      'UPM-OPS-02',
+      'opens /admin RBAC roles matrix, CBT gate tab, and cohort analytics dashboard with live API verification'
+    ),
+    async ({ page }) => {
+      const loginRes = await page.request.post('/api/auth/login', {
+        data: { username: 'admin', password: 'admin' },
+      });
+      expect(loginRes.ok()).toBeTruthy();
+      const loginBody = (await loginRes.json()) as {
+        token: string;
+        user: Record<string, unknown>;
+      };
+      const adminHeaders = { Authorization: `Bearer ${loginBody.token}` };
+
+      // Verify live Admin RBAC & Cohort Analytics endpoints
+      const [rolesRes, analyticsRes] = await Promise.all([
+        page.request.get('/api/admin/roles', { headers: adminHeaders }),
+        page.request.get('/api/admin/cbt-analytics', { headers: adminHeaders }),
+      ]);
+      expect(rolesRes.ok()).toBeTruthy();
+      expect(analyticsRes.ok()).toBeTruthy();
+
+      await page.addInitScript(
+        ({ token, user }) => {
+          localStorage.setItem('ainventory_auth_token', token);
+          localStorage.setItem('ainventory_token', token);
+          localStorage.setItem(
+            'ainventory_user',
+            JSON.stringify({ ...user, onboardingCompleted: true, profileCompleted: true })
+          );
+          localStorage.setItem('ainventory_onboarding_done', '1');
+          localStorage.setItem('ainventory_onboarding_v2_done', '1');
+          localStorage.setItem('ainventory_lang_v1', 'ko');
+        },
+        { token: loginBody.token, user: loginBody.user }
+      );
+
+      await page.goto('/admin', { waitUntil: 'domcontentloaded' });
+      await assertJourneyEntry(page, 'UPM-OPS-02', { timeout: 15000 });
+
+      // Switch through Roles -> CBT Gate -> Cohort Analytics subtabs
+      await page.locator('[data-admin-subtab="roles"]').click();
+      await expect(page.locator('[data-admin-subtab="roles"]')).toHaveAttribute('aria-selected', 'true');
+
+      await page.locator('[data-admin-subtab="cbt_gate"]').click();
+      await expect(page.locator('[data-admin-subtab="cbt_gate"]')).toHaveAttribute('aria-selected', 'true');
+
+      await page.locator('[data-admin-subtab="analytics"]').click();
+      await assertJourneyExit(page, 'UPM-OPS-02', { timeout: 15000 });
+    }
+  );
+
+  test(
+    journeyTitle(
+      'UPM-OPS-03',
+      'enforces ops scheduler auth and executes dry-run founder briefing, health watchdog, and daily CBT health endpoints'
+    ),
+    async ({ page }) => {
+      const opsToken = ['e2e', 'ops', 'cron', 'token', 'local'].join('-');
+
+      // 1. Unauthenticated scheduler requests MUST fail closed with 401
+      const unauthBriefing = await page.request.post('/api/ops/founder-briefing', {
+        data: { slot: 'morning', dryRun: true },
+      });
+      expect(unauthBriefing.status()).toBe(401);
+
+      const unauthWatchdog = await page.request.post('/api/ops/health-watchdog', {
+        data: { dryRun: true },
+      });
+      expect(unauthWatchdog.status()).toBe(401);
+
+      // 2. Authenticated Admin daily-health API returns live CBT metrics
+      const loginRes = await page.request.post('/api/auth/login', {
+        data: { username: 'admin', password: 'admin' },
+      });
+      expect(loginRes.ok()).toBeTruthy();
+      const loginBody = (await loginRes.json()) as { token: string };
+      const dailyHealthRes = await page.request.get('/api/admin/cbt-feedback/daily-health', {
+        headers: { Authorization: `Bearer ${loginBody.token}` },
+      });
+      expect(dailyHealthRes.ok()).toBeTruthy();
+
+      // 3. Authenticated dry-run founder briefing & local health watchdog execute cleanly
+      const briefingRes = await page.request.post('/api/ops/founder-briefing', {
+        headers: { 'X-Ops-Token': opsToken },
+        data: { slot: 'morning', dryRun: true },
+      });
+      expect(briefingRes.ok()).toBeTruthy();
+      const briefingJson = (await briefingRes.json()) as { ok: boolean; emailSent?: boolean };
+      expect(briefingJson.ok).toBe(true);
+      expect(briefingJson.emailSent).toBe(false);
+
+      const watchdogRes = await page.request.post('/api/ops/health-watchdog', {
+        headers: { 'X-Ops-Token': opsToken },
+        data: { dryRun: true },
+      });
+      expect(watchdogRes.ok()).toBeTruthy();
+      const watchdogJson = (await watchdogRes.json()) as { ok: boolean; status?: string };
+      expect(watchdogJson.ok).toBe(true);
+      expect(watchdogJson.status).toBe('healthy');
+    }
+  );
+});
+
+test.describe('Executable User Process Map — Onboarding Wizard & Shared Closet Invite E2E', () => {
+  test.use({ reducedMotion: 'reduce' });
+
+  test(
+    journeyTitle(
+      'UPM-AUTH-04',
+      'completes the 4-step new member onboarding wizard end-to-end via POST /api/auth/onboarding/complete'
+    ),
+    async ({ page }) => {
+      const unique = `${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+      const regRes = await page.request.post('/api/auth/apple', {
+        data: {
+          apple_sub: `upm_onboard_${unique}`,
+          email: `upm-onboard-${unique}@example.com`,
+          displayName: 'OnboardUser',
+        },
+      });
+      expect(regRes.ok()).toBeTruthy();
+      const regBody = (await regRes.json()) as SeededMemberSession;
+
+      await page.addInitScript(
+        ({ token, user }) => {
+          localStorage.setItem('ainventory_auth_token', token);
+          localStorage.setItem('ainventory_token', token);
+          localStorage.setItem(
+            'ainventory_user',
+            JSON.stringify({ ...user, onboardingCompleted: false, profileCompleted: false })
+          );
+          localStorage.setItem('ainventory_lang_v1', 'ko');
+          localStorage.removeItem('ainventory_onboarding_done');
+          localStorage.removeItem('ainventory_onboarding_v2_done');
+        },
+        { token: regBody.token, user: regBody.user }
+      );
+
+      // New-signup redirect param opens the 4-step Onboarding Wizard gate automatically
+      await page.goto('/?auth_result=google_new', { waitUntil: 'domcontentloaded' });
+      await assertJourneyEntry(page, 'UPM-AUTH-04', { timeout: 15000 });
+
+      // Step 1: Select personal color manually and continue
+      await expect(page.locator('[data-onboarding-step="photo_capture"]')).toBeVisible({ timeout: 10000 });
+      await page.locator('[data-onboarding-season="autumn_warm"]').click();
+      await page.locator('#onboarding-primary-cta-btn').click();
+
+      // Step 2: Select gender + age group and continue
+      await expect(page.locator('[data-onboarding-step="identity_body"]')).toBeVisible({ timeout: 15000 });
+      await page.locator('[data-onboarding-gender="male"]').click();
+      await page.locator('[data-onboarding-age="30s"]').click();
+      await page.locator('#onboarding-primary-cta-btn').click();
+
+      // Step 3: Select empty closet seed and continue
+      await expect(page.locator('[data-onboarding-step="closet_seed"]')).toBeVisible({ timeout: 15000 });
+      const emptyClosetBtn = page.locator('[data-onboarding-closet="empty"]');
+      await expect(emptyClosetBtn).toBeVisible({ timeout: 10000 });
+      await emptyClosetBtn.scrollIntoViewIfNeeded();
+      await emptyClosetBtn.click({ position: { x: 24, y: 20 } });
+      await expect(emptyClosetBtn).toHaveClass(/is-selected/, { timeout: 10000 });
+      await page.locator('#onboarding-primary-cta-btn').click();
+
+      // Step 4: Live preview step -> complete onboarding via real POST /api/auth/onboarding/complete
+      await expect(page.locator('[data-onboarding-step="first_tryon"]')).toBeVisible({ timeout: 15000 });
+      await expect(page.locator('[data-onboarding-live-preview="true"]')).toBeVisible({
+        timeout: 15000,
+      });
+      const completePromise = page.waitForResponse(
+        (res) =>
+          res.url().includes('/api/auth/onboarding/complete') &&
+          res.request().method() === 'POST',
+        { timeout: 15000 }
+      );
+      await page.locator('#onboarding-primary-cta-btn').click();
+      const completeRes = await completePromise;
+      expect(completeRes.ok()).toBeTruthy();
+
+      await expect(page.locator('[data-onboarding-gate="true"]')).toHaveCount(0, {
+        timeout: 15000,
+      });
+    }
+  );
+
+  test(
+    journeyTitle(
+      'UPM-AUTH-05',
+      'opens /invite/:token as an authenticated invitee and accepts the shared closet invitation'
+    ),
+    async ({ page }) => {
+      // Seed Inviter (Member A) and Invitee (Member B)
+      const inviter = await seedMemberViaApi(page.request);
+      const invitee = await seedMemberViaApi(page.request);
+
+      const createInvRes = await page.request.post('/api/closets/invitations', {
+        headers: { Authorization: `Bearer ${inviter.token}` },
+        data: {
+          closetKey: inviter.user.defaultCloset,
+          mode: 'invite',
+          channel: 'link',
+        },
+      });
+      expect(createInvRes.ok()).toBeTruthy();
+      const createInvBody = (await createInvRes.json()) as {
+        invitePath?: string;
+        inviteUrl?: string;
+      };
+      const rawInvitePath = String(createInvBody.invitePath || createInvBody.inviteUrl || '');
+      const tokenMatch = rawInvitePath.match(/\/invite\/([^/?#]+)/);
+      const inviteToken = tokenMatch ? decodeURIComponent(tokenMatch[1]) : '';
+      expect(inviteToken.length).toBeGreaterThan(8);
+
+      // Sign in as Invitee (Member B) and visit /invite/:token
+      await page.addInitScript(
+        ({ token, user }) => {
+          localStorage.setItem('ainventory_auth_token', token);
+          localStorage.setItem('ainventory_token', token);
+          localStorage.setItem('ainventory_user', JSON.stringify(user));
+          localStorage.setItem('ainventory_lang_v1', 'ko');
+          localStorage.setItem('ainventory_onboarding_done', '1');
+          localStorage.setItem('ainventory_onboarding_v2_done', '1');
+          localStorage.setItem('ainventory_studio_tutorial_seen', '1');
+        },
+        { token: invitee.token, user: invitee.user }
+      );
+
+      await page.goto(`/invite/${inviteToken}`, { waitUntil: 'domcontentloaded' });
+      await assertJourneyEntry(page, 'UPM-AUTH-05', { timeout: 15000 });
+
+      const acceptPromise = page.waitForResponse(
+        (res) =>
+          res.url().includes(`/api/closets/invitations/${inviteToken}/accept`) &&
+          res.request().method() === 'POST',
+        { timeout: 15000 }
+      );
+      await page.locator('[data-invite-accept-btn="true"]').click();
+      const acceptRes = await acceptPromise;
+      expect(acceptRes.ok()).toBeTruthy();
+
+      // Overlay closes cleanly after acceptance
+      await expect(page.locator('[data-invite-accept-btn="true"]')).toHaveCount(0, {
+        timeout: 15000,
+      });
     }
   );
 });

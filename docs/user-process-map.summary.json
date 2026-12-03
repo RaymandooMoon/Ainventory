@@ -1,26 +1,18 @@
 {
   "total": 38,
-  "e2eCovered": 31,
+  "e2eCovered": 38,
   "apiOrUnitCovered": 38,
-  "e2ePct": 82,
+  "e2ePct": 100,
   "p0Total": 14,
   "p0E2eCovered": 14,
-  "uncoveredE2eIds": [
-    "UPM-AUTH-04",
-    "UPM-AUTH-05",
-    "UPM-CLOSET-02",
-    "UPM-CLOSET-03",
-    "UPM-CLOSET-06",
-    "UPM-OPS-02",
-    "UPM-OPS-03"
-  ],
+  "uncoveredE2eIds": [],
   "byDomain": [
     {
       "domain": "auth",
       "code": "A",
       "labelKo": "진입 · 인증 · 온보딩",
       "total": 5,
-      "e2eCovered": 3,
+      "e2eCovered": 5,
       "apiOrUnitCovered": 5
     },
     {
@@ -28,7 +20,7 @@
       "code": "B",
       "labelKo": "내 옷장 · 의류 수집",
       "total": 10,
-      "e2eCovered": 7,
+      "e2eCovered": 10,
       "apiOrUnitCovered": 10
     },
     {
@@ -76,7 +68,7 @@
       "code": "H",
       "labelKo": "CBT 피드백 · 관리자",
       "total": 4,
-      "e2eCovered": 2,
+      "e2eCovered": 4,
       "apiOrUnitCovered": 4
     }
   ]
