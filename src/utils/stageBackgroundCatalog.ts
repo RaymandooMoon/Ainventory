@@ -214,6 +214,8 @@ export interface StageBackgroundItem {
 
 export const DEFAULT_STAGE_BACKGROUND_ID = 'c_atelier_plaster';
 export const STORE_DRAW_COST_I = 10;
+export const STORE_MULTI_DRAW_COUNT = 10;
+export const STORE_MULTI_DRAW_COST_I = 90;
 export const DUPLICATE_REFUND_I = 0;
 export const SYNTHESIS_STACK_REQUIRED = 10;
 export type GuaranteedPrismTier = 'B' | 'A' | 'S';
@@ -1231,6 +1233,135 @@ export function rollBackgroundGacha(
     craftedPrismTier: acquired.craftedPrismTier,
     usedPrismTier: null,
     nextState,
+  };
+}
+
+const STAGE_TIER_RANK: Record<StageBackgroundTier, number> = {
+  C: 1,
+  B: 2,
+  'B+': 3,
+  A: 4,
+  'A+': 5,
+  S: 6,
+  'S+': 7,
+};
+
+export function getStageTierRank(tier: StageBackgroundTier): number {
+  return STAGE_TIER_RANK[tier] ?? 0;
+}
+
+export interface MultiGachaRollOutcome {
+  ok: boolean;
+  reason?: 'insufficient_i';
+  count: number;
+  costI: number;
+  results: GachaRollOutcome[];
+  highlightOutcome: GachaRollOutcome | null;
+  craftedPrismsSummary: Record<GuaranteedPrismTier, number>;
+  newUnlockCount: number;
+  nextState: StageEconomyState;
+}
+
+function selectHighlightRoll(results: readonly GachaRollOutcome[]): GachaRollOutcome | null {
+  if (results.length === 0) return null;
+  let best = results[0];
+  for (let i = 1; i < results.length; i += 1) {
+    const cand = results[i];
+    const bestRank = getStageTierRank(best.background.tier);
+    const candRank = getStageTierRank(cand.background.tier);
+    if (candRank > bestRank) {
+      best = cand;
+      continue;
+    }
+    if (candRank === bestRank) {
+      const candScore = (cand.isNewUnlock ? 2 : 0) + (cand.craftedPrismTier ? 1 : 0);
+      const bestScore = (best.isNewUnlock ? 2 : 0) + (best.craftedPrismTier ? 1 : 0);
+      if (candScore >= bestScore) {
+        best = cand;
+      }
+    }
+  }
+  return best;
+}
+
+export function resolveMultiDrawCostI(count: number = STORE_MULTI_DRAW_COUNT): number {
+  const safeCount = Math.max(1, Math.floor(count));
+  return safeCount === STORE_MULTI_DRAW_COUNT
+    ? STORE_MULTI_DRAW_COST_I
+    : safeCount * STORE_DRAW_COST_I;
+}
+
+export function rollBackgroundGachaMulti(
+  state: StageEconomyState,
+  count: number = STORE_MULTI_DRAW_COUNT,
+  rng: () => number = Math.random
+): MultiGachaRollOutcome {
+  const normalized = normalizeEconomyState(state);
+  const safeCount = Math.max(1, Math.floor(count));
+  const costI = resolveMultiDrawCostI(safeCount);
+  const emptyPrisms: Record<GuaranteedPrismTier, number> = { B: 0, A: 0, S: 0 };
+
+  if (normalized.iBalance < costI) {
+    return {
+      ok: false,
+      reason: 'insufficient_i',
+      count: safeCount,
+      costI,
+      results: [],
+      highlightOutcome: null,
+      craftedPrismsSummary: emptyPrisms,
+      newUnlockCount: 0,
+      nextState: normalized,
+    };
+  }
+
+  let workingState: StageEconomyState = {
+    ...normalized,
+    iBalance: Math.max(0, normalized.iBalance - costI),
+  };
+  const results: GachaRollOutcome[] = [];
+  const craftedPrismsSummary: Record<GuaranteedPrismTier, number> = { B: 0, A: 0, S: 0 };
+  let newUnlockCount = 0;
+
+  for (let i = 0; i < safeCount; i += 1) {
+    const picked = pickWeightedStageBackground(rng, workingState.unlockedIds);
+    const acquired = applyBackgroundAcquisition(workingState, picked);
+    workingState = {
+      ...workingState,
+      unlockedIds: acquired.nextUnlockedIds,
+      ownedCounts: acquired.nextOwnedCounts,
+      guaranteedPrisms: acquired.nextGuaranteedPrisms,
+      equippedBackgroundId: normalized.equippedBackgroundId,
+      totalDraws: workingState.totalDraws + 1,
+    };
+    if (acquired.isNewUnlock) newUnlockCount += 1;
+    if (acquired.craftedPrismTier) {
+      craftedPrismsSummary[acquired.craftedPrismTier] += 1;
+    }
+    results.push({
+      ok: true,
+      usedFreeDraw: false,
+      costI: i === 0 ? costI : 0,
+      refundI: 0,
+      isNewUnlock: acquired.isNewUnlock,
+      background: picked,
+      previousStackCount: acquired.previousStackCount,
+      newStackCount: acquired.newStackCount,
+      craftedPrismTier: acquired.craftedPrismTier,
+      usedPrismTier: null,
+      nextState: workingState,
+    });
+  }
+
+  return {
+    ok: true,
+    count: safeCount,
+    costI,
+    results,
+    highlightOutcome: selectHighlightRoll(results),
+    craftedPrismsSummary,
+    newUnlockCount,
+    nextState: workingState,
   };
 }
 

@@ -82,6 +82,7 @@ import {
   DEFAULT_LIGHTING_INTENSITY,
   DEMO_CYBERPUNK_LIGHTING_INTENSITY,
   ECONOMY_STATE_EVENT,
+  STORE_MULTI_DRAW_COUNT,
   createDemoCyberpunkEconomyState,
   consumeGuaranteedPrism,
   equipStageBackground,
@@ -89,6 +90,7 @@ import {
   hasFreeDailyDrawRemaining,
   loadStoredEconomyState,
   rollBackgroundGacha,
+  rollBackgroundGachaMulti,
   saveStoredEconomyState,
   updateStageLightingSettings,
 } from '../utils/stageBackgroundCatalog.ts';
@@ -1543,6 +1545,14 @@ export default function OutfitStudioView({
       drawnItem: outcome.background,
       isDuplicate: !outcome.isNewUnlock,
     };
+  }, [economyState, persistStudioEconomyChange]);
+
+  const handlePerformStoreMultiDraw = useCallback(() => {
+    const outcome = rollBackgroundGachaMulti(economyState, STORE_MULTI_DRAW_COUNT);
+    if (outcome.ok) {
+      persistStudioEconomyChange(outcome.nextState);
+    }
+    return outcome;
   }, [economyState, persistStudioEconomyChange]);
 
   const handleConsumeGuaranteedPrism = useCallback(
@@ -5577,6 +5587,7 @@ export default function OutfitStudioView({
         lang={lang}
         economyState={economyState}
         onPerformDraw={handlePerformStoreDraw}
+        onPerformMultiDraw={handlePerformStoreMultiDraw}
         onConsumePrism={handleConsumeGuaranteedPrism}
         onSelectBackground={handleSelectStageBackground}
         onGoCalendar={() => onNavigateTab?.('calendar')}

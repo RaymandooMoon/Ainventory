@@ -9,6 +9,8 @@ import {
   DUPLICATE_REFUND_I,
   STAGE_BACKGROUNDS,
   STORE_DRAW_COST_I,
+  STORE_MULTI_DRAW_COST_I,
+  STORE_MULTI_DRAW_COUNT,
   SYNTHESIS_STACK_REQUIRED,
   TIER_DROP_RATES,
   claimDailyAttendance,
@@ -17,6 +19,7 @@ import {
   createInitialEconomyState,
   getBaseStageTier,
   getEligibleGachaPool,
+  getStageTierRank,
   hasFreeDailyDrawRemaining,
   isPlusStageTier,
   isPlusTierEligibleForDraw,
@@ -24,6 +27,7 @@ import {
   pickWeightedStageBackground,
   resolveSynthesisPrismTier,
   rollBackgroundGacha,
+  rollBackgroundGachaMulti,
   shiftDateKeyDays,
   tierToCssSlug,
 } from '../../src/utils/stageBackgroundCatalog.ts';
@@ -385,6 +389,65 @@ describe('Stage Background Catalog, Gacha & Attendance Economy', () => {
     assert.equal(chainSRes.craftedPrismTier, 'S');
     assert.equal(chainSRes.nextState.ownedCounts.s_grand_paris_atelier, 0);
     assert.equal(chainSRes.nextState.guaranteedPrisms.S, 1);
+  });
+
+  it('rollBackgroundGachaMulti charges 90 i for 10 pulls (10% discount), preserves free daily draw & equipped stage, settles mid-batch 10-stack synthesis, and selects highest-tier highlight', () => {
+    assert.equal(STORE_MULTI_DRAW_COUNT, 10);
+    assert.equal(STORE_MULTI_DRAW_COST_I, 90);
+
+    // Rejects < 90 i cleanly without mutating state
+    const lowBalance = normalizeEconomyState({
+      iBalance: 89,
+      lastFreeDrawDate: null,
+      equippedBackgroundId: 'c_atelier_plaster',
+    });
+    const rejected = rollBackgroundGachaMulti(lowBalance, 10, () => 0.5);
+    assert.equal(rejected.ok, false);
+    assert.equal(rejected.reason, 'insufficient_i');
+    assert.equal(rejected.costI, 90);
+    assert.equal(rejected.results.length, 0);
+    assert.equal(rejected.highlightOutcome, null);
+    assert.equal(rejected.nextState.iBalance, 89);
+
+    // Exactly 90 i succeeds, preserves unclaimed free daily draw, preserves equippedBackgroundId,
+    // settles 9->10->0 synthesis mid-batch, and selects the highest rarity roll as highlightOutcome
+    const ready = normalizeEconomyState({
+      iBalance: 90,
+      unlockedIds: ['c_atelier_plaster'],
+      ownedCounts: { c_atelier_plaster: 9 },
+      guaranteedPrisms: { B: 0, A: 0, S: 0 },
+      lastFreeDrawDate: null,
+      equippedBackgroundId: 'c_atelier_plaster',
+      totalDraws: 5,
+    });
+    // Sequence: roll 1 hits S (0.01), rolls 2..10 hit C (0.56 -> c_atelier_plaster) -> triggers 9->10->0 synthesis (+1 B prism) & builds stack to 8!
+    let idx = 0;
+    const seeds = [0.01, 0.56, 0.56, 0.56, 0.56, 0.56, 0.56, 0.56, 0.56, 0.56];
+    const multi = rollBackgroundGachaMulti(ready, 10, () => {
+      const val = seeds[idx % seeds.length];
+      idx += 1;
+      return val;
+    });
+
+    assert.equal(multi.ok, true);
+    assert.equal(multi.count, 10);
+    assert.equal(multi.costI, 90);
+    assert.equal(multi.results.length, 10);
+    assert.equal(multi.nextState.iBalance, 0);
+    assert.equal(multi.nextState.totalDraws, 15);
+    assert.equal(multi.nextState.lastFreeDrawDate, null);
+    assert.equal(multi.nextState.equippedBackgroundId, 'c_atelier_plaster');
+    assert.equal(multi.craftedPrismsSummary.B, 1);
+    assert.equal(multi.nextState.guaranteedPrisms.B, 1);
+    assert.ok(multi.highlightOutcome);
+    assert.equal(multi.highlightOutcome.background.tier, 'S');
+    for (const r of multi.results) {
+      assert.equal(r.refundI, 0);
+      assert.ok(
+        getStageTierRank(multi.highlightOutcome.background.tier) >=
+          getStageTierRank(r.background.tier)
+      );
+    }
   });
 
   it('awards +10 i daily attendance, +50 i 7-day consecutive bonus, and +200 i 30-day consecutive bonus', () => {

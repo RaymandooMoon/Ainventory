@@ -1,10 +1,12 @@
 import { type CSSProperties, useCallback, useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { FastForward } from 'lucide-react';
+import { FastForward, Gem } from 'lucide-react';
 import * as THREE from 'three';
 import {
   type GachaRollOutcome,
+  type GuaranteedPrismTier,
   STORE_DRAW_COST_I,
+  STORE_MULTI_DRAW_COST_I,
   tierToCssSlug,
 } from '../../utils/stageBackgroundCatalog.ts';
 import { tx } from '../../utils/i18n.ts';
@@ -26,13 +28,19 @@ export interface GachaFullScreenPortalProps {
   open: boolean;
   lang?: string;
   outcome: GachaRollOutcome | null;
+  batchResults?: readonly GachaRollOutcome[] | null;
+  craftedPrismsSummary?: Record<GuaranteedPrismTier, number> | null;
+  newUnlockCount?: number;
   equippedBackgroundId: string;
   iBalance: number;
+  totalPrisms?: number;
   freeDrawAvailable: boolean;
   drawCostI?: number;
+  multiDrawCostI?: number;
   onEquipBackground: (backgroundId: string) => void;
   onKeepInVault: () => void;
   onRedraw: () => void;
+  onRedrawMulti?: () => void;
 }
 
 function prefersReducedMotionNow(): boolean {
@@ -44,30 +52,38 @@ function resolveActStatusText(
   act: GachaCinematicAct,
   lang: string,
   bgName: string,
-  awakened: boolean
+  awakened: boolean,
+  batchCount: number
 ): string {
+  const prefix = batchCount > 1 ? tx(lang, `${batchCount}연속 · `, `${batchCount}× · `) : '';
   if (act === 'act1' || act === 'hitstop') {
-    return tx(lang, '공간 프리즘 제련 중', 'Forging Spatial Prism');
+    return `${prefix}${tx(lang, '공간 프리즘 제련 중', 'Forging Spatial Prism')}`;
   }
   if (act === 'act2') {
     return awakened
-      ? tx(lang, '등급 각성!', 'Tier Awakening!')
-      : tx(lang, '공간 포털 개방 중', 'Opening Spatial Portal');
+      ? `${prefix}${tx(lang, '등급 각성!', 'Tier Awakening!')}`
+      : `${prefix}${tx(lang, '공간 포털 개방 중', 'Opening Spatial Portal')}`;
   }
-  return bgName;
+  return `${prefix}${bgName}`;
 }
 
 export default function GachaFullScreenPortal({
   open,
   lang = 'ko',
   outcome,
+  batchResults = null,
+  craftedPrismsSummary = null,
+  newUnlockCount = 0,
   equippedBackgroundId,
   iBalance,
+  totalPrisms = 0,
   freeDrawAvailable,
   drawCostI = STORE_DRAW_COST_I,
+  multiDrawCostI = STORE_MULTI_DRAW_COST_I,
   onEquipBackground,
   onKeepInVault,
   onRedraw,
+  onRedrawMulti,
 }: GachaFullScreenPortalProps) {
   const hasOutcome = Boolean(outcome);
   const canvasMountRef = useRef<HTMLDivElement | null>(null);
@@ -404,6 +420,8 @@ export default function GachaFullScreenPortal({
   const palette = resolveGachaTierPalette(bg.tier);
   const tierSlug = tierToCssSlug(bg.tier);
   const bgTitle = lang === 'en' ? bg.nameEn : bg.nameKo;
+  const isMulti = Boolean(batchResults && batchResults.length > 1);
+  const batchCount = isMulti && batchResults ? batchResults.length : 1;
 
   const portalNode = (
     <div
@@ -411,6 +429,7 @@ export default function GachaFullScreenPortal({
         'gacha-portal-root',
         `is-act-${act}`,
         `is-tier-${tierSlug}`,
+        isMulti ? 'is-multi-draw' : '',
         palette.isRainbowPrism ? 'is-rainbow-prism' : '',
         webglUnavailable ? 'is-webgl-fallback' : '',
       ]
@@ -429,6 +448,7 @@ export default function GachaFullScreenPortal({
       data-gacha-cinematic-portal="true"
       data-gacha-act={act}
       data-gacha-tier={bg.tier}
+      data-gacha-multi-count={isMulti ? String(batchCount) : undefined}
       data-gacha-used-prism={outcome.usedPrismTier || undefined}
       data-gacha-crafted-prism={outcome.craftedPrismTier || undefined}
       data-store-reveal-tier={act === 'act4' ? bg.tier : undefined}
@@ -437,13 +457,41 @@ export default function GachaFullScreenPortal({
       <div ref={canvasMountRef} className="gacha-portal-canvas-mount" aria-hidden="true" />
       <div className="gacha-portal-vignette" aria-hidden="true" />
 
-      {act !== 'act4' ? (
-        <div className="gacha-portal-top-bar">
-          <div className="gacha-portal-act-pill" role="status" aria-live="polite">
-            <span className="gacha-portal-act-dot" aria-hidden="true" />
-            <span>{resolveActStatusText(act, lang, bgTitle, awakened)}</span>
+      <div className={`gacha-portal-top-bar${act === 'act4' ? ' is-reveal-bar' : ''}`}>
+        <div className="gacha-portal-top-left">
+          <div
+            className="gacha-portal-balance-pill tabular-nums"
+            data-gacha-portal-balance="true"
+            aria-label={tx(lang, `보유 재화 ${iBalance} i`, `Balance ${iBalance} i`)}
+          >
+            <span className="gacha-portal-coin-mark" aria-hidden="true">
+              i
+            </span>
+            <span className="gacha-portal-balance-label">
+              {tx(lang, '보유', 'Balance')}
+            </span>
+            <strong className="gacha-portal-balance-num">{iBalance} i</strong>
+            {totalPrisms > 0 ? (
+              <span
+                className="gacha-portal-prism-chip"
+                data-gacha-portal-prisms="true"
+                title={tx(lang, `확정 프리즘 ${totalPrisms}개`, `${totalPrisms} Guaranteed Prisms`)}
+              >
+                <Gem size={11} aria-hidden="true" />
+                <span>×{totalPrisms}</span>
+              </span>
+            ) : null}
           </div>
 
+          {act !== 'act4' ? (
+            <div className="gacha-portal-act-pill" role="status" aria-live="polite">
+              <span className="gacha-portal-act-dot" aria-hidden="true" />
+              <span>{resolveActStatusText(act, lang, bgTitle, awakened, batchCount)}</span>
+            </div>
+          ) : null}
+        </div>
+
+        {act !== 'act4' ? (
           <button
             type="button"
             className="gacha-portal-skip-btn"
@@ -453,22 +501,29 @@ export default function GachaFullScreenPortal({
             <span>{tx(lang, '건너뛰기', 'Skip')}</span>
             <FastForward size={14} aria-hidden="true" />
           </button>
-        </div>
-      ) : (
+        ) : null}
+      </div>
+
+      {act === 'act4' ? (
         <GachaPortalRevealHud
           lang={lang}
           outcome={outcome}
+          batchResults={batchResults}
+          craftedPrismsSummary={craftedPrismsSummary}
+          newUnlockCount={newUnlockCount}
           palette={palette}
           tierSlug={tierSlug}
           equippedBackgroundId={equippedBackgroundId}
           iBalance={iBalance}
           freeDrawAvailable={freeDrawAvailable}
           drawCostI={drawCostI}
+          multiDrawCostI={multiDrawCostI}
           onEquipBackground={onEquipBackground}
           onKeepInVault={onKeepInVault}
           onRedraw={onRedraw}
+          onRedrawMulti={onRedrawMulti}
         />
-      )}
+      ) : null}
     </div>
   );
 

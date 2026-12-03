@@ -4,11 +4,13 @@ import {
   GUARANTEED_PRISM_TIERS,
   STAGE_BACKGROUNDS,
   STORE_DRAW_COST_I,
+  STORE_MULTI_DRAW_COST_I,
   SYNTHESIS_STACK_REQUIRED,
   TIER_DROP_RATES,
   getBackgroundStackCount,
   getBaseStageTier,
   getStageBackgroundById,
+  getTotalGuaranteedPrisms,
   hasFreeDailyDrawRemaining,
   isPlusStageTier,
   isPlusTierEligibleForDraw,
@@ -243,12 +245,14 @@ export default function StoreModal({
   lang = 'ko',
   economyState,
   onPerformDraw,
+  onPerformMultiDraw,
   onConsumePrism,
   onSelectBackground,
   onGoCalendar,
 }) {
   const [portalOpen, setPortalOpen] = useState(false);
   const [activeOutcome, setActiveOutcome] = useState(null);
+  const [activeBatch, setActiveBatch] = useState(null);
   const [lastOutcome, setLastOutcome] = useState(null);
   const [inventoryFilter, setInventoryFilter] = useState('all');
 
@@ -256,12 +260,14 @@ export default function StoreModal({
     if (!open) {
       setPortalOpen(false);
       setActiveOutcome(null);
+      setActiveBatch(null);
     }
   }, [open]);
 
   const iBalance = economyState?.iBalance ?? 0;
   const freeAvailable = hasFreeDailyDrawRemaining(economyState);
   const canPaidDraw = iBalance >= STORE_DRAW_COST_I;
+  const canMultiDraw = iBalance >= STORE_MULTI_DRAW_COST_I;
   const unlockedSet = useMemo(
     () => new Set(economyState?.unlockedIds || ['c_atelier_plaster']),
     [economyState?.unlockedIds]
@@ -269,6 +275,7 @@ export default function StoreModal({
   const equippedId = economyState?.equippedBackgroundId || 'c_atelier_plaster';
   const equippedBg = getStageBackgroundById(equippedId);
   const guaranteedPrisms = economyState?.guaranteedPrisms || { B: 0, A: 0, S: 0 };
+  const totalPrisms = getTotalGuaranteedPrisms(economyState);
 
   const visibleBackgrounds = useMemo(
     () => filterAndSortInventory(inventoryFilter, unlockedSet, economyState?.ownedCounts),
@@ -282,6 +289,7 @@ export default function StoreModal({
       return;
     }
     triggerHaptic('selection');
+    setActiveBatch(null);
     setActiveOutcome(res);
     setLastOutcome(res);
     setPortalOpen(true);
@@ -289,6 +297,24 @@ export default function StoreModal({
 
   const handleTriggerDraw = () => {
     launchCinematicOutcome(onPerformDraw?.());
+  };
+
+  const handleTriggerMultiDraw = () => {
+    const res = onPerformMultiDraw?.();
+    if (!res) return;
+    if (!res.ok || !res.highlightOutcome) {
+      triggerHaptic('warning');
+      return;
+    }
+    triggerHaptic('heavy');
+    setActiveBatch({
+      results: res.results,
+      craftedPrismsSummary: res.craftedPrismsSummary,
+      newUnlockCount: res.newUnlockCount,
+    });
+    setActiveOutcome(res.highlightOutcome);
+    setLastOutcome(res.highlightOutcome);
+    setPortalOpen(true);
   };
 
   const handleUsePrism = (prismTier) => {
@@ -424,8 +450,8 @@ export default function StoreModal({
                 <p>
                   {tx(
                     lang,
-                    `매일 1회 무료로 뽑고, 출석으로 모은 i 코인으로 ${STAGE_BACKGROUNDS.length}종의 배경을 수집하세요. 같은 배경을 10개 모으면 상위 기본 등급 확정 프리즘이 생깁니다.`,
-                    `Claim 1 free draw each day or spend 10 i from check-ins to collect all ${STAGE_BACKGROUNDS.length} backdrops. Every 10 copies of a stage convert into a higher base-tier Guaranteed Prism.`
+                    `매일 1회 무료 뽑기와 출석으로 모은 i 코인으로 ${STAGE_BACKGROUNDS.length}종의 배경을 수집하세요. 10연속 뽑기는 10% 할인된 ${STORE_MULTI_DRAW_COST_I} i로 이용할 수 있고, 같은 배경 10개마다 상위 기본 등급 확정 프리즘이 생깁니다.`,
+                    `Claim 1 free draw each day or spend i coins to collect all ${STAGE_BACKGROUNDS.length} backdrops. Draw 10× for ${STORE_MULTI_DRAW_COST_I} i (10% off), and every 10 copies of a stage craft a higher base-tier Guaranteed Prism.`
                   )}
                 </p>
               </div>
@@ -465,19 +491,41 @@ export default function StoreModal({
                       <span>
                         {tx(
                           lang,
-                          `배경 뽑기 · ${STORE_DRAW_COST_I} i`,
-                          `Draw Backdrop · ${STORE_DRAW_COST_I} i`
+                          `1회 뽑기 · ${STORE_DRAW_COST_I} i`,
+                          `Draw 1× · ${STORE_DRAW_COST_I} i`
                         )}
                       </span>
                     </>
                   )}
                 </button>
 
+                {onPerformMultiDraw ? (
+                  <button
+                    type="button"
+                    data-store-multi-draw-btn="true"
+                    disabled={portalOpen || !canMultiDraw}
+                    className="btn btn-secondary stage-store-multi-draw-btn tabular-nums"
+                    onClick={handleTriggerMultiDraw}
+                  >
+                    <Sparkles size={15} aria-hidden="true" />
+                    <span>
+                      {tx(
+                        lang,
+                        `10연속 뽑기 · ${STORE_MULTI_DRAW_COST_I} i`,
+                        `Draw 10× · ${STORE_MULTI_DRAW_COST_I} i`
+                      )}
+                    </span>
+                    <span className="stage-store-discount-badge">
+                      {tx(lang, '10% 할인', '10% OFF')}
+                    </span>
+                  </button>
+                ) : null}
+
                 {!portalOpen && !freeAvailable && !canPaidDraw && (
                   <button
                     type="button"
                     data-store-go-calendar="true"
-                    className="btn btn-secondary btn-sm"
+                    className="btn btn-secondary btn-sm stage-store-calendar-btn"
                     onClick={() => {
                       triggerHaptic('selection');
                       onClose?.();
@@ -587,13 +635,19 @@ export default function StoreModal({
           open
           lang={lang}
           outcome={activeOutcome}
+          batchResults={activeBatch?.results ?? null}
+          craftedPrismsSummary={activeBatch?.craftedPrismsSummary ?? null}
+          newUnlockCount={activeBatch?.newUnlockCount ?? 0}
           equippedBackgroundId={equippedId}
           iBalance={iBalance}
+          totalPrisms={totalPrisms}
           freeDrawAvailable={freeAvailable}
           drawCostI={STORE_DRAW_COST_I}
+          multiDrawCostI={STORE_MULTI_DRAW_COST_I}
           onEquipBackground={handleEquipFromPortal}
           onKeepInVault={handleKeepInVault}
           onRedraw={handleTriggerDraw}
+          onRedrawMulti={onPerformMultiDraw ? handleTriggerMultiDraw : undefined}
         />
       ) : null}
     </>
