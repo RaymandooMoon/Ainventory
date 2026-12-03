@@ -6,7 +6,21 @@
  * garment vision analysis, onboarding photo vision).
  * Compatible with both SQLite (`node:sqlite` / `sql.js`) and PostgreSQL 16 via
  * `server/dbAdapter.js`.
+ *
+ * Concurrency & credit lifecycle guarantees:
+ *   - Reserve (check + deduct) runs inside a single DB transaction. SQLite
+ *     serializes via `BEGIN IMMEDIATE`; PostgreSQL additionally takes a
+ *     per-(user, feature) `pg_advisory_xact_lock` so READ COMMITTED sessions
+ *     cannot both read the same balance and double-deduct.
+ *   - Optional `requestId` idempotency key: a retried request with the same key
+ *     never deducts twice, and a refund for that key is applied exactly once.
+ *   - Refunds are capped to the currently consumed units, so repeated or forged
+ *     refunds can never mint negative usage (free credits).
+ *   - `runWithAiQuota()` wraps reserve -> task -> refund-on-failure with a
+ *     settle-once guard (no refund omission, no double refund).
  */
+
+import crypto from 'node:crypto';
 
 export const QUOTA_WINDOW_MS = 24 * 60 * 60 * 1000;
 export const MONTHLY_QUOTA_WINDOW_MS = 30 * 24 * 60 * 60 * 1000;
@@ -163,6 +177,21 @@ export async function ensureAiQuotaTable(db) {
       ON ai_usage_logs (created_at)
   `);
 
+  // Idempotency ledger: one row per (user, feature, requestId) reservation.
+  // `id` SERIAL keeps PostgreSQL `RETURNING id` auto-append in dbAdapter valid.
+  await db.exec(`
+    CREATE TABLE IF NOT EXISTS ai_quota_reservations (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      request_key TEXT NOT NULL UNIQUE,
+      user_id TEXT NOT NULL,
+      feature TEXT NOT NULL,
+      units INTEGER NOT NULL DEFAULT 1,
+      status TEXT NOT NULL DEFAULT 'consumed',
+      created_at TEXT NOT NULL DEFAULT (datetime('now')),
+      updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+    )
+  `);
+
   initializedDbs.add(db);
 }
 
@@ -178,9 +207,62 @@ function serializeMeta(meta) {
   if (typeof meta === 'string') return meta.slice(0, 2000);
   try {
     return JSON.stringify(meta).slice(0, 2000);
-  } catch {
-    return null;
+  } catch (err) {
+    // Never drop telemetry silently: persist an explicit marker instead of NULL.
+    return JSON.stringify({
+      meta_serialization_error: err instanceof Error ? err.message.slice(0, 200) : 'unknown',
+    });
   }
+}
+
+const MAX_REQUEST_ID_LEN = 128;
+
+function normalizeRequestId(requestId) {
+  if (requestId === undefined || requestId === null) return null;
+  const clean = String(requestId).trim();
+  if (!clean) return null;
+  if (clean.length > MAX_REQUEST_ID_LEN || !/^[A-Za-z0-9._:-]+$/.test(clean)) {
+    throw new TypeError('AI quota requestId must be 1-128 chars of [A-Za-z0-9._:-]');
+  }
+  return clean;
+}
+
+function buildRequestKey(userId, feature, requestId) {
+  return `${userId}|${feature}|${requestId}`;
+}
+
+/**
+ * Serializes concurrent quota mutations for the same (user, feature) pair.
+ * SQLite transactions are already globally serialized (`BEGIN IMMEDIATE` + queue);
+ * PostgreSQL READ COMMITTED needs an explicit transaction-scoped advisory lock.
+ */
+async function lockUserFeature(txDb, userId, feature) {
+  if (txDb?.dialect !== 'postgres') return;
+  await txDb
+    .prepare('SELECT pg_advisory_xact_lock(hashtext(CAST(? AS TEXT)))')
+    .get(`ai_quota|${userId}|${feature}`);
+}
+
+async function runInTransaction(db, work) {
+  if (typeof db.transaction === 'function') {
+    return db.transaction(work);
+  }
+  return work(db);
+}
+
+async function readNetUsage(txDb, userId, feature, sinceIso) {
+  return txDb
+    .prepare(
+      `SELECT
+         COALESCE(SUM(CASE WHEN status = 'ok' THEN units WHEN status = 'refunded' THEN -ABS(units) ELSE 0 END), 0) AS used_units,
+         MIN(CASE WHEN status = 'ok' THEN created_at ELSE NULL END) AS oldest_created_at
+       FROM ai_usage_logs
+       WHERE user_id = ?
+         AND feature = ?
+         AND status IN ('ok', 'refunded')
+         AND created_at >= ?`
+    )
+    .get(userId, feature, sinceIso);
 }
 
 function computeResetAtIso(oldestCreatedAt, nowMs, windowMs = QUOTA_WINDOW_MS) {
@@ -206,6 +288,7 @@ function computeResetAtIso(oldestCreatedAt, nowMs, windowMs = QUOTA_WINDOW_MS) {
  *   feature: string;
  *   units?: number;
  *   meta?: Record<string, unknown> | string | null;
+ *   requestId?: string | null;
  *   nowMs?: number;
  * }} params
  * @returns {Promise<{
@@ -216,6 +299,8 @@ function computeResetAtIso(oldestCreatedAt, nowMs, windowMs = QUOTA_WINDOW_MS) {
  *   period: 'daily' | 'monthly';
  *   tier: 'free' | 'pro';
  *   resetAtIso: string;
+ *   requestId?: string | null;
+ *   idempotentReplay?: boolean;
  * }>}
  */
 export async function checkAndConsumeAiQuota(
@@ -227,6 +312,7 @@ export async function checkAndConsumeAiQuota(
     feature,
     units = 1,
     meta = null,
+    requestId = null,
     nowMs = Date.now(),
   }
 ) {
@@ -234,6 +320,7 @@ export async function checkAndConsumeAiQuota(
 
   const normalizedUserId = String(userId ?? '').trim();
   const normalizedFeature = String(feature || '').trim();
+  const normalizedRequestId = normalizeRequestId(requestId);
   if (!normalizedUserId) {
     throw new Error('checkAndConsumeAiQuota requires a non-empty userId');
   }
@@ -250,22 +337,36 @@ export async function checkAndConsumeAiQuota(
   const sinceIso = new Date(currentMs - windowMs).toISOString();
   const metaJson = serializeMeta(meta);
 
+  const requestKey = normalizedRequestId
+    ? buildRequestKey(normalizedUserId, normalizedFeature, normalizedRequestId)
+    : null;
+
   const runWork = async (txDb) => {
-    const usageRow = await txDb
-      .prepare(
-        `SELECT
-           COALESCE(SUM(CASE WHEN status = 'ok' THEN units WHEN status = 'refunded' THEN -ABS(units) ELSE 0 END), 0) AS used_units,
-           MIN(CASE WHEN status = 'ok' THEN created_at ELSE NULL END) AS oldest_created_at
-         FROM ai_usage_logs
-         WHERE user_id = ?
-           AND feature = ?
-           AND status IN ('ok', 'refunded')
-           AND created_at >= ?`
-      )
-      .get(normalizedUserId, normalizedFeature, sinceIso);
+    await lockUserFeature(txDb, normalizedUserId, normalizedFeature);
+    const usageRow = await readNetUsage(txDb, normalizedUserId, normalizedFeature, sinceIso);
 
     const usedBefore = Math.max(0, Number(usageRow?.used_units ?? 0));
     const resetAtIso = computeResetAtIso(usageRow?.oldest_created_at, currentMs, windowMs);
+
+    const existingReservation = requestKey
+      ? await txDb
+          .prepare('SELECT status, units FROM ai_quota_reservations WHERE request_key = ?')
+          .get(requestKey)
+      : null;
+    if (existingReservation && existingReservation.status === 'consumed') {
+      // Idempotent replay: the same request already holds a reservation.
+      return {
+        allowed: true,
+        used: usedBefore,
+        limit,
+        remaining: Math.max(0, limit - usedBefore),
+        period,
+        tier,
+        resetAtIso,
+        requestId: normalizedRequestId,
+        idempotentReplay: true,
+      };
+    }
 
     if (!isAdmin && usedBefore + normalizedUnits > limit) {
       return {
@@ -276,6 +377,8 @@ export async function checkAndConsumeAiQuota(
         period,
         tier,
         resetAtIso,
+        requestId: normalizedRequestId,
+        idempotentReplay: false,
       };
     }
 
@@ -285,6 +388,23 @@ export async function checkAndConsumeAiQuota(
          VALUES (?, ?, ?, 'ok', ?, ?)`
       )
       .run(normalizedUserId, normalizedFeature, normalizedUnits, metaJson, nowIso);
+
+    if (requestKey && existingReservation) {
+      // Re-arm a previously refunded key (client retry after a failed attempt).
+      await txDb
+        .prepare(
+          `UPDATE ai_quota_reservations SET status = 'consumed', units = ?, updated_at = ?
+           WHERE request_key = ? AND status = 'refunded'`
+        )
+        .run(normalizedUnits, nowIso, requestKey);
+    } else if (requestKey) {
+      await txDb
+        .prepare(
+          `INSERT INTO ai_quota_reservations (request_key, user_id, feature, units, status, created_at, updated_at)
+           VALUES (?, ?, ?, ?, 'consumed', ?, ?)`
+        )
+        .run(requestKey, normalizedUserId, normalizedFeature, normalizedUnits, nowIso, nowIso);
+    }
 
     const usedAfter = usedBefore + normalizedUnits;
     const effectiveResetAtIso = usageRow?.oldest_created_at
@@ -299,18 +419,23 @@ export async function checkAndConsumeAiQuota(
       period,
       tier,
       resetAtIso: effectiveResetAtIso,
+      requestId: normalizedRequestId,
+      idempotentReplay: false,
     };
   };
 
-  if (typeof db.transaction === 'function') {
-    return db.transaction(runWork);
-  }
-  return runWork(db);
+  return runInTransaction(db, runWork);
 }
 
 /**
  * Refunds consumed AI quota units when an upstream AI generation job fails,
  * ensuring failed syntheses never permanently consume the user's quota.
+ *
+ * - With `requestId`: refunds exactly the reserved units, exactly once
+ *   (conditional `UPDATE ... WHERE status = 'consumed'`); repeats are no-ops.
+ * - Without `requestId` (legacy): refund is capped to the net units currently
+ *   consumed in the window so refunds can never drive usage negative.
+ * - Invalid input throws instead of silently reporting `{ refunded: false }`.
  *
  * @param {any} db
  * @param {{
@@ -319,35 +444,153 @@ export async function checkAndConsumeAiQuota(
  *   units?: number;
  *   reason?: string;
  *   meta?: Record<string, unknown> | null;
+ *   requestId?: string | null;
+ *   subscriptionTier?: string | null;
  *   nowMs?: number;
  * }} params
+ * @returns {Promise<{ refunded: boolean; units: number; refundedAtIso?: string; skippedReason?: string }>}
  */
 export async function refundAiQuotaUnit(
   db,
-  { userId, feature, units = 1, reason = 'generation_failed', meta = null, nowMs = Date.now() }
+  {
+    userId,
+    feature,
+    units = 1,
+    reason = 'generation_failed',
+    meta = null,
+    requestId = null,
+    subscriptionTier = null,
+    nowMs = Date.now(),
+  }
 ) {
   await ensureAiQuotaTableLazy(db);
   const normalizedUserId = String(userId ?? '').trim();
   const normalizedFeature = String(feature || '').trim();
-  const refundUnits = Math.max(1, Math.floor(Number(units) || 1));
+  const normalizedRequestId = normalizeRequestId(requestId);
+  const requestedUnits = Math.max(1, Math.floor(Number(units) || 1));
   if (!normalizedUserId || !normalizedFeature) {
-    return { refunded: false, units: 0 };
+    throw new TypeError('refundAiQuotaUnit requires a non-empty userId and feature');
   }
   const currentMs = Number.isFinite(Number(nowMs)) ? Number(nowMs) : Date.now();
   const nowIso = new Date(currentMs).toISOString();
+  const { windowMs } = resolveTierQuotaPolicy(normalizedFeature, subscriptionTier);
+  // Use the widest window so a monthly (Pro) reservation is never under-counted.
+  const sinceIso = new Date(currentMs - Math.max(windowMs, MONTHLY_QUOTA_WINDOW_MS)).toISOString();
   const metaJson = serializeMeta({
     ...(meta && typeof meta === 'object' ? meta : {}),
     reason,
+    ...(normalizedRequestId ? { requestId: normalizedRequestId } : {}),
   });
 
-  await db
-    .prepare(
-      `INSERT INTO ai_usage_logs (user_id, feature, units, status, meta_json, created_at)
-       VALUES (?, ?, ?, 'refunded', ?, ?)`
-    )
-    .run(normalizedUserId, normalizedFeature, refundUnits, metaJson, nowIso);
+  return runInTransaction(db, async (txDb) => {
+    await lockUserFeature(txDb, normalizedUserId, normalizedFeature);
 
-  return { refunded: true, units: refundUnits, refundedAtIso: nowIso };
+    let refundUnits = requestedUnits;
+    if (normalizedRequestId) {
+      const requestKey = buildRequestKey(normalizedUserId, normalizedFeature, normalizedRequestId);
+      const reservation = await txDb
+        .prepare('SELECT units, status FROM ai_quota_reservations WHERE request_key = ?')
+        .get(requestKey);
+      if (!reservation) {
+        return { refunded: false, units: 0, skippedReason: 'unknown_request' };
+      }
+      const flip = await txDb
+        .prepare(
+          `UPDATE ai_quota_reservations SET status = 'refunded', updated_at = ?
+           WHERE request_key = ? AND status = 'consumed'`
+        )
+        .run(nowIso, requestKey);
+      if (Number(flip?.changes ?? 0) === 0) {
+        return { refunded: false, units: 0, skippedReason: 'already_refunded' };
+      }
+      refundUnits = Math.max(1, Math.floor(Number(reservation.units) || 1));
+    } else {
+      const usageRow = await readNetUsage(txDb, normalizedUserId, normalizedFeature, sinceIso);
+      const netUsed = Math.max(0, Number(usageRow?.used_units ?? 0));
+      refundUnits = Math.min(requestedUnits, netUsed);
+      if (refundUnits <= 0) {
+        return { refunded: false, units: 0, skippedReason: 'nothing_to_refund' };
+      }
+    }
+
+    await txDb
+      .prepare(
+        `INSERT INTO ai_usage_logs (user_id, feature, units, status, meta_json, created_at)
+         VALUES (?, ?, ?, 'refunded', ?, ?)`
+      )
+      .run(normalizedUserId, normalizedFeature, refundUnits, metaJson, nowIso);
+
+    return { refunded: true, units: refundUnits, refundedAtIso: nowIso };
+  });
+}
+
+/**
+ * Reserve -> run task -> refund on failure, exactly once.
+ * The task is considered failed if it throws/rejects (incl. timeouts/aborts)
+ * or returns a value for which `isFailure(result)` is true (default: `ok === false`).
+ * Refund errors are never swallowed: they are attached to the original task
+ * error (`err.quotaRefundError`) or rethrown when the task itself did not throw.
+ *
+ * @template T
+ * @param {any} db
+ * @param {Parameters<typeof checkAndConsumeAiQuota>[1]} params
+ * @param {(quota: Awaited<ReturnType<typeof checkAndConsumeAiQuota>>) => Promise<T>} task
+ * @param {{ isFailure?: (result: T) => boolean; refundReason?: string }} [options]
+ * @returns {Promise<{ allowed: false; quota: any } | { allowed: true; quota: any; result: T; refunded: boolean }>}
+ */
+export async function runWithAiQuota(db, params, task, options = {}) {
+  if (typeof task !== 'function') {
+    throw new TypeError('runWithAiQuota requires a task function');
+  }
+  const isFailure =
+    typeof options.isFailure === 'function'
+      ? options.isFailure
+      : (result) => Boolean(result && typeof result === 'object' && result.ok === false);
+  const requestId = normalizeRequestId(params?.requestId) || crypto.randomUUID();
+  const quota = await checkAndConsumeAiQuota(db, { ...params, requestId });
+  if (!quota.allowed) {
+    return { allowed: false, quota };
+  }
+
+  let settled = false;
+  const refundOnce = async (reasonSuffix) => {
+    if (settled) return { refunded: false, units: 0, skippedReason: 'already_settled' };
+    settled = true;
+    return refundAiQuotaUnit(db, {
+      userId: params.userId,
+      feature: params.feature,
+      units: params.units,
+      subscriptionTier: params.subscriptionTier,
+      requestId,
+      reason: `${options.refundReason || 'ai_task_failed'}:${reasonSuffix}`,
+    });
+  };
+
+  let result;
+  try {
+    result = await task(quota);
+  } catch (taskErr) {
+    try {
+      await refundOnce('thrown');
+    } catch (refundErr) {
+      if (taskErr && typeof taskErr === 'object') {
+        /** @type {any} */ (taskErr).quotaRefundError = refundErr;
+      }
+      console.error('[aiQuota] refund after task failure failed', {
+        feature: params.feature,
+        requestId,
+        error: refundErr instanceof Error ? refundErr.message : String(refundErr),
+      });
+    }
+    throw taskErr;
+  }
+
+  if (isFailure(result)) {
+    const refundRes = await refundOnce('failed_result');
+    return { allowed: true, quota, result, refunded: Boolean(refundRes.refunded) };
+  }
+  settled = true;
+  return { allowed: true, quota, result, refunded: false };
 }
 
 /**

@@ -46,8 +46,15 @@
 ## 4. Native Permissions Rationale
 
 - **Camera (`NSCameraUsageDescription` / `CAMERA`)**: Capture clothing items, care labels, and optional in-store quick duplicate checks.
-- **Photo Library (`NSPhotoLibraryUsageDescription` / `READ_MEDIA_IMAGES`)**: Import existing wardrobe photos from the user's gallery.
+- **Photo Library (iOS `NSPhotoLibraryUsageDescription`)**: Lets users import existing wardrobe photos from their gallery.
+- **Photo Library (Android, no permission)**: The app does not declare `READ_MEDIA_IMAGES` or `READ_EXTERNAL_STORAGE`. Users pick images one at a time through the Android system Photo Picker, as the Google Play Photo and Video Permissions policy requires.
+- **Location (iOS `NSLocationWhenInUseUsageDescription` / Android `ACCESS_COARSE_LOCATION`)**: Optional approximate location for local weather outfit suggestions and nearby dry cleaners. Users can deny it and fall back to a default city.
 - **Notifications (`POST_NOTIFICATIONS`)**: Optional user-enabled 07:30 KST morning weather outfit reminders and weekly unworn garment nudges (off by default).
+
+### iOS Privacy Manifest & Entitlements
+- **`ios/App/App/PrivacyInfo.xcprivacy`**: `NSPrivacyTracking = false`, no tracking domains, Required Reason API `NSPrivacyAccessedAPICategoryUserDefaults` (`CA92.1`), plus collected data types (email, user ID, photos, coarse location, purchase history, product interaction), none of them used for tracking. Keep it in sync with the App Store Connect App Privacy answers.
+- **`ios/App/App/App.entitlements`**: `com.apple.developer.associated-domains` (`applinks:ainvtry.com`) and `aps-environment` for push notifications. Turn on the Associated Domains and Push Notifications capabilities for `com.ainventory.app` in the Apple Developer portal before archiving.
+- **Display name**: `iNVTRY` on both platforms (iOS `CFBundleDisplayName`, Android `app_name`).
 
 ---
 

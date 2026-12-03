@@ -55,6 +55,10 @@ function timingSafeEquals(a, b) {
   return crypto.timingSafeEqual(left, right);
 }
 
+function isProductionRuntime(env = process.env) {
+  return env.NODE_ENV === 'production' || Boolean(env.K_SERVICE) || env.RENDER === 'true';
+}
+
 export function resolvePossessionProofSecret(env = process.env) {
   const explicit = String(env.POSSESSION_PROOF_SECRET || '').trim();
   if (explicit.length >= 16) return explicit;
@@ -66,6 +70,10 @@ export function resolvePossessionProofSecret(env = process.env) {
       .createHash('sha256')
       .update(`ainvtry-possession-proof-v1:${fallbackSeed}`)
       .digest('hex');
+  }
+  if (isProductionRuntime(env)) {
+    // Fail closed: an ephemeral per-instance secret would silently break multi-instance verification
+    throw new Error('POSSESSION_PROOF_SECRET is required in production');
   }
   if (!ephemeralDevSecret) {
     ephemeralDevSecret = crypto.randomBytes(32).toString('hex');
@@ -166,7 +174,7 @@ export function signPossessionProofToken(payload, env = process.env) {
   return `pop1.${encoded}.${sig}`;
 }
 
-export function verifyPossessionProofToken(rawToken, env = process.env) {
+export function verifyPossessionProofToken(rawToken, env = process.env, nowMs = Date.now()) {
   if (typeof rawToken !== 'string' || !rawToken.trim()) return null;
   const parts = rawToken.trim().split('.');
   if (parts.length !== 3 || parts[0] !== 'pop1') return null;
@@ -178,7 +186,7 @@ export function verifyPossessionProofToken(rawToken, env = process.env) {
   try {
     const parsed = JSON.parse(Buffer.from(encoded, 'base64url').toString('utf8'));
     if (!parsed || typeof parsed !== 'object') return null;
-    if (!Number.isFinite(parsed.exp) || Date.now() > Number(parsed.exp)) return null;
+    if (!Number.isFinite(parsed.exp) || nowMs > Number(parsed.exp)) return null;
     if (!parsed.challengeId || !Number.isInteger(Number(parsed.userId))) return null;
     return parsed;
   } catch {
@@ -480,7 +488,7 @@ export async function verifyAndConsumePossessionProof(
   }
 ) {
   await ensureLazy(db);
-  const claims = verifyPossessionProofToken(token, env);
+  const claims = verifyPossessionProofToken(token, env, nowMs);
   if (!claims) {
     return { ok: false, status: 422, code: 'POSSESSION_PROOF_INVALID', error: '실물 촬영 인증 토큰이 유효하지 않거나 만료되었습니다.' };
   }
