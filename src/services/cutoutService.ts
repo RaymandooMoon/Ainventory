@@ -518,6 +518,130 @@ function buildScanlineBackdropModel(
   };
 }
 
+export interface ForegroundProjection {
+  /** Fraction of the foreground color present in the pixel along the `bg → fg` line. */
+  rawProj: number;
+  /** Squared distance of the pixel from the `bg → fg` line (lower = better explained). */
+  perpSq: number;
+  /** Squared length of the `bg → fg` vector. */
+  fgBgSq: number;
+}
+
+/**
+ * Sampling-based matting helper: projects pixel `P` onto every `bg → fg_k` line formed by the
+ * interior foreground candidates (`candidates`, packed RGB triplets) and returns the projection
+ * of the candidate that best explains `P` (smallest perpendicular residual, then highest proj).
+ * A single averaged foreground color is not used, because skin bordering a garment mixes both
+ * colors and makes opaque skin look like a semi-transparent blend with the backdrop (Issue #30).
+ * Candidates closer than 25 RGB units to the backdrop are ignored (`fgBgSq < 625`).
+ */
+export function resolveBestForegroundProjection(
+  r: number,
+  g: number,
+  b: number,
+  bgR: number,
+  bgG: number,
+  bgB: number,
+  candidates: ArrayLike<number>,
+  count: number
+): ForegroundProjection | null {
+  const vPxR = r - bgR;
+  const vPxG = g - bgG;
+  const vPxB = b - bgB;
+  const distSq = vPxR * vPxR + vPxG * vPxG + vPxB * vPxB;
+  let best: ForegroundProjection | null = null;
+  const safeCount = Math.max(0, Math.min(count, Math.floor(candidates.length / 3)));
+  for (let k = 0; k < safeCount; k += 1) {
+    const vFgR = candidates[k * 3] - bgR;
+    const vFgG = candidates[k * 3 + 1] - bgG;
+    const vFgB = candidates[k * 3 + 2] - bgB;
+    const fgBgSq = vFgR * vFgR + vFgG * vFgG + vFgB * vFgB;
+    if (fgBgSq < 625) continue;
+    const rawProj = (vPxR * vFgR + vPxG * vFgG + vPxB * vFgB) / fgBgSq;
+    if (rawProj < 0) continue;
+    const perpSq = Math.max(0, distSq - rawProj * rawProj * fgBgSq);
+    if (
+      !best ||
+      perpSq < best.perpSq - 1e-6 ||
+      (Math.abs(perpSq - best.perpSq) <= 1e-6 && rawProj > best.rawProj)
+    ) {
+      best = { rawProj, perpSq, fgBgSq };
+    }
+  }
+  return best;
+}
+
+/**
+ * Broad human skin chromaticity locus (MST 1–10, warm/olive/deep). Neutral greys (`R ≈ B`) and
+ * blue/green/purple hues are excluded.
+ */
+export function isHumanSkinToneRgb(r: number, g: number, b: number): boolean {
+  return r >= 36 && r >= g - 2 && g >= b - 6 && r - b >= 8 && r - b <= 150;
+}
+
+const SKIN_PLATEAU_COLOR_TOL_SQ = 10 * 10;
+const PLATEAU_DIRS: ReadonlyArray<readonly [number, number]> = [
+  [1, 0],
+  [-1, 0],
+  [0, 1],
+  [0, -1],
+];
+
+/**
+ * Detects a solid skin plateau on the 1–2px matting ring: the pixel is skin-toned and the color
+ * continues unchanged along the edge normal (inward neighbor for ring 1, or the ring-1 neighbor
+ * that touches the backdrop for ring 2). Real anti-aliased blends change color along the normal,
+ * so they are never treated as plateaus and keep their soft alpha.
+ */
+function isSolidSkinPlateauPixel(
+  d: Uint8ClampedArray,
+  w: number,
+  h: number,
+  x: number,
+  y: number,
+  bgMask: Uint8Array,
+  edgeRing: Uint8Array
+): boolean {
+  const p = y * w + x;
+  const i = p * 4;
+  const r = d[i];
+  const g = d[i + 1];
+  const b = d[i + 2];
+  if (!isHumanSkinToneRgb(r, g, b)) return false;
+
+  const inBounds = (xx: number, yy: number) => xx >= 0 && yy >= 0 && xx < w && yy < h;
+  const sameSolidColor = (q: number) => {
+    if (bgMask[q] || d[q * 4 + 3] <= 200) return false;
+    const qi = q * 4;
+    const dr = d[qi] - r;
+    const dg = d[qi + 1] - g;
+    const db = d[qi + 2] - b;
+    return dr * dr + dg * dg + db * db <= SKIN_PLATEAU_COLOR_TOL_SQ;
+  };
+
+  for (const [dx, dy] of PLATEAU_DIRS) {
+    const ox = x + dx;
+    const oy = y + dy;
+    if (!inBounds(ox, oy)) continue;
+    const o = oy * w + ox;
+    const ix = x - dx;
+    const iy = y - dy;
+    if (bgMask[o]) {
+      // Ring 1: backdrop on one side, identical skin directly inward.
+      if (inBounds(ix, iy) && sameSolidColor(iy * w + ix)) return true;
+      continue;
+    }
+    if (edgeRing[p] === 2 && edgeRing[o] === 1 && sameSolidColor(o)) {
+      // Ring 2: identical ring-1 skin neighbor that itself touches the backdrop further out.
+      const fx = ox + dx;
+      const fy = oy + dy;
+      if (inBounds(fx, fy) && bgMask[fy * w + fx]) return true;
+      if (inBounds(ix, iy) && sameSolidColor(iy * w + ix)) return true;
+    }
+  }
+  return false;
+}
+
 /**
  * Computes 3x3 Sobel gradient magnitude on background-residual RGB (`pixel(x,y) - expectedBg(x,y)`).
  * Because horizontal studio wall-to-floor horizon lines exist in `expectedBg(x,y)` as well, their
@@ -2010,7 +2134,11 @@ export function cutoutStudioBackdropToRgba(
   const innerTol = Math.max(9, tolerance * 0.55);
   const outerTol = tolerance + featherSpan;
 
-  // Helper to locate nearest clean interior foreground pixel (1–3px inward) for linear alpha projection
+  // Interior foreground candidates (1–3px inward) for linear alpha projection.
+  // Individual colors are kept (not just the mean) because a skin strip touching a sleeve has
+  // BOTH skin and garment pixels inside the 5x5 window; their average explains neither.
+  const fgCandidateBuf = new Float32Array(25 * 3);
+  let fgCandidateCount = 0;
   const sampleInteriorForeground = (x: number, y: number): [number, number, number] | null => {
     let sumR = 0;
     let sumG = 0;
@@ -2029,10 +2157,14 @@ export function cutoutStudioBackdropToRgba(
           sumR += d[qi];
           sumG += d[qi + 1];
           sumB += d[qi + 2];
+          fgCandidateBuf[count * 3] = d[qi];
+          fgCandidateBuf[count * 3 + 1] = d[qi + 1];
+          fgCandidateBuf[count * 3 + 2] = d[qi + 2];
           count += 1;
         }
       }
     }
+    fgCandidateCount = count;
     if (count === 0) return null;
     const inv = 1 / count;
     return [sumR * inv, sumG * inv, sumB * inv];
@@ -2068,7 +2200,11 @@ export function cutoutStudioBackdropToRgba(
       const fgSample = sampleInteriorForeground(x, y);
       let usedLinearMatting = false;
 
-      if (fgSample) {
+      if (isSolidSkinPlateauPixel(d, w, h, x, y, bgMask, edgeRing)) {
+        // Thin skin (forearm/finger/neck) bordering a garment: keep it fully opaque and color-true.
+        alphaFactor = 1;
+        usedLinearMatting = true;
+      } else if (fgSample) {
         const fgChroma = ringChroma.isChromaticKey
           ? computeChromaticProjection(fgSample[0], fgSample[1], fgSample[2], cBgR, cBgG, cBgB)
           : null;
@@ -2084,16 +2220,19 @@ export function cutoutStudioBackdropToRgba(
           alphaFactor = 1;
           usedLinearMatting = true;
         } else {
-          const vFgR = fgSample[0] - cBgR;
-          const vFgG = fgSample[1] - cBgG;
-          const vFgB = fgSample[2] - cBgB;
-          const fgBgSq = vFgR * vFgR + vFgG * vFgG + vFgB * vFgB;
-          if (fgBgSq >= 625) {
-            const vPxR = r - cBgR;
-            const vPxG = g - cBgG;
-            const vPxB = b - cBgB;
-            const rawProj = (vPxR * vFgR + vPxG * vFgG + vPxB * vFgB) / fgBgSq;
-            const perpSq = Math.max(0, dist * dist - rawProj * rawProj * fgBgSq);
+          const best = resolveBestForegroundProjection(
+            r,
+            g,
+            b,
+            cBgR,
+            cBgG,
+            cBgB,
+            fgCandidateBuf,
+            fgCandidateCount
+          );
+          if (best) {
+            const rawProj = best.rawProj;
+            const perpSq = best.perpSq;
             if (rawProj >= 0.95 && perpSq <= 1024) {
               // Linear projection confirms >= 95% solid interior foreground — keep opaque and
               // NEVER fall through into the Euclidean distance ramp below.
