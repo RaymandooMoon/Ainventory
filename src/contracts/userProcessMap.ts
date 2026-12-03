@@ -273,7 +273,7 @@ export const USER_PROCESS_MAP: readonly UserProcessJourney[] = Object.freeze([
     },
   },
 
-  // ==================== B. 내 옷장 · 의류 수집 (9) ====================
+  // ==================== B. 내 옷장 · 의류 수집 (10) ====================
   {
     id: 'UPM-CLOSET-01',
     domain: 'closet',
@@ -585,6 +585,53 @@ export const USER_PROCESS_MAP: readonly UserProcessJourney[] = Object.freeze([
       e2e: ['tests/e2e/user-process-map-journeys.spec.ts'],
       api: ['tests/api/phase2AlwaysOnAiAndMcp.test.ts'],
       unit: ['tests/unit/phase2AlwaysOnAiAndMcp.test.ts'],
+    },
+  },
+  {
+    id: 'UPM-AUTHGUARD-01',
+    domain: 'closet',
+    priority: 'P1',
+    titleKo: '정가품 검사 신청 & 정품 인증서 발급 (LegitGrails 글로벌 + 국내 제휴 선택형 · 라이브 다각도 촬영)',
+    titleEn: 'Authenticity Guard Request & Digital Certificate (LegitGrails Global + Domestic Partner · Live Multi-Angle Capture)',
+    actor: 'member',
+    entry: {
+      route: '/closet',
+      triggerLabelKo: '내 옷장 보유 의류 상세 시트(/item/:id)에서 [정가품 검사 신청] 버튼 탭',
+      selector: '[data-open-authenticity-guard-btn="true"]',
+    },
+    steps: [
+      'AuthenticityGuardModal([data-authenticity-guard-modal="true"]) 오픈 -> GET /api/authenticity/partners로 감정기관(LegitGrails 글로벌·국내 제휴 선택형)·Pro 월 1회 크레딧·아키비스트 Express 할인·카테고리별 필수 4컷 목록 조회',
+      '라이브 카메라 전용 안내([data-auth-live-policy-notice="true"]) 확인 후 감정기관([data-auth-partner-option="legitgrails"])·속도(Standard/Express) 선택 및 필수 4컷([data-auth-angle-grid="true"])을 LivePossessionCamera 2프레임 모션 증명으로 촬영 (갤러리 업로드 차단)',
+      'POST /api/authenticity/submissions([data-auth-submit-btn="true"]) 접수 -> HMAC-SHA256 서명 파트너 웹훅(POST /api/authenticity/webhooks/:partnerId) 또는 샌드박스 판정(POST /api/authenticity/submissions/:submissionId/simulate-verdict) 반영',
+      '상세 시트([data-open-auth-certificate-btn="true"])에서 AuthenticityCertificateSheet([data-authenticity-certificate-sheet="true"]) 오픈 -> GET /api/authenticity/submissions · GET /api/authenticity/submissions/:submissionId로 SHA-256 디지털 인증서 확인, 희귀도(유니크/마스터피스) 승격, +120~350 XP 지급 및 아키비스트 T4 각인(PATCH /api/authenticity/garments/:garmentId/inscription)',
+    ],
+    exit: {
+      outcomeKo: '정가품 검사 신청 모달([data-authenticity-guard-modal="true"])에서 라이브 4컷 촬영·접수가 완료되고, 정품 인증서 시트([data-authenticity-certificate-sheet="true"])에서 디지털 인증서·희귀도 승격·각인까지 확인됨',
+      selector: '[data-authenticity-guard-modal="true"]',
+      apiEndpoints: [
+        'GET /api/authenticity/partners',
+        'GET /api/authenticity/submissions',
+        'GET /api/authenticity/submissions/:submissionId',
+        'POST /api/authenticity/submissions',
+        'POST /api/authenticity/submissions/:submissionId/simulate-verdict',
+        'PATCH /api/authenticity/garments/:garmentId/inscription',
+        'POST /api/authenticity/webhooks/:partnerId',
+      ],
+    },
+    sourceFiles: [
+      'src/components/ItemDetailSheet.jsx',
+      'src/components/authenticity/AuthenticityGuardModal.tsx',
+      'src/components/authenticity/AuthenticityCertificateSheet.tsx',
+      'src/components/camera/LivePossessionCamera.tsx',
+      'src/services/authenticityGuardService.ts',
+      'server/phase3Router.js',
+      'server/authenticity/authenticityService.js',
+      'server/authenticity/partnerRegistry.js',
+    ],
+    coverage: {
+      e2e: ['tests/e2e/user-process-map-journeys.spec.ts'],
+      api: ['tests/api/phase3AuthenticityGuard.test.ts'],
+      unit: ['tests/unit/phase3AuthenticityGuard.test.ts'],
     },
   },
 

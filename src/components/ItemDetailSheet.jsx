@@ -30,6 +30,8 @@ import {
 import { verifyGarmentPossession } from '../services/possessionCaptureService.ts';
 import { computeGarmentInventoryGrade } from '../shared/inventoryRarityEngine.js';
 import LivePossessionCamera from './camera/LivePossessionCamera.tsx';
+import AuthenticityGuardModal from './authenticity/AuthenticityGuardModal.tsx';
+import AuthenticityCertificateSheet from './authenticity/AuthenticityCertificateSheet.tsx';
 import { apiFetch, isSiteDemoUser } from '../utils/api.ts';
 import { guardUserPermission } from '../utils/accessControl.ts';
 import {
@@ -122,6 +124,11 @@ function ItemDetailContent({
       : computeGarmentInventoryGrade(garment, [garment]);
   const [liveVerifyOpen, setLiveVerifyOpen] = useState(false);
   const [verifyingPossession, setVerifyingPossession] = useState(false);
+  const [authGuardOpen, setAuthGuardOpen] = useState(false);
+  const [authCertOpen, setAuthCertOpen] = useState(false);
+  const authenticityStatus = String(garment.authenticity_status || 'unverified').toLowerCase();
+  const canUseAuthenticityGuard =
+    Boolean(user) && Number(user?.id) > 0 && !user?.isSampleDemo && !isSiteDemoUser(user);
   const officialMeasurementEntries = formatMeasurementEntries(garment.official_measurements, lang);
   const acquisitionBadgeText = getAcquisitionBadgeLabel(garment.acquisition_type, lang);
   const activeRealClosetMeta =
@@ -590,7 +597,137 @@ function ItemDetailContent({
               )}
             </p>
           )}
+          {garment.custom_rune_note && (
+            <div
+              style={{
+                padding: '7px 10px',
+                borderRadius: 10,
+                border: '1px solid var(--rarity-unique-border)',
+                background: 'var(--rarity-unique-pill-bg)',
+                color: 'var(--rarity-unique-text)',
+                fontSize: '0.75rem',
+                fontWeight: 600,
+              }}
+              data-garment-rune-note="true"
+            >
+              “{garment.custom_rune_note}”
+            </div>
+          )}
+          {canUseAuthenticityGuard && (
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, paddingTop: 6, borderTop: '1px solid var(--ag-border, rgba(255,255,255,0.1))' }}>
+              <span style={{ fontSize: '0.75rem', opacity: 0.78 }}>
+                {authenticityStatus === 'authentic'
+                  ? tx(lang, '정품 인증 완료 · 디지털 인증서 발급됨', 'Authenticated · Certificate issued')
+                  : authenticityStatus === 'pending'
+                    ? tx(lang, '정가품 감정이 진행 중입니다', 'Authenticity check in progress')
+                    : tx(lang, '글로벌·국내 제휴 정가품 검사', 'Global & Domestic Authenticity Guard')}
+              </span>
+              {authenticityStatus === 'authentic' || authenticityStatus === 'pending' ? (
+                <button
+                  type="button"
+                  data-open-auth-certificate-btn="true"
+                  onClick={() => {
+                    triggerHaptic('selection');
+                    setAuthCertOpen(true);
+                  }}
+                  style={{
+                    height: 32,
+                    padding: '0 12px',
+                    borderRadius: 9999,
+                    border: '1px solid var(--rarity-unique-border)',
+                    background: 'var(--rarity-unique-pill-bg)',
+                    color: 'var(--rarity-unique-text)',
+                    fontSize: '0.75rem',
+                    fontWeight: 660,
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: 5,
+                    cursor: 'pointer',
+                  }}
+                >
+                  <ShieldCheck size={13} aria-hidden="true" />
+                  <span>
+                    {authenticityStatus === 'authentic'
+                      ? tx(lang, '정품 인증서', 'Certificate')
+                      : tx(lang, '진행 상태', 'Check Status')}
+                  </span>
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  data-open-authenticity-guard-btn="true"
+                  onClick={() => {
+                    triggerHaptic('selection');
+                    setAuthGuardOpen(true);
+                  }}
+                  style={{
+                    height: 32,
+                    padding: '0 12px',
+                    borderRadius: 9999,
+                    border: '1px solid var(--rarity-unique-border)',
+                    background: 'var(--rarity-unique-pill-bg)',
+                    color: 'var(--rarity-unique-text)',
+                    fontSize: '0.75rem',
+                    fontWeight: 660,
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: 5,
+                    cursor: 'pointer',
+                  }}
+                >
+                  <ShieldCheck size={13} aria-hidden="true" />
+                  <span>{tx(lang, '정가품 검사 신청', 'Authenticate')}</span>
+                </button>
+              )}
+            </div>
+          )}
         </div>
+      )}
+
+      {authGuardOpen && (
+        <AuthenticityGuardModal
+          open={authGuardOpen}
+          garment={garment}
+          lang={lang}
+          onClose={() => setAuthGuardOpen(false)}
+          onSubmitted={(submission) => {
+            onUpdated?.({
+              ...garment,
+              authenticity_status: 'pending',
+              authenticity_partner: submission.partnerId,
+              authenticity_submission_id: submission.id,
+              possession_verified: true,
+            });
+            setAuthCertOpen(true);
+          }}
+        />
+      )}
+
+      {authCertOpen && (
+        <AuthenticityCertificateSheet
+          open={authCertOpen}
+          garment={garment}
+          lang={lang}
+          onClose={() => setAuthCertOpen(false)}
+          onVerdictApplied={({ submission, promotedRarity, xpAward }) => {
+            onUpdated?.({
+              ...garment,
+              authenticity_status: submission.status,
+              authenticity_partner: submission.partnerId,
+              authenticity_submission_id: submission.id,
+              authenticity_verified_at: submission.completedAt,
+              inventory_grade: promotedRarity?.tier || garment.inventory_grade,
+              rarity: promotedRarity || garment.rarity,
+            });
+            if (xpAward) onXpAwarded?.(xpAward);
+          }}
+          onInscriptionSaved={(note) => {
+            onUpdated?.({
+              ...garment,
+              custom_rune_note: note,
+            });
+          }}
+        />
       )}
 
       <LivePossessionCamera

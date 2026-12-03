@@ -602,6 +602,188 @@ test.describe('Executable User Process Map — 7 Core P0/P1 Journeys E2E', () =>
       await expect(page.locator('[data-mcp-oauth-approve="true"]')).toBeEnabled();
     }
   );
+
+  test(
+    journeyTitle(
+      'UPM-AUTHGUARD-01',
+      'opens Authenticity Guard from owned garment detail, verifies live-camera notice, LegitGrails partner & 4 angle slots, submits live proof, and issues sandbox certificate'
+    ),
+    async ({ page }) => {
+      const authHeaders = { Authorization: `Bearer ${session.token}` };
+
+      // Seed a dedicated owned luxury garment so retries stay isolated and start unverified
+      const seedRes = await page.request.post('/api/garments', {
+        headers: authHeaders,
+        data: {
+          closet_owner: session.user.defaultCloset,
+          name: '헤리티지 더블페이스 캐시미어 코트',
+          brand: 'Hermès',
+          category: 'outer',
+          subcategory: '코트',
+          color_name: '카멜',
+          color_hex: '#B68A57',
+          fabric: '캐시미어 100%',
+          price: 5800000,
+          seasons: ['가을', '겨울'],
+        },
+      });
+      expect(seedRes.ok()).toBeTruthy();
+      const seedBody = (await seedRes.json()) as { id?: number; garment?: { id?: number } };
+      const garmentId = Number(seedBody.id ?? seedBody.garment?.id ?? 0);
+      expect(Number.isInteger(garmentId) && garmentId > 0).toBe(true);
+
+      await page.goto('/closet', { waitUntil: 'domcontentloaded' });
+      const targetCard = page.locator(`[data-garment-id="${garmentId}"]`).first();
+      await expect(targetCard).toBeVisible({ timeout: 15000 });
+      await targetCard.click();
+
+      // 1) Entry anchor inside ItemDetailSheet
+      await assertJourneyEntry(page, 'UPM-AUTHGUARD-01', { timeout: 15000 });
+
+      const partnersPromise = page.waitForResponse(
+        (res) => res.url().includes('/api/authenticity/partners') && res.request().method() === 'GET',
+        { timeout: 15000 }
+      );
+      await page.locator('[data-open-authenticity-guard-btn="true"]').click();
+      const partnersRes = await partnersPromise;
+      expect(partnersRes.ok()).toBeTruthy();
+
+      // 2) Exit anchor: AuthenticityGuardModal visible
+      await assertJourneyExit(page, 'UPM-AUTHGUARD-01', { timeout: 15000 });
+
+      // 3) Live-camera-only security notice (gallery uploads blocked)
+      const policyNotice = page.locator('[data-auth-live-policy-notice="true"]');
+      await expect(policyNotice).toBeVisible({ timeout: 10000 });
+      await expect(policyNotice).toContainText(/라이브 카메라 전용|Live camera only/i);
+
+      // 4) Selectable LegitGrails global partner option
+      const legitGrailsBtn = page.locator('[data-auth-partner-option="legitgrails"]');
+      await expect(legitGrailsBtn).toBeVisible({ timeout: 10000 });
+      await expect(legitGrailsBtn).toBeEnabled();
+      await legitGrailsBtn.click();
+      await expect(legitGrailsBtn).toHaveClass(/is-selected/);
+
+      // 5) 4 required live camera angle slots + submit button gated until all 4 are captured
+      const angleGrid = page.locator('[data-auth-angle-grid="true"]');
+      await expect(angleGrid).toBeVisible({ timeout: 10000 });
+      const requiredAngleKeys = [
+        'front_overall',
+        'brand_neck_label',
+        'care_wash_tag',
+        'stitching_hardware',
+      ] as const;
+      await expect(angleGrid.locator('[data-auth-angle-slot]')).toHaveCount(4);
+      for (const angleKey of requiredAngleKeys) {
+        await expect(page.locator(`[data-auth-angle-slot="${angleKey}"]`)).toBeVisible();
+      }
+      const submitBtn = page.locator('[data-auth-submit-btn="true"]');
+      await expect(submitBtn).toBeVisible();
+      await expect(submitBtn).toBeDisabled();
+
+      // 6) Execute real server-side 4-angle live capture proof -> submission -> sandbox certificate flow
+      const jpegMagic = Buffer.from([
+        0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46, 0x49, 0x46, 0x00, 0x01,
+      ]);
+      const capturedAngles: Array<{
+        angleKey: string;
+        imageDataUrl: string;
+        possessionProofToken: string;
+      }> = [];
+      for (const angleKey of requiredAngleKeys) {
+        const sessRes = await page.request.post('/api/capture-proof/sessions', {
+          headers: authHeaders,
+          data: { purpose: 'authenticity_check', garmentId },
+        });
+        expect(sessRes.status()).toBe(201);
+        const sessBody = (await sessRes.json()) as { challengeId: string };
+
+        const frameA =
+          'data:image/jpeg;base64,' +
+          Buffer.concat([
+            jpegMagic,
+            Buffer.from(`E2E-AUTH-${angleKey}-A-` + 'A'.repeat(240)),
+          ]).toString('base64');
+        const frameB =
+          'data:image/jpeg;base64,' +
+          Buffer.concat([
+            jpegMagic,
+            Buffer.from(`E2E-AUTH-${angleKey}-B-` + 'B'.repeat(240)),
+          ]).toString('base64');
+
+        const verifyRes = await page.request.post('/api/capture-proof/verify', {
+          headers: authHeaders,
+          data: {
+            challengeId: sessBody.challengeId,
+            frameADataUrl: frameA,
+            frameBDataUrl: frameB,
+            cameraMeta: { deviceLabel: 'Back Triple Camera', liveStream: true },
+            motionDelta: 0.42,
+          },
+        });
+        expect(verifyRes.status()).toBe(200);
+        const verifyBody = (await verifyRes.json()) as { captureProofToken: string };
+        expect(verifyBody.captureProofToken).toMatch(/^pop1\./);
+        capturedAngles.push({
+          angleKey,
+          imageDataUrl: frameA,
+          possessionProofToken: verifyBody.captureProofToken,
+        });
+      }
+
+      const subRes = await page.request.post('/api/authenticity/submissions', {
+        headers: authHeaders,
+        data: {
+          garmentId,
+          partnerId: 'legitgrails',
+          turnaroundTier: 'standard',
+          useProCredit: false,
+          capturedAngles,
+        },
+      });
+      expect(subRes.status()).toBe(201);
+      const subBody = (await subRes.json()) as {
+        ok: boolean;
+        submission?: { id: number; partnerMode?: string };
+      };
+      expect(subBody.ok).toBe(true);
+      expect(subBody.submission?.id).toBeGreaterThan(0);
+
+      // 7) Reopen garment detail -> open AuthenticityCertificateSheet -> apply sandbox authentic verdict
+      await page.goto('/closet', { waitUntil: 'domcontentloaded' });
+      const updatedCard = page.locator(`[data-garment-id="${garmentId}"]`).first();
+      await expect(updatedCard).toBeVisible({ timeout: 15000 });
+      await updatedCard.click();
+
+      const openCertBtn = page.locator('[data-open-auth-certificate-btn="true"]');
+      await expect(openCertBtn).toBeVisible({ timeout: 15000 });
+      await openCertBtn.click();
+
+      const certSheet = page.locator('[data-authenticity-certificate-sheet="true"]');
+      await expect(certSheet).toBeVisible({ timeout: 15000 });
+
+      if (subBody.submission?.partnerMode === 'sandbox') {
+        const simBtn = page.locator('[data-auth-sandbox-complete-btn="true"]');
+        await expect(simBtn).toBeVisible({ timeout: 10000 });
+        const simPromise = page.waitForResponse(
+          (res) =>
+            res.url().includes('/api/authenticity/submissions/') &&
+            res.url().includes('/simulate-verdict') &&
+            res.request().method() === 'POST',
+          { timeout: 15000 }
+        );
+        await simBtn.click();
+        const simRes = await simPromise;
+        expect(simRes.ok()).toBeTruthy();
+
+        await expect(page.locator('[data-auth-cert-verified="true"]')).toBeVisible({
+          timeout: 10000,
+        });
+        await expect(page.locator('[data-auth-cert-code="true"]')).toBeVisible({
+          timeout: 10000,
+        });
+      }
+    }
+  );
 });
 
 test.describe('Executable User Process Map — Social OAuth E2E', () => {

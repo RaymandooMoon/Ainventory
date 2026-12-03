@@ -196,7 +196,9 @@ import { registerBillingAndAccountRoutes } from './billingAndAccountRouter.js';
 import { registerOpsBriefingRoutes } from './opsBriefingRouter.js';
 import { registerPhase1Routes } from './phase1Router.js';
 import { registerPhase2Routes } from './phase2Router.js';
+import { registerPhase3PublicWebhooks, registerPhase3Routes } from './phase3Router.js';
 import { ensureAiCredentialTables } from './aiCredentialService.js';
+import { ensureAuthenticityTables } from './authenticity/authenticityService.js';
 import { ensureMcpOAuthTables } from './mcpRemoteServer.js';
 import {
   computeBufferSha256,
@@ -230,6 +232,7 @@ await ensurePossessionProofTable(db);
 await ensureProgressionTables(db);
 await ensureAiCredentialTables(db);
 await ensureMcpOAuthTables(db);
+await ensureAuthenticityTables(db);
 
 // Curated 4-Season + Multi-Part Accessories & Jewelry Capsule Catalog
 export const SAMPLE_CAPSULE_CATALOG = [
@@ -1423,7 +1426,25 @@ export async function verifyGoogleIdToken(credential, expectedClientId, options 
 
 export function createApiRouter(options = {}) {
   const router = express.Router();
-  router.use(express.json({ limit: '24mb' }));
+  const AUTH_WEBHOOK_PATH_RE =
+    /^\/(?:api\/)?authenticity\/webhooks\/(?:legitgrails|kr_atelier_partner)(?:\?.*)?$/i;
+  const MAX_AUTH_WEBHOOK_BYTES = 128 * 1024;
+  router.use(
+    express.json({
+      limit: '24mb',
+      verify: (req, _res, buf) => {
+        const reqPath = String(req.originalUrl || req.url || '');
+        if (AUTH_WEBHOOK_PATH_RE.test(reqPath)) {
+          if (buf.length > MAX_AUTH_WEBHOOK_BYTES) {
+            const err = new Error('Webhook payload too large');
+            err.status = 413;
+            throw err;
+          }
+          req.rawBody = buf;
+        }
+      },
+    })
+  );
   const googleVerifier = options.verifyGoogleIdToken || verifyGoogleIdToken;
   const googleCodeExchanger = options.exchangeGoogleAuthCode || exchangeGoogleAuthCode;
   const googlePeopleFetcher = options.fetchGooglePeopleProfile || fetchGooglePeopleProfile;
@@ -4332,6 +4353,12 @@ export function createApiRouter(options = {}) {
     return res.status(200).json(outcome);
   });
 
+  // Premium Main Update Phase 3: Public HMAC-Signed Authenticity Partner Webhooks
+  registerPhase3PublicWebhooks(router, {
+    db,
+    checkRateLimit: checkDistributedRateLimit,
+  });
+
   // Wave 4: Daily Weather & Weekly Sleeper Push Dispatch Candidates (Admin OR Batch Token)
   router.get('/admin/notifications/candidates', requireAdminOrBatchToken, async (req, res) => {
     res.setHeader('Cache-Control', 'private, no-store');
@@ -4386,6 +4413,15 @@ export function createApiRouter(options = {}) {
   registerPhase2Routes(router, {
     db,
     requireStrictUserAuth,
+    checkRateLimit: checkDistributedRateLimit,
+    resolvePublicOrigin,
+  });
+
+  // Premium Main Update Phase 3: Authenticity Guard (LegitGrails + Domestic Partner + Live Multi-Angle Proof)
+  registerPhase3Routes(router, {
+    db,
+    requireStrictUserAuth,
+    requirePermission,
     checkRateLimit: checkDistributedRateLimit,
     resolvePublicOrigin,
   });
@@ -6033,7 +6069,8 @@ export function createApiRouter(options = {}) {
       bag_carry_style: req.body?.bag_carry_style,
     });
     const cleanDetails = sanitizeGarmentDetailsInput(finalDetailsInput);
-    const cleanRuneNote = String(custom_rune_note || '').trim().slice(0, 80);
+    // custom_rune_note is server-gated via PATCH /api/authenticity/garments/:garmentId/inscription (Archivist T4)
+    const cleanRuneNote = '';
 
     const benchmarks = await getCategoryPriceBenchmarks(db);
     const existingClosetRows = await db
@@ -6313,10 +6350,8 @@ export function createApiRouter(options = {}) {
       body.wishlist_priority !== undefined
         ? normalizeWishlistPriority(body.wishlist_priority, existing.wishlist_priority || 'medium')
         : existing.wishlist_priority || 'medium';
-    const nextCustomRuneNote =
-      body.custom_rune_note !== undefined
-        ? String(body.custom_rune_note).trim().slice(0, 80)
-        : existing.custom_rune_note || '';
+    // Preserve server-gated heirloom inscription (writable only via PATCH /api/authenticity/garments/:garmentId/inscription)
+    const nextCustomRuneNote = existing.custom_rune_note || '';
 
     const nextBagSpec = isOfficialLocked
       ? {

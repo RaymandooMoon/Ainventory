@@ -7,9 +7,9 @@
 
 | 지표 | 현황 | 비고 |
 | :--- | :---: | :--- |
-| **전체 유저 여정** | **37개** | 8개 서비스 도메인 |
-| **Playwright 브라우저 E2E 커버리지** | **30 / 37 (81%)** | P0 핵심 여정 14/14 E2E 완료 |
-| **API · 단위 테스트 커버리지** | **37 / 37 (100%)** | 전 도메인 계약 검증 |
+| **전체 유저 여정** | **38개** | 8개 서비스 도메인 |
+| **Playwright 브라우저 E2E 커버리지** | **31 / 38 (82%)** | P0 핵심 여정 14/14 E2E 완료 |
+| **API · 단위 테스트 커버리지** | **38 / 38 (100%)** | 전 도메인 계약 검증 |
 | **E2E 추가 보강 후보** | **7개** | `UPM-AUTH-04`, `UPM-AUTH-05`, `UPM-CLOSET-02`, `UPM-CLOSET-03`, `UPM-CLOSET-06`, `UPM-OPS-02`, `UPM-OPS-03` |
 
 ## 2. 전체 서비스 유저 프로세스 다이어그램
@@ -25,7 +25,7 @@ flowchart TD
         UPM_AUTH_04["UPM-AUTH-04 [API] 신규 회원 4단계 초기 온보딩 위자드"]
         UPM_AUTH_05["UPM-AUTH-05 [API] 공유 옷장 초대 링크 수락 (/invite/:token)"]
     end
-    subgraph DOM_B["B. 내 옷장 · 의류 수집 (9개)"]
+    subgraph DOM_B["B. 내 옷장 · 의류 수집 (10개)"]
         UPM_CLOSET_01["UPM-CLOSET-01 [E2E] 앞·뒤 2장 촬영 AI 의류 등록 및 배경 정리"]
         UPM_CLOSET_02["UPM-CLOSET-02 [API] 일괄 다중 의류 업로드 (최대 10벌 큐)"]
         UPM_CLOSET_03["UPM-CLOSET-03 [API] 온라인 쇼핑몰 URL · 스크린샷 수집 등록"]
@@ -35,6 +35,7 @@ flowchart TD
         UPM_CLOSET_07["UPM-CLOSET-07 [E2E] 라이브 카메라 실물 소유 인증 · 인벤토리 등급(Rarity) 필터"]
         UPM_CLOSET_08["UPM-CLOSET-08 [E2E] 아틀리에 마스터리 레벨업(Lv.1–99) · 3계열 스킬트리"]
         UPM_AI_01["UPM-AI-01 [E2E] Always-On 옷장 AI 채팅 & OpenRouter 1클릭 PKCE 연결"]
+        UPM_AUTHGUARD_01["UPM-AUTHGUARD-01 [E2E] 정가품 검사 신청 & 정품 인증서 발급 (LegitGrails 글로벌 + 국내 제휴 선택형 · 라이브 다각도 촬영)"]
     end
     subgraph DOM_C["C. AI 피팅 스튜디오 (5개)"]
         UPM_STUDIO_01["UPM-STUDIO-01 [E2E] 평면 룩북(Flat-Lay) 다중 레이어 조합 · 코디 저장"]
@@ -95,7 +96,7 @@ flowchart TD
 | `UPM-AUTH-04` | **P1** | 신규 회원 4단계 초기 온보딩 위자드 | `/`<br/>최초 가입 직후 온보딩 게이트 자동 오픈<br/>`[data-onboarding-gate="true"]` | onboardingCompleted=true 저장 후 온보딩 모달 종료 및 맞춤형 스튜디오 안착 | **E2E**: _미커버_<br/>API/Unit: `profileHandednessVton.test.ts`, `onboardingStarterCapsule.test.ts` |
 | `UPM-AUTH-05` | **P1** | 공유 옷장 초대 링크 수락 (/invite/:token) | `/invite/:token`<br/>가족·파트너가 보낸 초대 링크 진입 (비로그인 시 이메일 가입 후 수락)<br/>`[data-invite-accept-btn="true"]` | 공동 옷장 멤버 합류 완료 및 초대 오버레이 종료 후 옷장 스위처 반영 | **E2E**: _미커버_<br/>API/Unit: `sharedClosetAndWishlist.test.ts`, `appRouter.test.ts` |
 
-### B. 내 옷장 · 의류 수집 (6/9 E2E)
+### B. 내 옷장 · 의류 수집 (7/10 E2E)
 
 | UPM-ID | 우선순위 | 여정 | 시작점 (Entry) | 끝점 (Exit) | 임플란트 테스트 |
 | :--- | :---: | :--- | :--- | :--- | :--- |
@@ -108,6 +109,7 @@ flowchart TD
 | `UPM-CLOSET-07` | **P1** | 라이브 카메라 실물 소유 인증 · 인벤토리 등급(Rarity) 필터 | `/closet`<br/>내 옷장 등급 필터·의류 등록 라이브 촬영 또는 상세 시트 [라이브 실물 인증] 버튼 탭<br/>`[data-rarity-filter-bar="true"]` | 실물 소유 인증 완료(possession_verified=true) 및 인벤토리 등급 프레임([data-inventory-grade="magic"])·필터 반영<br/>`[data-inventory-grade="magic"]` | **E2E**: `user-process-map-journeys.spec.ts`<br/>API/Unit: `phase1PossessionAndProgression.test.ts`, `inventoryRarityAndProgression.test.ts` |
 | `UPM-CLOSET-08` | **P1** | 아틀리에 마스터리 레벨업(Lv.1–99) · 3계열 스킬트리 | `/closet`<br/>내 옷장 상단 [Lv.X · SP] 마스터리 배지 또는 레벨업 토스트 [스킬트리] 버튼 탭<br/>`[data-atelier-mastery-trigger="true"]` | 아틀리에 마스터리 시트에서 스킬 해금·칭호 변경·초기화가 서버와 실시간 동기화됨<br/>`[data-atelier-mastery-sheet="true"]` | **E2E**: `user-process-map-journeys.spec.ts`<br/>API/Unit: `phase1PossessionAndProgression.test.ts`, `inventoryRarityAndProgression.test.ts` |
 | `UPM-AI-01` | **P1** | Always-On 옷장 AI 채팅 & OpenRouter 1클릭 PKCE 연결 | `/closet`<br/>내 옷장 상단 [옷장 AI] 버튼 탭 (또는 계정 설정 AI 커넥터 패널 진입)<br/>`[data-closet-ai-trigger="true"]` | 옷장 AI 채팅 시트([data-closet-ai-sheet="true"])에서 보유 의류 기반 답변 및 인용 카드가 렌더링되고, OpenRouter PKCE 연결 시 크레딧 차감 없이 대화 가능<br/>`[data-closet-ai-sheet="true"]` | **E2E**: `user-process-map-journeys.spec.ts`<br/>API/Unit: `phase2AlwaysOnAiAndMcp.test.ts`, `phase2AlwaysOnAiAndMcp.test.ts` |
+| `UPM-AUTHGUARD-01` | **P1** | 정가품 검사 신청 & 정품 인증서 발급 (LegitGrails 글로벌 + 국내 제휴 선택형 · 라이브 다각도 촬영) | `/closet`<br/>내 옷장 보유 의류 상세 시트(/item/:id)에서 [정가품 검사 신청] 버튼 탭<br/>`[data-open-authenticity-guard-btn="true"]` | 정가품 검사 신청 모달([data-authenticity-guard-modal="true"])에서 라이브 4컷 촬영·접수가 완료되고, 정품 인증서 시트([data-authenticity-certificate-sheet="true"])에서 디지털 인증서·희귀도 승격·각인까지 확인됨<br/>`[data-authenticity-guard-modal="true"]` | **E2E**: `user-process-map-journeys.spec.ts`<br/>API/Unit: `phase3AuthenticityGuard.test.ts`, `phase3AuthenticityGuard.test.ts` |
 
 ### C. AI 피팅 스튜디오 (5/5 E2E)
 

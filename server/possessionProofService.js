@@ -283,7 +283,7 @@ export async function issueCaptureChallenge(
       ? Number(garmentId)
       : null;
 
-  if (cleanPurpose === 'possession_verify' && !normalizedGarmentId) {
+  if (['possession_verify', 'authenticity_check'].includes(cleanPurpose) && !normalizedGarmentId) {
     return {
       ok: false,
       status: 400,

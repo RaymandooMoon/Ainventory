@@ -1,0 +1,369 @@
+/* ============================================================================
+ * src/styles/authenticityGuard.css
+ * Phase 3 — Authenticity Guard & Archival Certificate
+ * Variant A: Atelier Precision (1px Champagne Gold / Monochrome Hairline)
+ * ============================================================================ */
+
+:root {
+  --ag-bg: #000000;
+  --ag-card: #0a0a0c;
+  --ag-card-alt: #121216;
+  --ag-border: rgba(255, 255, 255, 0.14);
+  --ag-border-strong: rgba(255, 255, 255, 0.3);
+  --ag-gold: #d8b27a;
+  --ag-gold-border: rgba(216, 178, 122, 0.72);
+  --ag-gold-soft: rgba(216, 178, 122, 0.12);
+  --ag-ink: #f5f5f7;
+  --ag-muted: #98989f;
+  --ag-solid-bg: #f5f5f7;
+  --ag-solid-ink: #0a0a0c;
+}
+
+[data-theme='light'] {
+  --ag-bg: #ffffff;
+  --ag-card: #f8f8fa;
+  --ag-card-alt: #f0f0f4;
+  --ag-border: rgba(29, 29, 31, 0.12);
+  --ag-border-strong: rgba(29, 29, 31, 0.28);
+  --ag-gold: #8c652c;
+  --ag-gold-border: rgba(154, 114, 58, 0.65);
+  --ag-gold-soft: rgba(154, 114, 58, 0.1);
+  --ag-ink: #1d1d1f;
+  --ag-muted: #6e6e73;
+  --ag-solid-bg: #1d1d1f;
+  --ag-solid-ink: #ffffff;
+}
+
+.ag-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 1260;
+  background: rgba(0, 0, 0, 0.76);
+  backdrop-filter: blur(8px);
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+}
+
+@media (min-width: 720px) {
+  .ag-backdrop {
+    align-items: center;
+    padding: 24px;
+  }
+}
+
+.ag-sheet {
+  width: 100%;
+  max-width: 520px;
+  max-height: 90dvh;
+  background: var(--ag-bg);
+  color: var(--ag-ink);
+  border: 1px solid var(--ag-border);
+  border-radius: 18px 18px 0 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+@media (min-width: 720px) {
+  .ag-sheet {
+    border-radius: 18px;
+  }
+}
+
+.ag-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 16px 16px 12px;
+  border-bottom: 1px solid var(--ag-border);
+}
+
+.ag-title {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.ag-body {
+  flex: 1;
+  overflow-y: auto;
+  padding: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.ag-security-strip {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 9px 12px;
+  border-radius: 10px;
+  border: 1px solid var(--ag-border);
+  background: var(--ag-card);
+  font-size: 12px;
+  color: var(--ag-muted);
+}
+
+.ag-section-label {
+  font-size: 11.5px;
+  font-weight: 650;
+  letter-spacing: 0.02em;
+  color: var(--ag-muted);
+  margin-bottom: 6px;
+}
+
+.ag-partner-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.ag-partner-card {
+  width: 100%;
+  text-align: left;
+  padding: 12px 13px;
+  border-radius: 12px;
+  border: 1px solid var(--ag-border);
+  background: var(--ag-card);
+  color: var(--ag-ink);
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  cursor: pointer;
+  transition: border-color 140ms ease;
+}
+
+.ag-partner-card.is-selected {
+  border-color: var(--ag-gold-border);
+  background: var(--ag-gold-soft);
+}
+
+.ag-partner-card:disabled {
+  opacity: 0.52;
+  cursor: not-allowed;
+}
+
+.ag-row-between {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.ag-partner-name {
+  font-size: 13.5px;
+  font-weight: 700;
+  color: var(--ag-ink);
+}
+
+.ag-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  border: 1px solid var(--ag-border);
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--ag-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.ag-pill.is-gold {
+  border-color: var(--ag-gold-border);
+  color: var(--ag-gold);
+  background: var(--ag-gold-soft);
+}
+
+.ag-desc {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.48;
+  color: var(--ag-muted);
+}
+
+.ag-tier-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+
+.ag-tier-btn {
+  padding: 10px 12px;
+  border-radius: 12px;
+  border: 1px solid var(--ag-border);
+  background: var(--ag-card);
+  color: var(--ag-ink);
+  text-align: left;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  cursor: pointer;
+}
+
+.ag-tier-btn.is-selected {
+  border-color: var(--ag-gold-border);
+  background: var(--ag-gold-soft);
+}
+
+.ag-tier-price {
+  font-size: 13px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+.ag-angle-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+
+.ag-angle-card {
+  position: relative;
+  min-height: 92px;
+  padding: 10px;
+  border-radius: 12px;
+  border: 1px solid var(--ag-border);
+  background: var(--ag-card);
+  color: var(--ag-ink);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  cursor: pointer;
+  overflow: hidden;
+}
+
+.ag-angle-card.is-captured {
+  border-color: var(--ag-gold-border);
+}
+
+.ag-angle-thumb {
+  width: 44px;
+  height: 44px;
+  border-radius: 8px;
+  object-fit: cover;
+  border: 1px solid var(--ag-border);
+}
+
+.ag-angle-label {
+  font-size: 12px;
+  font-weight: 600;
+  text-align: center;
+}
+
+.ag-footer {
+  padding: 12px 16px calc(12px + env(safe-area-inset-bottom, 0px));
+  border-top: 1px solid var(--ag-border);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.ag-submit-btn {
+  width: 100%;
+  height: 42px;
+  border-radius: 12px;
+  border: 1px solid transparent;
+  background: var(--ag-solid-bg);
+  color: var(--ag-solid-ink);
+  font-size: 13.5px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+}
+
+.ag-submit-btn:disabled {
+  opacity: 0.42;
+  cursor: not-allowed;
+}
+
+/* --- Archival Certificate Card (Variant A 1px Champagne Gold Hairline) --- */
+.ag-cert-card {
+  padding: 16px;
+  border-radius: 14px;
+  border: 1px solid var(--ag-gold-border);
+  background: var(--ag-card);
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.ag-cert-divider {
+  height: 1px;
+  background: var(--ag-border);
+}
+
+.ag-cert-field {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.ag-cert-key {
+  font-size: 11px;
+  color: var(--ag-muted);
+}
+
+.ag-cert-val {
+  font-size: 13px;
+  font-weight: 650;
+  color: var(--ag-ink);
+  font-variant-numeric: tabular-nums;
+}
+
+.ag-cert-mono {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 12px;
+  color: var(--ag-ink);
+  word-break: break-all;
+}
+
+.ag-inscription-row {
+  display: flex;
+  gap: 8px;
+}
+
+.ag-inscription-input {
+  flex: 1;
+  min-width: 0;
+  height: 36px;
+  padding: 0 11px;
+  border-radius: 10px;
+  border: 1px solid var(--ag-border);
+  background: var(--ag-bg);
+  color: var(--ag-ink);
+  font-size: 12.5px;
+}
+
+.ag-ghost-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  height: 34px;
+  padding: 0 11px;
+  border-radius: 9px;
+  border: 1px solid var(--ag-border);
+  background: transparent;
+  color: var(--ag-ink);
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.ag-ghost-btn:hover {
+  border-color: var(--ag-border-strong);
+}
