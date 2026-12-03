@@ -22,6 +22,7 @@ import {
 } from '../../src/three/gacha/gachaTierPalette.ts';
 import {
   BACKGROUND_TO_BIOME_MAP,
+  buildGachaBiomeStage,
   resolveGachaBiomeId,
 } from '../../src/three/gacha/gachaBiomeStages.ts';
 import {
@@ -135,6 +136,43 @@ describe('Gacha V2 Tier Palette, Fake-out Rules, 18-Stage Biome Mapping, Directo
     assert.equal(resolveGachaBiomeId('unknown_stage_id'), 'private_atelier');
   });
 
+  it('builds all 18 biomes without rain streak meshes, dissolves foreground corridor on Act 4, and cover-scales stage plane on wide viewports', () => {
+    const glowTex = new THREE.DataTexture(new Uint8Array([255, 255, 255, 255]), 1, 1);
+    for (const bg of STAGE_BACKGROUNDS) {
+      const handle = buildGachaBiomeStage(bg, { isSoftwareGl: false, glowTex });
+      const rainMeshes: THREE.Object3D[] = [];
+      handle.group.traverse((obj) => {
+        if (
+          (obj as THREE.InstancedMesh).isInstancedMesh &&
+          (obj as THREE.InstancedMesh).geometry instanceof THREE.BoxGeometry
+        ) {
+          rainMeshes.push(obj);
+        }
+      });
+      assert.equal(rainMeshes.length, 0, `${bg.id} must not spawn rain streak BoxGeometry InstancedMesh`);
+
+      const corridor = handle.group.getObjectByName('gacha-biome-corridor');
+      const stagePlane = handle.group.getObjectByName('gacha-biome-stage-plane');
+      assert.ok(corridor, `${bg.id} missing gacha-biome-corridor`);
+      assert.ok(stagePlane, `${bg.id} missing gacha-biome-stage-plane`);
+
+      handle.update(0.28, 3.4, 1.0);
+      assert.equal(corridor.visible, true, `${bg.id} corridor should animate during early Act 3`);
+
+      handle.update(1.0, 4.5, 1.0);
+      assert.equal(corridor.visible, false, `${bg.id} corridor must dissolve cleanly on Act 4`);
+
+      handle.update(1.0, 4.5, 16 / 9);
+      assert.ok(
+        stagePlane.scale.x > 1.5,
+        `${bg.id} stage plane must cover-scale on 16:9 widescreen (got ${stagePlane.scale.x})`
+      );
+
+      handle.dispose();
+    }
+    glowTex.dispose();
+  });
+
   it('executes 4-Act GachaCinematicDirector timeline: chisel haptics, fake-out shatter, S+ awakening, skipToAct4, redraw reuse, reducedMotion, and dispose', () => {
     withMockCanvasDocument(() => {
       const acts: GachaCinematicAct[] = [];
@@ -213,7 +251,7 @@ describe('Gacha V2 Tier Palette, Fake-out Rules, 18-Stage Biome Mapping, Directo
       director.skipToAct4();
       assert.equal(acts[acts.length - 1], 'act4');
 
-      // 4) reducedMotion jumps straight to act4 on startSequence
+      // 4) reducedMotion jumps straight to act4 on startSequence and resize() updates backdrop coverScale immediately
       acts.length = 0;
       director.startSequence({
         background: getStageBackgroundById('c_concrete_gallery'),
@@ -222,6 +260,10 @@ describe('Gacha V2 Tier Palette, Fake-out Rules, 18-Stage Biome Mapping, Directo
       });
       assert.deepEqual(acts, ['act4']);
 
+      director.resize(1600, 900);
+      const internalScene = (director as unknown as { scene: THREE.Scene }).scene;
+      const stagePlane = internalScene.getObjectByName('gacha-biome-stage-plane');
+      assert.ok(stagePlane && stagePlane.scale.x > 1.5, 'resize() on paused Act 4 must update widescreen coverScale');
       director.resize(717, 841);
       director.dispose();
     });

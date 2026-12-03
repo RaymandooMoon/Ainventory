@@ -190,6 +190,54 @@
   animation: gachaHoloShimmer 2.8s ease-in-out infinite;
 }
 
+/* Contained scrolling for 10x card tray on compact mobile screens so cards never overlap the action dock */
+.gacha-portal-reveal-layer.is-multi-reveal {
+  overflow: hidden;
+}
+
+.gacha-portal-reveal-layer.is-multi-reveal .gacha-multi-stage {
+  justify-content: flex-start;
+  overflow-y: auto;
+  overflow-x: hidden;
+  overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
+  padding: 2px 2px 6px;
+}
+
+@media (min-width: 560px) and (min-height: 700px) {
+  .gacha-portal-reveal-layer.is-multi-reveal .gacha-multi-stage {
+    justify-content: center;
+  }
+}
+
+.gacha-portal-reveal-layer.is-multi-reveal .gacha-portal-dock {
+  position: relative;
+  z-index: 2;
+  flex: 0 0 auto;
+}
+
+/* High-contrast glass header bar for 10x multi-draw summary over bright stages */
+.gacha-multi-stage .gacha-multi-summary-bar {
+  flex: 0 0 auto;
+  padding: 8px 14px;
+  border-radius: 14px;
+  background: rgba(10, 10, 14, 0.78);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.36);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+}
+
+.gacha-multi-stage .gacha-multi-new-summary,
+.gacha-multi-stage .gacha-multi-stack-summary {
+  color: rgba(247, 247, 245, 0.88);
+}
+
+.gacha-portal-root[data-software-gl='true'] .gacha-multi-stage .gacha-multi-summary-bar {
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+}
+
 @keyframes gachaTearSweep {
   0% { transform: translateX(-100%); }
   100% { transform: translateX(100%); }
