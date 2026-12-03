@@ -254,7 +254,7 @@ describe('closetAiChatService — managed credit refund lifecycle', () => {
       user: { id: 42, role: 'member', subscriptionTier: 'free' },
       closetKey: 'c1',
       message: 'what should I wear?',
-      env: { GEMINI_API_KEY: 'test-placeholder', NODE_ENV: 'development' },
+      env: { GEMINI_API_KEY: 'REPLACE_ME', NODE_ENV: 'development' },
       fetchImpl: (async (_url: string, init: { body: string }) => {
         sentBody = init.body;
         throw Object.assign(new Error('aborted'), { name: 'AbortError' });

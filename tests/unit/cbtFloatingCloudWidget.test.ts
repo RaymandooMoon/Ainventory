@@ -327,6 +327,7 @@ describe('CBT Floating Cloud Feedback Widget & WebGL Capture', () => {
     it('enables preserveDrawingBuffer: true and synchronous ainvtry:before-screenshot hooks in Three.js stages', () => {
       const studioSrc = readText('src/components/three/StudioThreeStageLayer.tsx');
       const gachaSrc = readText('src/components/three/StoreThreeGachaStage.tsx');
+      const portalSrc = readText('src/components/gacha/GachaFullScreenPortal.tsx');
 
       assert.equal(BEFORE_SCREENSHOT_EVENT, 'ainvtry:before-screenshot');
       assert.equal(OPEN_FEEDBACK_EVENT, 'ainvtry:open-feedback');
@@ -335,6 +336,7 @@ describe('CBT Floating Cloud Feedback Widget & WebGL Capture', () => {
       for (const [label, src] of [
         ['StudioThreeStageLayer.tsx', studioSrc],
         ['StoreThreeGachaStage.tsx', gachaSrc],
+        ['GachaFullScreenPortal.tsx', portalSrc],
       ] as const) {
         assert.match(
           src,

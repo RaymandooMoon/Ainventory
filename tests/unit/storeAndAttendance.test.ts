@@ -9,16 +9,20 @@ import {
   DUPLICATE_REFUND_I,
   STAGE_BACKGROUNDS,
   STORE_DRAW_COST_I,
+  SYNTHESIS_STACK_REQUIRED,
   TIER_DROP_RATES,
   claimDailyAttendance,
   clampNavOpacity,
+  consumeGuaranteedPrism,
   createInitialEconomyState,
   getBaseStageTier,
   getEligibleGachaPool,
   hasFreeDailyDrawRemaining,
   isPlusStageTier,
   isPlusTierEligibleForDraw,
+  normalizeEconomyState,
   pickWeightedStageBackground,
+  resolveSynthesisPrismTier,
   rollBackgroundGacha,
   shiftDateKeyDays,
   tierToCssSlug,
@@ -100,6 +104,8 @@ describe('Stage Background Catalog, Gacha & Attendance Economy', () => {
     const init = createInitialEconomyState();
     assert.equal(init.equippedBackgroundId, DEFAULT_STAGE_BACKGROUND_ID);
     assert.deepEqual(init.unlockedIds, [DEFAULT_STAGE_BACKGROUND_ID]);
+    assert.deepEqual(init.ownedCounts, { [DEFAULT_STAGE_BACKGROUND_ID]: 1 });
+    assert.deepEqual(init.guaranteedPrisms, { B: 0, A: 0, S: 0 });
     const defaultBg = STAGE_BACKGROUNDS.find((b) => b.id === DEFAULT_STAGE_BACKGROUND_ID);
     assert.equal(defaultBg?.tier, 'C');
     assert.equal(defaultBg?.isDefaultUnlocked, true);
@@ -162,19 +168,27 @@ describe('Stage Background Catalog, Gacha & Attendance Economy', () => {
     assert.equal(pickWeightedStageBackground(() => 0.025, withBaseS).tier, 'S+');
   });
 
-  it('uses 1 free daily draw, then costs 10 i per paid draw, equips new unlocks, and refunds 5 i on duplicates', () => {
+  it('abolishes duplicate coin refunds (refundI === 0), preserves equipped background until user confirms, and stacks ownedCounts', () => {
     const today = '2026-11-17';
     const s0 = createInitialEconomyState();
+    assert.equal(DUPLICATE_REFUND_I, 0);
+    assert.equal(SYNTHESIS_STACK_REQUIRED, 10);
     assert.equal(hasFreeDailyDrawRemaining(s0, today), true);
 
-    // 1) Free daily draw hits base S-tier at rng=0.01 (first 3% family weight, S+ gated)
+    // 1) Free daily draw hits base S-tier at rng=0.01 without forcibly overriding equippedBackgroundId
     const freeRes = rollBackgroundGacha(s0, today, () => 0.01);
     assert.equal(freeRes.ok, true);
     assert.equal(freeRes.usedFreeDraw, true);
     assert.equal(freeRes.costI, 0);
+    assert.equal(freeRes.refundI, 0);
     assert.equal(freeRes.background.tier, 'S');
     assert.equal(freeRes.isNewUnlock, true);
-    assert.equal(freeRes.nextState.equippedBackgroundId, freeRes.background.id);
+    assert.equal(freeRes.previousStackCount, 0);
+    assert.equal(freeRes.newStackCount, 1);
+    assert.equal(freeRes.craftedPrismTier, null);
+    assert.equal(freeRes.usedPrismTier, null);
+    assert.equal(freeRes.nextState.equippedBackgroundId, DEFAULT_STAGE_BACKGROUND_ID);
+    assert.equal(freeRes.nextState.ownedCounts[freeRes.background.id], 1);
     assert.equal(hasFreeDailyDrawRemaining(freeRes.nextState, today), false);
 
     // 2) Second draw on same day with 0 i fails cleanly
@@ -182,7 +196,7 @@ describe('Stage Background Catalog, Gacha & Attendance Economy', () => {
     assert.equal(blocked.ok, false);
     assert.equal(blocked.reason, 'insufficient_i');
 
-    // 3) Give 10 i and draw an already unlocked C-tier default -> refunds 5 i
+    // 3) Paid draw hitting an already unlocked C-tier default yields 0 i refund and increments stack 1 -> 2
     const funded = { ...freeRes.nextState, iBalance: STORE_DRAW_COST_I };
     const pickedDefault = pickWeightedStageBackground(() => 0.56, funded.unlockedIds);
     assert.equal(pickedDefault.id, DEFAULT_STAGE_BACKGROUND_ID);
@@ -192,8 +206,185 @@ describe('Stage Background Catalog, Gacha & Attendance Economy', () => {
     assert.equal(dupRes.usedFreeDraw, false);
     assert.equal(dupRes.costI, STORE_DRAW_COST_I);
     assert.equal(dupRes.isNewUnlock, false);
-    assert.equal(dupRes.refundI, DUPLICATE_REFUND_I);
-    assert.equal(dupRes.nextState.iBalance, DUPLICATE_REFUND_I);
+    assert.equal(dupRes.refundI, 0);
+    assert.equal(dupRes.nextState.iBalance, 0);
+    assert.equal(dupRes.previousStackCount, 1);
+    assert.equal(dupRes.newStackCount, 2);
+    assert.equal(dupRes.nextState.ownedCounts[DEFAULT_STAGE_BACKGROUND_ID], 2);
+  });
+
+  it('converts 10 identical stacks into +1 guaranteed higher base-tier prism (C->B, B/B+->A, A/A+->S, S/S+->S) while preserving permanent unlocks & equipped state', () => {
+    assert.equal(resolveSynthesisPrismTier('C'), 'B');
+    assert.equal(resolveSynthesisPrismTier('B'), 'A');
+    assert.equal(resolveSynthesisPrismTier('B+'), 'A');
+    assert.equal(resolveSynthesisPrismTier('A'), 'S');
+    assert.equal(resolveSynthesisPrismTier('A+'), 'S');
+    assert.equal(resolveSynthesisPrismTier('S'), 'S');
+    assert.equal(resolveSynthesisPrismTier('S+'), 'S');
+
+    // 1) Lossless legacy migration: when raw.ownedCounts is missing, every unlockedId starts at 1
+    const legacyMigrated = normalizeEconomyState({
+      iBalance: 20,
+      unlockedIds: ['c_atelier_plaster', 'b_seoul_cafe_terrace'],
+      equippedBackgroundId: 'b_seoul_cafe_terrace',
+    });
+    assert.equal(legacyMigrated.ownedCounts['c_atelier_plaster'], 1);
+    assert.equal(legacyMigrated.ownedCounts['b_seoul_cafe_terrace'], 1);
+    assert.deepEqual(legacyMigrated.guaranteedPrisms, { B: 0, A: 0, S: 0 });
+
+    // 2) Explicit post-synthesis 0 stack is preserved (NOT overwritten back to 1)
+    const zeroStackState = normalizeEconomyState({
+      unlockedIds: ['c_atelier_plaster'],
+      ownedCounts: { c_atelier_plaster: 0 },
+      guaranteedPrisms: { B: 1, A: 0, S: 0 },
+      equippedBackgroundId: 'c_atelier_plaster',
+    });
+    assert.equal(zeroStackState.ownedCounts['c_atelier_plaster'], 0);
+    assert.equal(zeroStackState.unlockedIds.includes('c_atelier_plaster'), true);
+    assert.equal(zeroStackState.equippedBackgroundId, 'c_atelier_plaster');
+
+    // 3) Reaching 10 stacks via draw on C, B, B+, A, A+, S, S+ converts -10 -> +1 target prism and preserves permanent equip
+    const allIds = STAGE_BACKGROUNDS.map((b) => b.id);
+    const cases: Array<{
+      bgId: string;
+      rngValue: number;
+      expectedPrism: 'B' | 'A' | 'S';
+    }> = [
+      { bgId: 'c_atelier_plaster', rngValue: 0.56, expectedPrism: 'B' },
+      { bgId: 'b_seoul_cafe_terrace', rngValue: 0.21, expectedPrism: 'A' },
+      { bgId: 'b_brick_courtyard', rngValue: 0.30, expectedPrism: 'A' },
+      { bgId: 'a_hannam_flagship', rngValue: 0.04, expectedPrism: 'S' },
+      { bgId: 'a_sunset_rooftop', rngValue: 0.12, expectedPrism: 'S' },
+      { bgId: 's_grand_paris_atelier', rngValue: 0.002, expectedPrism: 'S' },
+      { bgId: 's_palais_royal_outdoor', rngValue: 0.022, expectedPrism: 'S' },
+    ];
+
+    for (const tc of cases) {
+      const pickedCheck = pickWeightedStageBackground(() => tc.rngValue, allIds);
+      assert.equal(pickedCheck.id, tc.bgId, `Expected deterministic rng ${tc.rngValue} to pick ${tc.bgId}`);
+
+      const preState = normalizeEconomyState({
+        iBalance: 50,
+        unlockedIds: allIds,
+        ownedCounts: { [tc.bgId]: 9 },
+        guaranteedPrisms: { B: 0, A: 0, S: 0 },
+        equippedBackgroundId: tc.bgId,
+        lastFreeDrawDate: '2026-11-20',
+      });
+      const res = rollBackgroundGacha(preState, '2026-11-20', () => tc.rngValue);
+      assert.equal(res.ok, true);
+      assert.equal(res.background.id, tc.bgId);
+      assert.equal(res.previousStackCount, 9);
+      assert.equal(res.newStackCount, 0);
+      assert.equal(res.craftedPrismTier, tc.expectedPrism);
+      assert.equal(res.nextState.ownedCounts[tc.bgId], 0);
+      assert.equal(res.nextState.guaranteedPrisms[tc.expectedPrism], 1);
+      // Permanent equip & unlock preserved even when stack drops to 0
+      assert.equal(res.nextState.unlockedIds.includes(tc.bgId), true);
+      assert.equal(res.nextState.equippedBackgroundId, tc.bgId);
+    }
+
+    // 4) Overflow settlement inside normalizeEconomyState (>= 10 from cloud merge)
+    const overflow = normalizeEconomyState({
+      unlockedIds: ['c_atelier_plaster', 'a_cyber_neon_alley'],
+      ownedCounts: { c_atelier_plaster: 23, a_cyber_neon_alley: 12 },
+      guaranteedPrisms: { B: 1, A: 0, S: 0 },
+    });
+    assert.equal(overflow.ownedCounts['c_atelier_plaster'], 3);
+    assert.equal(overflow.guaranteedPrisms.B, 3);
+    assert.equal(overflow.ownedCounts['a_cyber_neon_alley'], 2);
+    assert.equal(overflow.guaranteedPrisms.S, 1);
+  });
+
+  it('consumeGuaranteedPrism strictly excludes + tiers (0% B+/A+/S+) and prioritizes unowned base S backgrounds', () => {
+    const allIds = STAGE_BACKGROUNDS.map((b) => b.id);
+    // Insufficient prism fails cleanly
+    const emptyState = createInitialEconomyState();
+    const failRes = consumeGuaranteedPrism(emptyState, 'B', () => 0.5);
+    assert.equal(failRes.ok, false);
+    assert.equal(failRes.reason, 'insufficient_prism');
+
+    // Even when ALL + tiers are unlocked in gacha, guaranteed prisms NEVER drop B+, A+, or S+
+    const fundedPrisms = normalizeEconomyState({
+      iBalance: 30,
+      unlockedIds: allIds,
+      ownedCounts: { c_atelier_plaster: 1 },
+      guaranteedPrisms: { B: 50, A: 50, S: 50 },
+    });
+
+    for (const tier of ['B', 'A', 'S'] as const) {
+      let state = fundedPrisms;
+      const seenIds = new Set<string>();
+      for (let i = 0; i < 40; i += 1) {
+        const res = consumeGuaranteedPrism(state, tier, () => i / 40);
+        assert.equal(res.ok, true);
+        assert.equal(res.costI, 0);
+        assert.equal(res.refundI, 0);
+        assert.equal(res.usedPrismTier, tier);
+        assert.equal(res.background.tier, tier, `Prism ${tier} must strictly drop base ${tier}, got ${res.background.tier}`);
+        assert.equal(isPlusStageTier(res.background.tier), false);
+        assert.equal(res.nextState.iBalance, 30);
+        seenIds.add(res.background.id);
+        state = res.nextState;
+      }
+      assert.equal(seenIds.size, 2, `Expected both base ${tier} items to be reachable via ${tier} prism`);
+    }
+
+    // S prism prioritizes unowned base S background when 1 of 2 base S is already unlocked
+    const oneSState = normalizeEconomyState({
+      unlockedIds: ['c_atelier_plaster', 's_grand_paris_atelier'],
+      ownedCounts: { c_atelier_plaster: 1, s_grand_paris_atelier: 1 },
+      guaranteedPrisms: { B: 0, A: 0, S: 2 },
+    });
+    for (const seed of [0.0, 0.25, 0.5, 0.75, 0.99]) {
+      const firstS = consumeGuaranteedPrism(oneSState, 'S', () => seed);
+      assert.equal(firstS.ok, true);
+      assert.equal(firstS.background.id, 's_cyber_neon_atelier');
+      assert.equal(firstS.isNewUnlock, true);
+      assert.equal(firstS.nextState.guaranteedPrisms.S, 1);
+      assert.equal(firstS.nextState.totalDraws, 1);
+    }
+
+    // Once both base S are unlocked, S prism draws across both base S (never S+)
+    const bothSState = normalizeEconomyState({
+      unlockedIds: ['c_atelier_plaster', 's_grand_paris_atelier', 's_cyber_neon_atelier'],
+      ownedCounts: { c_atelier_plaster: 1, s_grand_paris_atelier: 1, s_cyber_neon_atelier: 1 },
+      guaranteedPrisms: { B: 0, A: 0, S: 5 },
+    });
+    const pick1 = consumeGuaranteedPrism(bothSState, 'S', () => 0.1);
+    const pick2 = consumeGuaranteedPrism(bothSState, 'S', () => 0.9);
+    assert.equal(pick1.background.id, 's_grand_paris_atelier');
+    assert.equal(pick2.background.id, 's_cyber_neon_atelier');
+
+    // Prism draw hitting a 9/10 stack triggers chain synthesis (B prism -> 10th B -> +1 A prism, S prism -> 10th S -> net S prism preserved)
+    const chainBState = normalizeEconomyState({
+      unlockedIds: ['c_atelier_plaster', 'b_seoul_cafe_terrace'],
+      ownedCounts: { c_atelier_plaster: 1, b_seoul_cafe_terrace: 9 },
+      guaranteedPrisms: { B: 1, A: 0, S: 0 },
+      equippedBackgroundId: 'b_seoul_cafe_terrace',
+    });
+    const chainBRes = consumeGuaranteedPrism(chainBState, 'B', () => 0.1);
+    assert.equal(chainBRes.ok, true);
+    assert.equal(chainBRes.background.id, 'b_seoul_cafe_terrace');
+    assert.equal(chainBRes.previousStackCount, 9);
+    assert.equal(chainBRes.newStackCount, 0);
+    assert.equal(chainBRes.craftedPrismTier, 'A');
+    assert.equal(chainBRes.nextState.guaranteedPrisms.B, 0);
+    assert.equal(chainBRes.nextState.guaranteedPrisms.A, 1);
+    assert.equal(chainBRes.nextState.unlockedIds.includes('b_seoul_cafe_terrace'), true);
+    assert.equal(chainBRes.nextState.equippedBackgroundId, 'b_seoul_cafe_terrace');
+
+    const chainSState = normalizeEconomyState({
+      unlockedIds: ['c_atelier_plaster', 's_grand_paris_atelier', 's_cyber_neon_atelier'],
+      ownedCounts: { c_atelier_plaster: 1, s_grand_paris_atelier: 9, s_cyber_neon_atelier: 1 },
+      guaranteedPrisms: { B: 0, A: 0, S: 1 },
+    });
+    const chainSRes = consumeGuaranteedPrism(chainSState, 'S', () => 0.1);
+    assert.equal(chainSRes.ok, true);
+    assert.equal(chainSRes.background.id, 's_grand_paris_atelier');
+    assert.equal(chainSRes.craftedPrismTier, 'S');
+    assert.equal(chainSRes.nextState.ownedCounts.s_grand_paris_atelier, 0);
+    assert.equal(chainSRes.nextState.guaranteedPrisms.S, 1);
   });
 
   it('awards +10 i daily attendance, +50 i 7-day consecutive bonus, and +200 i 30-day consecutive bonus', () => {

@@ -23,8 +23,10 @@ import {
   STAGE_LIGHTING_PRESETS,
   TIER_ORDER,
   clampLightingIntensity,
+  getBackgroundStackCount,
   getBaseStageTier,
   getStageBackgroundById,
+  getTotalGuaranteedPrisms,
   isPlusStageTier,
   isPlusTierEligibleForDraw,
   normalizeLightingPreset,
@@ -77,6 +79,7 @@ export default function BackgroundPickerModal({
   const equippedId = economyState?.equippedBackgroundId || 'c_atelier_plaster';
   const equippedItem = getStageBackgroundById(equippedId);
   const unlockedCount = unlockedSet.size;
+  const totalPrisms = getTotalGuaranteedPrisms(economyState);
 
   const resolvedDefaultIntensity = clampLightingIntensity(defaultLightingIntensity);
   const activePreset = normalizeLightingPreset(economyState?.lightingPreset);
@@ -217,19 +220,36 @@ export default function BackgroundPickerModal({
             </div>
           </div>
 
-          <button
-            type="button"
-            data-bg-picker-open-store="true"
-            className="btn btn-primary btn-sm"
-            onClick={() => {
-              triggerHaptic('selection');
-              onClose?.();
-              onOpenStore?.();
-            }}
-          >
-            <Store size={14} aria-hidden="true" />
-            <span>{tx(lang, '배경 스토어', 'Store')}</span>
-          </button>
+          <div className="stage-bg-picker-store-actions">
+            {totalPrisms > 0 && (
+              <span
+                className="stage-bg-picker-prism-badge tabular-nums"
+                data-bg-picker-prism-badge="true"
+              >
+                <Sparkles size={12} aria-hidden="true" />
+                <span>
+                  {tx(
+                    lang,
+                    `확정 프리즘 ${totalPrisms}`,
+                    `${totalPrisms} Prism${totalPrisms > 1 ? 's' : ''}`
+                  )}
+                </span>
+              </span>
+            )}
+            <button
+              type="button"
+              data-bg-picker-open-store="true"
+              className="btn btn-primary btn-sm stage-bg-picker-store-btn"
+              onClick={() => {
+                triggerHaptic('selection');
+                onClose?.();
+                onOpenStore?.();
+              }}
+            >
+              <Store size={14} aria-hidden="true" />
+              <span>{tx(lang, '배경 스토어', 'Store')}</span>
+            </button>
+          </div>
         </div>
 
         {/* Google Maps Real-Place Out-of-Focus Backdrop Section */}
@@ -807,6 +827,7 @@ export default function BackgroundPickerModal({
               <div className="stage-bg-grid">
                 {items.map((bg) => {
                   const unlocked = unlockedSet.has(bg.id);
+                  const stackCount = getBackgroundStackCount(economyState, bg.id);
                   const isEquipped = !isPlaceBackdropEnabled && bg.id === equippedId;
                   const title = lang === 'en' ? bg.nameEn : bg.nameKo;
                   const subtitle = lang === 'en' ? bg.subtitleEn : bg.subtitleKo;
@@ -815,6 +836,7 @@ export default function BackgroundPickerModal({
                     isPlusStageTier(bg.tier) &&
                     !isPlusTierEligibleForDraw(bg.tier, unlockedSet);
                   const baseTierLabel = getBaseStageTier(bg.tier);
+                  const tierSlug = tierToCssSlug(bg.tier);
 
                   return (
                     <button
@@ -823,9 +845,11 @@ export default function BackgroundPickerModal({
                       data-bg-option-id={bg.id}
                       data-bg-tier={bg.tier}
                       data-bg-unlocked={unlocked ? 'true' : 'false'}
+                      data-bg-stack-count={unlocked ? String(stackCount) : '0'}
                       aria-pressed={isEquipped}
                       className={[
                         'stage-bg-card',
+                        `is-tier-${tierSlug}`,
                         isEquipped ? 'is-equipped' : '',
                         !unlocked ? 'is-locked' : '',
                       ]
@@ -847,9 +871,17 @@ export default function BackgroundPickerModal({
                     >
                       <div className="stage-bg-card-media">
                         <img src={withPublicBaseUrl(bg.imageUrl)} alt={title} loading="lazy" />
-                        <span className={`stage-tier-badge is-tier-${tierToCssSlug(bg.tier)}`}>
+                        <span className={`stage-tier-badge is-tier-${tierSlug}`}>
                           {bg.tier}
                         </span>
+                        {unlocked && (
+                          <span
+                            className="stage-bg-stack-badge tabular-nums"
+                            data-bg-stack-badge={bg.id}
+                          >
+                            ×{stackCount}
+                          </span>
+                        )}
                         {isEquipped && (
                           <span className="stage-bg-equipped-pill">
                             <Check size={11} strokeWidth={2.8} aria-hidden="true" />

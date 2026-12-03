@@ -18,10 +18,23 @@ export async function ensureUserStateTables(db) {
       attendance_streak INTEGER NOT NULL DEFAULT 0,
       attendance_dates_json TEXT NOT NULL DEFAULT '[]',
       owned_backgrounds_json TEXT NOT NULL DEFAULT '[]',
+      owned_background_counts_json TEXT NOT NULL DEFAULT '{}',
+      guaranteed_prisms_json TEXT NOT NULL DEFAULT '{}',
       free_draw_date TEXT,
       updated_at TEXT NOT NULL DEFAULT (datetime('now'))
     )
   `);
+
+  for (const alterSql of [
+    "ALTER TABLE user_economy_state ADD COLUMN owned_background_counts_json TEXT NOT NULL DEFAULT '{}'",
+    "ALTER TABLE user_economy_state ADD COLUMN guaranteed_prisms_json TEXT NOT NULL DEFAULT '{}'",
+  ]) {
+    try {
+      await db.exec(alterSql);
+    } catch {
+      // Column already exists on SQLite (PostgreSQL rewrites to ADD COLUMN IF NOT EXISTS)
+    }
+  }
 
   await db.exec(`
     CREATE TABLE IF NOT EXISTS laundry_basket_items (
@@ -66,6 +79,83 @@ function safeParseStringArray(raw) {
   return [];
 }
 
+const SAFE_COUNT_KEY_RE = /^[a-z0-9_-]{1,64}$/i;
+const FORBIDDEN_MAP_KEYS = new Set(['__proto__', 'constructor', 'prototype', 'tostring', 'valueof']);
+
+function safeParseCountMap(raw) {
+  let source = null;
+  if (raw && typeof raw === 'object' && !Array.isArray(raw)) {
+    source = raw;
+  } else if (typeof raw === 'string' && raw.trim()) {
+    try {
+      const parsed = JSON.parse(raw);
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+        source = parsed;
+      }
+    } catch {
+      // ignore
+    }
+  }
+  if (!source) return {};
+  const out = Object.create(null);
+  let keys = 0;
+  for (const [k, v] of Object.entries(source)) {
+    if (keys >= 200) break;
+    const cleanKey = String(k || '').trim();
+    if (!cleanKey || !SAFE_COUNT_KEY_RE.test(cleanKey)) continue;
+    if (FORBIDDEN_MAP_KEYS.has(cleanKey.toLowerCase())) continue;
+    const num = Number(v);
+    if (!Number.isFinite(num)) continue;
+    out[cleanKey] = Math.max(0, Math.min(100000, Math.floor(num)));
+    keys += 1;
+  }
+  return { ...out };
+}
+
+function safeParsePrismMap(raw) {
+  let source = null;
+  if (raw && typeof raw === 'object' && !Array.isArray(raw)) {
+    source = raw;
+  } else if (typeof raw === 'string' && raw.trim()) {
+    try {
+      const parsed = JSON.parse(raw);
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+        source = parsed;
+      }
+    } catch {
+      // ignore
+    }
+  }
+  const toCount = (v) => {
+    const n = Number(v);
+    return Number.isFinite(n) ? Math.max(0, Math.min(100000, Math.floor(n))) : 0;
+  };
+  return {
+    B: toCount(source?.B),
+    A: toCount(source?.A),
+    S: toCount(source?.S),
+  };
+}
+
+function mergeCountMaps(currentCounts, incomingCounts) {
+  const out = { ...(currentCounts || {}) };
+  for (const [id, count] of Object.entries(incomingCounts || {})) {
+    if (!SAFE_COUNT_KEY_RE.test(id) || FORBIDDEN_MAP_KEYS.has(id.toLowerCase())) continue;
+    const curVal = Object.hasOwn(out, id) ? Number(out[id]) || 0 : 0;
+    const incVal = Number(count);
+    out[id] = Math.max(curVal, Number.isFinite(incVal) ? Math.max(0, Math.floor(incVal)) : 0);
+  }
+  return out;
+}
+
+function mergePrismMaps(currentPrisms, incomingPrisms) {
+  return {
+    B: Math.max(currentPrisms?.B ?? 0, incomingPrisms?.B ?? 0),
+    A: Math.max(currentPrisms?.A ?? 0, incomingPrisms?.A ?? 0),
+    S: Math.max(currentPrisms?.S ?? 0, incomingPrisms?.S ?? 0),
+  };
+}
+
 export async function getUserEconomyState(db, userId) {
   await ensureLazy(db);
   const uid = Number(userId);
@@ -81,6 +171,8 @@ export async function getUserEconomyState(db, userId) {
       attendanceStreak: 0,
       attendanceDates: [],
       ownedBackgroundIds: [],
+      ownedCounts: {},
+      guaranteedPrisms: { B: 0, A: 0, S: 0 },
       freeDrawDate: null,
       updatedAt: null,
       synced: false,
@@ -92,6 +184,8 @@ export async function getUserEconomyState(db, userId) {
     attendanceStreak: Math.max(0, Number(row.attendance_streak) || 0),
     attendanceDates: safeParseStringArray(row.attendance_dates_json).sort(),
     ownedBackgroundIds: safeParseStringArray(row.owned_backgrounds_json),
+    ownedCounts: safeParseCountMap(row.owned_background_counts_json),
+    guaranteedPrisms: safeParsePrismMap(row.guaranteed_prisms_json),
     freeDrawDate: row.free_draw_date ? String(row.free_draw_date) : null,
     updatedAt: row.updated_at || null,
     synced: true,
@@ -112,11 +206,18 @@ export async function upsertUserEconomyState(db, userId, payload = {}, { merge =
     .filter((d) => /^\d{4}-\d{2}-\d{2}$/.test(d))
     .slice(-180);
   const incomingBgs = safeParseStringArray(
-    payload.ownedBackgroundIds ?? payload.owned_backgrounds
+    payload.ownedBackgroundIds ?? payload.owned_backgrounds ?? payload.unlockedIds
   ).slice(0, 200);
+  const hasIncomingCounts =
+    payload.ownedCounts !== undefined || payload.owned_background_counts !== undefined;
+  const incomingCounts = safeParseCountMap(payload.ownedCounts ?? payload.owned_background_counts);
+  const hasIncomingPrisms =
+    payload.guaranteedPrisms !== undefined || payload.guaranteed_prisms !== undefined;
+  const incomingPrisms = safeParsePrismMap(payload.guaranteedPrisms ?? payload.guaranteed_prisms);
+  const rawFreeDraw = payload.freeDrawDate ?? payload.lastFreeDrawDate;
   const incomingFreeDraw =
-    payload.freeDrawDate && /^\d{4}-\d{2}-\d{2}$/.test(String(payload.freeDrawDate))
-      ? String(payload.freeDrawDate)
+    rawFreeDraw && /^\d{4}-\d{2}-\d{2}$/.test(String(rawFreeDraw))
+      ? String(rawFreeDraw)
       : null;
 
   const finalBalance =
@@ -131,6 +232,18 @@ export async function upsertUserEconomyState(db, userId, payload = {}, { merge =
     merge && current?.synced
       ? Array.from(new Set([...(current.ownedBackgroundIds || []), ...incomingBgs])).slice(0, 200)
       : incomingBgs;
+  const finalOwnedCounts =
+    merge && current?.synced
+      ? mergeCountMaps(current.ownedCounts, incomingCounts)
+      : hasIncomingCounts
+        ? incomingCounts
+        : current?.ownedCounts || {};
+  const finalGuaranteedPrisms =
+    merge && current?.synced
+      ? mergePrismMaps(current.guaranteedPrisms, incomingPrisms)
+      : hasIncomingPrisms
+        ? incomingPrisms
+        : current?.guaranteedPrisms || { B: 0, A: 0, S: 0 };
   const finalFreeDraw =
     incomingFreeDraw && current?.freeDrawDate
       ? incomingFreeDraw >= current.freeDrawDate
@@ -142,13 +255,19 @@ export async function upsertUserEconomyState(db, userId, payload = {}, { merge =
 
   await db
     .prepare(
-      `INSERT INTO user_economy_state (user_id, i_balance, attendance_streak, attendance_dates_json, owned_backgrounds_json, free_draw_date, updated_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?)
+      `INSERT INTO user_economy_state (
+         user_id, i_balance, attendance_streak, attendance_dates_json,
+         owned_backgrounds_json, owned_background_counts_json, guaranteed_prisms_json,
+         free_draw_date, updated_at
+       )
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
        ON CONFLICT(user_id) DO UPDATE SET
          i_balance = excluded.i_balance,
          attendance_streak = excluded.attendance_streak,
          attendance_dates_json = excluded.attendance_dates_json,
          owned_backgrounds_json = excluded.owned_backgrounds_json,
+         owned_background_counts_json = excluded.owned_background_counts_json,
+         guaranteed_prisms_json = excluded.guaranteed_prisms_json,
          free_draw_date = excluded.free_draw_date,
          updated_at = excluded.updated_at`
     )
@@ -158,6 +277,8 @@ export async function upsertUserEconomyState(db, userId, payload = {}, { merge =
       finalStreak,
       JSON.stringify(finalDates),
       JSON.stringify(finalBgs),
+      JSON.stringify(finalOwnedCounts),
+      JSON.stringify(finalGuaranteedPrisms),
       finalFreeDraw,
       nowIso
     );

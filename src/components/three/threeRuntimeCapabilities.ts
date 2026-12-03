@@ -156,6 +156,9 @@ export function disposeObject3DTree(root: THREE.Object3D): void {
   };
 
   root.traverse((obj) => {
+    if ((obj as THREE.InstancedMesh).isInstancedMesh) {
+      (obj as THREE.InstancedMesh).dispose();
+    }
     const meshLike = obj as THREE.Mesh;
     if (meshLike.geometry && !disposedGeos.has(meshLike.geometry)) {
       disposedGeos.add(meshLike.geometry);
@@ -303,53 +306,53 @@ export function createStagePreviewCardTexture(
       { top: string; mid: string; floor: string; accent: string; arch: string }
     > = {
       'S+': {
-        top: '#1D2942',
-        mid: '#3B5278',
-        floor: '#171410',
-        accent: '#F7DC88',
-        arch: 'rgba(247, 220, 136, 0.74)',
+        top: '#1E1638',
+        mid: '#3F2868',
+        floor: '#17141C',
+        accent: '#E879F9',
+        arch: 'rgba(245, 208, 107, 0.82)',
       },
       S: {
-        top: params.isOutdoor ? '#1D2942' : '#1E1A14',
-        mid: params.isOutdoor ? '#3B5278' : '#3A3022',
+        top: params.isOutdoor ? '#262014' : '#1E1A14',
+        mid: params.isOutdoor ? '#4B3C22' : '#3A3022',
         floor: '#171410',
-        accent: '#E7C469',
-        arch: 'rgba(239, 206, 122, 0.65)',
+        accent: '#F5D06B',
+        arch: 'rgba(245, 208, 107, 0.72)',
       },
       'A+': {
-        top: '#20324A',
-        mid: '#4B6B8E',
-        floor: '#141820',
-        accent: '#E4EEFF',
-        arch: 'rgba(228, 238, 255, 0.64)',
+        top: '#0D2A24',
+        mid: '#155444',
+        floor: '#0C1816',
+        accent: '#34D399',
+        arch: 'rgba(52, 211, 153, 0.72)',
       },
       A: {
-        top: params.isOutdoor ? '#20324A' : '#1A202B',
-        mid: params.isOutdoor ? '#4B6B8E' : '#313B4D',
-        floor: '#141820',
-        accent: '#DCE6F5',
-        arch: 'rgba(216, 228, 246, 0.56)',
+        top: params.isOutdoor ? '#0F2A1E' : '#10241A',
+        mid: params.isOutdoor ? '#195434' : '#16452B',
+        floor: '#0E1712',
+        accent: '#4ADE80',
+        arch: 'rgba(74, 222, 128, 0.66)',
       },
       'B+': {
-        top: '#2D3E52',
-        mid: '#5A7692',
-        floor: '#1C1B19',
-        accent: '#C6DDFB',
-        arch: 'rgba(198, 221, 251, 0.52)',
+        top: '#0F283D',
+        mid: '#1C537A',
+        floor: '#101822',
+        accent: '#38BDF8',
+        arch: 'rgba(56, 189, 248, 0.64)',
       },
       B: {
-        top: params.isOutdoor ? '#2D3E52' : '#262422',
-        mid: params.isOutdoor ? '#5A7692' : '#433F3A',
-        floor: '#1C1B19',
-        accent: '#B9D3F5',
-        arch: 'rgba(196, 214, 238, 0.45)',
+        top: params.isOutdoor ? '#132542' : '#142036',
+        mid: params.isOutdoor ? '#224678' : '#1E3A68',
+        floor: '#111622',
+        accent: '#60A5FA',
+        arch: 'rgba(96, 165, 250, 0.58)',
       },
       C: {
-        top: '#2B2A28',
-        mid: '#4A4742',
-        floor: '#21201E',
-        accent: '#D8D4CC',
-        arch: 'rgba(216, 212, 204, 0.36)',
+        top: '#27272A',
+        mid: '#45454A',
+        floor: '#1C1C1F',
+        accent: '#A1A1AA',
+        arch: 'rgba(228, 224, 216, 0.42)',
       },
     };
     const pal = paletteByTier[params.tier] || paletteByTier.C;

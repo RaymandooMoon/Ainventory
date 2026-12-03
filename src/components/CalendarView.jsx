@@ -24,6 +24,11 @@ import {
   loadStoredEconomyState,
   saveStoredEconomyState,
 } from '../utils/stageBackgroundCatalog.ts';
+import {
+  buildEconomyCloudPayload,
+  mergeRemoteEconomyState,
+  shouldPushMergedEconomyToCloud,
+} from '../services/economyCloudSync.ts';
 import CalendarLookbookGrid from './calendar/CalendarLookbookGrid.jsx';
 import {
   formatIsoDateLocal,
@@ -125,7 +130,7 @@ export default function CalendarView({
     };
   }, []);
 
-  // Cloud-sync user economy state (i balance, streak, attendance dates) on mount
+  // Cloud-sync user economy state (i balance, streak, attendance dates, stacks & prisms) on mount
   useEffect(() => {
     if (!isMemberAccount) return undefined;
     let cancelled = false;
@@ -135,38 +140,13 @@ export default function CalendarView({
         const remote = res?.state || res?.economy;
         if (cancelled || !remote) return;
         const local = loadStoredEconomyState();
-        const mergedDates = Array.from(
-          new Set([...(local.attendanceDates || []), ...(remote.attendanceDates || [])])
-        ).sort();
-        const mergedOwned = Array.from(
-          new Set([...(local.ownedBackgroundIds || []), ...(remote.ownedBackgroundIds || [])])
-        );
-        const merged = {
-          ...local,
-          iBalance: Math.max(Number(local.iBalance) || 0, Number(remote.iBalance) || 0),
-          attendanceStreak: Math.max(
-            Number(local.attendanceStreak) || 0,
-            Number(remote.attendanceStreak) || 0
-          ),
-          attendanceDates: mergedDates,
-          ownedBackgroundIds: mergedOwned,
-          freeDrawDate:
-            local.freeDrawDate && remote.freeDrawDate
-              ? local.freeDrawDate >= remote.freeDrawDate
-                ? local.freeDrawDate
-                : remote.freeDrawDate
-              : local.freeDrawDate || remote.freeDrawDate || null,
-        };
+        const merged = mergeRemoteEconomyState(local, remote);
         const saved = saveStoredEconomyState(merged);
         if (!cancelled) setEconomyState(saved);
-        if (
-          !remote.synced ||
-          saved.iBalance > (Number(remote.iBalance) || 0) ||
-          saved.attendanceDates.length > (remote.attendanceDates?.length || 0)
-        ) {
+        if (shouldPushMergedEconomyToCloud(saved, remote)) {
           void apiFetch('/user/economy', {
             method: 'PUT',
-            body: JSON.stringify({ ...saved, merge: true }),
+            body: JSON.stringify(buildEconomyCloudPayload(saved, true)),
           }).catch(() => {});
         }
       } catch {
@@ -193,7 +173,7 @@ export default function CalendarView({
     if (isMemberAccount) {
       void apiFetch('/user/economy', {
         method: 'PUT',
-        body: JSON.stringify({ ...saved, merge: true }),
+        body: JSON.stringify(buildEconomyCloudPayload(saved, true)),
       }).catch(() => {});
     }
     triggerHaptic(res.streak7BonusI > 0 || res.streak30BonusI > 0 ? 'heavy' : 'medium');

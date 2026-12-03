@@ -83,6 +83,7 @@ import {
   DEMO_CYBERPUNK_LIGHTING_INTENSITY,
   ECONOMY_STATE_EVENT,
   createDemoCyberpunkEconomyState,
+  consumeGuaranteedPrism,
   equipStageBackground,
   getStageBackgroundById,
   hasFreeDailyDrawRemaining,
@@ -91,6 +92,11 @@ import {
   saveStoredEconomyState,
   updateStageLightingSettings,
 } from '../utils/stageBackgroundCatalog.ts';
+import {
+  buildEconomyCloudPayload,
+  mergeRemoteEconomyState,
+  shouldPushMergedEconomyToCloud,
+} from '../services/economyCloudSync.ts';
 import BackgroundPickerModal from './BackgroundPickerModal.jsx';
 import GarmentObject25D from './GarmentObject25D.jsx';
 import OutfitCategorySilhouetteRail from './OutfitCategorySilhouetteRail.tsx';
@@ -1472,18 +1478,87 @@ export default function OutfitStudioView({
     [isDemoShowcaseAccount]
   );
 
+  const isMemberEconomyAccount = Boolean(
+    user && Number(user.id) > 0 && !user.isSampleDemo && !isDemoShowcaseAccount
+  );
+  const economyCloudHydratedRef = useRef(false);
+  const economyPutQueueRef = useRef(Promise.resolve());
+
+  useEffect(() => {
+    economyCloudHydratedRef.current = false;
+    if (!isMemberEconomyAccount) {
+      return undefined;
+    }
+    let cancelled = false;
+    (async () => {
+      try {
+        const res = await apiFetch('/user/economy');
+        const remote = res?.state || res?.economy;
+        if (cancelled) return;
+        if (remote) {
+          const local = loadStoredEconomyState();
+          const merged = mergeRemoteEconomyState(local, remote);
+          const saved = saveStoredEconomyState(merged);
+          if (!cancelled) setEconomyState(saved);
+          if (shouldPushMergedEconomyToCloud(saved, remote)) {
+            const payload = JSON.stringify(buildEconomyCloudPayload(saved, true));
+            economyPutQueueRef.current = economyPutQueueRef.current
+              .then(() => apiFetch('/user/economy', { method: 'PUT', body: payload }))
+              .catch(() => {});
+          }
+        }
+        economyCloudHydratedRef.current = true;
+      } catch {
+        // Offline fallback keeps local state; hydrated stays false so writes safely merge
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [isMemberEconomyAccount, user?.id]);
+
+  const persistStudioEconomyChange = useCallback(
+    (nextEconomy) => {
+      const saved = saveStoredEconomyState(nextEconomy);
+      setEconomyState(saved);
+      if (isMemberEconomyAccount) {
+        const useSafeMerge = !economyCloudHydratedRef.current;
+        const payload = JSON.stringify(buildEconomyCloudPayload(saved, useSafeMerge));
+        economyPutQueueRef.current = economyPutQueueRef.current
+          .then(() => apiFetch('/user/economy', { method: 'PUT', body: payload }))
+          .catch(() => {});
+      }
+      return saved;
+    },
+    [isMemberEconomyAccount]
+  );
+
   const handlePerformStoreDraw = useCallback(() => {
     const outcome = rollBackgroundGacha(economyState, getLocalDateKey());
     if (outcome.ok) {
-      const saved = saveStoredEconomyState(outcome.nextState);
-      setEconomyState(saved);
+      persistStudioEconomyChange(outcome.nextState);
     }
     return {
       ...outcome,
       drawnItem: outcome.background,
       isDuplicate: !outcome.isNewUnlock,
     };
-  }, [economyState]);
+  }, [economyState, persistStudioEconomyChange]);
+
+  const handleConsumeGuaranteedPrism = useCallback(
+    (prismTier) => {
+      const outcome = consumeGuaranteedPrism(economyState, prismTier);
+      if (outcome.ok) {
+        persistStudioEconomyChange(outcome.nextState);
+      }
+      return {
+        ...outcome,
+        drawnItem: outcome.background,
+        isDuplicate: !outcome.isNewUnlock,
+      };
+    },
+    [economyState, persistStudioEconomyChange]
+  );
 
   const activeParentTab = useMemo(
     () => resolveParentFittingTab(activeSlotKey),
@@ -5502,6 +5577,7 @@ export default function OutfitStudioView({
         lang={lang}
         economyState={economyState}
         onPerformDraw={handlePerformStoreDraw}
+        onConsumePrism={handleConsumeGuaranteedPrism}
         onSelectBackground={handleSelectStageBackground}
         onGoCalendar={() => onNavigateTab?.('calendar')}
       />

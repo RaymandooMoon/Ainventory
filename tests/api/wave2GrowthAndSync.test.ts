@@ -168,7 +168,7 @@ describe('Wave 2 Growth Telemetry, CBT Retention Analytics, Cloud Economy/Laundr
     assert.ok(digest.text.includes('[CBT 활성화 · 리텐션 요약 (최근 30일)]'));
   });
 
-  it('persists and safely merge-syncs user economy state across devices via GET/PUT /api/user/economy', async () => {
+  it('persists and safely merge-syncs user economy state including ownedCounts and guaranteedPrisms via GET/PUT /api/user/economy', async () => {
     const user = await registerUser('wave2-econ@example.com', 'EconUser');
 
     const initialRes = await fetch(`${baseUrl}/api/user/economy`, {
@@ -176,13 +176,20 @@ describe('Wave 2 Growth Telemetry, CBT Retention Analytics, Cloud Economy/Laundr
     });
     assert.equal(initialRes.status, 200);
     const initialBody = (await initialRes.json()) as {
-      state: { iBalance: number; synced: boolean };
+      state: {
+        iBalance: number;
+        synced: boolean;
+        ownedCounts: Record<string, number>;
+        guaranteedPrisms: { B: number; A: number; S: number };
+      };
       economy: { iBalance: number; synced: boolean };
     };
     assert.equal(initialBody.state.iBalance, 0);
     assert.equal(initialBody.economy.synced, false);
+    assert.deepEqual(initialBody.state.ownedCounts, {});
+    assert.deepEqual(initialBody.state.guaranteedPrisms, { B: 0, A: 0, S: 0 });
 
-    // Save initial balance & attendance dates
+    // Save initial balance, attendance dates, stacks & prisms
     const put1 = await fetch(`${baseUrl}/api/user/economy`, {
       method: 'PUT',
       headers: {
@@ -193,13 +200,15 @@ describe('Wave 2 Growth Telemetry, CBT Retention Analytics, Cloud Economy/Laundr
         iBalance: 120,
         attendanceStreak: 4,
         attendanceDates: ['2026-11-28', '2026-11-29'],
-        ownedBackgroundIds: ['atelier-white', 'seoul-concrete'],
+        ownedBackgroundIds: ['c_atelier_plaster', 'b_seoul_cafe_terrace'],
+        ownedCounts: { c_atelier_plaster: 8, b_seoul_cafe_terrace: 2 },
+        guaranteedPrisms: { B: 2, A: 1, S: 0 },
         merge: true,
       }),
     });
     assert.equal(put1.status, 200);
 
-    // Second device sends older balance (50) + newer date ('2026-11-30') with merge: true
+    // Second device sends older balance (50) + newer date + higher prism/stack counts with merge: true
     const put2 = await fetch(`${baseUrl}/api/user/economy`, {
       method: 'PUT',
       headers: {
@@ -210,7 +219,9 @@ describe('Wave 2 Growth Telemetry, CBT Retention Analytics, Cloud Economy/Laundr
         iBalance: 50,
         attendanceStreak: 2,
         attendanceDates: ['2026-11-30'],
-        ownedBackgroundIds: ['tokyo-studio'],
+        ownedBackgroundIds: ['a_hannam_flagship'],
+        ownedCounts: { c_atelier_plaster: 3, a_hannam_flagship: 4 },
+        guaranteedPrisms: { B: 1, A: 0, S: 1 },
         merge: true,
       }),
     });
@@ -221,13 +232,126 @@ describe('Wave 2 Growth Telemetry, CBT Retention Analytics, Cloud Economy/Laundr
         attendanceStreak: number;
         attendanceDates: string[];
         ownedBackgroundIds: string[];
+        ownedCounts: Record<string, number>;
+        guaranteedPrisms: { B: number; A: number; S: number };
       };
     };
     assert.equal(mergedBody.state.iBalance, 120);
     assert.equal(mergedBody.state.attendanceStreak, 4);
     assert.deepEqual(mergedBody.state.attendanceDates, ['2026-11-28', '2026-11-29', '2026-11-30']);
-    assert.ok(mergedBody.state.ownedBackgroundIds.includes('tokyo-studio'));
-    assert.ok(mergedBody.state.ownedBackgroundIds.includes('seoul-concrete'));
+    assert.ok(mergedBody.state.ownedBackgroundIds.includes('a_hannam_flagship'));
+    assert.ok(mergedBody.state.ownedBackgroundIds.includes('b_seoul_cafe_terrace'));
+    assert.equal(mergedBody.state.ownedCounts.c_atelier_plaster, 8);
+    assert.equal(mergedBody.state.ownedCounts.b_seoul_cafe_terrace, 2);
+    assert.equal(mergedBody.state.ownedCounts.a_hannam_flagship, 4);
+    assert.deepEqual(mergedBody.state.guaranteedPrisms, { B: 2, A: 1, S: 1 });
+
+    // Explicit consumption / synthesis overwrite (merge: false) accurately decrements balance, stacks, and prisms
+    const putConsume = await fetch(`${baseUrl}/api/user/economy`, {
+      method: 'PUT',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${user.token}`,
+      },
+      body: JSON.stringify({
+        iBalance: 110,
+        attendanceStreak: 4,
+        attendanceDates: ['2026-11-28', '2026-11-29', '2026-11-30'],
+        ownedBackgroundIds: ['c_atelier_plaster', 'b_seoul_cafe_terrace', 'a_hannam_flagship'],
+        ownedCounts: { c_atelier_plaster: 0, b_seoul_cafe_terrace: 3, a_hannam_flagship: 4 },
+        guaranteedPrisms: { B: 1, A: 1, S: 1 },
+        merge: false,
+      }),
+    });
+    assert.equal(putConsume.status, 200);
+
+    const getAfter = await fetch(`${baseUrl}/api/user/economy`, {
+      headers: { Authorization: `Bearer ${user.token}` },
+    });
+    assert.equal(getAfter.status, 200);
+    const afterBody = (await getAfter.json()) as {
+      state: {
+        iBalance: number;
+        ownedCounts: Record<string, number>;
+        guaranteedPrisms: { B: number; A: number; S: number };
+      };
+    };
+    assert.equal(afterBody.state.iBalance, 110);
+    assert.equal(afterBody.state.ownedCounts.c_atelier_plaster, 0);
+    assert.equal(afterBody.state.ownedCounts.b_seoul_cafe_terrace, 3);
+    assert.deepEqual(afterBody.state.guaranteedPrisms, { B: 1, A: 1, S: 1 });
+
+    // Unauthenticated requests are rejected with 401
+    const unauthGet = await fetch(`${baseUrl}/api/user/economy`);
+    assert.equal(unauthGet.status, 401);
+    const unauthPut = await fetch(`${baseUrl}/api/user/economy`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ iBalance: 999 }),
+    });
+    assert.equal(unauthPut.status, 401);
+
+    // Negative / NaN / oversized counts & invalid prism keys are safely clamped/stripped
+    const putClamped = await fetch(`${baseUrl}/api/user/economy`, {
+      method: 'PUT',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${user.token}`,
+      },
+      body: JSON.stringify({
+        iBalance: 110,
+        ownedBackgroundIds: ['c_atelier_plaster'],
+        ownedCounts: {
+          c_atelier_plaster: -5,
+          b_seoul_cafe_terrace: 999999,
+          bad_nan: 'NaN',
+          constructor: 99,
+          prototype: 50,
+          toString: 12,
+        },
+        guaranteedPrisms: { B: -3, A: 2, S: 500000, 'S+': 99 },
+        merge: false,
+      }),
+    });
+    assert.equal(putClamped.status, 200);
+    const clampedBody = (await putClamped.json()) as {
+      state: {
+        ownedCounts: Record<string, number>;
+        guaranteedPrisms: Record<string, number>;
+      };
+    };
+    assert.equal(clampedBody.state.ownedCounts.c_atelier_plaster, 0);
+    assert.equal(clampedBody.state.ownedCounts.b_seoul_cafe_terrace, 100000);
+    assert.equal(clampedBody.state.ownedCounts.bad_nan, undefined);
+    assert.equal(Object.hasOwn(clampedBody.state.ownedCounts, 'constructor'), false);
+    assert.equal(Object.hasOwn(clampedBody.state.ownedCounts, 'prototype'), false);
+    assert.equal(Object.hasOwn(clampedBody.state.ownedCounts, 'toString'), false);
+    assert.deepEqual(clampedBody.state.guaranteedPrisms, { B: 0, A: 2, S: 100000 });
+
+    // Legacy caller with merge: false omitting ownedCounts/guaranteedPrisms preserves existing DB maps
+    const putLegacy = await fetch(`${baseUrl}/api/user/economy`, {
+      method: 'PUT',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${user.token}`,
+      },
+      body: JSON.stringify({
+        iBalance: 105,
+        ownedBackgroundIds: ['c_atelier_plaster'],
+        merge: false,
+      }),
+    });
+    assert.equal(putLegacy.status, 200);
+    const legacyBody = (await putLegacy.json()) as {
+      state: {
+        iBalance: number;
+        ownedCounts: Record<string, number>;
+        guaranteedPrisms: { B: number; A: number; S: number };
+      };
+    };
+    assert.equal(legacyBody.state.iBalance, 105);
+    assert.equal(legacyBody.state.ownedCounts.b_seoul_cafe_terrace, 100000);
+    assert.equal(legacyBody.state.guaranteedPrisms.A, 2);
   });
 
   it('syncs laundry basket across members of a shared closet via GET/PUT /api/laundry-basket', async () => {
