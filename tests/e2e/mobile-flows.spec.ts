@@ -1431,6 +1431,14 @@ test.describe('Apple HIG Inventory-First IA & 2.5D Pipeline E2E', () => {
     await drawBtn.click();
     const gachaPortal = page.locator('[data-gacha-cinematic-portal="true"]');
     await expect(gachaPortal).toBeVisible();
+    await expect(gachaPortal.locator('[data-gacha-pack-tear-zone="true"]')).toBeVisible();
+    const muteBtn = gachaPortal.locator('[data-gacha-mute-btn="true"]');
+    await expect(muteBtn).toBeVisible();
+    await expect(muteBtn).toHaveAttribute('aria-pressed', 'false');
+    await muteBtn.click();
+    await expect(muteBtn).toHaveAttribute('aria-pressed', 'true');
+    await muteBtn.click();
+    await expect(muteBtn).toHaveAttribute('aria-pressed', 'false');
     const freeSkipBtn = gachaPortal.locator('[data-store-skip-spin="true"]');
     await expect(freeSkipBtn).toBeVisible();
     await freeSkipBtn.click();
@@ -1617,7 +1625,11 @@ test.describe('Apple HIG Inventory-First IA & 2.5D Pipeline E2E', () => {
     await expect(gachaPortal).toHaveAttribute('data-gacha-crafted-prism', 'A');
     await expect(gachaPortal.locator('[data-gacha-synthesis-banner="true"]')).toBeVisible();
     await expect(gachaPortal.locator('[data-gacha-stack-gauge="true"]')).toContainText('10 / 10');
+    await expect(gachaPortal.locator('[data-gacha-portal-balance="true"]')).toContainText(
+      `${balanceForStep6} i`
+    );
     await expect(gachaPortal.locator('[data-gacha-redraw-btn="true"]')).toBeEnabled();
+    await expect(gachaPortal.locator('[data-gacha-redraw-multi-btn="true"]')).toBeVisible();
     const prismPutRes = await prismPutPromise;
     expect(prismPutRes.status()).toBe(200);
 
@@ -1631,6 +1643,63 @@ test.describe('Apple HIG Inventory-First IA & 2.5D Pipeline E2E', () => {
     await expect(prismUseBtnB).toBeDisabled();
     await expect(storeModal.locator('[data-prism-count="A"]')).toHaveText('×1');
     await expect(storeModal.locator('[data-prism-use-btn="A"]')).toBeEnabled();
+
+    // 7) 10x Multi-Draw (90 i, 10% discount) + live remaining i HUD + in-portal consecutive 10x redraw
+    const multiDrawBtn = storeModal.locator('[data-store-multi-draw-btn="true"]');
+    await expect(multiDrawBtn).toBeVisible();
+    await expect(multiDrawBtn).toContainText('90 i');
+    await expect(multiDrawBtn).toBeDisabled();
+
+    await page.evaluate(() => {
+      const key = 'ainventory_stage_economy_v1';
+      const raw = window.localStorage.getItem(key);
+      const parsed = raw ? JSON.parse(raw) : {};
+      const next = { ...parsed, iBalance: 180 };
+      window.localStorage.setItem(key, JSON.stringify(next));
+      window.dispatchEvent(new CustomEvent('ainventory:economy-updated', { detail: next }));
+    });
+    await expect(storeBalanceEl).toHaveText('180 i');
+    await expect(multiDrawBtn).toBeEnabled();
+
+    const multiPut1 = page.waitForResponse(
+      (res) => res.url().includes('/api/user/economy') && res.request().method() === 'PUT',
+      { timeout: 25000 }
+    );
+    await multiDrawBtn.click();
+    await expect(gachaPortal).toBeVisible();
+    await expect(gachaPortal).toHaveAttribute('data-gacha-multi-count', '10');
+    await expect(gachaPortal.locator('[data-gacha-portal-balance="true"]')).toContainText('90 i');
+    const multiSkip1 = gachaPortal.locator('[data-store-skip-spin="true"]');
+    await expect(multiSkip1).toBeVisible();
+    await multiSkip1.click();
+    await expect(gachaPortal).toHaveAttribute('data-gacha-act', 'act4', { timeout: 5000 });
+    await expect(gachaPortal.locator('[data-gacha-multi-grid="true"] [data-gacha-multi-card-index]')).toHaveCount(10);
+    await expect(gachaPortal.locator('[data-gacha-portal-balance="true"]')).toContainText('90 i');
+    await expect(gachaPortal.locator('[data-gacha-balance-summary="true"]')).toContainText('90 i');
+    const multiRes1 = await multiPut1;
+    expect(multiRes1.status()).toBe(200);
+
+    // Trigger a consecutive 10x multi-draw directly inside Act 4 (90 i -> 0 i remaining)
+    const inPortalMultiBtn = gachaPortal.locator('[data-gacha-redraw-multi-btn="true"]');
+    await expect(inPortalMultiBtn).toBeEnabled();
+    const multiPut2 = page.waitForResponse(
+      (res) => res.url().includes('/api/user/economy') && res.request().method() === 'PUT',
+      { timeout: 25000 }
+    );
+    await inPortalMultiBtn.click();
+    const multiSkip2 = gachaPortal.locator('[data-store-skip-spin="true"]');
+    await expect(multiSkip2).toBeVisible();
+    await multiSkip2.click();
+    await expect(gachaPortal).toHaveAttribute('data-gacha-act', 'act4', { timeout: 5000 });
+    await expect(gachaPortal.locator('[data-gacha-multi-grid="true"] [data-gacha-multi-card-index]')).toHaveCount(10);
+    await expect(gachaPortal.locator('[data-gacha-portal-balance="true"]')).toContainText('0 i');
+    await expect(inPortalMultiBtn).toBeDisabled();
+    const multiRes2 = await multiPut2;
+    expect(multiRes2.status()).toBe(200);
+
+    await gachaPortal.locator('[data-gacha-keep-btn="true"]').click();
+    await expect(gachaPortal).toHaveCount(0);
+    await expect(storeBalanceEl).toHaveText('0 i');
 
     await page.keyboard.press('Escape');
     await expect(storeModal).toHaveCount(0);

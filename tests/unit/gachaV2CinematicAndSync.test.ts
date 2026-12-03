@@ -139,6 +139,8 @@ describe('Gacha V2 Tier Palette, Fake-out Rules, 18-Stage Biome Mapping, Directo
     withMockCanvasDocument(() => {
       const acts: GachaCinematicAct[] = [];
       const haptics: GachaHapticStyle[] = [];
+      let ripOpens = 0;
+      let tierImpacts = 0;
       let fakeoutShatters = 0;
       let splusAwakens = 0;
 
@@ -148,6 +150,12 @@ describe('Gacha V2 Tier Palette, Fake-out Rules, 18-Stage Biome Mapping, Directo
         callbacks: {
           onActChange: (act) => acts.push(act),
           onHaptic: (h) => haptics.push(h),
+          onPackRipOpen: () => {
+            ripOpens += 1;
+          },
+          onTierImpact: () => {
+            tierImpacts += 1;
+          },
           onFakeoutShatter: () => {
             fakeoutShatters += 1;
           },
@@ -165,8 +173,8 @@ describe('Gacha V2 Tier Palette, Fake-out Rules, 18-Stage Biome Mapping, Directo
         rng: () => 0.1,
       });
 
-      // Step through entire 4.8s timeline in 0.1s increments (clamped by director maxDt)
-      for (let step = 0; step < 80; step += 1) {
+      // Step through entire 4.8s timeline in 0.065s increments
+      for (let step = 0; step < 85; step += 1) {
         director.update(0.065);
         director.render();
       }
@@ -174,10 +182,27 @@ describe('Gacha V2 Tier Palette, Fake-out Rules, 18-Stage Biome Mapping, Directo
       assert.deepEqual(acts, ['act1', 'hitstop', 'act2', 'act3', 'act4']);
       assert.equal(haptics.slice(0, 3).join(','), 'light,medium,medium');
       assert.ok(haptics.includes('heavy'), 'Fake-out shatter must emit heavy haptic');
+      assert.equal(ripOpens, 1);
+      assert.equal(tierImpacts, 1);
       assert.equal(fakeoutShatters, 1);
       assert.equal(splusAwakens, 1);
 
-      // 2) Redraw reuse swaps biome cleanly and supports immediate skipToAct4()
+      // 2) Interactive swipe-to-tear + tap completion jumps cleanly into hitstop
+      acts.length = 0;
+      director.startSequence({
+        background: getStageBackgroundById('a_hannam_flagship'),
+        usedPrismTier: 'A',
+        reducedMotion: false,
+      });
+      director.setTearProgress(0.42);
+      assert.ok(director.getTearProgress() >= 0.42);
+      director.triggerPackOpen();
+      for (let step = 0; step < 12; step += 1) {
+        director.update(0.05);
+      }
+      assert.ok(acts.includes('hitstop'), 'Interactive triggerPackOpen must enter hitstop');
+
+      // 3) Redraw reuse swaps biome cleanly and supports immediate skipToAct4()
       acts.length = 0;
       director.startSequence({
         background: getStageBackgroundById('s_grand_paris_atelier'),
@@ -188,7 +213,7 @@ describe('Gacha V2 Tier Palette, Fake-out Rules, 18-Stage Biome Mapping, Directo
       director.skipToAct4();
       assert.equal(acts[acts.length - 1], 'act4');
 
-      // 3) reducedMotion jumps straight to act4 on startSequence
+      // 4) reducedMotion jumps straight to act4 on startSequence
       acts.length = 0;
       director.startSequence({
         background: getStageBackgroundById('c_concrete_gallery'),

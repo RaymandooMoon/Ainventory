@@ -1,10 +1,19 @@
-import { type CSSProperties, useCallback, useEffect, useRef, useState } from 'react';
+import {
+  type CSSProperties,
+  type PointerEvent as ReactPointerEvent,
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+} from 'react';
 import { createPortal } from 'react-dom';
-import { FastForward } from 'lucide-react';
+import { ChevronRight, FastForward, Gem, Volume2, VolumeX } from 'lucide-react';
 import * as THREE from 'three';
 import {
   type GachaRollOutcome,
+  type GuaranteedPrismTier,
   STORE_DRAW_COST_I,
+  STORE_MULTI_DRAW_COST_I,
   tierToCssSlug,
 } from '../../utils/stageBackgroundCatalog.ts';
 import { tx } from '../../utils/i18n.ts';
@@ -19,6 +28,16 @@ import {
   type GachaCinematicAct,
   GachaCinematicDirector,
 } from '../../three/gacha/gachaCinematicDirector.ts';
+import {
+  isGachaSfxMuted,
+  playCardFlipSfx,
+  playFakeoutShatterSfx,
+  playPackRipOpen,
+  playPackTearTick,
+  playTierImpactSfx,
+  setGachaSfxMuted,
+  unlockGachaAudio,
+} from '../../three/gacha/gachaSoundEngine.ts';
 import GachaPortalRevealHud from './GachaPortalRevealHud.tsx';
 import './GachaFullScreenPortal.css';
 
@@ -26,13 +45,19 @@ export interface GachaFullScreenPortalProps {
   open: boolean;
   lang?: string;
   outcome: GachaRollOutcome | null;
+  batchResults?: readonly GachaRollOutcome[] | null;
+  craftedPrismsSummary?: Record<GuaranteedPrismTier, number> | null;
+  newUnlockCount?: number;
   equippedBackgroundId: string;
   iBalance: number;
+  totalPrisms?: number;
   freeDrawAvailable: boolean;
   drawCostI?: number;
+  multiDrawCostI?: number;
   onEquipBackground: (backgroundId: string) => void;
   onKeepInVault: () => void;
   onRedraw: () => void;
+  onRedrawMulti?: () => void;
 }
 
 function prefersReducedMotionNow(): boolean {
@@ -44,37 +69,48 @@ function resolveActStatusText(
   act: GachaCinematicAct,
   lang: string,
   bgName: string,
-  awakened: boolean
+  awakened: boolean,
+  batchCount: number
 ): string {
+  const prefix = batchCount > 1 ? tx(lang, `${batchCount}연속 · `, `${batchCount}× · `) : '';
   if (act === 'act1' || act === 'hitstop') {
-    return tx(lang, '공간 프리즘 제련 중', 'Forging Spatial Prism');
+    return `${prefix}${tx(lang, '아틀리에 팩 개봉 중', 'Opening Atelier Pack')}`;
   }
   if (act === 'act2') {
     return awakened
-      ? tx(lang, '등급 각성!', 'Tier Awakening!')
-      : tx(lang, '공간 포털 개방 중', 'Opening Spatial Portal');
+      ? `${prefix}${tx(lang, '등급 각성!', 'Tier Awakening!')}`
+      : `${prefix}${tx(lang, '공간 포털 개방 중', 'Opening Spatial Portal')}`;
   }
-  return bgName;
+  return `${prefix}${bgName}`;
 }
 
 export default function GachaFullScreenPortal({
   open,
   lang = 'ko',
   outcome,
+  batchResults = null,
+  craftedPrismsSummary = null,
+  newUnlockCount = 0,
   equippedBackgroundId,
   iBalance,
+  totalPrisms = 0,
   freeDrawAvailable,
   drawCostI = STORE_DRAW_COST_I,
+  multiDrawCostI = STORE_MULTI_DRAW_COST_I,
   onEquipBackground,
   onKeepInVault,
   onRedraw,
+  onRedrawMulti,
 }: GachaFullScreenPortalProps) {
   const hasOutcome = Boolean(outcome);
   const canvasMountRef = useRef<HTMLDivElement | null>(null);
   const directorRef = useRef<GachaCinematicDirector | null>(null);
   const outcomeRef = useRef<GachaRollOutcome | null>(outcome);
+  const isMultiRef = useRef<boolean>(Boolean(batchResults && batchResults.length > 1));
   const [act, setAct] = useState<GachaCinematicAct>('act1');
   const [awakened, setAwakened] = useState(false);
+  const [tearPct, setTearPct] = useState(0);
+  const [sfxMuted, setSfxMuted] = useState<boolean>(() => isGachaSfxMuted());
   const [webglUnavailable, setWebglUnavailable] = useState(false);
   const [isSoftwareGlAttr, setIsSoftwareGlAttr] = useState<boolean>(
     () => peekCachedSoftwareWebGl() ?? true
@@ -84,18 +120,64 @@ export default function GachaFullScreenPortal({
   const keepRef = useRef(onKeepInVault);
   const skippedBeforeBootRef = useRef(false);
   const contextLostRef = useRef(false);
+  const dragOriginRef = useRef<{ x: number; startTear: number; moved: boolean } | null>(null);
 
   useEffect(() => {
     outcomeRef.current = outcome;
+    isMultiRef.current = Boolean(batchResults && batchResults.length > 1);
     actRef.current = act;
     keepRef.current = onKeepInVault;
-  }, [outcome, act, onKeepInVault]);
+  }, [outcome, batchResults, act, onKeepInVault]);
+
+  const handleToggleMute = useCallback(() => {
+    void triggerHaptic('selection');
+    const next = setGachaSfxMuted(!sfxMuted);
+    setSfxMuted(next);
+    if (!next) unlockGachaAudio();
+  }, [sfxMuted]);
 
   const handleSkip = useCallback(() => {
     void triggerHaptic('selection');
     skippedBeforeBootRef.current = true;
     directorRef.current?.skipToAct4();
     setAct('act4');
+  }, []);
+
+  const handlePackPointerDown = useCallback((ev: ReactPointerEvent<HTMLDivElement>) => {
+    unlockGachaAudio();
+    const curTear = directorRef.current?.getTearProgress() ?? 0;
+    dragOriginRef.current = { x: ev.clientX, startTear: curTear, moved: false };
+    ev.currentTarget.setPointerCapture?.(ev.pointerId);
+  }, []);
+
+  const handlePackPointerMove = useCallback((ev: ReactPointerEvent<HTMLDivElement>) => {
+    const rect = ev.currentTarget.getBoundingClientRect();
+    if (rect.width > 0 && rect.height > 0) {
+      const nx = ((ev.clientX - rect.left) / rect.width) * 2 - 1;
+      const ny = ((ev.clientY - rect.top) / rect.height) * 2 - 1;
+      directorRef.current?.setPointerTilt(nx, ny);
+    }
+    const drag = dragOriginRef.current;
+    if (!drag) return;
+    const dx = ev.clientX - drag.x;
+    if (Math.abs(dx) > 8) drag.moved = true;
+    if (dx > 0) {
+      const span = Math.max(120, Math.min(260, rect.width * 0.55));
+      const nextP = Math.min(1, drag.startTear + dx / span);
+      directorRef.current?.setTearProgress(nextP);
+      setTearPct(Math.round(nextP * 100));
+    }
+  }, []);
+
+  const handlePackPointerUp = useCallback(() => {
+    const drag = dragOriginRef.current;
+    dragOriginRef.current = null;
+    if (!drag) return;
+    const cur = directorRef.current?.getTearProgress() ?? 0;
+    if (!drag.moved || cur >= 0.32) {
+      void triggerHaptic('medium');
+      directorRef.current?.triggerPackOpen();
+    }
   }, []);
 
   // Lock body scroll & wire capture-phase Escape / Android hardware back stack while portal is open
@@ -249,6 +331,12 @@ export default function GachaFullScreenPortal({
             if (disposed) return;
             settledOnAct4 = nextAct === 'act4';
             setAct(nextAct);
+            if (nextAct === 'act1') {
+              setTearPct(0);
+            } else if (nextAct === 'act4') {
+              const curTier = outcomeRef.current?.background.tier ?? 'C';
+              playCardFlipSfx(curTier, isMultiRef.current);
+            }
             if (isSoftwareGl && nextAct === 'act4') {
               cancelFrames();
               director.render();
@@ -259,8 +347,22 @@ export default function GachaFullScreenPortal({
           onHaptic: (style) => {
             void triggerHaptic(style);
           },
-          onFakeoutShatter: () => {
-            if (!disposed) setAwakened(true);
+          onTearProgress: (progress01) => {
+            if (disposed) return;
+            playPackTearTick(progress01);
+            setTearPct(Math.round(progress01 * 100));
+          },
+          onPackRipOpen: () => {
+            if (!disposed) playPackRipOpen();
+          },
+          onTierImpact: (tier) => {
+            if (!disposed) playTierImpactSfx(tier);
+          },
+          onFakeoutShatter: (realTier) => {
+            if (!disposed) {
+              setAwakened(true);
+              playFakeoutShatterSfx(realTier);
+            }
           },
           onThirdStageAwaken: () => {
             if (!disposed) setAwakened(true);
@@ -404,6 +506,8 @@ export default function GachaFullScreenPortal({
   const palette = resolveGachaTierPalette(bg.tier);
   const tierSlug = tierToCssSlug(bg.tier);
   const bgTitle = lang === 'en' ? bg.nameEn : bg.nameKo;
+  const isMulti = Boolean(batchResults && batchResults.length > 1);
+  const batchCount = isMulti && batchResults ? batchResults.length : 1;
 
   const portalNode = (
     <div
@@ -411,6 +515,7 @@ export default function GachaFullScreenPortal({
         'gacha-portal-root',
         `is-act-${act}`,
         `is-tier-${tierSlug}`,
+        isMulti ? 'is-multi-draw' : '',
         palette.isRainbowPrism ? 'is-rainbow-prism' : '',
         webglUnavailable ? 'is-webgl-fallback' : '',
       ]
@@ -429,6 +534,7 @@ export default function GachaFullScreenPortal({
       data-gacha-cinematic-portal="true"
       data-gacha-act={act}
       data-gacha-tier={bg.tier}
+      data-gacha-multi-count={isMulti ? String(batchCount) : undefined}
       data-gacha-used-prism={outcome.usedPrismTier || undefined}
       data-gacha-crafted-prism={outcome.craftedPrismTier || undefined}
       data-store-reveal-tier={act === 'act4' ? bg.tier : undefined}
@@ -437,38 +543,114 @@ export default function GachaFullScreenPortal({
       <div ref={canvasMountRef} className="gacha-portal-canvas-mount" aria-hidden="true" />
       <div className="gacha-portal-vignette" aria-hidden="true" />
 
-      {act !== 'act4' ? (
-        <div className="gacha-portal-top-bar">
-          <div className="gacha-portal-act-pill" role="status" aria-live="polite">
-            <span className="gacha-portal-act-dot" aria-hidden="true" />
-            <span>{resolveActStatusText(act, lang, bgTitle, awakened)}</span>
+      <div className={`gacha-portal-top-bar${act === 'act4' ? ' is-reveal-bar' : ''}`}>
+        <div className="gacha-portal-top-left">
+          <div
+            className="gacha-portal-balance-pill tabular-nums"
+            data-gacha-portal-balance="true"
+            aria-label={tx(lang, `보유 재화 ${iBalance} i`, `Balance ${iBalance} i`)}
+          >
+            <span className="gacha-portal-coin-mark" aria-hidden="true">
+              i
+            </span>
+            <span className="gacha-portal-balance-label">
+              {tx(lang, '보유', 'Balance')}
+            </span>
+            <strong className="gacha-portal-balance-num">{iBalance} i</strong>
+            {totalPrisms > 0 ? (
+              <span
+                className="gacha-portal-prism-chip"
+                data-gacha-portal-prisms="true"
+                title={tx(lang, `확정 프리즘 ${totalPrisms}개`, `${totalPrisms} Guaranteed Prisms`)}
+              >
+                <Gem size={11} aria-hidden="true" />
+                <span>×{totalPrisms}</span>
+              </span>
+            ) : null}
           </div>
 
+          {act !== 'act4' ? (
+            <div className="gacha-portal-act-pill" role="status" aria-live="polite">
+              <span className="gacha-portal-act-dot" aria-hidden="true" />
+              <span>{resolveActStatusText(act, lang, bgTitle, awakened, batchCount)}</span>
+            </div>
+          ) : null}
+        </div>
+
+        <div className="gacha-portal-top-right">
           <button
             type="button"
-            className="gacha-portal-skip-btn"
-            data-store-skip-spin="true"
-            onClick={handleSkip}
+            className={`gacha-portal-mute-btn${sfxMuted ? ' is-muted' : ''}`}
+            data-gacha-mute-btn="true"
+            aria-pressed={sfxMuted}
+            aria-label={
+              sfxMuted
+                ? tx(lang, '뽑기 효과음 켜기', 'Unmute gacha sound effects')
+                : tx(lang, '뽑기 효과음 끄기', 'Mute gacha sound effects')
+            }
+            onClick={handleToggleMute}
           >
-            <span>{tx(lang, '건너뛰기', 'Skip')}</span>
-            <FastForward size={14} aria-hidden="true" />
+            {sfxMuted ? <VolumeX size={16} aria-hidden="true" /> : <Volume2 size={16} aria-hidden="true" />}
           </button>
+
+          {act !== 'act4' ? (
+            <button
+              type="button"
+              className="gacha-portal-skip-btn"
+              data-store-skip-spin="true"
+              onClick={handleSkip}
+            >
+              <span>{tx(lang, '건너뛰기', 'Skip')}</span>
+              <FastForward size={14} aria-hidden="true" />
+            </button>
+          ) : null}
         </div>
-      ) : (
+      </div>
+
+      {act === 'act1' ? (
+        <div
+          className="gacha-pack-tear-overlay"
+          data-gacha-pack-tear-zone="true"
+          onPointerDown={handlePackPointerDown}
+          onPointerMove={handlePackPointerMove}
+          onPointerUp={handlePackPointerUp}
+          onPointerCancel={handlePackPointerUp}
+        >
+          <div className="gacha-pack-tear-guide">
+            <div className="gacha-pack-tear-track" aria-hidden="true">
+              <div className="gacha-pack-tear-fill" style={{ width: `${tearPct}%` }} />
+              {tearPct < 5 ? <div className="gacha-pack-tear-shimmer" /> : null}
+            </div>
+            <span className="gacha-pack-tear-pill">
+              <span>
+                {tx(lang, '오른쪽으로 밀거나 탭해 개봉', 'Swipe right or tap to tear open')}
+              </span>
+              <ChevronRight size={14} aria-hidden="true" />
+            </span>
+          </div>
+        </div>
+      ) : null}
+
+      {act === 'act4' ? (
         <GachaPortalRevealHud
           lang={lang}
           outcome={outcome}
+          batchResults={batchResults}
+          craftedPrismsSummary={craftedPrismsSummary}
+          newUnlockCount={newUnlockCount}
           palette={palette}
           tierSlug={tierSlug}
           equippedBackgroundId={equippedBackgroundId}
           iBalance={iBalance}
           freeDrawAvailable={freeDrawAvailable}
           drawCostI={drawCostI}
+          multiDrawCostI={multiDrawCostI}
           onEquipBackground={onEquipBackground}
           onKeepInVault={onKeepInVault}
           onRedraw={onRedraw}
+          onRedrawMulti={onRedrawMulti}
         />
-      )}
+      ) : null}
     </div>
   );
 

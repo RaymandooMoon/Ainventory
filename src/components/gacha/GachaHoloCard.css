@@ -1,0 +1,238 @@
+/* ==========================================================================
+   GachaHoloCard — 3D Pack Tear Guide, Audio Toggle, 3D Card Flip & Holo Foil
+   ========================================================================== */
+
+.gacha-portal-top-right {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  pointer-events: auto;
+}
+
+.gacha-portal-mute-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 44px;
+  min-height: 44px;
+  padding: 0;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  background: rgba(14, 14, 18, 0.78);
+  color: #f7f7f5;
+  cursor: pointer;
+  backdrop-filter: blur(16px);
+  -webkit-backdrop-filter: blur(16px);
+  transition: background 0.16s ease, border-color 0.16s ease, transform 0.12s ease;
+}
+
+.gacha-portal-mute-btn:hover {
+  background: rgba(28, 28, 34, 0.92);
+  border-color: rgba(255, 255, 255, 0.36);
+}
+
+.gacha-portal-mute-btn:active { transform: scale(0.95); }
+.gacha-portal-mute-btn.is-muted { color: rgba(247, 247, 245, 0.52); }
+.gacha-portal-mute-btn:focus-visible {
+  outline: 2px solid var(--gacha-tier-primary, #ffffff);
+  outline-offset: 2px;
+}
+
+.gacha-portal-root[data-software-gl='true'] .gacha-portal-mute-btn,
+.gacha-portal-root[data-software-gl='true'] .gacha-pack-tear-pill {
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+}
+
+/* Interactive Act 1 Booster Pack Swipe / Tap Tear Overlay */
+.gacha-pack-tear-overlay {
+  position: absolute;
+  inset: 0;
+  z-index: 6;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: flex-end;
+  padding-bottom: max(46px, calc(env(safe-area-inset-bottom, 24px) + 28px));
+  touch-action: none;
+  cursor: grab;
+}
+
+.gacha-pack-tear-overlay:active { cursor: grabbing; }
+
+.gacha-pack-tear-guide {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  pointer-events: none;
+  animation: gachaRevealEnter 0.35s ease-out both;
+}
+
+.gacha-pack-tear-track {
+  position: relative;
+  width: min(220px, 60vw);
+  height: 4px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.16);
+  overflow: hidden;
+}
+
+.gacha-pack-tear-fill {
+  height: 100%;
+  border-radius: 999px;
+  background: linear-gradient(90deg, #ffffff, var(--gacha-tier-primary, #f5d06b));
+  box-shadow: 0 0 12px var(--gacha-tier-glow, rgba(255, 255, 255, 0.7));
+  transition: width 0.08s linear;
+}
+
+.gacha-pack-tear-shimmer {
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(90deg, transparent 0%, rgba(255, 255, 255, 0.92) 50%, transparent 100%);
+  animation: gachaTearSweep 1.35s ease-in-out infinite;
+}
+
+.gacha-pack-tear-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 16px;
+  border-radius: 999px;
+  background: rgba(12, 12, 16, 0.76);
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+  font-size: 0.78rem;
+  font-weight: 660;
+  letter-spacing: 0.02em;
+  color: rgba(247, 247, 245, 0.95);
+}
+
+/* 3D Card Flip Entrance & Multi-Layer Holographic Metallic Foil */
+.gacha-portal-card.is-flip-reveal {
+  animation: gachaCardFlipLand 0.78s cubic-bezier(0.18, 0.92, 0.24, 1.04) both;
+}
+
+.gacha-portal-card-holo {
+  position: absolute;
+  inset: 5px;
+  border-radius: 18px;
+  pointer-events: none;
+  opacity: 0.28;
+  mix-blend-mode: color-dodge;
+  background:
+    repeating-linear-gradient(
+      122deg,
+      rgba(255, 110, 140, 0.34) 0%,
+      rgba(250, 204, 21, 0.34) 16%,
+      rgba(74, 222, 128, 0.36) 33%,
+      rgba(56, 189, 248, 0.38) 50%,
+      rgba(168, 85, 247, 0.36) 67%,
+      rgba(244, 114, 182, 0.34) 84%,
+      rgba(255, 110, 140, 0.34) 100%
+    );
+  background-size: 260% 260%;
+  background-position: var(--glare-x, 50%) var(--glare-y, 32%);
+  transition: opacity 0.2s ease;
+}
+
+.gacha-portal-card.is-tier-c .gacha-portal-card-holo { opacity: 0.14; }
+.gacha-portal-card.is-tier-b .gacha-portal-card-holo,
+.gacha-portal-card.is-tier-b-plus .gacha-portal-card-holo { opacity: 0.26; }
+.gacha-portal-card.is-tier-a .gacha-portal-card-holo,
+.gacha-portal-card.is-tier-a-plus .gacha-portal-card-holo { opacity: 0.38; }
+.gacha-portal-card.is-tier-s .gacha-portal-card-holo { opacity: 0.48; }
+.gacha-portal-card.is-tier-s-plus .gacha-portal-card-holo {
+  opacity: 0.64;
+  animation: gachaHoloShimmer 3.2s linear infinite;
+}
+
+.gacha-portal-card-sparkle {
+  position: absolute;
+  inset: 5px;
+  border-radius: 18px;
+  pointer-events: none;
+  opacity: 0.26;
+  mix-blend-mode: overlay;
+  background-image:
+    radial-gradient(circle at 22% 28%, rgba(255, 255, 255, 0.85) 0 1px, transparent 1.5px),
+    radial-gradient(circle at 74% 22%, rgba(255, 255, 255, 0.72) 0 1px, transparent 1.5px),
+    radial-gradient(circle at 58% 66%, rgba(255, 255, 255, 0.78) 0 1.2px, transparent 1.8px),
+    radial-gradient(circle at 30% 78%, rgba(255, 255, 255, 0.68) 0 1px, transparent 1.5px),
+    linear-gradient(
+      115deg,
+      transparent 28%,
+      rgba(255, 255, 255, 0.56) 48%,
+      transparent 68%
+    );
+  background-size: 100% 100%, 100% 100%, 100% 100%, 100% 100%, 240% 240%;
+  background-position: center, center, center, center, var(--glare-x, 50%) var(--glare-y, 32%);
+}
+
+/* Staggered 3D Card Flip Cascade for 10x Multi-Draw Grid */
+.gacha-multi-card {
+  transform-style: preserve-3d;
+  animation: gachaMultiCardFlip 0.52s cubic-bezier(0.2, 0.9, 0.25, 1) both;
+  animation-delay: calc(var(--card-idx, 0) * 42ms);
+}
+
+.gacha-multi-card.is-tier-s::after,
+.gacha-multi-card.is-tier-s-plus::after,
+.gacha-multi-card.is-tier-a-plus::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: 14px;
+  pointer-events: none;
+  background: linear-gradient(125deg, transparent 22%, rgba(255, 255, 255, 0.24) 48%, transparent 74%);
+  background-size: 240% 240%;
+  animation: gachaHoloShimmer 2.8s ease-in-out infinite;
+}
+
+@keyframes gachaTearSweep {
+  0% { transform: translateX(-100%); }
+  100% { transform: translateX(100%); }
+}
+
+@keyframes gachaCardFlipLand {
+  0% {
+    opacity: 0;
+    transform: translateY(38px) scale(0.72) rotateY(-172deg) rotateX(14deg);
+  }
+  58% {
+    opacity: 1;
+    transform: translateY(-6px) scale(1.03) rotateY(10deg) rotateX(-3deg);
+  }
+  100% {
+    opacity: 1;
+    transform: rotateX(var(--tilt-rx, 0deg)) rotateY(var(--tilt-ry, 0deg));
+  }
+}
+
+@keyframes gachaMultiCardFlip {
+  0% {
+    opacity: 0;
+    transform: translateY(18px) scale(0.84) rotateY(-120deg);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0) scale(1) rotateY(0deg);
+  }
+}
+
+@keyframes gachaHoloShimmer {
+  0% { background-position: 0% 25%; }
+  50% { background-position: 100% 75%; }
+  100% { background-position: 0% 25%; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .gacha-pack-tear-shimmer,
+  .gacha-portal-card.is-flip-reveal,
+  .gacha-portal-card.is-tier-s-plus .gacha-portal-card-holo,
+  .gacha-multi-card,
+  .gacha-multi-card::after {
+    animation: none !important;
+  }
+}
