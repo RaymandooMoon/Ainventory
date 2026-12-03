@@ -1278,6 +1278,17 @@ export async function initDb() {
       updated_at TEXT NOT NULL DEFAULT (datetime('now')),
       unsubscribed_at TEXT DEFAULT NULL
     );
+
+    CREATE TABLE IF NOT EXISTS daily_outfit_director_cache (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      cache_key TEXT NOT NULL UNIQUE,
+      closet_owner TEXT NOT NULL,
+      target_date TEXT NOT NULL,
+      payload_json TEXT NOT NULL,
+      provider_used TEXT NOT NULL DEFAULT 'ensemble_fallback',
+      model_used TEXT NOT NULL DEFAULT 'ensemble-v1',
+      created_at TEXT NOT NULL DEFAULT (datetime('now'))
+    );
   `);
 
   const alterStatements = [
@@ -1378,6 +1389,7 @@ export async function initDb() {
     'CREATE INDEX IF NOT EXISTS idx_sessions_user_id ON sessions (user_id)',
     'CREATE INDEX IF NOT EXISTS idx_sessions_expires_at ON sessions (expires_at)',
     'CREATE INDEX IF NOT EXISTS idx_users_email ON users (email)',
+    'CREATE INDEX IF NOT EXISTS idx_daily_director_closet_date ON daily_outfit_director_cache (closet_owner, target_date)',
   ];
   for (const stmt of coreIndexStatements) {
     try {

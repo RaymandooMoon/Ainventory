@@ -512,7 +512,7 @@ test.describe('2D Editorial Fashion Virtual Try-On Viewer & Scope-Safe Pipeline'
     ).toBeVisible();
   });
 
-  test('4. Zero upper menu above stage, centered Seoul+weather capsule popup (all 9 scenarios + Look 1/2 presets), bottom-right Look 1/2 dock above angle scrollbar, per-scenario outfit & AI character persistence, non-clipping safe zone, and 2-detent swipeable mobile wardrobe sheet', async ({
+  test('4. [UPM-STUDIO-03] Zero upper menu above stage, centered Seoul+weather capsule popup (all 9 scenarios + Look 1/2 presets & 1/2/3 variants), bottom-right Look 1/2 dock above angle scrollbar, per-scenario outfit & AI character persistence, non-clipping safe zone, and 2-detent swipeable mobile wardrobe sheet', async ({
     page,
   }) => {
     let synthCount = 0;
@@ -618,6 +618,16 @@ test.describe('2D Editorial Fashion Virtual Try-On Viewer & Scope-Safe Pipeline'
       'comfortable_casual'
     );
     await expect(weatherPanel.locator('.weather-popup-look-items')).toHaveCount(0);
+    // Premium member (`ensurePremium: true`) sees unlocked 1 / 2 / 3 variant buttons for both Look 1 & Look 2
+    await expect(weatherPanel.locator('[data-look-variant-btn]')).toHaveCount(6);
+    await expect(weatherPanel.locator('[data-look-variant-btn="1-2"]')).toHaveAttribute(
+      'data-look-variant-locked',
+      'false'
+    );
+    await expect(weatherPanel.locator('[data-look-variant-btn="2-3"]')).toHaveAttribute(
+      'data-look-variant-locked',
+      'false'
+    );
 
     // Switch to `맑음` (`crisp_autumn`) via dropdown -> verify all 8 dropdown options + `live` button remain available, then return to `예보` (`live`)
     await scenarioSelect.selectOption('crisp_autumn');
@@ -640,10 +650,11 @@ test.describe('2D Editorial Fashion Virtual Try-On Viewer & Scope-Safe Pipeline'
     await expect(lookTrigger).toBeVisible();
     await expect(historyBtn).toBeVisible();
     await expect(lookDock.locator('[data-look-selector-menu="true"]')).toHaveCount(0);
-    // Clicking the single Look trigger opens the 2-option Look 1 / Look 2 selector menu
+    // Clicking the single Look trigger opens the 2-option Look 1 / Look 2 selector menu with 1/2/3 sub-chips
     await lookTrigger.click();
     await expect(lookDock.locator('[data-look-selector-menu="true"]')).toBeVisible();
     await expect(lookDock.locator('[data-look-selector-menu="true"] [data-weather-rec-id]')).toHaveCount(2);
+    await expect(lookDock.locator('[data-look-selector-menu="true"] [data-hud-look-variant-btn]')).toHaveCount(6);
     await lookTrigger.click();
     await expect(lookDock.locator('[data-look-selector-menu="true"]')).toHaveCount(0);
 
@@ -1155,6 +1166,198 @@ test.describe('2D Editorial Fashion Virtual Try-On Viewer & Scope-Safe Pipeline'
     await expect(modelStage).toHaveAttribute('data-stage-view', 'ai-vton');
     await expect(aiImg).toBeVisible();
     await expect(historyBtn).toBeVisible();
+  });
+
+  test('11. [UPM-STUDIO-03] Free account sees Option 1 active and Options 2/3 locked; clicking Option 2 opens ai_look_variants Premium modal and unlocks immediately on upgrade', async ({
+    page,
+  }) => {
+    let upgradedToPremium = false;
+
+    await page.route('**/api/vton/synthesize', async (route) => {
+      await route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({
+          ok: true,
+          cached: false,
+          mode: '2d-vton',
+          provider: 'gemini-vton',
+          model: 'gemini-3.1-flash-image',
+          layout: 'turnaround_2x2',
+          styleMode: 'stylized_isometric',
+          geminiUsed: true,
+          compositeImageUrl: buildPortraitTurnaround2x2PngDataUrl(1),
+        }),
+      });
+    });
+
+    await page.route('**/api/auth/me', async (route) => {
+      const resp = await route.fetch();
+      const json = (await resp.json()) as Record<string, any>;
+      if (json?.user) {
+        json.user = {
+          ...json.user,
+          isPremium: upgradedToPremium,
+          subscriptionTier: upgradedToPremium ? 'premium' : 'free',
+          role: 'member',
+        };
+      }
+      await route.fulfill({ response: resp, json });
+    });
+
+    await page.route('**/api/weather/recommendations**', async (route) => {
+      const resp = await route.fetch();
+      const json = (await resp.json()) as Record<string, any>;
+      json.isPremiumAccess = upgradedToPremium;
+      if (!upgradedToPremium && Array.isArray(json.recommendations)) {
+        json.recommendations = json.recommendations.map((rec: Record<string, any>) => ({
+          ...rec,
+          variants: Array.isArray(rec.variants)
+            ? rec.variants.map((v: Record<string, any>, idx: number) =>
+                idx === 0
+                  ? { ...v, locked: false }
+                  : {
+                      id: v.id,
+                      variantIndex: idx,
+                      slotNumber: idx + 1,
+                      available: true,
+                      locked: true,
+                      tagKo: v.tagKo,
+                      tagEn: v.tagEn,
+                    }
+              )
+            : [],
+        }));
+      }
+      await route.fulfill({ response: resp, json });
+    });
+
+    await page.route('**/api/auth/cbt-upgrade-premium', async (route) => {
+      upgradedToPremium = true;
+      await route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({
+          ok: true,
+          upgraded: true,
+          user: { isPremium: true, subscriptionTier: 'premium' },
+        }),
+      });
+    });
+
+    const initialRecsResp = page.waitForResponse(
+      (r) =>
+        r.url().includes('/api/weather/recommendations') &&
+        r.request().method() === 'GET' &&
+        r.status() === 200
+    );
+    await page.goto('/outfits');
+    await initialRecsResp;
+
+    const studioCanvas = page.locator(`#${CARBON_DOM_CONTRACT.studio25dCanvasId}`);
+    const modelStage = page.locator(`#${CARBON_DOM_CONTRACT.character25dMannequinId}`);
+    const weatherCapsule = studioCanvas.locator('[data-atelier-weather-capsule="true"]');
+    const weatherPanel = page.locator(`#${CARBON_DOM_CONTRACT.weatherRecommendPanelId}`);
+
+    await expect(studioCanvas).toBeVisible();
+    await expect(modelStage).toBeVisible();
+    await expect(weatherCapsule).toBeVisible();
+    await expect(modelStage).toHaveAttribute('data-outfit-combo', /.+/);
+
+    await weatherCapsule.click();
+    await expect(weatherPanel).toBeVisible();
+
+    // Free user: Option 1 active/unlocked, Options 2 & 3 locked + paywall hint visible
+    await expect(weatherPanel.locator('[data-look-variant-btn="1-1"]')).toHaveAttribute(
+      'data-look-variant-locked',
+      'false'
+    );
+    await expect(weatherPanel.locator('[data-look-variant-btn="1-2"]')).toHaveAttribute(
+      'data-look-variant-locked',
+      'true'
+    );
+    await expect(weatherPanel.locator('[data-look-variant-btn="1-3"]')).toHaveAttribute(
+      'data-look-variant-locked',
+      'true'
+    );
+    await expect(weatherPanel.locator('[data-look-variant-btn="2-2"]')).toHaveAttribute(
+      'data-look-variant-locked',
+      'true'
+    );
+    await expect(weatherPanel.locator('[data-look-variants-paywall-hint="true"]')).toBeVisible();
+
+    // Capture resolved Option 1 outfit combo before interacting with locked Option 2
+    const comboBeforeUpgrade = (await modelStage.getAttribute('data-outfit-combo')) || '';
+    expect(comboBeforeUpgrade.length).toBeGreaterThan(0);
+
+    // Tapping Option 2 opens the Premium upgrade modal -> dismissing it leaves Option 1 intact
+    await weatherPanel.locator('[data-look-variant-btn="1-2"]').click();
+    const premiumModal = page.locator(
+      '[data-premium-cbt-modal="true"][data-premium-feature="ai_look_variants"]'
+    );
+    await expect(premiumModal).toBeVisible();
+    await premiumModal.locator('[data-premium-cbt-dismiss-btn="true"]').click();
+    await expect(premiumModal).toHaveCount(0);
+    await expect(modelStage).toHaveAttribute('data-outfit-combo', comboBeforeUpgrade);
+
+    // Re-tapping Option 2 & confirming CBT Free Upgrade unlocks Options 2 & 3 AND immediately equips Option 2
+    await weatherPanel.locator('[data-look-variant-btn="1-2"]').click();
+    await expect(premiumModal).toBeVisible();
+    const unlockedRecsResp = page.waitForResponse(
+      (r) =>
+        r.url().includes('/api/weather/recommendations') &&
+        r.request().method() === 'GET' &&
+        r.status() === 200
+    );
+    await premiumModal.locator('[data-premium-cbt-confirm-btn="true"]').click();
+    await expect(premiumModal).toHaveCount(0);
+    await unlockedRecsResp;
+
+    await expect(weatherPanel.locator('[data-look-variant-btn="1-2"]')).toHaveAttribute(
+      'data-look-variant-locked',
+      'false'
+    );
+    await expect(weatherPanel.locator('[data-look-variant-btn="1-3"]')).toHaveAttribute(
+      'data-look-variant-locked',
+      'false'
+    );
+    await expect(weatherPanel.locator('[data-look-variants-paywall-hint="true"]')).toHaveCount(0);
+
+    // UPM-STUDIO-03 Exit State: Option 2 becomes active (`aria-pressed="true"`) & outfit combo updates immediately
+    await expect(weatherPanel.locator('[data-look-variant-btn="1-2"]')).toHaveAttribute(
+      'aria-pressed',
+      'true'
+    );
+    await expect
+      .poll(async () => (await modelStage.getAttribute('data-outfit-combo')) || '')
+      .not.toBe(comboBeforeUpgrade);
+
+    // Clicking Option 3 switches outfit cleanly too
+    const comboOption2 = (await modelStage.getAttribute('data-outfit-combo')) || '';
+    await weatherPanel.locator('[data-look-variant-btn="1-3"]').click();
+    await expect(weatherPanel.locator('[data-look-variant-btn="1-3"]')).toHaveAttribute(
+      'aria-pressed',
+      'true'
+    );
+    await expect
+      .poll(async () => (await modelStage.getAttribute('data-outfit-combo')) || '')
+      .not.toBe(comboOption2);
+
+    // Clicking Look 2 Option 2 inside weatherPanel also switches outfit combo cleanly
+    const comboOption3 = (await modelStage.getAttribute('data-outfit-combo')) || '';
+    await weatherPanel.locator('[data-look-variant-btn="2-2"]').click();
+    await expect(weatherPanel.locator('[data-look-variant-btn="2-2"]')).toHaveAttribute(
+      'aria-pressed',
+      'true'
+    );
+    await expect
+      .poll(async () => (await modelStage.getAttribute('data-outfit-combo')) || '')
+      .not.toBe(comboOption3);
+
+    await page.keyboard.press('Escape');
+    await expect(weatherPanel).toHaveCount(0);
+
+    await page.unrouteAll({ behavior: 'ignoreErrors' });
   });
 });
 

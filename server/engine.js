@@ -14,6 +14,17 @@ import {
   resolveMacroPersonalColor,
   resolveManifestSlotAndGlb,
 } from '../src/shared/garmentTaxonomy.js';
+import {
+  LOOK_STYLE_PRESETS,
+  applyPaywallToRecommendations,
+  buildLookRecommendationPayload,
+  extractCooldownContext,
+  generateStyledLookCandidates,
+  isBottomBeltCompatible,
+  parseGarmentDetails,
+  resolveLookStylePresetKey,
+  selectDistinctVariantsFromCandidates,
+} from '../src/shared/outfitStylingEngine.js';
 import { computeBodyMetrics } from './wardrobeStatsAndGenerator.js';
 import {
   classifyUvLevel,
@@ -23,10 +34,14 @@ import {
 
 export {
   COLOR_PALETTE,
+  LOOK_STYLE_PRESETS,
   STUDIO_SEED_BY_SUBCATEGORY,
   WEAR_SLOTS_11,
+  applyPaywallToRecommendations,
   colorSimilarityScore,
   getStudioSeedImageForGarment,
+  isBottomBeltCompatible,
+  parseGarmentDetails,
   resolveManifestSlotAndGlb,
 };
 
@@ -893,289 +908,20 @@ export async function fetchTomorrowWeather(
   return job;
 }
 
-function personalColorMatchBonus(itemHex, personalColorKey) {
-  const macroKey = resolveMacroPersonalColor(personalColorKey);
-  const pc = PERSONAL_COLOR_INFO[macroKey];
-  if (!pc || !itemHex) return 0;
-  let best = 0;
-  for (const targetHex of pc.bestHexes) {
-    const sim = computeColorSimilarityRatio(itemHex, targetHex);
-    if (sim > best) best = sim;
-  }
-  return Math.round(best * 18);
-}
-
-export const LOOK_STYLE_PRESETS = Object.freeze({
-  business_casual: {
-    key: 'business_casual',
-    badge: '직장생활 · 비즈니스 캐주얼',
-    badgeEn: 'Office · Business Casual',
-    title: '직장생활을 위한 비즈니스 캐주얼 코디',
-    titleEn: 'Business Casual Look for Work',
-    formality: 'smart',
-  },
-  comfortable_casual: {
-    key: 'comfortable_casual',
-    badge: '일상 · 편한 캐주얼',
-    badgeEn: 'Daily · Comfortable Casual',
-    title: '하루 종일 편안한 데일리 캐주얼 코디',
-    titleEn: 'All-Day Comfortable Daily Casual Look',
-    formality: 'casual',
-  },
-  formal_office: {
-    key: 'formal_office',
-    badge: '포멀 · 오피스 정장',
-    badgeEn: 'Formal · Office Tailoring',
-    title: '격식 있는 포멀 오피스 코디',
-    titleEn: 'Tailored Formal Office Look',
-    formality: 'formal',
-  },
-  minimal_daily: {
-    key: 'minimal_daily',
-    badge: '미니멀 · 클린 데일리',
-    badgeEn: 'Minimal · Clean Daily',
-    title: '단정한 미니멀 데일리 코디',
-    titleEn: 'Clean Monochrome Minimal Daily Look',
-    formality: 'smart',
-  },
-  street: {
-    key: 'street',
-    badge: '스트릿 · 어반 룩',
-    badgeEn: 'Street · Urban Edit',
-    title: '감각적인 어반 스트릿 코디',
-    titleEn: 'Curated Urban Streetwear Look',
-    formality: 'casual',
-  },
-  hiphop: {
-    key: 'hiphop',
-    badge: '힙합 · 오버사이즈',
-    badgeEn: 'Hip-Hop · Oversized',
-    title: '볼드한 오버사이즈 힙합 코디',
-    titleEn: 'Bold Oversized Hip-Hop Look',
-    formality: 'casual',
-  },
-});
-
-function resolveLookStylePresetKey(rawKey, fallbackKey) {
-  const normalized = String(rawKey || '').trim();
-  return Object.hasOwn(LOOK_STYLE_PRESETS, normalized) ? normalized : fallbackKey;
-}
-
-export function parseGarmentDetails(item) {
-  if (!item || typeof item !== 'object') return {};
-  if (item.garment_details && typeof item.garment_details === 'object' && !Array.isArray(item.garment_details)) {
-    return item.garment_details;
-  }
-  const raw = item.garment_details_json;
-  if (typeof raw === 'string' && raw.trim()) {
-    try {
-      const parsed = JSON.parse(raw);
-      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
-        return parsed;
-      }
-    } catch {
-      return {};
-    }
-  }
-  return {};
-}
-
-export function isBottomBeltCompatible(bottomGarment) {
-  if (!bottomGarment || typeof bottomGarment !== 'object') return false;
-  const details = parseGarmentDetails(bottomGarment);
-  if (details.belt_compatible === false) return false;
-  if (details.belt_compatible === true) return true;
-
-  const waistType = String(details.waist_type || '')
-    .trim()
-    .toLowerCase();
-  if (waistType === 'elastic' || waistType === 'drawstring') return false;
-  if (waistType === 'belt_loops' || waistType === 'semi_elastic') return true;
-
-  const sub = String(bottomGarment.subcategory || '')
-    .trim()
-    .toLowerCase();
-  if (sub === 'jogger' || sub === 'sweatpants' || sub === 'leggings' || sub === 'track_pants') {
-    return false;
-  }
-  const text = `${bottomGarment.name || ''} ${bottomGarment.name_en || ''} ${bottomGarment.notes || ''} ${bottomGarment.fit_note || ''}`.toLowerCase();
-  if (/고무줄|전체\s*밴딩|풀\s*밴딩|드로우스트링|벨트\s*불가|elastic\s*waist|drawstring|no\s*belt/i.test(text)) {
-    return false;
-  }
-  return true;
-}
-
-function computeStylePresetAffinityBonus(item, presetKey) {
-  const sub = String(item.subcategory || '').toLowerCase();
-  const formality = String(item.formality || '').toLowerCase();
-  const styleMood = String(item.style_mood || '')
-    .trim()
-    .toLowerCase();
-  const fit = String(item.fit || '')
-    .trim()
-    .toLowerCase();
-  const colorName = String(item.color_name || '');
-  const text = `${sub} ${item.fabric || ''} ${item.name || ''} ${item.name_en || ''}`.toLowerCase();
-
-  let bonus = 0;
-  if (presetKey === 'business_casual') {
-    if (formality === 'smart') bonus += 18;
-    else if (formality === 'formal') bonus += 12;
-    else if (formality === 'casual') bonus -= 8;
-
-    if (styleMood === 'smart') bonus += 14;
-    else if (styleMood === 'minimal') bonus += 8;
-    else if (styleMood === 'formal') bonus += 6;
-    else if (styleMood === 'street' || styleMood === 'sporty') bonus -= 14;
-    else if (styleMood === 'casual') bonus -= 4;
-
-    if (fit === 'regular' || fit === 'straight' || fit === 'slim') bonus += 6;
-    else if (fit === 'relaxed') bonus += 3;
-    else if (fit === 'oversized') bonus -= 8;
-
-    if (
-      /blazer|trench|coat|shirt|oxford|blouse|merino|knit|turtleneck|slacks|trousers|chino|loafer|derby|chelsea|briefcase|블레이저|트렌치|코트|셔츠|블라우스|메리노|니트|슬랙스|로퍼|더비|서류가방/.test(
-        text
-      )
-    ) {
-      bonus += 18;
-    }
-    if (/hoodie|sweatshirt|jogger|windbreaker|backpack|후드|맨투맨|스웨트|윈드브레이커|백팩/.test(text)) {
-      bonus -= 18;
-    }
-  } else if (presetKey === 'comfortable_casual') {
-    if (formality === 'casual') bonus += 20;
-    else if (formality === 'smart') bonus += 4;
-    else if (formality === 'formal') bonus -= 16;
-
-    if (styleMood === 'casual') bonus += 14;
-    else if (styleMood === 'minimal' || styleMood === 'sporty') bonus += 6;
-    else if (styleMood === 'formal') bonus -= 14;
-
-    if (fit === 'relaxed' || fit === 'wide' || fit === 'oversized') bonus += 8;
-    else if (fit === 'regular' || fit === 'straight') bonus += 4;
-    else if (fit === 'slim') bonus -= 4;
-
-    if (
-      /cardigan|windbreaker|denim|trucker|quilted|puffer|padding|fleece|jacket|sweatshirt|hoodie|tee|t-shirt|tshirt|sweater|jeans|cotton|cargo|sneaker|court|runner|crossbody|tote|backpack|가디건|카디건|윈드브레이커|데님|퀼팅|패딩|자켓|스웨트|후드|티셔츠|청바지|스니커즈|크로스|토트|백팩/.test(
-        text
-      )
-    ) {
-      bonus += 20;
-    }
-    if (/briefcase|suit|oxford_shoes|derby|tie|서류가방|정장|더비|타이/.test(text)) {
-      bonus -= 20;
-    }
-  } else if (presetKey === 'formal_office') {
-    if (formality === 'formal') bonus += 24;
-    else if (formality === 'smart') bonus += 10;
-    else if (formality === 'casual') bonus -= 18;
-
-    if (styleMood === 'formal') bonus += 18;
-    else if (styleMood === 'smart') bonus += 10;
-    else if (styleMood === 'minimal') bonus += 6;
-    else if (styleMood === 'casual' || styleMood === 'street' || styleMood === 'sporty') bonus -= 16;
-
-    if (fit === 'regular' || fit === 'straight' || fit === 'slim') bonus += 10;
-    else if (fit === 'oversized' || fit === 'wide') bonus -= 10;
-
-    if (
-      /suit|blazer|coat|trench|oxford|silk|shirt|blouse|slacks|trousers|loafer|derby|briefcase|tie|정장|블레이저|코트|옥스포드|실크|셔츠|슬랙스|로퍼|더비|서류가방|타이/.test(
-        text
-      )
-    ) {
-      bonus += 20;
-    }
-    if (/denim|jeans|hoodie|sweatshirt|sneaker|windbreaker|backpack|데님|후드|스니커즈|윈드브레이커|백팩/.test(text)) {
-      bonus -= 22;
-    }
-  } else if (presetKey === 'minimal_daily') {
-    if (formality === 'smart') bonus += 16;
-    else if (formality === 'casual') bonus += 10;
-
-    if (styleMood === 'minimal') bonus += 16;
-    else if (styleMood === 'smart') bonus += 8;
-    else if (styleMood === 'casual') bonus += 6;
-    else if (styleMood === 'street') bonus -= 6;
-    else if (styleMood === 'sporty') bonus -= 8;
-
-    if (fit === 'straight' || fit === 'regular' || fit === 'relaxed' || fit === 'wide') bonus += 6;
-
-    if (/블랙|화이트|아이보리|크림|오트밀|그레이|차콜|베이지|토프|네이비/.test(colorName)) {
-      bonus += 14;
-    }
-    if (
-      /coat|trench|blazer|cardigan|knit|turtleneck|shirt|tee|slacks|denim|sneaker|loafer|chelsea|tote|crossbody|코트|트렌치|가디건|니트|터틀넥|셔츠|슬랙스|스니커즈|로퍼|토트|크로스/.test(
-        text
-      )
-    ) {
-      bonus += 12;
-    }
-  } else if (presetKey === 'street') {
-    const isStreetAsset = String(item.image_url || '').includes('/seed/st-');
-    const streetText = `${text} ${String(item.brand || '').toLowerCase()}`;
-    if (formality === 'casual') bonus += 20;
-    else if (formality === 'formal') bonus -= 22;
-    if (isStreetAsset) bonus += 24;
-
-    if (styleMood === 'street') bonus += 18;
-    else if (styleMood === 'casual') bonus += 10;
-    else if (styleMood === 'sporty') bonus += 8;
-    else if (styleMood === 'formal') bonus -= 18;
-    else if (styleMood === 'smart') bonus -= 10;
-
-    if (fit === 'oversized' || fit === 'wide' || fit === 'relaxed' || fit === 'cropped') bonus += 12;
-    else if (fit === 'slim') bonus -= 10;
-
-    if (
-      /bomber|windbreaker|track|ripstop|parka|overshirt|denim|trucker|utility|vest|sweatshirt|hoodie|boxy|cargo|parachute|jogger|chunky|runner|sneaker|combat|cap|sling|duffel|street|보머|윈드브레이커|트랙|립스톱|파카|오버셔츠|유틸리티|베스트|맨투맨|스웨트|후드|박시|카고|파라슈트|조거|청키|러너|스니커즈|컴뱃|캡|슬링|더플|스트릿|stone island|prada|balenciaga|stussy|off-white|fear of god|rick owens|chrome hearts/.test(
-        streetText
-      )
-    ) {
-      bonus += 24;
-    }
-    if (/briefcase|suit|oxford_shoes|derby|loafer|blazer|tie|서류가방|정장|더비|로퍼|블레이저|타이/.test(text)) {
-      bonus -= 26;
-    }
-  } else if (presetKey === 'hiphop') {
-    const isStreetAsset = String(item.image_url || '').includes('/seed/st-');
-    const hiphopText = `${text} ${String(item.brand || '').toLowerCase()}`;
-    if (formality === 'casual') bonus += 22;
-    else if (formality === 'formal') bonus -= 26;
-    if (isStreetAsset) bonus += 26;
-
-    if (styleMood === 'street') bonus += 16;
-    else if (styleMood === 'sporty' || styleMood === 'casual') bonus += 10;
-    else if (styleMood === 'formal') bonus -= 20;
-    else if (styleMood === 'smart') bonus -= 12;
-
-    if (fit === 'oversized' || fit === 'wide' || fit === 'relaxed') bonus += 16;
-    else if (fit === 'slim') bonus -= 14;
-    else if (fit === 'regular') bonus -= 6;
-
-    if (
-      /varsity|puffer|oversized|heavy|wide|baggy|loose|hoodie|fleece|bauhaus|cargo|jogger|geobasket|hightop|high-top|melting|hiphop|hip-hop|work boots|nubuck|chunky|combat|cross|cap|sling|duffel|chain|바시티|푸퍼|오버사이즈|헤비|와이드|배기|루즈|후드|플리스|바우하우스|카고|조거|지오바스켓|하이탑|멜팅|힙합|워크부츠|누벅|청키|컴뱃|크로스|캡|슬링|더플|체인|rick owens|balenciaga|fear of god|chrome hearts|mihara|timberland|amiri|off-white|dior|gucci/.test(
-        hiphopText
-      )
-    ) {
-      bonus += 28;
-    }
-    if (/briefcase|suit|oxford_shoes|derby|loafer|blazer|slacks|trench|tie|서류가방|정장|더비|로퍼|블레이저|슬랙스|트렌치|타이/.test(text)) {
-      bonus -= 30;
-    }
-  }
-
-  return bonus;
-}
-
-export function buildWeatherRecommendations(
+/**
+ * Stage 1-3 preparation for daily weather outfit recommendations.
+ * Shared by synchronous `buildWeatherRecommendations` and async LLM Director route in `server/api.js`.
+ */
+export function prepareWeatherRecommendationPlan(
   weather,
   closetGarments,
   recentLogs = [],
   userProfile = null,
   options = {}
 ) {
-  const active = closetGarments.filter((g) => g.status === 'active');
+  const active = (Array.isArray(closetGarments) ? closetGarments : []).filter(
+    (g) => g && (!g.status || g.status === 'active')
+  );
   const alertDirectives = new Set([
     ...(Array.isArray(weather.alertStylingDirectives) ? weather.alertStylingDirectives : []),
     ...(Array.isArray(weather.alerts)
@@ -1187,7 +933,6 @@ export function buildWeatherRecommendations(
   const hasSnowIceAlert = alertDirectives.has('snow_ice');
   const hasExtremeHeatAlert = alertDirectives.has('extreme_heat');
 
-  // Prioritize feels-like temperature for outfit thickness & outerwear decisions
   const rawFeelsTemp =
     typeof weather.feelsLikeTemp === 'number' && Number.isFinite(weather.feelsLikeTemp)
       ? Math.round(weather.feelsLikeTemp)
@@ -1221,6 +966,27 @@ export function buildWeatherRecommendations(
   const needWarmAcc =
     avgTemp <= 9 || (isWindy && avgTemp <= 15) || hasColdWindAlert || hasSnowIceAlert;
 
+  const weatherCtx = {
+    avgTemp,
+    tempMin: weather.tempMin,
+    tempMax: weather.tempMax,
+    diurnalSwing,
+    precipProb: weather.precipProb,
+    windSpeed: weather.windSpeed,
+    cityKey: weather.cityKey || 'seoul',
+    cityName: weather.cityName || '서울',
+    condition: weather.condition || '맑음',
+    isRainy,
+    isSnowy,
+    isWindy,
+    needOuter,
+    needWarmAcc,
+    hasColdWindAlert,
+    hasRainStormAlert,
+    hasSnowIceAlert,
+    hasExtremeHeatAlert,
+  };
+
   const look1StyleKey = resolveLookStylePresetKey(
     options?.look1Style ?? options?.look1_style,
     'business_casual'
@@ -1229,6 +995,10 @@ export function buildWeatherRecommendations(
     options?.look2Style ?? options?.look2_style,
     'comfortable_casual'
   );
+  const targetDateStr = options?.targetDate || weather?.date || null;
+  const closetOwner = String(options?.closetOwner || 'sample');
+  const tpoCategory = String(options?.tpoCategory || options?.tpo_category || 'daily');
+  const isPremium = options?.isPremium !== false;
 
   const bodyMetrics = computeBodyMetrics(userProfile || {});
   const personalColorKey = userProfile?.personal_color || userProfile?.personalColor || 'autumn_warm';
@@ -1238,391 +1008,46 @@ export function buildWeatherRecommendations(
   const pcDisplayLabel =
     pcLabels.ko && pcLabels.en ? `${pcLabels.ko} (${pcLabels.en})` : pcInfo.labelKo;
 
-  const wornYesterdayIds = new Set();
-  if (recentLogs.length > 0) {
-    try {
-      const rawIds = recentLogs[0]?.item_ids;
-      const latestIds = Array.isArray(rawIds) ? rawIds : JSON.parse(rawIds || '[]');
-      if (Array.isArray(latestIds)) {
-        latestIds.forEach((id) => wornYesterdayIds.add(Number(id)));
-      }
-    } catch {
-      // ignore parse errors
-    }
-  }
+  const cooldownCtx = extractCooldownContext(recentLogs, targetDateStr, {
+    extraHardPrevIds: options?.previousDayItemIds,
+  });
 
-  const SWIMWEAR_SUBS = new Set(['swimsuit', 'bikini', 'rashguard', 'swim_trunks']);
-  const OPEN_SUMMER_SHOES = new Set(['flip_flops', 'slides', 'sandals']);
-  const HEAVY_WINTER_OUTER = new Set([
-    'short_padding',
-    'long_padding',
-    'padding',
-    'mustang',
-    'fleece',
-    'coat',
-  ]);
-  const WINTER_BOOTS = new Set(['long_boots', 'snow_boots', 'boots']);
+  const look1Pool = generateStyledLookCandidates({
+    weatherCtx,
+    garments: active,
+    presetKey: look1StyleKey,
+    lookId: 'commute',
+    lookIdx: 0,
+    cooldownCtx,
+    personalColorKey,
+    targetDateStr,
+    closetOwner,
+    tpoCategory,
+    maxCandidates: 8,
+  });
 
-  const scoreItem = (item, presetSpec) => {
-    const preferredFormality = presetSpec?.formality || 'smart';
-    let score = 50;
-    const sub = String(item.subcategory || '');
-    if (avgTemp >= item.min_temp && avgTemp <= item.max_temp) {
-      score += 28;
-    } else {
-      const dist = avgTemp < item.min_temp ? item.min_temp - avgTemp : avgTemp - item.max_temp;
-      score -= Math.min(35, dist * 3.5);
-    }
+  const look1PrimaryPreview = selectDistinctVariantsFromCandidates(look1Pool.candidates, {
+    targetDateStr,
+    closetOwner,
+    presetKey: look1StyleKey,
+    cityKey: weatherCtx.cityKey,
+    count: 1,
+  })[0];
+  const look1ChosenIds = new Set((look1PrimaryPreview?.items || []).map((g) => Number(g.id)));
 
-    if (SWIMWEAR_SUBS.has(sub) && avgTemp < 29) {
-      score -= 60;
-    }
-
-    if (OPEN_SUMMER_SHOES.has(sub)) {
-      if (avgTemp < 23 || isRainy || preferredFormality === 'formal') {
-        score -= 50;
-      } else if (avgTemp >= 26 && preferredFormality === 'casual') {
-        score += 12;
-      }
-    }
-
-    if (avgTemp <= 4) {
-      if (item.category === 'outer' && HEAVY_WINTER_OUTER.has(sub)) {
-        score += 18;
-      }
-      if (item.category === 'shoes' && WINTER_BOOTS.has(sub)) {
-        score += 16;
-      }
-      if (
-        sub === 'tank_top' ||
-        sub === 'sleeveless' ||
-        sub === 'short_shirt' ||
-        sub === 'shorts'
-      ) {
-        score -= 45;
-      }
-    }
-
-    if (isRainy) {
-      if (item.water_resistant) score += hasRainStormAlert ? 30 : 22;
-      if (item.color_name === '화이트' && (item.category === 'bottom' || item.category === 'shoes')) {
-        score -= 18;
-      }
-      if ((item.notes || '').includes('스웨이드')) {
-        score -= 20;
-      }
-    }
-
-    if (isSnowy && hasSnowIceAlert) {
-      if (item.category === 'shoes' && WINTER_BOOTS.has(sub)) score += 18;
-      if (item.category === 'outer' && HEAVY_WINTER_OUTER.has(sub)) score += 14;
-    }
-
-    if (isWindy) {
-      if (
-        item.category === 'outer' &&
-        /coat|trench|jacket|windbreaker|field_jacket|leather_jacket|padding|mustang/.test(sub)
-      ) {
-        score += hasColdWindAlert ? 20 : 14;
-      }
-      if (item.category === 'neckwear') {
-        score += hasColdWindAlert ? 16 : 12;
-      }
-      if (item.water_resistant) {
-        score += 8;
-      }
-    }
-
-    if (hasExtremeHeatAlert) {
-      if (item.category === 'outer') score -= 22;
-      if (/linen|린넨|시어서커|mesh|코튼/i.test(String(item.fabric || ''))) score += 10;
-    }
-
-    const thickness = String(item.thickness || '')
-      .trim()
-      .toLowerCase();
-    if (thickness === 'thick') {
-      if (avgTemp <= 12) score += 12;
-      else if (avgTemp >= 21) score -= 18;
-    } else if (thickness === 'thin') {
-      if (avgTemp >= 20) score += 12;
-      else if (avgTemp <= 7) score -= 16;
-    } else if (thickness === 'medium') {
-      if (avgTemp >= 10 && avgTemp <= 22) score += 6;
-    }
-
-    if (preferredFormality && item.formality === preferredFormality) {
-      score += 10;
-    }
-    if (presetSpec?.key) {
-      score += computeStylePresetAffinityBonus(item, presetSpec.key);
-    }
-
-    // Personal color harmony boost (supports 12-subtype -> 4-season macro resolver)
-    score += personalColorMatchBonus(item.color_hex, personalColorKey);
-
-    if (wornYesterdayIds.has(item.id)) {
-      score -= 16;
-    }
-    if (item.wear_count <= 3) {
-      score += 6;
-    }
-
-    return score;
-  };
-
-  const byCat = (cat) =>
-    active.filter(
-      (g) => g.category === cat && !(avgTemp < 29 && SWIMWEAR_SUBS.has(String(g.subcategory || '')))
-    );
-  const isUmbrellaItem = (g) =>
-    String(g.subcategory || '') === 'umbrella' ||
-    /우산|양산|umbrella|parasol/i.test(`${g.name || ''} ${g.name_en || ''}`);
-  const isBeltItem = (g) =>
-    String(g.subcategory || '').toLowerCase() === 'belt' ||
-    String(g.slot_key || '').toLowerCase() === 'acc_belt' ||
-    (g.category === 'accessory' && /벨트|\bbelt\b/i.test(`${g.name || ''} ${g.name_en || ''}`));
-  const bagSubs = new Set([
-    'bag',
-    'tote',
-    'crossbody',
-    'briefcase',
-    'backpack',
-    'messenger',
-    'clutch',
-    'duffel',
-    'hobo',
-  ]);
-  const headSubs = new Set(['headwear', 'cap', 'hat', 'beanie', 'beret', 'bucket_hat']);
-  const neckSubs = new Set(['neckwear', 'scarf', 'muffler', 'tie', 'necktie']);
-  const gloveSubs = new Set(['gloves', 'leather_gloves', 'mittens']);
-
-  const isMidOuterSub = (g) => {
-    const sk = String(g?.slot_key || '').toLowerCase();
-    if (sk === 'outer_mid') return true;
-    const sub = String(g?.subcategory || '').toLowerCase();
-    return sub === 'blazer' || sub === 'jacket' || sub === 'denim_jacket' || sub === 'leather_jacket' || sub === 'field_jacket';
-  };
-  const isMidTopSub = (g) => {
-    const sk = String(g?.slot_key || '').toLowerCase();
-    if (sk === 'top_mid') return true;
-    const sub = String(g?.subcategory || '').toLowerCase();
-    return sub === 'cardigan' || sub === 'vest';
-  };
-
-  const allOuterItems = byCat('outer');
-  const outerCoatItems = allOuterItems.filter((g) => !isMidOuterSub(g));
-  const outerMidItems = allOuterItems.filter(isMidOuterSub);
-
-  const allTopItems = byCat('top').filter(
-    (g) => !(avgTemp < 22 && (g.subcategory === 'tank_top' || g.subcategory === 'sleeveless'))
-  );
-  const baseTopItems = allTopItems.filter((g) => !isMidTopSub(g));
-  const midTopItems = allTopItems.filter(isMidTopSub);
-
-  const pools = {
-    headwear: byCat('headwear').concat(
-      active.filter((g) => g.category === 'accessory' && headSubs.has(String(g.subcategory || '')))
-    ),
-    neckwear: byCat('neckwear').concat(
-      active.filter((g) => g.category === 'accessory' && neckSubs.has(String(g.subcategory || '')))
-    ),
-    outer: outerCoatItems.length > 0 ? outerCoatItems : allOuterItems,
-    outer_mid: outerMidItems,
-    top: baseTopItems.length > 0 ? baseTopItems : allTopItems,
-    top_mid: midTopItems,
-    bottom: byCat('bottom').filter((g) => !(avgTemp < 21 && g.subcategory === 'shorts')),
-    dress: byCat('dress'),
-    gloves: byCat('gloves').concat(
-      active.filter((g) => g.category === 'accessory' && gloveSubs.has(String(g.subcategory || '')))
-    ),
-    underwear: byCat('underwear'),
-    socks: byCat('socks'),
-    shoes: byCat('shoes').filter(
-      (g) => !((avgTemp < 23 || isRainy) && OPEN_SUMMER_SHOES.has(String(g.subcategory || '')))
-    ),
-    umbrella: active.filter(isUmbrellaItem),
-    belt: active.filter(isBeltItem),
-    accessory: byCat('accessory')
-      .filter((g) => !isUmbrellaItem(g) && !isBeltItem(g) && bagSubs.has(String(g.subcategory || 'bag')))
-      .concat(byCat('bag')),
-  };
-
-  if (pools.top.length === 0) pools.top = byCat('top');
-  if (pools.bottom.length === 0) pools.bottom = byCat('bottom');
-  if (pools.shoes.length === 0) pools.shoes = byCat('shoes');
-
-  const lookConfigs = [
-    {
-      id: 'commute',
-      preset: LOOK_STYLE_PRESETS[look1StyleKey],
-    },
-    {
-      id: 'daily',
-      preset: LOOK_STYLE_PRESETS[look2StyleKey],
-    },
-  ];
-
-  const recommendations = [];
-  const look1ChosenIds = new Set();
-
-  const needMidTop = avgTemp <= 19 || diurnalSwing >= 7 || isWindy;
-  const needMidOuter = needOuter && (avgTemp <= 15 || diurnalSwing >= 9);
-
-  lookConfigs.forEach(({ id, preset }, idx) => {
-    const excludeIds = idx === 0 ? new Set() : look1ChosenIds;
-
-    const pickBest = (catKey, fallbackOffset = 0) => {
-      const rawPool = pools[catKey] || [];
-      if (rawPool.length === 0) return null;
-      const ranked = [...rawPool].sort((a, b) => scoreItem(b, preset) - scoreItem(a, preset));
-      const distinct = ranked.filter((g) => !excludeIds.has(g.id));
-      if (distinct.length > 0) {
-        return distinct[0];
-      }
-      return ranked[fallbackOffset % ranked.length] || ranked[0];
-    };
-
-    const chosenOuter = needOuter ? pickBest('outer', idx) : null;
-    const chosenOuterMid =
-      needMidOuter && pools.outer_mid.length > 0 ? pickBest('outer_mid', idx) : null;
-    const chosenTop = pickBest('top', idx);
-    const chosenTopMid =
-      (needMidTop || preset.key === 'formal_office') && pools.top_mid.length > 0
-        ? pickBest('top_mid', idx)
-        : null;
-    const chosenBottom = pickBest('bottom', idx);
-    const chosenShoes = pickBest('shoes', idx);
-    const chosenHeadwear =
-      needWarmAcc || (weather.tempMax >= 26 && preset.formality === 'casual')
-        ? pickBest('headwear', idx)
-        : null;
-    const chosenNeckwear =
-      needWarmAcc || isWindy || preset.key === 'formal_office'
-        ? pickBest('neckwear', idx)
-        : null;
-    const chosenGloves = avgTemp <= 4 ? pickBest('gloves', idx) : null;
-    const chosenUnderwear = pickBest('underwear', idx);
-    const chosenSocks = pickBest('socks', idx);
-    const chosenAccessory = pickBest('accessory', idx);
-    const chosenUmbrella = isRainy || isSnowy ? pickBest('umbrella', idx) : null;
-    const bottomSupportsBelt = Boolean(chosenBottom && isBottomBeltCompatible(chosenBottom));
-    const wantsBeltForPreset =
-      preset.key === 'formal_office' ||
-      preset.key === 'business_casual' ||
-      preset.key === 'minimal_daily';
-    const chosenBelt =
-      bottomSupportsBelt && wantsBeltForPreset && pools.belt.length > 0
-        ? pickBest('belt', idx)
-        : null;
-    const chosenDress = null;
-
-    const slotMap = {
-      headwear: chosenHeadwear,
-      neckwear: chosenNeckwear,
-      outer: chosenOuter,
-      outer_mid: chosenOuterMid && chosenOuterMid.id !== chosenOuter?.id ? chosenOuterMid : null,
-      top: chosenTop,
-      top_mid: chosenTopMid && chosenTopMid.id !== chosenTop?.id ? chosenTopMid : null,
-      bottom: chosenBottom,
-      dress: chosenDress,
-      gloves: chosenGloves,
-      underwear: chosenUnderwear,
-      socks: chosenSocks,
-      shoes: chosenShoes,
-      accessory: chosenAccessory,
-      belt: chosenBelt,
-      acc_belt: chosenBelt,
-      umbrella: chosenUmbrella,
-      acc_umbrella: chosenUmbrella,
-    };
-
-    const coreItems = [
-      chosenHeadwear,
-      chosenNeckwear,
-      chosenOuter,
-      slotMap.outer_mid,
-      chosenTop,
-      slotMap.top_mid,
-      chosenBottom,
-      chosenDress,
-      chosenGloves,
-      chosenUnderwear,
-      chosenSocks,
-      chosenShoes,
-      chosenAccessory,
-      chosenBelt,
-      chosenUmbrella,
-    ].filter(Boolean);
-
-    if (coreItems.length >= 2) {
-      if (idx === 0) {
-        coreItems.forEach((item) => {
-          if (item?.id !== undefined) look1ChosenIds.add(item.id);
-        });
-      }
-
-      const reasons = [];
-      if (needOuter && chosenOuter) {
-        if (isRainy && chosenOuter.water_resistant) {
-          reasons.push(
-            `강수 확률 ${weather.precipProb}%에 대비해 발수 소재 '${chosenOuter.name}'을(를) 선택했습니다.`
-          );
-        } else if (isWindy) {
-          reasons.push(
-            `풍속 ${weather.windSpeed}km/h 강풍에 체감 온도를 지켜주는 '${chosenOuter.name}' 레이어드를 매치했습니다.`
-          );
-        } else if (diurnalSwing >= 8) {
-          reasons.push(
-            `아침 최저 ${weather.tempMin}°C · 낮 최고 ${weather.tempMax}°C(일교차 ${diurnalSwing}°C)라 탈착하기 편한 '${chosenOuter.name}'을(를) 매치했습니다.`
-          );
-        } else {
-          reasons.push(
-            `체감 온도 약 ${avgTemp}°C에 알맞은 보온감의 '${chosenOuter.name}' 중심 레이어드입니다.`
-          );
-        }
-      } else {
-        reasons.push(
-          `낮 기온이 ${weather.tempMax}°C까지 올라 아우터 없이 쾌적한 단품 실루엣을 구성했습니다.`
-        );
-      }
-
-      if (wantsBeltForPreset && chosenBottom && !bottomSupportsBelt && pools.belt.length > 0) {
-        reasons.push(
-          `하의 '${chosenBottom.name}'은(는) 밴딩/벨트 불가 구조로 분류되어 벨트를 제외하고 깔끔한 허리 실루엣을 유지했습니다.`
-        );
-      }
-
-      reasons.push(
-        `[${preset.badge} · ${pcDisplayLabel} · ${bodyMetrics.shapeShortKo}(${bodyMetrics.chestCm}-${bodyMetrics.waistCm}-${bodyMetrics.hipCm}cm)] ${bodyMetrics.stylingAdvice}`
-      );
-
-      const pcSync = Math.min(
-        99,
-        Math.round(
-          78 +
-            coreItems.reduce(
-              (acc, it) => acc + personalColorMatchBonus(it.color_hex, personalColorKey),
-              0
-            ) /
-              Math.max(1, coreItems.length)
-        )
-      );
-
-      recommendations.push({
-        id,
-        stylePreset: preset.key,
-        badge: preset.badge,
-        badgeEn: preset.badgeEn,
-        title: preset.title,
-        titleEn: preset.titleEn,
-        items: coreItems,
-        loadoutBySlot: slotMap,
-        rationale: reasons.join(' '),
-        suitabilityScore: Math.min(99, Math.max(84, 96 - idx * 3)),
-        personalColorSync: pcSync,
-      });
-    }
+  const look2Pool = generateStyledLookCandidates({
+    weatherCtx,
+    garments: active,
+    presetKey: look2StyleKey,
+    lookId: 'daily',
+    lookIdx: 1,
+    cooldownCtx,
+    crossLookExcludeIds: look1ChosenIds,
+    personalColorKey,
+    targetDateStr,
+    closetOwner,
+    tpoCategory,
+    maxCandidates: 8,
   });
 
   const dayLabelKo = weather?.dayTarget === 'tomorrow' ? '내일' : '오늘';
@@ -1640,27 +1065,90 @@ export function buildWeatherRecommendations(
   }
 
   return {
+    weatherCtx,
+    bodyMetrics,
+    personalColorKey,
+    macroPersonalColor,
+    pcInfo,
+    pcDisplayLabel,
+    look1StyleKey,
+    look2StyleKey,
+    targetDateStr,
+    closetOwner,
+    tpoCategory,
+    isPremium,
+    cooldownCtx,
+    look1Candidates: look1Pool.candidates,
+    look2Candidates: look2Pool.candidates,
+    forcedWeatherRepeatSlots: Array.from(
+      new Set([...look1Pool.forcedWeatherRepeatSlots, ...look2Pool.forcedWeatherRepeatSlots])
+    ),
+    weatherTip,
+  };
+}
+
+/**
+ * Formats the final `/api/weather/recommendations` response envelope from a prepared plan
+ * and selected Look 1 / Look 2 variant arrays (from either Stage 3 rules or Stage 4 LLM Director).
+ */
+export function assembleWeatherRecommendationsResponse(
+  plan,
+  weather,
+  userProfile,
+  { look1Variants, look2Variants, directorMeta = null }
+) {
+  const recommendations = [];
+
+  const rec1 = buildLookRecommendationPayload({
+    lookId: 'commute',
+    lookIdx: 0,
+    presetKey: plan.look1StyleKey,
+    selectedVariants: look1Variants,
+    weatherCtx: plan.weatherCtx,
+    personalColorKey: plan.personalColorKey,
+    pcDisplayLabel: plan.pcDisplayLabel,
+    bodyMetrics: plan.bodyMetrics,
+    isPremium: plan.isPremium,
+    directorMeta,
+  });
+  if (rec1) recommendations.push(rec1);
+
+  const rec2 = buildLookRecommendationPayload({
+    lookId: 'daily',
+    lookIdx: 1,
+    presetKey: plan.look2StyleKey,
+    selectedVariants: look2Variants,
+    weatherCtx: plan.weatherCtx,
+    personalColorKey: plan.personalColorKey,
+    pcDisplayLabel: plan.pcDisplayLabel,
+    bodyMetrics: plan.bodyMetrics,
+    isPremium: plan.isPremium,
+    directorMeta,
+  });
+  if (rec2) recommendations.push(rec2);
+
+  return {
     weather: {
       ...weather,
       dayTarget: weather?.dayTarget === 'tomorrow' ? 'tomorrow' : 'today',
-      avgTemp,
-      tempC: avgTemp,
-      diurnalSwing,
-      isRainy,
-      isRaining: isRainy,
-      isSnowy,
-      isWindy,
-      humidity: weather.humidity ?? (isRainy ? 78 : 50),
-      summary: weatherTip,
-      weatherTip,
+      avgTemp: plan.weatherCtx.avgTemp,
+      tempC: plan.weatherCtx.avgTemp,
+      diurnalSwing: plan.weatherCtx.diurnalSwing,
+      isRainy: plan.weatherCtx.isRainy,
+      isRaining: plan.weatherCtx.isRainy,
+      isSnowy: plan.weatherCtx.isSnowy,
+      isWindy: plan.weatherCtx.isWindy,
+      humidity: weather.humidity ?? (plan.weatherCtx.isRainy ? 78 : 50),
+      summary: plan.weatherTip,
+      weatherTip: plan.weatherTip,
     },
     stylingProfile: {
-      personalColor: personalColorKey,
-      personalColorMacro: macroPersonalColor,
-      personalColorLabel: pcDisplayLabel,
-      personalColorAdvice: pcInfo.adviceKo,
+      personalColor: plan.personalColorKey,
+      personalColorMacro: plan.macroPersonalColor,
+      personalColorLabel: plan.pcDisplayLabel,
+      personalColorAdvice: plan.pcInfo.adviceKo,
       skinToneHex: userProfile?.skin_tone_hex || userProfile?.skinToneHex || '#E2C6AE',
-      ...bodyMetrics,
+      ...plan.bodyMetrics,
     },
     cities: ORDERED_CITY_KEYS.filter((k) => CITY_MAP[k]).map((key) => ({
       key,
@@ -1678,7 +1166,48 @@ export function buildWeatherRecommendations(
       titleEn: p.titleEn,
     })),
     recommendations,
+    directorMeta: directorMeta || {
+      directorUsed: false,
+      cacheHit: false,
+      providerUsed: 'ensemble_rules',
+      modelUsed: 'ensemble-v1',
+    },
   };
+}
+
+export function buildWeatherRecommendations(
+  weather,
+  closetGarments,
+  recentLogs = [],
+  userProfile = null,
+  options = {}
+) {
+  const plan = prepareWeatherRecommendationPlan(
+    weather,
+    closetGarments,
+    recentLogs,
+    userProfile,
+    options
+  );
+  const look1Variants = selectDistinctVariantsFromCandidates(plan.look1Candidates, {
+    targetDateStr: plan.targetDateStr,
+    closetOwner: plan.closetOwner,
+    presetKey: plan.look1StyleKey,
+    cityKey: plan.weatherCtx.cityKey,
+    count: 3,
+  });
+  const look2Variants = selectDistinctVariantsFromCandidates(plan.look2Candidates, {
+    targetDateStr: plan.targetDateStr,
+    closetOwner: plan.closetOwner,
+    presetKey: plan.look2StyleKey,
+    cityKey: plan.weatherCtx.cityKey,
+    count: 3,
+  });
+
+  return assembleWeatherRecommendationsResponse(plan, weather, userProfile, {
+    look1Variants,
+    look2Variants,
+  });
 }
 
 export function getCategoryLabel(cat) {

@@ -15,6 +15,7 @@ import {
   History,
   Image as ImageIcon,
   Layers,
+  Lock,
   Map as MapIcon,
   MapPin,
   Plus,
@@ -33,6 +34,7 @@ import {
   ZoomOut,
 } from 'lucide-react';
 import { CARBON_DOM_CONTRACT } from '../contracts/carbonDesignContract.ts';
+import { hasPremiumFeatureAccess } from '../shared/premiumFeatures.js';
 import {
   bridgeLegacyPropsToAvatarSpec,
   computeAvatarConfigHash,
@@ -319,7 +321,9 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
   recommendations = [],
   activeRecId = null,
   lookStyleConfig = null,
+  selectedVariantByLook = null,
   onApplyRecommendation,
+  onSelectLookVariant,
   onAiLookGenerated,
   activeSlotKey,
   onSelectSlot,
@@ -5035,6 +5039,7 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
                       const isSelected = idx === activeLookIdx;
                       const styleKey =
                         rec.presetKey ||
+                        rec.stylePreset ||
                         (idx === 0
                           ? lookStyleConfig?.look1Style || 'business_casual'
                           : lookStyleConfig?.look2Style || 'comfortable_casual');
@@ -5056,30 +5061,96 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
                                 : styleKey === 'hiphop'
                                   ? Flame
                                   : Briefcase;
+                      const isPremium = hasPremiumFeatureAccess(user);
+                      const activeVarIdx = isPremium
+                        ? selectedVariantByLook?.[idx] ?? 0
+                        : 0;
+                      const variantsList = Array.isArray(rec.variants) ? rec.variants : [];
+
                       return (
-                        <button
+                        <div
                           key={rec.id || `look-${idx + 1}`}
-                          type="button"
-                          role="menuitemradio"
-                          aria-checked={isSelected}
-                          data-weather-rec-id={rec.id}
-                          aria-label={`Look ${idx + 1}: ${presetTitle}`}
-                          className={`studio-look-selector-option tabular-nums ${
-                            isSelected ? 'is-selected' : ''
-                          }`.trim()}
-                          onPointerDown={(e) => e.stopPropagation()}
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            setLookMenuOpen(false);
-                            onApplyRecommendation?.(rec);
-                          }}
+                          className="studio-look-selector-group"
                         >
-                          <LookStyleIcon size={13} strokeWidth={2.1} aria-hidden="true" />
-                          <span className="studio-look-option-copy">
-                            <strong>Look {idx + 1}</strong>
-                            <span>{presetTitle}</span>
-                          </span>
-                        </button>
+                          <button
+                            type="button"
+                            role="menuitemradio"
+                            aria-checked={isSelected}
+                            data-weather-rec-id={rec.id}
+                            aria-label={`Look ${idx + 1}: ${presetTitle}`}
+                            className={`studio-look-selector-option tabular-nums ${
+                              isSelected ? 'is-selected' : ''
+                            }`.trim()}
+                            onPointerDown={(e) => e.stopPropagation()}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              setLookMenuOpen(false);
+                              onApplyRecommendation?.(rec);
+                            }}
+                          >
+                            <LookStyleIcon size={13} strokeWidth={2.1} aria-hidden="true" />
+                            <span className="studio-look-option-copy">
+                              <strong>Look {idx + 1}</strong>
+                              <span>{presetTitle}</span>
+                            </span>
+                          </button>
+
+                          {onSelectLookVariant && (
+                            <div
+                              className="studio-look-variant-row"
+                              role="group"
+                              aria-label={
+                                isEn
+                                  ? `Look ${idx + 1} options`
+                                  : `Look ${idx + 1} 추천 조합`
+                              }
+                            >
+                              {[0, 1, 2].map((vIdx) => {
+                                const variant = variantsList[vIdx] || null;
+                                const isLocked = vIdx > 0 && !isPremium;
+                                const isUnavailable =
+                                  !isLocked && vIdx > 0 && variant?.available === false;
+                                const isVarSelected =
+                                  isSelected && activeVarIdx === vIdx && !isLocked;
+                                const slotNum = vIdx + 1;
+
+                                return (
+                                  <button
+                                    key={`hud-look-${idx + 1}-v-${slotNum}`}
+                                    type="button"
+                                    data-hud-look-variant-btn={`${idx + 1}-${slotNum}`}
+                                    data-look-variant-locked={isLocked ? 'true' : 'false'}
+                                    aria-pressed={isVarSelected}
+                                    aria-label={
+                                      isLocked
+                                        ? isEn
+                                          ? `Look ${idx + 1}, Option ${slotNum}, Premium required`
+                                          : `Look ${idx + 1}의 ${slotNum}번 코디, 프리미엄 필요`
+                                        : isEn
+                                          ? `Apply Look ${idx + 1}, Option ${slotNum}`
+                                          : `Look ${idx + 1}의 ${slotNum}번 코디 적용`
+                                    }
+                                    disabled={isUnavailable}
+                                    className={`studio-look-variant-chip tabular-nums ${
+                                      isVarSelected ? 'is-selected' : ''
+                                    } ${isLocked ? 'is-locked' : ''}`.trim()}
+                                    onPointerDown={(e) => e.stopPropagation()}
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      setLookMenuOpen(false);
+                                      onSelectLookVariant(idx, vIdx);
+                                    }}
+                                  >
+                                    <span>{slotNum}</span>
+                                    {isLocked && (
+                                      <Lock size={9} strokeWidth={2.4} aria-hidden="true" />
+                                    )}
+                                  </button>
+                                );
+                              })}
+                            </div>
+                          )}
+                        </div>
                       );
                     })}
                   </div>

@@ -28,7 +28,9 @@ const Studio25DCanvas = memo(function Studio25DCanvas({
   recommendations = [],
   activeRecId = null,
   lookStyleConfig = null,
+  selectedVariantByLook = null,
   onApplyRecommendation,
+  onSelectLookVariant,
   onAiLookGenerated,
   activeSlotKey,
   onSelectSlot,
@@ -96,7 +98,9 @@ const Studio25DCanvas = memo(function Studio25DCanvas({
       recommendations={recommendations}
       activeRecId={activeRecId}
       lookStyleConfig={lookStyleConfig}
+      selectedVariantByLook={selectedVariantByLook}
       onApplyRecommendation={onApplyRecommendation}
+      onSelectLookVariant={onSelectLookVariant}
       onAiLookGenerated={onAiLookGenerated}
       activeSlotKey={activeSlotKey}
       onSelectSlot={onSelectSlot}

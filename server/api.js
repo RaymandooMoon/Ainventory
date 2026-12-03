@@ -77,10 +77,19 @@ import {
 } from './rbac.js';
 import {
   analyzeShoppingCandidate,
+  assembleWeatherRecommendationsResponse,
   buildTripPackingList,
   buildWeatherRecommendations,
   fetchTomorrowWeather,
+  prepareWeatherRecommendationPlan,
 } from './engine.js';
+import {
+  curateDailyOutfitsWithDirector,
+  getPreviousDayCachedItemIds,
+  normalizeTpoCategory,
+} from './dailyOutfitDirectorService.js';
+import { shiftIsoDate } from '../src/shared/outfitStylingEngine.js';
+import { hasPremiumFeatureAccess } from '../src/shared/premiumFeatures.js';
 import {
   analyzeGarmentPhotos,
   generateStudioCutoutImage,
@@ -4536,13 +4545,16 @@ export function createApiRouter(options = {}) {
       gender,
       look1_style,
       look2_style,
+      tpo_category,
     } = req.query;
     const resolvedDayTarget = String(day_target) === 'tomorrow' ? 'tomorrow' : 'today';
-    const styleOptions = {
-      look1Style: look1_style ? String(look1_style) : undefined,
-      look2Style: look2_style ? String(look2_style) : undefined,
-    };
     const closetOwner = authz.primaryCloset;
+    const isSampleCloset = Boolean(req.isSampleDemo || closetOwner === 'sample');
+    const isPremiumAccess = Boolean(
+      req.isSampleDemo || hasPremiumFeatureAccess(req.user)
+    );
+    const tpoCategory = normalizeTpoCategory(tpo_category);
+    const isUnauthOrDemoSession = Boolean(req.isSampleDemo || req.user?.isSiteDemo || !req.user);
 
     if (closetOwner === 'sample' || closetOwner === 'husband' || closetOwner === 'wife') {
       await ensureNewSubcategoryMaterialSeeds(closetOwner);
@@ -4579,28 +4591,89 @@ export function createApiRouter(options = {}) {
       resolvedDayTarget
     );
 
+    const baseStyleOptions = {
+      look1Style: look1_style ? String(look1_style) : undefined,
+      look2Style: look2_style ? String(look2_style) : undefined,
+      closetOwner,
+      tpoCategory,
+      isPremium: isPremiumAccess,
+    };
+
     // Requirement 8.a: If a real user's personal closet is empty, do NOT silently inject seed items!
     if (garments.length === 0) {
-      const emptyResult = buildWeatherRecommendations(weather, [], [], ownerUser, styleOptions);
+      const emptyResult = buildWeatherRecommendations(weather, [], [], ownerUser, baseStyleOptions);
       return res.json({
         ...emptyResult,
         isClosetEmpty: true,
-        isSampleDemo: Boolean(req.isSampleDemo || closetOwner === 'sample'),
+        isSampleDemo: isSampleCloset,
+        isPremiumAccess,
         recommendations: [],
       });
     }
 
-    const recentLogs = await db
-      .prepare(
-        "SELECT * FROM wear_logs WHERE closet_owner = ? AND status = 'worn' ORDER BY worn_date DESC LIMIT 3"
-      )
-      .all(closetOwner);
+    // Rolling 7-day wear & planned log window for all-slot D-1 hard gate + 7-day cooldown
+    const targetDateStr = weather?.date || null;
+    const cutoffDateStr = targetDateStr ? shiftIsoDate(targetDateStr, -7) : null;
+    const recentLogs = cutoffDateStr
+      ? await db
+          .prepare(
+            "SELECT * FROM wear_logs WHERE closet_owner = ? AND status IN ('worn', 'planned') AND worn_date >= ? ORDER BY worn_date DESC, id DESC LIMIT 20"
+          )
+          .all(closetOwner, cutoffDateStr)
+      : await db
+          .prepare(
+            "SELECT * FROM wear_logs WHERE closet_owner = ? AND status IN ('worn', 'planned') ORDER BY worn_date DESC, id DESC LIMIT 10"
+          )
+          .all(closetOwner);
 
-    const result = buildWeatherRecommendations(weather, garments, recentLogs, ownerUser, styleOptions);
+    // If no wear_log exists for D-1, check yesterday's cached daily director outfits so repeat visits stay fresh
+    const prevDateStr = targetDateStr ? shiftIsoDate(targetDateStr, -1) : null;
+    const hasD1WearLog = Boolean(
+      prevDateStr && recentLogs.some((log) => String(log?.worn_date || '').slice(0, 10) === prevDateStr)
+    );
+    const previousDayCachedIds =
+      !hasD1WearLog && prevDateStr
+        ? await getPreviousDayCachedItemIds(db, closetOwner, prevDateStr)
+        : [];
+
+    const plan = prepareWeatherRecommendationPlan(weather, garments, recentLogs, ownerUser, {
+      ...baseStyleOptions,
+      previousDayItemIds: previousDayCachedIds,
+    });
+
+    const directorRateBucket = req.user?.id
+      ? `director_live:u:${req.user.id}`
+      : `director_live:ip:${req.ip || 'local'}`;
+    const directorRate = await checkDistributedRateLimit(directorRateBucket, 20, 60_000);
+
+    const directorOut = await curateDailyOutfitsWithDirector({
+      db,
+      userId: req.user?.id ?? null,
+      closetOwner,
+      targetDate: plan.targetDateStr,
+      dayTarget: resolvedDayTarget,
+      look1Style: plan.look1StyleKey,
+      look2Style: plan.look2StyleKey,
+      look1Candidates: plan.look1Candidates,
+      look2Candidates: plan.look2Candidates,
+      weatherCtx: plan.weatherCtx,
+      tpoCategory: plan.tpoCategory,
+      locationLabel: location_label ? String(location_label) : weather.cityName,
+      personalColorKey: plan.personalColorKey,
+      personalColorLabel: plan.pcDisplayLabel,
+      bodyShapeShort: plan.bodyMetrics?.shapeShortKo || '',
+      garments,
+      previousDayIds: Array.from(plan.cooldownCtx.hardPreviousDayIds),
+      isSampleDemo: isUnauthOrDemoSession,
+      allowLiveLlm: Boolean(directorRate?.allowed),
+    });
+
+    const result = assembleWeatherRecommendationsResponse(plan, weather, ownerUser, directorOut);
     res.json({
       ...result,
       isClosetEmpty: false,
-      isSampleDemo: Boolean(req.isSampleDemo || closetOwner === 'sample'),
+      isSampleDemo: isSampleCloset,
+      isPremiumAccess,
     });
   });
 
