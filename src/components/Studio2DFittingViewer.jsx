@@ -1,14 +1,11 @@
 import { Suspense, lazy, memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import {
-  Award,
-  Briefcase,
   ChevronDown,
   ChevronUp,
   Cloud,
   CloudRain,
   CloudSun,
-  Coffee,
   Download,
   FileText,
   Flame,
@@ -272,33 +269,6 @@ function isKeyActionableReason(reason) {
   return isStudioKeyActionableReason(reason);
 }
 
-const LOOK_STYLE_TITLE_LABELS = {
-  business_casual: {
-    ko: '직장생활을 위한 비즈니스 캐주얼',
-    en: 'Business Casual for Work',
-  },
-  comfortable_casual: {
-    ko: '편한 캐주얼',
-    en: 'Comfortable Casual',
-  },
-  formal_office: {
-    ko: '포멀 · 오피스 정장',
-    en: 'Formal Office',
-  },
-  minimal_daily: {
-    ko: '미니멀 데일리',
-    en: 'Minimal Daily',
-  },
-  street: {
-    ko: '스트릿',
-    en: 'Street',
-  },
-  hiphop: {
-    ko: '힙합',
-    en: 'Hip-Hop',
-  },
-};
-
 /**
  * High-Fashion Outfits Central Viewer:
  * ① Default Primary Mode: `AI Try-On ('ai-vton')` — Gemini Multimodal Image Generation VTON
@@ -328,10 +298,10 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
   recommendations = [],
   activeRecId = null,
   activeLookIdx = 0,
-  lookStyleConfig = null,
+  lookStyleConfig: _legacyLookStyleConfig = null,
   selectedVariantByLook = null,
   isActiveVariantCustomEdited = false,
-  onApplyRecommendation,
+  onApplyRecommendation: _legacyApplyRecommendation,
   onSelectLookVariant,
   onAiLookGenerated,
   activeSlotKey,
@@ -384,6 +354,8 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
   void _legacyPresetNonce;
   void _legacyOnUserOrbit;
   void _legacyGender;
+  void _legacyLookStyleConfig;
+  void _legacyApplyRecommendation;
   void onUpdatePlaceBackdropBlur;
 
   const rawLegacyMode = legacyMode ?? mode ?? viewMode ?? renderMode;
@@ -915,7 +887,6 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
   const [stagedNeedsApply, setStagedNeedsApply] = useState(false);
   const [historyItems, setHistoryItems] = useState([]);
   const [historyOpen, setHistoryOpen] = useState(false);
-  const [lookMenuOpen, setLookMenuOpen] = useState(false);
   const [densityMenuOpen, setDensityMenuOpen] = useState(false);
   const [rationaleOpen, setRationaleOpen] = useState(false);
   const [originalModalOpen, setOriginalModalOpen] = useState(false);
@@ -1094,7 +1065,6 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
       markWeatherIslandHintSeen();
       setShowWeatherHint(false);
       setHistoryOpen(false);
-      setLookMenuOpen(false);
       const r = el?.getBoundingClientRect?.();
       const unscaledW = el?.offsetWidth || r?.width || 0;
       const unscaledH = el?.offsetHeight || r?.height || 0;
@@ -1328,7 +1298,6 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
   useEffect(() => {
     if (
       !historyOpen &&
-      !lookMenuOpen &&
       !densityMenuOpen &&
       !rationaleOpen &&
       !originalModalOpen &&
@@ -1377,7 +1346,6 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
         onClosePlaceMapAdjuster?.();
       }
       setHistoryOpen(false);
-      setLookMenuOpen(false);
       setDensityMenuOpen(false);
       setRationaleOpen(false);
     };
@@ -1385,7 +1353,6 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [
     historyOpen,
-    lookMenuOpen,
     densityMenuOpen,
     rationaleOpen,
     originalModalOpen,
@@ -2728,7 +2695,6 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
       if (topTuckEligible) {
         triggerHaptic('selection');
         setHistoryOpen(false);
-        setLookMenuOpen(false);
         setDensityMenuOpen(false);
         setRationaleOpen(false);
         setStyleModalContext('generate');
@@ -2754,7 +2720,6 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
       }
       triggerHaptic('selection');
       setHistoryOpen(false);
-      setLookMenuOpen(false);
       setDensityMenuOpen(false);
       setRationaleOpen(false);
       setStyleModalContext(resolvedAiImageUrlRef.current ? 'restyle' : 'generate');
@@ -2991,7 +2956,6 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
     (e) => {
       e?.preventDefault?.();
       e?.stopPropagation?.();
-      setLookMenuOpen(false);
       setDensityMenuOpen(false);
       setRationaleOpen(false);
       setHistoryOpen((prev) => {
@@ -3369,7 +3333,6 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
       triggerHaptic('selection');
       const openModal = () => {
         setHistoryOpen(false);
-        setLookMenuOpen(false);
         setDensityMenuOpen(false);
         setRationaleOpen(false);
         setOriginalModalZoomed(false);
@@ -4146,7 +4109,6 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
               onClick={(e) => {
                 e.stopPropagation();
                 setHistoryOpen(false);
-                setLookMenuOpen(false);
                 setDensityMenuOpen(false);
                 setRationaleOpen(false);
                 onOpenBackgroundPicker?.();
@@ -4495,7 +4457,6 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
               onClick={(e) => {
                 e.stopPropagation();
                 setHistoryOpen(false);
-                setLookMenuOpen(false);
                 setDensityMenuOpen(false);
                 setRationaleOpen(false);
                 onOpenMobileDrawer?.();
@@ -4733,7 +4694,7 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
       />
 
       {/* Click-outside dismiss scrim for open stage HUD popovers */}
-      {(historyOpen || lookMenuOpen || densityMenuOpen || rationaleOpen) && (
+      {(historyOpen || densityMenuOpen || rationaleOpen) && (
         <div
           aria-hidden="true"
           data-vton-popover-backdrop="true"
@@ -4741,7 +4702,6 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
           onClick={(e) => {
             e.stopPropagation();
             setHistoryOpen(false);
-            setLookMenuOpen(false);
             setDensityMenuOpen(false);
             setRationaleOpen(false);
           }}
@@ -5121,7 +5081,7 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
         </div>
       )}
 
-      {/* Bottom-Left HUD Stack: [Density & Style Note Stage Buttons] + [Look 1/2] + [AI Fitting History] */}
+      {/* Bottom-Left HUD Stack: [Density & Style Note Stage Buttons] + [AI Fitting History] */}
       <div
         className="studio-bottom-left-hud-stack"
         data-bottom-left-hud="true"
@@ -5164,7 +5124,6 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
                     e.stopPropagation();
                     triggerHaptic('selection');
                     setHistoryOpen(false);
-                    setLookMenuOpen(false);
                     setRationaleOpen(false);
                     setDensityMenuOpen((prev) => !prev);
                   }}
@@ -5263,7 +5222,6 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
                       e.stopPropagation();
                       triggerHaptic('selection');
                       setHistoryOpen(false);
-                      setLookMenuOpen(false);
                       setDensityMenuOpen(false);
                       setRationaleOpen((prev) => !prev);
                     }}
@@ -5310,214 +5268,6 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
             </div>
           );
         })()}
-        {stageLookRecommendations.length > 0 &&
-          (() => {
-            const foundIdx = stageLookRecommendations.findIndex((r) => r.id === activeRecId);
-            const activeLookIdx = foundIdx >= 0 ? foundIdx : 0;
-            const activeRec =
-              stageLookRecommendations[activeLookIdx] || stageLookRecommendations[0];
-            const activeStyleKey =
-              activeRec?.presetKey ||
-              (activeLookIdx === 0
-                ? lookStyleConfig?.look1Style || 'business_casual'
-                : lookStyleConfig?.look2Style || 'comfortable_casual');
-            const activePresetMeta =
-              LOOK_STYLE_TITLE_LABELS[activeStyleKey] || LOOK_STYLE_TITLE_LABELS.business_casual;
-            const activePresetTitle = isEn
-              ? activeRec?.presetLabelEn || activePresetMeta.en
-              : activeRec?.presetLabelKo || activePresetMeta.ko;
-            const ActiveLookIcon =
-              activeStyleKey === 'comfortable_casual'
-                ? Coffee
-                : activeStyleKey === 'formal_office'
-                  ? Award
-                  : activeStyleKey === 'minimal_daily'
-                    ? Sparkles
-                    : activeStyleKey === 'street'
-                      ? Zap
-                      : activeStyleKey === 'hiphop'
-                        ? Flame
-                        : Briefcase;
-
-            return (
-              <div
-                className="studio-weather-look-dock is-single-selector"
-                data-weather-look-dock="true"
-                data-look-dock-orientation="single"
-              >
-                <button
-                  type="button"
-                  data-look-selector-trigger="true"
-                  aria-haspopup="menu"
-                  aria-expanded={lookMenuOpen}
-                  aria-label={
-                    isEn
-                      ? `Select AI Look 1 or 2 (current Look ${activeLookIdx + 1}: ${activePresetTitle})`
-                      : `Look 1/2 선택 (현재 Look ${activeLookIdx + 1}: ${activePresetTitle})`
-                  }
-                  title={
-                    isEn
-                      ? `Look ${activeLookIdx + 1} · ${activePresetTitle} (Click to choose Look 1 or 2)`
-                      : `Look ${activeLookIdx + 1} · ${activePresetTitle} (클릭하여 Look 1·2 선택)`
-                  }
-                  className={`studio-look-selector-btn tabular-nums ${
-                    lookMenuOpen ? 'is-open' : ''
-                  } ${activeHudTouchId === 'look-selector' ? 'is-interacting' : ''}`.trim()}
-                  onPointerDown={(e) => {
-                    e.stopPropagation();
-                    handleHudTouchStart('look-selector');
-                  }}
-                  onPointerUp={handleHudTouchEnd}
-                  onPointerCancel={handleHudTouchEnd}
-                  onPointerLeave={handleHudTouchEnd}
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    setHistoryOpen(false);
-                    setDensityMenuOpen(false);
-                    setRationaleOpen(false);
-                    setLookMenuOpen((prev) => !prev);
-                  }}
-                >
-                  <ActiveLookIcon size={14} strokeWidth={2.2} aria-hidden="true" />
-                  <span className="studio-weather-look-num" aria-hidden="true">
-                    {activeLookIdx + 1}
-                  </span>
-                </button>
-
-                {lookMenuOpen && (
-                  <div
-                    className="studio-look-selector-menu"
-                    data-look-selector-menu="true"
-                    role="menu"
-                    aria-label={
-                      isEn ? 'AI weather outfit recommendations' : 'AI 날씨 추천 Look 선택'
-                    }
-                    onPointerDown={(e) => e.stopPropagation()}
-                  >
-                    {stageLookRecommendations.map((rec, idx) => {
-                      const isSelected = idx === activeLookIdx;
-                      const styleKey =
-                        rec.presetKey ||
-                        rec.stylePreset ||
-                        (idx === 0
-                          ? lookStyleConfig?.look1Style || 'business_casual'
-                          : lookStyleConfig?.look2Style || 'comfortable_casual');
-                      const presetMeta =
-                        LOOK_STYLE_TITLE_LABELS[styleKey] ||
-                        LOOK_STYLE_TITLE_LABELS.business_casual;
-                      const presetTitle = isEn
-                        ? rec.presetLabelEn || presetMeta.en
-                        : rec.presetLabelKo || presetMeta.ko;
-                      const LookStyleIcon =
-                        styleKey === 'comfortable_casual'
-                          ? Coffee
-                          : styleKey === 'formal_office'
-                            ? Award
-                            : styleKey === 'minimal_daily'
-                              ? Sparkles
-                              : styleKey === 'street'
-                                ? Zap
-                                : styleKey === 'hiphop'
-                                  ? Flame
-                                  : Briefcase;
-                      const isPremium = hasPremiumFeatureAccess(user);
-                      const activeVarIdx = isPremium
-                        ? selectedVariantByLook?.[idx] ?? 0
-                        : 0;
-                      const variantsList = Array.isArray(rec.variants) ? rec.variants : [];
-
-                      return (
-                        <div
-                          key={rec.id || `look-${idx + 1}`}
-                          className="studio-look-selector-group"
-                        >
-                          <button
-                            type="button"
-                            role="menuitemradio"
-                            aria-checked={isSelected}
-                            data-weather-rec-id={rec.id}
-                            aria-label={`Look ${idx + 1}: ${presetTitle}`}
-                            className={`studio-look-selector-option tabular-nums ${
-                              isSelected ? 'is-selected' : ''
-                            }`.trim()}
-                            onPointerDown={(e) => e.stopPropagation()}
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              setLookMenuOpen(false);
-                              onApplyRecommendation?.(rec);
-                            }}
-                          >
-                            <LookStyleIcon size={13} strokeWidth={2.1} aria-hidden="true" />
-                            <span className="studio-look-option-copy">
-                              <strong>Look {idx + 1}</strong>
-                              <span>{presetTitle}</span>
-                            </span>
-                          </button>
-
-                          {onSelectLookVariant && (
-                            <div
-                              className="studio-look-variant-row"
-                              role="group"
-                              aria-label={
-                                isEn
-                                  ? `Look ${idx + 1} options`
-                                  : `Look ${idx + 1} 추천 조합`
-                              }
-                            >
-                              {[0, 1, 2].map((vIdx) => {
-                                const variant = variantsList[vIdx] || null;
-                                const isLocked = vIdx > 0 && !isPremium;
-                                const isUnavailable =
-                                  !isLocked && vIdx > 0 && variant?.available === false;
-                                const isVarSelected =
-                                  isSelected && activeVarIdx === vIdx && !isLocked;
-                                const slotNum = vIdx + 1;
-
-                                return (
-                                  <button
-                                    key={`hud-look-${idx + 1}-v-${slotNum}`}
-                                    type="button"
-                                    data-hud-look-variant-btn={`${idx + 1}-${slotNum}`}
-                                    data-look-variant-locked={isLocked ? 'true' : 'false'}
-                                    aria-pressed={isVarSelected}
-                                    aria-label={
-                                      isLocked
-                                        ? isEn
-                                          ? `Look ${idx + 1}, Option ${slotNum}, Premium required`
-                                          : `Look ${idx + 1}의 ${slotNum}번 코디, 프리미엄 필요`
-                                        : isEn
-                                          ? `Apply Look ${idx + 1}, Option ${slotNum}`
-                                          : `Look ${idx + 1}의 ${slotNum}번 코디 적용`
-                                    }
-                                    disabled={isUnavailable}
-                                    className={`studio-look-variant-chip tabular-nums ${
-                                      isVarSelected ? 'is-selected' : ''
-                                    } ${isLocked ? 'is-locked' : ''}`.trim()}
-                                    onPointerDown={(e) => e.stopPropagation()}
-                                    onClick={(e) => {
-                                      e.stopPropagation();
-                                      setLookMenuOpen(false);
-                                      onSelectLookVariant(idx, vIdx);
-                                    }}
-                                  >
-                                    <span>{slotNum}</span>
-                                    {isLocked && (
-                                      <Lock size={9} strokeWidth={2.4} aria-hidden="true" />
-                                    )}
-                                  </button>
-                                );
-                              })}
-                            </div>
-                          )}
-                        </div>
-                      );
-                    })}
-                  </div>
-                )}
-              </div>
-            );
-          })()}
-
         <button
           type="button"
           data-vton-history-btn="true"
@@ -5577,7 +5327,6 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
           onClick={(e) => {
             e.stopPropagation();
             setHistoryOpen(false);
-            setLookMenuOpen(false);
             setDensityMenuOpen(false);
             setRationaleOpen(false);
             onOpenAddGarment();
