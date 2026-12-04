@@ -1201,11 +1201,21 @@ export default function OutfitStudioView({
 
   const isDemoShowcaseAccount = useMemo(() => isDemoVtonAccount(user), [user]);
 
-  const [rawSlots, setSlots] = useState(() =>
-    preEquippedGarment || garments.length > 0
+  const [rawSlots, setSlots] = useState(() => {
+    if (!preEquippedGarment && garments.length > 0) {
+      const avatarGender = bridgedAvatar?.spec?.framePreset === 'feminine' ? 'female' : 'male';
+      const genderFiltered = garments.filter((g) => {
+        if (g.category === 'underwear' || g.subcategory === 'underwear') {
+          return doesUnderwearMatchGender(g, avatarGender);
+        }
+        return true;
+      });
+      return buildInitialStudioSlots(genderFiltered, null, isDemoShowcaseAccount);
+    }
+    return preEquippedGarment || garments.length > 0
       ? buildInitialStudioSlots(garments, preEquippedGarment, isDemoShowcaseAccount)
-      : { ...EMPTY_STUDIO_SLOTS }
-  );
+      : { ...EMPTY_STUDIO_SLOTS };
+  });
   const [hasExplicitSlotState, setHasExplicitSlotState] = useState(true);
   const [activeSlotKey, setActiveSlotKey] = useState(() =>
     preEquippedGarment ? mapGarmentToDefaultSubSlot(preEquippedGarment) : 'top'
