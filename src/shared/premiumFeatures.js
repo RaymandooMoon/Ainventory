@@ -10,6 +10,7 @@ export const PREMIUM_FEATURE_KEYS = Object.freeze([
   'smart_care',
   'calendar_export',
   'wardrobe_analytics',
+  'ai_look_variants',
   'general',
 ]);
 
@@ -92,14 +93,27 @@ export const PREMIUM_FEATURE_CATALOG = Object.freeze({
     dismissKo: '닫기',
     dismissEn: 'Close',
   }),
+  ai_look_variants: Object.freeze({
+    key: 'ai_look_variants',
+    titleKo: 'Look별 3가지 코디 비교는 프리미엄 기능이에요',
+    titleEn: 'Comparing 3 outfits per Look is a Premium feature',
+    descKo:
+      '기본 계정에서는 Look 1과 Look 2의 1번 대표 코디를 매일 새로 받아볼 수 있어요. 같은 스타일에서 2번과 3번 다른 조합까지 비교해 입어보려면 프리미엄 계정이 필요합니다.',
+    descEn:
+      'Standard accounts get a fresh primary outfit (Option 1) for Look 1 and Look 2 each day. Upgrade to Premium to unlock Options 2 and 3 built from other pieces in your closet.',
+    ctaKo: 'CBT 무료 업그레이드 후 2, 3번 코디 열기',
+    ctaEn: 'Upgrade free for CBT & unlock Options 2–3',
+    dismissKo: '1번 코디만 계속 보기',
+    dismissEn: 'Keep Option 1 only',
+  }),
   general: Object.freeze({
     key: 'general',
     titleKo: '프리미엄 기능을 무료로 체험해 보세요',
     titleEn: 'Try every Premium feature free during CBT',
     descKo:
-      '360° 회전 피팅, 장소 배경 합성, 스마트 세탁·케어, 고화질 화보 저장까지 지금 모두 열어둘 수 있어요.',
+      '360° 회전 피팅, 장소 배경 합성, Look별 3가지 코디 비교, 스마트 세탁·케어까지 지금 모두 열어둘 수 있어요.',
     descEn:
-      'Unlock 360° rotation fitting, real place backdrops, smart laundry care, and high-res lookbook saves right away.',
+      'Unlock 360° rotation fitting, real place backdrops, 3 outfit options per Look, and smart laundry care right away.',
     ctaKo: 'CBT 무료 업그레이드 시작하기',
     ctaEn: 'Start free CBT Premium',
     dismissKo: '나중에 하기',

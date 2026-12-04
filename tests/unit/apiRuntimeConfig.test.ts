@@ -82,7 +82,16 @@ describe('API Runtime Config & Static Standalone External Backend Resolution', (
   });
 
   it('vton2DService.ts delegates standalone checks to isStaticStandaloneWithoutApi() instead of raw VITE_STATIC_STANDALONE === "1"', () => {
-    const vtonSrc = fs.readFileSync(path.join(ROOT, 'src/services/vton2DService.ts'), 'utf8');
+    // vton2DService.ts is a barrel; the implementation lives in src/services/vton2d/*.ts
+    const vtonModuleDir = path.join(ROOT, 'src/services/vton2d');
+    const vtonSrc = [
+      fs.readFileSync(path.join(ROOT, 'src/services/vton2DService.ts'), 'utf8'),
+      ...fs
+        .readdirSync(vtonModuleDir)
+        .filter((name) => name.endsWith('.ts'))
+        .sort()
+        .map((name) => fs.readFileSync(path.join(vtonModuleDir, name), 'utf8')),
+    ].join('\n');
     assert.match(vtonSrc, /isStaticStandaloneWithoutApi/);
     assert.doesNotMatch(
       vtonSrc,

@@ -49,6 +49,18 @@ import { SEASON_BEST_SWATCHES } from '../services/skinToneAnalyzer.ts';
 import { formatKoreanDistrictLocation } from '../services/vtonQualityControl.ts';
 import { inferBagCarrySpec, isBagGarmentItem } from '../shared/garmentTaxonomy.js';
 import {
+  LOOK_STYLE_PRESET_LIST,
+  VALID_LOOK_STYLE_KEYS,
+  VARIANT_SLOT_META,
+  applyPaywallToRecommendations,
+  buildLookRecommendationPayload,
+  extractCooldownContext,
+  generateStyledLookCandidates,
+  normalizeRecommendationPresetKey,
+  selectDistinctVariantsFromCandidates,
+} from '../shared/outfitStylingEngine.js';
+import { hasPremiumFeatureAccess } from '../shared/premiumFeatures.js';
+import {
   doesUnderwearMatchGender,
   evaluateUnderwearOuterInteraction,
   isSaggingEligibleBottom,
@@ -107,6 +119,8 @@ import Studio25DCanvas from './Studio25DCanvas.jsx';
 import StudioWeatherAlertBanner from './StudioWeatherAlertBanner.jsx';
 import StudioUvSuggestionCard from './StudioUvSuggestionCard.jsx';
 import WeatherDynamicIslandModal from './weather/WeatherDynamicIslandModal.tsx';
+import OutfitExplanationPopup from './studio/OutfitExplanationPopup.tsx';
+import { buildOutfitExplanation } from '../shared/outfitExplanationBuilder.js';
 
 const AddGarmentModal = lazy(() => import('./AddGarmentModal.jsx'));
 import {
@@ -639,8 +653,20 @@ function mapWeatherRecToSlots(rec, allGarments, weather, options = {}) {
       : rawTop;
   next.top_mid = hasNonSwimOnepiece ? null : resolveItem(slotMap.top_mid);
   next.bottom = hasNonSwimOnepiece ? null : resolveItem(slotMap.bottom);
-  next.underwear_top = resolveItem(slotMap.underwear_top);
-  next.underwear = resolveItem(slotMap.underwear);
+  const rawUnderwearTop = resolveItem(slotMap.underwear_top);
+  const rawUnderwear = resolveItem(slotMap.underwear);
+  if (rawUnderwearTop) next.underwear_top = rawUnderwearTop;
+  if (rawUnderwear) {
+    const mappedUwSlot = mapGarmentToDefaultSubSlot(rawUnderwear);
+    if (mappedUwSlot === 'underwear_top' && !next.underwear_top) {
+      next.underwear_top = rawUnderwear;
+    } else if (
+      !next.underwear &&
+      (!next.underwear_top || Number(next.underwear_top.id) !== Number(rawUnderwear.id))
+    ) {
+      next.underwear = rawUnderwear;
+    }
+  }
   next.shoes = resolveItem(slotMap.shoes);
 
   const isBottomBeltAllowed = (bottomItem) => {
@@ -692,17 +718,29 @@ function mapWeatherRecToSlots(rec, allGarments, weather, options = {}) {
     next.acc_umbrella = candidateUmbrella;
   }
 
+  const assignedGarmentIds = new Set(
+    Object.values(next)
+      .filter((g) => g && g.id != null)
+      .map((g) => Number(g.id))
+  );
+
   if (Array.isArray(rec?.items)) {
     for (const raw of rec.items) {
       const item = resolveItem(raw);
       if (!item) continue;
+      const itemId = Number(item.id);
+      if (Number.isFinite(itemId) && assignedGarmentIds.has(itemId)) continue;
       const defaultKey = mapGarmentToDefaultSubSlot(item);
+      if (defaultKey === 'acc_umbrella' && !allowOutdoorUmbrella) {
+        continue;
+      }
       if (defaultKey === 'acc_belt' && !isBottomBeltAllowed(next.bottom)) {
         continue;
       }
       if (defaultKey === 'onepiece') {
         if (!next.onepiece) {
           next.onepiece = item;
+          assignedGarmentIds.add(itemId);
           if (!isSwimwearGarment(item)) {
             next.top = null;
             next.top_mid = null;
@@ -713,9 +751,11 @@ function mapWeatherRecToSlots(rec, allGarments, weather, options = {}) {
       } else if (defaultKey === 'top' || defaultKey === 'top_mid' || defaultKey === 'bottom') {
         if (!next[defaultKey] && !(next.onepiece && !isSwimwearGarment(next.onepiece))) {
           next[defaultKey] = item;
+          assignedGarmentIds.add(itemId);
         }
       } else if (!next[defaultKey]) {
         next[defaultKey] = item;
+        assignedGarmentIds.add(itemId);
       }
     }
   }
@@ -833,40 +873,7 @@ function buildInitialStudioSlots(garments, preEquippedGarment, preferDemoShowcas
 
 const LOOK_STYLE_STORAGE_KEY = 'ainventory_look_style_config_v1';
 
-const LOOK_STYLE_PRESETS = [
-  {
-    key: 'business_casual',
-    ko: '비즈니스 캐주얼',
-    en: 'Business Casual',
-  },
-  {
-    key: 'comfortable_casual',
-    ko: '편한 캐주얼',
-    en: 'Comfortable Casual',
-  },
-  {
-    key: 'formal_office',
-    ko: '포멀 · 오피스 정장',
-    en: 'Formal Office',
-  },
-  {
-    key: 'minimal_daily',
-    ko: '미니멀 데일리',
-    en: 'Minimal Daily',
-  },
-  {
-    key: 'street',
-    ko: '스트릿',
-    en: 'Street',
-  },
-  {
-    key: 'hiphop',
-    ko: '힙합',
-    en: 'Hip-Hop',
-  },
-];
-
-const VALID_LOOK_STYLE_KEYS = new Set(LOOK_STYLE_PRESETS.map((p) => p.key));
+const LOOK_STYLE_PRESETS = LOOK_STYLE_PRESET_LIST;
 
 const DEFAULT_LOOK_STYLE_CONFIG = {
   look1Style: 'business_casual',
@@ -902,102 +909,43 @@ function writeStoredLookStyleConfig(nextConfig) {
   }
 }
 
-const NEUTRAL_PALETTE_RE =
-  /black|white|grey|gray|charcoal|slate|ivory|cream|beige|taupe|stone|oat|navy|블랙|화이트|그레이|차콜|아이보리|크림|베이지|네이비|무채/i;
-const RELAXED_CASUAL_RE =
-  /hood|sweat|jogger|track|flip_flop|sandal|sport|puffer|parka|windbreaker|후드|맨투맨|조거|슬리퍼|샌들|패딩|윈드브레이커/i;
-const STRICT_FORMAL_RE =
-  /suit|tuxedo|necktie|stiletto|evening|ceremony|수트|정장|넥타이|타이|하객|이브닝/i;
-
-function isLowSaturationNeutralHex(hex) {
-  if (typeof hex !== 'string') return false;
-  const m = hex.trim().match(/^#?([0-9a-fA-F]{6})$/);
-  if (!m) return false;
-  const n = parseInt(m[1], 16);
-  const r = (n >> 16) & 255;
-  const g = (n >> 8) & 255;
-  const b = n & 255;
-  return Math.max(r, g, b) - Math.min(r, g, b) <= 38;
-}
-
-function scoreGarmentForLookPreset(garment, styleKey, avgTemp) {
-  if (!garment) return -999;
-  let score = 0;
-
-  const minT = typeof garment.min_temp === 'number' ? garment.min_temp : 5;
-  const maxT = typeof garment.max_temp === 'number' ? garment.max_temp : 26;
-  if (avgTemp >= minT - 3 && avgTemp <= maxT + 3) {
-    score += 24;
-  } else {
-    const dist = avgTemp < minT ? minT - avgTemp : avgTemp - maxT;
-    score -= Math.min(20, dist * 1.4);
+function normalizeServerVariants(rawRec, preset, isPremium) {
+  const rawVariants = Array.isArray(rawRec?.variants) ? rawRec.variants : [];
+  if (rawVariants.length >= 3) {
+    return applyPaywallToRecommendations([{ ...rawRec, variants: rawVariants }], isPremium)[0].variants;
   }
-
-  const blob = [
-    garment.name,
-    garment.name_en,
-    garment.subcategory,
-    garment.formality,
-    garment.occasion,
-    garment.color_name,
-    garment.fabric,
-  ]
-    .filter(Boolean)
-    .join(' ');
-
-  if (styleKey === 'business_casual') {
-    if (doesGarmentMatchOccasion(garment, 'office')) score += 30;
-    if (doesGarmentMatchOccasion(garment, 'formal')) score += 10;
-    if (RELAXED_CASUAL_RE.test(blob)) score -= 24;
-  } else if (styleKey === 'comfortable_casual') {
-    if (doesGarmentMatchOccasion(garment, 'daily')) score += 30;
-    if (RELAXED_CASUAL_RE.test(blob)) score += 12;
-    if (STRICT_FORMAL_RE.test(blob)) score -= 22;
-  } else if (styleKey === 'formal_office') {
-    if (doesGarmentMatchOccasion(garment, 'formal')) score += 34;
-    if (doesGarmentMatchOccasion(garment, 'office')) score += 18;
-    if (RELAXED_CASUAL_RE.test(blob)) score -= 30;
-  } else if (styleKey === 'minimal_daily') {
-    if (isLowSaturationNeutralHex(garment.color_hex) || NEUTRAL_PALETTE_RE.test(blob)) {
-      score += 26;
-    }
-    if (doesGarmentMatchOccasion(garment, 'office') || doesGarmentMatchOccasion(garment, 'daily')) {
-      score += 14;
-    }
-    if (/logo|graphic|neon|형광|그래픽/i.test(blob)) score -= 18;
-  } else if (styleKey === 'street') {
-    const isStreetPackshot = String(garment.image_url || '').includes('/seed/st-');
-    const streetBlob = `${blob} ${garment.brand || ''}`;
-    if (isStreetPackshot) score += 26;
-    if (doesGarmentMatchOccasion(garment, 'daily')) score += 16;
-    if (
-      /bomber|windbreaker|track|ripstop|parka|overshirt|denim|trucker|utility|vest|sweatshirt|hoodie|boxy|cargo|parachute|jogger|chunky|runner|sneaker|combat|cap|sling|duffel|street|보머|윈드브레이커|트랙|립스톱|파카|오버셔츠|유틸리티|베스트|맨투맨|스웨트|후드|박시|카고|파라슈트|조거|청키|러너|스니커즈|컴뱃|캡|슬링|더플|스트릿|stone island|prada|balenciaga|stussy|off-white|fear of god|rick owens|chrome hearts/i.test(
-        streetBlob
-      )
-    ) {
-      score += 24;
-    }
-    if (STRICT_FORMAL_RE.test(blob) || /briefcase|loafer|derby|blazer|suit|서류가방|로퍼|더비|블레이저|정장/i.test(blob)) {
-      score -= 28;
-    }
-  } else if (styleKey === 'hiphop') {
-    const isStreetPackshot = String(garment.image_url || '').includes('/seed/st-');
-    const hiphopBlob = `${blob} ${garment.brand || ''}`;
-    if (isStreetPackshot) score += 28;
-    if (doesGarmentMatchOccasion(garment, 'daily')) score += 14;
-    if (
-      /varsity|puffer|oversized|heavy|wide|baggy|loose|hoodie|fleece|bauhaus|cargo|jogger|geobasket|hightop|high-top|melting|hiphop|hip-hop|work boots|nubuck|chunky|combat|cross|cap|sling|duffel|chain|바시티|푸퍼|오버사이즈|헤비|와이드|배기|루즈|후드|플리스|바우하우스|카고|조거|지오바스켓|하이탑|멜팅|힙합|워크부츠|누벅|청키|컴뱃|크로스|캡|슬링|더플|체인|rick owens|balenciaga|fear of god|chrome hearts|mihara|timberland|amiri|off-white|dior|gucci/i.test(
-        hiphopBlob
-      )
-    ) {
-      score += 28;
-    }
-    if (STRICT_FORMAL_RE.test(blob) || /briefcase|loafer|derby|blazer|suit|slacks|trench|서류가방|로퍼|더비|블레이저|정장|슬랙스|트렌치/i.test(blob)) {
-      score -= 34;
-    }
-  }
-
-  return score;
+  const primary = {
+    id: `${rawRec?.id || 'look'}_v1`,
+    variantIndex: 0,
+    slotNumber: 1,
+    available: Array.isArray(rawRec?.items) && rawRec.items.length > 0,
+    locked: false,
+    tagKo: VARIANT_SLOT_META[0].tagKo,
+    tagEn: VARIANT_SLOT_META[0].tagEn,
+    title: rawRec?.title || preset.ko,
+    titleEn: rawRec?.titleEn || preset.en,
+    directorTitleKo: rawRec?.directorTitleKo || null,
+    directorTitleEn: rawRec?.directorTitleEn || null,
+    items: Array.isArray(rawRec?.items) ? rawRec.items : [],
+    itemIds: (Array.isArray(rawRec?.items) ? rawRec.items : []).map((it) => Number(it.id)),
+    loadoutBySlot: rawRec?.loadoutBySlot || {},
+    rationale: rawRec?.rationale || '',
+  };
+  return VARIANT_SLOT_META.map((meta, idx) =>
+    idx === 0
+      ? primary
+      : rawVariants[idx]
+        ? { ...rawVariants[idx], locked: !isPremium }
+        : {
+            id: `${rawRec?.id || 'look'}_v${meta.slotNumber}`,
+            variantIndex: idx,
+            slotNumber: meta.slotNumber,
+            available: false,
+            locked: !isPremium,
+            tagKo: meta.tagKo,
+            tagEn: meta.tagEn,
+          }
+  );
 }
 
 function curateStyledRecommendations({
@@ -1006,6 +954,10 @@ function curateStyledRecommendations({
   weather,
   lookStyleConfig,
   allowOutdoorUmbrella = true,
+  isPremium = true,
+  closetOwner = 'sample',
+  personalColorKey = 'autumn_warm',
+  tpoCategory = 'daily',
 }) {
   const safeRaw = Array.isArray(rawRecs) ? rawRecs : [];
   const wearable = (Array.isArray(garments) ? garments : []).filter(
@@ -1023,9 +975,12 @@ function curateStyledRecommendations({
       return {
         ...rec,
         id: rec?.id || `look_${idx + 1}`,
+        stylePreset: styleKey,
         presetKey: styleKey,
+        styleKey,
         presetLabelKo: preset.ko,
         presetLabelEn: preset.en,
+        variants: normalizeServerVariants(rec, preset, isPremium),
       };
     });
   }
@@ -1034,148 +989,139 @@ function curateStyledRecommendations({
     typeof weather?.avgTemp === 'number' && Number.isFinite(weather.avgTemp)
       ? weather.avgTemp
       : typeof weather?.tempMin === 'number' && typeof weather?.tempMax === 'number'
-        ? (weather.tempMin + weather.tempMax) / 2
+        ? Math.round(weather.tempMin * 0.45 + weather.tempMax * 0.55)
         : 13;
+  const tempMin = typeof weather?.tempMin === 'number' ? weather.tempMin : avgTemp - 4;
+  const tempMax = typeof weather?.tempMax === 'number' ? weather.tempMax : avgTemp + 4;
+  const diurnalSwing = tempMax - tempMin;
   const isRainy = Boolean(
     weather?.isRainy || weather?.isRaining || weather?.scenarioKey === 'rainy_cool'
   );
-  const isWindyOrCold = Boolean(weather?.isWindy || avgTemp <= 11);
-  const needsOuter = avgTemp < 20 || isRainy || isWindyOrCold;
+  const isSnowy = Boolean(weather?.isSnowy || weather?.scenarioKey === 'snowy_winter');
+  const isWindy = Boolean(weather?.isWindy || weather?.scenarioKey === 'windy_gale');
+  const needOuter =
+    (tempMax < 23 && (avgTemp <= 19 || diurnalSwing >= 8)) || isRainy || isWindy || isSnowy;
+  const needWarmAcc = avgTemp <= 9 || (isWindy && avgTemp <= 15);
+  const targetDateStr = weather?.date || getLocalDateKey();
+
+  const weatherCtx = {
+    avgTemp,
+    tempMin,
+    tempMax,
+    diurnalSwing,
+    precipProb: Number(weather?.precipProb ?? (isRainy ? 70 : 10)),
+    windSpeed: Number(weather?.windSpeed ?? (isWindy ? 25 : 8)),
+    cityKey: weather?.cityKey || 'seoul',
+    cityName: weather?.cityName || '서울',
+    condition: weather?.condition || '맑음',
+    isRainy,
+    isSnowy,
+    isWindy,
+    needOuter,
+    needWarmAcc,
+    hasColdWindAlert: weather?.scenarioKey === 'windy_gale' || weather?.scenarioKey === 'winter_cold',
+    hasRainStormAlert: weather?.scenarioKey === 'rainy_cool',
+    hasSnowIceAlert: weather?.scenarioKey === 'snowy_winter',
+    hasExtremeHeatAlert: weather?.scenarioKey === 'summer_heatwave',
+  };
 
   const usedCoreIdsInLook1 = new Set();
+  const clientCooldownCtx = extractCooldownContext([], targetDateStr);
 
   return lookStyles.map((styleKey, idx) => {
     const preset = LOOK_STYLE_PRESETS.find((p) => p.key === styleKey) || LOOK_STYLE_PRESETS[0];
     const rawRec = safeRaw[idx] || null;
-    const rawMatchedPreset =
-      rawRec && rawRec.presetKey && rawRec.presetKey === styleKey;
-
-    if (rawMatchedPreset && Array.isArray(rawRec.items) && rawRec.items.length > 0) {
-      for (const it of rawRec.items) {
-        if (it?.id != null && idx === 0) usedCoreIdsInLook1.add(Number(it.id));
-      }
-      return {
-        ...rawRec,
-        id: rawRec.id || `look_${idx + 1}`,
-        presetKey: styleKey,
-        presetLabelKo: preset.ko,
-        presetLabelEn: preset.en,
-      };
-    }
-
-    const rawItemIds = new Set(
-      (rawRec?.items || []).map((it) => Number(it?.id)).filter((n) => Number.isFinite(n))
+    const rawPreset = rawRec ? normalizeRecommendationPresetKey(rawRec, '') : '';
+    const rawMatchedPreset = Boolean(
+      rawRec && rawPreset === styleKey && Array.isArray(rawRec.items) && rawRec.items.length > 0
     );
-    const defaultStyleForIdx =
-      idx === 0
-        ? DEFAULT_LOOK_STYLE_CONFIG.look1Style
-        : DEFAULT_LOOK_STYLE_CONFIG.look2Style;
 
-    const pickSlotBest = (slotKey, avoidDuplicateFromLook1 = true) => {
-      const candidates = wearable.filter((g) => doesGarmentMatchSubSlot(g, slotKey));
-      if (candidates.length === 0) return null;
-      const scored = candidates
-        .map((g) => {
-          let sc = scoreGarmentForLookPreset(g, styleKey, avgTemp);
-          if (styleKey === defaultStyleForIdx && rawItemIds.has(Number(g.id))) {
-            sc += 8;
+    if (rawMatchedPreset) {
+      // Preserve server & LLM Director curated outfits (with 3 variants) without discarding!
+      const normalizedVariants = normalizeServerVariants(rawRec, preset, isPremium);
+      const hasHydratedPremiumVariants =
+        !isPremium ||
+        normalizedVariants.every((v, vIdx) => vIdx === 0 || !v.available || Array.isArray(v.items));
+      if (hasHydratedPremiumVariants) {
+        if (idx === 0) {
+          for (const it of rawRec.items) {
+            if (it?.id != null) usedCoreIdsInLook1.add(Number(it.id));
           }
-          if (
-            idx === 1 &&
-            avoidDuplicateFromLook1 &&
-            candidates.length > 1 &&
-            usedCoreIdsInLook1.has(Number(g.id))
-          ) {
-            sc -= 26;
-          }
-          return { g, sc };
-        })
-        .sort((a, b) => b.sc - a.sc || Number(a.g.id) - Number(b.g.id));
-      return scored[0]?.g || null;
-    };
-
-    const top = pickSlotBest('top');
-    const bottom = pickSlotBest('bottom');
-    const onepiece =
-      !top || !bottom
-        ? pickSlotBest('onepiece')
-        : styleKey === 'formal_office'
-          ? (() => {
-              const dress = pickSlotBest('onepiece');
-              if (!dress) return null;
-              const dressScore = scoreGarmentForLookPreset(dress, styleKey, avgTemp);
-              const pairScore =
-                (scoreGarmentForLookPreset(top, styleKey, avgTemp) +
-                  scoreGarmentForLookPreset(bottom, styleKey, avgTemp)) /
-                2;
-              return dressScore > pairScore + 8 ? dress : null;
-            })()
-          : null;
-
-    const topMid = !onepiece && avgTemp <= 21 ? pickSlotBest('top_mid') : null;
-    const outerMid = avgTemp <= 19 ? pickSlotBest('outer_mid') : null;
-    const outer =
-      needsOuter && (avgTemp <= 12 || !outerMid || isRainy || isWindyOrCold)
-        ? pickSlotBest('outer')
-        : null;
-    const shoes = pickSlotBest('shoes');
-    const accessory = pickSlotBest('accessory', false);
-    const neckwear = avgTemp <= 9 ? pickSlotBest('acc_neck', false) : null;
-    const umbrella =
-      isRainy && allowOutdoorUmbrella
-        ? wearable.find((g) => isUmbrellaGarment(g)) || null
-        : null;
-
-    const loadoutBySlot = {
-      outer: outer || null,
-      outer_mid: outerMid || null,
-      onepiece: onepiece || null,
-      top_mid: onepiece ? null : topMid || null,
-      top: onepiece ? null : top,
-      bottom: onepiece ? null : bottom,
-      shoes: shoes || null,
-      accessory: accessory || null,
-      acc_neck: neckwear || null,
-      acc_umbrella: umbrella || null,
-    };
-
-    const items = [
-      loadoutBySlot.outer,
-      loadoutBySlot.outer_mid,
-      loadoutBySlot.onepiece,
-      loadoutBySlot.top_mid,
-      loadoutBySlot.top,
-      loadoutBySlot.bottom,
-      loadoutBySlot.shoes,
-      loadoutBySlot.accessory,
-      loadoutBySlot.acc_neck,
-      loadoutBySlot.acc_umbrella,
-    ].filter(Boolean);
-
-    if (idx === 0) {
-      for (const core of [
-        loadoutBySlot.outer,
-        loadoutBySlot.outer_mid,
-        loadoutBySlot.onepiece,
-        loadoutBySlot.top_mid,
-        loadoutBySlot.top,
-        loadoutBySlot.bottom,
-        loadoutBySlot.shoes,
-      ]) {
-        if (core?.id != null) usedCoreIdsInLook1.add(Number(core.id));
+        }
+        return {
+          ...rawRec,
+          id: rawRec.id || (idx === 0 ? 'commute' : 'daily'),
+          stylePreset: styleKey,
+          presetKey: styleKey,
+          styleKey,
+          presetLabelKo: preset.ko,
+          presetLabelEn: preset.en,
+          variants: normalizedVariants,
+        };
       }
     }
+
+    // Local shared-engine fallback (instant preview when switching dropdown before API response returns)
+    const { candidates } = generateStyledLookCandidates({
+      weatherCtx,
+      garments: wearable,
+      presetKey: styleKey,
+      lookId: rawRec?.id || (idx === 0 ? 'commute' : 'daily'),
+      lookIdx: idx,
+      cooldownCtx: clientCooldownCtx,
+      crossLookExcludeIds: idx === 1 ? usedCoreIdsInLook1 : new Set(),
+      personalColorKey,
+      targetDateStr,
+      closetOwner,
+      tpoCategory,
+      maxCandidates: 8,
+    });
+    const selectedVariants = selectDistinctVariantsFromCandidates(candidates, {
+      targetDateStr,
+      closetOwner,
+      presetKey: styleKey,
+      cityKey: weatherCtx.cityKey,
+      count: 3,
+    }).map((cand) => {
+      if (allowOutdoorUmbrella) return cand;
+      const nextSlotMap = { ...(cand.loadoutBySlot || {}), umbrella: null, acc_umbrella: null };
+      const nextItems = (cand.items || []).filter((g) => !isUmbrellaGarment(g));
+      return { ...cand, loadoutBySlot: nextSlotMap, items: nextItems };
+    });
+
+    const built = buildLookRecommendationPayload({
+      lookId: rawRec?.id || (idx === 0 ? 'commute' : 'daily'),
+      lookIdx: idx,
+      presetKey: styleKey,
+      selectedVariants,
+      weatherCtx,
+      personalColorKey,
+      pcDisplayLabel: personalColorKey,
+      bodyMetrics: null,
+      isPremium,
+    });
+
+    if (built && idx === 0) {
+      for (const it of built.items || []) {
+        if (it?.id != null) usedCoreIdsInLook1.add(Number(it.id));
+      }
+    }
+
+    if (built) return built;
 
     return {
       ...(rawRec || {}),
       id: rawRec?.id || `look_${idx + 1}`,
       title: preset.ko,
+      stylePreset: styleKey,
       presetKey: styleKey,
+      styleKey,
       presetLabelKo: preset.ko,
       presetLabelEn: preset.en,
-      items,
-      itemIds: items.map((it) => it.id),
-      loadoutBySlot,
+      items: [],
+      itemIds: [],
+      loadoutBySlot: {},
+      variants: normalizeServerVariants(rawRec, preset, isPremium),
     };
   });
 }
@@ -1282,6 +1228,17 @@ export default function OutfitStudioView({
   }, []);
   const [manualRainUmbrellaCleared, setManualRainUmbrellaCleared] = useState(false);
   const [lookStyleConfig, setLookStyleConfig] = useState(() => readStoredLookStyleConfig());
+  const isPremiumUser = useMemo(() => hasPremiumFeatureAccess(user), [user]);
+  const [selectedVariantByLook, setSelectedVariantByLook] = useState({ 0: 0, 1: 0 });
+  const [lastAppliedLookIdx, setLastAppliedLookIdx] = useState(0);
+  const [userEditedFromRec, setUserEditedFromRec] = useState(() => Boolean(preEquippedGarment));
+  const [explanationPopupOpen, setExplanationPopupOpen] = useState(false);
+  const selectedVariantByLookRef = useRef(selectedVariantByLook);
+  useEffect(() => {
+    selectedVariantByLookRef.current = selectedVariantByLook;
+  }, [selectedVariantByLook]);
+  const pendingVariantUnlockRef = useRef(null);
+  const [pendingUnlockTick, setPendingUnlockTick] = useState(0);
   const [saggingFit, setSaggingFit] = useState(false);
   const [topTuckMode, setTopTuckMode] = useState('auto');
   const [streetSaggingPrompt, setStreetSaggingPrompt] = useState(false);
@@ -1743,6 +1700,9 @@ export default function OutfitStudioView({
       params.set('lat', String(selectedPlace.lat));
       params.set('lon', String(selectedPlace.lng));
       params.set('location_label', selectedPlace.name);
+      if (selectedPlace.tpoCategory) {
+        params.set('tpo_category', selectedPlace.tpoCategory);
+      }
     } else if (cityKey === 'gps' && gpsCoords) {
       params.set('lat', String(gpsCoords.lat));
       params.set('lon', String(gpsCoords.lon));
@@ -1806,21 +1766,40 @@ export default function OutfitStudioView({
           ...(scenarioKey === 'rainy_cool' ? { isRainy: true, isRaining: true } : {}),
           ...(scenarioKey === 'snowy_winter' ? { isSnowy: true } : {}),
         };
+        const effectivePremium = Boolean(isPremiumUser);
         const recs = curateStyledRecommendations({
           rawRecs: data?.recommendations,
           garments,
           weather: effectiveW,
           lookStyleConfig,
           allowOutdoorUmbrella: isEquippedStageOutdoor,
+          isPremium: effectivePremium,
+          closetOwner: activeCloset || 'sample',
+          personalColorKey: skinProfile?.personalColor || 'autumn_warm',
+          tpoCategory: selectedPlace?.tpoCategory || 'daily',
         });
+
         const shouldForceOverwriteSlots = Boolean(forceAutoApplyWeatherRef.current);
         forceAutoApplyWeatherRef.current = false;
         if (
           recs.length > 0 &&
           (shouldForceOverwriteSlots || !userModifiedSlotsRef.current)
         ) {
-          const chosenRec = recs.find((r) => r.id === activeRecIdRef.current) || recs[0];
-          const rawMappedSlots = mapWeatherRecToSlots(chosenRec, garments, effectiveW, {
+          const chosenRecIdx = Math.max(
+            0,
+            recs.findIndex((r) => r.id === activeRecIdRef.current)
+          );
+          const chosenRec = recs[chosenRecIdx] || recs[0];
+          const activeVarIdx = effectivePremium
+            ? selectedVariantByLookRef.current[chosenRecIdx] ?? 0
+            : 0;
+          const activeVariant =
+            chosenRec?.variants?.[activeVarIdx] &&
+            !chosenRec.variants[activeVarIdx].locked &&
+            chosenRec.variants[activeVarIdx].available !== false
+              ? chosenRec.variants[activeVarIdx]
+              : chosenRec;
+          const rawMappedSlots = mapWeatherRecToSlots(activeVariant, garments, effectiveW, {
             allowOutdoorUmbrella: isEquippedStageOutdoor,
           });
           const mappedSlots = applyStylingDensityFilter(
@@ -1852,6 +1831,8 @@ export default function OutfitStudioView({
           setInitialWeatherResolved(true);
           activeRecIdRef.current = chosenRec.id;
           setActiveRecId(chosenRec.id);
+          setLastAppliedLookIdx(chosenRecIdx);
+          setUserEditedFromRec(false);
         } else if (recs.length === 0 && !userModifiedSlotsRef.current && garments.length > 0) {
           setSlots((prev) =>
             Object.values(prev).some(Boolean)
@@ -1895,6 +1876,7 @@ export default function OutfitStudioView({
     isEquippedStageOutdoor,
     isDemoShowcaseAccount,
     preEquippedGarment,
+    isPremiumUser,
   ]);
 
   const weather = useMemo(() => {
@@ -2765,6 +2747,8 @@ export default function OutfitStudioView({
     });
   }, [weatherPayload]);
 
+  const effectivePremiumAccess = isPremiumUser;
+
   const recommendations = useMemo(
     () =>
       curateStyledRecommendations({
@@ -2773,12 +2757,119 @@ export default function OutfitStudioView({
         weather,
         lookStyleConfig,
         allowOutdoorUmbrella: isEquippedStageOutdoor,
+        isPremium: effectivePremiumAccess,
+        closetOwner: activeCloset || 'sample',
+        personalColorKey: skinProfile?.personalColor || 'autumn_warm',
+        tpoCategory: selectedPlace?.tpoCategory || 'daily',
       }),
-    [weatherPayload, garments, weather, lookStyleConfig, isEquippedStageOutdoor]
+    [
+      weatherPayload,
+      garments,
+      weather,
+      lookStyleConfig,
+      isEquippedStageOutdoor,
+      effectivePremiumAccess,
+      activeCloset,
+      skinProfile?.personalColor,
+      selectedPlace?.tpoCategory,
+    ]
   );
 
   const activeRecommendation =
     recommendations.find((r) => r.id === activeRecId) || recommendations[0] || null;
+
+  const activeLookIdx = useMemo(() => {
+    const idx = recommendations.findIndex((r) => r.id === activeRecId);
+    if (idx >= 0) return idx;
+    return lastAppliedLookIdx === 1 && recommendations[1] ? 1 : 0;
+  }, [recommendations, activeRecId, lastAppliedLookIdx]);
+
+  const effectiveActiveRec = recommendations[activeLookIdx] || recommendations[0] || null;
+
+  const activeVariantIdx = effectivePremiumAccess ? selectedVariantByLook[activeLookIdx] ?? 0 : 0;
+
+  const activeVariantObj = useMemo(() => {
+    const candidate = effectiveActiveRec?.variants?.[activeVariantIdx];
+    if (
+      candidate &&
+      !candidate.locked &&
+      candidate.available !== false &&
+      Array.isArray(candidate.items) &&
+      candidate.items.length > 0
+    ) {
+      return candidate;
+    }
+    return effectiveActiveRec;
+  }, [effectiveActiveRec, activeVariantIdx]);
+
+  const originalVariantItemIds = useMemo(() => {
+    if (!activeVariantObj || garments.length === 0) return new Set();
+    const rawMapped = mapWeatherRecToSlots(activeVariantObj, garments, weather, {
+      allowOutdoorUmbrella: isEquippedStageOutdoor,
+    });
+    const filtered = applyStylingDensityFilter(rawMapped, stylingPref, weather);
+    return new Set(
+      Object.values(filtered)
+        .filter(Boolean)
+        .map((g) => Number(g.id))
+        .filter((n) => Number.isFinite(n) && n > 0)
+    );
+  }, [activeVariantObj, garments, weather, isEquippedStageOutdoor, stylingPref]);
+
+  const isActiveVariantCustomEdited = useMemo(() => {
+    if (!userEditedFromRec || !effectiveActiveRec || originalVariantItemIds.size === 0) {
+      return false;
+    }
+    const currentIds = new Set(
+      Object.values(slots || {})
+        .filter(Boolean)
+        .map((g) => Number(g.id))
+        .filter((n) => Number.isFinite(n) && n > 0)
+    );
+    if (currentIds.size !== originalVariantItemIds.size) return true;
+    for (const id of currentIds) {
+      if (!originalVariantItemIds.has(id)) return true;
+    }
+    return false;
+  }, [userEditedFromRec, effectiveActiveRec, originalVariantItemIds, slots]);
+
+  const outfitExplanationData = useMemo(() => {
+    if (!explanationPopupOpen) return null;
+    const resolvedStyleKey =
+      effectiveActiveRec?.styleKey ||
+      effectiveActiveRec?.presetKey ||
+      effectiveActiveRec?.stylePreset ||
+      (activeLookIdx === 1 ? lookStyleConfig.look2Style : lookStyleConfig.look1Style);
+    return buildOutfitExplanation({
+      rec: effectiveActiveRec,
+      variant: activeVariantObj,
+      equippedSlots: slots,
+      weather,
+      lookIdx: activeLookIdx,
+      variantIdx: activeVariantIdx,
+      styleKey: resolvedStyleKey,
+      outfitTitle:
+        outfitTitle.trim() ||
+        localizeOutfitTitle(activeVariantObj?.title || effectiveActiveRec?.title, lang) ||
+        '',
+      isCustomEdited: isActiveVariantCustomEdited,
+      originalVariantItemIds,
+    });
+  }, [
+    explanationPopupOpen,
+    effectiveActiveRec,
+    activeVariantObj,
+    slots,
+    weather,
+    activeLookIdx,
+    activeVariantIdx,
+    lookStyleConfig.look1Style,
+    lookStyleConfig.look2Style,
+    outfitTitle,
+    lang,
+    isActiveVariantCustomEdited,
+    originalVariantItemIds,
+  ]);
 
   const resolvedCityDisplayLabel = useMemo(() => {
     if (selectedPlace?.name) {
@@ -3132,26 +3223,205 @@ export default function OutfitStudioView({
     );
   };
 
-  const handleApplyRecommendation = (rec) => {
-    if (!rec) return;
-    triggerHaptic('selection');
-    markTodayOutfitGenerated();
-    userModifiedSlotsRef.current = false;
-    setManualRainUmbrellaCleared(false);
-    activeRecIdRef.current = rec.id;
-    setActiveRecId(rec.id);
-    setHasExplicitSlotState(true);
-    const rawMapped = mapWeatherRecToSlots(rec, garments, weather, {
-      allowOutdoorUmbrella: isEquippedStageOutdoor,
-    });
-    const mapped = applyStylingDensityFilter(rawMapped, stylingPrefRef.current, weather);
-    const recIndex = recommendations.findIndex((r) => r.id === rec.id);
-    const resolvedStyleKey =
-      rec.styleKey ||
-      (recIndex === 1 ? lookStyleConfig.look2Style : lookStyleConfig.look1Style);
-    const finalizedSlots = applySaggingPolicyForStyle(resolvedStyleKey, mapped);
-    setSlots(finalizedSlots);
-  };
+  const syncAutoOutfitTitleForRec = useCallback(
+    (rec, variantObj, nextSlots, styleKey) => {
+      if (hasCustomOutfitTitleRef.current) return;
+      const directorTitle =
+        lang === 'en'
+          ? variantObj?.directorTitleEn || rec?.directorTitleEn
+          : variantObj?.directorTitleKo || rec?.directorTitleKo;
+      if (directorTitle) {
+        triggerGoldAutoOutfitTitle(directorTitle);
+        return;
+      }
+      titleGenCounterRef.current += 1;
+      const nextTitle = buildAutoOutfitTitle({
+        styleMode: styleKey,
+        weather,
+        scenarioKey,
+        slots: nextSlots,
+        activeRecommendation: rec,
+        resolvedCityDisplayLabel,
+        lang,
+        previousTitle: outfitTitleRef.current,
+        generationNonce: titleGenCounterRef.current,
+      });
+      triggerGoldAutoOutfitTitle(nextTitle);
+    },
+    [lang, weather, scenarioKey, resolvedCityDisplayLabel, triggerGoldAutoOutfitTitle]
+  );
+
+  const handleApplyRecommendation = useCallback(
+    (rec, variantIndexOverride = null) => {
+      if (!rec) return;
+      const recIndex = Math.max(
+        0,
+        recommendations.findIndex((r) => r.id === rec.id)
+      );
+      const rawVarIdx =
+        variantIndexOverride !== null && variantIndexOverride !== undefined
+          ? Number(variantIndexOverride)
+          : selectedVariantByLookRef.current[recIndex] ?? 0;
+      const targetVarIdx = effectivePremiumAccess ? Math.max(0, Math.min(2, rawVarIdx)) : 0;
+
+      if (rawVarIdx > 0 && !effectivePremiumAccess) {
+        if (onRequestPremiumFeature) {
+          onRequestPremiumFeature('ai_look_variants', () => {
+            pendingVariantUnlockRef.current = { lookIdx: recIndex, variantIdx: rawVarIdx };
+            setPendingUnlockTick((n) => n + 1);
+          });
+        }
+        return;
+      }
+
+      const targetVariant =
+        rec?.variants?.[targetVarIdx] &&
+        !rec.variants[targetVarIdx].locked &&
+        rec.variants[targetVarIdx].available !== false &&
+        Array.isArray(rec.variants[targetVarIdx].items) &&
+        rec.variants[targetVarIdx].items.length > 0
+          ? rec.variants[targetVarIdx]
+          : rec;
+
+      triggerHaptic('selection');
+      markTodayOutfitGenerated();
+      userModifiedSlotsRef.current = false;
+      setUserEditedFromRec(false);
+      setManualRainUmbrellaCleared(false);
+      activeRecIdRef.current = rec.id;
+      setActiveRecId(rec.id);
+      setLastAppliedLookIdx(recIndex);
+      setSelectedVariantByLook((prev) => {
+        const next = { ...prev, [recIndex]: targetVarIdx };
+        selectedVariantByLookRef.current = next;
+        return next;
+      });
+      setHasExplicitSlotState(true);
+      const rawMapped = mapWeatherRecToSlots(targetVariant, garments, weather, {
+        allowOutdoorUmbrella: isEquippedStageOutdoor,
+      });
+      const mapped = applyStylingDensityFilter(rawMapped, stylingPrefRef.current, weather);
+      const resolvedStyleKey =
+        rec.styleKey ||
+        rec.presetKey ||
+        rec.stylePreset ||
+        (recIndex === 1 ? lookStyleConfig.look2Style : lookStyleConfig.look1Style);
+      const finalizedSlots = applySaggingPolicyForStyle(resolvedStyleKey, mapped);
+      setSlots(finalizedSlots);
+      syncAutoOutfitTitleForRec(rec, targetVariant, finalizedSlots, resolvedStyleKey);
+    },
+    [
+      recommendations,
+      effectivePremiumAccess,
+      onRequestPremiumFeature,
+      garments,
+      weather,
+      isEquippedStageOutdoor,
+      lookStyleConfig.look1Style,
+      lookStyleConfig.look2Style,
+      applySaggingPolicyForStyle,
+      syncAutoOutfitTitleForRec,
+    ]
+  );
+
+  const handleSelectLookVariant = useCallback(
+    (lookIndex, variantIdx, options = {}) => {
+      const safeLookIdx = lookIndex === 1 ? 1 : 0;
+      const safeVarIdx = Math.max(0, Math.min(2, Number(variantIdx) || 0));
+      const openExplanation = Boolean(options?.openExplanation);
+      const rec = recommendations[safeLookIdx] || null;
+      if (!rec) return;
+
+      if (safeVarIdx > 0 && !effectivePremiumAccess) {
+        triggerHaptic('selection');
+        if (onRequestPremiumFeature) {
+          onRequestPremiumFeature('ai_look_variants', () => {
+            pendingVariantUnlockRef.current = {
+              lookIdx: safeLookIdx,
+              variantIdx: safeVarIdx,
+              openExplanation,
+            };
+            setPendingUnlockTick((n) => n + 1);
+          });
+        }
+        return;
+      }
+
+      const targetVariant = rec.variants?.[safeVarIdx];
+      if (safeVarIdx > 0 && targetVariant && targetVariant.available === false) {
+        showToast?.(
+          tx(
+            lang,
+            '옷장에 옷을 더 등록하면 다른 조합이 열려요.',
+            'Add more clothes to your closet to unlock another option.'
+          )
+        );
+        return;
+      }
+
+      // When user edited the currently active look+variant and clicks that same number,
+      // preserve their custom outfit and open the live re-evaluated explanation popup.
+      if (
+        openExplanation &&
+        isActiveVariantCustomEdited &&
+        safeLookIdx === activeLookIdx &&
+        safeVarIdx === activeVariantIdx
+      ) {
+        triggerHaptic('selection');
+        setExplanationPopupOpen(true);
+        return;
+      }
+
+      handleApplyRecommendation(rec, safeVarIdx);
+      if (openExplanation) {
+        setExplanationPopupOpen(true);
+      }
+    },
+    [
+      recommendations,
+      effectivePremiumAccess,
+      onRequestPremiumFeature,
+      handleApplyRecommendation,
+      showToast,
+      lang,
+      isActiveVariantCustomEdited,
+      activeLookIdx,
+      activeVariantIdx,
+    ]
+  );
+
+  const handleRestoreActiveVariant = useCallback(() => {
+    if (!effectiveActiveRec) return;
+    handleApplyRecommendation(effectiveActiveRec, activeVariantIdx);
+  }, [effectiveActiveRec, activeVariantIdx, handleApplyRecommendation]);
+
+  // Equip the clicked Option 2/3 immediately once the unlocked server/standalone payload arrives after CBT upgrade
+  useEffect(() => {
+    const pending = pendingVariantUnlockRef.current;
+    if (!pending || !effectivePremiumAccess || weatherPayload?.isPremiumAccess !== true) return;
+    const targetRec = recommendations[pending.lookIdx];
+    const targetVariant = targetRec?.variants?.[pending.variantIdx];
+    if (
+      targetRec &&
+      targetVariant &&
+      !targetVariant.locked &&
+      targetVariant.available !== false &&
+      Array.isArray(targetVariant.items) &&
+      targetVariant.items.length > 0
+    ) {
+      pendingVariantUnlockRef.current = null;
+      handleApplyRecommendation(targetRec, pending.variantIdx);
+      if (pending.openExplanation) {
+        setExplanationPopupOpen(true);
+      }
+    }
+  }, [
+    effectivePremiumAccess,
+    pendingUnlockTick,
+    weatherPayload?.isPremiumAccess,
+    recommendations,
+    handleApplyRecommendation,
+  ]);
 
   const handleUpdateStylingPref = (patch) => {
     triggerHaptic('selection');
@@ -3161,13 +3431,24 @@ export default function OutfitStudioView({
     saveStoredStylingPreference(nextPref);
 
     if (activeRecommendation) {
-      const rawMapped = mapWeatherRecToSlots(activeRecommendation, garments, weather, {
+      const recIndex = Math.max(
+        0,
+        recommendations.findIndex((r) => r.id === activeRecommendation.id)
+      );
+      const activeVarIdx = effectivePremiumAccess ? selectedVariantByLookRef.current[recIndex] ?? 0 : 0;
+      const activeVar =
+        activeRecommendation.variants?.[activeVarIdx] &&
+        !activeRecommendation.variants[activeVarIdx].locked &&
+        Array.isArray(activeRecommendation.variants[activeVarIdx].items)
+          ? activeRecommendation.variants[activeVarIdx]
+          : activeRecommendation;
+      const rawMapped = mapWeatherRecToSlots(activeVar, garments, weather, {
         allowOutdoorUmbrella: isEquippedStageOutdoor,
       });
       const filtered = applyStylingDensityFilter(rawMapped, nextPref, weather);
-      const recIndex = recommendations.findIndex((r) => r.id === activeRecommendation.id);
       const resolvedStyleKey =
         activeRecommendation.styleKey ||
+        activeRecommendation.presetKey ||
         (recIndex === 1 ? lookStyleConfig.look2Style : lookStyleConfig.look1Style);
       setSlots(applySaggingPolicyForStyle(resolvedStyleKey, filtered));
     } else {
@@ -3178,6 +3459,7 @@ export default function OutfitStudioView({
   const handleToggleUvAccessorySlot = (slotKey, garment, isEquipped) => {
     if (!slotKey || !garment) return;
     userModifiedSlotsRef.current = true;
+    setUserEditedFromRec(true);
     setHasExplicitSlotState(true);
     setSlots((prev) => ({
       ...prev,
@@ -3199,6 +3481,11 @@ export default function OutfitStudioView({
         : { ...lookStyleConfig, look2Style: nextStyleKey };
     setLookStyleConfig(nextConfig);
     writeStoredLookStyleConfig(nextConfig);
+    setSelectedVariantByLook((prev) => {
+      const next = { ...prev, [lookIndex]: 0 };
+      selectedVariantByLookRef.current = next;
+      return next;
+    });
 
     const nextRecs = curateStyledRecommendations({
       rawRecs: weatherPayload?.recommendations,
@@ -3206,6 +3493,10 @@ export default function OutfitStudioView({
       weather,
       lookStyleConfig: nextConfig,
       allowOutdoorUmbrella: isEquippedStageOutdoor,
+      isPremium: effectivePremiumAccess,
+      closetOwner: activeCloset || 'sample',
+      personalColorKey: skinProfile?.personalColor || 'autumn_warm',
+      tpoCategory: selectedPlace?.tpoCategory || 'daily',
     });
     const targetRec = nextRecs[lookIndex];
     const prevRecAtIdx = recommendations[lookIndex];
@@ -3216,9 +3507,11 @@ export default function OutfitStudioView({
     );
     if (targetRec && isTargetLookActive) {
       userModifiedSlotsRef.current = false;
+      setUserEditedFromRec(false);
       setManualRainUmbrellaCleared(false);
       activeRecIdRef.current = targetRec.id;
       setActiveRecId(targetRec.id);
+      setLastAppliedLookIdx(lookIndex);
       setHasExplicitSlotState(true);
       const rawMapped = mapWeatherRecToSlots(targetRec, garments, weather, {
         allowOutdoorUmbrella: isEquippedStageOutdoor,
@@ -3226,6 +3519,7 @@ export default function OutfitStudioView({
       const mapped = applyStylingDensityFilter(rawMapped, stylingPrefRef.current, weather);
       const finalizedSlots = applySaggingPolicyForStyle(nextStyleKey, mapped);
       setSlots(finalizedSlots);
+      syncAutoOutfitTitleForRec(targetRec, targetRec.variants?.[0] || targetRec, finalizedSlots, nextStyleKey);
     }
   };
 
@@ -3313,6 +3607,7 @@ export default function OutfitStudioView({
 
     setSelectedInspectorId(item?.id ?? null);
     userModifiedSlotsRef.current = true;
+    setUserEditedFromRec(true);
     markTodayOutfitGenerated();
     setActiveRecId(null);
     setHasExplicitSlotState(true);
@@ -3352,6 +3647,7 @@ export default function OutfitStudioView({
       setSelectedInspectorId((prev) => (prev === removedId ? null : prev));
     }
     userModifiedSlotsRef.current = true;
+    setUserEditedFromRec(true);
     setActiveRecId(null);
     setHasExplicitSlotState(true);
     if (slotKey === 'acc_umbrella') {
@@ -3513,6 +3809,7 @@ export default function OutfitStudioView({
       next.bottom = null;
     }
     userModifiedSlotsRef.current = true;
+    setUserEditedFromRec(true);
     setActiveRecId(null);
     setHasExplicitSlotState(true);
     if (next.acc_umbrella) {
@@ -3540,6 +3837,7 @@ export default function OutfitStudioView({
       }
       if (matchedCount === 0) return false;
       userModifiedSlotsRef.current = true;
+      setUserEditedFromRec(true);
       setActiveRecId(null);
       setHasExplicitSlotState(true);
       setManualRainUmbrellaCleared(!next.acc_umbrella);
@@ -4638,8 +4936,12 @@ export default function OutfitStudioView({
             weatherPopupOpen={weatherPopupOpen}
             recommendations={recommendations}
             activeRecId={activeRecId}
+            activeLookIdx={activeLookIdx}
             lookStyleConfig={lookStyleConfig}
+            selectedVariantByLook={selectedVariantByLook}
+            isActiveVariantCustomEdited={isActiveVariantCustomEdited}
             onApplyRecommendation={handleApplyRecommendation}
+            onSelectLookVariant={handleSelectLookVariant}
             onAiLookGenerated={(meta) => {
               markTodayOutfitGenerated();
               if (!hasCustomOutfitTitleRef.current) {
@@ -5324,6 +5626,10 @@ export default function OutfitStudioView({
                   lookIdx === 0 ? lookStyleConfig.look1Style : lookStyleConfig.look2Style;
                 const rec = recommendations[lookIdx] || null;
                 const isLookActive = Boolean(rec && activeRecId === rec.id);
+                const activeVarIdx = effectivePremiumAccess
+                  ? selectedVariantByLook[lookIdx] ?? 0
+                  : 0;
+                const variantsList = Array.isArray(rec?.variants) ? rec.variants : [];
 
                 return (
                   <div
@@ -5333,43 +5639,135 @@ export default function OutfitStudioView({
                       isLookActive ? 'is-active' : ''
                     }`.trim()}
                   >
-                    <span className="weather-popup-look-badge tabular-nums">
-                      {`Look ${lookIdx + 1}`}
-                    </span>
+                    <div className="weather-popup-look-main-row">
+                      <span className="weather-popup-look-badge tabular-nums">
+                        {`Look ${lookIdx + 1}`}
+                      </span>
 
-                    <select
-                      data-look-style-select={String(lookIdx + 1)}
-                      aria-label={`Look ${lookIdx + 1} style preset`}
-                      className="weather-popup-look-select"
-                      value={selectedStyleKey}
-                      onChange={(e) => handleChangeLookStyle(lookIdx, e.target.value)}
-                    >
-                      {LOOK_STYLE_PRESETS.map((preset) => (
-                        <option key={preset.key} value={preset.key}>
-                          {lang === 'en' ? preset.en : preset.ko}
-                        </option>
-                      ))}
-                    </select>
+                      <select
+                        data-look-style-select={String(lookIdx + 1)}
+                        aria-label={tx(
+                          lang,
+                          `Look ${lookIdx + 1} 스타일 선택`,
+                          `Look ${lookIdx + 1} style preset`
+                        )}
+                        className="weather-popup-look-select"
+                        value={selectedStyleKey}
+                        onChange={(e) => handleChangeLookStyle(lookIdx, e.target.value)}
+                      >
+                        {LOOK_STYLE_PRESETS.map((preset) => (
+                          <option key={preset.key} value={preset.key}>
+                            {lang === 'en' ? preset.en : preset.ko}
+                          </option>
+                        ))}
+                      </select>
 
-                    <button
-                      type="button"
-                      data-popup-apply-look={String(lookIdx)}
-                      aria-pressed={isLookActive}
-                      disabled={!rec}
-                      className={`weather-popup-apply-btn ${isLookActive ? 'is-applied' : ''}`.trim()}
-                      onClick={() => {
-                        if (rec) {
-                          handleApplyRecommendation(rec);
-                        }
-                      }}
+                      <button
+                        type="button"
+                        data-popup-apply-look={String(lookIdx)}
+                        aria-pressed={isLookActive}
+                        disabled={!rec}
+                        className={`weather-popup-apply-btn ${isLookActive ? 'is-applied' : ''}`.trim()}
+                        onClick={() => {
+                          if (rec) {
+                            handleApplyRecommendation(rec, activeVarIdx);
+                          }
+                        }}
+                      >
+                        {isLookActive && <Check size={12} strokeWidth={2.6} aria-hidden="true" />}
+                        <span>{tx(lang, '적용', 'Apply')}</span>
+                      </button>
+                    </div>
+
+                    <div
+                      className="weather-popup-variant-row"
+                      role="group"
+                      aria-label={tx(
+                        lang,
+                        `Look ${lookIdx + 1} 3가지 추천 조합`,
+                        `Look ${lookIdx + 1} outfit options`
+                      )}
                     >
-                      {isLookActive && <Check size={12} strokeWidth={2.6} aria-hidden="true" />}
-                      <span>{tx(lang, '적용', 'Apply')}</span>
-                    </button>
+                      <span className="weather-popup-variant-label">
+                        {tx(lang, '추천 조합', 'Options')}
+                      </span>
+                      <div className="weather-popup-variant-pills">
+                        {[0, 1, 2].map((vIdx) => {
+                          const variant = variantsList[vIdx] || null;
+                          const isLocked = vIdx > 0 && !effectivePremiumAccess;
+                          const isUnavailable = !isLocked && vIdx > 0 && variant?.available === false;
+                          const isSelectedVariant = isLookActive && activeVarIdx === vIdx && !isLocked;
+                          const isEnabledFirst = vIdx === 0 && !isLookActive && activeVarIdx === 0;
+                          const slotNum = vIdx + 1;
+
+                          return (
+                            <button
+                              key={`popup-look-${lookIdx + 1}-v-${slotNum}`}
+                              type="button"
+                              data-look-variant-btn={`${lookIdx + 1}-${slotNum}`}
+                              data-look-variant-locked={isLocked ? 'true' : 'false'}
+                              aria-pressed={isSelectedVariant}
+                              aria-label={
+                                isLocked
+                                  ? tx(
+                                      lang,
+                                      `Look ${lookIdx + 1}의 ${slotNum}번 코디, 프리미엄 업그레이드 필요`,
+                                      `Look ${lookIdx + 1}, Option ${slotNum}, Premium upgrade required`
+                                    )
+                                  : tx(
+                                      lang,
+                                      `Look ${lookIdx + 1}의 ${slotNum}번 코디 적용`,
+                                      `Apply Look ${lookIdx + 1}, Option ${slotNum}`
+                                    )
+                              }
+                              title={
+                                isLocked
+                                  ? tx(
+                                      lang,
+                                      '프리미엄에서 2, 3번 조합을 바로 비교할 수 있어요',
+                                      'Upgrade to Premium to compare Options 2 and 3'
+                                    )
+                                  : isUnavailable
+                                    ? tx(
+                                        lang,
+                                        '옷장에 옷을 더 등록하면 다른 조합이 열려요',
+                                        'Add more clothes to unlock another option'
+                                      )
+                                    : lang === 'en'
+                                      ? variant?.tagEn || `Option ${slotNum}`
+                                      : variant?.tagKo || `${slotNum}번 코디`
+                              }
+                              disabled={!rec || isUnavailable}
+                              className={`weather-popup-variant-btn tabular-nums ${
+                                isSelectedVariant ? 'is-selected' : ''
+                              } ${isEnabledFirst ? 'is-default-ready' : ''} ${
+                                isLocked ? 'is-locked' : ''
+                              }`.trim()}
+                              onClick={() => handleSelectLookVariant(lookIdx, vIdx)}
+                            >
+                              <span>{slotNum}</span>
+                              {isLocked && (
+                                <Lock size={10} strokeWidth={2.4} aria-hidden="true" />
+                              )}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
                   </div>
                 );
               })}
             </div>
+
+            {!effectivePremiumAccess && (
+              <p className="weather-popup-variant-hint" data-look-variants-paywall-hint="true">
+                {tx(
+                  lang,
+                  '1번 코디는 무료로 바로 입어볼 수 있고, 2번과 3번은 프리미엄에서 열려요.',
+                  'Option 1 is included free every day. Options 2 and 3 unlock with Premium.'
+                )}
+              </p>
+            )}
           </div>
         </div>
       </WeatherDynamicIslandModal>
@@ -5721,6 +6119,14 @@ export default function OutfitStudioView({
         }
         lang={lang}
         showToast={showToast}
+      />
+
+      <OutfitExplanationPopup
+        open={explanationPopupOpen}
+        data={outfitExplanationData}
+        lang={lang === 'en' ? 'en' : 'ko'}
+        onClose={() => setExplanationPopupOpen(false)}
+        onRestoreOriginal={handleRestoreActiveVariant}
       />
     </section>
   );

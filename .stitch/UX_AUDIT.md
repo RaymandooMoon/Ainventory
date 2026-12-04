@@ -12,7 +12,7 @@
 
 | # | 자산 | 코드 앵커 | 보존 규칙 |
 | :--- | :--- | :--- | :--- |
-| A1 | AI 모델 기반 착장 생성 흐름 (Gemini 멀티앵글 VTON, 캐시·보관함·0 크레딧 재사용, Staged CTA, 자동 생성 토글) | `src/components/Studio2DFittingViewer.jsx` (`synthesizeGeminiMultiAngleVton`, `studio-vton-staged-bar`, `studio-vton-history-*`), `src/services/vton2DService.ts` | 생성/캐시/히스토리 상태기계와 `data-vton-*` 속성 불변 |
+| A1 | AI 모델 기반 착장 생성 흐름 (Gemini 멀티앵글 VTON, 캐시·보관함·0 크레딧 재사용, Staged CTA, 자동 생성 토글) | `src/components/Studio2DFittingViewer.jsx` (`synthesizeGeminiMultiAngleVton`, `studio-vton-staged-bar`, `studio-vton-history-*`), `src/services/vton2DService.ts` (barrel → `src/services/vton2d/*.ts`) | 생성/캐시/히스토리 상태기계와 `data-vton-*` 속성 불변 |
 | A2 | 동적 날씨 캔버스 오버레이 (비·눈·강풍·폭염 파티클, 우산 충돌, 젖은 바닥 반사) | `WeatherCanvasOverlay.tsx`, `WeatherForegroundCanvas.tsx`, `FittingWeatherGroundDeck.tsx`, `FittingAtelierBackdrop.tsx` | `pointer-events: none`, z-30 레이어 순서 불변 |
 | A3 | 대칭 Top HUD (좌 줌 배율 · 중앙 날씨 캡슐 · 우 보관함) + 연속 핀치 줌 / 팬 | `.studio-stage-top-hud`, `data-vton-zoom-level`, `EditorialFlatLayBoard` `onZoomChange/onPanChange` | 3-슬롯 대칭 그리드 유지, 줌 단계 `[1, 1.2, 1.5]` + 연속 핀치 |
 | A4 | 착용 중 아이템 상세 스펙 카드 / 좌측 착용 슬롯 독 | `.studio-worn-slots-dock`, `data-studio-slot`, `ItemDetailSheet.jsx` | 슬롯 L/R 배지, 해제 버튼, 포커스 동작 유지 |

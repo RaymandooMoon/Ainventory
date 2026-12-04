@@ -332,8 +332,12 @@ if (isDirectEntrypoint()) {
   const sessionSweepTimer = setInterval(async () => {
     try {
       const nowIso = new Date().toISOString();
+      const directorCutoffDate = new Date(Date.now() - 14 * 86_400_000).toISOString().slice(0, 10);
       await db.prepare('DELETE FROM sessions WHERE expires_at <= ?').run(nowIso);
       await db.prepare('DELETE FROM openrouter_pkce_states WHERE expires_at <= ?').run(nowIso);
+      await db
+        .prepare('DELETE FROM daily_outfit_director_cache WHERE target_date < ?')
+        .run(directorCutoffDate);
       await sweepExpiredMcpOAuthRows(db);
     } catch (err) {
       console.warn('[Server] Expired session sweep warning:', err?.message || err);
