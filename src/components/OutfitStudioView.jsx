@@ -1217,6 +1217,7 @@ export default function OutfitStudioView({
   );
   const [mobileSheetOpen, setMobileSheetOpen] = useState(false);
   const [weatherPopupOpen, setWeatherPopupOpen] = useState(false);
+  const [navOpacity, setNavOpacity] = useState(() => getStoredNavOpacity());
   const [manualRainUmbrellaCleared, setManualRainUmbrellaCleared] = useState(false);
   const [lookStyleConfig, setLookStyleConfig] = useState(() => readStoredLookStyleConfig());
   const isPremiumUser = useMemo(() => hasPremiumFeatureAccess(user), [user]);
