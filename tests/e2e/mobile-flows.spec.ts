@@ -442,9 +442,105 @@ test.describe('Apple HIG Inventory-First IA & 2.5D Pipeline E2E', () => {
     await expect(studioCanvas.locator('[data-flatlay-item-slot="top"]')).toBeVisible();
     await expect(studioCanvas.locator('[data-studio-slot="top"]')).toHaveCount(1);
 
-    // 2. Open unified Weather · Location · Look 1/2 popup via capsule and verify Today default + 비 -> 예보 clearing + Warm Spring
+    // 2. Verify Apple-style press-and-hold in-place expansion directly from the top weather capsule,
+    //    then confirm quick-tap expansion, Today default, 비 -> 예보 clearing, and Warm Spring
+    const capsuleRectBefore = await weatherCapsule.boundingBox();
+    expect(capsuleRectBefore).not.toBeNull();
+    if (capsuleRectBefore) {
+      const cx = capsuleRectBefore.x + capsuleRectBefore.width / 2;
+      const cy = capsuleRectBefore.y + capsuleRectBefore.height / 2;
+
+      // Dragging > 14px during press-and-hold must cancel expansion cleanly (and not trigger tap on lift)
+      await weatherCapsule.evaluate((el) => {
+        const r = el.getBoundingClientRect();
+        const x0 = r.left + r.width / 2;
+        const y0 = r.top + r.height / 2;
+        el.dispatchEvent(
+          new PointerEvent('pointerdown', {
+            bubbles: true,
+            clientX: x0,
+            clientY: y0,
+            button: 0,
+            pointerId: 7,
+            isPrimary: true,
+          })
+        );
+        el.dispatchEvent(
+          new PointerEvent('pointermove', {
+            bubbles: true,
+            clientX: x0 + 28,
+            clientY: y0 + 4,
+            pointerId: 7,
+            isPrimary: true,
+          })
+        );
+        el.dispatchEvent(
+          new PointerEvent('pointerup', {
+            bubbles: true,
+            clientX: x0 + 28,
+            clientY: y0 + 4,
+            pointerId: 7,
+            isPrimary: true,
+          })
+        );
+        // Simulate the browser's click-on-lift when pointerup still lands inside the capsule
+        el.dispatchEvent(
+          new MouseEvent('click', {
+            bubbles: true,
+            cancelable: true,
+            detail: 1,
+            clientX: x0 + 28,
+            clientY: y0 + 4,
+          })
+        );
+      });
+      await expect(weatherCapsule).toHaveAttribute('data-weather-press-state', 'idle');
+      await expect(weatherPanel).toHaveCount(0);
+      await page.waitForTimeout(450);
+      await expect(weatherPanel).toHaveCount(0);
+
+      // Holding steady on the capsule expands the Dynamic Island in-place before finger lift
+      await page.mouse.move(cx, cy);
+      await page.mouse.down();
+      await expect(weatherPanel).toBeVisible({ timeout: 2500 });
+      await expect(weatherPanel).toHaveAttribute('data-weather-island-expanded', 'true');
+      await expect(weatherPanel).toHaveAttribute('data-weather-open-trigger', 'long-press');
+      await page.mouse.up();
+      // Lifting finger right after long-press expansion must keep the island open
+      await expect(weatherPanel).toBeVisible();
+      await weatherPanel.evaluate(async (el) => {
+        await Promise.all(
+          el
+            .getAnimations({ subtree: true })
+            .filter((anim) => Number.isFinite(anim.effect?.getComputedTiming().iterations ?? 1))
+            .map((anim) => anim.finished.catch(() => {}))
+        );
+      });
+      const longPressBox = await weatherPanel.boundingBox();
+      expect(longPressBox).not.toBeNull();
+      if (longPressBox) {
+        expect(Math.abs(longPressBox.y - capsuleRectBefore.y)).toBeLessThanOrEqual(16);
+      }
+      await weatherPanel.locator('[data-weather-island-close="true"]').click();
+      await expect(weatherPanel).toHaveCount(0);
+      await expect(studioCanvas.locator('[data-weather-discover-hint="true"]')).toHaveCount(0);
+      expect(
+        await page.evaluate(() => window.localStorage.getItem('ainventory_weather_island_hint_seen_v1'))
+      ).toBe('1');
+
+      // Keyboard Enter immediately after closing a long-pressed island must still open it
+      await weatherCapsule.focus();
+      await page.keyboard.press('Enter');
+      await expect(weatherPanel).toBeVisible();
+      await expect(weatherPanel).toHaveAttribute('data-weather-open-trigger', 'tap');
+      await page.keyboard.press('Escape');
+      await expect(weatherPanel).toHaveCount(0);
+    }
+
     await weatherCapsule.click();
     await expect(weatherPanel).toBeVisible();
+    await expect(weatherPanel).toHaveAttribute('data-weather-island-expanded', 'true');
+    await expect(weatherPanel).toHaveAttribute('data-weather-open-trigger', 'tap');
     await weatherPanel.evaluate(async (el) => {
       await Promise.all(
         el
@@ -459,6 +555,9 @@ test.describe('Apple HIG Inventory-First IA & 2.5D Pipeline E2E', () => {
     if (panelBox && vpSize) {
       expect(panelBox.y).toBeGreaterThanOrEqual(0);
       expect(panelBox.y + panelBox.height).toBeLessThanOrEqual(vpSize.height + 1);
+      if (capsuleRectBefore) {
+        expect(Math.abs(panelBox.y - capsuleRectBefore.y)).toBeLessThanOrEqual(16);
+      }
     }
     await expect(weatherPanel).toContainText('오늘 날씨 코디');
     await expect(weatherPanel.locator('[data-weather-source-caption="true"]')).toContainText(

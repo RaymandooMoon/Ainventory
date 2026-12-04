@@ -695,25 +695,31 @@ export const USER_PROCESS_MAP: readonly UserProcessJourney[] = Object.freeze([
     id: 'UPM-STUDIO-03',
     domain: 'studio',
     priority: 'P1',
-    titleKo: '실시간 날씨 · 목적지 스트리트뷰 무대 연출 및 Look 1/2 3종 AI 코디 추천',
-    titleEn: 'Live Weather, Street View Staging & Look 1/2 3-Variant AI Picks',
+    titleKo: '실시간 날씨 다이내믹 아일랜드 · 스트리트뷰 무대 연출 및 Look 1/2 3종 AI 코디 추천',
+    titleEn: 'Live Weather Dynamic Island, Street View Staging & Look 1/2 3-Variant AI Picks',
     actor: 'member',
     entry: {
       route: '/',
-      triggerLabelKo: '스튜디오 상단 날씨 캡슐·장소 검색, AI 코디 추천 버튼 또는 오후 8시 내일 코디 팝업 선택',
+      triggerLabelKo:
+        '스튜디오 상단 날씨 캡슐 400ms 길게 누르기·빠른 탭(첫 방문 힌트 포함), 장소 검색, AI 코디 추천 버튼 또는 오후 8시 내일 코디 팝업 선택',
       selector: '[data-atelier-weather-capsule="true"]',
     },
     steps: [
-      '상단 3존 HUD 중앙 다이나믹 아일랜드 날씨 필(탭: 설정 열기 / 420ms 길게 누르기: 상세 날씨 인라인 확장)과 좌측 아이콘 전용 생성 제어 제공',
-      '현재 위치 또는 검색 목적지 날씨(GET /api/weather/recommendations)·스트리트뷰 배경 로드 및 7일 착용 이력 기반 비연속·날씨 최우선 조합 산출',
-      '1일 1회 DB 캐시 하이브리드 AI 디렉터로 Look 1·Look 2 각 3가지 코디(1/2/3) 구성 및 우천 시 자동 우산 제안',
+      '상단 3존 HUD 중앙 날씨 캡슐([data-atelier-weather-capsule="true"]) 첫 방문 힌트([data-weather-discover-hint="true"]) 확인 후 400ms 길게 누르기(14px 초과 드래그 시 취소) 또는 빠른 탭·키보드 Enter로 WeatherDynamicIslandModal([data-weather-island-expanded="true"], [data-weather-open-trigger])을 제자리 확장',
+      '확장된 날씨 아일랜드에서 오늘/내일 전환·도시/시나리오 변경·현재 위치 또는 검색 목적지 날씨(GET /api/weather/recommendations)·스트리트뷰 배경 로드 후 접기 버튼([data-weather-island-close="true"])·Esc·배경 탭으로 복귀',
+      '1일 1회 DB 캐시 하이브리드 AI 디렉터로 Look 1·Look 2 각 3가지 코디(1/2/3) 구성 및 우천 시 자동 우산 제안·무대 날씨 레이어([data-effective-weather]) 반영',
       '상단 우측 Look 1/2 및 1·2·3 버튼 클릭 시 무료 1번/프리미엄 2·3번 착장과 전체·아이템별 코디 해설 팝업(직접 편집 시 실시간 재평가·원복 포함) 제공',
     ],
     exit: {
-      outcomeKo: '날씨 레이어·다이나믹 아일랜드 상세, Look 1/2 (1·2·3번) AI 착장 및 전체·아이템별 선정 이유 팝업 즉시 반영',
+      outcomeKo:
+        '제자리 확장 날씨 아일랜드([data-weather-island-expanded="true"])와 날씨 레이어([data-effective-weather]), Look 1/2 (1·2·3번) AI 착장 및 전체·아이템별 선정 이유 팝업이 즉시 반영됨',
+      selector: '[data-weather-island-expanded="true"]',
       apiEndpoints: ['GET /api/weather/recommendations', 'POST /api/auth/cbt-upgrade-premium'],
     },
     sourceFiles: [
+      'src/components/weather/WeatherDynamicIslandModal.tsx',
+      'src/components/weather/weatherIslandLayout.ts',
+      'src/components/weather/WeatherDynamicIsland.css',
       'src/components/StageStreetViewMapSheet.tsx',
       'src/components/WeatherCanvasOverlay.tsx',
       'src/components/OutfitStudioView.jsx',
@@ -730,9 +736,14 @@ export const USER_PROCESS_MAP: readonly UserProcessJourney[] = Object.freeze([
       'server/mapsBackdropService.js',
     ],
     coverage: {
-      e2e: ['tests/e2e/mobile-flows.spec.ts', 'tests/e2e/inclusive-isometric-vton.spec.ts', 'tests/e2e/vton-2d-viewer.spec.ts'],
-      api: ['tests/api/serverSecurityAndEnvelope.test.ts', 'tests/api/weatherLookVariantsPaywall.test.ts'],
+      e2e: [
+        'tests/e2e/mobile-flows.spec.ts',
+        'tests/e2e/inclusive-isometric-vton.spec.ts',
+        'tests/e2e/vton-2d-viewer.spec.ts',
+      ],
+      api: ['tests/api/garmentMetadataCrud.test.ts', 'tests/api/weatherLookVariantsPaywall.test.ts'],
       unit: [
+        'tests/unit/weatherDynamicIsland.test.ts',
         'tests/unit/liveWeatherResolution.test.ts',
         'tests/unit/mapsPlaceBackdrop.test.ts',
         'tests/unit/outfitStylingEngine.test.ts',

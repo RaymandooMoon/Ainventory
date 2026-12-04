@@ -1469,36 +1469,50 @@ test.describe('2D Editorial Fashion Virtual Try-On Viewer & Scope-Safe Pipeline'
     expect(initialHudGeom!.leftRightOverlap).toBe(false);
     expect(initialHudGeom!.centerDeltaPx).toBeLessThanOrEqual(20);
 
-    // 2. Dynamic Island Weather Pill: Press-and-hold (>= 420ms) expands inline card without opening modal,
-    //    settings CTA transitions cleanly into `#weather-recommend-panel`, and quick tap opens settings directly
-    const islandCard = studioCanvas.locator('[data-weather-island-card="true"]');
-    await expect(islandCard).toHaveCount(0);
+    // 2. Unified Apple Dynamic Island Weather Pill: Press-and-hold (>= 400ms) morphs the top pill
+    //    directly in-place into `#weather-recommend-panel` with live settings editable right there
+    //    (no separate popup or intermediate read-only card), and quick tap expands the same island
+    const capsuleRectBefore = await weatherCapsule.boundingBox();
+    expect(capsuleRectBefore).not.toBeNull();
     await weatherCapsule.dispatchEvent('pointerdown', {
       pointerId: 1,
       button: 0,
       isPrimary: true,
     });
-    await page.waitForTimeout(500);
+    await expect(weatherPanel).toBeVisible({ timeout: 2500 });
+    await expect(weatherPanel).toHaveAttribute('data-weather-island-expanded', 'true');
+    await expect(weatherPanel).toHaveAttribute('data-weather-open-trigger', 'long-press');
+    await expect(weatherCapsule).toHaveAttribute('data-weather-island-expanded', 'true');
     await weatherCapsule.dispatchEvent('pointerup', {
       pointerId: 1,
       button: 0,
       isPrimary: true,
     });
-    await expect(islandCard).toBeVisible();
-    await expect(weatherCapsule).toHaveAttribute('data-weather-island-expanded', 'true');
-    await expect(weatherPanel).toHaveCount(0);
-
-    // Transition from expanded Dynamic Island -> Weather Settings modal
-    await islandCard.locator('[data-weather-island-open-settings="true"]').click();
-    await expect(islandCard).toHaveCount(0);
     await expect(weatherPanel).toBeVisible();
-    await page.keyboard.press('Escape');
+    await expect(weatherPanel.locator('select.weather-city-select')).toBeVisible();
+    await expect(weatherPanel.locator('button[data-weather-scenario="live"]')).toBeVisible();
+    if (capsuleRectBefore) {
+      await weatherPanel.evaluate(async (el) => {
+        await Promise.all(
+          el
+            .getAnimations({ subtree: true })
+            .filter((anim) => Number.isFinite(anim.effect?.getComputedTiming().iterations ?? 1))
+            .map((anim) => anim.finished.catch(() => {}))
+        );
+      });
+      const expandedBox = await weatherPanel.boundingBox();
+      expect(expandedBox).not.toBeNull();
+      if (expandedBox) {
+        expect(Math.abs(expandedBox.y - capsuleRectBefore.y)).toBeLessThanOrEqual(16);
+      }
+    }
+    await weatherPanel.locator('[data-weather-island-close="true"]').click();
     await expect(weatherPanel).toHaveCount(0);
 
-    // Quick tap (< 420ms) opens `#weather-recommend-panel` directly without expanding inline island card
+    // Quick tap (< 400ms) expands the same in-place Dynamic Island cleanly
     await weatherCapsule.click();
     await expect(weatherPanel).toBeVisible();
-    await expect(islandCard).toHaveCount(0);
+    await expect(weatherPanel).toHaveAttribute('data-weather-open-trigger', 'tap');
     await page.keyboard.press('Escape');
     await expect(weatherPanel).toHaveCount(0);
 
