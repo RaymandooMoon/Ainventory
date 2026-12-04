@@ -2562,6 +2562,9 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
           setStatusToast(null);
           refreshHistoryList();
           return;
+        } else {
+          setAiLoading(false);
+          showToast(outcome.reason || 'gemini_unavailable');
         }
 
         if (demoShowcaseEnabled && outcome.reason !== 'aborted') {
