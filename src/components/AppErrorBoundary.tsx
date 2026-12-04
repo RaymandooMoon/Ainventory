@@ -8,6 +8,17 @@ export type CrashReportStatus = 'idle' | 'sending' | 'sent' | 'failed';
 export interface AppErrorBoundaryProps {
   readonly children: ReactNode;
   readonly onReset?: () => void;
+  readonly compact?: boolean;
+}
+
+const MODULE_LOAD_ERROR_PATTERN =
+  /importing a module script failed|failed to fetch dynamically imported module|error loading dynamically imported module|loading (?:css )?chunk \S+ failed/i;
+
+export function isModuleLoadError(error: Error | null): boolean {
+  if (!error) return false;
+  const name = String(error.name || '');
+  const message = String(error.message || '');
+  return name === 'ChunkLoadError' || MODULE_LOAD_ERROR_PATTERN.test(message);
 }
 
 interface AppErrorBoundaryState {
@@ -135,8 +146,13 @@ export default class AppErrorBoundary extends Component<
   }
 
   private handleRetry = (): void => {
-    const shouldHardReload = this.state.crashCount >= 2 && !this.props.onReset;
-    if (shouldHardReload && typeof window !== 'undefined' && window.location) {
+    const isChunkError = isModuleLoadError(this.state.error);
+    const shouldHardReload = isChunkError || (this.state.crashCount >= 2 && !this.props.onReset);
+    if (
+      shouldHardReload &&
+      typeof window !== 'undefined' &&
+      typeof window.location?.reload === 'function'
+    ) {
       window.location.reload();
       return;
     }
@@ -207,6 +223,7 @@ export default class AppErrorBoundary extends Component<
     const theme = resolveRecoveryTheme();
     const isEn = lang === 'en';
     const isDark = theme === 'dark';
+    const isChunkError = isModuleLoadError(this.state.error);
 
     const palette = isDark
       ? {
@@ -231,12 +248,12 @@ export default class AppErrorBoundary extends Component<
         };
 
     const containerStyle: CSSProperties = {
-      minHeight: '100dvh',
+      minHeight: this.props.compact ? '60dvh' : '100dvh',
       width: '100%',
       display: 'flex',
       alignItems: 'center',
       justifyContent: 'center',
-      padding: '24px',
+      padding: this.props.compact ? '16px' : '24px',
       boxSizing: 'border-box',
       backgroundColor: palette.bg,
       color: palette.inkPrimary,
@@ -352,12 +369,22 @@ export default class AppErrorBoundary extends Component<
             i
           </div>
           <h1 style={titleStyle}>
-            {isEn ? 'Something went wrong loading this screen' : '잠시 화면을 불러오지 못했어요'}
+            {isChunkError
+              ? isEn
+                ? 'Screen update required'
+                : '화면을 새로 불러와야 해요'
+              : isEn
+                ? 'Something went wrong loading this screen'
+                : '잠시 화면을 불러오지 못했어요'}
           </h1>
           <p style={descStyle}>
-            {isEn
-              ? 'Trying again usually fixes this right away. If it keeps happening, send us the details below.'
-              : '다시 시도하면 대부분 바로 돌아와요. 같은 문제가 계속되면 아래 버튼으로 알려주세요.'}
+            {isChunkError
+              ? isEn
+                ? 'A newer version was deployed or the connection was briefly interrupted. Reloading restores the latest screen.'
+                : '새 버전이 적용되었거나 네트워크 연결이 잠시 끊겼어요. 새로고침하면 최신 화면으로 이어집니다.'
+              : isEn
+                ? 'Trying again usually fixes this right away. If it keeps happening, send us the details below.'
+                : '다시 시도하면 대부분 바로 돌아와요. 같은 문제가 계속되면 아래 버튼으로 알려주세요.'}
           </p>
 
           {this.state.reportStatus === 'sent' && (
@@ -383,7 +410,13 @@ export default class AppErrorBoundary extends Component<
               style={primaryBtnStyle}
               onClick={this.handleRetry}
             >
-              {isEn ? 'Try again' : '다시 시도'}
+              {isChunkError
+                ? isEn
+                  ? 'Reload page'
+                  : '새로고침하기'
+                : isEn
+                  ? 'Try again'
+                  : '다시 시도'}
             </button>
             <button
               type="button"
