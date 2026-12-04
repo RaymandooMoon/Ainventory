@@ -373,7 +373,7 @@ export function computeOutfitComboId(
     })
     .join('|');
   const handSig = hasBag && normalizedHand === 'left' ? `${baseSig}|hand:left` : baseSig;
-  const sagSig = options?.saggingFit ? `${handSig}|sag:3` : handSig;
+  const sagSig = options?.saggingFit ? `${handSig}|sag:4` : handSig;
   const tuckToken = resolveTopTuckHashToken(options?.topTuckMode, slots, {
     saggingFit: Boolean(options?.saggingFit),
   });

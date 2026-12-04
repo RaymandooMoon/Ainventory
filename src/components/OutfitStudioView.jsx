@@ -2737,31 +2737,11 @@ export default function OutfitStudioView({
     [garments, activeProfileGender]
   );
 
-  const applySaggingPolicyForStyle = useCallback(
-    (styleKey, mappedSlots) => {
-      const eligible = isSaggingEligibleBottom(mappedSlots?.bottom);
-      if (styleKey === 'hiphop' && eligible) {
-        setSaggingFit(true);
-        setStreetSaggingPrompt(false);
-        if (!mappedSlots.underwear) {
-          const preferred = findPreferredHipHopUnderwear(garments);
-          if (preferred) {
-            return { ...mappedSlots, underwear: preferred };
-          }
-        }
-        return mappedSlots;
-      }
-      if (styleKey === 'street' && eligible) {
-        setSaggingFit(false);
-        setStreetSaggingPrompt(true);
-        return mappedSlots;
-      }
-      setSaggingFit(false);
-      setStreetSaggingPrompt(false);
-      return mappedSlots;
-    },
-    [findPreferredHipHopUnderwear, garments]
-  );
+  const applySaggingPolicyForStyle = useCallback((_styleKey, mappedSlots) => {
+    setSaggingFit(false);
+    setStreetSaggingPrompt(false);
+    return mappedSlots;
+  }, []);
 
   const uniqueSavedOutfits = useMemo(() => {
     const seen = new Set();

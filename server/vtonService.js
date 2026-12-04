@@ -1674,7 +1674,7 @@ export function computeVtonHashes(normalizedProfile, resolvedSlots = {}) {
     styleMode,
     weatherKey,
     layoutKey,
-    saggingFit: normalizedProfile.saggingFit ? 'v3-low-hip-baggy-sag' : false,
+    saggingFit: normalizedProfile.saggingFit ? 'v4-untucked-overhang-sag' : false,
     ...(effectiveTopTuckMode !== 'auto' ? { topTuckMode: effectiveTopTuckMode } : {}),
     underwearLookbook: isUnderwearLookbook ? 'v2-intimates-lookbook' : false,
     avatarConfigHash: normalizedProfile.avatarConfigHash || null,
@@ -2866,7 +2866,7 @@ THIS ATTACHED IMAGE IS THE ALREADY-VERIFIED ${secLabel} VIEW OF THIS EXACT SAME 
       } else if (slot === 'bottom') {
         placementCue = `DEEP HIP-HOP SAGGING PANTS FIT OVERRIDE (TRANSFORM INTO EXTREME LOW-SLUNG BAGGY DROP-CROTCH): Pull these exact pants DRASTICALLY LOW down off the hips to KNUCKLE / UPPER-THIGH HEIGHT — pant waistband, drawstring, and top pockets sit across the LOWER PELVIS / TOP OF THIGHS in front and across the LOWER BUTTOCKS in back (leaving 10cm–14cm of exposed underwear cleanly above the pant waist!). Force an unmistakable EXTREME DROP-CROTCH hanging visibly BELOW THE FINGERTIPS near MID-THIGH, conspicuously low-sitting rear pockets near the upper hamstrings in rear views, WIDE OVERSIZED SLOUCHY BAGGY LEGS (do NOT render slim/tight legs even if the flat-lay photo looks straight!), and HEAVY STACKED / POOLED FABRIC FOLDS resting over the boots/sneakers.`;
       } else if (slot === 'top') {
-        placementCue = `FLAT STRAIGHT-HEM STREETWEAR DRAPE (NORMAL RELAXED LENGTH — ZERO CROP-TOP, ZERO ROLL-UP, ZERO BUNCHING): Keep this top at FULL NORMAL RELAXED STREETWEAR LENGTH covering the entire stomach/navel, ending cleanly at HIP-BONE / WRIST-BONE height right at the top edge of the low-slung underwear waistband with a 100% FLAT, STRAIGHT, LOOSE, CRISP, UNGATHERED horizontal bottom hem — NEVER crop it short up at the ribs/elbows, NEVER roll, tuck, scrunch, or curve the bottom edge inward! Keep the tall low-hip exposed underwear and deeply dropped baggy pants below 100% unobstructed across all views.`;
+        placementCue = `FLAT STRAIGHT-HEM STREETWEAR DRAPE (NORMAL RELAXED LENGTH — ZERO CROP-TOP, ZERO TUCK-INTO-UNDERWEAR, ZERO ROLL-UP): Keep this top at FULL NORMAL RELAXED STREETWEAR LENGTH covering the entire stomach/navel, ending cleanly at HIP-BONE / WRIST-BONE height with a 100% FLAT, STRAIGHT, LOOSE, CRISP, UNGATHERED horizontal bottom hem hanging 100% OUTSIDE in front of the underwear waistband with natural fabric thickness and a soft cast shadow falling downward — NEVER tuck the shirt/sweatshirt hem inside the underwear elastic waistband, NEVER let the underwear band wrap over the outside of the top hem, NEVER crop it short up at the ribs/elbows, and NEVER roll or curve the bottom edge inward! Keep the tall low-hip exposed underwear and deeply dropped baggy pants below 100% unobstructed across all views.`;
       } else if (slot === 'top_mid' || slot === 'outer_mid' || slot === 'outer') {
         placementCue = `${placementCue} Keep front cleanly unbuttoned/open with flat straight ungathered vertical hems (NEVER bunched/cinched) so the low-hip exposed sagging underwear and deeply low-slung baggy pants remain clearly legible.`;
       } else if (slot === 'acc_belt') {

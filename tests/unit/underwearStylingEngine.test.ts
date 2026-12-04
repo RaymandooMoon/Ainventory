@@ -180,6 +180,8 @@ test('server buildGeminiTryOnPrompt applies deep sagging per-slot overrides, ant
   assert.ok(prompt.includes('HERO EXPOSED SAGGING LAYER'));
   assert.ok(prompt.includes('DEEP HIP-HOP SAGGING PANTS FIT OVERRIDE'));
   assert.ok(prompt.includes('FLAT STRAIGHT-HEM STREETWEAR DRAPE'));
+  assert.ok(prompt.includes('ZERO TUCK-INTO-UNDERWEAR'));
+  assert.ok(prompt.includes('NEVER tuck the shirt/sweatshirt hem inside the underwear elastic waistband'));
   assert.ok(prompt.includes('WRIST-BONE height'));
   assert.ok(prompt.includes('BELOW THE FINGERTIPS'));
   assert.ok(prompt.includes('BRIGHT CRISP WHITE'));
