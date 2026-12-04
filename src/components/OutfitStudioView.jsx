@@ -730,6 +730,9 @@ function mapWeatherRecToSlots(rec, allGarments, weather, options = {}) {
       const itemId = Number(item.id);
       if (Number.isFinite(itemId) && assignedGarmentIds.has(itemId)) continue;
       const defaultKey = mapGarmentToDefaultSubSlot(item);
+      if (defaultKey === 'acc_umbrella' && !allowOutdoorUmbrella) {
+        continue;
+      }
       if (defaultKey === 'acc_belt' && !isBottomBeltAllowed(next.bottom)) {
         continue;
       }

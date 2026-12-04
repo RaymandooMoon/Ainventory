@@ -4205,8 +4205,8 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
             aria-expanded={Boolean(weatherPopupOpen || weatherIslandExpanded)}
             aria-label={
               isEn
-                ? `${resolvedLocationLabel} ${capsuleTempC}°C, ${capsuleStatusWord}. Tap for weather settings or press and hold to expand details.`
-                : `${resolvedLocationLabel} ${capsuleTempC}°C, ${capsuleStatusWord}. 탭하면 날씨 설정을 열고, 길게 누르면 상세 날씨를 펼쳐요.`
+                ? `${resolvedLocationLabel} ${capsuleTempC}°C, ${weatherBadgeMeta.curationLabel}. Tap for weather settings or press and hold to expand details.`
+                : `${resolvedLocationLabel} ${capsuleTempC}°C, ${weatherBadgeMeta.curationLabel}. 탭하면 날씨 설정을 열고, 길게 누르면 상세 날씨를 펼쳐요.`
             }
             title={
               isEn
@@ -4227,7 +4227,7 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
               {compactIslandLocationLabel} · {capsuleTempC}°C
             </strong>
             <span className="sr-only" data-weather-capsule-datetime="true">
-              {weatherCapsuleDateTimeLabel} · {weatherBadgeMeta.tempText}
+              {weatherCapsuleDateTimeLabel} · {weatherBadgeMeta.tempText} · {capsuleStatusWord}
             </span>
           </button>
 
