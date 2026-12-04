@@ -405,4 +405,46 @@ test('server buildGeminiTryOnPrompt supports standalone lingerie/intimates lookb
   assert.ok(!singleThongPrompt.includes('straight tailored studio trousers'));
 });
 
+test('CBT #15: dressed sweatshirt + pants + underwear with sagging OFF enforces concealment and omits raw underwear reference/waistband prompt', async () => {
+  const { buildGeminiTryOnPrompt, normalizeVtonProfile } = await import('../../server/vtonService.js');
+  const maleProfile = normalizeVtonProfile({ gender: 'male', viewAngleDeg: 0, saggingFit: false });
+
+  const prompt = buildGeminiTryOnPrompt(maleProfile, {
+    top: {
+      slot: 'top',
+      category: 'top',
+      subcategory: 'sweatshirt',
+      name: '헤비 코튼 그레이 맨투맨',
+      colorName: '그레이',
+      colorHex: '#6E7278',
+      fabric: 'cotton',
+    },
+    bottom: {
+      slot: 'bottom',
+      category: 'bottom',
+      subcategory: 'denim',
+      name: '다크 인디고 와이드 데님 팬츠',
+      colorName: '인디고',
+      colorHex: '#253145',
+      fabric: 'denim',
+    },
+    underwear: {
+      slot: 'underwear',
+      category: 'underwear',
+      subcategory: 'boxer_briefs',
+      name: '블랙 로고 밴드 드로즈 언더웨어',
+      colorName: '블랙',
+      colorHex: '#161618',
+      fabric: 'cotton',
+      packshot: { mimeType: 'image/webp', base64Data: 'AAAA' },
+    },
+  });
+
+  assert.ok(prompt.includes('STRICT UNDERWEAR CONCEALMENT RULE (SAGGING OFF)'));
+  assert.ok(prompt.includes('OPAQUE OUTERWEAR UNDERWEAR CONCEALMENT LOCK'));
+  assert.ok(!prompt.includes('Garment reference (underwear)'));
+  assert.ok(!prompt.includes('Faithfully copy the exact waistband detail'));
+  assert.ok(!prompt.includes('HERO EXPOSED SAGGING LAYER'));
+});
+
 

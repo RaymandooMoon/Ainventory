@@ -2824,6 +2824,11 @@ THIS ATTACHED IMAGE IS THE ALREADY-VERIFIED ${secLabel} VIEW OF THIS EXACT SAME 
       layeringRules.push(`- ${underwearInteraction.vtonDirective}`);
     }
   }
+  if (hasAnyUnderwear && !isUnderwearLookbookMode && !isSaggingActive) {
+    layeringRules.push(
+      '- STRICT UNDERWEAR CONCEALMENT RULE (SAGGING OFF): The model is fully dressed in normal outerwear/top and trousers. Keep ALL underwear/undergarments 100% hidden underneath the outer clothes — NEVER expose an underwear waistband, elastic logo band, or boxer/briefs fabric between the sweatshirt/top hem and the pants waistband. Let the top hem meet or naturally overlap the pants waistband cleanly.'
+    );
+  }
 
   parts.push({ text: layeringRules.join('\n') });
 
@@ -2843,6 +2848,11 @@ THIS ATTACHED IMAGE IS THE ALREADY-VERIFIED ${secLabel} VIEW OF THIS EXACT SAME 
     });
   }
   for (const slot of equippedKeys) {
+    // Prevent Gemini from exposing underwear waistbands between tops (e.g. sweatshirts) and pants
+    // by omitting raw underwear garment references & packshot photos on normal dressed outfits.
+    if ((slot === 'underwear' || slot === 'underwear_top') && !isUnderwearLookbookMode && !isSaggingActive) {
+      continue;
+    }
     const item = resolvedSlots[slot];
     let placementCue =
       item.isBag || slot === 'accessory'

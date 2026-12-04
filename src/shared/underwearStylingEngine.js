@@ -421,7 +421,7 @@ export function evaluateUnderwearOuterInteraction({ underwear, outerGarment, gen
       tipEn = 'Clean, seamless pairing ready for bright studio or daylight wear.';
       vtonDirective = isDressOrSkirt
         ? `CLEAN SEAMLESS UNDERLAYER FIT: Because the model wears ${underwear.name || 'seamless nude underwear'} underneath ${outerName || 'the outer garment'}, keep the outer fabric drape completely smooth, opaque, and free of any visible color show-through or panty lines.`
-        : '';
+        : `OPAQUE OUTERWEAR UNDERWEAR CONCEALMENT LOCK: The outer garment (${outerName || 'pants/top'}) is opaque and sagging fit is OFF — keep the undergarment 100% concealed beneath the top and trousers with ZERO exposed underwear waistband, elastic band, or boxer fabric peeking between the top hem and the pants waist.`;
     }
   }
 
