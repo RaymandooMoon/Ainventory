@@ -119,31 +119,69 @@ import { fetchProgressionSnapshot } from './services/possessionCaptureService.ts
 import { exchangeOpenRouterPkce, fetchMcpOAuthConsentRequest } from './services/alwaysOnAiService.ts';
 import LevelUpToast from './components/progression/LevelUpToast.tsx';
 
-const LoginView = lazy(() => import('./components/LoginView.jsx'));
-const WardrobeView = lazy(() => import('./components/WardrobeView.jsx'));
-const ItemDetailSheet = lazy(() => import('./components/ItemDetailSheet.jsx'));
-const OutfitStudioView = lazy(() => import('./components/OutfitStudioView.jsx'));
-const CalendarView = lazy(() => import('./components/CalendarView.jsx'));
-const StatsView = lazy(() => import('./components/StatsView.jsx'));
-const SkinToneAnalysisModal = lazy(() => import('./components/SkinToneAnalysisModal.jsx'));
-const AccountSettingsSheet = lazy(() => import('./components/AccountSettingsSheet.jsx'));
-const AdminManagementView = lazy(() => import('./components/AdminManagementView.jsx'));
-const OnboardingWizardModal = lazy(
+const CHUNK_LOAD_ERROR_PATTERN =
+  /importing a module script failed|failed to fetch dynamically imported module|error loading dynamically imported module|loading (?:css )?chunk \S+ failed/i;
+
+function isChunkImportFailure(error) {
+  if (!error) return false;
+  const name = String(error?.name || '');
+  const message = String(error?.message || '');
+  return name === 'ChunkLoadError' || CHUNK_LOAD_ERROR_PATTERN.test(message);
+}
+
+function lazyWithChunkRetry(importer) {
+  return lazy(async () => {
+    try {
+      return await importer();
+    } catch (firstError) {
+      if (!isChunkImportFailure(firstError)) {
+        throw firstError;
+      }
+      await new Promise((resolve) => {
+        setTimeout(resolve, 350);
+      });
+      return importer();
+    }
+  });
+}
+
+const LoginView = lazyWithChunkRetry(() => import('./components/LoginView.jsx'));
+const WardrobeView = lazyWithChunkRetry(() => import('./components/WardrobeView.jsx'));
+const ItemDetailSheet = lazyWithChunkRetry(() => import('./components/ItemDetailSheet.jsx'));
+const OutfitStudioView = lazyWithChunkRetry(() => import('./components/OutfitStudioView.jsx'));
+const CalendarView = lazyWithChunkRetry(() => import('./components/CalendarView.jsx'));
+const StatsView = lazyWithChunkRetry(() => import('./components/StatsView.jsx'));
+const SkinToneAnalysisModal = lazyWithChunkRetry(
+  () => import('./components/SkinToneAnalysisModal.jsx')
+);
+const AccountSettingsSheet = lazyWithChunkRetry(
+  () => import('./components/AccountSettingsSheet.jsx')
+);
+const AdminManagementView = lazyWithChunkRetry(() => import('./components/AdminManagementView.jsx'));
+const OnboardingWizardModal = lazyWithChunkRetry(
   () => import('./components/onboarding/OnboardingWizardModal.tsx')
 );
-const AdminMegascansLabModal = lazy(() => import('./components/three/AdminMegascansLabModal.tsx'));
-const SharedClosetModal = lazy(() => import('./components/SharedClosetModal.tsx'));
-const InviteLandingOverlay = lazy(() => import('./components/InviteLandingOverlay.tsx'));
+const AdminMegascansLabModal = lazyWithChunkRetry(
+  () => import('./components/three/AdminMegascansLabModal.tsx')
+);
+const SharedClosetModal = lazyWithChunkRetry(() => import('./components/SharedClosetModal.tsx'));
+const InviteLandingOverlay = lazyWithChunkRetry(
+  () => import('./components/InviteLandingOverlay.tsx')
+);
 const CbtFloatingCloudWidget = lazy(() => import('./components/CbtFloatingCloudWidget.tsx'));
-const WardrobeCareArchiveSheet = lazy(
+const WardrobeCareArchiveSheet = lazyWithChunkRetry(
   () => import('./components/WardrobeCareArchiveSheet.tsx')
 );
-const NearbyCareMapModal = lazy(() => import('./components/NearbyCareMapModal.jsx'));
-const AtelierMasterySheet = lazy(
+const NearbyCareMapModal = lazyWithChunkRetry(() => import('./components/NearbyCareMapModal.jsx'));
+const AtelierMasterySheet = lazyWithChunkRetry(
   () => import('./components/progression/AtelierMasterySheet.tsx')
 );
-const AlwaysOnClosetAiSheet = lazy(() => import('./components/ai/AlwaysOnClosetAiSheet.tsx'));
-const McpOAuthConsentModal = lazy(() => import('./components/ai/McpOAuthConsentModal.tsx'));
+const AlwaysOnClosetAiSheet = lazyWithChunkRetry(
+  () => import('./components/ai/AlwaysOnClosetAiSheet.tsx')
+);
+const McpOAuthConsentModal = lazyWithChunkRetry(
+  () => import('./components/ai/McpOAuthConsentModal.tsx')
+);
 
 const DEFAULT_LOCAL_USER = {
   id: 0,
@@ -2282,6 +2320,11 @@ export default function App() {
           <StatusCapsule />
 
       <main className="hig-native-viewport">
+        <AppErrorBoundary
+          compact
+          key={`tab-boundary-${activeTab}`}
+          onReset={() => setRefreshKey((k) => k + 1)}
+        >
         <Suspense
           fallback={
             <div
@@ -2475,6 +2518,7 @@ export default function App() {
             />
           )}
         </Suspense>
+        </AppErrorBoundary>
       </main>
 
       {/* Unified Bottom-Center Floating Glassmorphism Tab Bar */}

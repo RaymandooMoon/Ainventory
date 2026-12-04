@@ -8,10 +8,27 @@ import App from './App.jsx'
 
 const FruitBoxGamePage = lazy(() => import('./minigame/FruitBoxGamePage.tsx'))
 
+const PRELOAD_RELOAD_SESSION_KEY = 'ainventory_preload_reload_v1'
+
 applyIosSafariDocumentFlag()
 
 // Tier 1 Google Maps Platform quota & auth failure listener
 if (typeof window !== 'undefined') {
+  window.addEventListener('vite:preloadError', (event) => {
+    let alreadyReloaded = false
+    try {
+      alreadyReloaded = window.sessionStorage.getItem(PRELOAD_RELOAD_SESSION_KEY) === '1'
+      if (!alreadyReloaded) {
+        window.sessionStorage.setItem(PRELOAD_RELOAD_SESSION_KEY, '1')
+      }
+    } catch {
+      return
+    }
+    if (!alreadyReloaded) {
+      event.preventDefault()
+      window.location.reload()
+    }
+  })
   window.gm_authFailure = () => {
     window.dispatchEvent(new CustomEvent('gmp-quota-exceeded'))
   }
