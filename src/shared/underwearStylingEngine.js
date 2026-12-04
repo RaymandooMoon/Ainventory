@@ -173,6 +173,94 @@ export function doesUnderwearMatchGender(garment, gender = 'male') {
   return true;
 }
 
+const FEMALE_ONLY_GARMENT_CATEGORIES = new Set(['dress', 'onepiece', 'skirt']);
+
+const FEMALE_ONLY_GARMENT_SUBS = new Set([
+  'dress',
+  'onepiece',
+  'slip_dress',
+  'midi_dress',
+  'mini_dress',
+  'long_dress',
+  'knit_dress',
+  'shirt_dress',
+  'skirt',
+  'mini_skirt',
+  'midi_skirt',
+  'long_skirt',
+  'pleated_skirt',
+  'pencil_skirt',
+  'blouse',
+  'heels',
+  'pumps',
+  'slingback',
+  'stiletto',
+  'mary_jane',
+  'stockings',
+  'thigh_high_stockings',
+  'overknee_stockings',
+  'tights',
+  'pantyhose',
+  'camisole',
+  'bustier',
+  'corset',
+]);
+
+const FEMALE_ONLY_GARMENT_NAME_RE =
+  /스타킹|싸이하이|오버니\s*스타킹|스커트|치마|원피스|드레스(?!\s*(?:셔츠|슈즈|팬츠|구두|화|벨트|워치|삭스|양말))|블라우스|펌프스|슬링백|하이힐|스틸레토|메리제인|뷔스티에|캐미솔|코르셋|여성용|여성\s*전용|stockings?|thigh[\s-]*high|over[\s-]*knee\s*stocking|pantyhose|skirt|one[\s-]*piece|\bdress(?!\s*(?:shirt|shoes?|pants|trousers|slacks|belt|watch|socks|coat))\b|blouse|pumps?|slingback|stiletto|high\s*heels?|mary\s*jane|bustier|camisole|corset|\bwomen'?s\b/i;
+
+const MALE_ONLY_GARMENT_NAME_RE = /남성용|남성\s*전용|\bmen'?s\s+only\b/i;
+
+/**
+ * Checks whether a garment of any category is appropriate for the active profile gender
+ * ('male' | 'female') in initial presets and automatic AI outfit recommendations.
+ * Preserves unisex items (hoodies, denim, coats, sneakers, crew socks, dress shirts)
+ * while excluding opposite-gender-specific garments (e.g., thigh-high stockings, skirts,
+ * dresses, blouses, pumps for male profiles; male boxers/explicit mens-only for female).
+ */
+export function doesGarmentMatchProfileGender(garment, gender = 'male') {
+  if (!garment || typeof garment !== 'object') return false;
+  const target = String(gender || 'male').trim().toLowerCase() === 'female' ? 'female' : 'male';
+  const cat = String(garment.category || '').trim().toLowerCase();
+  const sub = String(garment.subcategory || '').trim().toLowerCase();
+
+  if (
+    cat === 'underwear' ||
+    sub === 'underwear' ||
+    FEMALE_ONLY_UNDERWEAR_SUBS.has(sub) ||
+    MALE_ONLY_UNDERWEAR_SUBS.has(sub)
+  ) {
+    return doesUnderwearMatchGender(garment, target);
+  }
+
+  const details = parseDetailsObject(garment);
+  const explicitGender = String(details.target_gender || garment.target_gender || '')
+    .trim()
+    .toLowerCase();
+
+  if (explicitGender === 'male') return target === 'male';
+  if (explicitGender === 'female') return target === 'female';
+  if (explicitGender === 'unisex') return true;
+
+  const searchableName = `${garment.name || ''} ${garment.name_en || ''}`.trim();
+
+  if (target === 'male') {
+    if (
+      FEMALE_ONLY_GARMENT_CATEGORIES.has(cat) ||
+      FEMALE_ONLY_GARMENT_SUBS.has(sub) ||
+      FEMALE_ONLY_GARMENT_NAME_RE.test(searchableName)
+    ) {
+      return false;
+    }
+    return true;
+  }
+
+  if (MALE_ONLY_GARMENT_NAME_RE.test(searchableName)) {
+    return false;
+  }
+  return true;
+}
+
 /**
  * Classifies an underwear item's construction, waistband visibility, and seam profile.
  */

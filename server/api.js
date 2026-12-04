@@ -4597,6 +4597,7 @@ export function createApiRouter(options = {}) {
       closetOwner,
       tpoCategory,
       isPremium: isPremiumAccess,
+      gender: ownerUser?.gender ? String(ownerUser.gender) : undefined,
     };
 
     // Requirement 8.a: If a real user's personal closet is empty, do NOT silently inject seed items!

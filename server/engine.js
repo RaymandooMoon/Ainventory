@@ -25,6 +25,7 @@ import {
   resolveLookStylePresetKey,
   selectDistinctVariantsFromCandidates,
 } from '../src/shared/outfitStylingEngine.js';
+import { doesGarmentMatchProfileGender } from '../src/shared/underwearStylingEngine.js';
 import { computeBodyMetrics } from './wardrobeStatsAndGenerator.js';
 import {
   classifyUvLevel,
@@ -919,9 +920,17 @@ export function prepareWeatherRecommendationPlan(
   userProfile = null,
   options = {}
 ) {
-  const active = (Array.isArray(closetGarments) ? closetGarments : []).filter(
+  const rawActive = (Array.isArray(closetGarments) ? closetGarments : []).filter(
     (g) => g && (!g.status || g.status === 'active')
   );
+  const rawGender = String(options?.gender || userProfile?.gender || '')
+    .trim()
+    .toLowerCase();
+  const profileGender = rawGender === 'female' ? 'female' : rawGender === 'male' ? 'male' : null;
+  const genderFiltered = profileGender
+    ? rawActive.filter((g) => doesGarmentMatchProfileGender(g, profileGender))
+    : rawActive;
+  const active = genderFiltered.length > 0 ? genderFiltered : rawActive;
   const alertDirectives = new Set([
     ...(Array.isArray(weather.alertStylingDirectives) ? weather.alertStylingDirectives : []),
     ...(Array.isArray(weather.alerts)

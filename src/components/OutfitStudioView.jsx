@@ -61,6 +61,7 @@ import {
 } from '../shared/outfitStylingEngine.js';
 import { hasPremiumFeatureAccess } from '../shared/premiumFeatures.js';
 import {
+  doesGarmentMatchProfileGender,
   doesUnderwearMatchGender,
   evaluateUnderwearOuterInteraction,
   isSaggingEligibleBottom,
@@ -767,10 +768,22 @@ function mapWeatherRecToSlots(rec, allGarments, weather, options = {}) {
   return next;
 }
 
-function buildInitialStudioSlots(garments, preEquippedGarment, preferDemoShowcaseLook = false) {
-  const wearableList = (Array.isArray(garments) ? garments : []).filter((g) =>
+function buildInitialStudioSlots(
+  garments,
+  preEquippedGarment,
+  preferDemoShowcaseLook = false,
+  profileGender = null
+) {
+  const rawWearableList = (Array.isArray(garments) ? garments : []).filter((g) =>
     isWearableStudioGarment(g)
   );
+  const normalizedGender =
+    profileGender === 'female' ? 'female' : profileGender === 'male' ? 'male' : null;
+  const genderMatchedList =
+    !preEquippedGarment && !preferDemoShowcaseLook && normalizedGender
+      ? rawWearableList.filter((g) => doesGarmentMatchProfileGender(g, normalizedGender))
+      : rawWearableList;
+  const wearableList = genderMatchedList.length > 0 ? genderMatchedList : rawWearableList;
   const findFirst = (slotKey) =>
     wearableList.find((g) => doesGarmentMatchSubSlot(g, slotKey)) || null;
   const findMatching = (slotKey, pattern) =>
@@ -958,11 +971,18 @@ function curateStyledRecommendations({
   closetOwner = 'sample',
   personalColorKey = 'autumn_warm',
   tpoCategory = 'daily',
+  gender = null,
 }) {
   const safeRaw = Array.isArray(rawRecs) ? rawRecs : [];
-  const wearable = (Array.isArray(garments) ? garments : []).filter(
+  const normalizedGender =
+    gender === 'female' ? 'female' : gender === 'male' ? 'male' : null;
+  const rawWearable = (Array.isArray(garments) ? garments : []).filter(
     (g) => isWearableStudioGarment(g) && !isSwimwearGarment(g)
   );
+  const genderWearable = normalizedGender
+    ? rawWearable.filter((g) => doesGarmentMatchProfileGender(g, normalizedGender))
+    : rawWearable;
+  const wearable = genderWearable.length > 0 ? genderWearable : rawWearable;
   const lookStyles = [
     lookStyleConfig?.look1Style || DEFAULT_LOOK_STYLE_CONFIG.look1Style,
     lookStyleConfig?.look2Style || DEFAULT_LOOK_STYLE_CONFIG.look2Style,
@@ -1032,8 +1052,25 @@ function curateStyledRecommendations({
     const preset = LOOK_STYLE_PRESETS.find((p) => p.key === styleKey) || LOOK_STYLE_PRESETS[0];
     const rawRec = safeRaw[idx] || null;
     const rawPreset = rawRec ? normalizeRecommendationPresetKey(rawRec, '') : '';
+    const rawGenderSafe =
+      !normalizedGender ||
+      genderWearable.length === 0 ||
+      ((Array.isArray(rawRec?.items)
+        ? rawRec.items.every((it) => !it || doesGarmentMatchProfileGender(it, normalizedGender))
+        : true) &&
+        (Array.isArray(rawRec?.variants)
+          ? rawRec.variants.every(
+              (v) =>
+                !Array.isArray(v?.items) ||
+                v.items.every((it) => !it || doesGarmentMatchProfileGender(it, normalizedGender))
+            )
+          : true));
     const rawMatchedPreset = Boolean(
-      rawRec && rawPreset === styleKey && Array.isArray(rawRec.items) && rawRec.items.length > 0
+      rawRec &&
+        rawPreset === styleKey &&
+        Array.isArray(rawRec.items) &&
+        rawRec.items.length > 0 &&
+        rawGenderSafe
     );
 
     if (rawMatchedPreset) {
@@ -1204,13 +1241,7 @@ export default function OutfitStudioView({
   const [rawSlots, setSlots] = useState(() => {
     if (!preEquippedGarment && garments.length > 0) {
       const avatarGender = bridgedAvatar?.spec?.framePreset === 'feminine' ? 'female' : 'male';
-      const genderFiltered = garments.filter((g) => {
-        if (g.category === 'underwear' || g.subcategory === 'underwear') {
-          return doesUnderwearMatchGender(g, avatarGender);
-        }
-        return true;
-      });
-      return buildInitialStudioSlots(genderFiltered, null, isDemoShowcaseAccount);
+      return buildInitialStudioSlots(garments, null, isDemoShowcaseAccount, avatarGender);
     }
     return preEquippedGarment || garments.length > 0
       ? buildInitialStudioSlots(garments, preEquippedGarment, isDemoShowcaseAccount)
@@ -1685,9 +1716,9 @@ export default function OutfitStudioView({
       }
       if (Object.values(prev).some(Boolean)) return prev;
       provisionalInitialSlotsRef.current = true;
-      return buildInitialStudioSlots(garments, preEquippedGarment || null, false);
+      return buildInitialStudioSlots(garments, preEquippedGarment || null, false, effectiveGender);
     });
-  }, [garments, preEquippedGarment, isDemoShowcaseAccount]);
+  }, [garments, preEquippedGarment, isDemoShowcaseAccount, effectiveGender]);
 
   useEffect(() => {
     let cancelled = false;
@@ -1787,6 +1818,7 @@ export default function OutfitStudioView({
           closetOwner: activeCloset || 'sample',
           personalColorKey: skinProfile?.personalColor || 'autumn_warm',
           tpoCategory: selectedPlace?.tpoCategory || 'daily',
+          gender: isDemoShowcaseAccount ? null : effectiveGender,
         });
 
         const shouldForceOverwriteSlots = Boolean(forceAutoApplyWeatherRef.current);
@@ -1847,7 +1879,7 @@ export default function OutfitStudioView({
           setSlots((prev) =>
             Object.values(prev).some(Boolean)
               ? prev
-              : buildInitialStudioSlots(garments, null, isDemoShowcaseAccount)
+              : buildInitialStudioSlots(garments, null, isDemoShowcaseAccount, effectiveGender)
           );
           setHasExplicitSlotState(true);
           setInitialWeatherResolved(true);
@@ -1860,7 +1892,7 @@ export default function OutfitStudioView({
           setSlots((prev) =>
             Object.values(prev).some(Boolean)
               ? prev
-              : buildInitialStudioSlots(garments, null, isDemoShowcaseAccount)
+              : buildInitialStudioSlots(garments, null, isDemoShowcaseAccount, effectiveGender)
           );
           setHasExplicitSlotState(true);
         }
@@ -2426,7 +2458,7 @@ export default function OutfitStudioView({
     const hasRawSelection = Object.values(rawSlots).some(Boolean);
     const baseSlots =
       !hasRawSelection && !hasExplicitSlotState && garments.length > 0
-        ? buildInitialStudioSlots(garments, null, isDemoShowcaseAccount)
+        ? buildInitialStudioSlots(garments, null, isDemoShowcaseAccount, effectiveGender)
         : rawSlots;
 
     const next = { ...EMPTY_STUDIO_SLOTS };
@@ -2477,6 +2509,7 @@ export default function OutfitStudioView({
     garments,
     wishlistGarments,
     isDemoShowcaseAccount,
+    effectiveGender,
     scenarioKey,
     isRainyWeatherActive,
     isEquippedStageOutdoor,
@@ -2771,6 +2804,7 @@ export default function OutfitStudioView({
         closetOwner: activeCloset || 'sample',
         personalColorKey: skinProfile?.personalColor || 'autumn_warm',
         tpoCategory: selectedPlace?.tpoCategory || 'daily',
+        gender: isDemoShowcaseAccount ? null : effectiveGender,
       }),
     [
       weatherPayload,
@@ -2782,6 +2816,8 @@ export default function OutfitStudioView({
       activeCloset,
       skinProfile?.personalColor,
       selectedPlace?.tpoCategory,
+      isDemoShowcaseAccount,
+      effectiveGender,
     ]
   );
 
@@ -3507,6 +3543,7 @@ export default function OutfitStudioView({
       closetOwner: activeCloset || 'sample',
       personalColorKey: skinProfile?.personalColor || 'autumn_warm',
       tpoCategory: selectedPlace?.tpoCategory || 'daily',
+      gender: isDemoShowcaseAccount ? null : effectiveGender,
     });
     const targetRec = nextRecs[lookIndex];
     const prevRecAtIdx = recommendations[lookIndex];

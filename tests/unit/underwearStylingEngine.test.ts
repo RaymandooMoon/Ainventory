@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {
   buildSaggingVtonDirective,
   classifyUnderwearProfile,
+  doesGarmentMatchProfileGender,
   doesUnderwearMatchGender,
   evaluateUnderwearOuterInteraction,
   isSaggingEligibleBottom,
@@ -446,5 +447,139 @@ test('CBT #15: dressed sweatshirt + pants + underwear with sagging OFF enforces 
   assert.ok(!prompt.includes('Faithfully copy the exact waistband detail'));
   assert.ok(!prompt.includes('HERO EXPOSED SAGGING LAYER'));
 });
+
+test('doesGarmentMatchProfileGender excludes female stockings/skirts/dresses/blouses/pumps for male profiles while keeping unisex items and dress shirts', () => {
+  const thighHighStockings = {
+    id: 1,
+    category: 'socks',
+    subcategory: 'socks',
+    name: '블랙 시어 싸이하이 스타킹',
+  };
+  const overkneeStockings = {
+    id: 2,
+    category: 'socks',
+    subcategory: 'socks',
+    name: '블랙 시어 더블밴드 오버니 스타킹',
+  };
+  const miniSkirt = {
+    id: 3,
+    category: 'bottom',
+    subcategory: 'skirt',
+    name: '블랙 플리츠 미니 스커트',
+  };
+  const slipDress = {
+    id: 4,
+    category: 'onepiece',
+    subcategory: 'dress',
+    name: '화이트 시어 린넨 썸머 슬립 원피스',
+  };
+  const silkBlouse = {
+    id: 5,
+    category: 'top',
+    subcategory: 'blouse',
+    name: '아이보리 실크 드레이프 블라우스',
+  };
+  const slingbackPumps = {
+    id: 6,
+    category: 'shoes',
+    subcategory: 'pumps',
+    name: '베이지 레더 블록힐 슬링백 펌프스',
+  };
+  const dressShirtKo = {
+    id: 7,
+    category: 'top',
+    subcategory: 'shirt',
+    name: '화이트 드레스 셔츠',
+    name_en: 'White Dress Shirt',
+  };
+  const crewSocks = {
+    id: 8,
+    category: 'socks',
+    subcategory: 'crew_socks',
+    name: '차콜 리브드 코튼 크루 삭스',
+  };
+  const maleBoxers = {
+    id: 9,
+    category: 'underwear',
+    subcategory: 'boxer_briefs',
+    name: '블랙 코튼 드로즈',
+  };
+
+  assert.equal(doesGarmentMatchProfileGender(thighHighStockings, 'male'), false);
+  assert.equal(doesGarmentMatchProfileGender(overkneeStockings, 'male'), false);
+  assert.equal(doesGarmentMatchProfileGender(miniSkirt, 'male'), false);
+  assert.equal(doesGarmentMatchProfileGender(slipDress, 'male'), false);
+  assert.equal(doesGarmentMatchProfileGender(silkBlouse, 'male'), false);
+  assert.equal(doesGarmentMatchProfileGender(slingbackPumps, 'male'), false);
+
+  assert.equal(doesGarmentMatchProfileGender(dressShirtKo, 'male'), true);
+  assert.equal(doesGarmentMatchProfileGender(crewSocks, 'male'), true);
+  assert.equal(doesGarmentMatchProfileGender(maleBoxers, 'male'), true);
+
+  assert.equal(doesGarmentMatchProfileGender(thighHighStockings, 'female'), true);
+  assert.equal(doesGarmentMatchProfileGender(miniSkirt, 'female'), true);
+  assert.equal(doesGarmentMatchProfileGender(slipDress, 'female'), true);
+  assert.equal(doesGarmentMatchProfileGender(crewSocks, 'female'), true);
+  assert.equal(doesGarmentMatchProfileGender(maleBoxers, 'female'), false);
+});
+
+test('buildWeatherRecommendations never equips female stockings, skirts, dresses, or pumps on a male profile', async () => {
+  const { buildWeatherRecommendations } = (await import('../../server/engine.js')) as {
+    buildWeatherRecommendations: (
+      weather: Record<string, unknown>,
+      closetGarments: Record<string, unknown>[],
+      recentLogs: unknown[],
+      userProfile?: Record<string, unknown> | null,
+      options?: Record<string, unknown>
+    ) => { recommendations: Array<{ items?: Array<{ id?: number; name?: string }>; variants?: Array<{ items?: Array<{ id?: number; name?: string }> }> }> };
+  };
+  const mixedCloset = [
+    { id: 101, category: 'socks', subcategory: 'socks', name: '블랙 시어 싸이하이 스타킹', color_hex: '#141416', status: 'active' },
+    { id: 102, category: 'socks', subcategory: 'socks', name: '블랙 시어 더블밴드 오버니 스타킹', color_hex: '#141416', status: 'active' },
+    { id: 103, category: 'bottom', subcategory: 'skirt', name: '블랙 플리츠 미니 스커트', color_hex: '#1A1A1D', status: 'active' },
+    { id: 104, category: 'onepiece', subcategory: 'dress', name: '화이트 시어 린넨 썸머 슬립 원피스', color_hex: '#F6F5F1', status: 'active' },
+    { id: 105, category: 'shoes', subcategory: 'pumps', name: '베이지 레더 블록힐 슬링백 펌프스', color_hex: '#D6C7B2', status: 'active' },
+    { id: 201, category: 'top', subcategory: 'shirt', name: '화이트 옥스포드 드레스 셔츠', color_hex: '#F5F5F3', status: 'active' },
+    { id: 202, category: 'top', subcategory: 'knit', name: '네이비 메리노 크루넥 니트', color_hex: '#22314A', status: 'active' },
+    { id: 203, category: 'bottom', subcategory: 'slacks', name: '차콜 울 테이퍼드 슬랙스', color_hex: '#36383E', status: 'active' },
+    { id: 204, category: 'bottom', subcategory: 'denim', name: '다크 인디고 스트레이트 데님', color_hex: '#253145', status: 'active' },
+    { id: 205, category: 'outer', subcategory: 'coat', name: '블랙 캐시미어 발마칸 코트', color_hex: '#1C1C1E', status: 'active' },
+    { id: 206, category: 'shoes', subcategory: 'loafer', name: '블랙 카프스킨 페니 로퍼', color_hex: '#1A1A1C', status: 'active' },
+    { id: 207, category: 'socks', subcategory: 'crew_socks', name: '차콜 코튼 크루 삭스', color_hex: '#3C3E42', status: 'active' },
+  ];
+  const weather = {
+    cityKey: 'seoul',
+    cityName: '서울',
+    tempMin: 6,
+    tempMax: 15,
+    feelsLikeTemp: 11,
+    precipProb: 10,
+    windSpeed: 8,
+    condition: '맑음',
+    date: '2026-12-04',
+  };
+
+  const result = buildWeatherRecommendations(
+    weather,
+    mixedCloset,
+    [],
+    { gender: 'male', personal_color: 'autumn_warm' },
+    { gender: 'male', isPremium: true, closetOwner: 'sample' }
+  );
+
+  const femaleIds = new Set([101, 102, 103, 104, 105]);
+  assert.ok(Array.isArray(result.recommendations) && result.recommendations.length > 0);
+  for (const rec of result.recommendations) {
+    for (const item of rec.items || []) {
+      assert.equal(femaleIds.has(Number(item.id)), false, `Female item leaked into Look: ${item.name}`);
+    }
+    for (const variant of rec.variants || []) {
+      for (const item of variant.items || []) {
+        assert.equal(femaleIds.has(Number(item.id)), false, `Female item leaked into variant: ${item.name}`);
+      }
+    }
+  }
+});
+
 
 
