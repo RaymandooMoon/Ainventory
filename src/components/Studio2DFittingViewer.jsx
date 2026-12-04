@@ -814,6 +814,7 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
   const [isRepairingAngle, setIsRepairingAngle] = useState(false);
   const [fixFeedbackMsg, setFixFeedbackMsg] = useState('');
   const pendingCorrectionHintRef = useRef('');
+  const [navOpacity, setNavOpacity] = useState(() => getStoredNavOpacity());
 
   const firstLookDeadlineRef = useRef(0);
   const firstLookTimerRef = useRef(null);
