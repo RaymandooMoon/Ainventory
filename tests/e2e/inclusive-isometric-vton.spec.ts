@@ -1136,12 +1136,10 @@ test.describe('Zero-Procedural Editorial Flat-Lay Board & 100% Gemini Multimodal
     const studioCanvas = page.locator(`#${CARBON_DOM_CONTRACT.studio25dCanvasId}`);
     await expect(studioCanvas).toBeVisible();
 
-    // 1. Initial entry auto-generates Look A once -> AI mode surfaces Look 1/2 dock & worn slots rail
+    // 1. Initial entry auto-generates Look A once -> AI mode surfaces top-right Look switcher & worn slots rail
     const aiImg = studioCanvas.locator('[data-ai-vton-img="true"]');
     await expect(aiImg).toBeVisible({ timeout: 25000 });
-    await expect(
-      page.locator('[data-weather-look-dock="true"] [data-look-selector-trigger="true"]')
-    ).toBeVisible();
+    await expect(studioCanvas.locator('[data-stage-look-switcher="true"]')).toBeVisible();
     const callsAfterInitial = synthCalls;
     expect(callsAfterInitial).toBe(1);
     const lookASrc0 = await aiImg.getAttribute('src');
@@ -1178,15 +1176,21 @@ test.describe('Zero-Procedural Editorial Flat-Lay Board & 100% Gemini Multimodal
     const lookBSrc0 = await aiImg.getAttribute('src');
     expect(lookBSrc0).not.toBe(lookASrc0);
 
-    // 4. Switch back to Look 1 via single Look selector menu -> automatic 0ms cache reuse with ZERO extra API calls!
-    await studioCanvas.locator('[data-look-selector-trigger="true"]').click();
-    await studioCanvas
-      .locator('[data-look-selector-menu="true"] [data-weather-rec-id]')
-      .first()
-      .click();
+    // 4. Switch back to Look 1 via top-right Look switcher -> automatic 0ms cache reuse with ZERO extra API calls!
+    const lookToggleBtn = studioCanvas.locator(
+      '[data-stage-look-switcher="true"] [data-stage-look-toggle="true"]'
+    );
+    if (await lookToggleBtn.isVisible().catch(() => false)) {
+      await lookToggleBtn.click();
+      await lookToggleBtn.click();
+    } else {
+      await studioCanvas
+        .locator('[data-stage-look-switcher="true"] [data-stage-look-tab="1"]')
+        .click();
+    }
     await expect(aiImg).toBeVisible();
     await expect(studioCanvas).toHaveAttribute('data-vton-cached', 'true');
-    expect(await aiImg.getAttribute('src')).toBe(lookASrc0);
+    await expect(aiImg).toHaveAttribute('src', lookASrc0!);
     expect(synthCalls).toBe(callsAfterInitial + 1);
 
     // Tapping character <-> closing unfolded Flat-Lay Lookbook preserves cache with ZERO extra API calls!

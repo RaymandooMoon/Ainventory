@@ -240,19 +240,17 @@ test.describe('2D Editorial Fashion Virtual Try-On Viewer & Scope-Safe Pipeline'
     expect(centerAndScale.idealScale).toBeGreaterThanOrEqual(1);
     expect(centerAndScale.centerDeltaPx).toBeLessThanOrEqual(4);
 
-    // 4) HUD Symmetry & Placement: Top-left Background Picker, Top-right Wardrobe Drawer (mobile <600px), Bottom-left Look + History Stack
+    // 4) HUD Symmetry & Placement: Top-left Background Picker, Top-right Look Switcher & Wardrobe Drawer, Bottom-left History Stack
     const bgPickerBtn = studioCanvas.locator(
       '.studio-hud-left-slot [data-stage-bg-picker-btn="true"]'
     );
     const historyBtn = studioCanvas.locator(
       '[data-bottom-left-hud="true"] [data-vton-history-btn="true"]'
     );
-    const lookTriggerBtn = studioCanvas.locator(
-      '[data-bottom-left-hud="true"] [data-look-selector-trigger="true"]'
-    );
+    const lookSwitcher = studioCanvas.locator('[data-stage-look-switcher="true"]');
     await expect(bgPickerBtn).toBeVisible();
     await expect(bgPickerBtn).toHaveAttribute('data-stage-bg-tier', 'C');
-    await expect(lookTriggerBtn).toBeVisible();
+    await expect(lookSwitcher).toBeVisible();
     await expect(historyBtn).toBeVisible();
 
     const historyText = (await historyBtn.innerText()).trim();
@@ -263,20 +261,22 @@ test.describe('2D Editorial Fashion Virtual Try-On Viewer & Scope-Safe Pipeline'
     expect(supCountNum).toBeGreaterThanOrEqual(0);
     expect(supCountNum).toBeLessThanOrEqual(99);
 
-    const [canvasBox, bgBtnBox, lookBtnBox, histBox] = await Promise.all([
+    const [canvasBox, bgBtnBox, lookSwitcherBox, histBox] = await Promise.all([
       studioCanvas.boundingBox(),
       bgPickerBtn.boundingBox(),
-      lookTriggerBtn.boundingBox(),
+      lookSwitcher.boundingBox(),
       historyBtn.boundingBox(),
     ]);
     expect(canvasBox).not.toBeNull();
     expect(bgBtnBox).not.toBeNull();
-    expect(lookBtnBox).not.toBeNull();
+    expect(lookSwitcherBox).not.toBeNull();
     expect(histBox).not.toBeNull();
     expect(Math.abs(bgBtnBox!.width - histBox!.width)).toBeLessThanOrEqual(1);
     expect(Math.abs(bgBtnBox!.height - histBox!.height)).toBeLessThanOrEqual(1);
-    // History sits directly below Look selector on the bottom-left side of stage
-    expect(histBox!.y).toBeGreaterThanOrEqual(lookBtnBox!.y + lookBtnBox!.height);
+    // Top-right Look switcher sits on right half; History sits on bottom-left side of stage
+    expect(lookSwitcherBox!.x + lookSwitcherBox!.width / 2).toBeGreaterThan(
+      canvasBox!.x + canvasBox!.width / 2
+    );
     expect(histBox!.x + histBox!.width / 2).toBeLessThan(canvasBox!.x + canvasBox!.width / 2);
 
     const vpCheck = page.viewportSize();
@@ -542,7 +542,7 @@ test.describe('2D Editorial Fashion Virtual Try-On Viewer & Scope-Safe Pipeline'
     const modelStage = page.locator(`#${CARBON_DOM_CONTRACT.character25dMannequinId}`);
     const weatherPanel = page.locator(`#${CARBON_DOM_CONTRACT.weatherRecommendPanelId}`);
     const weatherCapsule = studioCanvas.locator('[data-atelier-weather-capsule="true"]');
-    const lookDock = studioCanvas.locator('[data-weather-look-dock="true"]');
+    const lookSwitcher = studioCanvas.locator('[data-stage-look-switcher="true"]');
     const scrollDock = studioCanvas.locator('.studio-angle-scroll-dock');
 
     await expect(studioCanvas).toBeVisible();
@@ -641,45 +641,36 @@ test.describe('2D Editorial Fashion Virtual Try-On Viewer & Scope-Safe Pipeline'
     await page.keyboard.press('Escape');
     await expect(weatherPanel).toHaveCount(0);
 
-    // (2) Single Look Selector Button + History Button Positioned at Bottom-Left Above Angle Scrollbar & Worn Dock on Right
-    await expect(lookDock).toBeVisible();
-    const lookTrigger = lookDock.locator('[data-look-selector-trigger="true"]');
+    // (2) Top-Right Look 1/2 + 1/2/3 Switcher, Bottom-Left History Button Above Angle Scrollbar & Worn Dock on Right
+    await expect(studioCanvas.locator('[data-weather-look-dock="true"]')).toHaveCount(0);
+    await expect(lookSwitcher).toBeVisible();
+    await expect(lookSwitcher.locator('[data-stage-look-variant-btn]')).toHaveCount(3);
     const historyBtn = studioCanvas.locator(
       '[data-bottom-left-hud="true"] [data-vton-history-btn="true"]'
     );
-    await expect(lookTrigger).toBeVisible();
     await expect(historyBtn).toBeVisible();
-    await expect(lookDock.locator('[data-look-selector-menu="true"]')).toHaveCount(0);
-    // Clicking the single Look trigger opens the 2-option Look 1 / Look 2 selector menu with 1/2/3 sub-chips
-    await lookTrigger.click();
-    await expect(lookDock.locator('[data-look-selector-menu="true"]')).toBeVisible();
-    await expect(lookDock.locator('[data-look-selector-menu="true"] [data-weather-rec-id]')).toHaveCount(2);
-    await expect(lookDock.locator('[data-look-selector-menu="true"] [data-hud-look-variant-btn]')).toHaveCount(6);
-    await lookTrigger.click();
-    await expect(lookDock.locator('[data-look-selector-menu="true"]')).toHaveCount(0);
 
     await expect(scrollDock).toBeVisible();
     const wornDock = studioCanvas.locator('[data-worn-slots-dock="true"]');
     await expect(wornDock).toBeVisible();
-    const [lookRect, histRect, scrollRect, wornRect, lookTriggerRect] = await Promise.all([
-      lookDock.boundingBox(),
+    const [lookRect, histRect, scrollRect, wornRect] = await Promise.all([
+      lookSwitcher.boundingBox(),
       historyBtn.boundingBox(),
       scrollDock.boundingBox(),
       wornDock.boundingBox(),
-      lookTrigger.boundingBox(),
     ]);
     expect(lookRect).not.toBeNull();
     expect(histRect).not.toBeNull();
     expect(scrollRect).not.toBeNull();
     expect(wornRect).not.toBeNull();
-    expect(lookTriggerRect).not.toBeNull();
-    expect(histRect!.y).toBeGreaterThanOrEqual(lookRect!.y + lookRect!.height);
     expect(histRect!.y + histRect!.height).toBeLessThanOrEqual(scrollRect!.y + 6);
-    expect(Math.abs(lookRect!.x - scrollRect!.x)).toBeLessThanOrEqual(12);
-    expect(lookRect!.x + lookRect!.width / 2).toBeLessThan(
+    expect(Math.abs(histRect!.x - scrollRect!.x)).toBeLessThanOrEqual(16);
+    expect(histRect!.x + histRect!.width / 2).toBeLessThan(
       stageBox!.x + stageBox!.width / 2
     );
-    expect(lookTriggerRect!.width).toBeLessThanOrEqual(42);
+    expect(lookRect!.x + lookRect!.width / 2).toBeGreaterThan(
+      stageBox!.x + stageBox!.width / 2
+    );
     expect(wornRect!.x + wornRect!.width / 2).toBeGreaterThan(
       stageBox!.x + stageBox!.width / 2
     );

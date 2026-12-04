@@ -711,9 +711,7 @@ test.describe('Apple HIG Inventory-First IA & 2.5D Pipeline E2E', () => {
     }
     const demoAiImg = studioCanvas.locator('[data-ai-vton-img="true"]');
     await expect(demoAiImg).toBeVisible();
-    await expect(
-      studioCanvas.locator('[data-weather-look-dock="true"] [data-look-selector-trigger="true"]')
-    ).toBeVisible();
+    await expect(studioCanvas.locator('[data-stage-look-switcher="true"]')).toBeVisible();
     await expect(studioCanvas.locator('[data-testid="studio-three-stage-layer"]')).toBeVisible();
     await expect(studioCanvas.locator('[data-vton-zoom-in]')).toHaveCount(0);
     await expect(studioCanvas.locator('[data-vton-zoom-out]')).toHaveCount(0);
