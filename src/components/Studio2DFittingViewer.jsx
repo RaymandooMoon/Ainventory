@@ -121,6 +121,12 @@ import { STYLING_DENSITY_OPTIONS } from '../services/stylingPreferenceStore.ts';
 import { buildOutfitRationaleNote } from '../utils/outfitRationaleEngine.ts';
 import { isIosSafariRuntime } from '../utils/iosSafariCompat.ts';
 import {
+  WEATHER_LONG_PRESS_MOVE_CANCEL_PX,
+  WEATHER_LONG_PRESS_MS,
+  hasSeenWeatherIslandHint,
+  markWeatherIslandHintSeen,
+} from './weather/weatherIslandLayout.ts';
+import {
   scheduleAfterFirstPaint,
   staggeredImagePreload,
 } from '../utils/resourcePriority.ts';
@@ -138,6 +144,7 @@ import StageStreetViewMapSheet from './StageStreetViewMapSheet.tsx';
 import StudioGarmentImage from './StudioGarmentImage.jsx';
 import '../styles/atelierTokens.css';
 import './Studio2DFittingViewer.css';
+import './weather/WeatherDynamicIsland.css';
 
 const StudioThreeStageLayer = lazy(() => import('./three/StudioThreeStageLayer.tsx'));
 
@@ -1026,6 +1033,156 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
   const handleHudTouchEnd = useCallback(() => {
     setActiveHudTouchId(null);
   }, []);
+
+  const [showWeatherHint, setShowWeatherHint] = useState(() => !hasSeenWeatherIslandHint());
+  const weatherCapsuleElRef = useRef(null);
+  const weatherHoldTimerRef = useRef(0);
+  const weatherHoldStartRef = useRef(null);
+  const weatherHoldPointerIdRef = useRef(null);
+  const weatherHoldFiredAtRef = useRef(0);
+  const weatherHoldCancelledByMoveRef = useRef(false);
+
+  const setWeatherCapsulePressVisual = useCallback((el, active) => {
+    const node = el ?? weatherCapsuleElRef.current;
+    if (!node) return;
+    node.classList.toggle('is-long-pressing', active);
+    node.classList.toggle('is-interacting', active);
+    node.setAttribute('data-weather-press-state', active ? 'holding' : 'idle');
+  }, []);
+
+  const clearWeatherHoldTimer = useCallback(() => {
+    if (weatherHoldTimerRef.current) {
+      window.clearTimeout(weatherHoldTimerRef.current);
+      weatherHoldTimerRef.current = 0;
+    }
+    weatherHoldStartRef.current = null;
+    weatherHoldPointerIdRef.current = null;
+    setWeatherCapsulePressVisual(null, false);
+  }, [setWeatherCapsulePressVisual]);
+
+  useEffect(() => {
+    if (!weatherPopupOpen) {
+      weatherHoldFiredAtRef.current = 0;
+      weatherHoldCancelledByMoveRef.current = false;
+    }
+  }, [weatherPopupOpen]);
+
+  useEffect(() => {
+    if (!showWeatherHint || typeof window === 'undefined') return undefined;
+    const hideId = window.setTimeout(() => {
+      setShowWeatherHint(false);
+    }, 7500);
+    return () => window.clearTimeout(hideId);
+  }, [showWeatherHint]);
+
+  useEffect(() => {
+    return () => {
+      if (weatherHoldTimerRef.current) {
+        window.clearTimeout(weatherHoldTimerRef.current);
+      }
+    };
+  }, []);
+
+  const expandWeatherIslandFromElement = useCallback(
+    (el, trigger) => {
+      markWeatherIslandHintSeen();
+      setShowWeatherHint(false);
+      setHistoryOpen(false);
+      setLookMenuOpen(false);
+      const r = el?.getBoundingClientRect?.();
+      const unscaledW = el?.offsetWidth || r?.width || 0;
+      const unscaledH = el?.offsetHeight || r?.height || 0;
+      const anchor =
+        r && unscaledW > 0 && unscaledH > 0
+          ? {
+              top: r.top + r.height * 0.5 - unscaledH * 0.5,
+              left: r.left + r.width * 0.5 - unscaledW * 0.5,
+              width: unscaledW,
+              height: unscaledH,
+            }
+          : null;
+      onOpenWeatherPopup?.(anchor, trigger);
+    },
+    [onOpenWeatherPopup]
+  );
+
+  const handleWeatherCapsulePointerDown = useCallback(
+    (e) => {
+      e.stopPropagation();
+      if (weatherPopupOpen) return;
+      if (e.isPrimary === false) return;
+      if (typeof e.button === 'number' && e.button !== 0) return;
+      const targetEl = e.currentTarget;
+      weatherCapsuleElRef.current = targetEl;
+      weatherHoldFiredAtRef.current = 0;
+      weatherHoldCancelledByMoveRef.current = false;
+      weatherHoldPointerIdRef.current = e.pointerId ?? null;
+      weatherHoldStartRef.current = { x: e.clientX, y: e.clientY };
+      setWeatherCapsulePressVisual(targetEl, true);
+      triggerHaptic('selection');
+      if (weatherHoldTimerRef.current) window.clearTimeout(weatherHoldTimerRef.current);
+      weatherHoldTimerRef.current = window.setTimeout(() => {
+        weatherHoldTimerRef.current = 0;
+        weatherHoldStartRef.current = null;
+        weatherHoldPointerIdRef.current = null;
+        weatherHoldFiredAtRef.current = Date.now();
+        setWeatherCapsulePressVisual(targetEl, false);
+        triggerHaptic('medium');
+        expandWeatherIslandFromElement(targetEl, 'long-press');
+      }, WEATHER_LONG_PRESS_MS);
+    },
+    [weatherPopupOpen, setWeatherCapsulePressVisual, expandWeatherIslandFromElement]
+  );
+
+  const handleWeatherCapsulePointerMove = useCallback(
+    (e) => {
+      const origin = weatherHoldStartRef.current;
+      if (!origin) return;
+      if (
+        weatherHoldPointerIdRef.current !== null &&
+        e.pointerId !== undefined &&
+        e.pointerId !== weatherHoldPointerIdRef.current
+      ) {
+        return;
+      }
+      if (Math.hypot(e.clientX - origin.x, e.clientY - origin.y) > WEATHER_LONG_PRESS_MOVE_CANCEL_PX) {
+        weatherHoldCancelledByMoveRef.current = true;
+        clearWeatherHoldTimer();
+      }
+    },
+    [clearWeatherHoldTimer]
+  );
+
+  const handleWeatherCapsulePointerEnd = useCallback(
+    (e) => {
+      if (
+        weatherHoldPointerIdRef.current !== null &&
+        e?.pointerId !== undefined &&
+        e.pointerId !== weatherHoldPointerIdRef.current
+      ) {
+        return;
+      }
+      clearWeatherHoldTimer();
+    },
+    [clearWeatherHoldTimer]
+  );
+
+  const handleWeatherCapsuleClick = useCallback(
+    (e) => {
+      e.stopPropagation();
+      clearWeatherHoldTimer();
+      const cancelledByDrag = e.detail > 0 && weatherHoldCancelledByMoveRef.current;
+      weatherHoldCancelledByMoveRef.current = false;
+      const firedRecently =
+        e.detail > 0 &&
+        weatherHoldFiredAtRef.current > 0 &&
+        Date.now() - weatherHoldFiredAtRef.current < 600;
+      weatherHoldFiredAtRef.current = 0;
+      if (cancelledByDrag || firedRecently) return;
+      expandWeatherIslandFromElement(e.currentTarget, 'tap');
+    },
+    [clearWeatherHoldTimer, expandWeatherIslandFromElement]
+  );
 
   const abortControllerRef = useRef(null);
   const toastTimerRef = useRef(null);
@@ -3979,32 +4136,29 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
 
         <div className="atelier-stage-brand-cluster">
           <button
+            ref={weatherCapsuleElRef}
             type="button"
             className={`atelier-weather-capsule is-top-center tabular-nums ${
               weatherPopupOpen ? 'is-open' : ''
-            } ${activeHudTouchId === 'weather-capsule' ? 'is-interacting' : ''}`.trim()}
+            }`.trim()}
             data-atelier-weather-capsule="true"
             data-weather-stage-badge={effectiveWeather}
+            data-weather-press-state="idle"
             aria-haspopup="dialog"
             aria-expanded={Boolean(weatherPopupOpen)}
+            aria-controls={CARBON_DOM_CONTRACT.weatherRecommendPanelId}
             aria-label={
               isEn
-                ? `${resolvedLocationLabel} ${capsuleTempC}°C, ${weatherBadgeMeta.curationLabel}. Open weather, location, and AI Look 1 & 2 settings`
-                : `${resolvedLocationLabel} ${capsuleTempC}°C, ${weatherBadgeMeta.curationLabel}. 날씨·위치 및 AI 코디 Look 1·2 설정 열기`
+                ? `${resolvedLocationLabel} ${capsuleTempC}°C, ${weatherBadgeMeta.curationLabel}. Hold or tap to open weather and outfit settings`
+                : `${resolvedLocationLabel} ${capsuleTempC}°C, ${weatherBadgeMeta.curationLabel}. 꾹 누르거나 탭해 날씨와 코디 설정 열기`
             }
-            onPointerDown={(e) => {
-              e.stopPropagation();
-              handleHudTouchStart('weather-capsule');
-            }}
-            onPointerUp={handleHudTouchEnd}
-            onPointerCancel={handleHudTouchEnd}
-            onPointerLeave={handleHudTouchEnd}
-            onClick={(e) => {
-              e.stopPropagation();
-              setHistoryOpen(false);
-              setLookMenuOpen(false);
-              onOpenWeatherPopup?.();
-            }}
+            onPointerDown={handleWeatherCapsulePointerDown}
+            onPointerMove={handleWeatherCapsulePointerMove}
+            onPointerUp={handleWeatherCapsulePointerEnd}
+            onPointerCancel={handleWeatherCapsulePointerEnd}
+            onPointerLeave={handleWeatherCapsulePointerEnd}
+            onContextMenu={(e) => e.preventDefault()}
+            onClick={handleWeatherCapsuleClick}
           >
             <span className="atelier-weather-capsule-icon" aria-hidden="true">
               {renderWeatherCapsuleIcon(effectiveWeather, scenarioKey)}
@@ -4032,12 +4186,34 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
                 {capsuleUvIndex !== null && capsuleUvIndex >= 3 ? ` · UV ${capsuleUvIndex}` : ''}
               </span>
             </div>
-            <ChevronDown
-              size={11}
-              className={`atelier-weather-capsule-chevron ${weatherPopupOpen ? 'is-open' : ''}`}
-              aria-hidden="true"
-            />
+            <span className="atelier-weather-capsule-action-cue" aria-hidden="true">
+              <SlidersHorizontal size={10} strokeWidth={2.2} />
+              <ChevronDown
+                size={10}
+                className={`atelier-weather-capsule-chevron ${weatherPopupOpen ? 'is-open' : ''}`}
+              />
+            </span>
           </button>
+          {!weatherPopupOpen &&
+            showWeatherHint &&
+            !canReturnToCharacter &&
+            !isHoldingForFirstLookCountdown &&
+            !aiLoading &&
+            !progressiveBgAnglesLoading &&
+            !isRepairingAngle && (
+              <div
+                className="atelier-weather-capsule-hint"
+                data-weather-discover-hint="true"
+                aria-hidden="true"
+              >
+                <span className="atelier-weather-capsule-hint-dot" />
+                <span>
+                  {isEn
+                    ? 'Hold or tap for weather & looks'
+                    : '꾹 누르거나 탭해 날씨와 코디 열기'}
+                </span>
+              </div>
+            )}
         </div>
 
         <div className="studio-vton-hud-right">

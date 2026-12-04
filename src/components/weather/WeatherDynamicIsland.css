@@ -1,0 +1,416 @@
+/* ==========================================================================
+   WeatherDynamicIsland — Apple Dynamic Island In-Place Morphing & Press Cue
+   ========================================================================== */
+
+/* Anchor wrapper for non-blocking discoverability hint right below the top pill */
+.atelier-stage-brand-cluster {
+  position: relative;
+}
+
+/* Tactile settings cue inside the collapsed weather pill */
+.atelier-weather-capsule-action-cue {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  height: 20px;
+  padding: 0 6px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.16);
+  color: rgba(255, 255, 255, 0.92);
+  flex-shrink: 0;
+  transition: background-color 160ms ease, transform 180ms cubic-bezier(0.22, 1.12, 0.32, 1);
+}
+
+.studio-2d-vton-viewer[data-stage-theme='light'] .atelier-weather-capsule-action-cue {
+  background: rgba(28, 28, 30, 0.09);
+  color: #1d1d1f;
+}
+
+.atelier-weather-capsule:hover .atelier-weather-capsule-action-cue {
+  background: rgba(255, 255, 255, 0.24);
+}
+
+.studio-2d-vton-viewer[data-stage-theme='light']
+  .atelier-weather-capsule:hover
+  .atelier-weather-capsule-action-cue {
+  background: rgba(28, 28, 30, 0.15);
+}
+
+/* Apple Haptic Touch press-and-hold elastic anticipation swell (320ms) */
+.atelier-weather-capsule {
+  -webkit-touch-callout: none;
+  user-select: none;
+  touch-action: manipulation;
+}
+
+.atelier-weather-capsule::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  background: linear-gradient(
+    90deg,
+    rgba(255, 255, 255, 0.24) 0%,
+    rgba(255, 255, 255, 0.12) 100%
+  );
+  transform: scaleX(0);
+  transform-origin: left center;
+  opacity: 0;
+  pointer-events: none;
+}
+
+.studio-2d-vton-viewer[data-stage-theme='light'] .atelier-weather-capsule::before {
+  background: linear-gradient(
+    90deg,
+    rgba(28, 28, 30, 0.12) 0%,
+    rgba(28, 28, 30, 0.05) 100%
+  );
+}
+
+.atelier-stage-brand-cluster .atelier-weather-capsule.is-long-pressing {
+  transform: scale(1.07) !important;
+  border-color: rgba(255, 255, 255, 0.62);
+  box-shadow: 0 12px 30px rgba(0, 0, 0, 0.34);
+}
+
+.studio-2d-vton-viewer[data-stage-theme='light']
+  .atelier-stage-brand-cluster
+  .atelier-weather-capsule.is-long-pressing {
+  border-color: rgba(28, 28, 30, 0.42);
+  box-shadow: 0 12px 28px rgba(15, 23, 42, 0.18);
+}
+
+.atelier-stage-brand-cluster .atelier-weather-capsule.is-long-pressing::before {
+  opacity: 1;
+  animation: weatherCapsuleHoldCharge 400ms linear forwards;
+}
+
+/* Hide original capsule seamlessly while expanded Dynamic Island occupies its exact unscaled spot */
+.atelier-stage-brand-cluster .atelier-weather-capsule.is-open {
+  opacity: 0;
+  pointer-events: none;
+}
+
+/* First-visit floating discoverability coach pill directly beneath the weather capsule */
+.atelier-weather-capsule-hint {
+  position: absolute;
+  top: calc(100% + 7px);
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 9;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: #141418;
+  border: 1px solid rgba(255, 255, 255, 0.2);
+  color: #f7f7f5;
+  font-family: var(--atelier-font-sans, 'Pretendard Variable', 'Inter', system-ui, sans-serif);
+  font-size: 0.64rem;
+  font-weight: 650;
+  letter-spacing: -0.01em;
+  line-height: 1.25;
+  white-space: nowrap;
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.24);
+  pointer-events: none;
+  animation: weatherHintFloatIn 320ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.atelier-weather-capsule-hint::before {
+  content: '';
+  position: absolute;
+  top: -4px;
+  left: 50%;
+  width: 7px;
+  height: 7px;
+  background: #141418;
+  border-left: 1px solid rgba(255, 255, 255, 0.2);
+  border-top: 1px solid rgba(255, 255, 255, 0.2);
+  transform: translateX(-50%) rotate(45deg);
+}
+
+.studio-2d-vton-viewer[data-stage-theme='light'] .atelier-weather-capsule-hint,
+.studio-2d-vton-viewer[data-stage-theme='light'] .atelier-weather-capsule-hint::before {
+  background: #1c1c1e;
+  color: #ffffff;
+}
+
+.atelier-weather-capsule-hint-dot {
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: #ffffff;
+  opacity: 0.9;
+  animation: weatherHintPulse 1.6s ease-in-out infinite;
+}
+
+/* ==========================================================================
+   Expanded Apple Dynamic Island Portal Surface
+   ========================================================================== */
+
+.weather-island-portal-root {
+  position: fixed;
+  inset: 0;
+  z-index: 10010;
+  pointer-events: auto;
+}
+
+.weather-island-scrim {
+  position: fixed;
+  inset: 0;
+  background: rgba(10, 10, 14, 0.28);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+  animation: weatherIslandScrimIn 200ms ease-out both;
+}
+
+html[data-theme='dark'] .weather-island-scrim {
+  background: rgba(0, 0, 0, 0.56);
+}
+
+.weather-island-surface {
+  position: fixed;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  border-radius: 26px;
+  background: rgba(255, 255, 255, 0.95);
+  border: 1px solid rgba(28, 28, 30, 0.12);
+  color: #1c1c1e;
+  outline: none;
+  box-shadow:
+    0 24px 64px rgba(15, 23, 42, 0.24),
+    0 6px 18px rgba(15, 23, 42, 0.08),
+    inset 0 1px 0 rgba(255, 255, 255, 0.8);
+  backdrop-filter: blur(22px) saturate(160%);
+  -webkit-backdrop-filter: blur(22px) saturate(160%);
+  transform-origin: var(--island-origin-x, 50%) top;
+  animation: weatherIslandMorphIn 340ms cubic-bezier(0.22, 1.12, 0.32, 1) both;
+}
+
+html[data-theme='dark'] .weather-island-surface {
+  background: rgba(28, 28, 30, 0.95);
+  border-color: rgba(255, 255, 255, 0.18);
+  color: #f5f5f7;
+  box-shadow:
+    0 28px 72px rgba(0, 0, 0, 0.58),
+    0 6px 18px rgba(0, 0, 0, 0.32),
+    inset 0 1px 0 rgba(255, 255, 255, 0.16);
+}
+
+html[data-vibrancy-fallback='solid'] .weather-island-scrim,
+html[data-vibrancy-fallback='solid'] .weather-island-surface {
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+}
+
+html[data-vibrancy-fallback='solid'] .weather-island-surface {
+  background: #ffffff;
+}
+
+html[data-vibrancy-fallback='solid'][data-theme='dark'] .weather-island-surface {
+  background: #1c1c1e;
+}
+
+.weather-island-header {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 12px 12px 10px 14px;
+  border-bottom: 1px solid rgba(28, 28, 30, 0.08);
+}
+
+html[data-theme='dark'] .weather-island-header {
+  border-bottom-color: rgba(245, 245, 247, 0.1);
+}
+
+.weather-island-header-lead {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.weather-island-icon-badge {
+  width: 36px;
+  height: 36px;
+  border-radius: 999px;
+  background: #f5f5f7;
+  border: 1px solid rgba(28, 28, 30, 0.08);
+  color: #1c1c1e;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+html[data-theme='dark'] .weather-island-icon-badge {
+  background: #2c2c2e;
+  border-color: rgba(245, 245, 247, 0.12);
+  color: #f5f5f7;
+}
+
+.weather-island-titles {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.weather-island-eyebrow-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.weather-island-eyebrow {
+  font-size: 0.68rem;
+  font-weight: 700;
+  letter-spacing: 0.01em;
+  color: #6e6e73;
+  white-space: nowrap;
+}
+
+html[data-theme='dark'] .weather-island-eyebrow {
+  color: #aeaeb2;
+}
+
+.weather-island-temp-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: #1c1c1e;
+  color: #ffffff;
+  font-size: 0.66rem;
+  font-weight: 760;
+}
+
+html[data-theme='dark'] .weather-island-temp-pill {
+  background: #f5f5f7;
+  color: #1c1c1e;
+}
+
+.weather-island-title {
+  margin: 0;
+  font-size: 0.92rem;
+  font-weight: 760;
+  letter-spacing: -0.02em;
+  line-height: 1.25;
+  color: #1c1c1e;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+html[data-theme='dark'] .weather-island-title {
+  color: #f5f5f7;
+}
+
+.weather-island-close-btn {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 44px;
+  min-height: 44px;
+  width: 44px;
+  height: 44px;
+  border-radius: 999px;
+  border: 1px solid rgba(28, 28, 30, 0.1);
+  background: rgba(28, 28, 30, 0.05);
+  color: #1c1c1e;
+  cursor: pointer;
+  transition: background-color 150ms ease, transform 120ms ease;
+}
+
+.weather-island-close-btn:hover {
+  background: rgba(28, 28, 30, 0.11);
+}
+
+.weather-island-close-btn:active {
+  transform: scale(0.94);
+}
+
+html[data-theme='dark'] .weather-island-close-btn {
+  border-color: rgba(245, 245, 247, 0.14);
+  background: rgba(245, 245, 247, 0.08);
+  color: #f5f5f7;
+}
+
+html[data-theme='dark'] .weather-island-close-btn:hover {
+  background: rgba(245, 245, 247, 0.16);
+}
+
+.weather-island-close-btn:focus-visible {
+  outline: 2px solid #1c1c1e;
+  outline-offset: 2px;
+}
+
+html[data-theme='dark'] .weather-island-close-btn:focus-visible {
+  outline-color: #f5f5f7;
+}
+
+.weather-island-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+  overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
+  padding: 12px 14px 16px;
+}
+
+@keyframes weatherCapsuleHoldCharge {
+  from { transform: scaleX(0); }
+  to { transform: scaleX(1); }
+}
+
+@keyframes weatherHintFloatIn {
+  from { opacity: 0; transform: translate(-50%, -4px) scale(0.94); }
+  to { opacity: 1; transform: translate(-50%, 0) scale(1); }
+}
+
+@keyframes weatherHintPulse {
+  0%, 100% { opacity: 0.45; transform: scale(0.85); }
+  50% { opacity: 1; transform: scale(1.15); }
+}
+
+@keyframes weatherIslandScrimIn {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+@keyframes weatherIslandMorphIn {
+  0% {
+    opacity: 0.4;
+    border-radius: 44px;
+    transform: scale(var(--island-scale-x, 0.56), var(--island-scale-y, 0.12));
+  }
+  100% {
+    opacity: 1;
+    border-radius: 26px;
+    transform: scale(1, 1);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .weather-island-scrim,
+  .weather-island-surface,
+  .atelier-weather-capsule-hint,
+  .atelier-weather-capsule-hint-dot,
+  .atelier-weather-capsule.is-long-pressing::before {
+    animation: none !important;
+  }
+  .weather-island-scrim,
+  .weather-island-surface {
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+  }
+}

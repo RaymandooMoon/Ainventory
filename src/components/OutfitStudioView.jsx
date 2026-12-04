@@ -106,6 +106,7 @@ import StoreModal from './StoreModal.jsx';
 import Studio25DCanvas from './Studio25DCanvas.jsx';
 import StudioWeatherAlertBanner from './StudioWeatherAlertBanner.jsx';
 import StudioUvSuggestionCard from './StudioUvSuggestionCard.jsx';
+import WeatherDynamicIslandModal from './weather/WeatherDynamicIslandModal.tsx';
 
 const AddGarmentModal = lazy(() => import('./AddGarmentModal.jsx'));
 import {
@@ -1274,6 +1275,11 @@ export default function OutfitStudioView({
   );
   const [mobileSheetOpen, setMobileSheetOpen] = useState(false);
   const [weatherPopupOpen, setWeatherPopupOpen] = useState(false);
+  const [weatherAnchorRect, setWeatherAnchorRect] = useState(null);
+  const [weatherOpenTrigger, setWeatherOpenTrigger] = useState('tap');
+  const handleCloseWeatherPopup = useCallback(() => {
+    setWeatherPopupOpen(false);
+  }, []);
   const [manualRainUmbrellaCleared, setManualRainUmbrellaCleared] = useState(false);
   const [lookStyleConfig, setLookStyleConfig] = useState(() => readStoredLookStyleConfig());
   const [saggingFit, setSaggingFit] = useState(false);
@@ -4623,8 +4629,10 @@ export default function OutfitStudioView({
             dayTarget={dayTarget}
             scenarioKey={scenarioKey}
             locationLabel={resolvedCityDisplayLabel}
-            onOpenWeatherPopup={() => {
+            onOpenWeatherPopup={(anchorRect = null, trigger = 'tap') => {
               if (!guardUserPermission(user, 'btn:outfits:weather_scenario')) return;
+              if (anchorRect) setWeatherAnchorRect(anchorRect);
+              setWeatherOpenTrigger(trigger === 'long-press' ? 'long-press' : 'tap');
               setWeatherPopupOpen(true);
             }}
             weatherPopupOpen={weatherPopupOpen}
@@ -4810,11 +4818,13 @@ export default function OutfitStudioView({
         </aside>
       </div>
 
-      {/* Weather · Location · AI Look 1/2 Unified Settings Popup */}
-      <ResponsiveSheetModal
+      {/* Weather · Location · AI Look 1/2 In-Place Expanding Dynamic Island */}
+      <WeatherDynamicIslandModal
         id={CARBON_DOM_CONTRACT.weatherRecommendPanelId}
         open={weatherPopupOpen}
-        onClose={() => setWeatherPopupOpen(false)}
+        onClose={handleCloseWeatherPopup}
+        anchorRect={weatherAnchorRect}
+        openTrigger={weatherOpenTrigger}
         lang={lang}
         eyebrow={tx(
           lang,
@@ -4823,10 +4833,36 @@ export default function OutfitStudioView({
         )}
         title={tx(
           lang,
-          `${resolvedCityDisplayLabel} · ${dayTarget === 'tomorrow' ? '내일' : '오늘'} 날씨 및 AI 코디 설정`,
-          `${resolvedCityDisplayLabel} · ${dayTarget === 'tomorrow' ? 'Tomorrow' : 'Today'} Weather & AI Look`
+          `${resolvedCityDisplayLabel} · ${dayTarget === 'tomorrow' ? '내일' : '오늘'} 날씨와 코디`,
+          `${resolvedCityDisplayLabel} · ${dayTarget === 'tomorrow' ? 'Tomorrow' : 'Today'} Weather & Looks`
         )}
-        maxWidth={480}
+        headerTempBadge={
+          typeof weather?.currentTemp === 'number' &&
+          Number.isFinite(weather.currentTemp) &&
+          scenarioKey === 'live' &&
+          dayTarget !== 'tomorrow'
+            ? `${Math.round(weather.currentTemp)}°C`
+            : typeof weather?.avgTemp === 'number' && Number.isFinite(weather.avgTemp)
+              ? `${Math.round(weather.avgTemp)}°C`
+              : null
+        }
+        headerIcon={
+          weather?.isRainy ? (
+            <CloudRain size={17} />
+          ) : weather?.isSnowy || scenarioKey === 'winter_cold' ? (
+            <Snowflake size={17} />
+          ) : scenarioKey === 'summer_heatwave' ? (
+            <Flame size={17} />
+          ) : scenarioKey === 'cloudy_overcast' ? (
+            <Cloud size={17} />
+          ) : weather?.isWindy ? (
+            <Wind size={17} />
+          ) : weather ? (
+            <CloudSun size={17} />
+          ) : (
+            <Sun size={17} />
+          )
+        }
       >
         <div className="weather-popup-content">
           {/* Today vs Tomorrow Forecast Target Toggle */}
@@ -5336,7 +5372,7 @@ export default function OutfitStudioView({
             </div>
           </div>
         </div>
-      </ResponsiveSheetModal>
+      </WeatherDynamicIslandModal>
 
       {/* Mobile Narrow-Viewport (< 600px) Dark Smoked-Glass Wardrobe Sheet */}
       <ResponsiveSheetModal

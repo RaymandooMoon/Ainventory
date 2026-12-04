@@ -1371,33 +1371,6 @@ html[data-theme='light'] #outfit-mobile-wardrobe-sheet .ui-sheet-drag-handle {
    9. Compact Weather · Open-Meteo Attribution · Dropdowns (#weather-recommend-panel)
    Apple HIG Monochrome (html[data-theme='light'] & html[data-theme='dark'])
    ========================================================================== */
-#weather-recommend-panel.ui-sheet-box {
-  max-height: min(86dvh, calc(100dvh - 32px));
-  background: rgba(255, 255, 255, var(--hig-nav-bg-opacity, 0.92));
-  backdrop-filter: blur(var(--hig-overlay-blur, 10px)) saturate(135%);
-  -webkit-backdrop-filter: blur(var(--hig-overlay-blur, 10px)) saturate(135%);
-  color: #1c1c1e;
-  border: 1px solid rgba(28, 28, 30, 0.1);
-}
-
-html[data-theme='dark'] #weather-recommend-panel.ui-sheet-box {
-  background: rgba(28, 28, 30, var(--hig-nav-bg-opacity, 0.92));
-  color: #f5f5f7;
-  border-color: rgba(245, 245, 247, 0.14);
-}
-
-#weather-recommend-panel .modal-header {
-  margin-bottom: 10px;
-  flex-shrink: 0;
-}
-
-#weather-recommend-panel .ui-sheet-content {
-  flex: 1 1 auto;
-  min-height: 0;
-  overflow-y: auto;
-  -webkit-overflow-scrolling: touch;
-}
-
 #weather-recommend-panel .weather-popup-content {
   display: flex;
   flex-direction: column;

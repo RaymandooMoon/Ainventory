@@ -695,26 +695,44 @@ export const USER_PROCESS_MAP: readonly UserProcessJourney[] = Object.freeze([
     id: 'UPM-STUDIO-03',
     domain: 'studio',
     priority: 'P1',
-    titleKo: '실시간 날씨 · 목적지 스트리트뷰 무대 연출 및 내일 코디 추천',
-    titleEn: 'Live Weather, Street View Staging & Tomorrow AI Pick',
+    titleKo: '실시간 날씨 다이내믹 아일랜드 · 목적지 스트리트뷰 무대 연출 및 내일 코디 추천',
+    titleEn: 'Live Weather Dynamic Island, Street View Staging & Tomorrow AI Pick',
     actor: 'member',
     entry: {
       route: '/',
-      triggerLabelKo: '스튜디오 상단 날씨 캡슐·장소 검색 또는 오후 8시 내일 코디 팝업 선택',
+      triggerLabelKo:
+        '스튜디오 상단 날씨 캡슐 400ms 길게 누르기·빠른 탭(첫 방문 힌트 포함), 장소 검색 또는 오후 8시 내일 코디 팝업 선택',
+      selector: '[data-atelier-weather-capsule="true"]',
     },
     steps: [
-      '현재 위치 또는 검색 목적지 날씨(GET /api/weather/recommendations)·스트리트뷰 배경 로드',
-      '우천 시 자동 우산 제안 및 날씨 맞춤 AI 코디 추천 적용',
+      '스튜디오 상단 날씨 캡슐([data-atelier-weather-capsule="true"]) 첫 방문 힌트([data-weather-discover-hint="true"]) 확인 후 400ms 길게 누르기(14px 초과 드래그 시 취소) 또는 빠른 탭·키보드 Enter로 WeatherDynamicIslandModal([data-weather-island-expanded="true"], [data-weather-open-trigger])을 제자리 확장',
+      '확장된 날씨 아일랜드에서 오늘/내일 전환·도시/시나리오 변경·현재 위치 또는 검색 목적지 날씨(GET /api/weather/recommendations)·스트리트뷰 배경 로드 후 접기 버튼([data-weather-island-close="true"])·Esc·배경 탭으로 복귀',
+      '우천 시 자동 우산 제안 및 날씨 맞춤 AI 코디 추천(Look 1·2)을 무대 날씨 레이어([data-effective-weather])와 착장에 적용',
     ],
     exit: {
-      outcomeKo: '날씨 레이어·스트리트뷰 배경 및 날씨 추천 착장 즉시 반영',
+      outcomeKo:
+        '제자리 확장 날씨 아일랜드([data-weather-island-expanded="true"])에서 날씨·위치·코디를 제어하고, 날씨 레이어([data-effective-weather])·스트리트뷰 배경 및 날씨 추천 착장이 즉시 반영됨',
+      selector: '[data-weather-island-expanded="true"]',
       apiEndpoints: ['GET /api/weather/recommendations'],
     },
-    sourceFiles: ['src/components/StageStreetViewMapSheet.tsx', 'src/components/WeatherCanvasOverlay.tsx', 'server/mapsBackdropService.js'],
+    sourceFiles: [
+      'src/components/weather/WeatherDynamicIslandModal.tsx',
+      'src/components/weather/weatherIslandLayout.ts',
+      'src/components/weather/WeatherDynamicIsland.css',
+      'src/components/Studio2DFittingViewer.jsx',
+      'src/components/OutfitStudioView.jsx',
+      'src/components/StageStreetViewMapSheet.tsx',
+      'src/components/WeatherCanvasOverlay.tsx',
+      'server/mapsBackdropService.js',
+    ],
     coverage: {
       e2e: ['tests/e2e/mobile-flows.spec.ts', 'tests/e2e/inclusive-isometric-vton.spec.ts'],
-      api: ['tests/api/serverSecurityAndEnvelope.test.ts'],
-      unit: ['tests/unit/liveWeatherResolution.test.ts', 'tests/unit/mapsPlaceBackdrop.test.ts'],
+      api: ['tests/api/garmentMetadataCrud.test.ts'],
+      unit: [
+        'tests/unit/weatherDynamicIsland.test.ts',
+        'tests/unit/liveWeatherResolution.test.ts',
+        'tests/unit/mapsPlaceBackdrop.test.ts',
+      ],
     },
   },
   {
