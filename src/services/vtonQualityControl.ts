@@ -155,6 +155,12 @@ export function isBagGarmentItem(
   return false;
 }
 
+export function validateVtonBodyIntegrity(metrics: VtonQcSliceMetrics): boolean {
+  if (metrics.garmentCutoutHoleRatio !== undefined && metrics.garmentCutoutHoleRatio > 0.002) return false;
+  if (metrics.clippedTop || metrics.clippedBottom || metrics.halfBody) return false;
+  return true;
+}
+
 export interface BagAssetRect {
   x: number;
   y: number;
