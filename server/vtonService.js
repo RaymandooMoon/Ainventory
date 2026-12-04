@@ -320,7 +320,7 @@ export const LOCAL_VTON_CACHE_TTL_MS =
   Number(process.env.VTON_LOCAL_CACHE_TTL_MS) > 0
     ? Number(process.env.VTON_LOCAL_CACHE_TTL_MS)
     : DEFAULT_LOCAL_VTON_CACHE_TTL_MS;
-const CACHE_SCHEMA_VERSION = 'v26-fast-front-skin-safe-key';
+const CACHE_SCHEMA_VERSION = 'v27-text-bag-lock-no-prop-box';
 
 function resolveLocalVtonCacheTtlMs(overrideTtlMs) {
   if (overrideTtlMs !== undefined && overrideTtlMs !== null) {
@@ -2603,22 +2603,12 @@ THIS ATTACHED IMAGE IS THE ALREADY-VERIFIED ${secLabel} VIEW OF THIS EXACT SAME 
         text: `[FAR-OCCLUDED SIDE PROFILE BAG RULE FOR ${canonicalBagAngle}° — has_strap=${bagAnatomy.hasStrap}, carry_style=${bagAnatomy.bagCarryStyle}, dominant_hand=${bagAnatomy.dominantHand}]: ${bagAnatomy.perAngleScreenPrompt[canonicalBagAngle]} Because the camera is looking at the wearer's FREE ${bagAnatomy.freeSide.toUpperCase()} side, keep the foreground ${bagAnatomy.freeSide.toUpperCase()} shoulder and arm 100% empty and unobstructed (ZERO strap or handle on the foreground shoulder/arm; the bag remains mostly occluded behind the torso on the far ${bagAnatomy.carrySide.toUpperCase()} side).`,
       });
     } else {
-      const bagSpatialGuide = buildServerBagPositionGuidePngPart(
-        profile,
-        backdropHex,
-        activeBagSpec
-      );
-      if (bagSpatialGuide) {
-        const singleAngleBagNote = !profile.turnaroundSheet
-          ? ` EXACT BAG POSITION FOR THIS ${canonicalBagAngle}° VIEW: ${bagAnatomy.perAngleScreenPrompt[canonicalBagAngle]}`
-          : '';
-        parts.push({
-          text: `[PRE-NORMALIZATION BAG & HAND-ROLE SPATIAL GUIDE — has_strap=${bagAnatomy.hasStrap}, carry_style=${bagAnatomy.bagCarryStyle}, dominant_hand=${bagAnatomy.dominantHand}]: ${bagAnatomy.dualHandRolePrompt}${singleAngleBagNote} Match the amber highlight zone in the attached spatial guide strictly — NEVER tuck the bag under the armpit and NEVER invent a strap when has_strap=false!`,
-        });
-        parts.push({
-          inlineData: bagSpatialGuide,
-        });
-      }
+      const singleAngleBagNote = !profile.turnaroundSheet
+        ? ` EXACT BAG POSITION FOR THIS ${canonicalBagAngle}° VIEW: ${bagAnatomy.perAngleScreenPrompt[canonicalBagAngle]}`
+        : '';
+      parts.push({
+        text: `[BAG & HAND-ROLE SPATIAL LOCK — has_strap=${bagAnatomy.hasStrap}, carry_style=${bagAnatomy.bagCarryStyle}, dominant_hand=${bagAnatomy.dominantHand}]: ${bagAnatomy.dualHandRolePrompt}${singleAngleBagNote} Hold/wear ONLY the natural realistic bag cleanly beside the body — NEVER tuck the bag under the armpit, NEVER invent a strap when has_strap=false, and render STRICTLY ZERO studio props, ZERO colored backdrop boxes/boards/plinths, and ZERO rectangular panels behind or beside the bag or legs (keep the entire background around the bag 100% flat uniform ${backdropHex}).`,
+      });
     }
   }
   appendPortraitParts(parts, profile);

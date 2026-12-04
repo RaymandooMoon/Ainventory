@@ -934,4 +934,52 @@ test('Strict bag QC blocks soft tolerance on visible angles, escalates 0° bag r
   assert.equal(frontSyncRes.locals.vtonResult.effectiveBagHandedness, 'left');
 });
 
+test('single-angle bag synthesis uses text-only spatial lock and never attaches synthetic colored-box guide prompt', async () => {
+  const { buildGeminiTryOnPrompt, normalizeVtonProfile } = await import('../../server/vtonService.js');
+  const profile = normalizeVtonProfile({
+    gender: 'male',
+    viewAngleDeg: 0,
+    turnaroundSheet: false,
+    dominantHand: 'right',
+  });
+  const prompt = buildGeminiTryOnPrompt(profile, {
+    top: {
+      slot: 'top',
+      category: 'top',
+      subcategory: 'sweatshirt',
+      name: '포레스트 그린 맨투맨',
+      colorName: '그린',
+      colorHex: '#235A42',
+      fabric: 'cotton',
+    },
+    bottom: {
+      slot: 'bottom',
+      category: 'bottom',
+      subcategory: 'cargo',
+      name: '베이지 카고 팬츠',
+      colorName: '베이지',
+      colorHex: '#C9BEA9',
+      fabric: 'cotton',
+    },
+    accessory: {
+      slot: 'accessory',
+      category: 'accessory',
+      subcategory: 'briefcase',
+      name: '차콜 메리노 울 펠트 브리프백',
+      colorName: '차콜',
+      colorHex: '#3A3D42',
+      fabric: 'wool',
+      isBag: true,
+      hasStrap: false,
+      bagCarryStyle: 'hand_only',
+    },
+  });
+
+  assert.ok(prompt.includes('[BAG & HAND-ROLE SPATIAL LOCK'));
+  assert.ok(prompt.includes('ZERO colored backdrop boxes/boards/plinths'));
+  assert.ok(!prompt.includes('[PRE-NORMALIZATION BAG & HAND-ROLE SPATIAL GUIDE'));
+  assert.ok(!prompt.includes('amber highlight zone'));
+});
+
+
 

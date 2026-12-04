@@ -21,8 +21,9 @@ export interface WeatherContextInput {
   liveCondition?: EffectiveWeatherMode;
 }
 
-export const CUTOUT_PIPELINE_VERSION = 'v23-nanobanana-4x2-rear-order';
+export const CUTOUT_PIPELINE_VERSION = 'v24-text-bag-lock-clean-cutout';
 export const LEGACY_CUTOUT_PIPELINE_VERSIONS = [
+  'v23-nanobanana-4x2-rear-order',
   'v22-nanobanana-4x2-4x3-fullbody',
   'v20-bag-anchor-sync-strict-qc',
   'v19-facing-lock-archscale',
