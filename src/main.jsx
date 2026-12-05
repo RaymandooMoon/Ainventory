@@ -4,6 +4,7 @@ import { applyIosSafariDocumentFlag } from './utils/iosSafariCompat.ts'
 import { mountReactRoot } from './utils/mountReactRoot.ts'
 import { registerOfflineMinigameServiceWorker } from './utils/offlineGameBridge.ts'
 import './index.css'
+import './styles/weatherGlassSurface.css'
 import App from './App.jsx'
 
 const FruitBoxGamePage = lazy(() => import('./minigame/FruitBoxGamePage.tsx'))

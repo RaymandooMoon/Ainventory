@@ -625,6 +625,23 @@ export default function ProSubscriptionModal({
               </div>
             </div>
           </div>
+          <div className="pro-benefit-row" data-pro-benefit-weather-glass="true">
+            <span className="pro-benefit-icon" aria-hidden="true">
+              <Sparkles size={15} />
+            </span>
+            <div>
+              <div className="pro-benefit-title">
+                {tx(lang, '클린 글래스 모드', 'Clean Glass Mode')}
+              </div>
+              <div className="pro-benefit-sub">
+                {tx(
+                  lang,
+                  '비, 눈, 황사 같은 실시간 날씨 글래스 효과를 원할 때 끄고 깔끔한 유리 화면으로 바꿀 수 있어요.',
+                  'Turn off live rain, snow, and dust glass effects anytime for a clean glass look.'
+                )}
+              </div>
+            </div>
+          </div>
         </div>
 
         {statusMessage ? (

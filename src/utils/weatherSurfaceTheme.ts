@@ -1,0 +1,1034 @@
+import { hasStrictPremiumAccess } from '../shared/premiumFeatures.js';
+import { fetchDirectOpenMeteoWeather, type OpenMeteoAirQuality } from './liveWeatherClient.ts';
+
+/**
+ * 20-State High-Precision Live Weather, Air-Quality & Disaster Glass Surface Engine.
+ *
+ * Powers expressive physical glass materials across:
+ * - All 16 opacity-linked app components (--hig-nav-bg-opacity)
+ * - The brand showcase website (--site-ui-alpha)
+ *
+ * Live weather is always-on by default. Turning weather glass OFF (Clean Glass Mode)
+ * is strictly gated to paid Pro / Admin accounts (`weather_glass_control`).
+ */
+
+export type DetailedWeatherSurfaceKey =
+  | 'earthquake'
+  | 'typhoon'
+  | 'dry_lightning'
+  | 'sunshower'
+  | 'yellow_dust'
+  | 'sleet_freezing'
+  | 'thunderstorm'
+  | 'rain'
+  | 'drizzle'
+  | 'blizzard_coldwave'
+  | 'snow'
+  | 'frost_morning'
+  | 'fog_mist'
+  | 'wind_gale'
+  | 'heatwave'
+  | 'golden_hour'
+  | 'sunbreak'
+  | 'cloudy_overcast'
+  | 'clear_day'
+  | 'clear_night';
+
+export type WeatherRimPrimitive =
+  | 'rain-meniscus'
+  | 'dew-beads'
+  | 'snow-drift'
+  | 'sleet-mix'
+  | 'ice-glaze'
+  | 'frost-rime'
+  | 'sand-dust'
+  | 'mist-halo'
+  | 'golden-horizon'
+  | 'specular-prism'
+  | 'moonlight-silver'
+  | 'fracture-rim'
+  | 'soft-matte';
+
+export type WeatherVeilPrimitive =
+  | 'condensation-beads'
+  | 'frost-veins'
+  | 'sleet-frost'
+  | 'mist-halo'
+  | 'mineral-grain'
+  | 'air-sheen'
+  | 'horizon-glow'
+  | 'crystal-clear'
+  | 'moonlight-wash'
+  | 'seismic-crack';
+
+export type WeatherParticlePrimitive =
+  | 'rain-streaks'
+  | 'drizzle-mist'
+  | 'snowflakes'
+  | 'sleet-mix'
+  | 'ice-diamonds'
+  | 'sand-motes'
+  | 'wind-ribbons'
+  | 'night-stars'
+  | 'none';
+
+export type WeatherOpticalAccent =
+  | 'rainbow-caustic'
+  | 'lightning-glint'
+  | 'seismic-tremor'
+  | 'heat-shimmer'
+  | 'sunbeam-sweep'
+  | 'none';
+
+export type WeatherSurfaceSeverity = 'light' | 'moderate' | 'heavy';
+export type WeatherDustOverlay = 'none' | 'advisory' | 'severe';
+export type WeatherTimePhase = 'day' | 'golden' | 'night';
+
+export interface LiveWeatherSurfaceInput {
+  readonly scenarioKey?: string | null;
+  readonly isSimulated?: boolean;
+  readonly weatherCode?: number | null;
+  readonly currentWeatherCode?: number | null;
+  readonly condition?: string | null;
+  readonly tempC?: number | null;
+  readonly currentTemp?: number | null;
+  readonly avgTemp?: number | null;
+  readonly feelsLike?: number | null;
+  readonly feelsLikeTemp?: number | null;
+  readonly precipProb?: number | null;
+  readonly currentPrecipitation?: number | null;
+  readonly rainMm?: number | null;
+  readonly windSpeed?: number | null;
+  readonly currentWindSpeed?: number | null;
+  readonly humidity?: number | null;
+  readonly cloudCover?: number | null;
+  readonly visibilityM?: number | null;
+  readonly directRadiation?: number | null;
+  readonly isDay?: boolean | number | null;
+  readonly sunrise?: string | null;
+  readonly sunset?: string | null;
+  readonly isRainy?: boolean;
+  readonly isRaining?: boolean;
+  readonly isSnowy?: boolean;
+  readonly isWindy?: boolean;
+  readonly hasLightning?: boolean;
+  readonly seismicMagnitude?: number | null;
+  readonly airQuality?: OpenMeteoAirQuality | {
+    readonly pm10?: number;
+    readonly pm25?: number;
+    readonly dust?: number;
+    readonly grade?: string;
+  } | null;
+  readonly cityKey?: string | null;
+  readonly cityName?: string | null;
+  readonly latitude?: number | null;
+  readonly longitude?: number | null;
+  readonly nowMs?: number;
+}
+
+export interface WeatherSurfaceState {
+  readonly surface: DetailedWeatherSurfaceKey;
+  readonly rim: WeatherRimPrimitive;
+  readonly veil: WeatherVeilPrimitive;
+  readonly particles: WeatherParticlePrimitive;
+  readonly accent: WeatherOpticalAccent;
+  readonly dustOverlay: WeatherDustOverlay;
+  readonly severity: WeatherSurfaceSeverity;
+  readonly timePhase: WeatherTimePhase;
+  readonly labelKo: string;
+  readonly labelEn: string;
+  readonly tempC: number | null;
+  readonly cityName: string | null;
+  readonly pm10: number | null;
+  readonly dustUgM3: number | null;
+  readonly disabled: boolean;
+  readonly updatedAt: number;
+}
+
+export interface WeatherSurfaceEntitlementUser {
+  readonly role?: string | null;
+  readonly isPremium?: boolean | null;
+  readonly subscriptionTier?: string | null;
+  readonly isSampleDemo?: boolean | null;
+  readonly isSiteDemo?: boolean | null;
+}
+
+export const WEATHER_SURFACE_EVENT = 'ainventory:weather-surface-updated';
+export const WEATHER_SURFACE_CACHE_KEY = 'ainventory_live_weather_surface_v1';
+export const WEATHER_GLASS_DISABLED_KEY = 'ainventory_weather_glass_disabled_v1';
+export const WEATHER_LAST_LOCATION_KEY = 'ainventory_weather_last_location_v1';
+
+const LIVE_CACHE_TTL_MS = 15 * 60 * 1000;
+const GOLDEN_HOUR_WINDOW_MS = 45 * 60 * 1000;
+const DEFAULT_SEOUL_COORDS = {
+  cityKey: 'seoul',
+  cityName: '서울',
+  lat: 37.5665,
+  lon: 126.978,
+} as const;
+
+interface StoredLocation {
+  readonly cityKey: string;
+  readonly cityName: string;
+  readonly lat: number;
+  readonly lon: number;
+}
+
+interface StoredWeatherCache {
+  readonly fetchedAt: number;
+  readonly input: LiveWeatherSurfaceInput;
+}
+
+const SURFACE_META: Record<
+  DetailedWeatherSurfaceKey,
+  {
+    readonly rim: WeatherRimPrimitive;
+    readonly veil: WeatherVeilPrimitive;
+    readonly particles: WeatherParticlePrimitive;
+    readonly accent: WeatherOpticalAccent;
+    readonly labelKo: string;
+    readonly labelEn: string;
+  }
+> = {
+  earthquake: {
+    rim: 'fracture-rim',
+    veil: 'seismic-crack',
+    particles: 'none',
+    accent: 'seismic-tremor',
+    labelKo: '지진',
+    labelEn: 'Earthquake',
+  },
+  typhoon: {
+    rim: 'rain-meniscus',
+    veil: 'condensation-beads',
+    particles: 'rain-streaks',
+    accent: 'lightning-glint',
+    labelKo: '태풍',
+    labelEn: 'Typhoon',
+  },
+  dry_lightning: {
+    rim: 'moonlight-silver',
+    veil: 'crystal-clear',
+    particles: 'none',
+    accent: 'lightning-glint',
+    labelKo: '마른 번개',
+    labelEn: 'Dry Lightning',
+  },
+  sunshower: {
+    rim: 'rain-meniscus',
+    veil: 'condensation-beads',
+    particles: 'rain-streaks',
+    accent: 'rainbow-caustic',
+    labelKo: '여우비',
+    labelEn: 'Sunshower',
+  },
+  yellow_dust: {
+    rim: 'sand-dust',
+    veil: 'mineral-grain',
+    particles: 'sand-motes',
+    accent: 'none',
+    labelKo: '황사',
+    labelEn: 'Yellow Dust',
+  },
+  sleet_freezing: {
+    rim: 'sleet-mix',
+    veil: 'sleet-frost',
+    particles: 'sleet-mix',
+    accent: 'none',
+    labelKo: '진눈깨비',
+    labelEn: 'Sleet',
+  },
+  thunderstorm: {
+    rim: 'rain-meniscus',
+    veil: 'condensation-beads',
+    particles: 'rain-streaks',
+    accent: 'lightning-glint',
+    labelKo: '뇌우',
+    labelEn: 'Thunderstorm',
+  },
+  rain: {
+    rim: 'rain-meniscus',
+    veil: 'condensation-beads',
+    particles: 'rain-streaks',
+    accent: 'none',
+    labelKo: '비',
+    labelEn: 'Rain',
+  },
+  drizzle: {
+    rim: 'dew-beads',
+    veil: 'condensation-beads',
+    particles: 'drizzle-mist',
+    accent: 'none',
+    labelKo: '이슬비',
+    labelEn: 'Drizzle',
+  },
+  blizzard_coldwave: {
+    rim: 'ice-glaze',
+    veil: 'frost-veins',
+    particles: 'ice-diamonds',
+    accent: 'none',
+    labelKo: '한파',
+    labelEn: 'Freeze',
+  },
+  snow: {
+    rim: 'snow-drift',
+    veil: 'frost-veins',
+    particles: 'snowflakes',
+    accent: 'none',
+    labelKo: '눈',
+    labelEn: 'Snow',
+  },
+  frost_morning: {
+    rim: 'frost-rime',
+    veil: 'frost-veins',
+    particles: 'none',
+    accent: 'none',
+    labelKo: '서리',
+    labelEn: 'Morning Frost',
+  },
+  fog_mist: {
+    rim: 'mist-halo',
+    veil: 'mist-halo',
+    particles: 'none',
+    accent: 'none',
+    labelKo: '안개',
+    labelEn: 'Fog',
+  },
+  wind_gale: {
+    rim: 'soft-matte',
+    veil: 'air-sheen',
+    particles: 'wind-ribbons',
+    accent: 'none',
+    labelKo: '강풍',
+    labelEn: 'Windy',
+  },
+  heatwave: {
+    rim: 'golden-horizon',
+    veil: 'horizon-glow',
+    particles: 'none',
+    accent: 'heat-shimmer',
+    labelKo: '폭염',
+    labelEn: 'Heatwave',
+  },
+  golden_hour: {
+    rim: 'golden-horizon',
+    veil: 'horizon-glow',
+    particles: 'none',
+    accent: 'sunbeam-sweep',
+    labelKo: '노을빛',
+    labelEn: 'Golden Hour',
+  },
+  sunbreak: {
+    rim: 'specular-prism',
+    veil: 'crystal-clear',
+    particles: 'none',
+    accent: 'sunbeam-sweep',
+    labelKo: '구름 사이 햇살',
+    labelEn: 'Sunbreak',
+  },
+  cloudy_overcast: {
+    rim: 'soft-matte',
+    veil: 'mist-halo',
+    particles: 'none',
+    accent: 'none',
+    labelKo: '흐림',
+    labelEn: 'Overcast',
+  },
+  clear_day: {
+    rim: 'specular-prism',
+    veil: 'crystal-clear',
+    particles: 'none',
+    accent: 'none',
+    labelKo: '맑음',
+    labelEn: 'Clear',
+  },
+  clear_night: {
+    rim: 'moonlight-silver',
+    veil: 'moonlight-wash',
+    particles: 'night-stars',
+    accent: 'none',
+    labelKo: '맑은 밤',
+    labelEn: 'Clear Night',
+  },
+};
+
+function toFiniteNumber(val: unknown): number | undefined {
+  if (val === null || val === undefined || val === '') return undefined;
+  const n = Number(val);
+  return Number.isFinite(n) ? n : undefined;
+}
+
+function parseIsoTimestampMs(iso?: string | null): number | null {
+  if (!iso || typeof iso !== 'string') return null;
+  const ms = Date.parse(iso);
+  return Number.isFinite(ms) ? ms : null;
+}
+
+function isWithinGoldenHour(
+  nowMs: number,
+  sunrise?: string | null,
+  sunset?: string | null
+): boolean {
+  const sr = parseIsoTimestampMs(sunrise);
+  if (sr !== null && Math.abs(nowMs - sr) <= GOLDEN_HOUR_WINDOW_MS) {
+    return true;
+  }
+  const ss = parseIsoTimestampMs(sunset);
+  if (ss !== null && Math.abs(nowMs - ss) <= GOLDEN_HOUR_WINDOW_MS) {
+    return true;
+  }
+  return false;
+}
+
+function detectDustOverlay(input: LiveWeatherSurfaceInput): WeatherDustOverlay {
+  const aq = input.airQuality;
+  const dust = toFiniteNumber(aq?.dust);
+  const pm10 = toFiniteNumber(aq?.pm10);
+  const pm25 = toFiniteNumber(aq?.pm25);
+  const cond = String(input.condition || '').toLowerCase();
+
+  if (
+    (dust !== undefined && dust >= 150) ||
+    (pm10 !== undefined && pm10 >= 151) ||
+    (pm25 !== undefined && pm25 >= 76) ||
+    aq?.grade === 'very_bad' ||
+    /황사경보|심한\s*황사|매우\s*나쁨/.test(cond)
+  ) {
+    return 'severe';
+  }
+  if (
+    (dust !== undefined && dust >= 80) ||
+    (pm10 !== undefined && pm10 >= 81) ||
+    (pm25 !== undefined && pm25 >= 36) ||
+    aq?.grade === 'bad' ||
+    /황사|미세먼지|dust|haze/.test(cond)
+  ) {
+    return 'advisory';
+  }
+  return 'none';
+}
+
+/**
+ * Classifies real-time weather + air quality readings into one of 17 expressive glass surfaces
+ * plus composable primitives (rim, veil, particles, optical accent, dust overlay, severity).
+ */
+export function classifyWeatherSurface(
+  input: LiveWeatherSurfaceInput,
+  options: { disabled?: boolean } = {}
+): WeatherSurfaceState {
+  const nowMs = toFiniteNumber(input.nowMs) ?? Date.now();
+  const code = toFiniteNumber(input.currentWeatherCode) ?? toFiniteNumber(input.weatherCode);
+  const tempC =
+    toFiniteNumber(input.currentTemp) ??
+    toFiniteNumber(input.tempC) ??
+    toFiniteNumber(input.avgTemp);
+  const feelsLike =
+    toFiniteNumber(input.feelsLikeTemp) ?? toFiniteNumber(input.feelsLike) ?? tempC;
+  const precipMm =
+    toFiniteNumber(input.currentPrecipitation) ?? toFiniteNumber(input.rainMm) ?? 0;
+  const precipProb = toFiniteNumber(input.precipProb) ?? 0;
+  const windSpeed =
+    toFiniteNumber(input.currentWindSpeed) ?? toFiniteNumber(input.windSpeed) ?? 0;
+  const humidity = toFiniteNumber(input.humidity) ?? 50;
+  const cloudCover = toFiniteNumber(input.cloudCover);
+  const visibilityM = toFiniteNumber(input.visibilityM);
+  const directRadiation = toFiniteNumber(input.directRadiation);
+  const isDayFlag =
+    input.isDay === undefined || input.isDay === null
+      ? undefined
+      : Boolean(input.isDay);
+  const cond = String(input.condition || '').toLowerCase();
+
+  const dustOverlay = detectDustOverlay(input);
+  const goldenNow = isWithinGoldenHour(nowMs, input.sunrise, input.sunset);
+  const localHour = new Date(nowMs).getHours();
+  const resolvedIsDay = isDayFlag !== undefined ? isDayFlag : localHour >= 6 && localHour < 19;
+  const timePhase: WeatherTimePhase = goldenNow
+    ? 'golden'
+    : resolvedIsDay
+      ? 'day'
+      : 'night';
+
+  const isThunderCode = code !== undefined && code >= 95 && code <= 99;
+  const isSleetCode = code !== undefined && (code === 56 || code === 57 || code === 66 || code === 67 || code === 77);
+  const isDrizzleCode = code !== undefined && code >= 51 && code <= 55;
+  const isRainCode =
+    code !== undefined && ((code >= 61 && code <= 65) || (code >= 80 && code <= 82));
+  const isSnowCode =
+    code !== undefined && ((code >= 71 && code <= 75) || code === 85 || code === 86);
+  const isFogCode = code !== undefined && (code === 45 || code === 48);
+
+  const seismicMagnitude = toFiniteNumber(input.seismicMagnitude);
+  const hasExplicitDryCurrentCode = code !== undefined && code < 51 && precipMm <= 0;
+  const hasSnowSignal = isSnowCode || Boolean(input.isSnowy) || /눈|대설|폭설|snow|blizzard/.test(cond);
+  const hasRainSignal =
+    isRainCode ||
+    isDrizzleCode ||
+    precipMm > 0 ||
+    (!hasExplicitDryCurrentCode &&
+      (Boolean(input.isRaining) ||
+        Boolean(input.isRainy) ||
+        /비|소나기|장마|우천|rain|shower|drizzle/.test(cond)));
+  const hasLightningSignal =
+    isThunderCode ||
+    Boolean(input.hasLightning) ||
+    /뇌우|천둥|번개|낙뢰|thunder|lightning/.test(cond);
+  const hasSunDuringRain =
+    resolvedIsDay &&
+    ((directRadiation !== undefined && directRadiation >= 110) ||
+      (cloudCover !== undefined && cloudCover <= 58));
+
+  let surface: DetailedWeatherSurfaceKey;
+  let severity: WeatherSurfaceSeverity = 'moderate';
+
+  if (
+    (seismicMagnitude !== undefined && seismicMagnitude >= 3.5) ||
+    /지진|여진|earthquake|seismic|tremor/.test(cond)
+  ) {
+    surface = 'earthquake';
+    severity = seismicMagnitude !== undefined && seismicMagnitude >= 5.0 ? 'heavy' : 'moderate';
+  } else if (
+    windSpeed >= 62 ||
+    /태풍|허리케인|사이클론|typhoon|hurricane|cyclone/.test(cond) ||
+    (hasRainSignal && windSpeed >= 46)
+  ) {
+    surface = 'typhoon';
+    severity = 'heavy';
+  } else if (
+    hasLightningSignal &&
+    !hasRainSignal &&
+    precipMm <= 0.05 &&
+    !/폭우/.test(cond)
+  ) {
+    surface = 'dry_lightning';
+    severity = isThunderCode || /마른\s*번개|낙뢰/.test(cond) ? 'heavy' : 'moderate';
+  } else if (
+    hasLightningSignal ||
+    /폭우|storm/.test(cond) ||
+    (hasRainSignal && precipMm >= 4.0 && windSpeed >= 18)
+  ) {
+    surface = 'thunderstorm';
+    severity = 'heavy';
+  } else if (
+    isSleetCode ||
+    /진눈깨비|어는\s*비|우박|sleet|freezing\s*rain|hail/.test(cond) ||
+    (hasRainSignal && !hasSnowSignal && tempC !== undefined && tempC >= -1.5 && tempC <= 2.5)
+  ) {
+    surface = 'sleet_freezing';
+    severity = precipMm >= 1.5 || windSpeed >= 18 ? 'heavy' : 'moderate';
+  } else if (hasRainSignal && !hasSnowSignal && hasSunDuringRain) {
+    surface = 'sunshower';
+    severity = precipMm >= 1.5 ? 'moderate' : 'light';
+  } else if (
+    (hasSnowSignal && windSpeed >= 22) ||
+    (feelsLike !== undefined && feelsLike <= -7) ||
+    (tempC !== undefined && tempC <= -5) ||
+    /한파|눈보라|강추위|coldwave|blizzard/.test(cond)
+  ) {
+    surface = 'blizzard_coldwave';
+    severity =
+      (feelsLike !== undefined && feelsLike <= -12) || (hasSnowSignal && windSpeed >= 28)
+        ? 'heavy'
+        : 'moderate';
+  } else if (hasSnowSignal) {
+    surface = 'snow';
+    severity =
+      code === 75 || code === 86 || precipMm >= 2.0
+        ? 'heavy'
+        : code === 71
+          ? 'light'
+          : 'moderate';
+  } else if (
+    isDrizzleCode ||
+    /이슬비|보슬비|가랑비|drizzle/.test(cond) ||
+    (precipMm > 0 && precipMm <= 0.45 && !isRainCode)
+  ) {
+    surface = 'drizzle';
+    severity = 'light';
+  } else if (hasRainSignal || (!hasExplicitDryCurrentCode && precipProb >= 55)) {
+    surface = 'rain';
+    severity =
+      code === 65 || code === 82 || precipMm >= 3.0
+        ? 'heavy'
+        : precipMm > 0 && precipMm < 0.8
+          ? 'light'
+          : 'moderate';
+  } else if (dustOverlay !== 'none') {
+    surface = 'yellow_dust';
+    severity = dustOverlay === 'severe' ? 'heavy' : 'moderate';
+  } else if (
+    isFogCode ||
+    (visibilityM !== undefined && visibilityM <= 2200) ||
+    /안개|박무|연무|fog|mist/.test(cond)
+  ) {
+    surface = 'fog_mist';
+    severity = visibilityM !== undefined && visibilityM <= 800 ? 'heavy' : 'moderate';
+  } else if (tempC !== undefined && tempC <= 2 && humidity >= 72) {
+    surface = 'frost_morning';
+    severity = tempC <= 0 ? 'heavy' : 'moderate';
+  } else if (
+    windSpeed >= 22 ||
+    Boolean(input.isWindy) ||
+    /강풍|돌풍|칼바람|wind|gale/.test(cond)
+  ) {
+    surface = 'wind_gale';
+    severity = windSpeed >= 34 ? 'heavy' : 'moderate';
+  } else if (
+    (tempC !== undefined && tempC >= 31) ||
+    (feelsLike !== undefined && feelsLike >= 33) ||
+    /폭염|열대야|무더위|heatwave/.test(cond)
+  ) {
+    surface = 'heatwave';
+    severity = (tempC !== undefined && tempC >= 35) ? 'heavy' : 'moderate';
+  } else if (goldenNow) {
+    surface = 'golden_hour';
+    severity = 'moderate';
+  } else if (!resolvedIsDay && (code === undefined || code <= 2 || (cloudCover !== undefined && cloudCover <= 65))) {
+    surface = 'clear_night';
+    severity = 'light';
+  } else if (
+    resolvedIsDay &&
+    (code === 1 || code === 2 || (cloudCover !== undefined && cloudCover >= 25 && cloudCover <= 75))
+  ) {
+    surface = 'sunbreak';
+    severity = 'moderate';
+  } else if (
+    code === 3 ||
+    (cloudCover !== undefined && cloudCover > 75) ||
+    /흐림|구름\s*많음|overcast|cloudy/.test(cond)
+  ) {
+    surface = 'cloudy_overcast';
+    severity = 'moderate';
+  } else {
+    surface = 'clear_day';
+    severity =
+      directRadiation !== undefined && directRadiation >= 550 ? 'heavy' : 'moderate';
+  }
+
+  const meta = SURFACE_META[surface];
+  const isMudRain =
+    (surface === 'rain' ||
+      surface === 'drizzle' ||
+      surface === 'sunshower' ||
+      surface === 'thunderstorm' ||
+      surface === 'typhoon') &&
+    dustOverlay !== 'none';
+
+  const labelKo = isMudRain ? `황사비 · ${meta.labelKo}` : meta.labelKo;
+  const labelEn = isMudRain ? `Dust ${meta.labelEn}` : meta.labelEn;
+
+  return {
+    surface,
+    rim: meta.rim,
+    veil: meta.veil,
+    particles: meta.particles,
+    accent: meta.accent,
+    dustOverlay: surface === 'yellow_dust' ? (dustOverlay === 'none' ? 'advisory' : dustOverlay) : dustOverlay,
+    severity,
+    timePhase,
+    labelKo,
+    labelEn,
+    tempC: tempC !== undefined ? Math.round(tempC) : null,
+    cityName: input.cityName ? String(input.cityName).trim() : null,
+    pm10: toFiniteNumber(input.airQuality?.pm10) ?? null,
+    dustUgM3: toFiniteNumber(input.airQuality?.dust) ?? null,
+    disabled: Boolean(options.disabled),
+    updatedAt: nowMs,
+  };
+}
+
+/**
+ * Strictly checks whether the user is entitled to turn OFF live weather glass (Clean Glass Mode).
+ * Delegates to single-source-of-truth `hasStrictPremiumAccess` (blocks guests, Sample Demo, and site_demo).
+ */
+export function canDisableWeatherGlass(
+  user?: WeatherSurfaceEntitlementUser | null
+): boolean {
+  return hasStrictPremiumAccess(user);
+}
+
+function readRawDisabledPref(): boolean {
+  if (typeof window === 'undefined' || !window.localStorage) return false;
+  try {
+    return window.localStorage.getItem(WEATHER_GLASS_DISABLED_KEY) === '1';
+  } catch {
+    return false;
+  }
+}
+
+let currentEntitledUser: WeatherSurfaceEntitlementUser | null = null;
+let currentState: WeatherSurfaceState = classifyWeatherSurface(
+  {
+    weatherCode: 1,
+    isDay: true,
+    cityName: DEFAULT_SEOUL_COORDS.cityName,
+  },
+  { disabled: false }
+);
+let bootstrapInFlight: Promise<WeatherSurfaceState> | null = null;
+
+export function isWeatherGlassDisabled(
+  user?: WeatherSurfaceEntitlementUser | null
+): boolean {
+  const effectiveUser = user !== undefined ? user : currentEntitledUser;
+  if (!canDisableWeatherGlass(effectiveUser)) return false;
+  return readRawDisabledPref();
+}
+
+let visibilityPauseListenerBound = false;
+
+function bindWeatherVisibilityPause(): void {
+  if (visibilityPauseListenerBound || typeof document === 'undefined') return;
+  visibilityPauseListenerBound = true;
+  const syncPaused = () => {
+    if (document.documentElement) {
+      document.documentElement.dataset.weatherPaused = document.hidden ? 'true' : 'false';
+    }
+  };
+  syncPaused();
+  document.addEventListener('visibilitychange', syncPaused);
+}
+
+export function applyWeatherSurfaceDom(state: WeatherSurfaceState): WeatherSurfaceState {
+  currentState = state;
+  if (typeof document !== 'undefined' && document.documentElement) {
+    const root = document.documentElement;
+    bindWeatherVisibilityPause();
+    root.dataset.weatherSurface = state.disabled ? 'off' : state.surface;
+    root.dataset.weatherRim = state.disabled ? 'none' : state.rim;
+    root.dataset.weatherVeil = state.disabled ? 'none' : state.veil;
+    root.dataset.weatherParticles = state.disabled ? 'none' : state.particles;
+    root.dataset.weatherAccent = state.disabled ? 'none' : state.accent;
+    root.dataset.weatherDust = state.disabled ? 'none' : state.dustOverlay;
+    root.dataset.weatherSeverity = state.severity;
+    root.dataset.weatherTime = state.timePhase;
+    root.dataset.weatherDisabled = state.disabled ? 'true' : 'false';
+  }
+  if (typeof window !== 'undefined') {
+    try {
+      window.dispatchEvent(
+        new CustomEvent(WEATHER_SURFACE_EVENT, { detail: state })
+      );
+    } catch {
+      // Ignore event dispatch issues in restricted environments
+    }
+  }
+  return state;
+}
+
+export function getCurrentWeatherSurfaceState(): WeatherSurfaceState {
+  return currentState;
+}
+
+export function subscribeWeatherSurface(
+  listener: (state: WeatherSurfaceState) => void
+): () => void {
+  if (typeof window === 'undefined') return () => {};
+  const handler = (ev: Event) => {
+    const custom = ev as CustomEvent<WeatherSurfaceState>;
+    listener(custom.detail ?? currentState);
+  };
+  window.addEventListener(WEATHER_SURFACE_EVENT, handler);
+  return () => window.removeEventListener(WEATHER_SURFACE_EVENT, handler);
+}
+
+/**
+ * Pro-only toggle to turn weather glass OFF (Clean Glass Mode) or back ON.
+ * Free / non-Pro accounts are rejected without mutating storage.
+ */
+export function setWeatherGlassDisabled(
+  disabled: boolean,
+  user?: WeatherSurfaceEntitlementUser | null
+): { allowed: boolean; state: WeatherSurfaceState } {
+  const effectiveUser = user !== undefined ? user : currentEntitledUser;
+  if (disabled && !canDisableWeatherGlass(effectiveUser)) {
+    const enforced = applyWeatherSurfaceDom({ ...currentState, disabled: false });
+    return { allowed: false, state: enforced };
+  }
+  if (typeof window !== 'undefined' && window.localStorage) {
+    try {
+      if (disabled) {
+        window.localStorage.setItem(WEATHER_GLASS_DISABLED_KEY, '1');
+      } else {
+        window.localStorage.removeItem(WEATHER_GLASS_DISABLED_KEY);
+      }
+    } catch {
+      // Ignore storage quota errors
+    }
+  }
+  const next = applyWeatherSurfaceDom({ ...currentState, disabled });
+  return { allowed: true, state: next };
+}
+
+/**
+ * Re-validates Pro entitlement whenever authentication or subscription tier changes.
+ * Automatically restores live weather glass ON if Pro expires or user logs out.
+ */
+export function enforceWeatherGlassEntitlement(
+  user?: WeatherSurfaceEntitlementUser | null
+): WeatherSurfaceState {
+  currentEntitledUser = user ?? null;
+  const shouldDisable = isWeatherGlassDisabled(currentEntitledUser);
+  return applyWeatherSurfaceDom({
+    ...currentState,
+    disabled: shouldDisable,
+  });
+}
+
+function readStoredWeatherCache(): StoredWeatherCache | null {
+  if (typeof window === 'undefined' || !window.localStorage) return null;
+  try {
+    const raw = window.localStorage.getItem(WEATHER_SURFACE_CACHE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as StoredWeatherCache;
+    if (!parsed || typeof parsed.fetchedAt !== 'number' || !parsed.input) return null;
+    return parsed;
+  } catch {
+    return null;
+  }
+}
+
+function saveStoredWeatherCache(input: LiveWeatherSurfaceInput): void {
+  if (typeof window === 'undefined' || !window.localStorage) return;
+  try {
+    const payload: StoredWeatherCache = {
+      fetchedAt: Date.now(),
+      input,
+    };
+    window.localStorage.setItem(WEATHER_SURFACE_CACHE_KEY, JSON.stringify(payload));
+  } catch {
+    // Ignore storage quota errors
+  }
+}
+
+function readStoredLocation(): StoredLocation {
+  if (typeof window === 'undefined' || !window.localStorage) return DEFAULT_SEOUL_COORDS;
+  try {
+    const raw = window.localStorage.getItem(WEATHER_LAST_LOCATION_KEY);
+    if (!raw) return DEFAULT_SEOUL_COORDS;
+    const parsed = JSON.parse(raw) as Partial<StoredLocation>;
+    if (
+      parsed &&
+      Number.isFinite(Number(parsed.lat)) &&
+      Number.isFinite(Number(parsed.lon))
+    ) {
+      return {
+        cityKey: String(parsed.cityKey || 'seoul'),
+        cityName: String(parsed.cityName || '서울'),
+        lat: Number(parsed.lat),
+        lon: Number(parsed.lon),
+      };
+    }
+  } catch {
+    // Ignore storage parse errors
+  }
+  return DEFAULT_SEOUL_COORDS;
+}
+
+function saveStoredLocation(loc: StoredLocation): void {
+  if (typeof window === 'undefined' || !window.localStorage) return;
+  try {
+    window.localStorage.setItem(WEATHER_LAST_LOCATION_KEY, JSON.stringify(loc));
+  } catch {
+    // Ignore storage quota errors
+  }
+}
+
+let lastLiveWeatherInput: LiveWeatherSurfaceInput | null = null;
+
+/**
+ * Synchronizes the global weather glass surface from a real live weather payload.
+ * Ignores simulated outfit-preview scenarios so glass surfaces strictly mirror actual weather.
+ */
+export function syncLiveWeatherSurface(
+  rawWeather?: LiveWeatherSurfaceInput | null,
+  options: { force?: boolean } = {}
+): WeatherSurfaceState {
+  if (!rawWeather || typeof rawWeather !== 'object') {
+    return currentState;
+  }
+  const scenario = String(rawWeather.scenarioKey || 'live').trim().toLowerCase();
+  if (!options.force && (rawWeather.isSimulated === true || (scenario && scenario !== 'live'))) {
+    return currentState;
+  }
+
+  lastLiveWeatherInput = rawWeather;
+
+  const lat = toFiniteNumber(rawWeather.latitude);
+  const lon = toFiniteNumber(rawWeather.longitude);
+  if (lat !== undefined && lon !== undefined) {
+    saveStoredLocation({
+      cityKey: String(rawWeather.cityKey || 'gps'),
+      cityName: String(rawWeather.cityName || '서울'),
+      lat,
+      lon,
+    });
+  }
+
+  saveStoredWeatherCache(rawWeather);
+  const next = classifyWeatherSurface(rawWeather, {
+    disabled: isWeatherGlassDisabled(),
+  });
+  return applyWeatherSurfaceDom(next);
+}
+
+/**
+ * App-boot & site-boot initializer:
+ * 1) Immediately hydrates the last cached live weather (zero visual flash)
+ * 2) Refreshes real-time weather + air quality in the background if stale (> 15 min)
+ */
+export function bootstrapLiveWeatherSurface(
+  options: {
+    user?: WeatherSurfaceEntitlementUser | null;
+    forceRefresh?: boolean;
+  } = {}
+): Promise<WeatherSurfaceState> {
+  if (options.user !== undefined) {
+    currentEntitledUser = options.user;
+  }
+
+  const cached = readStoredWeatherCache();
+  if (cached) {
+    lastLiveWeatherInput = cached.input;
+    applyWeatherSurfaceDom(
+      classifyWeatherSurface(cached.input, {
+        disabled: isWeatherGlassDisabled(),
+      })
+    );
+    if (!options.forceRefresh && Date.now() - cached.fetchedAt < LIVE_CACHE_TTL_MS) {
+      return Promise.resolve(currentState);
+    }
+  } else {
+    applyWeatherSurfaceDom({
+      ...currentState,
+      disabled: isWeatherGlassDisabled(),
+    });
+  }
+
+  if (bootstrapInFlight) {
+    return bootstrapInFlight;
+  }
+
+  const loc = readStoredLocation();
+  bootstrapInFlight = fetchDirectOpenMeteoWeather({
+    cityKey: loc.cityKey,
+    cityName: loc.cityName,
+    lat: loc.lat,
+    lon: loc.lon,
+    dayTarget: 'today',
+  })
+    .then((live) => {
+      if (live) {
+        return syncLiveWeatherSurface(live, { force: true });
+      }
+      return currentState;
+    })
+    .catch(() => currentState)
+    .finally(() => {
+      bootstrapInFlight = null;
+    });
+
+  return bootstrapInFlight;
+}
+
+export function formatWeatherSurfaceBadge(
+  state: WeatherSurfaceState,
+  lang: string = 'ko'
+): string {
+  const isEn = String(lang || '').toLowerCase().startsWith('en');
+  const label = isEn ? state.labelEn : state.labelKo;
+  const tempPart = state.tempC !== null ? `${state.tempC}°C` : null;
+  const dustPart =
+    state.dustOverlay !== 'none' && state.surface !== 'yellow_dust'
+      ? isEn
+        ? 'Dust alert'
+        : '황사 주의'
+      : state.surface === 'yellow_dust' && state.pm10 !== null
+        ? `PM10 ${state.pm10}`
+        : null;
+
+  return [label, tempPart, dustPart].filter(Boolean).join(' · ');
+}
+
+const WEBGL_GLASS_SURFACES = new Set<DetailedWeatherSurfaceKey>([
+  'earthquake',
+  'typhoon',
+  'dry_lightning',
+  'rain',
+  'drizzle',
+  'sunshower',
+  'thunderstorm',
+  'sleet_freezing',
+  'snow',
+  'blizzard_coldwave',
+  'frost_morning',
+  'yellow_dust',
+  'fog_mist',
+  'golden_hour',
+  'heatwave',
+  'sunbreak',
+]);
+
+/**
+ * Lightweight zero-Three.js pre-check indicating whether the current weather state
+ * benefits from loading the Option B WebGL Scissor overlay.
+ */
+export function weatherSurfaceUsesWebGlOverlay(state: WeatherSurfaceState): boolean {
+  return !state.disabled && WEBGL_GLASS_SURFACES.has(state.surface);
+}
+
+export type DisasterSimulationKind = 'typhoon' | 'earthquake' | 'dry_lightning';
+
+/**
+ * Simulates an extreme weather / disaster scenario (Typhoon, Earthquake, or Dry Lightning)
+ * on the global weather glass surface, or passes `null` to restore live weather immediately.
+ */
+export function simulateDisasterWeatherSurface(
+  kind: DisasterSimulationKind | null
+): WeatherSurfaceState {
+  if (!kind) {
+    const restoreInput = lastLiveWeatherInput ?? readStoredWeatherCache()?.input ?? null;
+    if (restoreInput) {
+      return applyWeatherSurfaceDom(
+        classifyWeatherSurface(restoreInput, { disabled: isWeatherGlassDisabled() })
+      );
+    }
+    return applyWeatherSurfaceDom(
+      classifyWeatherSurface(
+        { weatherCode: 1, isDay: true, cityName: DEFAULT_SEOUL_COORDS.cityName },
+        { disabled: isWeatherGlassDisabled() }
+      )
+    );
+  }
+  const simInputs: Record<DisasterSimulationKind, LiveWeatherSurfaceInput> = {
+    typhoon: {
+      weatherCode: 65,
+      currentPrecipitation: 11.5,
+      windSpeed: 76,
+      tempC: 21,
+      isDay: false,
+      condition: '태풍',
+      cityName: currentState.cityName ?? DEFAULT_SEOUL_COORDS.cityName,
+    },
+    earthquake: {
+      weatherCode: 1,
+      tempC: currentState.tempC ?? 14,
+      seismicMagnitude: 5.6,
+      condition: '지진',
+      cityName: currentState.cityName ?? DEFAULT_SEOUL_COORDS.cityName,
+    },
+    dry_lightning: {
+      weatherCode: 95,
+      currentPrecipitation: 0,
+      isRaining: false,
+      hasLightning: true,
+      tempC: 22,
+      isDay: false,
+      condition: '마른 번개',
+      cityName: currentState.cityName ?? DEFAULT_SEOUL_COORDS.cityName,
+    },
+  };
+  return applyWeatherSurfaceDom(
+    classifyWeatherSurface(simInputs[kind], { disabled: isWeatherGlassDisabled() })
+  );
+}

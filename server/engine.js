@@ -681,6 +681,45 @@ export async function fetchTomorrowWeather(
     return pending;
   }
 
+  const airQualityPromise = (async () => {
+    try {
+      const aqUrl = `https://air-quality-api.open-meteo.com/v1/air-quality?latitude=${Number(city.lat).toFixed(4)}&longitude=${Number(city.lon).toFixed(4)}&current=pm10,pm2_5,dust&timezone=auto`;
+      const aqRes = await fetch(aqUrl, { signal: AbortSignal.timeout(3000) });
+      if (!aqRes.ok) return null;
+      const aqJson = await aqRes.json();
+      const aqCur = aqJson?.current;
+      if (!aqCur || typeof aqCur !== 'object') return null;
+      const toAqNum = (val) =>
+        val !== null && val !== undefined && val !== '' && Number.isFinite(Number(val))
+          ? Math.round(Number(val))
+          : undefined;
+      const pm10 = toAqNum(aqCur.pm10);
+      const pm25 = toAqNum(aqCur.pm2_5);
+      const dust = toAqNum(aqCur.dust);
+      if (pm10 === undefined && pm25 === undefined && dust === undefined) return null;
+      const grade =
+        (dust !== undefined && dust >= 150) ||
+        (pm10 !== undefined && pm10 >= 151) ||
+        (pm25 !== undefined && pm25 >= 76)
+          ? 'very_bad'
+          : (dust !== undefined && dust >= 80) ||
+              (pm10 !== undefined && pm10 >= 81) ||
+              (pm25 !== undefined && pm25 >= 36)
+            ? 'bad'
+            : (pm10 !== undefined && pm10 >= 31) || (pm25 !== undefined && pm25 >= 16)
+              ? 'moderate'
+              : 'good';
+      return {
+        ...(pm10 !== undefined ? { pm10 } : {}),
+        ...(pm25 !== undefined ? { pm25 } : {}),
+        ...(dust !== undefined ? { dust } : {}),
+        grade,
+      };
+    } catch {
+      return null;
+    }
+  })();
+
   const job = (async () => {
     const storeCache = (data, ttlMs) => {
       const now = Date.now();
@@ -714,8 +753,10 @@ export async function fetchTomorrowWeather(
         googleQuotaTriggered = true;
       }
       if (googleRes?.weather) {
+        const airQuality = await airQualityPromise;
         const gData = {
           ...googleRes.weather,
+          ...(airQuality ? { airQuality } : {}),
           recommendedMotion: inferWeatherMotion(
             googleRes.weather.weatherCode,
             googleRes.weather.precipProb,
@@ -828,6 +869,7 @@ export async function fetchTomorrowWeather(
             ? 0
             : Math.min(8, Math.max(1, Math.round((shortwaveRadiationSum || 10) / 3.2)));
 
+      const airQuality = await airQualityPromise;
       const data = {
         cityKey: hasCustom ? 'gps' : safeCityKey,
         cityName: city.name,
@@ -863,6 +905,7 @@ export async function fetchTomorrowWeather(
         diffuseRadiation,
         currentPrecipitation,
         isDay,
+        ...(airQuality ? { airQuality } : {}),
         alerts: [],
         alertStylingDirectives: [],
         quotaFallbackTriggered: googleQuotaTriggered,

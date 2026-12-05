@@ -1157,6 +1157,9 @@ export async function handleStandaloneApiFallback(
     if (!activeUser || activeUser.isSampleDemo) {
       throw createHttpError('로그인이 필요합니다.', 401);
     }
+    if (activeUser.isSiteDemo || activeUser.role === 'site_demo') {
+      throw createHttpError('체험 계정에서는 프리미엄 업그레이드를 진행할 수 없어요.', 403);
+    }
     const alreadyPremium = Boolean(
       activeUser.role === 'admin' ||
         activeUser.isPremium ||

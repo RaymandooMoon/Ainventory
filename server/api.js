@@ -3637,6 +3637,16 @@ export function createApiRouter(options = {}) {
     if (!existing) {
       return res.status(404).json({ ok: false, error: '사용자를 찾을 수 없습니다.' });
     }
+    if (
+      req.user?.isSiteDemo ||
+      String(existing.role || '').trim().toLowerCase() === 'site_demo'
+    ) {
+      return res.status(403).json({
+        ok: false,
+        code: 'SITE_DEMO_FORBIDDEN',
+        error: '체험 계정에서는 프리미엄 업그레이드를 진행할 수 없어요. 로그인 후 이용해 주세요.',
+      });
+    }
     const alreadyPremium =
       existing.role === 'admin' ||
       String(existing.subscription_tier || 'free').trim().toLowerCase() === 'premium';

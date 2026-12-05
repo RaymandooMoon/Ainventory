@@ -35,6 +35,12 @@ import {
   applyMegascansPbrToMaterial,
   createMegascansSession,
 } from '../../three/megascans/megascansMaterialLoader.ts';
+import {
+  createStudioBokehMoteSystem,
+  createStudioPrecipSystem,
+  createStudioRippleSystem,
+} from '../../three/studioWeatherShaders.ts';
+import { subscribeWeatherSurface } from '../../utils/weatherSurfaceTheme.ts';
 
 export interface StudioThreeStageLayerProps {
   isOutdoor: boolean;
@@ -59,9 +65,9 @@ export interface StudioThreeStageLayerProps {
   onWebGlAvailabilityChange?: (available: boolean) => void;
 }
 
-const PRECIP_COUNT = 84;
-const RIPPLE_COUNT = 18;
-const MOTE_COUNT = 36;
+const PRECIP_COUNT = 260;
+const RIPPLE_COUNT = 26;
+const MOTE_COUNT = 34;
 
 const GOBO_KINDS: readonly WindowApertureKind[] = [
   'overhead-skylight',
@@ -74,9 +80,6 @@ const GOBO_KINDS: readonly WindowApertureKind[] = [
 ];
 
 // Pre-allocated module-scope scratch objects to guarantee zero GC allocations per frame
-const _dummy = new THREE.Object3D();
-const _colorA = new THREE.Color();
-const _colorB = new THREE.Color();
 const _targetKeyColor = new THREE.Color();
 const _targetSkyColor = new THREE.Color();
 const _targetGroundColor = new THREE.Color();
@@ -86,6 +89,8 @@ const _targetBeamColor = new THREE.Color();
 const _targetHazeColor = new THREE.Color();
 const _targetGoboColor = new THREE.Color();
 const _targetFloorPoolColor = new THREE.Color();
+const _lightningColor = new THREE.Color(0xdbe8ff);
+const _seismicScratch = { x: 0, y: 0 };
 
 // Single-pass Volumetric Sunbeam / Interior Fixture Cone Shader (zero extra render passes)
 const VOLUMETRIC_BEAM_VERT = `
@@ -282,87 +287,66 @@ const SILHOUETTE_SHADOW_FRAG = `
   }
 `;
 
-interface PrecipSeed {
-  x: number;
-  y: number;
-  z: number;
-  speed: number;
-  driftPhase: number;
-  scaleJitter: number;
-}
-
-interface RippleSeed {
-  x: number;
-  z: number;
-  phase: number;
-  speed: number;
-  maxScale: number;
-}
-
-interface MoteSeed {
-  radius: number;
-  baseY: number;
-  angle: number;
-  speed: number;
-  bobSpeed: number;
-  scale: number;
-}
-
-function createSeeds() {
-  const precip: PrecipSeed[] = [];
-  for (let i = 0; i < PRECIP_COUNT; i += 1) {
-    const h1 = Math.sin((i + 1) * 12.9898) * 43758.5453;
-    const f1 = h1 - Math.floor(h1);
-    const h2 = Math.sin((i + 7) * 78.233) * 19341.17;
-    const f2 = h2 - Math.floor(h2);
-    const h3 = Math.sin((i + 19) * 37.719) * 29113.31;
-    const f3 = h3 - Math.floor(h3);
-    precip.push({
-      x: (f1 - 0.5) * 5.8,
-      y: f2 * 4.6,
-      z: (f3 - 0.45) * 3.8,
-      speed: 0.82 + (i % 7) * 0.08,
-      driftPhase: f1 * Math.PI * 2,
-      scaleJitter: 0.85 + (i % 5) * 0.075,
-    });
-  }
-
-  const ripples: RippleSeed[] = [];
-  for (let i = 0; i < RIPPLE_COUNT; i += 1) {
-    const h1 = Math.sin((i + 3) * 41.33) * 15731.7;
-    const f1 = h1 - Math.floor(h1);
-    const h2 = Math.sin((i + 11) * 93.17) * 24971.3;
-    const f2 = h2 - Math.floor(h2);
-    ripples.push({
-      x: (f1 - 0.5) * 3.4,
-      z: (f2 - 0.45) * 2.2,
-      phase: (i / RIPPLE_COUNT) % 1,
-      speed: 0.58 + (i % 4) * 0.12,
-      maxScale: 0.24 + (i % 3) * 0.08,
-    });
-  }
-
-  const motes: MoteSeed[] = [];
-  for (let i = 0; i < MOTE_COUNT; i += 1) {
-    const frac = i / MOTE_COUNT;
-    motes.push({
-      radius: 0.62 + (i % 6) * 0.16,
-      baseY: 0.28 + frac * 2.35,
-      angle: frac * Math.PI * 6.0,
-      speed: 0.24 + (i % 5) * 0.05,
-      bobSpeed: 0.9 + (i % 4) * 0.25,
-      scale: 0.85 + (i % 4) * 0.1,
-    });
-  }
-
-  return { precip, ripples, motes };
-}
-
 function resolveTierAuraHex(auraTier: StageTierCode): number {
   if (auraTier === 'S' || auraTier === 'S+') return 0xf4d27a;
   if (auraTier === 'A' || auraTier === 'A+') return 0xd8e6fb;
   if (auraTier === 'B' || auraTier === 'B+') return 0xf5efe4;
   return 0xffffff;
+}
+
+function hash01(seed: number): number {
+  const s = Math.sin(seed * 127.1 + 311.7) * 43758.5453123;
+  return s - Math.floor(s);
+}
+
+/**
+ * Twin non-harmonic bucket irregular lightning evaluator matching weatherGlassShaders.ts.
+ * Produces unpredictable strike spacing (1.5s..11s) with random double/triple restrikes.
+ */
+function evalStudioLightningFlash(nowSec: number): number {
+  let flash = 0;
+  for (let b = 0; b < 2; b += 1) {
+    const period = b === 0 ? 4.37 : 6.91;
+    const phaseShift = b === 0 ? 0 : 2.13;
+    const shifted = nowSec + phaseShift;
+    const bucket = Math.floor(shifted / period);
+    const r1 = hash01(bucket * 1.37 + b * 19.1 + 73.9);
+    if (r1 <= 0.42) continue;
+    const r2 = hash01(bucket * 2.91 + b * 41.7 + 19.3);
+    const r3 = hash01(bucket * 4.13 + b * 67.3 + 51.7);
+    const localT = shifted / period - bucket;
+    const center = 0.14 + r2 * 0.68;
+    const dt = localT - center;
+    const s1 = Math.exp(-(dt * dt) * 6800);
+    const dt2 = dt - (0.022 + r3 * 0.018);
+    const s2 = r3 >= 0.32 ? Math.exp(-(dt2 * dt2) * 9200) * 0.85 : 0;
+    const dt3 = dt - (0.048 + r1 * 0.024);
+    const s3 = r2 >= 0.68 ? Math.exp(-(dt3 * dt3) * 11500) * 0.58 : 0;
+    const amp = Math.min(1, s1 + s2 + s3) * (0.65 + 0.35 * r3);
+    if (amp > flash) flash = amp;
+  }
+  return flash;
+}
+
+/**
+ * Damped P-wave + S-wave irregular seismic camera micro-tremor for earthquake simulation.
+ */
+function evalStudioSeismicJitter(nowSec: number, out: { x: number; y: number }): void {
+  const bucket = Math.floor(nowSec / 3.4);
+  const r1 = hash01(bucket * 1.71 + 61.3);
+  if (r1 < 0.18) {
+    out.x = 0;
+    out.y = 0;
+    return;
+  }
+  const r2 = hash01(bucket * 3.17 + 14.9);
+  const r3 = hash01(bucket * 5.03 + 29.1);
+  const localT = nowSec / 3.4 - bucket;
+  const pEnv = Math.exp(-((localT - 0.18) * (localT - 0.18)) * 95) * 0.45;
+  const sEnv = Math.exp(-((localT - 0.44) * (localT - 0.44)) * 32) * (0.65 + 0.35 * r3);
+  const amp = Math.min(1, pEnv + sEnv);
+  out.x = Math.sin(nowSec * 58 + r2 * 6) * amp * 0.032;
+  out.y = Math.cos(nowSec * 74 + r3 * 6) * amp * 0.018;
 }
 
 /**
@@ -750,84 +734,19 @@ export default function StudioThreeStageLayer({
       volumetricBeamMesh.renderOrder = 5;
       scene.add(volumetricBeamMesh);
 
-      const seeds = createSeeds();
-
-      // Part 5: 3D Volumetric Rain / Snow `InstancedMesh` (outdoor only)
-      const precipGeo = new THREE.CylinderGeometry(0.006, 0.009, 0.22, 6, 1);
-      const precipMat: THREE.MeshStandardMaterial | THREE.MeshBasicMaterial = isSoftwareGl
-        ? new THREE.MeshBasicMaterial({
-            color: 0xdbeafe,
-            transparent: true,
-            opacity: 0.56,
-            depthWrite: false,
-          })
-        : new THREE.MeshStandardMaterial({
-            color: 0xdbeafe,
-            emissive: 0x9ec5fe,
-            emissiveIntensity: 0.35,
-            roughness: 0.22,
-            metalness: 0.15,
-            transparent: true,
-            opacity: 0.56,
-            depthWrite: false,
-          });
-      const precipMesh = new THREE.InstancedMesh(precipGeo, precipMat, PRECIP_COUNT);
-      precipMesh.frustumCulled = false;
-      precipMesh.renderOrder = 6;
-      if (!isSoftwareGl) {
-        for (let i = 0; i < PRECIP_COUNT; i += 1) {
-          const tint = 0.88 + (i % 5) * 0.03;
-          _colorA.setRGB(tint * 0.92, tint * 0.96, Math.min(1, tint * 1.02));
-          precipMesh.setColorAt(i, _colorA);
-        }
-        if (precipMesh.instanceColor) precipMesh.instanceColor.needsUpdate = true;
-      }
+      // Part 5: Photorealistic GPU Hair-Thin Rain / Bokeh Snow / Wind System (3 depth-parallax tiers)
+      const { mesh: precipMesh, uniforms: precipUniforms } = createStudioPrecipSystem(
+        PRECIP_COUNT,
+        isSoftwareGl
+      );
       scene.add(precipMesh);
 
-      // Part 6: Wet Floor Raindrop Ripple Rings `InstancedMesh` (outdoor rain / sunshower)
-      const rippleGeo = new THREE.RingGeometry(0.075, 0.095, 24);
-      rippleGeo.rotateX(-Math.PI / 2);
-      const rippleMat = new THREE.MeshBasicMaterial({
-        color: 0xdbeafe,
-        transparent: true,
-        opacity: 0.38,
-        depthWrite: false,
-      });
-      const rippleMesh = new THREE.InstancedMesh(rippleGeo, rippleMat, RIPPLE_COUNT);
-      rippleMesh.frustumCulled = false;
-      rippleMesh.renderOrder = 5;
+      // Part 6: Dual-Concentric Exponentially-Fading Wet Floor Ripples + Impact Crown Glint
+      const { mesh: rippleMesh, uniforms: rippleUniforms } = createStudioRippleSystem(RIPPLE_COUNT);
       scene.add(rippleMesh);
 
-      // Part 7: Luxury Tier A / S Shimmer Dust `InstancedMesh`
-      const moteGeo = new THREE.OctahedronGeometry(0.018, 0);
-      const moteMat: THREE.MeshStandardMaterial | THREE.MeshBasicMaterial = isSoftwareGl
-        ? new THREE.MeshBasicMaterial({
-            color: 0xfff3c4,
-            transparent: true,
-            opacity: 0.76,
-            depthWrite: false,
-          })
-        : new THREE.MeshStandardMaterial({
-            color: 0xfff3c4,
-            emissive: 0xf4d27a,
-            emissiveIntensity: 0.7,
-            roughness: 0.18,
-            metalness: 0.85,
-            transparent: true,
-            opacity: 0.76,
-            depthWrite: false,
-          });
-      const moteMesh = new THREE.InstancedMesh(moteGeo, moteMat, MOTE_COUNT);
-      moteMesh.frustumCulled = false;
-      moteMesh.renderOrder = 7;
-      if (!isSoftwareGl) {
-        for (let i = 0; i < MOTE_COUNT; i += 1) {
-          const warmShift = (i % 4) * 0.035;
-          _colorB.setRGB(1, 0.95 - warmShift, 0.82 - warmShift);
-          moteMesh.setColorAt(i, _colorB);
-        }
-        if (moteMesh.instanceColor) moteMesh.instanceColor.needsUpdate = true;
-      }
+      // Part 7: Soft Circular Optical Lens-Bokeh Motes (attenuated cleanly during outdoor rain)
+      const { mesh: moteMesh, uniforms: moteUniforms } = createStudioBokehMoteSystem(MOTE_COUNT);
       scene.add(moteMesh);
 
       if (!isSoftwareGl) {
@@ -843,7 +762,13 @@ export default function StudioThreeStageLayer({
       let loopRunning = false;
 
       let currentYawRad = 0;
+      let baseKeyIntensity = 1.45;
+      let baseHemiIntensity = 0.85;
       let lastTimeSec = performance.now() * 0.001;
+      const reducedMotionMq =
+        typeof window !== 'undefined'
+          ? window.matchMedia?.('(prefers-reduced-motion: reduce)')
+          : null;
 
       const cancelScheduledFrames = () => {
         if (rafId) {
@@ -864,6 +789,25 @@ export default function StudioThreeStageLayer({
         const p = propsRef.current;
         const lf = p.lightingFrame;
         const isDark = p.theme === 'dark';
+        const prefersReduced = Boolean(reducedMotionMq?.matches);
+
+        const liveSurface =
+          typeof document !== 'undefined'
+            ? document.documentElement?.dataset.weatherSurface || ''
+            : '';
+        const liveDust =
+          typeof document !== 'undefined'
+            ? document.documentElement?.dataset.weatherDust || 'none'
+            : 'none';
+        const isDisasterTyphoon = p.weatherMode === 'typhoon' || liveSurface === 'typhoon';
+        const isDisasterQuake = p.weatherMode === 'earthquake' || liveSurface === 'earthquake';
+        const isDryLightning =
+          p.weatherMode === 'dry_lightning' || liveSurface === 'dry_lightning';
+        const isThunder =
+          p.weatherMode === 'thunderstorm' || liveSurface === 'thunderstorm' || isDisasterTyphoon;
+        const hasLightningEvent =
+          p.isOutdoor && !isSoftwareGl && !prefersReduced && (isThunder || isDryLightning);
+        const lightningFlash = hasLightningEvent ? evalStudioLightningFlash(nowSec) : 0;
 
         _targetKeyColor.setHex(lf.keyHex);
         _targetSkyColor.setHex(lf.skyHex);
@@ -878,9 +822,13 @@ export default function StudioThreeStageLayer({
 
         const blend = isSoftwareGl ? 1 : 1 - Math.exp(-6.5 * dt);
         keyLight.color.lerp(_targetKeyColor, blend);
-        keyLight.intensity = isSoftwareGl
+        baseKeyIntensity = isSoftwareGl
           ? lf.keyIntensity
-          : THREE.MathUtils.damp(keyLight.intensity, lf.keyIntensity, 7, dt);
+          : THREE.MathUtils.damp(baseKeyIntensity, lf.keyIntensity, 7, dt);
+        keyLight.intensity = baseKeyIntensity + lightningFlash * 2.15;
+        if (lightningFlash > 0.04) {
+          keyLight.color.lerp(_lightningColor, Math.min(0.85, lightningFlash * 0.85));
+        }
         keyLight.position.set(
           isSoftwareGl ? lf.keyPosX : THREE.MathUtils.damp(keyLight.position.x, lf.keyPosX, 6, dt),
           isSoftwareGl ? lf.keyPosY : THREE.MathUtils.damp(keyLight.position.y, lf.keyPosY, 6, dt),
@@ -889,9 +837,13 @@ export default function StudioThreeStageLayer({
 
         hemiLight.color.lerp(_targetSkyColor, blend);
         hemiLight.groundColor.lerp(_targetGroundColor, blend);
-        hemiLight.intensity = isSoftwareGl
+        baseHemiIntensity = isSoftwareGl
           ? lf.hemiIntensity
-          : THREE.MathUtils.damp(hemiLight.intensity, lf.hemiIntensity, 7, dt);
+          : THREE.MathUtils.damp(baseHemiIntensity, lf.hemiIntensity, 7, dt);
+        hemiLight.intensity = baseHemiIntensity + lightningFlash * 1.25;
+        if (lightningFlash > 0.04) {
+          hemiLight.color.lerp(_lightningColor, Math.min(0.75, lightningFlash * 0.75));
+        }
 
         if (scene.fog instanceof THREE.FogExp2) {
           scene.fog.color.lerp(_targetFogColor, blend);
@@ -915,8 +867,18 @@ export default function StudioThreeStageLayer({
           cameraPosZ: camPosZ,
           fovDeg: camera.fov,
         });
-        camera.position.set(0, camPosY, camPosZ);
-        camera.lookAt(0, floorCal.lookAtY, 0);
+        if (isDisasterQuake && !isSoftwareGl && !prefersReduced) {
+          evalStudioSeismicJitter(nowSec, _seismicScratch);
+        } else {
+          _seismicScratch.x = 0;
+          _seismicScratch.y = 0;
+        }
+        camera.position.set(_seismicScratch.x, camPosY + _seismicScratch.y, camPosZ);
+        camera.lookAt(
+          _seismicScratch.x * 0.45,
+          floorCal.lookAtY + _seismicScratch.y * 0.45,
+          0
+        );
         stageGroup.rotation.y = -currentYawRad * 0.65;
         trimRing.rotation.y = -stageGroup.rotation.y;
 
@@ -1090,15 +1052,29 @@ export default function StudioThreeStageLayer({
           mieHazeMat.uniforms.uFocusY.value = lf.hazeFocusY;
         }
 
-        // Wet vs dry floor surface calibration (including Sunshower wet stone specular glint!)
-        const isSunshower = lf.opticalRegime === 'sunshower';
+        // Wet vs dry floor surface calibration (including Sunshower wet stone specular glint & Typhoon / Sleet!)
+        const isSunshower = lf.opticalRegime === 'sunshower' || liveSurface === 'sunshower';
+        const isOutdoorSleet =
+          p.isOutdoor && (p.weatherMode === 'sleet' || liveSurface === 'sleet_freezing');
         const isOutdoorRain =
-          p.isOutdoor && (p.weatherMode === 'rain' || lf.opticalRegime === 'rain' || isSunshower);
+          p.isOutdoor &&
+          !isDryLightning &&
+          (p.weatherMode === 'rain' ||
+            lf.opticalRegime === 'rain' ||
+            isSunshower ||
+            isDisasterTyphoon ||
+            liveSurface === 'thunderstorm');
         const isOutdoorSnow =
-          p.isOutdoor && (p.weatherMode === 'snow' || lf.opticalRegime === 'snow');
+          p.isOutdoor &&
+          !isOutdoorSleet &&
+          (p.weatherMode === 'snow' || lf.opticalRegime === 'snow');
+        const isDustWeather = liveSurface === 'yellow_dust' || liveDust !== 'none';
         const isOutdoorWind =
           p.isOutdoor &&
-          (p.weatherMode === 'wind' || p.weatherMode === 'coldwave' || lf.opticalRegime === 'wind');
+          (p.weatherMode === 'wind' ||
+            p.weatherMode === 'coldwave' ||
+            lf.opticalRegime === 'wind' ||
+            isDustWeather);
 
         if (floorMat instanceof THREE.MeshStandardMaterial) {
           const hasOrm = Boolean(floorMat.userData.hasMegascansOrm);
@@ -1106,7 +1082,7 @@ export default function StudioThreeStageLayer({
             ? hasOrm
               ? 0.22
               : 0.11
-            : isOutdoorRain
+            : isOutdoorRain || isOutdoorSleet
               ? hasOrm
                 ? 0.28
                 : 0.16
@@ -1117,13 +1093,17 @@ export default function StudioThreeStageLayer({
                 : hasOrm
                   ? 1.0
                   : 0.72;
-          floorMat.metalness = isSunshower ? 0.68 : isOutdoorRain ? 0.52 : 0.14;
+          floorMat.metalness = isSunshower
+            ? 0.68
+            : isOutdoorRain || isOutdoorSleet
+              ? 0.52
+              : 0.14;
         }
         // Keep dry outdoor stone paving 100% crisp at human scale; enable wet/snow/sunshower floor sheen
-        floorDisc.visible = !p.isOutdoor || isOutdoorRain || isOutdoorSnow;
+        floorDisc.visible = !p.isOutdoor || isOutdoorRain || isOutdoorSnow || isOutdoorSleet;
         floorMat.opacity = isSunshower
           ? 0.34 * Math.max(0.5, lf.intensityScale)
-          : isOutdoorRain
+          : isOutdoorRain || isOutdoorSleet
             ? 0.28
             : isOutdoorSnow
               ? 0.22
@@ -1175,114 +1155,92 @@ export default function StudioThreeStageLayer({
           rimLight.intensity = 1.38 * shimmerWave * lf.rimScale;
         }
 
-        // 3D Weather Precipitation (strictly outdoor + tiers only!)
-        const showPrecip = p.isOutdoor && (isOutdoorRain || isOutdoorSnow || isOutdoorWind);
+        // 3D Photorealistic GPU Weather Precipitation (3 parallax depth layers, hair-thin filaments, mixed sleet & typhoon)
+        const showPrecip =
+          p.isOutdoor && (isOutdoorRain || isOutdoorSnow || isOutdoorSleet || isOutdoorWind);
         precipMesh.visible = showPrecip;
         if (showPrecip) {
-          if (isSunshower) {
-            // Backlit golden-silver glinting raindrops in sunshower (여우비)
-            precipMat.color.setHex(0xfff1c9);
-            if (precipMat instanceof THREE.MeshStandardMaterial) {
-              precipMat.emissive.setHex(0xffd78a);
-              precipMat.emissiveIntensity = 0.65;
-            }
-            precipMat.opacity = isDark ? 0.64 : 0.56;
+          precipUniforms.uTime.value = nowSec;
+          precipUniforms.uKeyColor.value.copy(keyLight.color);
+          precipUniforms.uSunshower.value = isSunshower ? 1 : 0;
+          precipUniforms.uDustMix.value = isDustWeather ? 1 : 0;
+          precipUniforms.uTyphoon.value = isDisasterTyphoon ? 1 : 0;
+
+          if (isOutdoorSleet) {
+            precipUniforms.uMode.value = 3;
+            precipUniforms.uWindTilt.value = 0.16;
+            precipUniforms.uTintColor.value.setHex(0xd4e8ff);
+            precipUniforms.uOpacity.value = isDark ? 0.72 : 0.6;
           } else if (isOutdoorRain) {
-            precipMat.color.setHex(0xd6e8ff);
-            if (precipMat instanceof THREE.MeshStandardMaterial) {
-              precipMat.emissive.setHex(0x9ec5fe);
-              precipMat.emissiveIntensity = 0.35;
-            }
-            precipMat.opacity = isDark ? 0.54 : 0.46;
+            precipUniforms.uMode.value = 0;
+            precipUniforms.uWindTilt.value = isDisasterTyphoon
+              ? 0.68
+              : isSunshower
+                ? 0.08
+                : 0.125;
+            precipUniforms.uTintColor.value.setHex(
+              isSunshower ? 0xfff1c9 : isDustWeather ? 0xb5a67c : 0xc6dcf8
+            );
+            precipUniforms.uOpacity.value = isDisasterTyphoon
+              ? isDark
+                ? 0.74
+                : 0.62
+              : isSunshower
+                ? isDark
+                  ? 0.64
+                  : 0.56
+                : isDark
+                  ? 0.56
+                  : 0.44;
           } else if (isOutdoorSnow) {
-            precipMat.color.setHex(0xffffff);
-            precipMat.opacity = 0.82;
+            precipUniforms.uMode.value = 1;
+            precipUniforms.uWindTilt.value = 0.0;
+            precipUniforms.uTintColor.value.setHex(0xf4f9ff);
+            precipUniforms.uOpacity.value = isDark ? 0.84 : 0.72;
           } else {
-            precipMat.color.setHex(0xe2e8f0);
-            precipMat.opacity = 0.32;
+            precipUniforms.uMode.value = 2;
+            precipUniforms.uWindTilt.value = 0.0;
+            precipUniforms.uTintColor.value.setHex(isDustWeather ? 0xa89870 : 0xdbe4ef);
+            precipUniforms.uOpacity.value = isDustWeather
+              ? isDark
+                ? 0.46
+                : 0.38
+              : isDark
+                ? 0.36
+                : 0.28;
           }
-
-          const activePrecipCount = isSoftwareGl ? 36 : PRECIP_COUNT;
-          for (let i = 0; i < PRECIP_COUNT; i += 1) {
-            if (i >= activePrecipCount) {
-              _dummy.scale.set(0, 0, 0);
-              _dummy.updateMatrix();
-              precipMesh.setMatrixAt(i, _dummy.matrix);
-              continue;
-            }
-            const s = seeds.precip[i];
-            if (isOutdoorRain) {
-              const fallY = 4.2 - (((s.y + nowSec * 4.8 * s.speed) % 4.6) - 0.2);
-              const windX = s.x - (4.2 - fallY) * 0.14;
-              _dummy.position.set(windX, fallY, s.z);
-              _dummy.rotation.set(0, 0, 0.14);
-              _dummy.scale.set(0.75 * s.scaleJitter, 1.35 * s.scaleJitter, 0.75 * s.scaleJitter);
-            } else if (isOutdoorSnow) {
-              const fallY = 4.2 - (((s.y + nowSec * 0.92 * s.speed) % 4.6) - 0.2);
-              const swayX = s.x + Math.sin(nowSec * 1.4 + s.driftPhase) * 0.22;
-              _dummy.position.set(swayX, fallY, s.z);
-              _dummy.rotation.set(nowSec * 0.8, s.driftPhase, nowSec * 0.5);
-              const flakeS = 1.65 * s.scaleJitter;
-              _dummy.scale.set(flakeS, 0.18 * flakeS, flakeS);
-            } else {
-              const sweepX = ((s.x + 3.0 + nowSec * 3.4 * s.speed) % 6.0) - 3.0;
-              const bobY = 0.4 + ((s.y + Math.sin(nowSec + s.driftPhase) * 0.25) % 3.4);
-              _dummy.position.set(sweepX, bobY, s.z);
-              _dummy.rotation.set(0, 0, Math.PI * 0.46);
-              _dummy.scale.set(0.55 * s.scaleJitter, 1.15 * s.scaleJitter, 0.55 * s.scaleJitter);
-            }
-            _dummy.updateMatrix();
-            precipMesh.setMatrixAt(i, _dummy.matrix);
-          }
-          precipMesh.instanceMatrix.needsUpdate = true;
         }
 
-        // Wet floor ripples (outdoor rain & sunshower)
-        rippleMesh.visible = isOutdoorRain;
-        if (isOutdoorRain) {
-          rippleMat.color.setHex(isSunshower ? 0xffecc4 : 0xdbeafe);
-          for (let i = 0; i < RIPPLE_COUNT; i += 1) {
-            const r = seeds.ripples[i];
-            const prog = (r.phase + nowSec * r.speed) % 1;
-            const sc = 0.25 + prog * (1.2 + r.maxScale * 2.5);
-            _dummy.position.set(r.x, 0.032, r.z);
-            _dummy.rotation.set(0, 0, 0);
-            _dummy.scale.set(sc, 1, sc * 0.68);
-            _dummy.updateMatrix();
-            rippleMesh.setMatrixAt(i, _dummy.matrix);
-          }
-          rippleMesh.instanceMatrix.needsUpdate = true;
+        // Photorealistic Dual-Concentric Exponentially-Fading Wet Floor Ripples + Micro Impact Glint
+        const showRipples = isOutdoorRain || isOutdoorSleet;
+        rippleMesh.visible = showRipples;
+        if (showRipples) {
+          rippleUniforms.uTime.value = nowSec;
+          rippleUniforms.uColor.value.setHex(
+            isSunshower ? 0xfbe5b6 : isDustWeather ? 0xb8a880 : 0xbdd7f6
+          );
+          rippleUniforms.uHighlightColor.value.setHex(isSunshower ? 0xfff8e1 : 0xedf6ff);
+          rippleUniforms.uOpacity.value = isDisasterTyphoon
+            ? isDark
+              ? 0.52
+              : 0.42
+            : isDark
+              ? 0.42
+              : 0.32;
         }
 
-        // Tier A/A+ / S/S+ Floating Shimmer Motes
-        const showMotes = (isTierS || isTierA) && lf.intensityScale > 0.05;
+        // Soft Circular Optical Lens-Bokeh Motes (cleanly attenuated during outdoor rain/sleet to prevent glare)
+        const showMotes =
+          (isTierS || isTierA) && lf.intensityScale > 0.05 && !isOutdoorRain && !isOutdoorSleet;
         moteMesh.visible = showMotes;
         if (showMotes) {
-          const activeCount = isTierS ? MOTE_COUNT : 18;
-          moteMat.color.copy(_targetAuraColor);
-          if (moteMat instanceof THREE.MeshStandardMaterial) {
-            moteMat.emissive.copy(_targetAuraColor);
-          }
-          moteMat.opacity = (isTierS ? 0.78 : 0.46) * Math.min(1.25, lf.intensityScale);
-          for (let i = 0; i < MOTE_COUNT; i += 1) {
-            if (i >= activeCount) {
-              _dummy.scale.set(0, 0, 0);
-              _dummy.updateMatrix();
-              moteMesh.setMatrixAt(i, _dummy.matrix);
-              continue;
-            }
-            const m = seeds.motes[i];
-            const theta = m.angle + nowSec * m.speed;
-            const mx = Math.cos(theta) * m.radius;
-            const mz = Math.sin(theta) * m.radius * 0.58 - 0.1;
-            const my = m.baseY + Math.sin(nowSec * m.bobSpeed + m.angle) * 0.12;
-            _dummy.position.set(mx, my, mz);
-            _dummy.rotation.set(nowSec * 0.7 + i, theta, 0);
-            _dummy.scale.setScalar(m.scale * (isTierS ? 1.05 : 0.82));
-            _dummy.updateMatrix();
-            moteMesh.setMatrixAt(i, _dummy.matrix);
-          }
-          moteMesh.instanceMatrix.needsUpdate = true;
+          const geo = moteMesh.geometry as THREE.InstancedBufferGeometry;
+          geo.instanceCount = isTierS ? MOTE_COUNT : Math.min(16, MOTE_COUNT);
+          moteUniforms.uTime.value = nowSec;
+          moteUniforms.uColor.value.copy(_targetAuraColor);
+          moteUniforms.uScaleBoost.value = isTierS ? 1.0 : 0.8;
+          moteUniforms.uOpacity.value =
+            (isTierS ? 0.52 : 0.32) * Math.min(1.15, lf.intensityScale);
         }
 
         if (isSoftwareGl) {
@@ -1290,8 +1248,8 @@ export default function StudioThreeStageLayer({
         }
         const yawSettled = Math.abs(targetYawRad - currentYawRad) < 0.0015;
         const lightingSettled =
-          Math.abs(keyLight.intensity - lf.keyIntensity) < 0.008 &&
-          Math.abs(hemiLight.intensity - lf.hemiIntensity) < 0.008 &&
+          Math.abs(baseKeyIntensity - lf.keyIntensity) < 0.008 &&
+          Math.abs(baseHemiIntensity - lf.hemiIntensity) < 0.008 &&
           Math.abs(keyLight.position.x - lf.keyPosX) < 0.01 &&
           Math.abs(keyLight.position.y - lf.keyPosY) < 0.01 &&
           Math.abs(keyLight.position.z - lf.keyPosZ) < 0.01 &&
@@ -1302,7 +1260,12 @@ export default function StudioThreeStageLayer({
             (Math.abs(fixturePoolMat.color.r - _targetFloorPoolColor.r) < 0.006 &&
               Math.abs(fixturePoolMat.color.g - _targetFloorPoolColor.g) < 0.006 &&
               Math.abs(fixturePoolMat.color.b - _targetFloorPoolColor.b) < 0.006));
-        return !p.paused && (showPrecip || !yawSettled || !lightingSettled || showMotes);
+        const hasDynamicDisaster =
+          !prefersReduced && (isDisasterQuake || hasLightningEvent);
+        return (
+          !p.paused &&
+          (showPrecip || !yawSettled || !lightingSettled || showMotes || hasDynamicDisaster)
+        );
       };
 
       const tickLoop = () => {
@@ -1593,6 +1556,10 @@ export default function StudioThreeStageLayer({
     bottomRatio,
     mirrorX,
   ]);
+
+  useEffect(() => subscribeWeatherSurface(() => {
+    triggerWakeRef.current?.();
+  }), []);
 
   return (
     <div

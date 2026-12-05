@@ -74,7 +74,11 @@ import {
   type StageSwitchTracker,
   type StageSwitchTrigger,
 } from './stageAnalytics.ts';
+import WeatherGlassDecorator from '../components/ui/WeatherGlassDecorator.tsx';
+import WeatherGlassThreeHost from '../components/ui/WeatherGlassThreeHost.tsx';
+import '../styles/weatherGlassSurface.css';
 import { warmStageModule } from './stageModuleLoader.ts';
+import { bootstrapSiteLiveWeatherSurface } from './useLiveLocalContext.ts';
 
 const MIN_UI_ALPHA = 0.02;
 const MAX_UI_ALPHA = 0.96;
@@ -592,6 +596,7 @@ export default function AinvtrySiteApp() {
 
   // Clean up one-shot gold ripple burst & home callout timers on unmount
   useEffect(() => {
+    void bootstrapSiteLiveWeatherSurface();
     return () => {
       if (rippleTimerRef.current) {
         window.clearTimeout(rippleTimerRef.current);
@@ -1015,6 +1020,7 @@ export default function AinvtrySiteApp() {
         <header className="site-header-stack">
           <div className="site-topbar">
             <div className="site-topbar-left site-utility-rail">
+              <WeatherGlassDecorator compact hideParticles />
               <button
                 type="button"
                 className="site-utility-pill"
@@ -1111,6 +1117,7 @@ export default function AinvtrySiteApp() {
             </div>
 
             <div className="site-topbar-right site-utility-rail">
+              <WeatherGlassDecorator compact hideParticles />
               <button
                 type="button"
                 className="site-utility-pill"
@@ -1376,6 +1383,7 @@ export default function AinvtrySiteApp() {
             className="site-pinball-dock site-dock"
             aria-label={lang === 'ko' ? '주요 스테이지 탐색' : 'Primary stage navigation'}
           >
+            <WeatherGlassDecorator />
             {BOTTOM_STAGE_PILLS.map((pill, idx) => {
               const isSelected = activeStage === pill.stageId;
               const isBursting = rippleBurst?.stageId === pill.stageId;
@@ -1613,6 +1621,7 @@ export default function AinvtrySiteApp() {
               setOfflineModalOpen(false);
             }}
           />
+          <WeatherGlassThreeHost ready={heroThreeReady} />
         </>
       )}
     </div>

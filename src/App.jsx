@@ -88,6 +88,11 @@ import {
 } from './utils/logoTransition.ts';
 import { applyNavOpacityCss, getStoredNavOpacity } from './utils/stageBackgroundCatalog.ts';
 import {
+  bootstrapLiveWeatherSurface,
+  canDisableWeatherGlass,
+  enforceWeatherGlassEntitlement,
+} from './utils/weatherSurfaceTheme.ts';
+import {
   computeCircleRevealRadius,
   runCircularThemeTransition,
 } from './utils/themeTransition.ts';
@@ -118,6 +123,7 @@ import './styles/alwaysOnAi.css';
 import { fetchProgressionSnapshot } from './services/possessionCaptureService.ts';
 import { exchangeOpenRouterPkce, fetchMcpOAuthConsentRequest } from './services/alwaysOnAiService.ts';
 import LevelUpToast from './components/progression/LevelUpToast.tsx';
+import WeatherGlassThreeHost from './components/ui/WeatherGlassThreeHost.tsx';
 
 const CHUNK_LOAD_ERROR_PATTERN =
   /importing a module script failed|failed to fetch dynamically imported module|error loading dynamically imported module|loading (?:css )?chunk \S+ failed/i;
@@ -536,11 +542,12 @@ export default function App() {
     }
   }, []);
 
-  // Native shell + theme + nav bar opacity + offline sync listener
+  // Native shell + theme + nav bar opacity + live weather glass + offline sync listener
   useEffect(() => {
     void initNativeBackBridge();
     void initNativeDeepLinkListener();
     applyNavOpacityCss(getStoredNavOpacity());
+    void bootstrapLiveWeatherSurface({ user });
 
     const unsubTheme = subscribeThemeChange((effective) => {
       setResolvedTheme(effective);
@@ -2119,15 +2126,24 @@ export default function App() {
     setSampleImportOpen(false);
   }, []);
 
+  useEffect(() => {
+    enforceWeatherGlassEntitlement(user);
+  }, [user]);
+
   const handleRequestPremiumFeature = useCallback(
     (featureKey, onUnlocked) => {
-      if (hasPremiumFeatureAccess(user)) {
+      const normalizedKey = String(featureKey || 'general');
+      const hasAccess =
+        normalizedKey === 'weather_glass_control'
+          ? canDisableWeatherGlass(user)
+          : hasPremiumFeatureAccess(user);
+      if (hasAccess) {
         onUnlocked?.();
         return true;
       }
       setPremiumUpgradeError(null);
       setPremiumPrompt({
-        featureKey: String(featureKey || 'general'),
+        featureKey: normalizedKey,
         onUnlocked: typeof onUnlocked === 'function' ? onUnlocked : null,
       });
       return false;
@@ -2763,6 +2779,8 @@ export default function App() {
         onOpenSkillTree={() => setMasterySheetOpen(true)}
         onDismiss={() => setRecentXpAward(null)}
       />
+
+      <WeatherGlassThreeHost ready={!showAuthScreen} />
     </AppErrorBoundary>
   );
 }

@@ -8,6 +8,7 @@ import {
   type WeatherIslandOpenTrigger,
   computeWeatherIslandGeometry,
 } from './weatherIslandLayout.ts';
+import WeatherGlassDecorator from '../ui/WeatherGlassDecorator.tsx';
 import './WeatherDynamicIsland.css';
 
 export interface WeatherDynamicIslandModalProps {
@@ -212,6 +213,7 @@ export default function WeatherDynamicIslandModal({
         style={surfaceStyle}
         onClick={(ev) => ev.stopPropagation()}
       >
+        <WeatherGlassDecorator hideParticles />
         <header className="weather-island-header">
           <div className="weather-island-header-lead">
             {headerIcon ? (

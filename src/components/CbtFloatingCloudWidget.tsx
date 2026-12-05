@@ -22,6 +22,7 @@ import {
   resolveCloudPositionFromRatio,
   toCloudPositionRatio,
 } from '../utils/screenCaptureService.ts';
+import WeatherGlassDecorator from './ui/WeatherGlassDecorator.tsx';
 import './CbtFloatingCloudWidget.css';
 
 export interface CbtFloatingCloudWidgetProps {
@@ -773,6 +774,7 @@ export default function CbtFloatingCloudWidget({
             onPointerCancel={finishDragSession}
             onClick={handleCloudClick}
           >
+            <WeatherGlassDecorator compact />
             <span className="cbt-cloud-icon-wrap" aria-hidden="true">
               <svg className="cbt-cloud-svg" viewBox="0 0 28 22" fill="none">
                 <path

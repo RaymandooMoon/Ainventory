@@ -1,4 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { fetchDirectOpenMeteoWeather } from '../utils/liveWeatherClient.ts';
+import {
+  enforceWeatherGlassEntitlement,
+  syncLiveWeatherSurface,
+} from '../utils/weatherSurfaceTheme.ts';
 import type { SiteLang } from './siteContent.ts';
 
 export type LocalContextSource = 'idle' | 'loading' | 'city' | 'unavailable';
@@ -14,14 +19,6 @@ export interface LiveLocalContext {
   readonly requestCityWeather: () => void;
 }
 
-interface OpenMeteoResponse {
-  readonly current?: {
-    readonly temperature_2m?: number;
-    readonly weather_code?: number;
-    readonly precipitation?: number;
-  };
-}
-
 interface GeoJsResponse {
   readonly latitude?: string;
   readonly longitude?: string;
@@ -29,6 +26,15 @@ interface GeoJsResponse {
   readonly region?: string;
   readonly country?: string;
 }
+
+const SITE_WEATHER_SESSION_KEY = 'ainvtry_site_live_weather_v1';
+const SITE_WEATHER_TTL_MS = 15 * 60 * 1000;
+const SEOUL_DEFAULT = {
+  cityKey: 'seoul',
+  cityName: '서울 · 명동',
+  lat: 37.5665,
+  lon: 126.978,
+} as const;
 
 function describeWmoWeather(code: number, lang: SiteLang): { label: string; isRainy: boolean } {
   if (code === 0) {
@@ -76,26 +82,87 @@ async function fetchJsonWithTimeout<T>(
   }
 }
 
-async function fetchCityWeather(
-  lat: number,
-  lon: number,
-  signal: AbortSignal
-): Promise<{ temperatureC: number | null; weatherCode: number | null; isRainy: boolean }> {
-  const url =
-    `https://api.open-meteo.com/v1/forecast?latitude=${lat.toFixed(3)}&longitude=${lon.toFixed(3)}` +
-    '&current=temperature_2m,weather_code,precipitation&timezone=auto';
-  const data = await fetchJsonWithTimeout<OpenMeteoResponse>(url, signal, 5000);
-  const tempRaw = data?.current?.temperature_2m;
-  const codeRaw = data?.current?.weather_code;
-  const precip = data?.current?.precipitation ?? 0;
+async function resolveSiteCoordsAndWeather(signal: AbortSignal) {
+  const geo = await fetchJsonWithTimeout<GeoJsResponse>(
+    'https://get.geojs.io/v1/ip/geo.json',
+    signal,
+    3800
+  );
+  if (signal.aborted) return null;
 
-  const temperatureC =
-    typeof tempRaw === 'number' && Number.isFinite(tempRaw) ? Math.round(tempRaw) : null;
-  const weatherCode = typeof codeRaw === 'number' ? codeRaw : null;
-  const desc = weatherCode !== null ? describeWmoWeather(weatherCode, 'en') : null;
-  const isRainy = Boolean(desc?.isRainy) || precip > 0.1;
+  const latRaw = geo?.latitude ? Number.parseFloat(geo.latitude) : Number.NaN;
+  const lonRaw = geo?.longitude ? Number.parseFloat(geo.longitude) : Number.NaN;
+  const hasGeo = Number.isFinite(latRaw) && Number.isFinite(lonRaw);
 
-  return { temperatureC, weatherCode, isRainy };
+  const cityParts = [geo?.city, geo?.region].filter(
+    (v, idx, arr): v is string => Boolean(v && v.trim()) && arr.indexOf(v) === idx
+  );
+  const place = hasGeo
+    ? cityParts.slice(0, 2).join(' · ') || geo?.country || SEOUL_DEFAULT.cityName
+    : SEOUL_DEFAULT.cityName;
+
+  const weather = await fetchDirectOpenMeteoWeather({
+    cityKey: hasGeo ? 'gps' : SEOUL_DEFAULT.cityKey,
+    cityName: place,
+    lat: hasGeo ? latRaw : SEOUL_DEFAULT.lat,
+    lon: hasGeo ? lonRaw : SEOUL_DEFAULT.lon,
+    dayTarget: 'today',
+  });
+  if (signal.aborted || !weather) return null;
+
+  return { place, weather };
+}
+
+let siteWeatherBootPromise: Promise<void> | null = null;
+
+/**
+ * Automatically hydrates the brand showcase website with real-time weather & air quality
+ * using zero-permission IP city lookup (fallback: Seoul real-time Open-Meteo).
+ * Showcase visitors always experience live weather glass ON.
+ */
+export function bootstrapSiteLiveWeatherSurface(): Promise<void> {
+  if (typeof window === 'undefined') return Promise.resolve();
+  enforceWeatherGlassEntitlement(null);
+
+  try {
+    const raw = window.sessionStorage?.getItem(SITE_WEATHER_SESSION_KEY);
+    if (raw) {
+      const cached = JSON.parse(raw) as { fetchedAt?: number; weather?: Record<string, unknown> };
+      if (
+        cached?.weather &&
+        typeof cached.fetchedAt === 'number' &&
+        Date.now() - cached.fetchedAt < SITE_WEATHER_TTL_MS
+      ) {
+        syncLiveWeatherSurface(cached.weather, { force: true });
+        return Promise.resolve();
+      }
+    }
+  } catch {
+    // Ignore storage read errors
+  }
+
+  if (siteWeatherBootPromise) return siteWeatherBootPromise;
+
+  const controller = new AbortController();
+  siteWeatherBootPromise = resolveSiteCoordsAndWeather(controller.signal)
+    .then((result) => {
+      if (!result?.weather) return;
+      syncLiveWeatherSurface(result.weather, { force: true });
+      try {
+        window.sessionStorage?.setItem(
+          SITE_WEATHER_SESSION_KEY,
+          JSON.stringify({ fetchedAt: Date.now(), weather: result.weather })
+        );
+      } catch {
+        // Ignore storage write errors
+      }
+    })
+    .catch(() => {})
+    .finally(() => {
+      siteWeatherBootPromise = null;
+    });
+
+  return siteWeatherBootPromise;
 }
 
 interface InternalLiveState {
@@ -115,10 +182,9 @@ const INITIAL_STATE: InternalLiveState = {
 };
 
 /**
- * Privacy-first, zero-permission opt-in city weather lookup.
- * - Fires ZERO network requests on mount and never invokes navigator.geolocation
- *   (honoring `Permissions-Policy: geolocation=()` in `site/public/_headers`).
- * - Only queries coarse IP city + Open-Meteo current weather when explicitly requested.
+ * Privacy-first, zero-permission city weather & air-quality lookup.
+ * - Never invokes navigator.geolocation.
+ * - Queries coarse IP city + Open-Meteo current weather & air quality and syncs global weather glass.
  */
 export function useLiveLocalContext(lang: SiteLang): LiveLocalContext {
   const [state, setState] = useState<InternalLiveState>(INITIAL_STATE);
@@ -153,16 +219,10 @@ export function useLiveLocalContext(lang: SiteLang): LiveLocalContext {
     }));
 
     void (async () => {
-      const geo = await fetchJsonWithTimeout<GeoJsResponse>(
-        'https://get.geojs.io/v1/ip/geo.json',
-        controller.signal,
-        4500
-      );
+      const result = await resolveSiteCoordsAndWeather(controller.signal);
       if (controller.signal.aborted) return;
 
-      const lat = geo?.latitude ? Number.parseFloat(geo.latitude) : Number.NaN;
-      const lon = geo?.longitude ? Number.parseFloat(geo.longitude) : Number.NaN;
-      if (!Number.isFinite(lat) || !Number.isFinite(lon)) {
+      if (!result?.weather) {
         setState({
           status: 'unavailable',
           rawPlace: null,
@@ -173,20 +233,22 @@ export function useLiveLocalContext(lang: SiteLang): LiveLocalContext {
         return;
       }
 
-      const weather = await fetchCityWeather(lat, lon, controller.signal);
-      if (controller.signal.aborted) return;
-
-      const cityParts = [geo?.city, geo?.region].filter(
-        (v, idx, arr): v is string => Boolean(v && v.trim()) && arr.indexOf(v) === idx
-      );
-      const place = cityParts.slice(0, 2).join(' · ') || geo?.country || null;
+      syncLiveWeatherSurface(result.weather, { force: true });
+      try {
+        window.sessionStorage?.setItem(
+          SITE_WEATHER_SESSION_KEY,
+          JSON.stringify({ fetchedAt: Date.now(), weather: result.weather })
+        );
+      } catch {
+        // Ignore storage write errors
+      }
 
       setState({
         status: 'city',
-        rawPlace: place,
-        rawWeatherCode: weather.weatherCode,
-        temperatureC: weather.temperatureC,
-        isRainy: weather.isRainy,
+        rawPlace: result.place,
+        rawWeatherCode: result.weather.weatherCode,
+        temperatureC: result.weather.tempC,
+        isRainy: result.weather.isRainy,
       });
     })();
   }, []);

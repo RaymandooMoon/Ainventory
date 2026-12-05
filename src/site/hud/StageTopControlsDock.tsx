@@ -1,4 +1,5 @@
 import { RotateCcw, RotateCw } from 'lucide-react';
+import WeatherGlassDecorator from '../../components/ui/WeatherGlassDecorator.tsx';
 import type { ActiveStageId, StageInteractionState } from '../../three/ainvtryStageDirector.ts';
 import { triggerHaptic } from '../../utils/nativeBridge.ts';
 import type { SiteCopy, SiteLang, StudioPoseId, WeatherMoodId } from '../siteContent.ts';
@@ -59,6 +60,7 @@ export function StageTopControlsDock({
         aria-label={lang === 'ko' ? '3D 모델 전환 컨트롤' : '3D stage switcher controls'}
       >
         <div className="site-top-3d-dock-inner">
+          <WeatherGlassDecorator compact />
           <div className="site-top-dock-row site-top-dock-row--primary">
             <div
               className="hud-segmented hud-segmented--top-model"
@@ -174,6 +176,7 @@ export function StageTopControlsDock({
         aria-label={lang === 'ko' ? '3D 아키텍처 스케일 전환' : '3D deployment scale controls'}
       >
         <div className="site-top-3d-dock-inner site-top-3d-dock-inner--single">
+          <WeatherGlassDecorator compact />
           <div
             className="hud-segmented hud-segmented--full"
             role="group"
@@ -225,6 +228,7 @@ export function StageTopControlsDock({
       aria-label={lang === 'ko' ? '3D 날씨 시뮬레이션 전환' : '3D weather simulation controls'}
     >
       <div className="site-top-3d-dock-inner site-top-3d-dock-inner--single">
+        <WeatherGlassDecorator compact />
         <div
           className="hud-segmented hud-segmented--full"
           role="group"

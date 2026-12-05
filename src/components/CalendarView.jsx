@@ -24,6 +24,7 @@ import {
   loadStoredEconomyState,
   saveStoredEconomyState,
 } from '../utils/stageBackgroundCatalog.ts';
+import { syncLiveWeatherSurface } from '../utils/weatherSurfaceTheme.ts';
 import {
   buildEconomyCloudPayload,
   mergeRemoteEconomyState,
@@ -226,7 +227,10 @@ export default function CalendarView({
       if (seq === reloadSeqRef.current) {
         setLogs(nextLogs);
         setOutfits(nextOutfits);
-        if (nextWeather) setLiveWeather(nextWeather);
+        if (nextWeather) {
+          setLiveWeather(nextWeather);
+          syncLiveWeatherSurface(nextWeather);
+        }
       }
       return nextLogs;
     } catch (err) {
