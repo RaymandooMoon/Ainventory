@@ -18,7 +18,6 @@ describe('Studio status capsule (DESIGN.md v3 calm AI model fitting copy)', () =
 
   it('routes every key/permission/billing reason to activation, transient ones to retry', () => {
     for (const reason of [
-      'backend_unavailable',
       'gemini_invalid_api_key',
       'gemini_leaked_key',
       'gemini_billing_required',
@@ -28,7 +27,12 @@ describe('Studio status capsule (DESIGN.md v3 calm AI model fitting copy)', () =
       assert.equal(isStudioKeyActionableReason(reason), true, reason);
       assert.equal(resolveStudioStatusCapsule(reason).action, 'activate', reason);
     }
-    for (const reason of ['gemini_http_429', 'gemini_empty_image_SAFETY', 'gemini_unavailable']) {
+    for (const reason of [
+      'backend_unavailable',
+      'gemini_http_429',
+      'gemini_empty_image_SAFETY',
+      'gemini_unavailable',
+    ]) {
       assert.equal(isStudioKeyActionableReason(reason), false, reason);
       const spec = resolveStudioStatusCapsule(reason, 'ko');
       assert.equal(spec.action, 'retry', reason);

@@ -23,7 +23,6 @@ export interface StudioStatusCapsuleSpec {
 
 const KEY_ACTIONABLE_REASONS: ReadonlySet<string> = new Set([
   'gemini_api_key_not_configured',
-  'backend_unavailable',
   'key_missing',
   'gemini_invalid_api_key',
   'gemini_leaked_key',
@@ -34,7 +33,6 @@ const KEY_ACTIONABLE_REASONS: ReadonlySet<string> = new Set([
 
 const KEY_MISSING_REASONS: ReadonlySet<string> = new Set([
   'gemini_api_key_not_configured',
-  'backend_unavailable',
   'key_missing',
 ]);
 
@@ -58,6 +56,13 @@ export function formatStudioStatusMessage(reason: unknown, lang: StudioLang = 'k
   const code = typeof reason === 'string' ? reason : '';
   if (code === 'empty_outfit') {
     return pick(lang, '옷을 하나 이상 골라 주세요', 'Pick at least one garment');
+  }
+  if (code === 'backend_unavailable') {
+    return pick(
+      lang,
+      '서버 연결이 잠시 불안정해요 — 다시 입혀보기를 눌러 주세요',
+      'Server connection hiccupped — tap Try again'
+    );
   }
   if (KEY_MISSING_REASONS.has(code)) {
     return pick(lang, 'AI 모델 피팅이 꺼져 있어요', 'AI model fitting is off');
