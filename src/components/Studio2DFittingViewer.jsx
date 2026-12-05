@@ -905,6 +905,7 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
   const zoom = 1;
   const pan = useMemo(() => ({ x: 0, y: 0 }), []);
   const [threeStageAvailable, setThreeStageAvailable] = useState(false);
+  const viewerContainerRef = useRef(null);
   const [threeStageMountReady, setThreeStageMountReady] = useState(false);
   const [embedVisible, setEmbedVisible] = useState(() =>
     typeof window !== 'undefined' ? window.__AINVTRY_EMBED_VISIBLE__ !== false : true
@@ -3844,7 +3845,7 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
 
   return (
     <div
-      ref={viewerRootRef}
+      ref={(el) => { viewerRootRef.current = el; viewerContainerRef.current = el; }}
       id={CARBON_DOM_CONTRACT.studio25dCanvasId}
       className={`studio-25d-canvas studio-2d-vton-viewer is-weather-${stageEffectiveWeather} ${isStageOutdoor ? `is-tod-${timeOfDay} is-outdoor-sky` : 'is-indoor-ivory'} ${isRainy ? 'is-weather-rain' : ''} ${isWindy ? 'is-weather-wind' : ''}`.trim()}
       data-fitting-mode={viewerMode}
