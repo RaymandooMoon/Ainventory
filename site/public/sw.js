@@ -7,7 +7,7 @@
  * - Strictly bypasses `/api/*`, `/ir/*`, and `/uploads/*` to preserve security & freshness.
  */
 
-const CACHE_NAME = 'ainvtry-offline-v3';
+const CACHE_NAME = 'ainvtry-offline-v4';
 const APP_SHELL_CACHE_KEY = '/app';
 const EXCLUDED_SEGMENTS = ['/api', '/ir', '/uploads'];
 

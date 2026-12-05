@@ -603,6 +603,14 @@ export default function WeatherGlassThreeOverlay() {
       className="wg-three-scissor-overlay"
       data-wg-three-scissor="true"
       aria-hidden="true"
+      style={{
+        position: 'fixed',
+        inset: 0,
+        width: '100vw',
+        height: '100vh',
+        pointerEvents: 'none',
+        zIndex: 12550,
+      }}
     />
   );
 }

@@ -656,10 +656,27 @@ describe('High-Precision 20-State Live Weather, Air Quality & Disaster Glass Sur
 
     assert.equal(previewScenarioWeatherSurface('winter_cold').surface, 'blizzard_coldwave');
     assert.equal(previewScenarioWeatherSurface('rainy_cool').surface, 'rain');
+    assert.equal(previewScenarioWeatherSurface('sunshower').surface, 'sunshower');
+    assert.equal(previewScenarioWeatherSurface('thunderstorm').surface, 'thunderstorm');
+    assert.equal(previewScenarioWeatherSurface('dry_lightning').surface, 'dry_lightning');
+    assert.equal(previewScenarioWeatherSurface('typhoon').surface, 'typhoon');
+    assert.equal(previewScenarioWeatherSurface('earthquake').surface, 'earthquake');
+    assert.equal(previewScenarioWeatherSurface('mud_rain').surface, 'rain');
+    assert.equal(previewScenarioWeatherSurface('mud_rain').dustOverlay, 'advisory');
+    assert.equal(previewScenarioWeatherSurface('sleet_freezing').surface, 'sleet_freezing');
     assert.equal(previewScenarioWeatherSurface('snowy_winter').surface, 'snow');
+    assert.equal(previewScenarioWeatherSurface('yellow_dust').surface, 'yellow_dust');
+    assert.equal(previewScenarioWeatherSurface('fog_mist').surface, 'fog_mist');
+    assert.equal(previewScenarioWeatherSurface('golden_hour').surface, 'golden_hour');
     assert.equal(previewScenarioWeatherSurface('windy_gale').surface, 'wind_gale');
     assert.equal(previewScenarioWeatherSurface('summer_heatwave').surface, 'heatwave');
     assert.equal(previewScenarioWeatherSurface('crisp_autumn').surface, 'clear_day');
     assert.equal(previewScenarioWeatherSurface('live').surface, 'cloudy_overcast');
+
+    // Regression guard: production /app and /app.html entrypoints MUST load weatherGlassSurface.css
+    const appMainSrc = fs.readFileSync(path.join(ROOT, 'src/app/main.tsx'), 'utf8');
+    const embedMainSrc = fs.readFileSync(path.join(ROOT, 'src/site/liveAppEmbed.tsx'), 'utf8');
+    assert.match(appMainSrc, /weatherGlassSurface\.css/);
+    assert.match(embedMainSrc, /weatherGlassSurface\.css/);
   });
 });
