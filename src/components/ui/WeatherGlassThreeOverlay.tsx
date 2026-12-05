@@ -23,12 +23,14 @@ import {
 const WEATHER_GLASS_PANE_SELECTOR = [
   // Tier 1 Floating Glass Docks & Capsules
   '#floating-glass-tabbar',
+  '.atelier-weather-capsule',
   '.weather-island-surface',
   '.cbt-cloud-fab',
   '.site-utility-rail',
   '.site-top-3d-dock-inner',
   '.site-dock',
   // Tier 2 Glass Sheets, Drawers, Banners & Modals (100% parity with weatherGlassSurface.css)
+  '.studio-desktop-picker-col',
   '.ui-sheet-box',
   '.atelier-mobile-drawer-open-btn',
   '.ob-sheet',

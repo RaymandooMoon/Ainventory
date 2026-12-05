@@ -459,7 +459,11 @@ export function classifyWeatherSurface(
   const isFogCode = code !== undefined && (code === 45 || code === 48);
 
   const seismicMagnitude = toFiniteNumber(input.seismicMagnitude);
-  const hasExplicitDryCurrentCode = code !== undefined && code < 51 && precipMm <= 0;
+  const explicitCurrentCode = toFiniteNumber(input.currentWeatherCode);
+  const hasExplicitDryCurrentCode =
+    explicitCurrentCode !== undefined
+      ? explicitCurrentCode < 51 && precipMm <= 0
+      : code !== undefined && code < 51 && precipMm <= 0 && input.isRaining !== true;
   const hasSnowSignal = isSnowCode || Boolean(input.isSnowy) || /눈|대설|폭설|snow|blizzard/.test(cond);
   const hasRainSignal =
     isRainCode ||

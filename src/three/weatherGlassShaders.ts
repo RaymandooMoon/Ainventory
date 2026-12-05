@@ -498,10 +498,10 @@ const WEATHER_GLASS_FRAG = `
     // Soft center attenuation for WCAG AA text legibility
     vec2 normC = (vUv - 0.5) * 2.0;
     float radialEllip = length(vec2(normC.x * 0.92, normC.y * 0.88));
-    float centerSoft = mix(0.28, 1.0, smoothstep(0.32, 0.98, radialEllip));
+    float centerSoft = mix(0.42, 1.0, smoothstep(0.32, 0.98, radialEllip));
     float topNormY = px.y / max(32.0, min(uSize.y, 120.0));
     float topRimBoost = (1.0 - smoothstep(0.0, 0.35, topNormY)) * 0.45;
-    float legibilityMask = clamp(centerSoft + topRimBoost, 0.28, 1.0);
+    float legibilityMask = clamp(centerSoft + topRimBoost, 0.42, 1.0);
 
     float edgeProximity = 1.0 - smoothstep(0.0, min(46.0, min(uSize.x, uSize.y) * 0.46), -sdf);
     float opacityScale = clamp(1.14 - uGlassAlpha * 0.44, 0.62, 1.0) * uIntensity;

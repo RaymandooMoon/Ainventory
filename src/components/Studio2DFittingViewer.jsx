@@ -31,6 +31,7 @@ import {
   ZoomOut,
 } from 'lucide-react';
 import { CARBON_DOM_CONTRACT } from '../contracts/carbonDesignContract.ts';
+import WeatherGlassDecorator from './ui/WeatherGlassDecorator.tsx';
 import { hasPremiumFeatureAccess } from '../shared/premiumFeatures.js';
 import {
   bridgeLegacyPropsToAvatarSpec,
@@ -4261,6 +4262,7 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
             onContextMenu={(e) => e.preventDefault()}
             onClick={handleWeatherCapsuleClick}
           >
+            <WeatherGlassDecorator compact hideParticles />
             <span className="atelier-weather-capsule-icon" aria-hidden="true">
               {renderWeatherCapsuleIcon(effectiveWeather, scenarioKey)}
             </span>
