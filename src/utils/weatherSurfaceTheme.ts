@@ -1036,3 +1036,101 @@ export function simulateDisasterWeatherSurface(
     classifyWeatherSurface(simInputs[kind], { disabled: isWeatherGlassDisabled() })
   );
 }
+
+/**
+ * Previews a Weather Dynamic Island scenario dropdown selection (`rainy_cool`, `winter_cold`,
+ * `snowy_winter`, `windy_gale`, `summer_heatwave`, etc.) on the global & island weather glass
+ * without overwriting the persisted real-time weather cache. Passing `'live'` restores live weather.
+ */
+export function previewScenarioWeatherSurface(scenarioKey: string): WeatherSurfaceState {
+  const key = String(scenarioKey || 'live').trim().toLowerCase();
+  if (!key || key === 'live') {
+    return simulateDisasterWeatherSurface(null);
+  }
+  const cityName = currentState.cityName ?? DEFAULT_SEOUL_COORDS.cityName;
+  const scenarioInputs: Record<string, LiveWeatherSurfaceInput> = {
+    crisp_autumn: {
+      weatherCode: 0,
+      isDay: true,
+      tempC: 17,
+      cloudCover: 12,
+      directRadiation: 420,
+      condition: '맑음',
+      cityName,
+    },
+    cloudy_overcast: {
+      weatherCode: 3,
+      isDay: true,
+      tempC: 14,
+      cloudCover: 92,
+      directRadiation: 18,
+      condition: '흐림',
+      cityName,
+    },
+    rainy_cool: {
+      weatherCode: 63,
+      currentPrecipitation: 3.2,
+      isRaining: true,
+      isDay: true,
+      tempC: 11,
+      cloudCover: 95,
+      directRadiation: 12,
+      condition: '비',
+      cityName,
+    },
+    snowy_winter: {
+      weatherCode: 73,
+      currentPrecipitation: 2.0,
+      isDay: true,
+      tempC: -2,
+      cloudCover: 90,
+      condition: '눈',
+      cityName,
+    },
+    windy_gale: {
+      weatherCode: 2,
+      isDay: true,
+      tempC: 13,
+      windSpeed: 42,
+      cloudCover: 48,
+      condition: '강풍',
+      cityName,
+    },
+    warm_spring: {
+      weatherCode: 1,
+      isDay: true,
+      tempC: 20,
+      cloudCover: 24,
+      directRadiation: 480,
+      condition: '포근',
+      cityName,
+    },
+    summer_heatwave: {
+      weatherCode: 0,
+      isDay: true,
+      tempC: 35,
+      cloudCover: 8,
+      directRadiation: 760,
+      condition: '폭염',
+      cityName,
+    },
+    winter_cold: {
+      weatherCode: 75,
+      currentPrecipitation: 1.8,
+      windSpeed: 32,
+      isDay: false,
+      tempC: -10,
+      cloudCover: 92,
+      condition: '한파',
+      cityName,
+    },
+  };
+  const input = scenarioInputs[key];
+  if (!input) {
+    return currentState;
+  }
+  return applyWeatherSurfaceDom(
+    classifyWeatherSurface(input, { disabled: isWeatherGlassDisabled() })
+  );
+}
+

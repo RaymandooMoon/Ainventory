@@ -14,6 +14,7 @@ import {
   enforceWeatherGlassEntitlement,
   formatWeatherSurfaceBadge,
   getCurrentWeatherSurfaceState,
+  previewScenarioWeatherSurface,
   setWeatherGlassDisabled,
   simulateDisasterWeatherSurface,
   syncLiveWeatherSurface,
@@ -639,5 +640,26 @@ describe('High-Precision 20-State Live Weather, Air Quality & Disaster Glass Sur
     assert.doesNotMatch(studioSrc, /new THREE\.CylinderGeometry\(/);
     assert.doesNotMatch(studioSrc, /new THREE\.RingGeometry\(/);
     assert.doesNotMatch(studioSrc, /new THREE\.OctahedronGeometry\(/);
+  });
+
+  it('previews Weather Dynamic Island forecast dropdown scenarios on global glass and restores live weather on live', () => {
+    const baseline = syncLiveWeatherSurface({
+      scenarioKey: 'live',
+      isSimulated: false,
+      weatherCode: 3,
+      tempC: 9,
+      cloudCover: 90,
+      isDay: true,
+      cityName: '서울',
+    });
+    assert.equal(baseline.surface, 'cloudy_overcast');
+
+    assert.equal(previewScenarioWeatherSurface('winter_cold').surface, 'blizzard_coldwave');
+    assert.equal(previewScenarioWeatherSurface('rainy_cool').surface, 'rain');
+    assert.equal(previewScenarioWeatherSurface('snowy_winter').surface, 'snow');
+    assert.equal(previewScenarioWeatherSurface('windy_gale').surface, 'wind_gale');
+    assert.equal(previewScenarioWeatherSurface('summer_heatwave').surface, 'heatwave');
+    assert.equal(previewScenarioWeatherSurface('crisp_autumn').surface, 'clear_day');
+    assert.equal(previewScenarioWeatherSurface('live').surface, 'cloudy_overcast');
   });
 });

@@ -69,7 +69,10 @@ import {
 import { CITY_COORDS, apiFetch, isDemoVtonAccount } from '../utils/api.ts';
 import { guardUserPermission } from '../utils/accessControl.ts';
 import { fetchDirectOpenMeteoWeather } from '../utils/liveWeatherClient.ts';
-import { syncLiveWeatherSurface } from '../utils/weatherSurfaceTheme.ts';
+import {
+  previewScenarioWeatherSurface,
+  syncLiveWeatherSurface,
+} from '../utils/weatherSurfaceTheme.ts';
 import {
   localizeApiMessage,
   localizeBrandName,
@@ -1720,6 +1723,10 @@ export default function OutfitStudioView({
       return buildInitialStudioSlots(garments, preEquippedGarment || null, false, effectiveGender);
     });
   }, [garments, preEquippedGarment, isDemoShowcaseAccount, effectiveGender]);
+
+  useEffect(() => {
+    previewScenarioWeatherSurface(scenarioKey);
+  }, [scenarioKey]);
 
   useEffect(() => {
     let cancelled = false;
