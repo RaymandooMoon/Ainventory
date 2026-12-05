@@ -124,7 +124,6 @@ import GarmentObject25D from './GarmentObject25D.jsx';
 import OutfitCategorySilhouetteRail from './OutfitCategorySilhouetteRail.tsx';
 import StoreModal from './StoreModal.jsx';
 import Studio25DCanvas from './Studio25DCanvas.jsx';
-import StudioWeatherAlertBanner from './StudioWeatherAlertBanner.jsx';
 import StudioUvSuggestionCard from './StudioUvSuggestionCard.jsx';
 import WeatherDynamicIslandModal from './weather/WeatherDynamicIslandModal.tsx';
 import OutfitExplanationPopup from './studio/OutfitExplanationPopup.tsx';
@@ -5062,9 +5061,6 @@ export default function OutfitStudioView({
 
         {/* Center: Isometric Parametric Character Stage */}
         <div className="studio-25d-stage-col">
-          {/* Collapsible Weather Alert Banner (renders only when alerts are active) */}
-          <StudioWeatherAlertBanner weather={weather} lang={lang} />
-
           <Studio25DCanvas
             slots={slots}
             isProvisionalInitialSlots={Boolean(

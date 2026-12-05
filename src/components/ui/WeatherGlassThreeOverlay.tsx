@@ -21,7 +21,7 @@ import {
  */
 
 const WEATHER_GLASS_PANE_SELECTOR = [
-  // Compact Floating Glass Docks, Pills, Opacity-Synced Stage HUD & Wardrobe Glass Surfaces
+  // Compact Floating Glass Docks, Pills & Opacity-Synced Stage HUD (never covers garment picker or outer viewport)
   '#floating-glass-tabbar',
   '.atelier-weather-capsule',
   '.cbt-cloud-fab',
@@ -30,8 +30,6 @@ const WEATHER_GLASS_PANE_SELECTOR = [
   '[data-bottom-left-hud="true"] button',
   '[data-stage-look-switcher="true"]',
   '.studio-angle-scroll-dock',
-  '.studio-desktop-picker-col',
-  '.studio-weather-alert-card',
   '[data-mobile-wardrobe-trigger="true"]',
   '.atelier-mobile-drawer-open-btn',
   '.store-check-entry-btn',
@@ -397,16 +395,9 @@ export default function WeatherGlassThreeOverlay() {
         return;
       }
 
-      // Main /app screen (not brand landing .site-root): render weather on the outer app background around content/garments
-      const isAppShell = Boolean(document.querySelector('.hig-native-shell')) && !document.querySelector('.site-root');
-      if (isAppShell) {
-        hasAppBackgroundPass = true;
-        const appContent = resolveVisibleCutoutInScope(document, APP_CONTENT_CUTOUT_SELECTOR);
-        if (appContent) {
-          activeCutoutEl = appContent.el;
-          activeCutoutRadii = appContent.radii;
-        }
-      }
+      // Keep main /app outer background & wardrobe picker clean — render WebGL weather strictly
+      // inside compact floating glass HUD/nav panes (Pass 2) and active modal backdrops (above).
+      void APP_CONTENT_CUTOUT_SELECTOR;
 
       const rawNodes = document.querySelectorAll<HTMLElement>(WEATHER_GLASS_PANE_SELECTOR);
       const next: TrackedPaneMeta[] = [];
