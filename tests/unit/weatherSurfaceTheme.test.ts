@@ -679,4 +679,36 @@ describe('High-Precision 20-State Live Weather, Air Quality & Disaster Glass Sur
     assert.match(appMainSrc, /weatherGlassSurface\.css/);
     assert.match(embedMainSrc, /weatherGlassSurface\.css/);
   });
+
+  it('does not trigger evening golden_hour (노을빛) at 07:00 AM sunrise and explains active weather animation reasons', async () => {
+    const { describeWeatherSurfaceReason } = await import('../../src/utils/weatherSurfaceTheme.ts');
+    const morning7am = classifyWeatherSurface({
+      weatherCode: 1,
+      isDay: true,
+      tempC: 11,
+      cloudCover: 20,
+      sunrise: '2026-12-06T07:30:00+09:00',
+      sunset: '2026-12-06T17:15:00+09:00',
+      nowMs: Date.parse('2026-12-06T07:04:00+09:00'),
+    });
+    assert.notEqual(morning7am.surface, 'golden_hour');
+
+    const eveningGolden = classifyWeatherSurface({
+      weatherCode: 0,
+      isDay: true,
+      tempC: 11,
+      cloudCover: 10,
+      sunrise: '2026-12-06T07:30:00+09:00',
+      sunset: '2026-12-06T17:15:00+09:00',
+      nowMs: Date.parse('2026-12-06T17:00:00+09:00'),
+    });
+    assert.equal(eveningGolden.surface, 'golden_hour');
+
+    const koReason = describeWeatherSurfaceReason(eveningGolden, 'ko', 'live');
+    assert.equal(koReason.label, '노을빛');
+    assert.match(koReason.reason, /일몰/);
+
+    const simReason = describeWeatherSurfaceReason(eveningGolden, 'ko', 'rainy_cool');
+    assert.match(simReason.reason, /시뮬레이션/);
+  });
 });

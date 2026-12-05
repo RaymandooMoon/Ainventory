@@ -70,7 +70,10 @@ import { CITY_COORDS, apiFetch, isDemoVtonAccount } from '../utils/api.ts';
 import { guardUserPermission } from '../utils/accessControl.ts';
 import { fetchDirectOpenMeteoWeather } from '../utils/liveWeatherClient.ts';
 import {
+  describeWeatherSurfaceReason,
+  getCurrentWeatherSurfaceState,
   previewScenarioWeatherSurface,
+  subscribeWeatherSurface,
   syncLiveWeatherSurface,
 } from '../utils/weatherSurfaceTheme.ts';
 import {
@@ -1815,6 +1818,11 @@ export default function OutfitStudioView({
       return prev;
     });
   }, [garments, preEquippedGarment, isDemoShowcaseAccount, initialLookCacheScopeKey]);
+
+  const [weatherSurfaceState, setWeatherSurfaceState] = useState(() =>
+    getCurrentWeatherSurfaceState()
+  );
+  useEffect(() => subscribeWeatherSurface(setWeatherSurfaceState), []);
 
   const prevScenarioKeyForGlassRef = useRef(scenarioKey);
   useEffect(() => {
@@ -5473,6 +5481,26 @@ export default function OutfitStudioView({
                           : 'Balanced layering curated for today’s temperature range.'
                     )}
               </p>
+
+              {(() => {
+                const effectInfo = describeWeatherSurfaceReason(
+                  weatherSurfaceState,
+                  lang === 'en' ? 'en' : 'ko',
+                  scenarioKey
+                );
+                return (
+                  <p className="weather-popup-effect-reason" data-weather-surface-reason="true">
+                    <strong>
+                      {tx(
+                        lang,
+                        `배경 효과 · ${effectInfo.label}`,
+                        `Backdrop · ${effectInfo.label}`
+                      )}
+                    </strong>
+                    <span> — {effectInfo.reason}</span>
+                  </p>
+                );
+              })()}
 
               <p className="weather-popup-source-caption" data-weather-source-caption="true">
                 {weather?.fallbackUsed && scenarioKey === 'live'

@@ -366,13 +366,11 @@ function parseIsoTimestampMs(iso?: string | null): number | null {
 
 function isWithinGoldenHour(
   nowMs: number,
-  sunrise?: string | null,
+  _sunrise?: string | null,
   sunset?: string | null
 ): boolean {
-  const sr = parseIsoTimestampMs(sunrise);
-  if (sr !== null && Math.abs(nowMs - sr) <= GOLDEN_HOUR_WINDOW_MS) {
-    return true;
-  }
+  // "노을빛 (Golden Hour)" applies strictly to evening sunset (±55 min around sunset),
+  // avoiding confusing sunset glow during early morning sunrise (~07:00 AM).
   const ss = parseIsoTimestampMs(sunset);
   if (ss !== null && Math.abs(nowMs - ss) <= GOLDEN_HOUR_WINDOW_MS) {
     return true;
@@ -1270,4 +1268,87 @@ export function previewScenarioWeatherSurface(scenarioKey: string): WeatherSurfa
     classifyWeatherSurface(input, { disabled: isWeatherGlassDisabled() })
   );
 }
+
+/**
+ * Returns a concise, plain-language Korean/English explanation of which weather background
+ * animation is currently active and why it was triggered.
+ */
+export function describeWeatherSurfaceReason(
+  state: WeatherSurfaceState,
+  lang: 'ko' | 'en' = 'ko',
+  scenarioKey = 'live'
+): { label: string; reason: string } {
+  const isEn = lang === 'en';
+  if (state.disabled) {
+    return {
+      label: isEn ? 'Off' : '꺼짐',
+      reason: isEn
+        ? 'Clean Glass Mode is on, so weather background effects are paused.'
+        : '클린 글래스 모드가 켜져 있어 날씨 배경 효과가 꺼져 있어요.',
+    };
+  }
+  const baseLabel = isEn ? state.labelEn : state.labelKo;
+  const normalizedScenario = String(scenarioKey || 'live').trim().toLowerCase();
+  if (normalizedScenario && normalizedScenario !== 'live') {
+    return {
+      label: baseLabel,
+      reason: isEn
+        ? 'Showing the selected weather simulation preview.'
+        : '선택한 날씨 시뮬레이션 미리보기 효과가 표시되고 있어요.',
+    };
+  }
+
+  const reasonsKo: Record<DetailedWeatherSurfaceKey, string> = {
+    typhoon: '강한 비바람과 돌풍이 감지되어 태풍 효과가 적용됐어요.',
+    earthquake: '지진 경보 시뮬레이션 상태가 활성화되어 있어요.',
+    dry_lightning: '비 없이 번개가 감지되어 마른 번개 효과가 켜졌어요.',
+    sunshower: '비가 내리면서 햇빛이 비치는 날씨라 여우비 효과가 켜졌어요.',
+    yellow_dust: '미세먼지·황사 농도가 높아 황사 주의 효과가 적용됐어요.',
+    sleet_freezing: '영하권 기온과 강수가 겹쳐 진눈깨비·빙결 효과가 켜졌어요.',
+    thunderstorm: '천둥·번개와 비가 감지되어 뇌우 효과가 적용됐어요.',
+    rain: '현재 강수가 감지되어 빗방울 효과가 적용됐어요.',
+    drizzle: '약한 비가 내려 가벼운 이슬비 효과가 켜졌어요.',
+    blizzard_coldwave: '강추위와 눈·강풍이 겹쳐 한파·눈보라 효과가 적용됐어요.',
+    snow: '적설·강설이 감지되어 눈송이 효과가 켜졌어요.',
+    frost_morning: '기온이 낮고 습도가 높아 아침 서리 효과가 적용됐어요.',
+    fog_mist: '가시거리가 짧고 습도가 높아 안개 효과가 적용됐어요.',
+    wind_gale: '바람이 강하게 불어 강풍 효과가 적용됐어요.',
+    heatwave: '기온이 매우 높아 폭염 아지랑이 효과가 켜졌어요.',
+    golden_hour: '일몰 전후 골든아워 시간대라 노을빛 효과가 적용됐어요.',
+    sunbreak: '구름 사이로 햇살이 비치는 날씨라 햇살 효과가 켜졌어요.',
+    cloudy_overcast: '구름이 많은 흐린 날씨라 차분한 안개 톤이 적용됐어요.',
+    clear_day: '맑은 낮 날씨라 배경 효과를 최소한으로 유지하고 있어요.',
+    clear_night: '맑은 밤하늘 시간대라 은은한 야간 톤이 적용됐어요.',
+  };
+
+  const reasonsEn: Record<DetailedWeatherSurfaceKey, string> = {
+    typhoon: 'Heavy rain and strong gusts triggered the typhoon effect.',
+    earthquake: 'Seismic alert simulation is currently active.',
+    dry_lightning: 'Lightning detected without rain.',
+    sunshower: 'Rain with active daylight sun triggered sunshower caustics.',
+    yellow_dust: 'Elevated PM10 / fine dust triggered the dust overlay.',
+    sleet_freezing: 'Near-freezing precipitation triggered sleet and frost.',
+    thunderstorm: 'Thunderstorm activity detected in current weather.',
+    rain: 'Active rainfall detected in current weather.',
+    drizzle: 'Light rain / drizzle detected in current weather.',
+    blizzard_coldwave: 'Freezing cold and snow/wind triggered winter blizzard frost.',
+    snow: 'Active snowfall detected in current weather.',
+    frost_morning: 'Low temperature with high humidity triggered morning frost.',
+    fog_mist: 'Low visibility and high humidity triggered mist.',
+    wind_gale: 'Strong wind speed detected in current weather.',
+    heatwave: 'High temperature triggered heat shimmer.',
+    golden_hour: 'Near evening sunset (golden hour window).',
+    sunbreak: 'Partly cloudy daylight with sunbreaks.',
+    cloudy_overcast: 'Overcast cloud cover keeps a calm mist tone.',
+    clear_day: 'Clear daytime weather keeps background effects minimal.',
+    clear_night: 'Clear nighttime sky applies a subtle night tone.',
+  };
+
+  let reason = (isEn ? reasonsEn : reasonsKo)[state.surface] || '';
+  if (state.dustOverlay !== 'none' && state.surface !== 'yellow_dust') {
+    reason += isEn ? ' (Yellow dust advisory active)' : ' (황사·미세먼지 주의 동시 적용)';
+  }
+  return { label: baseLabel, reason };
+}
+
 

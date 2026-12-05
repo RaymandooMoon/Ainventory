@@ -21,10 +21,18 @@ import {
  */
 
 const WEATHER_GLASS_PANE_SELECTOR = [
-  // Compact Floating Glass Docks, Pills & Brand Site HUD (never covers garment items or popup interiors)
+  // Compact Floating Glass Docks, Pills, Opacity-Synced Stage HUD & Wardrobe Glass Surfaces
   '#floating-glass-tabbar',
   '.atelier-weather-capsule',
   '.cbt-cloud-fab',
+  '.studio-hud-left-slot button',
+  '.studio-vton-staged-bar',
+  '[data-bottom-left-hud="true"] button',
+  '[data-stage-look-switcher="true"]',
+  '.studio-angle-scroll-dock',
+  '.studio-desktop-picker-col',
+  '.studio-weather-alert-card',
+  '[data-mobile-wardrobe-trigger="true"]',
   '.atelier-mobile-drawer-open-btn',
   '.store-check-entry-btn',
   '.ob-resume-banner',
@@ -522,7 +530,7 @@ export default function WeatherGlassThreeOverlay() {
           uniforms.uRadii.value.set(0, 0, 0, 0);
           uniforms.uSeedOffset.value = activeBackdropEl ? 97.3 : 31.1;
           uniforms.uIsLight.value = cachedAppLight ? 1 : 0;
-          uniforms.uGlassAlpha.value = 0.25;
+          uniforms.uGlassAlpha.value = THREE.MathUtils.clamp(cachedAppAlpha * 0.65, 0.15, 0.65);
 
           renderer.setScissor(0, 0, viewportW, viewportH);
           renderer.setViewport(0, 0, viewportW, viewportH);
