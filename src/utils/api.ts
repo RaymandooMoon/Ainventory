@@ -800,6 +800,24 @@ export async function apiFetch<T = Record<string, unknown>>(
     try {
       return coerceApiPayload<T>(await rawNetworkFetch(path, options));
     } catch (err) {
+      if (
+        path === '/vton/synthesize' &&
+        isNetworkOrBackendUnavailable(err) &&
+        !isEffectivelyOffline() &&
+        !options.signal?.aborted
+      ) {
+        await new Promise((resolve) => setTimeout(resolve, 1500));
+        if (!options.signal?.aborted) {
+          try {
+            return coerceApiPayload<T>(await rawNetworkFetch(path, options));
+          } catch (retryErr) {
+            if (isNetworkOrBackendUnavailable(retryErr)) {
+              return coerceApiPayload<T>(await runStandaloneFallback(path, options));
+            }
+            throw retryErr;
+          }
+        }
+      }
       if (isNetworkOrBackendUnavailable(err)) {
         return coerceApiPayload<T>(await runStandaloneFallback(path, options));
       }

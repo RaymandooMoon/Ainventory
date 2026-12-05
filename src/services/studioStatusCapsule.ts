@@ -60,8 +60,8 @@ export function formatStudioStatusMessage(reason: unknown, lang: StudioLang = 'k
   if (code === 'backend_unavailable') {
     return pick(
       lang,
-      '서버 연결이 잠시 불안정해요 — 다시 입혀보기를 눌러 주세요',
-      'Server connection hiccupped — tap Try again'
+      '서버 연결이 잠시 불안정해요',
+      'Server connection hiccupped'
     );
   }
   if (KEY_MISSING_REASONS.has(code)) {
