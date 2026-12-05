@@ -29,8 +29,7 @@ const WEATHER_GLASS_PANE_SELECTOR = [
   '.site-utility-rail',
   '.site-top-3d-dock-inner',
   '.site-dock',
-  // Tier 2 Glass Sheets, Drawers, Banners & Modals (100% parity with weatherGlassSurface.css)
-  '.studio-desktop-picker-col',
+  // Tier 2 Glass Sheets, Drawers, Banners & Modals (100% parity with weatherGlassSurface.css; wardrobe garment picker excluded for item visibility)
   '.ui-sheet-box',
   '.atelier-mobile-drawer-open-btn',
   '.ob-sheet',

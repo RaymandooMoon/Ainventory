@@ -802,7 +802,6 @@ html[data-weather-webgl='active'] .wg-p-sand {
 
 /* Safely ensure positioning context ONLY on non-fixed/non-absolute sheets & site docks */
 html[data-weather-surface]:not([data-weather-disabled='true']) :is(
-  .studio-desktop-picker-col,
   .ui-sheet-box,
   .pro-sub-sheet,
   .premium-cbt-sheet,
@@ -833,7 +832,6 @@ html[data-weather-surface]:not([data-weather-disabled='true']) :is(
 
 /* Shared Tier 2 corner weather veil (::after — never intercepts pointer events) */
 html[data-weather-surface]:not([data-weather-disabled='true']) :is(
-  .studio-desktop-picker-col,
   .ui-sheet-box,
   .atelier-mobile-drawer-open-btn,
   .ob-sheet,
@@ -882,7 +880,6 @@ html[data-weather-surface]:not([data-weather-disabled='true']) :is(
 
 /* Tier 2 Snow / Coldwave / Frost / Sleet */
 html[data-weather-veil='frost-veins']:not([data-weather-disabled='true']) :is(
-  .studio-desktop-picker-col,
   .ui-sheet-box, .atelier-mobile-drawer-open-btn, .ob-sheet, .ob-style-modal-sheet, .ob-resume-banner,
   .store-check-sheet, .store-check-entry-btn, .packing-sheet-panel, .resale-kit-sheet, .pro-sub-sheet,
   .premium-cbt-sheet, .fitting-style-sheet, .gap-sheet-panel, .batch-upload-sheet, .care-archive-panel,
@@ -897,7 +894,6 @@ html[data-weather-veil='frost-veins']:not([data-weather-disabled='true']) :is(
 }
 
 html[data-theme='light'][data-weather-veil='frost-veins']:not([data-weather-disabled='true']) :is(
-  .studio-desktop-picker-col,
   .ui-sheet-box, .atelier-mobile-drawer-open-btn, .ob-sheet, .ob-style-modal-sheet, .ob-resume-banner,
   .store-check-sheet, .store-check-entry-btn, .packing-sheet-panel, .resale-kit-sheet, .pro-sub-sheet,
   .premium-cbt-sheet, .fitting-style-sheet, .gap-sheet-panel, .batch-upload-sheet, .care-archive-panel,
@@ -914,7 +910,6 @@ html[data-weather-veil='frost-veins']:not([data-weather-disabled='true']) .site-
 
 /* Tier 2 Rain / Drizzle / Sunshower / Thunderstorm / Sleet — live rain flowing INSIDE glass panes */
 html:is([data-weather-veil='condensation-beads'], [data-weather-veil='sleet-frost']):not([data-weather-disabled='true']) :is(
-  .studio-desktop-picker-col,
   .ui-sheet-box, .atelier-mobile-drawer-open-btn, .ob-sheet, .ob-style-modal-sheet, .ob-resume-banner,
   .store-check-sheet, .store-check-entry-btn, .packing-sheet-panel, .resale-kit-sheet, .pro-sub-sheet,
   .premium-cbt-sheet, .fitting-style-sheet, .gap-sheet-panel, .batch-upload-sheet, .care-archive-panel,
@@ -944,7 +939,6 @@ html:is([data-weather-veil='condensation-beads'], [data-weather-veil='sleet-fros
 }
 
 html[data-weather-surface='drizzle']:not([data-weather-disabled='true']) :is(
-  .studio-desktop-picker-col,
   .ui-sheet-box, .atelier-mobile-drawer-open-btn, .ob-sheet, .ob-style-modal-sheet, .ob-resume-banner,
   .store-check-sheet, .store-check-entry-btn, .packing-sheet-panel, .resale-kit-sheet, .pro-sub-sheet,
   .premium-cbt-sheet, .fitting-style-sheet, .gap-sheet-panel, .batch-upload-sheet, .care-archive-panel,
@@ -955,7 +949,6 @@ html[data-weather-surface='drizzle']:not([data-weather-disabled='true']) :is(
 }
 
 html[data-weather-severity='heavy']:is([data-weather-veil='condensation-beads'], [data-weather-veil='sleet-frost']):not([data-weather-disabled='true']) :is(
-  .studio-desktop-picker-col,
   .ui-sheet-box, .atelier-mobile-drawer-open-btn, .ob-sheet, .ob-style-modal-sheet, .ob-resume-banner,
   .store-check-sheet, .store-check-entry-btn, .packing-sheet-panel, .resale-kit-sheet, .pro-sub-sheet,
   .premium-cbt-sheet, .fitting-style-sheet, .gap-sheet-panel, .batch-upload-sheet, .care-archive-panel,
@@ -966,7 +959,6 @@ html[data-weather-severity='heavy']:is([data-weather-veil='condensation-beads'],
 }
 
 html[data-theme='light']:is([data-weather-veil='condensation-beads'], [data-weather-veil='sleet-frost']):not([data-weather-disabled='true']) :is(
-  .studio-desktop-picker-col,
   .ui-sheet-box, .atelier-mobile-drawer-open-btn, .ob-sheet, .ob-style-modal-sheet, .ob-resume-banner,
   .store-check-sheet, .store-check-entry-btn, .packing-sheet-panel, .resale-kit-sheet, .pro-sub-sheet,
   .premium-cbt-sheet, .fitting-style-sheet, .gap-sheet-panel, .batch-upload-sheet, .care-archive-panel,
@@ -985,7 +977,6 @@ html:is([data-weather-veil='condensation-beads'], [data-weather-veil='sleet-fros
 
 /* Tier 2 Sunshower Prism Top Sheen (Dark + explicit Light specificity) */
 html[data-weather-surface='sunshower']:not([data-weather-disabled='true']) :is(
-  .studio-desktop-picker-col,
   .ui-sheet-box, .ob-sheet, .store-check-sheet, .packing-sheet-panel, .resale-kit-sheet,
   .pro-sub-sheet, .premium-cbt-sheet, .fitting-style-sheet, .gap-sheet-panel, .batch-upload-sheet,
   .care-archive-panel, .cbt-feedback-sheet, .site-hud-panel, .site-modal-card, .site-analytics-sheet
@@ -996,7 +987,6 @@ html[data-weather-surface='sunshower']:not([data-weather-disabled='true']) :is(
 }
 
 html[data-theme='light'][data-weather-surface='sunshower']:not([data-weather-disabled='true']) :is(
-  .studio-desktop-picker-col,
   .ui-sheet-box, .ob-sheet, .store-check-sheet, .packing-sheet-panel, .resale-kit-sheet,
   .pro-sub-sheet, .premium-cbt-sheet, .fitting-style-sheet, .gap-sheet-panel, .batch-upload-sheet,
   .care-archive-panel, .cbt-feedback-sheet
@@ -1011,7 +1001,6 @@ html[data-weather-surface='sunshower']:not([data-weather-disabled='true']) .site
 
 /* Tier 2 Yellow Dust / Fine Dust — olive-khaki silk mist (distinct from Golden Hour) */
 html[data-weather-veil='mineral-grain']:not([data-weather-disabled='true']) :is(
-  .studio-desktop-picker-col,
   .ui-sheet-box, .atelier-mobile-drawer-open-btn, .ob-sheet, .ob-style-modal-sheet, .ob-resume-banner,
   .store-check-sheet, .store-check-entry-btn, .packing-sheet-panel, .resale-kit-sheet, .pro-sub-sheet,
   .premium-cbt-sheet, .fitting-style-sheet, .gap-sheet-panel, .batch-upload-sheet, .care-archive-panel,
@@ -1027,7 +1016,6 @@ html[data-weather-veil='mineral-grain']:not([data-weather-disabled='true']) :is(
 
 /* Tier 2 Fog / Overcast Mist */
 html[data-weather-veil='mist-halo']:not([data-weather-disabled='true']) :is(
-  .studio-desktop-picker-col,
   .ui-sheet-box, .atelier-mobile-drawer-open-btn, .ob-sheet, .ob-style-modal-sheet, .ob-resume-banner,
   .store-check-sheet, .store-check-entry-btn, .packing-sheet-panel, .resale-kit-sheet, .pro-sub-sheet,
   .premium-cbt-sheet, .fitting-style-sheet, .gap-sheet-panel, .batch-upload-sheet, .care-archive-panel,
@@ -1040,7 +1028,6 @@ html[data-weather-veil='mist-halo']:not([data-weather-disabled='true']) :is(
 
 /* Tier 2 Golden Hour / Heatwave — vivid coral-amber-gold horizon wash */
 html[data-weather-veil='horizon-glow']:not([data-weather-disabled='true']) :is(
-  .studio-desktop-picker-col,
   .ui-sheet-box, .atelier-mobile-drawer-open-btn, .ob-sheet, .ob-style-modal-sheet, .ob-resume-banner,
   .store-check-sheet, .store-check-entry-btn, .packing-sheet-panel, .resale-kit-sheet, .pro-sub-sheet,
   .premium-cbt-sheet, .fitting-style-sheet, .gap-sheet-panel, .batch-upload-sheet, .care-archive-panel,
@@ -1058,7 +1045,6 @@ html[data-weather-veil='horizon-glow']:not([data-weather-disabled='true']) :is(
 
 /* Tier 2 Earthquake — corner stress hairline cracks */
 html[data-weather-veil='seismic-crack']:not([data-weather-disabled='true']) :is(
-  .studio-desktop-picker-col,
   .ui-sheet-box, .atelier-mobile-drawer-open-btn, .ob-sheet, .ob-style-modal-sheet, .ob-resume-banner,
   .store-check-sheet, .store-check-entry-btn, .packing-sheet-panel, .resale-kit-sheet, .pro-sub-sheet,
   .premium-cbt-sheet, .fitting-style-sheet, .gap-sheet-panel, .batch-upload-sheet, .care-archive-panel,
@@ -1074,7 +1060,6 @@ html[data-weather-veil='seismic-crack']:not([data-weather-disabled='true']) :is(
 
 /* Tier 2 Wind Gale / Clear Day / Clear Night */
 html:is([data-weather-veil='air-sheen'], [data-weather-veil='crystal-clear'], [data-weather-veil='moonlight-wash']):not([data-weather-disabled='true']) :is(
-  .studio-desktop-picker-col,
   .ui-sheet-box, .atelier-mobile-drawer-open-btn, .ob-sheet, .ob-style-modal-sheet, .ob-resume-banner,
   .store-check-sheet, .store-check-entry-btn, .packing-sheet-panel, .resale-kit-sheet, .pro-sub-sheet,
   .premium-cbt-sheet, .fitting-style-sheet, .gap-sheet-panel, .batch-upload-sheet, .care-archive-panel,
@@ -1106,7 +1091,6 @@ html[data-weather-webgl='active']:is(
   [data-weather-veil='horizon-glow'],
   [data-weather-veil='seismic-crack']
 ):not([data-weather-disabled='true']) :is(
-  .studio-desktop-picker-col,
   .ui-sheet-box, .atelier-mobile-drawer-open-btn, .ob-sheet, .ob-style-modal-sheet, .ob-resume-banner,
   .store-check-sheet, .store-check-entry-btn, .packing-sheet-panel, .resale-kit-sheet, .pro-sub-sheet,
   .premium-cbt-sheet, .fitting-style-sheet, .gap-sheet-panel, .batch-upload-sheet, .care-archive-panel,
@@ -1125,7 +1109,6 @@ html[data-weather-surface='earthquake']:not([data-weather-disabled='true']) :is(
   .site-utility-rail,
   .site-top-3d-dock-inner,
   .site-dock,
-  .studio-desktop-picker-col,
   .ui-sheet-box,
   .site-hud-panel,
   .site-modal-card
@@ -1488,11 +1471,9 @@ html[data-weather-paused='true'] .wg-decorator *::after,
 html[data-weather-paused='true'] :is(
   #floating-glass-tabbar, .weather-island-surface, .cbt-cloud-fab,
   .site-utility-rail, .site-top-3d-dock-inner, .site-dock,
-  .studio-desktop-picker-col,
   .ui-sheet-box, .site-hud-panel, .site-modal-card
 ),
 html[data-weather-paused='true'] :is(
-  .studio-desktop-picker-col,
   .ui-sheet-box, .atelier-mobile-drawer-open-btn, .ob-sheet, .ob-style-modal-sheet, .ob-resume-banner,
   .store-check-sheet, .store-check-entry-btn, .packing-sheet-panel, .resale-kit-sheet, .pro-sub-sheet,
   .premium-cbt-sheet, .fitting-style-sheet, .gap-sheet-panel, .batch-upload-sheet, .care-archive-panel,
@@ -1513,11 +1494,9 @@ html[data-weather-paused='true'] :is(
   html[data-weather-surface='earthquake'] :is(
     #floating-glass-tabbar, .weather-island-surface, .cbt-cloud-fab,
     .site-utility-rail, .site-top-3d-dock-inner, .site-dock,
-    .studio-desktop-picker-col,
   .ui-sheet-box, .site-hud-panel, .site-modal-card
   ),
   html:is([data-weather-veil='condensation-beads'], [data-weather-veil='sleet-frost']) :is(
-    .studio-desktop-picker-col,
   .ui-sheet-box, .atelier-mobile-drawer-open-btn, .ob-sheet, .ob-style-modal-sheet, .ob-resume-banner,
     .store-check-sheet, .store-check-entry-btn, .packing-sheet-panel, .resale-kit-sheet, .pro-sub-sheet,
     .premium-cbt-sheet, .fitting-style-sheet, .gap-sheet-panel, .batch-upload-sheet, .care-archive-panel,
