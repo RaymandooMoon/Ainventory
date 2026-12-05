@@ -7,6 +7,8 @@
 .studio-25d-canvas.studio-2d-vton-viewer,
 [data-theme='light'] .studio-25d-canvas.studio-2d-vton-viewer {
   box-sizing: border-box;
+  height: 100dvh;
+  max-height: 100dvh;
   background-color: #f4f4f6;
   background-image: linear-gradient(
     180deg,
@@ -2048,7 +2050,8 @@
   background: transparent !important;
   border-radius: 0;
   object-fit: contain;
-  object-position: center bottom;
+  object-position: center center;
+  max-height: 90dvh;
   will-change: transform, opacity;
   filter: brightness(var(--stage-char-ambient-brightness, 1))
     drop-shadow(0 12px 24px rgba(15, 23, 42, 0.16))
