@@ -230,54 +230,56 @@ const WEATHER_GLASS_FRAG = `
   vec3 antigravityIceFrost(vec2 px, float sdf, vec2 uSizeIn, float t, float freezeDepth) {
     float minDim = min(uSizeIn.x, uSizeIn.y);
     float inwardPx = max(0.0, -sdf);
-    float normInward = inwardPx / max(22.0, min(minDim * 0.52, 86.0));
+    // Hug the outer glass bevel proportionally (4.5px on compact 32px pills, up to 24px on tall modals)
+    float bandPx = clamp(minDim * 0.14, 4.5, 24.0);
+    float normInward = inwardPx / bandPx;
 
-    // Strong 4-corner & upper-edge boost so frost freezes heavily from outer glass bezel inward
+    // 4-corner crystal cluster boost + delicate top rim icicle fringe (never invades content body)
     vec2 normPos = (px / max(vec2(1.0), uSizeIn)) * 2.0 - 1.0;
-    float cornerFactor = smoothstep(0.24, 1.24, length(normPos));
-    float topIceBoost = (1.0 - smoothstep(0.0, max(24.0, minDim * 0.45), px.y)) * 0.36;
+    float cornerFactor = smoothstep(0.58, 1.32, length(normPos));
+    float topIceBoost = (1.0 - smoothstep(0.0, min(18.0, minDim * 0.28), px.y)) * 0.22;
 
     // Multi-octave domain-warped FBM creates an authentic jagged frozen shoreline
-    vec2 wp = px * 0.032;
+    vec2 wp = px * 0.045;
     float warpA = fbm3(wp + vec2(uSeedOffset * 0.17, 3.4));
     float warpB = fbm3(wp * 2.35 + vec2(warpA * 2.4, -warpA * 1.9));
-    float rimeGrain = valueNoise(px * 0.34 + vec2(warpB * 3.0, -warpA * 2.5));
+    float rimeGrain = valueNoise(px * 0.36 + vec2(warpB * 3.0, -warpA * 2.5));
 
-    float reach = (0.42 + cornerFactor * 0.62 + topIceBoost) * freezeDepth;
-    float edgeDelta = normInward - (reach * (0.54 + warpA * 0.68 + warpB * 0.24));
-    float frostMask = 1.0 - smoothstep(-0.20, 0.24, edgeDelta);
+    float reach = (0.36 + cornerFactor * 0.56 + topIceBoost) * clamp(freezeDepth, 0.5, 1.15);
+    float edgeDelta = normInward - (reach * (0.58 + warpA * 0.52 + warpB * 0.20));
+    float frostMask = 1.0 - smoothstep(-0.16, 0.26, edgeDelta);
 
     // Radiating dendritic frost fern fronds sprouting inward from the nearest cold glass corner
     vec2 cornerVec = min(px, max(vec2(0.0), uSizeIn - px));
     float cDist = length(cornerVec);
     float cAngle = cDist > 0.001 ? atan(cornerVec.y, cornerVec.x) : 0.0;
-    float frondWave = abs(sin(cAngle * 9.0 + warpA * 3.8 + cDist * 0.045));
-    float frondSpine = 1.0 - smoothstep(0.0, 0.26, frondWave);
+    float frondWave = abs(sin(cAngle * 9.0 + warpA * 3.8 + cDist * 0.055));
+    float frondSpine = 1.0 - smoothstep(0.0, 0.24, frondWave);
     // 60-degree crystalline side barbs branching off each frost frond
-    float barbCoord = cDist * 0.34 - abs(sin(cAngle * 9.0 + warpA * 3.8)) * 4.2 + warpB * 3.6;
-    float frondBarbs = (1.0 - smoothstep(0.0, 0.34, abs(sin(barbCoord)))) * (1.0 - smoothstep(0.18, 0.68, frondWave));
-    float dendrite = clamp(frondSpine * 0.72 + frondBarbs * 0.64, 0.0, 1.0) * (1.0 - smoothstep(14.0, 118.0, cDist));
+    float barbCoord = cDist * 0.38 - abs(sin(cAngle * 9.0 + warpA * 3.8)) * 4.2 + warpB * 3.6;
+    float frondBarbs = (1.0 - smoothstep(0.0, 0.32, abs(sin(barbCoord)))) * (1.0 - smoothstep(0.18, 0.66, frondWave));
+    float dendrite = clamp(frondSpine * 0.72 + frondBarbs * 0.64, 0.0, 1.0) * (1.0 - smoothstep(6.0, min(48.0, minDim * 0.36), cDist));
 
-    // Fine crystalline frost veins along edges + frosted sugar-ice crust
+    // Fine crystalline frost veins along edges + delicate outer frosted bevel rim
     float microVeins = 1.0 - smoothstep(0.0, 0.18, abs(warpB - 0.52));
-    float rimCrust = 1.0 - smoothstep(0.0, 12.0, inwardPx);
-    float topIcicleRim = (1.0 - smoothstep(0.0, 9.0 + sin(px.x * 0.24 + warpA * 4.0) * 3.5, px.y)) * 0.58;
+    float rimCrust = 1.0 - smoothstep(0.0, min(7.0, minDim * 0.14), inwardPx);
+    float topIcicleRim = (1.0 - smoothstep(0.0, min(5.5, minDim * 0.12) + sin(px.x * 0.26 + warpA * 4.0) * min(2.2, minDim * 0.05), px.y)) * 0.40;
 
     float milkySheet =
-      frostMask * (0.58 + 0.28 * warpA + 0.22 * rimeGrain) +
-      rimCrust * 0.64 +
+      frostMask * (0.42 + 0.24 * warpA + 0.18 * rimeGrain) +
+      rimCrust * 0.46 +
       topIcicleRim;
     float crystalRidge =
-      (dendrite * 0.88 + microVeins * 0.46) * frostMask +
-      rimCrust * 0.62 +
-      topIcicleRim * 0.55;
+      (dendrite * 0.85 + microVeins * 0.42) * frostMask +
+      rimCrust * 0.52 +
+      topIcicleRim * 0.48;
 
-    // Fine twinkling diamond ice micro-glints embedded across the frozen glass
+    // Fine twinkling diamond ice micro-glints embedded along the frozen bezel
     vec2 gId = floor(px / 10.0);
     vec2 gUv = fract(px / 10.0) - 0.5;
     vec3 gRnd = hash32(gId + vec2(uSeedOffset, 19.4));
     float tw = 0.5 + 0.5 * sin(t * (1.4 + gRnd.x * 2.1) + gRnd.y * 6.28318);
-    float sparkle = exp(-dot(gUv, gUv) * 64.0) * step(0.64, gRnd.z) * tw * tw * clamp(frostMask + rimCrust, 0.0, 1.0);
+    float sparkle = exp(-dot(gUv, gUv) * 64.0) * step(0.66, gRnd.z) * tw * tw * clamp(frostMask + rimCrust, 0.0, 1.0);
 
     return vec3(clamp(milkySheet, 0.0, 1.0), clamp(crystalRidge, 0.0, 1.0), sparkle);
   }
@@ -648,7 +650,7 @@ const WEATHER_GLASS_FRAG = `
       rawAlpha += bezelW + boltW;
 
       outColor = clamp(accumCol / max(0.001, rawAlpha), 0.0, 1.0);
-      outAlpha = clamp(rawAlpha, 0.0, 0.90);
+      outAlpha = clamp(rawAlpha, 0.0, 0.72);
     } else if (uMode > 1.5 && uMode < 2.5) {
       // === MODE 2: ANTIGRAVITY-GRADE FREEZING FROST + HEXAGONAL ICE + FALLING SNOW ===
       vec3 ice = antigravityIceFrost(px, sdf, uSize, uTime, uFreezeDepth);
@@ -656,18 +658,19 @@ const WEATHER_GLASS_FRAG = `
       float snowFlakes = uSnowfall > 0.5 ? inGlassSnowLayer(px, uTime, blizzardMix, uSeedOffset + 5.1) * legibilityMask : 0.0;
 
       // Rich Arctic Ice palette: cool glacial blue core -> bright frosted white crystalline ridges
-      vec3 iceBodyCol = mix(vec3(0.76, 0.89, 0.99), vec3(0.54, 0.66, 0.78), uIsLight);
-      vec3 ridgeCol = mix(vec3(0.96, 0.99, 1.0), vec3(0.94, 0.97, 1.0), uIsLight);
+      vec3 iceBodyCol = mix(vec3(0.74, 0.88, 0.99), vec3(0.50, 0.62, 0.76), uIsLight);
+      vec3 ridgeCol = mix(vec3(0.95, 0.99, 1.0), vec3(0.92, 0.96, 1.0), uIsLight);
       vec3 snowCol = mix(vec3(0.98, 0.99, 1.0), vec3(0.32, 0.42, 0.54), uIsLight * 0.55);
 
-      float bodyW = ice.x * mix(0.68, 0.56, uIsLight) * opacityScale;
-      float ridgeW = (ice.y * 0.54 + ice.z * 0.92) * opacityScale;
-      float snowW = snowFlakes * 0.72 * opacityScale;
+      // Translucent crystalline glaze so text, headers & buttons remain 100% legible underneath
+      float bodyW = ice.x * mix(0.34, 0.28, uIsLight) * opacityScale;
+      float ridgeW = (ice.y * 0.30 + ice.z * 0.64) * opacityScale;
+      float snowW = snowFlakes * 0.46 * opacityScale;
 
       float rawA = bodyW + ridgeW + snowW;
       vec3 wCol = iceBodyCol * bodyW + ridgeCol * ridgeW + snowCol * snowW;
       outColor = clamp(wCol / max(0.001, rawA), 0.0, 1.0);
-      outAlpha = clamp(rawA, 0.0, 0.88);
+      outAlpha = clamp(rawA, 0.0, 0.56);
     } else if (uMode > 2.5 && uMode < 3.5) {
       // === MODE 3: YELLOW DUST — SMOOTH MAIN-HERO SILK-WAVE KHAKI SMOG (Zero Big Circles) ===
       vec2 silkA = silkFluidWave(px, uTime, 0.46, 0.013);
@@ -683,22 +686,22 @@ const WEATHER_GLASS_FRAG = `
       vec3 dustSheen = mix(vec3(0.76, 0.70, 0.52), vec3(0.62, 0.55, 0.39), uIsLight);
       outColor = mix(dustDeep, dustSheen, clamp(silkCrest + microGrit, 0.0, 1.0));
 
-      float smogMask = (0.34 + 0.66 * edgeProximity) * legibilityMask;
-      outAlpha = clamp((silkDensity * 0.38 + silkCrest * 0.34 + microGrit) * smogMask * opacityScale, 0.0, 0.66);
+      float smogMask = (0.24 + 0.76 * edgeProximity) * legibilityMask;
+      outAlpha = clamp((silkDensity * 0.30 + silkCrest * 0.28 + microGrit) * smogMask * opacityScale, 0.0, 0.46);
     } else if (uMode > 3.5 && uMode < 4.5) {
       // === MODE 4: FOG & HUMID MIST — VELVETY COOL SILK VAPOR WAVES ===
       vec2 mistA = silkFluidWave(px, uTime * 0.62, 0.18, 0.011);
       vec2 mistB = silkFluidWave(px + vec2(51.0, 29.0), uTime * 0.48, -0.11, 0.018);
       float vaporDensity = mistA.x * 0.58 + mistB.x * 0.42;
       float vaporSheen = mistA.y * 0.60 + mistB.y * 0.40;
-      float dampEdge = edgeProximity * edgeProximity * 0.34;
+      float dampEdge = edgeProximity * edgeProximity * 0.26;
 
       vec3 fogBase = mix(vec3(0.80, 0.86, 0.92), vec3(0.52, 0.60, 0.68), uIsLight);
       vec3 fogHighlight = mix(vec3(0.95, 0.98, 1.0), vec3(0.76, 0.82, 0.88), uIsLight);
       outColor = mix(fogBase, fogHighlight, clamp(vaporSheen, 0.0, 1.0));
 
-      float fogMask = (0.32 + 0.68 * edgeProximity) * legibilityMask;
-      outAlpha = clamp((vaporDensity * 0.34 + vaporSheen * 0.28 + dampEdge) * fogMask * opacityScale, 0.0, 0.62);
+      float fogMask = (0.22 + 0.78 * edgeProximity) * legibilityMask;
+      outAlpha = clamp((vaporDensity * 0.28 + vaporSheen * 0.24 + dampEdge) * fogMask * opacityScale, 0.0, 0.44);
     } else if (uMode > 4.5 && uMode < 5.5) {
       // === MODE 5: RADIANT GOLDEN HOUR & SUNSET — VIVID 3-STOP CORAL-AMBER-GOLD ===
       // Warm luminous 3-stop sunset spectrum across glass width & top bevel
@@ -712,18 +715,18 @@ const WEATHER_GLASS_FRAG = `
       // Sweeping diagonal golden god-ray + secondary gentle shimmer ray
       float sweep1 = fract(uTime * 0.095 + uSeedOffset * 0.07) * 2.2 - 0.6;
       float diag = vUv.x * 0.82 + (1.0 - vUv.y) * 0.38;
-      float ray1 = exp(-((diag - sweep1) * (diag - sweep1)) * 18.0) * 0.52;
-      float ray2 = exp(-((diag - (sweep1 - 0.36)) * (diag - (sweep1 - 0.36))) * 34.0) * 0.30;
+      float ray1 = exp(-((diag - sweep1) * (diag - sweep1)) * 18.0) * 0.40;
+      float ray2 = exp(-((diag - (sweep1 - 0.36)) * (diag - (sweep1 - 0.36))) * 34.0) * 0.24;
 
       // Soft warm optical lens-flare bokeh rings gliding across upper corner
       vec2 flareCenter = vec2(0.18 + fract(uTime * 0.04) * 0.64, 0.78);
       float flareD = length((vUv - flareCenter) * vec2(uSize.x / max(1.0, uSize.y), 1.0));
-      float flareCore = exp(-flareD * flareD * 22.0) * 0.34;
-      float flareRing = exp(-((flareD - 0.32) * (flareD - 0.32)) * 95.0) * 0.26;
+      float flareCore = exp(-flareD * flareD * 22.0) * 0.26;
+      float flareRing = exp(-((flareD - 0.32) * (flareD - 0.32)) * 95.0) * 0.20;
 
-      // Intense liquid-gold sunset rim wash hugging upper & side glass edges
-      float topWash = exp(-max(0.0, px.y) * 0.055) * 0.52;
-      float rimGlow = edgeProximity * 0.44 * (0.86 + 0.14 * sin(uTime * 1.2));
+      // Liquid-gold sunset rim wash hugging upper & side glass edges without washing out header text
+      float topWash = exp(-max(0.0, px.y) * 0.085) * 0.34;
+      float rimGlow = edgeProximity * 0.34 * (0.86 + 0.14 * sin(uTime * 1.2));
 
       float rawA = (ray1 + ray2 + flareCore + flareRing) * legibilityMask + topWash + rimGlow;
       vec3 wCol =
@@ -731,7 +734,7 @@ const WEATHER_GLASS_FRAG = `
         mix(sunsetAmber, sunsetGold, 0.65) * (ray1 + ray2 + flareCore + flareRing) * legibilityMask;
 
       outColor = clamp(wCol / max(0.001, rawA), 0.0, 1.0);
-      outAlpha = clamp(rawA * 0.86 * opacityScale, 0.0, 0.78);
+      outAlpha = clamp(rawA * 0.78 * opacityScale, 0.0, 0.56);
     } else if (uMode > 5.5 && uMode < 6.5) {
       // === MODE 6: DRY LIGHTNING — IRREGULAR FORKED BOLTS ON DRY CHARGED SKY ===
       vec3 boltInfo = evalIrregularLightning(uTime, vUv, uSeedOffset);
