@@ -909,6 +909,60 @@ function buildInitialStudioSlots(
 }
 
 const LOOK_STYLE_STORAGE_KEY = 'ainventory_look_style_config_v1';
+const INITIAL_LOOK_CACHE_KEY = 'ainventory_last_initial_look_slots_v1';
+
+function readCachedInitialStudioSlots(scopeKey, garments) {
+  if (typeof window === 'undefined' || !window.localStorage || !scopeKey) return null;
+  if (!Array.isArray(garments) || garments.length === 0) return null;
+  try {
+    const raw = window.localStorage.getItem(INITIAL_LOOK_CACHE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    if (!parsed || parsed.scopeKey !== scopeKey || !parsed.slotIds || typeof parsed.slotIds !== 'object') {
+      return null;
+    }
+    const byId = new Map(garments.map((g) => [Number(g.id), g]));
+    const hydrated = { ...EMPTY_STUDIO_SLOTS };
+    let matchedCount = 0;
+    for (const slotKey of ALL_EQUIPPABLE_SLOT_KEYS) {
+      const idNum = Number(parsed.slotIds[slotKey]);
+      if (!Number.isFinite(idNum) || idNum <= 0) continue;
+      const found = byId.get(idNum);
+      if (found && isWearableStudioGarment(found)) {
+        hydrated[slotKey] = found;
+        matchedCount += 1;
+      }
+    }
+    if (matchedCount === 0 || (!hydrated.top && !hydrated.onepiece && !hydrated.bottom)) {
+      return null;
+    }
+    return hydrated;
+  } catch {
+    return null;
+  }
+}
+
+function writeCachedInitialStudioSlots(scopeKey, slotsMap) {
+  if (typeof window === 'undefined' || !window.localStorage || !scopeKey || !slotsMap) return;
+  try {
+    const slotIds = {};
+    let count = 0;
+    for (const slotKey of ALL_EQUIPPABLE_SLOT_KEYS) {
+      const idNum = Number(slotsMap[slotKey]?.id);
+      if (Number.isFinite(idNum) && idNum > 0) {
+        slotIds[slotKey] = idNum;
+        count += 1;
+      }
+    }
+    if (count === 0) return;
+    window.localStorage.setItem(
+      INITIAL_LOOK_CACHE_KEY,
+      JSON.stringify({ scopeKey, slotIds, savedAt: Date.now() })
+    );
+  } catch {
+    // Ignore storage quota errors
+  }
+}
 
 const LOOK_STYLE_PRESETS = LOOK_STYLE_PRESET_LIST;
 
@@ -1263,13 +1317,20 @@ export default function OutfitStudioView({
   const isDemoShowcaseAccount = useMemo(() => isDemoVtonAccount(user), [user]);
 
   const [rawSlots, setSlots] = useState(() => {
-    if (!preEquippedGarment && garments.length > 0) {
-      const avatarGender = bridgedAvatar?.spec?.framePreset === 'feminine' ? 'female' : 'male';
-      return buildInitialStudioSlots(garments, null, isDemoShowcaseAccount, avatarGender);
+    if (preEquippedGarment) {
+      return buildInitialStudioSlots(garments, preEquippedGarment, isDemoShowcaseAccount);
     }
-    return preEquippedGarment || garments.length > 0
-      ? buildInitialStudioSlots(garments, preEquippedGarment, isDemoShowcaseAccount)
-      : { ...EMPTY_STUDIO_SLOTS };
+    if (isDemoShowcaseAccount && garments.length > 0) {
+      return buildInitialStudioSlots(garments, null, true);
+    }
+    if (garments.length > 0) {
+      const avatarGender = bridgedAvatar?.spec?.framePreset === 'feminine' ? 'female' : 'male';
+      const storedLookStyle = readStoredLookStyleConfig().look1Style;
+      const scopeKey = `${activeCloset || 'sample'}:${avatarGender}:${storedLookStyle}:${getLocalDateKey()}`;
+      const cached = readCachedInitialStudioSlots(scopeKey, garments);
+      if (cached) return cached;
+    }
+    return { ...EMPTY_STUDIO_SLOTS };
   });
   const [hasExplicitSlotState, setHasExplicitSlotState] = useState(true);
   const [activeSlotKey, setActiveSlotKey] = useState(() =>
@@ -1726,7 +1787,11 @@ export default function OutfitStudioView({
     }
   }, [weatherSnapshotScopeKey, rawSlots, activeRecId, manualRainUmbrellaCleared]);
 
-  // Seed provisional outfit slots immediately as soon as garments load (never wait on weather/Open-Meteo roundtrip!)
+  const initialLookCacheScopeKey = `${activeCloset || 'sample'}:${effectiveGender}:${lookStyleConfig.look1Style}:${getLocalDateKey()}`;
+
+  // Hydrate demo showcase or today's cached AI Look 1 immediately as soon as garments load;
+  // on a cold boot without a cached Look 1, wait cleanly for /weather/recommendations instead of
+  // flashing arbitrary first-in-array placeholder garments that immediately swap out.
   useEffect(() => {
     if (garments.length === 0 || userModifiedSlotsRef.current) return;
     setSlots((prev) => {
@@ -1738,11 +1803,18 @@ export default function OutfitStudioView({
         );
         return alreadyMatches ? prev : target;
       }
+      if (preEquippedGarment) {
+        return prev;
+      }
       if (Object.values(prev).some(Boolean)) return prev;
-      provisionalInitialSlotsRef.current = true;
-      return buildInitialStudioSlots(garments, preEquippedGarment || null, false, effectiveGender);
+      const cached = readCachedInitialStudioSlots(initialLookCacheScopeKey, garments);
+      if (cached) {
+        provisionalInitialSlotsRef.current = true;
+        return cached;
+      }
+      return prev;
     });
-  }, [garments, preEquippedGarment, isDemoShowcaseAccount, effectiveGender]);
+  }, [garments, preEquippedGarment, isDemoShowcaseAccount, initialLookCacheScopeKey]);
 
   const prevScenarioKeyForGlassRef = useRef(scenarioKey);
   useEffect(() => {
@@ -1906,6 +1978,15 @@ export default function OutfitStudioView({
             provisionalInitialSlotsRef.current = false;
             return mappedSlots;
           });
+          if (
+            !isDemoShowcaseAccount &&
+            scenarioKey === 'live' &&
+            dayTarget === 'today' &&
+            chosenRecIdx === 0 &&
+            activeVarIdx === 0
+          ) {
+            writeCachedInitialStudioSlots(initialLookCacheScopeKey, mappedSlots);
+          }
           setHasExplicitSlotState(true);
           setInitialWeatherResolved(true);
           activeRecIdRef.current = chosenRec.id;
@@ -1956,6 +2037,7 @@ export default function OutfitStudioView({
     isDemoShowcaseAccount,
     preEquippedGarment,
     isPremiumUser,
+    initialLookCacheScopeKey,
   ]);
 
   const weather = useMemo(() => {
