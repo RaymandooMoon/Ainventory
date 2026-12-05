@@ -6,8 +6,9 @@ import { normalizeTopTuckMode } from '../../shared/topTuckMode.js';
 import { apiFetch } from '../../utils/api.ts';
 import { ensureTransparentCutout, removeModelBackgroundToPng } from '../cutoutService.ts';
 import { logVtonQcFailure } from '../vtonQualityControl.ts';
+import { selectOptimalStudioKeyHex } from '../weatherPromptBuilder.ts';
 import { normalizeTurnaroundDataUrlsToFloorBaseline } from './floorBaseline.ts';
-import { buildVtonRequestAuthHeaders } from './imagePayload.ts';
+import { buildVtonRequestAuthHeaders, extractStudioKeyColorInputs } from './imagePayload.ts';
 import { sanitizeImageCandidate } from './primitives.ts';
 import { buildAiVtonCacheKey } from './sliceCache.ts';
 import { inspectCutoutDataUrlIntegrity } from './sliceIntegrity.ts';
@@ -34,9 +35,12 @@ export async function buildGeminiFrontOnlyDegradedOutcome(ctx: GeminiFrontOnlyDe
     maxQcAttempts,
     json,
     rawComposite,
+    studioKeyHex,
   } = ctx;
+  const cutoutOpts = studioKeyHex ? { studioKeyHex } : undefined;
   const zeroCut = await ensureTransparentCutout(
-    await removeModelBackgroundToPng(rawComposite)
+    await removeModelBackgroundToPng(rawComposite, cutoutOpts),
+    cutoutOpts
   );
   const zeroMap: Partial<Record<TurnaroundAngleDeg, string>> = { 0: zeroCut };
   await normalizeTurnaroundDataUrlsToFloorBaseline(zeroMap);
@@ -170,8 +174,12 @@ export function createGeminiAngleRepairAttempt(ctx: GeminiAngleRepairContext) {
         );
       }
       if (repairRaw) {
+        const repairStudioKeyHex = selectOptimalStudioKeyHex(
+          extractStudioKeyColorInputs(serializedSlots)
+        );
         const repairCut = await ensureTransparentCutout(
-          await removeModelBackgroundToPng(repairRaw)
+          await removeModelBackgroundToPng(repairRaw, { studioKeyHex: repairStudioKeyHex }),
+          { studioKeyHex: repairStudioKeyHex }
         );
         const repairCheck = await inspectCutoutDataUrlIntegrity(repairCut);
         if (repairCheck.ok) {
@@ -275,8 +283,12 @@ export async function resolveGeminiUnpassedQcOutcome(ctx: GeminiUnpassedQcContex
         );
       }
       if (rescueRaw && !effectiveSignal?.aborted) {
+        const rescueStudioKeyHex = selectOptimalStudioKeyHex(
+          extractStudioKeyColorInputs(serializedSlots)
+        );
         const rescueCut = await ensureTransparentCutout(
-          await removeModelBackgroundToPng(rescueRaw)
+          await removeModelBackgroundToPng(rescueRaw, { studioKeyHex: rescueStudioKeyHex }),
+          { studioKeyHex: rescueStudioKeyHex }
         );
         const rescueCheck = await inspectCutoutDataUrlIntegrity(rescueCut);
         if (rescueCheck.ok) {

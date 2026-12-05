@@ -274,6 +274,10 @@ export async function runGeminiSynthesisFlight(ctx: GeminiSynthesisFlightContext
           json.layout === 'turnaround_2x2'
         : useTurnaroundSheet;
 
+      const flightStudioKeyHex = selectOptimalStudioKeyHex(
+        extractStudioKeyColorInputs(serializedSlots)
+      );
+
       if (
         rawComposite &&
         (json.frontOnlyDegraded || json.fallbackView === 'positive-only')
@@ -292,6 +296,7 @@ export async function runGeminiSynthesisFlight(ctx: GeminiSynthesisFlightContext
           maxQcAttempts,
           json,
           rawComposite,
+          studioKeyHex: flightStudioKeyHex,
         });
       }
 
@@ -300,7 +305,8 @@ export async function runGeminiSynthesisFlight(ctx: GeminiSynthesisFlightContext
           const rawCandidate = sanitizeImageCandidate(json.panelImages[String(a)]);
           if (rawCandidate) {
             const candidate = await ensureTransparentCutout(
-              await removeModelBackgroundToPng(rawCandidate)
+              await removeModelBackgroundToPng(rawCandidate, { studioKeyHex: flightStudioKeyHex }),
+              { studioKeyHex: flightStudioKeyHex }
             );
             const entryCacheKey = buildAiVtonCacheKey({
               avatarConfigHash: profile.avatarConfigHash,
@@ -335,6 +341,7 @@ export async function runGeminiSynthesisFlight(ctx: GeminiSynthesisFlightContext
         const sliced = await sliceTurnaround2x2Sheet(rawComposite, {
           layout: resolvedSheetLayout,
           hasEquippedBag,
+          studioKeyHex: flightStudioKeyHex,
         });
 
         // Cost-safe single-shot 4x2 mode: skip per-angle paid repair fan-out (1 sheet call = 1 charge)
@@ -433,10 +440,6 @@ export async function runGeminiSynthesisFlight(ctx: GeminiSynthesisFlightContext
           }
         }
 
-        const qcBackdropHex = selectOptimalStudioKeyHex(
-          extractStudioKeyColorInputs(serializedSlots)
-        );
-
         // Pre-normalization QC: catch cropped / thigh-cut / headless raw slices BEFORE floor-baseline rescaling masks fgHeightRatio!
         let preNormQcPassed = true;
         if (typeof document !== 'undefined' && typeof Image !== 'undefined') {
@@ -445,7 +448,7 @@ export async function runGeminiSynthesisFlight(ctx: GeminiSynthesisFlightContext
             TURNAROUND_ANGLES.map(async (a) => {
               const rawUrl = sliced[a];
               if (!rawUrl) return;
-              const m = await inspectDataUrlQcMetrics(rawUrl, qcBackdropHex);
+              const m = await inspectDataUrlQcMetrics(rawUrl, flightStudioKeyHex);
               if (m) rawMetricsByAngle[a] = m;
             })
           );
@@ -468,7 +471,10 @@ export async function runGeminiSynthesisFlight(ctx: GeminiSynthesisFlightContext
         for (const a of TURNAROUND_ANGLES) {
           const sliceUrl =
             sliced[a] ||
-            (await ensureTransparentCutout(await removeModelBackgroundToPng(rawComposite)));
+            (await ensureTransparentCutout(
+              await removeModelBackgroundToPng(rawComposite, { studioKeyHex: flightStudioKeyHex }),
+              { studioKeyHex: flightStudioKeyHex }
+            ));
           const entryCacheKey = buildAiVtonCacheKey({
             avatarConfigHash: profile.avatarConfigHash,
             outfitComboId,
@@ -502,12 +508,9 @@ export async function runGeminiSynthesisFlight(ctx: GeminiSynthesisFlightContext
           continue;
         }
       } else if (rawComposite) {
-        const singleStudioKeyHex = selectOptimalStudioKeyHex(
-          extractStudioKeyColorInputs(serializedSlots)
-        );
         const cutoutComposite = await ensureTransparentCutout(
-          await removeModelBackgroundToPng(rawComposite, { studioKeyHex: singleStudioKeyHex }),
-          { studioKeyHex: singleStudioKeyHex }
+          await removeModelBackgroundToPng(rawComposite, { studioKeyHex: flightStudioKeyHex }),
+          { studioKeyHex: flightStudioKeyHex }
         );
         const singleMap: Partial<Record<TurnaroundAngleDeg, string>> = {
           [angleDeg]: cutoutComposite,
@@ -537,15 +540,12 @@ export async function runGeminiSynthesisFlight(ctx: GeminiSynthesisFlightContext
 
       // Pre-display Pixel QC verification across all generated angles (browser runtime)
       let qcPassed = true;
-      const postQcBackdropHex = selectOptimalStudioKeyHex(
-        extractStudioKeyColorInputs(serializedSlots)
-      );
       if (typeof document !== 'undefined' && typeof Image !== 'undefined') {
         const metricsByAngle: Partial<Record<number, VtonQcSliceMetrics>> = {};
         await Promise.all(
           Object.entries(angleSlices).map(async ([k, url]) => {
             if (!url) return;
-            const m = await inspectDataUrlQcMetrics(url, postQcBackdropHex);
+            const m = await inspectDataUrlQcMetrics(url, flightStudioKeyHex);
             if (m) {
               metricsByAngle[Number(k)] = m;
             }
@@ -590,7 +590,7 @@ export async function runGeminiSynthesisFlight(ctx: GeminiSynthesisFlightContext
           await saveCharacterIdentityAnchorFromZeroSlice({
             anchorKey: characterAnchorKey,
             zeroSliceDataUrl: angleSlices[0],
-            backdropHex: postQcBackdropHex,
+            backdropHex: flightStudioKeyHex,
           });
         }
         break;

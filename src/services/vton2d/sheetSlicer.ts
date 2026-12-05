@@ -45,6 +45,7 @@ export async function sliceTurnaround2x2Sheet(
     layout?: string;
     forceFlipAngles?: TurnaroundAngleDeg[];
     hasEquippedBag?: boolean;
+    studioKeyHex?: string | null;
     onSliceOrientationMeta?: (
       dirs: Partial<Record<TurnaroundAngleDeg, LateralFacingDirection>>
     ) => void;
@@ -303,7 +304,10 @@ export async function sliceTurnaround2x2Sheet(
           if (preCutIsolated !== cropCanvas) {
             extraCanvases.push(preCutIsolated);
           }
-          applyCornerBfsCutoutOnCanvas(preCutIsolated);
+          applyCornerBfsCutoutOnCanvas(
+            preCutIsolated,
+            options?.studioKeyHex ? { studioKeyHex: options.studioKeyHex } : undefined
+          );
           scrubCutoutArtifactsOnCanvas(preCutIsolated);
           const finalCanvas = isolateSingleSubjectInSlice(preCutIsolated);
           if (finalCanvas !== preCutIsolated) {
@@ -493,8 +497,9 @@ export async function sliceTurnaround2x2Sheet(
     img.src = sheetDataUrl;
   });
 
+  const cutoutOpts = options?.studioKeyHex ? { studioKeyHex: options.studioKeyHex } : undefined;
   if (!rawCropped) {
-    const fallbackCut = await ensureTransparentCutout(sheetDataUrl);
+    const fallbackCut = await ensureTransparentCutout(sheetDataUrl, cutoutOpts);
     return {
       0: fallbackCut,
       45: fallbackCut,
@@ -524,7 +529,7 @@ export async function sliceTurnaround2x2Sheet(
       }
       let job = uniqueMap.get(src);
       if (!job) {
-        job = ensureTransparentCutout(src);
+        job = ensureTransparentCutout(src, cutoutOpts);
         uniqueMap.set(src, job);
       }
       verifiedOut[angle] = await job;

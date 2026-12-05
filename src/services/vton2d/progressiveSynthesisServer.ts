@@ -184,10 +184,14 @@ export function createProgressiveSingleAngleSynthesizer(ctx: ProgressiveSingleAn
         (json?.layout === 'turnaround_4x2' ||
           json?.layout === 'turnaround_3x2' ||
           json?.layout === 'turnaround_2x2');
+      const singleStudioKeyHex = selectOptimalStudioKeyHex(
+        extractStudioKeyColorInputs(serializedSlots)
+      );
       if (isSheetPayload) {
         const sliced = await sliceTurnaround2x2Sheet(rawUrl, {
           layout: json.layout,
           hasEquippedBag,
+          studioKeyHex: singleStudioKeyHex,
         });
         if (request.signal?.aborted) {
           return {
@@ -213,7 +217,10 @@ export function createProgressiveSingleAngleSynthesizer(ctx: ProgressiveSingleAn
           effectiveBagHandedness: resolvedBagHand,
         };
       }
-      const cutout = await ensureTransparentCutout(await removeModelBackgroundToPng(rawUrl));
+      const cutout = await ensureTransparentCutout(
+        await removeModelBackgroundToPng(rawUrl, { studioKeyHex: singleStudioKeyHex }),
+        { studioKeyHex: singleStudioKeyHex }
+      );
       const singleMap: Partial<Record<TurnaroundAngleDeg, string>> = {
         [targetAngle]: cutout,
       };
@@ -379,10 +386,14 @@ export async function synthesizeProgressiveSingleShotSheet(ctx: ProgressiveSingl
     const nowTs = Date.now();
     const entriesToPersist: CachedAiVtonSlice[] = [];
 
+    const sheetStudioKeyHex = selectOptimalStudioKeyHex(
+      extractStudioKeyColorInputs(serializedSlots)
+    );
     if (isSheetPayload && !json?.frontOnlyDegraded && json?.fallbackView !== 'positive-only') {
       const sliced = await sliceTurnaround2x2Sheet(rawComposite, {
         layout: resolvedLayout,
         hasEquippedBag,
+        studioKeyHex: sheetStudioKeyHex,
       });
       if (request.signal?.aborted) return buildEmptyOutcome('aborted');
 

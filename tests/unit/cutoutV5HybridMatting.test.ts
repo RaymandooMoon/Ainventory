@@ -153,4 +153,186 @@ describe('V5 Bidirectional AI×Chroma Hybrid Matting, Universal Despill & WebGPU
     assert.match(prompt, /NO colored shadow pool/i);
     assert.match(prompt, /fingers softly closed together/i);
   });
+
+  it('eliminates directionally lit cobalt studio rectangles (sunlit right #8AC7FF vs shaded left #3C79CA) across V4 pure-JS, V5 AI reconcile, and alreadyTransparent self-heal while protecting yellow jacket, white tote bag, beige pants, and sneakers', () => {
+    const w = 220;
+    const h = 320;
+    const orig = new Uint8ClampedArray(w * h * 4);
+
+    // Directionally lit #4D79B8 cobalt studio backdrop whose left/right RGB distance exceeds 46..120
+    // across mid-body rows (previously caused buildScanlineBackdropModel to flip left/right overwrites,
+    // leaving a razor-sharp bright blue bar on the right and a giant cobalt rectangle on the left).
+    for (let y = 0; y < h; y += 1) {
+      const ny = y / h;
+      const lR = Math.round(114 - 56 * ny);
+      const lG = Math.round(174 - 55 * ny);
+      const lB = Math.round(244 - 44 * ny);
+      const rBoost = ny < 0.72 ? Math.sin(Math.min(1, ny / 0.72) * Math.PI) : 0;
+      const rR = Math.min(255, Math.round(lR + 68 * rBoost));
+      const rG = Math.min(255, Math.round(lG + 68 * rBoost));
+      const rB = Math.min(255, Math.round(lB + 50 * rBoost));
+      for (let x = 0; x < w; x += 1) {
+        const t = x / (w - 1);
+        const i = (y * w + x) * 4;
+        orig[i] = Math.round(lR + (rR - lR) * t);
+        orig[i + 1] = Math.round(lG + (rG - lG) * t);
+        orig[i + 2] = Math.round(lB + (rB - lB) * t);
+        orig[i + 3] = 255;
+      }
+    }
+
+    // Subject: face, yellow padded jacket, white tee, beige cargo pants, white sneakers, white tote bag on left
+    fillRectRgba(orig, w, 92, 128, 22, 62, 224, 184, 158, 255); // face
+    fillRectRgba(orig, w, 66, 154, 63, 166, 236, 184, 34, 255); // yellow jacket
+    fillRectRgba(orig, w, 96, 124, 63, 162, 248, 247, 244, 255); // white inner shirt
+    fillRectRgba(orig, w, 76, 106, 167, 276, 226, 216, 196, 255); // left beige cargo leg
+    fillRectRgba(orig, w, 114, 144, 167, 276, 226, 216, 196, 255); // right beige cargo leg
+    fillRectRgba(orig, w, 78, 104, 277, 298, 248, 248, 248, 255); // left white sneaker
+    fillRectRgba(orig, w, 116, 142, 277, 298, 248, 248, 248, 255); // right white sneaker
+    fillRectRgba(orig, w, 54, 78, 186, 260, 246, 246, 246, 255); // white tote bag on left
+
+    // 1) Pure-JS V5 path (used by 4x2 sheetSlicer and @imgly fallback)
+    const v4Buf = new Uint8ClampedArray(orig);
+    const v4Res = cutoutStudioBackdropToRgba(v4Buf, w, h, { studioKeyHex: '#4D79B8' });
+    assert.equal(v4Res.modified, true);
+
+    let leftResidualBlue = 0;
+    let rightResidualBlue = 0;
+    for (let y = 0; y < h; y += 1) {
+      for (let x = 0; x < 50; x += 1) {
+        if (v4Buf[(y * w + x) * 4 + 3] > 15) leftResidualBlue += 1;
+      }
+      for (let x = 160; x < w; x += 1) {
+        if (v4Buf[(y * w + x) * 4 + 3] > 15) rightResidualBlue += 1;
+      }
+    }
+    assert.equal(leftResidualBlue, 0, `Expected 0 left cobalt backdrop pixels, got ${leftResidualBlue}`);
+    assert.equal(rightResidualBlue, 0, `Expected 0 right sky-blue backdrop pixels, got ${rightResidualBlue}`);
+    assert.equal(v4Buf[(110 * w + 80) * 4 + 3], 255, 'Yellow jacket remains opaque');
+    assert.equal(v4Buf[(220 * w + 64) * 4 + 3], 255, 'White tote bag remains opaque');
+    assert.equal(v4Buf[(220 * w + 90) * 4 + 3], 255, 'Beige cargo pants remain opaque');
+    assert.equal(v4Buf[(288 * w + 90) * 4 + 3], 255, 'White sneakers remain opaque');
+
+    // 2) V5 Bidirectional Reconciler with a >18% residual cobalt slab left opaque by @imgly
+    const aiWithGiantCobaltSlab = new Uint8ClampedArray(v4Buf);
+    // Simulate @imgly leaving a massive 20%+ opaque cobalt block behind the left side (x=0..53, y=10..300)
+    // AND a bright sky-blue bar on the right (x=155..219, y=130..150)
+    for (let y = 10; y <= 300; y += 1) {
+      for (let x = 0; x <= 53; x += 1) {
+        const i = (y * w + x) * 4;
+        aiWithGiantCobaltSlab[i] = orig[i];
+        aiWithGiantCobaltSlab[i + 1] = orig[i + 1];
+        aiWithGiantCobaltSlab[i + 2] = orig[i + 2];
+        aiWithGiantCobaltSlab[i + 3] = 255;
+      }
+    }
+    for (let y = 130; y <= 150; y += 1) {
+      for (let x = 155; x < w; x += 1) {
+        const i = (y * w + x) * 4;
+        aiWithGiantCobaltSlab[i] = orig[i];
+        aiWithGiantCobaltSlab[i + 1] = orig[i + 1];
+        aiWithGiantCobaltSlab[i + 2] = orig[i + 2];
+        aiWithGiantCobaltSlab[i + 3] = 255;
+      }
+    }
+
+    const cachedCorrupted = new Uint8ClampedArray(aiWithGiantCobaltSlab);
+
+    const rec = reconcileAiCutoutWithStudioBackdrop(orig, aiWithGiantCobaltSlab, w, h, {
+      studioKeyHex: '#4D79B8',
+    });
+    assert.equal(rec.restoredPixels, 0, 'Pass 1 must never restore cobalt studio backdrop pixels');
+    assert.ok(rec.purgedAiFpPixels > 14000, `Pass 2 must erode >18% residual cobalt slabs, got ${rec.purgedAiFpPixels}`);
+    assert.equal(aiWithGiantCobaltSlab[(200 * w + 25) * 4 + 3], 0, 'Left giant cobalt slab must be purged');
+    assert.equal(aiWithGiantCobaltSlab[(140 * w + 190) * 4 + 3], 0, 'Right bright blue bar must be purged');
+    assert.equal(aiWithGiantCobaltSlab[(220 * w + 64) * 4 + 3], 255, 'White tote bag stays 100% opaque');
+    assert.equal(aiWithGiantCobaltSlab[(110 * w + 80) * 4 + 3], 255, 'Yellow jacket stays 100% opaque');
+
+    // 3) Already-transparent cached cutout self-heal (corners transparent, giant cobalt box + bright right bar stuck)
+    const healRes = cutoutStudioBackdropToRgba(cachedCorrupted, w, h, { studioKeyHex: '#4D79B8' });
+    assert.equal(healRes.modified, true, 'Already-transparent self-heal must detect & purge cobalt slabs');
+    assert.equal(cachedCorrupted[(200 * w + 25) * 4 + 3], 0, 'Cached left cobalt box must be self-healed');
+    assert.equal(cachedCorrupted[(140 * w + 190) * 4 + 3], 0, 'Cached right bright blue bar must be self-healed');
+    assert.equal(cachedCorrupted[(220 * w + 64) * 4 + 3], 255, 'Cached white tote bag stays intact');
+    assert.equal(cachedCorrupted[(220 * w + 90) * 4 + 3], 255, 'Cached beige pants stay intact');
+  });
+
+  it('protects royal-blue garments on non-cobalt backdrops, mid-blue washed denim and green dresses in Pass 2, and single-edge taupe umbrellas on #D8CFC4', () => {
+    // 1) Royal-blue textured skirt on mauve #8E6F9E alreadyTransparent cutout with explicit metadata
+    const w1 = 200;
+    const h1 = 300;
+    const mauveCut = new Uint8ClampedArray(w1 * h1 * 4);
+    fillRectRgba(mauveCut, w1, 86, 114, 24, 60, 224, 184, 160, 255); // face
+    fillRectRgba(mauveCut, w1, 66, 134, 61, 140, 244, 244, 242, 255); // white top
+    for (let y = 141; y <= 236; y += 1) {
+      for (let x = 72; x <= 128; x += 1) {
+        const i = (y * w1 + x) * 4;
+        const tex = ((x * 7 + y * 13) % 9) - 4;
+        mauveCut[i] = 62 + tex;
+        mauveCut[i + 1] = 114 + tex;
+        mauveCut[i + 2] = 192 + tex;
+        mauveCut[i + 3] = 255;
+      }
+    }
+    fillRectRgba(mauveCut, w1, 78, 96, 237, 276, 36, 36, 40, 255); // left boot
+    fillRectRgba(mauveCut, w1, 104, 122, 237, 276, 36, 36, 40, 255); // right boot
+    cutoutStudioBackdropToRgba(mauveCut, w1, h1, {
+      studioKeyHex: '#8E6F9E',
+      inferredBackdropRgb: [142, 111, 158],
+    });
+    assert.equal(mauveCut[(188 * w1 + 100) * 4 + 3], 255, 'Royal-blue skirt on mauve backdrop must stay 100% opaque');
+
+    // 2) Mid-blue washed denim jumpsuit (RGB 88,112,138) on #4D79B8 and forest-green dress (72,128,100) on #5E9C7E in Pass 2
+    const w2 = 220;
+    const h2 = 320;
+    const denimOrig = new Uint8ClampedArray(w2 * h2 * 4);
+    fillRectRgba(denimOrig, w2, 0, w2 - 1, 0, h2 - 1, 77, 121, 184, 255);
+    fillRectRgba(denimOrig, w2, 92, 128, 20, 56, 224, 184, 160, 255); // head
+    fillRectRgba(denimOrig, w2, 54, 166, 57, 260, 88, 112, 138, 255); // mid-blue washed denim (32.5% canvas)
+    fillRectRgba(denimOrig, w2, 66, 154, 261, 300, 34, 34, 38, 255); // boots
+    const denimAi = new Uint8ClampedArray(denimOrig);
+    for (let p = 0; p < w2 * h2; p += 1) {
+      const i = p * 4;
+      if (denimOrig[i] === 77 && denimOrig[i + 1] === 121 && denimOrig[i + 2] === 184) {
+        denimAi[i] = 0;
+        denimAi[i + 1] = 0;
+        denimAi[i + 2] = 0;
+        denimAi[i + 3] = 0;
+      }
+    }
+    reconcileAiCutoutWithStudioBackdrop(denimOrig, denimAi, w2, h2, { studioKeyHex: '#4D79B8' });
+    assert.equal(denimAi[(160 * w2 + 110) * 4 + 3], 255, 'Mid-blue washed denim interior must stay 100% opaque');
+    assert.equal(denimAi[(160 * w2 + 56) * 4 + 3], 255, 'Mid-blue washed denim edge must stay 100% opaque');
+
+    const greenOrig = new Uint8ClampedArray(w1 * h1 * 4);
+    fillRectRgba(greenOrig, w1, 0, w1 - 1, 0, h1 - 1, 94, 156, 126, 255);
+    fillRectRgba(greenOrig, w1, 86, 114, 18, 52, 224, 184, 160, 255);
+    fillRectRgba(greenOrig, w1, 56, 144, 53, 232, 72, 128, 100, 255); // forest-green dress (bgDist = 44.4, 26.4% canvas)
+    fillRectRgba(greenOrig, w1, 68, 132, 233, 272, 34, 34, 38, 255);
+    const greenAi = new Uint8ClampedArray(greenOrig);
+    for (let p = 0; p < w1 * h1; p += 1) {
+      const i = p * 4;
+      if (greenOrig[i] === 94 && greenOrig[i + 1] === 156 && greenOrig[i + 2] === 126) {
+        greenAi[i] = 0;
+        greenAi[i + 1] = 0;
+        greenAi[i + 2] = 0;
+        greenAi[i + 3] = 0;
+      }
+    }
+    reconcileAiCutoutWithStudioBackdrop(greenOrig, greenAi, w1, h1, { studioKeyHex: '#5E9C7E' });
+    assert.equal(greenAi[(140 * w1 + 100) * 4 + 3], 255, 'Forest-green dress interior must stay 100% opaque');
+    assert.equal(greenAi[(140 * w1 + 58) * 4 + 3], 255, 'Forest-green dress edge must stay 100% opaque');
+
+    // 3) Single-edge taupe umbrella canopy touching right border on warm-stone #D8CFC4 backdrop
+    const w3 = 180;
+    const h3 = 240;
+    const umbBuf = new Uint8ClampedArray(w3 * h3 * 4);
+    fillRectRgba(umbBuf, w3, 0, w3 - 1, 0, h3 - 1, 216, 207, 196, 255);
+    fillRectRgba(umbBuf, w3, 118, w3 - 1, 15, 45, 172, 166, 158, 255); // taupe umbrella touching right border
+    fillRectRgba(umbBuf, w3, 78, 102, 46, 76, 224, 184, 160, 255); // head
+    fillRectRgba(umbBuf, w3, 62, 118, 77, 210, 42, 46, 54, 255); // dark outfit
+    cutoutStudioBackdropToRgba(umbBuf, w3, h3);
+    assert.equal(umbBuf[(4 * w3 + 4) * 4 + 3], 0, 'Outer warm-stone backdrop must be transparent');
+    assert.equal(umbBuf[(30 * w3 + 150) * 4 + 3], 255, 'Single-edge taupe umbrella canopy must remain 100% opaque');
+  });
 });
