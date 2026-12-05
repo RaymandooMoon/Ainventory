@@ -1490,7 +1490,8 @@ test.describe('2D Editorial Fashion Virtual Try-On Viewer & Scope-Safe Pipeline'
       isPrimary: true,
     });
     await expect(weatherPanel).toBeVisible();
-    await expect(weatherPanel.locator('select.weather-city-select')).toBeVisible();
+    await expect(weatherPanel.locator('select.weather-city-select')).toHaveCount(0);
+    await expect(weatherPanel.locator('select[data-weather-scenario-select="true"]')).toBeVisible();
     await expect(weatherPanel.locator('button[data-weather-scenario="live"]')).toBeVisible();
     if (capsuleRectBefore) {
       await weatherPanel.evaluate(async (el) => {

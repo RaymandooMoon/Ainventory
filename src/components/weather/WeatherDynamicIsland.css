@@ -379,7 +379,29 @@ html[data-theme='dark'] .weather-island-close-btn:focus-visible {
   overflow-x: hidden;
   overscroll-behavior: contain;
   -webkit-overflow-scrolling: touch;
-  padding: 12px 14px 16px;
+  padding: 8px 12px 12px;
+}
+
+.weather-island-surface .weather-popup-body-stack {
+  gap: 8px;
+}
+
+.weather-island-surface .weather-popup-section {
+  gap: 6px;
+}
+
+.weather-island-surface .weather-popup-summary-card {
+  padding: 8px 10px;
+  gap: 6px;
+}
+
+.weather-island-surface .weather-popup-looks-stack {
+  gap: 6px;
+}
+
+.weather-island-surface .weather-popup-look-card {
+  padding: 7px 9px;
+  gap: 6px;
 }
 
 @keyframes weatherCapsuleHoldCharge {

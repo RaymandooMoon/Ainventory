@@ -563,7 +563,8 @@ test.describe('Apple HIG Inventory-First IA & 2.5D Pipeline E2E', () => {
     await expect(weatherPanel.locator('[data-weather-source-caption="true"]')).toContainText(
       'Open-Meteo'
     );
-    await expect(weatherPanel.locator('select.weather-city-select')).toBeVisible();
+    await expect(weatherPanel.locator('select.weather-city-select')).toHaveCount(0);
+    await expect(weatherPanel.locator('[data-weather-surface-reason="true"]')).toBeVisible();
     await expect(weatherPanel.locator('button[data-weather-scenario="live"]')).toBeVisible();
     const weatherScenarioSelect = weatherPanel.locator(
       'select[data-weather-scenario-select="true"]'
