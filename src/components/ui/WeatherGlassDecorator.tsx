@@ -16,8 +16,8 @@ export interface WeatherGlassDecoratorProps {
 
 function renderTopRimSvg(
   rim: WeatherRimPrimitive,
-  isSunshower: boolean,
-  hasDustCompound: boolean,
+  _isSunshower: boolean,
+  _hasDustCompound: boolean,
   snowGradId: string
 ) {
   if (rim === 'snow-drift' || rim === 'sleet-mix') {
@@ -132,56 +132,8 @@ function renderTopRimSvg(
   }
 
   if (rim === 'rain-meniscus' || rim === 'dew-beads') {
-    const meniscusColor = isSunshower
-      ? '#fde68a'
-      : hasDustCompound
-        ? '#b5a67c'
-        : '#e0f2fe';
-    return (
-      <svg
-        className="wg-rim-svg wg-rim-svg--rain"
-        viewBox="0 0 360 16"
-        preserveAspectRatio="none"
-        aria-hidden="true"
-      >
-        <path
-          d="M10,8 C72,6 138,6.5 180,6.5 C222,6.5 288,6 350,8"
-          fill="none"
-          stroke={meniscusColor}
-          strokeWidth={rim === 'dew-beads' ? '1.3' : '2.1'}
-          strokeLinecap="round"
-          opacity="0.86"
-        />
-        {/* 3D refractive water beads resting along the top glass ridge */}
-        {[26, 74, 134, 198, 266, 324].map((cx, idx) => {
-          const rx = rim === 'dew-beads' ? 3.2 : idx % 2 === 0 ? 5.6 : 4.2;
-          const ry = rim === 'dew-beads' ? 2.1 : idx % 2 === 0 ? 3.2 : 2.5;
-          return (
-            <g key={cx}>
-              <ellipse
-                cx={cx}
-                cy={7.2}
-                rx={rx}
-                ry={ry}
-                fill={meniscusColor}
-                fillOpacity="0.46"
-                stroke="#ffffff"
-                strokeOpacity="0.72"
-                strokeWidth="0.7"
-              />
-              <ellipse
-                cx={cx - rx * 0.28}
-                cy={6.1}
-                rx={rx * 0.34}
-                ry={ry * 0.28}
-                fill="#ffffff"
-                fillOpacity="0.95"
-              />
-            </g>
-          );
-        })}
-      </svg>
-    );
+    // Rain does not pile up on top of bars — keep the top ridge clean while in-glass rain animates inside.
+    return null;
   }
 
   if (rim === 'sand-dust') {
