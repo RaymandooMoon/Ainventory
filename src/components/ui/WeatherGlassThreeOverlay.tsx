@@ -21,38 +21,51 @@ import {
  */
 
 const WEATHER_GLASS_PANE_SELECTOR = [
-  // Tier 1 Floating Glass Docks & Capsules
+  // Compact Floating Glass Docks, Pills & Brand Site HUD (never covers garment items or popup interiors)
   '#floating-glass-tabbar',
   '.atelier-weather-capsule',
-  '.weather-island-surface',
   '.cbt-cloud-fab',
+  '.atelier-mobile-drawer-open-btn',
+  '.store-check-entry-btn',
+  '.ob-resume-banner',
+  '.dfp-banner',
   '.site-utility-rail',
   '.site-top-3d-dock-inner',
   '.site-dock',
-  // Tier 2 Glass Sheets, Drawers, Banners & Modals (100% parity with weatherGlassSurface.css; wardrobe garment picker excluded for item visibility)
-  '.ui-sheet-box',
-  '.atelier-mobile-drawer-open-btn',
-  '.ob-sheet',
-  '.ob-style-modal-sheet',
-  '.ob-resume-banner',
-  '.store-check-sheet',
-  '.store-check-entry-btn',
-  '.packing-sheet-panel',
-  '.resale-kit-sheet',
-  '.pro-sub-sheet',
-  '.premium-cbt-sheet',
-  '.fitting-style-sheet',
-  '.gap-sheet-panel',
-  '.batch-upload-sheet',
-  '.care-archive-panel',
-  '.dfp-banner',
-  '.cbt-feedback-sheet',
   '.site-hud-panel',
   '.site-hero-proof-card',
   '.site-bottombar-tray',
   '.site-stage-motion-banner',
+].join(',');
+
+/** Foreground modal/popup card selectors cut out from the fullscreen popup-backdrop weather pass */
+const POPUP_CARD_SELECTOR = [
+  '.weather-island-surface',
+  '.ui-sheet-box',
+  '.cbt-feedback-sheet',
+  '.pro-sub-sheet',
+  '.premium-cbt-sheet',
+  '.store-check-sheet',
+  '.packing-sheet-panel',
+  '.resale-kit-sheet',
+  '.gap-sheet-panel',
+  '.fitting-style-sheet',
+  '.batch-upload-sheet',
+  '.care-archive-panel',
+  '.ob-sheet',
+  '.ob-style-modal-sheet',
   '.site-modal-card',
   '.site-analytics-sheet',
+  '[role="dialog"]',
+  '[aria-modal="true"]',
+].join(',');
+
+/** Primary /app workspace card selectors cut out from the outer app-background weather pass */
+const APP_CONTENT_CUTOUT_SELECTOR = [
+  '.studio-25d-layout',
+  '.wardrobe-screen-root',
+  '.calendar-screen-root',
+  '.stats-screen-root',
 ].join(',');
 
 const ACTIVE_MODAL_BACKDROP_SELECTOR = [
@@ -272,6 +285,10 @@ export default function WeatherGlassThreeOverlay() {
     let fadeRetryTimer = 0;
     let weatherState: WeatherSurfaceState = getCurrentWeatherSurfaceState();
     let trackedPanes: TrackedPaneMeta[] = [];
+    let activeBackdropEl: HTMLElement | null = null;
+    let activeCutoutEl: HTMLElement | null = null;
+    let activeCutoutRadii: [number, number, number, number] = [24, 24, 24, 24];
+    let hasAppBackgroundPass = false;
     let cachedAppAlpha = 0.5;
     let cachedSiteAlpha = 0.5;
     let cachedAppLight = false;
@@ -316,23 +333,79 @@ export default function WeatherGlassThreeOverlay() {
       return profile.animate && profile.mode > 0;
     };
 
+    const resolveVisibleCutoutInScope = (
+      scope: ParentNode,
+      selector: string,
+      excludeSelf?: HTMLElement | null
+    ): { el: HTMLElement; radii: [number, number, number, number] } | null => {
+      const nodes = scope.querySelectorAll<HTMLElement>(selector);
+      let bestEl: HTMLElement | null = null;
+      let bestArea = 0;
+      let bestRadii: [number, number, number, number] = [24, 24, 24, 24];
+      for (let i = 0; i < nodes.length; i += 1) {
+        const el = nodes[i];
+        if (excludeSelf && el === excludeSelf) continue;
+        const style = window.getComputedStyle(el);
+        if (style.display === 'none' || style.visibility === 'hidden') continue;
+        if (Number.parseFloat(style.opacity || '1') < 0.05) continue;
+        const rect = el.getBoundingClientRect();
+        if (rect.width < 120 || rect.height < 80) continue;
+        // Skip fullscreen backdrop wrappers themselves; only cut out the foreground card
+        if (rect.width >= viewportW * 0.98 && rect.height >= viewportH * 0.98) continue;
+        const area = rect.width * rect.height;
+        if (area > bestArea) {
+          bestArea = area;
+          bestEl = el;
+          bestRadii = readBorderRadii(style);
+        }
+      }
+      return bestEl ? { el: bestEl, radii: bestRadii } : null;
+    };
+
     const refreshPaneCandidates = () => {
       if (disposed) return;
       if (!isProfileEligible()) {
         trackedPanes = [];
+        activeBackdropEl = null;
+        activeCutoutEl = null;
+        hasAppBackgroundPass = false;
         return;
       }
 
       syncThemeAndAlphaCache();
       const topBackdrop = resolveTopmostVisibleBackdrop();
+      activeBackdropEl = topBackdrop;
+      activeCutoutEl = null;
+      hasAppBackgroundPass = false;
+
+      if (topBackdrop) {
+        // Popup / modal open: weather renders strictly on the popup's background backdrop, cutting out the popup card!
+        const popupCard = resolveVisibleCutoutInScope(topBackdrop, POPUP_CARD_SELECTOR, topBackdrop);
+        if (popupCard) {
+          activeCutoutEl = popupCard.el;
+          activeCutoutRadii = popupCard.radii;
+        }
+        trackedPanes = [];
+        return;
+      }
+
+      // Main /app screen (not brand landing .site-root): render weather on the outer app background around content/garments
+      const isAppShell = Boolean(document.querySelector('.hig-native-shell')) && !document.querySelector('.site-root');
+      if (isAppShell) {
+        hasAppBackgroundPass = true;
+        const appContent = resolveVisibleCutoutInScope(document, APP_CONTENT_CUTOUT_SELECTOR);
+        if (appContent) {
+          activeCutoutEl = appContent.el;
+          activeCutoutRadii = appContent.radii;
+        }
+      }
+
       const rawNodes = document.querySelectorAll<HTMLElement>(WEATHER_GLASS_PANE_SELECTOR);
       const next: TrackedPaneMeta[] = [];
       let sawFadingInPane = false;
 
       for (let i = 0; i < rawNodes.length; i += 1) {
         const el = rawNodes[i];
-        if (topBackdrop && !topBackdrop.contains(el)) continue;
-
         const style = window.getComputedStyle(el);
         if (style.display === 'none' || style.visibility === 'hidden') continue;
         if (Number.parseFloat(style.opacity || '1') < 0.05) {
@@ -376,7 +449,9 @@ export default function WeatherGlassThreeOverlay() {
       }, 90);
     };
 
-    const shouldRenderActive = (): boolean => isProfileEligible() && trackedPanes.length > 0;
+    const shouldRenderActive = (): boolean =>
+      isProfileEligible() &&
+      (trackedPanes.length > 0 || Boolean(activeBackdropEl) || hasAppBackgroundPass);
 
     const stopLoop = () => {
       if (rafId) {
@@ -414,6 +489,52 @@ export default function WeatherGlassThreeOverlay() {
       uniforms.uFreezeDepth.value = profile.freezeDepth;
 
       let drawnCount = 0;
+
+      // Pass 1: Fullscreen Background Weather (Popup Backdrop OR Outer /app Background) with clean rounded cutout!
+      if ((activeBackdropEl && activeBackdropEl.isConnected) || hasAppBackgroundPass) {
+        let hasCutout = false;
+        if (activeCutoutEl && activeCutoutEl.isConnected) {
+          const cutRect = activeCutoutEl.getBoundingClientRect();
+          if (cutRect.width >= 80 && cutRect.height >= 60) {
+            uniforms.uCutoutRect.value.set(
+              cutRect.left,
+              cutRect.top,
+              cutRect.right,
+              cutRect.bottom
+            );
+            uniforms.uCutoutRadii.value.set(
+              activeCutoutRadii[0],
+              activeCutoutRadii[1],
+              activeCutoutRadii[2],
+              activeCutoutRadii[3]
+            );
+            hasCutout = true;
+          }
+        }
+        if (!hasCutout) {
+          uniforms.uCutoutRect.value.set(0, 0, 0, 0);
+          uniforms.uCutoutRadii.value.set(0, 0, 0, 0);
+        }
+
+        // Only render full-viewport backdrop pass when cutout is active (or modal backdrop covers screen)
+        if (hasCutout || activeBackdropEl) {
+          uniforms.uSize.value.set(viewportW, viewportH);
+          uniforms.uRadii.value.set(0, 0, 0, 0);
+          uniforms.uSeedOffset.value = activeBackdropEl ? 97.3 : 31.1;
+          uniforms.uIsLight.value = cachedAppLight ? 1 : 0;
+          uniforms.uGlassAlpha.value = 0.25;
+
+          renderer.setScissor(0, 0, viewportW, viewportH);
+          renderer.setViewport(0, 0, viewportW, viewportH);
+          renderer.render(scene, camera);
+          drawnCount += 1;
+        }
+      }
+
+      // Pass 2: Compact floating glass pills & brand site docks (zero cutout)
+      uniforms.uCutoutRect.value.set(0, 0, 0, 0);
+      uniforms.uCutoutRadii.value.set(0, 0, 0, 0);
+
       for (let i = 0; i < trackedPanes.length; i += 1) {
         const pane = trackedPanes[i];
         if (!pane.el.isConnected) continue;
