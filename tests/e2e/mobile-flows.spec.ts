@@ -569,7 +569,7 @@ test.describe('Apple HIG Inventory-First IA & 2.5D Pipeline E2E', () => {
       'select[data-weather-scenario-select="true"]'
     );
     await expect(weatherScenarioSelect).toBeVisible();
-    await expect(weatherScenarioSelect.locator('option[data-weather-scenario]')).toHaveCount(8);
+    await expect(weatherScenarioSelect.locator('option[data-weather-scenario]')).toHaveCount(18);
     await expect(weatherPanel.locator('select[data-look-style-select="1"]')).toHaveValue(
       'business_casual'
     );

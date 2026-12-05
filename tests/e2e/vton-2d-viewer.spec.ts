@@ -5,14 +5,24 @@ import { loginAsLiveMember } from './helpers/liveAuth.ts';
 
 const ALL_WEATHER_SCENARIOS = [
   'live',
+  'rainy_cool',
+  'sunshower',
+  'thunderstorm',
+  'dry_lightning',
+  'typhoon',
+  'earthquake',
+  'mud_rain',
+  'sleet_freezing',
+  'snowy_winter',
+  'winter_cold',
+  'yellow_dust',
+  'fog_mist',
+  'golden_hour',
+  'windy_gale',
+  'summer_heatwave',
   'crisp_autumn',
   'cloudy_overcast',
-  'rainy_cool',
-  'snowy_winter',
-  'windy_gale',
   'warm_spring',
-  'summer_heatwave',
-  'winter_cold',
 ] as const;
 
 function buildPortraitTurnaround2x2PngDataUrl(variantSeed = 0): string {

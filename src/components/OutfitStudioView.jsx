@@ -1744,7 +1744,13 @@ export default function OutfitStudioView({
     });
   }, [garments, preEquippedGarment, isDemoShowcaseAccount, effectiveGender]);
 
+  const prevScenarioKeyForGlassRef = useRef(scenarioKey);
   useEffect(() => {
+    const prevKey = prevScenarioKeyForGlassRef.current;
+    prevScenarioKeyForGlassRef.current = scenarioKey;
+    if (scenarioKey === 'live' && prevKey === 'live') {
+      return;
+    }
     previewScenarioWeatherSurface(scenarioKey);
   }, [scenarioKey]);
 

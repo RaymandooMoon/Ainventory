@@ -840,9 +840,13 @@ function saveStoredLocation(loc: StoredLocation): void {
 
 let lastLiveWeatherInput: LiveWeatherSurfaceInput | null = null;
 
+let lastDirectLiveSyncAt = 0;
+
 /**
  * Synchronizes the global weather glass surface from a real live weather payload.
  * Ignores simulated outfit-preview scenarios so glass surfaces strictly mirror actual weather.
+ * Preserves fresh direct Open-Meteo weather + air-quality telemetry (sunshower/dust) for the
+ * same city when a secondary non-forced API payload lacks air-quality or radiation fields.
  */
 export function syncLiveWeatherSurface(
   rawWeather?: LiveWeatherSurfaceInput | null,
@@ -856,21 +860,47 @@ export function syncLiveWeatherSurface(
     return currentState;
   }
 
-  lastLiveWeatherInput = rawWeather;
+  const prevCity = String(lastLiveWeatherInput?.cityKey || 'seoul').trim().toLowerCase();
+  const nextCity = String(rawWeather.cityKey || prevCity || 'seoul').trim().toLowerCase();
+  const sameCity = prevCity === nextCity;
+  const hasFreshDirectLive =
+    !options.force &&
+    Boolean(lastLiveWeatherInput) &&
+    sameCity &&
+    lastDirectLiveSyncAt > 0 &&
+    Date.now() - lastDirectLiveSyncAt < LIVE_CACHE_TTL_MS;
 
-  const lat = toFiniteNumber(rawWeather.latitude);
-  const lon = toFiniteNumber(rawWeather.longitude);
+  if (hasFreshDirectLive) {
+    return currentState;
+  }
+
+  const mergedWeather: LiveWeatherSurfaceInput =
+    sameCity && lastLiveWeatherInput
+      ? {
+          ...rawWeather,
+          airQuality: rawWeather.airQuality ?? lastLiveWeatherInput.airQuality,
+          directRadiation: rawWeather.directRadiation ?? lastLiveWeatherInput.directRadiation,
+        }
+      : rawWeather;
+
+  lastLiveWeatherInput = mergedWeather;
+  if (options.force) {
+    lastDirectLiveSyncAt = Date.now();
+  }
+
+  const lat = toFiniteNumber(mergedWeather.latitude);
+  const lon = toFiniteNumber(mergedWeather.longitude);
   if (lat !== undefined && lon !== undefined) {
     saveStoredLocation({
-      cityKey: String(rawWeather.cityKey || 'gps'),
-      cityName: String(rawWeather.cityName || '서울'),
+      cityKey: String(mergedWeather.cityKey || 'gps'),
+      cityName: String(mergedWeather.cityName || '서울'),
       lat,
       lon,
     });
   }
 
-  saveStoredWeatherCache(rawWeather);
-  const next = classifyWeatherSurface(rawWeather, {
+  saveStoredWeatherCache(mergedWeather);
+  const next = classifyWeatherSurface(mergedWeather, {
     disabled: isWeatherGlassDisabled(),
   });
   return applyWeatherSurfaceDom(next);
