@@ -11,6 +11,7 @@ export const PREMIUM_FEATURE_KEYS = Object.freeze([
   'calendar_export',
   'wardrobe_analytics',
   'ai_look_variants',
+  'weather_glass_control',
   'general',
 ]);
 
@@ -106,14 +107,27 @@ export const PREMIUM_FEATURE_CATALOG = Object.freeze({
     dismissKo: '1번 코디만 계속 보기',
     dismissEn: 'Keep Option 1 only',
   }),
+  weather_glass_control: Object.freeze({
+    key: 'weather_glass_control',
+    titleKo: '날씨 글래스 끄기는 프리미엄 기능이에요',
+    titleEn: 'Clean Glass Mode is a Premium feature',
+    descKo:
+      '기본 계정에서는 바깥 실제 날씨와 미세먼지가 글래스 화면에 그대로 반영돼요. 날씨 효과 없이 깔끔한 유리 화면으로 쓰려면 프리미엄 계정이 필요합니다.',
+    descEn:
+      'Standard accounts always reflect live local weather and air quality across glass surfaces. Upgrade to Premium to switch to clean glass anytime.',
+    ctaKo: 'CBT 무료 업그레이드 후 클린 글래스 열기',
+    ctaEn: 'Upgrade free for CBT & unlock Clean Glass',
+    dismissKo: '실시간 날씨 글래스 계속 쓰기',
+    dismissEn: 'Keep live weather glass',
+  }),
   general: Object.freeze({
     key: 'general',
     titleKo: '프리미엄 기능을 무료로 체험해 보세요',
     titleEn: 'Try every Premium feature free during CBT',
     descKo:
-      '360° 회전 피팅, 장소 배경 합성, Look별 3가지 코디 비교, 스마트 세탁·케어까지 지금 모두 열어둘 수 있어요.',
+      '360° 회전 피팅, 장소 배경 합성, Look별 3가지 코디 비교, 클린 글래스 전환, 스마트 세탁·케어까지 지금 모두 열어둘 수 있어요.',
     descEn:
-      'Unlock 360° rotation fitting, real place backdrops, 3 outfit options per Look, and smart laundry care right away.',
+      'Unlock 360° rotation fitting, real place backdrops, 3 outfit options per Look, Clean Glass Mode, and smart laundry care right away.',
     ctaKo: 'CBT 무료 업그레이드 시작하기',
     ctaEn: 'Start free CBT Premium',
     dismissKo: '나중에 하기',
@@ -150,7 +164,26 @@ export function hasPremiumFeatureAccess(user) {
   if (user.isSiteDemo || user.isSampleDemo) return true;
   if (user.role === 'admin') return true;
   if (user.isPremium === true) return true;
-  return String(user.subscriptionTier || '').trim().toLowerCase() === 'premium';
+  const tier = String(user.subscriptionTier || '').trim().toLowerCase();
+  return tier === 'premium' || tier === 'pro';
+}
+
+/**
+ * Strict entitlement check for features that must remain locked for guests,
+ * Sample Demo, and shared site_demo accounts (e.g. Clean Glass Mode `weather_glass_control`).
+ * @param {Record<string, any> | null | undefined} user
+ * @returns {boolean}
+ */
+export function hasStrictPremiumAccess(user) {
+  if (!user || typeof user !== 'object') return false;
+  const role = String(user.role || '').trim().toLowerCase();
+  if (user.isSampleDemo || user.isSiteDemo || role === 'site_demo' || role === 'guest') {
+    return false;
+  }
+  if (role === 'admin') return true;
+  if (user.isPremium === true) return true;
+  const tier = String(user.subscriptionTier || '').trim().toLowerCase();
+  return tier === 'premium' || tier === 'pro';
 }
 
 /**

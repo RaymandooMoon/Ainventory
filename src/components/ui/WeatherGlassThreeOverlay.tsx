@@ -1,0 +1,606 @@
+import { useEffect, useRef } from 'react';
+import * as THREE from 'three';
+import {
+  createWeatherGlassShaderMaterial,
+  resolveWeatherGlassShaderProfile,
+} from '../../three/weatherGlassShaders.ts';
+import { isIosSafariRuntime } from '../../utils/iosSafariCompat.ts';
+import {
+  getCurrentWeatherSurfaceState,
+  subscribeWeatherSurface,
+  type WeatherSurfaceState,
+} from '../../utils/weatherSurfaceTheme.ts';
+
+/**
+ * Option B — Global Single-Context Three.js Scissor Multi-Window Weather Glass Overlay
+ *
+ * Uses strictly ONE transparent WebGLRenderer across the entire viewport and renders
+ * procedural 3D glass water droplets, rain streaks, sunshower caustics, dust, frost,
+ * and fog ONLY inside each visible glass windowpane via `setScissor` + `setViewport`
+ * + exact 4-corner CSS border-radius SDF clipping.
+ */
+
+const WEATHER_GLASS_PANE_SELECTOR = [
+  // Tier 1 Floating Glass Docks & Capsules
+  '#floating-glass-tabbar',
+  '.weather-island-surface',
+  '.cbt-cloud-fab',
+  '.site-utility-rail',
+  '.site-top-3d-dock-inner',
+  '.site-dock',
+  // Tier 2 Glass Sheets, Drawers, Banners & Modals (100% parity with weatherGlassSurface.css)
+  '.ui-sheet-box',
+  '.atelier-mobile-drawer-open-btn',
+  '.ob-sheet',
+  '.ob-style-modal-sheet',
+  '.ob-resume-banner',
+  '.store-check-sheet',
+  '.store-check-entry-btn',
+  '.packing-sheet-panel',
+  '.resale-kit-sheet',
+  '.pro-sub-sheet',
+  '.premium-cbt-sheet',
+  '.fitting-style-sheet',
+  '.gap-sheet-panel',
+  '.batch-upload-sheet',
+  '.care-archive-panel',
+  '.dfp-banner',
+  '.cbt-feedback-sheet',
+  '.site-hud-panel',
+  '.site-hero-proof-card',
+  '.site-bottombar-tray',
+  '.site-stage-motion-banner',
+  '.site-modal-card',
+  '.site-analytics-sheet',
+].join(',');
+
+const ACTIVE_MODAL_BACKDROP_SELECTOR = [
+  '.modal-backdrop',
+  '.ui-sheet-backdrop',
+  '.pro-sub-backdrop',
+  '.cbt-feedback-backdrop',
+  '.store-check-backdrop',
+  '.packing-sheet-backdrop',
+  '.resale-kit-backdrop',
+  '.gap-sheet-backdrop',
+  '.premium-cbt-backdrop',
+  '.fitting-style-backdrop',
+  '.batch-upload-backdrop',
+  '.care-archive-backdrop',
+  '.ob-overlay',
+  '.ob-gate-root',
+  '.ob-style-modal-backdrop',
+  '.weather-island-portal-root',
+  '.gacha-portal-root',
+  '.studio-original-lightbox-backdrop',
+  '.profile-error-modal-backdrop',
+  '.perm-denied-backdrop',
+  '.live-cam-backdrop',
+  '.ai-sheet-backdrop',
+  '.ag-backdrop',
+  '.atelier-mastery-backdrop',
+  '.cal-ed-drawer-backdrop',
+  '.outfit-explain-backdrop',
+  '.sc-invite-backdrop',
+  '.site-modal-backdrop',
+  '.site-analytics-backdrop',
+].join(',');
+
+interface TrackedPaneMeta {
+  el: HTMLElement;
+  seedOffset: number;
+  radii: [number, number, number, number]; // topRight, bottomRight, topLeft, bottomLeft
+  isSitePane: boolean;
+}
+
+/**
+ * Lightweight inline software-WebGL detector (avoids pulling RoomEnvironment / stageMaterials
+ * into the decorative overlay chunk).
+ */
+function isSoftwareWebGlContext(
+  gl: WebGLRenderingContext | WebGL2RenderingContext | null | undefined
+): boolean {
+  if (!gl) return true;
+  try {
+    const ext = gl.getExtension('WEBGL_debug_renderer_info');
+    const param = ext ? ext.UNMASKED_RENDERER_WEBGL : gl.RENDERER;
+    const gpu = String(gl.getParameter(param) || '');
+    return /SwiftShader|llvmpipe|softpipe|Software|Basic Render/i.test(gpu);
+  } catch {
+    return true;
+  }
+}
+
+function parseCornerPx(raw: string): number {
+  const n = Number.parseFloat(raw);
+  return Number.isFinite(n) && n > 0 ? n : 0;
+}
+
+function readBorderRadii(style: CSSStyleDeclaration): [number, number, number, number] {
+  return [
+    parseCornerPx(style.borderTopRightRadius),
+    parseCornerPx(style.borderBottomRightRadius),
+    parseCornerPx(style.borderTopLeftRadius),
+    parseCornerPx(style.borderBottomLeftRadius),
+  ];
+}
+
+function readEffectiveZIndex(el: HTMLElement): number {
+  let curr: HTMLElement | null = el;
+  let best = 0;
+  while (curr && curr !== document.body && curr !== document.documentElement) {
+    const z = Number.parseInt(window.getComputedStyle(curr).zIndex || '0', 10);
+    if (Number.isFinite(z) && z > best) best = z;
+    curr = curr.parentElement;
+  }
+  return best;
+}
+
+/**
+ * Finds the topmost visible fullscreen modal/portal container so background docks behind
+ * an open modal backdrop never bleed WebGL raindrops over the foreground dialog.
+ */
+function resolveTopmostVisibleBackdrop(): HTMLElement | null {
+  const candidates = new Set<HTMLElement>();
+  const known = document.querySelectorAll<HTMLElement>(ACTIVE_MODAL_BACKDROP_SELECTOR);
+  for (let i = 0; i < known.length; i += 1) {
+    candidates.add(known[i]);
+  }
+  // Also catch any generic aria-modal dialog / fixed portal container without ever promoting to #root/body
+  const dialogs = document.querySelectorAll<HTMLElement>('[aria-modal="true"]');
+  for (let i = 0; i < dialogs.length; i += 1) {
+    const dialog = dialogs[i];
+    const matchedBackdrop = dialog.closest<HTMLElement>(ACTIVE_MODAL_BACKDROP_SELECTOR);
+    if (matchedBackdrop) {
+      candidates.add(matchedBackdrop);
+      continue;
+    }
+    const parent = dialog.parentElement;
+    const canPromoteParent =
+      Boolean(parent) &&
+      parent !== document.body &&
+      parent !== document.documentElement &&
+      parent?.id !== 'root' &&
+      window.getComputedStyle(parent as HTMLElement).position === 'fixed';
+    candidates.add(canPromoteParent ? (parent as HTMLElement) : dialog);
+  }
+
+  let topEl: HTMLElement | null = null;
+  let topZ = -1;
+  for (const el of candidates) {
+    const rect = el.getBoundingClientRect();
+    if (rect.width < 120 || rect.height < 120) continue;
+    const style = window.getComputedStyle(el);
+    if (style.display === 'none' || style.visibility === 'hidden') continue;
+    if (Number.parseFloat(style.opacity || '1') < 0.05) continue;
+    const z = readEffectiveZIndex(el);
+    if (z >= topZ) {
+      topZ = z;
+      topEl = el;
+    }
+  }
+  return topEl;
+}
+
+function readGlassAlpha(isSitePane: boolean): number {
+  const rootStyle = window.getComputedStyle(document.documentElement);
+  if (isSitePane) {
+    const siteEl = document.querySelector<HTMLElement>('.site-root');
+    if (siteEl) {
+      const val = Number.parseFloat(
+        window.getComputedStyle(siteEl).getPropertyValue('--site-ui-alpha')
+      );
+      if (Number.isFinite(val)) return THREE.MathUtils.clamp(val, 0.1, 1);
+    }
+  }
+  const appVal = Number.parseFloat(rootStyle.getPropertyValue('--hig-nav-bg-opacity'));
+  return Number.isFinite(appVal) ? THREE.MathUtils.clamp(appVal, 0.1, 1) : 0.5;
+}
+
+function isLightThemeActive(isSitePane: boolean): boolean {
+  if (isSitePane) {
+    const siteEl = document.querySelector<HTMLElement>('.site-root');
+    if (siteEl?.dataset.siteTheme === 'light') return true;
+    if (siteEl?.dataset.siteTheme === 'dark') return false;
+  }
+  return document.documentElement.dataset.theme === 'light';
+}
+
+function setWebglModeAttr(mode: 'active' | 'fallback'): void {
+  if (typeof document !== 'undefined' && document.documentElement) {
+    document.documentElement.dataset.weatherWebgl = mode;
+  }
+}
+
+export default function WeatherGlassThreeOverlay() {
+  const canvasRef = useRef<HTMLCanvasElement | null>(null);
+
+  useEffect(() => {
+    if (typeof window === 'undefined' || typeof document === 'undefined') return undefined;
+    const canvas = canvasRef.current;
+    if (!canvas) return undefined;
+
+    const reducedMotionMq = window.matchMedia?.('(prefers-reduced-motion: reduce)');
+    if (reducedMotionMq?.matches) {
+      setWebglModeAttr('fallback');
+      return undefined;
+    }
+
+    let renderer: THREE.WebGLRenderer;
+    try {
+      renderer = new THREE.WebGLRenderer({
+        canvas,
+        alpha: true,
+        antialias: false,
+        depth: false,
+        stencil: false,
+        premultipliedAlpha: true,
+        powerPreference: 'high-performance',
+      });
+    } catch {
+      setWebglModeAttr('fallback');
+      return undefined;
+    }
+
+    // Abort WebGL overlay on SwiftShader / llvmpipe so Playwright & CPU renderers use CSS fallback
+    if (isSoftwareWebGlContext(renderer.getContext())) {
+      renderer.forceContextLoss?.();
+      renderer.dispose();
+      setWebglModeAttr('fallback');
+      return undefined;
+    }
+
+    const isIosSafari = isIosSafariRuntime();
+    const maxDpr = isIosSafari ? 2.0 : 1.75;
+    renderer.setClearColor(0x000000, 0);
+    renderer.setScissorTest(true);
+    renderer.autoClear = false;
+
+    const scene = new THREE.Scene();
+    const camera = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
+    const quadGeo = new THREE.PlaneGeometry(2, 2);
+    const { material, uniforms } = createWeatherGlassShaderMaterial();
+    const quadMesh = new THREE.Mesh(quadGeo, material);
+    quadMesh.frustumCulled = false;
+    scene.add(quadMesh);
+
+    let disposed = false;
+    let contextLost = false;
+    let rafId = 0;
+    let scanTimer = 0;
+    let fadeRetryTimer = 0;
+    let weatherState: WeatherSurfaceState = getCurrentWeatherSurfaceState();
+    let trackedPanes: TrackedPaneMeta[] = [];
+    let cachedAppAlpha = 0.5;
+    let cachedSiteAlpha = 0.5;
+    let cachedAppLight = false;
+    let cachedSiteLight = false;
+    let viewportW = Math.max(1, canvas.clientWidth || window.innerWidth);
+    let viewportH = Math.max(1, canvas.clientHeight || window.innerHeight);
+
+    const elementSeeds = new WeakMap<HTMLElement, number>();
+    let nextSeedId = 1;
+
+    const syncThemeAndAlphaCache = () => {
+      cachedAppAlpha = readGlassAlpha(false);
+      cachedSiteAlpha = readGlassAlpha(true);
+      cachedAppLight = isLightThemeActive(false);
+      cachedSiteLight = isLightThemeActive(true);
+    };
+
+    const syncCanvasSize = () => {
+      viewportW = Math.max(1, canvas.clientWidth || window.innerWidth);
+      viewportH = Math.max(1, canvas.clientHeight || window.innerHeight);
+      const dpr = Math.min(window.devicePixelRatio || 1, maxDpr);
+      renderer.setPixelRatio(dpr);
+      renderer.setSize(viewportW, viewportH, false);
+    };
+    syncCanvasSize();
+    syncThemeAndAlphaCache();
+
+    const clearCanvas = () => {
+      if (contextLost || disposed) return;
+      renderer.setScissorTest(false);
+      renderer.setViewport(0, 0, viewportW, viewportH);
+      renderer.clear(true, false, false);
+      renderer.setScissorTest(true);
+    };
+
+    const isProfileEligible = (): boolean => {
+      if (disposed || contextLost) return false;
+      if (document.hidden) return false;
+      if (reducedMotionMq?.matches) return false;
+      if (weatherState.disabled) return false;
+      const profile = resolveWeatherGlassShaderProfile(weatherState);
+      return profile.animate && profile.mode > 0;
+    };
+
+    const refreshPaneCandidates = () => {
+      if (disposed) return;
+      if (!isProfileEligible()) {
+        trackedPanes = [];
+        return;
+      }
+
+      syncThemeAndAlphaCache();
+      const topBackdrop = resolveTopmostVisibleBackdrop();
+      const rawNodes = document.querySelectorAll<HTMLElement>(WEATHER_GLASS_PANE_SELECTOR);
+      const next: TrackedPaneMeta[] = [];
+      let sawFadingInPane = false;
+
+      for (let i = 0; i < rawNodes.length; i += 1) {
+        const el = rawNodes[i];
+        if (topBackdrop && !topBackdrop.contains(el)) continue;
+
+        const style = window.getComputedStyle(el);
+        if (style.display === 'none' || style.visibility === 'hidden') continue;
+        if (Number.parseFloat(style.opacity || '1') < 0.05) {
+          sawFadingInPane = true;
+          continue;
+        }
+
+        let seed = elementSeeds.get(el);
+        if (seed === undefined) {
+          seed = nextSeedId * 13.7;
+          nextSeedId += 1;
+          elementSeeds.set(el, seed);
+        }
+
+        next.push({
+          el,
+          seedOffset: seed,
+          radii: readBorderRadii(style),
+          isSitePane: Boolean(el.closest('.site-root')),
+        });
+      }
+
+      trackedPanes = next;
+
+      // If a newly mounted modal/sheet is currently fading in from opacity:0, run one post-transition rescan
+      if (sawFadingInPane && !fadeRetryTimer) {
+        fadeRetryTimer = window.setTimeout(() => {
+          fadeRetryTimer = 0;
+          refreshPaneCandidates();
+          ensureLoopRunning();
+        }, 260);
+      }
+    };
+
+    const schedulePaneScan = () => {
+      if (!isProfileEligible() || scanTimer) return;
+      scanTimer = window.setTimeout(() => {
+        scanTimer = 0;
+        refreshPaneCandidates();
+        ensureLoopRunning();
+      }, 90);
+    };
+
+    const shouldRenderActive = (): boolean => isProfileEligible() && trackedPanes.length > 0;
+
+    const stopLoop = () => {
+      if (rafId) {
+        cancelAnimationFrame(rafId);
+        rafId = 0;
+      }
+    };
+
+    const renderFrame = (nowMs: number) => {
+      rafId = 0;
+      if (!shouldRenderActive()) {
+        clearCanvas();
+        setWebglModeAttr('fallback');
+        return;
+      }
+
+      const profile = resolveWeatherGlassShaderProfile(weatherState);
+      const nowSec = nowMs * 0.001;
+
+      renderer.setScissorTest(false);
+      renderer.setViewport(0, 0, viewportW, viewportH);
+      renderer.clear(true, false, false);
+      renderer.setScissorTest(true);
+
+      uniforms.uTime.value = nowSec;
+      uniforms.uMode.value = profile.mode;
+      uniforms.uIntensity.value = profile.intensity;
+      uniforms.uRainSpeed.value = profile.rainSpeed;
+      uniforms.uSunshower.value = profile.sunshower;
+      uniforms.uDustOverlay.value = profile.dustOverlay;
+      uniforms.uLightning.value = profile.lightning;
+      uniforms.uSleetFrost.value = profile.sleetFrost;
+      uniforms.uTyphoon.value = profile.typhoon;
+      uniforms.uSnowfall.value = profile.snowfall;
+      uniforms.uFreezeDepth.value = profile.freezeDepth;
+
+      let drawnCount = 0;
+      for (let i = 0; i < trackedPanes.length; i += 1) {
+        const pane = trackedPanes[i];
+        if (!pane.el.isConnected) continue;
+
+        const rect = pane.el.getBoundingClientRect();
+        if (rect.width < 28 || rect.height < 24) continue;
+        if (
+          rect.right <= 0 ||
+          rect.left >= viewportW ||
+          rect.bottom <= 0 ||
+          rect.top >= viewportH
+        ) {
+          continue;
+        }
+
+        const clipLeft = Math.max(0, Math.floor(rect.left));
+        const clipTop = Math.max(0, Math.floor(rect.top));
+        const clipRight = Math.min(viewportW, Math.ceil(rect.right));
+        const clipBottom = Math.min(viewportH, Math.ceil(rect.bottom));
+        const scW = clipRight - clipLeft;
+        const scH = clipBottom - clipTop;
+        if (scW <= 0 || scH <= 0) continue;
+
+        const glScissorY = viewportH - clipBottom;
+        const glViewportX = rect.left;
+        const glViewportY = viewportH - rect.bottom;
+
+        uniforms.uSize.value.set(rect.width, rect.height);
+        uniforms.uRadii.value.set(
+          pane.radii[0],
+          pane.radii[1],
+          pane.radii[2],
+          pane.radii[3]
+        );
+        uniforms.uSeedOffset.value = pane.seedOffset;
+        uniforms.uIsLight.value = (pane.isSitePane ? cachedSiteLight : cachedAppLight) ? 1 : 0;
+        uniforms.uGlassAlpha.value = pane.isSitePane ? cachedSiteAlpha : cachedAppAlpha;
+
+        renderer.setScissor(clipLeft, glScissorY, scW, scH);
+        renderer.setViewport(glViewportX, glViewportY, rect.width, rect.height);
+        renderer.render(scene, camera);
+        drawnCount += 1;
+      }
+
+      setWebglModeAttr(drawnCount > 0 ? 'active' : 'fallback');
+
+      if (shouldRenderActive()) {
+        rafId = requestAnimationFrame(renderFrame);
+      }
+    };
+
+    const ensureLoopRunning = () => {
+      if (!shouldRenderActive()) {
+        stopLoop();
+        clearCanvas();
+        setWebglModeAttr('fallback');
+        return;
+      }
+      if (!rafId) {
+        rafId = requestAnimationFrame(renderFrame);
+      }
+    };
+
+    const onContextLost = (ev: Event) => {
+      ev.preventDefault();
+      contextLost = true;
+      stopLoop();
+      setWebglModeAttr('fallback');
+    };
+
+    const onContextRestored = () => {
+      contextLost = false;
+      syncCanvasSize();
+      refreshPaneCandidates();
+      ensureLoopRunning();
+    };
+
+    const onResize = () => {
+      syncCanvasSize();
+      schedulePaneScan();
+    };
+
+    const onVisibilityChange = () => {
+      if (document.hidden) {
+        stopLoop();
+      } else {
+        refreshPaneCandidates();
+        ensureLoopRunning();
+      }
+    };
+
+    const onReducedMotionChange = () => {
+      if (reducedMotionMq?.matches) {
+        stopLoop();
+        clearCanvas();
+        setWebglModeAttr('fallback');
+      } else {
+        refreshPaneCandidates();
+        ensureLoopRunning();
+      }
+    };
+
+    canvas.addEventListener('webglcontextlost', onContextLost, false);
+    canvas.addEventListener('webglcontextrestored', onContextRestored, false);
+    window.addEventListener('resize', onResize, { passive: true });
+    window.addEventListener('orientationchange', onResize, { passive: true });
+    window.visualViewport?.addEventListener('resize', onResize, { passive: true });
+    document.addEventListener('visibilitychange', onVisibilityChange);
+    reducedMotionMq?.addEventListener?.('change', onReducedMotionChange);
+
+    let canvasResizeObserver: ResizeObserver | null = null;
+    if (typeof ResizeObserver !== 'undefined') {
+      canvasResizeObserver = new ResizeObserver(() => {
+        syncCanvasSize();
+        schedulePaneScan();
+      });
+      canvasResizeObserver.observe(canvas);
+    }
+
+    const unsubscribeWeather = subscribeWeatherSurface((nextState) => {
+      weatherState = nextState;
+      refreshPaneCandidates();
+      ensureLoopRunning();
+    });
+
+    const rootObserver = new MutationObserver(() => {
+      if (isProfileEligible()) syncThemeAndAlphaCache();
+    });
+    rootObserver.observe(document.documentElement, {
+      attributes: true,
+      attributeFilter: ['style', 'data-theme'],
+    });
+    const siteRootEl = document.querySelector<HTMLElement>('.site-root');
+    if (siteRootEl) {
+      rootObserver.observe(siteRootEl, {
+        attributes: true,
+        attributeFilter: ['style', 'data-site-theme'],
+      });
+    }
+
+    const bodyObserver = new MutationObserver(() => {
+      schedulePaneScan();
+    });
+    bodyObserver.observe(document.body, {
+      childList: true,
+      subtree: true,
+      attributes: true,
+      attributeFilter: ['class', 'data-sheet-panel', 'data-site-theme', 'aria-modal'],
+    });
+
+    refreshPaneCandidates();
+    ensureLoopRunning();
+
+    return () => {
+      disposed = true;
+      stopLoop();
+      if (scanTimer) {
+        window.clearTimeout(scanTimer);
+        scanTimer = 0;
+      }
+      if (fadeRetryTimer) {
+        window.clearTimeout(fadeRetryTimer);
+        fadeRetryTimer = 0;
+      }
+      canvasResizeObserver?.disconnect();
+      rootObserver.disconnect();
+      bodyObserver.disconnect();
+      unsubscribeWeather();
+      canvas.removeEventListener('webglcontextlost', onContextLost);
+      canvas.removeEventListener('webglcontextrestored', onContextRestored);
+      window.removeEventListener('resize', onResize);
+      window.removeEventListener('orientationchange', onResize);
+      window.visualViewport?.removeEventListener('resize', onResize);
+      document.removeEventListener('visibilitychange', onVisibilityChange);
+      reducedMotionMq?.removeEventListener?.('change', onReducedMotionChange);
+      quadGeo.dispose();
+      material.dispose();
+      renderer.dispose();
+      setWebglModeAttr('fallback');
+    };
+  }, []);
+
+  return (
+    <canvas
+      ref={canvasRef}
+      className="wg-three-scissor-overlay"
+      data-wg-three-scissor="true"
+      aria-hidden="true"
+    />
+  );
+}

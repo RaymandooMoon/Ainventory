@@ -1,0 +1,1516 @@
+/* ==========================================================================
+   Ainventory Weather-Reactive Glass Surface System (5-Axis Composable Engine)
+   - Synchronized live with real weather & air quality (17 states + dust overlay)
+   - Bound to app opacity (--hig-nav-bg-opacity) & site opacity (--site-ui-alpha)
+   - Expressive Editorial Atmosphere tuned for both OLED Noir Dark & Porcelain Light
+   - Strictly non-interactive overlays (pointer-events: none, CLS 0)
+   - Respects prefers-reduced-motion & prefers-reduced-transparency
+   - Cleanly bypasses all effects when Pro Clean Glass Mode is ON
+     (html[data-weather-disabled='true'])
+   ========================================================================== */
+
+:root {
+  --weather-glass-alpha: var(--hig-nav-bg-opacity, 0.5);
+
+  /* Expressive opacity modulation:
+     - Transparent glass (15%-50%): vivid frost/condensation clarity
+     - Solid glass (80%-100%): refined corner veil while keeping sculpted top rim crisp */
+  --weather-veil-opacity: clamp(0.62, calc(1.16 - var(--weather-glass-alpha) * 0.54), 1);
+  --weather-rim-opacity: clamp(0.86, calc(1.04 - var(--weather-glass-alpha) * 0.18), 1);
+  --weather-particle-opacity: clamp(0.82, calc(1.02 - var(--weather-glass-alpha) * 0.2), 1);
+
+  /* Severity multiplier (updated per live precipitation/wind/dust readings) */
+  --weather-severity-scale: 1;
+
+  /* Inline SVG pattern textures (zero external network fetches) */
+  --wg-frost-svg-dark: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='180' height='120' viewBox='0 0 180 120'%3E%3Cg fill='none' stroke='%23e8f4ff' stroke-linecap='round'%3E%3Cpath d='M2 116 L48 68 M48 68 L32 48 M48 68 L68 58 M24 94 L10 74 M24 94 L44 90 M36 82 L26 68 M36 82 L50 78 M82 118 L116 84 M116 84 L100 68 M116 84 L134 78 M140 12 L178 48 M158 30 L144 44 M158 30 L172 16 M116 2 L156 42 M136 22 L120 28 M136 22 L146 10 M6 22 L52 4 M28 13 L36 28 M28 13 L18 4' stroke-width='1.15' opacity='0.68'/%3E%3Cpath d='M0 64 L28 42 L18 24 M28 42 L46 46 M130 112 L178 70 M154 91 L140 74 M154 91 L172 98 M62 8 L98 34 M80 21 L70 36 M80 21 L96 12 M4 96 L28 114 M152 6 L176 28' stroke-width='0.78' opacity='0.48'/%3E%3C/g%3E%3Cg fill='%23ffffff'%3E%3Ccircle cx='16' cy='86' r='1.3' opacity='0.88'/%3E%3Ccircle cx='28' cy='104' r='1.1' opacity='0.76'/%3E%3Ccircle cx='48' cy='82' r='1.0' opacity='0.68'/%3E%3Ccircle cx='12' cy='40' r='1.2' opacity='0.75'/%3E%3Ccircle cx='156' cy='24' r='1.4' opacity='0.86'/%3E%3Ccircle cx='168' cy='58' r='1.15' opacity='0.8'/%3E%3Ccircle cx='144' cy='92' r='1.3' opacity='0.84'/%3E%3Ccircle cx='162' cy='102' r='1.0' opacity='0.72'/%3E%3Ccircle cx='130' cy='14' r='0.95' opacity='0.64'/%3E%3Ccircle cx='92' cy='106' r='0.9' opacity='0.54'/%3E%3Ccircle cx='66' cy='18' r='0.9' opacity='0.58'/%3E%3C/g%3E%3C/svg%3E");
+
+  --wg-frost-svg-light: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='180' height='120' viewBox='0 0 180 120'%3E%3Cg fill='none' stroke='%23475569' stroke-linecap='round'%3E%3Cpath d='M2 116 L48 68 M48 68 L32 48 M48 68 L68 58 M24 94 L10 74 M24 94 L44 90 M82 118 L116 84 M116 84 L100 68 M116 84 L134 78 M140 12 L178 48 M158 30 L144 44 M158 30 L172 16 M116 2 L156 42 M136 22 L120 28 M6 22 L52 4 M28 13 L36 28' stroke-width='1.1' opacity='0.44'/%3E%3Cpath d='M0 64 L28 42 L18 24 M28 42 L46 46 M130 112 L178 70 M154 91 L140 74 M154 91 L172 98' stroke-width='0.75' opacity='0.3'/%3E%3C/g%3E%3Cg fill='%23ffffff'%3E%3Ccircle cx='16' cy='86' r='1.4' opacity='0.94'/%3E%3Ccircle cx='156' cy='24' r='1.5' opacity='0.92'/%3E%3Ccircle cx='144' cy='92' r='1.3' opacity='0.88'/%3E%3Ccircle cx='168' cy='58' r='1.2' opacity='0.84'/%3E%3C/g%3E%3C/svg%3E");
+
+  --wg-droplets-svg-dark: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='110' viewBox='0 0 160 110'%3E%3Cg%3E%3Cellipse cx='18' cy='22' rx='4.2' ry='5.2' fill='%23dbeafe' fill-opacity='0.22' stroke='%23ffffff' stroke-opacity='0.48' stroke-width='0.7'/%3E%3Ccircle cx='16.5' cy='19.8' r='1.2' fill='%23ffffff' fill-opacity='0.9'/%3E%3Cellipse cx='34' cy='44' rx='2.6' ry='3.2' fill='%23dbeafe' fill-opacity='0.18' stroke='%23ffffff' stroke-opacity='0.38' stroke-width='0.6'/%3E%3Ccircle cx='33.1' cy='42.8' r='0.8' fill='%23ffffff' fill-opacity='0.85'/%3E%3Cellipse cx='14' cy='74' rx='3.4' ry='4.3' fill='%23dbeafe' fill-opacity='0.2' stroke='%23ffffff' stroke-opacity='0.44' stroke-width='0.65'/%3E%3Ccircle cx='12.8' cy='72.2' r='1.0' fill='%23ffffff' fill-opacity='0.88'/%3E%3Cellipse cx='44' cy='88' rx='2.0' ry='2.5' fill='%23ffffff' fill-opacity='0.16' stroke='%23ffffff' stroke-opacity='0.32' stroke-width='0.5'/%3E%3Cellipse cx='140' cy='24' rx='4.5' ry='5.6' fill='%23dbeafe' fill-opacity='0.24' stroke='%23ffffff' stroke-opacity='0.5' stroke-width='0.7'/%3E%3Ccircle cx='138.4' cy='21.8' r='1.3' fill='%23ffffff' fill-opacity='0.92'/%3E%3Cellipse cx='122' cy='42' rx='2.3' ry='2.9' fill='%23dbeafe' fill-opacity='0.18' stroke='%23ffffff' stroke-opacity='0.36' stroke-width='0.55'/%3E%3Ccircle cx='121.2' cy='40.8' r='0.75' fill='%23ffffff' fill-opacity='0.82'/%3E%3Cellipse cx='146' cy='70' rx='3.6' ry='4.6' fill='%23dbeafe' fill-opacity='0.22' stroke='%23ffffff' stroke-opacity='0.44' stroke-width='0.65'/%3E%3Ccircle cx='144.8' cy='68.2' r='1.05' fill='%23ffffff' fill-opacity='0.88'/%3E%3Cellipse cx='132' cy='92' rx='2.7' ry='3.3' fill='%23dbeafe' fill-opacity='0.2' stroke='%23ffffff' stroke-opacity='0.4' stroke-width='0.6'/%3E%3Ccircle cx='131' cy='90.7' r='0.85' fill='%23ffffff' fill-opacity='0.84'/%3E%3Ccircle cx='24' cy='58' r='1.3' fill='%23ffffff' fill-opacity='0.42'/%3E%3Ccircle cx='136' cy='52' r='1.4' fill='%23ffffff' fill-opacity='0.44'/%3E%3C/g%3E%3C/svg%3E");
+
+  --wg-droplets-svg-light: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='110' viewBox='0 0 160 110'%3E%3Cg%3E%3Cellipse cx='18' cy='22' rx='4.2' ry='5.2' fill='%2394a3b8' fill-opacity='0.16' stroke='%23334155' stroke-opacity='0.32' stroke-width='0.75'/%3E%3Ccircle cx='16.5' cy='19.8' r='1.3' fill='%23ffffff' fill-opacity='0.96'/%3E%3Cellipse cx='34' cy='44' rx='2.6' ry='3.2' fill='%2394a3b8' fill-opacity='0.14' stroke='%23334155' stroke-opacity='0.26' stroke-width='0.6'/%3E%3Ccircle cx='33.1' cy='42.8' r='0.9' fill='%23ffffff' fill-opacity='0.92'/%3E%3Cellipse cx='14' cy='74' rx='3.4' ry='4.3' fill='%2394a3b8' fill-opacity='0.15' stroke='%23334155' stroke-opacity='0.28' stroke-width='0.65'/%3E%3Ccircle cx='12.8' cy='72.2' r='1.05' fill='%23ffffff' fill-opacity='0.94'/%3E%3Cellipse cx='140' cy='24' rx='4.5' ry='5.6' fill='%2394a3b8' fill-opacity='0.18' stroke='%23334155' stroke-opacity='0.34' stroke-width='0.75'/%3E%3Ccircle cx='138.4' cy='21.8' r='1.4' fill='%23ffffff' fill-opacity='0.96'/%3E%3Cellipse cx='122' cy='42' rx='2.3' ry='2.9' fill='%2394a3b8' fill-opacity='0.14' stroke='%23334155' stroke-opacity='0.26' stroke-width='0.55'/%3E%3Ccircle cx='121.2' cy='40.8' r='0.8' fill='%23ffffff' fill-opacity='0.9'/%3E%3Cellipse cx='146' cy='70' rx='3.6' ry='4.6' fill='%2394a3b8' fill-opacity='0.16' stroke='%23334155' stroke-opacity='0.3' stroke-width='0.65'/%3E%3Ccircle cx='144.8' cy='68.2' r='1.1' fill='%23ffffff' fill-opacity='0.94'/%3E%3Cellipse cx='132' cy='92' rx='2.7' ry='3.3' fill='%2394a3b8' fill-opacity='0.15' stroke='%23334155' stroke-opacity='0.28' stroke-width='0.6'/%3E%3Ccircle cx='131' cy='90.7' r='0.9' fill='%23ffffff' fill-opacity='0.92'/%3E%3C/g%3E%3C/svg%3E");
+
+  /* Silky olive-khaki draped smog ribbons (zero big dot artifacts, distinct from Golden Hour) */
+  --wg-dust-svg: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='220' height='110' viewBox='0 0 220 110'%3E%3Cg fill='none' stroke-linecap='round'%3E%3Cpath d='M-10 24 C45 8, 95 40, 155 20 C185 10, 205 18, 230 24' stroke='%23a89a74' stroke-width='9' stroke-opacity='0.2'/%3E%3Cpath d='M-10 56 C55 72, 110 38, 170 58 C195 66, 210 58, 230 56' stroke='%238c7f5b' stroke-width='11' stroke-opacity='0.18'/%3E%3Cpath d='M-10 88 C50 74, 115 98, 175 82 C200 76, 215 84, 230 88' stroke='%23b6a985' stroke-width='8' stroke-opacity='0.16'/%3E%3C/g%3E%3C/svg%3E");
+
+  /* Earthquake hairline tempered-glass corner stress cracks */
+  --wg-crack-svg-dark: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='180' height='120' viewBox='0 0 180 120'%3E%3Cg fill='none' stroke='%23e2eefc' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M0 24 L22 30 L34 18 L52 26 M22 30 L16 52 L32 64 M180 96 L154 88 L142 104 L126 98 M154 88 L160 66 L144 54 M176 14 L148 24 L138 12' stroke-width='0.95' opacity='0.58'/%3E%3Cpath d='M34 18 L40 6 M16 52 L4 62 M142 104 L136 118 M148 24 L158 38' stroke-width='0.6' opacity='0.38'/%3E%3C/g%3E%3C/svg%3E");
+
+  --wg-crack-svg-light: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='180' height='120' viewBox='0 0 180 120'%3E%3Cg fill='none' stroke='%23334155' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M0 24 L22 30 L34 18 L52 26 M22 30 L16 52 L32 64 M180 96 L154 88 L142 104 L126 98 M154 88 L160 66 L144 54 M176 14 L148 24 L138 12' stroke-width='0.95' opacity='0.42'/%3E%3C/g%3E%3C/svg%3E");
+
+  --wg-rainflow-svg-dark: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='140' height='140' viewBox='0 0 140 140'%3E%3Cg stroke-linecap='round'%3E%3Cline x1='16' y1='6' x2='11' y2='36' stroke='%23e0f2fe' stroke-opacity='0.42' stroke-width='1.15'/%3E%3Cline x1='46' y1='42' x2='41' y2='76' stroke='%23ffffff' stroke-opacity='0.34' stroke-width='1'/%3E%3Cline x1='84' y1='14' x2='79' y2='48' stroke='%23e0f2fe' stroke-opacity='0.38' stroke-width='1.1'/%3E%3Cline x1='118' y1='58' x2='113' y2='96' stroke='%23ffffff' stroke-opacity='0.46' stroke-width='1.25'/%3E%3Cline x1='28' y1='90' x2='23' y2='126' stroke='%23e0f2fe' stroke-opacity='0.36' stroke-width='1.05'/%3E%3Cline x1='102' y1='102' x2='97' y2='134' stroke='%23e0f2fe' stroke-opacity='0.32' stroke-width='0.95'/%3E%3C/g%3E%3Cg fill='%23ffffff'%3E%3Cellipse cx='11' cy='38' rx='1.4' ry='2.1' fill-opacity='0.65'/%3E%3Cellipse cx='113' cy='98' rx='1.6' ry='2.3' fill-opacity='0.72'/%3E%3Cellipse cx='41' cy='78' rx='1.2' ry='1.8' fill-opacity='0.52'/%3E%3C/g%3E%3C/svg%3E");
+
+  --wg-rainflow-svg-light: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='140' height='140' viewBox='0 0 140 140'%3E%3Cg stroke-linecap='round'%3E%3Cline x1='16' y1='6' x2='11' y2='36' stroke='%23475569' stroke-opacity='0.28' stroke-width='1.15'/%3E%3Cline x1='46' y1='42' x2='41' y2='76' stroke='%23334155' stroke-opacity='0.22' stroke-width='1'/%3E%3Cline x1='84' y1='14' x2='79' y2='48' stroke='%23475569' stroke-opacity='0.25' stroke-width='1.1'/%3E%3Cline x1='118' y1='58' x2='113' y2='96' stroke='%231e293b' stroke-opacity='0.3' stroke-width='1.25'/%3E%3Cline x1='28' y1='90' x2='23' y2='126' stroke='%23475569' stroke-opacity='0.24' stroke-width='1.05'/%3E%3Cline x1='102' y1='102' x2='97' y2='134' stroke='%23475569' stroke-opacity='0.22' stroke-width='0.95'/%3E%3C/g%3E%3Cg fill='%23ffffff'%3E%3Cellipse cx='11' cy='38' rx='1.4' ry='2.1' fill-opacity='0.88' stroke='%23475569' stroke-opacity='0.3' stroke-width='0.5'/%3E%3Cellipse cx='113' cy='98' rx='1.6' ry='2.3' fill-opacity='0.9' stroke='%23475569' stroke-opacity='0.32' stroke-width='0.5'/%3E%3C/g%3E%3C/svg%3E");
+}
+
+/* Brand showcase website binds to --site-ui-alpha seamlessly */
+.site-root {
+  --weather-glass-alpha: var(--site-ui-alpha, 0.5);
+  --weather-veil-opacity: clamp(0.62, calc(1.16 - var(--weather-glass-alpha) * 0.54), 1);
+  --weather-rim-opacity: clamp(0.86, calc(1.04 - var(--weather-glass-alpha) * 0.18), 1);
+  --weather-particle-opacity: clamp(0.82, calc(1.02 - var(--weather-glass-alpha) * 0.2), 1);
+}
+
+html[data-weather-severity='light'] {
+  --weather-severity-scale: 0.78;
+}
+
+html[data-weather-severity='moderate'] {
+  --weather-severity-scale: 1;
+}
+
+html[data-weather-severity='heavy'] {
+  --weather-severity-scale: 1.18;
+}
+
+/* ==========================================================================
+   1. TIER 1 HERO DECORATOR LAYER (Floating Docks — Top Rim + Particles + Corner Veil)
+   Rendered via <WeatherGlassDecorator /> inside:
+   - BottomTabBar (nav.hig-floating-tabbar.ui-bottom-tabbar)
+   - WeatherDynamicIslandModal (.weather-island-surface)
+   - CbtFloatingCloudWidget (.cbt-cloud-fab)
+   - Brand site docks (.site-utility-rail, .site-top-3d-dock, .site-dock)
+   ========================================================================== */
+
+.wg-decorator {
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  pointer-events: none;
+  user-select: none;
+  z-index: 6;
+  overflow: visible;
+}
+
+html[data-weather-disabled='true'] .wg-decorator,
+html[data-weather-disabled='true'] .wg-three-scissor-overlay {
+  display: none !important;
+}
+
+/* Option B: Single Shared Fullscreen Transparent Three.js Scissor Overlay (1 WebGL context total) */
+.wg-three-scissor-overlay {
+  position: fixed;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+  user-select: none;
+  z-index: 12550;
+}
+
+/* When GPU Three.js Scissor overlay is live, yield duplicate inside-glass CSS layers cleanly to WebGL
+   while preserving physical sculpted top rims (.wg-rim-cap) and above-bar snowflakes. */
+html[data-weather-webgl='active'] .wg-in-glass-rain,
+html[data-weather-webgl='active'] .wg-veil-texture,
+html[data-weather-webgl='active'] .wg-dust-compound,
+html[data-weather-webgl='active'] .wg-accent-layer,
+html[data-weather-webgl='active'] .wg-p-sand {
+  display: none !important;
+}
+
+/* Corner Frost / Condensation / Mineral Grain Veil clipped strictly to parent radius */
+.wg-veil-clip {
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  overflow: hidden;
+  overflow: clip;
+  isolation: isolate;
+  pointer-events: none;
+}
+
+.wg-veil-texture {
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  opacity: calc(var(--weather-veil-opacity) * var(--weather-severity-scale));
+  /* Radial center-clear mask keeps center tabs/labels 100% legible */
+  -webkit-mask-image: radial-gradient(
+    ellipse 64% 88% at 50% 50%,
+    transparent 44%,
+    rgba(0, 0, 0, 0.58) 76%,
+    #000000 100%
+  );
+  mask-image: radial-gradient(
+    ellipse 64% 88% at 50% 50%,
+    transparent 44%,
+    rgba(0, 0, 0, 0.58) 76%,
+    #000000 100%
+  );
+  transition: opacity 0.35s ease;
+}
+
+/* Veil presets (Dark default + Light contrast compensation) */
+.wg-veil-texture[data-veil='frost-veins'],
+.wg-veil-texture[data-veil='sleet-frost'] {
+  background-image:
+    var(--wg-frost-svg-dark),
+    radial-gradient(ellipse 36% 120% at 0% 50%, rgba(224, 242, 254, 0.24), transparent 72%),
+    radial-gradient(ellipse 36% 120% at 100% 50%, rgba(224, 242, 254, 0.26), transparent 72%);
+  background-size: 170px 110px, 100% 100%, 100% 100%;
+  background-position: center, left center, right center;
+}
+
+.wg-veil-texture[data-veil='sleet-frost'] {
+  background-image:
+    var(--wg-frost-svg-dark),
+    var(--wg-droplets-svg-dark),
+    radial-gradient(ellipse 36% 120% at 0% 50%, rgba(203, 229, 255, 0.24), transparent 72%),
+    radial-gradient(ellipse 36% 120% at 100% 50%, rgba(203, 229, 255, 0.24), transparent 72%);
+  background-size: 170px 110px, 150px 100px, 100% 100%, 100% 100%;
+}
+
+.wg-veil-texture[data-veil='condensation-beads'] {
+  background-image:
+    var(--wg-droplets-svg-dark),
+    radial-gradient(ellipse 34% 125% at 0% 50%, rgba(186, 224, 255, 0.2), transparent 72%),
+    radial-gradient(ellipse 34% 125% at 100% 50%, rgba(186, 224, 255, 0.22), transparent 72%);
+  background-size: 160px 104px, 100% 100%, 100% 100%;
+  background-position: center, left center, right center;
+}
+
+.wg-veil-texture[data-veil='mineral-grain'] {
+  background-image:
+    var(--wg-dust-svg),
+    radial-gradient(ellipse 40% 125% at 0% 50%, rgba(154, 142, 102, 0.28), transparent 74%),
+    radial-gradient(ellipse 40% 125% at 100% 50%, rgba(132, 120, 84, 0.3), transparent 74%);
+  background-size: 210px 104px, 100% 100%, 100% 100%;
+  background-position: center, left center, right center;
+}
+
+.wg-veil-texture[data-veil='mist-halo'] {
+  background-image:
+    radial-gradient(ellipse 46% 135% at 0% 50%, rgba(226, 232, 240, 0.24), transparent 78%),
+    radial-gradient(ellipse 46% 135% at 100% 50%, rgba(226, 232, 240, 0.24), transparent 78%),
+    linear-gradient(180deg, rgba(241, 245, 249, 0.16), transparent 45%);
+}
+
+.wg-veil-texture[data-veil='air-sheen'] {
+  background-image:
+    repeating-linear-gradient(
+      -18deg,
+      rgba(255, 255, 255, 0) 0px,
+      rgba(255, 255, 255, 0) 8px,
+      rgba(241, 245, 249, 0.1) 9px,
+      rgba(255, 255, 255, 0) 11px
+    ),
+    radial-gradient(ellipse 36% 120% at 100% 45%, rgba(241, 245, 249, 0.16), transparent 72%);
+}
+
+.wg-veil-texture[data-veil='horizon-glow'] {
+  background-image:
+    radial-gradient(ellipse 50% 130% at 0% 35%, rgba(255, 107, 74, 0.34), transparent 74%),
+    radial-gradient(ellipse 46% 125% at 52% 0%, rgba(255, 178, 72, 0.28), transparent 68%),
+    radial-gradient(ellipse 50% 130% at 100% 35%, rgba(255, 224, 138, 0.32), transparent 74%);
+}
+
+.wg-veil-texture[data-veil='crystal-clear'] {
+  background-image:
+    linear-gradient(115deg, rgba(255, 255, 255, 0.14) 0%, transparent 28%, transparent 72%, rgba(245, 236, 222, 0.14) 100%);
+}
+
+.wg-veil-texture[data-veil='moonlight-wash'] {
+  background-image:
+    radial-gradient(ellipse 38% 120% at 0% 40%, rgba(203, 213, 225, 0.18), transparent 74%),
+    radial-gradient(ellipse 38% 120% at 100% 40%, rgba(203, 213, 225, 0.18), transparent 74%);
+}
+
+.wg-veil-texture[data-veil='seismic-crack'] {
+  background-image:
+    var(--wg-crack-svg-dark),
+    radial-gradient(ellipse 36% 120% at 0% 50%, rgba(248, 150, 96, 0.18), transparent 72%),
+    radial-gradient(ellipse 36% 120% at 100% 50%, rgba(226, 232, 240, 0.22), transparent 72%);
+  background-size: 180px 120px, 100% 100%, 100% 100%;
+  background-position: center, left center, right center;
+}
+
+/* Light-mode contrast compensation so frost, snow, and raindrops remain sharp on white surfaces */
+[data-theme='light'] .wg-veil-texture[data-veil='frost-veins'],
+.site-root[data-site-theme='light'] .wg-veil-texture[data-veil='frost-veins'] {
+  background-image:
+    var(--wg-frost-svg-light),
+    radial-gradient(ellipse 36% 120% at 0% 50%, rgba(148, 163, 184, 0.24), transparent 72%),
+    radial-gradient(ellipse 36% 120% at 100% 50%, rgba(148, 163, 184, 0.26), transparent 72%);
+}
+
+[data-theme='light'] .wg-veil-texture[data-veil='sleet-frost'],
+.site-root[data-site-theme='light'] .wg-veil-texture[data-veil='sleet-frost'] {
+  background-image:
+    var(--wg-frost-svg-light),
+    var(--wg-droplets-svg-light),
+    radial-gradient(ellipse 36% 120% at 0% 50%, rgba(148, 163, 184, 0.22), transparent 72%),
+    radial-gradient(ellipse 36% 120% at 100% 50%, rgba(148, 163, 184, 0.22), transparent 72%);
+}
+
+[data-theme='light'] .wg-veil-texture[data-veil='condensation-beads'],
+.site-root[data-site-theme='light'] .wg-veil-texture[data-veil='condensation-beads'] {
+  background-image:
+    var(--wg-droplets-svg-light),
+    radial-gradient(ellipse 34% 125% at 0% 50%, rgba(100, 116, 139, 0.14), transparent 72%),
+    radial-gradient(ellipse 34% 125% at 100% 50%, rgba(100, 116, 139, 0.16), transparent 72%);
+}
+
+[data-theme='light'] .wg-veil-texture[data-veil='mist-halo'],
+.site-root[data-site-theme='light'] .wg-veil-texture[data-veil='mist-halo'] {
+  background-image:
+    radial-gradient(ellipse 46% 135% at 0% 50%, rgba(148, 163, 184, 0.2), transparent 78%),
+    radial-gradient(ellipse 46% 135% at 100% 50%, rgba(148, 163, 184, 0.2), transparent 78%);
+}
+
+[data-theme='light'] .wg-veil-texture[data-veil='seismic-crack'],
+.site-root[data-site-theme='light'] .wg-veil-texture[data-veil='seismic-crack'] {
+  background-image:
+    var(--wg-crack-svg-light),
+    radial-gradient(ellipse 36% 120% at 0% 50%, rgba(217, 119, 6, 0.14), transparent 72%),
+    radial-gradient(ellipse 36% 120% at 100% 50%, rgba(71, 85, 105, 0.18), transparent 72%);
+}
+
+/* Dust compound overlay (e.g., Mud Rain = rain + olive-khaki silk dust advisory) */
+.wg-dust-compound {
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  background-image:
+    var(--wg-dust-svg),
+    radial-gradient(ellipse 40% 120% at 0% 55%, rgba(154, 142, 102, 0.26), transparent 72%),
+    radial-gradient(ellipse 40% 120% at 100% 55%, rgba(132, 120, 84, 0.28), transparent 72%);
+  background-size: 200px 100px, 100% 100%, 100% 100%;
+  opacity: calc(var(--weather-veil-opacity) * 0.88);
+  -webkit-mask-image: radial-gradient(
+    ellipse 64% 88% at 50% 50%,
+    transparent 48%,
+    rgba(0, 0, 0, 0.55) 78%,
+    #000000 100%
+  );
+  mask-image: radial-gradient(
+    ellipse 64% 88% at 50% 50%,
+    transparent 48%,
+    rgba(0, 0, 0, 0.55) 78%,
+    #000000 100%
+  );
+  pointer-events: none;
+}
+
+/* Top Physical Rim Cap (Sculpted Antigravity Snow Cap / Wet Rain Meniscus / Ice Glaze / Sand Rim) */
+.wg-rim-cap {
+  position: absolute;
+  left: 5px;
+  right: 5px;
+  top: -8px;
+  height: 20px;
+  opacity: var(--weather-rim-opacity);
+  pointer-events: none;
+  overflow: visible;
+}
+
+.wg-decorator--compact .wg-rim-cap {
+  left: 4px;
+  right: 4px;
+  top: -6px;
+  height: 14px;
+}
+
+.wg-rim-svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+}
+
+/* Light-mode border/drop-shadow definition for white snow/ice caps */
+[data-theme='light'] .wg-rim-svg--snow,
+.site-root[data-site-theme='light'] .wg-rim-svg--snow {
+  filter: drop-shadow(0 1.4px 2px rgba(30, 41, 59, 0.28));
+}
+
+[data-theme='dark'] .wg-rim-svg--snow,
+.site-root[data-site-theme='dark'] .wg-rim-svg--snow {
+  filter: drop-shadow(0 2.5px 6px rgba(196, 230, 255, 0.42));
+}
+
+.wg-rim-svg--rain {
+  filter: drop-shadow(0 1px 2.5px rgba(15, 23, 42, 0.28));
+}
+
+.wg-rim-svg--dust {
+  filter: drop-shadow(0 1.5px 3px rgba(102, 92, 62, 0.26));
+}
+
+.wg-rim-svg--fracture {
+  filter: drop-shadow(0 1px 2px rgba(15, 23, 42, 0.45));
+}
+
+/* ==========================================================================
+   2. OPTICAL ACCENTS (Sunshower Rainbow Caustic · Irregular Lightning · Seismic · Sunbeam)
+   ========================================================================== */
+
+.wg-accent-layer {
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  overflow: hidden;
+  pointer-events: none;
+}
+
+/* Sunshower: vivid golden sunlight + 5-band optical rainbow prism caustic arc */
+.wg-accent-layer[data-accent='rainbow-caustic']::before {
+  content: '';
+  position: absolute;
+  top: -2px;
+  left: 6%;
+  right: 6%;
+  height: 22px;
+  background: linear-gradient(
+    90deg,
+    transparent 0%,
+    rgba(255, 196, 102, 0.42) 15%,
+    rgba(255, 138, 168, 0.34) 30%,
+    rgba(130, 205, 255, 0.38) 48%,
+    rgba(142, 238, 196, 0.34) 66%,
+    rgba(255, 224, 130, 0.44) 84%,
+    transparent 100%
+  );
+  filter: blur(4px);
+  opacity: calc(var(--weather-rim-opacity) * 0.96);
+  animation: wgPrismBreathe 5.8s ease-in-out infinite;
+}
+
+/* Golden Hour & Sunbreak: vivid warm 3-stop coral-amber-gold sweeping sunbeam */
+.wg-accent-layer[data-accent='sunbeam-sweep']::before {
+  content: '';
+  position: absolute;
+  top: 0;
+  left: -45%;
+  width: 64%;
+  height: 100%;
+  background: linear-gradient(
+    105deg,
+    transparent 0%,
+    rgba(255, 118, 72, 0.14) 26%,
+    rgba(255, 186, 78, 0.38) 50%,
+    rgba(255, 236, 164, 0.24) 70%,
+    transparent 100%
+  );
+  animation: wgSunbeamSweep 7.2s ease-in-out infinite;
+}
+
+/* Thunderstorm & Dry Lightning: irregular non-periodic multi-hit sheet-lightning flash */
+.wg-accent-layer[data-accent='lightning-glint']::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  box-shadow: inset 0 1px 14px rgba(224, 242, 254, 0.85);
+  background: linear-gradient(120deg, rgba(219, 234, 254, 0.24), transparent 55%, rgba(196, 212, 255, 0.22));
+  opacity: 0;
+  animation: wgLightningFlash 17.3s linear infinite;
+}
+
+/* Earthquake: subtle intermittent seismic pulse rim */
+.wg-accent-layer[data-accent='seismic-tremor']::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  box-shadow: inset 0 0 12px rgba(248, 148, 92, 0.42);
+  opacity: 0.35;
+}
+
+/* Heatwave: subtle warm refractive shimmer along upper edge */
+.wg-accent-layer[data-accent='heat-shimmer']::before {
+  content: '';
+  position: absolute;
+  top: 0;
+  left: 8%;
+  right: 8%;
+  height: 8px;
+  background: linear-gradient(
+    90deg,
+    transparent 0%,
+    rgba(232, 208, 169, 0.34) 28%,
+    rgba(255, 244, 224, 0.42) 50%,
+    rgba(232, 208, 169, 0.34) 72%,
+    transparent 100%
+  );
+  filter: blur(2.5px);
+  animation: wgHeatShimmer 3.6s ease-in-out infinite;
+}
+
+/* ==========================================================================
+   2B. IN-GLASS RAIN LAYER (Runs INSIDE Glass Windowpanes — Streaks + Rolling Droplets)
+   ========================================================================== */
+
+.wg-in-glass-rain {
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  overflow: hidden;
+  overflow: clip;
+  isolation: isolate;
+  pointer-events: none;
+  opacity: calc(var(--weather-particle-opacity) * var(--weather-severity-scale));
+  /* Soft center attenuation keeps tab labels and modal controls crystal clear while edges stay expressive */
+  -webkit-mask-image: radial-gradient(
+    ellipse 68% 76% at 50% 52%,
+    rgba(0, 0, 0, 0.28) 42%,
+    rgba(0, 0, 0, 0.72) 76%,
+    #000000 100%
+  );
+  mask-image: radial-gradient(
+    ellipse 68% 76% at 50% 52%,
+    rgba(0, 0, 0, 0.28) 42%,
+    rgba(0, 0, 0, 0.72) 76%,
+    #000000 100%
+  );
+}
+
+.wg-ig-streak {
+  position: absolute;
+  top: -28px;
+  left: var(--p-x, 50%);
+  width: var(--p-w, 1.2px);
+  height: var(--p-h, 22px);
+  border-radius: 999px;
+  background: linear-gradient(
+    180deg,
+    rgba(224, 242, 254, 0) 0%,
+    rgba(224, 242, 254, 0.44) 52%,
+    rgba(255, 255, 255, 0.88) 100%
+  );
+  opacity: var(--p-alpha, 0.72);
+  will-change: transform;
+  animation: wgInGlassRainFall var(--p-dur, 1.05s) linear infinite;
+  animation-delay: var(--p-delay, 0s);
+}
+
+.wg-ig-streak.wg-ig-tone--sun {
+  background: linear-gradient(
+    180deg,
+    rgba(255, 236, 196, 0) 0%,
+    rgba(255, 228, 178, 0.56) 52%,
+    rgba(255, 252, 240, 0.94) 100%
+  );
+}
+
+.wg-ig-streak.wg-ig-tone--dust {
+  background: linear-gradient(
+    180deg,
+    rgba(216, 195, 165, 0) 0%,
+    rgba(216, 195, 165, 0.54) 52%,
+    rgba(244, 236, 224, 0.9) 100%
+  );
+}
+
+[data-theme='light'] .wg-ig-streak,
+.site-root[data-site-theme='light'] .wg-ig-streak {
+  background: linear-gradient(
+    180deg,
+    rgba(71, 85, 105, 0) 0%,
+    rgba(71, 85, 105, 0.34) 54%,
+    rgba(30, 41, 59, 0.62) 100%
+  );
+}
+
+[data-theme='light'] .wg-ig-streak.wg-ig-tone--sun,
+.site-root[data-site-theme='light'] .wg-ig-streak.wg-ig-tone--sun {
+  background: linear-gradient(
+    180deg,
+    rgba(180, 134, 72, 0) 0%,
+    rgba(180, 134, 72, 0.42) 54%,
+    rgba(255, 248, 224, 0.92) 100%
+  );
+}
+
+[data-theme='light'] .wg-ig-streak.wg-ig-tone--dust,
+.site-root[data-site-theme='light'] .wg-ig-streak.wg-ig-tone--dust {
+  background: linear-gradient(
+    180deg,
+    rgba(146, 114, 72, 0) 0%,
+    rgba(146, 114, 72, 0.44) 54%,
+    rgba(112, 84, 48, 0.72) 100%
+  );
+}
+
+/* 3D refractive windowpane droplet sliding down inside the glass pane with wet trail */
+.wg-ig-drop {
+  position: absolute;
+  top: -10px;
+  left: var(--p-x, 50%);
+  width: 4.5px;
+  height: 7px;
+  border-radius: 50% 50% 55% 55% / 60% 60% 42% 42%;
+  background: radial-gradient(
+    circle at 35% 32%,
+    rgba(255, 255, 255, 0.98) 0%,
+    rgba(219, 234, 254, 0.52) 48%,
+    rgba(148, 197, 248, 0.24) 100%
+  );
+  border: 0.6px solid rgba(255, 255, 255, 0.62);
+  box-shadow: 0 1.5px 3px rgba(15, 23, 42, 0.34);
+  opacity: 0;
+  will-change: transform, opacity;
+  animation: wgWindowDropSlide var(--p-dur, 4.6s) cubic-bezier(0.32, 0, 0.2, 1) infinite;
+  animation-delay: var(--p-delay, 0s);
+}
+
+.wg-ig-drop::before {
+  content: '';
+  position: absolute;
+  left: 50%;
+  bottom: 92%;
+  width: 1.3px;
+  height: 20px;
+  transform: translateX(-50%);
+  border-radius: 999px;
+  background: linear-gradient(180deg, transparent 0%, rgba(224, 242, 254, 0.48) 100%);
+}
+
+.wg-ig-drop.wg-ig-tone--sun {
+  background: radial-gradient(
+    circle at 35% 32%,
+    rgba(255, 253, 245, 0.98) 0%,
+    rgba(254, 243, 199, 0.56) 50%,
+    rgba(251, 191, 36, 0.24) 100%
+  );
+}
+
+.wg-ig-drop.wg-ig-tone--dust {
+  background: radial-gradient(
+    circle at 35% 32%,
+    rgba(250, 244, 235, 0.95) 0%,
+    rgba(216, 195, 165, 0.58) 52%,
+    rgba(168, 138, 96, 0.28) 100%
+  );
+}
+
+[data-theme='light'] .wg-ig-drop,
+.site-root[data-site-theme='light'] .wg-ig-drop {
+  background: radial-gradient(
+    circle at 35% 32%,
+    rgba(255, 255, 255, 0.98) 0%,
+    rgba(148, 163, 184, 0.32) 55%,
+    rgba(71, 85, 105, 0.28) 100%
+  );
+  border-color: rgba(51, 65, 85, 0.34);
+  box-shadow: 0 1px 2.5px rgba(15, 23, 42, 0.2);
+}
+
+[data-theme='light'] .wg-ig-drop.wg-ig-tone--sun,
+.site-root[data-site-theme='light'] .wg-ig-drop.wg-ig-tone--sun {
+  background: radial-gradient(
+    circle at 35% 32%,
+    rgba(255, 252, 238, 0.98) 0%,
+    rgba(245, 208, 132, 0.52) 54%,
+    rgba(180, 128, 52, 0.32) 100%
+  );
+  border-color: rgba(161, 110, 42, 0.38);
+}
+
+[data-theme='light'] .wg-ig-drop.wg-ig-tone--dust,
+.site-root[data-site-theme='light'] .wg-ig-drop.wg-ig-tone--dust {
+  background: radial-gradient(
+    circle at 35% 32%,
+    rgba(252, 246, 236, 0.96) 0%,
+    rgba(186, 154, 110, 0.48) 54%,
+    rgba(132, 100, 60, 0.34) 100%
+  );
+  border-color: rgba(124, 92, 54, 0.38);
+}
+
+[data-theme='light'] .wg-ig-drop::before,
+.site-root[data-site-theme='light'] .wg-ig-drop::before {
+  background: linear-gradient(180deg, transparent 0%, rgba(71, 85, 105, 0.28) 100%);
+}
+
+@supports (container-type: size) and (height: 100cqh) {
+  .wg-in-glass-rain {
+    container-type: size;
+  }
+
+  .wg-ig-streak {
+    --wg-rain-travel: calc(100cqh + 44px);
+  }
+
+  .wg-ig-drop {
+    --wg-drop-travel: calc(100cqh + 14px);
+  }
+}
+
+/* ==========================================================================
+   3. TIER 1 FLOATING PARTICLE STRIP (Above Bar — Snow / Frost / Dust / Wind / Stars)
+   ========================================================================== */
+
+.wg-particle-strip {
+  position: absolute;
+  left: 4px;
+  right: 4px;
+  bottom: calc(100% - 4px);
+  height: 46px;
+  overflow: hidden;
+  pointer-events: none;
+  opacity: var(--weather-particle-opacity);
+  -webkit-mask-image: linear-gradient(
+    180deg,
+    transparent 0%,
+    rgba(0, 0, 0, 0.75) 26%,
+    #000000 84%,
+    transparent 100%
+  );
+  mask-image: linear-gradient(
+    180deg,
+    transparent 0%,
+    rgba(0, 0, 0, 0.75) 26%,
+    #000000 84%,
+    transparent 100%
+  );
+}
+
+.wg-decorator--compact .wg-particle-strip {
+  height: 30px;
+}
+
+.wg-decorator.is-paused *,
+.wg-decorator.is-paused *::before,
+.wg-decorator.is-paused *::after {
+  animation-play-state: paused !important;
+}
+
+/* Snowflakes (3 depth tiers matching reference image.png) */
+.wg-p-snow {
+  position: absolute;
+  top: -6px;
+  left: var(--p-x, 50%);
+  width: var(--p-size, 3px);
+  height: var(--p-size, 3px);
+  border-radius: 50%;
+  background: radial-gradient(circle, #ffffff 42%, rgba(226, 242, 255, 0.2) 100%);
+  box-shadow: 0 0 4px rgba(255, 255, 255, 0.65);
+  opacity: var(--p-alpha, 0.85);
+  animation: wgSnowFall var(--p-dur, 4.2s) linear infinite;
+  animation-delay: var(--p-delay, 0s);
+}
+
+[data-theme='light'] .wg-p-snow,
+.site-root[data-site-theme='light'] .wg-p-snow {
+  background: radial-gradient(circle, #ffffff 55%, rgba(148, 163, 184, 0.55) 100%);
+  box-shadow: 0 0 0 0.6px rgba(51, 65, 85, 0.22);
+}
+
+/* Coldwave diamond dust sparkles */
+.wg-p-diamond {
+  position: absolute;
+  top: -6px;
+  left: var(--p-x, 50%);
+  width: 4px;
+  height: 4px;
+  background: #e0f2fe;
+  clip-path: polygon(50% 0%, 64% 36%, 100% 50%, 64% 64%, 50% 100%, 36% 64%, 0% 50%, 36% 36%);
+  opacity: var(--p-alpha, 0.9);
+  animation: wgBlizzardDrift var(--p-dur, 2.2s) linear infinite;
+  animation-delay: var(--p-delay, 0s);
+}
+
+[data-theme='light'] .wg-p-diamond,
+.site-root[data-site-theme='light'] .wg-p-diamond {
+  background: #3b82f6;
+}
+
+/* Yellow dust fine horizontal olive-khaki silk mist wisps (zero big dot circles) */
+.wg-p-sand {
+  position: absolute;
+  top: var(--p-y, 50%);
+  left: -24px;
+  width: 24px;
+  height: 1.4px;
+  border-radius: 999px;
+  background: linear-gradient(
+    90deg,
+    transparent 0%,
+    rgba(168, 154, 114, 0.58) 50%,
+    transparent 100%
+  );
+  filter: blur(0.5px);
+  opacity: calc(var(--p-alpha, 0.65) * 0.72);
+  animation: wgSandDrift var(--p-dur, 5.2s) linear infinite;
+  animation-delay: var(--p-delay, 0s);
+}
+
+[data-theme='light'] .wg-p-sand,
+.site-root[data-site-theme='light'] .wg-p-sand {
+  background: linear-gradient(
+    90deg,
+    transparent 0%,
+    rgba(122, 110, 76, 0.45) 50%,
+    transparent 100%
+  );
+}
+
+/* Wind gale silver airflow ribbons */
+.wg-p-wind {
+  position: absolute;
+  top: var(--p-y, 45%);
+  left: -32%;
+  width: var(--p-w, 46px);
+  height: 1.2px;
+  border-radius: 999px;
+  background: linear-gradient(
+    90deg,
+    transparent 0%,
+    rgba(241, 245, 249, 0.65) 55%,
+    transparent 100%
+  );
+  opacity: var(--p-alpha, 0.7);
+  animation: wgWindSweep var(--p-dur, 2.4s) ease-in-out infinite;
+  animation-delay: var(--p-delay, 0s);
+}
+
+[data-theme='light'] .wg-p-wind,
+.site-root[data-site-theme='light'] .wg-p-wind {
+  background: linear-gradient(
+    90deg,
+    transparent 0%,
+    rgba(51, 65, 85, 0.36) 55%,
+    transparent 100%
+  );
+}
+
+/* Clear night subtle starlight glints */
+.wg-p-star {
+  position: absolute;
+  top: var(--p-y, 35%);
+  left: var(--p-x, 50%);
+  width: var(--p-size, 2.2px);
+  height: var(--p-size, 2.2px);
+  border-radius: 50%;
+  background: #f8fafc;
+  box-shadow: 0 0 4px rgba(226, 232, 240, 0.85);
+  animation: wgStarTwinkle var(--p-dur, 3.8s) ease-in-out infinite;
+  animation-delay: var(--p-delay, 0s);
+}
+
+[data-theme='light'] .wg-p-star,
+.site-root[data-site-theme='light'] .wg-p-star {
+  background: #475569;
+  box-shadow: 0 0 3px rgba(71, 85, 105, 0.45);
+}
+
+/* ==========================================================================
+   4. TIER 2 GLASS SHEETS, DRAWERS & MODALS (12 App CSS + 3 Site Panels/Modals)
+   Pure CSS pseudo-element injection (0ms JS overhead, zero layout shift)
+   ========================================================================== */
+
+/* Safely ensure positioning context ONLY on non-fixed/non-absolute sheets & site docks */
+html[data-weather-surface]:not([data-weather-disabled='true']) :is(
+  .ui-sheet-box,
+  .pro-sub-sheet,
+  .premium-cbt-sheet,
+  .fitting-style-sheet,
+  .packing-sheet-panel,
+  .resale-kit-sheet,
+  .gap-sheet-panel,
+  .batch-upload-sheet,
+  .care-archive-panel,
+  .store-check-sheet,
+  .store-check-entry-btn,
+  .atelier-mobile-drawer-open-btn,
+  .cbt-feedback-sheet,
+  .ob-sheet,
+  .ob-style-modal-sheet,
+  .ob-resume-banner,
+  .dfp-banner,
+  .site-modal-card,
+  .site-analytics-sheet,
+  .site-hero-proof-card,
+  .site-bottombar-tray,
+  .site-utility-rail,
+  .site-dock,
+  .site-top-3d-dock-inner
+) {
+  position: relative;
+}
+
+/* Shared Tier 2 corner weather veil (::after — never intercepts pointer events) */
+html[data-weather-surface]:not([data-weather-disabled='true']) :is(
+  .ui-sheet-box,
+  .atelier-mobile-drawer-open-btn,
+  .ob-sheet,
+  .ob-style-modal-sheet,
+  .ob-resume-banner,
+  .store-check-sheet,
+  .store-check-entry-btn,
+  .packing-sheet-panel,
+  .resale-kit-sheet,
+  .pro-sub-sheet,
+  .premium-cbt-sheet,
+  .fitting-style-sheet,
+  .gap-sheet-panel,
+  .batch-upload-sheet,
+  .care-archive-panel,
+  .dfp-banner,
+  .cbt-feedback-sheet,
+  .site-hud-panel,
+  .site-hero-proof-card,
+  .site-bottombar-tray,
+  .site-stage-motion-banner,
+  .site-modal-card,
+  .site-analytics-sheet
+)::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  pointer-events: none;
+  z-index: 3;
+  opacity: calc(var(--weather-veil-opacity) * 0.88);
+  -webkit-mask-image: radial-gradient(
+    ellipse 72% 76% at 50% 54%,
+    transparent 52%,
+    rgba(0, 0, 0, 0.52) 82%,
+    #000000 100%
+  );
+  mask-image: radial-gradient(
+    ellipse 72% 76% at 50% 54%,
+    transparent 52%,
+    rgba(0, 0, 0, 0.52) 82%,
+    #000000 100%
+  );
+  transition: opacity 0.35s ease;
+}
+
+/* Tier 2 Snow / Coldwave / Frost / Sleet */
+html[data-weather-veil='frost-veins']:not([data-weather-disabled='true']) :is(
+  .ui-sheet-box, .atelier-mobile-drawer-open-btn, .ob-sheet, .ob-style-modal-sheet, .ob-resume-banner,
+  .store-check-sheet, .store-check-entry-btn, .packing-sheet-panel, .resale-kit-sheet, .pro-sub-sheet,
+  .premium-cbt-sheet, .fitting-style-sheet, .gap-sheet-panel, .batch-upload-sheet, .care-archive-panel,
+  .dfp-banner, .cbt-feedback-sheet, .site-hud-panel, .site-hero-proof-card, .site-bottombar-tray,
+  .site-stage-motion-banner, .site-modal-card, .site-analytics-sheet
+)::after {
+  background-image:
+    var(--wg-frost-svg-dark),
+    linear-gradient(180deg, rgba(244, 249, 255, 0.34) 0%, rgba(224, 242, 254, 0.08) 12%, transparent 28%);
+  background-size: 190px 125px, 100% 100%;
+  box-shadow: inset 0 2.5px 0 rgba(244, 249, 255, 0.72), inset 0 5px 12px rgba(186, 230, 253, 0.22);
+}
+
+html[data-theme='light'][data-weather-veil='frost-veins']:not([data-weather-disabled='true']) :is(
+  .ui-sheet-box, .atelier-mobile-drawer-open-btn, .ob-sheet, .ob-style-modal-sheet, .ob-resume-banner,
+  .store-check-sheet, .store-check-entry-btn, .packing-sheet-panel, .resale-kit-sheet, .pro-sub-sheet,
+  .premium-cbt-sheet, .fitting-style-sheet, .gap-sheet-panel, .batch-upload-sheet, .care-archive-panel,
+  .dfp-banner, .cbt-feedback-sheet
+)::after,
+html[data-weather-veil='frost-veins']:not([data-weather-disabled='true']) .site-root[data-site-theme='light'] :is(
+  .site-hud-panel, .site-hero-proof-card, .site-bottombar-tray, .site-stage-motion-banner, .site-modal-card, .site-analytics-sheet
+)::after {
+  background-image:
+    var(--wg-frost-svg-light),
+    linear-gradient(180deg, rgba(226, 238, 250, 0.5) 0%, rgba(148, 163, 184, 0.1) 14%, transparent 30%);
+  box-shadow: inset 0 2.5px 0 rgba(255, 255, 255, 0.92), inset 0 4px 10px rgba(71, 85, 105, 0.14);
+}
+
+/* Tier 2 Rain / Drizzle / Sunshower / Thunderstorm / Sleet — live rain flowing INSIDE glass panes */
+html:is([data-weather-veil='condensation-beads'], [data-weather-veil='sleet-frost']):not([data-weather-disabled='true']) :is(
+  .ui-sheet-box, .atelier-mobile-drawer-open-btn, .ob-sheet, .ob-style-modal-sheet, .ob-resume-banner,
+  .store-check-sheet, .store-check-entry-btn, .packing-sheet-panel, .resale-kit-sheet, .pro-sub-sheet,
+  .premium-cbt-sheet, .fitting-style-sheet, .gap-sheet-panel, .batch-upload-sheet, .care-archive-panel,
+  .dfp-banner, .cbt-feedback-sheet, .site-hud-panel, .site-hero-proof-card, .site-bottombar-tray,
+  .site-stage-motion-banner, .site-modal-card, .site-analytics-sheet
+)::after {
+  background-image:
+    var(--wg-rainflow-svg-dark),
+    var(--wg-droplets-svg-dark),
+    linear-gradient(180deg, rgba(219, 234, 254, 0.24) 0%, transparent 18%);
+  background-size: 140px 140px, 168px 112px, 100% 100%;
+  background-position: 0 0, 0 0, 0 0;
+  -webkit-mask-image: radial-gradient(
+    ellipse 72% 74% at 50% 56%,
+    rgba(0, 0, 0, 0.24) 46%,
+    rgba(0, 0, 0, 0.68) 78%,
+    #000000 100%
+  );
+  mask-image: radial-gradient(
+    ellipse 72% 74% at 50% 56%,
+    rgba(0, 0, 0, 0.24) 46%,
+    rgba(0, 0, 0, 0.68) 78%,
+    #000000 100%
+  );
+  animation: wgTier2RainFlow 7.2s linear infinite;
+  box-shadow: inset 0 1.5px 0 rgba(224, 242, 254, 0.56), inset 0 4px 12px rgba(148, 197, 248, 0.16);
+}
+
+html[data-weather-surface='drizzle']:not([data-weather-disabled='true']) :is(
+  .ui-sheet-box, .atelier-mobile-drawer-open-btn, .ob-sheet, .ob-style-modal-sheet, .ob-resume-banner,
+  .store-check-sheet, .store-check-entry-btn, .packing-sheet-panel, .resale-kit-sheet, .pro-sub-sheet,
+  .premium-cbt-sheet, .fitting-style-sheet, .gap-sheet-panel, .batch-upload-sheet, .care-archive-panel,
+  .dfp-banner, .cbt-feedback-sheet, .site-hud-panel, .site-hero-proof-card, .site-bottombar-tray,
+  .site-stage-motion-banner, .site-modal-card, .site-analytics-sheet
+)::after {
+  animation-duration: 10.5s;
+}
+
+html[data-weather-severity='heavy']:is([data-weather-veil='condensation-beads'], [data-weather-veil='sleet-frost']):not([data-weather-disabled='true']) :is(
+  .ui-sheet-box, .atelier-mobile-drawer-open-btn, .ob-sheet, .ob-style-modal-sheet, .ob-resume-banner,
+  .store-check-sheet, .store-check-entry-btn, .packing-sheet-panel, .resale-kit-sheet, .pro-sub-sheet,
+  .premium-cbt-sheet, .fitting-style-sheet, .gap-sheet-panel, .batch-upload-sheet, .care-archive-panel,
+  .dfp-banner, .cbt-feedback-sheet, .site-hud-panel, .site-hero-proof-card, .site-bottombar-tray,
+  .site-stage-motion-banner, .site-modal-card, .site-analytics-sheet
+)::after {
+  animation-duration: 4.8s;
+}
+
+html[data-theme='light']:is([data-weather-veil='condensation-beads'], [data-weather-veil='sleet-frost']):not([data-weather-disabled='true']) :is(
+  .ui-sheet-box, .atelier-mobile-drawer-open-btn, .ob-sheet, .ob-style-modal-sheet, .ob-resume-banner,
+  .store-check-sheet, .store-check-entry-btn, .packing-sheet-panel, .resale-kit-sheet, .pro-sub-sheet,
+  .premium-cbt-sheet, .fitting-style-sheet, .gap-sheet-panel, .batch-upload-sheet, .care-archive-panel,
+  .dfp-banner, .cbt-feedback-sheet
+)::after,
+html:is([data-weather-veil='condensation-beads'], [data-weather-veil='sleet-frost']):not([data-weather-disabled='true']) .site-root[data-site-theme='light'] :is(
+  .site-hud-panel, .site-hero-proof-card, .site-bottombar-tray, .site-stage-motion-banner, .site-modal-card, .site-analytics-sheet
+)::after {
+  background-image:
+    var(--wg-rainflow-svg-light),
+    var(--wg-droplets-svg-light),
+    linear-gradient(180deg, rgba(148, 163, 184, 0.18) 0%, transparent 18%);
+  background-size: 140px 140px, 168px 112px, 100% 100%;
+  box-shadow: inset 0 1.5px 0 rgba(255, 255, 255, 0.92), inset 0 3px 8px rgba(51, 65, 85, 0.12);
+}
+
+/* Tier 2 Sunshower Prism Top Sheen (Dark + explicit Light specificity) */
+html[data-weather-surface='sunshower']:not([data-weather-disabled='true']) :is(
+  .ui-sheet-box, .ob-sheet, .store-check-sheet, .packing-sheet-panel, .resale-kit-sheet,
+  .pro-sub-sheet, .premium-cbt-sheet, .fitting-style-sheet, .gap-sheet-panel, .batch-upload-sheet,
+  .care-archive-panel, .cbt-feedback-sheet, .site-hud-panel, .site-modal-card, .site-analytics-sheet
+)::after {
+  box-shadow:
+    inset 0 2px 0 rgba(255, 232, 182, 0.56),
+    inset 0 6px 14px rgba(173, 216, 255, 0.18);
+}
+
+html[data-theme='light'][data-weather-surface='sunshower']:not([data-weather-disabled='true']) :is(
+  .ui-sheet-box, .ob-sheet, .store-check-sheet, .packing-sheet-panel, .resale-kit-sheet,
+  .pro-sub-sheet, .premium-cbt-sheet, .fitting-style-sheet, .gap-sheet-panel, .batch-upload-sheet,
+  .care-archive-panel, .cbt-feedback-sheet
+)::after,
+html[data-weather-surface='sunshower']:not([data-weather-disabled='true']) .site-root[data-site-theme='light'] :is(
+  .site-hud-panel, .site-modal-card, .site-analytics-sheet
+)::after {
+  box-shadow:
+    inset 0 2px 0 rgba(217, 165, 78, 0.58),
+    inset 0 6px 14px rgba(147, 197, 253, 0.22);
+}
+
+/* Tier 2 Yellow Dust / Fine Dust — olive-khaki silk mist (distinct from Golden Hour) */
+html[data-weather-veil='mineral-grain']:not([data-weather-disabled='true']) :is(
+  .ui-sheet-box, .atelier-mobile-drawer-open-btn, .ob-sheet, .ob-style-modal-sheet, .ob-resume-banner,
+  .store-check-sheet, .store-check-entry-btn, .packing-sheet-panel, .resale-kit-sheet, .pro-sub-sheet,
+  .premium-cbt-sheet, .fitting-style-sheet, .gap-sheet-panel, .batch-upload-sheet, .care-archive-panel,
+  .dfp-banner, .cbt-feedback-sheet, .site-hud-panel, .site-hero-proof-card, .site-bottombar-tray,
+  .site-stage-motion-banner, .site-modal-card, .site-analytics-sheet
+)::after {
+  background-image:
+    var(--wg-dust-svg),
+    linear-gradient(180deg, rgba(154, 142, 102, 0.28) 0%, transparent 24%);
+  background-size: 210px 104px, 100% 100%;
+  box-shadow: inset 0 2px 0 rgba(168, 154, 114, 0.58), inset 0 5px 14px rgba(122, 110, 76, 0.18);
+}
+
+/* Tier 2 Fog / Overcast Mist */
+html[data-weather-veil='mist-halo']:not([data-weather-disabled='true']) :is(
+  .ui-sheet-box, .atelier-mobile-drawer-open-btn, .ob-sheet, .ob-style-modal-sheet, .ob-resume-banner,
+  .store-check-sheet, .store-check-entry-btn, .packing-sheet-panel, .resale-kit-sheet, .pro-sub-sheet,
+  .premium-cbt-sheet, .fitting-style-sheet, .gap-sheet-panel, .batch-upload-sheet, .care-archive-panel,
+  .dfp-banner, .cbt-feedback-sheet, .site-hud-panel, .site-hero-proof-card, .site-bottombar-tray,
+  .site-stage-motion-banner, .site-modal-card, .site-analytics-sheet
+)::after {
+  background-image: linear-gradient(180deg, rgba(226, 232, 240, 0.24) 0%, transparent 28%);
+  box-shadow: inset 0 1.5px 12px rgba(226, 232, 240, 0.24);
+}
+
+/* Tier 2 Golden Hour / Heatwave — vivid coral-amber-gold horizon wash */
+html[data-weather-veil='horizon-glow']:not([data-weather-disabled='true']) :is(
+  .ui-sheet-box, .atelier-mobile-drawer-open-btn, .ob-sheet, .ob-style-modal-sheet, .ob-resume-banner,
+  .store-check-sheet, .store-check-entry-btn, .packing-sheet-panel, .resale-kit-sheet, .pro-sub-sheet,
+  .premium-cbt-sheet, .fitting-style-sheet, .gap-sheet-panel, .batch-upload-sheet, .care-archive-panel,
+  .dfp-banner, .cbt-feedback-sheet, .site-hud-panel, .site-hero-proof-card, .site-bottombar-tray,
+  .site-stage-motion-banner, .site-modal-card, .site-analytics-sheet
+)::after {
+  background-image: linear-gradient(
+    180deg,
+    rgba(255, 118, 72, 0.28) 0%,
+    rgba(255, 184, 76, 0.16) 14%,
+    transparent 30%
+  );
+  box-shadow: inset 0 2px 0 rgba(255, 196, 98, 0.72), inset 0 6px 16px rgba(255, 112, 68, 0.2);
+}
+
+/* Tier 2 Earthquake — corner stress hairline cracks */
+html[data-weather-veil='seismic-crack']:not([data-weather-disabled='true']) :is(
+  .ui-sheet-box, .atelier-mobile-drawer-open-btn, .ob-sheet, .ob-style-modal-sheet, .ob-resume-banner,
+  .store-check-sheet, .store-check-entry-btn, .packing-sheet-panel, .resale-kit-sheet, .pro-sub-sheet,
+  .premium-cbt-sheet, .fitting-style-sheet, .gap-sheet-panel, .batch-upload-sheet, .care-archive-panel,
+  .dfp-banner, .cbt-feedback-sheet, .site-hud-panel, .site-hero-proof-card, .site-bottombar-tray,
+  .site-stage-motion-banner, .site-modal-card, .site-analytics-sheet
+)::after {
+  background-image:
+    var(--wg-crack-svg-dark),
+    linear-gradient(180deg, rgba(248, 150, 96, 0.18) 0%, transparent 22%);
+  background-size: 180px 120px, 100% 100%;
+  box-shadow: inset 0 1.5px 0 rgba(226, 232, 240, 0.52);
+}
+
+/* Tier 2 Wind Gale / Clear Day / Clear Night */
+html:is([data-weather-veil='air-sheen'], [data-weather-veil='crystal-clear'], [data-weather-veil='moonlight-wash']):not([data-weather-disabled='true']) :is(
+  .ui-sheet-box, .atelier-mobile-drawer-open-btn, .ob-sheet, .ob-style-modal-sheet, .ob-resume-banner,
+  .store-check-sheet, .store-check-entry-btn, .packing-sheet-panel, .resale-kit-sheet, .pro-sub-sheet,
+  .premium-cbt-sheet, .fitting-style-sheet, .gap-sheet-panel, .batch-upload-sheet, .care-archive-panel,
+  .dfp-banner, .cbt-feedback-sheet, .site-hud-panel, .site-hero-proof-card, .site-bottombar-tray,
+  .site-stage-motion-banner, .site-modal-card, .site-analytics-sheet
+)::after {
+  box-shadow: inset 0 1px 0 rgba(245, 245, 247, 0.34);
+}
+
+/* Scrollable overflow-y:auto sheets use a soft top-feathered weather band so scrolling never shows a hard edge */
+html[data-weather-surface]:not([data-weather-disabled='true']) :is(
+  .pro-sub-sheet,
+  .gap-sheet-panel,
+  .cbt-feedback-sheet
+)::after {
+  bottom: auto;
+  height: 112px;
+  -webkit-mask-image: linear-gradient(180deg, #000000 0%, rgba(0, 0, 0, 0.55) 56%, transparent 100%);
+  mask-image: linear-gradient(180deg, #000000 0%, rgba(0, 0, 0, 0.55) 56%, transparent 100%);
+}
+
+/* When Option B Three.js Scissor WebGL overlay is active, yield Tier 2 duplicate CSS veils/rainflow cleanly to GPU */
+html[data-weather-webgl='active']:is(
+  [data-weather-veil='condensation-beads'],
+  [data-weather-veil='sleet-frost'],
+  [data-weather-veil='frost-veins'],
+  [data-weather-veil='mineral-grain'],
+  [data-weather-veil='mist-halo'],
+  [data-weather-veil='horizon-glow'],
+  [data-weather-veil='seismic-crack']
+):not([data-weather-disabled='true']) :is(
+  .ui-sheet-box, .atelier-mobile-drawer-open-btn, .ob-sheet, .ob-style-modal-sheet, .ob-resume-banner,
+  .store-check-sheet, .store-check-entry-btn, .packing-sheet-panel, .resale-kit-sheet, .pro-sub-sheet,
+  .premium-cbt-sheet, .fitting-style-sheet, .gap-sheet-panel, .batch-upload-sheet, .care-archive-panel,
+  .dfp-banner, .cbt-feedback-sheet, .site-hud-panel, .site-hero-proof-card, .site-bottombar-tray,
+  .site-stage-motion-banner, .site-modal-card, .site-analytics-sheet
+)::after {
+  animation: none !important;
+  background-image: none !important;
+}
+
+/* Earthquake subtle irregular P/S-wave tremor using additive CSS `translate` (never clobbers centering `transform`) */
+html[data-weather-surface='earthquake']:not([data-weather-disabled='true']) :is(
+  #floating-glass-tabbar,
+  .weather-island-surface,
+  .cbt-cloud-fab,
+  .site-utility-rail,
+  .site-top-3d-dock-inner,
+  .site-dock,
+  .ui-sheet-box,
+  .site-hud-panel,
+  .site-modal-card
+) {
+  animation: wgEarthquakeTremor 6.8s linear infinite;
+}
+
+/* Fog increases optical depth slightly on all glass layers */
+html[data-weather-surface='fog_mist']:not([data-weather-disabled='true']) {
+  --hig-overlay-blur: calc(max(4px, (var(--hig-nav-bg-opacity, 0.5) - 0.1) * 20px));
+}
+
+/* ==========================================================================
+   5. TIER 3 COMPACT HUD CONTROLS (Studio Floating Controls & Site Secondary CTAs)
+   Zero pseudo-element conflicts (uses border-top + inset shadow only)
+   ========================================================================== */
+
+html:is([data-weather-rim='snow-drift'], [data-weather-rim='ice-glaze'], [data-weather-rim='frost-rime']):not([data-weather-disabled='true']) :is(
+  .studio-stage-blur-switcher,
+  .studio-stage-map-toggle-btn,
+  .atelier-weather-capsule,
+  .site-hero-cta--secondary,
+  .site-brand-pill
+) {
+  border-top-color: rgba(244, 249, 255, 0.84) !important;
+  box-shadow:
+    inset 0 2.5px 0 rgba(244, 249, 255, 0.82),
+    0 6px 16px rgba(15, 23, 42, 0.16);
+}
+
+html:is([data-weather-rim='rain-meniscus'], [data-weather-rim='dew-beads'], [data-weather-rim='sleet-mix']):not([data-weather-disabled='true']) :is(
+  .studio-stage-blur-switcher,
+  .studio-stage-map-toggle-btn,
+  .atelier-weather-capsule,
+  .site-hero-cta--secondary,
+  .site-brand-pill
+) {
+  border-top-color: rgba(219, 234, 254, 0.64) !important;
+  box-shadow:
+    inset 0 1.5px 0 rgba(224, 242, 254, 0.62),
+    0 6px 16px rgba(15, 23, 42, 0.18);
+}
+
+html[data-weather-rim='sand-dust']:not([data-weather-disabled='true']) :is(
+  .studio-stage-blur-switcher,
+  .studio-stage-map-toggle-btn,
+  .atelier-weather-capsule,
+  .site-hero-cta--secondary,
+  .site-brand-pill
+) {
+  border-top-color: rgba(168, 154, 114, 0.72) !important;
+  box-shadow:
+    inset 0 1.5px 0 rgba(168, 154, 114, 0.62),
+    0 6px 16px rgba(84, 74, 48, 0.18);
+}
+
+html[data-weather-rim='golden-horizon']:not([data-weather-disabled='true']) :is(
+  .studio-stage-blur-switcher,
+  .studio-stage-map-toggle-btn,
+  .atelier-weather-capsule,
+  .site-hero-cta--secondary,
+  .site-brand-pill
+) {
+  border-top-color: rgba(255, 186, 86, 0.82) !important;
+  box-shadow:
+    inset 0 2px 0 rgba(255, 210, 120, 0.76),
+    0 6px 18px rgba(180, 68, 30, 0.22);
+}
+
+html[data-weather-rim='fracture-rim']:not([data-weather-disabled='true']) :is(
+  .studio-stage-blur-switcher,
+  .studio-stage-map-toggle-btn,
+  .atelier-weather-capsule,
+  .site-hero-cta--secondary,
+  .site-brand-pill
+) {
+  border-top-color: rgba(248, 150, 96, 0.68) !important;
+  box-shadow:
+    inset 0 1.5px 0 rgba(226, 232, 240, 0.6),
+    0 6px 16px rgba(15, 23, 42, 0.22);
+}
+
+/* ==========================================================================
+   6. KEYFRAMES & ACCESSIBILITY GUARDRAILS
+   ========================================================================== */
+
+@keyframes wgSnowFall {
+  0% {
+    transform: translate3d(0, 0, 0);
+    opacity: 0;
+  }
+  12% {
+    opacity: var(--p-alpha, 0.85);
+  }
+  50% {
+    transform: translate3d(var(--p-sway, 6px), 26px, 0);
+  }
+  88% {
+    opacity: var(--p-alpha, 0.85);
+  }
+  100% {
+    transform: translate3d(calc(var(--p-sway, 6px) * -0.5), 52px, 0);
+    opacity: 0;
+  }
+}
+
+@keyframes wgInGlassRainFall {
+  0% {
+    transform: translate3d(6px, 0, 0) rotate(11deg);
+    opacity: 0;
+  }
+  12% {
+    opacity: var(--p-alpha, 0.72);
+  }
+  84% {
+    opacity: var(--p-alpha, 0.72);
+  }
+  100% {
+    transform: translate3d(
+        calc(6px - var(--wg-rain-travel, 120px) * 0.194),
+        var(--wg-rain-travel, 120px),
+        0
+      )
+      rotate(11deg);
+    opacity: 0;
+  }
+}
+
+@keyframes wgWindowDropSlide {
+  0% {
+    transform: translate3d(0, 0, 0) scale(calc(var(--drop-scale, 1) * 0.68));
+    opacity: 0;
+  }
+  12% {
+    transform: translate3d(0, 10px, 0) scale(var(--drop-scale, 1));
+    opacity: 0.92;
+  }
+  28% {
+    transform: translate3d(0, 14px, 0) scale(calc(var(--drop-scale, 1) * 1.04));
+    opacity: 0.92;
+  }
+  46% {
+    transform: translate3d(-1px, calc(var(--wg-drop-travel, 96px) * 0.44), 0)
+      scale(var(--drop-scale, 1));
+    opacity: 0.88;
+  }
+  84% {
+    transform: translate3d(-2px, var(--wg-drop-travel, 96px), 0)
+      scale(calc(var(--drop-scale, 1) * 0.94));
+    opacity: 0.62;
+  }
+  100% {
+    transform: translate3d(-3px, calc(var(--wg-drop-travel, 96px) + 16px), 0)
+      scale(calc(var(--drop-scale, 1) * 0.7));
+    opacity: 0;
+  }
+}
+
+/* Seamless tile wrap: (-140px, 840px) is (-1x, +6x) of 140x140 tile & exact -1/6 stroke slope */
+@keyframes wgTier2RainFlow {
+  0% {
+    background-position: 0 0, 0 0, 0 0;
+  }
+  100% {
+    background-position: -140px 840px, 0 0, 0 0;
+  }
+}
+
+@keyframes wgBlizzardDrift {
+  0% {
+    transform: translate3d(-10px, 0, 0) rotate(0deg);
+    opacity: 0;
+  }
+  18% {
+    opacity: var(--p-alpha, 0.9);
+  }
+  82% {
+    opacity: var(--p-alpha, 0.9);
+  }
+  100% {
+    transform: translate3d(24px, 50px, 0) rotate(140deg);
+    opacity: 0;
+  }
+}
+
+@keyframes wgSandDrift {
+  0% {
+    transform: translate3d(0, 0, 0);
+    opacity: 0;
+  }
+  15% {
+    opacity: var(--p-alpha, 0.72);
+  }
+  50% {
+    transform: translate3d(160px, -4px, 0);
+  }
+  85% {
+    opacity: var(--p-alpha, 0.72);
+  }
+  100% {
+    transform: translate3d(340px, 3px, 0);
+    opacity: 0;
+  }
+}
+
+@keyframes wgWindSweep {
+  0% {
+    transform: translate3d(0, 0, 0);
+    opacity: 0;
+  }
+  20% {
+    opacity: var(--p-alpha, 0.72);
+  }
+  80% {
+    opacity: var(--p-alpha, 0.72);
+  }
+  100% {
+    transform: translate3d(360px, -3px, 0);
+    opacity: 0;
+  }
+}
+
+@keyframes wgStarTwinkle {
+  0%,
+  100% {
+    opacity: 0.22;
+    transform: scale(0.82);
+  }
+  50% {
+    opacity: 0.95;
+    transform: scale(1.18);
+  }
+}
+
+@keyframes wgPrismBreathe {
+  0%,
+  100% {
+    opacity: 0.72;
+    transform: scaleX(0.96);
+  }
+  50% {
+    opacity: 1;
+    transform: scaleX(1.03);
+  }
+}
+
+@keyframes wgSunbeamSweep {
+  0%,
+  55% {
+    transform: translate3d(0, 0, 0);
+    opacity: 0;
+  }
+  70% {
+    opacity: 0.95;
+  }
+  100% {
+    transform: translate3d(270%, 0, 0);
+    opacity: 0;
+  }
+}
+
+/* Irregular non-periodic multi-hit lightning sequence across a 17.3s prime cycle */
+@keyframes wgLightningFlash {
+  0%,
+  12%,
+  13.2%,
+  14.8%,
+  40.5%,
+  41.6%,
+  77%,
+  78.2%,
+  79.4%,
+  80.8%,
+  100% {
+    opacity: 0;
+  }
+  12.4% {
+    opacity: 0.96;
+  }
+  14% {
+    opacity: 0.62;
+  }
+  41% {
+    opacity: 0.84;
+  }
+  77.6% {
+    opacity: 0.98;
+  }
+  78.8% {
+    opacity: 0.74;
+  }
+  80% {
+    opacity: 0.45;
+  }
+}
+
+/* Irregular P-wave + damped S-wave earthquake micro-tremor (uses additive CSS `translate`) */
+@keyframes wgEarthquakeTremor {
+  0%,
+  16%,
+  36%,
+  66%,
+  86%,
+  100% {
+    translate: 0 0;
+  }
+  18% {
+    translate: 0 -1.2px;
+  }
+  20% {
+    translate: 0 1px;
+  }
+  24% {
+    translate: -2.4px 0.8px;
+  }
+  26% {
+    translate: 2.6px -1px;
+  }
+  28% {
+    translate: -1.8px 0.6px;
+  }
+  30% {
+    translate: 1.4px -0.5px;
+  }
+  33% {
+    translate: -0.7px 0.3px;
+  }
+  69% {
+    translate: 1.8px -0.8px;
+  }
+  72% {
+    translate: -2.2px 0.9px;
+  }
+  75% {
+    translate: 1.5px -0.6px;
+  }
+  78% {
+    translate: -0.9px 0.4px;
+  }
+  82% {
+    translate: 0.4px -0.2px;
+  }
+}
+
+@keyframes wgHeatShimmer {
+  0%,
+  100% {
+    transform: translate3d(0, 0, 0) scaleY(1);
+    opacity: 0.65;
+  }
+  50% {
+    transform: translate3d(0, -1.5px, 0) scaleY(1.22);
+    opacity: 1;
+  }
+}
+
+html[data-weather-paused='true'] .wg-decorator *,
+html[data-weather-paused='true'] .wg-decorator *::before,
+html[data-weather-paused='true'] .wg-decorator *::after,
+html[data-weather-paused='true'] :is(
+  #floating-glass-tabbar, .weather-island-surface, .cbt-cloud-fab,
+  .site-utility-rail, .site-top-3d-dock-inner, .site-dock,
+  .ui-sheet-box, .site-hud-panel, .site-modal-card
+),
+html[data-weather-paused='true'] :is(
+  .ui-sheet-box, .atelier-mobile-drawer-open-btn, .ob-sheet, .ob-style-modal-sheet, .ob-resume-banner,
+  .store-check-sheet, .store-check-entry-btn, .packing-sheet-panel, .resale-kit-sheet, .pro-sub-sheet,
+  .premium-cbt-sheet, .fitting-style-sheet, .gap-sheet-panel, .batch-upload-sheet, .care-archive-panel,
+  .dfp-banner, .cbt-feedback-sheet, .site-hud-panel, .site-hero-proof-card, .site-bottombar-tray,
+  .site-stage-motion-banner, .site-modal-card, .site-analytics-sheet
+)::after {
+  animation-play-state: paused !important;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .wg-particle-strip,
+  .wg-in-glass-rain,
+  .wg-three-scissor-overlay {
+    display: none !important;
+  }
+
+  .wg-accent-layer::before,
+  html[data-weather-surface='earthquake'] :is(
+    #floating-glass-tabbar, .weather-island-surface, .cbt-cloud-fab,
+    .site-utility-rail, .site-top-3d-dock-inner, .site-dock,
+    .ui-sheet-box, .site-hud-panel, .site-modal-card
+  ),
+  html:is([data-weather-veil='condensation-beads'], [data-weather-veil='sleet-frost']) :is(
+    .ui-sheet-box, .atelier-mobile-drawer-open-btn, .ob-sheet, .ob-style-modal-sheet, .ob-resume-banner,
+    .store-check-sheet, .store-check-entry-btn, .packing-sheet-panel, .resale-kit-sheet, .pro-sub-sheet,
+    .premium-cbt-sheet, .fitting-style-sheet, .gap-sheet-panel, .batch-upload-sheet, .care-archive-panel,
+    .dfp-banner, .cbt-feedback-sheet, .site-hud-panel, .site-hero-proof-card, .site-bottombar-tray,
+    .site-stage-motion-banner, .site-modal-card, .site-analytics-sheet
+  )::after {
+    animation: none !important;
+  }
+}
+
+@media (prefers-reduced-transparency: reduce) {
+  :root,
+  .site-root {
+    --weather-veil-opacity: 0.35;
+    --weather-rim-opacity: 0.75;
+  }
+}

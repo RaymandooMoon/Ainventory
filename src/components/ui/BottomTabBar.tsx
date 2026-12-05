@@ -2,6 +2,7 @@ import { CARBON_DOM_CONTRACT } from '../../contracts/carbonDesignContract.ts';
 import { tx } from '../../utils/i18n.ts';
 import type { BottomTabIconProps, BottomTabItem } from './navigationTabs.ts';
 import { cn } from './utils.ts';
+import WeatherGlassDecorator from './WeatherGlassDecorator.tsx';
 import './navigation.css';
 
 export type { BottomTabIconProps, BottomTabItem };
@@ -40,6 +41,7 @@ export function BottomTabBar({
       className={cn('hig-floating-tabbar ui-bottom-tabbar pb-[env(safe-area-inset-bottom)]', className)}
       aria-label={resolvedAriaLabel}
     >
+      <WeatherGlassDecorator />
       {tabs.map(({ key, label, Icon, icon, badge, ariaLabel: itemAriaLabel }) => {
         const isActive = activeTab === key;
 

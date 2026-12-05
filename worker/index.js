@@ -1640,7 +1640,7 @@ const APP_FULL_CSP = [
   "media-src 'self' blob: data:",
   "worker-src 'self' blob:",
   "frame-src 'self' https://accounts.google.com/gsi/",
-  "connect-src 'self' blob: data: https://accounts.google.com/gsi/ https://api.open-meteo.com https://appleid.apple.com https://staticimgly.com https://cdn.jsdelivr.net",
+  "connect-src 'self' blob: data: https://accounts.google.com/gsi/ https://api.open-meteo.com https://air-quality-api.open-meteo.com https://appleid.apple.com https://staticimgly.com https://cdn.jsdelivr.net",
   "object-src 'none'",
   "base-uri 'self'",
   "frame-ancestors 'none'",

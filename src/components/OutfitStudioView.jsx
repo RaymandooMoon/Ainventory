@@ -69,6 +69,7 @@ import {
 import { CITY_COORDS, apiFetch, isDemoVtonAccount } from '../utils/api.ts';
 import { guardUserPermission } from '../utils/accessControl.ts';
 import { fetchDirectOpenMeteoWeather } from '../utils/liveWeatherClient.ts';
+import { syncLiveWeatherSurface } from '../utils/weatherSurfaceTheme.ts';
 import {
   localizeApiMessage,
   localizeBrandName,
@@ -1799,6 +1800,9 @@ export default function OutfitStudioView({
           notifyGmpQuotaExceeded();
         }
         setWeatherPayload(data);
+        if (scenarioKey === 'live' && dayTarget === 'today' && data?.weather) {
+          syncLiveWeatherSurface(data.weather);
+        }
 
         const effectiveW = {
           ...(data?.weather || {}),

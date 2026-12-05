@@ -6,6 +6,13 @@ export interface DirectOpenMeteoOptions {
   readonly dayTarget: 'today' | 'tomorrow';
 }
 
+export interface OpenMeteoAirQuality {
+  readonly pm10?: number;
+  readonly pm25?: number;
+  readonly dust?: number;
+  readonly grade: 'good' | 'moderate' | 'bad' | 'very_bad';
+}
+
 export interface DirectOpenMeteoWeather {
   readonly cityKey: string;
   readonly cityName: string;
@@ -36,6 +43,7 @@ export interface DirectOpenMeteoWeather {
   readonly diffuseRadiation?: number;
   readonly currentPrecipitation?: number;
   readonly isDay?: boolean;
+  readonly airQuality?: OpenMeteoAirQuality;
   readonly isRainy: boolean;
   readonly isRaining: boolean;
   readonly isSnowy: boolean;
@@ -50,6 +58,7 @@ export interface DirectOpenMeteoWeather {
 
 const DIRECT_WEATHER_TTL_MS = 15 * 60 * 1000;
 const DIRECT_OPEN_METEO_TIMEOUT_MS = 5000;
+const DIRECT_AIR_QUALITY_TIMEOUT_MS = 3500;
 const directWeatherCache = new Map<string, { fetchedAt: number; data: DirectOpenMeteoWeather }>();
 
 function weatherCodeToKorean(code: number): string {
@@ -95,6 +104,49 @@ export function buildOpenMeteoForecastUrl(lat: number, lon: number): string {
     '&current=temperature_2m,relative_humidity_2m,weather_code,wind_speed_10m,cloud_cover,visibility,is_day,precipitation,direct_radiation,diffuse_radiation' +
     '&timezone=auto&forecast_days=3'
   );
+}
+
+export function buildOpenMeteoAirQualityUrl(lat: number, lon: number): string {
+  const safeLat = Number(lat).toFixed(4);
+  const safeLon = Number(lon).toFixed(4);
+  return (
+    `https://air-quality-api.open-meteo.com/v1/air-quality?latitude=${safeLat}&longitude=${safeLon}` +
+    '&current=pm10,pm2_5,dust&timezone=auto'
+  );
+}
+
+export function parseOpenMeteoAirQualityPayload(raw: unknown): OpenMeteoAirQuality | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const cur = (raw as { current?: { pm10?: number | null; pm2_5?: number | null; dust?: number | null } }).current;
+  if (!cur || typeof cur !== 'object') return null;
+  const toAqNum = (val: unknown): number | undefined =>
+    val !== null && val !== undefined && val !== '' && Number.isFinite(Number(val))
+      ? Math.round(Number(val))
+      : undefined;
+  const pm10 = toAqNum(cur.pm10);
+  const pm25 = toAqNum(cur.pm2_5);
+  const dust = toAqNum(cur.dust);
+  if (pm10 === undefined && pm25 === undefined && dust === undefined) return null;
+
+  const grade: OpenMeteoAirQuality['grade'] =
+    (dust !== undefined && dust >= 150) ||
+    (pm10 !== undefined && pm10 >= 151) ||
+    (pm25 !== undefined && pm25 >= 76)
+      ? 'very_bad'
+      : (dust !== undefined && dust >= 80) ||
+          (pm10 !== undefined && pm10 >= 81) ||
+          (pm25 !== undefined && pm25 >= 36)
+        ? 'bad'
+        : (pm10 !== undefined && pm10 >= 31) || (pm25 !== undefined && pm25 >= 16)
+          ? 'moderate'
+          : 'good';
+
+  return {
+    ...(pm10 !== undefined ? { pm10 } : {}),
+    ...(pm25 !== undefined ? { pm25 } : {}),
+    ...(dust !== undefined ? { dust } : {}),
+    grade,
+  };
 }
 
 interface RawOpenMeteoPayload {
@@ -173,11 +225,16 @@ export function parseOpenMeteoForecastPayload(
   const windSpeed = Math.round(Number(daily.wind_speed_10m_max?.[idx] ?? currentWindSpeed ?? 10));
   const humidity = currentHumidity ?? (precipProb >= 50 ? 78 : 50);
 
-  const isRainy =
-    precipProb >= 45 ||
+  const currentPrecipVal =
+    cur && cur.precipitation !== null && cur.precipitation !== undefined && Number.isFinite(Number(cur.precipitation))
+      ? Number(cur.precipitation)
+      : undefined;
+  const isRainingNow =
     (code >= 51 && code <= 67) ||
     (code >= 80 && code <= 82) ||
-    code >= 95;
+    code >= 95 ||
+    (currentPrecipVal !== undefined && currentPrecipVal > 0);
+  const isRainy = precipProb >= 45 || isRainingNow;
   const isSnowy = (code >= 71 && code <= 77) || code === 85 || code === 86;
   const isWindy = windSpeed >= 22;
 
@@ -237,13 +294,10 @@ export function parseOpenMeteoForecastPayload(
       cur && Number.isFinite(Number(cur.diffuse_radiation))
         ? Math.round(Number(cur.diffuse_radiation))
         : undefined,
-    currentPrecipitation:
-      cur && Number.isFinite(Number(cur.precipitation))
-        ? Number(cur.precipitation)
-        : undefined,
+    currentPrecipitation: currentPrecipVal,
     isDay: cur && (cur.is_day === 0 || cur.is_day === 1) ? Boolean(cur.is_day) : undefined,
     isRainy,
-    isRaining: isRainy,
+    isRaining: isRainingNow,
     isSnowy,
     isWindy,
     isSimulated: false,
@@ -253,6 +307,32 @@ export function parseOpenMeteoForecastPayload(
     summary: weatherTip,
     weatherTip,
   };
+}
+
+export async function fetchDirectOpenMeteoAirQuality(
+  lat: number,
+  lon: number
+): Promise<OpenMeteoAirQuality | null> {
+  if (typeof fetch !== 'function') return null;
+  if (!Number.isFinite(lat) || !Number.isFinite(lon)) return null;
+
+  try {
+    const url = buildOpenMeteoAirQualityUrl(lat, lon);
+    const controller = typeof AbortController === 'function' ? new AbortController() : null;
+    const timer = controller
+      ? setTimeout(() => controller.abort(), DIRECT_AIR_QUALITY_TIMEOUT_MS)
+      : null;
+    try {
+      const res = await fetch(url, controller ? { signal: controller.signal } : undefined);
+      if (!res.ok) return null;
+      const json = await res.json();
+      return parseOpenMeteoAirQualityPayload(json);
+    } finally {
+      if (timer) clearTimeout(timer);
+    }
+  } catch {
+    return null;
+  }
 }
 
 /**
@@ -283,13 +363,19 @@ export async function fetchDirectOpenMeteoWeather(
       ? setTimeout(() => controller.abort(), DIRECT_OPEN_METEO_TIMEOUT_MS)
       : null;
     try {
-      const res = await fetch(url, controller ? { signal: controller.signal } : undefined);
+      const [res, airQuality] = await Promise.all([
+        fetch(url, controller ? { signal: controller.signal } : undefined),
+        fetchDirectOpenMeteoAirQuality(options.lat, options.lon),
+      ]);
       if (!res.ok) return null;
       const json = await res.json();
       const parsed = parseOpenMeteoForecastPayload(json, options);
       if (!parsed) return null;
-      directWeatherCache.set(cacheKey, { fetchedAt: Date.now(), data: parsed });
-      return parsed;
+      const merged: DirectOpenMeteoWeather = airQuality
+        ? { ...parsed, airQuality }
+        : parsed;
+      directWeatherCache.set(cacheKey, { fetchedAt: Date.now(), data: merged });
+      return merged;
     } finally {
       if (timer) clearTimeout(timer);
     }

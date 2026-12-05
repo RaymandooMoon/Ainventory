@@ -1,0 +1,643 @@
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import { describe, it } from 'node:test';
+import { PREMIUM_FEATURE_CATALOG, PREMIUM_FEATURE_KEYS } from '../../src/shared/premiumFeatures.js';
+import {
+  buildOpenMeteoAirQualityUrl,
+  parseOpenMeteoAirQualityPayload,
+} from '../../src/utils/liveWeatherClient.ts';
+import { selectWeatherParticleLayout } from '../../src/utils/weatherParticleLayout.ts';
+import {
+  canDisableWeatherGlass,
+  classifyWeatherSurface,
+  enforceWeatherGlassEntitlement,
+  formatWeatherSurfaceBadge,
+  getCurrentWeatherSurfaceState,
+  setWeatherGlassDisabled,
+  simulateDisasterWeatherSurface,
+  syncLiveWeatherSurface,
+} from '../../src/utils/weatherSurfaceTheme.ts';
+
+const ROOT = process.cwd();
+
+describe('High-Precision 20-State Live Weather, Air Quality & Disaster Glass Surface Engine', () => {
+  it('detects Sunshower (rain + daylight direct sunlight / partial clouds) with rainbow caustic accent', () => {
+    const state = classifyWeatherSurface({
+      weatherCode: 80,
+      currentPrecipitation: 1.2,
+      tempC: 16,
+      isDay: true,
+      directRadiation: 240,
+      cloudCover: 45,
+      cityName: '서울',
+    });
+    assert.equal(state.surface, 'sunshower');
+    assert.equal(state.rim, 'rain-meniscus');
+    assert.equal(state.veil, 'condensation-beads');
+    assert.equal(state.particles, 'rain-streaks');
+    assert.equal(state.accent, 'rainbow-caustic');
+    assert.equal(state.labelKo, '여우비');
+  });
+
+  it('detects Yellow Dust / High Fine Dust from Open-Meteo Air Quality readings', () => {
+    const aqUrl = buildOpenMeteoAirQualityUrl(37.5665, 126.978);
+    assert.match(aqUrl, /^https:\/\/air-quality-api\.open-meteo\.com\/v1\/air-quality\?/);
+    assert.match(aqUrl, /pm10,pm2_5,dust/);
+
+    const aq = parseOpenMeteoAirQualityPayload({
+      current: { pm10: 142, pm2_5: 54, dust: 118 },
+    });
+    assert.ok(aq);
+    assert.equal(aq.grade, 'bad');
+
+    const state = classifyWeatherSurface({
+      weatherCode: 1,
+      tempC: 14,
+      isDay: true,
+      cloudCover: 25,
+      airQuality: aq,
+    });
+    assert.equal(state.surface, 'yellow_dust');
+    assert.equal(state.rim, 'sand-dust');
+    assert.equal(state.veil, 'mineral-grain');
+    assert.equal(state.particles, 'sand-motes');
+    assert.equal(state.dustOverlay, 'advisory');
+    assert.match(formatWeatherSurfaceBadge(state, 'ko'), /PM10 142/);
+  });
+
+  it('composes Mud Rain compound state when Rain overlaps with Yellow Dust advisory', () => {
+    const state = classifyWeatherSurface({
+      weatherCode: 63,
+      currentPrecipitation: 2.4,
+      tempC: 13,
+      isDay: true,
+      cloudCover: 92,
+      directRadiation: 15,
+      airQuality: { pm10: 110, pm25: 42, dust: 95, grade: 'bad' },
+    });
+    assert.equal(state.surface, 'rain');
+    assert.equal(state.dustOverlay, 'advisory');
+    assert.equal(state.labelKo, '황사비 · 비');
+    assert.equal(state.labelEn, 'Dust Rain');
+  });
+
+  it('distinguishes Drizzle, Rain (moderate/heavy), Thunderstorm, and Sleet accurately', () => {
+    const drizzle = classifyWeatherSurface({
+      weatherCode: 51,
+      currentPrecipitation: 0.2,
+      tempC: 12,
+      isDay: true,
+      cloudCover: 90,
+      directRadiation: 10,
+    });
+    assert.equal(drizzle.surface, 'drizzle');
+    assert.equal(drizzle.rim, 'dew-beads');
+    assert.equal(drizzle.particles, 'drizzle-mist');
+
+    const rain = classifyWeatherSurface({
+      weatherCode: 63,
+      currentPrecipitation: 1.8,
+      tempC: 11,
+      isDay: true,
+      cloudCover: 95,
+      directRadiation: 12,
+    });
+    assert.equal(rain.surface, 'rain');
+    assert.equal(rain.severity, 'moderate');
+
+    const heavyRain = classifyWeatherSurface({
+      weatherCode: 65,
+      currentPrecipitation: 4.2,
+      tempC: 11,
+      isDay: true,
+      cloudCover: 100,
+      directRadiation: 5,
+    });
+    assert.equal(heavyRain.surface, 'rain');
+    assert.equal(heavyRain.severity, 'heavy');
+
+    const thunder = classifyWeatherSurface({
+      weatherCode: 95,
+      currentPrecipitation: 6.5,
+      windSpeed: 28,
+      tempC: 19,
+      isDay: false,
+    });
+    assert.equal(thunder.surface, 'thunderstorm');
+    assert.equal(thunder.accent, 'lightning-glint');
+    assert.equal(thunder.severity, 'heavy');
+
+    const sleet = classifyWeatherSurface({
+      weatherCode: 61,
+      currentPrecipitation: 1.1,
+      tempC: 1,
+      isDay: true,
+      cloudCover: 95,
+    });
+    assert.equal(sleet.surface, 'sleet_freezing');
+    assert.equal(sleet.rim, 'sleet-mix');
+    assert.equal(sleet.particles, 'sleet-mix');
+  });
+
+  it('distinguishes Snow, Blizzard/Coldwave, Morning Frost, Fog, Wind, Heatwave, Golden Hour, Sunbreak, Overcast, Clear Day, and Clear Night', () => {
+    const snow = classifyWeatherSurface({ weatherCode: 73, tempC: -2, windSpeed: 8 });
+    assert.equal(snow.surface, 'snow');
+    assert.equal(snow.rim, 'snow-drift');
+    assert.equal(snow.veil, 'frost-veins');
+    assert.equal(snow.particles, 'snowflakes');
+
+    const blizzard = classifyWeatherSurface({ weatherCode: 75, tempC: -8, windSpeed: 30 });
+    assert.equal(blizzard.surface, 'blizzard_coldwave');
+    assert.equal(blizzard.rim, 'ice-glaze');
+    assert.equal(blizzard.particles, 'ice-diamonds');
+
+    const frost = classifyWeatherSurface({ weatherCode: 0, tempC: 1, humidity: 84, isDay: true });
+    assert.equal(frost.surface, 'frost_morning');
+    assert.equal(frost.rim, 'frost-rime');
+
+    const fog = classifyWeatherSurface({ weatherCode: 45, tempC: 9, visibilityM: 700, isDay: true });
+    assert.equal(fog.surface, 'fog_mist');
+    assert.equal(fog.severity, 'heavy');
+
+    const wind = classifyWeatherSurface({ weatherCode: 1, tempC: 15, windSpeed: 27, isDay: true });
+    assert.equal(wind.surface, 'wind_gale');
+    assert.equal(wind.particles, 'wind-ribbons');
+
+    const heat = classifyWeatherSurface({ weatherCode: 0, tempC: 34, isDay: true });
+    assert.equal(heat.surface, 'heatwave');
+    assert.equal(heat.accent, 'heat-shimmer');
+
+    const sunsetMs = Date.parse('2026-12-05T17:15:00+09:00');
+    const golden = classifyWeatherSurface({
+      weatherCode: 0,
+      tempC: 14,
+      isDay: true,
+      sunrise: '2026-12-05T07:30:00+09:00',
+      sunset: '2026-12-05T17:15:00+09:00',
+      nowMs: sunsetMs - 20 * 60 * 1000,
+    });
+    assert.equal(golden.surface, 'golden_hour');
+    assert.equal(golden.rim, 'golden-horizon');
+    assert.equal(golden.accent, 'sunbeam-sweep');
+
+    const sunbreak = classifyWeatherSurface({
+      weatherCode: 2,
+      tempC: 18,
+      cloudCover: 50,
+      isDay: true,
+      nowMs: Date.parse('2026-12-05T13:00:00+09:00'),
+    });
+    assert.equal(sunbreak.surface, 'sunbreak');
+
+    const overcast = classifyWeatherSurface({
+      weatherCode: 3,
+      tempC: 15,
+      cloudCover: 92,
+      isDay: true,
+      nowMs: Date.parse('2026-12-05T13:00:00+09:00'),
+    });
+    assert.equal(overcast.surface, 'cloudy_overcast');
+
+    const clearDay = classifyWeatherSurface({
+      weatherCode: 0,
+      tempC: 20,
+      cloudCover: 5,
+      directRadiation: 620,
+      isDay: true,
+      nowMs: Date.parse('2026-12-05T13:00:00+09:00'),
+    });
+    assert.equal(clearDay.surface, 'clear_day');
+    assert.equal(clearDay.severity, 'heavy');
+
+    const clearNight = classifyWeatherSurface({
+      weatherCode: 0,
+      tempC: 8,
+      cloudCover: 10,
+      isDay: false,
+      nowMs: Date.parse('2026-12-05T22:00:00+09:00'),
+    });
+    assert.equal(clearNight.surface, 'clear_night');
+    assert.equal(clearNight.particles, 'night-stars');
+  });
+
+  it('strictly gates Clean Glass Mode (turning off weather glass) to Pro and Admin users', () => {
+    assert.equal(canDisableWeatherGlass(null), false);
+    assert.equal(canDisableWeatherGlass({ role: 'member', isPremium: false }), false);
+    assert.equal(canDisableWeatherGlass({ role: 'guest', isSampleDemo: true }), false);
+    assert.equal(canDisableWeatherGlass({ role: 'guest', isSampleDemo: true, isPremium: true }), false);
+    assert.equal(canDisableWeatherGlass({ role: 'site_demo', isSiteDemo: true, isPremium: true }), false);
+    assert.equal(canDisableWeatherGlass({ role: 'site_demo', isPremium: true }), false);
+    assert.equal(canDisableWeatherGlass({ role: 'member', isPremium: true }), true);
+    assert.equal(canDisableWeatherGlass({ role: 'member', subscriptionTier: 'premium' }), true);
+    assert.equal(canDisableWeatherGlass({ role: 'member', subscriptionTier: 'pro' }), true);
+    assert.equal(canDisableWeatherGlass({ role: 'admin', isPremium: false }), true);
+
+    const freeUser = { role: 'member', isPremium: false };
+    const proUser = { role: 'member', isPremium: true };
+
+    // Free user cannot disable live weather glass
+    const rejected = setWeatherGlassDisabled(true, freeUser);
+    assert.equal(rejected.allowed, false);
+    assert.equal(rejected.state.disabled, false);
+
+    // Pro user can disable and re-enable
+    const disabled = setWeatherGlassDisabled(true, proUser);
+    assert.equal(disabled.allowed, true);
+    assert.equal(disabled.state.disabled, true);
+
+    // Downgrading / logging out automatically restores live weather glass ON
+    const reverted = enforceWeatherGlassEntitlement(freeUser);
+    assert.equal(reverted.disabled, false);
+
+    // Clean up toggle back to ON
+    setWeatherGlassDisabled(false, proUser);
+    enforceWeatherGlassEntitlement(null);
+  });
+
+  it('does not misclassify dry clear daylight with later-night daily precipProb as sunshower or rain, and ignores null AQ values', () => {
+    // Open-Meteo Air Quality null values must return null (not coerced to 0)
+    assert.equal(
+      parseOpenMeteoAirQualityPayload({ current: { pm10: null, pm2_5: null, dust: null } }),
+      null
+    );
+
+    // Clear dry afternoon (code 0, precip 0) with 60% rain forecast later tonight must stay clear_day
+    const drySunnyWithNightRainForecast = classifyWeatherSurface({
+      weatherCode: 0,
+      currentWeatherCode: 0,
+      currentPrecipitation: 0,
+      precipProb: 60,
+      isRainy: true,
+      isRaining: false,
+      tempC: 18,
+      cloudCover: 10,
+      directRadiation: 480,
+      isDay: true,
+      nowMs: Date.parse('2026-12-05T13:00:00+09:00'),
+    });
+    assert.equal(drySunnyWithNightRainForecast.surface, 'clear_day');
+
+    // Clear dry afternoon with dust alert + 60% rain forecast tonight must classify as yellow_dust, not rain
+    const dryDustWithNightRain = classifyWeatherSurface({
+      weatherCode: 1,
+      currentPrecipitation: 0,
+      precipProb: 60,
+      isRainy: true,
+      isRaining: false,
+      tempC: 15,
+      cloudCover: 20,
+      isDay: true,
+      airQuality: { pm10: 120, pm25: 48, dust: 105, grade: 'bad' },
+    });
+    assert.equal(dryDustWithNightRain.surface, 'yellow_dust');
+  });
+
+  it('ignores simulated studio scenarios so global glass strictly mirrors live weather', () => {
+    const live = syncLiveWeatherSurface({
+      scenarioKey: 'live',
+      isSimulated: false,
+      weatherCode: 63,
+      currentPrecipitation: 1.9,
+      tempC: 11,
+      isDay: true,
+      cloudCover: 95,
+      directRadiation: 10,
+      cityName: '서울',
+    });
+    assert.equal(live.surface, 'rain');
+
+    // Simulated snow preview must NOT overwrite live global glass
+    syncLiveWeatherSurface({
+      scenarioKey: 'snowy_winter',
+      isSimulated: true,
+      weatherCode: 75,
+      tempC: -4,
+    });
+    assert.equal(getCurrentWeatherSurfaceState().surface, 'rain');
+  });
+
+  it('routes all 6 rain states strictly inside glass panes with balanced left-to-right horizontal spread in regular & compact modes', () => {
+    const rainStates = [
+      classifyWeatherSurface({ weatherCode: 51, currentPrecipitation: 0.2, tempC: 12, isDay: true, cloudCover: 90, directRadiation: 10 }), // drizzle
+      classifyWeatherSurface({ weatherCode: 63, currentPrecipitation: 1.8, tempC: 11, isDay: true, cloudCover: 95, directRadiation: 12 }), // rain
+      classifyWeatherSurface({ weatherCode: 80, currentPrecipitation: 1.2, tempC: 16, isDay: true, cloudCover: 45, directRadiation: 240 }), // sunshower
+      classifyWeatherSurface({ weatherCode: 95, currentPrecipitation: 6.5, windSpeed: 28, tempC: 19, isDay: false }), // thunderstorm
+      classifyWeatherSurface({ weatherCode: 63, currentPrecipitation: 2.0, tempC: 13, isDay: true, cloudCover: 92, directRadiation: 10, airQuality: { pm10: 120, pm25: 45, dust: 100, grade: 'bad' } }), // mud rain
+      classifyWeatherSurface({ weatherCode: 61, currentPrecipitation: 1.1, tempC: 1, isDay: true, cloudCover: 95 }), // sleet_freezing
+    ];
+
+    for (const st of rainStates) {
+      for (const compact of [false, true]) {
+        const layout = selectWeatherParticleLayout(st, compact, false);
+        assert.ok(layout.inGlassRainSeeds.length >= 5, `${st.surface} compact=${compact} needs >=5 streaks`);
+        assert.ok(layout.windowDrops.length >= 4, `${st.surface} compact=${compact} needs >=4 drops`);
+
+        const streakXs = layout.inGlassRainSeeds.map((s) => s.x);
+        const dropXs = layout.windowDrops.map((d) => d.x);
+        assert.ok(Math.min(...streakXs) <= 15 && Math.max(...streakXs) >= 85, `${st.surface} compact=${compact} streaks must span left-to-right`);
+        assert.ok(Math.min(...dropXs) <= 15 && Math.max(...dropXs) >= 85, `${st.surface} compact=${compact} drops must span left-to-right`);
+
+        if (st.surface === 'sleet_freezing') {
+          assert.ok(layout.aboveSeeds.length > 0, 'sleet keeps above-bar snowflakes');
+        } else {
+          assert.equal(layout.aboveSeeds.length, 0, `${st.surface} must have zero above-bar rain strip`);
+        }
+      }
+    }
+
+    // Pro Clean Glass OFF yields zero particles everywhere
+    const disabledLayout = selectWeatherParticleLayout({ ...rainStates[1], disabled: true }, false, false);
+    assert.equal(disabledLayout.aboveSeeds.length, 0);
+    assert.equal(disabledLayout.inGlassRainSeeds.length, 0);
+    assert.equal(disabledLayout.windowDrops.length, 0);
+  });
+
+  it('registers weather_glass_control in PREMIUM_FEATURE_CATALOG and keeps opacity CSS + Worker CSP synced', () => {
+    assert.ok(PREMIUM_FEATURE_KEYS.includes('weather_glass_control'));
+    const entry = PREMIUM_FEATURE_CATALOG.weather_glass_control;
+    assert.ok(entry.titleKo.length > 0 && entry.titleEn.length > 0);
+    assert.ok(entry.descKo.length > 0 && entry.descEn.length > 0);
+
+    const css = fs.readFileSync(
+      path.join(ROOT, 'src/styles/weatherGlassSurface.css'),
+      'utf8'
+    );
+    assert.match(css, /--hig-nav-bg-opacity/);
+    assert.match(css, /--site-ui-alpha/);
+    assert.match(css, /prefers-reduced-motion:\s*reduce/);
+    assert.match(css, /data-weather-disabled='true'/);
+    assert.match(css, /data-weather-paused='true'/);
+    assert.match(css, /\.ui-sheet-box/);
+    assert.doesNotMatch(css, /\.hig-sheet-panel/);
+    assert.match(css, /\.site-bottombar-tray/);
+    assert.match(css, /\.store-check-entry-btn/);
+    assert.match(css, /\.dfp-banner/);
+    assert.match(css, /@keyframes wgInGlassRainFall/);
+    assert.match(css, /@keyframes wgWindowDropSlide/);
+    assert.match(css, /@keyframes wgTier2RainFlow/);
+    assert.match(css, /@keyframes wgEarthquakeTremor/);
+    assert.match(css, /seismic-crack/);
+    assert.match(css, /fracture-rim/);
+    assert.match(css, /\.wg-in-glass-rain/);
+    assert.match(css, /\[data-theme='light'\] \.wg-ig-streak\.wg-ig-tone--dust/);
+    assert.match(css, /\[data-theme='light'\] \.wg-ig-drop\.wg-ig-tone--sun/);
+    assert.match(css, /\[data-theme='light'\] \.wg-ig-drop\.wg-ig-tone--dust/);
+    assert.doesNotMatch(css, /\.wg-p-rain\b/);
+
+    const decoratorSrc = fs.readFileSync(
+      path.join(ROOT, 'src/components/ui/WeatherGlassDecorator.tsx'),
+      'utf8'
+    );
+    assert.match(decoratorSrc, /data-wg-in-glass-rain="true"/);
+    assert.match(decoratorSrc, /selectWeatherParticleLayout/);
+    assert.match(decoratorSrc, /fracture-rim/);
+
+    const workerSrc = fs.readFileSync(path.join(ROOT, 'worker/index.js'), 'utf8');
+    assert.match(workerSrc, /https:\/\/air-quality-api\.open-meteo\.com/);
+  });
+
+  it('classifies Dry Lightning, Typhoon, and Earthquake and supports disaster simulation + live restore', () => {
+    // 1) Dry lightning (no rain, thunder/lightning on dry sky)
+    const dryBolt = classifyWeatherSurface({
+      weatherCode: 95,
+      currentPrecipitation: 0,
+      isRaining: false,
+      hasLightning: true,
+      tempC: 23,
+      isDay: false,
+      condition: '마른 번개',
+    });
+    assert.equal(dryBolt.surface, 'dry_lightning');
+    assert.equal(dryBolt.particles, 'none');
+    assert.equal(dryBolt.accent, 'lightning-glint');
+    assert.equal(dryBolt.labelKo, '마른 번개');
+
+    // 2) Typhoon (extreme wind or storm-force rain)
+    const typhoon = classifyWeatherSurface({
+      weatherCode: 65,
+      currentPrecipitation: 9.2,
+      windSpeed: 72,
+      tempC: 21,
+      isDay: false,
+      condition: '태풍',
+    });
+    assert.equal(typhoon.surface, 'typhoon');
+    assert.equal(typhoon.severity, 'heavy');
+    assert.equal(typhoon.accent, 'lightning-glint');
+    assert.equal(typhoon.labelKo, '태풍');
+
+    // 3) Earthquake (seismic magnitude >= 3.5 or condition)
+    const quake = classifyWeatherSurface({
+      weatherCode: 1,
+      tempC: 15,
+      seismicMagnitude: 5.4,
+      condition: '지진',
+    });
+    assert.equal(quake.surface, 'earthquake');
+    assert.equal(quake.severity, 'heavy');
+    assert.equal(quake.rim, 'fracture-rim');
+    assert.equal(quake.veil, 'seismic-crack');
+    assert.equal(quake.accent, 'seismic-tremor');
+
+    // 4) Live weather sync -> disaster simulation -> clean restore to live weather
+    const liveBaseline = syncLiveWeatherSurface({
+      scenarioKey: 'live',
+      isSimulated: false,
+      weatherCode: 63,
+      currentPrecipitation: 1.8,
+      tempC: 12,
+      isDay: true,
+      cloudCover: 95,
+      directRadiation: 10,
+      cityName: '서울',
+    });
+    assert.equal(liveBaseline.surface, 'rain');
+
+    assert.equal(simulateDisasterWeatherSurface('typhoon').surface, 'typhoon');
+    assert.equal(simulateDisasterWeatherSurface('earthquake').surface, 'earthquake');
+    assert.equal(simulateDisasterWeatherSurface('dry_lightning').surface, 'dry_lightning');
+    assert.equal(simulateDisasterWeatherSurface(null).surface, 'rain');
+  });
+
+  it('maps all 20 weather & disaster states to Option B Three.js Scissor v2.0 uniforms and enforces Metal/WebGL GLSL safety + Studio 3D upgrade', async () => {
+    const { resolveWeatherGlassShaderProfile } = await import(
+      '../../src/three/weatherGlassShaders.ts'
+    );
+
+    const rain = resolveWeatherGlassShaderProfile(
+      classifyWeatherSurface({ weatherCode: 63, currentPrecipitation: 2.0, tempC: 11, isDay: true, cloudCover: 95, directRadiation: 10 })
+    );
+    assert.equal(rain.mode, 1);
+    assert.equal(rain.animate, true);
+    assert.equal(rain.sunshower, 0);
+    assert.equal(rain.typhoon, 0);
+
+    const sunshower = resolveWeatherGlassShaderProfile(
+      classifyWeatherSurface({ weatherCode: 80, currentPrecipitation: 1.2, tempC: 16, isDay: true, cloudCover: 45, directRadiation: 240 })
+    );
+    assert.equal(sunshower.mode, 1);
+    assert.equal(sunshower.sunshower, 1);
+
+    const thunder = resolveWeatherGlassShaderProfile(
+      classifyWeatherSurface({ weatherCode: 95, currentPrecipitation: 6.5, windSpeed: 28, tempC: 19, isDay: false })
+    );
+    assert.equal(thunder.mode, 1);
+    assert.equal(thunder.lightning, 1);
+
+    const dryLightning = resolveWeatherGlassShaderProfile(
+      classifyWeatherSurface({ weatherCode: 95, currentPrecipitation: 0, hasLightning: true, tempC: 22, isDay: false })
+    );
+    assert.equal(dryLightning.mode, 6);
+    assert.equal(dryLightning.lightning, 1);
+    assert.equal(dryLightning.animate, true);
+
+    const typhoon = resolveWeatherGlassShaderProfile(
+      classifyWeatherSurface({ weatherCode: 65, currentPrecipitation: 11.5, windSpeed: 76, tempC: 21, isDay: false })
+    );
+    assert.equal(typhoon.mode, 1);
+    assert.equal(typhoon.typhoon, 1);
+    assert.equal(typhoon.lightning, 1);
+
+    const earthquake = resolveWeatherGlassShaderProfile(
+      classifyWeatherSurface({ weatherCode: 1, tempC: 14, seismicMagnitude: 5.6 })
+    );
+    assert.equal(earthquake.mode, 7);
+    assert.equal(earthquake.animate, true);
+
+    const sleet = resolveWeatherGlassShaderProfile(
+      classifyWeatherSurface({ weatherCode: 61, currentPrecipitation: 1.1, tempC: 1, isDay: true, cloudCover: 95 })
+    );
+    assert.equal(sleet.mode, 1);
+    assert.equal(sleet.sleetFrost, 1);
+
+    const snow = resolveWeatherGlassShaderProfile(
+      classifyWeatherSurface({ weatherCode: 73, tempC: -2, windSpeed: 8 })
+    );
+    assert.equal(snow.mode, 2);
+    assert.equal(snow.snowfall, 1);
+    assert.ok(snow.freezeDepth >= 1.0);
+
+    const coldwave = resolveWeatherGlassShaderProfile(
+      classifyWeatherSurface({ weatherCode: 75, tempC: -10, windSpeed: 30 })
+    );
+    assert.equal(coldwave.mode, 2);
+    assert.equal(coldwave.snowfall, 1);
+    assert.ok(coldwave.freezeDepth > 1.2);
+
+    const dust = resolveWeatherGlassShaderProfile(
+      classifyWeatherSurface({ weatherCode: 1, tempC: 14, isDay: true, cloudCover: 25, airQuality: { pm10: 142, pm25: 54, dust: 118, grade: 'bad' } })
+    );
+    assert.equal(dust.mode, 3);
+    assert.equal(dust.dustOverlay, 1);
+
+    const fog = resolveWeatherGlassShaderProfile(
+      classifyWeatherSurface({ weatherCode: 45, tempC: 8, visibilityM: 600, isDay: true })
+    );
+    assert.equal(fog.mode, 4);
+
+    const golden = resolveWeatherGlassShaderProfile(
+      classifyWeatherSurface({
+        weatherCode: 0,
+        tempC: 14,
+        isDay: true,
+        sunrise: '2026-12-05T07:30:00+09:00',
+        sunset: '2026-12-05T17:15:00+09:00',
+        nowMs: Date.parse('2026-12-05T16:55:00+09:00'),
+      })
+    );
+    assert.equal(golden.mode, 5);
+    assert.ok(golden.intensity >= 1.2);
+
+    const disabled = resolveWeatherGlassShaderProfile({
+      ...classifyWeatherSurface({ weatherCode: 63, currentPrecipitation: 2.0, tempC: 11 }),
+      disabled: true,
+    });
+    assert.equal(disabled.mode, 0);
+    assert.equal(disabled.animate, false);
+
+    // GLSL Metal / WebGL1-2 compatibility checks on stripped code (zero pow(), round(), inverted smoothstep, or unguarded atan)
+    const stripComments = (code: string) =>
+      code.replace(/\/\*[\s\S]*?\*\/|\/\/[^\n]*/g, '');
+    const glassShaderSrc = fs.readFileSync(
+      path.join(ROOT, 'src/three/weatherGlassShaders.ts'),
+      'utf8'
+    );
+    const studioShaderSrc = fs.readFileSync(
+      path.join(ROOT, 'src/three/studioWeatherShaders.ts'),
+      'utf8'
+    );
+    for (const [name, rawSrc] of [
+      ['weatherGlassShaders.ts', glassShaderSrc],
+      ['studioWeatherShaders.ts', studioShaderSrc],
+    ] as const) {
+      const codeOnly = stripComments(rawSrc);
+      assert.doesNotMatch(codeOnly, /\bpow\s*\(/, `${name} avoids pow() Metal NaN hazards`);
+      assert.doesNotMatch(codeOnly, /\bround\s*\(/, `${name} avoids WebGL1-unsupported round()`);
+      assert.doesNotMatch(
+        codeOnly,
+        /smoothstep\(\s*(?:1\.0|dropRadius[^,]*|rad|0\.35|dropY\s*\+)\s*,\s*(?:0\.0|0\.12|rad\s*\*\s*0\.25|dropY\s*-)/,
+        `${name} avoids inverted smoothstep(hi, lo, x) GLSL ES / Metal UB`
+      );
+    }
+    assert.match(glassShaderSrc, /sdRoundedBox4/);
+    assert.match(glassShaderSrc, /stickSlip/);
+    assert.match(glassShaderSrc, /evalIrregularLightning/);
+    assert.match(glassShaderSrc, /evalSilkField/);
+    assert.match(glassShaderSrc, /silkFluidWave/);
+    assert.match(glassShaderSrc, /antigravityIceFrost/);
+    assert.match(glassShaderSrc, /inGlassSnowLayer/);
+    assert.match(glassShaderSrc, /meltingSlushLayer/);
+    assert.match(glassShaderSrc, /evalSeismicBurst/);
+    assert.match(glassShaderSrc, /glassFractureCracks/);
+    assert.match(glassShaderSrc, /cDist > 0\.001 \? atan\(cornerVec\.y, cornerVec\.x\) : 0\.0/);
+    assert.match(studioShaderSrc, /r > 0\.0001 \? atan\(p\.y, p\.x\) : 0\.0/);
+    assert.match(studioShaderSrc, /isSleetSnow/);
+    assert.match(studioShaderSrc, /uTyphoon/);
+
+    // Verify Option B Scissor overlay safety guardrails, v2.0 uniforms & real modal backdrop occlusion
+    const overlaySrc = fs.readFileSync(
+      path.join(ROOT, 'src/components/ui/WeatherGlassThreeOverlay.tsx'),
+      'utf8'
+    );
+    assert.match(overlaySrc, /setScissorTest\(true\)/);
+    assert.match(overlaySrc, /setScissor\(/);
+    assert.match(overlaySrc, /webglcontextlost/);
+    assert.match(overlaySrc, /isSoftwareWebGlContext/);
+    assert.match(overlaySrc, /resolveTopmostVisibleBackdrop/);
+    assert.match(overlaySrc, /uniforms\.uTyphoon\.value/);
+    assert.match(overlaySrc, /uniforms\.uSnowfall\.value/);
+    assert.match(overlaySrc, /uniforms\.uFreezeDepth\.value/);
+    assert.match(overlaySrc, /\.weather-island-portal-root/);
+    assert.match(overlaySrc, /\.ob-overlay/);
+    assert.match(overlaySrc, /aria-modal="true"/);
+    assert.doesNotMatch(overlaySrc, /\.weather-island-backdrop/);
+    assert.doesNotMatch(overlaySrc, /\.ob-backdrop/);
+
+    // Verify zero-three deferred host prevents eager Three.js download before First Paint
+    const hostSrc = fs.readFileSync(
+      path.join(ROOT, 'src/components/ui/WeatherGlassThreeHost.tsx'),
+      'utf8'
+    );
+    assert.match(hostSrc, /scheduleIdleTask/);
+    assert.match(hostSrc, /weatherSurfaceUsesWebGlOverlay/);
+    assert.match(hostSrc, /SilentWeatherGlassBoundary/);
+
+    // Verify StudioThreeStageLayer upgraded away from low-quality primitive rain rods & supports v2.0 weather/disaster modes
+    const studioSrc = fs.readFileSync(
+      path.join(ROOT, 'src/components/three/StudioThreeStageLayer.tsx'),
+      'utf8'
+    );
+    assert.match(studioSrc, /createStudioPrecipSystem/);
+    assert.match(studioSrc, /createStudioRippleSystem/);
+    assert.match(studioSrc, /createStudioBokehMoteSystem/);
+    assert.match(studioSrc, /evalStudioLightningFlash/);
+    assert.match(studioSrc, /evalStudioSeismicJitter/);
+    assert.match(studioSrc, /precipUniforms\.uTyphoon\.value/);
+    assert.match(studioSrc, /precipUniforms\.uMode\.value = 3/);
+    assert.match(studioSrc, /subscribeWeatherSurface/);
+    assert.doesNotMatch(studioSrc, /new THREE\.CylinderGeometry\(/);
+    assert.doesNotMatch(studioSrc, /new THREE\.RingGeometry\(/);
+    assert.doesNotMatch(studioSrc, /new THREE\.OctahedronGeometry\(/);
+  });
+});

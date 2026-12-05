@@ -8,6 +8,7 @@ import {
   Globe,
   KeyRound,
   Link2,
+  Lock,
   LogOut,
   Moon,
   Palette,
@@ -59,6 +60,13 @@ import {
   setAdminCurrencyBalance,
 } from '../utils/stageBackgroundCatalog.ts';
 import { runCircularThemeTransition } from '../utils/themeTransition.ts';
+import {
+  canDisableWeatherGlass,
+  formatWeatherSurfaceBadge,
+  getCurrentWeatherSurfaceState,
+  setWeatherGlassDisabled,
+  subscribeWeatherSurface,
+} from '../utils/weatherSurfaceTheme.ts';
 import BrandLogo from './auth/BrandLogo.tsx';
 import AiConnectorSettingsPanel from './ai/AiConnectorSettingsPanel.tsx';
 import { LegalDisclosureModal, ResponsiveSheetModal } from './common/AppUI.jsx';
@@ -91,10 +99,62 @@ function AccountSettingsContent({
 }) {
   const [themePref, setThemePref] = useState(() => getStoredThemePreference());
   const [navOpacity, setNavOpacity] = useState(() => getStoredNavOpacity());
+  const [weatherSurface, setWeatherSurface] = useState(() => getCurrentWeatherSurfaceState());
   const [queueCount, setQueueCount] = useState(0);
   const [confirmDeleteStep, setConfirmDeleteStep] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const [syncing, setSyncing] = useState(false);
+  const canToggleWeatherGlass = canDisableWeatherGlass(user);
+
+  useEffect(() => subscribeWeatherSurface(setWeatherSurface), []);
+
+  const handleToggleWeatherGlass = () => {
+    triggerHaptic('selection');
+    if (weatherSurface.disabled) {
+      const res = setWeatherGlassDisabled(false, user);
+      setWeatherSurface(res.state);
+      emitStatusCapsule(
+        tx(lang, '실시간 날씨 글래스를 켰어요', 'Live weather glass enabled')
+      );
+      return;
+    }
+
+    if (!canToggleWeatherGlass) {
+      if (isSiteDemo || user?.isSampleDemo) {
+        emitStatusCapsule(
+          tx(
+            lang,
+            '클린 글래스 전환은 로그인한 Pro 계정에서 쓸 수 있어요',
+            'Sign in with a Pro account to use Clean Glass'
+          )
+        );
+        return;
+      }
+      if (typeof onRequestPremiumFeature === 'function') {
+        onRequestPremiumFeature('weather_glass_control', () => {
+          const unlocked = setWeatherGlassDisabled(true, {
+            ...(user || {}),
+            isPremium: true,
+          });
+          setWeatherSurface(unlocked.state);
+          emitStatusCapsule(
+            tx(lang, '클린 글래스로 바꿨어요', 'Switched to Clean Glass')
+          );
+        });
+      } else {
+        onOpenProSubscription?.();
+      }
+      return;
+    }
+
+    const res = setWeatherGlassDisabled(true, user);
+    setWeatherSurface(res.state);
+    if (res.allowed) {
+      emitStatusCapsule(
+        tx(lang, '클린 글래스로 바꿨어요', 'Switched to Clean Glass')
+      );
+    }
+  };
   const isAdminUser =
     user?.role === 'admin' ||
     user?.username === 'admin' ||
@@ -1132,6 +1192,136 @@ function AccountSettingsContent({
             }}
           >
             <span>{tx(lang, '기본 50%', 'Default 50%')}</span>
+          </button>
+        </div>
+        <div
+          className="hig-sheet-row-between"
+          data-weather-glass-setting-row="true"
+          style={{
+            marginTop: 12,
+            paddingTop: 12,
+            borderTop: '1px solid var(--card-border, rgba(128,128,128,0.16))',
+            gap: 12,
+            alignItems: 'center',
+          }}
+        >
+          <div style={{ minWidth: 0, flex: 1 }}>
+            <div
+              className="hig-caption"
+              style={{
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: 6,
+                fontWeight: 620,
+                color: 'var(--ink-primary)',
+              }}
+            >
+              <span>{tx(lang, '실시간 날씨 글래스', 'Live Weather Glass')}</span>
+              {!canToggleWeatherGlass && (
+                <span
+                  data-weather-glass-pro-badge="true"
+                  style={{
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: 3,
+                    padding: '1px 6px',
+                    borderRadius: 999,
+                    fontSize: '0.68rem',
+                    fontWeight: 700,
+                    letterSpacing: '0.02em',
+                    border: '1px solid var(--card-border, rgba(128,128,128,0.28))',
+                    color: 'var(--ink-secondary)',
+                  }}
+                >
+                  <Lock size={10} aria-hidden="true" />
+                  <span>Pro</span>
+                </span>
+              )}
+            </div>
+            <div
+              className="hig-caption tabular-nums"
+              data-weather-glass-live-status="true"
+              style={{ marginTop: 2, wordBreak: 'keep-all' }}
+            >
+              {weatherSurface.disabled
+                ? tx(lang, '클린 글래스 적용 중', 'Clean glass active')
+                : canToggleWeatherGlass
+                  ? formatWeatherSurfaceBadge(weatherSurface, lang)
+                  : tx(
+                      lang,
+                      `${formatWeatherSurfaceBadge(weatherSurface, lang)} · 끄기는 Pro에서 쓸 수 있어요`,
+                      `${formatWeatherSurfaceBadge(weatherSurface, lang)} · Turn off with Pro`
+                    )}
+            </div>
+          </div>
+          <button
+            type="button"
+            role="switch"
+            aria-checked={!weatherSurface.disabled}
+            aria-label={
+              canToggleWeatherGlass
+                ? tx(lang, '실시간 날씨 글래스 켜기 또는 끄기', 'Toggle live weather glass')
+                : tx(
+                    lang,
+                    '실시간 날씨 글래스 끄기 (Pro 전용)',
+                    'Turn off live weather glass (Pro only)'
+                  )
+            }
+            data-weather-glass-toggle="true"
+            data-weather-glass-pro-locked={!canToggleWeatherGlass ? 'true' : 'false'}
+            onClick={handleToggleWeatherGlass}
+            style={{
+              display: 'inline-flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              minWidth: 44,
+              minHeight: 44,
+              padding: 0,
+              border: 0,
+              background: 'transparent',
+              flexShrink: 0,
+              cursor: 'pointer',
+            }}
+          >
+            <span
+              aria-hidden="true"
+              style={{
+                position: 'relative',
+                display: 'inline-block',
+                width: 44,
+                height: 26,
+                borderRadius: 999,
+                border: '1px solid var(--border-subtle, rgba(128,128,128,0.28))',
+                background: !weatherSurface.disabled
+                  ? theme === 'dark'
+                    ? '#f5f5f7'
+                    : '#111111'
+                  : theme === 'dark'
+                    ? 'rgba(255,255,255,0.12)'
+                    : 'rgba(0,0,0,0.08)',
+                transition: 'background-color 180ms ease',
+              }}
+            >
+              <span
+                style={{
+                  position: 'absolute',
+                  top: 2,
+                  left: !weatherSurface.disabled ? 20 : 2,
+                  width: 20,
+                  height: 20,
+                  borderRadius: '50%',
+                  background: !weatherSurface.disabled
+                    ? theme === 'dark'
+                      ? '#111111'
+                      : '#ffffff'
+                    : theme === 'dark'
+                      ? '#e5e5ea'
+                      : '#ffffff',
+                  boxShadow: '0 1px 3px rgba(0,0,0,0.24)',
+                  transition: 'left 180ms ease',
+                }}
+              />
+            </span>
           </button>
         </div>
       </div>
