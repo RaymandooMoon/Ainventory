@@ -1057,6 +1057,7 @@ html[data-weather-webgl='active']:is(
 /* Earthquake subtle irregular P/S-wave tremor using additive CSS `translate` (never clobbers centering `transform`) */
 html[data-weather-surface='earthquake']:not([data-weather-disabled='true']) :is(
   #floating-glass-tabbar,
+  #floating-ai-chat-btn,
   .weather-island-surface,
   .cbt-cloud-fab,
   .site-utility-rail,
@@ -1080,6 +1081,7 @@ html[data-weather-surface='fog_mist']:not([data-weather-disabled='true']) {
    ========================================================================== */
 
 html:is([data-weather-rim='snow-drift'], [data-weather-rim='ice-glaze'], [data-weather-rim='frost-rime']):not([data-weather-disabled='true']) :is(
+  #floating-ai-chat-btn,
   .studio-hud-left-slot button,
   .studio-top-left-vton-utility-stack > :is(a, button),
   .studio-stage-blur-switcher,
@@ -1094,6 +1096,7 @@ html:is([data-weather-rim='snow-drift'], [data-weather-rim='ice-glaze'], [data-w
 }
 
 html:is([data-weather-rim='rain-meniscus'], [data-weather-rim='dew-beads'], [data-weather-rim='sleet-mix']):not([data-weather-disabled='true']) :is(
+  #floating-ai-chat-btn,
   .studio-hud-left-slot button,
   .studio-top-left-vton-utility-stack > :is(a, button),
   .studio-stage-blur-switcher,
@@ -1108,6 +1111,7 @@ html:is([data-weather-rim='rain-meniscus'], [data-weather-rim='dew-beads'], [dat
 }
 
 html[data-weather-rim='sand-dust']:not([data-weather-disabled='true']) :is(
+  #floating-ai-chat-btn,
   .studio-hud-left-slot button,
   .studio-top-left-vton-utility-stack > :is(a, button),
   .studio-stage-blur-switcher,
@@ -1122,6 +1126,7 @@ html[data-weather-rim='sand-dust']:not([data-weather-disabled='true']) :is(
 }
 
 html[data-weather-rim='golden-horizon']:not([data-weather-disabled='true']) :is(
+  #floating-ai-chat-btn,
   .studio-hud-left-slot button,
   .studio-top-left-vton-utility-stack > :is(a, button),
   .studio-stage-blur-switcher,
@@ -1136,6 +1141,7 @@ html[data-weather-rim='golden-horizon']:not([data-weather-disabled='true']) :is(
 }
 
 html[data-weather-rim='moonlight-silver']:not([data-weather-disabled='true']) :is(
+  #floating-ai-chat-btn,
   .studio-hud-left-slot button,
   .studio-top-left-vton-utility-stack > :is(a, button),
   .studio-stage-blur-switcher,
@@ -1153,6 +1159,7 @@ html[data-weather-rim='moonlight-silver']:not([data-weather-disabled='true']) :i
 }
 
 html[data-weather-rim='fracture-rim']:not([data-weather-disabled='true']) :is(
+  #floating-ai-chat-btn,
   .studio-hud-left-slot button,
   .studio-top-left-vton-utility-stack > :is(a, button),
   .studio-stage-blur-switcher,
@@ -1444,7 +1451,7 @@ html[data-weather-paused='true'] .wg-decorator *,
 html[data-weather-paused='true'] .wg-decorator *::before,
 html[data-weather-paused='true'] .wg-decorator *::after,
 html[data-weather-paused='true'] :is(
-  #floating-glass-tabbar, .weather-island-surface, .cbt-cloud-fab,
+  #floating-glass-tabbar, #floating-ai-chat-btn, .weather-island-surface, .cbt-cloud-fab,
   .site-utility-rail, .site-top-3d-dock-inner, .site-dock,
   .ui-sheet-box, .site-hud-panel, .site-modal-card
 ),
@@ -1467,7 +1474,7 @@ html[data-weather-paused='true'] :is(
 
   .wg-accent-layer::before,
   html[data-weather-surface='earthquake'] :is(
-    #floating-glass-tabbar, .weather-island-surface, .cbt-cloud-fab,
+    #floating-glass-tabbar, #floating-ai-chat-btn, .weather-island-surface, .cbt-cloud-fab,
     .site-utility-rail, .site-top-3d-dock-inner, .site-dock,
   .ui-sheet-box, .site-hud-panel, .site-modal-card
   ),

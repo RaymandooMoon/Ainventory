@@ -173,6 +173,230 @@
   background: var(--ai-card-bg);
 }
 
+.ai-header-pill-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 32px;
+  padding: 0 10px;
+  border-radius: 999px;
+  border: 1px solid var(--ai-hairline);
+  background: var(--ai-card-bg);
+  color: var(--ai-ink);
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: border-color 140ms ease, background-color 140ms ease, color 140ms ease;
+}
+
+.ai-header-pill-btn:hover {
+  border-color: var(--ai-hairline-strong);
+}
+
+.ai-header-pill-btn.is-active {
+  background: var(--ai-accent-solid-bg);
+  color: var(--ai-accent-solid-ink);
+  border-color: transparent;
+}
+
+.ai-history-count-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 5px;
+  border-radius: 999px;
+  background: var(--ai-card-elevated);
+  color: var(--ai-ink);
+  font-size: 10.5px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+.ai-history-panel {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  padding: 12px 16px calc(16px + env(safe-area-inset-bottom, 0px));
+  gap: 10px;
+  overflow-y: auto;
+}
+
+.ai-history-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.ai-history-toolbar-meta {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.ai-history-toolbar-title {
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--ai-ink);
+  letter-spacing: -0.01em;
+}
+
+.ai-history-toolbar-count {
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--ai-ink-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.ai-history-notice {
+  padding: 10px 12px;
+  border-radius: 10px;
+  border: 1px solid var(--ai-hairline-strong);
+  background: var(--ai-card-bg);
+  color: var(--ai-ink);
+  font-size: 12px;
+  line-height: 1.45;
+}
+
+.ai-history-empty-cta {
+  align-self: flex-start;
+  margin-top: 4px;
+}
+
+.ai-empty-history-shortcut {
+  align-self: flex-start;
+  margin-top: 4px;
+}
+
+.ai-history-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.ai-history-item {
+  display: flex;
+  align-items: stretch;
+  gap: 6px;
+  border-radius: 14px;
+  border: 1px solid var(--ai-hairline);
+  background: var(--ai-card-bg);
+  transition: border-color 140ms ease, background-color 140ms ease;
+}
+
+.ai-history-item:hover {
+  border-color: var(--ai-hairline-strong);
+}
+
+.ai-history-item.is-current {
+  border-color: var(--ai-hairline-strong);
+  background: var(--ai-card-elevated);
+}
+
+.ai-history-item-main {
+  flex: 1;
+  min-width: 0;
+  padding: 12px 10px 12px 14px;
+  border: 0;
+  background: transparent;
+  color: var(--ai-ink);
+  text-align: left;
+  cursor: pointer;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.ai-history-item-top {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.ai-history-item-title {
+  flex: 1;
+  min-width: 0;
+  font-size: 13.5px;
+  font-weight: 650;
+  color: var(--ai-ink);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.ai-history-current-tag {
+  flex-shrink: 0;
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: var(--ai-accent-solid-bg);
+  color: var(--ai-accent-solid-ink);
+  font-size: 10.5px;
+  font-weight: 700;
+}
+
+.ai-history-item-preview {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--ai-ink-muted);
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.ai-history-item-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 11px;
+  color: var(--ai-ink-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.ai-history-item-turns {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.ai-history-delete-btn {
+  align-self: center;
+  flex-shrink: 0;
+  margin-right: 8px;
+  width: 36px;
+  height: 36px;
+  border-radius: 999px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--ai-ink-muted);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition: color 140ms ease, border-color 140ms ease, background-color 140ms ease;
+}
+
+.ai-history-delete-btn:hover {
+  color: var(--ai-ink);
+  border-color: var(--ai-hairline-strong);
+  background: var(--ai-sheet-bg);
+}
+
+.ai-history-delete-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
 .ai-quick-chips {
   display: flex;
   gap: 8px;

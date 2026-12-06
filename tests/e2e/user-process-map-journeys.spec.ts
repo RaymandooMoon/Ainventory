@@ -524,10 +524,78 @@ test.describe('Executable User Process Map — 7 Core P0/P1 Journeys E2E', () =>
         timeout: 10000,
       });
 
+      // Verify persistent chat history panel, new chat, and server-backed restoring of a saved session
+      await page.locator('[data-closet-ai-history-toggle="true"]').click();
+      const historyPanel = page.locator('[data-closet-ai-history-panel="true"]');
+      await expect(historyPanel).toBeVisible({ timeout: 10000 });
+      const firstSessionRow = historyPanel.locator('[data-closet-ai-session-item]').first();
+      await expect(firstSessionRow).toBeVisible({ timeout: 10000 });
+
+      await page.locator('[data-closet-ai-new-chat="true"]').click();
+      await expect(page.locator('[data-closet-ai-stream="true"] .ai-empty-state')).toBeVisible({
+        timeout: 10000,
+      });
+
+      await page.locator('[data-closet-ai-history-toggle="true"]').click();
+      const restoreResPromise = page.waitForResponse(
+        (res) =>
+          res.url().includes('/api/ai/closet-chat/sessions/') && res.request().method() === 'GET',
+        { timeout: 15000 }
+      );
+      await firstSessionRow.locator('.ai-history-item-main').click();
+      const restoreRes = await restoreResPromise;
+      expect(restoreRes.ok()).toBeTruthy();
+      await expect(page.locator('[data-closet-ai-stream="true"] .ai-turn.is-user').first()).toContainText(
+        '오늘 출근 코디 추천해줘',
+        { timeout: 10000 }
+      );
+      await expect(page.locator('[data-closet-ai-stream="true"] .ai-turn.is-assistant').first()).toBeVisible({
+        timeout: 10000,
+      });
+
       // Open Account Settings AI Connector hub directly from Closet AI sheet
       await page.locator('[data-closet-ai-open-settings="true"]').click();
       await expect(page.locator('[data-ai-connector-panel="true"]')).toBeVisible({ timeout: 10000 });
       await expect(page.locator('[data-ai-openrouter-connect="true"]')).toBeVisible({ timeout: 10000 });
+
+      // Close Account Settings and verify bottom-dock AI button sits right of Stats, reopens persisted chat, and supports UI deletion
+      await page.keyboard.press('Escape');
+      const statsTab = page.locator('[data-nav-tab="stats"]');
+      const bottomAiBtn = page.locator('[data-bottom-ai-chat-btn="true"]');
+      await expect(bottomAiBtn).toBeVisible({ timeout: 10000 });
+      const [statsBox, aiBox] = await Promise.all([statsTab.boundingBox(), bottomAiBtn.boundingBox()]);
+      expect(statsBox).not.toBeNull();
+      expect(aiBox).not.toBeNull();
+      expect((aiBox?.x ?? 0) >= (statsBox?.x ?? 0) + (statsBox?.width ?? 0) - 2).toBeTruthy();
+
+      const reopenSessionsPromise = page.waitForResponse(
+        (res) => res.url().includes('/api/ai/closet-chat/sessions') && res.request().method() === 'GET',
+        { timeout: 15000 }
+      );
+      await bottomAiBtn.click();
+      await expect(page.locator('[data-closet-ai-sheet="true"]')).toBeVisible({ timeout: 10000 });
+      const reopenSessionsRes = await reopenSessionsPromise;
+      expect(reopenSessionsRes.ok()).toBeTruthy();
+      await expect(page.locator('[data-closet-ai-stream="true"] .ai-turn.is-user').first()).toContainText(
+        '오늘 출근 코디 추천해줘',
+        { timeout: 10000 }
+      );
+
+      await page.locator('[data-closet-ai-history-toggle="true"]').click();
+      await expect(historyPanel).toBeVisible({ timeout: 10000 });
+      const deleteBtn = historyPanel.locator('[data-closet-ai-delete-session]').first();
+      await expect(deleteBtn).toBeVisible({ timeout: 10000 });
+      const deleteResPromise = page.waitForResponse(
+        (res) =>
+          res.url().includes('/api/ai/closet-chat/sessions/') && res.request().method() === 'DELETE',
+        { timeout: 15000 }
+      );
+      await deleteBtn.click();
+      const deleteRes = await deleteResPromise;
+      expect(deleteRes.ok()).toBeTruthy();
+      await expect(historyPanel.locator('[data-closet-ai-session-item]')).toHaveCount(0, {
+        timeout: 10000,
+      });
 
       // Verify OpenRouter PKCE start endpoint issues valid S256 authorize URL
       const startRes = await page.request.post('/api/ai/openrouter/start', {

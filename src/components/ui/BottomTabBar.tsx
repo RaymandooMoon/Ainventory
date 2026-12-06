@@ -1,3 +1,4 @@
+import { Sparkles } from 'lucide-react';
 import { CARBON_DOM_CONTRACT } from '../../contracts/carbonDesignContract.ts';
 import { tx } from '../../utils/i18n.ts';
 import type { BottomTabIconProps, BottomTabItem } from './navigationTabs.ts';
@@ -11,6 +12,10 @@ export interface BottomTabBarProps {
   tabs: ReadonlyArray<BottomTabItem>;
   activeTab: string;
   onSelectTab: (tabKey: string) => void;
+  onOpenAiChat?: () => void;
+  aiChatActive?: boolean;
+  aiChatLabel?: string;
+  aiChatAriaLabel?: string;
   id?: string;
   ariaLabel?: string;
   lang?: string;
@@ -23,19 +28,27 @@ export interface BottomTabBarProps {
  * - Minimum 48x48dp physical hit box & >= 8px gaps across all screen widths
  * - WCAG AA (>= 4.5:1) Light/Dark contrast
  * - Morphological active state: border/ring rim + bottom accent pill + icon stroke weight
+ * - Optional trailing AI Chat floating glass pill positioned directly to the right of Stats
  */
 export function BottomTabBar({
   tabs,
   activeTab,
   onSelectTab,
+  onOpenAiChat,
+  aiChatActive = false,
+  aiChatLabel,
+  aiChatAriaLabel,
   id = CARBON_DOM_CONTRACT.floatingTabBarId,
   ariaLabel,
   lang = 'ko',
   className,
 }: BottomTabBarProps) {
   const resolvedAriaLabel = ariaLabel || tx(lang, '주요 섹션 내비게이션', 'Primary Navigation');
+  const resolvedAiLabel = aiChatLabel || 'AI';
+  const resolvedAiAriaLabel =
+    aiChatAriaLabel || tx(lang, '옷장 AI 채팅 열기', 'Open Closet AI Chat');
 
-  return (
+  const navNode = (
     <nav
       id={id}
       className={cn('hig-floating-tabbar ui-bottom-tabbar pb-[env(safe-area-inset-bottom)]', className)}
@@ -75,5 +88,33 @@ export function BottomTabBar({
         );
       })}
     </nav>
+  );
+
+  if (!onOpenAiChat) {
+    return navNode;
+  }
+
+  return (
+    <div className="ui-bottom-dock-cluster" data-tab-count={tabs.length}>
+      {navNode}
+      <button
+        id="floating-ai-chat-btn"
+        type="button"
+        data-bottom-ai-chat-btn="true"
+        data-active={aiChatActive ? 'true' : 'false'}
+        aria-label={resolvedAiAriaLabel}
+        aria-haspopup="dialog"
+        aria-expanded={aiChatActive ? 'true' : 'false'}
+        className={cn(
+          'hig-floating-ai-btn ui-bottom-ai-chat-btn min-h-12 min-w-12',
+          aiChatActive && 'active is-active ring-2'
+        )}
+        onClick={onOpenAiChat}
+      >
+        <WeatherGlassDecorator compact hideParticles />
+        <Sparkles size={19} strokeWidth={aiChatActive ? 2.4 : 1.9} aria-hidden="true" />
+        <span className="ui-bottom-tab-label">{resolvedAiLabel}</span>
+      </button>
+    </div>
   );
 }

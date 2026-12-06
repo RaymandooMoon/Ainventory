@@ -8,6 +8,9 @@
  *  - `PATCH /api/ai/openrouter/model`   (Update preferred OpenRouter model)
  *  - `DELETE /api/ai/openrouter`        (Disconnect & wipe encrypted key)
  *  - `POST /api/ai/closet-chat`         (Always-On Closet AI conversational stylist)
+ *  - `GET  /api/ai/closet-chat/sessions`      (List saved Closet AI chat sessions)
+ *  - `GET  /api/ai/closet-chat/sessions/:id`  (Load saved Closet AI session messages)
+ *  - `DELETE /api/ai/closet-chat/sessions/:id`(Delete a saved Closet AI session)
  *  - `POST /api/ai/mcp/authorize`       (Approve OAuth 2.1 PKCE consent for ChatGPT/Claude MCP)
  *  - `GET  /api/ai/mcp/clients`         (List connected external AI clients)
  *  - `DELETE /api/ai/mcp/clients/:id`   (Revoke external AI client token)
@@ -20,7 +23,12 @@ import {
   issueOpenRouterPkceSession,
   updateOpenRouterPreferredModel,
 } from './aiCredentialService.js';
-import { runAlwaysOnClosetChat } from './closetAiChatService.js';
+import {
+  deleteClosetAiSession,
+  getClosetAiSessionWithMessages,
+  listClosetAiSessions,
+  runAlwaysOnClosetChat,
+} from './closetAiChatService.js';
 import { getAuthorizedClosetsForUser } from './closetService.js';
 import {
   consumeMcpConsentRequest,
@@ -193,6 +201,7 @@ export function registerPhase2Routes(
       const outcome = await runAlwaysOnClosetChat(db, {
         user: req.user,
         closetKey,
+        sessionId: req.body?.sessionId || null,
         message: req.body?.message,
         history: req.body?.history,
         weather: req.body?.weather || null,
@@ -204,6 +213,72 @@ export function registerPhase2Routes(
       }
       res.setHeader('Cache-Control', 'private, no-store');
       return res.status(200).json(outcome);
+    }
+  );
+
+  // 6b. Always-On 옷장 AI Chat History (user-scoped sessions & messages)
+  router.get(
+    '/ai/closet-chat/sessions',
+    requireStrictUserAuth,
+    rejectSiteDemo,
+    enforceRate('closet_chat_history', 60),
+    async (req, res) => {
+      res.setHeader('Cache-Control', 'private, no-store');
+      const requestedCloset = String(req.query?.closetKey || '').trim();
+      if (requestedCloset) {
+        const authz = await getAuthorizedClosetsForUser(db, req.user, req.user.role);
+        if (!authz.allReadable.includes(requestedCloset)) {
+          return res.status(403).json({
+            ok: false,
+            code: 'CLOSET_FORBIDDEN',
+            error: '접근 권한이 없는 옷장입니다.',
+          });
+        }
+      }
+      const limit = Number(req.query?.limit || 40);
+      const sessions = await listClosetAiSessions(db, req.user.id, {
+        closetKey: requestedCloset,
+        limit,
+      });
+      return res.status(200).json({ ok: true, sessions });
+    }
+  );
+
+  router.get(
+    '/ai/closet-chat/sessions/:sessionId',
+    requireStrictUserAuth,
+    rejectSiteDemo,
+    enforceRate('closet_chat_history', 60),
+    async (req, res) => {
+      res.setHeader('Cache-Control', 'private, no-store');
+      const result = await getClosetAiSessionWithMessages(db, req.user.id, req.params.sessionId);
+      if (!result) {
+        return res.status(404).json({
+          ok: false,
+          code: 'CLOSET_AI_SESSION_NOT_FOUND',
+          error: '저장된 대화 기록을 찾을 수 없습니다.',
+        });
+      }
+      return res.status(200).json({ ok: true, ...result });
+    }
+  );
+
+  router.delete(
+    '/ai/closet-chat/sessions/:sessionId',
+    requireStrictUserAuth,
+    rejectSiteDemo,
+    enforceRate('closet_chat_delete', 30),
+    async (req, res) => {
+      res.setHeader('Cache-Control', 'private, no-store');
+      const outcome = await deleteClosetAiSession(db, req.user.id, req.params.sessionId);
+      if (!outcome.deleted) {
+        return res.status(404).json({
+          ok: false,
+          code: 'CLOSET_AI_SESSION_NOT_FOUND',
+          error: '삭제할 대화 기록을 찾을 수 없습니다.',
+        });
+      }
+      return res.status(200).json({ ok: true, deleted: true, sessionId: outcome.sessionId });
     }
   );
 

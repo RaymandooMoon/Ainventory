@@ -145,7 +145,157 @@ nav.hig-floating-tabbar.ui-bottom-tabbar .hig-floating-tab-btn.ui-bottom-tab-btn
   font-variant-numeric: tabular-nums;
 }
 
-/* Narrow mobile widths (< 360px Galaxy Fold cover): never drop below 48x48px or 8px gap */
+/* Centered Bottom Dock Cluster (Tab Bar + Trailing Floating AI Chat Pill right of Stats) */
+.ui-bottom-dock-cluster {
+  position: fixed;
+  left: 50%;
+  bottom: max(12px, calc(env(safe-area-inset-bottom, 0px) + 8px));
+  transform: translateX(-50%);
+  z-index: 90;
+  max-width: calc(100vw - 16px - env(safe-area-inset-left, 0px) - env(safe-area-inset-right, 0px));
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.ui-bottom-dock-cluster > nav.hig-floating-tabbar.ui-bottom-tabbar {
+  position: relative;
+  left: auto;
+  bottom: auto;
+  transform: none;
+  max-width: none;
+  flex-shrink: 1;
+}
+
+button.hig-floating-ai-btn.ui-bottom-ai-chat-btn {
+  position: relative;
+  flex-shrink: 0;
+  min-width: 64px;
+  width: 64px;
+  min-height: 64px;
+  height: 64px;
+  padding: 6px;
+  border-radius: 9999px;
+  border: 1px solid var(--nav-dock-border);
+  background: var(--nav-dock-bg);
+  color: var(--nav-tab-inactive-ink);
+  box-shadow: var(--elevation-lg);
+  backdrop-filter: blur(var(--hig-overlay-blur, 8px)) saturate(140%);
+  -webkit-backdrop-filter: blur(var(--hig-overlay-blur, 8px)) saturate(140%);
+  display: inline-flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  font-size: 0.72rem;
+  font-weight: 660;
+  line-height: 1.15;
+  letter-spacing: -0.01em;
+  white-space: nowrap;
+  cursor: pointer;
+  transition:
+    background-color 0.2s ease,
+    color 0.2s ease,
+    border-color 0.2s ease,
+    box-shadow 0.2s ease,
+    transform 0.15s ease;
+}
+
+button.hig-floating-ai-btn.ui-bottom-ai-chat-btn > svg,
+button.hig-floating-ai-btn.ui-bottom-ai-chat-btn > .ui-bottom-tab-label {
+  position: relative;
+  z-index: 7;
+}
+
+button.hig-floating-ai-btn.ui-bottom-ai-chat-btn:hover:not(.active) {
+  color: var(--ink-primary, #1d1d1f);
+  background: var(--nav-dock-bg);
+  border-color: var(--nav-tab-active-ring);
+  transform: translateY(-1px);
+}
+
+button.hig-floating-ai-btn.ui-bottom-ai-chat-btn:active {
+  transform: scale(0.96);
+}
+
+button.hig-floating-ai-btn.ui-bottom-ai-chat-btn:focus-visible {
+  outline: 2px solid var(--ink-primary, #1d1d1f);
+  outline-offset: 2px;
+}
+
+button.hig-floating-ai-btn.ui-bottom-ai-chat-btn.active {
+  background: var(--nav-tab-active-bg);
+  color: var(--nav-tab-active-ink);
+  border-color: var(--nav-tab-active-border);
+  font-weight: 760;
+  box-shadow:
+    0 0 0 2px var(--nav-tab-active-ring),
+    0 6px 16px rgba(0, 0, 0, 0.18);
+}
+
+[data-theme='dark'] button.hig-floating-ai-btn.ui-bottom-ai-chat-btn.active {
+  box-shadow:
+    0 0 0 2px var(--nav-tab-active-ring),
+    0 8px 20px rgba(0, 0, 0, 0.6);
+}
+
+/* Mobile widths (360px-420px): keep 4 tabs + AI button cleanly centered with >= 48x48dp touch boxes */
+@media (max-width: 420px) {
+  .ui-bottom-dock-cluster {
+    gap: 8px;
+  }
+
+  .ui-bottom-dock-cluster > nav.hig-floating-tabbar.ui-bottom-tabbar {
+    gap: 6px;
+    padding: 5px 6px calc(5px + max(0px, env(safe-area-inset-bottom, 0px) * 0.15));
+  }
+
+  .ui-bottom-dock-cluster > nav.hig-floating-tabbar.ui-bottom-tabbar .hig-floating-tab-btn.ui-bottom-tab-btn {
+    min-width: 58px;
+    height: 50px;
+    padding: 4px 8px 7px;
+    font-size: 0.68rem;
+  }
+
+  .ui-bottom-dock-cluster button.hig-floating-ai-btn.ui-bottom-ai-chat-btn {
+    min-width: 60px;
+    width: 60px;
+    min-height: 60px;
+    height: 60px;
+    font-size: 0.68rem;
+  }
+}
+
+/* Admin 5-tab mobile mode: tighten gracefully across <= 480px without dropping below 48x48dp */
+@media (max-width: 480px) {
+  .ui-bottom-dock-cluster[data-tab-count='5'] {
+    gap: 6px;
+  }
+
+  .ui-bottom-dock-cluster[data-tab-count='5'] > nav.hig-floating-tabbar.ui-bottom-tabbar {
+    gap: 4px;
+    padding: 5px 5px calc(5px + max(0px, env(safe-area-inset-bottom, 0px) * 0.15));
+  }
+
+  .ui-bottom-dock-cluster[data-tab-count='5']
+    > nav.hig-floating-tabbar.ui-bottom-tabbar
+    .hig-floating-tab-btn.ui-bottom-tab-btn {
+    min-width: 48px;
+    height: 50px;
+    padding: 4px 5px 7px;
+    font-size: 0.64rem;
+  }
+
+  .ui-bottom-dock-cluster[data-tab-count='5'] button.hig-floating-ai-btn.ui-bottom-ai-chat-btn {
+    min-width: 54px;
+    width: 54px;
+    min-height: 58px;
+    height: 58px;
+    font-size: 0.64rem;
+  }
+}
+
+/* Narrow mobile widths (< 360px Galaxy Fold cover): never drop below 48x48px */
 @media (max-width: 359px) {
   nav.hig-floating-tabbar.ui-bottom-tabbar {
     gap: 8px;
@@ -158,6 +308,30 @@ nav.hig-floating-tabbar.ui-bottom-tabbar .hig-floating-tab-btn.ui-bottom-tab-btn
     height: 50px;
     padding: 4px 8px 7px;
     font-size: 0.65rem;
+  }
+
+  .ui-bottom-dock-cluster > nav.hig-floating-tabbar.ui-bottom-tabbar {
+    gap: 4px;
+    padding: 4px 5px calc(4px + max(0px, env(safe-area-inset-bottom, 0px) * 0.15));
+  }
+
+  .ui-bottom-dock-cluster > nav.hig-floating-tabbar.ui-bottom-tabbar .hig-floating-tab-btn.ui-bottom-tab-btn {
+    min-width: 48px;
+    padding: 4px 5px 7px;
+  }
+
+  .ui-bottom-dock-cluster button.hig-floating-ai-btn.ui-bottom-ai-chat-btn,
+  .ui-bottom-dock-cluster[data-tab-count='5'] button.hig-floating-ai-btn.ui-bottom-ai-chat-btn {
+    min-width: 48px;
+    width: 48px;
+    min-height: 54px;
+    height: 54px;
+    font-size: 0.62rem;
+  }
+
+  .ui-bottom-dock-cluster[data-tab-count='5'] > nav.hig-floating-tabbar.ui-bottom-tabbar {
+    gap: 2px;
+    padding: 4px 4px calc(4px + max(0px, env(safe-area-inset-bottom, 0px) * 0.15));
   }
 }
 

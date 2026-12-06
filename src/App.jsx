@@ -124,6 +124,7 @@ import './styles/inventoryRarity.css';
 import './styles/alwaysOnAi.css';
 import { fetchProgressionSnapshot } from './services/possessionCaptureService.ts';
 import { exchangeOpenRouterPkce, fetchMcpOAuthConsentRequest } from './services/alwaysOnAiService.ts';
+import { clearCachedClosetAiHistory } from './services/closetAiHistoryStore.ts';
 import LevelUpToast from './components/progression/LevelUpToast.tsx';
 import WeatherGlassThreeHost from './components/ui/WeatherGlassThreeHost.tsx';
 
@@ -1883,8 +1884,10 @@ export default function App() {
     setLoginPortal(null);
     setMegascansLabOpen(false);
     setSharedClosetModalOpen(false);
+    setClosetAiSheetOpen(false);
     setOnboardingOpen(false);
     onboardingAutoPromptedRef.current = false;
+    clearCachedClosetAiHistory(user?.id);
     try {
       if (!user?.isSampleDemo) {
         await apiFetch('/auth/logout', { method: 'POST' });
@@ -1907,7 +1910,9 @@ export default function App() {
 
   const handleAccountDeleted = useCallback(() => {
     garmentsMutationSeqRef.current += 1;
+    clearCachedClosetAiHistory(user?.id);
     setAccountSheetOpen(false);
+    setClosetAiSheetOpen(false);
     setMegascansLabOpen(false);
     setSharedClosetModalOpen(false);
     setStoredToken(null);
@@ -1922,7 +1927,7 @@ export default function App() {
     if (!isEmbedMode && typeof window !== 'undefined') {
       window.history.replaceState({}, '', buildAppLoginPath(appBasePath));
     }
-  }, [appBasePath, isEmbedMode]);
+  }, [appBasePath, isEmbedMode, user?.id]);
 
   const handleGarmentRegistered = useCallback(
     (created, isWishlistTarget = false, xpAwards = null) => {
@@ -2544,13 +2549,29 @@ export default function App() {
         </AppErrorBoundary>
       </main>
 
-      {/* Unified Bottom-Center Floating Glassmorphism Tab Bar */}
+      {/* Unified Bottom-Center Floating Glassmorphism Tab Bar + Trailing AI Chat Button */}
       <BottomTabBar
         id={CARBON_DOM_CONTRACT.floatingTabBarId}
         tabs={visibleTabs}
         activeTab={activeTab}
         lang={lang}
         onSelectTab={navigateTab}
+        aiChatActive={closetAiSheetOpen}
+        onOpenAiChat={() => {
+          triggerHaptic('selection');
+          if (!isAuthenticatedMember) {
+            showToast(
+              tx(
+                lang,
+                '로그인하면 내 옷장 기반 AI 채팅과 대화 기록을 이용할 수 있습니다.',
+                'Sign in to chat with Closet AI and access your history.'
+              )
+            );
+            handleOpenAccountSheet();
+            return;
+          }
+          setClosetAiSheetOpen(true);
+        }}
       />
 
       {/* Item Detail Route Sheet (`/item/:id`) */}
@@ -2744,6 +2765,7 @@ export default function App() {
           <AlwaysOnClosetAiSheet
             open={closetAiSheetOpen}
             onClose={() => setClosetAiSheetOpen(false)}
+            userId={user?.id}
             garments={garments}
             closetKey={activeCloset}
             weather={

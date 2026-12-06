@@ -236,6 +236,7 @@ import {
   consumeDistributedRateLimit,
   ensureScaleGuardTables,
 } from './rateLimitStore.js';
+import { ensureClosetAiHistoryTables } from './closetAiHistoryRepository.js';
 
 await initDb();
 await ensureCbtGateTables(db);
@@ -250,6 +251,7 @@ await ensureScaleGuardTables(db);
 await ensurePossessionProofTable(db);
 await ensureProgressionTables(db);
 await ensureAiCredentialTables(db);
+await ensureClosetAiHistoryTables(db);
 await ensureMcpOAuthTables(db);
 await ensureAuthenticityTables(db);
 
@@ -4106,6 +4108,8 @@ export function createApiRouter(options = {}) {
       await deleteUserRowsSafe('DELETE FROM user_ai_credentials WHERE user_id = ?', userId);
       await deleteUserRowsSafe('DELETE FROM openrouter_pkce_states WHERE user_id = ?', userId);
       await deleteUserRowsSafe('DELETE FROM ai_credit_ledger WHERE user_id = ?', userId);
+      await deleteUserRowsSafe('DELETE FROM closet_ai_messages WHERE user_id = ?', userId);
+      await deleteUserRowsSafe('DELETE FROM closet_ai_sessions WHERE user_id = ?', userId);
       await deleteUserRowsSafe('DELETE FROM mcp_oauth_codes WHERE user_id = ?', userId);
       await deleteUserRowsSafe('DELETE FROM mcp_oauth_tokens WHERE user_id = ?', userId);
       await deleteUserRowsSafe('DELETE FROM authenticity_credit_ledger WHERE user_id = ?', userId);

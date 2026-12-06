@@ -54,6 +54,29 @@ export interface ClosetChatHistoryTurn {
   content: string;
 }
 
+export interface ClosetAiSessionSummary {
+  id: string;
+  closetKey: string;
+  title: string;
+  lastMessagePreview: string;
+  messageCount: number;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface ClosetAiMessageRecord {
+  id: string;
+  sessionId: string;
+  role: 'user' | 'assistant';
+  content: string;
+  suggestedGarmentIds: number[];
+  providerUsed?: string;
+  modelUsed?: string;
+  creditsCharged?: number;
+  metaLabel?: string;
+  createdAt: string;
+}
+
 export interface ClosetChatResponse {
   ok: boolean;
   reply: string;
@@ -64,6 +87,11 @@ export interface ClosetChatResponse {
   creditsTotal?: number;
   suggestedGarmentIds: number[];
   closetItemCount: number;
+  sessionId?: string;
+  sessionTitle?: string;
+  updatedAt?: string;
+  userMessageId?: string;
+  assistantMessageId?: string;
   code?: string;
   error?: string;
 }
@@ -128,6 +156,7 @@ export async function disconnectOpenRouter(): Promise<{ ok: boolean }> {
 
 export async function sendClosetAiChat(params: {
   message: string;
+  sessionId?: string | null;
   history?: ClosetChatHistoryTurn[];
   closetKey?: string;
   weather?: { tempC?: number; condition?: string } | null;
@@ -137,6 +166,41 @@ export async function sendClosetAiChat(params: {
     method: 'POST',
     body: JSON.stringify(params),
   }) as Promise<ClosetChatResponse>;
+}
+
+export async function fetchClosetAiSessions(params?: {
+  closetKey?: string;
+  limit?: number;
+}): Promise<{ ok: boolean; sessions: ClosetAiSessionSummary[] }> {
+  const qs = new URLSearchParams();
+  if (params?.closetKey) qs.set('closetKey', params.closetKey);
+  if (params?.limit) qs.set('limit', String(params.limit));
+  const suffix = qs.toString() ? `?${qs.toString()}` : '';
+  return apiFetch(`/ai/closet-chat/sessions${suffix}`, {
+    method: 'GET',
+  }) as Promise<{ ok: boolean; sessions: ClosetAiSessionSummary[] }>;
+}
+
+export async function fetchClosetAiSession(sessionId: string): Promise<{
+  ok: boolean;
+  session: ClosetAiSessionSummary;
+  messages: ClosetAiMessageRecord[];
+}> {
+  return apiFetch(`/ai/closet-chat/sessions/${encodeURIComponent(sessionId)}`, {
+    method: 'GET',
+  }) as Promise<{
+    ok: boolean;
+    session: ClosetAiSessionSummary;
+    messages: ClosetAiMessageRecord[];
+  }>;
+}
+
+export async function deleteClosetAiSession(
+  sessionId: string
+): Promise<{ ok: boolean; deleted: boolean; sessionId: string }> {
+  return apiFetch(`/ai/closet-chat/sessions/${encodeURIComponent(sessionId)}`, {
+    method: 'DELETE',
+  }) as Promise<{ ok: boolean; deleted: boolean; sessionId: string }>;
 }
 
 export interface VerifiedMcpConsentRequest {

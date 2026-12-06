@@ -880,4 +880,179 @@ describe('[UPM-AI-01] [UPM-AI-02] Phase 2 API Integration: OpenRouter PKCE, Mana
     });
     assert.equal(pingAfterReuse.status, 401);
   });
+
+  it('[UPM-AI-01] persists Closet AI chat sessions and messages, continues threads, enforces cross-user 404 isolation, and deletes sessions', async () => {
+    const owner = await registerUser('history-owner@ainventory.test', 'History Owner');
+    const other = await registerUser('history-other@ainventory.test', 'History Other');
+    const coatId = await seedGarment(owner, {
+      name: 'Charcoal Cashmere Trench',
+      brand: 'Lemaire',
+      category: 'outer',
+      subcategory: 'coat',
+      color_name: '차콜',
+    });
+
+    // 1. First message creates a new server-persisted chat session
+    const turn1Res = await fetch(`${baseUrl}/api/ai/closet-chat`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${owner.token}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        message: '오늘 출근 코디 추천해줘',
+        closetKey: owner.defaultCloset,
+        lang: 'ko',
+      }),
+    });
+    assert.equal(turn1Res.status, 200);
+    const turn1 = (await turn1Res.json()) as {
+      ok: boolean;
+      sessionId: string;
+      sessionTitle: string;
+      userMessageId: string;
+      assistantMessageId: string;
+      suggestedGarmentIds: number[];
+    };
+    assert.equal(turn1.ok, true);
+    assert.ok(turn1.sessionId.startsWith('cai_'));
+    assert.equal(turn1.sessionTitle, '오늘 출근 코디 추천해줘');
+    assert.ok(turn1.userMessageId.startsWith('cmsg_'));
+    assert.ok(turn1.assistantMessageId.startsWith('cmsg_'));
+    assert.ok(turn1.suggestedGarmentIds.includes(coatId));
+
+    // 2. Second message with same sessionId appends cleanly to the same thread
+    const turn2Res = await fetch(`${baseUrl}/api/ai/closet-chat`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${owner.token}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        sessionId: turn1.sessionId,
+        message: '좀 더 캐주얼하게 바꿔줘',
+        closetKey: owner.defaultCloset,
+        lang: 'ko',
+      }),
+    });
+    assert.equal(turn2Res.status, 200);
+    const turn2 = (await turn2Res.json()) as { ok: boolean; sessionId: string };
+    assert.equal(turn2.sessionId, turn1.sessionId);
+
+    // 3. New conversation without sessionId starts a distinct session
+    const secondSessionRes = await fetch(`${baseUrl}/api/ai/closet-chat`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${owner.token}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        message: '잠자는 옷 활용법 알려줘',
+        closetKey: owner.defaultCloset,
+        lang: 'ko',
+      }),
+    });
+    assert.equal(secondSessionRes.status, 200);
+    const secondSession = (await secondSessionRes.json()) as { sessionId: string };
+    assert.notEqual(secondSession.sessionId, turn1.sessionId);
+
+    // 4. GET /api/ai/closet-chat/sessions lists both sessions
+    const listRes = await fetch(`${baseUrl}/api/ai/closet-chat/sessions`, {
+      headers: { Authorization: `Bearer ${owner.token}` },
+    });
+    assert.equal(listRes.status, 200);
+    const listBody = (await listRes.json()) as {
+      ok: boolean;
+      sessions: Array<{ id: string; title: string; messageCount: number }>;
+    };
+    assert.equal(listBody.ok, true);
+    assert.equal(listBody.sessions.length, 2);
+    const firstSummary = listBody.sessions.find((s) => s.id === turn1.sessionId);
+    assert.ok(firstSummary);
+    assert.equal(firstSummary.messageCount, 4);
+
+    // 5. GET /api/ai/closet-chat/sessions/:sessionId returns ordered turns + cited garments
+    const detailRes = await fetch(`${baseUrl}/api/ai/closet-chat/sessions/${encodeURIComponent(turn1.sessionId)}`, {
+      headers: { Authorization: `Bearer ${owner.token}` },
+    });
+    assert.equal(detailRes.status, 200);
+    const detailBody = (await detailRes.json()) as {
+      ok: boolean;
+      session: { id: string; messageCount: number };
+      messages: Array<{ role: string; content: string; suggestedGarmentIds: number[] }>;
+    };
+    assert.equal(detailBody.ok, true);
+    assert.equal(detailBody.messages.length, 4);
+    assert.deepEqual(
+      detailBody.messages.map((m) => m.role),
+      ['user', 'assistant', 'user', 'assistant']
+    );
+    assert.equal(detailBody.messages[0].content, '오늘 출근 코디 추천해줘');
+    assert.equal(detailBody.messages[2].content, '좀 더 캐주얼하게 바꿔줘');
+    assert.ok(detailBody.messages[1].suggestedGarmentIds.includes(coatId));
+
+    // 6. Cross-user tenant isolation: another user cannot read, delete, or hijack owner's session
+    const otherGetRes = await fetch(
+      `${baseUrl}/api/ai/closet-chat/sessions/${encodeURIComponent(turn1.sessionId)}`,
+      { headers: { Authorization: `Bearer ${other.token}` } }
+    );
+    assert.equal(otherGetRes.status, 404);
+
+    const otherDelRes = await fetch(
+      `${baseUrl}/api/ai/closet-chat/sessions/${encodeURIComponent(turn1.sessionId)}`,
+      { method: 'DELETE', headers: { Authorization: `Bearer ${other.token}` } }
+    );
+    assert.equal(otherDelRes.status, 404);
+
+    const otherSpoofRes = await fetch(`${baseUrl}/api/ai/closet-chat`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${other.token}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        sessionId: turn1.sessionId,
+        message: '내 옷장 요약해줘',
+        closetKey: other.defaultCloset,
+      }),
+    });
+    assert.equal(otherSpoofRes.status, 200);
+    const otherSpoof = (await otherSpoofRes.json()) as { sessionId: string };
+    assert.notEqual(otherSpoof.sessionId, turn1.sessionId, 'Other user must never append to owner session');
+
+    // 0. Unauthenticated requests to session history endpoints must return 401
+    const anonList = await fetch(`${baseUrl}/api/ai/closet-chat/sessions`);
+    assert.equal(anonList.status, 401);
+    const anonGet = await fetch(`${baseUrl}/api/ai/closet-chat/sessions/cai_1234567890`);
+    assert.equal(anonGet.status, 401);
+    const anonDel = await fetch(`${baseUrl}/api/ai/closet-chat/sessions/cai_1234567890`, {
+      method: 'DELETE',
+    });
+    assert.equal(anonDel.status, 401);
+
+    // 6b. Cross-tenant closetKey filter on GET /sessions must fail 403 CLOSET_FORBIDDEN
+    const crossClosetList = await fetch(
+      `${baseUrl}/api/ai/closet-chat/sessions?closetKey=${encodeURIComponent(owner.defaultCloset)}`,
+      { headers: { Authorization: `Bearer ${other.token}` } }
+    );
+    assert.equal(crossClosetList.status, 403);
+
+    // 7. Owner deletes first session cleanly
+    const delRes = await fetch(`${baseUrl}/api/ai/closet-chat/sessions/${encodeURIComponent(turn1.sessionId)}`, {
+      method: 'DELETE',
+      headers: { Authorization: `Bearer ${owner.token}` },
+    });
+    assert.equal(delRes.status, 200);
+
+    const afterDelGet = await fetch(
+      `${baseUrl}/api/ai/closet-chat/sessions/${encodeURIComponent(turn1.sessionId)}`,
+      { headers: { Authorization: `Bearer ${owner.token}` } }
+    );
+    assert.equal(afterDelGet.status, 404);
+
+    // 8. PIPA Atomic Account Erasure purges remaining closet_ai_sessions & closet_ai_messages
+    const eraseRes = await fetch(`${baseUrl}/api/auth/account`, {
+      method: 'DELETE',
+      headers: { Authorization: `Bearer ${owner.token}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ confirmPermanentDelete: true }),
+    });
+    assert.equal(eraseRes.status, 200);
+
+    const remainingSessions = await db
+      .prepare('SELECT COUNT(*) AS cnt FROM closet_ai_sessions WHERE user_id = ?')
+      .get(owner.id) as { cnt: number };
+    const remainingMessages = await db
+      .prepare('SELECT COUNT(*) AS cnt FROM closet_ai_messages WHERE user_id = ?')
+      .get(owner.id) as { cnt: number };
+    assert.equal(Number(remainingSessions.cnt), 0);
+    assert.equal(Number(remainingMessages.cnt), 0);
+  });
 });

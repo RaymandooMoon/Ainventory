@@ -37,6 +37,8 @@ const TABLES_WITHOUT_AUTO_ID = new Set([
   'mcp_oauth_tokens',
   'user_ai_credentials',
   'openrouter_pkce_states',
+  'closet_ai_sessions',
+  'closet_ai_messages',
   'authenticity_webhook_events',
   'authenticity_payment_orders',
 ]);

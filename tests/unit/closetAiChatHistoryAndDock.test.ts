@@ -1,0 +1,170 @@
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import { describe, it } from 'node:test';
+
+import {
+  deriveClosetAiSessionTitle,
+  normalizeClosetAiSessionId,
+} from '../../server/closetAiChatService.js';
+import {
+  buildClosetAiHistoryStorageKey,
+  clearCachedClosetAiHistory,
+  formatClosetChatTimestamp,
+  loadCachedClosetAiHistory,
+  mergeRemoteAndCachedSessions,
+  removeCachedSession,
+  saveCachedClosetAiHistory,
+  upsertCachedSessionMessages,
+} from '../../src/services/closetAiHistoryStore.ts';
+
+function createMemoryStorage() {
+  const map = new Map<string, string>();
+  return {
+    getItem(key: string) {
+      return map.has(key) ? (map.get(key) ?? null) : null;
+    },
+    setItem(key: string, value: string) {
+      map.set(key, value);
+    },
+    removeItem(key: string) {
+      map.delete(key);
+    },
+  };
+}
+
+describe('[UPM-AI-01] Closet AI Chat History Store & Bottom Dock AI Trigger', () => {
+  it('derives clean titles and validates session IDs safely', () => {
+    assert.equal(deriveClosetAiSessionTitle('  오늘   출근\n코디 추천해줘  '), '오늘 출근 코디 추천해줘');
+    const longPrompt = '가'.repeat(60);
+    const trimmed = deriveClosetAiSessionTitle(longPrompt);
+    assert.ok(trimmed.length <= 42);
+    assert.ok(trimmed.endsWith('…'));
+
+    assert.equal(normalizeClosetAiSessionId('cai_0123456789abcdef'), 'cai_0123456789abcdef');
+    assert.equal(normalizeClosetAiSessionId('short'), null);
+    assert.equal(normalizeClosetAiSessionId('../escape/id'), null);
+  });
+
+  it('persists, merges, updates, and removes per-user chat history immutably', () => {
+    const storage = createMemoryStorage();
+    assert.equal(buildClosetAiHistoryStorageKey(42), 'ainventory_closet_ai_history_v1:42');
+    assert.equal(buildClosetAiHistoryStorageKey(null), 'ainventory_closet_ai_history_v1:guest');
+
+    const empty = loadCachedClosetAiHistory(42, storage);
+    assert.equal(empty.sessions.length, 0);
+    assert.equal(empty.activeSessionId, null);
+
+    const s1 = {
+      id: 'cai_session_1001',
+      closetKey: 'user_42',
+      title: '오늘 출근 코디 추천해줘',
+      lastMessagePreview: '네이비 블레이저와 화이트 셔츠 조합입니다.',
+      messageCount: 2,
+      createdAt: '2026-12-06T08:00:00.000Z',
+      updatedAt: '2026-12-06T08:01:00.000Z',
+    };
+    const m1 = [
+      {
+        id: 'cmsg_1',
+        sessionId: s1.id,
+        role: 'user' as const,
+        content: '오늘 출근 코디 추천해줘',
+        suggestedGarmentIds: [],
+        createdAt: '2026-12-06T08:00:00.000Z',
+      },
+      {
+        id: 'cmsg_2',
+        sessionId: s1.id,
+        role: 'assistant' as const,
+        content: '네이비 블레이저와 화이트 셔츠 조합입니다.',
+        suggestedGarmentIds: [12],
+        createdAt: '2026-12-06T08:01:00.000Z',
+      },
+    ];
+
+    const afterUpsert = upsertCachedSessionMessages(empty, s1, m1);
+    assert.equal(empty.sessions.length, 0, 'Original state must not be mutated');
+    assert.equal(afterUpsert.activeSessionId, s1.id);
+    assert.equal(afterUpsert.sessions.length, 1);
+
+    saveCachedClosetAiHistory(42, afterUpsert, storage);
+    const reloaded = loadCachedClosetAiHistory(42, storage);
+    assert.equal(reloaded.activeSessionId, s1.id);
+    assert.equal(reloaded.messagesBySession[s1.id]?.length, 2);
+
+    // Account isolation: user 99 sees empty cache
+    assert.equal(loadCachedClosetAiHistory(99, storage).sessions.length, 0);
+
+    // Merging remote sessions preserves cached messages for retained IDs & orders newest first
+    const s2 = {
+      id: 'cai_session_2002',
+      closetKey: 'user_42',
+      title: '잠자는 옷 활용법',
+      lastMessagePreview: '착용 0회 니트부터 시작해 보세요.',
+      messageCount: 2,
+      createdAt: '2026-12-06T09:00:00.000Z',
+      updatedAt: '2026-12-06T09:05:00.000Z',
+    };
+    const merged = mergeRemoteAndCachedSessions([s1, s2], reloaded);
+    assert.equal(merged.sessions[0].id, s2.id);
+    assert.equal(merged.messagesBySession[s1.id]?.length, 2);
+
+    // Deleting active session clears activeSessionId cleanly
+    const afterRemove = removeCachedSession(merged, s1.id);
+    assert.equal(afterRemove.activeSessionId, null);
+    assert.equal(afterRemove.sessions.length, 1);
+    assert.equal(afterRemove.messagesBySession[s1.id], undefined);
+
+    // Clearing user cache removes stored history completely (PIPA / logout cleanup)
+    clearCachedClosetAiHistory(42, storage);
+    assert.equal(loadCachedClosetAiHistory(42, storage).sessions.length, 0);
+  });
+
+  it('formats chat timestamps cleanly in Korean and English', () => {
+    const now = new Date(2026, 11, 6, 15, 30, 0);
+    const todayIso = new Date(2026, 11, 6, 9, 5, 0).toISOString();
+    const yesterdayIso = new Date(2026, 11, 5, 19, 42, 0).toISOString();
+    const earlierIso = new Date(2026, 10, 20, 11, 15, 0).toISOString();
+
+    assert.equal(formatClosetChatTimestamp(todayIso, 'ko', now), '오늘 09:05');
+    assert.equal(formatClosetChatTimestamp(todayIso, 'en', now), 'Today 09:05');
+    assert.equal(formatClosetChatTimestamp(yesterdayIso, 'ko', now), '어제 19:42');
+    assert.equal(formatClosetChatTimestamp(yesterdayIso, 'en', now), 'Yesterday 19:42');
+    assert.equal(formatClosetChatTimestamp(earlierIso, 'ko', now), '11월 20일 11:15');
+    assert.equal(formatClosetChatTimestamp(earlierIso, 'en', now), '11/20 11:15');
+  });
+
+  it('wires #floating-ai-chat-btn to WeatherGlassThreeOverlay and bottom dock right of Stats', () => {
+    const overlaySrc = fs.readFileSync(
+      path.resolve(process.cwd(), 'src/components/ui/WeatherGlassThreeOverlay.tsx'),
+      'utf8'
+    );
+    assert.ok(
+      overlaySrc.includes("'#floating-ai-chat-btn'"),
+      'Bottom AI Chat button must participate in WebGL weather glass shader pass'
+    );
+
+    const tabBarSrc = fs.readFileSync(
+      path.resolve(process.cwd(), 'src/components/ui/BottomTabBar.tsx'),
+      'utf8'
+    );
+    assert.ok(tabBarSrc.includes('id="floating-ai-chat-btn"'));
+    assert.ok(tabBarSrc.includes('data-bottom-ai-chat-btn="true"'));
+    assert.ok(tabBarSrc.includes('className="ui-bottom-dock-cluster"'));
+    assert.ok(tabBarSrc.includes('<WeatherGlassDecorator compact hideParticles />'));
+
+    const sheetSrc = fs.readFileSync(
+      path.resolve(process.cwd(), 'src/components/ai/AlwaysOnClosetAiSheet.tsx'),
+      'utf8'
+    );
+    const historyPanelSrc = fs.readFileSync(
+      path.resolve(process.cwd(), 'src/components/ai/ClosetAiHistoryPanel.tsx'),
+      'utf8'
+    );
+    assert.ok(sheetSrc.includes('data-closet-ai-history-toggle="true"'));
+    assert.ok(sheetSrc.includes('data-closet-ai-new-chat="true"'));
+    assert.ok(historyPanelSrc.includes('data-closet-ai-history-panel="true"'));
+    assert.ok(historyPanelSrc.includes('data-closet-ai-delete-session={session.id}'));
+  });
+});

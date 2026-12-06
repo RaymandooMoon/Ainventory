@@ -1,13 +1,36 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Send, SlidersHorizontal, Sparkles, X } from 'lucide-react';
 import {
+  ArrowLeft,
+  History,
+  Send,
+  SlidersHorizontal,
+  Sparkles,
+  SquarePen,
+  X,
+} from 'lucide-react';
+import {
+  deleteClosetAiSession,
   fetchAiConnectionStatus,
+  fetchClosetAiSession,
+  fetchClosetAiSessions,
   sendClosetAiChat,
   type AlwaysOnAiStatus,
+  type ClosetAiMessageRecord,
+  type ClosetAiSessionSummary,
   type ClosetChatHistoryTurn,
 } from '../../services/alwaysOnAiService.ts';
+import {
+  formatClosetChatTimestamp,
+  loadCachedClosetAiHistory,
+  mergeRemoteAndCachedSessions,
+  removeCachedSession,
+  saveCachedClosetAiHistory,
+  upsertCachedSessionMessages,
+  type CachedClosetAiHistoryState,
+} from '../../services/closetAiHistoryStore.ts';
 import { tx } from '../../utils/i18n.ts';
 import { triggerHaptic } from '../../utils/nativeBridge.ts';
+import ClosetAiHistoryPanel from './ClosetAiHistoryPanel.tsx';
 import '../../styles/alwaysOnAi.css';
 
 interface GarmentSummary {
@@ -26,11 +49,14 @@ interface ChatMessage {
   content: string;
   suggestedGarmentIds?: number[];
   metaLabel?: string;
+  createdAt?: string;
+  isError?: boolean;
 }
 
 export interface AlwaysOnClosetAiSheetProps {
   open: boolean;
   onClose: () => void;
+  userId?: number | string | null;
   garments: GarmentSummary[];
   closetKey?: string;
   lang?: 'ko' | 'en';
@@ -53,9 +79,33 @@ const QUICK_PROMPTS_EN = [
   'Summarize key items for this season',
 ];
 
+function buildStoredMessageMeta(record: ClosetAiMessageRecord, lang: 'ko' | 'en'): string | undefined {
+  if (record.metaLabel) return record.metaLabel;
+  if (record.role !== 'assistant') return undefined;
+  const timePart = formatClosetChatTimestamp(record.createdAt, lang);
+  if (record.providerUsed === 'openrouter_pkce') {
+    const shortModel = (record.modelUsed || 'openrouter/auto').split('/').pop() || 'auto';
+    return [`OpenRouter · ${shortModel}`, timePart].filter(Boolean).join(' · ');
+  }
+  const base = tx(lang, '기본 AI', 'Managed AI');
+  return [base, timePart].filter(Boolean).join(' · ');
+}
+
+function toChatMessages(records: ReadonlyArray<ClosetAiMessageRecord>, lang: 'ko' | 'en'): ChatMessage[] {
+  return records.map((rec) => ({
+    id: rec.id,
+    role: rec.role,
+    content: rec.content,
+    suggestedGarmentIds: rec.suggestedGarmentIds || [],
+    metaLabel: buildStoredMessageMeta(rec, lang),
+    createdAt: rec.createdAt,
+  }));
+}
+
 export default function AlwaysOnClosetAiSheet({
   open,
   onClose,
+  userId,
   garments,
   closetKey,
   lang = 'ko',
@@ -63,12 +113,28 @@ export default function AlwaysOnClosetAiSheet({
   onSelectGarment,
   onOpenConnectorSettings,
 }: AlwaysOnClosetAiSheetProps) {
+  const [initialCache] = useState<CachedClosetAiHistoryState>(() => loadCachedClosetAiHistory(userId));
   const [status, setStatus] = useState<AlwaysOnAiStatus | null>(null);
-  const [messages, setMessages] = useState<ChatMessage[]>([]);
+  const [viewMode, setViewMode] = useState<'chat' | 'history'>('chat');
+  const [sessions, setSessions] = useState<ClosetAiSessionSummary[]>(() => initialCache.sessions);
+  const [activeSessionId, setActiveSessionId] = useState<string | null>(() => initialCache.activeSessionId);
+  const [messages, setMessages] = useState<ChatMessage[]>(() =>
+    initialCache.activeSessionId && initialCache.messagesBySession[initialCache.activeSessionId]?.length
+      ? toChatMessages(initialCache.messagesBySession[initialCache.activeSessionId], lang)
+      : []
+  );
+  const [historyLoading, setHistoryLoading] = useState(false);
+  const [sessionLoading, setSessionLoading] = useState(false);
+  const [deletingSessionId, setDeletingSessionId] = useState<string | null>(null);
+  const [historyError, setHistoryError] = useState<string | null>(null);
   const [draft, setDraft] = useState('');
   const [sending, setSending] = useState(false);
   const [exhaustedError, setExhaustedError] = useState<string | null>(null);
+
   const streamEndRef = useRef<HTMLDivElement | null>(null);
+  const inputRef = useRef<HTMLInputElement | null>(null);
+  const requestEpochRef = useRef(0);
+  const cacheRef = useRef<CachedClosetAiHistoryState>(initialCache);
 
   const garmentMap = useMemo(() => {
     const map = new Map<number, GarmentSummary>();
@@ -81,34 +147,151 @@ export default function AlwaysOnClosetAiSheet({
     return map;
   }, [garments]);
 
-  const loadStatus = useCallback(async () => {
-    try {
-      const res = await fetchAiConnectionStatus();
-      setStatus(res);
-    } catch {
-      // Non-fatal; status pill will show default label
-    }
-  }, []);
+  const handleClose = useCallback(() => {
+    requestEpochRef.current += 1;
+    setViewMode('chat');
+    onClose();
+  }, [onClose]);
+
+  const syncCacheState = useCallback(
+    (next: CachedClosetAiHistoryState) => {
+      cacheRef.current = next;
+      saveCachedClosetAiHistory(userId, next);
+    },
+    [userId]
+  );
+
+  const openSavedSession = useCallback(
+    async (sessionId: string) => {
+      const epoch = ++requestEpochRef.current;
+      setHistoryError(null);
+      setActiveSessionId(sessionId);
+
+      const cachedMsgs = cacheRef.current.messagesBySession[sessionId];
+      setMessages(cachedMsgs && cachedMsgs.length > 0 ? toChatMessages(cachedMsgs, lang) : []);
+      setViewMode('chat');
+
+      if (sessionId.startsWith('local_')) {
+        syncCacheState({ ...cacheRef.current, activeSessionId: sessionId });
+        setSessionLoading(false);
+        return;
+      }
+
+      setSessionLoading(true);
+      try {
+        const res = await fetchClosetAiSession(sessionId);
+        if (requestEpochRef.current !== epoch) return;
+        if (res?.ok && res.session) {
+          const nextCache = upsertCachedSessionMessages(cacheRef.current, res.session, res.messages || []);
+          syncCacheState(nextCache);
+          setSessions(nextCache.sessions);
+          setMessages(toChatMessages(res.messages || [], lang));
+        }
+      } catch {
+        if (requestEpochRef.current !== epoch) return;
+        if (!cachedMsgs || cachedMsgs.length === 0) {
+          setHistoryError(
+            tx(
+              lang,
+              '대화 내용을 불러오지 못했습니다. 잠시 후 다시 시도해 주세요.',
+              'Could not load this conversation. Please try again shortly.'
+            )
+          );
+        }
+      } finally {
+        if (requestEpochRef.current === epoch) {
+          setSessionLoading(false);
+        }
+      }
+    },
+    [lang, syncCacheState]
+  );
 
   useEffect(() => {
     if (!open) return;
-    void loadStatus();
-  }, [open, loadStatus]);
+    let cancelled = false;
+    const syncEpoch = ++requestEpochRef.current;
+
+    const syncRemote = async () => {
+      const cached = loadCachedClosetAiHistory(userId);
+      cacheRef.current = cached;
+
+      const statusPromise = fetchAiConnectionStatus()
+        .then((res) => {
+          if (!cancelled) setStatus(res);
+        })
+        .catch(() => {
+          // Non-fatal; status pill shows fallback copy
+        });
+
+      const historyPromise = (async () => {
+        try {
+          if (!cancelled) setHistoryLoading(true);
+          const res = await fetchClosetAiSessions({ limit: 40 });
+          if (cancelled || requestEpochRef.current !== syncEpoch) return;
+          if (res?.ok && Array.isArray(res.sessions)) {
+            const merged = mergeRemoteAndCachedSessions(res.sessions, cacheRef.current);
+            syncCacheState(merged);
+            setSessions(merged.sessions);
+
+            const targetSessionId = merged.activeSessionId ?? merged.sessions[0]?.id ?? null;
+            if (!targetSessionId) {
+              setActiveSessionId(null);
+              setMessages([]);
+              return;
+            }
+            setActiveSessionId(targetSessionId);
+            const sessionRes = await fetchClosetAiSession(targetSessionId);
+            if (cancelled || requestEpochRef.current !== syncEpoch) return;
+            if (sessionRes?.ok && sessionRes.session) {
+              const hydrated = upsertCachedSessionMessages(
+                cacheRef.current,
+                sessionRes.session,
+                sessionRes.messages || []
+              );
+              syncCacheState(hydrated);
+              setSessions(hydrated.sessions);
+              setMessages(toChatMessages(sessionRes.messages || [], lang));
+            }
+          }
+        } catch {
+          // Keep cached sessions if offline or server temporarily unreachable
+        } finally {
+          if (!cancelled) {
+            setHistoryLoading(false);
+          }
+        }
+      })();
+
+      await Promise.all([statusPromise, historyPromise]);
+    };
+
+    void syncRemote();
+    return () => {
+      cancelled = true;
+    };
+  }, [open, lang, syncCacheState, userId]);
 
   useEffect(() => {
     if (!open) return;
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key === 'Escape') {
-        onClose();
+        if (viewMode === 'history') {
+          setViewMode('chat');
+        } else {
+          handleClose();
+        }
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [open, onClose]);
+  }, [open, viewMode, handleClose]);
 
   useEffect(() => {
-    streamEndRef.current?.scrollIntoView({ behavior: 'smooth' });
-  }, [messages.length, sending]);
+    if (viewMode === 'chat') {
+      streamEndRef.current?.scrollIntoView({ behavior: 'smooth' });
+    }
+  }, [messages.length, sending, viewMode]);
 
   if (!open) return null;
 
@@ -126,29 +309,89 @@ export default function AlwaysOnClosetAiSheet({
       : tx(lang, `무료 ${remaining} / ${totalAllowance} 크레딧`, `Free ${remaining} / ${totalAllowance} credits`);
   })();
 
+  const handleStartNewChat = () => {
+    if (sending) return;
+    triggerHaptic('selection');
+    requestEpochRef.current += 1;
+    setViewMode('chat');
+    setSessionLoading(false);
+    setActiveSessionId(null);
+    setMessages([]);
+    setExhaustedError(null);
+    setHistoryError(null);
+    syncCacheState({ ...cacheRef.current, activeSessionId: null });
+    setTimeout(() => inputRef.current?.focus(), 30);
+  };
+
+  const handleToggleHistory = () => {
+    triggerHaptic('selection');
+    setHistoryError(null);
+    setViewMode((prev) => (prev === 'history' ? 'chat' : 'history'));
+  };
+
+  const handleDeleteSession = async (sessionId: string) => {
+    if (deletingSessionId) return;
+    triggerHaptic('selection');
+    setDeletingSessionId(sessionId);
+    setHistoryError(null);
+    try {
+      if (!sessionId.startsWith('local_')) {
+        await deleteClosetAiSession(sessionId);
+      }
+      const nextCache = removeCachedSession(cacheRef.current, sessionId);
+      syncCacheState(nextCache);
+      setSessions(nextCache.sessions);
+      if (activeSessionId === sessionId) {
+        requestEpochRef.current += 1;
+        setActiveSessionId(null);
+        setMessages([]);
+      }
+    } catch {
+      setHistoryError(
+        tx(
+          lang,
+          '대화를 삭제하지 못했습니다. 잠시 후 다시 시도해 주세요.',
+          'Could not delete this chat. Please try again.'
+        )
+      );
+    } finally {
+      setDeletingSessionId(null);
+    }
+  };
+
   const handleSend = async (promptOverride?: string) => {
     const text = (promptOverride ?? draft).trim();
-    if (!text || sending) return;
+    if (!text || sending || sessionLoading) return;
 
     triggerHaptic('selection');
+    const sendEpoch = ++requestEpochRef.current;
+    setViewMode('chat');
     setExhaustedError(null);
+    setHistoryError(null);
     if (!promptOverride) setDraft('');
 
+    const nowIso = new Date().toISOString();
+    const tempUserId = `u_${Date.now()}`;
     const userMsg: ChatMessage = {
-      id: `u_${Date.now()}`,
+      id: tempUserId,
       role: 'user',
       content: text,
+      createdAt: nowIso,
     };
-    const nextHistory: ClosetChatHistoryTurn[] = [...messages, userMsg]
+    const cleanPriorMessages = messages.filter((m) => !m.isError);
+    const nextHistory: ClosetChatHistoryTurn[] = [...cleanPriorMessages, userMsg]
       .slice(-8)
       .map((m) => ({ role: m.role, content: m.content }));
 
+    const currentSessionForSend =
+      activeSessionId && !activeSessionId.startsWith('local_') ? activeSessionId : null;
     setMessages((prev) => [...prev, userMsg]);
     setSending(true);
 
     try {
       const res = await sendClosetAiChat({
         message: text,
+        sessionId: currentSessionForSend,
         history: nextHistory.slice(0, -1),
         closetKey,
         weather,
@@ -164,16 +407,53 @@ export default function AlwaysOnClosetAiSheet({
               `Managed AI · ${res.creditsRemaining ?? 0}/${res.creditsTotal ?? 0} left`
             );
 
-      setMessages((prev) => [
-        ...prev,
-        {
-          id: `a_${Date.now()}`,
-          role: 'assistant',
-          content: res.reply,
-          suggestedGarmentIds: res.suggestedGarmentIds || [],
-          metaLabel,
-        },
-      ]);
+      const resolvedSessionId = res.sessionId || activeSessionId || `local_${Date.now()}`;
+      const resolvedUpdatedAt = res.updatedAt || new Date().toISOString();
+      const persistedUserMsg: ChatMessage = {
+        ...userMsg,
+        id: res.userMessageId || tempUserId,
+      };
+      const assistantMsg: ChatMessage = {
+        id: res.assistantMessageId || `a_${Date.now()}`,
+        role: 'assistant',
+        content: res.reply,
+        suggestedGarmentIds: res.suggestedGarmentIds || [],
+        metaLabel,
+        createdAt: resolvedUpdatedAt,
+      };
+
+      const nextThread = [...cleanPriorMessages, persistedUserMsg, assistantMsg];
+
+      const existingSummary = cacheRef.current.sessions.find((s) => s.id === resolvedSessionId);
+      const nextSummary: ClosetAiSessionSummary = {
+        id: resolvedSessionId,
+        closetKey: existingSummary?.closetKey || closetKey || '',
+        title:
+          res.sessionTitle ||
+          existingSummary?.title ||
+          (text.length > 42 ? `${text.slice(0, 41).trimEnd()}…` : text),
+        lastMessagePreview: res.reply.replace(/\s+/g, ' ').trim().slice(0, 120),
+        messageCount: nextThread.length,
+        createdAt: existingSummary?.createdAt || nowIso,
+        updatedAt: resolvedUpdatedAt,
+      };
+      const recordList: ClosetAiMessageRecord[] = nextThread.map((m) => ({
+        id: m.id,
+        sessionId: resolvedSessionId,
+        role: m.role,
+        content: m.content,
+        suggestedGarmentIds: m.suggestedGarmentIds || [],
+        metaLabel: m.metaLabel,
+        createdAt: m.createdAt || resolvedUpdatedAt,
+      }));
+      const nextCache = upsertCachedSessionMessages(cacheRef.current, nextSummary, recordList);
+      syncCacheState(nextCache);
+      setSessions(nextCache.sessions);
+
+      if (requestEpochRef.current === sendEpoch) {
+        setActiveSessionId(resolvedSessionId);
+        setMessages(nextThread);
+      }
 
       if (typeof res.creditsRemaining === 'number') {
         setStatus((prev) =>
@@ -192,8 +472,11 @@ export default function AlwaysOnClosetAiSheet({
         );
       }
     } catch (err: unknown) {
+      if (requestEpochRef.current !== sendEpoch) return;
       const errorObj = err as { code?: string; status?: number; message?: string };
       if (errorObj?.code === 'AI_CREDITS_EXHAUSTED' || errorObj?.status === 402) {
+        setMessages(cleanPriorMessages);
+        if (!promptOverride) setDraft(text);
         setExhaustedError(
           tx(
             lang,
@@ -207,6 +490,7 @@ export default function AlwaysOnClosetAiSheet({
           {
             id: `e_${Date.now()}`,
             role: 'assistant',
+            isError: true,
             content:
               errorObj?.message ||
               tx(
@@ -230,7 +514,7 @@ export default function AlwaysOnClosetAiSheet({
       aria-label={tx(lang, '옷장 AI 스타일리스트', 'Always-On Closet AI')}
       data-closet-ai-sheet="true"
       onClick={(e) => {
-        if (e.target === e.currentTarget) onClose();
+        if (e.target === e.currentTarget) handleClose();
       }}
     >
       <div className="ai-chat-sheet">
@@ -247,6 +531,48 @@ export default function AlwaysOnClosetAiSheet({
           </div>
 
           <div className="ai-chat-header-actions">
+            <button
+              type="button"
+              className={`ai-header-pill-btn${viewMode === 'history' ? ' is-active' : ''}`}
+              aria-pressed={viewMode === 'history'}
+              aria-label={
+                viewMode === 'history'
+                  ? tx(lang, '채팅으로 돌아가기', 'Back to chat')
+                  : tx(lang, '대화 기록 보기', 'View chat history')
+              }
+              data-closet-ai-history-toggle="true"
+              onClick={handleToggleHistory}
+            >
+              {viewMode === 'history' ? (
+                <>
+                  <ArrowLeft size={14} aria-hidden="true" />
+                  <span>{tx(lang, '채팅', 'Chat')}</span>
+                </>
+              ) : (
+                <>
+                  <History size={14} aria-hidden="true" />
+                  <span>{tx(lang, '기록', 'History')}</span>
+                  {sessions.length > 0 && (
+                    <span className="ai-history-count-badge" data-closet-ai-history-count={sessions.length}>
+                      {sessions.length}
+                    </span>
+                  )}
+                </>
+              )}
+            </button>
+
+            <button
+              type="button"
+              className="ai-icon-btn"
+              disabled={sending}
+              aria-label={tx(lang, '새 대화 시작', 'Start new chat')}
+              title={tx(lang, '새 대화', 'New Chat')}
+              data-closet-ai-new-chat="true"
+              onClick={handleStartNewChat}
+            >
+              <SquarePen size={15} aria-hidden="true" />
+            </button>
+
             {onOpenConnectorSettings && (
               <button
                 type="button"
@@ -255,159 +581,208 @@ export default function AlwaysOnClosetAiSheet({
                 data-closet-ai-open-settings="true"
                 onClick={() => {
                   triggerHaptic('selection');
-                  onClose();
+                  handleClose();
                   onOpenConnectorSettings();
                 }}
               >
                 <SlidersHorizontal size={15} aria-hidden="true" />
               </button>
             )}
+
             <button
               type="button"
               className="ai-icon-btn"
               aria-label={tx(lang, '닫기', 'Close')}
-              onClick={onClose}
+              onClick={handleClose}
             >
               <X size={16} aria-hidden="true" />
             </button>
           </div>
         </header>
 
-        <div className="ai-quick-chips" role="list">
-          {quickPrompts.map((chip) => (
-            <button
-              key={chip}
-              type="button"
-              className="ai-quick-chip"
-              disabled={sending}
-              onClick={() => void handleSend(chip)}
-            >
-              {chip}
-            </button>
-          ))}
-        </div>
-
-        <div className="ai-chat-stream" data-closet-ai-stream="true">
-          {messages.length === 0 ? (
-            <div className="ai-empty-state">
-              <p className="ai-empty-title">
-                {tx(lang, '내 옷장을 기준으로 바로 답합니다', 'Grounded strictly in your owned wardrobe')}
-              </p>
-              <p className="ai-empty-desc">
-                {tx(
-                  lang,
-                  `현재 보유 의류 ${garments.length}벌의 소재·등급·착용 횟수를 반영해 출근 코디, 잠자는 옷 조합, 중복 구매 여부를 정리합니다.`,
-                  `Uses fabric, rarity tier, and wear counts across your ${garments.length} owned items to build outfits and prevent duplicates.`
-                )}
-              </p>
-            </div>
-          ) : (
-            messages.map((msg) => {
-              const citedItems = (msg.suggestedGarmentIds || [])
-                .map((id) => garmentMap.get(id))
-                .filter((g): g is GarmentSummary => Boolean(g));
-              return (
-                <div key={msg.id} className={`ai-turn ${msg.role === 'user' ? 'is-user' : 'is-assistant'}`}>
-                  <div className="ai-bubble">{msg.content}</div>
-                  {citedItems.length > 0 && (
-                    <div className="ai-cited-grid">
-                      {citedItems.map((item) => {
-                        const tier = String(item.rarity?.tier || 'normal').toLowerCase();
-                        return (
-                          <button
-                            key={String(item.id)}
-                            type="button"
-                            className="ai-cited-card"
-                            data-rarity-tier={tier}
-                            onClick={() => {
-                              triggerHaptic('selection');
-                              onSelectGarment?.(item);
-                              onClose();
-                            }}
-                          >
-                            {item.image_url ? (
-                              <img
-                                src={item.image_url}
-                                alt={item.name || ''}
-                                className="ai-cited-thumb"
-                                loading="lazy"
-                              />
-                            ) : (
-                              <div className="ai-cited-thumb" aria-hidden="true" />
-                            )}
-                            <div className="ai-cited-body">
-                              <span className="ai-cited-name">{item.name || `#${item.id}`}</span>
-                              <span className="ai-cited-sub">
-                                {[item.brand, `${Number(item.wear_count || 0)}${tx(lang, '회 착용', ' wears')}`]
-                                  .filter(Boolean)
-                                  .join(' · ')}
-                              </span>
-                            </div>
-                          </button>
-                        );
-                      })}
-                    </div>
-                  )}
-                  {msg.metaLabel && <span className="ai-turn-meta">{msg.metaLabel}</span>}
-                </div>
-              );
-            })
-          )}
-
-          {sending && (
-            <div className="ai-turn is-assistant">
-              <div className="ai-bubble">{tx(lang, '옷장 데이터를 정리하고 있습니다…', 'Reviewing your wardrobe…')}</div>
-            </div>
-          )}
-          <div ref={streamEndRef} />
-        </div>
-
-        {exhaustedError && (
-          <div className="ai-exhausted-banner" role="alert">
-            <p className="ai-exhausted-text">{exhaustedError}</p>
-            {onOpenConnectorSettings && (
-              <button
-                type="button"
-                className="ai-hub-btn-primary"
-                onClick={() => {
-                  onClose();
-                  onOpenConnectorSettings();
-                }}
-              >
-                {tx(lang, 'OpenRouter 1클릭 연결하기', 'Connect OpenRouter in 1 Click')}
-              </button>
-            )}
-          </div>
-        )}
-
-        <form
-          className="ai-composer"
-          onSubmit={(e) => {
-            e.preventDefault();
-            void handleSend();
-          }}
-        >
-          <input
-            type="text"
-            className="ai-composer-input"
-            value={draft}
-            onChange={(e) => setDraft(e.target.value)}
-            placeholder={tx(lang, '오늘 코디나 중복 구매 여부를 물어보세요', 'Ask about outfits, unworn pieces, or duplicates')}
-            aria-label={tx(lang, '옷장 AI 질문 입력', 'Ask Closet AI')}
-            data-closet-ai-input="true"
-            maxLength={500}
-            disabled={sending}
+        {viewMode === 'history' ? (
+          <ClosetAiHistoryPanel
+            sessions={sessions}
+            activeSessionId={activeSessionId}
+            loading={historyLoading}
+            deletingSessionId={deletingSessionId}
+            error={historyError}
+            lang={lang}
+            onStartNewChat={handleStartNewChat}
+            onSelectSession={(sid) => void openSavedSession(sid)}
+            onDeleteSession={(sid) => void handleDeleteSession(sid)}
           />
-          <button
-            type="submit"
-            className="ai-send-btn"
-            disabled={sending || !draft.trim()}
-            aria-label={tx(lang, '질문 보내기', 'Send message')}
-            data-closet-ai-send="true"
-          >
-            <Send size={16} aria-hidden="true" />
-          </button>
-        </form>
+        ) : (
+          <>
+            <div className="ai-quick-chips" role="list">
+              {quickPrompts.map((chip) => (
+                <button
+                  key={chip}
+                  type="button"
+                  className="ai-quick-chip"
+                  disabled={sending || sessionLoading}
+                  onClick={() => void handleSend(chip)}
+                >
+                  {chip}
+                </button>
+              ))}
+            </div>
+
+            <div className="ai-chat-stream" data-closet-ai-stream="true">
+              {historyError && (
+                <div className="ai-history-notice" role="alert">
+                  {historyError}
+                </div>
+              )}
+
+              {sessionLoading && messages.length === 0 ? (
+                <div className="ai-empty-state">
+                  <p className="ai-empty-desc">
+                    {tx(lang, '이전 대화를 불러오고 있습니다…', 'Loading previous conversation…')}
+                  </p>
+                </div>
+              ) : messages.length === 0 ? (
+                <div className="ai-empty-state">
+                  <p className="ai-empty-title">
+                    {tx(lang, '내 옷장을 기준으로 바로 답합니다', 'Grounded strictly in your owned wardrobe')}
+                  </p>
+                  <p className="ai-empty-desc">
+                    {tx(
+                      lang,
+                      `현재 보유 의류 ${garments.length}벌의 소재·등급·착용 횟수를 반영해 출근 코디, 잠자는 옷 조합, 중복 구매 여부를 정리합니다.`,
+                      `Uses fabric, rarity tier, and wear counts across your ${garments.length} owned items to build outfits and prevent duplicates.`
+                    )}
+                  </p>
+                  {sessions.length > 0 && (
+                    <button
+                      type="button"
+                      className="ai-hub-btn-ghost ai-empty-history-shortcut"
+                      onClick={() => {
+                        triggerHaptic('selection');
+                        setViewMode('history');
+                      }}
+                    >
+                      <History size={13} aria-hidden="true" />
+                      <span>
+                        {tx(
+                          lang,
+                          `이전 대화 ${sessions.length}건 보기`,
+                          `View ${sessions.length} past chats`
+                        )}
+                      </span>
+                    </button>
+                  )}
+                </div>
+              ) : (
+                messages.map((msg) => {
+                  const citedItems = (msg.suggestedGarmentIds || [])
+                    .map((id) => garmentMap.get(id))
+                    .filter((g): g is GarmentSummary => Boolean(g));
+                  return (
+                    <div key={msg.id} className={`ai-turn ${msg.role === 'user' ? 'is-user' : 'is-assistant'}`}>
+                      <div className="ai-bubble">{msg.content}</div>
+                      {citedItems.length > 0 && (
+                        <div className="ai-cited-grid">
+                          {citedItems.map((item) => {
+                            const tier = String(item.rarity?.tier || 'normal').toLowerCase();
+                            return (
+                              <button
+                                key={String(item.id)}
+                                type="button"
+                                className="ai-cited-card"
+                                data-rarity-tier={tier}
+                                onClick={() => {
+                                  triggerHaptic('selection');
+                                  onSelectGarment?.(item);
+                                  handleClose();
+                                }}
+                              >
+                                {item.image_url ? (
+                                  <img
+                                    src={item.image_url}
+                                    alt={item.name || ''}
+                                    className="ai-cited-thumb"
+                                    loading="lazy"
+                                  />
+                                ) : (
+                                  <div className="ai-cited-thumb" aria-hidden="true" />
+                                )}
+                                <div className="ai-cited-body">
+                                  <span className="ai-cited-name">{item.name || `#${item.id}`}</span>
+                                  <span className="ai-cited-sub">
+                                    {[item.brand, `${Number(item.wear_count || 0)}${tx(lang, '회 착용', ' wears')}`]
+                                      .filter(Boolean)
+                                      .join(' · ')}
+                                  </span>
+                                </div>
+                              </button>
+                            );
+                          })}
+                        </div>
+                      )}
+                      {msg.metaLabel && <span className="ai-turn-meta">{msg.metaLabel}</span>}
+                    </div>
+                  );
+                })
+              )}
+
+              {sending && (
+                <div className="ai-turn is-assistant">
+                  <div className="ai-bubble">{tx(lang, '옷장 데이터를 정리하고 있습니다…', 'Reviewing your wardrobe…')}</div>
+                </div>
+              )}
+              <div ref={streamEndRef} />
+            </div>
+
+            {exhaustedError && (
+              <div className="ai-exhausted-banner" role="alert">
+                <p className="ai-exhausted-text">{exhaustedError}</p>
+                {onOpenConnectorSettings && (
+                  <button
+                    type="button"
+                    className="ai-hub-btn-primary"
+                    onClick={() => {
+                      handleClose();
+                      onOpenConnectorSettings();
+                    }}
+                  >
+                    {tx(lang, 'OpenRouter 1클릭 연결하기', 'Connect OpenRouter in 1 Click')}
+                  </button>
+                )}
+              </div>
+            )}
+
+            <form
+              className="ai-composer"
+              onSubmit={(e) => {
+                e.preventDefault();
+                void handleSend();
+              }}
+            >
+              <input
+                ref={inputRef}
+                type="text"
+                className="ai-composer-input"
+                value={draft}
+                onChange={(e) => setDraft(e.target.value)}
+                placeholder={tx(lang, '오늘 코디나 중복 구매 여부를 물어보세요', 'Ask about outfits, unworn pieces, or duplicates')}
+                aria-label={tx(lang, '옷장 AI 질문 입력', 'Ask Closet AI')}
+                data-closet-ai-input="true"
+                maxLength={500}
+                disabled={sending || sessionLoading}
+              />
+              <button
+                type="submit"
+                className="ai-send-btn"
+                disabled={sending || sessionLoading || !draft.trim()}
+                aria-label={tx(lang, '질문 보내기', 'Send message')}
+                data-closet-ai-send="true"
+              >
+                <Send size={16} aria-hidden="true" />
+              </button>
+            </form>
+          </>
+        )}
       </div>
     </div>
   );

@@ -29,8 +29,26 @@ import {
   decryptUserOpenRouterKey,
   refundManagedAiCredit,
 } from './aiCredentialService.js';
+import {
+  deleteClosetAiSession,
+  deriveClosetAiSessionTitle,
+  ensureClosetAiHistoryTables,
+  getClosetAiSessionWithMessages,
+  listClosetAiSessions,
+  normalizeClosetAiSessionId,
+  persistClosetAiTurn,
+} from './closetAiHistoryRepository.js';
 import { getCategoryPriceBenchmarks } from './possessionProofService.js';
 import { getProgressionSnapshot } from './progressionService.js';
+
+export {
+  deleteClosetAiSession,
+  deriveClosetAiSessionTitle,
+  ensureClosetAiHistoryTables,
+  getClosetAiSessionWithMessages,
+  listClosetAiSessions,
+  normalizeClosetAiSessionId,
+};
 
 const OPENROUTER_CHAT_URL = 'https://openrouter.ai/api/v1/chat/completions';
 const MAX_MESSAGE_LEN = 1200;
@@ -451,6 +469,7 @@ export async function runAlwaysOnClosetChat(
   {
     user,
     closetKey,
+    sessionId = null,
     message,
     history = [],
     weather = null,
@@ -465,9 +484,10 @@ export async function runAlwaysOnClosetChat(
   }
 
   const uid = Number(user?.id);
+  const resolvedClosetKey = String(closetKey || user?.defaultCloset || 'sample');
   const rawGarments = await db
     .prepare('SELECT * FROM garments WHERE closet_owner = ? ORDER BY is_favorite DESC, id DESC LIMIT 60')
-    .all(String(closetKey || user?.defaultCloset || 'sample'));
+    .all(resolvedClosetKey);
   const benchmarks = await getCategoryPriceBenchmarks(db);
   const progression = await loadProgressionSafe(db, uid);
 
@@ -482,35 +502,67 @@ export async function runAlwaysOnClosetChat(
     atelierLevel: progression?.level || 1,
   });
 
-  const safeHistory = Array.isArray(history)
-    ? history
-        .slice(-MAX_HISTORY_TURNS)
-        .filter((m) => m && (m.role === 'user' || m.role === 'assistant') && typeof m.content === 'string')
-        .map((m) => ({ role: m.role, content: m.content.trim().slice(0, 800) }))
-    : [];
+  let effectiveHistory = Array.isArray(history) ? history : [];
+  if (effectiveHistory.length === 0 && sessionId && Number.isSafeInteger(uid) && uid > 0) {
+    const stored = await getClosetAiSessionWithMessages(db, uid, sessionId);
+    if (stored?.messages?.length) {
+      effectiveHistory = stored.messages.map((m) => ({ role: m.role, content: m.content }));
+    }
+  }
+
+  const safeHistory = effectiveHistory
+    .slice(-MAX_HISTORY_TURNS)
+    .filter((m) => m && (m.role === 'user' || m.role === 'assistant') && typeof m.content === 'string')
+    .map((m) => ({ role: m.role, content: m.content.trim().slice(0, 800) }));
 
   const ctx = { uid, env, lang, fetchImpl, systemPrompt, safeHistory, cleanMessage, digest, validIds };
 
+  let outcome;
   // Route 1: Track A — User's OpenRouter OAuth PKCE key (0 managed credits)
   const openRouterCred = await decryptUserOpenRouterKey(db, uid, env);
   if (openRouterCred?.apiKey) {
-    return runOpenRouterRoute({ ...ctx, cred: openRouterCred });
+    outcome = await runOpenRouterRoute({ ...ctx, cred: openRouterCred });
+  } else {
+    // Route 2: Managed AI Credits (Pro 200/mo + Skill Bonus / Free 10/mo starter)
+    const debit = await consumeManagedAiCredit(db, {
+      userId: uid,
+      units: 1,
+      reason: 'closet_chat',
+      subscriptionTier: user?.subscriptionTier || user?.subscription_tier || 'free',
+      role: user?.role || 'member',
+      bonusMonthlyAiCredits: progression?.activePerks?.bonusMonthlyAiCredits || 0,
+      meta: { closetKey: resolvedClosetKey },
+      env,
+    });
+    if (!debit.ok) {
+      return debit;
+    }
+    outcome = await runManagedGeminiRoute(db, ctx, debit);
   }
 
-  // Route 2: Managed AI Credits (Pro 200/mo + Skill Bonus / Free 10/mo starter)
-  const debit = await consumeManagedAiCredit(db, {
-    userId: uid,
-    units: 1,
-    reason: 'closet_chat',
-    subscriptionTier: user?.subscriptionTier || user?.subscription_tier || 'free',
-    role: user?.role || 'member',
-    bonusMonthlyAiCredits: progression?.activePerks?.bonusMonthlyAiCredits || 0,
-    meta: { closetKey },
-    env,
-  });
-  if (!debit.ok) {
-    return debit;
+  if (outcome?.ok) {
+    try {
+      const persisted = await persistClosetAiTurn(db, {
+        userId: uid,
+        closetKey: resolvedClosetKey,
+        requestedSessionId: sessionId,
+        userMessage: cleanMessage,
+        assistantReply: outcome.reply,
+        suggestedGarmentIds: outcome.suggestedGarmentIds,
+        providerUsed: outcome.providerUsed,
+        modelUsed: outcome.modelUsed,
+        creditsCharged: outcome.creditsCharged,
+      });
+      if (persisted) {
+        return { ...outcome, ...persisted };
+      }
+    } catch (err) {
+      console.warn('[closetAiChat] failed to persist chat turn', {
+        userId: uid,
+        error: describeError(err),
+      });
+    }
   }
 
-  return runManagedGeminiRoute(db, ctx, debit);
+  return outcome;
 }

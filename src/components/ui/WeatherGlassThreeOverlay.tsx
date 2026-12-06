@@ -23,6 +23,7 @@ import {
 export const WEATHER_GLASS_PANE_SELECTOR = [
   // Compact Floating Glass Docks, Pills & Opacity-Synced Stage HUD (never covers garment picker or outer viewport)
   '#floating-glass-tabbar',
+  '#floating-ai-chat-btn',
   '.atelier-weather-capsule',
   '.cbt-cloud-fab',
   '.studio-hud-left-slot button',
