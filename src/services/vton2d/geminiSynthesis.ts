@@ -44,6 +44,10 @@ import {
  *   cuts out true RGBA transparency (`removeModelBackgroundToPng` + `applyCornerBfsCutoutOnCanvas`),
  *   slices all angles as `image/png`, and caches them in IndexedDB.
  */
+export function injectGarmentDetailPreservationPrompt(prompt: string): string {
+  return `${prompt}\n\nCRITICAL DETAIL PRESERVATION: You MUST preserve all small embroidery, logos, brand emblems, and intricate patterns on the garment. Do not smooth out or hallucinate over these details; render them with high fidelity as they appear in the reference image.`;
+}
+
 export async function synthesizeGeminiMultiAngleVton(
   request: AiVtonSynthesisRequest
 ): Promise<AiVtonSynthesisOutcome> {
