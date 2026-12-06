@@ -671,4 +671,185 @@ describe('[UPM-AUTHGUARD-01] Phase 3 API Integration: Authenticity Guard (LegitG
       .get(garmentId);
     assert.equal(String(garmentAfterPatch?.custom_rune_note || ''), '');
   });
+
+  it('[UPM-AUTHGUARD-01] supports single-order PG checkout, paid live dispatch & refund_pending rollback, status sync, and live additional-photos flow', async () => {
+    const authServiceMod = await import('../../server/authenticity/authenticityService.js');
+    const user = await registerUser('phase3-checkout@example.com', 'Paid Checkout User', false);
+    const garmentId = await seedGarment(user, { name: 'Hermes Birkin 30', brand: 'Hermes', category: 'bag', price: 18000000 });
+
+    // 1. Create single-order checkout via HTTP API
+    const checkoutRes = await fetch(`${baseUrl}/api/authenticity/checkout`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${user.token}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        garmentId,
+        partnerId: 'legitgrails',
+        turnaroundTier: 'express',
+      }),
+    });
+    assert.equal(checkoutRes.status, 201);
+    const checkoutBody = (await checkoutRes.json()) as {
+      ok: boolean;
+      checkout: { orderId: string; amountKrw: number; provider: string };
+    };
+    assert.equal(checkoutBody.ok, true);
+    assert.ok(checkoutBody.checkout.orderId.startsWith('authpay_'));
+    assert.equal(checkoutBody.checkout.amountKrw, 29000);
+
+    // 2. Submit paid live order with verified PG payment -> succeeds and marks order paid
+    const prevLgKey = process.env.LEGITGRAILS_API_KEY;
+    process.env.LEGITGRAILS_API_KEY = ['test', 'live', 'lg', 'key', 'checkout'].join('-');
+    let createdSubmissionId = 0;
+    try {
+      const liveAngles = await Promise.all(
+        ['front_overall', 'brand_stamp', 'serial_date_code', 'hardware_clasp'].map((k) =>
+          mintFreshLiveProof(user, garmentId, k, 'authenticity_check', 'paidlive')
+        )
+      );
+      const liveOutcome = await authServiceMod.createAuthenticitySubmission(db, {
+        user: { id: user.id, role: 'member', subscriptionTier: 'free' },
+        authorizedClosets: [user.defaultCloset],
+        garmentId,
+        partnerId: 'legitgrails',
+        turnaroundTier: 'express',
+        useProCredit: false,
+        capturedAngles: liveAngles,
+        paymentOrderId: checkoutBody.checkout.orderId,
+        paymentKey: 'pg_verified_key_123',
+        paymentProvider: 'toss_portone',
+        verifyPaymentImpl: async ({ orderId, amountKrw }) => ({
+          ok: true,
+          sandbox: false,
+          providerPaymentId: `pg_tx_${orderId}`,
+          amountKrw,
+        }),
+        fetchImpl: async () =>
+          new Response(JSON.stringify({ order_id: 'lg_live_order_999' }), {
+            status: 200,
+            headers: { 'Content-Type': 'application/json' },
+          }),
+      });
+      assert.equal(liveOutcome.ok, true);
+      assert.equal(liveOutcome.submission.partnerOrderId, 'lg_live_order_999');
+      assert.equal(liveOutcome.submission.paymentOrderId, checkoutBody.checkout.orderId);
+      createdSubmissionId = liveOutcome.submission.id;
+
+      const payOrderRow = await db
+        .prepare('SELECT status, submission_id FROM authenticity_payment_orders WHERE order_id = ?')
+        .get(checkoutBody.checkout.orderId);
+      assert.equal(payOrderRow?.status, 'paid');
+      assert.equal(Number(payOrderRow?.submission_id), createdSubmissionId);
+
+      // 3. Status sync polling detects `more_photos_required` -> moves to `additional_photos_needed`
+      const syncNeedMore = await authServiceMod.syncAuthenticitySubmissionStatus(db, {
+        userId: user.id,
+        submissionId: createdSubmissionId,
+        fetchImpl: async () =>
+          new Response(
+            JSON.stringify({
+              status: 'more_photos_required',
+              requested_angles: ['blind_stamp_macro'],
+              notes: 'Please capture a sharper close-up of the blind stamp.',
+            }),
+            { status: 200, headers: { 'Content-Type': 'application/json' } }
+          ),
+      });
+      assert.equal(syncNeedMore.ok, true);
+      assert.equal(syncNeedMore.unchanged, false);
+      assert.equal(syncNeedMore.submission.status, 'additional_photos_needed');
+      assert.deepEqual(syncNeedMore.submission.requestedAdditionalAngles, ['blind_stamp_macro']);
+
+      // 4. Additional photos MUST reject gallery upload (no live proof token -> 403)
+      const galleryFollowupRes = await fetch(
+        `${baseUrl}/api/authenticity/submissions/${createdSubmissionId}/additional-photos`,
+        {
+          method: 'POST',
+          headers: { Authorization: `Bearer ${user.token}`, 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            capturedAngles: [
+              { angleKey: 'blind_stamp_macro', imageDataUrl: makeSyntheticLiveFrame('gallery-sneak') },
+            ],
+          }),
+        }
+      );
+      assert.equal(galleryFollowupRes.status, 403);
+
+      // 5. Fresh live-camera supplemental shot succeeds and restores status to `in_review`
+      const freshExtra = await mintFreshLiveProof(
+        user,
+        garmentId,
+        'blind_stamp_macro',
+        'authenticity_check',
+        'extra'
+      );
+      const extraOutcome = await authServiceMod.submitAdditionalAuthenticityPhotos(db, {
+        user: { id: user.id },
+        submissionId: createdSubmissionId,
+        capturedAngles: [freshExtra],
+        fetchImpl: async () => new Response(JSON.stringify({ ok: true }), { status: 200 }),
+      });
+      assert.equal(extraOutcome.ok, true);
+      assert.equal(extraOutcome.submission.status, 'in_review');
+      assert.equal(extraOutcome.submission.capturedAngles.length, 5);
+
+      // 6. Status sync polling completes `legit` -> normalized `authentic` with certificate
+      const syncFinal = await authServiceMod.syncAuthenticitySubmissionStatus(db, {
+        userId: user.id,
+        submissionId: createdSubmissionId,
+        fetchImpl: async () =>
+          new Response(
+            JSON.stringify({ status: 'legit', confidence: 99, certificate_code: 'LG-CERT-2026-001' }),
+            { status: 200, headers: { 'Content-Type': 'application/json' } }
+          ),
+      });
+      assert.equal(syncFinal.ok, true);
+      assert.equal(syncFinal.submission.status, 'authentic');
+      assert.equal(syncFinal.submission.certificateCode, 'LG-CERT-2026-001');
+
+      // 7. Partner dispatch failure after paid verification marks payment order `refund_pending`
+      const garmentFail = await seedGarment(user, { name: 'Bottega Cassette Bag', brand: 'Bottega Veneta', category: 'bag' });
+      const failCheckout = await authServiceMod.createAuthenticityCheckoutOrder(db, {
+        user: { id: user.id },
+        authorizedClosets: [user.defaultCloset],
+        garmentId: garmentFail,
+        partnerId: 'legitgrails',
+        turnaroundTier: 'standard',
+      });
+      assert.equal(failCheckout.ok, true);
+      assert.ok(failCheckout.checkout?.orderId);
+      const failOrderId = failCheckout.checkout.orderId;
+      const failAngles = await Promise.all(
+        ['front_overall', 'brand_stamp', 'serial_date_code', 'hardware_clasp'].map((k) =>
+          mintFreshLiveProof(user, garmentFail, k, 'authenticity_check', 'faildisp')
+        )
+      );
+      const failOutcome = await authServiceMod.createAuthenticitySubmission(db, {
+        user: { id: user.id, role: 'member', subscriptionTier: 'free' },
+        authorizedClosets: [user.defaultCloset],
+        garmentId: garmentFail,
+        partnerId: 'legitgrails',
+        turnaroundTier: 'standard',
+        useProCredit: false,
+        capturedAngles: failAngles,
+        paymentOrderId: failOrderId,
+        paymentKey: 'pg_fail_key_456',
+        verifyPaymentImpl: async ({ orderId, amountKrw }) => ({
+          ok: true,
+          sandbox: false,
+          providerPaymentId: `pg_tx_${orderId}`,
+          amountKrw,
+        }),
+        fetchImpl: async () => new Response('upstream error', { status: 503 }),
+      });
+      assert.equal(failOutcome.ok, false);
+      assert.equal(failOutcome.refundPending, true);
+      const refundRow = await db
+        .prepare('SELECT status FROM authenticity_payment_orders WHERE order_id = ?')
+        .get(failOrderId);
+      assert.equal(refundRow?.status, 'refund_pending');
+    } finally {
+      if (prevLgKey === undefined) delete process.env.LEGITGRAILS_API_KEY;
+      else process.env.LEGITGRAILS_API_KEY = prevLgKey;
+    }
+  });
 });

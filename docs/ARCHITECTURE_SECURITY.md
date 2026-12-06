@@ -137,8 +137,8 @@ iNVTRY는 의류 자동 태깅·중복 구매 판독·멀티앵글 가상 피팅
 ### 5-3. 회원 탈퇴 원스톱 영구 파기 절차 (`DELETE /api/auth/account`)
 사용자가 앱 내 `[계정 설정 → 회원 탈퇴 및 데이터 영구 삭제]`를 실행하면(`requireStrictUserAuth` 인증 검증 통과 필수), 서버와 클라이언트는 다음 순서로 데이터를 원자적으로 파기합니다.
 1. **인증·세션 즉시 무효화**: 해당 `user_id`의 모든 활성 세션(`DELETE FROM sessions WHERE user_id = ?`), 소셜 연결(`user_identities`), RBAC 매핑(`user_roles`, `user_permission_overrides`) 및 인증 쿠키(`Max-Age=0`) 즉시 폐기.
-2. **DB 레코드 일괄 삭제**: 사용자 옷장 소속 의류(`garments`), 코디(`outfits`), 착용 로그(`wear_logs`), 쇼핑 판독 이력(`shopping_checks`), 여행 패킹(`packing_lists`), 계정(`users`) 행 영구 삭제.
-3. **물리 미디어·VTON 캐시 삭제**: 해당 사용자 소유 업로드 파일(`unlinkUploadIfUnreferenced` → 로컬/GCS Zone B) 및 `storage.deleteVtonCacheByOwnerPrefix` → 로컬/GCS Zone C 캐시 파일 전량 삭제.
+2. **DB 레코드 일괄 삭제**: 사용자 옷장 소속 의류(`garments`), 코디(`outfits`), 착용 로그(`wear_logs`), 쇼핑 판독 이력(`shopping_checks`), 여행 패킹(`packing_lists`), Phase 1~3 실물 인증·AI·정가품 테이블(`capture_proof_challenges`, `user_progression`, `xp_events`, `user_skill_allocations`, `user_ai_credentials`, `openrouter_pkce_states`, `ai_managed_credit_ledger`, `mcp_oauth_tokens`, `mcp_oauth_codes`, `mcp_oauth_consent_requests`, `authenticity_submissions`, `authenticity_payment_orders`, `authenticity_credit_ledger`), 계정(`users`) 행 영구 삭제.
+3. **물리 미디어·VTON 캐시 삭제**: 해당 사용자 소유 업로드 파일(`image_url`, `back_image_url`, `original_front_url`, `receipt_image_url` — `unlinkUploadIfUnreferenced` → 로컬/GCS Zone B) 및 `storage.deleteVtonCacheByOwnerPrefix` → 로컬/GCS Zone C 캐시 파일 전량 삭제.
 4. **클라이언트 로컬 볼트 파기**: 클라이언트 `purgeAllLocalUserData()` 호출로 IndexedDB(`faceMemoryStore`, `offlineSync`), LocalStorage/SessionStorage 내 사용자 잔존 데이터 완전 소거.
 
 ---
@@ -153,7 +153,9 @@ iNVTRY는 의류 자동 태깅·중복 구매 판독·멀티앵글 가상 피팅
 ### 6-2. 현재 구현 완료(Implemented) vs 2027 프로덕션 운영 고도화(Planned) 대조표
 | 보안 영역 | 현재 저장소 구현 완료 (Implemented) | 프로덕션 운영 활성화 및 2027 고도화 (Operations / Planned) |
 | :--- | :--- | :--- |
-| **OAuth · 세션** | Google OAuth 2.0 PKCE(S256) + 로컬 RS256 JWKS 검증, Apple OIDC 검증, `user_identities` 정규화, 이메일 자동 병합 금지(ATO 차단), `ainvtry.com/app` 동일 출처 `HttpOnly` 쿠키, Rate Limit, 12h 만료 세션 청소 | GCP OAuth 클라이언트 실등록·시크릿 주입, Short-lived Access + Refresh Token Rotation, Capacitor Keychain/Keystore 네이티브 암호화 저장 |
+| **OAuth · 세션 · MCP** | Google OAuth 2.0 PKCE(S256) + 로컬 RS256 JWKS 검증, Apple OIDC 검증, `user_identities` 정규화, 이메일 자동 병합 금지(ATO 차단), `ainvtry.com/app` 동일 출처 `HttpOnly` 쿠키, Remote MCP OAuth 2.1(PKCE S256 + 1h Access Token + 30d Rotating Refresh Token 패밀리 재사용 폐기 + `MCP_OAUTH_SIGNING_SECRET` HMAC), OpenRouter OAuth PKCE AES-256-GCM 암호화 보관 | GCP OAuth 클라이언트 실등록·시크릿 주입, 앱 세션 Short-lived Access + Refresh Token Rotation 확장, Capacitor Keychain/Keystore 네이티브 암호화 저장 |
+| **실물 소유 증명 · 정가품** | `LivePossessionCamera` 2프레임 모션/자이로 텔레메트리 + 서버 안티스푸핑(`possessionAntiSpoofService.js`), 공식 상품 조회 위시리스트 기본 격리 + 내 옷장 저장·승격 시 라이브 1회 촬영 또는 영수증 필수 검증, 정가품 검사(LegitGrails / 국내 제휴 멀티 어댑터) 전 앵글 라이브 카메라 강제 + 단건 PG 결제 검증(`authenticity_payment_orders`) + HMAC 웹훅·폴링·추가 촬영 | **향후 프로젝트: 쇼핑몰 주문·환불 상태 실시간 연동 (Commerce Order & Refund Sync)** — 영수증 등록의 환불 추적 한계를 보완하기 위한 패션 커머스 OAuth/Webhook 주문·반품 동기화 |
 | **스토리지 · 인프라** | `dbAdapter.js`(SQLite + Cloud SQL PostgreSQL 16), `storageAdapter.js`(Local + GCS Zone B 15분 V4 Signed URL / 인증 프록시 + Zone C 24h TTL), `scripts/setup-gcp-prod.sh` IaC, Keyless WIF Cloud Run CD(`.github/workflows/deploy-cloud-run.yml`), `resolveAuthorizedClosets` 테넌트 격리 | `scripts/setup-gcp-prod.sh` 실행으로 서울 리전 Cloud Run · Cloud SQL · GCS 3-Zone 라이브 프로비저닝, Cloud KMS CMEK 및 Cloud Armor WAF 확장 |
-| **AI 비식별·파기** | MediaPipe WASM 0-Byte 생체 격리, 누끼·WebP EXIF 제거, PII 미전송, Vertex AI 경로 지원, 탈퇴 원스톱 파기(DB+Zone B+Zone C+IndexedDB) | Vertex AI VPC Service Controls 경계 격리, 자동화 PII/EXIF 회귀 테스트 게이트(CI), 분기별 모의해킹·취약점 진단 |
+| **AI 비식별·파기** | MediaPipe WASM 0-Byte 생체 격리, 누끼·WebP EXIF 제거, PII 미전송, Vertex AI 경로 지원, 탈퇴 원스톱 파기(Phase 1~3 테이블 포함 DB+Zone B+Zone C+IndexedDB) | Vertex AI VPC Service Controls 경계 격리, 자동화 PII/EXIF 회귀 테스트 게이트(CI), 분기별 모의해킹·취약점 진단 |
 | **거버넌스·감사** | `.env` 시크릿 검증(`verify:secrets`), `oxlint` + TypeScript strict 정적 검증, 단위·API·Worker 자동화 테스트 스위트 | 개인정보보호책임자(CPO) 지정, ISMS-P 수준 자체 점검표 운영, 침해사고 24시간 내 통지·신고 대응 매뉴얼(SOP) |
+

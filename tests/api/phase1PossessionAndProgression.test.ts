@@ -456,4 +456,76 @@ describe('[UPM-CLOSET-07] [UPM-CLOSET-08] Phase 1 API Integration: Proof of Phys
     });
     assert.equal(missingIdSess.status, 400);
   });
+
+  it('[UPM-CLOSET-07] rejects static motionTelemetry anti-spoofing attempts and erases Phase 1-3 tables on DELETE /api/auth/account', async () => {
+    const user = await registerUser('pipa-antispoof@example.com', 'PIPA Erasure User');
+
+    // 1. Static motionTelemetry (pixelDelta=0, gyroDelta=0) is rejected by antiSpoofChecker with 422
+    const sessRes = await fetch(`${baseUrl}/api/capture-proof/sessions`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${user.token}`,
+      },
+      body: JSON.stringify({ purpose: 'closet_register' }),
+    });
+    assert.equal(sessRes.status, 201);
+    const sess = (await sessRes.json()) as { challengeId: string };
+
+    const staticVerifyRes = await fetch(`${baseUrl}/api/capture-proof/verify`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${user.token}`,
+      },
+      body: JSON.stringify({
+        challengeId: sess.challengeId,
+        frameADataUrl: LIVE_FRAME_A,
+        frameBDataUrl: LIVE_FRAME_B,
+        cameraMeta: { deviceLabel: 'Rear Camera', liveStream: true },
+        motionDelta: 0.0005,
+        motionTelemetry: {
+          pixelDelta: 0.001,
+          dx: 0,
+          dy: 0,
+          scaleRatio: 1,
+          gyroDelta: 0,
+          durationMs: 450,
+        },
+      }),
+    });
+    assert.equal(staticVerifyRes.status, 422);
+    const staticBody = (await staticVerifyRes.json()) as { code?: string };
+    assert.equal(staticBody.code, 'SPOOF_DETECTED');
+
+    // 2. Seed progression data then delete account -> Phase 1 tables must be purged
+    const progRes = await fetch(`${baseUrl}/api/progression`, {
+      headers: { Authorization: `Bearer ${user.token}` },
+    });
+    assert.equal(progRes.status, 200);
+
+    const beforeChallenges = await db
+      .prepare('SELECT COUNT(*) AS cnt FROM capture_proof_challenges WHERE user_id = ?')
+      .get(user.id);
+    assert.ok(Number(beforeChallenges?.cnt || 0) >= 1);
+
+    const deleteRes = await fetch(`${baseUrl}/api/auth/account`, {
+      method: 'DELETE',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${user.token}`,
+      },
+      body: JSON.stringify({ confirmPermanentDelete: true }),
+    });
+    assert.equal(deleteRes.status, 200);
+
+    const afterChallenges = await db
+      .prepare('SELECT COUNT(*) AS cnt FROM capture_proof_challenges WHERE user_id = ?')
+      .get(user.id);
+    const afterProgression = await db
+      .prepare('SELECT COUNT(*) AS cnt FROM user_progression WHERE user_id = ?')
+      .get(user.id);
+    assert.equal(Number(afterChallenges?.cnt || 0), 0);
+    assert.equal(Number(afterProgression?.cnt || 0), 0);
+  });
 });

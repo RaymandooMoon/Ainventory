@@ -13,17 +13,21 @@
  *      `PATCH /api/authenticity/garments/:garmentId/inscription`
  */
 
+import { getBillingProviderConfig } from './billingService.js';
 import { getAuthorizedClosetsForUser } from './closetService.js';
 import { resolvePublicOrigin as defaultResolvePublicOrigin } from './googleOAuthService.js';
 import { getProgressionSnapshot } from './progressionService.js';
 import { SITE_DEMO_ROLE_CODE } from './rbac.js';
 import {
   applyAuthenticityVerdict,
+  createAuthenticityCheckoutOrder,
   createAuthenticitySubmission,
   getMonthlyAuthCreditSummary,
   getUserAuthenticitySubmissionById,
   listUserAuthenticitySubmissions,
   processAuthenticityPartnerWebhook,
+  submitAdditionalAuthenticityPhotos,
+  syncAuthenticitySubmissionStatus,
   updateGarmentRunewordInscription,
 } from './authenticity/authenticityService.js';
 import {
@@ -86,6 +90,7 @@ export function registerPhase3Routes(
     checkRateLimit = null,
     resolvePublicOrigin = defaultResolvePublicOrigin,
     fetchImpl = globalThis.fetch,
+    verifyPaymentImpl = null,
   }
 ) {
   const rejectSiteDemo = (req, res, next) => {
@@ -120,7 +125,7 @@ export function registerPhase3Routes(
     return next();
   };
 
-  // 1. Partner catalog + Pro monthly credit balance + Archivist perks + required angles
+  // 1. Partner catalog + Pro monthly credit balance + Archivist perks + billing config + required angles
   router.get('/authenticity/partners', requireStrictUserAuth, rejectSiteDemo, async (req, res) => {
     res.setHeader('Cache-Control', 'private, no-store');
     const [credits, prog] = await Promise.all([
@@ -136,6 +141,7 @@ export function registerPhase3Routes(
       ok: true,
       partners: listAuthenticityPartners(),
       credits,
+      billingConfig: getBillingProviderConfig(),
       sandboxSimulationAllowed: isSandboxSimulationAllowed(),
       perks: {
         masterAppraiser: Boolean(prog?.activePerks?.masterAppraiser),
@@ -145,6 +151,32 @@ export function registerPhase3Routes(
       requiredAnglesByGroup: CATEGORY_REQUIRED_ANGLES,
     });
   });
+
+  // 1-b. Single-order PG checkout order creation for paid live authenticity checks
+  router.post(
+    '/authenticity/checkout',
+    requireStrictUserAuth,
+    rejectSiteDemo,
+    guardClosetWrite,
+    enforceRate('checkout', 20),
+    async (req, res) => {
+      const authz = await getAuthorizedClosetsForUser(db, req.user, req.user.role);
+      const body = req.body || {};
+      const outcome = await createAuthenticityCheckoutOrder(db, {
+        user: req.user,
+        authorizedClosets: authz.realClosets || [req.user.defaultCloset],
+        garmentId: body.garmentId,
+        partnerId: body.partnerId || 'legitgrails',
+        turnaroundTier: body.turnaroundTier || 'standard',
+        provider: body.provider || 'toss_portone',
+      });
+      if (!outcome.ok) {
+        return res.status(outcome.status || 400).json(outcome);
+      }
+      res.setHeader('Cache-Control', 'private, no-store');
+      return res.status(201).json(outcome);
+    }
+  );
 
   // 2. List user's authenticity submissions & certificates
   router.get('/authenticity/submissions', requireStrictUserAuth, rejectSiteDemo, async (req, res) => {
@@ -201,14 +233,68 @@ export function registerPhase3Routes(
         turnaroundTier: body.turnaroundTier || 'standard',
         useProCredit: Boolean(body.useProCredit),
         capturedAngles: body.capturedAngles || [],
+        paymentOrderId: body.paymentOrderId || '',
+        paymentKey: body.paymentKey || '',
+        paymentProvider: body.paymentProvider || 'toss_portone',
         callbackOrigin: resolvePublicOrigin(req),
         fetchImpl,
+        verifyPaymentImpl,
       });
       if (!outcome.ok) {
         return res.status(outcome.status || 400).json(outcome);
       }
       res.setHeader('Cache-Control', 'private, no-store');
       return res.status(201).json(outcome);
+    }
+  );
+
+  // 4-b. Live partner status polling fallback
+  router.post(
+    '/authenticity/submissions/:submissionId/sync',
+    requireStrictUserAuth,
+    rejectSiteDemo,
+    enforceRate('sync', 20),
+    async (req, res) => {
+      const sid = parsePositiveIntParam(req.params.submissionId);
+      if (!sid) {
+        return res.status(400).json({ ok: false, code: 'INVALID_SUBMISSION_ID', error: '유효하지 않은 감정 신청 ID입니다.' });
+      }
+      const outcome = await syncAuthenticitySubmissionStatus(db, {
+        userId: req.user.id,
+        submissionId: sid,
+        fetchImpl,
+      });
+      if (!outcome.ok) {
+        return res.status(outcome.status || 400).json(outcome);
+      }
+      res.setHeader('Cache-Control', 'private, no-store');
+      return res.status(200).json(outcome);
+    }
+  );
+
+  // 4-c. Supplemental live-camera photo submission when partner requests additional angles
+  router.post(
+    '/authenticity/submissions/:submissionId/additional-photos',
+    requireStrictUserAuth,
+    rejectSiteDemo,
+    guardClosetWrite,
+    enforceRate('additional_photos', 15),
+    async (req, res) => {
+      const sid = parsePositiveIntParam(req.params.submissionId);
+      if (!sid) {
+        return res.status(400).json({ ok: false, code: 'INVALID_SUBMISSION_ID', error: '유효하지 않은 감정 신청 ID입니다.' });
+      }
+      const outcome = await submitAdditionalAuthenticityPhotos(db, {
+        user: req.user,
+        submissionId: sid,
+        capturedAngles: req.body?.capturedAngles || [],
+        fetchImpl,
+      });
+      if (!outcome.ok) {
+        return res.status(outcome.status || 400).json(outcome);
+      }
+      res.setHeader('Cache-Control', 'private, no-store');
+      return res.status(200).json(outcome);
     }
   );
 
@@ -249,6 +335,7 @@ export function registerPhase3Routes(
         verdict: req.body?.verdict || 'authentic',
         confidence: req.body?.verdict === 'inconclusive' ? 45 : 99,
         notes: '샌드박스 감정 시뮬레이션 완료 (테스트/개발 환경 전용)',
+        requestedAngles: req.body?.requestedAngles || [],
       });
       if (!outcome.ok) {
         return res.status(outcome.status || 400).json(outcome);

@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Camera, RefreshCw, ShieldCheck, X } from 'lucide-react';
 import {
+  type CaptureMotionTelemetry,
   type CaptureProofPurpose,
   createCaptureProofSession,
   verifyCaptureProofBurst,
@@ -47,7 +48,14 @@ const MOTION_PROMPT_LABELS: Record<string, { ko: string; en: string }> = {
   },
 };
 
-function captureVideoFrame(video: HTMLVideoElement): string {
+const TELEMETRY_SAMPLE_SIZE = 64;
+
+interface CapturedFrameSnapshot {
+  dataUrl: string;
+  lumaSample: Float32Array | null;
+}
+
+function captureVideoFrameSnapshot(video: HTMLVideoElement): CapturedFrameSnapshot {
   const maxWidth = 1080;
   const vw = video.videoWidth || 720;
   const vh = video.videoHeight || 960;
@@ -56,9 +64,103 @@ function captureVideoFrame(video: HTMLVideoElement): string {
   canvas.width = Math.max(320, Math.round(vw * scale));
   canvas.height = Math.max(320, Math.round(vh * scale));
   const ctx = canvas.getContext('2d');
-  if (!ctx) return '';
+  if (!ctx) return { dataUrl: '', lumaSample: null };
   ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
-  return canvas.toDataURL('image/jpeg', 0.86);
+  const dataUrl = canvas.toDataURL('image/jpeg', 0.86);
+
+  // Downsample to 64x64 grayscale for fast real-time liveness frame-diff
+  let lumaSample: Float32Array | null = null;
+  try {
+    const sampleCanvas = document.createElement('canvas');
+    sampleCanvas.width = TELEMETRY_SAMPLE_SIZE;
+    sampleCanvas.height = TELEMETRY_SAMPLE_SIZE;
+    const sctx = sampleCanvas.getContext('2d', { willReadFrequently: true });
+    if (sctx) {
+      sctx.drawImage(canvas, 0, 0, TELEMETRY_SAMPLE_SIZE, TELEMETRY_SAMPLE_SIZE);
+      const rgba = sctx.getImageData(0, 0, TELEMETRY_SAMPLE_SIZE, TELEMETRY_SAMPLE_SIZE).data;
+      const total = TELEMETRY_SAMPLE_SIZE * TELEMETRY_SAMPLE_SIZE;
+      const luma = new Float32Array(total);
+      for (let i = 0; i < total; i += 1) {
+        const o = i * 4;
+        luma[i] = (0.299 * rgba[o] + 0.587 * rgba[o + 1] + 0.114 * rgba[o + 2]) / 255;
+      }
+      lumaSample = luma;
+    }
+  } catch {
+    lumaSample = null;
+  }
+  return { dataUrl, lumaSample };
+}
+
+function computeFrameStats(luma: Float32Array): { cx: number; cy: number; spread: number } {
+  let sumW = 0;
+  let sumX = 0;
+  let sumY = 0;
+  const n = TELEMETRY_SAMPLE_SIZE;
+  for (let y = 0; y < n; y += 1) {
+    for (let x = 0; x < n; x += 1) {
+      const w = 0.05 + luma[y * n + x];
+      sumW += w;
+      sumX += (x / n) * w;
+      sumY += (y / n) * w;
+    }
+  }
+  const cx = sumW > 0 ? sumX / sumW : 0.5;
+  const cy = sumW > 0 ? sumY / sumW : 0.5;
+  let spreadSum = 0;
+  for (let y = 0; y < n; y += 1) {
+    for (let x = 0; x < n; x += 1) {
+      const dx = x / n - cx;
+      const dy = y / n - cy;
+      spreadSum += Math.hypot(dx, dy) * (0.05 + luma[y * n + x]);
+    }
+  }
+  return { cx, cy, spread: sumW > 0 ? spreadSum / sumW : 0.25 };
+}
+
+function computeMotionTelemetry(
+  sampleA: Float32Array | null,
+  sampleB: Float32Array | null,
+  gyroDelta: number | null,
+  durationMs: number
+): { motionDelta: number; telemetry: CaptureMotionTelemetry } {
+  if (!sampleA || !sampleB || sampleA.length !== sampleB.length) {
+    return {
+      motionDelta: gyroDelta != null ? Math.min(1, Number((gyroDelta / 25).toFixed(4))) : 0.08,
+      telemetry: {
+        pixelDelta: 0.08,
+        dx: 0,
+        dy: 0,
+        scaleRatio: 1,
+        gyroDelta,
+        durationMs,
+      },
+    };
+  }
+  let diffSum = 0;
+  for (let i = 0; i < sampleA.length; i += 1) {
+    diffSum += Math.abs(sampleA[i] - sampleB[i]);
+  }
+  const pixelDelta = Number((diffSum / sampleA.length).toFixed(4));
+  const statsA = computeFrameStats(sampleA);
+  const statsB = computeFrameStats(sampleB);
+  const dx = Number((statsB.cx - statsA.cx).toFixed(4));
+  const dy = Number((statsB.cy - statsA.cy).toFixed(4));
+  const scaleRatio = Number((statsB.spread / Math.max(0.01, statsA.spread)).toFixed(4));
+  const combinedDelta = Number(
+    Math.min(1, Math.max(pixelDelta, Math.hypot(dx, dy) * 2.4, (gyroDelta || 0) / 30)).toFixed(4)
+  );
+  return {
+    motionDelta: combinedDelta,
+    telemetry: {
+      pixelDelta,
+      dx,
+      dy,
+      scaleRatio,
+      gyroDelta,
+      durationMs,
+    },
+  };
 }
 
 export default function LivePossessionCamera({
@@ -181,15 +283,42 @@ export default function LivePossessionCamera({
     setCameraStatus('capturing');
     setErrorMsg('');
 
+    let firstOrientation: { beta: number; gamma: number } | null = null;
+    let maxGyroDelta = 0;
+    let sawOrientation = false;
+    const onOrientation = (ev: DeviceOrientationEvent) => {
+      if (typeof ev.beta !== 'number' || typeof ev.gamma !== 'number') return;
+      sawOrientation = true;
+      if (!firstOrientation) {
+        firstOrientation = { beta: ev.beta, gamma: ev.gamma };
+        return;
+      }
+      const delta = Math.hypot(ev.beta - firstOrientation.beta, ev.gamma - firstOrientation.gamma);
+      if (delta > maxGyroDelta) maxGyroDelta = delta;
+    };
+
+    if (typeof window !== 'undefined') {
+      window.addEventListener('deviceorientation', onOrientation);
+    }
+
     try {
-      const frameADataUrl = captureVideoFrame(video);
+      const startedAt = performance.now();
+      const snapA = captureVideoFrameSnapshot(video);
       // 450ms live motion interval between Frame A and Frame B
       await new Promise((resolve) => window.setTimeout(resolve, 450));
-      const frameBDataUrl = captureVideoFrame(video);
+      const snapB = captureVideoFrameSnapshot(video);
+      const durationMs = Math.max(100, Math.round(performance.now() - startedAt));
 
-      if (!frameADataUrl || !frameBDataUrl) {
+      if (!snapA.dataUrl || !snapB.dataUrl) {
         throw new Error(isEn ? 'Could not read camera frames.' : '카메라 프레임을 읽지 못했습니다.');
       }
+
+      const { motionDelta, telemetry } = computeMotionTelemetry(
+        snapA.lumaSample,
+        snapB.lumaSample,
+        sawOrientation ? Number(maxGyroDelta.toFixed(2)) : null,
+        durationMs
+      );
 
       const track = stream.getVideoTracks()[0];
       const settings = track?.getSettings?.() || {};
@@ -197,8 +326,8 @@ export default function LivePossessionCamera({
 
       const verified = await verifyCaptureProofBurst({
         challengeId,
-        frameADataUrl,
-        frameBDataUrl,
+        frameADataUrl: snapA.dataUrl,
+        frameBDataUrl: snapB.dataUrl,
         cameraMeta: {
           deviceLabel: track?.label || 'Live Hardware Camera',
           facingMode: settings.facingMode || facingMode,
@@ -206,7 +335,8 @@ export default function LivePossessionCamera({
           height: settings.height || video.videoHeight,
           liveStream: Boolean(track && track.readyState === 'live'),
         },
-        motionDelta: 0.35,
+        motionDelta,
+        motionTelemetry: telemetry,
       });
 
       if (!verified?.ok || !verified.captureProofToken) {
@@ -222,8 +352,8 @@ export default function LivePossessionCamera({
 
       stopCamera();
       onCaptured({
-        frameADataUrl,
-        frameBDataUrl,
+        frameADataUrl: snapA.dataUrl,
+        frameBDataUrl: snapB.dataUrl,
         captureProofToken: verified.captureProofToken,
         challengeId: verified.challengeId,
         livenessScore: verified.livenessScore,
@@ -237,6 +367,10 @@ export default function LivePossessionCamera({
             ? 'Could not verify live capture. Please try again.'
             : '실물 촬영 확인 중 오류가 발생했습니다. 다시 시도해 주세요.'
       );
+    } finally {
+      if (typeof window !== 'undefined') {
+        window.removeEventListener('deviceorientation', onOrientation);
+      }
     }
   };
 

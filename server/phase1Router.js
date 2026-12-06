@@ -91,7 +91,8 @@ export function registerPhase1Routes(
     rejectSiteDemo,
     enforcePhase1RateLimit('capture_verify', 25),
     async (req, res) => {
-      const { challengeId, frameADataUrl, frameBDataUrl, cameraMeta, motionDelta } = req.body || {};
+      const { challengeId, frameADataUrl, frameBDataUrl, cameraMeta, motionDelta, motionTelemetry } =
+        req.body || {};
       const outcome = await verifyCaptureProof(db, {
         userId: req.user.id,
         challengeId,
@@ -99,6 +100,7 @@ export function registerPhase1Routes(
         frameBDataUrl,
         cameraMeta: cameraMeta && typeof cameraMeta === 'object' ? cameraMeta : {},
         motionDelta: motionDelta ?? null,
+        motionTelemetry: motionTelemetry && typeof motionTelemetry === 'object' ? motionTelemetry : null,
         antiSpoofChecker,
       });
       if (!outcome.ok) {
@@ -174,6 +176,7 @@ export function registerPhase1Routes(
            SET possession_verified = 1,
                possession_proof_id = ?,
                possession_verified_at = ?,
+               ownership_proof_method = 'live_camera',
                inventory_grade = ?
            WHERE id = ?`
         )

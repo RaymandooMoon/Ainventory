@@ -995,7 +995,13 @@ export async function promoteWishlistGarmentToCloset(
   db,
   userRow,
   garmentId,
-  { targetClosetKey, ownershipScope = 'personal', purchaseDate = '', purchaseStore = '' }
+  {
+    targetClosetKey,
+    ownershipScope = 'personal',
+    purchaseDate = '',
+    purchaseStore = '',
+    ownershipProof = null,
+  }
 ) {
   const userId = Number(userRow.id);
   const myWishlistKey = buildWishlistClosetKey(userId);
@@ -1025,6 +1031,22 @@ export async function promoteWishlistGarmentToCloset(
   const cleanScope = normalizeOwnershipScope(ownershipScope, 'personal');
   const cleanDate = String(purchaseDate || new Date().toISOString().slice(0, 10)).trim().slice(0, 20);
   const cleanStore = String(purchaseStore || garment.purchase_store || '').trim().slice(0, 80);
+  const proofMethod = ownershipProof?.method || 'none';
+  const possessionVerified = proofMethod === 'live_camera' ? 1 : Number(garment.possession_verified || 0);
+  const possessionProofId = ownershipProof?.proofId || garment.possession_proof_id || null;
+  const possessionVerifiedAt = ownershipProof?.verifiedAt || garment.possession_verified_at || null;
+  const receiptImageUrl = ownershipProof?.receiptUrl || garment.receipt_image_url || null;
+  const receiptVerifiedAt =
+    proofMethod === 'receipt'
+      ? ownershipProof?.verifiedAt || new Date().toISOString()
+      : garment.receipt_verified_at || null;
+  const receiptMetaJson =
+    proofMethod === 'receipt'
+      ? JSON.stringify(ownershipProof?.receiptMeta || {})
+      : garment.receipt_meta_json || '{}';
+  const nextOriginalFrontUrl =
+    ownershipProof?.originalFrontUrl || garment.original_front_url || null;
+  const nextInventoryGrade = ownershipProof?.inventoryGrade || garment.inventory_grade || 'normal';
 
   await db.transaction(async () => {
     await db
@@ -1036,6 +1058,15 @@ export async function promoteWishlistGarmentToCloset(
              source_closet_key = ?,
              purchase_date = ?,
              purchase_store = ?,
+             possession_verified = ?,
+             possession_proof_id = ?,
+             possession_verified_at = ?,
+             ownership_proof_method = ?,
+             receipt_image_url = ?,
+             receipt_verified_at = ?,
+             receipt_meta_json = ?,
+             original_front_url = ?,
+             inventory_grade = ?,
              status = 'active'
          WHERE id = ?`
       )
@@ -1046,6 +1077,15 @@ export async function promoteWishlistGarmentToCloset(
         userRow.default_closet || resolvedTarget,
         cleanDate,
         cleanStore,
+        possessionVerified,
+        possessionProofId,
+        possessionVerifiedAt,
+        proofMethod,
+        receiptImageUrl,
+        receiptVerifiedAt,
+        receiptMetaJson,
+        nextOriginalFrontUrl,
+        nextInventoryGrade,
         garment.id
       );
 

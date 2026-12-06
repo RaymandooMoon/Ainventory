@@ -115,6 +115,15 @@ export async function createCaptureProofSession(
   });
 }
 
+export interface CaptureMotionTelemetry {
+  pixelDelta: number;
+  dx: number;
+  dy: number;
+  scaleRatio: number;
+  gyroDelta?: number | null;
+  durationMs: number;
+}
+
 export async function verifyCaptureProofBurst(params: {
   challengeId: string;
   frameADataUrl: string;
@@ -127,6 +136,7 @@ export async function verifyCaptureProofBurst(params: {
     liveStream: boolean;
   };
   motionDelta?: number | null;
+  motionTelemetry?: CaptureMotionTelemetry | null;
 }): Promise<CaptureProofVerifyResponse> {
   return apiFetch<CaptureProofVerifyResponse>('/capture-proof/verify', {
     method: 'POST',

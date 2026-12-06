@@ -5,14 +5,18 @@
  * Merge Flows, and Wishlist-to-Closet Promotion.
  */
 
+import { computeGarmentInventoryGrade } from '../src/shared/inventoryRarityEngine.js';
 import { sendClosetInviteEmail } from './closetInviteEmail.js';
 import {
   INVITATION_TTL_DAYS,
   acceptClosetInvitation,
+  buildWishlistClosetKey,
   createClosetInvitation,
   createSharedCloset,
+  getAuthorizedClosetsForUser,
   getUserClosetOverview,
   getInvitationPreviewByToken,
+  isWishlistClosetKey,
   leaveSharedCloset,
   promoteWishlistGarmentToCloset,
   removeClosetMember,
@@ -21,6 +25,14 @@ import {
   sanitizeInviteBasePath,
 } from './closetService.js';
 import { resolvePublicOrigin } from './googleOAuthService.js';
+import { validateAndInspectReceipt } from './possessionAntiSpoofService.js';
+import {
+  computeBufferSha256,
+  decodeImageDataUrl,
+  getCategoryPriceBenchmarks,
+  verifyAndConsumePossessionProof,
+} from './possessionProofService.js';
+import { awardProgressionXp, getProgressionSnapshot } from './progressionService.js';
 
 export function mountClosetRoutes(router, deps) {
   const {
@@ -30,6 +42,7 @@ export function mountClosetRoutes(router, deps) {
     requirePermission,
     checkRateLimit,
     parseGarmentRow,
+    saveDataUrlImage = null,
     inviteEmailSender = sendClosetInviteEmail,
   } = deps;
 
@@ -275,28 +288,192 @@ export function mountClosetRoutes(router, deps) {
   );
 
   // 10. Promote a private wishlist garment to a real personal or shared closet
+  // Requires either Live Camera possession proof (`captureProofToken`) or Purchase Receipt (`receipt_image_data`)
   router.post(
     '/garments/:id/promote-to-closet',
     requireStrictUserAuth,
     requirePermission('closet:write'),
     async (req, res) => {
+      const garmentId = Number(req.params.id);
+      if (!Number.isInteger(garmentId) || garmentId <= 0) {
+        return res.status(400).json({ ok: false, code: 'INVALID_GARMENT_ID', error: '유효하지 않은 의류 ID입니다.' });
+      }
+
+      const myWishlistKey = buildWishlistClosetKey(req.user.id);
+      const existingGarment = await db.prepare('SELECT * FROM garments WHERE id = ?').get(garmentId);
+      if (!existingGarment) {
+        return res.status(404).json({ ok: false, error: '아이템을 찾을 수 없습니다.' });
+      }
+      if (existingGarment.closet_owner !== myWishlistKey) {
+        return res.status(400).json({ ok: false, error: '사고 싶은 옷에 담긴 아이템만 구매 완료로 옮길 수 있습니다.' });
+      }
+
+      const auth = await getAuthorizedClosetsForUser(db, req.userRow);
+      const resolvedTarget = String(
+        req.body?.targetClosetKey || req.body?.target_closet_key || req.userRow.default_closet || ''
+      ).trim();
+      if (
+        !resolvedTarget ||
+        resolvedTarget === 'sample' ||
+        isWishlistClosetKey(resolvedTarget) ||
+        !auth.realClosets.includes(resolvedTarget)
+      ) {
+        return res.status(403).json({ ok: false, error: '선택한 옷장에 옮길 권한이 없습니다.' });
+      }
+
+      const captureProofToken = String(req.body?.captureProofToken || '').trim();
+      const rawReceiptData = String(req.body?.receipt_image_data || req.body?.receiptImageData || '').trim();
+      const rawOriginalFront = String(
+        req.body?.original_front_data || req.body?.originalFrontData || ''
+      ).trim();
+
+      if (!captureProofToken && !rawReceiptData) {
+        return res.status(403).json({
+          ok: false,
+          code: 'OWNERSHIP_PROOF_REQUIRED',
+          error:
+            '위시리스트 아이템을 내 옷장으로 옮기려면 라이브 카메라 1회 실물 촬영 또는 구매 영수증 등록이 필요합니다.',
+        });
+      }
+
+      let ownershipProof = null;
+      let resolvedPurchaseDate = String(req.body?.purchaseDate || req.body?.purchase_date || '').trim();
+      let resolvedPurchaseStore = String(req.body?.purchaseStore || req.body?.purchase_store || '').trim();
+      let xpAward = null;
+
+      if (captureProofToken) {
+        let expectedImageSha256 = null;
+        if (rawOriginalFront && rawOriginalFront.startsWith('data:image/')) {
+          const decoded = decodeImageDataUrl(rawOriginalFront);
+          if (!decoded) {
+            return res.status(422).json({
+              ok: false,
+              code: 'POSSESSION_PROOF_IMAGE_REQUIRED',
+              error: '라이브 카메라 원본 이미지 형식이 올바르지 않습니다.',
+            });
+          }
+          expectedImageSha256 = computeBufferSha256(decoded.buffer);
+        }
+
+        // Accept either garment-bound `possession_verify` or fresh `closet_register` live proof
+        let proof = await verifyAndConsumePossessionProof(db, {
+          token: captureProofToken,
+          userId: req.user.id,
+          expectedPurpose: 'possession_verify',
+          expectedGarmentId: garmentId,
+          expectedImageSha256,
+        });
+        if (!proof.ok && proof.code === 'POSSESSION_PROOF_PURPOSE_MISMATCH') {
+          proof = await verifyAndConsumePossessionProof(db, {
+            token: captureProofToken,
+            userId: req.user.id,
+            expectedPurpose: 'closet_register',
+            expectedImageSha256,
+          });
+        }
+        if (!proof.ok) {
+          return res.status(proof.status || 422).json(proof);
+        }
+
+        let originalFrontUrl = null;
+        if (rawOriginalFront && typeof saveDataUrlImage === 'function') {
+          const savedOrig = await saveDataUrlImage(rawOriginalFront, resolvedTarget, '');
+          if (savedOrig.ok && savedOrig.url) {
+            originalFrontUrl = savedOrig.url;
+          }
+        }
+
+        const verifiedAt = new Date().toISOString();
+        const closetGarments = await db
+          .prepare('SELECT * FROM garments WHERE closet_owner = ?')
+          .all(resolvedTarget);
+        const benchmarks = await getCategoryPriceBenchmarks(db);
+        const progression = await getProgressionSnapshot(db, req.user.id).catch(() => null);
+        const grade = computeGarmentInventoryGrade(
+          {
+            ...existingGarment,
+            possession_verified: 1,
+            possession_proof_id: proof.challengeId,
+            possession_verified_at: verifiedAt,
+          },
+          closetGarments,
+          { benchmarks, activePerks: progression?.activePerks || {} }
+        );
+
+        ownershipProof = {
+          method: 'live_camera',
+          proofId: proof.challengeId,
+          verifiedAt,
+          originalFrontUrl,
+          inventoryGrade: grade.tier,
+        };
+      } else {
+        const receiptOutcome = await validateAndInspectReceipt({
+          receiptImageData: rawReceiptData,
+          purchaseStore: resolvedPurchaseStore,
+          purchaseDate: resolvedPurchaseDate,
+        });
+        if (!receiptOutcome.ok) {
+          return res.status(receiptOutcome.status || 400).json(receiptOutcome);
+        }
+        let receiptUrl = null;
+        if (typeof saveDataUrlImage === 'function') {
+          const savedReceipt = await saveDataUrlImage(rawReceiptData, resolvedTarget, '');
+          if (!savedReceipt.ok || !savedReceipt.url) {
+            return res
+              .status(savedReceipt.status || 400)
+              .json({ ok: false, error: savedReceipt.error || '영수증 이미지를 저장하지 못했습니다.' });
+          }
+          receiptUrl = savedReceipt.url;
+        }
+        if (!resolvedPurchaseStore && receiptOutcome.purchaseStore) {
+          resolvedPurchaseStore = receiptOutcome.purchaseStore;
+        }
+        if (!resolvedPurchaseDate && receiptOutcome.purchaseDate) {
+          resolvedPurchaseDate = receiptOutcome.purchaseDate;
+        }
+        ownershipProof = {
+          method: 'receipt',
+          verifiedAt: new Date().toISOString(),
+          receiptUrl,
+          receiptMeta: receiptOutcome.meta,
+        };
+      }
+
       const result = await promoteWishlistGarmentToCloset(
         db,
         req.userRow,
-        Number(req.params.id),
+        garmentId,
         {
-          targetClosetKey: req.body?.targetClosetKey || req.body?.target_closet_key,
+          targetClosetKey: resolvedTarget,
           ownershipScope: req.body?.ownershipScope || req.body?.ownership_scope || 'personal',
-          purchaseDate: req.body?.purchaseDate || req.body?.purchase_date || '',
-          purchaseStore: req.body?.purchaseStore || req.body?.purchase_store || '',
+          purchaseDate: resolvedPurchaseDate,
+          purchaseStore: resolvedPurchaseStore,
+          ownershipProof,
         }
       );
       if (!result.ok) {
         return res.status(result.status).json({ error: result.error });
       }
+
+      if (ownershipProof?.method === 'live_camera') {
+        try {
+          xpAward = await awardProgressionXp(db, {
+            userId: req.user.id,
+            actionType: 'possession_verify',
+            eventKey: `possession_verify:${req.user.id}:${garmentId}`,
+            meta: { garmentId, source: 'wishlist_promote_live_camera' },
+          });
+        } catch {
+          xpAward = null;
+        }
+      }
+
       res.json({
         ok: true,
         garment: parseGarmentRow(result.garment),
+        ownershipProofMethod: ownershipProof.method,
+        ...(xpAward ? { xpAward } : {}),
       });
     }
   );

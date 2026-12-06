@@ -311,10 +311,12 @@ export function registerGarmentItemRoutes(router, deps) {
     const imageUrl = existing.image_url;
     const backImageUrl = existing.back_image_url;
     const originalFrontUrl = existing.original_front_url;
+    const receiptImageUrl = existing.receipt_image_url;
     await db.prepare('DELETE FROM garments WHERE id = ?').run(id);
     await unlinkUploadIfUnreferenced(imageUrl);
     await unlinkUploadIfUnreferenced(backImageUrl);
     await unlinkUploadIfUnreferenced(originalFrontUrl);
+    await unlinkUploadIfUnreferenced(receiptImageUrl);
     res.json({ ok: true });
   });
 }

@@ -510,6 +510,7 @@ export async function getManagedAiCreditSummary(
     baseCredits: allowance.baseCredits,
     skillBonusCredits: allowance.skillBonusCredits,
     totalAllowance: allowance.totalAllowance,
+    used: usedThisMonth,
     usedThisMonth,
     remaining,
   };
@@ -690,8 +691,10 @@ export async function getUserAiConnectionSummary(
   });
 
   const openRouterConnected = Boolean(openRouterRow && openRouterRow.status === 'connected');
+  const routingMode = openRouterConnected ? 'openrouter_pkce' : 'managed_credits';
   return {
-    activeRoutingMode: openRouterConnected ? 'openrouter_pkce' : 'managed_credits',
+    activeMode: routingMode,
+    activeRoutingMode: routingMode,
     openRouter: {
       connected: openRouterConnected,
       keyPrefix: openRouterConnected ? openRouterRow.key_prefix : null,
@@ -699,6 +702,9 @@ export async function getUserAiConnectionSummary(
         ? openRouterRow.preferred_model
         : 'openrouter/auto',
       connectedAt: openRouterConnected ? openRouterRow.connected_at : null,
+      lastUsedAt: openRouterConnected
+        ? openRouterRow.updated_at || openRouterRow.connected_at || null
+        : null,
       curatedModels: OPENROUTER_CURATED_MODELS,
     },
     managedCredits: credits,

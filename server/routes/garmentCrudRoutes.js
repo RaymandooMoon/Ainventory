@@ -24,6 +24,7 @@ import {
   buildAuthoritativeOfficialGarmentData,
   resolveOfficialSnapshotForUser,
 } from '../officialAcquisitionService.js';
+import { validateAndInspectReceipt } from '../possessionAntiSpoofService.js';
 import {
   computeBufferSha256,
   decodeImageDataUrl,
@@ -251,6 +252,8 @@ export function registerGarmentCrudRoutes(router, deps) {
       original_front_url,
       official_lookup_token = '',
       captureProofToken = '',
+      receipt_image_data = '',
+      receiptImageData = '',
       uploadSource = '',
       notes = '',
       memo,
@@ -261,14 +264,70 @@ export function registerGarmentCrudRoutes(router, deps) {
       return res.status(403).json({
         ok: false,
         code: 'GALLERY_UPLOAD_FORBIDDEN',
-        error: '갤러리 업로드는 지원하지 않습니다. 라이브 카메라로 실물을 촬영하거나 공식 상품 링크로 등록해 주세요.',
+        error: '단건 등록에서는 갤러리 업로드를 지원하지 않습니다. 라이브 카메라로 촬영하거나 일괄 등록(기존 사진)을 이용해 주세요.',
       });
     }
 
+    let officialAuthData = null;
+    if (official_lookup_token && String(official_lookup_token).trim()) {
+      const resolvedSnap = resolveOfficialSnapshotForUser(
+        String(official_lookup_token).trim(),
+        req.user?.id
+      );
+      if (!resolvedSnap) {
+        return res.status(400).json({
+          error: '공식 조회 세션이 만료되었어요. 택이나 링크를 다시 조회해 주세요.',
+          code: 'OFFICIAL_TOKEN_EXPIRED',
+        });
+      }
+      try {
+        officialAuthData = buildAuthoritativeOfficialGarmentData(resolvedSnap, size);
+      } catch (err) {
+        return res.status(Number(err?.status) || 400).json({
+          error: err?.message || '사이즈를 선택해 주세요.',
+        });
+      }
+    }
+
+    const explicitSaveTarget = String(req.body?.save_target || '').trim().toLowerCase();
+    // Official acquisitions default to the user's private wishlist closet ('사고 싶은 옷').
+    // Direct save into an owned closet (`save_target='closet'`) requires either live camera proof (`captureProofToken`)
+    // or purchase receipt proof (`receipt_image_data`).
+    const requestedClosetTarget =
+      officialAuthData && explicitSaveTarget !== 'closet' && req.userClosetAuth?.wishlistCloset
+        ? req.userClosetAuth.wishlistCloset
+        : closet_owner || req.userClosetAuth?.personalCloset || 'sample';
+
+    const authz = resolveAuthorizedClosets(req, requestedClosetTarget, { mode: 'write' });
+    if (!authz.ok) {
+      return res.status(authz.status).json({ error: authz.error });
+    }
+    const targetCloset = authz.primaryCloset;
+    const targetIsWishlist = isWishlistClosetKey(targetCloset);
+
     const trimmedProofToken = String(captureProofToken || '').trim();
+    const rawReceiptData = String(receipt_image_data || receiptImageData || '').trim();
     let possessionVerified = 0;
     let possessionProofId = null;
     let possessionVerifiedAt = null;
+    let ownershipProofMethod =
+      normalizedUploadSource === 'batch_existing_photo' ? 'batch_existing_photo' : 'none';
+    let savedReceiptUrl = null;
+    let receiptVerifiedAt = null;
+    let receiptMeta = {};
+    let receiptExtractedStore = '';
+    let receiptExtractedDate = '';
+
+    // Enforce ownership proof when saving an official-lookup garment directly to an owned closet
+    if (officialAuthData && !targetIsWishlist && !trimmedProofToken && !rawReceiptData) {
+      return res.status(403).json({
+        ok: false,
+        code: 'OWNERSHIP_PROOF_REQUIRED',
+        error:
+          '공식 상품 정보로 내 옷장에 바로 저장하려면 라이브 카메라 실물 촬영 또는 구매 영수증 등록이 필요합니다. 아직 구매 전이라면 위시리스트에 담아 주세요.',
+      });
+    }
+
     if (trimmedProofToken || normalizedUploadSource === 'live_camera') {
       const proofSourceDataUrl =
         typeof original_front_data === 'string' && original_front_data.startsWith('data:image/')
@@ -297,43 +356,30 @@ export function registerGarmentCrudRoutes(router, deps) {
       possessionVerified = 1;
       possessionProofId = proof.challengeId;
       possessionVerifiedAt = new Date().toISOString();
-    }
-
-    let officialAuthData = null;
-    if (official_lookup_token && String(official_lookup_token).trim()) {
-      const resolvedSnap = resolveOfficialSnapshotForUser(
-        String(official_lookup_token).trim(),
-        req.user?.id
-      );
-      if (!resolvedSnap) {
-        return res.status(400).json({
-          error: '공식 조회 세션이 만료되었어요. 택이나 링크를 다시 조회해 주세요.',
-          code: 'OFFICIAL_TOKEN_EXPIRED',
-        });
+      ownershipProofMethod = 'live_camera';
+    } else if (rawReceiptData && !targetIsWishlist) {
+      const receiptOutcome = await validateAndInspectReceipt({
+        receiptImageData: rawReceiptData,
+        purchaseStore: purchase_store,
+        purchaseDate: purchase_date,
+      });
+      if (!receiptOutcome.ok) {
+        return res.status(receiptOutcome.status || 400).json(receiptOutcome);
       }
-      try {
-        officialAuthData = buildAuthoritativeOfficialGarmentData(resolvedSnap, size);
-      } catch (err) {
-        return res.status(Number(err?.status) || 400).json({
-          error: err?.message || '사이즈를 선택해 주세요.',
-        });
+      const receiptUpload = await saveDataUrlImage(rawReceiptData, targetCloset, '');
+      if (!receiptUpload.ok || !receiptUpload.url) {
+        return res
+          .status(receiptUpload.status || 400)
+          .json({ error: receiptUpload.error || '영수증 이미지를 저장하지 못했습니다.' });
       }
+      savedReceiptUrl = receiptUpload.url;
+      receiptVerifiedAt = new Date().toISOString();
+      receiptMeta = receiptOutcome.meta || {};
+      receiptExtractedStore = receiptOutcome.purchaseStore || '';
+      receiptExtractedDate = receiptOutcome.purchaseDate || '';
+      ownershipProofMethod = 'receipt';
     }
 
-    const explicitSaveTarget = String(req.body?.save_target || '').trim().toLowerCase();
-    // New official acquisitions default to the user's private wishlist closet ('사고 싶은 옷'),
-    // unless the user explicitly selects save_target='closet' to save directly to their owned closet.
-    const requestedClosetTarget =
-      officialAuthData && explicitSaveTarget !== 'closet' && req.userClosetAuth?.wishlistCloset
-        ? req.userClosetAuth.wishlistCloset
-        : closet_owner || req.userClosetAuth?.personalCloset || 'sample';
-
-    const authz = resolveAuthorizedClosets(req, requestedClosetTarget, { mode: 'write' });
-    if (!authz.ok) {
-      return res.status(authz.status).json({ error: authz.error });
-    }
-    const targetCloset = authz.primaryCloset;
-    const targetIsWishlist = isWishlistClosetKey(targetCloset);
     const resolvedOwnerUserId = Number(req.user.id) > 0 ? Number(req.user.id) : null;
     const resolvedOwnershipScope = targetIsWishlist
       ? 'personal'
@@ -375,9 +421,10 @@ export function registerGarmentCrudRoutes(router, deps) {
     const finalPrice =
       officialAuthData && (!price || Number(price) <= 0) ? officialAuthData.price : price;
     const finalPurchaseStore =
-      officialAuthData && !String(purchase_store || '').trim()
-        ? officialAuthData.purchase_store
-        : purchase_store;
+      String(purchase_store || '').trim() ||
+      receiptExtractedStore ||
+      (officialAuthData ? officialAuthData.purchase_store : '');
+    const finalPurchaseDate = String(purchase_date || '').trim() || receiptExtractedDate;
 
     const resolvedWishlistUrl = sanitizeSafeHttpsUrl(
       wishlist_url || (officialAuthData ? officialAuthData.official_source_url : '')
@@ -428,7 +475,7 @@ export function registerGarmentCrudRoutes(router, deps) {
     }
 
     let savedOriginalFrontUrl = null;
-    if (!officialAuthData && (original_front_data || original_front_url)) {
+    if ((possessionVerified === 1 || !officialAuthData) && (original_front_data || original_front_url)) {
       const origRes = await saveDataUrlImage(
         original_front_data || original_front_url,
         targetCloset,
@@ -489,8 +536,10 @@ export function registerGarmentCrudRoutes(router, deps) {
           care_tip, fit_note, garment_details_json, official_source_url, cutout_source,
           owner_user_id, ownership_scope, source_closet_key, wishlist_url, wishlist_priority,
           acquisition_type, official_locked, barcode, official_measurements_json,
-          possession_verified, possession_proof_id, possession_verified_at, inventory_grade, custom_rune_note
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+          possession_verified, possession_proof_id, possession_verified_at,
+          ownership_proof_method, receipt_image_url, receipt_verified_at, receipt_meta_json,
+          inventory_grade, custom_rune_note
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       `)
       .run(
         targetCloset,
@@ -525,7 +574,7 @@ export function registerGarmentCrudRoutes(router, deps) {
         String(finalComposition || '').trim().slice(0, 140),
         String(finalThickness || 'medium').trim().slice(0, 24),
         String(finalStyleMood || 'minimal').trim().slice(0, 32),
-        String(purchase_date || '').trim().slice(0, 20),
+        String(finalPurchaseDate || '').trim().slice(0, 20),
         String(finalPurchaseStore || '').trim().slice(0, 80),
         String(finalProductCode || '').trim().slice(0, 64),
         String(finalCareTip || '').trim().slice(0, 240),
@@ -545,6 +594,10 @@ export function registerGarmentCrudRoutes(router, deps) {
         possessionVerified,
         possessionProofId,
         possessionVerifiedAt,
+        ownershipProofMethod,
+        savedReceiptUrl,
+        receiptVerifiedAt,
+        JSON.stringify(receiptMeta),
         initialGrade.tier,
         cleanRuneNote
       );

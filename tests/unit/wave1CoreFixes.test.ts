@@ -61,12 +61,16 @@ describe('Wave 1 Non-UI Frontend & Offline Sync Core Fixes', () => {
     assert.match(src, /realClosetKey=\{effectiveRealCloset\}/);
   });
 
-  it('saves official acquisitions directly to owned closet (no wishlist toggle) in NewAcquisitionWizard.jsx', () => {
+  it('defaults official acquisitions to wishlist and requires live camera or receipt proof for owned closet saves in NewAcquisitionWizard.jsx', () => {
     const src = readRepoFile('src/components/NewAcquisitionWizard.jsx');
+    assert.match(src, /defaultSaveTarget\s*=\s*'wishlist'/);
+    assert.match(src, /data-official-save-target="wishlist"/);
     assert.match(src, /data-official-save-target="closet"/);
-    assert.doesNotMatch(src, /data-official-save-target="wishlist"/);
+    assert.match(src, /data-official-ownership-proof-panel="true"/);
+    assert.match(src, /data-official-proof-mode="live_camera"/);
+    assert.match(src, /data-official-proof-mode="receipt"/);
+    assert.match(src, /<LivePossessionCamera/);
     assert.match(src, /내 옷장에 바로 저장/);
-    assert.match(src, /save_target:\s*'closet'/);
   });
 
   it('exposes onTryInStudio callback and Try with My Closet button in StoreQuickCheckModal.tsx', () => {
@@ -78,7 +82,7 @@ describe('Wave 1 Non-UI Frontend & Offline Sync Core Fixes', () => {
     assert.match(src, /Try with My Closet/);
   });
 
-  it('implements Stitch UI-1 B BatchGarmentUploadSheet (max 10, concurrency-2, opacity sync) and wires it in WardrobeView.jsx', () => {
+  it('implements Stitch UI-1 B BatchGarmentUploadSheet (max 10, existing photos allowed, concurrency-2, opacity sync) and wires it in WardrobeView.jsx', () => {
     const sheetSrc = readRepoFile('src/components/BatchGarmentUploadSheet.tsx');
     const sheetCss = readRepoFile('src/components/BatchGarmentUploadSheet.css');
     const wardrobeSrc = readRepoFile('src/components/WardrobeView.jsx');
@@ -88,6 +92,8 @@ describe('Wave 1 Non-UI Frontend & Offline Sync Core Fixes', () => {
     assert.match(sheetSrc, /data-batch-upload-sheet="true"/);
     assert.match(sheetSrc, /data-batch-target="closet"/);
     assert.match(sheetSrc, /data-batch-target="wishlist"/);
+    assert.match(sheetSrc, /batch_existing_photo/);
+    assert.doesNotMatch(sheetSrc, /capture="environment"/);
     assert.match(sheetCss, /--hig-nav-bg-opacity/);
     assert.match(sheetCss, /--hig-overlay-blur/);
     assert.match(wardrobeSrc, /data-batch-upload-btn="true"/);

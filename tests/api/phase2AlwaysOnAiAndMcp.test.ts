@@ -764,4 +764,120 @@ describe('[UPM-AI-01] [UPM-AI-02] Phase 2 API Integration: OpenRouter PKCE, Mana
     const statuses = parallelResponses.map((r) => r.status).sort();
     assert.deepEqual(statuses, [200, 402, 402, 402], 'Exactly 1 concurrent chat should succeed with 1 remaining credit');
   });
+
+  it('[UPM-AI-02] supports OAuth 2.1 rotating refresh tokens, revokes token family on refresh replay, and returns 202 on JSON-RPC notifications', async () => {
+    const user = await registerUser('phase2-refresh@example.com', 'MCP Refresh User');
+    const redirectUri = 'https://claude.ai/api/mcp/auth_callback';
+
+    // Advertise refresh_token in RFC 8414 metadata
+    const asmRes = await fetch(`${baseUrl}/.well-known/oauth-authorization-server`);
+    const asm = (await asmRes.json()) as { grant_types_supported: string[] };
+    assert.ok(asm.grant_types_supported.includes('refresh_token'));
+
+    const dcrRes = await fetch(`${baseUrl}/oauth/register`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        client_name: 'Claude Remote Connector',
+        redirect_uris: [redirectUri],
+      }),
+    });
+    assert.equal(dcrRes.status, 201);
+    const { client_id: clientId } = (await dcrRes.json()) as { client_id: string };
+
+    const verifier = crypto.randomBytes(32).toString('base64url');
+    const challenge = crypto.createHash('sha256').update(verifier).digest('base64url');
+    const authzRes = await fetch(
+      `${baseUrl}/oauth/authorize?response_type=code&client_id=${encodeURIComponent(clientId)}&redirect_uri=${encodeURIComponent(redirectUri)}&code_challenge=${challenge}&code_challenge_method=S256`,
+      { redirect: 'manual' }
+    );
+    const reqId = new URL(authzRes.headers.get('location') || '').searchParams.get('mcp_oauth_req') || '';
+
+    const approveRes = await fetch(`${baseUrl}/api/ai/mcp/authorize`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${user.token}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ consentRequestId: reqId }),
+    });
+    const { code } = (await approveRes.json()) as { code: string };
+
+    const token1Res = await fetch(`${baseUrl}/oauth/token`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams({
+        grant_type: 'authorization_code',
+        client_id: clientId,
+        code,
+        redirect_uri: redirectUri,
+        code_verifier: verifier,
+      }),
+    });
+    assert.equal(token1Res.status, 200);
+    const token1 = (await token1Res.json()) as {
+      access_token: string;
+      refresh_token: string;
+      expires_in: number;
+    };
+    assert.ok(token1.access_token.startsWith('ainv_mcp_'));
+    assert.ok(token1.refresh_token.startsWith('ainv_mcpr_'));
+    assert.equal(token1.expires_in, 3600);
+
+    // JSON-RPC notification (no id) must return 202 Accepted with empty body per Streamable HTTP spec
+    const notifRes = await fetch(`${baseUrl}/mcp`, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${token1.access_token}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({ jsonrpc: '2.0', method: 'notifications/initialized' }),
+    });
+    assert.equal(notifRes.status, 202);
+
+    // Rotate refresh token -> new access + new refresh issued, old access revoked
+    const token2Res = await fetch(`${baseUrl}/oauth/token`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams({
+        grant_type: 'refresh_token',
+        client_id: clientId,
+        refresh_token: token1.refresh_token,
+      }),
+    });
+    assert.equal(token2Res.status, 200);
+    const token2 = (await token2Res.json()) as { access_token: string; refresh_token: string };
+    assert.notEqual(token2.access_token, token1.access_token);
+    assert.notEqual(token2.refresh_token, token1.refresh_token);
+
+    // Token 2 works on POST /mcp
+    const ping2 = await fetch(`${baseUrl}/mcp`, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${token2.access_token}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({ jsonrpc: '2.0', id: 10, method: 'ping' }),
+    });
+    assert.equal(ping2.status, 200);
+
+    // Replaying already-rotated token1.refresh_token MUST fail 400 AND revoke the entire token family (including token2!)
+    const replayRes = await fetch(`${baseUrl}/oauth/token`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams({
+        grant_type: 'refresh_token',
+        client_id: clientId,
+        refresh_token: token1.refresh_token,
+      }),
+    });
+    assert.equal(replayRes.status, 400);
+
+    const pingAfterReuse = await fetch(`${baseUrl}/mcp`, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${token2.access_token}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({ jsonrpc: '2.0', id: 11, method: 'ping' }),
+    });
+    assert.equal(pingAfterReuse.status, 401);
+  });
 });

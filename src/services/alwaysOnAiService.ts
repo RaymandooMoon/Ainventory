@@ -23,6 +23,7 @@ export interface ManagedAiCreditState {
   skillBonusCredits: number;
   totalAllowance: number;
   used: number;
+  usedThisMonth?: number;
   remaining: number;
 }
 
@@ -39,6 +40,7 @@ export interface ConnectedMcpClient {
 export interface AlwaysOnAiStatus {
   ok: boolean;
   activeMode: 'openrouter_pkce' | 'managed_credits';
+  activeRoutingMode?: 'openrouter_pkce' | 'managed_credits';
   openRouter: OpenRouterConnectionState;
   managedCredits: ManagedAiCreditState;
   mcp: {

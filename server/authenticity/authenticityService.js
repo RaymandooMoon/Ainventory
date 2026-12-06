@@ -17,6 +17,11 @@
 import crypto from 'node:crypto';
 import { computeGarmentInventoryGrade } from '../../src/shared/inventoryRarityEngine.js';
 import { getCurrentPeriodYm } from '../aiCredentialService.js';
+import {
+  ensureBillingTables,
+  getBillingProviderAdapter,
+  getBillingProviderConfig,
+} from '../billingService.js';
 import { isWishlistClosetKey } from '../closetService.js';
 import {
   computeBufferSha256,
@@ -34,8 +39,15 @@ import {
   verifyPartnerWebhookSignature,
 } from './partnerRegistry.js';
 
-const ALLOWED_FINAL_VERDICTS = new Set(['authentic', 'counterfeit', 'inconclusive', 'cancelled']);
+const ALLOWED_FINAL_VERDICTS = new Set([
+  'authentic',
+  'counterfeit',
+  'inconclusive',
+  'cancelled',
+  'additional_photos_needed',
+]);
 const MAX_CAPTURED_ANGLES = 10;
+const PAYMENT_ORDER_TTL_MS = 30 * 60 * 1000;
 export const WEBHOOK_TIMESTAMP_TOLERANCE_MS = 5 * 60 * 1000;
 const WEBHOOK_TIMESTAMP_FIELDS = Object.freeze(['timestamp', 'event_timestamp', 'sent_at']);
 const initializedDbs = new WeakSet();
@@ -68,6 +80,10 @@ export async function ensureAuthenticityTables(db) {
       partner_order_id TEXT DEFAULT NULL,
       turnaround_tier TEXT NOT NULL DEFAULT 'standard',
       payment_method TEXT NOT NULL DEFAULT 'sandbox_preview',
+      payment_order_id TEXT DEFAULT NULL,
+      payment_key TEXT DEFAULT NULL,
+      payment_provider TEXT DEFAULT NULL,
+      payment_verified_at TEXT DEFAULT NULL,
       charged_krw INTEGER NOT NULL DEFAULT 0,
       discount_krw INTEGER NOT NULL DEFAULT 0,
       period_ym TEXT NOT NULL,
@@ -77,12 +93,28 @@ export async function ensureAuthenticityTables(db) {
       certificate_code TEXT DEFAULT NULL,
       certificate_sha256 TEXT DEFAULT NULL,
       captured_angles_json TEXT NOT NULL DEFAULT '[]',
+      additional_angles_requested_json TEXT NOT NULL DEFAULT '[]',
       possession_proof_ids_json TEXT NOT NULL DEFAULT '[]',
       created_at TEXT NOT NULL DEFAULT (datetime('now')),
       completed_at TEXT DEFAULT NULL,
       updated_at TEXT NOT NULL DEFAULT (datetime('now'))
     )
   `);
+
+  const submissionAlterStmts = [
+    'ALTER TABLE authenticity_submissions ADD COLUMN payment_order_id TEXT DEFAULT NULL',
+    'ALTER TABLE authenticity_submissions ADD COLUMN payment_key TEXT DEFAULT NULL',
+    'ALTER TABLE authenticity_submissions ADD COLUMN payment_provider TEXT DEFAULT NULL',
+    'ALTER TABLE authenticity_submissions ADD COLUMN payment_verified_at TEXT DEFAULT NULL',
+    "ALTER TABLE authenticity_submissions ADD COLUMN additional_angles_requested_json TEXT NOT NULL DEFAULT '[]'",
+  ];
+  for (const stmt of submissionAlterStmts) {
+    try {
+      await db.exec(stmt);
+    } catch {
+      // Column already exists
+    }
+  }
 
   await db.exec(`
     CREATE INDEX IF NOT EXISTS idx_auth_submissions_user_garment
@@ -98,7 +130,33 @@ export async function ensureAuthenticityTables(db) {
   await db.exec(`
     CREATE UNIQUE INDEX IF NOT EXISTS idx_auth_submissions_active_garment
       ON authenticity_submissions (garment_id)
-      WHERE status IN ('submitted', 'in_review')
+      WHERE status IN ('submitted', 'in_review', 'additional_photos_needed')
+  `);
+
+  await db.exec(`
+    CREATE TABLE IF NOT EXISTS authenticity_payment_orders (
+      order_id TEXT PRIMARY KEY,
+      user_id INTEGER NOT NULL,
+      garment_id INTEGER NOT NULL,
+      partner_id TEXT NOT NULL,
+      turnaround_tier TEXT NOT NULL DEFAULT 'standard',
+      amount_krw INTEGER NOT NULL DEFAULT 0,
+      discount_krw INTEGER NOT NULL DEFAULT 0,
+      perk_applied TEXT DEFAULT NULL,
+      provider TEXT NOT NULL DEFAULT 'toss_portone',
+      status TEXT NOT NULL DEFAULT 'pending',
+      payment_key TEXT DEFAULT NULL,
+      provider_payment_id TEXT DEFAULT NULL,
+      submission_id INTEGER DEFAULT NULL,
+      expires_at TEXT NOT NULL,
+      paid_at TEXT DEFAULT NULL,
+      created_at TEXT NOT NULL DEFAULT (datetime('now'))
+    )
+  `);
+
+  await db.exec(`
+    CREATE INDEX IF NOT EXISTS idx_auth_payment_orders_user
+      ON authenticity_payment_orders (user_id, status, created_at)
   `);
 
   await db.exec(`
@@ -135,6 +193,7 @@ export async function ensureAuthenticityTables(db) {
     )
   `);
 
+  await ensureBillingTables(db);
   initializedDbs.add(db);
 }
 
@@ -192,10 +251,16 @@ export async function getMonthlyAuthCreditSummary(
 function formatSubmissionRow(row) {
   if (!row) return null;
   let capturedAngles = [];
+  let requestedAdditionalAngles = [];
   try {
     capturedAngles = JSON.parse(row.captured_angles_json || '[]');
   } catch {
     capturedAngles = [];
+  }
+  try {
+    requestedAdditionalAngles = JSON.parse(row.additional_angles_requested_json || '[]');
+  } catch {
+    requestedAdditionalAngles = [];
   }
   return {
     id: Number(row.id),
@@ -206,6 +271,8 @@ function formatSubmissionRow(row) {
     partnerOrderId: row.partner_order_id || null,
     turnaroundTier: row.turnaround_tier,
     paymentMethod: row.payment_method,
+    paymentOrderId: row.payment_order_id || null,
+    paymentProvider: row.payment_provider || null,
     chargedKrw: Number(row.charged_krw || 0),
     discountKrw: Number(row.discount_krw || 0),
     status: row.status,
@@ -214,6 +281,7 @@ function formatSubmissionRow(row) {
     certificateCode: row.certificate_code || null,
     certificateSha256: row.certificate_sha256 || null,
     capturedAngles,
+    requestedAdditionalAngles,
     createdAt: row.created_at,
     completedAt: row.completed_at || null,
     updatedAt: row.updated_at,
@@ -257,10 +325,190 @@ export async function getUserAuthenticitySubmissionById(db, { userId, submission
 }
 
 /**
+ * Create a single-order checkout session for a paid Authenticity Guard check
+ * (e.g. Express turnaround or non-credit Standard order on a live partner).
+ * Integrates with Toss Payments / PortOne v2 via `server/billingService.js`.
+ */
+export async function createAuthenticityCheckoutOrder(
+  db,
+  {
+    user,
+    authorizedClosets,
+    garmentId,
+    partnerId = 'legitgrails',
+    turnaroundTier = 'standard',
+    provider = 'toss_portone',
+    env = process.env,
+    nowMs = Date.now(),
+  }
+) {
+  await ensureLazy(db);
+  const uid = parsePositiveInt(user?.id);
+  const gid = parsePositiveInt(garmentId);
+  if (!uid || !gid) {
+    return { ok: false, status: 400, code: 'INVALID_CHECKOUT_PARAMS', error: '유효하지 않은 감정 결제 요청입니다.' };
+  }
+
+  const adapter = getAuthenticityPartnerAdapter(partnerId, env);
+  if (!adapter) {
+    return { ok: false, status: 400, code: 'UNKNOWN_PARTNER', error: '지원하지 않는 감정기관입니다.' };
+  }
+  if (!adapter.meta.available) {
+    return {
+      ok: false,
+      status: 503,
+      code: 'PARTNER_UNAVAILABLE',
+      error: adapter.meta.comingSoonReasonKo || '선택한 감정기관을 아직 사용할 수 없습니다.',
+    };
+  }
+
+  const garment = await db.prepare('SELECT * FROM garments WHERE id = ?').get(gid);
+  if (!garment) {
+    return { ok: false, status: 404, code: 'GARMENT_NOT_FOUND', error: '의류를 찾을 수 없습니다.' };
+  }
+  const garmentCloset = String(garment.closet_owner || '');
+  if (isWishlistClosetKey(garmentCloset)) {
+    return {
+      ok: false,
+      status: 400,
+      code: 'WISHLIST_NOT_VERIFIABLE',
+      error: '실제로 보유한 옷장의 의류만 정가품 검사를 신청할 수 있습니다.',
+    };
+  }
+  const ownedClosets = Array.isArray(authorizedClosets) ? authorizedClosets : [];
+  if (!ownedClosets.includes(garmentCloset)) {
+    return {
+      ok: false,
+      status: 403,
+      code: 'GARMENT_FORBIDDEN',
+      error: '본인 소유 옷장의 의류만 정가품 검사를 신청할 수 있습니다.',
+    };
+  }
+  if (String(garment.authenticity_status || '').toLowerCase() === 'authentic') {
+    return {
+      ok: false,
+      status: 409,
+      code: 'ALREADY_AUTHENTIC',
+      error: '이미 정품 인증이 완료된 아이템입니다.',
+    };
+  }
+  const activeOrder = await db
+    .prepare(
+      "SELECT id FROM authenticity_submissions WHERE garment_id = ? AND status IN ('submitted', 'in_review', 'additional_photos_needed') LIMIT 1"
+    )
+    .get(gid);
+  if (activeOrder) {
+    return {
+      ok: false,
+      status: 409,
+      code: 'SUBMISSION_IN_PROGRESS',
+      error: '이미 정가품 감정이 진행 중인 아이템입니다.',
+    };
+  }
+
+  let hasMasterAppraiserPerk = false;
+  try {
+    const prog = await getProgressionSnapshot(db, uid);
+    hasMasterAppraiserPerk = Boolean(prog?.activePerks?.masterAppraiser);
+  } catch {
+    hasMasterAppraiserPerk = false;
+  }
+
+  const cleanTier = turnaroundTier === 'express' ? 'express' : 'standard';
+  const pricing = computeAuthenticityPricing({
+    partnerId: adapter.meta.id,
+    turnaroundTier: cleanTier,
+    useProCredit: false,
+    proCreditsRemaining: 0,
+    hasMasterAppraiserPerk,
+    env,
+  });
+
+  if (pricing.finalPriceKrw <= 0) {
+    return {
+      ok: false,
+      status: 400,
+      code: 'PAYMENT_NOT_NEEDED',
+      error: '결제가 필요하지 않은 감정 주문입니다.',
+    };
+  }
+
+  const cleanProvider = String(provider || 'toss_portone').trim().toLowerCase() || 'toss_portone';
+  const orderId = `authpay_${uid}_${nowMs}_${crypto.randomBytes(4).toString('hex')}`;
+  const nowIso = new Date(nowMs).toISOString();
+  const expiresAt = new Date(nowMs + PAYMENT_ORDER_TTL_MS).toISOString();
+
+  await db
+    .prepare(
+      `INSERT INTO authenticity_payment_orders (
+        order_id, user_id, garment_id, partner_id, turnaround_tier,
+        amount_krw, discount_krw, perk_applied, provider, status, expires_at, created_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?)`
+    )
+    .run(
+      orderId,
+      uid,
+      gid,
+      adapter.meta.id,
+      cleanTier,
+      pricing.finalPriceKrw,
+      pricing.discountKrw,
+      pricing.perkApplied || null,
+      cleanProvider,
+      expiresAt,
+      nowIso
+    );
+
+  const billingConfig = getBillingProviderConfig();
+  return {
+    ok: true,
+    status: 201,
+    checkout: {
+      orderId,
+      garmentId: gid,
+      partnerId: adapter.meta.id,
+      partnerNameKo: adapter.meta.nameKo,
+      partnerNameEn: adapter.meta.nameEn,
+      turnaroundTier: cleanTier,
+      orderName: `${adapter.meta.nameKo} (${cleanTier === 'express' ? '긴급' : '일반'})`,
+      amountKrw: pricing.finalPriceKrw,
+      basePriceKrw: pricing.basePriceKrw,
+      discountKrw: pricing.discountKrw,
+      perkApplied: pricing.perkApplied || null,
+      currency: 'KRW',
+      provider: cleanProvider,
+      mode: billingConfig.mode,
+      tossClientKey: billingConfig.tossClientKey,
+      portoneStoreId: billingConfig.portoneStoreId,
+      expiresAt,
+    },
+  };
+}
+
+/**
  * Create a new Authenticity Guard order bound strictly to fresh live-camera
  * `authenticity_check` possession proofs (zero gallery uploads / zero photo reuse).
- * All proof consumption, active-order uniqueness, and credit debits execute inside
- * a single rollback-safe DB transaction.
+ * All proof consumption, active-order uniqueness, verified PG payment capture,
+ * and credit debits execute inside a single rollback-safe DB transaction.
+ *
+ * @param {any} db
+ * @param {{
+ *   user: any;
+ *   authorizedClosets: string[];
+ *   garmentId: number;
+ *   partnerId?: string;
+ *   turnaroundTier?: string;
+ *   useProCredit?: boolean;
+ *   capturedAngles?: Array<{ angleKey: string; imageDataUrl: string; possessionProofToken?: string; captureProofToken?: string }>;
+ *   paymentOrderId?: string;
+ *   paymentKey?: string;
+ *   paymentProvider?: string;
+ *   callbackOrigin?: string;
+ *   fetchImpl?: typeof globalThis.fetch;
+ *   verifyPaymentImpl?: ((args: { paymentKey: string; orderId: string; amountKrw: number }) => Promise<{ ok: boolean; sandbox?: boolean; providerPaymentId?: string; amountKrw?: number; error?: string }>) | null;
+ *   env?: Record<string, string | undefined>;
+ *   nowMs?: number;
+ * }} params
  */
 export async function createAuthenticitySubmission(
   db,
@@ -272,8 +520,12 @@ export async function createAuthenticitySubmission(
     turnaroundTier = 'standard',
     useProCredit = false,
     capturedAngles = [],
+    paymentOrderId = '',
+    paymentKey = '',
+    paymentProvider = 'toss_portone',
     callbackOrigin = '',
     fetchImpl = globalThis.fetch,
+    verifyPaymentImpl = null,
     env = process.env,
     nowMs = Date.now(),
   }
@@ -449,6 +701,133 @@ export async function createAuthenticitySubmission(
   const cleanTier = turnaroundTier === 'express' ? 'express' : 'standard';
   const nowIso = new Date(nowMs).toISOString();
 
+  // Pre-verify PG payment OUTSIDE DB transaction for live paid orders (never charge on invalid inputs)
+  const cleanPaymentOrderId = String(paymentOrderId || '').trim();
+  const cleanPaymentKey = String(paymentKey || '').trim();
+  const cleanPaymentProvider = String(paymentProvider || 'toss_portone').trim().toLowerCase() || 'toss_portone';
+  let verifiedPayment = null;
+
+  if (adapter.meta.mode === 'live' && !useProCredit) {
+    const prePricing = computeAuthenticityPricing({
+      partnerId: adapter.meta.id,
+      turnaroundTier: cleanTier,
+      useProCredit: false,
+      proCreditsRemaining: 0,
+      hasMasterAppraiserPerk,
+      env,
+    });
+    if (prePricing.paymentMethod === 'paid_order' && prePricing.finalPriceKrw > 0) {
+      if (!cleanPaymentOrderId || !cleanPaymentKey) {
+        return {
+          ok: false,
+          status: 402,
+          code: 'PAYMENT_REQUIRED',
+          finalPriceKrw: prePricing.finalPriceKrw,
+          error:
+            '유료 라이브 감정 주문은 결제 승인 완료 후 접수할 수 있습니다. Pro 월간 무료 크레딧을 사용하거나 결제를 완료해 주세요.',
+        };
+      }
+
+      const orderRow = await db
+        .prepare('SELECT * FROM authenticity_payment_orders WHERE order_id = ?')
+        .get(cleanPaymentOrderId);
+      if (!orderRow) {
+        return {
+          ok: false,
+          status: 404,
+          code: 'PAYMENT_ORDER_NOT_FOUND',
+          error: '결제 주문 정보를 찾을 수 없습니다.',
+        };
+      }
+      if (Number(orderRow.user_id) !== uid) {
+        return {
+          ok: false,
+          status: 403,
+          code: 'PAYMENT_ORDER_FORBIDDEN',
+          error: '본인의 결제 주문만 감정 접수에 사용할 수 있습니다.',
+        };
+      }
+      if (String(orderRow.status) !== 'pending') {
+        return {
+          ok: false,
+          status: 409,
+          code: 'PAYMENT_ORDER_ALREADY_USED',
+          error: '이미 사용되었거나 처리가 종료된 결제 주문입니다.',
+        };
+      }
+      if (Date.parse(orderRow.expires_at) <= nowMs) {
+        return {
+          ok: false,
+          status: 410,
+          code: 'PAYMENT_ORDER_EXPIRED',
+          error: '결제 주문 유효 시간이 만료되었습니다. 결제를 다시 진행해 주세요.',
+        };
+      }
+      if (
+        Number(orderRow.garment_id) !== gid ||
+        String(orderRow.partner_id) !== adapter.meta.id ||
+        String(orderRow.turnaround_tier) !== cleanTier ||
+        Number(orderRow.amount_krw) !== prePricing.finalPriceKrw
+      ) {
+        return {
+          ok: false,
+          status: 400,
+          code: 'PAYMENT_ORDER_MISMATCH',
+          error: '결제 주문의 의류·기관·금액 정보가 현재 요청과 일치하지 않습니다.',
+        };
+      }
+
+      // Check garment/active-order state before confirming payment externally
+      if (String(garment.authenticity_status || '').toLowerCase() === 'authentic') {
+        return { ok: false, status: 409, code: 'ALREADY_AUTHENTIC', error: '이미 정품 인증이 완료된 아이템입니다.' };
+      }
+      const existingActive = await db
+        .prepare(
+          "SELECT id FROM authenticity_submissions WHERE garment_id = ? AND status IN ('submitted', 'in_review', 'additional_photos_needed') LIMIT 1"
+        )
+        .get(gid);
+      if (existingActive) {
+        return { ok: false, status: 409, code: 'SUBMISSION_IN_PROGRESS', error: '이미 정가품 감정이 진행 중인 아이템입니다.' };
+      }
+
+      const resolvedProvider = String(orderRow.provider || cleanPaymentProvider);
+      const pgVerifier =
+        typeof verifyPaymentImpl === 'function'
+          ? verifyPaymentImpl
+          : (args) => getBillingProviderAdapter(resolvedProvider).verifyPayment(args);
+      const verification = await pgVerifier({
+        paymentKey: cleanPaymentKey,
+        orderId: cleanPaymentOrderId,
+        amountKrw: Number(orderRow.amount_krw),
+      });
+      if (!verification?.ok) {
+        return {
+          ok: false,
+          status: 402,
+          code: 'PAYMENT_VERIFICATION_FAILED',
+          error: verification?.error || '결제 승인 검증에 실패했습니다.',
+        };
+      }
+      const paidAmount = Number(verification.amountKrw ?? orderRow.amount_krw);
+      if (paidAmount !== Number(orderRow.amount_krw)) {
+        return {
+          ok: false,
+          status: 402,
+          code: 'PAYMENT_AMOUNT_MISMATCH',
+          error: '승인된 결제 금액이 감정 주문 금액과 일치하지 않습니다.',
+        };
+      }
+      verifiedPayment = {
+        orderId: cleanPaymentOrderId,
+        paymentKey: cleanPaymentKey,
+        provider: resolvedProvider,
+        providerPaymentId: String(verification.providerPaymentId || cleanPaymentKey),
+        amountKrw: paidAmount,
+        sandbox: Boolean(verification.sandbox),
+      };
+    }
+  }
+
   const runTx =
     typeof db.transaction === 'function' ? (fn) => db.transaction(fn) : (fn) => fn(db);
 
@@ -476,7 +855,7 @@ export async function createAuthenticitySubmission(
 
       const activeOrder = await conn
         .prepare(
-          "SELECT id FROM authenticity_submissions WHERE garment_id = ? AND status IN ('submitted', 'in_review') LIMIT 1"
+          "SELECT id FROM authenticity_submissions WHERE garment_id = ? AND status IN ('submitted', 'in_review', 'additional_photos_needed') LIMIT 1"
         )
         .get(gid);
       if (activeOrder) {
@@ -524,15 +903,64 @@ export async function createAuthenticitySubmission(
         env,
       });
 
-      // CRITICAL-2: Fail closed on unpaid billable live-partner orders
+      // CRITICAL-2: Fail closed on unpaid billable live-partner orders unless PG payment was verified above
       if (adapter.meta.mode === 'live' && pricing.paymentMethod === 'paid_order' && pricing.finalPriceKrw > 0) {
-        throw new RollbackOutcomeError({
-          ok: false,
-          status: 402,
-          code: 'PAYMENT_REQUIRED',
-          finalPriceKrw: pricing.finalPriceKrw,
-          error: '유료 라이브 감정 주문은 결제 승인 완료 후 접수할 수 있습니다. Pro 월간 무료 크레딧을 사용하거나 결제 연동을 완료해 주세요.',
-        });
+        if (!verifiedPayment || verifiedPayment.amountKrw !== pricing.finalPriceKrw) {
+          throw new RollbackOutcomeError({
+            ok: false,
+            status: 402,
+            code: 'PAYMENT_REQUIRED',
+            finalPriceKrw: pricing.finalPriceKrw,
+            error:
+              '유료 라이브 감정 주문은 결제 승인 완료 후 접수할 수 있습니다. Pro 월간 무료 크레딧을 사용하거나 결제를 완료해 주세요.',
+          });
+        }
+
+        const payClaim = await conn
+          .prepare(
+            `UPDATE authenticity_payment_orders
+             SET status = 'paid',
+                 payment_key = ?,
+                 provider_payment_id = ?,
+                 paid_at = ?
+             WHERE order_id = ? AND user_id = ? AND status = 'pending'`
+          )
+          .run(
+            verifiedPayment.paymentKey,
+            verifiedPayment.providerPaymentId,
+            nowIso,
+            verifiedPayment.orderId,
+            uid
+          );
+        if (Number(payClaim?.changes ?? 0) === 0) {
+          throw new RollbackOutcomeError({
+            ok: false,
+            status: 409,
+            code: 'PAYMENT_ORDER_ALREADY_USED',
+            error: '이미 사용된 결제 주문입니다.',
+          });
+        }
+
+        await conn
+          .prepare(
+            `INSERT INTO payment_events (event_id, provider, event_type, user_id, order_id, amount_krw, status, payload_json, processed_at)
+             VALUES (?, ?, 'authenticity.paid', ?, ?, ?, 'processed', ?, ?)`
+          )
+          .run(
+            `auth_order:${verifiedPayment.orderId}`,
+            verifiedPayment.provider,
+            uid,
+            verifiedPayment.orderId,
+            verifiedPayment.amountKrw,
+            JSON.stringify({
+              garmentId: gid,
+              partnerId: adapter.meta.id,
+              turnaroundTier: cleanTier,
+              providerPaymentId: verifiedPayment.providerPaymentId,
+              sandbox: verifiedPayment.sandbox,
+            }),
+            nowIso
+          );
       }
 
       // HIGH-2: Atomically consume all 4 live-camera possession proof tokens INSIDE the transaction
@@ -568,9 +996,10 @@ export async function createAuthenticitySubmission(
         .prepare(
           `INSERT INTO authenticity_submissions (
             submission_uid, user_id, garment_id, closet_owner, partner_id, partner_mode,
-            turnaround_tier, payment_method, charged_krw, discount_krw, period_ym, status,
+            turnaround_tier, payment_method, payment_order_id, payment_key, payment_provider, payment_verified_at,
+            charged_krw, discount_krw, period_ym, status,
             captured_angles_json, possession_proof_ids_json, created_at, updated_at
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'submitted', ?, ?, ?, ?)`
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'submitted', ?, ?, ?, ?)`
         )
         .run(
           submissionUid,
@@ -581,6 +1010,10 @@ export async function createAuthenticitySubmission(
           adapter.meta.mode,
           cleanTier,
           pricing.paymentMethod,
+          verifiedPayment?.orderId || null,
+          verifiedPayment?.paymentKey || null,
+          verifiedPayment?.provider || null,
+          verifiedPayment ? nowIso : null,
           pricing.finalPriceKrw,
           pricing.discountKrw,
           periodYm,
@@ -590,6 +1023,12 @@ export async function createAuthenticitySubmission(
           nowIso
         );
       const submissionId = Number(ins?.lastInsertRowid || 0);
+
+      if (verifiedPayment) {
+        await conn
+          .prepare('UPDATE authenticity_payment_orders SET submission_id = ? WHERE order_id = ?')
+          .run(submissionId, verifiedPayment.orderId);
+      }
 
       if (pricing.paymentMethod === 'pro_monthly_credit') {
         await conn
@@ -616,6 +1055,9 @@ export async function createAuthenticitySubmission(
         ok: true,
         submissionId,
         pricing,
+        paymentOrderId: verifiedPayment?.orderId || null,
+        paymentProvider: verifiedPayment?.provider || null,
+        paymentAmountKrw: verifiedPayment?.amountKrw || 0,
         proCreditsRemaining:
           pricing.paymentMethod === 'pro_monthly_credit'
             ? Math.max(0, proCreditsRemaining - 1)
@@ -651,7 +1093,7 @@ export async function createAuthenticitySubmission(
   });
 
   if (!dispatch.ok) {
-    // Transactional rollback of submission state + Pro credit refund
+    // Transactional rollback of submission state + Pro credit refund + PG refund-pending ledger
     const rollbackIso = new Date().toISOString();
     await runTx(async (tx) => {
       const conn = tx || db;
@@ -674,9 +1116,37 @@ export async function createAuthenticitySubmission(
             )
             .run(uid, periodYm, txResult.submissionId, rollbackIso);
         }
+        if (txResult.paymentOrderId) {
+          await conn
+            .prepare(
+              "UPDATE authenticity_payment_orders SET status = 'refund_pending' WHERE order_id = ? AND status = 'paid'"
+            )
+            .run(txResult.paymentOrderId);
+          await conn
+            .prepare(
+              `INSERT INTO payment_events (event_id, provider, event_type, user_id, order_id, amount_krw, status, payload_json, processed_at)
+               VALUES (?, ?, 'authenticity.refund_pending', ?, ?, ?, 'refund_pending', ?, ?)`
+            )
+            .run(
+              `auth_refund_pending:${txResult.paymentOrderId}`,
+              txResult.paymentProvider || 'toss_portone',
+              uid,
+              txResult.paymentOrderId,
+              txResult.paymentAmountKrw,
+              JSON.stringify({
+                submissionId: txResult.submissionId,
+                reason: dispatch.code || 'PARTNER_DISPATCH_FAILED',
+              }),
+              rollbackIso
+            );
+        }
       }
     });
-    return dispatch;
+    return {
+      ...dispatch,
+      refundPending: Boolean(txResult.paymentOrderId),
+      paymentOrderId: txResult.paymentOrderId || null,
+    };
   }
 
   await db
@@ -700,10 +1170,11 @@ export async function createAuthenticitySubmission(
 }
 
 /**
- * Apply final partner verdict (`authentic` | `counterfeit` | `inconclusive` | `cancelled`)
- * transactionally: updates submission, refunds Pro credit on inconclusive/cancelled,
- * updates garment status, records optional webhook idempotency event, promotes Diablo II
- * inventory rarity frame, and awards garment-idempotent Atelier XP.
+ * Apply partner status/verdict (`authentic` | `counterfeit` | `inconclusive` |
+ * `cancelled` | `additional_photos_needed`) transactionally:
+ *  - `additional_photos_needed`: keeps submission open with requested angles so user can submit live follow-up shots.
+ *  - Terminal verdicts: updates submission, refunds Pro credit on inconclusive/cancelled,
+ *    updates garment status, promotes Diablo II rarity frame, and awards garment-idempotent Atelier XP.
  */
 export async function applyAuthenticityVerdict(
   db,
@@ -715,6 +1186,7 @@ export async function applyAuthenticityVerdict(
     confidence = null,
     notes = '',
     certificateCode = null,
+    requestedAngles = [],
     webhookEvent = null,
     nowMs = Date.now(),
   }
@@ -733,6 +1205,12 @@ export async function applyAuthenticityVerdict(
         ? 99
         : null;
   const safeNotes = String(notes || '').trim().slice(0, 500) || null;
+  const cleanRequestedAngles = Array.isArray(requestedAngles)
+    ? requestedAngles
+        .map((a) => String(a || '').trim().slice(0, 64))
+        .filter(Boolean)
+        .slice(0, 6)
+    : [];
 
   const runTx =
     typeof db.transaction === 'function' ? (fn) => db.transaction(fn) : (fn) => fn(db);
@@ -755,8 +1233,54 @@ export async function applyAuthenticityVerdict(
     if (!row) {
       return { ok: false, status: 404, code: 'SUBMISSION_NOT_FOUND', error: '감정 신청 내역을 찾을 수 없습니다.' };
     }
-    if (!['submitted', 'in_review'].includes(String(row.status))) {
+    if (!['submitted', 'in_review', 'additional_photos_needed'].includes(String(row.status))) {
       return { ok: true, alreadyFinalized: true, row };
+    }
+
+    if (cleanVerdict === 'additional_photos_needed') {
+      await conn
+        .prepare(
+          `UPDATE authenticity_submissions
+           SET status = 'additional_photos_needed',
+               verdict_notes = ?,
+               additional_angles_requested_json = ?,
+               updated_at = ?
+           WHERE id = ? AND status IN ('submitted', 'in_review', 'additional_photos_needed')`
+        )
+        .run(
+          safeNotes || '추가 클로즈업 라이브 촬영 사진이 요청되었습니다.',
+          JSON.stringify(cleanRequestedAngles),
+          nowIso,
+          row.id
+        );
+
+      await conn
+        .prepare(
+          `UPDATE garments
+           SET authenticity_status = 'action_required',
+               authenticity_partner = ?,
+               authenticity_submission_id = ?
+           WHERE id = ?`
+        )
+        .run(row.partner_id, Number(row.id), Number(row.garment_id));
+
+      if (webhookEvent?.eventKey) {
+        await conn
+          .prepare(
+            `INSERT INTO authenticity_webhook_events (event_key, partner_id, external_order_id, verdict, processed_at)
+             VALUES (?, ?, ?, ?, ?)`
+          )
+          .run(
+            webhookEvent.eventKey,
+            webhookEvent.partnerId,
+            webhookEvent.externalOrderId,
+            cleanVerdict,
+            nowIso
+          );
+      }
+
+      const updated = await conn.prepare('SELECT * FROM authenticity_submissions WHERE id = ?').get(row.id);
+      return { ok: true, alreadyFinalized: false, row: updated };
     }
 
     let finalCertCode = null;
@@ -780,9 +1304,10 @@ export async function applyAuthenticityVerdict(
              verdict_notes = ?,
              certificate_code = ?,
              certificate_sha256 = ?,
+             additional_angles_requested_json = '[]',
              completed_at = ?,
              updated_at = ?
-         WHERE id = ? AND status IN ('submitted', 'in_review')`
+         WHERE id = ? AND status IN ('submitted', 'in_review', 'additional_photos_needed')`
       )
       .run(cleanVerdict, safeConfidence, safeNotes, finalCertCode, finalCertHash, nowIso, nowIso, row.id);
 
@@ -942,6 +1467,7 @@ export function checkWebhookTimestampFreshness(body, nowMs = Date.now(), toleran
 
 /**
  * Idempotent, HMAC-SHA256-verified partner webhook handler (strict raw Buffer verification).
+ * Delegates partner-specific verdict & requested-angle normalization to the partner adapter.
  */
 export async function processAuthenticityPartnerWebhook(
   db,
@@ -963,14 +1489,30 @@ export async function processAuthenticityPartnerWebhook(
   if (!freshness.ok) {
     return { ok: false, status: 401, code: 'WEBHOOK_TIMESTAMP_REJECTED', error: 'Webhook timestamp outside replay window.' };
   }
-  const externalOrderId = String(body.order_id || body.external_order_id || '').trim();
-  const verdict = String(body.verdict || body.status || '').trim().toLowerCase();
+
+  const adapter = getAuthenticityPartnerAdapter(cleanPartnerId, env);
+  const normalized =
+    adapter && typeof adapter.normalizeWebhookPayload === 'function'
+      ? adapter.normalizeWebhookPayload(body)
+      : {
+          externalOrderId: String(body.order_id || body.external_order_id || '').trim(),
+          verdict: String(body.verdict || body.status || '').trim().toLowerCase(),
+          confidence: body.confidence ?? null,
+          notes: body.notes || body.summary || '',
+          certificateCode: body.certificate_code || null,
+          requestedAngles: Array.isArray(body.requested_angles) ? body.requested_angles : [],
+          eventId: String(
+            body.event_id ||
+              `${cleanPartnerId}:${String(body.order_id || body.external_order_id || '').trim()}:${String(body.verdict || body.status || '').trim().toLowerCase()}`
+          ).slice(0, 128),
+        };
+
+  const { externalOrderId, verdict } = normalized;
   if (!externalOrderId || !ALLOWED_FINAL_VERDICTS.has(verdict)) {
     return { ok: false, status: 400, code: 'INVALID_WEBHOOK_PAYLOAD', error: 'Missing order_id or valid verdict.' };
   }
 
-  const eventId = String(body.event_id || `${cleanPartnerId}:${externalOrderId}:${verdict}`).slice(0, 128);
-  const eventKey = `${cleanPartnerId}:${eventId}`;
+  const eventKey = `${cleanPartnerId}:${normalized.eventId}`;
   const existingEvent = await db
     .prepare('SELECT event_key FROM authenticity_webhook_events WHERE event_key = ?')
     .get(eventKey);
@@ -982,12 +1524,330 @@ export async function processAuthenticityPartnerWebhook(
     partnerId: cleanPartnerId,
     externalOrderId,
     verdict,
-    confidence: body.confidence ?? null,
-    notes: body.notes || body.summary || '',
-    certificateCode: body.certificate_code || null,
+    confidence: normalized.confidence ?? null,
+    notes: normalized.notes || '',
+    certificateCode: normalized.certificateCode || null,
+    requestedAngles: normalized.requestedAngles || [],
     webhookEvent: { eventKey, partnerId: cleanPartnerId, externalOrderId, verdict },
     nowMs,
   });
+}
+
+/**
+ * Live partner order status polling fallback (useful if a webhook is delayed or missed).
+ */
+export async function syncAuthenticitySubmissionStatus(
+  db,
+  { userId, submissionId, fetchImpl = globalThis.fetch, env = process.env, nowMs = Date.now() }
+) {
+  await ensureLazy(db);
+  const submission = await getUserAuthenticitySubmissionById(db, { userId, submissionId });
+  if (!submission) {
+    return { ok: false, status: 404, code: 'SUBMISSION_NOT_FOUND', error: '감정 신청 내역을 찾을 수 없습니다.' };
+  }
+  if (!['submitted', 'in_review', 'additional_photos_needed'].includes(String(submission.status))) {
+    return { ok: true, unchanged: true, submission };
+  }
+  if (!submission.partnerOrderId) {
+    return { ok: true, unchanged: true, submission };
+  }
+
+  const adapter = getAuthenticityPartnerAdapter(submission.partnerId, env);
+  if (!adapter || typeof adapter.fetchOrderStatus !== 'function') {
+    return { ok: true, unchanged: true, submission };
+  }
+
+  const poll = await adapter.fetchOrderStatus({
+    externalOrderId: submission.partnerOrderId,
+    fetchImpl,
+  });
+  if (!poll.ok) return poll;
+
+  if (
+    poll.unchanged ||
+    !poll.verdict ||
+    poll.verdict === 'in_review' ||
+    poll.verdict === 'submitted' ||
+    poll.verdict === submission.status
+  ) {
+    return { ok: true, unchanged: true, submission };
+  }
+
+  if (!ALLOWED_FINAL_VERDICTS.has(poll.verdict)) {
+    return { ok: true, unchanged: true, submission };
+  }
+
+  const applied = await applyAuthenticityVerdict(db, {
+    submissionId: submission.id,
+    verdict: poll.verdict,
+    confidence: poll.confidence ?? null,
+    notes: poll.notes || '',
+    certificateCode: poll.certificateCode || null,
+    requestedAngles: poll.requestedAngles || [],
+    nowMs,
+  });
+  if (!applied.ok) return applied;
+  return { ...applied, unchanged: false };
+}
+
+/**
+ * Submit fresh live-camera supplemental photos when a partner requests
+ * `additional_photos_needed`. Enforces strict `authenticity_check` live proof tokens
+ * (zero gallery uploads).
+ *
+ * @param {any} db
+ * @param {{
+ *   user: any;
+ *   submissionId: number;
+ *   capturedAngles?: Array<{ angleKey?: string; labelKo?: string; imageDataUrl: string; possessionProofToken?: string; captureProofToken?: string }>;
+ *   fetchImpl?: typeof globalThis.fetch;
+ *   env?: Record<string, string | undefined>;
+ *   nowMs?: number;
+ * }} params
+ */
+export async function submitAdditionalAuthenticityPhotos(
+  db,
+  { user, submissionId, capturedAngles = [], fetchImpl = globalThis.fetch, env = process.env, nowMs = Date.now() }
+) {
+  await ensureLazy(db);
+  const uid = parsePositiveInt(user?.id);
+  const sid = parsePositiveInt(submissionId);
+  if (!uid || !sid) {
+    return { ok: false, status: 400, code: 'INVALID_SUBMISSION_ID', error: '유효하지 않은 감정 신청 ID입니다.' };
+  }
+
+  const existingRow = await db
+    .prepare('SELECT * FROM authenticity_submissions WHERE id = ? AND user_id = ?')
+    .get(sid, uid);
+  if (!existingRow) {
+    return { ok: false, status: 404, code: 'SUBMISSION_NOT_FOUND', error: '감정 신청 내역을 찾을 수 없습니다.' };
+  }
+  if (String(existingRow.status) !== 'additional_photos_needed') {
+    return {
+      ok: false,
+      status: 409,
+      code: 'ADDITIONAL_PHOTOS_NOT_REQUESTED',
+      error: '현재 추가 사진 요청 상태가 아닙니다.',
+    };
+  }
+  if (!Array.isArray(capturedAngles) || capturedAngles.length === 0 || capturedAngles.length > 6) {
+    return {
+      ok: false,
+      status: 400,
+      code: 'INVALID_ADDITIONAL_ANGLES',
+      error: '추가 라이브 촬영 사진을 1장 이상 6장 이하로 제출해 주세요.',
+    };
+  }
+
+  const gid = Number(existingRow.garment_id);
+  const validatedFrames = [];
+  const seenChallengeIds = new Set();
+
+  for (let i = 0; i < capturedAngles.length; i += 1) {
+    const submitted = capturedAngles[i];
+    const angleKey = String(submitted?.angleKey || `followup_${i + 1}`)
+      .trim()
+      .slice(0, 64);
+    const labelKo = String(submitted?.labelKo || angleKey).trim().slice(0, 80);
+    const decoded = decodeImageDataUrl(submitted?.imageDataUrl);
+    if (!decoded) {
+      return {
+        ok: false,
+        status: 400,
+        code: 'INVALID_LIVE_IMAGE',
+        error: `'${labelKo}' 이미지 형식이 올바르지 않습니다.`,
+      };
+    }
+    const proofToken = String(submitted?.possessionProofToken || submitted?.captureProofToken || '').trim();
+    if (!proofToken) {
+      return {
+        ok: false,
+        status: 403,
+        code: 'LIVE_POSSESSION_PROOF_REQUIRED',
+        error: '추가 사진 역시 갤러리 업로드가 불가하며 라이브 카메라 인증 토큰이 필요합니다.',
+      };
+    }
+    const claims = verifyPossessionProofToken(proofToken, env);
+    if (!claims) {
+      return {
+        ok: false,
+        status: 422,
+        code: 'POSSESSION_PROOF_INVALID',
+        error: '추가 촬영 인증 토큰이 유효하지 않거나 만료되었습니다.',
+      };
+    }
+    if (Number(claims.userId) !== uid) {
+      return {
+        ok: false,
+        status: 403,
+        code: 'POSSESSION_PROOF_USER_MISMATCH',
+        error: '본인이 촬영한 실물 인증 토큰이 아닙니다.',
+      };
+    }
+    if (claims.purpose !== 'authenticity_check' || Number(claims.garmentId) !== gid) {
+      return {
+        ok: false,
+        status: 422,
+        code: 'POSSESSION_PROOF_MISMATCH',
+        error: '해당 의류의 정가품 검사 전용 라이브 촬영 토큰이 아닙니다.',
+      };
+    }
+    const imageSha256 = computeBufferSha256(decoded.buffer);
+    if (claims.imageSha256 !== imageSha256) {
+      return {
+        ok: false,
+        status: 422,
+        code: 'POSSESSION_PROOF_HASH_MISMATCH',
+        error: '인증된 라이브 촬영 이미지와 업로드 이미지가 일치하지 않습니다.',
+      };
+    }
+    if (seenChallengeIds.has(claims.challengeId)) {
+      return {
+        ok: false,
+        status: 409,
+        code: 'DUPLICATE_PROOF_TOKEN',
+        error: '각 추가 사진마다 서로 다른 라이브 카메라 촬영본이 필요합니다.',
+      };
+    }
+    seenChallengeIds.add(claims.challengeId);
+    validatedFrames.push({
+      angleKey,
+      labelKo,
+      imageDataUrl: submitted.imageDataUrl,
+      imageSha256,
+      mimeType: decoded.mime,
+      possessionProofToken: proofToken,
+    });
+  }
+
+  const adapter = getAuthenticityPartnerAdapter(existingRow.partner_id, env);
+  if (!adapter || typeof adapter.submitAdditionalPhotos !== 'function') {
+    return {
+      ok: false,
+      status: 503,
+      code: 'PARTNER_UNAVAILABLE',
+      error: '선택한 감정기관에 추가 사진을 전송할 수 없습니다.',
+    };
+  }
+
+  const nowIso = new Date(nowMs).toISOString();
+  const prevAnglesJson = existingRow.captured_angles_json || '[]';
+  const prevRequestedJson = existingRow.additional_angles_requested_json || '[]';
+  const prevProofIdsJson = existingRow.possession_proof_ids_json || '[]';
+
+  let existingAngles = [];
+  let existingProofIds = [];
+  try {
+    existingAngles = JSON.parse(prevAnglesJson);
+  } catch {
+    existingAngles = [];
+  }
+  try {
+    existingProofIds = JSON.parse(prevProofIdsJson);
+  } catch {
+    existingProofIds = [];
+  }
+
+  const runTx =
+    typeof db.transaction === 'function' ? (fn) => db.transaction(fn) : (fn) => fn(db);
+
+  try {
+    await runTx(async (tx) => {
+      const conn = tx || db;
+      const consumedIds = [];
+      for (const frame of validatedFrames) {
+        const proofCheck = await verifyAndConsumePossessionProof(conn, {
+          token: frame.possessionProofToken,
+          userId: uid,
+          expectedPurpose: 'authenticity_check',
+          expectedGarmentId: gid,
+          expectedImageSha256: frame.imageSha256,
+          env,
+          nowMs,
+        });
+        if (!proofCheck.ok) {
+          throw new RollbackOutcomeError({
+            ok: false,
+            status: proofCheck.status || 403,
+            code: proofCheck.code || 'LIVE_POSSESSION_PROOF_INVALID',
+            error: proofCheck.error || '추가 사진 실물 증명 검증에 실패했습니다.',
+          });
+        }
+        consumedIds.push(proofCheck.challengeId);
+      }
+
+      const mergedAngles = [
+        ...existingAngles,
+        ...validatedFrames.map((f) => ({
+          angleKey: f.angleKey,
+          labelKo: f.labelKo,
+          imageSha256: f.imageSha256,
+          supplemental: true,
+        })),
+      ];
+      const mergedProofIds = [...existingProofIds, ...consumedIds];
+
+      const upd = await conn
+        .prepare(
+          `UPDATE authenticity_submissions
+           SET status = 'in_review',
+               captured_angles_json = ?,
+               additional_angles_requested_json = '[]',
+               possession_proof_ids_json = ?,
+               updated_at = ?
+           WHERE id = ? AND status = 'additional_photos_needed'`
+        )
+        .run(JSON.stringify(mergedAngles), JSON.stringify(mergedProofIds), nowIso, sid);
+      if (Number(upd?.changes ?? 0) === 0) {
+        throw new RollbackOutcomeError({
+          ok: false,
+          status: 409,
+          code: 'ADDITIONAL_PHOTOS_NOT_REQUESTED',
+          error: '현재 추가 사진 요청 상태가 아닙니다.',
+        });
+      }
+
+      await conn
+        .prepare("UPDATE garments SET authenticity_status = 'pending' WHERE id = ? AND authenticity_submission_id = ?")
+        .run(gid, sid);
+    });
+  } catch (err) {
+    if (err instanceof RollbackOutcomeError) return err.payload;
+    throw err;
+  }
+
+  const dispatch = await adapter.submitAdditionalPhotos({
+    externalOrderId: existingRow.partner_order_id,
+    angles: validatedFrames,
+    fetchImpl,
+  });
+
+  if (!dispatch.ok) {
+    // Revert submission back to additional_photos_needed so user can retry with fresh photos
+    const revertIso = new Date().toISOString();
+    await db
+      .prepare(
+        `UPDATE authenticity_submissions
+         SET status = 'additional_photos_needed',
+             captured_angles_json = ?,
+             additional_angles_requested_json = ?,
+             updated_at = ?
+         WHERE id = ? AND status = 'in_review'`
+      )
+      .run(prevAnglesJson, prevRequestedJson, revertIso, sid);
+    await db
+      .prepare("UPDATE garments SET authenticity_status = 'action_required' WHERE id = ? AND authenticity_submission_id = ?")
+      .run(gid, sid);
+    return dispatch;
+  }
+
+  const updated = await getUserAuthenticitySubmissionById(db, { userId: uid, submissionId: sid });
+  return {
+    ok: true,
+    status: 200,
+    submission: updated,
+    acceptedCount: validatedFrames.length,
+  };
 }
 
 /**

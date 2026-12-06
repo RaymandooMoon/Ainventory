@@ -398,25 +398,30 @@ describe('Wave 1 Retention Core Backend (Indexes, Analytics Skip/Passed, Shared 
     );
   });
 
-  it('allows saving official_lookup_token garments directly to owned closet when save_target is closet', async () => {
+  it('enforces live camera or receipt proof for official_lookup_token owned closet saves and allows batch_existing_photo', async () => {
     const user = await registerEmailUser('official-closet@example.com', '직접저장테스터');
-    const token = officialAcqMod.issueOfficialSnapshotToken(user.id, {
-      acquisition_type: 'new_online_url',
-      brand: 'COS',
-      official_name: '메리노 울 크루넥 니트',
-      category: 'top',
-      subcategory: 'knit',
-      color_name: '차콜',
-      color_hex: '#36383B',
-      fabric: 'Wool',
-      available_sizes: ['M', 'L'],
-      size_chart: { M: { total_length: 67, chest: 55 } },
-      retail_price_krw: 135000,
-      front_image_data: null,
-      back_image_data: null,
-    });
+    const samplePng =
+      'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO7Z0X8AAAAASUVORK5CYII=';
 
-    const saveRes = await fetch(`${baseUrl}/api/garments`, {
+    const issueSnap = (name: string) =>
+      officialAcqMod.issueOfficialSnapshotToken(user.id, {
+        acquisition_type: 'new_online_url',
+        brand: 'COS',
+        official_name: name,
+        category: 'top',
+        subcategory: 'knit',
+        color_name: '차콜',
+        color_hex: '#36383B',
+        fabric: 'Wool',
+        available_sizes: ['M', 'L'],
+        size_chart: { M: { total_length: 67, chest: 55 } },
+        retail_price_krw: 135000,
+        front_image_data: null,
+        back_image_data: null,
+      });
+
+    // 1) Saving directly to owned closet WITHOUT live camera or receipt must fail closed (403)
+    const blockedRes = await fetch(`${baseUrl}/api/garments`, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
@@ -425,15 +430,59 @@ describe('Wave 1 Retention Core Backend (Indexes, Analytics Skip/Passed, Shared 
       body: JSON.stringify({
         closet_owner: user.defaultCloset,
         save_target: 'closet',
-        official_lookup_token: token,
+        official_lookup_token: issueSnap('차단 테스트 니트'),
         size: 'M',
       }),
     });
-    assert.equal(saveRes.status, 201);
-    const savedBody = (await saveRes.json()) as { garment: Record<string, unknown> };
+    assert.equal(blockedRes.status, 403);
+    const blockedBody = (await blockedRes.json()) as { code?: string };
+    assert.equal(blockedBody.code, 'OWNERSHIP_PROOF_REQUIRED');
+
+    // 2) Saving to owned closet WITH purchase receipt succeeds
+    const receiptRes = await fetch(`${baseUrl}/api/garments`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${user.token}`,
+      },
+      body: JSON.stringify({
+        closet_owner: user.defaultCloset,
+        save_target: 'closet',
+        official_lookup_token: issueSnap('메리노 울 크루넥 니트'),
+        size: 'M',
+        receipt_image_data: samplePng,
+      }),
+    });
+    assert.equal(receiptRes.status, 201);
+    const savedBody = (await receiptRes.json()) as { garment: Record<string, unknown> };
     assert.equal(savedBody.garment.closet_owner, user.defaultCloset);
     assert.equal(savedBody.garment.is_wishlist, false);
     assert.equal(savedBody.garment.official_locked, true);
     assert.equal(savedBody.garment.name, '메리노 울 크루넥 니트');
+    assert.equal(savedBody.garment.ownership_proof_method, 'receipt');
+    assert.ok(savedBody.garment.receipt_image_url);
+
+    // 3) Batch upload of previously taken photos (`batch_existing_photo`) is permitted as basic grade
+    const batchRes = await fetch(`${baseUrl}/api/garments`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${user.token}`,
+      },
+      body: JSON.stringify({
+        closet_owner: user.defaultCloset,
+        name: '기존 촬영 캐시미어 가디건',
+        category: 'top',
+        subcategory: 'cardigan',
+        color_name: '차콜',
+        color_hex: '#36383B',
+        image_data: samplePng,
+        uploadSource: 'batch_existing_photo',
+      }),
+    });
+    assert.equal(batchRes.status, 201);
+    const batchBody = (await batchRes.json()) as { garment: Record<string, unknown> };
+    assert.equal(batchBody.garment.possession_verified, false);
+    assert.equal(batchBody.garment.inventory_grade, 'normal');
   });
 });

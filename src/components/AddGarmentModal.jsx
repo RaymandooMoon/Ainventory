@@ -2729,14 +2729,14 @@ function AddGarmentModalContent({
                     {tx(lang, '공식 상품 정보로 등록', 'Official Product Lookup')}
                   </span>
                   <span className="acq-mode-pill">
-                    {tx(lang, '내 옷장', 'My Closet')}
+                    {tx(lang, '위시 · 공식 조회', 'Wishlist / Official')}
                   </span>
                 </span>
                 <p className="acq-mode-copy">
                   {tx(
                     lang,
-                    '상품 링크나 매장 택 바코드로 공식 사진, 실측, 세탁 정보를 자동으로 불러와 내 옷장에 담아요. 실물 인증은 나중에 라이브 카메라로 진행할 수 있어요.',
-                    'Import clean official photos, measurements, and care details via product link or barcode. You can verify physical possession via live camera anytime.'
+                    '상품 링크나 매장 택 바코드로 공식 사진과 실측을 불러와 위시리스트에 담아요. 내 옷장에 바로 저장하려면 라이브 1회 촬영 또는 구매 영수증을 함께 등록합니다.',
+                    'Import official photos, measurements, and care info via link or barcode into your wishlist. Add a quick live shot or receipt to save directly to your closet.'
                   )}
                 </p>
               </span>
@@ -2779,7 +2779,7 @@ function AddGarmentModalContent({
           wishlistClosetKey={effectiveWishlistCloset}
           realClosetKey={effectiveRealCloset}
           fallbackClosetKey={activeCloset}
-          defaultSaveTarget="closet"
+          defaultSaveTarget="wishlist"
           lang={lang}
           onBackToChoice={() => {
             triggerHaptic('selection');
@@ -2789,8 +2789,8 @@ function AddGarmentModalContent({
             triggerHaptic('selection');
             setEntryMode('existing');
           }}
-          onRegistered={(created, _savedToWish, xpAwards) =>
-            onRegistered?.(created, false, xpAwards)
+          onRegistered={(created, savedToWish, xpAwards) =>
+            onRegistered?.(created, Boolean(savedToWish), xpAwards)
           }
           onClose={onClose}
           showToast={showToast}

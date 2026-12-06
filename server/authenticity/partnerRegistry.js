@@ -13,6 +13,8 @@
 
 import crypto from 'node:crypto';
 import net from 'node:net';
+import { KR_ATELIER_PARTNER_SPEC, createKrPartnerAdapter } from './adapters/krPartnerAdapter.js';
+import { LEGITGRAILS_SPEC, createLegitGrailsAdapter } from './adapters/legitgrailsAdapter.js';
 
 export const DEFAULT_PRO_MONTHLY_AUTH_CREDITS = 1;
 export const MASTER_APPRAISER_EXPRESS_DISCOUNT_RATE = 0.2; // 20% off Express via Archivist T3 skill
@@ -155,38 +157,8 @@ export function verifyPartnerWebhookSignature(partnerId, rawBody, signatureHeade
 }
 
 const PARTNER_SPECS = Object.freeze({
-  legitgrails: Object.freeze({
-    id: 'legitgrails',
-    region: 'global',
-    nameKo: 'LegitGrails 글로벌 감정',
-    nameEn: 'LegitGrails Global',
-    badgeKo: '글로벌 1순위',
-    badgeEn: 'Global Primary',
-    summaryKo: '전 세계 150+ 럭셔리 메종·스니커즈 전문 다중 감정사 + AI 교차 판독 API',
-    summaryEn: 'Dual human expert & AI authentication covering 150+ luxury maisons and sneakers.',
-    standardTurnaroundHours: 12,
-    expressTurnaroundHours: 2,
-    standardPriceKrw: 19000,
-    expressPriceKrw: 29000,
-    supportsProMonthlyCredit: true,
-    defaultApiUrl: 'https://api.legitgrails.com/v1/orders',
-  }),
-  kr_atelier_partner: Object.freeze({
-    id: 'kr_atelier_partner',
-    region: 'korea',
-    nameKo: '국내 제휴 명품감정원',
-    nameEn: 'Korea Domestic Partner Lab',
-    badgeKo: '국내 제휴',
-    badgeEn: 'Korea Domestic',
-    summaryKo: '국내 유통 라벨·병행수입 개체 특화 한국어 감정서 발급 제휴 기관',
-    summaryEn: 'Korean domestic luxury lab specialized in local retail tags and Korean certificates.',
-    standardTurnaroundHours: 24,
-    expressTurnaroundHours: 4,
-    standardPriceKrw: 15000,
-    expressPriceKrw: 24000,
-    supportsProMonthlyCredit: true,
-    defaultApiUrl: '',
-  }),
+  legitgrails: LEGITGRAILS_SPEC,
+  kr_atelier_partner: KR_ATELIER_PARTNER_SPEC,
 });
 
 export function listAuthenticityPartners(env = process.env) {
@@ -283,104 +255,11 @@ export function getAuthenticityPartnerAdapter(partnerId, env = process.env) {
   const meta = partners.find((p) => p.id === cleanId);
   if (!meta) return null;
 
-  return {
-    meta,
-    async submitOrder({ submissionUid, garment, turnaroundTier, angles, callbackUrl, fetchImpl = globalThis.fetch }) {
-      if (!meta.available) {
-        return {
-          ok: false,
-          status: 503,
-          code: 'PARTNER_UNAVAILABLE',
-          error: meta.comingSoonReasonKo || '선택한 감정기관이 아직 활성화되지 않았습니다.',
-        };
-      }
-
-      if (meta.mode === 'sandbox') {
-        return {
-          ok: true,
-          mode: 'sandbox',
-          externalOrderId: `sbx_${meta.id}_${crypto.randomBytes(6).toString('hex')}`,
-          estimatedHours:
-            turnaroundTier === 'express' ? meta.expressTurnaroundHours : meta.standardTurnaroundHours,
-        };
-      }
-
-      const apiUrl =
-        meta.id === 'legitgrails'
-          ? resolveSafePartnerHttpsUrl(env.LEGITGRAILS_API_URL || PARTNER_SPECS.legitgrails.defaultApiUrl)
-          : resolveSafePartnerHttpsUrl(env.KR_AUTH_PARTNER_API_URL || '');
-      const apiKey =
-        meta.id === 'legitgrails'
-          ? String(env.LEGITGRAILS_API_KEY || '').trim()
-          : String(env.KR_AUTH_PARTNER_API_KEY || '').trim();
-
-      if (!apiUrl || !apiKey) {
-        return {
-          ok: false,
-          status: 503,
-          code: 'PARTNER_CONFIG_INVALID',
-          error: '감정 파트너 API 엔드포인트 설정이 올바르지 않습니다.',
-        };
-      }
-
-      try {
-        const resp = await fetchImpl(apiUrl, {
-          method: 'POST',
-          redirect: 'error',
-          headers: {
-            'Content-Type': 'application/json',
-            Authorization: `Bearer ${apiKey}`,
-            'X-Ainventory-Partner': meta.id,
-          },
-          signal: typeof AbortSignal?.timeout === 'function' ? AbortSignal.timeout(15_000) : undefined,
-          body: JSON.stringify({
-            external_reference_id: submissionUid,
-            brand: String(garment.brand || '').slice(0, 80),
-            category: String(garment.category || 'apparel').slice(0, 40),
-            item_name: String(garment.name || '').slice(0, 120),
-            turnaround: turnaroundTier === 'express' ? 'express' : 'standard',
-            webhook_url: callbackUrl || null,
-            photos: angles.map((a) => ({
-              angle: a.angleKey,
-              image_sha256: a.imageSha256,
-              content_type: a.mimeType,
-              data_url: a.imageDataUrl,
-            })),
-          }),
-        });
-        if (!resp.ok) {
-          return {
-            ok: false,
-            status: 502,
-            code: 'PARTNER_UPSTREAM_REJECTED',
-            error: '외부 감정기관 접수 중 오류가 발생했습니다. 잠시 후 다시 시도해 주세요.',
-          };
-        }
-        const body = await resp.json();
-        const externalOrderId = String(body?.order_id || body?.id || '').trim();
-        if (!externalOrderId) {
-          return {
-            ok: false,
-            status: 502,
-            code: 'PARTNER_INVALID_RESPONSE',
-            error: '감정기관으로부터 주문 번호를 받지 못했습니다.',
-          };
-        }
-        return {
-          ok: true,
-          mode: 'live',
-          externalOrderId,
-          estimatedHours:
-            turnaroundTier === 'express' ? meta.expressTurnaroundHours : meta.standardTurnaroundHours,
-        };
-      } catch {
-        return {
-          ok: false,
-          status: 502,
-          code: 'PARTNER_NETWORK_ERROR',
-          error: '감정기관 서버와 통신하지 못했습니다. 잠시 후 다시 시도해 주세요.',
-        };
-      }
-    },
-  };
+  if (cleanId === 'legitgrails') {
+    return createLegitGrailsAdapter(meta, { env, resolveSafeHttpsUrl: resolveSafePartnerHttpsUrl });
+  }
+  if (cleanId === 'kr_atelier_partner') {
+    return createKrPartnerAdapter(meta, { env, resolveSafeHttpsUrl: resolveSafePartnerHttpsUrl });
+  }
+  return null;
 }

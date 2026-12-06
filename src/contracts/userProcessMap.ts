@@ -307,8 +307,8 @@ export const USER_PROCESS_MAP: readonly UserProcessJourney[] = Object.freeze([
     id: 'UPM-CLOSET-02',
     domain: 'closet',
     priority: 'P1',
-    titleKo: '일괄 다중 의류 업로드 (최대 10벌 큐)',
-    titleEn: 'Batch Multi-Garment Upload (Up to 10)',
+    titleKo: '일괄 다중 의류 업로드 (기존 사진 최대 10벌 큐)',
+    titleEn: 'Batch Multi-Garment Upload (Existing Photos, Up to 10)',
     actor: 'member',
     entry: {
       route: '/closet',
@@ -317,8 +317,8 @@ export const USER_PROCESS_MAP: readonly UserProcessJourney[] = Object.freeze([
     },
     steps: [
       'BatchGarmentUploadSheet([data-batch-upload-sheet="true"]) 오픈 및 저장 대상(내 옷장/위시리스트) 선택',
-      '여러 장 파일 동시 선택 -> 자동 배경 정리·메타 추론 큐 실행',
-      '일괄 등록 제출 -> POST /api/garments 순차 저장 후 시트 자동 종료',
+      '기존에 촬영해 둔 의류 사진 여러 장 동시 선택 -> 자동 배경 정리·메타 추론 큐 실행',
+      '일괄 등록 제출 -> POST /api/garments(uploadSource: batch_existing_photo) 기본 등급 순차 저장 후 시트 자동 종료 (실물 인증·정가품 검사는 라이브 카메라 촬영 필요)',
     ],
     exit: {
       outcomeKo: '배치 시트 종료 및 신규 등록 의류 카드가 옷장 그리드에 반영',
@@ -337,17 +337,18 @@ export const USER_PROCESS_MAP: readonly UserProcessJourney[] = Object.freeze([
     id: 'UPM-CLOSET-03',
     domain: 'closet',
     priority: 'P1',
-    titleKo: '온라인 쇼핑몰 URL · 스크린샷 수집 등록',
-    titleEn: 'Online Product URL & Screenshot Import',
+    titleKo: '공식 상품 URL · 바코드 · 스크린샷 조회 (위시리스트 기본 · 옷장 저장 시 실물/영수증 확인)',
+    titleEn: 'Official Product URL, Barcode & Screenshot Import (Wishlist Default · Live Shot or Receipt for Closet)',
     actor: 'member',
     entry: {
       route: '/closet',
-      triggerLabelKo: '의류 등록 시 온라인 링크·스크린샷 가져오기(NewAcquisitionWizard) 선택',
+      triggerLabelKo: '의류 등록 시 공식 상품 정보로 등록(NewAcquisitionWizard) 선택',
       selector: '[data-acq-entry="new_acquisition"]',
     },
     steps: [
-      '상품 URL 또는 캡처 이미지 업로드 -> POST /api/garments/url-ingest, POST /api/garments/screenshot-ingest 또는 POST /api/garments/tag-inspect',
-      '공식 브랜드·가격·실측 메타 확인 후 내 옷장 또는 위시리스트 저장(POST /api/garments)',
+      '상품 URL·바코드·캡처 업로드 -> POST /api/garments/url-ingest, POST /api/garments/screenshot-ingest 또는 POST /api/garments/tag-inspect',
+      '공식 브랜드·가격·실측 메타 확인 후 기본 위시리스트(미보유) 저장 또는 라이브 카메라 1회 실물 촬영(pop1) / 구매 영수증 첨부로 내 옷장 직접 저장(POST /api/garments)',
+      '위시리스트 보관 아이템을 내 옷장으로 승격(POST /api/garments/:id/promote-to-closet)할 때도 라이브 1회 실물 촬영 또는 구매 영수증 검증 필수',
     ],
     exit: {
       outcomeKo: '공식 메타데이터가 잠금 보존된 의류 레코드 생성 및 그리드 반영',
@@ -357,12 +358,18 @@ export const USER_PROCESS_MAP: readonly UserProcessJourney[] = Object.freeze([
         'POST /api/garments/screenshot-ingest',
         'POST /api/garments/tag-inspect',
         'POST /api/garments',
+        'POST /api/garments/:id/promote-to-closet',
       ],
     },
-    sourceFiles: ['src/components/NewAcquisitionWizard.jsx', 'server/officialAcquisitionService.js'],
+    sourceFiles: [
+      'src/components/NewAcquisitionWizard.jsx',
+      'src/components/ItemDetailSheet.jsx',
+      'server/officialAcquisitionService.js',
+      'server/possessionAntiSpoofService.js',
+    ],
     coverage: {
       e2e: ['tests/e2e/user-process-map-journeys.spec.ts'],
-      api: ['tests/api/wave1RetentionCore.test.ts'],
+      api: ['tests/api/wave1RetentionCore.test.ts', 'tests/api/sharedClosetAndWishlist.test.ts'],
       unit: ['tests/unit/garmentAcquisition.test.ts'],
     },
   },
@@ -470,7 +477,7 @@ export const USER_PROCESS_MAP: readonly UserProcessJourney[] = Object.freeze([
     steps: [
       '내 옷장 인벤토리 등급 필터([data-rarity-filter]) 및 1px 메탈릭 헤어라인 카드([data-inventory-grade]) 탐색',
       '의류 등록([data-live-front-camera-btn="true"]) 또는 상세 시트([data-verify-possession-btn="true"])에서 LivePossessionCamera([data-live-possession-camera="true"]) 오픈',
-      'POST /api/capture-proof/sessions 챌린지 발급 -> 2프레임 모션 촬영([data-live-camera-shutter="true"]) -> POST /api/capture-proof/verify 단발성 pop1 토큰 검증 (가상카메라·정지프레임·갤러리 업로드 차단)',
+      'POST /api/capture-proof/sessions 챌린지 발급 -> 2프레임 실측 모션·자이로 텔레메트리 촬영([data-live-camera-shutter="true"]) -> POST /api/capture-proof/verify 서버 안티스푸핑 및 단발성 pop1 토큰 검증 (가상카메라·정지프레임·모니터 재촬영·갤러리 업로드 차단)',
       'POST /api/garments/:id/verify-possession 실물 인증 적용 -> 매직(사파이어) 등급 승급, 카테고리별 가격 분위수(GET /api/inventory/benchmarks) 반영 및 +40 XP 지급',
     ],
     exit: {
@@ -492,6 +499,7 @@ export const USER_PROCESS_MAP: readonly UserProcessJourney[] = Object.freeze([
       'src/shared/inventoryRarityEngine.js',
       'server/phase1Router.js',
       'server/possessionProofService.js',
+      'server/possessionAntiSpoofService.js',
     ],
     coverage: {
       e2e: ['tests/e2e/user-process-map-journeys.spec.ts'],
@@ -600,19 +608,22 @@ export const USER_PROCESS_MAP: readonly UserProcessJourney[] = Object.freeze([
       selector: '[data-open-authenticity-guard-btn="true"]',
     },
     steps: [
-      'AuthenticityGuardModal([data-authenticity-guard-modal="true"]) 오픈 -> GET /api/authenticity/partners로 감정기관(LegitGrails 글로벌·국내 제휴 선택형)·Pro 월 1회 크레딧·아키비스트 Express 할인·카테고리별 필수 4컷 목록 조회',
+      'AuthenticityGuardModal([data-authenticity-guard-modal="true"]) 오픈 -> GET /api/authenticity/partners로 감정기관(LegitGrails 글로벌·국내 제휴 선택형)·Pro 월 1회 크레딧·아키비스트 Express 할인·PG 결제 설정·카테고리별 필수 4컷 목록 조회',
       '라이브 카메라 전용 안내([data-auth-live-policy-notice="true"]) 확인 후 감정기관([data-auth-partner-option="legitgrails"])·속도(Standard/Express) 선택 및 필수 4컷([data-auth-angle-grid="true"])을 LivePossessionCamera 2프레임 모션 증명으로 촬영 (갤러리 업로드 차단)',
-      'POST /api/authenticity/submissions([data-auth-submit-btn="true"]) 접수 -> HMAC-SHA256 서명 파트너 웹훅(POST /api/authenticity/webhooks/:partnerId) 또는 샌드박스 판정(POST /api/authenticity/submissions/:submissionId/simulate-verdict) 반영',
+      '유료 라이브 주문 시 단건 결제 생성(POST /api/authenticity/checkout) 후 POST /api/authenticity/submissions([data-auth-submit-btn="true"]) 접수 -> HMAC-SHA256 서명 파트너 웹훅(POST /api/authenticity/webhooks/:partnerId) · 상태 폴링(POST /api/authenticity/submissions/:submissionId/sync) · 추가 촬영 요청 시 라이브 제출(POST /api/authenticity/submissions/:submissionId/additional-photos) 또는 샌드박스 판정 반영',
       '상세 시트([data-open-auth-certificate-btn="true"])에서 AuthenticityCertificateSheet([data-authenticity-certificate-sheet="true"]) 오픈 -> GET /api/authenticity/submissions · GET /api/authenticity/submissions/:submissionId로 SHA-256 디지털 인증서 확인, 희귀도(유니크/마스터피스) 승격, +120~350 XP 지급 및 아키비스트 T4 각인(PATCH /api/authenticity/garments/:garmentId/inscription)',
     ],
     exit: {
-      outcomeKo: '정가품 검사 신청 모달([data-authenticity-guard-modal="true"])에서 라이브 4컷 촬영·접수가 완료되고, 정품 인증서 시트([data-authenticity-certificate-sheet="true"])에서 디지털 인증서·희귀도 승격·각인까지 확인됨',
+      outcomeKo: '정가품 검사 신청 모달([data-authenticity-guard-modal="true"])에서 라이브 4컷 촬영·결제·접수가 완료되고, 정품 인증서 시트([data-authenticity-certificate-sheet="true"])에서 디지털 인증서·추가 촬영·희귀도 승격·각인까지 확인됨',
       selector: '[data-authenticity-guard-modal="true"]',
       apiEndpoints: [
         'GET /api/authenticity/partners',
+        'POST /api/authenticity/checkout',
         'GET /api/authenticity/submissions',
         'GET /api/authenticity/submissions/:submissionId',
         'POST /api/authenticity/submissions',
+        'POST /api/authenticity/submissions/:submissionId/sync',
+        'POST /api/authenticity/submissions/:submissionId/additional-photos',
         'POST /api/authenticity/submissions/:submissionId/simulate-verdict',
         'PATCH /api/authenticity/garments/:garmentId/inscription',
         'POST /api/authenticity/webhooks/:partnerId',
@@ -627,6 +638,8 @@ export const USER_PROCESS_MAP: readonly UserProcessJourney[] = Object.freeze([
       'server/phase3Router.js',
       'server/authenticity/authenticityService.js',
       'server/authenticity/partnerRegistry.js',
+      'server/authenticity/adapters/legitgrailsAdapter.js',
+      'server/authenticity/adapters/krPartnerAdapter.js',
     ],
     coverage: {
       e2e: ['tests/e2e/user-process-map-journeys.spec.ts'],
@@ -1230,8 +1243,8 @@ export const USER_PROCESS_MAP: readonly UserProcessJourney[] = Object.freeze([
     steps: [
       '계정 설정 AiConnectorSettingsPanel의 MCP 카드([data-ai-mcp-card="true"])에서 원격 엔드포인트([data-ai-mcp-endpoint="true"]) 확인 및 복사([data-ai-mcp-copy="true"])',
       '외부 AI 클라이언트가 RFC 9728(GET /.well-known/oauth-protected-resource) · RFC 8414(GET /.well-known/oauth-authorization-server) 메타 조회 후 동적 등록(POST /oauth/register) 및 GET /oauth/authorize 진입',
-      'McpOAuthConsentModal([data-mcp-oauth-consent="true"])에서 권한 확인 후 [연결 승인]([data-mcp-oauth-approve="true"]) -> POST /api/ai/mcp/authorize 코드 발급 -> POST /oauth/token PKCE S256 토큰 교환',
-      'POST /mcp Streamable HTTP JSON-RPC로 옷장 검색·코디 추천·중복 구매 판독 실행 및 연결 클라이언트 조회(GET /api/ai/mcp/clients) · 해제(DELETE /api/ai/mcp/clients/:tokenId · POST /oauth/revoke)',
+      'McpOAuthConsentModal([data-mcp-oauth-consent="true"])에서 권한 확인 후 [연결 승인]([data-mcp-oauth-approve="true"]) -> POST /api/ai/mcp/authorize 코드 발급 -> POST /oauth/token PKCE S256 토큰 교환(1h Access + 30d Rotating Refresh Token, 재사용 탐지 시 패밀리 일괄 폐기)',
+      'POST /mcp Streamable HTTP JSON-RPC(알림 202 Accepted 포함)로 옷장 검색·코디 추천·중복 구매 판독 실행 및 연결 클라이언트 조회(GET /api/ai/mcp/clients) · 해제(DELETE /api/ai/mcp/clients/:tokenId · POST /oauth/revoke)',
     ],
     exit: {
       outcomeKo: 'OAuth 2.1 + PKCE S256 승인 모달([data-mcp-oauth-consent="true"])을 통해 외부 AI 앱 연결 완료 및 설정에서 즉시 해제 가능',

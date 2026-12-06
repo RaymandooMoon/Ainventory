@@ -385,6 +385,7 @@ export default function BatchGarmentUploadSheet({
               seasons: item.seasons.length > 0 ? item.seasons : ['봄', '가을'],
               image_data: item.cutoutUrl || item.previewUrl,
               custom_texture: true,
+              uploadSource: isWish ? 'gallery' : 'batch_existing_photo',
               ...(isWish ? { wishlist_priority: 'medium' } : {}),
             }),
           });
@@ -470,8 +471,8 @@ export default function BatchGarmentUploadSheet({
             <p className="batch-upload-sub">
               {tx(
                 lang,
-                '앞면 1장으로 여러 벌을 한 번에 정리해요',
-                'Add up to 10 items at once with just 1 front photo each'
+                '찍어둔 사진으로 여러 벌을 한 번에 정리해요',
+                'Add up to 10 items from photos you already have'
               )}
             </p>
           </div>
@@ -534,7 +535,6 @@ export default function BatchGarmentUploadSheet({
           ref={fileInputRef}
           type="file"
           accept="image/*"
-          capture="environment"
           multiple
           hidden
           data-batch-file-input="true"
@@ -620,13 +620,13 @@ export default function BatchGarmentUploadSheet({
                 <Plus size={24} strokeWidth={2} aria-hidden="true" />
                 <span className="batch-upload-add-label">
                   {items.length === 0
-                    ? tx(lang, '옷 사진 여러 장 고르기', 'Select Garment Photos')
+                    ? tx(lang, '찍어둔 옷 사진 고르기', 'Choose Garment Photos')
                     : tx(lang, '사진 추가', 'Add Photos')}
                 </span>
                 <span className="batch-upload-add-hint tabular-nums">
                   {tx(
                     lang,
-                    `최대 ${MAX_BATCH_UPLOAD_ITEMS}장 · 배경 정리 자동 진행`,
+                    `최대 ${MAX_BATCH_UPLOAD_ITEMS}장 · 배경 자동 정리`,
                     `Up to ${MAX_BATCH_UPLOAD_ITEMS} photos · Auto background cleanup`
                   )}
                 </span>
@@ -637,11 +637,17 @@ export default function BatchGarmentUploadSheet({
 
         <footer className="batch-upload-footer">
           <span className="batch-upload-footer-hint">
-            {tx(
-              lang,
-              '• 뒷면 사진은 나중에 추가 가능',
-              '• Back photos can be added later'
-            )}
+            {saveTarget === 'wishlist'
+              ? tx(
+                  lang,
+                  '• 위시리스트에 먼저 담아둘 수 있어요',
+                  '• Save items to your wishlist first'
+                )
+              : tx(
+                  lang,
+                  '• 기존 사진은 기본 등급 저장 · 정품 검사는 라이브 촬영 필요',
+                  '• Existing photos save as basic · Live camera required for Authenticity Guard'
+                )}
           </span>
           <button
             type="button"

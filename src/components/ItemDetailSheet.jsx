@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   Camera,
   Check,
@@ -7,6 +7,7 @@ import {
   Loader2,
   Lock,
   MapPin,
+  ReceiptText,
   Ruler,
   SearchCheck,
   ShieldCheck,
@@ -14,6 +15,7 @@ import {
   Tag,
   Trash2,
   WashingMachine,
+  X,
 } from 'lucide-react';
 import {
   CARBON_DOM_CONTRACT,
@@ -178,6 +180,11 @@ function ItemDetailContent({
     () => activeRealClosetKey || activeRealClosetMeta?.closetKey || user?.defaultCloset || ''
   );
   const [promoteScope, setPromoteScope] = useState('personal');
+  const [promoteProofMode, setPromoteProofMode] = useState('live_camera');
+  const [promoteLiveCamOpen, setPromoteLiveCamOpen] = useState(false);
+  const [promoteLiveCapture, setPromoteLiveCapture] = useState(null);
+  const [promoteReceiptData, setPromoteReceiptData] = useState('');
+  const promoteReceiptInputRef = useRef(null);
   const [promoting, setPromoting] = useState(false);
   const [careMapOpen, setCareMapOpen] = useState(false);
   const [resaleKitOpen, setResaleKitOpen] = useState(false);
@@ -297,20 +304,94 @@ function ItemDetailContent({
     }
   };
 
+  const handlePromoteReceiptFile = (file) => {
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onerror = () => {
+      showToast?.(tx(lang, '영수증 이미지를 읽지 못했어요.', 'Could not read receipt photo.'));
+    };
+    reader.onload = () => {
+      const img = new Image();
+      img.onerror = () => {
+        showToast?.(tx(lang, '지원하지 않는 이미지 형식이에요.', 'Unsupported image format.'));
+      };
+      img.onload = () => {
+        const maxEdge = 1440;
+        const scale = Math.min(1, maxEdge / Math.max(img.width, img.height, 1));
+        const width = Math.max(1, Math.round(img.width * scale));
+        const height = Math.max(1, Math.round(img.height * scale));
+        const canvas = document.createElement('canvas');
+        canvas.width = width;
+        canvas.height = height;
+        const ctx = canvas.getContext('2d');
+        if (ctx) {
+          ctx.fillStyle = '#FFFFFF';
+          ctx.fillRect(0, 0, width, height);
+          ctx.drawImage(img, 0, 0, width, height);
+          setPromoteReceiptData(canvas.toDataURL('image/jpeg', 0.86));
+        } else {
+          setPromoteReceiptData(String(reader.result || ''));
+        }
+        triggerHaptic('selection');
+      };
+      img.src = String(reader.result || '');
+    };
+    reader.readAsDataURL(file);
+  };
+
+  const hasPromoteOwnershipProof =
+    promoteProofMode === 'live_camera'
+      ? Boolean(promoteLiveCapture?.captureProofToken)
+      : Boolean(promoteReceiptData);
+
   const handlePromoteToCloset = async () => {
     if (promoting || !promoteTargetKey) return;
+    if (!hasPromoteOwnershipProof) {
+      showToast?.(
+        promoteProofMode === 'live_camera'
+          ? tx(
+              lang,
+              '옷장으로 옮기려면 라이브 카메라로 실물을 1회 촬영해 주세요.',
+              'Take one live camera photo to move this item to your closet.'
+            )
+          : tx(
+              lang,
+              '옷장으로 옮기려면 구매 영수증 사진을 첨부해 주세요.',
+              'Attach a purchase receipt photo to move this item to your closet.'
+            )
+      );
+      return;
+    }
     setPromoting(true);
     try {
-      const res = await promoteWishlistGarmentApi(Number(garment.id), {
+      const payload = {
         targetClosetKey: promoteTargetKey,
         ownershipScope: promoteScope,
         purchaseStore: purchaseStore.trim(),
-      });
+      };
+      if (promoteProofMode === 'live_camera' && promoteLiveCapture) {
+        payload.captureProofToken = promoteLiveCapture.captureProofToken;
+        payload.originalFrontData = promoteLiveCapture.frameADataUrl;
+      } else if (promoteProofMode === 'receipt' && promoteReceiptData) {
+        payload.receiptImageData = promoteReceiptData;
+      }
+      const res = await promoteWishlistGarmentApi(Number(garment.id), payload);
       triggerHaptic('medium');
+      if (res.xpAward) onXpAwarded?.(res.xpAward);
       onPromotedToCloset?.(res.garment, promoteTargetKey);
       onClose?.();
       showToast?.(
-        tx(lang, '구매 완료 처리되어 옷장으로 옮겼어요.', 'Moved to your closet as purchased.')
+        promoteProofMode === 'live_camera'
+          ? tx(
+              lang,
+              '실물 촬영 확인과 함께 내 옷장으로 옮겼어요. 매직 등급이 적용됩니다.',
+              'Moved to your closet with live ownership proof. Magic grade unlocked.'
+            )
+          : tx(
+              lang,
+              '구매 영수증으로 옷장에 옮겼어요. 환불 자동 연동 전까지는 라이브 실물 인증을 권장해요.',
+              'Moved to your closet with receipt. Live verification is recommended since refunds are not synced yet.'
+            )
       );
     } catch (err) {
       showToast?.(
@@ -589,12 +670,18 @@ function ItemDetailContent({
             )}
           </div>
           {!isPossessionVerified && (
-            <p style={{ margin: 0, fontSize: '0.75rem', lineHeight: 1.45, opacity: 0.72 }}>
-              {tx(
-                lang,
-                '라이브 카메라로 옷 실물을 한 번 촬영하면 사파이어 실물 인증(매직) 테두리와 경험치가 적용됩니다.',
-                'Capture the garment once via live camera to unlock the sapphire Magic border and earn Atelier XP.'
-              )}
+            <p style={{ margin: 0, fontSize: '0.75rem', lineHeight: 1.45, opacity: 0.72 }} data-ownership-proof-note="true">
+              {garment.ownership_proof_method === 'receipt'
+                ? tx(
+                    lang,
+                    '영수증으로 등록된 아이템입니다(구매 후 환불 여부 미연동). 라이브 카메라로 실물을 1회 촬영하면 사파이어 실물 인증(매직) 등급과 경험치가 적용됩니다.',
+                    'Registered with a purchase receipt (post-purchase refunds are not synced yet). Capture once via live camera to unlock the sapphire Magic grade and Atelier XP.'
+                  )
+                : tx(
+                    lang,
+                    '라이브 카메라로 옷 실물을 한 번 촬영하면 사파이어 실물 인증(매직) 테두리와 경험치가 적용됩니다.',
+                    'Capture the garment once via live camera to unlock the sapphire Magic border and earn Atelier XP.'
+                  )}
             </p>
           )}
           {garment.custom_rune_note && (
@@ -1050,7 +1137,7 @@ function ItemDetailContent({
           )}
 
           {promoteOpen && realClosets.length > 0 && (
-            <div className="sc-card-box">
+            <div className="sc-card-box" data-wish-promote-panel="true">
               <span className="sc-section-label">
                 {tx(lang, '어느 옷장으로 옮길까요?', 'Choose target closet')}
               </span>
@@ -1089,9 +1176,130 @@ function ItemDetailContent({
                   </div>
                 </>
               )}
+
+              <span className="sc-section-label">
+                {tx(lang, '보유 확인 (택 1 필수)', 'Ownership check (Required)')}
+              </span>
+              <div className="hig-quick-size-chips">
+                <button
+                  type="button"
+                  data-wish-promote-proof="live_camera"
+                  className={`hig-mini-chip ${promoteProofMode === 'live_camera' ? 'active' : ''}`}
+                  onClick={() => {
+                    triggerHaptic('selection');
+                    setPromoteProofMode('live_camera');
+                  }}
+                >
+                  <Camera size={12} aria-hidden="true" style={{ marginRight: 4 }} />
+                  {tx(lang, '라이브 1회 촬영 (권장)', 'Live 1-shot (Recommended)')}
+                </button>
+                <button
+                  type="button"
+                  data-wish-promote-proof="receipt"
+                  className={`hig-mini-chip ${promoteProofMode === 'receipt' ? 'active' : ''}`}
+                  onClick={() => {
+                    triggerHaptic('selection');
+                    setPromoteProofMode('receipt');
+                  }}
+                >
+                  <ReceiptText size={12} aria-hidden="true" style={{ marginRight: 4 }} />
+                  {tx(lang, '구매 영수증', 'Receipt')}
+                </button>
+              </div>
+
+              {promoteProofMode === 'live_camera' ? (
+                <div style={{ display: 'grid', gap: 8 }}>
+                  {promoteLiveCapture ? (
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                      <img
+                        src={promoteLiveCapture.frameADataUrl}
+                        alt={tx(lang, '실물 촬영본', 'Live capture')}
+                        style={{ width: 44, height: 44, borderRadius: 10, objectFit: 'cover' }}
+                      />
+                      <span style={{ flex: 1, fontSize: 12, fontWeight: 600 }}>
+                        {tx(lang, '실물 라이브 촬영 완료 (+40 XP)', 'Live verification ready (+40 XP)')}
+                      </span>
+                      <button
+                        type="button"
+                        className="hig-mini-chip"
+                        onClick={() => setPromoteLiveCamOpen(true)}
+                      >
+                        {tx(lang, '다시 찍기', 'Retake')}
+                      </button>
+                    </div>
+                  ) : (
+                    <button
+                      type="button"
+                      className="hig-mini-chip active"
+                      data-wish-promote-open-camera="true"
+                      style={{ justifyContent: 'center', height: 36 }}
+                      onClick={() => {
+                        triggerHaptic('selection');
+                        setPromoteLiveCamOpen(true);
+                      }}
+                    >
+                      <Camera size={13} aria-hidden="true" style={{ marginRight: 5 }} />
+                      <span>{tx(lang, '라이브 카메라로 1회 실물 촬영', 'Take 1 Live Verification Photo')}</span>
+                    </button>
+                  )}
+                </div>
+              ) : (
+                <div style={{ display: 'grid', gap: 8 }}>
+                  <input
+                    ref={promoteReceiptInputRef}
+                    type="file"
+                    accept="image/*"
+                    hidden
+                    data-wish-promote-receipt-input="true"
+                    onChange={(e) => {
+                      const f = e.target.files?.[0];
+                      e.target.value = '';
+                      if (f) handlePromoteReceiptFile(f);
+                    }}
+                  />
+                  {promoteReceiptData ? (
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                      <img
+                        src={promoteReceiptData}
+                        alt={tx(lang, '영수증', 'Receipt')}
+                        style={{ width: 44, height: 44, borderRadius: 10, objectFit: 'cover' }}
+                      />
+                      <span style={{ flex: 1, fontSize: 12, fontWeight: 600 }}>
+                        {tx(lang, '구매 영수증 첨부 완료', 'Purchase receipt attached')}
+                      </span>
+                      <button
+                        type="button"
+                        className="hig-mini-chip"
+                        onClick={() => setPromoteReceiptData('')}
+                      >
+                        <X size={12} aria-hidden="true" />
+                      </button>
+                    </div>
+                  ) : (
+                    <button
+                      type="button"
+                      className="hig-mini-chip active"
+                      data-wish-promote-pick-receipt="true"
+                      style={{ justifyContent: 'center', height: 36 }}
+                      onClick={() => promoteReceiptInputRef.current?.click()}
+                    >
+                      <ReceiptText size={13} aria-hidden="true" style={{ marginRight: 5 }} />
+                      <span>{tx(lang, '영수증 · 주문내역 사진 올리기', 'Attach Receipt or Order Screenshot')}</span>
+                    </button>
+                  )}
+                  <p style={{ margin: 0, fontSize: 11.5, lineHeight: 1.45, opacity: 0.72 }}>
+                    {tx(
+                      lang,
+                      '영수증만으로는 구매 후 환불 여부를 자동 확인할 수 없어요(쇼핑몰 주문 연동 추후 예정). 실물 인증(매직) 등급은 라이브 촬영 시 적용됩니다.',
+                      'Post-purchase refunds are not tracked from receipts yet (store sync planned later). Live camera capture unlocks Magic verified grade.'
+                    )}
+                  </p>
+                </div>
+              )}
+
               <button
                 type="button"
-                disabled={promoting || !promoteTargetKey}
+                disabled={promoting || !promoteTargetKey || !hasPromoteOwnershipProof}
                 className="sc-primary-pill"
                 data-wish-promote-confirm-btn="true"
                 onClick={() => void handlePromoteToCloset()}
@@ -1101,6 +1309,23 @@ function ItemDetailContent({
               </button>
             </div>
           )}
+
+          <LivePossessionCamera
+            open={promoteLiveCamOpen}
+            purpose="possession_verify"
+            garmentId={Number(garment.id)}
+            lang={lang}
+            title={tx(lang, '구매 완료 실물 1회 촬영', 'Quick Live Ownership Check')}
+            onCaptured={(capture) => {
+              setPromoteLiveCamOpen(false);
+              setPromoteLiveCapture({
+                captureProofToken: capture.captureProofToken,
+                frameADataUrl: capture.frameADataUrl,
+              });
+              triggerHaptic('medium');
+            }}
+            onClose={() => setPromoteLiveCamOpen(false)}
+          />
 
           <div className="flex items-center gap-1.5 text-xs opacity-65 px-1">
             <Lock size={12} aria-hidden="true" />

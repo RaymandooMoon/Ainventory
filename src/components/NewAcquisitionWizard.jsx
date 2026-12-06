@@ -11,6 +11,7 @@ import {
   Image as ImageIcon,
   Loader2,
   Lock,
+  ReceiptText,
   RefreshCw,
   Ruler,
   ScanLine,
@@ -28,6 +29,7 @@ import {
   formatMeasurementEntries,
   getAcquisitionBadgeLabel,
 } from '../shared/garmentAcquisition.js';
+import LivePossessionCamera from './camera/LivePossessionCamera.tsx';
 import '../styles/garmentAcquisition.css';
 
 const SCREENSHOT_SLOTS = [
@@ -68,10 +70,10 @@ function compressUploadedImage(file, maxEdge = 1440, quality = 0.86) {
 }
 
 export default function NewAcquisitionWizard({
-  wishlistClosetKey: _wishlistClosetKey,
+  wishlistClosetKey,
   realClosetKey,
   fallbackClosetKey,
-  defaultSaveTarget: _defaultSaveTarget = 'closet',
+  defaultSaveTarget = 'wishlist',
   lang = 'ko',
   onBackToChoice,
   onSwitchToExisting,
@@ -107,10 +109,18 @@ export default function NewAcquisitionWizard({
   const [duplicateCheck, setDuplicateCheck] = useState(null);
   const [selectedSize, setSelectedSize] = useState('');
   const [personalNote, setPersonalNote] = useState('');
+  const [saveTarget, setSaveTarget] = useState(() =>
+    defaultSaveTarget === 'closet' || !wishlistClosetKey ? 'closet' : 'wishlist'
+  );
+  const [proofMode, setProofMode] = useState('live_camera'); // 'live_camera' | 'receipt'
+  const [liveCameraOpen, setLiveCameraOpen] = useState(false);
+  const [liveCaptureProof, setLiveCaptureProof] = useState(null);
+  const [receiptImageData, setReceiptImageData] = useState('');
   const [saving, setSaving] = useState(false);
 
   const tagPrimaryRef = useRef(null);
   const tagSecondaryRef = useRef(null);
+  const receiptInputRef = useRef(null);
   const shotInputRefs = useRef({});
 
   const resetResult = () => {
@@ -118,6 +128,9 @@ export default function NewAcquisitionWizard({
     setSnapshot(null);
     setDuplicateCheck(null);
     setSelectedSize('');
+    setLiveCaptureProof(null);
+    setReceiptImageData('');
+    setLiveCameraOpen(false);
     setErrorMsg('');
   };
 
@@ -336,37 +349,104 @@ export default function NewAcquisitionWizard({
     return formatMeasurementEntries({ unit: 'cm', selected_size: selectedSize, metrics }, lang);
   }, [snapshot, selectedSize, lang]);
 
+  const handleReceiptFile = async (file) => {
+    if (!file) return;
+    setErrorMsg('');
+    try {
+      const dataUrl = await compressUploadedImage(file, 1440, 0.86);
+      setReceiptImageData(dataUrl);
+      triggerHaptic('selection');
+    } catch (err) {
+      setErrorMsg(
+        err?.message || tx(lang, '영수증 이미지를 불러오지 못했어요.', 'Could not read receipt photo.')
+      );
+    }
+  };
+
+  const hasClosetOwnershipProof =
+    proofMode === 'live_camera'
+      ? Boolean(liveCaptureProof?.captureProofToken)
+      : Boolean(receiptImageData);
+
   const handleSaveOfficialItem = async () => {
     if (!lookupToken || !snapshot) return;
     if (!selectedSize.trim()) {
       setErrorMsg(tx(lang, '사이즈를 먼저 선택해 주세요.', 'Select a size first.'));
       return;
     }
+    const savingToWishlist = saveTarget === 'wishlist' && Boolean(wishlistClosetKey);
+    if (!savingToWishlist && !hasClosetOwnershipProof) {
+      setErrorMsg(
+        proofMode === 'live_camera'
+          ? tx(
+              lang,
+              '내 옷장에 저장하려면 라이브 카메라로 실물을 1회 촬영해 주세요.',
+              'Take one quick live camera photo to save directly to your closet.'
+            )
+          : tx(
+              lang,
+              '내 옷장에 저장하려면 구매 영수증이나 주문내역 사진을 등록해 주세요.',
+              'Attach a purchase receipt or order screenshot to save to your closet.'
+            )
+      );
+      return;
+    }
+
     setSaving(true);
     setErrorMsg('');
     try {
-      const targetCloset = realClosetKey || fallbackClosetKey;
+      const targetCloset = savingToWishlist
+        ? wishlistClosetKey
+        : realClosetKey || fallbackClosetKey;
+      const payload = {
+        closet_owner: targetCloset,
+        save_target: savingToWishlist ? 'wishlist' : 'closet',
+        official_lookup_token: lookupToken,
+        size: selectedSize.trim(),
+        fit_note: personalNote.trim(),
+        memo: personalNote.trim(),
+        notes: personalNote.trim(),
+        ...(savingToWishlist ? { wishlist_priority: 'medium' } : {}),
+      };
+      if (!savingToWishlist && proofMode === 'live_camera' && liveCaptureProof) {
+        payload.uploadSource = 'live_camera';
+        payload.captureProofToken = liveCaptureProof.captureProofToken;
+        payload.original_front_data = liveCaptureProof.frameADataUrl;
+      } else if (!savingToWishlist && proofMode === 'receipt' && receiptImageData) {
+        payload.receipt_image_data = receiptImageData;
+      }
+
       const res = await apiFetch('/garments', {
         method: 'POST',
-        body: JSON.stringify({
-          closet_owner: targetCloset,
-          save_target: 'closet',
-          official_lookup_token: lookupToken,
-          size: selectedSize.trim(),
-          fit_note: personalNote.trim(),
-          memo: personalNote.trim(),
-          notes: personalNote.trim(),
-        }),
+        body: JSON.stringify(payload),
       });
       triggerHaptic('medium');
-      showToast?.(
-        tx(
-          lang,
-          '공식 정보로 내 옷장에 저장했어요. 나중에 라이브 카메라로 실물 인증을 진행할 수 있어요.',
-          'Saved to your closet with official specs. Verify physical possession via live camera anytime.'
-        )
-      );
-      onRegistered?.(res?.garment || null, false, res?.xpAwards || null);
+      if (savingToWishlist) {
+        showToast?.(
+          tx(
+            lang,
+            '위시리스트에 저장했어요. 구매 후 실물 촬영이나 영수증으로 내 옷장에 옮길 수 있어요.',
+            'Saved to your wishlist. Move it to your closet anytime with a live shot or receipt.'
+          )
+        );
+      } else if (proofMode === 'live_camera') {
+        showToast?.(
+          tx(
+            lang,
+            '공식 정보와 실물 촬영이 함께 저장되었어요. 사파이어 실물 인증 등급이 적용됩니다.',
+            'Saved to your closet with live ownership proof. Magic verified grade unlocked.'
+          )
+        );
+      } else {
+        showToast?.(
+          tx(
+            lang,
+            '구매 영수증으로 내 옷장에 저장했어요. 환불 자동 연동 전까지는 라이브 실물 인증을 권장해요.',
+            'Saved with your receipt. Live verification is still recommended since refunds are not tracked yet.'
+          )
+        );
+      }
+      onRegistered?.(res?.garment || null, savingToWishlist, res?.xpAwards || null);
       onClose?.();
     } catch (err) {
       setErrorMsg(
@@ -382,6 +462,7 @@ export default function NewAcquisitionWizard({
   if (snapshot && lookupToken) {
     const sourceBadge = getAcquisitionBadgeLabel(snapshot.acquisition_type, lang);
     const hasDuplicates = Boolean(duplicateCheck && duplicateCheck.similar_count > 0);
+    const savingToWishlist = saveTarget === 'wishlist' && Boolean(wishlistClosetKey);
 
     return (
       <div className="acq-wizard" data-official-review-step="true">
@@ -602,16 +683,203 @@ export default function NewAcquisitionWizard({
           )}
         </div>
 
-        {/* Save Destination + Optional Personal Note & Wishlist Priority */}
+        {/* Save Destination + Ownership Proof Gate for Owned Closet */}
         <div className="acq-panel" data-official-save-target-panel="true">
           <div className="acq-mode-row">
             <span className="acq-spec-label">{isEn ? 'Save to' : '저장할 위치'}</span>
-            <div className="acq-size-chips">
-              <span className="acq-spec-label" data-official-save-target="closet">
-                {isEn ? 'Saves directly to My Closet' : '내 옷장에 바로 저장'}
-              </span>
-            </div>
           </div>
+          <div className="acq-size-chips" role="tablist" aria-label={isEn ? 'Save destination' : '저장할 위치'}>
+            {wishlistClosetKey && (
+              <button
+                type="button"
+                role="tab"
+                aria-selected={savingToWishlist}
+                data-official-save-target="wishlist"
+                className={`acq-size-chip ${savingToWishlist ? 'is-active' : ''}`}
+                onClick={() => {
+                  triggerHaptic('selection');
+                  setSaveTarget('wishlist');
+                  setErrorMsg('');
+                }}
+              >
+                {isEn ? 'Wishlist (Unowned)' : '위시리스트 (미보유)'}
+              </button>
+            )}
+            <button
+              type="button"
+              role="tab"
+              aria-selected={!savingToWishlist}
+              data-official-save-target="closet"
+              className={`acq-size-chip ${!savingToWishlist ? 'is-active' : ''}`}
+              onClick={() => {
+                triggerHaptic('selection');
+                setSaveTarget('closet');
+                setErrorMsg('');
+              }}
+            >
+              {isEn ? 'My Closet (Owned)' : '내 옷장에 바로 저장'}
+            </button>
+          </div>
+
+          {!savingToWishlist && (
+            <div
+              data-official-ownership-proof-panel="true"
+              style={{
+                display: 'grid',
+                gap: 10,
+                padding: '12px',
+                borderRadius: 14,
+                border: '1px solid var(--atelier-border-subtle, rgba(128,128,128,0.22))',
+                background: 'var(--atelier-surface-2, rgba(128,128,128,0.06))',
+              }}
+            >
+              <div className="acq-mode-row">
+                <span className="acq-spec-label" style={{ fontWeight: 650 }}>
+                  {isEn ? 'Ownership check required' : '보유 확인 (택 1 필수)'}
+                </span>
+              </div>
+              <div className="acq-size-chips" role="tablist" aria-label={isEn ? 'Proof method' : '보유 확인 방식'}>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={proofMode === 'live_camera'}
+                  data-official-proof-mode="live_camera"
+                  className={`acq-size-chip ${proofMode === 'live_camera' ? 'is-active' : ''}`}
+                  onClick={() => {
+                    triggerHaptic('selection');
+                    setProofMode('live_camera');
+                    setErrorMsg('');
+                  }}
+                >
+                  <Camera size={13} aria-hidden="true" style={{ marginRight: 4 }} />
+                  {isEn ? 'Live 1-shot (Recommended)' : '라이브 1회 촬영 (권장)'}
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={proofMode === 'receipt'}
+                  data-official-proof-mode="receipt"
+                  className={`acq-size-chip ${proofMode === 'receipt' ? 'is-active' : ''}`}
+                  onClick={() => {
+                    triggerHaptic('selection');
+                    setProofMode('receipt');
+                    setErrorMsg('');
+                  }}
+                >
+                  <ReceiptText size={13} aria-hidden="true" style={{ marginRight: 4 }} />
+                  {isEn ? 'Purchase receipt' : '구매 영수증 등록'}
+                </button>
+              </div>
+
+              {proofMode === 'live_camera' ? (
+                <div style={{ display: 'grid', gap: 8 }}>
+                  {liveCaptureProof ? (
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                      <img
+                        src={liveCaptureProof.frameADataUrl}
+                        alt={isEn ? 'Live proof' : '라이브 실물 촬영본'}
+                        style={{ width: 48, height: 48, borderRadius: 10, objectFit: 'cover' }}
+                      />
+                      <div style={{ flex: 1, fontSize: 12, lineHeight: 1.4 }}>
+                        <strong style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+                          <Check size={13} aria-hidden="true" />
+                          {isEn ? 'Live photo verified' : '실물 라이브 촬영 완료'}
+                        </strong>
+                        <div style={{ opacity: 0.72 }}>
+                          {isEn
+                            ? 'Official product photos stay on top · Magic grade included'
+                            : '공식 사진은 그대로 유지 · 실물 인증(매직) 등급 적용'}
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        className="acq-back-link"
+                        onClick={() => setLiveCameraOpen(true)}
+                      >
+                        {isEn ? 'Retake' : '다시 찍기'}
+                      </button>
+                    </div>
+                  ) : (
+                    <>
+                      <p className="acq-panel-sub" style={{ margin: 0 }}>
+                        {isEn
+                          ? 'Keep the clean official catalog image while confirming you own the item in 1 quick camera shot.'
+                          : '공식 상품 사진은 그대로 유지하고, 실물 보유만 1회 촬영으로 확인해요. 매직 등급과 경험치를 함께 받습니다.'}
+                      </p>
+                      <button
+                        type="button"
+                        className="acq-size-chip is-active"
+                        data-official-open-live-cam="true"
+                        style={{ justifyContent: 'center', height: 38 }}
+                        onClick={() => {
+                          triggerHaptic('selection');
+                          setLiveCameraOpen(true);
+                        }}
+                      >
+                        <Camera size={14} aria-hidden="true" style={{ marginRight: 6 }} />
+                        <span>{isEn ? 'Take 1 Live Verification Photo' : '라이브 카메라로 1회 실물 촬영'}</span>
+                      </button>
+                    </>
+                  )}
+                </div>
+              ) : (
+                <div style={{ display: 'grid', gap: 8 }}>
+                  <input
+                    ref={receiptInputRef}
+                    type="file"
+                    accept="image/*"
+                    hidden
+                    data-official-receipt-input="true"
+                    onChange={(e) => {
+                      const f = e.target.files?.[0];
+                      e.target.value = '';
+                      if (f) void handleReceiptFile(f);
+                    }}
+                  />
+                  {receiptImageData ? (
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                      <img
+                        src={receiptImageData}
+                        alt={isEn ? 'Receipt' : '영수증 이미지'}
+                        style={{ width: 48, height: 48, borderRadius: 10, objectFit: 'cover' }}
+                      />
+                      <div style={{ flex: 1, fontSize: 12, lineHeight: 1.4 }}>
+                        <strong style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+                          <Check size={13} aria-hidden="true" />
+                          {isEn ? 'Receipt attached' : '구매 영수증 첨부 완료'}
+                        </strong>
+                      </div>
+                      <button
+                        type="button"
+                        className="acq-back-link"
+                        onClick={() => setReceiptImageData('')}
+                      >
+                        <X size={13} aria-hidden="true" />
+                        <span>{isEn ? 'Remove' : '제거'}</span>
+                      </button>
+                    </div>
+                  ) : (
+                    <button
+                      type="button"
+                      className="acq-size-chip is-active"
+                      data-official-pick-receipt="true"
+                      style={{ justifyContent: 'center', height: 38 }}
+                      onClick={() => receiptInputRef.current?.click()}
+                    >
+                      <ReceiptText size={14} aria-hidden="true" style={{ marginRight: 6 }} />
+                      <span>{isEn ? 'Attach Receipt or Order Screenshot' : '영수증 · 주문내역 사진 올리기'}</span>
+                    </button>
+                  )}
+                  <p className="acq-panel-sub" style={{ margin: 0, fontSize: 11.5 }}>
+                    {isEn
+                      ? 'Note: Post-purchase refunds cannot be tracked from a receipt yet (store order sync is planned later). Take a live shot later for Magic verified grade.'
+                      : '참고: 영수증만으로는 구매 후 환불 여부를 자동 확인할 수 없어요(쇼핑몰 주문 연동은 추후 지원 예정). 실물 인증 등급은 라이브 촬영 시 적용됩니다.'}
+                  </p>
+                </div>
+              )}
+            </div>
+          )}
+
           <input
             type="text"
             className="acq-url-input"
@@ -639,20 +907,45 @@ export default function NewAcquisitionWizard({
           type="button"
           className="acq-primary-btn"
           data-official-save-btn="true"
-          disabled={saving || !selectedSize}
+          disabled={saving || !selectedSize || (!savingToWishlist && !hasClosetOwnershipProof)}
           onClick={handleSaveOfficialItem}
         >
           {saving ? <Loader2 size={16} className="animate-spin" /> : <Check size={16} />}
           <span>
             {saving
-              ? isEn
-                ? 'Saving to your closet...'
-                : '내 옷장에 저장 중...'
-              : isEn
-                ? 'Save to My Closet'
-                : '내 옷장에 저장'}
+              ? savingToWishlist
+                ? isEn
+                  ? 'Saving to wishlist...'
+                  : '위시리스트에 저장 중...'
+                : isEn
+                  ? 'Saving to your closet...'
+                  : '내 옷장에 저장 중...'
+              : savingToWishlist
+                ? isEn
+                  ? 'Save to Wishlist'
+                  : '위시리스트에 저장'
+                : isEn
+                  ? 'Save to My Closet'
+                  : '내 옷장에 저장'}
           </span>
         </button>
+
+        <LivePossessionCamera
+          open={liveCameraOpen}
+          purpose="closet_register"
+          lang={isEn ? 'en' : 'ko'}
+          title={isEn ? 'Quick Live Ownership Check' : '내 옷장 실물 1회 촬영'}
+          onCaptured={(capture) => {
+            setLiveCameraOpen(false);
+            setLiveCaptureProof({
+              captureProofToken: capture.captureProofToken,
+              frameADataUrl: capture.frameADataUrl,
+            });
+            setErrorMsg('');
+            triggerHaptic('medium');
+          }}
+          onClose={() => setLiveCameraOpen(false)}
+        />
       </div>
     );
   }

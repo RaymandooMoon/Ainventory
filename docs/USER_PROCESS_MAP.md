@@ -27,8 +27,8 @@ flowchart TD
     end
     subgraph DOM_B["B. 내 옷장 · 의류 수집 (10개)"]
         UPM_CLOSET_01["UPM-CLOSET-01 [E2E] 앞·뒤 2장 촬영 AI 의류 등록 및 배경 정리"]
-        UPM_CLOSET_02["UPM-CLOSET-02 [E2E] 일괄 다중 의류 업로드 (최대 10벌 큐)"]
-        UPM_CLOSET_03["UPM-CLOSET-03 [E2E] 온라인 쇼핑몰 URL · 스크린샷 수집 등록"]
+        UPM_CLOSET_02["UPM-CLOSET-02 [E2E] 일괄 다중 의류 업로드 (기존 사진 최대 10벌 큐)"]
+        UPM_CLOSET_03["UPM-CLOSET-03 [E2E] 공식 상품 URL · 바코드 · 스크린샷 조회 (위시리스트 기본 · 옷장 저장 시 실물/영수증 확인)"]
         UPM_CLOSET_04["UPM-CLOSET-04 [E2E] 오프라인 매장 빠른 중복 판독 · 패스 절약 기록"]
         UPM_CLOSET_05["UPM-CLOSET-05 [E2E] 의류 상세 조회 · 정보 수정 · 삭제 (/item/:id)"]
         UPM_CLOSET_06["UPM-CLOSET-06 [E2E] 개인 · 공동 옷장 전환 및 가족·파트너 초대 관리"]
@@ -101,15 +101,15 @@ flowchart TD
 | UPM-ID | 우선순위 | 여정 | 시작점 (Entry) | 끝점 (Exit) | 임플란트 테스트 |
 | :--- | :---: | :--- | :--- | :--- | :--- |
 | `UPM-CLOSET-01` | **P0** | 앞·뒤 2장 촬영 AI 의류 등록 및 배경 정리 | `/closet`<br/>내 옷장 (+) 의류 등록 버튼 선택 | 내 옷장 그리드에 신규 의류 카드 노출 및 상세 시트 연결<br/>`[data-garment-id]` | **E2E**: `garment-registration-flow.spec.ts`, `mobile-flows.spec.ts`<br/>API/Unit: `garmentMetadataCrud.test.ts`, `wave1CoreFixes.test.ts` |
-| `UPM-CLOSET-02` | **P1** | 일괄 다중 의류 업로드 (최대 10벌 큐) | `/closet`<br/>옷장 툴바 [일괄 등록] 버튼 탭<br/>`[data-batch-upload-btn="true"]` | 배치 시트 종료 및 신규 등록 의류 카드가 옷장 그리드에 반영<br/>`[data-garment-id]` | **E2E**: `user-process-map-journeys.spec.ts`<br/>API/Unit: `wave1RetentionCore.test.ts`, `wave1CoreFixes.test.ts` |
-| `UPM-CLOSET-03` | **P1** | 온라인 쇼핑몰 URL · 스크린샷 수집 등록 | `/closet`<br/>의류 등록 시 온라인 링크·스크린샷 가져오기(NewAcquisitionWizard) 선택<br/>`[data-acq-entry="new_acquisition"]` | 공식 메타데이터가 잠금 보존된 의류 레코드 생성 및 그리드 반영<br/>`[data-garment-id]` | **E2E**: `user-process-map-journeys.spec.ts`<br/>API/Unit: `wave1RetentionCore.test.ts`, `garmentAcquisition.test.ts` |
+| `UPM-CLOSET-02` | **P1** | 일괄 다중 의류 업로드 (기존 사진 최대 10벌 큐) | `/closet`<br/>옷장 툴바 [일괄 등록] 버튼 탭<br/>`[data-batch-upload-btn="true"]` | 배치 시트 종료 및 신규 등록 의류 카드가 옷장 그리드에 반영<br/>`[data-garment-id]` | **E2E**: `user-process-map-journeys.spec.ts`<br/>API/Unit: `wave1RetentionCore.test.ts`, `wave1CoreFixes.test.ts` |
+| `UPM-CLOSET-03` | **P1** | 공식 상품 URL · 바코드 · 스크린샷 조회 (위시리스트 기본 · 옷장 저장 시 실물/영수증 확인) | `/closet`<br/>의류 등록 시 공식 상품 정보로 등록(NewAcquisitionWizard) 선택<br/>`[data-acq-entry="new_acquisition"]` | 공식 메타데이터가 잠금 보존된 의류 레코드 생성 및 그리드 반영<br/>`[data-garment-id]` | **E2E**: `user-process-map-journeys.spec.ts`<br/>API/Unit: `wave1RetentionCore.test.ts`, `sharedClosetAndWishlist.test.ts` |
 | `UPM-CLOSET-04` | **P0** | 오프라인 매장 빠른 중복 판독 · 패스 절약 기록 | `/closet`<br/>옷장 상단 [매장 중복 확인] 버튼 탭<br/>`[data-store-quick-check-btn="true"]` | 중복 판독 모달·이력 패널 정상 동작 및 절약액 통계 반영<br/>`[data-store-quick-check-modal="true"]` | **E2E**: `user-process-map-journeys.spec.ts`<br/>API/Unit: `wave1RetentionCore.test.ts`, `storeQuickCheck.test.ts` |
 | `UPM-CLOSET-05` | **P0** | 의류 상세 조회 · 정보 수정 · 삭제 (/item/:id) | `/closet`<br/>옷장 그리드에서 의류 카드 탭<br/>`[data-garment-id]` | 수정 사항 즉시 반영 또는 삭제 후 그리드에서 제거 | **E2E**: `mobile-flows.spec.ts`, `garment-registration-flow.spec.ts`<br/>API/Unit: `garmentMetadataCrud.test.ts`, `garmentMetadataEngine.test.ts` |
 | `UPM-CLOSET-06` | **P1** | 개인 · 공동 옷장 전환 및 가족·파트너 초대 관리 | `/closet`<br/>내 옷장 헤더 옷장 전환 드롭다운 또는 공동 옷장 공유 버튼 탭<br/>`[data-open-shared-closet-btn="true"]` | 개인 보유 옷장 및 공동 옷장 전환·초대 링크 발급·멤버 동기화 완료 | **E2E**: `user-process-map-journeys.spec.ts`<br/>API/Unit: `sharedClosetAndWishlist.test.ts`, `closetService.test.ts` |
 | `UPM-CLOSET-07` | **P1** | 라이브 카메라 실물 소유 인증 · 인벤토리 등급(Rarity) 필터 | `/closet`<br/>내 옷장 등급 필터·의류 등록 라이브 촬영 또는 상세 시트 [라이브 실물 인증] 버튼 탭<br/>`[data-rarity-filter-bar="true"]` | 실물 소유 인증 완료(possession_verified=true) 및 인벤토리 등급 프레임([data-inventory-grade="magic"])·필터 반영<br/>`[data-inventory-grade="magic"]` | **E2E**: `user-process-map-journeys.spec.ts`<br/>API/Unit: `phase1PossessionAndProgression.test.ts`, `inventoryRarityAndProgression.test.ts` |
 | `UPM-CLOSET-08` | **P1** | 아틀리에 마스터리 레벨업(Lv.1–99) · 3계열 스킬트리 | `/closet`<br/>내 옷장 상단 [Lv.X · SP] 마스터리 배지 또는 레벨업 토스트 [스킬트리] 버튼 탭<br/>`[data-atelier-mastery-trigger="true"]` | 아틀리에 마스터리 시트에서 스킬 해금·칭호 변경·초기화가 서버와 실시간 동기화됨<br/>`[data-atelier-mastery-sheet="true"]` | **E2E**: `user-process-map-journeys.spec.ts`<br/>API/Unit: `phase1PossessionAndProgression.test.ts`, `inventoryRarityAndProgression.test.ts` |
 | `UPM-AI-01` | **P1** | Always-On 옷장 AI 채팅 & OpenRouter 1클릭 PKCE 연결 | `/closet`<br/>내 옷장 상단 [옷장 AI] 버튼 탭 (또는 계정 설정 AI 커넥터 패널 진입)<br/>`[data-closet-ai-trigger="true"]` | 옷장 AI 채팅 시트([data-closet-ai-sheet="true"])에서 보유 의류 기반 답변 및 인용 카드가 렌더링되고, OpenRouter PKCE 연결 시 크레딧 차감 없이 대화 가능<br/>`[data-closet-ai-sheet="true"]` | **E2E**: `user-process-map-journeys.spec.ts`<br/>API/Unit: `phase2AlwaysOnAiAndMcp.test.ts`, `phase2AlwaysOnAiAndMcp.test.ts` |
-| `UPM-AUTHGUARD-01` | **P1** | 정가품 검사 신청 & 정품 인증서 발급 (LegitGrails 글로벌 + 국내 제휴 선택형 · 라이브 다각도 촬영) | `/closet`<br/>내 옷장 보유 의류 상세 시트(/item/:id)에서 [정가품 검사 신청] 버튼 탭<br/>`[data-open-authenticity-guard-btn="true"]` | 정가품 검사 신청 모달([data-authenticity-guard-modal="true"])에서 라이브 4컷 촬영·접수가 완료되고, 정품 인증서 시트([data-authenticity-certificate-sheet="true"])에서 디지털 인증서·희귀도 승격·각인까지 확인됨<br/>`[data-authenticity-guard-modal="true"]` | **E2E**: `user-process-map-journeys.spec.ts`<br/>API/Unit: `phase3AuthenticityGuard.test.ts`, `phase3AuthenticityGuard.test.ts` |
+| `UPM-AUTHGUARD-01` | **P1** | 정가품 검사 신청 & 정품 인증서 발급 (LegitGrails 글로벌 + 국내 제휴 선택형 · 라이브 다각도 촬영) | `/closet`<br/>내 옷장 보유 의류 상세 시트(/item/:id)에서 [정가품 검사 신청] 버튼 탭<br/>`[data-open-authenticity-guard-btn="true"]` | 정가품 검사 신청 모달([data-authenticity-guard-modal="true"])에서 라이브 4컷 촬영·결제·접수가 완료되고, 정품 인증서 시트([data-authenticity-certificate-sheet="true"])에서 디지털 인증서·추가 촬영·희귀도 승격·각인까지 확인됨<br/>`[data-authenticity-guard-modal="true"]` | **E2E**: `user-process-map-journeys.spec.ts`<br/>API/Unit: `phase3AuthenticityGuard.test.ts`, `phase3AuthenticityGuard.test.ts` |
 
 ### C. AI 피팅 스튜디오 (5/5 E2E)
 

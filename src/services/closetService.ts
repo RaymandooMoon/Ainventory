@@ -243,11 +243,21 @@ export async function promoteWishlistGarmentApi(
     ownershipScope: OwnershipScope;
     purchaseDate?: string;
     purchaseStore?: string;
+    captureProofToken?: string;
+    originalFrontData?: string;
+    receiptImageData?: string;
   }
-): Promise<{ ok: boolean; garment: Record<string, unknown> }> {
+): Promise<{
+  ok: boolean;
+  garment: Record<string, unknown>;
+  ownershipProofMethod?: 'live_camera' | 'receipt';
+  receiptMeta?: Record<string, unknown> | null;
+  xpAward?: Record<string, unknown> | null;
+}> {
   return apiFetch(`/garments/${encodeURIComponent(String(garmentId))}/promote-to-closet`, {
     method: 'POST',
     body: JSON.stringify(params),
+    timeoutMs: 20000,
   });
 }
 

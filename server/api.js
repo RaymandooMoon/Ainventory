@@ -218,6 +218,7 @@ import { registerPackingListRoutes } from './routes/packingListRoutes.js';
 import { ensureAiCredentialTables } from './aiCredentialService.js';
 import { ensureAuthenticityTables } from './authenticity/authenticityService.js';
 import { ensureMcpOAuthTables } from './mcpRemoteServer.js';
+import { createGeminiAntiSpoofChecker } from './possessionAntiSpoofService.js';
 import {
   computeBufferSha256,
   decodeImageDataUrl,
@@ -573,9 +574,9 @@ async function unlinkUploadIfUnreferenced(imageUrl) {
   // Never delete if another garment or shopping_check row still references this upload
   const stillReferencedByGarment = await db
     .prepare(
-      'SELECT 1 FROM garments WHERE image_url = ? OR back_image_url = ? OR original_front_url = ? LIMIT 1'
+      'SELECT 1 FROM garments WHERE image_url = ? OR back_image_url = ? OR original_front_url = ? OR receipt_image_url = ? LIMIT 1'
     )
-    .get(imageUrl, imageUrl, imageUrl);
+    .get(imageUrl, imageUrl, imageUrl, imageUrl);
   if (stillReferencedByGarment) return;
 
   const stillReferencedByCheck = await db
@@ -755,6 +756,13 @@ function parseGarmentRow(row) {
     possession_verified: Boolean(Number(row.possession_verified || 0) === 1),
     possession_proof_id: row.possession_proof_id || null,
     possession_verified_at: row.possession_verified_at || null,
+    ownership_proof_method: String(
+      row.ownership_proof_method ||
+        (Number(row.possession_verified || 0) === 1 ? 'live_camera' : 'none')
+    ),
+    receipt_image_url: row.receipt_image_url || null,
+    receipt_verified_at: row.receipt_verified_at || null,
+    receipt_meta: safeParseJsonObject(row.receipt_meta_json),
     authenticity_status: String(row.authenticity_status || 'none'),
     authenticity_partner: row.authenticity_partner || null,
     authenticity_submission_id: row.authenticity_submission_id || null,
@@ -3603,6 +3611,7 @@ export function createApiRouter(options = {}) {
     requireStrictUserAuth,
     requirePermission,
     checkRateLimit,
+    antiSpoofChecker: options.antiSpoofChecker || createGeminiAntiSpoofChecker(),
     parseGarmentRow,
   });
 
@@ -4042,13 +4051,13 @@ export function createApiRouter(options = {}) {
     ];
     for (const purgeKey of closestsToPurge) {
       const userGarments = await db
-        .prepare('SELECT image_url, back_image_url, original_front_url FROM garments WHERE closet_owner = ?')
+        .prepare('SELECT image_url, back_image_url, original_front_url, receipt_image_url FROM garments WHERE closet_owner = ?')
         .all(purgeKey);
       const userChecks = await db
         .prepare('SELECT image_url FROM shopping_checks WHERE closet_owner = ?')
         .all(purgeKey);
       for (const g of userGarments) {
-        for (const u of [g.image_url, g.back_image_url, g.original_front_url]) {
+        for (const u of [g.image_url, g.back_image_url, g.original_front_url, g.receipt_image_url]) {
           if (u && String(u).startsWith('/uploads/')) {
             uploadUrlsToCleanup.add(u);
           }
@@ -4060,6 +4069,16 @@ export function createApiRouter(options = {}) {
         }
       }
     }
+
+    const deleteUserRowsSafe = async (sql, ...params) => {
+      try {
+        await db.prepare(sql).run(...params);
+      } catch (err) {
+        if (!/no such table|does not exist/i.test(String(err?.message || ''))) {
+          throw err;
+        }
+      }
+    };
 
     await db.transaction(async () => {
       for (const purgeKey of closestsToPurge) {
@@ -4079,6 +4098,19 @@ export function createApiRouter(options = {}) {
           .prepare("DELETE FROM closets WHERE closet_key = ? AND closet_type = 'personal'")
           .run(closetKey);
       }
+      // PIPA Atomic Erasure: purge Phase 1-3 possession, progression, AI credential, MCP & authenticity records
+      await deleteUserRowsSafe('DELETE FROM capture_proof_challenges WHERE user_id = ?', userId);
+      await deleteUserRowsSafe('DELETE FROM user_skill_allocations WHERE user_id = ?', userId);
+      await deleteUserRowsSafe('DELETE FROM user_progression_events WHERE user_id = ?', userId);
+      await deleteUserRowsSafe('DELETE FROM user_progression WHERE user_id = ?', userId);
+      await deleteUserRowsSafe('DELETE FROM user_ai_credentials WHERE user_id = ?', userId);
+      await deleteUserRowsSafe('DELETE FROM openrouter_pkce_states WHERE user_id = ?', userId);
+      await deleteUserRowsSafe('DELETE FROM ai_credit_ledger WHERE user_id = ?', userId);
+      await deleteUserRowsSafe('DELETE FROM mcp_oauth_codes WHERE user_id = ?', userId);
+      await deleteUserRowsSafe('DELETE FROM mcp_oauth_tokens WHERE user_id = ?', userId);
+      await deleteUserRowsSafe('DELETE FROM authenticity_credit_ledger WHERE user_id = ?', userId);
+      await deleteUserRowsSafe('DELETE FROM authenticity_submissions WHERE user_id = ?', userId);
+      await deleteUserRowsSafe('DELETE FROM authenticity_payment_orders WHERE user_id = ?', userId);
       await db.prepare('DELETE FROM user_identities WHERE user_id = ?').run(userId);
       await db.prepare('DELETE FROM user_roles WHERE user_id = ?').run(userId);
       await db.prepare('DELETE FROM user_permission_overrides WHERE user_id = ?').run(userId);
@@ -4458,6 +4490,7 @@ export function createApiRouter(options = {}) {
     requirePermission,
     checkRateLimit,
     parseGarmentRow,
+    saveDataUrlImage,
     inviteEmailSender: options.inviteEmailSender,
   });
 

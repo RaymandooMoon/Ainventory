@@ -332,6 +332,7 @@ export async function verifyCaptureProof(
     frameBDataUrl,
     cameraMeta = {},
     motionDelta = null,
+    motionTelemetry = null,
     antiSpoofChecker = null,
     env = process.env,
     nowMs = Date.now(),
@@ -392,7 +393,7 @@ export async function verifyCaptureProof(
   }
 
   const divergence = computeFrameDivergenceScore(frameA.buffer, frameB.buffer);
-  if (divergence <= 0) {
+  if (divergence < 0.0015) {
     spoofFlags.push('static_frame_detected');
   }
 
@@ -403,9 +404,15 @@ export async function verifyCaptureProof(
         frameB,
         purpose: row.purpose,
         motionDelta,
+        motionTelemetry: motionTelemetry && typeof motionTelemetry === 'object' ? motionTelemetry : null,
+        divergence,
+        expectedMotionCode: row.motion_prompt_code || '',
       });
       if (visionVerdict && visionVerdict.isSpoof) {
-        spoofFlags.push(String(visionVerdict.reason || 'screen_replay_detected'));
+        const flag = String(visionVerdict.reason || 'screen_replay_detected');
+        if (!spoofFlags.includes(flag)) {
+          spoofFlags.push(flag);
+        }
       }
     } catch {
       // Non-fatal fallback if optional vision anti-spoof hook fails

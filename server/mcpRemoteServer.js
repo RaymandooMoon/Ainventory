@@ -21,15 +21,47 @@ export const MCP_PROTOCOL_VERSION = '2025-03-26';
 export const MCP_ALLOWED_SCOPES = Object.freeze(['closet:read', 'closet:style']);
 const CONSENT_REQUEST_TTL_MS = 10 * 60 * 1000; // 10 minutes
 const AUTH_CODE_TTL_MS = 5 * 60 * 1000; // 5 minutes
-const ACCESS_TOKEN_TTL_MS = 30 * 24 * 60 * 60 * 1000; // 30 days
+export const ACCESS_TOKEN_TTL_MS = 60 * 60 * 1000; // 1 hour short-lived access token
+export const REFRESH_TOKEN_TTL_MS = 30 * 24 * 60 * 60 * 1000; // 30 days rotating refresh token
 const PKCE_VERIFIER_RE = /^[A-Za-z0-9._~-]{43,128}$/;
 // RFC 7636 §4.2: S256 challenge = BASE64URL(SHA256(verifier)) without padding -> exactly 43 chars
 const PKCE_S256_CHALLENGE_RE = /^[A-Za-z0-9_-]{43}$/;
 const MAX_REDIRECT_URIS = 10;
 const initializedDbs = new WeakSet();
+let ephemeralDevMcpSecret = '';
 
-function sha256Hex(raw) {
+function isProductionRuntime(env = process.env) {
+  return env.NODE_ENV === 'production' || Boolean(env.K_SERVICE) || env.RENDER === 'true';
+}
+
+export function resolveMcpSigningSecret(env = process.env) {
+  const explicit = String(env.MCP_OAUTH_SIGNING_SECRET || '').trim();
+  if (explicit.length >= 16) return explicit;
+  const fallbackSeed = String(
+    env.OAUTH_STATE_SECRET || env.CBT_BATCH_API_TOKEN || env.GOOGLE_CLIENT_SECRET || ''
+  ).trim();
+  if (fallbackSeed.length >= 12) {
+    return crypto
+      .createHash('sha256')
+      .update(`ainvtry-mcp-oauth-v1:${fallbackSeed}`)
+      .digest('hex');
+  }
+  if (isProductionRuntime(env)) {
+    throw new Error('MCP_OAUTH_SIGNING_SECRET is required in production');
+  }
+  if (!ephemeralDevMcpSecret) {
+    ephemeralDevMcpSecret = crypto.randomBytes(32).toString('hex');
+  }
+  return ephemeralDevMcpSecret;
+}
+
+function legacySha256Hex(raw) {
   return crypto.createHash('sha256').update(String(raw || ''), 'utf8').digest('hex');
+}
+
+function hashMcpSecretToken(raw, env = process.env) {
+  const secret = resolveMcpSigningSecret(env);
+  return crypto.createHmac('sha256', secret).update(`mcp-v1:${String(raw || '')}`, 'utf8').digest('hex');
 }
 
 function timingSafeEquals(a, b) {
@@ -102,7 +134,7 @@ export async function ensureMcpOAuthTables(db) {
       client_id TEXT PRIMARY KEY,
       client_name TEXT NOT NULL DEFAULT 'External AI Connector',
       redirect_uris_json TEXT NOT NULL,
-      grant_types_json TEXT NOT NULL DEFAULT '["authorization_code"]',
+      grant_types_json TEXT NOT NULL DEFAULT '["authorization_code","refresh_token"]',
       scope TEXT NOT NULL DEFAULT 'closet:read closet:style',
       created_at TEXT NOT NULL DEFAULT (datetime('now'))
     )
@@ -142,6 +174,10 @@ export async function ensureMcpOAuthTables(db) {
     CREATE TABLE IF NOT EXISTS mcp_oauth_tokens (
       token_id TEXT PRIMARY KEY,
       token_hash TEXT NOT NULL UNIQUE,
+      refresh_token_hash TEXT DEFAULT NULL,
+      refresh_expires_at TEXT DEFAULT NULL,
+      token_family_id TEXT DEFAULT NULL,
+      rotated_at TEXT DEFAULT NULL,
       client_id TEXT NOT NULL,
       client_name TEXT NOT NULL DEFAULT 'External AI Connector',
       user_id INTEGER NOT NULL,
@@ -154,15 +190,34 @@ export async function ensureMcpOAuthTables(db) {
     )
   `);
 
-  try {
-    await db.exec('ALTER TABLE mcp_oauth_tokens ADD COLUMN issued_from_code_hash TEXT DEFAULT NULL');
-  } catch {
-    // Column already exists
+  const tokenAlterStmts = [
+    'ALTER TABLE mcp_oauth_tokens ADD COLUMN issued_from_code_hash TEXT DEFAULT NULL',
+    'ALTER TABLE mcp_oauth_tokens ADD COLUMN refresh_token_hash TEXT DEFAULT NULL',
+    'ALTER TABLE mcp_oauth_tokens ADD COLUMN refresh_expires_at TEXT DEFAULT NULL',
+    'ALTER TABLE mcp_oauth_tokens ADD COLUMN token_family_id TEXT DEFAULT NULL',
+    'ALTER TABLE mcp_oauth_tokens ADD COLUMN rotated_at TEXT DEFAULT NULL',
+  ];
+  for (const stmt of tokenAlterStmts) {
+    try {
+      await db.exec(stmt);
+    } catch {
+      // Column already exists
+    }
   }
 
   await db.exec(`
     CREATE INDEX IF NOT EXISTS idx_mcp_oauth_tokens_user
       ON mcp_oauth_tokens (user_id, revoked_at)
+  `);
+
+  await db.exec(`
+    CREATE INDEX IF NOT EXISTS idx_mcp_oauth_tokens_refresh
+      ON mcp_oauth_tokens (refresh_token_hash)
+  `);
+
+  await db.exec(`
+    CREATE INDEX IF NOT EXISTS idx_mcp_oauth_tokens_family
+      ON mcp_oauth_tokens (token_family_id)
   `);
 
   initializedDbs.add(db);
@@ -315,7 +370,7 @@ export async function registerMcpOAuthClient(db, { clientName, redirectUris, sco
   await db
     .prepare(
       `INSERT INTO mcp_oauth_clients (client_id, client_name, redirect_uris_json, grant_types_json, scope)
-       VALUES (?, ?, ?, '["authorization_code"]', ?)`
+       VALUES (?, ?, ?, '["authorization_code","refresh_token"]', ?)`
     )
     .run(clientId, cleanName, JSON.stringify(uris), scopes);
 
@@ -324,7 +379,7 @@ export async function registerMcpOAuthClient(db, { clientName, redirectUris, sco
     client_id: clientId,
     client_name: cleanName,
     redirect_uris: uris,
-    grant_types: ['authorization_code'],
+    grant_types: ['authorization_code', 'refresh_token'],
     response_types: ['code'],
     token_endpoint_auth_method: 'none',
     scope: scopes,
@@ -381,7 +436,7 @@ export async function issueMcpAuthorizationCode(
   const grant = resolveGrantedMcpScopes(scope, client.scope);
   if (!grant.ok) return invalidScopeError();
   const rawCode = `mcp_code_${crypto.randomBytes(24).toString('base64url')}`;
-  const codeHash = sha256Hex(rawCode);
+  const codeHash = hashMcpSecretToken(rawCode);
   const normalizedScope = grant.scopes.join(' ');
   const expiresAt = new Date(nowMs + AUTH_CODE_TTL_MS).toISOString();
 
@@ -403,13 +458,14 @@ export async function issueMcpAuthorizationCode(
 }
 
 /**
- * Exchange OAuth 2.1 authorization code + PKCE `code_verifier` for a hashed Bearer MCP access token.
+ * Exchange OAuth 2.1 authorization code + PKCE `code_verifier` for a short-lived
+ * Bearer MCP access token (1h) + rotating refresh token (30d).
  * Per OAuth 2.1 §4.1.3, replaying a consumed code revokes all tokens minted from that code,
  * and failed PKCE/client/redirect checks immediately invalidate the code.
  */
 export async function exchangeMcpAuthorizationCode(
   db,
-  { clientId, code, redirectUri, codeVerifier, nowMs = Date.now() }
+  { clientId, code, redirectUri, codeVerifier, env = process.env, nowMs = Date.now() }
 ) {
   await ensureLazy(db);
   const cleanCode = String(code || '').trim();
@@ -424,9 +480,15 @@ export async function exchangeMcpAuthorizationCode(
     return { ok: false, status: 400, error: 'invalid_request', error_description: 'Invalid PKCE code_verifier format.' };
   }
 
-  const codeHash = sha256Hex(cleanCode);
+  const keyedCodeHash = hashMcpSecretToken(cleanCode, env);
+  const legacyCodeHash = legacySha256Hex(cleanCode);
   const nowIso = new Date(nowMs).toISOString();
-  const row = await db.prepare('SELECT * FROM mcp_oauth_codes WHERE code_hash = ?').get(codeHash);
+  let row = await db.prepare('SELECT * FROM mcp_oauth_codes WHERE code_hash = ?').get(keyedCodeHash);
+  let codeHash = keyedCodeHash;
+  if (!row && legacyCodeHash !== keyedCodeHash) {
+    row = await db.prepare('SELECT * FROM mcp_oauth_codes WHERE code_hash = ?').get(legacyCodeHash);
+    if (row) codeHash = legacyCodeHash;
+  }
   if (!row) {
     return { ok: false, status: 400, error: 'invalid_grant', error_description: 'Invalid authorization code.' };
   }
@@ -478,19 +540,27 @@ export async function exchangeMcpAuthorizationCode(
     .get(cleanClientId);
 
   const rawAccessToken = `ainv_mcp_${crypto.randomBytes(32).toString('base64url')}`;
-  const tokenHash = sha256Hex(rawAccessToken);
+  const rawRefreshToken = `ainv_mcpr_${crypto.randomBytes(32).toString('base64url')}`;
+  const tokenHash = hashMcpSecretToken(rawAccessToken, env);
+  const refreshTokenHash = hashMcpSecretToken(rawRefreshToken, env);
   const tokenId = crypto.randomUUID();
+  const tokenFamilyId = `fam_${crypto.randomBytes(12).toString('hex')}`;
   const expiresAt = new Date(nowMs + ACCESS_TOKEN_TTL_MS).toISOString();
+  const refreshExpiresAt = new Date(nowMs + REFRESH_TOKEN_TTL_MS).toISOString();
 
   await db
     .prepare(
       `INSERT INTO mcp_oauth_tokens (
-        token_id, token_hash, client_id, client_name, user_id, scope, issued_from_code_hash, expires_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
+        token_id, token_hash, refresh_token_hash, refresh_expires_at, token_family_id,
+        client_id, client_name, user_id, scope, issued_from_code_hash, expires_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
     )
     .run(
       tokenId,
       tokenHash,
+      refreshTokenHash,
+      refreshExpiresAt,
+      tokenFamilyId,
       cleanClientId,
       client?.client_name || 'External AI Connector',
       Number(row.user_id),
@@ -502,6 +572,7 @@ export async function exchangeMcpAuthorizationCode(
   return {
     ok: true,
     access_token: rawAccessToken,
+    refresh_token: rawRefreshToken,
     token_type: 'Bearer',
     expires_in: Math.round(ACCESS_TOKEN_TTL_MS / 1000),
     scope: row.scope,
@@ -509,18 +580,157 @@ export async function exchangeMcpAuthorizationCode(
   };
 }
 
-export async function authenticateMcpBearerToken(db, rawAuthHeader, nowMs = Date.now()) {
+/**
+ * OAuth 2.1 §4.3.1 Refresh Token Rotation with Reuse Detection.
+ * Rotates the refresh token into a fresh (access, refresh) pair in the same family.
+ * If an already-rotated or revoked refresh token is presented again, the entire
+ * `token_family_id` is immediately revoked to contain theft.
+ */
+export async function exchangeMcpRefreshToken(
+  db,
+  { clientId, refreshToken, env = process.env, nowMs = Date.now() }
+) {
+  await ensureLazy(db);
+  const cleanClientId = String(clientId || '').trim();
+  const cleanRefresh = String(refreshToken || '').trim();
+  if (!cleanClientId || !cleanRefresh || cleanRefresh.length < 20) {
+    return {
+      ok: false,
+      status: 400,
+      error: 'invalid_request',
+      error_description: 'Missing required client_id or refresh_token.',
+    };
+  }
+
+  const nowIso = new Date(nowMs).toISOString();
+  const keyedRefreshHash = hashMcpSecretToken(cleanRefresh, env);
+  const row = await db
+    .prepare('SELECT * FROM mcp_oauth_tokens WHERE refresh_token_hash = ?')
+    .get(keyedRefreshHash);
+
+  if (!row || !timingSafeEquals(row.refresh_token_hash, keyedRefreshHash)) {
+    return { ok: false, status: 400, error: 'invalid_grant', error_description: 'Invalid refresh token.' };
+  }
+  if (row.client_id !== cleanClientId) {
+    return { ok: false, status: 400, error: 'invalid_grant', error_description: 'Client mismatch.' };
+  }
+
+  // Reuse detection: refresh token already rotated or revoked -> revoke entire family!
+  if (row.rotated_at || row.revoked_at) {
+    if (row.token_family_id) {
+      await db
+        .prepare('UPDATE mcp_oauth_tokens SET revoked_at = ? WHERE token_family_id = ? AND revoked_at IS NULL')
+        .run(nowIso, row.token_family_id);
+    }
+    return {
+      ok: false,
+      status: 400,
+      error: 'invalid_grant',
+      error_description: 'Refresh token has already been used or revoked.',
+    };
+  }
+
+  const refreshExpMs = Date.parse(row.refresh_expires_at || '');
+  if (!Number.isFinite(refreshExpMs) || refreshExpMs < nowMs) {
+    await db
+      .prepare('UPDATE mcp_oauth_tokens SET revoked_at = ? WHERE token_id = ? AND revoked_at IS NULL')
+      .run(nowIso, row.token_id);
+    return { ok: false, status: 400, error: 'invalid_grant', error_description: 'Refresh token expired.' };
+  }
+
+  const user = await db
+    .prepare('SELECT id, role FROM users WHERE id = ?')
+    .get(Number(row.user_id));
+  if (!user || user.role === SITE_DEMO_ROLE_CODE) {
+    return { ok: false, status: 400, error: 'invalid_grant', error_description: 'User account unavailable.' };
+  }
+
+  // Atomic rotation guard against concurrent refresh race
+  const rotateRes = await db
+    .prepare(
+      'UPDATE mcp_oauth_tokens SET rotated_at = ?, revoked_at = ? WHERE token_id = ? AND rotated_at IS NULL AND revoked_at IS NULL'
+    )
+    .run(nowIso, nowIso, row.token_id);
+  if (Number(rotateRes?.changes ?? 0) === 0) {
+    if (row.token_family_id) {
+      await db
+        .prepare('UPDATE mcp_oauth_tokens SET revoked_at = ? WHERE token_family_id = ? AND revoked_at IS NULL')
+        .run(nowIso, row.token_family_id);
+    }
+    return {
+      ok: false,
+      status: 400,
+      error: 'invalid_grant',
+      error_description: 'Refresh token replay detected.',
+    };
+  }
+
+  const rawAccessToken = `ainv_mcp_${crypto.randomBytes(32).toString('base64url')}`;
+  const rawNextRefresh = `ainv_mcpr_${crypto.randomBytes(32).toString('base64url')}`;
+  const nextTokenHash = hashMcpSecretToken(rawAccessToken, env);
+  const nextRefreshHash = hashMcpSecretToken(rawNextRefresh, env);
+  const nextTokenId = crypto.randomUUID();
+  const familyId = row.token_family_id || `fam_${crypto.randomBytes(12).toString('hex')}`;
+  const nextAccessExpiresAt = new Date(nowMs + ACCESS_TOKEN_TTL_MS).toISOString();
+  const nextRefreshExpiresAt = new Date(nowMs + REFRESH_TOKEN_TTL_MS).toISOString();
+
+  await db
+    .prepare(
+      `INSERT INTO mcp_oauth_tokens (
+        token_id, token_hash, refresh_token_hash, refresh_expires_at, token_family_id,
+        client_id, client_name, user_id, scope, issued_from_code_hash, expires_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+    )
+    .run(
+      nextTokenId,
+      nextTokenHash,
+      nextRefreshHash,
+      nextRefreshExpiresAt,
+      familyId,
+      row.client_id,
+      row.client_name,
+      Number(row.user_id),
+      row.scope,
+      row.issued_from_code_hash || null,
+      nextAccessExpiresAt
+    );
+
+  return {
+    ok: true,
+    access_token: rawAccessToken,
+    refresh_token: rawNextRefresh,
+    token_type: 'Bearer',
+    expires_in: Math.round(ACCESS_TOKEN_TTL_MS / 1000),
+    scope: row.scope,
+    token_id: nextTokenId,
+  };
+}
+
+export async function authenticateMcpBearerToken(
+  db,
+  rawAuthHeader,
+  nowMs = Date.now(),
+  env = process.env
+) {
   await ensureLazy(db);
   const header = String(rawAuthHeader || '').trim();
   if (!header.startsWith('Bearer ')) return null;
   const token = header.slice(7).trim();
   if (!token || token.length < 20) return null;
 
-  const tokenHash = sha256Hex(token);
-  const row = await db
+  const keyedHash = hashMcpSecretToken(token, env);
+  const legacyHash = legacySha256Hex(token);
+  let row = await db
     .prepare('SELECT * FROM mcp_oauth_tokens WHERE token_hash = ? AND revoked_at IS NULL')
-    .get(tokenHash);
-  if (!row || !timingSafeEquals(row.token_hash, tokenHash)) return null;
+    .get(keyedHash);
+  let expectedHash = keyedHash;
+  if (!row && legacyHash !== keyedHash) {
+    row = await db
+      .prepare('SELECT * FROM mcp_oauth_tokens WHERE token_hash = ? AND revoked_at IS NULL')
+      .get(legacyHash);
+    expectedHash = legacyHash;
+  }
+  if (!row || !timingSafeEquals(row.token_hash, expectedHash)) return null;
   const expiresAtMs = Date.parse(row.expires_at);
   if (!Number.isFinite(expiresAtMs) || expiresAtMs < nowMs) return null;
 
@@ -548,7 +758,7 @@ export async function listUserMcpTokens(db, userId) {
   await ensureLazy(db);
   const rows = await db
     .prepare(
-      `SELECT token_id, client_id, client_name, scope, expires_at, last_used_at, created_at
+      `SELECT token_id, client_id, client_name, scope, expires_at, refresh_expires_at, last_used_at, created_at
        FROM mcp_oauth_tokens
        WHERE user_id = ? AND revoked_at IS NULL
        ORDER BY created_at DESC`
@@ -559,7 +769,7 @@ export async function listUserMcpTokens(db, userId) {
     clientId: r.client_id,
     clientName: r.client_name,
     scopes: String(r.scope || '').split(/\s+/).filter(Boolean),
-    expiresAt: r.expires_at,
+    expiresAt: r.refresh_expires_at || r.expires_at,
     lastUsedAt: r.last_used_at,
     createdAt: r.created_at,
   }));
@@ -567,19 +777,51 @@ export async function listUserMcpTokens(db, userId) {
 
 export async function revokeUserMcpToken(db, { userId, tokenId }) {
   await ensureLazy(db);
+  const cleanId = String(tokenId || '').trim();
+  const uid = Number(userId);
+  const nowIso = new Date().toISOString();
+  const target = await db
+    .prepare('SELECT token_id, token_family_id FROM mcp_oauth_tokens WHERE token_id = ? AND user_id = ?')
+    .get(cleanId, uid);
+  if (!target) return { ok: false };
+  if (target.token_family_id) {
+    const res = await db
+      .prepare('UPDATE mcp_oauth_tokens SET revoked_at = ? WHERE token_family_id = ? AND user_id = ? AND revoked_at IS NULL')
+      .run(nowIso, target.token_family_id, uid);
+    return { ok: Number(res?.changes ?? 0) > 0 };
+  }
   const res = await db
     .prepare('UPDATE mcp_oauth_tokens SET revoked_at = ? WHERE token_id = ? AND user_id = ? AND revoked_at IS NULL')
-    .run(new Date().toISOString(), String(tokenId || '').trim(), Number(userId));
+    .run(nowIso, cleanId, uid);
   return { ok: Number(res?.changes ?? 0) > 0 };
 }
 
-export async function revokeMcpTokenByRawValue(db, rawToken) {
+export async function revokeMcpTokenByRawValue(db, rawToken, env = process.env) {
   await ensureLazy(db);
   const token = String(rawToken || '').trim();
   if (!token) return { ok: true };
-  await db
-    .prepare('UPDATE mcp_oauth_tokens SET revoked_at = ? WHERE token_hash = ? AND revoked_at IS NULL')
-    .run(new Date().toISOString(), sha256Hex(token));
+  const nowIso = new Date().toISOString();
+  const keyedHash = hashMcpSecretToken(token, env);
+  const legacyHash = legacySha256Hex(token);
+
+  const matched = await db
+    .prepare(
+      `SELECT token_id, token_family_id
+       FROM mcp_oauth_tokens
+       WHERE token_hash IN (?, ?) OR refresh_token_hash = ?
+       LIMIT 1`
+    )
+    .get(keyedHash, legacyHash, keyedHash);
+
+  if (matched?.token_family_id) {
+    await db
+      .prepare('UPDATE mcp_oauth_tokens SET revoked_at = ? WHERE token_family_id = ? AND revoked_at IS NULL')
+      .run(nowIso, matched.token_family_id);
+  } else if (matched?.token_id) {
+    await db
+      .prepare('UPDATE mcp_oauth_tokens SET revoked_at = ? WHERE token_id = ? AND revoked_at IS NULL')
+      .run(nowIso, matched.token_id);
+  }
   return { ok: true };
 }
 
@@ -985,7 +1227,7 @@ export function mountMcpAndOAuthRoutes(
       revocation_endpoint: `${origin}/oauth/revoke`,
       registration_endpoint: `${origin}/oauth/register`,
       response_types_supported: ['code'],
-      grant_types_supported: ['authorization_code'],
+      grant_types_supported: ['authorization_code', 'refresh_token'],
       token_endpoint_auth_methods_supported: ['none'],
       code_challenge_methods_supported: ['S256'],
       scopes_supported: MCP_ALLOWED_SCOPES,
@@ -1043,21 +1285,29 @@ export function mountMcpAndOAuthRoutes(
     return res.redirect(302, `${origin}/app?${params.toString()}`);
   });
 
-  // OAuth 2.1 Token Exchange (PKCE S256)
+  // OAuth 2.1 Token Exchange (PKCE S256 + Rotating Refresh Tokens)
   app.post('/oauth/token', enforceLimit('token', 30), async (req, res) => {
     const body = req.body || {};
-    if (String(body.grant_type || '').trim() !== 'authorization_code') {
+    const grantType = String(body.grant_type || '').trim();
+    let outcome;
+    if (grantType === 'authorization_code') {
+      outcome = await exchangeMcpAuthorizationCode(db, {
+        clientId: body.client_id,
+        code: body.code,
+        redirectUri: body.redirect_uri,
+        codeVerifier: body.code_verifier,
+      });
+    } else if (grantType === 'refresh_token') {
+      outcome = await exchangeMcpRefreshToken(db, {
+        clientId: body.client_id,
+        refreshToken: body.refresh_token,
+      });
+    } else {
       return res.status(400).json({
         error: 'unsupported_grant_type',
-        error_description: 'Only grant_type=authorization_code is supported.',
+        error_description: 'Supported grant_type values: authorization_code, refresh_token.',
       });
     }
-    const outcome = await exchangeMcpAuthorizationCode(db, {
-      clientId: body.client_id,
-      code: body.code,
-      redirectUri: body.redirect_uri,
-      codeVerifier: body.code_verifier,
-    });
     if (!outcome.ok) {
       return res.status(outcome.status || 400).json({
         error: outcome.error,
@@ -1107,9 +1357,15 @@ export function mountMcpAndOAuthRoutes(
       });
     }
 
-    const rpcResponse = await handleMcpJsonRpcRequest(db, authCtx, req.body || {});
+    const rpcBody = req.body && typeof req.body === 'object' ? req.body : {};
+    const isNotification =
+      !Object.prototype.hasOwnProperty.call(rpcBody, 'id') || rpcBody.id === undefined;
+    const rpcResponse = await handleMcpJsonRpcRequest(db, authCtx, rpcBody);
     res.setHeader('Cache-Control', 'private, no-store');
     res.setHeader('MCP-Protocol-Version', MCP_PROTOCOL_VERSION);
+    if (isNotification && !rpcResponse?.error) {
+      return res.status(202).end();
+    }
     if (rpcResponse && rpcResponse._httpStatus === 403) {
       const reqScope = rpcResponse._requiredScope || 'closet:read';
       res.setHeader(

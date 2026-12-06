@@ -1,14 +1,18 @@
 import { useCallback, useEffect, useState } from 'react';
-import { Award, Check, Copy, ShieldCheck, Sparkles, X } from 'lucide-react';
+import { Award, Camera, Check, Copy, RefreshCw, ShieldCheck, Sparkles, X } from 'lucide-react';
 import {
   fetchAuthenticityPartners,
   fetchAuthenticitySubmissions,
   saveGarmentRunewordInscription,
   simulateSandboxAuthenticityVerdict,
+  submitAdditionalAuthenticityPhotos,
+  syncAuthenticitySubmissionStatus,
   type AuthenticitySubmissionRecord,
+  type CapturedLiveAnglePayload,
 } from '../../services/authenticityGuardService.ts';
 import { tx } from '../../utils/i18n.ts';
 import { emitStatusCapsule, triggerHaptic } from '../../utils/nativeBridge.ts';
+import LivePossessionCamera, { type LivePossessionCaptureResult } from '../camera/LivePossessionCamera.tsx';
 import '../../styles/authenticityGuard.css';
 
 interface GarmentSummary {
@@ -46,7 +50,10 @@ export default function AuthenticityCertificateSheet({
   const [inscriptionDraft, setInscriptionDraft] = useState(String(garment?.custom_rune_note || ''));
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
+  const [syncing, setSyncing] = useState(false);
   const [copiedCode, setCopiedCode] = useState(false);
+  const [extraCaptures, setExtraCaptures] = useState<Record<string, CapturedLiveAnglePayload>>({});
+  const [activeExtraAngle, setActiveExtraAngle] = useState<string | null>(null);
 
   const loadData = useCallback(async () => {
     setLoading(true);
@@ -68,17 +75,19 @@ export default function AuthenticityCertificateSheet({
   useEffect(() => {
     if (!open) return;
     setInscriptionDraft(String(garment?.custom_rune_note || ''));
+    setExtraCaptures({});
+    setActiveExtraAngle(null);
     void loadData();
   }, [open, garment?.custom_rune_note, loadData]);
 
   useEffect(() => {
     if (!open) return;
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose();
+      if (e.key === 'Escape' && !activeExtraAngle) onClose();
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [open, onClose]);
+  }, [open, activeExtraAngle, onClose]);
 
   if (!open) return null;
 
@@ -91,6 +100,81 @@ export default function AuthenticityCertificateSheet({
       setTimeout(() => setCopiedCode(false), 1800);
     } catch {
       // ignore
+    }
+  };
+
+  const handleSyncStatus = async () => {
+    if (!submission || syncing) return;
+    setSyncing(true);
+    try {
+      const res = await syncAuthenticitySubmissionStatus(submission.id);
+      if (res?.ok && res.submission) {
+        setSubmission(res.submission);
+        if (res.unchanged) {
+          emitStatusCapsule(tx(lang, '아직 감정 심사 중입니다', 'Still under partner review'));
+        } else {
+          triggerHaptic('medium');
+          emitStatusCapsule(tx(lang, '최신 감정 상태를 반영했습니다', 'Updated with latest partner status'));
+          onVerdictApplied?.({
+            submission: res.submission,
+            promotedRarity: res.promotedRarity,
+            xpAward: res.xpAward,
+          });
+        }
+      }
+    } catch (err: unknown) {
+      emitStatusCapsule(
+        (err as { message?: string })?.message ||
+          tx(lang, '감정 상태를 조회하지 못했습니다', 'Could not refresh status')
+      );
+    } finally {
+      setSyncing(false);
+    }
+  };
+
+  const requestedAnglesList =
+    submission?.requestedAdditionalAngles && submission.requestedAdditionalAngles.length > 0
+      ? submission.requestedAdditionalAngles
+      : [tx(lang, '추가 클로즈업 1컷', 'Close-up Detail Shot')];
+
+  const handleExtraCaptured = (capture: LivePossessionCaptureResult) => {
+    if (!activeExtraAngle) return;
+    triggerHaptic('medium');
+    setExtraCaptures((prev) => ({
+      ...prev,
+      [activeExtraAngle]: {
+        angleKey: activeExtraAngle,
+        labelKo: activeExtraAngle,
+        imageDataUrl: capture.frameADataUrl,
+        possessionProofToken: capture.captureProofToken,
+      },
+    }));
+    setActiveExtraAngle(null);
+  };
+
+  const handleSubmitExtraPhotos = async () => {
+    if (!submission || busy) return;
+    const readyShots = requestedAnglesList.map((key) => extraCaptures[key]).filter(Boolean);
+    if (readyShots.length < requestedAnglesList.length) return;
+    setBusy(true);
+    try {
+      const res = await submitAdditionalAuthenticityPhotos(submission.id, readyShots);
+      if (res?.ok && res.submission) {
+        triggerHaptic('medium');
+        setSubmission(res.submission);
+        setExtraCaptures({});
+        emitStatusCapsule(
+          tx(lang, '추가 라이브 사진을 감정기관에 전송했습니다', 'Additional live photos submitted')
+        );
+        onVerdictApplied?.({ submission: res.submission });
+      }
+    } catch (err: unknown) {
+      emitStatusCapsule(
+        (err as { message?: string })?.message ||
+          tx(lang, '추가 사진을 전송하지 못했습니다', 'Failed to send additional photos')
+      );
+    } finally {
+      setBusy(false);
     }
   };
 
@@ -145,164 +229,247 @@ export default function AuthenticityCertificateSheet({
     submission?.partnerId === 'kr_atelier_partner'
       ? tx(lang, '국내 제휴 명품감정원', 'Korea Domestic Partner Lab')
       : tx(lang, 'LegitGrails 글로벌 감정', 'LegitGrails Global');
+  const allExtrasCaptured = requestedAnglesList.every((angle) => Boolean(extraCaptures[angle]));
 
   return (
-    <div
-      className="ag-backdrop"
-      role="dialog"
-      aria-modal="true"
-      aria-label={tx(lang, '정품 인증서', 'Authenticity Certificate')}
-      data-authenticity-certificate-sheet="true"
-      onClick={(e) => {
-        if (e.target === e.currentTarget) onClose();
-      }}
-    >
-      <div className="ag-sheet">
-        <header className="ag-header">
-          <h2 className="ag-title">
-            <Award size={17} aria-hidden="true" />
-            <span>{tx(lang, '정품 인증서', 'Authenticity Certificate')}</span>
-          </h2>
-          <button
-            type="button"
-            className="ag-ghost-btn"
-            style={{ width: 32, height: 32, padding: 0, borderRadius: 999 }}
-            aria-label={tx(lang, '닫기', 'Close')}
-            onClick={onClose}
-          >
-            <X size={15} aria-hidden="true" />
-          </button>
-        </header>
+    <>
+      <div
+        className="ag-backdrop"
+        role="dialog"
+        aria-modal="true"
+        aria-label={tx(lang, '정품 인증서', 'Authenticity Certificate')}
+        data-authenticity-certificate-sheet="true"
+        onClick={(e) => {
+          if (e.target === e.currentTarget && !activeExtraAngle) onClose();
+        }}
+      >
+        <div className="ag-sheet">
+          <header className="ag-header">
+            <h2 className="ag-title">
+              <Award size={17} aria-hidden="true" />
+              <span>{tx(lang, '정품 인증서', 'Authenticity Certificate')}</span>
+            </h2>
+            <button
+              type="button"
+              className="ag-ghost-btn"
+              style={{ width: 32, height: 32, padding: 0, borderRadius: 999 }}
+              aria-label={tx(lang, '닫기', 'Close')}
+              onClick={onClose}
+            >
+              <X size={15} aria-hidden="true" />
+            </button>
+          </header>
 
-        <div className="ag-body">
-          {loading ? (
-            <p className="ag-desc">{tx(lang, '인증서 정보를 확인하는 중…', 'Loading certificate…')}</p>
-          ) : !submission ? (
-            <p className="ag-desc">
-              {tx(lang, '아직 등록된 정가품 검사 내역이 없습니다.', 'No authenticity check recorded for this item yet.')}
-            </p>
-          ) : submission.status === 'submitted' || submission.status === 'in_review' ? (
-            <div className="ag-cert-card" data-auth-cert-pending="true">
-              <div className="ag-row-between">
-                <span className="ag-partner-name">{garment.name}</span>
-                <span className="ag-pill is-gold">{tx(lang, '감정 진행 중', 'In Review')}</span>
-              </div>
+          <div className="ag-body">
+            {loading ? (
+              <p className="ag-desc">{tx(lang, '인증서 정보를 확인하는 중…', 'Loading certificate…')}</p>
+            ) : !submission ? (
               <p className="ag-desc">
-                {tx(
-                  lang,
-                  `${partnerLabel}에 라이브 카메라 4컷이 정상 접수되었습니다. 판정이 완료되면 희귀도 테두리와 경험치가 자동 반영됩니다.`,
-                  `4 live camera angles were submitted to ${partnerLabel}. Rarity frames and Atelier XP will update automatically once verified.`
-                )}
+                {tx(lang, '아직 등록된 정가품 검사 내역이 없습니다.', 'No authenticity check recorded for this item yet.')}
               </p>
-              <div className="ag-cert-field">
-                <span className="ag-cert-key">{tx(lang, '접수 번호', 'Order Reference')}</span>
-                <span className="ag-cert-mono">{submission.partnerOrderId || submission.submissionUid}</span>
-              </div>
-              {sandboxSimulationAllowed && submission.partnerMode === 'sandbox' && (
+            ) : submission.status === 'additional_photos_needed' ? (
+              <div className="ag-cert-card" data-auth-cert-additional-photos="true">
+                <div className="ag-row-between">
+                  <span className="ag-partner-name">{garment.name}</span>
+                  <span className="ag-pill is-gold">{tx(lang, '추가 촬영 요청', 'More Photos Needed')}</span>
+                </div>
+                <p className="ag-desc">
+                  {submission.verdictNotes ||
+                    tx(
+                      lang,
+                      `${partnerLabel}에서 더 선명한 판독을 위해 추가 라이브 촬영을 요청했습니다. 갤러리 업로드 없이 아래 항목을 새로 촬영해 제출해 주세요.`,
+                      `${partnerLabel} requested extra close-up photos for final verification. Capture each item live below.`
+                    )}
+                </p>
+                <div className="ag-angle-grid">
+                  {requestedAnglesList.map((angleLabel) => {
+                    const shot = extraCaptures[angleLabel];
+                    return (
+                      <button
+                        key={angleLabel}
+                        type="button"
+                        className={`ag-angle-card ${shot ? 'is-captured' : ''}`}
+                        data-auth-extra-angle-slot={angleLabel}
+                        onClick={() => {
+                          triggerHaptic('selection');
+                          setActiveExtraAngle(angleLabel);
+                        }}
+                      >
+                        {shot ? (
+                          <img src={shot.imageDataUrl} alt={angleLabel} className="ag-angle-thumb" />
+                        ) : (
+                          <Camera size={18} aria-hidden="true" />
+                        )}
+                        <span className="ag-angle-label">
+                          {shot && <Check size={12} style={{ marginRight: 3, verticalAlign: '-1px' }} />}
+                          {angleLabel}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
                 <button
                   type="button"
                   className="ag-submit-btn"
-                  disabled={busy}
-                  data-auth-sandbox-complete-btn="true"
-                  onClick={() => void handleSandboxComplete()}
+                  disabled={busy || !allExtrasCaptured}
+                  data-auth-submit-additional-btn="true"
+                  onClick={() => void handleSubmitExtraPhotos()}
                 >
-                  <Sparkles size={15} aria-hidden="true" />
+                  <ShieldCheck size={15} aria-hidden="true" />
                   <span>
                     {busy
-                      ? tx(lang, '판정 반영 중…', 'Applying verdict…')
-                      : tx(lang, '샌드박스 정품 판정 즉시 체험', 'Simulate Authentic Verdict (Sandbox)')}
+                      ? tx(lang, '추가 사진 전송 중…', 'Submitting photos…')
+                      : tx(lang, '추가 라이브 사진 제출', 'Submit Additional Live Photos')}
                   </span>
                 </button>
-              )}
-            </div>
-          ) : (
-            <div className="ag-cert-card" data-auth-cert-verified="true">
-              <div className="ag-row-between">
-                <div>
-                  <div className="ag-cert-key">{garment.brand || 'ATELIER ARCHIVE'}</div>
-                  <div className="ag-partner-name">{garment.name}</div>
-                </div>
-                <span className="ag-pill is-gold">
-                  <ShieldCheck size={12} aria-hidden="true" />
-                  {submission.status === 'authentic'
-                    ? lang === 'en'
-                      ? garment.rarity?.tokens?.labelEn || 'Authentic'
-                      : garment.rarity?.tokens?.labelKo || '정품 인증'
-                    : submission.status}
-                </span>
               </div>
-
-              <div className="ag-cert-divider" />
-
-              <div className="ag-row-between">
-                <div className="ag-cert-field">
-                  <span className="ag-cert-key">{tx(lang, '인증서 코드', 'Certificate Code')}</span>
-                  <span className="ag-cert-mono" data-auth-cert-code="true">
-                    {submission.certificateCode || submission.submissionUid}
-                  </span>
+            ) : submission.status === 'submitted' || submission.status === 'in_review' ? (
+              <div className="ag-cert-card" data-auth-cert-pending="true">
+                <div className="ag-row-between">
+                  <span className="ag-partner-name">{garment.name}</span>
+                  <span className="ag-pill is-gold">{tx(lang, '감정 진행 중', 'In Review')}</span>
                 </div>
-                {submission.certificateCode && (
-                  <button type="button" className="ag-ghost-btn" onClick={() => void handleCopyCode()}>
-                    {copiedCode ? <Check size={12} aria-hidden="true" /> : <Copy size={12} aria-hidden="true" />}
-                    <span>{copiedCode ? tx(lang, '복사됨', 'Copied') : tx(lang, '복사', 'Copy')}</span>
+                <p className="ag-desc">
+                  {tx(
+                    lang,
+                    `${partnerLabel}에 라이브 카메라 사진이 정상 접수되었습니다. 판정이 완료되면 희귀도 테두리와 경험치가 자동 반영됩니다.`,
+                    `Live camera angles were submitted to ${partnerLabel}. Rarity frames and Atelier XP will update automatically once verified.`
+                  )}
+                </p>
+                <div className="ag-row-between">
+                  <div className="ag-cert-field">
+                    <span className="ag-cert-key">{tx(lang, '접수 번호', 'Order Reference')}</span>
+                    <span className="ag-cert-mono">{submission.partnerOrderId || submission.submissionUid}</span>
+                  </div>
+                  <button
+                    type="button"
+                    className="ag-ghost-btn"
+                    disabled={syncing}
+                    data-auth-sync-status-btn="true"
+                    onClick={() => void handleSyncStatus()}
+                  >
+                    <RefreshCw size={12} className={syncing ? 'animate-spin' : ''} aria-hidden="true" />
+                    <span>{tx(lang, '상태 새로고침', 'Refresh')}</span>
+                  </button>
+                </div>
+                {sandboxSimulationAllowed && submission.partnerMode === 'sandbox' && (
+                  <button
+                    type="button"
+                    className="ag-submit-btn"
+                    disabled={busy}
+                    data-auth-sandbox-complete-btn="true"
+                    onClick={() => void handleSandboxComplete()}
+                  >
+                    <Sparkles size={15} aria-hidden="true" />
+                    <span>
+                      {busy
+                        ? tx(lang, '판정 반영 중…', 'Applying verdict…')
+                        : tx(lang, '샌드박스 정품 판정 즉시 체험', 'Simulate Authentic Verdict (Sandbox)')}
+                    </span>
                   </button>
                 )}
               </div>
-
-              <div className="ag-tier-grid">
-                <div className="ag-cert-field">
-                  <span className="ag-cert-key">{tx(lang, '감정기관', 'Partner')}</span>
-                  <span className="ag-cert-val">{partnerLabel}</span>
-                </div>
-                <div className="ag-cert-field">
-                  <span className="ag-cert-key">{tx(lang, '신뢰도', 'Confidence')}</span>
-                  <span className="ag-cert-val">
-                    {submission.verdictConfidence != null ? `${submission.verdictConfidence}%` : '—'}
+            ) : (
+              <div className="ag-cert-card" data-auth-cert-verified="true">
+                <div className="ag-row-between">
+                  <div>
+                    <div className="ag-cert-key">{garment.brand || 'ATELIER ARCHIVE'}</div>
+                    <div className="ag-partner-name">{garment.name}</div>
+                  </div>
+                  <span className="ag-pill is-gold">
+                    <ShieldCheck size={12} aria-hidden="true" />
+                    {submission.status === 'authentic'
+                      ? lang === 'en'
+                        ? garment.rarity?.tokens?.labelEn || 'Authentic'
+                        : garment.rarity?.tokens?.labelKo || '정품 인증'
+                      : submission.status}
                   </span>
                 </div>
-              </div>
 
-              {submission.certificateSha256 && (
-                <div className="ag-cert-field">
-                  <span className="ag-cert-key">SHA-256 Verification Hash</span>
-                  <span className="ag-cert-mono">{submission.certificateSha256.slice(0, 32)}…</span>
-                </div>
-              )}
+                <div className="ag-cert-divider" />
 
-              {submission.status === 'authentic' && runewordUnlocked && (
-                <>
-                  <div className="ag-cert-divider" />
+                <div className="ag-row-between">
                   <div className="ag-cert-field">
-                    <span className="ag-cert-key">
-                      {tx(lang, '아키비스트 T4 · 룬워드 각인', 'Archivist T4 · Heirloom Inscription')}
+                    <span className="ag-cert-key">{tx(lang, '인증서 코드', 'Certificate Code')}</span>
+                    <span className="ag-cert-mono" data-auth-cert-code="true">
+                      {submission.certificateCode || submission.submissionUid}
                     </span>
-                    <div className="ag-inscription-row">
-                      <input
-                        type="text"
-                        className="ag-inscription-input"
-                        maxLength={80}
-                        value={inscriptionDraft}
-                        onChange={(e) => setInscriptionDraft(e.target.value)}
-                        placeholder={tx(lang, '예: 2026 Paris Atelier First Coat', 'e.g. 2026 Paris Atelier First Coat')}
-                        data-auth-inscription-input="true"
-                      />
-                      <button
-                        type="button"
-                        className="ag-ghost-btn"
-                        disabled={busy}
-                        data-auth-inscription-save="true"
-                        onClick={() => void handleSaveInscription()}
-                      >
-                        {tx(lang, '저장', 'Save')}
-                      </button>
-                    </div>
                   </div>
-                </>
-              )}
-            </div>
-          )}
+                  {submission.certificateCode && (
+                    <button type="button" className="ag-ghost-btn" onClick={() => void handleCopyCode()}>
+                      {copiedCode ? <Check size={12} aria-hidden="true" /> : <Copy size={12} aria-hidden="true" />}
+                      <span>{copiedCode ? tx(lang, '복사됨', 'Copied') : tx(lang, '복사', 'Copy')}</span>
+                    </button>
+                  )}
+                </div>
+
+                <div className="ag-tier-grid">
+                  <div className="ag-cert-field">
+                    <span className="ag-cert-key">{tx(lang, '감정기관', 'Partner')}</span>
+                    <span className="ag-cert-val">{partnerLabel}</span>
+                  </div>
+                  <div className="ag-cert-field">
+                    <span className="ag-cert-key">{tx(lang, '신뢰도', 'Confidence')}</span>
+                    <span className="ag-cert-val tabular-nums">
+                      {submission.verdictConfidence != null ? `${submission.verdictConfidence}%` : '—'}
+                    </span>
+                  </div>
+                </div>
+
+                {submission.certificateSha256 && (
+                  <div className="ag-cert-field">
+                    <span className="ag-cert-key">SHA-256 Verification Hash</span>
+                    <span className="ag-cert-mono">{submission.certificateSha256.slice(0, 32)}…</span>
+                  </div>
+                )}
+
+                {submission.status === 'authentic' && runewordUnlocked && (
+                  <>
+                    <div className="ag-cert-divider" />
+                    <div className="ag-cert-field">
+                      <span className="ag-cert-key">
+                        {tx(lang, '아키비스트 T4 · 룬워드 각인', 'Archivist T4 · Heirloom Inscription')}
+                      </span>
+                      <div className="ag-inscription-row">
+                        <input
+                          type="text"
+                          className="ag-inscription-input"
+                          maxLength={80}
+                          value={inscriptionDraft}
+                          onChange={(e) => setInscriptionDraft(e.target.value)}
+                          placeholder={tx(lang, '예: 2026 Paris Atelier First Coat', 'e.g. 2026 Paris Atelier First Coat')}
+                          data-auth-inscription-input="true"
+                        />
+                        <button
+                          type="button"
+                          className="ag-ghost-btn"
+                          disabled={busy}
+                          data-auth-inscription-save="true"
+                          onClick={() => void handleSaveInscription()}
+                        >
+                          {tx(lang, '저장', 'Save')}
+                        </button>
+                      </div>
+                    </div>
+                  </>
+                )}
+              </div>
+            )}
+          </div>
         </div>
       </div>
-    </div>
+
+      {activeExtraAngle && (
+        <LivePossessionCamera
+          open={Boolean(activeExtraAngle)}
+          purpose="authenticity_check"
+          garmentId={Number(garment.id)}
+          lang={lang}
+          title={activeExtraAngle}
+          onCaptured={handleExtraCaptured}
+          onClose={() => setActiveExtraAngle(null)}
+        />
+      )}
+    </>
   );
 }

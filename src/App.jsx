@@ -91,6 +91,8 @@ import {
   bootstrapLiveWeatherSurface,
   canDisableWeatherGlass,
   enforceWeatherGlassEntitlement,
+  getCurrentWeatherSurfaceState,
+  subscribeWeatherSurface,
 } from './utils/weatherSurfaceTheme.ts';
 import {
   computeCircleRevealRadius,
@@ -447,6 +449,7 @@ export default function App() {
 
   const [closetAiSheetOpen, setClosetAiSheetOpen] = useState(false);
   const [mcpOAuthRequest, setMcpOAuthRequest] = useState(null);
+  const [liveWeatherSurface, setLiveWeatherSurface] = useState(() => getCurrentWeatherSurfaceState());
 
   // Phase 2 Track A & D: Handle OpenRouter PKCE callback & Remote MCP OAuth 2.1 consent redirect
   useEffect(() => {
@@ -552,6 +555,9 @@ export default function App() {
     const unsubTheme = subscribeThemeChange((effective) => {
       setResolvedTheme(effective);
     });
+    const unsubWeather = subscribeWeatherSurface((nextWeather) => {
+      setLiveWeatherSurface(nextWeather);
+    });
     const unsubSync = subscribeOfflineSync((state) => {
       if (state.flushed && state.flushed > 0) {
         setRefreshKey((k) => k + 1);
@@ -613,6 +619,7 @@ export default function App() {
       memoryCancelled = true;
       window.removeEventListener(FACE_MEMORY_EVENT, onFaceMemoryChanged);
       unsubTheme();
+      unsubWeather();
       unsubSync();
     };
   }, []);
@@ -2739,6 +2746,14 @@ export default function App() {
             onClose={() => setClosetAiSheetOpen(false)}
             garments={garments}
             closetKey={activeCloset}
+            weather={
+              liveWeatherSurface && liveWeatherSurface.tempC != null
+                ? {
+                    tempC: liveWeatherSurface.tempC,
+                    condition: lang === 'en' ? liveWeatherSurface.labelEn : liveWeatherSurface.labelKo,
+                  }
+                : null
+            }
             lang={lang}
             onSelectGarment={handleOpenGarmentDetail}
             onOpenConnectorSettings={handleOpenAccountSheet}

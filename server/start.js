@@ -182,14 +182,27 @@ export function createGcsUploadHandler({
       }
       const uploadUrl = `/uploads/${filename}`;
       const placeholders = allowedClosets.map(() => '?').join(', ');
-      const ownedGarment = await targetDb
-        .prepare(
-          `SELECT id FROM garments
-           WHERE closet_owner IN (${placeholders})
-             AND (image_url = ? OR back_image_url = ? OR original_front_url = ?)
-           LIMIT 1`
-        )
-        .get(...allowedClosets, uploadUrl, uploadUrl, uploadUrl);
+      let ownedGarment = null;
+      try {
+        ownedGarment = await targetDb
+          .prepare(
+            `SELECT id FROM garments
+             WHERE closet_owner IN (${placeholders})
+               AND (image_url = ? OR back_image_url = ? OR original_front_url = ? OR receipt_image_url = ?)
+             LIMIT 1`
+          )
+          .get(...allowedClosets, uploadUrl, uploadUrl, uploadUrl, uploadUrl);
+      } catch (err) {
+        if (!/receipt_image_url/i.test(String(err?.message || ''))) throw err;
+        ownedGarment = await targetDb
+          .prepare(
+            `SELECT id FROM garments
+             WHERE closet_owner IN (${placeholders})
+               AND (image_url = ? OR back_image_url = ? OR original_front_url = ?)
+             LIMIT 1`
+          )
+          .get(...allowedClosets, uploadUrl, uploadUrl, uploadUrl);
+      }
       const ownedCheck = ownedGarment
         ? ownedGarment
         : await targetDb
@@ -335,6 +348,9 @@ if (isDirectEntrypoint()) {
       const directorCutoffDate = new Date(Date.now() - 14 * 86_400_000).toISOString().slice(0, 10);
       await db.prepare('DELETE FROM sessions WHERE expires_at <= ?').run(nowIso);
       await db.prepare('DELETE FROM openrouter_pkce_states WHERE expires_at <= ?').run(nowIso);
+      await db
+        .prepare("DELETE FROM capture_proof_challenges WHERE expires_at <= ? AND status != 'consumed'")
+        .run(nowIso);
       await db
         .prepare('DELETE FROM daily_outfit_director_cache WHERE target_date < ?')
         .run(directorCutoffDate);

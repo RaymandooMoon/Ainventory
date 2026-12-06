@@ -443,7 +443,7 @@ describe('Shared Closet (Invite + Merge) & Private 1-Per-User Wishlist API', () 
       { category: 'accessory', subcategory: 'bag', price: 650000 }
     );
     const wishId = Number((wishItemRes.body.garment as Record<string, unknown>).id);
-    const promoteRes = await fetch(`${baseUrl}/api/garments/${wishId}/promote-to-closet`, {
+    const blockedPromoteRes = await fetch(`${baseUrl}/api/garments/${wishId}/promote-to-closet`, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
@@ -455,11 +455,32 @@ describe('Shared Closet (Invite + Merge) & Private 1-Per-User Wishlist API', () 
         purchaseStore: '편집숍',
       }),
     });
+    assert.equal(blockedPromoteRes.status, 403);
+
+    const sampleReceiptPng =
+      'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO7Z0X8AAAAASUVORK5CYII=';
+    const promoteRes = await fetch(`${baseUrl}/api/garments/${wishId}/promote-to-closet`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${husband.token}`,
+      },
+      body: JSON.stringify({
+        targetClosetKey: sharedKey,
+        ownershipScope: 'shared',
+        purchaseStore: '편집숍',
+        receiptImageData: sampleReceiptPng,
+      }),
+    });
     assert.equal(promoteRes.status, 200);
-    const promoteBody = (await promoteRes.json()) as { garment: Record<string, unknown> };
+    const promoteBody = (await promoteRes.json()) as {
+      garment: Record<string, unknown>;
+      ownershipProofMethod?: string;
+    };
     assert.equal(promoteBody.garment.closet_owner, sharedKey);
     assert.equal(promoteBody.garment.ownership_scope, 'shared');
     assert.equal(promoteBody.garment.is_wishlist, false);
+    assert.equal(promoteBody.ownershipProofMethod, 'receipt');
 
     // Wife leaves the shared closet and reclaims her personal items back to her personal closet
     const leaveRes = await fetch(
