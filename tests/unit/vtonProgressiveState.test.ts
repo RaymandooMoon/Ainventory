@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { EventEmitter } from 'node:events';
@@ -15,6 +16,7 @@ import {
   hasCompleteTurnaroundSlices,
   mapSignedTickToCanonicalSlice,
   resolveFirstLookDelayMs,
+  resolveInitialVtonSynthesisStrategy,
   selectSecondaryAnchorAngle,
   shouldResumeIncompleteTurnaround,
 } from '../../src/services/vtonProgressiveState.ts';
@@ -979,6 +981,136 @@ test('single-angle bag synthesis uses text-only spatial lock and never attaches 
   assert.ok(prompt.includes('ZERO colored backdrop boxes/boards/plinths'));
   assert.ok(!prompt.includes('[PRE-NORMALIZATION BAG & HAND-ROLE SPATIAL GUIDE'));
   assert.ok(!prompt.includes('amber highlight zone'));
+});
+
+test('Premium subscribers synthesize 360° in a single 4x2 call while Free/demo users stay front-only first', () => {
+  // Premium, Pro, snake_case subscription_tier, and Admin go straight to single-shot 360°
+  for (const premiumUser of [
+    { id: 101, role: 'member', subscriptionTier: 'premium', isPremium: true },
+    { id: 102, role: 'member', subscriptionTier: 'pro' },
+    { id: 103, role: 'member', subscription_tier: 'premium' },
+    { id: 1, role: 'admin', subscriptionTier: 'free' },
+  ]) {
+    const strategy = resolveInitialVtonSynthesisStrategy({
+      user: premiumUser,
+      isDemoAccount: false,
+      demoShowcaseEnabled: false,
+    });
+    assert.deepEqual(strategy, {
+      turnaroundSheet: true,
+      frontOnlyFastMode: false,
+      turnaroundLayout: 'turnaround_4x2',
+      singleShot360: true,
+      allowFrontFallbackOnPremiumDenied: true,
+    });
+  }
+
+  // Free members, guests, demo accounts, and active demo showcase keep fast 0° front-only mode
+  for (const params of [
+    { user: { id: 201, role: 'member', subscriptionTier: 'free', isPremium: false } },
+    { user: { id: 202, role: 'member' } },
+    { user: null },
+    { user: { id: 2, role: 'site_demo', isSiteDemo: true, isPremium: true } },
+    { user: { id: 3, role: 'member', isSampleDemo: true, isPremium: true } },
+    {
+      user: { id: 101, role: 'member', subscriptionTier: 'premium', isPremium: true },
+      isDemoAccount: true,
+    },
+    {
+      user: { id: 101, role: 'member', subscriptionTier: 'premium', isPremium: true },
+      demoShowcaseEnabled: true,
+    },
+  ]) {
+    const strategy = resolveInitialVtonSynthesisStrategy(params);
+    assert.deepEqual(strategy, {
+      turnaroundSheet: false,
+      frontOnlyFastMode: true,
+      turnaroundLayout: 'turnaround_4x2',
+      singleShot360: false,
+      allowFrontFallbackOnPremiumDenied: false,
+    });
+  }
+
+  // Disabling background resume avoids unprompted paid API calls on legacy 0°-only cache hits
+  assert.equal(
+    shouldResumeIncompleteTurnaround({
+      cachedSlices: { 0: 'data:image/png;base64,front' },
+      allowBackgroundResume: false,
+    }),
+    false
+  );
+
+  // Verify Studio2DFittingViewer & progressiveSynthesis orchestrator wire single-shot 360° + stale-403 fallback
+  const repoRoot = process.cwd();
+  const studioSrc = fs.readFileSync(
+    path.join(repoRoot, 'src/components/Studio2DFittingViewer.jsx'),
+    'utf8'
+  );
+  assert.match(studioSrc, /resolveInitialVtonSynthesisStrategy/);
+  assert.match(studioSrc, /turnaroundSheet:\s*synthStrategy\.turnaroundSheet/);
+  assert.match(studioSrc, /frontOnlyFastMode:\s*synthStrategy\.frontOnlyFastMode/);
+  assert.match(
+    studioSrc,
+    /allowFrontFallbackOnPremiumDenied:\s*synthStrategy\.allowFrontFallbackOnPremiumDenied/
+  );
+  assert.match(studioSrc, /singleShot360:\s*initialVtonStrategy\.singleShot360/);
+  assert.match(studioSrc, /allowBackgroundResume:\s*false/);
+
+  const orchestratorSrc = fs.readFileSync(
+    path.join(repoRoot, 'src/services/vton2d/progressiveSynthesis.ts'),
+    'utf8'
+  );
+  assert.match(orchestratorSrc, /sheetOutcome\.reason !== 'premium_required_360'/);
+  assert.match(orchestratorSrc, /fellBackFromPremium360/);
+
+  const serverCallSrc = fs.readFileSync(
+    path.join(repoRoot, 'src/services/vton2d/progressiveSynthesisServer.ts'),
+    'utf8'
+  );
+  // Single-shot 4x2 sheet MUST NOT hardcode skipVisionQc: true, or server/vtonRouter.js sets skipCacheWrite=true and disables $0 cache reuse
+  assert.doesNotMatch(serverCallSrc, /^\s*skipVisionQc:\s*true\s*,/m);
+  assert.match(serverCallSrc, /request\.skipVisionQc\s*\?\s*\{\s*skipVisionQc:\s*true\s*\}\s*:\s*\{\}/);
+  assert.match(studioSrc, /surfaceReasons\.has\(outcome\.reason\)/);
+});
+
+test('mapVtonRequestErrorReason maps abort, 403 premium, 429 quota, timeout, and backend_unavailable consistently', async () => {
+  const { mapVtonRequestErrorReason } = await import(
+    '../../src/services/vton2d/progressiveSynthesisServer.ts'
+  );
+
+  assert.equal(mapVtonRequestErrorReason(new Error('boom'), true, false), 'aborted');
+  assert.equal(
+    mapVtonRequestErrorReason(
+      { status: 403, data: { code: 'PREMIUM_REQUIRED_360' } },
+      false,
+      false
+    ),
+    'premium_required_360'
+  );
+  assert.equal(
+    mapVtonRequestErrorReason(
+      { status: 429, data: { code: 'DAILY_VTON_QUOTA_EXCEEDED' } },
+      false,
+      false
+    ),
+    'daily_vton_quota_exceeded'
+  );
+  assert.equal(
+    mapVtonRequestErrorReason({ status: 408, isTimeout: true }, false, false),
+    'vton_timeout'
+  );
+  assert.equal(mapVtonRequestErrorReason(new Error('local'), false, true), 'vton_timeout');
+  const abortErr = new Error('aborted');
+  abortErr.name = 'AbortError';
+  assert.equal(mapVtonRequestErrorReason(abortErr, false, false), 'vton_timeout');
+  assert.equal(
+    mapVtonRequestErrorReason({ status: 503, isBackendUnavailable: true }, false, false),
+    'backend_unavailable'
+  );
+  assert.equal(
+    mapVtonRequestErrorReason(new Error('generic'), false, false),
+    'network_or_runtime_error'
+  );
 });
 
 

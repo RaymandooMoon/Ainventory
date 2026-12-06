@@ -270,10 +270,11 @@ export async function synthesizeProgressiveMultiAngleVton(
     PER_ANGLE_FETCH_TIMEOUT_MS,
   });
 
-  // Single-Shot High-Res 8-Angle 4x2 Nano Banana 2.1 Mode (only when explicitly requested & not in Fast 0° Front-First mode)
+  // Single-Shot High-Res 8-Angle 4x2 Nano Banana 2.1 Mode (Premium direct 360° or explicit 360° expansion)
+  let fellBackFromPremium360 = false;
   const useSingleShot4x2Sheet = !request.frontOnlyFastMode && request.turnaroundSheet !== false;
   if (useSingleShot4x2Sheet) {
-    return await synthesizeProgressiveSingleShotSheet({
+    const sheetOutcome = await synthesizeProgressiveSingleShotSheet({
       request,
       callbacks,
       startedAt,
@@ -303,6 +304,14 @@ export async function synthesizeProgressiveMultiAngleVton(
       outfitLabel,
       reqHeaders,
     });
+    if (
+      sheetOutcome.ok ||
+      sheetOutcome.reason !== 'premium_required_360' ||
+      !request.allowFrontFallbackOnPremiumDenied
+    ) {
+      return sheetOutcome;
+    }
+    fellBackFromPremium360 = true;
   }
 
   const persistSingleSlice = async (
@@ -482,9 +491,9 @@ export async function synthesizeProgressiveMultiAngleVton(
     rawMasterAnchorUrl = collectedSlices[0];
   }
 
-  // Option 1 Fast Front-First Mode: complete immediately after 0° Front Master Anchor (~5–8s).
-  // 360° full turnaround expansion stays strictly on-demand (Premium feature / CBT free upgrade).
-  if (request.frontOnlyFastMode || frontDegradedState) {
+  // Option 1 Fast Front-First Mode (or stale-premium 403 fallback): complete immediately after 0° Front Master Anchor.
+  // 360° full turnaround expansion stays strictly on-demand for Free accounts (Premium feature / CBT free upgrade).
+  if (request.frontOnlyFastMode || fellBackFromPremium360 || frontDegradedState) {
     const finalZeroUrl = collectedSlices[0] || null;
     if (!finalZeroUrl) {
       return buildEmptyOutcome('gemini_synthesis_failed');

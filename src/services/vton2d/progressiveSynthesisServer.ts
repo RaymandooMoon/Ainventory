@@ -31,6 +31,35 @@ import type {
   VtonServerResponse,
 } from './types.ts';
 
+/** Maps thrown VTON request errors to canonical status-capsule / fallback reason codes. */
+export function mapVtonRequestErrorReason(
+  err: unknown,
+  isParentAbort: boolean,
+  isLocalTimeoutAbort: boolean
+): string {
+  if (isParentAbort) return 'aborted';
+  const errObj = err as {
+    status?: number;
+    isTimeout?: boolean;
+    isBackendUnavailable?: boolean;
+    data?: { code?: string; error?: string };
+  } | null;
+  const errorCode = String(errObj?.data?.code || errObj?.data?.error || '').trim();
+  if (errObj?.status === 403 && errorCode === 'PREMIUM_REQUIRED_360') {
+    return 'premium_required_360';
+  }
+  if (errObj?.status === 429 && errorCode === 'DAILY_VTON_QUOTA_EXCEEDED') {
+    return 'daily_vton_quota_exceeded';
+  }
+  const isTimeout =
+    Boolean(errObj?.isTimeout) ||
+    isLocalTimeoutAbort ||
+    (err instanceof Error && err.name === 'AbortError');
+  if (isTimeout) return 'vton_timeout';
+  if (errObj?.isBackendUnavailable) return 'backend_unavailable';
+  return 'network_or_runtime_error';
+}
+
 /** Builds the per-angle server synthesizer used by the progressive orchestrator. */
 export function createProgressiveSingleAngleSynthesizer(ctx: ProgressiveSingleAngleContext) {
   const {
@@ -247,21 +276,13 @@ export function createProgressiveSingleAngleSynthesizer(ctx: ProgressiveSingleAn
       };
     } catch (err) {
       const isParentAbort = Boolean(request.signal?.aborted);
-      const isTimeoutAbort =
-        !isParentAbort &&
-        (angleController.signal.aborted ||
-          (err instanceof Error && err.name === 'AbortError'));
       return {
         rawImageUrl: null,
         cutoutUrl: null,
         modelName: 'gemini-nano-banana-2.1',
         cached: false,
         latencyMs: 0,
-        reason: isParentAbort
-          ? 'aborted'
-          : isTimeoutAbort
-            ? 'angle_timeout'
-            : 'network_or_runtime_error',
+        reason: mapVtonRequestErrorReason(err, isParentAbort, angleController.signal.aborted),
         effectiveBagHandedness: null,
       };
     } finally {
@@ -322,7 +343,7 @@ export async function synthesizeProgressiveSingleShotSheet(ctx: ProgressiveSingl
         viewAngleDeg: 0,
         turnaroundSheet: true,
         turnaroundLayout: targetSheetLayout,
-        skipVisionQc: true,
+        ...(request.skipVisionQc ? { skipVisionQc: true } : {}),
         weather: serializedWeatherPayload,
         saggingFit: Boolean(request.saggingFit),
               topTuckMode: normalizeTopTuckMode(request.topTuckMode),
@@ -574,17 +595,12 @@ export async function synthesizeProgressiveSingleShotSheet(ctx: ProgressiveSingl
       createdAt: Date.now(),
     };
   } catch (err) {
-    const isParentAbort = Boolean(request.signal?.aborted);
-    const isTimeoutAbort =
-      !isParentAbort &&
-      (sheetController.signal.aborted ||
-        (err instanceof Error && err.name === 'AbortError'));
     return buildEmptyOutcome(
-      isParentAbort
-        ? 'aborted'
-        : isTimeoutAbort
-          ? 'angle_timeout'
-          : 'network_or_runtime_error'
+      mapVtonRequestErrorReason(
+        err,
+        Boolean(request.signal?.aborted),
+        sheetController.signal.aborted
+      )
     );
   } finally {
     clearTimeout(sheetTimeoutId);

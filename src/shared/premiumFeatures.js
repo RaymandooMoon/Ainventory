@@ -21,9 +21,9 @@ export const PREMIUM_FEATURE_CATALOG = Object.freeze({
     titleKo: '360° 전체 각도 피팅은 프리미엄 기능이에요',
     titleEn: '360° full-angle fitting is a Premium feature',
     descKo:
-      '기본 계정에서는 정면 피팅을 빠르게 확인할 수 있어요. 앞·옆·뒤 8개 각도를 모두 돌려보려면 프리미엄 계정이 필요합니다.',
+      '기본 계정에서는 정면 피팅만 먼저 보여드려요. 프리미엄 계정에서는 처음부터 앞·옆·뒤 8개 각도를 한 번에 생성해 바로 돌려볼 수 있어요.',
     descEn:
-      'Standard accounts render a fast front fit in seconds. Upgrade to rotate your outfit across all 8 front, side, and back angles.',
+      'Standard accounts render a front view first. Premium generates all 8 front, side, and back angles in one go so you can rotate immediately.',
     ctaKo: 'CBT 무료 업그레이드 후 360° 보기',
     ctaEn: 'Upgrade free for CBT & view 360°',
     dismissKo: '정면 피팅만 계속 보기',
@@ -164,7 +164,7 @@ export function hasPremiumFeatureAccess(user) {
   if (user.isSiteDemo || user.isSampleDemo) return true;
   if (user.role === 'admin') return true;
   if (user.isPremium === true) return true;
-  const tier = String(user.subscriptionTier || '').trim().toLowerCase();
+  const tier = String(user.subscriptionTier ?? user.subscription_tier ?? '').trim().toLowerCase();
   return tier === 'premium' || tier === 'pro';
 }
 
@@ -182,7 +182,7 @@ export function hasStrictPremiumAccess(user) {
   }
   if (role === 'admin') return true;
   if (user.isPremium === true) return true;
-  const tier = String(user.subscriptionTier || '').trim().toLowerCase();
+  const tier = String(user.subscriptionTier ?? user.subscription_tier ?? '').trim().toLowerCase();
   return tier === 'premium' || tier === 'pro';
 }
 

@@ -817,15 +817,17 @@ test.describe('Zero-Procedural Editorial Flat-Lay Board & 100% Gemini Multimodal
     await expect(studioCanvas).toHaveAttribute('data-vton-provider', 'gemini-vton');
     expect(capturedBodies.length).toBe(1);
 
-    // Verify default multimodal payload without photo used `stylized_isometric` (`캐릭터 시뮬레이션`)
+    // Verify Premium member sends direct single-shot 360° 4x2 sheet (`stylized_isometric`) in 1 call
     const firstPayload = capturedBodies[0] as {
       styleMode?: string;
       turnaroundSheet?: boolean;
+      turnaroundLayout?: string;
       avatarSpec?: { anthropometrics?: { heightCm?: number } };
       slots?: Record<string, { packshotDataUrl?: string; image_url?: string }>;
     };
     expect(firstPayload.styleMode).toBe('stylized_isometric');
-    expect(firstPayload.turnaroundSheet).toBe(false);
+    expect(firstPayload.turnaroundSheet).toBe(true);
+    expect(firstPayload.turnaroundLayout).toBe('turnaround_4x2');
     expect(firstPayload.avatarSpec?.anthropometrics?.heightCm).toBeGreaterThanOrEqual(140);
     const topSlotPayload = firstPayload.slots?.top;
     expect(topSlotPayload?.packshotDataUrl || topSlotPayload?.image_url).toMatch(

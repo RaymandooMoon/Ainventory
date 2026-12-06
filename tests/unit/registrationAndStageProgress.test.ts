@@ -189,3 +189,39 @@ test('computeVtonStageProgress transitions cleanly across anchor, turnaround str
   assert.equal(repair.phase, 'repairing_angle');
   assert.match(repair.label, /180°/);
 });
+
+test('computeVtonStageProgress renders single-shot 360° stages for Premium subscribers (KO & EN)', () => {
+  const koMid = computeVtonStageProgress({
+    aiLoading: true,
+    singleShot360: true,
+    elapsedMs: 5000,
+    equippedCount: 3,
+    lang: 'ko',
+  });
+  assert.equal(koMid.visible, true);
+  assert.equal(koMid.phase, 'front_anchor');
+  assert.equal(koMid.badge, '360° 피팅');
+  assert.match(koMid.label, /360°/);
+  assert.ok(koMid.progressPct >= 10 && koMid.progressPct <= 94);
+
+  const koAlign = computeVtonStageProgress({
+    aiLoading: true,
+    singleShot360: true,
+    elapsedMs: 12000,
+    equippedCount: 3,
+    lang: 'ko',
+  });
+  assert.ok(koAlign.progressPct > koMid.progressPct);
+  assert.match(koAlign.label, /8개 각도/);
+
+  const enFinal = computeVtonStageProgress({
+    aiLoading: true,
+    singleShot360: true,
+    elapsedMs: 20000,
+    equippedCount: 3,
+    lang: 'en',
+  });
+  assert.equal(enFinal.badge, '360° Fit');
+  assert.match(enFinal.label, /360°/);
+  assert.ok(enFinal.progressPct <= 94);
+});

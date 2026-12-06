@@ -70,6 +70,21 @@ describe('Studio status capsule (DESIGN.md v3 calm AI model fitting copy)', () =
     const spec = resolveStudioStatusCapsule('gemini_api_key_not_configured', 'en');
     assert.equal(spec.actionLabel, 'Enable AI model fitting');
   });
+
+  it('surfaces calm non-retry messages for quota limit and premium 360 gating', () => {
+    const quotaKo = resolveStudioStatusCapsule('daily_vton_quota_exceeded', 'ko');
+    assert.equal(quotaKo.action, null);
+    assert.equal(quotaKo.offerSample, false);
+    assert.match(quotaKo.message, /한도/);
+
+    const quotaEn = resolveStudioStatusCapsule('daily_vton_quota_exceeded', 'en');
+    assert.equal(quotaEn.action, null);
+    assert.match(quotaEn.message, /limit/i);
+
+    const premKo = resolveStudioStatusCapsule('premium_required_360', 'ko');
+    assert.equal(premKo.action, null);
+    assert.match(premKo.message, /360°/);
+  });
 });
 
 describe('Contextual 3D angle dock visibility', () => {

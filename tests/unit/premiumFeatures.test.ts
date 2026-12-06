@@ -6,6 +6,7 @@ import {
   PREMIUM_FEATURE_KEYS,
   getPremiumFeatureCopy,
   hasPremiumFeatureAccess,
+  hasStrictPremiumAccess,
 } from '../../src/shared/premiumFeatures.js';
 
 const FORBIDDEN_COPY_PATTERNS = [
@@ -47,6 +48,10 @@ describe('Premium Features Catalog & CBT Free Upgrade Access Gate', () => {
       true
     );
     assert.equal(
+      hasPremiumFeatureAccess({ id: 15, role: 'member', subscription_tier: 'premium' }),
+      true
+    );
+    assert.equal(
       hasPremiumFeatureAccess({ id: 1, role: 'admin', subscriptionTier: 'free' }),
       true
     );
@@ -60,6 +65,17 @@ describe('Premium Features Catalog & CBT Free Upgrade Access Gate', () => {
     );
     assert.equal(hasPremiumFeatureAccess(null), true);
     assert.equal(hasPremiumFeatureAccess(undefined), true);
+
+    // Strict premium access denies guests, sample demo, and site_demo while honoring premium/pro/admin
+    assert.equal(hasStrictPremiumAccess(null), false);
+    assert.equal(hasStrictPremiumAccess(undefined), false);
+    assert.equal(hasStrictPremiumAccess({ id: 2, role: 'site_demo', isSiteDemo: true, isPremium: true }), false);
+    assert.equal(hasStrictPremiumAccess({ id: 3, role: 'member', isSampleDemo: true, isPremium: true }), false);
+    assert.equal(hasStrictPremiumAccess({ id: 10, role: 'member', subscriptionTier: 'free' }), false);
+    assert.equal(hasStrictPremiumAccess({ id: 12, role: 'member', subscriptionTier: 'premium' }), true);
+    assert.equal(hasStrictPremiumAccess({ id: 13, role: 'member', subscription_tier: 'pro' }), true);
+    assert.equal(hasStrictPremiumAccess({ id: 14, role: 'member', isPremium: true }), true);
+    assert.equal(hasStrictPremiumAccess({ id: 1, role: 'admin', subscriptionTier: 'free' }), true);
   });
 
   it('defines complete KO/EN copy for all 9 premium feature keys and falls back to general', () => {

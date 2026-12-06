@@ -75,6 +75,7 @@ import {
   computeScrollbarLightingState,
   formatFirstLookCountdownSec,
   mapSignedTickToCanonicalSlice,
+  resolveInitialVtonSynthesisStrategy,
   shouldResumeIncompleteTurnaround,
 } from '../services/vtonProgressiveState.ts';
 import { SUB_SLOT_META_BY_KEY } from '../services/fittingRenderer.ts';
@@ -1758,11 +1759,22 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
     [resolvedAvatarHash, outfitComboId, effectiveWeather, normalizedScenarioKey, viewAngleDeg]
   );
 
+  const initialVtonStrategy = useMemo(
+    () =>
+      resolveInitialVtonSynthesisStrategy({
+        user,
+        isDemoAccount,
+        demoShowcaseEnabled,
+      }),
+    [user, isDemoAccount, demoShowcaseEnabled]
+  );
+
   const latestInputsRef = useRef({
     slots: vtonSlots,
     skinProfile,
     bodySpec,
     user,
+    initialVtonStrategy,
     avatarSpec,
     resolvedAvatarSpec,
     resolvedAvatarHash,
@@ -1791,6 +1803,7 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
       skinProfile,
       bodySpec,
       user,
+      initialVtonStrategy,
       avatarSpec,
       resolvedAvatarSpec,
       resolvedAvatarHash,
@@ -1927,6 +1940,7 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
         frontOnlyDegraded: Boolean(scenarioEntry?.frontOnlyDegraded),
         alreadyExhaustedRun: alreadyCompletedRun,
         demoShowcaseEnabled,
+        allowBackgroundResume: false,
       });
       forceBypassCacheRef.current = false;
       userApprovedGenRef.current = false;
@@ -2007,6 +2021,7 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
         cachedSlices: siblingMap,
         alreadyExhaustedRun: alreadyCompletedRun,
         demoShowcaseEnabled,
+        allowBackgroundResume: false,
       });
       recordScenarioVtonSnapshot(
         scenarioVtonKey,
@@ -2170,6 +2185,7 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
             frontOnlyDegraded: Boolean(existingSnap?.frontOnlyDegraded),
             alreadyExhaustedRun: alreadyCompletedRun,
             demoShowcaseEnabled,
+            allowBackgroundResume: false,
           });
 
           forceBypassCacheRef.current = false;
@@ -2442,6 +2458,13 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
       })}|sc:${liveSnap.normalizedScenarioKey}|${liveSnap.isStageOutdoor ? 'outdoor' : 'indoor'}`;
 
       try {
+        const synthStrategy =
+          liveSnap.initialVtonStrategy ||
+          resolveInitialVtonSynthesisStrategy({
+            user: liveSnap.user,
+            isDemoAccount,
+            demoShowcaseEnabled,
+          });
         const outcome = await synthesizeProgressiveMultiAngleVton(
           {
             slots: liveSnap.slots,
@@ -2453,9 +2476,10 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
             viewAngleDeg: 0,
             styleMode: liveSnap.styleMode,
             weather: liveSnap.weather,
-            turnaroundSheet: false,
-            frontOnlyFastMode: true,
-            turnaroundLayout: 'turnaround_4x2',
+            turnaroundSheet: synthStrategy.turnaroundSheet,
+            frontOnlyFastMode: synthStrategy.frontOnlyFastMode,
+            turnaroundLayout: synthStrategy.turnaroundLayout,
+            allowFrontFallbackOnPremiumDenied: synthStrategy.allowFrontFallbackOnPremiumDenied,
             theme: liveSnap.resolvedTheme,
             legacyMode: liveSnap.rawLegacyMode,
             saggingFit: Boolean(liveSnap.saggingFit),
@@ -2467,7 +2491,10 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
           {
             onAngleReady: (payload) => {
               if (controller.signal.aborted) return;
-              preloadImageUrls([payload.imageUrl]);
+              preloadImageUrls(
+                payload.allSlices ? Object.values(payload.allSlices) : [payload.imageUrl],
+                payload.imageUrl
+              );
               recordScenarioVtonSnapshot(
                 liveSnap.scenarioVtonKey,
                 payload.angleDeg,
@@ -3305,8 +3332,18 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
             commitAngleDeg(nextScroll.angle360);
             flashSwipeAngleBadge();
           }
-        } else {
-          showToast('turnaround_360_failed');
+        } else if (outcome.reason !== 'aborted') {
+          const surfaceReasons = new Set([
+            'daily_vton_quota_exceeded',
+            'premium_required_360',
+            'vton_timeout',
+            'backend_unavailable',
+          ]);
+          showToast(
+            outcome.reason && surfaceReasons.has(outcome.reason)
+              ? outcome.reason
+              : 'turnaround_360_failed'
+          );
         }
       } catch {
         showToast('turnaround_360_failed');
@@ -4057,6 +4094,7 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
           aiLoading: Boolean(aiLoading && !postLoginRevealActive),
           progressiveBgAnglesLoading: Boolean(progressiveBgAnglesLoading && !postLoginRevealActive),
           isRepairingAngle: Boolean(isRepairingAngle && !postLoginRevealActive),
+          singleShot360: initialVtonStrategy.singleShot360,
           readyAnglesCount: readyTurnaroundCount,
           totalAnglesCount: TURNAROUND_ANGLES.length,
           elapsedMs: vtonProgressElapsedMs,

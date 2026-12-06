@@ -104,6 +104,16 @@ export function formatStudioStatusMessage(reason: unknown, lang: StudioLang = 'k
       'Could not load 360° angles. Please try again'
     );
   }
+  if (code === 'daily_vton_quota_exceeded') {
+    return pick(lang, 'AI 피팅 이용 한도에 도달했어요', 'You reached your AI fitting limit');
+  }
+  if (code === 'premium_required_360') {
+    return pick(
+      lang,
+      '360° 피팅은 프리미엄 계정에서 이용할 수 있어요',
+      '360° fitting requires a Premium account'
+    );
+  }
   return pick(lang, '플랫레이 룩북으로 보여드릴게요', 'Showing your flat-lay lookbook');
 }
 
@@ -113,7 +123,13 @@ export function resolveStudioStatusCapsule(
   lang: StudioLang = 'ko'
 ): StudioStatusCapsuleSpec {
   const message = formatStudioStatusMessage(reason, lang);
-  if (reason === 'empty_outfit' || reason === 'generating_360' || reason === 'turnaround_360_failed') {
+  if (
+    reason === 'empty_outfit' ||
+    reason === 'generating_360' ||
+    reason === 'turnaround_360_failed' ||
+    reason === 'daily_vton_quota_exceeded' ||
+    reason === 'premium_required_360'
+  ) {
     return { message, action: null, actionLabel: '', offerSample: false };
   }
   if (reason === 'vton_timeout') {

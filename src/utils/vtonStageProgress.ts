@@ -8,6 +8,7 @@ export interface VtonStageProgressInput {
   aiLoading: boolean;
   progressiveBgAnglesLoading?: boolean;
   isRepairingAngle?: boolean;
+  singleShot360?: boolean;
   readyAnglesCount?: number;
   totalAnglesCount?: number;
   elapsedMs?: number;
@@ -32,8 +33,8 @@ function clamp(val: number, min: number, max: number): number {
 
 /**
  * Computes a smooth, stage-aware progress readout and percentage for the Studio fitting HUD pill.
- * - During 0° master anchor synthesis (`aiLoading`): advances smoothly along a realistic
- *   asymptotic time curve (10% -> 94%) across four clear fitting sub-stages.
+ * - During initial synthesis (`aiLoading`): advances smoothly along a realistic
+ *   asymptotic time curve (10% -> 94%) across four clear fitting sub-stages (front-only or single-shot 360°).
  * - During 360° background angle streaming (`progressiveBgAnglesLoading`): reflects the real
  *   `readyAnglesCount / totalAnglesCount` fraction plus gentle intra-wave movement (capped at 97%).
  * - During single-angle repair (`isRepairingAngle`): shows exact angle badge and repair progress.
@@ -65,8 +66,10 @@ export function computeVtonStageProgress(
   }
 
   if (input.aiLoading) {
-    // Smooth asymptotic progress: reaches ~28% by 2.4s, ~62% by 8.5s, ~84% by 15.5s, capped at 94%
-    const pct = Math.round(clamp(10 + (1 - Math.exp(-elapsed / 9000)) * 84, 10, 94));
+    const isDirect360 = Boolean(input.singleShot360);
+    const tauMs = isDirect360 ? 12000 : 9000;
+    // Smooth asymptotic progress capped at 94% until the render resolves
+    const pct = Math.round(clamp(10 + (1 - Math.exp(-elapsed / tauMs)) * 84, 10, 94));
     const itemCount = Math.max(0, Math.round(Number(input.equippedCount) || 0));
 
     let label: string;
@@ -78,6 +81,20 @@ export function computeVtonStageProgress(
         : itemCount > 0
           ? `착장 ${itemCount}종과 체형을 분석하고 있어요`
           : '착장과 체형을 분석하고 있어요';
+    } else if (isDirect360) {
+      if (elapsed < 9500) {
+        label = isEn
+          ? 'Generating your 360° look in one pass'
+          : '360° 전신 피팅을 한 번에 만들고 있어요';
+      } else if (elapsed < 17500) {
+        label = isEn
+          ? 'Aligning fit across all 8 angles'
+          : '앞·옆·뒤 8개 각도의 핏을 맞추고 있어요';
+      } else {
+        label = isEn
+          ? 'Finalizing your 360° look'
+          : '360° 피팅을 마무리하고 있어요';
+      }
     } else if (elapsed < 8500) {
       label = isEn
         ? 'Generating AI virtual try-on'
@@ -95,7 +112,7 @@ export function computeVtonStageProgress(
     return {
       visible: true,
       phase: 'front_anchor',
-      badge: isEn ? 'AI Fit' : 'AI 피팅',
+      badge: isDirect360 ? (isEn ? '360° Fit' : '360° 피팅') : isEn ? 'AI Fit' : 'AI 피팅',
       label,
       progressPct: pct,
       readyAnglesCount: ready,

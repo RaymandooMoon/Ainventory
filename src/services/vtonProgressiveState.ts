@@ -1,4 +1,36 @@
+import { hasStrictPremiumAccess } from '../shared/premiumFeatures.js';
 import type { TurnaroundAngleDeg } from './vton2DService.ts';
+
+export interface InitialVtonSynthesisStrategy {
+  readonly turnaroundSheet: boolean;
+  readonly frontOnlyFastMode: boolean;
+  readonly turnaroundLayout: 'turnaround_4x2';
+  readonly singleShot360: boolean;
+  readonly allowFrontFallbackOnPremiumDenied: boolean;
+}
+
+/**
+ * Decides the initial Studio VTON synthesis strategy:
+ * - Authenticated Premium / Pro / Admin subscribers generate the full 8-angle 360° 4x2 sheet
+ *   in a single API call instead of paying for a separate 0° front pass first.
+ * - Free accounts, guests, and demo sessions render a fast 0° front view first and unlock 360° on demand.
+ */
+export function resolveInitialVtonSynthesisStrategy(params: {
+  user: Record<string, unknown> | null | undefined;
+  isDemoAccount?: boolean;
+  demoShowcaseEnabled?: boolean;
+}): InitialVtonSynthesisStrategy {
+  const singleShot360 = Boolean(
+    !params.isDemoAccount && !params.demoShowcaseEnabled && hasStrictPremiumAccess(params.user)
+  );
+  return {
+    turnaroundSheet: singleShot360,
+    frontOnlyFastMode: !singleShot360,
+    turnaroundLayout: 'turnaround_4x2',
+    singleShot360,
+    allowFrontFallbackOnPremiumDenied: singleShot360,
+  };
+}
 
 /**
  * First-Look Delay ("초견 시간"):
@@ -57,8 +89,14 @@ export function shouldResumeIncompleteTurnaround(params: {
   frontOnlyDegraded?: boolean;
   alreadyExhaustedRun?: boolean;
   demoShowcaseEnabled?: boolean;
+  allowBackgroundResume?: boolean;
 }): boolean {
-  if (params.frontOnlyDegraded || params.alreadyExhaustedRun || params.demoShowcaseEnabled) {
+  if (
+    params.allowBackgroundResume === false ||
+    params.frontOnlyDegraded ||
+    params.alreadyExhaustedRun ||
+    params.demoShowcaseEnabled
+  ) {
     return false;
   }
   return !hasCompleteTurnaroundSlices(params.cachedSlices);
