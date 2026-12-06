@@ -964,6 +964,39 @@ function ItemDetailContent({
         <button
           type="button"
           className="sc-secondary-pill"
+          style={{ width: '100%', justifyContent: 'center', marginTop: 8 }}
+          onClick={async () => {
+            triggerHaptic('selection');
+            showToast?.(tx(lang, 'AI 스튜디오 보정을 시작합니다...', 'Starting AI Studio refinement...'));
+            try {
+              const res = await apiFetch('/garments/studio-cutout', {
+                method: 'POST',
+                body: JSON.stringify({
+                  image_data: garment.image_url,
+                  category: garment.category,
+                  side: 'front',
+                  color_name: garment.color_name,
+                  material: garment.fabric,
+                }),
+              });
+              if (res?.studioImageDataUrl) {
+                onUpdated?.({ ...garment, image_url: res.studioImageDataUrl });
+                showToast?.(tx(lang, 'AI 스튜디오 보정이 완료되었습니다.', 'AI Studio refinement complete.'));
+              }
+            } catch (err) {
+              showToast?.(tx(lang, '보정에 실패했습니다.', 'Refinement failed.'));
+            }
+          }}
+        >
+          <WashingMachine size={15} aria-hidden="true" />
+          <span>{tx(lang, 'AI 스튜디오 보정 (로고 복원)', 'AI Studio Refinement (Logo Restore)')}</span>
+        </button>
+      )}
+
+      {!isWishlistItem && (
+        <button
+          type="button"
+          className="sc-secondary-pill"
           data-item-resale-kit-btn="true"
           style={{ width: '100%', justifyContent: 'center' }}
           onClick={() => {
