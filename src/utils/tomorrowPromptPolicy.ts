@@ -41,7 +41,7 @@ export function resolveTimeOfDayPhase(
   return 'night';
 }
 
-export function resolveEffectiveClientTimeOfDay(date: Date = new Date()): TimeOfDayPhase {
+export function readExplicitClientTodOverride(): TimeOfDayPhase | null {
   if (typeof window !== 'undefined') {
     const validPhases: ReadonlySet<string> = new Set(['sunrise', 'day', 'sunset', 'night']);
     try {
@@ -63,7 +63,11 @@ export function resolveEffectiveClientTimeOfDay(date: Date = new Date()): TimeOf
       return winOverride as TimeOfDayPhase;
     }
   }
-  return resolveTimeOfDayPhase(date);
+  return null;
+}
+
+export function resolveEffectiveClientTimeOfDay(date: Date = new Date()): TimeOfDayPhase {
+  return readExplicitClientTodOverride() ?? resolveTimeOfDayPhase(date);
 }
 
 export function formatWeatherCapsuleDateTime(

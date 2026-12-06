@@ -20,14 +20,18 @@ import {
  * + exact 4-corner CSS border-radius SDF clipping.
  */
 
-const WEATHER_GLASS_PANE_SELECTOR = [
+export const WEATHER_GLASS_PANE_SELECTOR = [
   // Compact Floating Glass Docks, Pills & Opacity-Synced Stage HUD (never covers garment picker or outer viewport)
   '#floating-glass-tabbar',
   '.atelier-weather-capsule',
   '.cbt-cloud-fab',
   '.studio-hud-left-slot button',
+  '.studio-top-left-vton-utility-stack a',
+  '.studio-top-left-vton-utility-stack button',
+  '.studio-stage-blur-switcher',
   '.studio-vton-staged-bar',
   '[data-bottom-left-hud="true"] button',
+  '.studio-bottom-right-add-btn',
   '[data-stage-look-switcher="true"]',
   '.studio-angle-scroll-dock',
   '[data-mobile-wardrobe-trigger="true"]',
@@ -681,7 +685,14 @@ export default function WeatherGlassThreeOverlay() {
       childList: true,
       subtree: true,
       attributes: true,
-      attributeFilter: ['class', 'data-sheet-panel', 'data-site-theme', 'aria-modal'],
+      attributeFilter: [
+        'class',
+        'data-sheet-panel',
+        'data-site-theme',
+        'data-lookbook-overlay',
+        'data-stage-view',
+        'aria-modal',
+      ],
     });
 
     refreshPaneCandidates();

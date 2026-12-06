@@ -1,4 +1,4 @@
-import React, { useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertCircle,
   Barcode,
@@ -75,6 +75,8 @@ export default function NewAcquisitionWizard({
   fallbackClosetKey,
   defaultSaveTarget = 'wishlist',
   lang = 'ko',
+  initialDraft = null,
+  onDraftChange,
   onBackToChoice,
   onSwitchToExisting,
   onRegistered,
@@ -82,41 +84,105 @@ export default function NewAcquisitionWizard({
   showToast,
 }) {
   const isEn = lang === 'en';
-  const [channel, setChannel] = useState('offline'); // 'offline' | 'online'
-  const [onlineInputMode, setOnlineInputMode] = useState('url'); // 'url' | 'capture'
+  const [channel, setChannel] = useState(() =>
+    initialDraft?.channel === 'online' ? 'online' : 'offline'
+  ); // 'offline' | 'online'
+  const [onlineInputMode, setOnlineInputMode] = useState(() =>
+    initialDraft?.onlineInputMode === 'capture' ? 'capture' : 'url'
+  ); // 'url' | 'capture'
 
   // Offline tag/barcode state
-  const [tagPrimaryImg, setTagPrimaryImg] = useState(null);
-  const [tagSecondaryImg, setTagSecondaryImg] = useState(null);
-  const [detectedBarcode, setDetectedBarcode] = useState('');
-  const [manualQuery, setManualQuery] = useState('');
+  const [tagPrimaryImg, setTagPrimaryImg] = useState(() => initialDraft?.tagPrimaryImg ?? null);
+  const [tagSecondaryImg, setTagSecondaryImg] = useState(() => initialDraft?.tagSecondaryImg ?? null);
+  const [detectedBarcode, setDetectedBarcode] = useState(() => initialDraft?.detectedBarcode ?? '');
+  const [manualQuery, setManualQuery] = useState(() => initialDraft?.manualQuery ?? '');
 
   // Online URL & capture state
-  const [productUrl, setProductUrl] = useState('');
-  const [captureNotice, setCaptureNotice] = useState('');
-  const [screenshots, setScreenshots] = useState({
-    main: null,
-    back: null,
-    size: null,
-    care: null,
-  });
+  const [productUrl, setProductUrl] = useState(() => initialDraft?.productUrl ?? '');
+  const [captureNotice, setCaptureNotice] = useState(() => initialDraft?.captureNotice ?? '');
+  const [screenshots, setScreenshots] = useState(() => ({
+    main: initialDraft?.screenshots?.main ?? null,
+    back: initialDraft?.screenshots?.back ?? null,
+    size: initialDraft?.screenshots?.size ?? null,
+    care: initialDraft?.screenshots?.care ?? null,
+  }));
 
   // Lookup & Review state
   const [busy, setBusy] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
-  const [lookupToken, setLookupToken] = useState('');
-  const [snapshot, setSnapshot] = useState(null);
-  const [duplicateCheck, setDuplicateCheck] = useState(null);
-  const [selectedSize, setSelectedSize] = useState('');
-  const [personalNote, setPersonalNote] = useState('');
-  const [saveTarget, setSaveTarget] = useState(() =>
-    defaultSaveTarget === 'closet' || !wishlistClosetKey ? 'closet' : 'wishlist'
-  );
-  const [proofMode, setProofMode] = useState('live_camera'); // 'live_camera' | 'receipt'
+  const [lookupToken, setLookupToken] = useState(() => initialDraft?.lookupToken ?? '');
+  const [snapshot, setSnapshot] = useState(() => initialDraft?.snapshot ?? null);
+  const [duplicateCheck, setDuplicateCheck] = useState(() => initialDraft?.duplicateCheck ?? null);
+  const [selectedSize, setSelectedSize] = useState(() => initialDraft?.selectedSize ?? '');
+  const [personalNote, setPersonalNote] = useState(() => initialDraft?.personalNote ?? '');
+  const [saveTarget, setSaveTarget] = useState(() => {
+    if (initialDraft?.saveTarget === 'closet' || initialDraft?.saveTarget === 'wishlist') {
+      return initialDraft.saveTarget === 'wishlist' && !wishlistClosetKey
+        ? 'closet'
+        : initialDraft.saveTarget;
+    }
+    return defaultSaveTarget === 'closet' || !wishlistClosetKey ? 'closet' : 'wishlist';
+  });
+  const [proofMode, setProofMode] = useState(() =>
+    initialDraft?.proofMode === 'receipt' ? 'receipt' : 'live_camera'
+  ); // 'live_camera' | 'receipt'
   const [liveCameraOpen, setLiveCameraOpen] = useState(false);
-  const [liveCaptureProof, setLiveCaptureProof] = useState(null);
-  const [receiptImageData, setReceiptImageData] = useState('');
+  const [liveCaptureProof, setLiveCaptureProof] = useState(
+    () => initialDraft?.liveCaptureProof ?? null
+  );
+  const [receiptImageData, setReceiptImageData] = useState(
+    () => initialDraft?.receiptImageData ?? ''
+  );
   const [saving, setSaving] = useState(false);
+
+  const onDraftChangeRef = useRef(onDraftChange);
+  useEffect(() => {
+    onDraftChangeRef.current = onDraftChange;
+  }, [onDraftChange]);
+
+  useEffect(() => {
+    if (saving) return;
+    onDraftChangeRef.current?.({
+      channel,
+      onlineInputMode,
+      tagPrimaryImg,
+      tagSecondaryImg,
+      detectedBarcode,
+      manualQuery,
+      productUrl,
+      captureNotice,
+      screenshots,
+      lookupToken,
+      snapshot,
+      duplicateCheck,
+      selectedSize,
+      personalNote,
+      saveTarget,
+      proofMode,
+      liveCaptureProof,
+      receiptImageData,
+    });
+  }, [
+    saving,
+    channel,
+    onlineInputMode,
+    tagPrimaryImg,
+    tagSecondaryImg,
+    detectedBarcode,
+    manualQuery,
+    productUrl,
+    captureNotice,
+    screenshots,
+    lookupToken,
+    snapshot,
+    duplicateCheck,
+    selectedSize,
+    personalNote,
+    saveTarget,
+    proofMode,
+    liveCaptureProof,
+    receiptImageData,
+  ]);
 
   const tagPrimaryRef = useRef(null);
   const tagSecondaryRef = useRef(null);

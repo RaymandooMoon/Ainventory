@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowLeft,
   ArrowRight,
@@ -8,6 +8,7 @@ import {
   Globe,
   Loader2,
   Lock,
+  RotateCcw,
   ScanLine,
   Search,
   ShieldCheck,
@@ -28,6 +29,15 @@ import {
   prepareUploadPreview,
   runOnDeviceMlCutout,
 } from '../services/backgroundRemovalService.ts';
+import {
+  buildDraftSummaryTitle,
+  clearGarmentDraft,
+  getGarmentDraftSync,
+  hasMeaningfulGarmentDraft,
+  loadGarmentDraft,
+  normalizeDraftScopeKey,
+  saveGarmentDraft,
+} from '../services/garmentDraftStore.ts';
 import { apiFetch } from '../utils/api.ts';
 import { localizeApiMessage, tx } from '../utils/i18n.ts';
 import { triggerHaptic } from '../utils/nativeBridge.ts';
@@ -107,6 +117,8 @@ function AddGarmentForm({
   isWishlistMode = false,
   isSharedCloset = false,
   lang = 'ko',
+  initialDraft = null,
+  onDraftChange,
   onClose,
   onRegistered,
   showToast,
@@ -120,7 +132,9 @@ function AddGarmentForm({
   const careLabelCameraRef = useRef(null);
 
   const mountedRef = useRef(true);
-  const dirtyFieldsRef = useRef(new Set());
+  const dirtyFieldsRef = useRef(
+    new Set(Array.isArray(initialDraft?.dirtyFields) ? initialDraft.dirtyFields : [])
+  );
   const cutoutRunIdRef = useRef(0);
 
   useEffect(() => {
@@ -132,36 +146,72 @@ function AddGarmentForm({
   }, []);
 
   // Step state: 0 = Live Capture, 1 = Core, 2 = Wearing Details & Fit, 3 = Purchase & Care
-  const [step, setStep] = useState(0);
+  const [step, setStep] = useState(() =>
+    typeof initialDraft?.step === 'number' && initialDraft.step >= 0 && initialDraft.step <= 3
+      ? initialDraft.step
+      : 0
+  );
   const [liveCameraOpen, setLiveCameraOpen] = useState(false);
-  const [captureProofToken, setCaptureProofToken] = useState('');
+  const [captureProofToken, setCaptureProofToken] = useState(
+    () => initialDraft?.captureProofToken ?? ''
+  );
 
   // Captured raw compressed previews
-  const [frontPreview, setFrontPreview] = useState(null);
-  const [backPreview, setBackPreview] = useState(null);
-  const [neckTagPreview, setNeckTagPreview] = useState(null);
-  const [careLabelPreview, setCareLabelPreview] = useState(null);
+  const [frontPreview, setFrontPreview] = useState(() => initialDraft?.frontPreview ?? null);
+  const [backPreview, setBackPreview] = useState(() => initialDraft?.backPreview ?? null);
+  const [neckTagPreview, setNeckTagPreview] = useState(() => initialDraft?.neckTagPreview ?? null);
+  const [careLabelPreview, setCareLabelPreview] = useState(
+    () => initialDraft?.careLabelPreview ?? null
+  );
   const [loadingSlot, setLoadingSlot] = useState('');
 
   // Background cutout pipeline state
-  const [activePreviewSide, setActivePreviewSide] = useState('front');
-  const [showOriginal, setShowOriginal] = useState(false);
-  const [frontCutout, setFrontCutout] = useState(null);
-  const [backCutout, setBackCutout] = useState(null);
-  const [cutoutStatusFront, setCutoutStatusFront] = useState('idle');
-  const [cutoutStatusBack, setCutoutStatusBack] = useState('idle');
-  const [needsStudioFront, setNeedsStudioFront] = useState(false);
-  const [needsStudioBack, setNeedsStudioBack] = useState(false);
+  const [activePreviewSide, setActivePreviewSide] = useState(() =>
+    initialDraft?.activePreviewSide === 'back' ? 'back' : 'front'
+  );
+  const [showOriginal, setShowOriginal] = useState(() => Boolean(initialDraft?.showOriginal));
+  const [frontCutout, setFrontCutout] = useState(() => initialDraft?.frontCutout ?? null);
+  const [backCutout, setBackCutout] = useState(() => initialDraft?.backCutout ?? null);
+  const [cutoutStatusFront, setCutoutStatusFront] = useState(() =>
+    initialDraft?.cutoutStatusFront === 'processing'
+      ? 'idle'
+      : initialDraft?.cutoutStatusFront ?? 'idle'
+  );
+  const [cutoutStatusBack, setCutoutStatusBack] = useState(() =>
+    initialDraft?.cutoutStatusBack === 'processing'
+      ? 'idle'
+      : initialDraft?.cutoutStatusBack ?? 'idle'
+  );
+  const [needsStudioFront, setNeedsStudioFront] = useState(() =>
+    Boolean(initialDraft?.needsStudioFront)
+  );
+  const [needsStudioBack, setNeedsStudioBack] = useState(() =>
+    Boolean(initialDraft?.needsStudioBack)
+  );
   const [studioBusySide, setStudioBusySide] = useState('');
-  const [cutoutSource, setCutoutSource] = useState('local_ml');
+  const [cutoutSource, setCutoutSource] = useState(
+    () => initialDraft?.cutoutSource ?? 'local_ml'
+  );
 
   // AI analysis + Official Brand DB Lookup & Sync Modal state
-  const [analysisStatus, setAnalysisStatus] = useState('idle'); // idle | analyzing | ready | fallback
-  const [analysisNote, setAnalysisNote] = useState('');
-  const [webLookupStatus, setWebLookupStatus] = useState('idle'); // idle | searching | found | not_found | applied_all | applied_info_only | dismissed
-  const [webMatch, setWebMatch] = useState(null);
-  const [officialImageCutout, setOfficialImageCutout] = useState(null);
-  const [usingOfficialPhoto, setUsingOfficialPhoto] = useState(false);
+  const [analysisStatus, setAnalysisStatus] = useState(() =>
+    initialDraft?.analysisStatus === 'analyzing'
+      ? 'idle'
+      : initialDraft?.analysisStatus ?? 'idle'
+  ); // idle | analyzing | ready | fallback
+  const [analysisNote, setAnalysisNote] = useState(() => initialDraft?.analysisNote ?? '');
+  const [webLookupStatus, setWebLookupStatus] = useState(() =>
+    initialDraft?.webLookupStatus === 'searching'
+      ? 'idle'
+      : initialDraft?.webLookupStatus ?? 'idle'
+  ); // idle | searching | found | not_found | applied_all | applied_info_only | dismissed
+  const [webMatch, setWebMatch] = useState(() => initialDraft?.webMatch ?? null);
+  const [officialImageCutout, setOfficialImageCutout] = useState(
+    () => initialDraft?.officialImageCutout ?? null
+  );
+  const [usingOfficialPhoto, setUsingOfficialPhoto] = useState(() =>
+    Boolean(initialDraft?.usingOfficialPhoto)
+  );
   const [syncModalOpen, setSyncModalOpen] = useState(false);
   const [labelSearchBusy, setLabelSearchBusy] = useState(false);
 
@@ -171,41 +221,177 @@ function AddGarmentForm({
   );
 
   // Step 1: Core attributes
-  const [category, setCategory] = useState('bottom');
-  const [subcategory, setSubcategory] = useState('trousers');
-  const [name, setName] = useState('');
-  const [colorName, setColorName] = useState('차콜');
-  const [colorHex, setColorHex] = useState('#3B3D42');
-  const [material, setMaterial] = useState('Cotton');
-  const [textureFeel, setTextureFeel] = useState('soft');
-  const [fit, setFit] = useState('relaxed');
-  const [hasStrap, setHasStrap] = useState(true);
-  const [bagCarryStyle, setBagCarryStyle] = useState('shoulder');
+  const [category, setCategory] = useState(() => initialDraft?.category ?? 'bottom');
+  const [subcategory, setSubcategory] = useState(() => initialDraft?.subcategory ?? 'trousers');
+  const [name, setName] = useState(() => initialDraft?.name ?? '');
+  const [colorName, setColorName] = useState(() => initialDraft?.colorName ?? '차콜');
+  const [colorHex, setColorHex] = useState(() => initialDraft?.colorHex ?? '#3B3D42');
+  const [material, setMaterial] = useState(() => initialDraft?.material ?? 'Cotton');
+  const [textureFeel, setTextureFeel] = useState(() => initialDraft?.textureFeel ?? 'soft');
+  const [fit, setFit] = useState(() => initialDraft?.fit ?? 'relaxed');
+  const [hasStrap, setHasStrap] = useState(() =>
+    typeof initialDraft?.hasStrap === 'boolean' ? initialDraft.hasStrap : true
+  );
+  const [bagCarryStyle, setBagCarryStyle] = useState(
+    () => initialDraft?.bagCarryStyle ?? 'shoulder'
+  );
 
   // Step 2: Wearing details, seasons, mood, fit note
-  const [garmentDetails, setGarmentDetails] = useState({});
-  const [seasons, setSeasons] = useState(['봄', '가을']);
-  const [thickness, setThickness] = useState('medium');
-  const [waterResistant, setWaterResistant] = useState(false);
-  const [styleMood, setStyleMood] = useState('minimal');
-  const [formality, setFormality] = useState('smart');
-  const [fitNote, setFitNote] = useState('');
+  const [garmentDetails, setGarmentDetails] = useState(() => initialDraft?.garmentDetails ?? {});
+  const [seasons, setSeasons] = useState(() =>
+    Array.isArray(initialDraft?.seasons) && initialDraft.seasons.length > 0
+      ? [...initialDraft.seasons]
+      : ['봄', '가을']
+  );
+  const [thickness, setThickness] = useState(() => initialDraft?.thickness ?? 'medium');
+  const [waterResistant, setWaterResistant] = useState(() =>
+    Boolean(initialDraft?.waterResistant)
+  );
+  const [styleMood, setStyleMood] = useState(() => initialDraft?.styleMood ?? 'minimal');
+  const [formality, setFormality] = useState(() => initialDraft?.formality ?? 'smart');
+  const [fitNote, setFitNote] = useState(() => initialDraft?.fitNote ?? '');
 
   // Step 3: Optional purchase & care metadata
-  const [brand, setBrand] = useState('');
-  const [productCode, setProductCode] = useState('');
-  const [price, setPrice] = useState('');
-  const [purchaseDate, setPurchaseDate] = useState('');
-  const [purchaseStore, setPurchaseStore] = useState('');
-  const [ownershipScope, setOwnershipScope] = useState('personal');
-  const [wishlistUrl, setWishlistUrl] = useState('');
-  const [wishlistPriority, setWishlistPriority] = useState('medium');
-  const [size, setSize] = useState('');
-  const [materialComposition, setMaterialComposition] = useState('');
-  const [careTip, setCareTip] = useState('');
-  const [careProfileOverride, setCareProfileOverride] = useState(null);
-  const [officialSourceUrl, setOfficialSourceUrl] = useState('');
+  const [brand, setBrand] = useState(() => initialDraft?.brand ?? '');
+  const [productCode, setProductCode] = useState(() => initialDraft?.productCode ?? '');
+  const [price, setPrice] = useState(() => initialDraft?.price ?? '');
+  const [purchaseDate, setPurchaseDate] = useState(() => initialDraft?.purchaseDate ?? '');
+  const [purchaseStore, setPurchaseStore] = useState(() => initialDraft?.purchaseStore ?? '');
+  const [ownershipScope, setOwnershipScope] = useState(
+    () => initialDraft?.ownershipScope ?? 'personal'
+  );
+  const [wishlistUrl, setWishlistUrl] = useState(() => initialDraft?.wishlistUrl ?? '');
+  const [wishlistPriority, setWishlistPriority] = useState(
+    () => initialDraft?.wishlistPriority ?? 'medium'
+  );
+  const [size, setSize] = useState(() => initialDraft?.size ?? '');
+  const [materialComposition, setMaterialComposition] = useState(
+    () => initialDraft?.materialComposition ?? ''
+  );
+  const [careTip, setCareTip] = useState(() => initialDraft?.careTip ?? '');
+  const [careProfileOverride, setCareProfileOverride] = useState(
+    () => initialDraft?.careProfileOverride ?? null
+  );
+  const [officialSourceUrl, setOfficialSourceUrl] = useState(
+    () => initialDraft?.officialSourceUrl ?? ''
+  );
   const [submitting, setSubmitting] = useState(false);
+
+  const onDraftChangeRef = useRef(onDraftChange);
+  useEffect(() => {
+    onDraftChangeRef.current = onDraftChange;
+  }, [onDraftChange]);
+
+  useEffect(() => {
+    if (submitting) return;
+    onDraftChangeRef.current?.({
+      step,
+      captureProofToken,
+      frontPreview,
+      backPreview,
+      neckTagPreview,
+      careLabelPreview,
+      activePreviewSide,
+      showOriginal,
+      frontCutout,
+      backCutout,
+      cutoutStatusFront,
+      cutoutStatusBack,
+      needsStudioFront,
+      needsStudioBack,
+      cutoutSource,
+      analysisStatus,
+      analysisNote,
+      webLookupStatus,
+      webMatch,
+      officialImageCutout,
+      usingOfficialPhoto,
+      dirtyFields: Array.from(dirtyFieldsRef.current),
+      category,
+      subcategory,
+      name,
+      colorName,
+      colorHex,
+      material,
+      textureFeel,
+      fit,
+      hasStrap,
+      bagCarryStyle,
+      garmentDetails,
+      seasons,
+      thickness,
+      waterResistant,
+      styleMood,
+      formality,
+      fitNote,
+      brand,
+      productCode,
+      price,
+      purchaseDate,
+      purchaseStore,
+      ownershipScope,
+      wishlistUrl,
+      wishlistPriority,
+      size,
+      materialComposition,
+      careTip,
+      careProfileOverride,
+      officialSourceUrl,
+    });
+  }, [
+    submitting,
+    step,
+    captureProofToken,
+    frontPreview,
+    backPreview,
+    neckTagPreview,
+    careLabelPreview,
+    activePreviewSide,
+    showOriginal,
+    frontCutout,
+    backCutout,
+    cutoutStatusFront,
+    cutoutStatusBack,
+    needsStudioFront,
+    needsStudioBack,
+    cutoutSource,
+    analysisStatus,
+    analysisNote,
+    webLookupStatus,
+    webMatch,
+    officialImageCutout,
+    usingOfficialPhoto,
+    category,
+    subcategory,
+    name,
+    colorName,
+    colorHex,
+    material,
+    textureFeel,
+    fit,
+    hasStrap,
+    bagCarryStyle,
+    garmentDetails,
+    seasons,
+    thickness,
+    waterResistant,
+    styleMood,
+    formality,
+    fitNote,
+    brand,
+    productCode,
+    price,
+    purchaseDate,
+    purchaseStore,
+    ownershipScope,
+    wishlistUrl,
+    wishlistPriority,
+    size,
+    materialComposition,
+    careTip,
+    careProfileOverride,
+    officialSourceUrl,
+  ]);
 
   const effectiveCareProfile = useMemo(() => {
     const inferred = inferGarmentCareProfile({
@@ -2676,9 +2862,125 @@ function AddGarmentModalContent({
   onRegistered,
   showToast,
 }) {
-  const [entryMode, setEntryMode] = useState('choose'); // 'choose' | 'new_acquisition' | 'existing'
   const effectiveRealCloset = realClosetKey || activeCloset;
   const effectiveWishlistCloset = wishlistClosetKey || activeCloset;
+  const draftScopeKey = normalizeDraftScopeKey(effectiveRealCloset || activeCloset);
+
+  const [savedDraft, setSavedDraft] = useState(() => getGarmentDraftSync(draftScopeKey));
+  const [entryMode, setEntryMode] = useState(() => {
+    const syncDraft = getGarmentDraftSync(draftScopeKey);
+    return syncDraft ? syncDraft.entryMode : 'choose';
+  }); // 'choose' | 'new_acquisition' | 'existing'
+  const [resumedBannerVisible, setResumedBannerVisible] = useState(() =>
+    Boolean(getGarmentDraftSync(draftScopeKey))
+  );
+  const [formResetNonce, setFormResetNonce] = useState(0);
+  const userTouchedModeRef = useRef(Boolean(getGarmentDraftSync(draftScopeKey)));
+  const registeredJustNowRef = useRef(false);
+
+  // Hydrate persisted IndexedDB draft after a mobile browser tab reload if memory was empty
+  useEffect(() => {
+    let active = true;
+    if (getGarmentDraftSync(draftScopeKey)) return undefined;
+    loadGarmentDraft(draftScopeKey).then((hydrated) => {
+      if (!active || !hydrated || userTouchedModeRef.current) return;
+      setSavedDraft(hydrated);
+      setEntryMode(hydrated.entryMode);
+      setResumedBannerVisible(true);
+      setFormResetNonce((n) => n + 1);
+    });
+    return () => {
+      active = false;
+    };
+  }, [draftScopeKey]);
+
+  const handleExistingDraftChange = useCallback(
+    (existingPayload) => {
+      if (registeredJustNowRef.current) return;
+      const nextDraft = {
+        version: 1,
+        scopeKey: draftScopeKey,
+        entryMode: 'existing',
+        updatedAt: Date.now(),
+        existing: existingPayload,
+      };
+      if (!hasMeaningfulGarmentDraft(nextDraft)) {
+        const current = getGarmentDraftSync(draftScopeKey);
+        if (current?.entryMode === 'existing') {
+          clearGarmentDraft(draftScopeKey);
+          setSavedDraft(null);
+        }
+        return;
+      }
+      saveGarmentDraft(nextDraft);
+      setSavedDraft(nextDraft);
+    },
+    [draftScopeKey]
+  );
+
+  const handleNewAcquisitionDraftChange = useCallback(
+    (newAcqPayload) => {
+      if (registeredJustNowRef.current) return;
+      const nextDraft = {
+        version: 1,
+        scopeKey: draftScopeKey,
+        entryMode: 'new_acquisition',
+        updatedAt: Date.now(),
+        newAcquisition: newAcqPayload,
+      };
+      if (!hasMeaningfulGarmentDraft(nextDraft)) {
+        const current = getGarmentDraftSync(draftScopeKey);
+        if (current?.entryMode === 'new_acquisition') {
+          clearGarmentDraft(draftScopeKey);
+          setSavedDraft(null);
+        }
+        return;
+      }
+      saveGarmentDraft(nextDraft);
+      setSavedDraft(nextDraft);
+    },
+    [draftScopeKey]
+  );
+
+  const handleDiscardDraft = useCallback(() => {
+    triggerHaptic('selection');
+    userTouchedModeRef.current = true;
+    clearGarmentDraft(draftScopeKey);
+    setSavedDraft(null);
+    setResumedBannerVisible(false);
+    setEntryMode('choose');
+    setFormResetNonce((n) => n + 1);
+    showToast?.(tx(lang, '임시 저장한 등록 정보를 비웠어요.', 'Cleared your saved draft.'));
+  }, [draftScopeKey, lang, showToast]);
+
+  const handleCompletedRegistration = useCallback(
+    (created, savedToWish, xpAwards) => {
+      registeredJustNowRef.current = true;
+      clearGarmentDraft(draftScopeKey);
+      setSavedDraft(null);
+      setResumedBannerVisible(false);
+      onRegistered?.(created, Boolean(savedToWish), xpAwards);
+    },
+    [draftScopeKey, onRegistered]
+  );
+
+  const handleSafeClose = useCallback(() => {
+    if (!registeredJustNowRef.current && hasMeaningfulGarmentDraft(getGarmentDraftSync(draftScopeKey))) {
+      showToast?.(
+        tx(
+          lang,
+          '작성 중인 옷 정보를 임시 저장했어요. + 버튼으로 이어서 등록할 수 있어요.',
+          'Draft saved. Tap + anytime to resume.'
+        )
+      );
+    }
+    onClose?.();
+  }, [draftScopeKey, lang, onClose, showToast]);
+
+  const draftSummaryTitle = useMemo(
+    () => buildDraftSummaryTitle(savedDraft, lang === 'en' ? 'en' : 'ko'),
+    [savedDraft, lang]
+  );
 
   const modalTitle =
     entryMode === 'new_acquisition'
@@ -2690,13 +2992,51 @@ function AddGarmentModalContent({
   return (
     <ResponsiveSheetModal
       open
-      onClose={onClose}
+      onClose={handleSafeClose}
       lang={lang}
       title={modalTitle}
       maxWidth={540}
+      dragDismissFromHandleOnly={entryMode !== 'choose'}
     >
       {entryMode === 'choose' ? (
         <div className="acq-chooser-wrap" data-acq-entry-chooser="true">
+          {savedDraft && hasMeaningfulGarmentDraft(savedDraft) && (
+            <div className="acq-draft-resume-card" data-garment-draft-resume-card="true">
+              <div className="acq-draft-banner-copy">
+                <span className="acq-draft-banner-title">
+                  <RotateCcw size={13} aria-hidden="true" />
+                  <span>{tx(lang, '등록 중이던 옷 이어서 하기', 'Resume in-progress item')}</span>
+                </span>
+                {draftSummaryTitle && (
+                  <span className="acq-draft-banner-sub">{draftSummaryTitle}</span>
+                )}
+              </div>
+              <div className="acq-draft-banner-actions">
+                <button
+                  type="button"
+                  className="acq-draft-action-btn is-primary"
+                  data-garment-draft-resume-btn="true"
+                  onClick={() => {
+                    triggerHaptic('selection');
+                    userTouchedModeRef.current = true;
+                    setEntryMode(savedDraft.entryMode);
+                    setResumedBannerVisible(true);
+                  }}
+                >
+                  {tx(lang, '이어서 등록', 'Resume')}
+                </button>
+                <button
+                  type="button"
+                  className="acq-draft-action-btn"
+                  data-garment-draft-discard="true"
+                  onClick={handleDiscardDraft}
+                >
+                  {tx(lang, '삭제', 'Discard')}
+                </button>
+              </div>
+            </div>
+          )}
+
           <div className="acq-chooser-head">
             <h3 className="acq-chooser-title">
               {tx(lang, '어떤 방식으로 등록할까요?', 'How would you like to add this item?')}
@@ -2717,6 +3057,8 @@ function AddGarmentModalContent({
               data-acq-entry="new_acquisition"
               onClick={() => {
                 triggerHaptic('selection');
+                userTouchedModeRef.current = true;
+                setResumedBannerVisible(savedDraft?.entryMode === 'new_acquisition');
                 setEntryMode('new_acquisition');
               }}
             >
@@ -2748,6 +3090,8 @@ function AddGarmentModalContent({
               data-acq-entry="existing"
               onClick={() => {
                 triggerHaptic('selection');
+                userTouchedModeRef.current = true;
+                setResumedBannerVisible(savedDraft?.entryMode === 'existing');
                 setEntryMode('existing');
               }}
             >
@@ -2775,28 +3119,80 @@ function AddGarmentModalContent({
           </div>
         </div>
       ) : entryMode === 'new_acquisition' ? (
-        <NewAcquisitionWizard
-          wishlistClosetKey={effectiveWishlistCloset}
-          realClosetKey={effectiveRealCloset}
-          fallbackClosetKey={activeCloset}
-          defaultSaveTarget="wishlist"
-          lang={lang}
-          onBackToChoice={() => {
-            triggerHaptic('selection');
-            setEntryMode('choose');
-          }}
-          onSwitchToExisting={() => {
-            triggerHaptic('selection');
-            setEntryMode('existing');
-          }}
-          onRegistered={(created, savedToWish, xpAwards) =>
-            onRegistered?.(created, Boolean(savedToWish), xpAwards)
-          }
-          onClose={onClose}
-          showToast={showToast}
-        />
+        <>
+          {resumedBannerVisible && savedDraft?.entryMode === 'new_acquisition' && (
+            <div className="acq-draft-banner" data-garment-draft-resume-banner="true">
+              <div className="acq-draft-banner-copy">
+                <span className="acq-draft-banner-title">
+                  <RotateCcw size={13} aria-hidden="true" />
+                  <span>{tx(lang, '작성하던 옷 정보를 불러왔어요', 'Resumed your in-progress item')}</span>
+                </span>
+                {draftSummaryTitle && (
+                  <span className="acq-draft-banner-sub">{draftSummaryTitle}</span>
+                )}
+              </div>
+              <div className="acq-draft-banner-actions">
+                <button
+                  type="button"
+                  className="acq-draft-action-btn"
+                  data-garment-draft-discard="true"
+                  onClick={handleDiscardDraft}
+                >
+                  {tx(lang, '새로 등록', 'Start fresh')}
+                </button>
+              </div>
+            </div>
+          )}
+          <NewAcquisitionWizard
+            key={`new-acq-${formResetNonce}`}
+            wishlistClosetKey={effectiveWishlistCloset}
+            realClosetKey={effectiveRealCloset}
+            fallbackClosetKey={activeCloset}
+            defaultSaveTarget="wishlist"
+            lang={lang}
+            initialDraft={
+              savedDraft?.entryMode === 'new_acquisition' ? savedDraft.newAcquisition || null : null
+            }
+            onDraftChange={handleNewAcquisitionDraftChange}
+            onBackToChoice={() => {
+              triggerHaptic('selection');
+              setEntryMode('choose');
+            }}
+            onSwitchToExisting={() => {
+              triggerHaptic('selection');
+              setResumedBannerVisible(savedDraft?.entryMode === 'existing');
+              setEntryMode('existing');
+            }}
+            onRegistered={handleCompletedRegistration}
+            onClose={handleSafeClose}
+            showToast={showToast}
+          />
+        </>
       ) : (
         <div className="acq-wizard" data-acq-existing-flow="true">
+          {resumedBannerVisible && savedDraft?.entryMode === 'existing' && (
+            <div className="acq-draft-banner" data-garment-draft-resume-banner="true">
+              <div className="acq-draft-banner-copy">
+                <span className="acq-draft-banner-title">
+                  <RotateCcw size={13} aria-hidden="true" />
+                  <span>{tx(lang, '작성하던 옷 정보를 불러왔어요', 'Resumed your in-progress item')}</span>
+                </span>
+                {draftSummaryTitle && (
+                  <span className="acq-draft-banner-sub">{draftSummaryTitle}</span>
+                )}
+              </div>
+              <div className="acq-draft-banner-actions">
+                <button
+                  type="button"
+                  className="acq-draft-action-btn"
+                  data-garment-draft-discard="true"
+                  onClick={handleDiscardDraft}
+                >
+                  {tx(lang, '새로 등록', 'Start fresh')}
+                </button>
+              </div>
+            </div>
+          )}
           <div className="acq-top-nav">
             <button
               type="button"
@@ -2814,13 +3210,18 @@ function AddGarmentModalContent({
             </span>
           </div>
           <AddGarmentForm
+            key={`existing-${formResetNonce}`}
             activeCloset={effectiveRealCloset}
             isWishlistMode={isWishlistMode && !realClosetKey}
             isSharedCloset={isSharedCloset}
             lang={lang}
-            onClose={onClose}
+            initialDraft={
+              savedDraft?.entryMode === 'existing' ? savedDraft.existing || null : null
+            }
+            onDraftChange={handleExistingDraftChange}
+            onClose={handleSafeClose}
             onRegistered={(created, _savedToWish, xpAwards) =>
-              onRegistered?.(created, false, xpAwards)
+              handleCompletedRegistration(created, false, xpAwards)
             }
             showToast={showToast}
           />

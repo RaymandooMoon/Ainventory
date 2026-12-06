@@ -11,14 +11,20 @@ import {
   type WeatherOpticalInput,
   resolveStageLightingFrame,
 } from '../utils/stageLightingEngine.ts';
+import {
+  buildOutdoorPhotoFilterCss,
+  resolveOutdoorCelestialFrame,
+} from '../utils/outdoorCelestialSky.ts';
 import { withPublicBaseUrl } from '../utils/nativeBridge.ts';
 import {
   computeCoverPhotoFrame,
   computeHeightAwareStageFraming,
 } from '../utils/stageFramingEngine.ts';
 import type { TimeOfDayPhase } from '../utils/tomorrowPromptPolicy.ts';
+import type { WeatherSurfaceState } from '../utils/weatherSurfaceTheme.ts';
 import { computePlaceBackdropOptics } from '../utils/placeBackdropOptics.ts';
 import MapsLiveBackdropLayer from './MapsLiveBackdropLayer.tsx';
+import OutdoorCelestialSkyLayer from './OutdoorCelestialSkyLayer.tsx';
 
 function hexToRgbCss(hex: number): string {
   const r = (hex >> 16) & 255;
@@ -62,6 +68,7 @@ export interface FittingAtelierBackdropProps {
   backgroundId?: string;
   isOutdoor?: boolean;
   weather?: WeatherOpticalInput | null;
+  weatherSurface?: WeatherSurfaceState | null;
   clockNowMs?: number;
   lightingPreset?: StageLightingPresetId | string;
   lightingIntensity?: number;
@@ -74,6 +81,7 @@ export interface FittingAtelierBackdropProps {
  * - Equipped S+/S/A+/A/B+/B/C Wide-Angle 24mm Architectural Room or Open-Sky Courtyard photo (`/assets/backgrounds/*.jpg`)
  * - Height-linked dynamic framing (`heightCm` 150..198cm adjusts room scale & eye-level horizon smoothly)
  * - Pixel-locked physical indoor light fixtures (wall sconces, ceiling pin-spots, chandeliers, cove strips, arch uplights)
+ * - Real-time Outdoor Celestial Sky Layer (sunset/sunrise skies, sunbeams, rising/setting Sun, phased Moon & starfield)
  * - Seasonal & Composite Weather atmospheric tint (open-sky outdoor stages only)
  * - Per-room daytime window sunlight vs post-sunset selective room dimming & warm fixture glow (indoor stages)
  * - User-configurable lighting color temperature preset & brightness intensity (`0%..200%`)
@@ -87,6 +95,7 @@ const FittingAtelierBackdrop = memo(function FittingAtelierBackdrop({
   backgroundId = DEFAULT_STAGE_BACKGROUND_ID,
   isOutdoor,
   weather = null,
+  weatherSurface = null,
   clockNowMs,
   lightingPreset = DEFAULT_LIGHTING_PRESET,
   lightingIntensity = DEFAULT_LIGHTING_INTENSITY,
@@ -233,6 +242,7 @@ const FittingAtelierBackdrop = memo(function FittingAtelierBackdrop({
       lightingPreset,
       lightingIntensity,
       theme,
+      todOverride: resolvedOutdoor ? resolvedTod : null,
     });
   }, [
     bgItem.id,
@@ -244,6 +254,7 @@ const FittingAtelierBackdrop = memo(function FittingAtelierBackdrop({
     lightingPreset,
     lightingIntensity,
     theme,
+    resolvedTod,
   ]);
 
   const fixtureEmitters: readonly StageFixtureEmitter[] = useMemo(() => {
@@ -252,6 +263,48 @@ const FittingAtelierBackdrop = memo(function FittingAtelierBackdrop({
   }, [resolvedOutdoor, bgItem.lightingRig]);
 
   const isNeonScene = Boolean(lightingFrame.isNeonScene || bgItem.lightingRig?.isNeonScene);
+
+  const celestialFrame = useMemo(() => {
+    if (!resolvedOutdoor) return null;
+    return resolveOutdoorCelestialFrame({
+      backgroundId: bgItem.id,
+      phase: resolvedTod,
+      solar: lightingFrame.solar,
+      opticalRegime: lightingFrame.opticalRegime,
+      weatherSurface,
+      clockNowMs,
+      isCyberNeon: isNeonScene,
+      useDefaultWideAperture: hasActivePlaceBackdrop,
+    });
+  }, [
+    resolvedOutdoor,
+    bgItem.id,
+    resolvedTod,
+    lightingFrame.solar,
+    lightingFrame.opticalRegime,
+    weatherSurface,
+    clockNowMs,
+    isNeonScene,
+    hasActivePlaceBackdrop,
+  ]);
+
+  const outdoorPhotoFilterCss = useMemo(() => {
+    if (!resolvedOutdoor) return '';
+    return buildOutdoorPhotoFilterCss({
+      phase: resolvedTod,
+      baseBrightness: lightingFrame.backdropBrightness,
+      isDark,
+      isCyberNeon: isNeonScene,
+      baseSaturate: lightingFrame.backdropSaturate,
+    });
+  }, [
+    resolvedOutdoor,
+    resolvedTod,
+    lightingFrame.backdropBrightness,
+    lightingFrame.backdropSaturate,
+    isDark,
+    isNeonScene,
+  ]);
 
   const showFixtureLights =
     !hasActivePlaceBackdrop &&
@@ -277,11 +330,16 @@ const FittingAtelierBackdrop = memo(function FittingAtelierBackdrop({
       '--stage-backdrop-saturate',
       lightingFrame.backdropSaturate.toFixed(3)
     );
+    if (outdoorPhotoFilterCss) {
+      el.style.setProperty('--stage-outdoor-photo-filter', outdoorPhotoFilterCss);
+    } else {
+      el.style.removeProperty('--stage-outdoor-photo-filter');
+    }
     el.style.setProperty('--stage-light-tint', lightingFrame.backdropTintRgba);
     el.style.setProperty('--stage-night-fixture-glow', lightingFrame.nightFixtureGlowCss);
     el.style.setProperty('--stage-night-dim', lightingFrame.backdropNightDim.toFixed(3));
     el.style.setProperty('--stage-fixture-on', lightingFrame.fixtureOnFactor.toFixed(3));
-  }, [lightingFrame]);
+  }, [lightingFrame, outdoorPhotoFilterCss]);
 
   const hasCoverBox = coverFrame.width > 0 && coverFrame.height > 0;
 
@@ -494,6 +552,13 @@ const FittingAtelierBackdrop = memo(function FittingAtelierBackdrop({
             data-stage-bg-id={bgItem.id}
             data-stage-bg-tier={bgItem.tier}
           />
+          {resolvedOutdoor && !hasActivePlaceBackdrop && celestialFrame && (
+            <OutdoorCelestialSkyLayer
+              frame={celestialFrame}
+              isDark={isDark}
+              variant="photo-locked"
+            />
+          )}
         </div>
       </div>
 
@@ -639,6 +704,13 @@ const FittingAtelierBackdrop = memo(function FittingAtelierBackdrop({
       {/* 1B. Outdoor Open-Sky Time-of-Day Wash OR Indoor Daytime Window / Post-Sunset Fixture Wash */}
       {resolvedOutdoor ? (
         <>
+          {hasActivePlaceBackdrop && celestialFrame && (
+            <OutdoorCelestialSkyLayer
+              frame={celestialFrame}
+              isDark={isDark}
+              variant="place-overlay"
+            />
+          )}
           <div className="atelier-backdrop-tod-sky" />
           {isNeonScene && (
             <div

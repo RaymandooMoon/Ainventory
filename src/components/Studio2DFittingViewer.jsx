@@ -106,11 +106,19 @@ import {
   normalizeLightingPreset,
   tierToCssSlug,
 } from '../utils/stageBackgroundCatalog.ts';
-import { resolveStageLightingFrame } from '../utils/stageLightingEngine.ts';
+import {
+  computeSolarEphemeris,
+  resolveStageLightingFrame,
+} from '../utils/stageLightingEngine.ts';
+import { resolveOutdoorSkyPhase } from '../utils/outdoorCelestialSky.ts';
 import {
   formatWeatherCapsuleDateTime,
-  resolveEffectiveClientTimeOfDay,
+  readExplicitClientTodOverride,
 } from '../utils/tomorrowPromptPolicy.ts';
+import {
+  getCurrentWeatherSurfaceState,
+  subscribeWeatherSurface,
+} from '../utils/weatherSurfaceTheme.ts';
 import {
   snapToNearest45Deg,
   stepTurnaroundInertia,
@@ -3728,9 +3736,32 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
     isShowingPinnedHistory && !effectiveCompareActive && !historyOpen
   );
 
+  const [weatherSurface, setWeatherSurface] = useState(() => getCurrentWeatherSurfaceState());
+  useEffect(() => subscribeWeatherSurface(setWeatherSurface), []);
+
+  const clockNowMs = clockNow instanceof Date ? clockNow.getTime() : Date.now();
+  const baseSolar = useMemo(
+    () =>
+      computeSolarEphemeris({
+        timestampMs: clockNowMs,
+        latitude: weather?.latitude,
+        longitude: weather?.longitude,
+        sunriseIso: weather?.sunrise,
+        sunsetIso: weather?.sunset,
+      }),
+    [clockNowMs, weather?.latitude, weather?.longitude, weather?.sunrise, weather?.sunset]
+  );
+
   const timeOfDay = useMemo(
-    () => resolveEffectiveClientTimeOfDay(clockNow),
-    [clockNow]
+    () =>
+      resolveOutdoorSkyPhase({
+        explicitTodOverride: readExplicitClientTodOverride(),
+        scenarioKey,
+        weatherSurface,
+        solar: baseSolar,
+        clockNowMs,
+      }),
+    [scenarioKey, weatherSurface, baseSolar, clockNowMs]
   );
 
   const weatherCapsuleDateTimeLabel = useMemo(
@@ -3743,7 +3774,6 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
     [clockNow, dayTarget, resolvedLang]
   );
 
-  const clockNowMs = clockNow instanceof Date ? clockNow.getTime() : Date.now();
   const normalizedLightingPreset = normalizeLightingPreset(lightingPreset);
   const clampedLightingIntensity = clampLightingIntensity(lightingIntensity);
 
@@ -3761,6 +3791,7 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
         lightingPreset: normalizedLightingPreset,
         lightingIntensity: clampedLightingIntensity,
         theme: resolvedTheme,
+        todOverride: isStageOutdoor ? timeOfDay : null,
       }),
     [
       resolvedBgItem.id,
@@ -3772,6 +3803,7 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
       normalizedLightingPreset,
       clampedLightingIntensity,
       resolvedTheme,
+      timeOfDay,
     ]
   );
 
@@ -3910,6 +3942,7 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
         backgroundId={resolvedBgItem.id}
         isOutdoor={isStageOutdoor}
         weather={weather}
+        weatherSurface={weatherSurface}
         clockNowMs={clockNowMs}
         lightingPreset={normalizedLightingPreset}
         lightingIntensity={clampedLightingIntensity}

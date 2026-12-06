@@ -587,6 +587,7 @@ export function resolveStageLightingFrame(params: {
   lightingPreset?: StageLightingPresetId | string | null;
   lightingIntensity?: number | null;
   theme?: 'light' | 'dark' | string;
+  todOverride?: 'sunrise' | 'day' | 'sunset' | 'night' | null;
 }): StageLightingFrame {
   const bgItem: StageBackgroundItem = getStageBackgroundById(
     params.backgroundId || DEFAULT_STAGE_BACKGROUND_ID
@@ -601,6 +602,16 @@ export function resolveStageLightingFrame(params: {
     sunriseIso: params.weather?.sunrise,
     sunsetIso: params.weather?.sunset,
   });
+
+  const effectiveTod =
+    params.todOverride === 'sunrise' ||
+    params.todOverride === 'day' ||
+    params.todOverride === 'sunset' ||
+    params.todOverride === 'night'
+      ? params.todOverride
+      : params.weather?.scenarioKey === 'golden_hour'
+        ? 'sunset'
+        : null;
 
   const preset = normalizeLightingPreset(params.lightingPreset ?? DEFAULT_LIGHTING_PRESET);
   const intensityPct =
@@ -621,8 +632,24 @@ export function resolveStageLightingFrame(params: {
 
   if (isOutdoor) {
     const optics = classifyOutdoorWeatherOptics(params.weather, solar);
-    const nightWeight = solar.twilightBlend;
-    const goldenWeight = solar.goldenHourWeight * (1 - nightWeight * 0.65);
+    const nightWeight =
+      effectiveTod === 'night'
+        ? Math.max(solar.twilightBlend, 0.92)
+        : effectiveTod === 'sunset'
+          ? Math.min(solar.twilightBlend, 0.2)
+          : effectiveTod === 'sunrise'
+            ? Math.min(solar.twilightBlend, 0.14)
+            : effectiveTod === 'day'
+              ? Math.min(solar.twilightBlend, 0.08)
+              : solar.twilightBlend;
+    const goldenWeight =
+      effectiveTod === 'sunset'
+        ? Math.max(solar.goldenHourWeight, 0.92)
+        : effectiveTod === 'sunrise'
+          ? Math.max(solar.goldenHourWeight, 0.72)
+          : effectiveTod === 'night'
+            ? 0
+            : solar.goldenHourWeight * (1 - nightWeight * 0.65);
 
     // Seasonal daylight Kelvin: winter (+warm 4500K `0xffe9cc`) -> summer (crisp 5700K `0xfffbf2`)
     const summerT = (solar.seasonIndex + 1) * 0.5;
@@ -658,14 +685,26 @@ export function resolveStageLightingFrame(params: {
       dayFogHex = 0xc4d3e6;
     }
 
-    // Blend golden hour & post-sunset moonlight
-    const goldenKeyHex = lerpRgbHex(dayKeyHex, 0xffa663, goldenWeight * 0.85);
-    const goldenSkyHex = lerpRgbHex(daySkyHex, 0x8290c4, goldenWeight * 0.7);
+    // Blend golden hour (sunset amber-coral / sunrise rose-apricot) & post-sunset moonlight
+    const goldenTargetKey = effectiveTod === 'sunrise' ? 0xffbf8f : 0xff9d52;
+    const goldenTargetSky = effectiveTod === 'sunrise' ? 0xb496c2 : 0x7d6ca6;
+    const goldenTargetRim = effectiveTod === 'sunrise' ? 0xffcaa0 : 0xffb35c;
+    const goldenKeyHex = lerpRgbHex(dayKeyHex, goldenTargetKey, goldenWeight * 0.88);
+    const goldenSkyHex = lerpRgbHex(daySkyHex, goldenTargetSky, goldenWeight * 0.74);
+    const goldenRimHex = lerpRgbHex(dayKeyHex, goldenTargetRim, goldenWeight * 0.84);
     let keyHex = lerpRgbHex(goldenKeyHex, 0xb4cbff, nightWeight);
     let skyHex = lerpRgbHex(goldenSkyHex, 0x32456b, nightWeight);
-    let groundHex = lerpRgbHex(dayGroundHex, 0x181f2e, nightWeight);
-    let fogHex = lerpRgbHex(dayFogHex, 0x1b2436, nightWeight);
-    let rimHex = lerpRgbHex(dayKeyHex, 0x9fbaff, nightWeight * 0.8);
+    let groundHex = lerpRgbHex(
+      lerpRgbHex(dayGroundHex, 0x5e4234, goldenWeight * 0.45),
+      0x181f2e,
+      nightWeight
+    );
+    let fogHex = lerpRgbHex(
+      lerpRgbHex(dayFogHex, 0xd48e66, goldenWeight * 0.55),
+      0x1b2436,
+      nightWeight
+    );
+    let rimHex = lerpRgbHex(goldenRimHex, 0x9fbaff, nightWeight * 0.84);
 
     const keyIntensityBase =
       (0.45 + optics.directRatio * 1.45) * (1 - nightWeight * 0.46) + nightWeight * 0.52;
@@ -734,7 +773,11 @@ export function resolveStageLightingFrame(params: {
           ? 'rgba(218, 230, 246, 0.14)'
           : optics.regime === 'sunshower'
             ? 'rgba(255, 224, 162, 0.18)'
-            : `rgba(${hexToRgbTriplet(keyHex)}, ${nightWeight > 0.5 ? 0.1 : 0.08})`;
+            : goldenWeight > 0.35
+              ? `rgba(${hexToRgbTriplet(keyHex)}, ${(0.1 + goldenWeight * 0.1).toFixed(3)})`
+              : nightWeight > 0.5
+                ? `rgba(18, 30, 58, ${(0.14 + nightWeight * 0.12).toFixed(3)})`
+                : `rgba(${hexToRgbTriplet(keyHex)}, 0.08)`;
 
     // Apply user preset override if not 'auto'
     if (preset !== 'auto') {
@@ -958,13 +1001,20 @@ export function resolveStageLightingFrame(params: {
         : skyHex,
       characterRelightStrength: isOutdoorNeon
         ? clamp(0.92 * outdoorAmbientDimmer, 0, 1)
-        : clamp((0.16 + nightWeight * 0.24 + (preset !== 'auto' ? 0.16 : 0)) * intensityScale, 0, 0.72),
+        : clamp(
+            (0.16 + nightWeight * 0.24 + goldenWeight * 0.22 + (preset !== 'auto' ? 0.16 : 0)) *
+              intensityScale,
+            0,
+            0.74
+          ),
       characterFloorBounceHex: isOutdoorNeon
         ? lerpRgbHex(primaryNeonHex, secondaryNeonHex, 0.45)
-        : groundHex,
+        : goldenWeight > 0.25 && preset === 'auto'
+          ? lerpRgbHex(groundHex, 0xff9a52, goldenWeight * 0.62)
+          : groundHex,
       characterFloorBounceStrength: isOutdoorNeon
         ? clamp(0.62 * outdoorAmbientDimmer, 0, 0.75)
-        : clamp(0.14 * intensityScale, 0, 0.28),
+        : clamp((0.14 + goldenWeight * 0.12) * intensityScale, 0, 0.32),
     };
   }
 

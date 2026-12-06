@@ -1080,8 +1080,12 @@ html[data-weather-surface='fog_mist']:not([data-weather-disabled='true']) {
    ========================================================================== */
 
 html:is([data-weather-rim='snow-drift'], [data-weather-rim='ice-glaze'], [data-weather-rim='frost-rime']):not([data-weather-disabled='true']) :is(
+  .studio-hud-left-slot button,
+  .studio-top-left-vton-utility-stack > :is(a, button),
   .studio-stage-blur-switcher,
   .studio-stage-map-toggle-btn,
+  [data-bottom-left-hud='true'] button,
+  .studio-bottom-right-add-btn,
   .atelier-weather-capsule,
   .site-hero-cta--secondary,
   .site-brand-pill
@@ -1090,8 +1094,12 @@ html:is([data-weather-rim='snow-drift'], [data-weather-rim='ice-glaze'], [data-w
 }
 
 html:is([data-weather-rim='rain-meniscus'], [data-weather-rim='dew-beads'], [data-weather-rim='sleet-mix']):not([data-weather-disabled='true']) :is(
+  .studio-hud-left-slot button,
+  .studio-top-left-vton-utility-stack > :is(a, button),
   .studio-stage-blur-switcher,
   .studio-stage-map-toggle-btn,
+  [data-bottom-left-hud='true'] button,
+  .studio-bottom-right-add-btn,
   .atelier-weather-capsule,
   .site-hero-cta--secondary,
   .site-brand-pill
@@ -1100,8 +1108,12 @@ html:is([data-weather-rim='rain-meniscus'], [data-weather-rim='dew-beads'], [dat
 }
 
 html[data-weather-rim='sand-dust']:not([data-weather-disabled='true']) :is(
+  .studio-hud-left-slot button,
+  .studio-top-left-vton-utility-stack > :is(a, button),
   .studio-stage-blur-switcher,
   .studio-stage-map-toggle-btn,
+  [data-bottom-left-hud='true'] button,
+  .studio-bottom-right-add-btn,
   .atelier-weather-capsule,
   .site-hero-cta--secondary,
   .site-brand-pill
@@ -1110,8 +1122,12 @@ html[data-weather-rim='sand-dust']:not([data-weather-disabled='true']) :is(
 }
 
 html[data-weather-rim='golden-horizon']:not([data-weather-disabled='true']) :is(
+  .studio-hud-left-slot button,
+  .studio-top-left-vton-utility-stack > :is(a, button),
   .studio-stage-blur-switcher,
   .studio-stage-map-toggle-btn,
+  [data-bottom-left-hud='true'] button,
+  .studio-bottom-right-add-btn,
   .atelier-weather-capsule,
   .site-hero-cta--secondary,
   .site-brand-pill
@@ -1119,9 +1135,30 @@ html[data-weather-rim='golden-horizon']:not([data-weather-disabled='true']) :is(
   box-shadow: 0 6px 18px rgba(180, 68, 30, 0.22);
 }
 
-html[data-weather-rim='fracture-rim']:not([data-weather-disabled='true']) :is(
+html[data-weather-rim='moonlight-silver']:not([data-weather-disabled='true']) :is(
+  .studio-hud-left-slot button,
+  .studio-top-left-vton-utility-stack > :is(a, button),
   .studio-stage-blur-switcher,
   .studio-stage-map-toggle-btn,
+  [data-bottom-left-hud='true'] button,
+  .studio-bottom-right-add-btn,
+  .atelier-weather-capsule,
+  .site-hero-cta--secondary,
+  .site-brand-pill
+) {
+  border-top-color: rgba(203, 213, 225, 0.66) !important;
+  box-shadow:
+    inset 0 1.5px 0 rgba(226, 232, 240, 0.52),
+    0 6px 16px rgba(15, 23, 42, 0.24);
+}
+
+html[data-weather-rim='fracture-rim']:not([data-weather-disabled='true']) :is(
+  .studio-hud-left-slot button,
+  .studio-top-left-vton-utility-stack > :is(a, button),
+  .studio-stage-blur-switcher,
+  .studio-stage-map-toggle-btn,
+  [data-bottom-left-hud='true'] button,
+  .studio-bottom-right-add-btn,
   .atelier-weather-capsule,
   .site-hero-cta--secondary,
   .site-brand-pill

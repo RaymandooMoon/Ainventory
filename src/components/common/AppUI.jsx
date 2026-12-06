@@ -120,6 +120,7 @@ export function ResponsiveSheetModal({
   defaultExpanded = false,
   onExpandedChange,
   peekThrough = false,
+  dragDismissFromHandleOnly = false,
   children,
   footer,
 }) {
@@ -140,6 +141,7 @@ export function ResponsiveSheetModal({
   const isDraggingRef = useRef(false);
   const isExpandedRef = useRef(Boolean(defaultExpanded));
   const isExpandableRef = useRef(isSheetExpandable);
+  const dragDismissFromHandleOnlyRef = useRef(Boolean(dragDismissFromHandleOnly));
   const isDismissingRef = useRef(false);
   const onCloseRef = useRef(onClose);
   const onExpandedChangeRef = useRef(onExpandedChange);
@@ -168,6 +170,10 @@ export function ResponsiveSheetModal({
   useEffect(() => {
     isExpandableRef.current = isSheetExpandable;
   }, [isSheetExpandable]);
+
+  useEffect(() => {
+    dragDismissFromHandleOnlyRef.current = Boolean(dragDismissFromHandleOnly);
+  }, [dragDismissFromHandleOnly]);
 
   useEffect(() => {
     if (!open) return undefined;
@@ -450,6 +456,7 @@ export function ResponsiveSheetModal({
 
   const beginSheetGesture = (e, fromHandle) => {
     if (isDismissingRef.current || gestureRef.current.active) return;
+    if (!fromHandle && dragDismissFromHandleOnlyRef.current) return;
     if (e.type === 'pointerdown' && e.pointerType === 'mouse' && e.button !== 0) return;
 
     const targetEl = e.target instanceof Element ? e.target : null;
