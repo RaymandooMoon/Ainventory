@@ -200,7 +200,12 @@ const GarmentObject25D = memo(function GarmentObject25D({
           alt={alt}
           eager={eager}
           fetchPriority={fetchPriority}
-          allowStorePhoto={Boolean(src && (src.startsWith('data:') || src.startsWith('/uploads/')))}
+          allowStorePhoto={Boolean(
+            (src || item?.image_url) &&
+              ((src || item?.image_url).startsWith('data:') ||
+                (src || item?.image_url).startsWith('/uploads/') ||
+                (src || item?.image_url).startsWith('blob:'))
+          )}
           className="garment-25d-cutout"
           style={{
             width: '100%',

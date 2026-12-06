@@ -117,7 +117,7 @@ async function normalizeImageBlobToJpegDataUrl(blob: Blob): Promise<string | nul
             resolve(null);
             return;
           }
-          const maxEdge = 384;
+          const maxEdge = 640;
           const scale = Math.min(1, maxEdge / Math.max(nw, nh));
           const targetW = Math.max(16, Math.round(nw * scale));
           const targetH = Math.max(16, Math.round(nh * scale));
@@ -132,7 +132,7 @@ async function normalizeImageBlobToJpegDataUrl(blob: Blob): Promise<string | nul
           ctx.fillStyle = '#F5F5F7';
           ctx.fillRect(0, 0, targetW, targetH);
           ctx.drawImage(img, 0, 0, targetW, targetH);
-          resolve(canvas.toDataURL('image/jpeg', 0.82));
+          resolve(canvas.toDataURL('image/jpeg', 0.88));
         } catch {
           resolve(null);
         } finally {
