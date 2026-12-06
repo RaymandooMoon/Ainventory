@@ -392,7 +392,7 @@ describe('High-Precision 20-State Live Weather, Air Quality & Disaster Glass Sur
     );
     assert.match(decoratorSrc, /data-wg-in-glass-rain="true"/);
     assert.match(decoratorSrc, /selectWeatherParticleLayout/);
-    assert.match(decoratorSrc, /fracture-rim/);
+    assert.doesNotMatch(decoratorSrc, /wg-rim-cap|wg-rim-svg|renderTopRimSvg/);
 
     const workerSrc = fs.readFileSync(path.join(ROOT, 'worker/index.js'), 'utf8');
     assert.match(workerSrc, /https:\/\/air-quality-api\.open-meteo\.com/);

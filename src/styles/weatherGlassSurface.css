@@ -65,7 +65,7 @@ html[data-weather-severity='heavy'] {
 }
 
 /* ==========================================================================
-   1. TIER 1 HERO DECORATOR LAYER (Floating Docks — Top Rim + Particles + Corner Veil)
+   1. TIER 1 HERO DECORATOR LAYER (Floating Docks — Particles + Inside-Glass Veil)
    Rendered via <WeatherGlassDecorator /> inside:
    - BottomTabBar (nav.hig-floating-tabbar.ui-bottom-tabbar)
    - WeatherDynamicIslandModal (.weather-island-surface)
@@ -100,7 +100,7 @@ html[data-weather-disabled='true'] .wg-three-scissor-overlay {
 }
 
 /* When GPU Three.js Scissor overlay is live, yield duplicate inside-glass CSS layers cleanly to WebGL
-   while preserving physical sculpted top rims (.wg-rim-cap) and above-bar snowflakes. */
+   while preserving above-bar atmospheric particles (snowflakes, wind ribbons, night stars). */
 html[data-weather-webgl='active'] .wg-in-glass-rain,
 html[data-weather-webgl='active'] .wg-veil-texture,
 html[data-weather-webgl='active'] .wg-dust-compound,
@@ -292,54 +292,7 @@ html[data-weather-webgl='active'] .wg-p-sand {
   pointer-events: none;
 }
 
-/* Top Physical Rim Cap (Sculpted Antigravity Snow Cap / Wet Rain Meniscus / Ice Glaze / Sand Rim) */
-.wg-rim-cap {
-  position: absolute;
-  left: 5px;
-  right: 5px;
-  top: -8px;
-  height: 20px;
-  opacity: var(--weather-rim-opacity);
-  pointer-events: none;
-  overflow: visible;
-}
-
-.wg-decorator--compact .wg-rim-cap {
-  left: 4px;
-  right: 4px;
-  top: -6px;
-  height: 14px;
-}
-
-.wg-rim-svg {
-  display: block;
-  width: 100%;
-  height: 100%;
-  overflow: visible;
-}
-
-/* Light-mode border/drop-shadow definition for white snow/ice caps */
-[data-theme='light'] .wg-rim-svg--snow,
-.site-root[data-site-theme='light'] .wg-rim-svg--snow {
-  filter: drop-shadow(0 1.4px 2px rgba(30, 41, 59, 0.28));
-}
-
-[data-theme='dark'] .wg-rim-svg--snow,
-.site-root[data-site-theme='dark'] .wg-rim-svg--snow {
-  filter: drop-shadow(0 2.5px 6px rgba(196, 230, 255, 0.42));
-}
-
-.wg-rim-svg--rain {
-  filter: drop-shadow(0 1px 2.5px rgba(15, 23, 42, 0.28));
-}
-
-.wg-rim-svg--dust {
-  filter: drop-shadow(0 1.5px 3px rgba(102, 92, 62, 0.26));
-}
-
-.wg-rim-svg--fracture {
-  filter: drop-shadow(0 1px 2px rgba(15, 23, 42, 0.45));
-}
+/* Overhanging top rim caps intentionally omitted so floating glass docks and pills keep clean Apple HIG edges across all weather states. */
 
 /* ==========================================================================
    2. OPTICAL ACCENTS (Sunshower Rainbow Caustic · Irregular Lightning · Seismic · Sunbeam)
@@ -1123,7 +1076,7 @@ html[data-weather-surface='fog_mist']:not([data-weather-disabled='true']) {
 
 /* ==========================================================================
    5. TIER 3 COMPACT HUD CONTROLS (Studio Floating Controls & Site Secondary CTAs)
-   Zero pseudo-element conflicts (uses border-top + inset shadow only)
+   Zero pseudo-element conflicts & zero top-edge cap bars (subtle ambient shadow only)
    ========================================================================== */
 
 html:is([data-weather-rim='snow-drift'], [data-weather-rim='ice-glaze'], [data-weather-rim='frost-rime']):not([data-weather-disabled='true']) :is(
@@ -1133,10 +1086,7 @@ html:is([data-weather-rim='snow-drift'], [data-weather-rim='ice-glaze'], [data-w
   .site-hero-cta--secondary,
   .site-brand-pill
 ) {
-  border-top-color: rgba(244, 249, 255, 0.84) !important;
-  box-shadow:
-    inset 0 2.5px 0 rgba(244, 249, 255, 0.82),
-    0 6px 16px rgba(15, 23, 42, 0.16);
+  box-shadow: 0 6px 16px rgba(15, 23, 42, 0.16);
 }
 
 html:is([data-weather-rim='rain-meniscus'], [data-weather-rim='dew-beads'], [data-weather-rim='sleet-mix']):not([data-weather-disabled='true']) :is(
@@ -1146,10 +1096,7 @@ html:is([data-weather-rim='rain-meniscus'], [data-weather-rim='dew-beads'], [dat
   .site-hero-cta--secondary,
   .site-brand-pill
 ) {
-  border-top-color: rgba(219, 234, 254, 0.64) !important;
-  box-shadow:
-    inset 0 1.5px 0 rgba(224, 242, 254, 0.62),
-    0 6px 16px rgba(15, 23, 42, 0.18);
+  box-shadow: 0 6px 16px rgba(15, 23, 42, 0.18);
 }
 
 html[data-weather-rim='sand-dust']:not([data-weather-disabled='true']) :is(
@@ -1159,10 +1106,7 @@ html[data-weather-rim='sand-dust']:not([data-weather-disabled='true']) :is(
   .site-hero-cta--secondary,
   .site-brand-pill
 ) {
-  border-top-color: rgba(168, 154, 114, 0.72) !important;
-  box-shadow:
-    inset 0 1.5px 0 rgba(168, 154, 114, 0.62),
-    0 6px 16px rgba(84, 74, 48, 0.18);
+  box-shadow: 0 6px 16px rgba(84, 74, 48, 0.18);
 }
 
 html[data-weather-rim='golden-horizon']:not([data-weather-disabled='true']) :is(
@@ -1172,10 +1116,7 @@ html[data-weather-rim='golden-horizon']:not([data-weather-disabled='true']) :is(
   .site-hero-cta--secondary,
   .site-brand-pill
 ) {
-  border-top-color: rgba(255, 186, 86, 0.82) !important;
-  box-shadow:
-    inset 0 2px 0 rgba(255, 210, 120, 0.76),
-    0 6px 18px rgba(180, 68, 30, 0.22);
+  box-shadow: 0 6px 18px rgba(180, 68, 30, 0.22);
 }
 
 html[data-weather-rim='fracture-rim']:not([data-weather-disabled='true']) :is(
@@ -1185,10 +1126,7 @@ html[data-weather-rim='fracture-rim']:not([data-weather-disabled='true']) :is(
   .site-hero-cta--secondary,
   .site-brand-pill
 ) {
-  border-top-color: rgba(248, 150, 96, 0.68) !important;
-  box-shadow:
-    inset 0 1.5px 0 rgba(226, 232, 240, 0.6),
-    0 6px 16px rgba(15, 23, 42, 0.22);
+  box-shadow: 0 6px 16px rgba(15, 23, 42, 0.22);
 }
 
 /* ==========================================================================

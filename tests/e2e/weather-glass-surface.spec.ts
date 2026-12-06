@@ -156,7 +156,8 @@ test.describe('Weather-Reactive Glass Surface & Pro Clean Glass E2E', () => {
       .toBe('advisory');
 
     await expect(page.locator('#floating-glass-tabbar .wg-decorator')).toBeVisible();
-    await expect(page.locator('#floating-glass-tabbar .wg-rim-cap')).toBeVisible();
+    await expect(page.locator('#floating-glass-tabbar .wg-rim-cap')).toHaveCount(0);
+    await expect(page.locator('#floating-glass-tabbar .wg-rim-svg')).toHaveCount(0);
     const inGlassRain = page.locator('#floating-glass-tabbar [data-wg-in-glass-rain="true"]');
     await expect(inGlassRain).toBeVisible();
     await expect(page.locator('#floating-glass-tabbar .wg-particle-strip')).toHaveCount(0);
