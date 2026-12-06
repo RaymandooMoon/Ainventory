@@ -1,5 +1,6 @@
 import type { RefObject } from 'react';
 import { History } from 'lucide-react';
+import { formatClosetAiBubbleText } from '../../services/closetAiHistoryStore.ts';
 import { tx } from '../../utils/i18n.ts';
 import { triggerHaptic } from '../../utils/nativeBridge.ts';
 
@@ -113,9 +114,13 @@ export default function ClosetAiMessageStream({
           const citedItems = (msg.suggestedGarmentIds || [])
             .map((id) => garmentMap.get(id))
             .filter((g): g is ClosetAiGarmentSummary => Boolean(g));
+          const displayContent =
+            msg.role === 'assistant'
+              ? formatClosetAiBubbleText(msg.content, garmentMap, lang)
+              : msg.content;
           return (
             <div key={msg.id} className={`ai-turn ${msg.role === 'user' ? 'is-user' : 'is-assistant'}`}>
-              <div className="ai-bubble">{msg.content}</div>
+              <div className="ai-bubble">{displayContent}</div>
               {citedItems.length > 0 && (
                 <div className="ai-cited-grid">
                   {citedItems.map((item) => {

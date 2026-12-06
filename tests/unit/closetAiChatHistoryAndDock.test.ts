@@ -10,6 +10,7 @@ import {
 import {
   buildClosetAiHistoryStorageKey,
   clearCachedClosetAiHistory,
+  formatClosetAiBubbleText,
   formatClosetChatTimestamp,
   loadCachedClosetAiHistory,
   mergeRemoteAndCachedSessions,
@@ -169,5 +170,22 @@ describe('[UPM-AI-01] Closet AI Chat History Store & Bottom Dock AI Trigger', ()
     assert.ok(sheetSrc.includes('className="ai-dock-minibar"'));
     assert.ok(historyPanelSrc.includes('data-closet-ai-history-panel="true"'));
     assert.ok(historyPanelSrc.includes('data-closet-ai-delete-session={session.id}'));
+  });
+
+  it('formats [#ID] citations into clean garment names and replaces legacy repetition loops', () => {
+    const garmentMap = new Map([
+      [1132, { name: '블랙 캐시미어 니트', brand: 'Lemaire' }],
+      [1135, { name: '차콜 울 슬랙스' }],
+    ]);
+
+    assert.equal(
+      formatClosetAiBubbleText('Lemaire 블랙 캐시미어 니트 [#1132]에 [#1135]를 추천해요.', garmentMap, 'ko'),
+      'Lemaire 블랙 캐시미어 니트에 차콜 울 슬랙스를 추천해요.'
+    );
+
+    const brokenLegacy = '[#1132] 대신 [#1132]의 블랙 무드에 맞춰 '.repeat(12) + '[#';
+    const cleaned = formatClosetAiBubbleText(brokenLegacy, garmentMap, 'ko');
+    assert.ok(cleaned.includes('다시 질문해 주시면'));
+    assert.equal(cleaned.includes('[#1132]'), false);
   });
 });

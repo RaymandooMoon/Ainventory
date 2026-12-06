@@ -16,6 +16,7 @@ const {
   sanitizePromptText,
   buildClosetContextDigest,
   createManagedCreditRefunder,
+  detectRepetitiveDegeneration,
   extractOpenRouterReply,
   extractGeminiReply,
   runAlwaysOnClosetChat,
@@ -267,5 +268,80 @@ describe('closetAiChatService — managed credit refund lifecycle', () => {
     assert.equal(Number(ledger.n), 0);
     const prompt = JSON.parse(sentBody).systemInstruction.parts[0].text as string;
     assert.equal(prompt.match(/<\/wardrobe_data>/g)?.length, 1, 'only the real closing tag may exist');
+  });
+
+  it('detects Korean token-repetition loops, retries with fallback Gemini model, and refunds if both models loop', async () => {
+    const screenshotLoop =
+      '[#1132]의 블랙 톤과 어울리는 ' +
+      '[#1132] 대신 [#1132]의 블랙 무드에 맞춰 '.repeat(12) +
+      '[#';
+    assert.equal(detectRepetitiveDegeneration(screenshotLoop), true);
+    assert.equal(
+      detectRepetitiveDegeneration(
+        '오늘 서울 12°C에는 그레이 블레이저 [#1130] 안에 블랙 캐시미어 니트 [#1132]를 매치해 보세요. 차콜 슬랙스 [#1135]와 화이트 스니커즈로 깔끔하게 마무리할 수 있습니다.'
+      ),
+      false
+    );
+
+    const db = await freshDb('closet-chat-loop');
+    await db.exec(`CREATE TABLE IF NOT EXISTS garments (
+      id INTEGER PRIMARY KEY, closet_owner TEXT, name TEXT, brand TEXT, category TEXT,
+      is_favorite INTEGER DEFAULT 0, wear_count INTEGER DEFAULT 0, price INTEGER DEFAULT 0)`);
+    await db
+      .prepare('INSERT INTO garments (id, closet_owner, name, brand, category) VALUES (?, ?, ?, ?, ?)')
+      .run(1132, 'c_loop', '블랙 캐시미어 니트', 'Lemaire', 'top');
+
+    // Case 1: primary loops, retry model succeeds cleanly
+    const calledUrls: string[] = [];
+    const retrySuccess = await runAlwaysOnClosetChat(db, {
+      user: { id: 77, role: 'member', subscriptionTier: 'pro' },
+      closetKey: 'c_loop',
+      message: '오늘 코디 추천해줘',
+      history: [{ role: 'assistant', content: screenshotLoop }],
+      env: { GEMINI_API_KEY: 'REPLACE_ME', NODE_ENV: 'development' },
+      fetchImpl: (async (url: string, init: { body: string }) => {
+        calledUrls.push(String(url));
+        const bodyObj = JSON.parse(init.body) as { contents: Array<{ parts: Array<{ text: string }> }> };
+        // Poisoned history must never be forwarded to upstream model
+        assert.equal(
+          bodyObj.contents.some((c) => c.parts.some((p) => p.text.includes('[#1132] 대신'))),
+          false
+        );
+        const replyText =
+          calledUrls.length === 1
+            ? screenshotLoop
+            : 'Lemaire 블랙 캐시미어 니트 [#1132]를 중심으로 깔끔한 미니멀 코디를 추천드립니다.';
+        return new Response(
+          JSON.stringify({ candidates: [{ content: { parts: [{ text: replyText }] } }] }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } }
+        );
+      }) as unknown as typeof fetch,
+    });
+    assert.equal(calledUrls.length, 2);
+    assert.equal(retrySuccess.ok, true);
+    assert.equal(retrySuccess.providerUsed, 'managed_gemini');
+    assert.equal(detectRepetitiveDegeneration(retrySuccess.reply), false);
+    assert.equal(retrySuccess.creditsCharged, 1);
+
+    // Case 2: both models loop -> credit is refunded and deterministic clean fallback is returned
+    const bothLoop = await runAlwaysOnClosetChat(db, {
+      user: { id: 78, role: 'member', subscriptionTier: 'free' },
+      closetKey: 'c_loop',
+      message: '출근 코디 추천해줘',
+      env: { GEMINI_API_KEY: 'REPLACE_ME', NODE_ENV: 'development' },
+      fetchImpl: (async () =>
+        new Response(
+          JSON.stringify({ candidates: [{ content: { parts: [{ text: screenshotLoop }] } }] }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } }
+        )) as unknown as typeof fetch,
+    });
+    assert.equal(bothLoop.ok, true);
+    assert.equal(bothLoop.creditsCharged, 0);
+    assert.equal(bothLoop.fallbackReason, 'managed_upstream_repetitive_loop');
+    assert.equal(detectRepetitiveDegeneration(bothLoop.reply), false);
+    const ledger78 = await db
+      .prepare('SELECT COALESCE(SUM(delta), 0) AS n FROM ai_credit_ledger WHERE user_id = ?')
+      .get(78);
+    assert.equal(Number(ledger78.n), 0);
   });
 });

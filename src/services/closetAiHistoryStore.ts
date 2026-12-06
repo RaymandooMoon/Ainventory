@@ -202,3 +202,67 @@ export function formatClosetChatTimestamp(
   }
   return `${date.getFullYear()}.${pad2(month)}.${pad2(day)}`;
 }
+
+export function isDegenerateClosetAiReply(raw: string): boolean {
+  const text = String(raw || '').trim();
+  if (text.length < 48) return false;
+  const citeCounts = new Map<string, number>();
+  for (const match of text.matchAll(/\[#(\d+)\]/g)) {
+    const next = (citeCounts.get(match[1]) || 0) + 1;
+    if (next >= 5) return true;
+    citeCounts.set(match[1], next);
+  }
+  if (/(.{8,90}?)\s*(?:\1\s*){2,}/su.test(text)) {
+    return true;
+  }
+  const normalized = text.replace(/\s+/g, ' ');
+  if (normalized.length >= 120) {
+    const seen = new Map<string, number>();
+    for (let i = 0; i <= normalized.length - 18; i += 6) {
+      const chunk = normalized.slice(i, i + 18);
+      const count = (seen.get(chunk) || 0) + 1;
+      if (count >= 4) return true;
+      seen.set(chunk, count);
+    }
+  }
+  return text.length >= 260 && /\[#\d*$/.test(text);
+}
+
+function escapeRegExp(str: string): string {
+  return str.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+export function formatClosetAiBubbleText(
+  content: string,
+  garmentMap: ReadonlyMap<number, { name?: string; brand?: string }>,
+  lang: 'ko' | 'en' = 'ko'
+): string {
+  const raw = String(content || '').trim();
+  if (!raw) return '';
+  if (isDegenerateClosetAiReply(raw)) {
+    return lang === 'en'
+      ? 'This earlier response did not finish cleanly. Ask again and I will give you a fresh recommendation.'
+      : '이전 응답이 정상적으로 마무리되지 않았습니다. 다시 질문해 주시면 깔끔하게 새로 추천해 드릴게요.';
+  }
+
+  let formatted = raw;
+  formatted = formatted.replace(/\s*\(\[#(\d+)\]\)|\s*\[#(\d+)\]/g, (full, parenId, bareId, offset: number, source: string) => {
+    const id = Number(parenId || bareId);
+    const garment = garmentMap.get(id);
+    if (!garment) return full;
+    const label = [garment.brand, garment.name].filter(Boolean).join(' ').trim() || garment.name || '';
+    if (!label) return '';
+    const before = source.slice(Math.max(0, offset - label.length - 20), offset);
+    const nameAlreadyMentioned =
+      (garment.name && new RegExp(`${escapeRegExp(garment.name)}\\s*$`, 'i').test(before)) ||
+      new RegExp(`${escapeRegExp(label)}\\s*$`, 'i').test(before);
+    if (nameAlreadyMentioned) {
+      return '';
+    }
+    const leadingSpace = full.startsWith(' ') ? ' ' : '';
+    return `${leadingSpace}${label}`;
+  });
+
+  return formatted.replace(/[ \t]{2,}/g, ' ').trim();
+}
+

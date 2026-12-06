@@ -1,6 +1,9 @@
 import { MessageSquare, SquarePen, Trash2 } from 'lucide-react';
 import type { ClosetAiSessionSummary } from '../../services/alwaysOnAiService.ts';
-import { formatClosetChatTimestamp } from '../../services/closetAiHistoryStore.ts';
+import {
+  formatClosetChatTimestamp,
+  isDegenerateClosetAiReply,
+} from '../../services/closetAiHistoryStore.ts';
 import { tx } from '../../utils/i18n.ts';
 import { triggerHaptic } from '../../utils/nativeBridge.ts';
 
@@ -106,7 +109,11 @@ export default function ClosetAiHistoryPanel({
                     )}
                   </div>
                   {session.lastMessagePreview && (
-                    <p className="ai-history-item-preview">{session.lastMessagePreview}</p>
+                    <p className="ai-history-item-preview">
+                      {isDegenerateClosetAiReply(session.lastMessagePreview)
+                        ? tx(lang, '이전 응답을 다시 불러올 수 있습니다.', 'Tap to reopen this chat.')
+                        : session.lastMessagePreview}
+                    </p>
                   )}
                   <div className="ai-history-item-meta">
                     <span className="ai-history-item-turns">
