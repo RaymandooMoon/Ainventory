@@ -320,7 +320,7 @@ export const LOCAL_VTON_CACHE_TTL_MS =
   Number(process.env.VTON_LOCAL_CACHE_TTL_MS) > 0
     ? Number(process.env.VTON_LOCAL_CACHE_TTL_MS)
     : DEFAULT_LOCAL_VTON_CACHE_TTL_MS;
-const CACHE_SCHEMA_VERSION = 'v27-text-bag-lock-no-prop-box';
+const CACHE_SCHEMA_VERSION = 'v28-garment-logo-detail-lock';
 
 function resolveLocalVtonCacheTtlMs(overrideTtlMs) {
   if (overrideTtlMs !== undefined && overrideTtlMs !== null) {
@@ -2647,6 +2647,7 @@ THIS ATTACHED IMAGE IS THE ALREADY-VERIFIED ${secLabel} VIEW OF THIS EXACT SAME 
   const layeringRules = [
     `[OUTFIT LAYERING, MULTI-PART ACCESSORIES/JEWELRY & REAL PHOTO FIDELITY — ${viewScopeText}]:`,
     '- Dress the model in ALL of the equipped garments, body-part accessories, and fine jewelry items attached below simultaneously, reproducing each attached photograph\'s exact cut, material sheen (leather, fabric, wool, cashmere, 18K yellow gold, 925 sterling silver, bronze/copper, pearl/platinum), construction details, and exact hex color.',
+    '- GARMENT LOGO, EMBLEM & PRINT FIDELITY LOCK: Faithfully preserve every printed, woven, embossed, or embroidered brand logo, wordmark, monogram, emblem, crest, and graphic detail that actually appears ON each attached garment, shoe, hat, or bag reference photo — render them sharply in their exact position, scale, and color without erasing or smoothing them out.',
     `- ${FOOTWEAR_PAIR_SYMMETRY_LOCK}`,
     effectiveWeather === 'rain' && !hasEquippedUmbrella
       ? '- Render ONLY the equipped garments listed below plus a clean neutral minimal WIDE-OPEN overhead rain umbrella held high above the head tilted ~15° backward so face and outfit remain 100% visible (NEVER closed/folded).'
@@ -2919,11 +2920,11 @@ THIS ATTACHED IMAGE IS THE ALREADY-VERIFIED ${secLabel} VIEW OF THIS EXACT SAME 
           packshotDirective = `${specLine} Reproduce the exact silhouette, ${item.fabric} texture, and ${item.colorName} (${item.colorHex || ''}) color from the reference image immediately below (${viewScopeText}) in a clean tasteful editorial intimates studio fit. Do NOT render any text or labels in the output image:`;
         }
       } else if (isSaggingActive && slot === 'top') {
-        packshotDirective = `${specLine} Reproduce the exact ${item.fabric} texture, ${item.colorName} color, crewneck collar, and relaxed streetwear sleeves from the reference photo immediately below (${viewScopeText}), draping it as a FULL-LENGTH loose boxy streetwear top ending cleanly with a dead-flat straight horizontal hem at hip-bone/wrist height (NEVER cropped at ribs, NEVER bunched/tucked). Do NOT render any text or labels in the output image:`;
+        packshotDirective = `${specLine} Reproduce the exact ${item.fabric} texture, ${item.colorName} color, crewneck collar, and relaxed streetwear sleeves from the reference photo immediately below (${viewScopeText}), draping it as a FULL-LENGTH loose boxy streetwear top ending cleanly with a dead-flat straight horizontal hem at hip-bone/wrist height (NEVER cropped at ribs, NEVER bunched/tucked). Preserve all garment logos, brand wordmarks, emblems, embroidery, and graphic prints shown ON the item itself with high fidelity, while rendering NO floating UI captions or external labels:`;
       } else if (topTuckDirectives && (slot === 'top' || slot === 'top_mid')) {
-        packshotDirective = `${specLine} Reproduce the exact silhouette, ${item.fabric} texture, and ${item.colorName} color from the reference image immediately below (${viewScopeText}). ${topTuckDirectives.packshotTopHint} Do NOT render any text or labels in the output image:`;
+        packshotDirective = `${specLine} Reproduce the exact silhouette, ${item.fabric} texture, and ${item.colorName} color from the reference image immediately below (${viewScopeText}). ${topTuckDirectives.packshotTopHint} Preserve all garment logos, brand wordmarks, emblems, embroidery, and graphic prints shown ON the item itself with high fidelity, while rendering NO floating UI captions or external labels:`;
       } else {
-        packshotDirective = `${specLine} Reproduce the exact silhouette, ${item.fabric} texture, and ${item.colorName} color from the reference image immediately below (${viewScopeText}). Do NOT render any text or labels in the output image:`;
+        packshotDirective = `${specLine} Reproduce the exact silhouette, ${item.fabric} texture, and ${item.colorName} color from the reference image immediately below (${viewScopeText}). Preserve all garment logos, brand wordmarks, emblems, embroidery, and graphic prints shown ON the item itself with high fidelity, while rendering NO floating UI captions or external labels:`;
       }
       parts.push({
         text: packshotDirective,
@@ -2948,7 +2949,7 @@ THIS ATTACHED IMAGE IS THE ALREADY-VERIFIED ${secLabel} VIEW OF THIS EXACT SAME 
   }
 
   parts.push({
-    text: 'Final output rule: Generate ONLY the solitary full-body person wearing the garments on a completely blank solid uniform backdrop. STRICTLY ZERO text, ZERO captions, ZERO garment names, ZERO Korean or English letters, ZERO hex color codes, ZERO arrows, ZERO infographic callouts, and ZERO watermarks anywhere in the image.',
+    text: 'Final output rule: Generate ONLY the solitary full-body person wearing the garments on a completely blank solid uniform backdrop. Faithfully preserve authentic brand logos, wordmarks, emblems, embroidery, and graphics printed or stitched ON the garments themselves as shown in the reference photos, while keeping STRICTLY ZERO floating UI captions, ZERO garment name tags, ZERO background text/letters outside the garments, ZERO hex color codes, ZERO arrows, ZERO infographic callouts, and ZERO watermarks anywhere in the image.',
   });
 
   return parts;

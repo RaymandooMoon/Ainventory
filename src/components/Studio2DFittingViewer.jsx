@@ -2803,6 +2803,8 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
         'Enforce authentic v3 low-hip hip-hop sagging fit: full normal-length boxy top with dead-flat straight hem at wrist/hip-bone level (NEVER cropped at stomach/ribs, NEVER rolled), bright contrast elastic underwear waistband + tall 10-14cm boxer trunk exposed from wrist down to knuckle level (NEVER dye a white waistband grey!), baggy oversized pants waistband pulled low to knuckle/upper-thigh height with extreme deep drop-crotch hanging below the fingertips near mid-thigh and heavy stacked folds over the footwear.',
       face_body:
         'Maintain exact user face likeness, hairstyle, and height/body proportions consistently across every view.',
+      logo_detail:
+        'Preserve ALL brand logos, wordmarks, emblems, embroidery, and graphic prints from the reference garment photo sharply in their exact position, scale, and color — NEVER erase, blur, or omit garment logos or lettering.',
     };
     const parts = fixPresetKeys.map((k) => presetDirectives[k]).filter(Boolean);
     const note = fixCustomNote.trim();
@@ -5033,7 +5035,8 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
                     allowStorePhoto={Boolean(
                       layer.garment.image_url &&
                         (layer.garment.image_url.startsWith('data:') ||
-                          layer.garment.image_url.startsWith('/uploads/'))
+                          layer.garment.image_url.startsWith('/uploads/') ||
+                          layer.garment.image_url.startsWith('blob:'))
                     )}
                     style={{ width: '100%', height: '100%' }}
                   />
@@ -5844,6 +5847,7 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
                     { key: 'bag_strap', ko: '가방·스트랩 위치', en: 'Bag / Strap Side' },
                     { key: 'sagging_fit', ko: '새깅·언더웨어 보정', en: 'Sagging / Underwear' },
                     { key: 'face_body', ko: '얼굴·체형 비율', en: 'Face / Proportions' },
+                    { key: 'logo_detail', ko: '로고·디테일 누락', en: 'Logo / Print Detail' },
                   ].map((chip) => {
                     const active = fixPresetKeys.includes(chip.key);
                     return (
