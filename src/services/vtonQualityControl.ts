@@ -158,6 +158,8 @@ export function isBagGarmentItem(
 export function validateVtonBodyIntegrity(metrics: VtonQcSliceMetrics): boolean {
   if (metrics.garmentCutoutHoleRatio !== undefined && metrics.garmentCutoutHoleRatio > 0.002) return false;
   if (metrics.clippedTop || metrics.clippedBottom || metrics.halfBody) return false;
+  // Ensure major garment details are not lost by checking for excessive smoothing/loss of texture
+  if (metrics.interiorChromaRatio > 0.08) return false;
   return true;
 }
 

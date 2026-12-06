@@ -152,6 +152,9 @@ export {
   synthesizeGeminiMultiAngleVton,
 } from './vton2d/geminiSynthesis.ts';
 export {
+  injectGarmentDetailPreservationPrompt,
+} from './vton2d/geminiSynthesis.ts';
+export {
   synthesizeProgressiveMultiAngleVton,
 } from './vton2d/progressiveSynthesis.ts';
 export {
