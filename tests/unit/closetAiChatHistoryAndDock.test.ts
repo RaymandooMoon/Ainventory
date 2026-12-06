@@ -164,6 +164,9 @@ describe('[UPM-AI-01] Closet AI Chat History Store & Bottom Dock AI Trigger', ()
     );
     assert.ok(sheetSrc.includes('data-closet-ai-history-toggle="true"'));
     assert.ok(sheetSrc.includes('data-closet-ai-new-chat="true"'));
+    assert.ok(sheetSrc.includes('data-closet-ai-minimize="true"'));
+    assert.ok(sheetSrc.includes('data-closet-ai-dock-mode={dockMode}'));
+    assert.ok(sheetSrc.includes('className="ai-dock-minibar"'));
     assert.ok(historyPanelSrc.includes('data-closet-ai-history-panel="true"'));
     assert.ok(historyPanelSrc.includes('data-closet-ai-delete-session={session.id}'));
   });

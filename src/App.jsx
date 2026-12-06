@@ -449,6 +449,7 @@ export default function App() {
   }, []);
 
   const [closetAiSheetOpen, setClosetAiSheetOpen] = useState(false);
+  const [closetAiDockMode, setClosetAiDockMode] = useState('compact');
   const [mcpOAuthRequest, setMcpOAuthRequest] = useState(null);
   const [liveWeatherSurface, setLiveWeatherSurface] = useState(() => getCurrentWeatherSurfaceState());
 
@@ -2454,7 +2455,10 @@ export default function App() {
               onOpenMasterySheet={() => setMasterySheetOpen(true)}
               onOpenClosetAi={
                 user && Number(user.id) > 0 && !user.isSampleDemo && !isSiteDemoUser(user)
-                  ? () => setClosetAiSheetOpen(true)
+                  ? () => {
+                      setClosetAiDockMode('compact');
+                      setClosetAiSheetOpen(true);
+                    }
                   : undefined
               }
               onOpenProfile={handleOpenProfileModal}
@@ -2570,7 +2574,8 @@ export default function App() {
             handleOpenAccountSheet();
             return;
           }
-          setClosetAiSheetOpen(true);
+          setClosetAiDockMode('minimized');
+          setClosetAiSheetOpen((prev) => !prev);
         }}
       />
 
@@ -2652,7 +2657,10 @@ export default function App() {
             onOpenCareArchive={(tab = 'care') =>
               setCareArchiveModal({ open: true, tab })
             }
-            onOpenClosetAi={() => setClosetAiSheetOpen(true)}
+            onOpenClosetAi={() => {
+              setClosetAiDockMode('compact');
+              setClosetAiSheetOpen(true);
+            }}
             onLogout={handleLogout}
             onAccountDeleted={handleAccountDeleted}
           />
@@ -2766,6 +2774,7 @@ export default function App() {
             open={closetAiSheetOpen}
             onClose={() => setClosetAiSheetOpen(false)}
             userId={user?.id}
+            initialDockMode={closetAiDockMode}
             garments={garments}
             closetKey={activeCloset}
             weather={

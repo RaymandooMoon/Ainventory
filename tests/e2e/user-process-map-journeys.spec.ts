@@ -573,13 +573,33 @@ test.describe('Executable User Process Map — 7 Core P0/P1 Journeys E2E', () =>
         { timeout: 15000 }
       );
       await bottomAiBtn.click();
-      await expect(page.locator('[data-closet-ai-sheet="true"]')).toBeVisible({ timeout: 10000 });
+      const dockedSheet = page.locator('[data-closet-ai-sheet="true"]');
+      await expect(dockedSheet).toBeVisible({ timeout: 10000 });
       const reopenSessionsRes = await reopenSessionsPromise;
       expect(reopenSessionsRes.ok()).toBeTruthy();
+
+      // Verify floating docked chat sits strictly ABOVE #floating-glass-tabbar without covering the dock
+      const [dockBarBox, sheetBox] = await Promise.all([
+        page.locator('#floating-glass-tabbar').boundingBox(),
+        dockedSheet.boundingBox(),
+      ]);
+      expect(dockBarBox).not.toBeNull();
+      expect(sheetBox).not.toBeNull();
+      expect((sheetBox?.y ?? 0) + (sheetBox?.height ?? 0) <= (dockBarBox?.y ?? 0) + 4).toBeTruthy();
+
       await expect(page.locator('[data-closet-ai-stream="true"] .ai-turn.is-user').first()).toContainText(
         '오늘 출근 코디 추천해줘',
         { timeout: 10000 }
       );
+
+      // Verify minimize-to-bar folds down into the slim input bar directly above the bottom dock
+      await page.locator('[data-closet-ai-minimize="true"]').click();
+      await expect(dockedSheet).toHaveAttribute('data-closet-ai-dock-mode', 'minimized');
+      await expect(page.locator('[data-closet-ai-input="true"]')).toBeVisible();
+      const miniBox = await dockedSheet.boundingBox();
+      expect(miniBox).not.toBeNull();
+      expect((miniBox?.height ?? 999) <= 76).toBeTruthy();
+      expect((miniBox?.y ?? 0) + (miniBox?.height ?? 0) <= (dockBarBox?.y ?? 0) + 4).toBeTruthy();
 
       await page.locator('[data-closet-ai-history-toggle="true"]').click();
       await expect(historyPanel).toBeVisible({ timeout: 10000 });
@@ -596,6 +616,10 @@ test.describe('Executable User Process Map — 7 Core P0/P1 Journeys E2E', () =>
       await expect(historyPanel.locator('[data-closet-ai-session-item]')).toHaveCount(0, {
         timeout: 10000,
       });
+
+      // Tapping bottom AI button again toggles the docked chat closed cleanly
+      await bottomAiBtn.click();
+      await expect(dockedSheet).toHaveCount(0, { timeout: 10000 });
 
       // Verify OpenRouter PKCE start endpoint issues valid S256 authorize URL
       const startRes = await page.request.post('/api/ai/openrouter/start', {
