@@ -410,7 +410,7 @@ export async function analyzeGarmentPhotos({
         '',
         'CRITICAL RULES:',
         '1. IGNORE background floors (hardwood, tiles, beds, carpets), shadows, and any human feet/hands at the frame edges when determining the garment true color, category, and material.',
-        '2. Detect construction details across BOTH front and back views: for pants/bottoms, carefully check whether the waistband is full elastic (고무줄 밴딩 -> belt_compatible=false), back-only semi-elastic (뒤밴딩), drawstring, or standard belt loops. Check rise and leg drape/length.',
+        '2. Detect construction details across BOTH front and back views: for pants/bottoms, carefully check whether the waistband is full elastic (고무줄 밴딩 -> belt_compatible=false), back-only semi-elastic (뒤밴딩), drawstring, or standard belt loops. Check rise and leg drape/length. For tops, carefully inspect the collar/neckline cut and populate garment_details.neckline accurately ("crew" for round/crew-neck, "v_neck" for V-neck, "collar" for shirt/polo collar, "turtle" for turtleneck/mock-neck, "open" for open cardigan).',
         '3. Choose the MOST SPECIFIC material (e.g., if ribbed corduroy cotton, select "Corduroy", not generic "Fabric").',
         '4. Set background_has_clutter_or_body=true if the photo has wood grain/patterned floor, cluttered bed/room, or human feet/hands near the garment so our hybrid cutout pipeline knows to offer AI Studio refinement.',
         '5. If brand and/or product code is visible (luxury or SPA brand like Uniqlo, Zara, COS, Lemaire, Ralph Lauren, Musinsa Standard, Nike, etc.), set has_identifiable_product=true and craft a crisp web_search_query combining brand + style/product code.',

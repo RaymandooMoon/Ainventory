@@ -239,9 +239,18 @@ export async function buildMultimodalSlotsPayload(
         shouldMirrorBagAsset && rawInlineDataUrl
           ? await mirrorImageDataUrlHorizontally(rawInlineDataUrl, 'image/jpeg')
           : rawInlineDataUrl;
+      const garmentExt = garment as unknown as Record<string, unknown>;
+      const rawFit = typeof garmentExt.fit === 'string' ? garmentExt.fit : null;
+      const rawTextureFeel =
+        typeof garmentExt.texture_feel === 'string' ? garmentExt.texture_feel : null;
+      const rawFitNote = typeof garmentExt.fit_note === 'string' ? garmentExt.fit_note : null;
+      const rawDetails = garmentExt.garment_details;
+      const rawDetailsJson = garmentExt.garment_details_json;
+      const rawNameEn = typeof garmentExt.name_en === 'string' ? garmentExt.name_en : null;
       payload[slotKey] = {
         id: garment.id,
         name: garment.name,
+        ...(rawNameEn ? { name_en: rawNameEn } : {}),
         category: garment.category,
         subcategory: garment.subcategory,
         color_name: garment.color_name,
@@ -250,6 +259,13 @@ export async function buildMultimodalSlotsPayload(
         formality: garment.formality,
         brand: garment.brand,
         image_url: canonicalUrl,
+        ...(rawFit ? { fit: rawFit } : {}),
+        ...(rawTextureFeel ? { texture_feel: rawTextureFeel } : {}),
+        ...(rawFitNote ? { fit_note: rawFitNote } : {}),
+        ...(rawDetails && typeof rawDetails === 'object' ? { garment_details: rawDetails } : {}),
+        ...(typeof rawDetailsJson === 'string' && rawDetailsJson.trim()
+          ? { garment_details_json: rawDetailsJson }
+          : {}),
         isBag,
         has_strap: bagCarrySpec ? bagCarrySpec.has_strap : null,
         bag_carry_style: bagCarrySpec ? bagCarrySpec.bag_carry_style : null,
