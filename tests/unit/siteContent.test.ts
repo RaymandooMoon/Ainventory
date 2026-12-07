@@ -6,6 +6,7 @@ import {
   BOTTOM_STAGE_PILLS,
   BRAND_LOGO_ASSETS,
   resolveAppPreviewSrc,
+  resolveDeviceSiteLang,
   SITE_COPY,
   SITE_IR_DECK_HREF,
   SITE_META,
@@ -618,6 +619,59 @@ describe('ainvtry.com official site content & icon-first architecture contract',
         `[${lang}] Terms of Service must include NVIDIA trademark attribution`
       );
     }
+  });
+
+  it('auto-detects Korean vs English from device locale and defaults homepage marble to click-only mode with icon-only top-right toggles', () => {
+    // 1. Device language resolution: Korean primary -> ko; non-Korean -> en
+    assert.equal(resolveDeviceSiteLang(['ko-KR', 'en-US'], 'en-US'), 'ko');
+    assert.equal(resolveDeviceSiteLang(['ko'], null), 'ko');
+    assert.equal(resolveDeviceSiteLang(['ko_KR'], null), 'ko');
+    assert.equal(resolveDeviceSiteLang(['en-US', 'ko-KR'], 'ko-KR'), 'en');
+    assert.equal(resolveDeviceSiteLang(['ja-JP', 'en-US'], 'ja-JP'), 'en');
+    assert.equal(resolveDeviceSiteLang([], 'ko-KR'), 'ko');
+    assert.equal(resolveDeviceSiteLang([], 'fr-FR'), 'en');
+    assert.equal(resolveDeviceSiteLang(null, undefined), 'en');
+
+    // 2. Homepage click-only default marble mode & icon-only top-right utility buttons
+    const siteAppSrc = fs.readFileSync(
+      path.resolve(import.meta.dirname, '../../src/site/AinvtrySiteApp.tsx'),
+      'utf8'
+    );
+    assert.ok(
+      siteAppSrc.includes("useState<MarbleControlMode>('click')"),
+      'Homepage marble mode must default to click-only (gyro off)'
+    );
+    assert.ok(
+      siteAppSrc.includes('resolveDeviceSiteLang(navigator.languages, navigator.language)'),
+      'Homepage must initialize default language from device locale'
+    );
+
+    const marbleToggleIdx = siteAppSrc.indexOf('data-testid="site-marble-mode-toggle"');
+    const visualToggleIdx = siteAppSrc.indexOf('data-testid="site-visual-style-toggle"');
+    assert.ok(marbleToggleIdx > 0 && visualToggleIdx > 0, 'Both top-right icon buttons must exist');
+    assert.ok(
+      marbleToggleIdx < visualToggleIdx,
+      'Marble mode toggle button must appear directly to the left of the Real/Clay button'
+    );
+
+    // Visual style toggle button must be icon-only (no Photo/Clay/실사/클레이 label <span>)
+    const visualButtonSlice = siteAppSrc.slice(visualToggleIdx, siteAppSrc.indexOf('</button>', visualToggleIdx));
+    assert.ok(
+      !visualButtonSlice.includes('<span'),
+      'Real/Clay toggle button must render icon-only without visible text label'
+    );
+
+    // 3. Shared marble hook & Three.js controller honor click-only mode (gyro, hover, scroll & bumper clicks off)
+    const hookSrc = fs.readFileSync(
+      path.resolve(import.meta.dirname, '../../src/components/auth/useMarbleBackdropStage.ts'),
+      'utf8'
+    );
+    const scenesSrc = fs.readFileSync(
+      path.resolve(import.meta.dirname, '../../src/components/auth/loginThreeScenes.ts'),
+      'utf8'
+    );
+    assert.ok(hookSrc.includes("marbleControlModeRef.current === 'click'"));
+    assert.ok(scenesSrc.includes("marbleControlMode === 'click'") && scenesSrc.includes('clickTargetWorldX'));
   });
 });
 

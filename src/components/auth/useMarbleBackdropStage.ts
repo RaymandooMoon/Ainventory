@@ -7,8 +7,10 @@ import { scheduleAfterFirstPaint } from '../../utils/resourcePriority.ts';
 import type {
   LoginThreeController,
   LoginThreeOverlayRenderContext,
+  MarbleControlMode,
   MarbleStepSnapshot,
 } from './loginThreeScenes.ts';
+export type { MarbleControlMode };
 import {
   DEFAULT_LOGIN_THREE_VARIANT,
   type LoginThreeVariantId,
@@ -97,6 +99,8 @@ export interface UseMarbleBackdropStageOptions {
   readonly onOverlayContextRestored?: (renderer: THREE.WebGLRenderer) => void;
   readonly externalMarbleHidden?: boolean;
   readonly disableHeroMarbleInput?: boolean;
+  /** 'free' (default, Login): gyro + drag + hover + flick. 'click' (Homepage default): gyro off, rolls strictly to clicked/tapped points. */
+  readonly marbleControlMode?: MarbleControlMode;
   readonly deferBootUntilPaint?: boolean;
   readonly onControllerReady?: (ctrl: LoginThreeController | null) => void;
   readonly onInputDiagnosticsReady?: (getter: (() => MarbleInputDiagnostics) | null) => void;
@@ -181,6 +185,7 @@ export function useMarbleBackdropStage(
     floorRailSelector,
     externalMarbleHidden,
     disableHeroMarbleInput = false,
+    marbleControlMode = 'free',
   } = options;
 
   const stageRef = useRef<HTMLDivElement | null>(null);
@@ -202,6 +207,8 @@ export function useMarbleBackdropStage(
   const pausedModeRef = useRef(paused);
   const reducedMotionOverrideRef = useRef(Boolean(reducedMotionOverride));
   const syncEffectiveReducedMotionRef = useRef<(() => void) | null>(null);
+  const marbleControlModeRef = useRef<MarbleControlMode>(marbleControlMode);
+  const syncMarbleControlModeRef = useRef<(() => void) | null>(null);
   const stageCooldownUntilRef = useRef(0);
   const prevResetKeyRef = useRef<string | number | undefined>(cooldownResetKey);
   const invalidateCacheRef = useRef<(() => void) | null>(null);
@@ -250,6 +257,11 @@ export function useMarbleBackdropStage(
     reducedMotionOverrideRef.current = Boolean(reducedMotionOverride);
     syncEffectiveReducedMotionRef.current?.();
   }, [reducedMotionOverride]);
+
+  useEffect(() => {
+    marbleControlModeRef.current = marbleControlMode;
+    syncMarbleControlModeRef.current?.();
+  }, [marbleControlMode]);
 
   useEffect(() => {
     controllerRef.current?.setVariant(
@@ -362,7 +374,7 @@ export function useMarbleBackdropStage(
       }
 
       const opts = optionsRef.current;
-      if (opts.disableHeroMarbleInput) return;
+      if (opts.disableHeroMarbleInput || marbleControlModeRef.current === 'click') return;
       const minStrikeSpeed = snap.isGrabbing ? 0.04 : (opts.minStrikeSpeed ?? 0.16);
       if (!snap.userDriven || snap.elapsed < 0.45 || snap.speed < minStrikeSpeed) return;
 
@@ -503,6 +515,7 @@ export function useMarbleBackdropStage(
           reducedMotion,
           safeMode,
           initialExternalMarbleHidden: Boolean(initialOpts.externalMarbleHidden),
+          initialMarbleControlMode: marbleControlModeRef.current,
           onMarbleStep: handleMarbleStep,
           onFloorBounce: floorRailSelector ? handleFloorBounce : undefined,
           onOverlayRender: initialOpts.onOverlayRender
@@ -580,6 +593,7 @@ export function useMarbleBackdropStage(
       if (typeof optionsRef.current.externalMarbleHidden === 'boolean') {
         controller.setExternalMarbleHidden?.(optionsRef.current.externalMarbleHidden);
       }
+      controller.setMarbleControlMode?.(marbleControlModeRef.current);
       optionsRef.current.onControllerReady?.(controller);
 
       // Auto-pause WebGL loop at 0fps whenever any modal dialog opens (shared across Login & Website)
@@ -641,7 +655,7 @@ export function useMarbleBackdropStage(
       if (document.hidden || pausedModeRef.current || !Number.isFinite(e.deltaY) || e.deltaY === 0) {
         return;
       }
-      if (optionsRef.current.disableHeroMarbleInput) return;
+      if (optionsRef.current.disableHeroMarbleInput || marbleControlModeRef.current === 'click') return;
       if (optionsRef.current.isEventExcluded?.(e.target)) return;
       const clientX = Number.isFinite(e.clientX) && e.clientX > 0 ? e.clientX : 0;
       const scrollX =
@@ -804,6 +818,7 @@ export function useMarbleBackdropStage(
         touchTotalMovedPx,
         Math.hypot(t.clientX - touchStartX, t.clientY - touchStartY)
       );
+      if (marbleControlModeRef.current === 'click') return;
       pushPointer(t.clientX, t.clientY, true);
     };
 
@@ -858,7 +873,7 @@ export function useMarbleBackdropStage(
 
     const onDeviceOrientation = (e: DeviceOrientationEvent) => {
       if (document.hidden || pausedModeRef.current || reducedMotion) return;
-      if (optionsRef.current.disableHeroMarbleInput) return;
+      if (optionsRef.current.disableHeroMarbleInput || marbleControlModeRef.current === 'click') return;
       if (typeof e.beta !== 'number' || typeof e.gamma !== 'number') return;
       if (!Number.isFinite(e.beta) || !Number.isFinite(e.gamma)) return;
       hasValidOrientationEvent = true;
@@ -887,7 +902,7 @@ export function useMarbleBackdropStage(
     const onDeviceMotionFallback = (e: DeviceMotionEvent) => {
       if (hasValidOrientationEvent) return;
       if (document.hidden || pausedModeRef.current || reducedMotion) return;
-      if (optionsRef.current.disableHeroMarbleInput) return;
+      if (optionsRef.current.disableHeroMarbleInput || marbleControlModeRef.current === 'click') return;
       const acc = e.accelerationIncludingGravity;
       if (!acc || typeof acc.x !== 'number' || typeof acc.y !== 'number') return;
       if (!Number.isFinite(acc.x) || !Number.isFinite(acc.y)) return;
@@ -1072,7 +1087,13 @@ export function useMarbleBackdropStage(
     };
 
     const requestIosGyro = (event: Event) => {
-      if (reducedMotion || gyroPermissionResolved || gyroPermissionInFlight || !requiresIosPermission) {
+      if (
+        reducedMotion ||
+        marbleControlModeRef.current === 'click' ||
+        gyroPermissionResolved ||
+        gyroPermissionInFlight ||
+        !requiresIosPermission
+      ) {
         return;
       }
       if (optionsRef.current.disableHeroMarbleInput) {
@@ -1115,7 +1136,7 @@ export function useMarbleBackdropStage(
       const nextReduced = systemReducedMotion && !reducedMotionOverrideRef.current;
       reducedMotion = nextReduced;
       controller.setReducedMotion?.(reducedMotion);
-      if (reducedMotion) {
+      if (reducedMotion || marbleControlModeRef.current === 'click') {
         detachGyro();
         detachGyroPermissionListeners();
       } else if (hasAnySensorApi) {
@@ -1132,10 +1153,21 @@ export function useMarbleBackdropStage(
     };
     syncEffectiveReducedMotionRef.current = syncEffectiveReducedMotion;
 
+    const syncMarbleControlMode = () => {
+      controller.setMarbleControlMode?.(marbleControlModeRef.current);
+      if (marbleControlModeRef.current === 'click') {
+        detachGyro();
+        detachGyroPermissionListeners();
+      } else {
+        syncEffectiveReducedMotion();
+      }
+    };
+    syncMarbleControlModeRef.current = syncMarbleControlMode;
+
     optionsRef.current.onGyroRequesterReady?.(requestIosGyroExplicit);
     emitGyroStatus(gyroStatus);
 
-    if (!reducedMotion && hasAnySensorApi) {
+    if (!reducedMotion && hasAnySensorApi && marbleControlModeRef.current === 'free') {
       if (requiresIosPermission) {
         armGyroPermissionListeners();
       } else {
@@ -1214,6 +1246,7 @@ export function useMarbleBackdropStage(
 
       cleanupRuntime = () => {
         syncEffectiveReducedMotionRef.current = null;
+        syncMarbleControlModeRef.current = null;
         if (reducedMotionQuery && typeof reducedMotionQuery.removeEventListener === 'function') {
           reducedMotionQuery.removeEventListener('change', handleReducedMotionChange);
         }

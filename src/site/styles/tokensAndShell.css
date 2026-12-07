@@ -656,6 +656,15 @@ html[data-ios-safari='true'] .site-live-app-stage {
   transform: scale(0.97);
 }
 
+.site-utility-pill--icon {
+  min-width: 38px;
+  padding: 0 10px;
+}
+
+.site-utility-pill--icon.is-mode-active {
+  color: var(--accent-gold-ink);
+}
+
 /* ==========================================================================
  * Central Spatial Stage & Spatial Editorial Noir Hero
  * ========================================================================== */

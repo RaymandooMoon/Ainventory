@@ -79,11 +79,14 @@ export interface LoginThreeDiagnostics {
   readonly lastError: string | null;
 }
 
+export type MarbleControlMode = 'free' | 'click';
+
 export interface LoginThreeController {
   setTheme: (isDark: boolean, snapImmediately?: boolean) => void;
   setStage: (stage: 'intro' | 'auth' | 'portal') => void;
   setPaused: (paused: boolean) => void;
   setReducedMotion?: (enabled: boolean) => void;
+  setMarbleControlMode?: (mode: MarbleControlMode) => void;
   setVariant: (variant: LoginThreeVariantId, originNx?: number, originNy?: number) => void;
   setPointer: (nx: number, ny: number, velocity: number) => void;
   setPointerDown?: (isDown: boolean, nx?: number, ny?: number, isQuickTap?: boolean) => void;
@@ -1103,6 +1106,7 @@ export function createLoginThreeController(
     reducedMotion: boolean;
     safeMode?: boolean;
     initialExternalMarbleHidden?: boolean;
+    initialMarbleControlMode?: MarbleControlMode;
     onMarbleStep?: (snapshot: MarbleStepSnapshot) => void;
     onFloorBounce?: () => void;
     onOverlayRender?: (ctx: LoginThreeOverlayRenderContext) => boolean;
@@ -1121,6 +1125,7 @@ export function createLoginThreeController(
 ): LoginThreeController | null {
   const {
     safeMode = false,
+    initialMarbleControlMode = 'free',
     onMarbleStep,
     onFloorBounce,
     onOverlayRender,
@@ -1469,7 +1474,11 @@ export function createLoginThreeController(
   let playLeftInset = 0.0;
   let playRightInset = 0.0;
 
-  // Pointer grab / directional swipe / flick control for rolling the marble by hand
+  // Pointer grab / directional swipe / flick control (free mode) or click-to-move target seek (click mode)
+  let marbleControlMode: MarbleControlMode = initialMarbleControlMode;
+  let hasClickTarget = false;
+  let clickTargetWorldX = 0;
+  let clickTargetWorldY = -0.28;
   let isPointerDown = false;
   let isGrabbingMarble = false;
   let userDrivenMarble = false;
@@ -1696,48 +1705,79 @@ export function createLoginThreeController(
     const prevMarbleY = marbleY;
 
     if (!reducedMotion && !isExternalMarbleHidden) {
-      // 1. Mobile gyroscope gravity pulls ONLY the glass marble smoothly downhill
-      const gyroMag = Math.hypot(smoothGyroX, smoothGyroY);
-      if (gyroMag > 0.045) {
-        const effScale = (gyroMag - 0.045) / (1.0 - 0.045);
-        const gx = (smoothGyroX / gyroMag) * effScale;
-        const gy = (smoothGyroY / gyroMag) * effScale;
-        const gravityAccel = 3.15;
-        marbleVx += gx * gravityAccel * dt;
-        marbleVy += gy * gravityAccel * dt;
-      }
+      if (marbleControlMode === 'click') {
+        // Click-to-move default mode: gyro & silk-fold drift are off; marble rolls smoothly to clicked target
+        if (hasClickTarget) {
+          const dxT = clickTargetWorldX - marbleX;
+          const dyT = clickTargetWorldY - marbleY;
+          const distT = Math.hypot(dxT, dyT);
+          const springK = 18.0;
+          const springDamp = 8.8;
+          marbleVx += (dxT * springK - marbleVx * springDamp) * dt;
+          marbleVy += (dyT * springK - marbleVy * springDamp) * dt;
 
-      // 1b. Subtle silk-fold downhill gravity: heavy marble gently feels the valleys of the draped cloth
-      if (!isGrabbingMarble) {
-        const silkEnergy = 1.0 - currentAuthBlend * 0.26;
-        const silkT = elapsed * 0.85;
-        const hEps = 0.16;
-        const dzDx =
-          (evalAmbientSilkZ(lastClothHitX + hEps, lastClothHitY, silkT, silkEnergy) -
-            evalAmbientSilkZ(lastClothHitX - hEps, lastClothHitY, silkT, silkEnergy)) /
-          (2 * hEps);
-        const dzDy =
-          (evalAmbientSilkZ(lastClothHitX, lastClothHitY + hEps, silkT, silkEnergy) -
-            evalAmbientSilkZ(lastClothHitX, lastClothHitY - hEps, silkT, silkEnergy)) /
-          (2 * hEps);
-        const foldGravity = 0.26;
-        marbleVx += -dzDx * foldGravity * dt;
-        marbleVy += -dzDy * foldGravity * dt;
-      }
-
-      // 2. Direct finger/mouse rolling when directly grabbing the marble
-      if (isPointerDown && isGrabbingMarble) {
-        const dxPtr = pointerWorldX - marbleX;
-        const dyPtr = pointerWorldY - marbleY;
-        const springK = 54.0;
-        const springDamp = 10.2;
-        marbleVx += (dxPtr * springK - marbleVx * springDamp) * dt;
-        marbleVy += (dyPtr * springK - marbleVy * springDamp) * dt;
+          if (distT < 0.004 && Math.hypot(marbleVx, marbleVy) < 0.02) {
+            marbleX = clickTargetWorldX;
+            marbleY = clickTargetWorldY;
+            marbleVx = 0;
+            marbleVy = 0;
+            hasClickTarget = false;
+          } else {
+            markPacerActivity(pacer, performance.now(), true);
+          }
+        } else {
+          const settleFriction = Math.exp(-dt * 4.5);
+          marbleVx *= settleFriction;
+          marbleVy *= settleFriction;
+          if (Math.hypot(marbleVx, marbleVy) < 0.005) {
+            marbleVx = 0;
+            marbleVy = 0;
+          }
+        }
       } else {
-        // Silky plush fabric rolling resistance: deeper sink in silk slows drifts with tactile weight
-        const friction = Math.exp(-dt * 1.32);
-        marbleVx *= friction;
-        marbleVy *= friction;
+        // 1. Mobile gyroscope gravity pulls ONLY the glass marble smoothly downhill
+        const gyroMag = Math.hypot(smoothGyroX, smoothGyroY);
+        if (gyroMag > 0.045) {
+          const effScale = (gyroMag - 0.045) / (1.0 - 0.045);
+          const gx = (smoothGyroX / gyroMag) * effScale;
+          const gy = (smoothGyroY / gyroMag) * effScale;
+          const gravityAccel = 3.15;
+          marbleVx += gx * gravityAccel * dt;
+          marbleVy += gy * gravityAccel * dt;
+        }
+
+        // 1b. Subtle silk-fold downhill gravity: heavy marble gently feels the valleys of the draped cloth
+        if (!isGrabbingMarble) {
+          const silkEnergy = 1.0 - currentAuthBlend * 0.26;
+          const silkT = elapsed * 0.85;
+          const hEps = 0.16;
+          const dzDx =
+            (evalAmbientSilkZ(lastClothHitX + hEps, lastClothHitY, silkT, silkEnergy) -
+              evalAmbientSilkZ(lastClothHitX - hEps, lastClothHitY, silkT, silkEnergy)) /
+            (2 * hEps);
+          const dzDy =
+            (evalAmbientSilkZ(lastClothHitX, lastClothHitY + hEps, silkT, silkEnergy) -
+              evalAmbientSilkZ(lastClothHitX, lastClothHitY - hEps, silkT, silkEnergy)) /
+            (2 * hEps);
+          const foldGravity = 0.26;
+          marbleVx += -dzDx * foldGravity * dt;
+          marbleVy += -dzDy * foldGravity * dt;
+        }
+
+        // 2. Direct finger/mouse rolling when directly grabbing the marble
+        if (isPointerDown && isGrabbingMarble) {
+          const dxPtr = pointerWorldX - marbleX;
+          const dyPtr = pointerWorldY - marbleY;
+          const springK = 54.0;
+          const springDamp = 10.2;
+          marbleVx += (dxPtr * springK - marbleVx * springDamp) * dt;
+          marbleVy += (dyPtr * springK - marbleVy * springDamp) * dt;
+        } else {
+          // Silky plush fabric rolling resistance: deeper sink in silk slows drifts with tactile weight
+          const friction = Math.exp(-dt * 1.32);
+          marbleVx *= friction;
+          marbleVy *= friction;
+        }
       }
 
       // Cap maximum velocity so wave rings stay graceful & crisp
@@ -2470,6 +2510,24 @@ export function createLoginThreeController(
         marbleVy += (dy / d) * 0.35;
       }
     },
+    setMarbleControlMode(mode: MarbleControlMode) {
+      if (marbleControlMode === mode) return;
+      marbleControlMode = mode;
+      hasClickTarget = false;
+      isPointerDown = false;
+      isGrabbingMarble = false;
+      ptrSamples.length = 0;
+      pointerTotalDragDist = 0;
+      if (mode === 'click') {
+        targetGyroX = 0;
+        targetGyroY = 0;
+        smoothGyroX = 0;
+        smoothGyroY = 0;
+        marbleVx *= 0.35;
+        marbleVy *= 0.35;
+      }
+      markPacerActivity(pacer, performance.now(), true);
+    },
     setPointer(nx: number, ny: number, _velocity: number) {
       const cx = clamp(nx, -1, 1);
       const cy = clamp(ny, -1, 1);
@@ -2483,6 +2541,11 @@ export function createLoginThreeController(
       lastPointerWorldY = wy;
       pointerWorldX = wx;
       pointerWorldY = wy;
+
+      // In click-to-move mode, pointer hover/drag never pushes or swipes the marble
+      if (marbleControlMode === 'click') {
+        return;
+      }
 
       const moveDist = Math.hypot(dx, dy);
 
@@ -2534,6 +2597,55 @@ export function createLoginThreeController(
       if (!isLoopPaused() && !rafId && !softTimerId && !fenceRafId) {
         syncLoopLifecycle();
       }
+      if (marbleControlMode === 'click') {
+        if (down && typeof nx === 'number' && typeof ny === 'number') {
+          const [wx, wy] = nxNyToWorld(nx, ny);
+          const pad = marbleR * 2.2;
+          const clampedX = clamp(
+            wx,
+            -currentAspect + playLeftInset + pad,
+            currentAspect - playRightInset - pad
+          );
+          const clampedY = clamp(
+            wy,
+            -1.0 + playBottomInset + pad,
+            1.0 - playTopInset - pad
+          );
+          clickTargetWorldX = clampedX;
+          clickTargetWorldY = clampedY;
+          hasClickTarget = true;
+          userDrivenMarble = true;
+          pointerWorldX = clampedX;
+          pointerWorldY = clampedY;
+          lastPointerWorldX = clampedX;
+          lastPointerWorldY = clampedY;
+          pointerDownWorldX = clampedX;
+          pointerDownWorldY = clampedY;
+
+          const [u, v] = worldToUv(clampedX, clampedY);
+          pendingBurstU = u;
+          pendingBurstV = v;
+          pendingBurstStrength = 0.78;
+          pendingBurstRadius = 0.028;
+
+          if (reducedMotion && !isExternalMarbleHidden) {
+            marbleX = clampedX;
+            marbleY = clampedY;
+            marbleVx = 0;
+            marbleVy = 0;
+            hasClickTarget = false;
+            if (!isDisposed && !isContextLost && !isDocHidden && !isExternallyPaused) {
+              safeRenderFrame(0.016);
+            }
+          }
+        }
+        isPointerDown = false;
+        isGrabbingMarble = false;
+        ptrSamples.length = 0;
+        pointerTotalDragDist = 0;
+        return;
+      }
+
       if (down) {
         isPointerDown = true;
         ptrSamples.length = 0;
@@ -2589,6 +2701,7 @@ export function createLoginThreeController(
       }
     },
     pushDirectionalSwipe(dxWorldNorm: number, dyWorldNorm: number) {
+      if (marbleControlMode === 'click') return;
       if (!Number.isFinite(dxWorldNorm) || !Number.isFinite(dyWorldNorm)) return;
       markPacerActivity(pacer, performance.now(), true);
       userDrivenMarble = true;
@@ -2601,6 +2714,7 @@ export function createLoginThreeController(
       }
     },
     pushScrollImpulse(_nx: number, deltaY: number) {
+      if (marbleControlMode === 'click') return;
       if (!Number.isFinite(deltaY) || deltaY === 0) return;
       markPacerActivity(pacer, performance.now(), Math.abs(deltaY) > 12);
       userDrivenMarble = true;
@@ -2609,6 +2723,11 @@ export function createLoginThreeController(
       marbleVx = clamp(marbleVx + Math.sin(elapsed * 2.1) * Math.abs(impulse) * 0.22, -2.6, 2.6);
     },
     setTilt(tx: number, ty: number, _dtx: number, _dty: number) {
+      if (marbleControlMode === 'click') {
+        targetGyroX = 0;
+        targetGyroY = 0;
+        return;
+      }
       // Strictly feeds gravity to the glass marble ONLY (zero cloth/camera/wave slosh!)
       targetGyroX = clamp(tx, -1, 1);
       targetGyroY = clamp(ty, -1, 1);
@@ -2702,6 +2821,7 @@ export function createLoginThreeController(
         marbleOpacity = 0;
         isPointerDown = false;
         isGrabbingMarble = false;
+        hasClickTarget = false;
       }
       markPacerActivity(pacer, performance.now(), true);
       if (!isDisposed && !isContextLost && !isDocHidden && !isExternallyPaused) {
@@ -2714,6 +2834,7 @@ export function createLoginThreeController(
       marbleY = clamp(-0.28, -1.0 + playBottomInset + pad, 1.0 - playTopInset - pad);
       marbleVx = 0.0;
       marbleVy = 0.0;
+      hasClickTarget = false;
       isPointerDown = false;
       isGrabbingMarble = false;
       userDrivenMarble = false;

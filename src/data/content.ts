@@ -16,6 +16,21 @@ export type StudioPoseId = 'stand' | 'walk' | 'rain';
 export type WeatherMoodId = 'sunny' | 'rain' | 'wind';
 export type JourneyCutStatus = 'live' | 'hybrid' | 'todo';
 
+/**
+ * Resolves the default homepage language from device/browser locale settings:
+ * returns 'ko' when the user's primary preferred language is Korean, otherwise 'en'.
+ */
+export function resolveDeviceSiteLang(
+  languages?: readonly string[] | null,
+  fallbackLanguage?: string | null
+): SiteLang {
+  const primary =
+    (Array.isArray(languages) &&
+      languages.find((entry) => typeof entry === 'string' && entry.trim().length > 0)) ||
+    (typeof fallbackLanguage === 'string' ? fallbackLanguage : '');
+  return /^ko(?:[-_]|$)/i.test(primary.trim()) ? 'ko' : 'en';
+}
+
 const PREVIEW_FILE_PREFIX: Readonly<Record<AppPreviewScreenId, string>> = {
   outfits: 'app-fitting-live',
   closet: 'app-closet',

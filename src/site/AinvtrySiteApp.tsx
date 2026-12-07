@@ -10,6 +10,7 @@ import {
   Home,
   Mail,
   Moon,
+  MousePointerClick,
   Palette,
   Sparkles,
   Sun,
@@ -22,7 +23,10 @@ import {
   normalizeLoginThreeVariant,
   type LoginThreeVariantId,
 } from '../components/auth/loginThreeVariants.ts';
-import type { MarbleGyroStatus } from '../components/auth/useMarbleBackdropStage.ts';
+import type {
+  MarbleControlMode,
+  MarbleGyroStatus,
+} from '../components/auth/useMarbleBackdropStage.ts';
 import {
   DEFAULT_STAGE_INTERACTION_STATE,
   type ActiveStageId,
@@ -58,6 +62,7 @@ const SiteMarbleHero = lazy(() => import('./SiteMarbleHero.tsx'));
 import {
   BOTTOM_STAGE_PILLS,
   BRAND_LOGO_ASSETS,
+  resolveDeviceSiteLang,
   SITE_COPY,
   SITE_IR_DECK_HREF,
   SITE_META,
@@ -203,10 +208,19 @@ function readInitialCoverEmbedConfig(): {
   const rawLang = params.get('lang');
   const rawMood = params.get('mood');
   const rawVisual = params.get('visual');
+  const detectedLang =
+    typeof navigator !== 'undefined'
+      ? resolveDeviceSiteLang(navigator.languages, navigator.language)
+      : 'en';
   return {
     isIrCoverEmbed,
     theme: rawTheme === 'light' || rawTheme === 'dark' ? rawTheme : 'dark',
-    lang: rawLang === 'ko' || rawLang === 'en' ? rawLang : isIrCoverEmbed ? 'ko' : 'en',
+    lang:
+      rawLang === 'ko' || rawLang === 'en'
+        ? rawLang
+        : isIrCoverEmbed
+          ? 'ko'
+          : detectedLang,
     mood: rawMood ? normalizeLoginThreeVariant(rawMood) : DEFAULT_LOGIN_THREE_VARIANT,
     visual:
       rawVisual === 'real' || rawVisual === 'clay'
@@ -223,6 +237,7 @@ export default function AinvtrySiteApp() {
   const [theme, setTheme] = useState<SiteTheme>(initialCoverConfig.theme);
   const [lang, setLang] = useState<SiteLang>(initialCoverConfig.lang);
   const [visualStyle, setVisualStyle] = useState<SiteVisualStyle>(initialCoverConfig.visual);
+  const [marbleMode, setMarbleMode] = useState<MarbleControlMode>('click');
   const [heroThreeReady, setHeroThreeReady] = useState(false);
   const lastSyncedCoverStateRef = useRef<{
     lang: SiteLang;
@@ -363,11 +378,16 @@ export default function AinvtrySiteApp() {
     triggerHaptic('selection');
     setMotionOverrideEnabled(true);
     writeStoredMotionOverride(true);
-    // Synchronously request iOS Motion & Orientation access in the exact same user click gesture
-    if (gyroRequiresPermission && gyroStatus !== 'granted' && gyroStatus !== 'attached') {
+    // Synchronously request iOS Motion & Orientation access when Gyro physics mode is active
+    if (
+      marbleMode === 'free' &&
+      gyroRequiresPermission &&
+      gyroStatus !== 'granted' &&
+      gyroStatus !== 'attached'
+    ) {
       void gyroRequesterRef.current?.();
     }
-  }, [gyroRequiresPermission, gyroStatus]);
+  }, [marbleMode, gyroRequiresPermission, gyroStatus]);
 
   const handleDisableSite3dMotion = useCallback(() => {
     triggerHaptic('selection');
@@ -834,6 +854,20 @@ export default function AinvtrySiteApp() {
     });
   }, []);
 
+  const handleToggleMarbleMode = useCallback(() => {
+    triggerHaptic('selection');
+    const next: MarbleControlMode = marbleMode === 'click' ? 'free' : 'click';
+    setMarbleMode(next);
+    if (
+      next === 'free' &&
+      gyroRequiresPermission &&
+      gyroStatus !== 'granted' &&
+      gyroStatus !== 'attached'
+    ) {
+      void gyroRequesterRef.current?.();
+    }
+  }, [marbleMode, gyroRequiresPermission, gyroStatus]);
+
   const handleCloseLegal = useCallback(() => {
     setLegalDoc(null);
   }, []);
@@ -963,6 +997,7 @@ export default function AinvtrySiteApp() {
       style={{ '--site-ui-alpha': uiAlpha.toFixed(3) } as CSSProperties}
       data-site-theme={theme}
       data-site-visual={visualStyle}
+      data-site-marble-mode={marbleMode}
       data-active-view={activeView}
       data-active-stage={activeStage}
       data-embed-mode={isIrCoverEmbed ? 'ir-cover' : undefined}
@@ -996,6 +1031,7 @@ export default function AinvtrySiteApp() {
             viewportRootRef={rootRef}
             reducedMotionOverride={motionOverrideEnabled}
             hideMarble={isIrCoverEmbed || activeStage === 'specs'}
+            marbleControlMode={marbleMode}
             onGyroStatusChange={handleGyroStatusChange}
             onGyroRequesterReady={handleGyroRequesterReady}
           />
@@ -1120,7 +1156,43 @@ export default function AinvtrySiteApp() {
               <WeatherGlassDecorator compact hideParticles />
               <button
                 type="button"
-                className="site-utility-pill"
+                className={`site-utility-pill site-utility-pill--icon ${
+                  marbleMode === 'free' ? 'is-mode-active' : ''
+                }`}
+                data-marble-target="true"
+                data-marble-action="click"
+                data-testid="site-marble-mode-toggle"
+                aria-pressed={marbleMode === 'free'}
+                onClick={handleToggleMarbleMode}
+                title={
+                  lang === 'en'
+                    ? marbleMode === 'click'
+                      ? 'Marble: Click-to-move (Switch to Gyro & physics)'
+                      : 'Marble: Gyro & physics (Switch to Click-to-move)'
+                    : marbleMode === 'click'
+                      ? '구슬: 클릭 이동 (자이로·물리 모드로 전환)'
+                      : '구슬: 자이로·물리 (클릭 이동 모드로 전환)'
+                }
+                aria-label={
+                  lang === 'en'
+                    ? marbleMode === 'click'
+                      ? 'Marble mode: Click-to-move. Switch to Gyro physics.'
+                      : 'Marble mode: Gyro physics. Switch to Click-to-move.'
+                    : marbleMode === 'click'
+                      ? '구슬 모드: 클릭 이동. 자이로·물리 모드로 전환'
+                      : '구슬 모드: 자이로·물리. 클릭 이동 모드로 전환'
+                }
+              >
+                {marbleMode === 'click' ? (
+                  <MousePointerClick size={14} aria-hidden="true" />
+                ) : (
+                  <Compass size={14} aria-hidden="true" />
+                )}
+              </button>
+              <span className="site-utility-sep" aria-hidden="true" />
+              <button
+                type="button"
+                className="site-utility-pill site-utility-pill--icon"
                 data-marble-target="true"
                 data-marble-action="click"
                 data-testid="site-visual-style-toggle"
@@ -1146,19 +1218,10 @@ export default function AinvtrySiteApp() {
                 }
               >
                 {visualStyle === 'real' ? (
-                  <Camera size={13} aria-hidden="true" />
+                  <Camera size={14} aria-hidden="true" />
                 ) : (
-                  <Palette size={13} aria-hidden="true" />
+                  <Palette size={14} aria-hidden="true" />
                 )}
-                <span>
-                  {visualStyle === 'real'
-                    ? lang === 'en'
-                      ? 'Photo'
-                      : '실사'
-                    : lang === 'en'
-                      ? 'Clay'
-                      : '클레이'}
-                </span>
               </button>
               <span className="site-utility-sep" aria-hidden="true" />
               <button
@@ -1276,6 +1339,7 @@ export default function AinvtrySiteApp() {
                   {!isIrCoverEmbed &&
                     (systemReducedMotion ||
                       (!effectiveReducedMotion &&
+                        marbleMode === 'free' &&
                         gyroRequiresPermission &&
                         gyroStatus !== 'granted' &&
                         gyroStatus !== 'attached' &&
@@ -1312,6 +1376,7 @@ export default function AinvtrySiteApp() {
                         ) : null}
 
                         {!effectiveReducedMotion &&
+                          marbleMode === 'free' &&
                           gyroRequiresPermission &&
                           gyroStatus !== 'granted' &&
                           gyroStatus !== 'attached' &&

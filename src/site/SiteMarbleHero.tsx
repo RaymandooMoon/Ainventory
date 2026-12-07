@@ -11,6 +11,7 @@ import type {
 } from '../components/auth/loginThreeScenes.ts';
 import {
   useMarbleBackdropStage,
+  type MarbleControlMode,
   type MarbleGyroStatus,
   type MarbleHitParams,
   type MarbleInputDiagnostics,
@@ -88,6 +89,7 @@ export interface SiteMarbleHeroProps {
   readonly viewportRootRef: React.RefObject<HTMLElement | null>;
   readonly reducedMotionOverride?: boolean;
   readonly hideMarble?: boolean;
+  readonly marbleControlMode?: MarbleControlMode;
   readonly onGyroStatusChange?: (status: MarbleGyroStatus, requiresPermission: boolean) => void;
   readonly onGyroRequesterReady?: (
     requester: (() => Promise<MarbleGyroStatus>) | null
@@ -246,6 +248,7 @@ const SiteMarbleHero = memo(function SiteMarbleHero({
   viewportRootRef,
   reducedMotionOverride = false,
   hideMarble = false,
+  marbleControlMode = 'click',
   onGyroStatusChange,
   onGyroRequesterReady,
 }: SiteMarbleHeroProps) {
@@ -742,6 +745,7 @@ const SiteMarbleHero = memo(function SiteMarbleHero({
     floorRailSelector: SITE_FLOOR_RAIL_SELECTOR,
     externalMarbleHidden: hideMarbleForCleanCapture,
     disableHeroMarbleInput: activeStage !== 'hero' || hideMarbleForCleanCapture,
+    marbleControlMode,
     deferBootUntilPaint: false,
     onOverlayRender: handleOverlayRender,
     onOverlayResize: handleOverlayResize,

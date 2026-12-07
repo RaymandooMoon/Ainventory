@@ -62,6 +62,11 @@
     font-size: 0.72rem;
   }
 
+  .site-utility-pill--icon {
+    min-width: 34px;
+    padding: 0 7px;
+  }
+
   .site-logo-frame--nav {
     width: 90px;
   }
@@ -985,6 +990,11 @@
     font-size: 0.68rem;
   }
 
+  .site-utility-pill--icon {
+    min-width: 30px;
+    padding: 0 5px;
+  }
+
   .site-brand-pill {
     padding: 0 6px;
   }
@@ -1047,6 +1057,11 @@
     padding: 0 5px;
     gap: 2.5px;
     font-size: 0.64rem;
+  }
+
+  .site-utility-pill--icon {
+    min-width: 28px;
+    padding: 0 4px;
   }
 
   .site-logo-frame--nav {
