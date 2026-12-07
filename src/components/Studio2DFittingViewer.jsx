@@ -836,8 +836,9 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
       setFirstLookCountdownActive(true);
       firstLookTimerRef.current = setInterval(() => {
         const now = Date.now();
-        // Cap per-tick step so main-thread garment image encoding cannot skip the visible 5→4→3→2→1 countdown
-        const elapsed = Math.min(250, Math.max(50, now - lastTickAt));
+        // Cap per-tick step so a single main-thread hitch cannot skip the visible 5→4→3→2→1 countdown
+        // while keeping total wall-clock duration true to FIRST_LOOK_DELAY_MS on slower CPUs/SwiftShader.
+        const elapsed = Math.min(850, Math.max(50, now - lastTickAt));
         lastTickAt = now;
         remainingMs = Math.max(0, remainingMs - elapsed);
         firstLookDeadlineRef.current = now + remainingMs;

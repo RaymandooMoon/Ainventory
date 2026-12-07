@@ -2129,6 +2129,7 @@ test.describe('Zero-Procedural Editorial Flat-Lay Board & 100% Gemini Multimodal
   test('13. WS-3a & WS-3c: Dominant-hand bag mirroring (right vs left) across 0°/45°/90° + rainy umbrella #D8CFC4/#C0B8AE under-canopy cutout & outer coat color parity', async ({
     page,
   }) => {
+    test.slow();
     const buildRichTurnaroundPng = (opts: {
       handedness: 'right' | 'left';
       withUmbrella: boolean;
@@ -2327,21 +2328,43 @@ test.describe('Zero-Procedural Editorial Flat-Lay Board & 100% Gemini Multimodal
       });
     });
 
+    // Stabilize initial `scenario=live` weather to deterministic non-rainy `crisp_autumn` so
+    // external Open-Meteo latency or real rainy days in Seoul never break Phase 1 briefcase checks
+    // or stall the 5s First-Look countdown; explicit scenario switches (e.g. `rainy_cool`) pass through untouched.
+    await page.route('**/api/weather/recommendations**', async (route) => {
+      const reqUrl = new URL(route.request().url());
+      const scenario = reqUrl.searchParams.get('scenario');
+      if (!scenario || scenario === 'live') {
+        reqUrl.searchParams.set('scenario', 'crisp_autumn');
+        await route.continue({ url: reqUrl.toString() });
+        return;
+      }
+      await route.continue();
+    });
+
     await loginAsLiveMember(page);
     await page.goto('/outfits');
     const studioCanvas = page.locator(`#${CARBON_DOM_CONTRACT.studio25dCanvasId}`);
     const modelStage = page.locator(`#${CARBON_DOM_CONTRACT.character25dMannequinId}`);
     const aiImg = studioCanvas.locator('[data-ai-vton-img="true"]');
     await expect(studioCanvas).toBeVisible();
-    await expect(aiImg).toBeVisible({ timeout: 10000 });
+    await expect(aiImg).toBeVisible({ timeout: 25000 });
 
-    // Equip briefcase/bag in `accessory` slot
+    // Equip briefcase/bag in `accessory` slot (accepts already-equipped shoulder/tote/crossbody bag)
     await selectStudioSlotAndPickItem(page, 'accessory', {
-      matchText: /가방|토트|브리프|크로스/i,
+      matchText: /가방|토트|브리프|크로스|숄더/i,
     });
     await expect(studioCanvas).toHaveAttribute('data-vton-handedness', 'right');
     await expect(studioCanvas).toHaveAttribute('data-vton-bag-mirrored', 'false');
-    await expect(aiImg).toBeVisible();
+    const stagedGenBtn = studioCanvas.locator('[data-vton-generate-btn="true"]');
+    if (await stagedGenBtn.isVisible({ timeout: 2500 }).catch(() => false)) {
+      await stagedGenBtn.click();
+      const confirmStyleBtn = page.locator('[data-fitting-style-confirm="true"]');
+      if (await confirmStyleBtn.isVisible({ timeout: 2500 }).catch(() => false)) {
+        await confirmStyleBtn.click();
+      }
+    }
+    await expect(aiImg).toBeVisible({ timeout: 20000 });
 
     const measureActiveImageStats = () =>
       aiImg.evaluate(async (el) => {
@@ -2501,7 +2524,7 @@ test.describe('Zero-Procedural Editorial Flat-Lay Board & 100% Gemini Multimodal
     await expect(studioCanvas).toHaveAttribute('data-effective-weather', 'rain');
     await expect.poll(() => rainSynthCount, { timeout: 15000 }).toBeGreaterThanOrEqual(1);
     await expect(studioCanvas).toHaveAttribute('data-vton-loading', 'false', { timeout: 15000 });
-    await expect(aiImg).toBeVisible({ timeout: 10000 });
+    await expect(aiImg).toBeVisible({ timeout: 20000 });
     await expect
       .poll(async () => await aiImg.getAttribute('src'), { timeout: 15000 })
       .not.toBe(preRainSrc);

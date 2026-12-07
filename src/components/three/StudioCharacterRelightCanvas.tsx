@@ -963,7 +963,7 @@ export default function StudioCharacterRelightCanvas({
     };
 
     const scheduleAdjacentPairPrewarm = () => {
-      if (disposed || contextLost) return;
+      if (disposed || contextLost || isSoftwareGl) return;
       const slices = propsRef.current.angleSlices;
       if (!slices) return;
       clearPrewarmTimers();
