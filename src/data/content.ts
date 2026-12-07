@@ -99,6 +99,7 @@ export const SITE_IR_DECK_HREF = '/ir/';
 export const BRAND_LOGO_ASSETS = {
   light: '/assets/brand/invtry-logo-light.png',
   dark: '/assets/brand/invtry-logo-dark.png',
+  nvidiaInceptionBadge: '/assets/brand/nvidia-inception-program-badge.svg',
 } as const;
 
 export const STUDIO_GARMENT_ASSETS = {
@@ -683,6 +684,14 @@ export interface SiteCopy {
     readonly privacySections: readonly { readonly heading: string; readonly body: string }[];
     readonly termsTitle: string;
     readonly termsSections: readonly { readonly heading: string; readonly body: string }[];
+  };
+  readonly inception: {
+    readonly badgeAlt: string;
+    readonly heroLabel: string;
+    readonly cardEyebrow: string;
+    readonly cardTitle: string;
+    readonly cardBody: string;
+    readonly legalAttribution: string;
   };
 }
 
@@ -2131,7 +2140,21 @@ export const SITE_COPY: Readonly<Record<SiteLang, SiteCopy>> = {
           heading: '4. Operator',
           body: 'Operator: Ainvtry (Founder: Raymond Moon, Seoul, South Korea). Inquiries: raymond@ainvtry.com.',
         },
+        {
+          heading: '5. Third-Party Trademarks',
+          body: '© 2026 NVIDIA, the NVIDIA logo, and NVIDIA Inception are trademarks and/or registered trademarks of NVIDIA Corporation in the U.S. and other countries. Membership in the NVIDIA Inception program does not imply investment, endorsement, or a commercial partnership by NVIDIA.',
+        },
       ],
+    },
+    inception: {
+      badgeAlt: 'NVIDIA Inception Program Member Badge',
+      heroLabel: 'Official Member',
+      cardEyebrow: 'PROGRAM MEMBERSHIP',
+      cardTitle: 'NVIDIA Inception Program',
+      cardBody:
+        'Ainvtry is a member of the NVIDIA Inception program for startups building AI products.',
+      legalAttribution:
+        '© 2026 NVIDIA, the NVIDIA logo, and NVIDIA Inception are trademarks and/or registered trademarks of NVIDIA Corporation in the U.S. and other countries.',
     },
   },
   ko: {
@@ -3578,7 +3601,21 @@ export const SITE_COPY: Readonly<Record<SiteLang, SiteCopy>> = {
           heading: '4. 운영자 정보',
           body: '운영: Ainvtry (창업자 Raymond Moon, 대한민국 서울). 문의: raymond@ainvtry.com.',
         },
+        {
+          heading: '5. 제3자 상표 고지',
+          body: '© 2026 NVIDIA, the NVIDIA logo, and NVIDIA Inception are trademarks and/or registered trademarks of NVIDIA Corporation in the U.S. and other countries. NVIDIA Inception program 참여는 NVIDIA의 투자, 보증 또는 공식 파트너십을 의미하지 않습니다.',
+        },
       ],
+    },
+    inception: {
+      badgeAlt: 'NVIDIA Inception Program 공식 멤버 배지',
+      heroLabel: '공식 선정 멤버',
+      cardEyebrow: 'PROGRAM MEMBERSHIP',
+      cardTitle: 'NVIDIA Inception Program',
+      cardBody:
+        'Ainvtry는 NVIDIA의 AI 스타트업 지원 프로그램인 NVIDIA Inception program 공식 멤버입니다.',
+      legalAttribution:
+        '© 2026 NVIDIA, the NVIDIA logo, and NVIDIA Inception are trademarks and/or registered trademarks of NVIDIA Corporation in the U.S. and other countries.',
     },
   },
 };

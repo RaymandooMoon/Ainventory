@@ -206,6 +206,7 @@ function collectAssetHashes(repoRoot) {
     'site/public/assets/moats/moat-clay-01.webp',
     'site/public/assets/moats/moat-clay-02.webp',
     'site/public/assets/moats/moat-clay-03.webp',
+    'site/public/assets/brand/nvidia-inception-program-badge.svg',
   ];
 
   const hashes = {};

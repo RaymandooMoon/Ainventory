@@ -893,6 +893,44 @@ html[data-ios-safari='true'] .site-live-app-stage {
   border-color: var(--accent-gold-hairline);
 }
 
+/* Official NVIDIA Inception Program Member Credential Lockup */
+.site-hero-inception {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  margin-top: clamp(14px, 2vh, 20px);
+  padding: 5px 14px 5px 7px;
+  border-radius: 12px;
+  border: 1px solid var(--hairline);
+  background: var(--bg-glass);
+  backdrop-filter: blur(var(--glass-blur)) saturate(140%);
+  -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(140%);
+  box-shadow: var(--glass-specular);
+  pointer-events: auto;
+}
+
+.site-hero-inception--ir-cover {
+  margin-top: clamp(16px, 2.6vh, 24px);
+}
+
+.site-hero-inception-badge {
+  display: block;
+  height: 46px;
+  width: auto;
+  flex-shrink: 0;
+  border-radius: 3px;
+}
+
+.site-hero-inception-label {
+  font-size: 0.72rem;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  line-height: 1.25;
+  color: var(--ink-secondary);
+  white-space: nowrap;
+}
+
 /* Reduced-Motion 3D Override & iOS Tilt Gyroscope Controls (Apple HIG Pill) */
 .site-hero-motion-strip {
   display: flex;

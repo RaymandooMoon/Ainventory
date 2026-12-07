@@ -115,6 +115,20 @@
     font-size: 0.8rem;
   }
 
+  .site-hero-inception {
+    margin-top: 12px;
+    padding: 4px 12px 4px 6px;
+    gap: 8px;
+  }
+
+  .site-hero-inception-badge {
+    height: 42px;
+  }
+
+  .site-hero-inception-label {
+    font-size: 0.68rem;
+  }
+
   .site-hero-proof-strip {
     margin-top: 10px;
     padding-top: 8px;

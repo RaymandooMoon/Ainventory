@@ -59,10 +59,10 @@
     "unitSuites": 98,
     "apiSuites": 24,
     "e2eSuites": 9,
-    "caseCount": 889,
-    "roundedPlus": "880+",
-    "summaryShort": "131개 묶음 · 889개 검증 통과",
-    "summaryLine": "자동 품질 검증 131개 묶음(889개 항목) · 웹·앱"
+    "caseCount": 890,
+    "roundedPlus": "890+",
+    "summaryShort": "131개 묶음 · 890개 검증 통과",
+    "summaryLine": "자동 품질 검증 131개 묶음(890개 항목) · 웹·앱"
   },
   "garment": {
     "beforeBytes": 582332,
@@ -227,7 +227,8 @@
       "site/public/assets/moats/moat-real-03.webp": "a591afc142dc",
       "site/public/assets/moats/moat-clay-01.webp": "950592311fdb",
       "site/public/assets/moats/moat-clay-02.webp": "266de507ba04",
-      "site/public/assets/moats/moat-clay-03.webp": "ce9267859cac"
+      "site/public/assets/moats/moat-clay-03.webp": "ce9267859cac",
+      "site/public/assets/brand/nvidia-inception-program-badge.svg": "d2f1fc25616b"
     },
     "missing": []
   }

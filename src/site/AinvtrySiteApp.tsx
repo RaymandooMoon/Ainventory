@@ -1256,6 +1256,22 @@ export default function AinvtrySiteApp() {
                     </div>
                   )}
 
+                  <div
+                    className={`site-hero-inception ${isIrCoverEmbed ? 'site-hero-inception--ir-cover' : ''}`}
+                    data-testid="site-hero-nvidia-inception"
+                    data-no-marble="true"
+                  >
+                    <img
+                      src={BRAND_LOGO_ASSETS.nvidiaInceptionBadge}
+                      alt={copy.inception.badgeAlt}
+                      className="site-hero-inception-badge"
+                      width={106}
+                      height={46}
+                      decoding="async"
+                    />
+                    <span className="site-hero-inception-label">{copy.inception.heroLabel}</span>
+                  </div>
+
 
                   {!isIrCoverEmbed &&
                     (systemReducedMotion ||

@@ -1971,6 +1971,63 @@ html[data-ios-safari='true'] .site-live-app-iframe.is-ready {
   text-decoration: underline;
 }
 
+.hud-inception-card {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 14px;
+  border-radius: var(--r-md);
+  border: 1px solid var(--hairline);
+  background: var(--bg-sunken);
+}
+
+.hud-inception-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+}
+
+.hud-inception-badge {
+  display: block;
+  height: 48px;
+  width: auto;
+  flex-shrink: 0;
+  border-radius: 3px;
+}
+
+.hud-inception-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+
+.hud-inception-copy h4 {
+  margin: 0;
+  font-size: 0.86rem;
+  font-weight: 660;
+  letter-spacing: -0.012em;
+  color: var(--ink-primary);
+}
+
+.hud-inception-copy p {
+  margin: 0;
+  font-size: 0.74rem;
+  line-height: 1.48;
+  color: var(--ink-secondary);
+  word-break: keep-all;
+}
+
+.hud-inception-legal {
+  margin: 0;
+  padding-top: 8px;
+  border-top: 1px solid var(--hairline);
+  font-size: 0.64rem;
+  line-height: 1.42;
+  color: var(--ink-tertiary);
+}
+
 .hud-founder-actions {
   display: grid;
   grid-template-columns: minmax(0, 1fr);

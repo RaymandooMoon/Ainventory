@@ -594,6 +594,31 @@ describe('ainvtry.com official site content & icon-first architecture contract',
       );
     }
   });
+
+  it('ships official NVIDIA Inception Program badge SVG and guideline-compliant bilingual attribution copy', () => {
+    const publicDir = path.resolve(import.meta.dirname, '../../site/public');
+    const badgeDiskPath = path.join(publicDir, BRAND_LOGO_ASSETS.nvidiaInceptionBadge.replace(/^\//, ''));
+    assert.ok(fs.existsSync(badgeDiskPath), `Missing official NVIDIA Inception SVG: ${badgeDiskPath}`);
+    const svgRaw = fs.readFileSync(badgeDiskPath, 'utf8');
+    assert.ok(svgRaw.includes('#76b900'), 'Official NVIDIA Inception badge must preserve unmodified NVIDIA Green #76b900');
+
+    for (const lang of ['en', 'ko'] as const) {
+      const { inception, legal } = SITE_COPY[lang];
+      assert.equal(inception.cardTitle, 'NVIDIA Inception Program');
+      assert.ok(
+        inception.cardBody.includes('NVIDIA Inception program'),
+        `[${lang}] Prose must use lowercase "NVIDIA Inception program" per official NVIDIA writing guide`
+      );
+      assert.ok(
+        inception.legalAttribution.includes('trademarks and/or registered trademarks of NVIDIA Corporation'),
+        `[${lang}] Required NVIDIA legal trademark attribution must be present`
+      );
+      assert.ok(
+        legal.termsSections.some((sec) => sec.body.includes('NVIDIA Corporation')),
+        `[${lang}] Terms of Service must include NVIDIA trademark attribution`
+      );
+    }
+  });
 });
 
 

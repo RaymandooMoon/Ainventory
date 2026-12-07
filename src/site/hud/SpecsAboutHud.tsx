@@ -20,6 +20,7 @@ import cfStep06Img from '../../assets/images/cf_step_06_resale_1795959843941.jpg
 import type { StageInteractionState } from '../../three/ainvtryStageDirector.ts';
 import { triggerHaptic } from '../../utils/nativeBridge.ts';
 import {
+  BRAND_LOGO_ASSETS,
   resolveVisualAssetSrc,
   SITE_IR_DECK_HREF,
   SITE_META,
@@ -823,6 +824,29 @@ export function AboutStageHud({
               </a>
             </div>
           </div>
+        </aside>
+
+        <aside
+          className="hud-inception-card"
+          aria-label={copy.inception.cardTitle}
+          data-testid="site-about-nvidia-inception"
+        >
+          <span className="hud-eyebrow">{copy.inception.cardEyebrow}</span>
+          <div className="hud-inception-row">
+            <img
+              src={BRAND_LOGO_ASSETS.nvidiaInceptionBadge}
+              alt={copy.inception.badgeAlt}
+              className="hud-inception-badge"
+              width={111}
+              height={48}
+              decoding="async"
+            />
+            <div className="hud-inception-copy">
+              <h4>{copy.inception.cardTitle}</h4>
+              <p>{copy.inception.cardBody}</p>
+            </div>
+          </div>
+          <p className="hud-inception-legal">{copy.inception.legalAttribution}</p>
         </aside>
 
         <div className="hud-founder-actions">
