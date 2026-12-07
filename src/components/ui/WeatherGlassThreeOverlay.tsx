@@ -306,6 +306,7 @@ export default function WeatherGlassThreeOverlay() {
     let cachedSiteLight = false;
     let viewportW = Math.max(1, canvas.clientWidth || window.innerWidth);
     let viewportH = Math.max(1, canvas.clientHeight || window.innerHeight);
+    let activeDpr = Math.min(window.devicePixelRatio || 1, maxDpr);
 
     const elementSeeds = new WeakMap<HTMLElement, number>();
     let nextSeedId = 1;
@@ -318,10 +319,11 @@ export default function WeatherGlassThreeOverlay() {
     };
 
     const syncCanvasSize = () => {
-      viewportW = Math.max(1, canvas.clientWidth || window.innerWidth);
-      viewportH = Math.max(1, canvas.clientHeight || window.innerHeight);
-      const dpr = Math.min(window.devicePixelRatio || 1, maxDpr);
-      renderer.setPixelRatio(dpr);
+      const rect = canvas.getBoundingClientRect();
+      viewportW = Math.max(1, Math.round(rect.width || canvas.clientWidth || window.innerWidth));
+      viewportH = Math.max(1, Math.round(rect.height || canvas.clientHeight || window.innerHeight));
+      activeDpr = Math.min(window.devicePixelRatio || 1, maxDpr);
+      renderer.setPixelRatio(activeDpr);
       renderer.setSize(viewportW, viewportH, false);
     };
     syncCanvasSize();
@@ -472,11 +474,38 @@ export default function WeatherGlassThreeOverlay() {
         return;
       }
 
+      const canvasRect = canvas.getBoundingClientRect();
+      const cssW = Math.max(1, canvasRect.width || window.innerWidth);
+      const cssH = Math.max(1, canvasRect.height || window.innerHeight);
+      const liveW = Math.max(1, Math.round(cssW));
+      const liveH = Math.max(1, Math.round(cssH));
+      const liveDpr = Math.min(window.devicePixelRatio || 1, maxDpr);
+      if (
+        Math.abs(liveW - viewportW) > 0.5 ||
+        Math.abs(liveH - viewportH) > 0.5 ||
+        Math.abs(liveDpr - activeDpr) > 0.01
+      ) {
+        viewportW = liveW;
+        viewportH = liveH;
+        activeDpr = liveDpr;
+        renderer.setPixelRatio(activeDpr);
+        renderer.setSize(viewportW, viewportH, false);
+      }
+      const glCtx = renderer.getContext();
+      const bufW =
+        glCtx.drawingBufferWidth > 0 ? glCtx.drawingBufferWidth / activeDpr : viewportW;
+      const bufH =
+        glCtx.drawingBufferHeight > 0 ? glCtx.drawingBufferHeight / activeDpr : viewportH;
+      const scaleX = bufW / cssW;
+      const scaleY = bufH / cssH;
+      const canvasOriginX = canvasRect.left;
+      const canvasOriginY = canvasRect.top;
+
       const profile = resolveWeatherGlassShaderProfile(weatherState);
       const nowSec = nowMs * 0.001;
 
       renderer.setScissorTest(false);
-      renderer.setViewport(0, 0, viewportW, viewportH);
+      renderer.setViewport(0, 0, bufW, bufH);
       renderer.clear(true, false, false);
       renderer.setScissorTest(true);
 
@@ -501,10 +530,10 @@ export default function WeatherGlassThreeOverlay() {
           const cutRect = activeCutoutEl.getBoundingClientRect();
           if (cutRect.width >= 80 && cutRect.height >= 60) {
             uniforms.uCutoutRect.value.set(
-              cutRect.left,
-              cutRect.top,
-              cutRect.right,
-              cutRect.bottom
+              cutRect.left - canvasOriginX,
+              cutRect.top - canvasOriginY,
+              cutRect.right - canvasOriginX,
+              cutRect.bottom - canvasOriginY
             );
             uniforms.uCutoutRadii.value.set(
               activeCutoutRadii[0],
@@ -522,14 +551,14 @@ export default function WeatherGlassThreeOverlay() {
 
         // Only render full-viewport backdrop pass when cutout is active (or modal backdrop covers screen)
         if (hasCutout || activeBackdropEl) {
-          uniforms.uSize.value.set(viewportW, viewportH);
+          uniforms.uSize.value.set(cssW, cssH);
           uniforms.uRadii.value.set(0, 0, 0, 0);
           uniforms.uSeedOffset.value = activeBackdropEl ? 97.3 : 31.1;
           uniforms.uIsLight.value = cachedAppLight ? 1 : 0;
           uniforms.uGlassAlpha.value = THREE.MathUtils.clamp(cachedAppAlpha * 0.65, 0.15, 0.65);
 
-          renderer.setScissor(0, 0, viewportW, viewportH);
-          renderer.setViewport(0, 0, viewportW, viewportH);
+          renderer.setScissor(0, 0, bufW, bufH);
+          renderer.setViewport(0, 0, bufW, bufH);
           renderer.render(scene, camera);
           drawnCount += 1;
         }
@@ -545,26 +574,32 @@ export default function WeatherGlassThreeOverlay() {
 
         const rect = pane.el.getBoundingClientRect();
         if (rect.width < 28 || rect.height < 24) continue;
+        const localLeft = (rect.left - canvasOriginX) * scaleX;
+        const localTop = (rect.top - canvasOriginY) * scaleY;
+        const localRight = (rect.right - canvasOriginX) * scaleX;
+        const localBottom = (rect.bottom - canvasOriginY) * scaleY;
         if (
-          rect.right <= 0 ||
-          rect.left >= viewportW ||
-          rect.bottom <= 0 ||
-          rect.top >= viewportH
+          localRight <= 0 ||
+          localLeft >= bufW ||
+          localBottom <= 0 ||
+          localTop >= bufH
         ) {
           continue;
         }
 
-        const clipLeft = Math.max(0, Math.floor(rect.left));
-        const clipTop = Math.max(0, Math.floor(rect.top));
-        const clipRight = Math.min(viewportW, Math.ceil(rect.right));
-        const clipBottom = Math.min(viewportH, Math.ceil(rect.bottom));
+        const clipLeft = Math.max(0, Math.floor(localLeft));
+        const clipTop = Math.max(0, Math.floor(localTop));
+        const clipRight = Math.min(bufW, Math.ceil(localRight));
+        const clipBottom = Math.min(bufH, Math.ceil(localBottom));
         const scW = clipRight - clipLeft;
         const scH = clipBottom - clipTop;
         if (scW <= 0 || scH <= 0) continue;
 
-        const glScissorY = viewportH - clipBottom;
-        const glViewportX = rect.left;
-        const glViewportY = viewportH - rect.bottom;
+        const glScissorY = bufH - clipBottom;
+        const glViewportX = localLeft;
+        const glViewportY = bufH - localBottom;
+        const localW = localRight - localLeft;
+        const localH = localBottom - localTop;
 
         uniforms.uSize.value.set(rect.width, rect.height);
         uniforms.uRadii.value.set(
@@ -578,7 +613,7 @@ export default function WeatherGlassThreeOverlay() {
         uniforms.uGlassAlpha.value = pane.isSitePane ? cachedSiteAlpha : cachedAppAlpha;
 
         renderer.setScissor(clipLeft, glScissorY, scW, scH);
-        renderer.setViewport(glViewportX, glViewportY, rect.width, rect.height);
+        renderer.setViewport(glViewportX, glViewportY, localW, localH);
         renderer.render(scene, camera);
         drawnCount += 1;
       }
@@ -646,6 +681,7 @@ export default function WeatherGlassThreeOverlay() {
     window.addEventListener('resize', onResize, { passive: true });
     window.addEventListener('orientationchange', onResize, { passive: true });
     window.visualViewport?.addEventListener('resize', onResize, { passive: true });
+    window.visualViewport?.addEventListener('scroll', onResize, { passive: true });
     document.addEventListener('visibilitychange', onVisibilityChange);
     reducedMotionMq?.addEventListener?.('change', onReducedMotionChange);
 
@@ -719,6 +755,7 @@ export default function WeatherGlassThreeOverlay() {
       window.removeEventListener('resize', onResize);
       window.removeEventListener('orientationchange', onResize);
       window.visualViewport?.removeEventListener('resize', onResize);
+      window.visualViewport?.removeEventListener('scroll', onResize);
       document.removeEventListener('visibilitychange', onVisibilityChange);
       reducedMotionMq?.removeEventListener?.('change', onReducedMotionChange);
       quadGeo.dispose();
@@ -737,8 +774,8 @@ export default function WeatherGlassThreeOverlay() {
       style={{
         position: 'fixed',
         inset: 0,
-        width: '100vw',
-        height: '100vh',
+        width: '100%',
+        height: '100%',
         pointerEvents: 'none',
         zIndex: 12550,
       }}

@@ -614,6 +614,19 @@ describe('High-Precision 20-State Live Weather, Air Quality & Disaster Glass Sur
     assert.match(overlaySrc, /aria-modal="true"/);
     assert.doesNotMatch(overlaySrc, /\.weather-island-backdrop/);
     assert.doesNotMatch(overlaySrc, /\.ob-backdrop/);
+    assert.doesNotMatch(overlaySrc, /height:\s*'100vh'/, 'WebGL scissor canvas must use inset:0 100% height, not 100vh, to prevent mobile Chrome vertical offset');
+    assert.match(overlaySrc, /canvasOriginY/);
+    assert.match(overlaySrc, /drawingBufferHeight/);
+
+    const weatherCssSrc = fs.readFileSync(
+      path.join(ROOT, 'src/styles/weatherGlassSurface.css'),
+      'utf8'
+    );
+    assert.match(
+      weatherCssSrc,
+      /html\[data-weather-webgl='active'\]\s*:is\([\s\S]*?\.site-bottombar-tray[\s\S]*?\)::after/,
+      'WebGL-rendered panes like .site-bottombar-tray must suppress duplicate Tier 2 CSS ::after when WebGL is active'
+    );
 
     // Verify zero-three deferred host prevents eager Three.js download before First Paint
     const hostSrc = fs.readFileSync(

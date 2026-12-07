@@ -12,12 +12,12 @@
 :root {
   --weather-glass-alpha: var(--hig-nav-bg-opacity, 0.5);
 
-  /* Expressive opacity modulation:
-     - Transparent glass (15%-50%): vivid frost/condensation clarity
-     - Solid glass (80%-100%): refined corner veil while keeping sculpted top rim crisp */
-  --weather-veil-opacity: clamp(0.62, calc(1.16 - var(--weather-glass-alpha) * 0.54), 1);
-  --weather-rim-opacity: clamp(0.86, calc(1.04 - var(--weather-glass-alpha) * 0.18), 1);
-  --weather-particle-opacity: clamp(0.82, calc(1.02 - var(--weather-glass-alpha) * 0.2), 1);
+  /* Refined editorial opacity modulation (~28% gentler for effortless UI legibility):
+     - Transparent glass (15%-50%): crisp, understated frost/condensation clarity
+     - Solid glass (80%-100%): whisper-subtle corner veil */
+  --weather-veil-opacity: clamp(0.40, calc(0.80 - var(--weather-glass-alpha) * 0.38), 0.70);
+  --weather-rim-opacity: clamp(0.58, calc(0.74 - var(--weather-glass-alpha) * 0.16), 0.72);
+  --weather-particle-opacity: clamp(0.54, calc(0.72 - var(--weather-glass-alpha) * 0.18), 0.70);
 
   /* Severity multiplier (updated per live precipitation/wind/dust readings) */
   --weather-severity-scale: 1;
@@ -47,9 +47,9 @@
 /* Brand showcase website binds to --site-ui-alpha seamlessly */
 .site-root {
   --weather-glass-alpha: var(--site-ui-alpha, 0.5);
-  --weather-veil-opacity: clamp(0.62, calc(1.16 - var(--weather-glass-alpha) * 0.54), 1);
-  --weather-rim-opacity: clamp(0.86, calc(1.04 - var(--weather-glass-alpha) * 0.18), 1);
-  --weather-particle-opacity: clamp(0.82, calc(1.02 - var(--weather-glass-alpha) * 0.2), 1);
+  --weather-veil-opacity: clamp(0.40, calc(0.80 - var(--weather-glass-alpha) * 0.38), 0.70);
+  --weather-rim-opacity: clamp(0.58, calc(0.74 - var(--weather-glass-alpha) * 0.16), 0.72);
+  --weather-particle-opacity: clamp(0.54, calc(0.72 - var(--weather-glass-alpha) * 0.18), 0.70);
 }
 
 html[data-weather-severity='light'] {
@@ -105,7 +105,17 @@ html[data-weather-webgl='active'] .wg-in-glass-rain,
 html[data-weather-webgl='active'] .wg-veil-texture,
 html[data-weather-webgl='active'] .wg-dust-compound,
 html[data-weather-webgl='active'] .wg-accent-layer,
-html[data-weather-webgl='active'] .wg-p-sand {
+html[data-weather-webgl='active'] .wg-p-sand,
+html[data-weather-webgl='active'] :is(
+  .site-bottombar-tray,
+  .site-hud-panel,
+  .site-hero-proof-card,
+  .site-stage-motion-banner,
+  .store-check-entry-btn,
+  .atelier-mobile-drawer-open-btn,
+  .ob-resume-banner,
+  .dfp-banner
+)::after {
   display: none !important;
 }
 
@@ -815,7 +825,7 @@ html[data-weather-surface]:not([data-weather-disabled='true']) :is(
   border-radius: inherit;
   pointer-events: none;
   z-index: 3;
-  opacity: calc(var(--weather-veil-opacity) * 0.88);
+  opacity: calc(var(--weather-veil-opacity) * 0.76);
   -webkit-mask-image: radial-gradient(
     ellipse 72% 76% at 50% 54%,
     transparent 52%,

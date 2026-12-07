@@ -513,13 +513,13 @@ const WEATHER_GLASS_FRAG = `
     // Soft center attenuation for WCAG AA text legibility
     vec2 normC = (vUv - 0.5) * 2.0;
     float radialEllip = length(vec2(normC.x * 0.92, normC.y * 0.88));
-    float centerSoft = mix(0.42, 1.0, smoothstep(0.32, 0.98, radialEllip));
+    float centerSoft = mix(0.30, 0.90, smoothstep(0.34, 0.98, radialEllip));
     float topNormY = px.y / max(32.0, min(uSize.y, 120.0));
-    float topRimBoost = (1.0 - smoothstep(0.0, 0.35, topNormY)) * 0.45;
-    float legibilityMask = clamp(centerSoft + topRimBoost, 0.42, 1.0);
+    float topRimBoost = (1.0 - smoothstep(0.0, 0.35, topNormY)) * 0.32;
+    float legibilityMask = clamp(centerSoft + topRimBoost, 0.30, 0.94);
 
     float edgeProximity = 1.0 - smoothstep(0.0, min(46.0, min(uSize.x, uSize.y) * 0.46), -sdf);
-    float opacityScale = clamp(1.14 - uGlassAlpha * 0.44, 0.62, 1.0) * uIntensity;
+    float opacityScale = clamp(0.80 - uGlassAlpha * 0.30, 0.42, 0.70) * uIntensity;
 
     vec3 outColor = vec3(0.0);
     float outAlpha = 0.0;
@@ -663,7 +663,7 @@ const WEATHER_GLASS_FRAG = `
       rawAlpha += bezelW + boltW;
 
       outColor = clamp(accumCol / max(0.001, rawAlpha), 0.0, 1.0);
-      outAlpha = clamp(rawAlpha, 0.0, 0.72);
+      outAlpha = clamp(rawAlpha, 0.0, 0.50);
     } else if (uMode > 1.5 && uMode < 2.5) {
       // === MODE 2: ANTIGRAVITY-GRADE FREEZING FROST + HEXAGONAL ICE + FALLING SNOW ===
       vec3 ice = antigravityIceFrost(px, sdf, uSize, uTime, uFreezeDepth);
@@ -683,7 +683,7 @@ const WEATHER_GLASS_FRAG = `
       float rawA = bodyW + ridgeW + snowW;
       vec3 wCol = iceBodyCol * bodyW + ridgeCol * ridgeW + snowCol * snowW;
       outColor = clamp(wCol / max(0.001, rawA), 0.0, 1.0);
-      outAlpha = clamp(rawA, 0.0, 0.56);
+      outAlpha = clamp(rawA, 0.0, 0.40);
     } else if (uMode > 2.5 && uMode < 3.5) {
       // === MODE 3: YELLOW DUST — SMOOTH MAIN-HERO SILK-WAVE KHAKI SMOG (Zero Big Circles) ===
       vec2 silkA = silkFluidWave(px, uTime, 0.46, 0.013);
@@ -700,7 +700,7 @@ const WEATHER_GLASS_FRAG = `
       outColor = mix(dustDeep, dustSheen, clamp(silkCrest + microGrit, 0.0, 1.0));
 
       float smogMask = (0.24 + 0.76 * edgeProximity) * legibilityMask;
-      outAlpha = clamp((silkDensity * 0.30 + silkCrest * 0.28 + microGrit) * smogMask * opacityScale, 0.0, 0.46);
+      outAlpha = clamp((silkDensity * 0.30 + silkCrest * 0.28 + microGrit) * smogMask * opacityScale, 0.0, 0.33);
     } else if (uMode > 3.5 && uMode < 4.5) {
       // === MODE 4: FOG & HUMID MIST — VELVETY COOL SILK VAPOR WAVES ===
       vec2 mistA = silkFluidWave(px, uTime * 0.62, 0.18, 0.011);
@@ -714,7 +714,7 @@ const WEATHER_GLASS_FRAG = `
       outColor = mix(fogBase, fogHighlight, clamp(vaporSheen, 0.0, 1.0));
 
       float fogMask = (0.22 + 0.78 * edgeProximity) * legibilityMask;
-      outAlpha = clamp((vaporDensity * 0.28 + vaporSheen * 0.24 + dampEdge) * fogMask * opacityScale, 0.0, 0.44);
+      outAlpha = clamp((vaporDensity * 0.28 + vaporSheen * 0.24 + dampEdge) * fogMask * opacityScale, 0.0, 0.31);
     } else if (uMode > 4.5 && uMode < 5.5) {
       // === MODE 5: RADIANT GOLDEN HOUR & SUNSET — VIVID 3-STOP CORAL-AMBER-GOLD ===
       // Warm luminous 3-stop sunset spectrum across glass width & top bevel
@@ -747,7 +747,7 @@ const WEATHER_GLASS_FRAG = `
         mix(sunsetAmber, sunsetGold, 0.65) * (ray1 + ray2 + flareCore + flareRing) * legibilityMask;
 
       outColor = clamp(wCol / max(0.001, rawA), 0.0, 1.0);
-      outAlpha = clamp(rawA * 0.78 * opacityScale, 0.0, 0.56);
+      outAlpha = clamp(rawA * 0.62 * opacityScale, 0.0, 0.40);
     } else if (uMode > 5.5 && uMode < 6.5) {
       // === MODE 6: DRY LIGHTNING — IRREGULAR FORKED BOLTS ON DRY CHARGED SKY ===
       vec3 boltInfo = evalIrregularLightning(uTime, vUv, uSeedOffset);
@@ -764,7 +764,7 @@ const WEATHER_GLASS_FRAG = `
       float rawA = ambientChargeW + boltW;
 
       outColor = clamp((chargeCol * ambientChargeW + boltCol * boltW) / max(0.001, rawA), 0.0, 1.0);
-      outAlpha = clamp(rawA, 0.0, 0.92);
+      outAlpha = clamp(rawA, 0.0, 0.66);
     } else if (uMode > 6.5) {
       // === MODE 7: EARTHQUAKE — CORNER GLASS FRACTURES + TREMOR SHOCKWAVES + FALLING GRIT ===
       float tremorAmp = seismic.z;
@@ -793,7 +793,7 @@ const WEATHER_GLASS_FRAG = `
       float rawA = crackW + waveW + gritW;
 
       outColor = clamp((crackCol * crackW + warnCol * waveW + gritCol * gritW) / max(0.001, rawA), 0.0, 1.0);
-      outAlpha = clamp(rawA, 0.0, 0.86);
+      outAlpha = clamp(rawA, 0.0, 0.60);
     }
 
     float finalAlpha = clamp(outAlpha * clipMask, 0.0, 1.0);

@@ -1187,7 +1187,7 @@ const WeatherCanvasOverlay = memo(function WeatherCanvasOverlay({
             height: '100%',
             zIndex: 30,
             pointerEvents: 'none',
-            background: isDark ? 'rgba(8, 10, 14, 0.22)' : 'rgba(14, 16, 20, 0.16)',
+            background: isDark ? 'rgba(8, 10, 14, 0.15)' : 'rgba(14, 16, 20, 0.11)',
           }}
         />
       )}
@@ -1204,6 +1204,7 @@ const WeatherCanvasOverlay = memo(function WeatherCanvasOverlay({
           zIndex: 31,
           pointerEvents: 'none',
           display: 'block',
+          opacity: 0.76,
         }}
       />
     </div>

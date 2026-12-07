@@ -1170,7 +1170,7 @@ export default function StudioThreeStageLayer({
             precipUniforms.uMode.value = 3;
             precipUniforms.uWindTilt.value = 0.16;
             precipUniforms.uTintColor.value.setHex(0xd4e8ff);
-            precipUniforms.uOpacity.value = isDark ? 0.72 : 0.6;
+            precipUniforms.uOpacity.value = isDark ? 0.54 : 0.45;
           } else if (isOutdoorRain) {
             precipUniforms.uMode.value = 0;
             precipUniforms.uWindTilt.value = isDisasterTyphoon
@@ -1183,31 +1183,31 @@ export default function StudioThreeStageLayer({
             );
             precipUniforms.uOpacity.value = isDisasterTyphoon
               ? isDark
-                ? 0.74
-                : 0.62
+                ? 0.56
+                : 0.46
               : isSunshower
                 ? isDark
-                  ? 0.64
-                  : 0.56
+                  ? 0.48
+                  : 0.42
                 : isDark
-                  ? 0.56
-                  : 0.44;
+                  ? 0.42
+                  : 0.33;
           } else if (isOutdoorSnow) {
             precipUniforms.uMode.value = 1;
             precipUniforms.uWindTilt.value = 0.0;
             precipUniforms.uTintColor.value.setHex(0xf4f9ff);
-            precipUniforms.uOpacity.value = isDark ? 0.84 : 0.72;
+            precipUniforms.uOpacity.value = isDark ? 0.62 : 0.54;
           } else {
             precipUniforms.uMode.value = 2;
             precipUniforms.uWindTilt.value = 0.0;
             precipUniforms.uTintColor.value.setHex(isDustWeather ? 0xa89870 : 0xdbe4ef);
             precipUniforms.uOpacity.value = isDustWeather
               ? isDark
-                ? 0.46
-                : 0.38
+                ? 0.35
+                : 0.28
               : isDark
-                ? 0.36
-                : 0.28;
+                ? 0.27
+                : 0.21;
           }
         }
 
@@ -1222,11 +1222,11 @@ export default function StudioThreeStageLayer({
           rippleUniforms.uHighlightColor.value.setHex(isSunshower ? 0xfff8e1 : 0xedf6ff);
           rippleUniforms.uOpacity.value = isDisasterTyphoon
             ? isDark
-              ? 0.52
-              : 0.42
+              ? 0.38
+              : 0.3
             : isDark
-              ? 0.42
-              : 0.32;
+              ? 0.3
+              : 0.24;
         }
 
         // Soft Circular Optical Lens-Bokeh Motes (cleanly attenuated during outdoor rain/sleet to prevent glare)
