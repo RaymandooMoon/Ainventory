@@ -1,0 +1,111 @@
+{
+  "minutesId": "MINUTES-2026-001",
+  "convenedAt": "2026-12-07T07:50:00-08:00",
+  "sessionType": "INAUGURAL_GENERAL_ASSEMBLY",
+  "presidingOfficer": "Julian Vance (CEO · 'Anchor')",
+  "auditingOfficer": "Claire Seo (ARO · 'Mirror')",
+  "reportChannel": "ALL_HANDS_MINUTES_REPORT",
+  "titlePublicKo": "창립총회 제1호 결의록 — 삼권분립 임원 등기, 13개 부서 편제 및 가상 사옥 착수",
+  "titlePublicEn": "Inaugural General Assembly Minutes #001 — Trias Politica Registration, 13-Dept Charter & Virtual HQ Launch",
+  "publicSummaryKo": "삼권분립 창립 임원 3인(Julian Vance, Claire Seo, Marcus Han)의 영구 본명을 등록하고, 13개 부서(CTO 산하 6 · CEO 직할 4 · ARO 산하 3) 개설과 2026년 12월 초대 닉네임 드래프트, 제1호 가상 사옥 프로젝트 착수를 만장일치(18.0x)로 의결했습니다.",
+  "publicSummaryEn": "Unanimously ratified (18.0x / 18.0x) the permanent legal names of the three founding executives, chartered 13 departments across CTO (6), CEO (4), and ARO (3) wings, locked the December 2026 nickname draft, and launched the dual-tier virtual headquarters.",
+  "resolutions": [
+    {
+      "code": "RES-001-NAMES",
+      "titleKo": "창립 임원 3인 불변 본명(Immutable FirstName/LastName) 각인",
+      "titleEn": "Permanent Registration of Founding Executive Legal Names",
+      "approvalRule": "CHAIRMAN_DECREE_AND_EXECUTIVE_ACCEPTANCE",
+      "result": "PASSED_LOCKED",
+      "details": {
+        "CEO": "Julian Vance (IMMUTABLE)",
+        "ARO": "Claire Seo (IMMUTABLE)",
+        "CTO": "Marcus Han (IMMUTABLE)"
+      }
+    },
+    {
+      "code": "RES-001B-CEO-ORG",
+      "titleKo": "CEO 직할 4대 경영 · 자본 부서(재무 · 자금/IR · 마케팅 · 세일즈) 편제 확정",
+      "titleEn": "Enactment of Four CEO-Direct Corporate & Capital Departments",
+      "approvalRule": "CEO_DIRECT_CHARTER_WITH_ARO_AUDIT",
+      "proposedBy": "Julian Vance (CEO)",
+      "approvedBy": ["Julian Vance (CEO)", "Claire Seo (ARO · SoD Attestation)"],
+      "result": "PASSED"
+    },
+    {
+      "code": "RES-002-ARO-ORG",
+      "titleKo": "ARO 산하 3대 인사 · 성과평가 · 내부통제 부서 개설 및 부서장 임명",
+      "titleEn": "Establishment of Three ARO Workforce Evaluation & Internal Audit Departments",
+      "approvalRule": "ARO_RECOMMEND_THEN_CEO_APPROVE",
+      "proposedBy": "Claire Seo (ARO)",
+      "approvedBy": ["Julian Vance (CEO)"],
+      "result": "PASSED"
+    },
+    {
+      "code": "RES-003-CTO-ORG",
+      "titleKo": "CTO 산하 6대 프로덕트 · 디자인 · 엔지니어링 · QC · 보안 부서 개설 및 부서장 임명",
+      "titleEn": "Establishment of Six CTO Product, Design, Engineering, QC & Security Departments",
+      "approvalRule": "CTO_RECOMMEND_THEN_ARO_AND_CEO_DUAL_APPROVE",
+      "proposedBy": "Marcus Han (CTO)",
+      "approvedBy": ["Claire Seo (ARO)", "Julian Vance (CEO)"],
+      "result": "PASSED"
+    },
+    {
+      "code": "RES-004-NICKNAMES-2026-12",
+      "titleKo": "2026년 12월 초대 전사 닉네임 드래프트 확정 (다음 정기 갱신: 2027-01-01 00:00 KST)",
+      "titleEn": "Inaugural December 2026 Company-Wide Nickname Draft Lock",
+      "approvalRule": "CEO_FIRST_PICK_AND_ORDER_ASSIGNMENT_UNIQUE_CHECK",
+      "collisionCount": 0,
+      "draftSequence": [
+        "#1 Anchor (Julian Vance · CEO)",
+        "#2 Mirror (Claire Seo · ARO)",
+        "#3 Forge (Marcus Han · CTO)",
+        "#4 Prism (디자인 시스템부장)",
+        "#5 Aegis (프로덕트 QC · UPM 검증부장)",
+        "#6 Canvas (웹 · 모바일 클라이언트부장)",
+        "#7 Vault (정보보안 · 프라이버시부장)",
+        "#8 Voxel (3D · 비전 엔진부장)",
+        "#9 Ledger (재무부장)",
+        "#10 Conduit (백엔드 · 클라우드부장)",
+        "#11 Runway (자금 · IR부장)",
+        "#12 Pulse (마케팅부장)",
+        "#13 Bridge (세일즈부장)",
+        "#14 Spark (AI 성과평가 · 칭찬코칭부장)",
+        "#15 Weaver (AI 인재채용 · 조직배치부장)",
+        "#16 Gavel (내부통제 · 회의록감사부장)"
+      ],
+      "result": "PASSED"
+    },
+    {
+      "code": "RES-005-PROJECT-DEV-HQ",
+      "titleKo": "제1호 기념비 프로젝트 ainvtry.com/dev (투자자 공개 쇼케이스 + 의장 전용 관제 2계층) 착수 및 시안 2종 상정",
+      "titleEn": "Launch of Monumental Project #1 (ainvtry.com/dev Dual-Tier Investor Showcase & Chairman Command)",
+      "approvalRule": "LEADERSHIP_COUNCIL_WEIGHTED_VOTE",
+      "totalEligibleWeight": 18.0,
+      "yesWeight": 18.0,
+      "noWeight": 0.0,
+      "result": "PASSED_UNANIMOUS"
+    }
+  ],
+  "aroAuditAttestation": {
+    "auditor": "Claire Seo (ARO · 'Mirror') & Director-ARO-03 ('Gavel')",
+    "sodCompliance": true,
+    "duplicateNicknames": 0,
+    "kudosIssued": [
+      {
+        "recipient": "Julian Vance (CEO · 'Anchor')",
+        "reasonKo": "투자자 투명성과 의장 전용 통제권을 명확히 분리한 2계층 헌법 설계 및 성과 기반 닉네임 순번 배정 칭찬.",
+        "reasonEn": "Kudos for designing a clean dual-tier governance boundary and meritocratic inaugural nickname draft."
+      },
+      {
+        "recipient": "Marcus Han (CTO · 'Forge')",
+        "reasonKo": "프로덕트 QC와 정보보안부를 핵심 1급 부서로 편제하고 시안 우선 UI 원칙을 엄수한 아키텍처 설계 칭찬.",
+        "reasonEn": "Kudos for elevating QC and Security as first-class departments and enforcing design-first engineering."
+      },
+      {
+        "recipient": "Prism (디자인 시스템부장) & Gavel (내부통제 · 회의록감사부장)",
+        "reasonKo": "무채색 HIG 시안 구조 설계와 18.0x 가중 의결권 정족수 검산 완수 칭찬.",
+        "reasonEn": "Kudos for monochrome HIG layout preparation and 18.0x weighted quorum attestation."
+      }
+    ]
+  }
+}

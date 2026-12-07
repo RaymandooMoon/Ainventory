@@ -4,7 +4,7 @@
   "title": "A inventory UI rev",
   "visibility": "PRIVATE",
   "createTime": "2026-11-16T15:16:01.899610Z",
-  "updateTime": "2026-12-01T01:17:04.258Z",
+  "updateTime": "2026-12-07T16:28:00.000Z",
   "projectType": "TEXT_TO_UI_PRO",
   "origin": "WEB",
   "deviceType": "DESKTOP",
@@ -238,8 +238,8 @@
       "customColor": "#ffffff"
     }
   ],
-  "lastSyncTime": "2026-12-01T01:17:04.258Z",
-  "screenCount": 57,
+  "lastSyncTime": "2026-12-07T16:28:00.000Z",
+  "screenCount": 61,
   "screens": {
     "site-hero-variant-a": {
       "id": "576bdec0e56c4f099df84debd60440c4",
@@ -1165,6 +1165,94 @@
         "png": ".stitch/designs/wave_plan/wave-ui6-admin-analytics-b.png"
       },
       "syncedAt": "2026-12-01T01:17:04.258Z"
+    },
+    "dev-hq-variant-a": {
+      "id": "effb8fb16bce43cb8673541c37764165",
+      "sourceScreen": "projects/11505180160165595336/screens/effb8fb16bce43cb8673541c37764165",
+      "title": "iNVTRY // HQ (/dev) — Public Investor Observatory & Chairman Command",
+      "screenType": "DESIGN",
+      "deviceType": "DESKTOP",
+      "designSystem": "assets/98bc4c44edea4f0898f4a037ca720090",
+      "pair": "dev-hq-autonomous-campus",
+      "direction": "A",
+      "screenLabel": "DEV-HQ · 가상 사옥 A안 (좌 70% 2.5D 사옥 플로어맵 + 우 30% 직원 인사카드·ARO 5축 평가 드로어)",
+      "width": 2560,
+      "height": 2088,
+      "renderWidth": 2560,
+      "renderHeight": 2088,
+      "localFiles": {
+        "html": ".stitch/designs/dev-hq-variant-a.html",
+        "png": ".stitch/designs/dev-hq-variant-a.png"
+      },
+      "syncedAt": "2026-12-07T16:08:39.000Z"
+    },
+    "dev-hq-variant-b": {
+      "id": "ff4d225433724c27be959a5b09c92975",
+      "sourceScreen": "projects/11505180160165595336/screens/ff4d225433724c27be959a5b09c92975",
+      "title": "iNVTRY Autonomous Enterprise (/dev) — Investor Transparency & Live Simulation Deck",
+      "screenType": "DESIGN",
+      "deviceType": "DESKTOP",
+      "designSystem": "assets/98bc4c44edea4f0898f4a037ca720090",
+      "pair": "dev-hq-autonomous-campus",
+      "direction": "B",
+      "screenLabel": "DEV-HQ · 가상 사옥 B안 (상단 전체폭 5윙 파노라마 사옥 단면도 + 하단 3열 삼권분립·ARO Kudos·닉네임 드래프트 벤토 덱)",
+      "width": 2560,
+      "height": 2518,
+      "renderWidth": 2560,
+      "renderHeight": 2518,
+      "localFiles": {
+        "html": ".stitch/designs/dev-hq-variant-b.html",
+        "png": ".stitch/designs/dev-hq-variant-b.png"
+      },
+      "syncedAt": "2026-12-07T16:08:39.000Z"
+    },
+    "dev-hq-variant-c": {
+      "id": "a2a7d10d2db5488da4b807b94ee9d1bb",
+      "sourceScreen": "projects/11505180160165595336/screens/a2a7d10d2db5488da4b807b94ee9d1bb",
+      "title": "iNVTRY Corp. (/dev) — Isometric Pixel-Art Office Tycoon Simulation",
+      "screenType": "DESIGN",
+      "deviceType": "DESKTOP",
+      "designSystem": "assets/98bc4c44edea4f0898f4a037ca720090",
+      "pair": "dev-hq-game-dev-story-sim",
+      "direction": "C",
+      "screenLabel": "DEV-HQ · 가상 사옥 C안 (게임개발스토리 오마주 3/4 아이소메트릭 픽셀아트 사옥 시뮬레이션 + 16인 캐릭터 + 하단 캐릭터 도크)",
+      "width": 2560,
+      "height": 2048,
+      "renderWidth": 2560,
+      "renderHeight": 2048,
+      "generatedIllustrationAssets": [
+        "9cdedd9daca74394b680c25c86f270cb",
+        "08fca5f993994ba9978d482460c030ed"
+      ],
+      "localFiles": {
+        "html": ".stitch/designs/dev-hq-variant-c.html",
+        "png": ".stitch/designs/dev-hq-variant-c.png"
+      },
+      "syncedAt": "2026-12-07T16:28:00.000Z"
+    },
+    "dev-hq-variant-d": {
+      "id": "0750d8b267c94834ade6cc93c6e958f3",
+      "sourceScreen": "projects/11505180160165595336/screens/0750d8b267c94834ade6cc93c6e958f3",
+      "title": "iNVTRY Living HQ (/dev) — 2.5D Isometric Diorama Simulation",
+      "screenType": "DESIGN",
+      "deviceType": "DESKTOP",
+      "designSystem": "assets/98bc4c44edea4f0898f4a037ca720090",
+      "pair": "dev-hq-game-dev-story-sim",
+      "direction": "D",
+      "screenLabel": "DEV-HQ · 가상 사옥 D안 (2.5D 테이블탑 건축 디오라마 마케트 시뮬레이션 + 16인 3D 치비 캐릭터 + 플로팅 캐릭터 팝오버·16인 미니독)",
+      "width": 2560,
+      "height": 2048,
+      "renderWidth": 2560,
+      "renderHeight": 2048,
+      "generatedIllustrationAssets": [
+        "29c69ce0adb44c5f84303309faf2811c",
+        "5f3e2a320c7947ba80b2eacbf9a88c7d"
+      ],
+      "localFiles": {
+        "html": ".stitch/designs/dev-hq-variant-d.html",
+        "png": ".stitch/designs/dev-hq-variant-d.png"
+      },
+      "syncedAt": "2026-12-07T16:28:00.000Z"
     }
   },
   "metadata": {

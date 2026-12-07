@@ -1,0 +1,271 @@
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import http from 'node:http';
+import os from 'node:os';
+import path from 'node:path';
+import { after, before, describe, it } from 'node:test';
+
+const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'ainventory-devhq-api-test-'));
+process.env.AINVENTORY_DB_PATH = path.join(tmpDir, 'devhq.db');
+process.env.FORCE_SQLJS = '1';
+process.env.NODE_ENV = 'test';
+
+const [
+  { default: express },
+  dbMod,
+  { ensureScaleGuardTables },
+  { ensureDevHqTables, registerDevHqRoutes },
+] = await Promise.all([
+  import('express'),
+  import('../../server/db.js'),
+  import('../../server/rateLimitStore.js'),
+  import('../../server/devHqRouter.js'),
+]);
+
+describe('[UPM-OPS-05] Dual-Tier Autonomous HQ API (/api/dev-hq/*)', () => {
+  let server: http.Server;
+  let baseUrl = '';
+  let mockSessionUser: { id: number; email: string; role: string; auth_provider?: string } | null =
+    null;
+  let simulateResendFailure = false;
+  const sentEmails: Array<{ subject: string; to: string[] }> = [];
+  const chairmanToken = ['chairman', 'test', 'emergency', 'token', '2026', 'secure'].join('_');
+  const resendTestKey = ['re', 'devhq', 'test', 'key'].join('_');
+
+  before(async () => {
+    await dbMod.initDb();
+    await ensureScaleGuardTables(dbMod.default);
+    await ensureDevHqTables(dbMod.default);
+
+    const app = express();
+    app.use(express.json());
+    const router = express.Router();
+
+    registerDevHqRoutes(router, {
+      db: dbMod.default,
+      env: {
+        CHAIRMAN_EMAIL: 'raymond@ainvtry.com',
+        DEV_HQ_CHAIRMAN_TOKEN: chairmanToken,
+        RESEND_API_KEY: resendTestKey,
+      },
+      resolveOptionalSessionUser: async () => mockSessionUser,
+      fetchImpl: (async (_url: unknown, init?: RequestInit) => {
+        if (simulateResendFailure) {
+          return {
+            ok: false,
+            status: 503,
+            text: async () => 'Service Unavailable',
+          } as Response;
+        }
+        const parsed = JSON.parse(String(init?.body || '{}'));
+        sentEmails.push({ subject: parsed.subject, to: parsed.to });
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({ id: `re_msg_${sentEmails.length}` }),
+        } as Response;
+      }) as typeof fetch,
+    });
+
+    app.use('/api', router);
+    server = http.createServer(app);
+    await new Promise<void>((resolve) => {
+      server.listen(0, '127.0.0.1', () => resolve());
+    });
+    const addr = server.address();
+    const port = typeof addr === 'object' && addr ? addr.port : 0;
+    baseUrl = `http://127.0.0.1:${port}`;
+  });
+
+  after(async () => {
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  });
+
+  it('serves sanitized Tier-1 Public Investor state and minutes to unauthenticated visitors with 0 confidential fields', async () => {
+    mockSessionUser = null;
+    const stateRes = await fetch(`${baseUrl}/api/dev-hq/state`);
+    assert.equal(stateRes.status, 200);
+    const stateBody = await stateRes.json();
+
+    assert.equal(stateBody.tier, 'public_investor');
+    assert.equal(stateBody.chairmanAuthenticated, false);
+    assert.equal(stateBody.executives.length, 3);
+    assert.equal(stateBody.departments.length, 13);
+    assert.equal('chairmanLedger' in stateBody, false);
+    assert.equal(JSON.stringify(stateBody).includes('만두님'), false);
+
+    const minRes = await fetch(`${baseUrl}/api/dev-hq/minutes`);
+    assert.equal(minRes.status, 200);
+    const minBody = await minRes.json();
+    assert.equal(minBody.tier, 'public_investor');
+    assert.equal(minBody.minutes[0].redactedForPublic, true);
+    assert.equal('resolutions' in minBody.minutes[0], false);
+  });
+
+  it('blocks unauthenticated and regular member POSTs to /api/dev-hq/chairman-command with 403', async () => {
+    mockSessionUser = { id: 7, email: 'visitor@example.com', role: 'member' };
+    const res = await fetch(`${baseUrl}/api/dev-hq/chairman-command`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        targetWing: 'ALL_WINGS',
+        directive: 'Unauthorized command attempt',
+        reportChannel: 'CEO_DIRECT_REPORT',
+      }),
+    });
+    assert.equal(res.status, 403);
+    const body = await res.json();
+    assert.equal(body.code, 'CHAIRMAN_AUTH_REQUIRED');
+  });
+
+  it('unlocks Tier-2 Chairman ledger & dispatches 2-channel Resend reports for verified Chairman OAuth or token without self-DoS', async () => {
+    // 1. Valid Chairman emergency token succeeds across >10 consecutive calls without consuming brute-force bucket
+    mockSessionUser = null;
+    for (let i = 0; i < 10; i += 1) {
+      const tokenStateRes = await fetch(`${baseUrl}/api/dev-hq/state`, {
+        headers: { 'X-Chairman-Token': chairmanToken },
+      });
+      assert.equal(tokenStateRes.status, 200);
+      const tokenState = await tokenStateRes.json();
+      assert.equal(tokenState.tier, 'chairman');
+      assert.equal(tokenState.chairmanAuthenticated, true);
+      assert.ok(tokenState.chairmanLedger);
+      assert.equal(tokenState.chairmanLedger.uscpaMarginGuardTargetPct, 65);
+    }
+
+    // 2. Unlock via verified Chairman Google OAuth session & issue directive + Resend report
+    mockSessionUser = {
+      id: 1,
+      email: 'raymond@ainvtry.com',
+      role: 'member',
+      auth_provider: 'google',
+    };
+
+    const directiveText = '가상 사옥 60FPS 프레임 안정성 및 모바일 뷰포트 점검 보고';
+    const cmdRes = await fetch(`${baseUrl}/api/dev-hq/chairman-command`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        commandType: 'STRATEGIC_DIRECTIVE',
+        targetWing: 'CTO_WING',
+        directive: directiveText,
+        reportChannel: 'CEO_DIRECT_REPORT',
+        sendEmailNow: true,
+      }),
+    });
+    assert.equal(cmdRes.status, 201);
+    const cmdJson = await cmdRes.json();
+    assert.equal(cmdJson.ok, true);
+    assert.equal(cmdJson.emailResult.delivered, true);
+    assert.equal(sentEmails.length, 1);
+    assert.deepEqual(sentEmails[0].to, ['raymond@ainvtry.com']);
+    assert.ok(sentEmails[0].subject.startsWith('[iNVTRY CEO 직보]'));
+
+    // 3. Read-after-write verification in chairmanLedger.recentChairmanCommands
+    const verifyLedgerRes = await fetch(`${baseUrl}/api/dev-hq/state`);
+    const verifyLedgerJson = await verifyLedgerRes.json();
+    assert.equal(
+      verifyLedgerJson.chairmanLedger.recentChairmanCommands[0].directive,
+      directiveText
+    );
+  });
+
+  it('rejects disallowed targetWing and empty directive payloads with 400 validation codes', async () => {
+    mockSessionUser = {
+      id: 1,
+      email: 'raymond@ainvtry.com',
+      role: 'member',
+      auth_provider: 'google',
+    };
+
+    const badWingRes = await fetch(`${baseUrl}/api/dev-hq/chairman-command`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        targetWing: 'UNKNOWN_WING',
+        directive: 'Check target wing allowlist',
+        reportChannel: 'CEO_DIRECT_REPORT',
+      }),
+    });
+    assert.equal(badWingRes.status, 400);
+    const badWingBody = await badWingRes.json();
+    assert.equal(badWingBody.code, 'INVALID_TARGET_WING');
+
+    const emptyDirectiveRes = await fetch(`${baseUrl}/api/dev-hq/chairman-command`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        targetWing: 'ALL_WINGS',
+        directive: '   ',
+        reportChannel: 'CEO_DIRECT_REPORT',
+      }),
+    });
+    assert.equal(emptyDirectiveRes.status, 400);
+    const emptyDirectiveBody = await emptyDirectiveRes.json();
+    assert.equal(emptyDirectiveBody.code, 'INVALID_DIRECTIVE');
+  });
+
+  it('persists Chairman directive with email_dispatched=0 when Resend upstream returns 503', async () => {
+    mockSessionUser = {
+      id: 1,
+      email: 'raymond@ainvtry.com',
+      role: 'member',
+      auth_provider: 'google',
+    };
+    simulateResendFailure = true;
+    try {
+      const outageDirective = '이메일 게이트웨이 일시 장애 시에도 원장 기록 보존 검증';
+      const cmdRes = await fetch(`${baseUrl}/api/dev-hq/chairman-command`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          targetWing: 'ARO_WING',
+          directive: outageDirective,
+          reportChannel: 'ALL_HANDS_MINUTES_REPORT',
+          sendEmailNow: true,
+        }),
+      });
+      assert.equal(cmdRes.status, 201);
+      const cmdJson = await cmdRes.json();
+      assert.equal(cmdJson.ok, true);
+      assert.equal(cmdJson.emailResult.delivered, false);
+      assert.equal(cmdJson.emailResult.reason, 'DELIVERY_FAILED');
+
+      const stateRes = await fetch(`${baseUrl}/api/dev-hq/state`);
+      const stateJson = await stateRes.json();
+      assert.equal(
+        stateJson.chairmanLedger.recentChairmanCommands[0].directive,
+        outageDirective
+      );
+      assert.equal(
+        Number(stateJson.chairmanLedger.recentChairmanCommands[0].email_dispatched),
+        0
+      );
+    } finally {
+      simulateResendFailure = false;
+    }
+  });
+
+  it('locks out X-Chairman-Token brute-force attempts after 8 failed guesses', async () => {
+    mockSessionUser = null;
+    for (let attempt = 1; attempt <= 8; attempt += 1) {
+      const failRes = await fetch(`${baseUrl}/api/dev-hq/state`, {
+        headers: { 'X-Chairman-Token': `wrong_chairman_token_guess_${attempt}_padding_2026` },
+      });
+      assert.equal(failRes.status, 200);
+      const failBody = await failRes.json();
+      assert.equal(failBody.tier, 'public_investor');
+      assert.equal(failBody.chairmanAuthenticated, false);
+    }
+
+    // 9th attempt from the locked IP is rejected even with the valid token during the lockout window
+    const lockedRes = await fetch(`${baseUrl}/api/dev-hq/state`, {
+      headers: { 'X-Chairman-Token': chairmanToken },
+    });
+    assert.equal(lockedRes.status, 200);
+    const lockedBody = await lockedRes.json();
+    assert.equal(lockedBody.tier, 'public_investor');
+    assert.equal(lockedBody.chairmanAuthenticated, false);
+  });
+});

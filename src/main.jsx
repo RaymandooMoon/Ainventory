@@ -1,4 +1,5 @@
 import { StrictMode, Suspense, lazy } from 'react'
+import { isDevHqPathname } from './dev-hq/officeSimEngine.ts'
 import { isMinigamePathname } from './minigame/fruitBoxEngine.ts'
 import { applyIosSafariDocumentFlag } from './utils/iosSafariCompat.ts'
 import { mountReactRoot } from './utils/mountReactRoot.ts'
@@ -8,6 +9,7 @@ import './styles/weatherGlassSurface.css'
 import App from './App.jsx'
 
 const FruitBoxGamePage = lazy(() => import('./minigame/FruitBoxGamePage.tsx'))
+const DevHqApp = lazy(() => import('./dev-hq/DevHqApp.tsx'))
 
 const PRELOAD_RELOAD_SESSION_KEY = 'ainventory_preload_reload_v1'
 
@@ -54,6 +56,8 @@ if (typeof window !== 'undefined') {
 
 const isMiniGameRoute =
   typeof window !== 'undefined' && isMinigamePathname(window.location.pathname)
+const isDevHqRoute =
+  typeof window !== 'undefined' && isDevHqPathname(window.location.pathname)
 
 mountReactRoot(
   document.getElementById('root'),
@@ -61,6 +65,10 @@ mountReactRoot(
     {isMiniGameRoute ? (
       <Suspense fallback={<div style={{ minHeight: '100dvh', background: '#060410' }} />}>
         <FruitBoxGamePage />
+      </Suspense>
+    ) : isDevHqRoute ? (
+      <Suspense fallback={<div style={{ minHeight: '100dvh', background: '#F5F5F7' }} />}>
+        <DevHqApp />
       </Suspense>
     ) : (
       <App />

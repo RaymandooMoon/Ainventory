@@ -76,5 +76,7 @@ Disallow: /assets/
 Disallow: /app
 Disallow: /app/
 Disallow: /app.html
+Disallow: /dev
+Disallow: /dev/
 Disallow: /api/
 Allow: /

@@ -202,6 +202,7 @@ import {
   pruneExpiredPushSubscription,
 } from './pushNotificationService.js';
 import { registerBillingAndAccountRoutes } from './billingAndAccountRouter.js';
+import { ensureDevHqTables, registerDevHqRoutes } from './devHqRouter.js';
 import { registerOpsBriefingRoutes } from './opsBriefingRouter.js';
 import { registerPhase1Routes } from './phase1Router.js';
 import { registerPhase2Routes } from './phase2Router.js';
@@ -248,6 +249,7 @@ await ensureVtonJobsTable(db);
 await ensureBillingTables(db);
 await ensurePushTables(db);
 await ensureScaleGuardTables(db);
+await ensureDevHqTables(db);
 await ensurePossessionProofTable(db);
 await ensureProgressionTables(db);
 await ensureAiCredentialTables(db);
@@ -2869,6 +2871,15 @@ export function createApiRouter(options = {}) {
 
     const resolvedSub = String(claims?.sub || '').trim();
     const resolvedEmail = String(claims?.email || '').trim().toLowerCase();
+    const emailVerified = claims?.email_verified === true || claims?.email_verified === 'true';
+    const configuredChairmanEmail = String(
+      process.env.CHAIRMAN_EMAIL || 'raymond@ainvtry.com'
+    )
+      .trim()
+      .toLowerCase();
+    const isVerifiedChairmanClaim =
+      emailVerified && Boolean(resolvedEmail) && resolvedEmail === configuredChairmanEmail;
+
     const existingIdentity = resolvedSub
       ? await db
           .prepare("SELECT user_id FROM user_identities WHERE provider = 'google' AND provider_sub = ?")
@@ -2885,7 +2896,7 @@ export function createApiRouter(options = {}) {
       ? await db.prepare('SELECT id FROM users WHERE lower(email) = ?').get(resolvedEmail)
       : null;
 
-    if (existingGoogleUser || existingEmailUser) {
+    if (existingGoogleUser || existingEmailUser || isVerifiedChairmanClaim) {
       return resolveOrCreateGoogleUser(db, claims, {
         hashPassword,
         computeVerificationHash,
@@ -3173,7 +3184,7 @@ export function createApiRouter(options = {}) {
     try {
       const session = await db
         .prepare(`
-          SELECT s.expires_at, u.id, u.username, u.email, u.display_name, u.role
+          SELECT s.expires_at, u.id, u.username, u.email, u.display_name, u.role, u.auth_provider
           FROM sessions s
           JOIN users u ON u.id = s.user_id
           WHERE s.token = ?
@@ -3427,6 +3438,12 @@ export function createApiRouter(options = {}) {
 
   // GCP Cloud Scheduler Exact-Time Ops Endpoints (08:00/18:00 KST Briefing & 15-min Health Watchdog)
   registerOpsBriefingRoutes(router, { db });
+
+  // Autonomous AI Headquarters Simulation & Dual-Tier CISA Governance Endpoints (/api/dev-hq/*)
+  registerDevHqRoutes(router, {
+    db,
+    resolveOptionalSessionUser,
+  });
 
   // CBT Feedback Founder 1-Click Approval Gate & Single-Report Detail
   registerCbtApprovalRoutes(router, {

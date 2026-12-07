@@ -48,9 +48,10 @@ export function sanitizeAppReturnTo(rawReturnTo, fallback = '/app') {
   const trimmed = rawReturnTo.trim();
   if (!trimmed || trimmed.length > 256) return fallback;
   if (/[\r\n\u0000-\u001f\\]/.test(trimmed)) return fallback;
-  if (!trimmed.startsWith('/app')) return fallback;
   if (trimmed.startsWith('//') || trimmed.includes('://')) return fallback;
-  if (trimmed !== '/app' && !trimmed.startsWith('/app/')) return fallback;
+  const isAppPath = trimmed === '/app' || trimmed.startsWith('/app/');
+  const isDevHqPath = trimmed === '/dev' || trimmed.startsWith('/dev/');
+  if (!isAppPath && !isDevHqPath) return fallback;
   return trimmed;
 }
 
@@ -480,6 +481,8 @@ export async function resolveOrCreateGoogleUser(
         .prepare("SELECT * FROM users WHERE apple_sub = ? AND auth_provider = 'google'")
         .get(resolvedSub);
 
+  let hasLinkedGoogleIdentity = Boolean(identityRow);
+
   // Backfill normalized row if found via legacy column
   if (user && !identityRow) {
     await db
@@ -488,7 +491,17 @@ export async function resolveOrCreateGoogleUser(
          VALUES (?, 'google', ?, ?, 1)`
       )
       .run(user.id, resolvedSub, resolvedEmail || user.email || null);
+    hasLinkedGoogleIdentity = true;
   }
+
+  const emailVerified = claims?.email_verified === true || claims?.email_verified === 'true';
+  const configuredChairmanEmail = String(
+    process.env.CHAIRMAN_EMAIL || 'raymond@ainvtry.com'
+  )
+    .trim()
+    .toLowerCase();
+  const isVerifiedChairmanClaim =
+    emailVerified && Boolean(resolvedEmail) && resolvedEmail === configuredChairmanEmail;
 
   // Explicit account-linking mode (from authenticated AccountSettingsSheet)
   if (linkUserId) {
@@ -496,7 +509,7 @@ export async function resolveOrCreateGoogleUser(
     if (!targetUser) {
       return { ok: false, status: 404, code: 'USER_NOT_FOUND', error: '연결할 계정을 찾을 수 없습니다.' };
     }
-    if (targetUser.role === 'admin') {
+    if (targetUser.role === 'admin' && !isVerifiedChairmanClaim) {
       return {
         ok: false,
         status: 403,
@@ -522,7 +535,9 @@ export async function resolveOrCreateGoogleUser(
   }
 
   // Standard sign-in / sign-up mode
-  if (user && user.role === 'admin') {
+  const isVerifiedChairmanIdentity = hasLinkedGoogleIdentity && isVerifiedChairmanClaim;
+
+  if (user && user.role === 'admin' && !isVerifiedChairmanIdentity) {
     return {
       ok: false,
       status: 403,

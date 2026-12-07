@@ -70,6 +70,8 @@ function rootPublicAssetFallbackPlugin(): Plugin {
           req.url = `/ir/index.html${search ? `?${search}` : ''}`;
         } else if (pathname === '/minigame' || pathname === '/minigame/') {
           req.url = `/minigame/index.html${search ? `?${search}` : ''}`;
+        } else if (pathname === '/dev' || pathname === '/dev/') {
+          req.url = `/dev/index.html${search ? `?${search}` : ''}`;
         } else if (
           pathname === '/app' ||
           pathname === '/app/' ||
@@ -148,7 +150,13 @@ export default defineConfig(({ mode }) => {
       rootPublicAssetFallbackPlugin(),
     ],
     optimizeDeps: {
-      entries: ['site/index.html', 'site/app.html', 'site/app/index.html', 'site/minigame/index.html'],
+      entries: [
+        'site/index.html',
+        'site/app.html',
+        'site/app/index.html',
+        'site/minigame/index.html',
+        'site/dev/index.html',
+      ],
       include: [
         'react',
         'react-dom',
@@ -195,6 +203,7 @@ export default defineConfig(({ mode }) => {
           appFull: path.resolve(rootDir, 'app/index.html'),
           studioEmbed: path.resolve(rootDir, 'studio-embed/index.html'),
           minigame: path.resolve(rootDir, 'minigame/index.html'),
+          devHq: path.resolve(rootDir, 'dev/index.html'),
         },
         output: {
           manualChunks(id: string): string | undefined {

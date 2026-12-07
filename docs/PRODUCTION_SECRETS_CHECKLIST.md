@@ -4,7 +4,7 @@
 > 새로운 운영 시크릿이 추가되어 `main`에 반영될 때마다 GitHub Actions([`pending-secrets-notify.yml`](../.github/workflows/pending-secrets-notify.yml))가 미등록 항목을 모아 대표님 이메일(`raymond@ainvtry.com`)로 자동 발송합니다.
 
 - **최종 갱신일**: `2026-12-01`
-- **미등록(대기) 항목**: **21건** (P0: 7건 · P1: 8건 · P2: 6건)
+- **미등록(대기) 항목**: **22건** (P0: 7건 · P1: 8건 · P2: 7건)
 - **체크리스트 내 완료 항목**: 3건
 - **GitHub Secrets 설정 경로**: https://github.com/RaymandooMoon/Ainventory/settings/secrets/actions
 - **GCP Secret Manager 경로**: https://console.cloud.google.com/security/secret-manager?project=ainventory-514018
@@ -73,6 +73,7 @@ iOS TestFlight 자동 업로드, 해외 Stripe 결제, AI 쿼터 커스터마이
 | ⬜ 미등록 | `NEWSLETTER_WEBHOOK_URL / NEWSLETTER_WEBHOOK_SECRET / NEWSLETTER_SYNC_SECRET` | GCP Secret Manager (Cloud Run), Render Env | 공식 홈페이지 뉴스레터 구독자를 외부 CRM(Notion/Slack/Zapier 등)으로 자동 동기화할 때 설정합니다. | 연동할 외부 웹훅 URL과 서명 검증용 무작위 시크릿을 생성해 등록하세요. |
 | ⬜ 미등록 | `APPLE_TEAM_ID / ANDROID_SHA256_CERT_FINGERPRINT` | Cloudflare Workers Variable | https://ainvtry.com/.well-known/apple-app-site-association 및 assetlinks.json에 정식 앱 서명 ID를 주입해 iOS Universal Links와 Android App Links를 활성화합니다. | Apple Developer Membership Team ID(10자리)와 Google Play App Signing SHA-256 지문을 Cloudflare Workers 환경변수에 등록하세요. |
 | ⬜ 미등록 | `PRO_MONTHLY_AI_CREDITS / PRO_MONTHLY_AUTH_INCLUDED_CREDITS` | Cloud Run Env | Pro 멤버십 기본 포함 Managed AI 월간 크레딧(기본 200)과 정가품 검사 월간 우대 크레딧(기본 1)을 운영 상황에 맞게 조정합니다. | 숫자 값으로 직접 지정 (예: PRO_MONTHLY_AI_CREDITS=200, PRO_MONTHLY_AUTH_INCLUDED_CREDITS=1) |
+| ⬜ 미등록 | `DEV_HQ_CHAIRMAN_TOKEN` | GCP Secret Manager (Cloud Run), Cloud Run Env | ainvtry.com/dev에서 Google OAuth(raymond@ainvtry.com) 로그인 외에 별도 의장 비상 토큰으로도 Tier 2 의장 관제 콘솔을 열고 싶을 때 선택적으로 사용합니다. | 무작위 32자 이상 영문·숫자 문자열(`openssl rand -hex 32`)을 생성해 등록하세요. (미등록 시 Google OAuth 의장 로그인만 허용되어 안전하게 동작합니다) |
 
 ---
 

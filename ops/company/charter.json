@@ -1,0 +1,132 @@
+{
+  "schemaVersion": "1.0.0",
+  "enactedAt": "2026-12-07T07:50:00-08:00",
+  "company": {
+    "legalEntity": "ainvtry",
+    "brandMark": "iNVTRY",
+    "headquartersRoute": "https://ainvtry.com/dev"
+  },
+  "sovereignty": {
+    "chairman": "Byungoh Moon",
+    "aliases": ["만두님", "Raymandoo님", "Raymond님"],
+    "equitySharePct": 100,
+    "credentials": ["USCPA", "CISA"],
+    "reportEmail": "raymond@ainvtry.com",
+    "exclusiveChairmanPowers": [
+      "APPOINT_OR_DISMISS_CEO",
+      "AMEND_CORPORATE_CHARTER",
+      "APPROVE_L2_CAPITAL_PRICING_AND_STITCH_UI",
+      "AUTHORIZE_MAIN_BRANCH_DIRECT_DEPLOY_FOR_DEV_HQ"
+    ]
+  },
+  "reportingProtocol": {
+    "strictDualChannelOnly": true,
+    "permittedChannels": [
+      {
+        "id": "CEO_DIRECT_REPORT",
+        "senderRole": "CEO",
+        "senderLegalName": "Julian Vance",
+        "dispatchMode": "on_event",
+        "subjectPrefix": "[iNVTRY CEO 직보]"
+      },
+      {
+        "id": "ALL_HANDS_MINUTES_REPORT",
+        "senderRole": "BOARD_SECRETARIAT_AUDITED_BY_ARO",
+        "dispatchMode": "on_resolution",
+        "subjectPrefix": "[iNVTRY 전사 회의록]"
+      }
+    ]
+  },
+  "triasPolitica": {
+    "votingMultipliers": {
+      "CEO": 2.0,
+      "ARO": 1.5,
+      "CTO": 1.5,
+      "DEPT_HEAD": 1.0,
+      "STAFF": 0.5
+    },
+    "orgDepartmentLimits": {
+      "CEO_DIRECT": {
+        "maxDepartments": 4,
+        "approvalFlow": ["CEO"]
+      },
+      "ARO_WING": {
+        "maxDepartments": 3,
+        "approvalFlow": ["ARO_PROPOSE", "CEO_APPROVE"]
+      },
+      "CTO_WING": {
+        "maxDepartments": 6,
+        "approvalFlow": ["CTO_PROPOSE", "ARO_APPROVE", "CEO_APPROVE"]
+      }
+    },
+    "quorumScopes": {
+      "LEADERSHIP_COUNCIL_VOTE": {
+        "eligibleRoles": ["CEO", "ARO", "CTO", "DEPT_HEAD"],
+        "totalEligibleWeight": 18.0
+      },
+      "PLENARY_ALL_HANDS_VOTE": {
+        "eligibleRoles": ["CEO", "ARO", "CTO", "DEPT_HEAD", "STAFF"],
+        "description": "Includes all placed specialist agents at 0.5x each alongside executives and department heads."
+      }
+    },
+    "recallAndImpeachment": {
+      "ARO_OR_CTO": {
+        "canBeReplacedByEmployeeResolution": true,
+        "quorumNumerator": 2,
+        "quorumDenominator": 3,
+        "exactRationalRule": "yesWeight * 3 >= eligiblePoolExcludingSubject * 2",
+        "causeReviewer": "CEO",
+        "notifyChairmanVia": "ALL_HANDS_MINUTES_REPORT"
+      },
+      "CEO": {
+        "canBeReplacedByEmployeeResolution": false,
+        "employeePetitionAllowed": true,
+        "quorumNumerator": 2,
+        "quorumDenominator": 3,
+        "exactRationalRule": "yesWeight * 3 >= eligiblePoolExcludingCeo * 2",
+        "soleDecisionMaker": "CHAIRMAN_BYUNGOH_MOON"
+      }
+    }
+  },
+  "identityAndNicknamePolicy": {
+    "selfChosenLegalNameRoles": ["CEO", "ARO", "CTO"],
+    "legalNameImmutableOnceRegistered": true,
+    "monthlyNicknameDraft": {
+      "inauguralDraftDate": "2026-12-07",
+      "recurringCronKst": "0 0 1 * *",
+      "nextScheduledDraftKst": "2027-01-01T00:00:00+09:00",
+      "firstPickRole": "CEO",
+      "orderSetterRole": "CEO",
+      "uniqueAcrossCompany": true,
+      "caseInsensitiveCollisionCheck": true
+    }
+  },
+  "devHqSecurityPolicy": {
+    "tierMode": "OPTION_B_DUAL_TIER_SHOWCASE_AND_COMMAND",
+    "tier1PublicInvestorShowcase": {
+      "publiclyAccessible": true,
+      "publicChairmanDisplayName": "Byungoh Moon",
+      "purpose": "External investor & visitor transparency into living AI headquarters, floorplan, live agent activity, Trias Politica governance, and sanitized quality metrics.",
+      "maskedFields": [
+        "privateChairmanAliases",
+        "rawFinancialKrwBalances",
+        "internalUnitCostBreakdown",
+        "unredactedSecurityAuditFindings",
+        "internalAgentFilePaths",
+        "chairmanCommandControls",
+        "secretEnvReferences"
+      ]
+    },
+    "tier2ChairmanCommand": {
+      "authorizedEmails": ["raymond@ainvtry.com"],
+      "authMechanism": "Authenticated Chairman OAuth / HMAC-SHA256 HttpOnly Session",
+      "unlockedCapabilities": [
+        "FULL_MEETING_MINUTES_LEDGER",
+        "UNMASKED_USCPA_FINANCE_AND_TREASURY_METRICS",
+        "L2_EXECUTIVE_APPROVAL_AND_VETO_CONSOLE",
+        "CEO_APPOINTMENT_AND_ORG_AUDIT_CONTROLS",
+        "ON_DEMAND_DUAL_CHANNEL_EMAIL_DISPATCH"
+      ]
+    }
+  }
+}

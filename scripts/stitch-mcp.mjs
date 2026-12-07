@@ -27,10 +27,10 @@ function loadLocalEnv() {
 loadLocalEnv();
 
 const MCP_URL = process.env.STITCH_MCP_URL || 'https://stitch.googleapis.com/mcp';
-const API_KEY = process.env.STITCH_API_KEY || '';
+const API_KEY = process.env.STITCH_LOCAL_API_KEY || process.env.STITCH_API_KEY || '';
 
 if (!API_KEY) {
-  console.error('Missing STITCH_API_KEY in environment or .env.local');
+  console.error('Missing STITCH_LOCAL_API_KEY or STITCH_API_KEY in environment or .env.local');
   process.exit(1);
 }
 

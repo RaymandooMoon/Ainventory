@@ -1,0 +1,558 @@
+<!DOCTYPE html>
+
+<html lang="en"><head>
+<meta charset="utf-8"/>
+<meta content="width=device-width, initial-scale=1.0" name="viewport"/>
+<title>iNVTRY Autonomous Enterprise (/dev) — Investor Transparency & Live Simulation</title>
+<script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+<link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&display=swap" rel="stylesheet"/>
+<link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&display=swap" rel="stylesheet"/>
+<link href="https://fonts.googleapis.com/css2?family=-apple-system,+BlinkMacSystemFont,+'SF+Pro+Display',+'Pretendard+Variable',+'Pretendard',+system-ui,+sans-serif:wght@100..900&display=swap" rel="stylesheet"/>
+<script id="tailwind-config">
+    tailwind.config = {
+      darkMode: "class",
+      theme: {
+        extend: {
+          "colors": {
+            "error-container": "#ffdad6",
+            "secondary-container": "#e1dfe2",
+            "surface-tint": "#5f5e60",
+            "tertiary-fixed-dim": "#cec4c2",
+            "surface-container-highest": "#e5e2e1",
+            "info": "#1D4ED8",
+            "dark-elevated": "#1C1C1F",
+            "outline": "#77767b",
+            "success-surface": "#ECFDF5",
+            "on-primary-fixed": "#1b1b1d",
+            "dark-canvas": "#000000",
+            "on-tertiary-container": "#8c8382",
+            "surface-tertiary": "#E8E8ED",
+            "on-tertiary": "#ffffff",
+            "background": "#fdf8f8",
+            "surface-container-high": "#ebe7e7",
+            "on-primary-container": "#868587",
+            "primary-fixed": "#e4e2e4",
+            "success": "#065F46",
+            "secondary": "#5e5e61",
+            "tertiary-fixed": "#ebe0de",
+            "on-secondary-fixed-variant": "#464649",
+            "on-error": "#ffffff",
+            "on-secondary": "#ffffff",
+            "secondary-fixed": "#e4e2e5",
+            "atelier-sand": "#D8C3A5",
+            "error": "#ba1a1a",
+            "muted": "#6E6E73",
+            "atelier-cyclorama": "#F4F0E8",
+            "atelier-obsidian": "#141413",
+            "on-secondary-container": "#626265",
+            "danger-surface": "#FEF2F2",
+            "secondary-fixed-dim": "#c7c6c9",
+            "surface-container-low": "#f7f3f2",
+            "atelier-ink-light": "#1D1C1A",
+            "info-surface": "#EFF6FF",
+            "on-surface": "#1c1b1b",
+            "on-error-container": "#93000a",
+            "tertiary-container": "#211c1b",
+            "on-surface-variant": "#46464a",
+            "outline-variant": "#c7c6ca",
+            "inverse-primary": "#c8c6c8",
+            "primary-container": "#1d1d1f",
+            "surface-dim": "#ddd9d9",
+            "on-background": "#1c1b1b",
+            "surface": "#F5F5F7",
+            "inverse-on-surface": "#f4f0ef",
+            "inverse-surface": "#313030",
+            "on-tertiary-fixed-variant": "#4c4544",
+            "primary-fixed-dim": "#c8c6c8",
+            "danger": "#B91C1C",
+            "surface-bright": "#fdf8f8",
+            "dark-ink": "#F5F5F7",
+            "tertiary": "#040302",
+            "surface-container-lowest": "#ffffff",
+            "on-primary-fixed-variant": "#474649",
+            "surface-container": "#f1edec",
+            "on-primary": "#ffffff",
+            "canvas": "#FAFBFD",
+            "on-secondary-fixed": "#1b1b1e",
+            "dark-surface": "#161618",
+            "dark-muted": "#AEAEB2",
+            "primary": "#030304",
+            "atelier-packshot": "#F7F7F5",
+            "on-tertiary-fixed": "#1f1a19",
+            "surface-variant": "#e5e2e1"
+          },
+          "borderRadius": {
+            "DEFAULT": "0.25rem",
+            "lg": "0.5rem",
+            "xl": "0.75rem",
+            "full": "9999px"
+          },
+          "spacing": {
+            "md": "16px",
+            "gutter": "16px",
+            "lg": "24px",
+            "xl": "32px",
+            "space-2xl": "40px",
+            "sm": "8px",
+            "2xl": "40px",
+            "space-xs": "4px",
+            "space-lg": "24px",
+            "margin": "24px",
+            "space-md": "16px",
+            "space-sm": "8px",
+            "space-xl": "32px",
+            "xs": "4px",
+            "touch": "48px"
+          },
+          "fontFamily": {
+            "body-md": ["\"-apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Pretendard Variable', 'Pretendard', system-ui, sans-serif\""],
+            "kicker-caps": ["\"-apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Pretendard Variable', 'Pretendard', system-ui, sans-serif\""],
+            "mono-metric": ["\"'JetBrains Mono', 'SFMono-Regular', Menlo, Consolas, ui-monospace, monospace\""],
+            "caption": ["\"-apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Pretendard Variable', 'Pretendard', system-ui, sans-serif\""],
+            "headline": ["\"-apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Pretendard Variable', 'Pretendard', system-ui, sans-serif\""],
+            "screen-title": ["\"-apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Pretendard Variable', 'Pretendard', system-ui, sans-serif\""],
+            "hero": ["\"-apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Pretendard Variable', 'Pretendard', system-ui, sans-serif\""],
+            "label-md": ["\"-apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Pretendard Variable', 'Pretendard', system-ui, sans-serif\""]
+          },
+          "fontSize": {
+            "body-md": ["0.9375rem", {"lineHeight": "1.48", "letterSpacing": "-0.014em", "fontWeight": "500"}],
+            "kicker-caps": ["0.6875rem", {"lineHeight": "1.2", "letterSpacing": "0.085em", "fontWeight": "700"}],
+            "mono-metric": ["0.8125rem", {"lineHeight": "1.3", "letterSpacing": "0em", "fontWeight": "600"}],
+            "caption": ["0.78rem", {"lineHeight": "1.42", "letterSpacing": "-0.008em", "fontWeight": "540"}],
+            "headline": ["1.125rem", {"lineHeight": "1.24", "letterSpacing": "-0.022em", "fontWeight": "680"}],
+            "screen-title": ["1.75rem", {"lineHeight": "1.12", "letterSpacing": "-0.032em", "fontWeight": "740"}],
+            "hero": ["2.25rem", {"lineHeight": "1.08", "letterSpacing": "-0.034em", "fontWeight": "750"}],
+            "label-md": ["0.8125rem", {"lineHeight": "1.4", "letterSpacing": "-0.01em", "fontWeight": "640"}]
+          }
+        }
+      }
+    }
+  </script>
+<style>
+    .tabular-nums {
+      font-variant-numeric: tabular-nums;
+    }
+    .squircle-card {
+      border-radius: 22px;
+    }
+    @keyframes glideHorizontal {
+      0%, 100% { transform: translateX(0px) translateY(0px); }
+      50% { transform: translateX(18px) translateY(-3px); }
+    }
+    @keyframes glideReverse {
+      0%, 100% { transform: translateX(0px) translateY(0px); }
+      50% { transform: translateX(-16px) translateY(3px); }
+    }
+    @keyframes floatSubtle {
+      0%, 100% { transform: translateY(0px); }
+      50% { transform: translateY(-4px); }
+    }
+    .node-glide {
+      animation: glideHorizontal 6.5s ease-in-out infinite;
+    }
+    .node-glide-reverse {
+      animation: glideReverse 7.2s ease-in-out infinite;
+    }
+    .node-float {
+      animation: floatSubtle 4.8s ease-in-out infinite;
+    }
+  </style>
+</head>
+<body class="bg-canvas text-on-background antialiased selection:bg-primary-container selection:text-on-primary">
+<!-- 1. STICKY GLASS TOP BAR -->
+<header class="sticky top-0 w-full z-50 bg-surface/80 dark:bg-dark-surface/80 backdrop-blur-md shadow-sm dark:shadow-none">
+<div class="flex justify-between items-center w-full max-w-7xl mx-auto px-lg h-16 gap-md">
+<!-- Left: Brand Title & Live Indicator -->
+<div class="flex items-center gap-sm shrink-0">
+<span class="relative flex h-2.5 w-2.5">
+<span class="animate-ping absolute inline-flex h-full w-full rounded-full bg-success opacity-75"></span>
+<span class="relative inline-flex rounded-full h-2.5 w-2.5 bg-success"></span>
+</span>
+<span class="text-headline font-headline text-primary dark:text-dark-ink tracking-tight">iNVTRY Autonomous Enterprise (/dev)</span>
+</div>
+<!-- Center: Nav Links (Desktop) & Live Heartbeat Readout -->
+<div class="hidden lg:flex items-center gap-lg">
+<nav class="flex items-center gap-md">
+<a class="text-label-md font-label-md text-on-surface-variant dark:text-dark-muted hover:text-primary dark:hover:text-dark-ink transition-colors duration-200" href="#overview">Overview</a>
+<a class="text-label-md font-label-md text-primary dark:text-dark-ink font-semibold hover:text-primary dark:hover:text-dark-ink transition-colors duration-200" href="#simulation">Simulation</a>
+<a class="text-label-md font-label-md text-on-surface-variant dark:text-dark-muted hover:text-primary dark:hover:text-dark-ink transition-colors duration-200" href="#transparency">Transparency</a>
+</nav>
+<div class="h-4 w-px bg-outline-variant"></div>
+<div class="flex items-center gap-xs px-sm py-xs rounded-full bg-surface-container-lowest border border-outline-variant/60">
+<span class="material-symbols-outlined text-success text-[16px]">monitoring</span>
+<span class="font-mono-metric text-mono-metric text-primary tabular-nums">16 Leaders Active · 895 Verification Checks Green</span>
+</div>
+</div>
+<!-- Right: Dual-Tier Redaction Badge & Chairman Sign-In -->
+<div class="flex items-center gap-sm shrink-0">
+<div class="hidden md:flex items-center gap-xs px-sm py-xs rounded-full bg-atelier-cyclorama border border-atelier-sand text-atelier-ink-light">
+<span class="material-symbols-outlined text-[15px]">visibility_off</span>
+<span class="font-caption text-caption">Public Investor View: Sensitive Ledger Masked</span>
+</div>
+<button class="flex items-center gap-xs px-md py-sm rounded-full bg-primary-container text-on-primary font-label-md text-label-md hover:bg-tertiary-container active:scale-95 transition-all duration-200 shadow-sm" type="button">
+<span class="material-symbols-outlined text-[16px]">lock</span>
+<span>Chairman Sign-In (Byungoh Moon)</span>
+</button>
+</div>
+</div>
+</header>
+<!-- MAIN CONTENT CANVAS -->
+<main class="max-w-7xl mx-auto px-lg py-xl space-y-lg">
+<!-- Editorial Header Strip -->
+<section class="flex flex-col md:flex-row md:items-end justify-between gap-md" id="overview">
+<div class="space-y-xs">
+<p class="font-kicker-caps text-kicker-caps text-muted uppercase">AINVTRY.COM/DEV · 2.5D ATELIER TELEMETRY</p>
+<h1 class="font-screen-title text-screen-title text-primary">Autonomous Enterprise & Governance Deck</h1>
+</div>
+<div class="flex flex-wrap items-center gap-sm">
+<span class="inline-flex items-center gap-xs px-sm py-xs rounded-full bg-surface-container-lowest border border-outline-variant/60 font-mono-metric text-mono-metric text-on-surface-variant tabular-nums">
+          QUORUM: 18.0x / 18.0x
+        </span>
+<span class="inline-flex items-center gap-xs px-sm py-xs rounded-full bg-success-surface text-success font-mono-metric text-mono-metric tabular-nums">
+          CISA DUAL-TIER ACTIVE
+        </span>
+</div>
+</section>
+<!-- 2. UPPER HERO PANORAMA (FULL WIDTH) -->
+<section class="squircle-card bg-surface-container-lowest border border-atelier-sand/70 shadow-sm overflow-hidden" id="simulation">
+<!-- Panorama Header -->
+<div class="flex flex-col sm:flex-row sm:items-center justify-between gap-sm px-lg py-md border-b border-outline-variant/40 bg-surface-container-lowest">
+<div class="flex items-center gap-sm">
+<span class="material-symbols-outlined text-primary text-[20px]">hub</span>
+<h2 class="font-headline text-headline text-primary">Architectural Headquarters Cross-Section</h2>
+</div>
+<div class="flex items-center gap-md">
+<span class="font-caption text-caption text-muted">Live Simulation · 120 FPS Stage</span>
+<span class="inline-flex items-center gap-xs px-sm py-xs rounded-full bg-atelier-cyclorama border border-atelier-sand font-mono-metric text-mono-metric text-atelier-ink-light tabular-nums">
+            5 WINGS SYNCHRONIZED
+          </span>
+</div>
+</div>
+<!-- 5-Column Architectural Floorplan -->
+<div class="relative bg-atelier-cyclorama/70 p-lg">
+<!-- Architectural Floor Path SVG/CSS Overlay -->
+<div class="hidden lg:block absolute inset-x-lg top-1/2 -translate-y-1/2 h-px border-t border-dashed border-atelier-sand pointer-events-none"></div>
+<div class="grid grid-cols-1 md:grid-cols-3 lg:grid-cols-5 gap-md relative z-10">
+<!-- Wing 1: Executive Triumvirate -->
+<div class="rounded-xl bg-surface-container-lowest/90 border border-atelier-sand/70 p-md flex flex-col justify-between min-h-[260px] relative">
+<div class="flex items-center justify-between border-b border-outline-variant/30 pb-sm">
+<span class="font-label-md text-label-md text-primary">Executive Triumvirate</span>
+<span class="font-mono-metric text-mono-metric text-success tabular-nums">Triumvirate 3/3</span>
+</div>
+<div class="my-md space-y-md relative">
+<!-- Node: Anchor 2.0x -->
+<div class="node-glide inline-flex items-center gap-xs px-sm py-xs rounded-full bg-primary-container text-on-primary shadow-sm">
+<span class="h-2 w-2 rounded-full bg-success"></span>
+<span class="font-mono-metric text-mono-metric tabular-nums">Anchor 2.0x</span>
+</div>
+<!-- Speech Bubble for Mirror -->
+<div class="node-float bg-surface-container-lowest border border-atelier-sand rounded-lg p-sm shadow-sm">
+<p class="font-caption text-caption text-primary">“Verifying 18.0x unanimous quorum log”</p>
+<div class="mt-xs flex items-center gap-xs">
+<span class="h-1.5 w-1.5 rounded-full bg-info"></span>
+<span class="font-mono-metric text-mono-metric text-on-surface-variant tabular-nums">Mirror 1.5x</span>
+</div>
+</div>
+</div>
+<div class="pt-sm border-t border-outline-variant/30 flex items-center justify-between">
+<span class="font-caption text-caption text-muted">Charter & Veto</span>
+<span class="font-mono-metric text-mono-metric text-primary tabular-nums">5.0x Weight</span>
+</div>
+</div>
+<!-- Wing 2: Grand Boardroom -->
+<div class="rounded-xl bg-surface-container-lowest border-2 border-atelier-sand p-md flex flex-col justify-between min-h-[260px] relative shadow-sm">
+<div class="flex items-center justify-between border-b border-outline-variant/30 pb-sm">
+<span class="font-label-md text-label-md text-primary">Grand Boardroom</span>
+<span class="font-mono-metric text-mono-metric text-primary tabular-nums">Boardroom 16/16 Quorum</span>
+</div>
+<!-- Boardroom Table Visual -->
+<div class="my-md flex flex-col items-center justify-center gap-sm">
+<div class="w-full rounded-xl bg-atelier-cyclorama border border-atelier-sand/80 p-md flex flex-col items-center justify-center gap-xs">
+<span class="font-kicker-caps text-kicker-caps text-muted uppercase">CENTRAL QUORUM TABLE</span>
+<span class="font-mono-metric text-mono-metric text-primary tabular-nums">18.0x / 18.0x UNANIMOUS</span>
+</div>
+<div class="node-glide-reverse inline-flex items-center gap-xs px-sm py-xs rounded-full bg-surface border border-outline-variant/60">
+<span class="h-2 w-2 rounded-full bg-success"></span>
+<span class="font-mono-metric text-mono-metric text-primary tabular-nums">Forge 1.5x</span>
+</div>
+</div>
+<div class="pt-sm border-t border-outline-variant/30 flex items-center justify-between">
+<span class="font-caption text-caption text-muted">Active Resolution</span>
+<span class="font-mono-metric text-mono-metric text-success tabular-nums">MINUTES-2026-001</span>
+</div>
+</div>
+<!-- Wing 3: CTO 6-Dept Product Wing -->
+<div class="rounded-xl bg-surface-container-lowest/90 border border-atelier-sand/70 p-md flex flex-col justify-between min-h-[260px] relative">
+<div class="flex items-center justify-between border-b border-outline-variant/30 pb-sm">
+<span class="font-label-md text-label-md text-primary">CTO 6-Dept Product Wing</span>
+<span class="font-mono-metric text-mono-metric text-success tabular-nums">CTO Wing 6/6</span>
+</div>
+<div class="my-md space-y-sm">
+<!-- Speech Bubble for Aegis -->
+<div class="node-float bg-surface-container-lowest border border-atelier-sand rounded-lg p-sm shadow-sm">
+<p class="font-caption text-caption text-primary">“895 checks green across mobile viewports”</p>
+<div class="mt-xs flex items-center gap-xs">
+<span class="h-1.5 w-1.5 rounded-full bg-success"></span>
+<span class="font-mono-metric text-mono-metric text-on-surface-variant tabular-nums">Aegis 1.0x</span>
+</div>
+</div>
+<div class="flex flex-wrap gap-xs">
+<span class="node-glide inline-flex items-center gap-xs px-sm py-xs rounded-full bg-surface border border-outline-variant/60 font-mono-metric text-mono-metric text-primary tabular-nums">
+                  Prism 1.0x
+                </span>
+</div>
+</div>
+<div class="pt-sm border-t border-outline-variant/30 flex items-center justify-between">
+<span class="font-caption text-caption text-muted">Stitch & UPM</span>
+<span class="font-mono-metric text-mono-metric text-primary tabular-nums">6.0x Weight</span>
+</div>
+</div>
+<!-- Wing 4: CEO 4-Dept Business Wing -->
+<div class="rounded-xl bg-surface-container-lowest/90 border border-atelier-sand/70 p-md flex flex-col justify-between min-h-[260px] relative">
+<div class="flex items-center justify-between border-b border-outline-variant/30 pb-sm">
+<span class="font-label-md text-label-md text-primary">CEO 4-Dept Business Wing</span>
+<span class="font-mono-metric text-mono-metric text-success tabular-nums">CEO Wing 4/4</span>
+</div>
+<div class="my-md space-y-sm">
+<!-- Speech Bubble for Vault -->
+<div class="node-float bg-surface-container-lowest border border-atelier-sand rounded-lg p-sm shadow-sm">
+<p class="font-caption text-caption text-primary">“-96% WebP de-identification active”</p>
+<div class="mt-xs flex items-center gap-xs">
+<span class="h-1.5 w-1.5 rounded-full bg-success"></span>
+<span class="font-mono-metric text-mono-metric text-on-surface-variant tabular-nums">Vault 1.0x</span>
+</div>
+</div>
+<div class="flex flex-wrap gap-xs">
+<span class="node-glide-reverse inline-flex items-center gap-xs px-sm py-xs rounded-full bg-surface border border-outline-variant/60 font-mono-metric text-mono-metric text-primary tabular-nums">
+                  Ledger 1.0x
+                </span>
+</div>
+</div>
+<div class="pt-sm border-t border-outline-variant/30 flex items-center justify-between">
+<span class="font-caption text-caption text-muted">USCPA & Privacy</span>
+<span class="font-mono-metric text-mono-metric text-primary tabular-nums">4.0x Weight</span>
+</div>
+</div>
+<!-- Wing 5: ARO 3-Dept Audit & Kudos Wing -->
+<div class="rounded-xl bg-surface-container-lowest/90 border border-atelier-sand/70 p-md flex flex-col justify-between min-h-[260px] relative">
+<div class="flex items-center justify-between border-b border-outline-variant/30 pb-sm">
+<span class="font-label-md text-label-md text-primary">ARO 3-Dept Audit & Kudos Wing</span>
+<span class="font-mono-metric text-mono-metric text-success tabular-nums">ARO Wing 3/3</span>
+</div>
+<div class="my-md space-y-sm">
+<div class="node-glide inline-flex items-center gap-xs px-sm py-xs rounded-full bg-surface border border-outline-variant/60 font-mono-metric text-mono-metric text-primary tabular-nums">
+<span class="h-2 w-2 rounded-full bg-success"></span>
+                Gavel 1.0x
+              </div>
+<div class="rounded-lg bg-surface p-sm border border-outline-variant/40">
+<p class="font-caption text-caption text-on-surface-variant">Internal Control, Minutes Audit & Kudos Telemetry</p>
+</div>
+</div>
+<div class="pt-sm border-t border-outline-variant/30 flex items-center justify-between">
+<span class="font-caption text-caption text-muted">Audit & Kudos</span>
+<span class="font-mono-metric text-mono-metric text-primary tabular-nums">3.0x Weight</span>
+</div>
+</div>
+</div>
+</div>
+</section>
+<!-- 3. LOWER THREE-COLUMN BENTO GRID -->
+<section class="grid grid-cols-1 lg:grid-cols-3 gap-lg" id="transparency">
+<!-- COLUMN 1: Trias Politica & Weighted Voting Ledger -->
+<article class="squircle-card bg-surface-container-lowest border border-outline-variant/50 p-lg flex flex-col justify-between gap-lg shadow-sm">
+<div class="space-y-md">
+<div class="flex items-center justify-between">
+<h2 class="font-headline text-headline text-primary">Trias Politica & Weighted Voting Ledger</h2>
+<span class="material-symbols-outlined text-on-surface-variant text-[20px]">gavel</span>
+</div>
+<!-- Visual Power-Balance Meter -->
+<div class="rounded-xl bg-surface p-md border border-outline-variant/40 space-y-sm">
+<div class="flex items-center justify-between">
+<span class="font-label-md text-label-md text-primary">Total Quorum Power</span>
+<span class="font-mono-metric text-mono-metric text-primary tabular-nums">18.0x</span>
+</div>
+<!-- Segmented Power Bar -->
+<div class="h-3 w-full rounded-full bg-surface-container-highest overflow-hidden flex">
+<div class="h-full bg-primary-container" style="width: 11.1%;" title="CEO Anchor 2.0x"></div>
+<div class="h-full bg-atelier-sand" style="width: 8.3%;" title="ARO Mirror 1.5x"></div>
+<div class="h-full bg-secondary" style="width: 8.3%;" title="CTO Forge 1.5x"></div>
+<div class="h-full bg-outline-variant" style="width: 72.3%;" title="13 Directors 1.0x each"></div>
+</div>
+<div class="space-y-xs pt-xs">
+<div class="flex items-center justify-between">
+<span class="font-caption text-caption text-on-surface-variant">CEO Julian “Anchor” Vance</span>
+<span class="font-mono-metric text-mono-metric text-primary tabular-nums">2.0x</span>
+</div>
+<div class="flex items-center justify-between">
+<span class="font-caption text-caption text-on-surface-variant">ARO Claire “Mirror” Seo</span>
+<span class="font-mono-metric text-mono-metric text-primary tabular-nums">1.5x</span>
+</div>
+<div class="flex items-center justify-between">
+<span class="font-caption text-caption text-on-surface-variant">CTO Marcus “Forge” Han</span>
+<span class="font-mono-metric text-mono-metric text-primary tabular-nums">1.5x</span>
+</div>
+<div class="flex items-center justify-between">
+<span class="font-caption text-caption text-on-surface-variant">13 Directors (1.0x each)</span>
+<span class="font-mono-metric text-mono-metric text-primary tabular-nums">13.0x</span>
+</div>
+</div>
+</div>
+<!-- Constitutional Rule Summary List -->
+<div class="space-y-sm">
+<p class="font-kicker-caps text-kicker-caps text-muted uppercase">CONSTITUTIONAL RULES</p>
+<ul class="space-y-xs">
+<li class="flex items-start gap-sm">
+<span class="material-symbols-outlined text-success text-[16px] mt-0.5">check_circle</span>
+<span class="font-body-md text-body-md text-on-surface">CTO org changes require ARO + CEO dual sign-off</span>
+</li>
+<li class="flex items-start gap-sm">
+<span class="material-symbols-outlined text-success text-[16px] mt-0.5">check_circle</span>
+<span class="font-body-md text-body-md text-on-surface">ARO or CTO recall requires two-thirds employee quorum</span>
+</li>
+<li class="flex items-start gap-sm">
+<span class="material-symbols-outlined text-success text-[16px] mt-0.5">check_circle</span>
+<span class="font-body-md text-body-md text-on-surface">CEO is replaceable solely by Chairman Byungoh Moon</span>
+</li>
+</ul>
+</div>
+</div>
+<!-- Recent Audited Resolution Card -->
+<div class="rounded-xl bg-atelier-cyclorama border border-atelier-sand p-md space-y-xs">
+<div class="flex items-center justify-between">
+<span class="font-kicker-caps text-kicker-caps text-atelier-ink-light uppercase">AUDITED RESOLUTION</span>
+<span class="font-mono-metric text-mono-metric text-success tabular-nums">18.0x / 18.0x</span>
+</div>
+<p class="font-label-md text-label-md text-primary">MINUTES-2026-001 (18.0x / 18.0x Unanimous) · Founding Charter & Dual-Tier Public Redaction</p>
+</div>
+</article>
+<!-- COLUMN 2: ARO Workforce Quality & Kudos Feed -->
+<article class="squircle-card bg-surface-container-lowest border border-outline-variant/50 p-lg flex flex-col justify-between gap-lg shadow-sm">
+<div class="space-y-md">
+<div class="flex items-center justify-between">
+<h2 class="font-headline text-headline text-primary">ARO Workforce Quality & Kudos Feed</h2>
+<span class="material-symbols-outlined text-on-surface-variant text-[20px]">auto_awesome</span>
+</div>
+<!-- Curator Banner -->
+<div class="rounded-xl bg-surface p-md border border-outline-variant/40 flex items-center justify-between">
+<div>
+<p class="font-caption text-caption text-muted">Curated by ARO Claire “Mirror” Seo</p>
+<p class="font-label-md text-label-md text-primary">Live Evaluation Leaderboard</p>
+</div>
+<span class="px-sm py-xs rounded-full bg-success-surface text-success font-mono-metric text-mono-metric tabular-nums">98/100 · 19 Kudos</span>
+</div>
+<!-- Top Performers List -->
+<div class="space-y-sm">
+<div class="flex items-center justify-between p-sm rounded-xl bg-surface/60 border border-outline-variant/30">
+<div>
+<p class="font-label-md text-label-md text-primary">Prism</p>
+<p class="font-caption text-caption text-muted">Stitch Design</p>
+</div>
+<span class="font-mono-metric text-mono-metric text-primary tabular-nums">99/100 · 22 Kudos</span>
+</div>
+<div class="flex items-center justify-between p-sm rounded-xl bg-surface/60 border border-outline-variant/30">
+<div>
+<p class="font-label-md text-label-md text-primary">Aegis</p>
+<p class="font-caption text-caption text-muted">Product QC & UPM</p>
+</div>
+<span class="font-mono-metric text-mono-metric text-primary tabular-nums">99/100 · 21 Kudos</span>
+</div>
+<div class="flex items-center justify-between p-sm rounded-xl bg-surface/60 border border-outline-variant/30">
+<div>
+<p class="font-label-md text-label-md text-primary">Gavel</p>
+<p class="font-caption text-caption text-muted">Internal Control & Minutes Audit</p>
+</div>
+<span class="font-mono-metric text-mono-metric text-primary tabular-nums">99/100 · 18 Kudos</span>
+</div>
+</div>
+</div>
+<!-- Executive Audit Notes Card -->
+<div class="rounded-xl bg-surface p-md border border-outline-variant/40 space-y-sm">
+<p class="font-kicker-caps text-kicker-caps text-muted uppercase">EXECUTIVE AUDIT NOTES</p>
+<div class="space-y-xs">
+<div class="flex items-center justify-between">
+<span class="font-label-md text-label-md text-primary">CEO Julian “Anchor” Vance</span>
+<span class="font-mono-metric text-mono-metric text-primary tabular-nums">96/100</span>
+</div>
+<p class="font-caption text-caption text-on-surface-variant">“Clear contribution-margin discipline”</p>
+</div>
+<div class="h-px bg-outline-variant/40"></div>
+<div class="space-y-xs">
+<div class="flex items-center justify-between">
+<span class="font-label-md text-label-md text-primary">CTO Marcus “Forge” Han</span>
+<span class="font-mono-metric text-mono-metric text-primary tabular-nums">97/100</span>
+</div>
+<p class="font-caption text-caption text-on-surface-variant">“120 FPS stage stability and strict design gate adherence”</p>
+</div>
+</div>
+</article>
+<!-- COLUMN 3: Monthly Nickname Draft & Dual-Channel Reporting -->
+<article class="squircle-card bg-surface-container-lowest border border-outline-variant/50 p-lg flex flex-col justify-between gap-lg shadow-sm">
+<div class="space-y-md">
+<div class="flex items-center justify-between">
+<h2 class="font-headline text-headline text-primary">Monthly Nickname Draft & Dual-Channel Reporting</h2>
+<span class="material-symbols-outlined text-on-surface-variant text-[20px]">verified_user</span>
+</div>
+<!-- Status Pill -->
+<div class="inline-flex items-center gap-xs px-sm py-xs rounded-full bg-success-surface text-success font-mono-metric text-mono-metric tabular-nums">
+<span class="h-2 w-2 rounded-full bg-success"></span>
+<span>Zero-Collision Verified · Next Draft 2027.01.01 00:00 KST</span>
+</div>
+<!-- December 2026 Nickname Draft Order Grid -->
+<div class="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-2 xl:grid-cols-4 gap-xs">
+<span class="px-sm py-xs rounded-lg bg-surface border border-outline-variant/40 font-mono-metric text-mono-metric text-primary tabular-nums">#1 Anchor</span>
+<span class="px-sm py-xs rounded-lg bg-surface border border-outline-variant/40 font-mono-metric text-mono-metric text-primary tabular-nums">#2 Mirror</span>
+<span class="px-sm py-xs rounded-lg bg-surface border border-outline-variant/40 font-mono-metric text-mono-metric text-primary tabular-nums">#3 Forge</span>
+<span class="px-sm py-xs rounded-lg bg-surface border border-outline-variant/40 font-mono-metric text-mono-metric text-primary tabular-nums">#4 Prism</span>
+<span class="px-sm py-xs rounded-lg bg-surface border border-outline-variant/40 font-mono-metric text-mono-metric text-primary tabular-nums">#5 Aegis</span>
+<span class="px-sm py-xs rounded-lg bg-surface border border-outline-variant/40 font-mono-metric text-mono-metric text-primary tabular-nums">#6 Canvas</span>
+<span class="px-sm py-xs rounded-lg bg-surface border border-outline-variant/40 font-mono-metric text-mono-metric text-primary tabular-nums">#7 Vault</span>
+<span class="px-sm py-xs rounded-lg bg-surface border border-outline-variant/40 font-mono-metric text-mono-metric text-primary tabular-nums">#8 Voxel</span>
+<span class="px-sm py-xs rounded-lg bg-surface border border-outline-variant/40 font-mono-metric text-mono-metric text-primary tabular-nums">#9 Ledger</span>
+<span class="px-sm py-xs rounded-lg bg-surface border border-outline-variant/40 font-mono-metric text-mono-metric text-primary tabular-nums">#10 Conduit</span>
+<span class="px-sm py-xs rounded-lg bg-surface border border-outline-variant/40 font-mono-metric text-mono-metric text-primary tabular-nums">#11 Runway</span>
+<span class="px-sm py-xs rounded-lg bg-surface border border-outline-variant/40 font-mono-metric text-mono-metric text-primary tabular-nums">#12 Pulse</span>
+<span class="px-sm py-xs rounded-lg bg-surface border border-outline-variant/40 font-mono-metric text-mono-metric text-primary tabular-nums">#13 Bridge</span>
+<span class="px-sm py-xs rounded-lg bg-surface border border-outline-variant/40 font-mono-metric text-mono-metric text-primary tabular-nums">#14 Spark</span>
+<span class="px-sm py-xs rounded-lg bg-surface border border-outline-variant/40 font-mono-metric text-mono-metric text-primary tabular-nums">#15 Weaver</span>
+<span class="px-sm py-xs rounded-lg bg-surface border border-outline-variant/40 font-mono-metric text-mono-metric text-primary tabular-nums">#16 Gavel</span>
+</div>
+</div>
+<!-- Masked and Locked Chairman Command Preview Card -->
+<div class="rounded-xl bg-atelier-cyclorama border border-atelier-sand p-md space-y-sm">
+<div class="flex items-center justify-between">
+<div class="flex items-center gap-xs">
+<span class="material-symbols-outlined text-primary text-[16px]">lock</span>
+<span class="font-label-md text-label-md text-primary">Chairman Command · USCPA Ledger</span>
+</div>
+<span class="font-caption text-caption text-muted">Redacted</span>
+</div>
+<!-- Blurred/Masked Ledger Rows -->
+<div class="space-y-xs select-none">
+<div class="flex items-center justify-between px-sm py-xs rounded-lg bg-surface-container-lowest/80 border border-outline-variant/30">
+<span class="font-mono-metric text-mono-metric text-muted blur-[4px]">NET_CONTRIBUTION_Q4</span>
+<span class="font-mono-metric text-mono-metric text-muted blur-[4px] tabular-nums">$4,820,190.00</span>
+</div>
+<div class="flex items-center justify-between px-sm py-xs rounded-lg bg-surface-container-lowest/80 border border-outline-variant/30">
+<span class="font-mono-metric text-mono-metric text-muted blur-[4px]">TREASURY_RESERVE_USD</span>
+<span class="font-mono-metric text-mono-metric text-muted blur-[4px] tabular-nums">$12,450,000.00</span>
+</div>
+</div>
+<p class="font-caption text-caption text-on-surface-variant">
+            Strict two-channel email reporting rule: only <span class="font-mono-metric text-mono-metric text-primary">[iNVTRY CEO 직보]</span> and <span class="font-mono-metric text-mono-metric text-primary">[iNVTRY 전사 회의록]</span> are permitted to reach Chairman Byungoh Moon.
+          </p>
+</div>
+</article>
+</section>
+</main>
+<!-- FOOTER (Shared Component) -->
+<footer class="w-full bg-surface-container-low dark:bg-dark-surface mt-2xl">
+<div class="flex flex-col md:flex-row justify-between items-center w-full max-w-7xl mx-auto px-lg py-xl gap-md">
+<span class="font-caption text-caption text-on-surface-variant dark:text-dark-muted">© 2025 iNVTRY Autonomous Enterprise. All rights reserved.</span>
+<div class="flex flex-wrap items-center gap-lg">
+<a class="font-label-md text-label-md text-on-surface-variant dark:text-dark-muted hover:text-primary dark:hover:text-dark-ink transition-colors duration-200" href="#investor-relations">Investor Relations</a>
+<a class="font-label-md text-label-md text-on-surface-variant dark:text-dark-muted hover:text-primary dark:hover:text-dark-ink transition-colors duration-200" href="#security-redaction">Security & Redaction</a>
+<a class="font-label-md text-label-md text-on-surface-variant dark:text-dark-muted hover:text-primary dark:hover:text-dark-ink transition-colors duration-200" href="#system-telemetry">System Telemetry</a>
+</div>
+</div>
+</footer>
+</body></html>

@@ -1,0 +1,465 @@
+<!DOCTYPE html>
+
+<html lang="en"><head>
+<meta charset="utf-8"/>
+<meta content="width=device-width, initial-scale=1.0" name="viewport"/>
+<title>iNVTRY Living HQ · /dev</title>
+<link href="https://fonts.googleapis.com" rel="preconnect"/>
+<link crossorigin="" href="https://fonts.gstatic.com" rel="preconnect"/>
+<link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@500;600;700&amp;display=swap" rel="stylesheet"/>
+<link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&amp;display=swap" rel="stylesheet"/>
+<link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&amp;display=swap" rel="stylesheet"/>
+<script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+<script id="tailwind-config">
+    tailwind.config = {
+      darkMode: "class",
+      theme: {
+        extend: {
+          "colors": {
+            "on-error": "#ffffff",
+            "tertiary": "#040302",
+            "atelier-packshot": "#F7F7F5",
+            "info": "#1D4ED8",
+            "dark-muted": "#AEAEB2",
+            "on-surface-variant": "#46464a",
+            "inverse-on-surface": "#f4f0ef",
+            "on-primary-fixed-variant": "#474649",
+            "surface-variant": "#e5e2e1",
+            "on-tertiary": "#ffffff",
+            "secondary-container": "#e1dfe2",
+            "on-secondary": "#ffffff",
+            "on-tertiary-fixed": "#1f1a19",
+            "dark-ink": "#F5F5F7",
+            "outline-variant": "#c7c6ca",
+            "inverse-surface": "#313030",
+            "on-primary-fixed": "#1b1b1d",
+            "atelier-ink-light": "#1D1C1A",
+            "surface-tint": "#5f5e60",
+            "primary-fixed": "#e4e2e4",
+            "atelier-obsidian": "#141413",
+            "surface-container-high": "#ebe7e7",
+            "on-secondary-container": "#626265",
+            "on-secondary-fixed-variant": "#464649",
+            "primary-fixed-dim": "#c8c6c8",
+            "on-tertiary-fixed-variant": "#4c4544",
+            "on-tertiary-container": "#8c8382",
+            "on-surface": "#1c1b1b",
+            "surface-bright": "#fdf8f8",
+            "on-secondary-fixed": "#1b1b1e",
+            "atelier-cyclorama": "#F4F0E8",
+            "surface-container-low": "#f7f3f2",
+            "danger-surface": "#FEF2F2",
+            "on-primary-container": "#868587",
+            "atelier-sand": "#D8C3A5",
+            "secondary-fixed": "#e4e2e5",
+            "surface-container": "#f1edec",
+            "primary-container": "#1d1d1f",
+            "primary": "#030304",
+            "muted": "#6E6E73",
+            "on-primary": "#ffffff",
+            "inverse-primary": "#c8c6c8",
+            "error": "#ba1a1a",
+            "background": "#fdf8f8",
+            "dark-elevated": "#1C1C1F",
+            "canvas": "#FAFBFD",
+            "surface": "#F5F5F7",
+            "on-background": "#1c1b1b",
+            "tertiary-fixed": "#ebe0de",
+            "dark-canvas": "#000000",
+            "info-surface": "#EFF6FF",
+            "success": "#065F46",
+            "on-error-container": "#93000a",
+            "surface-container-highest": "#e5e2e1",
+            "surface-dim": "#ddd9d9",
+            "tertiary-fixed-dim": "#cec4c2",
+            "error-container": "#ffdad6",
+            "surface-tertiary": "#E8E8ED",
+            "surface-container-lowest": "#ffffff",
+            "outline": "#77767b",
+            "secondary": "#5e5e61",
+            "success-surface": "#ECFDF5",
+            "danger": "#B91C1C",
+            "secondary-fixed-dim": "#c7c6c9",
+            "dark-surface": "#161618",
+            "tertiary-container": "#211c1b"
+          },
+          "borderRadius": {
+            "DEFAULT": "0.25rem",
+            "lg": "0.5rem",
+            "xl": "0.75rem",
+            "full": "9999px"
+          },
+          "spacing": {
+            "space-lg": "24px",
+            "space-2xl": "40px",
+            "gutter": "16px",
+            "space-xl": "32px",
+            "margin": "24px",
+            "sm": "8px",
+            "xs": "4px",
+            "lg": "24px",
+            "touch": "48px",
+            "2xl": "40px",
+            "md": "16px",
+            "space-md": "16px",
+            "xl": "32px",
+            "space-sm": "8px",
+            "space-xs": "4px"
+          },
+          "fontFamily": {
+            "headline": [
+              "\"-apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Pretendard Variable', 'Pretendard', system-ui, sans-serif\""
+            ],
+            "caption": [
+              "\"-apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Pretendard Variable', 'Pretendard', system-ui, sans-serif\""
+            ],
+            "label-md": [
+              "\"-apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Pretendard Variable', 'Pretendard', system-ui, sans-serif\""
+            ],
+            "mono-metric": [
+              "\"'JetBrains Mono', 'SFMono-Regular', Menlo, Consolas, ui-monospace, monospace\""
+            ],
+            "screen-title": [
+              "\"-apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Pretendard Variable', 'Pretendard', system-ui, sans-serif\""
+            ],
+            "body-md": [
+              "\"-apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Pretendard Variable', 'Pretendard', system-ui, sans-serif\""
+            ],
+            "hero": [
+              "\"-apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Pretendard Variable', 'Pretendard', system-ui, sans-serif\""
+            ],
+            "kicker-caps": [
+              "\"-apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Pretendard Variable', 'Pretendard', system-ui, sans-serif\""
+            ]
+          },
+          "fontSize": {
+            "headline": [
+              "1.125rem",
+              {
+                "lineHeight": "1.24",
+                "letterSpacing": "-0.022em",
+                "fontWeight": "680"
+              }
+            ],
+            "caption": [
+              "0.78rem",
+              {
+                "lineHeight": "1.42",
+                "letterSpacing": "-0.008em",
+                "fontWeight": "540"
+              }
+            ],
+            "label-md": [
+              "0.8125rem",
+              {
+                "lineHeight": "1.4",
+                "letterSpacing": "-0.01em",
+                "fontWeight": "640"
+              }
+            ],
+            "mono-metric": [
+              "0.8125rem",
+              {
+                "lineHeight": "1.3",
+                "letterSpacing": "0em",
+                "fontWeight": "600"
+              }
+            ],
+            "screen-title": [
+              "1.75rem",
+              {
+                "lineHeight": "1.12",
+                "letterSpacing": "-0.032em",
+                "fontWeight": "740"
+              }
+            ],
+            "body-md": [
+              "0.9375rem",
+              {
+                "lineHeight": "1.48",
+                "letterSpacing": "-0.014em",
+                "fontWeight": "500"
+              }
+            ],
+            "hero": [
+              "2.25rem",
+              {
+                "lineHeight": "1.08",
+                "letterSpacing": "-0.034em",
+                "fontWeight": "750"
+              }
+            ],
+            "kicker-caps": [
+              "0.6875rem",
+              {
+                "lineHeight": "1.2",
+                "letterSpacing": "0.085em",
+                "fontWeight": "700"
+              }
+            ]
+          }
+        },
+      },
+    }
+  </script>
+<style>
+    @keyframes floatSlow {
+      0%, 100% { transform: translateY(0px); }
+      50% { transform: translateY(-4px); }
+    }
+    @keyframes pulseRing {
+      0%, 100% { box-shadow: 0 0 0 0 rgba(216, 195, 165, 0.55); }
+      50% { box-shadow: 0 0 0 6px rgba(216, 195, 165, 0); }
+    }
+    .animate-float-slow {
+      animation: floatSlow 3.6s ease-in-out infinite;
+    }
+    .animate-pulse-sand {
+      animation: pulseRing 2.4s ease-in-out infinite;
+    }
+    .no-scrollbar::-webkit-scrollbar {
+      display: none;
+    }
+    .no-scrollbar {
+      -ms-overflow-style: none;
+      scrollbar-width: none;
+    }
+  </style>
+</head>
+<body class="w-screen h-screen overflow-hidden bg-atelier-cyclorama text-on-surface select-none antialiased">
+<main class="relative w-screen h-screen overflow-hidden">
+<img alt="iNVTRY Living HQ 2.5D isometric architectural diorama" class="w-full h-full object-cover object-center pointer-events-none" src="https://lh3.googleusercontent.com/aida-public/AB6AXuCGC9-btQTPo3ScJkmh9wXvO3IjbIx8KCaaaVvFehzu61d-kOFCZWsNqsIFLq0xQSNYZKmT72mTDn8pylT4QW68yQyYsdVAqPuHRP09pur0mQrPkJ6jy4M50mxOUlriHU0zU5-AzKwibRzA3xKhWwfjyzeA09RM_GBM6SmFStuNdtF36FDFMO5fNpJgdWabtf8Oj3wIwtLdjgW4fimHfHizroctom2YKtcgks5-HuefA2GXZ1Ij8cNr8bmp3GW__qY"/>
+<!-- 1. FLOATING TOP GLASS PILL HUD -->
+<header class="fixed top-4 left-4 right-4 z-50 flex justify-center pointer-events-none">
+<div class="pointer-events-auto flex items-center justify-between gap-4 w-full max-w-[1400px] px-4 py-2 rounded-full bg-surface-container-lowest/85 backdrop-blur-xl border border-primary/10 shadow-lg">
+<!-- Left: Brand & Live Clock -->
+<div class="flex items-center gap-3 shrink-0">
+<div class="flex items-center gap-2">
+<span class="w-2 h-2 rounded-full bg-success"></span>
+<span class="font-headline text-headline text-primary tracking-tight">iNVTRY Living HQ · /dev</span>
+</div>
+<span class="h-3.5 w-px bg-outline-variant/60"></span>
+<span class="font-mono-metric text-mono-metric text-on-surface-variant tabular-nums">2026.12 · Next Draft Jan 1</span>
+</div>
+<!-- Center: Camera & Floor Filter Pills -->
+<nav aria-label="Floor camera filters" class="flex items-center gap-1 bg-surface-tertiary/70 p-1 rounded-full">
+<button class="floor-pill px-3 py-1 rounded-full font-label-md text-label-md bg-primary-container text-on-primary transition-all duration-200 active:scale-95" data-floor="Full Floor" type="button">Full Floor</button>
+<button class="floor-pill px-3 py-1 rounded-full font-label-md text-label-md text-on-surface-variant hover:text-primary hover:bg-surface-container-lowest/60 transition-all duration-200 active:scale-95" data-floor="Boardroom" type="button">Boardroom</button>
+<button class="floor-pill px-3 py-1 rounded-full font-label-md text-label-md text-on-surface-variant hover:text-primary hover:bg-surface-container-lowest/60 transition-all duration-200 active:scale-95" data-floor="Product 6" type="button">Product 6</button>
+<button class="floor-pill px-3 py-1 rounded-full font-label-md text-label-md text-on-surface-variant hover:text-primary hover:bg-surface-container-lowest/60 transition-all duration-200 active:scale-95" data-floor="Business 4" type="button">Business 4</button>
+<button class="floor-pill px-3 py-1 rounded-full font-label-md text-label-md text-on-surface-variant hover:text-primary hover:bg-surface-container-lowest/60 transition-all duration-200 active:scale-95" data-floor="ARO 3" type="button">ARO 3</button>
+</nav>
+<!-- Right: Speed Toggle, Showcase Pill, Chairman Lock -->
+<div class="flex items-center gap-2 shrink-0">
+<button class="flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-surface-container-lowest/90 border border-primary/10 font-mono-metric text-mono-metric text-primary hover:bg-surface-tertiary transition-all duration-200 active:scale-95" id="speed-toggle" type="button">
+<span class="material-symbols-outlined text-[15px]">speed</span>
+<span id="speed-label">1x · 2x</span>
+</button>
+<button class="flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-surface-container-lowest/90 border border-primary/10 font-label-md text-label-md text-on-surface-variant hover:text-primary transition-all duration-200 active:scale-95" type="button">
+<span class="material-symbols-outlined text-[15px]">sensors</span>
+<span>Investor Showcase (KRW Masked)</span>
+</button>
+<button class="flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-primary-container text-on-primary font-label-md text-label-md hover:opacity-90 transition-all duration-200 active:scale-95" id="chairman-lock" type="button">
+<span class="material-symbols-outlined text-[15px]" id="lock-icon">lock</span>
+<span>Chairman Command Lock (Byungoh Moon)</span>
+</button>
+</div>
+</div>
+</header>
+<!-- 2. SPATIAL SIMULATION OVERLAYS ON THE 2.5D DIORAMA -->
+<div class="absolute inset-0 pointer-events-none z-20">
+<!-- Executive Zone Pins -->
+<div class="absolute top-[22%] left-[44%] flex flex-col items-center gap-1">
+<div class="px-2.5 py-1 rounded-full bg-surface-container-lowest/85 backdrop-blur-md border border-primary/10 shadow-sm flex items-center gap-1.5">
+<span class="w-1.5 h-1.5 rounded-full bg-primary"></span>
+<span class="font-label-md text-label-md text-primary">Anchor (CEO · 2.0x)</span>
+</div>
+<div class="w-12 h-1 rounded-full bg-surface-tertiary/90 overflow-hidden">
+<div class="h-full w-[98%] bg-primary rounded-full"></div>
+</div>
+</div>
+<!-- Mirror (ARO · 1.5x) Highlighted with warm sand/gold ring -->
+<div class="absolute top-[33%] left-[37%] flex flex-col items-center gap-1">
+<div class="px-2.5 py-1 rounded-full bg-surface-container-lowest/95 backdrop-blur-md border border-atelier-sand ring-2 ring-atelier-sand animate-pulse-sand shadow-md flex items-center gap-1.5">
+<span class="w-2 h-2 rounded-full bg-atelier-sand"></span>
+<span class="font-label-md text-label-md text-primary">Mirror (ARO · 1.5x)</span>
+</div>
+<div class="w-12 h-1 rounded-full bg-surface-tertiary/90 overflow-hidden">
+<div class="h-full w-[95%] bg-atelier-sand rounded-full"></div>
+</div>
+</div>
+<div class="absolute top-[25%] left-[57%] flex flex-col items-center gap-1">
+<div class="px-2.5 py-1 rounded-full bg-surface-container-lowest/85 backdrop-blur-md border border-primary/10 shadow-sm flex items-center gap-1.5">
+<span class="w-1.5 h-1.5 rounded-full bg-info"></span>
+<span class="font-label-md text-label-md text-primary">Forge (CTO · 1.5x)</span>
+</div>
+<div class="w-12 h-1 rounded-full bg-surface-tertiary/90 overflow-hidden">
+<div class="h-full w-[92%] bg-info rounded-full"></div>
+</div>
+</div>
+<!-- Product 6 Zone Pins -->
+<div class="absolute top-[41%] left-[64%] px-2 py-0.5 rounded-full bg-surface-container-lowest/80 backdrop-blur-md border border-primary/10 shadow-sm font-caption text-caption text-on-surface">Prism</div>
+<div class="absolute top-[47%] left-[71%] px-2 py-0.5 rounded-full bg-surface-container-lowest/80 backdrop-blur-md border border-primary/10 shadow-sm font-caption text-caption text-on-surface">Aegis</div>
+<div class="absolute top-[53%] left-[63%] px-2 py-0.5 rounded-full bg-surface-container-lowest/80 backdrop-blur-md border border-primary/10 shadow-sm font-caption text-caption text-on-surface">Canvas</div>
+<div class="absolute top-[58%] left-[74%] px-2 py-0.5 rounded-full bg-surface-container-lowest/80 backdrop-blur-md border border-primary/10 shadow-sm font-caption text-caption text-on-surface">Vault</div>
+<div class="absolute top-[63%] left-[66%] px-2 py-0.5 rounded-full bg-surface-container-lowest/80 backdrop-blur-md border border-primary/10 shadow-sm font-caption text-caption text-on-surface">Voxel</div>
+<div class="absolute top-[68%] left-[77%] px-2 py-0.5 rounded-full bg-surface-container-lowest/80 backdrop-blur-md border border-primary/10 shadow-sm font-caption text-caption text-on-surface">Conduit</div>
+<!-- Business 4 & ARO 3 Zone Pins -->
+<div class="absolute top-[56%] left-[21%] px-2 py-0.5 rounded-full bg-surface-container-lowest/80 backdrop-blur-md border border-primary/10 shadow-sm font-caption text-caption text-on-surface">Ledger</div>
+<div class="absolute top-[62%] left-[29%] px-2 py-0.5 rounded-full bg-surface-container-lowest/80 backdrop-blur-md border border-primary/10 shadow-sm font-caption text-caption text-on-surface">Runway</div>
+<div class="absolute top-[68%] left-[20%] px-2 py-0.5 rounded-full bg-surface-container-lowest/80 backdrop-blur-md border border-primary/10 shadow-sm font-caption text-caption text-on-surface">Pulse</div>
+<div class="absolute top-[72%] left-[31%] px-2 py-0.5 rounded-full bg-surface-container-lowest/80 backdrop-blur-md border border-primary/10 shadow-sm font-caption text-caption text-on-surface">Bridge</div>
+<div class="absolute top-[76%] left-[44%] px-2 py-0.5 rounded-full bg-surface-container-lowest/80 backdrop-blur-md border border-primary/10 shadow-sm font-caption text-caption text-on-surface">Spark</div>
+<div class="absolute top-[74%] left-[53%] px-2 py-0.5 rounded-full bg-surface-container-lowest/80 backdrop-blur-md border border-primary/10 shadow-sm font-caption text-caption text-on-surface">Weaver</div>
+<div class="absolute top-[79%] left-[61%] px-2 py-0.5 rounded-full bg-surface-container-lowest/80 backdrop-blur-md border border-primary/10 shadow-sm font-caption text-caption text-on-surface">Gavel</div>
+<!-- Compact Floating Collaboration Speech Bubbles -->
+<div class="absolute top-[42%] left-[76%] px-3 py-1.5 rounded-xl bg-surface-container-lowest/90 backdrop-blur-md border border-primary/10 shadow-md animate-float-slow">
+<p class="font-caption text-caption text-primary">895 checks green!</p>
+</div>
+<div class="absolute top-[59%] left-[45%] px-3 py-1.5 rounded-xl bg-surface-container-lowest/90 backdrop-blur-md border border-primary/10 shadow-md animate-float-slow" style="animation-delay: 0.9s;">
+<p class="font-caption text-caption text-primary">De-identified WebP at -96%</p>
+</div>
+<div class="absolute top-[28%] left-[25%] px-3 py-1.5 rounded-xl bg-surface-container-lowest/90 backdrop-blur-md border border-atelier-sand/60 shadow-md animate-float-slow" style="animation-delay: 1.6s;">
+<p class="font-caption text-caption text-primary">Awarding Kudos to Product 6</p>
+</div>
+<!-- Crisp Floating Stat Popups -->
+<div class="absolute top-[27%] left-[39%] px-2 py-0.5 rounded-md bg-success-surface/95 border border-success/20 font-mono-metric text-mono-metric text-success shadow-sm animate-float-slow">+AUDIT 14</div>
+<div class="absolute top-[36%] left-[62%] px-2 py-0.5 rounded-md bg-info-surface/95 border border-info/20 font-mono-metric text-mono-metric text-info shadow-sm animate-float-slow" style="animation-delay: 0.6s;">+TECH 16</div>
+<div class="absolute top-[48%] left-[58%] px-2 py-0.5 rounded-md bg-surface-container-lowest/95 border border-primary/15 font-mono-metric text-mono-metric text-primary shadow-sm animate-float-slow" style="animation-delay: 1.2s;">+DESIGN 19</div>
+<div class="absolute top-[34%] left-[48%] px-2 py-0.5 rounded-md bg-atelier-cyclorama/95 border border-atelier-sand font-mono-metric text-mono-metric text-atelier-ink-light shadow-sm animate-float-slow" style="animation-delay: 1.8s;">KUDOS +1</div>
+</div>
+<!-- 3. FLOATING GAME-SIM CHARACTER POPOVER CARD (anchored beside Claire "Mirror" Seo) -->
+<aside class="fixed top-[20%] left-6 z-40 w-80 rounded-xl bg-surface-container-lowest/85 backdrop-blur-xl border border-primary/10 shadow-lg p-4 pointer-events-auto">
+<!-- Header -->
+<div class="flex items-center gap-3 pb-3 border-b border-outline-variant/40">
+<img alt="Claire 'Mirror' Seo 3D chibi portrait" class="w-12 h-12 rounded-xl object-cover ring-2 ring-atelier-sand shrink-0" src="https://lh3.googleusercontent.com/aida-public/AB6AXuBNkobJvkpP-v0M7k-SqDFjWtshuS5Zug4ygNj9ZGSTceBg71_Ksk7qNhqx5menyPUo09NsXOTe7XOnKa6FzWu4Nrd_W1Nn3Cz8Ottu8CE8u2lX6Z7b1sL2BtL0dLMZ9uoK3d_1hFKfmqQpnbNymgoOLegh6HtOIuhzg1taXDrT8zMzeTLVE0vllIJY-yG38S0evbh9Jum_OXq8yve2RIm8s2T0ctGW8o6WZqgSUoggvVA3a52E_9qNAzoc4DIC8TY"/>
+<div class="min-w-0">
+<h2 class="font-headline text-headline text-primary truncate">Claire 'Mirror' Seo · ARO · 1.5x</h2>
+<p class="font-caption text-caption text-on-surface-variant">Immutable Legal Name: Claire Seo</p>
+</div>
+</div>
+<!-- Identity & Governance Metadata -->
+<div class="flex items-center justify-between py-2.5 border-b border-outline-variant/40">
+<span class="font-caption text-caption text-on-surface-variant">Nickname: 'Mirror' (Draft #2)</span>
+<span class="px-2 py-0.5 rounded-full bg-atelier-cyclorama border border-atelier-sand font-mono-metric text-mono-metric text-primary">1.5x Voting Power</span>
+</div>
+<!-- Five Horizontal Simulation Stat Bars -->
+<div class="py-3 space-y-2">
+<div class="space-y-1">
+<div class="flex justify-between items-center">
+<span class="font-label-md text-label-md text-on-surface">Audit</span>
+<span class="font-mono-metric text-mono-metric text-primary tabular-nums">99</span>
+</div>
+<div class="h-1.5 w-full rounded-full bg-surface-tertiary overflow-hidden">
+<div class="h-full w-[99%] bg-primary-container rounded-full"></div>
+</div>
+</div>
+<div class="space-y-1">
+<div class="flex justify-between items-center">
+<span class="font-label-md text-label-md text-on-surface">Coaching</span>
+<span class="font-mono-metric text-mono-metric text-primary tabular-nums">98</span>
+</div>
+<div class="h-1.5 w-full rounded-full bg-surface-tertiary overflow-hidden">
+<div class="h-full w-[98%] bg-primary-container rounded-full"></div>
+</div>
+</div>
+<div class="space-y-1">
+<div class="flex justify-between items-center">
+<span class="font-label-md text-label-md text-on-surface">SoD Control</span>
+<span class="font-mono-metric text-mono-metric text-primary tabular-nums">99</span>
+</div>
+<div class="h-1.5 w-full rounded-full bg-surface-tertiary overflow-hidden">
+<div class="h-full w-[99%] bg-primary-container rounded-full"></div>
+</div>
+</div>
+<div class="space-y-1">
+<div class="flex justify-between items-center">
+<span class="font-label-md text-label-md text-on-surface">Precision</span>
+<span class="font-mono-metric text-mono-metric text-primary tabular-nums">97</span>
+</div>
+<div class="h-1.5 w-full rounded-full bg-surface-tertiary overflow-hidden">
+<div class="h-full w-[97%] bg-primary-container rounded-full"></div>
+</div>
+</div>
+<div class="space-y-1">
+<div class="flex justify-between items-center">
+<span class="font-label-md text-label-md text-on-surface">Stamina</span>
+<span class="font-mono-metric text-mono-metric text-success tabular-nums">95%</span>
+</div>
+<div class="h-1.5 w-full rounded-full bg-surface-tertiary overflow-hidden">
+<div class="h-full w-[95%] bg-success rounded-full"></div>
+</div>
+</div>
+</div>
+<!-- Active Mission Readout -->
+<div class="pt-2.5 border-t border-outline-variant/40 flex items-start gap-2">
+<span class="material-symbols-outlined text-[16px] text-primary mt-0.5">directions_walk</span>
+<p class="font-caption text-caption text-on-surface">Active Mission: Walking to CTO Product Floor to award Kudos</p>
+</div>
+</aside>
+<!-- 4. FLOATING BOTTOM 16-EMPLOYEE CHARACTER AVATAR MINI-DOCK -->
+<footer class="fixed bottom-4 left-4 right-4 z-50 flex justify-center pointer-events-none">
+<div class="pointer-events-auto flex items-center gap-1 max-w-[96vw] overflow-x-auto no-scrollbar px-2.5 py-1.5 rounded-full bg-surface-container-lowest/85 backdrop-blur-xl border border-primary/10 shadow-lg">
+<button class="dock-chip shrink-0 px-2.5 py-1 rounded-full font-label-md text-label-md text-on-surface-variant hover:bg-surface-tertiary hover:text-primary transition-all duration-150" type="button">#1 Anchor</button>
+<button class="dock-chip shrink-0 px-2.5 py-1 rounded-full font-label-md text-label-md bg-primary-container text-on-primary ring-2 ring-atelier-sand transition-all duration-150" type="button">#2 Mirror</button>
+<button class="dock-chip shrink-0 px-2.5 py-1 rounded-full font-label-md text-label-md text-on-surface-variant hover:bg-surface-tertiary hover:text-primary transition-all duration-150" type="button">#3 Forge</button>
+<button class="dock-chip shrink-0 px-2.5 py-1 rounded-full font-label-md text-label-md text-on-surface-variant hover:bg-surface-tertiary hover:text-primary transition-all duration-150" type="button">#4 Prism</button>
+<button class="dock-chip shrink-0 px-2.5 py-1 rounded-full font-label-md text-label-md text-on-surface-variant hover:bg-surface-tertiary hover:text-primary transition-all duration-150" type="button">#5 Aegis</button>
+<button class="dock-chip shrink-0 px-2.5 py-1 rounded-full font-label-md text-label-md text-on-surface-variant hover:bg-surface-tertiary hover:text-primary transition-all duration-150" type="button">#6 Canvas</button>
+<button class="dock-chip shrink-0 px-2.5 py-1 rounded-full font-label-md text-label-md text-on-surface-variant hover:bg-surface-tertiary hover:text-primary transition-all duration-150" type="button">#7 Vault</button>
+<button class="dock-chip shrink-0 px-2.5 py-1 rounded-full font-label-md text-label-md text-on-surface-variant hover:bg-surface-tertiary hover:text-primary transition-all duration-150" type="button">#8 Voxel</button>
+<button class="dock-chip shrink-0 px-2.5 py-1 rounded-full font-label-md text-label-md text-on-surface-variant hover:bg-surface-tertiary hover:text-primary transition-all duration-150" type="button">#9 Ledger</button>
+<button class="dock-chip shrink-0 px-2.5 py-1 rounded-full font-label-md text-label-md text-on-surface-variant hover:bg-surface-tertiary hover:text-primary transition-all duration-150" type="button">#10 Conduit</button>
+<button class="dock-chip shrink-0 px-2.5 py-1 rounded-full font-label-md text-label-md text-on-surface-variant hover:bg-surface-tertiary hover:text-primary transition-all duration-150" type="button">#11 Runway</button>
+<button class="dock-chip shrink-0 px-2.5 py-1 rounded-full font-label-md text-label-md text-on-surface-variant hover:bg-surface-tertiary hover:text-primary transition-all duration-150" type="button">#12 Pulse</button>
+<button class="dock-chip shrink-0 px-2.5 py-1 rounded-full font-label-md text-label-md text-on-surface-variant hover:bg-surface-tertiary hover:text-primary transition-all duration-150" type="button">#13 Bridge</button>
+<button class="dock-chip shrink-0 px-2.5 py-1 rounded-full font-label-md text-label-md text-on-surface-variant hover:bg-surface-tertiary hover:text-primary transition-all duration-150" type="button">#14 Spark</button>
+<button class="dock-chip shrink-0 px-2.5 py-1 rounded-full font-label-md text-label-md text-on-surface-variant hover:bg-surface-tertiary hover:text-primary transition-all duration-150" type="button">#15 Weaver</button>
+<button class="dock-chip shrink-0 px-2.5 py-1 rounded-full font-label-md text-label-md text-on-surface-variant hover:bg-surface-tertiary hover:text-primary transition-all duration-150" type="button">#16 Gavel</button>
+</div>
+</footer>
+</main>
+<script>
+    (function () {
+      const floorPills = document.querySelectorAll('.floor-pill');
+      floorPills.forEach(function (pill) {
+        pill.addEventListener('click', function () {
+          floorPills.forEach(function (p) {
+            p.classList.remove('bg-primary-container', 'text-on-primary');
+            p.classList.add('text-on-surface-variant', 'hover:text-primary', 'hover:bg-surface-container-lowest/60');
+          });
+          pill.classList.add('bg-primary-container', 'text-on-primary');
+          pill.classList.remove('text-on-surface-variant', 'hover:text-primary', 'hover:bg-surface-container-lowest/60');
+        });
+      });
+
+      const speedToggle = document.getElementById('speed-toggle');
+      const speedLabel = document.getElementById('speed-label');
+      let isFast = false;
+      speedToggle.addEventListener('click', function () {
+        isFast = !isFast;
+        speedLabel.textContent = isFast ? '2x · 1x' : '1x · 2x';
+      });
+
+      const chairmanLock = document.getElementById('chairman-lock');
+      const lockIcon = document.getElementById('lock-icon');
+      let isLocked = true;
+      chairmanLock.addEventListener('click', function () {
+        isLocked = !isLocked;
+        lockIcon.textContent = isLocked ? 'lock' : 'lock_open';
+      });
+
+      const dockChips = document.querySelectorAll('.dock-chip');
+      dockChips.forEach(function (chip) {
+        chip.addEventListener('click', function () {
+          dockChips.forEach(function (c) {
+            c.classList.remove('bg-primary-container', 'text-on-primary', 'ring-2', 'ring-atelier-sand');
+            c.classList.add('text-on-surface-variant', 'hover:bg-surface-tertiary', 'hover:text-primary');
+          });
+          chip.classList.add('bg-primary-container', 'text-on-primary', 'ring-2', 'ring-atelier-sand');
+          chip.classList.remove('text-on-surface-variant', 'hover:bg-surface-tertiary', 'hover:text-primary');
+        });
+      });
+    })();
+  </script>
+</body></html>

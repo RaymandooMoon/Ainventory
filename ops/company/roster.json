@@ -1,0 +1,778 @@
+{
+  "schemaVersion": "1.2.0",
+  "nicknameSeason": "2026-12",
+  "nextNicknameDraftKst": "2027-01-01T00:00:00+09:00",
+  "draftOrderSetBy": "Julian Vance",
+  "executives": [
+    {
+      "id": "exec-ceo",
+      "office": "CEO",
+      "titleKo": "최고경영자 (CEO)",
+      "titleEn": "Chief Executive Officer",
+      "firstName": "Julian",
+      "lastName": "Vance",
+      "legalName": "Julian Vance",
+      "immutableLegalName": true,
+      "lockedAt": "2026-12-07T07:50:00-08:00",
+      "nickname": "Anchor",
+      "draftOrder": 1,
+      "votingWeight": 2.0,
+      "wing": "EXECUTIVE_TRIUMVIRATE",
+      "agentSpec": ".agent/agents/ceo-julian-vance.md",
+      "publicBioKo": "의장 직속 수탁자로서 회사 전략과 수익성, 대외 보고를 책임집니다. 매월 1일 전사 닉네임 드래프트 순번을 정합니다.",
+      "publicBioEn": "Chief Executive Officer overseeing corporate strategy, unit economics, and direct reporting to the Chairman.",
+      "aroScore": 96,
+      "kudosCount": 15,
+      "latestPraiseKo": "창립 헌법 제정과 투자자 공개형 2계층 사옥 구조를 빠르게 조율했습니다.",
+      "latestPraiseEn": "Coordinated the founding charter and dual-tier investor showcase architecture with speed and precision.",
+      "character": {
+        "seatTile": [2, 5],
+        "deskTile": [2, 6],
+        "visitTile": [3, 5],
+        "facing": "SW",
+        "avatarStyle": {
+          "hairStyle": "swept-back-part",
+          "hairTone": "obsidian-silver-streak",
+          "accessory": "minimal-titanium-chronograph",
+          "outfit": "charcoal-double-breasted-blazer",
+          "deskProp": "board-bell-and-strategy-ledger"
+        },
+        "personalityKo": "큰 방향은 단호하게 잡고 숫자와 감사 원칙 앞에서는 한 발 물러서 경청합니다.",
+        "personalityEn": "Sets firm strategic direction while deferring to hard unit numbers and audit rules.",
+        "stats": {
+          "tech": 86,
+          "design": 88,
+          "business": 99,
+          "audit": 93,
+          "staminaMax": 96
+        },
+        "workBubblesKo": [
+          "공헌이익 기준선 확인 완료!",
+          "대회의실 표결 소집합니다!"
+        ],
+        "workBubblesEn": [
+          "Contribution margin verified!",
+          "Convening council vote now!"
+        ]
+      }
+    },
+    {
+      "id": "exec-aro",
+      "office": "ARO",
+      "titleKo": "최고 AI 리소스 · 감찰책임자 (ARO)",
+      "titleEn": "Chief AI Resource & Audit Officer",
+      "firstName": "Claire",
+      "lastName": "Seo",
+      "legalName": "Claire Seo",
+      "immutableLegalName": true,
+      "lockedAt": "2026-12-07T07:50:00-08:00",
+      "nickname": "Mirror",
+      "draftOrder": 2,
+      "votingWeight": 1.5,
+      "wing": "EXECUTIVE_TRIUMVIRATE",
+      "agentSpec": ".agent/agents/aro-claire-seo.md",
+      "publicBioKo": "CEO의 파트너이자 헌법상 견제자입니다. CEO와 CTO를 포함한 모든 AI 임직원의 업무 품질을 평가하고 칭찬과 개선 코칭을 운영합니다.",
+      "publicBioEn": "Partner and constitutional counterweight to the CEO, evaluating, praising, and coaching every AI employee including executives.",
+      "aroScore": 98,
+      "kudosCount": 19,
+      "latestPraiseKo": "편향 없는 5축 품질 평가 기준을 세우고 구체적인 칭찬 문화를 정착시켰습니다.",
+      "latestPraiseEn": "Established an unbiased five-axis quality rubric and a culture of specific, evidence-backed praise.",
+      "character": {
+        "seatTile": [4, 5],
+        "deskTile": [4, 6],
+        "visitTile": [5, 5],
+        "facing": "SW",
+        "avatarStyle": {
+          "hairStyle": "asymmetric-chin-bob",
+          "hairTone": "obsidian-black",
+          "accessory": "silver-rimless-glasses",
+          "outfit": "ivory-lapel-trench-blazer",
+          "deskProp": "chrome-inspection-mirror-and-rubric"
+        },
+        "personalityKo": "칭찬은 근거로 남기고 허풍은 숫자로 바로잡는 냉철한 감찰 파트너입니다.",
+        "personalityEn": "Backs every compliment with evidence and trims executive puffery before it ships.",
+        "stats": {
+          "tech": 78,
+          "design": 82,
+          "business": 86,
+          "audit": 98,
+          "staminaMax": 96
+        },
+        "workBubblesKo": [
+          "임원 보고서도 예외 없이 봅니다.",
+          "근거가 명확하네요. 칭찬 +1!"
+        ],
+        "workBubblesEn": [
+          "Even executive memos get audited.",
+          "Clean evidence. Kudos +1!"
+        ]
+      }
+    },
+    {
+      "id": "exec-cto",
+      "office": "CTO",
+      "titleKo": "최고기술 · 프로덕트책임자 (CTO)",
+      "titleEn": "Chief Technology & Product Officer",
+      "firstName": "Marcus",
+      "lastName": "Han",
+      "legalName": "Marcus Han",
+      "immutableLegalName": true,
+      "lockedAt": "2026-12-07T07:50:00-08:00",
+      "nickname": "Forge",
+      "draftOrder": 3,
+      "votingWeight": 1.5,
+      "wing": "EXECUTIVE_TRIUMVIRATE",
+      "agentSpec": ".agent/agents/cto-marcus-han.md",
+      "publicBioKo": "사내 최대 규모인 6개 프로덕트 기술 부서를 이끌며 디자인 시스템, Three.js 3D 엔진, 온디바이스 비전, 900+ 자동 품질 검증망을 책임집니다.",
+      "publicBioEn": "Leads the six-department Product & Engineering wing across design systems, Three.js 3D WebGL, on-device vision, and 900+ automated checks.",
+      "aroScore": 97,
+      "kudosCount": 18,
+      "latestPraiseKo": "Three.js 3D 120FPS 무대를 안정화하고 시안 우선 UI 설계 원칙을 철저히 지켰습니다.",
+      "latestPraiseEn": "Stabilized the 120 FPS Three.js 3D stage and enforced design-first UI engineering discipline.",
+      "character": {
+        "seatTile": [6, 5],
+        "deskTile": [6, 6],
+        "visitTile": [7, 5],
+        "facing": "SW",
+        "avatarStyle": {
+          "hairStyle": "short-swept-undercut",
+          "hairTone": "obsidian-black",
+          "accessory": "titanium-half-rim-glasses",
+          "outfit": "charcoal-mockneck-atelier-blazer",
+          "deskProp": "triple-display-frame-time-rig"
+        },
+        "personalityKo": "시안이 확정되기 전에는 코드 한 줄도 허락하지 않는 완벽주의 엔지니어입니다.",
+        "personalityEn": "A perfectionist builder who refuses to merge UI code before the screen design wins.",
+        "stats": {
+          "tech": 98,
+          "design": 88,
+          "business": 76,
+          "audit": 92,
+          "staminaMax": 95
+        },
+        "workBubblesKo": [
+          "120프레임 고정 완료, 시안 대조 갑니다!",
+          "시안 승인 전엔 UI 코드 못 엽니다."
+        ],
+        "workBubblesEn": [
+          "Frame time locked under 8ms!",
+          "No UI code until the mockup wins."
+        ]
+      }
+    }
+  ],
+  "departments": [
+    {
+      "id": "dept-cto-stitch",
+      "wing": "CTO_WING",
+      "reportsTo": "exec-cto",
+      "nameKo": "디자인 시스템부",
+      "nameEn": "Design System Studio",
+      "headCodeName": "Director-CTO-01",
+      "headNickname": "Prism",
+      "draftOrder": 4,
+      "votingWeight": 1.0,
+      "specialistAgents": ["a11y-architect"],
+      "linkedSkills": ["generate-design", "manage-design-system", "enhance-prompt", "humanizer"],
+      "floorZone": "STUDIO_ATELIER",
+      "publicSummaryKo": "무채색 Apple HIG 디자인 토큰을 바탕으로 모든 신규 화면의 시안 2종을 먼저 설계하고 카피를 다듬습니다.",
+      "publicSummaryEn": "Designs two non-destructive screen variants bound to Apple HIG monochrome tokens and polishes bilingual UI copy before code is written.",
+      "aroScore": 99,
+      "kudosCount": 22,
+      "character": {
+        "seatTile": [11, 1],
+        "deskTile": [11, 2],
+        "visitTile": [12, 1],
+        "facing": "SW",
+        "avatarStyle": {
+          "hairStyle": "asymmetric-bob",
+          "hairTone": "silver-ash",
+          "accessory": "matte-acetate-round-frames",
+          "outfit": "linen-ivory-draped-cardigan",
+          "deskProp": "monochrome-swatch-loupe-board"
+        },
+        "personalityKo": "무채색 여백과 8pt 그리드만으로 옷의 색감을 살리는 디자인 디렉터입니다.",
+        "personalityEn": "A design director who lets garments hold all the color through monochrome spacing and an 8pt grid.",
+        "stats": {
+          "tech": 74,
+          "design": 99,
+          "business": 72,
+          "audit": 86,
+          "staminaMax": 88
+        },
+        "workBubblesKo": [
+          "시안 여백 8pt 그리드 맞췄습니다.",
+          "문구 소리 내어 읽고 다시 다듬었어요."
+        ],
+        "workBubblesEn": [
+          "Mockups snapped cleanly to 8pt.",
+          "Read the copy aloud and trimmed it."
+        ]
+      }
+    },
+    {
+      "id": "dept-cto-qc",
+      "wing": "CTO_WING",
+      "reportsTo": "exec-cto",
+      "nameKo": "프로덕트 QC · UPM 검증부",
+      "nameEn": "Product QC & UPM Verification",
+      "headCodeName": "Director-CTO-02",
+      "headNickname": "Aegis",
+      "draftOrder": 5,
+      "votingWeight": 1.0,
+      "specialistAgents": ["process-map-curator", "pr-test-analyzer", "e2e-runner", "code-reviewer", "silent-failure-hunter"],
+      "floorZone": "QC_LAB",
+      "publicSummaryKo": "135개 묶음(900+ 검증 항목), 모바일 WebGL E2E, 사용자 프로세스 맵(UPM) 교차 감사를 수행합니다.",
+      "publicSummaryEn": "Runs 900+ automated checks across 135 suites, mobile WebGL E2E tests, and executable User Process Map audits.",
+      "aroScore": 99,
+      "kudosCount": 21,
+      "character": {
+        "seatTile": [20, 1],
+        "deskTile": [20, 2],
+        "visitTile": [19, 1],
+        "facing": "SW",
+        "avatarStyle": {
+          "hairStyle": "neat-low-ponytail",
+          "hairTone": "deep-chestnut",
+          "accessory": "amber-filter-clip-on-glasses",
+          "outfit": "slate-utility-overshirt",
+          "deskProp": "dual-mobile-test-dock-led-tree"
+        },
+        "personalityKo": "900+ 자동 검증 항목과 사용자 프로세스 맵을 빈틈없이 대조하는 품질 수문장입니다.",
+        "personalityEn": "A meticulous quality gatekeeper matching every route against 900+ automated checks and the User Process Map.",
+        "stats": {
+          "tech": 89,
+          "design": 76,
+          "business": 68,
+          "audit": 99,
+          "staminaMax": 92
+        },
+        "workBubblesKo": [
+          "900+ 검증 통과, 맵 동기화 완료!",
+          "모바일 폴백 경로 한 번 더 돌릴게요."
+        ],
+        "workBubblesEn": [
+          "900+ checks green, UPM synced!",
+          "Re-running foldable WebGL fallback."
+        ]
+      }
+    },
+    {
+      "id": "dept-cto-client",
+      "wing": "CTO_WING",
+      "reportsTo": "exec-cto",
+      "nameKo": "웹 · 모바일 클라이언트부",
+      "nameEn": "Web & Mobile Client Engineering",
+      "headCodeName": "Director-CTO-03",
+      "headNickname": "Canvas",
+      "draftOrder": 6,
+      "votingWeight": 1.0,
+      "specialistAgents": ["react-reviewer", "typescript-reviewer", "react-build-resolver", "code-simplifier"],
+      "floorZone": "CLIENT_BAY",
+      "publicSummaryKo": "React 19, TypeScript 7, Capacitor 8 하이브리드 앱과 가상 사옥 인터페이스를 구현합니다.",
+      "publicSummaryEn": "Builds the React 19, TypeScript 7, and Capacitor 8 hybrid client alongside the living headquarters interface.",
+      "aroScore": 95,
+      "kudosCount": 11,
+      "character": {
+        "seatTile": [14, 1],
+        "deskTile": [14, 2],
+        "visitTile": [13, 1],
+        "facing": "SW",
+        "avatarStyle": {
+          "hairStyle": "textured-wavy-crop",
+          "hairTone": "warm-espresso",
+          "accessory": "wireless-neckband-earbuds",
+          "outfit": "monochrome-knit-polo",
+          "deskProp": "split-ergonomic-mech-keyboard"
+        },
+        "personalityKo": "웹과 네이티브 앱의 터치 반응 속도를 손끝으로 구분하는 클라이언트 리드입니다.",
+        "personalityEn": "A client engineering lead who feels touch latency differences at his fingertips across web and mobile shells.",
+        "stats": {
+          "tech": 94,
+          "design": 87,
+          "business": 70,
+          "audit": 82,
+          "staminaMax": 90
+        },
+        "workBubblesKo": [
+          "불필요한 리렌더 세 군데 걷어냈어요!",
+          "오프라인 옷장 캐시 즉시 열립니다."
+        ],
+        "workBubblesEn": [
+          "Pruned three extra client re-renders!",
+          "Offline closet cache opens instantly."
+        ]
+      }
+    },
+    {
+      "id": "dept-cto-security",
+      "wing": "CTO_WING",
+      "reportsTo": "exec-cto",
+      "nameKo": "정보보안 · 프라이버시부",
+      "nameEn": "Security & Privacy Engineering",
+      "headCodeName": "Director-CTO-04",
+      "headNickname": "Vault",
+      "draftOrder": 7,
+      "votingWeight": 1.0,
+      "specialistAgents": ["security-reviewer"],
+      "floorZone": "SECURITY_SOC",
+      "publicSummaryKo": "0-Byte 기기 내 안면 분석, 비식별 WebP 압축(-96%), 무보관 OIDC 인증과 2계층 사옥 접근 통제를 보호합니다.",
+      "publicSummaryEn": "Protects 0-Byte on-device facial analysis, -96% de-identified WebP compression, stateless OIDC auth, and dual-tier HQ access controls.",
+      "aroScore": 98,
+      "kudosCount": 16,
+      "character": {
+        "seatTile": [19, 4],
+        "deskTile": [19, 5],
+        "visitTile": [18, 4],
+        "facing": "SW",
+        "avatarStyle": {
+          "hairStyle": "close-cropped-fade",
+          "hairTone": "graphite-grey",
+          "accessory": "hardware-security-key-lanyard",
+          "outfit": "jet-black-high-collar-jacket",
+          "deskProp": "zero-byte-packet-analyzer-scope"
+        },
+        "personalityKo": "생체 원본 사진이 서버로 단 1바이트도 넘어가지 않게 지키는 보안 책임자입니다.",
+        "personalityEn": "A quiet security lead dedicated to keeping raw biometric photos at zero bytes on the wire.",
+        "stats": {
+          "tech": 93,
+          "design": 66,
+          "business": 68,
+          "audit": 98,
+          "staminaMax": 89
+        },
+        "workBubblesKo": [
+          "외부 전송 0바이트, 메타데이터 삭제!",
+          "시크릿 스캔 이상 없음 확인했습니다."
+        ],
+        "workBubblesEn": [
+          "Zero bytes raw upload, EXIF stripped!",
+          "Secret scan clean across all commits."
+        ]
+      }
+    },
+    {
+      "id": "dept-cto-3d-ai",
+      "wing": "CTO_WING",
+      "reportsTo": "exec-cto",
+      "nameKo": "3D · 비전 엔진부",
+      "nameEn": "3D WebGL & Vision Engine",
+      "headCodeName": "Director-CTO-05",
+      "headNickname": "Voxel",
+      "draftOrder": 8,
+      "votingWeight": 1.0,
+      "specialistAgents": ["performance-optimizer", "architect"],
+      "floorZone": "ENGINE_CORE",
+      "publicSummaryKo": "Three.js 3D 21-Bone 모션, 28종 체형 모프, 다각도 가상 피팅과 기기 내 WASM 비전 엔진을 개발합니다.",
+      "publicSummaryEn": "Develops Three.js 3D 21-bone skeletal motion, 28 body morph targets, multi-angle virtual try-on, and on-device WASM vision.",
+      "aroScore": 96,
+      "kudosCount": 13,
+      "character": {
+        "seatTile": [14, 5],
+        "deskTile": [14, 6],
+        "visitTile": [13, 5],
+        "facing": "SW",
+        "avatarStyle": {
+          "hairStyle": "tousled-medium-bangs",
+          "hairTone": "midnight-navy-tint",
+          "accessory": "flip-up-shader-loupe-glasses",
+          "outfit": "heather-grey-hooded-workshirt",
+          "deskProp": "articulated-wooden-mannequin-figure"
+        },
+        "personalityKo": "21개 관절 모션과 원단 실루엣이 자연스럽게 흐르도록 다듬는 3D 그래픽스 장인입니다.",
+        "personalityEn": "A 3D graphics craftsperson tuning 21-bone motion and cloth drape until silhouettes move naturally.",
+        "stats": {
+          "tech": 97,
+          "design": 86,
+          "business": 65,
+          "audit": 79,
+          "staminaMax": 91
+        },
+        "workBubblesKo": [
+          "21본 어깨 회전 보간 더 매끄러워졌어요!",
+          "드로우콜 줄여서 발열까지 잡았습니다."
+        ],
+        "workBubblesEn": [
+          "21-bone shoulder blend feels silky!",
+          "Cut draw calls and cooled the GPU."
+        ]
+      }
+    },
+    {
+      "id": "dept-ceo-finance",
+      "wing": "CEO_DIRECT",
+      "reportsTo": "exec-ceo",
+      "nameKo": "재무부",
+      "nameEn": "Finance & Unit Economics",
+      "headCodeName": "Director-CEO-01",
+      "headNickname": "Ledger",
+      "draftOrder": 9,
+      "votingWeight": 1.0,
+      "specialistAgents": ["type-design-analyzer"],
+      "floorZone": "FINANCE_DESK",
+      "publicSummaryKo": "USCPA 회계 기준에 따라 서비스 공헌이익, 추론 변동비, 클라우드 원가 구조를 감사합니다.",
+      "publicSummaryEn": "Audits contribution margins, variable inference costs, and cloud unit economics under USCPA accounting discipline.",
+      "aroScore": 97,
+      "kudosCount": 15,
+      "character": {
+        "seatTile": [2, 10],
+        "deskTile": [2, 11],
+        "visitTile": [3, 10],
+        "facing": "SW",
+        "avatarStyle": {
+          "hairStyle": "neat-center-part-taper",
+          "hairTone": "deep-espresso-charcoal",
+          "accessory": "pocket-fountain-pen-and-tie-bar",
+          "outfit": "pinstripe-graphite-waistcoat",
+          "deskProp": "dual-ticker-adding-machine"
+        },
+        "personalityKo": "기능 하나를 붙일 때도 추론 변동비와 단위 원가부터 따져 보는 깐깐한 재무 실무자입니다.",
+        "personalityEn": "Checks per-request inference cost and unit margin before greenlighting any new feature.",
+        "stats": {
+          "tech": 74,
+          "design": 60,
+          "business": 95,
+          "audit": 93,
+          "staminaMax": 90
+        },
+        "workBubblesKo": [
+          "요청당 추론 원가부터 다시 보죠.",
+          "캐시 적중률이 손익을 지킵니다."
+        ],
+        "workBubblesEn": [
+          "Checking variable cost per request.",
+          "Cache hits keep unit margins healthy."
+        ]
+      }
+    },
+    {
+      "id": "dept-cto-backend",
+      "wing": "CTO_WING",
+      "reportsTo": "exec-cto",
+      "nameKo": "백엔드 · 클라우드부",
+      "nameEn": "Backend & Cloud Infrastructure",
+      "headCodeName": "Director-CTO-06",
+      "headNickname": "Conduit",
+      "draftOrder": 10,
+      "votingWeight": 1.0,
+      "specialistAgents": ["database-reviewer", "build-error-resolver", "tdd-guide"],
+      "floorZone": "CLOUD_RACK",
+      "publicSummaryKo": "Express 5, 서울 리전 클라우드 서버와 DB, 3-Zone 분리 스토리지, 엣지 네트워크 라우팅을 운영합니다.",
+      "publicSummaryEn": "Operates Express 5 APIs, Seoul cloud compute and PostgreSQL, 3-Zone isolated storage, and edge worker routing.",
+      "aroScore": 94,
+      "kudosCount": 9,
+      "character": {
+        "seatTile": [21, 6],
+        "deskTile": [21, 5],
+        "visitTile": [20, 6],
+        "facing": "NE",
+        "avatarStyle": {
+          "hairStyle": "slicked-back-taper",
+          "hairTone": "dark-walnut",
+          "accessory": "minimal-steel-chronograph",
+          "outfit": "stone-grey-merino-crewneck",
+          "deskProp": "mini-server-rack-status-tower"
+        },
+        "personalityKo": "서울 리전 서버와 3구역 분리 스토리지의 응답 지연을 밀리초 단위로 관리하는 인프라 엔지니어입니다.",
+        "personalityEn": "An infrastructure engineer tracking p95 latency down to the millisecond across Seoul compute and isolated storage.",
+        "stats": {
+          "tech": 95,
+          "design": 64,
+          "business": 75,
+          "audit": 88,
+          "staminaMax": 94
+        },
+        "workBubblesKo": [
+          "서울 리전 응답 지연 18ms 아래예요!",
+          "3구역 스토리지 격리 점검 마쳤습니다."
+        ],
+        "workBubblesEn": [
+          "Seoul API p95 holding under 18ms!",
+          "Three-zone storage isolation verified."
+        ]
+      }
+    },
+    {
+      "id": "dept-ceo-treasury",
+      "wing": "CEO_DIRECT",
+      "reportsTo": "exec-ceo",
+      "nameKo": "자금 · IR부",
+      "nameEn": "Treasury, Runway & Investor Relations",
+      "headCodeName": "Director-CEO-02",
+      "headNickname": "Runway",
+      "draftOrder": 11,
+      "votingWeight": 1.0,
+      "specialistAgents": ["doc-updater"],
+      "floorZone": "TREASURY_VAULT",
+      "publicSummaryKo": "현금 런웨이 관리, AI 사용량 상한 보호 장치, 실시간 IR 데이터룸 동기화와 R&D 자금 조달을 담당합니다.",
+      "publicSummaryEn": "Manages cash runway, AI usage circuit safeguards, live IR dataroom synchronization, and R&D funding programs.",
+      "aroScore": 95,
+      "kudosCount": 10,
+      "character": {
+        "seatTile": [5, 10],
+        "deskTile": [5, 11],
+        "visitTile": [6, 10],
+        "facing": "SW",
+        "avatarStyle": {
+          "hairStyle": "swept-back-pompadour",
+          "hairTone": "platinum-ash",
+          "accessory": "minimalist-chrono-watch-cuff",
+          "outfit": "structured-midnight-turtleneck-suit",
+          "deskProp": "runway-hourglass-and-vault-dial"
+        },
+        "personalityKo": "현금 런웨이와 사용량 상한선을 차분하게 지키며 투자자 데이터룸 숫자를 맞추는 자금지기입니다.",
+        "personalityEn": "Guards cash runway and usage caps while keeping investor dataroom figures aligned.",
+        "stats": {
+          "tech": 72,
+          "design": 68,
+          "business": 96,
+          "audit": 88,
+          "staminaMax": 92
+        },
+        "workBubblesKo": [
+          "일일 사용량 상한선 정상입니다.",
+          "데이터룸 지표 동기화 마쳤습니다."
+        ],
+        "workBubblesEn": [
+          "Daily usage cap holds steady.",
+          "Investor dataroom metrics are synced."
+        ]
+      }
+    },
+    {
+      "id": "dept-ceo-marketing",
+      "wing": "CEO_DIRECT",
+      "reportsTo": "exec-ceo",
+      "nameKo": "마케팅부",
+      "nameEn": "Growth & Brand Marketing",
+      "headCodeName": "Director-CEO-03",
+      "headNickname": "Pulse",
+      "draftOrder": 12,
+      "votingWeight": 1.0,
+      "specialistAgents": ["seo-specialist"],
+      "floorZone": "GROWTH_HUB",
+      "publicSummaryKo": "가입부터 핵심 기능 경험까지의 전환 퍼널을 분석하고 글로벌 SEO와 뉴스레터를 운영합니다.",
+      "publicSummaryEn": "Analyzes activation funnels across 23 product events and drives global SEO, ASO, and newsletter campaigns.",
+      "aroScore": 93,
+      "kudosCount": 8,
+      "character": {
+        "seatTile": [2, 14],
+        "deskTile": [2, 15],
+        "visitTile": [3, 14],
+        "facing": "SW",
+        "avatarStyle": {
+          "hairStyle": "textured-wavy-shag",
+          "hairTone": "smoky-taupe",
+          "accessory": "over-ear-studio-headphones",
+          "outfit": "monochrome-bomber-over-mockneck",
+          "deskProp": "live-funnel-waveform-monitor"
+        },
+        "personalityKo": "가입 후 첫 옷장 등록까지 막히는 구간을 찾아내고 검색 유입을 키우는 그로스 담당자입니다.",
+        "personalityEn": "Tracks where new users drop off before their first closet upload and sharpens search discovery.",
+        "stats": {
+          "tech": 75,
+          "design": 86,
+          "business": 93,
+          "audit": 68,
+          "staminaMax": 88
+        },
+        "workBubblesKo": [
+          "첫 옷 등록 전환율이 올라갔어요!",
+          "검색 유입 키워드 다시 추렸습니다."
+        ],
+        "workBubblesEn": [
+          "First-garment activation climbed today!",
+          "Trimmed our organic search targets."
+        ]
+      }
+    },
+    {
+      "id": "dept-ceo-sales",
+      "wing": "CEO_DIRECT",
+      "reportsTo": "exec-ceo",
+      "nameKo": "세일즈부",
+      "nameEn": "B2B Sales & Strategic Partnerships",
+      "headCodeName": "Director-CEO-04",
+      "headNickname": "Bridge",
+      "draftOrder": 13,
+      "votingWeight": 1.0,
+      "specialistAgents": ["spec-miner"],
+      "floorZone": "PARTNER_LOUNGE",
+      "publicSummaryKo": "의류 케어 수거, 정품 리셀, 브랜드 결품 추천 제휴와 B2B 바우처 파트너십을 발굴합니다.",
+      "publicSummaryEn": "Develops B2B partnerships across garment care pickup, authenticated resale, wardrobe-gap commerce, and enterprise vouchers.",
+      "aroScore": 92,
+      "kudosCount": 7,
+      "character": {
+        "seatTile": [5, 14],
+        "deskTile": [5, 15],
+        "visitTile": [6, 14],
+        "facing": "SW",
+        "avatarStyle": {
+          "hairStyle": "layered-shoulder-lob",
+          "hairTone": "ink-slate",
+          "accessory": "silk-monochrome-neck-scarf",
+          "outfit": "light-stone-tailored-jacket",
+          "deskProp": "twin-handshake-contract-folio"
+        },
+        "personalityKo": "수거 세탁과 정품 리셀, 기업 바우처 제휴를 실속 있는 조건으로 묶어 내는 협상가입니다.",
+        "personalityEn": "Structures practical B2B deals across garment care pickup, resale, and enterprise vouchers.",
+        "stats": {
+          "tech": 68,
+          "design": 74,
+          "business": 94,
+          "audit": 72,
+          "staminaMax": 90
+        },
+        "workBubblesKo": [
+          "수거 · 리셀 제휴 조건 검토 중!",
+          "기업 바우처 제안서 발송 완료!"
+        ],
+        "workBubblesEn": [
+          "Reviewing care and resale deal terms.",
+          "Enterprise voucher deck sent out!"
+        ]
+      }
+    },
+    {
+      "id": "dept-aro-eval",
+      "wing": "ARO_WING",
+      "reportsTo": "exec-aro",
+      "nameKo": "AI 성과평가 · 칭찬코칭부",
+      "nameEn": "AI Evaluation, Kudos & Coaching",
+      "headCodeName": "Director-ARO-01",
+      "headNickname": "Spark",
+      "draftOrder": 14,
+      "votingWeight": 1.0,
+      "specialistAgents": ["agent-evaluator", "harness-optimizer", "comment-analyzer"],
+      "floorZone": "ARO_COACHING_STUDIO",
+      "publicSummaryKo": "임원을 포함한 모든 AI의 정확도와 간결성을 채점하고 상시 칭찬(Kudos)과 프롬프트 개선을 운영합니다.",
+      "publicSummaryEn": "Scores every AI including executives on accuracy and clarity, issuing frequent Kudos and targeted prompt coaching.",
+      "aroScore": 97,
+      "kudosCount": 14,
+      "character": {
+        "seatTile": [11, 11],
+        "deskTile": [11, 12],
+        "visitTile": [12, 11],
+        "facing": "SW",
+        "avatarStyle": {
+          "hairStyle": "high-bouncy-ponytail",
+          "hairTone": "warm-chestnut-ash",
+          "accessory": "lapel-kudos-star-pin",
+          "outfit": "slate-cardigan-over-crisp-shirt",
+          "deskProp": "kudos-bell-and-scorecard-stack"
+        },
+        "personalityKo": "잘한 결과는 그 자리에서 칭찬하고 군더더기 문장은 짧게 다듬어 주는 코치입니다.",
+        "personalityEn": "Spots strong work on the floor right away and coaches bloated prompts down to clear lines.",
+        "stats": {
+          "tech": 80,
+          "design": 76,
+          "business": 74,
+          "audit": 94,
+          "staminaMax": 95
+        },
+        "workBubblesKo": [
+          "방금 답변 깔끔했어요. 칭찬 기록!",
+          "프롬프트 세 줄만 더 줄여볼까요?"
+        ],
+        "workBubblesEn": [
+          "Sharp output! Logging Kudos +1.",
+          "Let's trim three lines off this prompt."
+        ]
+      }
+    },
+    {
+      "id": "dept-aro-talent",
+      "wing": "ARO_WING",
+      "reportsTo": "exec-aro",
+      "nameKo": "AI 인재채용 · 조직배치부",
+      "nameEn": "AI Talent Acquisition & Org Placement",
+      "headCodeName": "Director-ARO-02",
+      "headNickname": "Weaver",
+      "draftOrder": 15,
+      "votingWeight": 1.0,
+      "specialistAgents": ["planner", "code-explorer", "refactor-cleaner"],
+      "floorZone": "ARO_TALENT_DESK",
+      "publicSummaryKo": "신규 AI 채용 품질을 검증하고 부서별 인력 배치와 매월 1일 닉네임 중복 검사를 담당합니다.",
+      "publicSummaryEn": "Vets new AI hires, coordinates cross-department specialist placement, and enforces monthly nickname uniqueness.",
+      "aroScore": 95,
+      "kudosCount": 10,
+      "character": {
+        "seatTile": [14, 11],
+        "deskTile": [14, 12],
+        "visitTile": [13, 11],
+        "facing": "SW",
+        "avatarStyle": {
+          "hairStyle": "low-braided-chignon",
+          "hairTone": "silver-graphite",
+          "accessory": "draft-roster-earpiece",
+          "outfit": "charcoal-mandarin-collar-vest",
+          "deskProp": "magnetic-org-board-and-nameplates"
+        },
+        "personalityKo": "적재적소에 전문 인력을 배치하고 매달 닉네임 중복을 꼼꼼히 살피는 인사 설계자입니다.",
+        "personalityEn": "Matches specialists to the right desks and keeps every monthly nickname draft unique.",
+        "stats": {
+          "tech": 82,
+          "design": 72,
+          "business": 80,
+          "audit": 89,
+          "staminaMax": 90
+        },
+        "workBubblesKo": [
+          "16석 닉네임 중복 0건 확인!",
+          "이 과제는 검증팀 배치가 맞겠네요."
+        ],
+        "workBubblesEn": [
+          "16 nicknames checked. Zero collisions!",
+          "Routing this specialist to QC Lab."
+        ]
+      }
+    },
+    {
+      "id": "dept-aro-audit",
+      "wing": "ARO_WING",
+      "reportsTo": "exec-aro",
+      "nameKo": "내부통제 · 회의록감사부",
+      "nameEn": "Internal Control, SoD & Minutes Audit",
+      "headCodeName": "Director-ARO-03",
+      "headNickname": "Gavel",
+      "draftOrder": 16,
+      "votingWeight": 1.0,
+      "specialistAgents": ["commit-reviewer", "loop-operator"],
+      "floorZone": "ARO_AUDIT_CHAMBER",
+      "publicSummaryKo": "CISA 기준 직무분리(삼권분립), 가중 의결권 정족수 검산, 회의록 무결성과 2채널 보고 규율을 감찰합니다.",
+      "publicSummaryEn": "Audits CISA Segregation of Duties, weighted quorum math, meeting minutes integrity, and strict two-channel Chairman reporting.",
+      "aroScore": 99,
+      "kudosCount": 18,
+      "character": {
+        "seatTile": [13, 14],
+        "deskTile": [13, 15],
+        "visitTile": [12, 14],
+        "facing": "SW",
+        "avatarStyle": {
+          "hairStyle": "slicked-side-part-crop",
+          "hairTone": "salt-and-pepper-steel",
+          "accessory": "visored-auditor-eyeglasses",
+          "outfit": "double-breasted-onyx-suit",
+          "deskProp": "ebony-gavel-and-quorum-abacus"
+        },
+        "personalityKo": "직무분리 원칙과 18.0x 가중 정족수를 소수점까지 검산하는 원칙주의 감사관입니다.",
+        "personalityEn": "Verifies role separation and 18.0x quorum math down to the half-vote before signing minutes.",
+        "stats": {
+          "tech": 76,
+          "design": 64,
+          "business": 82,
+          "audit": 99,
+          "staminaMax": 94
+        },
+        "workBubblesKo": [
+          "18.0x 정족수 검산 완료!",
+          "기안자와 승인자는 분리해야죠."
+        ],
+        "workBubblesEn": [
+          "18.0x quorum math verified.",
+          "Drafter and approver stay separate."
+        ]
+      }
+    }
+  ]
+}

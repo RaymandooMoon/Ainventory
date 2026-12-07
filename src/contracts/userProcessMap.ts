@@ -119,7 +119,7 @@ export const USER_PROCESS_DOMAINS: readonly UserProcessDomainMeta[] = Object.fre
     code: 'H',
     labelKo: 'CBT 피드백 · 관리자',
     labelEn: 'CBT Feedback & Admin Console',
-    routeHint: 'Floating Cloud, /admin, /api/ops/*',
+    routeHint: 'Floating Cloud, /admin, /dev, /api/ops/*',
   },
 ]);
 
@@ -1289,7 +1289,7 @@ export const USER_PROCESS_MAP: readonly UserProcessJourney[] = Object.freeze([
     },
   },
 
-  // ==================== H. CBT 피드백 · 관리자 (4) ====================
+  // ==================== H. CBT 피드백 · 관리자 (5) ====================
   {
     id: 'UPM-OPS-01',
     domain: 'ops',
@@ -1417,6 +1417,57 @@ export const USER_PROCESS_MAP: readonly UserProcessJourney[] = Object.freeze([
       e2e: ['tests/e2e/user-process-map-journeys.spec.ts'],
       api: ['tests/api/cbtAuthAndFeedback.test.ts'],
       unit: ['tests/unit/cbtApprovedDevRunner.test.ts'],
+    },
+  },
+  {
+    id: 'UPM-OPS-05',
+    domain: 'ops',
+    priority: 'P1',
+    titleKo: '자율 AI 가상 사옥 시뮬레이션 · CISA 2계층 의장 관제 (/dev)',
+    titleEn: 'Autonomous AI HQ Simulation & Dual-Tier CISA Chairman Governance (/dev)',
+    actor: 'guest',
+    entry: {
+      route: '/dev',
+      triggerLabelKo: '/dev 경로 진입 (공개 투자자 쇼케이스 시뮬레이션 가동 및 상단 의장 관제 버튼 선택)',
+      selector: '[data-devhq-root="ready"]',
+    },
+    steps: [
+      'GET /api/dev-hq/state 및 GET /api/dev-hq/minutes 조회 -> Tier-1 공개 투자자 보호 모드(비공개 별칭·원시 재무 수치·내부 경로 서버 마스킹)로 3인 임원·13개 부서장(총 16인, 의결 가중치 18.0x) 로드 및 60FPS 아이소메트릭 캔버스([data-devhq-canvas="office-sim"]) 가동',
+      '16인 리더 로스터 칩([data-devhq-actor-chip]) 포커스 및 하단 독 인스펙터([data-devhq-inspector="dock"]) 확인, 상단 스킨 토글([data-devhq-skin-btn="clay-diorama"], [data-devhq-skin-btn="pixel-tycoon"]) 전환 시 플로팅 팝오버([data-devhq-inspector="floating"]) 연동',
+      '이사회 소집 버튼([data-devhq-convene-board="true"])으로 18.0x 전원 가중치 표결 시뮬레이션 실행 및 상단 의장 관제 버튼([data-devhq-chairman-trigger="true"])으로 CISA 2계층 인증 모달([data-devhq-modal="chairman"]) 오픈',
+      'Google 의장 OAuth([data-devhq-oauth-login="google"] -> /api/auth/google/start?returnTo=/dev) 또는 X-Chairman-Token 상수 시간 검증 통과 시 Tier-2 관제 콘솔([data-devhq-tier2-unlocked="true"]) 잠금 해제 -> POST /api/dev-hq/chairman-command 지시 하달 및 2채널([iNVTRY CEO 직보] · [iNVTRY 전사 회의록]) 이메일 보고 발송(비인가 요청 403 차단)',
+    ],
+    exit: {
+      outcomeKo:
+        '픽셀 타이쿤·클레이 디오라마 2종 스킨 전환, 16인 리더 인스펙터 및 18.0x 이사회 표결 시뮬레이션이 정상 작동하고, CISA 2계층 의장 인증 모달([data-devhq-modal="chairman"]) 게이트와 Tier-2 지시·2채널 보고 원장이 검증됨',
+      selector: '[data-devhq-modal="chairman"]',
+      apiEndpoints: [
+        'GET /api/dev-hq/state',
+        'GET /api/dev-hq/minutes',
+        'POST /api/dev-hq/chairman-command',
+      ],
+    },
+    sourceFiles: [
+      'site/dev/index.html',
+      'src/main.jsx',
+      'src/dev-hq/main.tsx',
+      'src/dev-hq/DevHqApp.tsx',
+      'src/dev-hq/ChairmanCommandModal.tsx',
+      'src/dev-hq/CharacterAvatarSvg.tsx',
+      'src/dev-hq/officeCanvasRenderer.ts',
+      'src/dev-hq/officeSimEngine.ts',
+      'src/dev-hq/devHqCopy.ts',
+      'src/dev-hq/devHqTypes.ts',
+      'src/dev-hq/devHq.css',
+      'server/devHqRouter.js',
+      'server/devHqReportMailer.js',
+      'server/googleOAuthService.js',
+      'worker/index.js',
+    ],
+    coverage: {
+      e2e: ['tests/e2e/dev-hq-showcase.spec.ts'],
+      api: ['tests/api/devHqRouter.test.ts'],
+      unit: ['tests/unit/devHqSimAndRedaction.test.ts'],
     },
   },
 ]);

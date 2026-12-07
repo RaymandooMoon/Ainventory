@@ -1,0 +1,489 @@
+<!DOCTYPE html>
+
+<html class="light" lang="en"><head>
+<meta charset="utf-8"/>
+<meta content="width=device-width, initial-scale=1.0" name="viewport"/>
+<title>iNVTRY Corp. (/dev) — Tycoon Simulation</title>
+<link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&amp;display=swap" rel="stylesheet"/>
+<link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@500;600;700&amp;display=swap" rel="stylesheet"/>
+<link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&amp;display=swap" rel="stylesheet"/>
+<script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+<script id="tailwind-config">
+    tailwind.config = {
+      darkMode: "class",
+      theme: {
+        extend: {
+          "colors": {
+            "danger": "#B91C1C",
+            "primary": "#030304",
+            "on-secondary": "#ffffff",
+            "outline": "#77767b",
+            "on-secondary-container": "#626265",
+            "on-error-container": "#93000a",
+            "tertiary-fixed-dim": "#cec4c2",
+            "on-primary-fixed": "#1b1b1d",
+            "outline-variant": "#c7c6ca",
+            "surface-dim": "#ddd9d9",
+            "dark-ink": "#F5F5F7",
+            "on-error": "#ffffff",
+            "surface-container-high": "#ebe7e7",
+            "on-primary": "#ffffff",
+            "canvas": "#FAFBFD",
+            "on-tertiary-fixed": "#1f1a19",
+            "dark-muted": "#AEAEB2",
+            "surface-bright": "#fdf8f8",
+            "surface-tint": "#5f5e60",
+            "info": "#1D4ED8",
+            "muted": "#6E6E73",
+            "atelier-ink-light": "#1D1C1A",
+            "surface-container-highest": "#e5e2e1",
+            "inverse-on-surface": "#f4f0ef",
+            "on-background": "#1c1b1b",
+            "on-tertiary-fixed-variant": "#4c4544",
+            "on-surface-variant": "#46464a",
+            "dark-canvas": "#000000",
+            "atelier-packshot": "#F7F7F5",
+            "inverse-primary": "#c8c6c8",
+            "danger-surface": "#FEF2F2",
+            "atelier-cyclorama": "#F4F0E8",
+            "tertiary": "#040302",
+            "tertiary-container": "#211c1b",
+            "secondary-container": "#e1dfe2",
+            "success-surface": "#ECFDF5",
+            "info-surface": "#EFF6FF",
+            "secondary-fixed": "#e4e2e5",
+            "surface-container-lowest": "#ffffff",
+            "inverse-surface": "#313030",
+            "success": "#065F46",
+            "error": "#ba1a1a",
+            "on-secondary-fixed-variant": "#464649",
+            "primary-fixed-dim": "#c8c6c8",
+            "surface-variant": "#e5e2e1",
+            "tertiary-fixed": "#ebe0de",
+            "on-secondary-fixed": "#1b1b1e",
+            "surface-tertiary": "#E8E8ED",
+            "surface-container-low": "#f7f3f2",
+            "background": "#fdf8f8",
+            "secondary-fixed-dim": "#c7c6c9",
+            "error-container": "#ffdad6",
+            "dark-elevated": "#1C1C1F",
+            "on-surface": "#1c1b1b",
+            "surface": "#F5F5F7",
+            "on-primary-container": "#868587",
+            "secondary": "#5e5e61",
+            "surface-container": "#f1edec",
+            "on-tertiary-container": "#8c8382",
+            "atelier-obsidian": "#141413",
+            "on-primary-fixed-variant": "#474649",
+            "primary-fixed": "#e4e2e4",
+            "on-tertiary": "#ffffff",
+            "dark-surface": "#161618",
+            "atelier-sand": "#D8C3A5",
+            "primary-container": "#1d1d1f"
+          },
+          "borderRadius": {
+            "DEFAULT": "0.25rem",
+            "lg": "0.5rem",
+            "xl": "0.75rem",
+            "full": "9999px"
+          },
+          "spacing": {
+            "2xl": "40px",
+            "lg": "24px",
+            "xs": "4px",
+            "touch": "48px",
+            "space-2xl": "40px",
+            "sm": "8px",
+            "space-lg": "24px",
+            "space-md": "16px",
+            "xl": "32px",
+            "space-xl": "32px",
+            "gutter": "16px",
+            "margin": "24px",
+            "space-sm": "8px",
+            "md": "16px",
+            "space-xs": "4px"
+          },
+          "fontFamily": {
+            "headline": [
+              "\"-apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Pretendard Variable', 'Pretendard', system-ui, sans-serif\""
+            ],
+            "kicker-caps": [
+              "\"-apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Pretendard Variable', 'Pretendard', system-ui, sans-serif\""
+            ],
+            "screen-title": [
+              "\"-apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Pretendard Variable', 'Pretendard', system-ui, sans-serif\""
+            ],
+            "hero": [
+              "\"-apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Pretendard Variable', 'Pretendard', system-ui, sans-serif\""
+            ],
+            "caption": [
+              "\"-apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Pretendard Variable', 'Pretendard', system-ui, sans-serif\""
+            ],
+            "label-md": [
+              "\"-apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Pretendard Variable', 'Pretendard', system-ui, sans-serif\""
+            ],
+            "mono-metric": [
+              "\"'JetBrains Mono', 'SFMono-Regular', Menlo, Consolas, ui-monospace, monospace\""
+            ],
+            "body-md": [
+              "\"-apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Pretendard Variable', 'Pretendard', system-ui, sans-serif\""
+            ]
+          },
+          "fontSize": {
+            "headline": [
+              "1.125rem",
+              {
+                "lineHeight": "1.24",
+                "letterSpacing": "-0.022em",
+                "fontWeight": "680"
+              }
+            ],
+            "kicker-caps": [
+              "0.6875rem",
+              {
+                "lineHeight": "1.2",
+                "letterSpacing": "0.085em",
+                "fontWeight": "700"
+              }
+            ],
+            "screen-title": [
+              "1.75rem",
+              {
+                "lineHeight": "1.12",
+                "letterSpacing": "-0.032em",
+                "fontWeight": "740"
+              }
+            ],
+            "hero": [
+              "2.25rem",
+              {
+                "lineHeight": "1.08",
+                "letterSpacing": "-0.034em",
+                "fontWeight": "750"
+              }
+            ],
+            "caption": [
+              "0.78rem",
+              {
+                "lineHeight": "1.42",
+                "letterSpacing": "-0.008em",
+                "fontWeight": "540"
+              }
+            ],
+            "label-md": [
+              "0.8125rem",
+              {
+                "lineHeight": "1.4",
+                "letterSpacing": "-0.01em",
+                "fontWeight": "640"
+              }
+            ],
+            "mono-metric": [
+              "0.8125rem",
+              {
+                "lineHeight": "1.3",
+                "letterSpacing": "0em",
+                "fontWeight": "600"
+              }
+            ],
+            "body-md": [
+              "0.9375rem",
+              {
+                "lineHeight": "1.48",
+                "letterSpacing": "-0.014em",
+                "fontWeight": "500"
+              }
+            ]
+          }
+        },
+      },
+    }
+  </script>
+<style>
+    .tabular-nums {
+      font-variant-numeric: tabular-nums;
+    }
+    @keyframes floatPopup {
+      0%, 100% { transform: translateY(0px); }
+      50% { transform: translateY(-4px); }
+    }
+    .animate-float-popup {
+      animation: floatPopup 2.6s ease-in-out infinite;
+    }
+    .animate-float-popup-delayed {
+      animation: floatPopup 2.6s ease-in-out 1.1s infinite;
+    }
+  </style>
+</head>
+<body class="h-screen w-screen overflow-hidden flex flex-col bg-background text-on-background select-none">
+<!-- 1. COMPACT TOP SIMULATION HUD BAR -->
+<header class="h-[6vh] min-h-[48px] shrink-0 w-full z-50 flex justify-between items-center px-6 py-2 bg-surface-container/90 dark:bg-dark-surface/90 backdrop-blur-md shadow-sm dark:shadow-none">
+<!-- Left: Game title badge & calendar/draft timer -->
+<div class="flex items-center gap-3">
+<div class="flex items-center gap-2">
+<span class="inline-flex items-center justify-center w-6 h-6 rounded-lg bg-primary text-on-primary font-mono-metric text-mono-metric">iN</span>
+<span class="font-headline text-headline text-primary dark:text-dark-ink tracking-tight font-bold">iNVTRY Corp. (/dev)</span>
+</div>
+<div class="hidden xl:flex items-center gap-2 px-2.5 py-1 rounded-full bg-surface-container-lowest/90 shadow-sm">
+<span class="w-1.5 h-1.5 rounded-full bg-success animate-pulse"></span>
+<span class="font-mono-metric text-mono-metric text-on-surface-variant tabular-nums">2026.12 · Week 1 · Next Nickname Draft Jan 1</span>
+</div>
+</div>
+<!-- Center: Four compact tabular numeric game gauges + playback controls -->
+<div class="flex items-center gap-3">
+<div class="flex items-center gap-2 px-3 py-1 rounded-full bg-surface-container-lowest/90 shadow-sm">
+<span class="font-mono-metric text-mono-metric text-primary tabular-nums">Tech 895</span>
+<span class="text-outline-variant">·</span>
+<span class="font-mono-metric text-mono-metric text-primary tabular-nums">Quality 98</span>
+<span class="text-outline-variant">·</span>
+<span class="font-mono-metric text-mono-metric text-primary tabular-nums">Quorum 18.0x</span>
+<span class="text-outline-variant">·</span>
+<span class="font-mono-metric text-mono-metric text-success tabular-nums">Morale 99%</span>
+</div>
+<div class="flex items-center gap-1 bg-surface-container-high/80 p-0.5 rounded-full">
+<button class="speed-btn flex items-center justify-center w-7 h-7 rounded-full text-on-surface-variant hover:bg-surface-container-lowest hover:text-primary active:scale-95 transition-all duration-150" data-speed="pause" title="Pause Simulation" type="button">
+<span class="material-symbols-outlined text-[16px]">pause</span>
+</button>
+<button class="speed-btn flex items-center gap-1 px-2.5 h-7 rounded-full bg-primary text-on-primary font-mono-metric text-mono-metric active:scale-95 transition-all duration-150" data-speed="1x" type="button">
+<span class="material-symbols-outlined text-[15px]">play_arrow</span>
+<span>1x</span>
+</button>
+<button class="speed-btn flex items-center gap-1 px-2.5 h-7 rounded-full text-on-surface-variant hover:bg-surface-container-lowest hover:text-primary font-mono-metric text-mono-metric active:scale-95 transition-all duration-150" data-speed="2x" type="button">
+<span class="material-symbols-outlined text-[15px]">fast_forward</span>
+<span>2x</span>
+</button>
+<button class="ml-1 px-3 h-7 rounded-full bg-atelier-sand/70 hover:bg-atelier-sand text-atelier-ink-light font-label-md text-label-md active:scale-95 transition-all duration-150" id="convene-board-btn" type="button">
+          Convene Board
+        </button>
+</div>
+</div>
+<!-- Right: Public Investor Live Sim badge & Chairman Sign-In lock button -->
+<div class="flex items-center gap-2">
+<span class="hidden lg:inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-info-surface text-info font-label-md text-label-md">
+<span class="w-1.5 h-1.5 rounded-full bg-info"></span>
+        Public Investor Live Sim
+      </span>
+<button class="flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-primary text-on-primary hover:bg-primary-container font-label-md text-label-md active:scale-95 transition-all duration-150 shadow-sm" id="governance-lock-btn" type="button">
+<span class="material-symbols-outlined text-[15px]">lock</span>
+<span>Chairman Sign-In (Byungoh Moon)</span>
+</button>
+</div>
+</header>
+<!-- 2. CENTRAL FULL-VIEWPORT ISOMETRIC PIXEL-ART OFFICE STAGE -->
+<main class="flex-1 relative overflow-hidden bg-atelier-cyclorama">
+<img class="w-full h-full object-cover object-center" src="https://lh3.googleusercontent.com/aida-public/AB6AXuDOMqIU9JAVI5g7raRRblfyPJAYTHxx3TYddAFYmCJqT90P5nwGEkLQUe3qaNxXSNUY_0A_6AkgGqXsKdvF6kBetfmDeOH_TRTNjbW1blr1DR7zHaGtvdEBU6XcFazM93ZxmjRUm3VT5WLk_P_gtOneSp7P98rQykc7duZqEnC5P_sX4sYA_OykJJzXf5S1HHFn6Wyss4zgiUcg5JsZX0e7s6khCb8frb4DWFkh7Cci2QCedlSINOFEGyU26n3Z2w0"/>
+<!-- Upper-Left Executive Corner -->
+<div class="absolute top-[10%] left-[8%] flex flex-col items-center pointer-events-auto cursor-pointer group" onclick="selectCharacter('Anchor')">
+<div class="px-2.5 py-0.5 rounded-full bg-primary text-on-primary font-label-md text-label-md shadow-md group-hover:scale-105 transition-transform">
+        Anchor (CEO · 2.0x)
+      </div>
+<div class="w-14 h-1.5 mt-1 rounded-full bg-surface-container-highest/90 overflow-hidden shadow-sm">
+<div class="h-full bg-success w-[92%]"></div>
+</div>
+</div>
+<div class="absolute top-[22%] left-[14%] flex flex-col items-center pointer-events-auto cursor-pointer group" onclick="selectCharacter('Mirror')">
+<!-- Comic Speech Bubble -->
+<div class="mb-1.5 px-2.5 py-1 rounded-xl bg-surface-container-lowest text-primary font-caption text-caption shadow-md relative">
+        Kudos to Prism!
+        <div class="absolute -bottom-1 left-1/2 -translate-x-1/2 w-2 h-2 bg-surface-container-lowest rotate-45"></div>
+</div>
+<div class="px-2 py-0.5 rounded-full bg-surface-container-lowest/95 text-primary font-label-md text-label-md shadow-md group-hover:scale-105 transition-transform">
+        Mirror (ARO · 1.5x)
+      </div>
+<div class="w-12 h-1.5 mt-1 rounded-full bg-surface-container-highest/90 overflow-hidden shadow-sm">
+<div class="h-full bg-success w-[88%]"></div>
+</div>
+<span class="mt-1 px-1.5 py-0.5 rounded bg-info-surface text-info font-mono-metric text-mono-metric shadow-sm animate-float-popup">+AUDIT 12</span>
+</div>
+<div class="absolute top-[15%] left-[24%] flex flex-col items-center pointer-events-auto cursor-pointer group" onclick="selectCharacter('Forge')">
+<div class="px-2 py-0.5 rounded-full bg-surface-container-lowest/95 text-primary font-label-md text-label-md shadow-md group-hover:scale-105 transition-transform">
+        Forge (CTO · 1.5x)
+      </div>
+<div class="w-12 h-1.5 mt-1 rounded-full bg-surface-container-highest/90 overflow-hidden shadow-sm">
+<div class="h-full bg-success w-[90%]"></div>
+</div>
+</div>
+<!-- Upper-Center Grand Boardroom -->
+<div class="absolute top-[12%] left-1/2 -translate-x-1/2 flex flex-col items-center">
+<div class="px-3.5 py-1 rounded-full bg-atelier-obsidian/90 text-dark-ink font-mono-metric text-mono-metric shadow-lg backdrop-blur-sm flex items-center gap-1.5">
+<span class="w-2 h-2 rounded-full bg-atelier-sand"></span>
+<span>18.0x Quorum</span>
+</div>
+</div>
+<!-- Central & Upper-Right 6-Studio Product Bay -->
+<div class="absolute top-[20%] right-[24%] flex flex-col items-center">
+<div class="flex items-center gap-1 mb-1 animate-float-popup-delayed">
+<span class="px-1.5 py-0.5 rounded bg-atelier-sand text-atelier-ink-light font-mono-metric text-mono-metric shadow-sm">+DESIGN 18</span>
+<span class="px-1.5 py-0.5 rounded bg-success-surface text-success font-mono-metric text-mono-metric shadow-sm">KUDOS +1</span>
+</div>
+<div class="px-2 py-0.5 rounded-full bg-surface-container-lowest/95 text-primary font-label-md text-label-md shadow-md">
+        Prism
+      </div>
+<div class="w-10 h-1.5 mt-1 rounded-full bg-surface-container-highest/90 overflow-hidden shadow-sm">
+<div class="h-full bg-success w-[94%]"></div>
+</div>
+</div>
+<div class="absolute top-[33%] right-[16%] flex flex-col items-center">
+<div class="mb-1.5 px-2.5 py-1 rounded-xl bg-surface-container-lowest text-primary font-caption text-caption shadow-md relative">
+        895 checks green!
+        <div class="absolute -bottom-1 left-1/2 -translate-x-1/2 w-2 h-2 bg-surface-container-lowest rotate-45"></div>
+</div>
+<div class="px-2 py-0.5 rounded-full bg-surface-container-lowest/95 text-primary font-label-md text-label-md shadow-md">
+        Aegis
+      </div>
+<div class="w-10 h-1.5 mt-1 rounded-full bg-surface-container-highest/90 overflow-hidden shadow-sm">
+<div class="h-full bg-success w-[96%]"></div>
+</div>
+<span class="mt-1 px-1.5 py-0.5 rounded bg-info-surface text-info font-mono-metric text-mono-metric shadow-sm animate-float-popup">+TECH 15</span>
+</div>
+<div class="absolute top-[25%] right-[10%] flex flex-col items-center">
+<div class="px-2 py-0.5 rounded-full bg-surface-container-lowest/95 text-primary font-label-md text-label-md shadow-md">Canvas</div>
+<div class="w-10 h-1.5 mt-1 rounded-full bg-surface-container-highest/90 overflow-hidden shadow-sm"><div class="h-full bg-success w-[85%]"></div></div>
+</div>
+<div class="absolute top-[42%] right-[27%] flex flex-col items-center">
+<div class="px-2 py-0.5 rounded-full bg-surface-container-lowest/95 text-primary font-label-md text-label-md shadow-md">Vault</div>
+<div class="w-10 h-1.5 mt-1 rounded-full bg-surface-container-highest/90 overflow-hidden shadow-sm"><div class="h-full bg-success w-[91%]"></div></div>
+</div>
+<div class="absolute top-[48%] right-[19%] flex flex-col items-center">
+<div class="px-2 py-0.5 rounded-full bg-surface-container-lowest/95 text-primary font-label-md text-label-md shadow-md">Voxel</div>
+<div class="w-10 h-1.5 mt-1 rounded-full bg-surface-container-highest/90 overflow-hidden shadow-sm"><div class="h-full bg-success w-[87%]"></div></div>
+</div>
+<div class="absolute top-[44%] right-[8%] flex flex-col items-center">
+<div class="px-2 py-0.5 rounded-full bg-surface-container-lowest/95 text-primary font-label-md text-label-md shadow-md">Conduit</div>
+<div class="w-10 h-1.5 mt-1 rounded-full bg-surface-container-highest/90 overflow-hidden shadow-sm"><div class="h-full bg-success w-[89%]"></div></div>
+</div>
+<!-- Lower-Left 4-Desk Business & Finance Corner -->
+<div class="absolute bottom-[20%] left-[12%] flex flex-col items-center">
+<div class="mb-1.5 px-2.5 py-1 rounded-xl bg-surface-container-lowest text-primary font-caption text-caption shadow-md relative">
+        Margin guard verified
+        <div class="absolute -bottom-1 left-1/2 -translate-x-1/2 w-2 h-2 bg-surface-container-lowest rotate-45"></div>
+</div>
+<div class="px-2 py-0.5 rounded-full bg-surface-container-lowest/95 text-primary font-label-md text-label-md shadow-md">Ledger</div>
+<div class="w-10 h-1.5 mt-1 rounded-full bg-surface-container-highest/90 overflow-hidden shadow-sm"><div class="h-full bg-success w-[93%]"></div></div>
+</div>
+<div class="absolute bottom-[14%] left-[22%] flex flex-col items-center">
+<div class="px-2 py-0.5 rounded-full bg-surface-container-lowest/95 text-primary font-label-md text-label-md shadow-md">Runway</div>
+<div class="w-10 h-1.5 mt-1 rounded-full bg-surface-container-highest/90 overflow-hidden shadow-sm"><div class="h-full bg-success w-[86%]"></div></div>
+</div>
+<div class="absolute bottom-[27%] left-[25%] flex flex-col items-center">
+<div class="px-2 py-0.5 rounded-full bg-surface-container-lowest/95 text-primary font-label-md text-label-md shadow-md">Pulse</div>
+<div class="w-10 h-1.5 mt-1 rounded-full bg-surface-container-highest/90 overflow-hidden shadow-sm"><div class="h-full bg-success w-[90%]"></div></div>
+</div>
+<div class="absolute bottom-[16%] left-[33%] flex flex-col items-center">
+<div class="px-2 py-0.5 rounded-full bg-surface-container-lowest/95 text-primary font-label-md text-label-md shadow-md">Bridge</div>
+<div class="w-10 h-1.5 mt-1 rounded-full bg-surface-container-highest/90 overflow-hidden shadow-sm"><div class="h-full bg-success w-[84%]"></div></div>
+</div>
+<!-- Lower-Right 3-Desk ARO Audit Corner -->
+<div class="absolute bottom-[18%] right-[26%] flex flex-col items-center">
+<div class="px-2 py-0.5 rounded-full bg-surface-container-lowest/95 text-primary font-label-md text-label-md shadow-md">Spark</div>
+<div class="w-10 h-1.5 mt-1 rounded-full bg-surface-container-highest/90 overflow-hidden shadow-sm"><div class="h-full bg-success w-[95%]"></div></div>
+</div>
+<div class="absolute bottom-[12%] right-[16%] flex flex-col items-center">
+<div class="px-2 py-0.5 rounded-full bg-surface-container-lowest/95 text-primary font-label-md text-label-md shadow-md">Weaver</div>
+<div class="w-10 h-1.5 mt-1 rounded-full bg-surface-container-highest/90 overflow-hidden shadow-sm"><div class="h-full bg-success w-[91%]"></div></div>
+</div>
+<div class="absolute bottom-[23%] right-[9%] flex flex-col items-center">
+<div class="px-2 py-0.5 rounded-full bg-surface-container-lowest/95 text-primary font-label-md text-label-md shadow-md">Gavel</div>
+<div class="w-10 h-1.5 mt-1 rounded-full bg-surface-container-highest/90 overflow-hidden shadow-sm"><div class="h-full bg-success w-[97%]"></div></div>
+</div>
+</main>
+<!-- 3. COMPACT BOTTOM CHARACTER INSPECTOR DOCK -->
+<footer class="h-[18vh] min-h-[136px] shrink-0 grid grid-cols-12 gap-4 px-5 py-3 bg-surface-container/95 backdrop-blur-md shadow-sm">
+<!-- Left (col-span-3): Pixel-art chibi character portrait & identity -->
+<div class="col-span-3 flex items-center gap-3.5 bg-surface-container-lowest rounded-xl p-2.5 shadow-sm">
+<img class="h-full max-h-[104px] aspect-square rounded-lg object-cover bg-atelier-packshot shrink-0" src="https://lh3.googleusercontent.com/aida-public/AB6AXuApFNVC3VybyegBPSWacqHOaNoi9nHieH7QSd5UXPvNfQj84-Fxma-HbShrkyJCwHDT_GJfGgF4T8UDEVNkMXV4B2Na1yr0Xb__47Zm7pTKpNJuMUIjJTmP2HadvsGMFqvJefbEE8tJM6RCGsR1DPy2FYKBc4gJ_-V5SQt_pNM9u8Xt2Hz7wly1kmZqCeX2lnPAFVl8yAEUMQ452XKWABn0buz4tllG9sGET65oTK1Hb72NZImDIuqiwPJUPhkXd6w"/>
+<div class="flex flex-col justify-center min-w-0">
+<span class="font-headline text-headline text-primary truncate">Julian 'Anchor' Vance · CEO · 2.0x</span>
+<div class="flex flex-wrap items-center gap-1.5 mt-1.5">
+<span class="px-2 py-0.5 rounded-full bg-surface-container-high text-on-surface-variant font-caption text-caption">Immutable Name</span>
+<span class="px-2 py-0.5 rounded-full bg-primary text-on-primary font-mono-metric text-mono-metric">Draft #1</span>
+</div>
+</div>
+</div>
+<!-- Center (col-span-5): Five compact horizontal character attribute gauges & live task -->
+<div class="col-span-5 flex flex-col justify-between bg-surface-container-lowest rounded-xl px-4 py-2.5 shadow-sm">
+<div class="grid grid-cols-5 gap-3">
+<div class="flex flex-col gap-1">
+<div class="flex justify-between items-center">
+<span class="font-caption text-caption text-on-surface-variant">Strategy</span>
+<span class="font-mono-metric text-mono-metric text-primary tabular-nums">98</span>
+</div>
+<div class="h-1.5 w-full rounded-full bg-surface-container-high overflow-hidden">
+<div class="h-full bg-primary w-[98%] rounded-full"></div>
+</div>
+</div>
+<div class="flex flex-col gap-1">
+<div class="flex justify-between items-center">
+<span class="font-caption text-caption text-on-surface-variant">Tech</span>
+<span class="font-mono-metric text-mono-metric text-primary tabular-nums">90</span>
+</div>
+<div class="h-1.5 w-full rounded-full bg-surface-container-high overflow-hidden">
+<div class="h-full bg-primary w-[90%] rounded-full"></div>
+</div>
+</div>
+<div class="flex flex-col gap-1">
+<div class="flex justify-between items-center">
+<span class="font-caption text-caption text-on-surface-variant">Design</span>
+<span class="font-mono-metric text-mono-metric text-primary tabular-nums">88</span>
+</div>
+<div class="h-1.5 w-full rounded-full bg-surface-container-high overflow-hidden">
+<div class="h-full bg-primary w-[88%] rounded-full"></div>
+</div>
+</div>
+<div class="flex flex-col gap-1">
+<div class="flex justify-between items-center">
+<span class="font-caption text-caption text-on-surface-variant">Audit</span>
+<span class="font-mono-metric text-mono-metric text-primary tabular-nums">94</span>
+</div>
+<div class="h-1.5 w-full rounded-full bg-surface-container-high overflow-hidden">
+<div class="h-full bg-primary w-[94%] rounded-full"></div>
+</div>
+</div>
+<div class="flex flex-col gap-1">
+<div class="flex justify-between items-center">
+<span class="font-caption text-caption text-on-surface-variant">Stamina</span>
+<span class="font-mono-metric text-mono-metric text-success tabular-nums">92%</span>
+</div>
+<div class="h-1.5 w-full rounded-full bg-surface-container-high overflow-hidden">
+<div class="h-full bg-success w-[92%] rounded-full"></div>
+</div>
+</div>
+</div>
+<div class="flex items-center justify-between gap-2 pt-1.5">
+<span class="font-label-md text-label-md text-primary truncate">Current Action: Reviewing Q4 margin guardrails with Ledger</span>
+<span class="shrink-0 px-2.5 py-0.5 rounded-full bg-success-surface text-success font-caption text-caption">ARO Kudos: Clean two-tier investor redaction</span>
+</div>
+</div>
+<!-- Right (col-span-4): Live Office Event Log -->
+<div class="col-span-4 flex flex-col justify-between bg-surface-container-lowest rounded-xl px-4 py-2.5 shadow-sm">
+<div class="flex items-center justify-between">
+<span class="font-kicker-caps text-kicker-caps text-on-surface-variant">Public Investor View: Raw KRW Ledger Masked</span>
+<span class="w-2 h-2 rounded-full bg-success"></span>
+</div>
+<div class="flex flex-col gap-1 font-mono-metric text-mono-metric text-on-surface-variant">
+<div class="truncate">[14:20] Aegis cleared 895 automated checks (+TECH 15)</div>
+<div class="truncate">[14:21] Mirror awarded KUDOS +1 to Prism (+DESIGN 18)</div>
+<div class="truncate text-primary">[14:22] Grand Boardroom 18.0x quorum ready</div>
+</div>
+</div>
+</footer>
+<script>
+    const speedButtons = document.querySelectorAll('.speed-btn');
+    speedButtons.forEach(btn => {
+      btn.addEventListener('click', () => {
+        speedButtons.forEach(b => {
+          b.classList.remove('bg-primary', 'text-on-primary');
+          b.classList.add('text-on-surface-variant');
+        });
+        btn.classList.add('bg-primary', 'text-on-primary');
+        btn.classList.remove('text-on-surface-variant');
+      });
+    });
+
+    function selectCharacter(name) {
+      // Lightweight spatial selection feedback
+      console.log('Selected sprite:', name);
+    }
+  </script>
+</body></html>

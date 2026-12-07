@@ -1691,6 +1691,7 @@ async function proxyApiRequest(request, env, fetchImpl) {
 
   const isOpsOrAdminRoute =
     incomingUrl.pathname.startsWith('/api/admin/') || incomingUrl.pathname.startsWith('/api/ops/');
+  const isDevHqRoute = incomingUrl.pathname.startsWith('/api/dev-hq/');
   const isMcpOrOAuthRoute = MCP_AND_OAUTH_EXACT_PATHS.has(incomingUrl.pathname);
   const allowedProxyHeaders = [
     'accept',
@@ -1705,6 +1706,7 @@ async function proxyApiRequest(request, env, fetchImpl) {
     'x-demo-mode',
     'x-profile-key',
     ...(isOpsOrAdminRoute ? ['x-cbt-batch-token', 'x-ops-token'] : []),
+    ...(isDevHqRoute ? ['x-chairman-token'] : []),
   ];
   const forwardHeaders = buildForwardedProxyHeaders(request, incomingUrl, allowedProxyHeaders);
 
@@ -1829,10 +1831,13 @@ export function createWorkerHandler(fetchImpl = fetch) {
     async fetch(request, env = {}, ctx = null) {
       const url = new URL(request.url);
 
-      // Canonicalize www.ainvtry.com/app* -> https://ainvtry.com/app* so OAuth cookies & redirect_uri stay single-origin
+      // Canonicalize www.ainvtry.com/app* & /dev* -> https://ainvtry.com so OAuth cookies & redirect_uri stay single-origin
       if (
         url.hostname.toLowerCase() === 'www.ainvtry.com' &&
-        (url.pathname === '/app' || url.pathname.startsWith('/app/'))
+        (url.pathname === '/app' ||
+          url.pathname.startsWith('/app/') ||
+          url.pathname === '/dev' ||
+          url.pathname.startsWith('/dev/'))
       ) {
         return new Response(null, {
           status: 301,
@@ -2066,6 +2071,32 @@ export function createWorkerHandler(fetchImpl = fetch) {
           return new Response(appAssetRes.body, {
             status: appAssetRes.status,
             statusText: appAssetRes.statusText,
+            headers,
+          });
+        }
+
+        const isDevHqEntry =
+          url.pathname === '/dev' ||
+          url.pathname === '/dev/' ||
+          url.pathname === '/dev/index.html';
+        if (isDevHqEntry) {
+          const devAssetReq =
+            url.pathname === '/dev'
+              ? new Request(new URL(`/dev/${url.search}`, url.origin), request)
+              : request;
+          const devAssetRes = await env.ASSETS.fetch(devAssetReq);
+          const headers = new Headers(devAssetRes.headers);
+          headers.set('Cache-Control', 'no-store, no-cache, must-revalidate');
+          headers.set('X-Frame-Options', 'DENY');
+          headers.set('Cross-Origin-Opener-Policy', 'same-origin-allow-popups');
+          headers.set('Content-Security-Policy', APP_FULL_CSP);
+          headers.set('X-Content-Type-Options', 'nosniff');
+          headers.set('Referrer-Policy', 'strict-origin-when-cross-origin');
+          headers.set('X-Robots-Tag', 'noindex, nofollow, noarchive, nosnippet, noai, noimageai');
+          headers.set('Vary', 'User-Agent');
+          return new Response(devAssetRes.body, {
+            status: devAssetRes.status,
+            statusText: devAssetRes.statusText,
             headers,
           });
         }
