@@ -117,8 +117,8 @@
 
   .site-hero-inception {
     margin-top: 12px;
-    padding: 4px 12px 4px 6px;
-    gap: 8px;
+    padding: 5px 10px 7px;
+    gap: 2px;
   }
 
   .site-hero-inception-badge {
@@ -126,7 +126,7 @@
   }
 
   .site-hero-inception-label {
-    font-size: 0.68rem;
+    font-size: 0.64rem;
   }
 
   .site-hero-proof-strip {

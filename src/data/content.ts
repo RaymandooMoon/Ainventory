@@ -3609,7 +3609,7 @@ export const SITE_COPY: Readonly<Record<SiteLang, SiteCopy>> = {
     },
     inception: {
       badgeAlt: 'NVIDIA Inception Program 공식 멤버 배지',
-      heroLabel: '공식 선정 멤버',
+      heroLabel: 'Official Member',
       cardEyebrow: 'PROGRAM MEMBERSHIP',
       cardTitle: 'NVIDIA Inception Program',
       cardBody:
