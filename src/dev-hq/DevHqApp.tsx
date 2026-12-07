@@ -58,13 +58,14 @@ export const DevHqApp: React.FC = () => {
   const localeRef = useRef<DevHqLocale>(locale);
   const selectedIdRef = useRef<string>(selectedActorId);
   const chairmanTokenRef = useRef<string>('');
+  const isInitialMobile = typeof window !== 'undefined' && window.innerWidth < 768;
   const cameraRef = useRef<OfficeSimCamera>({
-    x: 35,
-    y: 268,
-    zoom: typeof window !== 'undefined' && window.innerWidth < 768 ? 0.66 : 0.96,
-    targetX: 35,
-    targetY: 268,
-    targetZoom: typeof window !== 'undefined' && window.innerWidth < 768 ? 0.66 : 0.96,
+    x: isInitialMobile ? 48 : 70,
+    y: isInitialMobile ? 70 : 88,
+    zoom: isInitialMobile ? 0.52 : 0.74,
+    targetX: isInitialMobile ? 48 : 70,
+    targetY: isInitialMobile ? 70 : 88,
+    targetZoom: isInitialMobile ? 0.52 : 0.74,
   });
   const dragRef = useRef<{
     active: boolean;

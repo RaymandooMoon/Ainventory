@@ -136,12 +136,12 @@ export function getCameraPresetForZone(zone: DevHqCameraZone, isMobile: boolean)
   targetY: number;
   targetZoom: number;
 } {
-  const baseZoom = isMobile ? 0.66 : 0.96;
-  if (zone === 'BOARDROOM') return { targetX: -36, targetY: 105, targetZoom: baseZoom * 1.26 };
-  if (zone === 'CTO') return { targetX: 255, targetY: 280, targetZoom: baseZoom * 1.15 };
-  if (zone === 'CEO') return { targetX: -260, targetY: 270, targetZoom: baseZoom * 1.15 };
-  if (zone === 'ARO') return { targetX: 10, targetY: 390, targetZoom: baseZoom * 1.16 };
-  return { targetX: 35, targetY: 268, targetZoom: baseZoom };
+  const baseZoom = isMobile ? 0.52 : 0.74;
+  if (zone === 'BOARDROOM') return { targetX: -36, targetY: 48, targetZoom: baseZoom * 1.48 };
+  if (zone === 'CTO') return { targetX: 255, targetY: 165, targetZoom: baseZoom * 1.35 };
+  if (zone === 'CEO') return { targetX: -220, targetY: 175, targetZoom: baseZoom * 1.35 };
+  if (zone === 'ARO') return { targetX: 20, targetY: 270, targetZoom: baseZoom * 1.36 };
+  return { targetX: isMobile ? 48 : 70, targetY: isMobile ? 70 : 88, targetZoom: baseZoom };
 }
 
 function tileKey(tx: number, ty: number): string {

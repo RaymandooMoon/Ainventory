@@ -1,7 +1,9 @@
 /**
  * Dual-Skin Isometric Office Canvas Renderer (`Variant C: 16-Bit Pixel-Art Tycoon` & `Variant D: 2.5D Clay Diorama`).
- * Renders the `24x18` cutaway headquarters, desks, digital garment racks, Grand Boardroom, espresso lounge,
- * and 16 self-designed employee characters with stamina gauges, floating stat popups, and speech bubbles.
+ * Faithfully renders Stitch Variant C & Variant D architectural cutaway walls, panoramic windows,
+ * glass interior partitions, dual-monitor workstations with chairs, 3D garment racks & mannequins,
+ * Grand Boardroom table & whiteboards, Espresso & ARO Trophy lounge, potted plants, high-craft
+ * chibi/clay characters, and collision-free nameplates & popups.
  */
 
 import type {
@@ -22,15 +24,15 @@ import {
 } from './officeSimEngine';
 
 const HAIR_HEX: Record<string, string> = {
-  'obsidian-silver-streak': '#22242A',
-  'obsidian-black': '#18181B',
+  'obsidian-silver-streak': '#252830',
+  'obsidian-black': '#1D1E24',
   'silver-ash': '#A1A1AA',
-  'deep-chestnut': '#5C3A28',
-  'warm-espresso': '#432C20',
+  'deep-chestnut': '#5B3A29',
+  'warm-espresso': '#442C20',
   'graphite-grey': '#52525B',
   'midnight-navy-tint': '#1E293B',
   'dark-walnut': '#3F2E23',
-  'deep-espresso-charcoal': '#2B2625',
+  'deep-espresso-charcoal': '#2C2624',
   'platinum-ash': '#D4D4D8',
   'smoky-taupe': '#78716C',
   'ink-slate': '#334155',
@@ -40,23 +42,59 @@ const HAIR_HEX: Record<string, string> = {
 };
 
 const OUTFIT_HEX: Record<string, string> = {
-  'charcoal-double-breasted-blazer': '#1F2937',
-  'ivory-lapel-trench-blazer': '#EAE6DF',
-  'charcoal-mockneck-atelier-blazer': '#27272A',
-  'linen-ivory-draped-cardigan': '#E7E2D8',
-  'slate-utility-overshirt': '#475569',
+  'charcoal-double-breasted-blazer': '#2B3442',
+  'ivory-lapel-trench-blazer': '#EAE4DA',
+  'charcoal-mockneck-atelier-blazer': '#2A2B30',
+  'linen-ivory-draped-cardigan': '#E5DFD4',
+  'slate-utility-overshirt': '#4A596B',
   'monochrome-knit-polo': '#3F3F46',
-  'jet-black-high-collar-jacket': '#111827',
-  'heather-grey-hooded-workshirt': '#6B7280',
-  'pinstripe-graphite-waistcoat': '#334155',
-  'stone-grey-merino-crewneck': '#78716C',
-  'structured-midnight-turtleneck-suit': '#1E2430',
-  'monochrome-bomber-over-mockneck': '#374151',
-  'light-stone-tailored-jacket': '#D6D0C4',
-  'slate-cardigan-over-crisp-shirt': '#4B5563',
-  'charcoal-mandarin-collar-vest': '#2E3440',
-  'double-breasted-onyx-suit': '#18181B',
+  'jet-black-high-collar-jacket': '#1B202A',
+  'heather-grey-hooded-workshirt': '#6E7480',
+  'pinstripe-graphite-waistcoat': '#364152',
+  'stone-grey-merino-crewneck': '#7C766E',
+  'structured-midnight-turtleneck-suit': '#222938',
+  'monochrome-bomber-over-mockneck': '#3A4350',
+  'light-stone-tailored-jacket': '#D7D0C4',
+  'slate-cardigan-over-crisp-shirt': '#4E5866',
+  'charcoal-mandarin-collar-vest': '#303744',
+  'double-breasted-onyx-suit': '#1F2026',
 };
+
+const POTTED_PLANT_TILES: ReadonlyArray<[number, number]> = [
+  [1, 1],
+  [7, 1],
+  [10, 1],
+  [15, 1],
+  [1, 10],
+  [18, 10],
+  [18, 16],
+  [7, 16],
+  [15, 16],
+];
+
+interface LabelRect {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+}
+
+function rectsOverlap(a: LabelRect, b: LabelRect): boolean {
+  return a.x < b.x + b.w + 4 && a.x + a.w + 4 > b.x && a.y < b.y + b.h + 2 && a.y + a.h + 2 > b.y;
+}
+
+function placeNonOverlappingRect(desired: LabelRect, placed: LabelRect[]): LabelRect {
+  const candidate = { ...desired };
+  for (let attempt = 0; attempt < 6; attempt += 1) {
+    if (!placed.some((p) => rectsOverlap(candidate, p))) {
+      placed.push(candidate);
+      return candidate;
+    }
+    candidate.y -= desired.h + 4;
+  }
+  placed.push(candidate);
+  return candidate;
+}
 
 function drawIsoDiamond(
   ctx: CanvasRenderingContext2D,
@@ -65,7 +103,8 @@ function drawIsoDiamond(
   hw: number,
   hh: number,
   fill: string,
-  stroke?: string
+  stroke?: string,
+  lineWidth = 1
 ) {
   ctx.beginPath();
   ctx.moveTo(sx, sy - hh);
@@ -77,7 +116,7 @@ function drawIsoDiamond(
   ctx.fill();
   if (stroke) {
     ctx.strokeStyle = stroke;
-    ctx.lineWidth = 1;
+    ctx.lineWidth = lineWidth;
     ctx.stroke();
   }
 }
@@ -105,6 +144,7 @@ function drawIsoBox(
   ctx.fill();
   if (strokeColor) {
     ctx.strokeStyle = strokeColor;
+    ctx.lineWidth = 1;
     ctx.stroke();
   }
 
@@ -119,6 +159,7 @@ function drawIsoBox(
   ctx.fill();
   if (strokeColor) {
     ctx.strokeStyle = strokeColor;
+    ctx.lineWidth = 1;
     ctx.stroke();
   }
 
@@ -133,60 +174,71 @@ function resolveTileFill(
 ): { fill: string; stroke: string } {
   const room = OFFICE_ROOMS.find((r) => tx >= r.x1 && tx <= r.x2 && ty >= r.y1 && ty <= r.y2);
   const checker = (tx + ty) % 2 === 0;
+  const plank = tx % 2 === 0;
 
   if (skin === 'pixel-tycoon') {
     if (!room) {
+      // Warm oatmeal corridor tiles matching Stitch Variant C
       return {
-        fill: checker ? '#DDD3C2' : '#D5C9B6',
-        stroke: 'rgba(84, 70, 54, 0.22)',
+        fill: checker ? '#E8E1D3' : '#DFD7C7',
+        stroke: 'rgba(110, 96, 78, 0.2)',
       };
     }
     if (room.floorTone === 'boardroom') {
-      return { fill: checker ? '#D7E2E8' : '#CCD9E0', stroke: 'rgba(65, 88, 104, 0.25)' };
+      return { fill: checker ? '#DFE8EE' : '#D5E1E8', stroke: 'rgba(72, 96, 112, 0.22)' };
+    }
+    if (room.id === 'ENGINE_CORE') {
+      // Dark architectural 3D Atelier studio floor matching Stitch Variant C right-hand wardrobe studio
+      return { fill: checker ? '#4F555E' : '#474D56', stroke: 'rgba(20, 24, 30, 0.36)' };
     }
     if (room.floorTone === 'exec') {
-      return { fill: checker ? '#C9B393' : '#C0A886', stroke: 'rgba(78, 60, 38, 0.28)' };
+      return { fill: plank ? '#D5B895' : '#CCA982', stroke: 'rgba(104, 76, 46, 0.24)' };
     }
     if (room.floorTone === 'cto') {
-      return { fill: checker ? '#E5E5EA' : '#DCDCE2', stroke: 'rgba(60, 60, 67, 0.2)' };
+      return { fill: checker ? '#EAEAEF' : '#E1E1E8', stroke: 'rgba(72, 74, 86, 0.18)' };
     }
     if (room.floorTone === 'lounge') {
-      return { fill: checker ? '#D2BA9A' : '#C8AE8C', stroke: 'rgba(84, 65, 44, 0.26)' };
+      return { fill: plank ? '#CFAF89' : '#C5A27B', stroke: 'rgba(92, 68, 42, 0.25)' };
     }
-    return { fill: checker ? '#ECE6DC' : '#E3DDD1', stroke: 'rgba(80, 72, 60, 0.2)' };
+    return { fill: plank ? '#DFC7A9' : '#D6BC9B', stroke: 'rgba(102, 78, 52, 0.22)' };
   }
 
-  // Variant D: 2.5D Porcelain-Clay Architectural Maquette
+  // Variant D: 2.5D Porcelain-Clay & Sunlit Wood Architectural Diorama matching Stitch Variant D
   if (!room) {
     return {
-      fill: checker ? '#EAE5DC' : '#E5DFD5',
-      stroke: 'rgba(29, 29, 31, 0.08)',
+      fill: checker ? '#EDE8DF' : '#E7E1D6',
+      stroke: 'rgba(29, 29, 31, 0.06)',
     };
   }
   if (room.floorTone === 'boardroom') {
-    return { fill: '#F3F1EC', stroke: 'rgba(29, 29, 31, 0.1)' };
+    return { fill: '#F4F1EA', stroke: 'rgba(29, 29, 31, 0.07)' };
+  }
+  if (room.id === 'ENGINE_CORE' || room.floorTone === 'lounge') {
+    return { fill: plank ? '#DFD3C2' : '#D8CBB8', stroke: 'rgba(92, 74, 52, 0.1)' };
   }
   if (room.floorTone === 'cto') {
-    return { fill: '#EFEDE8', stroke: 'rgba(29, 29, 31, 0.09)' };
+    return { fill: '#F1EEE8', stroke: 'rgba(29, 29, 31, 0.06)' };
   }
-  return { fill: '#F5F2EB', stroke: 'rgba(29, 29, 31, 0.08)' };
+  return { fill: plank ? '#EFE8DC' : '#EAE2D5', stroke: 'rgba(92, 74, 52, 0.08)' };
 }
 
-function drawBackCutawayWalls(
+function drawCutawayPerimeterAndPartitions(
   ctx: CanvasRenderingContext2D,
   camera: OfficeSimCamera,
   vpW: number,
   vpH: number,
   skin: DevHqSkinMode
 ) {
-  const wallH = 38 * camera.zoom;
-  const hw = HALF_TILE_W * camera.zoom;
-  const hh = HALF_TILE_H * camera.zoom;
+  const z = camera.zoom;
+  const wallH = (skin === 'pixel-tycoon' ? 46 : 42) * z;
+  const hw = HALF_TILE_W * z;
+  const hh = HALF_TILE_H * z;
   const isPixel = skin === 'pixel-tycoon';
 
+  // Back-Right Perimeter Wall (ty = 0) with panoramic studio windows
   for (let tx = 0; tx < GRID_COLS; tx += 1) {
     const p = worldToScreen(tx, 0, 0, camera, vpW, vpH);
-    const hasWindow = tx >= 2 && tx <= 6 || (tx >= 11 && tx <= 15);
+    const hasWindow = (tx >= 2 && tx <= 6) || (tx >= 11 && tx <= 14) || (tx >= 18 && tx <= 21);
     drawIsoBox(
       ctx,
       p.sx,
@@ -194,13 +246,29 @@ function drawBackCutawayWalls(
       hw * 0.96,
       hh * 0.96,
       wallH,
-      isPixel ? '#F3EEE5' : '#FAF8F5',
-      isPixel ? '#D8CFC0' : '#E5E0D7',
-      hasWindow ? (isPixel ? '#BFD6E6' : '#DCE6EC') : isPixel ? '#E5DDD0' : '#EFECE6',
-      isPixel ? '#4A433B' : 'rgba(29,29,31,0.14)'
+      isPixel ? '#F7F3EB' : '#2C2D32',
+      isPixel ? '#CFC5B4' : '#3E4047',
+      isPixel ? '#EAE2D5' : '#ECE7DE',
+      isPixel ? '#4E4439' : 'rgba(29,29,31,0.16)'
     );
+
+    if (hasWindow) {
+      // Glowing daylight window pane on inner right face
+      ctx.beginPath();
+      ctx.moveTo(p.sx + hw * 0.12, p.sy + hh * 0.85 - wallH * 0.24);
+      ctx.lineTo(p.sx + hw * 0.86, p.sy + hh * 0.14 - wallH * 0.24);
+      ctx.lineTo(p.sx + hw * 0.86, p.sy + hh * 0.14 - wallH * 0.78);
+      ctx.lineTo(p.sx + hw * 0.12, p.sy + hh * 0.85 - wallH * 0.78);
+      ctx.closePath();
+      ctx.fillStyle = isPixel ? '#CBE3F4' : '#DCE9F2';
+      ctx.fill();
+      ctx.strokeStyle = isPixel ? '#64748B' : '#94A3B8';
+      ctx.lineWidth = Math.max(1, 1.1 * z);
+      ctx.stroke();
+    }
   }
 
+  // Back-Left Perimeter Wall (tx = 0) with tall panoramic windows
   for (let ty = 1; ty < GRID_ROWS; ty += 1) {
     const p = worldToScreen(0, ty, 0, camera, vpW, vpH);
     const hasWindow = (ty >= 2 && ty <= 6) || (ty >= 11 && ty <= 15);
@@ -211,12 +279,150 @@ function drawBackCutawayWalls(
       hw * 0.96,
       hh * 0.96,
       wallH,
-      isPixel ? '#F3EEE5' : '#FAF8F5',
-      hasWindow ? (isPixel ? '#B8D0E0' : '#D8E2E8') : isPixel ? '#D8CFC0' : '#E5E0D7',
-      isPixel ? '#E5DDD0' : '#EFECE6',
-      isPixel ? '#4A433B' : 'rgba(29,29,31,0.14)'
+      isPixel ? '#F7F3EB' : '#2C2D32',
+      isPixel ? '#DDD4C5' : '#E5DFD5',
+      isPixel ? '#CFC5B4' : '#3A3C42',
+      isPixel ? '#4E4439' : 'rgba(29,29,31,0.16)'
     );
+
+    if (hasWindow) {
+      ctx.beginPath();
+      ctx.moveTo(p.sx - hw * 0.86, p.sy + hh * 0.14 - wallH * 0.24);
+      ctx.lineTo(p.sx - hw * 0.12, p.sy + hh * 0.85 - wallH * 0.24);
+      ctx.lineTo(p.sx - hw * 0.12, p.sy + hh * 0.85 - wallH * 0.78);
+      ctx.lineTo(p.sx - hw * 0.86, p.sy + hh * 0.14 - wallH * 0.78);
+      ctx.closePath();
+      ctx.fillStyle = isPixel ? '#C2DDF0' : '#D6E5F0';
+      ctx.fill();
+      ctx.strokeStyle = isPixel ? '#64748B' : '#94A3B8';
+      ctx.lineWidth = Math.max(1, 1.1 * z);
+      ctx.stroke();
+    }
   }
+
+  // Interior Low Cutaway Glass & Drywall Partitions separating major wings (leaves doorways at corridors)
+  const drawLowDivider = (tx1: number, ty1: number, tx2: number, ty2: number, glass = true) => {
+    const a = worldToScreen(tx1, ty1, 0, camera, vpW, vpH);
+    const b = worldToScreen(tx2, ty2, 0, camera, vpW, vpH);
+    const h = (glass ? 22 : 18) * z;
+    ctx.save();
+    ctx.beginPath();
+    ctx.moveTo(a.sx, a.sy);
+    ctx.lineTo(b.sx, b.sy);
+    ctx.lineTo(b.sx, b.sy - h);
+    ctx.lineTo(a.sx, a.sy - h);
+    ctx.closePath();
+    ctx.fillStyle = glass
+      ? isPixel
+        ? 'rgba(186, 214, 232, 0.34)'
+        : 'rgba(220, 232, 240, 0.42)'
+      : isPixel
+        ? 'rgba(232, 224, 210, 0.88)'
+        : 'rgba(242, 238, 231, 0.9)';
+    ctx.fill();
+    ctx.strokeStyle = isPixel ? '#5A5046' : 'rgba(40, 42, 48, 0.38)';
+    ctx.lineWidth = Math.max(1.2, 1.6 * z);
+    ctx.stroke();
+
+    // Top architectural rail cap
+    ctx.beginPath();
+    ctx.moveTo(a.sx, a.sy - h);
+    ctx.lineTo(b.sx, b.sy - h);
+    ctx.strokeStyle = isPixel ? '#3E362E' : '#2C2D32';
+    ctx.lineWidth = Math.max(1.8, 2.4 * z);
+    ctx.stroke();
+    ctx.restore();
+  };
+
+  // Boardroom / Executive divider & CTO / Finance wing dividers
+  drawLowDivider(7.6, 1, 7.6, 4.4, true);
+  drawLowDivider(1, 4.6, 3.6, 4.6, true);
+  drawLowDivider(9.6, 1, 9.6, 7.2, true);
+  drawLowDivider(16.6, 1, 16.6, 7.2, false);
+  drawLowDivider(1, 9.5, 7.4, 9.5, true);
+  drawLowDivider(9.6, 9.5, 15.5, 9.5, true);
+}
+
+function drawPottedPlant(
+  ctx: CanvasRenderingContext2D,
+  tx: number,
+  ty: number,
+  camera: OfficeSimCamera,
+  vpW: number,
+  vpH: number,
+  skin: DevHqSkinMode
+) {
+  const z = camera.zoom;
+  const p = worldToScreen(tx, ty, 0, camera, vpW, vpH);
+  const isPixel = skin === 'pixel-tycoon';
+
+  // Shadow
+  ctx.fillStyle = 'rgba(0,0,0,0.14)';
+  ctx.beginPath();
+  ctx.ellipse(p.sx, p.sy, 8 * z, 4 * z, 0, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Ceramic pot
+  drawIsoBox(
+    ctx,
+    p.sx,
+    p.sy,
+    6.5 * z,
+    3.5 * z,
+    7 * z,
+    isPixel ? '#D6CFC4' : '#FAF8F5',
+    isPixel ? '#A89F92' : '#E2DDD5',
+    isPixel ? '#BEB5A8' : '#EEEAE2',
+    isPixel ? '#3E362E' : 'rgba(29,29,31,0.16)'
+  );
+
+  // Lush foliage clusters
+  const greens = isPixel ? ['#2E7D32', '#43A047', '#66BB6A'] : ['#4A6B49', '#5E825C', '#7BA078'];
+  const offsets: ReadonlyArray<[number, number, number]> = [
+    [-4, -12, 5.5],
+    [4, -11, 5.2],
+    [0, -16, 6.2],
+  ];
+  offsets.forEach(([ox, oy, r], idx) => {
+    ctx.beginPath();
+    ctx.arc(p.sx + ox * z, p.sy + oy * z, r * z, 0, Math.PI * 2);
+    ctx.fillStyle = greens[idx % greens.length];
+    ctx.fill();
+    if (isPixel) {
+      ctx.strokeStyle = '#1B4332';
+      ctx.lineWidth = Math.max(0.8, 1 * z);
+      ctx.stroke();
+    }
+  });
+}
+
+function drawOfficeChair(
+  ctx: CanvasRenderingContext2D,
+  sx: number,
+  sy: number,
+  z: number,
+  skin: DevHqSkinMode
+) {
+  const isPixel = skin === 'pixel-tycoon';
+  // Chair base wheel cross
+  ctx.strokeStyle = '#3F3F46';
+  ctx.lineWidth = Math.max(1, 1.4 * z);
+  ctx.beginPath();
+  ctx.moveTo(sx - 5 * z, sy);
+  ctx.lineTo(sx + 5 * z, sy);
+  ctx.moveTo(sx, sy - 2.5 * z);
+  ctx.lineTo(sx, sy + 2.5 * z);
+  ctx.stroke();
+
+  // Seat cushion & backrest
+  ctx.fillStyle = isPixel ? '#3B4252' : '#4A4B52';
+  ctx.beginPath();
+  ctx.ellipse(sx, sy - 4.5 * z, 6.5 * z, 3.6 * z, 0, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.fillStyle = isPixel ? '#2E3440' : '#35363B';
+  ctx.beginPath();
+  ctx.roundRect(sx - 5 * z, sy - 13 * z, 10 * z, 8 * z, 3 * z);
+  ctx.fill();
 }
 
 function drawSpecialRoomProps(
@@ -231,29 +437,77 @@ function drawSpecialRoomProps(
   const z = camera.zoom;
   const isPixel = skin === 'pixel-tycoon';
 
-  // 1. Grand Boardroom Circular Glass Table (center at tx=4, ty=2.5)
+  // 1. Grand Boardroom Circular Glass Table + 6 Swivel Chairs + Wall Whiteboard (tx=4, ty=2.5)
   const tablePos = worldToScreen(4, 2.5, 0, camera, vpW, vpH);
+
+  // Back-wall whiteboard with strategy chart bars
+  const wbPos = worldToScreen(5.2, 0.35, 0, camera, vpW, vpH);
+  ctx.save();
+  ctx.fillStyle = '#FFFFFF';
+  ctx.strokeStyle = isPixel ? '#334155' : '#94A3B8';
+  ctx.lineWidth = Math.max(1.2, 1.6 * z);
+  ctx.beginPath();
+  ctx.roundRect(wbPos.sx - 20 * z, wbPos.sy - 36 * z, 40 * z, 22 * z, 3 * z);
+  ctx.fill();
+  ctx.stroke();
+  // Mini bar chart on whiteboard
+  const bars = [
+    ['#3B82F6', 7],
+    ['#10B981', 12],
+    ['#F59E0B', 9],
+    ['#6366F1', 14],
+  ] as const;
+  bars.forEach(([col, h], idx) => {
+    ctx.fillStyle = col;
+    ctx.fillRect(wbPos.sx - 13 * z + idx * 7 * z, wbPos.sy - 18 * z - h * z, 4.5 * z, h * z);
+  });
+  ctx.restore();
+
+  // Concentric terrazzo ring in Variant D
   if (!isPixel) {
     ctx.save();
     ctx.setLineDash([4 * z, 4 * z]);
-    ctx.strokeStyle = 'rgba(29, 29, 31, 0.24)';
-    ctx.lineWidth = 1.5 * z;
+    ctx.strokeStyle = 'rgba(29, 29, 31, 0.18)';
+    ctx.lineWidth = 1.4 * z;
     ctx.beginPath();
-    ctx.ellipse(tablePos.sx, tablePos.sy, 84 * z, 42 * z, 0, 0, Math.PI * 2);
+    ctx.ellipse(tablePos.sx, tablePos.sy, 86 * z, 43 * z, 0, 0, Math.PI * 2);
     ctx.stroke();
     ctx.restore();
   }
+
+  // Conference chairs around table
+  const chairAngles = [-2.5, -1.6, -0.7, 0.5, 1.5, 2.5];
+  for (const ang of chairAngles) {
+    const cx = tablePos.sx + Math.cos(ang) * 62 * z;
+    const cy = tablePos.sy + Math.sin(ang) * 30 * z;
+    drawOfficeChair(ctx, cx, cy, z * 0.9, skin);
+  }
+
+  // Table pedestal shadow + pedestal
+  ctx.fillStyle = 'rgba(0,0,0,0.18)';
   ctx.beginPath();
-  ctx.ellipse(tablePos.sx, tablePos.sy - 10 * z, 56 * z, 28 * z, 0, 0, Math.PI * 2);
-  ctx.fillStyle = isPixel ? 'rgba(176, 208, 226, 0.88)' : 'rgba(120, 120, 126, 0.82)';
+  ctx.ellipse(tablePos.sx, tablePos.sy + 2 * z, 52 * z, 24 * z, 0, 0, Math.PI * 2);
   ctx.fill();
-  ctx.strokeStyle = isPixel ? '#334155' : 'rgba(255,255,255,0.6)';
+  ctx.fillStyle = '#3F3F46';
+  ctx.fillRect(tablePos.sx - 6 * z, tablePos.sy - 12 * z, 12 * z, 14 * z);
+
+  // Frosted Glass Tabletop
+  ctx.beginPath();
+  ctx.ellipse(tablePos.sx, tablePos.sy - 12 * z, 54 * z, 26 * z, 0, 0, Math.PI * 2);
+  ctx.fillStyle = isPixel ? 'rgba(182, 214, 232, 0.92)' : 'rgba(130, 134, 142, 0.86)';
+  ctx.fill();
+  ctx.strokeStyle = isPixel ? '#334155' : 'rgba(255,255,255,0.68)';
   ctx.lineWidth = isPixel ? 2 : 1.5;
   ctx.stroke();
+  // Specular highlight arc
+  ctx.beginPath();
+  ctx.ellipse(tablePos.sx - 12 * z, tablePos.sy - 16 * z, 22 * z, 9 * z, -0.15, 0, Math.PI * 2);
+  ctx.fillStyle = 'rgba(255,255,255,0.28)';
+  ctx.fill();
 
   // Boardroom Quorum Badge
   ctx.save();
-  ctx.font = `600 ${Math.max(10, Math.round(11 * z))}px -apple-system, BlinkMacSystemFont, sans-serif`;
+  ctx.font = `700 ${Math.max(9.5, Math.round(10.5 * z))}px -apple-system, BlinkMacSystemFont, sans-serif`;
   const qText = state.boardVote.active
     ? `${state.boardVote.talliedWeight.toFixed(1)}x / 18.0x`
     : locale === 'ko'
@@ -262,72 +516,155 @@ function drawSpecialRoomProps(
   const qw = ctx.measureText(qText).width + 16 * z;
   ctx.fillStyle = '#18181B';
   ctx.beginPath();
-  ctx.roundRect(tablePos.sx - qw * 0.5, tablePos.sy - 38 * z, qw, 20 * z, 10 * z);
+  ctx.roundRect(tablePos.sx - qw * 0.5, tablePos.sy - 44 * z, qw, 19 * z, 9.5 * z);
   ctx.fill();
   ctx.fillStyle = '#F5F5F7';
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
-  ctx.fillText(qText, tablePos.sx, tablePos.sy - 28 * z);
+  ctx.fillText(qText, tablePos.sx, tablePos.sy - 34.5 * z);
   ctx.restore();
 
-  // 2. Digital Wardrobe Garment Rack & 3D Mannequin in CTO Studio (tx=10.5, ty=6)
-  const rackPos = worldToScreen(10.6, 6, 0, camera, vpW, vpH);
-  drawIsoBox(
-    ctx,
-    rackPos.sx,
-    rackPos.sy,
-    24 * z,
-    12 * z,
-    28 * z,
-    isPixel ? '#38BDF8' : '#E5E0D8',
-    isPixel ? '#0F172A' : '#CFC8BC',
-    isPixel ? '#1E293B' : '#DDD7CC',
-    isPixel ? '#0F172A' : 'rgba(29,29,31,0.2)'
-  );
-  // Hanging garments silhouette
-  const hangerColors = isPixel ? ['#34D399', '#F472B6', '#60A5FA'] : ['#D6CFC4', '#BDB5A8', '#8E887E'];
-  hangerColors.forEach((col, i) => {
-    ctx.fillStyle = col;
-    ctx.fillRect(rackPos.sx - 12 * z + i * 9 * z, rackPos.sy - 23 * z, 6 * z, 14 * z);
-  });
+  // 2. 3D Wardrobe & Vision Atelier: Twin Clothing Racks + Fashion Mannequins (tx=10.5..12.2, ty=6)
+  const drawGarmentRack = (rtx: number, rty: number, colors: readonly string[]) => {
+    const rp = worldToScreen(rtx, rty, 0, camera, vpW, vpH);
+    // Metal frame legs & crossbar
+    ctx.strokeStyle = isPixel ? '#CBD5E1' : '#52525B';
+    ctx.lineWidth = Math.max(1.5, 2.2 * z);
+    ctx.beginPath();
+    ctx.moveTo(rp.sx - 16 * z, rp.sy);
+    ctx.lineTo(rp.sx - 16 * z, rp.sy - 26 * z);
+    ctx.lineTo(rp.sx + 16 * z, rp.sy - 32 * z);
+    ctx.lineTo(rp.sx + 16 * z, rp.sy - 6 * z);
+    ctx.stroke();
 
-  // 3. Cloud Server Towers (tx=22, ty=4.5)
-  const srvPos = worldToScreen(22, 4.5, 0, camera, vpW, vpH);
-  drawIsoBox(
-    ctx,
-    srvPos.sx,
-    srvPos.sy,
-    18 * z,
-    10 * z,
-    34 * z,
-    '#27272A',
-    '#18181B',
-    '#3F3F46',
-    '#09090B'
-  );
-  ctx.fillStyle = '#22C55E';
-  ctx.fillRect(srvPos.sx - 4 * z, srvPos.sy - 26 * z, 3 * z, 3 * z);
-  ctx.fillRect(srvPos.sx + 2 * z, srvPos.sy - 20 * z, 3 * z, 3 * z);
+    // Hanging garments
+    colors.forEach((col, i) => {
+      const gx = rp.sx - 11 * z + i * 7.5 * z;
+      const gy = rp.sy - 26 * z - i * 1.4 * z;
+      ctx.fillStyle = col;
+      ctx.beginPath();
+      ctx.roundRect(gx, gy, 6.2 * z, 16 * z, 2 * z);
+      ctx.fill();
+      ctx.strokeStyle = 'rgba(0,0,0,0.28)';
+      ctx.lineWidth = 0.8;
+      ctx.stroke();
+    });
+  };
 
-  // 4. Espresso Machine Counter & ARO Trophy Shelf (tx=21, ty=11.5)
-  const cafePos = worldToScreen(21, 11.5, 0, camera, vpW, vpH);
+  drawGarmentRack(
+    10.4,
+    5.8,
+    isPixel ? ['#34D399', '#F472B6', '#60A5FA', '#FBBF24'] : ['#D8D0C4', '#9CA3AF', '#4B5563', '#E7E2D8']
+  );
+  drawGarmentRack(
+    11.8,
+    6.4,
+    isPixel ? ['#38BDF8', '#A78BFA', '#FB7185'] : ['#C7BEB0', '#78716C', '#27272A']
+  );
+
+  // Studio Mannequin on circular stand
+  const manPos = worldToScreen(13.2, 6.1, 0, camera, vpW, vpH);
+  ctx.fillStyle = '#E5E7EB';
+  ctx.beginPath();
+  ctx.ellipse(manPos.sx, manPos.sy, 8 * z, 4 * z, 0, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.fillStyle = isPixel ? '#F5F5F4' : '#E7E2D8';
+  ctx.beginPath();
+  ctx.roundRect(manPos.sx - 4 * z, manPos.sy - 24 * z, 8 * z, 15 * z, 3 * z);
+  ctx.fill();
+  ctx.fillStyle = '#38BDF8';
+  ctx.fillRect(manPos.sx - 3 * z, manPos.sy - 20 * z, 6 * z, 9 * z);
+
+  // 3. Twin Cloud Server Towers (tx=22, ty=4.3 & 5.4)
+  for (const syTile of [4.3, 5.5]) {
+    const srvPos = worldToScreen(22, syTile, 0, camera, vpW, vpH);
+    drawIsoBox(
+      ctx,
+      srvPos.sx,
+      srvPos.sy,
+      15 * z,
+      8 * z,
+      36 * z,
+      '#3F3F46',
+      '#18181B',
+      '#27272A',
+      '#09090B'
+    );
+    const pulse = Math.sin(state.elapsedSec * 5 + syTile) > 0;
+    ctx.fillStyle = pulse ? '#22C55E' : '#15803D';
+    ctx.fillRect(srvPos.sx - 6 * z, srvPos.sy - 28 * z, 3 * z, 2.5 * z);
+    ctx.fillStyle = '#38BDF8';
+    ctx.fillRect(srvPos.sx - 6 * z, srvPos.sy - 22 * z, 3 * z, 2.5 * z);
+    ctx.fillStyle = '#22C55E';
+    ctx.fillRect(srvPos.sx - 6 * z, srvPos.sy - 16 * z, 3 * z, 2.5 * z);
+  }
+
+  // 4. Espresso Lounge Counter + Chrome Espresso Machine + Bar Stools + ARO Trophy Cabinet
+  const cafePos = worldToScreen(21, 11.4, 0, camera, vpW, vpH);
   drawIsoBox(
     ctx,
     cafePos.sx,
     cafePos.sy,
-    26 * z,
-    14 * z,
+    30 * z,
+    15 * z,
     18 * z,
-    isPixel ? '#8B5A2B' : '#D5C7B4',
-    isPixel ? '#5C3A1B' : '#B8A894',
-    isPixel ? '#704822' : '#C7B8A3',
-    isPixel ? '#2E1D0E' : 'rgba(29,29,31,0.18)'
+    isPixel ? '#D6B996' : '#E9E2D7',
+    isPixel ? '#7A512D' : '#BFA990',
+    isPixel ? '#94653B' : '#CEBA9F',
+    isPixel ? '#3B2613' : 'rgba(29,29,31,0.18)'
   );
-  // Espresso maker & golden ARO Kudos trophy
-  ctx.fillStyle = '#D4AF37';
-  ctx.beginPath();
-  ctx.arc(cafePos.sx + 8 * z, cafePos.sy - 24 * z, 5 * z, 0, Math.PI * 2);
-  ctx.fill();
+  // Chrome Espresso Machine
+  drawIsoBox(
+    ctx,
+    cafePos.sx - 7 * z,
+    cafePos.sy - 18 * z,
+    9 * z,
+    5 * z,
+    11 * z,
+    '#E2E8F0',
+    '#64748B',
+    '#94A3B8',
+    '#1E293B'
+  );
+  // Bar stools in front of espresso bar
+  for (let i = 0; i < 3; i += 1) {
+    const stool = worldToScreen(19.6, 11 + i * 1.1, 0, camera, vpW, vpH);
+    ctx.fillStyle = '#4A3525';
+    ctx.fillRect(stool.sx - 1.5 * z, stool.sy - 9 * z, 3 * z, 9 * z);
+    ctx.fillStyle = isPixel ? '#A6754B' : '#C9B8A3';
+    ctx.beginPath();
+    ctx.ellipse(stool.sx, stool.sy - 9 * z, 6 * z, 3.2 * z, 0, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  // ARO Golden Kudos Trophy Cabinet (tx=22, ty=13.5)
+  const trophyPos = worldToScreen(22, 13.5, 0, camera, vpW, vpH);
+  drawIsoBox(
+    ctx,
+    trophyPos.sx,
+    trophyPos.sy,
+    18 * z,
+    9 * z,
+    24 * z,
+    isPixel ? '#A6784B' : '#D9CCB9',
+    isPixel ? '#6E4B2A' : '#B5A58F',
+    isPixel ? '#8A6038' : '#C6B7A2',
+    isPixel ? '#3B2613' : 'rgba(29,29,31,0.18)'
+  );
+  // 3 Gleaming Golden ARO Kudos Trophies
+  [-6, 0, 6].forEach((ox) => {
+    ctx.fillStyle = '#EAB308';
+    ctx.beginPath();
+    ctx.arc(trophyPos.sx + ox * z, trophyPos.sy - 29 * z, 3.2 * z, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#CA8A04';
+    ctx.fillRect(trophyPos.sx + (ox - 1.5) * z, trophyPos.sy - 26 * z, 3 * z, 3 * z);
+  });
+
+  // 5. Lush Potted Indoor Plants at Room Corners
+  for (const [ptx, pty] of POTTED_PLANT_TILES) {
+    drawPottedPlant(ctx, ptx, pty, camera, vpW, vpH, skin);
+  }
 }
 
 function drawDeskWorkstation(
@@ -338,29 +675,68 @@ function drawDeskWorkstation(
   vpH: number,
   skin: DevHqSkinMode
 ) {
+  const [stx, sty] = actor.leader.character.seatTile;
   const [dtx, dty] = actor.leader.character.deskTile;
+  const seatP = worldToScreen(stx, sty, 0, camera, vpW, vpH);
   const p = worldToScreen(dtx, dty, 0, camera, vpW, vpH);
   const z = camera.zoom;
   const isPixel = skin === 'pixel-tycoon';
 
+  // Swivel chair at employee's workstation seat
+  drawOfficeChair(ctx, seatP.sx, seatP.sy, z * 0.92, skin);
+
+  // Desk soft floor shadow
+  ctx.fillStyle = 'rgba(0,0,0,0.14)';
+  drawIsoDiamond(ctx, p.sx, p.sy + 2 * z, 22 * z, 11 * z, 'rgba(0,0,0,0.13)');
+
+  // Isometric Wood / Porcelain Desk
   drawIsoBox(
     ctx,
     p.sx,
     p.sy,
-    20 * z,
-    10 * z,
+    21 * z,
+    10.5 * z,
     13 * z,
-    isPixel ? '#A67C52' : '#E4DDD2',
-    isPixel ? '#755333' : '#C9C0B3',
-    isPixel ? '#8C653F' : '#D7CFC3',
-    isPixel ? '#3B2818' : 'rgba(29,29,31,0.18)'
+    isPixel ? '#C19363' : '#EAE4DA',
+    isPixel ? '#7D5836' : '#C9C0B3',
+    isPixel ? '#9B7047' : '#D8D0C4',
+    isPixel ? '#3B2818' : 'rgba(29,29,31,0.16)'
   );
 
-  // Dual Monitor
-  ctx.fillStyle = isPixel ? '#1E293B' : '#2C2C2E';
-  ctx.fillRect(p.sx - 9 * z, p.sy - 23 * z, 11 * z, 8 * z);
-  ctx.fillStyle = actor.state === 'TYPING_AT_DESK' || actor.state === 'FEVER_BURST' ? '#60A5FA' : '#94A3B8';
-  ctx.fillRect(p.sx - 8 * z, p.sy - 22 * z, 9 * z, 6 * z);
+  // Dual Angled Monitors + Keyboard Pad
+  const isActive = actor.state === 'TYPING_AT_DESK' || actor.state === 'FEVER_BURST';
+  const screenGlow = isActive ? '#60A5FA' : '#94A3B8';
+
+  // Monitor stands
+  ctx.fillStyle = '#334155';
+  ctx.fillRect(p.sx - 6 * z, p.sy - 16 * z, 2.5 * z, 4 * z);
+  ctx.fillRect(p.sx + 4 * z, p.sy - 15 * z, 2.5 * z, 4 * z);
+
+  // Left monitor
+  ctx.fillStyle = '#18181B';
+  ctx.beginPath();
+  ctx.roundRect(p.sx - 13 * z, p.sy - 25 * z, 12 * z, 9 * z, 1.5 * z);
+  ctx.fill();
+  ctx.fillStyle = screenGlow;
+  ctx.fillRect(p.sx - 12 * z, p.sy - 24 * z, 10 * z, 6.8 * z);
+  // Mini code lines on screen
+  ctx.fillStyle = 'rgba(255,255,255,0.75)';
+  ctx.fillRect(p.sx - 11 * z, p.sy - 22.5 * z, 6 * z, 1.2 * z);
+  ctx.fillRect(p.sx - 11 * z, p.sy - 20 * z, 8 * z, 1.2 * z);
+
+  // Right monitor
+  ctx.fillStyle = '#18181B';
+  ctx.beginPath();
+  ctx.roundRect(p.sx + 1 * z, p.sy - 23.5 * z, 10 * z, 8 * z, 1.5 * z);
+  ctx.fill();
+  ctx.fillStyle = isActive ? '#34D399' : '#94A3B8';
+  ctx.fillRect(p.sx + 2 * z, p.sy - 22.5 * z, 8 * z, 6 * z);
+
+  // Keyboard & coffee mug prop
+  ctx.fillStyle = '#27272A';
+  ctx.fillRect(p.sx - 5 * z, p.sy - 12.5 * z, 8 * z, 2.5 * z);
+  ctx.fillStyle = '#F8FAFC';
+  ctx.fillRect(p.sx + 7 * z, p.sy - 14 * z, 3 * z, 3.5 * z);
 }
 
 function drawEmployeeCharacter(
@@ -378,36 +754,44 @@ function drawEmployeeCharacter(
   const isWalking =
     actor.state === 'WALKING_TO_PEER' ||
     actor.state === 'WALKING_TO_BOARDROOM' ||
-    (actor.subPhase !== 'ACTIVE' && (actor.state === 'ARO_KUDOS_VISIT' || actor.state === 'ESPRESSO_BREAK' || actor.state === 'PEER_DIALOGUE'));
+    (actor.subPhase !== 'ACTIVE' &&
+      (actor.state === 'ARO_KUDOS_VISIT' ||
+        actor.state === 'ESPRESSO_BREAK' ||
+        actor.state === 'PEER_DIALOGUE'));
   const isTyping = actor.state === 'TYPING_AT_DESK' || actor.state === 'FEVER_BURST';
 
   const bounce = isWalking
     ? Math.abs(Math.sin(elapsedSec * 11 + actor.leader.draftOrder)) * 4
     : isTyping
-      ? Math.sin(elapsedSec * 14 + actor.leader.draftOrder) * 1.4
+      ? Math.sin(elapsedSec * 14 + actor.leader.draftOrder) * 1.2
       : 0;
 
   const pos = worldToScreen(actor.tx, actor.ty, bounce, camera, vpW, vpH);
-  const hairColor = HAIR_HEX[actor.leader.character.avatarStyle.hairTone] || '#18181B';
-  const outfitColor = OUTFIT_HEX[actor.leader.character.avatarStyle.outfit] || '#27272A';
+  const hairColor = HAIR_HEX[actor.leader.character.avatarStyle.hairTone] || '#1D1E24';
+  const outfitColor = OUTFIT_HEX[actor.leader.character.avatarStyle.outfit] || '#2B3442';
   const accessory = actor.leader.character.avatarStyle.accessory;
+  const hairStyle = actor.leader.character.avatarStyle.hairStyle;
+  const hasLongHair = hairStyle.includes('bob') || hairStyle.includes('lob') || hairStyle.includes('ponytail');
+
+  const groundPos = worldToScreen(actor.tx, actor.ty, 0, camera, vpW, vpH);
 
   // Fever Burst or Selection Ring on Floor
-  const groundPos = worldToScreen(actor.tx, actor.ty, 0, camera, vpW, vpH);
   if (actor.state === 'FEVER_BURST') {
     ctx.save();
     ctx.strokeStyle = '#F59E0B';
-    ctx.lineWidth = 2.2 * z;
+    ctx.fillStyle = 'rgba(245, 158, 11, 0.14)';
+    ctx.lineWidth = 2 * z;
     ctx.beginPath();
-    ctx.ellipse(groundPos.sx, groundPos.sy, 18 * z, 9 * z, 0, 0, Math.PI * 2);
+    ctx.ellipse(groundPos.sx, groundPos.sy, 17 * z, 8.5 * z, 0, 0, Math.PI * 2);
+    ctx.fill();
     ctx.stroke();
     ctx.restore();
   }
   if (isSelected) {
     ctx.save();
     ctx.strokeStyle = '#111827';
-    ctx.fillStyle = 'rgba(255, 255, 255, 0.55)';
-    ctx.lineWidth = 2 * z;
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.62)';
+    ctx.lineWidth = 2.2 * z;
     ctx.beginPath();
     ctx.ellipse(groundPos.sx, groundPos.sy, 16 * z, 8 * z, 0, 0, Math.PI * 2);
     ctx.fill();
@@ -415,101 +799,162 @@ function drawEmployeeCharacter(
     ctx.restore();
   }
 
-  // Ground shadow
-  ctx.fillStyle = 'rgba(0, 0, 0, 0.18)';
+  // Contact shadow
+  ctx.fillStyle = 'rgba(0, 0, 0, 0.2)';
   ctx.beginPath();
   ctx.ellipse(groundPos.sx, groundPos.sy, 10 * z, 5 * z, 0, 0, Math.PI * 2);
   ctx.fill();
 
   if (isPixel) {
-    // 16-Bit Pixel Chibi Sprite
-    const px = Math.max(1.4, 2.0 * z);
+    // High-Craft 16-Bit Kairosoft Chibi Sprite
+    const px = Math.max(1.4, 2.05 * z);
     const cx = Math.round(pos.sx);
     const cy = Math.round(pos.sy);
-    const legSwing = isWalking ? Math.round(Math.sin(elapsedSec * 14) * 2 * px) : 0;
+    const legSwing = isWalking ? Math.round(Math.sin(elapsedSec * 14 + actor.leader.draftOrder) * 2 * px) : 0;
+    const armOffset = isTyping ? Math.round(Math.sin(elapsedSec * 18 + actor.leader.draftOrder) * 1 * px) : 0;
 
-    // Legs
+    // Legs & Shoes
     ctx.fillStyle = '#1E293B';
-    ctx.fillRect(cx - 3 * px, cy - 4 * px + legSwing, 2.4 * px, 4 * px);
-    ctx.fillRect(cx + 0.8 * px, cy - 4 * px - legSwing, 2.4 * px, 4 * px);
+    ctx.fillRect(cx - 3.2 * px, cy - 4.2 * px + legSwing, 2.5 * px, 4.2 * px);
+    ctx.fillRect(cx + 0.8 * px, cy - 4.2 * px - legSwing, 2.5 * px, 4.2 * px);
 
-    // Torso / Outfit with crisp pixel outline
-    ctx.fillStyle = '#111827';
-    ctx.fillRect(cx - 5 * px, cy - 12 * px, 10 * px, 8.5 * px);
-    ctx.fillStyle = outfitColor;
-    ctx.fillRect(cx - 4 * px, cy - 11 * px, 8 * px, 7 * px);
-    // Shirt collar accent
-    ctx.fillStyle = '#F8FAFC';
-    ctx.fillRect(cx - 1.5 * px, cy - 11 * px, 3 * px, 2.5 * px);
-
-    // Head
-    ctx.fillStyle = '#111827';
-    ctx.fillRect(cx - 5.5 * px, cy - 21 * px, 11 * px, 9.5 * px);
-    ctx.fillStyle = '#F5D0B5';
-    ctx.fillRect(cx - 4.5 * px, cy - 20 * px, 9 * px, 7.8 * px);
-
-    // Hair cap & bangs
-    ctx.fillStyle = hairColor;
-    ctx.fillRect(cx - 5 * px, cy - 22 * px, 10 * px, 4 * px);
-    if (actor.leader.character.avatarStyle.hairStyle.includes('bob') || actor.leader.character.avatarStyle.hairStyle.includes('lob')) {
-      ctx.fillRect(cx - 5.5 * px, cy - 19 * px, 2 * px, 6 * px);
-      ctx.fillRect(cx + 3.5 * px, cy - 19 * px, 2 * px, 6 * px);
+    // Back hair for bob/ponytail
+    if (hasLongHair) {
+      ctx.fillStyle = hairColor;
+      ctx.fillRect(cx - 6 * px, cy - 20 * px, 12 * px, 9 * px);
     }
 
-    // Eyes & Glasses / Headphones
-    ctx.fillStyle = '#111827';
-    ctx.fillRect(cx - 2.6 * px, cy - 16.5 * px, 1.5 * px, 1.8 * px);
-    ctx.fillRect(cx + 1.2 * px, cy - 16.5 * px, 1.5 * px, 1.8 * px);
+    // Torso / Tailored Outfit + Arms
+    ctx.fillStyle = '#18181B';
+    ctx.fillRect(cx - 5.6 * px, cy - 12.6 * px, 11.2 * px, 9 * px);
+    ctx.fillStyle = outfitColor;
+    ctx.fillRect(cx - 4.6 * px, cy - 11.6 * px, 9.2 * px, 7.4 * px);
+    // Crisp white shirt collar & dark tie
+    ctx.fillStyle = '#FAFAFA';
+    ctx.fillRect(cx - 1.8 * px, cy - 11.6 * px, 3.6 * px, 3.2 * px);
+    ctx.fillStyle = '#18181B';
+    ctx.fillRect(cx - 0.6 * px, cy - 10.6 * px, 1.2 * px, 4 * px);
+    // Animated hands
+    ctx.fillStyle = '#FAD7BE';
+    ctx.fillRect(cx - 5.8 * px, cy - 8.2 * px + armOffset, 1.8 * px, 2 * px);
+    ctx.fillRect(cx + 4 * px, cy - 8.2 * px - armOffset, 1.8 * px, 2 * px);
+
+    // Rounded Chibi Head
+    ctx.fillStyle = '#18181B';
+    ctx.fillRect(cx - 5.4 * px, cy - 22.6 * px, 10.8 * px, 10.4 * px);
+    ctx.fillRect(cx - 6.2 * px, cy - 21.4 * px, 12.4 * px, 8 * px);
+    ctx.fillStyle = '#FAD7BE';
+    ctx.fillRect(cx - 4.6 * px, cy - 21.4 * px, 9.2 * px, 8.6 * px);
+    ctx.fillRect(cx - 5.4 * px, cy - 20.4 * px, 10.8 * px, 6.4 * px);
+
+    // Rosy cheeks
+    ctx.fillStyle = '#F2A79B';
+    ctx.fillRect(cx - 4.4 * px, cy - 15.6 * px, 1.5 * px, 1 * px);
+    ctx.fillRect(cx + 2.9 * px, cy - 15.6 * px, 1.5 * px, 1 * px);
+
+    // Sculpted Hair & Bangs
+    ctx.fillStyle = hairColor;
+    ctx.fillRect(cx - 5.4 * px, cy - 23.8 * px, 10.8 * px, 4.4 * px);
+    ctx.fillRect(cx - 6 * px, cy - 21.6 * px, 2.2 * px, 4.6 * px);
+    ctx.fillRect(cx + 3.8 * px, cy - 21.6 * px, 2.2 * px, 4.6 * px);
+    ctx.fillStyle = 'rgba(255,255,255,0.22)';
+    ctx.fillRect(cx - 3 * px, cy - 22.6 * px, 4 * px, 1 * px);
+
+    // Expressive eyes with specular catchlight
+    ctx.fillStyle = '#18181B';
+    ctx.fillRect(cx - 2.8 * px, cy - 17.6 * px, 1.6 * px, 2.2 * px);
+    ctx.fillRect(cx + 1.2 * px, cy - 17.6 * px, 1.6 * px, 2.2 * px);
+    ctx.fillStyle = '#FFFFFF';
+    ctx.fillRect(cx - 2.6 * px, cy - 17.4 * px, 0.7 * px, 0.8 * px);
+    ctx.fillRect(cx + 1.4 * px, cy - 17.4 * px, 0.7 * px, 0.8 * px);
 
     if (accessory.includes('glasses') || accessory.includes('frames')) {
-      ctx.strokeStyle = '#64748B';
-      ctx.lineWidth = Math.max(1, 0.8 * z);
-      ctx.strokeRect(cx - 3.6 * px, cy - 17.2 * px, 3.2 * px, 2.6 * px);
-      ctx.strokeRect(cx + 0.5 * px, cy - 17.2 * px, 3.2 * px, 2.6 * px);
+      ctx.strokeStyle = '#475569';
+      ctx.lineWidth = Math.max(1, 0.9 * z);
+      ctx.strokeRect(cx - 3.8 * px, cy - 18.2 * px, 3.4 * px, 2.8 * px);
+      ctx.strokeRect(cx + 0.4 * px, cy - 18.2 * px, 3.4 * px, 2.8 * px);
     } else if (accessory.includes('headphones')) {
       ctx.fillStyle = '#0F172A';
-      ctx.fillRect(cx - 6.2 * px, cy - 18.5 * px, 1.6 * px, 4 * px);
-      ctx.fillRect(cx + 4.6 * px, cy - 18.5 * px, 1.6 * px, 4 * px);
+      ctx.fillRect(cx - 6.8 * px, cy - 19.6 * px, 1.6 * px, 4.2 * px);
+      ctx.fillRect(cx + 5.2 * px, cy - 19.6 * px, 1.6 * px, 4.2 * px);
     }
   } else {
-    // Variant D: 2.5D Smooth Clay Figurine
+    // Variant D: 2.5D Studio-Lit Porcelain Clay Figurine
     const cx = pos.sx;
     const cy = pos.sy;
 
-    // Rounded clay body cone
+    // Back hair volume
+    if (hasLongHair) {
+      ctx.fillStyle = hairColor;
+      ctx.beginPath();
+      ctx.roundRect(cx - 10.5 * z, cy - 35 * z, 21 * z, 15 * z, 8 * z);
+      ctx.fill();
+    }
+
+    // Rounded clay torso & tailored collar
     ctx.fillStyle = outfitColor;
     ctx.beginPath();
-    ctx.roundRect(cx - 8 * z, cy - 22 * z, 16 * z, 19 * z, 7 * z);
+    ctx.roundRect(cx - 8.5 * z, cy - 22.5 * z, 17 * z, 19.5 * z, 7.5 * z);
     ctx.fill();
-    ctx.strokeStyle = 'rgba(29,29,31,0.18)';
+    ctx.strokeStyle = 'rgba(29,29,31,0.14)';
     ctx.lineWidth = 1;
     ctx.stroke();
 
-    // Porcelain chibi head
-    ctx.fillStyle = '#F3DAC6';
+    // Inner collar highlight
+    ctx.fillStyle = '#FAFAFA';
     ctx.beginPath();
-    ctx.arc(cx, cy - 29 * z, 9.5 * z, 0, Math.PI * 2);
+    ctx.moveTo(cx - 3.2 * z, cy - 22.5 * z);
+    ctx.lineTo(cx, cy - 16.5 * z);
+    ctx.lineTo(cx + 3.2 * z, cy - 22.5 * z);
+    ctx.closePath();
     ctx.fill();
+
+    // Porcelain clay head with warm radial lighting
+    const headGrad = ctx.createRadialGradient(
+      cx - 3 * z,
+      cy - 33 * z,
+      1.5 * z,
+      cx,
+      cy - 30 * z,
+      11 * z
+    );
+    headGrad.addColorStop(0, '#FCE4D1');
+    headGrad.addColorStop(0.75, '#F2CEB4');
+    headGrad.addColorStop(1, '#DCB193');
+    ctx.fillStyle = headGrad;
+    ctx.beginPath();
+    ctx.arc(cx, cy - 30 * z, 10 * z, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(29,29,31,0.12)';
     ctx.stroke();
 
-    // Sculpted clay hair
+    // Sculpted clay hair cap
     ctx.fillStyle = hairColor;
     ctx.beginPath();
-    ctx.arc(cx, cy - 31.5 * z, 9.6 * z, Math.PI, Math.PI * 2);
+    ctx.arc(cx, cy - 32.5 * z, 10.2 * z, Math.PI * 0.96, Math.PI * 2.04);
     ctx.fill();
 
-    // Minimal clay eyes
+    // Clay eyes & subtle glasses
     ctx.fillStyle = '#1D1D1F';
     ctx.beginPath();
-    ctx.arc(cx - 3.2 * z, cy - 28.5 * z, 1.2 * z, 0, Math.PI * 2);
-    ctx.arc(cx + 3.2 * z, cy - 28.5 * z, 1.2 * z, 0, Math.PI * 2);
+    ctx.arc(cx - 3.3 * z, cy - 29 * z, 1.3 * z, 0, Math.PI * 2);
+    ctx.arc(cx + 3.3 * z, cy - 29 * z, 1.3 * z, 0, Math.PI * 2);
     ctx.fill();
+
+    if (accessory.includes('glasses') || accessory.includes('frames')) {
+      ctx.strokeStyle = '#52525B';
+      ctx.lineWidth = Math.max(0.9, 1 * z);
+      ctx.beginPath();
+      ctx.arc(cx - 3.3 * z, cy - 29 * z, 2.8 * z, 0, Math.PI * 2);
+      ctx.arc(cx + 3.3 * z, cy - 29 * z, 2.8 * z, 0, Math.PI * 2);
+      ctx.stroke();
+    }
   }
 
-  // Miniature Stamina Bar beneath character (Game Dev Story signature!)
+  // Miniature Stamina Bar beneath character
   const stamRatio = Math.max(0.08, Math.min(1, actor.stamina / actor.leader.character.stats.staminaMax));
   const barW = 24 * z;
-  const barH = Math.max(3, 3.6 * z);
+  const barH = Math.max(3, 3.5 * z);
   const bx = groundPos.sx - barW * 0.5;
   const by = groundPos.sy + 5 * z;
   ctx.fillStyle = 'rgba(24, 24, 27, 0.72)';
@@ -520,80 +965,107 @@ function drawEmployeeCharacter(
   ctx.beginPath();
   ctx.roundRect(bx + 0.5, by + 0.5, (barW - 1) * stamRatio, barH - 1, 2);
   ctx.fill();
-
-  // Overhead Nameplate Pill (`Anchor (CEO · 2.0x)` or `Prism`)
-  const tagText = actor.leader.isExecutive
-    ? `${actor.leader.nickname} (${actor.leader.officeOrWing} · ${actor.leader.votingWeight.toFixed(1)}x)`
-    : actor.leader.nickname;
-  ctx.save();
-  ctx.font = `600 ${Math.max(10, Math.round(10.5 * z))}px -apple-system, BlinkMacSystemFont, 'Pretendard', sans-serif`;
-  const tw = ctx.measureText(tagText).width + 12 * z;
-  const th = 17 * z;
-  const txBox = pos.sx - tw * 0.5;
-  const tyBox = pos.sy - 56 * z;
-
-  const isCeo = actor.id === 'exec-ceo';
-  ctx.fillStyle = isCeo || isSelected ? '#18181B' : 'rgba(255, 255, 255, 0.94)';
-  ctx.strokeStyle = isCeo || isSelected ? '#18181B' : 'rgba(29, 29, 31, 0.18)';
-  ctx.lineWidth = 1;
-  ctx.beginPath();
-  ctx.roundRect(txBox, tyBox, tw, th, 8 * z);
-  ctx.fill();
-  ctx.stroke();
-
-  ctx.fillStyle = isCeo || isSelected ? '#FFFFFF' : '#1D1D1F';
-  ctx.textAlign = 'center';
-  ctx.textBaseline = 'middle';
-  ctx.fillText(tagText, pos.sx, tyBox + th * 0.5);
-  ctx.restore();
 }
 
-function drawSpeechBubblesAndPopups(
+function drawCollisionFreeOverlays(
   ctx: CanvasRenderingContext2D,
   actors: readonly SimActor[],
   popups: readonly SimPopup[],
+  selectedActorId: string,
   locale: DevHqLocale,
   camera: OfficeSimCamera,
   vpW: number,
   vpH: number
 ) {
   const z = camera.zoom;
+  const placed: LabelRect[] = [];
 
-  // Speech bubbles (max 4 visible cleanly)
+  // Prioritize selected actor & 3 executives first so their labels stay right above their heads
+  const prioritized = [...actors].sort((a, b) => {
+    const scoreA = (a.id === selectedActorId ? 100 : 0) + (a.leader.isExecutive ? 50 : 0);
+    const scoreB = (b.id === selectedActorId ? 100 : 0) + (b.leader.isExecutive ? 50 : 0);
+    return scoreB - scoreA;
+  });
+
+  // 1. Overhead Nameplate Pills (collision-avoided!)
+  ctx.save();
+  ctx.font = `600 ${Math.max(9.5, Math.round(10 * z))}px -apple-system, BlinkMacSystemFont, 'Pretendard', sans-serif`;
+  for (const actor of prioritized) {
+    const pos = worldToScreen(actor.tx, actor.ty, 0, camera, vpW, vpH);
+    const isSelected = actor.id === selectedActorId;
+    const tagText = actor.leader.isExecutive
+      ? `${actor.leader.nickname} (${actor.leader.officeOrWing} · ${actor.leader.votingWeight.toFixed(1)}x)`
+      : actor.leader.nickname;
+    const tw = ctx.measureText(tagText).width + 12 * z;
+    const th = 16.5 * z;
+    const rect = placeNonOverlappingRect(
+      {
+        x: pos.sx - tw * 0.5,
+        y: pos.sy - 56 * z,
+        w: tw,
+        h: th,
+      },
+      placed
+    );
+
+    const isCeo = actor.id === 'exec-ceo';
+    ctx.fillStyle = isCeo || isSelected ? '#18181B' : 'rgba(255, 255, 255, 0.94)';
+    ctx.strokeStyle = isCeo || isSelected ? '#18181B' : 'rgba(29, 29, 31, 0.16)';
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.roundRect(rect.x, rect.y, rect.w, rect.h, 8 * z);
+    ctx.fill();
+    ctx.stroke();
+
+    ctx.fillStyle = isCeo || isSelected ? '#FFFFFF' : '#1D1D1F';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(tagText, rect.x + rect.w * 0.5, rect.y + rect.h * 0.5);
+  }
+  ctx.restore();
+
+  // 2. Clean Speech Bubbles (max 2 visible simultaneously, collision-free)
   let drawnBubbles = 0;
-  for (const actor of actors) {
+  for (const actor of prioritized) {
     const text = locale === 'ko' ? actor.bubbleTextKo : actor.bubbleTextEn;
-    if (!text || drawnBubbles >= 4) continue;
+    if (!text || drawnBubbles >= 2) continue;
     drawnBubbles += 1;
 
     const pos = worldToScreen(actor.tx, actor.ty, 0, camera, vpW, vpH);
     ctx.save();
-    ctx.font = `600 ${Math.max(10, Math.round(10.5 * z))}px -apple-system, BlinkMacSystemFont, 'Pretendard', sans-serif`;
+    ctx.font = `600 ${Math.max(9.5, Math.round(10 * z))}px -apple-system, BlinkMacSystemFont, 'Pretendard', sans-serif`;
     const bw = ctx.measureText(text).width + 16 * z;
-    const bh = 21 * z;
-    const bx = pos.sx - bw * 0.5;
-    const by = pos.sy - 81 * z;
+    const bh = 20 * z;
+    const rect = placeNonOverlappingRect(
+      {
+        x: pos.sx - bw * 0.5,
+        y: pos.sy - 80 * z,
+        w: bw,
+        h: bh,
+      },
+      placed
+    );
 
     ctx.fillStyle = '#FFFFFF';
     ctx.strokeStyle = '#18181B';
-    ctx.lineWidth = 1.2;
+    ctx.lineWidth = 1.1;
     ctx.beginPath();
-    ctx.roundRect(bx, by, bw, bh, 9 * z);
+    ctx.roundRect(rect.x, rect.y, rect.w, rect.h, 9 * z);
     ctx.fill();
     ctx.stroke();
 
     ctx.fillStyle = '#18181B';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.fillText(text, pos.sx, by + bh * 0.5);
+    ctx.fillText(text, rect.x + rect.w * 0.5, rect.y + rect.h * 0.5);
     ctx.restore();
   }
 
-  // Floating +TECH / +DESIGN / +AUDIT / KUDOS +1 Popups
-  for (const p of popups) {
+  // 3. Floating +TECH / +DESIGN / +AUDIT / KUDOS +1 Popups (max 3 visible, collision-free)
+  for (const p of popups.slice(-3)) {
     const t = Math.min(1, p.ageSec / p.ttlSec);
     const alpha = t < 0.72 ? 1 : 1 - (t - 0.72) / 0.28;
-    const rise = 26 * (1 - Math.pow(1 - t, 3));
+    const rise = 24 * (1 - Math.pow(1 - t, 3));
     const pos = worldToScreen(p.tx, p.ty, 46 + rise, camera, vpW, vpH);
 
     let bg = '#EFF6FF';
@@ -611,21 +1083,31 @@ function drawSpeechBubblesAndPopups(
 
     ctx.save();
     ctx.globalAlpha = Math.max(0, alpha);
-    ctx.font = `700 ${Math.max(10, Math.round(10.5 * z))}px -apple-system, BlinkMacSystemFont, sans-serif`;
+    ctx.font = `700 ${Math.max(9.5, Math.round(10 * z))}px -apple-system, BlinkMacSystemFont, sans-serif`;
     const pw = ctx.measureText(p.label).width + 12 * z;
-    const ph = 18 * z;
+    const ph = 17.5 * z;
+    const rect = placeNonOverlappingRect(
+      {
+        x: pos.sx - pw * 0.5,
+        y: pos.sy - ph,
+        w: pw,
+        h: ph,
+      },
+      placed
+    );
+
     ctx.fillStyle = bg;
     ctx.strokeStyle = fg;
     ctx.lineWidth = 1;
     ctx.beginPath();
-    ctx.roundRect(pos.sx - pw * 0.5, pos.sy - ph, pw, ph, 5 * z);
+    ctx.roundRect(rect.x, rect.y, rect.w, rect.h, 5 * z);
     ctx.fill();
     ctx.stroke();
 
     ctx.fillStyle = fg;
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.fillText(p.label, pos.sx, pos.sy - ph * 0.5);
+    ctx.fillText(p.label, rect.x + rect.w * 0.5, rect.y + rect.h * 0.5);
     ctx.restore();
   }
 }
@@ -643,40 +1125,56 @@ export function renderOfficeSimulationCanvas(
   ctx.save();
   ctx.clearRect(0, 0, vpW, vpH);
 
-  // Studio Backdrop
-  ctx.fillStyle = skin === 'pixel-tycoon' ? '#D6CEBF' : '#DED8CE';
+  // Warm Studio Backdrop Gradient matching Stitch C & D
+  const bgGrad = ctx.createLinearGradient(0, 0, 0, vpH);
+  if (skin === 'pixel-tycoon') {
+    bgGrad.addColorStop(0, '#DCD3C4');
+    bgGrad.addColorStop(1, '#CFC4B2');
+  } else {
+    bgGrad.addColorStop(0, '#EAE4DA');
+    bgGrad.addColorStop(1, '#D8CFC0');
+  }
+  ctx.fillStyle = bgGrad;
   ctx.fillRect(0, 0, vpW, vpH);
 
   const hw = HALF_TILE_W * camera.zoom;
   const hh = HALF_TILE_H * camera.zoom;
 
-  // Variant D Limestone Plinth Base Shadow
-  if (skin === 'clay-diorama') {
-    const topCorner = worldToScreen(0, 0, 0, camera, vpW, vpH);
-    const rightCorner = worldToScreen(GRID_COLS - 1, 0, 0, camera, vpW, vpH);
-    const bottomCorner = worldToScreen(GRID_COLS - 1, GRID_ROWS - 1, 0, camera, vpW, vpH);
-    const leftCorner = worldToScreen(0, GRID_ROWS - 1, 0, camera, vpW, vpH);
-    const plinthDepth = 26 * camera.zoom;
+  // Architectural Slab / Diorama Plinth Base
+  const rightCorner = worldToScreen(GRID_COLS - 1, 0, 0, camera, vpW, vpH);
+  const bottomCorner = worldToScreen(GRID_COLS - 1, GRID_ROWS - 1, 0, camera, vpW, vpH);
+  const leftCorner = worldToScreen(0, GRID_ROWS - 1, 0, camera, vpW, vpH);
+  const plinthDepth = (skin === 'clay-diorama' ? 30 : 18) * camera.zoom;
 
-    ctx.fillStyle = '#C9C1B4';
-    ctx.beginPath();
-    ctx.moveTo(leftCorner.sx - hw, leftCorner.sy);
-    ctx.lineTo(bottomCorner.sx, bottomCorner.sy + hh);
-    ctx.lineTo(bottomCorner.sx, bottomCorner.sy + hh + plinthDepth);
-    ctx.lineTo(leftCorner.sx - hw, leftCorner.sy + plinthDepth);
-    ctx.closePath();
-    ctx.fill();
+  // Soft diorama drop shadow
+  ctx.fillStyle = 'rgba(29, 29, 31, 0.14)';
+  ctx.beginPath();
+  ctx.moveTo(leftCorner.sx - hw, leftCorner.sy + plinthDepth + 4);
+  ctx.lineTo(bottomCorner.sx, bottomCorner.sy + hh + plinthDepth + 12);
+  ctx.lineTo(rightCorner.sx + hw, rightCorner.sy + plinthDepth + 4);
+  ctx.lineTo(bottomCorner.sx, bottomCorner.sy + hh + 2);
+  ctx.closePath();
+  ctx.fill();
 
-    ctx.fillStyle = '#B8AFA1';
-    ctx.beginPath();
-    ctx.moveTo(rightCorner.sx + hw, rightCorner.sy);
-    ctx.lineTo(bottomCorner.sx, bottomCorner.sy + hh);
-    ctx.lineTo(bottomCorner.sx, bottomCorner.sy + hh + plinthDepth);
-    ctx.lineTo(rightCorner.sx + hw, rightCorner.sy + plinthDepth);
-    ctx.closePath();
-    ctx.fill();
-    void topCorner;
-  }
+  // Front-Left Plinth Face
+  ctx.fillStyle = skin === 'clay-diorama' ? '#CFC7BA' : '#B9AD9B';
+  ctx.beginPath();
+  ctx.moveTo(leftCorner.sx - hw, leftCorner.sy);
+  ctx.lineTo(bottomCorner.sx, bottomCorner.sy + hh);
+  ctx.lineTo(bottomCorner.sx, bottomCorner.sy + hh + plinthDepth);
+  ctx.lineTo(leftCorner.sx - hw, leftCorner.sy + plinthDepth);
+  ctx.closePath();
+  ctx.fill();
+
+  // Front-Right Plinth Face
+  ctx.fillStyle = skin === 'clay-diorama' ? '#B9B0A2' : '#A49885';
+  ctx.beginPath();
+  ctx.moveTo(rightCorner.sx + hw, rightCorner.sy);
+  ctx.lineTo(bottomCorner.sx, bottomCorner.sy + hh);
+  ctx.lineTo(bottomCorner.sx, bottomCorner.sy + hh + plinthDepth);
+  ctx.lineTo(rightCorner.sx + hw, rightCorner.sy + plinthDepth);
+  ctx.closePath();
+  ctx.fill();
 
   // 1. Isometric Floor Tiles
   for (let ty = 0; ty < GRID_ROWS; ty += 1) {
@@ -687,22 +1185,25 @@ export function renderOfficeSimulationCanvas(
     }
   }
 
-  // 2. Subtle Zone Labels on Floor
+  // 2. Subtle Floor Zone Labels
   ctx.save();
-  ctx.font = `600 ${Math.max(9, Math.round(9.5 * camera.zoom))}px -apple-system, BlinkMacSystemFont, 'Pretendard', sans-serif`;
-  ctx.fillStyle = 'rgba(29, 29, 31, 0.38)';
+  ctx.font = `600 ${Math.max(8.5, Math.round(9 * camera.zoom))}px -apple-system, BlinkMacSystemFont, 'Pretendard', sans-serif`;
   ctx.textAlign = 'center';
   for (const room of OFFICE_ROOMS) {
     const center = worldToScreen((room.x1 + room.x2) * 0.5, room.y2 + 0.15, 0, camera, vpW, vpH);
+    ctx.fillStyle =
+      room.id === 'ENGINE_CORE' && skin === 'pixel-tycoon'
+        ? 'rgba(255, 255, 255, 0.45)'
+        : 'rgba(29, 29, 31, 0.36)';
     ctx.fillText(locale === 'ko' ? room.labelKo : room.labelEn, center.sx, center.sy);
   }
   ctx.restore();
 
-  // 3. Back Cutaway Walls & Special Room Furniture
-  drawBackCutawayWalls(ctx, camera, vpW, vpH, skin);
+  // 3. Architectural Cutaway Walls, Windows, Interior Glass Partitions & Signature Room Props
+  drawCutawayPerimeterAndPartitions(ctx, camera, vpW, vpH, skin);
   drawSpecialRoomProps(ctx, state, camera, vpW, vpH, skin, locale);
 
-  // 4. Depth-Sorted Desks + Employee Characters (Painter's Order)
+  // 4. Depth-Sorted Workstations (Chair + Desk + Dual Monitors) + 16 Characters
   type DrawItem =
     | { kind: 'desk'; depth: number; actor: SimActor }
     | { kind: 'actor'; depth: number; actor: SimActor };
@@ -731,8 +1232,17 @@ export function renderOfficeSimulationCanvas(
     }
   }
 
-  // 5. Speech Bubbles & Floating Stat Popups
-  drawSpeechBubblesAndPopups(ctx, state.actors, state.popups, locale, camera, vpW, vpH);
+  // 5. Collision-Free Nameplates, Speech Bubbles & Floating Stat Popups
+  drawCollisionFreeOverlays(
+    ctx,
+    state.actors,
+    state.popups,
+    selectedActorId,
+    locale,
+    camera,
+    vpW,
+    vpH
+  );
 
   ctx.restore();
 }

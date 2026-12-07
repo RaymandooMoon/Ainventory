@@ -1,5 +1,12 @@
 /* Apple HIG Monochrome & Game Dev Story Dual-Skin Simulation Styles (ainvtry.com/dev) */
 
+.devhq-shell,
+.devhq-shell *,
+.devhq-shell *::before,
+.devhq-shell *::after {
+  box-sizing: border-box;
+}
+
 .devhq-shell {
   position: fixed;
   inset: 0;
@@ -31,7 +38,7 @@
 .devhq-shell--clay .devhq-topbar {
   margin: calc(10px + env(safe-area-inset-top, 0px)) 14px 0;
   padding: 8px 14px;
-  border-radius: 9999px;
+  border-radius: 22px;
   border: 1px solid rgba(29, 29, 31, 0.1);
   box-shadow: 0 8px 24px rgba(0, 0, 0, 0.06);
 }
@@ -41,26 +48,28 @@
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 8px;
+  gap: 6px;
 }
 
 .devhq-logo-badge {
-  width: 28px;
-  height: 28px;
+  width: 26px;
+  height: 26px;
   border-radius: 8px;
   background: #18181b;
   color: #ffffff;
-  font-size: 12px;
+  font-size: 11px;
   font-weight: 700;
   display: inline-flex;
   align-items: center;
   justify-content: center;
+  flex-shrink: 0;
 }
 
 .devhq-brand-title {
   font-size: 14px;
   font-weight: 700;
   letter-spacing: -0.02em;
+  white-space: nowrap;
 }
 
 .devhq-pill-chip {
@@ -82,6 +91,7 @@
   border-radius: 50%;
   background: #16a34a;
   display: inline-block;
+  flex-shrink: 0;
 }
 
 .devhq-metrics-pill {
@@ -93,6 +103,7 @@
   background: #ffffff;
   border: 1px solid rgba(29, 29, 31, 0.1);
   font-size: 12px;
+  white-space: nowrap;
 }
 
 .devhq-metrics-pill strong {
@@ -108,17 +119,20 @@
   border-radius: 9999px;
   background: #ebebef;
   border: 1px solid rgba(29, 29, 31, 0.08);
+  flex-shrink: 0;
 }
 
 .devhq-seg-btn {
-  min-height: 32px;
-  padding: 4px 11px;
+  min-height: 30px;
+  padding: 4px 10px;
   border-radius: 9999px;
   border: none;
   background: transparent;
   color: #515154;
   font-size: 12px;
   font-weight: 600;
+  white-space: nowrap;
+  flex-shrink: 0;
   cursor: pointer;
   transition: background 140ms ease, color 140ms ease;
 }
@@ -129,26 +143,30 @@
 }
 
 .devhq-action-pill {
-  min-height: 34px;
-  padding: 5px 13px;
+  min-height: 32px;
+  padding: 5px 12px;
   border-radius: 9999px;
   border: 1px solid rgba(29, 29, 31, 0.14);
   background: #ebe4d8;
   color: #1d1d1f;
   font-size: 12px;
   font-weight: 600;
+  white-space: nowrap;
+  flex-shrink: 0;
   cursor: pointer;
 }
 
 .devhq-chairman-pill {
-  min-height: 36px;
-  padding: 6px 14px;
+  min-height: 32px;
+  padding: 5px 13px;
   border-radius: 9999px;
   border: none;
   background: #111113;
   color: #ffffff;
   font-size: 12px;
   font-weight: 600;
+  white-space: nowrap;
+  flex-shrink: 0;
   cursor: pointer;
 }
 
@@ -175,31 +193,42 @@
 .devhq-zone-bar {
   position: absolute;
   top: 10px;
-  left: 14px;
+  left: 10px;
   z-index: 12;
   display: flex;
+  flex-wrap: nowrap;
   align-items: center;
-  gap: 4px;
+  gap: 3px;
   padding: 3px;
   border-radius: 9999px;
-  background: rgba(255, 255, 255, 0.88);
+  background: rgba(255, 255, 255, 0.92);
   border: 1px solid rgba(29, 29, 31, 0.1);
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.06);
   backdrop-filter: blur(16px);
-  max-width: calc(100vw - 28px);
+  max-width: calc(100% - 20px);
   overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.devhq-zone-bar::-webkit-scrollbar,
+.devhq-roster-strip::-webkit-scrollbar,
+.devhq-controls-cluster::-webkit-scrollbar {
+  display: none;
 }
 
 .devhq-roster-strip {
   position: relative;
   z-index: 15;
   display: flex;
+  flex-wrap: nowrap;
   align-items: center;
   gap: 6px;
-  padding: 6px 14px;
-  background: rgba(255, 255, 255, 0.92);
+  padding: 6px 12px;
+  background: rgba(255, 255, 255, 0.94);
   border-top: 1px solid rgba(29, 29, 31, 0.08);
   overflow-x: auto;
   white-space: nowrap;
+  scrollbar-width: none;
 }
 
 .devhq-shell--clay .devhq-roster-strip {
@@ -207,7 +236,7 @@
 }
 
 .devhq-roster-chip {
-  min-height: 32px;
+  min-height: 30px;
   padding: 4px 11px;
   border-radius: 9999px;
   border: 1px solid rgba(29, 29, 31, 0.12);
@@ -215,6 +244,7 @@
   color: #1d1d1f;
   font-size: 12px;
   font-weight: 600;
+  white-space: nowrap;
   cursor: pointer;
   flex-shrink: 0;
 }
@@ -605,18 +635,61 @@
 }
 
 @media (max-width: 900px) {
-  .devhq-bottom-dock {
-    grid-template-columns: 1fr;
-    max-height: 38vh;
-    overflow-y: auto;
+  .devhq-topbar {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 6px;
+    padding: calc(6px + env(safe-area-inset-top, 0px)) 10px 7px;
   }
+  .devhq-shell--clay .devhq-topbar {
+    margin: calc(6px + env(safe-area-inset-top, 0px)) 8px 0;
+    padding: 7px 10px;
+    border-radius: 18px;
+  }
+  .devhq-brand-cluster {
+    flex-wrap: nowrap;
+    justify-content: flex-start;
+    gap: 8px;
+    width: 100%;
+  }
+  .devhq-pill-chip,
   .devhq-metrics-pill {
     display: none;
   }
+  .devhq-controls-cluster {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    width: 100%;
+    gap: 6px;
+    padding-bottom: 1px;
+    scrollbar-width: none;
+  }
+  .devhq-bottom-dock {
+    grid-template-columns: 1fr;
+    gap: 6px;
+    padding: 8px 10px calc(8px + env(safe-area-inset-bottom, 0px));
+    max-height: 31vh;
+    overflow-y: auto;
+  }
+  .devhq-dock-card {
+    padding: 9px 11px;
+    border-radius: 14px;
+  }
   .devhq-floating-popover {
     top: auto;
-    bottom: 10px;
-    width: calc(100vw - 28px);
+    left: 10px;
+    right: 10px;
+    bottom: 8px;
+    width: auto;
+    max-width: none;
+    padding: 11px 12px;
+    border-radius: 16px;
+  }
+  .devhq-floating-popover .devhq-popover-bars {
+    display: grid;
+    grid-template-columns: repeat(5, minmax(0, 1fr));
+    gap: 6px;
+    margin-top: 8px;
   }
   .devhq-kpi-grid {
     grid-template-columns: 1fr;
