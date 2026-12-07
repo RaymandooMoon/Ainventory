@@ -87,6 +87,8 @@ export interface LoginThreeController {
   setPaused: (paused: boolean) => void;
   setReducedMotion?: (enabled: boolean) => void;
   setMarbleControlMode?: (mode: MarbleControlMode) => void;
+  launchMarbleStrike?: (nx: number, ny: number) => { readonly u: number; readonly v: number } | null;
+  cancelMarbleStrike?: () => void;
   setVariant: (variant: LoginThreeVariantId, originNx?: number, originNy?: number) => void;
   setPointer: (nx: number, ny: number, velocity: number) => void;
   setPointerDown?: (isDown: boolean, nx?: number, ny?: number, isQuickTap?: boolean) => void;
@@ -1479,6 +1481,10 @@ export function createLoginThreeController(
   let hasClickTarget = false;
   let clickTargetWorldX = 0;
   let clickTargetWorldY = -0.28;
+  let hasStrikeTarget = false;
+  let strikeTargetWorldX = 0;
+  let strikeTargetWorldY = -0.28;
+  let strikeLastWallMs = 0;
   let isPointerDown = false;
   let isGrabbingMarble = false;
   let userDrivenMarble = false;
@@ -1705,7 +1711,26 @@ export function createLoginThreeController(
     const prevMarbleY = marbleY;
 
     if (!reducedMotion && !isExternalMarbleHidden) {
-      if (marbleControlMode === 'click') {
+      let strikeStepDt = dt;
+      if (hasStrikeTarget) {
+        // Guided button-strike trajectory: roll briskly straight into the clicked button until impact
+        const nowMs = performance.now();
+        strikeStepDt =
+          strikeLastWallMs > 0 ? clamp((nowMs - strikeLastWallMs) / 1000, dt, 0.55) : dt;
+        strikeLastWallMs = nowMs;
+        const dxS = strikeTargetWorldX - marbleX;
+        const dyS = strikeTargetWorldY - marbleY;
+        const distS = Math.hypot(dxS, dyS);
+        if (distS > 0.003) {
+          const desiredSpeed = clamp(2.6 + distS * 1.5, 2.6, 4.1);
+          const desiredVx = (dxS / distS) * desiredSpeed;
+          const desiredVy = (dyS / distS) * desiredSpeed;
+          const steer = 1.0 - Math.exp(-strikeStepDt * 18.0);
+          marbleVx += (desiredVx - marbleVx) * steer;
+          marbleVy += (desiredVy - marbleVy) * steer;
+          markPacerActivity(pacer, nowMs, true);
+        }
+      } else if (marbleControlMode === 'click') {
         // Click-to-move default mode: gyro & silk-fold drift are off; marble rolls smoothly to clicked target
         if (hasClickTarget) {
           const dxT = clickTargetWorldX - marbleX;
@@ -1782,15 +1807,29 @@ export function createLoginThreeController(
 
       // Cap maximum velocity so wave rings stay graceful & crisp
       const speedNow = Math.hypot(marbleVx, marbleVy);
-      const maxSpeed = 3.5;
+      const maxSpeed = hasStrikeTarget ? 4.2 : 3.5;
       if (speedNow > maxSpeed) {
         const s = maxSpeed / speedNow;
         marbleVx *= s;
         marbleVy *= s;
       }
 
-      marbleX += marbleVx * dt;
-      marbleY += marbleVy * dt;
+      if (hasStrikeTarget) {
+        const stepDx = marbleVx * strikeStepDt;
+        const stepDy = marbleVy * strikeStepDt;
+        const remDist = Math.hypot(strikeTargetWorldX - marbleX, strikeTargetWorldY - marbleY);
+        if (Math.hypot(stepDx, stepDy) >= remDist) {
+          // Never overshoot/tunnel past narrow buttons on low-FPS frames
+          marbleX = strikeTargetWorldX;
+          marbleY = strikeTargetWorldY;
+        } else {
+          marbleX += stepDx;
+          marbleY += stepDy;
+        }
+      } else {
+        marbleX += marbleVx * dt;
+        marbleY += marbleVy * dt;
+      }
 
       // Soft elastic bounce off viewport edges / floor rail (emits concentric impact ripple + deep fabric press bob!)
       const minX = -currentAspect + playLeftInset + marbleR * 2.2;
@@ -2253,7 +2292,7 @@ export function createLoginThreeController(
           softTimerId = window.setTimeout(() => {
             softTimerId = 0;
             fn();
-          }, 80);
+          }, hasStrikeTarget ? 16 : 80);
         };
         fenceRafId = window.requestAnimationFrame(pollFence);
         return;
@@ -2262,7 +2301,7 @@ export function createLoginThreeController(
     softTimerId = window.setTimeout(() => {
       softTimerId = 0;
       fn();
-    }, 80);
+    }, hasStrikeTarget ? 16 : 80);
   };
 
   const scheduleNextFrame = () => {
@@ -2357,6 +2396,8 @@ export function createLoginThreeController(
       const isBoostActive =
         isPointerDown ||
         isGrabbingMarble ||
+        hasStrikeTarget ||
+        hasClickTarget ||
         marbleSpeedNow > 0.08 ||
         Math.abs(marbleSinkVel) > 0.055 ||
         variantSweep < 2.15 ||
@@ -2461,6 +2502,8 @@ export function createLoginThreeController(
         clothMat.uniforms.uPrevVariant.value = currentVariantVal;
         marbleVx = 0;
         marbleVy = 0;
+        hasClickTarget = false;
+        hasStrikeTarget = false;
         marbleSink = 1.24;
         marbleSinkVel = 0;
       }
@@ -2514,6 +2557,7 @@ export function createLoginThreeController(
       if (marbleControlMode === mode) return;
       marbleControlMode = mode;
       hasClickTarget = false;
+      hasStrikeTarget = false;
       isPointerDown = false;
       isGrabbingMarble = false;
       ptrSamples.length = 0;
@@ -2527,6 +2571,60 @@ export function createLoginThreeController(
         marbleVy *= 0.35;
       }
       markPacerActivity(pacer, performance.now(), true);
+    },
+    launchMarbleStrike(nx: number, ny: number) {
+      if (isExternalMarbleHidden || reducedMotion || isDisposed || isContextLost) {
+        return null;
+      }
+      const nowMs = performance.now();
+      markPacerActivity(pacer, nowMs, true);
+      if (!isLoopPaused() && !rafId && !softTimerId && !fenceRafId) {
+        syncLoopLifecycle();
+      }
+      const [wx, wy] = nxNyToWorld(nx, ny);
+      const pad = marbleR * 2.2;
+      const clampedX = clamp(
+        wx,
+        -currentAspect + playLeftInset + pad,
+        currentAspect - playRightInset - pad
+      );
+      const clampedY = clamp(
+        wy,
+        -1.0 + playBottomInset + pad,
+        1.0 - playTopInset - pad
+      );
+      hasClickTarget = false;
+      isPointerDown = false;
+      isGrabbingMarble = false;
+      ptrSamples.length = 0;
+      pointerTotalDragDist = 0;
+      strikeTargetWorldX = clampedX;
+      strikeTargetWorldY = clampedY;
+      strikeLastWallMs = nowMs;
+      hasStrikeTarget = true;
+      userDrivenMarble = true;
+
+      const dx = clampedX - marbleX;
+      const dy = clampedY - marbleY;
+      const dist = Math.hypot(dx, dy);
+      if (dist > 0.004) {
+        const launchSpeed = clamp(2.35 + dist * 1.45, 2.35, 3.9);
+        marbleVx = (dx / dist) * launchSpeed;
+        marbleVy = (dy / dist) * launchSpeed;
+        const [su, sv] = worldToUv(marbleX, marbleY);
+        pendingBurstU = su;
+        pendingBurstV = sv;
+        pendingBurstStrength = 0.44;
+        pendingBurstRadius = marbleR * 1.05;
+        marbleSinkVel += 0.85;
+      }
+
+      const [tu, tv] = worldToUv(clampedX, clampedY);
+      return { u: tu, v: tv };
+    },
+    cancelMarbleStrike() {
+      hasStrikeTarget = false;
+      strikeLastWallMs = 0;
     },
     setPointer(nx: number, ny: number, _velocity: number) {
       const cx = clamp(nx, -1, 1);
@@ -2542,8 +2640,8 @@ export function createLoginThreeController(
       pointerWorldX = wx;
       pointerWorldY = wy;
 
-      // In click-to-move mode, pointer hover/drag never pushes or swipes the marble
-      if (marbleControlMode === 'click') {
+      // In click-to-move mode or during a guided button strike, pointer hover/drag never pushes or swipes the marble
+      if (marbleControlMode === 'click' || hasStrikeTarget) {
         return;
       }
 
@@ -2596,6 +2694,9 @@ export function createLoginThreeController(
       markPacerActivity(pacer, performance.now(), true);
       if (!isLoopPaused() && !rafId && !softTimerId && !fenceRafId) {
         syncLoopLifecycle();
+      }
+      if (down) {
+        hasStrikeTarget = false;
       }
       if (marbleControlMode === 'click') {
         if (down && typeof nx === 'number' && typeof ny === 'number') {
@@ -2755,8 +2856,10 @@ export function createLoginThreeController(
       const nx = normalWorldX / nLen;
       const ny = normalWorldY / nLen;
 
-      // Release active grab so dragging the marble into a button clicks cleanly and bounces away
+      // Release active grab / guided target so striking a button bounces cleanly away
       isGrabbingMarble = false;
+      hasClickTarget = false;
+      hasStrikeTarget = false;
 
       const pad = marbleR * 2.2;
       marbleX = clamp(
@@ -2822,6 +2925,7 @@ export function createLoginThreeController(
         isPointerDown = false;
         isGrabbingMarble = false;
         hasClickTarget = false;
+        hasStrikeTarget = false;
       }
       markPacerActivity(pacer, performance.now(), true);
       if (!isDisposed && !isContextLost && !isDocHidden && !isExternallyPaused) {
@@ -2835,6 +2939,7 @@ export function createLoginThreeController(
       marbleVx = 0.0;
       marbleVy = 0.0;
       hasClickTarget = false;
+      hasStrikeTarget = false;
       isPointerDown = false;
       isGrabbingMarble = false;
       userDrivenMarble = false;

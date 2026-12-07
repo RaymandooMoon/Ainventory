@@ -19,6 +19,7 @@ import {
   computeFloorInsetWorld,
   computeMarbleTargetHit,
   toStageNormalizedCoords,
+  type MarbleTargetHitResult,
 } from './marbleBackdropMath.ts';
 
 interface DeviceSensorConstructorWithPermission {
@@ -55,6 +56,21 @@ export interface MarbleInputDiagnostics {
   readonly reducedMotionMatch: boolean;
   readonly reducedMotionOverride: boolean;
   readonly lastTouchTarget: string;
+}
+
+export interface MarbleStrikeOptions {
+  readonly impactDelayMs?: number;
+  readonly maxDurationMs?: number;
+}
+
+export interface MarbleStrikeController {
+  readonly launchStrike: (
+    targetEl: HTMLElement,
+    onImpact: () => void,
+    options?: MarbleStrikeOptions
+  ) => boolean;
+  readonly cancelStrike: () => void;
+  readonly getPendingTarget: () => HTMLElement | null;
 }
 
 export interface UseMarbleBackdropStageOptions {
@@ -103,6 +119,7 @@ export interface UseMarbleBackdropStageOptions {
   readonly marbleControlMode?: MarbleControlMode;
   readonly deferBootUntilPaint?: boolean;
   readonly onControllerReady?: (ctrl: LoginThreeController | null) => void;
+  readonly onStrikeControllerReady?: (controller: MarbleStrikeController | null) => void;
   readonly onInputDiagnosticsReady?: (getter: (() => MarbleInputDiagnostics) | null) => void;
   readonly onGyroStatusChange?: (status: MarbleGyroStatus, requiresPermission: boolean) => void;
   readonly onGyroRequesterReady?: (
@@ -212,6 +229,7 @@ export function useMarbleBackdropStage(
   const stageCooldownUntilRef = useRef(0);
   const prevResetKeyRef = useRef<string | number | undefined>(cooldownResetKey);
   const invalidateCacheRef = useRef<(() => void) | null>(null);
+  const cancelStrikeRef = useRef<(() => void) | null>(null);
 
   useEffect(() => {
     optionsRef.current = options;
@@ -220,6 +238,9 @@ export function useMarbleBackdropStage(
   const syncEffectivePause = () => {
     const effective = propPausedRef.current || modalPausedRef.current || document.hidden;
     pausedModeRef.current = effective;
+    if (effective) {
+      cancelStrikeRef.current?.();
+    }
     controllerRef.current?.setPaused(effective);
   };
 
@@ -234,6 +255,9 @@ export function useMarbleBackdropStage(
       stageModeRef.current = stage;
       stageCooldownUntilRef.current = performance.now() + cooldownResetMs;
       invalidateCacheRef.current?.();
+      if (stage === 'portal') {
+        cancelStrikeRef.current?.();
+      }
     }
     controllerRef.current?.setStage(stage);
   }, [stage, cooldownResetMs]);
@@ -250,6 +274,9 @@ export function useMarbleBackdropStage(
     propPausedRef.current = paused;
     const effective = propPausedRef.current || modalPausedRef.current || document.hidden;
     pausedModeRef.current = effective;
+    if (effective) {
+      cancelStrikeRef.current?.();
+    }
     controllerRef.current?.setPaused(effective);
   }, [paused]);
 
@@ -278,11 +305,15 @@ export function useMarbleBackdropStage(
 
   useEffect(() => {
     if (typeof externalMarbleHidden !== 'boolean') return;
+    if (externalMarbleHidden) {
+      cancelStrikeRef.current?.();
+    }
     controllerRef.current?.setExternalMarbleHidden?.(externalMarbleHidden);
   }, [externalMarbleHidden]);
 
   useEffect(() => {
     if (disableHeroMarbleInput) {
+      cancelStrikeRef.current?.();
       controllerRef.current?.setPointerDown?.(false);
       controllerRef.current?.setTilt(0, 0, 0, 0);
     }
@@ -307,6 +338,246 @@ export function useMarbleBackdropStage(
     let floorRailCooldownUntil = 0;
     const perTargetCooldown = new WeakMap<HTMLElement, number>();
     const activeTimers = new Set<number>();
+
+    interface PendingMarbleStrike {
+      readonly el: HTMLElement;
+      readonly onImpact: () => void;
+      readonly impactDelayMs: number;
+      readonly targetClampedU: number;
+      readonly targetClampedV: number;
+      fallbackTimer: number;
+      impactFired: boolean;
+      impactTimer: number;
+    }
+
+    let pendingStrike: PendingMarbleStrike | null = null;
+
+    const clearPendingStrike = (cancelController = true) => {
+      if (pendingStrike) {
+        if (pendingStrike.fallbackTimer) {
+          window.clearTimeout(pendingStrike.fallbackTimer);
+          activeTimers.delete(pendingStrike.fallbackTimer);
+        }
+        if (pendingStrike.impactTimer) {
+          window.clearTimeout(pendingStrike.impactTimer);
+          activeTimers.delete(pendingStrike.impactTimer);
+        }
+        pendingStrike.el.classList.remove('is-marble-targeting');
+        pendingStrike = null;
+      }
+      if (cancelController) {
+        controllerRef.current?.cancelMarbleStrike?.();
+      }
+    };
+    cancelStrikeRef.current = () => clearPendingStrike(true);
+
+    const completePendingStrike = (
+      strike: PendingMarbleStrike,
+      hit: MarbleTargetHitResult | null,
+      stageRect: DOMRect,
+      radiusPx: number,
+      overrideDelayMs?: number
+    ) => {
+      if (pendingStrike !== strike || strike.impactFired) return;
+      strike.impactFired = true;
+      if (strike.fallbackTimer) {
+        window.clearTimeout(strike.fallbackTimer);
+        activeTimers.delete(strike.fallbackTimer);
+      }
+      strike.el.classList.remove('is-marble-targeting');
+
+      const ctrl = controllerRef.current;
+      if (ctrl) {
+        if (hit && stageRect.height > 0) {
+          const worldPerPx = 2.0 / Math.max(1, stageRect.height);
+          const pushPad = optionsRef.current.pushPaddingPx ?? 4;
+          const maxPushMult = optionsRef.current.maxPushRadiusMultiple ?? 2.2;
+          const pushPx = Math.min(hit.overlapPx + pushPad, Math.max(radiusPx, 12) * maxPushMult);
+          ctrl.bounceMarble?.(
+            hit.nxPx,
+            -hit.nyPx,
+            hit.nxPx * pushPx * worldPerPx,
+            -hit.nyPx * pushPx * worldPerPx,
+            0.98,
+            0.92
+          );
+        } else {
+          const rect = strike.el.getBoundingClientRect();
+          const btnCx = rect.left + rect.width * 0.5;
+          const btnCy = rect.top + rect.height * 0.5;
+          const snapNow = ctrl.getMarbleSnapshot?.();
+          let nxPx = 0;
+          let nyPx = btnCy > stageRect.top + stageRect.height * 0.5 ? -1 : 1;
+          if (snapNow && stageRect.width > 0 && stageRect.height > 0) {
+            const mxNow = stageRect.left + snapNow.u * stageRect.width;
+            const myNow = stageRect.top + (1 - snapNow.v) * stageRect.height;
+            const dx = mxNow - btnCx;
+            const dy = myNow - btnCy;
+            const len = Math.hypot(dx, dy);
+            if (len > 4) {
+              nxPx = dx / len;
+              nyPx = dy / len;
+            }
+          }
+          ctrl.bounceMarble?.(nxPx, -nyPx, 0, 0, 0.94, 0.88);
+        }
+      }
+
+      const now = performance.now();
+      globalHitCooldownUntil = Math.max(globalHitCooldownUntil, now + 520);
+      perTargetCooldown.set(strike.el, now + 1300);
+
+      strike.el.classList.remove('is-marble-hit');
+      void strike.el.offsetWidth;
+      strike.el.classList.add('is-marble-hit');
+      const hitTimer = window.setTimeout(() => {
+        strike.el.classList.remove('is-marble-hit');
+        activeTimers.delete(hitTimer);
+      }, 380);
+      activeTimers.add(hitTimer);
+
+      triggerHaptic('selection');
+
+      const delayMs = overrideDelayMs ?? strike.impactDelayMs;
+      const invokeImpact = () => {
+        if (pendingStrike === strike) {
+          pendingStrike = null;
+        }
+        strike.onImpact();
+      };
+
+      if (delayMs <= 0) {
+        invokeImpact();
+      } else {
+        strike.impactTimer = window.setTimeout(() => {
+          activeTimers.delete(strike.impactTimer);
+          strike.impactTimer = 0;
+          invokeImpact();
+        }, delayMs);
+        activeTimers.add(strike.impactTimer);
+      }
+    };
+
+    const strikeController: MarbleStrikeController = {
+      launchStrike(targetEl, onImpact, strikeOpts) {
+        const ctrl = controllerRef.current;
+        const opts = optionsRef.current;
+        if (
+          !ctrl ||
+          !ctrl.launchMarbleStrike ||
+          pausedModeRef.current ||
+          document.hidden ||
+          reducedMotion ||
+          opts.disableHeroMarbleInput ||
+          opts.externalMarbleHidden ||
+          stageModeRef.current === 'portal' ||
+          !targetEl ||
+          !targetEl.isConnected
+        ) {
+          return false;
+        }
+        const stageRect = stageEl.getBoundingClientRect();
+        const rect = targetEl.getBoundingClientRect();
+        if (stageRect.width <= 0 || stageRect.height <= 0 || rect.width < 8 || rect.height < 8) {
+          return false;
+        }
+
+        // Second tap on the same in-flight button fast-forwards impact & opens immediately
+        if (pendingStrike && pendingStrike.el === targetEl) {
+          const existing = pendingStrike;
+          if (!existing.impactFired) {
+            const snapNow = ctrl.getMarbleSnapshot?.();
+            completePendingStrike(
+              existing,
+              null,
+              stageRect,
+              (snapNow?.radiusNormY ?? 0.03) * stageRect.height,
+              0
+            );
+          } else if (existing.impactTimer) {
+            window.clearTimeout(existing.impactTimer);
+            activeTimers.delete(existing.impactTimer);
+            existing.impactTimer = 0;
+            pendingStrike = null;
+            existing.onImpact();
+          }
+          return true;
+        }
+
+        clearPendingStrike(true);
+
+        const impactDelayMs = Math.max(0, strikeOpts?.impactDelayMs ?? 110);
+        const maxDurationMs = Math.max(260, strikeOpts?.maxDurationMs ?? 1100);
+        const btnCx = rect.left + rect.width * 0.5;
+        const btnCy = rect.top + rect.height * 0.5;
+        const { nx, ny } = toStageNormalizedCoords(btnCx, btnCy, stageRect);
+
+        // If the marble is already kissing/overlapping this button, deliver an immediate crisp bounce & open
+        const initialSnap = ctrl.getMarbleSnapshot?.();
+        if (initialSnap) {
+          const mx = stageRect.left + initialSnap.u * stageRect.width;
+          const my = stageRect.top + (1 - initialSnap.v) * stageRect.height;
+          const radiusPx = initialSnap.radiusNormY * stageRect.height;
+          const closestX = Math.max(rect.left, Math.min(mx, rect.right));
+          const closestY = Math.max(rect.top, Math.min(my, rect.bottom));
+          if (Math.hypot(mx - closestX, my - closestY) <= radiusPx * 1.12) {
+            const immediateStrike: PendingMarbleStrike = {
+              el: targetEl,
+              onImpact,
+              impactDelayMs,
+              targetClampedU: initialSnap.u,
+              targetClampedV: initialSnap.v,
+              fallbackTimer: 0,
+              impactFired: false,
+              impactTimer: 0,
+            };
+            pendingStrike = immediateStrike;
+            completePendingStrike(immediateStrike, null, stageRect, radiusPx);
+            return true;
+          }
+        }
+
+        const clampedUv = ctrl.launchMarbleStrike(nx, ny);
+        if (!clampedUv) {
+          return false;
+        }
+        targetEl.classList.add('is-marble-targeting');
+
+        const nextStrike: PendingMarbleStrike = {
+          el: targetEl,
+          onImpact,
+          impactDelayMs,
+          targetClampedU: clampedUv.u,
+          targetClampedV: clampedUv.v,
+          fallbackTimer: 0,
+          impactFired: false,
+          impactTimer: 0,
+        };
+        pendingStrike = nextStrike;
+
+        const fallbackTimer = window.setTimeout(() => {
+          activeTimers.delete(fallbackTimer);
+          if (pendingStrike !== nextStrike || nextStrike.impactFired) return;
+          const liveStageRect = stageEl.getBoundingClientRect();
+          const snapNow = controllerRef.current?.getMarbleSnapshot?.();
+          completePendingStrike(
+            nextStrike,
+            null,
+            liveStageRect,
+            (snapNow?.radiusNormY ?? 0.03) * Math.max(1, liveStageRect.height)
+          );
+        }, maxDurationMs);
+        activeTimers.add(fallbackTimer);
+        nextStrike.fallbackTimer = fallbackTimer;
+        return true;
+      },
+      cancelStrike() {
+        clearPendingStrike(true);
+      },
+      getPendingTarget() {
+        return pendingStrike?.el ?? null;
+      },
+    };
 
     const invalidateCache = () => {
       cacheTimestamp = 0;
@@ -374,6 +645,49 @@ export function useMarbleBackdropStage(
       }
 
       const opts = optionsRef.current;
+
+      // Active guided button strike takes strict priority over ambient collision checks
+      // so the marble rolls cleanly past bystander buttons and strikes ONLY the clicked target.
+      if (pendingStrike) {
+        if (pendingStrike.impactFired) return;
+        if (
+          !pendingStrike.el.isConnected ||
+          opts.disableHeroMarbleInput ||
+          document.querySelector('[role="dialog"], [aria-modal="true"]')
+        ) {
+          clearPendingStrike(true);
+          return;
+        }
+        const stageRect = stageEl.getBoundingClientRect();
+        if (!stageRect.width || !stageRect.height) return;
+        const rect = pendingStrike.el.getBoundingClientRect();
+        const radiusPx = snap.radiusNormY * stageRect.height;
+        if (rect.width < 4 || rect.height < 4) {
+          completePendingStrike(pendingStrike, null, stageRect, radiusPx);
+          return;
+        }
+        const mx = stageRect.left + snap.u * stageRect.width;
+        const my = stageRect.top + (1 - snap.v) * stageRect.height;
+        const hitRadiusPx = radiusPx * 1.12;
+        const pxPerWorld = stageRect.height * 0.5;
+        const velPxX = snap.vx * pxPerWorld;
+        const velPxY = -snap.vy * pxPerWorld;
+
+        const hit = computeMarbleTargetHit({ mx, my, hitRadiusPx, velPxX, velPxY, rect });
+        if (hit) {
+          completePendingStrike(pendingStrike, hit, stageRect, radiusPx);
+          return;
+        }
+
+        // Edge-clamped arrival check (e.g. footer buttons tucked behind the floor rail)
+        const targetPxX = stageRect.left + pendingStrike.targetClampedU * stageRect.width;
+        const targetPxY = stageRect.top + (1 - pendingStrike.targetClampedV) * stageRect.height;
+        if (Math.hypot(mx - targetPxX, my - targetPxY) <= Math.max(14, radiusPx * 0.62)) {
+          completePendingStrike(pendingStrike, null, stageRect, radiusPx);
+        }
+        return;
+      }
+
       if (opts.disableHeroMarbleInput || marbleControlModeRef.current === 'click') return;
       const minStrikeSpeed = snap.isGrabbing ? 0.04 : (opts.minStrikeSpeed ?? 0.16);
       if (!snap.userDriven || snap.elapsed < 0.45 || snap.speed < minStrikeSpeed) return;
@@ -533,6 +847,11 @@ export function useMarbleBackdropStage(
             : undefined,
           onContextLostChange: (lost) => {
             initialContextLost = lost;
+            if (lost && pendingStrike && !pendingStrike.impactFired) {
+              const interrupted = pendingStrike;
+              clearPendingStrike(false);
+              interrupted.onImpact();
+            }
             if (!disposed) {
               setWebglFallback(lost);
               if (lost) {
@@ -571,6 +890,7 @@ export function useMarbleBackdropStage(
       if (!controller) {
         setWebglBootReason(capturedBootReason || 'webgl2_unavailable');
         setWebglFallback(true);
+        optionsRef.current.onStrikeControllerReady?.(null);
         optionsRef.current.onControllerReady?.(null);
         return;
       }
@@ -595,6 +915,7 @@ export function useMarbleBackdropStage(
       }
       controller.setMarbleControlMode?.(marbleControlModeRef.current);
       optionsRef.current.onControllerReady?.(controller);
+      optionsRef.current.onStrikeControllerReady?.(strikeController);
 
       // Auto-pause WebGL loop at 0fps whenever any modal dialog opens (shared across Login & Website)
       const stopModalObserver = observeOpenModalDialogs((hasOpenModal) => {
@@ -724,6 +1045,7 @@ export function useMarbleBackdropStage(
       if (opts.isEventExcluded?.(e.target)) return;
       if (shouldIgnoreStartTarget(e.target, opts)) return;
 
+      clearPendingStrike(false);
       pointerDownCount += 1;
       lastTouchTarget = describeEventTarget(e.target);
       const { nx, ny } = getNormalizedPointer(e.clientX, e.clientY);
@@ -790,6 +1112,7 @@ export function useMarbleBackdropStage(
       if (opts.isEventExcluded?.(e.target)) return;
       if (shouldIgnoreStartTarget(e.target, opts)) return;
 
+      clearPendingStrike(false);
       const t = e.touches[0];
       activeTouchId = t.identifier;
       touchStartX = t.clientX;
@@ -1135,6 +1458,9 @@ export function useMarbleBackdropStage(
     const syncEffectiveReducedMotion = () => {
       const nextReduced = systemReducedMotion && !reducedMotionOverrideRef.current;
       reducedMotion = nextReduced;
+      if (reducedMotion) {
+        clearPendingStrike(true);
+      }
       controller.setReducedMotion?.(reducedMotion);
       if (reducedMotion || marbleControlModeRef.current === 'click') {
         detachGyro();
@@ -1245,6 +1571,7 @@ export function useMarbleBackdropStage(
     stageEl.addEventListener('touchmove', onStageTouchMove, { passive: false });
 
       cleanupRuntime = () => {
+        clearPendingStrike(false);
         syncEffectiveReducedMotionRef.current = null;
         syncMarbleControlModeRef.current = null;
         if (reducedMotionQuery && typeof reducedMotionQuery.removeEventListener === 'function') {
@@ -1273,6 +1600,7 @@ export function useMarbleBackdropStage(
         modalPausedRef.current = false;
         optionsRef.current.onGyroRequesterReady?.(null);
         optionsRef.current.onInputDiagnosticsReady?.(null);
+        optionsRef.current.onStrikeControllerReady?.(null);
         optionsRef.current.onControllerReady?.(null);
         controller.dispose();
         controllerRef.current = null;
@@ -1294,6 +1622,8 @@ export function useMarbleBackdropStage(
     return () => {
       disposed = true;
       cancelScheduledBoot();
+      clearPendingStrike(false);
+      cancelStrikeRef.current = null;
       invalidateCacheRef.current = null;
       activeTimers.forEach((tid) => window.clearTimeout(tid));
       activeTimers.clear();

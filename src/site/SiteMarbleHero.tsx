@@ -15,6 +15,7 @@ import {
   type MarbleGyroStatus,
   type MarbleHitParams,
   type MarbleInputDiagnostics,
+  type MarbleStrikeController,
 } from '../components/auth/useMarbleBackdropStage.ts';
 import {
   AinvtryStageDirector,
@@ -90,6 +91,7 @@ export interface SiteMarbleHeroProps {
   readonly reducedMotionOverride?: boolean;
   readonly hideMarble?: boolean;
   readonly marbleControlMode?: MarbleControlMode;
+  readonly onStrikeControllerReady?: (controller: MarbleStrikeController | null) => void;
   readonly onGyroStatusChange?: (status: MarbleGyroStatus, requiresPermission: boolean) => void;
   readonly onGyroRequesterReady?: (
     requester: (() => Promise<MarbleGyroStatus>) | null
@@ -249,6 +251,7 @@ const SiteMarbleHero = memo(function SiteMarbleHero({
   reducedMotionOverride = false,
   hideMarble = false,
   marbleControlMode = 'click',
+  onStrikeControllerReady,
   onGyroStatusChange,
   onGyroRequesterReady,
 }: SiteMarbleHeroProps) {
@@ -752,6 +755,7 @@ const SiteMarbleHero = memo(function SiteMarbleHero({
     onOverlayDispose: handleOverlayDispose,
     onOverlayContextRestored: handleOverlayContextRestored,
     onControllerReady: handleControllerReady,
+    onStrikeControllerReady,
     onInputDiagnosticsReady: handleInputDiagnosticsReady,
     onGyroStatusChange,
     onGyroRequesterReady,

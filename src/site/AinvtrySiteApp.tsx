@@ -26,6 +26,7 @@ import {
 import type {
   MarbleControlMode,
   MarbleGyroStatus,
+  MarbleStrikeController,
 } from '../components/auth/useMarbleBackdropStage.ts';
 import {
   DEFAULT_STAGE_INTERACTION_STATE,
@@ -275,6 +276,7 @@ export default function AinvtrySiteApp() {
   const [gyroStatus, setGyroStatus] = useState<MarbleGyroStatus>('unsupported');
   const [gyroRequiresPermission, setGyroRequiresPermission] = useState<boolean>(false);
   const gyroRequesterRef = useRef<(() => Promise<MarbleGyroStatus>) | null>(null);
+  const marbleStrikeRef = useRef<MarbleStrikeController | null>(null);
   const [stageInteraction, setStageInteraction] = useState<StageInteractionState>(() => ({
     ...DEFAULT_STAGE_INTERACTION_STATE,
   }));
@@ -370,6 +372,13 @@ export default function AinvtrySiteApp() {
   const handleGyroRequesterReady = useCallback(
     (requester: (() => Promise<MarbleGyroStatus>) | null) => {
       gyroRequesterRef.current = requester;
+    },
+    []
+  );
+
+  const handleMarbleStrikeReady = useCallback(
+    (controller: MarbleStrikeController | null) => {
+      marbleStrikeRef.current = controller;
     },
     []
   );
@@ -819,11 +828,11 @@ export default function AinvtrySiteApp() {
     [stageTracker]
   );
 
-  const handleToggleSilk = useCallback((e: React.MouseEvent<HTMLButtonElement>) => {
+  const toggleSilkFromElement = useCallback((el: HTMLElement | null) => {
     triggerHaptic('selection');
     const rootRect = rootRef.current?.getBoundingClientRect();
-    if (rootRect && rootRect.width > 0 && rootRect.height > 0) {
-      const btnRect = e.currentTarget.getBoundingClientRect();
+    if (el && rootRect && rootRect.width > 0 && rootRect.height > 0) {
+      const btnRect = el.getBoundingClientRect();
       const cx = btnRect.left + btnRect.width * 0.5;
       const cy = btnRect.top + btnRect.height * 0.5;
       setVariantOrigin({
@@ -856,6 +865,7 @@ export default function AinvtrySiteApp() {
 
   const handleToggleMarbleMode = useCallback(() => {
     triggerHaptic('selection');
+    marbleStrikeRef.current?.cancelStrike();
     const next: MarbleControlMode = marbleMode === 'click' ? 'free' : 'click';
     setMarbleMode(next);
     if (
@@ -867,6 +877,67 @@ export default function AinvtrySiteApp() {
       void gyroRequesterRef.current?.();
     }
   }, [marbleMode, gyroRequiresPermission, gyroStatus]);
+
+  const runWithMarbleStrike = useCallback(
+    (
+      event: React.MouseEvent<HTMLElement>,
+      action: () => void,
+      options?: { readonly preWarm?: () => void }
+    ): boolean => {
+      options?.preWarm?.();
+      if (
+        isIrCoverEmbed ||
+        activeStageRef.current !== 'hero' ||
+        effectiveReducedMotion ||
+        !event.nativeEvent.isTrusted ||
+        event.detail === 0 ||
+        event.metaKey ||
+        event.ctrlKey ||
+        event.shiftKey ||
+        event.altKey
+      ) {
+        action();
+        return false;
+      }
+      const striker = marbleStrikeRef.current;
+      const targetEl = event.currentTarget;
+      if (striker && targetEl && striker.launchStrike(targetEl, action)) {
+        return true;
+      }
+      action();
+      return false;
+    },
+    [effectiveReducedMotion, isIrCoverEmbed]
+  );
+
+  const runLinkWithMarbleStrike = useCallback(
+    (
+      event: React.MouseEvent<HTMLAnchorElement>,
+      openTarget: (href: string) => void
+    ) => {
+      if (
+        event.metaKey ||
+        event.ctrlKey ||
+        event.shiftKey ||
+        event.altKey ||
+        event.button !== 0 ||
+        isIrCoverEmbed ||
+        activeStageRef.current !== 'hero' ||
+        effectiveReducedMotion ||
+        !event.nativeEvent.isTrusted ||
+        event.detail === 0
+      ) {
+        return;
+      }
+      const striker = marbleStrikeRef.current;
+      const targetEl = event.currentTarget;
+      const href = targetEl.href;
+      if (striker && striker.launchStrike(targetEl, () => openTarget(href))) {
+        event.preventDefault();
+      }
+    },
+    [effectiveReducedMotion, isIrCoverEmbed]
+  );
 
   const handleCloseLegal = useCallback(() => {
     setLegalDoc(null);
@@ -1032,6 +1103,7 @@ export default function AinvtrySiteApp() {
             reducedMotionOverride={motionOverrideEnabled}
             hideMarble={isIrCoverEmbed || activeStage === 'specs'}
             marbleControlMode={marbleMode}
+            onStrikeControllerReady={handleMarbleStrikeReady}
             onGyroStatusChange={handleGyroStatusChange}
             onGyroRequesterReady={handleGyroRequesterReady}
           />
@@ -1062,7 +1134,7 @@ export default function AinvtrySiteApp() {
                 className="site-utility-pill"
                 data-marble-target="true"
                 data-marble-action="click"
-                onClick={handleToggleTheme}
+                onClick={(e) => runWithMarbleStrike(e, handleToggleTheme)}
                 aria-label={lang === 'en' ? 'Toggle theme' : '라이트/다크 모드 전환'}
               >
                 {theme === 'dark' ? (
@@ -1078,7 +1150,10 @@ export default function AinvtrySiteApp() {
                 className="site-utility-pill"
                 data-marble-target="true"
                 data-marble-action="click"
-                onClick={handleToggleSilk}
+                onClick={(e) => {
+                  const btnEl = e.currentTarget;
+                  runWithMarbleStrike(e, () => toggleSilkFromElement(btnEl));
+                }}
                 aria-label={
                   lang === 'en'
                     ? `Switch Three.js 3D silk backdrop (${activeVariantMeta.labelEn})`
@@ -1098,7 +1173,7 @@ export default function AinvtrySiteApp() {
                 className={`site-brand-pill ${activeStage === 'hero' ? 'is-home-active' : ''}`}
                 data-marble-target="true"
                 data-marble-action="click"
-                onClick={() => handleSelectStage('hero', 'brand')}
+                onClick={(e) => runWithMarbleStrike(e, () => handleSelectStage('hero', 'brand'))}
                 title={
                   activeStage === 'hero'
                     ? copy.nav.homeAria
@@ -1197,7 +1272,7 @@ export default function AinvtrySiteApp() {
                 data-marble-action="click"
                 data-testid="site-visual-style-toggle"
                 aria-pressed={visualStyle === 'clay'}
-                onClick={handleToggleVisualStyle}
+                onClick={(e) => runWithMarbleStrike(e, handleToggleVisualStyle)}
                 title={
                   lang === 'en'
                     ? visualStyle === 'real'
@@ -1229,7 +1304,7 @@ export default function AinvtrySiteApp() {
                 className="site-utility-pill"
                 data-marble-target="true"
                 data-marble-action="click"
-                onClick={handleToggleLang}
+                onClick={(e) => runWithMarbleStrike(e, handleToggleLang)}
                 aria-label={lang === 'en' ? 'Switch language to Korean' : '영어로 전환'}
               >
                 <Globe size={13} aria-hidden="true" />
@@ -1309,6 +1384,14 @@ export default function AinvtrySiteApp() {
                         data-testid="site-hero-ir-deck"
                         data-marble-target="true"
                         data-marble-action="click"
+                        onClick={(e) =>
+                          runLinkWithMarbleStrike(e, (href) => {
+                            const opened = window.open(href, '_blank', 'noopener,noreferrer');
+                            if (!opened) {
+                              window.location.assign(href);
+                            }
+                          })
+                        }
                         aria-label={
                           lang === 'ko' ? 'iNVTRY IR 자료 열기' : 'Open iNVTRY IR Deck'
                         }
@@ -1489,7 +1572,11 @@ export default function AinvtrySiteApp() {
                   aria-current={isSelected ? 'page' : undefined}
                   onPointerEnter={!isStudioLaunch ? handleWarmPill : undefined}
                   onFocus={!isStudioLaunch ? handleWarmPill : undefined}
-                  onClick={() => handleSelectStage(pill.stageId, 'dock')}
+                  onClick={(e) =>
+                    runWithMarbleStrike(e, () => handleSelectStage(pill.stageId, 'dock'), {
+                      preWarm: handleWarmPill,
+                    })
+                  }
                 >
                   <span className="site-dock-pill-num" aria-hidden="true">
                     {stageIndex}
@@ -1540,10 +1627,12 @@ export default function AinvtrySiteApp() {
                   aria-label={copy.footer.newsletter}
                   aria-haspopup="dialog"
                   aria-expanded={newsletterOpen}
-                  onClick={() => {
-                    triggerHaptic('selection');
-                    setNewsletterOpen(true);
-                  }}
+                  onClick={(e) =>
+                    runWithMarbleStrike(e, () => {
+                      triggerHaptic('selection');
+                      setNewsletterOpen(true);
+                    })
+                  }
                 >
                   <Mail size={13} aria-hidden="true" />
                   <span className="site-bottombar-link-full">{copy.footer.newsletter}</span>
@@ -1555,7 +1644,12 @@ export default function AinvtrySiteApp() {
                   type="button"
                   className="site-bottombar-link"
                   aria-label={copy.footer.privacy}
-                  onClick={() => setLegalDoc('privacy')}
+                  onClick={(e) =>
+                    runWithMarbleStrike(e, () => {
+                      triggerHaptic('selection');
+                      setLegalDoc('privacy');
+                    })
+                  }
                 >
                   <span className="site-bottombar-link-full">{copy.footer.privacy}</span>
                   <span className="site-bottombar-link-short" aria-hidden="true">
@@ -1566,7 +1660,12 @@ export default function AinvtrySiteApp() {
                   type="button"
                   className="site-bottombar-link"
                   aria-label={copy.footer.terms}
-                  onClick={() => setLegalDoc('terms')}
+                  onClick={(e) =>
+                    runWithMarbleStrike(e, () => {
+                      triggerHaptic('selection');
+                      setLegalDoc('terms');
+                    })
+                  }
                 >
                   <span className="site-bottombar-link-full">{copy.footer.terms}</span>
                   <span className="site-bottombar-link-short" aria-hidden="true">
@@ -1577,6 +1676,11 @@ export default function AinvtrySiteApp() {
                   href={resolveMinigamePath()}
                   data-no-marble="true"
                   className="site-bottombar-link site-bottombar-minigame"
+                  onClick={(e) =>
+                    runLinkWithMarbleStrike(e, (href) => {
+                      window.location.assign(href);
+                    })
+                  }
                   aria-label={
                     lang === 'ko'
                       ? '오프라인 APPLE 10 미니게임 열기'
@@ -1605,10 +1709,12 @@ export default function AinvtrySiteApp() {
                       ? `3D 스테이지 분석 차트 열기 (총 ${analyticsSnapshot.totalSwitches}회 전환)`
                       : `Open 3D stage analytics charts (${analyticsSnapshot.totalSwitches} switches)`
                   }
-                  onClick={() => {
-                    triggerHaptic('selection');
-                    setAnalyticsOpen(true);
-                  }}
+                  onClick={(e) =>
+                    runWithMarbleStrike(e, () => {
+                      triggerHaptic('selection');
+                      setAnalyticsOpen(true);
+                    })
+                  }
                 >
                   <BarChart3 size={14} aria-hidden="true" />
                   <span className="site-analytics-trigger-label">

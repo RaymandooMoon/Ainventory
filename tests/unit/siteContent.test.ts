@@ -673,6 +673,72 @@ describe('ainvtry.com official site content & icon-first architecture contract',
     assert.ok(hookSrc.includes("marbleControlModeRef.current === 'click'"));
     assert.ok(scenesSrc.includes("marbleControlMode === 'click'") && scenesSrc.includes('clickTargetWorldX'));
   });
+
+  it('suppresses mobile Chrome blue tap-highlight and rolls marble to strike Hero buttons before opening menus', () => {
+    const tokensCss = fs.readFileSync(
+      path.resolve(import.meta.dirname, '../../src/site/styles/tokensAndShell.css'),
+      'utf8'
+    );
+    assert.match(
+      tokensCss,
+      /\*,\s*\*::before,\s*\*::after\s*\{[^}]*-webkit-tap-highlight-color:\s*transparent/,
+      'Universal reset must suppress mobile browser blue tap highlight'
+    );
+    assert.match(
+      tokensCss,
+      /\.site-marble-stage\s*\{[^}]*-webkit-tap-highlight-color:\s*transparent/,
+      'Full-viewport marble stage must explicitly suppress mobile tap highlight'
+    );
+    assert.ok(
+      tokensCss.includes('.site-root .is-marble-targeting') &&
+        tokensCss.includes('.site-root .is-marble-hit'),
+      'Site stylesheet must define targeting and strike impact animations'
+    );
+
+    const scenesSrc = fs.readFileSync(
+      path.resolve(import.meta.dirname, '../../src/components/auth/loginThreeScenes.ts'),
+      'utf8'
+    );
+    assert.ok(
+      scenesSrc.includes('launchMarbleStrike(') &&
+        scenesSrc.includes('cancelMarbleStrike(') &&
+        scenesSrc.includes('hasStrikeTarget'),
+      'Three.js marble controller must expose guided launchMarbleStrike/cancelMarbleStrike physics'
+    );
+
+    const hookSrc = fs.readFileSync(
+      path.resolve(import.meta.dirname, '../../src/components/auth/useMarbleBackdropStage.ts'),
+      'utf8'
+    );
+    assert.ok(
+      hookSrc.includes('onStrikeControllerReady') &&
+        hookSrc.includes('completePendingStrike') &&
+        hookSrc.includes('is-marble-targeting'),
+      'Shared marble backdrop hook must manage guided strike collision, bounce, and delayed onImpact callback'
+    );
+
+    const heroSrc = fs.readFileSync(
+      path.resolve(import.meta.dirname, '../../src/site/SiteMarbleHero.tsx'),
+      'utf8'
+    );
+    assert.ok(
+      heroSrc.includes('onStrikeControllerReady'),
+      'SiteMarbleHero must forward onStrikeControllerReady to useMarbleBackdropStage'
+    );
+
+    const siteAppSrc = fs.readFileSync(
+      path.resolve(import.meta.dirname, '../../src/site/AinvtrySiteApp.tsx'),
+      'utf8'
+    );
+    assert.ok(
+      siteAppSrc.includes('runWithMarbleStrike(') &&
+        siteAppSrc.includes('runLinkWithMarbleStrike(') &&
+        siteAppSrc.includes("handleSelectStage(pill.stageId, 'dock')") &&
+        siteAppSrc.includes('onStrikeControllerReady={handleMarbleStrikeReady}'),
+      'AinvtrySiteApp must route Hero menu & utility button clicks through marble strike before opening'
+    );
+  });
 });
+
 
 
