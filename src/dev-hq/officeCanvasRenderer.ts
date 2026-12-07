@@ -22,6 +22,14 @@ import {
   OFFICE_ROOMS,
   worldToScreen,
 } from './officeSimEngine';
+import {
+  BOARDROOM_CENTER_UV,
+  computeStageTransform,
+  getCachedPortraitImage,
+  getCachedStageImage,
+  resolveActorStageUV,
+  stageUVToScreen,
+} from './officeStageAssets';
 
 const HAIR_HEX: Record<string, string> = {
   'obsidian-silver-streak': '#252830',
@@ -1112,6 +1120,303 @@ function drawCollisionFreeOverlays(
   }
 }
 
+function renderStitchIllustratedStage(
+  ctx: CanvasRenderingContext2D,
+  stageImg: HTMLImageElement,
+  state: OfficeSimState,
+  camera: OfficeSimCamera,
+  vpW: number,
+  vpH: number,
+  skin: DevHqSkinMode,
+  locale: DevHqLocale,
+  selectedActorId: string
+): void {
+  const isPixel = skin === 'pixel-tycoon';
+  const z = Math.max(0.75, Math.min(1.6, camera.zoom));
+
+  // Seamless studio backdrop matching Stitch's outer perimeter tone
+  ctx.fillStyle = isPixel ? '#D1C5B3' : '#DFD8CC';
+  ctx.fillRect(0, 0, vpW, vpH);
+
+  // 1. Crisp Stitch HD Isometric Office Stage Artwork (1376x768 WebP)
+  const tf = computeStageTransform(camera, vpW, vpH);
+  ctx.imageSmoothingEnabled = true;
+  ctx.imageSmoothingQuality = 'high';
+  ctx.drawImage(stageImg, tf.drawX, tf.drawY, tf.drawW, tf.drawH);
+
+  // 2. Grand Boardroom 18.0x Quorum Pill & Animated Roll-Call Ring
+  const boardCenter = stageUVToScreen(BOARDROOM_CENTER_UV[skin], camera, vpW, vpH);
+  if (state.boardVote.active) {
+    const pulseR = (38 + Math.sin(state.elapsedSec * 5) * 4) * tf.scale * 1.4;
+    ctx.save();
+    ctx.strokeStyle = '#18181B';
+    ctx.fillStyle = 'rgba(24, 24, 27, 0.12)';
+    ctx.lineWidth = 2.4;
+    ctx.beginPath();
+    ctx.ellipse(boardCenter.sx, boardCenter.sy, pulseR * 1.35, pulseR * 0.72, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  const placed: LabelRect[] = [];
+  ctx.save();
+  ctx.font = `700 ${Math.max(10, Math.round(11 * z))}px -apple-system, BlinkMacSystemFont, 'Pretendard', sans-serif`;
+  const qText = state.boardVote.active
+    ? `${state.boardVote.talliedWeight.toFixed(1)}x / 18.0x`
+    : locale === 'ko'
+      ? '● 18.0x 정족수'
+      : '● 18.0x Quorum';
+  const qw = ctx.measureText(qText).width + 16 * z;
+  const qh = 20 * z;
+  const qRect = placeNonOverlappingRect(
+    {
+      x: boardCenter.sx - qw * 0.5,
+      y: boardCenter.sy - 36 * z,
+      w: qw,
+      h: qh,
+    },
+    placed
+  );
+  ctx.fillStyle = 'rgba(24, 24, 27, 0.92)';
+  ctx.beginPath();
+  ctx.roundRect(qRect.x, qRect.y, qRect.w, qRect.h, 10 * z);
+  ctx.fill();
+  ctx.fillStyle = '#FFFFFF';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(qText, qRect.x + qRect.w * 0.5, qRect.y + qRect.h * 0.5);
+  ctx.restore();
+
+  // 3. Prioritized 16-Leader Live Presence Tokens, Stamina Bars & Collision-Free Stitch Pills
+  const prioritized = [...state.actors].sort((a, b) => {
+    const scoreA = (a.id === selectedActorId ? 100 : 0) + (a.leader.isExecutive ? 50 : 0);
+    const scoreB = (b.id === selectedActorId ? 100 : 0) + (b.leader.isExecutive ? 50 : 0);
+    return scoreB - scoreA;
+  });
+
+  const actorScreenMap = new Map<string, { sx: number; sy: number }>();
+
+  for (const actor of prioritized) {
+    const uv = resolveActorStageUV(actor, state.actors, skin);
+    const basePos = stageUVToScreen(uv, camera, vpW, vpH);
+    const isMoving =
+      actor.state === 'WALKING_TO_PEER' ||
+      actor.state === 'WALKING_TO_BOARDROOM' ||
+      (actor.subPhase !== 'ACTIVE' &&
+        (actor.state === 'ARO_KUDOS_VISIT' ||
+          actor.state === 'ESPRESSO_BREAK' ||
+          actor.state === 'PEER_DIALOGUE'));
+    const bounce = isMoving
+      ? Math.abs(Math.sin(state.elapsedSec * 10 + actor.leader.draftOrder)) * 4.5
+      : actor.state === 'FEVER_BURST'
+        ? Math.sin(state.elapsedSec * 12 + actor.leader.draftOrder) * 1.8
+        : 0;
+    const pos = { sx: basePos.sx, sy: basePos.sy - bounce };
+    actorScreenMap.set(actor.id, pos);
+
+    const isSelected = actor.id === selectedActorId;
+    const isFever = actor.state === 'FEVER_BURST';
+
+    // Selection or Fever Floor Halo
+    if (isSelected || isFever) {
+      ctx.save();
+      ctx.strokeStyle = isFever ? '#F59E0B' : '#18181B';
+      ctx.fillStyle = isFever ? 'rgba(245, 158, 11, 0.16)' : 'rgba(255, 255, 255, 0.45)';
+      ctx.lineWidth = 2.2;
+      ctx.beginPath();
+      ctx.ellipse(basePos.sx, basePos.sy + 4, 20 * z, 10 * z, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    // Draw live circular Stitch portrait token when selected or actively moving across corridors/boardroom
+    if (isSelected || isMoving || actor.state === 'COUNCIL_VOTE') {
+      const portraitImg = getCachedPortraitImage(actor.leader.nickname, skin);
+      const tokenR = (isSelected ? 15 : 12) * Math.min(1.2, z);
+      const ty = pos.sy - tokenR * 0.6;
+      ctx.save();
+      ctx.fillStyle = 'rgba(0,0,0,0.22)';
+      ctx.beginPath();
+      ctx.ellipse(basePos.sx, basePos.sy + 4, tokenR * 0.85, tokenR * 0.36, 0, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.beginPath();
+      ctx.arc(pos.sx, ty, tokenR, 0, Math.PI * 2);
+      ctx.fillStyle = '#F4F1EA';
+      ctx.fill();
+      ctx.lineWidth = isSelected ? 2.4 : 1.6;
+      ctx.strokeStyle = isSelected ? '#18181B' : '#FFFFFF';
+      ctx.stroke();
+
+      if (portraitImg) {
+        ctx.save();
+        ctx.beginPath();
+        ctx.arc(pos.sx, ty, tokenR - 1.2, 0, Math.PI * 2);
+        ctx.clip();
+        ctx.drawImage(portraitImg, pos.sx - tokenR, ty - tokenR, tokenR * 2, tokenR * 2);
+        ctx.restore();
+      }
+      ctx.restore();
+    }
+
+    // Overhead Stitch Nameplate Pill + Miniature Stamina Bar
+    ctx.save();
+    ctx.font = `600 ${Math.max(9.5, Math.round(10.2 * z))}px -apple-system, BlinkMacSystemFont, 'Pretendard', sans-serif`;
+    const isExec = actor.leader.isExecutive;
+    const tagText = isExec
+      ? `${actor.leader.nickname} (${actor.leader.officeOrWing} · ${actor.leader.votingWeight.toFixed(1)}x)`
+      : actor.leader.nickname;
+    const tw = ctx.measureText(tagText).width + 14 * z;
+    const th = 18 * z;
+    const desiredY = pos.sy - (isSelected || isMoving ? 36 * z : 20 * z);
+    const rect = placeNonOverlappingRect(
+      {
+        x: pos.sx - tw * 0.5,
+        y: desiredY,
+        w: tw,
+        h: th,
+      },
+      placed
+    );
+
+    const isDarkPill = actor.id === 'exec-ceo' || isSelected;
+    ctx.shadowColor = 'rgba(0, 0, 0, 0.14)';
+    ctx.shadowBlur = 6;
+    ctx.shadowOffsetY = 2;
+    ctx.fillStyle = isDarkPill ? 'rgba(24, 24, 27, 0.94)' : 'rgba(255, 255, 255, 0.93)';
+    ctx.strokeStyle = isDarkPill ? '#18181B' : 'rgba(29, 29, 31, 0.14)';
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.roundRect(rect.x, rect.y, rect.w, rect.h, 9 * z);
+    ctx.fill();
+    ctx.shadowColor = 'transparent';
+    ctx.stroke();
+
+    ctx.fillStyle = isDarkPill ? '#FFFFFF' : '#1D1D1F';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(tagText, rect.x + rect.w * 0.5, rect.y + rect.h * 0.5);
+
+    // Signature Game Dev Story Miniature Green Stamina Gauge right below nameplate pill
+    const stamRatio = Math.max(
+      0.08,
+      Math.min(1, actor.stamina / actor.leader.character.stats.staminaMax)
+    );
+    const barW = Math.min(rect.w - 8, 28 * z);
+    const barH = 3.2;
+    const bx = rect.x + (rect.w - barW) * 0.5;
+    const by = rect.y + rect.h + 2.5;
+    ctx.fillStyle = 'rgba(24, 24, 27, 0.58)';
+    ctx.beginPath();
+    ctx.roundRect(bx, by, barW, barH, 2);
+    ctx.fill();
+    ctx.fillStyle = stamRatio > 0.35 ? '#16A34A' : '#EA580C';
+    ctx.beginPath();
+    ctx.roundRect(bx, by, barW * stamRatio, barH, 2);
+    ctx.fill();
+    ctx.restore();
+  }
+
+  // 4. Clean Speech Bubbles (max 2 visible, prioritizing selected actor)
+  let drawnBubbles = 0;
+  for (const actor of prioritized) {
+    const text = locale === 'ko' ? actor.bubbleTextKo : actor.bubbleTextEn;
+    if (!text || drawnBubbles >= 2) continue;
+    const pos = actorScreenMap.get(actor.id);
+    if (!pos) continue;
+    drawnBubbles += 1;
+
+    ctx.save();
+    ctx.font = `600 ${Math.max(9.5, Math.round(10.2 * z))}px -apple-system, BlinkMacSystemFont, 'Pretendard', sans-serif`;
+    const bw = ctx.measureText(text).width + 16 * z;
+    const bh = 20 * z;
+    const clampedBx = Math.max(10, Math.min(vpW - bw - 10, pos.sx - bw * 0.5));
+    const rect = placeNonOverlappingRect(
+      {
+        x: clampedBx,
+        y: Math.max(54, pos.sy - 56 * z),
+        w: bw,
+        h: bh,
+      },
+      placed
+    );
+    ctx.shadowColor = 'rgba(0, 0, 0, 0.14)';
+    ctx.shadowBlur = 8;
+    ctx.shadowOffsetY = 2;
+    ctx.fillStyle = '#FFFFFF';
+    ctx.strokeStyle = 'rgba(24, 24, 27, 0.22)';
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.roundRect(rect.x, rect.y, rect.w, rect.h, 10 * z);
+    ctx.fill();
+    ctx.shadowColor = 'transparent';
+    ctx.stroke();
+
+    ctx.fillStyle = '#18181B';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(text, rect.x + rect.w * 0.5, rect.y + rect.h * 0.5);
+    ctx.restore();
+  }
+
+  // 5. Floating +TECH / +DESIGN / +AUDIT / KUDOS +1 Popups (max 3 visible)
+  for (const p of state.popups.slice(-3)) {
+    const t = Math.min(1, p.ageSec / p.ttlSec);
+    const alpha = t < 0.72 ? 1 : 1 - (t - 0.72) / 0.28;
+    const rise = 24 * (1 - Math.pow(1 - t, 3));
+    // Anchor popup near closest matching actor or boardroom
+    const matchingActor =
+      state.actors.find(
+        (a) => Math.abs(a.tx - p.tx) < 1.5 && Math.abs(a.ty - p.ty) < 1.5
+      ) || state.actors[0];
+    const anchorPos =
+      (matchingActor && actorScreenMap.get(matchingActor.id)) || boardCenter;
+
+    let bg = '#EFF6FF';
+    let fg = '#1D4ED8';
+    if (p.kind === 'KUDOS') {
+      bg = '#ECFDF5';
+      fg = '#047857';
+    } else if (p.kind === 'DESIGN') {
+      bg = '#F5EFE6';
+      fg = '#785A32';
+    } else if (p.kind === 'AUDIT') {
+      bg = '#F1F5F9';
+      fg = '#0F172A';
+    }
+
+    ctx.save();
+    ctx.globalAlpha = Math.max(0, alpha);
+    ctx.font = `700 ${Math.max(9.5, Math.round(10.2 * z))}px -apple-system, BlinkMacSystemFont, sans-serif`;
+    const pw = ctx.measureText(p.label).width + 12 * z;
+    const ph = 18 * z;
+    const rect = placeNonOverlappingRect(
+      {
+        x: anchorPos.sx - pw * 0.5,
+        y: anchorPos.sy - 36 * z - rise,
+        w: pw,
+        h: ph,
+      },
+      placed
+    );
+    ctx.fillStyle = bg;
+    ctx.strokeStyle = fg;
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.roundRect(rect.x, rect.y, rect.w, rect.h, 6 * z);
+    ctx.fill();
+    ctx.stroke();
+
+    ctx.fillStyle = fg;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(p.label, rect.x + rect.w * 0.5, rect.y + rect.h * 0.5);
+    ctx.restore();
+  }
+}
+
 export function renderOfficeSimulationCanvas(
   ctx: CanvasRenderingContext2D,
   state: OfficeSimState,
@@ -1125,7 +1430,25 @@ export function renderOfficeSimulationCanvas(
   ctx.save();
   ctx.clearRect(0, 0, vpW, vpH);
 
-  // Warm Studio Backdrop Gradient matching Stitch C & D
+  // Primary High-Craft Mode: Render real Google Stitch HD Isometric Stage Artwork + Live Simulation Overlays
+  const stitchStageImg = getCachedStageImage(skin);
+  if (stitchStageImg) {
+    renderStitchIllustratedStage(
+      ctx,
+      stitchStageImg,
+      state,
+      camera,
+      vpW,
+      vpH,
+      skin,
+      locale,
+      selectedActorId
+    );
+    ctx.restore();
+    return;
+  }
+
+  // Warm Studio Backdrop Gradient Fallback (while WebP is loading)
   const bgGrad = ctx.createLinearGradient(0, 0, 0, vpH);
   if (skin === 'pixel-tycoon') {
     bgGrad.addColorStop(0, '#DCD3C4');

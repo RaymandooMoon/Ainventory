@@ -26,6 +26,12 @@ import {
   pickActorAtScreenPoint,
   stepOfficeSimulation,
 } from './officeSimEngine';
+import {
+  getCachedStageImage,
+  getStageCameraPreset,
+  pickActorOnStage,
+  resolveActorStageUV,
+} from './officeStageAssets';
 import './devHq.css';
 
 function detectInitialLocale(): DevHqLocale {
@@ -60,12 +66,12 @@ export const DevHqApp: React.FC = () => {
   const chairmanTokenRef = useRef<string>('');
   const isInitialMobile = typeof window !== 'undefined' && window.innerWidth < 768;
   const cameraRef = useRef<OfficeSimCamera>({
-    x: isInitialMobile ? 48 : 70,
-    y: isInitialMobile ? 70 : 88,
-    zoom: isInitialMobile ? 0.52 : 0.74,
-    targetX: isInitialMobile ? 48 : 70,
-    targetY: isInitialMobile ? 70 : 88,
-    targetZoom: isInitialMobile ? 0.52 : 0.74,
+    x: 0,
+    y: 0,
+    zoom: isInitialMobile ? 1.04 : 1.0,
+    targetX: 0,
+    targetY: 0,
+    targetZoom: isInitialMobile ? 1.04 : 1.0,
   });
   const dragRef = useRef<{
     active: boolean;
@@ -211,7 +217,20 @@ export const DevHqApp: React.FC = () => {
   const handleZoneSelect = (zone: DevHqCameraZone) => {
     setActiveZone(zone);
     const isMobile = typeof window !== 'undefined' && window.innerWidth < 768;
-    const preset = getCameraPresetForZone(zone, isMobile);
+    const hasStage = Boolean(getCachedStageImage(skinRef.current));
+    const preset = hasStage
+      ? getStageCameraPreset(zone, skinRef.current, isMobile)
+      : getCameraPresetForZone(zone, isMobile);
+    cameraRef.current.targetX = preset.targetX;
+    cameraRef.current.targetY = preset.targetY;
+    cameraRef.current.targetZoom = preset.targetZoom;
+  };
+
+  const handleSkinSwitch = (nextSkin: DevHqSkinMode) => {
+    setSkin(nextSkin);
+    setActiveZone('ALL');
+    const isMobile = typeof window !== 'undefined' && window.innerWidth < 768;
+    const preset = getStageCameraPreset('ALL', nextSkin, isMobile);
     cameraRef.current.targetX = preset.targetX;
     cameraRef.current.targetY = preset.targetY;
     cameraRef.current.targetZoom = preset.targetZoom;
@@ -220,7 +239,16 @@ export const DevHqApp: React.FC = () => {
   const focusOnActor = (actorId: string) => {
     setSelectedActorId(actorId);
     const found = simRef.current.actors.find((a) => a.id === actorId);
-    if (found) {
+    if (!found) return;
+    const isMobile = typeof window !== 'undefined' && window.innerWidth < 768;
+    if (getCachedStageImage(skinRef.current)) {
+      const uv = resolveActorStageUV(found, simRef.current.actors, skinRef.current);
+      const spanW = isMobile ? 540 : 1120;
+      const spanH = isMobile ? 320 : 620;
+      cameraRef.current.targetX = (uv.u - 0.5) * spanW;
+      cameraRef.current.targetY = (uv.v - 0.5) * spanH;
+      cameraRef.current.targetZoom = isMobile ? 1.42 : 1.32;
+    } else {
       cameraRef.current.targetX = (found.tx - found.ty) * HALF_TILE_W;
       cameraRef.current.targetY = (found.tx + found.ty) * HALF_TILE_H - 95;
     }
@@ -263,8 +291,8 @@ export const DevHqApp: React.FC = () => {
     if (Math.hypot(dx, dy) > 6) {
       dragRef.current.moved = true;
       const z = cameraRef.current.zoom;
-      cameraRef.current.targetX = Math.max(-460, Math.min(460, dragRef.current.camStartX - dx / z));
-      cameraRef.current.targetY = Math.max(-80, Math.min(480, dragRef.current.camStartY - dy / z));
+      cameraRef.current.targetX = Math.max(-520, Math.min(520, dragRef.current.camStartX - dx / z));
+      cameraRef.current.targetY = Math.max(-320, Math.min(320, dragRef.current.camStartY - dy / z));
     }
   };
 
@@ -282,14 +310,26 @@ export const DevHqApp: React.FC = () => {
     }
     if (!wasMoved && canvasRef.current) {
       const rect = canvasRef.current.getBoundingClientRect();
-      const picked = pickActorAtScreenPoint(
-        e.clientX - rect.left,
-        e.clientY - rect.top,
-        simRef.current.actors,
-        cameraRef.current,
-        rect.width,
-        rect.height
-      );
+      const px = e.clientX - rect.left;
+      const py = e.clientY - rect.top;
+      const picked = getCachedStageImage(skinRef.current)
+        ? pickActorOnStage(
+            px,
+            py,
+            simRef.current.actors,
+            cameraRef.current,
+            rect.width,
+            rect.height,
+            skinRef.current
+          )
+        : pickActorAtScreenPoint(
+            px,
+            py,
+            simRef.current.actors,
+            cameraRef.current,
+            rect.width,
+            rect.height
+          );
       if (picked) {
         setSelectedActorId(picked);
       }
@@ -303,7 +343,7 @@ export const DevHqApp: React.FC = () => {
   };
 
   const handleWheel = (e: React.WheelEvent<HTMLCanvasElement>) => {
-    const nextZ = Math.max(0.58, Math.min(1.85, cameraRef.current.targetZoom - e.deltaY * 0.0008));
+    const nextZ = Math.max(0.75, Math.min(2.15, cameraRef.current.targetZoom - e.deltaY * 0.0008));
     cameraRef.current.targetZoom = nextZ;
   };
 
@@ -423,7 +463,7 @@ export const DevHqApp: React.FC = () => {
               className={`devhq-seg-btn ${skin === 'pixel-tycoon' ? 'devhq-seg-btn--active' : ''}`}
               data-devhq-skin-btn="pixel-tycoon"
               aria-pressed={skin === 'pixel-tycoon'}
-              onClick={() => setSkin('pixel-tycoon')}
+              onClick={() => handleSkinSwitch('pixel-tycoon')}
             >
               {copy.skinPixelLabel}
             </button>
@@ -432,7 +472,7 @@ export const DevHqApp: React.FC = () => {
               className={`devhq-seg-btn ${skin === 'clay-diorama' ? 'devhq-seg-btn--active' : ''}`}
               data-devhq-skin-btn="clay-diorama"
               aria-pressed={skin === 'clay-diorama'}
-              onClick={() => setSkin('clay-diorama')}
+              onClick={() => handleSkinSwitch('clay-diorama')}
             >
               {copy.skinClayLabel}
             </button>

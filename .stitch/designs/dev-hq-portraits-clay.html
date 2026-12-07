@@ -1,0 +1,456 @@
+<!DOCTYPE html>
+
+<html lang="en"><head>
+<meta charset="utf-8"/>
+<meta content="width=device-width, initial-scale=1.0" name="viewport"/>
+<title>iNVTRY Living HQ (/dev) — 16-Agent Roster</title>
+<link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&amp;display=swap" rel="stylesheet"/>
+<link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&amp;display=swap" rel="stylesheet"/>
+<script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+<script id="tailwind-config">
+    tailwind.config = {
+      darkMode: "class",
+      theme: {
+        extend: {
+          "colors": {
+            "success": "#065F46",
+            "on-tertiary": "#ffffff",
+            "tertiary-fixed-dim": "#cec4c2",
+            "surface-variant": "#e5e2e1",
+            "info-surface": "#EFF6FF",
+            "secondary-fixed-dim": "#c7c6c9",
+            "dark-elevated": "#1C1C1F",
+            "atelier-obsidian": "#141413",
+            "on-primary": "#ffffff",
+            "secondary-fixed": "#e4e2e5",
+            "on-primary-fixed-variant": "#474649",
+            "dark-surface": "#161618",
+            "inverse-surface": "#313030",
+            "surface-dim": "#ddd9d9",
+            "atelier-ink-light": "#1D1C1A",
+            "on-tertiary-container": "#8c8382",
+            "primary-fixed-dim": "#c8c6c8",
+            "error-container": "#ffdad6",
+            "atelier-packshot": "#F7F7F5",
+            "on-error-container": "#93000a",
+            "dark-canvas": "#000000",
+            "on-tertiary-fixed-variant": "#4c4544",
+            "primary": "#030304",
+            "tertiary-fixed": "#ebe0de",
+            "tertiary": "#040302",
+            "canvas": "#FAFBFD",
+            "on-secondary": "#ffffff",
+            "surface": "#F5F5F7",
+            "danger": "#B91C1C",
+            "on-secondary-fixed": "#1b1b1e",
+            "on-background": "#1c1b1b",
+            "inverse-on-surface": "#f4f0ef",
+            "danger-surface": "#FEF2F2",
+            "atelier-cyclorama": "#F4F0E8",
+            "surface-tint": "#5f5e60",
+            "primary-container": "#1d1d1f",
+            "info": "#1D4ED8",
+            "surface-container-low": "#f7f3f2",
+            "on-error": "#ffffff",
+            "outline": "#77767b",
+            "outline-variant": "#c7c6ca",
+            "surface-container-high": "#ebe7e7",
+            "tertiary-container": "#211c1b",
+            "dark-ink": "#F5F5F7",
+            "surface-tertiary": "#E8E8ED",
+            "primary-fixed": "#e4e2e4",
+            "on-primary-container": "#868587",
+            "on-secondary-fixed-variant": "#464649",
+            "success-surface": "#ECFDF5",
+            "background": "#fdf8f8",
+            "on-secondary-container": "#626265",
+            "surface-container": "#f1edec",
+            "surface-container-lowest": "#ffffff",
+            "on-surface-variant": "#46464a",
+            "surface-container-highest": "#e5e2e1",
+            "on-surface": "#1c1b1b",
+            "on-tertiary-fixed": "#1f1a19",
+            "atelier-sand": "#D8C3A5",
+            "dark-muted": "#AEAEB2",
+            "surface-bright": "#fdf8f8",
+            "on-primary-fixed": "#1b1b1d",
+            "muted": "#6E6E73",
+            "secondary": "#5e5e61",
+            "secondary-container": "#e1dfe2",
+            "inverse-primary": "#c8c6c8",
+            "error": "#ba1a1a"
+          },
+          "borderRadius": {
+            "DEFAULT": "0.25rem",
+            "lg": "0.5rem",
+            "xl": "0.75rem",
+            "full": "9999px"
+          },
+          "spacing": {
+            "space-xl": "32px",
+            "space-md": "16px",
+            "space-xs": "4px",
+            "gutter": "16px",
+            "xl": "32px",
+            "xs": "4px",
+            "touch": "48px",
+            "lg": "24px",
+            "space-lg": "24px",
+            "sm": "8px",
+            "space-sm": "8px",
+            "md": "16px",
+            "space-2xl": "40px",
+            "margin": "24px",
+            "2xl": "40px"
+          },
+          "fontFamily": {
+            "screen-title": [
+              "\"-apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Pretendard Variable', 'Pretendard', system-ui, sans-serif\""
+            ],
+            "label-md": [
+              "\"-apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Pretendard Variable', 'Pretendard', system-ui, sans-serif\""
+            ],
+            "body-md": [
+              "\"-apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Pretendard Variable', 'Pretendard', system-ui, sans-serif\""
+            ],
+            "kicker-caps": [
+              "\"-apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Pretendard Variable', 'Pretendard', system-ui, sans-serif\""
+            ],
+            "caption": [
+              "\"-apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Pretendard Variable', 'Pretendard', system-ui, sans-serif\""
+            ],
+            "hero": [
+              "\"-apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Pretendard Variable', 'Pretendard', system-ui, sans-serif\""
+            ],
+            "headline": [
+              "\"-apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Pretendard Variable', 'Pretendard', system-ui, sans-serif\""
+            ],
+            "mono-metric": [
+              "\"'JetBrains Mono', 'SFMono-Regular', Menlo, Consolas, ui-monospace, monospace\""
+            ]
+          },
+          "fontSize": {
+            "screen-title": [
+              "1.75rem",
+              {
+                "lineHeight": "1.12",
+                "letterSpacing": "-0.032em",
+                "fontWeight": "740"
+              }
+            ],
+            "label-md": [
+              "0.8125rem",
+              {
+                "lineHeight": "1.4",
+                "letterSpacing": "-0.01em",
+                "fontWeight": "640"
+              }
+            ],
+            "body-md": [
+              "0.9375rem",
+              {
+                "lineHeight": "1.48",
+                "letterSpacing": "-0.014em",
+                "fontWeight": "500"
+              }
+            ],
+            "kicker-caps": [
+              "0.6875rem",
+              {
+                "lineHeight": "1.2",
+                "letterSpacing": "0.085em",
+                "fontWeight": "700"
+              }
+            ],
+            "caption": [
+              "0.78rem",
+              {
+                "lineHeight": "1.42",
+                "letterSpacing": "-0.008em",
+                "fontWeight": "540"
+              }
+            ],
+            "hero": [
+              "2.25rem",
+              {
+                "lineHeight": "1.08",
+                "letterSpacing": "-0.034em",
+                "fontWeight": "750"
+              }
+            ],
+            "headline": [
+              "1.125rem",
+              {
+                "lineHeight": "1.24",
+                "letterSpacing": "-0.022em",
+                "fontWeight": "680"
+              }
+            ],
+            "mono-metric": [
+              "0.8125rem",
+              {
+                "lineHeight": "1.3",
+                "letterSpacing": "0em",
+                "fontWeight": "600"
+              }
+            ]
+          }
+        },
+      },
+    }
+  </script>
+</head>
+<body class="bg-canvas text-on-background antialiased selection:bg-primary selection:text-on-primary">
+<!-- TopNavBar -->
+<header class="sticky top-0 w-full z-50 bg-surface/80 dark:bg-dark-surface/80 backdrop-blur-md shadow-sm dark:shadow-none">
+<div class="flex justify-between items-center w-full px-lg max-w-full mx-auto h-16">
+<div class="flex items-center gap-xl">
+<a class="font-headline text-headline text-primary dark:text-dark-ink tracking-tight" href="#">
+          Autonomous HQ
+        </a>
+<nav class="hidden md:flex items-center gap-sm">
+<a class="px-md py-sm rounded-full font-label-md text-label-md text-primary dark:text-dark-ink font-semibold hover:bg-surface-tertiary dark:hover:bg-dark-elevated hover:text-primary dark:hover:text-dark-ink active:scale-[0.98] transition-all duration-200" href="#">
+            Investor Public Showcase
+          </a>
+<a class="px-md py-sm rounded-full font-label-md text-label-md text-on-surface-variant dark:text-dark-muted hover:bg-surface-tertiary dark:hover:bg-dark-elevated hover:text-primary dark:hover:text-dark-ink active:scale-[0.98] transition-all duration-200" href="#">
+            Chairman Command
+          </a>
+</nav>
+</div>
+<div class="flex items-center gap-sm">
+<span class="hidden sm:inline-flex items-center px-md py-xs rounded-full bg-surface-container-lowest text-primary font-mono-metric text-mono-metric shadow-sm">
+          SEASON 04 · Q3
+        </span>
+<button aria-label="sensors" class="w-10 h-10 rounded-full flex items-center justify-center text-on-surface-variant dark:text-dark-muted hover:bg-surface-tertiary dark:hover:bg-dark-elevated hover:text-primary dark:hover:text-dark-ink active:scale-[0.98] transition-all duration-200" type="button">
+<span class="material-symbols-outlined text-[20px]">sensors</span>
+</button>
+<button aria-label="lock" class="w-10 h-10 rounded-full flex items-center justify-center text-on-surface-variant dark:text-dark-muted hover:bg-surface-tertiary dark:hover:bg-dark-elevated hover:text-primary dark:hover:text-dark-ink active:scale-[0.98] transition-all duration-200" type="button">
+<span class="material-symbols-outlined text-[20px]">lock</span>
+</button>
+</div>
+</div>
+</header>
+<!-- Main Gallery Canvas -->
+<main class="max-w-7xl mx-auto px-lg py-2xl">
+<!-- Minimal Editorial Header -->
+<section class="mb-2xl">
+<h1 class="font-screen-title text-screen-title text-primary tracking-tight">
+        iNVTRY Living HQ (/dev)
+      </h1>
+<p class="mt-sm font-body-md text-body-md text-muted">
+        16-Agent Executive &amp; Department Roster · 2.5D Porcelain Clay Portraits
+      </p>
+</section>
+<!-- 4x4 Portrait Grid -->
+<section aria-label="16-Agent Portrait Gallery" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-x-lg gap-y-xl">
+<!-- 01. Anchor — CEO -->
+<article class="group flex flex-col">
+<div class="aspect-square w-full rounded-2xl bg-atelier-cyclorama border border-outline-variant/40 overflow-hidden shadow-sm transition-transform duration-300 group-hover:-translate-y-0.5">
+<img alt="Anchor — CEO" class="w-full h-full object-cover object-center transition-transform duration-500 group-hover:scale-[1.03]" src="https://lh3.googleusercontent.com/aida-public/AB6AXuCkCx1SxlOCS8pZfOh59OwZywNWDu7Xs0XccFB5OpzmMYPmVnsc9vHDWJx5bgji66M5FowJ6gyMLbWDqdlFTWN1Dnb5vf2sBRca3pEphKe4AsEBXDlBzsROHrgvJqjh2ixBq5vAvqUEC2HWPGqXa2keujP9DUlmr5kZmHHevs8pWfKGWp2wMBSVGyHViqmUaqNYgW_-fddUpXW-kqYVDlZnkATusj5CnH_RzZaFAJTV8FuBxHzElsQphudm4adtSlk"/>
+</div>
+<div class="mt-md px-xs">
+<div class="flex items-baseline gap-sm">
+<span class="font-mono-metric text-mono-metric text-muted tabular-nums">01</span>
+<h2 class="font-headline text-headline text-primary">Anchor</h2>
+</div>
+<p class="font-caption text-caption text-muted mt-0.5">CEO</p>
+</div>
+</article>
+<!-- 02. Mirror — ARO -->
+<article class="group flex flex-col">
+<div class="aspect-square w-full rounded-2xl bg-atelier-cyclorama border border-outline-variant/40 overflow-hidden shadow-sm transition-transform duration-300 group-hover:-translate-y-0.5">
+<img alt="Mirror — ARO" class="w-full h-full object-cover object-center transition-transform duration-500 group-hover:scale-[1.03]" src="https://lh3.googleusercontent.com/aida/ALJJyrAfeiwayvaS0E4TaFmf_ER58cCl_k9Q5sQEeFhaCLt3VMotNh9YiNExRr67t6S1xSgBxhaXdkI2rkP_MVS0eEmVEtyppk4WOQ13uPbi46f8ZK6wvWXEV1SUuwcMAlynYYdZ0G0CPcgyaZF5KGh_4hI_r9RuXuYABgMXJCZBioG_FMHzrrpDPuz6p3lGlGRpR-XUrQ7CDYXH8MMYkwp1e1rVf7XAnfBQ6wmXB-USzRsE"/>
+</div>
+<div class="mt-md px-xs">
+<div class="flex items-baseline gap-sm">
+<span class="font-mono-metric text-mono-metric text-muted tabular-nums">02</span>
+<h2 class="font-headline text-headline text-primary">Mirror</h2>
+</div>
+<p class="font-caption text-caption text-muted mt-0.5">ARO</p>
+</div>
+</article>
+<!-- 03. Forge — CTO -->
+<article class="group flex flex-col">
+<div class="aspect-square w-full rounded-2xl bg-atelier-cyclorama border border-outline-variant/40 overflow-hidden shadow-sm transition-transform duration-300 group-hover:-translate-y-0.5">
+<img alt="Forge — CTO" class="w-full h-full object-cover object-center transition-transform duration-500 group-hover:scale-[1.03]" src="https://lh3.googleusercontent.com/aida-public/AB6AXuCRBgZa9BS2or7qxoDbDb-U8KM8yitdLQ1hXIC5Pher__qDeUhLUoy8JDOoJLWSeEcWAYjI3FBuFFFfGtCYhYf3FFSYI_y6vILoeOjFkWs8oga2rIOOFG43Pf7NCkiLP3ojHqwNNhYqZBTbs2T9sYDI6tXce9ETEC9qvaK_0VPSsUj2azDidMkr4Or9MZRkvQF4zwlw70-aXX4AQUkc2ZPND7craLC-nLk5lXtQexSZtCID6AJ5aa20h8ZOZKCwB_M"/>
+</div>
+<div class="mt-md px-xs">
+<div class="flex items-baseline gap-sm">
+<span class="font-mono-metric text-mono-metric text-muted tabular-nums">03</span>
+<h2 class="font-headline text-headline text-primary">Forge</h2>
+</div>
+<p class="font-caption text-caption text-muted mt-0.5">CTO</p>
+</div>
+</article>
+<!-- 04. Prism — Design -->
+<article class="group flex flex-col">
+<div class="aspect-square w-full rounded-2xl bg-atelier-cyclorama border border-outline-variant/40 overflow-hidden shadow-sm transition-transform duration-300 group-hover:-translate-y-0.5">
+<img alt="Prism — Design" class="w-full h-full object-cover object-center transition-transform duration-500 group-hover:scale-[1.03]" src="https://lh3.googleusercontent.com/aida-public/AB6AXuCYVA8ndEegvtdoJWaih7CWIfgPku_ZxMf_6MWKnbUQ7YbSt_9603FiadpV31Jed36QnTTtsV671fX60K2dUTo2kK97ZNQUd_udCP1jx_ZuxNKoU1dUsEKMVB0W9wAzSmtUJxYYykkX41OBA2xknjKDzsaQWBQiQMVEb0hN3_N3LrklD83cBoI8C32BzNAU34tNhM8ABxa1yZyMVhTy9cQHIcSjfgX8o70TR4TXUdBnfbWL-JxK134DdBPN2zbqVv0"/>
+</div>
+<div class="mt-md px-xs">
+<div class="flex items-baseline gap-sm">
+<span class="font-mono-metric text-mono-metric text-muted tabular-nums">04</span>
+<h2 class="font-headline text-headline text-primary">Prism</h2>
+</div>
+<p class="font-caption text-caption text-muted mt-0.5">Design</p>
+</div>
+</article>
+<!-- 05. Aegis — QC -->
+<article class="group flex flex-col">
+<div class="aspect-square w-full rounded-2xl bg-atelier-cyclorama border border-outline-variant/40 overflow-hidden shadow-sm transition-transform duration-300 group-hover:-translate-y-0.5">
+<img alt="Aegis — QC" class="w-full h-full object-cover object-center transition-transform duration-500 group-hover:scale-[1.03]" src="https://lh3.googleusercontent.com/aida-public/AB6AXuATCh8oO5EjW6MBcu3-t1ccC2cDMrXEXRKc-3qjV2lHjsTWR3zV_AtrLYsFMlBSWEFVnjkL31xiNIuAP9IwSbvOLTI6kSqeFl8UBKJJ31tjzIxTlTSLzUFltUQG2q68CSxmsvk4MWMTnkjOYJcxlWf6ztcTwltxeI6EJy9Ylqk2ELQ46Oqh5p6pDJXzGlaXrsh3R1fBxgEiWbTHipt4Ci_rOnyZPoUdZXPaOBUx-imP7_JMoqwmK5r1lctIV5OZs3M"/>
+</div>
+<div class="mt-md px-xs">
+<div class="flex items-baseline gap-sm">
+<span class="font-mono-metric text-mono-metric text-muted tabular-nums">05</span>
+<h2 class="font-headline text-headline text-primary">Aegis</h2>
+</div>
+<p class="font-caption text-caption text-muted mt-0.5">QC</p>
+</div>
+</article>
+<!-- 06. Canvas — Client -->
+<article class="group flex flex-col">
+<div class="aspect-square w-full rounded-2xl bg-atelier-cyclorama border border-outline-variant/40 overflow-hidden shadow-sm transition-transform duration-300 group-hover:-translate-y-0.5">
+<img alt="Canvas — Client" class="w-full h-full object-cover object-center transition-transform duration-500 group-hover:scale-[1.03]" src="https://lh3.googleusercontent.com/aida-public/AB6AXuAZZZDpjuX6IEHcuvPkq6HTM9TIi9m-jGM55RuUHZFoOmWLsPLyFgJ9YPtmAYfg9r23fISOxhPymcyF9e-qZngMRlJBibaMPGQKHKA15wEZdjLU0TNJGo97zdvD03C5IeeADfCgLacVqlPRS3qyeIWSkhheqZ0y9XXOVbiFnBMryiO9UEMJqPokwdMWYVngrcNXnanUt_EVZOmokeTOuwbWiWngPrH89gc-5LzAV5_n4o81Q1fWx6Rhaf0HTNNfmak"/>
+</div>
+<div class="mt-md px-xs">
+<div class="flex items-baseline gap-sm">
+<span class="font-mono-metric text-mono-metric text-muted tabular-nums">06</span>
+<h2 class="font-headline text-headline text-primary">Canvas</h2>
+</div>
+<p class="font-caption text-caption text-muted mt-0.5">Client</p>
+</div>
+</article>
+<!-- 07. Vault — Security -->
+<article class="group flex flex-col">
+<div class="aspect-square w-full rounded-2xl bg-atelier-cyclorama border border-outline-variant/40 overflow-hidden shadow-sm transition-transform duration-300 group-hover:-translate-y-0.5">
+<img alt="Vault — Security" class="w-full h-full object-cover object-center transition-transform duration-500 group-hover:scale-[1.03]" src="https://lh3.googleusercontent.com/aida-public/AB6AXuAQZ5WpqdSnLVSW5dAGhcG_YfpUNDA8GpEcHccaQN4n-erAZvweGQN6PbU3lVmXwV2Cs4tkMD_iApu_F0Pk0nD9DQ9uJyxIH6xmsJV-YDNDiAj5XoL1uCQzEPFM43QbUiQ6-pkpdDggRmt3Bzf7oypuabgbNLwipTR6WFtQ3xec0XHNmyZhG2gy_kSjrVfXTa-jq2kVdnG9KlwvAvp6yMed8FRVVcSfCA7OqIwKD_z4dQBf_gq9Zsx-ycDIqsBVSRw"/>
+</div>
+<div class="mt-md px-xs">
+<div class="flex items-baseline gap-sm">
+<span class="font-mono-metric text-mono-metric text-muted tabular-nums">07</span>
+<h2 class="font-headline text-headline text-primary">Vault</h2>
+</div>
+<p class="font-caption text-caption text-muted mt-0.5">Security</p>
+</div>
+</article>
+<!-- 08. Voxel — 3D Engine -->
+<article class="group flex flex-col">
+<div class="aspect-square w-full rounded-2xl bg-atelier-cyclorama border border-outline-variant/40 overflow-hidden shadow-sm transition-transform duration-300 group-hover:-translate-y-0.5">
+<img alt="Voxel — 3D Engine" class="w-full h-full object-cover object-center transition-transform duration-500 group-hover:scale-[1.03]" src="https://lh3.googleusercontent.com/aida-public/AB6AXuDUm6AZFwndI1ta6YBxt9sptnK1xoJwD1BuR7pGMRgqMODQlFvvbUynGAoLaLCnl02tytiL5OB5lklMOXMQQdOKvSL6esGs9X86BEucFVVotZn-xxzYdT7bN2Oe-Avp8LzIpM21JguimTzTzqHIrk9r2h4TJJzEnpywO2hI8aLk4iwKRQt8AZcw5jeSqxVxQRL-n3zoGeCeD0IIzrj95KgME4gSWIjAh0g--LJzcojiA9xnSjiBVvpZGJNm1GFbWJ8"/>
+</div>
+<div class="mt-md px-xs">
+<div class="flex items-baseline gap-sm">
+<span class="font-mono-metric text-mono-metric text-muted tabular-nums">08</span>
+<h2 class="font-headline text-headline text-primary">Voxel</h2>
+</div>
+<p class="font-caption text-caption text-muted mt-0.5">3D Engine</p>
+</div>
+</article>
+<!-- 09. Ledger — Finance -->
+<article class="group flex flex-col">
+<div class="aspect-square w-full rounded-2xl bg-atelier-cyclorama border border-outline-variant/40 overflow-hidden shadow-sm transition-transform duration-300 group-hover:-translate-y-0.5">
+<img alt="Ledger — Finance" class="w-full h-full object-cover object-center transition-transform duration-500 group-hover:scale-[1.03]" src="https://lh3.googleusercontent.com/aida-public/AB6AXuCYXOpzxRAB2dZJi7eZ9cuylhDc8V5pt6lC9Dw5LBo6xHA05sMxEGAT_oKAw7gubFr88qUoEeHQTQ_52ErqjTIg4q4pZUsbHblbhXk5BfM0JD0t38fzt4qAuTqjhV9QSn3CPAfr2iXg_FhAsoKzIVAMOVSRyOEiZTLSEqv3bB_F1E0HnFiInRytui9c5PuD01HkIT7OCMydb1Yamvcic7vRDIgp_lUBw5nVSo1sy_FUhhOxJKmyyTcQhfYWK8rWHiw"/>
+</div>
+<div class="mt-md px-xs">
+<div class="flex items-baseline gap-sm">
+<span class="font-mono-metric text-mono-metric text-muted tabular-nums">09</span>
+<h2 class="font-headline text-headline text-primary">Ledger</h2>
+</div>
+<p class="font-caption text-caption text-muted mt-0.5">Finance</p>
+</div>
+</article>
+<!-- 10. Conduit — Backend -->
+<article class="group flex flex-col">
+<div class="aspect-square w-full rounded-2xl bg-atelier-cyclorama border border-outline-variant/40 overflow-hidden shadow-sm transition-transform duration-300 group-hover:-translate-y-0.5">
+<img alt="Conduit — Backend" class="w-full h-full object-cover object-center transition-transform duration-500 group-hover:scale-[1.03]" src="https://lh3.googleusercontent.com/aida-public/AB6AXuCdSOdoDBES_eGFH8sA9Xjvf_afhT89ub0h7NPOI-TJsIlfP3-NWNZMNcUsMDoe0-vPuI_u7X9g2uwHWLryOlAbVndFUOCGHGJYWdLahHncsw5rb0jvaWBBJvQ-dKEMitrHh2txzgbpJODVMPvVxH43bt8REAcOq4kXJt8jW9tgXqcigFq003Zs37dxfxpfM5NhhGs0dog0Yf0vOH_oGM_8xzW9CRZeofPIupnDw3VKqvaKVnPKoV0B66idL1CYm6w"/>
+</div>
+<div class="mt-md px-xs">
+<div class="flex items-baseline gap-sm">
+<span class="font-mono-metric text-mono-metric text-muted tabular-nums">10</span>
+<h2 class="font-headline text-headline text-primary">Conduit</h2>
+</div>
+<p class="font-caption text-caption text-muted mt-0.5">Backend</p>
+</div>
+</article>
+<!-- 11. Runway — Treasury -->
+<article class="group flex flex-col">
+<div class="aspect-square w-full rounded-2xl bg-atelier-cyclorama border border-outline-variant/40 overflow-hidden shadow-sm transition-transform duration-300 group-hover:-translate-y-0.5">
+<img alt="Runway — Treasury" class="w-full h-full object-cover object-center transition-transform duration-500 group-hover:scale-[1.03]" src="https://lh3.googleusercontent.com/aida-public/AB6AXuAQok97JqNwpRHBCb9q7a1nXoWYNWqbe0d5DeF9ykyXshTzghQYIXFA5n0zH8lHQwk62H3HrRfUDjYrIM3Mr0NMypcjJ2chdqFA_3-qqkvr8dLKet2GAw8PWYNXgZFTmVqfbsuKlqnTHBMp2wlsMSnjGaXVReSnQxF8VeD7xc1EiR5dD71s3OOv8eE2TR4o_TxszSSurm_mFIaypMTOuQYQ8rNTVc16mf4gIncvJ9wqSr9QauOmOWuVvLk1QpznJZA"/>
+</div>
+<div class="mt-md px-xs">
+<div class="flex items-baseline gap-sm">
+<span class="font-mono-metric text-mono-metric text-muted tabular-nums">11</span>
+<h2 class="font-headline text-headline text-primary">Runway</h2>
+</div>
+<p class="font-caption text-caption text-muted mt-0.5">Treasury</p>
+</div>
+</article>
+<!-- 12. Pulse — Marketing -->
+<article class="group flex flex-col">
+<div class="aspect-square w-full rounded-2xl bg-atelier-cyclorama border border-outline-variant/40 overflow-hidden shadow-sm transition-transform duration-300 group-hover:-translate-y-0.5">
+<img alt="Pulse — Marketing" class="w-full h-full object-cover object-center transition-transform duration-500 group-hover:scale-[1.03]" src="https://lh3.googleusercontent.com/aida-public/AB6AXuB7CUE_XKrtk5RZbze1sTsTjxU_PgwCL2KYU2f8qSccqLwnvkrcxKFgbsf1wXO3FZZIh8m5qN7amGXwgNrfWzmdu0qQjAopjmAERKDv3Vxvu9SbidKd_Jw3DiJ6P2_VlF_KyGE8FG2CaC7UxzYsgNZSV2vGbn9l1_QevHZPphm2wCOU1LTOgPkZH55o9P_EN0mTPhYkO4-QRRiqHP_y3n7YNQsXKnqlfj3dKKACdYRF7nhs7kbD2SZqDIoBjaQt1WE"/>
+</div>
+<div class="mt-md px-xs">
+<div class="flex items-baseline gap-sm">
+<span class="font-mono-metric text-mono-metric text-muted tabular-nums">12</span>
+<h2 class="font-headline text-headline text-primary">Pulse</h2>
+</div>
+<p class="font-caption text-caption text-muted mt-0.5">Marketing</p>
+</div>
+</article>
+<!-- 13. Bridge — Sales -->
+<article class="group flex flex-col">
+<div class="aspect-square w-full rounded-2xl bg-atelier-cyclorama border border-outline-variant/40 overflow-hidden shadow-sm transition-transform duration-300 group-hover:-translate-y-0.5">
+<img alt="Bridge — Sales" class="w-full h-full object-cover object-center transition-transform duration-500 group-hover:scale-[1.03]" src="https://lh3.googleusercontent.com/aida-public/AB6AXuCPlej2_tnykGIwoKjmAz668uG9HIurSIvl5aRsE5jDO8KTrpiDQhcr-TxwTlCU63spz0Uyv_WS8ZWtX580I3_p2RtCEgdx-TzcFZO87rRIIvr2Kf7VRlRVhiBcXhfvYpECq4hgVPzKh5tp4mgvczYsTiCqNXsCIdRpIt3ppSFeLeCQH5w1vj3RDetjU_TdmH6BgiLgRb-fsvFB9UuK38bqtqEeT3zXKFNTkz8-McPKMbXVYxyq18jzYW8gdjcRBmw"/>
+</div>
+<div class="mt-md px-xs">
+<div class="flex items-baseline gap-sm">
+<span class="font-mono-metric text-mono-metric text-muted tabular-nums">13</span>
+<h2 class="font-headline text-headline text-primary">Bridge</h2>
+</div>
+<p class="font-caption text-caption text-muted mt-0.5">Sales</p>
+</div>
+</article>
+<!-- 14. Spark — ARO Eval -->
+<article class="group flex flex-col">
+<div class="aspect-square w-full rounded-2xl bg-atelier-cyclorama border border-outline-variant/40 overflow-hidden shadow-sm transition-transform duration-300 group-hover:-translate-y-0.5">
+<img alt="Spark — ARO Eval" class="w-full h-full object-cover object-center transition-transform duration-500 group-hover:scale-[1.03]" src="https://lh3.googleusercontent.com/aida-public/AB6AXuD4hEvNET5PmGyCoAv_-9HdoHwJe8VaBJDYttAfldp1C_3gfKBp-MoEqi8n71TXq3IBu761c5OeyiOw3r30UO_QvMX1zZgmdo1v9JbqnaFIiOt6BMk3zriGCNrAZU74NOVxtcCUC9N-FffaasoKn1xAMCbUsMbw-rd8Vu-hrth734H2Td6mlpf4p6n-oFuOgi4RV25HoB0vkIJL0dQNhuqtUFWkNPYT_T_kQgSeMeznYnizD4CkF3fXhFV6BnlFBLQ"/>
+</div>
+<div class="mt-md px-xs">
+<div class="flex items-baseline gap-sm">
+<span class="font-mono-metric text-mono-metric text-muted tabular-nums">14</span>
+<h2 class="font-headline text-headline text-primary">Spark</h2>
+</div>
+<p class="font-caption text-caption text-muted mt-0.5">ARO Eval</p>
+</div>
+</article>
+<!-- 15. Weaver — ARO Talent -->
+<article class="group flex flex-col">
+<div class="aspect-square w-full rounded-2xl bg-atelier-cyclorama border border-outline-variant/40 overflow-hidden shadow-sm transition-transform duration-300 group-hover:-translate-y-0.5">
+<img alt="Weaver — ARO Talent" class="w-full h-full object-cover object-center transition-transform duration-500 group-hover:scale-[1.03]" src="https://lh3.googleusercontent.com/aida-public/AB6AXuBIGWaILmZm3dcF2JnfVYfa3j_mdpSQrD8jPzT70dMdWy_tATN8XvvfSqfJgEoKBhvemXcuzDEO-W6a3UNOD5-pr6KEzfX_2Cz6W2WKMll050QbP1bMGUnxjR2xvLkXhqhD4fycIGwmkmgux_qmrIkEnTUA9o1-A68n1JsAAtUohdn4wh8jfZPJxXKIvuE7npPmh_HaO3ooL2QZvCq01HbtAAbZwCXD2f2nZ1Uutuv2LeWo8d_UyuKlzUq2g829p08"/>
+</div>
+<div class="mt-md px-xs">
+<div class="flex items-baseline gap-sm">
+<span class="font-mono-metric text-mono-metric text-muted tabular-nums">15</span>
+<h2 class="font-headline text-headline text-primary">Weaver</h2>
+</div>
+<p class="font-caption text-caption text-muted mt-0.5">ARO Talent</p>
+</div>
+</article>
+<!-- 16. Gavel — Internal Control -->
+<article class="group flex flex-col">
+<div class="aspect-square w-full rounded-2xl bg-atelier-cyclorama border border-outline-variant/40 overflow-hidden shadow-sm transition-transform duration-300 group-hover:-translate-y-0.5">
+<img alt="Gavel — Internal Control" class="w-full h-full object-cover object-center transition-transform duration-500 group-hover:scale-[1.03]" src="https://lh3.googleusercontent.com/aida-public/AB6AXuBW3mK1TZUv2BF22kw-wXzZmcev7ZmM8l967MPcUD23hFgunI2DEToIaYuIUNiHQnaOOaLm62s4Ens-cG_gMQ8l831EmP1ARdSD6VGAUkWONbuZBrf3_9954ATULFffzNWM0iD4BMxDy10D62SuaP1gbgxNAD92YJbkR98VU70AVwHz8MYMZilyDk2tDRRDl5W3TFnh5UW_RtojFPIUgSdQ12ezBzYa4yVx74ozNyK1n44rAo-k6kQLPPr1jr8peko"/>
+</div>
+<div class="mt-md px-xs">
+<div class="flex items-baseline gap-sm">
+<span class="font-mono-metric text-mono-metric text-muted tabular-nums">16</span>
+<h2 class="font-headline text-headline text-primary">Gavel</h2>
+</div>
+<p class="font-caption text-caption text-muted mt-0.5">Internal Control</p>
+</div>
+</article>
+</section>
+</main>
+</body></html>

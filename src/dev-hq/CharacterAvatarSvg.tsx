@@ -1,5 +1,6 @@
-import React from 'react';
+import React, { useState } from 'react';
 import type { CharacterAvatarStyle, DevHqSkinMode } from './devHqTypes';
+import { getPortraitUrl } from './officeStageAssets';
 
 const HAIR_MAP: Record<string, string> = {
   'obsidian-silver-streak': '#252830',
@@ -51,6 +52,33 @@ export const CharacterAvatarSvg: React.FC<CharacterAvatarSvgProps> = ({
   size = 64,
   label,
 }) => {
+  const portraitSrc = getPortraitUrl(label, skin);
+  const [failedSrc, setFailedSrc] = useState<string | null>(null);
+
+  if (failedSrc !== portraitSrc) {
+    return (
+      <img
+        src={portraitSrc}
+        alt={label}
+        width={size}
+        height={size}
+        loading="eager"
+        decoding="async"
+        onError={() => setFailedSrc(portraitSrc)}
+        style={{
+          width: size,
+          height: size,
+          borderRadius: skin === 'pixel-tycoon' ? 12 : 14,
+          objectFit: 'cover',
+          background: skin === 'pixel-tycoon' ? '#F4F1EA' : '#F3EFE7',
+          border: '1px solid rgba(29,29,31,0.1)',
+          flexShrink: 0,
+          display: 'block',
+        }}
+      />
+    );
+  }
+
   const hair = HAIR_MAP[styleSpec.hairTone] || '#252830';
   const outfit = OUTFIT_MAP[styleSpec.outfit] || '#2B3442';
   const hasGlasses =

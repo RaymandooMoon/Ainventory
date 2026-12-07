@@ -1,0 +1,465 @@
+<!DOCTYPE html>
+
+<html lang="en"><head>
+<meta charset="utf-8"/>
+<meta content="width=device-width, initial-scale=1.0" name="viewport"/>
+<title>iNVTRY Corp. (/dev) — Executive &amp; Studio Roster</title>
+<link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&amp;display=swap" rel="stylesheet"/>
+<link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&amp;display=swap" rel="stylesheet"/>
+<script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+<script id="tailwind-config">
+    tailwind.config = {
+      darkMode: "class",
+      theme: {
+        extend: {
+          "colors": {
+            "tertiary": "#040302",
+            "surface": "#F5F5F7",
+            "surface-container-highest": "#e5e2e1",
+            "on-tertiary-fixed-variant": "#4c4544",
+            "secondary": "#5e5e61",
+            "on-secondary-container": "#626265",
+            "dark-ink": "#F5F5F7",
+            "surface-bright": "#fdf8f8",
+            "on-background": "#1c1b1b",
+            "dark-surface": "#161618",
+            "secondary-fixed-dim": "#c7c6c9",
+            "dark-muted": "#AEAEB2",
+            "primary-fixed-dim": "#c8c6c8",
+            "secondary-fixed": "#e4e2e5",
+            "danger": "#B91C1C",
+            "primary-container": "#1d1d1f",
+            "on-error-container": "#93000a",
+            "tertiary-fixed-dim": "#cec4c2",
+            "surface-dim": "#ddd9d9",
+            "info": "#1D4ED8",
+            "atelier-packshot": "#F7F7F5",
+            "dark-elevated": "#1C1C1F",
+            "surface-container-low": "#f7f3f2",
+            "outline-variant": "#c7c6ca",
+            "on-secondary-fixed": "#1b1b1e",
+            "on-secondary-fixed-variant": "#464649",
+            "surface-container-high": "#ebe7e7",
+            "danger-surface": "#FEF2F2",
+            "success": "#065F46",
+            "surface-variant": "#e5e2e1",
+            "inverse-surface": "#313030",
+            "atelier-cyclorama": "#F4F0E8",
+            "surface-container-lowest": "#ffffff",
+            "surface-tertiary": "#E8E8ED",
+            "inverse-primary": "#c8c6c8",
+            "on-primary": "#ffffff",
+            "atelier-ink-light": "#1D1C1A",
+            "on-error": "#ffffff",
+            "background": "#fdf8f8",
+            "muted": "#6E6E73",
+            "tertiary-container": "#211c1b",
+            "secondary-container": "#e1dfe2",
+            "atelier-sand": "#D8C3A5",
+            "surface-tint": "#5f5e60",
+            "on-surface-variant": "#46464a",
+            "info-surface": "#EFF6FF",
+            "on-surface": "#1c1b1b",
+            "on-primary-fixed": "#1b1b1d",
+            "primary": "#030304",
+            "success-surface": "#ECFDF5",
+            "on-secondary": "#ffffff",
+            "on-primary-fixed-variant": "#474649",
+            "on-primary-container": "#868587",
+            "on-tertiary": "#ffffff",
+            "on-tertiary-fixed": "#1f1a19",
+            "error": "#ba1a1a",
+            "inverse-on-surface": "#f4f0ef",
+            "on-tertiary-container": "#8c8382",
+            "dark-canvas": "#000000",
+            "canvas": "#FAFBFD",
+            "primary-fixed": "#e4e2e4",
+            "error-container": "#ffdad6",
+            "outline": "#77767b",
+            "tertiary-fixed": "#ebe0de",
+            "surface-container": "#f1edec",
+            "atelier-obsidian": "#141413"
+          },
+          "borderRadius": {
+            "DEFAULT": "0.25rem",
+            "lg": "0.5rem",
+            "xl": "0.75rem",
+            "full": "9999px"
+          },
+          "spacing": {
+            "space-xl": "32px",
+            "margin": "24px",
+            "lg": "24px",
+            "sm": "8px",
+            "space-2xl": "40px",
+            "space-sm": "8px",
+            "xs": "4px",
+            "space-md": "16px",
+            "2xl": "40px",
+            "md": "16px",
+            "xl": "32px",
+            "space-lg": "24px",
+            "space-xs": "4px",
+            "gutter": "16px",
+            "touch": "48px"
+          },
+          "fontFamily": {
+            "body-md": [
+              "\"-apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Pretendard Variable', 'Pretendard', system-ui, sans-serif\""
+            ],
+            "hero": [
+              "\"-apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Pretendard Variable', 'Pretendard', system-ui, sans-serif\""
+            ],
+            "kicker-caps": [
+              "\"-apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Pretendard Variable', 'Pretendard', system-ui, sans-serif\""
+            ],
+            "screen-title": [
+              "\"-apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Pretendard Variable', 'Pretendard', system-ui, sans-serif\""
+            ],
+            "mono-metric": [
+              "\"'JetBrains Mono', 'SFMono-Regular', Menlo, Consolas, ui-monospace, monospace\""
+            ],
+            "headline": [
+              "\"-apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Pretendard Variable', 'Pretendard', system-ui, sans-serif\""
+            ],
+            "label-md": [
+              "\"-apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Pretendard Variable', 'Pretendard', system-ui, sans-serif\""
+            ],
+            "caption": [
+              "\"-apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Pretendard Variable', 'Pretendard', system-ui, sans-serif\""
+            ]
+          },
+          "fontSize": {
+            "body-md": [
+              "0.9375rem",
+              {
+                "lineHeight": "1.48",
+                "letterSpacing": "-0.014em",
+                "fontWeight": "500"
+              }
+            ],
+            "hero": [
+              "2.25rem",
+              {
+                "lineHeight": "1.08",
+                "letterSpacing": "-0.034em",
+                "fontWeight": "750"
+              }
+            ],
+            "kicker-caps": [
+              "0.6875rem",
+              {
+                "lineHeight": "1.2",
+                "letterSpacing": "0.085em",
+                "fontWeight": "700"
+              }
+            ],
+            "screen-title": [
+              "1.75rem",
+              {
+                "lineHeight": "1.12",
+                "letterSpacing": "-0.032em",
+                "fontWeight": "740"
+              }
+            ],
+            "mono-metric": [
+              "0.8125rem",
+              {
+                "lineHeight": "1.3",
+                "letterSpacing": "0em",
+                "fontWeight": "600"
+              }
+            ],
+            "headline": [
+              "1.125rem",
+              {
+                "lineHeight": "1.24",
+                "letterSpacing": "-0.022em",
+                "fontWeight": "680"
+              }
+            ],
+            "label-md": [
+              "0.8125rem",
+              {
+                "lineHeight": "1.4",
+                "letterSpacing": "-0.01em",
+                "fontWeight": "640"
+              }
+            ],
+            "caption": [
+              "0.78rem",
+              {
+                "lineHeight": "1.42",
+                "letterSpacing": "-0.008em",
+                "fontWeight": "540"
+              }
+            ]
+          }
+        },
+      },
+    }
+  </script>
+</head>
+<body class="bg-canvas text-on-surface antialiased selection:bg-primary selection:text-on-primary">
+<!-- TopNavBar -->
+<header class="fixed top-0 left-0 w-full z-50 flex justify-between items-center px-6 py-2 bg-surface-container/90 dark:bg-dark-surface/90 backdrop-blur-md shadow-sm dark:shadow-none">
+<div class="flex items-center gap-3">
+<a class="font-headline text-headline text-primary dark:text-dark-ink tracking-tight font-bold" href="#">
+        iNVTRY Corp. (/dev)
+      </a>
+<span class="hidden sm:inline-flex items-center px-2.5 py-0.5 rounded-full bg-surface-container-lowest text-muted border border-outline-variant/50 font-kicker-caps text-kicker-caps">
+        16-BIT ATELIER ROSTER
+      </span>
+</div>
+<div class="flex items-center gap-2">
+<div class="hidden sm:flex items-center gap-1 mr-1">
+<button aria-label="pause" class="w-9 h-9 rounded-full flex items-center justify-center text-on-surface-variant dark:text-dark-muted hover:bg-surface-container-high dark:hover:bg-dark-elevated hover:text-primary dark:hover:text-dark-ink active:scale-95 transition-all duration-150" type="button">
+<span class="material-symbols-outlined text-[20px]">pause</span>
+</button>
+<button aria-label="play_arrow" class="w-9 h-9 rounded-full flex items-center justify-center text-on-surface-variant dark:text-dark-muted hover:bg-surface-container-high dark:hover:bg-dark-elevated hover:text-primary dark:hover:text-dark-ink active:scale-95 transition-all duration-150" type="button">
+<span class="material-symbols-outlined text-[20px]">play_arrow</span>
+</button>
+<button aria-label="fast_forward" class="w-9 h-9 rounded-full flex items-center justify-center text-on-surface-variant dark:text-dark-muted hover:bg-surface-container-high dark:hover:bg-dark-elevated hover:text-primary dark:hover:text-dark-ink active:scale-95 transition-all duration-150" type="button">
+<span class="material-symbols-outlined text-[20px]">fast_forward</span>
+</button>
+</div>
+<button class="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full bg-surface-container-lowest text-primary dark:text-dark-ink border border-outline-variant/60 hover:bg-surface-container-high dark:hover:bg-dark-elevated active:scale-95 transition-all duration-150 font-label-md text-label-md" type="button">
+<span class="material-symbols-outlined text-[16px]">lock</span>
+<span>Governance Lock</span>
+</button>
+</div>
+</header>
+<!-- Main Content -->
+<main class="max-w-7xl mx-auto px-6 pt-24 pb-20">
+<!-- Gallery Header -->
+<section class="flex flex-col sm:flex-row sm:items-end justify-between gap-4 pb-8 mb-10 border-b border-outline-variant/40">
+<div>
+<p class="font-kicker-caps text-kicker-caps text-muted mb-2">
+          16-BIT ATELIER ROSTER
+        </p>
+<h1 class="font-screen-title text-screen-title text-primary">
+          Executive &amp; Studio Roster
+        </h1>
+<p class="font-body-md text-body-md text-muted mt-1.5">
+          16-Bit Chibi Pixel-Art Portrait Gallery
+        </p>
+</div>
+<div class="flex items-center">
+<span class="inline-flex items-center px-3.5 py-1.5 rounded-full bg-surface-container-lowest border border-outline-variant/50 text-primary font-mono-metric text-mono-metric tabular-nums shadow-sm">
+          16 Members
+        </span>
+</div>
+</section>
+<!-- 4x4 Portrait Grid -->
+<section class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-x-6 gap-y-10">
+<!-- 1. Anchor -->
+<article class="group flex flex-col">
+<div class="aspect-square w-full overflow-hidden rounded-2xl bg-atelier-cyclorama border border-outline-variant/40 transition-all duration-200 group-hover:-translate-y-1 group-hover:shadow-md">
+<img alt="Anchor — CEO" class="w-full h-full object-cover" src="https://lh3.googleusercontent.com/aida-public/AB6AXuCmIPypI9h91TTmJkfURqtKxy47DnraqtJAKYgur6Xh8UKQSNm9bXoBcSaSvxUPH_HbTlaFyIQdQBDsqGJGjHcw33xyy8I57ONRJzHYtbK5jFW80kHB0DwbTfMuwZ8GFaUTSoPZ5GNyNglZIh2JUnSXSdVtEeMtSMgaJju67Ruynm08BE76OjMjbpao3fOT0IPW7w9rk9icV6HFtfr7XHafnWkrGz_oYVVmbEzKJR2sQRyoIVcg3-zGgv-tRsCcQLw"/>
+</div>
+<div class="mt-3.5 px-0.5">
+<div class="flex items-center justify-between gap-2">
+<h2 class="font-headline text-headline text-primary truncate">Anchor</h2>
+<span class="shrink-0 px-2 py-0.5 rounded-full bg-surface-container text-on-surface-variant font-kicker-caps text-kicker-caps">CEO</span>
+</div>
+<p class="font-caption text-caption text-muted mt-0.5 truncate">Chief Executive Officer</p>
+</div>
+</article>
+<!-- 2. Mirror -->
+<article class="group flex flex-col">
+<div class="aspect-square w-full overflow-hidden rounded-2xl bg-atelier-cyclorama border border-outline-variant/40 transition-all duration-200 group-hover:-translate-y-1 group-hover:shadow-md">
+<img alt="Mirror — ARO" class="w-full h-full object-cover" src="https://lh3.googleusercontent.com/aida-public/AB6AXuAocEAOPj88nZAnv29z1WvjM5ZQpKGfZbfAULQwJyNdifu6aSn2msWMS7opCgM_jYE7SlItItKCWQQDYVsLpk3o8DgOMKzFIn3AzwlBK8jqwQPCGdBNfaajutDmmMmsnuP6_FEnjMH-D8YStIssT0ovFjiX5RWALeTppsJmPK-KnJh-uKz0-W-vIGKhmkNgtGKZdJVQ7lfh2TFJR_cgi7ERWnUhoB0kUvWLufBO8QgR416xvfhWIfdRKzbw0PbPjME"/>
+</div>
+<div class="mt-3.5 px-0.5">
+<div class="flex items-center justify-between gap-2">
+<h2 class="font-headline text-headline text-primary truncate">Mirror</h2>
+<span class="shrink-0 px-2 py-0.5 rounded-full bg-surface-container text-on-surface-variant font-kicker-caps text-kicker-caps">ARO</span>
+</div>
+<p class="font-caption text-caption text-muted mt-0.5 truncate">Autonomous Research Officer</p>
+</div>
+</article>
+<!-- 3. Forge -->
+<article class="group flex flex-col">
+<div class="aspect-square w-full overflow-hidden rounded-2xl bg-atelier-cyclorama border border-outline-variant/40 transition-all duration-200 group-hover:-translate-y-1 group-hover:shadow-md">
+<img alt="Forge — CTO" class="w-full h-full object-cover" src="https://lh3.googleusercontent.com/aida-public/AB6AXuDg-dgJOvuvNax21eJ9QEZgD3rm9-azzdkCWg9934anPjyEG4Qq9Hw9vsaaooyQiATmBtr75p-t2wFa3GKliIKv2qWQNLQTPJ5dvtqxKozc-vzjmAjwtskEPTB1LIZjEQ7aXPtN6Gt7hon3P4UdY9V4fQqk6ne3dvdjTqz3l0Myxh4a7IRQZ9c1eaa2S-TCjiJdGZMixQllftldhR2I0OhZdFqrbITgUe_VEPGG7P0WxCxL6jaR4DGPcUv9FOb48LQ"/>
+</div>
+<div class="mt-3.5 px-0.5">
+<div class="flex items-center justify-between gap-2">
+<h2 class="font-headline text-headline text-primary truncate">Forge</h2>
+<span class="shrink-0 px-2 py-0.5 rounded-full bg-surface-container text-on-surface-variant font-kicker-caps text-kicker-caps">CTO</span>
+</div>
+<p class="font-caption text-caption text-muted mt-0.5 truncate">Chief Technology Officer</p>
+</div>
+</article>
+<!-- 4. Prism -->
+<article class="group flex flex-col">
+<div class="aspect-square w-full overflow-hidden rounded-2xl bg-atelier-cyclorama border border-outline-variant/40 transition-all duration-200 group-hover:-translate-y-1 group-hover:shadow-md">
+<img alt="Prism — Design" class="w-full h-full object-cover" src="https://lh3.googleusercontent.com/aida-public/AB6AXuBHBmb-PqfcwPYEvxh_VNWQAn6pFL4QTv160Sz18VjNvATB-FFZSc4m_6Sm1ZHKyynMNkLYcflPKQiOccncTptTr1wzK88OWwa8V_b0gQIXfYXTnTytZ9EFy2V8Bthjm5MkJNS7jEQjsBpBVF5srl9MOKcSmQDk8QmSvcnu0gDhdXUlV_gsp1utF1l83OcIIwGS7y8WURhaCk7tHdADgb4SK3vD3FYGAe0sFacPabat6lVdH5bymKYEFYNSzlf0yLw"/>
+</div>
+<div class="mt-3.5 px-0.5">
+<div class="flex items-center justify-between gap-2">
+<h2 class="font-headline text-headline text-primary truncate">Prism</h2>
+<span class="shrink-0 px-2 py-0.5 rounded-full bg-surface-container text-on-surface-variant font-kicker-caps text-kicker-caps">Design</span>
+</div>
+<p class="font-caption text-caption text-muted mt-0.5 truncate">Atelier Visual Systems</p>
+</div>
+</article>
+<!-- 5. Aegis -->
+<article class="group flex flex-col">
+<div class="aspect-square w-full overflow-hidden rounded-2xl bg-atelier-cyclorama border border-outline-variant/40 transition-all duration-200 group-hover:-translate-y-1 group-hover:shadow-md">
+<img alt="Aegis — QC" class="w-full h-full object-cover" src="https://lh3.googleusercontent.com/aida-public/AB6AXuAUCntYE9XaHV5AQo9NR6n2F_x1fQXJDRaqs2IBHrmw8y_9PYvVMZstoSL3hgvRgAPnrnaw1FncrlCJeOmbq78YK7fesAsxBJQzSMe50muRDjPY_OBZscuZfoXiTGMJC3cIg-KwD_JA_IWtQmalD2XIf1Gjg8_YSJ-lEzKIR5KvyVkURUWZ19rkoSz3Y-UwZohwt-pKge879SyauQT65_RrYlOD4-zf5zos_Ja_cqiJr160_sqIk8SCeWFeKLlX0j0"/>
+</div>
+<div class="mt-3.5 px-0.5">
+<div class="flex items-center justify-between gap-2">
+<h2 class="font-headline text-headline text-primary truncate">Aegis</h2>
+<span class="shrink-0 px-2 py-0.5 rounded-full bg-surface-container text-on-surface-variant font-kicker-caps text-kicker-caps">QC</span>
+</div>
+<p class="font-caption text-caption text-muted mt-0.5 truncate">Quality Control &amp; Verification</p>
+</div>
+</article>
+<!-- 6. Canvas -->
+<article class="group flex flex-col">
+<div class="aspect-square w-full overflow-hidden rounded-2xl bg-atelier-cyclorama border border-outline-variant/40 transition-all duration-200 group-hover:-translate-y-1 group-hover:shadow-md">
+<img alt="Canvas — Client" class="w-full h-full object-cover" src="https://lh3.googleusercontent.com/aida-public/AB6AXuAlVNjg3nLrdNInEjgSEuAr568519vsen7alryY45_Ls0HUanxINgWtsc6DLl5UAbhhaHShq0HVFYZjHax3e1Duhj2DmTR1eXR8CAmT2va1cIMRVw3zQP_c9CGyTiQdTUc3J4YZulmLT7S0XUP4J1lMM9bMx08EsBdREg_ZHYowlXhKYeJ5uXd7S1JeKgDmj-cwkpGV2UXwLXE1Lw4UMr_IrRVSob7JchFzgzqFvgwIZTXu88nCmxcuCqqg1NT-xpo"/>
+</div>
+<div class="mt-3.5 px-0.5">
+<div class="flex items-center justify-between gap-2">
+<h2 class="font-headline text-headline text-primary truncate">Canvas</h2>
+<span class="shrink-0 px-2 py-0.5 rounded-full bg-surface-container text-on-surface-variant font-kicker-caps text-kicker-caps">Client</span>
+</div>
+<p class="font-caption text-caption text-muted mt-0.5 truncate">Frontend &amp; Client Experience</p>
+</div>
+</article>
+<!-- 7. Vault -->
+<article class="group flex flex-col">
+<div class="aspect-square w-full overflow-hidden rounded-2xl bg-atelier-cyclorama border border-outline-variant/40 transition-all duration-200 group-hover:-translate-y-1 group-hover:shadow-md">
+<img alt="Vault — Security" class="w-full h-full object-cover" src="https://lh3.googleusercontent.com/aida-public/AB6AXuAn16fuyFOew-oqpMirOlq5egI9S4S2MledBR_afz1WA_TN4K5h3a3uRVV7MzZyx-aACtc1fIRNu34JCp0qXb-sQvBT1JKYCKQJxPlkQFMLT1JkAXyaP8h2j_MmtFXsi4EM8hdWw8hGsrTBRslwcJbxD03-a7z8klEnK20QEvTBQdOhB6s7flZw6o_QwyOVE3EPiYwLYNOdzAMrrLepcmFFWvihX_eBn3zkoiQ-p4itbbsbRru_MrlmZou8VKNVu7g"/>
+</div>
+<div class="mt-3.5 px-0.5">
+<div class="flex items-center justify-between gap-2">
+<h2 class="font-headline text-headline text-primary truncate">Vault</h2>
+<span class="shrink-0 px-2 py-0.5 rounded-full bg-surface-container text-on-surface-variant font-kicker-caps text-kicker-caps">Security</span>
+</div>
+<p class="font-caption text-caption text-muted mt-0.5 truncate">Infrastructure &amp; Zero-Trust</p>
+</div>
+</article>
+<!-- 8. Voxel -->
+<article class="group flex flex-col">
+<div class="aspect-square w-full overflow-hidden rounded-2xl bg-atelier-cyclorama border border-outline-variant/40 transition-all duration-200 group-hover:-translate-y-1 group-hover:shadow-md">
+<img alt="Voxel — 3D Engine" class="w-full h-full object-cover" src="https://lh3.googleusercontent.com/aida-public/AB6AXuBEftu3eUS5tcTY4lTN3EqJaFH6JlGx576ibpKumQD244VAjELZdMDB_3w1GNQLBFvE0-EpjqtamPVhWxRuB0Sh-0ZcObKgSWLCVCT7lEJo5y3c7BkE-fz7ic6sKTgEZ0AjE6TWcRhWNdH5AjHqEfb6A2CbQPzDTW457XOzVm_amW79yIZVBZVEuGYSCnx4dQRotE-aTDvt87cEWniasW0g4SgYi6P3YhinOoYi9u7aLkbxGtyx4RwtuwH4UuTpY_U"/>
+</div>
+<div class="mt-3.5 px-0.5">
+<div class="flex items-center justify-between gap-2">
+<h2 class="font-headline text-headline text-primary truncate">Voxel</h2>
+<span class="shrink-0 px-2 py-0.5 rounded-full bg-surface-container text-on-surface-variant font-kicker-caps text-kicker-caps">3D Engine</span>
+</div>
+<p class="font-caption text-caption text-muted mt-0.5 truncate">Spatial Rendering &amp; Shaders</p>
+</div>
+</article>
+<!-- 9. Ledger -->
+<article class="group flex flex-col">
+<div class="aspect-square w-full overflow-hidden rounded-2xl bg-atelier-cyclorama border border-outline-variant/40 transition-all duration-200 group-hover:-translate-y-1 group-hover:shadow-md">
+<img alt="Ledger — Finance" class="w-full h-full object-cover" src="https://lh3.googleusercontent.com/aida-public/AB6AXuDgo0w4ow37RNj0F4SAxGlaTrObb1-b3XBlCsjZ_RL5bsf5iEirPFLKQOiTLcNZmA0eGc4S-vQlrRgsLnnVzd3XTAqgegXAQ-kTArHAtiIwWM_rQ2SUvk-ln5nmk037QstYDuXJsqIjyMCCkj61YCt-85LpEwF8nUAmfM857-PQw0f17uIt1XRw-YRztEQoRPZyPEMbArGwqfVLQtOW3NMHaQK0S_BJpyAya4WjUdSXM5QLlTfx2JuQzdnzCLC3cps"/>
+</div>
+<div class="mt-3.5 px-0.5">
+<div class="flex items-center justify-between gap-2">
+<h2 class="font-headline text-headline text-primary truncate">Ledger</h2>
+<span class="shrink-0 px-2 py-0.5 rounded-full bg-surface-container text-on-surface-variant font-kicker-caps text-kicker-caps">Finance</span>
+</div>
+<p class="font-caption text-caption text-muted mt-0.5 truncate">Financial Operations &amp; Audit</p>
+</div>
+</article>
+<!-- 10. Conduit -->
+<article class="group flex flex-col">
+<div class="aspect-square w-full overflow-hidden rounded-2xl bg-atelier-cyclorama border border-outline-variant/40 transition-all duration-200 group-hover:-translate-y-1 group-hover:shadow-md">
+<img alt="Conduit — Backend" class="w-full h-full object-cover" src="https://lh3.googleusercontent.com/aida-public/AB6AXuDuuMWza0pB4GS0iEPDaMSHFydUizhhAEJm0yJ2myp9_eNxlOwdTwnvELZm9uoc7MBfgMMmNHdOIRogYQeInWuKJoBlJBOikuYuK1vpajn6rVZxc0-V-ZdCExzGKXjweaCDtBNF0yel4Lw_HD1izXKC75K1UCA0F5_hrNdWBFpXMdFNxCN4o2kzuItCqXKDW5Y6IE-jTWshiBXxqj84HsOs3MQw7zANk4Dc1zHS4qpGCepfxdDwJBEenA6yHJrSz9o"/>
+</div>
+<div class="mt-3.5 px-0.5">
+<div class="flex items-center justify-between gap-2">
+<h2 class="font-headline text-headline text-primary truncate">Conduit</h2>
+<span class="shrink-0 px-2 py-0.5 rounded-full bg-surface-container text-on-surface-variant font-kicker-caps text-kicker-caps">Backend</span>
+</div>
+<p class="font-caption text-caption text-muted mt-0.5 truncate">Core APIs &amp; Data Pipelines</p>
+</div>
+</article>
+<!-- 11. Runway -->
+<article class="group flex flex-col">
+<div class="aspect-square w-full overflow-hidden rounded-2xl bg-atelier-cyclorama border border-outline-variant/40 transition-all duration-200 group-hover:-translate-y-1 group-hover:shadow-md">
+<img alt="Runway — Treasury" class="w-full h-full object-cover" src="https://lh3.googleusercontent.com/aida-public/AB6AXuDYzVVANRszyD79Zr-tHLP9HZfwGzuQO-CtpAU25Yfcu7LoiYzhaLBHfh-uhT0zWtyvjWru6DN1TJ1pxjLPx4JwB2BFh4q_nQ-e2eL9bw45FW5P9oIcphEj_KlSv_pXE8CmRAOr2KPGLPjP7b2xdgLTcTZi_zPUeuOZfV9nuLqpV09qfIS68lZlwYXIBBR03OF_rMaq4YjdtN3hDqFYgHM5EKNF-v2D0YPk2R7CUCWReVai1gK92qjpz_8npijb1gY"/>
+</div>
+<div class="mt-3.5 px-0.5">
+<div class="flex items-center justify-between gap-2">
+<h2 class="font-headline text-headline text-primary truncate">Runway</h2>
+<span class="shrink-0 px-2 py-0.5 rounded-full bg-surface-container text-on-surface-variant font-kicker-caps text-kicker-caps">Treasury</span>
+</div>
+<p class="font-caption text-caption text-muted mt-0.5 truncate">Capital Allocation &amp; Liquidity</p>
+</div>
+</article>
+<!-- 12. Pulse -->
+<article class="group flex flex-col">
+<div class="aspect-square w-full overflow-hidden rounded-2xl bg-atelier-cyclorama border border-outline-variant/40 transition-all duration-200 group-hover:-translate-y-1 group-hover:shadow-md">
+<img alt="Pulse — Marketing" class="w-full h-full object-cover" src="https://lh3.googleusercontent.com/aida-public/AB6AXuCtBk305A16_em8AHNK7LthzRTbZsmzEGe10T-eX846EYcmkxzkzcvtSMfEEtZIby19YQ1FWuHwM5ogbR0KTqBanEelueeI9je8SbHeqys4__qpMXQol4muOi9B3Fnp6K9LSjfbjR7lOHb_gUz-ilgKUoz5IBzDLEaheEF8hggSXMkh5k5gcPCXeIB_wyvR5N0otnjDUBrYq2k40HiBTrqZ0AJQ-try6iw7lUji4QarHGRLJ2UvN0LxxTU3m4Wxs4w"/>
+</div>
+<div class="mt-3.5 px-0.5">
+<div class="flex items-center justify-between gap-2">
+<h2 class="font-headline text-headline text-primary truncate">Pulse</h2>
+<span class="shrink-0 px-2 py-0.5 rounded-full bg-surface-container text-on-surface-variant font-kicker-caps text-kicker-caps">Marketing</span>
+</div>
+<p class="font-caption text-caption text-muted mt-0.5 truncate">Brand Narrative &amp; Growth</p>
+</div>
+</article>
+<!-- 13. Bridge -->
+<article class="group flex flex-col">
+<div class="aspect-square w-full overflow-hidden rounded-2xl bg-atelier-cyclorama border border-outline-variant/40 transition-all duration-200 group-hover:-translate-y-1 group-hover:shadow-md">
+<img alt="Bridge — Sales" class="w-full h-full object-cover" src="https://lh3.googleusercontent.com/aida-public/AB6AXuDG4nHTNp257S8MmkCyCyOlFG5azgTEOK7ISVbJBgZe7-eyAHfEH60cy-S646trE5w3hlCerc9PYvVhvNZFQwmmMmrQtqQIajv5phw-XVarLniiCzkGiUbKNfAEEI20wDKoDiQW1ASz1ROT9OvWlmp72lW_b77SxeAEU-NFrgw6K3IOsziarurfZSPGLIIcqkI2tC1eZZ1pBrTLHmRKb-zhwo5iP4HGjzq4RiIN6FK2Uu-Ts_v0GI4VVCQqCvr96KY"/>
+</div>
+<div class="mt-3.5 px-0.5">
+<div class="flex items-center justify-between gap-2">
+<h2 class="font-headline text-headline text-primary truncate">Bridge</h2>
+<span class="shrink-0 px-2 py-0.5 rounded-full bg-surface-container text-on-surface-variant font-kicker-caps text-kicker-caps">Sales</span>
+</div>
+<p class="font-caption text-caption text-muted mt-0.5 truncate">Enterprise Partnerships</p>
+</div>
+</article>
+<!-- 14. Spark -->
+<article class="group flex flex-col">
+<div class="aspect-square w-full overflow-hidden rounded-2xl bg-atelier-cyclorama border border-outline-variant/40 transition-all duration-200 group-hover:-translate-y-1 group-hover:shadow-md">
+<img alt="Spark — ARO Eval" class="w-full h-full object-cover" src="https://lh3.googleusercontent.com/aida-public/AB6AXuAsS2BIAMxn8HFNd5PaHmV3XeOWwJsPrsNj9zYXme0TfYzL-qE8qBhxrf8aIqY432J-UpzuZ90fJDexELeQpGIMXu2JmI217oxoxp1_K8WxnTFbPgA9DH6mgrcJhVsjTTAutW88pFZG7Ym3EIixA1ipQlvEOR2ESlbdRt89tmIwfGUaPAx_-i17_K1YI4PMsNAo4QqjpdGfMCZPL7F6agaYBSUYefQQmGRA2Ix9r7f_f-4QCNb2XxQQ9HItWOVySRc"/>
+</div>
+<div class="mt-3.5 px-0.5">
+<div class="flex items-center justify-between gap-2">
+<h2 class="font-headline text-headline text-primary truncate">Spark</h2>
+<span class="shrink-0 px-2 py-0.5 rounded-full bg-surface-container text-on-surface-variant font-kicker-caps text-kicker-caps">ARO Eval</span>
+</div>
+<p class="font-caption text-caption text-muted mt-0.5 truncate">Model Benchmarks &amp; Evals</p>
+</div>
+</article>
+<!-- 15. Weaver -->
+<article class="group flex flex-col">
+<div class="aspect-square w-full overflow-hidden rounded-2xl bg-atelier-cyclorama border border-outline-variant/40 transition-all duration-200 group-hover:-translate-y-1 group-hover:shadow-md">
+<img alt="Weaver — ARO Talent" class="w-full h-full object-cover" src="https://lh3.googleusercontent.com/aida-public/AB6AXuDmKUcCQGoF9j4KrR7BGLXdJSGby49gY0mcI3s67NeDJubxl_z0CG2NPvOQN3eKAD01sRVvGLshzu2PpQK2FHKmhQAqlLvgEsqlH_lDK_MdzFXum3lRq-e124V_TLi_J0fsyY_tPNpHuaR7H1Zv8F9Eg_uCCvwJv7I3spzQ76H-0YWBWTzXJSjT5tavUUepmRZ5iYpdYtjX3d9yj40-06Nb6VWPdtY-xv6QJ_XneZkdhzdvXztqpl53KP5ATRZFID0"/>
+</div>
+<div class="mt-3.5 px-0.5">
+<div class="flex items-center justify-between gap-2">
+<h2 class="font-headline text-headline text-primary truncate">Weaver</h2>
+<span class="shrink-0 px-2 py-0.5 rounded-full bg-surface-container text-on-surface-variant font-kicker-caps text-kicker-caps">ARO Talent</span>
+</div>
+<p class="font-caption text-caption text-muted mt-0.5 truncate">Agentic Workforce Orchestration</p>
+</div>
+</article>
+<!-- 16. Gavel -->
+<article class="group flex flex-col">
+<div class="aspect-square w-full overflow-hidden rounded-2xl bg-atelier-cyclorama border border-outline-variant/40 transition-all duration-200 group-hover:-translate-y-1 group-hover:shadow-md">
+<img alt="Gavel — Internal Control" class="w-full h-full object-cover" src="https://lh3.googleusercontent.com/aida-public/AB6AXuDOX8y0RQiBdz4msOX1duMtI-vi-L96BrLoEJ4_Dvte6jHtQ1dR7rQ6VwClSs5VEyHacBVe3pOyYvyK_PWBm6oR22SA-gXww4Dx-H93ZlEGBSS3zrBzVsHbQDpbZArI18DSx8hW12i57ZmfRga_CTBQbt-cTYtWDS9M9lYcRDSd68iBcImY2x9Bt6BSB4nQU7utg02-1synsGVwA_AdfnyYcu-r94mmArf_r2peZDIWCwGczlKhh40mVC0vL0TfasI"/>
+</div>
+<div class="mt-3.5 px-0.5">
+<div class="flex items-center justify-between gap-2">
+<h2 class="font-headline text-headline text-primary truncate">Gavel</h2>
+<span class="shrink-0 px-2 py-0.5 rounded-full bg-surface-container text-on-surface-variant font-kicker-caps text-kicker-caps">Internal Control</span>
+</div>
+<p class="font-caption text-caption text-muted mt-0.5 truncate">Governance &amp; Compliance</p>
+</div>
+</article>
+</section>
+</main>
+</body></html>

@@ -238,8 +238,8 @@
       "customColor": "#ffffff"
     }
   ],
-  "lastSyncTime": "2026-12-07T16:28:00.000Z",
-  "screenCount": 61,
+  "lastSyncTime": "2026-12-07T18:05:32.157Z",
+  "screenCount": 63,
   "screens": {
     "site-hero-variant-a": {
       "id": "576bdec0e56c4f099df84debd60440c4",
@@ -1253,6 +1253,32 @@
         "png": ".stitch/designs/dev-hq-variant-d.png"
       },
       "syncedAt": "2026-12-07T16:28:00.000Z"
+    },
+    "dev-hq-portraits-pixel": {
+      "id": "5499af9279dc458f9f39edb73007aafb",
+      "sourceScreen": "projects/11505180160165595336/screens/5499af9279dc458f9f39edb73007aafb",
+      "variantLabel": "Dev HQ Portraits — 16-Bit Pixel-Art Chibi Gallery (16 Leaders)",
+      "title": "iNVTRY Corp. (/dev) — 4x4 Character Portrait Gallery (Pixel)",
+      "screenType": "DESIGN",
+      "deviceType": "DESKTOP",
+      "designSystem": "assets/98bc4c44edea4f0898f4a037ca720090",
+      "localFiles": {
+        "html": ".stitch/designs/dev-hq-portraits-pixel.html",
+        "png": ".stitch/designs/dev-hq-portraits-pixel.png"
+      }
+    },
+    "dev-hq-portraits-clay": {
+      "id": "f255798eeb044019bd8fd09b557bc502",
+      "sourceScreen": "projects/11505180160165595336/screens/f255798eeb044019bd8fd09b557bc502",
+      "variantLabel": "Dev HQ Portraits — 2.5D Porcelain Clay Gallery (16 Leaders)",
+      "title": "iNVTRY Living HQ (/dev) — 4x4 Character Portrait Gallery (Clay)",
+      "screenType": "DESIGN",
+      "deviceType": "DESKTOP",
+      "designSystem": "assets/98bc4c44edea4f0898f4a037ca720090",
+      "localFiles": {
+        "html": ".stitch/designs/dev-hq-portraits-clay.html",
+        "png": ".stitch/designs/dev-hq-portraits-clay.png"
+      }
     }
   },
   "metadata": {
