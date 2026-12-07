@@ -4558,6 +4558,7 @@ export function createApiRouter(options = {}) {
     sanitizeGarmentDetailsInput,
     sanitizeSafeHttpsUrl,
     parseGarmentRow,
+    saveDataUrlImage,
     unlinkUploadIfUnreferenced,
   });
 

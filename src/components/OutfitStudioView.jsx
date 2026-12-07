@@ -128,6 +128,7 @@ import StudioUvSuggestionCard from './StudioUvSuggestionCard.jsx';
 import WeatherDynamicIslandModal from './weather/WeatherDynamicIslandModal.tsx';
 import OutfitExplanationPopup from './studio/OutfitExplanationPopup.tsx';
 import { buildOutfitExplanation } from '../shared/outfitExplanationBuilder.js';
+import { matchesGarmentSearchQuery } from '../shared/garmentColorSearch.js';
 
 const AddGarmentModal = lazy(() => import('./AddGarmentModal.jsx'));
 import {
@@ -2724,7 +2725,7 @@ export default function OutfitStudioView({
   );
 
   const slotGarments = useMemo(() => {
-    const q = searchQuery.trim().toLowerCase();
+    const q = searchQuery.trim();
     const isUnderwearTab = activeSlotKey === 'underwear' || activeSlotKey === 'underwear_top';
     const filtered = drawerGarmentPool.filter((g) => {
       if (!isWearableStudioGarment(g)) return false;
@@ -2737,19 +2738,10 @@ export default function OutfitStudioView({
         return false;
       }
       if (!q) return true;
-      const haystack = [
-        g.name,
-        g.name_en,
-        localizeGarmentName(g.name, lang),
-        g.brand,
-        g.color_name,
-        g.subcategory,
-        g.fabric,
-      ]
-        .filter(Boolean)
-        .join(' ')
-        .toLowerCase();
-      return haystack.includes(q);
+      return matchesGarmentSearchQuery(g, q, {
+        localizedName: localizeGarmentName(g.name, lang),
+        localizedColor: localizeColorName(g.color_name, lang),
+      });
     });
 
     if (isUnderwearTab) {

@@ -275,7 +275,7 @@ describe('[UPM-OPS-03] GCP Cloud Scheduler Ops Briefing & Watchdog API (server/o
     sentEmails.length = 0;
     currentNow = new Date('2026-12-01T23:00:00Z'); // 2026-12-02 08:00 KST
 
-    // Seed 2 CBT feedback reports: 1 open p0_crash + 1 resolved high -> openCritical must be 1
+    // Seed 4 CBT feedback reports: 1 open p0_crash + 1 resolved high + 1 deployed p0_crash + 1 dismissed high -> openCritical must be 1
     await db
       .prepare(
         `INSERT INTO cbt_feedback_reports (category, severity, message, status, created_at, updated_at)
@@ -288,6 +288,18 @@ describe('[UPM-OPS-03] GCP Cloud Scheduler Ops Briefing & Watchdog API (server/o
          VALUES (?, ?, ?, ?, ?, ?)`
       )
       .run('bug', 'high', 'already fixed bug', 'resolved', '2026-12-01T21:30:00Z', '2026-12-01T21:45:00Z');
+    await db
+      .prepare(
+        `INSERT INTO cbt_feedback_reports (category, severity, message, status, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?)`
+      )
+      .run('crash', 'p0_crash', 'deployed crash fix', 'deployed', '2026-12-01T20:00:00Z', '2026-12-01T20:30:00Z');
+    await db
+      .prepare(
+        `INSERT INTO cbt_feedback_reports (category, severity, message, status, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?)`
+      )
+      .run('bug', 'high', 'dismissed high report', 'dismissed', '2026-12-01T20:15:00Z', '2026-12-01T20:45:00Z');
 
     // 1. dryRun -> no email sent, no row in ops_briefing_dispatches
     const dry = await fetch(`${baseUrl}/api/ops/founder-briefing`, {

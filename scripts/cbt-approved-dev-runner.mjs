@@ -1317,19 +1317,37 @@ export async function runApprovedDevPipeline(options = {}) {
     prNumber = Number(prData?.number || 0) || null;
 
     if (approvalMode === 'auto_deploy' && prNumber) {
-      const mergeRes = await fetchWithTimeout(
-        fetchImpl,
-        `${GITHUB_API_BASE}/repos/${githubRepository}/pulls/${prNumber}/merge`,
-        {
-          method: 'PUT',
-          headers: ghHeaders,
-          body: JSON.stringify({
-            commit_title: `${commitMessage} (#${prNumber})`,
-            merge_method: 'squash',
-          }),
-        },
-        15000
-      );
+      const attemptSquashMerge = () =>
+        fetchWithTimeout(
+          fetchImpl,
+          `${GITHUB_API_BASE}/repos/${githubRepository}/pulls/${prNumber}/merge`,
+          {
+            method: 'PUT',
+            headers: ghHeaders,
+            body: JSON.stringify({
+              commit_title: `${commitMessage} (#${prNumber})`,
+              merge_method: 'squash',
+            }),
+          },
+          15000
+        );
+
+      let mergeRes = await attemptSquashMerge();
+      if (!mergeRes.ok && (mergeRes.status === 405 || mergeRes.status === 409)) {
+        // Retry once after rebasing onto the latest origin/main when a concurrent CBT PR merged first
+        try {
+          git(['fetch', 'origin', 'main']);
+          git(['rebase', 'origin/main']);
+          git(['push', '--force', 'origin', branchName]);
+          mergeRes = await attemptSquashMerge();
+        } catch {
+          try {
+            git(['rebase', '--abort']);
+          } catch {
+            // Rebase was not in progress
+          }
+        }
+      }
       if (mergeRes.ok) {
         const mergeData = await mergeRes.json();
         merged = Boolean(mergeData?.merged);
@@ -1351,6 +1369,19 @@ export async function runApprovedDevPipeline(options = {}) {
         },
         10000
       ).catch(() => {});
+
+      if (merged) {
+        await fetchWithTimeout(
+          fetchImpl,
+          `${GITHUB_API_BASE}/repos/${githubRepository}/issues/${issueMatch[1]}`,
+          {
+            method: 'PATCH',
+            headers: ghHeaders,
+            body: JSON.stringify({ state: 'closed', state_reason: 'completed' }),
+          },
+          10000
+        ).catch(() => {});
+      }
     }
   } catch (err) {
     return finalizeFailure(`Git/GitHub 처리 중 오류: ${err?.message || err}`);

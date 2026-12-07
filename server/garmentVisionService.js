@@ -3,6 +3,12 @@ import net from 'node:net';
 import { ThinkingLevel, Type } from '@google/genai';
 import { getServerGeminiClient } from './geminiClient.js';
 import { decodeValidatedDataUrl, detectImageMimeType } from './vtonService.js';
+import {
+  areColorFamiliesCompatible,
+  classifyColorFamily,
+  detectColorFamilyInText,
+  ensureColorInSearchSeed,
+} from '../src/shared/garmentColorSearch.js';
 
 const MAX_ANALYZE_IMAGE_BYTES = 5 * 1024 * 1024;
 const MAX_REMOTE_HTML_BYTES = 400 * 1024;
@@ -410,10 +416,10 @@ export async function analyzeGarmentPhotos({
         '',
         'CRITICAL RULES:',
         '1. IGNORE background floors (hardwood, tiles, beds, carpets), shadows, and any human feet/hands at the frame edges when determining the garment true color, category, and material.',
-        '2. Detect construction details across BOTH front and back views: for pants/bottoms, carefully check whether the waistband is full elastic (고무줄 밴딩 -> belt_compatible=false), back-only semi-elastic (뒤밴딩), drawstring, or standard belt loops. Check rise and leg drape/length.',
+        '2. Detect construction details across BOTH front and back views: for pants/bottoms, carefully check whether the waistband is full elastic (고무줄 밴딩 -> belt_compatible=false), back-only semi-elastic (뒤밴딩), drawstring, or standard belt loops. Check rise and leg drape/length. For tops, carefully inspect the collar/neckline cut and populate garment_details.neckline accurately ("crew" for round/crew-neck, "v_neck" for V-neck, "collar" for shirt/polo collar, "turtle" for turtleneck/mock-neck, "open" for open cardigan).',
         '3. Choose the MOST SPECIFIC material (e.g., if ribbed corduroy cotton, select "Corduroy", not generic "Fabric").',
         '4. Set background_has_clutter_or_body=true if the photo has wood grain/patterned floor, cluttered bed/room, or human feet/hands near the garment so our hybrid cutout pipeline knows to offer AI Studio refinement.',
-        '5. If brand and/or product code is visible (luxury or SPA brand like Uniqlo, Zara, COS, Lemaire, Ralph Lauren, Musinsa Standard, Nike, etc.), set has_identifiable_product=true and craft a crisp web_search_query combining brand + style/product code.',
+        '5. If brand and/or product code is visible (luxury or SPA brand like Uniqlo, Zara, COS, Lemaire, Ralph Lauren, Musinsa Standard, Nike, etc.), set has_identifiable_product=true and craft a crisp web_search_query combining brand + style/product code + garment true color (e.g. Black / White / Navy) so official retail search matches the exact colorway.',
         '6. Carefully read all laundry care symbols and care text on any attached CARE LABEL (or infer safely from fabric like wool/cashmere/silk/denim/leather) to populate `care_profile`: wash_method (dry_clean_only | hand_wash | wool_delicate | machine_normal | spot_clean), water_temp_c (0 | 30 | 40 | 60), tumble_dry (allowed | low_heat | no_tumble_flat | no_tumble_hang), bleach (allowed | oxygen_only | no_bleach), iron (allowed | low_cloth | no_iron), color_bleed_risk (high | medium | low), color_group (white_light | dark_vivid | denim_indigo), and needs_laundry_net (boolean).',
         `7. Provide natural, concise Korean and English garment names (never filenames). Primary user language: ${lang === 'en' ? 'English' : 'Korean'}.`,
       ].join('\n'),
@@ -717,7 +723,8 @@ export async function lookupOfficialGarmentOnWeb({
   const cleanQuery = String(query || '').trim().slice(0, 160);
   const cleanName = String(name || '').trim().slice(0, 120);
 
-  const searchSeed = cleanQuery || [cleanBrand, cleanCode, cleanName, colorName, material].filter(Boolean).join(' ').trim();
+  const baseSeed = cleanQuery || [cleanBrand, cleanCode, cleanName, colorName, material].filter(Boolean).join(' ').trim();
+  const searchSeed = ensureColorInSearchSeed(baseSeed, colorName);
   if (!searchSeed || searchSeed.length < 3) {
     return { found: false, reason: '검색할 브랜드나 품번 정보가 부족합니다.' };
   }
@@ -728,7 +735,7 @@ export async function lookupOfficialGarmentOnWeb({
     cleanBrand ? `- Brand: ${cleanBrand}` : '',
     cleanCode ? `- Product / Style Code: ${cleanCode}` : '',
     category ? `- Category: ${category}` : '',
-    colorName ? `- Color: ${colorName}` : '',
+    colorName ? `- Required Colorway: ${colorName} (STRICT COLOR MATCH — you MUST return the listing and image for THIS EXACT colorway; NEVER return a different colorway such as White/Ivory when the garment is Black, or Black when the garment is White)` : '',
     material ? `- Material: ${material}` : '',
     '',
     'Search official brand stores or major fashion retailers (e.g., official brand site, SSENSE, Farfetch, Uniqlo, Zara, COS, Lemaire, Musinsa, 29CM, Ralph Lauren, etc.).',
@@ -748,9 +755,9 @@ export async function lookupOfficialGarmentOnWeb({
     '  "care_tip": "Official washing/care instruction",',
     '  "fit_summary": "Brief official fit/length note",',
     '  "product_page_url": "Best official product URL from search results",',
-    '  "candidate_image_urls": ["Direct https product image URLs if clearly found"]',
+    '  "candidate_image_urls": ["Direct https product image URLs matching the EXACT required colorway"]',
     '}',
-    `Respond in ${lang === 'en' ? 'English' : 'Korean'} for descriptive strings. If no reliable matching product exists, set found=false and confidence="low".`,
+    `Respond in ${lang === 'en' ? 'English' : 'Korean'} for descriptive strings. If no reliable matching product in the requested colorway exists, set found=false and confidence="low".`,
   ]
     .filter(Boolean)
     .join('\n');
@@ -781,6 +788,30 @@ export async function lookupOfficialGarmentOnWeb({
     return {
       found: false,
       confidence: parsed?.confidence || 'low',
+      sources: sources.slice(0, 4),
+    };
+  }
+
+  // Reject opposite-colorway retail listings (e.g. searching black turtleneck but getting white variant)
+  const expectedColorFamily = classifyColorFamily(colorName);
+  const candidateColorText = `${parsed.color_name || ''} ${parsed.official_name || ''}`.trim();
+  const candidateColorFamily =
+    classifyColorFamily(parsed.color_name) || detectColorFamilyInText(parsed.official_name);
+  if (
+    expectedColorFamily &&
+    candidateColorFamily &&
+    !areColorFamiliesCompatible(expectedColorFamily, candidateColorFamily, {
+      candidateText: candidateColorText,
+    })
+  ) {
+    return {
+      found: false,
+      confidence: 'low',
+      color_mismatch: true,
+      reason:
+        lang === 'en'
+          ? `Found a different colorway (${parsed.color_name || candidateColorFamily}) instead of ${colorName}. Keeping your original garment photo.`
+          : `요청하신 색상(${colorName})과 다른 색상(${parsed.color_name || candidateColorFamily}) 상품만 검색되어 반영하지 않았어요.`,
       sources: sources.slice(0, 4),
     };
   }
@@ -891,8 +922,9 @@ export async function generateStudioCutoutImage({
           'STRICT REQUIREMENTS:',
           '- Extract ONLY the single garment itself and center it neatly upright inside the 1:1 square frame with generous clean margin (~10% padding on all sides).',
           '- Place the garment on a completely flat, uniform, pure solid white (#FFFFFF) seamless background with ZERO floor wood grain, ZERO room background, ZERO human feet/hands/body parts, ZERO drop shadows, and ZERO external objects.',
-          '- Faithfully preserve the exact garment shape, silhouette, waistband construction (elastic gathers, belt loops, pockets), true color, and authentic fabric texture (e.g. corduroy ribs, knit weave, denim grain).',
-          '- Strictly ZERO text, ZERO watermarks, ZERO logos added, and ZERO extra garments.',
+          '- Faithfully preserve the exact garment shape, neckline/collar cut, silhouette, waistband construction (elastic gathers, belt loops, pockets), true color, and authentic fabric texture (e.g. corduroy ribs, knit weave, denim grain).',
+          '- LOGO, EMBLEM & PRINT PRESERVATION LOCK: Faithfully preserve EVERY authentic brand logo, embroidered crest/pony/emblem, stitched chest/sleeve patch, printed wordmark, monogram, and graphic print that ALREADY APPEARS ON the garment in the source photo — keep them razor-sharp in their exact position, scale, and color (NEVER erase, blur, or paint over existing garment logos or lettering!).',
+          '- Strictly ZERO floating watermarks, ZERO external UI captions, ZERO background text, ZERO newly invented logos that are not on the original garment, and ZERO extra garments.',
         ].join('\n'),
       },
     ],

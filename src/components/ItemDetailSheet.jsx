@@ -12,6 +12,7 @@ import {
   SearchCheck,
   ShieldCheck,
   ShoppingBag,
+  Sparkles,
   Tag,
   Trash2,
   WashingMachine,
@@ -22,6 +23,7 @@ import {
   WARDROBE_CATEGORY_OPTIONS,
   normalizeWardrobeCategoryKey,
 } from '../contracts/carbonDesignContract.ts';
+import { keyStudioWhiteCutout } from '../services/backgroundRemovalService.ts';
 import { promoteWishlistGarmentApi } from '../services/closetService.ts';
 import {
   LAUNDRY_BASKET_EVENT,
@@ -34,7 +36,7 @@ import { computeGarmentInventoryGrade } from '../shared/inventoryRarityEngine.js
 import LivePossessionCamera from './camera/LivePossessionCamera.tsx';
 import AuthenticityGuardModal from './authenticity/AuthenticityGuardModal.tsx';
 import AuthenticityCertificateSheet from './authenticity/AuthenticityCertificateSheet.tsx';
-import { apiFetch, isSiteDemoUser } from '../utils/api.ts';
+import { apiFetch, getStoredToken, isSiteDemoUser } from '../utils/api.ts';
 import { guardUserPermission } from '../utils/accessControl.ts';
 import {
   formatCareSummaryTokens,
@@ -82,6 +84,64 @@ function resolveAssetUrl(rawUrl, category = 'top', subcategory = 'knit') {
     return trimmed;
   }
   return withPublicBaseUrl(trimmed);
+}
+
+async function loadGarmentSourceAsDataUrl(rawUrl) {
+  const trimmed = typeof rawUrl === 'string' ? rawUrl.trim() : '';
+  if (!trimmed) return null;
+  if (trimmed.startsWith('data:image/')) return trimmed;
+
+  const resolvedUrl = withPublicBaseUrl(trimmed);
+  const headers = {};
+  const token = getStoredToken();
+  if (token) headers.Authorization = `Bearer ${token}`;
+
+  const res = await fetch(resolvedUrl, { credentials: 'include', headers });
+  if (!res.ok) return null;
+  const blob = await res.blob();
+  if (!blob || blob.size === 0 || blob.size > 8 * 1024 * 1024) return null;
+
+  const objectUrl = URL.createObjectURL(blob);
+  try {
+    return await new Promise((resolve) => {
+      const img = new Image();
+      img.onload = () => {
+        const canvas = document.createElement('canvas');
+        try {
+          const nw = img.naturalWidth || img.width;
+          const nh = img.naturalHeight || img.height;
+          if (!nw || !nh) {
+            resolve(null);
+            return;
+          }
+          const maxEdge = 1024;
+          const scale = Math.min(1, maxEdge / Math.max(nw, nh));
+          const w = Math.max(16, Math.round(nw * scale));
+          const h = Math.max(16, Math.round(nh * scale));
+          canvas.width = w;
+          canvas.height = h;
+          const ctx = canvas.getContext('2d');
+          if (!ctx) {
+            resolve(null);
+            return;
+          }
+          ctx.fillStyle = '#FFFFFF';
+          ctx.fillRect(0, 0, w, h);
+          ctx.drawImage(img, 0, 0, w, h);
+          resolve(canvas.toDataURL('image/jpeg', 0.92));
+        } catch {
+          resolve(null);
+        } finally {
+          canvas.width = 0;
+          canvas.height = 0;
+        }
+      };
+      img.onerror = () => resolve(null);
+      img.src = objectUrl;
+    });
+  } finally {
+    URL.revokeObjectURL(objectUrl);
+  }
 }
 
 const QUICK_SIZES = ['XS', 'S', 'M', 'L', 'XL', 'FREE'];
@@ -198,6 +258,7 @@ function ItemDetailContent({
   );
   const [saving, setSaving] = useState(false);
   const [deleting, setDeleting] = useState(false);
+  const [refiningStudio, setRefiningStudio] = useState(false);
 
   useEffect(() => {
     const syncBasket = (ev) => {
@@ -211,6 +272,102 @@ function ItemDetailContent({
   const isBagItem = initialBagSpec.isBag;
   const hasBackImage = Boolean(garment.back_image_url);
   const hasOriginalFront = Boolean(garment.original_front_url);
+
+  const handleReRefineStudioCutout = async () => {
+    if (refiningStudio || isOfficialLocked) return;
+    if (!guardUserPermission(user, 'vision:analyze', lang, showToast)) return;
+    if (!guardUserPermission(user, 'closet:write', lang, showToast)) return;
+
+    const sourceUrl = garment.original_front_url || garment.image_url;
+    if (!sourceUrl) {
+      showToast?.(
+        tx(lang, '보정할 의류 사진이 없어요.', 'No garment photo is available to refine.')
+      );
+      return;
+    }
+
+    setRefiningStudio(true);
+    triggerHaptic('selection');
+    showToast?.(
+      tx(
+        lang,
+        hasOriginalFront
+          ? '원본 실사 사진으로 스튜디오 보정을 다시 진행하고 있어요...'
+          : 'AI 스튜디오 보정을 다시 진행하고 있어요...',
+        hasOriginalFront
+          ? 'Re-refining from your original photo in AI Studio...'
+          : 'Re-refining garment photo in AI Studio...'
+      )
+    );
+
+    try {
+      const imageDataUrl = await loadGarmentSourceAsDataUrl(sourceUrl);
+      if (!imageDataUrl) {
+        throw new Error(
+          tx(
+            lang,
+            '원본 의류 사진을 불러오지 못했어요.',
+            'Could not load the garment photo for refinement.'
+          )
+        );
+      }
+
+      const refineRes = await apiFetch('/garments/studio-cutout', {
+        method: 'POST',
+        body: JSON.stringify({
+          image_data: imageDataUrl,
+          category: garment.category,
+          side: 'front',
+          color_name: garment.color_name,
+          material: garment.fabric,
+        }),
+      });
+      if (!refineRes?.studioImageDataUrl) {
+        throw new Error(
+          tx(lang, '보정 이미지를 받지 못했어요.', 'Did not receive a refined image.')
+        );
+      }
+
+      const keyed = await keyStudioWhiteCutout(refineRes.studioImageDataUrl, {
+        targetSizePx: 640,
+        paddingRatio: 0.09,
+      });
+
+      const saved = await apiFetch(`/garments/${garment.id}`, {
+        method: 'PATCH',
+        body: JSON.stringify({
+          image_data: keyed.cutoutDataUrl,
+          cutout_source: 'ai_studio',
+        }),
+      });
+
+      if (saved?.garment) {
+        onUpdated?.(saved.garment);
+      } else {
+        onUpdated?.({ ...garment, image_url: keyed.cutoutDataUrl, cutout_source: 'ai_studio' });
+      }
+      setViewMode('front');
+      triggerHaptic('medium');
+      showToast?.(
+        tx(
+          lang,
+          '로고와 디테일을 유지해 스튜디오 사진으로 다시 저장했어요.',
+          'Photo re-refined and saved with garment details preserved.'
+        )
+      );
+    } catch (err) {
+      showToast?.(
+        localizeApiMessage(err?.message, lang) ||
+          tx(
+            lang,
+            '스튜디오 보정에 실패했어요. 잠시 후 다시 시도해 주세요.',
+            'Studio refinement failed. Please try again.'
+          )
+      );
+    } finally {
+      setRefiningStudio(false);
+    }
+  };
 
   const activePreviewSrc =
     viewMode === 'back' && hasBackImage
@@ -960,36 +1117,27 @@ function ItemDetailContent({
         </span>
       </button>
 
-      {!isWishlistItem && (
+      {!isWishlistItem && !isOfficialLocked && (
         <button
           type="button"
           className="sc-secondary-pill"
+          data-item-studio-refine-btn="true"
+          disabled={refiningStudio}
           style={{ width: '100%', justifyContent: 'center', marginTop: 8 }}
-          onClick={async () => {
-            triggerHaptic('selection');
-            showToast?.(tx(lang, 'AI 스튜디오 보정을 시작합니다...', 'Starting AI Studio refinement...'));
-            try {
-              const res = await apiFetch('/garments/studio-cutout', {
-                method: 'POST',
-                body: JSON.stringify({
-                  image_data: garment.image_url,
-                  category: garment.category,
-                  side: 'front',
-                  color_name: garment.color_name,
-                  material: garment.fabric,
-                }),
-              });
-              if (res?.studioImageDataUrl) {
-                onUpdated?.({ ...garment, image_url: res.studioImageDataUrl });
-                showToast?.(tx(lang, 'AI 스튜디오 보정이 완료되었습니다.', 'AI Studio refinement complete.'));
-              }
-            } catch (err) {
-              showToast?.(tx(lang, '보정에 실패했습니다.', 'Refinement failed.'));
-            }
-          }}
+          onClick={() => void handleReRefineStudioCutout()}
         >
-          <WashingMachine size={15} aria-hidden="true" />
-          <span>{tx(lang, 'AI 스튜디오 보정 (로고 복원)', 'AI Studio Refinement (Logo Restore)')}</span>
+          {refiningStudio ? (
+            <Loader2 size={15} className="animate-spin" aria-hidden="true" />
+          ) : (
+            <Sparkles size={15} aria-hidden="true" />
+          )}
+          <span>
+            {refiningStudio
+              ? tx(lang, '스튜디오 보정 중...', 'Refining in Studio...')
+              : hasOriginalFront
+                ? tx(lang, '원본 실사 사진 다시 보정', 'Re-refine Original Photo')
+                : tx(lang, 'AI 스튜디오 다시 보정', 'Re-refine with AI Studio')}
+          </span>
         </button>
       )}
 

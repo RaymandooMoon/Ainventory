@@ -1186,7 +1186,7 @@ export async function getCbtDailyHealthStats(db, { sinceIso = null } = {}) {
       .prepare(
         `SELECT COUNT(*) AS cnt FROM cbt_feedback_reports
          WHERE severity IN ('p0_crash', 'high')
-           AND status NOT IN ('resolved', 'closed', 'wontfix')`
+           AND status NOT IN ('deployed', 'resolved', 'dismissed', 'closed', 'wontfix')`
       )
       .get(),
   ]);

@@ -26,10 +26,12 @@ import {
   syncLaundryBasketWithServer,
 } from '../services/laundryBasketStore.ts';
 import { computeGarmentInventoryGrade } from '../shared/inventoryRarityEngine.js';
+import { matchesGarmentSearchQuery } from '../shared/garmentColorSearch.js';
 import { apiFetch, isSiteDemoUser } from '../utils/api.ts';
 import { guardUserPermission } from '../utils/accessControl.ts';
 import {
   localizeBrandName,
+  localizeColorName,
   localizeGarmentName,
   localizeMaterialLabel,
   tx,
@@ -256,26 +258,15 @@ export default function WardrobeView({
   }, [displaySourceGarments, progression?.activePerks]);
 
   const filteredGarments = useMemo(() => {
-    const q = searchQuery.trim().toLowerCase();
+    const q = searchQuery.trim();
     const searched = q
-      ? categoryFilteredGarments.filter((item) => {
-          const hay = [
-            item.name,
-            item.name_en,
-            localizeGarmentName(item.name, lang),
-            item.brand,
-            localizeBrandName(item.brand, lang),
-            item.color_name,
-            item.fabric,
-            item.subcategory,
-            item.memo,
-            item.owner_display_name,
-          ]
-            .filter(Boolean)
-            .join(' ')
-            .toLowerCase();
-          return hay.includes(q);
-        })
+      ? categoryFilteredGarments.filter((item) =>
+          matchesGarmentSearchQuery(item, q, {
+            localizedName: localizeGarmentName(item.name, lang),
+            localizedBrand: localizeBrandName(item.brand, lang),
+            localizedColor: localizeColorName(item.color_name, lang),
+          })
+        )
       : categoryFilteredGarments;
 
     const rarityFiltered =

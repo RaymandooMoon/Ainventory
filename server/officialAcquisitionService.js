@@ -20,6 +20,7 @@ import {
   sanitizeOfficialSizeChart,
 } from '../src/shared/garmentAcquisition.js';
 import { inferGarmentCareProfile, sanitizeGarmentCareProfile } from '../src/utils/garmentCareEngine.ts';
+import { ensureColorInSearchSeed } from '../src/shared/garmentColorSearch.js';
 
 const MAX_TAG_IMAGE_BYTES = 5 * 1024 * 1024;
 const MAX_SCREENSHOT_BYTES = 5 * 1024 * 1024;
@@ -492,7 +493,7 @@ export function extractStructuredProductFromHtml(html, baseUrl) {
  * Downloads up to 4 candidate official image URLs and selects the cleanest FRONT and BACK
  * garment images (falling back gracefully when only front is available).
  */
-async function resolveFrontAndBackOfficialImages(ai, candidateUrls = []) {
+async function resolveFrontAndBackOfficialImages(ai, candidateUrls = [], expectedColorName = '') {
   const uniqueUrls = [...new Set(candidateUrls.filter((u) => typeof u === 'string' && u.startsWith('https://')))].slice(0, 6);
   const fetched = [];
   for (const url of uniqueUrls) {
@@ -509,15 +510,21 @@ async function resolveFrontAndBackOfficialImages(ai, candidateUrls = []) {
     return { frontImageData: fetched[0].dataUrl, backImageData: null };
   }
 
+  const cleanExpectedColor = String(expectedColorName || '').trim();
   try {
     const parts = [
       {
         text: [
           `You are given ${fetched.length} official e-commerce product images indexed 0 to ${fetched.length - 1}.`,
+          cleanExpectedColor
+            ? `STRICT COLORWAY LOCK: The target garment color is "${cleanExpectedColor}". Prioritize images showing THIS EXACT "${cleanExpectedColor}" colorway and avoid selecting opposite colorways (e.g. do NOT pick a white garment image when the target color is black).`
+            : '',
           'Identify which single index is the best clean FRONT view of the garment (`front_index`) and which index (if any) is the best clean BACK view of the garment (`back_index`, or -1 if none of the images show the back).',
           'Prefer isolated packshot/ghost-mannequin or clean studio full-garment shots over cropped close-ups or size charts.',
           'Return ONLY valid JSON: { "front_index": 0, "back_index": -1 }',
-        ].join('\n'),
+        ]
+          .filter(Boolean)
+          .join('\n'),
       },
     ];
     for (const item of fetched) {
@@ -672,7 +679,7 @@ export async function inspectGarmentTagAndLookup({
           '  "retail_price_krw": 0,',
           '  "material_composition": "Fiber composition if printed",',
           '  "care_tip": "Washing instruction if printed",',
-          '  "web_search_query": "Best concise search query combining brand + exact product_code + product hint"',
+          '  "web_search_query": "Best concise search query combining brand + exact product_code + color_name + product hint"',
           '}',
         ]
           .filter(Boolean)
@@ -702,7 +709,7 @@ export async function inspectGarmentTagAndLookup({
       web_search_query:
         cleanManualQuery ||
         String(parsedTag.web_search_query || '').trim().slice(0, 160) ||
-        [parsedTag.brand, parsedTag.product_code, parsedTag.barcode, parsedTag.official_name_hint]
+        [parsedTag.brand, parsedTag.product_code, parsedTag.color_name, parsedTag.barcode, parsedTag.official_name_hint]
           .filter(Boolean)
           .join(' ')
           .trim()
@@ -710,13 +717,14 @@ export async function inspectGarmentTagAndLookup({
     };
   }
 
-  const searchSeed =
+  const baseSearchSeed =
     cleanManualQuery ||
     tagInfo.web_search_query ||
-    [tagInfo.brand, tagInfo.product_code, tagInfo.barcode, tagInfo.official_name_hint]
+    [tagInfo.brand, tagInfo.product_code, tagInfo.color_name, tagInfo.barcode, tagInfo.official_name_hint]
       .filter(Boolean)
       .join(' ')
       .trim();
+  const searchSeed = ensureColorInSearchSeed(baseSearchSeed, tagInfo.color_name);
 
   if (!searchSeed || searchSeed.length < 3) {
     return {
@@ -736,7 +744,9 @@ export async function inspectGarmentTagAndLookup({
     tagInfo.brand ? `- Brand: ${tagInfo.brand}` : '',
     tagInfo.product_code ? `- Style / Article Code: ${tagInfo.product_code}` : '',
     tagInfo.barcode ? `- Barcode / EAN / UPC: ${tagInfo.barcode}` : '',
-    tagInfo.color_name ? `- Color hint: ${tagInfo.color_name}` : '',
+    tagInfo.color_name
+      ? `- Required Colorway: ${tagInfo.color_name} (STRICT COLORWAY MATCH — select the listing and official images matching THIS exact color; NEVER substitute a different colorway such as White when the item is Black)`
+      : '',
     tagInfo.detected_size ? `- Tag size: ${tagInfo.detected_size}` : '',
     tagInfo.official_name_hint ? `- Tag product title: ${tagInfo.official_name_hint}` : '',
     '',
@@ -801,7 +811,8 @@ export async function inspectGarmentTagAndLookup({
 
   const { frontImageData, backImageData } = await resolveFrontAndBackOfficialImages(
     ai,
-    candidateImageUrls
+    candidateImageUrls,
+    tagInfo.color_name || parsed.color_name || ''
   );
 
   const snapshot = normalizeSnapshotPayload(parsed, {
@@ -963,7 +974,11 @@ export async function ingestOnlineProductUrl({ userId, url = '', lang = 'ko' }) 
     ...(Array.isArray(parsed.candidate_back_image_urls) ? parsed.candidate_back_image_urls : []),
     ...extracted.imageCandidates,
   ];
-  const { frontImageData, backImageData } = await resolveFrontAndBackOfficialImages(ai, imagePool);
+  const { frontImageData, backImageData } = await resolveFrontAndBackOfficialImages(
+    ai,
+    imagePool,
+    parsed.color_name || ''
+  );
 
   const snapshot = normalizeSnapshotPayload(parsed, {
     acquisitionType: 'new_online_url',

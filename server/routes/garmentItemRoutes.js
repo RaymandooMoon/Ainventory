@@ -32,6 +32,7 @@ export function registerGarmentItemRoutes(router, deps) {
     sanitizeGarmentDetailsInput,
     sanitizeSafeHttpsUrl,
     parseGarmentRow,
+    saveDataUrlImage,
     unlinkUploadIfUnreferenced,
   } = deps;
 
@@ -57,6 +58,13 @@ export function registerGarmentItemRoutes(router, deps) {
           error: '공식 정보로 등록된 항목은 수정할 수 없어요. 개인 메모와 구매 정보만 바꿀 수 있어요.',
           code: 'OFFICIAL_LOCKED_FIELD',
           lockedFields: violations,
+        });
+      }
+      if (typeof body.image_data === 'string' && body.image_data.trim()) {
+        return res.status(403).json({
+          error: '공식 정보로 등록된 항목의 이미지는 변경할 수 없어요.',
+          code: 'OFFICIAL_LOCKED_FIELD',
+          lockedFields: ['image_url'],
         });
       }
     }
@@ -182,6 +190,36 @@ export function registerGarmentItemRoutes(router, deps) {
     // Preserve server-gated heirloom inscription (writable only via PATCH /api/authenticity/garments/:garmentId/inscription)
     const nextCustomRuneNote = existing.custom_rune_note || '';
 
+    let nextImageUrl = existing.image_url;
+    let nextOriginalFrontUrl = existing.original_front_url || null;
+    let nextCutoutSource = existing.cutout_source || 'local';
+    let nextCustomTexture = existing.custom_texture;
+    let replacedOldImageUrl = null;
+
+    if (typeof body.image_data === 'string' && body.image_data.trim()) {
+      if (typeof saveDataUrlImage !== 'function') {
+        return res.status(500).json({ error: '이미지 저장 모듈을 사용할 수 없습니다.' });
+      }
+      const uploadRes = await saveDataUrlImage(body.image_data, existing.closet_owner, '');
+      if (!uploadRes.ok || !uploadRes.url) {
+        return res.status(uploadRes.status || 400).json({
+          error: uploadRes.error || '보정된 이미지를 저장하지 못했습니다.',
+        });
+      }
+      if (!nextOriginalFrontUrl && existing.image_url && String(existing.image_url).startsWith('/uploads/')) {
+        nextOriginalFrontUrl = existing.image_url;
+      } else if (existing.image_url && existing.image_url !== uploadRes.url && existing.image_url !== nextOriginalFrontUrl) {
+        replacedOldImageUrl = existing.image_url;
+      }
+      nextImageUrl = uploadRes.url;
+      nextCustomTexture = nextImageUrl.startsWith('/uploads/') ? 1 : nextCustomTexture;
+      if (typeof body.cutout_source === 'string' && body.cutout_source.trim()) {
+        nextCutoutSource = String(body.cutout_source).trim().slice(0, 32);
+      }
+    } else if (typeof body.cutout_source === 'string' && body.cutout_source.trim()) {
+      nextCutoutSource = String(body.cutout_source).trim().slice(0, 32);
+    }
+
     const nextBagSpec = isOfficialLocked
       ? {
           isBag: existing.has_strap !== null || existing.bag_carry_style !== null,
@@ -208,7 +246,8 @@ export function registerGarmentItemRoutes(router, deps) {
             formality = ?, fit = ?, texture_feel = ?, material_composition = ?, thickness = ?,
             style_mood = ?, purchase_date = ?, purchase_store = ?, product_code = ?,
             care_tip = ?, fit_note = ?, garment_details_json = ?, official_source_url = ?,
-            ownership_scope = ?, wishlist_url = ?, wishlist_priority = ?, custom_rune_note = ?
+            ownership_scope = ?, wishlist_url = ?, wishlist_priority = ?, custom_rune_note = ?,
+            image_url = ?, original_front_url = ?, cutout_source = ?, custom_texture = ?
         WHERE id = ?
       `)
       .run(
@@ -248,8 +287,16 @@ export function registerGarmentItemRoutes(router, deps) {
         nextWishlistUrl,
         nextWishlistPriority,
         nextCustomRuneNote,
+        nextImageUrl,
+        nextOriginalFrontUrl,
+        nextCutoutSource,
+        nextCustomTexture,
         id
       );
+
+    if (replacedOldImageUrl && typeof unlinkUploadIfUnreferenced === 'function') {
+      await unlinkUploadIfUnreferenced(replacedOldImageUrl).catch(() => {});
+    }
 
     const updated = await db
       .prepare(

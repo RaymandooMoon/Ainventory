@@ -320,7 +320,7 @@ export const LOCAL_VTON_CACHE_TTL_MS =
   Number(process.env.VTON_LOCAL_CACHE_TTL_MS) > 0
     ? Number(process.env.VTON_LOCAL_CACHE_TTL_MS)
     : DEFAULT_LOCAL_VTON_CACHE_TTL_MS;
-const CACHE_SCHEMA_VERSION = 'v28-garment-logo-detail-lock';
+const CACHE_SCHEMA_VERSION = 'v29-logo-and-neckline-lock';
 
 function resolveLocalVtonCacheTtlMs(overrideTtlMs) {
   if (overrideTtlMs !== undefined && overrideTtlMs !== null) {
@@ -1463,11 +1463,13 @@ export async function resolveEquippedVtonSlots(rawInput = {}, authContext = {}) 
     }
     if (!itemObj) return;
 
-    // Enrich from DB if caller passed `{ id }` with partial fields
+    // Enrich from DB if caller passed `{ id }` with partial fields or missing garment_details
     let dbFallback = null;
     if (
       itemObj.id &&
-      (!itemObj.name || (!itemObj.image_url && !itemObj.imageUrl && !itemObj.dataUrl))
+      (!itemObj.name ||
+        (!itemObj.image_url && !itemObj.imageUrl && !itemObj.dataUrl) ||
+        (!itemObj.garment_details && !itemObj.garment_details_json))
     ) {
       dbFallback = await lookupAuthorizedGarmentById(itemObj.id, authorizedClosets);
     }
@@ -1591,6 +1593,10 @@ export async function resolveEquippedVtonSlots(rawInput = {}, authContext = {}) 
       const rise = cleanToken(parsedRawDetails.rise, 24);
       const lengthProfile = cleanToken(parsedRawDetails.length_profile, 24);
       const tuckIn = cleanToken(parsedRawDetails.tuck_in, 16);
+      const neckline = cleanToken(parsedRawDetails.neckline, 24);
+      const sleeveLength = cleanToken(parsedRawDetails.sleeve_length, 24);
+      const coatLength = cleanToken(parsedRawDetails.coat_length, 24);
+      const closureType = cleanToken(parsedRawDetails.closure_type, 24);
       const backDetail = cleanToken(parsedRawDetails.back_detail, 80);
       garmentDetails = {
         ...(waistType ? { waist_type: waistType } : {}),
@@ -1600,8 +1606,25 @@ export async function resolveEquippedVtonSlots(rawInput = {}, authContext = {}) 
         ...(rise ? { rise } : {}),
         ...(lengthProfile ? { length_profile: lengthProfile } : {}),
         ...(tuckIn ? { tuck_in: tuckIn } : {}),
+        ...(neckline ? { neckline } : {}),
+        ...(sleeveLength ? { sleeve_length: sleeveLength } : {}),
+        ...(coatLength ? { coat_length: coatLength } : {}),
+        ...(closureType ? { closure_type: closureType } : {}),
         ...(backDetail ? { back_detail: backDetail } : {}),
       };
+    }
+    const resolvedNeckline = resolveGarmentNeckline(
+      {
+        category,
+        subcategory,
+        name: `${name} ${sanitizeText(rawItem.name_en ?? rawItem.nameEn, 80, '')}`.trim(),
+        fitNote,
+        garmentDetails,
+      },
+      slot
+    );
+    if (resolvedNeckline && !garmentDetails.neckline) {
+      garmentDetails = { ...garmentDetails, neckline: resolvedNeckline };
     }
 
     resolvedSlots[slot] = {
@@ -1737,6 +1760,7 @@ export function computeVtonHashes(normalizedProfile, resolvedSlots = {}) {
         colorHex: item.colorHex,
         fabric: item.fabric,
         formality: item.formality,
+        neckline: item.garmentDetails?.neckline || null,
         imageDigest: item.imageDigest || 'none',
       };
     });
@@ -2201,6 +2225,83 @@ function describeCoupledSoftTissueDirective(profile) {
   return `TRUE STATURE & PROPORTION LOCK (BMI ${bmi}, ${profile.heightCm} cm / ${profile.weightKg} kg): Honor exact tailoring proportions (${chestEditorial}, chestScale=${chestScale}, waistScale=${profile.waistScale}, hipScale=${hipScale}, armMassScale=${armMassScale}, legMassScale=${legMassScale}, athleticTone=${profile.muscleDefinition}) faithfully without generic mannequin distortion.`;
 }
 
+const NECKLINE_PROMPT_DESCRIPTIONS = Object.freeze({
+  crew: 'strictly rounded crew-neck / round-neck collar curving smoothly and horizontally across the collarbone/base of the neck (NEVER reshape into a V-neck, sharp V-notch, or deep plunge)',
+  v_neck: 'strictly V-shaped V-neck collar matching the exact depth and angle of the reference garment (NEVER close up into a round crew-neck)',
+  turtle: 'high folded turtleneck collar wrapping neatly up the neck (NEVER open into a V-neck or low round neck)',
+  mock: 'clean raised mock-neck / half-neck collar sitting neatly along the lower neck (NEVER drop into a V-neck or deep scoop)',
+  collar: 'structured shirt/polo collar with exact placket/button opening matching the reference garment',
+  square: 'clean horizontal square-cut neckline matching the reference garment',
+  boat: 'wide shallow boat-neck / bateau neckline spanning cleanly across the collarbones (NEVER dip into a V-neck)',
+  henley: 'round crew neckline with short front buttoned henley placket matching the reference garment',
+  hood: 'attached hood and rounded neckline base matching the reference garment',
+});
+
+export function resolveGarmentNeckline(item, slot = '') {
+  const rawNeck = String(item?.garmentDetails?.neckline || '')
+    .trim()
+    .toLowerCase()
+    .replace(/[\s-]+/g, '_');
+  if (
+    rawNeck === 'crew' ||
+    rawNeck === 'crewneck' ||
+    rawNeck === 'crew_neck' ||
+    rawNeck === 'round' ||
+    rawNeck === 'round_neck' ||
+    rawNeck === 'roundneck' ||
+    rawNeck === 'u_neck'
+  ) {
+    return 'crew';
+  }
+  if (rawNeck === 'v_neck' || rawNeck === 'vneck') return 'v_neck';
+  if (
+    rawNeck === 'turtle' ||
+    rawNeck === 'turtleneck' ||
+    rawNeck === 'turtle_neck' ||
+    rawNeck === 'high_neck'
+  ) {
+    return 'turtle';
+  }
+  if (rawNeck === 'mock' || rawNeck === 'mock_neck' || rawNeck === 'half_neck') {
+    return 'mock';
+  }
+  if (rawNeck === 'collar' || rawNeck === 'shirt_collar' || rawNeck === 'polo') {
+    return 'collar';
+  }
+  if (rawNeck === 'square' || rawNeck === 'square_neck') return 'square';
+  if (rawNeck === 'boat' || rawNeck === 'boat_neck') return 'boat';
+  if (rawNeck === 'henley') return 'henley';
+  if (rawNeck === 'hood' || rawNeck === 'hoodie') return 'hood';
+
+  const normSlot = String(slot || '').toLowerCase();
+  if (normSlot !== 'top' && normSlot !== 'onepiece' && normSlot !== 'dress') {
+    return null;
+  }
+
+  const blob = `${item?.subcategory || ''} ${item?.name || ''} ${item?.fitNote || ''}`;
+  if (/브이넥|v[\s_-]?넥|v[\s_-]?neck/i.test(blob)) return 'v_neck';
+  if (/스퀘어\s*넥|square[\s_-]?neck/i.test(blob)) return 'square';
+  if (/보트\s*넥|boat[\s_-]?neck/i.test(blob)) return 'boat';
+  if (/헨리\s*넥|henley/i.test(blob)) return 'henley';
+  if (/터틀\s*넥|목폴라|폴라티|turtle[\s_-]?neck/i.test(blob)) return 'turtle';
+  if (/모크\s*넥|반폴라|하프\s*넥|mock[\s_-]?넥|mock[\s_-]?neck|half[\s_-]?neck/i.test(blob)) {
+    return 'mock';
+  }
+  if (/후드|hoodie/i.test(blob)) return 'hood';
+  if (
+    /라운드|크루\s*넥|크루넥|u\s*넥|유넥|crew[\s_-]?neck|round[\s_-]?neck|맨투맨|스웨트\s*셔츠|sweatshirt/i.test(
+      blob
+    )
+  ) {
+    return 'crew';
+  }
+  const nonTeeBlob = blob.replace(/티셔츠|t[\s_-]?shirts?|sweatshirts?/gi, ' ');
+  if (/카라|폴로|피케|블라우스|collar|polo|blouse|셔츠|shirt/i.test(nonTeeBlob)) {
+    return 'collar';
+  }
+  return null;
+}
+
 function isResolvedSwimwearItem(item) {
   if (!item) return false;
   const cat = String(item.category || '').toLowerCase();
@@ -2550,7 +2651,7 @@ export function buildCompositeLookParts(profile, resolvedSlots) {
         : '';
     parts.push({
       text: `[MASTER CHARACTER & OUTFIT ANCHOR — 0° FRONT VIEW ATTACHED IMMEDIATELY BELOW]:
-THIS ATTACHED IMAGE IS THE EXACT MASTER 0° FRONT CHARACTER & OUTFIT. Rotate THIS EXACT SAME person to the requested ${canonicalBagAngle}° camera angle while preserving 100% identical hairstyle/hair color, skin tone, body proportions, exact coat/top/bottom/shoes colors and fabric textures, and exact anatomical side/carry-style of every bag, watch, and accessory.${bagLockForAngle}${saggingAngleLock}${topTuckAngleLock}${rearLockWarning}`,
+THIS ATTACHED IMAGE IS THE EXACT MASTER 0° FRONT CHARACTER & OUTFIT. Rotate THIS EXACT SAME person to the requested ${canonicalBagAngle}° camera angle while preserving 100% identical hairstyle/hair color, skin tone, body proportions, exact coat/top/bottom/shoes colors, exact top neckline/collar cut, and fabric textures, and exact anatomical side/carry-style of every bag, watch, and accessory.${bagLockForAngle}${saggingAngleLock}${topTuckAngleLock}${rearLockWarning}`,
     });
     parts.push({
       inlineData: {
@@ -2660,6 +2761,16 @@ THIS ATTACHED IMAGE IS THE ALREADY-VERIFIED ${secLabel} VIEW OF THIS EXACT SAME 
     );
   }
 
+  if (hasTop && (hasTopMid || hasOuterMid || hasOuter)) {
+    const innerTopNeckline = resolveGarmentNeckline(resolvedSlots.top, 'top');
+    layeringRules.push(
+      `- INNER TOP NECKLINE PRESERVATION: Keep the inner top's EXACT neckline shape from its reference photo${
+        innerTopNeckline === 'crew'
+          ? ' (strictly preserve the horizontal rounded crew-neck curve across the upper chest/collarbone underneath any open cardigan, blazer, or coat — NEVER morph a round crew-neck into a V-neck to match outer lapels)'
+          : ' (preserve round crew-neck vs V-neck vs collar geometry faithfully — NEVER convert a round crew-neck into a V-neck underneath an open cardigan, blazer, or coat)'
+      }.`
+    );
+  }
   if (hasTop && hasTopMid) {
     layeringRules.push(
       '- Layer the mid-layer cardigan/vest/knit cleanly OVER the inner base top so the inner collar, cuffs, and hem remain naturally visible underneath.'
@@ -2706,7 +2817,7 @@ THIS ATTACHED IMAGE IS THE ALREADY-VERIFIED ${secLabel} VIEW OF THIS EXACT SAME 
   }
   if (is4x2TurnaroundSheet) {
     layeringRules.push(
-      '- CROSS-CELL MASTER CONSISTENCY LOCK: Treat [Row 1, Col 1 — 0° Direct Front] as the strict ground-truth outfit blueprint for ALL 8 cells. Every single cell (45°, 90°, 135°, 180°, 225°, 270°, 315°) MUST preserve 100% identical coat/top hem length, identical hood color, identical scarf/collar drape, identical trouser cut/pockets, and identical bag strap direction without morphing any garment between Top Row and Bottom Row!'
+      '- CROSS-CELL MASTER CONSISTENCY LOCK: Treat [Row 1, Col 1 — 0° Direct Front] as the strict ground-truth outfit blueprint for ALL 8 cells. Every single cell (45°, 90°, 135°, 180°, 225°, 270°, 315°) MUST preserve 100% identical coat/top hem length, identical top neckline cut, identical hood color, identical scarf/collar drape, identical trouser cut/pockets, and identical bag strap direction without morphing any garment between Top Row and Bottom Row!'
     );
   }
   if (hasEquippedUmbrella || effectiveWeather === 'rain') {
@@ -2891,6 +3002,13 @@ THIS ATTACHED IMAGE IS THE ALREADY-VERIFIED ${secLabel} VIEW OF THIS EXACT SAME 
     if (det.length_profile && !(isSaggingActive && (slot === 'bottom' || slot === 'top'))) {
       detailCues.push(`${det.length_profile} hem length`);
     }
+    const itemNeckline = resolveGarmentNeckline(item, slot);
+    const isUpperNecklineSlot =
+      slot === 'top' || slot === 'top_mid' || slot === 'onepiece' || slot === 'dress';
+    if (itemNeckline && NECKLINE_PROMPT_DESCRIPTIONS[itemNeckline]) {
+      detailCues.push(`neckline: ${NECKLINE_PROMPT_DESCRIPTIONS[itemNeckline]}`);
+    }
+    if (det.sleeve_length) detailCues.push(`${det.sleeve_length} sleeves`);
     if (det.back_detail) detailCues.push(`back detail: ${det.back_detail}`);
     if (item.fitNote) detailCues.push(`personal wearing fit note: ${item.fitNote}`);
     const extraFitDirective = detailCues.length > 0 ? ` Construction & Fit: ${detailCues.join(', ')}.` : '';
@@ -2922,9 +3040,18 @@ THIS ATTACHED IMAGE IS THE ALREADY-VERIFIED ${secLabel} VIEW OF THIS EXACT SAME 
       } else if (isSaggingActive && slot === 'top') {
         packshotDirective = `${specLine} Reproduce the exact ${item.fabric} texture, ${item.colorName} color, crewneck collar, and relaxed streetwear sleeves from the reference photo immediately below (${viewScopeText}), draping it as a FULL-LENGTH loose boxy streetwear top ending cleanly with a dead-flat straight horizontal hem at hip-bone/wrist height (NEVER cropped at ribs, NEVER bunched/tucked). Preserve all garment logos, brand wordmarks, emblems, embroidery, and graphic prints shown ON the item itself with high fidelity, while rendering NO floating UI captions or external labels:`;
       } else if (topTuckDirectives && (slot === 'top' || slot === 'top_mid')) {
-        packshotDirective = `${specLine} Reproduce the exact silhouette, ${item.fabric} texture, and ${item.colorName} color from the reference image immediately below (${viewScopeText}). ${topTuckDirectives.packshotTopHint} Preserve all garment logos, brand wordmarks, emblems, embroidery, and graphic prints shown ON the item itself with high fidelity, while rendering NO floating UI captions or external labels:`;
+        const necklineHint =
+          itemNeckline && NECKLINE_PROMPT_DESCRIPTIONS[itemNeckline]
+            ? `Keep the neckline ${NECKLINE_PROMPT_DESCRIPTIONS[itemNeckline]}. `
+            : 'Strictly preserve the exact neckline/collar cut from the reference image (NEVER convert a round crew-neck into a V-neck or alter collar geometry). ';
+        packshotDirective = `${specLine} Reproduce the exact silhouette, exact neckline/collar shape, ${item.fabric} texture, and ${item.colorName} color from the reference image immediately below (${viewScopeText}). ${necklineHint}${topTuckDirectives.packshotTopHint} Preserve all garment logos, brand wordmarks, emblems, embroidery, and graphic prints shown ON the item itself with high fidelity, while rendering NO floating UI captions or external labels:`;
       } else {
-        packshotDirective = `${specLine} Reproduce the exact silhouette, ${item.fabric} texture, and ${item.colorName} color from the reference image immediately below (${viewScopeText}). Preserve all garment logos, brand wordmarks, emblems, embroidery, and graphic prints shown ON the item itself with high fidelity, while rendering NO floating UI captions or external labels:`;
+        const necklineHint = isUpperNecklineSlot
+          ? itemNeckline && NECKLINE_PROMPT_DESCRIPTIONS[itemNeckline]
+            ? ` Keep the neckline ${NECKLINE_PROMPT_DESCRIPTIONS[itemNeckline]}.`
+            : ' Strictly preserve the exact neckline/collar cut from the reference image (NEVER convert a round crew-neck into a V-neck or alter collar geometry).'
+          : '';
+        packshotDirective = `${specLine} Reproduce the exact silhouette, ${item.fabric} texture, and ${item.colorName} color from the reference image immediately below (${viewScopeText}).${necklineHint} Preserve all garment logos, brand wordmarks, emblems, embroidery, and graphic prints shown ON the item itself with high fidelity, while rendering NO floating UI captions or external labels:`;
       }
       parts.push({
         text: packshotDirective,
@@ -2936,8 +3063,12 @@ THIS ATTACHED IMAGE IS THE ALREADY-VERIFIED ${secLabel} VIEW OF THIS EXACT SAME 
         },
       });
     } else {
+      const fallbackNeckHint =
+        isUpperNecklineSlot && itemNeckline && NECKLINE_PROMPT_DESCRIPTIONS[itemNeckline]
+          ? ` Keep the neckline ${NECKLINE_PROMPT_DESCRIPTIONS[itemNeckline]}.`
+          : '';
       parts.push({
-        text: `${specLine} Render with authentic ${item.fabric} texture and ${item.colorName} (${item.colorHex || ''}) color (${viewScopeText}).`,
+        text: `${specLine} Render with authentic ${item.fabric} texture and ${item.colorName} (${item.colorHex || ''}) color (${viewScopeText}).${fallbackNeckHint}`,
       });
     }
   }
