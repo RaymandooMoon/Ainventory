@@ -10,12 +10,15 @@ on:
       - 'site/public/assets/previews/**'
       - 'site/public/assets/journey/**'
       - 'site/public/assets/garments/**'
+      - 'docs/ir-deck/index.html'
       - 'docs/ir-deck/ir-deck.css'
       - 'docs/ir-deck/ir-deck-i18n.js'
       - 'docs/ir-deck/ir-deck.js'
       - 'docs/ir-deck/assets/bg/**'
+      - 'site/index.html'
       - 'tests/**'
       - 'scripts/sync-ir-deck.mjs'
+      - 'scripts/sync-site-seo.mjs'
   schedule:
     # Weekly Monday 09:00 KST (00:00 UTC) safety-net batch sync
     - cron: '0 0 * * 1'
@@ -30,7 +33,7 @@ concurrency:
 
 jobs:
   sync-ir-deck:
-    name: Auto-Sync IR Deck with Live App & Site State
+    name: Auto-Sync IR Deck & Site SEO with Live App & Site State
     runs-on: ubuntu-latest
     timeout-minutes: 5
     if: github.event_name != 'push' || !contains(github.event.head_commit.message, '[skip ci]')
@@ -45,22 +48,23 @@ jobs:
         with:
           node-version: '22'
 
-      - name: Run Living IR Deck batch sync
+      - name: Run Living IR Deck & Site SEO batch sync
         run: npm run ir:sync
 
-      - name: Verify zero drift & Three.js-only 3D terminology guardrails
+      - name: Verify zero drift & guardrails (IR deck + site/index.html)
         run: |
           npm run ir:sync:check
-          node --experimental-strip-types --test tests/unit/syncIrDeck.test.ts
+          npm run site:seo:check
+          node --experimental-strip-types --test tests/unit/syncIrDeck.test.ts tests/unit/syncSiteSeo.test.ts
 
-      - name: Commit & push synced IR deck if changed
+      - name: Commit & push synced IR deck and site SEO if changed
         run: |
-          if git diff --quiet -- docs/ir-deck/index.html docs/ir-deck/ir-deck.data.json site/public/ir && [ -z "$(git ls-files --others --exclude-standard -- site/public/ir)" ]; then
-            echo "IR deck is already up to date with live app/site."
+          if git diff --quiet -- docs/ir-deck/index.html docs/ir-deck/ir-deck.data.json site/public/ir site/index.html && [ -z "$(git ls-files --others --exclude-standard -- site/public/ir)" ]; then
+            echo "IR deck and site/index.html are already up to date with live app/site."
             exit 0
           fi
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add docs/ir-deck/index.html docs/ir-deck/ir-deck.data.json site/public/ir
-          git commit -m "docs(ir-deck): auto-sync live app/site metrics and roadmap [skip ci]"
+          git add docs/ir-deck/index.html docs/ir-deck/ir-deck.data.json site/public/ir site/index.html
+          git commit -m "docs(ir-deck,site): auto-sync live app/site metrics, SEO meta, and roadmap [skip ci]"
           git push origin HEAD:main

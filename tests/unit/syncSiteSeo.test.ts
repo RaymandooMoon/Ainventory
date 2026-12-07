@@ -1,0 +1,114 @@
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import { describe, test } from 'node:test';
+import {
+  applySiteSeoToHtml,
+  buildSiteSeoJsonLd,
+  collectSiteSeoSnapshot,
+  MARKERS,
+} from '../../scripts/sync-site-seo.mjs';
+
+const REPO_ROOT = path.resolve(import.meta.dirname, '..', '..');
+const SITE_INDEX_PATH = path.join(REPO_ROOT, 'site', 'index.html');
+const ROBOTS_TXT_PATH = path.join(REPO_ROOT, 'site', 'public', 'robots.txt');
+const HEADERS_PATH = path.join(REPO_ROOT, 'site', 'public', '_headers');
+
+describe('Official site SEO, JSON-LD & bot prerender auto-sync', () => {
+  test('collectSiteSeoSnapshot derives NVIDIA Inception membership, live capabilities, privacy shields, and versions from SSOT', async () => {
+    const snapshot = await collectSiteSeoSnapshot(REPO_ROOT);
+
+    assert.equal(snapshot.meta.domain, 'ainvtry.com');
+    assert.equal(snapshot.meta.contactEmail, 'raymond@ainvtry.com');
+    assert.equal(snapshot.meta.founderName, 'Raymond Moon');
+    assert.match(snapshot.versions.threeBadge, /^Three\.js \d+\.\d+$/);
+    assert.equal(snapshot.coreSteps.length, 6);
+    assert.equal(snapshot.privacyShields.length, 4);
+    assert.equal(snapshot.revenuePillars.length, 4);
+    assert.equal(snapshot.milestones.length, 3);
+
+    const inception = snapshot.memberships.find((m) => m.id === 'nvidia-inception');
+    assert.ok(inception, 'NVIDIA Inception membership must be collected from content.ts');
+    assert.equal(inception.programName, 'NVIDIA Inception');
+    assert.equal(inception.hostingOrganization, 'NVIDIA Corporation');
+    assert.equal(inception.syncedWithIrDeck, true, 'IR deck and site content must agree on NVIDIA Inception');
+  });
+
+  test('committed site/index.html is in zero-drift sync with live site content, package.json, and IR snapshot', async () => {
+    const snapshot = await collectSiteSeoSnapshot(REPO_ROOT);
+    const currentHtml = fs.readFileSync(SITE_INDEX_PATH, 'utf8');
+
+    for (const marker of Object.values(MARKERS)) {
+      assert.ok(currentHtml.includes(marker), `site/index.html must contain ${marker}`);
+    }
+
+    const syncedHtml = applySiteSeoToHtml(currentHtml, snapshot);
+    assert.equal(
+      syncedHtml,
+      currentHtml,
+      'site/index.html drifted from src/data/content.ts / package.json — run `npm run site:seo:sync` (or `npm run ir:sync`)'
+    );
+  });
+
+  test('publishes valid Schema.org JSON-LD Organization.memberOf and NVIDIA-compliant static bot summary', async () => {
+    const snapshot = await collectSiteSeoSnapshot(REPO_ROOT);
+    const html = fs.readFileSync(SITE_INDEX_PATH, 'utf8');
+
+    const jsonLdMatch = html.match(
+      /<script type="application\/ld\+json">([\s\S]*?)<\/script>/
+    );
+    assert.ok(jsonLdMatch, 'site/index.html must include JSON-LD script block');
+    const parsed = JSON.parse(jsonLdMatch[1]) as {
+      '@context': string;
+      '@graph': Array<Record<string, unknown>>;
+    };
+    assert.equal(parsed['@context'], 'https://schema.org');
+    assert.deepEqual(parsed, buildSiteSeoJsonLd(snapshot));
+
+    const org = parsed['@graph'].find((node) => node['@type'] === 'Organization') as
+      | (Record<string, unknown> & {
+          memberOf?: Array<{
+            '@type': string;
+            programName: string;
+            hostingOrganization?: { name?: string };
+          }>;
+        })
+      | undefined;
+    assert.ok(org, 'JSON-LD must include Organization node');
+    assert.ok(Array.isArray(org.memberOf) && org.memberOf.length > 0, 'Organization must declare memberOf');
+    assert.equal(org.memberOf[0]['@type'], 'ProgramMembership');
+    assert.equal(org.memberOf[0].programName, 'NVIDIA Inception');
+    assert.equal(org.memberOf[0].hostingOrganization?.name, 'NVIDIA Corporation');
+
+    // Static HTML visibility for non-JS crawlers + official NVIDIA writing rules
+    assert.ok(html.includes('id="prerender-membership"'), 'Prerender summary must include Program Membership section');
+    assert.ok(html.includes('NVIDIA Inception program'), 'Static HTML must use official lowercase "NVIDIA Inception program" in prose');
+    assert.ok(
+      html.includes('trademarks and/or registered trademarks of NVIDIA Corporation'),
+      'Static HTML must include required NVIDIA trademark attribution'
+    );
+    assert.doesNotMatch(
+      html,
+      /\b(?:NVIDIA\s+partner|partnered\s+with\s+NVIDIA|endorsed\s+by\s+NVIDIA|backed\s+by\s+NVIDIA)\b/i,
+      'Must follow NVIDIA Inception writing guidelines (no partner/endorsement/backing claims)'
+    );
+
+    // Public leak guardrails (never expose confidential IR figures or vendor names)
+    for (const forbidden of ['Gemini', '6,900', 'Musinsa', '무신사', '29CM', '2027 H2', '누끼', 'H100', 'MILANO']) {
+      assert.ok(!html.includes(forbidden), `site/index.html must never expose "${forbidden}"`);
+    }
+  });
+
+  test('preserves strict AI training & scraper blocking across robots.txt, _headers, and site/index.html', () => {
+    const html = fs.readFileSync(SITE_INDEX_PATH, 'utf8');
+    const robots = fs.readFileSync(ROBOTS_TXT_PATH, 'utf8');
+    const headers = fs.readFileSync(HEADERS_PATH, 'utf8');
+
+    assert.ok(html.includes('<meta name="robots" content="noai, noimageai" />'));
+    assert.ok(headers.includes('X-Robots-Tag: noai, noimageai'));
+    for (const aiBot of ['GPTBot', 'ChatGPT-User', 'OAI-SearchBot', 'ClaudeBot', 'PerplexityBot', 'Google-Extended']) {
+      assert.ok(robots.includes(`User-agent: ${aiBot}`), `robots.txt must keep blocking ${aiBot}`);
+    }
+    assert.ok(robots.includes('User-agent: *') && robots.includes('Allow: /'), 'General search & verification crawlers must remain allowed on /');
+  });
+});

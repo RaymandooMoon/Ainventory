@@ -17,6 +17,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { syncSiteSeo } from './sync-site-seo.mjs';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -562,11 +563,13 @@ async function main() {
   const hostedDrifted = syncHostedWebDeck(REPO_ROOT, nextHtml, nextDataJson, CHECK_ONLY);
 
   if (CHECK_ONLY) {
-    if (dataChanged || htmlChanged || hostedDrifted.length > 0) {
+    const seoResult = await syncSiteSeo({ repoRoot: REPO_ROOT, checkOnly: true });
+    if (dataChanged || htmlChanged || hostedDrifted.length > 0 || seoResult.changed) {
       const reasons = [
         dataChanged ? 'docs/ir-deck/ir-deck.data.json' : null,
         htmlChanged ? 'docs/ir-deck/index.html' : null,
         ...hostedDrifted,
+        seoResult.changed ? 'site/index.html' : null,
       ].filter(Boolean);
       process.stderr.write(
         `[ir:sync:check] DRIFT DETECTED (${reasons.join(', ')}). Run \`npm run ir:sync\` to update.\n`
@@ -574,7 +577,7 @@ async function main() {
       process.exit(1);
     }
     process.stdout.write(
-      `[ir:sync:check] OK — IR deck & hosted /ir/ are in sync with live app/site (${matchedCount} bindings, ${snapshot.tests.caseCount} tests across ${snapshot.tests.suiteCount} suites).\n`
+      `[ir:sync:check] OK — IR deck, hosted /ir/ & site/index.html are in sync with live app/site (${matchedCount} bindings, ${snapshot.tests.caseCount} tests across ${snapshot.tests.suiteCount} suites).\n`
     );
     return;
   }
@@ -586,8 +589,10 @@ async function main() {
     fs.writeFileSync(DECK_HTML_PATH, nextHtml, 'utf8');
   }
 
+  const seoResult = await syncSiteSeo({ repoRoot: REPO_ROOT, checkOnly: false });
+
   process.stdout.write(
-    `[ir:sync] Synced ${matchedCount} live bindings (${snapshot.tests.roundedPlus} tests, ${snapshot.versions.threeBadge}, ${snapshot.garment.pairShort}) -> data:${dataChanged ? 'updated' : 'unchanged'}, html:${htmlChanged ? 'updated' : 'unchanged'}, hosted(/ir/):${hostedDrifted.length > 0 ? `updated(${hostedDrifted.length})` : 'unchanged'}.\n`
+    `[ir:sync] Synced ${matchedCount} live bindings (${snapshot.tests.roundedPlus} tests, ${snapshot.versions.threeBadge}, ${snapshot.garment.pairShort}) -> data:${dataChanged ? 'updated' : 'unchanged'}, html:${htmlChanged ? 'updated' : 'unchanged'}, hosted(/ir/):${hostedDrifted.length > 0 ? `updated(${hostedDrifted.length})` : 'unchanged'}, siteSeo:${seoResult.changed ? 'updated' : 'unchanged'}.\n`
   );
 }
 
