@@ -1207,14 +1207,32 @@ export function registerDevHqRoutes(
     // Resolve @Mention target or fall back to room lead responder
     const roster = readJsonFileSafe(ROSTER_PATH, { executives: [], departments: [] });
     const allStaff = [
-      ...(roster.executives || []).map((e) => ({ id: e.id, name: e.nickname, roleKo: e.office })),
-      ...(roster.departments || []).map((d) => ({ id: d.id, name: d.headNickname, roleKo: d.nameKo })),
+      ...(roster.executives || []).map((e) => ({
+        id: e.id,
+        name: e.nickname,
+        roleKo: e.office,
+        avatarStyle: e.character?.avatarStyle || null,
+        appearanceChoiceKo: e.character?.appearanceChoiceKo || '',
+      })),
+      ...(roster.departments || []).map((d) => ({
+        id: d.id,
+        name: d.headNickname,
+        roleKo: d.nameKo,
+        avatarStyle: d.character?.avatarStyle || null,
+        appearanceChoiceKo: d.character?.appearanceChoiceKo || '',
+      })),
     ];
     const mentionMatch = rawBody.match(/@([A-Za-z0-9_-]{2,20})/);
     const mentionedStaff = mentionMatch
       ? allStaff.find((s) => s.name.toLowerCase() === mentionMatch[1].toLowerCase())
       : null;
-    const responder = mentionedStaff || ROOM_DEFAULT_RESPONDER[roomId] || ROOM_DEFAULT_RESPONDER['all-hands'];
+    const baseResponder = mentionedStaff || ROOM_DEFAULT_RESPONDER[roomId] || ROOM_DEFAULT_RESPONDER['all-hands'];
+    const responderProfile = allStaff.find((s) => s.id === baseResponder.id) || baseResponder;
+    const responder = {
+      ...baseResponder,
+      avatarStyle: responderProfile.avatarStyle || null,
+      appearanceChoiceKo: responderProfile.appearanceChoiceKo || '',
+    };
 
     const chairInsert = await db
       .prepare(
@@ -1271,6 +1289,17 @@ export function registerDevHqRoutes(
         const historyText = recentHistory
           .map((h) => `${h.sender_name}(${h.sender_role_ko || 'staff'}): ${h.body_ko}`)
           .join('\n');
+        const appearanceMemoryBlock = responder.appearanceChoiceKo
+          ? [
+              '\n[나의 외형과 내가 이 모습을 직접 고른 이유 (의장님이 외형/옷차림 이유를 물어보시면 아래 기억을 바탕으로 1인칭으로 자연스럽게 답변하세요)]',
+              responder.avatarStyle
+                ? `- 외형 요소: 헤어(${responder.avatarStyle.hairStyle}/${responder.avatarStyle.hairTone}), 액세서리(${responder.avatarStyle.accessory}), 복장(${responder.avatarStyle.outfit})`
+                : '',
+              `- 내가 고른 이유: ${responder.appearanceChoiceKo}`,
+            ]
+              .filter(Boolean)
+              .join('\n')
+          : '';
         const prompt = [
           `당신은 iNVTRY(Ainventory)의 ${responder.name} (${responder.roleKo})입니다.`,
           `현재 AIN Talk "${roomId}" 대화방에서 의장님(Byungoh Moon, 100% 주주)과 대화 중입니다.`,
@@ -1278,6 +1307,7 @@ export function registerDevHqRoutes(
           '- 자연스럽고 간결한 한국어 비즈니스 메신저 톤으로 2~3문장 이내로 답하세요.',
           '- 의장님의 질문에 직접 답하거나, 작업 지시라면 구체적인 실행 방향과 "자동 실행 브릿지에 접수되어 코드 반영 후 보고드리겠다"는 안내를 포함하세요.',
           '- 마크다운 제목(#), 장황한 서론, 과장된 표현은 쓰지 마세요.',
+          appearanceMemoryBlock,
           historyText ? `\n[최근 대화]\n${historyText}` : '',
           `\n[의장님 최신 메시지]\n${rawBody}`,
           `\n${responder.name}의 답변:`,

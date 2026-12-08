@@ -89,17 +89,43 @@ async function run() {
     // Allow 8-tile 2K stage + laptop + chair sprites to finish decoding
     await page.waitForTimeout(2600);
 
-    // 1. Pixel Tycoon Full View
+    // 1. Pixel Tycoon Full View (Current live time/weather)
     await page.screenshot({ path: path.join(outDir, 'qc_pixel_full.png') });
 
-    // 2. Pixel Tycoon Zoomed Close-Up on ARO/CEO desks (Gavel front-facing + Ledger/Runway back-facing)
-    const aroBtn = page.getByRole('button', { name: /인사·감사|ARO/i }).first();
-    if (await aroBtn.isVisible().catch(() => false)) {
-      await aroBtn.click();
+    // 2. Cycle weather button to capture Sunset (노을) & Night (야간 / OLED Noir) on Pixel
+    const weatherBtn = page.locator('button[title*="날씨"], button[title*="Weather"], button:has-text("맑음"), button:has-text("실시간"), button:has-text("야간")').first();
+    if (await weatherBtn.isVisible().catch(() => false)) {
+      // Click until Sunset / Golden Hour or cycle 2 clicks for Sunset, then more for Night
+      for (let step = 0; step < 12; step += 1) {
+        const txt = (await weatherBtn.textContent().catch(() => '')) || '';
+        if (/노을|Golden/i.test(txt)) {
+          await page.waitForTimeout(900);
+          await page.screenshot({ path: path.join(outDir, 'qc_pixel_sunset.png') });
+          break;
+        }
+        await weatherBtn.click();
+        await page.waitForTimeout(250);
+      }
+      for (let step = 0; step < 12; step += 1) {
+        const txt = (await weatherBtn.textContent().catch(() => '')) || '';
+        if (/야간|Night/i.test(txt)) {
+          await page.waitForTimeout(900);
+          await page.screenshot({ path: path.join(outDir, 'qc_pixel_noir.png') });
+          break;
+        }
+        await weatherBtn.click();
+        await page.waitForTimeout(250);
+      }
+    }
+
+    // 3. Pixel Tycoon Zoomed Close-Up on Executive/ARO/Boardroom seating
+    const boardBtn = page.getByRole('button', { name: /대회의실|Boardroom/i }).first();
+    if (await boardBtn.isVisible().catch(() => false)) {
+      await boardBtn.click();
       await page.waitForTimeout(900);
     }
     const zoomInBtn = page.locator('button[title*="확대"], button[aria-label*="확대"], button:has-text("+")').first();
-    for (let i = 0; i < 4; i += 1) {
+    for (let i = 0; i < 3; i += 1) {
       if (await zoomInBtn.isVisible().catch(() => false)) {
         await zoomInBtn.click();
         await page.waitForTimeout(180);
@@ -108,7 +134,7 @@ async function run() {
     await page.waitForTimeout(700);
     await page.screenshot({ path: path.join(outDir, 'qc_pixel_zoom_seating.png') });
 
-    // 3. Switch to 3D Clay Diorama Full View
+    // 4. Switch to 3D Clay Diorama Full View (OLED Noir + Daylight White)
     const clayBtn = page.getByRole('button', { name: /3D 디오라마|3D Diorama/i }).first();
     if (await clayBtn.isVisible().catch(() => false)) {
       await clayBtn.click();
@@ -119,7 +145,20 @@ async function run() {
       await allBtn.click();
       await page.waitForTimeout(800);
     }
-    await page.screenshot({ path: path.join(outDir, 'qc_clay_full.png') });
+    await page.screenshot({ path: path.join(outDir, 'qc_clay_noir.png') });
+
+    if (await weatherBtn.isVisible().catch(() => false)) {
+      for (let step = 0; step < 12; step += 1) {
+        const txt = (await weatherBtn.textContent().catch(() => '')) || '';
+        if (/맑음|Clear/i.test(txt)) {
+          await page.waitForTimeout(1200);
+          await page.screenshot({ path: path.join(outDir, 'qc_clay_day.png') });
+          break;
+        }
+        await weatherBtn.click();
+        await page.waitForTimeout(250);
+      }
+    }
 
     if (pageErrors.length > 0) {
       throw new Error(`Page errors during /dev Visual QC:\n${pageErrors.join('\n')}`);
@@ -128,11 +167,7 @@ async function run() {
       JSON.stringify({
         ok: true,
         outDir,
-        screenshots: [
-          path.join(outDir, 'qc_pixel_full.png'),
-          path.join(outDir, 'qc_pixel_zoom_seating.png'),
-          path.join(outDir, 'qc_clay_full.png'),
-        ],
+        screenshots: fs.readdirSync(outDir).filter((f) => f.endsWith('.png')).map((f) => path.join(outDir, f)),
       }) + '\n'
     );
   } finally {

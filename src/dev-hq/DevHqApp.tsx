@@ -33,8 +33,6 @@ import {
 } from './officeSimEngine';
 import {
   getCachedStageImage,
-  getStageCameraPreset,
-  pickActorOnStage,
   resolveActorStageUV,
 } from './officeStageAssets';
 import {
@@ -316,12 +314,7 @@ export const DevHqApp: React.FC = () => {
   const handleZoneSelect = (zone: DevHqCameraZone) => {
     setActiveZone(zone);
     const isMobile = typeof window !== 'undefined' && window.innerWidth < 768;
-    const preset =
-      skinRef.current === 'pixel-tycoon'
-        ? getIsoModularCameraPreset(zone, isMobile)
-        : getCachedStageImage(skinRef.current)
-          ? getStageCameraPreset(zone, skinRef.current, isMobile)
-          : getCameraPresetForZone(zone, isMobile);
+    const preset = getIsoModularCameraPreset(zone, isMobile, skinRef.current);
     cameraRef.current.targetX = preset.targetX;
     cameraRef.current.targetY = preset.targetY;
     cameraRef.current.targetZoom = preset.targetZoom;
@@ -331,10 +324,7 @@ export const DevHqApp: React.FC = () => {
     setSkin(nextSkin);
     setActiveZone('ALL');
     const isMobile = typeof window !== 'undefined' && window.innerWidth < 768;
-    const preset =
-      nextSkin === 'pixel-tycoon'
-        ? getIsoModularCameraPreset('ALL', isMobile)
-        : getStageCameraPreset('ALL', nextSkin, isMobile);
+    const preset = getIsoModularCameraPreset('ALL', isMobile, nextSkin);
     cameraRef.current.targetX = preset.targetX;
     cameraRef.current.targetY = preset.targetY;
     cameraRef.current.targetZoom = preset.targetZoom;
@@ -481,34 +471,15 @@ export const DevHqApp: React.FC = () => {
       const rect = canvasRef.current.getBoundingClientRect();
       const px = e.clientX - rect.left;
       const py = e.clientY - rect.top;
-      const picked =
-        skinRef.current === 'pixel-tycoon'
-          ? pickIsoModularActorAtScreen(
-              px,
-              py,
-              simRef.current.actors,
-              cameraRef.current,
-              rect.width,
-              rect.height
-            )
-          : getCachedStageImage(skinRef.current)
-            ? pickActorOnStage(
-                px,
-                py,
-                simRef.current.actors,
-                cameraRef.current,
-                rect.width,
-                rect.height,
-                skinRef.current
-              )
-            : pickActorAtScreenPoint(
-                px,
-                py,
-                simRef.current.actors,
-                cameraRef.current,
-                rect.width,
-                rect.height
-              );
+      const picked = pickIsoModularActorAtScreen(
+        px,
+        py,
+        simRef.current.actors,
+        cameraRef.current,
+        rect.width,
+        rect.height,
+        skinRef.current
+      );
       if (picked) {
         setSelectedActorId(picked);
       }
