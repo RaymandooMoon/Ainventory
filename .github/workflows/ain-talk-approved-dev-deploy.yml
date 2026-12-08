@@ -1,0 +1,62 @@
+name: AIN Talk Approved Dev & Deploy
+
+on:
+  workflow_dispatch:
+    inputs:
+      directive_id:
+        description: '승인된 AIN Talk 지시 메시지 ID'
+        required: true
+        type: string
+      approval_mode:
+        description: '실행 모드 (auto_deploy: 검증 통과 시 자동 배포 / pr_only: PR만 생성)'
+        required: false
+        default: 'auto_deploy'
+        type: choice
+        options:
+          - 'auto_deploy'
+          - 'pr_only'
+      chairman_note:
+        description: '의장님 추가 지시사항 (선택)'
+        required: false
+        default: ''
+        type: string
+
+permissions:
+  contents: write
+  issues: write
+  pull-requests: write
+
+concurrency:
+  group: ain-talk-approved-dev-${{ inputs.directive_id }}
+  cancel-in-progress: false
+
+jobs:
+  execute-approved-directive:
+    name: Execute Chairman Approved AIN Talk Directive
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 24
+        uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: 'npm'
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Run approved AIN Talk directive pipeline
+        env:
+          DEV_HQ_AGENT_TELEMETRY_TOKEN: ${{ secrets.DEV_HQ_AGENT_TELEMETRY_TOKEN }}
+          DEV_HQ_CHAIRMAN_TOKEN: ${{ secrets.DEV_HQ_CHAIRMAN_TOKEN }}
+          GH_TOKEN: ${{ github.token }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+        run: |
+          ARGS=(--directive-id "${{ inputs.directive_id }}" --approval-mode "${{ inputs.approval_mode }}")
+          if [ -n "${{ inputs.chairman_note }}" ]; then
+            ARGS+=(--chairman-note "${{ inputs.chairman_note }}")
+          fi
+          node scripts/ain-talk-approved-dev-runner.mjs "${ARGS[@]}"

@@ -1450,6 +1450,8 @@ export const USER_PROCESS_MAP: readonly UserProcessJourney[] = Object.freeze([
         'POST /api/dev-hq/ain-talk/messages',
         'GET /api/dev-hq/ain-talk/agent-inbox',
         'POST /api/dev-hq/ain-talk/agent-reply',
+        'GET /api/dev-hq/ain-talk/directives/:id/approve',
+        'POST /api/dev-hq/ain-talk/directives/:id/approve',
       ],
     },
     sourceFiles: [
@@ -1460,6 +1462,7 @@ export const USER_PROCESS_MAP: readonly UserProcessJourney[] = Object.freeze([
       'src/dev-hq/AinTalkWidget.tsx',
       'src/dev-hq/ChairmanCommandModal.tsx',
       'src/dev-hq/CharacterAvatarSvg.tsx',
+      'src/dev-hq/deskDecorCatalog.ts',
       'src/dev-hq/officeCanvasRenderer.ts',
       'src/dev-hq/officeSimEngine.ts',
       'src/dev-hq/devHqCopy.ts',

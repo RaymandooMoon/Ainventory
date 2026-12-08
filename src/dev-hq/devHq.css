@@ -1746,3 +1746,93 @@
   background: rgba(255, 255, 255, 0.62);
 }
 
+/* ============================================================================
+ * Assigned Personal Desk Decor & AIN Talk Approval Toggle
+ * ============================================================================ */
+.devhq-desk-decor-box {
+  margin-top: 8px;
+  padding-top: 8px;
+  border-top: 1px solid rgba(29, 29, 31, 0.08);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.devhq-desk-decor-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  font-size: 11px;
+  font-weight: 700;
+  color: #515154;
+}
+
+.devhq-desk-decor-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.devhq-desk-decor-btn {
+  border: 1px solid rgba(29, 29, 31, 0.16);
+  background: #f5f5f7;
+  color: #18181b;
+  border-radius: 9999px;
+  padding: 2px 9px;
+  font-size: 11px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.devhq-desk-decor-btn:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.devhq-shell[data-devhq-theme='dark'] .devhq-desk-decor-box {
+  border-top-color: rgba(255, 255, 255, 0.1);
+}
+
+.devhq-shell[data-devhq-theme='dark'] .devhq-desk-decor-head {
+  color: #d1d1d6;
+}
+
+.devhq-shell[data-devhq-theme='dark'] .devhq-desk-decor-btn {
+  background: #2c2c2e;
+  color: #f5f5f7;
+  border-color: rgba(255, 255, 255, 0.16);
+}
+
+.devhq-aintalk-approval-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 5px 10px;
+  background: #fafafa;
+  border-top: 1px solid rgba(29, 29, 31, 0.06);
+  font-size: 11px;
+  color: #515154;
+}
+
+.devhq-aintalk-approval-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  cursor: pointer;
+  font-weight: 700;
+}
+
+.devhq-aintalk-approval-notice {
+  font-size: 11px;
+  font-weight: 700;
+  color: #16a34a;
+}
+
+.devhq-shell[data-devhq-theme='dark'] .devhq-aintalk-approval-row {
+  background: #1c1c1e;
+  border-top-color: rgba(255, 255, 255, 0.08);
+  color: #d1d1d6;
+}
+

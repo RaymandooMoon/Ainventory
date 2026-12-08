@@ -339,4 +339,5 @@ export interface OfficeSimState {
   boardVote: BoardVoteSession;
   autoBoardTimerSec: number;
   aroPatrolTimerSec: number;
+  deskDecorByActor: Record<string, string[]>;
 }

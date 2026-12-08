@@ -466,4 +466,56 @@ describe('[UPM-OPS-05] Dual-Tier Autonomous HQ API (/api/dev-hq/*)', () => {
     const afterData = await afterRes.json();
     assert.equal(afterData.count, 0);
   });
+
+  it('dispatches HMAC-signed 1-click approval email on AIN Talk directive and enforces GET read-only + POST execution', async () => {
+    mockSessionUser = {
+      id: 1,
+      email: 'raymond@ainvtry.com',
+      role: 'member',
+      auth_provider: 'google',
+    };
+    const emailsBefore = sentEmails.length;
+    const postRes = await fetch(`${baseUrl}/api/dev-hq/ain-talk/messages`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        roomId: 'ceo-dm',
+        body: '책상 꾸미기 기능 배포 승인 요청해줘',
+        requestApprovalEmail: true,
+      }),
+    });
+    assert.equal(postRes.status, 201);
+    const postJson = await postRes.json();
+    assert.equal(postJson.approvalEmailSent, true);
+    assert.equal(sentEmails.length, emailsBefore + 1);
+    assert.ok(typeof postJson.approvalUrl === 'string' && postJson.approvalUrl.includes('/approve?sig='));
+
+    const parsedUrl = new URL(postJson.approvalUrl);
+    const sig = parsedUrl.searchParams.get('sig') || '';
+    const exp = parsedUrl.searchParams.get('exp') || '';
+    const dirId = postJson.message.id;
+
+    // Tampered signature rejected with 403
+    const badGet = await fetch(`${baseUrl}/api/dev-hq/ain-talk/directives/${dirId}/approve?sig=bad&exp=${exp}`);
+    assert.equal(badGet.status, 403);
+
+    // Valid GET renders read-only HTML confirmation form with zero inline <script>
+    const okGet = await fetch(`${baseUrl}/api/dev-hq/ain-talk/directives/${dirId}/approve?sig=${sig}&exp=${exp}`);
+    assert.equal(okGet.status, 200);
+    const html = await okGet.text();
+    assert.ok(html.includes('승인하고 자율 개발 실행'));
+    assert.equal(html.includes('<script'), false);
+
+    // Valid POST executes approval and posts status to AIN Talk
+    mockSessionUser = null;
+    const okPost = await fetch(`${baseUrl}/api/dev-hq/ain-talk/directives/${dirId}/approve`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+      body: JSON.stringify({ sig, exp, approval_mode: 'auto_deploy', chairman_note: '바로 진행' }),
+    });
+    assert.equal(okPost.status, 200);
+    const execJson = await okPost.json();
+    assert.equal(execJson.ok, true);
+    assert.equal(execJson.directiveId, dirId);
+  });
 });

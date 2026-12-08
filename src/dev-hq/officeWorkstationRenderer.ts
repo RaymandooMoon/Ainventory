@@ -6,6 +6,7 @@
  */
 
 import type { DevHqSkinMode, OfficeSimCamera, OfficeSimState, SimActor } from './devHqTypes';
+import { getAssignedDeskProfile } from './deskDecorCatalog';
 import {
   BOARDROOM_CENTER_UV,
   ESPRESSO_MACHINE_UV,
@@ -402,6 +403,88 @@ export function drawBoardroomHoloProjection(
   ctx.restore();
 }
 
+function drawPersonalDeskProp(
+  ctx: CanvasRenderingContext2D,
+  propKind: string,
+  accentHex: string,
+  x: number,
+  y: number,
+  s: number,
+  elapsedSec: number
+): void {
+  ctx.save();
+  ctx.translate(x, y);
+  // Subtle contact shadow
+  ctx.fillStyle = 'rgba(0, 0, 0, 0.24)';
+  ctx.beginPath();
+  ctx.ellipse(0, 1.4 * s, 3.6 * s, 1.5 * s, 0, 0, Math.PI * 2);
+  ctx.fill();
+
+  if (propKind === 'plant') {
+    ctx.fillStyle = '#B45309';
+    ctx.fillRect(-2.4 * s, -2.5 * s, 4.8 * s, 3.4 * s);
+    ctx.fillStyle = accentHex;
+    ctx.beginPath();
+    ctx.arc(0, -4.6 * s, 3.1 * s, 0, Math.PI * 2);
+    ctx.arc(-2.2 * s, -3.5 * s, 2.0 * s, 0, Math.PI * 2);
+    ctx.arc(2.2 * s, -3.5 * s, 2.0 * s, 0, Math.PI * 2);
+    ctx.fill();
+  } else if (propKind === 'mug') {
+    ctx.fillStyle = accentHex;
+    ctx.fillRect(-2.1 * s, -3.8 * s, 4.2 * s, 4.4 * s);
+    ctx.strokeStyle = '#FFFFFF';
+    ctx.lineWidth = Math.max(0.7, 0.8 * s);
+    ctx.strokeRect(-2.1 * s, -3.8 * s, 4.2 * s, 4.4 * s);
+    // Tiny rising steam
+    const steamY = -5.2 * s - ((elapsedSec * 2.2) % 3) * s;
+    ctx.fillStyle = 'rgba(255,255,255,0.65)';
+    ctx.beginPath();
+    ctx.arc(0, steamY, 1.0 * s, 0, Math.PI * 2);
+    ctx.fill();
+  } else if (propKind === 'duck') {
+    ctx.fillStyle = '#FACC15';
+    ctx.beginPath();
+    ctx.ellipse(0, -1.6 * s, 2.8 * s, 2.0 * s, 0, 0, Math.PI * 2);
+    ctx.arc(1.5 * s, -3.8 * s, 1.7 * s, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#F97316';
+    ctx.fillRect(2.8 * s, -4.1 * s, 1.4 * s, 0.9 * s);
+  } else if (propKind === 'lamp') {
+    ctx.fillStyle = '#27272A';
+    ctx.fillRect(-2.0 * s, -0.8 * s, 4.0 * s, 1.4 * s);
+    ctx.fillRect(-0.5 * s, -6.2 * s, 1.0 * s, 5.4 * s);
+    ctx.fillStyle = accentHex;
+    ctx.beginPath();
+    ctx.arc(1.2 * s, -6.2 * s, 2.2 * s, 0, Math.PI * 2);
+    ctx.fill();
+  } else if (propKind === 'trophy') {
+    ctx.fillStyle = '#78350F';
+    ctx.fillRect(-2.2 * s, -1.2 * s, 4.4 * s, 1.8 * s);
+    ctx.fillStyle = accentHex;
+    ctx.beginPath();
+    ctx.moveTo(-2.4 * s, -5.8 * s);
+    ctx.lineTo(2.4 * s, -5.8 * s);
+    ctx.lineTo(1.2 * s, -1.2 * s);
+    ctx.lineTo(-1.2 * s, -1.2 * s);
+    ctx.closePath();
+    ctx.fill();
+  } else if (propKind === 'server-mini' || propKind === 'shield-key') {
+    ctx.fillStyle = '#18181B';
+    ctx.fillRect(-2.4 * s, -6.2 * s, 4.8 * s, 6.8 * s);
+    const blink = Math.sin(elapsedSec * 5) > 0 ? accentHex : '#38BDF8';
+    ctx.fillStyle = blink;
+    ctx.fillRect(-1.4 * s, -4.8 * s, 2.8 * s, 1.0 * s);
+    ctx.fillRect(-1.4 * s, -2.8 * s, 2.8 * s, 1.0 * s);
+  } else {
+    // book / tablet / phone-stand / hourglass / figurine
+    ctx.fillStyle = accentHex;
+    ctx.fillRect(-2.6 * s, -4.4 * s, 5.2 * s, 5.0 * s);
+    ctx.fillStyle = 'rgba(255,255,255,0.75)';
+    ctx.fillRect(-1.8 * s, -3.4 * s, 3.6 * s, 1.2 * s);
+  }
+  ctx.restore();
+}
+
 export function drawWorkstationMonitorsForLayer(
   ctx: CanvasRenderingContext2D,
   state: OfficeSimState,
@@ -412,11 +495,27 @@ export function drawWorkstationMonitorsForLayer(
   skin: DevHqSkinMode,
   layer: 'behind-actors' | 'in-front-of-actors'
 ): void {
+  const propScale = Math.max(0.75, Math.min(1.5, scale * 1.15));
   for (const actor of state.actors) {
     const anchor = getActorDeskAnchor(actor.id, skin);
     const isBehindActor = Boolean(anchor.backView);
     if (layer === 'behind-actors' && !isBehindActor) continue;
     if (layer === 'in-front-of-actors' && isBehindActor) continue;
     drawWorkstationMonitorScreen(ctx, actor, anchor, camera, vpW, vpH, scale, state.elapsedSec, skin);
+
+    // Draw employee's placed personal desk items beside their monitor
+    const placedIds = state.deskDecorByActor?.[actor.id] || [];
+    if (placedIds.length > 0) {
+      const profile = getAssignedDeskProfile(actor.id);
+      const monPos = stageUVToScreen({ u: anchor.monitorU, v: anchor.monitorV }, camera, vpW, vpH);
+      placedIds.forEach((itemId, idx) => {
+        const item = profile.items.find((i) => i.id === itemId);
+        if (!item) return;
+        const sideDir = anchor.facingLeft ? 1 : -1;
+        const px = monPos.sx + sideDir * (13 + idx * 7.5) * propScale;
+        const py = monPos.sy + (6.5 + idx * 2.2) * propScale;
+        drawPersonalDeskProp(ctx, item.propKind, item.accentHex, px, py, propScale, state.elapsedSec + idx);
+      });
+    }
   }
 }

@@ -16,12 +16,14 @@ import type {
   OfficeSimCamera,
   OfficeSimState,
 } from './devHqTypes';
+import { getAssignedDeskProfile } from './deskDecorCatalog';
 import { renderOfficeSimulationCanvas } from './officeCanvasRenderer';
 import {
   HALF_TILE_H,
   HALF_TILE_W,
   conveneBoardVote,
   createInitialOfficeSimState,
+  decorateActorDesk,
   getCameraPresetForZone,
   injectChairmanDirective,
   pickActorAtScreenPoint,
@@ -70,6 +72,13 @@ export const DevHqApp: React.FC = () => {
   const [theme, setTheme] = useState<'light' | 'dark'>(readInitialTheme);
   const [glassOpacity, setGlassOpacity] = useState<number>(readInitialOpacity);
   const [opacityPopoverOpen, setOpacityPopoverOpen] = useState<boolean>(false);
+  const [hudMode, setHudMode] = useState<'classic' | 'spatial'>(() => {
+    try {
+      return window.localStorage.getItem('devhq_hud_mode') === 'spatial' ? 'spatial' : 'classic';
+    } catch {
+      return 'classic';
+    }
+  });
   // Default: Variant C (`pixel-tycoon`), top-bar toggle switches to Variant D (`clay-diorama`)
   const [skin, setSkin] = useState<DevHqSkinMode>('pixel-tycoon');
   const [hqData, setHqData] = useState<DevHqStateResponseDto>(FALLBACK_PUBLIC_HQ_STATE);
@@ -658,6 +667,46 @@ export const DevHqApp: React.FC = () => {
             </button>
           </div>
 
+          {/* Switchable HUD Layout: Classic Dock vs Spatial Floating Game HUD */}
+          <div
+            className="devhq-seg-group"
+            role="group"
+            aria-label={isKo ? 'HUD 레이아웃 전환' : 'HUD Layout Switch'}
+          >
+            <button
+              type="button"
+              className={`devhq-seg-btn ${hudMode === 'classic' ? 'devhq-seg-btn--active' : ''}`}
+              data-devhq-hud-btn="classic"
+              aria-pressed={hudMode === 'classic'}
+              onClick={() => {
+                setHudMode('classic');
+                try {
+                  window.localStorage.setItem('devhq_hud_mode', 'classic');
+                } catch {
+                  // Ignore
+                }
+              }}
+            >
+              {isKo ? '클래식' : 'Classic'}
+            </button>
+            <button
+              type="button"
+              className={`devhq-seg-btn ${hudMode === 'spatial' ? 'devhq-seg-btn--active' : ''}`}
+              data-devhq-hud-btn="spatial"
+              aria-pressed={hudMode === 'spatial'}
+              onClick={() => {
+                setHudMode('spatial');
+                try {
+                  window.localStorage.setItem('devhq_hud_mode', 'spatial');
+                } catch {
+                  // Ignore
+                }
+              }}
+            >
+              {isKo ? '게임 HUD' : 'Game HUD'}
+            </button>
+          </div>
+
           {/* Simulation Speed Controls */}
           <div
             className="devhq-seg-group"
@@ -825,8 +874,12 @@ export const DevHqApp: React.FC = () => {
           </button>
         </div>
 
-        {/* Variant D Skin: Floating Character Popover Card */}
-        {skin === 'clay-diorama' && selectedActor && (
+        {/* Floating Character Popover Card (active in Spatial Game HUD or 3D Diorama skin) */}
+        {(skin === 'clay-diorama' || hudMode === 'spatial') && selectedActor && (() => {
+          const deskProfile = getAssignedDeskProfile(selectedActor.id);
+          const placedIds = uiSnapshot.deskDecorByActor?.[selectedActor.id] || [];
+          const hasMoreDecor = deskProfile.items.some((item) => !placedIds.includes(item.id));
+          return (
           <aside className="devhq-floating-popover" data-devhq-inspector="floating">
             <div className="devhq-profile-card">
               <CharacterAvatarSvg
@@ -881,11 +934,45 @@ export const DevHqApp: React.FC = () => {
               ))}
             </div>
 
+            <div className="devhq-desk-decor-box">
+              <div className="devhq-desk-decor-head">
+                <span>{isKo ? deskProfile.deskNameKo : deskProfile.deskNameEn}</span>
+                <button
+                  type="button"
+                  className="devhq-desk-decor-btn"
+                  data-devhq-desk-decorate-btn="true"
+                  disabled={!hasMoreDecor}
+                  onClick={() => {
+                    simRef.current = decorateActorDesk(simRef.current, selectedActor.id);
+                    setUiSnapshot(simRef.current);
+                  }}
+                >
+                  {hasMoreDecor
+                    ? isKo
+                      ? '+ 책상 꾸미기'
+                      : '+ Decorate'
+                    : isKo
+                      ? '꾸미기 완료'
+                      : 'Complete'}
+                </button>
+              </div>
+              <div className="devhq-desk-decor-tags">
+                {deskProfile.items
+                  .filter((item) => placedIds.includes(item.id))
+                  .map((item) => (
+                    <span key={item.id} className="devhq-mini-tag">
+                      {isKo ? item.nameKo : item.nameEn}
+                    </span>
+                  ))}
+              </div>
+            </div>
+
             <div className="devhq-action-footer">
               <span>{copy.stateLabels[selectedActor.state]}</span>
             </div>
           </aside>
-        )}
+          );
+        })()}
       </main>
 
       {/* #1 Anchor ~ #16 Gavel Quick-Focus Character Bar */}
@@ -907,8 +994,12 @@ export const DevHqApp: React.FC = () => {
         ))}
       </nav>
 
-      {/* Variant C Skin (Default): Bottom 3-Column Game Dev Story Inspector & Event Log Dock */}
-      {skin === 'pixel-tycoon' && selectedActor && (
+      {/* Classic HUD Mode: Bottom 3-Column Game Dev Story Inspector & Event Log Dock */}
+      {skin === 'pixel-tycoon' && hudMode === 'classic' && selectedActor && (() => {
+        const deskProfile = getAssignedDeskProfile(selectedActor.id);
+        const placedIds = uiSnapshot.deskDecorByActor?.[selectedActor.id] || [];
+        const hasMoreDecor = deskProfile.items.some((item) => !placedIds.includes(item.id));
+        return (
         <footer className="devhq-bottom-dock" data-devhq-inspector="dock">
           <div className="devhq-dock-card devhq-profile-card">
             <CharacterAvatarSvg
@@ -936,6 +1027,25 @@ export const DevHqApp: React.FC = () => {
                   {copy.draftRankPrefix}
                   {selectedActor.leader.draftOrder} · {selectedActor.leader.votingWeight.toFixed(1)}x
                 </span>
+                <button
+                  type="button"
+                  className="devhq-desk-decor-btn"
+                  data-devhq-desk-decorate-btn="true"
+                  disabled={!hasMoreDecor}
+                  title={isKo ? `${deskProfile.deskNameKo} 꾸미기 (이유는 AIN Talk에 공유)` : 'Decorate assigned desk'}
+                  onClick={() => {
+                    simRef.current = decorateActorDesk(simRef.current, selectedActor.id);
+                    setUiSnapshot(simRef.current);
+                  }}
+                >
+                  {hasMoreDecor
+                    ? isKo
+                      ? `+ 내 책상 (${placedIds.length}/${deskProfile.items.length})`
+                      : `+ Desk (${placedIds.length}/${deskProfile.items.length})`
+                    : isKo
+                      ? `내 책상 완료`
+                      : `Desk Full`}
+                </button>
               </div>
             </div>
           </div>
@@ -995,7 +1105,8 @@ export const DevHqApp: React.FC = () => {
             </div>
           </div>
         </footer>
-      )}
+        );
+      })()}
 
       {/* Dedicated Top-Right Floating Opacity Control (1% precision) */}
       <button

@@ -216,6 +216,8 @@ export const AinTalkWidget: React.FC<AinTalkWidgetProps> = ({
   const [mentionOpen, setMentionOpen] = useState(false);
   const [sending, setSending] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [requestApprovalEmail, setRequestApprovalEmail] = useState<boolean>(true);
+  const [approvalNotice, setApprovalNotice] = useState<string | null>(null);
   const [sheetHeightVh, setSheetHeightVh] = useState<number>(68);
   const [isSheetDragging, setIsSheetDragging] = useState<boolean>(false);
   const sheetDragRef = useRef<{
@@ -562,11 +564,16 @@ export const AinTalkWidget: React.FC<AinTalkWidgetProps> = ({
         method: 'POST',
         credentials: 'include',
         headers,
-        body: JSON.stringify({ roomId: activeRoomId, body: text }),
+        body: JSON.stringify({
+          roomId: activeRoomId,
+          body: text,
+          requestApprovalEmail,
+        }),
       });
       const data = (await res.json()) as {
         ok?: boolean;
         error?: string;
+        approvalEmailSent?: boolean;
         message?: AinTalkServerMessage;
         reply?: AinTalkServerMessage;
       };
@@ -575,6 +582,12 @@ export const AinTalkWidget: React.FC<AinTalkWidgetProps> = ({
       } else {
         setDraft('');
         setMentionOpen(false);
+        if (data.approvalEmailSent) {
+          setApprovalNotice(
+            isKo ? '✓ 1클릭 승인 이메일 발송 완료' : '✓ 1-click approval email sent'
+          );
+          window.setTimeout(() => setApprovalNotice(null), 5000);
+        }
         const appended: AinTalkServerMessage[] = [];
         if (data.message) appended.push(data.message);
         if (data.reply) appended.push(data.reply);
@@ -804,7 +817,23 @@ export const AinTalkWidget: React.FC<AinTalkWidgetProps> = ({
           )}
 
           {chairmanAuthenticated ? (
-            <form className="devhq-aintalk-composer" onSubmit={handleSend}>
+            <>
+              <div className="devhq-aintalk-approval-row">
+                <label className="devhq-aintalk-approval-toggle">
+                  <input
+                    type="checkbox"
+                    checked={requestApprovalEmail}
+                    onChange={(e) => setRequestApprovalEmail(e.target.checked)}
+                  />
+                  <span>
+                    {isKo ? '전송 시 1클릭 개발 승인 이메일 받기' : 'Send 1-click dev approval email'}
+                  </span>
+                </label>
+                {approvalNotice && (
+                  <span className="devhq-aintalk-approval-notice">{approvalNotice}</span>
+                )}
+              </div>
+              <form className="devhq-aintalk-composer" onSubmit={handleSend}>
               <button
                 type="button"
                 className="devhq-aintalk-mention-btn"
@@ -829,6 +858,7 @@ export const AinTalkWidget: React.FC<AinTalkWidgetProps> = ({
                 {isKo ? '전송' : 'Send'}
               </button>
             </form>
+            </>
           ) : (
             <div className="devhq-aintalk-readonly">
               <span>

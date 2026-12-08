@@ -17,6 +17,11 @@ import type {
   SimPopupKind,
   TileCoord,
 } from './devHqTypes';
+import {
+  getAssignedDeskProfile,
+  loadInitialDeskDecorMap,
+  persistDeskDecorMap,
+} from './deskDecorCatalog.ts';
 
 export const GRID_COLS = 24;
 export const GRID_ROWS = 18;
@@ -338,6 +343,67 @@ export function createInitialOfficeSimState(
     },
     autoBoardTimerSec: Number.POSITIVE_INFINITY,
     aroPatrolTimerSec: Number.POSITIVE_INFINITY,
+    deskDecorByActor: loadInitialDeskDecorMap(),
+  };
+}
+
+/**
+ * Lets an employee place their next needed personal item on their assigned desk
+ * and announces in AIN Talk exactly what they needed and why.
+ */
+export function decorateActorDesk(state: OfficeSimState, actorId: string): OfficeSimState {
+  const actor = state.actors.find((a) => a.id === actorId);
+  if (!actor) return state;
+  const profile = getAssignedDeskProfile(actorId);
+  const current = state.deskDecorByActor?.[actorId] || [];
+  const nextItem = profile.items.find((item) => !current.includes(item.id));
+  if (!nextItem) return state;
+
+  const nextMap: Record<string, string[]> = {
+    ...state.deskDecorByActor,
+    [actorId]: [...current, nextItem.id],
+  };
+  persistDeskDecorMap(nextMap);
+
+  const nextActors = state.actors.map((a) =>
+    a.id === actorId
+      ? {
+          ...a,
+          bubbleTextKo: `${nextItem.nameKo} 배치 완료!`,
+          bubbleTextEn: `Placed ${nextItem.nameEn}!`,
+          bubbleTtlSec: 4.2,
+        }
+      : a
+  );
+
+  const logRes = pushLog(
+    state.logs,
+    state.nextLogId,
+    state.elapsedSec,
+    `[책상 꾸미기] ${actor.leader.nickname}: ${nextItem.nameKo} 배치`,
+    `[Desk Decor] ${actor.leader.nickname}: placed ${nextItem.nameEn}`,
+    'DESIGN'
+  );
+  const dlgRes = pushDialogue(state.dialogues, state.nextDialogueId, {
+    fromId: actor.id,
+    fromName: actor.leader.nickname,
+    fromRoleKo: actor.leader.roleKo,
+    toId: 'ALL',
+    toName: '전 임직원',
+    toRoleKo: '16인 전사',
+    messageKo: `[내 책상 꾸미기 · ${nextItem.nameKo}] ${nextItem.reasonKo}`,
+    messageEn: `[Desk Setup · ${nextItem.nameEn}] ${nextItem.reasonEn}`,
+    channel: 'COLLAB',
+  });
+
+  return {
+    ...state,
+    actors: nextActors,
+    deskDecorByActor: nextMap,
+    logs: logRes.logs,
+    nextLogId: logRes.nextLogId,
+    dialogues: dlgRes.dialogues,
+    nextDialogueId: dlgRes.nextDialogueId,
   };
 }
 
@@ -937,7 +1003,7 @@ export function stepOfficeSimulation(prevState: OfficeSimState, rawDtSec: number
     }
   }
 
-  return {
+  const nextState: OfficeSimState = {
     ...state,
     rngSeed: seed,
     elapsedSec,
@@ -956,6 +1022,21 @@ export function stepOfficeSimulation(prevState: OfficeSimState, rawDtSec: number
     autoBoardTimerSec,
     aroPatrolTimerSec,
   };
+
+  // Periodically let a staff member place a needed personal item on their assigned desk & explain in AIN Talk
+  if (Math.floor(elapsedSec / 45) > Math.floor(state.elapsedSec / 45) && !boardVote.active) {
+    const eligible = updatedActors.filter((a) => {
+      const prof = getAssignedDeskProfile(a.id);
+      const placed = nextState.deskDecorByActor?.[a.id] || [];
+      return prof.items.some((item) => !placed.includes(item.id));
+    });
+    if (eligible.length > 0) {
+      const pickIdx = Math.floor(elapsedSec / 45) % eligible.length;
+      return decorateActorDesk(nextState, eligible[pickIdx].id);
+    }
+  }
+
+  return nextState;
 }
 
 export function pickActorAtScreenPoint(
