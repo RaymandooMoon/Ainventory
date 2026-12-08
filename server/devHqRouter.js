@@ -377,7 +377,8 @@ export async function ensureDevHqTables(db) {
       created_at TEXT NOT NULL DEFAULT (datetime('now'))
     );
     CREATE TABLE IF NOT EXISTS dev_hq_live_sessions (
-      session_id TEXT PRIMARY KEY,
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      session_id TEXT NOT NULL UNIQUE,
       actor_ids_json TEXT NOT NULL,
       collaborator_id TEXT,
       source TEXT NOT NULL,
@@ -390,6 +391,11 @@ export async function ensureDevHqTables(db) {
       expires_at_ms BIGINT NOT NULL
     );
   `);
+  try {
+    await db.exec('ALTER TABLE dev_hq_live_sessions ADD COLUMN IF NOT EXISTS id BIGSERIAL');
+  } catch {
+    // SQLite ignores/rejects ADD COLUMN IF NOT EXISTS BIGSERIAL
+  }
   try {
     await db.exec(
       'ALTER TABLE dev_hq_live_sessions ALTER COLUMN updated_at_ms TYPE BIGINT, ALTER COLUMN expires_at_ms TYPE BIGINT'

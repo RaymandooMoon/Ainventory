@@ -47,9 +47,9 @@ export function getSpriteUrl(
     .replace(/[^a-z0-9]/g, '');
   const folder = skin === 'pixel-tycoon' ? 'pixel' : 'clay';
   const base = slug || 'anchor';
-  if (pose === 'seated') return `/assets/dev-hq/sprites/${folder}/${base}-seated.webp`;
-  if (pose === 'walk') return `/assets/dev-hq/sprites/${folder}/${base}-walk.webp`;
-  return `/assets/dev-hq/sprites/${folder}/${base}.webp`;
+  if (pose === 'seated') return `/assets/dev-hq/sprites/${folder}/${base}-seated.webp?v=2`;
+  if (pose === 'walk') return `/assets/dev-hq/sprites/${folder}/${base}-walk.webp?v=2`;
+  return `/assets/dev-hq/sprites/${folder}/${base}.webp?v=2`;
 }
 
 export interface DeskSeatAnchor {
@@ -60,28 +60,28 @@ export interface DeskSeatAnchor {
   deskInFront?: boolean;
 }
 
-// Calibrated to the exact empty ergonomic chair cushions in unoccupied `stage-pixel-empty-v2.webp` (Variant C)
+// Calibrated to the exact empty rolling chair cushions in unoccupied `stage-pixel-empty-v2.webp` (fixes CBT #25)
 const PIXEL_DESK_ANCHORS: Record<string, DeskSeatAnchor> = {
-  // Executive Triumvirate (upper-left warm wood executive suite)
-  'exec-ceo': { u: 0.138, v: 0.220, facingLeft: false, deskInFront: true },
-  'exec-aro': { u: 0.242, v: 0.192, facingLeft: false, deskInFront: true },
-  'exec-cto': { u: 0.295, v: 0.205, facingLeft: true, deskInFront: true },
-  // CTO 6 Departments (right dark charcoal 3D Fashion Atelier & engineering desks)
-  'dept-cto-3d-ai': { u: 0.665, v: 0.455, facingLeft: false, deskInFront: false },
-  'dept-cto-stitch': { u: 0.742, v: 0.608, facingLeft: false, deskInFront: true },
-  'dept-cto-client': { u: 0.796, v: 0.588, facingLeft: false, deskInFront: true },
-  'dept-cto-backend': { u: 0.872, v: 0.515, facingLeft: true, deskInFront: true },
-  'dept-cto-qc': { u: 0.922, v: 0.555, facingLeft: true, deskInFront: true },
-  'dept-cto-security': { u: 0.876, v: 0.688, facingLeft: false, deskInFront: true },
-  // CEO 4 Direct Departments (lower-left warm wood finance & growth bay)
-  'dept-ceo-finance': { u: 0.174, v: 0.628, facingLeft: false, deskInFront: true },
-  'dept-ceo-treasury': { u: 0.236, v: 0.588, facingLeft: false, deskInFront: true },
-  'dept-ceo-marketing': { u: 0.166, v: 0.798, facingLeft: false, deskInFront: true },
-  'dept-ceo-sales': { u: 0.238, v: 0.858, facingLeft: false, deskInFront: true },
-  // ARO 3 Departments (lower-left center audit island)
-  'dept-aro-eval': { u: 0.320, v: 0.738, facingLeft: false, deskInFront: true },
-  'dept-aro-talent': { u: 0.366, v: 0.702, facingLeft: false, deskInFront: true },
-  'dept-aro-audit': { u: 0.408, v: 0.772, facingLeft: true, deskInFront: true },
+  // Executive Triumvirate (upper-left warm wood executive suite — seated on chairs behind/beside desks)
+  'exec-ceo': { u: 0.136, v: 0.222, facingLeft: false, deskInFront: true },
+  'exec-aro': { u: 0.236, v: 0.194, facingLeft: false, deskInFront: true },
+  'exec-cto': { u: 0.305, v: 0.214, facingLeft: true, deskInFront: true },
+  // CTO 6 Departments (right dark charcoal 3D Fashion Atelier & engineering rolling chairs)
+  'dept-cto-3d-ai': { u: 0.638, v: 0.488, facingLeft: false, deskInFront: false },
+  'dept-cto-stitch': { u: 0.764, v: 0.652, facingLeft: true, deskInFront: false },
+  'dept-cto-client': { u: 0.816, v: 0.628, facingLeft: true, deskInFront: false },
+  'dept-cto-backend': { u: 0.862, v: 0.548, facingLeft: false, deskInFront: true },
+  'dept-cto-qc': { u: 0.916, v: 0.588, facingLeft: false, deskInFront: true },
+  'dept-cto-security': { u: 0.854, v: 0.722, facingLeft: false, deskInFront: true },
+  // CEO 4 Direct Departments (lower-left warm wood finance & growth rolling chairs)
+  'dept-ceo-finance': { u: 0.196, v: 0.665, facingLeft: true, deskInFront: false },
+  'dept-ceo-treasury': { u: 0.262, v: 0.618, facingLeft: true, deskInFront: false },
+  'dept-ceo-marketing': { u: 0.145, v: 0.848, facingLeft: false, deskInFront: false },
+  'dept-ceo-sales': { u: 0.218, v: 0.902, facingLeft: false, deskInFront: false },
+  // ARO 3 Departments (lower-left center audit island rolling chairs)
+  'dept-aro-eval': { u: 0.338, v: 0.772, facingLeft: true, deskInFront: false },
+  'dept-aro-talent': { u: 0.388, v: 0.735, facingLeft: true, deskInFront: false },
+  'dept-aro-audit': { u: 0.422, v: 0.795, facingLeft: true, deskInFront: false },
 };
 
 // Calibrated to the exact empty matte-white chair cushions in unoccupied `stage-clay-empty-v2.webp` (Variant D)
