@@ -133,7 +133,13 @@ function inferActorIdsFromWing(targetWing) {
 }
 
 async function fetchGithubLiveSignals({ env = process.env, fetchImpl = fetch } = {}) {
-  if (env.NODE_ENV === 'test' || env.VITEST || env.DEV_HQ_DISABLE_GITHUB_POLL === '1') {
+  if (
+    env.NODE_ENV === 'test' ||
+    process.env.NODE_ENV === 'test' ||
+    env.VITEST ||
+    process.env.VITEST ||
+    env.DEV_HQ_DISABLE_GITHUB_POLL === '1'
+  ) {
     return { runs: [], commits: [] };
   }
   const now = Date.now();

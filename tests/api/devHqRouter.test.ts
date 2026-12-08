@@ -44,12 +44,21 @@ describe('[UPM-OPS-05] Dual-Tier Autonomous HQ API (/api/dev-hq/*)', () => {
     registerDevHqRoutes(router, {
       db: dbMod.default,
       env: {
+        NODE_ENV: 'test',
         CHAIRMAN_EMAIL: 'raymond@ainvtry.com',
         DEV_HQ_CHAIRMAN_TOKEN: chairmanToken,
         RESEND_API_KEY: resendTestKey,
       },
       resolveOptionalSessionUser: async () => mockSessionUser,
-      fetchImpl: (async (_url: unknown, init?: RequestInit) => {
+      fetchImpl: (async (url: unknown, init?: RequestInit) => {
+        const targetUrl = String(url || '');
+        if (!targetUrl.includes('resend.com')) {
+          return {
+            ok: true,
+            status: 200,
+            json: async () => ({ workflow_runs: [] }),
+          } as Response;
+        }
         if (simulateResendFailure) {
           return {
             ok: false,
