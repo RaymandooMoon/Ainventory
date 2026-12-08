@@ -41,6 +41,12 @@ import {
   getIsoModularCameraPreset,
   pickIsoModularActorAtScreen,
 } from './isometricModularHqRenderer';
+import {
+  createDefaultWeatherState,
+  mapWeatherCodeToCondition,
+  type DevHqWeatherCondition,
+  type DevHqWeatherState,
+} from './officeWeatherShadowOverlay';
 import './devHq.css';
 
 const CbtFloatingCloudWidget = lazy(() => import('../components/CbtFloatingCloudWidget.tsx'));
@@ -103,6 +109,39 @@ export const DevHqApp: React.FC = () => {
       )
     )
   );
+
+  const [weatherState, setWeatherState] = useState<DevHqWeatherState>(() => createDefaultWeatherState());
+  const weatherRef = useRef<DevHqWeatherState>(weatherState);
+
+  useEffect(() => {
+    let active = true;
+    const controller = new AbortController();
+    fetch(
+      'https://api.open-meteo.com/v1/forecast?latitude=37.5665&longitude=126.9780&current=temperature_2m,weather_code&timezone=Asia%2FSeoul',
+      { signal: controller.signal }
+    )
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data: { current?: { temperature_2m?: number; weather_code?: number } } | null) => {
+        if (!active || !data?.current || weatherRef.current.isManualOverride) return;
+        const nowHour = new Date().getHours() + new Date().getMinutes() / 60;
+        const cond = mapWeatherCodeToCondition(data.current.weather_code, nowHour);
+        const base = createDefaultWeatherState(cond);
+        const next: DevHqWeatherState = {
+          ...base,
+          tempC: typeof data.current.temperature_2m === 'number' ? data.current.temperature_2m : null,
+          isManualOverride: false,
+        };
+        weatherRef.current = next;
+        setWeatherState(next);
+      })
+      .catch(() => {
+        // Offline or network blocked: keep local time-of-day weather gracefully
+      });
+    return () => {
+      active = false;
+      controller.abort();
+    };
+  }, []);
 
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const simRef = useRef<OfficeSimState>(uiSnapshot);
@@ -270,7 +309,8 @@ export const DevHqApp: React.FC = () => {
             rect.height,
             skinRef.current,
             localeRef.current,
-            selectedIdRef.current
+            selectedIdRef.current,
+            weatherRef.current
           );
           ctx.restore();
         }
@@ -771,6 +811,27 @@ export const DevHqApp: React.FC = () => {
             onClick={handleConveneBoard}
           >
             {uiSnapshot.boardVote.active ? copy.boardVotingLabel : copy.conveneBoardBtn}
+          </button>
+
+          <button
+            type="button"
+            className="devhq-seg-btn"
+            data-devhq-weather-btn="true"
+            title={
+              isKo
+                ? '실시간 날씨·그림자 효과 전환 (맑음 · 흐림 · 비 · 눈 · 야간)'
+                : 'Cycle live weather & sun shadows (Clear · Cloudy · Rain · Snow · Night)'
+            }
+            onClick={() => {
+              const order: DevHqWeatherCondition[] = ['CLEAR', 'CLOUDY', 'RAIN', 'SNOW', 'NIGHT'];
+              const nextCond = order[(order.indexOf(weatherState.condition) + 1) % order.length];
+              const nextState = createDefaultWeatherState(nextCond);
+              weatherRef.current = nextState;
+              setWeatherState(nextState);
+            }}
+          >
+            {isKo ? weatherState.labelKo : weatherState.labelEn}
+            {typeof weatherState.tempC === 'number' ? ` ${Math.round(weatherState.tempC)}°` : ''}
           </button>
 
           <button

@@ -26,6 +26,13 @@ import {
   stageUVToScreen,
   type StageDrawTransform,
 } from './officeStageAssets.ts';
+import {
+  computeSunShadowVector,
+  createDefaultWeatherState,
+  drawDirectionalEntityShadow,
+  drawOfficeWeatherAndLightingOverlay,
+  type DevHqWeatherState,
+} from './officeWeatherShadowOverlay.ts';
 
 export const SHELL_16_COLS = 4;
 export const SHELL_16_ROWS = 4;
@@ -617,11 +624,14 @@ export function renderIsometricModularHqCanvas(
   vpH: number,
   skin: DevHqSkinMode,
   locale: DevHqLocale,
-  selectedActorId: string
+  selectedActorId: string,
+  weather?: DevHqWeatherState
 ): void {
+  const activeWeather = weather ?? createDefaultWeatherState();
+  const sun = computeSunShadowVector(activeWeather);
   ctx.save();
   // Clean pure Apple HIG alabaster studio backdrop matching empty shell
-  ctx.fillStyle = '#F7F6F3';
+  ctx.fillStyle = activeWeather.condition === 'NIGHT' ? '#18181B' : '#F7F6F3';
   ctx.fillRect(0, 0, vpW, vpH);
 
   const tf = computeStageTransform(camera, vpW, vpH);
@@ -756,6 +766,17 @@ export function renderIsometricModularHqCanvas(
         const cx = pos.sx;
         const cy = pos.sy - bounce;
 
+        // Dynamic directional sun shadow beneath employee
+        drawDirectionalEntityShadow(
+          ctx,
+          pos.sx,
+          pos.sy + 3 * charScale,
+          10.5 * charScale,
+          4.8 * charScale,
+          charScale,
+          sun
+        );
+
         // Selection / Live-work floor halo
         if (isSelected || pose.isMoving || pose.isWorking) {
           ctx.save();
@@ -784,8 +805,12 @@ export function renderIsometricModularHqCanvas(
           ctx.drawImage(sprite, -spriteW * 0.5, -spriteH, spriteW, spriteH);
           ctx.restore();
 
-          // Carry personal Stitch laptop when walking
-          if (pose.isMoving || !pose.isSeated) {
+          // Carry personal Stitch laptop when walking to boardroom/peer (hands-free during Espresso/Kudos)
+          const carriesLaptop =
+            pose.isMoving &&
+            actor.state !== 'ESPRESSO_BREAK' &&
+            actor.state !== 'ARO_KUDOS_VISIT';
+          if (carriesLaptop) {
             const carryImg = getCachedLaptopImage(skin, 'carry');
             if (carryImg && carryImg.naturalHeight > 0) {
               const lw = 13 * charScale;
@@ -810,7 +835,7 @@ export function renderIsometricModularHqCanvas(
     item.draw();
   }
 
-  // 3. Espresso Machine Animated Steam
+  // 3. Espresso Machine Animated Steam & Live Weather / Sunlight Shafts Overlay
   const espPos = stageUVToScreen(ESPRESSO_SHELL_UV, camera, vpW, vpH);
   for (let i = 0; i < 3; i += 1) {
     const phase = (state.elapsedSec * 0.75 + i * 0.33) % 1;
@@ -821,6 +846,7 @@ export function renderIsometricModularHqCanvas(
     ctx.arc(sx, sy, (2.2 + phase * 2.4) * tf.scale, 0, Math.PI * 2);
     ctx.fill();
   }
+  drawOfficeWeatherAndLightingOverlay(ctx, activeWeather, tf, vpW, vpH, state.elapsedSec);
 
   // 4. Collision-Free Nameplates & Speech Bubbles
   const z = Math.max(0.78, Math.min(1.5, camera.zoom));

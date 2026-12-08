@@ -50,6 +50,11 @@ import {
   drawWorkstationMonitorScreen,
 } from './officeWorkstationRenderer';
 import { renderIsometricModularHqCanvas } from './isometricModularHqRenderer';
+import {
+  createDefaultWeatherState,
+  drawOfficeWeatherAndLightingOverlay,
+  type DevHqWeatherState,
+} from './officeWeatherShadowOverlay';
 
 const HAIR_HEX: Record<string, string> = {
   'obsidian-silver-streak': '#252830',
@@ -1935,14 +1940,15 @@ export function renderOfficeSimulationCanvas(
   vpH: number,
   skin: DevHqSkinMode,
   locale: DevHqLocale,
-  selectedActorId: string
+  selectedActorId: string,
+  weather?: DevHqWeatherState
 ): void {
   ctx.save();
   ctx.clearRect(0, 0, vpW, vpH);
 
   // Option A — iNVTRY Isometric Empty-Shell (16-tile 2K / 8K UHD) + Independent Stitch Furniture Entities
   if (skin === 'pixel-tycoon') {
-    renderIsometricModularHqCanvas(ctx, state, camera, vpW, vpH, skin, locale, selectedActorId);
+    renderIsometricModularHqCanvas(ctx, state, camera, vpW, vpH, skin, locale, selectedActorId, weather);
     ctx.restore();
     return;
   }
@@ -1961,6 +1967,9 @@ export function renderOfficeSimulationCanvas(
       locale,
       selectedActorId
     );
+    const activeWeather = weather ?? createDefaultWeatherState();
+    const tf = computeStageTransform(camera, vpW, vpH);
+    drawOfficeWeatherAndLightingOverlay(ctx, activeWeather, tf, vpW, vpH, state.elapsedSec);
     ctx.restore();
     return;
   }
