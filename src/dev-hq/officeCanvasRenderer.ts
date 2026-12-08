@@ -25,15 +25,24 @@ import {
 import {
   BOARDROOM_CENTER_UV,
   computeStageTransform,
+  getActorDeskAnchor,
   getCachedSpriteImage,
   getCachedStageImage,
   resolveActorStagePose,
   stageUVToScreen,
+  type DeskSeatAnchor,
 } from './officeStageAssets';
 import {
+  drawStageFurnitureOccluder,
+  getStageFurnitureOccluders,
+  sortUnifiedDepthQueue,
+  type FurnitureOccluderDef,
+} from './officeDepthLayering';
+import {
+  drawActorPersonalDeskProps,
   drawBoardroomHoloProjection,
   drawEspressoMachineSteam,
-  drawWorkstationMonitorsForLayer,
+  drawWorkstationMonitorScreen,
 } from './officeWorkstationRenderer';
 
 const HAIR_HEX: Record<string, string> = {
@@ -1151,24 +1160,8 @@ function renderStitchIllustratedStage(
   ctx.imageSmoothingQuality = 'high';
   ctx.drawImage(stageImg, tf.drawX, tf.drawY, tf.drawW, tf.drawH);
 
-  // 1b. Interactive Environmental Props & Behind-Actor Live Monitors (NW/NE facing workstations)
-  drawBoardroomHoloProjection(ctx, state, camera, vpW, vpH, tf.scale, skin);
-  drawWorkstationMonitorsForLayer(ctx, state, camera, vpW, vpH, tf.scale, skin, 'behind-actors');
-
   // 2. Grand Boardroom 18.0x Quorum Pill & Animated Roll-Call Ring
   const boardCenter = stageUVToScreen(BOARDROOM_CENTER_UV[skin], camera, vpW, vpH);
-  if (state.boardVote.active) {
-    const pulseR = (38 + Math.sin(state.elapsedSec * 5) * 4) * tf.scale * 1.4;
-    ctx.save();
-    ctx.strokeStyle = '#18181B';
-    ctx.fillStyle = 'rgba(24, 24, 27, 0.12)';
-    ctx.lineWidth = 2.4;
-    ctx.beginPath();
-    ctx.ellipse(boardCenter.sx, boardCenter.sy, pulseR * 1.35, pulseR * 0.72, 0, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.stroke();
-    ctx.restore();
-  }
 
   const placed: LabelRect[] = [];
   ctx.save();
@@ -1201,7 +1194,8 @@ function renderStitchIllustratedStage(
   ctx.fillText(qText, qRect.x + qRect.w * 0.5, qRect.y + qRect.h * 0.5);
   ctx.restore();
 
-  // 3. Depth-sorted (back-to-front by stage v) 16 Real Stitch Multi-Pose Character Sprites
+  // 3. Wave 2 Unified Isometric Y-Sorting Pass:
+  //    Monitors + 16 Multi-Pose Actors + Separated Furniture Occluders + Stitch Personal Desk Props
   const actorEntries = state.actors.map((actor) => {
     const pose = resolveActorStagePose(actor, state.actors, skin);
     const uv = { u: pose.u, v: pose.v };
@@ -1238,12 +1232,109 @@ function renderStitchIllustratedStage(
     };
   });
 
-  // Draw characters back-to-front (smaller v first) for authentic isometric occlusion
-  const depthSorted = [...actorEntries].sort((a, b) => a.uv.v - b.uv.v);
+  type ActorEntry = (typeof actorEntries)[number];
+  type UnifiedRenderItem =
+    | { kind: 'monitor'; sortV: number; tieBreaker: 0; actor: SimActor; anchor: DeskSeatAnchor }
+    | { kind: 'actor'; sortV: number; tieBreaker: 1; entry: ActorEntry }
+    | { kind: 'occluder'; sortV: number; tieBreaker: 2; occluder: FurnitureOccluderDef }
+    | { kind: 'prop'; sortV: number; tieBreaker: 3; actor: SimActor; anchor: DeskSeatAnchor }
+    | { kind: 'boardroom-holo'; sortV: number; tieBreaker: 3 };
+
+  const unifiedItems: UnifiedRenderItem[] = [
+    {
+      kind: 'boardroom-holo',
+      sortV: BOARDROOM_CENTER_UV[skin].v + 0.012,
+      tieBreaker: 3,
+    },
+  ];
+
+  for (const occluder of getStageFurnitureOccluders(skin)) {
+    unifiedItems.push({
+      kind: 'occluder',
+      sortV: occluder.sortV,
+      tieBreaker: 2,
+      occluder,
+    });
+  }
+
+  for (const entry of actorEntries) {
+    const anchor = getActorDeskAnchor(entry.actor.id, skin);
+    unifiedItems.push({
+      kind: 'monitor',
+      sortV: anchor.monitorV,
+      tieBreaker: 0,
+      actor: entry.actor,
+      anchor,
+    });
+    unifiedItems.push({
+      kind: 'actor',
+      sortV: entry.uv.v,
+      tieBreaker: 1,
+      entry,
+    });
+    unifiedItems.push({
+      kind: 'prop',
+      sortV: anchor.deskInFront ? anchor.monitorV + 0.024 : anchor.monitorV + 0.008,
+      tieBreaker: 3,
+      actor: entry.actor,
+      anchor,
+    });
+  }
+
+  const depthSortedQueue = sortUnifiedDepthQueue(unifiedItems);
   const actorScreenMap = new Map<string, { sx: number; sy: number }>();
   const charScale = Math.max(0.35, tf.scale * 1.18);
 
-  for (const entry of depthSorted) {
+  for (const renderItem of depthSortedQueue) {
+    if (renderItem.kind === 'monitor') {
+      drawWorkstationMonitorScreen(
+        ctx,
+        renderItem.actor,
+        renderItem.anchor,
+        camera,
+        vpW,
+        vpH,
+        tf.scale,
+        state.elapsedSec,
+        skin
+      );
+      continue;
+    }
+    if (renderItem.kind === 'occluder') {
+      drawStageFurnitureOccluder(ctx, stageImg, renderItem.occluder, camera, vpW, vpH, isPixel);
+      continue;
+    }
+    if (renderItem.kind === 'prop') {
+      drawActorPersonalDeskProps(
+        ctx,
+        renderItem.actor,
+        renderItem.anchor,
+        state,
+        camera,
+        vpW,
+        vpH,
+        tf.scale,
+        skin
+      );
+      continue;
+    }
+    if (renderItem.kind === 'boardroom-holo') {
+      drawBoardroomHoloProjection(ctx, state, camera, vpW, vpH, tf.scale, skin);
+      if (state.boardVote.active) {
+        const pulseR = (38 + Math.sin(state.elapsedSec * 5) * 4) * tf.scale * 1.4;
+        ctx.save();
+        ctx.strokeStyle = '#18181B';
+        ctx.fillStyle = 'rgba(24, 24, 27, 0.12)';
+        ctx.lineWidth = 2.4;
+        ctx.beginPath();
+        ctx.ellipse(boardCenter.sx, boardCenter.sy, pulseR * 1.35, pulseR * 0.72, 0, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+        ctx.restore();
+      }
+      continue;
+    }
+
     const {
       actor,
       facingLeft,
@@ -1254,7 +1345,7 @@ function renderStitchIllustratedStage(
       isWorking,
       isSeated,
       isIdle,
-    } = entry;
+    } = renderItem.entry;
     const isSelected = actor.id === selectedActorId;
     const isVoting = actor.state === 'COUNCIL_VOTE';
     const bounce = isMoving
@@ -1583,8 +1674,7 @@ function renderStitchIllustratedStage(
     void isIdle;
   }
 
-  // 3a-post. Front-Facing Desk Monitors (SE/SW desks) & Espresso Lounge Steam
-  drawWorkstationMonitorsForLayer(ctx, state, camera, vpW, vpH, tf.scale, skin, 'in-front-of-actors');
+  // 3a-post. Espresso Lounge Steam
   drawEspressoMachineSteam(ctx, state, camera, vpW, vpH, tf.scale, skin);
 
   // 3b. Prioritized Collision-Free Nameplates (Selected & Executives first)

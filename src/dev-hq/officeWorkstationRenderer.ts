@@ -502,6 +502,32 @@ function drawPersonalDeskProp(
   ctx.restore();
 }
 
+export function drawActorPersonalDeskProps(
+  ctx: CanvasRenderingContext2D,
+  actor: SimActor,
+  anchor: DeskSeatAnchor,
+  state: OfficeSimState,
+  camera: OfficeSimCamera,
+  vpW: number,
+  vpH: number,
+  scale: number,
+  skin: DevHqSkinMode
+): void {
+  const placedIds = state.deskDecorByActor?.[actor.id] || [];
+  if (placedIds.length === 0) return;
+  const propScale = Math.max(0.35, scale * 1.18);
+  const profile = getAssignedDeskProfile(actor.id);
+  const monPos = stageUVToScreen({ u: anchor.monitorU, v: anchor.monitorV }, camera, vpW, vpH);
+  placedIds.forEach((itemId, idx) => {
+    const item = profile.items.find((i) => i.id === itemId);
+    if (!item) return;
+    const sideDir = anchor.facingLeft ? 1 : -1;
+    const px = monPos.sx + sideDir * (16 + idx * 14.5) * propScale;
+    const py = monPos.sy + (9 + idx * 3.4) * propScale;
+    drawPersonalDeskProp(ctx, item.propKind, item.accentHex, px, py, propScale, state.elapsedSec + idx, skin);
+  });
+}
+
 export function drawWorkstationMonitorsForLayer(
   ctx: CanvasRenderingContext2D,
   state: OfficeSimState,
@@ -512,28 +538,12 @@ export function drawWorkstationMonitorsForLayer(
   skin: DevHqSkinMode,
   layer: 'behind-actors' | 'in-front-of-actors'
 ): void {
-  // Scale 1:1 with stage zoom (no upper clamp) so desk props stay proportional at 180%+ zoom
-  const propScale = Math.max(0.35, scale * 1.18);
   for (const actor of state.actors) {
     const anchor = getActorDeskAnchor(actor.id, skin);
     const isBehindActor = Boolean(anchor.backView);
     if (layer === 'behind-actors' && !isBehindActor) continue;
     if (layer === 'in-front-of-actors' && isBehindActor) continue;
     drawWorkstationMonitorScreen(ctx, actor, anchor, camera, vpW, vpH, scale, state.elapsedSec, skin);
-
-    // Draw employee's placed Stitch personal desk items beside their monitor
-    const placedIds = state.deskDecorByActor?.[actor.id] || [];
-    if (placedIds.length > 0) {
-      const profile = getAssignedDeskProfile(actor.id);
-      const monPos = stageUVToScreen({ u: anchor.monitorU, v: anchor.monitorV }, camera, vpW, vpH);
-      placedIds.forEach((itemId, idx) => {
-        const item = profile.items.find((i) => i.id === itemId);
-        if (!item) return;
-        const sideDir = anchor.facingLeft ? 1 : -1;
-        const px = monPos.sx + sideDir * (16 + idx * 14.5) * propScale;
-        const py = monPos.sy + (9 + idx * 3.4) * propScale;
-        drawPersonalDeskProp(ctx, item.propKind, item.accentHex, px, py, propScale, state.elapsedSec + idx, skin);
-      });
-    }
+    drawActorPersonalDeskProps(ctx, actor, anchor, state, camera, vpW, vpH, scale, skin);
   }
 }
