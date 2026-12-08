@@ -1208,11 +1208,14 @@ function renderStitchIllustratedStage(
           actor.state === 'ESPRESSO_BREAK' ||
           actor.state === 'PEER_DIALOGUE'));
     const bounce = isMoving
-      ? Math.abs(Math.sin(state.elapsedSec * 10 + actor.leader.draftOrder)) * 4.5
+      ? Math.abs(Math.sin(state.elapsedSec * 10 + actor.leader.draftOrder)) * 5.2
       : actor.state === 'FEVER_BURST'
-        ? Math.sin(state.elapsedSec * 12 + actor.leader.draftOrder) * 1.8
-        : 0;
-    const pos = { sx: basePos.sx, sy: basePos.sy - bounce };
+        ? Math.abs(Math.sin(state.elapsedSec * 11 + actor.leader.draftOrder)) * 3.0
+        : Math.sin(state.elapsedSec * 4.6 + actor.leader.draftOrder * 1.1) * 1.8;
+    const swayX = isMoving
+      ? Math.sin(state.elapsedSec * 10 + actor.leader.draftOrder) * 2.2
+      : 0;
+    const pos = { sx: basePos.sx + swayX, sy: basePos.sy - bounce };
     actorScreenMap.set(actor.id, pos);
 
     const isSelected = actor.id === selectedActorId;
@@ -1222,46 +1225,44 @@ function renderStitchIllustratedStage(
     if (isSelected || isFever) {
       ctx.save();
       ctx.strokeStyle = isFever ? '#F59E0B' : '#18181B';
-      ctx.fillStyle = isFever ? 'rgba(245, 158, 11, 0.16)' : 'rgba(255, 255, 255, 0.45)';
+      ctx.fillStyle = isFever ? 'rgba(245, 158, 11, 0.16)' : 'rgba(255, 255, 255, 0.48)';
       ctx.lineWidth = 2.2;
       ctx.beginPath();
-      ctx.ellipse(basePos.sx, basePos.sy + 4, 20 * z, 10 * z, 0, 0, Math.PI * 2);
+      ctx.ellipse(basePos.sx, basePos.sy + 5, 21 * z, 10 * z, 0, 0, Math.PI * 2);
       ctx.fill();
       ctx.stroke();
       ctx.restore();
     }
 
-    // Draw live circular Stitch portrait token when selected or actively moving across corridors/boardroom
-    if (isSelected || isMoving || actor.state === 'COUNCIL_VOTE') {
-      const portraitImg = getCachedPortraitImage(actor.leader.nickname, skin);
-      const tokenR = (isSelected ? 15 : 12) * Math.min(1.2, z);
-      const ty = pos.sy - tokenR * 0.6;
+    // Always render live animated Stitch portrait token for all 16 leaders (both Variant C & Variant D!)
+    const portraitImg = getCachedPortraitImage(actor.leader.nickname, skin);
+    const tokenR = (isSelected ? 16 : isMoving ? 14 : 12.5) * Math.min(1.2, z);
+    const ty = pos.sy - tokenR * 0.72;
+    ctx.save();
+    ctx.fillStyle = 'rgba(0,0,0,0.22)';
+    ctx.beginPath();
+    ctx.ellipse(basePos.sx, basePos.sy + 4, tokenR * 0.85, tokenR * 0.36, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.beginPath();
+    ctx.arc(pos.sx, ty, tokenR, 0, Math.PI * 2);
+    ctx.fillStyle = isPixel ? '#F4F1EA' : '#F3EFE7';
+    ctx.fill();
+    ctx.lineWidth = isSelected ? 2.4 : isMoving ? 2.0 : 1.5;
+    ctx.strokeStyle = isSelected ? '#18181B' : isMoving ? '#16A34A' : '#FFFFFF';
+    ctx.stroke();
+
+    if (portraitImg) {
       ctx.save();
-      ctx.fillStyle = 'rgba(0,0,0,0.22)';
       ctx.beginPath();
-      ctx.ellipse(basePos.sx, basePos.sy + 4, tokenR * 0.85, tokenR * 0.36, 0, 0, Math.PI * 2);
-      ctx.fill();
-
-      ctx.beginPath();
-      ctx.arc(pos.sx, ty, tokenR, 0, Math.PI * 2);
-      ctx.fillStyle = '#F4F1EA';
-      ctx.fill();
-      ctx.lineWidth = isSelected ? 2.4 : 1.6;
-      ctx.strokeStyle = isSelected ? '#18181B' : '#FFFFFF';
-      ctx.stroke();
-
-      if (portraitImg) {
-        ctx.save();
-        ctx.beginPath();
-        ctx.arc(pos.sx, ty, tokenR - 1.2, 0, Math.PI * 2);
-        ctx.clip();
-        ctx.drawImage(portraitImg, pos.sx - tokenR, ty - tokenR, tokenR * 2, tokenR * 2);
-        ctx.restore();
-      }
+      ctx.arc(pos.sx, ty, tokenR - 1.2, 0, Math.PI * 2);
+      ctx.clip();
+      ctx.drawImage(portraitImg, pos.sx - tokenR, ty - tokenR, tokenR * 2, tokenR * 2);
       ctx.restore();
     }
+    ctx.restore();
 
-    // Overhead Stitch Nameplate Pill + Miniature Stamina Bar
+    // Overhead Stitch Nameplate Pill + Miniature Stamina Bar (clean clearance above circular token)
     ctx.save();
     ctx.font = `600 ${Math.max(9.5, Math.round(10.2 * z))}px -apple-system, BlinkMacSystemFont, 'Pretendard', sans-serif`;
     const isExec = actor.leader.isExecutive;
@@ -1270,7 +1271,7 @@ function renderStitchIllustratedStage(
       : actor.leader.nickname;
     const tw = ctx.measureText(tagText).width + 14 * z;
     const th = 18 * z;
-    const desiredY = pos.sy - (isSelected || isMoving ? 36 * z : 20 * z);
+    const desiredY = ty - tokenR - th - 7;
     const rect = placeNonOverlappingRect(
       {
         x: pos.sx - tw * 0.5,

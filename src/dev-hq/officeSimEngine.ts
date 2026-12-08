@@ -264,8 +264,8 @@ export function createInitialOfficeSimState(
       stepProgress: 0,
       speedTilesPerSec: 3.2,
       stateTimerSec: 0,
-      workTickTimerSec: 1.0 + r1.value * 2.4,
-      collabCooldownSec: 6 + idx * 1.4 + r2.value * 4,
+      workTickTimerSec: 1.0 + r1.value * 2.0,
+      collabCooldownSec: 1.2 + idx * 0.7 + r2.value * 2.0,
       stamina: Math.max(68, leader.character.stats.staminaMax - Math.floor(idx * 1.3)),
       focus: Math.floor(25 + r1.value * 45),
       liveKudos: leader.kudosCount,
@@ -607,7 +607,7 @@ export function stepOfficeSimulation(prevState: OfficeSimState, rawDtSec: number
         emitPopup('TECH', 'FEVER!', actor.tx, actor.ty);
         return { ...actor, state: 'FEVER_BURST', stateTimerSec: 0 };
       }
-      if (!isFever && nextStamina <= 24) {
+      if (!isFever && nextStamina <= 42) {
         const slot = ESPRESSO_SLOTS[actor.espressoSlotIndex % ESPRESSO_SLOTS.length];
         const path = findOfficePath({ tx: actor.tx, ty: actor.ty }, slot, blocked);
         return {
@@ -623,7 +623,7 @@ export function stepOfficeSimulation(prevState: OfficeSimState, rawDtSec: number
       if (!isFever && actor.collabCooldownSec <= 0 && actor.id !== 'exec-aro') {
         const rPeer = stepRng(seed);
         seed = rPeer.nextSeed;
-        if (rPeer.value < 0.35) {
+        if (rPeer.value < 0.68) {
           const peerIdx = Math.floor(rPeer.value * 100) % state.actors.length;
           const peer = state.actors[peerIdx];
           if (peer && peer.id !== actor.id && peer.state === 'TYPING_AT_DESK') {
@@ -638,11 +638,11 @@ export function stepOfficeSimulation(prevState: OfficeSimState, rawDtSec: number
               pathIndex: 0,
               stepProgress: 0,
               speedTilesPerSec: 3.2,
-              collabCooldownSec: 22,
+              collabCooldownSec: 10,
             };
           }
         }
-        actor = { ...actor, collabCooldownSec: 12 };
+        actor = { ...actor, collabCooldownSec: 5 };
       }
       return actor;
     }
