@@ -24,8 +24,8 @@ export const STAGE_TILE_COLS = 4;
 export const STAGE_TILE_ROWS = 2;
 
 export const STAGE_IMAGE_URLS: Record<DevHqSkinMode, string> = {
-  'pixel-tycoon': '/assets/dev-hq/stage-pixel-empty-v2.webp?v=4',
-  'clay-diorama': '/assets/dev-hq/stage-clay-empty-v2.webp?v=4',
+  'pixel-tycoon': '/assets/dev-hq/stage-pixel-empty-v2.webp?v=5',
+  'clay-diorama': '/assets/dev-hq/stage-clay-empty-v2.webp?v=5',
 };
 
 export function getPortraitUrl(nickname: string, skin: DevHqSkinMode): string {
@@ -258,13 +258,13 @@ const PIXEL_DESK_ANCHORS: Record<string, DeskSeatAnchor> = {
     screenTheme: 'AUDIT_MATRIX',
   },
   'dept-aro-audit': {
-    u: 0.310,
-    v: 0.620,
+    u: 0.304,
+    v: 0.628,
     facingLeft: false,
     backView: false,
     deskInFront: true,
-    monitorU: 0.326,
-    monitorV: 0.642,
+    monitorU: 0.324,
+    monitorV: 0.646,
     monitorFacing: 'NW',
     screenTheme: 'AUDIT_MATRIX',
   },
@@ -952,7 +952,7 @@ export function getCachedStageTileImage(
 ): HTMLImageElement | null {
   if (typeof Image === 'undefined') return null;
   const folder = skin === 'pixel-tycoon' ? 'pixel' : 'clay';
-  const url = `/assets/dev-hq/tiles/${folder}/tile_r${row}_c${col}.webp?v=1`;
+  const url = `/assets/dev-hq/tiles/${folder}/tile_r${row}_c${col}.webp?v=2`;
   let img = imageCache.get(url);
   if (!img) {
     img = new Image();

@@ -1436,33 +1436,20 @@ function renderStitchIllustratedStage(
           : isVoting && actor.voteCastWeight > 0
             ? -0.055
             : 0;
-      const seatSinkY = isSeated ? 7.5 * charScale : 3.0 * charScale;
+      const seatSinkY = isSeated ? (deskInFront ? 9.5 : 7.5) * charScale : 3.0 * charScale;
 
-      // 1) Draw crisp Stitch ergonomic office chair directly beneath seated staff
-      const chairFlipX = backView ? (facingLeft ? 1 : -1) : facingLeft ? -1 : 1;
-      const chairH = (isPixel ? 34 : 36) * charScale;
-      const chairW =
-        chairImg && chairImg.naturalHeight > 0
-          ? chairH * (chairImg.naturalWidth / chairImg.naturalHeight)
-          : 24 * charScale;
-      const chairX = basePos.sx + (backView ? (facingLeft ? 2.8 : -2.8) : facingLeft ? -1.5 : 1.5) * charScale;
-      const chairY = basePos.sy + 12.2 * charScale;
-
-      if (isSeated && !isMoving && chairImg) {
-        ctx.save();
-        ctx.translate(chairX, chairY);
-        ctx.scale(chairFlipX, 1);
-        ctx.imageSmoothingEnabled = !isPixel;
-        ctx.drawImage(chairImg, -chairW * 0.5, -chairH, chairW, chairH);
-        ctx.restore();
-      }
-
-      // 2) Draw seated/walking Stitch character sprite
+      // 1) Draw seated/walking Stitch character sprite
       ctx.save();
       if (isSeated && deskInFront) {
-        const clipBottomY = basePos.sy + 2.2 * charScale;
+        // Hide legs & lower waist behind the tabletop surface for front-facing desks (e.g. Gavel, Anchor, Mirror)
+        const clipBottomY = basePos.sy - 5.2 * charScale;
         ctx.beginPath();
-        ctx.rect(cx - spriteW * 0.85, cy - spriteH * 1.3, spriteW * 1.7, clipBottomY - (cy - spriteH * 1.3));
+        ctx.rect(
+          cx - spriteW * 0.9,
+          cy - spriteH * 1.35,
+          spriteW * 1.8,
+          Math.max(4, clipBottomY - (cy - spriteH * 1.35))
+        );
         ctx.clip();
       }
       ctx.translate(cx, cy + seatSinkY);
@@ -1472,14 +1459,21 @@ function renderStitchIllustratedStage(
       ctx.drawImage(stitchSprite, -spriteW * 0.5, -spriteH, spriteW, spriteH);
       ctx.restore();
 
-      // 3) For rear-facing seated staff, overlay the chair's ergonomic backrest & lower spine
-      //    in front of their lower back so they visibly sit IN the chair (never an invisible chair)
-      if (isSeated && !isMoving && backView && chairImg) {
+      // 2) For rear-facing seated staff ONLY (backView === true), overlay just the ergonomic chair
+      //    backrest cushion over their lower back — never draw a duplicate chair base/wheels or
+      //    a rear chair on front-facing staff (stage already renders the real floor chair).
+      if (isSeated && !isMoving && backView && chairImg && chairImg.naturalHeight > 0) {
+        const chairFlipX = facingLeft ? 1 : -1;
+        const chairH = (isPixel ? 33 : 35) * charScale;
+        const chairW = chairH * (chairImg.naturalWidth / chairImg.naturalHeight);
+        const chairX = basePos.sx + (facingLeft ? 2.4 : -2.4) * charScale;
+        const chairY = basePos.sy + 11.4 * charScale;
         ctx.save();
         ctx.translate(chairX, chairY);
         ctx.scale(chairFlipX, 1);
+        // Clip strictly to the upper backrest mesh/cushion so wheels never duplicate the stage chair
         ctx.beginPath();
-        ctx.rect(-chairW * 0.04, -chairH * 0.96, chairW * 0.56, chairH * 0.62);
+        ctx.rect(chairW * 0.02, -chairH * 0.95, chairW * 0.48, chairH * 0.48);
         ctx.clip();
         ctx.imageSmoothingEnabled = !isPixel;
         ctx.drawImage(chairImg, -chairW * 0.5, -chairH, chairW, chairH);
