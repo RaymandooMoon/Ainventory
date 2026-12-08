@@ -38,7 +38,7 @@ import './devHq.css';
 
 const CbtFloatingCloudWidget = lazy(() => import('../components/CbtFloatingCloudWidget.tsx'));
 
-const OPACITY_STEPS = [1, 0.8, 0.56] as const;
+const OPACITY_PRESETS = [100, 80, 50, 25] as const;
 
 function detectInitialLocale(): DevHqLocale {
   // Deterministic Korean default for Chairman & SSR/E2E parity (explicit EN/KO HUD switch available)
@@ -56,7 +56,10 @@ function readInitialTheme(): 'light' | 'dark' {
 function readInitialOpacity(): number {
   try {
     const raw = Number(window.localStorage.getItem('devhq_glass_opacity'));
-    return OPACITY_STEPS.includes(raw as (typeof OPACITY_STEPS)[number]) ? raw : 1;
+    if (Number.isFinite(raw) && raw >= 0.15 && raw <= 1) {
+      return Math.round(raw * 100) / 100;
+    }
+    return 1;
   } catch {
     return 1;
   }
@@ -66,6 +69,7 @@ export const DevHqApp: React.FC = () => {
   const [locale, setLocale] = useState<DevHqLocale>(detectInitialLocale);
   const [theme, setTheme] = useState<'light' | 'dark'>(readInitialTheme);
   const [glassOpacity, setGlassOpacity] = useState<number>(readInitialOpacity);
+  const [opacityPopoverOpen, setOpacityPopoverOpen] = useState<boolean>(false);
   // Default: Variant C (`pixel-tycoon`), top-bar toggle switches to Variant D (`clay-diorama`)
   const [skin, setSkin] = useState<DevHqSkinMode>('pixel-tycoon');
   const [hqData, setHqData] = useState<DevHqStateResponseDto>(FALLBACK_PUBLIC_HQ_STATE);
@@ -556,17 +560,15 @@ export const DevHqApp: React.FC = () => {
     });
   };
 
-  const handleCycleOpacity = () => {
-    setGlassOpacity((prev) => {
-      const idx = OPACITY_STEPS.indexOf(prev as (typeof OPACITY_STEPS)[number]);
-      const next = OPACITY_STEPS[(idx + 1) % OPACITY_STEPS.length];
-      try {
-        window.localStorage.setItem('devhq_glass_opacity', String(next));
-      } catch {
-        // Ignore storage errors
-      }
-      return next;
-    });
+  const handleSetOpacityPct = (pct: number) => {
+    const clampedPct = Math.max(15, Math.min(100, Math.round(pct)));
+    const next = Math.round(clampedPct) / 100;
+    setGlassOpacity(next);
+    try {
+      window.localStorage.setItem('devhq_glass_opacity', String(next));
+    } catch {
+      // Ignore storage errors
+    }
   };
 
   const handleFocusActorFromDialogue = (actorId: string) => {
@@ -716,9 +718,10 @@ export const DevHqApp: React.FC = () => {
             type="button"
             className="devhq-seg-btn"
             data-devhq-opacity-btn="true"
-            aria-label={isKo ? '패널 투명도 조절' : 'Adjust panel opacity'}
-            title={isKo ? '사옥 HUD 및 AIN Talk 투명도 조절' : 'Adjust HUD & AIN Talk opacity'}
-            onClick={handleCycleOpacity}
+            aria-expanded={opacityPopoverOpen}
+            aria-label={isKo ? '패널 투명도 슬라이더 열기' : 'Open panel opacity slider'}
+            title={isKo ? '사옥 HUD · AIN Talk 투명도 1% 단위 조절' : 'Adjust HUD & AIN Talk opacity (1% step)'}
+            onClick={() => setOpacityPopoverOpen((prev) => !prev)}
           >
             {isKo ? `투명도 ${Math.round(glassOpacity * 100)}%` : `${Math.round(glassOpacity * 100)}%`}
           </button>
@@ -1017,8 +1020,59 @@ export const DevHqApp: React.FC = () => {
         </footer>
       )}
 
+      {opacityPopoverOpen && (
+        <div
+          className="devhq-opacity-popover"
+          data-devhq-opacity-popover="true"
+          role="dialog"
+          aria-label={isKo ? '투명도 조절' : 'Opacity control'}
+        >
+          <div className="devhq-opacity-head">
+            <span>{isKo ? '패널 · AIN Talk 투명도' : 'HUD & AIN Talk Opacity'}</span>
+            <div style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+              <span className="devhq-opacity-val">{Math.round(glassOpacity * 100)}%</span>
+              <button
+                type="button"
+                className="devhq-aintalk-close-btn"
+                style={{ width: 22, height: 22, fontSize: 12 }}
+                aria-label={isKo ? '투명도 조절 닫기' : 'Close opacity control'}
+                onClick={() => setOpacityPopoverOpen(false)}
+              >
+                ✕
+              </button>
+            </div>
+          </div>
+          <input
+            type="range"
+            className="devhq-opacity-slider"
+            data-devhq-opacity-slider="true"
+            min={15}
+            max={100}
+            step={1}
+            value={Math.round(glassOpacity * 100)}
+            aria-label={isKo ? '투명도 1% 단위 슬라이더' : 'Opacity slider (1% step)'}
+            onChange={(e) => handleSetOpacityPct(Number(e.target.value))}
+          />
+          <div className="devhq-opacity-presets">
+            {OPACITY_PRESETS.map((pct) => (
+              <button
+                key={pct}
+                type="button"
+                className={`devhq-opacity-preset-btn ${
+                  Math.round(glassOpacity * 100) === pct ? 'is-active' : ''
+                }`}
+                onClick={() => handleSetOpacityPct(pct)}
+              >
+                {pct}%
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
+
       <AinTalkWidget
         open={dialogueOpen}
+        onOpen={() => setDialogueOpen(true)}
         onClose={() => setDialogueOpen(false)}
         locale={locale}
         skin={skin}
@@ -1051,6 +1105,7 @@ export const DevHqApp: React.FC = () => {
           lang={locale}
           theme={theme}
           activeTab={`dev-hq:${skin}`}
+          marginTop={8}
           user={
             hqData.chairmanAuthenticated
               ? {

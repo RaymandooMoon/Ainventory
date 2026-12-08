@@ -30,6 +30,7 @@ export interface CbtFloatingCloudWidgetProps {
   theme?: 'light' | 'dark';
   activeTab?: string;
   user?: { id?: string | number; email?: string; displayName?: string; role?: string } | null;
+  marginTop?: number;
 }
 
 type FeedbackCategory = 'bug' | 'improvement' | 'other';
@@ -94,7 +95,7 @@ function persistRatio(ratio: CloudPositionRatio): void {
   }
 }
 
-function getViewportBounds(el: HTMLElement | null): ClampCloudBounds {
+function getViewportBounds(el: HTMLElement | null, marginTop?: number): ClampCloudBounds {
   const rect = el?.getBoundingClientRect();
   const viewportWidth =
     typeof window !== 'undefined' ? window.innerWidth || document.documentElement?.clientWidth || 390 : 390;
@@ -105,6 +106,7 @@ function getViewportBounds(el: HTMLElement | null): ClampCloudBounds {
     viewportHeight,
     buttonWidth: rect && rect.width > 0 ? Math.round(rect.width) : DEFAULT_BUTTON_SIZE.width,
     buttonHeight: rect && rect.height > 0 ? Math.round(rect.height) : DEFAULT_BUTTON_SIZE.height,
+    ...(typeof marginTop === 'number' && Number.isFinite(marginTop) ? { marginTop } : {}),
   };
 }
 
@@ -172,13 +174,14 @@ export default function CbtFloatingCloudWidget({
   theme,
   activeTab,
   user = null,
+  marginTop,
 }: CbtFloatingCloudWidgetProps) {
   const isEn = lang === 'en';
   const explicitTheme = theme === 'dark' || theme === 'light' ? theme : undefined;
 
   const [isEmbedded] = useState<boolean>(() => isLiveAppEmbedSession());
   const [position, setPosition] = useState<CloudPosition>(() =>
-    resolveCloudPositionFromRatio(readPersistedRatio(), getViewportBounds(null))
+    resolveCloudPositionFromRatio(readPersistedRatio(), getViewportBounds(null, marginTop))
   );
   const [isDragging, setIsDragging] = useState(false);
   const [isSettling, setIsSettling] = useState(false);
@@ -247,7 +250,7 @@ export default function CbtFloatingCloudWidget({
     if (isEmbedded) return undefined;
 
     const syncPositionToViewport = () => {
-      const next = resolveCloudPositionFromRatio(ratioRef.current, getViewportBounds(fabRef.current));
+      const next = resolveCloudPositionFromRatio(ratioRef.current, getViewportBounds(fabRef.current, marginTop));
       posRef.current = next;
       setPosition(next);
     };
@@ -587,7 +590,7 @@ export default function CbtFloatingCloudWidget({
 
     const dx = event.clientX - session.startClientX;
     const dy = event.clientY - session.startClientY;
-    const bounds = getViewportBounds(fabRef.current);
+    const bounds = getViewportBounds(fabRef.current, marginTop);
     const clamped = clampCloudPosition(session.startPosX + dx, session.startPosY + dy, bounds);
     posRef.current = clamped;
     setPosition(clamped);
@@ -608,7 +611,7 @@ export default function CbtFloatingCloudWidget({
 
     if (session.exceeded) {
       suppressClickUntilRef.current = Date.now() + 280;
-      const bounds = getViewportBounds(fabRef.current);
+      const bounds = getViewportBounds(fabRef.current, marginTop);
       const nextRatio = toCloudPositionRatio(posRef.current, bounds);
       ratioRef.current = nextRatio;
       persistRatio(nextRatio);

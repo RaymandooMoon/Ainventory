@@ -157,6 +157,7 @@ interface UnifiedChatMessage {
 
 export interface AinTalkWidgetProps {
   open: boolean;
+  onOpen: () => void;
   onClose: () => void;
   locale: DevHqLocale;
   skin: DevHqSkinMode;
@@ -170,6 +171,7 @@ export interface AinTalkWidgetProps {
 
 export const AinTalkWidget: React.FC<AinTalkWidgetProps> = ({
   open,
+  onOpen,
   onClose,
   locale,
   skin,
@@ -188,6 +190,14 @@ export const AinTalkWidget: React.FC<AinTalkWidgetProps> = ({
   const [mentionOpen, setMentionOpen] = useState(false);
   const [sending, setSending] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [sheetHeightVh, setSheetHeightVh] = useState<number>(68);
+  const [isSheetDragging, setIsSheetDragging] = useState<boolean>(false);
+  const sheetDragRef = useRef<{
+    pointerId: number;
+    startY: number;
+    startVh: number;
+    lastDeltaY: number;
+  } | null>(null);
   const feedEndRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
@@ -357,7 +367,85 @@ export const AinTalkWidget: React.FC<AinTalkWidgetProps> = ({
     }
   }, [open, view, activeRoomId, activeMessages.length]);
 
-  if (!open) return null;
+  const handleSheetGrabPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (e.button !== 0 && e.pointerType === 'mouse') return;
+    e.currentTarget.setPointerCapture(e.pointerId);
+    sheetDragRef.current = {
+      pointerId: e.pointerId,
+      startY: e.clientY,
+      startVh: sheetHeightVh,
+      lastDeltaY: 0,
+    };
+    setIsSheetDragging(true);
+  };
+
+  const handleSheetGrabPointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    const drag = sheetDragRef.current;
+    if (!drag || drag.pointerId !== e.pointerId) return;
+    const vh = typeof window !== 'undefined' && window.innerHeight > 0 ? window.innerHeight : 800;
+    const deltaY = e.clientY - drag.startY;
+    drag.lastDeltaY = deltaY;
+    const nextVh = Math.max(18, Math.min(98, drag.startVh - (deltaY / vh) * 100));
+    setSheetHeightVh(nextVh);
+  };
+
+  const handleSheetGrabPointerEnd = (e: React.PointerEvent<HTMLDivElement>) => {
+    const drag = sheetDragRef.current;
+    if (!drag || drag.pointerId !== e.pointerId) return;
+    sheetDragRef.current = null;
+    setIsSheetDragging(false);
+    try {
+      if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+        e.currentTarget.releasePointerCapture(e.pointerId);
+      }
+    } catch {
+      // Ignore release errors
+    }
+
+    // Dragging down below 30vh or a strong downward swipe collapses right back into the floating icon
+    if (sheetHeightVh <= 30 || (drag.lastDeltaY > 120 && sheetHeightVh < 52)) {
+      setSheetHeightVh(68);
+      onClose();
+      return;
+    }
+    // Snap cleanly to full-top when dragged near the top
+    if (sheetHeightVh >= 86) {
+      setSheetHeightVh(98);
+    }
+  };
+
+  const handleToggleFullHeight = () => {
+    setSheetHeightVh((prev) => (prev >= 90 ? 68 : 98));
+  };
+
+  if (!open) {
+    return (
+      <button
+        type="button"
+        className="devhq-aintalk-fab"
+        data-devhq-aintalk-fab="true"
+        aria-label={isKo ? 'AIN Talk 사내 메신저 열기' : 'Open AIN Talk messenger'}
+        onClick={onOpen}
+      >
+        <span className="devhq-aintalk-fab-dot" aria-hidden="true" />
+        <svg
+          className="devhq-aintalk-fab-icon"
+          viewBox="0 0 24 24"
+          width="18"
+          height="18"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="2.1"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+          aria-hidden="true"
+        >
+          <path d="M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5z" />
+        </svg>
+        <span className="devhq-aintalk-fab-label">AIN Talk</span>
+      </button>
+    );
+  }
 
   const handleOpenRoom = (room: AinTalkRoomMeta) => {
     if (room.isPrivate && !chairmanAuthenticated) {
@@ -417,14 +505,35 @@ export const AinTalkWidget: React.FC<AinTalkWidgetProps> = ({
     }
   };
 
+  const isFullExpanded = sheetHeightVh >= 92;
+
   return (
     <aside
-      className="devhq-aintalk-window"
+      className={`devhq-aintalk-window ${isSheetDragging ? 'is-dragging' : ''} ${
+        isFullExpanded ? 'is-expanded' : ''
+      }`}
       data-devhq-aintalk="true"
       data-devhq-aintalk-view={view}
       role="dialog"
       aria-label="AIN Talk"
+      style={{ height: `${sheetHeightVh}dvh` }}
     >
+      {/* Top Draggable Handle Bar: pull up to top of screen, pull down to minimize to icon */}
+      <div
+        className="devhq-aintalk-grab-bar devhq-aintalk-grab-bar--top"
+        data-devhq-aintalk-grab-top="true"
+        role="separator"
+        aria-label={isKo ? '위아래로 드래그해 크기 조절 또는 닫기' : 'Drag up to expand or down to minimize'}
+        title={isKo ? '위로 끝까지 올리기 · 아래로 내려 아이콘으로 접기' : 'Drag up to expand · down to minimize'}
+        onPointerDown={handleSheetGrabPointerDown}
+        onPointerMove={handleSheetGrabPointerMove}
+        onPointerUp={handleSheetGrabPointerEnd}
+        onPointerCancel={handleSheetGrabPointerEnd}
+        onDoubleClick={handleToggleFullHeight}
+      >
+        <span className="devhq-aintalk-grab-pill" aria-hidden="true" />
+      </div>
+
       {/* Header */}
       <div className="devhq-aintalk-head">
         <div className="devhq-aintalk-head-left">
@@ -458,14 +567,33 @@ export const AinTalkWidget: React.FC<AinTalkWidgetProps> = ({
             </span>
           </div>
         </div>
-        <button
-          type="button"
-          className="devhq-aintalk-close-btn"
-          aria-label={isKo ? 'AIN Talk 닫기' : 'Close AIN Talk'}
-          onClick={onClose}
-        >
-          ✕
-        </button>
+        <div className="devhq-aintalk-head-actions">
+          <button
+            type="button"
+            className="devhq-aintalk-close-btn"
+            aria-label={
+              isFullExpanded
+                ? isKo
+                  ? '기본 크기로'
+                  : 'Restore size'
+                : isKo
+                  ? '최대로 펼치기'
+                  : 'Expand to top'
+            }
+            title={isFullExpanded ? (isKo ? '기본 크기' : 'Restore') : isKo ? '최대로 펼치기' : 'Expand'}
+            onClick={handleToggleFullHeight}
+          >
+            {isFullExpanded ? '▾' : '▴'}
+          </button>
+          <button
+            type="button"
+            className="devhq-aintalk-close-btn"
+            aria-label={isKo ? 'AIN Talk 아이콘으로 접기' : 'Minimize AIN Talk'}
+            onClick={onClose}
+          >
+            ✕
+          </button>
+        </div>
       </div>
 
       {/* Screen 1: KakaoTalk-Style Room List */}
@@ -624,6 +752,20 @@ export const AinTalkWidget: React.FC<AinTalkWidgetProps> = ({
           )}
         </>
       )}
+      {/* Bottom Draggable Handle Bar: pull down to minimize back into floating icon */}
+      <div
+        className="devhq-aintalk-grab-bar devhq-aintalk-grab-bar--bottom"
+        data-devhq-aintalk-grab-bottom="true"
+        role="separator"
+        aria-label={isKo ? '아래로 내려 아이콘으로 접기' : 'Drag down to minimize'}
+        title={isKo ? '아래로 내려 아이콘으로 접기' : 'Drag down to minimize'}
+        onPointerDown={handleSheetGrabPointerDown}
+        onPointerMove={handleSheetGrabPointerMove}
+        onPointerUp={handleSheetGrabPointerEnd}
+        onPointerCancel={handleSheetGrabPointerEnd}
+      >
+        <span className="devhq-aintalk-grab-pill" aria-hidden="true" />
+      </div>
     </aside>
   );
 };

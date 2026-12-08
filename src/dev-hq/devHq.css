@@ -712,24 +712,6 @@
   .devhq-textarea {
     font-size: 16px;
   }
-  .devhq-shell .cbt-cloud-fab {
-    top: 158px !important;
-    right: 10px !important;
-    left: auto !important;
-    bottom: auto !important;
-  }
-}
-
-@media (min-width: 768px) {
-  .devhq-shell .cbt-cloud-fab {
-    top: auto !important;
-    left: auto !important;
-    right: 14px !important;
-    bottom: 148px !important;
-  }
-  .devhq-shell:not(.devhq-shell--clay) .cbt-cloud-fab {
-    bottom: 156px !important;
-  }
 }
 
 @media (max-width: 1180px) {
@@ -1461,5 +1443,230 @@
 
 .devhq-shell[data-devhq-theme='dark'] .devhq-aintalk-room-row:hover {
   background: rgba(255, 255, 255, 0.06);
+}
+
+/* ============================================================================
+ * 1% Opacity Slider Popover
+ * ============================================================================ */
+.devhq-opacity-popover {
+  position: fixed;
+  top: calc(56px + env(safe-area-inset-top, 0px));
+  right: 14px;
+  z-index: 65;
+  width: 248px;
+  padding: 12px 14px;
+  border-radius: 16px;
+  background: rgba(255, 255, 255, 0.96);
+  border: 1px solid rgba(29, 29, 31, 0.14);
+  box-shadow: 0 16px 38px rgba(0, 0, 0, 0.18);
+  backdrop-filter: blur(22px) saturate(180%);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+@media (max-width: 900px) {
+  .devhq-opacity-popover {
+    top: calc(92px + env(safe-area-inset-top, 0px));
+    right: 10px;
+  }
+}
+
+.devhq-opacity-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 12px;
+  font-weight: 700;
+  color: #18181b;
+}
+
+.devhq-opacity-val {
+  font-variant-numeric: tabular-nums;
+  font-size: 13px;
+  font-weight: 800;
+  color: #18181b;
+}
+
+.devhq-opacity-slider {
+  width: 100%;
+  accent-color: #18181b;
+  cursor: pointer;
+  margin: 2px 0;
+}
+
+.devhq-opacity-presets {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 6px;
+}
+
+.devhq-opacity-preset-btn {
+  min-height: 28px;
+  border-radius: 9999px;
+  border: 1px solid rgba(29, 29, 31, 0.12);
+  background: #f5f5f7;
+  color: #1d1d1f;
+  font-size: 11px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+}
+
+.devhq-opacity-preset-btn.is-active {
+  background: #18181b;
+  color: #ffffff;
+  border-color: #18181b;
+}
+
+.devhq-shell[data-devhq-theme='dark'] .devhq-opacity-popover {
+  background: rgba(24, 24, 27, 0.96);
+  border-color: rgba(255, 255, 255, 0.14);
+  color: #f5f5f7;
+}
+
+.devhq-shell[data-devhq-theme='dark'] .devhq-opacity-head,
+.devhq-shell[data-devhq-theme='dark'] .devhq-opacity-val {
+  color: #ffffff;
+}
+
+.devhq-shell[data-devhq-theme='dark'] .devhq-opacity-slider {
+  accent-color: #f5f5f7;
+}
+
+.devhq-shell[data-devhq-theme='dark'] .devhq-opacity-preset-btn {
+  background: #2c2c2e;
+  color: #e4e4e7;
+  border-color: rgba(255, 255, 255, 0.14);
+}
+
+.devhq-shell[data-devhq-theme='dark'] .devhq-opacity-preset-btn.is-active {
+  background: #f5f5f7;
+  color: #18181b;
+  border-color: #f5f5f7;
+}
+
+/* ============================================================================
+ * AIN Talk Floating Bottom-Right FAB (Opacity Synced)
+ * ============================================================================ */
+.devhq-aintalk-fab {
+  position: fixed;
+  right: 16px;
+  bottom: calc(18px + env(safe-area-inset-bottom, 0px));
+  z-index: 48;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 46px;
+  padding: 0 16px;
+  border-radius: 9999px;
+  border: 1px solid rgba(255, 255, 255, 0.2);
+  background: #18181b;
+  color: #ffffff;
+  font-size: 13px;
+  font-weight: 700;
+  letter-spacing: -0.01em;
+  box-shadow: 0 12px 30px rgba(0, 0, 0, 0.24);
+  cursor: pointer;
+  opacity: var(--devhq-panel-opacity, 1);
+  transition: transform 160ms ease, box-shadow 160ms ease, opacity 160ms ease;
+}
+
+.devhq-aintalk-fab:hover {
+  transform: translateY(-2px);
+  box-shadow: 0 16px 34px rgba(0, 0, 0, 0.3);
+}
+
+.devhq-aintalk-fab:active {
+  transform: scale(0.96);
+}
+
+.devhq-aintalk-fab-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 9999px;
+  background: #22c55e;
+  box-shadow: 0 0 0 3px rgba(34, 197, 94, 0.24);
+  flex-shrink: 0;
+}
+
+.devhq-shell[data-devhq-theme='dark'] .devhq-aintalk-fab {
+  background: #f5f5f7;
+  color: #18181b;
+  border-color: rgba(24, 24, 27, 0.12);
+}
+
+/* ============================================================================
+ * AIN Talk Top & Bottom Draggable Sheet Handle Bars (Expand to Top / Pull Down to Minimize)
+ * ============================================================================ */
+.devhq-aintalk-window {
+  max-height: calc(100dvh - 8px - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px));
+  transition: height 200ms cubic-bezier(0.22, 1, 0.36, 1), opacity 180ms ease;
+}
+
+.devhq-aintalk-window.is-dragging {
+  transition: none;
+  user-select: none;
+}
+
+.devhq-aintalk-window.is-expanded {
+  top: calc(4px + env(safe-area-inset-top, 0px));
+  bottom: calc(4px + env(safe-area-inset-bottom, 0px));
+  height: auto !important;
+  max-height: none;
+}
+
+.devhq-aintalk-grab-bar {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: 22px;
+  flex-shrink: 0;
+  cursor: ns-resize;
+  touch-action: none;
+  user-select: none;
+  background: rgba(255, 255, 255, 0.92);
+}
+
+.devhq-aintalk-grab-bar--top {
+  border-bottom: 1px solid rgba(29, 29, 31, 0.05);
+}
+
+.devhq-aintalk-grab-bar--bottom {
+  border-top: 1px solid rgba(29, 29, 31, 0.06);
+}
+
+.devhq-aintalk-grab-pill {
+  width: 44px;
+  height: 5px;
+  border-radius: 9999px;
+  background: rgba(29, 29, 31, 0.26);
+  transition: background 140ms ease, width 140ms ease;
+}
+
+.devhq-aintalk-grab-bar:hover .devhq-aintalk-grab-pill,
+.devhq-aintalk-window.is-dragging .devhq-aintalk-grab-pill {
+  width: 58px;
+  background: rgba(29, 29, 31, 0.48);
+}
+
+.devhq-aintalk-head-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.devhq-shell[data-devhq-theme='dark'] .devhq-aintalk-grab-bar {
+  background: #1c1c1e;
+  border-color: rgba(255, 255, 255, 0.08);
+}
+
+.devhq-shell[data-devhq-theme='dark'] .devhq-aintalk-grab-pill {
+  background: rgba(255, 255, 255, 0.34);
+}
+
+.devhq-shell[data-devhq-theme='dark'] .devhq-aintalk-grab-bar:hover .devhq-aintalk-grab-pill,
+.devhq-shell[data-devhq-theme='dark'] .devhq-aintalk-window.is-dragging .devhq-aintalk-grab-pill {
+  background: rgba(255, 255, 255, 0.62);
 }
 
