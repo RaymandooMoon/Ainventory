@@ -49,7 +49,7 @@ import {
   drawEspressoMachineSteam,
   drawWorkstationMonitorScreen,
 } from './officeWorkstationRenderer';
-import { renderPixelAgentsOfficeCanvas } from './pixelAgentsTilemapRenderer';
+import { renderIsometricModularHqCanvas } from './isometricModularHqRenderer';
 
 const HAIR_HEX: Record<string, string> = {
   'obsidian-silver-streak': '#252830',
@@ -1940,9 +1940,9 @@ export function renderOfficeSimulationCanvas(
   ctx.save();
   ctx.clearRect(0, 0, vpW, vpH);
 
-  // Pixel Agents Mode (45° Top-Down Modular Tilemap Engine — crisp integer pixels, independent furniture & chair snap)
+  // Option A — iNVTRY Isometric Empty-Shell (16-tile 2K / 8K UHD) + Independent Stitch Furniture Entities
   if (skin === 'pixel-tycoon') {
-    renderPixelAgentsOfficeCanvas(ctx, state, camera, vpW, vpH, locale, selectedActorId);
+    renderIsometricModularHqCanvas(ctx, state, camera, vpW, vpH, skin, locale, selectedActorId);
     ctx.restore();
     return;
   }

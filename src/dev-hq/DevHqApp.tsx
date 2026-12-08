@@ -38,9 +38,9 @@ import {
   resolveActorStageUV,
 } from './officeStageAssets';
 import {
-  getPixelAgentsCameraPreset,
-  pickPixelAgentsActorAtScreen,
-} from './pixelAgentsTilemapRenderer';
+  getIsoModularCameraPreset,
+  pickIsoModularActorAtScreen,
+} from './isometricModularHqRenderer';
 import './devHq.css';
 
 const CbtFloatingCloudWidget = lazy(() => import('../components/CbtFloatingCloudWidget.tsx'));
@@ -297,7 +297,7 @@ export const DevHqApp: React.FC = () => {
     const isMobile = typeof window !== 'undefined' && window.innerWidth < 768;
     const preset =
       skinRef.current === 'pixel-tycoon'
-        ? getPixelAgentsCameraPreset(zone, isMobile)
+        ? getIsoModularCameraPreset(zone, isMobile)
         : getCachedStageImage(skinRef.current)
           ? getStageCameraPreset(zone, skinRef.current, isMobile)
           : getCameraPresetForZone(zone, isMobile);
@@ -312,7 +312,7 @@ export const DevHqApp: React.FC = () => {
     const isMobile = typeof window !== 'undefined' && window.innerWidth < 768;
     const preset =
       nextSkin === 'pixel-tycoon'
-        ? getPixelAgentsCameraPreset('ALL', isMobile)
+        ? getIsoModularCameraPreset('ALL', isMobile)
         : getStageCameraPreset('ALL', nextSkin, isMobile);
     cameraRef.current.targetX = preset.targetX;
     cameraRef.current.targetY = preset.targetY;
@@ -462,7 +462,7 @@ export const DevHqApp: React.FC = () => {
       const py = e.clientY - rect.top;
       const picked =
         skinRef.current === 'pixel-tycoon'
-          ? pickPixelAgentsActorAtScreen(
+          ? pickIsoModularActorAtScreen(
               px,
               py,
               simRef.current.actors,
