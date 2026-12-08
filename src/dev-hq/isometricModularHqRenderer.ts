@@ -631,7 +631,8 @@ export function renderIsometricModularHqCanvas(
   const sun = computeSunShadowVector(activeWeather);
   ctx.save();
   // Clean pure Apple HIG alabaster studio backdrop matching empty shell
-  ctx.fillStyle = activeWeather.condition === 'NIGHT' ? '#18181B' : '#F7F6F3';
+  const isNight = activeWeather.surface === 'clear_night' || activeWeather.timePhase === 'night';
+  ctx.fillStyle = isNight ? '#18181B' : '#F7F6F3';
   ctx.fillRect(0, 0, vpW, vpH);
 
   const tf = computeStageTransform(camera, vpW, vpH);

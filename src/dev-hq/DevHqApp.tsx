@@ -42,11 +42,12 @@ import {
   pickIsoModularActorAtScreen,
 } from './isometricModularHqRenderer';
 import {
-  createDefaultWeatherState,
-  mapWeatherCodeToCondition,
-  type DevHqWeatherCondition,
-  type DevHqWeatherState,
-} from './officeWeatherShadowOverlay';
+  bootstrapLiveWeatherSurface,
+  previewScenarioWeatherSurface,
+  subscribeWeatherSurface,
+  type WeatherSurfaceState,
+} from '../utils/weatherSurfaceTheme';
+import { createDefaultWeatherState } from './officeWeatherShadowOverlay';
 import './devHq.css';
 
 const CbtFloatingCloudWidget = lazy(() => import('../components/CbtFloatingCloudWidget.tsx'));
@@ -110,37 +111,17 @@ export const DevHqApp: React.FC = () => {
     )
   );
 
-  const [weatherState, setWeatherState] = useState<DevHqWeatherState>(() => createDefaultWeatherState());
-  const weatherRef = useRef<DevHqWeatherState>(weatherState);
+  const [weatherState, setWeatherState] = useState<WeatherSurfaceState>(() => createDefaultWeatherState());
+  const [weatherPreviewIdx, setWeatherPreviewIdx] = useState<number>(0);
+  const weatherRef = useRef<WeatherSurfaceState>(weatherState);
 
   useEffect(() => {
-    let active = true;
-    const controller = new AbortController();
-    fetch(
-      'https://api.open-meteo.com/v1/forecast?latitude=37.5665&longitude=126.9780&current=temperature_2m,weather_code&timezone=Asia%2FSeoul',
-      { signal: controller.signal }
-    )
-      .then((res) => (res.ok ? res.json() : null))
-      .then((data: { current?: { temperature_2m?: number; weather_code?: number } } | null) => {
-        if (!active || !data?.current || weatherRef.current.isManualOverride) return;
-        const nowHour = new Date().getHours() + new Date().getMinutes() / 60;
-        const cond = mapWeatherCodeToCondition(data.current.weather_code, nowHour);
-        const base = createDefaultWeatherState(cond);
-        const next: DevHqWeatherState = {
-          ...base,
-          tempC: typeof data.current.temperature_2m === 'number' ? data.current.temperature_2m : null,
-          isManualOverride: false,
-        };
-        weatherRef.current = next;
-        setWeatherState(next);
-      })
-      .catch(() => {
-        // Offline or network blocked: keep local time-of-day weather gracefully
-      });
-    return () => {
-      active = false;
-      controller.abort();
-    };
+    const unsubscribe = subscribeWeatherSurface((next) => {
+      weatherRef.current = next;
+      setWeatherState(next);
+    });
+    void bootstrapLiveWeatherSurface();
+    return unsubscribe;
   }, []);
 
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -819,19 +800,37 @@ export const DevHqApp: React.FC = () => {
             data-devhq-weather-btn="true"
             title={
               isKo
-                ? '실시간 날씨·그림자 효과 전환 (맑음 · 흐림 · 비 · 눈 · 야간)'
-                : 'Cycle live weather & sun shadows (Clear · Cloudy · Rain · Snow · Night)'
+                ? '/app 실시간 날씨·황사·그림자 1:1 연동 (클릭 시 실시간 · 맑음 · 노을 · 황사 · 비 · 여우비 · 눈 · 안개 · 뇌우 · 야간 전환)'
+                : '1:1 synced with /app live weather & yellow dust (click to preview scenarios or return to Live)'
             }
             onClick={() => {
-              const order: DevHqWeatherCondition[] = ['CLEAR', 'CLOUDY', 'RAIN', 'SNOW', 'NIGHT'];
-              const nextCond = order[(order.indexOf(weatherState.condition) + 1) % order.length];
-              const nextState = createDefaultWeatherState(nextCond);
+              const presets = [
+                'live',
+                'clear_day',
+                'golden_hour',
+                'yellow_dust',
+                'rain',
+                'sunshower',
+                'snow',
+                'fog_mist',
+                'thunderstorm',
+                'clear_night',
+              ] as const;
+              const nextIdx = (weatherPreviewIdx + 1) % presets.length;
+              setWeatherPreviewIdx(nextIdx);
+              const nextKey = presets[nextIdx];
+              const nextState = previewScenarioWeatherSurface(nextKey);
               weatherRef.current = nextState;
               setWeatherState(nextState);
             }}
           >
             {isKo ? weatherState.labelKo : weatherState.labelEn}
             {typeof weatherState.tempC === 'number' ? ` ${Math.round(weatherState.tempC)}°` : ''}
+            {weatherState.dustOverlay !== 'none' || weatherState.surface === 'yellow_dust'
+              ? isKo
+                ? ' · 황사'
+                : ' · Dust'
+              : ''}
           </button>
 
           <button
