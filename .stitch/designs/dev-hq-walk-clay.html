@@ -1,0 +1,476 @@
+<!DOCTYPE html>
+
+<html lang="en"><head>
+<meta charset="utf-8"/>
+<meta content="width=device-width, initial-scale=1.0" name="viewport"/>
+<title>Walking Miniature Figurine Collection — Autonomous HQ</title>
+<link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&amp;display=swap" rel="stylesheet"/>
+<link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@500;600&amp;display=swap" rel="stylesheet"/>
+<link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&amp;display=swap" rel="stylesheet"/>
+<script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+<script id="tailwind-config">
+    tailwind.config = {
+      darkMode: "class",
+      theme: {
+        extend: {
+          "colors": {
+            "on-secondary-fixed-variant": "#464649",
+            "tertiary-fixed": "#ebe0de",
+            "secondary-container": "#e1dfe2",
+            "atelier-sand": "#D8C3A5",
+            "atelier-packshot": "#F7F7F5",
+            "inverse-primary": "#c8c6c8",
+            "primary-fixed-dim": "#c8c6c8",
+            "dark-canvas": "#000000",
+            "on-surface-variant": "#46464a",
+            "surface-tint": "#5f5e60",
+            "on-primary-fixed": "#1b1b1d",
+            "outline-variant": "#c7c6ca",
+            "surface-container-low": "#f7f3f2",
+            "on-background": "#1c1b1b",
+            "secondary": "#5e5e61",
+            "surface-container-highest": "#e5e2e1",
+            "error-container": "#ffdad6",
+            "surface-container-high": "#ebe7e7",
+            "success-surface": "#ECFDF5",
+            "on-tertiary-fixed-variant": "#4c4544",
+            "primary-container": "#1d1d1f",
+            "atelier-ink-light": "#1D1C1A",
+            "muted": "#6E6E73",
+            "success": "#065F46",
+            "on-surface": "#1c1b1b",
+            "dark-muted": "#AEAEB2",
+            "on-secondary": "#ffffff",
+            "dark-surface": "#161618",
+            "inverse-surface": "#313030",
+            "dark-ink": "#F5F5F7",
+            "on-tertiary-container": "#8c8382",
+            "danger": "#B91C1C",
+            "surface": "#F5F5F7",
+            "surface-variant": "#e5e2e1",
+            "on-primary-fixed-variant": "#474649",
+            "background": "#fdf8f8",
+            "surface-container": "#f1edec",
+            "secondary-fixed": "#e4e2e5",
+            "atelier-obsidian": "#141413",
+            "on-primary": "#ffffff",
+            "on-primary-container": "#868587",
+            "primary-fixed": "#e4e2e4",
+            "tertiary-container": "#211c1b",
+            "on-tertiary": "#ffffff",
+            "surface-tertiary": "#E8E8ED",
+            "on-error": "#ffffff",
+            "tertiary": "#040302",
+            "error": "#ba1a1a",
+            "surface-container-lowest": "#ffffff",
+            "info": "#1D4ED8",
+            "secondary-fixed-dim": "#c7c6c9",
+            "on-error-container": "#93000a",
+            "surface-bright": "#fdf8f8",
+            "on-secondary-fixed": "#1b1b1e",
+            "inverse-on-surface": "#f4f0ef",
+            "outline": "#77767b",
+            "on-secondary-container": "#626265",
+            "dark-elevated": "#1C1C1F",
+            "canvas": "#FAFBFD",
+            "primary": "#030304",
+            "info-surface": "#EFF6FF",
+            "on-tertiary-fixed": "#1f1a19",
+            "danger-surface": "#FEF2F2",
+            "tertiary-fixed-dim": "#cec4c2",
+            "surface-dim": "#ddd9d9",
+            "atelier-cyclorama": "#F4F0E8"
+          },
+          "borderRadius": {
+            "DEFAULT": "0.25rem",
+            "lg": "0.5rem",
+            "xl": "0.75rem",
+            "full": "9999px"
+          },
+          "spacing": {
+            "space-2xl": "40px",
+            "2xl": "40px",
+            "md": "16px",
+            "margin": "24px",
+            "space-md": "16px",
+            "xs": "4px",
+            "gutter": "16px",
+            "space-sm": "8px",
+            "xl": "32px",
+            "space-xs": "4px",
+            "space-xl": "32px",
+            "sm": "8px",
+            "space-lg": "24px",
+            "lg": "24px",
+            "touch": "48px"
+          },
+          "fontFamily": {
+            "kicker-caps": [
+              "\"-apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Pretendard Variable', 'Pretendard', system-ui, sans-serif\""
+            ],
+            "screen-title": [
+              "\"-apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Pretendard Variable', 'Pretendard', system-ui, sans-serif\""
+            ],
+            "label-md": [
+              "\"-apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Pretendard Variable', 'Pretendard', system-ui, sans-serif\""
+            ],
+            "headline": [
+              "\"-apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Pretendard Variable', 'Pretendard', system-ui, sans-serif\""
+            ],
+            "hero": [
+              "\"-apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Pretendard Variable', 'Pretendard', system-ui, sans-serif\""
+            ],
+            "mono-metric": [
+              "\"'JetBrains Mono', 'SFMono-Regular', Menlo, Consolas, ui-monospace, monospace\""
+            ],
+            "body-md": [
+              "\"-apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Pretendard Variable', 'Pretendard', system-ui, sans-serif\""
+            ],
+            "caption": [
+              "\"-apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Pretendard Variable', 'Pretendard', system-ui, sans-serif\""
+            ]
+          },
+          "fontSize": {
+            "kicker-caps": [
+              "0.6875rem",
+              {
+                "lineHeight": "1.2",
+                "letterSpacing": "0.085em",
+                "fontWeight": "700"
+              }
+            ],
+            "screen-title": [
+              "1.75rem",
+              {
+                "lineHeight": "1.12",
+                "letterSpacing": "-0.032em",
+                "fontWeight": "740"
+              }
+            ],
+            "label-md": [
+              "0.8125rem",
+              {
+                "lineHeight": "1.4",
+                "letterSpacing": "-0.01em",
+                "fontWeight": "640"
+              }
+            ],
+            "headline": [
+              "1.125rem",
+              {
+                "lineHeight": "1.24",
+                "letterSpacing": "-0.022em",
+                "fontWeight": "680"
+              }
+            ],
+            "hero": [
+              "2.25rem",
+              {
+                "lineHeight": "1.08",
+                "letterSpacing": "-0.034em",
+                "fontWeight": "750"
+              }
+            ],
+            "mono-metric": [
+              "0.8125rem",
+              {
+                "lineHeight": "1.3",
+                "letterSpacing": "0em",
+                "fontWeight": "600"
+              }
+            ],
+            "body-md": [
+              "0.9375rem",
+              {
+                "lineHeight": "1.48",
+                "letterSpacing": "-0.014em",
+                "fontWeight": "500"
+              }
+            ],
+            "caption": [
+              "0.78rem",
+              {
+                "lineHeight": "1.42",
+                "letterSpacing": "-0.008em",
+                "fontWeight": "540"
+              }
+            ]
+          }
+        }
+      }
+    }
+  </script>
+</head>
+<body class="bg-background text-on-background antialiased min-h-screen flex flex-col">
+<header class="sticky top-0 w-full z-50 bg-surface/80 dark:bg-dark-surface/80 backdrop-blur-md shadow-sm dark:shadow-none">
+<div class="flex justify-between items-center w-full px-lg max-w-full mx-auto h-16">
+<div class="flex items-center gap-xl">
+<a class="font-headline text-headline text-primary dark:text-dark-ink tracking-tight font-bold" href="#">
+          Autonomous HQ
+        </a>
+<nav class="hidden md:flex items-center gap-sm">
+<a class="px-md py-sm rounded-full font-label-md text-label-md text-on-surface-variant dark:text-dark-muted hover:bg-surface-tertiary dark:hover:bg-dark-elevated hover:text-primary dark:hover:text-dark-ink transition-all duration-200 active:scale-[0.98]" href="#">
+            Investor Public Showcase
+          </a>
+<a class="px-md py-sm rounded-full font-label-md text-label-md text-primary dark:text-dark-ink font-semibold hover:bg-surface-tertiary dark:hover:bg-dark-elevated hover:text-primary dark:hover:text-dark-ink transition-all duration-200 active:scale-[0.98]" href="#">
+            Chairman Command
+          </a>
+</nav>
+</div>
+<div class="flex items-center gap-sm">
+<span class="hidden sm:inline-flex items-center px-md py-1.5 rounded-full bg-surface-container-highest text-primary font-mono-metric text-mono-metric">
+          SEASON 04 · Q3
+        </span>
+<button aria-label="sensors" class="w-touch h-touch inline-flex items-center justify-center rounded-full text-on-surface-variant dark:text-dark-muted hover:bg-surface-tertiary dark:hover:bg-dark-elevated hover:text-primary dark:hover:text-dark-ink transition-all duration-200 active:scale-[0.98]" type="button">
+<span class="material-symbols-outlined">sensors</span>
+</button>
+<button aria-label="lock" class="w-touch h-touch inline-flex items-center justify-center rounded-full text-on-surface-variant dark:text-dark-muted hover:bg-surface-tertiary dark:hover:bg-dark-elevated hover:text-primary dark:hover:text-dark-ink transition-all duration-200 active:scale-[0.98]" type="button">
+<span class="material-symbols-outlined">lock</span>
+</button>
+</div>
+</div>
+</header>
+<main class="flex-1 w-full max-w-[1440px] mx-auto px-lg py-2xl">
+<section class="flex flex-col md:flex-row md:items-end justify-between gap-lg mb-xl">
+<div class="space-y-sm">
+<p class="font-kicker-caps text-kicker-caps text-muted">
+          ASSET SHEET · 4×4 MID-STRIDE ROSTER
+        </p>
+<h1 class="font-hero text-hero text-primary">
+          Walking Miniature Figurine Collection
+        </h1>
+</div>
+<div class="flex items-center">
+<span class="inline-flex items-center px-md py-sm rounded-full bg-surface-container-highest text-primary font-mono-metric text-mono-metric">
+          16 / 16 UNITS
+        </span>
+</div>
+</section>
+<section class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-lg">
+<article class="bg-surface-container-lowest rounded-xl p-md shadow-sm flex flex-col gap-md transition-all duration-200 hover:shadow-md">
+<div class="w-full aspect-square bg-surface-container-lowest rounded-lg overflow-hidden flex items-center justify-center">
+<img alt="anchor" class="w-full h-full object-contain" data-alt="A single 2.5D matte porcelain-clay miniature office figurine caught mid-stride walking forward in a 3/4 isometric view, one leg stepping forward, back foot lifted off the ground, arms swinging naturally. The CEO character wears a tailored charcoal double-breasted blazer and has swept black hair in luxury Korean startup attire. Isolated on pure flat solid #FFFFFF white background with no floor, no pedestal, no ground plane, and no drop shadows." src="https://lh3.googleusercontent.com/aida-public/AB6AXuAKaGRWyyuSfvkMJeNgzEi3FLB5xSY9wpBoH37pWlnepA4svoe7YUwqZaIj5YCFQJUs1aOjKQYnMyEmkYWkcQ9-rZs-iLwaJTHXCghMel2TBojYaQyOe1DxcXGZfflYh_Znep5o4QORObxTbUe-IVp7asgPLGt_tS_s-FULrJE7C5kG0AdMn-i0NWBA_gHr9z03M-5U5sSdYVEMaD1WKwN3G7pQ_vLPMNtwRgbeiQthaIraxz2sF3aqL0ZBMI4F7F0"/>
+</div>
+<div class="flex flex-col gap-xs pt-xs">
+<div class="flex items-baseline justify-between gap-sm">
+<h2 class="font-headline text-headline text-primary">anchor</h2>
+<span class="font-mono-metric text-mono-metric text-muted">01</span>
+</div>
+<p class="font-caption text-caption text-on-surface-variant">
+            CEO · charcoal double-breasted blazer, swept black hair
+          </p>
+</div>
+</article>
+<article class="bg-surface-container-lowest rounded-xl p-md shadow-sm flex flex-col gap-md transition-all duration-200 hover:shadow-md">
+<div class="w-full aspect-square bg-surface-container-lowest rounded-lg overflow-hidden flex items-center justify-center">
+<img alt="mirror" class="w-full h-full object-contain" data-alt="A single 2.5D matte porcelain-clay miniature office figurine caught mid-stride walking forward in a 3/4 isometric view, one leg stepping forward, back foot lifted off the ground, arms swinging naturally. The ARO character wears an ivory lapel trench blazer, has a sleek dark bob, and rimless glasses in luxury Korean startup attire. Isolated on pure flat solid #FFFFFF white background with no floor, no pedestal, no ground plane, and no drop shadows." src="https://lh3.googleusercontent.com/aida-public/AB6AXuBS8q0DbLaW4ejlIBRjQEnQS9VzpaqlVXWBmDeyKtwTJ2Ina6SZH_0YlIQZK62B-0CU14UfklZCJ7gdABVLOtucGke3oYlV_5cTCLO_3a3WGCcfkIfYVIh_bE1rKdN71jh0QFiOkA6kThmkr9zyLNdHLdNwiDn1ZavCJGCPlu5JYm6kB8sXEdhuca9CGM5_chGiU5is0rJT9Z32f5drxwrEwB6Lh93n-brSmjY2CNLJsYLYX0UozXxeetPTkoI1cKo"/>
+</div>
+<div class="flex flex-col gap-xs pt-xs">
+<div class="flex items-baseline justify-between gap-sm">
+<h2 class="font-headline text-headline text-primary">mirror</h2>
+<span class="font-mono-metric text-mono-metric text-muted">02</span>
+</div>
+<p class="font-caption text-caption text-on-surface-variant">
+            ARO · ivory lapel trench blazer, sleek dark bob, rimless glasses
+          </p>
+</div>
+</article>
+<article class="bg-surface-container-lowest rounded-xl p-md shadow-sm flex flex-col gap-md transition-all duration-200 hover:shadow-md">
+<div class="w-full aspect-square bg-surface-container-lowest rounded-lg overflow-hidden flex items-center justify-center">
+<img alt="forge" class="w-full h-full object-contain" data-alt="A single 2.5D matte porcelain-clay miniature office figurine caught mid-stride walking forward in a 3/4 isometric view, one leg stepping forward, back foot lifted off the ground, arms swinging naturally. The CTO character wears a tailored charcoal mockneck blazer and has neat dark hair in luxury Korean startup attire. Isolated on pure flat solid #FFFFFF white background with no floor, no pedestal, no ground plane, and no drop shadows." src="https://lh3.googleusercontent.com/aida-public/AB6AXuAWUJUhCoCRqp41hOMm6ImhLdoW9W8xy8eaL9vdo1WUyBDhtaQ6Xtf6H-6nCWNRzsFWhLJgFKNRKE8-e3qe3Pc8HGKMXnSe0kM1Tki5f3TdXpiPh2PoUXj17lTBFEzejjzjpkB04vneljxKNOMBUkq4lj3ydn_MqS7n6VOslvB9efqq9psjBwmBhUmUCe9cjeNUCsSYt_dxJu-x6F6yPu75jLU0BTNnH6SYfTO6Hlyl58R8RKehatbHyfghMTo2qd0"/>
+</div>
+<div class="flex flex-col gap-xs pt-xs">
+<div class="flex items-baseline justify-between gap-sm">
+<h2 class="font-headline text-headline text-primary">forge</h2>
+<span class="font-mono-metric text-mono-metric text-muted">03</span>
+</div>
+<p class="font-caption text-caption text-on-surface-variant">
+            CTO · charcoal mockneck blazer, neat dark hair
+          </p>
+</div>
+</article>
+<article class="bg-surface-container-lowest rounded-xl p-md shadow-sm flex flex-col gap-md transition-all duration-200 hover:shadow-md">
+<div class="w-full aspect-square bg-surface-container-lowest rounded-lg overflow-hidden flex items-center justify-center">
+<img alt="prism" class="w-full h-full object-contain" data-alt="A single 2.5D matte porcelain-clay miniature office figurine caught mid-stride walking forward in a 3/4 isometric view, one leg stepping forward, back foot lifted off the ground, arms swinging naturally. The Design character wears a tailored linen ivory cardigan and has platinum hair in luxury Korean startup attire. Isolated on pure flat solid #FFFFFF white background with no floor, no pedestal, no ground plane, and no drop shadows." src="https://lh3.googleusercontent.com/aida-public/AB6AXuBRwEKgyjlf4RhoSe6VR3n0xMzffdarr4jMppI8_K8y7nhBzbXkmxpRidG2EigfTMMwkUoGY1aNPDzdHX0qgbot6vDwlFUO1vCIx8IWEkdtLXaPyR-nrUQ1hb8GPGYt8C0nMkRkqC7hsEpVeH1RiViPQrJgCjBPV8QMo_4gNhO0QmEK3i3y1CI9HLXg88YlZGCYsW0F_hTMJkI5kqqhQs72kpfFqPmZ1Qd73oWpw59CnLXhMnQ5l5kU7JycIsc9Nbg"/>
+</div>
+<div class="flex flex-col gap-xs pt-xs">
+<div class="flex items-baseline justify-between gap-sm">
+<h2 class="font-headline text-headline text-primary">prism</h2>
+<span class="font-mono-metric text-mono-metric text-muted">04</span>
+</div>
+<p class="font-caption text-caption text-on-surface-variant">
+            Design · linen ivory cardigan, platinum hair
+          </p>
+</div>
+</article>
+<article class="bg-surface-container-lowest rounded-xl p-md shadow-sm flex flex-col gap-md transition-all duration-200 hover:shadow-md">
+<div class="w-full aspect-square bg-surface-container-lowest rounded-lg overflow-hidden flex items-center justify-center">
+<img alt="aegis" class="w-full h-full object-contain" data-alt="A single 2.5D matte porcelain-clay miniature office figurine caught mid-stride walking forward in a 3/4 isometric view, one leg stepping forward, back foot lifted off the ground, arms swinging naturally. The QC character wears a tailored slate utility overshirt and glasses in luxury Korean startup attire. Isolated on pure flat solid #FFFFFF white background with no floor, no pedestal, no ground plane, and no drop shadows." src="https://lh3.googleusercontent.com/aida-public/AB6AXuDTmZAsytNeZ2rKSxpaX4kPseQw2nYbKFCHEZNeB1ZUsJbXZgpu_pA5VBiAJBmhE74gMeuQ95xtuvNYFwn48CPQXApY3SphkowXUbONZ4zP4pomegVk7XRFTkc0QZE-irzDCRE0qthp2cTBwyyWVyf4WFcvNBe3_J6LmAVgc7D5yDOcuZ306923MUcwQOAXFtKh5EEualc9mVeEbigL1qS1HHwMg39uVtKA_u8juArS_frrbDYFuTIFRW-nqKmKLoo"/>
+</div>
+<div class="flex flex-col gap-xs pt-xs">
+<div class="flex items-baseline justify-between gap-sm">
+<h2 class="font-headline text-headline text-primary">aegis</h2>
+<span class="font-mono-metric text-mono-metric text-muted">05</span>
+</div>
+<p class="font-caption text-caption text-on-surface-variant">
+            QC · slate utility overshirt, glasses
+          </p>
+</div>
+</article>
+<article class="bg-surface-container-lowest rounded-xl p-md shadow-sm flex flex-col gap-md transition-all duration-200 hover:shadow-md">
+<div class="w-full aspect-square bg-surface-container-lowest rounded-lg overflow-hidden flex items-center justify-center">
+<img alt="canvas" class="w-full h-full object-contain" data-alt="A single 2.5D matte porcelain-clay miniature office figurine caught mid-stride walking forward in a 3/4 isometric view, one leg stepping forward, back foot lifted off the ground, arms swinging naturally. The Client character wears a monochrome knit polo and studio headphones in luxury Korean startup attire. Isolated on pure flat solid #FFFFFF white background with no floor, no pedestal, no ground plane, and no drop shadows." src="https://lh3.googleusercontent.com/aida-public/AB6AXuB3M2o-wZ7i10GoireIzq_9LxSqXeAnl5OZCG_LTjjJh9RnRp56TDNDrRyyAQiT4mu7GnKHRLJDvgv1Etg5r7pvXFt4XhWxFJG7NVNvMctED7FIQU3z90N-OTll2AzgX_BjYO-QT_9NoLK-qBTTOUu4rXU9ICOAjuYVN7_AbBWmtaE63JTaU3VxZsAh7InAktR49f9vwTOCHxdpCmNO3K2Qzl_M4ka5kKj8tiIresNW2P61XszQ2izjipT4ssDDD0w"/>
+</div>
+<div class="flex flex-col gap-xs pt-xs">
+<div class="flex items-baseline justify-between gap-sm">
+<h2 class="font-headline text-headline text-primary">canvas</h2>
+<span class="font-mono-metric text-mono-metric text-muted">06</span>
+</div>
+<p class="font-caption text-caption text-on-surface-variant">
+            Client · monochrome knit polo, studio headphones
+          </p>
+</div>
+</article>
+<article class="bg-surface-container-lowest rounded-xl p-md shadow-sm flex flex-col gap-md transition-all duration-200 hover:shadow-md">
+<div class="w-full aspect-square bg-surface-container-lowest rounded-lg overflow-hidden flex items-center justify-center">
+<img alt="vault" class="w-full h-full object-contain" data-alt="A single 2.5D matte porcelain-clay miniature office figurine caught mid-stride walking forward in a 3/4 isometric view, one leg stepping forward, back foot lifted off the ground, arms swinging naturally. The Backend character wears a tailored jet-black high-collar jacket in luxury Korean startup attire. Isolated on pure flat solid #FFFFFF white background with no floor, no pedestal, no ground plane, and no drop shadows." src="https://lh3.googleusercontent.com/aida-public/AB6AXuAjEkco9Wgp-4cezi3F5ggl18EjEWickmyteTWnGBzTuSByEN5ZnKobzLo8rbvQWNwovT8eAyskBSujaYZReBW96cwk6jbT6kOqth9VgL0cdIrT4F_FzizJSpsgTW_5m7IlQjF8YNrj9QaWrlLgF9EuNts9EFoFyT7YOSudy-6u7Yof_PPWELcZGweOcKXXJMVzlZxvDhcrE95LIH4tdhKgYwplVu9pvy8DAoT2b80W_-iZLIk5X9v1X8a_zIVP3wk"/>
+</div>
+<div class="flex flex-col gap-xs pt-xs">
+<div class="flex items-baseline justify-between gap-sm">
+<h2 class="font-headline text-headline text-primary">vault</h2>
+<span class="font-mono-metric text-mono-metric text-muted">07</span>
+</div>
+<p class="font-caption text-caption text-on-surface-variant">
+            Backend · jet-black high-collar jacket
+          </p>
+</div>
+</article>
+<article class="bg-surface-container-lowest rounded-xl p-md shadow-sm flex flex-col gap-md transition-all duration-200 hover:shadow-md">
+<div class="w-full aspect-square bg-surface-container-lowest rounded-lg overflow-hidden flex items-center justify-center">
+<img alt="voxel" class="w-full h-full object-contain" data-alt="A single 2.5D matte porcelain-clay miniature office figurine caught mid-stride walking forward in a 3/4 isometric view, one leg stepping forward, back foot lifted off the ground, arms swinging naturally. The 3D character wears a tailored heather-grey hooded workshirt in luxury Korean startup attire. Isolated on pure flat solid #FFFFFF white background with no floor, no pedestal, no ground plane, and no drop shadows." src="https://lh3.googleusercontent.com/aida-public/AB6AXuCAcUBppcOPt5C-UIBPac8SAFEe96T1v_wxe6RDxq5k03j07ZnMKv3fVtCZAGzrEGdEqEU1qETI0YNijv0HktCDxif8KGTOfLImH2FPLS0vccz33kvImZH5rCcnkxYHGv7KAE1FIIt92tFvU27QucMNI_iRBHwr1yNWGz_k4qvncrVHRko5nnqvrvR0y-c29kua1mZ6yLTLty3O___dSeUDD7-oq6RoVIQkBVZYZjKcPQdnbhXkmKYfYrQKRnZupP0"/>
+</div>
+<div class="flex flex-col gap-xs pt-xs">
+<div class="flex items-baseline justify-between gap-sm">
+<h2 class="font-headline text-headline text-primary">voxel</h2>
+<span class="font-mono-metric text-mono-metric text-muted">08</span>
+</div>
+<p class="font-caption text-caption text-on-surface-variant">
+            3D · heather-grey hooded workshirt
+          </p>
+</div>
+</article>
+<article class="bg-surface-container-lowest rounded-xl p-md shadow-sm flex flex-col gap-md transition-all duration-200 hover:shadow-md">
+<div class="w-full aspect-square bg-surface-container-lowest rounded-lg overflow-hidden flex items-center justify-center">
+<img alt="ledger" class="w-full h-full object-contain" data-alt="A single 2.5D matte porcelain-clay miniature office figurine caught mid-stride walking forward in a 3/4 isometric view, one leg stepping forward, back foot lifted off the ground, arms swinging naturally. The Finance character wears a tailored pinstripe graphite waistcoat and glasses in luxury Korean startup attire. Isolated on pure flat solid #FFFFFF white background with no floor, no pedestal, no ground plane, and no drop shadows." src="https://lh3.googleusercontent.com/aida-public/AB6AXuDpJ8nTkV9-FdqOsYF_qVSbCHrhXo6daeWWl_h1j48ospCobFc3usGS6dccXspHDaCE7Iqh6PijIPYbf-Cw3v3i4n03GFHbWNNbMDAT9VHKPjQ6XYVF35aU_6ED5Yxkxk0odBAeHqfj_NUTQ17-qMMeZg6yei71B3A6LzKPCMEOVTb0aZM5aEZK_-cuJxQOdCVSulJp7_6YWYvXT1mE-cmvILie_2eNfZBXQpngt6-7LhD7rlmK4gNPKmcee-4XJHE"/>
+</div>
+<div class="flex flex-col gap-xs pt-xs">
+<div class="flex items-baseline justify-between gap-sm">
+<h2 class="font-headline text-headline text-primary">ledger</h2>
+<span class="font-mono-metric text-mono-metric text-muted">09</span>
+</div>
+<p class="font-caption text-caption text-on-surface-variant">
+            Finance · pinstripe graphite waistcoat, glasses
+          </p>
+</div>
+</article>
+<article class="bg-surface-container-lowest rounded-xl p-md shadow-sm flex flex-col gap-md transition-all duration-200 hover:shadow-md">
+<div class="w-full aspect-square bg-surface-container-lowest rounded-lg overflow-hidden flex items-center justify-center">
+<img alt="conduit" class="w-full h-full object-contain" data-alt="A single 2.5D matte porcelain-clay miniature office figurine caught mid-stride walking forward in a 3/4 isometric view, one leg stepping forward, back foot lifted off the ground, arms swinging naturally. The Security character wears a tailored midnight turtleneck suit in luxury Korean startup attire. Isolated on pure flat solid #FFFFFF white background with no floor, no pedestal, no ground plane, and no drop shadows." src="https://lh3.googleusercontent.com/aida-public/AB6AXuA444-zjCSEAHO9vKDWWDSaJPK9Q-AluFi2SwUBSfrAvc5TA1nyXP8bz-MLNsrQ9O30x5WQJodX3GwyrDM5b77-GA_XG0Tt7aVRodpfiamrNO1Oi_FIuXTm0WGfzz22K2Z9nVRI0_tKIc9B6jA9e6iNZnhW0efDGZXORIEe2UO1CJLW1_T8CvqU-EEYm4tc7gt6zfVlHlzMddX8y7zVuccIUe71XTbmQ-y2i3UtNsPoY9jeEWQFZqFjeEAQBkSIctc"/>
+</div>
+<div class="flex flex-col gap-xs pt-xs">
+<div class="flex items-baseline justify-between gap-sm">
+<h2 class="font-headline text-headline text-primary">conduit</h2>
+<span class="font-mono-metric text-mono-metric text-muted">10</span>
+</div>
+<p class="font-caption text-caption text-on-surface-variant">
+            Security · midnight turtleneck suit
+          </p>
+</div>
+</article>
+<article class="bg-surface-container-lowest rounded-xl p-md shadow-sm flex flex-col gap-md transition-all duration-200 hover:shadow-md">
+<div class="w-full aspect-square bg-surface-container-lowest rounded-lg overflow-hidden flex items-center justify-center">
+<img alt="runway" class="w-full h-full object-contain" data-alt="A single 2.5D matte porcelain-clay miniature office figurine caught mid-stride walking forward in a 3/4 isometric view, one leg stepping forward, back foot lifted off the ground, arms swinging naturally. The Treasury character wears a tailored light stone jacket in luxury Korean startup attire. Isolated on pure flat solid #FFFFFF white background with no floor, no pedestal, no ground plane, and no drop shadows." src="https://lh3.googleusercontent.com/aida-public/AB6AXuDPN_3B9NeEsmre17FHKcVRo6wrnzm7LhHtmOAXCeaFaoqnfZvw5Mo23Gh_w0xrnnd1E_blECrBx0BSJwwUtDKQ65FbojpYA-ufRwbkqaQrP7aBgVY_bsA8hfg6npWGPuxlSMF912r39yqGptJdhYRFFSOm8zXE7m0DWz9HNr5bNYGMP2JyiugSGbMRm2XTkkJQQQyb8csbbYV2sQZiV2HuFlrFbayQzPvJUlxQ1VVriLRERPCqUEsCJ3zS6CS264w"/>
+</div>
+<div class="flex flex-col gap-xs pt-xs">
+<div class="flex items-baseline justify-between gap-sm">
+<h2 class="font-headline text-headline text-primary">runway</h2>
+<span class="font-mono-metric text-mono-metric text-muted">11</span>
+</div>
+<p class="font-caption text-caption text-on-surface-variant">
+            Treasury · light stone tailored jacket
+          </p>
+</div>
+</article>
+<article class="bg-surface-container-lowest rounded-xl p-md shadow-sm flex flex-col gap-md transition-all duration-200 hover:shadow-md">
+<div class="w-full aspect-square bg-surface-container-lowest rounded-lg overflow-hidden flex items-center justify-center">
+<img alt="pulse" class="w-full h-full object-contain" data-alt="A single 2.5D matte porcelain-clay miniature office figurine caught mid-stride walking forward in a 3/4 isometric view, one leg stepping forward, back foot lifted off the ground, arms swinging naturally. The Marketing character wears a tailored monochrome bomber jacket in luxury Korean startup attire. Isolated on pure flat solid #FFFFFF white background with no floor, no pedestal, no ground plane, and no drop shadows." src="https://lh3.googleusercontent.com/aida-public/AB6AXuCeImVETV7qGJV-sSOvVSI-2DEnvsu0ppfip77OFBO_G-Fm5tbReoY6iU1pkvw4OFNLTLYNy5BikEr7F8k2bc9G-93BC0vxnjlrKCem2FMN4w9a1_OldKOCU4YuH2__q1IiDckO8wwQgeuVlTDxhC1VrE7N41jTduWZXa1j0Y4daM706Qvqt6JXPO45c2fpcVj0ZrQEmgqm9FhoaK_kgPcsyJBXjCKIj1m-EyGvSC9G19ZucpkOW75ywTfG00wWhxg"/>
+</div>
+<div class="flex flex-col gap-xs pt-xs">
+<div class="flex items-baseline justify-between gap-sm">
+<h2 class="font-headline text-headline text-primary">pulse</h2>
+<span class="font-mono-metric text-mono-metric text-muted">12</span>
+</div>
+<p class="font-caption text-caption text-on-surface-variant">
+            Marketing · monochrome bomber
+          </p>
+</div>
+</article>
+<article class="bg-surface-container-lowest rounded-xl p-md shadow-sm flex flex-col gap-md transition-all duration-200 hover:shadow-md">
+<div class="w-full aspect-square bg-surface-container-lowest rounded-lg overflow-hidden flex items-center justify-center">
+<img alt="bridge" class="w-full h-full object-contain" data-alt="A single 2.5D matte porcelain-clay miniature office figurine caught mid-stride walking forward in a 3/4 isometric view, one leg stepping forward, back foot lifted off the ground, arms swinging naturally. The Sales character wears a slate cardigan over a crisp white shirt in luxury Korean startup attire. Isolated on pure flat solid #FFFFFF white background with no floor, no pedestal, no ground plane, and no drop shadows." src="https://lh3.googleusercontent.com/aida-public/AB6AXuBc8SIjs_Dx7-BnyECaMwWOI54EGalCieKspb44Hz6L_s9RRwcpsjUe1xIb2J1nogu3aPByfOYs8IdFcIgDkzFMaRwkHAIrJ3lMvt2kyftf4lQXxtTqlAHo3q-TCeY7JUPH6g15QGRyu9zc3za54B_jNZXwF2mHnd1hdWaoTM2byOQ6uRnDo8FoF0czUg4aUr1yfoJrF_m66w4nKl8HhnsiabuvT0y3OUN0FrLJea1kLYdz_rfzA8bXcLqOpWrTu_Y"/>
+</div>
+<div class="flex flex-col gap-xs pt-xs">
+<div class="flex items-baseline justify-between gap-sm">
+<h2 class="font-headline text-headline text-primary">bridge</h2>
+<span class="font-mono-metric text-mono-metric text-muted">13</span>
+</div>
+<p class="font-caption text-caption text-on-surface-variant">
+            Sales · slate cardigan over crisp white shirt
+          </p>
+</div>
+</article>
+<article class="bg-surface-container-lowest rounded-xl p-md shadow-sm flex flex-col gap-md transition-all duration-200 hover:shadow-md">
+<div class="w-full aspect-square bg-surface-container-lowest rounded-lg overflow-hidden flex items-center justify-center">
+<img alt="spark" class="w-full h-full object-contain" data-alt="A single 2.5D matte porcelain-clay miniature office figurine caught mid-stride walking forward in a 3/4 isometric view, one leg stepping forward, back foot lifted off the ground, arms swinging naturally. The AI Eval character wears a tailored stone-grey merino crewneck in luxury Korean startup attire. Isolated on pure flat solid #FFFFFF white background with no floor, no pedestal, no ground plane, and no drop shadows." src="https://lh3.googleusercontent.com/aida-public/AB6AXuAitfXMIA6e7DOCvtW2KlmBX8pmotxp1fQZPblQWKRwE9WMQXBUzr6I9I8WaKipPzp8cHyAm6ZMiJC0HxjQeuXRsyOTqGhPuqZ3fR65QqE3DTthoOKdB38iJOYRSN24-y9k8Sfacob1AqiCOjXI915obJMcWkCLbo-9m7XzeAbyIVu1HxUoPMxrplLVTKlWFzbWPy4haELWey6SYkKFGnHfbTM5d5QO2UGRLc75ExJh8EFs4Ri9GwSgPuKm6yTjFj8"/>
+</div>
+<div class="flex flex-col gap-xs pt-xs">
+<div class="flex items-baseline justify-between gap-sm">
+<h2 class="font-headline text-headline text-primary">spark</h2>
+<span class="font-mono-metric text-mono-metric text-muted">14</span>
+</div>
+<p class="font-caption text-caption text-on-surface-variant">
+            AI Eval · stone-grey merino crewneck
+          </p>
+</div>
+</article>
+<article class="bg-surface-container-lowest rounded-xl p-md shadow-sm flex flex-col gap-md transition-all duration-200 hover:shadow-md">
+<div class="w-full aspect-square bg-surface-container-lowest rounded-lg overflow-hidden flex items-center justify-center">
+<img alt="weaver" class="w-full h-full object-contain" data-alt="A single 2.5D matte porcelain-clay miniature office figurine caught mid-stride walking forward in a 3/4 isometric view, one leg stepping forward, back foot lifted off the ground, arms swinging naturally. The Talent character wears a tailored charcoal mandarin vest in luxury Korean startup attire. Isolated on pure flat solid #FFFFFF white background with no floor, no pedestal, no ground plane, and no drop shadows." src="https://lh3.googleusercontent.com/aida-public/AB6AXuBh7GkfGmq2guONdCIjC0xPFui-a7DO0i1g8mO-JPZcckVoJQP7CIbuGcCN4Sc9kdAYWcVp0O4iiXK3GtfAyA51lbcsRsqpEP1s4SK_L5NiTJIoTJ50f7j1j_7O2uAeakOQ6dBmZvC0XfLTQCzTY8tY-BzQfWWQMW2WnRshMckwmiyi4HmtNIZ6y50MNErFGGap3sc3QiFGfr92l5WQwtHyuL5u39fse8gs1WS_c1H8gXPq0uGndv69EAsaZtlazIU"/>
+</div>
+<div class="flex flex-col gap-xs pt-xs">
+<div class="flex items-baseline justify-between gap-sm">
+<h2 class="font-headline text-headline text-primary">weaver</h2>
+<span class="font-mono-metric text-mono-metric text-muted">15</span>
+</div>
+<p class="font-caption text-caption text-on-surface-variant">
+            Talent · charcoal mandarin vest
+          </p>
+</div>
+</article>
+<article class="bg-surface-container-lowest rounded-xl p-md shadow-sm flex flex-col gap-md transition-all duration-200 hover:shadow-md">
+<div class="w-full aspect-square bg-surface-container-lowest rounded-lg overflow-hidden flex items-center justify-center">
+<img alt="gavel" class="w-full h-full object-contain" data-alt="A single 2.5D matte porcelain-clay miniature office figurine caught mid-stride walking forward in a 3/4 isometric view, one leg stepping forward, back foot lifted off the ground, arms swinging naturally. The Audit character wears a tailored double-breasted onyx suit and has salt-and-pepper hair in luxury Korean startup attire. Isolated on pure flat solid #FFFFFF white background with no floor, no pedestal, no ground plane, and no drop shadows." src="https://lh3.googleusercontent.com/aida-public/AB6AXuAmbocwy06EyRkwe8q7GQ7_vS2pPU6ieJTBzxZzxBEAPWzMqUHAQAP46TneL8GS7CvtTJPwVwVYqY_1scsjFooyqM9lM29rqqtlI494uzpqb2fWeZA4eqyFUGDiJWirjq7RpXvne9dkYnt-RM4XmCe1C-2BByyTAAzccBGulKh3q7MG_nHD-1dBwV0YJofam-uaRWnBr5AP7xlagEZ27IswcevaLgQqLsjONnCD77QI-pcCJZ4vr_PpgOVt5jB2ULQ"/>
+</div>
+<div class="flex flex-col gap-xs pt-xs">
+<div class="flex items-baseline justify-between gap-sm">
+<h2 class="font-headline text-headline text-primary">gavel</h2>
+<span class="font-mono-metric text-mono-metric text-muted">16</span>
+</div>
+<p class="font-caption text-caption text-on-surface-variant">
+            Audit · double-breasted onyx suit, salt-and-pepper hair
+          </p>
+</div>
+</article>
+</section>
+</main>
+</body></html>

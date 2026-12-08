@@ -34,61 +34,78 @@ export function getPortraitUrl(nickname: string, skin: DevHqSkinMode): string {
   return `/assets/dev-hq/portraits/${folder}/${slug || 'anchor'}.webp`;
 }
 
-export function getSpriteUrl(nickname: string, skin: DevHqSkinMode): string {
+export type SpritePoseKind = 'seated' | 'stand' | 'walk';
+
+export function getSpriteUrl(
+  nickname: string,
+  skin: DevHqSkinMode,
+  pose: SpritePoseKind = 'stand'
+): string {
   const slug = String(nickname || '')
     .trim()
     .toLowerCase()
     .replace(/[^a-z0-9]/g, '');
   const folder = skin === 'pixel-tycoon' ? 'pixel' : 'clay';
-  return `/assets/dev-hq/sprites/${folder}/${slug || 'anchor'}.webp`;
+  const base = slug || 'anchor';
+  if (pose === 'seated') return `/assets/dev-hq/sprites/${folder}/${base}-seated.webp`;
+  if (pose === 'walk') return `/assets/dev-hq/sprites/${folder}/${base}-walk.webp`;
+  return `/assets/dev-hq/sprites/${folder}/${base}.webp`;
 }
 
-// Calibrated to the exact empty ergonomic chairs in unoccupied `stage-pixel-tycoon.webp` (Variant C)
-const PIXEL_DESK_ANCHORS: Record<string, StagePointUV> = {
+export interface DeskSeatAnchor {
+  u: number;
+  v: number;
+  facingLeft: boolean;
+  /** True when the desk surface sits in front of the character's knees from camera perspective */
+  deskInFront?: boolean;
+}
+
+// Calibrated to the exact empty ergonomic chair cushions in unoccupied `stage-pixel-empty-v2.webp` (Variant C)
+const PIXEL_DESK_ANCHORS: Record<string, DeskSeatAnchor> = {
   // Executive Triumvirate (upper-left warm wood executive suite)
-  'exec-ceo': { u: 0.145, v: 0.225 },
-  'exec-aro': { u: 0.245, v: 0.195 },
-  'exec-cto': { u: 0.295, v: 0.205 },
+  'exec-ceo': { u: 0.138, v: 0.220, facingLeft: false, deskInFront: true },
+  'exec-aro': { u: 0.242, v: 0.192, facingLeft: false, deskInFront: true },
+  'exec-cto': { u: 0.295, v: 0.205, facingLeft: true, deskInFront: true },
   // CTO 6 Departments (right dark charcoal 3D Fashion Atelier & engineering desks)
-  'dept-cto-3d-ai': { u: 0.665, v: 0.455 },
-  'dept-cto-stitch': { u: 0.745, v: 0.605 },
-  'dept-cto-client': { u: 0.798, v: 0.585 },
-  'dept-cto-backend': { u: 0.875, v: 0.515 },
-  'dept-cto-qc': { u: 0.925, v: 0.555 },
-  'dept-cto-security': { u: 0.878, v: 0.685 },
+  'dept-cto-3d-ai': { u: 0.665, v: 0.455, facingLeft: false, deskInFront: false },
+  'dept-cto-stitch': { u: 0.742, v: 0.608, facingLeft: false, deskInFront: true },
+  'dept-cto-client': { u: 0.796, v: 0.588, facingLeft: false, deskInFront: true },
+  'dept-cto-backend': { u: 0.872, v: 0.515, facingLeft: true, deskInFront: true },
+  'dept-cto-qc': { u: 0.922, v: 0.555, facingLeft: true, deskInFront: true },
+  'dept-cto-security': { u: 0.876, v: 0.688, facingLeft: false, deskInFront: true },
   // CEO 4 Direct Departments (lower-left warm wood finance & growth bay)
-  'dept-ceo-finance': { u: 0.175, v: 0.625 },
-  'dept-ceo-treasury': { u: 0.238, v: 0.585 },
-  'dept-ceo-marketing': { u: 0.168, v: 0.795 },
-  'dept-ceo-sales': { u: 0.238, v: 0.855 },
+  'dept-ceo-finance': { u: 0.174, v: 0.628, facingLeft: false, deskInFront: true },
+  'dept-ceo-treasury': { u: 0.236, v: 0.588, facingLeft: false, deskInFront: true },
+  'dept-ceo-marketing': { u: 0.166, v: 0.798, facingLeft: false, deskInFront: true },
+  'dept-ceo-sales': { u: 0.238, v: 0.858, facingLeft: false, deskInFront: true },
   // ARO 3 Departments (lower-left center audit island)
-  'dept-aro-eval': { u: 0.322, v: 0.735 },
-  'dept-aro-talent': { u: 0.368, v: 0.700 },
-  'dept-aro-audit': { u: 0.408, v: 0.770 },
+  'dept-aro-eval': { u: 0.320, v: 0.738, facingLeft: false, deskInFront: true },
+  'dept-aro-talent': { u: 0.366, v: 0.702, facingLeft: false, deskInFront: true },
+  'dept-aro-audit': { u: 0.408, v: 0.772, facingLeft: true, deskInFront: true },
 };
 
-// Calibrated to the exact empty matte-white chairs in unoccupied `stage-clay-diorama.webp` (Variant D)
-const CLAY_DESK_ANCHORS: Record<string, StagePointUV> = {
-  // Executive Triumvirate (upper executive workstations)
-  'exec-ceo': { u: 0.415, v: 0.245 },
-  'exec-aro': { u: 0.468, v: 0.198 },
-  'exec-cto': { u: 0.540, v: 0.160 },
+// Calibrated to the exact empty matte-white chair cushions in unoccupied `stage-clay-empty-v2.webp` (Variant D)
+const CLAY_DESK_ANCHORS: Record<string, DeskSeatAnchor> = {
+  // Executive Triumvirate (upper executive workstations — seated squarely on white chairs)
+  'exec-ceo': { u: 0.386, v: 0.262, facingLeft: false, deskInFront: true },
+  'exec-aro': { u: 0.456, v: 0.205, facingLeft: true, deskInFront: true },
+  'exec-cto': { u: 0.530, v: 0.162, facingLeft: true, deskInFront: true },
   // CTO 6 Departments (left fashion atelier + right dual-monitor engineering wing)
-  'dept-cto-3d-ai': { u: 0.188, v: 0.490 },
-  'dept-cto-stitch': { u: 0.262, v: 0.520 },
-  'dept-cto-client': { u: 0.728, v: 0.410 },
-  'dept-cto-backend': { u: 0.792, v: 0.370 },
-  'dept-cto-qc': { u: 0.818, v: 0.500 },
-  'dept-cto-security': { u: 0.872, v: 0.460 },
+  'dept-cto-3d-ai': { u: 0.188, v: 0.490, facingLeft: false, deskInFront: false },
+  'dept-cto-stitch': { u: 0.262, v: 0.520, facingLeft: false, deskInFront: false },
+  'dept-cto-client': { u: 0.738, v: 0.422, facingLeft: true, deskInFront: true },
+  'dept-cto-backend': { u: 0.798, v: 0.382, facingLeft: true, deskInFront: true },
+  'dept-cto-qc': { u: 0.822, v: 0.512, facingLeft: true, deskInFront: true },
+  'dept-cto-security': { u: 0.876, v: 0.472, facingLeft: true, deskInFront: true },
   // CEO 4 Direct Departments (lower-right office & lower-left sunlit lounge)
-  'dept-ceo-finance': { u: 0.835, v: 0.660 },
-  'dept-ceo-treasury': { u: 0.885, v: 0.630 },
-  'dept-ceo-marketing': { u: 0.358, v: 0.800 },
-  'dept-ceo-sales': { u: 0.445, v: 0.858 },
-  // ARO 3 Departments (center-lower lounge & bar bay)
-  'dept-aro-eval': { u: 0.498, v: 0.725 },
-  'dept-aro-talent': { u: 0.585, v: 0.818 },
-  'dept-aro-audit': { u: 0.625, v: 0.842 },
+  'dept-ceo-finance': { u: 0.835, v: 0.665, facingLeft: false, deskInFront: true },
+  'dept-ceo-treasury': { u: 0.885, v: 0.635, facingLeft: true, deskInFront: true },
+  'dept-ceo-marketing': { u: 0.352, v: 0.805, facingLeft: false, deskInFront: false },
+  'dept-ceo-sales': { u: 0.445, v: 0.858, facingLeft: true, deskInFront: false },
+  // ARO 3 Departments (center-lower lounge & bar stools)
+  'dept-aro-eval': { u: 0.492, v: 0.735, facingLeft: false, deskInFront: true },
+  'dept-aro-talent': { u: 0.585, v: 0.822, facingLeft: false, deskInFront: true },
+  'dept-aro-audit': { u: 0.625, v: 0.846, facingLeft: false, deskInFront: true },
 };
 
 export const BOARDROOM_CENTER_UV: Record<DevHqSkinMode, StagePointUV> = {
@@ -101,9 +118,14 @@ export const ESPRESSO_CENTER_UV: Record<DevHqSkinMode, StagePointUV> = {
   'clay-diorama': { u: 0.610, v: 0.785 },
 };
 
-export function getActorDeskUV(actorId: string, skin: DevHqSkinMode): StagePointUV {
+export function getActorDeskAnchor(actorId: string, skin: DevHqSkinMode): DeskSeatAnchor {
   const table = skin === 'pixel-tycoon' ? PIXEL_DESK_ANCHORS : CLAY_DESK_ANCHORS;
-  return table[actorId] ?? { u: 0.5, v: 0.5 };
+  return table[actorId] ?? { u: 0.5, v: 0.5, facingLeft: false, deskInFront: false };
+}
+
+export function getActorDeskUV(actorId: string, skin: DevHqSkinMode): StagePointUV {
+  const anchor = getActorDeskAnchor(actorId, skin);
+  return { u: anchor.u, v: anchor.v };
 }
 
 export function getBoardroomSeatUV(draftOrder: number, skin: DevHqSkinMode): StagePointUV {
@@ -260,6 +282,7 @@ export interface StageActorPose {
   u: number;
   v: number;
   facingLeft: boolean;
+  deskInFront?: boolean;
 }
 
 /**
@@ -272,7 +295,8 @@ export function resolveActorStagePose(
   allActors: readonly SimActor[],
   skin: DevHqSkinMode
 ): StageActorPose {
-  const home = getActorDeskUV(actor.id, skin);
+  const anchor = getActorDeskAnchor(actor.id, skin);
+  const home = { u: anchor.u, v: anchor.v };
   const homeNode = getActorHomeWaypointId(actor.id, skin);
   const boardNode = skin === 'pixel-tycoon' ? 'DOOR_BOARD' : 'CLAY_BOARD_DOOR';
   const cafeNode = skin === 'pixel-tycoon' ? 'DOOR_ESPRESSO' : 'CLAY_LOUNGE_HALL';
@@ -284,7 +308,7 @@ export function resolveActorStagePose(
   if (actor.state === 'COUNCIL_VOTE') {
     const seat = getBoardroomSeatUV(actor.leader.draftOrder, skin);
     const center = BOARDROOM_CENTER_UV[skin];
-    return { u: seat.u, v: seat.v, facingLeft: seat.u > center.u };
+    return { u: seat.u, v: seat.v, facingLeft: seat.u > center.u, deskInFront: seat.v < center.v };
   }
   if (actor.state === 'WALKING_TO_BOARDROOM') {
     const seat = getBoardroomSeatUV(actor.leader.draftOrder, skin);
@@ -332,7 +356,7 @@ export function resolveActorStagePose(
       return interpolatePolyline(poly, moveFrac);
     }
   }
-  return { u: home.u, v: home.v, facingLeft: actor.leader.character.facing === 'NW' || actor.leader.character.facing === 'SW' };
+  return { u: home.u, v: home.v, facingLeft: anchor.facingLeft, deskInFront: anchor.deskInFront };
 }
 
 export function resolveActorStageUV(
@@ -473,10 +497,11 @@ export function getCachedPortraitImage(
 
 export function getCachedSpriteImage(
   nickname: string,
-  skin: DevHqSkinMode
+  skin: DevHqSkinMode,
+  pose: SpritePoseKind = 'stand'
 ): HTMLImageElement | null {
   if (typeof Image === 'undefined') return null;
-  const url = getSpriteUrl(nickname, skin);
+  const url = getSpriteUrl(nickname, skin, pose);
   let img = imageCache.get(url);
   if (!img) {
     img = new Image();
@@ -484,5 +509,9 @@ export function getCachedSpriteImage(
     img.src = url;
     imageCache.set(url, img);
   }
-  return img.complete && img.naturalWidth > 0 ? img : null;
+  if (img.complete && img.naturalWidth > 0) return img;
+  if (pose !== 'stand') {
+    return getCachedSpriteImage(nickname, skin, 'stand');
+  }
+  return null;
 }

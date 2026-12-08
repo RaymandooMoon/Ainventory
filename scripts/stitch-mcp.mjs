@@ -172,13 +172,31 @@ async function main() {
       process.exit(1);
     }
     const parsedArgs = arg2 ? JSON.parse(arg2) : {};
-    const res = await mcpRpc('tools/call', { name: arg1, arguments: parsedArgs }, 3);
-    if (res?.error) {
-      console.error(JSON.stringify(res.error, null, 2));
-      process.exit(1);
+    const { emitAgentPulse } = await import('./agent-pulse.mjs');
+    const sessionId = `stitch-${arg1}-${Date.now()}`;
+    const pulseBase = {
+      sessionId,
+      actorIds: ['dept-cto-stitch', 'exec-cto'],
+      collaboratorId: 'exec-cto',
+      source: 'STITCH_MCP',
+      titlePublicKo: 'Prism · 디자인 시안 및 에셋 생성 중',
+      titlePublicEn: 'Prism · Generating Stitch design assets',
+      detailKo: `Stitch MCP 실행 중 (${arg1})`,
+      detailEn: `Running Stitch MCP (${arg1})`,
+      ttlSec: 180,
+    };
+    void emitAgentPulse({ ...pulseBase, action: 'START' });
+    try {
+      const res = await mcpRpc('tools/call', { name: arg1, arguments: parsedArgs }, 3);
+      if (res?.error) {
+        console.error(JSON.stringify(res.error, null, 2));
+        process.exit(1);
+      }
+      console.log(JSON.stringify(res?.result ?? res, null, 2));
+      return;
+    } finally {
+      await emitAgentPulse({ ...pulseBase, action: 'COMPLETE' });
     }
-    console.log(JSON.stringify(res?.result ?? res, null, 2));
-    return;
   }
 
   console.error(`Unknown command: ${cmd}`);

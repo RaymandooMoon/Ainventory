@@ -163,7 +163,7 @@ export const DevHqApp: React.FC = () => {
       if (document.visibilityState === 'visible') {
         void fetchHqState(undefined, controller.signal);
       }
-    }, 30_000);
+    }, 5_000);
     return () => {
       window.clearInterval(pollTimer);
       controller.abort();

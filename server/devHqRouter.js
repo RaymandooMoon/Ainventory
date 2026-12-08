@@ -175,11 +175,66 @@ async function fetchGithubLiveSignals({ env = process.env, fetchImpl = fetch } =
   return liveGithubOpsCache;
 }
 
+const ALLOWED_TELEMETRY_SOURCES = new Set(['STITCH_MCP', 'AGENT_TASK', 'SUBAGENT']);
+const ALLOWED_TELEMETRY_ACTIONS = new Set(['START', 'HEARTBEAT', 'COMPLETE']);
+
+function scrubTelemetryText(input, maxLen = 96) {
+  return String(input || '')
+    .replace(/[\r\n\u0000-\u001f]+/g, ' ')
+    .replace(/Bearer\s+[A-Za-z0-9._~+/=-]{8,}/gi, '[REDACTED]')
+    .replace(/\b(?:sk|pk|re|ghp|gho|ghu|AIza)[A-Za-z0-9_-]{10,}\b/g, '[REDACTED]')
+    .replace(/\/(?:home|Users|opt|etc|var)\/[^\s'"]+/g, '[workspace]')
+    .trim()
+    .slice(0, maxLen);
+}
+
 async function collectRealCompanyOperations({ db, env, fetchImpl, isChairman }) {
   const nowMs = Date.now();
   const ACTIVE_WINDOW_MS = 15 * 60 * 1000; // 15 minutes real work window
   const activeTasks = [];
   const recentCompletedTasks = [];
+
+  // 0. Real-Time Agent & MCP Live Telemetry Sessions (RES-006 ~ RES-008, strict TTL auto-expiry)
+  if (db && typeof db.prepare === 'function') {
+    try {
+      await db
+        .prepare(`UPDATE dev_hq_live_sessions SET status = 'EXPIRED' WHERE status = 'ACTIVE' AND expires_at_ms <= ?`)
+        .run(nowMs);
+      const liveRows = await db
+        .prepare(
+          `SELECT session_id, actor_ids_json, collaborator_id, source, status,
+                  title_public_ko, title_public_en, detail_chairman_ko, detail_chairman_en,
+                  updated_at_ms, expires_at_ms
+           FROM dev_hq_live_sessions
+           WHERE status = 'ACTIVE' AND expires_at_ms > ?
+           ORDER BY updated_at_ms DESC
+           LIMIT 8`
+        )
+        .all(nowMs);
+      for (const row of Array.isArray(liveRows) ? liveRows : []) {
+        let actorIds = [];
+        try {
+          const parsed = JSON.parse(String(row.actor_ids_json || '[]'));
+          if (Array.isArray(parsed)) actorIds = parsed.map((x) => String(x)).filter(Boolean);
+        } catch {
+          actorIds = [];
+        }
+        if (actorIds.length === 0) continue;
+        activeTasks.push({
+          id: `live-${row.session_id}`,
+          source: String(row.source || 'AGENT_TASK'),
+          status: 'ACTIVE',
+          actorIds,
+          collaboratorId: row.collaborator_id ? String(row.collaborator_id) : null,
+          titleKo: isChairman ? String(row.detail_chairman_ko || row.title_public_ko) : String(row.title_public_ko),
+          titleEn: isChairman ? String(row.detail_chairman_en || row.title_public_en) : String(row.title_public_en),
+          timestamp: new Date(Number(row.updated_at_ms || nowMs)).toISOString(),
+        });
+      }
+    } catch {
+      // Safe fallback if table not yet created
+    }
+  }
 
   // 1. Real GitHub Actions & Commits
   const gh = await fetchGithubLiveSignals({ env, fetchImpl });
@@ -320,7 +375,20 @@ export async function ensureDevHqTables(db) {
       issued_by_email TEXT NOT NULL,
       email_dispatched INTEGER NOT NULL DEFAULT 0,
       created_at TEXT NOT NULL DEFAULT (datetime('now'))
-    )
+    );
+    CREATE TABLE IF NOT EXISTS dev_hq_live_sessions (
+      session_id TEXT PRIMARY KEY,
+      actor_ids_json TEXT NOT NULL,
+      collaborator_id TEXT,
+      source TEXT NOT NULL,
+      status TEXT NOT NULL DEFAULT 'ACTIVE',
+      title_public_ko TEXT NOT NULL,
+      title_public_en TEXT NOT NULL,
+      detail_chairman_ko TEXT NOT NULL,
+      detail_chairman_en TEXT NOT NULL,
+      updated_at_ms INTEGER NOT NULL,
+      expires_at_ms INTEGER NOT NULL
+    );
   `);
   initializedHqDbs.add(db);
 }
@@ -775,6 +843,143 @@ export function registerDevHqRoutes(
       directive,
       reportChannel,
       emailResult,
+    });
+  });
+
+  // Real-time Agent & MCP Telemetry Ingest Endpoint (RES-006 ~ RES-008, CISA Fail-Closed)
+  router.post('/dev-hq/agent-telemetry', async (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    await ensureDevHqTables(db);
+
+    const configuredTelemetryToken = String(env.DEV_HQ_AGENT_TELEMETRY_TOKEN || '').trim();
+    const configuredChairmanToken = String(env.DEV_HQ_CHAIRMAN_TOKEN || '').trim();
+    const headerToken = String(req.headers?.['x-agent-telemetry-token'] || '').trim();
+    const authHeader = String(req.headers?.authorization || '').trim();
+    const bearerToken = authHeader.toLowerCase().startsWith('bearer ')
+      ? authHeader.slice(7).trim()
+      : '';
+    const providedToken = headerToken || bearerToken;
+
+    const tokenValid =
+      (configuredTelemetryToken.length >= 24 &&
+        verifyConstantTimeToken(providedToken, configuredTelemetryToken)) ||
+      (configuredChairmanToken.length >= 24 &&
+        verifyConstantTimeToken(providedToken, configuredChairmanToken));
+
+    if (!tokenValid) {
+      return res.status(403).json({
+        ok: false,
+        code: 'TELEMETRY_AUTH_REQUIRED',
+        error: '유효한 에이전트 텔레메트리 인증 토큰이 필요합니다.',
+      });
+    }
+
+    if (db) {
+      const rl = await consumeDistributedRateLimit(db, 'devhq-telemetry:global', {
+        maxCount: 120,
+        windowMs: 10 * 60 * 1000,
+      });
+      if (rl && rl.allowed === false) {
+        return res.status(429).json({
+          ok: false,
+          code: 'RATE_LIMITED',
+          error: '텔레메트리 요청 한도를 초과했습니다.',
+        });
+      }
+    }
+
+    const sessionId = String(req.body?.sessionId || '')
+      .replace(/[^a-zA-Z0-9._:-]/g, '')
+      .slice(0, 64);
+    const action = String(req.body?.action || 'START').trim().toUpperCase();
+    const source = String(req.body?.source || 'AGENT_TASK').trim().toUpperCase();
+
+    if (!sessionId || !ALLOWED_TELEMETRY_ACTIONS.has(action) || !ALLOWED_TELEMETRY_SOURCES.has(source)) {
+      return res.status(400).json({
+        ok: false,
+        code: 'INVALID_TELEMETRY_PAYLOAD',
+        error: '유효하지 않은 텔레메트리 요청 형식입니다.',
+      });
+    }
+
+    const nowMs = Date.now();
+    if (action === 'COMPLETE') {
+      await db
+        .prepare(
+          `UPDATE dev_hq_live_sessions
+           SET status = 'COMPLETED', updated_at_ms = ?, expires_at_ms = ?
+           WHERE session_id = ?`
+        )
+        .run(nowMs, nowMs, sessionId);
+      return res.status(200).json({ ok: true, sessionId, status: 'COMPLETED' });
+    }
+
+    const rawActors = Array.isArray(req.body?.actorIds) ? req.body.actorIds : [];
+    const actorIds = rawActors
+      .map((id) => String(id || '').replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 32))
+      .filter(Boolean)
+      .slice(0, 8);
+    if (actorIds.length === 0) {
+      return res.status(400).json({
+        ok: false,
+        code: 'ACTOR_IDS_REQUIRED',
+        error: '최소 1명 이상의 담당자 ID가 필요합니다.',
+      });
+    }
+
+    const collaboratorId = req.body?.collaboratorId
+      ? String(req.body.collaboratorId).replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 32)
+      : null;
+    const ttlSec = Math.min(300, Math.max(30, Number(req.body?.ttlSec) || 180));
+    const expiresAtMs = nowMs + ttlSec * 1000;
+
+    const titlePublicKo =
+      scrubTelemetryText(req.body?.titlePublicKo, 64) || '부서 실무 자동화 작업 수행 중';
+    const titlePublicEn =
+      scrubTelemetryText(req.body?.titlePublicEn, 64) || 'Department live task in progress';
+    const detailChairmanKo =
+      scrubTelemetryText(req.body?.detailKo || req.body?.titlePublicKo, 120) || titlePublicKo;
+    const detailChairmanEn =
+      scrubTelemetryText(req.body?.detailEn || req.body?.titlePublicEn, 120) || titlePublicEn;
+
+    await db
+      .prepare(
+        `INSERT INTO dev_hq_live_sessions
+         (session_id, actor_ids_json, collaborator_id, source, status,
+          title_public_ko, title_public_en, detail_chairman_ko, detail_chairman_en,
+          updated_at_ms, expires_at_ms)
+         VALUES (?, ?, ?, ?, 'ACTIVE', ?, ?, ?, ?, ?, ?)
+         ON CONFLICT(session_id) DO UPDATE SET
+           actor_ids_json = excluded.actor_ids_json,
+           collaborator_id = excluded.collaborator_id,
+           source = excluded.source,
+           status = 'ACTIVE',
+           title_public_ko = excluded.title_public_ko,
+           title_public_en = excluded.title_public_en,
+           detail_chairman_ko = excluded.detail_chairman_ko,
+           detail_chairman_en = excluded.detail_chairman_en,
+           updated_at_ms = excluded.updated_at_ms,
+           expires_at_ms = excluded.expires_at_ms`
+      )
+      .run(
+        sessionId,
+        JSON.stringify(actorIds),
+        collaboratorId,
+        source,
+        titlePublicKo,
+        titlePublicEn,
+        detailChairmanKo,
+        detailChairmanEn,
+        nowMs,
+        expiresAtMs
+      );
+
+    return res.status(200).json({
+      ok: true,
+      sessionId,
+      status: 'ACTIVE',
+      actorIds,
+      expiresAt: new Date(expiresAtMs).toISOString(),
     });
   });
 }

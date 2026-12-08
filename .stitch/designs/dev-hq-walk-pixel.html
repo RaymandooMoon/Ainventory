@@ -1,0 +1,525 @@
+<!DOCTYPE html>
+
+<html lang="en"><head>
+<meta charset="utf-8"/>
+<meta content="width=device-width, initial-scale=1.0" name="viewport"/>
+<title>iNVTRY Corp. (/dev) — Walking Character Sprite Asset Sheet Gallery</title>
+<link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&amp;display=swap" rel="stylesheet"/>
+<link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@500;600&amp;display=swap" rel="stylesheet"/>
+<link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&amp;display=swap" rel="stylesheet"/>
+<script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+<script id="tailwind-config">
+    tailwind.config = {
+      darkMode: "class",
+      theme: {
+        extend: {
+          "colors": {
+            "dark-elevated": "#1C1C1F",
+            "info": "#1D4ED8",
+            "inverse-primary": "#c8c6c8",
+            "outline": "#77767b",
+            "canvas": "#FAFBFD",
+            "tertiary-fixed": "#ebe0de",
+            "background": "#fdf8f8",
+            "dark-surface": "#161618",
+            "on-secondary": "#ffffff",
+            "dark-ink": "#F5F5F7",
+            "atelier-cyclorama": "#F4F0E8",
+            "tertiary-container": "#211c1b",
+            "info-surface": "#EFF6FF",
+            "tertiary": "#040302",
+            "secondary-fixed": "#e4e2e5",
+            "error-container": "#ffdad6",
+            "on-background": "#1c1b1b",
+            "tertiary-fixed-dim": "#cec4c2",
+            "primary": "#030304",
+            "primary-fixed": "#e4e2e4",
+            "surface-container-highest": "#e5e2e1",
+            "on-secondary-fixed": "#1b1b1e",
+            "error": "#ba1a1a",
+            "surface-container": "#f1edec",
+            "surface-variant": "#e5e2e1",
+            "atelier-sand": "#D8C3A5",
+            "dark-canvas": "#000000",
+            "on-tertiary-fixed": "#1f1a19",
+            "primary-fixed-dim": "#c8c6c8",
+            "on-primary": "#ffffff",
+            "surface-bright": "#fdf8f8",
+            "on-error-container": "#93000a",
+            "on-secondary-fixed-variant": "#464649",
+            "inverse-on-surface": "#f4f0ef",
+            "atelier-ink-light": "#1D1C1A",
+            "on-error": "#ffffff",
+            "surface-tertiary": "#E8E8ED",
+            "surface-tint": "#5f5e60",
+            "secondary-fixed-dim": "#c7c6c9",
+            "on-tertiary": "#ffffff",
+            "on-primary-container": "#868587",
+            "secondary": "#5e5e61",
+            "muted": "#6E6E73",
+            "atelier-packshot": "#F7F7F5",
+            "on-primary-fixed-variant": "#474649",
+            "success": "#065F46",
+            "on-tertiary-container": "#8c8382",
+            "primary-container": "#1d1d1f",
+            "secondary-container": "#e1dfe2",
+            "outline-variant": "#c7c6ca",
+            "danger-surface": "#FEF2F2",
+            "on-tertiary-fixed-variant": "#4c4544",
+            "atelier-obsidian": "#141413",
+            "on-secondary-container": "#626265",
+            "on-surface": "#1c1b1b",
+            "success-surface": "#ECFDF5",
+            "surface-container-lowest": "#ffffff",
+            "surface-dim": "#ddd9d9",
+            "surface-container-high": "#ebe7e7",
+            "on-surface-variant": "#46464a",
+            "surface": "#F5F5F7",
+            "on-primary-fixed": "#1b1b1d",
+            "danger": "#B91C1C",
+            "surface-container-low": "#f7f3f2",
+            "dark-muted": "#AEAEB2",
+            "inverse-surface": "#313030"
+          },
+          "borderRadius": {
+            "DEFAULT": "0.25rem",
+            "lg": "0.5rem",
+            "xl": "0.75rem",
+            "full": "9999px"
+          },
+          "spacing": {
+            "sm": "8px",
+            "space-lg": "24px",
+            "space-md": "16px",
+            "md": "16px",
+            "xs": "4px",
+            "gutter": "16px",
+            "space-xl": "32px",
+            "touch": "48px",
+            "space-2xl": "40px",
+            "space-xs": "4px",
+            "lg": "24px",
+            "margin": "24px",
+            "2xl": "40px",
+            "space-sm": "8px",
+            "xl": "32px"
+          },
+          "fontFamily": {
+            "body-md": [
+              "\"-apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Pretendard Variable', 'Pretendard', system-ui, sans-serif\""
+            ],
+            "headline": [
+              "\"-apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Pretendard Variable', 'Pretendard', system-ui, sans-serif\""
+            ],
+            "caption": [
+              "\"-apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Pretendard Variable', 'Pretendard', system-ui, sans-serif\""
+            ],
+            "mono-metric": [
+              "\"'JetBrains Mono', 'SFMono-Regular', Menlo, Consolas, ui-monospace, monospace\""
+            ],
+            "screen-title": [
+              "\"-apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Pretendard Variable', 'Pretendard', system-ui, sans-serif\""
+            ],
+            "hero": [
+              "\"-apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Pretendard Variable', 'Pretendard', system-ui, sans-serif\""
+            ],
+            "kicker-caps": [
+              "\"-apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Pretendard Variable', 'Pretendard', system-ui, sans-serif\""
+            ],
+            "label-md": [
+              "\"-apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Pretendard Variable', 'Pretendard', system-ui, sans-serif\""
+            ]
+          },
+          "fontSize": {
+            "body-md": [
+              "0.9375rem",
+              {
+                "lineHeight": "1.48",
+                "letterSpacing": "-0.014em",
+                "fontWeight": "500"
+              }
+            ],
+            "headline": [
+              "1.125rem",
+              {
+                "lineHeight": "1.24",
+                "letterSpacing": "-0.022em",
+                "fontWeight": "680"
+              }
+            ],
+            "caption": [
+              "0.78rem",
+              {
+                "lineHeight": "1.42",
+                "letterSpacing": "-0.008em",
+                "fontWeight": "540"
+              }
+            ],
+            "mono-metric": [
+              "0.8125rem",
+              {
+                "lineHeight": "1.3",
+                "letterSpacing": "0em",
+                "fontWeight": "600"
+              }
+            ],
+            "screen-title": [
+              "1.75rem",
+              {
+                "lineHeight": "1.12",
+                "letterSpacing": "-0.032em",
+                "fontWeight": "740"
+              }
+            ],
+            "hero": [
+              "2.25rem",
+              {
+                "lineHeight": "1.08",
+                "letterSpacing": "-0.034em",
+                "fontWeight": "750"
+              }
+            ],
+            "kicker-caps": [
+              "0.6875rem",
+              {
+                "lineHeight": "1.2",
+                "letterSpacing": "0.085em",
+                "fontWeight": "700"
+              }
+            ],
+            "label-md": [
+              "0.8125rem",
+              {
+                "lineHeight": "1.4",
+                "letterSpacing": "-0.01em",
+                "fontWeight": "640"
+              }
+            ]
+          }
+        },
+      },
+    }
+  </script>
+<style>
+    .material-symbols-outlined {
+      font-variation-settings: 'FILL' 0, 'wght' 500, 'GRAD' 0, 'opsz' 20;
+    }
+    @keyframes sprite-bob {
+      0%, 100% { transform: translateY(0px); }
+      50% { transform: translateY(-3px); }
+    }
+    .sprite-walking {
+      animation: sprite-bob 0.6s steps(2, end) infinite;
+    }
+    .sprite-fast {
+      animation: sprite-bob 0.3s steps(2, end) infinite;
+    }
+  </style>
+</head>
+<body class="bg-background text-on-background antialiased min-h-screen">
+<header class="fixed top-0 left-0 w-full z-50 flex justify-between items-center px-6 py-2 bg-surface-container/90 dark:bg-dark-surface/90 backdrop-blur-md shadow-sm dark:shadow-none">
+<div class="flex items-center gap-3">
+<span class="font-headline text-headline text-primary dark:text-dark-ink tracking-tight font-bold">iNVTRY Corp. (/dev)</span>
+</div>
+<div class="flex items-center gap-2">
+<div class="flex items-center gap-1 bg-surface-container-low rounded-full p-1">
+<button aria-label="Pause cycle" class="w-8 h-8 rounded-full flex items-center justify-center text-on-surface-variant hover:bg-surface-container-high hover:text-primary active:scale-95 transition-all duration-150" id="btn-pause" type="button">
+<span class="material-symbols-outlined text-[18px]">pause</span>
+</button>
+<button aria-label="Play cycle" class="w-8 h-8 rounded-full flex items-center justify-center bg-surface-container-lowest text-primary font-semibold shadow-sm active:scale-95 transition-all duration-150" id="btn-play" type="button">
+<span class="material-symbols-outlined text-[18px]" style="font-variation-settings: 'FILL' 1;">play_arrow</span>
+</button>
+<button aria-label="Fast forward cycle" class="w-8 h-8 rounded-full flex items-center justify-center text-on-surface-variant hover:bg-surface-container-high hover:text-primary active:scale-95 transition-all duration-150" id="btn-ff" type="button">
+<span class="material-symbols-outlined text-[18px]">fast_forward</span>
+</button>
+</div>
+<button class="flex items-center gap-2 px-4 py-2 rounded-full bg-primary text-on-primary font-label-md text-label-md hover:bg-primary-container active:scale-95 transition-all duration-150" id="btn-lock" type="button">
+<span class="material-symbols-outlined text-[16px]">lock</span>
+<span>Governance Lock</span>
+</button>
+</div>
+</header>
+<main class="max-w-7xl mx-auto px-6 pt-24 pb-16">
+<section class="flex flex-col lg:flex-row lg:items-end justify-between gap-6 mb-10">
+<div class="space-y-2">
+<p class="font-kicker-caps text-kicker-caps text-muted">ASSET SHEET · 16-BIT ISOMETRIC WALKING CYCLE</p>
+<h1 class="font-screen-title text-screen-title text-primary">Walking Character Sprite Asset Sheet Gallery</h1>
+</div>
+<div class="flex flex-wrap items-center gap-2">
+<span class="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-surface-container text-primary font-mono-metric text-mono-metric">
+<span class="w-2 h-2 rounded-full bg-success"></span>
+          16 / 16 WALKING
+        </span>
+<span class="inline-flex items-center px-3.5 py-1.5 rounded-full bg-surface-container-lowest text-on-surface-variant font-mono-metric text-mono-metric shadow-sm">
+          #FFFFFF ISOLATED
+        </span>
+<span class="inline-flex items-center px-3.5 py-1.5 rounded-full bg-surface-container text-on-surface-variant font-mono-metric text-mono-metric">
+          4×4 GRID
+        </span>
+</div>
+</section>
+<section aria-label="16-Bit Isometric Walking Sprite Grid" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+<!-- 01. anchor -->
+<article class="bg-surface-container-lowest rounded-xl p-4 shadow-sm hover:shadow-md transition-shadow duration-200 flex flex-col">
+<div class="aspect-square w-full bg-surface-container-lowest rounded-lg flex items-center justify-center overflow-hidden p-4">
+<img alt="anchor" class="w-full h-full object-contain sprite-walking" data-alt="A crisp 16-bit Kairosoft-style isometric chibi pixel-art office character caught mid-stride walking forward in a 3/4 isometric view with one leg stepping forward, back heel lifted, and arms swinging naturally. The CEO character wears a tailored dark double-breasted blazer in monochrome luxury Korean tech attire with neatly swept black hair. Strictly isolated on a pure flat solid #FFFFFF white background with no floor, no shadows, and no ground tiles." src="https://lh3.googleusercontent.com/aida-public/AB6AXuDoNMaXYlX6UsI_rREWMjOuy7ILo67kOlMC5dfFABnPUp_Ysn_9Gg-9SGEYHqqnhCNcFZt8iPkOCSV6aghgxRGKcOejB8NET9a_j-olgurl1pnEoMgIGpfua8Sycz3g-5Dh5K30yPLMbVH70p5y3AntKEJvkOJlxAGQ2npLZ3yPNkFppfR7a7R0dtflVsRyzKPfY0FbmwZ9-lU4DasLE9xz9aHNRKaLOszXQlejZa0Q7uWkzOfWa-qFwjFQXz2uFqc"/>
+</div>
+<div class="pt-3 mt-2 flex items-baseline justify-between gap-2">
+<div class="flex items-center gap-2">
+<span class="font-mono-metric text-mono-metric text-muted">01</span>
+<span class="font-label-md text-label-md text-primary">anchor</span>
+</div>
+<span class="font-mono-metric text-mono-metric text-on-surface-variant">CEO</span>
+</div>
+<p class="font-caption text-caption text-muted mt-1">Dark double-breasted blazer, swept black hair</p>
+</article>
+<!-- 02. mirror -->
+<article class="bg-surface-container-lowest rounded-xl p-4 shadow-sm hover:shadow-md transition-shadow duration-200 flex flex-col">
+<div class="aspect-square w-full bg-surface-container-lowest rounded-lg flex items-center justify-center overflow-hidden p-4">
+<img alt="mirror" class="w-full h-full object-contain sprite-walking" data-alt="A crisp 16-bit Kairosoft-style isometric chibi pixel-art office character caught mid-stride walking forward in a 3/4 isometric view with one leg stepping forward, back heel lifted, and arms swinging naturally. The ARO character wears an ivory lapel trench blazer in monochrome luxury Korean tech attire with dark bob hair and silver rimless glasses. Strictly isolated on a pure flat solid #FFFFFF white background with no floor, no shadows, and no ground tiles." src="https://lh3.googleusercontent.com/aida-public/AB6AXuBi2QP936ng7z_4K8mv4aTaWlqoMccAAvXzHnbWq6MKhLmDy4qeFwbppfyn1XlAV2NpON6AogOsGM4JQ_8tmGapAIjNb_O3z8CmhTugfMSrkQenyJG2-mBQC3o7W557ePMMY0GIjAtXwgAU3ufGG2Joslr6YOvgx-ZBtyAFJzeXnyXr0bZjkN4eybCENA2iMnz4N1dD3LnxIsqsRRrpt4rjuxQCNFqjK4EYYXtAWOrxDNf7qaowDooOI871Vqh8j3w"/>
+</div>
+<div class="pt-3 mt-2 flex items-baseline justify-between gap-2">
+<div class="flex items-center gap-2">
+<span class="font-mono-metric text-mono-metric text-muted">02</span>
+<span class="font-label-md text-label-md text-primary">mirror</span>
+</div>
+<span class="font-mono-metric text-mono-metric text-on-surface-variant">ARO</span>
+</div>
+<p class="font-caption text-caption text-muted mt-1">Ivory lapel trench blazer, dark bob hair, silver rimless glasses</p>
+</article>
+<!-- 03. forge -->
+<article class="bg-surface-container-lowest rounded-xl p-4 shadow-sm hover:shadow-md transition-shadow duration-200 flex flex-col">
+<div class="aspect-square w-full bg-surface-container-lowest rounded-lg flex items-center justify-center overflow-hidden p-4">
+<img alt="forge" class="w-full h-full object-contain sprite-walking" data-alt="A crisp 16-bit Kairosoft-style isometric chibi pixel-art office character caught mid-stride walking forward in a 3/4 isometric view with one leg stepping forward, back heel lifted, and arms swinging naturally. The CTO character wears a charcoal mockneck blazer in monochrome luxury Korean tech attire with dark short hair. Strictly isolated on a pure flat solid #FFFFFF white background with no floor, no shadows, and no ground tiles." src="https://lh3.googleusercontent.com/aida-public/AB6AXuAOzVd6-3shmf7lUy_8wYYMhV45sGAdOjDJQlAh0Dt9fnqgm305uU-Tf-021PARPUedh4rF6JfIjx5tWV112GN70vqjJBCIuz8c4KYlOGd4QFOH5XxHTtsH8VkBSrB53RZ4C7zh6zBwrSH9yyX2eyXRzK5-8pmA_Ievj7DYH3uFzV5KCyjTz6RT0A_uLNNj-Foq8IdE7RqqCV4nuttS4LLdJAKrGYj4FzG-Z45D-4erL9QDF6d7YJFwHBvOmWbHk8U"/>
+</div>
+<div class="pt-3 mt-2 flex items-baseline justify-between gap-2">
+<div class="flex items-center gap-2">
+<span class="font-mono-metric text-mono-metric text-muted">03</span>
+<span class="font-label-md text-label-md text-primary">forge</span>
+</div>
+<span class="font-mono-metric text-mono-metric text-on-surface-variant">CTO</span>
+</div>
+<p class="font-caption text-caption text-muted mt-1">Charcoal mockneck blazer, dark short hair</p>
+</article>
+<!-- 04. prism -->
+<article class="bg-surface-container-lowest rounded-xl p-4 shadow-sm hover:shadow-md transition-shadow duration-200 flex flex-col">
+<div class="aspect-square w-full bg-surface-container-lowest rounded-lg flex items-center justify-center overflow-hidden p-4">
+<img alt="prism" class="w-full h-full object-contain sprite-walking" data-alt="A crisp 16-bit Kairosoft-style isometric chibi pixel-art office character caught mid-stride walking forward in a 3/4 isometric view with one leg stepping forward, back heel lifted, and arms swinging naturally. The Design character wears a linen ivory cardigan in monochrome luxury Korean tech attire with platinum hair. Strictly isolated on a pure flat solid #FFFFFF white background with no floor, no shadows, and no ground tiles." src="https://lh3.googleusercontent.com/aida-public/AB6AXuCzSfJ4ZSsJkKUAzU2RSQxjRDDPiB9DbBicNAil1Yssds2jC5h_4EUvCAJUR4Eo7BGlL_gzJvPGVnrdjcy3l33ZEksXdeYiO1DNVoRUzHHnLibnvCF2lAV8pH-UzZ5IjNSDzwGdrtfPD0Q-C04fYanNOlMWjThGd4SWLdqdTnsrInAbzDNnsyZXbqYILi6aNXxR8mDCC-_OKcTJPzldRogdeiC2AFuVa_nR2QgSC-l5tSeefXzAPW3n7DX8YmsrZeE"/>
+</div>
+<div class="pt-3 mt-2 flex items-baseline justify-between gap-2">
+<div class="flex items-center gap-2">
+<span class="font-mono-metric text-mono-metric text-muted">04</span>
+<span class="font-label-md text-label-md text-primary">prism</span>
+</div>
+<span class="font-mono-metric text-mono-metric text-on-surface-variant">Design</span>
+</div>
+<p class="font-caption text-caption text-muted mt-1">Linen ivory cardigan, platinum hair</p>
+</article>
+<!-- 05. aegis -->
+<article class="bg-surface-container-lowest rounded-xl p-4 shadow-sm hover:shadow-md transition-shadow duration-200 flex flex-col">
+<div class="aspect-square w-full bg-surface-container-lowest rounded-lg flex items-center justify-center overflow-hidden p-4">
+<img alt="aegis" class="w-full h-full object-contain sprite-walking" data-alt="A crisp 16-bit Kairosoft-style isometric chibi pixel-art office character caught mid-stride walking forward in a 3/4 isometric view with one leg stepping forward, back heel lifted, and arms swinging naturally. The QC character wears a slate utility overshirt in monochrome luxury Korean tech attire with silver glasses. Strictly isolated on a pure flat solid #FFFFFF white background with no floor, no shadows, and no ground tiles." src="https://lh3.googleusercontent.com/aida-public/AB6AXuAJpIUk9bMoJiiVdSvR3gbIIWarQ5_HaQz7w1DOJ0Zzzw3k3jwkW9mlQHWNWEqOurBLGT-lK4LvaStQxP1zN-gBF6KlF3ShNaKGXW9TK7t_4FlsReb9fnWRlhlnFNvazHWl8Pxl96zIyGAeZgP_YkqLQPQL-CZzEJTC7e2m1P5cIkEpD6m_t8TbuX-p9YXVZ8u0XscrkIxfB4ZrzTmbc5w0W7nimqyQS95xD_0k07_VvFll9DiJEm4GOLyTdxkxGwU"/>
+</div>
+<div class="pt-3 mt-2 flex items-baseline justify-between gap-2">
+<div class="flex items-center gap-2">
+<span class="font-mono-metric text-mono-metric text-muted">05</span>
+<span class="font-label-md text-label-md text-primary">aegis</span>
+</div>
+<span class="font-mono-metric text-mono-metric text-on-surface-variant">QC</span>
+</div>
+<p class="font-caption text-caption text-muted mt-1">Slate utility overshirt, silver glasses</p>
+</article>
+<!-- 06. canvas -->
+<article class="bg-surface-container-lowest rounded-xl p-4 shadow-sm hover:shadow-md transition-shadow duration-200 flex flex-col">
+<div class="aspect-square w-full bg-surface-container-lowest rounded-lg flex items-center justify-center overflow-hidden p-4">
+<img alt="canvas" class="w-full h-full object-contain sprite-walking" data-alt="A crisp 16-bit Kairosoft-style isometric chibi pixel-art office character caught mid-stride walking forward in a 3/4 isometric view with one leg stepping forward, back heel lifted, and arms swinging naturally. The Client character wears a monochrome knit polo in monochrome luxury Korean tech attire with sleek over-ear headphones. Strictly isolated on a pure flat solid #FFFFFF white background with no floor, no shadows, and no ground tiles." src="https://lh3.googleusercontent.com/aida-public/AB6AXuCWNJi2mGbp_5BNZadi6I9nItxM1nFSDZ2T8IzrIQzRx1NHnzJPwSXdGA64k1zJau1iiIASIHD71gs0oPh1ZG7fP8Mair4fuMVAMtNGpJjmGlkGNgC2hnmyHygpkAEqwGooANcQEr8nRHKwMAn6NLKHMcRcgEix5FK9c8Uq5AAIyOkdbDLInRCATCG52OvAKuv3w_LJvNoLrXARXf4VXA7IuRhra4ykzpJmwzJTn2xCdJ0a5aFdwScFsRoQKfJ5tBY"/>
+</div>
+<div class="pt-3 mt-2 flex items-baseline justify-between gap-2">
+<div class="flex items-center gap-2">
+<span class="font-mono-metric text-mono-metric text-muted">06</span>
+<span class="font-label-md text-label-md text-primary">canvas</span>
+</div>
+<span class="font-mono-metric text-mono-metric text-on-surface-variant">Client</span>
+</div>
+<p class="font-caption text-caption text-muted mt-1">Monochrome knit polo, headphones</p>
+</article>
+<!-- 07. vault -->
+<article class="bg-surface-container-lowest rounded-xl p-4 shadow-sm hover:shadow-md transition-shadow duration-200 flex flex-col">
+<div class="aspect-square w-full bg-surface-container-lowest rounded-lg flex items-center justify-center overflow-hidden p-4">
+<img alt="vault" class="w-full h-full object-contain sprite-walking" data-alt="A crisp 16-bit Kairosoft-style isometric chibi pixel-art office character caught mid-stride walking forward in a 3/4 isometric view with one leg stepping forward, back heel lifted, and arms swinging naturally. The Backend character wears a jet-black high-collar jacket in monochrome luxury Korean tech attire. Strictly isolated on a pure flat solid #FFFFFF white background with no floor, no shadows, and no ground tiles." src="https://lh3.googleusercontent.com/aida-public/AB6AXuDO3N5Hz1ALZG20S4NgAptl944KX8gIozCTWKJZxu1BHUPp7ftTYz_WQnhquJh98euVqCGldAPaoA4-4qYfqVY6gfoZqv-KfQRbaHwhbTi1V_NQS33qsqVEGpgyqNBeq_0T3Iuan1qtHrzfIrYLews0D7luMnc0rHpl7t33JAeYtFiEq_79fhkO5B1ePDy3urR6XA02zfDXVsPbtCUoi1CRJmkTspzXJpIne5kWwaXO9UeC4N4u-G3IuB3Pjhs4ftI"/>
+</div>
+<div class="pt-3 mt-2 flex items-baseline justify-between gap-2">
+<div class="flex items-center gap-2">
+<span class="font-mono-metric text-mono-metric text-muted">07</span>
+<span class="font-label-md text-label-md text-primary">vault</span>
+</div>
+<span class="font-mono-metric text-mono-metric text-on-surface-variant">Backend</span>
+</div>
+<p class="font-caption text-caption text-muted mt-1">Jet-black high-collar jacket</p>
+</article>
+<!-- 08. voxel -->
+<article class="bg-surface-container-lowest rounded-xl p-4 shadow-sm hover:shadow-md transition-shadow duration-200 flex flex-col">
+<div class="aspect-square w-full bg-surface-container-lowest rounded-lg flex items-center justify-center overflow-hidden p-4">
+<img alt="voxel" class="w-full h-full object-contain sprite-walking" data-alt="A crisp 16-bit Kairosoft-style isometric chibi pixel-art office character caught mid-stride walking forward in a 3/4 isometric view with one leg stepping forward, back heel lifted, and arms swinging naturally. The 3D character wears a heather-grey hooded workshirt in monochrome luxury Korean tech attire. Strictly isolated on a pure flat solid #FFFFFF white background with no floor, no shadows, and no ground tiles." src="https://lh3.googleusercontent.com/aida-public/AB6AXuAt3t8lG6OkESkZlNdG0jul276liaQ9vToefFMJsEAYLtqi0yoWVsDXXPWQR5NBbpwBh-aEDhEgTMgFI_OMocuxwD0kcB4faPstiHFMoAa8B2T8aeffFb5x0vG-ACgwsy9WDBk90jQPR-ktRKR6Ausxxxa9FSeZUgDYl4ht3DpsxdngUtNk4c8BYUe-Ed90WZfuewilFTvIXZlxYGHDsgDvsMLDwFQaqU8KpRSfsZUkOeDIsKeHGzXUedwu7RMPe60"/>
+</div>
+<div class="pt-3 mt-2 flex items-baseline justify-between gap-2">
+<div class="flex items-center gap-2">
+<span class="font-mono-metric text-mono-metric text-muted">08</span>
+<span class="font-label-md text-label-md text-primary">voxel</span>
+</div>
+<span class="font-mono-metric text-mono-metric text-on-surface-variant">3D</span>
+</div>
+<p class="font-caption text-caption text-muted mt-1">Heather-grey hooded workshirt</p>
+</article>
+<!-- 09. ledger -->
+<article class="bg-surface-container-lowest rounded-xl p-4 shadow-sm hover:shadow-md transition-shadow duration-200 flex flex-col">
+<div class="aspect-square w-full bg-surface-container-lowest rounded-lg flex items-center justify-center overflow-hidden p-4">
+<img alt="ledger" class="w-full h-full object-contain sprite-walking" data-alt="A crisp 16-bit Kairosoft-style isometric chibi pixel-art office character caught mid-stride walking forward in a 3/4 isometric view with one leg stepping forward, back heel lifted, and arms swinging naturally. The Finance character wears a pinstripe graphite waistcoat in monochrome luxury Korean tech attire with thin glasses. Strictly isolated on a pure flat solid #FFFFFF white background with no floor, no shadows, and no ground tiles." src="https://lh3.googleusercontent.com/aida-public/AB6AXuBSzmmJU77UNOY3BipD7XFCCcwRsSgl0bCTR-frTqBoQ77EwVkdrjt2sd6oE3csysD-wv3DFLobXIM5ztlejHS80CkxD_7M0qL4AMH7ZR3e_DlKyQbujo_wI5QJ2UcmYuDryyQ865FHAHlKAh_TyUj5eSjTspbCayY2AidkZ-ahYSWcQUqvRjyIUVvjNxykUJZ5DE8JWLo44iZ0XYZbOhgvOjUVC2IRNRa2Bmg2YnKUFYkCAb2WqldGtkwo8tp40G8"/>
+</div>
+<div class="pt-3 mt-2 flex items-baseline justify-between gap-2">
+<div class="flex items-center gap-2">
+<span class="font-mono-metric text-mono-metric text-muted">09</span>
+<span class="font-label-md text-label-md text-primary">ledger</span>
+</div>
+<span class="font-mono-metric text-mono-metric text-on-surface-variant">Finance</span>
+</div>
+<p class="font-caption text-caption text-muted mt-1">Pinstripe graphite waistcoat, thin glasses</p>
+</article>
+<!-- 10. conduit -->
+<article class="bg-surface-container-lowest rounded-xl p-4 shadow-sm hover:shadow-md transition-shadow duration-200 flex flex-col">
+<div class="aspect-square w-full bg-surface-container-lowest rounded-lg flex items-center justify-center overflow-hidden p-4">
+<img alt="conduit" class="w-full h-full object-contain sprite-walking" data-alt="A crisp 16-bit Kairosoft-style isometric chibi pixel-art office character caught mid-stride walking forward in a 3/4 isometric view with one leg stepping forward, back heel lifted, and arms swinging naturally. The Security character wears a structured midnight turtleneck suit in monochrome luxury Korean tech attire. Strictly isolated on a pure flat solid #FFFFFF white background with no floor, no shadows, and no ground tiles." src="https://lh3.googleusercontent.com/aida-public/AB6AXuBocMaeZgaRNpFNNB43A1ft7gpyBaVAIOKOfz41BOTUaOQSLOF-BFgpVMPiQedP77y7WugqBaMtogQ2PD_7Q-ULd70QMjOBhEDHvkDWlSR5ln8FBK29-sn5tXx2k62eaQScxinVFsvDGEt_jiy_NTs1qo_Bx6Qa5E9xm7npnO4E8EJ9gT8re7OXA0XUM13v6wAVFAcZ2Y0mGzZoep51iO_0cbf-7p-T1MTYpcatfyBvLO4dsPZv7NyevosUQVaWVM8"/>
+</div>
+<div class="pt-3 mt-2 flex items-baseline justify-between gap-2">
+<div class="flex items-center gap-2">
+<span class="font-mono-metric text-mono-metric text-muted">10</span>
+<span class="font-label-md text-label-md text-primary">conduit</span>
+</div>
+<span class="font-mono-metric text-mono-metric text-on-surface-variant">Security</span>
+</div>
+<p class="font-caption text-caption text-muted mt-1">Structured midnight turtleneck suit</p>
+</article>
+<!-- 11. runway -->
+<article class="bg-surface-container-lowest rounded-xl p-4 shadow-sm hover:shadow-md transition-shadow duration-200 flex flex-col">
+<div class="aspect-square w-full bg-surface-container-lowest rounded-lg flex items-center justify-center overflow-hidden p-4">
+<img alt="runway" class="w-full h-full object-contain sprite-walking" data-alt="A crisp 16-bit Kairosoft-style isometric chibi pixel-art office character caught mid-stride walking forward in a 3/4 isometric view with one leg stepping forward, back heel lifted, and arms swinging naturally. The Treasury character wears a light stone tailored jacket in monochrome luxury Korean tech attire. Strictly isolated on a pure flat solid #FFFFFF white background with no floor, no shadows, and no ground tiles." src="https://lh3.googleusercontent.com/aida-public/AB6AXuDueAYFGfKTsPegtYSCJnmxbyxHSVs9JN-TwjGOQjK1hmA01qupzXuhPaaHRzbbO0uGNAEgMLIzXbVVIMogTnHY8ZcfUngVUxG1psPvYQ9TyrP8n3xR7vYtTWqYvogzV3m5Ef2g44gxjTcWYvezf5wTV2grOwLld7HdfOxtJJorhL4WpvZV_UnOrIAd1mYV3wXVPfd87wYwlBThv5J-Tuo9SiwvJmJDp9t6kNPUC-hciXMjps7TrzzVHnLeea7abjo"/>
+</div>
+<div class="pt-3 mt-2 flex items-baseline justify-between gap-2">
+<div class="flex items-center gap-2">
+<span class="font-mono-metric text-mono-metric text-muted">11</span>
+<span class="font-label-md text-label-md text-primary">runway</span>
+</div>
+<span class="font-mono-metric text-mono-metric text-on-surface-variant">Treasury</span>
+</div>
+<p class="font-caption text-caption text-muted mt-1">Light stone tailored jacket</p>
+</article>
+<!-- 12. pulse -->
+<article class="bg-surface-container-lowest rounded-xl p-4 shadow-sm hover:shadow-md transition-shadow duration-200 flex flex-col">
+<div class="aspect-square w-full bg-surface-container-lowest rounded-lg flex items-center justify-center overflow-hidden p-4">
+<img alt="pulse" class="w-full h-full object-contain sprite-walking" data-alt="A crisp 16-bit Kairosoft-style isometric chibi pixel-art office character caught mid-stride walking forward in a 3/4 isometric view with one leg stepping forward, back heel lifted, and arms swinging naturally. The Marketing character wears a monochrome bomber jacket over a mockneck in monochrome luxury Korean tech attire. Strictly isolated on a pure flat solid #FFFFFF white background with no floor, no shadows, and no ground tiles." src="https://lh3.googleusercontent.com/aida-public/AB6AXuD-bTfXHe3ML0JbUdtxCZNAUrWIKiqwulycIc5ApdpbvIHDVp49Vcp3phGk1-OlHmxVUFmCHPqQCYrLKzN6cCNs1_3ZxMBL6mxzkdtjVWxUE-VnAbiyqlVgHG4OT07aAYN6yqpWNv9fnKROV-l1LY_Bu_Wy8PoceYhDz7jVWjZeZaiT67NCSk2u65LotURb2SdWS5DMGD4eTplWsnTC5a0ygrRv0PaPqe4Y1H8pGfLFpZhGJmTX8ERHEIcuozodthE"/>
+</div>
+<div class="pt-3 mt-2 flex items-baseline justify-between gap-2">
+<div class="flex items-center gap-2">
+<span class="font-mono-metric text-mono-metric text-muted">12</span>
+<span class="font-label-md text-label-md text-primary">pulse</span>
+</div>
+<span class="font-mono-metric text-mono-metric text-on-surface-variant">Marketing</span>
+</div>
+<p class="font-caption text-caption text-muted mt-1">Monochrome bomber over mockneck</p>
+</article>
+<!-- 13. bridge -->
+<article class="bg-surface-container-lowest rounded-xl p-4 shadow-sm hover:shadow-md transition-shadow duration-200 flex flex-col">
+<div class="aspect-square w-full bg-surface-container-lowest rounded-lg flex items-center justify-center overflow-hidden p-4">
+<img alt="bridge" class="w-full h-full object-contain sprite-walking" data-alt="A crisp 16-bit Kairosoft-style isometric chibi pixel-art office character caught mid-stride walking forward in a 3/4 isometric view with one leg stepping forward, back heel lifted, and arms swinging naturally. The Sales character wears a slate cardigan over a crisp shirt in monochrome luxury Korean tech attire. Strictly isolated on a pure flat solid #FFFFFF white background with no floor, no shadows, and no ground tiles." src="https://lh3.googleusercontent.com/aida-public/AB6AXuD42aunoIkxDyeiEC5KRLlx1jZ3cN9Q0yCezpGE67tnRz2x4RrBZjqxwYXpraHQJuWPjMl7zwKUB8gJyZ27dipevQcZYUpBMT6KRZUDW_4rE6ElcFZ_VqlxIp8dEdmTPfCvQQZl2wo0uXuq60jjse55xkiMq1sXLpikvLW0b8mGmPrrsCieAsvk5dP5CTy7uex6B1W_yops3T5stDUSoYXKXjwzHWtYj3Mifut01dte4tg7hS5m3QvBk9E_Avrjxog"/>
+</div>
+<div class="pt-3 mt-2 flex items-baseline justify-between gap-2">
+<div class="flex items-center gap-2">
+<span class="font-mono-metric text-mono-metric text-muted">13</span>
+<span class="font-label-md text-label-md text-primary">bridge</span>
+</div>
+<span class="font-mono-metric text-mono-metric text-on-surface-variant">Sales</span>
+</div>
+<p class="font-caption text-caption text-muted mt-1">Slate cardigan over crisp shirt</p>
+</article>
+<!-- 14. spark -->
+<article class="bg-surface-container-lowest rounded-xl p-4 shadow-sm hover:shadow-md transition-shadow duration-200 flex flex-col">
+<div class="aspect-square w-full bg-surface-container-lowest rounded-lg flex items-center justify-center overflow-hidden p-4">
+<img alt="spark" class="w-full h-full object-contain sprite-walking" data-alt="A crisp 16-bit Kairosoft-style isometric chibi pixel-art office character caught mid-stride walking forward in a 3/4 isometric view with one leg stepping forward, back heel lifted, and arms swinging naturally. The AI Eval character wears a stone-grey merino crewneck in monochrome luxury Korean tech attire. Strictly isolated on a pure flat solid #FFFFFF white background with no floor, no shadows, and no ground tiles." src="https://lh3.googleusercontent.com/aida-public/AB6AXuCTUOW2XJlMOlKOW0Hd0USKgJbhVjquz014M1_4v0wC0Nsd5VLNds6-tLU1OcIU4HBq0hiXQP119V1WYFFJ49zau2mjGlORjm9MIPf3y4doqyniWplf1YXE0xUl6DrQD4oiFcQME_Hdzvb8Qco_-75qZhoUFDTNn10OsfdNMILhnmxRoDvNlkPNPhCPi8jbo7MLefeYKkqXpTE69IWc00_HI_cLb_Dc1sn7ww6YdAKKrdh7I6Pw9VI9LQDmJB5PNcw"/>
+</div>
+<div class="pt-3 mt-2 flex items-baseline justify-between gap-2">
+<div class="flex items-center gap-2">
+<span class="font-mono-metric text-mono-metric text-muted">14</span>
+<span class="font-label-md text-label-md text-primary">spark</span>
+</div>
+<span class="font-mono-metric text-mono-metric text-on-surface-variant">AI Eval</span>
+</div>
+<p class="font-caption text-caption text-muted mt-1">Stone-grey merino crewneck</p>
+</article>
+<!-- 15. weaver -->
+<article class="bg-surface-container-lowest rounded-xl p-4 shadow-sm hover:shadow-md transition-shadow duration-200 flex flex-col">
+<div class="aspect-square w-full bg-surface-container-lowest rounded-lg flex items-center justify-center overflow-hidden p-4">
+<img alt="weaver" class="w-full h-full object-contain sprite-walking" data-alt="A crisp 16-bit Kairosoft-style isometric chibi pixel-art office character caught mid-stride walking forward in a 3/4 isometric view with one leg stepping forward, back heel lifted, and arms swinging naturally. The Talent character wears a charcoal mandarin-collar vest in monochrome luxury Korean tech attire. Strictly isolated on a pure flat solid #FFFFFF white background with no floor, no shadows, and no ground tiles." src="https://lh3.googleusercontent.com/aida-public/AB6AXuD9EGZQs2n_ZqGN4n3NpQPkOXyNt9ATZxI6Pq55U09C4WbRRbAckYcr3XqhEHuqk6U-g6xS0xODFGpemmZsI2ECRJxNlsyYCFeNwLUUr5ClPTc7CwjeJcE6x2xOqfTuYsyDyv2_uIX_iSmlRFc-YEGEgnaOGqUCl2e29paCf1skDsx4I_B2iEAa9jm_0JDYGZQRRbz3nk-mb-XvzLzNAEZ90VpQM-073LyAn5siNP_xj-s6Iu56iUjV8mXFxyrkugw"/>
+</div>
+<div class="pt-3 mt-2 flex items-baseline justify-between gap-2">
+<div class="flex items-center gap-2">
+<span class="font-mono-metric text-mono-metric text-muted">15</span>
+<span class="font-label-md text-label-md text-primary">weaver</span>
+</div>
+<span class="font-mono-metric text-mono-metric text-on-surface-variant">Talent</span>
+</div>
+<p class="font-caption text-caption text-muted mt-1">Charcoal mandarin-collar vest</p>
+</article>
+<!-- 16. gavel -->
+<article class="bg-surface-container-lowest rounded-xl p-4 shadow-sm hover:shadow-md transition-shadow duration-200 flex flex-col">
+<div class="aspect-square w-full bg-surface-container-lowest rounded-lg flex items-center justify-center overflow-hidden p-4">
+<img alt="gavel" class="w-full h-full object-contain sprite-walking" data-alt="A crisp 16-bit Kairosoft-style isometric chibi pixel-art office character caught mid-stride walking forward in a 3/4 isometric view with one leg stepping forward, back heel lifted, and arms swinging naturally. The Audit character wears a double-breasted onyx suit in monochrome luxury Korean tech attire with salt-and-pepper hair. Strictly isolated on a pure flat solid #FFFFFF white background with no floor, no shadows, and no ground tiles." src="https://lh3.googleusercontent.com/aida-public/AB6AXuBxq7HwIIZBRpNxZ5Uz1H4y5aKteVwU0ndl_zl1npffaUORqm2aowrLdmy6ZM54wZWF_n7dVvfQRHezs60FzWdLznLizbj28GP6hhQu4xK8tB98r4zG3SzKnalxGTxAGKWEhsO1zMXNEJZnsHGGKghvoYP1NsWFLl4syxScapzodFt_kdiHfCYQpxC0NnGIzxdrZLLvdq5L9JgOwUXt1kzbHTIKW-IijbwF3yZfv6LbEB1yVOeLDhUNaMciX5XRCig"/>
+</div>
+<div class="pt-3 mt-2 flex items-baseline justify-between gap-2">
+<div class="flex items-center gap-2">
+<span class="font-mono-metric text-mono-metric text-muted">16</span>
+<span class="font-label-md text-label-md text-primary">gavel</span>
+</div>
+<span class="font-mono-metric text-mono-metric text-on-surface-variant">Audit</span>
+</div>
+<p class="font-caption text-caption text-muted mt-1">Double-breasted onyx suit, salt-and-pepper hair</p>
+</article>
+</section>
+</main>
+<script>
+    const sprites = document.querySelectorAll('article img');
+    const btnPause = document.getElementById('btn-pause');
+    const btnPlay = document.getElementById('btn-play');
+    const btnFf = document.getElementById('btn-ff');
+    const btnLock = document.getElementById('btn-lock');
+
+    function setPlaybackState(mode) {
+      [btnPause, btnPlay, btnFf].forEach(btn => {
+        btn.classList.remove('bg-surface-container-lowest', 'text-primary', 'font-semibold', 'shadow-sm');
+        btn.classList.add('text-on-surface-variant');
+      });
+
+      sprites.forEach(img => {
+        img.classList.remove('sprite-walking', 'sprite-fast');
+        if (mode === 'play') img.classList.add('sprite-walking');
+        if (mode === 'ff') img.classList.add('sprite-fast');
+      });
+
+      const activeBtn = mode === 'pause' ? btnPause : mode === 'play' ? btnPlay : btnFf;
+      activeBtn.classList.remove('text-on-surface-variant');
+      activeBtn.classList.add('bg-surface-container-lowest', 'text-primary', 'font-semibold', 'shadow-sm');
+    }
+
+    btnPause.addEventListener('click', () => setPlaybackState('pause'));
+    btnPlay.addEventListener('click', () => setPlaybackState('play'));
+    btnFf.addEventListener('click', () => setPlaybackState('ff'));
+
+    let locked = true;
+    btnLock.addEventListener('click', () => {
+      locked = !locked;
+      btnLock.classList.toggle('bg-primary', locked);
+      btnLock.classList.toggle('text-on-primary', locked);
+      btnLock.classList.toggle('bg-surface-container', !locked);
+      btnLock.classList.toggle('text-primary', !locked);
+    });
+  </script>
+</body></html>

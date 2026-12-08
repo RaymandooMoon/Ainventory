@@ -1,0 +1,457 @@
+<!DOCTYPE html>
+
+<html lang="en"><head>
+<meta charset="utf-8"/>
+<meta content="width=device-width, initial-scale=1.0" name="viewport"/>
+<title>Autonomous HQ — Character Gallery</title>
+<link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&amp;display=swap" rel="stylesheet"/>
+<link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&amp;display=swap" rel="stylesheet"/>
+<script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+<script id="tailwind-config">
+  tailwind.config = {
+    darkMode: "class",
+    theme: {
+      extend: {
+        "colors": {
+          "surface-variant": "#e5e2e1",
+          "outline-variant": "#c7c6ca",
+          "on-primary": "#ffffff",
+          "success-surface": "#ECFDF5",
+          "danger-surface": "#FEF2F2",
+          "on-tertiary-fixed-variant": "#4c4544",
+          "on-tertiary": "#ffffff",
+          "dark-canvas": "#000000",
+          "success": "#065F46",
+          "secondary-fixed-dim": "#c7c6c9",
+          "info": "#1D4ED8",
+          "on-primary-container": "#868587",
+          "on-tertiary-fixed": "#1f1a19",
+          "on-tertiary-container": "#8c8382",
+          "inverse-on-surface": "#f4f0ef",
+          "on-background": "#1c1b1b",
+          "secondary-fixed": "#e4e2e5",
+          "atelier-packshot": "#F7F7F5",
+          "on-primary-fixed": "#1b1b1d",
+          "surface-container-low": "#f7f3f2",
+          "on-error-container": "#93000a",
+          "dark-elevated": "#1C1C1F",
+          "on-surface-variant": "#46464a",
+          "surface-dim": "#ddd9d9",
+          "primary": "#030304",
+          "background": "#fdf8f8",
+          "dark-surface": "#161618",
+          "secondary-container": "#e1dfe2",
+          "dark-muted": "#AEAEB2",
+          "error": "#ba1a1a",
+          "error-container": "#ffdad6",
+          "primary-fixed": "#e4e2e4",
+          "on-surface": "#1c1b1b",
+          "danger": "#B91C1C",
+          "tertiary-container": "#211c1b",
+          "surface-tint": "#5f5e60",
+          "on-secondary-fixed": "#1b1b1e",
+          "surface-container-high": "#ebe7e7",
+          "on-primary-fixed-variant": "#474649",
+          "surface": "#F5F5F7",
+          "atelier-ink-light": "#1D1C1A",
+          "secondary": "#5e5e61",
+          "dark-ink": "#F5F5F7",
+          "on-secondary-fixed-variant": "#464649",
+          "on-secondary": "#ffffff",
+          "on-error": "#ffffff",
+          "on-secondary-container": "#626265",
+          "canvas": "#FAFBFD",
+          "atelier-cyclorama": "#F4F0E8",
+          "primary-fixed-dim": "#c8c6c8",
+          "surface-container-lowest": "#ffffff",
+          "inverse-surface": "#313030",
+          "info-surface": "#EFF6FF",
+          "inverse-primary": "#c8c6c8",
+          "surface-bright": "#fdf8f8",
+          "surface-tertiary": "#E8E8ED",
+          "tertiary": "#040302",
+          "tertiary-fixed": "#ebe0de",
+          "tertiary-fixed-dim": "#cec4c2",
+          "surface-container-highest": "#e5e2e1",
+          "primary-container": "#1d1d1f",
+          "muted": "#6E6E73",
+          "atelier-obsidian": "#141413",
+          "outline": "#77767b",
+          "surface-container": "#f1edec",
+          "atelier-sand": "#D8C3A5"
+        },
+        "borderRadius": {
+          "DEFAULT": "0.25rem",
+          "lg": "0.5rem",
+          "xl": "0.75rem",
+          "full": "9999px"
+        },
+        "spacing": {
+          "xl": "32px",
+          "sm": "8px",
+          "space-xs": "4px",
+          "space-sm": "8px",
+          "2xl": "40px",
+          "lg": "24px",
+          "space-2xl": "40px",
+          "margin": "24px",
+          "touch": "48px",
+          "md": "16px",
+          "space-lg": "24px",
+          "space-xl": "32px",
+          "xs": "4px",
+          "gutter": "16px",
+          "space-md": "16px"
+        },
+        "fontFamily": {
+          "hero": [
+            "\"-apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Pretendard Variable', 'Pretendard', system-ui, sans-serif\""
+          ],
+          "headline": [
+            "\"-apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Pretendard Variable', 'Pretendard', system-ui, sans-serif\""
+          ],
+          "mono-metric": [
+            "\"'JetBrains Mono', 'SFMono-Regular', Menlo, Consolas, ui-monospace, monospace\""
+          ],
+          "caption": [
+            "\"-apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Pretendard Variable', 'Pretendard', system-ui, sans-serif\""
+          ],
+          "kicker-caps": [
+            "\"-apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Pretendard Variable', 'Pretendard', system-ui, sans-serif\""
+          ],
+          "label-md": [
+            "\"-apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Pretendard Variable', 'Pretendard', system-ui, sans-serif\""
+          ],
+          "screen-title": [
+            "\"-apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Pretendard Variable', 'Pretendard', system-ui, sans-serif\""
+          ],
+          "body-md": [
+            "\"-apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Pretendard Variable', 'Pretendard', system-ui, sans-serif\""
+          ]
+        },
+        "fontSize": {
+          "hero": [
+            "2.25rem",
+            {
+              "lineHeight": "1.08",
+              "letterSpacing": "-0.034em",
+              "fontWeight": "750"
+            }
+          ],
+          "headline": [
+            "1.125rem",
+            {
+              "lineHeight": "1.24",
+              "letterSpacing": "-0.022em",
+              "fontWeight": "680"
+            }
+          ],
+          "mono-metric": [
+            "0.8125rem",
+            {
+              "lineHeight": "1.3",
+              "letterSpacing": "0em",
+              "fontWeight": "600"
+            }
+          ],
+          "caption": [
+            "0.78rem",
+            {
+              "lineHeight": "1.42",
+              "letterSpacing": "-0.008em",
+              "fontWeight": "540"
+            }
+          ],
+          "kicker-caps": [
+            "0.6875rem",
+            {
+              "lineHeight": "1.2",
+              "letterSpacing": "0.085em",
+              "fontWeight": "700"
+            }
+          ],
+          "label-md": [
+            "0.8125rem",
+            {
+              "lineHeight": "1.4",
+              "letterSpacing": "-0.01em",
+              "fontWeight": "640"
+            }
+          ],
+          "screen-title": [
+            "1.75rem",
+            {
+              "lineHeight": "1.12",
+              "letterSpacing": "-0.032em",
+              "fontWeight": "740"
+            }
+          ],
+          "body-md": [
+            "0.9375rem",
+            {
+              "lineHeight": "1.48",
+              "letterSpacing": "-0.014em",
+              "fontWeight": "500"
+            }
+          ]
+        }
+      },
+    },
+  }
+  </script>
+</head>
+<body class="bg-surface-container-lowest text-on-surface antialiased min-h-screen flex flex-col">
+<!-- TopNavBar -->
+<header class="sticky top-0 w-full z-50 bg-surface/80 dark:bg-dark-surface/80 backdrop-blur-md shadow-sm dark:shadow-none">
+<div class="flex justify-between items-center w-full px-lg max-w-full mx-auto h-16">
+<div class="flex items-center gap-xl">
+<a class="font-headline text-headline text-primary dark:text-dark-ink tracking-tight font-bold" href="#">
+          Autonomous HQ
+        </a>
+<nav class="hidden md:flex items-center gap-md">
+<a class="px-md py-sm rounded-full font-label-md text-label-md text-primary dark:text-dark-ink font-semibold hover:bg-surface-tertiary dark:hover:bg-dark-elevated hover:text-primary dark:hover:text-dark-ink transition-all duration-200 active:scale-[0.98]" href="#">
+            Investor Public Showcase
+          </a>
+<a class="px-md py-sm rounded-full font-label-md text-label-md text-on-surface-variant dark:text-dark-muted hover:bg-surface-tertiary dark:hover:bg-dark-elevated hover:text-primary dark:hover:text-dark-ink transition-all duration-200 active:scale-[0.98]" href="#">
+            Chairman Command
+          </a>
+</nav>
+</div>
+<div class="flex items-center gap-sm">
+<span class="hidden sm:inline-flex items-center px-md py-xs rounded-full bg-surface-container-low text-on-surface-variant font-mono-metric text-mono-metric">
+          SEASON 04 · Q3
+        </span>
+<button aria-label="sensors" class="w-10 h-10 rounded-full flex items-center justify-center text-on-surface-variant hover:bg-surface-tertiary hover:text-primary transition-all duration-200 active:scale-[0.98]" type="button">
+<span class="material-symbols-outlined text-[20px]">sensors</span>
+</button>
+<button aria-label="lock" class="w-10 h-10 rounded-full flex items-center justify-center text-on-surface-variant hover:bg-surface-tertiary hover:text-primary transition-all duration-200 active:scale-[0.98]" type="button">
+<span class="material-symbols-outlined text-[20px]">lock</span>
+</button>
+</div>
+</div>
+</header>
+<!-- Main Gallery Canvas -->
+<main class="flex-1 w-full max-w-7xl mx-auto px-lg py-2xl">
+<!-- Editorial Header -->
+<div class="mb-xl flex flex-col md:flex-row md:items-end justify-between gap-md">
+<div>
+<p class="font-kicker-caps text-kicker-caps text-muted mb-xs">EXECUTIVE ROSTER · 16 UNITS</p>
+<h1 class="font-hero text-hero text-primary">Autonomous Leadership</h1>
+</div>
+<p class="font-body-md text-body-md text-on-surface-variant max-w-md">
+        Monochrome 2.5D porcelain-clay executive figurines isolated on pure flat white.
+      </p>
+</div>
+<!-- 4x4 Character Grid -->
+<section class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-lg">
+<!-- 1. anchor -->
+<article class="bg-surface-container-lowest border border-outline-variant/60 rounded-xl overflow-hidden flex flex-col transition-all duration-200 hover:border-primary/40">
+<div class="aspect-square w-full bg-surface-container-lowest flex items-center justify-center p-md">
+<img alt="anchor" class="w-full h-full object-contain" src="https://lh3.googleusercontent.com/aida/ALJJyrCbTE28acweAQSqdWOarce6JU_9NECdPzBkiEMHpxRaFHW7UnXTRAwLzMnU5ZRBcdNh_hZZIsYoI8pKLx-grEWD23izTrFlmg64UUglXHkW-omiqch9HuGyEKeeEYcxFfhD5Og8mzW5AS8SaLAKdA4h6WKBWQHS6aOjcJTZtHL7ExeMYtBfEAT-WBw7I0mPl_onayXmbhEM6BCb8xKKCDQlmOWuQAc_FilAO7HobTNEkQ"/>
+</div>
+<footer class="px-md py-md border-t border-outline-variant/40 bg-surface-container-lowest flex flex-col gap-xs">
+<div class="flex items-center justify-between">
+<h2 class="font-headline text-headline text-primary">anchor</h2>
+<span class="font-mono-metric text-mono-metric text-muted">CEO</span>
+</div>
+<p class="font-caption text-caption text-on-surface-variant truncate">charcoal double-breasted blazer, swept black hair</p>
+</footer>
+</article>
+<!-- 2. mirror -->
+<article class="bg-surface-container-lowest border border-outline-variant/60 rounded-xl overflow-hidden flex flex-col transition-all duration-200 hover:border-primary/40">
+<div class="aspect-square w-full bg-surface-container-lowest flex items-center justify-center p-md">
+<img alt="mirror" class="w-full h-full object-contain" src="https://lh3.googleusercontent.com/aida/ALJJyrBU_b0RbdhAU_cQeICs8QevKbkwyhB-jIRfbep2LqPeR4r-810YDg50Ay_mCmBQAKQ2et_uK3mPEUAWmLKqDkv420yljGrSjbr-F0K87n4MQiJBYAsLrQcwAi-nGfuHGMghnJ8zx4Uo5ggHetJiJLGL6gsK2t14kIV5f054sSq47LgVJdokk-PdNWxvlgPbLcXeSTe05qKJqU3YswpY2zTAOgJnWC1QBNBRxAw7lbAg"/>
+</div>
+<footer class="px-md py-md border-t border-outline-variant/40 bg-surface-container-lowest flex flex-col gap-xs">
+<div class="flex items-center justify-between">
+<h2 class="font-headline text-headline text-primary">mirror</h2>
+<span class="font-mono-metric text-mono-metric text-muted">ARO</span>
+</div>
+<p class="font-caption text-caption text-on-surface-variant truncate">ivory lapel blazer, dark bob, rimless glasses</p>
+</footer>
+</article>
+<!-- 3. forge -->
+<article class="bg-surface-container-lowest border border-outline-variant/60 rounded-xl overflow-hidden flex flex-col transition-all duration-200 hover:border-primary/40">
+<div class="aspect-square w-full bg-surface-container-lowest flex items-center justify-center p-md">
+<img alt="forge" class="w-full h-full object-contain" src="https://lh3.googleusercontent.com/aida/ALJJyrCt3bIzQOcGTcEBkKcg-WKfUy0zjgqjLWTab91PbZegopCWvXz23zL42K8e4hU6oAvg02RN39Qy-cTT4NlfLe7crafiEuBgmcwnDXBhJnhuVcTk2XPOocxBcFUVItRyb9R_4ROXiTiwWTMYdm9XF3L2ciiB5WDinLT6TjKGMl67M2Wvm4me5PV6JhhfZaykNWcqBLS1e-xdVeCWzXmGuUG1lXxmb8PmXpzsKr5GuxV7"/>
+</div>
+<footer class="px-md py-md border-t border-outline-variant/40 bg-surface-container-lowest flex flex-col gap-xs">
+<div class="flex items-center justify-between">
+<h2 class="font-headline text-headline text-primary">forge</h2>
+<span class="font-mono-metric text-mono-metric text-muted">CTO</span>
+</div>
+<p class="font-caption text-caption text-on-surface-variant truncate">charcoal mockneck blazer</p>
+</footer>
+</article>
+<!-- 4. prism -->
+<article class="bg-surface-container-lowest border border-outline-variant/60 rounded-xl overflow-hidden flex flex-col transition-all duration-200 hover:border-primary/40">
+<div class="aspect-square w-full bg-surface-container-lowest flex items-center justify-center p-md">
+<img alt="prism" class="w-full h-full object-contain" src="https://lh3.googleusercontent.com/aida/ALJJyrAnMOUVw4kyNeLSLYYvzX1es-uvPJilCXHpphZegChJ4spgxkacKSZd9QXEdQoWMvE9nwGZA7rrU-Sdb4f7xICZSMNV1Z5045H6w_jIpfZp9WmWiMOXKJIRnar-c5Mo0nT-tE3tU4XpW-fk6wFMfWf7F46S0XmEszmyPCeHSvl3Qg4d2e1qMm0p4V2qpDW4S6mgX2NHrRc11Y7_PJjbWpCdZ1pU4Wo2J1NWPxUB2RrRtg"/>
+</div>
+<footer class="px-md py-md border-t border-outline-variant/40 bg-surface-container-lowest flex flex-col gap-xs">
+<div class="flex items-center justify-between">
+<h2 class="font-headline text-headline text-primary">prism</h2>
+<span class="font-mono-metric text-mono-metric text-muted">Design</span>
+</div>
+<p class="font-caption text-caption text-on-surface-variant truncate">ivory cardigan, platinum hair</p>
+</footer>
+</article>
+<!-- 5. aegis -->
+<article class="bg-surface-container-lowest border border-outline-variant/60 rounded-xl overflow-hidden flex flex-col transition-all duration-200 hover:border-primary/40">
+<div class="aspect-square w-full bg-surface-container-lowest flex items-center justify-center p-md">
+<img alt="aegis" class="w-full h-full object-contain" src="https://lh3.googleusercontent.com/aida/ALJJyrAJQkIP4g28taDQs9zEFIXPI0tZGmsKBrK3b4nBEe6EFSHmOqz3YBickPMqS35Rj-eO_kXkXQhvf4S3GsRIw75MBdLdJNL4RnfGvp389GMT8-zJk2JhRWtciuzmRSZqHfU7r87Hbr5x6scSb9bb6ShhlhpxXDneNE9-raR_jZ3S4_wPjx7RvvU67E8l_7D_6sTKKcQWMNhNypZiW4xhdL-9Tr-yyGMZgHneNVx3YdGq"/>
+</div>
+<footer class="px-md py-md border-t border-outline-variant/40 bg-surface-container-lowest flex flex-col gap-xs">
+<div class="flex items-center justify-between">
+<h2 class="font-headline text-headline text-primary">aegis</h2>
+<span class="font-mono-metric text-mono-metric text-muted">QC</span>
+</div>
+<p class="font-caption text-caption text-on-surface-variant truncate">slate overshirt, glasses</p>
+</footer>
+</article>
+<!-- 6. canvas -->
+<article class="bg-surface-container-lowest border border-outline-variant/60 rounded-xl overflow-hidden flex flex-col transition-all duration-200 hover:border-primary/40">
+<div class="aspect-square w-full bg-surface-container-lowest flex items-center justify-center p-md">
+<img alt="canvas" class="w-full h-full object-contain" src="https://lh3.googleusercontent.com/aida/ALJJyrCX1C4B2vZ6CNpM9Xi_HnFJkI-TOwHzB6Qyfqww84D4n5GQaNUwJwvd_NHEH44QvQYtsDmTwr9QCsDPAukfVVyNNajm_onPMGMumz3-BI36TnmQQYO5CejkE0og0UQioS45OxbwqCDWUF90s4pHT7qif5fxs7iJy9VrZjv_QVQzZ8ziX1SHKhlJJx1L4d23MWH4CEmGFp0frpOoZU0uW8CpRlUuTfUaVcn64fMSCCpw"/>
+</div>
+<footer class="px-md py-md border-t border-outline-variant/40 bg-surface-container-lowest flex flex-col gap-xs">
+<div class="flex items-center justify-between">
+<h2 class="font-headline text-headline text-primary">canvas</h2>
+<span class="font-mono-metric text-mono-metric text-muted">Client</span>
+</div>
+<p class="font-caption text-caption text-on-surface-variant truncate">monochrome polo, headphones</p>
+</footer>
+</article>
+<!-- 7. vault -->
+<article class="bg-surface-container-lowest border border-outline-variant/60 rounded-xl overflow-hidden flex flex-col transition-all duration-200 hover:border-primary/40">
+<div class="aspect-square w-full bg-surface-container-lowest flex items-center justify-center p-md">
+<img alt="vault" class="w-full h-full object-contain" src="https://lh3.googleusercontent.com/aida/ALJJyrCXens1M9fAdHqOkh00Q3QKfXeXJ-0mGhHofAgLyRz90WrL69rEpnyoIed_53WC5lxSJ0dgatqX-hVtWBcwMIGa00b39atWNdM24lUb6UJOyi4SWziHRwOCqsulkIInHBGvsRguYPrgt1deK8K8ZeWB0rzmnIwDKQPXFqqi9MxUh3KQfoDqhsoxCzoQccRlcfvwFP_LcQ9OtNr4wiK33yJzkK041IfdhxLGZohBAhv9LQ"/>
+</div>
+<footer class="px-md py-md border-t border-outline-variant/40 bg-surface-container-lowest flex flex-col gap-xs">
+<div class="flex items-center justify-between">
+<h2 class="font-headline text-headline text-primary">vault</h2>
+<span class="font-mono-metric text-mono-metric text-muted">Backend</span>
+</div>
+<p class="font-caption text-caption text-on-surface-variant truncate">black high-collar jacket</p>
+</footer>
+</article>
+<!-- 8. voxel -->
+<article class="bg-surface-container-lowest border border-outline-variant/60 rounded-xl overflow-hidden flex flex-col transition-all duration-200 hover:border-primary/40">
+<div class="aspect-square w-full bg-surface-container-lowest flex items-center justify-center p-md">
+<img alt="voxel" class="w-full h-full object-contain" src="https://lh3.googleusercontent.com/aida/ALJJyrCVOp6fcI_TcIucfuJEWjuz-l_AVfYAWhw4g1aSSJ-R1GJdMvNSARFWS-9iT8FfVHn9wNEDw4dFk4RsMiKSXen9dZbQL-S24gd-Bn3cx12QdKUvsk0McR13-0Q3rpEZnxbDX9-sG6jpgK_r4r6kBjS-3AOQlcC9xAOiRx8Uw0_2QS2Ucutt8meweoS_s0LNoUaHzEs7YBU2fjojNED5mCWDXYPelqmqlPvD3l7m9Ibd8A"/>
+</div>
+<footer class="px-md py-md border-t border-outline-variant/40 bg-surface-container-lowest flex flex-col gap-xs">
+<div class="flex items-center justify-between">
+<h2 class="font-headline text-headline text-primary">voxel</h2>
+<span class="font-mono-metric text-mono-metric text-muted">3D</span>
+</div>
+<p class="font-caption text-caption text-on-surface-variant truncate">grey hooded workshirt</p>
+</footer>
+</article>
+<!-- 9. ledger -->
+<article class="bg-surface-container-lowest border border-outline-variant/60 rounded-xl overflow-hidden flex flex-col transition-all duration-200 hover:border-primary/40">
+<div class="aspect-square w-full bg-surface-container-lowest flex items-center justify-center p-md">
+<img alt="ledger" class="w-full h-full object-contain" src="https://lh3.googleusercontent.com/aida/ALJJyrDmv4QzXW7udU9ugwBNJTi7PL0bOdxwvnGGC5kVAeuxGBGuikSQeP6vbQQUQ8Gz1lYHi2KoWh02aQltUlPsPArOTWDsLnW_HET4R5aUWITYf84xWmA44ABnpc4VBR5NRq0O48u0S7HskbySbshg6_Qb08WpCfd-_3NuG1ArlDESHRPAER4BLqbzFf7u6zXizlE--x2QKmhtJPL8cxD9JiGiGZVLAwS-3gxvfMwKkp4Nww"/>
+</div>
+<footer class="px-md py-md border-t border-outline-variant/40 bg-surface-container-lowest flex flex-col gap-xs">
+<div class="flex items-center justify-between">
+<h2 class="font-headline text-headline text-primary">ledger</h2>
+<span class="font-mono-metric text-mono-metric text-muted">Finance</span>
+</div>
+<p class="font-caption text-caption text-on-surface-variant truncate">graphite waistcoat, glasses</p>
+</footer>
+</article>
+<!-- 10. conduit -->
+<article class="bg-surface-container-lowest border border-outline-variant/60 rounded-xl overflow-hidden flex flex-col transition-all duration-200 hover:border-primary/40">
+<div class="aspect-square w-full bg-surface-container-lowest flex items-center justify-center p-md">
+<img alt="conduit" class="w-full h-full object-contain" src="https://lh3.googleusercontent.com/aida/ALJJyrDB308lfVg8rM99aKa8UsSOFvQIx2sPUU-MkT7MhhZStX_YqIxBjdCMT1IxJpF0980BBsWC0_MHQ5fxhTFcutW6CwGQudcHxb0OQu_too6iWj3w9llG5gTm6yKpzvVR2PfjnyJUwY87VNan6yQ7QwHnjbwOFUSqefzTidy6WL0g3pBufTwiMU3JPh4nsoDvcyAFKuA00tLZQtH9x3F48i2oETyJRi-Kc1c0LSzZE44y"/>
+</div>
+<footer class="px-md py-md border-t border-outline-variant/40 bg-surface-container-lowest flex flex-col gap-xs">
+<div class="flex items-center justify-between">
+<h2 class="font-headline text-headline text-primary">conduit</h2>
+<span class="font-mono-metric text-mono-metric text-muted">Security</span>
+</div>
+<p class="font-caption text-caption text-on-surface-variant truncate">midnight turtleneck suit</p>
+</footer>
+</article>
+<!-- 11. runway -->
+<article class="bg-surface-container-lowest border border-outline-variant/60 rounded-xl overflow-hidden flex flex-col transition-all duration-200 hover:border-primary/40">
+<div class="aspect-square w-full bg-surface-container-lowest flex items-center justify-center p-md">
+<img alt="runway" class="w-full h-full object-contain" src="https://lh3.googleusercontent.com/aida/ALJJyrD52Pl0wOAeaLnT4_8nUyB52ePQBP-6JkKOuBCpAErMNS1Cd67dO04FKhHaaCkGNnzcw01xLzuGrHcQCxg7RHIXoqaRoH8oQjxoBuWXXv7Xz1t87kdOE7ozIonyKOLN_s8_Pz32lgzJmSIHwuqb5KNwzuqwk28OvxEfeKZzq-WencQQMZ683eXt3mIX6BynTm5Cf7mofMZM-t8DCYh-ZnjIC_8bzRqie_yOdkmZPoTo1Q"/>
+</div>
+<footer class="px-md py-md border-t border-outline-variant/40 bg-surface-container-lowest flex flex-col gap-xs">
+<div class="flex items-center justify-between">
+<h2 class="font-headline text-headline text-primary">runway</h2>
+<span class="font-mono-metric text-mono-metric text-muted">Treasury</span>
+</div>
+<p class="font-caption text-caption text-on-surface-variant truncate">light stone jacket</p>
+</footer>
+</article>
+<!-- 12. pulse -->
+<article class="bg-surface-container-lowest border border-outline-variant/60 rounded-xl overflow-hidden flex flex-col transition-all duration-200 hover:border-primary/40">
+<div class="aspect-square w-full bg-surface-container-lowest flex items-center justify-center p-md">
+<img alt="pulse" class="w-full h-full object-contain" src="https://lh3.googleusercontent.com/aida/ALJJyrBwB0ZKNOz8O0y-FkXn-htumnDTqeRTqT6J0Ip75JjhF4ehRCyhLafnJ9GQ6LTFutA_o1vSKWmdUe0bnU2kri066b8s2vcNEhxn4o85aw9MTSzVtvHNXIpsOr0etu_G3VKsV7fpEV2FQ7FtgIcESCYksvX4N88R7rROKc-DSuHF82kT6fQ-ydy8iXwFfO9yZBzrFjh6Je4yOqhcAjvx-fyrwYnAqSc49ZCaPaYbivEiGA"/>
+</div>
+<footer class="px-md py-md border-t border-outline-variant/40 bg-surface-container-lowest flex flex-col gap-xs">
+<div class="flex items-center justify-between">
+<h2 class="font-headline text-headline text-primary">pulse</h2>
+<span class="font-mono-metric text-mono-metric text-muted">Marketing</span>
+</div>
+<p class="font-caption text-caption text-on-surface-variant truncate">monochrome bomber</p>
+</footer>
+</article>
+<!-- 13. bridge -->
+<article class="bg-surface-container-lowest border border-outline-variant/60 rounded-xl overflow-hidden flex flex-col transition-all duration-200 hover:border-primary/40">
+<div class="aspect-square w-full bg-surface-container-lowest flex items-center justify-center p-md">
+<img alt="bridge" class="w-full h-full object-contain" src="https://lh3.googleusercontent.com/aida/ALJJyrB7bRF0pAc0TjT1lo-S4OqwBoEnEA-f13CJUjawvKSlqbxIM1tuCw8P6Ax4idrNVlJhaPlESKD7mBmyLQn8_G5OBM_9X9BoOh1ULQrSXrWYNQM_bnY6IHTrtUI_9mUSdRoR9rkmDvagcj53zgzwhnSt9ARMpzqq7hWLHtuEjJNDhyyPTBNUtQ-MFQJSPc2w-N-ylUcdEQ8E50Jhh0UYdNltw5ZdMz2QQzR76nsEx8fwRw"/>
+</div>
+<footer class="px-md py-md border-t border-outline-variant/40 bg-surface-container-lowest flex flex-col gap-xs">
+<div class="flex items-center justify-between">
+<h2 class="font-headline text-headline text-primary">bridge</h2>
+<span class="font-mono-metric text-mono-metric text-muted">Sales</span>
+</div>
+<p class="font-caption text-caption text-on-surface-variant truncate">slate cardigan</p>
+</footer>
+</article>
+<!-- 14. spark -->
+<article class="bg-surface-container-lowest border border-outline-variant/60 rounded-xl overflow-hidden flex flex-col transition-all duration-200 hover:border-primary/40">
+<div class="aspect-square w-full bg-surface-container-lowest flex items-center justify-center p-md">
+<img alt="spark" class="w-full h-full object-contain" src="https://lh3.googleusercontent.com/aida/ALJJyrDrxAps8O6T67BzlZtOAYkpXIpBR4RaOWAIOhna5xBGJS_sztSI8ha3L-oX9KZghuG0xEBAuD-iVvsHvebigBHNga9E0DLPN_351-rZLZP1xOB1X_-qWccFveZ6q4dvw8mqN2Tr0m38Bh3BLsu7w1M73DRQbkgVXFWFMm1s71ek-mYsipDnmhg8MKQuCvNihxai5i49ziLP-Rg71-a51cuchrt4RYDuqMfZqUk0-7tjpg"/>
+</div>
+<footer class="px-md py-md border-t border-outline-variant/40 bg-surface-container-lowest flex flex-col gap-xs">
+<div class="flex items-center justify-between">
+<h2 class="font-headline text-headline text-primary">spark</h2>
+<span class="font-mono-metric text-mono-metric text-muted">AI Eval</span>
+</div>
+<p class="font-caption text-caption text-on-surface-variant truncate">stone merino crewneck</p>
+</footer>
+</article>
+<!-- 15. weaver -->
+<article class="bg-surface-container-lowest border border-outline-variant/60 rounded-xl overflow-hidden flex flex-col transition-all duration-200 hover:border-primary/40">
+<div class="aspect-square w-full bg-surface-container-lowest flex items-center justify-center p-md">
+<img alt="weaver" class="w-full h-full object-contain" src="https://lh3.googleusercontent.com/aida/ALJJyrCNtvvjywaiD16UTY-pLxj8IwuMX8cdiMMyN7jkx681GiNagR2dYjNIHDcdJP1rAKKDvOl7CaADFJZYCjwEZjye6WFSPhvmtbb4a2hBunk9StdzEztrpFa_sdKpVJFvFYgeuZ-X7d36-EwOrpn86xc5-hxkyQuDXn7gQm1zhlHoMHAM3-Ma5K2l7pqeP19Hhw3g5MP4BKAQxZLUaTjzCk_T52QRmnR1SN4DJDZLk3HAoQ"/>
+</div>
+<footer class="px-md py-md border-t border-outline-variant/40 bg-surface-container-lowest flex flex-col gap-xs">
+<div class="flex items-center justify-between">
+<h2 class="font-headline text-headline text-primary">weaver</h2>
+<span class="font-mono-metric text-mono-metric text-muted">Talent</span>
+</div>
+<p class="font-caption text-caption text-on-surface-variant truncate">charcoal vest</p>
+</footer>
+</article>
+<!-- 16. gavel -->
+<article class="bg-surface-container-lowest border border-outline-variant/60 rounded-xl overflow-hidden flex flex-col transition-all duration-200 hover:border-primary/40">
+<div class="aspect-square w-full bg-surface-container-lowest flex items-center justify-center p-md">
+<img alt="gavel" class="w-full h-full object-contain" src="https://lh3.googleusercontent.com/aida/ALJJyrD_IV5Ja9pSjFKcQkHoE4LZr3RycWvYgcPhI9wurr_M1Y4AFxFmgyZMnS6FsmhwlqUXEh5F48TdS0MHSce6AIIRTzZqBjkevHyOb3cAZUv9YFRC8v-ErIU9iN_bMJduRsKN0OheoPBDwizQ9yi10Jd07tviezAirQj6pAqBDOo9OQRa0E86rsugHdSoPL93Zyc_RxKzAqJU9zrL64jms_1gEMfu2ipJ4kQQEo9EDAt67w"/>
+</div>
+<footer class="px-md py-md border-t border-outline-variant/40 bg-surface-container-lowest flex flex-col gap-xs">
+<div class="flex items-center justify-between">
+<h2 class="font-headline text-headline text-primary">gavel</h2>
+<span class="font-mono-metric text-mono-metric text-muted">Audit</span>
+</div>
+<p class="font-caption text-caption text-on-surface-variant truncate">onyx suit, salt-and-pepper hair</p>
+</footer>
+</article>
+</section>
+</main>
+</body></html>

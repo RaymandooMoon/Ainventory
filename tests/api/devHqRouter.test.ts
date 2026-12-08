@@ -268,4 +268,92 @@ describe('[UPM-OPS-05] Dual-Tier Autonomous HQ API (/api/dev-hq/*)', () => {
     assert.equal(lockedBody.tier, 'public_investor');
     assert.equal(lockedBody.chairmanAuthenticated, false);
   });
+
+  it('enforces fail-closed auth, dual-tier redaction, secret scrubbing, and COMPLETE revert on POST /api/dev-hq/agent-telemetry', async () => {
+    mockSessionUser = null;
+
+    const unauthRes = await fetch(`${baseUrl}/api/dev-hq/agent-telemetry`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        sessionId: 'stitch-test-01',
+        action: 'START',
+        actorIds: ['dept-cto-stitch'],
+        source: 'STITCH_MCP',
+      }),
+    });
+    assert.equal(unauthRes.status, 403);
+
+    const startRes = await fetch(`${baseUrl}/api/dev-hq/agent-telemetry`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'X-Agent-Telemetry-Token': chairmanToken,
+      },
+      body: JSON.stringify({
+        sessionId: 'stitch-test-01',
+        action: 'START',
+        actorIds: ['dept-cto-stitch', 'exec-cto'],
+        collaboratorId: 'exec-cto',
+        source: 'STITCH_MCP',
+        titlePublicKo: 'Prism · 디자인 에셋 생성 중',
+        titlePublicEn: 'Prism · Generating design assets',
+        detailKo: 'Stitch MCP 실행 (/home/antigravity/secret Bearer sk_live_1234567890abcdef)',
+        detailEn: 'Running Stitch MCP (/home/antigravity/secret Bearer sk_live_1234567890abcdef)',
+        ttlSec: 180,
+      }),
+    });
+    assert.equal(startRes.status, 200);
+    const startBody = await startRes.json();
+    assert.equal(startBody.status, 'ACTIVE');
+
+    // Tier-1 public investor receives sanitized public title only
+    const pubStateRes = await fetch(`${baseUrl}/api/dev-hq/state`);
+    const pubState = await pubStateRes.json();
+    assert.equal(pubState.liveOperations.mode, 'ACTIVE');
+    const pubLive = pubState.liveOperations.activeTasks.find(
+      (t: { id: string }) => t.id === 'live-stitch-test-01'
+    );
+    assert.ok(pubLive);
+    assert.equal(pubLive.titleKo, 'Prism · 디자인 에셋 생성 중');
+
+    // Tier-2 Chairman receives scrubbed detail (local paths & tokens redacted)
+    mockSessionUser = {
+      id: 1,
+      email: 'raymond@ainvtry.com',
+      role: 'member',
+      auth_provider: 'google',
+    };
+    const chairStateRes = await fetch(`${baseUrl}/api/dev-hq/state`);
+    const chairState = await chairStateRes.json();
+    const chairLive = chairState.liveOperations.activeTasks.find(
+      (t: { id: string }) => t.id === 'live-stitch-test-01'
+    );
+    assert.ok(chairLive);
+    assert.ok(chairLive.titleKo.includes('[workspace]'));
+    assert.ok(chairLive.titleKo.includes('[REDACTED]'));
+    assert.ok(!chairLive.titleKo.includes('sk_live_'));
+
+    // COMPLETE pulse immediately removes the active session
+    const stopRes = await fetch(`${baseUrl}/api/dev-hq/agent-telemetry`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'X-Agent-Telemetry-Token': chairmanToken,
+      },
+      body: JSON.stringify({
+        sessionId: 'stitch-test-01',
+        action: 'COMPLETE',
+        source: 'STITCH_MCP',
+      }),
+    });
+    assert.equal(stopRes.status, 200);
+
+    const afterStateRes = await fetch(`${baseUrl}/api/dev-hq/state`);
+    const afterState = await afterStateRes.json();
+    const stillActive = afterState.liveOperations.activeTasks.find(
+      (t: { id: string }) => t.id === 'live-stitch-test-01'
+    );
+    assert.equal(stillActive, undefined);
+  });
 });

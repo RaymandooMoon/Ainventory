@@ -1,0 +1,81 @@
+{
+  "minutesId": "MINUTES-2026-002",
+  "convenedAt": "2026-12-07T17:50:00-08:00",
+  "sessionType": "EMERGENCY_TRIAS_POLITICA_COUNCIL",
+  "presidingOfficer": "Julian Vance (CEO · 'Anchor')",
+  "auditingOfficer": "Claire Seo (ARO · 'Mirror')",
+  "reportChannel": "ALL_HANDS_MINUTES_REPORT",
+  "titlePublicKo": "긴급 전사 임시회의 제2호 결의록 — 실시간 작업 텔레메트리 단절 원인 규명 및 Live Agent Pulse 구축안",
+  "titlePublicEn": "Emergency All-Hands Minutes #002 — Live Operations Telemetry Root-Cause Audit & Real-Time Agent Pulse Architecture",
+  "publicSummaryKo": "의장님 지적 사항(로컬 에이전트 및 디자인 자동화 작업 중 /dev 사옥이 대기 상태로 표시된 원인)에 대해 CTO 기술 조사와 ARO 내부감사를 실시하고, CISA 보안 통제(2계층 마스킹 · 상수시간 인증 · 180초 TTL 자동 만료)를 갖춘 실시간 에이전트 텔레메트리 브리지 구축을 만장일치(18.0x)로 의결했습니다.",
+  "publicSummaryEn": "Conducted joint CTO root-cause diagnostics and ARO CISA audit on why active studio/agent tasks were not reflected live on /dev, and unanimously passed (18.0x) the real-time agent telemetry bridge with strict dual-tier redaction, constant-time auth, and 180s TTL auto-expiry.",
+  "rootCauseFindings": [
+    {
+      "code": "RC-01",
+      "owner": "CTO Marcus 'Forge' Han",
+      "summaryKo": "server/devHqRouter.js의 collectRealCompanyOperations()가 GitHub Actions · 커밋(45초 캐시) · 의장 지시 · P0 제보만 조회하며, 로컬 에이전트 작업 세션을 수신할 POST /api/dev-hq/agent-telemetry 엔드포인트와 dev_hq_live_sessions 테이블이 부재해 git push 이전 작업이 /dev에 반영되지 않았습니다.",
+      "summaryEn": "collectRealCompanyOperations() only polled post-push GitHub Actions/commits, Chairman directives, and P0 CBT reports; no live agent telemetry ingestion endpoint or session table existed."
+    },
+    {
+      "code": "RC-02",
+      "owner": "CTO Marcus 'Forge' Han & Stitch Design Director Prism",
+      "summaryKo": "scripts/stitch-mcp.mjs가 외부 Stitch MCP 호출 시 시작 · 완료 펄스(actorId: dept-cto-stitch)를 ainvtry.com으로 송신하는 훅이 없어, 디자인 에셋 생성 중에도 Prism이 대기(Standby) 상태로 표시되었습니다.",
+      "summaryEn": "scripts/stitch-mcp.mjs invoked Stitch MCP without emitting non-blocking start/complete pulses for dept-cto-stitch (Prism), leaving Prism idle on /dev during active design runs."
+    },
+    {
+      "code": "RC-03",
+      "owner": "ARO Claire 'Mirror' Seo",
+      "summaryKo": "에이전트 · MCP 도구 실행과 /dev 상태 보고가 분리된 상태에서 독립적인 ARO 관측성(Observability) 검증 게이트 없이 배포되어 실시간 가시성 공백이 발생했습니다.",
+      "summaryEn": "Launch readiness lacked an independent ARO observability gate verifying that live agent/MCP runs emit real-time status to /dev."
+    }
+  ],
+  "resolutions": [
+    {
+      "code": "RES-006-LIVE-TELEMETRY-API",
+      "titleKo": "실시간 에이전트 작업 펄스 수신 API(POST /api/dev-hq/agent-telemetry) 및 dev_hq_live_sessions 테이블 신설",
+      "titleEn": "Establish POST /api/dev-hq/agent-telemetry and dev_hq_live_sessions Persistence Table",
+      "approvalRule": "LEADERSHIP_COUNCIL_WEIGHTED_VOTE",
+      "totalEligibleWeight": 18.0,
+      "yesWeight": 18.0,
+      "noWeight": 0.0,
+      "result": "PASSED_UNANIMOUS"
+    },
+    {
+      "code": "RES-007-STITCH-AND-AGENT-HOOKS",
+      "titleKo": "scripts/stitch-mcp.mjs 및 공통 scripts/agent-pulse.mjs 자동 하트비트 훅 탑재 (Prism · Forge · Mirror · 각 부서장 실시간 연동)",
+      "titleEn": "Embed Non-Blocking Start/Complete Telemetry Hooks in scripts/stitch-mcp.mjs and scripts/agent-pulse.mjs",
+      "approvalRule": "CTO_RECOMMEND_THEN_ARO_AND_CEO_DUAL_APPROVE",
+      "proposedBy": "Marcus Han (CTO)",
+      "approvedBy": ["Claire Seo (ARO)", "Julian Vance (CEO)"],
+      "result": "PASSED"
+    },
+    {
+      "code": "RES-008-CISA-TELEMETRY-CONTROLS",
+      "titleKo": "CISA 4대 텔레메트리 보안 통제(Tier-1 역할/카테고리 마스킹 · Tier-2 의장 전문 공개 · timingSafeEqual 토큰 인증 · 180초 TTL 자동 만료 · 시크릿 스크러버) 및 5초 경량 폴링 적용",
+      "titleEn": "Mandate CISA Telemetry Controls (Dual-Tier Redaction, Constant-Time Auth, 180s TTL Auto-Expiry, Secret Scrubber) & 5s /dev Polling",
+      "approvalRule": "ARO_MANDATORY_CISA_GATE",
+      "proposedBy": "Claire Seo (ARO)",
+      "approvedBy": ["Julian Vance (CEO)", "Marcus Han (CTO)"],
+      "result": "PASSED"
+    }
+  ],
+  "aroAuditAttestation": {
+    "auditor": "Claire Seo (ARO · 'Mirror') & Director-ARO-03 ('Gavel')",
+    "sodCompliance": true,
+    "duplicateNicknames": 0,
+    "kudosIssued": [
+      {
+        "recipient": "Julian Vance (CEO · 'Anchor')",
+        "reasonKo": "의장님의 실시간 가시성 지적에 대해 즉각 긴급 삼권분립 회의를 소집하고 원인을 투명하게 보고한 리더십 칭찬.",
+        "reasonEn": "Kudos for swift, candid escalation upon Chairman Moon's observability catch."
+      }
+    ],
+    "coachingDirectives": [
+      {
+        "recipient": "Marcus Han (CTO · 'Forge') & Prism (디자인 시스템부장)",
+        "directiveKo": "모든 신규 에이전트 및 MCP 자동화 도구 배포 체크리스트에 실시간 텔레메트리 훅 검증을 필수 게이트로 편입할 것.",
+        "directiveEn": "Embed live telemetry-hook verification into every agent and MCP launch checklist — zero uninstrumented runs."
+      }
+    ]
+  }
+}

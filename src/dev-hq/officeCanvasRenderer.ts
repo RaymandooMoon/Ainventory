@@ -1188,7 +1188,7 @@ function renderStitchIllustratedStage(
   ctx.fillText(qText, qRect.x + qRect.w * 0.5, qRect.y + qRect.h * 0.5);
   ctx.restore();
 
-  // 3. Depth-sorted (back-to-front by stage v) 16 Real Stitch Full-Body Character Sprites
+  // 3. Depth-sorted (back-to-front by stage v) 16 Real Stitch Multi-Pose Character Sprites
   const actorEntries = state.actors.map((actor) => {
     const pose = resolveActorStagePose(actor, state.actors, skin);
     const uv = { u: pose.u, v: pose.v };
@@ -1205,8 +1205,23 @@ function renderStitchIllustratedStage(
       actor.state === 'TYPING_AT_DESK' ||
       actor.state === 'PEER_DIALOGUE' ||
       actor.state === 'COUNCIL_VOTE';
+    const isSeated =
+      actor.state === 'IDLE_AT_DESK' ||
+      actor.state === 'WORKING_TASK' ||
+      actor.state === 'TYPING_AT_DESK' ||
+      actor.state === 'COUNCIL_VOTE';
     const isIdle = actor.state === 'IDLE_AT_DESK';
-    return { actor, uv, facingLeft: pose.facingLeft, basePos, isMoving, isWorking, isIdle };
+    return {
+      actor,
+      uv,
+      facingLeft: pose.facingLeft,
+      deskInFront: Boolean(pose.deskInFront),
+      basePos,
+      isMoving,
+      isWorking,
+      isSeated,
+      isIdle,
+    };
   });
 
   // Draw characters back-to-front (smaller v first) for authentic isometric occlusion
@@ -1215,14 +1230,14 @@ function renderStitchIllustratedStage(
   const charScale = Math.max(0.72, Math.min(1.55, tf.scale * 1.18));
 
   for (const entry of depthSorted) {
-    const { actor, facingLeft, basePos, isMoving, isWorking, isIdle } = entry;
+    const { actor, facingLeft, deskInFront, basePos, isMoving, isWorking, isSeated, isIdle } = entry;
     const isSelected = actor.id === selectedActorId;
     const isVoting = actor.state === 'COUNCIL_VOTE';
     const bounce = isMoving
-      ? Math.abs(Math.sin(state.elapsedSec * 11 + actor.leader.draftOrder)) * 5.0 * charScale
+      ? Math.abs(Math.sin(state.elapsedSec * 11 + actor.leader.draftOrder)) * 4.2 * charScale
       : isWorking && !isVoting
-        ? Math.sin(state.elapsedSec * 10 + actor.leader.draftOrder) * 1.0 * charScale
-        : 0; // Calm seated standby when IDLE_AT_DESK (zero fake bouncing)
+        ? Math.sin(state.elapsedSec * 13 + actor.leader.draftOrder) * 0.85 * charScale
+        : 0; // Calm seated standby when IDLE_AT_DESK
     const cx = basePos.sx;
     const cy = basePos.sy - bounce;
     actorScreenMap.set(actor.id, { sx: cx, sy: cy });
@@ -1239,51 +1254,90 @@ function renderStitchIllustratedStage(
       ctx.save();
       ctx.strokeStyle = isSelected ? '#18181B' : isMoving ? '#16A34A' : 'rgba(22, 163, 74, 0.55)';
       ctx.fillStyle = isSelected
-        ? 'rgba(255, 255, 255, 0.45)'
+        ? 'rgba(255, 255, 255, 0.36)'
         : isMoving
           ? 'rgba(22, 163, 74, 0.14)'
           : 'rgba(22, 163, 74, 0.08)';
-      ctx.lineWidth = isSelected ? 2.0 : 1.5;
+      ctx.lineWidth = isSelected ? 1.8 : 1.4;
       ctx.beginPath();
-      ctx.ellipse(basePos.sx, basePos.sy + 3 * charScale, 15 * charScale, 7.2 * charScale, 0, 0, Math.PI * 2);
+      ctx.ellipse(basePos.sx, basePos.sy + 3 * charScale, 14 * charScale, 6.4 * charScale, 0, 0, Math.PI * 2);
       ctx.fill();
       ctx.stroke();
       ctx.restore();
     }
 
-    // Grounded elliptical contact shadow
+    // Grounded elliptical contact shadow (softer when seated in chair)
     ctx.save();
-    ctx.fillStyle = isPixel ? 'rgba(0, 0, 0, 0.24)' : 'rgba(29, 29, 31, 0.18)';
+    ctx.fillStyle = isPixel ? 'rgba(0, 0, 0, 0.22)' : 'rgba(29, 29, 31, 0.16)';
     ctx.beginPath();
-    ctx.ellipse(basePos.sx, basePos.sy + 2.5 * charScale, 11.5 * charScale, 5.0 * charScale, 0, 0, Math.PI * 2);
+    ctx.ellipse(
+      basePos.sx,
+      basePos.sy + 2.5 * charScale,
+      (isSeated ? 10.0 : 11.5) * charScale,
+      (isSeated ? 4.4 : 5.0) * charScale,
+      0,
+      0,
+      Math.PI * 2
+    );
     ctx.fill();
     ctx.restore();
 
-    // Primary High-Craft Sprite: Google Stitch Generated Full-Body Transparent Character Asset
-    const stitchSprite = getCachedSpriteImage(actor.leader.nickname, skin);
+    // Primary High-Craft Multi-Pose Sprite: Google Stitch Seated / Stand / 2-Frame Walk
+    const walkPhase = Math.floor(state.elapsedSec * 5.8 + actor.leader.draftOrder) % 2;
+    const desiredPose = isSeated ? 'seated' : isMoving && walkPhase === 0 ? 'walk' : 'stand';
+    const stitchSprite = getCachedSpriteImage(actor.leader.nickname, skin, desiredPose);
     if (stitchSprite) {
-      const spriteH = (isPixel ? 56 : 58) * charScale * (isSelected ? 1.07 : 1.0);
-      const aspect = stitchSprite.naturalWidth / Math.max(1, stitchSprite.naturalHeight);
+      const baseH = isSeated ? (isPixel ? 47 : 49) : isPixel ? 54 : 56;
+      const spriteH = baseH * charScale * (isSelected ? 1.06 : 1.0);
+      const aspect = Math.min(1.15, Math.max(0.32, stitchSprite.naturalWidth / Math.max(1, stitchSprite.naturalHeight)));
       const spriteW = spriteH * aspect;
-      const walkTilt = isMoving
-        ? Math.sin(state.elapsedSec * 11 + actor.leader.draftOrder) * 0.085
-        : isVoting && actor.voteCastWeight > 0
-          ? -0.05
-          : 0;
-      const seatedScaleY = isMoving ? 1.0 : 0.94;
+      const breathScaleY = isIdle
+        ? 1 + Math.sin(state.elapsedSec * 1.7 + actor.leader.draftOrder * 0.9) * 0.012
+        : 1;
+      const tilt = isMoving
+        ? Math.sin(state.elapsedSec * 11 + actor.leader.draftOrder) * 0.065
+        : isWorking && !isVoting
+          ? (facingLeft ? -0.035 : 0.035) + Math.sin(state.elapsedSec * 13 + actor.leader.draftOrder) * 0.018
+          : isVoting && actor.voteCastWeight > 0
+            ? -0.055
+            : 0;
+      const seatSinkY = isSeated ? 5.5 * charScale : 3.0 * charScale;
+
       ctx.save();
-      ctx.translate(cx, cy + 3 * charScale);
-      if (walkTilt !== 0) ctx.rotate(walkTilt);
-      ctx.scale(facingLeft ? -1 : 1, seatedScaleY);
+      // Subtle desk-edge lower-leg occlusion when seated behind a desk facing the monitor
+      if (isSeated && deskInFront) {
+        const clipBottomY = basePos.sy + 2.2 * charScale;
+        ctx.beginPath();
+        ctx.rect(cx - spriteW * 0.85, cy - spriteH * 1.3, spriteW * 1.7, clipBottomY - (cy - spriteH * 1.3));
+        ctx.clip();
+      }
+      ctx.translate(cx, cy + seatSinkY);
+      if (tilt !== 0) ctx.rotate(tilt);
+      ctx.scale(facingLeft ? -1 : 1, breathScaleY);
       ctx.imageSmoothingEnabled = !isPixel;
       ctx.drawImage(stitchSprite, -spriteW * 0.5, -spriteH, spriteW, spriteH);
       ctx.restore();
 
+      // Subtle active-work monitor glow when executing a real operational task
+      if (isWorking && !isVoting && isSeated) {
+        const glowX = cx + (facingLeft ? -11 : 11) * charScale;
+        const glowY = cy - spriteH * 0.42;
+        const pulse = 0.22 + Math.sin(state.elapsedSec * 6 + actor.leader.draftOrder) * 0.08;
+        ctx.save();
+        const grad = ctx.createRadialGradient(glowX, glowY, 1, glowX, glowY, 13 * charScale);
+        grad.addColorStop(0, `rgba(34, 197, 94, ${pulse.toFixed(2)})`);
+        grad.addColorStop(1, 'rgba(34, 197, 94, 0)');
+        ctx.fillStyle = grad;
+        ctx.beginPath();
+        ctx.arc(glowX, glowY, 13 * charScale, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+      }
+
       actorScreenMap.set(`${actor.id}:top`, {
         sx: cx,
-        sy: cy - spriteH * seatedScaleY + 2 * charScale,
+        sy: cy + seatSinkY - spriteH * breathScaleY - 2 * charScale,
       });
-      void isIdle;
       continue;
     }
 

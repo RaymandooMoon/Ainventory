@@ -123,7 +123,14 @@ export interface DevHqChairmanLedgerDto {
 
 export interface DevHqLiveTaskDto {
   id: string;
-  source: 'GITHUB_ACTIONS' | 'GIT_COMMIT' | 'CHAIRMAN_DIRECTIVE' | 'CBT_FEEDBACK';
+  source:
+    | 'GITHUB_ACTIONS'
+    | 'GIT_COMMIT'
+    | 'CHAIRMAN_DIRECTIVE'
+    | 'CBT_FEEDBACK'
+    | 'STITCH_MCP'
+    | 'AGENT_TASK'
+    | 'SUBAGENT';
   status: 'ACTIVE' | 'RECENT_COMPLETED';
   actorIds: string[];
   collaboratorId?: string | null;
