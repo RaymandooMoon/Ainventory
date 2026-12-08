@@ -169,6 +169,29 @@ export interface AinTalkWidgetProps {
   onChairmanMessageSent?: (roomId: AinTalkRoomId, text: string) => void;
 }
 
+const LAST_READ_STORAGE_KEY = 'devhq_aintalk_last_read_v1';
+
+function readInitialLastReadMap(): Partial<Record<AinTalkRoomId, number>> {
+  try {
+    const raw = window.localStorage.getItem(LAST_READ_STORAGE_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw) as Record<string, unknown>;
+    const out: Partial<Record<AinTalkRoomId, number>> = {};
+    for (const r of AIN_TALK_ROOMS) {
+      const val = Number(parsed[r.id]);
+      if (Number.isFinite(val) && val > 0) out[r.id] = val;
+    }
+    return out;
+  } catch {
+    return {};
+  }
+}
+
+function formatUnreadBadge(count: number): string {
+  if (count <= 0) return '';
+  return count > 99 ? '99+' : String(count);
+}
+
 export const AinTalkWidget: React.FC<AinTalkWidgetProps> = ({
   open,
   onOpen,
@@ -186,6 +209,9 @@ export const AinTalkWidget: React.FC<AinTalkWidgetProps> = ({
   const [view, setView] = useState<'list' | 'chat'>('list');
   const [activeRoomId, setActiveRoomId] = useState<AinTalkRoomId>('all-hands');
   const [serverMessages, setServerMessages] = useState<AinTalkServerMessage[]>([]);
+  const [lastReadMap, setLastReadMap] = useState<Partial<Record<AinTalkRoomId, number>>>(
+    readInitialLastReadMap
+  );
   const [draft, setDraft] = useState('');
   const [mentionOpen, setMentionOpen] = useState(false);
   const [sending, setSending] = useState(false);
@@ -200,8 +226,8 @@ export const AinTalkWidget: React.FC<AinTalkWidgetProps> = ({
   } | null>(null);
   const feedEndRef = useRef<HTMLDivElement | null>(null);
 
+  // Poll server messages even while closed so the bottom-right FAB unread badge stays live
   useEffect(() => {
-    if (!open) return undefined;
     let cancelled = false;
 
     const loadMessages = async () => {
@@ -223,7 +249,7 @@ export const AinTalkWidget: React.FC<AinTalkWidgetProps> = ({
     };
 
     void loadMessages();
-    const timer = window.setInterval(loadMessages, 6000);
+    const timer = window.setInterval(loadMessages, open ? 6000 : 12000);
     return () => {
       cancelled = true;
       window.clearInterval(timer);
@@ -361,8 +387,51 @@ export const AinTalkWidget: React.FC<AinTalkWidgetProps> = ({
     AIN_TALK_ROOMS.find((r) => r.id === activeRoomId) || AIN_TALK_ROOMS[0];
   const activeMessages = messagesByRoom[activeRoomId] || [];
 
+  const markRoomRead = (roomId: AinTalkRoomId) => {
+    const msgs = messagesByRoom[roomId] || [];
+    const maxSortMs = msgs.reduce((acc, m) => (m.sortMs > acc ? m.sortMs : acc), 0);
+    const stamp = Math.max(maxSortMs, Date.now());
+    setLastReadMap((prev) => {
+      if ((prev[roomId] || 0) >= stamp) return prev;
+      const next = { ...prev, [roomId]: stamp };
+      try {
+        window.localStorage.setItem(LAST_READ_STORAGE_KEY, JSON.stringify(next));
+      } catch {
+        // Ignore storage errors
+      }
+      return next;
+    });
+  };
+
+  const unreadByRoom = useMemo(() => {
+    const counts: Record<AinTalkRoomId, number> = {
+      'all-hands': 0,
+      product: 0,
+      design: 0,
+      finance: 0,
+      audit: 0,
+      'ceo-dm': 0,
+    };
+    for (const room of AIN_TALK_ROOMS) {
+      if (room.isPrivate && !chairmanAuthenticated) continue;
+      const lastRead = lastReadMap[room.id] || 0;
+      const msgs = messagesByRoom[room.id] || [];
+      counts[room.id] = msgs.filter(
+        (m) => !m.key.startsWith('seed-') && !m.isMe && m.sortMs > lastRead
+      ).length;
+    }
+    return counts;
+  }, [messagesByRoom, lastReadMap, chairmanAuthenticated]);
+
+  const totalUnread = useMemo(
+    () =>
+      Object.values(unreadByRoom).reduce((sum, n) => sum + n, 0),
+    [unreadByRoom]
+  );
+
   useEffect(() => {
     if (open && view === 'chat') {
+      markRoomRead(activeRoomId);
       feedEndRef.current?.scrollIntoView({ behavior: 'smooth' });
     }
   }, [open, view, activeRoomId, activeMessages.length]);
@@ -419,12 +488,22 @@ export const AinTalkWidget: React.FC<AinTalkWidgetProps> = ({
   };
 
   if (!open) {
+    const badgeText = formatUnreadBadge(totalUnread);
     return (
       <button
         type="button"
         className="devhq-aintalk-fab"
         data-devhq-aintalk-fab="true"
-        aria-label={isKo ? 'AIN Talk 사내 메신저 열기' : 'Open AIN Talk messenger'}
+        data-devhq-comms-btn="true"
+        aria-label={
+          totalUnread > 0
+            ? isKo
+              ? `AIN Talk 사내 메신저 열기 (미확인 ${badgeText}건)`
+              : `Open AIN Talk (${badgeText} unread)`
+            : isKo
+              ? 'AIN Talk 사내 메신저 열기'
+              : 'Open AIN Talk messenger'
+        }
         onClick={onOpen}
       >
         <span className="devhq-aintalk-fab-dot" aria-hidden="true" />
@@ -443,6 +522,11 @@ export const AinTalkWidget: React.FC<AinTalkWidgetProps> = ({
           <path d="M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5z" />
         </svg>
         <span className="devhq-aintalk-fab-label">AIN Talk</span>
+        {badgeText && (
+          <span className="devhq-aintalk-unread-badge devhq-aintalk-unread-badge--fab" data-devhq-aintalk-unread="true">
+            {badgeText}
+          </span>
+        )}
       </button>
     );
   }
@@ -455,6 +539,7 @@ export const AinTalkWidget: React.FC<AinTalkWidgetProps> = ({
     setActiveRoomId(room.id);
     setView('chat');
     setErrorMsg(null);
+    markRoomRead(room.id);
   };
 
   const handleSend = async (e: React.FormEvent) => {
@@ -632,7 +717,17 @@ export const AinTalkWidget: React.FC<AinTalkWidgetProps> = ({
                     <span className="devhq-aintalk-room-count">{room.membersCount}</span>
                     <span className="devhq-aintalk-room-time">{latest?.timeLabel || ''}</span>
                   </span>
-                  <span className="devhq-aintalk-room-preview">{previewText}</span>
+                  <span className="devhq-aintalk-room-bottom">
+                    <span className="devhq-aintalk-room-preview">{previewText}</span>
+                    {!locked && unreadByRoom[room.id] > 0 && (
+                      <span
+                        className="devhq-aintalk-unread-badge"
+                        data-devhq-aintalk-room-unread={room.id}
+                      >
+                        {formatUnreadBadge(unreadByRoom[room.id])}
+                      </span>
+                    )}
+                  </span>
                 </span>
               </button>
             );

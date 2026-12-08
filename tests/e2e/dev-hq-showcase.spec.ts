@@ -45,7 +45,7 @@ test.describe('Autonomous AI Headquarters Simulation (/dev)', () => {
     await expect(root).toHaveAttribute('data-devhq-skin', 'pixel-tycoon');
 
     await page.locator('[data-devhq-convene-board="true"]').click();
-    await expect(page.locator('[data-devhq-convene-board="true"]')).toContainText('18.0x');
+    await expect(page.locator('[data-devhq-convene-board="true"]')).toHaveAttribute('aria-pressed', 'true');
 
     // Verify floating CBT feedback report cloud is mounted on /dev
     await expect(page.locator('.cbt-cloud-fab')).toBeVisible();

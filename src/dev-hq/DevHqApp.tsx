@@ -623,7 +623,7 @@ export const DevHqApp: React.FC = () => {
               {copy.hudAudit} <strong>{uiSnapshot.pointsAudit}</strong>
             </span>
             <span>
-              {copy.hudQuorum} <strong>18.0x</strong>
+              {copy.hudQuorum} <strong>{isKo ? '16명' : '16'}</strong>
             </span>
             <span>
               {copy.hudMorale} <strong>{uiSnapshot.moralePct}%</strong>
@@ -701,29 +701,6 @@ export const DevHqApp: React.FC = () => {
             onClick={handleConveneBoard}
           >
             {uiSnapshot.boardVote.active ? copy.boardVotingLabel : copy.conveneBoardBtn}
-          </button>
-
-          <button
-            type="button"
-            className="devhq-action-pill"
-            data-devhq-comms-btn="true"
-            aria-expanded={dialogueOpen}
-            aria-label={isKo ? 'AIN Talk 사내 메신저 열기' : 'Open AIN Talk messenger'}
-            onClick={() => setDialogueOpen((prev) => !prev)}
-          >
-            AIN Talk
-          </button>
-
-          <button
-            type="button"
-            className="devhq-seg-btn"
-            data-devhq-opacity-btn="true"
-            aria-expanded={opacityPopoverOpen}
-            aria-label={isKo ? '패널 투명도 슬라이더 열기' : 'Open panel opacity slider'}
-            title={isKo ? '사옥 HUD · AIN Talk 투명도 1% 단위 조절' : 'Adjust HUD & AIN Talk opacity (1% step)'}
-            onClick={() => setOpacityPopoverOpen((prev) => !prev)}
-          >
-            {isKo ? `투명도 ${Math.round(glassOpacity * 100)}%` : `${Math.round(glassOpacity * 100)}%`}
           </button>
 
           <button
@@ -1019,6 +996,20 @@ export const DevHqApp: React.FC = () => {
           </div>
         </footer>
       )}
+
+      {/* Dedicated Top-Right Floating Opacity Control (1% precision) */}
+      <button
+        type="button"
+        className="devhq-opacity-fab"
+        data-devhq-opacity-btn="true"
+        aria-expanded={opacityPopoverOpen}
+        aria-label={isKo ? '투명도 조절 열기' : 'Open opacity control'}
+        title={isKo ? '패널 · AIN Talk 투명도 1% 단위 조절' : 'Adjust HUD & AIN Talk opacity (1% step)'}
+        onClick={() => setOpacityPopoverOpen((prev) => !prev)}
+      >
+        <span aria-hidden="true">◐</span>
+        <span>{isKo ? `투명도 ${Math.round(glassOpacity * 100)}%` : `${Math.round(glassOpacity * 100)}%`}</span>
+      </button>
 
       {opacityPopoverOpen && (
         <div

@@ -522,10 +522,12 @@ function drawSpecialRoomProps(
   ctx.save();
   ctx.font = `700 ${Math.max(9.5, Math.round(10.5 * z))}px -apple-system, BlinkMacSystemFont, sans-serif`;
   const qText = state.boardVote.active
-    ? `${state.boardVote.talliedWeight.toFixed(1)}x / 18.0x`
+    ? locale === 'ko'
+      ? '회의 진행 중'
+      : 'Meeting Live'
     : locale === 'ko'
-      ? '18.0x 정족수'
-      : '18.0x Quorum';
+      ? '대회의실'
+      : 'Boardroom';
   const qw = ctx.measureText(qText).width + 16 * z;
   ctx.fillStyle = '#18181B';
   ctx.beginPath();
@@ -1172,10 +1174,12 @@ function renderStitchIllustratedStage(
   ctx.save();
   ctx.font = `700 ${Math.max(10, Math.round(11 * z))}px -apple-system, BlinkMacSystemFont, 'Pretendard', sans-serif`;
   const qText = state.boardVote.active
-    ? `${state.boardVote.talliedWeight.toFixed(1)}x / 18.0x`
+    ? locale === 'ko'
+      ? '● 회의 진행 중'
+      : '● Meeting Live'
     : locale === 'ko'
-      ? '● 18.0x 정족수'
-      : '● 18.0x Quorum';
+      ? '● 대회의실'
+      : '● Boardroom';
   const qw = ctx.measureText(qText).width + 16 * z;
   const qh = 20 * z;
   const qRect = placeNonOverlappingRect(

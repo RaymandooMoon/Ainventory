@@ -222,7 +222,7 @@ export const ChairmanCommandModal: React.FC<ChairmanCommandModalProps> = ({
                   className="devhq-select"
                   aria-label={isKo ? '지시 대상 부문 선택' : 'Select target wing'}
                 >
-                  <option value="ALL_WINGS">{isKo ? '전사 (18.0x 소집)' : 'All Wings (18.0x)'}</option>
+                  <option value="ALL_WINGS">{isKo ? '전사 임직원' : 'All Teams'}</option>
                   <option value="CTO_WING">{isKo ? 'CTO 프로덕트 6부서' : 'CTO Product 6'}</option>
                   <option value="CEO_DIRECT">{isKo ? 'CEO 경영 · 재무 4부서' : 'CEO Corporate 4'}</option>
                   <option value="ARO_WING">{isKo ? 'ARO 인사 · 감찰 3부서' : 'ARO Audit 3'}</option>

@@ -1446,11 +1446,45 @@
 }
 
 /* ============================================================================
- * 1% Opacity Slider Popover
+ * Dedicated Top-Right Floating Opacity Pill & 1% Slider Popover
  * ============================================================================ */
+.devhq-opacity-fab {
+  position: fixed;
+  top: calc(64px + env(safe-area-inset-top, 0px));
+  right: 14px;
+  z-index: 64;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-height: 34px;
+  padding: 0 12px;
+  border-radius: 9999px;
+  border: 1px solid rgba(29, 29, 31, 0.14);
+  background: rgba(255, 255, 255, 0.92);
+  color: #18181b;
+  font-size: 12px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  box-shadow: 0 8px 22px rgba(0, 0, 0, 0.12);
+  backdrop-filter: blur(18px) saturate(180%);
+  cursor: pointer;
+  opacity: var(--devhq-panel-opacity, 1);
+  transition: transform 140ms ease, opacity 160ms ease;
+}
+
+.devhq-opacity-fab:hover {
+  transform: translateY(-1px);
+}
+
+.devhq-shell[data-devhq-theme='dark'] .devhq-opacity-fab {
+  background: rgba(28, 28, 30, 0.94);
+  color: #f5f5f7;
+  border-color: rgba(255, 255, 255, 0.16);
+}
+
 .devhq-opacity-popover {
   position: fixed;
-  top: calc(56px + env(safe-area-inset-top, 0px));
+  top: calc(106px + env(safe-area-inset-top, 0px));
   right: 14px;
   z-index: 65;
   width: 248px;
@@ -1466,10 +1500,52 @@
 }
 
 @media (max-width: 900px) {
-  .devhq-opacity-popover {
-    top: calc(92px + env(safe-area-inset-top, 0px));
+  .devhq-opacity-fab {
+    top: calc(102px + env(safe-area-inset-top, 0px));
     right: 10px;
   }
+  .devhq-opacity-popover {
+    top: calc(144px + env(safe-area-inset-top, 0px));
+    right: 10px;
+  }
+}
+
+.devhq-aintalk-unread-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 20px;
+  height: 20px;
+  padding: 0 6px;
+  border-radius: 9999px;
+  background: #ff3b30;
+  color: #ffffff;
+  font-size: 11px;
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
+  box-shadow: 0 2px 8px rgba(255, 59, 48, 0.45);
+  flex-shrink: 0;
+}
+
+.devhq-aintalk-unread-badge--fab {
+  position: absolute;
+  top: -7px;
+  right: -6px;
+  min-width: 22px;
+  height: 22px;
+  border: 2px solid #ffffff;
+}
+
+.devhq-shell[data-devhq-theme='dark'] .devhq-aintalk-unread-badge--fab {
+  border-color: #18181b;
+}
+
+.devhq-aintalk-room-bottom {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
 }
 
 .devhq-opacity-head {

@@ -83,34 +83,34 @@ export interface DeskSeatAnchor {
   customWorkstation?: 'ATELIER_HOLO';
 }
 
-// Calibrated to exact empty chairs & monitors in `stage-pixel-empty-v2.webp`
+// Calibrated to exact empty chairs & real computer monitors in `stage-pixel-empty-v2.webp`
 const PIXEL_DESK_ANCHORS: Record<string, DeskSeatAnchor> = {
   // Executive Triumvirate (upper-left warm wood executive suite)
   'exec-ceo': {
     u: 0.136,
-    v: 0.214,
+    v: 0.215,
     facingLeft: false,
     backView: false,
     deskInFront: true,
     monitorU: 0.163,
-    monitorV: 0.233,
+    monitorV: 0.234,
     monitorFacing: 'NW',
     screenTheme: 'EXEC_DASHBOARD',
   },
   'exec-aro': {
-    u: 0.238,
+    u: 0.236,
     v: 0.145,
     facingLeft: false,
     backView: false,
     deskInFront: true,
-    monitorU: 0.258,
-    monitorV: 0.158,
+    monitorU: 0.259,
+    monitorV: 0.160,
     monitorFacing: 'NW',
     screenTheme: 'AUDIT_MATRIX',
   },
   'exec-cto': {
-    u: 0.312,
-    v: 0.198,
+    u: 0.318,
+    v: 0.206,
     facingLeft: true,
     backView: true,
     deskInFront: false,
@@ -119,144 +119,143 @@ const PIXEL_DESK_ANCHORS: Record<string, DeskSeatAnchor> = {
     monitorFacing: 'SE',
     screenTheme: 'CODE',
   },
-  // CTO 6 Departments (right dark charcoal 3D Fashion Atelier & engineering desks)
+  // CTO 6 Departments (right dark charcoal engineering desks — all 6 on real chairs facing real dual monitors)
   'dept-cto-3d-ai': {
-    u: 0.648,
-    v: 0.495,
-    facingLeft: false,
-    backView: true,
-    deskInFront: false,
-    monitorU: 0.678,
-    monitorV: 0.456,
-    monitorFacing: 'SW',
-    screenTheme: '3D_MESH',
-    customWorkstation: 'ATELIER_HOLO',
-  },
-  'dept-cto-stitch': {
-    u: 0.774,
-    v: 0.646,
+    u: 0.766,
+    v: 0.654,
     facingLeft: true,
     backView: true,
     deskInFront: false,
-    monitorU: 0.752,
-    monitorV: 0.592,
+    monitorU: 0.750,
+    monitorV: 0.594,
     monitorFacing: 'SE',
-    screenTheme: 'DESIGN_UI',
+    screenTheme: '3D_MESH',
   },
-  'dept-cto-client': {
-    u: 0.822,
-    v: 0.610,
+  'dept-cto-stitch': {
+    u: 0.819,
+    v: 0.616,
     facingLeft: true,
     backView: true,
     deskInFront: false,
     monitorU: 0.799,
     monitorV: 0.556,
     monitorFacing: 'SE',
-    screenTheme: 'CODE',
+    screenTheme: 'DESIGN_UI',
   },
-  'dept-cto-backend': {
-    u: 0.864,
+  'dept-cto-client': {
+    u: 0.862,
     v: 0.526,
     facingLeft: false,
     backView: true,
     deskInFront: false,
-    monitorU: 0.885,
+    monitorU: 0.883,
     monitorV: 0.478,
     monitorFacing: 'SW',
     screenTheme: 'CODE',
   },
-  'dept-cto-qc': {
-    u: 0.922,
-    v: 0.576,
+  'dept-cto-backend': {
+    u: 0.916,
+    v: 0.580,
     facingLeft: false,
     backView: true,
     deskInFront: false,
-    monitorU: 0.944,
+    monitorU: 0.938,
     monitorV: 0.526,
+    monitorFacing: 'SW',
+    screenTheme: 'CODE',
+  },
+  'dept-cto-qc': {
+    u: 0.962,
+    v: 0.612,
+    facingLeft: false,
+    backView: true,
+    deskInFront: false,
+    monitorU: 0.980,
+    monitorV: 0.558,
     monitorFacing: 'SW',
     screenTheme: 'AUDIT_MATRIX',
   },
   'dept-cto-security': {
     u: 0.858,
-    v: 0.724,
+    v: 0.720,
     facingLeft: false,
     backView: true,
     deskInFront: false,
     monitorU: 0.878,
-    monitorV: 0.662,
+    monitorV: 0.664,
     monitorFacing: 'SW',
     screenTheme: 'SECURITY_RADAR',
   },
-  // CEO 4 Direct Departments (lower-left warm wood finance & growth desks)
+  // CEO 4 Direct Departments (lower-left warm wood finance & growth dual-monitor desks)
   'dept-ceo-finance': {
-    u: 0.196,
-    v: 0.648,
+    u: 0.198,
+    v: 0.658,
     facingLeft: true,
     backView: true,
     deskInFront: false,
-    monitorU: 0.176,
-    monitorV: 0.598,
+    monitorU: 0.178,
+    monitorV: 0.602,
     monitorFacing: 'SE',
     screenTheme: 'FINANCE_CHART',
   },
   'dept-ceo-treasury': {
-    u: 0.242,
-    v: 0.614,
+    u: 0.244,
+    v: 0.618,
     facingLeft: true,
     backView: true,
     deskInFront: false,
-    monitorU: 0.222,
-    monitorV: 0.564,
+    monitorU: 0.224,
+    monitorV: 0.566,
     monitorFacing: 'SE',
     screenTheme: 'FINANCE_CHART',
   },
   'dept-ceo-marketing': {
-    u: 0.145,
-    v: 0.848,
+    u: 0.142,
+    v: 0.842,
     facingLeft: false,
     backView: true,
     deskInFront: false,
-    monitorU: 0.168,
-    monitorV: 0.798,
+    monitorU: 0.166,
+    monitorV: 0.792,
     monitorFacing: 'SW',
     screenTheme: 'GROWTH_FUNNEL',
   },
   'dept-ceo-sales': {
-    u: 0.238,
-    v: 0.916,
+    u: 0.192,
+    v: 0.888,
     facingLeft: false,
     backView: true,
     deskInFront: false,
-    monitorU: 0.262,
-    monitorV: 0.866,
+    monitorU: 0.216,
+    monitorV: 0.836,
     monitorFacing: 'SW',
     screenTheme: 'GROWTH_FUNNEL',
   },
-  // ARO 3 Departments (lower-left center audit island)
+  // ARO 3 Departments (center-left white audit island)
   'dept-aro-eval': {
     u: 0.336,
-    v: 0.744,
+    v: 0.754,
     facingLeft: true,
     backView: true,
     deskInFront: false,
-    monitorU: 0.312,
-    monitorV: 0.694,
+    monitorU: 0.314,
+    monitorV: 0.698,
     monitorFacing: 'SE',
     screenTheme: 'AUDIT_MATRIX',
   },
   'dept-aro-talent': {
     u: 0.382,
-    v: 0.706,
+    v: 0.714,
     facingLeft: true,
     backView: true,
     deskInFront: false,
     monitorU: 0.358,
-    monitorV: 0.656,
+    monitorV: 0.660,
     monitorFacing: 'SE',
     screenTheme: 'AUDIT_MATRIX',
   },
   'dept-aro-audit': {
-    u: 0.308,
+    u: 0.310,
     v: 0.620,
     facingLeft: false,
     backView: false,
@@ -490,15 +489,55 @@ export function getActorDeskUV(actorId: string, skin: DevHqSkinMode): StagePoint
   return { u: anchor.u, v: anchor.v };
 }
 
-export function getBoardroomSeatUV(draftOrder: number, skin: DevHqSkinMode): StagePointUV {
+export interface BoardroomSeatPose {
+  u: number;
+  v: number;
+  facingLeft: boolean;
+  backView: boolean;
+  deskInFront: boolean;
+}
+
+// Calibrated to the 16 real beige chairs around the diagonal oval Grand Boardroom table in `stage-pixel-empty-v2.webp`
+const PIXEL_BOARDROOM_SEATS: readonly BoardroomSeatPose[] = [
+  { u: 0.580, v: 0.115, facingLeft: true, backView: false, deskInFront: true },
+  { u: 0.616, v: 0.130, facingLeft: true, backView: false, deskInFront: true },
+  { u: 0.533, v: 0.133, facingLeft: false, backView: false, deskInFront: true },
+  { u: 0.511, v: 0.152, facingLeft: false, backView: false, deskInFront: true },
+  { u: 0.489, v: 0.172, facingLeft: false, backView: false, deskInFront: true },
+  { u: 0.468, v: 0.193, facingLeft: false, backView: false, deskInFront: true },
+  { u: 0.446, v: 0.214, facingLeft: false, backView: false, deskInFront: true },
+  { u: 0.446, v: 0.292, facingLeft: false, backView: true, deskInFront: false },
+  { u: 0.480, v: 0.312, facingLeft: false, backView: true, deskInFront: false },
+  { u: 0.525, v: 0.300, facingLeft: true, backView: true, deskInFront: false },
+  { u: 0.550, v: 0.278, facingLeft: true, backView: true, deskInFront: false },
+  { u: 0.573, v: 0.256, facingLeft: true, backView: true, deskInFront: false },
+  { u: 0.597, v: 0.233, facingLeft: true, backView: true, deskInFront: false },
+  { u: 0.620, v: 0.208, facingLeft: true, backView: true, deskInFront: false },
+  { u: 0.503, v: 0.306, facingLeft: true, backView: true, deskInFront: false },
+  { u: 0.556, v: 0.123, facingLeft: false, backView: false, deskInFront: true },
+];
+
+export function getBoardroomSeatPose(draftOrder: number, skin: DevHqSkinMode): BoardroomSeatPose {
+  const idx = ((Math.max(1, draftOrder) - 1) % 16 + 16) % 16;
+  if (skin === 'pixel-tycoon') {
+    return PIXEL_BOARDROOM_SEATS[idx];
+  }
   const center = BOARDROOM_CENTER_UV[skin];
-  const angle = ((draftOrder - 1) / 16) * Math.PI * 2 - Math.PI * 0.5;
-  const rx = skin === 'pixel-tycoon' ? 0.085 : 0.068;
-  const ry = skin === 'pixel-tycoon' ? 0.064 : 0.056;
+  const angle = (idx / 16) * Math.PI * 2 - Math.PI * 0.5;
+  const u = center.u + Math.cos(angle) * 0.068;
+  const v = center.v + Math.sin(angle) * 0.056;
   return {
-    u: center.u + Math.cos(angle) * rx,
-    v: center.v + Math.sin(angle) * ry,
+    u,
+    v,
+    facingLeft: u > center.u,
+    backView: v > center.v,
+    deskInFront: v < center.v,
   };
+}
+
+export function getBoardroomSeatUV(draftOrder: number, skin: DevHqSkinMode): StagePointUV {
+  const seat = getBoardroomSeatPose(draftOrder, skin);
+  return { u: seat.u, v: seat.v };
 }
 
 interface NavNode {
@@ -669,14 +708,13 @@ export function resolveActorStagePose(
     pathLen > 0 ? Math.min(1, (actor.pathIndex + actor.stepProgress) / pathLen) : 1;
 
   if (actor.state === 'COUNCIL_VOTE') {
-    const seat = getBoardroomSeatUV(actor.leader.draftOrder, skin);
-    const center = BOARDROOM_CENTER_UV[skin];
+    const seat = getBoardroomSeatPose(actor.leader.draftOrder, skin);
     return {
       u: seat.u,
       v: seat.v,
-      facingLeft: seat.u > center.u,
-      backView: seat.v > center.v,
-      deskInFront: seat.v < center.v,
+      facingLeft: seat.facingLeft,
+      backView: seat.backView,
+      deskInFront: seat.deskInFront,
     };
   }
   if (actor.state === 'WALKING_TO_BOARDROOM') {

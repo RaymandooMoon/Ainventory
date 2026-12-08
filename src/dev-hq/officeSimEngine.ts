@@ -47,7 +47,7 @@ export interface OfficeRoomZone {
 }
 
 export const OFFICE_ROOMS: readonly OfficeRoomZone[] = [
-  { id: 'COUNCIL_BOARDROOM', labelKo: '전사 대회의실 (18.0x)', labelEn: 'Grand Boardroom (18.0x)', x1: 1, y1: 1, x2: 7, y2: 4, floorTone: 'boardroom' },
+  { id: 'COUNCIL_BOARDROOM', labelKo: '전사 대회의실', labelEn: 'Grand Boardroom', x1: 1, y1: 1, x2: 7, y2: 4, floorTone: 'boardroom' },
   { id: 'EXECUTIVE_SUITE', labelKo: '삼권분립 임원실', labelEn: 'Triumvirate Lounge', x1: 1, y1: 5, x2: 7, y2: 7, floorTone: 'exec' },
   { id: 'STUDIO_CLIENT', labelKo: '디자인 · 클라이언트', labelEn: 'Design & Client Bay', x1: 10, y1: 1, x2: 15, y2: 4, floorTone: 'cto' },
   { id: 'ENGINE_CORE', labelKo: '3D 옷장 · 비전 스튜디오', labelEn: '3D Wardrobe & Vision', x1: 10, y1: 5, x2: 15, y2: 7, floorTone: 'cto' },
@@ -565,8 +565,8 @@ export function conveneBoardVote(
       stepProgress: 0,
       speedTilesPerSec: 3.9,
       voteCastWeight: 0,
-      bubbleTextKo: index === 0 ? '대회의실 18.0x 표결 집결!' : actor.bubbleTextKo,
-      bubbleTextEn: index === 0 ? 'All 16 seats to Grand Boardroom!' : actor.bubbleTextEn,
+      bubbleTextKo: index === 0 ? '전사 회의 시작합니다!' : actor.bubbleTextKo,
+      bubbleTextEn: index === 0 ? 'All-hands meeting starting!' : actor.bubbleTextEn,
       bubbleTtlSec: index === 0 ? 3.2 : actor.bubbleTtlSec,
     };
   });
@@ -575,19 +575,19 @@ export function conveneBoardVote(
     state.logs,
     state.nextLogId,
     state.elapsedSec,
-    `대회의실 18.0x 표결 소집: ${topicKo}`,
-    `Grand Boardroom 18.0x summoned: ${topicEn}`,
+    `전사 회의 소집: ${topicKo}`,
+    `All-hands meeting convened: ${topicEn}`,
     'COUNCIL'
   );
   const dUpdate = pushDialogue(state.dialogues, state.nextDialogueId, {
     fromId: 'exec-ceo',
     fromName: 'Anchor',
-    fromRoleKo: 'CEO (2.0x)',
+    fromRoleKo: 'CEO',
     toId: 'ALL',
     toName: '전 임직원',
     toRoleKo: '16인 전사',
-    messageKo: `전사 대회의실 18.0x 표결을 소집합니다 — 안건: ${topicKo}`,
-    messageEn: `Convening 18.0x Grand Boardroom vote — Agenda: ${topicEn}`,
+    messageKo: `전사 회의를 소집합니다. 안건: ${topicKo}`,
+    messageEn: `Calling an all-hands meeting. Agenda: ${topicEn}`,
     channel: 'COUNCIL',
   });
 
@@ -902,8 +902,8 @@ export function stepOfficeSimulation(prevState: OfficeSimState, rawDtSec: number
             logs,
             nextLogId,
             elapsedSec,
-            `[전사 회의록 가결] ${boardVote.talliedWeight.toFixed(1)}x / 18.0x 만장일치 (ARO 감찰 확인)`,
-            `[Minutes Passed] ${boardVote.talliedWeight.toFixed(1)}x / 18.0x Unanimous (ARO Attested)`,
+            `[전사 회의 의결] 만장일치 통과 (감사 확인 완료)`,
+            `[Minutes Passed] Unanimous approval (ARO Attested)`,
             'COUNCIL'
           );
           logs = logRes.logs;
