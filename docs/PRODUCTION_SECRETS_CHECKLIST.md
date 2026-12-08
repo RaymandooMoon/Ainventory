@@ -4,8 +4,8 @@
 > 새로운 운영 시크릿이 추가되어 `main`에 반영될 때마다 GitHub Actions([`pending-secrets-notify.yml`](../.github/workflows/pending-secrets-notify.yml))가 미등록 항목을 모아 대표님 이메일(`raymond@ainvtry.com`)로 자동 발송합니다.
 
 - **최종 갱신일**: `2026-12-01`
-- **미등록(대기) 항목**: **23건** (P0: 7건 · P1: 9건 · P2: 7건)
-- **체크리스트 내 완료 항목**: 3건
+- **미등록(대기) 항목**: **22건** (P0: 7건 · P1: 8건 · P2: 7건)
+- **체크리스트 내 완료 항목**: 4건
 - **GitHub Secrets 설정 경로**: https://github.com/RaymandooMoon/Ainventory/settings/secrets/actions
 - **GCP Secret Manager 경로**: https://console.cloud.google.com/security/secret-manager?project=ainventory-514018
 
@@ -58,7 +58,7 @@ gh workflow run pending-secrets-notify.yml --repo RaymandooMoon/Ainventory
 | ⬜ 미등록 | `CBT_INVITE_GATE_ENABLED` | Cloud Run Env | 초대코드가 있는 CBT 테스터만 가입할 수 있도록 게이트를 켤 때 `1`로 설정합니다. (미설정 시 오픈 가입) | 별도 발급 없이 `1`(초대제 켜기) 또는 `0`(오픈 가입)으로 설정하세요. |
 | ⬜ 미등록 | `LEGITGRAILS_API_KEY / LEGITGRAILS_WEBHOOK_SECRET` | GCP Secret Manager (Cloud Run) | 글로벌 1순위 정가품 감정 파트너(LegitGrails API v1) 주문 접수 및 웹훅 HMAC 서명 검증을 활성화합니다. | LegitGrails B2B Partner Portal에서 API Key와 Webhook Signing Secret을 발급받아 Cloud Run Secret Manager에 등록하세요. |
 | ⬜ 미등록 | `KR_AUTH_PARTNER_ENABLED / KR_AUTH_PARTNER_API_URL / KR_AUTH_PARTNER_API_KEY / KR_AUTH_PARTNER_WEBHOOK_SECRET` | GCP Secret Manager (Cloud Run), Cloud Run Env | 국내 정가품 감정 제휴사 API 연동 시 활성화하며, 등록 즉시 유저 감정기관 선택 화면에 국내 제휴사가 노출됩니다. | 국내 감정 제휴사 B2B 연동 승인 후 발급받은 Endpoint URL, API Key, Webhook Secret을 등록하세요. |
-| ⬜ 미등록 | `DEV_HQ_AGENT_TELEMETRY_TOKEN` | GCP Secret Manager (Cloud Run), Cloud Run Env, Local .env.local | 로컬 에이전트 및 Google Stitch MCP(`scripts/stitch-mcp.mjs`, `scripts/agent-pulse.mjs`)가 작업 시작·종료 펄스를 `POST /api/dev-hq/agent-telemetry`로 송신해 `/dev` 사옥의 담당 캐릭터(Prism 등)를 5초 이내 실시간 가동합니다. | 무작위 32자 이상 영문·숫자 문자열(`openssl rand -hex 32`)을 생성해 Cloud Run 환경변수와 로컬 `.env.local` 양쪽에 동일하게 등록하세요. |
+| ✅ 완료 | `DEV_HQ_AGENT_TELEMETRY_TOKEN` | GCP Secret Manager (Cloud Run), Cloud Run Env, Local .env.local | 로컬 에이전트 및 Google Stitch MCP(`scripts/stitch-mcp.mjs`, `scripts/agent-pulse.mjs`)가 작업 시작·종료 펄스를 `POST /api/dev-hq/agent-telemetry`로 송신해 `/dev` 사옥의 담당 캐릭터(Prism 등)를 5초 이내 실시간 가동합니다. | 무작위 32자 이상 영문·숫자 문자열(`openssl rand -hex 32`)을 생성해 Cloud Run 환경변수와 로컬 `.env.local` 양쪽에 동일하게 등록하세요. |
 
 ---
 

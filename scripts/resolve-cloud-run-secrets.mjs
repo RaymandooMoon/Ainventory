@@ -41,6 +41,7 @@ export const OPTIONAL_CLOUD_RUN_SECRETS = Object.freeze([
   { envName: 'APPLE_CLIENT_ID', secretName: 'AINVENTORY_APPLE_CLIENT_ID', version: 'latest' },
   { envName: 'VAPID_PUBLIC_KEY', secretName: 'AINVENTORY_VAPID_PUBLIC_KEY', version: 'latest' },
   { envName: 'VAPID_PRIVATE_KEY', secretName: 'AINVENTORY_VAPID_PRIVATE_KEY', version: 'latest' },
+  { envName: 'DEV_HQ_AGENT_TELEMETRY_TOKEN', secretName: 'AINVENTORY_DEV_HQ_AGENT_TELEMETRY_TOKEN', version: 'latest' },
 ]);
 
 const ENV_NAME_RE = /^[A-Z][A-Z0-9_]{1,63}$/;

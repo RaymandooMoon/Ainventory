@@ -386,10 +386,17 @@ export async function ensureDevHqTables(db) {
       title_public_en TEXT NOT NULL,
       detail_chairman_ko TEXT NOT NULL,
       detail_chairman_en TEXT NOT NULL,
-      updated_at_ms INTEGER NOT NULL,
-      expires_at_ms INTEGER NOT NULL
+      updated_at_ms BIGINT NOT NULL,
+      expires_at_ms BIGINT NOT NULL
     );
   `);
+  try {
+    await db.exec(
+      'ALTER TABLE dev_hq_live_sessions ALTER COLUMN updated_at_ms TYPE BIGINT, ALTER COLUMN expires_at_ms TYPE BIGINT'
+    );
+  } catch {
+    // SQLite ignores/rejects ALTER COLUMN TYPE and already uses 64-bit integers
+  }
   initializedHqDbs.add(db);
 }
 

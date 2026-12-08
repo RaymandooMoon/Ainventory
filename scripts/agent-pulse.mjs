@@ -70,7 +70,9 @@ export async function emitAgentPulse({
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
+        Authorization: `Bearer ${token}`,
         'X-Agent-Telemetry-Token': token,
+        'User-Agent': 'ainvtry-dev-hq/1.0',
       },
       body: JSON.stringify({
         sessionId,
