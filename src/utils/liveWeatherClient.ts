@@ -13,6 +13,20 @@ export interface OpenMeteoAirQuality {
   readonly grade: 'good' | 'moderate' | 'bad' | 'very_bad';
 }
 
+export interface HourlyWeatherSlot {
+  readonly slotKey: 'morning' | 'afternoon' | 'evening';
+  readonly labelKo: string;
+  readonly labelEn: string;
+  readonly hourLabel: string;
+  readonly tempC: number;
+  readonly feelsLikeC: number;
+  readonly precipProb: number;
+  readonly windSpeed: number;
+  readonly uvIndex: number;
+  readonly uvLabelKo: string;
+  readonly uvLabelEn: string;
+}
+
 export interface DirectOpenMeteoWeather {
   readonly cityKey: string;
   readonly cityName: string;
@@ -37,6 +51,8 @@ export interface DirectOpenMeteoWeather {
   readonly sunrise: string | null;
   readonly sunset: string | null;
   readonly shortwaveRadiationSum?: number;
+  readonly uvIndexMax?: number;
+  readonly hourlySlots?: readonly HourlyWeatherSlot[];
   readonly cloudCover?: number;
   readonly visibilityM?: number;
   readonly directRadiation?: number;
@@ -60,6 +76,36 @@ const DIRECT_WEATHER_TTL_MS = 15 * 60 * 1000;
 const DIRECT_OPEN_METEO_TIMEOUT_MS = 5000;
 const DIRECT_AIR_QUALITY_TIMEOUT_MS = 3500;
 const directWeatherCache = new Map<string, { fetchedAt: number; data: DirectOpenMeteoWeather }>();
+
+export function computeFeelsLikeC(
+  tempC: number,
+  windSpeedKmh = 10,
+  humidityPct = 55
+): number {
+  const t = Number(tempC);
+  const v = Math.max(0, Number(windSpeedKmh) || 0);
+  const rh = Math.min(100, Math.max(0, Number(humidityPct) || 55));
+  if (!Number.isFinite(t)) return 18;
+  // Standard Environment Canada / NWS Wind Chill for <= 10°C and wind >= 4.8 km/h
+  if (t <= 10 && v >= 4.8) {
+    const vPow = Math.pow(v, 0.16);
+    const wc = 13.12 + 0.6215 * t - 11.37 * vPow + 0.3965 * t * vPow;
+    return Math.round(wc);
+  }
+  // Heat Index apparent warmth for >= 27°C and humid air
+  if (t >= 27 && rh >= 40) {
+    const hi = t + 0.05 * (rh - 40) * (t - 24) * 0.28;
+    return Math.round(hi);
+  }
+  return Math.round(t);
+}
+
+function classifyUvIndex(uv: number): { ko: string; en: string } {
+  if (uv >= 8) return { ko: 'UV 매우 높음', en: 'UV Very High' };
+  if (uv >= 6) return { ko: 'UV 높음', en: 'UV High' };
+  if (uv >= 3) return { ko: 'UV 보통', en: 'UV Moderate' };
+  return { ko: 'UV 낮음', en: 'UV Low' };
+}
 
 function weatherCodeToKorean(code: number): string {
   if (code === 0) return '쾌청함';
@@ -100,7 +146,8 @@ export function buildOpenMeteoForecastUrl(lat: number, lon: number): string {
   const safeLon = Number(lon).toFixed(4);
   return (
     `https://api.open-meteo.com/v1/forecast?latitude=${safeLat}&longitude=${safeLon}` +
-    '&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max,wind_speed_10m_max,sunrise,sunset,shortwave_radiation_sum' +
+    '&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max,wind_speed_10m_max,sunrise,sunset,shortwave_radiation_sum,uv_index_max' +
+    '&hourly=temperature_2m,apparent_temperature,precipitation_probability,wind_speed_10m,uv_index' +
     '&current=temperature_2m,relative_humidity_2m,weather_code,wind_speed_10m,cloud_cover,visibility,is_day,precipitation,direct_radiation,diffuse_radiation' +
     '&timezone=auto&forecast_days=3'
   );
@@ -160,6 +207,15 @@ interface RawOpenMeteoPayload {
     sunrise?: string[];
     sunset?: string[];
     shortwave_radiation_sum?: number[];
+    uv_index_max?: number[];
+  };
+  hourly?: {
+    time?: string[];
+    temperature_2m?: number[];
+    apparent_temperature?: number[];
+    precipitation_probability?: number[];
+    wind_speed_10m?: number[];
+    uv_index?: number[];
   };
   current?: {
     temperature_2m?: number;
@@ -173,6 +229,106 @@ interface RawOpenMeteoPayload {
     direct_radiation?: number;
     diffuse_radiation?: number;
   };
+}
+
+export function buildThreeSlotHourlyTimeline(input: {
+  date?: string;
+  tempMin?: number;
+  tempMax?: number;
+  avgTemp?: number;
+  precipProb?: number;
+  windSpeed?: number;
+  humidity?: number;
+  uvIndexMax?: number;
+  hourly?: RawOpenMeteoPayload['hourly'] | null;
+}): readonly HourlyWeatherSlot[] {
+  const tempMin = Number.isFinite(Number(input.tempMin)) ? Math.round(Number(input.tempMin)) : 12;
+  const tempMax = Number.isFinite(Number(input.tempMax)) ? Math.round(Number(input.tempMax)) : 20;
+  const baseWind = Number.isFinite(Number(input.windSpeed)) ? Math.round(Number(input.windSpeed)) : 10;
+  const basePrecip = Number.isFinite(Number(input.precipProb)) ? Math.round(Number(input.precipProb)) : 10;
+  const baseHumidity = Number.isFinite(Number(input.humidity)) ? Math.round(Number(input.humidity)) : 55;
+  const baseUvMax = Number.isFinite(Number(input.uvIndexMax)) ? Number(input.uvIndexMax) : 4;
+  const datePrefix = typeof input.date === 'string' && input.date.length >= 10 ? input.date.slice(0, 10) : '';
+
+  const defs: ReadonlyArray<{
+    slotKey: 'morning' | 'afternoon' | 'evening';
+    labelKo: string;
+    labelEn: string;
+    hourLabel: string;
+    targetHour: string;
+    fallbackTemp: number;
+    fallbackPrecip: number;
+    fallbackUv: number;
+  }> = [
+    {
+      slotKey: 'morning',
+      labelKo: '출근',
+      labelEn: 'Morning',
+      hourLabel: '08:00',
+      targetHour: 'T08:00',
+      fallbackTemp: Math.round(tempMin + (tempMax - tempMin) * 0.2),
+      fallbackPrecip: Math.round(basePrecip * 0.55),
+      fallbackUv: Math.max(1, Math.round(baseUvMax * 0.4)),
+    },
+    {
+      slotKey: 'afternoon',
+      labelKo: '오후',
+      labelEn: 'Afternoon',
+      hourLabel: '14:00',
+      targetHour: 'T14:00',
+      fallbackTemp: tempMax,
+      fallbackPrecip: Math.round(basePrecip * 0.7),
+      fallbackUv: Math.max(1, Math.round(baseUvMax)),
+    },
+    {
+      slotKey: 'evening',
+      labelKo: '퇴근',
+      labelEn: 'Evening',
+      hourLabel: '19:00',
+      targetHour: 'T19:00',
+      fallbackTemp: Math.round(tempMin + (tempMax - tempMin) * 0.35),
+      fallbackPrecip: basePrecip,
+      fallbackUv: 0,
+    },
+  ];
+
+  const times = Array.isArray(input.hourly?.time) ? input.hourly.time : [];
+  return defs.map((def) => {
+    const matchIdx = times.findIndex(
+      (t) =>
+        typeof t === 'string' &&
+        t.endsWith(def.targetHour) &&
+        (!datePrefix || t.startsWith(datePrefix))
+    );
+    const tempRaw = matchIdx >= 0 ? Number(input.hourly?.temperature_2m?.[matchIdx]) : NaN;
+    const apparentRaw = matchIdx >= 0 ? Number(input.hourly?.apparent_temperature?.[matchIdx]) : NaN;
+    const precipRaw = matchIdx >= 0 ? Number(input.hourly?.precipitation_probability?.[matchIdx]) : NaN;
+    const windRaw = matchIdx >= 0 ? Number(input.hourly?.wind_speed_10m?.[matchIdx]) : NaN;
+    const uvRaw = matchIdx >= 0 ? Number(input.hourly?.uv_index?.[matchIdx]) : NaN;
+
+    const tempC = Number.isFinite(tempRaw) ? Math.round(tempRaw) : def.fallbackTemp;
+    const windSpeed = Number.isFinite(windRaw) ? Math.round(windRaw) : baseWind;
+    const feelsLikeC = Number.isFinite(apparentRaw)
+      ? Math.round(apparentRaw)
+      : computeFeelsLikeC(tempC, windSpeed, baseHumidity);
+    const precipProb = Number.isFinite(precipRaw) ? Math.round(precipRaw) : def.fallbackPrecip;
+    const uvIndex = Number.isFinite(uvRaw) ? Math.round(uvRaw) : def.fallbackUv;
+    const uvLabels = classifyUvIndex(uvIndex);
+
+    return {
+      slotKey: def.slotKey,
+      labelKo: def.labelKo,
+      labelEn: def.labelEn,
+      hourLabel: def.hourLabel,
+      tempC,
+      feelsLikeC,
+      precipProb,
+      windSpeed,
+      uvIndex,
+      uvLabelKo: uvLabels.ko,
+      uvLabelEn: uvLabels.en,
+    };
+  });
 }
 
 export function parseOpenMeteoForecastPayload(
@@ -252,12 +408,28 @@ export function parseOpenMeteoForecastPayload(
     weatherTip = `${dayLabelKo} ${options.cityName} 기온은 ${tempMin}°C ~ ${tempMax}°C로 활동하기 쾌적합니다.`;
   }
 
+  const dateStr = daily.time[idx] || new Date().toISOString().slice(0, 10);
+  const uvIndexMax = Number.isFinite(Number(daily.uv_index_max?.[idx]))
+    ? Math.round(Number(daily.uv_index_max?.[idx]))
+    : undefined;
+  const hourlySlots = buildThreeSlotHourlyTimeline({
+    date: dateStr,
+    tempMin,
+    tempMax,
+    avgTemp,
+    precipProb,
+    windSpeed,
+    humidity,
+    uvIndexMax,
+    hourly: json.hourly,
+  });
+
   return {
     cityKey: options.cityKey,
     cityName: options.cityName,
     latitude: options.lat,
     longitude: options.lon,
-    date: daily.time[idx] || new Date().toISOString().slice(0, 10),
+    date: dateStr,
     dayTarget: options.dayTarget,
     scenarioKey: 'live',
     condition,
@@ -278,6 +450,8 @@ export function parseOpenMeteoForecastPayload(
     shortwaveRadiationSum: Number.isFinite(Number(daily.shortwave_radiation_sum?.[idx]))
       ? Number(daily.shortwave_radiation_sum?.[idx])
       : undefined,
+    ...(uvIndexMax !== undefined ? { uvIndexMax } : {}),
+    hourlySlots,
     cloudCover:
       cur && Number.isFinite(Number(cur.cloud_cover))
         ? Math.round(Number(cur.cloud_cover))
