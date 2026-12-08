@@ -21,8 +21,8 @@ export interface StagePointUV {
 }
 
 export const STAGE_IMAGE_URLS: Record<DevHqSkinMode, string> = {
-  'pixel-tycoon': '/assets/dev-hq/stage-pixel-empty-v2.webp',
-  'clay-diorama': '/assets/dev-hq/stage-clay-empty-v2.webp',
+  'pixel-tycoon': '/assets/dev-hq/stage-pixel-empty-v2.webp?v=3',
+  'clay-diorama': '/assets/dev-hq/stage-clay-empty-v2.webp?v=3',
 };
 
 export function getPortraitUrl(nickname: string, skin: DevHqSkinMode): string {
@@ -926,4 +926,18 @@ export function getCachedSpriteImage(
     return getCachedSpriteImage(nickname, skin, 'stand');
   }
   return null;
+}
+
+export function getCachedOfficeChairImage(skin: DevHqSkinMode): HTMLImageElement | null {
+  if (typeof Image === 'undefined') return null;
+  const folder = skin === 'pixel-tycoon' ? 'pixel' : 'clay';
+  const url = `/assets/dev-hq/props/${folder}/office-chair-back.webp?v=1`;
+  let img = imageCache.get(url);
+  if (!img) {
+    img = new Image();
+    img.decoding = 'async';
+    img.src = url;
+    imageCache.set(url, img);
+  }
+  return img.complete && img.naturalWidth > 0 ? img : null;
 }

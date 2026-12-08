@@ -26,6 +26,7 @@ import {
   BOARDROOM_CENTER_UV,
   computeStageTransform,
   getActorDeskAnchor,
+  getCachedOfficeChairImage,
   getCachedSpriteImage,
   getCachedStageImage,
   resolveActorStagePose,
@@ -1154,10 +1155,10 @@ function renderStitchIllustratedStage(
   ctx.fillStyle = isPixel ? '#D1C5B3' : '#DFD8CC';
   ctx.fillRect(0, 0, vpW, vpH);
 
-  // 1. Crisp Stitch HD Isometric Office Stage Artwork (1376x768 WebP)
+  // 1. Crisp Stitch HD Isometric Office Stage Artwork (2752x1536 HD WebP)
   const tf = computeStageTransform(camera, vpW, vpH);
-  ctx.imageSmoothingEnabled = true;
-  ctx.imageSmoothingQuality = 'high';
+  ctx.imageSmoothingEnabled = !isPixel;
+  ctx.imageSmoothingQuality = isPixel ? 'low' : 'high';
   ctx.drawImage(stageImg, tf.drawX, tf.drawY, tf.drawW, tf.drawH);
 
   // 2. Grand Boardroom 18.0x Quorum Pill & Animated Roll-Call Ring
@@ -1283,7 +1284,8 @@ function renderStitchIllustratedStage(
 
   const depthSortedQueue = sortUnifiedDepthQueue(unifiedItems);
   const actorScreenMap = new Map<string, { sx: number; sy: number }>();
-  const charScale = Math.max(0.35, tf.scale * 1.18);
+  const charScale = Math.max(0.35, tf.scale * 1.04);
+  const chairImg = getCachedOfficeChairImage(skin);
 
   for (const renderItem of depthSortedQueue) {
     if (renderItem.kind === 'monitor') {
@@ -1401,7 +1403,7 @@ function renderStitchIllustratedStage(
     const desiredPose = isSeated ? (backView ? 'seated-back' : 'seated') : 'walk';
     const stitchSprite = getCachedSpriteImage(actor.leader.nickname, skin, desiredPose);
     if (stitchSprite) {
-      const baseH = isSeated ? (isPixel ? 47 : 49) : isPixel ? 54 : 56;
+      const baseH = isSeated ? (isPixel ? 42 : 44) : isPixel ? 47 : 49;
       const spriteH = baseH * charScale * (isSelected ? 1.06 : 1.0);
       const aspect = Math.min(1.15, Math.max(0.32, stitchSprite.naturalWidth / Math.max(1, stitchSprite.naturalHeight)));
       const spriteW = spriteH * aspect;
@@ -1415,10 +1417,29 @@ function renderStitchIllustratedStage(
           : isVoting && actor.voteCastWeight > 0
             ? -0.055
             : 0;
-      const seatSinkY = isSeated ? 5.5 * charScale : 3.0 * charScale;
+      const seatSinkY = isSeated ? 7.5 * charScale : 3.0 * charScale;
 
+      // 1) Draw crisp Stitch ergonomic office chair directly beneath seated staff
+      const chairFlipX = backView ? (facingLeft ? 1 : -1) : facingLeft ? -1 : 1;
+      const chairH = (isPixel ? 34 : 36) * charScale;
+      const chairW =
+        chairImg && chairImg.naturalHeight > 0
+          ? chairH * (chairImg.naturalWidth / chairImg.naturalHeight)
+          : 24 * charScale;
+      const chairX = basePos.sx + (backView ? (facingLeft ? 2.8 : -2.8) : facingLeft ? -1.5 : 1.5) * charScale;
+      const chairY = basePos.sy + 12.2 * charScale;
+
+      if (isSeated && !isMoving && chairImg) {
+        ctx.save();
+        ctx.translate(chairX, chairY);
+        ctx.scale(chairFlipX, 1);
+        ctx.imageSmoothingEnabled = !isPixel;
+        ctx.drawImage(chairImg, -chairW * 0.5, -chairH, chairW, chairH);
+        ctx.restore();
+      }
+
+      // 2) Draw seated/walking Stitch character sprite
       ctx.save();
-      // Subtle desk-edge lower-leg occlusion when seated behind a desk facing the monitor
       if (isSeated && deskInFront) {
         const clipBottomY = basePos.sy + 2.2 * charScale;
         ctx.beginPath();
@@ -1431,6 +1452,20 @@ function renderStitchIllustratedStage(
       ctx.imageSmoothingEnabled = !isPixel;
       ctx.drawImage(stitchSprite, -spriteW * 0.5, -spriteH, spriteW, spriteH);
       ctx.restore();
+
+      // 3) For rear-facing seated staff, overlay the chair's ergonomic backrest & lower spine
+      //    in front of their lower back so they visibly sit IN the chair (never an invisible chair)
+      if (isSeated && !isMoving && backView && chairImg) {
+        ctx.save();
+        ctx.translate(chairX, chairY);
+        ctx.scale(chairFlipX, 1);
+        ctx.beginPath();
+        ctx.rect(-chairW * 0.04, -chairH * 0.96, chairW * 0.56, chairH * 0.62);
+        ctx.clip();
+        ctx.imageSmoothingEnabled = !isPixel;
+        ctx.drawImage(chairImg, -chairW * 0.5, -chairH, chairW, chairH);
+        ctx.restore();
+      }
 
       // Subtle active-work monitor glow when executing a real operational task
       if (isWorking && !isVoting && isSeated) {

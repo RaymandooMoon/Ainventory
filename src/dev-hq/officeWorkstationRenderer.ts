@@ -284,8 +284,8 @@ export function drawWorkstationMonitorScreen(
     drawAtelierHoloWorkstation(ctx, anchor, camera, vpW, vpH, scale, elapsedSec, active);
   }
 
-  const monW = (anchor.customWorkstation === 'ATELIER_HOLO' ? 24 : skin === 'pixel-tycoon' ? 19 : 17) * s;
-  const monH = (anchor.customWorkstation === 'ATELIER_HOLO' ? 15 : skin === 'pixel-tycoon' ? 12 : 11) * s;
+  const monW = (anchor.customWorkstation === 'ATELIER_HOLO' ? 22 : skin === 'pixel-tycoon' ? 15.5 : 14.5) * s;
+  const monH = (anchor.customWorkstation === 'ATELIER_HOLO' ? 13.5 : skin === 'pixel-tycoon' ? 9.5 : 9.0) * s;
 
   // Isometric screen tilt matching desk orientation
   const skewY = anchor.monitorFacing === 'SE' ? -0.42 : 0.42;
