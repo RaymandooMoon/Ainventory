@@ -1,4 +1,5 @@
 import React, { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { AinTalkWidget } from './AinTalkWidget';
 import { ChairmanCommandModal } from './ChairmanCommandModal';
 import { CharacterAvatarSvg } from './CharacterAvatarSvg';
 import {
@@ -37,13 +38,34 @@ import './devHq.css';
 
 const CbtFloatingCloudWidget = lazy(() => import('../components/CbtFloatingCloudWidget.tsx'));
 
+const OPACITY_STEPS = [1, 0.8, 0.56] as const;
+
 function detectInitialLocale(): DevHqLocale {
   // Deterministic Korean default for Chairman & SSR/E2E parity (explicit EN/KO HUD switch available)
   return 'ko';
 }
 
+function readInitialTheme(): 'light' | 'dark' {
+  try {
+    return window.localStorage.getItem('devhq_theme') === 'dark' ? 'dark' : 'light';
+  } catch {
+    return 'light';
+  }
+}
+
+function readInitialOpacity(): number {
+  try {
+    const raw = Number(window.localStorage.getItem('devhq_glass_opacity'));
+    return OPACITY_STEPS.includes(raw as (typeof OPACITY_STEPS)[number]) ? raw : 1;
+  } catch {
+    return 1;
+  }
+}
+
 export const DevHqApp: React.FC = () => {
   const [locale, setLocale] = useState<DevHqLocale>(detectInitialLocale);
+  const [theme, setTheme] = useState<'light' | 'dark'>(readInitialTheme);
+  const [glassOpacity, setGlassOpacity] = useState<number>(readInitialOpacity);
   // Default: Variant C (`pixel-tycoon`), top-bar toggle switches to Variant D (`clay-diorama`)
   const [skin, setSkin] = useState<DevHqSkinMode>('pixel-tycoon');
   const [hqData, setHqData] = useState<DevHqStateResponseDto>(FALLBACK_PUBLIC_HQ_STATE);
@@ -51,7 +73,6 @@ export const DevHqApp: React.FC = () => {
   const [chairmanToken, setChairmanToken] = useState<string>('');
   const [modalOpen, setModalOpen] = useState<boolean>(false);
   const [dialogueOpen, setDialogueOpen] = useState<boolean>(false);
-  const [dialogueFilter, setDialogueFilter] = useState<'ALL' | 'COLLAB' | 'COUNCIL' | 'CHAIRMAN' | 'OPS'>('ALL');
   const [activeZone, setActiveZone] = useState<DevHqCameraZone>('ALL');
   const [selectedActorId, setSelectedActorId] = useState<string>('exec-ceo');
   const [zoomPct, setZoomPct] = useState<number>(100);
@@ -523,20 +544,35 @@ export const DevHqApp: React.FC = () => {
       )
     : 92;
 
-  const filteredDialogues = useMemo(() => {
-    const items = uiSnapshot.dialogues || [];
-    const matched =
-      dialogueFilter === 'ALL'
-        ? items
-        : items.filter((entry) => entry.channel === dialogueFilter);
-    return [...matched].reverse();
-  }, [uiSnapshot.dialogues, dialogueFilter]);
+  const handleToggleTheme = () => {
+    setTheme((prev) => {
+      const next = prev === 'dark' ? 'light' : 'dark';
+      try {
+        window.localStorage.setItem('devhq_theme', next);
+      } catch {
+        // Ignore storage errors
+      }
+      return next;
+    });
+  };
+
+  const handleCycleOpacity = () => {
+    setGlassOpacity((prev) => {
+      const idx = OPACITY_STEPS.indexOf(prev as (typeof OPACITY_STEPS)[number]);
+      const next = OPACITY_STEPS[(idx + 1) % OPACITY_STEPS.length];
+      try {
+        window.localStorage.setItem('devhq_glass_opacity', String(next));
+      } catch {
+        // Ignore storage errors
+      }
+      return next;
+    });
+  };
 
   const handleFocusActorFromDialogue = (actorId: string) => {
     const found = simRef.current.actors.find((actor) => actor.id === actorId);
     if (!found) return;
     setSelectedActorId(found.id);
-    setDialogueOpen(false);
   };
 
   return (
@@ -545,6 +581,8 @@ export const DevHqApp: React.FC = () => {
       data-devhq-root="ready"
       data-devhq-skin={skin}
       data-devhq-tier={hqData.tier}
+      data-devhq-theme={theme}
+      style={{ '--devhq-panel-opacity': String(glassOpacity) } as React.CSSProperties}
     >
       {/* Top Tycoon / Diorama Simulation HUD Bar */}
       <header className="devhq-topbar">
@@ -667,12 +705,40 @@ export const DevHqApp: React.FC = () => {
             className="devhq-action-pill"
             data-devhq-comms-btn="true"
             aria-expanded={dialogueOpen}
-            aria-label={isKo ? '전 직원 실시간 대화록 열기' : 'Open all-staff live dialogue feed'}
+            aria-label={isKo ? 'AIN Talk 사내 메신저 열기' : 'Open AIN Talk messenger'}
             onClick={() => setDialogueOpen((prev) => !prev)}
           >
-            {isKo
-              ? `대화록 (${uiSnapshot.dialogues.length})`
-              : `Comms (${uiSnapshot.dialogues.length})`}
+            AIN Talk
+          </button>
+
+          <button
+            type="button"
+            className="devhq-seg-btn"
+            data-devhq-opacity-btn="true"
+            aria-label={isKo ? '패널 투명도 조절' : 'Adjust panel opacity'}
+            title={isKo ? '사옥 HUD 및 AIN Talk 투명도 조절' : 'Adjust HUD & AIN Talk opacity'}
+            onClick={handleCycleOpacity}
+          >
+            {isKo ? `투명도 ${Math.round(glassOpacity * 100)}%` : `${Math.round(glassOpacity * 100)}%`}
+          </button>
+
+          <button
+            type="button"
+            className="devhq-seg-btn"
+            data-devhq-theme-btn="true"
+            aria-pressed={theme === 'dark'}
+            aria-label={
+              theme === 'dark'
+                ? isKo
+                  ? '라이트 모드로 전환'
+                  : 'Switch to light mode'
+                : isKo
+                  ? '다크 모드로 전환'
+                  : 'Switch to dark mode'
+            }
+            onClick={handleToggleTheme}
+          >
+            {theme === 'dark' ? '☀︎' : '☾'}
           </button>
 
           <button
@@ -950,112 +1016,22 @@ export const DevHqApp: React.FC = () => {
         </footer>
       )}
 
-      {dialogueOpen && (
-        <div
-          className="devhq-comms-backdrop"
-          data-devhq-comms-drawer="true"
-          role="dialog"
-          aria-modal="true"
-          aria-label={isKo ? '전 직원 실시간 대화록' : 'All-Staff Live Dialogue'}
-          onClick={(e) => {
-            if (e.target === e.currentTarget) {
-              setDialogueOpen(false);
-            }
-          }}
-        >
-          <aside className="devhq-comms-drawer">
-            <div className="devhq-comms-head">
-              <span className="devhq-comms-title">
-                {isKo
-                  ? `전 직원 실시간 대화록 (${filteredDialogues.length})`
-                  : `All-Staff Live Dialogue (${filteredDialogues.length})`}
-              </span>
-              <button
-                type="button"
-                className="devhq-seg-btn"
-                aria-label={isKo ? '대화록 닫기' : 'Close dialogue drawer'}
-                onClick={() => setDialogueOpen(false)}
-              >
-                ✕
-              </button>
-            </div>
-
-            <div
-              className="devhq-comms-filters"
-              role="group"
-              aria-label={isKo ? '대화 채널 필터' : 'Dialogue channel filter'}
-            >
-              {(
-                [
-                  ['ALL', isKo ? '전체' : 'All'],
-                  ['COLLAB', isKo ? '실무 협업' : 'Collab'],
-                  ['COUNCIL', isKo ? '전사 회의' : 'Council'],
-                  ['CHAIRMAN', isKo ? '의장 지시' : 'Chairman'],
-                  ['OPS', isKo ? '운영' : 'Ops'],
-                ] as const
-              ).map(([channelKey, label]) => (
-                <button
-                  key={channelKey}
-                  type="button"
-                  className={`devhq-seg-btn ${
-                    dialogueFilter === channelKey ? 'devhq-seg-btn--active' : ''
-                  }`}
-                  aria-pressed={dialogueFilter === channelKey}
-                  onClick={() => setDialogueFilter(channelKey)}
-                >
-                  {label}
-                </button>
-              ))}
-            </div>
-
-            <div className="devhq-comms-list">
-              {filteredDialogues.length === 0 ? (
-                <div className="devhq-comms-item">
-                  <p className="devhq-comms-msg">
-                    {isKo
-                      ? '선택한 채널에 기록된 대화가 아직 없습니다.'
-                      : 'No recorded dialogue in this channel yet.'}
-                  </p>
-                </div>
-              ) : (
-                filteredDialogues.map((entry) => (
-                  <article key={entry.id} className="devhq-comms-item">
-                    <div className="devhq-comms-route">
-                      <div className="devhq-comms-parties">
-                        <button
-                          type="button"
-                          className="devhq-comms-actor-btn devhq-comms-actor-btn--from"
-                          onClick={() => handleFocusActorFromDialogue(entry.fromId)}
-                        >
-                          {isKo && entry.fromRoleKo
-                            ? `${entry.fromName} · ${entry.fromRoleKo}`
-                            : entry.fromName}
-                        </button>
-                        <span className="devhq-comms-arrow" aria-hidden="true">
-                          →
-                        </span>
-                        <button
-                          type="button"
-                          className="devhq-comms-actor-btn"
-                          onClick={() => handleFocusActorFromDialogue(entry.toId)}
-                        >
-                          {isKo && entry.toRoleKo
-                            ? `${entry.toName} · ${entry.toRoleKo}`
-                            : entry.toName}
-                        </button>
-                      </div>
-                      <span className="devhq-comms-time">{entry.timeLabel}</span>
-                    </div>
-                    <p className="devhq-comms-msg">
-                      {isKo ? entry.messageKo : entry.messageEn}
-                    </p>
-                  </article>
-                ))
-              )}
-            </div>
-          </aside>
-        </div>
-      )}
+      <AinTalkWidget
+        open={dialogueOpen}
+        onClose={() => setDialogueOpen(false)}
+        locale={locale}
+        skin={skin}
+        chairmanAuthenticated={hqData.chairmanAuthenticated}
+        chairmanToken={chairmanTokenRef.current || chairmanToken}
+        simDialogues={uiSnapshot.dialogues}
+        onFocusActor={handleFocusActorFromDialogue}
+        onRequestChairmanLogin={() => setModalOpen(true)}
+        onChairmanMessageSent={(_roomId, text) => {
+          simRef.current = injectChairmanDirective(simRef.current, text);
+          setUiSnapshot(simRef.current);
+          void fetchHqState(chairmanTokenRef.current || chairmanToken);
+        }}
+      />
 
       <ChairmanCommandModal
         open={modalOpen}
@@ -1072,7 +1048,7 @@ export const DevHqApp: React.FC = () => {
       <Suspense fallback={null}>
         <CbtFloatingCloudWidget
           lang={locale}
-          theme="light"
+          theme={theme}
           activeTab={`dev-hq:${skin}`}
           user={
             hqData.chairmanAuthenticated

@@ -396,6 +396,20 @@ export async function ensureDevHqTables(db) {
       updated_at_ms BIGINT NOT NULL,
       expires_at_ms BIGINT NOT NULL
     );
+    CREATE TABLE IF NOT EXISTS dev_hq_ain_talk_messages (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      room_id TEXT NOT NULL,
+      sender_id TEXT NOT NULL,
+      sender_name TEXT NOT NULL,
+      sender_role_ko TEXT NOT NULL DEFAULT '',
+      sender_kind TEXT NOT NULL DEFAULT 'employee',
+      recipient_id TEXT,
+      body_ko TEXT NOT NULL,
+      body_en TEXT NOT NULL,
+      is_private INTEGER NOT NULL DEFAULT 0,
+      created_at_ms BIGINT NOT NULL,
+      created_at TEXT NOT NULL DEFAULT (datetime('now'))
+    );
   `);
   try {
     await db.exec('ALTER TABLE dev_hq_live_sessions ADD COLUMN IF NOT EXISTS id BIGSERIAL');
@@ -993,12 +1007,240 @@ export function registerDevHqRoutes(
         expiresAtMs
       );
 
+    // Mirror real-time task start into AIN Talk room stream
+    try {
+      const leadId = actorIds[0] || 'exec-cto';
+      const roomId = leadId === 'dept-cto-stitch'
+        ? 'design'
+        : leadId.startsWith('dept-cto-') || leadId === 'exec-cto'
+          ? 'product'
+          : 'all-hands';
+      const roster = readJsonFileSafe(ROSTER_PATH, { executives: [], departments: [] });
+      const execMatch = (roster.executives || []).find((e) => e.id === leadId);
+      const deptMatch = (roster.departments || []).find((d) => d.id === leadId);
+      const senderName = execMatch?.nickname || deptMatch?.headNickname || 'Forge';
+      const senderRoleKo = execMatch?.office || deptMatch?.nameKo || 'CTO';
+      await db
+        .prepare(
+          `INSERT INTO dev_hq_ain_talk_messages
+           (room_id, sender_id, sender_name, sender_role_ko, sender_kind, recipient_id, body_ko, body_en, is_private, created_at_ms)
+           VALUES (?, ?, ?, ?, 'employee', ?, ?, ?, 0, ?)`
+        )
+        .run(
+          roomId,
+          leadId,
+          senderName,
+          senderRoleKo,
+          collaboratorId || 'ALL',
+          `${titlePublicKo} 작업을 시작했습니다.`,
+          `Started: ${titlePublicEn}`,
+          nowMs
+        );
+    } catch {
+      // Non-fatal if message log fails
+    }
+
     return res.status(200).json({
       ok: true,
       sessionId,
       status: 'ACTIVE',
       actorIds,
       expiresAt: new Date(expiresAtMs).toISOString(),
+    });
+  });
+
+  const AIN_TALK_PRIVATE_ROOMS = new Set(['finance', 'audit', 'ceo-dm']);
+  const AIN_TALK_ALLOWED_ROOMS = new Set([
+    'all-hands',
+    'product',
+    'design',
+    'finance',
+    'audit',
+    'ceo-dm',
+  ]);
+  const ROOM_DEFAULT_RESPONDER = {
+    'all-hands': { id: 'exec-ceo', name: 'Anchor', roleKo: 'CEO' },
+    product: { id: 'exec-cto', name: 'Forge', roleKo: 'CTO' },
+    design: { id: 'dept-cto-stitch', name: 'Prism', roleKo: '디자인' },
+    finance: { id: 'dept-ceo-finance', name: 'Ledger', roleKo: '재무' },
+    audit: { id: 'exec-aro', name: 'Mirror', roleKo: 'ARO' },
+    'ceo-dm': { id: 'exec-ceo', name: 'Anchor', roleKo: 'CEO' },
+  };
+
+  router.get('/dev-hq/ain-talk/messages', async (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    await ensureDevHqTables(db);
+    const access = await resolveDevHqAccessTier(req, { db, env, resolveOptionalSessionUser });
+    const roomFilter = String(req.query?.roomId || '').trim();
+
+    if (roomFilter && !AIN_TALK_ALLOWED_ROOMS.has(roomFilter)) {
+      return res.status(400).json({ ok: false, code: 'INVALID_ROOM_ID', error: '존재하지 않는 대화방입니다.' });
+    }
+    if (roomFilter && AIN_TALK_PRIVATE_ROOMS.has(roomFilter) && !access.authenticated) {
+      return res.status(403).json({
+        ok: false,
+        code: 'CHAIRMAN_AUTH_REQUIRED',
+        error: '의장 로그인 후 열람할 수 있는 비공개 대화방입니다.',
+      });
+    }
+
+    let rows = [];
+    if (db && typeof db.prepare === 'function') {
+      try {
+        if (roomFilter) {
+          rows = await db
+            .prepare(
+              `SELECT id, room_id, sender_id, sender_name, sender_role_ko, sender_kind, recipient_id, body_ko, body_en, is_private, created_at_ms, created_at
+               FROM dev_hq_ain_talk_messages
+               WHERE room_id = ? AND (? = 1 OR is_private = 0)
+               ORDER BY created_at_ms DESC, id DESC
+               LIMIT 80`
+            )
+            .all(roomFilter, access.authenticated ? 1 : 0);
+        } else {
+          rows = await db
+            .prepare(
+              `SELECT id, room_id, sender_id, sender_name, sender_role_ko, sender_kind, recipient_id, body_ko, body_en, is_private, created_at_ms, created_at
+               FROM dev_hq_ain_talk_messages
+               WHERE (? = 1 OR is_private = 0)
+               ORDER BY created_at_ms DESC, id DESC
+               LIMIT 120`
+            )
+            .all(access.authenticated ? 1 : 0);
+        }
+      } catch {
+        rows = [];
+      }
+    }
+
+    return res.json({
+      ok: true,
+      chairmanAuthenticated: Boolean(access.authenticated),
+      messages: rows.reverse().map((r) => ({
+        id: Number(r.id),
+        roomId: r.room_id,
+        senderId: r.sender_id,
+        senderName: r.sender_name,
+        senderRoleKo: r.sender_role_ko || '',
+        senderKind: r.sender_kind || 'employee',
+        recipientId: r.recipient_id || null,
+        bodyKo: r.body_ko,
+        bodyEn: r.body_en,
+        isPrivate: Boolean(r.is_private),
+        createdAtMs: Number(r.created_at_ms || 0),
+        createdAt: r.created_at,
+      })),
+    });
+  });
+
+  router.post('/dev-hq/ain-talk/messages', async (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    await ensureDevHqTables(db);
+    const access = await resolveDevHqAccessTier(req, { db, env, resolveOptionalSessionUser });
+    if (!access.authenticated) {
+      return res.status(403).json({
+        ok: false,
+        code: 'CHAIRMAN_AUTH_REQUIRED',
+        error: 'AIN Talk 메시지 전송은 의장 로그인 후 이용할 수 있습니다.',
+      });
+    }
+
+    const roomId = String(req.body?.roomId || 'all-hands').trim();
+    const rawBody = scrubTelemetryText(req.body?.body, 1000);
+    if (!AIN_TALK_ALLOWED_ROOMS.has(roomId)) {
+      return res.status(400).json({ ok: false, code: 'INVALID_ROOM_ID', error: '유효하지 않은 대화방입니다.' });
+    }
+    if (!rawBody) {
+      return res.status(400).json({ ok: false, code: 'EMPTY_MESSAGE', error: '메시지를 입력해 주세요.' });
+    }
+
+    const nowMs = Date.now();
+    const isPrivate = AIN_TALK_PRIVATE_ROOMS.has(roomId) ? 1 : 0;
+
+    // Resolve @Mention target or fall back to room lead responder
+    const roster = readJsonFileSafe(ROSTER_PATH, { executives: [], departments: [] });
+    const allStaff = [
+      ...(roster.executives || []).map((e) => ({ id: e.id, name: e.nickname, roleKo: e.office })),
+      ...(roster.departments || []).map((d) => ({ id: d.id, name: d.headNickname, roleKo: d.nameKo })),
+    ];
+    const mentionMatch = rawBody.match(/@([A-Za-z0-9_-]{2,20})/);
+    const mentionedStaff = mentionMatch
+      ? allStaff.find((s) => s.name.toLowerCase() === mentionMatch[1].toLowerCase())
+      : null;
+    const responder = mentionedStaff || ROOM_DEFAULT_RESPONDER[roomId] || ROOM_DEFAULT_RESPONDER['all-hands'];
+
+    const chairInsert = await db
+      .prepare(
+        `INSERT INTO dev_hq_ain_talk_messages
+         (room_id, sender_id, sender_name, sender_role_ko, sender_kind, recipient_id, body_ko, body_en, is_private, created_at_ms)
+         VALUES (?, 'chairman', '의장님', 'Chairman', 'chairman', ?, ?, ?, ?, ?)`
+      )
+      .run(roomId, responder.id, rawBody, rawBody, isPrivate, nowMs);
+
+    const replyKo = `확인했습니다, 의장님. "${rawBody.slice(0, 48)}${rawBody.length > 48 ? '…' : ''}" 건 바로 검토해 진행하겠습니다.`;
+    const replyEn = `Understood, Chairman. I am on "${rawBody.slice(0, 48)}${rawBody.length > 48 ? '...' : ''}" right away.`;
+
+    const replyInsert = await db
+      .prepare(
+        `INSERT INTO dev_hq_ain_talk_messages
+         (room_id, sender_id, sender_name, sender_role_ko, sender_kind, recipient_id, body_ko, body_en, is_private, created_at_ms)
+         VALUES (?, ?, ?, ?, 'employee', 'chairman', ?, ?, ?, ?)`
+      )
+      .run(roomId, responder.id, responder.name, responder.roleKo, replyKo, replyEn, isPrivate, nowMs + 250);
+
+    // Wake up responder on the live /dev floor for 120s
+    try {
+      const sessionId = `aintalk-${roomId}-${nowMs}`;
+      await db
+        .prepare(
+          `INSERT INTO dev_hq_live_sessions
+           (session_id, actor_ids_json, collaborator_id, source, status,
+            title_public_ko, title_public_en, detail_chairman_ko, detail_chairman_en,
+            updated_at_ms, expires_at_ms)
+           VALUES (?, ?, 'exec-ceo', 'CHAIRMAN_DIRECTIVE', 'ACTIVE', ?, ?, ?, ?, ?, ?)`
+        )
+        .run(
+          sessionId,
+          JSON.stringify([responder.id]),
+          'AIN Talk 의장님 지시 처리 중',
+          'Handling Chairman message via AIN Talk',
+          rawBody.slice(0, 120),
+          rawBody.slice(0, 120),
+          nowMs,
+          nowMs + 120_000
+        );
+    } catch {
+      // Non-fatal
+    }
+
+    return res.status(201).json({
+      ok: true,
+      message: {
+        id: Number(chairInsert?.lastInsertRowid || 0),
+        roomId,
+        senderId: 'chairman',
+        senderName: '의장님',
+        senderRoleKo: 'Chairman',
+        senderKind: 'chairman',
+        recipientId: responder.id,
+        bodyKo: rawBody,
+        bodyEn: rawBody,
+        isPrivate: Boolean(isPrivate),
+        createdAtMs: nowMs,
+      },
+      reply: {
+        id: Number(replyInsert?.lastInsertRowid || 0),
+        roomId,
+        senderId: responder.id,
+        senderName: responder.name,
+        senderRoleKo: responder.roleKo,
+        senderKind: 'employee',
+        recipientId: 'chairman',
+        bodyKo: replyKo,
+        bodyEn: replyEn,
+        isPrivate: Boolean(isPrivate),
+        createdAtMs: nowMs + 250,
+      },
     });
   });
 }

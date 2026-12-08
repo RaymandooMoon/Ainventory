@@ -921,3 +921,477 @@
   color: #1d1d1f;
   margin: 0;
 }
+
+/* ============================================================================
+ * Synced Panel Opacity (--devhq-panel-opacity) across /dev HUD & AIN Talk
+ * ============================================================================ */
+.devhq-topbar,
+.devhq-zone-bar,
+.devhq-bottom-dock,
+.devhq-floating-popover,
+.devhq-roster-bar,
+.devhq-zoom-controls,
+.devhq-aintalk-window {
+  opacity: var(--devhq-panel-opacity, 1);
+  transition: opacity 180ms ease, background-color 180ms ease, color 180ms ease;
+}
+
+/* ============================================================================
+ * AIN Talk — Variant B Floating Mini Talk (KakaoTalk-Style Room List <-> Chat)
+ * ============================================================================ */
+.devhq-aintalk-window {
+  position: fixed;
+  right: 16px;
+  bottom: 18px;
+  z-index: 65;
+  width: min(376px, calc(100vw - 24px));
+  height: min(560px, calc(100dvh - 88px));
+  border-radius: 22px;
+  background: rgba(255, 255, 255, 0.96);
+  border: 1px solid rgba(29, 29, 31, 0.12);
+  box-shadow: 0 20px 48px rgba(0, 0, 0, 0.18);
+  backdrop-filter: blur(22px) saturate(180%);
+  -webkit-backdrop-filter: blur(22px) saturate(180%);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+@media (max-width: 767px) {
+  .devhq-aintalk-window {
+    left: 10px;
+    right: 10px;
+    bottom: calc(10px + env(safe-area-inset-bottom, 0px));
+    width: auto;
+    height: min(76dvh, 620px);
+    border-radius: 20px;
+  }
+}
+
+.devhq-aintalk-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 12px 14px;
+  border-bottom: 1px solid rgba(29, 29, 31, 0.08);
+  background: rgba(255, 255, 255, 0.9);
+}
+
+.devhq-aintalk-head-left {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.devhq-aintalk-back-btn,
+.devhq-aintalk-close-btn {
+  width: 30px;
+  height: 30px;
+  border-radius: 9999px;
+  border: 1px solid rgba(29, 29, 31, 0.1);
+  background: #f5f5f7;
+  color: #1d1d1f;
+  font-size: 16px;
+  font-weight: 700;
+  line-height: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.devhq-aintalk-title-wrap {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.devhq-aintalk-title {
+  font-size: 14.5px;
+  font-weight: 800;
+  color: #18181b;
+  letter-spacing: -0.02em;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.devhq-aintalk-sub {
+  font-size: 11px;
+  color: #6e6e73;
+  font-weight: 600;
+}
+
+.devhq-aintalk-room-list {
+  flex: 1;
+  overflow-y: auto;
+  padding: 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.devhq-aintalk-room-row {
+  width: 100%;
+  text-align: left;
+  border: none;
+  background: transparent;
+  border-radius: 14px;
+  padding: 10px 10px;
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  cursor: pointer;
+  transition: background 140ms ease;
+}
+
+.devhq-aintalk-room-row:hover {
+  background: rgba(29, 29, 31, 0.05);
+}
+
+.devhq-aintalk-room-row.is-locked {
+  opacity: 0.72;
+}
+
+.devhq-aintalk-room-badge {
+  width: 40px;
+  height: 40px;
+  border-radius: 14px;
+  background: #18181b;
+  color: #ffffff;
+  font-size: 11.5px;
+  font-weight: 700;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.devhq-aintalk-room-info {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.devhq-aintalk-room-top {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.devhq-aintalk-room-name {
+  font-size: 13.5px;
+  font-weight: 700;
+  color: #1d1d1f;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.devhq-aintalk-room-count {
+  font-size: 11px;
+  font-weight: 600;
+  color: #86868b;
+}
+
+.devhq-aintalk-room-time {
+  margin-left: auto;
+  font-size: 10.5px;
+  color: #86868b;
+  flex-shrink: 0;
+}
+
+.devhq-aintalk-room-preview {
+  font-size: 12px;
+  color: #6e6e73;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.devhq-aintalk-feed {
+  flex: 1;
+  overflow-y: auto;
+  padding: 12px;
+  background: #f5f5f7;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.devhq-aintalk-msg {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  max-width: 90%;
+}
+
+.devhq-aintalk-msg.is-me {
+  align-self: flex-end;
+  flex-direction: row-reverse;
+}
+
+.devhq-aintalk-avatar-btn {
+  width: 30px;
+  height: 30px;
+  border-radius: 50%;
+  border: 1px solid rgba(29, 29, 31, 0.12);
+  padding: 0;
+  overflow: hidden;
+  background: #ffffff;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.devhq-aintalk-avatar-img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.devhq-aintalk-bubble-col {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+
+.devhq-aintalk-sender {
+  border: none;
+  background: transparent;
+  padding: 0;
+  text-align: left;
+  font-size: 11px;
+  font-weight: 700;
+  color: #515154;
+  cursor: pointer;
+}
+
+.devhq-aintalk-bubble-row {
+  display: flex;
+  align-items: flex-end;
+  gap: 6px;
+}
+
+.devhq-aintalk-msg.is-me .devhq-aintalk-bubble-row {
+  flex-direction: row-reverse;
+}
+
+.devhq-aintalk-bubble {
+  padding: 8px 11px;
+  border-radius: 15px;
+  background: #ffffff;
+  color: #1d1d1f;
+  border: 1px solid rgba(29, 29, 31, 0.08);
+  font-size: 12.8px;
+  line-height: 1.46;
+  word-break: break-word;
+  user-select: text;
+}
+
+.devhq-aintalk-msg.is-me .devhq-aintalk-bubble {
+  background: #18181b;
+  color: #ffffff;
+  border-color: #18181b;
+}
+
+.devhq-aintalk-time {
+  font-size: 10px;
+  color: #86868b;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.devhq-aintalk-mentions {
+  display: flex;
+  gap: 5px;
+  padding: 6px 10px;
+  overflow-x: auto;
+  background: #fafafa;
+  border-top: 1px solid rgba(29, 29, 31, 0.06);
+}
+
+.devhq-aintalk-mention-pill {
+  border: 1px solid rgba(29, 29, 31, 0.12);
+  background: #ffffff;
+  color: #1d1d1f;
+  border-radius: 9999px;
+  padding: 3px 9px;
+  font-size: 11px;
+  font-weight: 700;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.devhq-aintalk-composer {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 9px 10px;
+  border-top: 1px solid rgba(29, 29, 31, 0.08);
+  background: #ffffff;
+}
+
+.devhq-aintalk-mention-btn {
+  width: 30px;
+  height: 30px;
+  border-radius: 9999px;
+  border: 1px solid rgba(29, 29, 31, 0.12);
+  background: #f5f5f7;
+  color: #1d1d1f;
+  font-size: 13px;
+  font-weight: 700;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.devhq-aintalk-input {
+  flex: 1;
+  min-width: 0;
+  border: 1px solid rgba(29, 29, 31, 0.12);
+  background: #f5f5f7;
+  color: #1d1d1f;
+  border-radius: 9999px;
+  padding: 7px 12px;
+  font-size: 13px;
+  outline: none;
+}
+
+.devhq-aintalk-send-btn,
+.devhq-aintalk-login-btn {
+  border: none;
+  background: #18181b;
+  color: #ffffff;
+  border-radius: 9999px;
+  padding: 7px 13px;
+  font-size: 12px;
+  font-weight: 700;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.devhq-aintalk-send-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.devhq-aintalk-readonly {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 10px 12px;
+  border-top: 1px solid rgba(29, 29, 31, 0.08);
+  background: #ffffff;
+  font-size: 12px;
+  color: #6e6e73;
+}
+
+.devhq-aintalk-error {
+  padding: 6px 12px;
+  font-size: 11.5px;
+  color: #b91c1c;
+  background: #fef2f2;
+  border-top: 1px solid rgba(185, 28, 28, 0.15);
+}
+
+/* ============================================================================
+ * Apple HIG Dark Mode ([data-devhq-theme='dark'])
+ * ============================================================================ */
+.devhq-shell[data-devhq-theme='dark'] {
+  background: #111113;
+  color: #f5f5f7;
+}
+
+.devhq-shell[data-devhq-theme='dark'] .devhq-topbar,
+.devhq-shell[data-devhq-theme='dark'] .devhq-zone-bar,
+.devhq-shell[data-devhq-theme='dark'] .devhq-bottom-dock,
+.devhq-shell[data-devhq-theme='dark'] .devhq-floating-popover,
+.devhq-shell[data-devhq-theme='dark'] .devhq-roster-bar,
+.devhq-shell[data-devhq-theme='dark'] .devhq-zoom-controls,
+.devhq-shell[data-devhq-theme='dark'] .devhq-modal-card,
+.devhq-shell[data-devhq-theme='dark'] .devhq-aintalk-window {
+  background: rgba(28, 28, 30, 0.94);
+  color: #f5f5f7;
+  border-color: rgba(255, 255, 255, 0.12);
+}
+
+.devhq-shell[data-devhq-theme='dark'] .devhq-dock-card,
+.devhq-shell[data-devhq-theme='dark'] .devhq-pill-chip,
+.devhq-shell[data-devhq-theme='dark'] .devhq-metrics-pill,
+.devhq-shell[data-devhq-theme='dark'] .devhq-seg-group,
+.devhq-shell[data-devhq-theme='dark'] .devhq-aintalk-feed {
+  background: #232326;
+  color: #e5e5ea;
+  border-color: rgba(255, 255, 255, 0.1);
+}
+
+.devhq-shell[data-devhq-theme='dark'] .devhq-seg-btn,
+.devhq-shell[data-devhq-theme='dark'] .devhq-zone-btn,
+.devhq-shell[data-devhq-theme='dark'] .devhq-zoom-btn,
+.devhq-shell[data-devhq-theme='dark'] .devhq-zoom-pct,
+.devhq-shell[data-devhq-theme='dark'] .devhq-roster-chip,
+.devhq-shell[data-devhq-theme='dark'] .devhq-aintalk-sender,
+.devhq-shell[data-devhq-theme='dark'] .devhq-aintalk-room-preview,
+.devhq-shell[data-devhq-theme='dark'] .devhq-aintalk-sub,
+.devhq-shell[data-devhq-theme='dark'] .devhq-aintalk-readonly {
+  color: #d1d1d6;
+}
+
+.devhq-shell[data-devhq-theme='dark'] .devhq-seg-btn--active,
+.devhq-shell[data-devhq-theme='dark'] .devhq-zone-btn--active,
+.devhq-shell[data-devhq-theme='dark'] .devhq-roster-chip--active,
+.devhq-shell[data-devhq-theme='dark'] .devhq-chairman-pill,
+.devhq-shell[data-devhq-theme='dark'] .devhq-aintalk-send-btn,
+.devhq-shell[data-devhq-theme='dark'] .devhq-aintalk-login-btn {
+  background: #f5f5f7;
+  color: #18181b;
+}
+
+.devhq-shell[data-devhq-theme='dark'] .devhq-action-pill,
+.devhq-shell[data-devhq-theme='dark'] .devhq-aintalk-back-btn,
+.devhq-shell[data-devhq-theme='dark'] .devhq-aintalk-close-btn,
+.devhq-shell[data-devhq-theme='dark'] .devhq-aintalk-mention-btn,
+.devhq-shell[data-devhq-theme='dark'] .devhq-aintalk-mention-pill,
+.devhq-shell[data-devhq-theme='dark'] .devhq-aintalk-input {
+  background: #2c2c2e;
+  color: #f5f5f7;
+  border-color: rgba(255, 255, 255, 0.14);
+}
+
+.devhq-shell[data-devhq-theme='dark'] .devhq-aintalk-head,
+.devhq-shell[data-devhq-theme='dark'] .devhq-aintalk-composer,
+.devhq-shell[data-devhq-theme='dark'] .devhq-aintalk-readonly,
+.devhq-shell[data-devhq-theme='dark'] .devhq-aintalk-mentions {
+  background: #1c1c1e;
+  border-color: rgba(255, 255, 255, 0.1);
+}
+
+.devhq-shell[data-devhq-theme='dark'] .devhq-aintalk-title,
+.devhq-shell[data-devhq-theme='dark'] .devhq-aintalk-room-name,
+.devhq-shell[data-devhq-theme='dark'] .devhq-metrics-pill strong {
+  color: #ffffff;
+}
+
+.devhq-shell[data-devhq-theme='dark'] .devhq-aintalk-bubble {
+  background: #2c2c2e;
+  color: #f5f5f7;
+  border-color: rgba(255, 255, 255, 0.1);
+}
+
+.devhq-shell[data-devhq-theme='dark'] .devhq-aintalk-msg.is-me .devhq-aintalk-bubble {
+  background: #f5f5f7;
+  color: #18181b;
+  border-color: #f5f5f7;
+}
+
+.devhq-shell[data-devhq-theme='dark'] .devhq-aintalk-room-row:hover {
+  background: rgba(255, 255, 255, 0.06);
+}
+

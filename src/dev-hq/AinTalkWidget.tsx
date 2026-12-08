@@ -1,0 +1,573 @@
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import type { DevHqLocale, DevHqSkinMode, SimDialogueEntry } from './devHqTypes';
+import { getPortraitUrl } from './officeStageAssets';
+
+export type AinTalkRoomId =
+  | 'all-hands'
+  | 'product'
+  | 'design'
+  | 'finance'
+  | 'audit'
+  | 'ceo-dm';
+
+export interface AinTalkServerMessage {
+  id: number;
+  roomId: AinTalkRoomId;
+  senderId: string;
+  senderName: string;
+  senderRoleKo: string;
+  senderKind: 'chairman' | 'employee' | 'system';
+  recipientId: string | null;
+  bodyKo: string;
+  bodyEn: string;
+  isPrivate: boolean;
+  createdAtMs: number;
+  createdAt?: string;
+}
+
+interface AinTalkRoomMeta {
+  id: AinTalkRoomId;
+  badge: string;
+  titleKo: string;
+  titleEn: string;
+  membersCount: number;
+  isPrivate: boolean;
+  seedKo: string;
+  seedEn: string;
+  seedSender: string;
+  seedSenderId: string;
+  seedRoleKo: string;
+}
+
+const AIN_TALK_ROOMS: ReadonlyArray<AinTalkRoomMeta> = [
+  {
+    id: 'all-hands',
+    badge: '전사',
+    titleKo: '전사 라운지',
+    titleEn: 'All-Hands Lounge',
+    membersCount: 16,
+    isPrivate: false,
+    seedKo: '안녕하세요, 전 임직원 16명 접속 중입니다. 새 업무나 배포가 시작되면 이곳에 바로 공유됩니다.',
+    seedEn: 'All 16 staff are online. Live deploys, reviews, and cross-team syncs appear here.',
+    seedSender: 'Anchor',
+    seedSenderId: 'exec-ceo',
+    seedRoleKo: 'CEO',
+  },
+  {
+    id: 'product',
+    badge: '개발',
+    titleKo: '프로덕트 · 개발',
+    titleEn: 'Product & Eng',
+    membersCount: 6,
+    isPrivate: false,
+    seedKo: '3D 피팅 스튜디오, API, CI/CD 배포 현황을 실시간으로 조율하는 방입니다.',
+    seedEn: 'Live sync room for 3D fitting studio, backend APIs, and CI/CD.',
+    seedSender: 'Forge',
+    seedSenderId: 'exec-cto',
+    seedRoleKo: 'CTO',
+  },
+  {
+    id: 'design',
+    badge: '시안',
+    titleKo: '디자인 스튜디오',
+    titleEn: 'Design Studio',
+    membersCount: 3,
+    isPrivate: false,
+    seedKo: 'Stitch 시안, Apple HIG 무채색 레이아웃, 카피 교정 내용을 공유합니다.',
+    seedEn: 'Sharing Stitch mockups, Apple HIG layouts, and copy polish.',
+    seedSender: 'Prism',
+    seedSenderId: 'dept-cto-stitch',
+    seedRoleKo: '디자인',
+  },
+  {
+    id: 'finance',
+    badge: '재무',
+    titleKo: '경영 · 재무',
+    titleEn: 'Finance & Growth',
+    membersCount: 5,
+    isPrivate: true,
+    seedKo: 'USCPA 65% 공헌이익 방어선과 구독 수익 지표를 관리하는 비공개 방입니다.',
+    seedEn: 'Private room for USCPA 65% gross margin guard and subscription metrics.',
+    seedSender: 'Ledger',
+    seedSenderId: 'dept-ceo-finance',
+    seedRoleKo: '재무',
+  },
+  {
+    id: 'audit',
+    badge: '감찰',
+    titleKo: '인사 · 감찰',
+    titleEn: 'ARO Audit',
+    membersCount: 4,
+    isPrivate: true,
+    seedKo: '전 임직원 품질 감사, 칭찬(Kudos), 프라이버시 준수 여부를 점검합니다.',
+    seedEn: 'Private room for ARO audits, Kudos awards, and privacy compliance.',
+    seedSender: 'Mirror',
+    seedSenderId: 'exec-aro',
+    seedRoleKo: 'ARO',
+  },
+  {
+    id: 'ceo-dm',
+    badge: '1:1',
+    titleKo: 'CEO 1:1 직보',
+    titleEn: 'CEO Direct 1:1',
+    membersCount: 2,
+    isPrivate: true,
+    seedKo: '의장님, 언제든 편하게 지시해 주세요. 확인 즉시 담당 부서에 전달해 실행하겠습니다.',
+    seedEn: 'Chairman, message me anytime for direct execution and reporting.',
+    seedSender: 'Anchor',
+    seedSenderId: 'exec-ceo',
+    seedRoleKo: 'CEO',
+  },
+];
+
+const QUICK_MENTIONS = ['Anchor', 'Forge', 'Mirror', 'Prism', 'Canvas', 'Voxel', 'Ledger'];
+
+function mapSimDialogueToRoom(entry: SimDialogueEntry): AinTalkRoomId {
+  if (entry.channel === 'CHAIRMAN') return 'ceo-dm';
+  if (entry.fromId === 'dept-cto-stitch' || entry.toId === 'dept-cto-stitch') return 'design';
+  if (entry.fromId.startsWith('dept-cto-') || entry.fromId === 'exec-cto') return 'product';
+  if (entry.fromId.startsWith('dept-aro-') || entry.fromId === 'exec-aro') return 'audit';
+  if (entry.fromId.startsWith('dept-ceo-')) return 'finance';
+  return 'all-hands';
+}
+
+function formatClock(ms: number): string {
+  try {
+    const d = new Date(ms);
+    const h = String(d.getHours()).padStart(2, '0');
+    const m = String(d.getMinutes()).padStart(2, '0');
+    return `${h}:${m}`;
+  } catch {
+    return 'LIVE';
+  }
+}
+
+interface UnifiedChatMessage {
+  key: string;
+  roomId: AinTalkRoomId;
+  senderId: string;
+  senderName: string;
+  senderRoleKo: string;
+  isMe: boolean;
+  bodyKo: string;
+  bodyEn: string;
+  timeLabel: string;
+  sortMs: number;
+}
+
+export interface AinTalkWidgetProps {
+  open: boolean;
+  onClose: () => void;
+  locale: DevHqLocale;
+  skin: DevHqSkinMode;
+  chairmanAuthenticated: boolean;
+  chairmanToken: string;
+  simDialogues: readonly SimDialogueEntry[];
+  onFocusActor: (actorId: string) => void;
+  onRequestChairmanLogin: () => void;
+  onChairmanMessageSent?: (roomId: AinTalkRoomId, text: string) => void;
+}
+
+export const AinTalkWidget: React.FC<AinTalkWidgetProps> = ({
+  open,
+  onClose,
+  locale,
+  skin,
+  chairmanAuthenticated,
+  chairmanToken,
+  simDialogues,
+  onFocusActor,
+  onRequestChairmanLogin,
+  onChairmanMessageSent,
+}) => {
+  const isKo = locale === 'ko';
+  const [view, setView] = useState<'list' | 'chat'>('list');
+  const [activeRoomId, setActiveRoomId] = useState<AinTalkRoomId>('all-hands');
+  const [serverMessages, setServerMessages] = useState<AinTalkServerMessage[]>([]);
+  const [draft, setDraft] = useState('');
+  const [mentionOpen, setMentionOpen] = useState(false);
+  const [sending, setSending] = useState(false);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const feedEndRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (!open) return undefined;
+    let cancelled = false;
+
+    const loadMessages = async () => {
+      try {
+        const headers: Record<string, string> = { Accept: 'application/json' };
+        if (chairmanToken) headers['X-Chairman-Token'] = chairmanToken;
+        const res = await fetch('/api/dev-hq/ain-talk/messages', {
+          credentials: 'include',
+          headers,
+        });
+        if (!res.ok) return;
+        const data = (await res.json()) as { ok?: boolean; messages?: AinTalkServerMessage[] };
+        if (!cancelled && data.ok && Array.isArray(data.messages)) {
+          setServerMessages(data.messages);
+        }
+      } catch {
+        // Keep local sim messages if offline
+      }
+    };
+
+    void loadMessages();
+    const timer = window.setInterval(loadMessages, 6000);
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+    };
+  }, [open, chairmanAuthenticated, chairmanToken]);
+
+  const messagesByRoom = useMemo(() => {
+    const map: Record<AinTalkRoomId, UnifiedChatMessage[]> = {
+      'all-hands': [],
+      product: [],
+      design: [],
+      finance: [],
+      audit: [],
+      'ceo-dm': [],
+    };
+
+    for (const room of AIN_TALK_ROOMS) {
+      map[room.id].push({
+        key: `seed-${room.id}`,
+        roomId: room.id,
+        senderId: room.seedSenderId,
+        senderName: room.seedSender,
+        senderRoleKo: room.seedRoleKo,
+        isMe: false,
+        bodyKo: room.seedKo,
+        bodyEn: room.seedEn,
+        timeLabel: 'LIVE',
+        sortMs: 1,
+      });
+    }
+
+    for (const entry of simDialogues) {
+      const targetRoom = mapSimDialogueToRoom(entry);
+      if (
+        (targetRoom === 'finance' || targetRoom === 'audit' || targetRoom === 'ceo-dm') &&
+        !chairmanAuthenticated
+      ) {
+        continue;
+      }
+      map[targetRoom].push({
+        key: `sim-${entry.id}`,
+        roomId: targetRoom,
+        senderId: entry.fromId,
+        senderName: entry.fromName,
+        senderRoleKo: entry.fromRoleKo,
+        isMe: entry.fromId === 'chairman',
+        bodyKo: entry.messageKo,
+        bodyEn: entry.messageEn,
+        timeLabel: entry.timeLabel,
+        sortMs: 1000 + entry.id,
+      });
+    }
+
+    for (const srv of serverMessages) {
+      if (!map[srv.roomId]) continue;
+      map[srv.roomId].push({
+        key: `srv-${srv.id}`,
+        roomId: srv.roomId,
+        senderId: srv.senderId,
+        senderName: srv.senderName,
+        senderRoleKo: srv.senderRoleKo,
+        isMe: srv.senderKind === 'chairman',
+        bodyKo: srv.bodyKo,
+        bodyEn: srv.bodyEn,
+        timeLabel: formatClock(srv.createdAtMs || Date.now()),
+        sortMs: srv.createdAtMs || Date.now(),
+      });
+    }
+
+    for (const room of AIN_TALK_ROOMS) {
+      map[room.id].sort((a, b) => a.sortMs - b.sortMs);
+    }
+    return map;
+  }, [simDialogues, serverMessages, chairmanAuthenticated]);
+
+  const activeRoomMeta =
+    AIN_TALK_ROOMS.find((r) => r.id === activeRoomId) || AIN_TALK_ROOMS[0];
+  const activeMessages = messagesByRoom[activeRoomId] || [];
+
+  useEffect(() => {
+    if (open && view === 'chat') {
+      feedEndRef.current?.scrollIntoView({ behavior: 'smooth' });
+    }
+  }, [open, view, activeRoomId, activeMessages.length]);
+
+  if (!open) return null;
+
+  const handleOpenRoom = (room: AinTalkRoomMeta) => {
+    if (room.isPrivate && !chairmanAuthenticated) {
+      onRequestChairmanLogin();
+      return;
+    }
+    setActiveRoomId(room.id);
+    setView('chat');
+    setErrorMsg(null);
+  };
+
+  const handleSend = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const text = draft.trim();
+    if (!text || sending) return;
+    if (!chairmanAuthenticated) {
+      onRequestChairmanLogin();
+      return;
+    }
+    setSending(true);
+    setErrorMsg(null);
+    try {
+      const headers: Record<string, string> = {
+        'Content-Type': 'application/json',
+        Accept: 'application/json',
+      };
+      if (chairmanToken) headers['X-Chairman-Token'] = chairmanToken;
+      const res = await fetch('/api/dev-hq/ain-talk/messages', {
+        method: 'POST',
+        credentials: 'include',
+        headers,
+        body: JSON.stringify({ roomId: activeRoomId, body: text }),
+      });
+      const data = (await res.json()) as {
+        ok?: boolean;
+        error?: string;
+        message?: AinTalkServerMessage;
+        reply?: AinTalkServerMessage;
+      };
+      if (!res.ok || !data.ok) {
+        setErrorMsg(data.error || (isKo ? '전송에 실패했습니다.' : 'Failed to send.'));
+      } else {
+        setDraft('');
+        setMentionOpen(false);
+        const appended: AinTalkServerMessage[] = [];
+        if (data.message) appended.push(data.message);
+        if (data.reply) appended.push(data.reply);
+        if (appended.length > 0) {
+          setServerMessages((prev) => [...prev, ...appended]);
+        }
+        onChairmanMessageSent?.(activeRoomId, text);
+      }
+    } catch {
+      setErrorMsg(isKo ? '네트워크 오류가 발생했습니다.' : 'Network error.');
+    } finally {
+      setSending(false);
+    }
+  };
+
+  return (
+    <aside
+      className="devhq-aintalk-window"
+      data-devhq-aintalk="true"
+      data-devhq-aintalk-view={view}
+      role="dialog"
+      aria-label="AIN Talk"
+    >
+      {/* Header */}
+      <div className="devhq-aintalk-head">
+        <div className="devhq-aintalk-head-left">
+          {view === 'chat' && (
+            <button
+              type="button"
+              className="devhq-aintalk-back-btn"
+              data-devhq-aintalk-back="true"
+              aria-label={isKo ? '대화방 목록으로' : 'Back to rooms'}
+              onClick={() => setView('list')}
+            >
+              ‹
+            </button>
+          )}
+          <div className="devhq-aintalk-title-wrap">
+            <span className="devhq-aintalk-title">
+              {view === 'list'
+                ? 'AIN Talk'
+                : isKo
+                  ? activeRoomMeta.titleKo
+                  : activeRoomMeta.titleEn}
+            </span>
+            <span className="devhq-aintalk-sub">
+              {view === 'list'
+                ? isKo
+                  ? '16명 접속 중'
+                  : '16 online'
+                : isKo
+                  ? `${activeRoomMeta.membersCount}명`
+                  : `${activeRoomMeta.membersCount} members`}
+            </span>
+          </div>
+        </div>
+        <button
+          type="button"
+          className="devhq-aintalk-close-btn"
+          aria-label={isKo ? 'AIN Talk 닫기' : 'Close AIN Talk'}
+          onClick={onClose}
+        >
+          ✕
+        </button>
+      </div>
+
+      {/* Screen 1: KakaoTalk-Style Room List */}
+      {view === 'list' ? (
+        <div className="devhq-aintalk-room-list" role="list">
+          {AIN_TALK_ROOMS.map((room) => {
+            const locked = room.isPrivate && !chairmanAuthenticated;
+            const roomMsgs = messagesByRoom[room.id] || [];
+            const latest = roomMsgs[roomMsgs.length - 1];
+            const previewText = locked
+              ? isKo
+                ? '의장 로그인 후 열람할 수 있습니다'
+                : 'Sign in as Chairman to view'
+              : latest
+                ? isKo
+                  ? latest.bodyKo
+                  : latest.bodyEn
+                : '';
+
+            return (
+              <button
+                key={room.id}
+                type="button"
+                role="listitem"
+                className={`devhq-aintalk-room-row ${locked ? 'is-locked' : ''}`}
+                data-devhq-aintalk-room={room.id}
+                onClick={() => handleOpenRoom(room)}
+              >
+                <span className="devhq-aintalk-room-badge">{room.badge}</span>
+                <span className="devhq-aintalk-room-info">
+                  <span className="devhq-aintalk-room-top">
+                    <span className="devhq-aintalk-room-name">
+                      {isKo ? room.titleKo : room.titleEn}
+                      {room.isPrivate && ' 🔒'}
+                    </span>
+                    <span className="devhq-aintalk-room-count">{room.membersCount}</span>
+                    <span className="devhq-aintalk-room-time">{latest?.timeLabel || ''}</span>
+                  </span>
+                  <span className="devhq-aintalk-room-preview">{previewText}</span>
+                </span>
+              </button>
+            );
+          })}
+        </div>
+      ) : (
+        /* Screen 2: Inside Chatroom */
+        <>
+          <div className="devhq-aintalk-feed">
+            {activeMessages.map((msg) => (
+              <div
+                key={msg.key}
+                className={`devhq-aintalk-msg ${msg.isMe ? 'is-me' : ''}`}
+              >
+                {!msg.isMe && (
+                  <button
+                    type="button"
+                    className="devhq-aintalk-avatar-btn"
+                    title={msg.senderName}
+                    onClick={() => onFocusActor(msg.senderId)}
+                  >
+                    <img
+                      src={getPortraitUrl(msg.senderName, skin)}
+                      alt={msg.senderName}
+                      className="devhq-aintalk-avatar-img"
+                    />
+                  </button>
+                )}
+                <div className="devhq-aintalk-bubble-col">
+                  {!msg.isMe && (
+                    <button
+                      type="button"
+                      className="devhq-aintalk-sender"
+                      onClick={() => onFocusActor(msg.senderId)}
+                    >
+                      {msg.senderName}
+                      {msg.senderRoleKo ? ` · ${msg.senderRoleKo}` : ''}
+                    </button>
+                  )}
+                  <div className="devhq-aintalk-bubble-row">
+                    <div className="devhq-aintalk-bubble">
+                      {isKo ? msg.bodyKo : msg.bodyEn}
+                    </div>
+                    <span className="devhq-aintalk-time">{msg.timeLabel}</span>
+                  </div>
+                </div>
+              </div>
+            ))}
+            <div ref={feedEndRef} />
+          </div>
+
+          {errorMsg && (
+            <div className="devhq-aintalk-error" role="alert">
+              {errorMsg}
+            </div>
+          )}
+
+          {mentionOpen && chairmanAuthenticated && (
+            <div className="devhq-aintalk-mentions">
+              {QUICK_MENTIONS.map((nick) => (
+                <button
+                  key={nick}
+                  type="button"
+                  className="devhq-aintalk-mention-pill"
+                  onClick={() => {
+                    setDraft((prev) => `${prev ? `${prev} ` : ''}@${nick} `);
+                    setMentionOpen(false);
+                  }}
+                >
+                  @{nick}
+                </button>
+              ))}
+            </div>
+          )}
+
+          {chairmanAuthenticated ? (
+            <form className="devhq-aintalk-composer" onSubmit={handleSend}>
+              <button
+                type="button"
+                className="devhq-aintalk-mention-btn"
+                aria-label={isKo ? '직원 멘션' : 'Mention staff'}
+                onClick={() => setMentionOpen((prev) => !prev)}
+              >
+                @
+              </button>
+              <input
+                type="text"
+                className="devhq-aintalk-input"
+                value={draft}
+                onChange={(e) => setDraft(e.target.value)}
+                placeholder={isKo ? '의장님 메시지를 입력하세요...' : 'Message the team...'}
+                maxLength={1000}
+              />
+              <button
+                type="submit"
+                className="devhq-aintalk-send-btn"
+                disabled={sending || !draft.trim()}
+              >
+                {isKo ? '전송' : 'Send'}
+              </button>
+            </form>
+          ) : (
+            <div className="devhq-aintalk-readonly">
+              <span>
+                {isKo
+                  ? '의장 로그인 후 직접 대화할 수 있습니다'
+                  : 'Sign in as Chairman to send messages'}
+              </span>
+              <button
+                type="button"
+                className="devhq-aintalk-login-btn"
+                onClick={onRequestChairmanLogin}
+              >
+                {isKo ? '로그인' : 'Sign In'}
+              </button>
+            </div>
+          )}
+        </>
+      )}
+    </aside>
+  );
+};
+
+export default AinTalkWidget;

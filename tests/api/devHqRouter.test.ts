@@ -365,4 +365,50 @@ describe('[UPM-OPS-05] Dual-Tier Autonomous HQ API (/api/dev-hq/*)', () => {
     );
     assert.equal(stillActive, undefined);
   });
+
+  it('persists AIN Talk messages with @mention replies and enforces CISA dual-tier redaction on private rooms', async () => {
+    // 1. Unauthenticated user cannot post or read private finance room
+    mockSessionUser = null;
+    const unauthPost = await fetch(`${baseUrl}/api/dev-hq/ain-talk/messages`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ roomId: 'all-hands', body: 'Unauthorized chat' }),
+    });
+    assert.equal(unauthPost.status, 403);
+
+    const unauthPrivate = await fetch(`${baseUrl}/api/dev-hq/ain-talk/messages?roomId=finance`);
+    assert.equal(unauthPrivate.status, 403);
+
+    // 2. Chairman posts to private finance room & public design room with @Prism mention
+    mockSessionUser = {
+      id: 1,
+      email: 'raymond@ainvtry.com',
+      role: 'member',
+      auth_provider: 'google',
+    };
+    const privPost = await fetch(`${baseUrl}/api/dev-hq/ain-talk/messages`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ roomId: 'finance', body: 'USCPA 마진 방어선 확인 부탁해요' }),
+    });
+    assert.equal(privPost.status, 201);
+
+    const designPost = await fetch(`${baseUrl}/api/dev-hq/ain-talk/messages`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ roomId: 'design', body: '@Prism 다크모드 여백 점검해 주세요' }),
+    });
+    assert.equal(designPost.status, 201);
+    const designJson = await designPost.json();
+    assert.equal(designJson.ok, true);
+    assert.equal(designJson.reply.senderName, 'Prism');
+
+    // 3. Unauthenticated GET /messages only sees public messages, never private finance room
+    mockSessionUser = null;
+    const pubListRes = await fetch(`${baseUrl}/api/dev-hq/ain-talk/messages`);
+    assert.equal(pubListRes.status, 200);
+    const pubList = await pubListRes.json();
+    assert.equal(pubList.messages.some((m: { roomId: string }) => m.roomId === 'finance'), false);
+    assert.equal(pubList.messages.some((m: { roomId: string }) => m.roomId === 'design'), true);
+  });
 });

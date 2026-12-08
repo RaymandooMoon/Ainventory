@@ -1436,15 +1436,18 @@ export const USER_PROCESS_MAP: readonly UserProcessJourney[] = Object.freeze([
       '16인 리더 로스터 칩([data-devhq-actor-chip]) 포커스 및 하단 독 인스펙터([data-devhq-inspector="dock"]) 확인, 상단 스킨 토글([data-devhq-skin-btn="clay-diorama"], [data-devhq-skin-btn="pixel-tycoon"]) 전환 시 플로팅 팝오버([data-devhq-inspector="floating"]) 연동',
       '이사회 소집 버튼([data-devhq-convene-board="true"])으로 18.0x 전원 가중치 표결 시뮬레이션 실행 및 상단 의장 관제 버튼([data-devhq-chairman-trigger="true"])으로 CISA 2계층 인증 모달([data-devhq-modal="chairman"]) 오픈',
       'Google 의장 OAuth([data-devhq-oauth-login="google"] -> /api/auth/google/start?returnTo=/dev) 또는 X-Chairman-Token 상수 시간 검증 통과 시 Tier-2 관제 콘솔([data-devhq-tier2-unlocked="true"]) 잠금 해제 -> POST /api/dev-hq/chairman-command 지시 하달 및 2채널([iNVTRY CEO 직보] · [iNVTRY 전사 회의록]) 이메일 보고 발송(비인가 요청 403 차단)',
+      '사내 메신저 AIN Talk 버튼([data-devhq-comms-btn="true"])으로 Variant B 채팅 위젯([data-devhq-aintalk="true"]) 오픈, 상단 투명도([data-devhq-opacity-btn="true"])·다크모드([data-devhq-theme-btn="true"]) 동기화 -> GET /api/dev-hq/ain-talk/messages 및 POST /api/dev-hq/ain-talk/messages로 @멘션 답신과 비공개 방 CISA 2계층 접근 제어 검증',
     ],
     exit: {
       outcomeKo:
-        '픽셀 타이쿤·클레이 디오라마 2종 스킨 전환, 16인 리더 인스펙터 및 18.0x 이사회 표결 시뮬레이션이 정상 작동하고, CISA 2계층 의장 인증 모달([data-devhq-modal="chairman"]) 게이트와 Tier-2 지시·2채널 보고 원장이 검증됨',
+        '픽셀 타이쿤·클레이 디오라마 2종 스킨 전환, 16인 리더 인스펙터, 18.0x 이사회 표결, AIN Talk 2계층 메신저·투명도·다크모드 동기화가 정상 작동하고, CISA 2계층 의장 인증 모달([data-devhq-modal="chairman"]) 게이트와 Tier-2 지시·2채널 보고 원장이 검증됨',
       selector: '[data-devhq-modal="chairman"]',
       apiEndpoints: [
         'GET /api/dev-hq/state',
         'GET /api/dev-hq/minutes',
         'POST /api/dev-hq/chairman-command',
+        'GET /api/dev-hq/ain-talk/messages',
+        'POST /api/dev-hq/ain-talk/messages',
       ],
     },
     sourceFiles: [
@@ -1452,6 +1455,7 @@ export const USER_PROCESS_MAP: readonly UserProcessJourney[] = Object.freeze([
       'src/main.jsx',
       'src/dev-hq/main.tsx',
       'src/dev-hq/DevHqApp.tsx',
+      'src/dev-hq/AinTalkWidget.tsx',
       'src/dev-hq/ChairmanCommandModal.tsx',
       'src/dev-hq/CharacterAvatarSvg.tsx',
       'src/dev-hq/officeCanvasRenderer.ts',
