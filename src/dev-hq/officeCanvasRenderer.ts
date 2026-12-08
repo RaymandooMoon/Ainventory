@@ -30,6 +30,11 @@ import {
   resolveActorStagePose,
   stageUVToScreen,
 } from './officeStageAssets';
+import {
+  drawBoardroomHoloProjection,
+  drawEspressoMachineSteam,
+  drawWorkstationMonitorsForLayer,
+} from './officeWorkstationRenderer';
 
 const HAIR_HEX: Record<string, string> = {
   'obsidian-silver-streak': '#252830',
@@ -1144,6 +1149,10 @@ function renderStitchIllustratedStage(
   ctx.imageSmoothingQuality = 'high';
   ctx.drawImage(stageImg, tf.drawX, tf.drawY, tf.drawW, tf.drawH);
 
+  // 1b. Interactive Environmental Props & Behind-Actor Live Monitors (NW/NE facing workstations)
+  drawBoardroomHoloProjection(ctx, state, camera, vpW, vpH, tf.scale, skin);
+  drawWorkstationMonitorsForLayer(ctx, state, camera, vpW, vpH, tf.scale, skin, 'behind-actors');
+
   // 2. Grand Boardroom 18.0x Quorum Pill & Animated Roll-Call Ring
   const boardCenter = stageUVToScreen(BOARDROOM_CENTER_UV[skin], camera, vpW, vpH);
   if (state.boardVote.active) {
@@ -1215,6 +1224,7 @@ function renderStitchIllustratedStage(
       actor,
       uv,
       facingLeft: pose.facingLeft,
+      backView: Boolean(pose.backView),
       deskInFront: Boolean(pose.deskInFront),
       basePos,
       isMoving,
@@ -1230,7 +1240,17 @@ function renderStitchIllustratedStage(
   const charScale = Math.max(0.72, Math.min(1.55, tf.scale * 1.18));
 
   for (const entry of depthSorted) {
-    const { actor, facingLeft, deskInFront, basePos, isMoving, isWorking, isSeated, isIdle } = entry;
+    const {
+      actor,
+      facingLeft,
+      backView,
+      deskInFront,
+      basePos,
+      isMoving,
+      isWorking,
+      isSeated,
+      isIdle,
+    } = entry;
     const isSelected = actor.id === selectedActorId;
     const isVoting = actor.state === 'COUNCIL_VOTE';
     const bounce = isMoving
@@ -1282,8 +1302,8 @@ function renderStitchIllustratedStage(
     ctx.fill();
     ctx.restore();
 
-    // Primary High-Craft Sprite: consistent character identity (seated at desk, single walk sprite while moving)
-    const desiredPose = isSeated ? 'seated' : 'walk';
+    // Primary High-Craft Sprite: seated facing actual desk monitor (rear-3/4 for NW/NE desks, front-3/4 for SE/SW desks)
+    const desiredPose = isSeated ? (backView ? 'seated-back' : 'seated') : 'walk';
     const stitchSprite = getCachedSpriteImage(actor.leader.nickname, skin, desiredPose);
     if (stitchSprite) {
       const baseH = isSeated ? (isPixel ? 47 : 49) : isPixel ? 54 : 56;
@@ -1558,6 +1578,10 @@ function renderStitchIllustratedStage(
     // Mark unused idle cleanly
     void isIdle;
   }
+
+  // 3a-post. Front-Facing Desk Monitors (SE/SW desks) & Espresso Lounge Steam
+  drawWorkstationMonitorsForLayer(ctx, state, camera, vpW, vpH, tf.scale, skin, 'in-front-of-actors');
+  drawEspressoMachineSteam(ctx, state, camera, vpW, vpH, tf.scale, skin);
 
   // 3b. Prioritized Collision-Free Nameplates (Selected & Executives first)
   const prioritized = [...actorEntries].sort((a, b) => {
