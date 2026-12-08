@@ -104,8 +104,8 @@ if (isMain) {
     const idx = args.indexOf(flag);
     return idx >= 0 && idx + 1 < args.length ? args[idx + 1] : fallback;
   };
-  const sessionId = getArg('--session', `cli-${Date.now()}`);
-  const action = getArg('--action', 'START').toUpperCase();
+  const sessionId = getArg('--session', getArg('--task-id', `cli-${Date.now()}`));
+  const action = getArg('--action', getArg('--status', 'START')).toUpperCase();
   const actorIds = getArg('--actors', '')
     .split(',')
     .map((s) => s.trim())

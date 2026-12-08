@@ -1448,6 +1448,8 @@ export const USER_PROCESS_MAP: readonly UserProcessJourney[] = Object.freeze([
         'POST /api/dev-hq/chairman-command',
         'GET /api/dev-hq/ain-talk/messages',
         'POST /api/dev-hq/ain-talk/messages',
+        'GET /api/dev-hq/ain-talk/agent-inbox',
+        'POST /api/dev-hq/ain-talk/agent-reply',
       ],
     },
     sourceFiles: [

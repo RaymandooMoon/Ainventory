@@ -1,0 +1,70 @@
+name: AIN Talk Directive Monitor (30m Autonomous Bridge)
+
+on:
+  schedule:
+    - cron: '*/30 * * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  issues: write
+
+concurrency:
+  group: ain-talk-directive-monitor
+  cancel-in-progress: false
+
+jobs:
+  poll-ain-talk-inbox:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 24
+        uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+
+      - name: Poll pending AIN Talk Chairman directives and sync GitHub Issue queue
+        env:
+          DEV_HQ_AGENT_TELEMETRY_TOKEN: ${{ secrets.DEV_HQ_AGENT_TELEMETRY_TOKEN }}
+          DEV_HQ_CHAIRMAN_TOKEN: ${{ secrets.DEV_HQ_CHAIRMAN_TOKEN }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if [ -z "${DEV_HQ_AGENT_TELEMETRY_TOKEN}" ] && [ -z "${DEV_HQ_CHAIRMAN_TOKEN}" ]; then
+            echo "No bridge token configured; skipping."
+            exit 0
+          fi
+          INBOX_JSON="$(node scripts/ain-talk-bridge.mjs inbox)"
+          COUNT="$(node -e "const d = JSON.parse(process.argv[1]); console.log(d.count || 0);" "${INBOX_JSON}")"
+          echo "Pending AIN Talk directives: ${COUNT}"
+          if [ "${COUNT}" = "0" ]; then
+            exit 0
+          fi
+          node -e '
+            const { execFileSync } = require("node:child_process");
+            const data = JSON.parse(process.argv[1]);
+            const existingRaw = execFileSync("gh", ["issue", "list", "--state", "open", "--label", "ain-talk-directive", "--json", "number,title"], { encoding: "utf8" });
+            const existing = JSON.parse(existingRaw || "[]");
+            for (const dir of data.directives || []) {
+              const marker = `[AIN-Talk #${dir.id}]`;
+              if (existing.some((i) => String(i.title || "").includes(marker))) continue;
+              const title = `${marker} (${dir.roomId}) ${String(dir.bodyKo || "").slice(0, 72)}`;
+              const body = [
+                `## Chairman AIN Talk Directive #${dir.id}`,
+                `- **Room**: \`${dir.roomId}\``,
+                `- **Created**: ${dir.createdAt || new Date(dir.createdAtMs).toISOString()}`,
+                '',
+                '### Message',
+                dir.bodyKo,
+                '',
+                '---',
+                '_Auto-synced by `ain-talk-directive-monitor.yml`. Close & mark done via `node scripts/ain-talk-bridge.mjs reply`._',
+              ].join('\n');
+              try {
+                execFileSync("gh", ["label", "create", "ain-talk-directive", "--color", "18181b", "--description", "Chairman directive from AIN Talk", "--force"], { stdio: "ignore" });
+              } catch {}
+              execFileSync("gh", ["issue", "create", "--title", title, "--label", "ain-talk-directive", "--body", body], { stdio: "inherit" });
+            }
+          ' "${INBOX_JSON}"

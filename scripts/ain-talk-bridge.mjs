@@ -1,0 +1,154 @@
+#!/usr/bin/env node
+/**
+ * scripts/ain-talk-bridge.mjs
+ * ---------------------------------------------------------------------------
+ * Autonomous Bridge CLI between `ainvtry.com/dev` AIN Talk and the Antigravity
+ * coding agent.
+ *
+ * Commands:
+ *   node scripts/ain-talk-bridge.mjs inbox [--all]
+ *   node scripts/ain-talk-bridge.mjs reply --room <roomId> --body-ko "<text>" \
+ *     [--body-en "<text>"] [--directive-ids 1,2] [--commit <sha>] \
+ *     [--sender-id exec-ceo] [--sender-name Anchor] [--sender-role CEO] \
+ *     [--email] [--email-subject "<subject>"]
+ *
+ * Security Invariants:
+ *   - Reads `DEV_HQ_AGENT_TELEMETRY_TOKEN` (or `DEV_HQ_CHAIRMAN_TOKEN`) from
+ *     env or gitignored `.env.local`. Never prints or logs any token.
+ */
+
+import fs from 'node:fs';
+import path from 'node:path';
+
+function loadLocalEnvSafe() {
+  try {
+    const envFile = path.resolve(process.cwd(), '.env.local');
+    if (!fs.existsSync(envFile)) return;
+    const raw = fs.readFileSync(envFile, 'utf8');
+    for (const line of raw.split(/\r?\n/)) {
+      const trimmed = line.trim();
+      if (!trimmed || trimmed.startsWith('#')) continue;
+      const eqIdx = trimmed.indexOf('=');
+      if (eqIdx <= 0) continue;
+      const k = trimmed.slice(0, eqIdx).trim();
+      const v = trimmed.slice(eqIdx + 1).trim().replace(/^["']|["']$/g, '');
+      if (k && !(k in process.env)) {
+        process.env[k] = v;
+      }
+    }
+  } catch {
+    // Ignore local env read errors
+  }
+}
+
+function getBaseUrl() {
+  return String(process.env.DEV_HQ_BASE_URL || 'https://ainvtry.com').replace(/\/+$/, '');
+}
+
+function getAuthToken() {
+  loadLocalEnvSafe();
+  return String(
+    process.env.DEV_HQ_AGENT_TELEMETRY_TOKEN || process.env.DEV_HQ_CHAIRMAN_TOKEN || ''
+  ).trim();
+}
+
+function parseFlags(argv) {
+  const flags = {};
+  for (let i = 0; i < argv.length; i += 1) {
+    const arg = argv[i];
+    if (!arg.startsWith('--')) continue;
+    const key = arg.slice(2);
+    const next = argv[i + 1];
+    if (!next || next.startsWith('--')) {
+      flags[key] = true;
+    } else {
+      flags[key] = next;
+      i += 1;
+    }
+  }
+  return flags;
+}
+
+async function runInbox(flags) {
+  const token = getAuthToken();
+  if (!token) {
+    console.error('Missing DEV_HQ_AGENT_TELEMETRY_TOKEN in environment or .env.local');
+    process.exit(1);
+  }
+  const status = flags.all ? 'all' : 'pending';
+  const url = `${getBaseUrl()}/api/dev-hq/ain-talk/agent-inbox?status=${encodeURIComponent(status)}`;
+  const res = await fetch(url, {
+    headers: {
+      Accept: 'application/json',
+      Authorization: `Bearer ${token}`,
+      'X-Agent-Telemetry-Token': token,
+    },
+  });
+  const data = await res.json();
+  if (!res.ok || !data.ok) {
+    console.error(`Inbox request failed (${res.status}):`, data.error || data);
+    process.exit(1);
+  }
+  console.log(JSON.stringify(data, null, 2));
+}
+
+async function runReply(flags) {
+  const token = getAuthToken();
+  if (!token) {
+    console.error('Missing DEV_HQ_AGENT_TELEMETRY_TOKEN in environment or .env.local');
+    process.exit(1);
+  }
+  const roomId = String(flags.room || 'ceo-dm').trim();
+  const bodyKo = String(flags['body-ko'] || '').trim();
+  if (!bodyKo) {
+    console.error('--body-ko is required');
+    process.exit(1);
+  }
+  const directiveMessageIds = String(flags['directive-ids'] || '')
+    .split(',')
+    .map((s) => Number(s.trim()))
+    .filter((n) => Number.isFinite(n) && n > 0);
+
+  const payload = {
+    roomId,
+    senderId: String(flags['sender-id'] || 'exec-ceo').trim(),
+    senderName: String(flags['sender-name'] || 'Anchor').trim(),
+    senderRoleKo: String(flags['sender-role'] || 'CEO').trim(),
+    bodyKo,
+    bodyEn: String(flags['body-en'] || bodyKo).trim(),
+    directiveMessageIds,
+    commitSha: String(flags.commit || '').trim(),
+    sendEmail: Boolean(flags.email),
+    emailSubject: String(flags['email-subject'] || '').trim(),
+  };
+
+  const url = `${getBaseUrl()}/api/dev-hq/ain-talk/agent-reply`;
+  const res = await fetch(url, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Accept: 'application/json',
+      Authorization: `Bearer ${token}`,
+      'X-Agent-Telemetry-Token': token,
+    },
+    body: JSON.stringify(payload),
+  });
+  const data = await res.json();
+  if (!res.ok || !data.ok) {
+    console.error(`Reply request failed (${res.status}):`, data.error || data);
+    process.exit(1);
+  }
+  console.log(JSON.stringify(data, null, 2));
+}
+
+const [command, ...rest] = process.argv.slice(2);
+const flags = parseFlags(rest);
+
+if (command === 'inbox') {
+  await runInbox(flags);
+} else if (command === 'reply') {
+  await runReply(flags);
+} else {
+  console.error('Usage: node scripts/ain-talk-bridge.mjs <inbox|reply> [options]');
+  process.exit(1);
+}

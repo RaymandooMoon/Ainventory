@@ -411,4 +411,59 @@ describe('[UPM-OPS-05] Dual-Tier Autonomous HQ API (/api/dev-hq/*)', () => {
     assert.equal(pubList.messages.some((m: { roomId: string }) => m.roomId === 'finance'), false);
     assert.equal(pubList.messages.some((m: { roomId: string }) => m.roomId === 'design'), true);
   });
+
+  it('guards AIN Talk agent-inbox and agent-reply with CISA bridge token, tracks completion, and dispatches CEO email', async () => {
+    // 1. Unauthenticated requests rejected with 403
+    const unauthInbox = await fetch(`${baseUrl}/api/dev-hq/ain-talk/agent-inbox`);
+    assert.equal(unauthInbox.status, 403);
+
+    const unauthReply = await fetch(`${baseUrl}/api/dev-hq/ain-talk/agent-reply`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ roomId: 'ceo-dm', bodyKo: 'Unauthorized reply' }),
+    });
+    assert.equal(unauthReply.status, 403);
+
+    // 2. Authorized bridge fetches pending Chairman directives from earlier test
+    const inboxRes = await fetch(`${baseUrl}/api/dev-hq/ain-talk/agent-inbox`, {
+      headers: { Authorization: `Bearer ${chairmanToken}` },
+    });
+    assert.equal(inboxRes.status, 200);
+    const inboxData = await inboxRes.json();
+    assert.equal(inboxData.ok, true);
+    assert.ok(inboxData.count >= 2);
+    const pendingIds = inboxData.directives.map((d: { id: number }) => d.id);
+
+    // 3. Post completion reply, mark directives completed, and dispatch email
+    const emailsBefore = sentEmails.length;
+    const replyRes = await fetch(`${baseUrl}/api/dev-hq/ain-talk/agent-reply`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${chairmanToken}`,
+      },
+      body: JSON.stringify({
+        roomId: 'finance',
+        directiveMessageIds: pendingIds,
+        bodyKo: '의장님 지시하신 마진 방어선 및 다크모드 여백 점검 완료 후 배포했습니다.',
+        commitSha: 'abc1234',
+        sendEmail: true,
+        emailSubject: 'AIN Talk 지시 처리 완료 보고',
+      }),
+    });
+    assert.equal(replyRes.status, 201);
+    const replyData = await replyRes.json();
+    assert.equal(replyData.ok, true);
+    assert.deepEqual(replyData.markedDirectiveIds, pendingIds);
+    assert.equal(replyData.emailDispatched, true);
+    assert.equal(sentEmails.length, emailsBefore + 1);
+
+    // 4. Subsequent pending inbox query returns 0 pending directives
+    const afterRes = await fetch(`${baseUrl}/api/dev-hq/ain-talk/agent-inbox`, {
+      headers: { Authorization: `Bearer ${chairmanToken}` },
+    });
+    assert.equal(afterRes.status, 200);
+    const afterData = await afterRes.json();
+    assert.equal(afterData.count, 0);
+  });
 });
