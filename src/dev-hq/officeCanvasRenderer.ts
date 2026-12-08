@@ -1241,7 +1241,7 @@ function renderStitchIllustratedStage(
   // Draw characters back-to-front (smaller v first) for authentic isometric occlusion
   const depthSorted = [...actorEntries].sort((a, b) => a.uv.v - b.uv.v);
   const actorScreenMap = new Map<string, { sx: number; sy: number }>();
-  const charScale = Math.max(0.72, Math.min(1.55, tf.scale * 1.18));
+  const charScale = Math.max(0.35, tf.scale * 1.18);
 
   for (const entry of depthSorted) {
     const {

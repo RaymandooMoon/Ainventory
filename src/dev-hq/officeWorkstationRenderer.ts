@@ -258,7 +258,27 @@ export function drawWorkstationMonitorScreen(
   const seated = isActorSeatedAtDesk(actor);
   const active = isActorActivelyWorking(actor);
   const pos = stageUVToScreen({ u: anchor.monitorU, v: anchor.monitorV }, camera, vpW, vpH);
-  const s = Math.max(0.72, scale * 1.15);
+  const s = Math.max(0.35, scale * 1.15);
+  const rgb = THEME_GLOW_RGBA[anchor.screenTheme];
+
+  // When the monitor faces NW or NE, the camera sees the BACK of the monitor lid —
+  // never draw a front-facing screen over the rear casing.
+  if (anchor.monitorFacing === 'NW' || anchor.monitorFacing === 'NE') {
+    if (seated && active) {
+      ctx.save();
+      const glowR = 16 * s;
+      const pulse = 0.16 + Math.sin(elapsedSec * 5 + actor.leader.draftOrder) * 0.03;
+      const grad = ctx.createRadialGradient(pos.sx, pos.sy, 1, pos.sx, pos.sy, glowR);
+      grad.addColorStop(0, `rgba(${rgb}, ${pulse.toFixed(2)})`);
+      grad.addColorStop(1, `rgba(${rgb}, 0)`);
+      ctx.fillStyle = grad;
+      ctx.beginPath();
+      ctx.arc(pos.sx, pos.sy, glowR, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+    }
+    return;
+  }
 
   if (anchor.customWorkstation === 'ATELIER_HOLO') {
     drawAtelierHoloWorkstation(ctx, anchor, camera, vpW, vpH, scale, elapsedSec, active);
@@ -268,8 +288,7 @@ export function drawWorkstationMonitorScreen(
   const monH = (anchor.customWorkstation === 'ATELIER_HOLO' ? 15 : skin === 'pixel-tycoon' ? 12 : 11) * s;
 
   // Isometric screen tilt matching desk orientation
-  const skewY = anchor.monitorFacing === 'SE' || anchor.monitorFacing === 'NW' ? -0.42 : 0.42;
-  const rgb = THEME_GLOW_RGBA[anchor.screenTheme];
+  const skewY = anchor.monitorFacing === 'SE' ? -0.42 : 0.42;
 
   ctx.save();
   ctx.translate(pos.sx, pos.sy);
@@ -403,6 +422,32 @@ export function drawBoardroomHoloProjection(
   ctx.restore();
 }
 
+const deskPropImageCache = new Map<string, HTMLImageElement | 'loading' | 'error'>();
+
+function getCachedDeskPropImage(propKind: string, skin: DevHqSkinMode): HTMLImageElement | null {
+  if (typeof window === 'undefined') return null;
+  const folder = skin === 'pixel-tycoon' ? 'pixel' : 'clay';
+  const key = `${folder}:${propKind}`;
+  const existing = deskPropImageCache.get(key);
+  if (existing && existing !== 'loading' && existing !== 'error') {
+    return existing;
+  }
+  if (existing === 'loading' || existing === 'error') {
+    return null;
+  }
+  deskPropImageCache.set(key, 'loading');
+  const img = new Image();
+  img.decoding = 'async';
+  img.onload = () => {
+    deskPropImageCache.set(key, img);
+  };
+  img.onerror = () => {
+    deskPropImageCache.set(key, 'error');
+  };
+  img.src = `/assets/dev-hq/props/${folder}/${propKind}.webp`;
+  return null;
+}
+
 function drawPersonalDeskProp(
   ctx: CanvasRenderingContext2D,
   propKind: string,
@@ -410,91 +455,50 @@ function drawPersonalDeskProp(
   x: number,
   y: number,
   s: number,
-  elapsedSec: number
+  elapsedSec: number,
+  skin: DevHqSkinMode
 ): void {
-  const ps = s * 1.9;
   ctx.save();
   ctx.translate(x, y);
 
-  // Soft warm highlight halo + contact shadow so placed desk items stand out clearly
-  ctx.fillStyle = 'rgba(255, 255, 255, 0.24)';
+  // Subtle grounded contact shadow matching isometric desk surface
+  ctx.fillStyle = skin === 'pixel-tycoon' ? 'rgba(15, 23, 42, 0.30)' : 'rgba(15, 23, 42, 0.24)';
   ctx.beginPath();
-  ctx.arc(0, -3.2 * ps, 6.2 * ps, 0, Math.PI * 2);
+  ctx.ellipse(0, 1.8 * s, 7.6 * s, 3.1 * s, 0, 0, Math.PI * 2);
   ctx.fill();
 
-  ctx.fillStyle = 'rgba(0, 0, 0, 0.34)';
-  ctx.beginPath();
-  ctx.ellipse(0, 1.8 * ps, 4.4 * ps, 1.9 * ps, 0, 0, Math.PI * 2);
-  ctx.fill();
+  const sprite = getCachedDeskPropImage(propKind, skin);
+  if (sprite && sprite.naturalWidth > 0 && sprite.naturalHeight > 0) {
+    const targetSize = (skin === 'pixel-tycoon' ? 21 : 22) * s;
+    const aspect = sprite.naturalWidth / sprite.naturalHeight;
+    const drawW = aspect >= 1 ? targetSize : targetSize * aspect;
+    const drawH = aspect >= 1 ? targetSize / aspect : targetSize;
+    ctx.imageSmoothingEnabled = skin !== 'pixel-tycoon';
+    ctx.drawImage(sprite, -drawW * 0.5, -drawH + 2.4 * s, drawW, drawH);
 
-  ctx.strokeStyle = 'rgba(255, 255, 255, 0.92)';
-  ctx.lineWidth = Math.max(1.1, 0.95 * s);
-
-  if (propKind === 'plant') {
-    ctx.fillStyle = '#B45309';
-    ctx.fillRect(-3.0 * ps, -3.2 * ps, 6.0 * ps, 4.2 * ps);
-    ctx.strokeRect(-3.0 * ps, -3.2 * ps, 6.0 * ps, 4.2 * ps);
-    ctx.fillStyle = accentHex;
-    ctx.beginPath();
-    ctx.arc(0, -5.8 * ps, 3.8 * ps, 0, Math.PI * 2);
-    ctx.arc(-2.6 * ps, -4.4 * ps, 2.5 * ps, 0, Math.PI * 2);
-    ctx.arc(2.6 * ps, -4.4 * ps, 2.5 * ps, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.stroke();
-  } else if (propKind === 'mug') {
-    ctx.fillStyle = accentHex;
-    ctx.fillRect(-2.8 * ps, -5.0 * ps, 5.6 * ps, 5.8 * ps);
-    ctx.strokeRect(-2.8 * ps, -5.0 * ps, 5.6 * ps, 5.8 * ps);
-    const steamY = -6.8 * ps - ((elapsedSec * 2.2) % 3.5) * ps;
-    ctx.fillStyle = 'rgba(255,255,255,0.85)';
-    ctx.beginPath();
-    ctx.arc(0, steamY, 1.4 * ps, 0, Math.PI * 2);
-    ctx.fill();
-  } else if (propKind === 'duck') {
-    ctx.fillStyle = '#FACC15';
-    ctx.beginPath();
-    ctx.ellipse(0, -2.2 * ps, 3.6 * ps, 2.5 * ps, 0, 0, Math.PI * 2);
-    ctx.arc(1.9 * ps, -4.8 * ps, 2.2 * ps, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.stroke();
-    ctx.fillStyle = '#F97316';
-    ctx.fillRect(3.4 * ps, -5.2 * ps, 1.9 * ps, 1.2 * ps);
-  } else if (propKind === 'lamp') {
-    ctx.fillStyle = '#18181B';
-    ctx.fillRect(-2.6 * ps, -1.0 * ps, 5.2 * ps, 1.8 * ps);
-    ctx.fillRect(-0.7 * ps, -7.8 * ps, 1.4 * ps, 6.8 * ps);
-    ctx.fillStyle = accentHex;
-    ctx.beginPath();
-    ctx.arc(1.5 * ps, -7.8 * ps, 2.9 * ps, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.stroke();
-  } else if (propKind === 'trophy') {
-    ctx.fillStyle = '#78350F';
-    ctx.fillRect(-2.8 * ps, -1.6 * ps, 5.6 * ps, 2.2 * ps);
-    ctx.fillStyle = accentHex;
-    ctx.beginPath();
-    ctx.moveTo(-3.2 * ps, -7.4 * ps);
-    ctx.lineTo(3.2 * ps, -7.4 * ps);
-    ctx.lineTo(1.6 * ps, -1.6 * ps);
-    ctx.lineTo(-1.6 * ps, -1.6 * ps);
-    ctx.closePath();
-    ctx.fill();
-    ctx.stroke();
-  } else if (propKind === 'server-mini' || propKind === 'shield-key') {
-    ctx.fillStyle = '#18181B';
-    ctx.fillRect(-3.0 * ps, -7.6 * ps, 6.0 * ps, 8.4 * ps);
-    ctx.strokeRect(-3.0 * ps, -7.6 * ps, 6.0 * ps, 8.4 * ps);
-    const blink = Math.sin(elapsedSec * 5) > 0 ? accentHex : '#38BDF8';
-    ctx.fillStyle = blink;
-    ctx.fillRect(-1.8 * ps, -5.8 * ps, 3.6 * ps, 1.4 * ps);
-    ctx.fillRect(-1.8 * ps, -3.4 * ps, 3.6 * ps, 1.4 * ps);
+    // Subtle living micro-details over Stitch sprites
+    if (propKind === 'mug') {
+      const steamY = -drawH - ((elapsedSec * 3.0) % 5.0) * s;
+      const alpha = Math.max(0, 0.55 - ((elapsedSec * 0.6) % 1) * 0.55);
+      ctx.fillStyle = `rgba(255, 255, 255, ${alpha.toFixed(2)})`;
+      ctx.beginPath();
+      ctx.arc(Math.sin(elapsedSec * 2.2) * 1.1 * s, steamY, 1.35 * s, 0, Math.PI * 2);
+      ctx.fill();
+    } else if (propKind === 'server-mini' || propKind === 'shield-key') {
+      const blink = Math.sin(elapsedSec * 5) > 0 ? accentHex : '#38BDF8';
+      ctx.fillStyle = blink;
+      ctx.beginPath();
+      ctx.arc(0, -drawH * 0.52 + 2.4 * s, 1.2 * s, 0, Math.PI * 2);
+      ctx.fill();
+    }
   } else {
+    // Minimal clean placeholder dot while Stitch sprite loads
     ctx.fillStyle = accentHex;
-    ctx.fillRect(-3.2 * ps, -5.8 * ps, 6.4 * ps, 6.4 * ps);
-    ctx.strokeRect(-3.2 * ps, -5.8 * ps, 6.4 * ps, 6.4 * ps);
-    ctx.fillStyle = 'rgba(255,255,255,0.88)';
-    ctx.fillRect(-2.2 * ps, -4.4 * ps, 4.4 * ps, 1.6 * ps);
+    ctx.beginPath();
+    ctx.arc(0, -4 * s, 3.4 * s, 0, Math.PI * 2);
+    ctx.fill();
   }
+
   ctx.restore();
 }
 
@@ -508,7 +512,8 @@ export function drawWorkstationMonitorsForLayer(
   skin: DevHqSkinMode,
   layer: 'behind-actors' | 'in-front-of-actors'
 ): void {
-  const propScale = Math.max(0.85, Math.min(1.6, scale * 1.2));
+  // Scale 1:1 with stage zoom (no upper clamp) so desk props stay proportional at 180%+ zoom
+  const propScale = Math.max(0.35, scale * 1.18);
   for (const actor of state.actors) {
     const anchor = getActorDeskAnchor(actor.id, skin);
     const isBehindActor = Boolean(anchor.backView);
@@ -516,7 +521,7 @@ export function drawWorkstationMonitorsForLayer(
     if (layer === 'in-front-of-actors' && isBehindActor) continue;
     drawWorkstationMonitorScreen(ctx, actor, anchor, camera, vpW, vpH, scale, state.elapsedSec, skin);
 
-    // Draw employee's placed personal desk items clearly beside their monitor
+    // Draw employee's placed Stitch personal desk items beside their monitor
     const placedIds = state.deskDecorByActor?.[actor.id] || [];
     if (placedIds.length > 0) {
       const profile = getAssignedDeskProfile(actor.id);
@@ -525,9 +530,9 @@ export function drawWorkstationMonitorsForLayer(
         const item = profile.items.find((i) => i.id === itemId);
         if (!item) return;
         const sideDir = anchor.facingLeft ? 1 : -1;
-        const px = monPos.sx + sideDir * (16 + idx * 13.5) * propScale;
-        const py = monPos.sy + (9 + idx * 3.2) * propScale;
-        drawPersonalDeskProp(ctx, item.propKind, item.accentHex, px, py, propScale, state.elapsedSec + idx);
+        const px = monPos.sx + sideDir * (16 + idx * 14.5) * propScale;
+        const py = monPos.sy + (9 + idx * 3.4) * propScale;
+        drawPersonalDeskProp(ctx, item.propKind, item.accentHex, px, py, propScale, state.elapsedSec + idx, skin);
       });
     }
   }
