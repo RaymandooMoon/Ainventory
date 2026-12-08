@@ -49,6 +49,7 @@ import {
   drawEspressoMachineSteam,
   drawWorkstationMonitorScreen,
 } from './officeWorkstationRenderer';
+import { renderPixelAgentsOfficeCanvas } from './pixelAgentsTilemapRenderer';
 
 const HAIR_HEX: Record<string, string> = {
   'obsidian-silver-streak': '#252830',
@@ -1939,7 +1940,14 @@ export function renderOfficeSimulationCanvas(
   ctx.save();
   ctx.clearRect(0, 0, vpW, vpH);
 
-  // Primary High-Craft Mode: Render real Google Stitch HD Isometric Stage Artwork + Live Simulation Overlays
+  // Pixel Agents Mode (45° Top-Down Modular Tilemap Engine — crisp integer pixels, independent furniture & chair snap)
+  if (skin === 'pixel-tycoon') {
+    renderPixelAgentsOfficeCanvas(ctx, state, camera, vpW, vpH, locale, selectedActorId);
+    ctx.restore();
+    return;
+  }
+
+  // 3D Clay Diorama Mode: Render real Google Stitch HD Isometric Stage Artwork + Live Simulation Overlays
   const stitchStageImg = getCachedStageImage(skin);
   if (stitchStageImg) {
     renderStitchIllustratedStage(
@@ -1957,15 +1965,10 @@ export function renderOfficeSimulationCanvas(
     return;
   }
 
-  // Warm Studio Backdrop Gradient Fallback (while WebP is loading)
+  // Warm Studio Backdrop Gradient Fallback (while 3D Clay WebP is loading)
   const bgGrad = ctx.createLinearGradient(0, 0, 0, vpH);
-  if (skin === 'pixel-tycoon') {
-    bgGrad.addColorStop(0, '#DCD3C4');
-    bgGrad.addColorStop(1, '#CFC4B2');
-  } else {
-    bgGrad.addColorStop(0, '#EAE4DA');
-    bgGrad.addColorStop(1, '#D8CFC0');
-  }
+  bgGrad.addColorStop(0, '#EAE4DA');
+  bgGrad.addColorStop(1, '#D8CFC0');
   ctx.fillStyle = bgGrad;
   ctx.fillRect(0, 0, vpW, vpH);
 
@@ -1976,7 +1979,7 @@ export function renderOfficeSimulationCanvas(
   const rightCorner = worldToScreen(GRID_COLS - 1, 0, 0, camera, vpW, vpH);
   const bottomCorner = worldToScreen(GRID_COLS - 1, GRID_ROWS - 1, 0, camera, vpW, vpH);
   const leftCorner = worldToScreen(0, GRID_ROWS - 1, 0, camera, vpW, vpH);
-  const plinthDepth = (skin === 'clay-diorama' ? 30 : 18) * camera.zoom;
+  const plinthDepth = 30 * camera.zoom;
 
   // Soft diorama drop shadow
   ctx.fillStyle = 'rgba(29, 29, 31, 0.14)';
@@ -1989,7 +1992,7 @@ export function renderOfficeSimulationCanvas(
   ctx.fill();
 
   // Front-Left Plinth Face
-  ctx.fillStyle = skin === 'clay-diorama' ? '#CFC7BA' : '#B9AD9B';
+  ctx.fillStyle = '#CFC7BA';
   ctx.beginPath();
   ctx.moveTo(leftCorner.sx - hw, leftCorner.sy);
   ctx.lineTo(bottomCorner.sx, bottomCorner.sy + hh);
@@ -1999,7 +2002,7 @@ export function renderOfficeSimulationCanvas(
   ctx.fill();
 
   // Front-Right Plinth Face
-  ctx.fillStyle = skin === 'clay-diorama' ? '#B9B0A2' : '#A49885';
+  ctx.fillStyle = '#B9B0A2';
   ctx.beginPath();
   ctx.moveTo(rightCorner.sx + hw, rightCorner.sy);
   ctx.lineTo(bottomCorner.sx, bottomCorner.sy + hh);
@@ -2023,10 +2026,7 @@ export function renderOfficeSimulationCanvas(
   ctx.textAlign = 'center';
   for (const room of OFFICE_ROOMS) {
     const center = worldToScreen((room.x1 + room.x2) * 0.5, room.y2 + 0.15, 0, camera, vpW, vpH);
-    ctx.fillStyle =
-      room.id === 'ENGINE_CORE' && skin === 'pixel-tycoon'
-        ? 'rgba(255, 255, 255, 0.45)'
-        : 'rgba(29, 29, 31, 0.36)';
+    ctx.fillStyle = 'rgba(29, 29, 31, 0.36)';
     ctx.fillText(locale === 'ko' ? room.labelKo : room.labelEn, center.sx, center.sy);
   }
   ctx.restore();
