@@ -1,0 +1,64 @@
+name: Hourly CEO Progress Report (ainvtry.com/dev)
+
+on:
+  schedule:
+    # Run every hour on the hour (24/7 KST & UTC)
+    - cron: '0 * * * *'
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: '드라이런 모드 (이메일 미발송, HTML 미리보기 아티팩트만 생성)'
+        required: false
+        default: false
+        type: boolean
+
+permissions:
+  contents: read
+  actions: read
+  issues: read
+  pull-requests: read
+
+concurrency:
+  group: dev-hq-hourly-ceo-report
+  cancel-in-progress: false
+
+jobs:
+  send-hourly-ceo-report:
+    name: Dispatch Hourly [iNVTRY CEO 직보] Email
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 10
+
+      - name: Set up Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Collect live HQ status & send hourly CEO Direct Report via Resend
+        env:
+          RESEND_API_KEY: ${{ secrets.RESEND_API_KEY }}
+          RESEND_FROM_EMAIL: ${{ secrets.RESEND_FROM_EMAIL || vars.RESEND_FROM_EMAIL }}
+          CHAIRMAN_EMAIL: ${{ secrets.CBT_FOUNDER_EMAIL || vars.CBT_FOUNDER_EMAIL || secrets.NOTIFY_TO_EMAIL || vars.NOTIFY_TO_EMAIL || 'raymond@ainvtry.com' }}
+          CBT_API_BASE_URL: ${{ secrets.CBT_API_BASE_URL || vars.CBT_API_BASE_URL || 'https://ainvtry.com' }}
+          CBT_BATCH_API_TOKEN: ${{ secrets.CBT_BATCH_API_TOKEN }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          DRY_RUN: ${{ inputs.dry_run || false }}
+        run: |
+          ARGS=(--out-html /tmp/dev-hq-hourly-report.html)
+          if [ "${DRY_RUN}" = "true" ]; then
+            ARGS+=(--dry-run)
+          fi
+          node scripts/send-dev-hq-hourly-report.mjs "${ARGS[@]}"
+
+      - name: Upload hourly CEO report preview artifact
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: dev-hq-hourly-ceo-report
+          path: /tmp/dev-hq-hourly-report.html
+          retention-days: 3
+          if-no-files-found: ignore

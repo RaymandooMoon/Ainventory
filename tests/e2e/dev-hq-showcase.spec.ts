@@ -47,6 +47,9 @@ test.describe('Autonomous AI Headquarters Simulation (/dev)', () => {
     await page.locator('[data-devhq-convene-board="true"]').click();
     await expect(page.locator('[data-devhq-convene-board="true"]')).toContainText('18.0x');
 
+    // Verify floating CBT feedback report cloud is mounted on /dev
+    await expect(page.locator('.cbt-cloud-fab')).toBeVisible();
+
     // Open Chairman CISA authentication gate modal and verify Google OAuth /dev return link
     await page.locator('[data-devhq-chairman-trigger="true"]').click();
     const modal = page.locator('[data-devhq-modal="chairman"]');

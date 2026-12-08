@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ChairmanCommandModal } from './ChairmanCommandModal';
 import { CharacterAvatarSvg } from './CharacterAvatarSvg';
 import {
@@ -33,6 +33,8 @@ import {
   resolveActorStageUV,
 } from './officeStageAssets';
 import './devHq.css';
+
+const CbtFloatingCloudWidget = lazy(() => import('../components/CbtFloatingCloudWidget.tsx'));
 
 function detectInitialLocale(): DevHqLocale {
   // Deterministic Korean default for Chairman & SSR/E2E parity (explicit EN/KO HUD switch available)
@@ -773,6 +775,23 @@ export const DevHqApp: React.FC = () => {
         onApplyChairmanToken={handleApplyChairmanToken}
         onDispatchCommand={handleDispatchCommand}
       />
+
+      <Suspense fallback={null}>
+        <CbtFloatingCloudWidget
+          lang={locale}
+          theme="light"
+          activeTab={`dev-hq:${skin}`}
+          user={
+            hqData.chairmanAuthenticated
+              ? {
+                  email: hqData.chairmanSession?.actorEmail || 'raymond@ainvtry.com',
+                  displayName: 'Byungoh Moon',
+                  role: 'admin',
+                }
+              : null
+          }
+        />
+      </Suspense>
     </div>
   );
 };
