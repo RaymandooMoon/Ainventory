@@ -286,6 +286,20 @@ export interface SimLogEntry {
   kind: SimPopupKind | 'COUNCIL' | 'CHAIRMAN';
 }
 
+export interface SimDialogueEntry {
+  id: number;
+  timeLabel: string;
+  fromId: string;
+  fromName: string;
+  fromRoleKo: string;
+  toId: string;
+  toName: string;
+  toRoleKo: string;
+  messageKo: string;
+  messageEn: string;
+  channel: 'COLLAB' | 'COUNCIL' | 'CHAIRMAN' | 'OPS';
+}
+
 export interface BoardVoteSession {
   active: boolean;
   topicKo: string;
@@ -318,8 +332,10 @@ export interface OfficeSimState {
   actors: SimActor[];
   popups: SimPopup[];
   logs: SimLogEntry[];
+  dialogues: SimDialogueEntry[];
   nextPopupId: number;
   nextLogId: number;
+  nextDialogueId: number;
   boardVote: BoardVoteSession;
   autoBoardTimerSec: number;
   aroPatrolTimerSec: number;

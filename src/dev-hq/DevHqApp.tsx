@@ -50,6 +50,8 @@ export const DevHqApp: React.FC = () => {
   const [minutes, setMinutes] = useState<DevHqMinutesItemDto[]>([]);
   const [chairmanToken, setChairmanToken] = useState<string>('');
   const [modalOpen, setModalOpen] = useState<boolean>(false);
+  const [dialogueOpen, setDialogueOpen] = useState<boolean>(false);
+  const [dialogueFilter, setDialogueFilter] = useState<'ALL' | 'COLLAB' | 'COUNCIL' | 'CHAIRMAN' | 'OPS'>('ALL');
   const [activeZone, setActiveZone] = useState<DevHqCameraZone>('ALL');
   const [selectedActorId, setSelectedActorId] = useState<string>('exec-ceo');
   const [zoomPct, setZoomPct] = useState<number>(100);
@@ -521,6 +523,22 @@ export const DevHqApp: React.FC = () => {
       )
     : 92;
 
+  const filteredDialogues = useMemo(() => {
+    const items = uiSnapshot.dialogues || [];
+    const matched =
+      dialogueFilter === 'ALL'
+        ? items
+        : items.filter((entry) => entry.channel === dialogueFilter);
+    return [...matched].reverse();
+  }, [uiSnapshot.dialogues, dialogueFilter]);
+
+  const handleFocusActorFromDialogue = (actorId: string) => {
+    const found = simRef.current.actors.find((actor) => actor.id === actorId);
+    if (!found) return;
+    setSelectedActorId(found.id);
+    setDialogueOpen(false);
+  };
+
   return (
     <div
       className={`devhq-shell ${skin === 'clay-diorama' ? 'devhq-shell--clay' : ''}`}
@@ -642,6 +660,19 @@ export const DevHqApp: React.FC = () => {
             onClick={handleConveneBoard}
           >
             {uiSnapshot.boardVote.active ? copy.boardVotingLabel : copy.conveneBoardBtn}
+          </button>
+
+          <button
+            type="button"
+            className="devhq-action-pill"
+            data-devhq-comms-btn="true"
+            aria-expanded={dialogueOpen}
+            aria-label={isKo ? '전 직원 실시간 대화록 열기' : 'Open all-staff live dialogue feed'}
+            onClick={() => setDialogueOpen((prev) => !prev)}
+          >
+            {isKo
+              ? `대화록 (${uiSnapshot.dialogues.length})`
+              : `Comms (${uiSnapshot.dialogues.length})`}
           </button>
 
           <button
@@ -917,6 +948,113 @@ export const DevHqApp: React.FC = () => {
             </div>
           </div>
         </footer>
+      )}
+
+      {dialogueOpen && (
+        <div
+          className="devhq-comms-backdrop"
+          data-devhq-comms-drawer="true"
+          role="dialog"
+          aria-modal="true"
+          aria-label={isKo ? '전 직원 실시간 대화록' : 'All-Staff Live Dialogue'}
+          onClick={(e) => {
+            if (e.target === e.currentTarget) {
+              setDialogueOpen(false);
+            }
+          }}
+        >
+          <aside className="devhq-comms-drawer">
+            <div className="devhq-comms-head">
+              <span className="devhq-comms-title">
+                {isKo
+                  ? `전 직원 실시간 대화록 (${filteredDialogues.length})`
+                  : `All-Staff Live Dialogue (${filteredDialogues.length})`}
+              </span>
+              <button
+                type="button"
+                className="devhq-seg-btn"
+                aria-label={isKo ? '대화록 닫기' : 'Close dialogue drawer'}
+                onClick={() => setDialogueOpen(false)}
+              >
+                ✕
+              </button>
+            </div>
+
+            <div
+              className="devhq-comms-filters"
+              role="group"
+              aria-label={isKo ? '대화 채널 필터' : 'Dialogue channel filter'}
+            >
+              {(
+                [
+                  ['ALL', isKo ? '전체' : 'All'],
+                  ['COLLAB', isKo ? '실무 협업' : 'Collab'],
+                  ['COUNCIL', isKo ? '전사 회의' : 'Council'],
+                  ['CHAIRMAN', isKo ? '의장 지시' : 'Chairman'],
+                  ['OPS', isKo ? '운영' : 'Ops'],
+                ] as const
+              ).map(([channelKey, label]) => (
+                <button
+                  key={channelKey}
+                  type="button"
+                  className={`devhq-seg-btn ${
+                    dialogueFilter === channelKey ? 'devhq-seg-btn--active' : ''
+                  }`}
+                  aria-pressed={dialogueFilter === channelKey}
+                  onClick={() => setDialogueFilter(channelKey)}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+
+            <div className="devhq-comms-list">
+              {filteredDialogues.length === 0 ? (
+                <div className="devhq-comms-item">
+                  <p className="devhq-comms-msg">
+                    {isKo
+                      ? '선택한 채널에 기록된 대화가 아직 없습니다.'
+                      : 'No recorded dialogue in this channel yet.'}
+                  </p>
+                </div>
+              ) : (
+                filteredDialogues.map((entry) => (
+                  <article key={entry.id} className="devhq-comms-item">
+                    <div className="devhq-comms-route">
+                      <div className="devhq-comms-parties">
+                        <button
+                          type="button"
+                          className="devhq-comms-actor-btn devhq-comms-actor-btn--from"
+                          onClick={() => handleFocusActorFromDialogue(entry.fromId)}
+                        >
+                          {isKo && entry.fromRoleKo
+                            ? `${entry.fromName} · ${entry.fromRoleKo}`
+                            : entry.fromName}
+                        </button>
+                        <span className="devhq-comms-arrow" aria-hidden="true">
+                          →
+                        </span>
+                        <button
+                          type="button"
+                          className="devhq-comms-actor-btn"
+                          onClick={() => handleFocusActorFromDialogue(entry.toId)}
+                        >
+                          {isKo && entry.toRoleKo
+                            ? `${entry.toName} · ${entry.toRoleKo}`
+                            : entry.toName}
+                        </button>
+                      </div>
+                      <span className="devhq-comms-time">{entry.timeLabel}</span>
+                    </div>
+                    <p className="devhq-comms-msg">
+                      {isKo ? entry.messageKo : entry.messageEn}
+                    </p>
+                  </article>
+                ))
+              )}
+            </div>
+          </aside>
+        </div>
       )}
 
       <ChairmanCommandModal

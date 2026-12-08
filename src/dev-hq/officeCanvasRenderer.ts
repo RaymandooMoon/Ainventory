@@ -1282,9 +1282,8 @@ function renderStitchIllustratedStage(
     ctx.fill();
     ctx.restore();
 
-    // Primary High-Craft Multi-Pose Sprite: Google Stitch Seated / Stand / 2-Frame Walk
-    const walkPhase = Math.floor(state.elapsedSec * 5.8 + actor.leader.draftOrder) % 2;
-    const desiredPose = isSeated ? 'seated' : isMoving && walkPhase === 0 ? 'walk' : 'stand';
+    // Primary High-Craft Sprite: consistent character identity (seated at desk, single walk sprite while moving)
+    const desiredPose = isSeated ? 'seated' : 'walk';
     const stitchSprite = getCachedSpriteImage(actor.leader.nickname, skin, desiredPose);
     if (stitchSprite) {
       const baseH = isSeated ? (isPixel ? 47 : 49) : isPixel ? 54 : 56;

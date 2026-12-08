@@ -11,6 +11,7 @@ import type {
   OfficeSimCamera,
   OfficeSimState,
   SimActor,
+  SimDialogueEntry,
   SimLogEntry,
   SimPopup,
   SimPopupKind,
@@ -292,6 +293,23 @@ export function createInitialOfficeSimState(
     },
   ];
 
+  const nowClock = new Date().toTimeString().slice(0, 5);
+  const initialDialogues: SimDialogueEntry[] = [
+    {
+      id: 1,
+      timeLabel: nowClock,
+      fromId: 'exec-ceo',
+      fromName: 'Anchor',
+      fromRoleKo: 'CEO (2.0x)',
+      toId: 'ALL',
+      toName: '전 임직원',
+      toRoleKo: '16인 전사',
+      messageKo: '실시간 업무 텔레메트리 대기 중입니다. GitHub CI · 커밋 · Stitch MCP · 의장님 지시가 수신되면 담당 부서만 즉시 협업 가동합니다.',
+      messageEn: 'Live operations standby. Departments activate strictly on real CI, commits, Stitch MCP, or Chairman directives.',
+      channel: 'OPS',
+    },
+  ];
+
   return {
     rngSeed: seed,
     elapsedSec: 0,
@@ -304,8 +322,10 @@ export function createInitialOfficeSimState(
     actors,
     popups: [],
     logs: initialLogs,
+    dialogues: initialDialogues,
     nextPopupId: 1,
     nextLogId: 2,
+    nextDialogueId: 2,
     boardVote: {
       active: false,
       topicKo: '전사 품질 · 원가 감찰 합동 결의',
@@ -321,9 +341,21 @@ export function createInitialOfficeSimState(
   };
 }
 
+function pushDialogue(
+  dialogues: SimDialogueEntry[],
+  nextId: number,
+  entry: Omit<SimDialogueEntry, 'id' | 'timeLabel'>
+): { dialogues: SimDialogueEntry[]; nextDialogueId: number } {
+  const timeLabel = new Date().toTimeString().slice(0, 5);
+  return {
+    dialogues: [...dialogues.slice(-39), { id: nextId, timeLabel, ...entry }],
+    nextDialogueId: nextId + 1,
+  };
+}
+
 /**
  * Reconciles real server-reported operational tasks (`GITHUB_ACTIONS`, `GIT_COMMIT`,
- * `CHAIRMAN_DIRECTIVE`, `CBT_FEEDBACK`) onto the 16 real full-body characters.
+ * `CHAIRMAN_DIRECTIVE`, `CBT_FEEDBACK`, `STITCH_MCP`, `AGENT_TASK`) onto the 16 leaders.
  * Employees with NO active real work stay calmly seated in `IDLE_AT_DESK`.
  */
 export function syncRealOperationsToSim(
@@ -344,6 +376,8 @@ export function syncRealOperationsToSim(
   const blocked = buildBlockedDeskSet(state.actors);
   let logs = state.logs;
   let nextLogId = state.nextLogId;
+  let dialogues = state.dialogues;
+  let nextDialogueId = state.nextDialogueId;
   let changed = false;
 
   const nextActors = state.actors.map((actor): SimActor => {
@@ -419,6 +453,24 @@ export function syncRealOperationsToSim(
     logs = logRes.logs;
     nextLogId = logRes.nextLogId;
 
+    const dRes = pushDialogue(dialogues, nextDialogueId, {
+      fromId: actor.id,
+      fromName: actor.leader.nickname,
+      fromRoleKo: actor.leader.roleKo,
+      toId: collabPeer ? collabPeer.id : 'exec-ceo',
+      toName: collabPeer ? collabPeer.leader.nickname : 'Anchor',
+      toRoleKo: collabPeer ? collabPeer.leader.roleKo : 'CEO (2.0x)',
+      messageKo: collabPeer
+        ? `${assigned.titleKo} — 직접 자리로 이동해 검토 협의하겠습니다.`
+        : `${assigned.titleKo} — 현재 자리에서 즉시 처리 착수했습니다.`,
+      messageEn: collabPeer
+        ? `${assigned.titleEn} — walking over to sync directly.`
+        : `${assigned.titleEn} — executing at workstation now.`,
+      channel: assigned.source === 'CHAIRMAN_DIRECTIVE' ? 'CHAIRMAN' : collabPeer ? 'COLLAB' : 'OPS',
+    });
+    dialogues = dRes.dialogues;
+    nextDialogueId = dRes.nextDialogueId;
+
     if (collabPeer) {
       const [vx, vy] = collabPeer.leader.character.visitTile;
       const path = findOfficePath({ tx: actor.tx, ty: actor.ty }, { tx: vx, ty: vy }, blocked);
@@ -459,7 +511,9 @@ export function syncRealOperationsToSim(
     ...state,
     actors: nextActors,
     logs,
+    dialogues,
     nextLogId,
+    nextDialogueId,
   };
 }
 
@@ -525,12 +579,25 @@ export function conveneBoardVote(
     `Grand Boardroom 18.0x summoned: ${topicEn}`,
     'COUNCIL'
   );
+  const dUpdate = pushDialogue(state.dialogues, state.nextDialogueId, {
+    fromId: 'exec-ceo',
+    fromName: 'Anchor',
+    fromRoleKo: 'CEO (2.0x)',
+    toId: 'ALL',
+    toName: '전 임직원',
+    toRoleKo: '16인 전사',
+    messageKo: `전사 대회의실 18.0x 표결을 소집합니다 — 안건: ${topicKo}`,
+    messageEn: `Convening 18.0x Grand Boardroom vote — Agenda: ${topicEn}`,
+    channel: 'COUNCIL',
+  });
 
   return {
     ...state,
     actors: nextActors,
     logs: logUpdate.logs,
+    dialogues: dUpdate.dialogues,
     nextLogId: logUpdate.nextLogId,
+    nextDialogueId: dUpdate.nextDialogueId,
     boardVote: {
       active: true,
       topicKo,
@@ -555,6 +622,17 @@ export function injectChairmanDirective(state: OfficeSimState, directiveText: st
     `[Chairman Directive] ${clean}`,
     'CHAIRMAN'
   );
+  const withDlg = pushDialogue(state.dialogues, state.nextDialogueId, {
+    fromId: 'chairman',
+    fromName: 'Byungoh Moon',
+    fromRoleKo: '의장 (100% 지분)',
+    toId: 'exec-ceo',
+    toName: 'Anchor',
+    toRoleKo: 'CEO (2.0x)',
+    messageKo: clean,
+    messageEn: clean,
+    channel: 'CHAIRMAN',
+  });
   const nextActors = state.actors.map((a) =>
     a.id === 'exec-ceo'
       ? {
@@ -570,7 +648,9 @@ export function injectChairmanDirective(state: OfficeSimState, directiveText: st
       ...state,
       actors: nextActors,
       logs: withLog.logs,
+      dialogues: withDlg.dialogues,
       nextLogId: withLog.nextLogId,
+      nextDialogueId: withDlg.nextDialogueId,
     },
     `의장 지시 집행 결의: ${clean.slice(0, 32)}`,
     `Chairman Directive Vote: ${clean.slice(0, 32)}`
@@ -662,6 +742,8 @@ export function stepOfficeSimulation(prevState: OfficeSimState, rawDtSec: number
   const autoBoardTimerSec = prevState.autoBoardTimerSec;
   let logs = state.logs;
   let nextLogId = state.nextLogId;
+  let dialogues = state.dialogues;
+  let nextDialogueId = state.nextDialogueId;
   const blocked = buildBlockedDeskSet(state.actors);
   let boardVote = { ...state.boardVote };
   const aroPatrolTimerSec = state.aroPatrolTimerSec;
@@ -708,6 +790,22 @@ export function stepOfficeSimulation(prevState: OfficeSimState, rawDtSec: number
       const moved = advanceAlongPath(actor, dtSec);
       actor = moved.actor;
       if (moved.arrived) {
+        const peer = actor.targetPeerId ? state.actors.find((a) => a.id === actor.targetPeerId) : null;
+        if (peer) {
+          const dRes = pushDialogue(dialogues, nextDialogueId, {
+            fromId: peer.id,
+            fromName: peer.leader.nickname,
+            fromRoleKo: peer.leader.roleKo,
+            toId: actor.id,
+            toName: actor.leader.nickname,
+            toRoleKo: actor.leader.roleKo,
+            messageKo: `공유 확인했습니다 (${actor.activeTaskTitleKo ?? '실무 안건'}). 기준에 맞춰 바로 반영·검증 진행해 주세요.`,
+            messageEn: `Synced on ${actor.activeTaskTitleEn ?? 'live task'}. Proceed with verification and update.`,
+            channel: 'COLLAB',
+          });
+          dialogues = dRes.dialogues;
+          nextDialogueId = dRes.nextDialogueId;
+        }
         actor = {
           ...actor,
           state: 'PEER_DIALOGUE',
@@ -850,8 +948,10 @@ export function stepOfficeSimulation(prevState: OfficeSimState, rawDtSec: number
     actors: updatedActors,
     popups,
     logs,
+    dialogues,
     nextPopupId,
     nextLogId,
+    nextDialogueId,
     boardVote,
     autoBoardTimerSec,
     aroPatrolTimerSec,

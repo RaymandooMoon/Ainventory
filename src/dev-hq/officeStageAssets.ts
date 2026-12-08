@@ -146,21 +146,21 @@ interface NavNode {
   neighbors: readonly string[];
 }
 
-// Architectural doorway & corridor waypoints for `stage-pixel-empty-v2.webp` (zero wall clipping)
+// Architectural doorway & corridor waypoints for `stage-pixel-empty-v2.webp` (strictly through open doorway gaps)
 const PIXEL_NAV_NODES: ReadonlyArray<NavNode> = [
-  { id: 'CORR_NW', u: 0.355, v: 0.345, neighbors: ['DOOR_EXEC', 'CORR_BOARD'] },
-  { id: 'DOOR_EXEC', u: 0.310, v: 0.300, neighbors: ['CORR_NW'] },
-  { id: 'CORR_BOARD', u: 0.415, v: 0.385, neighbors: ['CORR_NW', 'DOOR_BOARD', 'CORR_MID'] },
-  { id: 'DOOR_BOARD', u: 0.455, v: 0.305, neighbors: ['CORR_BOARD'] },
-  { id: 'CORR_MID', u: 0.495, v: 0.460, neighbors: ['CORR_BOARD', 'DOOR_CEO_WING', 'CORR_CTO_DOOR'] },
-  { id: 'DOOR_CEO_WING', u: 0.445, v: 0.515, neighbors: ['CORR_MID', 'AISLE_CEO_LEFT', 'AISLE_ARO'] },
-  { id: 'AISLE_CEO_LEFT', u: 0.275, v: 0.665, neighbors: ['DOOR_CEO_WING', 'AISLE_ARO'] },
-  { id: 'AISLE_ARO', u: 0.365, v: 0.650, neighbors: ['DOOR_CEO_WING', 'AISLE_CEO_LEFT'] },
-  { id: 'CORR_CTO_DOOR', u: 0.585, v: 0.545, neighbors: ['CORR_MID', 'DOOR_CTO_WING', 'CORR_SE'] },
-  { id: 'DOOR_CTO_WING', u: 0.625, v: 0.510, neighbors: ['CORR_CTO_DOOR', 'AISLE_CTO_ENG'] },
-  { id: 'AISLE_CTO_ENG', u: 0.785, v: 0.555, neighbors: ['DOOR_CTO_WING'] },
-  { id: 'CORR_SE', u: 0.660, v: 0.620, neighbors: ['CORR_CTO_DOOR', 'DOOR_ESPRESSO'] },
-  { id: 'DOOR_ESPRESSO', u: 0.560, v: 0.720, neighbors: ['CORR_SE'] },
+  { id: 'CORR_EXEC_GATE', u: 0.382, v: 0.318, neighbors: ['EXEC_INSIDE', 'BOARD_INSIDE', 'CORR_MID_1'] },
+  { id: 'EXEC_INSIDE', u: 0.322, v: 0.258, neighbors: ['CORR_EXEC_GATE'] },
+  { id: 'BOARD_INSIDE', u: 0.442, v: 0.275, neighbors: ['CORR_EXEC_GATE'] },
+  { id: 'CORR_MID_1', u: 0.435, v: 0.398, neighbors: ['CORR_EXEC_GATE', 'CORR_MID_2'] },
+  { id: 'CORR_MID_2', u: 0.525, v: 0.482, neighbors: ['CORR_MID_1', 'CEO_DOOR', 'CORR_CTO_GATE'] },
+  { id: 'CEO_DOOR', u: 0.478, v: 0.548, neighbors: ['CORR_MID_2', 'AISLE_ARO', 'AISLE_CEO_LEFT'] },
+  { id: 'AISLE_ARO', u: 0.365, v: 0.670, neighbors: ['CEO_DOOR', 'AISLE_CEO_LEFT'] },
+  { id: 'AISLE_CEO_LEFT', u: 0.245, v: 0.720, neighbors: ['CEO_DOOR', 'AISLE_ARO'] },
+  { id: 'CORR_CTO_GATE', u: 0.610, v: 0.558, neighbors: ['CORR_MID_2', 'CTO_DOOR_IN', 'CORR_SE'] },
+  { id: 'CTO_DOOR_IN', u: 0.635, v: 0.512, neighbors: ['CORR_CTO_GATE', 'AISLE_CTO_ENG'] },
+  { id: 'AISLE_CTO_ENG', u: 0.755, v: 0.585, neighbors: ['CTO_DOOR_IN'] },
+  { id: 'CORR_SE', u: 0.675, v: 0.642, neighbors: ['CORR_CTO_GATE', 'DOOR_ESPRESSO'] },
+  { id: 'DOOR_ESPRESSO', u: 0.575, v: 0.745, neighbors: ['CORR_SE'] },
 ];
 
 // Architectural doorway, hallway & staircase waypoints for `stage-clay-empty-v2.webp` (zero wall clipping)
@@ -177,8 +177,8 @@ const CLAY_NAV_NODES: ReadonlyArray<NavNode> = [
 
 function getActorHomeWaypointId(actorId: string, skin: DevHqSkinMode): string {
   if (skin === 'pixel-tycoon') {
-    if (actorId.startsWith('exec-')) return 'DOOR_EXEC';
-    if (actorId.startsWith('dept-cto-')) return actorId === 'dept-cto-3d-ai' ? 'DOOR_CTO_WING' : 'AISLE_CTO_ENG';
+    if (actorId.startsWith('exec-')) return 'EXEC_INSIDE';
+    if (actorId.startsWith('dept-cto-')) return actorId === 'dept-cto-3d-ai' ? 'CTO_DOOR_IN' : 'AISLE_CTO_ENG';
     if (actorId.startsWith('dept-ceo-')) return 'AISLE_CEO_LEFT';
     return 'AISLE_ARO';
   }
@@ -298,7 +298,7 @@ export function resolveActorStagePose(
   const anchor = getActorDeskAnchor(actor.id, skin);
   const home = { u: anchor.u, v: anchor.v };
   const homeNode = getActorHomeWaypointId(actor.id, skin);
-  const boardNode = skin === 'pixel-tycoon' ? 'DOOR_BOARD' : 'CLAY_BOARD_DOOR';
+  const boardNode = skin === 'pixel-tycoon' ? 'BOARD_INSIDE' : 'CLAY_BOARD_DOOR';
   const cafeNode = skin === 'pixel-tycoon' ? 'DOOR_ESPRESSO' : 'CLAY_LOUNGE_HALL';
 
   const pathLen = actor.path.length;
