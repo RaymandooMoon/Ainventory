@@ -57,6 +57,8 @@ export interface StudioThreeStageLayerProps {
   lightingPreset?: StageLightingPresetId | string;
   lightingIntensity?: number;
   modelImageUrl?: string | null;
+  /** Optional list of turnaround angle URLs to prewarm into the GPU texture LRU cache for 0ms 360° rotation */
+  prewarmModelImageUrls?: readonly (string | null | undefined)[] | null;
   soleStageTopPct?: number;
   topRatio?: number | null;
   bottomRatio?: number | null;
@@ -368,6 +370,7 @@ export default function StudioThreeStageLayer({
   lightingPreset = DEFAULT_LIGHTING_PRESET,
   lightingIntensity = DEFAULT_LIGHTING_INTENSITY,
   modelImageUrl = null,
+  prewarmModelImageUrls = null,
   soleStageTopPct = 85.5,
   topRatio = null,
   bottomRatio = null,
@@ -426,6 +429,7 @@ export default function StudioThreeStageLayer({
     lightingFrame,
     stageFraming,
     modelImageUrl,
+    prewarmModelImageUrls,
     soleStageTopPct,
     topRatio,
     bottomRatio,
@@ -444,6 +448,7 @@ export default function StudioThreeStageLayer({
     lightingFrame,
     stageFraming,
     modelImageUrl,
+    prewarmModelImageUrls,
     soleStageTopPct,
     topRatio,
     bottomRatio,
@@ -452,6 +457,9 @@ export default function StudioThreeStageLayer({
 
   const triggerWakeRef = useRef<(() => void) | null>(null);
   const syncCutoutTexRef = useRef<((url: string | null | undefined) => void) | null>(null);
+  const prewarmCutoutTexRef = useRef<
+    ((urls: readonly (string | null | undefined)[] | null | undefined) => void) | null
+  >(null);
   const syncFloorPresetRef = useRef<
     ((bgId: string | undefined, outdoor: boolean) => void) | null
   >(null);
@@ -1332,9 +1340,37 @@ export default function StudioThreeStageLayer({
         });
       };
 
+      const MAX_CUTOUT_TEX_CACHE = 10;
+      const cutoutTexCache = new Map<string, THREE.Texture>();
+      const inflightPrewarmUrls = new Set<string>();
       let activeCutoutUrl: string | null = null;
-      let activeCutoutTex: THREE.Texture | null = null;
       let cutoutLoadToken = 0;
+
+      const touchCacheEntry = (url: string, tex: THREE.Texture) => {
+        if (cutoutTexCache.has(url)) {
+          cutoutTexCache.delete(url);
+        }
+        cutoutTexCache.set(url, tex);
+        while (cutoutTexCache.size > MAX_CUTOUT_TEX_CACHE) {
+          const oldestKey = cutoutTexCache.keys().next().value;
+          if (!oldestKey || oldestKey === activeCutoutUrl) break;
+          const evicted = cutoutTexCache.get(oldestKey);
+          cutoutTexCache.delete(oldestKey);
+          evicted?.dispose();
+        }
+      };
+
+      const createCutoutTextureFromImage = (img: HTMLImageElement): THREE.Texture => {
+        const nextTex = new THREE.Texture(img);
+        nextTex.colorSpace = THREE.SRGBColorSpace;
+        nextTex.minFilter = THREE.LinearFilter;
+        nextTex.magFilter = THREE.LinearFilter;
+        nextTex.wrapS = THREE.ClampToEdgeWrapping;
+        nextTex.wrapT = THREE.ClampToEdgeWrapping;
+        nextTex.generateMipmaps = false;
+        nextTex.needsUpdate = true;
+        return nextTex;
+      };
 
       const syncCutoutTexture = (nextUrl: string | null | undefined) => {
         const cleanUrl = typeof nextUrl === 'string' && nextUrl.trim() ? nextUrl.trim() : null;
@@ -1346,10 +1382,16 @@ export default function StudioThreeStageLayer({
         if (!cleanUrl) {
           silhouetteShadowMat.uniforms.uCutoutTex.value = dummyCutoutTex;
           silhouetteShadowMat.uniforms.uHasCutout.value = 0.0;
-          if (activeCutoutTex) {
-            activeCutoutTex.dispose();
-            activeCutoutTex = null;
-          }
+          requestRender();
+          return;
+        }
+
+        // Instant 0ms GPU cache hit during 360° turnaround rotation
+        const cachedTex = cutoutTexCache.get(cleanUrl);
+        if (cachedTex) {
+          touchCacheEntry(cleanUrl, cachedTex);
+          silhouetteShadowMat.uniforms.uCutoutTex.value = cachedTex;
+          silhouetteShadowMat.uniforms.uHasCutout.value = 1.0;
           requestRender();
           return;
         }
@@ -1358,23 +1400,13 @@ export default function StudioThreeStageLayer({
         img.crossOrigin = 'anonymous';
         img.decoding = 'async';
         img.onload = () => {
-          if (disposed || myToken !== cutoutLoadToken) return;
-          const nextTex = new THREE.Texture(img);
-          nextTex.colorSpace = THREE.SRGBColorSpace;
-          nextTex.minFilter = THREE.LinearFilter;
-          nextTex.magFilter = THREE.LinearFilter;
-          nextTex.wrapS = THREE.ClampToEdgeWrapping;
-          nextTex.wrapT = THREE.ClampToEdgeWrapping;
-          nextTex.generateMipmaps = false;
-          nextTex.needsUpdate = true;
-
-          const prevTex = activeCutoutTex;
-          activeCutoutTex = nextTex;
+          if (disposed) return;
+          const existing = cutoutTexCache.get(cleanUrl);
+          const nextTex = existing ?? createCutoutTextureFromImage(img);
+          touchCacheEntry(cleanUrl, nextTex);
+          if (myToken !== cutoutLoadToken) return;
           silhouetteShadowMat.uniforms.uCutoutTex.value = nextTex;
           silhouetteShadowMat.uniforms.uHasCutout.value = 1.0;
-          if (prevTex) {
-            prevTex.dispose();
-          }
           requestRender();
         };
         img.onerror = () => {
@@ -1386,8 +1418,36 @@ export default function StudioThreeStageLayer({
         img.src = cleanUrl;
       };
 
+      const prewarmCutoutTextures = (
+        urls: readonly (string | null | undefined)[] | null | undefined
+      ) => {
+        if (disposed || isSoftwareGl || !Array.isArray(urls) || urls.length === 0) return;
+        for (const rawUrl of urls.slice(0, MAX_CUTOUT_TEX_CACHE)) {
+          const cleanUrl = typeof rawUrl === 'string' && rawUrl.trim() ? rawUrl.trim() : null;
+          if (!cleanUrl || cutoutTexCache.has(cleanUrl) || inflightPrewarmUrls.has(cleanUrl)) {
+            continue;
+          }
+          inflightPrewarmUrls.add(cleanUrl);
+          const img = new Image();
+          img.crossOrigin = 'anonymous';
+          img.decoding = 'async';
+          img.onload = () => {
+            inflightPrewarmUrls.delete(cleanUrl);
+            if (disposed || cutoutTexCache.has(cleanUrl)) return;
+            const tex = createCutoutTextureFromImage(img);
+            touchCacheEntry(cleanUrl, tex);
+          };
+          img.onerror = () => {
+            inflightPrewarmUrls.delete(cleanUrl);
+          };
+          img.src = cleanUrl;
+        }
+      };
+
       syncCutoutTexRef.current = syncCutoutTexture;
+      prewarmCutoutTexRef.current = prewarmCutoutTextures;
       syncCutoutTexture(propsRef.current.modelImageUrl);
+      prewarmCutoutTextures(propsRef.current.prewarmModelImageUrls);
 
       // Silent Drop-In Quixel Megascans 3-preset floor upgrades (stone / oak / outdoor)
       const megascansSession = createMegascansSession({ renderer, isSoftwareGl });
@@ -1492,6 +1552,7 @@ export default function StudioThreeStageLayer({
         disposed = true;
         triggerWakeRef.current = null;
         syncCutoutTexRef.current = null;
+        prewarmCutoutTexRef.current = null;
         syncFloorPresetRef.current = null;
         cancelScheduledFrames();
         resizeObserver?.disconnect();
@@ -1503,10 +1564,11 @@ export default function StudioThreeStageLayer({
         scene.environment = null;
         envTexture?.dispose();
         dummyCutoutTex.dispose();
-        if (activeCutoutTex) {
-          activeCutoutTex.dispose();
-          activeCutoutTex = null;
+        for (const tex of cutoutTexCache.values()) {
+          tex.dispose();
         }
+        cutoutTexCache.clear();
+        inflightPrewarmUrls.clear();
         for (const tex of goboTextures.values()) {
           tex.dispose();
         }
@@ -1533,6 +1595,10 @@ export default function StudioThreeStageLayer({
   useEffect(() => {
     syncCutoutTexRef.current?.(modelImageUrl);
   }, [modelImageUrl]);
+
+  useEffect(() => {
+    prewarmCutoutTexRef.current?.(prewarmModelImageUrls);
+  }, [prewarmModelImageUrls]);
 
   useEffect(() => {
     syncFloorPresetRef.current?.(stageBackgroundId, isOutdoor);

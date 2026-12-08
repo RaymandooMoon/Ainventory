@@ -4038,6 +4038,7 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
               lightingPreset={normalizedLightingPreset}
               lightingIntensity={clampedLightingIntensity}
               modelImageUrl={resolvedAiImageUrl}
+              prewarmModelImageUrls={Object.values(resolvedAngleSlices)}
               soleStageTopPct={floorPlacement.soleStageTopPct}
               topRatio={floorPlacement.topRatio}
               bottomRatio={floorPlacement.bottomRatio}
