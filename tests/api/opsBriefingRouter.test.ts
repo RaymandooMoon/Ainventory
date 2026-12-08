@@ -564,4 +564,39 @@ describe('[UPM-OPS-03] GCP Cloud Scheduler Ops Briefing & Watchdog API (server/o
     assert.equal(bearerBody.stats?.totalReportsSince, 1);
     assert.equal(bearerBody.stats?.openCritical, 1);
   });
+
+  it('dispatches POST /api/ops/dev-hq-hourly-report once per KST hour and deduplicates redundant fallback calls', async () => {
+    sentEmails.length = 0;
+    currentNow = new Date('2026-12-08T05:00:00Z'); // 2026-12-08 14:00 KST
+
+    const unauth = await fetch(`${baseUrl}/api/ops/dev-hq-hourly-report`, { method: 'POST' });
+    assert.equal(unauth.status, 401);
+
+    const first = await fetch(`${baseUrl}/api/ops/dev-hq-hourly-report`, {
+      method: 'POST',
+      headers: { 'X-Ops-Token': opsToken, 'Content-Type': 'application/json' },
+      body: JSON.stringify({}),
+    });
+    assert.equal(first.status, 200);
+    const firstBody = (await first.json()) as any;
+    assert.equal(firstBody.ok, true);
+    assert.equal(firstBody.status, 'sent');
+    assert.equal(firstBody.emailSent, true);
+    assert.equal(firstBody.dispatchKey, 'dev-hq-hourly:2026-12-08:14');
+    assert.equal(sentEmails.length, 1);
+
+    // Simulated GitHub Actions :17 fallback in the same KST hour must NOT double-send
+    currentNow = new Date('2026-12-08T05:17:00Z');
+    const second = await fetch(`${baseUrl}/api/ops/dev-hq-hourly-report`, {
+      method: 'POST',
+      headers: { 'X-Ops-Token': opsToken, 'Content-Type': 'application/json' },
+      body: JSON.stringify({}),
+    });
+    assert.equal(second.status, 200);
+    const secondBody = (await second.json()) as any;
+    assert.equal(secondBody.ok, true);
+    assert.equal(secondBody.status, 'already_sent');
+    assert.equal(secondBody.emailSent, false);
+    assert.equal(sentEmails.length, 1);
+  });
 });

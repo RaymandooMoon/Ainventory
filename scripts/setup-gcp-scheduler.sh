@@ -102,4 +102,11 @@ upsert_http_job \
   '{}' \
   "iNVTRY Live Production Health Watchdog (15-min interval)"
 
-echo "[scheduler] All 3 Cloud Scheduler jobs verified in ${GCP_PROJECT_ID}/${GCP_REGION}."
+upsert_http_job \
+  "ainventory-dev-hq-hourly-ceo-report" \
+  "0 * * * *" \
+  "/api/ops/dev-hq-hourly-report" \
+  '{}' \
+  "iNVTRY Hourly [CEO 직보] Progress Report (every hour on the hour KST, idempotent)"
+
+echo "[scheduler] All 4 Cloud Scheduler jobs verified in ${GCP_PROJECT_ID}/${GCP_REGION}."

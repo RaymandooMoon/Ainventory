@@ -22,7 +22,9 @@ import {
   renderCriticalAlertEmail,
   resolveBriefingSlot,
 } from '../scripts/send-founder-briefing-email.mjs';
+import { buildHourlyCeoReportPayload } from '../scripts/send-dev-hq-hourly-report.mjs';
 import { getCbtDailyHealthStats } from './cbtFeedbackService.js';
+import { dispatchDualChannelReportEmail } from './devHqReportMailer.js';
 
 const GOOGLE_TOKENINFO_URL = 'https://oauth2.googleapis.com/tokeninfo';
 const VALID_GOOGLE_ISSUERS = new Set(['https://accounts.google.com', 'accounts.google.com']);
@@ -321,6 +323,60 @@ export function registerOpsBriefingRoutes(
       githubIncluded: Boolean(result.github?.available),
       hasCritical: result.rendered.hasCritical,
       hasHigh: result.rendered.hasHigh,
+    });
+  });
+
+  router.post('/ops/dev-hq-hourly-report', requireOpsSchedulerAuth, async (req, res) => {
+    await ensureTablesOnce();
+    const now = nowProvider();
+    const dryRun = parseBooleanFlag(req.body?.dryRun ?? req.body?.dry_run ?? req.query?.dryRun);
+    const force = parseBooleanFlag(req.body?.force ?? req.query?.force);
+    const kst = getKstNowParts(now);
+    const hourStr = String(kst.hour).padStart(2, '0');
+    const slot = `dev_hq_hourly_${hourStr}`;
+    const dispatchKey = `dev-hq-hourly:${kst.dateStr}:${hourStr}`;
+
+    if (!dryRun && !force) {
+      const existing = await db
+        .prepare('SELECT dispatch_key, subject, sent_at FROM ops_briefing_dispatches WHERE dispatch_key = ?')
+        .get(dispatchKey);
+      if (existing) {
+        return res.json({
+          ok: true,
+          status: 'already_sent',
+          dispatchKey,
+          subject: existing.subject,
+          sentAt: existing.sent_at,
+          emailSent: false,
+        });
+      }
+    }
+
+    const payload = await buildHourlyCeoReportPayload({ env, now });
+    const delivery = await dispatchDualChannelReportEmail(payload, {
+      env,
+      fetchImpl,
+      dryRun,
+    });
+
+    if (delivery.delivered) {
+      const sentAt = now.toISOString();
+      await db
+        .prepare(
+          `INSERT INTO ops_briefing_dispatches (dispatch_key, kst_date, slot, subject, sent_at)
+           VALUES (?, ?, ?, ?, ?)
+           ON CONFLICT(dispatch_key) DO UPDATE SET subject = excluded.subject, sent_at = excluded.sent_at`
+        )
+        .run(dispatchKey, kst.dateStr, slot, delivery.subject, sentAt);
+    }
+
+    return res.json({
+      ok: true,
+      status: delivery.dryRun ? 'dry_run' : delivery.delivered ? 'sent' : 'skipped',
+      dispatchKey,
+      subject: delivery.subject,
+      emailSent: Boolean(delivery.delivered),
+      skipReason: delivery.reason || null,
     });
   });
 
