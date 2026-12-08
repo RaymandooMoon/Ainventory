@@ -1,0 +1,365 @@
+/* Track B Hybrid A+B: Spatial Floating Pill HUD (Variant A) + Editorial Precision Bottom Sheet (Variant B)
+ * Strictly follows Apple HIG monochrome tokens, 8pt grid, 1px hairline borders, and tabular-nums.
+ */
+
+.studio-tpo-hud-bar {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  padding: 6px 10px;
+  border-radius: 9999px;
+  background: rgba(255, 255, 255, 0.88);
+  border: 1px solid rgba(29, 29, 31, 0.08);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.08);
+  backdrop-filter: blur(16px);
+  -webkit-backdrop-filter: blur(16px);
+}
+
+[data-theme='dark'] .studio-tpo-hud-bar {
+  background: rgba(28, 28, 30, 0.88);
+  border-color: rgba(255, 255, 255, 0.1);
+}
+
+.studio-tpo-pill-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.studio-tpo-pill {
+  border: none;
+  background: transparent;
+  color: #6e6e73;
+  font-size: 12px;
+  font-weight: 600;
+  padding: 6px 12px;
+  border-radius: 9999px;
+  cursor: pointer;
+  transition: background 0.16s ease, color 0.16s ease;
+  white-space: nowrap;
+}
+
+.studio-tpo-pill.is-active {
+  background: #1d1d1f;
+  color: #ffffff;
+}
+
+[data-theme='dark'] .studio-tpo-pill {
+  color: #a1a1a6;
+}
+
+[data-theme='dark'] .studio-tpo-pill.is-active {
+  background: #f5f5f7;
+  color: #1d1d1f;
+}
+
+.studio-tpo-analyze-btn {
+  border: none;
+  background: #1d1d1f;
+  color: #ffffff;
+  font-size: 12px;
+  font-weight: 700;
+  padding: 7px 14px;
+  border-radius: 9999px;
+  cursor: pointer;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+[data-theme='dark'] .studio-tpo-analyze-btn {
+  background: #ffffff;
+  color: #1d1d1f;
+}
+
+/* Variant B Expandable Editorial Bottom Sheet */
+.studio-tpo-sheet-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 90;
+  background: rgba(15, 23, 42, 0.32);
+  backdrop-filter: blur(4px);
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+}
+
+.studio-tpo-sheet {
+  width: min(480px, 100vw);
+  max-height: 82dvh;
+  overflow-y: auto;
+  background: #ffffff;
+  color: #1d1d1f;
+  border-top-left-radius: 24px;
+  border-top-right-radius: 24px;
+  border-top: 1px solid rgba(29, 29, 31, 0.08);
+  box-shadow: 0 -12px 40px rgba(0, 0, 0, 0.14);
+  padding: 12px 16px calc(20px + env(safe-area-inset-bottom, 0px));
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+[data-theme='dark'] .studio-tpo-sheet {
+  background: #1c1c1e;
+  color: #f5f5f7;
+  border-top-color: rgba(255, 255, 255, 0.1);
+}
+
+.studio-tpo-sheet-handle {
+  width: 36px;
+  height: 4px;
+  border-radius: 9999px;
+  background: rgba(29, 29, 31, 0.16);
+  margin: 0 auto 2px;
+}
+
+[data-theme='dark'] .studio-tpo-sheet-handle {
+  background: rgba(255, 255, 255, 0.22);
+}
+
+.studio-tpo-sheet-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.studio-tpo-sheet-title {
+  font-size: 14px;
+  font-weight: 700;
+  margin: 0;
+}
+
+.studio-tpo-sheet-close {
+  border: 1px solid rgba(29, 29, 31, 0.12);
+  background: #f5f5f7;
+  color: #1d1d1f;
+  border-radius: 9999px;
+  width: 28px;
+  height: 28px;
+  font-size: 13px;
+  cursor: pointer;
+}
+
+[data-theme='dark'] .studio-tpo-sheet-close {
+  background: #2c2c2e;
+  color: #f5f5f7;
+  border-color: rgba(255, 255, 255, 0.12);
+}
+
+/* 3-Slot Hourly Feels-Like Weather Cards */
+.studio-hourly-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.studio-hourly-card {
+  background: #f5f5f7;
+  border: 1px solid rgba(29, 29, 31, 0.08);
+  border-radius: 14px;
+  padding: 10px 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  font-variant-numeric: tabular-nums;
+}
+
+[data-theme='dark'] .studio-hourly-card {
+  background: #2c2c2e;
+  border-color: rgba(255, 255, 255, 0.08);
+}
+
+.studio-hourly-slot-label {
+  font-size: 11px;
+  color: #6e6e73;
+  font-weight: 600;
+}
+
+[data-theme='dark'] .studio-hourly-slot-label {
+  color: #a1a1a6;
+}
+
+.studio-hourly-temp {
+  font-size: 18px;
+  font-weight: 800;
+  letter-spacing: -0.02em;
+  line-height: 1.2;
+}
+
+.studio-hourly-meta {
+  font-size: 11px;
+  color: #6e6e73;
+}
+
+[data-theme='dark'] .studio-hourly-meta {
+  color: #a1a1a6;
+}
+
+.studio-layering-alert {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 9px 12px;
+  border-radius: 12px;
+  background: #f5f5f7;
+  border: 1px solid rgba(29, 29, 31, 0.08);
+  font-size: 12px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+[data-theme='dark'] .studio-layering-alert {
+  background: #2c2c2e;
+  border-color: rgba(255, 255, 255, 0.08);
+}
+
+.studio-layering-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 9999px;
+  background: #1d1d1f;
+  flex-shrink: 0;
+}
+
+[data-theme='dark'] .studio-layering-dot {
+  background: #f5f5f7;
+}
+
+.studio-tpo-selector-row {
+  display: flex;
+  gap: 8px;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.studio-tpo-selector-row::-webkit-scrollbar {
+  display: none;
+}
+
+.studio-tpo-selector-btn {
+  border: 1px solid rgba(29, 29, 31, 0.1);
+  background: #f5f5f7;
+  color: #1d1d1f;
+  border-radius: 9999px;
+  padding: 7px 14px;
+  font-size: 12.5px;
+  font-weight: 700;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.studio-tpo-selector-btn.is-active {
+  background: #1d1d1f;
+  color: #ffffff;
+  border-color: #1d1d1f;
+}
+
+[data-theme='dark'] .studio-tpo-selector-btn {
+  background: #2c2c2e;
+  color: #f5f5f7;
+  border-color: rgba(255, 255, 255, 0.12);
+}
+
+[data-theme='dark'] .studio-tpo-selector-btn.is-active {
+  background: #f5f5f7;
+  color: #1d1d1f;
+}
+
+.studio-rationale-card {
+  background: #f5f5f7;
+  border: 1px solid rgba(29, 29, 31, 0.08);
+  border-radius: 16px;
+  padding: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+[data-theme='dark'] .studio-rationale-card {
+  background: #2c2c2e;
+  border-color: rgba(255, 255, 255, 0.08);
+}
+
+.studio-pin-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.studio-pin-chip {
+  border: 1px solid rgba(29, 29, 31, 0.12);
+  background: #ffffff;
+  color: #1d1d1f;
+  border-radius: 9999px;
+  padding: 5px 11px;
+  font-size: 11.5px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.studio-pin-chip.is-pinned {
+  background: #1d1d1f;
+  color: #ffffff;
+  border-color: #1d1d1f;
+}
+
+[data-theme='dark'] .studio-pin-chip {
+  background: #1c1c1e;
+  color: #f5f5f7;
+  border-color: rgba(255, 255, 255, 0.12);
+}
+
+[data-theme='dark'] .studio-pin-chip.is-pinned {
+  background: #f5f5f7;
+  color: #1d1d1f;
+}
+
+.studio-rationale-text {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.55;
+  color: #1d1d1f;
+}
+
+[data-theme='dark'] .studio-rationale-text {
+  color: #e5e5ea;
+}
+
+.studio-tweak-row {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.studio-tweak-btn {
+  flex: 1 1 auto;
+  border: 1px solid rgba(29, 29, 31, 0.14);
+  background: #ffffff;
+  color: #1d1d1f;
+  border-radius: 9999px;
+  padding: 7px 12px;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.studio-tweak-btn.is-active {
+  background: #1d1d1f;
+  color: #ffffff;
+  border-color: #1d1d1f;
+}
+
+[data-theme='dark'] .studio-tweak-btn {
+  background: #1c1c1e;
+  color: #f5f5f7;
+  border-color: rgba(255, 255, 255, 0.14);
+}
+
+[data-theme='dark'] .studio-tweak-btn.is-active {
+  background: #f5f5f7;
+  color: #1d1d1f;
+}

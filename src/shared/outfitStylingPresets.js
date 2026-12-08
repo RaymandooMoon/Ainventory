@@ -467,23 +467,39 @@ export function computeTpoAffinityBonus(item, tpoCategory) {
   const text = `${sub} ${item?.fabric || ''} ${item?.name || ''}`.toLowerCase();
 
   if (tpoCategory === 'office') {
-    if (formality === 'smart' || formality === 'formal') return 8;
-    if (/hoodie|jogger|후드|조거/.test(text)) return -8;
+    if (formality === 'smart' || formality === 'formal') return 20;
+    if (/blazer|shirt|slacks|trouser|loafer|derby|trench|블레이저|셔츠|슬랙스|로퍼|트렌치/.test(text)) {
+      return 16;
+    }
+    if (/hoodie|jogger|sweatpants|flip_flops|후드|조거|트레이닝/.test(text)) return -20;
   } else if (tpoCategory === 'formal_dining') {
-    if (formality === 'formal') return 10;
-    if (/coat|blazer|silk|wool|loafer|derby|코트|블레이저|실크|울|로퍼|더비/.test(text)) return 6;
-    if (/jogger|hoodie|조거|후드/.test(text)) return -10;
+    if (formality === 'formal') return 24;
+    if (/coat|blazer|silk|wool|loafer|derby|dress|코트|블레이저|실크|울|로퍼|더비|원피스/.test(text)) {
+      return 18;
+    }
+    if (/jogger|hoodie|sneaker|windbreaker|조거|후드|스니커즈|바람막이/.test(text)) return -24;
   } else if (tpoCategory === 'outdoor_active') {
-    if (item?.water_resistant || /windbreaker|parka|puffer|sneaker|runner|cargo|jogger|cap|윈드브레이커|파카|패딩|스니커즈|러너|카고|조거|볼캡/.test(text)) {
-      return 8;
+    if (
+      item?.water_resistant ||
+      /windbreaker|parka|puffer|sneaker|runner|cargo|jogger|cap|윈드브레이커|파카|패딩|스니커즈|러너|카고|조거|볼캡/.test(
+        text
+      )
+    ) {
+      return 22;
     }
-    if (/loafer|derby|heels|briefcase|로퍼|더비|힐|서류가방/.test(text)) return -8;
+    if (/loafer|derby|heels|briefcase|silk|로퍼|더비|힐|서류가방|실크/.test(text)) return -20;
   } else if (tpoCategory === 'travel') {
-    if (/knit|cardigan|sweatshirt|hoodie|sneaker|jogger|crossbody|sling|backpack|duffel|니트|가디건|맨투맨|후드|스니커즈|조거|크로스|슬링|백팩|더플/.test(text)) {
-      return 6;
+    if (
+      /knit|cardigan|sweatshirt|hoodie|sneaker|jogger|crossbody|sling|backpack|duffel|니트|가디건|맨투맨|후드|스니커즈|조거|크로스|슬링|백팩|더플/.test(
+        text
+      )
+    ) {
+      return 18;
     }
-  } else if (tpoCategory === 'cafe_casual') {
-    if (formality === 'casual' || formality === 'smart') return 4;
+    if (/heels|briefcase|tuxedo|힐|서류가방/.test(text)) return -16;
+  } else if (tpoCategory === 'cafe_casual' || tpoCategory === 'date') {
+    if (formality === 'casual' || formality === 'smart') return 14;
+    if (/knit|cardigan|denim|loafer|blazer|니트|가디건|데님|로퍼|블레이저/.test(text)) return 12;
   }
   return 0;
 }

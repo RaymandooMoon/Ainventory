@@ -90,6 +90,7 @@ import { trackProductEvent } from '../utils/productTelemetry.ts';
 import { computeNextVisibleBatch } from '../utils/resourcePriority.ts';
 import { buildAutoOutfitTitle } from '../utils/outfitTitleGenerator.ts';
 import ResaleListingKitModal from './ResaleListingKitModal.tsx';
+const StudioHourlyTpoSheet = lazy(() => import('./StudioHourlyTpoSheet.tsx'));
 import {
   getLocalDateKey,
   incrementTomorrowPromptShownCount,
@@ -5198,6 +5199,27 @@ export default function OutfitStudioView({
             onToggleAccessorySlot={handleToggleUvAccessorySlot}
             lang={lang}
           />
+
+          {/* Track B Hybrid A+B: Floating TPO Pill HUD & Expandable Hourly Feels-Like Bottom Sheet */}
+          <Suspense fallback={null}>
+            <StudioHourlyTpoSheet
+              lang={lang}
+              weather={weather}
+              tpoCategory={selectedPlace?.tpoCategory}
+              equippedNames={{
+                outer: slots?.outer?.name,
+                top: slots?.top?.name,
+                bottom: slots?.bottom?.name,
+                shoes: slots?.shoes?.name,
+              }}
+              onSelectTpo={() => {
+                triggerHaptic('selection');
+              }}
+              onRequestTweak={() => {
+                triggerHaptic('selection');
+              }}
+            />
+          </Suspense>
         </div>
 
         {/* Right Side (>= 600px): 42% Dark Smoked-Glass Wardrobe Drawer */}
