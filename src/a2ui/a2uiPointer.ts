@@ -122,9 +122,20 @@ export function setByJsonPointerImmutable(
     }
     return { ok: true, dataModel: sanitizePlainRecord(value) };
   }
-  const sanitizedVal = isPlainObject(value) ? sanitizePlainRecord(value) : value;
+  const sanitizedVal = sanitizeUnknownValue(value, 0);
   const updated = setRecursive(root, parsed.segments, 0, sanitizedVal);
   return { ok: true, dataModel: updated };
+}
+
+function sanitizeUnknownValue(val: unknown, depth: number): unknown {
+  if (depth > MAX_POINTER_DEPTH) return null;
+  if (Array.isArray(val)) {
+    return val.map((item) => sanitizeUnknownValue(item, depth + 1));
+  }
+  if (isPlainObject(val)) {
+    return sanitizePlainRecord(val, depth + 1);
+  }
+  return val;
 }
 
 export function sanitizePlainRecord(
@@ -135,15 +146,7 @@ export function sanitizePlainRecord(
   const out: Record<string, unknown> = {};
   for (const [key, val] of Object.entries(input)) {
     if (FORBIDDEN_SEGMENTS.has(key)) continue;
-    if (Array.isArray(val)) {
-      out[key] = val.map((item) =>
-        isPlainObject(item) ? sanitizePlainRecord(item, depth + 1) : item
-      );
-    } else if (isPlainObject(val)) {
-      out[key] = sanitizePlainRecord(val, depth + 1);
-    } else {
-      out[key] = val;
-    }
+    out[key] = sanitizeUnknownValue(val, depth + 1);
   }
   return out;
 }

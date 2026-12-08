@@ -38,6 +38,7 @@ import {
   normalizeClosetAiSessionId,
   persistClosetAiTurn,
 } from './closetAiHistoryRepository.js';
+import { buildClosetA2uiMessages, sanitizeA2uiStreamError } from './a2uiClosetBuilder.js';
 import { getCategoryPriceBenchmarks } from './possessionProofService.js';
 import { getProgressionSnapshot } from './progressionService.js';
 
@@ -664,20 +665,36 @@ export async function runAlwaysOnClosetChat(
   }
 
   if (outcome?.ok) {
+    const a2uiPayload = buildClosetA2uiMessages({
+      replyText: outcome.reply,
+      digest,
+      rawGarments,
+      suggestedGarmentIds: outcome.suggestedGarmentIds,
+      message: cleanMessage,
+      weather,
+      lang,
+    });
+    const enrichedOutcome = {
+      ...outcome,
+      a2uiSurfaceId: a2uiPayload.surfaceId,
+      a2uiMessages: a2uiPayload.messages,
+    };
+
     try {
       const persisted = await persistClosetAiTurn(db, {
         userId: uid,
         closetKey: resolvedClosetKey,
         requestedSessionId: sessionId,
         userMessage: cleanMessage,
-        assistantReply: outcome.reply,
-        suggestedGarmentIds: outcome.suggestedGarmentIds,
-        providerUsed: outcome.providerUsed,
-        modelUsed: outcome.modelUsed,
-        creditsCharged: outcome.creditsCharged,
+        assistantReply: enrichedOutcome.reply,
+        suggestedGarmentIds: enrichedOutcome.suggestedGarmentIds,
+        a2uiMessages: enrichedOutcome.a2uiMessages,
+        providerUsed: enrichedOutcome.providerUsed,
+        modelUsed: enrichedOutcome.modelUsed,
+        creditsCharged: enrichedOutcome.creditsCharged,
       });
       if (persisted) {
-        return { ...outcome, ...persisted };
+        return { ...enrichedOutcome, ...persisted };
       }
     } catch (err) {
       console.warn('[closetAiChat] failed to persist chat turn', {
@@ -685,7 +702,58 @@ export async function runAlwaysOnClosetChat(
         error: describeError(err),
       });
     }
+    return enrichedOutcome;
   }
 
   return outcome;
+}
+
+/**
+ * Progressive SSE orchestrator for `POST /api/ai/closet-chat/stream`.
+ * Reuses the exact same auth, credit debit/refund, prompt-injection defense,
+ * and persistence pipeline as `runAlwaysOnClosetChat`.
+ */
+export async function streamAlwaysOnClosetChat(db, opts, emit) {
+  const safeLang = opts?.lang === 'en' ? 'en' : 'ko';
+  const send = typeof emit === 'function' ? emit : () => {};
+
+  send('status', {
+    stage: 'analyzing',
+    label:
+      safeLang === 'en'
+        ? 'Reviewing your wardrobe and weather…'
+        : '옷장 데이터와 날씨를 정리하고 있어요…',
+  });
+
+  try {
+    const outcome = await runAlwaysOnClosetChat(db, opts);
+    if (!outcome?.ok) {
+      send('error', {
+        ok: false,
+        status: outcome?.status || 400,
+        code: outcome?.code || 'CLOSET_CHAT_FAILED',
+        error: outcome?.error || sanitizeA2uiStreamError(null, safeLang),
+      });
+      return outcome;
+    }
+
+    if (Array.isArray(outcome.a2uiMessages)) {
+      for (const a2uiMsg of outcome.a2uiMessages) {
+        send('a2ui', a2uiMsg);
+      }
+    }
+
+    send('done', outcome);
+    return outcome;
+  } catch (err) {
+    console.error('[closetAiChat] stream error', { error: describeError(err) });
+    const safeMessage = sanitizeA2uiStreamError(err, safeLang);
+    send('error', {
+      ok: false,
+      status: 500,
+      code: 'CLOSET_CHAT_STREAM_ERROR',
+      error: safeMessage,
+    });
+    return { ok: false, status: 500, code: 'CLOSET_CHAT_STREAM_ERROR', error: safeMessage };
+  }
 }

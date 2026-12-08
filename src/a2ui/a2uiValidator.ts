@@ -111,27 +111,52 @@ function validateComponentNode(
     };
   }
 
-  for (const [key, val] of Object.entries(raw)) {
-    if (URL_PROP_KEYS.has(key) && typeof val === 'string' && val.trim()) {
-      if (!isSafeA2uiUrl(val)) {
-        return {
-          ok: false,
-          error: makeError('UNSAFE_URL', `Unsafe URL rejected for property "${key}".`, {
-            surfaceId,
-            path: `/components/${index}/${key}`,
-          }),
-        };
+  const validateNested = (
+    val: unknown,
+    propPath: string,
+    keyName: string,
+    depth: number
+  ): A2uiSafeError | null => {
+    if (depth > 8) {
+      return makeError('INVALID_COMPONENT_GRAPH', 'Component property nesting exceeds limit.', {
+        surfaceId,
+        path: propPath,
+      });
+    }
+    if (typeof val === 'string') {
+      if (URL_PROP_KEYS.has(keyName) && val.trim() && !isSafeA2uiUrl(val)) {
+        return makeError('UNSAFE_URL', `Unsafe URL rejected for property "${keyName}".`, {
+          surfaceId,
+          path: propPath,
+        });
+      }
+      if (val.length > MAX_STRING_LEN) {
+        return makeError('VALIDATION_FAILED', `Property "${keyName}" exceeds max length.`, {
+          surfaceId,
+          path: propPath,
+        });
+      }
+      return null;
+    }
+    if (Array.isArray(val)) {
+      for (let i = 0; i < val.length; i += 1) {
+        const err = validateNested(val[i], `${propPath}/${i}`, keyName, depth + 1);
+        if (err) return err;
+      }
+      return null;
+    }
+    if (isRecord(val)) {
+      for (const [childKey, childVal] of Object.entries(val)) {
+        const err = validateNested(childVal, `${propPath}/${childKey}`, childKey, depth + 1);
+        if (err) return err;
       }
     }
-    if (typeof val === 'string' && val.length > MAX_STRING_LEN) {
-      return {
-        ok: false,
-        error: makeError('VALIDATION_FAILED', `Property "${key}" exceeds max length.`, {
-          surfaceId,
-          path: `/components/${index}/${key}`,
-        }),
-      };
-    }
+    return null;
+  };
+
+  for (const [key, val] of Object.entries(raw)) {
+    const nestedErr = validateNested(val, `/components/${index}/${key}`, key, 0);
+    if (nestedErr) return { ok: false, error: nestedErr };
   }
 
   const sanitized = sanitizePlainRecord(raw);
@@ -396,6 +421,7 @@ export function hydrateAuthorizedGarmentsInDataModel(
         wear_count: Math.max(0, Number(found.wear_count || 0)),
         price: Math.max(0, Number(found.price || 0)),
         ...(found.rarity ? { rarity: { ...found.rarity } } : {}),
+        ...({ rarityTier: String(found.rarity?.tier || 'normal').toLowerCase() } as Record<string, unknown>),
       });
     }
     return out;
@@ -416,6 +442,12 @@ export function hydrateAuthorizedGarmentsInDataModel(
           next.garmentId = hydrated[0].id;
           next.garment = hydrated[0];
         }
+      } else if (k === 'topSimilarGarmentId') {
+        const hydrated = hydrateList([v]);
+        next.topSimilarGarmentId = hydrated.length > 0 ? hydrated[0].id : null;
+      } else if (k === 'garment' && isRecord(v)) {
+        const hydrated = hydrateList([v]);
+        next.garment = hydrated.length > 0 ? hydrated[0] : null;
       } else if (k === 'garments' && Array.isArray(v)) {
         next.garments = hydrateList(v);
       } else {

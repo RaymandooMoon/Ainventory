@@ -1,5 +1,8 @@
 import type { RefObject } from 'react';
 import { History } from 'lucide-react';
+import A2uiSurfaceRenderer from '../../a2ui/A2uiSurfaceRenderer.tsx';
+import type { A2uiActionEvent } from '../../a2ui/AtelierCatalog.tsx';
+import type { A2uiMessage } from '../../a2ui/index.ts';
 import { formatClosetAiBubbleText } from '../../services/closetAiHistoryStore.ts';
 import { tx } from '../../utils/i18n.ts';
 import { triggerHaptic } from '../../utils/nativeBridge.ts';
@@ -19,6 +22,7 @@ export interface ClosetAiChatMessage {
   role: 'user' | 'assistant';
   content: string;
   suggestedGarmentIds?: number[];
+  a2uiMessages?: A2uiMessage[];
   metaLabel?: string;
   createdAt?: string;
   isError?: boolean;
@@ -32,12 +36,15 @@ export interface ClosetAiMessageStreamProps {
   quickPrompts: ReadonlyArray<string>;
   sessionLoading: boolean;
   sending: boolean;
+  streamingStatus?: string | null;
+  streamingA2uiMessages?: ReadonlyArray<A2uiMessage>;
   historyError: string | null;
   lang: 'ko' | 'en';
   streamEndRef: RefObject<HTMLDivElement | null>;
   onSendQuickPrompt: (prompt: string) => void;
   onOpenHistory: () => void;
   onSelectGarment?: (garment: ClosetAiGarmentSummary) => void;
+  onA2uiAction?: (event: A2uiActionEvent) => Promise<void> | void;
   onCloseAfterSelect: () => void;
 }
 
@@ -49,14 +56,24 @@ export default function ClosetAiMessageStream({
   quickPrompts,
   sessionLoading,
   sending,
+  streamingStatus = null,
+  streamingA2uiMessages = [],
   historyError,
   lang,
   streamEndRef,
   onSendQuickPrompt,
   onOpenHistory,
   onSelectGarment,
+  onA2uiAction,
   onCloseAfterSelect,
 }: ClosetAiMessageStreamProps) {
+  const lastAssistantIdx = (() => {
+    for (let i = messages.length - 1; i >= 0; i -= 1) {
+      if (messages[i]?.role === 'assistant' && !messages[i]?.isError) return i;
+    }
+    return -1;
+  })();
+
   return (
     <div className="ai-chat-stream ai-dock-stream" data-closet-ai-stream="true">
       {historyError && (
@@ -110,18 +127,35 @@ export default function ClosetAiMessageStream({
           )}
         </div>
       ) : (
-        messages.map((msg) => {
-          const citedItems = (msg.suggestedGarmentIds || [])
-            .map((id) => garmentMap.get(id))
-            .filter((g): g is ClosetAiGarmentSummary => Boolean(g));
+        messages.map((msg, idx) => {
+          const hasA2ui = Array.isArray(msg.a2uiMessages) && msg.a2uiMessages.length > 0;
+          const citedItems = !hasA2ui
+            ? (msg.suggestedGarmentIds || [])
+                .map((id) => garmentMap.get(id))
+                .filter((g): g is ClosetAiGarmentSummary => Boolean(g))
+            : [];
           const displayContent =
             msg.role === 'assistant'
               ? formatClosetAiBubbleText(msg.content, garmentMap, lang)
               : msg.content;
+          const hideChoicePicker = idx === lastAssistantIdx;
+
           return (
             <div key={msg.id} className={`ai-turn ${msg.role === 'user' ? 'is-user' : 'is-assistant'}`}>
               <div className="ai-bubble">{displayContent}</div>
-              {citedItems.length > 0 && (
+
+              {hasA2ui && onA2uiAction && (
+                <A2uiSurfaceRenderer
+                  messages={msg.a2uiMessages || []}
+                  garmentMap={garmentMap}
+                  lang={lang}
+                  busy={sending}
+                  hideChoicePicker={hideChoicePicker}
+                  onAction={onA2uiAction}
+                />
+              )}
+
+              {!hasA2ui && citedItems.length > 0 && (
                 <div className="ai-cited-grid">
                   {citedItems.map((item) => {
                     const tier = String(item.rarity?.tier || 'normal').toLowerCase();
@@ -167,10 +201,26 @@ export default function ClosetAiMessageStream({
       )}
 
       {sending && (
-        <div className="ai-turn is-assistant">
+        <div className="ai-turn is-assistant" data-closet-ai-streaming="true">
           <div className="ai-bubble">
-            {tx(lang, '옷장 데이터를 정리하고 있습니다…', 'Reviewing your wardrobe…')}
+            <span className="a2ui-stream-status">
+              <span className="a2ui-stream-dot" aria-hidden="true" />
+              <span>
+                {streamingStatus ||
+                  tx(lang, '옷장 데이터를 정리하고 있습니다…', 'Reviewing your wardrobe…')}
+              </span>
+            </span>
           </div>
+          {streamingA2uiMessages.length > 0 && onA2uiAction && (
+            <A2uiSurfaceRenderer
+              messages={streamingA2uiMessages}
+              garmentMap={garmentMap}
+              lang={lang}
+              busy
+              hideChoicePicker
+              onAction={onA2uiAction}
+            />
+          )}
         </div>
       )}
       <div ref={streamEndRef} />

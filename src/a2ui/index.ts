@@ -8,6 +8,7 @@ export type {
   A2uiActionEvent,
   A2uiAgentFunctionResponseMessage,
   A2uiAgentToRendererMessage,
+  A2uiAgentToRendererMessage as A2uiMessage,
   A2uiCallAgentFunctionMessage,
   A2uiCallRendererFunctionMessage,
   A2uiComponentAction,

@@ -513,14 +513,28 @@ test.describe('Executable User Process Map — 7 Core P0/P1 Journeys E2E', () =>
       await chatInput.fill('오늘 출근 코디 추천해줘');
 
       const chatResPromise = page.waitForResponse(
-        (res) => res.url().includes('/api/ai/closet-chat') && res.request().method() === 'POST',
+        (res) =>
+          res.url().includes('/api/ai/closet-chat/stream') && res.request().method() === 'POST',
         { timeout: 15000 }
       );
       await chatInput.press('Enter');
       const chatRes = await chatResPromise;
       expect(chatRes.ok()).toBeTruthy();
+      expect(String(chatRes.headers()['content-type'] || '')).toContain('text/event-stream');
 
       await expect(page.locator('[data-closet-ai-stream="true"] .ai-turn.is-assistant').first()).toBeVisible({
+        timeout: 10000,
+      });
+      await expect(page.locator('[data-a2ui-renderer="v1.0"]').first()).toBeVisible({
+        timeout: 10000,
+      });
+      await expect(page.locator('[data-a2ui-component="AtelierOutfitCard"]').first()).toBeVisible({
+        timeout: 10000,
+      });
+      await expect(page.locator('[data-a2ui-action="equipOutfitInStudio"]').first()).toBeVisible({
+        timeout: 10000,
+      });
+      await expect(page.locator('[data-closet-ai-refinement-rail="true"]')).toBeVisible({
         timeout: 10000,
       });
 
@@ -550,6 +564,9 @@ test.describe('Executable User Process Map — 7 Core P0/P1 Journeys E2E', () =>
         { timeout: 10000 }
       );
       await expect(page.locator('[data-closet-ai-stream="true"] .ai-turn.is-assistant').first()).toBeVisible({
+        timeout: 10000,
+      });
+      await expect(page.locator('[data-a2ui-renderer="v1.0"]').first()).toBeVisible({
         timeout: 10000,
       });
 

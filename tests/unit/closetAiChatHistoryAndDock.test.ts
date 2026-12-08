@@ -159,15 +159,21 @@ describe('[UPM-AI-01] Closet AI Chat History Store & Bottom Dock AI Trigger', ()
       path.resolve(process.cwd(), 'src/components/ai/AlwaysOnClosetAiSheet.tsx'),
       'utf8'
     );
+    const chromeSrc = fs.readFileSync(
+      path.resolve(process.cwd(), 'src/components/ai/ClosetAiSheetChrome.tsx'),
+      'utf8'
+    );
+    const sheetAndChromeSrc = `${sheetSrc}\n${chromeSrc}`;
     const historyPanelSrc = fs.readFileSync(
       path.resolve(process.cwd(), 'src/components/ai/ClosetAiHistoryPanel.tsx'),
       'utf8'
     );
-    assert.ok(sheetSrc.includes('data-closet-ai-history-toggle="true"'));
-    assert.ok(sheetSrc.includes('data-closet-ai-new-chat="true"'));
-    assert.ok(sheetSrc.includes('data-closet-ai-minimize="true"'));
+    assert.ok(sheetSrc.includes('ClosetAiSheetChrome'));
+    assert.ok(sheetAndChromeSrc.includes('data-closet-ai-history-toggle="true"'));
+    assert.ok(sheetAndChromeSrc.includes('data-closet-ai-new-chat="true"'));
+    assert.ok(sheetAndChromeSrc.includes('data-closet-ai-minimize="true"'));
     assert.ok(sheetSrc.includes('data-closet-ai-dock-mode={dockMode}'));
-    assert.ok(sheetSrc.includes('className="ai-dock-minibar"'));
+    assert.ok(sheetAndChromeSrc.includes('className="ai-dock-minibar"'));
     assert.ok(historyPanelSrc.includes('data-closet-ai-history-panel="true"'));
     assert.ok(historyPanelSrc.includes('data-closet-ai-delete-session={session.id}'));
   });

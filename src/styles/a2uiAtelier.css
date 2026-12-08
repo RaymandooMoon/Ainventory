@@ -1,0 +1,560 @@
+/* ============================================================================
+ * src/styles/a2uiAtelier.css
+ * Wave 1 — A2UI 1.0 Declarative Surface Catalog Styles
+ * Faithful to Polished Variant A:
+ *   - Daylight Atelier (`f4579ab192da48c1b2312d5147af4822`)
+ *   - Obsidian OLED Dark (`e9fa07a053a34a369edc6e8ba6c16726`)
+ * Design Contracts: Apple HIG Monochrome · 8pt Grid · tabular-nums · 44px CTA
+ * ============================================================================ */
+
+:root {
+  --a2ui-card-bg: #161618;
+  --a2ui-card-elevated: #1c1c1f;
+  --a2ui-packshot-bg: #121214;
+  --a2ui-hairline: rgba(255, 255, 255, 0.11);
+  --a2ui-hairline-strong: rgba(255, 255, 255, 0.22);
+  --a2ui-ink: #f5f5f7;
+  --a2ui-ink-secondary: #c7c7cc;
+  --a2ui-ink-muted: #8e8e93;
+  --a2ui-pill-bg: #242426;
+  --a2ui-cta-bg: #ffffff;
+  --a2ui-cta-ink: #0a0a0c;
+  --a2ui-swap-bg: rgba(28, 28, 30, 0.88);
+  --a2ui-swap-ink: #f5f5f7;
+  --a2ui-skip-bg: rgba(16, 185, 129, 0.14);
+  --a2ui-skip-ink: #6ee7b7;
+  --a2ui-caution-bg: rgba(245, 158, 11, 0.15);
+  --a2ui-caution-ink: #fcd34d;
+}
+
+[data-theme='light'] {
+  --a2ui-card-bg: #ffffff;
+  --a2ui-card-elevated: #f5f5f7;
+  --a2ui-packshot-bg: #f6f6f4;
+  --a2ui-hairline: rgba(29, 29, 31, 0.1);
+  --a2ui-hairline-strong: rgba(29, 29, 31, 0.2);
+  --a2ui-ink: #1d1d1f;
+  --a2ui-ink-secondary: #515154;
+  --a2ui-ink-muted: #6e6e73;
+  --a2ui-pill-bg: #f2f2f4;
+  --a2ui-cta-bg: #1d1d1f;
+  --a2ui-cta-ink: #ffffff;
+  --a2ui-swap-bg: rgba(255, 255, 255, 0.94);
+  --a2ui-swap-ink: #1d1d1f;
+  --a2ui-skip-bg: #ecfdf5;
+  --a2ui-skip-ink: #065f46;
+  --a2ui-caution-bg: #fffbeb;
+  --a2ui-caution-ink: #92400e;
+}
+
+.a2ui-surface-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  width: 100%;
+}
+
+.a2ui-col {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.a2ui-col.gap-sm {
+  gap: 6px;
+}
+
+.a2ui-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.a2ui-card {
+  background: var(--a2ui-card-bg);
+  border: 1px solid var(--a2ui-hairline);
+  border-radius: 20px;
+  padding: 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  color: var(--a2ui-ink);
+}
+
+.a2ui-divider {
+  border: 0;
+  border-top: 1px solid var(--a2ui-hairline);
+  margin: 2px 0;
+}
+
+.a2ui-text {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.48;
+  color: var(--a2ui-ink-secondary);
+  word-break: keep-all;
+}
+
+.a2ui-kicker {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 11px;
+  font-weight: 680;
+  letter-spacing: 0.04em;
+  color: var(--a2ui-ink-muted);
+}
+
+/* --- Outfit Card (Polished Variant A: Unbroken Title + 2x2 Packshot Grid) --- */
+.a2ui-outfit-header {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+}
+
+.a2ui-outfit-title {
+  margin: 0;
+  font-size: 15.5px;
+  font-weight: 720;
+  line-height: 1.28;
+  letter-spacing: -0.022em;
+  color: var(--a2ui-ink);
+  word-break: keep-all;
+}
+
+.a2ui-meta-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.a2ui-meta-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 24px;
+  padding: 0 10px;
+  border-radius: 999px;
+  background: var(--a2ui-pill-bg);
+  border: 1px solid var(--a2ui-hairline);
+  color: var(--a2ui-ink-secondary);
+  font-size: 11px;
+  font-weight: 580;
+  letter-spacing: -0.008em;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.a2ui-outfit-grid-2x2 {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.a2ui-outfit-grid-2x2.is-single {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.a2ui-garment-tile {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  background: var(--a2ui-card-elevated);
+  border: 1px solid var(--a2ui-hairline);
+  border-radius: 14px;
+  padding: 8px;
+  min-width: 0;
+  transition: border-color 150ms ease, transform 150ms cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+
+.a2ui-garment-tile:hover {
+  border-color: var(--a2ui-hairline-strong);
+}
+
+.a2ui-garment-media-wrap {
+  position: relative;
+  width: 100%;
+  aspect-ratio: 4 / 3;
+  border-radius: 10px;
+  background: var(--a2ui-packshot-bg);
+  overflow: hidden;
+}
+
+.a2ui-garment-media-btn {
+  width: 100%;
+  height: 100%;
+  padding: 6px;
+  border: 0;
+  background: transparent;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+}
+
+.a2ui-garment-img {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  display: block;
+}
+
+.a2ui-garment-placeholder {
+  width: 100%;
+  height: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--a2ui-ink-muted);
+}
+
+.a2ui-garment-swap-btn {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  width: 26px;
+  height: 26px;
+  border-radius: 999px;
+  border: 1px solid var(--a2ui-hairline);
+  background: var(--a2ui-swap-bg);
+  color: var(--a2ui-swap-ink);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+  transition: transform 150ms cubic-bezier(0.2, 0.8, 0.2, 1), border-color 150ms ease;
+}
+
+.a2ui-garment-swap-btn:hover:not(:disabled) {
+  border-color: var(--a2ui-ink);
+}
+
+.a2ui-garment-swap-btn:active:not(:disabled) {
+  transform: scale(0.94);
+}
+
+.a2ui-garment-swap-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.a2ui-garment-caption-btn {
+  border: 0;
+  background: transparent;
+  padding: 0 2px;
+  text-align: left;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  cursor: pointer;
+}
+
+.a2ui-garment-name {
+  font-size: 12px;
+  font-weight: 660;
+  line-height: 1.28;
+  color: var(--a2ui-ink);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.a2ui-garment-wear {
+  font-size: 11px;
+  font-weight: 520;
+  color: var(--a2ui-ink-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+/* --- Integrated Card Action Footer (44px Primary Pill CTA + Secondary Pair) --- */
+.a2ui-outfit-actions {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding-top: 2px;
+}
+
+.a2ui-outfit-sub-actions {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.a2ui-btn-primary {
+  width: 100%;
+  min-height: 44px;
+  padding: 0 16px;
+  border-radius: 999px;
+  border: 1px solid transparent;
+  background: var(--a2ui-cta-bg);
+  color: var(--a2ui-cta-ink);
+  font-size: 13px;
+  font-weight: 660;
+  letter-spacing: -0.014em;
+  white-space: nowrap;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  cursor: pointer;
+  transition: transform 150ms cubic-bezier(0.2, 0.8, 0.2, 1), opacity 140ms ease;
+}
+
+.a2ui-btn-primary.is-compact {
+  min-height: 38px;
+  padding: 0 14px;
+  font-size: 12.5px;
+}
+
+.a2ui-btn-primary:active:not(:disabled) {
+  transform: scale(0.98);
+}
+
+.a2ui-btn-primary:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.a2ui-btn-secondary {
+  width: 100%;
+  min-height: 38px;
+  padding: 0 12px;
+  border-radius: 999px;
+  border: 1px solid var(--a2ui-hairline-strong);
+  background: transparent;
+  color: var(--a2ui-ink);
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  white-space: nowrap;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  cursor: pointer;
+  transition: transform 150ms cubic-bezier(0.2, 0.8, 0.2, 1), border-color 140ms ease;
+}
+
+.a2ui-btn-secondary:hover:not(:disabled) {
+  border-color: var(--a2ui-ink);
+}
+
+.a2ui-btn-secondary:active:not(:disabled) {
+  transform: scale(0.98);
+}
+
+.a2ui-btn-secondary.is-done,
+.a2ui-btn-primary.is-done {
+  opacity: 0.78;
+}
+
+.a2ui-btn-secondary:disabled {
+  cursor: default;
+}
+
+/* --- Duplicate Purchase Verdict Card --- */
+.a2ui-duplicate-card {
+  background: var(--a2ui-card-elevated);
+}
+
+.a2ui-duplicate-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.a2ui-status-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 24px;
+  padding: 0 10px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 660;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.a2ui-status-badge.is-skip {
+  background: var(--a2ui-skip-bg);
+  color: var(--a2ui-skip-ink);
+}
+
+.a2ui-status-badge.is-caution {
+  background: var(--a2ui-caution-bg);
+  color: var(--a2ui-caution-ink);
+}
+
+.a2ui-status-badge.is-buy {
+  background: var(--a2ui-pill-bg);
+  color: var(--a2ui-ink-secondary);
+}
+
+.a2ui-duplicate-headline {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 700;
+  line-height: 1.35;
+  letter-spacing: -0.018em;
+  color: var(--a2ui-ink);
+  word-break: keep-all;
+}
+
+.a2ui-metric-strip {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.a2ui-metric-cell {
+  background: var(--a2ui-card-bg);
+  border: 1px solid var(--a2ui-hairline);
+  border-radius: 12px;
+  padding: 8px 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.a2ui-metric-label {
+  font-size: 10.5px;
+  font-weight: 560;
+  color: var(--a2ui-ink-muted);
+}
+
+.a2ui-metric-value {
+  font-size: 13.5px;
+  font-weight: 720;
+  color: var(--a2ui-ink);
+  font-variant-numeric: tabular-nums;
+}
+
+.a2ui-duplicate-actions {
+  display: grid;
+  grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr);
+  gap: 8px;
+}
+
+/* --- Quick Refinement Chip Rail (Sticky above Composer or Inline) --- */
+.a2ui-choice-rail,
+.ai-refinement-rail {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  overflow-x: auto;
+  scrollbar-width: none;
+  -webkit-overflow-scrolling: touch;
+}
+
+.a2ui-choice-rail::-webkit-scrollbar,
+.ai-refinement-rail::-webkit-scrollbar {
+  display: none;
+}
+
+.ai-refinement-rail {
+  padding: 6px 12px 2px;
+  border-top: 1px solid var(--a2ui-hairline);
+}
+
+.a2ui-choice-chip {
+  flex: 0 0 auto;
+  height: 32px;
+  padding: 0 12px;
+  border-radius: 999px;
+  border: 1px solid var(--a2ui-hairline-strong);
+  background: var(--a2ui-card-bg);
+  color: var(--a2ui-ink);
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: border-color 140ms ease, transform 150ms cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+
+.a2ui-choice-chip:hover:not(:disabled) {
+  border-color: var(--a2ui-ink);
+}
+
+.a2ui-choice-chip:active:not(:disabled) {
+  transform: scale(0.97);
+}
+
+.a2ui-choice-chip:disabled {
+  opacity: 0.48;
+  cursor: not-allowed;
+}
+
+/* --- Checklist Group (Wave 3 Ready) --- */
+.a2ui-checklist {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.a2ui-checklist-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-height: 36px;
+  padding: 6px 10px;
+  border-radius: 10px;
+  border: 1px solid var(--a2ui-hairline);
+  background: var(--a2ui-card-elevated);
+  color: var(--a2ui-ink);
+  font-size: 12.5px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.a2ui-checklist-row.is-checked .a2ui-checklist-label {
+  text-decoration: line-through;
+  color: var(--a2ui-ink-muted);
+}
+
+.a2ui-check-box {
+  width: 18px;
+  height: 18px;
+  border-radius: 5px;
+  border: 1.5px solid var(--a2ui-hairline-strong);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.a2ui-checklist-row.is-checked .a2ui-check-box {
+  background: var(--a2ui-cta-bg);
+  color: var(--a2ui-cta-ink);
+  border-color: var(--a2ui-cta-bg);
+}
+
+/* --- Progressive Streaming Status Chip --- */
+.a2ui-stream-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 12.5px;
+  color: var(--a2ui-ink-secondary);
+}
+
+.a2ui-stream-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 999px;
+  background: var(--ai-connected-dot, #34d399);
+  animation: a2uiPulse 1.2s ease-in-out infinite;
+}
+
+@keyframes a2uiPulse {
+  0%, 100% { opacity: 0.35; transform: scale(0.88); }
+  50% { opacity: 1; transform: scale(1.12); }
+}

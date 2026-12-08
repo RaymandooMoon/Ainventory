@@ -129,21 +129,48 @@ export const ATELIER_FUNCTION_SPECS: Readonly<Record<string, A2uiFunctionSpec>> 
   },
 });
 
-const SAFE_RELATIVE_PREFIXES = ['/uploads/', '/seed/', '/assets/', '/app', '/closet', '/calendar', '/stats', '/dev'];
+const SAFE_RELATIVE_DIR_PREFIXES = ['/uploads/', '/seed/', '/assets/'];
+const SAFE_RELATIVE_ROUTE_PREFIXES = ['/app', '/closet', '/calendar', '/stats', '/dev'];
+
+function hasControlCharacter(input: string): boolean {
+  for (let i = 0; i < input.length; i += 1) {
+    const code = input.charCodeAt(i);
+    if (code <= 0x1f || code === 0x7f) return true;
+  }
+  return false;
+}
 
 /**
  * Validates URLs referenced inside A2UI components or data models.
- * Blocks `javascript:`, `vbscript:`, `data:text/html`, and arbitrary non-HTTPS schemes.
+ * Blocks `javascript:`, `vbscript:`, `data:text/html`, traversal segments, and non-HTTPS schemes.
  */
 export function isSafeA2uiUrl(rawUrl: unknown, { allowRelative = true }: { allowRelative?: boolean } = {}): boolean {
   if (typeof rawUrl !== 'string') return false;
   const trimmed = rawUrl.trim();
   if (!trimmed || trimmed.length > 2048) return false;
-  if (/[\u0000-\u001f\u007f]/.test(trimmed)) return false;
+  if (hasControlCharacter(trimmed)) return false;
 
   if (trimmed.startsWith('/')) {
-    if (!allowRelative || trimmed.startsWith('//') || trimmed.includes('..')) return false;
-    return SAFE_RELATIVE_PREFIXES.some((prefix) => trimmed.startsWith(prefix));
+    if (
+      !allowRelative ||
+      trimmed.startsWith('//') ||
+      trimmed.includes('..') ||
+      trimmed.includes('\\') ||
+      /%2e/i.test(trimmed) ||
+      /%5c/i.test(trimmed)
+    ) {
+      return false;
+    }
+    if (SAFE_RELATIVE_DIR_PREFIXES.some((prefix) => trimmed.startsWith(prefix))) {
+      return true;
+    }
+    return SAFE_RELATIVE_ROUTE_PREFIXES.some(
+      (prefix) =>
+        trimmed === prefix ||
+        trimmed.startsWith(`${prefix}/`) ||
+        trimmed.startsWith(`${prefix}?`) ||
+        trimmed.startsWith(`${prefix}#`)
+    );
   }
 
   try {

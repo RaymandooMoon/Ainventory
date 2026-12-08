@@ -132,11 +132,11 @@
 
 .ai-dock-card {
   width: 100%;
-  max-height: min(46dvh, 380px);
+  max-height: min(62dvh, 520px);
   background: var(--ai-dock-glass-bg);
   color: var(--ai-ink);
   border: 1px solid var(--nav-dock-border, var(--ai-hairline-strong));
-  border-radius: 22px;
+  border-radius: 24px;
   box-shadow: var(--ai-dock-shadow);
   backdrop-filter: blur(22px) saturate(160%);
   -webkit-backdrop-filter: blur(22px) saturate(160%);
@@ -148,7 +148,7 @@
 }
 
 .ai-dock-card.is-expanded {
-  max-height: min(68dvh, 540px);
+  max-height: min(82dvh, 720px);
 }
 
 .ai-dock-card.is-minimized {
