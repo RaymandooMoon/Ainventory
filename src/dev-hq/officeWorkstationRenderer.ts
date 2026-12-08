@@ -11,6 +11,7 @@ import {
   BOARDROOM_CENTER_UV,
   ESPRESSO_MACHINE_UV,
   getActorDeskAnchor,
+  getCachedLaptopImage,
   stageUVToScreen,
   type DeskSeatAnchor,
   type MonitorScreenTheme,
@@ -256,99 +257,79 @@ export function drawWorkstationMonitorScreen(
   skin: DevHqSkinMode
 ): void {
   const seated = isActorSeatedAtDesk(actor);
+  // Every employee carries their personal laptop with them — when they leave their desk,
+  // the clean monitor-free tabletop stays empty until they return!
+  if (!seated) return;
+
   const active = isActorActivelyWorking(actor);
   const pos = stageUVToScreen({ u: anchor.monitorU, v: anchor.monitorV }, camera, vpW, vpH);
-  const s = Math.max(0.35, scale * 1.15);
+  const s = Math.max(0.35, scale * 1.12);
   const rgb = THEME_GLOW_RGBA[anchor.screenTheme];
-
-  // When the monitor faces NW or NE, the camera sees the BACK of the monitor lid —
-  // never draw a front-facing screen over the rear casing.
-  if (anchor.monitorFacing === 'NW' || anchor.monitorFacing === 'NE') {
-    if (seated && active) {
-      ctx.save();
-      const glowR = 16 * s;
-      const pulse = 0.16 + Math.sin(elapsedSec * 5 + actor.leader.draftOrder) * 0.03;
-      const grad = ctx.createRadialGradient(pos.sx, pos.sy, 1, pos.sx, pos.sy, glowR);
-      grad.addColorStop(0, `rgba(${rgb}, ${pulse.toFixed(2)})`);
-      grad.addColorStop(1, `rgba(${rgb}, 0)`);
-      ctx.fillStyle = grad;
-      ctx.beginPath();
-      ctx.arc(pos.sx, pos.sy, glowR, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.restore();
-    }
-    return;
-  }
+  const isPixel = skin === 'pixel-tycoon';
 
   if (anchor.customWorkstation === 'ATELIER_HOLO') {
     drawAtelierHoloWorkstation(ctx, anchor, camera, vpW, vpH, scale, elapsedSec, active);
   }
 
-  const monW = (anchor.customWorkstation === 'ATELIER_HOLO' ? 22 : skin === 'pixel-tycoon' ? 15.5 : 14.5) * s;
-  const monH = (anchor.customWorkstation === 'ATELIER_HOLO' ? 13.5 : skin === 'pixel-tycoon' ? 9.5 : 9.0) * s;
-
-  // Isometric screen tilt matching desk orientation
-  const skewY = anchor.monitorFacing === 'SE' ? -0.42 : 0.42;
+  const isRearLidVisible = anchor.monitorFacing === 'NW' || anchor.monitorFacing === 'NE';
+  const laptopImg = getCachedLaptopImage(skin, isRearLidVisible ? 'open-back' : 'open-screen');
+  // Flip horizontally to match isometric desk orientation:
+  // open-screen faces SE natively (flip for SW); open-back faces NW natively (flip for NE)
+  const flipX = isRearLidVisible
+    ? anchor.monitorFacing === 'NE'
+      ? -1
+      : 1
+    : anchor.monitorFacing === 'SW'
+      ? -1
+      : 1;
 
   ctx.save();
-  ctx.translate(pos.sx, pos.sy);
+  ctx.translate(pos.sx, pos.sy + 3.5 * s);
 
-  // Ambient screen illumination glow onto desk & face when powered on
-  if (seated) {
-    const glowR = (active ? 22 : 15) * s;
-    const pulse = (active ? 0.28 : 0.15) + Math.sin(elapsedSec * (active ? 6 : 2) + actor.leader.draftOrder) * 0.04;
-    const grad = ctx.createRadialGradient(0, 0, 1, 0, 0, glowR);
+  // Grounded contact shadow on clean wooden/white desk surface
+  ctx.fillStyle = isPixel ? 'rgba(15, 23, 42, 0.28)' : 'rgba(15, 23, 42, 0.20)';
+  ctx.beginPath();
+  ctx.ellipse(0, 2.2 * s, 9.5 * s, 4.0 * s, 0, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Subtle screen ambient glow when actively working
+  if (active) {
+    const glowR = (isRearLidVisible ? 15 : 19) * s;
+    const pulse = (isRearLidVisible ? 0.16 : 0.24) + Math.sin(elapsedSec * 5.5 + actor.leader.draftOrder) * 0.04;
+    const grad = ctx.createRadialGradient(0, -4 * s, 1, 0, -4 * s, glowR);
     grad.addColorStop(0, `rgba(${rgb}, ${pulse.toFixed(2)})`);
     grad.addColorStop(1, `rgba(${rgb}, 0)`);
     ctx.fillStyle = grad;
     ctx.beginPath();
-    ctx.arc(0, 0, glowR, 0, Math.PI * 2);
+    ctx.arc(0, -4 * s, glowR, 0, Math.PI * 2);
     ctx.fill();
   }
 
-  ctx.transform(1, skewY, 0, 1, 0, 0);
-
-  // Monitor bezel frame
-  ctx.fillStyle = '#18181B';
-  ctx.strokeStyle = seated ? `rgba(${rgb}, ${active ? 0.92 : 0.55})` : 'rgba(63, 63, 70, 0.7)';
-  ctx.lineWidth = Math.max(1, 1.15 * s);
-  ctx.beginPath();
-  ctx.roundRect(-monW * 0.5 - 1.3 * s, -monH * 0.5 - 1.3 * s, monW + 2.6 * s, monH + 2.6 * s, 2 * s);
-  ctx.fill();
-  ctx.stroke();
-
-  if (seated) {
-    // Live role-specific screen UI
-    ctx.save();
-    ctx.beginPath();
-    ctx.rect(-monW * 0.5, -monH * 0.5, monW, monH);
-    ctx.clip();
-    drawRoleScreenContent(ctx, anchor.screenTheme, monW, monH, elapsedSec, actor.leader.draftOrder, active);
-    ctx.restore();
-  } else {
-    // Powered-off / sleep mode screen with subtle blinking amber standby LED
-    ctx.fillStyle = '#111827';
-    ctx.fillRect(-monW * 0.5, -monH * 0.5, monW, monH);
-    if (Math.floor(elapsedSec * 1.4 + actor.leader.draftOrder) % 2 === 0) {
-      ctx.fillStyle = '#F59E0B';
-      ctx.fillRect(monW * 0.34, monH * 0.32, Math.max(1.2, 1.6 * s), Math.max(1.2, 1.6 * s));
-    }
+  if (laptopImg && laptopImg.naturalWidth > 0 && laptopImg.naturalHeight > 0) {
+    const targetW = (isPixel ? 21 : 22) * s;
+    const aspect = laptopImg.naturalWidth / laptopImg.naturalHeight;
+    const drawW = targetW;
+    const drawH = targetW / aspect;
+    ctx.scale(flipX, 1);
+    ctx.imageSmoothingEnabled = !isPixel;
+    ctx.drawImage(laptopImg, -drawW * 0.5, -drawH + 4.0 * s, drawW, drawH);
   }
   ctx.restore();
 
-  // Active work subtle telemetry sparks rising above the monitor
-  if (seated && active) {
+  // Active work subtle telemetry sparks rising above the open laptop
+  if (active && !isRearLidVisible) {
     ctx.save();
     for (let i = 0; i < 2; i += 1) {
-      const phase = ((elapsedSec * 0.9 + actor.leader.draftOrder * 0.37 + i * 0.5) % 1);
-      const px = pos.sx + Math.sin(elapsedSec * 3 + i * 2.4 + actor.leader.draftOrder) * 6 * s;
-      const py = pos.sy - 8 * s - phase * 14 * s;
-      const alpha = (1 - phase) * 0.85;
+      const phase = (elapsedSec * 0.9 + actor.leader.draftOrder * 0.37 + i * 0.5) % 1;
+      const px = pos.sx + Math.sin(elapsedSec * 3 + i * 2.4 + actor.leader.draftOrder) * 5 * s;
+      const py = pos.sy - 8 * s - phase * 13 * s;
+      const alpha = (1 - phase) * 0.8;
       ctx.fillStyle = `rgba(${rgb}, ${alpha.toFixed(2)})`;
-      ctx.fillRect(px, py, Math.max(1.6, 2.2 * s), Math.max(1.6, 2.2 * s));
+      ctx.fillRect(px, py, Math.max(1.5, 2.0 * s), Math.max(1.5, 2.0 * s));
     }
     ctx.restore();
   }
+  void drawRoleScreenContent;
 }
 
 export function drawEspressoMachineSteam(

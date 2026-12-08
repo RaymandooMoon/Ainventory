@@ -20,9 +20,12 @@ export interface StagePointUV {
   v: number;
 }
 
+export const STAGE_TILE_COLS = 4;
+export const STAGE_TILE_ROWS = 2;
+
 export const STAGE_IMAGE_URLS: Record<DevHqSkinMode, string> = {
-  'pixel-tycoon': '/assets/dev-hq/stage-pixel-empty-v2.webp?v=3',
-  'clay-diorama': '/assets/dev-hq/stage-clay-empty-v2.webp?v=3',
+  'pixel-tycoon': '/assets/dev-hq/stage-pixel-empty-v2.webp?v=4',
+  'clay-diorama': '/assets/dev-hq/stage-clay-empty-v2.webp?v=4',
 };
 
 export function getPortraitUrl(nickname: string, skin: DevHqSkinMode): string {
@@ -932,6 +935,43 @@ export function getCachedOfficeChairImage(skin: DevHqSkinMode): HTMLImageElement
   if (typeof Image === 'undefined') return null;
   const folder = skin === 'pixel-tycoon' ? 'pixel' : 'clay';
   const url = `/assets/dev-hq/props/${folder}/office-chair-back.webp?v=1`;
+  let img = imageCache.get(url);
+  if (!img) {
+    img = new Image();
+    img.decoding = 'async';
+    img.src = url;
+    imageCache.set(url, img);
+  }
+  return img.complete && img.naturalWidth > 0 ? img : null;
+}
+
+export function getCachedStageTileImage(
+  skin: DevHqSkinMode,
+  row: number,
+  col: number
+): HTMLImageElement | null {
+  if (typeof Image === 'undefined') return null;
+  const folder = skin === 'pixel-tycoon' ? 'pixel' : 'clay';
+  const url = `/assets/dev-hq/tiles/${folder}/tile_r${row}_c${col}.webp?v=1`;
+  let img = imageCache.get(url);
+  if (!img) {
+    img = new Image();
+    img.decoding = 'async';
+    img.src = url;
+    imageCache.set(url, img);
+  }
+  return img.complete && img.naturalWidth > 0 ? img : null;
+}
+
+export type LaptopSpriteVariant = 'open-screen' | 'open-back' | 'carry';
+
+export function getCachedLaptopImage(
+  skin: DevHqSkinMode,
+  variant: LaptopSpriteVariant
+): HTMLImageElement | null {
+  if (typeof Image === 'undefined') return null;
+  const folder = skin === 'pixel-tycoon' ? 'pixel' : 'clay';
+  const url = `/assets/dev-hq/props/${folder}/laptop-${variant}.webp?v=1`;
   let img = imageCache.get(url);
   if (!img) {
     img = new Image();

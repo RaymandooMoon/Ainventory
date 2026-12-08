@@ -24,11 +24,15 @@ import {
 } from './officeSimEngine';
 import {
   BOARDROOM_CENTER_UV,
+  STAGE_TILE_COLS,
+  STAGE_TILE_ROWS,
   computeStageTransform,
   getActorDeskAnchor,
+  getCachedLaptopImage,
   getCachedOfficeChairImage,
   getCachedSpriteImage,
   getCachedStageImage,
+  getCachedStageTileImage,
   resolveActorStagePose,
   stageUVToScreen,
   type DeskSeatAnchor,
@@ -1155,11 +1159,26 @@ function renderStitchIllustratedStage(
   ctx.fillStyle = isPixel ? '#D1C5B3' : '#DFD8CC';
   ctx.fillRect(0, 0, vpW, vpH);
 
-  // 1. Crisp Stitch HD Isometric Office Stage Artwork (2752x1536 HD WebP)
+  // 1. Crisp 8-Tile (4x2) 2K Ultra-HD Monitor-Free Office Stage (4096x2288 effective resolution)
   const tf = computeStageTransform(camera, vpW, vpH);
-  ctx.imageSmoothingEnabled = !isPixel;
-  ctx.imageSmoothingQuality = isPixel ? 'low' : 'high';
+  ctx.imageSmoothingEnabled = true;
+  ctx.imageSmoothingQuality = 'high';
+  // Draw stitched 4K base first so any tile still loading never flickers
   ctx.drawImage(stageImg, tf.drawX, tf.drawY, tf.drawW, tf.drawH);
+
+  // Overlay each of the 8 native 2K tiles (4 cols x 2 rows) for razor-sharp zoom clarity
+  const tileDrawW = tf.drawW / STAGE_TILE_COLS;
+  const tileDrawH = tf.drawH / STAGE_TILE_ROWS;
+  for (let row = 0; row < STAGE_TILE_ROWS; row += 1) {
+    for (let col = 0; col < STAGE_TILE_COLS; col += 1) {
+      const tileImg = getCachedStageTileImage(skin, row, col);
+      if (!tileImg) continue;
+      const tx = tf.drawX + col * tileDrawW;
+      const ty = tf.drawY + row * tileDrawH;
+      // Slight 0.6px bleed prevents subpixel hairline gaps between adjacent tiles
+      ctx.drawImage(tileImg, tx, ty, tileDrawW + 0.6, tileDrawH + 0.6);
+    }
+  }
 
   // 2. Grand Boardroom 18.0x Quorum Pill & Animated Roll-Call Ring
   const boardCenter = stageUVToScreen(BOARDROOM_CENTER_UV[skin], camera, vpW, vpH);
@@ -1465,6 +1484,41 @@ function renderStitchIllustratedStage(
         ctx.imageSmoothingEnabled = !isPixel;
         ctx.drawImage(chairImg, -chairW * 0.5, -chairH, chairW, chairH);
         ctx.restore();
+      }
+
+      // 4) Every employee carries their sleek personal Stitch laptop when walking around HQ
+      //    and opens it in front of them at the Grand Boardroom table
+      if (isMoving || !isSeated) {
+        const carryImg = getCachedLaptopImage(skin, 'carry');
+        if (carryImg && carryImg.naturalHeight > 0) {
+          const lw = (isPixel ? 13 : 14) * charScale;
+          const lh = lw / (carryImg.naturalWidth / carryImg.naturalHeight);
+          ctx.save();
+          ctx.translate(
+            cx + (facingLeft ? -6.2 : 6.2) * charScale,
+            cy + seatSinkY - spriteH * 0.36
+          );
+          ctx.rotate((facingLeft ? -0.35 : 0.35) + tilt * 0.6);
+          ctx.scale(facingLeft ? -1 : 1, 1);
+          ctx.imageSmoothingEnabled = !isPixel;
+          ctx.drawImage(carryImg, -lw * 0.5, -lh * 0.5, lw, lh);
+          ctx.restore();
+        }
+      } else if (isVoting) {
+        const boardLaptop = getCachedLaptopImage(skin, backView ? 'open-screen' : 'open-back');
+        if (boardLaptop && boardLaptop.naturalHeight > 0) {
+          const lw = (isPixel ? 17 : 18) * charScale;
+          const lh = lw / (boardLaptop.naturalWidth / boardLaptop.naturalHeight);
+          ctx.save();
+          ctx.translate(
+            cx + (facingLeft ? -9.5 : 9.5) * charScale,
+            cy + seatSinkY - spriteH * 0.28
+          );
+          ctx.scale(facingLeft ? 1 : -1, 1);
+          ctx.imageSmoothingEnabled = !isPixel;
+          ctx.drawImage(boardLaptop, -lw * 0.5, -lh * 0.5, lw, lh);
+          ctx.restore();
+        }
       }
 
       // Subtle active-work monitor glow when executing a real operational task
