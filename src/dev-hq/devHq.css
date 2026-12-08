@@ -699,4 +699,9 @@
   .devhq-textarea {
     font-size: 16px;
   }
+  .devhq-shell .cbt-cloud-fab {
+    top: 158px !important;
+    right: 10px !important;
+    bottom: auto !important;
+  }
 }

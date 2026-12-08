@@ -1,0 +1,449 @@
+<!DOCTYPE html>
+
+<html lang="en"><head>
+<meta charset="utf-8"/>
+<meta content="width=device-width, initial-scale=1.0" name="viewport"/>
+<title>Autonomous HQ — 3D Miniature Figurine Asset Sheet</title>
+<link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&amp;display=swap" rel="stylesheet"/>
+<link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&amp;display=swap" rel="stylesheet"/>
+<script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+<script id="tailwind-config">
+    tailwind.config = {
+      darkMode: "class",
+      theme: {
+        extend: {
+          "colors": {
+            "inverse-on-surface": "#f4f0ef",
+            "on-secondary-fixed": "#1b1b1e",
+            "surface-container-low": "#f7f3f2",
+            "on-surface-variant": "#46464a",
+            "dark-elevated": "#1C1C1F",
+            "atelier-sand": "#D8C3A5",
+            "atelier-ink-light": "#1D1C1A",
+            "atelier-packshot": "#F7F7F5",
+            "surface-variant": "#e5e2e1",
+            "on-error-container": "#93000a",
+            "atelier-cyclorama": "#F4F0E8",
+            "muted": "#6E6E73",
+            "background": "#fdf8f8",
+            "info-surface": "#EFF6FF",
+            "on-secondary-container": "#626265",
+            "surface-bright": "#fdf8f8",
+            "on-secondary-fixed-variant": "#464649",
+            "primary-fixed": "#e4e2e4",
+            "error": "#ba1a1a",
+            "on-background": "#1c1b1b",
+            "dark-ink": "#F5F5F7",
+            "surface-container": "#f1edec",
+            "tertiary-fixed-dim": "#cec4c2",
+            "primary-container": "#1d1d1f",
+            "on-primary-fixed": "#1b1b1d",
+            "primary-fixed-dim": "#c8c6c8",
+            "success-surface": "#ECFDF5",
+            "success": "#065F46",
+            "tertiary-fixed": "#ebe0de",
+            "surface-tertiary": "#E8E8ED",
+            "dark-canvas": "#000000",
+            "outline": "#77767b",
+            "inverse-primary": "#c8c6c8",
+            "dark-surface": "#161618",
+            "dark-muted": "#AEAEB2",
+            "on-primary": "#ffffff",
+            "surface-dim": "#ddd9d9",
+            "inverse-surface": "#313030",
+            "canvas": "#FAFBFD",
+            "tertiary": "#040302",
+            "on-tertiary": "#ffffff",
+            "info": "#1D4ED8",
+            "secondary-container": "#e1dfe2",
+            "outline-variant": "#c7c6ca",
+            "on-tertiary-fixed-variant": "#4c4544",
+            "danger-surface": "#FEF2F2",
+            "on-tertiary-container": "#8c8382",
+            "surface-tint": "#5f5e60",
+            "on-tertiary-fixed": "#1f1a19",
+            "error-container": "#ffdad6",
+            "secondary-fixed": "#e4e2e5",
+            "primary": "#030304",
+            "secondary": "#5e5e61",
+            "tertiary-container": "#211c1b",
+            "on-primary-container": "#868587",
+            "on-primary-fixed-variant": "#474649",
+            "surface": "#F5F5F7",
+            "secondary-fixed-dim": "#c7c6c9",
+            "danger": "#B91C1C",
+            "surface-container-high": "#ebe7e7",
+            "on-surface": "#1c1b1b",
+            "surface-container-highest": "#e5e2e1",
+            "surface-container-lowest": "#ffffff",
+            "on-secondary": "#ffffff",
+            "on-error": "#ffffff",
+            "atelier-obsidian": "#141413"
+          },
+          "borderRadius": {
+            "DEFAULT": "0.25rem",
+            "lg": "0.5rem",
+            "xl": "0.75rem",
+            "full": "9999px"
+          },
+          "spacing": {
+            "space-sm": "8px",
+            "space-lg": "24px",
+            "2xl": "40px",
+            "lg": "24px",
+            "space-xl": "32px",
+            "touch": "48px",
+            "space-xs": "4px",
+            "gutter": "16px",
+            "space-md": "16px",
+            "sm": "8px",
+            "margin": "24px",
+            "xs": "4px",
+            "xl": "32px",
+            "space-2xl": "40px",
+            "md": "16px"
+          },
+          "fontFamily": {
+            "hero": [
+              "\"-apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Pretendard Variable', 'Pretendard', system-ui, sans-serif\""
+            ],
+            "body-md": [
+              "\"-apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Pretendard Variable', 'Pretendard', system-ui, sans-serif\""
+            ],
+            "caption": [
+              "\"-apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Pretendard Variable', 'Pretendard', system-ui, sans-serif\""
+            ],
+            "label-md": [
+              "\"-apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Pretendard Variable', 'Pretendard', system-ui, sans-serif\""
+            ],
+            "headline": [
+              "\"-apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Pretendard Variable', 'Pretendard', system-ui, sans-serif\""
+            ],
+            "kicker-caps": [
+              "\"-apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Pretendard Variable', 'Pretendard', system-ui, sans-serif\""
+            ],
+            "screen-title": [
+              "\"-apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Pretendard Variable', 'Pretendard', system-ui, sans-serif\""
+            ],
+            "mono-metric": [
+              "\"'JetBrains Mono', 'SFMono-Regular', Menlo, Consolas, ui-monospace, monospace\""
+            ]
+          },
+          "fontSize": {
+            "hero": [
+              "2.25rem",
+              {
+                "lineHeight": "1.08",
+                "letterSpacing": "-0.034em",
+                "fontWeight": "750"
+              }
+            ],
+            "body-md": [
+              "0.9375rem",
+              {
+                "lineHeight": "1.48",
+                "letterSpacing": "-0.014em",
+                "fontWeight": "500"
+              }
+            ],
+            "caption": [
+              "0.78rem",
+              {
+                "lineHeight": "1.42",
+                "letterSpacing": "-0.008em",
+                "fontWeight": "540"
+              }
+            ],
+            "label-md": [
+              "0.8125rem",
+              {
+                "lineHeight": "1.4",
+                "letterSpacing": "-0.01em",
+                "fontWeight": "640"
+              }
+            ],
+            "headline": [
+              "1.125rem",
+              {
+                "lineHeight": "1.24",
+                "letterSpacing": "-0.022em",
+                "fontWeight": "680"
+              }
+            ],
+            "kicker-caps": [
+              "0.6875rem",
+              {
+                "lineHeight": "1.2",
+                "letterSpacing": "0.085em",
+                "fontWeight": "700"
+              }
+            ],
+            "screen-title": [
+              "1.75rem",
+              {
+                "lineHeight": "1.12",
+                "letterSpacing": "-0.032em",
+                "fontWeight": "740"
+              }
+            ],
+            "mono-metric": [
+              "0.8125rem",
+              {
+                "lineHeight": "1.3",
+                "letterSpacing": "0em",
+                "fontWeight": "600"
+              }
+            ]
+          }
+        }
+      }
+    }
+  </script>
+</head>
+<body class="bg-surface-container-lowest text-on-surface antialiased min-h-screen flex flex-col">
+<!-- TopNavBar -->
+<header class="sticky top-0 w-full z-50 bg-surface/80 dark:bg-dark-surface/80 backdrop-blur-md shadow-sm dark:shadow-none">
+<div class="flex justify-between items-center w-full px-lg max-w-full mx-auto h-16">
+<div class="flex items-center gap-lg">
+<a class="font-headline text-headline text-primary dark:text-dark-ink tracking-tight font-bold" href="#">Autonomous HQ</a>
+<nav class="hidden md:flex items-center gap-sm">
+<a class="px-md py-sm rounded-lg font-label-md text-label-md text-primary dark:text-dark-ink font-semibold hover:bg-surface-tertiary dark:hover:bg-dark-elevated hover:text-primary dark:hover:text-dark-ink active:scale-[0.98] transition-all duration-200" href="#">Investor Public Showcase</a>
+<a class="px-md py-sm rounded-lg font-label-md text-label-md text-on-surface-variant dark:text-dark-muted hover:bg-surface-tertiary dark:hover:bg-dark-elevated hover:text-primary dark:hover:text-dark-ink active:scale-[0.98] transition-all duration-200" href="#">Chairman Command</a>
+</nav>
+</div>
+<div class="flex items-center gap-md">
+<span class="hidden sm:inline-flex items-center px-md py-xs rounded-full bg-surface-container text-on-surface font-mono-metric text-mono-metric">SEASON 04 · Q3</span>
+<button aria-label="sensors" class="w-touch h-touch flex items-center justify-center rounded-full text-on-surface-variant hover:bg-surface-tertiary hover:text-primary active:scale-[0.98] transition-all duration-200" type="button">
+<span class="material-symbols-outlined">sensors</span>
+</button>
+<button aria-label="lock" class="w-touch h-touch flex items-center justify-center rounded-full text-on-surface-variant hover:bg-surface-tertiary hover:text-primary active:scale-[0.98] transition-all duration-200" type="button">
+<span class="material-symbols-outlined">lock</span>
+</button>
+</div>
+</div>
+</header>
+<!-- Main Gallery Canvas -->
+<main class="flex-1 w-full max-w-[1440px] mx-auto px-lg py-2xl">
+<!-- Minimal Gallery Header -->
+<div class="flex flex-col md:flex-row md:items-end justify-between gap-md mb-2xl">
+<div>
+<p class="font-kicker-caps text-kicker-caps text-muted uppercase mb-xs">ASSET SHEET · 4×4 ROSTER</p>
+<h1 class="font-hero text-hero text-primary">Miniature Figurine Collection</h1>
+</div>
+<div class="flex items-center gap-sm">
+<span class="font-mono-metric text-mono-metric text-on-surface-variant px-md py-xs rounded-full bg-surface">16 / 16 UNITS</span>
+</div>
+</div>
+<!-- 4x4 Grid -->
+<section class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-lg">
+<!-- 01. anchor -->
+<article class="bg-surface-container-lowest border border-outline-variant/40 rounded-xl p-lg flex flex-col justify-between transition-all duration-200 hover:border-outline">
+<div class="w-full aspect-[3/4] bg-surface-container-lowest flex items-center justify-center overflow-hidden mb-md">
+<img class="w-full h-full object-contain" data-alt="A full-body head-to-toe standing 2.5D matte porcelain-clay architectural diorama figurine of a Korean startup CEO named anchor, wearing a tailored charcoal double-breasted blazer, crisp trousers, and swept black hair. Isolated centered on a pure solid flat #FFFFFF white background with zero pedestal, zero floor shadow, and zero room props, lit by soft, even studio gallery lighting." src="https://lh3.googleusercontent.com/aida-public/AB6AXuAv0yqDSsl8fTKdv2Wpv_AAm6Fw9yGDxmgIG5Y983kl-JtWcj1LytcuNfJvQAFAgEtV_ruJjaQ3vo4rDxVhWAjfoRlKhnQKSJDK5_tU44QwGEorBS2jv1LZKucJHdYehj_nKX-HKhjVbkeynhK4HCKqOODolufkjkYpj_fL9_gobLsvfLiPxXogs7TspKm44iHLFWHf7mqTLqHnK1HQTUyaRHNFTr5CLaX8Mn8GUPQBEYa-8e2O7hPOQEWv_rzHQ7Y"/>
+</div>
+<div class="pt-sm border-t border-outline-variant/25 flex items-baseline justify-between gap-sm">
+<div>
+<h2 class="font-headline text-headline text-primary">anchor</h2>
+<p class="font-caption text-caption text-muted">CEO · charcoal double-breasted blazer, swept black hair</p>
+</div>
+<span class="font-mono-metric text-mono-metric text-on-surface-variant shrink-0">01</span>
+</div>
+</article>
+<!-- 02. mirror -->
+<article class="bg-surface-container-lowest border border-outline-variant/40 rounded-xl p-lg flex flex-col justify-between transition-all duration-200 hover:border-outline">
+<div class="w-full aspect-[3/4] bg-surface-container-lowest flex items-center justify-center overflow-hidden mb-md">
+<img class="w-full h-full object-contain" data-alt="A full-body head-to-toe standing 2.5D matte porcelain-clay architectural diorama figurine of a Korean startup ARO named mirror, wearing a tailored ivory lapel trench blazer, sleek dark bob haircut, and delicate rimless glasses. Isolated centered on a pure solid flat #FFFFFF white background with zero pedestal, zero floor shadow, and zero room props, lit by soft, even studio gallery lighting." src="https://lh3.googleusercontent.com/aida-public/AB6AXuDZqvd4wkENCexfcqFkM1pJdEEMFlvawd1LACX2sXEkUWW7KxeZcySd8yaWzAYXOJGflzp-qLLwQR2nvR_UhU5AIn0TUF2r_jQTHbjBkyiCu-yFV9iN1FUpDP35QskSaChvCtL6L8vpd6VQmo2MUU2WvjvjMi30XyZM6WKrA8GDEUqqmqOcv6hgREB-SE1Btq1HN0CgpIp6w2ZV_IasU8uahD3NTRRm2ZlonESDIPiOkKDfp9zPu9FCQSMVjYiLajQ"/>
+</div>
+<div class="pt-sm border-t border-outline-variant/25 flex items-baseline justify-between gap-sm">
+<div>
+<h2 class="font-headline text-headline text-primary">mirror</h2>
+<p class="font-caption text-caption text-muted">ARO · ivory lapel trench blazer, sleek dark bob, rimless glasses</p>
+</div>
+<span class="font-mono-metric text-mono-metric text-on-surface-variant shrink-0">02</span>
+</div>
+</article>
+<!-- 03. forge -->
+<article class="bg-surface-container-lowest border border-outline-variant/40 rounded-xl p-lg flex flex-col justify-between transition-all duration-200 hover:border-outline">
+<div class="w-full aspect-[3/4] bg-surface-container-lowest flex items-center justify-center overflow-hidden mb-md">
+<img class="w-full h-full object-contain" data-alt="A full-body head-to-toe standing 2.5D matte porcelain-clay architectural diorama figurine of a Korean startup CTO named forge, wearing a tailored charcoal mockneck blazer, dark trousers, and neat dark hair. Isolated centered on a pure solid flat #FFFFFF white background with zero pedestal, zero floor shadow, and zero room props, lit by soft, even studio gallery lighting." src="https://lh3.googleusercontent.com/aida-public/AB6AXuBLrO-CxpT8xSzdBqcRZX98xDCR6KouJtktM9WUtJDoIyYdjT_XNi18-drAo3_XOnpAtU9fxgF51hxXkMSMC7KtArMA5tqt3l5UOpU-ciTfOjFGe-4T_FU0WbDUPSwvtNWc8bah8T6TpTf7LKyRwOpQOc5rk58Qg4r3512aLyD-JGb3Y7hXU9l9jz_f-h9-q0-KO8lcA6lO6FY8rUy1wA5_KS_-DdpZVAtoR8AzcditzfbPzyRhR411a38IPPhNaiQ"/>
+</div>
+<div class="pt-sm border-t border-outline-variant/25 flex items-baseline justify-between gap-sm">
+<div>
+<h2 class="font-headline text-headline text-primary">forge</h2>
+<p class="font-caption text-caption text-muted">CTO · charcoal mockneck blazer, neat dark hair</p>
+</div>
+<span class="font-mono-metric text-mono-metric text-on-surface-variant shrink-0">03</span>
+</div>
+</article>
+<!-- 04. prism -->
+<article class="bg-surface-container-lowest border border-outline-variant/40 rounded-xl p-lg flex flex-col justify-between transition-all duration-200 hover:border-outline">
+<div class="w-full aspect-[3/4] bg-surface-container-lowest flex items-center justify-center overflow-hidden mb-md">
+<img class="w-full h-full object-contain" data-alt="A full-body head-to-toe standing 2.5D matte porcelain-clay architectural diorama figurine of a Korean startup Design lead named prism, wearing a tailored linen ivory cardigan, minimalist monochrome trousers, and platinum hair. Isolated centered on a pure solid flat #FFFFFF white background with zero pedestal, zero floor shadow, and zero room props, lit by soft, even studio gallery lighting." src="https://lh3.googleusercontent.com/aida-public/AB6AXuBTRHeDJZFACzDWgOM4xqjfURrPc0Wd6rIDS0k1fPIHthCu4vZfUh6UBsRygDAejNANpqsYn73mm8Ng_Wv6N20qSkpFzpzy7Tb5ZPFdWy0msuhlhld2evYl_e1emhR0tbJCHdvKwP5XRUmq8ehP-Fs-_0MreiU3gELML0az-ZdNKqE7fHXUowEH9sLelVSx_gLl-hOI0KhGUDsPxqBu4c75VoZZmLhGt2iNggmzYZ-tpm7ogh8SRtv_Lc5GapE2x8A"/>
+</div>
+<div class="pt-sm border-t border-outline-variant/25 flex items-baseline justify-between gap-sm">
+<div>
+<h2 class="font-headline text-headline text-primary">prism</h2>
+<p class="font-caption text-caption text-muted">Design · linen ivory cardigan, platinum hair</p>
+</div>
+<span class="font-mono-metric text-mono-metric text-on-surface-variant shrink-0">04</span>
+</div>
+</article>
+<!-- 05. aegis -->
+<article class="bg-surface-container-lowest border border-outline-variant/40 rounded-xl p-lg flex flex-col justify-between transition-all duration-200 hover:border-outline">
+<div class="w-full aspect-[3/4] bg-surface-container-lowest flex items-center justify-center overflow-hidden mb-md">
+<img class="w-full h-full object-contain" data-alt="A full-body head-to-toe standing 2.5D matte porcelain-clay architectural diorama figurine of a Korean startup QC specialist named aegis, wearing a tailored slate utility overshirt, monochrome trousers, and minimalist glasses. Isolated centered on a pure solid flat #FFFFFF white background with zero pedestal, zero floor shadow, and zero room props, lit by soft, even studio gallery lighting." src="https://lh3.googleusercontent.com/aida-public/AB6AXuDxr4dEpVnsrvRB5gTlkaWPWX7dvVj6KJgb8iqqTlogFsCKin23quI-KZuu17xe3NoBbbI2_1oYIly0N_h9FFkb1eJrMmJfoNsPsgX6HJ0K3_M9rNzV2vgOQOS4GcbxvdDl-q7mXlRR-Hot0XJo3EM7NggqqxzeSmgspNTyl5qDMq4N6GLG0F5Mc7MJs155n1BO56_fyLktc3A-rt9DsWC55gMioqgWDDox1th1VHjKlEh4BoEUAWVsWgo18TCjQ6k"/>
+</div>
+<div class="pt-sm border-t border-outline-variant/25 flex items-baseline justify-between gap-sm">
+<div>
+<h2 class="font-headline text-headline text-primary">aegis</h2>
+<p class="font-caption text-caption text-muted">QC · slate utility overshirt, glasses</p>
+</div>
+<span class="font-mono-metric text-mono-metric text-on-surface-variant shrink-0">05</span>
+</div>
+</article>
+<!-- 06. canvas -->
+<article class="bg-surface-container-lowest border border-outline-variant/40 rounded-xl p-lg flex flex-col justify-between transition-all duration-200 hover:border-outline">
+<div class="w-full aspect-[3/4] bg-surface-container-lowest flex items-center justify-center overflow-hidden mb-md">
+<img class="w-full h-full object-contain" data-alt="A full-body head-to-toe standing 2.5D matte porcelain-clay architectural diorama figurine of a Korean startup Client lead named canvas, wearing a tailored monochrome knit polo, dark trousers, and sleek studio headphones. Isolated centered on a pure solid flat #FFFFFF white background with zero pedestal, zero floor shadow, and zero room props, lit by soft, even studio gallery lighting." src="https://lh3.googleusercontent.com/aida-public/AB6AXuDz89yiXRIdlKWfr_51TUwSwLxn1MxVHcnk32Kif4m1cEjmfU93wKXO-a7TL9cRarCCFTjcLKfkzyNcvBk6blg6v-uT7ysfaqnjqhTCEoD4jej69d7eJSrIoAr3xK0C7vmDyJi-iDDrmkn-rfwwNcVFV0G0zAW-gCOmcsF0nYeunxS0g1uC9zTvtKxgNk-DsW7RGzCLRztLBcPNF9tdemCjfDrY5A-8wegNj26tSGnSoYmKc8RmQDnsKGaxhyAO3Xc"/>
+</div>
+<div class="pt-sm border-t border-outline-variant/25 flex items-baseline justify-between gap-sm">
+<div>
+<h2 class="font-headline text-headline text-primary">canvas</h2>
+<p class="font-caption text-caption text-muted">Client · monochrome knit polo, studio headphones</p>
+</div>
+<span class="font-mono-metric text-mono-metric text-on-surface-variant shrink-0">06</span>
+</div>
+</article>
+<!-- 07. vault -->
+<article class="bg-surface-container-lowest border border-outline-variant/40 rounded-xl p-lg flex flex-col justify-between transition-all duration-200 hover:border-outline">
+<div class="w-full aspect-[3/4] bg-surface-container-lowest flex items-center justify-center overflow-hidden mb-md">
+<img class="w-full h-full object-contain" data-alt="A full-body head-to-toe standing 2.5D matte porcelain-clay architectural diorama figurine of a Korean startup Backend engineer named vault, wearing a tailored jet-black high-collar jacket and dark monochrome trousers. Isolated centered on a pure solid flat #FFFFFF white background with zero pedestal, zero floor shadow, and zero room props, lit by soft, even studio gallery lighting." src="https://lh3.googleusercontent.com/aida-public/AB6AXuDDr7iPH02EeW-6SnITcAIIcz75rpbJ35UJDFg9yIAyn1r9rVfnMiN4y6u7xH4Z-xh5IO4e8mLaDB7G4QfrV3Lg93PzK4Zv_p2rVmbxXyFJNNEDFdWc8LFjpJ1sDByqKG_neVAGI11fUEHz2pXgiRYnbXjVQFuS-Ivmw6EFGkBShpf1ZbqhVkFyxNjUEo5GC-Z5IqhVgDHFz4rVWRYHWDN5BX5bAbC_DIVxjCSEWxQVvhoJ9gTrme1MCbdMtDB3nP0"/>
+</div>
+<div class="pt-sm border-t border-outline-variant/25 flex items-baseline justify-between gap-sm">
+<div>
+<h2 class="font-headline text-headline text-primary">vault</h2>
+<p class="font-caption text-caption text-muted">Backend · jet-black high-collar jacket</p>
+</div>
+<span class="font-mono-metric text-mono-metric text-on-surface-variant shrink-0">07</span>
+</div>
+</article>
+<!-- 08. voxel -->
+<article class="bg-surface-container-lowest border border-outline-variant/40 rounded-xl p-lg flex flex-col justify-between transition-all duration-200 hover:border-outline">
+<div class="w-full aspect-[3/4] bg-surface-container-lowest flex items-center justify-center overflow-hidden mb-md">
+<img class="w-full h-full object-contain" data-alt="A full-body head-to-toe standing 2.5D matte porcelain-clay architectural diorama figurine of a Korean startup 3D artist named voxel, wearing a tailored heather-grey hooded workshirt and clean monochrome trousers. Isolated centered on a pure solid flat #FFFFFF white background with zero pedestal, zero floor shadow, and zero room props, lit by soft, even studio gallery lighting." src="https://lh3.googleusercontent.com/aida-public/AB6AXuBPST8gn3ogfFP-410yzWhyqI4pgkZCKna4XBiklD_x7NReAaCdiBzk3lO_S3JwKvsPZ1a38OFXheQ36vjAjeEmuUA4IfBExRCHWo2l33hyX7PNSS1Uav6wNyVntULAKPWKz5lE9cK0g3Ko8ubDM0A6IlR5m4tSFMb_qRQ1oT-tkT0ZG2UW3wKO7RD6f3a0zH2wnqRvRjj1Xt6AnvlnAK6wEy4-iVTmLcjz0gXgEB_nlDjLxzXc-oPN97han3VVXNQ"/>
+</div>
+<div class="pt-sm border-t border-outline-variant/25 flex items-baseline justify-between gap-sm">
+<div>
+<h2 class="font-headline text-headline text-primary">voxel</h2>
+<p class="font-caption text-caption text-muted">3D · heather-grey hooded workshirt</p>
+</div>
+<span class="font-mono-metric text-mono-metric text-on-surface-variant shrink-0">08</span>
+</div>
+</article>
+<!-- 09. ledger -->
+<article class="bg-surface-container-lowest border border-outline-variant/40 rounded-xl p-lg flex flex-col justify-between transition-all duration-200 hover:border-outline">
+<div class="w-full aspect-[3/4] bg-surface-container-lowest flex items-center justify-center overflow-hidden mb-md">
+<img class="w-full h-full object-contain" data-alt="A full-body head-to-toe standing 2.5D matte porcelain-clay architectural diorama figurine of a Korean startup Finance lead named ledger, wearing a tailored pinstripe graphite waistcoat over a crisp shirt, trousers, and glasses. Isolated centered on a pure solid flat #FFFFFF white background with zero pedestal, zero floor shadow, and zero room props, lit by soft, even studio gallery lighting." src="https://lh3.googleusercontent.com/aida-public/AB6AXuB1MW-4ltVWiwLCKNK0C5zGCDsMh8018uVIllvTFoKo4B6sikzm1K4Hk0R0zRE-szcSrav_IBz0jIYntJV8gHlCwg6BI2scmS4PMqGoqgUq9w97zpcHt4KogRW4CkGPwqcmxOhubbrn9tPs3HosN7e-2v9ceUO4go2vMGAku_MQ6koRrw9f-nkZpKRAxn5n_MzueO_DBMJ8IOfeHBCdZqHrwIKUN4yOLFyoxjwhd4c8IbqGv-Ift63xzpJzmxgXmG0"/>
+</div>
+<div class="pt-sm border-t border-outline-variant/25 flex items-baseline justify-between gap-sm">
+<div>
+<h2 class="font-headline text-headline text-primary">ledger</h2>
+<p class="font-caption text-caption text-muted">Finance · pinstripe graphite waistcoat, glasses</p>
+</div>
+<span class="font-mono-metric text-mono-metric text-on-surface-variant shrink-0">09</span>
+</div>
+</article>
+<!-- 10. conduit -->
+<article class="bg-surface-container-lowest border border-outline-variant/40 rounded-xl p-lg flex flex-col justify-between transition-all duration-200 hover:border-outline">
+<div class="w-full aspect-[3/4] bg-surface-container-lowest flex items-center justify-center overflow-hidden mb-md">
+<img class="w-full h-full object-contain" data-alt="A full-body head-to-toe standing 2.5D matte porcelain-clay architectural diorama figurine of a Korean startup Security lead named conduit, wearing a tailored midnight turtleneck suit in deep monochrome tones. Isolated centered on a pure solid flat #FFFFFF white background with zero pedestal, zero floor shadow, and zero room props, lit by soft, even studio gallery lighting." src="https://lh3.googleusercontent.com/aida-public/AB6AXuCWhohVdDvQ9K7XPKx0LD3kIQqmBsrfmfoaP-ib_LnI5t3gGbiPGXVKVn0OBvZ9Pg72vtSJ9YgOFkCOp0axcnzFLV4QWOhKUDQmu2XXo_wrjZ8jvLcRtYo9tRET3sgfPTZO2ObGUJ5jSkpSvaAEHxxsJB3TpOEQAdIvzG8kNEIIgPZmd0oZkWYaZ8vhGAoc8c-OykNGmU9UF0pmwuLAkMHb_Zy1I6ukLU-pZri-Cy09HwXk6uDKHsrmdv3zS6nRbBU"/>
+</div>
+<div class="pt-sm border-t border-outline-variant/25 flex items-baseline justify-between gap-sm">
+<div>
+<h2 class="font-headline text-headline text-primary">conduit</h2>
+<p class="font-caption text-caption text-muted">Security · midnight turtleneck suit</p>
+</div>
+<span class="font-mono-metric text-mono-metric text-on-surface-variant shrink-0">10</span>
+</div>
+</article>
+<!-- 11. runway -->
+<article class="bg-surface-container-lowest border border-outline-variant/40 rounded-xl p-lg flex flex-col justify-between transition-all duration-200 hover:border-outline">
+<div class="w-full aspect-[3/4] bg-surface-container-lowest flex items-center justify-center overflow-hidden mb-md">
+<img class="w-full h-full object-contain" data-alt="A full-body head-to-toe standing 2.5D matte porcelain-clay architectural diorama figurine of a Korean startup Treasury lead named runway, wearing a tailored light stone jacket and minimalist monochrome trousers. Isolated centered on a pure solid flat #FFFFFF white background with zero pedestal, zero floor shadow, and zero room props, lit by soft, even studio gallery lighting." src="https://lh3.googleusercontent.com/aida-public/AB6AXuBkwOphMiwyq2mFNkoGxgByjJs9bKCIt7b2ztFSitApNiK-cKuH6SWUzTw4UJ2_vJ4JWlbdWrhbBarYVBeUmQD2sLpst3m7jJ0lc5zgFnPvATCyP5NsiizeiMAqxhStSfF6qx8uyh448prmLSixvChPxuOeErZTIXZ0XPR7Tlv4k95sH0zjqtNMAa_TOPOKuiCVJRonDvq520hOfW5kWdHUWHTxCaYUqPX6B0JMWzpE0a9Ek7fTUCvBba5ZroZrDrE"/>
+</div>
+<div class="pt-sm border-t border-outline-variant/25 flex items-baseline justify-between gap-sm">
+<div>
+<h2 class="font-headline text-headline text-primary">runway</h2>
+<p class="font-caption text-caption text-muted">Treasury · light stone tailored jacket</p>
+</div>
+<span class="font-mono-metric text-mono-metric text-on-surface-variant shrink-0">11</span>
+</div>
+</article>
+<!-- 12. pulse -->
+<article class="bg-surface-container-lowest border border-outline-variant/40 rounded-xl p-lg flex flex-col justify-between transition-all duration-200 hover:border-outline">
+<div class="w-full aspect-[3/4] bg-surface-container-lowest flex items-center justify-center overflow-hidden mb-md">
+<img class="w-full h-full object-contain" data-alt="A full-body head-to-toe standing 2.5D matte porcelain-clay architectural diorama figurine of a Korean startup Marketing lead named pulse, wearing a tailored monochrome bomber jacket and dark tailored trousers. Isolated centered on a pure solid flat #FFFFFF white background with zero pedestal, zero floor shadow, and zero room props, lit by soft, even studio gallery lighting." src="https://lh3.googleusercontent.com/aida-public/AB6AXuAlXCVscQgIH-GKQ1qppggibWW9jVCUr4sL6nxLz19QBR194zXzoAcf10iKMX63hK2gmTmSAaXDVmeYUsP1IQ9vrT6omAuCdkVjeGrvUoWz2qVPGnCqoF_n14MTlgQiPeB3yd6uMYlU_4tZb1jpaMVdrRIbIJm4dAjSH5OpC0EFmi5Bx7UHMzMgjhGmgXMbUO-W7f_juK9iax0DvyjbWVU5I6FLZRxa7PgWIv1aUKG9WkjaPgbMUg0_g_5ETISaIJ8"/>
+</div>
+<div class="pt-sm border-t border-outline-variant/25 flex items-baseline justify-between gap-sm">
+<div>
+<h2 class="font-headline text-headline text-primary">pulse</h2>
+<p class="font-caption text-caption text-muted">Marketing · monochrome bomber</p>
+</div>
+<span class="font-mono-metric text-mono-metric text-on-surface-variant shrink-0">12</span>
+</div>
+</article>
+<!-- 13. bridge -->
+<article class="bg-surface-container-lowest border border-outline-variant/40 rounded-xl p-lg flex flex-col justify-between transition-all duration-200 hover:border-outline">
+<div class="w-full aspect-[3/4] bg-surface-container-lowest flex items-center justify-center overflow-hidden mb-md">
+<img class="w-full h-full object-contain" data-alt="A full-body head-to-toe standing 2.5D matte porcelain-clay architectural diorama figurine of a Korean startup Sales lead named bridge, wearing a tailored slate cardigan layered over a crisp white shirt and dark trousers. Isolated centered on a pure solid flat #FFFFFF white background with zero pedestal, zero floor shadow, and zero room props, lit by soft, even studio gallery lighting." src="https://lh3.googleusercontent.com/aida-public/AB6AXuADa3XAppd9d6xtgCSPq3E-9bdolEJh4zikXe3oBJw5vEhMjOFP4E6uub2i7iJEqq8nMCKYjyMUZMPlJzqyafVKMYIEuQAqdBOyVWy5wxl5qR2yBQSi7Uv6Yz6uJZxkNlxoT_pRIZCYeEfImsd-uXudawkGhe_7o5ptDLBKAjUoLBeboqT1PYM2TgjxOTzZ6MS_DnAQ6CuWHLLpNVkRIL1RHwgTOrSa_JdRee8Tea7xUcOuqNU4Tp8nJKIQfSHiHKA"/>
+</div>
+<div class="pt-sm border-t border-outline-variant/25 flex items-baseline justify-between gap-sm">
+<div>
+<h2 class="font-headline text-headline text-primary">bridge</h2>
+<p class="font-caption text-caption text-muted">Sales · slate cardigan over crisp white shirt</p>
+</div>
+<span class="font-mono-metric text-mono-metric text-on-surface-variant shrink-0">13</span>
+</div>
+</article>
+<!-- 14. spark -->
+<article class="bg-surface-container-lowest border border-outline-variant/40 rounded-xl p-lg flex flex-col justify-between transition-all duration-200 hover:border-outline">
+<div class="w-full aspect-[3/4] bg-surface-container-lowest flex items-center justify-center overflow-hidden mb-md">
+<img class="w-full h-full object-contain" data-alt="A full-body head-to-toe standing 2.5D matte porcelain-clay architectural diorama figurine of a Korean startup AI Eval specialist named spark, wearing a tailored stone-grey merino crewneck sweater and clean monochrome trousers. Isolated centered on a pure solid flat #FFFFFF white background with zero pedestal, zero floor shadow, and zero room props, lit by soft, even studio gallery lighting." src="https://lh3.googleusercontent.com/aida-public/AB6AXuBRnozKuZMyMgVt68vUupakmTmA70FpxHUOGyz_mQMJnznKp038tgFb0Mw1jMAdDud0OvLpNXicYAD7l3mxlEwzkTaO-AGWO0bCPX4KpQhZ3VOM81h5c92jqq3LMMO009EQOYvGGNCOCuAIblQYVTjibFadsGEkcUQn6VvgIauNrsR4ZJQo8daRJTWS1025V8nqhStbcy4tsHgaFsJPeWfoazZcAFwsILHDSGcmG0G2630ZtmVyJeiJAWYGfriM1sc"/>
+</div>
+<div class="pt-sm border-t border-outline-variant/25 flex items-baseline justify-between gap-sm">
+<div>
+<h2 class="font-headline text-headline text-primary">spark</h2>
+<p class="font-caption text-caption text-muted">AI Eval · stone-grey merino crewneck</p>
+</div>
+<span class="font-mono-metric text-mono-metric text-on-surface-variant shrink-0">14</span>
+</div>
+</article>
+<!-- 15. weaver -->
+<article class="bg-surface-container-lowest border border-outline-variant/40 rounded-xl p-lg flex flex-col justify-between transition-all duration-200 hover:border-outline">
+<div class="w-full aspect-[3/4] bg-surface-container-lowest flex items-center justify-center overflow-hidden mb-md">
+<img class="w-full h-full object-contain" data-alt="A full-body head-to-toe standing 2.5D matte porcelain-clay architectural diorama figurine of a Korean startup Talent lead named weaver, wearing a tailored charcoal mandarin vest over a minimalist shirt and dark trousers. Isolated centered on a pure solid flat #FFFFFF white background with zero pedestal, zero floor shadow, and zero room props, lit by soft, even studio gallery lighting." src="https://lh3.googleusercontent.com/aida-public/AB6AXuBZVBXnjCZeNZc0cuwCNxmhKnFS8tdX1raEoaCIFQkWDR76syv_2qwvuw6AaDyypx8hfMena09e0udIuTUm06nVajrq5hDuO2EBSKsVA8FVa_0z_Cad83BqbSqthhsk2NINlRPGMmq-nVsCD5mdFDWGyKRWKVXC4dp-ohnn5R_OTaY4BEQhnO4ccRYMgdx5Jar402oxhTFGDdYjea-2_1jZtdfTqlwmqFYuigaparsZ3MMDTSioJXHi0cTgtAnB0ko"/>
+</div>
+<div class="pt-sm border-t border-outline-variant/25 flex items-baseline justify-between gap-sm">
+<div>
+<h2 class="font-headline text-headline text-primary">weaver</h2>
+<p class="font-caption text-caption text-muted">Talent · charcoal mandarin vest</p>
+</div>
+<span class="font-mono-metric text-mono-metric text-on-surface-variant shrink-0">15</span>
+</div>
+</article>
+<!-- 16. gavel -->
+<article class="bg-surface-container-lowest border border-outline-variant/40 rounded-xl p-lg flex flex-col justify-between transition-all duration-200 hover:border-outline">
+<div class="w-full aspect-[3/4] bg-surface-container-lowest flex items-center justify-center overflow-hidden mb-md">
+<img class="w-full h-full object-contain" data-alt="A full-body head-to-toe standing 2.5D matte porcelain-clay architectural diorama figurine of a Korean startup Audit lead named gavel, wearing a tailored double-breasted onyx suit with salt-and-pepper hair. Isolated centered on a pure solid flat #FFFFFF white background with zero pedestal, zero floor shadow, and zero room props, lit by soft, even studio gallery lighting." src="https://lh3.googleusercontent.com/aida-public/AB6AXuA1pxxpCLsB_nlkf4Sq4hT6EIrB4FAIaO1xdwCJ9SbAuhOTClyfMyLtmzow41_AjZTtDZaAALj6fDDRnNvJK9PDbnB5bvRjDM-AAhYy4pXBlE5MQmdSM7sN-YtvHlhaoGObYUVMdp-u6L6MBjEUnRyINT9H8dlS3tvwLvc_iRNqi5ApZohfaeHRTXgg4LaCx9G9KyBQqefdjC9_pPfNfkSGaJQy536cHpYnMiRTtmGPtFZTFWZYfRxp7qG08iyMu58"/>
+</div>
+<div class="pt-sm border-t border-outline-variant/25 flex items-baseline justify-between gap-sm">
+<div>
+<h2 class="font-headline text-headline text-primary">gavel</h2>
+<p class="font-caption text-caption text-muted">Audit · double-breasted onyx suit, salt-and-pepper hair</p>
+</div>
+<span class="font-mono-metric text-mono-metric text-on-surface-variant shrink-0">16</span>
+</div>
+</article>
+</section>
+</main>
+</body></html>

@@ -114,7 +114,7 @@ function inferActorIdsFromCommitMessage(message) {
     return { actorIds: ['dept-ceo-finance', 'dept-ceo-treasury', 'dept-ceo-marketing'], collaboratorId: 'exec-ceo' };
   }
   if (/3d|avatar|vision|cloth|wardrobe/.test(lower)) {
-    return { actorIds: ['dept-cto-3d', 'dept-cto-client'], collaboratorId: 'exec-cto' };
+    return { actorIds: ['dept-cto-3d-ai', 'dept-cto-client'], collaboratorId: 'exec-cto' };
   }
   return { actorIds: ['exec-ceo', 'exec-cto', 'exec-aro'], collaboratorId: 'exec-ceo' };
 }

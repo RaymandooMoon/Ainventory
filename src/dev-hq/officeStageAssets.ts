@@ -21,8 +21,8 @@ export interface StagePointUV {
 }
 
 export const STAGE_IMAGE_URLS: Record<DevHqSkinMode, string> = {
-  'pixel-tycoon': '/assets/dev-hq/stage-pixel-tycoon.webp',
-  'clay-diorama': '/assets/dev-hq/stage-clay-diorama.webp',
+  'pixel-tycoon': '/assets/dev-hq/stage-pixel-empty-v2.webp',
+  'clay-diorama': '/assets/dev-hq/stage-clay-empty-v2.webp',
 };
 
 export function getPortraitUrl(nickname: string, skin: DevHqSkinMode): string {
@@ -34,6 +34,15 @@ export function getPortraitUrl(nickname: string, skin: DevHqSkinMode): string {
   return `/assets/dev-hq/portraits/${folder}/${slug || 'anchor'}.webp`;
 }
 
+export function getSpriteUrl(nickname: string, skin: DevHqSkinMode): string {
+  const slug = String(nickname || '')
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9]/g, '');
+  const folder = skin === 'pixel-tycoon' ? 'pixel' : 'clay';
+  return `/assets/dev-hq/sprites/${folder}/${slug || 'anchor'}.webp`;
+}
+
 // Calibrated to the exact empty ergonomic chairs in unoccupied `stage-pixel-tycoon.webp` (Variant C)
 const PIXEL_DESK_ANCHORS: Record<string, StagePointUV> = {
   // Executive Triumvirate (upper-left warm wood executive suite)
@@ -41,7 +50,7 @@ const PIXEL_DESK_ANCHORS: Record<string, StagePointUV> = {
   'exec-aro': { u: 0.245, v: 0.195 },
   'exec-cto': { u: 0.295, v: 0.205 },
   // CTO 6 Departments (right dark charcoal 3D Fashion Atelier & engineering desks)
-  'dept-cto-3d': { u: 0.665, v: 0.455 },
+  'dept-cto-3d-ai': { u: 0.665, v: 0.455 },
   'dept-cto-stitch': { u: 0.745, v: 0.605 },
   'dept-cto-client': { u: 0.798, v: 0.585 },
   'dept-cto-backend': { u: 0.875, v: 0.515 },
@@ -65,7 +74,7 @@ const CLAY_DESK_ANCHORS: Record<string, StagePointUV> = {
   'exec-aro': { u: 0.468, v: 0.198 },
   'exec-cto': { u: 0.540, v: 0.160 },
   // CTO 6 Departments (left fashion atelier + right dual-monitor engineering wing)
-  'dept-cto-3d': { u: 0.188, v: 0.490 },
+  'dept-cto-3d-ai': { u: 0.188, v: 0.490 },
   'dept-cto-stitch': { u: 0.262, v: 0.520 },
   'dept-cto-client': { u: 0.728, v: 0.410 },
   'dept-cto-backend': { u: 0.792, v: 0.370 },
@@ -108,49 +117,193 @@ export function getBoardroomSeatUV(draftOrder: number, skin: DevHqSkinMode): Sta
   };
 }
 
+interface NavNode {
+  id: string;
+  u: number;
+  v: number;
+  neighbors: readonly string[];
+}
+
+// Architectural doorway & corridor waypoints for `stage-pixel-empty-v2.webp` (zero wall clipping)
+const PIXEL_NAV_NODES: ReadonlyArray<NavNode> = [
+  { id: 'CORR_NW', u: 0.355, v: 0.345, neighbors: ['DOOR_EXEC', 'CORR_BOARD'] },
+  { id: 'DOOR_EXEC', u: 0.310, v: 0.300, neighbors: ['CORR_NW'] },
+  { id: 'CORR_BOARD', u: 0.415, v: 0.385, neighbors: ['CORR_NW', 'DOOR_BOARD', 'CORR_MID'] },
+  { id: 'DOOR_BOARD', u: 0.455, v: 0.305, neighbors: ['CORR_BOARD'] },
+  { id: 'CORR_MID', u: 0.495, v: 0.460, neighbors: ['CORR_BOARD', 'DOOR_CEO_WING', 'CORR_CTO_DOOR'] },
+  { id: 'DOOR_CEO_WING', u: 0.445, v: 0.515, neighbors: ['CORR_MID', 'AISLE_CEO_LEFT', 'AISLE_ARO'] },
+  { id: 'AISLE_CEO_LEFT', u: 0.275, v: 0.665, neighbors: ['DOOR_CEO_WING', 'AISLE_ARO'] },
+  { id: 'AISLE_ARO', u: 0.365, v: 0.650, neighbors: ['DOOR_CEO_WING', 'AISLE_CEO_LEFT'] },
+  { id: 'CORR_CTO_DOOR', u: 0.585, v: 0.545, neighbors: ['CORR_MID', 'DOOR_CTO_WING', 'CORR_SE'] },
+  { id: 'DOOR_CTO_WING', u: 0.625, v: 0.510, neighbors: ['CORR_CTO_DOOR', 'AISLE_CTO_ENG'] },
+  { id: 'AISLE_CTO_ENG', u: 0.785, v: 0.555, neighbors: ['DOOR_CTO_WING'] },
+  { id: 'CORR_SE', u: 0.660, v: 0.620, neighbors: ['CORR_CTO_DOOR', 'DOOR_ESPRESSO'] },
+  { id: 'DOOR_ESPRESSO', u: 0.560, v: 0.720, neighbors: ['CORR_SE'] },
+];
+
+// Architectural doorway, hallway & staircase waypoints for `stage-clay-empty-v2.webp` (zero wall clipping)
+const CLAY_NAV_NODES: ReadonlyArray<NavNode> = [
+  { id: 'CLAY_UPPER_HALL', u: 0.565, v: 0.255, neighbors: ['CLAY_BOARD_DOOR', 'CLAY_ATELIER_DOOR'] },
+  { id: 'CLAY_ATELIER_DOOR', u: 0.340, v: 0.460, neighbors: ['CLAY_UPPER_HALL', 'CLAY_BOARD_DOOR'] },
+  { id: 'CLAY_BOARD_DOOR', u: 0.605, v: 0.390, neighbors: ['CLAY_UPPER_HALL', 'CLAY_ATELIER_DOOR', 'CLAY_CTO_HALL', 'CLAY_STAIRS_TOP'] },
+  { id: 'CLAY_CTO_HALL', u: 0.675, v: 0.430, neighbors: ['CLAY_BOARD_DOOR', 'CLAY_STAIRS_TOP'] },
+  { id: 'CLAY_STAIRS_TOP', u: 0.640, v: 0.545, neighbors: ['CLAY_BOARD_DOOR', 'CLAY_CTO_HALL', 'CLAY_STAIRS_BOT'] },
+  { id: 'CLAY_STAIRS_BOT', u: 0.720, v: 0.620, neighbors: ['CLAY_STAIRS_TOP', 'CLAY_LOWER_RIGHT', 'CLAY_LOUNGE_HALL'] },
+  { id: 'CLAY_LOWER_RIGHT', u: 0.795, v: 0.650, neighbors: ['CLAY_STAIRS_BOT'] },
+  { id: 'CLAY_LOUNGE_HALL', u: 0.555, v: 0.720, neighbors: ['CLAY_STAIRS_BOT'] },
+];
+
+function getActorHomeWaypointId(actorId: string, skin: DevHqSkinMode): string {
+  if (skin === 'pixel-tycoon') {
+    if (actorId.startsWith('exec-')) return 'DOOR_EXEC';
+    if (actorId.startsWith('dept-cto-')) return actorId === 'dept-cto-3d-ai' ? 'DOOR_CTO_WING' : 'AISLE_CTO_ENG';
+    if (actorId.startsWith('dept-ceo-')) return 'AISLE_CEO_LEFT';
+    return 'AISLE_ARO';
+  }
+  if (actorId.startsWith('exec-')) return 'CLAY_UPPER_HALL';
+  if (actorId === 'dept-cto-3d-ai' || actorId === 'dept-cto-stitch') return 'CLAY_ATELIER_DOOR';
+  if (actorId.startsWith('dept-cto-')) return 'CLAY_CTO_HALL';
+  if (actorId === 'dept-ceo-finance' || actorId === 'dept-ceo-treasury') return 'CLAY_LOWER_RIGHT';
+  return 'CLAY_LOUNGE_HALL';
+}
+
+function findNavWaypoints(startNodeId: string, goalNodeId: string, skin: DevHqSkinMode): StagePointUV[] {
+  const nodes = skin === 'pixel-tycoon' ? PIXEL_NAV_NODES : CLAY_NAV_NODES;
+  const nodeMap = new Map(nodes.map((n) => [n.id, n]));
+  if (startNodeId === goalNodeId) {
+    const n = nodeMap.get(startNodeId);
+    return n ? [{ u: n.u, v: n.v }] : [];
+  }
+  const dist = new Map<string, number>([[startNodeId, 0]]);
+  const prev = new Map<string, string>();
+  const unvisited = new Set(nodes.map((n) => n.id));
+
+  while (unvisited.size > 0) {
+    let bestId: string | null = null;
+    let bestDist = Number.POSITIVE_INFINITY;
+    for (const id of unvisited) {
+      const d = dist.get(id) ?? Number.POSITIVE_INFINITY;
+      if (d < bestDist) {
+        bestDist = d;
+        bestId = id;
+      }
+    }
+    if (!bestId || bestDist === Number.POSITIVE_INFINITY) break;
+    if (bestId === goalNodeId) break;
+    unvisited.delete(bestId);
+
+    const cur = nodeMap.get(bestId);
+    if (!cur) continue;
+    for (const nbId of cur.neighbors) {
+      if (!unvisited.has(nbId)) continue;
+      const nb = nodeMap.get(nbId);
+      if (!nb) continue;
+      const alt = bestDist + Math.hypot(nb.u - cur.u, nb.v - cur.v);
+      if (alt < (dist.get(nbId) ?? Number.POSITIVE_INFINITY)) {
+        dist.set(nbId, alt);
+        prev.set(nbId, bestId);
+      }
+    }
+  }
+
+  const out: StagePointUV[] = [];
+  let walk: string | undefined = goalNodeId;
+  while (walk) {
+    const n = nodeMap.get(walk);
+    if (n) out.push({ u: n.u, v: n.v });
+    if (walk === startNodeId) break;
+    walk = prev.get(walk);
+  }
+  return out.reverse();
+}
+
+function interpolatePolyline(
+  points: readonly StagePointUV[],
+  frac: number
+): { u: number; v: number; facingLeft: boolean } {
+  if (points.length === 0) return { u: 0.5, v: 0.5, facingLeft: false };
+  if (points.length === 1) return { u: points[0].u, v: points[0].v, facingLeft: false };
+
+  const clamped = Math.max(0, Math.min(1, frac));
+  const segLens: number[] = [];
+  let totalLen = 0;
+  for (let i = 0; i < points.length - 1; i += 1) {
+    const d = Math.hypot(points[i + 1].u - points[i].u, points[i + 1].v - points[i].v);
+    segLens.push(d);
+    totalLen += d;
+  }
+  if (totalLen <= 0.0001) {
+    const last = points[points.length - 1];
+    return { u: last.u, v: last.v, facingLeft: false };
+  }
+
+  let targetDist = clamped * totalLen;
+  for (let i = 0; i < segLens.length; i += 1) {
+    const segLen = segLens[i];
+    if (targetDist <= segLen || i === segLens.length - 1) {
+      const t = segLen > 0 ? Math.min(1, targetDist / segLen) : 1;
+      const a = points[i];
+      const b = points[i + 1];
+      return {
+        u: a.u + (b.u - a.u) * t,
+        v: a.v + (b.v - a.v) * t,
+        facingLeft: b.u < a.u,
+      };
+    }
+    targetDist -= segLen;
+  }
+  const last = points[points.length - 1];
+  return { u: last.u, v: last.v, facingLeft: false };
+}
+
+export interface StageActorPose {
+  u: number;
+  v: number;
+  facingLeft: boolean;
+}
+
 /**
- * Computes an actor's live `(u, v)` coordinate on the Stitch stage artwork,
- * smoothly interpolating along their simulation state (desk -> peer / espresso / boardroom).
+ * Computes an actor's live `(u, v)` coordinate and horizontal facing direction on the
+ * unoccupied Stitch stage, routing strictly along real doorways, corridors, and staircases
+ * so characters NEVER cut through architectural walls.
  */
-export function resolveActorStageUV(
+export function resolveActorStagePose(
   actor: SimActor,
   allActors: readonly SimActor[],
   skin: DevHqSkinMode
-): StagePointUV {
+): StageActorPose {
   const home = getActorDeskUV(actor.id, skin);
+  const homeNode = getActorHomeWaypointId(actor.id, skin);
+  const boardNode = skin === 'pixel-tycoon' ? 'DOOR_BOARD' : 'CLAY_BOARD_DOOR';
+  const cafeNode = skin === 'pixel-tycoon' ? 'DOOR_ESPRESSO' : 'CLAY_LOUNGE_HALL';
 
-  // Progress ratio [0..1] along current path
   const pathLen = actor.path.length;
   const moveFrac =
     pathLen > 0 ? Math.min(1, (actor.pathIndex + actor.stepProgress) / pathLen) : 1;
 
   if (actor.state === 'COUNCIL_VOTE') {
-    return getBoardroomSeatUV(actor.leader.draftOrder, skin);
+    const seat = getBoardroomSeatUV(actor.leader.draftOrder, skin);
+    const center = BOARDROOM_CENTER_UV[skin];
+    return { u: seat.u, v: seat.v, facingLeft: seat.u > center.u };
   }
   if (actor.state === 'WALKING_TO_BOARDROOM') {
     const seat = getBoardroomSeatUV(actor.leader.draftOrder, skin);
-    return {
-      u: home.u + (seat.u - home.u) * moveFrac,
-      v: home.v + (seat.v - home.v) * moveFrac,
-    };
+    const poly: StagePointUV[] = [home, ...findNavWaypoints(homeNode, boardNode, skin), seat];
+    return interpolatePolyline(poly, moveFrac);
   }
   if (actor.state === 'ESPRESSO_BREAK') {
     const cafe = ESPRESSO_CENTER_UV[skin];
     const slotOff = (actor.espressoSlotIndex - 1.5) * 0.018;
     const target = { u: cafe.u + slotOff, v: cafe.v + (actor.espressoSlotIndex % 2) * 0.015 };
     if (actor.subPhase === 'APPROACHING') {
-      return {
-        u: home.u + (target.u - home.u) * moveFrac,
-        v: home.v + (target.v - home.v) * moveFrac,
-      };
+      const poly: StagePointUV[] = [home, ...findNavWaypoints(homeNode, cafeNode, skin), target];
+      return interpolatePolyline(poly, moveFrac);
     }
     if (actor.subPhase === 'RETURNING') {
-      return {
-        u: target.u + (home.u - target.u) * moveFrac,
-        v: target.v + (home.v - target.v) * moveFrac,
-      };
+      const poly: StagePointUV[] = [target, ...findNavWaypoints(cafeNode, homeNode, skin), home];
+      return interpolatePolyline(poly, moveFrac);
     }
-    return target;
+    return { u: target.u, v: target.v, facingLeft: false };
   }
   if (
     actor.state === 'WALKING_TO_PEER' ||
@@ -160,23 +313,35 @@ export function resolveActorStageUV(
     const peer = actor.targetPeerId ? allActors.find((a) => a.id === actor.targetPeerId) : null;
     if (peer) {
       const peerHome = getActorDeskUV(peer.id, skin);
+      const peerNode = getActorHomeWaypointId(peer.id, skin);
       const target = { u: peerHome.u + 0.025, v: peerHome.v + 0.02 };
       if (actor.state === 'WALKING_TO_PEER' || actor.subPhase === 'APPROACHING') {
-        return {
-          u: home.u + (target.u - home.u) * moveFrac,
-          v: home.v + (target.v - home.v) * moveFrac,
-        };
+        const poly: StagePointUV[] = [home, ...findNavWaypoints(homeNode, peerNode, skin), target];
+        return interpolatePolyline(poly, moveFrac);
       }
       if (actor.subPhase === 'RETURNING') {
-        return {
-          u: target.u + (home.u - target.u) * moveFrac,
-          v: target.v + (home.v - target.v) * moveFrac,
-        };
+        const poly: StagePointUV[] = [target, ...findNavWaypoints(peerNode, homeNode, skin), home];
+        return interpolatePolyline(poly, moveFrac);
       }
-      return target;
+      return { u: target.u, v: target.v, facingLeft: target.u > peerHome.u };
+    }
+    if (actor.subPhase === 'RETURNING') {
+      // Returning from Boardroom vote back to desk through doorways/stairs
+      const seat = getBoardroomSeatUV(actor.leader.draftOrder, skin);
+      const poly: StagePointUV[] = [seat, ...findNavWaypoints(boardNode, homeNode, skin), home];
+      return interpolatePolyline(poly, moveFrac);
     }
   }
-  return home;
+  return { u: home.u, v: home.v, facingLeft: actor.leader.character.facing === 'NW' || actor.leader.character.facing === 'SW' };
+}
+
+export function resolveActorStageUV(
+  actor: SimActor,
+  allActors: readonly SimActor[],
+  skin: DevHqSkinMode
+): StagePointUV {
+  const pose = resolveActorStagePose(actor, allActors, skin);
+  return { u: pose.u, v: pose.v };
 }
 
 export interface StageDrawTransform {
@@ -296,6 +461,22 @@ export function getCachedPortraitImage(
 ): HTMLImageElement | null {
   if (typeof Image === 'undefined') return null;
   const url = getPortraitUrl(nickname, skin);
+  let img = imageCache.get(url);
+  if (!img) {
+    img = new Image();
+    img.decoding = 'async';
+    img.src = url;
+    imageCache.set(url, img);
+  }
+  return img.complete && img.naturalWidth > 0 ? img : null;
+}
+
+export function getCachedSpriteImage(
+  nickname: string,
+  skin: DevHqSkinMode
+): HTMLImageElement | null {
+  if (typeof Image === 'undefined') return null;
+  const url = getSpriteUrl(nickname, skin);
   let img = imageCache.get(url);
   if (!img) {
     img = new Image();
