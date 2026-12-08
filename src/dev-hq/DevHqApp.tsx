@@ -563,15 +563,15 @@ export const DevHqApp: React.FC = () => {
             <span>
               {uiSnapshot.boardVote.active
                 ? isKo
-                  ? '전사 회의 가동 중'
-                  : 'Boardroom In Session'
+                  ? '회의 중'
+                  : 'In Meeting'
                 : hqData.liveOperations?.mode === 'ACTIVE'
                   ? isKo
-                    ? `실무 가동 중 · ${hqData.liveOperations.activeTaskCount}건`
-                    : `Live Ops · ${hqData.liveOperations.activeTaskCount} Active`
+                    ? `업무 중 · ${hqData.liveOperations.activeTaskCount}건`
+                    : `Active · ${hqData.liveOperations.activeTaskCount}`
                   : isKo
-                    ? '대기 중 · 실무 이벤트 수신 대기'
-                    : 'Standby · Awaiting Real Work'}
+                    ? '대기 중'
+                    : 'Standby'}
             </span>
           </span>
           <div className="devhq-metrics-pill">

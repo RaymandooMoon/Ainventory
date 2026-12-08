@@ -287,8 +287,8 @@ export function createInitialOfficeSimState(
     {
       id: 1,
       timeLabel: 'LIVE',
-      textKo: '실무 이벤트 대기 중 · GitHub CI · 커밋 · 의장 지시 · 제보 수신 시 해당 부서만 즉시 가동',
-      textEn: 'Standby · Departments activate strictly on real GitHub CI, commits, Chairman orders, or P0 reports',
+      textKo: '업무 대기 중입니다. 새 배포나 지시가 들어오면 담당 부서가 바로 움직입니다.',
+      textEn: 'Standing by. Teams move as soon as a new build, commit, or directive arrives.',
       kind: 'COUNCIL',
     },
   ];
@@ -304,8 +304,8 @@ export function createInitialOfficeSimState(
       toId: 'ALL',
       toName: '전 임직원',
       toRoleKo: '16인 전사',
-      messageKo: '실시간 업무 텔레메트리 대기 중입니다. GitHub CI · 커밋 · Stitch MCP · 의장님 지시가 수신되면 담당 부서만 즉시 협업 가동합니다.',
-      messageEn: 'Live operations standby. Departments activate strictly on real CI, commits, Stitch MCP, or Chairman directives.',
+      messageKo: '현재 진행 중인 작업이 없어 각자 자리에서 대기하고 있습니다. 새 업무나 의장님 지시가 들어오면 담당 부서가 바로 협업을 시작합니다.',
+      messageEn: 'Everyone is waiting at their desks. Teams will start collaborating as soon as new work or a Chairman directive arrives.',
       channel: 'OPS',
     },
   ];

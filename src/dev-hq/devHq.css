@@ -715,7 +715,26 @@
   .devhq-shell .cbt-cloud-fab {
     top: 158px !important;
     right: 10px !important;
+    left: auto !important;
     bottom: auto !important;
+  }
+}
+
+@media (min-width: 768px) {
+  .devhq-shell .cbt-cloud-fab {
+    top: auto !important;
+    left: auto !important;
+    right: 14px !important;
+    bottom: 148px !important;
+  }
+  .devhq-shell:not(.devhq-shell--clay) .cbt-cloud-fab {
+    bottom: 156px !important;
+  }
+}
+
+@media (max-width: 1180px) {
+  .devhq-metrics-pill {
+    display: none;
   }
 }
 

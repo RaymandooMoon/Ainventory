@@ -106,20 +106,20 @@ export const ChairmanCommandModal: React.FC<ChairmanCommandModalProps> = ({
             <div className="devhq-kicker">
               {chairmanAuthenticated
                 ? isKo
-                  ? '2계층 잠금 해제 · USCPA / CISA 관제'
-                  : 'TIER 2 UNLOCKED · USCPA / CISA COMMAND'
+                  ? '의장 권한 활성'
+                  : 'CHAIRMAN ACCESS ACTIVE'
                 : isKo
-                  ? 'CISA 2계층 접근 통제'
-                  : 'CISA DUAL-TIER ACCESS GATE'}
+                  ? '의장 전용 접근'
+                  : 'CHAIRMAN ACCESS'}
             </div>
             <h2 id="devhq-modal-heading" className="devhq-modal-title">
               {chairmanAuthenticated
                 ? isKo
-                  ? 'Byungoh Moon 의장 전용 관제실'
-                  : 'Chairman Byungoh Moon Command Console'
+                  ? 'Byungoh Moon 의장 관제실'
+                  : 'Chairman Byungoh Moon Console'
                 : isKo
-                  ? '의장 전용 관제 로그인'
-                  : 'Chairman Exclusive Authentication'}
+                  ? '의장 로그인'
+                  : 'Chairman Sign-In'}
             </h2>
           </div>
           <button
@@ -136,8 +136,8 @@ export const ChairmanCommandModal: React.FC<ChairmanCommandModalProps> = ({
           <div className="devhq-modal-body">
             <p className="devhq-muted-p">
               {isKo
-                ? '외부 투자자 보호 모드에서는 실시간 사옥 시뮬레이션과 공개 품질 지표만 열람되며, 비공개 회의록 전문 · USCPA 재무 원장 · 2채널 이메일 지시 창은 의장 인증을 마친 뒤에만 서버에서 불러옵니다.'
-                : 'In Public Investor View, raw financial figures, full internal minutes, and directive controls remain withheld server-side until Chairman authentication.'}
+                ? '공개 화면에서는 사옥 현황과 공개 지표만 볼 수 있습니다. 내부 회의록과 재무 원장, 지시 기능은 의장 인증 후 열립니다.'
+                : 'Public view shows floor activity and public metrics only. Internal minutes, financial ledgers, and executive directives unlock after sign-in.'}
             </p>
 
             <a
@@ -146,13 +146,13 @@ export const ChairmanCommandModal: React.FC<ChairmanCommandModalProps> = ({
               data-devhq-oauth-login="google"
             >
               {isKo
-                ? 'Google 의장 계정으로 인증 (raymond@ainvtry.com)'
-                : 'Verify with Chairman Google OAuth (raymond@ainvtry.com)'}
+                ? 'Google 의장 계정으로 로그인 (raymond@ainvtry.com)'
+                : 'Sign in with Google (raymond@ainvtry.com)'}
             </a>
 
             <form onSubmit={handleTokenSubmit} className="devhq-token-form">
               <label className="devhq-label" htmlFor="devhq-token-input">
-                {isKo ? '또는 의장 비상 보안 토큰 입력' : 'Or enter emergency Chairman token'}
+                {isKo ? '비상 보안 토큰으로 로그인' : 'Sign in with emergency token'}
               </label>
               <div className="devhq-row-gap">
                 <input
