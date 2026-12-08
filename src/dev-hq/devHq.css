@@ -1836,3 +1836,275 @@
   color: #d1d1d6;
 }
 
+/* ============================================================================
+ * AIN Talk Image & File Attachments (#20)
+ * ============================================================================ */
+.devhq-aintalk-attach-preview {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 10px;
+  background: #f5f5f7;
+  border-top: 1px solid rgba(29, 29, 31, 0.08);
+  font-size: 11.5px;
+  color: #18181b;
+}
+
+.devhq-aintalk-attach-thumb {
+  width: 34px;
+  height: 34px;
+  border-radius: 6px;
+  object-fit: cover;
+  flex-shrink: 0;
+}
+
+.devhq-aintalk-attach-img {
+  display: block;
+  max-width: 210px;
+  max-height: 180px;
+  border-radius: 10px;
+  margin-top: 6px;
+  object-fit: cover;
+  border: 1px solid rgba(29, 29, 31, 0.12);
+}
+
+.devhq-aintalk-attach-file {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  margin-top: 6px;
+  padding: 4px 9px;
+  border-radius: 8px;
+  background: rgba(29, 29, 31, 0.08);
+  color: inherit;
+  text-decoration: none;
+  font-size: 11.5px;
+  font-weight: 600;
+}
+
+.devhq-shell[data-devhq-theme='dark'] .devhq-aintalk-attach-preview {
+  background: #232326;
+  color: #f5f5f7;
+  border-top-color: rgba(255, 255, 255, 0.1);
+}
+
+/* ============================================================================
+ * Left-Bottom Chairman Live Dev Monitoring Dashboard (Mirrors AIN Talk)
+ * ============================================================================ */
+.devhq-devmon-fab {
+  position: fixed;
+  left: 16px;
+  bottom: calc(18px + env(safe-area-inset-bottom, 0px));
+  z-index: 48;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 46px;
+  padding: 0 15px;
+  border-radius: 9999px;
+  border: 1px solid rgba(29, 29, 31, 0.14);
+  background: rgba(255, 255, 255, 0.95);
+  color: #18181b;
+  font-size: 13px;
+  font-weight: 700;
+  box-shadow: 0 12px 28px rgba(0, 0, 0, 0.16);
+  backdrop-filter: blur(18px) saturate(180%);
+  cursor: pointer;
+  opacity: var(--devhq-panel-opacity, 1);
+  transition: transform 160ms ease, opacity 160ms ease;
+}
+
+.devhq-devmon-fab:hover {
+  transform: translateY(-2px);
+}
+
+.devhq-devmon-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 9999px;
+  flex-shrink: 0;
+}
+
+.devhq-devmon-dot.is-ok {
+  background: #22c55e;
+  box-shadow: 0 0 0 3px rgba(34, 197, 94, 0.22);
+}
+
+.devhq-devmon-dot.is-running {
+  background: #f59e0b;
+  box-shadow: 0 0 0 3px rgba(245, 158, 11, 0.28);
+}
+
+.devhq-devmon-dot.is-error {
+  background: #ef4444;
+  box-shadow: 0 0 0 3px rgba(239, 68, 68, 0.25);
+}
+
+.devhq-devmon-pill-count {
+  padding: 1px 6px;
+  border-radius: 9999px;
+  background: #f59e0b;
+  color: #ffffff;
+  font-size: 11px;
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+}
+
+.devhq-devmon-window {
+  position: fixed;
+  left: 16px;
+  bottom: calc(16px + env(safe-area-inset-bottom, 0px));
+  z-index: 54;
+  width: min(380px, calc(100vw - 24px));
+  height: min(560px, 74dvh);
+  border-radius: 22px;
+  background: rgba(255, 255, 255, 0.96);
+  border: 1px solid rgba(29, 29, 31, 0.12);
+  box-shadow: 0 20px 54px rgba(0, 0, 0, 0.2);
+  backdrop-filter: blur(22px) saturate(180%);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  opacity: var(--devhq-panel-opacity, 1);
+}
+
+.devhq-devmon-tabs {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px;
+  padding: 8px 10px;
+  border-bottom: 1px solid rgba(29, 29, 31, 0.08);
+  background: #fafafa;
+}
+
+.devhq-devmon-tab {
+  min-height: 30px;
+  border-radius: 9999px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: #515154;
+  font-size: 12px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.devhq-devmon-tab.is-active {
+  background: #18181b;
+  color: #ffffff;
+}
+
+.devhq-devmon-body {
+  flex: 1;
+  overflow-y: auto;
+  padding: 10px;
+}
+
+.devhq-devmon-list {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.devhq-devmon-row {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 10px 11px;
+  border-radius: 13px;
+  border: 1px solid rgba(29, 29, 31, 0.08);
+  background: #ffffff;
+  color: #18181b;
+  text-decoration: none;
+  transition: background 140ms ease;
+}
+
+.devhq-devmon-row:hover {
+  background: #f5f5f7;
+}
+
+.devhq-devmon-row-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.devhq-devmon-badge {
+  padding: 2px 8px;
+  border-radius: 9999px;
+  font-size: 10.5px;
+  font-weight: 800;
+}
+
+.devhq-devmon-badge.is-ok {
+  background: #ecfdf5;
+  color: #047857;
+}
+
+.devhq-devmon-badge.is-running {
+  background: #fffbeb;
+  color: #b45309;
+}
+
+.devhq-devmon-badge.is-error {
+  background: #fef2f2;
+  color: #b91c1c;
+}
+
+.devhq-devmon-badge.is-muted {
+  background: #f4f4f5;
+  color: #52525b;
+}
+
+.devhq-devmon-time {
+  font-size: 10.5px;
+  color: #86868b;
+  font-variant-numeric: tabular-nums;
+}
+
+.devhq-devmon-row-title {
+  font-size: 12.5px;
+  font-weight: 600;
+  line-height: 1.4;
+  word-break: break-word;
+}
+
+.devhq-devmon-empty {
+  padding: 24px 12px;
+  text-align: center;
+  font-size: 12.5px;
+  color: #6e6e73;
+}
+
+.devhq-shell[data-devhq-theme='dark'] .devhq-devmon-fab,
+.devhq-shell[data-devhq-theme='dark'] .devhq-devmon-window {
+  background: rgba(24, 24, 27, 0.96);
+  color: #f5f5f7;
+  border-color: rgba(255, 255, 255, 0.14);
+}
+
+.devhq-shell[data-devhq-theme='dark'] .devhq-devmon-tabs {
+  background: #1c1c1e;
+  border-bottom-color: rgba(255, 255, 255, 0.1);
+}
+
+.devhq-shell[data-devhq-theme='dark'] .devhq-devmon-tab {
+  color: #d1d1d6;
+}
+
+.devhq-shell[data-devhq-theme='dark'] .devhq-devmon-tab.is-active {
+  background: #f5f5f7;
+  color: #18181b;
+}
+
+.devhq-shell[data-devhq-theme='dark'] .devhq-devmon-row {
+  background: #232326;
+  color: #f5f5f7;
+  border-color: rgba(255, 255, 255, 0.1);
+}
+
+.devhq-shell[data-devhq-theme='dark'] .devhq-devmon-row:hover {
+  background: #2c2c2e;
+}
+

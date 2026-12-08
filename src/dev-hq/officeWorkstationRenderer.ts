@@ -412,75 +412,88 @@ function drawPersonalDeskProp(
   s: number,
   elapsedSec: number
 ): void {
+  const ps = s * 1.9;
   ctx.save();
   ctx.translate(x, y);
-  // Subtle contact shadow
-  ctx.fillStyle = 'rgba(0, 0, 0, 0.24)';
+
+  // Soft warm highlight halo + contact shadow so placed desk items stand out clearly
+  ctx.fillStyle = 'rgba(255, 255, 255, 0.24)';
   ctx.beginPath();
-  ctx.ellipse(0, 1.4 * s, 3.6 * s, 1.5 * s, 0, 0, Math.PI * 2);
+  ctx.arc(0, -3.2 * ps, 6.2 * ps, 0, Math.PI * 2);
   ctx.fill();
+
+  ctx.fillStyle = 'rgba(0, 0, 0, 0.34)';
+  ctx.beginPath();
+  ctx.ellipse(0, 1.8 * ps, 4.4 * ps, 1.9 * ps, 0, 0, Math.PI * 2);
+  ctx.fill();
+
+  ctx.strokeStyle = 'rgba(255, 255, 255, 0.92)';
+  ctx.lineWidth = Math.max(1.1, 0.95 * s);
 
   if (propKind === 'plant') {
     ctx.fillStyle = '#B45309';
-    ctx.fillRect(-2.4 * s, -2.5 * s, 4.8 * s, 3.4 * s);
+    ctx.fillRect(-3.0 * ps, -3.2 * ps, 6.0 * ps, 4.2 * ps);
+    ctx.strokeRect(-3.0 * ps, -3.2 * ps, 6.0 * ps, 4.2 * ps);
     ctx.fillStyle = accentHex;
     ctx.beginPath();
-    ctx.arc(0, -4.6 * s, 3.1 * s, 0, Math.PI * 2);
-    ctx.arc(-2.2 * s, -3.5 * s, 2.0 * s, 0, Math.PI * 2);
-    ctx.arc(2.2 * s, -3.5 * s, 2.0 * s, 0, Math.PI * 2);
+    ctx.arc(0, -5.8 * ps, 3.8 * ps, 0, Math.PI * 2);
+    ctx.arc(-2.6 * ps, -4.4 * ps, 2.5 * ps, 0, Math.PI * 2);
+    ctx.arc(2.6 * ps, -4.4 * ps, 2.5 * ps, 0, Math.PI * 2);
     ctx.fill();
+    ctx.stroke();
   } else if (propKind === 'mug') {
     ctx.fillStyle = accentHex;
-    ctx.fillRect(-2.1 * s, -3.8 * s, 4.2 * s, 4.4 * s);
-    ctx.strokeStyle = '#FFFFFF';
-    ctx.lineWidth = Math.max(0.7, 0.8 * s);
-    ctx.strokeRect(-2.1 * s, -3.8 * s, 4.2 * s, 4.4 * s);
-    // Tiny rising steam
-    const steamY = -5.2 * s - ((elapsedSec * 2.2) % 3) * s;
-    ctx.fillStyle = 'rgba(255,255,255,0.65)';
+    ctx.fillRect(-2.8 * ps, -5.0 * ps, 5.6 * ps, 5.8 * ps);
+    ctx.strokeRect(-2.8 * ps, -5.0 * ps, 5.6 * ps, 5.8 * ps);
+    const steamY = -6.8 * ps - ((elapsedSec * 2.2) % 3.5) * ps;
+    ctx.fillStyle = 'rgba(255,255,255,0.85)';
     ctx.beginPath();
-    ctx.arc(0, steamY, 1.0 * s, 0, Math.PI * 2);
+    ctx.arc(0, steamY, 1.4 * ps, 0, Math.PI * 2);
     ctx.fill();
   } else if (propKind === 'duck') {
     ctx.fillStyle = '#FACC15';
     ctx.beginPath();
-    ctx.ellipse(0, -1.6 * s, 2.8 * s, 2.0 * s, 0, 0, Math.PI * 2);
-    ctx.arc(1.5 * s, -3.8 * s, 1.7 * s, 0, Math.PI * 2);
+    ctx.ellipse(0, -2.2 * ps, 3.6 * ps, 2.5 * ps, 0, 0, Math.PI * 2);
+    ctx.arc(1.9 * ps, -4.8 * ps, 2.2 * ps, 0, Math.PI * 2);
     ctx.fill();
+    ctx.stroke();
     ctx.fillStyle = '#F97316';
-    ctx.fillRect(2.8 * s, -4.1 * s, 1.4 * s, 0.9 * s);
+    ctx.fillRect(3.4 * ps, -5.2 * ps, 1.9 * ps, 1.2 * ps);
   } else if (propKind === 'lamp') {
-    ctx.fillStyle = '#27272A';
-    ctx.fillRect(-2.0 * s, -0.8 * s, 4.0 * s, 1.4 * s);
-    ctx.fillRect(-0.5 * s, -6.2 * s, 1.0 * s, 5.4 * s);
+    ctx.fillStyle = '#18181B';
+    ctx.fillRect(-2.6 * ps, -1.0 * ps, 5.2 * ps, 1.8 * ps);
+    ctx.fillRect(-0.7 * ps, -7.8 * ps, 1.4 * ps, 6.8 * ps);
     ctx.fillStyle = accentHex;
     ctx.beginPath();
-    ctx.arc(1.2 * s, -6.2 * s, 2.2 * s, 0, Math.PI * 2);
+    ctx.arc(1.5 * ps, -7.8 * ps, 2.9 * ps, 0, Math.PI * 2);
     ctx.fill();
+    ctx.stroke();
   } else if (propKind === 'trophy') {
     ctx.fillStyle = '#78350F';
-    ctx.fillRect(-2.2 * s, -1.2 * s, 4.4 * s, 1.8 * s);
+    ctx.fillRect(-2.8 * ps, -1.6 * ps, 5.6 * ps, 2.2 * ps);
     ctx.fillStyle = accentHex;
     ctx.beginPath();
-    ctx.moveTo(-2.4 * s, -5.8 * s);
-    ctx.lineTo(2.4 * s, -5.8 * s);
-    ctx.lineTo(1.2 * s, -1.2 * s);
-    ctx.lineTo(-1.2 * s, -1.2 * s);
+    ctx.moveTo(-3.2 * ps, -7.4 * ps);
+    ctx.lineTo(3.2 * ps, -7.4 * ps);
+    ctx.lineTo(1.6 * ps, -1.6 * ps);
+    ctx.lineTo(-1.6 * ps, -1.6 * ps);
     ctx.closePath();
     ctx.fill();
+    ctx.stroke();
   } else if (propKind === 'server-mini' || propKind === 'shield-key') {
     ctx.fillStyle = '#18181B';
-    ctx.fillRect(-2.4 * s, -6.2 * s, 4.8 * s, 6.8 * s);
+    ctx.fillRect(-3.0 * ps, -7.6 * ps, 6.0 * ps, 8.4 * ps);
+    ctx.strokeRect(-3.0 * ps, -7.6 * ps, 6.0 * ps, 8.4 * ps);
     const blink = Math.sin(elapsedSec * 5) > 0 ? accentHex : '#38BDF8';
     ctx.fillStyle = blink;
-    ctx.fillRect(-1.4 * s, -4.8 * s, 2.8 * s, 1.0 * s);
-    ctx.fillRect(-1.4 * s, -2.8 * s, 2.8 * s, 1.0 * s);
+    ctx.fillRect(-1.8 * ps, -5.8 * ps, 3.6 * ps, 1.4 * ps);
+    ctx.fillRect(-1.8 * ps, -3.4 * ps, 3.6 * ps, 1.4 * ps);
   } else {
-    // book / tablet / phone-stand / hourglass / figurine
     ctx.fillStyle = accentHex;
-    ctx.fillRect(-2.6 * s, -4.4 * s, 5.2 * s, 5.0 * s);
-    ctx.fillStyle = 'rgba(255,255,255,0.75)';
-    ctx.fillRect(-1.8 * s, -3.4 * s, 3.6 * s, 1.2 * s);
+    ctx.fillRect(-3.2 * ps, -5.8 * ps, 6.4 * ps, 6.4 * ps);
+    ctx.strokeRect(-3.2 * ps, -5.8 * ps, 6.4 * ps, 6.4 * ps);
+    ctx.fillStyle = 'rgba(255,255,255,0.88)';
+    ctx.fillRect(-2.2 * ps, -4.4 * ps, 4.4 * ps, 1.6 * ps);
   }
   ctx.restore();
 }
@@ -495,7 +508,7 @@ export function drawWorkstationMonitorsForLayer(
   skin: DevHqSkinMode,
   layer: 'behind-actors' | 'in-front-of-actors'
 ): void {
-  const propScale = Math.max(0.75, Math.min(1.5, scale * 1.15));
+  const propScale = Math.max(0.85, Math.min(1.6, scale * 1.2));
   for (const actor of state.actors) {
     const anchor = getActorDeskAnchor(actor.id, skin);
     const isBehindActor = Boolean(anchor.backView);
@@ -503,7 +516,7 @@ export function drawWorkstationMonitorsForLayer(
     if (layer === 'in-front-of-actors' && isBehindActor) continue;
     drawWorkstationMonitorScreen(ctx, actor, anchor, camera, vpW, vpH, scale, state.elapsedSec, skin);
 
-    // Draw employee's placed personal desk items beside their monitor
+    // Draw employee's placed personal desk items clearly beside their monitor
     const placedIds = state.deskDecorByActor?.[actor.id] || [];
     if (placedIds.length > 0) {
       const profile = getAssignedDeskProfile(actor.id);
@@ -512,8 +525,8 @@ export function drawWorkstationMonitorsForLayer(
         const item = profile.items.find((i) => i.id === itemId);
         if (!item) return;
         const sideDir = anchor.facingLeft ? 1 : -1;
-        const px = monPos.sx + sideDir * (13 + idx * 7.5) * propScale;
-        const py = monPos.sy + (6.5 + idx * 2.2) * propScale;
+        const px = monPos.sx + sideDir * (16 + idx * 13.5) * propScale;
+        const py = monPos.sy + (9 + idx * 3.2) * propScale;
         drawPersonalDeskProp(ctx, item.propKind, item.accentHex, px, py, propScale, state.elapsedSec + idx);
       });
     }

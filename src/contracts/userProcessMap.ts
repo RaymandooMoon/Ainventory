@@ -1445,6 +1445,7 @@ export const USER_PROCESS_MAP: readonly UserProcessJourney[] = Object.freeze([
       apiEndpoints: [
         'GET /api/dev-hq/state',
         'GET /api/dev-hq/minutes',
+        'GET /api/dev-hq/dev-monitor',
         'POST /api/dev-hq/chairman-command',
         'GET /api/dev-hq/ain-talk/messages',
         'POST /api/dev-hq/ain-talk/messages',
@@ -1461,6 +1462,7 @@ export const USER_PROCESS_MAP: readonly UserProcessJourney[] = Object.freeze([
       'src/dev-hq/DevHqApp.tsx',
       'src/dev-hq/AinTalkWidget.tsx',
       'src/dev-hq/ChairmanCommandModal.tsx',
+      'src/dev-hq/ChairmanDevDashboard.tsx',
       'src/dev-hq/CharacterAvatarSvg.tsx',
       'src/dev-hq/deskDecorCatalog.ts',
       'src/dev-hq/officeCanvasRenderer.ts',

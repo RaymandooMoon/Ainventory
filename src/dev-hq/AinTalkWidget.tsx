@@ -21,6 +21,9 @@ export interface AinTalkServerMessage {
   bodyKo: string;
   bodyEn: string;
   isPrivate: boolean;
+  attachmentUrl?: string | null;
+  attachmentName?: string | null;
+  attachmentMime?: string | null;
   createdAtMs: number;
   createdAt?: string;
 }
@@ -151,6 +154,9 @@ interface UnifiedChatMessage {
   isMe: boolean;
   bodyKo: string;
   bodyEn: string;
+  attachmentUrl?: string | null;
+  attachmentName?: string | null;
+  attachmentMime?: string | null;
   timeLabel: string;
   sortMs: number;
 }
@@ -218,6 +224,12 @@ export const AinTalkWidget: React.FC<AinTalkWidgetProps> = ({
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [requestApprovalEmail, setRequestApprovalEmail] = useState<boolean>(true);
   const [approvalNotice, setApprovalNotice] = useState<string | null>(null);
+  const [pendingAttachment, setPendingAttachment] = useState<{
+    url: string;
+    name: string;
+    mime: string;
+  } | null>(null);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
   const [sheetHeightVh, setSheetHeightVh] = useState<number>(68);
   const [isSheetDragging, setIsSheetDragging] = useState<boolean>(false);
   const sheetDragRef = useRef<{
@@ -365,6 +377,9 @@ export const AinTalkWidget: React.FC<AinTalkWidgetProps> = ({
         isMe: srv.senderKind === 'chairman',
         bodyKo: srv.bodyKo,
         bodyEn: srv.bodyEn,
+        attachmentUrl: srv.attachmentUrl || null,
+        attachmentName: srv.attachmentName || null,
+        attachmentMime: srv.attachmentMime || null,
         timeLabel: formatClock(srv.createdAtMs || Date.now()),
         sortMs: srv.createdAtMs || Date.now(),
       };
@@ -544,10 +559,72 @@ export const AinTalkWidget: React.FC<AinTalkWidgetProps> = ({
     markRoomRead(room.id);
   };
 
+  const handleSelectAttachment = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    setErrorMsg(null);
+    try {
+      if (file.type.startsWith('image/')) {
+        const dataUrl = await new Promise<string>((resolve, reject) => {
+          const reader = new FileReader();
+          reader.onload = () => {
+            const img = new Image();
+            img.onload = () => {
+              const maxDim = 960;
+              const scale = Math.min(1, maxDim / Math.max(img.width || 1, img.height || 1));
+              const w = Math.max(1, Math.round(img.width * scale));
+              const h = Math.max(1, Math.round(img.height * scale));
+              const canvas = document.createElement('canvas');
+              canvas.width = w;
+              canvas.height = h;
+              const ctx = canvas.getContext('2d');
+              if (!ctx) {
+                reject(new Error('Canvas unavailable'));
+                return;
+              }
+              ctx.drawImage(img, 0, 0, w, h);
+              const webp = canvas.toDataURL('image/webp', 0.8);
+              resolve(webp.startsWith('data:image/webp') ? webp : canvas.toDataURL('image/jpeg', 0.82));
+            };
+            img.onerror = () => reject(new Error('Image decode error'));
+            img.src = String(reader.result || '');
+          };
+          reader.onerror = () => reject(new Error('File read error'));
+          reader.readAsDataURL(file);
+        });
+        if (dataUrl.length > 650_000) {
+          setErrorMsg(isKo ? '이미지 크기가 너무 큽니다. 더 작은 이미지를 선택해 주세요.' : 'Image is too large.');
+          return;
+        }
+        setPendingAttachment({ url: dataUrl, name: file.name, mime: file.type || 'image/webp' });
+        return;
+      }
+
+      if (file.size > 380_000) {
+        setErrorMsg(isKo ? '첨부 파일은 380KB 이하만 지원합니다.' : 'Attachments must be under 380KB.');
+        return;
+      }
+      const dataUrl = await new Promise<string>((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => resolve(String(reader.result || ''));
+        reader.onerror = () => reject(new Error('File read error'));
+        reader.readAsDataURL(file);
+      });
+      setPendingAttachment({
+        url: dataUrl,
+        name: file.name,
+        mime: file.type || 'application/octet-stream',
+      });
+    } catch {
+      setErrorMsg(isKo ? '첨부 파일을 읽지 못했습니다.' : 'Failed to read attachment.');
+    }
+  };
+
   const handleSend = async (e: React.FormEvent) => {
     e.preventDefault();
     const text = draft.trim();
-    if (!text || sending) return;
+    if ((!text && !pendingAttachment) || sending) return;
     if (!chairmanAuthenticated) {
       onRequestChairmanLogin();
       return;
@@ -568,6 +645,9 @@ export const AinTalkWidget: React.FC<AinTalkWidgetProps> = ({
           roomId: activeRoomId,
           body: text,
           requestApprovalEmail,
+          attachmentUrl: pendingAttachment?.url || null,
+          attachmentName: pendingAttachment?.name || null,
+          attachmentMime: pendingAttachment?.mime || null,
         }),
       });
       const data = (await res.json()) as {
@@ -581,6 +661,7 @@ export const AinTalkWidget: React.FC<AinTalkWidgetProps> = ({
         setErrorMsg(data.error || (isKo ? '전송에 실패했습니다.' : 'Failed to send.'));
       } else {
         setDraft('');
+        setPendingAttachment(null);
         setMentionOpen(false);
         if (data.approvalEmailSent) {
           setApprovalNotice(
@@ -594,7 +675,7 @@ export const AinTalkWidget: React.FC<AinTalkWidgetProps> = ({
         if (appended.length > 0) {
           setServerMessages((prev) => [...prev, ...appended]);
         }
-        onChairmanMessageSent?.(activeRoomId, text);
+        onChairmanMessageSent?.(activeRoomId, text || `[첨부] ${pendingAttachment?.name || ''}`);
       }
     } catch {
       setErrorMsg(isKo ? '네트워크 오류가 발생했습니다.' : 'Network error.');
@@ -782,7 +863,25 @@ export const AinTalkWidget: React.FC<AinTalkWidgetProps> = ({
                   )}
                   <div className="devhq-aintalk-bubble-row">
                     <div className="devhq-aintalk-bubble">
-                      {isKo ? msg.bodyKo : msg.bodyEn}
+                      <div>{isKo ? msg.bodyKo : msg.bodyEn}</div>
+                      {msg.attachmentUrl && msg.attachmentUrl.startsWith('data:image/') && (
+                        <a href={msg.attachmentUrl} target="_blank" rel="noreferrer">
+                          <img
+                            src={msg.attachmentUrl}
+                            alt={msg.attachmentName || 'attachment'}
+                            className="devhq-aintalk-attach-img"
+                          />
+                        </a>
+                      )}
+                      {msg.attachmentUrl && !msg.attachmentUrl.startsWith('data:image/') && (
+                        <a
+                          href={msg.attachmentUrl}
+                          download={msg.attachmentName || 'attachment'}
+                          className="devhq-aintalk-attach-file"
+                        >
+                          📎 {msg.attachmentName || 'attachment'}
+                        </a>
+                      )}
                     </div>
                     <span className="devhq-aintalk-time">{msg.timeLabel}</span>
                   </div>
@@ -833,31 +932,73 @@ export const AinTalkWidget: React.FC<AinTalkWidgetProps> = ({
                   <span className="devhq-aintalk-approval-notice">{approvalNotice}</span>
                 )}
               </div>
+              {pendingAttachment && (
+                <div className="devhq-aintalk-attach-preview">
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0 }}>
+                    {pendingAttachment.url.startsWith('data:image/') && (
+                      <img
+                        src={pendingAttachment.url}
+                        alt={pendingAttachment.name}
+                        className="devhq-aintalk-attach-thumb"
+                      />
+                    )}
+                    <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                      📎 {pendingAttachment.name}
+                    </span>
+                  </div>
+                  <button
+                    type="button"
+                    className="devhq-aintalk-close-btn"
+                    style={{ width: 22, height: 22, fontSize: 11 }}
+                    aria-label={isKo ? '첨부 취소' : 'Remove attachment'}
+                    onClick={() => setPendingAttachment(null)}
+                  >
+                    ✕
+                  </button>
+                </div>
+              )}
               <form className="devhq-aintalk-composer" onSubmit={handleSend}>
-              <button
-                type="button"
-                className="devhq-aintalk-mention-btn"
-                aria-label={isKo ? '직원 멘션' : 'Mention staff'}
-                onClick={() => setMentionOpen((prev) => !prev)}
-              >
-                @
-              </button>
-              <input
-                type="text"
-                className="devhq-aintalk-input"
-                value={draft}
-                onChange={(e) => setDraft(e.target.value)}
-                placeholder={isKo ? '의장님 메시지를 입력하세요...' : 'Message the team...'}
-                maxLength={1000}
-              />
-              <button
-                type="submit"
-                className="devhq-aintalk-send-btn"
-                disabled={sending || !draft.trim()}
-              >
-                {isKo ? '전송' : 'Send'}
-              </button>
-            </form>
+                <input
+                  ref={fileInputRef}
+                  type="file"
+                  accept="image/*,.pdf,.txt,.md,.json,.csv"
+                  style={{ display: 'none' }}
+                  onChange={(e) => void handleSelectAttachment(e)}
+                />
+                <button
+                  type="button"
+                  className="devhq-aintalk-mention-btn"
+                  data-devhq-aintalk-attach-btn="true"
+                  aria-label={isKo ? '이미지 · 파일 첨부' : 'Attach image or file'}
+                  title={isKo ? '이미지 · 파일 첨부' : 'Attach image or file'}
+                  onClick={() => fileInputRef.current?.click()}
+                >
+                  📎
+                </button>
+                <button
+                  type="button"
+                  className="devhq-aintalk-mention-btn"
+                  aria-label={isKo ? '직원 멘션' : 'Mention staff'}
+                  onClick={() => setMentionOpen((prev) => !prev)}
+                >
+                  @
+                </button>
+                <input
+                  type="text"
+                  className="devhq-aintalk-input"
+                  value={draft}
+                  onChange={(e) => setDraft(e.target.value)}
+                  placeholder={isKo ? '의장님 메시지를 입력하세요...' : 'Message the team...'}
+                  maxLength={1000}
+                />
+                <button
+                  type="submit"
+                  className="devhq-aintalk-send-btn"
+                  disabled={sending || (!draft.trim() && !pendingAttachment)}
+                >
+                  {isKo ? '전송' : 'Send'}
+                </button>
+              </form>
             </>
           ) : (
             <div className="devhq-aintalk-readonly">

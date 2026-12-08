@@ -518,4 +518,46 @@ describe('[UPM-OPS-05] Dual-Tier Autonomous HQ API (/api/dev-hq/*)', () => {
     assert.equal(execJson.ok, true);
     assert.equal(execJson.directiveId, dirId);
   });
+
+  it('persists AIN Talk image attachments and serves live Chairman Dev Monitor dashboard data with dual-tier redaction', async () => {
+    mockSessionUser = {
+      id: 1,
+      email: 'raymond@ainvtry.com',
+      role: 'member',
+      auth_provider: 'google',
+    };
+    const tinyPng = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8/5+hHgAHggJ/PchI7wAAAABJRU5ErkJggg==';
+    const postRes = await fetch(`${baseUrl}/api/dev-hq/ain-talk/messages`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        roomId: 'design',
+        body: '시안 스크린샷 첨부합니다',
+        attachmentUrl: tinyPng,
+        attachmentName: 'mockup.png',
+        attachmentMime: 'image/png',
+      }),
+    });
+    assert.equal(postRes.status, 201);
+    const postJson = await postRes.json();
+    assert.equal(postJson.message.attachmentName, 'mockup.png');
+    assert.equal(postJson.message.attachmentUrl, tinyPng);
+
+    // Chairman GET /dev-monitor sees full directive status list
+    const chairMon = await fetch(`${baseUrl}/api/dev-hq/dev-monitor`);
+    assert.equal(chairMon.status, 200);
+    const chairJson = await chairMon.json();
+    assert.equal(chairJson.ok, true);
+    assert.equal(chairJson.chairmanAuthenticated, true);
+    assert.ok(Array.isArray(chairJson.directives) && chairJson.directives.length > 0);
+
+    // Public visitor GET /dev-monitor gets redacted empty directives array
+    mockSessionUser = null;
+    const pubMon = await fetch(`${baseUrl}/api/dev-hq/dev-monitor`);
+    assert.equal(pubMon.status, 200);
+    const pubJson = await pubMon.json();
+    assert.equal(pubJson.ok, true);
+    assert.equal(pubJson.chairmanAuthenticated, false);
+    assert.deepEqual(pubJson.directives, []);
+  });
 });

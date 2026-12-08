@@ -1,6 +1,7 @@
 import React, { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AinTalkWidget } from './AinTalkWidget';
 import { ChairmanCommandModal } from './ChairmanCommandModal';
+import { ChairmanDevDashboard } from './ChairmanDevDashboard';
 import { CharacterAvatarSvg } from './CharacterAvatarSvg';
 import {
   DEV_HQ_COPY,
@@ -86,6 +87,7 @@ export const DevHqApp: React.FC = () => {
   const [chairmanToken, setChairmanToken] = useState<string>('');
   const [modalOpen, setModalOpen] = useState<boolean>(false);
   const [dialogueOpen, setDialogueOpen] = useState<boolean>(false);
+  const [devMonOpen, setDevMonOpen] = useState<boolean>(false);
   const [activeZone, setActiveZone] = useState<DevHqCameraZone>('ALL');
   const [selectedActorId, setSelectedActorId] = useState<string>('exec-ceo');
   const [zoomPct, setZoomPct] = useState<number>(100);
@@ -1171,6 +1173,15 @@ export const DevHqApp: React.FC = () => {
           </div>
         </div>
       )}
+
+      <ChairmanDevDashboard
+        open={devMonOpen}
+        onOpen={() => setDevMonOpen(true)}
+        onClose={() => setDevMonOpen(false)}
+        locale={locale}
+        chairmanAuthenticated={hqData.chairmanAuthenticated}
+        chairmanToken={chairmanTokenRef.current || chairmanToken}
+      />
 
       <AinTalkWidget
         open={dialogueOpen}

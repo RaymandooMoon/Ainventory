@@ -409,6 +409,9 @@ export async function ensureDevHqTables(db) {
       body_ko TEXT NOT NULL,
       body_en TEXT NOT NULL,
       is_private INTEGER NOT NULL DEFAULT 0,
+      attachment_url TEXT,
+      attachment_name TEXT,
+      attachment_mime TEXT,
       created_at_ms BIGINT NOT NULL,
       created_at TEXT NOT NULL DEFAULT (datetime('now'))
     );
@@ -422,6 +425,17 @@ export async function ensureDevHqTables(db) {
       processed_at TEXT NOT NULL DEFAULT (datetime('now'))
     );
   `);
+  for (const col of ['attachment_url TEXT', 'attachment_name TEXT', 'attachment_mime TEXT']) {
+    try {
+      await db.exec(`ALTER TABLE dev_hq_ain_talk_messages ADD COLUMN IF NOT EXISTS ${col}`);
+    } catch {
+      try {
+        await db.exec(`ALTER TABLE dev_hq_ain_talk_messages ADD COLUMN ${col}`);
+      } catch {
+        // Column already exists
+      }
+    }
+  }
   try {
     await db.exec('ALTER TABLE dev_hq_live_sessions ADD COLUMN IF NOT EXISTS id BIGSERIAL');
   } catch {
@@ -1101,7 +1115,7 @@ export function registerDevHqRoutes(
         if (roomFilter) {
           rows = await db
             .prepare(
-              `SELECT id, room_id, sender_id, sender_name, sender_role_ko, sender_kind, recipient_id, body_ko, body_en, is_private, created_at_ms, created_at
+              `SELECT id, room_id, sender_id, sender_name, sender_role_ko, sender_kind, recipient_id, body_ko, body_en, is_private, attachment_url, attachment_name, attachment_mime, created_at_ms, created_at
                FROM dev_hq_ain_talk_messages
                WHERE room_id = ? AND (? = 1 OR is_private = 0)
                ORDER BY created_at_ms DESC, id DESC
@@ -1111,7 +1125,7 @@ export function registerDevHqRoutes(
         } else {
           rows = await db
             .prepare(
-              `SELECT id, room_id, sender_id, sender_name, sender_role_ko, sender_kind, recipient_id, body_ko, body_en, is_private, created_at_ms, created_at
+              `SELECT id, room_id, sender_id, sender_name, sender_role_ko, sender_kind, recipient_id, body_ko, body_en, is_private, attachment_url, attachment_name, attachment_mime, created_at_ms, created_at
                FROM dev_hq_ain_talk_messages
                WHERE (? = 1 OR is_private = 0)
                ORDER BY created_at_ms DESC, id DESC
@@ -1138,11 +1152,26 @@ export function registerDevHqRoutes(
         bodyKo: r.body_ko,
         bodyEn: r.body_en,
         isPrivate: Boolean(r.is_private),
+        attachmentUrl: r.attachment_url || null,
+        attachmentName: r.attachment_name || null,
+        attachmentMime: r.attachment_mime || null,
         createdAtMs: Number(r.created_at_ms || 0),
         createdAt: r.created_at,
       })),
     });
   });
+
+  function sanitizeAinTalkAttachment(rawUrl, rawName, rawMime) {
+    const url = String(rawUrl || '').trim();
+    if (!url) return { url: null, name: null, mime: null };
+    if (url.length > 680_000) return { url: null, name: null, mime: null };
+    const allowedDataPrefix =
+      /^data:(?:image\/(?:png|jpeg|jpg|webp|gif)|application\/pdf|text\/(?:plain|markdown|csv)|application\/json);base64,/i;
+    if (!allowedDataPrefix.test(url)) return { url: null, name: null, mime: null };
+    const name = scrubTelemetryText(rawName, 120) || 'attachment';
+    const mime = String(rawMime || '').replace(/[^a-zA-Z0-9/+.-]/g, '').slice(0, 64) || null;
+    return { url, name, mime };
+  }
 
   router.post('/dev-hq/ain-talk/messages', async (req, res) => {
     res.setHeader('Cache-Control', 'no-store');
@@ -1157,7 +1186,14 @@ export function registerDevHqRoutes(
     }
 
     const roomId = String(req.body?.roomId || 'all-hands').trim();
-    const rawBody = scrubTelemetryText(req.body?.body, 1000);
+    const attachment = sanitizeAinTalkAttachment(
+      req.body?.attachmentUrl,
+      req.body?.attachmentName,
+      req.body?.attachmentMime
+    );
+    const rawBody =
+      scrubTelemetryText(req.body?.body, 1000) ||
+      (attachment.name ? `[첨부 파일] ${attachment.name}` : '');
     if (!AIN_TALK_ALLOWED_ROOMS.has(roomId)) {
       return res.status(400).json({ ok: false, code: 'INVALID_ROOM_ID', error: '유효하지 않은 대화방입니다.' });
     }
@@ -1183,10 +1219,20 @@ export function registerDevHqRoutes(
     const chairInsert = await db
       .prepare(
         `INSERT INTO dev_hq_ain_talk_messages
-         (room_id, sender_id, sender_name, sender_role_ko, sender_kind, recipient_id, body_ko, body_en, is_private, created_at_ms)
-         VALUES (?, 'chairman', '의장님', 'Chairman', 'chairman', ?, ?, ?, ?, ?)`
+         (room_id, sender_id, sender_name, sender_role_ko, sender_kind, recipient_id, body_ko, body_en, is_private, attachment_url, attachment_name, attachment_mime, created_at_ms)
+         VALUES (?, 'chairman', '의장님', 'Chairman', 'chairman', ?, ?, ?, ?, ?, ?, ?, ?)`
       )
-      .run(roomId, responder.id, rawBody, rawBody, isPrivate, nowMs);
+      .run(
+        roomId,
+        responder.id,
+        rawBody,
+        rawBody,
+        isPrivate,
+        attachment.url,
+        attachment.name,
+        attachment.mime,
+        nowMs
+      );
 
     // Fetch recent room context for Gemini AI executive brain
     let recentHistory = [];
@@ -1332,6 +1378,9 @@ export function registerDevHqRoutes(
         bodyKo: rawBody,
         bodyEn: rawBody,
         isPrivate: Boolean(isPrivate),
+        attachmentUrl: attachment.url,
+        attachmentName: attachment.name,
+        attachmentMime: attachment.mime,
         createdAtMs: nowMs,
       },
       reply: {
@@ -1766,6 +1815,120 @@ export function registerDevHqRoutes(
       approvalMode,
       workflowDispatched,
       dispatchReason,
+    });
+  });
+
+  // Chairman Live Dev Monitoring Dashboard API (GitHub Actions + PRs + Commits + AIN Talk Directives)
+  router.get('/dev-hq/dev-monitor', async (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    await ensureDevHqTables(db);
+    const access = await resolveDevHqAccessTier(req, { db, env, resolveOptionalSessionUser });
+    const isTestEnv = String(env.NODE_ENV || process.env.NODE_ENV || '').toLowerCase() === 'test';
+    const repoSlug = String(env.GITHUB_REPOSITORY || 'RaymandooMoon/Ainventory').trim();
+    const ghToken = String(env.GITHUB_ACTIONS_DISPATCH_TOKEN || env.GITHUB_TOKEN || '').trim();
+
+    let workflowRuns = [];
+    let openPrs = [];
+    let recentCommits = [];
+
+    if (!isTestEnv) {
+      const ghHeaders = {
+        Accept: 'application/vnd.github+json',
+        'User-Agent': 'iNVTRY-Dev-Monitor/1.0',
+        ...(ghToken ? { Authorization: `Bearer ${ghToken}` } : {}),
+      };
+      const fetchJsonSafe = async (url) => {
+        const controller = new AbortController();
+        const timer = setTimeout(() => controller.abort(), 4500);
+        try {
+          const r = await fetchImpl(url, { headers: ghHeaders, signal: controller.signal });
+          if (!r.ok) return null;
+          return await r.json();
+        } catch {
+          return null;
+        } finally {
+          clearTimeout(timer);
+        }
+      };
+
+      const [runsJson, prsJson, commitsJson] = await Promise.all([
+        fetchJsonSafe(`https://api.github.com/repos/${repoSlug}/actions/runs?per_page=8`),
+        fetchJsonSafe(`https://api.github.com/repos/${repoSlug}/pulls?state=open&per_page=6`),
+        fetchJsonSafe(`https://api.github.com/repos/${repoSlug}/commits?sha=main&per_page=6`),
+      ]);
+
+      if (Array.isArray(runsJson?.workflow_runs)) {
+        workflowRuns = runsJson.workflow_runs.slice(0, 8).map((r) => ({
+          id: Number(r.id),
+          name: String(r.name || 'Workflow'),
+          status: String(r.status || 'completed'),
+          conclusion: r.conclusion ? String(r.conclusion) : null,
+          branch: String(r.head_branch || 'main'),
+          url: String(r.html_url || `https://github.com/${repoSlug}/actions`),
+          createdAt: String(r.created_at || ''),
+        }));
+      }
+      if (Array.isArray(prsJson)) {
+        openPrs = prsJson.slice(0, 6).map((p) => ({
+          number: Number(p.number),
+          title: String(p.title || ''),
+          url: String(p.html_url || ''),
+          updatedAt: String(p.updated_at || ''),
+        }));
+      }
+      if (Array.isArray(commitsJson)) {
+        recentCommits = commitsJson.slice(0, 6).map((c) => ({
+          sha: String(c.sha || ''),
+          message: String(c.commit?.message || '').split('\n')[0].slice(0, 100),
+          author: String(c.commit?.author?.name || ''),
+          url: String(c.html_url || ''),
+          date: String(c.commit?.author?.date || ''),
+        }));
+      }
+    }
+
+    let directives = [];
+    let pendingCount = 0;
+    try {
+      const rows = await db
+        .prepare(
+          `SELECT m.id, m.room_id, m.body_ko, m.created_at, r.status AS run_status, r.commit_sha
+           FROM dev_hq_ain_talk_messages m
+           LEFT JOIN dev_hq_ain_talk_directive_runs r ON r.message_id = m.id
+           WHERE m.sender_kind = 'chairman'
+           ORDER BY m.created_at_ms DESC, m.id DESC
+           LIMIT 20`
+        )
+        .all();
+      pendingCount = rows.filter((r) => !r.run_status || r.run_status === 'pending').length;
+      if (access.authenticated) {
+        directives = rows.map((r) => ({
+          id: Number(r.id),
+          roomId: String(r.room_id || 'ceo-dm'),
+          bodyKo: String(r.body_ko || ''),
+          status: String(r.run_status || 'pending'),
+          commitSha: String(r.commit_sha || ''),
+          createdAt: String(r.created_at || ''),
+        }));
+      }
+    } catch {
+      directives = [];
+    }
+
+    return res.json({
+      ok: true,
+      chairmanAuthenticated: Boolean(access.authenticated),
+      polledAt: new Date().toISOString(),
+      summary: {
+        pendingDirectives: pendingCount,
+        runningWorkflows: workflowRuns.filter((r) => r.status !== 'completed').length,
+        failedWorkflows: workflowRuns.filter((r) => r.status === 'completed' && r.conclusion === 'failure').length,
+        openPrs: openPrs.length,
+      },
+      workflowRuns,
+      openPrs,
+      recentCommits,
+      directives,
     });
   });
 }
