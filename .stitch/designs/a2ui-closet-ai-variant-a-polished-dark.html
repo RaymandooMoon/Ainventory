@@ -1,0 +1,376 @@
+<!DOCTYPE html>
+
+<html class="dark" lang="ko"><head>
+<meta charset="utf-8"/>
+<meta content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" name="viewport"/>
+<title>iNVTRY · 옷장 AI 스타일리스트</title>
+<link href="https://fonts.googleapis.com" rel="preconnect"/>
+<link crossorigin="" href="https://fonts.gstatic.com" rel="preconnect"/>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&amp;family=Noto+Sans+KR:wght@400;500;600;700&amp;display=swap" rel="stylesheet"/>
+<link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&amp;display=swap" rel="stylesheet"/>
+<link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&amp;display=swap" rel="stylesheet"/>
+<script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+<script id="tailwind-config">
+    tailwind.config = {
+      darkMode: "class",
+      theme: {
+        extend: {
+          "colors": {
+            "on-tertiary-fixed": "#1b1b1e",
+            "on-primary-fixed-variant": "#454747",
+            "secondary-container": "#46464b",
+            "surface-tint": "#c6c6c7",
+            "on-secondary-fixed-variant": "#46464b",
+            "outline-variant": "#444748",
+            "tertiary": "#ffffff",
+            "on-secondary-container": "#b5b4ba",
+            "tertiary-fixed": "#e3e2e5",
+            "secondary-fixed": "#e3e2e7",
+            "on-tertiary-fixed-variant": "#464649",
+            "surface-variant": "#353437",
+            "secondary-fixed-dim": "#c6c6cb",
+            "on-tertiary": "#303033",
+            "inverse-surface": "#e4e2e4",
+            "tertiary-container": "#e3e2e5",
+            "error-container": "#93000a",
+            "on-error": "#690005",
+            "on-secondary-fixed": "#1a1b1f",
+            "background": "#131315",
+            "outline": "#8e9192",
+            "inverse-primary": "#5d5f5f",
+            "primary-fixed-dim": "#c6c6c7",
+            "error": "#ffb4ab",
+            "on-surface": "#e4e2e4",
+            "primary": "#ffffff",
+            "on-primary": "#2f3131",
+            "on-primary-container": "#636565",
+            "surface-container-highest": "#353437",
+            "surface-bright": "#39393b",
+            "surface-container-high": "#2a2a2c",
+            "primary-container": "#e2e2e2",
+            "primary-fixed": "#e2e2e2",
+            "surface-container-low": "#1b1b1d",
+            "tertiary-fixed-dim": "#c7c6c9",
+            "surface-container-lowest": "#0e0e10",
+            "surface-container": "#1f1f21",
+            "inverse-on-surface": "#303032",
+            "on-primary-fixed": "#1a1c1c",
+            "surface": "#131315",
+            "on-secondary": "#2f3034",
+            "surface-dim": "#131315",
+            "on-error-container": "#ffdad6",
+            "on-tertiary-container": "#646467",
+            "on-surface-variant": "#c4c7c8",
+            "on-background": "#e4e2e4",
+            "secondary": "#c6c6cb"
+          },
+          "borderRadius": {
+            "DEFAULT": "0.25rem",
+            "lg": "0.5rem",
+            "xl": "0.75rem",
+            "full": "9999px"
+          },
+          "spacing": {
+            "space-xl": "2rem",
+            "space-md": "1rem",
+            "space-sm": "0.5rem",
+            "gutter-desktop": "1.5rem",
+            "margin": "1rem",
+            "space-xs": "0.25rem",
+            "gutter": "1rem",
+            "space-lg": "1.5rem",
+            "margin-desktop": "2.5rem"
+          },
+          "fontFamily": {
+            "label-caps": ["Inter", "Noto Sans KR"],
+            "label-numeric": ["Inter", "Noto Sans KR"],
+            "caption": ["Inter", "Noto Sans KR"],
+            "display-hero-mobile": ["Inter", "Noto Sans KR"],
+            "body-md": ["Inter", "Noto Sans KR"],
+            "display-hero": ["Inter", "Noto Sans KR"],
+            "headline-lg-mobile": ["Inter", "Noto Sans KR"],
+            "headline-sm": ["Inter", "Noto Sans KR"],
+            "headline-md": ["Inter", "Noto Sans KR"],
+            "headline-lg": ["Inter", "Noto Sans KR"],
+            "body-sm": ["Inter", "Noto Sans KR"],
+            "body-lg": ["Inter", "Noto Sans KR"]
+          },
+          "fontSize": {
+            "label-caps": ["11px", { "lineHeight": "14px", "letterSpacing": "0.08em", "fontWeight": "600" }],
+            "label-numeric": ["14px", { "lineHeight": "18px", "letterSpacing": "0.01em", "fontWeight": "500" }],
+            "caption": ["12px", { "lineHeight": "16px", "letterSpacing": "0em", "fontWeight": "400" }],
+            "display-hero-mobile": ["32px", { "lineHeight": "36px", "letterSpacing": "-0.025em", "fontWeight": "600" }],
+            "body-md": ["15px", { "lineHeight": "21px", "letterSpacing": "-0.005em", "fontWeight": "400" }],
+            "display-hero": ["48px", { "lineHeight": "52px", "letterSpacing": "-0.03em", "fontWeight": "600" }],
+            "headline-lg-mobile": ["26px", { "lineHeight": "32px", "letterSpacing": "-0.02em", "fontWeight": "600" }],
+            "headline-sm": ["20px", { "lineHeight": "26px", "letterSpacing": "-0.015em", "fontWeight": "500" }],
+            "headline-md": ["24px", { "lineHeight": "30px", "letterSpacing": "-0.02em", "fontWeight": "500" }],
+            "headline-lg": ["34px", { "lineHeight": "40px", "letterSpacing": "-0.025em", "fontWeight": "600" }],
+            "body-sm": ["13px", { "lineHeight": "18px", "letterSpacing": "0em", "fontWeight": "400" }],
+            "body-lg": ["17px", { "lineHeight": "24px", "letterSpacing": "-0.01em", "fontWeight": "400" }]
+          }
+        }
+      }
+    }
+  </script>
+<style>
+    .material-symbols-outlined {
+      font-variation-settings: 'FILL' 0, 'wght' 300, 'GRAD' 0, 'opsz' 20;
+    }
+    .tabular-nums {
+      font-variant-numeric: tabular-nums;
+    }
+    .no-scrollbar::-webkit-scrollbar {
+      display: none;
+    }
+    .no-scrollbar {
+      -ms-overflow-style: none;
+      scrollbar-width: none;
+    }
+  </style>
+<style>
+    body {
+      min-height: max(884px, 100dvh);
+    }
+  </style>
+  </head>
+<body class="bg-surface-container-lowest text-on-surface antialiased selection:bg-primary selection:text-on-primary">
+<!-- Mobile-First Obsidian Gallery Viewport -->
+<div class="relative mx-auto flex h-[884px] w-full max-w-[430px] flex-col overflow-hidden bg-surface-container-lowest">
+<!-- 1. Dimmed Fitting Studio Backdrop Peek (Top ~9%) -->
+<header class="relative flex h-[9%] min-h-[64px] w-full shrink-0 items-center justify-between px-5 pt-2 opacity-60">
+<div class="flex items-center gap-2">
+<span class="h-1.5 w-1.5 rounded-full bg-on-surface-variant/60"></span>
+<span class="font-label-caps text-label-caps text-on-surface-variant tracking-widest">iNVTRY · FITTING STUDIO</span>
+</div>
+<div class="flex items-center gap-1.5">
+<span class="material-symbols-outlined text-[16px] text-on-surface-variant">rainy</span>
+<span class="font-label-numeric text-label-numeric text-on-surface-variant tabular-nums">14°C</span>
+</div>
+</header>
+<!-- 2. Floating Dark Bottom Sheet -->
+<main class="relative flex flex-1 flex-col overflow-hidden rounded-t-3xl border-t border-x border-outline-variant/30 bg-surface-container-low shadow-2xl">
+<!-- Compact Floating Dark Sheet Header -->
+<div class="shrink-0 border-b border-outline-variant/20 bg-surface-container-low/90 px-4 pt-2.5 pb-3 backdrop-blur-xl">
+<!-- Drag Handle Pill -->
+<div class="mb-3 flex justify-center">
+<div class="h-1 w-9 rounded-full bg-outline-variant/60"></div>
+</div>
+<div class="flex items-center justify-between gap-2">
+<!-- Left: Title & Live Context Badge -->
+<div class="flex min-w-0 flex-col gap-1">
+<h1 class="font-headline-sm text-headline-sm font-semibold text-on-surface truncate">옷장 AI 스타일리스트</h1>
+<div class="inline-flex w-fit items-center gap-1.5 rounded-full border border-outline-variant/30 bg-surface-container px-2.5 py-0.5">
+<span class="h-1.5 w-1.5 rounded-full bg-tertiary animate-pulse"></span>
+<span class="font-caption text-caption text-on-surface-variant tabular-nums">내 옷장 38벌 · 14°C 흐림</span>
+</div>
+</div>
+<!-- Right: 4 Compact Monochrome Utility Icon Buttons -->
+<div class="flex shrink-0 items-center gap-1">
+<button aria-label="대화 기록" class="flex h-8 w-8 items-center justify-center rounded-full border border-outline-variant/25 bg-surface-container text-on-surface-variant transition-all duration-150 hover:bg-surface-container-high hover:text-on-surface active:scale-[0.95]" type="button">
+<span class="material-symbols-outlined text-[18px]">history</span>
+</button>
+<button aria-label="새 대화" class="flex h-8 w-8 items-center justify-center rounded-full border border-outline-variant/25 bg-surface-container text-on-surface-variant transition-all duration-150 hover:bg-surface-container-high hover:text-on-surface active:scale-[0.95]" type="button">
+<span class="material-symbols-outlined text-[18px]">edit_square</span>
+</button>
+<button aria-label="시트 확장" class="flex h-8 w-8 items-center justify-center rounded-full border border-outline-variant/25 bg-surface-container text-on-surface-variant transition-all duration-150 hover:bg-surface-container-high hover:text-on-surface active:scale-[0.95]" type="button">
+<span class="material-symbols-outlined text-[18px]">open_in_full</span>
+</button>
+<button aria-label="닫기" class="flex h-8 w-8 items-center justify-center rounded-full border border-outline-variant/25 bg-surface-container text-on-surface-variant transition-all duration-150 hover:bg-surface-container-high hover:text-on-surface active:scale-[0.95]" type="button">
+<span class="material-symbols-outlined text-[18px]">close</span>
+</button>
+</div>
+</div>
+</div>
+<!-- 3. Scrollable Conversation & Interactive Card Stream -->
+<div class="no-scrollbar flex-1 space-y-4 overflow-y-auto px-4 py-4" id="chat-stream">
+<!-- User Message Bubble (Right-aligned) -->
+<div class="flex justify-end">
+<div class="max-w-[84%] rounded-2xl rounded-tr-sm border border-outline-variant/40 bg-surface-container-highest px-4 py-3 text-on-surface">
+<p class="font-body-md text-body-md">오늘 미팅 있는데 비 예보가 있어. 안 입던 코트 살려서 코디해 줘.</p>
+</div>
+</div>
+<!-- Assistant Intro Note (Left-aligned, crisp 2 lines) -->
+<div class="flex justify-start">
+<p class="max-w-[92%] font-body-md text-body-md text-on-surface-variant">
+            최근 60일간 안 입은 차콜 울 코트로 비 오는 날 출근 코디를 정리했어요. 바로 입혀보거나 아이템만 바꿀 수 있어요.
+          </p>
+</div>
+<!-- Primary Interactive Card: Atelier Outfit Card -->
+<section class="rounded-2xl border border-outline-variant/35 bg-surface-container p-4">
+<!-- Card Header -->
+<div class="mb-3.5">
+<h2 class="font-headline-sm text-headline-sm font-semibold text-on-surface truncate">비 오는 날 차분한 미팅 코디</h2>
+<div class="mt-1.5 flex flex-wrap items-center gap-1.5">
+<span class="inline-flex items-center rounded-full border border-outline-variant/30 bg-surface-container-high px-2.5 py-0.5 font-caption text-caption text-on-surface-variant tabular-nums">
+                미착용 코트 활용 · 14°C 비 대비 · 4벌
+              </span>
+</div>
+</div>
+<!-- Compact 2x2 Garment Packshot Grid -->
+<div class="grid grid-cols-2 gap-2.5">
+<!-- Tile 1: Lemaire 차콜 울 코트 -->
+<div class="group relative flex flex-col overflow-hidden rounded-xl border border-outline-variant/25 bg-surface-container-high p-2.5">
+<button aria-label="아이템 교체" class="swap-btn absolute top-2 right-2 z-10 flex h-6 w-6 items-center justify-center rounded-full border border-outline-variant/40 bg-surface-container/80 text-on-surface-variant backdrop-blur-md transition-all duration-150 hover:bg-primary hover:text-on-primary active:scale-[0.92]" type="button">
+<span class="material-symbols-outlined text-[14px]">swap_horiz</span>
+</button>
+<div class="mb-2 flex aspect-square w-full items-center justify-center overflow-hidden rounded-lg bg-surface-container-high">
+<img class="h-full w-full object-contain p-1 transition-transform duration-300 group-hover:scale-105" data-alt="Isolated studio packshot of a tailored charcoal grey wool overcoat by Lemaire, minimalist luxury menswear aesthetic, floating cleanly on a matte dark obsidian grey background #1C1C1E, soft directional gallery lighting highlighting fine wool texture, zero watermarks, zero frames, monochromatic editorial fashion photography." src="https://lh3.googleusercontent.com/aida-public/AB6AXuCyQEsM0Me1Cu36FsOM3CWYTAPpUKLs6BGhR4R-IAuQteypsBuC7EqApTzwwnRTqwLLjlnny2cr_9R0McPrI0xhZVtq_sX-SaEmDYtPsvq5cbkaSiwAVa8y8D0DXr3ZzEZrUFKoKA85gmf8AiIk2OpXKTaTK6ALK-12IvQ7CftUPQ8TJ8MVg62YhlWfdv65fo7w8wyVxNl851m2W3oRatrk18HoLXsQph5E-5LXAPO2yBYOq9zJ78aYlSdLGknoeAI"/>
+</div>
+<div class="min-w-0">
+<p class="font-body-sm text-body-sm font-medium text-on-surface truncate">Lemaire 차콜 울 코트</p>
+<p class="font-caption text-caption text-on-surface-variant tabular-nums">0회 착용</p>
+</div>
+</div>
+<!-- Tile 2: COS 아이보리 니트 -->
+<div class="group relative flex flex-col overflow-hidden rounded-xl border border-outline-variant/25 bg-surface-container-high p-2.5">
+<button aria-label="아이템 교체" class="swap-btn absolute top-2 right-2 z-10 flex h-6 w-6 items-center justify-center rounded-full border border-outline-variant/40 bg-surface-container/80 text-on-surface-variant backdrop-blur-md transition-all duration-150 hover:bg-primary hover:text-on-primary active:scale-[0.92]" type="button">
+<span class="material-symbols-outlined text-[14px]">swap_horiz</span>
+</button>
+<div class="mb-2 flex aspect-square w-full items-center justify-center overflow-hidden rounded-lg bg-surface-container-high">
+<img class="h-full w-full object-contain p-1 transition-transform duration-300 group-hover:scale-105" data-alt="Isolated studio packshot of a refined ivory cream merino wool crewneck knit sweater by COS, minimalist Scandinavian luxury aesthetic, floating cleanly on a matte dark obsidian grey background #1C1C1E, soft gallery lighting revealing ribbed collar and fine knit gauge, zero watermarks, monochromatic editorial style." src="https://lh3.googleusercontent.com/aida-public/AB6AXuCxrp__A6ULDuctltUQNleR72LMK53t3EaxU1K1xp4hNkhQJxgYdzAnvEzY7hhe5y7PbbfIfH-cv0hyF6D1r9jdRx9qpaCyJyp7UplNooXUO9dR7rGV52pShfzVcQC4vspErHBBVoFCYk1NBRmIWiM_Ejds07KFx54LfSybzK9y-7EVm39iCD4Pu0Ey5JLjz881FEdHPC-jEwK3eBHbAm2AuCzgClAzm0kqg40uws5nono5kYqB6hICYDBsmqk1jm8"/>
+</div>
+<div class="min-w-0">
+<p class="font-body-sm text-body-sm font-medium text-on-surface truncate">COS 아이보리 니트</p>
+<p class="font-caption text-caption text-on-surface-variant tabular-nums">4회 착용</p>
+</div>
+</div>
+<!-- Tile 3: Theory 블랙 슬랙스 -->
+<div class="group relative flex flex-col overflow-hidden rounded-xl border border-outline-variant/25 bg-surface-container-high p-2.5">
+<button aria-label="아이템 교체" class="swap-btn absolute top-2 right-2 z-10 flex h-6 w-6 items-center justify-center rounded-full border border-outline-variant/40 bg-surface-container/80 text-on-surface-variant backdrop-blur-md transition-all duration-150 hover:bg-primary hover:text-on-primary active:scale-[0.92]" type="button">
+<span class="material-symbols-outlined text-[14px]">swap_horiz</span>
+</button>
+<div class="mb-2 flex aspect-square w-full items-center justify-center overflow-hidden rounded-lg bg-surface-container-high">
+<img class="h-full w-full object-contain p-1 transition-transform duration-300 group-hover:scale-105" data-alt="Isolated studio packshot of sleek jet black tailored wool trousers by Theory, sharp front crease, minimalist architectural luxury fashion, floating cleanly on a matte dark obsidian grey background #1C1C1E, subtle rim lighting defining the silhouette, zero watermarks, monochromatic editorial photography." src="https://lh3.googleusercontent.com/aida-public/AB6AXuD4KV7YKxE_eMf0RBcmRIhs-ua7S0_A5I5dFG4SVoFMGgZRTvrVt61kUN6U0NWjP45VVw1USXThP7nDQD4X7XfUVvspAuipo-kDdKfu89W9iTPb70jewva0m1qql_GZLulWau1LkB3QoW8rbtFI3W3-gfuveHFlVYnv6DueI6uxdkiKRST1HodxxXQ9M4C6bxcnPhG3A2w9YVp_48yppuc3swhd8ZY8hS_AITSh_hSz46c6A5YVCvC53XFYlUMsizc"/>
+</div>
+<div class="min-w-0">
+<p class="font-body-sm text-body-sm font-medium text-on-surface truncate">Theory 블랙 슬랙스</p>
+<p class="font-caption text-caption text-on-surface-variant tabular-nums">9회 착용</p>
+</div>
+</div>
+<!-- Tile 4: Paraboot 블랙 로퍼 -->
+<div class="group relative flex flex-col overflow-hidden rounded-xl border border-outline-variant/25 bg-surface-container-high p-2.5">
+<button aria-label="아이템 교체" class="swap-btn absolute top-2 right-2 z-10 flex h-6 w-6 items-center justify-center rounded-full border border-outline-variant/40 bg-surface-container/80 text-on-surface-variant backdrop-blur-md transition-all duration-150 hover:bg-primary hover:text-on-primary active:scale-[0.92]" type="button">
+<span class="material-symbols-outlined text-[14px]">swap_horiz</span>
+</button>
+<div class="mb-2 flex aspect-square w-full items-center justify-center overflow-hidden rounded-lg bg-surface-container-high">
+<img class="h-full w-full object-contain p-1 transition-transform duration-300 group-hover:scale-105" data-alt="Isolated studio packshot of classic black calfskin leather penny loafers with lugged rubber sole by Paraboot, weather-ready luxury footwear, floating cleanly on a matte dark obsidian grey background #1C1C1E, crisp specular highlights on polished leather, zero watermarks, monochromatic editorial style." src="https://lh3.googleusercontent.com/aida-public/AB6AXuAmLVDfrUhEaZsvLGZAhP9P6Fk0lAbtPPZDX79-fvUFfQfvuhWcWobfq66qPiTkNmUC6bwC0Fva73h4cBQ0wrG4eylX0EwqaX_uOvNWpj67GH26C4K9lUylYCj4OiBpz1wBDwfIrxhyOB4HJJqk-_Vrtjocz7BZLv_LY-WHAgLpIfrQYYe22OICI66zuixVABrtEzSDnv8j_V0aB2dKP0Slyypc71IWeEH1O0ci2m6yN29lwD7PLjCxaLApoPb33ak"/>
+</div>
+<div class="min-w-0">
+<p class="font-body-sm text-body-sm font-medium text-on-surface truncate">Paraboot 블랙 로퍼</p>
+<p class="font-caption text-caption text-on-surface-variant tabular-nums">6회 착용</p>
+</div>
+</div>
+</div>
+<!-- Integrated Action Footer -->
+<div class="mt-4 flex flex-col gap-2">
+<!-- Primary Inverted High-Contrast Pill CTA -->
+<button class="action-toast-btn flex h-11 w-full items-center justify-center gap-2 rounded-full bg-primary px-5 font-body-md text-body-md font-medium text-on-primary transition-all duration-150 hover:bg-primary-fixed active:scale-[0.98]" type="button">
+<span class="material-symbols-outlined text-[20px]">checkroom</span>
+<span class="whitespace-nowrap">스튜디오 입혀보기</span>
+</button>
+<!-- Two Balanced Secondary Hairline Outline Pill Buttons -->
+<div class="grid grid-cols-2 gap-2">
+<button class="action-toast-btn flex h-10 items-center justify-center rounded-full border border-outline-variant/40 bg-transparent px-3 font-body-sm text-body-sm font-medium text-on-surface transition-all duration-150 hover:bg-surface-container-high active:scale-[0.98]" type="button">
+                코디 저장
+              </button>
+<button class="action-toast-btn flex h-10 items-center justify-center rounded-full border border-outline-variant/40 bg-transparent px-3 font-body-sm text-body-sm font-medium text-on-surface transition-all duration-150 hover:bg-surface-container-high active:scale-[0.98]" type="button">
+                오늘 착용 기록
+              </button>
+</div>
+</div>
+</section>
+<!-- Secondary Interactive Card: Duplicate Purchase Verdict Card -->
+<section class="rounded-2xl border border-outline-variant/35 bg-surface-container p-4">
+<div class="mb-2 flex items-center justify-between gap-2">
+<span class="font-label-caps text-label-caps text-on-surface-variant">중복 구매 확인</span>
+<span class="inline-flex items-center rounded-full border border-outline-variant/30 bg-surface-container-high px-2.5 py-0.5 font-caption text-caption text-on-surface tabular-nums">
+              패스 추천 · 89% 유사
+            </span>
+</div>
+<h3 class="font-headline-sm text-headline-sm font-semibold text-on-surface">비슷한 블랙 코트가 이미 2벌 있어요</h3>
+<div class="mt-2.5 flex items-center gap-3 border-y border-outline-variant/20 py-2.5">
+<div class="flex flex-1 flex-col">
+<span class="font-caption text-caption text-on-surface-variant">예상 절약</span>
+<span class="font-label-numeric text-label-numeric font-semibold text-on-surface tabular-nums">₩420,000</span>
+</div>
+<div class="h-7 w-px bg-outline-variant/30"></div>
+<div class="flex flex-1 flex-col">
+<span class="font-caption text-caption text-on-surface-variant">유사 코트</span>
+<span class="font-label-numeric text-label-numeric font-semibold text-on-surface tabular-nums">0회 착용</span>
+</div>
+</div>
+<div class="mt-3 grid grid-cols-2 gap-2">
+<button class="action-toast-btn flex h-9 items-center justify-center rounded-full border border-outline-variant/40 bg-surface-container-high px-3 font-body-sm text-body-sm font-medium text-on-surface transition-all duration-150 hover:bg-surface-container-highest active:scale-[0.98]" type="button">
+              패스하고 절약 기록
+            </button>
+<button class="action-toast-btn flex h-9 items-center justify-center rounded-full border border-outline-variant/40 bg-transparent px-3 font-body-sm text-body-sm font-medium text-on-surface-variant transition-all duration-150 hover:bg-surface-container-high hover:text-on-surface active:scale-[0.98]" type="button">
+              보유 코트 비교
+            </button>
+</div>
+</section>
+</div>
+<!-- 4. Pinned Bottom Dock -->
+<footer class="shrink-0 border-t border-outline-variant/20 bg-surface-container-low/95 px-4 pt-2.5 pb-5 backdrop-blur-xl">
+<!-- Single-row Horizontally Scrollable Refinement Pill Chips -->
+<div class="no-scrollbar mb-2.5 flex items-center gap-2 overflow-x-auto">
+<button class="refinement-chip shrink-0 rounded-full border border-outline-variant/35 bg-surface-container-high px-3 py-1.5 font-caption text-caption text-on-surface transition-all duration-150 hover:border-outline hover:bg-surface-container-highest active:scale-[0.97]" type="button">
+            아우터만 교체
+          </button>
+<button class="refinement-chip shrink-0 rounded-full border border-outline-variant/35 bg-surface-container-high px-3 py-1.5 font-caption text-caption text-on-surface transition-all duration-150 hover:border-outline hover:bg-surface-container-highest active:scale-[0.97]" type="button">
+            더 캐주얼하게
+          </button>
+<button class="refinement-chip shrink-0 rounded-full border border-outline-variant/35 bg-surface-container-high px-3 py-1.5 font-caption text-caption text-on-surface transition-all duration-150 hover:border-outline hover:bg-surface-container-highest active:scale-[0.97]" type="button">
+            신발 방수용으로
+          </button>
+</div>
+<!-- Clean Dark Composer Input + High-Contrast Circular Send Button -->
+<form class="flex items-center gap-2" id="composer-form">
+<input class="h-11 flex-1 rounded-full border border-outline-variant/35 bg-surface-container px-4 font-body-sm text-body-sm text-on-surface placeholder:text-on-surface-variant/60 focus:border-primary focus:outline-none focus:ring-0" id="composer-input" placeholder="코디, 중복 구매, 세탁까지 물어보세요" type="text"/>
+<button aria-label="전송" class="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-primary text-on-primary transition-all duration-150 hover:bg-primary-fixed active:scale-[0.95]" type="submit">
+<span class="material-symbols-outlined text-[20px]">arrow_upward</span>
+</button>
+</form>
+</footer>
+</main>
+</div>
+<!-- Minimal Tactile Interaction Script -->
+<script>
+    (function () {
+      const form = document.getElementById('composer-form');
+      const input = document.getElementById('composer-input');
+      const stream = document.getElementById('chat-stream');
+
+      if (form && input && stream) {
+        form.addEventListener('submit', function (e) {
+          e.preventDefault();
+          const text = input.value.trim();
+          if (!text) return;
+
+          const bubbleWrap = document.createElement('div');
+          bubbleWrap.className = 'flex justify-end';
+          const bubble = document.createElement('div');
+          bubble.className = 'max-w-[84%] rounded-2xl rounded-tr-sm border border-outline-variant/40 bg-surface-container-highest px-4 py-3 text-on-surface';
+          const p = document.createElement('p');
+          p.className = 'font-body-md text-body-md';
+          p.textContent = text;
+
+          bubble.appendChild(p);
+          bubbleWrap.appendChild(bubble);
+          stream.appendChild(bubbleWrap);
+          input.value = '';
+          stream.scrollTo({ top: stream.scrollHeight, behavior: 'smooth' });
+        });
+      }
+
+      document.querySelectorAll('.refinement-chip').forEach(function (chip) {
+        chip.addEventListener('click', function () {
+          if (input) {
+            input.value = chip.textContent.trim();
+            input.focus();
+          }
+        });
+      });
+    })();
+  </script>
+</body></html>

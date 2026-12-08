@@ -4,7 +4,7 @@
   "title": "A inventory UI rev",
   "visibility": "PRIVATE",
   "createTime": "2026-11-16T15:16:01.899610Z",
-  "updateTime": "2026-12-07T16:28:00.000Z",
+  "updateTime": "2026-12-08T15:31:05.000Z",
   "projectType": "TEXT_TO_UI_PRO",
   "origin": "WEB",
   "deviceType": "DESKTOP",
@@ -238,8 +238,8 @@
       "customColor": "#ffffff"
     }
   ],
-  "lastSyncTime": "2026-12-07T18:05:32.157Z",
-  "screenCount": 63,
+  "lastSyncTime": "2026-12-08T15:31:05.000Z",
+  "screenCount": 67,
   "screens": {
     "site-hero-variant-a": {
       "id": "576bdec0e56c4f099df84debd60440c4",
@@ -1279,6 +1279,92 @@
         "html": ".stitch/designs/dev-hq-portraits-clay.html",
         "png": ".stitch/designs/dev-hq-portraits-clay.png"
       }
+    },
+    "a2ui-closet-ai-variant-a": {
+      "id": "4fc0ca50cdc54bbd98fa5a4f7e04318b",
+      "sourceScreen": "projects/11505180160165595336/screens/4fc0ca50cdc54bbd98fa5a4f7e04318b",
+      "variantLabel": "Wave 1 A2UI Closet AI — Variant A: Compact Stacked Editorial Cards",
+      "title": "iNVTRY — 옷장 AI 스타일리스트 (Variant A: 컴팩트 스택드 에디토리얼 카드)",
+      "screenType": "DESIGN",
+      "deviceType": "MOBILE",
+      "designSystem": "assets/98bc4c44edea4f0898f4a037ca720090",
+      "pair": "a2ui-closet-ai-wave1",
+      "direction": "A",
+      "screenLabel": "UPM-AI-01 · AlwaysOnClosetAiSheet A2UI 1.0 (A안: 2x2 스택드 에디토리얼 카드)",
+      "width": 780,
+      "height": 1768,
+      "renderWidth": 780,
+      "renderHeight": 1768,
+      "localFiles": {
+        "html": ".stitch/designs/a2ui-closet-ai-variant-a.html",
+        "png": ".stitch/designs/a2ui-closet-ai-variant-a.png"
+      },
+      "syncedAt": "2026-12-08T15:19:51.000Z"
+    },
+    "a2ui-closet-ai-variant-b": {
+      "id": "5a8315ea22ad408ea8b36203f3c095ed",
+      "sourceScreen": "projects/11505180160165595336/screens/5a8315ea22ad408ea8b36203f3c095ed",
+      "variantLabel": "Wave 1 A2UI Closet AI — Variant B: Lookbook Carousel & Pinned Action Bar",
+      "title": "iNVTRY — 옷장 AI 스타일리스트 (Variant B: 룩북 캐러셀 & 고정 액션 바)",
+      "screenType": "DESIGN",
+      "deviceType": "MOBILE",
+      "designSystem": "assets/98bc4c44edea4f0898f4a037ca720090",
+      "pair": "a2ui-closet-ai-wave1",
+      "direction": "B",
+      "screenLabel": "UPM-AI-01 · AlwaysOnClosetAiSheet A2UI 1.0 (B안: 가로 룩북 캐러셀 & 통합 액션 바)",
+      "width": 780,
+      "height": 1768,
+      "renderWidth": 780,
+      "renderHeight": 1768,
+      "localFiles": {
+        "html": ".stitch/designs/a2ui-closet-ai-variant-b.html",
+        "png": ".stitch/designs/a2ui-closet-ai-variant-b.png"
+      },
+      "syncedAt": "2026-12-08T15:19:51.000Z"
+    },
+    "a2ui-closet-ai-variant-a-polished-light": {
+      "id": "f4579ab192da48c1b2312d5147af4822",
+      "sourceScreen": "projects/11505180160165595336/screens/f4579ab192da48c1b2312d5147af4822",
+      "derivedFromScreen": "4fc0ca50cdc54bbd98fa5a4f7e04318b",
+      "variantLabel": "Wave 1 A2UI Closet AI — Variant A Polished (Daylight Atelier)",
+      "title": "iNVTRY — 옷장 AI 스타일리스트 (Variant A: 정제된 컴팩트 에디토리얼 시트)",
+      "screenType": "DESIGN",
+      "deviceType": "MOBILE",
+      "designSystem": "assets/98bc4c44edea4f0898f4a037ca720090",
+      "pair": "a2ui-closet-ai-wave1-polished",
+      "direction": "A-LIGHT",
+      "screenLabel": "UPM-AI-01 · AlwaysOnClosetAiSheet A2UI 1.0 (Variant A 보완안 · Daylight 라이트)",
+      "width": 780,
+      "height": 1768,
+      "renderWidth": 780,
+      "renderHeight": 1768,
+      "localFiles": {
+        "html": ".stitch/designs/a2ui-closet-ai-variant-a-polished-light.html",
+        "png": ".stitch/designs/a2ui-closet-ai-variant-a-polished-light.png"
+      },
+      "syncedAt": "2026-12-08T15:31:05.000Z"
+    },
+    "a2ui-closet-ai-variant-a-polished-dark": {
+      "id": "e9fa07a053a34a369edc6e8ba6c16726",
+      "sourceScreen": "projects/11505180160165595336/screens/e9fa07a053a34a369edc6e8ba6c16726",
+      "derivedFromScreen": "4fc0ca50cdc54bbd98fa5a4f7e04318b",
+      "variantLabel": "Wave 1 A2UI Closet AI — Variant A Polished (Obsidian OLED Dark)",
+      "title": "iNVTRY — 옷장 AI 스타일리스트 (Variant A: 옵시디언 OLED 다크 모드)",
+      "screenType": "DESIGN",
+      "deviceType": "MOBILE",
+      "designSystem": "assets/f377d9fb092b47269e6db44043a53b24",
+      "pair": "a2ui-closet-ai-wave1-polished",
+      "direction": "A-DARK",
+      "screenLabel": "UPM-AI-01 · AlwaysOnClosetAiSheet A2UI 1.0 (Variant A 보완안 · OLED Noir 다크)",
+      "width": 780,
+      "height": 1768,
+      "renderWidth": 780,
+      "renderHeight": 1768,
+      "localFiles": {
+        "html": ".stitch/designs/a2ui-closet-ai-variant-a-polished-dark.html",
+        "png": ".stitch/designs/a2ui-closet-ai-variant-a-polished-dark.png"
+      },
+      "syncedAt": "2026-12-08T15:31:05.000Z"
     }
   },
   "metadata": {

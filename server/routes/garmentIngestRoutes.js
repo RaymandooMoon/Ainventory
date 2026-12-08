@@ -286,11 +286,16 @@ export function registerGarmentIngestRoutes(router, deps) {
         ownedItems,
         []
       );
+      const similarItemsRaw = Array.isArray(analysis.similarItems)
+        ? analysis.similarItems
+        : Array.isArray(analysis.similar_items)
+          ? analysis.similar_items
+          : [];
       return {
         verdict: analysis.verdict,
-        similar_count: Number(analysis.similar_count || 0),
-        max_similarity: Number(analysis.max_similarity || 0),
-        similar_items: (analysis.similar_items || []).slice(0, 3).map((item) => ({
+        similar_count: Number(analysis.similarCount ?? analysis.similar_count ?? similarItemsRaw.length ?? 0),
+        max_similarity: Number(analysis.maxSimilarity ?? analysis.max_similarity ?? 0),
+        similar_items: similarItemsRaw.slice(0, 3).map((item) => ({
           id: item.id,
           name: item.name,
           brand: item.brand || '',

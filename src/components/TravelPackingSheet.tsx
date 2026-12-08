@@ -13,8 +13,13 @@ interface PackingItem {
   name: string;
   category?: string;
   packed?: boolean;
+  checked?: boolean;
   day?: number;
   qty?: number;
+}
+
+function isPackingItemChecked(item: PackingItem): boolean {
+  return Boolean(item.packed !== undefined ? item.packed : item.checked);
 }
 
 interface PackingListRecord {
@@ -40,6 +45,7 @@ const CLIMATE_OPTIONS = [
   { key: 'cool', ko: '서늘함', en: 'Cool' },
   { key: 'cold', ko: '추움', en: 'Cold' },
   { key: 'warm', ko: '더움', en: 'Warm' },
+  { key: 'rainy', ko: '비 · 장마', en: 'Rainy' },
 ] as const;
 
 function calcTripDays(startDate: string, endDate: string): number {
@@ -139,7 +145,7 @@ export default function TravelPackingSheet({
   const packedStats = useMemo(() => {
     const items = Array.isArray(activeList?.items) ? activeList.items : [];
     const total = items.length;
-    const packed = items.filter((i) => Boolean(i.packed)).length;
+    const packed = items.filter((i) => isPackingItemChecked(i)).length;
     const pct = total > 0 ? Math.round((packed / total) * 100) : 0;
     const days = activeList ? calcTripDays(activeList.start_date, activeList.end_date) : 0;
     return { total, packed, pct, days };
@@ -184,9 +190,11 @@ export default function TravelPackingSheet({
   const handleToggleItemPacked = async (itemIndex: number) => {
     if (!activeList) return;
     triggerHaptic('selection');
-    const nextItems = activeList.items.map((it, idx) =>
-      idx === itemIndex ? { ...it, packed: !it.packed } : it
-    );
+    const nextItems = activeList.items.map((it, idx) => {
+      if (idx !== itemIndex) return it;
+      const nextPacked = !isPackingItemChecked(it);
+      return { ...it, packed: nextPacked, checked: nextPacked };
+    });
     setLists((prev) =>
       prev.map((l) => (l.id === activeList.id ? { ...l, items: nextItems } : l))
     );
@@ -360,7 +368,7 @@ export default function TravelPackingSheet({
               {/* Day-by-Day Timeline Accordion */}
               {dayGroups.map(([dayNum, entries]) => {
                 const isOpen = openDays[dayNum] !== false;
-                const doneCount = entries.filter((e) => e.item.packed).length;
+                const doneCount = entries.filter((e) => isPackingItemChecked(e.item)).length;
                 return (
                   <div key={dayNum} className="packing-day-card" data-packing-day={dayNum}>
                     <button
@@ -382,14 +390,16 @@ export default function TravelPackingSheet({
                     </button>
                     {isOpen ? (
                       <div className="packing-item-list">
-                        {entries.map(({ item, index }) => (
+                        {entries.map(({ item, index }) => {
+                          const isChecked = isPackingItemChecked(item);
+                          return (
                           <div
                             key={`${dayNum}-${index}`}
                             role="checkbox"
                             tabIndex={0}
-                            aria-checked={Boolean(item.packed)}
+                            aria-checked={isChecked}
                             data-packing-item-idx={index}
-                            className={`packing-item-row ${item.packed ? 'is-packed' : ''}`}
+                            className={`packing-item-row ${isChecked ? 'is-packed' : ''}`}
                             onClick={() => void handleToggleItemPacked(index)}
                             onKeyDown={(e) => {
                               if (e.key === 'Enter' || e.key === ' ') {
@@ -399,14 +409,14 @@ export default function TravelPackingSheet({
                             }}
                           >
                             <span className="packing-check-box">
-                              {item.packed ? <Check size={13} strokeWidth={2.8} /> : null}
+                              {isChecked ? <Check size={13} strokeWidth={2.8} /> : null}
                             </span>
                             <div style={{ flex: 1, minWidth: 0 }}>
                               <div
                                 style={{
                                   fontSize: '0.84rem',
                                   fontWeight: 680,
-                                  textDecoration: item.packed ? 'line-through' : 'none',
+                                  textDecoration: isChecked ? 'line-through' : 'none',
                                 }}
                               >
                                 {item.name}
@@ -416,7 +426,8 @@ export default function TravelPackingSheet({
                               ) : null}
                             </div>
                           </div>
-                        ))}
+                          );
+                        })}
                       </div>
                     ) : null}
                   </div>

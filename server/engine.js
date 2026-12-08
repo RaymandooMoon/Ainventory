@@ -1347,6 +1347,9 @@ export function getSubcategoryLabel(sub) {
   return map[sub] || sub;
 }
 
+/**
+ * @param {{ destination?: string, startDate?: string, endDate?: string, climate?: string, garments?: Array<Record<string, any>> }} params
+ */
 export function buildTripPackingList({
   destination = '도쿄',
   startDate,
@@ -1359,7 +1362,15 @@ export function buildTripPackingList({
   const days = Math.max(1, Math.min(21, Math.round((e - s) / 86400000) + 1));
 
   const targetTemp =
-    climate === 'cold' ? 3 : climate === 'warm' ? 25 : climate === 'rainy' ? 13 : 16;
+    climate === 'cold'
+      ? 3
+      : climate === 'cool'
+        ? 10
+        : climate === 'warm'
+          ? 25
+          : climate === 'rainy'
+            ? 13
+            : 16;
   const active = garments.filter((g) => g.status === 'active');
 
   const pickByCat = (cat, limit) => {
@@ -1404,6 +1415,7 @@ export function buildTripPackingList({
       image_url: g.image_url,
       qty: g.category === 'socks' || g.category === 'underwear' ? Math.min(days, 4) : 1,
       checked: false,
+      packed: false,
     });
   }
 
@@ -1417,6 +1429,7 @@ export function buildTripPackingList({
       image_url: null,
       qty: 1,
       checked: false,
+      packed: false,
     },
     ...(climate === 'rainy'
       ? [
@@ -1428,6 +1441,7 @@ export function buildTripPackingList({
             image_url: null,
             qty: 1,
             checked: false,
+            packed: false,
           },
         ]
       : [])

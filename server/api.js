@@ -4611,8 +4611,10 @@ export function createApiRouter(options = {}) {
       look1_style,
       look2_style,
       tpo_category,
+      weather_only,
     } = req.query;
     const resolvedDayTarget = String(day_target) === 'tomorrow' ? 'tomorrow' : 'today';
+    const isWeatherOnly = String(weather_only || '').trim() === '1' || String(weather_only || '').toLowerCase() === 'true';
     const closetOwner = authz.primaryCloset;
     const isSampleCloset = Boolean(req.isSampleDemo || closetOwner === 'sample');
     const isPremiumAccess = Boolean(
@@ -4620,6 +4622,27 @@ export function createApiRouter(options = {}) {
     );
     const tpoCategory = normalizeTpoCategory(tpo_category);
     const isUnauthOrDemoSession = Boolean(req.isSampleDemo || req.user?.isSiteDemo || !req.user);
+
+    const customCoords =
+      lat !== undefined && lon !== undefined
+        ? { lat: Number(lat), lon: Number(lon), label: location_label || '현재 위치' }
+        : null;
+
+    if (isWeatherOnly) {
+      const weatherOnlyData = await fetchTomorrowWeather(
+        String(city),
+        String(scenario),
+        customCoords,
+        resolvedDayTarget
+      );
+      return res.json({
+        weather: weatherOnlyData,
+        weatherOnly: true,
+        isSampleDemo: isSampleCloset,
+        isPremiumAccess,
+        recommendations: [],
+      });
+    }
 
     if (closetOwner === 'sample' || closetOwner === 'husband' || closetOwner === 'wife') {
       await ensureNewSubcategoryMaterialSeeds(closetOwner);
@@ -4643,11 +4666,6 @@ export function createApiRouter(options = {}) {
       ...(skin_tone_hex ? { skin_tone_hex: String(skin_tone_hex) } : {}),
       ...(gender ? { gender: String(gender) } : {}),
     };
-
-    const customCoords =
-      lat !== undefined && lon !== undefined
-        ? { lat: Number(lat), lon: Number(lon), label: location_label || '현재 위치' }
-        : null;
 
     const weather = await fetchTomorrowWeather(
       String(city),
@@ -4857,15 +4875,18 @@ export function createApiRouter(options = {}) {
       .all(...inSpec.params);
     const savedMoney = passedChecks.reduce((acc, c) => acc + (c.price || 0), 0);
 
+    const wornItemsCount = garments.filter((g) => (Number(g.wear_count) || 0) > 0).length;
+    const repeatWornItemsCount = garments.filter((g) => (Number(g.wear_count) || 0) >= 3).length;
+
     res.json({
       totalItems,
       totalValue,
       totalWears,
       avgCpw,
-      utilizationRate:
-        totalItems > 0
-          ? Math.round((garments.filter((g) => g.wear_count >= 3).length / totalItems) * 100)
-          : 0,
+      wornItemsCount,
+      utilizationRate: totalItems > 0 ? Math.round((wornItemsCount / totalItems) * 100) : 0,
+      repeatUtilizationRate:
+        totalItems > 0 ? Math.round((repeatWornItemsCount / totalItems) * 100) : 0,
       cpwRanking: cpwRanking.slice(0, 20),
       bestValueItems,
       sleepingItems,

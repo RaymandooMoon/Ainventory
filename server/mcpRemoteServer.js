@@ -1121,9 +1121,11 @@ export async function handleMcpJsonRpcRequest(db, authCtx, rpcBody) {
     }
 
     if (toolName === 'check_duplicate_candidate') {
+      const candidateLabel = String(args.name || 'Candidate');
       const analysis = analyzeShoppingCandidate(
         {
-          candidate_name: String(args.name || 'Candidate'),
+          name: candidateLabel,
+          candidate_name: candidateLabel,
           category: String(args.category || 'top'),
           subcategory: String(args.subcategory || ''),
           color_name: String(args.color_name || '블랙'),

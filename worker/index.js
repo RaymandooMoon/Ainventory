@@ -1699,10 +1699,12 @@ async function proxyApiRequest(request, env, fetchImpl) {
     'authorization',
     'content-type',
     ...(isMcpOrOAuthRoute ? [] : ['cookie']),
+    'last-event-id',
     'mcp-protocol-version',
     'mcp-session-id',
     'origin',
     'user-agent',
+    'x-a2ui-catalog',
     'x-demo-mode',
     'x-profile-key',
     ...(isOpsOrAdminRoute ? ['x-cbt-batch-token', 'x-ops-token'] : []),
@@ -1725,7 +1727,10 @@ async function proxyApiRequest(request, env, fetchImpl) {
       : incomingUrl.pathname === '/api/auth/onboarding/analyze-photo' ||
           incomingUrl.pathname === '/api/garments/vision-analyze' ||
           incomingUrl.pathname === '/api/shopping/analyze' ||
-          incomingUrl.pathname === '/api/ai/closet-chat'
+          incomingUrl.pathname === '/api/ai/closet-chat' ||
+          incomingUrl.pathname === '/api/ai/closet-chat/stream' ||
+          incomingUrl.pathname === '/api/dev-hq/ain-talk/stream' ||
+          incomingUrl.pathname === '/api/admin/cbt-feedback/a2ui-triage'
         ? AI_ANALYZE_UPSTREAM_TIMEOUT_MS
         : UPSTREAM_TIMEOUT_MS;
 

@@ -30,6 +30,17 @@ export function registerPackingListRoutes(router, deps) {
   } = deps;
 
 
+  function normalizePackingItems(rawList) {
+    if (!Array.isArray(rawList)) return [];
+    return rawList.map((it) => {
+      if (!it || typeof it !== 'object') return it;
+      const isPacked = Boolean(
+        it.packed !== undefined ? it.packed : it.checked !== undefined ? it.checked : false
+      );
+      return { ...it, checked: isPacked, packed: isPacked };
+    });
+  }
+
   // Trip Packing Lists CRUD (Requirement 7.a)
   router.get('/packing-lists', async (req, res) => {
     const authz = resolveAuthorizedClosets(req, req.query.closet, { mode: 'read' });
@@ -43,7 +54,7 @@ export function registerPackingListRoutes(router, deps) {
 
     const lists = rows.map((r) => ({
       ...r,
-      items: safeParseJsonArray(r.items_json, []),
+      items: normalizePackingItems(safeParseJsonArray(r.items_json, [])),
     }));
     res.json({ lists });
   });
@@ -69,18 +80,20 @@ export function registerPackingListRoutes(router, deps) {
     }
     const targetCloset = authz.primaryCloset;
 
-    let finalItems = Array.isArray(items) ? items : null;
+    let finalItems = Array.isArray(items) ? normalizePackingItems(items) : null;
     if (!finalItems) {
       const garments = (
         await db.prepare('SELECT * FROM garments WHERE closet_owner = ?').all(targetCloset)
       ).map(parseGarmentRow);
-      finalItems = buildTripPackingList({
-        destination,
-        startDate: start_date,
-        endDate: end_date,
-        climate,
-        garments,
-      }).items;
+      finalItems = normalizePackingItems(
+        buildTripPackingList({
+          destination,
+          startDate: start_date,
+          endDate: end_date,
+          climate,
+          garments,
+        }).items
+      );
     }
 
     const cleanTitle = String(title || `${destination} 패킹 리스트`).trim().slice(0, 120);
@@ -120,14 +133,16 @@ export function registerPackingListRoutes(router, deps) {
       return res.status(403).json({ error: '다른 사용자의 패킹 리스트는 수정할 수 없습니다.' });
     }
 
-    let items = safeParseJsonArray(existing.items_json, []);
+    let items = normalizePackingItems(safeParseJsonArray(existing.items_json, []));
 
     if (Array.isArray(req.body?.items)) {
-      items = req.body.items;
+      items = normalizePackingItems(req.body.items);
     } else if (req.body?.toggleKey) {
-      items = items.map((it) =>
-        it.key === req.body.toggleKey ? { ...it, checked: !it.checked } : it
-      );
+      items = items.map((it) => {
+        if (it.key !== req.body.toggleKey) return it;
+        const nextChecked = !Boolean(it.checked ?? it.packed);
+        return { ...it, checked: nextChecked, packed: nextChecked };
+      });
     }
 
     await db
