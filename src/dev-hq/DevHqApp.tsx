@@ -582,6 +582,7 @@ export const DevHqApp: React.FC = () => {
       data-devhq-skin={skin}
       data-devhq-tier={hqData.tier}
       data-devhq-theme={theme}
+      data-devhq-aintalk-open={dialogueOpen ? 'true' : 'false'}
       style={{ '--devhq-panel-opacity': String(glassOpacity) } as React.CSSProperties}
     >
       {/* Top Tycoon / Diorama Simulation HUD Bar */}

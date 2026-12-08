@@ -245,15 +245,54 @@ export const AinTalkWidget: React.FC<AinTalkWidgetProps> = ({
       });
     }
 
+    // Seed multi-employee cross-team pulse in All-Hands Lounge so every wing is represented
+    map['all-hands'].push(
+      {
+        key: 'seed-all-forge',
+        roomId: 'all-hands',
+        senderId: 'exec-cto',
+        senderName: 'Forge',
+        senderRoleKo: 'CTO',
+        isMe: false,
+        bodyKo: '프로덕트 6개 부서 스튜디오·API 빌드와 실시간 텔레메트리 정상 가동 중입니다.',
+        bodyEn: 'All 6 CTO product teams are online with live telemetry and green builds.',
+        timeLabel: 'LIVE',
+        sortMs: 2,
+      },
+      {
+        key: 'seed-all-prism',
+        roomId: 'all-hands',
+        senderId: 'dept-cto-stitch',
+        senderName: 'Prism',
+        senderRoleKo: '디자인',
+        isMe: false,
+        bodyKo: '디자인 스튜디오에서 Apple HIG 다크모드·투명도 UI 가독성 점검을 완료했습니다.',
+        bodyEn: 'Design Studio wrapped the Apple HIG dark mode and opacity contrast polish.',
+        timeLabel: 'LIVE',
+        sortMs: 3,
+      },
+      {
+        key: 'seed-all-mirror',
+        roomId: 'all-hands',
+        senderId: 'exec-aro',
+        senderName: 'Mirror',
+        senderRoleKo: 'ARO',
+        isMe: false,
+        bodyKo: '인사·감찰실은 전 부서 품질 감사와 CISA 이중 보안 정책을 상시 모니터링합니다.',
+        bodyEn: 'ARO Audit is continuously monitoring quality gates and CISA dual-tier access.',
+        timeLabel: 'LIVE',
+        sortMs: 4,
+      }
+    );
+
     for (const entry of simDialogues) {
       const targetRoom = mapSimDialogueToRoom(entry);
-      if (
-        (targetRoom === 'finance' || targetRoom === 'audit' || targetRoom === 'ceo-dm') &&
-        !chairmanAuthenticated
-      ) {
+      const isPrivateRoom =
+        targetRoom === 'finance' || targetRoom === 'audit' || targetRoom === 'ceo-dm';
+      if (isPrivateRoom && !chairmanAuthenticated) {
         continue;
       }
-      map[targetRoom].push({
+      const msg: UnifiedChatMessage = {
         key: `sim-${entry.id}`,
         roomId: targetRoom,
         senderId: entry.fromId,
@@ -264,12 +303,22 @@ export const AinTalkWidget: React.FC<AinTalkWidgetProps> = ({
         bodyEn: entry.messageEn,
         timeLabel: entry.timeLabel,
         sortMs: 1000 + entry.id,
-      });
+      };
+      map[targetRoom].push(msg);
+
+      // Also stream all non-private employee dialogues into All-Hands Lounge so every staff member is visible
+      if (!isPrivateRoom && targetRoom !== 'all-hands') {
+        map['all-hands'].push({
+          ...msg,
+          key: `sim-all-${entry.id}`,
+          roomId: 'all-hands',
+        });
+      }
     }
 
     for (const srv of serverMessages) {
       if (!map[srv.roomId]) continue;
-      map[srv.roomId].push({
+      const srvMsg: UnifiedChatMessage = {
         key: `srv-${srv.id}`,
         roomId: srv.roomId,
         senderId: srv.senderId,
@@ -280,7 +329,16 @@ export const AinTalkWidget: React.FC<AinTalkWidgetProps> = ({
         bodyEn: srv.bodyEn,
         timeLabel: formatClock(srv.createdAtMs || Date.now()),
         sortMs: srv.createdAtMs || Date.now(),
-      });
+      };
+      map[srv.roomId].push(srvMsg);
+
+      if (!srv.isPrivate && srv.roomId !== 'all-hands') {
+        map['all-hands'].push({
+          ...srvMsg,
+          key: `srv-all-${srv.id}`,
+          roomId: 'all-hands',
+        });
+      }
     }
 
     for (const room of AIN_TALK_ROOMS) {

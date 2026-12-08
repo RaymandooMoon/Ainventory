@@ -1301,6 +1301,11 @@
   border-top: 1px solid rgba(185, 28, 28, 0.15);
 }
 
+.devhq-shell[data-devhq-aintalk-open='true'] .cbt-cloud-fab {
+  opacity: 0 !important;
+  pointer-events: none !important;
+}
+
 /* ============================================================================
  * Apple HIG Dark Mode ([data-devhq-theme='dark'])
  * ============================================================================ */
@@ -1313,11 +1318,11 @@
 .devhq-shell[data-devhq-theme='dark'] .devhq-zone-bar,
 .devhq-shell[data-devhq-theme='dark'] .devhq-bottom-dock,
 .devhq-shell[data-devhq-theme='dark'] .devhq-floating-popover,
-.devhq-shell[data-devhq-theme='dark'] .devhq-roster-bar,
+.devhq-shell[data-devhq-theme='dark'] .devhq-roster-strip,
 .devhq-shell[data-devhq-theme='dark'] .devhq-zoom-controls,
 .devhq-shell[data-devhq-theme='dark'] .devhq-modal-card,
 .devhq-shell[data-devhq-theme='dark'] .devhq-aintalk-window {
-  background: rgba(28, 28, 30, 0.94);
+  background: rgba(24, 24, 27, 0.96);
   color: #f5f5f7;
   border-color: rgba(255, 255, 255, 0.12);
 }
@@ -1326,22 +1331,78 @@
 .devhq-shell[data-devhq-theme='dark'] .devhq-pill-chip,
 .devhq-shell[data-devhq-theme='dark'] .devhq-metrics-pill,
 .devhq-shell[data-devhq-theme='dark'] .devhq-seg-group,
-.devhq-shell[data-devhq-theme='dark'] .devhq-aintalk-feed {
+.devhq-shell[data-devhq-theme='dark'] .devhq-aintalk-feed,
+.devhq-shell[data-devhq-theme='dark'] .devhq-kpi-box,
+.devhq-shell[data-devhq-theme='dark'] .devhq-token-form,
+.devhq-shell[data-devhq-theme='dark'] .devhq-command-form {
   background: #232326;
-  color: #e5e5ea;
+  color: #f5f5f7;
   border-color: rgba(255, 255, 255, 0.1);
+}
+
+.devhq-shell[data-devhq-theme='dark'] .devhq-roster-chip {
+  background: #27272a;
+  color: #e4e4e7;
+  border-color: rgba(255, 255, 255, 0.14);
 }
 
 .devhq-shell[data-devhq-theme='dark'] .devhq-seg-btn,
 .devhq-shell[data-devhq-theme='dark'] .devhq-zone-btn,
 .devhq-shell[data-devhq-theme='dark'] .devhq-zoom-btn,
 .devhq-shell[data-devhq-theme='dark'] .devhq-zoom-pct,
-.devhq-shell[data-devhq-theme='dark'] .devhq-roster-chip,
 .devhq-shell[data-devhq-theme='dark'] .devhq-aintalk-sender,
 .devhq-shell[data-devhq-theme='dark'] .devhq-aintalk-room-preview,
 .devhq-shell[data-devhq-theme='dark'] .devhq-aintalk-sub,
-.devhq-shell[data-devhq-theme='dark'] .devhq-aintalk-readonly {
+.devhq-shell[data-devhq-theme='dark'] .devhq-aintalk-readonly,
+.devhq-shell[data-devhq-theme='dark'] .devhq-profile-role,
+.devhq-shell[data-devhq-theme='dark'] .devhq-stat-head,
+.devhq-shell[data-devhq-theme='dark'] .devhq-log-head,
+.devhq-shell[data-devhq-theme='dark'] .devhq-kpi-label,
+.devhq-shell[data-devhq-theme='dark'] .devhq-kicker,
+.devhq-shell[data-devhq-theme='dark'] .devhq-muted-p,
+.devhq-shell[data-devhq-theme='dark'] .devhq-minutes-summary,
+.devhq-shell[data-devhq-theme='dark'] .devhq-checkbox-label {
   color: #d1d1d6;
+}
+
+.devhq-shell[data-devhq-theme='dark'] .devhq-profile-name,
+.devhq-shell[data-devhq-theme='dark'] .devhq-stat-head strong,
+.devhq-shell[data-devhq-theme='dark'] .devhq-log-line,
+.devhq-shell[data-devhq-theme='dark'] .devhq-action-footer,
+.devhq-shell[data-devhq-theme='dark'] .devhq-kpi-val,
+.devhq-shell[data-devhq-theme='dark'] .devhq-label,
+.devhq-shell[data-devhq-theme='dark'] .devhq-modal-title,
+.devhq-shell[data-devhq-theme='dark'] .devhq-aintalk-title,
+.devhq-shell[data-devhq-theme='dark'] .devhq-aintalk-room-name,
+.devhq-shell[data-devhq-theme='dark'] .devhq-metrics-pill strong {
+  color: #ffffff;
+}
+
+.devhq-shell[data-devhq-theme='dark'] .devhq-mini-tag {
+  background: #323236;
+  color: #f4f4f5;
+}
+
+.devhq-shell[data-devhq-theme='dark'] .devhq-mini-tag--dark {
+  background: #f5f5f7;
+  color: #18181b;
+}
+
+.devhq-shell[data-devhq-theme='dark'] .devhq-stat-track {
+  background: #3a3a3f;
+}
+
+.devhq-shell[data-devhq-theme='dark'] .devhq-stat-fill {
+  background: #e4e4e7;
+}
+
+.devhq-shell[data-devhq-theme='dark'] .devhq-stat-fill--green {
+  background: #34d399;
+}
+
+.devhq-shell[data-devhq-theme='dark'] .devhq-kudos-pill {
+  background: rgba(16, 185, 129, 0.18);
+  color: #6ee7b7;
 }
 
 .devhq-shell[data-devhq-theme='dark'] .devhq-seg-btn--active,
@@ -1349,9 +1410,12 @@
 .devhq-shell[data-devhq-theme='dark'] .devhq-roster-chip--active,
 .devhq-shell[data-devhq-theme='dark'] .devhq-chairman-pill,
 .devhq-shell[data-devhq-theme='dark'] .devhq-aintalk-send-btn,
-.devhq-shell[data-devhq-theme='dark'] .devhq-aintalk-login-btn {
+.devhq-shell[data-devhq-theme='dark'] .devhq-aintalk-login-btn,
+.devhq-shell[data-devhq-theme='dark'] .devhq-primary-btn,
+.devhq-shell[data-devhq-theme='dark'] .devhq-primary-cta {
   background: #f5f5f7;
   color: #18181b;
+  border-color: #f5f5f7;
 }
 
 .devhq-shell[data-devhq-theme='dark'] .devhq-action-pill,
@@ -1359,10 +1423,20 @@
 .devhq-shell[data-devhq-theme='dark'] .devhq-aintalk-close-btn,
 .devhq-shell[data-devhq-theme='dark'] .devhq-aintalk-mention-btn,
 .devhq-shell[data-devhq-theme='dark'] .devhq-aintalk-mention-pill,
-.devhq-shell[data-devhq-theme='dark'] .devhq-aintalk-input {
+.devhq-shell[data-devhq-theme='dark'] .devhq-aintalk-input,
+.devhq-shell[data-devhq-theme='dark'] .devhq-input,
+.devhq-shell[data-devhq-theme='dark'] .devhq-select,
+.devhq-shell[data-devhq-theme='dark'] .devhq-textarea,
+.devhq-shell[data-devhq-theme='dark'] .devhq-ghost-btn,
+.devhq-shell[data-devhq-theme='dark'] .devhq-secondary-btn,
+.devhq-shell[data-devhq-theme='dark'] .devhq-minutes-item {
   background: #2c2c2e;
   color: #f5f5f7;
   border-color: rgba(255, 255, 255, 0.14);
+}
+
+.devhq-shell[data-devhq-theme='dark'] .devhq-modal-header {
+  border-bottom-color: rgba(255, 255, 255, 0.12);
 }
 
 .devhq-shell[data-devhq-theme='dark'] .devhq-aintalk-head,
@@ -1371,12 +1445,6 @@
 .devhq-shell[data-devhq-theme='dark'] .devhq-aintalk-mentions {
   background: #1c1c1e;
   border-color: rgba(255, 255, 255, 0.1);
-}
-
-.devhq-shell[data-devhq-theme='dark'] .devhq-aintalk-title,
-.devhq-shell[data-devhq-theme='dark'] .devhq-aintalk-room-name,
-.devhq-shell[data-devhq-theme='dark'] .devhq-metrics-pill strong {
-  color: #ffffff;
 }
 
 .devhq-shell[data-devhq-theme='dark'] .devhq-aintalk-bubble {

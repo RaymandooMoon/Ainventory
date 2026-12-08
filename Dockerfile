@@ -21,6 +21,7 @@ COPY src/shared ./src/shared
 COPY src/utils ./src/utils
 COPY public/seed ./public/seed
 COPY scripts/send-founder-briefing-email.mjs ./scripts/send-founder-briefing-email.mjs
+COPY scripts/send-dev-hq-hourly-report.mjs ./scripts/send-dev-hq-hourly-report.mjs
 COPY docs/PRODUCTION_SECRETS_CHECKLIST.json ./docs/PRODUCTION_SECRETS_CHECKLIST.json
 COPY docs/user-process-map.summary.json ./docs/user-process-map.summary.json
 COPY ops/company ./ops/company
