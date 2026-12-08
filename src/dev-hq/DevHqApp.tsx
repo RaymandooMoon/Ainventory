@@ -52,6 +52,7 @@ export const DevHqApp: React.FC = () => {
   const [modalOpen, setModalOpen] = useState<boolean>(false);
   const [activeZone, setActiveZone] = useState<DevHqCameraZone>('ALL');
   const [selectedActorId, setSelectedActorId] = useState<string>('exec-ceo');
+  const [zoomPct, setZoomPct] = useState<number>(100);
   const [uiSnapshot, setUiSnapshot] = useState<OfficeSimState>(() =>
     createInitialOfficeSimState(
       normalizeUnifiedLeaders(
@@ -90,6 +91,24 @@ export const DevHqApp: React.FC = () => {
     moved: false,
     startX: 0,
     startY: 0,
+    camStartX: 0,
+    camStartY: 0,
+  });
+  const activePointersRef = useRef<Map<number, { x: number; y: number }>>(new Map());
+  const pinchRef = useRef<{
+    active: boolean;
+    startDist: number;
+    startZoom: number;
+    startMidX: number;
+    startMidY: number;
+    camStartX: number;
+    camStartY: number;
+  }>({
+    active: false,
+    startDist: 1,
+    startZoom: 1,
+    startMidX: 0,
+    startMidY: 0,
     camStartX: 0,
     camStartY: 0,
   });
@@ -282,14 +301,51 @@ export const DevHqApp: React.FC = () => {
     handleZoneSelect('BOARDROOM');
   };
 
+  const MIN_ZOOM = 0.65;
+  const MAX_ZOOM = 2.6;
+
+  const applyTargetZoom = (nextZoom: number) => {
+    const clamped = Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, nextZoom));
+    cameraRef.current.targetZoom = clamped;
+    setZoomPct(Math.round(clamped * 100));
+  };
+
+  const handleZoomStep = (delta: number) => {
+    applyTargetZoom(cameraRef.current.targetZoom + delta);
+  };
+
+  const handleZoomReset = () => {
+    handleZoneSelect('ALL');
+    setZoomPct(Math.round(cameraRef.current.targetZoom * 100));
+  };
+
   const handlePointerDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
     if (e.pointerType === 'mouse' && e.button !== 0) return;
-    if (dragRef.current.active) return;
     try {
       e.currentTarget.setPointerCapture(e.pointerId);
     } catch {
       // Ignore synthetic events where pointerId is not active in browser hardware queue
     }
+    activePointersRef.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
+
+    if (activePointersRef.current.size === 2) {
+      const pts = Array.from(activePointersRef.current.values());
+      const dist = Math.max(12, Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y));
+      pinchRef.current = {
+        active: true,
+        startDist: dist,
+        startZoom: cameraRef.current.targetZoom,
+        startMidX: (pts[0].x + pts[1].x) * 0.5,
+        startMidY: (pts[0].y + pts[1].y) * 0.5,
+        camStartX: cameraRef.current.targetX,
+        camStartY: cameraRef.current.targetY,
+      };
+      dragRef.current.active = false;
+      dragRef.current.moved = true;
+      return;
+    }
+
+    if (dragRef.current.active) return;
     dragRef.current = {
       active: true,
       pointerId: e.pointerId,
@@ -302,6 +358,27 @@ export const DevHqApp: React.FC = () => {
   };
 
   const handlePointerMove = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    if (activePointersRef.current.has(e.pointerId)) {
+      activePointersRef.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    }
+    if (pinchRef.current.active && activePointersRef.current.size >= 2) {
+      const pts = Array.from(activePointersRef.current.values());
+      const dist = Math.max(12, Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y));
+      const nextZoom = Math.max(
+        MIN_ZOOM,
+        Math.min(MAX_ZOOM, pinchRef.current.startZoom * (dist / pinchRef.current.startDist))
+      );
+      cameraRef.current.targetZoom = nextZoom;
+      setZoomPct(Math.round(nextZoom * 100));
+      const midX = (pts[0].x + pts[1].x) * 0.5;
+      const midY = (pts[0].y + pts[1].y) * 0.5;
+      const dx = midX - pinchRef.current.startMidX;
+      const dy = midY - pinchRef.current.startMidY;
+      cameraRef.current.targetX = Math.max(-520, Math.min(520, pinchRef.current.camStartX - dx / nextZoom));
+      cameraRef.current.targetY = Math.max(-320, Math.min(320, pinchRef.current.camStartY - dy / nextZoom));
+      return;
+    }
+
     if (!dragRef.current.active || dragRef.current.pointerId !== e.pointerId) return;
     const dx = e.clientX - dragRef.current.startX;
     const dy = e.clientY - dragRef.current.startY;
@@ -314,6 +391,13 @@ export const DevHqApp: React.FC = () => {
   };
 
   const handlePointerUp = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    activePointersRef.current.delete(e.pointerId);
+    if (pinchRef.current.active) {
+      if (activePointersRef.current.size < 2) {
+        pinchRef.current.active = false;
+      }
+      return;
+    }
     if (!dragRef.current.active || dragRef.current.pointerId !== e.pointerId) return;
     const wasMoved = dragRef.current.moved;
     dragRef.current.active = false;
@@ -354,14 +438,17 @@ export const DevHqApp: React.FC = () => {
   };
 
   const handlePointerCancel = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    activePointersRef.current.delete(e.pointerId);
+    if (activePointersRef.current.size < 2) {
+      pinchRef.current.active = false;
+    }
     if (dragRef.current.pointerId !== null && dragRef.current.pointerId !== e.pointerId) return;
     dragRef.current.active = false;
     dragRef.current.pointerId = null;
   };
 
   const handleWheel = (e: React.WheelEvent<HTMLCanvasElement>) => {
-    const nextZ = Math.max(0.75, Math.min(2.15, cameraRef.current.targetZoom - e.deltaY * 0.0008));
-    cameraRef.current.targetZoom = nextZ;
+    applyTargetZoom(cameraRef.current.targetZoom - e.deltaY * 0.001);
   };
 
   const handleApplyChairmanToken = async (tok: string): Promise<boolean> => {
@@ -623,6 +710,42 @@ export const DevHqApp: React.FC = () => {
           onLostPointerCapture={handlePointerCancel}
           onWheel={handleWheel}
         />
+
+        {/* Floating Zoom In / Reset / Zoom Out Capsule (Pinch + Wheel + Tap) */}
+        <div
+          className="devhq-zoom-controls"
+          role="group"
+          data-devhq-zoom-controls="true"
+          aria-label={isKo ? '사옥 화면 확대 · 축소' : 'Zoom controls'}
+        >
+          <button
+            type="button"
+            className="devhq-zoom-btn"
+            data-devhq-zoom="in"
+            aria-label={isKo ? '확대' : 'Zoom in'}
+            onClick={() => handleZoomStep(0.25)}
+          >
+            +
+          </button>
+          <button
+            type="button"
+            className="devhq-zoom-pct"
+            data-devhq-zoom="reset"
+            aria-label={isKo ? '기본 배율로 복원' : 'Reset zoom'}
+            onClick={handleZoomReset}
+          >
+            {zoomPct}%
+          </button>
+          <button
+            type="button"
+            className="devhq-zoom-btn"
+            data-devhq-zoom="out"
+            aria-label={isKo ? '축소' : 'Zoom out'}
+            onClick={() => handleZoomStep(-0.25)}
+          >
+            −
+          </button>
+        </div>
 
         {/* Variant D Skin: Floating Character Popover Card */}
         {skin === 'clay-diorama' && selectedActor && (
