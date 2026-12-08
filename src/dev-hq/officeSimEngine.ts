@@ -5,6 +5,7 @@
 
 import type {
   DevHqCameraZone,
+  DevHqLiveOperationsDto,
   DevHqUnifiedLeader,
   IsoFacing,
   OfficeSimCamera,
@@ -257,47 +258,36 @@ export function createInitialOfficeSimState(
       tx: sx,
       ty: sy,
       facing: leader.character.facing,
-      state: 'TYPING_AT_DESK',
+      state: 'IDLE_AT_DESK',
       subPhase: 'ACTIVE',
       path: [],
       pathIndex: 0,
       stepProgress: 0,
       speedTilesPerSec: 3.2,
       stateTimerSec: 0,
-      workTickTimerSec: 1.0 + r1.value * 2.0,
-      collabCooldownSec: 1.2 + idx * 0.7 + r2.value * 2.0,
-      stamina: Math.max(68, leader.character.stats.staminaMax - Math.floor(idx * 1.3)),
-      focus: Math.floor(25 + r1.value * 45),
+      workTickTimerSec: 0,
+      collabCooldownSec: 0,
+      stamina: leader.character.stats.staminaMax,
+      focus: 0,
       liveKudos: leader.kudosCount,
       targetPeerId: null,
       espressoSlotIndex: idx % ESPRESSO_SLOTS.length,
-      bubbleTextKo: idx < 3 ? leader.character.workBubblesKo[0] ?? null : null,
-      bubbleTextEn: idx < 3 ? leader.character.workBubblesEn[0] ?? null : null,
-      bubbleTtlSec: idx < 3 ? 4.2 : 0,
+      bubbleTextKo: null,
+      bubbleTextEn: null,
+      bubbleTtlSec: 0,
       voteCastWeight: 0,
+      activeTaskId: null,
+      activeTaskTitleKo: null,
+      activeTaskTitleEn: null,
     };
   });
 
   const initialLogs: SimLogEntry[] = [
     {
       id: 1,
-      timeLabel: '09:00',
-      textKo: 'Aegis가 900+ 자동 품질 검증을 통과했습니다 (+TECH 15)',
-      textEn: 'Aegis cleared 900+ automated verification checks (+TECH 15)',
-      kind: 'TECH',
-    },
-    {
-      id: 2,
-      timeLabel: '09:02',
-      textKo: 'Mirror(ARO)가 Prism에게 칭찬 +1을 수여했습니다 (+DESIGN 18)',
-      textEn: 'Mirror (ARO) awarded Kudos +1 to Prism (+DESIGN 18)',
-      kind: 'KUDOS',
-    },
-    {
-      id: 3,
-      timeLabel: '09:04',
-      textKo: '대회의실 18.0x 삼권분립 정족수 대기 정상',
-      textEn: 'Grand Boardroom 18.0x weighted quorum ready',
+      timeLabel: 'LIVE',
+      textKo: '실무 이벤트 대기 중 · GitHub CI · 커밋 · 의장 지시 · 제보 수신 시 해당 부서만 즉시 가동',
+      textEn: 'Standby · Departments activate strictly on real GitHub CI, commits, Chairman orders, or P0 reports',
       kind: 'COUNCIL',
     },
   ];
@@ -306,28 +296,170 @@ export function createInitialOfficeSimState(
     rngSeed: seed,
     elapsedSec: 0,
     speedMultiplier: 1,
-    pointsTech: 908,
+    pointsTech: 909,
     pointsDesign: 142,
     pointsBiz: 118,
     pointsAudit: 98,
-    moralePct: 99,
+    moralePct: 100,
     actors,
     popups: [],
     logs: initialLogs,
     nextPopupId: 1,
-    nextLogId: 4,
+    nextLogId: 2,
     boardVote: {
       active: false,
-      topicKo: '제1호 가상 사옥 릴리즈 품질 및 원가 감찰 결의',
-      topicEn: 'Virtual HQ Release Quality & Margin Guard Resolution',
+      topicKo: '전사 품질 · 원가 감찰 합동 결의',
+      topicEn: 'Company-Wide Quality & Margin Guard Resolution',
       talliedWeight: 0,
       totalEligibleWeight: 18.0,
       nextVoterRank: 1,
       phase: 'IDLE',
       holdSec: 0,
     },
-    autoBoardTimerSec: 52,
-    aroPatrolTimerSec: 8,
+    autoBoardTimerSec: Number.POSITIVE_INFINITY,
+    aroPatrolTimerSec: Number.POSITIVE_INFINITY,
+  };
+}
+
+/**
+ * Reconciles real server-reported operational tasks (`GITHUB_ACTIONS`, `GIT_COMMIT`,
+ * `CHAIRMAN_DIRECTIVE`, `CBT_FEEDBACK`) onto the 16 real full-body characters.
+ * Employees with NO active real work stay calmly seated in `IDLE_AT_DESK`.
+ */
+export function syncRealOperationsToSim(
+  state: OfficeSimState,
+  liveOps?: DevHqLiveOperationsDto | null
+): OfficeSimState {
+  if (!liveOps) return state;
+  const activeTasks = Array.isArray(liveOps.activeTasks) ? liveOps.activeTasks : [];
+  const taskByActor = new Map<string, (typeof activeTasks)[number]>();
+  for (const task of activeTasks) {
+    for (const actorId of task.actorIds) {
+      if (!taskByActor.has(actorId)) {
+        taskByActor.set(actorId, task);
+      }
+    }
+  }
+
+  const blocked = buildBlockedDeskSet(state.actors);
+  let logs = state.logs;
+  let nextLogId = state.nextLogId;
+  let changed = false;
+
+  const nextActors = state.actors.map((actor): SimActor => {
+    // Do not interrupt an explicit Chairman-convened Boardroom roll-call
+    if (state.boardVote.active || actor.state === 'WALKING_TO_BOARDROOM' || actor.state === 'COUNCIL_VOTE') {
+      return actor;
+    }
+
+    const assigned = taskByActor.get(actor.id) ?? null;
+
+    if (!assigned) {
+      if (!actor.activeTaskId && actor.state === 'IDLE_AT_DESK') {
+        return actor;
+      }
+      // Real task finished: walk back to desk if away, else settle into calm IDLE_AT_DESK
+      changed = true;
+      const [hx, hy] = actor.leader.character.seatTile;
+      const isAway = Math.abs(actor.tx - hx) > 0.25 || Math.abs(actor.ty - hy) > 0.25;
+      if (isAway && actor.subPhase !== 'RETURNING') {
+        const path = findOfficePath({ tx: actor.tx, ty: actor.ty }, { tx: hx, ty: hy }, blocked);
+        return {
+          ...actor,
+          state: 'PEER_DIALOGUE',
+          subPhase: 'RETURNING',
+          path,
+          pathIndex: 0,
+          stepProgress: 0,
+          activeTaskId: null,
+          activeTaskTitleKo: null,
+          activeTaskTitleEn: null,
+          bubbleTextKo: null,
+          bubbleTextEn: null,
+          bubbleTtlSec: 0,
+        };
+      }
+      return {
+        ...actor,
+        state: 'IDLE_AT_DESK',
+        subPhase: 'ACTIVE',
+        path: [],
+        pathIndex: 0,
+        stepProgress: 0,
+        targetPeerId: null,
+        activeTaskId: null,
+        activeTaskTitleKo: null,
+        activeTaskTitleEn: null,
+        bubbleTextKo: null,
+        bubbleTextEn: null,
+        bubbleTtlSec: 0,
+      };
+    }
+
+    // Already executing this exact real task
+    if (actor.activeTaskId === assigned.id) {
+      return actor;
+    }
+
+    // Newly assigned real task!
+    changed = true;
+    const collabPeer =
+      assigned.collaboratorId && assigned.collaboratorId !== actor.id
+        ? state.actors.find((a) => a.id === assigned.collaboratorId) ?? null
+        : null;
+
+    const logRes = pushLog(
+      logs,
+      nextLogId,
+      state.elapsedSec,
+      `[${actor.leader.nickname}] ${assigned.titleKo}`,
+      `[${actor.leader.nickname}] ${assigned.titleEn}`,
+      assigned.source === 'CHAIRMAN_DIRECTIVE' ? 'CHAIRMAN' : 'TECH'
+    );
+    logs = logRes.logs;
+    nextLogId = logRes.nextLogId;
+
+    if (collabPeer) {
+      const [vx, vy] = collabPeer.leader.character.visitTile;
+      const path = findOfficePath({ tx: actor.tx, ty: actor.ty }, { tx: vx, ty: vy }, blocked);
+      return {
+        ...actor,
+        state: 'WALKING_TO_PEER',
+        subPhase: 'APPROACHING',
+        targetPeerId: collabPeer.id,
+        path,
+        pathIndex: 0,
+        stepProgress: 0,
+        speedTilesPerSec: 3.3,
+        activeTaskId: assigned.id,
+        activeTaskTitleKo: assigned.titleKo,
+        activeTaskTitleEn: assigned.titleEn,
+        bubbleTextKo: assigned.titleKo.slice(0, 34),
+        bubbleTextEn: assigned.titleEn.slice(0, 34),
+        bubbleTtlSec: 6.0,
+      };
+    }
+
+    return {
+      ...actor,
+      state: 'WORKING_TASK',
+      subPhase: 'ACTIVE',
+      targetPeerId: null,
+      activeTaskId: assigned.id,
+      activeTaskTitleKo: assigned.titleKo,
+      activeTaskTitleEn: assigned.titleEn,
+      bubbleTextKo: assigned.titleKo.slice(0, 34),
+      bubbleTextEn: assigned.titleEn.slice(0, 34),
+      bubbleTtlSec: 6.0,
+    };
+  });
+
+  if (!changed) return state;
+  return {
+    ...state,
+    actors: nextActors,
+    logs,
+    nextLogId,
   };
 }
 
@@ -526,18 +658,13 @@ export function stepOfficeSimulation(prevState: OfficeSimState, rawDtSec: number
     nextPopupId += 1;
   };
 
-  let state = prevState;
-  let autoBoardTimerSec = prevState.autoBoardTimerSec - dtSec;
-  if (!state.boardVote.active && autoBoardTimerSec <= 0) {
-    state = conveneBoardVote(state);
-    autoBoardTimerSec = 68;
-  }
-
+  const state = prevState;
+  const autoBoardTimerSec = prevState.autoBoardTimerSec;
   let logs = state.logs;
   let nextLogId = state.nextLogId;
   const blocked = buildBlockedDeskSet(state.actors);
   let boardVote = { ...state.boardVote };
-  let aroPatrolTimerSec = state.aroPatrolTimerSec - dtSec;
+  const aroPatrolTimerSec = state.aroPatrolTimerSec;
 
   const updatedActors: SimActor[] = state.actors.map((rawActor): SimActor => {
     let actor: SimActor = {
@@ -547,6 +674,21 @@ export function stepOfficeSimulation(prevState: OfficeSimState, rawDtSec: number
     };
     if (actor.bubbleTtlSec === 0) {
       actor = { ...actor, bubbleTextKo: null, bubbleTextEn: null };
+    }
+
+    // Calm Standby: no fake movement, no fake popups when there is no real work
+    if (actor.state === 'IDLE_AT_DESK') {
+      return actor;
+    }
+
+    // Real Active Work at Desk (driven by GitHub CI, commit, Chairman directive, or P0 report)
+    if (actor.state === 'WORKING_TASK' || actor.state === 'TYPING_AT_DESK' || actor.state === 'FEVER_BURST') {
+      const nextStateTimer = actor.stateTimerSec + dtSec;
+      return {
+        ...actor,
+        state: 'WORKING_TASK',
+        stateTimerSec: nextStateTimer,
+      };
     }
 
     if (actor.state === 'WALKING_TO_BOARDROOM') {
@@ -562,91 +704,6 @@ export function stepOfficeSimulation(prevState: OfficeSimState, rawDtSec: number
       return actor;
     }
 
-    if (actor.state === 'TYPING_AT_DESK' || actor.state === 'FEVER_BURST') {
-      const isFever = actor.state === 'FEVER_BURST';
-      const workRate = isFever ? 2.1 : 1.0;
-      const nextWorkTimer = actor.workTickTimerSec - dtSec * workRate;
-      const nextStamina = isFever ? actor.stamina : Math.max(12, actor.stamina - dtSec * 1.15);
-      const nextFocus = isFever ? actor.focus : Math.min(100, actor.focus + dtSec * 4.5);
-      let nextStateTimer = actor.stateTimerSec + dtSec;
-
-      actor = {
-        ...actor,
-        stamina: nextStamina,
-        focus: nextFocus,
-        workTickTimerSec: nextWorkTimer,
-        stateTimerSec: nextStateTimer,
-      };
-
-      if (nextWorkTimer <= 0) {
-        const gain = pickPrimaryStatKind(actor);
-        if (gain.kind === 'TECH') pointsTech += 1;
-        if (gain.kind === 'DESIGN') pointsDesign += gain.delta;
-        if (gain.kind === 'BIZ') pointsBiz += gain.delta;
-        if (gain.kind === 'AUDIT') pointsAudit += 1;
-        emitPopup(gain.kind, `+${gain.kind} ${gain.delta}`, actor.tx, actor.ty);
-
-        const rBubble = stepRng(seed);
-        seed = rBubble.nextSeed;
-        if (rBubble.value < 0.24 && !actor.bubbleTextKo) {
-          const idx = rBubble.value < 0.12 ? 0 : 1;
-          actor = {
-            ...actor,
-            bubbleTextKo: actor.leader.character.workBubblesKo[idx] ?? actor.leader.character.workBubblesKo[0] ?? null,
-            bubbleTextEn: actor.leader.character.workBubblesEn[idx] ?? actor.leader.character.workBubblesEn[0] ?? null,
-            bubbleTtlSec: 3.4,
-          };
-        }
-        actor = { ...actor, workTickTimerSec: 2.8 + rBubble.value * 2.2 };
-      }
-
-      if (isFever && nextStateTimer >= 6.0) {
-        return { ...actor, state: 'TYPING_AT_DESK', focus: 0, stateTimerSec: 0 };
-      }
-      if (!isFever && nextFocus >= 100 && nextStamina >= 40) {
-        emitPopup('TECH', 'FEVER!', actor.tx, actor.ty);
-        return { ...actor, state: 'FEVER_BURST', stateTimerSec: 0 };
-      }
-      if (!isFever && nextStamina <= 42) {
-        const slot = ESPRESSO_SLOTS[actor.espressoSlotIndex % ESPRESSO_SLOTS.length];
-        const path = findOfficePath({ tx: actor.tx, ty: actor.ty }, slot, blocked);
-        return {
-          ...actor,
-          state: 'ESPRESSO_BREAK',
-          subPhase: 'APPROACHING',
-          path,
-          pathIndex: 0,
-          stepProgress: 0,
-          speedTilesPerSec: 3.1,
-        };
-      }
-      if (!isFever && actor.collabCooldownSec <= 0 && actor.id !== 'exec-aro') {
-        const rPeer = stepRng(seed);
-        seed = rPeer.nextSeed;
-        if (rPeer.value < 0.68) {
-          const peerIdx = Math.floor(rPeer.value * 100) % state.actors.length;
-          const peer = state.actors[peerIdx];
-          if (peer && peer.id !== actor.id && peer.state === 'TYPING_AT_DESK') {
-            const [vx, vy] = peer.leader.character.visitTile;
-            const path = findOfficePath({ tx: actor.tx, ty: actor.ty }, { tx: vx, ty: vy }, blocked);
-            return {
-              ...actor,
-              state: 'WALKING_TO_PEER',
-              subPhase: 'APPROACHING',
-              targetPeerId: peer.id,
-              path,
-              pathIndex: 0,
-              stepProgress: 0,
-              speedTilesPerSec: 3.2,
-              collabCooldownSec: 10,
-            };
-          }
-        }
-        actor = { ...actor, collabCooldownSec: 5 };
-      }
-      return actor;
-    }
-
     if (actor.state === 'WALKING_TO_PEER') {
       const moved = advanceAlongPath(actor, dtSec);
       actor = moved.actor;
@@ -656,9 +713,9 @@ export function stepOfficeSimulation(prevState: OfficeSimState, rawDtSec: number
           state: 'PEER_DIALOGUE',
           subPhase: 'ACTIVE',
           stateTimerSec: 0,
-          bubbleTextKo: actor.leader.character.workBubblesKo[0] ?? '실무 수치 교차 확인!',
-          bubbleTextEn: actor.leader.character.workBubblesEn[0] ?? 'Cross-checking metrics!',
-          bubbleTtlSec: 3.2,
+          bubbleTextKo: actor.activeTaskTitleKo?.slice(0, 34) ?? '실무 협의 진행 중',
+          bubbleTextEn: actor.activeTaskTitleEn?.slice(0, 34) ?? 'Real-time handoff sync',
+          bubbleTtlSec: 3.4,
         };
       }
       return actor;
@@ -668,7 +725,6 @@ export function stepOfficeSimulation(prevState: OfficeSimState, rawDtSec: number
       if (actor.subPhase === 'ACTIVE') {
         const t = actor.stateTimerSec + dtSec;
         if (t >= 3.2) {
-          emitPopup('AUDIT', '+SYNC 10', actor.tx, actor.ty);
           const [hx, hy] = actor.leader.character.seatTile;
           const path = findOfficePath({ tx: actor.tx, ty: actor.ty }, { tx: hx, ty: hy }, blocked);
           return {
@@ -687,7 +743,7 @@ export function stepOfficeSimulation(prevState: OfficeSimState, rawDtSec: number
       if (moved.arrived) {
         return {
           ...actor,
-          state: 'TYPING_AT_DESK',
+          state: actor.activeTaskId ? 'WORKING_TASK' : 'IDLE_AT_DESK',
           subPhase: 'ACTIVE',
           facing: actor.leader.character.facing,
           targetPeerId: null,
@@ -696,87 +752,16 @@ export function stepOfficeSimulation(prevState: OfficeSimState, rawDtSec: number
       return actor;
     }
 
-    if (actor.state === 'ARO_KUDOS_VISIT') {
-      if (actor.subPhase === 'APPROACHING') {
-        const moved = advanceAlongPath(actor, dtSec);
-        actor = moved.actor;
-        if (moved.arrived) {
-          emitPopup('KUDOS', 'KUDOS +1', actor.tx, actor.ty);
-          return {
-            ...actor,
-            subPhase: 'ACTIVE',
-            stateTimerSec: 0,
-            bubbleTextKo: '근거가 명확하네요! 칭찬 +1!',
-            bubbleTextEn: 'Clean evidence! Kudos +1!',
-            bubbleTtlSec: 2.8,
-          };
-        }
-        return actor;
-      }
-      if (actor.subPhase === 'ACTIVE') {
-        const t = actor.stateTimerSec + dtSec;
-        if (t >= 2.5) {
-          const [hx, hy] = actor.leader.character.seatTile;
-          const path = findOfficePath({ tx: actor.tx, ty: actor.ty }, { tx: hx, ty: hy }, blocked);
-          return { ...actor, subPhase: 'RETURNING', path, pathIndex: 0, stepProgress: 0 };
-        }
-        return { ...actor, stateTimerSec: t };
-      }
+    if (actor.state === 'ARO_KUDOS_VISIT' || actor.state === 'ESPRESSO_BREAK') {
       const moved = advanceAlongPath(actor, dtSec);
       actor = moved.actor;
       if (moved.arrived) {
         return {
           ...actor,
-          state: 'TYPING_AT_DESK',
+          state: actor.activeTaskId ? 'WORKING_TASK' : 'IDLE_AT_DESK',
           subPhase: 'ACTIVE',
           facing: actor.leader.character.facing,
           targetPeerId: null,
-        };
-      }
-      return actor;
-    }
-
-    if (actor.state === 'ESPRESSO_BREAK') {
-      if (actor.subPhase === 'APPROACHING') {
-        const moved = advanceAlongPath(actor, dtSec);
-        actor = moved.actor;
-        if (moved.arrived) {
-          return {
-            ...actor,
-            subPhase: 'ACTIVE',
-            stateTimerSec: 0,
-            bubbleTextKo: '에스프레소 한 잔 충전!',
-            bubbleTextEn: 'Quick espresso recharge!',
-            bubbleTtlSec: 2.8,
-          };
-        }
-        return actor;
-      }
-      if (actor.subPhase === 'ACTIVE') {
-        const t = actor.stateTimerSec + dtSec;
-        const refilled = Math.min(actor.leader.character.stats.staminaMax, actor.stamina + dtSec * 22);
-        if (t >= 3.2 || refilled >= actor.leader.character.stats.staminaMax) {
-          const [hx, hy] = actor.leader.character.seatTile;
-          const path = findOfficePath({ tx: actor.tx, ty: actor.ty }, { tx: hx, ty: hy }, blocked);
-          return {
-            ...actor,
-            stamina: actor.leader.character.stats.staminaMax,
-            subPhase: 'RETURNING',
-            path,
-            pathIndex: 0,
-            stepProgress: 0,
-          };
-        }
-        return { ...actor, stamina: refilled, stateTimerSec: t };
-      }
-      const moved = advanceAlongPath(actor, dtSec);
-      actor = moved.actor;
-      if (moved.arrived) {
-        return {
-          ...actor,
-          state: 'TYPING_AT_DESK',
-          subPhase: 'ACTIVE',
-          facing: actor.leader.character.facing,
         };
       }
       return actor;
@@ -784,58 +769,6 @@ export function stepOfficeSimulation(prevState: OfficeSimState, rawDtSec: number
 
     return actor;
   });
-
-  // ARO Patrol trigger (Mirror or Spark walks to inspect & praise colleagues including CEO/CTO)
-  if (!boardVote.active && aroPatrolTimerSec <= 0) {
-    aroPatrolTimerSec = 11;
-    const patrollerIdx = updatedActors.findIndex(
-      (a) => (a.id === 'exec-aro' || a.id === 'dept-aro-eval') && a.state === 'TYPING_AT_DESK'
-    );
-    if (patrollerIdx >= 0) {
-      const rTarget = stepRng(seed);
-      seed = rTarget.nextSeed;
-      const candidates = updatedActors.filter(
-        (a) => a.id !== updatedActors[patrollerIdx].id && a.state === 'TYPING_AT_DESK'
-      );
-      if (candidates.length > 0) {
-        const target = candidates[Math.floor(rTarget.value * candidates.length)];
-        const patroller = updatedActors[patrollerIdx];
-        const [vx, vy] = target.leader.character.visitTile;
-        const path = findOfficePath({ tx: patroller.tx, ty: patroller.ty }, { tx: vx, ty: vy }, blocked);
-        updatedActors[patrollerIdx] = {
-          ...patroller,
-          state: 'ARO_KUDOS_VISIT',
-          subPhase: 'APPROACHING',
-          targetPeerId: target.id,
-          path,
-          pathIndex: 0,
-          stepProgress: 0,
-          speedTilesPerSec: 3.4,
-        };
-        const tIdx = updatedActors.findIndex((a) => a.id === target.id);
-        if (tIdx >= 0) {
-          updatedActors[tIdx] = {
-            ...updatedActors[tIdx],
-            liveKudos: updatedActors[tIdx].liveKudos + 1,
-            stamina: Math.min(
-              updatedActors[tIdx].leader.character.stats.staminaMax,
-              updatedActors[tIdx].stamina + 20
-            ),
-          };
-          const logRes = pushLog(
-            logs,
-            nextLogId,
-            elapsedSec,
-            `${patroller.leader.nickname}(ARO)가 ${target.leader.nickname}에게 칭찬 +1 수여`,
-            `${patroller.leader.nickname} (ARO) awarded Kudos +1 to ${target.leader.nickname}`,
-            'KUDOS'
-          );
-          logs = logRes.logs;
-          nextLogId = logRes.nextLogId;
-        }
-      }
-    }
-  }
 
   // Boardroom sequential 18.0x roll-call state machine
   if (boardVote.active) {

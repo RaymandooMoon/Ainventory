@@ -25,6 +25,7 @@ import {
   injectChairmanDirective,
   pickActorAtScreenPoint,
   stepOfficeSimulation,
+  syncRealOperationsToSim,
 } from './officeSimEngine';
 import {
   getCachedStageImage,
@@ -121,8 +122,14 @@ export const DevHqApp: React.FC = () => {
         const unified = normalizeUnifiedLeaders(stateJson.executives, stateJson.departments);
         if (unified.length > 0 && simRef.current.actors.length !== unified.length) {
           const freshSim = createInitialOfficeSimState(unified);
-          simRef.current = freshSim;
-          setUiSnapshot(freshSim);
+          simRef.current = syncRealOperationsToSim(freshSim, stateJson.liveOperations);
+          setUiSnapshot(simRef.current);
+        } else if (stateJson.liveOperations) {
+          const synced = syncRealOperationsToSim(simRef.current, stateJson.liveOperations);
+          if (synced !== simRef.current) {
+            simRef.current = synced;
+            setUiSnapshot(synced);
+          }
         }
 
         // Only attach X-Chairman-Token to /minutes if /state confirmed Chairman authentication
@@ -152,7 +159,15 @@ export const DevHqApp: React.FC = () => {
   useEffect(() => {
     const controller = new AbortController();
     void fetchHqState(undefined, controller.signal);
-    return () => controller.abort();
+    const pollTimer = window.setInterval(() => {
+      if (document.visibilityState === 'visible') {
+        void fetchHqState(undefined, controller.signal);
+      }
+    }, 30_000);
+    return () => {
+      window.clearInterval(pollTimer);
+      controller.abort();
+    };
   }, [fetchHqState]);
 
   // 60FPS Canvas Animation & Simulation Loop
@@ -431,10 +446,27 @@ export const DevHqApp: React.FC = () => {
         <div className="devhq-brand-cluster">
           <span className="devhq-logo-badge">iN</span>
           <span className="devhq-brand-title">{copy.brandTitle}</span>
-          <span className="devhq-pill-chip">
-            <span className="devhq-dot-green" />
+          <span className="devhq-pill-chip" data-devhq-ops-mode={hqData.liveOperations?.mode || 'STANDBY'}>
+            <span
+              className="devhq-dot-green"
+              style={
+                hqData.liveOperations?.mode === 'ACTIVE' || uiSnapshot.boardVote.active
+                  ? undefined
+                  : { background: '#9CA3AF' }
+              }
+            />
             <span>
-              {copy.seasonBadge} · {copy.nextDraftBadge}
+              {uiSnapshot.boardVote.active
+                ? isKo
+                  ? '전사 회의 가동 중'
+                  : 'Boardroom In Session'
+                : hqData.liveOperations?.mode === 'ACTIVE'
+                  ? isKo
+                    ? `실무 가동 중 · ${hqData.liveOperations.activeTaskCount}건`
+                    : `Live Ops · ${hqData.liveOperations.activeTaskCount} Active`
+                  : isKo
+                    ? '대기 중 · 실무 이벤트 수신 대기'
+                    : 'Standby · Awaiting Real Work'}
             </span>
           </span>
           <div className="devhq-metrics-pill">

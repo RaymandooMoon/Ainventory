@@ -96,6 +96,218 @@ function loadPendingSecretsCountsSafe() {
   return { pendingTotal, pendingP0, registeredTotal };
 }
 
+const LIVE_OPS_CACHE_TTL_MS = 45_000;
+let liveGithubOpsCache = { fetchedAtMs: 0, runs: [], commits: [] };
+
+function inferActorIdsFromCommitMessage(message) {
+  const lower = String(message || '').toLowerCase();
+  if (/dev-hq|stitch|design|ui|css|layout|canvas/.test(lower)) {
+    return { actorIds: ['dept-cto-stitch', 'dept-cto-client'], collaboratorId: 'exec-cto' };
+  }
+  if (/server|api|auth|security|oauth|db|sql/.test(lower)) {
+    return { actorIds: ['dept-cto-backend', 'dept-cto-security'], collaboratorId: 'exec-cto' };
+  }
+  if (/test|e2e|qc|verify|upm|ci|workflow/.test(lower)) {
+    return { actorIds: ['dept-cto-qc', 'exec-cto'], collaboratorId: 'exec-aro' };
+  }
+  if (/ir|deck|finance|margin|pricing|sales|marketing/.test(lower)) {
+    return { actorIds: ['dept-ceo-finance', 'dept-ceo-treasury', 'dept-ceo-marketing'], collaboratorId: 'exec-ceo' };
+  }
+  if (/3d|avatar|vision|cloth|wardrobe/.test(lower)) {
+    return { actorIds: ['dept-cto-3d', 'dept-cto-client'], collaboratorId: 'exec-cto' };
+  }
+  return { actorIds: ['exec-ceo', 'exec-cto', 'exec-aro'], collaboratorId: 'exec-ceo' };
+}
+
+function inferActorIdsFromWing(targetWing) {
+  if (targetWing === 'CTO_WING') {
+    return ['exec-cto', 'dept-cto-stitch', 'dept-cto-client', 'dept-cto-backend', 'dept-cto-qc'];
+  }
+  if (targetWing === 'CEO_DIRECT') {
+    return ['exec-ceo', 'dept-ceo-finance', 'dept-ceo-treasury', 'dept-ceo-marketing', 'dept-ceo-sales'];
+  }
+  if (targetWing === 'ARO_WING') {
+    return ['exec-aro', 'dept-aro-eval', 'dept-aro-talent', 'dept-aro-audit'];
+  }
+  return ['exec-ceo', 'exec-aro', 'exec-cto'];
+}
+
+async function fetchGithubLiveSignals({ env = process.env, fetchImpl = fetch } = {}) {
+  if (env.NODE_ENV === 'test' || env.VITEST || env.DEV_HQ_DISABLE_GITHUB_POLL === '1') {
+    return { runs: [], commits: [] };
+  }
+  const now = Date.now();
+  if (now - liveGithubOpsCache.fetchedAtMs < LIVE_OPS_CACHE_TTL_MS) {
+    return liveGithubOpsCache;
+  }
+
+  const repo = String(env.GITHUB_REPOSITORY || 'RaymandooMoon/Ainventory').trim();
+  const headers = {
+    Accept: 'application/vnd.github+json',
+    'User-Agent': 'ainvtry-dev-hq/1.0',
+  };
+  if (env.GITHUB_TOKEN) {
+    headers.Authorization = `Bearer ${env.GITHUB_TOKEN}`;
+  }
+
+  const fetchWithTimeout = async (url) => {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 2200);
+    try {
+      const res = await fetchImpl(url, { headers, signal: controller.signal });
+      if (!res || !res.ok) return null;
+      return await res.json();
+    } catch {
+      return null;
+    } finally {
+      clearTimeout(timer);
+    }
+  };
+
+  const [runsJson, commitsJson] = await Promise.all([
+    fetchWithTimeout(`https://api.github.com/repos/${repo}/actions/runs?per_page=4`),
+    fetchWithTimeout(`https://api.github.com/repos/${repo}/commits?per_page=5`),
+  ]);
+
+  const runs = Array.isArray(runsJson?.workflow_runs) ? runsJson.workflow_runs : [];
+  const commits = Array.isArray(commitsJson) ? commitsJson : [];
+  liveGithubOpsCache = { fetchedAtMs: now, runs, commits };
+  return liveGithubOpsCache;
+}
+
+async function collectRealCompanyOperations({ db, env, fetchImpl, isChairman }) {
+  const nowMs = Date.now();
+  const ACTIVE_WINDOW_MS = 15 * 60 * 1000; // 15 minutes real work window
+  const activeTasks = [];
+  const recentCompletedTasks = [];
+
+  // 1. Real GitHub Actions & Commits
+  const gh = await fetchGithubLiveSignals({ env, fetchImpl });
+  for (const run of gh.runs.slice(0, 4)) {
+    const status = String(run?.status || '').toLowerCase();
+    const name = String(run?.name || 'CI Workflow').slice(0, 64);
+    const updatedAt = String(run?.updated_at || run?.created_at || new Date().toISOString());
+    if (status === 'in_progress' || status === 'queued' || status === 'requested') {
+      activeTasks.push({
+        id: `gh-run-${run.id}`,
+        source: 'GITHUB_ACTIONS',
+        status: 'ACTIVE',
+        actorIds: ['exec-cto', 'dept-cto-qc', 'dept-cto-backend'],
+        collaboratorId: 'exec-cto',
+        titleKo: `CI/워크플로 실행 중: ${name}`,
+        titleEn: `CI Running: ${name}`,
+        timestamp: updatedAt,
+      });
+    } else if (recentCompletedTasks.length < 3) {
+      recentCompletedTasks.push({
+        id: `gh-run-${run.id}`,
+        source: 'GITHUB_ACTIONS',
+        status: 'RECENT_COMPLETED',
+        actorIds: ['dept-cto-qc'],
+        collaboratorId: null,
+        titleKo: `워크플로 완료: ${name} (${run?.conclusion || status})`,
+        titleEn: `Workflow done: ${name} (${run?.conclusion || status})`,
+        timestamp: updatedAt,
+      });
+    }
+  }
+
+  for (const commit of gh.commits.slice(0, 3)) {
+    const rawMsg = String(commit?.commit?.message || '').split('\n')[0].trim().slice(0, 72);
+    const commitDate = String(commit?.commit?.author?.date || commit?.commit?.committer?.date || '');
+    const commitMs = commitDate ? Date.parse(commitDate) : 0;
+    const mapped = inferActorIdsFromCommitMessage(rawMsg);
+    const shortSha = String(commit?.sha || '').slice(0, 7);
+    if (commitMs > 0 && nowMs - commitMs <= ACTIVE_WINDOW_MS) {
+      activeTasks.push({
+        id: `git-${shortSha}`,
+        source: 'GIT_COMMIT',
+        status: 'ACTIVE',
+        actorIds: mapped.actorIds,
+        collaboratorId: mapped.collaboratorId,
+        titleKo: `최근 배포 검증 중 (${shortSha}): ${rawMsg}`,
+        titleEn: `Verifying deploy (${shortSha}): ${rawMsg}`,
+        timestamp: commitDate,
+      });
+    } else if (recentCompletedTasks.length < 4 && shortSha) {
+      recentCompletedTasks.push({
+        id: `git-${shortSha}`,
+        source: 'GIT_COMMIT',
+        status: 'RECENT_COMPLETED',
+        actorIds: mapped.actorIds.slice(0, 1),
+        collaboratorId: null,
+        titleKo: `커밋 반영 (${shortSha}): ${rawMsg}`,
+        titleEn: `Committed (${shortSha}): ${rawMsg}`,
+        timestamp: commitDate || new Date().toISOString(),
+      });
+    }
+  }
+
+  // 2. Real Chairman Directives from DB (active if issued within last 15 min)
+  if (db && typeof db.prepare === 'function') {
+    try {
+      const latestCommands = await db
+        .prepare(
+          `SELECT id, command_type, target_wing, directive, created_at
+           FROM dev_hq_chairman_commands
+           ORDER BY id DESC
+           LIMIT 3`
+        )
+        .all();
+      for (const cmd of Array.isArray(latestCommands) ? latestCommands : []) {
+        const createdIso = String(cmd.created_at || '').includes('T')
+          ? String(cmd.created_at)
+          : `${String(cmd.created_at || '').replace(' ', 'T')}Z`;
+        const createdMs = Date.parse(createdIso);
+        if (Number.isFinite(createdMs) && nowMs - createdMs <= ACTIVE_WINDOW_MS) {
+          const publicLabelKo = `의장 지시 집행 중 (${cmd.target_wing})`;
+          const publicLabelEn = `Executing Chairman Directive (${cmd.target_wing})`;
+          activeTasks.push({
+            id: `chair-cmd-${cmd.id}`,
+            source: 'CHAIRMAN_DIRECTIVE',
+            status: 'ACTIVE',
+            actorIds: inferActorIdsFromWing(cmd.target_wing),
+            collaboratorId: 'exec-ceo',
+            titleKo: isChairman ? `의장 지시: ${String(cmd.directive || '').slice(0, 56)}` : publicLabelKo,
+            titleEn: isChairman ? `Directive: ${String(cmd.directive || '').slice(0, 56)}` : publicLabelEn,
+            timestamp: createdIso,
+          });
+        }
+      }
+    } catch {
+      // ignore if table not ready
+    }
+
+    // 3. Real Open P0 CBT Feedback Reports
+    try {
+      const cbtStats = await getCbtDailyHealthStats(db, {});
+      const p0Open = Number(cbtStats?.p0OpenCount ?? cbtStats?.criticalOpen ?? 0);
+      if (p0Open > 0) {
+        activeTasks.push({
+          id: `cbt-p0-${p0Open}`,
+          source: 'CBT_FEEDBACK',
+          status: 'ACTIVE',
+          actorIds: ['dept-cto-client', 'dept-cto-qc'],
+          collaboratorId: 'exec-cto',
+          titleKo: `긴급 제보(P0) ${p0Open}건 분석 및 대응 중`,
+          titleEn: `Triaging ${p0Open} open P0 feedback report(s)`,
+          timestamp: new Date().toISOString(),
+        });
+      }
+    } catch {
+      // ignore
+    }
+  }
+
+  return {
+    mode: activeTasks.length > 0 ? 'ACTIVE' : 'STANDBY',
+    activeTaskCount: activeTasks.length,
+    activeTasks,
+    recentCompletedTasks,
+    polledAt: new Date(nowMs).toISOString(),
+  };
+}
+
 export async function ensureDevHqTables(db) {
   if (!db || typeof db.exec !== 'function' || initializedHqDbs.has(db)) return;
   await db.exec(`
@@ -357,9 +569,18 @@ export function registerDevHqRoutes(
     const roster = readJsonFileSafe(ROSTER_PATH, {});
     const basePublic = projectTier1PublicState({ charter, roster });
     const access = await resolveDevHqAccessTier(req, { db, env, resolveOptionalSessionUser });
+    const liveOperations = await collectRealCompanyOperations({
+      db,
+      env,
+      fetchImpl,
+      isChairman: Boolean(access.authenticated),
+    });
 
     if (!access.authenticated) {
-      return res.json(basePublic);
+      return res.json({
+        ...basePublic,
+        liveOperations,
+      });
     }
 
     let cbtStats = null;
@@ -387,6 +608,7 @@ export function registerDevHqRoutes(
 
     return res.json({
       ...basePublic,
+      liveOperations,
       tier: 'chairman',
       chairmanAuthenticated: true,
       chairmanSession: {

@@ -121,6 +121,25 @@ export interface DevHqChairmanLedgerDto {
   }>;
 }
 
+export interface DevHqLiveTaskDto {
+  id: string;
+  source: 'GITHUB_ACTIONS' | 'GIT_COMMIT' | 'CHAIRMAN_DIRECTIVE' | 'CBT_FEEDBACK';
+  status: 'ACTIVE' | 'RECENT_COMPLETED';
+  actorIds: string[];
+  collaboratorId?: string | null;
+  titleKo: string;
+  titleEn: string;
+  timestamp: string;
+}
+
+export interface DevHqLiveOperationsDto {
+  mode: 'ACTIVE' | 'STANDBY';
+  activeTaskCount: number;
+  activeTasks: DevHqLiveTaskDto[];
+  recentCompletedTasks: DevHqLiveTaskDto[];
+  polledAt: string;
+}
+
 export interface DevHqStateResponseDto {
   ok: boolean;
   tier: 'public_investor' | 'chairman';
@@ -164,6 +183,7 @@ export interface DevHqStateResponseDto {
   };
   executives: DevHqExecutiveDto[];
   departments: DevHqDepartmentDto[];
+  liveOperations?: DevHqLiveOperationsDto;
   chairmanSession?: {
     actorEmail: string;
     authMethod: string;
@@ -194,6 +214,8 @@ export interface DevHqMinutesItemDto {
 }
 
 export type SimActorState =
+  | 'IDLE_AT_DESK'
+  | 'WORKING_TASK'
   | 'TYPING_AT_DESK'
   | 'WALKING_TO_PEER'
   | 'PEER_DIALOGUE'
@@ -234,6 +256,9 @@ export interface SimActor {
   bubbleTextEn: string | null;
   bubbleTtlSec: number;
   voteCastWeight: number;
+  activeTaskId?: string | null;
+  activeTaskTitleKo?: string | null;
+  activeTaskTitleEn?: string | null;
 }
 
 export interface SimPopup {

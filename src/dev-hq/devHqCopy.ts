@@ -85,6 +85,8 @@ export const DEV_HQ_COPY: Record<DevHqLocale, DevHqUiStrings> = {
     chairmanUnlockedNotice: '의장 인증 완료: 전사 회의록 · USCPA 원장 · 2채널 보고 활성',
     dualChannelNote: '허용 보고 채널: 1. CEO 직보 · 2. ARO 감찰 전사 회의록',
     stateLabels: {
+      IDLE_AT_DESK: '자리 대기 중 (실무 이벤트 없음)',
+      WORKING_TASK: '실제 업무 처리 중',
       TYPING_AT_DESK: '자리에서 실무 집중 중',
       WALKING_TO_PEER: '협업하러 동료 자리로 이동 중',
       PEER_DIALOGUE: '부서 간 실무 조율 대화 중',
@@ -130,6 +132,8 @@ export const DEV_HQ_COPY: Record<DevHqLocale, DevHqUiStrings> = {
     chairmanUnlockedNotice: 'Chairman Verified: Full Minutes · USCPA Ledger · 2-Channel Dispatch Ready',
     dualChannelNote: 'Permitted Channels: 1. CEO Direct Report · 2. Audited All-Hands Minutes',
     stateLabels: {
+      IDLE_AT_DESK: 'Standby at desk (no active task)',
+      WORKING_TASK: 'Executing live operational task',
       TYPING_AT_DESK: 'Focused at workstation',
       WALKING_TO_PEER: 'Walking over to collaborate',
       PEER_DIALOGUE: 'Cross-department alignment talk',

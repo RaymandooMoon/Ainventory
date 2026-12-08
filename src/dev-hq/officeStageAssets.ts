@@ -34,62 +34,62 @@ export function getPortraitUrl(nickname: string, skin: DevHqSkinMode): string {
   return `/assets/dev-hq/portraits/${folder}/${slug || 'anchor'}.webp`;
 }
 
-// Calibrated to the exact rooms & illustrated workstations in `stage-pixel-tycoon.webp` (Variant C)
+// Calibrated to the exact empty ergonomic chairs in unoccupied `stage-pixel-tycoon.webp` (Variant C)
 const PIXEL_DESK_ANCHORS: Record<string, StagePointUV> = {
-  // Executive Triumvirate (upper-left executive bay & boardroom rim)
-  'exec-ceo': { u: 0.28, v: 0.34 },
-  'exec-aro': { u: 0.37, v: 0.39 },
-  'exec-cto': { u: 0.43, v: 0.43 },
-  // CTO 6 Departments (right dark 3D Atelier & engineering wing)
-  'dept-cto-stitch': { u: 0.72, v: 0.34 },
-  'dept-cto-qc': { u: 0.80, v: 0.44 },
-  'dept-cto-client': { u: 0.87, v: 0.51 },
-  'dept-cto-security': { u: 0.76, v: 0.50 },
-  'dept-cto-3d': { u: 0.82, v: 0.56 },
-  'dept-cto-backend': { u: 0.61, v: 0.65 },
-  // CEO 4 Direct Departments (left finance/sales wing)
-  'dept-ceo-finance': { u: 0.17, v: 0.50 },
-  'dept-ceo-treasury': { u: 0.23, v: 0.57 },
-  'dept-ceo-marketing': { u: 0.27, v: 0.48 },
-  'dept-ceo-sales': { u: 0.37, v: 0.54 },
-  // ARO 3 Departments (center audit & talent island)
-  'dept-aro-eval': { u: 0.52, v: 0.55 },
-  'dept-aro-talent': { u: 0.56, v: 0.61 },
-  'dept-aro-audit': { u: 0.48, v: 0.62 },
+  // Executive Triumvirate (upper-left warm wood executive suite)
+  'exec-ceo': { u: 0.145, v: 0.225 },
+  'exec-aro': { u: 0.245, v: 0.195 },
+  'exec-cto': { u: 0.295, v: 0.205 },
+  // CTO 6 Departments (right dark charcoal 3D Fashion Atelier & engineering desks)
+  'dept-cto-3d': { u: 0.665, v: 0.455 },
+  'dept-cto-stitch': { u: 0.745, v: 0.605 },
+  'dept-cto-client': { u: 0.798, v: 0.585 },
+  'dept-cto-backend': { u: 0.875, v: 0.515 },
+  'dept-cto-qc': { u: 0.925, v: 0.555 },
+  'dept-cto-security': { u: 0.878, v: 0.685 },
+  // CEO 4 Direct Departments (lower-left warm wood finance & growth bay)
+  'dept-ceo-finance': { u: 0.175, v: 0.625 },
+  'dept-ceo-treasury': { u: 0.238, v: 0.585 },
+  'dept-ceo-marketing': { u: 0.168, v: 0.795 },
+  'dept-ceo-sales': { u: 0.238, v: 0.855 },
+  // ARO 3 Departments (lower-left center audit island)
+  'dept-aro-eval': { u: 0.322, v: 0.735 },
+  'dept-aro-talent': { u: 0.368, v: 0.700 },
+  'dept-aro-audit': { u: 0.408, v: 0.770 },
 };
 
-// Calibrated to the exact rooms & illustrated workstations in `stage-clay-diorama.webp` (Variant D)
+// Calibrated to the exact empty matte-white chairs in unoccupied `stage-clay-diorama.webp` (Variant D)
 const CLAY_DESK_ANCHORS: Record<string, StagePointUV> = {
-  // Executive Triumvirate (upper boardroom rim & executive lounge)
-  'exec-ceo': { u: 0.52, v: 0.27 },
-  'exec-aro': { u: 0.43, v: 0.35 },
-  'exec-cto': { u: 0.61, v: 0.30 },
-  // CTO 6 Departments (right dual-monitor rows & left fashion atelier)
-  'dept-cto-stitch': { u: 0.66, v: 0.40 },
-  'dept-cto-qc': { u: 0.73, v: 0.44 },
-  'dept-cto-client': { u: 0.79, v: 0.49 },
-  'dept-cto-security': { u: 0.70, v: 0.55 },
-  'dept-cto-3d': { u: 0.31, v: 0.38 },
-  'dept-cto-backend': { u: 0.63, v: 0.62 },
-  // CEO 4 Direct Departments (left atelier & front-left business bay)
-  'dept-ceo-finance': { u: 0.24, v: 0.44 },
-  'dept-ceo-treasury': { u: 0.34, v: 0.49 },
-  'dept-ceo-marketing': { u: 0.29, v: 0.60 },
-  'dept-ceo-sales': { u: 0.41, v: 0.65 },
-  // ARO 3 Departments (lower-center audit & lounge bay)
-  'dept-aro-eval': { u: 0.48, v: 0.68 },
-  'dept-aro-talent': { u: 0.55, v: 0.66 },
-  'dept-aro-audit': { u: 0.58, v: 0.73 },
+  // Executive Triumvirate (upper executive workstations)
+  'exec-ceo': { u: 0.415, v: 0.245 },
+  'exec-aro': { u: 0.468, v: 0.198 },
+  'exec-cto': { u: 0.540, v: 0.160 },
+  // CTO 6 Departments (left fashion atelier + right dual-monitor engineering wing)
+  'dept-cto-3d': { u: 0.188, v: 0.490 },
+  'dept-cto-stitch': { u: 0.262, v: 0.520 },
+  'dept-cto-client': { u: 0.728, v: 0.410 },
+  'dept-cto-backend': { u: 0.792, v: 0.370 },
+  'dept-cto-qc': { u: 0.818, v: 0.500 },
+  'dept-cto-security': { u: 0.872, v: 0.460 },
+  // CEO 4 Direct Departments (lower-right office & lower-left sunlit lounge)
+  'dept-ceo-finance': { u: 0.835, v: 0.660 },
+  'dept-ceo-treasury': { u: 0.885, v: 0.630 },
+  'dept-ceo-marketing': { u: 0.358, v: 0.800 },
+  'dept-ceo-sales': { u: 0.445, v: 0.858 },
+  // ARO 3 Departments (center-lower lounge & bar bay)
+  'dept-aro-eval': { u: 0.498, v: 0.725 },
+  'dept-aro-talent': { u: 0.585, v: 0.818 },
+  'dept-aro-audit': { u: 0.625, v: 0.842 },
 };
 
 export const BOARDROOM_CENTER_UV: Record<DevHqSkinMode, StagePointUV> = {
-  'pixel-tycoon': { u: 0.495, v: 0.245 },
-  'clay-diorama': { u: 0.50, v: 0.425 },
+  'pixel-tycoon': { u: 0.525, v: 0.205 },
+  'clay-diorama': { u: 0.515, v: 0.490 },
 };
 
 export const ESPRESSO_CENTER_UV: Record<DevHqSkinMode, StagePointUV> = {
-  'pixel-tycoon': { u: 0.39, v: 0.76 },
-  'clay-diorama': { u: 0.47, v: 0.63 },
+  'pixel-tycoon': { u: 0.565, v: 0.855 },
+  'clay-diorama': { u: 0.610, v: 0.785 },
 };
 
 export function getActorDeskUV(actorId: string, skin: DevHqSkinMode): StagePointUV {
@@ -100,8 +100,8 @@ export function getActorDeskUV(actorId: string, skin: DevHqSkinMode): StagePoint
 export function getBoardroomSeatUV(draftOrder: number, skin: DevHqSkinMode): StagePointUV {
   const center = BOARDROOM_CENTER_UV[skin];
   const angle = ((draftOrder - 1) / 16) * Math.PI * 2 - Math.PI * 0.5;
-  const rx = skin === 'pixel-tycoon' ? 0.072 : 0.082;
-  const ry = skin === 'pixel-tycoon' ? 0.068 : 0.078;
+  const rx = skin === 'pixel-tycoon' ? 0.085 : 0.068;
+  const ry = skin === 'pixel-tycoon' ? 0.064 : 0.056;
   return {
     u: center.u + Math.cos(angle) * rx,
     v: center.v + Math.sin(angle) * ry,
@@ -229,16 +229,16 @@ export function getStageCameraPreset(
   const focusUV: Record<Exclude<DevHqCameraZone, 'ALL'>, StagePointUV> =
     skin === 'pixel-tycoon'
       ? {
-          BOARDROOM: { u: 0.49, v: 0.27 },
-          CTO: { u: 0.77, v: 0.46 },
-          CEO: { u: 0.25, v: 0.48 },
-          ARO: { u: 0.52, v: 0.58 },
+          BOARDROOM: { u: 0.52, v: 0.21 },
+          CTO: { u: 0.80, v: 0.56 },
+          CEO: { u: 0.21, v: 0.65 },
+          ARO: { u: 0.36, v: 0.72 },
         }
       : {
-          BOARDROOM: { u: 0.50, v: 0.42 },
-          CTO: { u: 0.71, v: 0.48 },
-          CEO: { u: 0.32, v: 0.49 },
-          ARO: { u: 0.52, v: 0.65 },
+          BOARDROOM: { u: 0.51, v: 0.49 },
+          CTO: { u: 0.78, v: 0.44 },
+          CEO: { u: 0.42, v: 0.24 },
+          ARO: { u: 0.57, v: 0.78 },
         };
 
   const target = focusUV[zone];

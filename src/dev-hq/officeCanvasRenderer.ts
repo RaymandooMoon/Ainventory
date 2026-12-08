@@ -25,7 +25,6 @@ import {
 import {
   BOARDROOM_CENTER_UV,
   computeStageTransform,
-  getCachedPortraitImage,
   getCachedStageImage,
   resolveActorStageUV,
   stageUVToScreen,
@@ -1188,16 +1187,8 @@ function renderStitchIllustratedStage(
   ctx.fillText(qText, qRect.x + qRect.w * 0.5, qRect.y + qRect.h * 0.5);
   ctx.restore();
 
-  // 3. Prioritized 16-Leader Live Presence Tokens, Stamina Bars & Collision-Free Stitch Pills
-  const prioritized = [...state.actors].sort((a, b) => {
-    const scoreA = (a.id === selectedActorId ? 100 : 0) + (a.leader.isExecutive ? 50 : 0);
-    const scoreB = (b.id === selectedActorId ? 100 : 0) + (b.leader.isExecutive ? 50 : 0);
-    return scoreB - scoreA;
-  });
-
-  const actorScreenMap = new Map<string, { sx: number; sy: number }>();
-
-  for (const actor of prioritized) {
+  // 3. Depth-sorted (back-to-front by stage v) 16 Real Full-Body Articulated Characters
+  const actorEntries = state.actors.map((actor) => {
     const uv = resolveActorStageUV(actor, state.actors, skin);
     const basePos = stageUVToScreen(uv, camera, vpW, vpH);
     const isMoving =
@@ -1207,75 +1198,316 @@ function renderStitchIllustratedStage(
         (actor.state === 'ARO_KUDOS_VISIT' ||
           actor.state === 'ESPRESSO_BREAK' ||
           actor.state === 'PEER_DIALOGUE'));
-    const bounce = isMoving
-      ? Math.abs(Math.sin(state.elapsedSec * 10 + actor.leader.draftOrder)) * 5.2
-      : actor.state === 'FEVER_BURST'
-        ? Math.abs(Math.sin(state.elapsedSec * 11 + actor.leader.draftOrder)) * 3.0
-        : Math.sin(state.elapsedSec * 4.6 + actor.leader.draftOrder * 1.1) * 1.8;
-    const swayX = isMoving
-      ? Math.sin(state.elapsedSec * 10 + actor.leader.draftOrder) * 2.2
-      : 0;
-    const pos = { sx: basePos.sx + swayX, sy: basePos.sy - bounce };
-    actorScreenMap.set(actor.id, pos);
+    const isWorking =
+      actor.state === 'WORKING_TASK' ||
+      actor.state === 'TYPING_AT_DESK' ||
+      actor.state === 'PEER_DIALOGUE' ||
+      actor.state === 'COUNCIL_VOTE';
+    const isIdle = actor.state === 'IDLE_AT_DESK';
+    return { actor, uv, basePos, isMoving, isWorking, isIdle };
+  });
 
+  // Draw characters back-to-front (smaller v first) for authentic isometric occlusion
+  const depthSorted = [...actorEntries].sort((a, b) => a.uv.v - b.uv.v);
+  const actorScreenMap = new Map<string, { sx: number; sy: number }>();
+  const charScale = Math.max(0.72, Math.min(1.55, tf.scale * 1.18));
+
+  for (const entry of depthSorted) {
+    const { actor, basePos, isMoving, isWorking, isIdle } = entry;
     const isSelected = actor.id === selectedActorId;
-    const isFever = actor.state === 'FEVER_BURST';
+    const isVoting = actor.state === 'COUNCIL_VOTE';
+    const bounce = isMoving
+      ? Math.abs(Math.sin(state.elapsedSec * 11 + actor.leader.draftOrder)) * 4.5 * charScale
+      : isWorking && !isVoting
+        ? Math.sin(state.elapsedSec * 12 + actor.leader.draftOrder) * 0.9 * charScale
+        : 0; // Calm seated standby when IDLE_AT_DESK (zero fake bouncing)
+    const cx = basePos.sx;
+    const cy = basePos.sy - bounce;
+    actorScreenMap.set(actor.id, { sx: cx, sy: cy });
 
-    // Selection or Fever Floor Halo
-    if (isSelected || isFever) {
+    const hairColor = HAIR_HEX[actor.leader.character.avatarStyle.hairTone] || '#1D1E24';
+    const outfitColor = OUTFIT_HEX[actor.leader.character.avatarStyle.outfit] || '#2B3442';
+    const accessory = actor.leader.character.avatarStyle.accessory;
+    const hairStyle = actor.leader.character.avatarStyle.hairStyle;
+    const hasLongHair =
+      hairStyle.includes('bob') || hairStyle.includes('lob') || hairStyle.includes('ponytail');
+
+    // Selection or Active-Work Floor Halo
+    if (isSelected || isMoving || isWorking) {
       ctx.save();
-      ctx.strokeStyle = isFever ? '#F59E0B' : '#18181B';
-      ctx.fillStyle = isFever ? 'rgba(245, 158, 11, 0.16)' : 'rgba(255, 255, 255, 0.48)';
-      ctx.lineWidth = 2.2;
+      ctx.strokeStyle = isSelected ? '#18181B' : isMoving ? '#16A34A' : 'rgba(22, 163, 74, 0.55)';
+      ctx.fillStyle = isSelected
+        ? 'rgba(255, 255, 255, 0.45)'
+        : isMoving
+          ? 'rgba(22, 163, 74, 0.14)'
+          : 'rgba(22, 163, 74, 0.08)';
+      ctx.lineWidth = isSelected ? 2.0 : 1.5;
       ctx.beginPath();
-      ctx.ellipse(basePos.sx, basePos.sy + 5, 21 * z, 10 * z, 0, 0, Math.PI * 2);
+      ctx.ellipse(basePos.sx, basePos.sy + 3 * charScale, 15 * charScale, 7.2 * charScale, 0, 0, Math.PI * 2);
       ctx.fill();
       ctx.stroke();
       ctx.restore();
     }
 
-    // Always render live animated Stitch portrait token for all 16 leaders (both Variant C & Variant D!)
-    const portraitImg = getCachedPortraitImage(actor.leader.nickname, skin);
-    const tokenR = (isSelected ? 16 : isMoving ? 14 : 12.5) * Math.min(1.2, z);
-    const ty = pos.sy - tokenR * 0.72;
+    // Grounded elliptical contact shadow
     ctx.save();
-    ctx.fillStyle = 'rgba(0,0,0,0.22)';
+    ctx.fillStyle = isPixel ? 'rgba(0, 0, 0, 0.24)' : 'rgba(29, 29, 31, 0.18)';
     ctx.beginPath();
-    ctx.ellipse(basePos.sx, basePos.sy + 4, tokenR * 0.85, tokenR * 0.36, 0, 0, Math.PI * 2);
+    ctx.ellipse(basePos.sx, basePos.sy + 2.5 * charScale, 10.5 * charScale, 4.8 * charScale, 0, 0, Math.PI * 2);
     ctx.fill();
-
-    ctx.beginPath();
-    ctx.arc(pos.sx, ty, tokenR, 0, Math.PI * 2);
-    ctx.fillStyle = isPixel ? '#F4F1EA' : '#F3EFE7';
-    ctx.fill();
-    ctx.lineWidth = isSelected ? 2.4 : isMoving ? 2.0 : 1.5;
-    ctx.strokeStyle = isSelected ? '#18181B' : isMoving ? '#16A34A' : '#FFFFFF';
-    ctx.stroke();
-
-    if (portraitImg) {
-      ctx.save();
-      ctx.beginPath();
-      ctx.arc(pos.sx, ty, tokenR - 1.2, 0, Math.PI * 2);
-      ctx.clip();
-      ctx.drawImage(portraitImg, pos.sx - tokenR, ty - tokenR, tokenR * 2, tokenR * 2);
-      ctx.restore();
-    }
     ctx.restore();
 
-    // Overhead Stitch Nameplate Pill + Miniature Stamina Bar (clean clearance above circular token)
+    if (isPixel) {
+      // Real 16-Bit Kairosoft Chibi Full-Body Character
+      const px = Math.max(1.35, 1.95 * charScale);
+      const rx = Math.round(cx);
+      const ry = Math.round(cy);
+      const stride = isMoving
+        ? Math.round(Math.sin(state.elapsedSec * 14 + actor.leader.draftOrder) * 2.4 * px)
+        : 0;
+      const armMotion = isWorking && !isVoting
+        ? Math.round(Math.sin(state.elapsedSec * 16 + actor.leader.draftOrder) * 1.2 * px)
+        : isMoving
+          ? Math.round(Math.cos(state.elapsedSec * 14 + actor.leader.draftOrder) * 1.6 * px)
+          : 0;
+      const seatedDrop = isMoving ? 0 : 1.8 * px;
+
+      // Articulated Legs & Shoes (standing/striding when moving, tucked seated at desk)
+      ctx.fillStyle = '#1E293B';
+      if (isMoving) {
+        ctx.fillRect(rx - 3.2 * px, ry - 4.6 * px + stride, 2.6 * px, 4.8 * px);
+        ctx.fillRect(rx + 0.7 * px, ry - 4.6 * px - stride, 2.6 * px, 4.8 * px);
+      } else {
+        ctx.fillRect(rx - 3.4 * px, ry - 2.6 * px, 2.8 * px, 2.6 * px);
+        ctx.fillRect(rx + 0.6 * px, ry - 2.6 * px, 2.8 * px, 2.6 * px);
+      }
+
+      const bodyY = ry + seatedDrop;
+
+      // Back hair for bob/ponytail
+      if (hasLongHair) {
+        ctx.fillStyle = hairColor;
+        ctx.fillRect(rx - 6 * px, bodyY - 20.5 * px, 12 * px, 9.2 * px);
+      }
+
+      // Tailored Monochrome Suit / Blazer Torso
+      ctx.fillStyle = '#18181B';
+      ctx.fillRect(rx - 5.6 * px, bodyY - 12.8 * px, 11.2 * px, 9.2 * px);
+      ctx.fillStyle = outfitColor;
+      ctx.fillRect(rx - 4.6 * px, bodyY - 11.8 * px, 9.2 * px, 7.6 * px);
+      // Crisp shirt collar & tie
+      ctx.fillStyle = '#FAFAFA';
+      ctx.fillRect(rx - 1.8 * px, bodyY - 11.8 * px, 3.6 * px, 3.2 * px);
+      ctx.fillStyle = '#18181B';
+      ctx.fillRect(rx - 0.6 * px, bodyY - 10.8 * px, 1.2 * px, 4 * px);
+
+      // Articulated Arms & Hands (calm when idle, typing when working, swinging when walking, raised when voting)
+      ctx.fillStyle = '#FAD7BE';
+      if (isVoting && actor.voteCastWeight > 0) {
+        ctx.fillRect(rx - 5.8 * px, bodyY - 8.2 * px, 1.8 * px, 2 * px);
+        ctx.fillRect(rx + 4.2 * px, bodyY - 16.5 * px, 2.0 * px, 4.5 * px);
+      } else {
+        ctx.fillRect(rx - 5.8 * px, bodyY - 8.2 * px + armMotion, 1.8 * px, 2.1 * px);
+        ctx.fillRect(rx + 4.0 * px, bodyY - 8.2 * px - armMotion, 1.8 * px, 2.1 * px);
+      }
+
+      // Rounded Chibi Head
+      ctx.fillStyle = '#18181B';
+      ctx.fillRect(rx - 5.4 * px, bodyY - 22.8 * px, 10.8 * px, 10.4 * px);
+      ctx.fillRect(rx - 6.2 * px, bodyY - 21.6 * px, 12.4 * px, 8 * px);
+      ctx.fillStyle = '#FAD7BE';
+      ctx.fillRect(rx - 4.6 * px, bodyY - 21.6 * px, 9.2 * px, 8.6 * px);
+      ctx.fillRect(rx - 5.4 * px, bodyY - 20.6 * px, 10.8 * px, 6.4 * px);
+
+      // Soft cheeks
+      ctx.fillStyle = '#F2A79B';
+      ctx.fillRect(rx - 4.4 * px, bodyY - 15.8 * px, 1.5 * px, 1 * px);
+      ctx.fillRect(rx + 2.9 * px, bodyY - 15.8 * px, 1.5 * px, 1 * px);
+
+      // Sculpted Hair & Bangs
+      ctx.fillStyle = hairColor;
+      ctx.fillRect(rx - 5.4 * px, bodyY - 24.0 * px, 10.8 * px, 4.4 * px);
+      ctx.fillRect(rx - 6.0 * px, bodyY - 21.8 * px, 2.2 * px, 4.6 * px);
+      ctx.fillRect(rx + 3.8 * px, bodyY - 21.8 * px, 2.2 * px, 4.6 * px);
+      ctx.fillStyle = 'rgba(255,255,255,0.22)';
+      ctx.fillRect(rx - 3.0 * px, bodyY - 22.8 * px, 4 * px, 1 * px);
+
+      // Expressive eyes
+      ctx.fillStyle = '#18181B';
+      ctx.fillRect(rx - 2.8 * px, bodyY - 17.8 * px, 1.6 * px, 2.2 * px);
+      ctx.fillRect(rx + 1.2 * px, bodyY - 17.8 * px, 1.6 * px, 2.2 * px);
+      ctx.fillStyle = '#FFFFFF';
+      ctx.fillRect(rx - 2.6 * px, bodyY - 17.6 * px, 0.7 * px, 0.8 * px);
+      ctx.fillRect(rx + 1.4 * px, bodyY - 17.6 * px, 0.7 * px, 0.8 * px);
+
+      if (accessory.includes('glasses') || accessory.includes('frames')) {
+        ctx.strokeStyle = '#475569';
+        ctx.lineWidth = Math.max(1, 0.9 * charScale);
+        ctx.strokeRect(rx - 3.8 * px, bodyY - 18.4 * px, 3.4 * px, 2.8 * px);
+        ctx.strokeRect(rx + 0.4 * px, bodyY - 18.4 * px, 3.4 * px, 2.8 * px);
+      } else if (accessory.includes('headphones')) {
+        ctx.fillStyle = '#0F172A';
+        ctx.fillRect(rx - 6.8 * px, bodyY - 19.8 * px, 1.6 * px, 4.2 * px);
+        ctx.fillRect(rx + 5.2 * px, bodyY - 19.8 * px, 1.6 * px, 4.2 * px);
+      }
+    } else {
+      // Real 2.5D Studio-Lit Porcelain Clay Full-Body Figurine
+      const s = charScale;
+      const stride = isMoving
+        ? Math.sin(state.elapsedSec * 13 + actor.leader.draftOrder) * 3.8 * s
+        : 0;
+      const armSwing = isMoving
+        ? Math.cos(state.elapsedSec * 13 + actor.leader.draftOrder) * 3.0 * s
+        : isWorking && !isVoting
+          ? Math.sin(state.elapsedSec * 15 + actor.leader.draftOrder) * 2.0 * s
+          : 0;
+      const seatedDrop = isMoving ? 0 : 2.6 * s;
+
+      // Articulated Clay Legs & Matte Shoes
+      ctx.save();
+      ctx.fillStyle = '#27272A';
+      if (isMoving) {
+        ctx.beginPath();
+        ctx.roundRect(cx - 5.2 * s, cy - 8.5 * s + stride, 4.0 * s, 9.2 * s, 2.2 * s);
+        ctx.roundRect(cx + 1.2 * s, cy - 8.5 * s - stride, 4.0 * s, 9.2 * s, 2.2 * s);
+        ctx.fill();
+      } else {
+        ctx.beginPath();
+        ctx.roundRect(cx - 5.4 * s, cy - 4.5 * s, 4.2 * s, 5.0 * s, 2.2 * s);
+        ctx.roundRect(cx + 1.2 * s, cy - 4.5 * s, 4.2 * s, 5.0 * s, 2.2 * s);
+        ctx.fill();
+      }
+
+      const by = cy + seatedDrop;
+
+      // Back hair volume
+      if (hasLongHair) {
+        ctx.fillStyle = hairColor;
+        ctx.beginPath();
+        ctx.roundRect(cx - 10.5 * s, by - 36 * s, 21 * s, 15.5 * s, 8 * s);
+        ctx.fill();
+      }
+
+      // Articulated Clay Arms
+      ctx.fillStyle = outfitColor;
+      ctx.strokeStyle = 'rgba(29,29,31,0.14)';
+      ctx.lineWidth = 0.9;
+      // Left arm
+      ctx.beginPath();
+      ctx.roundRect(cx - 11.2 * s, by - 21.5 * s + armSwing * 0.5, 4.0 * s, 11.5 * s, 2.4 * s);
+      ctx.fill();
+      ctx.stroke();
+      // Right arm (raises during vote)
+      ctx.beginPath();
+      if (isVoting && actor.voteCastWeight > 0) {
+        ctx.roundRect(cx + 7.2 * s, by - 33.0 * s, 4.0 * s, 12.0 * s, 2.4 * s);
+      } else {
+        ctx.roundRect(cx + 7.2 * s, by - 21.5 * s - armSwing * 0.5, 4.0 * s, 11.5 * s, 2.4 * s);
+      }
+      ctx.fill();
+      ctx.stroke();
+
+      // Sculpted Clay Torso & Tailored Blazer
+      ctx.fillStyle = outfitColor;
+      ctx.beginPath();
+      ctx.roundRect(cx - 8.2 * s, by - 23.0 * s, 16.4 * s, 17.5 * s, 7.2 * s);
+      ctx.fill();
+      ctx.stroke();
+
+      // Crisp inner shirt V collar
+      ctx.fillStyle = '#FAFAFA';
+      ctx.beginPath();
+      ctx.moveTo(cx - 3.2 * s, by - 23.0 * s);
+      ctx.lineTo(cx, by - 17.0 * s);
+      ctx.lineTo(cx + 3.2 * s, by - 23.0 * s);
+      ctx.closePath();
+      ctx.fill();
+
+      // Studio-Lit Porcelain Clay Head
+      const headGrad = ctx.createRadialGradient(
+        cx - 3 * s,
+        by - 33.5 * s,
+        1.5 * s,
+        cx,
+        by - 30.5 * s,
+        10.8 * s
+      );
+      headGrad.addColorStop(0, '#FCE4D1');
+      headGrad.addColorStop(0.75, '#F2CEB4');
+      headGrad.addColorStop(1, '#DCB193');
+      ctx.fillStyle = headGrad;
+      ctx.beginPath();
+      ctx.arc(cx, by - 30.5 * s, 9.8 * s, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = 'rgba(29,29,31,0.12)';
+      ctx.stroke();
+
+      // Sculpted Clay Hair Cap
+      ctx.fillStyle = hairColor;
+      ctx.beginPath();
+      ctx.arc(cx, by - 32.8 * s, 10.0 * s, Math.PI * 0.96, Math.PI * 2.04);
+      ctx.fill();
+
+      // Minimalist Clay Eyes & Optional Glasses
+      ctx.fillStyle = '#1D1D1F';
+      ctx.beginPath();
+      ctx.arc(cx - 3.2 * s, by - 29.5 * s, 1.3 * s, 0, Math.PI * 2);
+      ctx.arc(cx + 3.2 * s, by - 29.5 * s, 1.3 * s, 0, Math.PI * 2);
+      ctx.fill();
+
+      if (accessory.includes('glasses') || accessory.includes('frames')) {
+        ctx.strokeStyle = '#52525B';
+        ctx.lineWidth = Math.max(0.9, 1 * s);
+        ctx.beginPath();
+        ctx.arc(cx - 3.2 * s, by - 29.5 * s, 2.7 * s, 0, Math.PI * 2);
+        ctx.arc(cx + 3.2 * s, by - 29.5 * s, 2.7 * s, 0, Math.PI * 2);
+        ctx.stroke();
+      }
+      ctx.restore();
+    }
+
+    // Store head-top anchor for clean nameplate placement
+    actorScreenMap.set(`${actor.id}:top`, {
+      sx: cx,
+      sy: cy - (isPixel ? 45 * charScale : 43 * charScale),
+    });
+
+    // Mark unused idle cleanly
+    void isIdle;
+  }
+
+  // 3b. Prioritized Collision-Free Nameplates (Selected & Executives first)
+  const prioritized = [...actorEntries].sort((a, b) => {
+    const scoreA =
+      (a.actor.id === selectedActorId ? 100 : 0) +
+      (a.isMoving || a.isWorking ? 60 : 0) +
+      (a.actor.leader.isExecutive ? 40 : 0);
+    const scoreB =
+      (b.actor.id === selectedActorId ? 100 : 0) +
+      (b.isMoving || b.isWorking ? 60 : 0) +
+      (b.actor.leader.isExecutive ? 40 : 0);
+    return scoreB - scoreA;
+  });
+
+  for (const { actor, isMoving, isWorking } of prioritized) {
+    const topPos = actorScreenMap.get(`${actor.id}:top`) ?? actorScreenMap.get(actor.id);
+    if (!topPos) continue;
+    const isSelected = actor.id === selectedActorId;
+    const isActiveRealWork = isMoving || isWorking;
+
     ctx.save();
-    ctx.font = `600 ${Math.max(9.5, Math.round(10.2 * z))}px -apple-system, BlinkMacSystemFont, 'Pretendard', sans-serif`;
+    ctx.font = `600 ${Math.max(9.2, Math.round(10 * z))}px -apple-system, BlinkMacSystemFont, 'Pretendard', sans-serif`;
     const isExec = actor.leader.isExecutive;
     const tagText = isExec
       ? `${actor.leader.nickname} (${actor.leader.officeOrWing} · ${actor.leader.votingWeight.toFixed(1)}x)`
       : actor.leader.nickname;
-    const tw = ctx.measureText(tagText).width + 14 * z;
-    const th = 18 * z;
-    const desiredY = ty - tokenR - th - 7;
+    const dotPad = 10 * z;
+    const tw = ctx.measureText(tagText).width + 14 * z + dotPad;
+    const th = 17.5 * z;
     const rect = placeNonOverlappingRect(
       {
-        x: pos.sx - tw * 0.5,
-        y: desiredY,
+        x: topPos.sx - tw * 0.5,
+        y: topPos.sy - th - 4,
         w: tw,
         h: th,
       },
@@ -1284,10 +1516,14 @@ function renderStitchIllustratedStage(
 
     const isDarkPill = actor.id === 'exec-ceo' || isSelected;
     ctx.shadowColor = 'rgba(0, 0, 0, 0.14)';
-    ctx.shadowBlur = 6;
-    ctx.shadowOffsetY = 2;
+    ctx.shadowBlur = 5;
+    ctx.shadowOffsetY = 1.5;
     ctx.fillStyle = isDarkPill ? 'rgba(24, 24, 27, 0.94)' : 'rgba(255, 255, 255, 0.93)';
-    ctx.strokeStyle = isDarkPill ? '#18181B' : 'rgba(29, 29, 31, 0.14)';
+    ctx.strokeStyle = isDarkPill
+      ? '#18181B'
+      : isActiveRealWork
+        ? 'rgba(22, 163, 74, 0.55)'
+        : 'rgba(29, 29, 31, 0.14)';
     ctx.lineWidth = 1;
     ctx.beginPath();
     ctx.roundRect(rect.x, rect.y, rect.w, rect.h, 9 * z);
@@ -1295,37 +1531,25 @@ function renderStitchIllustratedStage(
     ctx.shadowColor = 'transparent';
     ctx.stroke();
 
-    ctx.fillStyle = isDarkPill ? '#FFFFFF' : '#1D1D1F';
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    ctx.fillText(tagText, rect.x + rect.w * 0.5, rect.y + rect.h * 0.5);
+    // Live Work Status Dot (Emerald = real active work, Neutral Grey = calm standby)
+    ctx.fillStyle = isActiveRealWork ? '#16A34A' : '#9CA3AF';
+    ctx.beginPath();
+    ctx.arc(rect.x + 8 * z, rect.y + rect.h * 0.5, 2.8 * z, 0, Math.PI * 2);
+    ctx.fill();
 
-    // Signature Game Dev Story Miniature Green Stamina Gauge right below nameplate pill
-    const stamRatio = Math.max(
-      0.08,
-      Math.min(1, actor.stamina / actor.leader.character.stats.staminaMax)
-    );
-    const barW = Math.min(rect.w - 8, 28 * z);
-    const barH = 3.2;
-    const bx = rect.x + (rect.w - barW) * 0.5;
-    const by = rect.y + rect.h + 2.5;
-    ctx.fillStyle = 'rgba(24, 24, 27, 0.58)';
-    ctx.beginPath();
-    ctx.roundRect(bx, by, barW, barH, 2);
-    ctx.fill();
-    ctx.fillStyle = stamRatio > 0.35 ? '#16A34A' : '#EA580C';
-    ctx.beginPath();
-    ctx.roundRect(bx, by, barW * stamRatio, barH, 2);
-    ctx.fill();
+    ctx.fillStyle = isDarkPill ? '#FFFFFF' : '#1D1D1F';
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(tagText, rect.x + 14 * z, rect.y + rect.h * 0.5);
     ctx.restore();
   }
 
   // 4. Clean Speech Bubbles (max 2 visible, prioritizing selected actor)
   let drawnBubbles = 0;
-  for (const actor of prioritized) {
+  for (const { actor } of prioritized) {
     const text = locale === 'ko' ? actor.bubbleTextKo : actor.bubbleTextEn;
     if (!text || drawnBubbles >= 2) continue;
-    const pos = actorScreenMap.get(actor.id);
+    const pos = actorScreenMap.get(`${actor.id}:top`) ?? actorScreenMap.get(actor.id);
     if (!pos) continue;
     drawnBubbles += 1;
 
