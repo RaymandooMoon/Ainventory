@@ -121,7 +121,7 @@ export function createSiteDemoAuthorizedGarmentMap(
     map.set(item.id, {
       id: item.id,
       name: lang === 'en' ? item.nameEn : item.nameKo,
-      brand: item.brand,
+      brand: '',
       category: item.category,
       image_url: item.image_url,
       wear_count: item.wear_count,
@@ -144,7 +144,7 @@ export const SITE_ARCH_DEMO_PRESETS: readonly SiteArchDemoPresetMeta[] = Object.
     cardTitleEn: 'Rainy Commute · 14°C',
     matchBadgeKo: '98% 조화',
     matchBadgeEn: '98% Match',
-    captionKo: '발수 개버딘 트렌치와 캐시미어 이너, 울 슬랙스의 3피스 레이어링 조합',
+    captionKo: '발수 트렌치, 캐시미어 니트, 울 슬랙스를 14°C 비 오는 날에 맞춰 조합했어요',
     captionEn: 'Water-repellent trench, cashmere knit, and wool slacks layered for rain',
     syncToastKo: '3D 무대를 04 iNVTRY Core · 우천 모드로 동기화했어요.',
     syncToastEn: 'Synced 3D stage to 04 iNVTRY Core · Rain mode.',
@@ -167,8 +167,8 @@ export const SITE_ARCH_DEMO_PRESETS: readonly SiteArchDemoPresetMeta[] = Object.
     cardTitleEn: 'Pre-Checkout Match · 88% Overlap',
     matchBadgeKo: '패스 권장',
     matchBadgeEn: 'Skip Advised',
-    captionKo: '보유 중인 베이지 트렌치, 울 슬랙스와 색감과 실루엣이 겹치는 후보를 결제 전에 바로 확인해요',
-    captionEn: 'Highlights color and silhouette overlap with owned garments before checkout',
+    captionKo: '내 옷장의 베이지 트렌치, 울 슬랙스와 겹치는지 결제 전에 바로 비교해요',
+    captionEn: 'Compare color and silhouette against owned garments before checkout',
     syncToastKo: '3D 무대를 03 엣지 API · 중복 판독 계층으로 동기화했어요.',
     syncToastEn: 'Synced 3D stage to 03 Edge API · Duplicate Check tier.',
     previewGarmentIds: [901, 903, 904],
@@ -241,7 +241,7 @@ export function buildSiteArchDemoA2uiMessages(
               estimatedSavingKrw: { '@path': '/verdict/estimatedSavingKrw' },
               passed: { '@path': '/verdict/passed' },
               primaryAction: {
-                label: isEn ? 'Pass & Log ₩249,000 Saved' : '패스하고 ₩249,000 절약 기록',
+                label: isEn ? 'Skip · Save ₩249,000' : '패스 · ₩249,000 절약',
               },
               secondaryAction: {
                 label: isEn ? 'Compare Owned' : '보유 옷 대조',
@@ -254,11 +254,11 @@ export function buildSiteArchDemoA2uiMessages(
               tone: 'skip',
               badge: isEn ? '88% Overlap · Skip' : '88% 유사 · 패스 권장',
               headline: isEn
-                ? 'Matches your owned Beige Gabardine Trench (#901)'
-                : '이미 보유한 베이지 개버딘 트렌치(#901)와 88% 겹쳐요',
+                ? '88% match with your Beige Gabardine Trench'
+                : '이미 가진 베이지 개버딘 트렌치와 88% 겹쳐요',
               metrics: [
                 { label: isEn ? 'Similarity' : '유사도', value: '88%' },
-                { label: isEn ? 'Owned Matches' : '보유 유사 벌수', value: isEn ? '2 pcs' : '2벌' },
+                { label: isEn ? 'Owned Matches' : '비슷한 옷', value: isEn ? '2 pcs' : '2벌' },
                 { label: isEn ? 'Est. Savings' : '예상 절약', value: '₩249,000' },
               ],
               candidateName: isEn ? 'Sand Cotton Trench Coat' : '샌드 코튼 트렌치 코트',
@@ -304,13 +304,13 @@ export function buildSiteArchDemoA2uiMessages(
             items: [
               {
                 key: 'mcp_oauth_pkce',
-                label: isEn ? 'OAuth 2.1 + PKCE S256 & rotating refresh tokens' : 'OAuth 2.1 + PKCE S256 및 회전 리프레시 토큰',
+                label: isEn ? 'OAuth 2.1 + PKCE S256 & rotating refresh tokens' : 'OAuth 2.1 + PKCE S256과 주기적 갱신 토큰',
                 caption: isEn ? 'Scoped to closet:read / closet:style' : 'closet:read · closet:style 최소 권한 분리',
                 checked: true,
               },
               {
                 key: 'mcp_signed_url',
-                label: isEn ? '15-minute GCS Zone B V4 Signed garment thumbnails' : '15분 만료 GCS V4 서명 URL 의류 썸네일 발급',
+                label: isEn ? '15-minute GCS Zone B V4 Signed garment thumbnails' : '15분 만료 서명 URL로 의류 썸네일 발급',
                 caption: isEn ? 'Raw cookie-gated /uploads/ never exposed externally' : '비공개 /uploads 경로 외부 직접 노출 차단',
                 checked: true,
               },
@@ -318,7 +318,7 @@ export function buildSiteArchDemoA2uiMessages(
                 key: 'mcp_static_resources',
                 label: isEn
                   ? '4 static layout templates + backward-compatible JSON'
-                  : '정적 레이아웃 리소스 4종 + 하위 호환 JSON 병행 반환',
+                  : '고정 화면 템플릿 4종과 호환 JSON 동시 응답',
                 caption: isEn ? 'Zero executable code, 3-layer CSP intact' : '실행 코드 없는 순수 JSON 선언, 3중 CSP 유지',
                 checked: true,
               },
@@ -361,7 +361,7 @@ export function buildSiteArchDemoA2uiMessages(
         ],
         dataModel: {
           outfit: {
-            title: isEn ? 'Rainy Commute · Balanced 3-Piece' : '비 오는 출근길 · 3피스 밸런스 룩',
+            title: isEn ? 'Rainy Commute · 3-Piece Look' : '비 오는 출근길 · 3피스 코디',
             metaChips: isEn
               ? ['14°C Rain', 'Owned Only', '₩0 LLM']
               : ['14°C 우천', '보유 옷 조합', '추가 비용 ₩0'],

@@ -95,8 +95,8 @@ export default function SiteArchA2uiLiveDemo({
     if (event.name === 'recordShoppingDecision') {
       setSyncMessage(
         isEn
-          ? 'Duplicate skip recorded locally (+35 XP preview · 0 server calls).'
-          : '중복 패스 시뮬레이션을 로컬에 반영했어요 (+35 XP 프리뷰 · 서버 호출 0회).'
+          ? 'Skip preview applied locally (+35 XP · 0 server calls).'
+          : '패스 기록을 화면에 반영했어요 (+35 XP · 서버 호출 0회).'
       );
       return { ok: true };
     }
@@ -107,8 +107,8 @@ export default function SiteArchA2uiLiveDemo({
       setSyncMessage(
         matched
           ? isEn
-            ? `Inspected owned item: ${matched.nameEn} (#${matched.id}).`
-            : `보유 의류 대조 확인: ${matched.nameKo} (#${matched.id}).`
+            ? `Matched in closet: ${matched.nameEn}`
+            : `내 옷장 대조 확인: ${matched.nameKo}`
           : isEn
             ? preset.syncToastEn
             : preset.syncToastKo
@@ -131,8 +131,8 @@ export default function SiteArchA2uiLiveDemo({
         </h3>
         <p className="site-a2ui-subtitle">
           {isEn
-            ? 'Declarative cards rendered in 0ms without executing remote code'
-            : '원격 코드 실행 없이 0ms 만에 즉시 그려지는 선언형 카드'}
+            ? 'Wardrobe cards rendered in 0ms with zero remote code execution'
+            : '원격 코드 없이 0ms 만에 바로 열리는 옷장 카드'}
         </p>
       </header>
 
@@ -174,7 +174,7 @@ export default function SiteArchA2uiLiveDemo({
                   alt={isEn ? garment.nameEn : garment.nameKo}
                   width={160}
                   height={160}
-                  loading="lazy"
+                  loading="eager"
                   decoding="async"
                 />
               </div>

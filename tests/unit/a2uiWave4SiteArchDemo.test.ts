@@ -353,7 +353,7 @@ describe('Wave 4 Track 4B — Official Site 02 Architecture Live Demo (Variant B
       ),
     ];
 
-    const bannedPhrases = ['누끼', '결정론적으로', '패러다임', '압도적인', '혁신적인', '원천 차단'];
+    const bannedPhrases = ['누끼', '결정론적으로', '패러다임', '압도적인', '혁신적인', '원천 차단', '#901'];
     for (const text of allPresetCopy) {
       assert.ok(!/a2ui/i.test(text), `User-facing showcase copy must not leak raw A2UI name: "${text}"`);
       assert.ok(!/[가-힣]·[가-힣]/.test(text), `Korean middle dots must be spaced: "${text}"`);
@@ -372,6 +372,7 @@ describe('Wave 4 Track 4B — Official Site 02 Architecture Live Demo (Variant B
     assert.ok(demoTsx.includes('data-site-a2ui-live-demo="true"'));
     assert.ok(demoTsx.includes('data-site-a2ui-schema-toggle="true"'));
     assert.equal(demoTsx.match(/[가-힣]·[가-힣]/), null);
+    assert.equal(demoTsx.includes('(#${matched.id})'), false, 'User-facing status toast must not leak raw internal garment IDs');
 
     // Inspect JSX visible strings (between >...< and localized quoted strings inside return(...))
     const jsxBody = demoTsx.slice(demoTsx.indexOf('return ('));
@@ -388,6 +389,8 @@ describe('Wave 4 Track 4B — Official Site 02 Architecture Live Demo (Variant B
       'utf8'
     );
     for (const requiredToken of [
+      'container-type: inline-size',
+      '@container (max-width: 240px)',
       'word-break: keep-all',
       'font-variant-numeric: tabular-nums',
       'min-height: 44px',
@@ -400,9 +403,26 @@ describe('Wave 4 Track 4B — Official Site 02 Architecture Live Demo (Variant B
       '--a2ui-tone-low',
       '--a2ui-tone-high',
       '.site-a2ui-live-surface-wrap .a2ui-meta-pill',
+      '.site-a2ui-live-surface-wrap .a2ui-checklist-row.is-checked .a2ui-checklist-label',
       'white-space: normal',
     ]) {
       assert.ok(demoCss.includes(requiredToken), `SiteArchA2uiLiveDemo.css missing required HIG token: ${requiredToken}`);
+    }
+
+    const atelierCss = fs.readFileSync(
+      path.join(REPO_ROOT, 'src/styles/a2uiAtelier.css'),
+      'utf8'
+    );
+    for (const requiredToken of [
+      'container-type: inline-size',
+      '@container (max-width: 240px)',
+      'white-space: normal',
+      'white-space: nowrap',
+      '.a2ui-metric-cell:last-child:nth-child(odd)',
+      '.a2ui-duplicate-actions',
+      '.a2ui-checklist-copy',
+    ]) {
+      assert.ok(atelierCss.includes(requiredToken), `a2uiAtelier.css missing narrow-container guard: ${requiredToken}`);
     }
 
     // 5-tab Architecture footer dock must scroll horizontally without text overlap on narrow mobile drawers
