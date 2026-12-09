@@ -1,3 +1,6 @@
+# Canonical sole deployer for https://ainvtry.com Cloudflare Workers (`ainventory`).
+# Keep Cloudflare Dashboard -> Workers & Pages -> ainventory -> Settings -> Builds disconnected
+# so pushes do not trigger duplicate `Workers Builds: ainventory` runs.
 name: Deploy Ainventory Web & /app to Cloudflare Workers
 
 on:
@@ -12,6 +15,7 @@ on:
       - 'index.html'
       - 'vite.site.config.ts'
       - 'wrangler.jsonc'
+      - 'scripts/sync-site-seo.mjs'
       - 'package.json'
       - 'package-lock.json'
       - '.github/workflows/deploy-cloudflare-workers.yml'

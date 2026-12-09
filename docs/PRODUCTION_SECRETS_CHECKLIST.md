@@ -4,8 +4,8 @@
 > 새로운 운영 시크릿이 추가되어 `main`에 반영될 때마다 GitHub Actions([`pending-secrets-notify.yml`](../.github/workflows/pending-secrets-notify.yml))가 미등록 항목을 모아 대표님 이메일(`raymond@ainvtry.com`)로 자동 발송합니다.
 
 - **최종 갱신일**: `2026-12-01`
-- **미등록(대기) 항목**: **23건** (P0: 7건 · P1: 9건 · P2: 7건)
-- **체크리스트 내 완료 항목**: 4건
+- **미등록(대기) 항목**: **22건** (P0: 6건 · P1: 9건 · P2: 7건)
+- **체크리스트 내 완료 항목**: 5건
 - **GitHub Secrets 설정 경로**: https://github.com/RaymandooMoon/Ainventory/settings/secrets/actions
 - **GCP Secret Manager 경로**: https://console.cloud.google.com/security/secret-manager?project=ainventory-514018
 
@@ -40,7 +40,7 @@ gh workflow run pending-secrets-notify.yml --repo RaymandooMoon/Ainventory
 | ⬜ 미등록 | `POSSESSION_PROOF_SECRET` | GCP Secret Manager (Cloud Run) | 라이브 카메라 실물 촬영 증빙 토큰(pop1 HMAC-SHA256) 서명 및 검증에 사용합니다. 미설정 시 서버 OAuth 상태 시크릿에서 도메인 분리 파생 키로 안전 폴백됩니다. | 터미널에서 무작위 64자 시크릿을 생성해 GCP Secret Manager(AINVENTORY_POSSESSION_PROOF_SECRET)에 등록하세요. |
 | ⬜ 미등록 | `AI_CREDENTIAL_ENCRYPTION_KEY` | GCP Secret Manager (Cloud Run) | OpenRouter OAuth PKCE로 연결한 사용자의 API 키를 DB에 AES-256-GCM으로 암호화 저장하는 32바이트 마스터 키입니다. | 터미널에서 32바이트 hex 키(`openssl rand -hex 32`)를 생성해 GCP Secret Manager(AINVENTORY_AI_CREDENTIAL_ENCRYPTION_KEY)에 등록하세요. |
 | ⬜ 미등록 | `MCP_OAUTH_SIGNING_SECRET` | GCP Secret Manager (Cloud Run) | ChatGPT·Claude 연동용 Ainventory Remote MCP Server의 OAuth 2.1 인가 코드·리프레시 토큰 서명 및 해시에 사용합니다. | 터미널에서 무작위 64자 시크릿을 생성해 GCP Secret Manager(AINVENTORY_MCP_OAUTH_SIGNING_SECRET)에 등록하세요. |
-| ⬜ 미등록 | `CLOUDFLARE_API_TOKEN / CLOUDFLARE_ACCOUNT_ID` | GitHub Actions Secret | main 브랜치 푸시 시 GitHub Actions(`deploy-cloudflare-workers.yml`)가 `dist-site`를 빌드해 `https://ainvtry.com` 및 `/app`을 Cloudflare Workers로 자동 배포합니다. | Cloudflare Dashboard -> My Profile -> API Tokens -> 'Edit Cloudflare Workers' 템플릿으로 토큰 발급, Account ID는 Workers & Pages 우측 사이드바에서 복사해 GitHub Repository Secrets에 등록하세요. |
+| ✅ 완료 | `CLOUDFLARE_API_TOKEN / CLOUDFLARE_ACCOUNT_ID` | GitHub Actions Secret | main 브랜치 푸시 시 GitHub Actions(`deploy-cloudflare-workers.yml`) 단일 파이프라인이 `dist-site`를 빌드해 `https://ainvtry.com` 및 `/app`을 Cloudflare Workers로 자동 배포합니다(중복 방지를 위해 Cloudflare 대시보드 Workers Builds Git 연동은 해제 유지). | Cloudflare Dashboard -> My Profile -> API Tokens -> 'Edit Cloudflare Workers' 템플릿으로 토큰 발급, Account ID는 Workers & Pages 우측 사이드바에서 복사해 GitHub Repository Secrets에 등록하세요. |
 
 ---
 
