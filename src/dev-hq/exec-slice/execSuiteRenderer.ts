@@ -35,6 +35,7 @@ import {
   createInitialExecutiveAgents,
   dispatchExecutiveAction,
   recallAllToExecSuite,
+  setExecutiveDeskProp,
   stepExecutiveAutonomousLife,
   triggerBoardroomCouncilAll,
   triggerHuddleAll,
@@ -45,12 +46,16 @@ import {
 } from './execAutonomousLife.ts';
 import {
   buildSuiteWalkmaskGrid,
+  DESK_PROP_IDS,
+  DESK_PROP_LABELS_KO,
   EXEC_CURTAIN_PATCH_UV,
   EXEC_DESK_COFFEE_STEAM_UV,
   EXEC_DESK_PATCH_UVS,
+  EXEC_DESK_PROP_RECTS,
   EXEC_DOOR_PATCH_UV,
   EXEC_DOOR_THRESHOLD_UV,
   EXEC_ESPRESSO_SPOT_UV,
+  EXEC_LIT_SCREEN_PATCHES,
   EXEC_LOGO_LIGHT_UV,
   EXEC_OCCLUSION_LAYERS,
   EXEC_SCREEN_QUADS,
@@ -62,8 +67,9 @@ import {
   SUITE_OBSTACLE_POLYS,
   SUITE_WINDOW_GLASS_POLY,
   type DeskId,
+  type DeskPropId,
+  type DeskPropState,
   type DeskVisualState,
-  type ExecActorBlueprint,
   type ExecId,
   type UVPoint,
   type UVRect,
@@ -103,6 +109,8 @@ export interface ExecLiveActorState {
   readonly statusKo: string;
   readonly activity: 'SEATED' | 'WALKING' | 'ACTIVITY';
   readonly deskState: DeskVisualState;
+  readonly deskProps: DeskPropState;
+  readonly screenPoweredOn: boolean;
   readonly carryingLaptop: boolean;
   readonly carryingCoffee: boolean;
   readonly hasCoffeeOnDesk: boolean;
@@ -124,6 +132,7 @@ export interface ExecSuiteSnapshot {
 export interface ExecSuiteController {
   setActiveRoom: (roomId: RoomId) => void;
   setFollowActor: (actorId: ExecId | null) => void;
+  toggleDeskProp: (actorId: ExecId, prop: DeskPropId, value?: boolean) => void;
   setSolarHour: (hour: number) => void;
   setWeather: (weather: SliceWeatherKind) => void;
   setCurtainsClosed: (closed: boolean) => void;
@@ -139,6 +148,7 @@ export interface ExecSuiteController {
     workIntensity?: number;
     curtainsClosed?: boolean;
     lightsMode?: LightsMode;
+    deskProps?: Partial<DeskPropState>;
   }) => void;
   syncExternalTelemetry: (events: readonly { actorId: string; textKo: string }[]) => void;
   getSnapshot: () => ExecSuiteSnapshot;
@@ -350,6 +360,35 @@ export function mountExecSuiteSlice(
         day: loadImg(`${bpRoot}/occ-door-wall-open-day.webp`),
       },
     },
+    litScreens: {
+      ceoLaptop: loadImg(`${bpRoot}/props/${EXEC_LIT_SCREEN_PATCHES.ceoLaptop.file}`),
+      aroLaptop: loadImg(`${bpRoot}/props/${EXEC_LIT_SCREEN_PATCHES.aroLaptop.file}`),
+      ctoLaptop: loadImg(`${bpRoot}/props/${EXEC_LIT_SCREEN_PATCHES.ctoLaptop.file}`),
+      ctoMonitor: loadImg(`${bpRoot}/props/${EXEC_LIT_SCREEN_PATCHES.ctoMonitor.file}`),
+    },
+    modularProps: {
+      ceo: {
+        coffee: loadImg(`${bpRoot}/props/prop-ceo-coffee.webp`),
+        notebook: loadImg(`${bpRoot}/props/prop-ceo-notebook.webp`),
+        tablet: loadImg(`${bpRoot}/props/prop-ceo-tablet.webp`),
+        documents: loadImg(`${bpRoot}/props/prop-ceo-documents.webp`),
+        headphones: loadImg(`${bpRoot}/props/prop-ceo-headphones.webp`),
+      },
+      aro: {
+        coffee: loadImg(`${bpRoot}/props/prop-aro-coffee.webp`),
+        notebook: loadImg(`${bpRoot}/props/prop-aro-notebook.webp`),
+        tablet: loadImg(`${bpRoot}/props/prop-aro-tablet.webp`),
+        documents: loadImg(`${bpRoot}/props/prop-aro-documents.webp`),
+        headphones: loadImg(`${bpRoot}/props/prop-aro-headphones.webp`),
+      },
+      cto: {
+        coffee: loadImg(`${bpRoot}/props/prop-cto-coffee.webp`),
+        notebook: loadImg(`${bpRoot}/props/prop-cto-notebook.webp`),
+        tablet: loadImg(`${bpRoot}/props/prop-cto-tablet.webp`),
+        documents: loadImg(`${bpRoot}/props/prop-cto-documents.webp`),
+        headphones: loadImg(`${bpRoot}/props/prop-cto-headphones.webp`),
+      },
+    } as Record<DeskId, Record<DeskPropId, HTMLImageElement>>,
   };
 
   const boardroomAssets = {
@@ -401,6 +440,16 @@ export function mountExecSuiteSlice(
   }
 
   const agents: SimExecutiveAgent[] = createInitialExecutiveAgents(20261209);
+  const screenPowerByExec: Record<ExecId, number> = {
+    'exec-ceo': 1,
+    'exec-aro': 1,
+    'exec-cto': 1,
+  };
+  const propAlphasByExec: Record<ExecId, Record<DeskPropId, number>> = {
+    'exec-ceo': { coffee: 0, notebook: 1, tablet: 0, documents: 1, headphones: 0 },
+    'exec-aro': { coffee: 0, notebook: 0, tablet: 1, documents: 0, headphones: 0 },
+    'exec-cto': { coffee: 1, notebook: 1, tablet: 0, documents: 0, headphones: 1 },
+  };
   const doorOpenAlpha: Record<RoomId, number> = {
     'exec-suite': 0,
     'boardroom-suite': 0,
@@ -441,9 +490,11 @@ export function mountExecSuiteSlice(
       statusKo: a.statusKo,
       activity: a.activity,
       deskState: a.deskState,
+      deskProps: { ...a.deskProps },
+      screenPoweredOn: screenPowerByExec[a.bp.id] > 0.35,
       carryingLaptop: a.carryingLaptop,
       carryingCoffee: a.carryingCoffee,
-      hasCoffeeOnDesk: a.hasCoffeeOnDesk,
+      hasCoffeeOnDesk: a.deskProps.coffee,
       workIntensity: Math.round(a.drives.workIntensity),
     };
   }
@@ -646,6 +697,28 @@ export function mountExecSuiteSlice(
     if (boardroomOledAlpha < 0.005) boardroomOledAlpha = 0;
     if (boardroomOledAlpha > 0.995) boardroomOledAlpha = 1;
 
+    // 1:1 synchronized per-executive screen power (ON strictly when seated at desk with laptop!)
+    // & smooth per-item modular desk prop fade animations
+    for (const ag of agents) {
+      const targetPower =
+        ag.roomId === 'exec-suite' && ag.activity === 'SEATED' && ag.deskState !== 'nolaptop' ? 1 : 0;
+      const curPower = screenPowerByExec[ag.bp.id];
+      const rate = targetPower > curPower ? 6.5 : 8.0; // crisp wake (~180ms) & instant sleep on stand-up
+      let nextPower = curPower + (targetPower - curPower) * Math.min(1, dt * rate);
+      if (nextPower < 0.005) nextPower = 0;
+      if (nextPower > 0.995) nextPower = 1;
+      screenPowerByExec[ag.bp.id] = nextPower;
+
+      const pMap = propAlphasByExec[ag.bp.id];
+      for (const pid of DESK_PROP_IDS) {
+        const tgt = ag.deskProps[pid] ? 1 : 0;
+        let nextA = pMap[pid] + (tgt - pMap[pid]) * Math.min(1, dt * 5.8);
+        if (nextA < 0.005) nextA = 0;
+        if (nextA > 0.995) nextA = 1;
+        pMap[pid] = nextA;
+      }
+    }
+
     // Independent automatic sliding glass door proximity sensors per room
     const thresholds: Record<RoomId, UVPoint> = {
       'exec-suite': EXEC_DOOR_THRESHOLD_UV,
@@ -793,47 +866,66 @@ export function mountExecSuiteSlice(
   }
 
   function renderDeskScreenAndSteamForAgent(ag: SimExecutiveAgent, rect: StageRect, now: number) {
-    const isWorkingAtDesk = ag.roomId === 'exec-suite' && ag.activity === 'SEATED' && ag.deskState !== 'nolaptop';
-    for (const sq of EXEC_SCREEN_QUADS) {
-      if (sq.deskId !== ag.bp.deskId) continue;
-      if (sq.kind === 'laptop' && ag.deskState === 'nolaptop') continue;
+    const did: DeskId = ag.bp.deskId;
+    const power = screenPowerByExec[ag.bp.id];
 
-      ctx.save();
-      ctx.beginPath();
-      sq.quad.forEach((p, idx) => {
-        const sx = rect.ox + p.u * rect.drawW;
-        const sy = rect.oy + p.v * rect.drawH;
-        if (idx === 0) ctx.moveTo(sx, sy);
-        else ctx.lineTo(sx, sy);
-      });
-      ctx.closePath();
-
-      if (!isWorkingAtDesk) {
-        ctx.fillStyle = 'rgba(12, 15, 22, 0.72)';
-        ctx.fill();
-      } else {
-        const pulse = 0.24 + Math.sin(now * (ag.drives.workIntensity > 68 ? 0.008 : 0.003) + sq.quad[0].u * 20) * 0.08;
-        ctx.fillStyle = `rgba(${sq.accentRgb}, ${pulse + (lightsAlpha > 0.4 ? 0.16 : 0.05)})`;
-        ctx.fill();
-        ctx.strokeStyle = `rgba(${sq.accentRgb}, 0.62)`;
-        ctx.lineWidth = Math.max(0.8, 1.0 * rect.scale);
-        ctx.stroke();
+    // 1. Pixel-locked 0px-drift illuminated screens strictly synchronized to seated work state!
+    //    When executive stands up or leaves desk -> power drops to 0 -> clean matte-black OFF glass!
+    if (power > 0.01 && ag.deskState !== 'nolaptop') {
+      if (did === 'ceo') {
+        drawPatch(execAssets.litScreens.ceoLaptop, EXEC_LIT_SCREEN_PATCHES.ceoLaptop.uv, rect, power);
+      } else if (did === 'aro') {
+        drawPatch(execAssets.litScreens.aroLaptop, EXEC_LIT_SCREEN_PATCHES.aroLaptop.uv, rect, power);
+      } else if (did === 'cto') {
+        drawPatch(execAssets.litScreens.ctoLaptop, EXEC_LIT_SCREEN_PATCHES.ctoLaptop.uv, rect, power);
+        drawPatch(execAssets.litScreens.ctoMonitor, EXEC_LIT_SCREEN_PATCHES.ctoMonitor.uv, rect, power);
       }
-      ctx.restore();
+
+      // Whisper-subtle live typing activity shimmer strictly inside verified 0px-drift inner bezel quads
+      for (const sq of EXEC_SCREEN_QUADS) {
+        if (sq.deskId !== did) continue;
+        ctx.save();
+        ctx.beginPath();
+        sq.quad.forEach((p, idx) => {
+          const sx = rect.ox + p.u * rect.drawW;
+          const sy = rect.oy + p.v * rect.drawH;
+          if (idx === 0) ctx.moveTo(sx, sy);
+          else ctx.lineTo(sx, sy);
+        });
+        ctx.closePath();
+        const cadence = ag.drives.workIntensity > 68 ? 0.0085 : 0.0035;
+        const shimmer = (0.04 + Math.abs(Math.sin(now * cadence + sq.quad[0].u * 25)) * 0.07) * power;
+        ctx.fillStyle = `rgba(${sq.accentRgb}, ${shimmer})`;
+        ctx.fill();
+        ctx.restore();
+      }
     }
 
-    if (ag.hasCoffeeOnDesk && ag.deskState === 'busy') {
-      const sp = EXEC_DESK_COFFEE_STEAM_UV[ag.bp.deskId];
+    // 2. Render all 5 independent live modular desk props (coffee, notebook, tablet, documents, headphones)
+    //    Works seamlessly in BOTH Noir & Daylight White AND even while laptop is carried away (`nolaptop`)!
+    const pAlphas = propAlphasByExec[ag.bp.id];
+    const deskPropImgs = execAssets.modularProps[did];
+    const deskPropRects = EXEC_DESK_PROP_RECTS[did];
+    for (const pid of DESK_PROP_IDS) {
+      const a = pAlphas[pid];
+      if (a > 0.01) {
+        drawPatch(deskPropImgs[pid], deskPropRects[pid], rect, a);
+      }
+    }
+
+    // 3. Rising warm steam directly from the rim of the porcelain espresso cup when `coffee` prop is placed!
+    if (pAlphas.coffee > 0.3) {
+      const sp = EXEC_DESK_COFFEE_STEAM_UV[did];
       const bx = rect.ox + sp.u * rect.drawW;
       const by = rect.oy + sp.v * rect.drawH;
       ctx.save();
       for (let k = 0; k < 2; k += 1) {
         const phase = (now * 0.0007 + k * 0.5) % 1;
-        const sy = by - phase * 18 * rect.scale;
-        const sx = bx + Math.sin(phase * Math.PI * 2 + k) * 2.8 * rect.scale;
-        ctx.fillStyle = `rgba(255, 255, 255, ${(1 - phase) * 0.36})`;
+        const sy = by - phase * 17 * rect.scale;
+        const sx = bx + Math.sin(phase * Math.PI * 2 + k) * 2.5 * rect.scale;
+        ctx.fillStyle = `rgba(255, 255, 255, ${(1 - phase) * 0.38 * pAlphas.coffee})`;
         ctx.beginPath();
-        ctx.arc(sx, sy, (2.2 + phase * 2.5) * rect.scale, 0, Math.PI * 2);
+        ctx.arc(sx, sy, (2.0 + phase * 2.3) * rect.scale, 0, Math.PI * 2);
         ctx.fill();
       }
       ctx.restore();
@@ -1051,19 +1143,18 @@ export function mountExecSuiteSlice(
       }
     }
 
-    // Layer 0.5 (`exec-suite` only): Dynamic Per-Desk Daily State Patches (`clean`/`busy`/`nolaptop` + desk lamps!)
+    // Layer 0.5 (`exec-suite` only): `nolaptop` empty-mat swap when carried out + individual warm desk lamps!
+    // (All modular props & 0px-drift lit screens layer cleanly inside the depth-sorted desk pass below!)
     if (!isBoardroom) {
       for (const ag of agents) {
         const did: DeskId = ag.bp.deskId;
         const dRect = EXEC_DESK_PATCH_UVS[did];
         const set = execAssets.deskPatches[did];
-        if (ag.deskState === 'busy') {
-          drawPatch(isNoirDom ? set.busyNoir : set.busyDay, dRect, rect, 1);
-        } else if (ag.deskState === 'nolaptop') {
+        if (ag.deskState === 'nolaptop') {
           drawPatch(isNoirDom ? set.nolaptopNoir : set.nolaptopDay, dRect, rect, 1);
         }
         if (lightsAlpha > 0.15 && (ag.deskLampActive || lightsMode === 'on') && isNoirDom) {
-          drawPatch(set.litNoir, dRect, rect, lightsAlpha * (ag.deskState === 'nolaptop' ? 0.25 : 0.72));
+          drawPatch(set.litNoir, dRect, rect, lightsAlpha * (ag.deskState === 'nolaptop' ? 0.25 : 0.65));
         }
       }
     }
@@ -1143,24 +1234,18 @@ export function mountExecSuiteSlice(
         set: {
           cleanNoir: HTMLImageElement;
           cleanDay: HTMLImageElement;
-          busyNoir: HTMLImageElement;
-          busyDay: HTMLImageElement;
           nolaptopNoir: HTMLImageElement;
           nolaptopDay: HTMLImageElement;
         },
         st: DeskVisualState
       ) =>
-        st === 'busy'
+        st === 'nolaptop'
           ? isNoirDom
-            ? set.busyNoir
-            : set.busyDay
-          : st === 'nolaptop'
-            ? isNoirDom
-              ? set.nolaptopNoir
-              : set.nolaptopDay
-            : isNoirDom
-              ? set.cleanNoir
-              : set.cleanDay;
+            ? set.nolaptopNoir
+            : set.nolaptopDay
+          : isNoirDom
+            ? set.cleanNoir
+            : set.cleanDay;
 
       for (const occ of EXEC_OCCLUSION_LAYERS) {
         queue.push({
@@ -1355,6 +1440,17 @@ export function mountExecSuiteSlice(
       }
       options.onSnapshot?.(buildSnapshot());
     },
+    toggleDeskProp(actorId, prop, value) {
+      const ag = agents.find((a) => a.bp.id === actorId);
+      if (!ag) return;
+      const next = typeof value === 'boolean' ? value : !ag.deskProps[prop];
+      setExecutiveDeskProp(ag, prop, next);
+      pushLog(
+        ag.bp.nickname,
+        `책상 소품 [${DESK_PROP_LABELS_KO[prop]}] ${next ? '배치 완료' : '정리 완료'}`
+      );
+      options.onSnapshot?.(buildSnapshot());
+    },
     setSolarHour(h) {
       solarHour = ((h % 24) + 24) % 24;
     },
@@ -1434,16 +1530,19 @@ export function mountExecSuiteSlice(
       } else if (kind === 'busy-sprint') {
         for (const ag of agents) {
           ag.drives.workIntensity = 94;
+          setExecutiveDeskProp(ag, 'coffee', true);
+          setExecutiveDeskProp(ag, 'notebook', true);
+          setExecutiveDeskProp(ag, 'tablet', true);
+          setExecutiveDeskProp(ag, 'headphones', true);
           if (ag.roomId === 'exec-suite' && ag.activity === 'SEATED') {
             ag.deskState = 'busy';
-            ag.hasCoffeeOnDesk = true;
-            ag.coffeeRemainingSec = 60;
+            ag.coffeeRemainingSec = 65;
             ag.statusKo = `${ag.bp.laptopModelKo} 초집중 스프린트 중`;
           }
         }
-        cto.speech = '듀얼모니터 전체 켜고 배포 파이프라인 검증 중!';
+        cto.speech = '듀얼모니터 점등 · 커피·노트·태블릿·헤드폰 풀세팅!';
         ceo.speech = '의장님 보고안 최종 점검 들어갑니다.';
-        pushLog('Forge', '전 임원 집중 스프린트(고속 타이핑 + 듀얼모니터/노트북 점등)');
+        pushLog('Forge', '전 임원 집중 스프린트(듀얼모니터 1:1 점등 + 커피·노트·태블릿·헤드폰 배치)');
       } else if (kind === 'espresso-break') {
         const pick = agents.find((a) => a.roomId === 'exec-suite' && a.activity === 'SEATED') ?? cto;
         dispatchExecutiveAction(
@@ -1467,6 +1566,25 @@ export function mountExecSuiteSlice(
         agents[2];
       const action = ev.action.toUpperCase();
       const tag = ev.sourceApp ? `[${ev.sourceApp}] ` : '';
+
+      // Apply any explicit live modular desk props sent via Webhook / MCP!
+      if (ev.deskProps) {
+        for (const pid of DESK_PROP_IDS) {
+          if (typeof ev.deskProps[pid] === 'boolean') {
+            setExecutiveDeskProp(ag, pid, ev.deskProps[pid]!);
+          }
+        }
+      }
+      if (action === 'APPROVAL_REQUEST') {
+        setExecutiveDeskProp(ag, 'documents', true);
+      }
+      if (action === 'DESK_PROPS') {
+        ag.statusKo = `${tag}${ev.title}`;
+        ag.speech = ev.title.slice(0, 38);
+        pushLog(ag.bp.nickname, `${tag}${ev.title}`);
+        options.onSnapshot?.(buildSnapshot());
+        return;
+      }
 
       if (action === 'CURTAIN' && typeof ev.curtainsClosed === 'boolean') {
         curtainsClosed = ev.curtainsClosed;
@@ -1512,6 +1630,7 @@ export function mountExecSuiteSlice(
         ag.deskState = 'busy';
       }
       pushLog(ag.bp.nickname, `${tag}${ev.title}`);
+      options.onSnapshot?.(buildSnapshot());
     },
     syncExternalTelemetry(events) {
       for (const ev of events) {

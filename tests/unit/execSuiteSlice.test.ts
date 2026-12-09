@@ -167,6 +167,7 @@ test('AutonomousLife: cross-room laptop meeting walks exec-suite -> boardroom-su
   assert.equal(aro.roomId, 'exec-suite');
   assert.equal(aro.activity, 'SEATED');
   assert.notEqual(aro.deskState, 'nolaptop', 'Laptop must be restored back onto desk after returning');
+  assert.equal(aro.deskProps.notebook, true, 'Returning from a boardroom meeting should place meeting notebook on desk');
 });
 
 test('AutonomousLife: Triumvirate Boardroom Council dispatches all 3 executives to boardroom seats and recall returns all 3', () => {

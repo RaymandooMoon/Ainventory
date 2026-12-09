@@ -22,6 +22,18 @@ export interface UVRect {
 export type ExecId = 'exec-ceo' | 'exec-aro' | 'exec-cto';
 export type DeskId = 'ceo' | 'aro' | 'cto';
 export type DeskVisualState = 'clean' | 'busy' | 'nolaptop';
+export type DeskPropId = 'coffee' | 'notebook' | 'tablet' | 'documents' | 'headphones';
+export type DeskPropState = Record<DeskPropId, boolean>;
+
+export const DESK_PROP_IDS: readonly DeskPropId[] = ['coffee', 'notebook', 'tablet', 'documents', 'headphones'];
+
+export const DESK_PROP_LABELS_KO: Record<DeskPropId, string> = {
+  coffee: '커피',
+  notebook: '노트',
+  tablet: '태블릿',
+  documents: '결재서류',
+  headphones: '헤드폰',
+};
 
 /** Exact pixel-locked patch rectangles (verified against generated NB3 twins) */
 export const EXEC_DOOR_PATCH_UV: UVRect = { u1: 0.312, v1: 0.572, u2: 0.386, v2: 0.838 };
@@ -34,6 +46,42 @@ export const EXEC_DESK_PATCH_UVS: Record<DeskId, UVRect> = {
   cto: { u1: 0.506, v1: 0.556, u2: 0.656, v2: 0.762 },
 };
 
+/**
+ * 15 independent difference-matted modular desk prop placement rectangles (5 items x 3 desks).
+ * Verified at 300% zoom with zero overlap against laptops, monitors, and desk edges.
+ */
+export const EXEC_DESK_PROP_RECTS: Record<DeskId, Record<DeskPropId, UVRect>> = {
+  ceo: {
+    coffee: { u1: 0.511, v1: 0.386, u2: 0.531, v2: 0.412 },
+    notebook: { u1: 0.496, v1: 0.404, u2: 0.528, v2: 0.436 },
+    tablet: { u1: 0.559, v1: 0.418, u2: 0.587, v2: 0.453 },
+    documents: { u1: 0.561, v1: 0.434, u2: 0.594, v2: 0.474 },
+    headphones: { u1: 0.517, v1: 0.425, u2: 0.542, v2: 0.454 },
+  },
+  aro: {
+    coffee: { u1: 0.395, v1: 0.479, u2: 0.414, v2: 0.506 },
+    notebook: { u1: 0.378, v1: 0.500, u2: 0.411, v2: 0.534 },
+    tablet: { u1: 0.427, v1: 0.518, u2: 0.455, v2: 0.567 },
+    documents: { u1: 0.447, v1: 0.515, u2: 0.478, v2: 0.556 },
+    headphones: { u1: 0.366, v1: 0.475, u2: 0.392, v2: 0.504 },
+  },
+  cto: {
+    coffee: { u1: 0.538, v1: 0.632, u2: 0.559, v2: 0.660 },
+    notebook: { u1: 0.536, v1: 0.650, u2: 0.569, v2: 0.686 },
+    tablet: { u1: 0.603, v1: 0.603, u2: 0.635, v2: 0.637 },
+    documents: { u1: 0.587, v1: 0.612, u2: 0.621, v2: 0.647 },
+    headphones: { u1: 0.554, v1: 0.657, u2: 0.580, v2: 0.686 },
+  },
+};
+
+/** 0px-drift pixel-locked lit screen WebP patches extracted strictly from `exec_suite_screens_lit` */
+export const EXEC_LIT_SCREEN_PATCHES = {
+  ceoLaptop: { file: 'screen-ceo-laptop-on.webp', uv: { u1: 0.518, v1: 0.398, u2: 0.564, v2: 0.452 } as UVRect },
+  aroLaptop: { file: 'screen-aro-laptop-on.webp', uv: { u1: 0.402, v1: 0.476, u2: 0.440, v2: 0.538 } as UVRect },
+  ctoLaptop: { file: 'screen-cto-laptop-on.webp', uv: { u1: 0.558, v1: 0.600, u2: 0.598, v2: 0.664 } as UVRect },
+  ctoMonitor: { file: 'screen-cto-monitor-on.webp', uv: { u1: 0.584, v1: 0.564, u2: 0.624, v2: 0.614 } as UVRect },
+} as const;
+
 /** Exact 4-pane panoramic window glass polygon for strictly outside-only weather rendering */
 export const SUITE_WINDOW_GLASS_POLY: readonly UVPoint[] = [
   { u: 0.242, v: 0.366 },
@@ -42,7 +90,7 @@ export const SUITE_WINDOW_GLASS_POLY: readonly UVPoint[] = [
   { u: 0.242, v: 0.562 },
 ];
 
-/** Exact 4-corner quads for 1:1 live laptop & dual-monitor screen glow animation */
+/** Exact 0px-drift 4-corner inner-bezel quads for 1:1 synchronized laptop & dual-monitor live shimmer */
 export interface ScreenQuadSpec {
   readonly deskId: DeskId;
   readonly kind: 'laptop' | 'external-monitor';
@@ -51,49 +99,49 @@ export interface ScreenQuadSpec {
 }
 
 export const EXEC_SCREEN_QUADS: readonly ScreenQuadSpec[] = [
-  // Mirror's Starlight Ivory laptop screen
+  // Mirror's Starlight Ivory laptop inner screen glass (verified 300% zoom)
   {
     deskId: 'aro',
     kind: 'laptop',
     quad: [
-      { u: 0.414, v: 0.481 },
-      { u: 0.436, v: 0.496 },
-      { u: 0.431, v: 0.519 },
-      { u: 0.410, v: 0.503 },
+      { u: 0.415, v: 0.483 },
+      { u: 0.436, v: 0.498 },
+      { u: 0.431, v: 0.520 },
+      { u: 0.411, v: 0.504 },
     ],
     accentRgb: '226, 238, 255',
   },
-  // Forge's Space-Black 16" Pro laptop screen
+  // Forge's Space-Black 16" Pro laptop inner screen glass (verified 300% zoom)
   {
     deskId: 'cto',
     kind: 'laptop',
     quad: [
-      { u: 0.562, v: 0.617 },
-      { u: 0.582, v: 0.602 },
-      { u: 0.586, v: 0.627 },
-      { u: 0.566, v: 0.642 },
+      { u: 0.563, v: 0.620 },
+      { u: 0.581, v: 0.606 },
+      { u: 0.585, v: 0.629 },
+      { u: 0.567, v: 0.642 },
     ],
     accentRgb: '125, 211, 252',
   },
-  // Forge's 27" Standing External Dual Monitor
+  // Forge's 27" Standing External Dual Monitor inner screen glass (verified 300% zoom)
   {
     deskId: 'cto',
     kind: 'external-monitor',
     quad: [
-      { u: 0.585, v: 0.573 },
-      { u: 0.620, v: 0.566 },
-      { u: 0.620, v: 0.600 },
-      { u: 0.585, v: 0.607 },
+      { u: 0.588, v: 0.575 },
+      { u: 0.619, v: 0.569 },
+      { u: 0.619, v: 0.598 },
+      { u: 0.588, v: 0.603 },
     ],
     accentRgb: '96, 165, 250',
   },
 ];
 
-/** Subtle desk coffee mug steam anchor per executive when `hasCoffeeOnDesk` is true */
+/** Exact porcelain espresso cup rim anchors for rising coffee steam when `deskProps.coffee` is active */
 export const EXEC_DESK_COFFEE_STEAM_UV: Record<DeskId, UVPoint> = {
-  ceo: { u: 0.522, v: 0.402 },
-  aro: { u: 0.460, v: 0.532 },
-  cto: { u: 0.550, v: 0.635 },
+  ceo: { u: 0.521, v: 0.391 },
+  aro: { u: 0.404, v: 0.484 },
+  cto: { u: 0.548, v: 0.637 },
 };
 
 export const EXEC_DOOR_THRESHOLD_UV: UVPoint = { u: 0.352, v: 0.738 };

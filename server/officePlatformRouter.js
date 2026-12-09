@@ -27,9 +27,26 @@ const ALLOWED_ACTIONS = new Set([
   'ALERT',
   'CURTAIN',
   'LIGHTS',
+  'DESK_PROPS',
   'APPROVAL_REQUEST',
   'COMPLETE',
 ]);
+
+const ALLOWED_DESK_PROPS = ['coffee', 'notebook', 'tablet', 'documents', 'headphones'];
+
+function sanitizeDeskProps(raw) {
+  if (!raw || typeof raw !== 'object') return undefined;
+  /** @type {Record<string, boolean>} */
+  const out = {};
+  let hasAny = false;
+  for (const key of ALLOWED_DESK_PROPS) {
+    if (typeof raw[key] === 'boolean') {
+      out[key] = raw[key];
+      hasAny = true;
+    }
+  }
+  return hasAny ? out : undefined;
+}
 
 const TENANT_ID_RE = /^[a-z0-9][a-z0-9_-]{1,47}$/;
 
@@ -107,12 +124,23 @@ const MCP_TOOLS = [
         title: { type: 'string', description: 'Short status headline displayed in speech bubble and inspector' },
         externalUrl: { type: 'string', description: 'Optional deep link to external PR, ticket, or dashboard' },
         workIntensity: { type: 'number', minimum: 0, maximum: 100 },
+        deskProps: {
+          type: 'object',
+          description: 'Optional live modular desk objects to place/remove (coffee, notebook, tablet, documents, headphones)',
+          properties: {
+            coffee: { type: 'boolean' },
+            notebook: { type: 'boolean' },
+            tablet: { type: 'boolean' },
+            documents: { type: 'boolean' },
+            headphones: { type: 'boolean' },
+          },
+        },
       },
     },
   },
   {
     name: 'office_attend_meeting',
-    description: 'Agent picks up their personal laptop (emptying desk mat) and walks out through the automatic sliding glass door.',
+    description: 'Agent picks up their personal laptop (emptying desk mat) and walks out through the automatic sliding glass door into the Grand Boardroom.',
     inputSchema: {
       type: 'object',
       required: ['agentId', 'title'],
@@ -149,8 +177,30 @@ const MCP_TOOLS = [
     },
   },
   {
+    name: 'office_set_desk_props',
+    description: 'Live-place or clear modular physical items on an AI employee desk (coffee mug, notebook, tablet, approval documents, headphones).',
+    inputSchema: {
+      type: 'object',
+      required: ['agentId', 'deskProps'],
+      properties: {
+        agentId: { type: 'string' },
+        title: { type: 'string' },
+        deskProps: {
+          type: 'object',
+          properties: {
+            coffee: { type: 'boolean' },
+            notebook: { type: 'boolean' },
+            tablet: { type: 'boolean' },
+            documents: { type: 'boolean' },
+            headphones: { type: 'boolean' },
+          },
+        },
+      },
+    },
+  },
+  {
     name: 'office_request_approval',
-    description: 'Create an interactive Approve/Reject card for the human owner inside the virtual HQ.',
+    description: 'Create an interactive Approve/Reject card for the human owner inside the virtual HQ and place an approval dossier on the agent desk.',
     inputSchema: {
       type: 'object',
       required: ['agentId', 'title'],
@@ -306,6 +356,12 @@ export function createOfficePlatformRouter(options = {}) {
         ? body.externalUrl.trim().slice(0, 320)
         : null;
 
+    const explicitProps = sanitizeDeskProps(body.deskProps);
+    const deskProps =
+      action === 'APPROVAL_REQUEST' || body.requiresApproval === true
+        ? { ...(explicitProps || {}), documents: true }
+        : explicitProps;
+
     const ev = {
       id: `evt_${crypto.randomUUID().slice(0, 10)}`,
       tenantId,
@@ -321,6 +377,7 @@ export function createOfficePlatformRouter(options = {}) {
         body.lightsMode === 'auto' || body.lightsMode === 'on' || body.lightsMode === 'off'
           ? body.lightsMode
           : undefined,
+      deskProps,
       createdAtIso: new Date().toISOString(),
     };
 
@@ -470,6 +527,7 @@ export function createOfficePlatformRouter(options = {}) {
         action: kind === 'approve' ? 'WORKING' : 'COMPLETE',
         sourceApp: 'human-command',
         title: kind === 'approve' ? `승인 확인! "${item.title}" 즉시 실행합니다.` : `"${item.title}" 반려 확인했습니다.`,
+        deskProps: { documents: false },
         createdAtIso: item.decidedAtIso,
       });
       appendAudit(store, 'human-owner', `APPROVAL_${item.status.toUpperCase()}`, `${item.title} (${item.id})`);
@@ -482,6 +540,7 @@ export function createOfficePlatformRouter(options = {}) {
         sourceApp: 'human-command',
         title: note || '직접 지시 수신 · 즉시 처리 중',
         workIntensity: 92,
+        deskProps: sanitizeDeskProps(body.deskProps),
         createdAtIso: new Date().toISOString(),
       };
       store.events.unshift(ev);
@@ -573,6 +632,15 @@ export function createOfficePlatformRouter(options = {}) {
           title: args.title || 'MCP 작업 진행 중',
           externalUrl: args.externalUrl,
           workIntensity: args.workIntensity ?? 90,
+          deskProps: args.deskProps,
+        };
+      } else if (toolName === 'office_set_desk_props') {
+        mapped = {
+          agentId: args.agentId,
+          action: 'DESK_PROPS',
+          sourceApp: 'mcp-agent',
+          title: args.title || '책상 위 소품 실시간 배치 업데이트',
+          deskProps: args.deskProps,
         };
       } else if (toolName === 'office_attend_meeting') {
         mapped = {

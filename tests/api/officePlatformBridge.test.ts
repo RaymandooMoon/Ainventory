@@ -97,8 +97,24 @@ test('[UPM-OPS-06] OfficePlatformBridge: HMAC-SHA256 webhook verification, Nativ
       method: 'tools/list',
     });
     assert.equal(listRes.status, 200);
-    const listJson = (await listRes.json()) as { result: { tools: unknown[] } };
-    assert.equal(listJson.result.tools.length, 5);
+    const listJson = (await listRes.json()) as { result: { tools: { name: string }[] } };
+    assert.equal(listJson.result.tools.length, 6);
+    assert.ok(listJson.result.tools.some((t) => t.name === 'office_set_desk_props'));
+
+    const propCallRes = await signedPost('/tenants/acme-ai/mcp', {
+      jsonrpc: '2.0',
+      id: 10,
+      method: 'tools/call',
+      params: {
+        name: 'office_set_desk_props',
+        arguments: {
+          agentId: 'exec-aro',
+          title: '커피·노트·태블릿 배치',
+          deskProps: { coffee: true, notebook: true, tablet: true, documents: false },
+        },
+      },
+    });
+    assert.equal(propCallRes.status, 200);
 
     const callRes = await signedPost('/tenants/acme-ai/mcp', {
       jsonrpc: '2.0',
@@ -137,9 +153,17 @@ test('[UPM-OPS-06] OfficePlatformBridge: HMAC-SHA256 webhook verification, Nativ
     assert.ok(dispatched[0].sig.startsWith('sha256='));
 
     const stRes = await fetch(`${baseUrl}/tenants/acme-ai/state`);
-    const stJson = (await stRes.json()) as { approvals: { status: string }[]; audit: unknown[] };
+    const stJson = (await stRes.json()) as {
+      events: { action: string; deskProps?: Record<string, boolean> }[];
+      approvals: { status: string }[];
+      audit: unknown[];
+    };
     assert.equal(stJson.approvals[0].status, 'approved');
-    assert.ok(stJson.audit.length >= 2);
+    const propEvent = stJson.events.find((e) => e.action === 'DESK_PROPS');
+    assert.deepEqual(propEvent?.deskProps, { coffee: true, notebook: true, tablet: true, documents: false });
+    const approvalEvent = stJson.events.find((e) => e.action === 'APPROVAL_REQUEST');
+    assert.equal(approvalEvent?.deskProps?.documents, true);
+    assert.ok(stJson.audit.length >= 3);
   } finally {
     server.close();
   }

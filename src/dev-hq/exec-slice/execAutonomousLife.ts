@@ -26,6 +26,8 @@ import {
   EXEC_TRIUMVIRATE_BLUEPRINTS,
   EXEC_WINDOW_CURTAIN_SPOT_UV,
   findWalkmaskPath,
+  type DeskPropId,
+  type DeskPropState,
   type DeskVisualState,
   type ExecActorBlueprint,
   type UVPoint,
@@ -87,8 +89,10 @@ export interface SimExecutiveAgent {
   statusKo: string;
   carryingLaptop: boolean;
   carryingCoffee: boolean;
-  /** Dynamic daily desk state in `exec-suite` */
+  /** Dynamic laptop presence state in `exec-suite` (`clean`/`busy` vs `nolaptop`) */
   deskState: DeskVisualState;
+  /** Independent live modular objects physically placed on this executive's desk */
+  deskProps: DeskPropState;
   hasCoffeeOnDesk: boolean;
   coffeeRemainingSec: number;
   /** Individual desk lamp on/off (turns on automatically when seated in exec-suite after sunset) */
@@ -131,11 +135,24 @@ function createRng(seed: number): () => number {
   };
 }
 
+export function setExecutiveDeskProp(agent: SimExecutiveAgent, prop: DeskPropId, active: boolean): void {
+  agent.deskProps[prop] = active;
+  if (prop === 'coffee') {
+    agent.hasCoffeeOnDesk = active;
+    agent.coffeeRemainingSec = active ? Math.max(agent.coffeeRemainingSec, 55) : 0;
+  }
+}
+
 export function createInitialExecutiveAgents(seed = Date.now()): SimExecutiveAgent[] {
   const rng = createRng(seed);
   return EXEC_TRIUMVIRATE_BLUEPRINTS.map((bp, idx) => {
     const startBusy = idx === 2 ? true : rng() > 0.42;
-    const startCoffee = startBusy && rng() > 0.35;
+    const initialProps: DeskPropState =
+      idx === 0
+        ? { coffee: false, notebook: true, tablet: false, documents: true, headphones: false }
+        : idx === 1
+          ? { coffee: false, notebook: false, tablet: true, documents: false, headphones: false }
+          : { coffee: true, notebook: true, tablet: false, documents: false, headphones: true };
     return {
       bp,
       roomId: 'exec-suite',
@@ -158,8 +175,9 @@ export function createInitialExecutiveAgents(seed = Date.now()): SimExecutiveAge
       carryingLaptop: false,
       carryingCoffee: false,
       deskState: startBusy ? 'busy' : 'clean',
-      hasCoffeeOnDesk: startCoffee,
-      coffeeRemainingSec: startCoffee ? 35 + rng() * 40 : 0,
+      deskProps: initialProps,
+      hasCoffeeOnDesk: initialProps.coffee,
+      coffeeRemainingSec: initialProps.coffee ? 50 + rng() * 30 : 0,
       deskLampActive: false,
       drives: {
         caffeineNeed: 32 + rng() * 36,
@@ -315,11 +333,15 @@ function chooseAutonomousBehavior(
 
   if (top === 'TIDY_DESK') {
     agent.deskState = 'clean';
+    agent.deskProps.notebook = false;
+    agent.deskProps.tablet = false;
+    agent.deskProps.documents = false;
+    agent.deskProps.headphones = false;
     agent.drives.workIntensity = Math.max(35, agent.drives.workIntensity - 25);
-    agent.speech = '오전 자료 정돈 좀 했습니다.';
+    agent.speech = '책상 위 자료 깔끔하게 정돈했습니다.';
     agent.statusKo = '책상 정돈 및 다음 업무 준비 중';
     agent.timer = 7 + rng() * 7;
-    env.pushLog(agent.bp.nickname, '업무 라운드 마무리 → 책상 자율 정돈 (깔끔 모드)');
+    env.pushLog(agent.bp.nickname, '업무 라운드 마무리 → 노트·서류·헤드폰 자율 정돈');
     return;
   }
 
@@ -415,11 +437,13 @@ export function stepExecutiveAutonomousLife(
       ag.drives.fatigue = Math.min(100, ag.drives.fatigue + dt * 1.1);
       ag.drives.socialNeed = Math.min(100, ag.drives.socialNeed + dt * 0.9);
       ag.deskLampActive = isEvening;
-      if (ag.hasCoffeeOnDesk) {
+      if (ag.deskProps.coffee) {
+        ag.hasCoffeeOnDesk = true;
         ag.coffeeRemainingSec -= dt;
         ag.drives.caffeineNeed = Math.max(8, ag.drives.caffeineNeed - dt * 1.6);
         if (ag.coffeeRemainingSec <= 0) {
           ag.hasCoffeeOnDesk = false;
+          ag.deskProps.coffee = false;
         }
       }
       if (ag.deskState === 'clean' && ag.drives.workIntensity > 66) {
@@ -479,6 +503,7 @@ export function stepExecutiveAutonomousLife(
           }
 
           if (ag.phase === 'RETURNING') {
+            const finishedIntent = ag.intent;
             ag.roomId = 'exec-suite';
             ag.seatedInBoardroom = false;
             ag.u = ag.bp.seatUV.u;
@@ -486,12 +511,19 @@ export function stepExecutiveAutonomousLife(
             ag.activity = 'SEATED';
             ag.phase = 'IDLE';
             if (ag.carryingCoffee) {
-              ag.hasCoffeeOnDesk = true;
-              ag.coffeeRemainingSec = 55;
+              setExecutiveDeskProp(ag, 'coffee', true);
+              ag.coffeeRemainingSec = 65;
               ag.deskState = 'busy';
               ag.drives.caffeineNeed = 12;
+              env.pushLog(ag.bp.nickname, '에스프레소 머그 책상 배치 (실시간 소품 추가)');
             } else if (ag.carryingLaptop) {
               ag.deskState = ag.drives.workIntensity > 60 ? 'busy' : 'clean';
+              // Returning from Boardroom meeting places open meeting notebook on desk!
+              ag.deskProps.notebook = true;
+              env.pushLog(ag.bp.nickname, '회의 복귀 → 노트북 거치 및 회의 노트 펼침');
+            } else if (finishedIntent === 'PEER_CHAT') {
+              ag.deskProps.notebook = true;
+              ag.deskProps.tablet = true;
             }
             ag.carryingCoffee = false;
             ag.carryingLaptop = false;
@@ -575,12 +607,16 @@ export function stepExecutiveAutonomousLife(
         const needsCurtainReaction =
           !env.curtainsClosed && (env.weather === 'yellow_dust' || env.weather === 'thunderstorm');
         if (!needsCurtainReaction && rng() < 0.32) {
-          ag.drives.workIntensity = ag.drives.workIntensity > 65 ? 40 + rng() * 20 : 75 + rng() * 22;
-          ag.deskState = ag.drives.workIntensity > 65 ? 'busy' : 'clean';
-          ag.statusKo =
-            ag.drives.workIntensity > 65
-              ? `${ag.bp.laptopModelKo} 고속 집중 작업 중`
-              : ag.bp.defaultStatusKo;
+          const goIntense = ag.drives.workIntensity <= 65;
+          ag.drives.workIntensity = goIntense ? 78 + rng() * 20 : 40 + rng() * 20;
+          ag.deskState = goIntense ? 'busy' : 'clean';
+          if (goIntense) {
+            // Organically bring out tablet / headphones / notebook when shifting into deep work!
+            if (ag.bp.id === 'exec-cto') ag.deskProps.headphones = true;
+            else if (ag.bp.id === 'exec-aro') ag.deskProps.tablet = true;
+            else ag.deskProps.notebook = true;
+          }
+          ag.statusKo = goIntense ? `${ag.bp.laptopModelKo} 고속 집중 작업 중` : ag.bp.defaultStatusKo;
           ag.timer = 5 + rng() * 6;
         } else {
           chooseAutonomousBehavior(ag, agents, grids, env, rng);

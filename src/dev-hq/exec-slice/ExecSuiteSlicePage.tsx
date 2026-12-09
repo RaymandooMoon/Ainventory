@@ -9,6 +9,11 @@ import { fetchDirectOpenMeteoWeather } from '../../utils/liveWeatherClient.ts';
 import type { RoomId } from './boardroomSceneData.ts';
 import type { SliceWeatherKind } from './execAutonomousLife.ts';
 import {
+  DESK_PROP_IDS,
+  DESK_PROP_LABELS_KO,
+  type DeskPropState,
+} from './execSuiteSceneData.ts';
+import {
   mountExecSuiteSlice,
   type ExecLiveActorState,
   type ExecSuiteController,
@@ -224,6 +229,7 @@ export const ExecSuiteSlicePage: React.FC = () => {
             workIntensity?: number;
             curtainsClosed?: boolean;
             lightsMode?: LightsMode;
+            deskProps?: Partial<DeskPropState>;
           };
           ctrlRef.current?.handlePlatformBridgeEvent(ev);
         } catch {
@@ -293,6 +299,7 @@ export const ExecSuiteSlicePage: React.FC = () => {
         action: 'APPROVAL_REQUEST',
         sourceApp: 'github-mcp',
         title: localItem.title,
+        deskProps: { documents: true },
       });
     }
   };
@@ -313,6 +320,7 @@ export const ExecSuiteSlicePage: React.FC = () => {
         action: kind === 'approve' ? 'WORKING' : 'COMPLETE',
         sourceApp: 'human-command',
         title: kind === 'approve' ? `승인 확인! "${item.title}" 즉시 실행합니다.` : `"${item.title}" 반려 확인했습니다.`,
+        deskProps: { documents: false },
       });
     }
   };
@@ -331,6 +339,11 @@ export const ExecSuiteSlicePage: React.FC = () => {
   const handlePreset = (next: SliceCameraPreset) => {
     setPreset(next);
     ctrlRef.current?.focusPreset(next);
+    if (next === 'CEO' || next === 'ARO' || next === 'CTO') {
+      const targetId = next === 'CEO' ? 'exec-ceo' : next === 'ARO' ? 'exec-aro' : 'exec-cto';
+      const found = snapshot?.actors.find((a) => a.id === targetId);
+      if (found) setSelected(found);
+    }
   };
 
   const handleToggleFollow = (actorId: ExecLiveActorState['id']) => {
@@ -738,18 +751,56 @@ export const ExecSuiteSlicePage: React.FC = () => {
               </div>
               <div>장비: {selectedLive.laptopModelKo}</div>
               <div>
-                책상 상태:{' '}
-                <strong>
+                화면 싱크:{' '}
+                <strong style={{ color: selectedLive.screenPoweredOn ? '#4ADE80' : '#A1A1AA' }}>
                   {selectedLive.deskState === 'nolaptop'
-                    ? '노트북 지참 이동 (빈 매트)'
-                    : selectedLive.deskState === 'busy'
-                      ? selectedLive.hasCoffeeOnDesk
-                        ? '집중 작업 · 커피 머그 배치'
-                        : '집중 작업 · 자료 펼침'
-                      : '깔끔하게 정돈됨'}
+                    ? '노트북 지참 이동 (모니터 절전 OFF)'
+                    : selectedLive.screenPoweredOn
+                      ? selectedLive.hasDualMonitor
+                        ? '● ON (노트북 + 27" 듀얼모니터 동기화)'
+                        : '● ON (1:1 화면 점등)'
+                      : '○ 절전 OFF (자리 비움)'}
                 </strong>
               </div>
             </div>
+
+            {/* Live Modular Desk Props Control (5 Independent Physical Objects) */}
+            <div style={{ marginTop: 9 }}>
+              <div style={{ fontSize: 10.5, fontWeight: 700, opacity: 0.65, marginBottom: 5 }}>
+                책상 위 라이브 소품 (실시간 배치 · 해제)
+              </div>
+              <div style={{ display: 'flex', flexWrap: 'wrap', gap: 4.5 }}>
+                {DESK_PROP_IDS.map((pid) => {
+                  const active = selectedLive.deskProps[pid];
+                  return (
+                    <button
+                      key={pid}
+                      type="button"
+                      data-testid={`slice-prop-${pid}`}
+                      onClick={() => ctrlRef.current?.toggleDeskProp(selectedLive.id, pid)}
+                      style={{
+                        padding: '4px 8.5px',
+                        borderRadius: 999,
+                        border: active
+                          ? '1px solid #D6B889'
+                          : isNoir
+                            ? '1px solid rgba(255,255,255,0.14)'
+                            : '1px solid rgba(24,24,27,0.16)',
+                        background: active ? '#D6B889' : 'transparent',
+                        color: active ? '#0E0F12' : 'inherit',
+                        fontSize: 10.5,
+                        fontWeight: active ? 700 : 600,
+                        cursor: 'pointer',
+                      }}
+                    >
+                      {active ? '✓ ' : '+ '}
+                      {DESK_PROP_LABELS_KO[pid]}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
             <div
               style={{
                 marginTop: 8,
