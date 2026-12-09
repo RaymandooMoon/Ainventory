@@ -1,5 +1,6 @@
 import { Suspense, lazy, useEffect, useRef } from 'react';
 import { ArrowUpRight, Gamepad2, Play, WifiOff, X } from 'lucide-react';
+import heroEmblem3dUrl from '../minigame/assets/hero-emblem-3d.webp';
 import { resolveMinigamePath, type ConnectionHealth } from '../utils/offlineGameBridge.ts';
 import type { SiteLang } from './siteContent.ts';
 
@@ -149,6 +150,14 @@ export default function SiteOfflineGameModal({
               </span>
               <strong>{lang === 'ko' ? '드래그로 합 10 만들기' : 'Drag to Make 10'}</strong>
             </div>
+            <img
+              src={heroEmblem3dUrl}
+              alt=""
+              width={64}
+              height={64}
+              className="site-offline-hero-emblem"
+              decoding="async"
+            />
           </div>
 
           <div className="site-offline-actions">

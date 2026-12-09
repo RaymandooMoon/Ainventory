@@ -44,6 +44,7 @@ import {
   type FruitBoxRecords,
   type FruitBoxVisualStyle,
 } from './fruitBoxStorage.ts';
+import { MINIGAME_ASSETS, preloadMinigameAssets } from './assets/minigameAssetManifest.ts';
 import { createAppleArcadeCanvas2D } from './three/AppleArcadeCanvas2D.ts';
 import {
   createAppleArcadeStage,
@@ -128,6 +129,8 @@ export default function FruitBoxGamePage({
   const energyFillRef = useRef<HTMLDivElement | null>(null);
   const sumPillRef = useRef<HTMLDivElement | null>(null);
   const dragTagRef = useRef<HTMLDivElement | null>(null);
+  const hitFlashRef = useRef<HTMLDivElement | null>(null);
+  const hitFlashRafRef = useRef<number>(0);
   const prefsRef = useRef<FruitBoxPreferences>(prefs);
   const gameStateRef = useRef<FruitBoxGameState>(gameState);
   const phaseRef = useRef<GamePhase>(phase);
@@ -152,6 +155,22 @@ export default function FruitBoxGamePage({
   const prevFocusRef = useRef<HTMLElement | null>(null);
   const playBtnRef = useRef<HTMLButtonElement | null>(null);
   const replayBtnRef = useRef<HTMLButtonElement | null>(null);
+
+  const triggerHitFlash = useCallback((kind: 'burst' | 'golden') => {
+    const el = hitFlashRef.current;
+    if (!el) return;
+    if (hitFlashRafRef.current) {
+      window.cancelAnimationFrame(hitFlashRafRef.current);
+      hitFlashRafRef.current = 0;
+    }
+    el.className = 'mg-hit-flash';
+    hitFlashRafRef.current = window.requestAnimationFrame(() => {
+      hitFlashRafRef.current = 0;
+      if (hitFlashRef.current) {
+        hitFlashRef.current.className = `mg-hit-flash ${kind === 'golden' ? 'is-golden' : 'is-burst'}`;
+      }
+    });
+  }, []);
 
   const resetDragHud = useCallback(() => {
     const sumEl = sumPillRef.current;
@@ -215,14 +234,18 @@ export default function FruitBoxGamePage({
     return undefined;
   }, [phase]);
 
-  // Register offline Service Worker & subscribe to live connection health
+  // Register offline Service Worker, warm Nano Banana 3 WebP assets & subscribe to connection health
   useEffect(() => {
+    preloadMinigameAssets();
     const unsubConn = subscribeConnectionHealth(setConnectionHealth);
     void registerOfflineMinigameServiceWorker().then((reg) => {
       if (reg) setSwReady(true);
     });
     return () => {
       unsubConn();
+      if (hitFlashRafRef.current) {
+        window.cancelAnimationFrame(hitFlashRafRef.current);
+      }
     };
   }, []);
 
@@ -668,6 +691,11 @@ export default function FruitBoxGamePage({
         result.state.combo,
         result.goldenCount > 0
       );
+      if (result.goldenCount > 0) {
+        triggerHitFlash('golden');
+      } else if (result.state.combo >= 2 || result.clearedCells.length >= 4) {
+        triggerHitFlash('burst');
+      }
       triggerMiniHaptic(result.goldenCount > 0 || result.state.combo >= 4 ? 'success' : 'light');
 
       const subParts: string[] = [];
@@ -698,7 +726,7 @@ export default function FruitBoxGamePage({
         finishGame(result.state, true);
       }
     },
-    [finishGame, resetDragHud, spawnFloatingCallout]
+    [finishGame, resetDragHud, spawnFloatingCallout, triggerHitFlash]
   );
 
   // Guard against stuck selection boxes if pointer releases outside browser or window blurs
@@ -1077,6 +1105,9 @@ export default function FruitBoxGamePage({
         {/* Floating live drag sum badge near cursor (imperatively positioned via GPU translate3d) */}
         <div ref={dragTagRef} aria-hidden="true" />
 
+        {/* Imperative GPU perimeter burst flash on combos & golden clears */}
+        <div ref={hitFlashRef} className="mg-hit-flash" aria-hidden="true" />
+
         {/* Animated burst score popups */}
         <div className="mg-popup-layer" aria-hidden="true">
           {callouts.map((item) => (
@@ -1123,6 +1154,27 @@ export default function FruitBoxGamePage({
         <div className="mg-overlay-backdrop" role="dialog" aria-modal="true" aria-labelledby="mg-title-h1">
           <div className="mg-modal-card mg-modal-card--compact">
             <div className="mg-title-head">
+              <div className="mg-hero-emblem-wrap" aria-hidden="true">
+                {isPaper2D ? (
+                  <img
+                    src={MINIGAME_ASSETS.heroEmblemPaper}
+                    alt=""
+                    width={78}
+                    height={78}
+                    className="mg-hero-emblem-paper"
+                    decoding="async"
+                  />
+                ) : (
+                  <img
+                    src={MINIGAME_ASSETS.heroEmblem3d}
+                    alt=""
+                    width={78}
+                    height={78}
+                    className="mg-hero-emblem-3d"
+                    decoding="async"
+                  />
+                )}
+              </div>
               <h1 id="mg-title-h1" className="mg-hero-title">
                 {isPaper2D ? 'APPLE 10 · 2D' : 'APPLE 10 · 3D'}
               </h1>

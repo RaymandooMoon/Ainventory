@@ -1,12 +1,20 @@
 import * as THREE from 'three';
+import {
+  MINIGAME_ASSETS,
+  getCachedMinigameImageSync,
+  loadMinigameImage,
+} from '../assets/minigameAssetManifest.ts';
 import type { FruitBoxCell, GridSelectionRect } from '../fruitBoxEngine.ts';
 import {
   createAppleLeafGeometry,
+  createAppleStemGeometry,
+  createBurstFlareMaterial,
   createDigitAtlasTexture,
   createInstancedDigitMaterial,
   createJuiceParticleMaterial,
   createNeonBackdropMaterial,
   createSculptedAppleGeometry,
+  createSelectionFieldMaterial,
   createShockwaveRingMaterial,
 } from './appleAssets.ts';
 
@@ -79,10 +87,21 @@ interface ShockwaveEntry {
   maxScale: number;
 }
 
+interface BurstFlareEntry {
+  readonly mesh: THREE.Mesh;
+  readonly material: THREE.ShaderMaterial;
+  active: boolean;
+  age: number;
+  duration: number;
+  maxScale: number;
+  spinSpeed: number;
+}
+
 const MAX_CELLS = 170;
 const CELL_PITCH = 1.06;
 const MAX_PARTICLES = 1200;
 const MAX_SHOCKWAVES = 14;
+const MAX_FLARES = 8;
 const AMBIENT_ORB_COUNT = 64;
 
 function isSoftwareWebGL(renderer: THREE.WebGLRenderer): boolean {
@@ -110,7 +129,6 @@ export function createAppleArcadeStage(
 
   let renderer: THREE.WebGLRenderer;
   try {
-    // Use `powerPreference: 'default'` for Windows Optimus/hybrid-GPU stability
     renderer = new THREE.WebGLRenderer({
       canvas,
       antialias: true,
@@ -146,9 +164,9 @@ export function createAppleArcadeStage(
   const maxDpr = isSoftwareGl ? 1.0 : 1.5;
   renderer.outputColorSpace = THREE.SRGBColorSpace;
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
-  renderer.toneMappingExposure = 1.16;
+  renderer.toneMappingExposure = 1.18;
 
-  // Main 3D scene & backdrop scene
+  // Main 3D scene & hybrid Nano Banana 3 backdrop scene
   const backdropScene = new THREE.Scene();
   const backdropCamera = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
   const backdropMat = createNeonBackdropMaterial();
@@ -160,10 +178,10 @@ export function createAppleArcadeStage(
   camera.position.set(0, 0, 22);
 
   // Dynamic 3-point Neon Arcade Studio Lighting
-  const ambientLight = new THREE.AmbientLight(0xdbe8ff, 0.92);
+  const ambientLight = new THREE.AmbientLight(0xdbe8ff, 0.96);
   scene.add(ambientLight);
 
-  const keyLight = new THREE.DirectionalLight(0xfff5e8, 2.35);
+  const keyLight = new THREE.DirectionalLight(0xfff5e8, 2.45);
   keyLight.position.set(5, 9, 16);
   scene.add(keyLight);
 
@@ -179,12 +197,12 @@ export function createAppleArcadeStage(
   goldAccentLight.position.set(0, 0, 7);
   scene.add(goldAccentLight);
 
-  // Sculpted Board Frame Platform (translucent neon obsidian glass tray behind apples)
+  // Translucent neon obsidian glass tray behind apples
   const boardPlateGeo = new THREE.PlaneGeometry(1, 1);
   const boardPlateMat = new THREE.MeshBasicMaterial({
-    color: new THREE.Color('#0c0820'),
+    color: new THREE.Color('#09061a'),
     transparent: true,
-    opacity: 0.58,
+    opacity: 0.48,
   });
   const boardPlateMesh = new THREE.Mesh(boardPlateGeo, boardPlateMat);
   boardPlateMesh.position.set(0, 0, -0.62);
@@ -196,31 +214,44 @@ export function createAppleArcadeStage(
   const boardBorderMat = new THREE.LineBasicMaterial({
     color: new THREE.Color('#48d8ff'),
     transparent: true,
-    opacity: 0.42,
+    opacity: 0.48,
   });
   const boardBorderLines = new THREE.LineSegments(boardBorderGeo, boardBorderMat);
   boardBorderLines.position.set(0, 0, -0.56);
   scene.add(boardBorderLines);
 
-  // Instanced 3D Sculpted Apples (170 instances -> 1 GPU draw call, glossy Phong shader for 60% faster fill rate!)
+  // Instanced 3D Sculpted Apples (1 draw call, glossy Phong shader + Nano Banana 3 organic skin map)
   const appleGeo = createSculptedAppleGeometry(isSoftwareGl ? 14 : 20);
   const appleMat = new THREE.MeshPhongMaterial({
     color: new THREE.Color('#ffffff'),
-    specular: new THREE.Color('#ffeef8'),
-    shininess: 110,
-    emissive: new THREE.Color('#220512'),
-    emissiveIntensity: 0.35,
+    specular: new THREE.Color('#fff2fa'),
+    shininess: 120,
+    emissive: new THREE.Color('#240614'),
+    emissiveIntensity: 0.36,
   });
   const appleMesh = new THREE.InstancedMesh(appleGeo, appleMat, MAX_CELLS);
   appleMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
   scene.add(appleMesh);
 
-  // Instanced 3D Emerald Leaves
+  // Instanced 3D Curved Wooden/Golden Stems (1 draw call)
+  const stemGeo = createAppleStemGeometry();
+  const stemMat = new THREE.MeshPhongMaterial({
+    color: new THREE.Color('#ffffff'),
+    specular: new THREE.Color('#ffe0a8'),
+    shininess: 46,
+    emissive: new THREE.Color('#221106'),
+    emissiveIntensity: 0.28,
+  });
+  const stemMesh = new THREE.InstancedMesh(stemGeo, stemMat, MAX_CELLS);
+  stemMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+  scene.add(stemMesh);
+
+  // Instanced 3D Emerald Leaves (1 draw call)
   const leafGeo = createAppleLeafGeometry();
   const leafMat = new THREE.MeshPhongMaterial({
     color: new THREE.Color('#ffffff'),
     specular: new THREE.Color('#b8ffe0'),
-    shininess: 48,
+    shininess: 52,
     emissive: new THREE.Color('#0a4d2c'),
     emissiveIntensity: 0.45,
   });
@@ -228,7 +259,7 @@ export function createAppleArcadeStage(
   leafMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
   scene.add(leafMesh);
 
-  // Instanced Crisp High-DPI Numbers (1 draw call!)
+  // Instanced Crisp High-DPI Numbers (1 draw call)
   const digitAtlas = createDigitAtlasTexture();
   const digitGeo = new THREE.PlaneGeometry(0.68, 0.68);
   const digitValuesAttr = new THREE.InstancedBufferAttribute(new Float32Array(MAX_CELLS), 1);
@@ -249,39 +280,16 @@ export function createAppleArcadeStage(
   digitMesh.renderOrder = 4;
   scene.add(digitMesh);
 
-  // 3D Laser Selection Field (translucent prism + glowing border)
-  const selGroup = new THREE.Group();
-  selGroup.visible = false;
-  selGroup.renderOrder = 6;
+  // Custom GLSL Animated Laser Energy Selection Field
+  const selFieldGeo = new THREE.PlaneGeometry(1, 1);
+  const selFieldMat = createSelectionFieldMaterial();
+  const selFieldMesh = new THREE.Mesh(selFieldGeo, selFieldMat);
+  selFieldMesh.visible = false;
+  selFieldMesh.position.z = 0.58;
+  selFieldMesh.renderOrder = 6;
+  scene.add(selFieldMesh);
 
-  const selFillMat = new THREE.MeshBasicMaterial({
-    color: new THREE.Color('#00f5ff'),
-    transparent: true,
-    opacity: 0.2,
-    depthWrite: false,
-    blending: THREE.AdditiveBlending,
-  });
-  const selFillMesh = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), selFillMat);
-  selFillMesh.position.z = 0.56;
-  selGroup.add(selFillMesh);
-
-  const selOutlineGeo = new THREE.BufferGeometry().setFromPoints([
-    new THREE.Vector3(-0.5, -0.5, 0),
-    new THREE.Vector3(0.5, -0.5, 0),
-    new THREE.Vector3(0.5, 0.5, 0),
-    new THREE.Vector3(-0.5, 0.5, 0),
-  ]);
-  const selOutlineMat = new THREE.LineBasicMaterial({
-    color: new THREE.Color('#00f5ff'),
-    transparent: true,
-    opacity: 0.96,
-  });
-  const selOutline = new THREE.LineLoop(selOutlineGeo, selOutlineMat);
-  selOutline.position.z = 0.6;
-  selGroup.add(selOutline);
-  scene.add(selGroup);
-
-  // Pooled 3D Shockwave Rings
+  // Pooled 3D Chromatic Shockwave Rings
   const ringGeo = new THREE.PlaneGeometry(1, 1);
   const shockwaves: ShockwaveEntry[] = [];
   for (let i = 0; i < MAX_SHOCKWAVES; i += 1) {
@@ -294,12 +302,26 @@ export function createAppleArcadeStage(
   }
   let shockwaveCursor = 0;
 
-  // Pooled 3D Juicy Splash & Neon Spark Particles (1,200 pooled GPU points, zero GC!)
+  // Pooled 3D Supernova Burst Flares
+  const flareGeo = new THREE.PlaneGeometry(1, 1);
+  const flares: BurstFlareEntry[] = [];
+  for (let i = 0; i < MAX_FLARES; i += 1) {
+    const material = createBurstFlareMaterial();
+    const mesh = new THREE.Mesh(flareGeo, material);
+    mesh.visible = false;
+    mesh.renderOrder = 8;
+    scene.add(mesh);
+    flares.push({ mesh, material, active: false, age: 0, duration: 0.3, maxScale: 4.0, spinSpeed: 4.5 });
+  }
+  let flareCursor = 0;
+
+  // Pooled 3D Dual-Shape Juice Droplets & 4-Point Arcade Starbursts
   const pPos = new Float32Array(MAX_PARTICLES * 3);
   const pVel = new Float32Array(MAX_PARTICLES * 3);
   const pCol = new Float32Array(MAX_PARTICLES * 3);
   const pSize = new Float32Array(MAX_PARTICLES);
   const pAlpha = new Float32Array(MAX_PARTICLES);
+  const pShape = new Float32Array(MAX_PARTICLES);
   const pAge = new Float32Array(MAX_PARTICLES);
   const pLife = new Float32Array(MAX_PARTICLES);
 
@@ -308,27 +330,31 @@ export function createAppleArcadeStage(
   const pColAttr = new THREE.BufferAttribute(pCol, 3);
   const pSizeAttr = new THREE.BufferAttribute(pSize, 1);
   const pAlphaAttr = new THREE.BufferAttribute(pAlpha, 1);
+  const pShapeAttr = new THREE.BufferAttribute(pShape, 1);
   pPosAttr.setUsage(THREE.DynamicDrawUsage);
   pColAttr.setUsage(THREE.DynamicDrawUsage);
   pSizeAttr.setUsage(THREE.DynamicDrawUsage);
   pAlphaAttr.setUsage(THREE.DynamicDrawUsage);
+  pShapeAttr.setUsage(THREE.DynamicDrawUsage);
   particleGeo.setAttribute('position', pPosAttr);
   particleGeo.setAttribute('aColor', pColAttr);
   particleGeo.setAttribute('aSize', pSizeAttr);
   particleGeo.setAttribute('aAlpha', pAlphaAttr);
+  particleGeo.setAttribute('aShape', pShapeAttr);
 
   const particleMat = createJuiceParticleMaterial();
   const particlePoints = new THREE.Points(particleGeo, particleMat);
   particlePoints.frustumCulled = false;
-  particlePoints.renderOrder = 8;
+  particlePoints.renderOrder = 9;
   scene.add(particlePoints);
   let particleCursor = 0;
 
-  // Ambient Floating Neon Dust Orbs in background depth
+  // Ambient Floating Neon Dust Orbs & Twinkling Space Stars
   const orbPos = new Float32Array(AMBIENT_ORB_COUNT * 3);
   const orbCol = new Float32Array(AMBIENT_ORB_COUNT * 3);
   const orbSize = new Float32Array(AMBIENT_ORB_COUNT);
   const orbAlpha = new Float32Array(AMBIENT_ORB_COUNT);
+  const orbShape = new Float32Array(AMBIENT_ORB_COUNT);
   const orbSeed = new Float32Array(AMBIENT_ORB_COUNT);
   const orbPalette = [
     new THREE.Color('#00f5ff'),
@@ -346,7 +372,8 @@ export function createAppleArcadeStage(
     orbCol[i * 3 + 1] = c.g;
     orbCol[i * 3 + 2] = c.b;
     orbSize[i] = 0.25 + Math.random() * 0.65;
-    orbAlpha[i] = 0.22 + Math.random() * 0.32;
+    orbAlpha[i] = 0.2 + Math.random() * 0.34;
+    orbShape[i] = i % 3 === 0 ? 1.0 : 0.0;
     orbSeed[i] = Math.random() * Math.PI * 2;
   }
   const orbGeo = new THREE.BufferGeometry();
@@ -355,6 +382,7 @@ export function createAppleArcadeStage(
   orbGeo.setAttribute('aColor', new THREE.BufferAttribute(orbCol, 3));
   orbGeo.setAttribute('aSize', new THREE.BufferAttribute(orbSize, 1));
   orbGeo.setAttribute('aAlpha', new THREE.BufferAttribute(orbAlpha, 1));
+  orbGeo.setAttribute('aShape', new THREE.BufferAttribute(orbShape, 1));
   const orbMat = createJuiceParticleMaterial();
   const orbPoints = new THREE.Points(orbGeo, orbMat);
   orbPoints.frustumCulled = false;
@@ -365,8 +393,10 @@ export function createAppleArcadeStage(
   let boardRows = options.rows;
   let cells: readonly FruitBoxCell[] = [];
   const selectedMask = new Uint8Array(MAX_CELLS);
+  const prevSelectedMask = new Uint8Array(MAX_CELLS);
   const hintMask = new Uint8Array(MAX_CELLS);
   const cellHiddenFlags = new Uint8Array(MAX_CELLS);
+  const rippleImpulse = new Float32Array(MAX_CELLS);
   let activeParticleCount = 0;
   let selectionRect: GridSelectionRect | null = null;
   let selectionState: SelectionVisualState = 'idle';
@@ -386,6 +416,67 @@ export function createAppleArcadeStage(
   let cameraShake = 0;
   let cameraFovPunch = 0;
   let entranceTime = 0;
+
+  // Nano Banana 3 Textures
+  let appleSkinTex: THREE.Texture | null = null;
+  let backdropArtTex: THREE.Texture | null = null;
+  let hasBackdropArt = false;
+  let backdropTexBlend = 0;
+  let disposed = false;
+
+  const applySkinTexture = (img: HTMLImageElement): void => {
+    if (disposed) return;
+    const tex = new THREE.Texture(img);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    tex.wrapS = THREE.RepeatWrapping;
+    tex.wrapT = THREE.RepeatWrapping;
+    tex.repeat.set(2, 1);
+    tex.needsUpdate = true;
+    appleSkinTex = tex;
+    appleMat.map = tex;
+    appleMat.bumpMap = tex;
+    appleMat.bumpScale = 0.022;
+    appleMat.needsUpdate = true;
+  };
+
+  const applyBackdropTexture = (img: HTMLImageElement, immediate: boolean): void => {
+    if (disposed) return;
+    const tex = new THREE.Texture(img);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    tex.minFilter = THREE.LinearFilter;
+    tex.magFilter = THREE.LinearFilter;
+    tex.generateMipmaps = false;
+    tex.needsUpdate = true;
+    const prev = backdropMat.uniforms.uBackdropTex.value as THREE.Texture | null;
+    if (prev && prev !== tex) {
+      prev.dispose();
+    }
+    backdropArtTex = tex;
+    backdropMat.uniforms.uBackdropTex.value = tex;
+    hasBackdropArt = true;
+    if (immediate) {
+      backdropTexBlend = 1.0;
+      backdropMat.uniforms.uTexBlend.value = 1.0;
+    }
+  };
+
+  const cachedSkin = getCachedMinigameImageSync(MINIGAME_ASSETS.appleSkinAlbedo);
+  if (cachedSkin) {
+    applySkinTexture(cachedSkin);
+  } else {
+    void loadMinigameImage(MINIGAME_ASSETS.appleSkinAlbedo).then((img) => {
+      if (img) applySkinTexture(img);
+    });
+  }
+
+  const cachedBackdrop = getCachedMinigameImageSync(MINIGAME_ASSETS.neonArcadeBg);
+  if (cachedBackdrop) {
+    applyBackdropTexture(cachedBackdrop, true);
+  } else {
+    void loadMinigameImage(MINIGAME_ASSETS.neonArcadeBg).then((img) => {
+      if (img) applyBackdropTexture(img, false);
+    });
+  }
 
   const hoverSpring = new Float32Array(MAX_CELLS);
   const flyingAnims: FlyingAppleAnim[] = Array.from({ length: MAX_CELLS }, () => ({
@@ -407,14 +498,13 @@ export function createAppleArcadeStage(
     isGolden: false,
   }));
 
-  // Reusable math scratch objects (zero per-frame allocations)
   const dummyObj = new THREE.Object3D();
   const digitObj = new THREE.Object3D();
   const scratchColor = new THREE.Color();
   const scratchLeafColor = new THREE.Color();
+  const scratchStemColor = new THREE.Color();
   const projVec = new THREE.Vector3();
 
-  // Vivid Neon Arcade Apple Palettes
   const COL_RUBY = new THREE.Color('#ff244c');
   const COL_RUBY_ALT = new THREE.Color('#ff3b6b');
   const COL_SOFT_APPLE = new THREE.Color('#e08a8c');
@@ -426,6 +516,8 @@ export function createAppleArcadeStage(
   const COL_LEAF_NEON = new THREE.Color('#19ff8c');
   const COL_LEAF_GOLD = new THREE.Color('#fff199');
   const COL_LEAF_SOFT = new THREE.Color('#74b58b');
+  const COL_STEM_WOOD = new THREE.Color('#9a5c2c');
+  const COL_STEM_GOLD = new THREE.Color('#ffe066');
 
   const gridToWorld = (colCenter: number, rowCenter: number): { x: number; y: number } => {
     const x = (colCenter - boardCols * 0.5) * CELL_PITCH;
@@ -445,7 +537,6 @@ export function createAppleArcadeStage(
     const fovRad = THREE.MathUtils.degToRad(camera.fov);
     const tanHalfFov = Math.tan(fovRad * 0.5);
 
-    // Reserve clean breathing margin around the board so nothing clips at any viewport size
     const padX = aspect < 0.85 ? 1.08 : 1.13;
     const padY = aspect < 0.85 ? 1.08 : 1.15;
     const distY = (boardH * 0.5 * padY) / tanHalfFov;
@@ -494,6 +585,7 @@ export function createAppleArcadeStage(
       : isFever
         ? PARTICLE_PALETTE_FEVER
         : PARTICLE_PALETTE_CLASSIC;
+    const starChance = isGolden ? 0.55 : isFever ? 0.45 : 0.35;
 
     for (let i = 0; i < scaledCount; i += 1) {
       const idx = particleCursor;
@@ -503,27 +595,65 @@ export function createAppleArcadeStage(
       }
 
       const angle = Math.random() * Math.PI * 2;
-      const speed = 2.6 + Math.random() * (isGolden ? 8.2 : 5.8);
+      const speed = 2.8 + Math.random() * (isGolden ? 8.6 : 6.0);
       pPos[idx * 3] = wx + (Math.random() - 0.5) * 0.35;
       pPos[idx * 3 + 1] = wy + (Math.random() - 0.5) * 0.35;
-      pPos[idx * 3 + 2] = 0.35 + Math.random() * 0.35;
+      pPos[idx * 3 + 2] = 0.38 + Math.random() * 0.38;
 
       pVel[idx * 3] = Math.cos(angle) * speed;
-      pVel[idx * 3 + 1] = Math.sin(angle) * speed + 1.8;
-      pVel[idx * 3 + 2] = 1.6 + Math.random() * 4.4;
+      pVel[idx * 3 + 1] = Math.sin(angle) * speed + 2.0;
+      pVel[idx * 3 + 2] = 1.6 + Math.random() * 4.6;
 
       const c = palette[i % palette.length];
       pCol[idx * 3] = c.r;
       pCol[idx * 3 + 1] = c.g;
       pCol[idx * 3 + 2] = c.b;
 
-      pSize[idx] = (isGolden ? 0.55 : 0.36) + Math.random() * 0.52;
+      const isStar = Math.random() < starChance;
+      pShape[idx] = isStar ? 1.0 : 0.0;
+      pSize[idx] = (isStar ? 0.56 : isGolden ? 0.52 : 0.36) + Math.random() * 0.54;
       pAge[idx] = 0;
-      pLife[idx] = 0.48 + Math.random() * 0.45;
+      pLife[idx] = 0.48 + Math.random() * 0.46;
       pAlpha[idx] = 1.0;
     }
     pColAttr.needsUpdate = true;
     pSizeAttr.needsUpdate = true;
+    pShapeAttr.needsUpdate = true;
+  };
+
+  const spawnSelectSparks = (wx: number, wy: number, isExact: boolean): void => {
+    if (reducedMotion || !highFx) return;
+    const count = isExact ? 5 : 3;
+    const colA = isExact ? COL_EXACT_EMERALD : COL_SELECTED_CYAN;
+    const colB = isExact ? COL_GOLDEN : COL_HINT_CYAN;
+    for (let i = 0; i < count; i += 1) {
+      const idx = particleCursor;
+      particleCursor = (particleCursor + 1) % MAX_PARTICLES;
+      if (pAlpha[idx] <= 0.001) {
+        activeParticleCount += 1;
+      }
+      const ang = Math.random() * Math.PI * 2;
+      const spd = 1.4 + Math.random() * 2.4;
+      pPos[idx * 3] = wx + Math.cos(ang) * 0.22;
+      pPos[idx * 3 + 1] = wy + Math.sin(ang) * 0.22;
+      pPos[idx * 3 + 2] = 0.62;
+      pVel[idx * 3] = Math.cos(ang) * spd;
+      pVel[idx * 3 + 1] = Math.sin(ang) * spd + 1.1;
+      pVel[idx * 3 + 2] = 0.8 + Math.random() * 1.2;
+
+      const c = i % 2 === 0 ? colA : colB;
+      pCol[idx * 3] = c.r;
+      pCol[idx * 3 + 1] = c.g;
+      pCol[idx * 3 + 2] = c.b;
+      pShape[idx] = 1.0;
+      pSize[idx] = 0.34 + Math.random() * 0.24;
+      pAge[idx] = 0;
+      pLife[idx] = 0.24 + Math.random() * 0.14;
+      pAlpha[idx] = 0.92;
+    }
+    pColAttr.needsUpdate = true;
+    pSizeAttr.needsUpdate = true;
+    pShapeAttr.needsUpdate = true;
   };
 
   const spawnShockwave = (
@@ -542,13 +672,37 @@ export function createAppleArcadeStage(
     sw.mesh.position.set(wx, wy, 0.48);
     sw.mesh.scale.set(0.4, 0.4, 1);
     sw.material.uniforms.uColor.value.set(colorHex);
-    sw.material.uniforms.uAlpha.value = 0.95;
+    sw.material.uniforms.uAlpha.value = 0.96;
     sw.mesh.visible = true;
   };
 
-  const updateSelectionMesh = (elapsed: number): void => {
+  const spawnBurstFlare = (
+    wx: number,
+    wy: number,
+    colorHex: string,
+    maxScale: number,
+    duration = 0.28,
+    spinSpeed = 5.0
+  ): void => {
+    if (reducedMotion) return;
+    const fl = flares[flareCursor];
+    flareCursor = (flareCursor + 1) % MAX_FLARES;
+    fl.active = true;
+    fl.age = 0;
+    fl.duration = duration;
+    fl.maxScale = maxScale;
+    fl.spinSpeed = spinSpeed;
+    fl.mesh.position.set(wx, wy, 0.56);
+    fl.mesh.scale.set(0.5, 0.5, 1);
+    fl.material.uniforms.uColor.value.set(colorHex);
+    fl.material.uniforms.uAlpha.value = 1.0;
+    fl.material.uniforms.uSpin.value = Math.random() * Math.PI;
+    fl.mesh.visible = true;
+  };
+
+  const updateSelectionMesh = (t: number): void => {
     if (!selectionRect) {
-      selGroup.visible = false;
+      selFieldMesh.visible = false;
       return;
     }
     const minC = Math.min(selectionRect.x1, selectionRect.x2);
@@ -560,30 +714,16 @@ export function createAppleArcadeStage(
     const h = Math.max(0.18, (maxR - minR) * CELL_PITCH);
     const center = gridToWorld((minC + maxC) * 0.5, (minR + maxR) * 0.5);
 
-    selGroup.visible = true;
-    selGroup.position.set(center.x, center.y, 0);
-    selFillMesh.scale.set(w, h, 1);
-    selOutline.scale.set(w, h, 1);
-
-    if (selectionState === 'exact') {
-      const pulse = 0.5 + 0.5 * Math.sin(elapsed * 16.0);
-      selFillMat.color.set(pulse > 0.5 ? '#39ff14' : '#ffd700');
-      selFillMat.opacity = 0.24 + 0.1 * pulse;
-      selOutlineMat.color.set('#b8ff6b');
-    } else if (selectionState === 'over') {
-      selFillMat.color.set('#ff1476');
-      selFillMat.opacity = 0.22;
-      selOutlineMat.color.set('#ff5599');
-    } else {
-      selFillMat.color.set('#00f5ff');
-      selFillMat.opacity = 0.16;
-      selOutlineMat.color.set('#5cf8ff');
-    }
+    selFieldMesh.visible = true;
+    selFieldMesh.position.set(center.x, center.y, 0.58);
+    selFieldMesh.scale.set(w, h, 1);
+    selFieldMat.uniforms.uTime.value = t;
+    selFieldMat.uniforms.uSize.value.set(w, h);
+    selFieldMat.uniforms.uState.value =
+      selectionState === 'exact' ? 1 : selectionState === 'over' ? 2 : 0;
   };
 
-  // Context loss protection
   let isContextLost = false;
-  let disposed = false;
   let rafId = 0;
   let lastFrameTime = performance.now();
   let elapsed = 0;
@@ -625,9 +765,12 @@ export function createAppleArcadeStage(
     elapsed += dt;
     entranceTime += dt;
 
-    // Smooth shader uniform transitions
     smoothFever += (targetFever - smoothFever) * Math.min(1, dt * 4.5);
     smoothSoft += ((softColors ? 1 : 0) - smoothSoft) * Math.min(1, dt * 6.0);
+    if (hasBackdropArt && backdropTexBlend < 1) {
+      backdropTexBlend = Math.min(1, backdropTexBlend + dt * 3.5);
+      backdropMat.uniforms.uTexBlend.value = backdropTexBlend;
+    }
     backdropMat.uniforms.uTime.value = reducedMotion ? elapsed * 0.2 : elapsed;
     backdropMat.uniforms.uFever.value = smoothFever;
     backdropMat.uniforms.uSoft.value = smoothSoft;
@@ -636,8 +779,9 @@ export function createAppleArcadeStage(
     if (digitMat instanceof THREE.ShaderMaterial) {
       digitMat.uniforms.uTime.value = elapsed;
     }
+    particleMat.uniforms.uTime.value = elapsed;
+    orbMat.uniforms.uTime.value = elapsed;
 
-    // Orbit neon accent lights gently
     const lightOrbit = reducedMotion ? 0.2 : elapsed * (0.65 + smoothFever * 1.1);
     cyanRimLight.position.x = Math.cos(lightOrbit) * 13;
     cyanRimLight.position.y = Math.sin(lightOrbit * 0.7) * 7;
@@ -651,7 +795,6 @@ export function createAppleArcadeStage(
       goldAccentLight.intensity = Math.max(0, goldAccentLight.intensity - dt * 55);
     }
 
-    // Subtle camera punch & shake decay
     if (cameraShake > 0.001) {
       cameraShake = Math.max(0, cameraShake - dt * 2.8);
     }
@@ -663,15 +806,14 @@ export function createAppleArcadeStage(
     camera.position.y = Math.cos(elapsed * 67) * shakeAmp;
     camera.position.z = baseCameraZ - (reducedMotion ? 0 : cameraFovPunch * 0.42);
 
-    // Update border color with fever energy
     boardBorderMat.color.setHSL((0.54 + smoothFever * 0.35 + Math.sin(elapsed * 0.6) * 0.04) % 1, 0.9, 0.64);
-    boardBorderMat.opacity = 0.34 + smoothFever * 0.36;
+    boardBorderMat.opacity = 0.38 + smoothFever * 0.38;
 
-    // Update active instanced 3D apples, leaves & numbers (skip already-hidden cleared cells!)
     const count = Math.min(MAX_CELLS, cells.length);
     const halfCols = boardCols * 0.5;
     const halfRows = boardRows * 0.5;
     const hoverLerp = Math.min(1, dt * 28);
+    const rippleDecay = Math.max(0, 1 - dt * 7.2);
     const hintPulse = 0.5 + 0.5 * Math.sin(elapsed * 9.0);
     const exactGoldLerp = 0.32 + 0.25 * Math.sin(elapsed * 16);
     const softBlend = smoothSoft * 0.72;
@@ -691,6 +833,7 @@ export function createAppleArcadeStage(
           dummyObj.position.set(0, 0, -50);
           dummyObj.updateMatrix();
           appleMesh.setMatrixAt(i, dummyObj.matrix);
+          stemMesh.setMatrixAt(i, dummyObj.matrix);
           leafMesh.setMatrixAt(i, dummyObj.matrix);
           digitMesh.setMatrixAt(i, dummyObj.matrix);
           digitAlphaAttr.setX(i, 0);
@@ -708,6 +851,7 @@ export function createAppleArcadeStage(
           dummyObj.scale.set(s, s, s);
           dummyObj.updateMatrix();
           appleMesh.setMatrixAt(i, dummyObj.matrix);
+          stemMesh.setMatrixAt(i, dummyObj.matrix);
           leafMesh.setMatrixAt(i, dummyObj.matrix);
 
           digitObj.position.set(fly.x, fly.y, fly.z + 0.45 * s);
@@ -727,6 +871,7 @@ export function createAppleArcadeStage(
           dummyObj.position.set(0, 0, -50);
           dummyObj.updateMatrix();
           appleMesh.setMatrixAt(i, dummyObj.matrix);
+          stemMesh.setMatrixAt(i, dummyObj.matrix);
           leafMesh.setMatrixAt(i, dummyObj.matrix);
           digitMesh.setMatrixAt(i, dummyObj.matrix);
           digitAlphaAttr.setX(i, 0);
@@ -741,7 +886,14 @@ export function createAppleArcadeStage(
       const targetHover = isSelected ? 1 : isHint ? 0.55 : 0;
       hoverSpring[i] += (targetHover - hoverSpring[i]) * hoverLerp;
 
-      // Diagonal stadium wave entrance easing (snappy ~0.48s across 17x10 or 10x17)
+      let rip = rippleImpulse[i];
+      if (rip > 0.002) {
+        rip *= rippleDecay;
+        rippleImpulse[i] = rip > 0.002 ? rip : 0;
+      } else {
+        rip = 0;
+      }
+
       const waveDelay = cell.col * 0.011 + cell.row * 0.014;
       const rawEnter = reducedMotion ? 1 : Math.max(0, Math.min(1, (entranceTime - waveDelay) * 4.4));
       const enterScale =
@@ -765,12 +917,13 @@ export function createAppleArcadeStage(
           ? Math.sin(elapsed * 36.0 + cell.id) * 0.09
           : 0;
 
-      const finalScale = Math.max(0.001, enterScale * (1.0 + h * 0.16 + exactPulse));
-      const posZ = h * 0.54 + breathe * 1.6 + (cell.isGolden ? 0.1 : 0);
+      const ripWave = reducedMotion ? 0 : rip;
+      const finalScale = Math.max(0.001, enterScale * (1.0 + h * 0.16 + exactPulse + ripWave * 0.11));
+      const posZ = h * 0.54 + breathe * 1.6 + ripWave * 0.42 + (cell.isGolden ? 0.1 : 0);
 
       dummyObj.position.set(x + overWobble, y + breathe, posZ);
       dummyObj.rotation.set(
-        breathe * 0.9,
+        breathe * 0.9 + ripWave * 0.25,
         (reducedMotion ? 0 : Math.sin(elapsed * 1.4 + cell.id * 0.37) * 0.16) +
           (cell.isGolden && !reducedMotion ? Math.sin(elapsed * 3.2 + cell.id) * 0.25 : 0),
         overWobble * 1.4
@@ -778,9 +931,9 @@ export function createAppleArcadeStage(
       dummyObj.scale.set(finalScale, finalScale, finalScale);
       dummyObj.updateMatrix();
       appleMesh.setMatrixAt(i, dummyObj.matrix);
+      stemMesh.setMatrixAt(i, dummyObj.matrix);
       leafMesh.setMatrixAt(i, dummyObj.matrix);
 
-      // Apple surface color modulation
       if (isSelected && selectionState === 'exact') {
         scratchColor.copy(COL_EXACT_EMERALD).lerp(COL_GOLDEN, exactGoldLerp);
       } else if (isSelected && selectionState === 'over') {
@@ -798,12 +951,14 @@ export function createAppleArcadeStage(
       }
       appleMesh.setColorAt(i, scratchColor);
 
+      scratchStemColor.copy(cell.isGolden ? COL_STEM_GOLD : COL_STEM_WOOD);
+      stemMesh.setColorAt(i, scratchStemColor);
+
       scratchLeafColor
         .copy(cell.isGolden ? COL_LEAF_GOLD : COL_LEAF_NEON)
         .lerp(COL_LEAF_SOFT, softBlend);
       leafMesh.setColorAt(i, scratchLeafColor);
 
-      // Crisp front-mounted digit quad floating cleanly in front of the apple belly
       digitObj.position.set(x + overWobble, y + breathe - 0.02, posZ + 0.49 * finalScale);
       digitObj.rotation.set(0, 0, overWobble * 0.6);
       digitObj.scale.set(finalScale, finalScale, 1);
@@ -825,16 +980,16 @@ export function createAppleArcadeStage(
 
     appleMesh.instanceMatrix.needsUpdate = true;
     if (appleMesh.instanceColor) appleMesh.instanceColor.needsUpdate = true;
+    stemMesh.instanceMatrix.needsUpdate = true;
+    if (stemMesh.instanceColor) stemMesh.instanceColor.needsUpdate = true;
     leafMesh.instanceMatrix.needsUpdate = true;
     if (leafMesh.instanceColor) leafMesh.instanceColor.needsUpdate = true;
     digitMesh.instanceMatrix.needsUpdate = true;
     digitStatesAttr.needsUpdate = true;
     digitAlphaAttr.needsUpdate = true;
 
-    // Update 3D laser selection box
     updateSelectionMesh(elapsed);
 
-    // Update expanding shockwave rings
     for (let i = 0; i < shockwaves.length; i += 1) {
       const sw = shockwaves[i];
       if (!sw.active) continue;
@@ -847,11 +1002,27 @@ export function createAppleArcadeStage(
         const eased = 1 - Math.pow(1 - p, 3);
         const s = 0.5 + eased * sw.maxScale;
         sw.mesh.scale.set(s, s, 1);
-        sw.material.uniforms.uAlpha.value = (1 - p) * (1 - p) * 0.92;
+        sw.material.uniforms.uAlpha.value = (1 - p) * (1 - p) * 0.94;
       }
     }
 
-    // Update juicy splash & spark particles (O(1) skip when idle!)
+    for (let i = 0; i < flares.length; i += 1) {
+      const fl = flares[i];
+      if (!fl.active) continue;
+      fl.age += dt;
+      const p = fl.age / fl.duration;
+      if (p >= 1) {
+        fl.active = false;
+        fl.mesh.visible = false;
+      } else {
+        const popIn = Math.min(1, p * 4.5);
+        const s = (0.35 + popIn * 0.65) * fl.maxScale * (0.7 + 0.45 * Math.sin(p * Math.PI));
+        fl.mesh.scale.set(s, s, 1);
+        fl.material.uniforms.uSpin.value += dt * fl.spinSpeed;
+        fl.material.uniforms.uAlpha.value = Math.pow(1 - p, 1.35);
+      }
+    }
+
     if (activeParticleCount > 0) {
       let stillAlive = 0;
       for (let i = 0; i < MAX_PARTICLES; i += 1) {
@@ -877,7 +1048,6 @@ export function createAppleArcadeStage(
       pAlphaAttr.needsUpdate = true;
     }
 
-    // Gentle floating background neon dust
     if (!reducedMotion && highFx) {
       for (let i = 0; i < AMBIENT_ORB_COUNT; i += 1) {
         orbPos[i * 3 + 1] += dt * (0.28 + smoothFever * 0.55);
@@ -889,7 +1059,6 @@ export function createAppleArcadeStage(
       orbPosAttr.needsUpdate = true;
     }
 
-    // Render backdrop pass then 3D arcade scene pass
     renderer.autoClear = false;
     renderer.clear();
     renderer.render(backdropScene, backdropCamera);
@@ -916,6 +1085,7 @@ export function createAppleArcadeStage(
       if (animateEntrance) {
         entranceTime = 0;
         cellHiddenFlags.fill(0);
+        rippleImpulse.fill(0);
         for (let i = 0; i < MAX_CELLS; i += 1) {
           flyingAnims[i].active = false;
           hoverSpring[i] = 0;
@@ -927,8 +1097,18 @@ export function createAppleArcadeStage(
       selectedMask.fill(0);
       for (let i = 0; i < selectedIds.length; i += 1) {
         const id = selectedIds[i];
-        if (id >= 0 && id < MAX_CELLS) selectedMask[id] = 1;
+        if (id >= 0 && id < MAX_CELLS) {
+          selectedMask[id] = 1;
+          if (rect !== null && prevSelectedMask[id] === 0 && id < cells.length) {
+            const c = cells[id];
+            if (c && !c.cleared) {
+              const w = gridToWorld(c.col + 0.5, c.row + 0.5);
+              spawnSelectSparks(w.x, w.y, state === 'exact');
+            }
+          }
+        }
       }
+      prevSelectedMask.set(selectedMask);
       selectionState = state;
     },
     setHintIds(ids) {
@@ -942,7 +1122,6 @@ export function createAppleArcadeStage(
       const centerWorld = gridToWorld(event.centroidCol, event.centroidRow);
       const hasGolden = event.goldenCount > 0;
 
-      // Launch cleared apples in 3D parabolic arcs + emit particles from every popped apple
       for (let i = 0; i < event.clearedCells.length; i += 1) {
         const c = event.clearedCells[i];
         const w = gridToWorld(c.col + 0.5, c.row + 0.5);
@@ -969,13 +1148,25 @@ export function createAppleArcadeStage(
         spawnBurstParticles(
           w.x,
           w.y,
-          c.isGolden ? 48 : 26,
+          c.isGolden ? 52 : 28,
           c.isGolden,
           event.isFever || event.combo >= 3
         );
       }
 
-      // Expanding neon shockwave rings!
+      if (!reducedMotion) {
+        const wavePower = hasGolden ? 0.92 : event.combo >= 3 ? 0.78 : 0.56;
+        for (let i = 0; i < cells.length && i < MAX_CELLS; i += 1) {
+          const cell = cells[i];
+          if (cell.cleared) continue;
+          const dist = Math.hypot(cell.col + 0.5 - event.centroidCol, cell.row + 0.5 - event.centroidRow);
+          if (dist > 0.2 && dist <= 4.6) {
+            const amp = (1 - dist / 4.6) * wavePower;
+            rippleImpulse[i] = Math.min(1, rippleImpulse[i] + amp);
+          }
+        }
+      }
+
       const ringColor = hasGolden
         ? '#ffd700'
         : event.isFever || event.combo >= 4
@@ -985,14 +1176,22 @@ export function createAppleArcadeStage(
         centerWorld.x,
         centerWorld.y,
         ringColor,
-        3.6 + event.clearedCells.length * 0.85,
+        3.8 + event.clearedCells.length * 0.9,
         0.58
       );
+      spawnBurstFlare(
+        centerWorld.x,
+        centerWorld.y,
+        ringColor,
+        2.8 + event.clearedCells.length * 0.55 + (hasGolden ? 1.8 : 0),
+        0.3,
+        hasGolden ? 6.8 : 4.8
+      );
       if (hasGolden || event.combo >= 3 || event.clearedCells.length >= 4) {
-        spawnShockwave(centerWorld.x, centerWorld.y, '#00f5ff', 6.4, 0.78);
+        spawnShockwave(centerWorld.x, centerWorld.y, '#00f5ff', 6.8, 0.78);
+        spawnBurstFlare(centerWorld.x, centerWorld.y, '#00f5ff', 4.6, 0.36, -5.6);
       }
 
-      // Trigger background shader radial aurora pulse!
       projVec.set(centerWorld.x, centerWorld.y, 0).project(camera);
       backdropMat.uniforms.uPulseCenter.value.set(
         (projVec.x + 1) * 0.5,
@@ -1000,14 +1199,13 @@ export function createAppleArcadeStage(
       );
       backdropMat.uniforms.uPulseAge.value = 0.0;
       backdropMat.uniforms.uPulseStrength.value = Math.min(
-        1.5,
-        0.75 + event.combo * 0.15 + (hasGolden ? 0.5 : 0)
+        1.6,
+        0.8 + event.combo * 0.16 + (hasGolden ? 0.55 : 0)
       );
 
-      // Dynamic golden burst light + micro camera kick
       if (hasGolden) {
         goldAccentLight.position.set(centerWorld.x, centerWorld.y, 5.5);
-        goldAccentLight.intensity = 58;
+        goldAccentLight.intensity = 62;
       }
       cameraShake = Math.min(
         1.2,
@@ -1063,6 +1261,13 @@ export function createAppleArcadeStage(
       canvas.removeEventListener('webglcontextlost', onContextLost);
       canvas.removeEventListener('webglcontextrestored', onContextRestored);
 
+      const currentBackdropTex = backdropMat.uniforms.uBackdropTex.value as THREE.Texture | null;
+      currentBackdropTex?.dispose();
+      if (backdropArtTex && backdropArtTex !== currentBackdropTex) {
+        backdropArtTex.dispose();
+      }
+      appleSkinTex?.dispose();
+
       backdropQuad.geometry.dispose();
       backdropMat.dispose();
       boardPlateGeo.dispose();
@@ -1072,6 +1277,9 @@ export function createAppleArcadeStage(
       appleMesh.dispose();
       appleGeo.dispose();
       appleMat.dispose();
+      stemMesh.dispose();
+      stemGeo.dispose();
+      stemMat.dispose();
       leafMesh.dispose();
       leafGeo.dispose();
       leafMat.dispose();
@@ -1079,13 +1287,15 @@ export function createAppleArcadeStage(
       digitGeo.dispose();
       digitMat.dispose();
       digitAtlas?.dispose();
-      selFillMesh.geometry.dispose();
-      selFillMat.dispose();
-      selOutlineGeo.dispose();
-      selOutlineMat.dispose();
+      selFieldGeo.dispose();
+      selFieldMat.dispose();
       ringGeo.dispose();
       for (const sw of shockwaves) {
         sw.material.dispose();
+      }
+      flareGeo.dispose();
+      for (const fl of flares) {
+        fl.material.dispose();
       }
       particleGeo.dispose();
       particleMat.dispose();

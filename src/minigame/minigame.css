@@ -105,10 +105,7 @@
   font-weight: 650;
   text-decoration: none;
   cursor: pointer;
-  transition:
-    background-color 0.16s ease,
-    border-color 0.16s ease,
-    transform 0.12s ease;
+  transition: transform 0.1s ease;
 }
 
 .mg-home-link:hover {
@@ -244,11 +241,6 @@
   border: 1px solid rgba(255, 255, 255, 0.16);
   background: rgba(255, 255, 255, 0.07);
   color: var(--mg-ink-muted);
-  transition:
-    background-color 0.12s ease,
-    border-color 0.12s ease,
-    color 0.12s ease,
-    transform 0.12s ease;
 }
 
 .mg-sum-pill.is-under {
@@ -308,10 +300,7 @@
   font-size: 0.76rem;
   font-weight: 650;
   cursor: pointer;
-  transition:
-    background-color 0.14s ease,
-    border-color 0.14s ease,
-    transform 0.1s ease;
+  transition: transform 0.1s ease;
 }
 
 .mg-icon-btn:hover {
@@ -1178,9 +1167,105 @@
   }
 }
 
+/* Nano Banana 3 Hero Emblems (Neon 3D & Paper 2D) & Imperative GPU Hit-Flash */
+.mg-hero-emblem-wrap {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  margin: 0 auto 8px;
+  height: 78px;
+}
+
+.mg-hero-emblem-3d {
+  width: 78px;
+  height: 78px;
+  object-fit: contain;
+  filter: drop-shadow(0 0 16px rgba(0, 245, 255, 0.55));
+  animation: mgEmblemFloat 3.4s ease-in-out infinite alternate;
+}
+
+.mg-hero-emblem-paper {
+  width: 78px;
+  height: 78px;
+  object-fit: contain;
+  filter: drop-shadow(0 4px 10px rgba(28, 28, 30, 0.1));
+  animation: mgEmblemFloat 3.8s ease-in-out infinite alternate;
+}
+
+@keyframes mgEmblemFloat {
+  from {
+    transform: translateY(2px);
+  }
+  to {
+    transform: translateY(-4px);
+  }
+}
+
+.mg-hit-flash {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: 14;
+  opacity: 0;
+  will-change: opacity, transform;
+}
+
+.mg-hit-flash.is-burst {
+  background: radial-gradient(
+    circle at center,
+    transparent 52%,
+    rgba(57, 255, 20, 0.22) 86%,
+    rgba(0, 245, 255, 0.34) 100%
+  );
+  animation: mgHitFlashPop 320ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+.mg-hit-flash.is-golden {
+  background: radial-gradient(
+    circle at center,
+    transparent 48%,
+    rgba(255, 215, 0, 0.32) 84%,
+    rgba(255, 42, 133, 0.36) 100%
+  );
+  animation: mgHitFlashPop 400ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+.mg-shell.is-paper-2d .mg-hit-flash.is-burst {
+  background: radial-gradient(
+    circle at center,
+    transparent 62%,
+    rgba(31, 138, 76, 0.14) 94%,
+    rgba(31, 138, 76, 0.22) 100%
+  );
+}
+
+.mg-shell.is-paper-2d .mg-hit-flash.is-golden {
+  background: radial-gradient(
+    circle at center,
+    transparent 60%,
+    rgba(242, 179, 0, 0.18) 92%,
+    rgba(242, 179, 0, 0.28) 100%
+  );
+}
+
+@keyframes mgHitFlashPop {
+  0% {
+    opacity: 0.95;
+    transform: scale(0.985);
+  }
+  100% {
+    opacity: 0;
+    transform: scale(1.02);
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   .mg-shell.is-fever::after,
-  .mg-stat-chip.is-timer.is-urgent {
+  .mg-stat-chip.is-timer.is-urgent,
+  .mg-hero-emblem-3d,
+  .mg-hero-emblem-paper,
+  .mg-hit-flash.is-burst,
+  .mg-hit-flash.is-golden {
     animation: none;
   }
 }

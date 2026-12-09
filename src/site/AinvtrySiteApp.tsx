@@ -307,9 +307,12 @@ export default function AinvtrySiteApp() {
     if (isIrCoverEmbed) return undefined;
     const cancelSw = scheduleAfterFirstPaint(() => {
       void registerOfflineMinigameServiceWorker();
-      // Pre-warm the lightweight minigame module in memory while online
+      // Pre-warm the lightweight minigame module & WebP assets in memory/SW while online
       // so tapping the minigame CTA in the offline auto-popup works instantaneously!
       void import('../minigame/FruitBoxGamePage.tsx').catch(() => {});
+      void import('../minigame/assets/minigameAssetManifest.ts')
+        .then((mod) => mod.preloadMinigameAssets())
+        .catch(() => {});
     });
     const unsubHealth = subscribeConnectionHealth((nextHealth) => {
       setConnectionHealth(nextHealth);

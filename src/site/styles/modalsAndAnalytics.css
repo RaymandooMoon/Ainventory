@@ -1016,12 +1016,26 @@
 .site-offline-hero-banner {
   position: relative;
   overflow: hidden;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
   border-radius: 16px;
-  padding: 18px 18px 16px;
+  padding: 16px 18px;
   background: linear-gradient(135deg, #0b0622 0%, #1d0c3d 55%, #091834 100%);
   border: 1px solid rgba(0, 245, 255, 0.36);
   box-shadow: 0 10px 30px rgba(0, 0, 0, 0.32);
   color: #ffffff;
+}
+
+.site-offline-hero-emblem {
+  position: relative;
+  z-index: 1;
+  width: 64px;
+  height: 64px;
+  flex-shrink: 0;
+  object-fit: contain;
+  filter: drop-shadow(0 0 14px rgba(0, 245, 255, 0.55));
 }
 
 .site-offline-hero-glow {
