@@ -44,12 +44,19 @@ export async function ensureClosetAiHistoryTables(db) {
       role TEXT NOT NULL,
       content TEXT NOT NULL,
       suggested_garment_ids_json TEXT NOT NULL DEFAULT '[]',
+      a2ui_messages_json TEXT NOT NULL DEFAULT '[]',
       provider_used TEXT NOT NULL DEFAULT '',
       model_used TEXT NOT NULL DEFAULT '',
       credits_charged INTEGER NOT NULL DEFAULT 0,
       created_at TEXT NOT NULL DEFAULT (datetime('now'))
     )
   `);
+
+  try {
+    await db.exec(`ALTER TABLE closet_ai_messages ADD COLUMN a2ui_messages_json TEXT NOT NULL DEFAULT '[]'`);
+  } catch {
+    // Column already exists on migrated SQLite/PostgreSQL databases
+  }
 
   await db.exec(`
     CREATE INDEX IF NOT EXISTS idx_closet_ai_messages_session_seq
@@ -90,6 +97,19 @@ function parseGarmentIdsJson(raw) {
   }
 }
 
+function parseA2uiMessagesJson(raw) {
+  if (!raw) return [];
+  try {
+    const parsed = JSON.parse(String(raw));
+    if (!Array.isArray(parsed)) return [];
+    return parsed
+      .filter((msg) => msg && typeof msg === 'object' && msg.version === '1.0')
+      .slice(0, 12);
+  } catch {
+    return [];
+  }
+}
+
 function mapSessionRow(row) {
   if (!row) return null;
   return {
@@ -110,6 +130,7 @@ function mapMessageRow(row) {
     role: row.role === 'user' ? 'user' : 'assistant',
     content: String(row.content || ''),
     suggestedGarmentIds: parseGarmentIdsJson(row.suggested_garment_ids_json),
+    a2uiMessages: parseA2uiMessagesJson(row.a2ui_messages_json),
     providerUsed: String(row.provider_used || ''),
     modelUsed: String(row.model_used || ''),
     creditsCharged: Math.max(0, Number(row.credits_charged || 0)),
@@ -162,7 +183,7 @@ export async function getClosetAiSessionWithMessages(db, userId, rawSessionId) {
 
   const messageRows = await db
     .prepare(
-      `SELECT id, session_id, role, content, suggested_garment_ids_json,
+      `SELECT id, session_id, role, content, suggested_garment_ids_json, a2ui_messages_json,
               provider_used, model_used, credits_charged, created_at
        FROM closet_ai_messages
        WHERE session_id = ? AND user_id = ?
@@ -214,6 +235,7 @@ export async function persistClosetAiTurn(
     userMessage,
     assistantReply,
     suggestedGarmentIds = [],
+    a2uiMessages = [],
     providerUsed = '',
     modelUsed = '',
     creditsCharged = 0,
@@ -235,6 +257,11 @@ export async function persistClosetAiTurn(
       ? suggestedGarmentIds.map((n) => Number(n)).filter((n) => Number.isSafeInteger(n) && n > 0)
       : []
   );
+  const safeA2uiList = Array.isArray(a2uiMessages)
+    ? a2uiMessages.filter((m) => m && typeof m === 'object' && m.version === '1.0').slice(0, 12)
+    : [];
+  const rawA2uiJson = JSON.stringify(safeA2uiList);
+  const safeA2uiMessagesJson = rawA2uiJson.length <= 49_152 ? rawA2uiJson : '[]';
 
   return runInTransaction(db, async () => {
     const existing = normalizedRequested
@@ -275,18 +302,18 @@ export async function persistClosetAiTurn(
     await db
       .prepare(
         `INSERT INTO closet_ai_messages (
-          id, session_id, user_id, seq, role, content, suggested_garment_ids_json,
+          id, session_id, user_id, seq, role, content, suggested_garment_ids_json, a2ui_messages_json,
           provider_used, model_used, credits_charged, created_at
-        ) VALUES (?, ?, ?, ?, 'user', ?, '[]', '', '', 0, ?)`
+        ) VALUES (?, ?, ?, ?, 'user', ?, '[]', '[]', '', '', 0, ?)`
       )
       .run(userMessageId, sessionId, uid, baseSeq + 1, userMessage, nowIso);
 
     await db
       .prepare(
         `INSERT INTO closet_ai_messages (
-          id, session_id, user_id, seq, role, content, suggested_garment_ids_json,
+          id, session_id, user_id, seq, role, content, suggested_garment_ids_json, a2ui_messages_json,
           provider_used, model_used, credits_charged, created_at
-        ) VALUES (?, ?, ?, ?, 'assistant', ?, ?, ?, ?, ?, ?)`
+        ) VALUES (?, ?, ?, ?, 'assistant', ?, ?, ?, ?, ?, ?, ?)`
       )
       .run(
         assistantMessageId,
@@ -295,6 +322,7 @@ export async function persistClosetAiTurn(
         baseSeq + 2,
         assistantReply,
         safeGarmentIdsJson,
+        safeA2uiMessagesJson,
         String(providerUsed || ''),
         String(modelUsed || ''),
         Math.max(0, Number(creditsCharged || 0)),

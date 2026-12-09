@@ -1,156 +1,131 @@
-import { CheckCircle2, ExternalLink, Rocket } from 'lucide-react';
+import { useCallback, useMemo, useState } from 'react';
+import { Sparkles } from 'lucide-react';
+import type { A2uiAgentToRendererMessage } from '../../a2ui/index.ts';
+import A2uiSurfaceRenderer, {
+  type AuthorizedGarmentLookup,
+} from '../../a2ui/A2uiSurfaceRenderer.tsx';
+import type { A2uiActionEvent, A2uiActionResult } from '../../a2ui/AtelierCatalog.tsx';
 import type { CbtFeedbackExportReport } from '../../utils/cbtFeedbackExport.ts';
 import { tx } from '../../utils/i18n.ts';
+import {
+  buildClientCbtApprovalA2uiMessages,
+  dispatchCbtA2uiAction,
+  requestServerCbtA2uiTriage,
+} from './AdminCbtA2uiBridge.ts';
 
 export interface AdminCbtApprovalBlockProps {
   readonly report: CbtFeedbackExportReport;
   readonly lang: string;
   readonly busy: boolean;
-  readonly onApprove: (report: CbtFeedbackExportReport, mode: 'auto_deploy' | 'pr_only') => void;
+  readonly onApprove: (
+    report: CbtFeedbackExportReport,
+    mode: 'auto_deploy' | 'pr_only'
+  ) => Promise<A2uiActionResult | void> | A2uiActionResult | void;
+  readonly onReject?: (
+    report: CbtFeedbackExportReport
+  ) => Promise<A2uiActionResult | void> | A2uiActionResult | void;
 }
 
-function isSafeGithubHref(raw: string | null | undefined): raw is string {
-  if (!raw || typeof raw !== 'string') return false;
-  try {
-    const parsed = new URL(raw.trim());
-    return parsed.protocol === 'https:' && parsed.hostname.toLowerCase() === 'github.com';
-  } catch {
-    return false;
-  }
-}
+const EMPTY_GARMENT_MAP: ReadonlyMap<number, AuthorizedGarmentLookup> = new Map();
 
 export default function AdminCbtApprovalBlock({
   report,
   lang,
   busy,
   onApprove,
+  onReject,
 }: AdminCbtApprovalBlockProps) {
-  const plan = report.triage_plan || report.triagePlan || null;
-  const approvalStatus = String(report.approval_status || '').trim().toLowerCase();
-  const isApprovedOrActive =
-    approvalStatus === 'approved' ||
-    approvalStatus === 'running' ||
-    approvalStatus === 'deployed';
-  const runHref = isSafeGithubHref(report.workflow_run_url) ? report.workflow_run_url : null;
+  const normalizedLang: 'ko' | 'en' = lang === 'en' ? 'en' : 'ko';
+  const hasPlan = Boolean(report.triage_plan || report.triagePlan);
+  const serverKey = `${report.id}:${normalizedLang}:${hasPlan ? '1' : '0'}:${report.approval_status || ''}:${report.workflow_run_url || ''}`;
+  const [serverState, setServerState] = useState<{
+    readonly key: string;
+    readonly messages: A2uiAgentToRendererMessage[];
+  } | null>(null);
+  const [triageLoading, setTriageLoading] = useState(false);
+  const [triageError, setTriageError] = useState('');
 
-  const statusText =
-    approvalStatus === 'deployed'
-      ? tx(lang, '안티 개발·배포 완료', 'Deployed by Antigravity')
-      : approvalStatus === 'running'
-        ? tx(lang, '안티 개발·검증 진행 중', 'Antigravity running')
-        : approvalStatus === 'approved'
-          ? tx(lang, '승인됨 · 실행 대기', 'Approved · Queued')
-          : approvalStatus === 'failed'
-            ? tx(lang, '자동 처리 보류 · 재시도 가능', 'Needs manual check · Retryable')
-            : '';
+  const serverMessages = serverState && serverState.key === serverKey ? serverState.messages : null;
+
+  const activeMessages = useMemo(() => {
+    if (serverMessages && serverMessages.length > 0) return serverMessages;
+    return buildClientCbtApprovalA2uiMessages(report, normalizedLang);
+  }, [serverMessages, report, normalizedLang]);
+
+  const handleGenerateA2uiPlan = useCallback(async () => {
+    if (triageLoading || busy) return;
+    setTriageLoading(true);
+    setTriageError('');
+    try {
+      const res = await requestServerCbtA2uiTriage(report.id, normalizedLang);
+      if (res?.ok && Array.isArray(res.a2uiMessages) && res.a2uiMessages.length > 0) {
+        setServerState({ key: serverKey, messages: res.a2uiMessages });
+      }
+    } catch (err) {
+      setTriageError(
+        err instanceof Error && err.message
+          ? err.message
+          : tx(lang, 'AI 개선 방안을 불러오지 못했습니다.', 'Could not generate an improvement plan.')
+      );
+    } finally {
+      setTriageLoading(false);
+    }
+  }, [triageLoading, busy, report.id, normalizedLang, serverKey, lang]);
+
+  const handleAction = useCallback(
+    async (event: A2uiActionEvent) =>
+      dispatchCbtA2uiAction(event, {
+        onApprove: (mode) => onApprove(report, mode),
+        onReject: onReject ? () => onReject(report) : undefined,
+      }),
+    [onApprove, onReject, report]
+  );
 
   return (
     <div
       data-cbt-approval-block={report.id}
-      style={{
-        display: 'flex',
-        flexDirection: 'column',
-        gap: '8px',
-        padding: '10px 12px',
-        borderRadius: '10px',
-        border: '1px solid var(--border-subtle)',
-        background: 'var(--bg-subtle)',
-        fontSize: '0.78rem',
-        lineHeight: 1.55,
-      }}
+      data-cbt-approval-a2ui="true"
+      style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}
     >
-      {plan && (
-        <div style={{ display: 'flex', flexDirection: 'column', gap: '4px' }}>
-          <div style={{ fontWeight: 700, color: 'var(--ink-primary)' }}>
-            {tx(lang, '개선 방안 (안티 제안)', 'Proposed Fix (Antigravity)')}
-          </div>
-          {plan.rootCauseKo && (
-            <div style={{ color: 'var(--ink-secondary)' }}>
-              <strong style={{ color: 'var(--ink-primary)', marginRight: '6px' }}>
-                {tx(lang, '원인', 'Cause')}
-              </strong>
-              <span>{plan.rootCauseKo}</span>
-            </div>
-          )}
-          {plan.proposedFixKo && (
-            <div style={{ color: 'var(--ink-secondary)' }}>
-              <strong style={{ color: 'var(--ink-primary)', marginRight: '6px' }}>
-                {tx(lang, '방안', 'Plan')}
-              </strong>
-              <span>{plan.proposedFixKo}</span>
-            </div>
-          )}
-          {Array.isArray(plan.implementationSteps) && plan.implementationSteps.length > 0 && (
-            <ol style={{ margin: '2px 0 0', paddingLeft: '18px', color: 'var(--ink-secondary)' }}>
-              {plan.implementationSteps.slice(0, 4).map((step, idx) => (
-                <li key={`${report.id}-step-${idx}`}>{step}</li>
-              ))}
-            </ol>
+      {!hasPlan && !serverMessages && (
+        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+          <button
+            type="button"
+            className="admin-console-outline-btn"
+            data-cbt-generate-a2ui-btn={report.id}
+            disabled={triageLoading || busy}
+            onClick={() => void handleGenerateA2uiPlan()}
+            style={{
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: '5px',
+              padding: '5px 11px',
+              fontSize: '0.74rem',
+              borderRadius: '999px',
+            }}
+          >
+            <Sparkles size={12} aria-hidden="true" />
+            <span>
+              {triageLoading
+                ? tx(lang, '개선 방안 분석 중...', 'Generating plan...')
+                : tx(lang, 'AI 개선 방안 생성', 'Generate AI Plan')}
+            </span>
+          </button>
+          {triageError && (
+            <span style={{ fontSize: '0.74rem', color: 'var(--a2ui-tone-high, #b91c1c)' }}>
+              {triageError}
+            </span>
           )}
         </div>
       )}
 
-      <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '8px' }}>
-        {statusText && (
-          <span className="admin-console-status-chip is-allowed" style={{ display: 'inline-flex', alignItems: 'center', gap: '4px' }}>
-            <CheckCircle2 size={11} aria-hidden="true" />
-            <span>{statusText}</span>
-          </span>
-        )}
-
-        {!isApprovedOrActive && (
-          <>
-            <button
-              type="button"
-              data-cbt-approve-deploy-btn={report.id}
-              disabled={busy}
-              onClick={() => onApprove(report, 'auto_deploy')}
-              className="admin-console-primary-btn"
-              style={{
-                display: 'inline-flex',
-                alignItems: 'center',
-                gap: '5px',
-                padding: '6px 12px',
-                fontSize: '0.76rem',
-                borderRadius: '999px',
-              }}
-            >
-              <Rocket size={12} aria-hidden="true" />
-              <span>{tx(lang, '승인 · 안티 개발·배포', 'Approve · Dev & Deploy')}</span>
-            </button>
-            <button
-              type="button"
-              data-cbt-approve-pr-btn={report.id}
-              disabled={busy}
-              onClick={() => onApprove(report, 'pr_only')}
-              className="admin-console-outline-btn"
-              style={{
-                display: 'inline-flex',
-                alignItems: 'center',
-                gap: '5px',
-                padding: '6px 11px',
-                fontSize: '0.75rem',
-                borderRadius: '999px',
-              }}
-            >
-              <span>{tx(lang, '승인 · PR만 생성', 'Approve · PR Only')}</span>
-            </button>
-          </>
-        )}
-
-        {runHref && (
-          <a
-            href={runHref}
-            target="_blank"
-            rel="noopener noreferrer"
-            className="admin-console-outline-btn"
-            style={{ display: 'inline-flex', alignItems: 'center', gap: '4px', padding: '5px 10px', fontSize: '0.75rem' }}
-          >
-            <ExternalLink size={11} aria-hidden="true" />
-            <span>{tx(lang, '안티 실행 로그', 'Antigravity Run')}</span>
-          </a>
-        )}
-      </div>
+      <A2uiSurfaceRenderer
+        messages={activeMessages}
+        garmentMap={EMPTY_GARMENT_MAP}
+        lang={normalizedLang}
+        busy={busy || triageLoading}
+        onAction={handleAction}
+      />
     </div>
   );
 }

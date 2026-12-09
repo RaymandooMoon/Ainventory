@@ -111,7 +111,8 @@ export default function StatsView({
   const ringCircumference = 2 * Math.PI * ringRadius;
   const ringDashOffset = ringCircumference * (1 - Math.max(0, Math.min(1, utilizationPct / 100)));
 
-  const gapRecommendations = useMemo(() => analyzeWardrobeGaps(garments, 3), [garments]);
+  const gapPool = useMemo(() => analyzeWardrobeGaps(garments, 7), [garments]);
+  const gapRecommendations = useMemo(() => gapPool.slice(0, 3), [gapPool]);
 
   const gapHintText = useMemo(() => {
     const topGap = gapRecommendations[0];
@@ -485,11 +486,15 @@ export default function StatsView({
       <GapAffiliateSheet
         open={Boolean(gapSheetKey)}
         initialKey={gapSheetKey}
-        recommendations={gapRecommendations}
+        recommendations={gapPool}
+        garments={garments}
+        skinProfile={skinProfile}
+        bodySpec={bodySpec}
         savedGapKeys={savedGapKeys}
         savingGapKey={savingGapKey}
         lang={lang}
         onClose={() => setGapSheetKey(null)}
+        onOpenOutfits={onOpenOutfits}
         onSaveAndTry={async (rec) => {
           await handleSaveGapToWishlist(rec);
           setGapSheetKey(null);

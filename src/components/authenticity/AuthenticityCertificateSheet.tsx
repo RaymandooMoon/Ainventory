@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
-import { Award, Camera, Check, Copy, RefreshCw, ShieldCheck, Sparkles, X } from 'lucide-react';
+import { AlertTriangle, Award, Camera, Check, Copy, Info, RefreshCw, ShieldCheck, Sparkles, X } from 'lucide-react';
 import {
   fetchAuthenticityPartners,
   fetchAuthenticitySubmissions,
@@ -369,6 +369,65 @@ export default function AuthenticityCertificateSheet({
                   </button>
                 )}
               </div>
+            ) : submission.status !== 'authentic' ? (
+              <div
+                className="ag-cert-card"
+                data-auth-cert-verdict={submission.status}
+              >
+                <div className="ag-row-between">
+                  <div>
+                    <div className="ag-cert-key">{garment.brand || 'ATELIER ARCHIVE'}</div>
+                    <div className="ag-partner-name">{garment.name}</div>
+                  </div>
+                  <span className="ag-pill">
+                    {submission.status === 'counterfeit' ? (
+                      <AlertTriangle size={12} aria-hidden="true" />
+                    ) : (
+                      <Info size={12} aria-hidden="true" />
+                    )}
+                    {submission.status === 'counterfeit'
+                      ? tx(lang, '정품 기준 미충족', 'Not Authentic')
+                      : submission.status === 'inconclusive'
+                        ? tx(lang, '판정 보류', 'Inconclusive')
+                        : tx(lang, '접수 취소', 'Cancelled')}
+                  </span>
+                </div>
+
+                <p className="ag-desc">
+                  {submission.status === 'counterfeit'
+                    ? tx(
+                        lang,
+                        `${partnerLabel} 감정 결과 정품 기준을 충족하지 못해 디지털 인증서가 발급되지 않았습니다. 구매처 영수증이나 이의 제기가 필요하면 고객 지원으로 접수 번호를 전달해 주세요.`,
+                        `${partnerLabel} could not verify this item as authentic, so no certificate was issued. Share your order reference with support if you need a review.`
+                      )
+                    : submission.status === 'inconclusive'
+                      ? tx(
+                          lang,
+                          `${partnerLabel}에서 촬영 정보만으로는 판정을 확정하지 못했습니다. 조명과 초점을 맞춰 다시 접수하거나 고객 지원에 문의해 주세요.`,
+                          `${partnerLabel} could not reach a definitive verdict from the submitted photos. Please retake in clear lighting or contact support.`
+                        )
+                      : tx(
+                          lang,
+                          '감정 접수가 취소되었습니다. 필요할 때 다시 신청할 수 있습니다.',
+                          'This authentication request was cancelled. You can submit a new request anytime.'
+                        )}
+                </p>
+
+                <div className="ag-cert-divider" />
+
+                <div className="ag-tier-grid">
+                  <div className="ag-cert-field">
+                    <span className="ag-cert-key">{tx(lang, '접수 번호', 'Order Reference')}</span>
+                    <span className="ag-cert-mono">
+                      {submission.partnerOrderId || submission.submissionUid}
+                    </span>
+                  </div>
+                  <div className="ag-cert-field">
+                    <span className="ag-cert-key">{tx(lang, '감정기관', 'Partner')}</span>
+                    <span className="ag-cert-val">{partnerLabel}</span>
+                  </div>
+                </div>
+              </div>
             ) : (
               <div className="ag-cert-card" data-auth-cert-verified="true">
                 <div className="ag-row-between">
@@ -378,11 +437,9 @@ export default function AuthenticityCertificateSheet({
                   </div>
                   <span className="ag-pill is-gold">
                     <ShieldCheck size={12} aria-hidden="true" />
-                    {submission.status === 'authentic'
-                      ? lang === 'en'
-                        ? garment.rarity?.tokens?.labelEn || 'Authentic'
-                        : garment.rarity?.tokens?.labelKo || '정품 인증'
-                      : submission.status}
+                    {lang === 'en'
+                      ? garment.rarity?.tokens?.labelEn || 'Authentic'
+                      : garment.rarity?.tokens?.labelKo || '정품 인증'}
                   </span>
                 </div>
 

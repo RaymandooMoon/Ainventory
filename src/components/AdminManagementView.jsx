@@ -991,7 +991,11 @@ export default function AdminManagementView({
           />
         ) : subTab === 'analytics' ? (
           /* ======================== CBT FUNNEL & COHORT RETENTION ======================== */
-          <AdminCbtAnalyticsPanel lang={lang} refreshKey={cbtRefreshKey} />
+          <AdminCbtAnalyticsPanel
+            lang={lang}
+            refreshKey={cbtRefreshKey}
+            onOpenFeedbackTab={() => setSubTab('feedback')}
+          />
         ) : (
           /* ======================== ROLE DEFAULTS MATRIX ======================== */
           <div className="admin-console-panel">

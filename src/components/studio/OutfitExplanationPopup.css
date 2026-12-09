@@ -200,6 +200,10 @@
   overscroll-behavior: contain;
 }
 
+.outfit-explain-scroll-body > * {
+  flex-shrink: 0;
+}
+
 .outfit-explain-section {
   display: flex;
   flex-direction: column;
@@ -427,4 +431,17 @@
     border-radius: 22px 22px 0 0;
     padding-bottom: env(safe-area-inset-bottom, 0px);
   }
+}
+
+.outfit-explain-drag-handle {
+  width: 38px;
+  height: 4px;
+  border-radius: 9999px;
+  background: rgba(29, 29, 31, 0.2);
+  margin: 10px auto 0;
+  flex-shrink: 0;
+}
+
+[data-theme='dark'] .outfit-explain-drag-handle {
+  background: rgba(245, 245, 247, 0.24);
 }

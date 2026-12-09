@@ -1,47 +1,95 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { Bookmark, Check, ExternalLink, Sparkles, X } from 'lucide-react';
-import type { WardrobeGapRecommendation } from '../services/wardrobeGapEngine.ts';
+import {
+  Bookmark,
+  Check,
+  ChevronDown,
+  ChevronUp,
+  ExternalLink,
+  Sparkles,
+  X,
+} from 'lucide-react';
+import A2uiSurfaceRenderer, {
+  type AuthorizedGarmentLookup,
+} from '../a2ui/A2uiSurfaceRenderer.tsx';
+import { canInvokeAtelierFunction, isSafeA2uiUrl } from '../a2ui/a2uiCatalogSpec.ts';
+import type { A2uiActionEvent } from '../a2ui/AtelierCatalog.tsx';
+import type { GarmentRecord } from '../contracts/carbonDesignContract.ts';
+import {
+  buildGapAffiliateA2uiMessages,
+  type GapFilterSelection,
+} from '../services/a2uiDecisionSurfaces.ts';
+import {
+  BODY_SHAPE_OPTIONS,
+  type BodyMorphSpec,
+} from '../services/parametricAvatar3D.ts';
+import {
+  translateSubTypeLabel,
+  type StoredSkinProfile,
+} from '../services/skinToneAnalyzer.ts';
+import {
+  filterWardrobeGapRecommendations,
+  isSafeAffiliateStoreUrl,
+  type WardrobeGapRecommendation,
+} from '../services/wardrobeGapEngine.ts';
 import { formatKRW } from '../utils/api.ts';
 import { tx } from '../utils/i18n.ts';
 import { pushBackHandler, triggerHaptic, withPublicBaseUrl } from '../utils/nativeBridge.ts';
 import { trackProductEvent } from '../utils/productTelemetry.ts';
+import '../styles/a2uiEditorialDecision.css';
 import './GapAffiliateSheet.css';
 
 export interface GapAffiliateSheetProps {
   open: boolean;
   onClose: () => void;
   recommendations: WardrobeGapRecommendation[];
+  garments?: GarmentRecord[];
+  skinProfile?: Partial<StoredSkinProfile> | null;
+  bodySpec?: Partial<BodyMorphSpec> | null;
   initialKey?: string | null;
   savedGapKeys?: Record<string, boolean>;
   savingGapKey?: string | null;
   lang?: 'ko' | 'en' | string;
   onSaveAndTry?: (rec: WardrobeGapRecommendation) => void | Promise<void>;
+  onOpenOutfits?: () => void;
 }
 
 /**
- * Stitch UI-7 Variant A: Editorial Wardrobe Gap Explorer & Affiliate Shopping Sheet
- * - Shows why 1 missing staple unlocks +N outfits using the user's real owned items
- * - Provides 1-tap affiliate search links (Musinsa, 29CM, SSG, Official Web) with telemetry
- * - 1-tap "위시리스트 저장 · 바로 입어보기" CTA
+ * Wave 3 Track 3C — Variant B Editorial Maison Wardrobe Gap Advisor Sheet (`UPM-STATS-01/02`)
+ * - Interactive personal-color (`StoredSkinProfile`) / body-silhouette (`BodyMorphSpec`) / budget filters
+ * - Real owned-item unlock matrix & 40-wear CPW tabular showcase
+ * - Strictly allowlisted HTTPS store links (Musinsa, 29CM, SSG, Web Search)
+ * - Read-only Studio preview vs user-activated Wishlist Save + Try On separation (`M-04`)
  */
 export default function GapAffiliateSheet({
   open,
   onClose,
   recommendations,
+  garments = [],
+  skinProfile = null,
+  bodySpec = null,
   initialKey = null,
   savedGapKeys = {},
   savingGapKey = null,
   lang = 'ko',
   onSaveAndTry,
+  onOpenOutfits,
 }: GapAffiliateSheetProps) {
+  const resolvedLang: 'ko' | 'en' = lang === 'en' ? 'en' : 'ko';
   const [selectedKey, setSelectedKey] = useState<string>(
     () => initialKey || recommendations[0]?.key || ''
   );
+  const [filter, setFilter] = useState<GapFilterSelection>({
+    budget: 'all',
+    focus: 'all',
+  });
+  const [filterDrawerOpen, setFilterDrawerOpen] = useState(true);
+  const [storesDrawerOpen, setStoresDrawerOpen] = useState(true);
 
   useEffect(() => {
     if (!open) return;
     setSelectedKey(initialKey || recommendations[0]?.key || '');
+    setFilter({ budget: 'all', focus: 'all' });
   }, [open, initialKey, recommendations]);
 
   useEffect(() => {
@@ -63,12 +111,135 @@ export default function GapAffiliateSheet({
     };
   }, [open, onClose]);
 
-  if (!open || recommendations.length === 0) return null;
+  const skinToneLabel = useMemo(() => {
+    if (!skinProfile) return null;
+    if (skinProfile.subTypeLabelKo) {
+      return translateSubTypeLabel(skinProfile.subTypeLabelKo, resolvedLang);
+    }
+    if (skinProfile.personalColorLabelKo && resolvedLang === 'ko') {
+      return skinProfile.personalColorLabelKo;
+    }
+    return skinProfile.personalColor || null;
+  }, [skinProfile, resolvedLang]);
+
+  const bodySummaryLabel = useMemo(() => {
+    if (!bodySpec) return null;
+    if (bodySpec.bodyShape) {
+      const opt = BODY_SHAPE_OPTIONS.find((o) => o.key === bodySpec.bodyShape);
+      if (opt) return resolvedLang === 'en' ? opt.labelEn : opt.labelKo;
+    }
+    return bodySpec.heightCm ? `${bodySpec.heightCm}cm` : null;
+  }, [bodySpec, resolvedLang]);
+
+  const skinToneSeasonKey = skinProfile?.personalColor || skinProfile?.subTypeLabelKo || null;
+  const bodyShapeKey = bodySpec?.bodyShape || null;
+
+  const filteredRecommendations = useMemo(
+    () =>
+      filterWardrobeGapRecommendations(recommendations, {
+        budget: filter.budget,
+        focus: filter.focus,
+        skinToneSeason: skinToneSeasonKey,
+        bodyBuild: bodyShapeKey,
+      }),
+    [recommendations, filter, skinToneSeasonKey, bodyShapeKey]
+  );
+
+  const authorizedGarmentMap = useMemo(() => {
+    const map = new Map<number, AuthorizedGarmentLookup>();
+    for (const g of garments) {
+      const id = Number(g.id);
+      if (Number.isSafeInteger(id) && id > 0) {
+        map.set(id, {
+          id,
+          name: g.name,
+          brand: g.brand,
+          category: g.category,
+          image_url: g.image_url,
+          wear_count: g.wear_count,
+        });
+      }
+    }
+    return map;
+  }, [garments]);
 
   const activeRec =
-    recommendations.find((r) => r.key === selectedKey) || recommendations[0];
-  const isSaved = Boolean(savedGapKeys[activeRec.key]);
+    filteredRecommendations.find((r) => r.key === selectedKey) ||
+    filteredRecommendations[0] ||
+    recommendations[0];
+
+  const surfaceMessages = useMemo(() => {
+    if (!activeRec) return [];
+    return buildGapAffiliateA2uiMessages({
+      activeRec,
+      filter,
+      skinToneLabel,
+      bodySummaryLabel,
+      lang: resolvedLang,
+    });
+  }, [activeRec, filter, skinToneLabel, bodySummaryLabel, resolvedLang]);
+
+  if (!open || !activeRec || recommendations.length === 0) return null;
+
+  const isSaved =
+    Object.prototype.hasOwnProperty.call(savedGapKeys, activeRec.key) &&
+    Boolean(savedGapKeys[activeRec.key]);
   const isSaving = savingGapKey === activeRec.key;
+  const safeAffiliateLinks = activeRec.affiliateLinks.filter((mall) =>
+    isSafeAffiliateStoreUrl(mall.url)
+  );
+
+  const handleSurfaceAction = (event: A2uiActionEvent) => {
+    const gate = canInvokeAtelierFunction(event.name, 'renderer', Boolean(event.userActivated));
+    if (!gate.ok) return { ok: false };
+
+    if (event.name === 'selectDecisionOption') {
+      const choiceId = String(event.payload?.choiceId || '');
+      triggerHaptic('selection');
+      if (choiceId.startsWith('budget:')) {
+        const nextBudget = choiceId.slice('budget:'.length) as GapFilterSelection['budget'];
+        if (
+          nextBudget === 'all' ||
+          nextBudget === 'under100k' ||
+          nextBudget === 'under200k' ||
+          nextBudget === 'signature'
+        ) {
+          setFilter((prev) => ({ ...prev, budget: nextBudget }));
+          const nextList = filterWardrobeGapRecommendations(recommendations, {
+            budget: nextBudget,
+            focus: filter.focus,
+            skinToneSeason: skinToneSeasonKey,
+            bodyBuild: bodyShapeKey,
+          });
+          if (nextList[0]) setSelectedKey(nextList[0].key);
+        }
+      } else if (choiceId.startsWith('focus:')) {
+        const nextFocus = choiceId.slice('focus:'.length) as GapFilterSelection['focus'];
+        if (nextFocus === 'all' || nextFocus === 'tone' || nextFocus === 'silhouette') {
+          setFilter((prev) => ({ ...prev, focus: nextFocus }));
+          const nextList = filterWardrobeGapRecommendations(recommendations, {
+            budget: filter.budget,
+            focus: nextFocus,
+            skinToneSeason: skinToneSeasonKey,
+            bodyBuild: bodyShapeKey,
+          });
+          if (nextList[0]) setSelectedKey(nextList[0].key);
+        }
+      }
+      return { ok: true };
+    }
+
+    // Security invariant (M-04): `equipOutfitInStudio` is strictly read-only Studio preview navigation;
+    // backend wishlist writes occur solely via explicit user click on `[data-gap-sheet-save-try-btn]`.
+    if (event.name === 'equipOutfitInStudio') {
+      triggerHaptic('selection');
+      onClose();
+      onOpenOutfits?.();
+      return { ok: true };
+    }
+
+    return { ok: false };
+  };
 
   const sheet = (
     <div
@@ -82,9 +253,11 @@ export default function GapAffiliateSheet({
       }}
     >
       <section className="gap-sheet-panel">
+        <div className="gap-sheet-drag-handle" aria-hidden="true" />
         <header className="gap-sheet-header">
-          <div>
-            <h2 className="gap-sheet-title">
+          <div style={{ minWidth: 0 }}>
+            <span className="editorial-kicker">WARDROBE GAP BRIEF</span>
+            <h2 className="gap-sheet-title editorial-headline">
               {tx(lang, '옷장 빈틈 채우기', 'Fill Wardrobe Gaps')}
             </h2>
             <p className="gap-sheet-sub">
@@ -97,7 +270,7 @@ export default function GapAffiliateSheet({
           </div>
           <button
             type="button"
-            className="gap-sheet-close"
+            className="gap-sheet-close editorial-close-circle"
             aria-label={tx(lang, '닫기', 'Close')}
             onClick={onClose}
           >
@@ -105,6 +278,7 @@ export default function GapAffiliateSheet({
           </button>
         </header>
 
+        {/* Variant B Editorial Showcase Card */}
         <article className="gap-hero-card" data-gap-active-key={activeRec.key}>
           <div className="gap-hero-top">
             <span className="gap-hero-badge">
@@ -145,6 +319,7 @@ export default function GapAffiliateSheet({
             {lang === 'en' ? activeRec.reasonEn : activeRec.reasonKo}
           </p>
 
+          {/* Horizontal Owned-Item Unlock Story Rail (Fail-closed re-hydrated from authorizedGarmentMap) */}
           {activeRec.matchedOwnedItems.length > 0 ? (
             <div className="gap-matched-block" data-gap-matched-owned="true">
               <div className="gap-section-label">
@@ -158,54 +333,103 @@ export default function GapAffiliateSheet({
                 </span>
               </div>
               <div className="gap-matched-grid">
-                {activeRec.matchedOwnedItems.map((owned, idx) => (
-                  <div key={`${owned.id ?? owned.name}-${idx}`} className="gap-matched-item">
-                    {owned.imageUrl ? (
-                      <img
-                        src={withPublicBaseUrl(owned.imageUrl)}
-                        alt={owned.name}
-                        className="gap-matched-thumb"
-                        loading="lazy"
-                      />
-                    ) : (
-                      <div className="gap-matched-thumb" aria-hidden="true" />
-                    )}
-                    <span className="gap-matched-name">{owned.name}</span>
-                  </div>
-                ))}
+                {activeRec.matchedOwnedItems.map((owned, idx) => {
+                  const authItem =
+                    typeof owned.id === 'number' ? authorizedGarmentMap.get(owned.id) : undefined;
+                  const rawImg = authItem?.image_url ?? (authorizedGarmentMap.size === 0 ? owned.imageUrl : '');
+                  const safeImg = rawImg && isSafeA2uiUrl(rawImg) ? rawImg : '';
+                  const displayName = authItem?.name || owned.name;
+                  return (
+                    <div key={`${owned.id ?? owned.name}-${idx}`} className="gap-matched-item">
+                      {safeImg ? (
+                        <img
+                          src={withPublicBaseUrl(safeImg)}
+                          alt={displayName}
+                          className="gap-matched-thumb"
+                          loading="lazy"
+                        />
+                      ) : (
+                        <div className="gap-matched-thumb" aria-hidden="true" />
+                      )}
+                      <span className="gap-matched-name">{displayName}</span>
+                    </div>
+                  );
+                })}
               </div>
             </div>
           ) : null}
 
-          <div className="gap-matched-block">
-            <div className="gap-section-label">
-              <span>{tx(lang, '쇼핑몰에서 바로 찾아보기', 'Explore in stores')}</span>
+          {/* Variant B Collapsible Accordion Stack: Filters + Owned Matrix + Store Links */}
+          <div className="editorial-accordion-stack">
+            <div className="editorial-accordion-item">
+              <button
+                type="button"
+                className="editorial-accordion-trigger"
+                aria-expanded={filterDrawerOpen}
+                data-gap-filter-accordion="true"
+                onClick={() => setFilterDrawerOpen((prev) => !prev)}
+              >
+                <span className="editorial-accordion-title">
+                  {tx(lang, '예산 · 퍼스널 컬러 · 체형 맞춤', 'Budget, Tone & Silhouette Filters')}
+                </span>
+                {filterDrawerOpen ? <ChevronUp size={17} /> : <ChevronDown size={17} />}
+              </button>
+              {filterDrawerOpen ? (
+                <div className="editorial-accordion-body">
+                  <A2uiSurfaceRenderer
+                    messages={surfaceMessages}
+                    garmentMap={authorizedGarmentMap}
+                    lang={resolvedLang}
+                    busy={isSaving}
+                    onAction={handleSurfaceAction}
+                  />
+                </div>
+              ) : null}
             </div>
-            <div className="gap-mall-row" data-gap-affiliate-links="true">
-              {activeRec.affiliateLinks.map((mall) => (
-                <a
-                  key={mall.id}
-                  href={mall.url}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="gap-mall-pill"
-                  data-affiliate-mall={mall.id}
-                  onClick={() => {
-                    triggerHaptic('selection');
-                    trackProductEvent('affiliate_gap_clicked', {
-                      gapKey: activeRec.key,
-                      mall: mall.id,
-                      category: activeRec.category,
-                    });
-                  }}
-                >
-                  <span>{lang === 'en' ? mall.labelEn : mall.labelKo}</span>
-                  <ExternalLink size={11} aria-hidden="true" />
-                </a>
-              ))}
+
+            <div className="editorial-accordion-item">
+              <button
+                type="button"
+                className="editorial-accordion-trigger"
+                aria-expanded={storesDrawerOpen}
+                onClick={() => setStoresDrawerOpen((prev) => !prev)}
+              >
+                <span className="editorial-accordion-title">
+                  {tx(lang, '쇼핑몰에서 바로 찾아보기', 'Explore in Stores')}
+                </span>
+                {storesDrawerOpen ? <ChevronUp size={17} /> : <ChevronDown size={17} />}
+              </button>
+              {storesDrawerOpen ? (
+                <div className="editorial-accordion-body">
+                  <div className="gap-mall-row" data-gap-affiliate-links="true">
+                    {safeAffiliateLinks.map((mall) => (
+                      <a
+                        key={mall.id}
+                        href={mall.url}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="gap-mall-pill"
+                        data-affiliate-mall={mall.id}
+                        onClick={() => {
+                          triggerHaptic('selection');
+                          trackProductEvent('affiliate_gap_clicked', {
+                            gapKey: activeRec.key,
+                            mall: mall.id,
+                            category: activeRec.category,
+                          });
+                        }}
+                      >
+                        <span>{lang === 'en' ? mall.labelEn : mall.labelKo}</span>
+                        <ExternalLink size={11} aria-hidden="true" />
+                      </a>
+                    ))}
+                  </div>
+                </div>
+              ) : null}
             </div>
           </div>
 
+          {/* Variant B Calm Primary Footer Action */}
           <button
             type="button"
             className="gap-primary-cta"
@@ -227,9 +451,9 @@ export default function GapAffiliateSheet({
           </button>
         </article>
 
-        {recommendations.length > 1 ? (
+        {filteredRecommendations.length > 1 ? (
           <div className="gap-runnerup-list">
-            {recommendations.map((rec) => {
+            {filteredRecommendations.map((rec) => {
               const active = rec.key === activeRec.key;
               return (
                 <button

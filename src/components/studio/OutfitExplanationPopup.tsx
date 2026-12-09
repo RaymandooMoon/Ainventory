@@ -1,6 +1,17 @@
-import { useEffect } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { RotateCcw, Sparkles, X } from 'lucide-react';
+import { ChevronDown, ChevronUp, RotateCcw, Sparkles, X } from 'lucide-react';
+import A2uiSurfaceRenderer, {
+  type AuthorizedGarmentLookup,
+} from '../../a2ui/A2uiSurfaceRenderer.tsx';
+import { canInvokeAtelierFunction, isSafeSwapSlotKey } from '../../a2ui/a2uiCatalogSpec.ts';
+import type { A2uiActionEvent } from '../../a2ui/AtelierCatalog.tsx';
+import type { GarmentRecord } from '../../contracts/carbonDesignContract.ts';
+import {
+  buildOutfitNotesA2uiMessages,
+  buildStudioSwapSuggestions,
+} from '../../services/a2uiDecisionSurfaces.ts';
+import '../../styles/a2uiEditorialDecision.css';
 import './OutfitExplanationPopup.css';
 
 export interface OutfitExplanationHighlight {
@@ -41,22 +52,36 @@ export interface OutfitExplanationData {
   itemReasons: OutfitExplanationItemReason[];
 }
 
+export interface OutfitExplanationWeatherContext {
+  avgTemp?: number;
+  isRainy?: boolean;
+  isRaining?: boolean;
+  precipProb?: number;
+}
+
 interface OutfitExplanationPopupProps {
   open: boolean;
   data: OutfitExplanationData | null;
+  garments?: GarmentRecord[];
+  weather?: OutfitExplanationWeatherContext | null;
   lang?: 'ko' | 'en';
   onClose: () => void;
   onRestoreOriginal?: () => void;
+  onSwapSlotGarment?: (slotKey: string, replacement: GarmentRecord) => void;
 }
 
 export default function OutfitExplanationPopup({
   open,
   data,
+  garments = [],
+  weather = null,
   lang = 'ko',
   onClose,
   onRestoreOriginal,
+  onSwapSlotGarment,
 }: OutfitExplanationPopupProps) {
   const isEn = lang === 'en';
+  const [swapAccordionOpen, setSwapAccordionOpen] = useState(true);
 
   useEffect(() => {
     if (!open) return undefined;
@@ -70,11 +95,63 @@ export default function OutfitExplanationPopup({
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [open, onClose]);
 
+  const garmentById = useMemo(() => {
+    const map = new Map<number, GarmentRecord>();
+    for (const g of garments) {
+      const id = Number(g.id);
+      if (Number.isSafeInteger(id) && id > 0) map.set(id, g);
+    }
+    return map;
+  }, [garments]);
+
+  const authorizedGarmentMap = useMemo(() => {
+    const map = new Map<number, AuthorizedGarmentLookup>();
+    for (const [id, g] of garmentById.entries()) {
+      map.set(id, {
+        id,
+        name: g.name,
+        brand: g.brand,
+        category: g.category,
+        image_url: g.image_url,
+        wear_count: g.wear_count,
+      });
+    }
+    return map;
+  }, [garmentById]);
+
+  const swapSuggestions = useMemo(() => {
+    if (!data || garments.length === 0) return [];
+    return buildStudioSwapSuggestions({ data, garments, weather });
+  }, [data, garments, weather]);
+
+  const notesSurfaceMessages = useMemo(() => {
+    if (!data) return [];
+    return buildOutfitNotesA2uiMessages({
+      data,
+      suggestions: swapSuggestions,
+      lang: isEn ? 'en' : 'ko',
+    });
+  }, [data, swapSuggestions, isEn]);
+
   if (!open || !data) return null;
 
   const overallSummary = isEn ? data.overallSummaryEn : data.overallSummaryKo;
   const styleLabel = isEn ? data.styleLabelEn : data.styleLabelKo;
   const slotTag = isEn ? data.slotTagEn : data.slotTagKo;
+
+  const handleSurfaceAction = (event: A2uiActionEvent) => {
+    const gate = canInvokeAtelierFunction(event.name, 'renderer', Boolean(event.userActivated));
+    if (!gate.ok) return;
+    if (event.name === 'swapOutfitSlot' && onSwapSlotGarment) {
+      const slotKey = String(event.payload?.slotKey || '');
+      if (!isSafeSwapSlotKey(slotKey)) return;
+      const replacementId = Number(event.payload?.replacementGarmentId || 0);
+      const replacement = garmentById.get(replacementId);
+      if (replacement) {
+        onSwapSlotGarment(slotKey, replacement);
+      }
+    }
+  };
 
   const modalNode = (
     <div
@@ -96,8 +173,10 @@ export default function OutfitExplanationPopup({
         onPointerDown={(e) => e.stopPropagation()}
         onClick={(e) => e.stopPropagation()}
       >
+        <div className="outfit-explain-drag-handle" aria-hidden="true" />
         <div className="outfit-explain-header">
           <div className="outfit-explain-title-group">
+            <span className="editorial-kicker">STYLING NOTES BRIEF</span>
             <div className="outfit-explain-kicker-row tabular-nums">
               <span className="outfit-explain-kicker">
                 {isEn
@@ -114,12 +193,12 @@ export default function OutfitExplanationPopup({
                 </span>
               )}
             </div>
-            <h3 className="outfit-explain-title">{data.title}</h3>
+            <h3 className="outfit-explain-title editorial-headline">{data.title}</h3>
           </div>
 
           <button
             type="button"
-            className="outfit-explain-close-btn"
+            className="outfit-explain-close-btn editorial-close-circle"
             data-outfit-explanation-close="true"
             aria-label={isEn ? 'Close outfit notes' : '코디 해설 닫기'}
             title={isEn ? 'Close' : '닫기'}
@@ -171,6 +250,35 @@ export default function OutfitExplanationPopup({
               {overallSummary}
             </p>
           </section>
+
+          {/* Variant B Collapsible 1-Tap Swap & Styling Check Accordion (A2UI 1.0, ₩0 LLM cost) */}
+          <div className="editorial-accordion-stack" data-outfit-explanation-swap-accordion="true">
+            <div className="editorial-accordion-item">
+              <button
+                type="button"
+                className="editorial-accordion-trigger"
+                aria-expanded={swapAccordionOpen}
+                onClick={() => setSwapAccordionOpen((prev) => !prev)}
+              >
+                <span className="editorial-accordion-title">
+                  {isEn
+                    ? `1-Tap Swap & Check Proposals (${swapSuggestions.length})`
+                    : `코디 1탭 교체 & 체크 제안 (${swapSuggestions.length})`}
+                </span>
+                {swapAccordionOpen ? <ChevronUp size={17} /> : <ChevronDown size={17} />}
+              </button>
+              {swapAccordionOpen ? (
+                <div className="editorial-accordion-body">
+                  <A2uiSurfaceRenderer
+                    messages={notesSurfaceMessages}
+                    garmentMap={authorizedGarmentMap}
+                    lang={isEn ? 'en' : 'ko'}
+                    onAction={handleSurfaceAction}
+                  />
+                </div>
+              ) : null}
+            </div>
+          </div>
 
           <section
             className="outfit-explain-section"

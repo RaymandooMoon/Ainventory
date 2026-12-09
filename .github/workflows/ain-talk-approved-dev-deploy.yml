@@ -54,9 +54,12 @@ jobs:
           DEV_HQ_CHAIRMAN_TOKEN: ${{ secrets.DEV_HQ_CHAIRMAN_TOKEN }}
           GH_TOKEN: ${{ github.token }}
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          DIRECTIVE_ID: ${{ inputs.directive_id }}
+          APPROVAL_MODE: ${{ inputs.approval_mode }}
+          CHAIRMAN_NOTE: ${{ inputs.chairman_note }}
         run: |
-          ARGS=(--directive-id "${{ inputs.directive_id }}" --approval-mode "${{ inputs.approval_mode }}")
-          if [ -n "${{ inputs.chairman_note }}" ]; then
-            ARGS+=(--chairman-note "${{ inputs.chairman_note }}")
+          ARGS=(--directive-id "$DIRECTIVE_ID" --approval-mode "$APPROVAL_MODE")
+          if [ -n "$CHAIRMAN_NOTE" ]; then
+            ARGS+=(--chairman-note "$CHAIRMAN_NOTE")
           fi
           node scripts/ain-talk-approved-dev-runner.mjs "${ARGS[@]}"

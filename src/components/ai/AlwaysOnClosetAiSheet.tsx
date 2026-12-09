@@ -1,23 +1,13 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import {
-  ArrowLeft,
-  ChevronDown,
-  ChevronUp,
-  History,
-  Maximize2,
-  Minimize2,
-  Send,
-  SlidersHorizontal,
-  Sparkles,
-  SquarePen,
-  X,
-} from 'lucide-react';
+import { extractRefinementChoicesFromMessages } from '../../a2ui/A2uiSurfaceRenderer.tsx';
+import type { A2uiActionEvent } from '../../a2ui/AtelierCatalog.tsx';
+import type { A2uiMessage } from '../../a2ui/index.ts';
 import {
   deleteClosetAiSession,
   fetchAiConnectionStatus,
   fetchClosetAiSession,
   fetchClosetAiSessions,
-  sendClosetAiChat,
+  streamClosetAiChat,
   type AlwaysOnAiStatus,
   type ClosetAiMessageRecord,
   type ClosetAiSessionSummary,
@@ -34,11 +24,17 @@ import {
 } from '../../services/closetAiHistoryStore.ts';
 import { tx } from '../../utils/i18n.ts';
 import { triggerHaptic } from '../../utils/nativeBridge.ts';
+import { executeClosetAiA2uiAction } from './closetAiA2uiActions.ts';
 import ClosetAiHistoryPanel from './ClosetAiHistoryPanel.tsx';
 import ClosetAiMessageStream, {
   type ClosetAiChatMessage as ChatMessage,
   type ClosetAiGarmentSummary as GarmentSummary,
 } from './ClosetAiMessageStream.tsx';
+import {
+  ClosetAiComposerDock,
+  ClosetAiHeader,
+  ClosetAiMinibar,
+} from './ClosetAiSheetChrome.tsx';
 import '../../styles/alwaysOnAi.css';
 
 export interface AlwaysOnClosetAiSheetProps {
@@ -51,7 +47,10 @@ export interface AlwaysOnClosetAiSheetProps {
   weather?: { tempC?: number; condition?: string } | null;
   initialDockMode?: 'minimized' | 'compact' | 'expanded';
   onSelectGarment?: (garment: GarmentSummary) => void;
+  onEquipOutfitInStudio?: (garmentIds: number[], title?: string) => void;
+  onClosetUpdated?: () => void;
   onOpenConnectorSettings?: () => void;
+  showToast?: (message: string) => void;
 }
 
 const QUICK_PROMPTS_KO = [
@@ -86,6 +85,7 @@ function toChatMessages(records: ReadonlyArray<ClosetAiMessageRecord>, lang: 'ko
     role: rec.role,
     content: rec.content,
     suggestedGarmentIds: rec.suggestedGarmentIds || [],
+    a2uiMessages: Array.isArray(rec.a2uiMessages) ? rec.a2uiMessages : [],
     metaLabel: buildStoredMessageMeta(rec, lang),
     createdAt: rec.createdAt,
   }));
@@ -101,7 +101,10 @@ export default function AlwaysOnClosetAiSheet({
   weather = null,
   initialDockMode = 'compact',
   onSelectGarment,
+  onEquipOutfitInStudio,
+  onClosetUpdated,
   onOpenConnectorSettings,
+  showToast,
 }: AlwaysOnClosetAiSheetProps) {
   const [initialCache] = useState<CachedClosetAiHistoryState>(() => loadCachedClosetAiHistory(userId));
   const [status, setStatus] = useState<AlwaysOnAiStatus | null>(null);
@@ -128,11 +131,14 @@ export default function AlwaysOnClosetAiSheet({
   const [historyError, setHistoryError] = useState<string | null>(null);
   const [draft, setDraft] = useState('');
   const [sending, setSending] = useState(false);
+  const [streamingStatus, setStreamingStatus] = useState<string | null>(null);
+  const [streamingA2uiMessages, setStreamingA2uiMessages] = useState<A2uiMessage[]>([]);
   const [exhaustedError, setExhaustedError] = useState<string | null>(null);
 
   const streamEndRef = useRef<HTMLDivElement | null>(null);
   const inputRef = useRef<HTMLInputElement | null>(null);
   const requestEpochRef = useRef(0);
+  const activeAbortRef = useRef<AbortController | null>(null);
   const cacheRef = useRef<CachedClosetAiHistoryState>(initialCache);
 
   const garmentMap = useMemo(() => {
@@ -146,12 +152,24 @@ export default function AlwaysOnClosetAiSheet({
     return map;
   }, [garments]);
 
+  const abortActiveStream = useCallback(() => {
+    if (activeAbortRef.current) {
+      activeAbortRef.current.abort();
+      activeAbortRef.current = null;
+    }
+  }, []);
+
+  useEffect(() => () => abortActiveStream(), [abortActiveStream]);
+
   const handleClose = useCallback(() => {
+    abortActiveStream();
     requestEpochRef.current += 1;
     setViewMode('chat');
     setDockMode('compact');
+    setStreamingStatus(null);
+    setStreamingA2uiMessages([]);
     onClose();
-  }, [onClose]);
+  }, [abortActiveStream, onClose]);
 
   const syncCacheState = useCallback(
     (next: CachedClosetAiHistoryState) => {
@@ -163,6 +181,7 @@ export default function AlwaysOnClosetAiSheet({
 
   const openSavedSession = useCallback(
     async (sessionId: string) => {
+      abortActiveStream();
       const epoch = ++requestEpochRef.current;
       setHistoryError(null);
       setActiveSessionId(sessionId);
@@ -204,7 +223,7 @@ export default function AlwaysOnClosetAiSheet({
         }
       }
     },
-    [lang, syncCacheState]
+    [abortActiveStream, lang, syncCacheState]
   );
 
   useEffect(() => {
@@ -291,27 +310,288 @@ export default function AlwaysOnClosetAiSheet({
     if (viewMode === 'chat') {
       streamEndRef.current?.scrollIntoView({ behavior: 'smooth' });
     }
-  }, [messages.length, sending, viewMode]);
+  }, [messages.length, sending, streamingA2uiMessages.length, viewMode]);
+
+  const pinnedRefinements = (() => {
+    for (let i = messages.length - 1; i >= 0; i -= 1) {
+      const m = messages[i];
+      if (m?.role === 'assistant' && !m.isError && m.a2uiMessages?.length) {
+        return extractRefinementChoicesFromMessages(m.a2uiMessages);
+      }
+    }
+    return [];
+  })();
+
+  const handleSend = useCallback(
+    async (promptOverride?: string) => {
+      const text = (promptOverride ?? draft).trim();
+      if (!text || sending || sessionLoading) return;
+
+      triggerHaptic('selection');
+      abortActiveStream();
+      const abortCtrl = new AbortController();
+      activeAbortRef.current = abortCtrl;
+
+      const sendEpoch = ++requestEpochRef.current;
+      setViewMode('chat');
+      setDockMode((prev) => (prev === 'minimized' ? 'compact' : prev));
+      setExhaustedError(null);
+      setHistoryError(null);
+      setStreamingStatus(null);
+      setStreamingA2uiMessages([]);
+      if (!promptOverride) setDraft('');
+
+      const nowIso = new Date().toISOString();
+      const tempUserId = `u_${Date.now()}`;
+      const userMsg: ChatMessage = {
+        id: tempUserId,
+        role: 'user',
+        content: text,
+        createdAt: nowIso,
+      };
+      const cleanPriorMessages = messages.filter((m) => !m.isError);
+      const nextHistory: ClosetChatHistoryTurn[] = [...cleanPriorMessages, userMsg]
+        .slice(-8)
+        .map((m) => ({ role: m.role, content: m.content }));
+
+      const currentSessionForSend =
+        activeSessionId && !activeSessionId.startsWith('local_') ? activeSessionId : null;
+      setMessages((prev) => [...prev, userMsg]);
+      setSending(true);
+
+      const streamedA2uiBuffer: A2uiMessage[] = [];
+
+      try {
+        const res = await streamClosetAiChat(
+          {
+            message: text,
+            sessionId: currentSessionForSend,
+            history: nextHistory.slice(0, -1),
+            closetKey,
+            weather,
+            lang,
+          },
+          {
+            signal: abortCtrl.signal,
+            onStatus: (st) => {
+              if (requestEpochRef.current === sendEpoch && st.label) {
+                setStreamingStatus(st.label);
+              }
+            },
+            onA2uiMessage: (a2uiMsg) => {
+              if (requestEpochRef.current !== sendEpoch) return;
+              streamedA2uiBuffer.push(a2uiMsg);
+              setStreamingA2uiMessages((prev) => [...prev, a2uiMsg]);
+            },
+          }
+        );
+
+        const metaLabel =
+          res.providerUsed === 'openrouter_pkce'
+            ? `OpenRouter · ${res.modelUsed} · ${tx(lang, '크레딧 차감 없음', '0 credits')}`
+            : tx(
+                lang,
+                `기본 AI · 잔여 ${res.creditsRemaining ?? 0}/${res.creditsTotal ?? 0}`,
+                `Managed AI · ${res.creditsRemaining ?? 0}/${res.creditsTotal ?? 0} left`
+              );
+
+        const resolvedSessionId = res.sessionId || activeSessionId || `local_${Date.now()}`;
+        const resolvedUpdatedAt = res.updatedAt || new Date().toISOString();
+        const finalA2uiMessages =
+          Array.isArray(res.a2uiMessages) && res.a2uiMessages.length > 0
+            ? res.a2uiMessages
+            : streamedA2uiBuffer;
+
+        const persistedUserMsg: ChatMessage = {
+          ...userMsg,
+          id: res.userMessageId || tempUserId,
+        };
+        const assistantMsg: ChatMessage = {
+          id: res.assistantMessageId || `a_${Date.now()}`,
+          role: 'assistant',
+          content: res.reply,
+          suggestedGarmentIds: res.suggestedGarmentIds || [],
+          a2uiMessages: finalA2uiMessages,
+          metaLabel,
+          createdAt: resolvedUpdatedAt,
+        };
+
+        const nextThread = [...cleanPriorMessages, persistedUserMsg, assistantMsg];
+
+        const existingSummary = cacheRef.current.sessions.find((s) => s.id === resolvedSessionId);
+        const nextSummary: ClosetAiSessionSummary = {
+          id: resolvedSessionId,
+          closetKey: existingSummary?.closetKey || closetKey || '',
+          title:
+            res.sessionTitle ||
+            existingSummary?.title ||
+            (text.length > 42 ? `${text.slice(0, 41).trimEnd()}…` : text),
+          lastMessagePreview: res.reply.replace(/\s+/g, ' ').trim().slice(0, 120),
+          messageCount: nextThread.length,
+          createdAt: existingSummary?.createdAt || nowIso,
+          updatedAt: resolvedUpdatedAt,
+        };
+        const recordList: ClosetAiMessageRecord[] = nextThread.map((m) => ({
+          id: m.id,
+          sessionId: resolvedSessionId,
+          role: m.role,
+          content: m.content,
+          suggestedGarmentIds: m.suggestedGarmentIds || [],
+          a2uiMessages: m.a2uiMessages || [],
+          metaLabel: m.metaLabel,
+          createdAt: m.createdAt || resolvedUpdatedAt,
+        }));
+        const nextCache = upsertCachedSessionMessages(cacheRef.current, nextSummary, recordList);
+        syncCacheState(nextCache);
+        setSessions(nextCache.sessions);
+
+        if (requestEpochRef.current === sendEpoch) {
+          setActiveSessionId(resolvedSessionId);
+          setMessages(nextThread);
+        }
+
+        if (typeof res.creditsRemaining === 'number') {
+          setStatus((prev) =>
+            prev
+              ? {
+                  ...prev,
+                  managedCredits: {
+                    ...prev.managedCredits,
+                    remaining: res.creditsRemaining ?? prev.managedCredits.remaining,
+                    used:
+                      (res.creditsTotal ?? prev.managedCredits.totalAllowance) -
+                      (res.creditsRemaining ?? prev.managedCredits.remaining),
+                  },
+                }
+              : prev
+          );
+        }
+      } catch (err: unknown) {
+        if (requestEpochRef.current !== sendEpoch) return;
+        const errorObj = err as {
+          code?: string;
+          status?: number;
+          data?: { code?: string };
+          message?: string;
+          name?: string;
+        };
+        if (errorObj?.name === 'AbortError') return;
+        const errorCode = errorObj?.code || errorObj?.data?.code;
+        if (errorCode === 'AI_CREDITS_EXHAUSTED' || errorObj?.status === 402) {
+          setMessages(cleanPriorMessages);
+          if (!promptOverride) setDraft(text);
+          setExhaustedError(
+            tx(
+              lang,
+              '이번 달 기본 AI 크레딧을 모두 사용했습니다. OpenRouter 계정을 1클릭 연결하면 크레딧 차감 없이 계속 이용할 수 있습니다.',
+              'Monthly Managed AI credits are depleted. Connect OpenRouter in 1 click to keep chatting with 0 credit deduction.'
+            )
+          );
+        } else {
+          setMessages((prev) => [
+            ...prev,
+            {
+              id: `e_${Date.now()}`,
+              role: 'assistant',
+              isError: true,
+              content:
+                errorObj?.message ||
+                tx(
+                  lang,
+                  '지금은 응답을 불러오지 못했습니다. 잠시 후 다시 시도해 주세요.',
+                  'Could not reach Closet AI right now. Please try again shortly.'
+                ),
+            },
+          ]);
+        }
+      } finally {
+        if (activeAbortRef.current === abortCtrl) {
+          activeAbortRef.current = null;
+        }
+        setSending(false);
+        setStreamingStatus(null);
+        setStreamingA2uiMessages([]);
+      }
+    },
+    [
+      abortActiveStream,
+      activeSessionId,
+      closetKey,
+      draft,
+      lang,
+      messages,
+      sending,
+      sessionLoading,
+      syncCacheState,
+      weather,
+    ]
+  );
+
+  const handleA2uiAction = useCallback(
+    async (event: A2uiActionEvent) => {
+      await executeClosetAiA2uiAction(event, {
+        lang,
+        closetKey,
+        weather,
+        garmentMap,
+        onSelectGarment,
+        onEquipOutfitInStudio,
+        onClosetUpdated,
+        showToast,
+        onCloseAfterSelect: handleClose,
+        onMinimizeAfterEquip: () => {
+          setViewMode('chat');
+          setDockMode('minimized');
+        },
+        onSendRefinement: (prompt) => {
+          void handleSend(prompt);
+        },
+      });
+    },
+    [
+      closetKey,
+      garmentMap,
+      handleClose,
+      handleSend,
+      lang,
+      onClosetUpdated,
+      onEquipOutfitInStudio,
+      onSelectGarment,
+      showToast,
+      weather,
+    ]
+  );
 
   if (!open) return null;
 
   const quickPrompts = lang === 'en' ? QUICK_PROMPTS_EN : QUICK_PROMPTS_KO;
 
   const statusPillText = (() => {
-    if (!status) return tx(lang, '옷장 AI 준비됨', 'Closet AI Ready');
+    const closetWeatherContext = (() => {
+      const countPart = tx(lang, `내 옷장 ${garments.length}벌`, `${garments.length} items`);
+      const tempPart =
+        weather && typeof weather.tempC === 'number'
+          ? `${Math.round(weather.tempC)}°C${weather.condition ? ` ${weather.condition}` : ''}`
+          : '';
+      return [countPart, tempPart].filter(Boolean).join(' · ');
+    })();
+
+    if (!status) return closetWeatherContext;
     if (status.openRouter.connected) {
       const shortModel = status.openRouter.preferredModel.split('/').pop() || 'auto';
       return `OpenRouter · ${shortModel}`;
     }
     const { remaining, totalAllowance, isPro } = status.managedCredits;
-    return isPro
-      ? tx(lang, `Pro ${remaining} / ${totalAllowance} 크레딧`, `Pro ${remaining} / ${totalAllowance} credits`)
-      : tx(lang, `무료 ${remaining} / ${totalAllowance} 크레딧`, `Free ${remaining} / ${totalAllowance} credits`);
+    const creditPart = isPro
+      ? tx(lang, `Pro ${remaining}/${totalAllowance}`, `Pro ${remaining}/${totalAllowance}`)
+      : tx(lang, `무료 ${remaining}/${totalAllowance}`, `Free ${remaining}/${totalAllowance}`);
+    return `${closetWeatherContext} · ${creditPart}`;
   })();
 
   const handleStartNewChat = () => {
     if (sending) return;
     triggerHaptic('selection');
+    abortActiveStream();
     requestEpochRef.current += 1;
     setViewMode('chat');
     setDockMode((prev) => (prev === 'minimized' ? 'compact' : prev));
@@ -361,154 +641,6 @@ export default function AlwaysOnClosetAiSheet({
     }
   };
 
-  const handleSend = async (promptOverride?: string) => {
-    const text = (promptOverride ?? draft).trim();
-    if (!text || sending || sessionLoading) return;
-
-    triggerHaptic('selection');
-    const sendEpoch = ++requestEpochRef.current;
-    setViewMode('chat');
-    setDockMode((prev) => (prev === 'minimized' ? 'compact' : prev));
-    setExhaustedError(null);
-    setHistoryError(null);
-    if (!promptOverride) setDraft('');
-
-    const nowIso = new Date().toISOString();
-    const tempUserId = `u_${Date.now()}`;
-    const userMsg: ChatMessage = {
-      id: tempUserId,
-      role: 'user',
-      content: text,
-      createdAt: nowIso,
-    };
-    const cleanPriorMessages = messages.filter((m) => !m.isError);
-    const nextHistory: ClosetChatHistoryTurn[] = [...cleanPriorMessages, userMsg]
-      .slice(-8)
-      .map((m) => ({ role: m.role, content: m.content }));
-
-    const currentSessionForSend =
-      activeSessionId && !activeSessionId.startsWith('local_') ? activeSessionId : null;
-    setMessages((prev) => [...prev, userMsg]);
-    setSending(true);
-
-    try {
-      const res = await sendClosetAiChat({
-        message: text,
-        sessionId: currentSessionForSend,
-        history: nextHistory.slice(0, -1),
-        closetKey,
-        weather,
-        lang,
-      });
-
-      const metaLabel =
-        res.providerUsed === 'openrouter_pkce'
-          ? `OpenRouter · ${res.modelUsed} · ${tx(lang, '크레딧 차감 없음', '0 credits')}`
-          : tx(
-              lang,
-              `기본 AI · 잔여 ${res.creditsRemaining ?? 0}/${res.creditsTotal ?? 0}`,
-              `Managed AI · ${res.creditsRemaining ?? 0}/${res.creditsTotal ?? 0} left`
-            );
-
-      const resolvedSessionId = res.sessionId || activeSessionId || `local_${Date.now()}`;
-      const resolvedUpdatedAt = res.updatedAt || new Date().toISOString();
-      const persistedUserMsg: ChatMessage = {
-        ...userMsg,
-        id: res.userMessageId || tempUserId,
-      };
-      const assistantMsg: ChatMessage = {
-        id: res.assistantMessageId || `a_${Date.now()}`,
-        role: 'assistant',
-        content: res.reply,
-        suggestedGarmentIds: res.suggestedGarmentIds || [],
-        metaLabel,
-        createdAt: resolvedUpdatedAt,
-      };
-
-      const nextThread = [...cleanPriorMessages, persistedUserMsg, assistantMsg];
-
-      const existingSummary = cacheRef.current.sessions.find((s) => s.id === resolvedSessionId);
-      const nextSummary: ClosetAiSessionSummary = {
-        id: resolvedSessionId,
-        closetKey: existingSummary?.closetKey || closetKey || '',
-        title:
-          res.sessionTitle ||
-          existingSummary?.title ||
-          (text.length > 42 ? `${text.slice(0, 41).trimEnd()}…` : text),
-        lastMessagePreview: res.reply.replace(/\s+/g, ' ').trim().slice(0, 120),
-        messageCount: nextThread.length,
-        createdAt: existingSummary?.createdAt || nowIso,
-        updatedAt: resolvedUpdatedAt,
-      };
-      const recordList: ClosetAiMessageRecord[] = nextThread.map((m) => ({
-        id: m.id,
-        sessionId: resolvedSessionId,
-        role: m.role,
-        content: m.content,
-        suggestedGarmentIds: m.suggestedGarmentIds || [],
-        metaLabel: m.metaLabel,
-        createdAt: m.createdAt || resolvedUpdatedAt,
-      }));
-      const nextCache = upsertCachedSessionMessages(cacheRef.current, nextSummary, recordList);
-      syncCacheState(nextCache);
-      setSessions(nextCache.sessions);
-
-      if (requestEpochRef.current === sendEpoch) {
-        setActiveSessionId(resolvedSessionId);
-        setMessages(nextThread);
-      }
-
-      if (typeof res.creditsRemaining === 'number') {
-        setStatus((prev) =>
-          prev
-            ? {
-                ...prev,
-                managedCredits: {
-                  ...prev.managedCredits,
-                  remaining: res.creditsRemaining ?? prev.managedCredits.remaining,
-                  used:
-                    (res.creditsTotal ?? prev.managedCredits.totalAllowance) -
-                    (res.creditsRemaining ?? prev.managedCredits.remaining),
-                },
-              }
-            : prev
-        );
-      }
-    } catch (err: unknown) {
-      if (requestEpochRef.current !== sendEpoch) return;
-      const errorObj = err as { code?: string; status?: number; message?: string };
-      if (errorObj?.code === 'AI_CREDITS_EXHAUSTED' || errorObj?.status === 402) {
-        setMessages(cleanPriorMessages);
-        if (!promptOverride) setDraft(text);
-        setExhaustedError(
-          tx(
-            lang,
-            '이번 달 기본 AI 크레딧을 모두 사용했습니다. OpenRouter 계정을 1클릭 연결하면 크레딧 차감 없이 계속 이용할 수 있습니다.',
-            'Monthly Managed AI credits are depleted. Connect OpenRouter in 1 click to keep chatting with 0 credit deduction.'
-          )
-        );
-      } else {
-        setMessages((prev) => [
-          ...prev,
-          {
-            id: `e_${Date.now()}`,
-            role: 'assistant',
-            isError: true,
-            content:
-              errorObj?.message ||
-              tx(
-                lang,
-                '지금은 응답을 불러오지 못했습니다. 잠시 후 다시 시도해 주세요.',
-                'Could not reach Closet AI right now. Please try again shortly.'
-              ),
-          },
-        ]);
-      }
-    } finally {
-      setSending(false);
-    }
-  };
-
   const isMinimized = dockMode === 'minimized';
   const isExpanded = dockMode === 'expanded';
 
@@ -522,188 +654,54 @@ export default function AlwaysOnClosetAiSheet({
     >
       <div className={`ai-dock-card is-${dockMode}`}>
         {isMinimized ? (
-          <form
-            className="ai-dock-minibar"
+          <ClosetAiMinibar
+            draft={draft}
+            sending={sending}
+            sessionLoading={sessionLoading}
+            sessionCount={sessions.length}
+            lang={lang}
+            inputRef={inputRef}
+            onDraftChange={setDraft}
             onSubmit={(e) => {
               e.preventDefault();
               void handleSend();
             }}
-          >
-            <button
-              type="button"
-              className="ai-icon-btn ai-minibar-icon-btn"
-              aria-label={tx(lang, '대화 기록 보기', 'View chat history')}
-              data-closet-ai-history-toggle="true"
-              onClick={() => {
-                triggerHaptic('selection');
-                setDockMode('compact');
-                setViewMode('history');
-              }}
-            >
-              <History size={15} aria-hidden="true" />
-              {sessions.length > 0 && (
-                <span className="ai-minibar-badge" data-closet-ai-history-count={sessions.length}>
-                  {sessions.length}
-                </span>
-              )}
-            </button>
-
-            <input
-              ref={inputRef}
-              type="text"
-              className="ai-composer-input ai-minibar-input"
-              value={draft}
-              onChange={(e) => setDraft(e.target.value)}
-              placeholder={tx(lang, '옷장 AI에게 물어보세요', 'Ask Closet AI anything')}
-              aria-label={tx(lang, '옷장 AI 질문 입력', 'Ask Closet AI')}
-              data-closet-ai-input="true"
-              maxLength={500}
-              disabled={sending || sessionLoading}
-            />
-
-            <button
-              type="button"
-              className="ai-icon-btn"
-              aria-label={tx(lang, '대화창 펼치기', 'Expand chat')}
-              data-closet-ai-expand-bar="true"
-              onClick={() => {
-                triggerHaptic('selection');
-                setDockMode('compact');
-              }}
-            >
-              <ChevronUp size={15} aria-hidden="true" />
-            </button>
-
-            <button
-              type="submit"
-              className="ai-send-btn"
-              disabled={sending || sessionLoading || !draft.trim()}
-              aria-label={tx(lang, '질문 보내기', 'Send message')}
-              data-closet-ai-send="true"
-            >
-              <Send size={15} aria-hidden="true" />
-            </button>
-          </form>
+            onOpenHistory={() => {
+              setDockMode('compact');
+              setViewMode('history');
+            }}
+            onExpandCompact={() => setDockMode('compact')}
+          />
         ) : (
           <>
-            <header className="ai-chat-header ai-dock-header">
-              <div className="ai-chat-header-left ai-dock-header-left">
-                <div className="ai-chat-title-row">
-                  <Sparkles size={14} aria-hidden="true" />
-                  <h2 className="ai-chat-title">{tx(lang, '옷장 AI', 'Closet AI')}</h2>
-                </div>
-                <div className="ai-status-pill" data-closet-ai-status-pill="true">
-                  {status?.openRouter.connected && <span className="ai-closet-trigger-dot" aria-hidden="true" />}
-                  <span>{statusPillText}</span>
-                </div>
-              </div>
-
-              <div className="ai-chat-header-actions">
-                <button
-                  type="button"
-                  className={`ai-header-pill-btn${viewMode === 'history' ? ' is-active' : ''}`}
-                  aria-pressed={viewMode === 'history'}
-                  aria-label={
-                    viewMode === 'history'
-                      ? tx(lang, '채팅으로 돌아가기', 'Back to chat')
-                      : tx(lang, '대화 기록 보기', 'View chat history')
-                  }
-                  data-closet-ai-history-toggle="true"
-                  onClick={handleToggleHistory}
-                >
-                  {viewMode === 'history' ? (
-                    <>
-                      <ArrowLeft size={13} aria-hidden="true" />
-                      <span>{tx(lang, '채팅', 'Chat')}</span>
-                    </>
-                  ) : (
-                    <>
-                      <History size={13} aria-hidden="true" />
-                      <span>{tx(lang, '기록', 'History')}</span>
-                      {sessions.length > 0 && (
-                        <span className="ai-history-count-badge" data-closet-ai-history-count={sessions.length}>
-                          {sessions.length}
-                        </span>
-                      )}
-                    </>
-                  )}
-                </button>
-
-                <button
-                  type="button"
-                  className="ai-icon-btn"
-                  disabled={sending}
-                  aria-label={tx(lang, '새 대화 시작', 'Start new chat')}
-                  title={tx(lang, '새 대화', 'New Chat')}
-                  data-closet-ai-new-chat="true"
-                  onClick={handleStartNewChat}
-                >
-                  <SquarePen size={14} aria-hidden="true" />
-                </button>
-
-                <button
-                  type="button"
-                  className="ai-icon-btn"
-                  aria-label={
-                    isExpanded
-                      ? tx(lang, '기본 크기로 보기', 'Compact size')
-                      : tx(lang, '크게 보기', 'Expand view')
-                  }
-                  title={isExpanded ? tx(lang, '기본 크기', 'Compact') : tx(lang, '크게 보기', 'Expand')}
-                  data-closet-ai-expand="true"
-                  onClick={() => {
-                    triggerHaptic('selection');
-                    setDockMode((prev) => (prev === 'expanded' ? 'compact' : 'expanded'));
-                  }}
-                >
-                  {isExpanded ? (
-                    <Minimize2 size={14} aria-hidden="true" />
-                  ) : (
-                    <Maximize2 size={14} aria-hidden="true" />
-                  )}
-                </button>
-
-                <button
-                  type="button"
-                  className="ai-icon-btn"
-                  aria-label={tx(lang, '입력 바만 남기고 접기', 'Minimize to input bar')}
-                  title={tx(lang, '입력 바만 남기기', 'Minimize')}
-                  data-closet-ai-minimize="true"
-                  onClick={() => {
-                    triggerHaptic('selection');
-                    setViewMode('chat');
-                    setDockMode('minimized');
-                  }}
-                >
-                  <ChevronDown size={15} aria-hidden="true" />
-                </button>
-
-                {onOpenConnectorSettings && (
-                  <button
-                    type="button"
-                    className="ai-icon-btn"
-                    aria-label={tx(lang, 'AI 커넥터 및 MCP 설정', 'AI Connector and MCP Settings')}
-                    data-closet-ai-open-settings="true"
-                    onClick={() => {
-                      triggerHaptic('selection');
+            <ClosetAiHeader
+              lang={lang}
+              viewMode={viewMode}
+              isExpanded={isExpanded}
+              sending={sending}
+              sessionCount={sessions.length}
+              statusPillText={statusPillText}
+              isConnectedDot={Boolean(status?.openRouter.connected || garments.length > 0)}
+              showConnectorSettings={Boolean(onOpenConnectorSettings)}
+              onToggleHistory={handleToggleHistory}
+              onStartNewChat={handleStartNewChat}
+              onToggleExpand={() =>
+                setDockMode((prev) => (prev === 'expanded' ? 'compact' : 'expanded'))
+              }
+              onMinimize={() => {
+                setViewMode('chat');
+                setDockMode('minimized');
+              }}
+              onOpenConnectorSettings={
+                onOpenConnectorSettings
+                  ? () => {
                       handleClose();
                       onOpenConnectorSettings();
-                    }}
-                  >
-                    <SlidersHorizontal size={14} aria-hidden="true" />
-                  </button>
-                )}
-
-                <button
-                  type="button"
-                  className="ai-icon-btn"
-                  aria-label={tx(lang, '닫기', 'Close')}
-                  onClick={handleClose}
-                >
-                  <X size={15} aria-hidden="true" />
-                </button>
-              </div>
-            </header>
+                    }
+                  : undefined
+              }
+              onClose={handleClose}
+            />
 
             {viewMode === 'history' ? (
               <ClosetAiHistoryPanel
@@ -727,62 +725,41 @@ export default function AlwaysOnClosetAiSheet({
                   quickPrompts={quickPrompts}
                   sessionLoading={sessionLoading}
                   sending={sending}
+                  streamingStatus={streamingStatus}
+                  streamingA2uiMessages={streamingA2uiMessages}
                   historyError={historyError}
                   lang={lang}
                   streamEndRef={streamEndRef}
                   onSendQuickPrompt={(chip) => void handleSend(chip)}
                   onOpenHistory={() => setViewMode('history')}
                   onSelectGarment={onSelectGarment}
+                  onA2uiAction={handleA2uiAction}
                   onCloseAfterSelect={handleClose}
                 />
 
-                {exhaustedError && (
-                  <div className="ai-exhausted-banner" role="alert">
-                    <p className="ai-exhausted-text">{exhaustedError}</p>
-                    {onOpenConnectorSettings && (
-                      <button
-                        type="button"
-                        className="ai-hub-btn-primary"
-                        onClick={() => {
-                          handleClose();
-                          onOpenConnectorSettings();
-                        }}
-                      >
-                        {tx(lang, 'OpenRouter 1클릭 연결하기', 'Connect OpenRouter in 1 Click')}
-                      </button>
-                    )}
-                  </div>
-                )}
-
-                <form
-                  className="ai-composer ai-dock-composer"
+                <ClosetAiComposerDock
+                  lang={lang}
+                  draft={draft}
+                  sending={sending}
+                  sessionLoading={sessionLoading}
+                  exhaustedError={exhaustedError}
+                  refinements={pinnedRefinements}
+                  inputRef={inputRef}
+                  onDraftChange={setDraft}
                   onSubmit={(e) => {
                     e.preventDefault();
                     void handleSend();
                   }}
-                >
-                  <input
-                    ref={inputRef}
-                    type="text"
-                    className="ai-composer-input"
-                    value={draft}
-                    onChange={(e) => setDraft(e.target.value)}
-                    placeholder={tx(lang, '오늘 코디나 중복 구매 여부를 물어보세요', 'Ask about outfits, unworn pieces, or duplicates')}
-                    aria-label={tx(lang, '옷장 AI 질문 입력', 'Ask Closet AI')}
-                    data-closet-ai-input="true"
-                    maxLength={500}
-                    disabled={sending || sessionLoading}
-                  />
-                  <button
-                    type="submit"
-                    className="ai-send-btn"
-                    disabled={sending || sessionLoading || !draft.trim()}
-                    aria-label={tx(lang, '질문 보내기', 'Send message')}
-                    data-closet-ai-send="true"
-                  >
-                    <Send size={15} aria-hidden="true" />
-                  </button>
-                </form>
+                  onSendRefinement={(prompt) => void handleSend(prompt)}
+                  onOpenConnectorSettings={
+                    onOpenConnectorSettings
+                      ? () => {
+                          handleClose();
+                          onOpenConnectorSettings();
+                        }
+                      : undefined
+                  }
+                />
               </>
             )}
           </>

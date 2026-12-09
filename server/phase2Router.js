@@ -7,7 +7,8 @@
  *  - `POST /api/ai/openrouter/exchange` (Exchange PKCE code -> AES-256-GCM encrypted key)
  *  - `PATCH /api/ai/openrouter/model`   (Update preferred OpenRouter model)
  *  - `DELETE /api/ai/openrouter`        (Disconnect & wipe encrypted key)
- *  - `POST /api/ai/closet-chat`         (Always-On Closet AI conversational stylist)
+ *  - `POST /api/ai/closet-chat`         (Always-On Closet AI conversational stylist + A2UI 1.0)
+ *  - `POST /api/ai/closet-chat/stream`  (Always-On Closet AI SSE A2UI 1.0 stream)
  *  - `GET  /api/ai/closet-chat/sessions`      (List saved Closet AI chat sessions)
  *  - `GET  /api/ai/closet-chat/sessions/:id`  (Load saved Closet AI session messages)
  *  - `DELETE /api/ai/closet-chat/sessions/:id`(Delete a saved Closet AI session)
@@ -16,6 +17,7 @@
  *  - `DELETE /api/ai/mcp/clients/:id`   (Revoke external AI client token)
  */
 
+import { ATELIER_CATALOG_ID } from './a2uiClosetBuilder.js';
 import {
   disconnectOpenRouter,
   exchangeOpenRouterPkceCode,
@@ -28,6 +30,7 @@ import {
   getClosetAiSessionWithMessages,
   listClosetAiSessions,
   runAlwaysOnClosetChat,
+  streamAlwaysOnClosetChat,
 } from './closetAiChatService.js';
 import { getAuthorizedClosetsForUser } from './closetService.js';
 import {
@@ -213,6 +216,81 @@ export function registerPhase2Routes(
       }
       res.setHeader('Cache-Control', 'private, no-store');
       return res.status(200).json(outcome);
+    }
+  );
+
+  // 6a. Always-On 옷장 AI SSE A2UI 1.0 Stream (identical RBAC & cross-tenant isolation)
+  router.post(
+    '/ai/closet-chat/stream',
+    requireStrictUserAuth,
+    rejectSiteDemo,
+    enforceRate('closet_chat', 30),
+    async (req, res) => {
+      const requestedCloset = String(req.body?.closetKey || '').trim();
+      const authz = await getAuthorizedClosetsForUser(db, req.user, req.user.role);
+      if (requestedCloset && !authz.allReadable.includes(requestedCloset)) {
+        return res.status(403).json({
+          ok: false,
+          code: 'CLOSET_FORBIDDEN',
+          error: '접근 권한이 없는 옷장입니다.',
+        });
+      }
+
+      const rawMessage = String(req.body?.message || '').trim();
+      if (!rawMessage) {
+        return res.status(400).json({
+          ok: false,
+          code: 'EMPTY_MESSAGE',
+          error: '질문 내용을 입력해 주세요.',
+        });
+      }
+
+      const closetKey =
+        requestedCloset || authz.realClosets?.[0] || req.user.defaultCloset;
+
+      res.status(200);
+      res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
+      res.setHeader('Cache-Control', 'private, no-cache, no-transform');
+      res.setHeader('Connection', 'keep-alive');
+      res.setHeader('X-Accel-Buffering', 'no');
+      res.setHeader('X-A2UI-Catalog', ATELIER_CATALOG_ID);
+      if (typeof res.flushHeaders === 'function') {
+        res.flushHeaders();
+      }
+
+      let closed = false;
+      req.on('close', () => {
+        closed = true;
+      });
+
+      const writeEvent = (eventName, payload) => {
+        if (closed || res.writableEnded) return;
+        res.write(`event: ${eventName}\ndata: ${JSON.stringify(payload)}\n\n`);
+        if (typeof res.flush === 'function') {
+          res.flush();
+        }
+      };
+
+      try {
+        await streamAlwaysOnClosetChat(
+          db,
+          {
+            user: req.user,
+            closetKey,
+            sessionId: req.body?.sessionId || null,
+            message: rawMessage,
+            history: req.body?.history,
+            weather: req.body?.weather || null,
+            lang: req.body?.lang === 'en' ? 'en' : 'ko',
+            fetchImpl,
+          },
+          writeEvent
+        );
+      } finally {
+        if (!closed && !res.writableEnded) {
+          res.end();
+        }
+      }
     }
   );
 

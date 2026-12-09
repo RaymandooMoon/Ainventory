@@ -16,6 +16,7 @@ import {
   resolveManifestSlotAndGlb,
 } from '../../src/shared/garmentTaxonomy.js';
 import { isWishlistClosetKey } from '../closetService.js';
+import { buildShoppingDecisionA2uiSurface } from '../a2uiDecisionBuilder.js';
 import db from '../db.js';
 import { analyzeShoppingCandidate } from '../engine.js';
 import { awardProgressionXp } from '../progressionService.js';
@@ -104,12 +105,12 @@ export function registerShoppingRoutes(router, deps) {
 
     // Compare partner closet: demo husband/wife fallback OR real shared-closet co-members
     let partnerItems = [];
-    if (closetOwner === 'husband' || closetOwner === 'wife') {
+    if (!isSampleGuestMode && (closetOwner === 'husband' || closetOwner === 'wife')) {
       const partnerClosetKey = closetOwner === 'husband' ? 'wife' : 'husband';
       partnerItems = (
         await db.prepare('SELECT * FROM garments WHERE closet_owner = ?').all(partnerClosetKey)
       ).map(parseGarmentRow);
-    } else if (req.user?.id) {
+    } else if (!isSampleGuestMode && req.user?.id) {
       const callerUid = Number(req.user.id);
       const partnerGarmentMap = new Map();
 
@@ -164,14 +165,34 @@ export function registerShoppingRoutes(router, deps) {
       partnerItems = Array.from(partnerGarmentMap.values());
     }
 
+    const stripCtrl = (raw) => {
+      const s = String(raw || '');
+      let out = '';
+      for (let i = 0; i < s.length; i += 1) {
+        const c = s.charCodeAt(i);
+        if (c > 0x1f && c !== 0x7f) out += s[i];
+      }
+      return out.trim();
+    };
+    const cleanName = stripCtrl(candidate_name).slice(0, 120) || '매장 촬영 새 옷';
+    const cleanCategory = stripCtrl(category).slice(0, 40) || 'top';
+    const cleanSubcategory = stripCtrl(subcategory).slice(0, 40) || 'knit';
+    const cleanColorName = stripCtrl(color_name).slice(0, 40) || '네이비';
+    const rawHex = String(color_hex || '').trim();
+    const cleanColorHex = /^#[0-9a-fA-F]{3,8}$/.test(rawHex) ? rawHex : '#1E273B';
+    const rawPriceNum = Number(price);
+    const cleanPrice = Number.isFinite(rawPriceNum)
+      ? Math.min(100_000_000, Math.max(0, Math.round(rawPriceNum)))
+      : 0;
+
     const analysis = analyzeShoppingCandidate(
       {
-        name: candidate_name,
-        category,
-        subcategory,
-        color_name,
-        color_hex,
-        price: Number(price) || 0,
+        name: cleanName,
+        category: cleanCategory,
+        subcategory: cleanSubcategory,
+        color_name: cleanColorName,
+        color_hex: cleanColorHex,
+        price: cleanPrice,
       },
       closetItems,
       partnerItems
@@ -189,12 +210,12 @@ export function registerShoppingRoutes(router, deps) {
         .run(
           closetOwner,
           savedUrl,
-          String(candidate_name).trim().slice(0, 120),
-          String(category).trim(),
-          String(subcategory).trim(),
-          String(color_name).trim(),
-          String(color_hex).trim(),
-          Math.max(0, Number(price) || 0),
+          cleanName,
+          cleanCategory,
+          cleanSubcategory,
+          cleanColorName,
+          cleanColorHex,
+          cleanPrice,
           analysis.verdict,
           analysis.similarCount,
           analysis.maxSimilarity
@@ -202,20 +223,31 @@ export function registerShoppingRoutes(router, deps) {
       checkId = insert.lastInsertRowid;
     }
 
+    const candidatePayload = {
+      closet_owner: closetOwner,
+      candidate_name: cleanName,
+      category: cleanCategory,
+      subcategory: cleanSubcategory,
+      color_name: cleanColorName,
+      color_hex: cleanColorHex,
+      price: cleanPrice,
+      image_url: savedUrl,
+    };
+
+    const reqLang = String(req.body?.lang || req.query?.lang || 'ko').toLowerCase() === 'en' ? 'en' : 'ko';
+    const a2uiMessages = buildShoppingDecisionA2uiSurface({
+      checkId,
+      candidate: candidatePayload,
+      analysis,
+      lang: reqLang,
+    });
+
     res.json({
       checkId,
       isSampleDemo: isSampleGuestMode,
-      candidate: {
-        closet_owner: closetOwner,
-        candidate_name,
-        category,
-        subcategory,
-        color_name,
-        color_hex,
-        price: Math.max(0, Number(price) || 0),
-        image_url: savedUrl,
-      },
+      candidate: candidatePayload,
       analysis,
+      a2uiMessages,
     });
   });
 

@@ -1,0 +1,566 @@
+<!DOCTYPE html>
+
+<html lang="ko"><head>
+<meta charset="utf-8"/>
+<meta content="width=device-width, initial-scale=1.0" name="viewport"/>
+<title>iNVTRY 운영 브리핑</title>
+<link href="https://fonts.googleapis.com" rel="preconnect"/>
+<link crossorigin="" href="https://fonts.gstatic.com" rel="preconnect"/>
+<link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@500;600&amp;display=swap" rel="stylesheet"/>
+<link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&amp;display=swap" rel="stylesheet"/>
+<link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&amp;display=swap" rel="stylesheet"/>
+<script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+<script id="tailwind-config">
+    tailwind.config = {
+      darkMode: "class",
+      theme: {
+        extend: {
+          "colors": {
+            "on-surface": "#1c1b1b",
+            "secondary-container": "#e1dfe2",
+            "success-surface": "#ECFDF5",
+            "primary": "#030304",
+            "on-error-container": "#93000a",
+            "on-tertiary-fixed": "#1f1a19",
+            "surface": "#F5F5F7",
+            "secondary-fixed": "#e4e2e5",
+            "error": "#ba1a1a",
+            "surface-container-low": "#f7f3f2",
+            "on-primary-fixed": "#1b1b1d",
+            "outline": "#77767b",
+            "dark-ink": "#F5F5F7",
+            "surface-container": "#f1edec",
+            "primary-container": "#1d1d1f",
+            "background": "#fdf8f8",
+            "atelier-cyclorama": "#F4F0E8",
+            "surface-container-highest": "#e5e2e1",
+            "inverse-surface": "#313030",
+            "surface-container-lowest": "#ffffff",
+            "outline-variant": "#c7c6ca",
+            "on-tertiary-fixed-variant": "#4c4544",
+            "primary-fixed-dim": "#c8c6c8",
+            "on-tertiary-container": "#8c8382",
+            "danger": "#B91C1C",
+            "on-error": "#ffffff",
+            "inverse-primary": "#c8c6c8",
+            "on-primary-fixed-variant": "#474649",
+            "muted": "#6E6E73",
+            "primary-fixed": "#e4e2e4",
+            "surface-tertiary": "#E8E8ED",
+            "dark-elevated": "#1C1C1F",
+            "tertiary-fixed-dim": "#cec4c2",
+            "on-secondary-fixed-variant": "#464649",
+            "on-secondary": "#ffffff",
+            "info-surface": "#EFF6FF",
+            "atelier-sand": "#D8C3A5",
+            "error-container": "#ffdad6",
+            "atelier-packshot": "#F7F7F5",
+            "dark-canvas": "#000000",
+            "surface-container-high": "#ebe7e7",
+            "tertiary-fixed": "#ebe0de",
+            "tertiary-container": "#211c1b",
+            "surface-dim": "#ddd9d9",
+            "on-secondary-fixed": "#1b1b1e",
+            "atelier-obsidian": "#141413",
+            "on-background": "#1c1b1b",
+            "surface-variant": "#e5e2e1",
+            "surface-tint": "#5f5e60",
+            "secondary-fixed-dim": "#c7c6c9",
+            "info": "#1D4ED8",
+            "dark-muted": "#AEAEB2",
+            "on-secondary-container": "#626265",
+            "secondary": "#5e5e61",
+            "danger-surface": "#FEF2F2",
+            "surface-bright": "#fdf8f8",
+            "on-primary-container": "#868587",
+            "success": "#065F46",
+            "inverse-on-surface": "#f4f0ef",
+            "atelier-ink-light": "#1D1C1A",
+            "canvas": "#FAFBFD",
+            "on-tertiary": "#ffffff",
+            "on-surface-variant": "#46464a",
+            "tertiary": "#040302",
+            "dark-surface": "#161618",
+            "on-primary": "#ffffff"
+          },
+          "borderRadius": {
+            "DEFAULT": "0.25rem",
+            "lg": "0.5rem",
+            "xl": "0.75rem",
+            "full": "9999px"
+          },
+          "spacing": {
+            "sm": "8px",
+            "space-md": "16px",
+            "space-sm": "8px",
+            "xl": "32px",
+            "touch": "48px",
+            "space-2xl": "40px",
+            "lg": "24px",
+            "md": "16px",
+            "gutter": "16px",
+            "space-xl": "32px",
+            "margin": "24px",
+            "2xl": "40px",
+            "space-xs": "4px",
+            "xs": "4px",
+            "space-lg": "24px"
+          },
+          "fontFamily": {
+            "screen-title": [
+              "\"-apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Pretendard Variable', 'Pretendard', system-ui, sans-serif\""
+            ],
+            "headline": [
+              "\"-apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Pretendard Variable', 'Pretendard', system-ui, sans-serif\""
+            ],
+            "hero": [
+              "\"-apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Pretendard Variable', 'Pretendard', system-ui, sans-serif\""
+            ],
+            "caption": [
+              "\"-apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Pretendard Variable', 'Pretendard', system-ui, sans-serif\""
+            ],
+            "mono-metric": [
+              "\"'JetBrains Mono', 'SFMono-Regular', Menlo, Consolas, ui-monospace, monospace\""
+            ],
+            "kicker-caps": [
+              "\"-apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Pretendard Variable', 'Pretendard', system-ui, sans-serif\""
+            ],
+            "label-md": [
+              "\"-apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Pretendard Variable', 'Pretendard', system-ui, sans-serif\""
+            ],
+            "body-md": [
+              "\"-apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Pretendard Variable', 'Pretendard', system-ui, sans-serif\""
+            ]
+          },
+          "fontSize": {
+            "screen-title": [
+              "1.75rem",
+              {
+                "lineHeight": "1.12",
+                "letterSpacing": "-0.032em",
+                "fontWeight": "740"
+              }
+            ],
+            "headline": [
+              "1.125rem",
+              {
+                "lineHeight": "1.24",
+                "letterSpacing": "-0.022em",
+                "fontWeight": "680"
+              }
+            ],
+            "hero": [
+              "2.25rem",
+              {
+                "lineHeight": "1.08",
+                "letterSpacing": "-0.034em",
+                "fontWeight": "750"
+              }
+            ],
+            "caption": [
+              "0.78rem",
+              {
+                "lineHeight": "1.42",
+                "letterSpacing": "-0.008em",
+                "fontWeight": "540"
+              }
+            ],
+            "mono-metric": [
+              "0.8125rem",
+              {
+                "lineHeight": "1.3",
+                "letterSpacing": "0em",
+                "fontWeight": "600"
+              }
+            ],
+            "kicker-caps": [
+              "0.6875rem",
+              {
+                "lineHeight": "1.2",
+                "letterSpacing": "0.085em",
+                "fontWeight": "700"
+              }
+            ],
+            "label-md": [
+              "0.8125rem",
+              {
+                "lineHeight": "1.4",
+                "letterSpacing": "-0.01em",
+                "fontWeight": "640"
+              }
+            ],
+            "body-md": [
+              "0.9375rem",
+              {
+                "lineHeight": "1.48",
+                "letterSpacing": "-0.014em",
+                "fontWeight": "500"
+              }
+            ]
+          }
+        }
+      }
+    }
+  </script>
+<style>
+    .tabular-nums {
+      font-variant-numeric: tabular-nums;
+    }
+    .material-symbols-outlined {
+      font-variation-settings: 'FILL' 0, 'wght' 400, 'GRAD' 0, 'opsz' 20;
+    }
+  </style>
+</head>
+<body class="bg-surface text-on-surface antialiased min-h-screen flex flex-col">
+<!-- Top Executive Header -->
+<header class="sticky top-0 z-40 w-full bg-surface/90 backdrop-blur-md shadow-sm dark:shadow-none dark:bg-dark-surface">
+<div class="flex justify-between items-center w-full max-w-7xl mx-auto px-6 py-4">
+<!-- Brand Logo & View Switcher -->
+<div class="flex items-center gap-8">
+<div class="flex items-center gap-3">
+<span class="w-2 h-2 rounded-full bg-primary"></span>
+<h1 class="font-headline text-headline text-on-surface dark:text-dark-ink tracking-tight">iNVTRY 운영 브리핑</h1>
+</div>
+<nav aria-label="브리핑 뷰 전환" class="hidden md:flex items-center gap-6">
+<button class="text-primary dark:text-dark-ink font-label-md text-label-md border-b-2 border-primary dark:border-dark-ink pb-1 hover:text-on-surface dark:hover:text-dark-ink transition-colors duration-200 active:scale-95 transition-all duration-150" data-view-tab="cbt" type="button">
+            CBT 피드백 · 지표
+          </button>
+<button class="text-on-surface-variant dark:text-dark-muted font-label-md text-label-md pb-1 hover:text-on-surface dark:hover:text-dark-ink transition-colors duration-200 active:scale-95 transition-all duration-150" data-view-tab="office" type="button">
+            실시간 사옥
+          </button>
+</nav>
+</div>
+<!-- Trailing Security Status Badge -->
+<div class="flex items-center gap-3">
+<div class="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-surface-container-lowest shadow-sm text-on-surface font-label-md text-label-md">
+<span class="material-symbols-outlined text-[16px] text-success" style="font-variation-settings: 'FILL' 1;">verified_user</span>
+<span>Tier-2 의장 모드</span>
+</div>
+</div>
+</div>
+</header>
+<!-- Main Asymmetric 12-Column Executive Workspace -->
+<main class="flex-1 w-full max-w-7xl mx-auto px-6 py-8">
+<div class="grid grid-cols-1 lg:grid-cols-12 gap-8 items-start">
+<!-- Left Editorial Column (7 Columns) -->
+<section aria-label="분석 브리핑 및 의사결정" class="lg:col-span-7 flex flex-col gap-6">
+<!-- Top Bento Pair -->
+<div class="grid grid-cols-1 md:grid-cols-2 gap-6">
+<!-- Left Bento Card: 주간 퍼널 AI 브리핑 -->
+<article class="bg-surface-container-lowest rounded-xl p-6 shadow-sm flex flex-col justify-between gap-6">
+<div class="flex items-start justify-between gap-2">
+<div>
+<p class="font-kicker-caps text-kicker-caps text-muted">WEEKLY FUNNEL BRIEF</p>
+<h2 class="font-headline text-headline text-on-surface mt-1">주간 퍼널 AI 브리핑</h2>
+</div>
+<span class="inline-flex items-center px-2.5 py-1 rounded-full bg-danger-surface text-danger font-caption text-caption">
+                최대 이탈: 첫 옷 등록 단계
+              </span>
+</div>
+<div class="flex items-baseline gap-3">
+<span class="font-hero text-hero text-on-surface tabular-nums">42.4%</span>
+<span class="font-label-md text-label-md text-muted">D7 잔존율</span>
+</div>
+<!-- Minimal Horizontal Progress Bars -->
+<div class="flex flex-col gap-3.5 pt-2">
+<div class="flex flex-col gap-1.5">
+<div class="flex items-center justify-between font-caption text-caption">
+<span class="text-on-surface-variant">온보딩 완료</span>
+<span class="font-mono-metric text-mono-metric text-on-surface tabular-nums">78.2%</span>
+</div>
+<div class="w-full h-1.5 rounded-full bg-surface-tertiary overflow-hidden">
+<div class="h-full rounded-full bg-primary" style="width: 78.2%;"></div>
+</div>
+</div>
+<div class="flex flex-col gap-1.5">
+<div class="flex items-center justify-between font-caption text-caption">
+<span class="text-on-surface-variant">첫 옷 등록</span>
+<span class="font-mono-metric text-mono-metric text-danger tabular-nums">46.8%</span>
+</div>
+<div class="w-full h-1.5 rounded-full bg-surface-tertiary overflow-hidden">
+<div class="h-full rounded-full bg-danger" style="width: 46.8%;"></div>
+</div>
+</div>
+</div>
+</article>
+<!-- Right Bento Card: 승인 대기 요약 -->
+<article class="bg-surface-container-lowest rounded-xl p-6 shadow-sm flex flex-col justify-between gap-6">
+<div class="flex items-start justify-between">
+<div>
+<p class="font-kicker-caps text-kicker-caps text-muted">APPROVAL QUEUE</p>
+<h2 class="font-headline text-headline text-on-surface mt-1">승인 대기 요약</h2>
+</div>
+<span class="material-symbols-outlined text-[20px] text-muted">fact_check</span>
+</div>
+<div class="grid grid-cols-3 gap-4 py-2">
+<div class="flex flex-col gap-1.5 p-3 rounded-lg bg-atelier-packshot">
+<span class="font-caption text-caption text-muted">승인 대기</span>
+<span class="font-screen-title text-screen-title text-on-surface tabular-nums">2</span>
+</div>
+<div class="flex flex-col gap-1.5 p-3 rounded-lg bg-atelier-packshot">
+<span class="font-caption text-caption text-muted">자동 처리</span>
+<span class="font-screen-title text-screen-title text-on-surface tabular-nums">5</span>
+</div>
+<div class="flex flex-col gap-1.5 p-3 rounded-lg bg-atelier-packshot">
+<span class="font-caption text-caption text-muted">배포 완료</span>
+<span class="font-screen-title text-screen-title text-on-surface tabular-nums">14</span>
+</div>
+</div>
+<p class="font-caption text-caption text-muted">
+              금일 기준 자동 검증 통과 건은 의장님 1-클릭 승인 후 즉시 프로덕션에 반영됩니다.
+            </p>
+</article>
+</div>
+<!-- Featured CBT Decision Card (#142) -->
+<article class="bg-surface-container-lowest rounded-xl p-6 shadow-sm">
+<div class="grid grid-cols-1 md:grid-cols-12 gap-6">
+<!-- Left Details Area -->
+<div class="md:col-span-7 flex flex-col justify-between gap-5">
+<div class="flex flex-col gap-4">
+<div class="flex items-center gap-2.5">
+<span class="font-mono-metric text-mono-metric text-on-surface bg-surface-tertiary px-2.5 py-1 rounded-md tabular-nums">#142</span>
+<span class="inline-flex items-center px-2.5 py-1 rounded-full bg-danger-surface text-danger font-label-md text-label-md">버그</span>
+<span class="font-caption text-caption text-muted ml-auto">12분 전 보고됨</span>
+</div>
+<div>
+<h3 class="font-headline text-headline text-on-surface mb-2">첫 옷 등록 시 이미지 압축 타임아웃 간헐적 발생</h3>
+<div class="flex flex-col gap-3 font-body-md text-body-md text-on-surface-variant">
+<p>
+<strong class="text-on-surface font-label-md text-label-md">원인 분석:</strong>
+                      고해상도 iOS HEIC 원본 업로드 시 클라이언트 리사이징 큐와 API 타임아웃(5s)이 경합하여 초기 등록 이탈을 유발합니다.
+                    </p>
+<p>
+<strong class="text-on-surface font-label-md text-label-md">수정 제안:</strong>
+                      Web Worker 기반 비동기 압축 파이프라인으로 전환하고 서버 업로드 제한 시간을 12s로 상향하여 안정성을 확보합니다.
+                    </p>
+</div>
+</div>
+</div>
+<!-- Inline File Path Chips -->
+<div class="flex flex-wrap items-center gap-2 pt-2">
+<span class="inline-flex items-center gap-1.5 px-3 py-1 rounded-md bg-atelier-packshot text-on-surface-variant font-mono-metric text-mono-metric">
+<span class="material-symbols-outlined text-[15px] text-muted">description</span>
+                  src/App.jsx
+                </span>
+<span class="inline-flex items-center gap-1.5 px-3 py-1 rounded-md bg-atelier-packshot text-on-surface-variant font-mono-metric text-mono-metric">
+<span class="material-symbols-outlined text-[15px] text-muted">description</span>
+                  server/api.js
+                </span>
+</div>
+</div>
+<!-- Right Pinned Decision Rail -->
+<div class="md:col-span-5 bg-atelier-cyclorama rounded-xl p-5 flex flex-col justify-between gap-5">
+<div class="flex flex-col gap-4">
+<div class="flex items-center justify-between">
+<span class="font-kicker-caps text-kicker-caps text-muted">DECISION RAIL</span>
+<span class="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-success-surface text-success font-label-md text-label-md">
+<span class="w-1.5 h-1.5 rounded-full bg-success"></span>
+                    리스크 낮음
+                  </span>
+</div>
+<!-- Compact 3-item Verification Checklist -->
+<ul class="flex flex-col gap-2.5">
+<li class="flex items-center gap-2.5 font-caption text-caption text-on-surface">
+<span class="material-symbols-outlined text-[18px] text-success" style="font-variation-settings: 'FILL' 1;">check_circle</span>
+<span>단위 테스트 24/24 통과</span>
+</li>
+<li class="flex items-center gap-2.5 font-caption text-caption text-on-surface">
+<span class="material-symbols-outlined text-[18px] text-success" style="font-variation-settings: 'FILL' 1;">check_circle</span>
+<span>스테이징 HEIC 업로드 검증</span>
+</li>
+<li class="flex items-center gap-2.5 font-caption text-caption text-on-surface">
+<span class="material-symbols-outlined text-[18px] text-success" style="font-variation-settings: 'FILL' 1;">check_circle</span>
+<span>DB 스키마 변경 없음</span>
+</li>
+</ul>
+</div>
+<!-- Action Buttons -->
+<div class="flex flex-col gap-2.5">
+<button class="w-full h-12 rounded-full bg-primary text-on-primary font-label-md text-label-md hover:bg-primary-container active:scale-95 transition-all duration-150 flex items-center justify-center gap-2" data-action-toast="CBT #142 승인 및 자동 배포가 시작되었습니다." type="button">
+<span class="material-symbols-outlined text-[18px]">rocket_launch</span>
+<span>승인 후 자동 배포</span>
+</button>
+<button class="w-full h-12 rounded-full bg-surface-container-lowest text-on-surface border border-outline-variant font-label-md text-label-md hover:bg-surface-tertiary active:scale-95 transition-all duration-150 flex items-center justify-center" data-action-toast="CBT #142 PR 생성만 승인되었습니다." type="button">
+                  PR 생성만 승인
+                </button>
+<button class="w-full py-2 text-center font-label-md text-label-md text-muted hover:text-on-surface transition-colors" data-action-toast="CBT #142 건이 보류 처리되었습니다." type="button">
+                  보류
+                </button>
+</div>
+</div>
+</div>
+</article>
+</section>
+<!-- Right Briefing Drawer (5 Columns — AIN Talk Executive Stream) -->
+<aside aria-label="AIN Talk 브리핑 드로어" class="lg:col-span-5 bg-surface-container-lowest rounded-xl shadow-sm flex flex-col overflow-hidden">
+<!-- Drawer Header & Room Switcher -->
+<div class="p-6 pb-4 bg-surface-container-lowest">
+<div class="flex items-center justify-between mb-4">
+<div class="flex items-center gap-2.5">
+<h2 class="font-headline text-headline text-on-surface">AIN Talk</h2>
+<span class="w-2 h-2 rounded-full bg-success"></span>
+</div>
+<span class="font-caption text-caption text-muted tabular-nums">실시간 임원 채널</span>
+</div>
+<!-- Horizontal Room Switcher Pills -->
+<div aria-label="AIN Talk 채널 선택" class="flex items-center gap-2 overflow-x-auto pb-1" role="tablist">
+<button aria-selected="true" class="px-3.5 py-1.5 rounded-full bg-primary text-on-primary font-label-md text-label-md whitespace-nowrap transition-all" data-room-tab="" role="tab" type="button">전사</button>
+<button aria-selected="false" class="px-3.5 py-1.5 rounded-full bg-surface-tertiary text-on-surface-variant font-label-md text-label-md hover:text-on-surface whitespace-nowrap transition-all" data-room-tab="" role="tab" type="button">재무</button>
+<button aria-selected="false" class="px-3.5 py-1.5 rounded-full bg-surface-tertiary text-on-surface-variant font-label-md text-label-md hover:text-on-surface whitespace-nowrap transition-all" data-room-tab="" role="tab" type="button">감사</button>
+<button aria-selected="false" class="px-3.5 py-1.5 rounded-full bg-surface-tertiary text-on-surface-variant font-label-md text-label-md hover:text-on-surface whitespace-nowrap transition-all" data-room-tab="" role="tab" type="button">CEO DM</button>
+</div>
+</div>
+<!-- Wide Card-First Executive Briefing Stream -->
+<div class="px-6 py-2 flex flex-col gap-4 max-h-[540px] overflow-y-auto" id="ain-stream">
+<!-- Primary Briefing Card: Anchor · CEO -->
+<article class="bg-atelier-packshot rounded-xl p-5 flex flex-col gap-4">
+<!-- Top Metadata Strip -->
+<div class="flex flex-wrap items-center justify-between gap-2">
+<div class="flex items-center gap-2">
+<span class="font-label-md text-label-md text-on-surface">Anchor · CEO</span>
+<span class="px-2 py-0.5 rounded-md bg-surface-container-lowest text-on-surface font-mono-metric text-mono-metric tabular-nums">지시 #408</span>
+<span class="px-2.5 py-0.5 rounded-full bg-secondary-container text-on-secondary-container font-caption text-caption">Forge · 백엔드</span>
+</div>
+<button class="inline-flex items-center gap-1 font-caption text-caption text-muted hover:text-on-surface transition-colors" data-action-toast="실시간 사옥 내 Forge 자리로 이동합니다." type="button">
+<span>사옥 위치 이동</span>
+<span class="material-symbols-outlined text-[15px]">arrow_forward</span>
+</button>
+</div>
+<!-- Middle Summary & Metric Bar -->
+<div class="flex flex-col gap-3">
+<p class="font-body-md text-body-md text-on-surface">
+                옷장 피드 쿼리 인덱스 최적화 및 Redis 캐시 워밍업 패치가 준비되었습니다.
+              </p>
+<div class="flex items-center justify-between px-3.5 py-2.5 rounded-lg bg-surface-container-lowest">
+<span class="font-caption text-caption text-muted">예상 효과</span>
+<span class="font-label-md text-label-md text-success tabular-nums">목록 응답 속도 38% 개선</span>
+</div>
+</div>
+<!-- Bottom Pinned 50/50 Split Action Pair -->
+<div class="grid grid-cols-2 gap-2.5 pt-1">
+<button class="h-11 rounded-full bg-primary text-on-primary font-label-md text-label-md hover:bg-primary-container active:scale-95 transition-all duration-150" data-action-toast="지시 #408 자동 배포가 승인되었습니다." type="button">
+                자동 배포 승인
+              </button>
+<button class="h-11 rounded-full bg-surface-container-lowest text-on-surface border border-outline-variant font-label-md text-label-md hover:bg-surface-tertiary active:scale-95 transition-all duration-150" data-action-toast="지시 #408 PR만 생성되었습니다." type="button">
+                PR만 생성
+              </button>
+</div>
+</article>
+<!-- Secondary Briefing Card: Ledger · 재무 -->
+<article class="bg-atelier-packshot rounded-xl p-5 flex flex-col gap-3.5">
+<div class="flex items-center justify-between">
+<span class="font-label-md text-label-md text-on-surface">Ledger · 재무</span>
+<span class="px-2.5 py-1 rounded-full bg-info-surface text-info font-caption text-caption">USCPA 마진 점검</span>
+</div>
+<div class="grid grid-cols-3 gap-3">
+<div class="bg-surface-container-lowest rounded-lg p-3 flex flex-col gap-1">
+<span class="font-caption text-caption text-muted">총마진</span>
+<span class="font-headline text-headline text-on-surface tabular-nums">68.4%</span>
+</div>
+<div class="bg-surface-container-lowest rounded-lg p-3 flex flex-col gap-1">
+<span class="font-caption text-caption text-muted">건당 원가</span>
+<span class="font-headline text-headline text-on-surface tabular-nums">₩18</span>
+</div>
+<div class="bg-surface-container-lowest rounded-lg p-3 flex flex-col gap-1">
+<span class="font-caption text-caption text-muted">목표 초과</span>
+<span class="font-headline text-headline text-success tabular-nums">+3.4%p</span>
+</div>
+</div>
+</article>
+</div>
+<!-- Clean Bottom Composer -->
+<div class="p-6 pt-4 mt-2 bg-surface-container-lowest">
+<form class="flex flex-col gap-3" id="ain-composer-form">
+<label class="inline-flex items-center gap-2 cursor-pointer select-none">
+<input class="rounded border-outline-variant text-primary focus:ring-primary h-4 w-4" id="email-sync-checkbox" type="checkbox"/>
+<span class="font-caption text-caption text-on-surface-variant">이메일 승인 동시 발송</span>
+</label>
+<div class="flex items-center gap-2 bg-surface-tertiary rounded-full p-1.5 pl-3">
+<button class="w-8 h-8 rounded-full bg-surface-container-lowest text-on-surface font-label-md text-label-md flex items-center justify-center hover:bg-surface-container transition-colors" id="mention-trigger" title="담당자 멘션" type="button">
+                @
+              </button>
+<input class="flex-1 bg-transparent border-0 focus:ring-0 font-body-md text-body-md text-on-surface placeholder:text-muted px-1" id="ain-input" placeholder="의장님 지시를 입력하세요..." type="text"/>
+<button class="px-5 h-10 rounded-full bg-primary text-on-primary font-label-md text-label-md hover:bg-primary-container active:scale-95 transition-all duration-150" type="submit">
+                전송
+              </button>
+</div>
+</form>
+</div>
+</aside>
+</div>
+</main>
+<!-- Subtle Executive Toast Feedback -->
+<div class="fixed bottom-6 left-1/2 -translate-x-1/2 z-50 px-5 py-3 rounded-full bg-primary text-on-primary font-label-md text-label-md shadow-lg opacity-0 pointer-events-none transition-opacity duration-200 flex items-center gap-2" id="executive-toast">
+<span class="material-symbols-outlined text-[18px] text-success-surface">check_circle</span>
+<span id="executive-toast-text">처리되었습니다.</span>
+</div>
+<script>
+    (function () {
+      const toastEl = document.getElementById('executive-toast');
+      const toastTextEl = document.getElementById('executive-toast-text');
+      let toastTimer = null;
+
+      function showToast(message) {
+        toastTextEl.textContent = message;
+        toastEl.classList.remove('opacity-0');
+        toastEl.classList.add('opacity-100');
+        clearTimeout(toastTimer);
+        toastTimer = setTimeout(() => {
+          toastEl.classList.remove('opacity-100');
+          toastEl.classList.add('opacity-0');
+        }, 2600);
+      }
+
+      document.querySelectorAll('[data-action-toast]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          showToast(btn.getAttribute('data-action-toast'));
+        });
+      });
+
+      const roomTabs = document.querySelectorAll('[data-room-tab]');
+      roomTabs.forEach((tab) => {
+        tab.addEventListener('click', () => {
+          roomTabs.forEach((t) => {
+            t.setAttribute('aria-selected', 'false');
+            t.classList.remove('bg-primary', 'text-on-primary');
+            t.classList.add('bg-surface-tertiary', 'text-on-surface-variant');
+          });
+          tab.setAttribute('aria-selected', 'true');
+          tab.classList.remove('bg-surface-tertiary', 'text-on-surface-variant');
+          tab.classList.add('bg-primary', 'text-on-primary');
+        });
+      });
+
+      const mentionBtn = document.getElementById('mention-trigger');
+      const ainInput = document.getElementById('ain-input');
+      mentionBtn.addEventListener('click', () => {
+        const prefix = ainInput.value && !ainInput.value.endsWith(' ') ? ' @' : '@';
+        ainInput.value += prefix;
+        ainInput.focus();
+      });
+
+      const composerForm = document.getElementById('ain-composer-form');
+      const ainStream = document.getElementById('ain-stream');
+      composerForm.addEventListener('submit', (e) => {
+        e.preventDefault();
+        const text = ainInput.value.trim();
+        if (!text) return;
+
+        const card = document.createElement('article');
+        card.className = 'bg-atelier-packshot rounded-xl p-4 flex flex-col gap-2';
+        card.innerHTML = `
+          <div class="flex items-center justify-between">
+            <span class="font-label-md text-label-md text-on-surface">의장 · Executive</span>
+            <span class="font-caption text-caption text-muted">방금 전</span>
+          </div>
+          <p class="font-body-md text-body-md text-on-surface"></p>
+        `;
+        card.querySelector('p').textContent = text;
+        ainStream.appendChild(card);
+        ainStream.scrollTop = ainStream.scrollHeight;
+        ainInput.value = '';
+        showToast('의장님 지시가 AIN Talk에 전송되었습니다.');
+      });
+    })();
+  </script>
+</body></html>

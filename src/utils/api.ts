@@ -439,7 +439,9 @@ async function rawNetworkFetch(
     ? 120_000
     : normalizedPath === '/auth/onboarding/analyze-photo' ||
         normalizedPath === '/garments/vision-analyze' ||
-        normalizedPath === '/shopping/analyze'
+        normalizedPath === '/shopping/analyze' ||
+        normalizedPath === '/ai/closet-chat' ||
+        normalizedPath === '/ai/closet-chat/stream'
       ? 45_000
       : 15_000;
   const { timeoutMs = defaultTimeoutMs, signal: externalSignal, ...fetchInit } = options;
@@ -596,7 +598,9 @@ export async function apiFetch<T = Record<string, unknown>>(
   const sampleDemo = isSampleDemoMode();
   const isAuthEndpoint = path.startsWith('/auth/');
   const isProfileConfigEndpoint = path.startsWith('/profile/config');
+  const isAiEndpoint = path.startsWith('/ai/');
   const isStatelessCompute =
+    isAiEndpoint ||
     path === '/garments/analyze' ||
     path === '/garments/vision-analyze' ||
     path === '/garments/web-lookup' ||
@@ -826,7 +830,13 @@ export async function apiFetch<T = Record<string, unknown>>(
   }
 
   // Write / Auth / Profile Config operations (POST / PUT / PATCH / DELETE)
-  if (!isAuthEndpoint && !isProfileConfigEndpoint && isBrowserOffline) {
+  if (isAiEndpoint && isBrowserOffline) {
+    throw new ApiError('오프라인 상태에서는 AI 요청을 보낼 수 없습니다.', {
+      status: 0,
+      isBackendUnavailable: true,
+    });
+  }
+  if (!isAuthEndpoint && !isProfileConfigEndpoint && !isAiEndpoint && isBrowserOffline) {
     return coerceApiPayload<T>(
       await applyOptimisticLocalMutation(path, method, options.body, true)
     );
@@ -839,6 +849,9 @@ export async function apiFetch<T = Record<string, unknown>>(
     const data = await rawNetworkFetch(path, options);
     return coerceApiPayload<T>(data);
   } catch (err) {
+    if (isAiEndpoint) {
+      throw err;
+    }
     if (isNetworkOrBackendUnavailable(err)) {
       if (isAuthEndpoint || isProfileConfigEndpoint || path === '/garments/import-samples') {
         const res = await runStandaloneFallback(path, options);

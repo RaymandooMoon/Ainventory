@@ -24,6 +24,7 @@ import {
   X,
 } from 'lucide-react';
 import { CARBON_DOM_CONTRACT } from '../contracts/carbonDesignContract.ts';
+import { applyStudioSlotSwap } from '../services/a2uiDecisionSurfaces.ts';
 import {
   bridgeLegacyPropsToAvatarSpec,
   useAvatarSpec,
@@ -6051,9 +6052,52 @@ export default function OutfitStudioView({
       <OutfitExplanationPopup
         open={explanationPopupOpen}
         data={outfitExplanationData}
+        garments={garments}
+        weather={weather}
         lang={lang === 'en' ? 'en' : 'ko'}
         onClose={() => setExplanationPopupOpen(false)}
         onRestoreOriginal={handleRestoreActiveVariant}
+        onSwapSlotGarment={(slotKey, replacement) => {
+          if (!replacement) return;
+          const wearableOwned = garments.filter((g) => isWearableStudioGarment(g));
+          const precheck = applyStudioSlotSwap(
+            {},
+            slotKey,
+            Number(replacement.id),
+            wearableOwned
+          );
+          if (!precheck.ok || !precheck.swappedGarment) return;
+          const ownedMatch = precheck.swappedGarment;
+          userModifiedSlotsRef.current = true;
+          setUserEditedFromRec(true);
+          setHasExplicitSlotState(true);
+          setActiveRecId(null);
+          triggerHaptic('selection');
+          setSlots((prev) => {
+            const applied = applyStudioSlotSwap(
+              prev,
+              slotKey,
+              Number(ownedMatch.id),
+              wearableOwned
+            );
+            if (!applied.ok) return prev;
+            if (
+              (slotKey === 'top' || slotKey === 'top_mid' || slotKey === 'bottom') &&
+              applied.nextSlots.onepiece &&
+              !isSwimwearGarment(applied.nextSlots.onepiece)
+            ) {
+              return { ...applied.nextSlots, onepiece: null };
+            }
+            return applied.nextSlots;
+          });
+          showToast?.(
+            tx(
+              lang,
+              `${ownedMatch.name}(으)로 바로 교체했어요.`,
+              `Swapped to ${ownedMatch.name_en || ownedMatch.name}.`
+            )
+          );
+        }}
       />
     </section>
   );

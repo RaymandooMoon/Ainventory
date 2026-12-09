@@ -1,165 +1,27 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { ShieldCheck } from 'lucide-react';
+import type { A2uiAgentToRendererMessage } from '../a2ui/index.ts';
+import type { A2uiActionEvent } from '../a2ui/AtelierCatalog.tsx';
+import { AinTalkMessageFeed } from './AinTalkMessageFeed.tsx';
+import {
+  dispatchAinTalkA2uiAction,
+  readAinTalkAttachmentFile,
+  streamAinTalkMessage,
+} from './ainTalkA2uiActions.ts';
+import {
+  AIN_TALK_ROOMS,
+  LAST_READ_STORAGE_KEY,
+  QUICK_MENTIONS,
+  buildAinTalkMessagesByRoom,
+  formatUnreadBadge,
+  readInitialLastReadMap,
+  type AinTalkRoomId,
+  type AinTalkRoomMeta,
+  type AinTalkServerMessage,
+} from './ainTalkTypes.ts';
 import type { DevHqLocale, DevHqSkinMode, SimDialogueEntry } from './devHqTypes';
-import { getPortraitUrl } from './officeStageAssets';
 
-export type AinTalkRoomId =
-  | 'all-hands'
-  | 'product'
-  | 'design'
-  | 'finance'
-  | 'audit'
-  | 'ceo-dm';
-
-export interface AinTalkServerMessage {
-  id: number;
-  roomId: AinTalkRoomId;
-  senderId: string;
-  senderName: string;
-  senderRoleKo: string;
-  senderKind: 'chairman' | 'employee' | 'system';
-  recipientId: string | null;
-  bodyKo: string;
-  bodyEn: string;
-  isPrivate: boolean;
-  attachmentUrl?: string | null;
-  attachmentName?: string | null;
-  attachmentMime?: string | null;
-  createdAtMs: number;
-  createdAt?: string;
-}
-
-interface AinTalkRoomMeta {
-  id: AinTalkRoomId;
-  badge: string;
-  titleKo: string;
-  titleEn: string;
-  membersCount: number;
-  isPrivate: boolean;
-  seedKo: string;
-  seedEn: string;
-  seedSender: string;
-  seedSenderId: string;
-  seedRoleKo: string;
-}
-
-const AIN_TALK_ROOMS: ReadonlyArray<AinTalkRoomMeta> = [
-  {
-    id: 'all-hands',
-    badge: '전사',
-    titleKo: '전사 라운지',
-    titleEn: 'All-Hands Lounge',
-    membersCount: 16,
-    isPrivate: false,
-    seedKo: '안녕하세요, 전 임직원 16명 접속 중입니다. 새 업무나 배포가 시작되면 이곳에 바로 공유됩니다.',
-    seedEn: 'All 16 staff are online. Live deploys, reviews, and cross-team syncs appear here.',
-    seedSender: 'Anchor',
-    seedSenderId: 'exec-ceo',
-    seedRoleKo: 'CEO',
-  },
-  {
-    id: 'product',
-    badge: '개발',
-    titleKo: '프로덕트 · 개발',
-    titleEn: 'Product & Eng',
-    membersCount: 6,
-    isPrivate: false,
-    seedKo: '3D 피팅 스튜디오, API, CI/CD 배포 현황을 실시간으로 조율하는 방입니다.',
-    seedEn: 'Live sync room for 3D fitting studio, backend APIs, and CI/CD.',
-    seedSender: 'Forge',
-    seedSenderId: 'exec-cto',
-    seedRoleKo: 'CTO',
-  },
-  {
-    id: 'design',
-    badge: '시안',
-    titleKo: '디자인 스튜디오',
-    titleEn: 'Design Studio',
-    membersCount: 3,
-    isPrivate: false,
-    seedKo: 'Stitch 시안, Apple HIG 무채색 레이아웃, 카피 교정 내용을 공유합니다.',
-    seedEn: 'Sharing Stitch mockups, Apple HIG layouts, and copy polish.',
-    seedSender: 'Prism',
-    seedSenderId: 'dept-cto-stitch',
-    seedRoleKo: '디자인',
-  },
-  {
-    id: 'finance',
-    badge: '재무',
-    titleKo: '경영 · 재무',
-    titleEn: 'Finance & Growth',
-    membersCount: 5,
-    isPrivate: true,
-    seedKo: 'USCPA 65% 공헌이익 방어선과 구독 수익 지표를 관리하는 비공개 방입니다.',
-    seedEn: 'Private room for USCPA 65% gross margin guard and subscription metrics.',
-    seedSender: 'Ledger',
-    seedSenderId: 'dept-ceo-finance',
-    seedRoleKo: '재무',
-  },
-  {
-    id: 'audit',
-    badge: '감찰',
-    titleKo: '인사 · 감찰',
-    titleEn: 'ARO Audit',
-    membersCount: 4,
-    isPrivate: true,
-    seedKo: '전 임직원 품질 감사, 칭찬(Kudos), 프라이버시 준수 여부를 점검합니다.',
-    seedEn: 'Private room for ARO audits, Kudos awards, and privacy compliance.',
-    seedSender: 'Mirror',
-    seedSenderId: 'exec-aro',
-    seedRoleKo: 'ARO',
-  },
-  {
-    id: 'ceo-dm',
-    badge: '1:1',
-    titleKo: 'CEO 1:1 직보',
-    titleEn: 'CEO Direct 1:1',
-    membersCount: 2,
-    isPrivate: true,
-    seedKo: '의장님, 언제든 편하게 지시해 주세요. 확인 즉시 담당 부서에 전달해 실행하겠습니다.',
-    seedEn: 'Chairman, message me anytime for direct execution and reporting.',
-    seedSender: 'Anchor',
-    seedSenderId: 'exec-ceo',
-    seedRoleKo: 'CEO',
-  },
-];
-
-const QUICK_MENTIONS = ['Anchor', 'Forge', 'Mirror', 'Prism', 'Canvas', 'Voxel', 'Ledger'];
-
-function mapSimDialogueToRoom(entry: SimDialogueEntry): AinTalkRoomId {
-  if (entry.channel === 'CHAIRMAN') return 'ceo-dm';
-  if (entry.fromId === 'dept-cto-stitch' || entry.toId === 'dept-cto-stitch') return 'design';
-  if (entry.fromId.startsWith('dept-cto-') || entry.fromId === 'exec-cto') return 'product';
-  if (entry.fromId.startsWith('dept-aro-') || entry.fromId === 'exec-aro') return 'audit';
-  if (entry.fromId.startsWith('dept-ceo-')) return 'finance';
-  return 'all-hands';
-}
-
-function formatClock(ms: number): string {
-  try {
-    const d = new Date(ms);
-    const h = String(d.getHours()).padStart(2, '0');
-    const m = String(d.getMinutes()).padStart(2, '0');
-    return `${h}:${m}`;
-  } catch {
-    return 'LIVE';
-  }
-}
-
-interface UnifiedChatMessage {
-  key: string;
-  roomId: AinTalkRoomId;
-  senderId: string;
-  senderName: string;
-  senderRoleKo: string;
-  isMe: boolean;
-  bodyKo: string;
-  bodyEn: string;
-  attachmentUrl?: string | null;
-  attachmentName?: string | null;
-  attachmentMime?: string | null;
-  timeLabel: string;
-  sortMs: number;
-}
+export type { AinTalkRoomId, AinTalkServerMessage };
 
 export interface AinTalkWidgetProps {
   open: boolean;
@@ -173,29 +35,6 @@ export interface AinTalkWidgetProps {
   onFocusActor: (actorId: string) => void;
   onRequestChairmanLogin: () => void;
   onChairmanMessageSent?: (roomId: AinTalkRoomId, text: string) => void;
-}
-
-const LAST_READ_STORAGE_KEY = 'devhq_aintalk_last_read_v1';
-
-function readInitialLastReadMap(): Partial<Record<AinTalkRoomId, number>> {
-  try {
-    const raw = window.localStorage.getItem(LAST_READ_STORAGE_KEY);
-    if (!raw) return {};
-    const parsed = JSON.parse(raw) as Record<string, unknown>;
-    const out: Partial<Record<AinTalkRoomId, number>> = {};
-    for (const r of AIN_TALK_ROOMS) {
-      const val = Number(parsed[r.id]);
-      if (Number.isFinite(val) && val > 0) out[r.id] = val;
-    }
-    return out;
-  } catch {
-    return {};
-  }
-}
-
-function formatUnreadBadge(count: number): string {
-  if (count <= 0) return '';
-  return count > 99 ? '99+' : String(count);
 }
 
 export const AinTalkWidget: React.FC<AinTalkWidgetProps> = ({
@@ -221,6 +60,8 @@ export const AinTalkWidget: React.FC<AinTalkWidgetProps> = ({
   const [draft, setDraft] = useState('');
   const [mentionOpen, setMentionOpen] = useState(false);
   const [sending, setSending] = useState(false);
+  const [streamingText, setStreamingText] = useState('');
+  const [streamingA2ui, setStreamingA2ui] = useState<A2uiAgentToRendererMessage[]>([]);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [requestApprovalEmail, setRequestApprovalEmail] = useState<boolean>(true);
   const [approvalNotice, setApprovalNotice] = useState<string | null>(null);
@@ -240,185 +81,66 @@ export const AinTalkWidget: React.FC<AinTalkWidgetProps> = ({
   } | null>(null);
   const feedEndRef = useRef<HTMLDivElement | null>(null);
 
+  const loadMessages = useCallback(async () => {
+    try {
+      const headers: Record<string, string> = { Accept: 'application/json' };
+      if (chairmanToken) headers['X-Chairman-Token'] = chairmanToken;
+      const res = await fetch('/api/dev-hq/ain-talk/messages', {
+        credentials: 'include',
+        headers,
+      });
+      if (!res.ok) return;
+      const data = (await res.json()) as { ok?: boolean; messages?: AinTalkServerMessage[] };
+      if (data.ok && Array.isArray(data.messages)) {
+        setServerMessages(data.messages);
+      }
+    } catch {
+      // Keep local sim messages if offline
+    }
+  }, [chairmanToken]);
+
   // Poll server messages even while closed so the bottom-right FAB unread badge stays live
   useEffect(() => {
-    let cancelled = false;
-
-    const loadMessages = async () => {
-      try {
-        const headers: Record<string, string> = { Accept: 'application/json' };
-        if (chairmanToken) headers['X-Chairman-Token'] = chairmanToken;
-        const res = await fetch('/api/dev-hq/ain-talk/messages', {
-          credentials: 'include',
-          headers,
-        });
-        if (!res.ok) return;
-        const data = (await res.json()) as { ok?: boolean; messages?: AinTalkServerMessage[] };
-        if (!cancelled && data.ok && Array.isArray(data.messages)) {
-          setServerMessages(data.messages);
-        }
-      } catch {
-        // Keep local sim messages if offline
-      }
-    };
-
     void loadMessages();
-    const timer = window.setInterval(loadMessages, open ? 6000 : 12000);
+    const timer = window.setInterval(() => void loadMessages(), open ? 6000 : 12000);
     return () => {
-      cancelled = true;
       window.clearInterval(timer);
     };
-  }, [open, chairmanAuthenticated, chairmanToken]);
+  }, [open, chairmanAuthenticated, loadMessages]);
 
-  const messagesByRoom = useMemo(() => {
-    const map: Record<AinTalkRoomId, UnifiedChatMessage[]> = {
-      'all-hands': [],
-      product: [],
-      design: [],
-      finance: [],
-      audit: [],
-      'ceo-dm': [],
-    };
-
-    for (const room of AIN_TALK_ROOMS) {
-      map[room.id].push({
-        key: `seed-${room.id}`,
-        roomId: room.id,
-        senderId: room.seedSenderId,
-        senderName: room.seedSender,
-        senderRoleKo: room.seedRoleKo,
-        isMe: false,
-        bodyKo: room.seedKo,
-        bodyEn: room.seedEn,
-        timeLabel: 'LIVE',
-        sortMs: 1,
-      });
-    }
-
-    // Seed multi-employee cross-team pulse in All-Hands Lounge so every wing is represented
-    map['all-hands'].push(
-      {
-        key: 'seed-all-forge',
-        roomId: 'all-hands',
-        senderId: 'exec-cto',
-        senderName: 'Forge',
-        senderRoleKo: 'CTO',
-        isMe: false,
-        bodyKo: '프로덕트 6개 부서 스튜디오·API 빌드와 실시간 텔레메트리 정상 가동 중입니다.',
-        bodyEn: 'All 6 CTO product teams are online with live telemetry and green builds.',
-        timeLabel: 'LIVE',
-        sortMs: 2,
-      },
-      {
-        key: 'seed-all-prism',
-        roomId: 'all-hands',
-        senderId: 'dept-cto-stitch',
-        senderName: 'Prism',
-        senderRoleKo: '디자인',
-        isMe: false,
-        bodyKo: '디자인 스튜디오에서 Apple HIG 다크모드·투명도 UI 가독성 점검을 완료했습니다.',
-        bodyEn: 'Design Studio wrapped the Apple HIG dark mode and opacity contrast polish.',
-        timeLabel: 'LIVE',
-        sortMs: 3,
-      },
-      {
-        key: 'seed-all-mirror',
-        roomId: 'all-hands',
-        senderId: 'exec-aro',
-        senderName: 'Mirror',
-        senderRoleKo: 'ARO',
-        isMe: false,
-        bodyKo: '인사·감찰실은 전 부서 품질 감사와 CISA 이중 보안 정책을 상시 모니터링합니다.',
-        bodyEn: 'ARO Audit is continuously monitoring quality gates and CISA dual-tier access.',
-        timeLabel: 'LIVE',
-        sortMs: 4,
-      }
-    );
-
-    for (const entry of simDialogues) {
-      const targetRoom = mapSimDialogueToRoom(entry);
-      const isPrivateRoom =
-        targetRoom === 'finance' || targetRoom === 'audit' || targetRoom === 'ceo-dm';
-      if (isPrivateRoom && !chairmanAuthenticated) {
-        continue;
-      }
-      const msg: UnifiedChatMessage = {
-        key: `sim-${entry.id}`,
-        roomId: targetRoom,
-        senderId: entry.fromId,
-        senderName: entry.fromName,
-        senderRoleKo: entry.fromRoleKo,
-        isMe: entry.fromId === 'chairman',
-        bodyKo: entry.messageKo,
-        bodyEn: entry.messageEn,
-        timeLabel: entry.timeLabel,
-        sortMs: 1000 + entry.id,
-      };
-      map[targetRoom].push(msg);
-
-      // Also stream all non-private employee dialogues into All-Hands Lounge so every staff member is visible
-      if (!isPrivateRoom && targetRoom !== 'all-hands') {
-        map['all-hands'].push({
-          ...msg,
-          key: `sim-all-${entry.id}`,
-          roomId: 'all-hands',
-        });
-      }
-    }
-
-    for (const srv of serverMessages) {
-      if (!map[srv.roomId]) continue;
-      const srvMsg: UnifiedChatMessage = {
-        key: `srv-${srv.id}`,
-        roomId: srv.roomId,
-        senderId: srv.senderId,
-        senderName: srv.senderName,
-        senderRoleKo: srv.senderRoleKo,
-        isMe: srv.senderKind === 'chairman',
-        bodyKo: srv.bodyKo,
-        bodyEn: srv.bodyEn,
-        attachmentUrl: srv.attachmentUrl || null,
-        attachmentName: srv.attachmentName || null,
-        attachmentMime: srv.attachmentMime || null,
-        timeLabel: formatClock(srv.createdAtMs || Date.now()),
-        sortMs: srv.createdAtMs || Date.now(),
-      };
-      map[srv.roomId].push(srvMsg);
-
-      if (!srv.isPrivate && srv.roomId !== 'all-hands') {
-        map['all-hands'].push({
-          ...srvMsg,
-          key: `srv-all-${srv.id}`,
-          roomId: 'all-hands',
-        });
-      }
-    }
-
-    for (const room of AIN_TALK_ROOMS) {
-      map[room.id].sort((a, b) => a.sortMs - b.sortMs);
-    }
-    return map;
-  }, [simDialogues, serverMessages, chairmanAuthenticated]);
+  const messagesByRoom = useMemo(
+    () =>
+      buildAinTalkMessagesByRoom({
+        simDialogues,
+        serverMessages,
+        chairmanAuthenticated,
+        locale,
+      }),
+    [simDialogues, serverMessages, chairmanAuthenticated, locale]
+  );
 
   const activeRoomMeta =
     AIN_TALK_ROOMS.find((r) => r.id === activeRoomId) || AIN_TALK_ROOMS[0];
   const activeMessages = messagesByRoom[activeRoomId] || [];
 
-  const markRoomRead = (roomId: AinTalkRoomId) => {
-    const msgs = messagesByRoom[roomId] || [];
-    const maxSortMs = msgs.reduce((acc, m) => (m.sortMs > acc ? m.sortMs : acc), 0);
-    const stamp = Math.max(maxSortMs, Date.now());
-    setLastReadMap((prev) => {
-      if ((prev[roomId] || 0) >= stamp) return prev;
-      const next = { ...prev, [roomId]: stamp };
-      try {
-        window.localStorage.setItem(LAST_READ_STORAGE_KEY, JSON.stringify(next));
-      } catch {
-        // Ignore storage errors
-      }
-      return next;
-    });
-  };
+  const markRoomRead = useCallback(
+    (roomId: AinTalkRoomId) => {
+      const msgs = messagesByRoom[roomId] || [];
+      const maxSortMs = msgs.reduce((acc, m) => (m.sortMs > acc ? m.sortMs : acc), 0);
+      const stamp = Math.max(maxSortMs, Date.now());
+      setLastReadMap((prev) => {
+        if ((prev[roomId] || 0) >= stamp) return prev;
+        const next = { ...prev, [roomId]: stamp };
+        try {
+          window.localStorage.setItem(LAST_READ_STORAGE_KEY, JSON.stringify(next));
+        } catch {
+          // Ignore storage errors
+        }
+        return next;
+      });
+    },
+    [messagesByRoom]
+  );
 
   const unreadByRoom = useMemo(() => {
     const counts: Record<AinTalkRoomId, number> = {
@@ -441,8 +163,7 @@ export const AinTalkWidget: React.FC<AinTalkWidgetProps> = ({
   }, [messagesByRoom, lastReadMap, chairmanAuthenticated]);
 
   const totalUnread = useMemo(
-    () =>
-      Object.values(unreadByRoom).reduce((sum, n) => sum + n, 0),
+    () => Object.values(unreadByRoom).reduce((sum, n) => sum + n, 0),
     [unreadByRoom]
   );
 
@@ -451,7 +172,127 @@ export const AinTalkWidget: React.FC<AinTalkWidgetProps> = ({
       markRoomRead(activeRoomId);
       feedEndRef.current?.scrollIntoView({ behavior: 'smooth' });
     }
-  }, [open, view, activeRoomId, activeMessages.length]);
+  }, [open, view, activeRoomId, activeMessages.length, streamingText, markRoomRead]);
+
+  const streamAbortRef = useRef<AbortController | null>(null);
+
+  useEffect(() => {
+    return () => {
+      streamAbortRef.current?.abort();
+    };
+  }, []);
+
+  const showNotice = useCallback((msg: string) => {
+    setApprovalNotice(msg);
+    window.setTimeout(() => setApprovalNotice(null), 5000);
+  }, []);
+
+  const submitMessageText = useCallback(
+    async (text: string, attachmentOverride?: { url: string; name: string; mime: string } | null) => {
+      const cleanText = text.trim();
+      const activeAttachment = attachmentOverride === undefined ? pendingAttachment : attachmentOverride;
+      if ((!cleanText && !activeAttachment) || sending) return;
+      if (!chairmanAuthenticated) {
+        onRequestChairmanLogin();
+        return;
+      }
+
+      streamAbortRef.current?.abort();
+      const controller = new AbortController();
+      streamAbortRef.current = controller;
+
+      setSending(true);
+      setErrorMsg(null);
+      setStreamingText('');
+      setStreamingA2ui([]);
+
+      try {
+        const outcome = await streamAinTalkMessage({
+          roomId: activeRoomId,
+          body: cleanText,
+          requestApprovalEmail,
+          attachmentUrl: activeAttachment?.url || null,
+          attachmentName: activeAttachment?.name || null,
+          attachmentMime: activeAttachment?.mime || null,
+          lang: locale,
+          chairmanToken,
+          signal: controller.signal,
+          onTextDelta: (acc) => setStreamingText(acc),
+          onA2uiMessage: (msg) => setStreamingA2ui((prev) => [...prev, msg]),
+        });
+
+        if (controller.signal.aborted) return;
+        if (!outcome.ok) {
+          setErrorMsg(outcome.error || (isKo ? '전송에 실패했습니다.' : 'Failed to send.'));
+        } else {
+          setDraft('');
+          setPendingAttachment(null);
+          setMentionOpen(false);
+          if (outcome.approvalEmailSent) {
+            showNotice(isKo ? '✓ 1클릭 승인 이메일 발송 완료' : '✓ 1-click approval email sent');
+          }
+          const appended: AinTalkServerMessage[] = [];
+          if (outcome.message) appended.push(outcome.message);
+          if (outcome.reply) appended.push(outcome.reply);
+          if (appended.length > 0) {
+            setServerMessages((prev) => [...prev, ...appended]);
+          }
+          onChairmanMessageSent?.(activeRoomId, cleanText || `[첨부] ${activeAttachment?.name || ''}`);
+        }
+      } catch {
+        if (!controller.signal.aborted) {
+          setErrorMsg(isKo ? '네트워크 오류가 발생했습니다.' : 'Network error.');
+        }
+      } finally {
+        if (streamAbortRef.current === controller) {
+          streamAbortRef.current = null;
+        }
+        setSending(false);
+        setStreamingText('');
+        setStreamingA2ui([]);
+      }
+    },
+    [
+      pendingAttachment,
+      sending,
+      chairmanAuthenticated,
+      onRequestChairmanLogin,
+      activeRoomId,
+      requestApprovalEmail,
+      locale,
+      chairmanToken,
+      isKo,
+      showNotice,
+      onChairmanMessageSent,
+    ]
+  );
+
+  const handleA2uiAction = useCallback(
+    async (event: A2uiActionEvent) => {
+      setErrorMsg(null);
+      return dispatchAinTalkA2uiAction(event, {
+        locale,
+        chairmanAuthenticated,
+        chairmanToken,
+        onFocusActor,
+        onRequestChairmanLogin,
+        onSendQuickPrompt: (prompt) => submitMessageText(prompt, null),
+        onRefreshMessages: loadMessages,
+        onNotify: showNotice,
+        onError: (msg) => setErrorMsg(msg),
+      });
+    },
+    [
+      locale,
+      chairmanAuthenticated,
+      chairmanToken,
+      onFocusActor,
+      onRequestChairmanLogin,
+      submitMessageText,
+      loadMessages,
+      showNotice,
+    ]
+  );
 
   const handleSheetGrabPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
     if (e.button !== 0 && e.pointerType === 'mouse') return;
@@ -488,13 +329,11 @@ export const AinTalkWidget: React.FC<AinTalkWidgetProps> = ({
       // Ignore release errors
     }
 
-    // Dragging down below 30vh or a strong downward swipe collapses right back into the floating icon
     if (sheetHeightVh <= 30 || (drag.lastDeltaY > 120 && sheetHeightVh < 52)) {
       setSheetHeightVh(68);
       onClose();
       return;
     }
-    // Snap cleanly to full-top when dragged near the top
     if (sheetHeightVh >= 86) {
       setSheetHeightVh(98);
     }
@@ -540,7 +379,10 @@ export const AinTalkWidget: React.FC<AinTalkWidgetProps> = ({
         </svg>
         <span className="devhq-aintalk-fab-label">AIN Talk</span>
         {badgeText && (
-          <span className="devhq-aintalk-unread-badge devhq-aintalk-unread-badge--fab" data-devhq-aintalk-unread="true">
+          <span
+            className="devhq-aintalk-unread-badge devhq-aintalk-unread-badge--fab"
+            data-devhq-aintalk-unread="true"
+          >
             {badgeText}
           </span>
         )}
@@ -564,124 +406,21 @@ export const AinTalkWidget: React.FC<AinTalkWidgetProps> = ({
     e.target.value = '';
     if (!file) return;
     setErrorMsg(null);
-    try {
-      if (file.type.startsWith('image/')) {
-        const dataUrl = await new Promise<string>((resolve, reject) => {
-          const reader = new FileReader();
-          reader.onload = () => {
-            const img = new Image();
-            img.onload = () => {
-              const maxDim = 960;
-              const scale = Math.min(1, maxDim / Math.max(img.width || 1, img.height || 1));
-              const w = Math.max(1, Math.round(img.width * scale));
-              const h = Math.max(1, Math.round(img.height * scale));
-              const canvas = document.createElement('canvas');
-              canvas.width = w;
-              canvas.height = h;
-              const ctx = canvas.getContext('2d');
-              if (!ctx) {
-                reject(new Error('Canvas unavailable'));
-                return;
-              }
-              ctx.drawImage(img, 0, 0, w, h);
-              const webp = canvas.toDataURL('image/webp', 0.8);
-              resolve(webp.startsWith('data:image/webp') ? webp : canvas.toDataURL('image/jpeg', 0.82));
-            };
-            img.onerror = () => reject(new Error('Image decode error'));
-            img.src = String(reader.result || '');
-          };
-          reader.onerror = () => reject(new Error('File read error'));
-          reader.readAsDataURL(file);
-        });
-        if (dataUrl.length > 650_000) {
-          setErrorMsg(isKo ? '이미지 크기가 너무 큽니다. 더 작은 이미지를 선택해 주세요.' : 'Image is too large.');
-          return;
-        }
-        setPendingAttachment({ url: dataUrl, name: file.name, mime: file.type || 'image/webp' });
-        return;
-      }
-
-      if (file.size > 380_000) {
-        setErrorMsg(isKo ? '첨부 파일은 380KB 이하만 지원합니다.' : 'Attachments must be under 380KB.');
-        return;
-      }
-      const dataUrl = await new Promise<string>((resolve, reject) => {
-        const reader = new FileReader();
-        reader.onload = () => resolve(String(reader.result || ''));
-        reader.onerror = () => reject(new Error('File read error'));
-        reader.readAsDataURL(file);
-      });
-      setPendingAttachment({
-        url: dataUrl,
-        name: file.name,
-        mime: file.type || 'application/octet-stream',
-      });
-    } catch {
-      setErrorMsg(isKo ? '첨부 파일을 읽지 못했습니다.' : 'Failed to read attachment.');
+    const result = await readAinTalkAttachmentFile(file, isKo);
+    if (!result.ok) {
+      setErrorMsg(result.error);
+      return;
     }
+    setPendingAttachment({
+      url: result.attachment.url,
+      name: result.attachment.name,
+      mime: result.attachment.mime,
+    });
   };
 
   const handleSend = async (e: React.FormEvent) => {
     e.preventDefault();
-    const text = draft.trim();
-    if ((!text && !pendingAttachment) || sending) return;
-    if (!chairmanAuthenticated) {
-      onRequestChairmanLogin();
-      return;
-    }
-    setSending(true);
-    setErrorMsg(null);
-    try {
-      const headers: Record<string, string> = {
-        'Content-Type': 'application/json',
-        Accept: 'application/json',
-      };
-      if (chairmanToken) headers['X-Chairman-Token'] = chairmanToken;
-      const res = await fetch('/api/dev-hq/ain-talk/messages', {
-        method: 'POST',
-        credentials: 'include',
-        headers,
-        body: JSON.stringify({
-          roomId: activeRoomId,
-          body: text,
-          requestApprovalEmail,
-          attachmentUrl: pendingAttachment?.url || null,
-          attachmentName: pendingAttachment?.name || null,
-          attachmentMime: pendingAttachment?.mime || null,
-        }),
-      });
-      const data = (await res.json()) as {
-        ok?: boolean;
-        error?: string;
-        approvalEmailSent?: boolean;
-        message?: AinTalkServerMessage;
-        reply?: AinTalkServerMessage;
-      };
-      if (!res.ok || !data.ok) {
-        setErrorMsg(data.error || (isKo ? '전송에 실패했습니다.' : 'Failed to send.'));
-      } else {
-        setDraft('');
-        setPendingAttachment(null);
-        setMentionOpen(false);
-        if (data.approvalEmailSent) {
-          setApprovalNotice(
-            isKo ? '✓ 1클릭 승인 이메일 발송 완료' : '✓ 1-click approval email sent'
-          );
-          window.setTimeout(() => setApprovalNotice(null), 5000);
-        }
-        const appended: AinTalkServerMessage[] = [];
-        if (data.message) appended.push(data.message);
-        if (data.reply) appended.push(data.reply);
-        if (appended.length > 0) {
-          setServerMessages((prev) => [...prev, ...appended]);
-        }
-        onChairmanMessageSent?.(activeRoomId, text || `[첨부] ${pendingAttachment?.name || ''}`);
-      }
-    } catch {
-      setErrorMsg(isKo ? '네트워크 오류가 발생했습니다.' : 'Network error.');
-    } finally {
-      setSending(false);
-    }
+    await submitMessageText(draft);
   };
 
   const isFullExpanded = sheetHeightVh >= 92;
@@ -697,7 +436,6 @@ export const AinTalkWidget: React.FC<AinTalkWidgetProps> = ({
       aria-label="AIN Talk"
       style={{ height: `${sheetHeightVh}dvh` }}
     >
-      {/* Top Draggable Handle Bar: pull up to top of screen, pull down to minimize to icon */}
       <div
         className="devhq-aintalk-grab-bar devhq-aintalk-grab-bar--top"
         data-devhq-aintalk-grab-top="true"
@@ -713,7 +451,7 @@ export const AinTalkWidget: React.FC<AinTalkWidgetProps> = ({
         <span className="devhq-aintalk-grab-pill" aria-hidden="true" />
       </div>
 
-      {/* Header */}
+      {/* Header (Variant A: Room Title + CISA Tier Verification Pill) */}
       <div className="devhq-aintalk-head">
         <div className="devhq-aintalk-head-left">
           {view === 'chat' && (
@@ -745,6 +483,21 @@ export const AinTalkWidget: React.FC<AinTalkWidgetProps> = ({
                   : `${activeRoomMeta.membersCount} members`}
             </span>
           </div>
+          <span
+            className={`devhq-aintalk-tier-badge${chairmanAuthenticated ? '' : ' is-public'}`}
+            data-devhq-aintalk-tier={chairmanAuthenticated ? 'chairman' : 'public_investor'}
+          >
+            <ShieldCheck size={11} aria-hidden="true" />
+            <span>
+              {chairmanAuthenticated
+                ? isKo
+                  ? '의장 인증됨'
+                  : 'Chairman'
+                : isKo
+                  ? '공개 열람'
+                  : 'Public'}
+            </span>
+          </span>
         </div>
         <div className="devhq-aintalk-head-actions">
           <button
@@ -775,7 +528,7 @@ export const AinTalkWidget: React.FC<AinTalkWidgetProps> = ({
         </div>
       </div>
 
-      {/* Screen 1: KakaoTalk-Style Room List */}
+      {/* Screen 1: Room List */}
       {view === 'list' ? (
         <div className="devhq-aintalk-room-list" role="list">
           {AIN_TALK_ROOMS.map((room) => {
@@ -828,68 +581,19 @@ export const AinTalkWidget: React.FC<AinTalkWidgetProps> = ({
           })}
         </div>
       ) : (
-        /* Screen 2: Inside Chatroom */
+        /* Screen 2: Inside Chatroom with Inline A2UI 1.0 Surfaces */
         <>
-          <div className="devhq-aintalk-feed">
-            {activeMessages.map((msg) => (
-              <div
-                key={msg.key}
-                className={`devhq-aintalk-msg ${msg.isMe ? 'is-me' : ''}`}
-              >
-                {!msg.isMe && (
-                  <button
-                    type="button"
-                    className="devhq-aintalk-avatar-btn"
-                    title={msg.senderName}
-                    onClick={() => onFocusActor(msg.senderId)}
-                  >
-                    <img
-                      src={getPortraitUrl(msg.senderName, skin)}
-                      alt={msg.senderName}
-                      className="devhq-aintalk-avatar-img"
-                    />
-                  </button>
-                )}
-                <div className="devhq-aintalk-bubble-col">
-                  {!msg.isMe && (
-                    <button
-                      type="button"
-                      className="devhq-aintalk-sender"
-                      onClick={() => onFocusActor(msg.senderId)}
-                    >
-                      {msg.senderName}
-                      {msg.senderRoleKo ? ` · ${msg.senderRoleKo}` : ''}
-                    </button>
-                  )}
-                  <div className="devhq-aintalk-bubble-row">
-                    <div className="devhq-aintalk-bubble">
-                      <div>{isKo ? msg.bodyKo : msg.bodyEn}</div>
-                      {msg.attachmentUrl && msg.attachmentUrl.startsWith('data:image/') && (
-                        <a href={msg.attachmentUrl} target="_blank" rel="noreferrer">
-                          <img
-                            src={msg.attachmentUrl}
-                            alt={msg.attachmentName || 'attachment'}
-                            className="devhq-aintalk-attach-img"
-                          />
-                        </a>
-                      )}
-                      {msg.attachmentUrl && !msg.attachmentUrl.startsWith('data:image/') && (
-                        <a
-                          href={msg.attachmentUrl}
-                          download={msg.attachmentName || 'attachment'}
-                          className="devhq-aintalk-attach-file"
-                        >
-                          📎 {msg.attachmentName || 'attachment'}
-                        </a>
-                      )}
-                    </div>
-                    <span className="devhq-aintalk-time">{msg.timeLabel}</span>
-                  </div>
-                </div>
-              </div>
-            ))}
-            <div ref={feedEndRef} />
-          </div>
+          <AinTalkMessageFeed
+            messages={activeMessages}
+            locale={locale}
+            skin={skin}
+            sending={sending}
+            streamingText={streamingText}
+            streamingA2ui={streamingA2ui}
+            feedEndRef={feedEndRef}
+            onFocusActor={onFocusActor}
+            onA2uiAction={handleA2uiAction}
+          />
 
           {errorMsg && (
             <div className="devhq-aintalk-error" role="alert">
@@ -1018,7 +722,7 @@ export const AinTalkWidget: React.FC<AinTalkWidgetProps> = ({
           )}
         </>
       )}
-      {/* Bottom Draggable Handle Bar: pull down to minimize back into floating icon */}
+
       <div
         className="devhq-aintalk-grab-bar devhq-aintalk-grab-bar--bottom"
         data-devhq-aintalk-grab-bottom="true"

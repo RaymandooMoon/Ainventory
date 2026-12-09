@@ -265,6 +265,10 @@
   gap: 20px;
 }
 
+.store-check-body > * {
+  flex-shrink: 0;
+}
+
 /* Step 1: 1-Photo Quick Capture */
 .store-check-capture-card {
   display: flex;

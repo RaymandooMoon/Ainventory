@@ -10,6 +10,7 @@ import {
   SlidersHorizontal,
   X,
 } from 'lucide-react';
+import type { A2uiAgentToRendererMessage } from '../a2ui/a2uiTypes.ts';
 import type { GarmentRecord, WardrobeCategoryKey } from '../contracts/carbonDesignContract.ts';
 import {
   prepareUploadPreview,
@@ -21,6 +22,7 @@ import { apiFetch, isSiteDemoUser } from '../utils/api.ts';
 import { localizeApiMessage, localizeGarmentName, tx } from '../utils/i18n.ts';
 import { triggerHaptic, withPublicBaseUrl } from '../utils/nativeBridge.ts';
 import { trackProductEvent } from '../utils/productTelemetry.ts';
+import StoreQuickCheckA2uiAccordion from './shopping/StoreQuickCheckA2uiAccordion.tsx';
 import './StoreQuickCheckModal.css';
 
 export interface StoreQuickCheckUser {
@@ -80,6 +82,7 @@ export interface ShoppingAnalyzeResponse {
     image_url?: string;
   };
   analysis?: ShoppingAnalysisPayload;
+  a2uiMessages?: A2uiAgentToRendererMessage[];
 }
 
 export interface ShoppingHistoryItem {
@@ -403,6 +406,7 @@ export default function StoreQuickCheckModal({
   const [analyzeStatusText, setAnalyzeStatusText] = useState<string>('');
   const [errorText, setErrorText] = useState<string>('');
   const [result, setResult] = useState<ShoppingAnalyzeResponse | null>(null);
+  const [selectedPairingIdx, setSelectedPairingIdx] = useState<number>(0);
   const [adjustOpen, setAdjustOpen] = useState<boolean>(false);
   const [decisionBusy, setDecisionBusy] = useState<'skip' | 'bought' | null>(null);
   const [decisionStatus, setDecisionStatus] = useState<{
@@ -470,6 +474,7 @@ export default function StoreQuickCheckModal({
     setPhotoPreview('');
     setProcessedImage('');
     setResult(null);
+    setSelectedPairingIdx(0);
     setErrorText('');
     setAdjustOpen(false);
     setDecisionStatus(null);
@@ -501,15 +506,17 @@ export default function StoreQuickCheckModal({
           color_hex: params.colorHex,
           price: params.price,
           image_data: params.imageData,
+          lang: lang === 'en' ? 'en' : 'ko',
         }),
       });
       if (!mountedRef.current || runIdRef.current !== params.runId) return;
       setResult(res);
+      setSelectedPairingIdx(0);
       setDecisionStatus(null);
       setAdjustOpen(false);
       triggerHaptic('medium');
     },
-    [isMemberAccount, targetRealCloset]
+    [isMemberAccount, lang, targetRealCloset]
   );
 
   const handlePhotoSelected = async (ev: ChangeEvent<HTMLInputElement>) => {
@@ -672,8 +679,8 @@ export default function StoreQuickCheckModal({
     }
   };
 
-  const handleSkipDecision = async () => {
-    if (decisionBusy) return;
+  const handleSkipDecision = async (): Promise<boolean> => {
+    if (decisionBusy) return false;
     setDecisionBusy('skip');
     try {
       if (result?.checkId && isMemberAccount) {
@@ -685,7 +692,7 @@ export default function StoreQuickCheckModal({
           }),
         });
       }
-      if (!mountedRef.current) return;
+      if (!mountedRef.current) return false;
       triggerHaptic('medium');
       trackProductEvent('store_check_completed', { decision: 'skip', category: selectedCategory });
       const msg = tx(
@@ -695,12 +702,14 @@ export default function StoreQuickCheckModal({
       );
       setDecisionStatus({ type: 'skip', message: msg });
       showToast?.(msg);
+      return true;
     } catch (err) {
-      if (!mountedRef.current) return;
+      if (!mountedRef.current) return false;
       showToast?.(
         localizeApiMessage((err as Error)?.message, lang) ||
           tx(lang, '결정을 저장하지 못했어요.', 'Could not record decision.')
       );
+      return false;
     } finally {
       if (mountedRef.current) setDecisionBusy(null);
     }
@@ -771,12 +780,37 @@ export default function StoreQuickCheckModal({
   const verdictUi = analysis ? buildVerdictPresentation(analysis, lang) : null;
   const similarItems = Array.isArray(analysis?.similarItems) ? analysis.similarItems : [];
   const pairingOutfits = Array.isArray(analysis?.pairingOutfits) ? analysis.pairingOutfits : [];
+  const activePairing = pairingOutfits[selectedPairingIdx] || pairingOutfits[0] || null;
+  const parsedPriceForUi = Math.max(0, Number(String(priceInput).replace(/[^0-9]/g, '')) || 0);
+  const resolvedCandidateNameForUi =
+    candidateName.trim() ||
+    result?.candidate?.candidate_name ||
+    `${colorName} ${categoryLabel(selectedCategory, lang)}`;
   const scannedThumbSrc = resolveAssetUrl(
     processedImage || photoPreview || result?.candidate?.image_url,
     selectedCategory,
     subcategory
   );
   const ownedCountHint = garments.length;
+
+  const triggerStudioTryWithSelectedPairing = () => {
+    if (!onTryInStudio) return;
+    triggerHaptic('selection');
+    const imageUrl = processedImage || photoPreview || result?.candidate?.image_url || '';
+    onTryInStudio({
+      candidate: {
+        name: resolvedCandidateNameForUi,
+        category: selectedCategory,
+        subcategory: subcategory || defaultSubcategoryFor(selectedCategory),
+        color_name: colorName || '차콜',
+        color_hex: colorHex || '#3A3B3E',
+        price: parsedPriceForUi,
+        image_url: imageUrl,
+      },
+      pairingOutfit: activePairing,
+      similarItems,
+    });
+  };
 
   const modalContent = (
     <div
@@ -807,11 +841,14 @@ export default function StoreQuickCheckModal({
 
         {/* Header */}
         <header className="store-check-header">
-          <h2 id={titleId} className="store-check-title">
-            {viewTab === 'history'
-              ? tx(lang, '최근 확인 기록', 'Recent Checks')
-              : tx(lang, '매장 빠른 확인', 'Store Quick Check')}
-          </h2>
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 3, minWidth: 0 }}>
+            <span className="editorial-kicker">ATELIER DECISION BRIEF</span>
+            <h2 id={titleId} className="store-check-title editorial-headline">
+              {viewTab === 'history'
+                ? tx(lang, '최근 확인 기록', 'Recent Checks')
+                : tx(lang, '매장 빠른 확인', 'Store Quick Check')}
+            </h2>
+          </div>
 
           <div className="store-check-header-actions">
             <button
@@ -996,6 +1033,7 @@ export default function StoreQuickCheckModal({
               <div className="store-check-input-row">
                 <input
                   type="text"
+                  maxLength={120}
                   className="store-check-input"
                   value={candidateName}
                   onChange={(ev) => {
@@ -1008,6 +1046,7 @@ export default function StoreQuickCheckModal({
                 <input
                   type="text"
                   inputMode="numeric"
+                  maxLength={12}
                   className="store-check-input tabular-nums"
                   value={priceInput}
                   onChange={(ev) => setPriceInput(ev.target.value.replace(/[^0-9]/g, ''))}
@@ -1023,9 +1062,9 @@ export default function StoreQuickCheckModal({
               ) : null}
             </div>
           ) : (
-            /* Step 2: Stitch Option A Result View */
+            /* Step 2: Variant B Editorial Maison Story Report */
             <>
-              {/* Top Verdict Summary Card */}
+              {/* Top Editorial Verdict Showcase Card */}
               <section
                 className="store-check-verdict-card"
                 data-store-check-step="result"
@@ -1054,6 +1093,50 @@ export default function StoreQuickCheckModal({
                   <p className="store-check-verdict-copy">{verdictUi?.guidance}</p>
                 </div>
               </section>
+
+              {/* Variant B KPI Strip, Partner Synergy & Interactive A2UI 1.0 Checklist Drawer */}
+              <StoreQuickCheckA2uiAccordion
+                checkId={result?.checkId ?? null}
+                serverMessages={result?.a2uiMessages}
+                candidateName={resolvedCandidateNameForUi}
+                category={selectedCategory}
+                subcategory={subcategory || defaultSubcategoryFor(selectedCategory)}
+                colorName={colorName || '차콜'}
+                colorHex={colorHex || '#3A3B3E'}
+                price={parsedPriceForUi || Number(result?.candidate?.price || 0)}
+                verdict={analysis.verdict}
+                similarCount={analysis.similarCount}
+                maxSimilarity={analysis.maxSimilarity}
+                compatibleCount={analysis.compatibleCount || 0}
+                estimatedCpw10Wears={analysis.estimatedCpw10Wears ?? null}
+                partnerInsight={analysis.partnerInsight ?? null}
+                similarItems={similarItems}
+                selectedPairingIdx={selectedPairingIdx}
+                selectedPairingLabel={
+                  activePairing
+                    ? localizePairingLabel(activePairing.label, selectedPairingIdx, lang)
+                    : undefined
+                }
+                selectedPairingGarmentIds={
+                  Array.isArray(activePairing?.existingItems)
+                    ? activePairing.existingItems
+                        .map((g) => Number(g.id))
+                        .filter((id) => Number.isSafeInteger(id) && id > 0)
+                    : []
+                }
+                decisionPassed={decisionStatus?.type === 'skip'}
+                garments={garments}
+                lang={lang === 'en' ? 'en' : 'ko'}
+                busy={decisionBusy !== null}
+                onSkipDecision={handleSkipDecision}
+                onTrySelectedPairing={onTryInStudio ? triggerStudioTryWithSelectedPairing : undefined}
+                onHighlightSimilarGarment={(gid) => {
+                  const target =
+                    document.querySelector(`[data-store-check-similar-card="${gid}"]`) ||
+                    document.querySelector('[data-store-check-pairing-section="true"]');
+                  target?.scrollIntoView({ behavior: 'smooth', block: 'nearest', inline: 'center' });
+                }}
+              />
 
               {decisionStatus ? (
                 <div
@@ -1118,6 +1201,7 @@ export default function StoreQuickCheckModal({
                   <div className="store-check-input-row">
                     <input
                       type="text"
+                      maxLength={120}
                       className="store-check-input"
                       value={candidateName}
                       onChange={(ev) => {
@@ -1129,6 +1213,7 @@ export default function StoreQuickCheckModal({
                     <input
                       type="text"
                       inputMode="numeric"
+                      maxLength={12}
                       className="store-check-input tabular-nums"
                       value={priceInput}
                       onChange={(ev) => setPriceInput(ev.target.value.replace(/[^0-9]/g, ''))}
@@ -1145,7 +1230,7 @@ export default function StoreQuickCheckModal({
                 </div>
               ) : null}
 
-              {/* Middle Section: Similar Owned Garments */}
+              {/* Middle Section: Similar Owned Garments Story Rail */}
               <section className="store-check-section" data-store-check-similar-section="true">
                 <div className="store-check-section-head">
                   <h3 className="store-check-section-title">
@@ -1162,6 +1247,8 @@ export default function StoreQuickCheckModal({
                       const simPct = Math.round(Number(item.similarity) || 0);
                       const wearCount = Math.max(0, Number(item.wear_count) || 0);
                       const itemTitle = localizeGarmentName(item.name, lang);
+                      const sleeperSuffix =
+                        wearCount === 0 ? tx(lang, ' · 잠자는 옷', ' · Unworn') : '';
                       return (
                         <article
                           key={item.id}
@@ -1185,6 +1272,7 @@ export default function StoreQuickCheckModal({
                             <span className="store-check-item-name">{itemTitle}</span>
                             <span className="store-check-item-wear tabular-nums">
                               {tx(lang, `${wearCount}회 착용`, `Worn ${wearCount}×`)}
+                              {sleeperSuffix}
                             </span>
                           </div>
                         </article>
@@ -1202,7 +1290,7 @@ export default function StoreQuickCheckModal({
                 )}
               </section>
 
-              {/* Lower Section: Pairing Outfits */}
+              {/* Lower Section: Selectable Pairing Outfits Story Rail */}
               <section className="store-check-section" data-store-check-pairing-section="true">
                 <div className="store-check-section-head">
                   <h3 className="store-check-section-title">
@@ -1220,32 +1308,7 @@ export default function StoreQuickCheckModal({
                         fontWeight: 600,
                         flex: '0 0 auto',
                       }}
-                      onClick={() => {
-                        triggerHaptic('selection');
-                        const parsedPrice = Math.max(
-                          0,
-                          Number(String(priceInput).replace(/[^0-9]/g, '')) || 0
-                        );
-                        const resolvedName =
-                          candidateName.trim() ||
-                          result?.candidate?.candidate_name ||
-                          `${colorName} ${categoryLabel(selectedCategory, lang)}`;
-                        const imageUrl =
-                          processedImage || photoPreview || result?.candidate?.image_url || '';
-                        onTryInStudio({
-                          candidate: {
-                            name: resolvedName,
-                            category: selectedCategory,
-                            subcategory: subcategory || defaultSubcategoryFor(selectedCategory),
-                            color_name: colorName || '차콜',
-                            color_hex: colorHex || '#3A3B3E',
-                            price: parsedPrice,
-                            image_url: imageUrl,
-                          },
-                          pairingOutfit: pairingOutfits[0] || null,
-                          similarItems,
-                        });
-                      }}
+                      onClick={triggerStudioTryWithSelectedPairing}
                     >
                       <span>{tx(lang, '내 옷과 바로 입어보기', 'Try with My Closet')}</span>
                     </button>
@@ -1259,11 +1322,18 @@ export default function StoreQuickCheckModal({
                         ? outfit.existingItems
                         : [];
                       const outfitTitle = localizePairingLabel(outfit.label, idx, lang);
+                      const isSelected = idx === selectedPairingIdx;
                       return (
-                        <article
+                        <button
                           key={outfit.key || `pair-${idx}`}
-                          className="store-check-pairing-card"
+                          type="button"
+                          aria-pressed={isSelected}
+                          className={`store-check-pairing-card editorial-story-card is-selectable ${isSelected ? 'is-selected' : ''}`}
                           data-store-check-pairing-card={outfit.key || idx}
+                          onClick={() => {
+                            triggerHaptic('selection');
+                            setSelectedPairingIdx(idx);
+                          }}
                         >
                           <div className="store-check-pairing-thumbs">
                             {items.slice(0, 3).map((g, gIdx) => (
@@ -1285,7 +1355,7 @@ export default function StoreQuickCheckModal({
                               {tx(lang, `보유 ${items.length}벌`, `${items.length} owned`)}
                             </span>
                           </div>
-                        </article>
+                        </button>
                       );
                     })}
                   </div>

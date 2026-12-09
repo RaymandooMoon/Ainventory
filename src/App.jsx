@@ -1397,6 +1397,53 @@ export default function App() {
     [appBasePath, isEmbedMode]
   );
 
+  const handleTryOutfitInOutfits = useCallback(
+    (garmentIds, outfitTitle) => {
+      if (!Array.isArray(garmentIds) || garmentIds.length === 0) return;
+      const byId = new Map(
+        (Array.isArray(garments) ? garments : []).map((g) => [Number(g?.id), g])
+      );
+      const resolved = [];
+      const seen = new Set();
+      for (const rawId of garmentIds) {
+        const id = Number(rawId);
+        const found = byId.get(id);
+        if (found && !seen.has(id)) {
+          seen.add(id);
+          resolved.push(found);
+        }
+      }
+      if (resolved.length === 0) return;
+
+      const primary = resolved[0];
+      const bundled =
+        resolved.length > 1 ? { ...primary, __pairingItems: resolved.slice(1) } : primary;
+
+      setPreEquippedGarment(bundled);
+      setStudioSessionKey((k) => k + 1);
+      setSelectedItemId(null);
+      setActiveTab('outfits');
+      setClosetAiDockMode('minimized');
+      showToast?.(
+        outfitTitle
+          ? tx(
+              lang,
+              `'${outfitTitle}' 조합 ${resolved.length}벌을 스튜디오에 입혀보았어요.`,
+              `Loaded ${resolved.length} pieces from "${outfitTitle}" in Studio.`
+            )
+          : tx(
+              lang,
+              `추천 코디 ${resolved.length}벌을 스튜디오에 바로 입혀보았어요.`,
+              `Loaded ${resolved.length} recommended pieces in Fitting Studio.`
+            )
+      );
+      if (!isEmbedMode && typeof window !== 'undefined') {
+        window.history.pushState({}, '', toAppPath('/outfits', appBasePath));
+      }
+    },
+    [appBasePath, garments, isEmbedMode, lang, showToast]
+  );
+
   const handleTryStoreCandidateInStudio = useCallback(
     (payload) => {
       const candidate = payload?.candidate;
@@ -2787,7 +2834,10 @@ export default function App() {
             }
             lang={lang}
             onSelectGarment={handleOpenGarmentDetail}
+            onEquipOutfitInStudio={handleTryOutfitInOutfits}
+            onClosetUpdated={handleClosetUpdated}
             onOpenConnectorSettings={handleOpenAccountSheet}
+            showToast={showToast}
           />
         </Suspense>
       )}

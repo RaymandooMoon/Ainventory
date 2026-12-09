@@ -211,7 +211,7 @@ export default function CalendarView({
     const [calRes, outRes, weatherRes] = await Promise.all([
       apiFetch(`/calendar?closet=${q}`),
       apiFetch(`/outfits?closet=${q}`),
-      apiFetch(`/weather/recommendations?closet=${q}&day_target=today`).catch(() => null),
+      apiFetch(`/weather/recommendations?closet=${q}&day_target=today&weather_only=1`).catch(() => null),
     ]);
     return {
       nextLogs: calRes.logs || [],
@@ -603,6 +603,7 @@ export default function CalendarView({
         open={packingOpen}
         onClose={() => setPackingOpen(false)}
         activeCloset={activeCloset}
+        garments={garments}
         lang={lang}
         showToast={showToast}
       />

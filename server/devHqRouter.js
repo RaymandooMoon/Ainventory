@@ -17,7 +17,15 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
+import express from 'express';
 import { deliverResendEmail } from '../scripts/send-founder-briefing-email.mjs';
+import {
+  A2UI_OPS_CATALOG_ID,
+  buildAinTalkA2uiMessages,
+  sanitizeAinTalkA2uiForTier,
+  scrubTier1PublicText,
+  splitBilingualExecutiveReply,
+} from './a2uiOpsBuilder.js';
 import { getCbtDailyHealthStats } from './cbtFeedbackService.js';
 import {
   dispatchDualChannelReportEmail,
@@ -412,6 +420,7 @@ export async function ensureDevHqTables(db) {
       attachment_url TEXT,
       attachment_name TEXT,
       attachment_mime TEXT,
+      a2ui_messages_json TEXT,
       created_at_ms BIGINT NOT NULL,
       created_at TEXT NOT NULL DEFAULT (datetime('now'))
     );
@@ -425,7 +434,12 @@ export async function ensureDevHqTables(db) {
       processed_at TEXT NOT NULL DEFAULT (datetime('now'))
     );
   `);
-  for (const col of ['attachment_url TEXT', 'attachment_name TEXT', 'attachment_mime TEXT']) {
+  for (const col of [
+    'attachment_url TEXT',
+    'attachment_name TEXT',
+    'attachment_mime TEXT',
+    'a2ui_messages_json TEXT',
+  ]) {
     try {
       await db.exec(`ALTER TABLE dev_hq_ain_talk_messages ADD COLUMN IF NOT EXISTS ${col}`);
     } catch {
@@ -1110,28 +1124,49 @@ export function registerDevHqRoutes(
     }
 
     let rows = [];
+    /** @type {Map<string, string>} */
+    const directiveStatusMap = new Map();
     if (db && typeof db.prepare === 'function') {
       try {
         if (roomFilter) {
           rows = await db
             .prepare(
-              `SELECT id, room_id, sender_id, sender_name, sender_role_ko, sender_kind, recipient_id, body_ko, body_en, is_private, attachment_url, attachment_name, attachment_mime, created_at_ms, created_at
-               FROM dev_hq_ain_talk_messages
-               WHERE room_id = ? AND (? = 1 OR is_private = 0)
-               ORDER BY created_at_ms DESC, id DESC
-               LIMIT 80`
+              access.authenticated
+                ? `SELECT id, room_id, sender_id, sender_name, sender_role_ko, sender_kind, recipient_id, body_ko, body_en, is_private, attachment_url, attachment_name, attachment_mime, a2ui_messages_json, created_at_ms, created_at
+                   FROM dev_hq_ain_talk_messages
+                   WHERE room_id = ?
+                   ORDER BY created_at_ms DESC, id DESC
+                   LIMIT 80`
+                : `SELECT id, room_id, sender_id, sender_name, sender_role_ko, sender_kind, recipient_id, body_ko, body_en, is_private, attachment_url, attachment_name, attachment_mime, a2ui_messages_json, created_at_ms, created_at
+                   FROM dev_hq_ain_talk_messages
+                   WHERE room_id = ? AND is_private = 0 AND sender_kind != 'chairman' AND room_id NOT IN ('finance', 'audit', 'ceo-dm')
+                   ORDER BY created_at_ms DESC, id DESC
+                   LIMIT 80`
             )
-            .all(roomFilter, access.authenticated ? 1 : 0);
+            .all(roomFilter);
         } else {
           rows = await db
             .prepare(
-              `SELECT id, room_id, sender_id, sender_name, sender_role_ko, sender_kind, recipient_id, body_ko, body_en, is_private, attachment_url, attachment_name, attachment_mime, created_at_ms, created_at
-               FROM dev_hq_ain_talk_messages
-               WHERE (? = 1 OR is_private = 0)
-               ORDER BY created_at_ms DESC, id DESC
-               LIMIT 120`
+              access.authenticated
+                ? `SELECT id, room_id, sender_id, sender_name, sender_role_ko, sender_kind, recipient_id, body_ko, body_en, is_private, attachment_url, attachment_name, attachment_mime, a2ui_messages_json, created_at_ms, created_at
+                   FROM dev_hq_ain_talk_messages
+                   ORDER BY created_at_ms DESC, id DESC
+                   LIMIT 120`
+                : `SELECT id, room_id, sender_id, sender_name, sender_role_ko, sender_kind, recipient_id, body_ko, body_en, is_private, attachment_url, attachment_name, attachment_mime, a2ui_messages_json, created_at_ms, created_at
+                   FROM dev_hq_ain_talk_messages
+                   WHERE is_private = 0 AND sender_kind != 'chairman' AND room_id NOT IN ('finance', 'audit', 'ceo-dm')
+                   ORDER BY created_at_ms DESC, id DESC
+                   LIMIT 120`
             )
-            .all(access.authenticated ? 1 : 0);
+            .all();
+        }
+        if (access.authenticated) {
+          const runRows = await db
+            .prepare('SELECT message_id, status FROM dev_hq_ain_talk_directive_runs ORDER BY processed_at_ms DESC LIMIT 120')
+            .all();
+          for (const rr of runRows) {
+            directiveStatusMap.set(String(rr.message_id), String(rr.status || 'completed'));
+          }
         }
       } catch {
         rows = [];
@@ -1141,66 +1176,82 @@ export function registerDevHqRoutes(
     return res.json({
       ok: true,
       chairmanAuthenticated: Boolean(access.authenticated),
-      messages: rows.reverse().map((r) => ({
-        id: Number(r.id),
-        roomId: r.room_id,
-        senderId: r.sender_id,
-        senderName: r.sender_name,
-        senderRoleKo: r.sender_role_ko || '',
-        senderKind: r.sender_kind || 'employee',
-        recipientId: r.recipient_id || null,
-        bodyKo: r.body_ko,
-        bodyEn: r.body_en,
-        isPrivate: Boolean(r.is_private),
-        attachmentUrl: r.attachment_url || null,
-        attachmentName: r.attachment_name || null,
-        attachmentMime: r.attachment_mime || null,
-        createdAtMs: Number(r.created_at_ms || 0),
-        createdAt: r.created_at,
-      })),
+      a2uiCatalogId: A2UI_OPS_CATALOG_ID,
+      messages: rows.reverse().map((r) => {
+        let parsedA2ui = [];
+        if (typeof r.a2ui_messages_json === 'string' && r.a2ui_messages_json.trim()) {
+          try {
+            parsedA2ui = JSON.parse(r.a2ui_messages_json);
+          } catch {
+            parsedA2ui = [];
+          }
+        }
+        const linkedDirectiveId = parsedA2ui?.[0]?.createSurface?.dataModel?.approval?.directiveId;
+        const directiveStatus = linkedDirectiveId
+          ? directiveStatusMap.get(String(linkedDirectiveId)) || null
+          : null;
+        const safeA2ui = sanitizeAinTalkA2uiForTier(parsedA2ui, {
+          authenticated: Boolean(access.authenticated),
+          isPrivate: Boolean(r.is_private),
+          roomId: r.room_id,
+          directiveStatus,
+        });
+        const isChairmanAddressed = String(r.recipient_id || '').trim().toLowerCase() === 'chairman';
+        const validatedAttachment = access.authenticated
+          ? sanitizeAinTalkAttachment(r.attachment_url, r.attachment_name, r.attachment_mime)
+          : { url: null, name: null, mime: null };
+        const bodyKo = access.authenticated
+          ? r.body_ko
+          : isChairmanAddressed
+            ? `${r.sender_role_ko || '담당'} 부서에서 공개 채널 요청을 검토하고 있습니다.`
+            : scrubTier1PublicText(r.body_ko);
+        const bodyEn = access.authenticated
+          ? r.body_en
+          : isChairmanAddressed
+            ? `${r.sender_name || 'Team'} is reviewing an active workspace update.`
+            : scrubTier1PublicText(r.body_en);
+        return {
+          id: Number(r.id),
+          roomId: r.room_id,
+          senderId: r.sender_id,
+          senderName: r.sender_name,
+          senderRoleKo: r.sender_role_ko || '',
+          senderKind: r.sender_kind || 'employee',
+          recipientId: access.authenticated ? r.recipient_id || null : isChairmanAddressed ? null : r.recipient_id || null,
+          bodyKo,
+          bodyEn,
+          isPrivate: Boolean(r.is_private),
+          attachmentUrl: validatedAttachment.url,
+          attachmentName: validatedAttachment.name,
+          attachmentMime: validatedAttachment.mime,
+          ...(safeA2ui.length > 0 ? { a2uiMessages: safeA2ui } : {}),
+          createdAtMs: Number(r.created_at_ms || 0),
+          createdAt: r.created_at,
+        };
+      }),
     });
   });
 
-  function sanitizeAinTalkAttachment(rawUrl, rawName, rawMime) {
+  function sanitizeAinTalkAttachment(rawUrl, rawName) {
     const url = String(rawUrl || '').trim();
     if (!url) return { url: null, name: null, mime: null };
     if (url.length > 680_000) return { url: null, name: null, mime: null };
-    const allowedDataPrefix =
-      /^data:(?:image\/(?:png|jpeg|jpg|webp|gif)|application\/pdf|text\/(?:plain|markdown|csv)|application\/json);base64,/i;
-    if (!allowedDataPrefix.test(url)) return { url: null, name: null, mime: null };
+    const match = url.match(
+      /^data:(image\/(?:png|jpeg|jpg|webp|gif)|application\/pdf|text\/(?:plain|markdown|csv)|application\/json);base64,[A-Za-z0-9+/=]+$/i
+    );
+    if (!match) return { url: null, name: null, mime: null };
     const name = scrubTelemetryText(rawName, 120) || 'attachment';
-    const mime = String(rawMime || '').replace(/[^a-zA-Z0-9/+.-]/g, '').slice(0, 64) || null;
+    const mime = match[1].toLowerCase();
     return { url, name, mime };
   }
 
-  router.post('/dev-hq/ain-talk/messages', async (req, res) => {
-    res.setHeader('Cache-Control', 'no-store');
-    await ensureDevHqTables(db);
-    const access = await resolveDevHqAccessTier(req, { db, env, resolveOptionalSessionUser });
-    if (!access.authenticated) {
-      return res.status(403).json({
-        ok: false,
-        code: 'CHAIRMAN_AUTH_REQUIRED',
-        error: 'AIN Talk 메시지 전송은 의장 로그인 후 이용할 수 있습니다.',
-      });
-    }
-
-    const roomId = String(req.body?.roomId || 'all-hands').trim();
-    const attachment = sanitizeAinTalkAttachment(
-      req.body?.attachmentUrl,
-      req.body?.attachmentName,
-      req.body?.attachmentMime
-    );
-    const rawBody =
-      scrubTelemetryText(req.body?.body, 1000) ||
-      (attachment.name ? `[첨부 파일] ${attachment.name}` : '');
-    if (!AIN_TALK_ALLOWED_ROOMS.has(roomId)) {
-      return res.status(400).json({ ok: false, code: 'INVALID_ROOM_ID', error: '유효하지 않은 대화방입니다.' });
-    }
-    if (!rawBody) {
-      return res.status(400).json({ ok: false, code: 'EMPTY_MESSAGE', error: '메시지를 입력해 주세요.' });
-    }
-
+  async function executeAinTalkChairmanTurn({
+    roomId,
+    rawBody,
+    attachment,
+    requestApprovalEmail,
+    lang = 'ko',
+  }) {
     const nowMs = Date.now();
     const isPrivate = AIN_TALK_PRIVATE_ROOMS.has(roomId) ? 1 : 0;
 
@@ -1269,8 +1320,10 @@ export function registerDevHqRoutes(
       recentHistory = [];
     }
 
-    let replyKo = `확인했습니다, 의장님. "${rawBody.slice(0, 48)}${rawBody.length > 48 ? '…' : ''}" 건 바로 검토해 실행 큐에 접수했습니다.`;
-    let replyEn = `Understood, Chairman. Queued "${rawBody.slice(0, 48)}${rawBody.length > 48 ? '...' : ''}" for immediate execution.`;
+    const fallbackKo = `확인했습니다, 의장님. "${rawBody.slice(0, 48)}${rawBody.length > 48 ? '…' : ''}" 건 바로 검토해 실행 큐에 접수했습니다.`;
+    const fallbackEn = `Understood, Chairman. Queued "${rawBody.slice(0, 48)}${rawBody.length > 48 ? '...' : ''}" for immediate execution.`;
+    let replyKo = fallbackKo;
+    let replyEn = fallbackEn;
     let aiPowered = false;
     let modelUsed = null;
 
@@ -1304,13 +1357,14 @@ export function registerDevHqRoutes(
           `당신은 iNVTRY(Ainventory)의 ${responder.name} (${responder.roleKo})입니다.`,
           `현재 AIN Talk "${roomId}" 대화방에서 의장님(Byungoh Moon, 100% 주주)과 대화 중입니다.`,
           '규칙:',
-          '- 자연스럽고 간결한 한국어 비즈니스 메신저 톤으로 2~3문장 이내로 답하세요.',
-          '- 의장님의 질문에 직접 답하거나, 작업 지시라면 구체적인 실행 방향과 "자동 실행 브릿지에 접수되어 코드 반영 후 보고드리겠다"는 안내를 포함하세요.',
+          '- 자연스럽고 간결한 비즈니스 메신저 톤으로 한국어와 영어를 각각 2문장 이내로 작성하세요.',
+          '- 반드시 아래 두 줄 형식으로만 답하세요:',
+          'KO: <자연스러운 한국어 답변>',
+          'EN: <concise English reply>',
           '- 마크다운 제목(#), 장황한 서론, 과장된 표현은 쓰지 마세요.',
           appearanceMemoryBlock,
           historyText ? `\n[최근 대화]\n${historyText}` : '',
           `\n[의장님 최신 메시지]\n${rawBody}`,
-          `\n${responder.name}의 답변:`,
         ].join('\n');
 
         for (const modelName of uniqueCandidateModels) {
@@ -1322,10 +1376,11 @@ export function registerDevHqRoutes(
               }),
               new Promise((_, reject) => setTimeout(() => reject(new Error('AI_TIMEOUT')), 9000)),
             ]);
-            const generated = String(aiResult?.text || '').trim().slice(0, 800);
+            const generated = String(aiResult?.text || '').trim().slice(0, 1400);
             if (generated) {
-              replyKo = generated;
-              replyEn = generated;
+              const split = splitBilingualExecutiveReply(generated, { fallbackKo, fallbackEn });
+              replyKo = split.replyKo;
+              replyEn = split.replyEn;
               aiPowered = true;
               modelUsed = modelName;
               break;
@@ -1337,13 +1392,38 @@ export function registerDevHqRoutes(
       }
     }
 
+    const directiveId = Number(chairInsert?.lastInsertRowid || 0);
+    const a2uiMessages = buildAinTalkA2uiMessages({
+      roomId,
+      responder,
+      directiveId,
+      rawBody,
+      replyKo,
+      replyEn,
+      accessTier: 'chairman',
+      approvalStatus: 'pending',
+      isPrivate: Boolean(isPrivate),
+      lang: lang === 'en' ? 'en' : 'ko',
+    });
+    const a2uiJson = a2uiMessages.length > 0 ? JSON.stringify(a2uiMessages) : null;
+
     const replyInsert = await db
       .prepare(
         `INSERT INTO dev_hq_ain_talk_messages
-         (room_id, sender_id, sender_name, sender_role_ko, sender_kind, recipient_id, body_ko, body_en, is_private, created_at_ms)
-         VALUES (?, ?, ?, ?, 'employee', 'chairman', ?, ?, ?, ?)`
+         (room_id, sender_id, sender_name, sender_role_ko, sender_kind, recipient_id, body_ko, body_en, is_private, a2ui_messages_json, created_at_ms)
+         VALUES (?, ?, ?, ?, 'employee', 'chairman', ?, ?, ?, ?, ?)`
       )
-      .run(roomId, responder.id, responder.name, responder.roleKo, replyKo, replyEn, isPrivate, nowMs + 250);
+      .run(
+        roomId,
+        responder.id,
+        responder.name,
+        responder.roleKo,
+        replyKo,
+        replyEn,
+        isPrivate,
+        a2uiJson,
+        nowMs + 250
+      );
 
     // Wake up responder on the live /dev floor for 120s
     try {
@@ -1370,33 +1450,34 @@ export function registerDevHqRoutes(
       // Non-fatal
     }
 
-    const directiveId = Number(chairInsert?.lastInsertRowid || 0);
-    const requestApprovalEmail = req.body?.requestApprovalEmail === true;
     let approvalEmailSent = false;
     let approvalUrl = null;
 
     if (requestApprovalEmail && directiveId > 0) {
       approvalUrl = buildAinTalkApprovalUrl(directiveId, env);
-      const sent = await sendAinTalkApprovalEmail({
-        directiveId,
-        roomId,
-        responderName: responder.name,
-        responderRoleKo: responder.roleKo,
-        bodyKo: rawBody,
-        replyKo,
-        approvalUrl,
-        env,
-        fetchImpl,
-      });
-      approvalEmailSent = sent.delivered;
+      if (approvalUrl) {
+        const sent = await sendAinTalkApprovalEmail({
+          directiveId,
+          roomId,
+          responderName: responder.name,
+          responderRoleKo: responder.roleKo,
+          bodyKo: rawBody,
+          replyKo,
+          approvalUrl,
+          env,
+          fetchImpl,
+        });
+        approvalEmailSent = sent.delivered;
+      }
     }
 
-    return res.status(201).json({
-      ok: true,
+    return {
       aiPowered,
       modelUsed,
       approvalEmailSent,
       approvalUrl,
+      a2uiCatalogId: A2UI_OPS_CATALOG_ID,
+      a2uiMessages,
       message: {
         id: directiveId,
         roomId,
@@ -1424,9 +1505,183 @@ export function registerDevHqRoutes(
         bodyKo: replyKo,
         bodyEn: replyEn,
         isPrivate: Boolean(isPrivate),
+        ...(a2uiMessages.length > 0 ? { a2uiMessages } : {}),
         createdAtMs: nowMs + 250,
       },
+    };
+  }
+
+  async function enforceAinTalkSendRateLimit(req, access) {
+    if (!db) return { allowed: true };
+    const ip = extractClientIp(req);
+    const actorKey = String(access?.actorEmail || 'chairman').toLowerCase().slice(0, 80);
+    const [ipRate, actorRate] = await Promise.all([
+      consumeDistributedRateLimit(db, `devhq-aintalk-send:ip:${ip}`, {
+        maxCount: 40,
+        windowMs: 5 * 60 * 1000,
+      }),
+      consumeDistributedRateLimit(db, `devhq-aintalk-send:actor:${actorKey}`, {
+        maxCount: 60,
+        windowMs: 5 * 60 * 1000,
+      }),
+    ]);
+    return { allowed: Boolean(ipRate.allowed && actorRate.allowed) };
+  }
+
+  router.post('/dev-hq/ain-talk/messages', async (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    await ensureDevHqTables(db);
+    const access = await resolveDevHqAccessTier(req, { db, env, resolveOptionalSessionUser });
+    if (!access.authenticated) {
+      return res.status(403).json({
+        ok: false,
+        code: 'CHAIRMAN_AUTH_REQUIRED',
+        error: 'AIN Talk 메시지 전송은 의장 로그인 후 이용할 수 있습니다.',
+      });
+    }
+
+    const rate = await enforceAinTalkSendRateLimit(req, access);
+    if (!rate.allowed) {
+      return res.status(429).json({
+        ok: false,
+        code: 'RATE_LIMITED',
+        error: '요청이 너무 많습니다. 잠시 후 다시 시도해 주세요.',
+      });
+    }
+
+    const roomId = String(req.body?.roomId || 'all-hands').trim();
+    const attachment = sanitizeAinTalkAttachment(
+      req.body?.attachmentUrl,
+      req.body?.attachmentName,
+      req.body?.attachmentMime
+    );
+    const rawBody =
+      scrubTelemetryText(req.body?.body, 1000) ||
+      (attachment.name ? `[첨부 파일] ${attachment.name}` : '');
+    if (!AIN_TALK_ALLOWED_ROOMS.has(roomId)) {
+      return res.status(400).json({ ok: false, code: 'INVALID_ROOM_ID', error: '유효하지 않은 대화방입니다.' });
+    }
+    if (!rawBody) {
+      return res.status(400).json({ ok: false, code: 'EMPTY_MESSAGE', error: '메시지를 입력해 주세요.' });
+    }
+
+    const lang = String(req.body?.lang || '').trim().toLowerCase() === 'en' ? 'en' : 'ko';
+    const turn = await executeAinTalkChairmanTurn({
+      roomId,
+      rawBody,
+      attachment,
+      requestApprovalEmail: req.body?.requestApprovalEmail === true,
+      lang,
     });
+
+    const isTestEnv = String(env.NODE_ENV || process.env.NODE_ENV || '').toLowerCase() === 'test';
+    const { approvalUrl, ...safeTurn } = turn;
+    return res.status(201).json({
+      ok: true,
+      ...safeTurn,
+      ...(isTestEnv && approvalUrl ? { approvalUrl } : {}),
+    });
+  });
+
+  // Wave 2 A2UI 1.0 SSE streaming route for `/dev` AIN Talk (UPM-OPS-05, Tier-2 Chairman guarded)
+  router.post('/dev-hq/ain-talk/stream', async (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    await ensureDevHqTables(db);
+    const access = await resolveDevHqAccessTier(req, { db, env, resolveOptionalSessionUser });
+    if (!access.authenticated) {
+      return res.status(403).json({
+        ok: false,
+        code: 'CHAIRMAN_AUTH_REQUIRED',
+        error: 'AIN Talk 스트리밍 전송은 의장 로그인 후 이용할 수 있습니다.',
+      });
+    }
+
+    const rate = await enforceAinTalkSendRateLimit(req, access);
+    if (!rate.allowed) {
+      return res.status(429).json({
+        ok: false,
+        code: 'RATE_LIMITED',
+        error: '요청이 너무 많습니다. 잠시 후 다시 시도해 주세요.',
+      });
+    }
+
+    const roomId = String(req.body?.roomId || 'all-hands').trim();
+    const attachment = sanitizeAinTalkAttachment(
+      req.body?.attachmentUrl,
+      req.body?.attachmentName,
+      req.body?.attachmentMime
+    );
+    const rawBody =
+      scrubTelemetryText(req.body?.body, 1000) ||
+      (attachment.name ? `[첨부 파일] ${attachment.name}` : '');
+    if (!AIN_TALK_ALLOWED_ROOMS.has(roomId)) {
+      return res.status(400).json({ ok: false, code: 'INVALID_ROOM_ID', error: '유효하지 않은 대화방입니다.' });
+    }
+    if (!rawBody) {
+      return res.status(400).json({ ok: false, code: 'EMPTY_MESSAGE', error: '메시지를 입력해 주세요.' });
+    }
+
+    const lang = String(req.body?.lang || '').trim().toLowerCase() === 'en' ? 'en' : 'ko';
+
+    res.status(200);
+    res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
+    res.setHeader('Cache-Control', 'no-cache, no-transform');
+    res.setHeader('Connection', 'keep-alive');
+    res.setHeader('X-Accel-Buffering', 'no');
+    res.setHeader('X-A2UI-Catalog', A2UI_OPS_CATALOG_ID);
+    if (typeof res.flushHeaders === 'function') res.flushHeaders();
+
+    const writeEvent = (eventName, payload) => {
+      if (res.writableEnded) return;
+      res.write(`event: ${eventName}\ndata: ${JSON.stringify(payload)}\n\n`);
+    };
+
+    try {
+      writeEvent('meta', {
+        roomId,
+        a2uiCatalogId: A2UI_OPS_CATALOG_ID,
+        tier: 'chairman',
+      });
+
+      const turn = await executeAinTalkChairmanTurn({
+        roomId,
+        rawBody,
+        attachment,
+        requestApprovalEmail: req.body?.requestApprovalEmail === true,
+        lang,
+      });
+
+      const streamText = lang === 'en' ? turn.reply.bodyEn : turn.reply.bodyKo;
+      for (let i = 0; i < streamText.length; i += 36) {
+        writeEvent('text_delta', { delta: streamText.slice(i, i + 36) });
+      }
+      for (const a2uiEnvelope of turn.a2uiMessages || []) {
+        writeEvent('a2ui', a2uiEnvelope);
+      }
+      writeEvent('done', {
+        ok: true,
+        aiPowered: turn.aiPowered,
+        modelUsed: turn.modelUsed,
+        approvalEmailSent: turn.approvalEmailSent,
+        a2uiCatalogId: A2UI_OPS_CATALOG_ID,
+        message: turn.message,
+        reply: turn.reply,
+      });
+    } catch (err) {
+      console.error(
+        '[dev-hq/ain-talk/stream] unexpected failure:',
+        err instanceof Error ? err.message : 'UNKNOWN_ERROR'
+      );
+      writeEvent('error', {
+        ok: false,
+        code: 'AIN_TALK_STREAM_ERROR',
+        error: lang === 'en'
+          ? 'Temporary error while processing your message.'
+          : '메시지 처리 중 일시적인 오류가 발생했습니다.',
+      });
+    } finally {
+      if (!res.writableEnded) res.end();
+    }
   });
 
   function isAgentBridgeAuthorized(req) {
@@ -1525,7 +1780,8 @@ export function registerDevHqRoutes(
     const senderName = scrubTelemetryText(req.body?.senderName || 'Anchor', 32) || 'Anchor';
     const senderRoleKo = scrubTelemetryText(req.body?.senderRoleKo || 'CEO', 32) || 'CEO';
     const commitSha = String(req.body?.commitSha || '').replace(/[^a-fA-F0-9]/g, '').slice(0, 40);
-    const isPrivate = AIN_TALK_PRIVATE_ROOMS.has(roomId) ? 1 : 0;
+    // Directive completion reports are always addressed to Chairman and must never expose internal commits/summaries to Tier-1 (HIGH-1)
+    const isPrivate = 1;
     const nowMs = Date.now();
 
     const rawIds = Array.isArray(req.body?.directiveMessageIds)
@@ -1597,17 +1853,25 @@ export function registerDevHqRoutes(
   });
 
   function resolveApprovalSecret(runtimeEnv) {
-    return String(
-      runtimeEnv.DEV_HQ_CHAIRMAN_TOKEN ||
-        runtimeEnv.DEV_HQ_AGENT_TELEMETRY_TOKEN ||
+    const configured = String(
+      runtimeEnv.DEV_HQ_APPROVAL_SIGNING_SECRET ||
+        runtimeEnv.DEV_HQ_CHAIRMAN_TOKEN ||
         runtimeEnv.CBT_APPROVAL_SECRET ||
         runtimeEnv.SESSION_SECRET ||
-        'dev-local-approval-fallback'
+        ''
     ).trim();
+    if (configured.length >= 24) return configured;
+    const nodeEnv = String(runtimeEnv.NODE_ENV || process.env.NODE_ENV || '').trim().toLowerCase();
+    const isCloudRun = Boolean(String(runtimeEnv.K_SERVICE || process.env.K_SERVICE || '').trim());
+    if (!isCloudRun && (nodeEnv === 'test' || nodeEnv === 'development')) {
+      return 'dev-local-ain-talk-approval-secret-do-not-use-in-prod';
+    }
+    return '';
   }
 
   function signAinTalkApprovalToken(directiveId, expMs, runtimeEnv) {
     const secret = resolveApprovalSecret(runtimeEnv);
+    if (secret.length < 24) return '';
     return crypto
       .createHmac('sha256', secret)
       .update(`ain-talk-approve-v1:${directiveId}:${expMs}`)
@@ -1615,9 +1879,12 @@ export function registerDevHqRoutes(
   }
 
   function verifyAinTalkApprovalToken(directiveId, sig, exp, runtimeEnv) {
+    const secret = resolveApprovalSecret(runtimeEnv);
+    if (secret.length < 24) return false;
     const expMs = Number(exp);
     if (!Number.isFinite(expMs) || expMs < Date.now()) return false;
     const expected = signAinTalkApprovalToken(directiveId, expMs, runtimeEnv);
+    if (!expected) return false;
     return verifyConstantTimeToken(String(sig || '').trim(), expected);
   }
 
@@ -1625,7 +1892,56 @@ export function registerDevHqRoutes(
     const base = String(runtimeEnv.PUBLIC_APP_URL || 'https://ainvtry.com').replace(/\/+$/, '');
     const expMs = Date.now() + 7 * 24 * 60 * 60 * 1000;
     const sig = signAinTalkApprovalToken(directiveId, expMs, runtimeEnv);
+    if (!sig) return null;
     return `${base}/api/dev-hq/ain-talk/directives/${directiveId}/approve?sig=${encodeURIComponent(sig)}&exp=${expMs}`;
+  }
+
+  function sanitizeDevHqRepoSlug(raw) {
+    const trimmed = String(raw || '').trim();
+    return /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(trimmed) && !trimmed.includes('..')
+      ? trimmed
+      : 'RaymandooMoon/Ainventory';
+  }
+
+  function applyStrictDevHqApprovalHeaders(res) {
+    res.setHeader('Cache-Control', 'private, no-store');
+    res.setHeader(
+      'Content-Security-Policy',
+      "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'"
+    );
+    res.setHeader('X-Frame-Options', 'DENY');
+    res.setHeader('Referrer-Policy', 'no-referrer');
+  }
+
+  function isSameOriginApprovalRequest(req, runtimeEnv) {
+    const secFetchSite = String(req.headers?.['sec-fetch-site'] || '').trim().toLowerCase();
+    if (secFetchSite && secFetchSite !== 'same-origin' && secFetchSite !== 'none') {
+      return false;
+    }
+    const rawOrigin = String(req.headers?.origin || '').trim();
+    const rawReferer = String(req.headers?.referer || '').trim();
+    const candidate = rawOrigin || rawReferer;
+    if (!candidate) {
+      return secFetchSite === 'same-origin';
+    }
+    try {
+      const candidateOrigin = new URL(candidate).origin.toLowerCase();
+      const publicUrl = String(runtimeEnv.PUBLIC_APP_URL || 'https://ainvtry.com').trim();
+      const publicOrigin = new URL(publicUrl).origin.toLowerCase();
+      if (candidateOrigin === publicOrigin) return true;
+      const requestHost = String(req.headers?.host || '').trim().toLowerCase();
+      if (requestHost) {
+        const forwardedProto = String(req.headers?.['x-forwarded-proto'] || '')
+          .split(',')[0]
+          .trim()
+          .toLowerCase();
+        const reqProto = forwardedProto === 'https' || req.secure ? 'https' : 'http';
+        if (candidateOrigin === `${reqProto}://${requestHost}`) return true;
+      }
+      return false;
+    } catch {
+      return false;
+    }
   }
 
   function escapeHtmlSafe(raw) {
@@ -1685,15 +2001,51 @@ export function registerDevHqRoutes(
     }
   }
 
+  const approvalFormParser = express.urlencoded({ extended: false, limit: '16kb' });
+
   // Read-only 1-click confirmation page (Gmail prefetcher safe, zero inline <script>)
   router.get('/dev-hq/ain-talk/directives/:id/approve', async (req, res) => {
-    res.setHeader('Cache-Control', 'no-store');
+    applyStrictDevHqApprovalHeaders(res);
     await ensureDevHqTables(db);
+    const ip = extractClientIp(req);
+    if (db) {
+      const [ipRate, globalRate, failLocked, globalFailLocked] = await Promise.all([
+        consumeDistributedRateLimit(db, `devhq-approve-get:ip:${ip}`, {
+          maxCount: 30,
+          windowMs: 10 * 60 * 1000,
+        }),
+        consumeDistributedRateLimit(db, 'devhq-approve-get:global', {
+          maxCount: 120,
+          windowMs: 10 * 60 * 1000,
+        }),
+        isRateBucketExhausted(db, `devhq-approve-fail:${ip}`, 10),
+        isRateBucketExhausted(db, 'devhq-approve-fail:global', 50),
+      ]);
+      if (!ipRate.allowed || !globalRate.allowed || failLocked || globalFailLocked) {
+        return res
+          .status(429)
+          .type('html')
+          .send('<!doctype html><html lang="ko"><body style="font-family:sans-serif;padding:32px;"><h2>요청이 너무 많습니다. 잠시 후 다시 시도해 주세요.</h2></body></html>');
+      }
+    }
+
     const directiveId = Number(req.params.id);
     const sig = String(req.query?.sig || '').trim();
     const exp = String(req.query?.exp || '').trim();
 
     if (!Number.isInteger(directiveId) || directiveId <= 0 || !verifyAinTalkApprovalToken(directiveId, sig, exp, env)) {
+      if (db) {
+        await Promise.all([
+          consumeDistributedRateLimit(db, `devhq-approve-fail:${ip}`, {
+            maxCount: 10,
+            windowMs: 10 * 60 * 1000,
+          }),
+          consumeDistributedRateLimit(db, 'devhq-approve-fail:global', {
+            maxCount: 50,
+            windowMs: 10 * 60 * 1000,
+          }),
+        ]);
+      }
       return res
         .status(403)
         .type('html')
@@ -1736,25 +2088,81 @@ export function registerDevHqRoutes(
       </body></html>`);
   });
 
-  // POST execution endpoint: verifies HMAC token and dispatches GitHub Actions `ain-talk-approved-dev-deploy.yml`
-  router.post('/dev-hq/ain-talk/directives/:id/approve', async (req, res) => {
-    res.setHeader('Cache-Control', 'no-store');
+  // POST execution endpoint: verifies HMAC token or Chairman auth, enforces CSRF/rate-limit, claims row atomically, and dispatches GitHub Actions
+  router.post('/dev-hq/ain-talk/directives/:id/approve', approvalFormParser, async (req, res) => {
+    applyStrictDevHqApprovalHeaders(res);
     await ensureDevHqTables(db);
+    const ip = extractClientIp(req);
+    if (db) {
+      const [ipRate, globalRate, failLocked, globalFailLocked] = await Promise.all([
+        consumeDistributedRateLimit(db, `devhq-approve-post:ip:${ip}`, {
+          maxCount: 20,
+          windowMs: 10 * 60 * 1000,
+        }),
+        consumeDistributedRateLimit(db, 'devhq-approve-post:global', {
+          maxCount: 60,
+          windowMs: 10 * 60 * 1000,
+        }),
+        isRateBucketExhausted(db, `devhq-approve-fail:${ip}`, 10),
+        isRateBucketExhausted(db, 'devhq-approve-fail:global', 50),
+      ]);
+      if (!ipRate.allowed || !globalRate.allowed || failLocked || globalFailLocked) {
+        return res.status(429).json({
+          ok: false,
+          code: 'RATE_LIMITED',
+          error: '요청이 너무 많습니다. 잠시 후 다시 시도해 주세요.',
+        });
+      }
+    }
+
     const directiveId = Number(req.params.id);
     const sig = String(req.body?.sig || req.query?.sig || '').trim();
     const exp = String(req.body?.exp || req.query?.exp || '').trim();
     const access = await resolveDevHqAccessTier(req, { db, env, resolveOptionalSessionUser });
 
-    const authorized =
-      (Number.isInteger(directiveId) && directiveId > 0 && verifyAinTalkApprovalToken(directiveId, sig, exp, env)) ||
-      access.authenticated;
+    const viaEmailLink =
+      Number.isInteger(directiveId) &&
+      directiveId > 0 &&
+      verifyAinTalkApprovalToken(directiveId, sig, exp, env);
+    const authorized = viaEmailLink || access.authenticated;
 
     if (!authorized) {
+      if (db) {
+        await Promise.all([
+          consumeDistributedRateLimit(db, `devhq-approve-fail:${ip}`, {
+            maxCount: 10,
+            windowMs: 10 * 60 * 1000,
+          }),
+          consumeDistributedRateLimit(db, 'devhq-approve-fail:global', {
+            maxCount: 50,
+            windowMs: 10 * 60 * 1000,
+          }),
+        ]);
+      }
       return res.status(403).json({
         ok: false,
         code: 'APPROVAL_AUTH_REQUIRED',
         error: '유효한 승인 서명 또는 의장 인증이 필요합니다.',
       });
+    }
+
+    if (!Number.isInteger(directiveId) || directiveId <= 0) {
+      return res.status(400).json({
+        ok: false,
+        code: 'INVALID_DIRECTIVE_ID',
+        error: '유효한 지시 번호가 아닙니다.',
+      });
+    }
+
+    // CSRF protection for cookie-authenticated inline approvals (H-4, LOW-1)
+    if (!viaEmailLink && access.via !== 'chairman_token') {
+      if (!req.is('application/json') || !isSameOriginApprovalRequest(req, env)) {
+        return res.status(403).json({
+          ok: false,
+          code: 'CSRF_CHECK_FAILED',
+          error: '보안 검증에 실패했습니다. 동일 출처 JSON 요청만 허용됩니다.',
+        });
+      }
     }
 
     const row = await db
@@ -1764,21 +2172,92 @@ export function registerDevHqRoutes(
       return res.status(404).json({ ok: false, code: 'DIRECTIVE_NOT_FOUND', error: '지시 메시지를 찾을 수 없습니다.' });
     }
 
-    const approvalMode = String(req.body?.approval_mode || 'auto_deploy').trim() === 'pr_only' ? 'pr_only' : 'auto_deploy';
-    const chairmanNote = scrubTelemetryText(req.body?.chairman_note, 500);
+    const approvalMode = String(req.body?.approval_mode || req.body?.approvalMode || 'auto_deploy').trim() === 'pr_only' ? 'pr_only' : 'auto_deploy';
+    const chairmanNote = scrubTelemetryText(req.body?.chairman_note ?? req.body?.chairmanNote, 500)
+      .replace(/[`$"\\;|&<>]/g, '')
+      .trim();
+    const forceRetry = req.body?.forceRetry === true && access.authenticated;
     const nowMs = Date.now();
+    const sourceLabelKo = viaEmailLink && !access.authenticated ? '이메일' : 'AIN Talk';
+
+    // Atomic DB claim BEFORE external GitHub Actions dispatch to eliminate TOCTOU race (H-2)
+    let claimed = false;
+    if (forceRetry) {
+      await db
+        .prepare(
+          `INSERT INTO dev_hq_ain_talk_directive_runs (message_id, status, summary_ko, commit_sha, processed_at_ms)
+           VALUES (?, 'dispatching', ?, '', ?)
+           ON CONFLICT(message_id) DO UPDATE SET
+             status = 'dispatching',
+             summary_ko = excluded.summary_ko,
+             processed_at_ms = excluded.processed_at_ms`
+        )
+        .run(directiveId, `의장님 ${sourceLabelKo} 승인 실행 중 (${approvalMode})`, nowMs);
+      claimed = true;
+    } else {
+      const insertClaim = await db
+        .prepare(
+          `INSERT INTO dev_hq_ain_talk_directive_runs (message_id, status, summary_ko, commit_sha, processed_at_ms)
+           VALUES (?, 'dispatching', ?, '', ?)
+           ON CONFLICT(message_id) DO NOTHING`
+        )
+        .run(directiveId, `의장님 ${sourceLabelKo} 승인 실행 중 (${approvalMode})`, nowMs);
+      if (Number(insertClaim?.changes || 0) > 0) {
+        claimed = true;
+      } else {
+        const retryClaim = await db
+          .prepare(
+            `UPDATE dev_hq_ain_talk_directive_runs
+             SET status = 'dispatching', summary_ko = ?, processed_at_ms = ?
+             WHERE message_id = ? AND status IN ('failed', 'approved_pending_token')`
+          )
+          .run(`의장님 ${sourceLabelKo} 재시도 실행 중 (${approvalMode})`, nowMs, directiveId);
+        claimed = Number(retryClaim?.changes || 0) > 0;
+      }
+    }
+
+    if (!claimed) {
+      const existingRun = await db
+        .prepare('SELECT status FROM dev_hq_ain_talk_directive_runs WHERE message_id = ?')
+        .get(directiveId);
+      if (req.accepts('html') && !req.is('application/json')) {
+        return res
+          .status(200)
+          .type('html')
+          .send(`<!doctype html><html lang="ko"><head><meta charset="utf-8"/><meta name="viewport" content="width=device-width,initial-scale=1"/><title>이미 승인됨</title></head>
+          <body style="margin:0;padding:24px;background:#f5f5f7;font-family:-apple-system,BlinkMacSystemFont,'Pretendard',sans-serif;color:#1d1d1f;">
+            <main style="max-width:520px;margin:32px auto;background:#ffffff;border-radius:20px;border:1px solid #e5e5ea;padding:24px;">
+              <h1 style="margin:0 0 10px;font-size:20px;">이미 승인된 지시입니다 (#${directiveId})</h1>
+              <p style="margin:0 0 14px;font-size:14px;line-height:1.6;">중복 실행을 방지하기 위해 추가 워크플로우를 실행하지 않았습니다.</p>
+              <a href="https://ainvtry.com/dev" style="display:inline-block;padding:10px 18px;border-radius:9999px;background:#18181b;color:#ffffff;text-decoration:none;font-weight:700;font-size:13px;">사옥(/dev)으로 돌아가기</a>
+            </main>
+          </body></html>`);
+      }
+      return res.status(200).json({
+        ok: true,
+        directiveId,
+        approvalMode,
+        alreadyApproved: true,
+        status: existingRun?.status || 'approved_dispatched',
+        workflowDispatched: false,
+        dispatchReason: 'ALREADY_APPROVED',
+      });
+    }
 
     const dispatchToken = String(env.GITHUB_ACTIONS_DISPATCH_TOKEN || env.GITHUB_TOKEN || '').trim();
-    const repoSlug = String(env.GITHUB_REPOSITORY || 'RaymandooMoon/Ainventory').trim();
+    const repoSlug = sanitizeDevHqRepoSlug(env.GITHUB_REPOSITORY);
     let workflowDispatched = false;
     let dispatchReason = null;
 
     if (dispatchToken) {
+      const controller = new AbortController();
+      const timeoutHandle = setTimeout(() => controller.abort(), 12_000);
       try {
         const ghRes = await fetchImpl(
           `https://api.github.com/repos/${repoSlug}/actions/workflows/ain-talk-approved-dev-deploy.yml/dispatches`,
           {
             method: 'POST',
+            signal: controller.signal,
             headers: {
               Authorization: `Bearer ${dispatchToken}`,
               Accept: 'application/vnd.github+json',
@@ -1799,31 +2278,52 @@ export function registerDevHqRoutes(
         workflowDispatched = ghRes.ok || ghRes.status === 204;
         if (!workflowDispatched) dispatchReason = `HTTP_${ghRes.status}`;
       } catch (err) {
-        dispatchReason = err instanceof Error ? err.message : 'DISPATCH_ERROR';
+        dispatchReason = err?.name === 'AbortError' ? 'DISPATCH_TIMEOUT' : 'DISPATCH_ERROR';
+      } finally {
+        clearTimeout(timeoutHandle);
       }
     } else {
       dispatchReason = 'MISSING_GITHUB_DISPATCH_TOKEN';
     }
 
+    const finalRunStatus = workflowDispatched
+      ? 'approved_dispatched'
+      : dispatchReason === 'MISSING_GITHUB_DISPATCH_TOKEN'
+        ? 'approved_pending_token'
+        : 'failed';
+    const summaryText = workflowDispatched
+      ? `의장님 ${sourceLabelKo} 승인 완료 (${approvalMode})`
+      : dispatchReason === 'MISSING_GITHUB_DISPATCH_TOKEN'
+        ? `의장님 ${sourceLabelKo} 승인 기록됨 — 배포 토큰 대기 (${approvalMode})`
+        : `의장님 ${sourceLabelKo} 승인 호출 실패 — 재시도 가능 (${dispatchReason})`;
+
     await db
       .prepare(
-        `INSERT INTO dev_hq_ain_talk_directive_runs (message_id, status, summary_ko, commit_sha, processed_at_ms)
-         VALUES (?, 'approved_dispatched', ?, '', ?)
-         ON CONFLICT(message_id) DO UPDATE SET
-           status = 'approved_dispatched',
-           summary_ko = excluded.summary_ko,
-           processed_at_ms = excluded.processed_at_ms`
+        `UPDATE dev_hq_ain_talk_directive_runs
+         SET status = ?, summary_ko = ?, processed_at_ms = ?
+         WHERE message_id = ?`
       )
-      .run(directiveId, `의장님 이메일 승인 완료 (${approvalMode})`, nowMs);
+      .run(finalRunStatus, summaryText, nowMs, directiveId);
 
-    const statusKo = `의장님 이메일 승인 확인(#${directiveId} · ${approvalMode}) — 자율 개발 파이프라인을 시작했습니다.`;
+    const statusKo = workflowDispatched
+      ? `의장님 ${sourceLabelKo} 승인 확인(#${directiveId} · ${approvalMode}) — 자율 개발 파이프라인을 시작했습니다.`
+      : dispatchReason === 'MISSING_GITHUB_DISPATCH_TOKEN'
+        ? `의장님 ${sourceLabelKo} 승인을 기록했습니다(#${directiveId} · ${approvalMode}) — 자동 호출 토큰 연결 후 실행됩니다.`
+        : `의장님 ${sourceLabelKo} 승인 후 자동 호출에 실패했습니다(#${directiveId} · ${dispatchReason}) — 재시도할 수 있습니다.`;
+    const statusEn = workflowDispatched
+      ? `Chairman approval confirmed via ${sourceLabelKo} (#${directiveId} · ${approvalMode}) — autonomous pipeline started.`
+      : dispatchReason === 'MISSING_GITHUB_DISPATCH_TOKEN'
+        ? `Chairman approval saved via ${sourceLabelKo} (#${directiveId} · ${approvalMode}) — awaiting dispatch token.`
+        : `Dispatch failed after Chairman approval (#${directiveId} · ${dispatchReason}) — retry available.`;
+
+    // Always persist approval confirmation privately (is_private = 1) so directive IDs/modes never leak to Tier-1 (H-1)
     await db
       .prepare(
         `INSERT INTO dev_hq_ain_talk_messages
          (room_id, sender_id, sender_name, sender_role_ko, sender_kind, recipient_id, body_ko, body_en, is_private, created_at_ms)
-         VALUES (?, 'exec-ceo', 'Anchor', 'CEO', 'employee', 'chairman', ?, ?, ?, ?)`
+         VALUES (?, 'exec-ceo', 'Anchor', 'CEO', 'employee', 'chairman', ?, ?, 1, ?)`
       )
-      .run(row.room_id, statusKo, `Chairman approval confirmed (#${directiveId}) — autonomous pipeline started.`, Number(row.is_private || 0), nowMs);
+      .run(row.room_id, statusKo, statusEn, nowMs);
 
     if (req.accepts('html') && !req.is('application/json')) {
       return res
@@ -1832,8 +2332,8 @@ export function registerDevHqRoutes(
         .send(`<!doctype html><html lang="ko"><head><meta charset="utf-8"/><meta name="viewport" content="width=device-width,initial-scale=1"/><title>승인 완료</title></head>
         <body style="margin:0;padding:24px;background:#f5f5f7;font-family:-apple-system,BlinkMacSystemFont,'Pretendard',sans-serif;color:#1d1d1f;">
           <main style="max-width:520px;margin:32px auto;background:#ffffff;border-radius:20px;border:1px solid #e5e5ea;padding:24px;">
-            <h1 style="margin:0 0 10px;font-size:20px;color:#16a34a;">✓ 승인 및 개발 파이프라인 실행 완료</h1>
-            <p style="margin:0 0 14px;font-size:14px;line-height:1.6;">AIN Talk 지시 <strong>#${directiveId}</strong>가 승인되어 실행을 시작했습니다. 완료되면 AIN Talk와 이메일로 자동 보고드립니다.</p>
+            <h1 style="margin:0 0 10px;font-size:20px;color:#16a34a;">✓ 승인 처리 완료</h1>
+            <p style="margin:0 0 14px;font-size:14px;line-height:1.6;">${escapeHtmlSafe(statusKo)}</p>
             <a href="https://ainvtry.com/dev" style="display:inline-block;padding:10px 18px;border-radius:9999px;background:#18181b;color:#ffffff;text-decoration:none;font-weight:700;font-size:13px;">사옥(/dev)으로 돌아가기</a>
           </main>
         </body></html>`);
@@ -1843,6 +2343,7 @@ export function registerDevHqRoutes(
       ok: true,
       directiveId,
       approvalMode,
+      status: finalRunStatus,
       workflowDispatched,
       dispatchReason,
     });

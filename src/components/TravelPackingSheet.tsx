@@ -1,20 +1,58 @@
 import { useCallback, useEffect, useId, useMemo, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { Check, ChevronDown, ChevronUp, Loader2, Luggage, Plus, Trash2, X } from 'lucide-react';
+import {
+  AlertTriangle,
+  ArrowLeftRight,
+  Check,
+  ChevronDown,
+  ChevronUp,
+  CloudSun,
+  Loader2,
+  Luggage,
+  Plus,
+  Trash2,
+  X,
+} from 'lucide-react';
+import A2uiSurfaceRenderer, {
+  type AuthorizedGarmentLookup,
+} from '../a2ui/A2uiSurfaceRenderer.tsx';
+import { canInvokeAtelierFunction, isSafeA2uiUrl } from '../a2ui/a2uiCatalogSpec.ts';
+import type { A2uiAgentToRendererMessage } from '../a2ui/a2uiTypes.ts';
+import type { A2uiActionEvent } from '../a2ui/AtelierCatalog.tsx';
+import type { GarmentRecord } from '../contracts/carbonDesignContract.ts';
+import {
+  buildTravelCapsuleDayPlans,
+  buildTravelPackingA2uiMessages,
+  findCleanPackingReplacement,
+  resolveTravelClimateSummary,
+} from '../services/a2uiDecisionSurfaces.ts';
+import {
+  LAUNDRY_BASKET_EVENT,
+  loadLaundryBasket,
+  syncLaundryBasketWithServer,
+} from '../services/laundryBasketStore.ts';
 import { apiFetch } from '../utils/api.ts';
 import { localizeApiMessage, tx } from '../utils/i18n.ts';
+import { pushBackHandler, triggerHaptic, withPublicBaseUrl } from '../utils/nativeBridge.ts';
 import { trackProductEvent } from '../utils/productTelemetry.ts';
-import { pushBackHandler, triggerHaptic } from '../utils/nativeBridge.ts';
+import '../styles/a2uiEditorialDecision.css';
 import './TravelPackingSheet.css';
 
 interface PackingItem {
+  key?: string;
   id?: string | number;
   garment_id?: number | null;
   name: string;
   category?: string;
+  image_url?: string | null;
   packed?: boolean;
+  checked?: boolean;
   day?: number;
   qty?: number;
+}
+
+function isPackingItemChecked(item: PackingItem): boolean {
+  return Boolean(item.packed !== undefined ? item.packed : item.checked);
 }
 
 interface PackingListRecord {
@@ -25,12 +63,14 @@ interface PackingListRecord {
   end_date: string;
   climate: string;
   items: PackingItem[];
+  a2uiMessages?: A2uiAgentToRendererMessage[];
 }
 
 export interface TravelPackingSheetProps {
   open: boolean;
   onClose: () => void;
   activeCloset?: string | null;
+  garments?: GarmentRecord[];
   lang?: 'ko' | 'en' | string;
   showToast?: (message: string) => void;
 }
@@ -40,6 +80,7 @@ const CLIMATE_OPTIONS = [
   { key: 'cool', ko: '서늘함', en: 'Cool' },
   { key: 'cold', ko: '추움', en: 'Cold' },
   { key: 'warm', ko: '더움', en: 'Warm' },
+  { key: 'rainy', ko: '비 · 장마', en: 'Rainy' },
 ] as const;
 
 function calcTripDays(startDate: string, endDate: string): number {
@@ -53,10 +94,12 @@ export default function TravelPackingSheet({
   open,
   onClose,
   activeCloset = 'sample',
+  garments = [],
   lang = 'ko',
   showToast,
 }: TravelPackingSheetProps) {
   const titleId = useId();
+  const resolvedLang: 'ko' | 'en' = lang === 'en' ? 'en' : 'ko';
   const [lists, setLists] = useState<PackingListRecord[]>([]);
   const [selectedId, setSelectedId] = useState<number | null>(null);
   const [loading, setLoading] = useState(false);
@@ -68,12 +111,52 @@ export default function TravelPackingSheet({
   );
   const [climate, setClimate] = useState<string>('mild');
   const [openDays, setOpenDays] = useState<Record<number, boolean>>({ 1: true, 2: true, 3: true });
+  const [briefDrawerOpen, setBriefDrawerOpen] = useState(false);
+  const [laundryIds, setLaundryIds] = useState<number[]>(() => loadLaundryBasket().garmentIds);
+
+  useEffect(() => {
+    if (!open) return undefined;
+    let active = true;
+    setLaundryIds(loadLaundryBasket().garmentIds);
+    void syncLaundryBasketWithServer(activeCloset || 'sample', (path, init) =>
+      apiFetch(
+        path,
+        init
+          ? {
+              method: init.method,
+              body: typeof init.body === 'string' ? init.body : undefined,
+            }
+          : undefined
+      )
+    )
+      .then((synced) => {
+        if (active && Array.isArray(synced?.garmentIds)) {
+          setLaundryIds(synced.garmentIds);
+        }
+      })
+      .catch(() => {});
+    const onLaundryChange = (ev: Event) => {
+      const detail = (ev as CustomEvent<{ garmentIds?: number[] }>).detail;
+      if (Array.isArray(detail?.garmentIds)) {
+        setLaundryIds(detail.garmentIds);
+      } else {
+        setLaundryIds(loadLaundryBasket().garmentIds);
+      }
+    };
+    window.addEventListener(LAUNDRY_BASKET_EVENT, onLaundryChange);
+    return () => {
+      active = false;
+      window.removeEventListener(LAUNDRY_BASKET_EVENT, onLaundryChange);
+    };
+  }, [open, activeCloset]);
 
   const loadLists = useCallback(async () => {
     setLoading(true);
     try {
       const q = encodeURIComponent(activeCloset || 'sample');
-      const res = await apiFetch<{ lists?: PackingListRecord[] }>(`/packing-lists?closet=${q}`);
+      const res = await apiFetch<{ lists?: PackingListRecord[] }>(
+        `/packing-lists?closet=${q}&lang=${resolvedLang}`
+      );
       const next = Array.isArray(res?.lists) ? res.lists : [];
       setLists(next);
       setSelectedId((prev) =>
@@ -84,7 +167,7 @@ export default function TravelPackingSheet({
     } finally {
       setLoading(false);
     }
-  }, [activeCloset]);
+  }, [activeCloset, resolvedLang]);
 
   useEffect(() => {
     if (open) {
@@ -116,34 +199,98 @@ export default function TravelPackingSheet({
     [lists, selectedId]
   );
 
-  const dayGroups = useMemo(() => {
-    if (!activeList) return [];
-    const items = Array.isArray(activeList.items) ? activeList.items : [];
-    const totalDays = calcTripDays(activeList.start_date, activeList.end_date);
-    const map = new Map<number, Array<{ item: PackingItem; index: number }>>();
-    for (let d = 1; d <= totalDays; d += 1) {
-      map.set(d, []);
+  const unwashedIdSet = useMemo(() => new Set(laundryIds), [laundryIds]);
+
+  const garmentLookupMap = useMemo(() => {
+    const map = new Map<number, GarmentRecord>();
+    for (const g of garments) {
+      const gid = Number(g.id);
+      if (Number.isSafeInteger(gid) && gid > 0) map.set(gid, g);
     }
-    items.forEach((item, index) => {
-      const targetDay =
-        Number.isFinite(Number(item.day)) && Number(item.day) >= 1
-          ? Math.min(totalDays, Math.round(Number(item.day)))
-          : (index % totalDays) + 1;
-      const bucket = map.get(targetDay) || [];
-      bucket.push({ item, index });
-      map.set(targetDay, bucket);
-    });
-    return Array.from(map.entries()).filter(([, arr]) => arr.length > 0);
-  }, [activeList]);
+    return map;
+  }, [garments]);
+
+  const authorizedGarmentMap = useMemo(() => {
+    const map = new Map<number, AuthorizedGarmentLookup>();
+    for (const [id, g] of garmentLookupMap.entries()) {
+      map.set(id, {
+        id,
+        name: g.name,
+        brand: g.brand,
+        category: g.category,
+        image_url: g.image_url,
+        wear_count: g.wear_count,
+      });
+    }
+    return map;
+  }, [garmentLookupMap]);
 
   const packedStats = useMemo(() => {
     const items = Array.isArray(activeList?.items) ? activeList.items : [];
     const total = items.length;
-    const packed = items.filter((i) => Boolean(i.packed)).length;
+    const packed = items.filter((i) => isPackingItemChecked(i)).length;
     const pct = total > 0 ? Math.round((packed / total) * 100) : 0;
     const days = activeList ? calcTripDays(activeList.start_date, activeList.end_date) : 0;
-    return { total, packed, pct, days };
-  }, [activeList]);
+    const unwashedItems = items
+      .map((item, index) => ({ item, index }))
+      .filter(({ item }) => {
+        const gid = Number(item.garment_id || 0);
+        return gid > 0 && unwashedIdSet.has(gid);
+      });
+    return { total, packed, pct, days, unwashedItems };
+  }, [activeList, unwashedIdSet]);
+
+  const dayPlans = useMemo(() => {
+    if (!activeList) return [];
+    const items = Array.isArray(activeList.items) ? activeList.items : [];
+    const totalDays = calcTripDays(activeList.start_date, activeList.end_date);
+    return buildTravelCapsuleDayPlans({
+      items,
+      totalDays,
+      ownedGarments: garments,
+      unwashedIds: unwashedIdSet,
+    });
+  }, [activeList, garments, unwashedIdSet]);
+
+  const a2uiMessages = useMemo<A2uiAgentToRendererMessage[]>(() => {
+    if (!activeList) return [];
+    return buildTravelPackingA2uiMessages({
+      listId: activeList.id,
+      destination: activeList.destination,
+      climate: activeList.climate,
+      totalDays: packedStats.days || 3,
+      items: activeList.items || [],
+      ownedGarments: garments,
+      unwashedIds: unwashedIdSet,
+      lang: resolvedLang,
+    });
+  }, [activeList, packedStats.days, garments, unwashedIdSet, resolvedLang]);
+
+  const persistUpdatedItems = useCallback(
+    async (listId: number, nextItems: PackingItem[]): Promise<boolean> => {
+      setLists((prev) =>
+        prev.map((l) => (l.id === listId ? { ...l, items: nextItems } : l))
+      );
+      try {
+        await apiFetch(`/packing-lists/${listId}`, {
+          method: 'PATCH',
+          body: JSON.stringify({ items: nextItems, lang: resolvedLang }),
+        });
+        return true;
+      } catch {
+        showToast?.(
+          tx(
+            lang,
+            '변경 내용을 저장하지 못해 이전 상태로 되돌렸어요.',
+            'Could not save changes. Restored previous packing list.'
+          )
+        );
+        void loadLists();
+        return false;
+      }
+    },
+    [lang, loadLists, resolvedLang, showToast]
+  );
 
   const handleCreateTrip = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -159,6 +306,7 @@ export default function TravelPackingSheet({
           start_date: startDate,
           end_date: endDate,
           climate,
+          lang: resolvedLang,
         }),
       });
       if (res?.list) {
@@ -181,24 +329,100 @@ export default function TravelPackingSheet({
     }
   };
 
-  const handleToggleItemPacked = async (itemIndex: number) => {
-    if (!activeList) return;
-    triggerHaptic('selection');
-    const nextItems = activeList.items.map((it, idx) =>
-      idx === itemIndex ? { ...it, packed: !it.packed } : it
-    );
-    setLists((prev) =>
-      prev.map((l) => (l.id === activeList.id ? { ...l, items: nextItems } : l))
-    );
-    try {
-      await apiFetch(`/packing-lists/${activeList.id}`, {
-        method: 'PATCH',
-        body: JSON.stringify({ items: nextItems }),
+  const handleSetItemPacked = useCallback(
+    async (itemIndex: number, explicitChecked?: boolean) => {
+      if (!activeList || itemIndex < 0 || itemIndex >= activeList.items.length) return;
+      triggerHaptic('selection');
+      const nextItems = activeList.items.map((it, idx) => {
+        if (idx !== itemIndex) return it;
+        const nextPacked =
+          typeof explicitChecked === 'boolean' ? explicitChecked : !isPackingItemChecked(it);
+        return { ...it, packed: nextPacked, checked: nextPacked };
       });
-    } catch {
-      void loadLists();
+      await persistUpdatedItems(activeList.id, nextItems);
+    },
+    [activeList, persistUpdatedItems]
+  );
+
+  const handleSwapPackingItem = useCallback(
+    async (itemIndex: number, replacement: GarmentRecord) => {
+      if (!activeList || itemIndex < 0 || itemIndex >= activeList.items.length) return;
+      triggerHaptic('medium');
+      const nextItems = activeList.items.map((it, idx) => {
+        if (idx !== itemIndex) return it;
+        return {
+          ...it,
+          key: `g-${replacement.id}`,
+          garment_id: Number(replacement.id),
+          name: replacement.name,
+          category: replacement.category || it.category,
+          image_url: replacement.image_url || null,
+          packed: false,
+          checked: false,
+        };
+      });
+      const saved = await persistUpdatedItems(activeList.id, nextItems);
+      if (saved) {
+        showToast?.(
+          tx(
+            lang,
+            `${replacement.name}(으)로 바로 교체했어요.`,
+            `Swapped to ${replacement.name}.`
+          )
+        );
+      }
+    },
+    [activeList, lang, persistUpdatedItems, showToast]
+  );
+
+  const handleSwapAllUnwashed = useCallback(async () => {
+    if (!activeList || packedStats.unwashedItems.length === 0) return;
+    const packedIds = new Set(
+      activeList.items
+        .map((it) => Number(it.garment_id))
+        .filter((id) => Number.isSafeInteger(id) && id > 0)
+    );
+    let swappedCount = 0;
+    const nextItems = activeList.items.map((it) => {
+      const gid = Number(it.garment_id || 0);
+      if (gid <= 0 || !unwashedIdSet.has(gid)) return it;
+      const alt = findCleanPackingReplacement(gid, it.category, garments, packedIds, unwashedIdSet);
+      if (!alt) return it;
+      packedIds.add(Number(alt.id));
+      swappedCount += 1;
+      return {
+        ...it,
+        key: `g-${alt.id}`,
+        garment_id: Number(alt.id),
+        name: alt.name,
+        category: alt.category || it.category,
+        image_url: alt.image_url || null,
+        packed: false,
+        checked: false,
+      };
+    });
+    if (swappedCount > 0) {
+      triggerHaptic('medium');
+      const saved = await persistUpdatedItems(activeList.id, nextItems);
+      if (saved) {
+        showToast?.(
+          tx(
+            lang,
+            `세탁 바구니 옷 ${swappedCount}벌을 깨끗한 보유 옷으로 교체했어요.`,
+            `Swapped ${swappedCount} unwashed item(s) for clean closet pieces.`
+          )
+        );
+      }
+    } else {
+      showToast?.(
+        tx(
+          lang,
+          '대체할 같은 카테고리의 깨끗한 옷이 없어 출발 전 세탁을 권장해요.',
+          'No clean same-category replacement found — wash before departure.'
+        )
+      );
     }
-  };
+  }, [activeList, garments, lang, packedStats.unwashedItems.length, persistUpdatedItems, showToast, unwashedIdSet]);
 
   const handleDeleteTrip = async (id: number) => {
     try {
@@ -214,7 +438,43 @@ export default function TravelPackingSheet({
     }
   };
 
+  const handleSurfaceAction = useCallback(
+    async (event: A2uiActionEvent) => {
+      const gate = canInvokeAtelierFunction(event.name, 'renderer', Boolean(event.userActivated));
+      if (!gate.ok || !activeList) return;
+      if (event.name === 'swapOutfitSlot') {
+        const replacementId = Number(event.payload?.replacementGarmentId || 0);
+        const itemIndex = Number(event.payload?.itemIndex);
+        const replacement = garmentLookupMap.get(replacementId);
+        if (
+          replacement &&
+          Number.isInteger(itemIndex) &&
+          itemIndex >= 0 &&
+          itemIndex < activeList.items.length
+        ) {
+          await handleSwapPackingItem(itemIndex, replacement);
+        }
+      }
+    },
+    [activeList, garmentLookupMap, handleSwapPackingItem]
+  );
+
+  const handleSurfaceChecklistToggle = useCallback(
+    ({ key, checked }: { surfaceId: string; key: string; checked: boolean }) => {
+      if (!activeList) return;
+      const idx = activeList.items.findIndex(
+        (it, i) => (it.key || `pack_${i}`) === key
+      );
+      if (idx >= 0 && idx < activeList.items.length) {
+        void handleSetItemPacked(idx, checked);
+      }
+    },
+    [activeList, handleSetItemPacked]
+  );
+
   if (!open) return null;
+
+  const climateBrief = resolveTravelClimateSummary(activeList?.climate || climate);
 
   const modalNode = (
     <div className="packing-sheet-backdrop" data-travel-packing-sheet="true" onClick={onClose}>
@@ -225,20 +485,24 @@ export default function TravelPackingSheet({
         className="packing-sheet-panel"
         onClick={(e) => e.stopPropagation()}
       >
+        <div className="packing-drag-handle" aria-hidden="true" />
         <header className="packing-sheet-header">
-          <div style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
-            <Luggage size={18} aria-hidden="true" />
-            <h2 id={titleId} className="packing-sheet-title">
-              {tx(lang, '여행 짐 싸기 & 패킹 체크리스트', 'Travel Capsule Packing List')}
-            </h2>
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 4, minWidth: 0 }}>
+            <span className="editorial-kicker">TRAVEL CAPSULE BRIEF</span>
+            <div style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
+              <Luggage size={18} aria-hidden="true" />
+              <h2 id={titleId} className="packing-sheet-title editorial-headline">
+                {tx(lang, '여행 캡슐 패킹 리포트', 'Travel Capsule Packing Report')}
+              </h2>
+            </div>
           </div>
           <button
             type="button"
-            className="resale-kit-close"
+            className="resale-kit-close editorial-close-circle"
             aria-label={tx(lang, '닫기', 'Close')}
             onClick={onClose}
           >
-            <X size={16} aria-hidden="true" />
+            <X size={17} aria-hidden="true" />
           </button>
         </header>
 
@@ -248,6 +512,7 @@ export default function TravelPackingSheet({
             <input
               type="text"
               className="packing-input"
+              maxLength={80}
               placeholder={tx(lang, '여행지 (예: 도쿄, 제주, 파리)', 'Destination (e.g. Tokyo, Seoul)')}
               value={destination}
               onChange={(e) => setDestination(e.target.value)}
@@ -311,20 +576,34 @@ export default function TravelPackingSheet({
             </div>
           ) : activeList ? (
             <>
-              {/* Stitch UI-4 Variant A Capsule Summary Banner */}
+              {/* Variant B Editorial Capsule Showcase Summary */}
               <div className="packing-summary-hero" data-packing-summary="true">
                 <div className="packing-summary-top">
                   <div>
-                    <div style={{ fontSize: '0.72rem', opacity: 0.78 }}>
-                      {activeList.destination} · {activeList.start_date} ~ {activeList.end_date}
+                    <div
+                      style={{
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                        gap: 5,
+                        fontSize: '0.72rem',
+                        opacity: 0.84,
+                      }}
+                    >
+                      <CloudSun size={13} aria-hidden="true" />
+                      <span>
+                        {activeList.destination} · {resolvedLang === 'en' ? climateBrief.en : climateBrief.ko}
+                      </span>
                     </div>
-                    <strong style={{ fontSize: '1.02rem' }}>
+                    <strong style={{ display: 'block', fontSize: '1.05rem', marginTop: 2 }}>
                       {tx(
                         lang,
-                        `${packedStats.total}벌로 ${packedStats.days}일 코디 완성`,
-                        `${packedStats.total} pieces for ${packedStats.days} days`
+                        `${packedStats.total}벌로 ${packedStats.days}일 캡슐 코디 완성`,
+                        `${packedStats.total} pieces styled for ${packedStats.days} days`
                       )}
                     </strong>
+                    <div style={{ fontSize: '0.72rem', opacity: 0.72, marginTop: 2 }} className="tabular-nums">
+                      {activeList.start_date} ~ {activeList.end_date}
+                    </div>
                   </div>
                   <button
                     type="button"
@@ -335,8 +614,8 @@ export default function TravelPackingSheet({
                       border: 'none',
                       color: 'inherit',
                       borderRadius: 999,
-                      width: 32,
-                      height: 32,
+                      width: 34,
+                      height: 34,
                       display: 'inline-flex',
                       alignItems: 'center',
                       justifyContent: 'center',
@@ -346,7 +625,10 @@ export default function TravelPackingSheet({
                     <Trash2 size={14} />
                   </button>
                 </div>
-                <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.75rem' }} className="tabular-nums">
+                <div
+                  style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.75rem' }}
+                  className="tabular-nums"
+                >
                   <span>{tx(lang, '짐 챙기기 진행률', 'Packing Progress')}</span>
                   <strong>
                     {packedStats.packed} / {packedStats.total} ({packedStats.pct}%)
@@ -357,21 +639,119 @@ export default function TravelPackingSheet({
                 </div>
               </div>
 
-              {/* Day-by-Day Timeline Accordion */}
-              {dayGroups.map(([dayNum, entries]) => {
+              {/* Unwashed Laundry Basket Warning Callout */}
+              {packedStats.unwashedItems.length > 0 ? (
+                <div
+                  className="editorial-notice-callout is-warn"
+                  role="status"
+                  data-packing-laundry-warning="true"
+                >
+                  <div style={{ display: 'flex', alignItems: 'flex-start', gap: 8, flex: 1 }}>
+                    <AlertTriangle size={16} aria-hidden="true" style={{ flexShrink: 0, marginTop: 2 }} />
+                    <div>
+                      <strong>
+                        {tx(
+                          lang,
+                          `세탁 바구니 의류 ${packedStats.unwashedItems.length}벌 감지`,
+                          `${packedStats.unwashedItems.length} item(s) in laundry basket`
+                        )}
+                      </strong>
+                      <div style={{ fontSize: '0.74rem', marginTop: 2 }}>
+                        {tx(
+                          lang,
+                          '출발 전 세탁하거나 깨끗한 보유 옷으로 바로 교체해 보세요.',
+                          'Wash before departure or swap for clean closet pieces.'
+                        )}
+                      </div>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    className="packing-pill is-active"
+                    data-packing-swap-unwashed-btn="true"
+                    onClick={() => void handleSwapAllUnwashed()}
+                    style={{ flexShrink: 0 }}
+                  >
+                    {tx(lang, '깨끗한 옷 교체', 'Swap Clean')}
+                  </button>
+                </div>
+              ) : null}
+
+              {/* Variant B Horizontal Day-by-Day Recycled Capsule Story Rail */}
+              {dayPlans.length > 0 ? (
+                <section aria-label={tx(lang, '일자별 재활용 캡슐 코디', 'Day-by-Day Capsule Rail')}>
+                  <div
+                    style={{
+                      display: 'flex',
+                      alignItems: 'baseline',
+                      justifyContent: 'space-between',
+                      marginBottom: 8,
+                    }}
+                  >
+                    <span className="editorial-story-title">
+                      {tx(lang, '일자별 TPO 캡슐 코디', 'Daily TPO Recycled Capsule')}
+                    </span>
+                    <span className="editorial-story-sub">
+                      {tx(lang, `${dayPlans.length}일 일정`, `${dayPlans.length} days`)}
+                    </span>
+                  </div>
+                  <div className="editorial-story-rail" data-packing-capsule-rail="true">
+                    {dayPlans.map((plan) => (
+                      <article key={plan.day} className="editorial-story-card">
+                        <div className="packing-story-thumbs">
+                          {plan.items.slice(0, 3).map(({ item, index }) => {
+                            // Fail-closed: hydrate thumbnail strictly from authorized garmentLookupMap
+                            const g = item.garment_id ? garmentLookupMap.get(Number(item.garment_id)) : undefined;
+                            const rawImg = g?.image_url || '';
+                            const safeImg = rawImg && isSafeA2uiUrl(rawImg) ? rawImg : '';
+                            return (
+                              <div key={`${plan.day}-${index}`} className="packing-story-thumb">
+                                {safeImg ? (
+                                  <img src={withPublicBaseUrl(safeImg)} alt={item.name} loading="lazy" />
+                                ) : (
+                                  <Luggage size={14} aria-hidden="true" />
+                                )}
+                              </div>
+                            );
+                          })}
+                        </div>
+                        <span className="editorial-story-title">
+                          Day {plan.day} · {resolvedLang === 'en' ? plan.tpoLabelEn : plan.tpoLabelKo}
+                        </span>
+                        <span className="editorial-story-sub">
+                          {plan.recycledCount > 0
+                            ? tx(
+                                lang,
+                                `${plan.items.length}벌 구성 · 재활용 ${plan.recycledCount}벌`,
+                                `${plan.items.length} pcs · ${plan.recycledCount} recycled`
+                              )
+                            : tx(lang, `${plan.items.length}벌 구성`, `${plan.items.length} pieces`)}
+                        </span>
+                      </article>
+                    ))}
+                  </div>
+                </section>
+              ) : null}
+
+              {/* Day-by-Day Timeline Accordion with 1-Tap Clean Garment Swap */}
+              {dayPlans.map((plan) => {
+                const dayNum = plan.day;
+                const primaryEntries = plan.items.filter((e) => !e.isRecycled);
+                const entries = primaryEntries.length > 0 ? primaryEntries : plan.items;
                 const isOpen = openDays[dayNum] !== false;
-                const doneCount = entries.filter((e) => e.item.packed).length;
+                const doneCount = entries.filter((e) => isPackingItemChecked(e.item)).length;
                 return (
                   <div key={dayNum} className="packing-day-card" data-packing-day={dayNum}>
                     <button
                       type="button"
                       className="packing-day-head"
+                      aria-expanded={isOpen}
                       onClick={() =>
                         setOpenDays((prev) => ({ ...prev, [dayNum]: !(prev[dayNum] !== false) }))
                       }
                     >
                       <span>
-                        Day {dayNum} · {tx(lang, `${entries.length}벌 코디`, `${entries.length} items`)}
+                        Day {dayNum} · {resolvedLang === 'en' ? plan.tpoLabelEn : plan.tpoLabelKo}
                       </span>
                       <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }} className="tabular-nums">
                         <span style={{ fontSize: '0.74rem', opacity: 0.7 }}>
@@ -382,46 +762,105 @@ export default function TravelPackingSheet({
                     </button>
                     {isOpen ? (
                       <div className="packing-item-list">
-                        {entries.map(({ item, index }) => (
-                          <div
-                            key={`${dayNum}-${index}`}
-                            role="checkbox"
-                            tabIndex={0}
-                            aria-checked={Boolean(item.packed)}
-                            data-packing-item-idx={index}
-                            className={`packing-item-row ${item.packed ? 'is-packed' : ''}`}
-                            onClick={() => void handleToggleItemPacked(index)}
-                            onKeyDown={(e) => {
-                              if (e.key === 'Enter' || e.key === ' ') {
-                                e.preventDefault();
-                                void handleToggleItemPacked(index);
-                              }
-                            }}
-                          >
-                            <span className="packing-check-box">
-                              {item.packed ? <Check size={13} strokeWidth={2.8} /> : null}
-                            </span>
-                            <div style={{ flex: 1, minWidth: 0 }}>
+                        {entries.map(({ item, index, isUnwashed, swapCandidate }) => {
+                          const isChecked = isPackingItemChecked(item);
+                          return (
+                            <div key={`${dayNum}-${index}`} className="packing-item-shell">
                               <div
-                                style={{
-                                  fontSize: '0.84rem',
-                                  fontWeight: 680,
-                                  textDecoration: item.packed ? 'line-through' : 'none',
+                                role="checkbox"
+                                tabIndex={0}
+                                aria-checked={isChecked}
+                                data-packing-item-idx={index}
+                                className={`packing-item-row ${isChecked ? 'is-packed' : ''}`}
+                                onClick={() => void handleSetItemPacked(index)}
+                                onKeyDown={(e) => {
+                                  if (e.key === 'Enter' || e.key === ' ') {
+                                    e.preventDefault();
+                                    void handleSetItemPacked(index);
+                                  }
                                 }}
                               >
-                                {item.name}
+                                <span className="packing-check-box">
+                                  {isChecked ? <Check size={13} strokeWidth={2.8} /> : null}
+                                </span>
+                                <div style={{ flex: 1, minWidth: 0 }}>
+                                  <div
+                                    style={{
+                                      fontSize: '0.84rem',
+                                      fontWeight: 680,
+                                      textDecoration: isChecked ? 'line-through' : 'none',
+                                    }}
+                                  >
+                                    {item.name}
+                                  </div>
+                                  <div style={{ fontSize: '0.72rem', opacity: 0.68 }}>
+                                    {isUnwashed
+                                      ? tx(lang, '세탁 바구니에 있음 · 교체 권장', 'In laundry basket')
+                                      : item.category || ''}
+                                  </div>
+                                </div>
                               </div>
-                              {item.category ? (
-                                <div style={{ fontSize: '0.72rem', opacity: 0.65 }}>{item.category}</div>
+                              {swapCandidate ? (
+                                <button
+                                  type="button"
+                                  className="a2ui-checklist-swap-btn"
+                                  data-packing-swap-btn={index}
+                                  aria-label={tx(
+                                    lang,
+                                    `${swapCandidate.name}로 교체`,
+                                    `Swap to ${swapCandidate.name}`
+                                  )}
+                                  title={tx(
+                                    lang,
+                                    `${swapCandidate.name}로 바로 교체`,
+                                    `Swap with ${swapCandidate.name}`
+                                  )}
+                                  onClick={() => void handleSwapPackingItem(index, swapCandidate)}
+                                >
+                                  <ArrowLeftRight size={15} aria-hidden="true" />
+                                </button>
                               ) : null}
                             </div>
-                          </div>
-                        ))}
+                          );
+                        })}
                       </div>
                     ) : null}
                   </div>
                 );
               })}
+
+              {/* Variant B Collapsible Capsule Checklist & Swap Drawer (A2UI 1.0 Surface) */}
+              <div className="editorial-accordion-stack">
+                <div className="editorial-accordion-item">
+                  <button
+                    type="button"
+                    className="editorial-accordion-trigger"
+                    aria-expanded={briefDrawerOpen}
+                    data-packing-brief-accordion="true"
+                    onClick={() => setBriefDrawerOpen((prev) => !prev)}
+                  >
+                    <span className="editorial-accordion-title">
+                      {tx(
+                        lang,
+                        `전체 패킹 요약 & 1탭 교체 (${packedStats.packed}/${packedStats.total} 완료)`,
+                        `Full Packing Summary & 1-Tap Swap (${packedStats.packed}/${packedStats.total})`
+                      )}
+                    </span>
+                    {briefDrawerOpen ? <ChevronUp size={18} /> : <ChevronDown size={18} />}
+                  </button>
+                  {briefDrawerOpen ? (
+                    <div className="editorial-accordion-body">
+                      <A2uiSurfaceRenderer
+                        messages={a2uiMessages}
+                        garmentMap={authorizedGarmentMap}
+                        lang={resolvedLang}
+                        onAction={handleSurfaceAction}
+                        onChecklistToggle={handleSurfaceChecklistToggle}
+                      />
+                    </div>
+                  ) : null}
+                </div>
+              </div>
             </>
           ) : (
             <div style={{ textAlign: 'center', padding: '16px 8px', fontSize: '0.82rem', opacity: 0.72 }}>

@@ -175,6 +175,11 @@ import {
   registerCbtApprovalRoutes,
 } from './cbtApprovalService.js';
 import {
+  A2UI_OPS_CATALOG_ID,
+  buildCbtAnalyticsDiagnosticA2uiMessages,
+  buildCbtFeedbackTriageA2uiMessages,
+} from './a2uiOpsBuilder.js';
+import {
   computeCbtAnalyticsReport,
   ensureProductAnalyticsTables,
   recordProductEvents,
@@ -3551,12 +3556,94 @@ export function createApiRouter(options = {}) {
     return res.json({ ok: true, report: result.report });
   });
 
+  // Wave 2 A2UI 1.0: Generate validated A2UI triage & approval surface for a CBT report (UPM-OPS-04)
+  router.post('/admin/cbt-feedback/a2ui-triage', requireAdminOrBatchToken, async (req, res) => {
+    res.setHeader('Cache-Control', 'private, no-store');
+    res.setHeader('X-A2UI-Catalog', A2UI_OPS_CATALOG_ID);
+
+    const rateKey = `cbt-a2ui-triage:${req.user?.id || 'batch'}`;
+    const rate = await checkDistributedRateLimit(rateKey, 40, 10 * 60 * 1000);
+    if (!rate.allowed) {
+      return res.status(429).json({
+        ok: false,
+        code: 'RATE_LIMITED',
+        error: '요청이 너무 많습니다. 잠시 후 다시 시도해 주세요.',
+      });
+    }
+
+    const reportId = Number(req.body?.reportId ?? req.body?.id ?? 0);
+    if (!Number.isInteger(reportId) || reportId <= 0) {
+      return res.status(400).json({
+        ok: false,
+        code: 'INVALID_REPORT_ID',
+        error: '유효한 피드백 번호(reportId)를 입력해 주세요.',
+      });
+    }
+
+    const report = await getFeedbackById(db, reportId);
+    if (!report) {
+      return res.status(404).json({
+        ok: false,
+        code: 'NOT_FOUND',
+        error: '피드백 리포트를 찾을 수 없습니다.',
+      });
+    }
+
+    const lang = String(req.body?.lang || '').trim().toLowerCase() === 'en' ? 'en' : 'ko';
+    const { plan, a2uiMessages } = buildCbtFeedbackTriageA2uiMessages({ report, lang });
+
+    return res.status(200).json({
+      ok: true,
+      reportId,
+      a2uiCatalogId: A2UI_OPS_CATALOG_ID,
+      plan,
+      a2uiMessages,
+    });
+  });
+
   // Wave 2: Admin CBT Activation Funnel & Cohort Retention Analytics (Admin OR Batch Digest Token)
   router.get('/admin/cbt-analytics', requireAdminOrBatchToken, async (req, res) => {
     res.setHeader('Cache-Control', 'private, no-store');
+    const rateKey = `cbt-analytics:${req.user?.id || 'batch'}`;
+    const rate = await checkDistributedRateLimit(rateKey, 60, 10 * 60 * 1000);
+    if (!rate.allowed) {
+      return res.status(429).json({
+        ok: false,
+        code: 'RATE_LIMITED',
+        error: '요청이 너무 많습니다. 잠시 후 다시 시도해 주세요.',
+      });
+    }
     const lookbackDays = Number(req.query?.lookbackDays || req.query?.days) || 56;
     const report = await computeCbtAnalyticsReport(db, { lookbackDays });
-    res.json({ ok: true, ...report });
+
+    let pendingApprovalCount = 0;
+    try {
+      await ensureCbtFeedbackTable(db);
+      const pendingRow = await db
+        .prepare(
+          `SELECT COUNT(*) AS cnt
+           FROM cbt_feedback_reports
+           WHERE COALESCE(approval_status, 'pending') = 'pending'
+             AND LOWER(COALESCE(status, 'new')) NOT IN ('resolved', 'dismissed', 'deployed')`
+        )
+        .get();
+      pendingApprovalCount = Number(pendingRow?.cnt || 0);
+    } catch {
+      pendingApprovalCount = 0;
+    }
+
+    const a2uiDiagnosticBrief = {
+      ko: buildCbtAnalyticsDiagnosticA2uiMessages({ report, pendingApprovalCount, lang: 'ko' }),
+      en: buildCbtAnalyticsDiagnosticA2uiMessages({ report, pendingApprovalCount, lang: 'en' }),
+    };
+
+    res.json({
+      ok: true,
+      ...report,
+      pendingApprovalCount,
+      a2uiCatalogId: A2UI_OPS_CATALOG_ID,
+      a2uiDiagnosticBrief,
+    });
   });
 
   // Wave 3: Public Billing Plans & Toss Payments / PortOne Idempotent Webhook
@@ -4620,8 +4707,10 @@ export function createApiRouter(options = {}) {
       look1_style,
       look2_style,
       tpo_category,
+      weather_only,
     } = req.query;
     const resolvedDayTarget = String(day_target) === 'tomorrow' ? 'tomorrow' : 'today';
+    const isWeatherOnly = String(weather_only || '').trim() === '1' || String(weather_only || '').toLowerCase() === 'true';
     const closetOwner = authz.primaryCloset;
     const isSampleCloset = Boolean(req.isSampleDemo || closetOwner === 'sample');
     const isPremiumAccess = Boolean(
@@ -4629,6 +4718,27 @@ export function createApiRouter(options = {}) {
     );
     const tpoCategory = normalizeTpoCategory(tpo_category);
     const isUnauthOrDemoSession = Boolean(req.isSampleDemo || req.user?.isSiteDemo || !req.user);
+
+    const customCoords =
+      lat !== undefined && lon !== undefined
+        ? { lat: Number(lat), lon: Number(lon), label: location_label || '현재 위치' }
+        : null;
+
+    if (isWeatherOnly) {
+      const weatherOnlyData = await fetchTomorrowWeather(
+        String(city),
+        String(scenario),
+        customCoords,
+        resolvedDayTarget
+      );
+      return res.json({
+        weather: weatherOnlyData,
+        weatherOnly: true,
+        isSampleDemo: isSampleCloset,
+        isPremiumAccess,
+        recommendations: [],
+      });
+    }
 
     if (closetOwner === 'sample' || closetOwner === 'husband' || closetOwner === 'wife') {
       await ensureNewSubcategoryMaterialSeeds(closetOwner);
@@ -4652,11 +4762,6 @@ export function createApiRouter(options = {}) {
       ...(skin_tone_hex ? { skin_tone_hex: String(skin_tone_hex) } : {}),
       ...(gender ? { gender: String(gender) } : {}),
     };
-
-    const customCoords =
-      lat !== undefined && lon !== undefined
-        ? { lat: Number(lat), lon: Number(lon), label: location_label || '현재 위치' }
-        : null;
 
     const weather = await fetchTomorrowWeather(
       String(city),
@@ -4775,6 +4880,7 @@ export function createApiRouter(options = {}) {
   registerPackingListRoutes(router, {
     requireStrictUserAuth,
     requirePermission,
+    checkRateLimit,
     resolveAuthorizedClosets,
     buildClosetInClause,
     safeParseJsonArray,
@@ -4866,15 +4972,18 @@ export function createApiRouter(options = {}) {
       .all(...inSpec.params);
     const savedMoney = passedChecks.reduce((acc, c) => acc + (c.price || 0), 0);
 
+    const wornItemsCount = garments.filter((g) => (Number(g.wear_count) || 0) > 0).length;
+    const repeatWornItemsCount = garments.filter((g) => (Number(g.wear_count) || 0) >= 3).length;
+
     res.json({
       totalItems,
       totalValue,
       totalWears,
       avgCpw,
-      utilizationRate:
-        totalItems > 0
-          ? Math.round((garments.filter((g) => g.wear_count >= 3).length / totalItems) * 100)
-          : 0,
+      wornItemsCount,
+      utilizationRate: totalItems > 0 ? Math.round((wornItemsCount / totalItems) * 100) : 0,
+      repeatUtilizationRate:
+        totalItems > 0 ? Math.round((repeatWornItemsCount / totalItems) * 100) : 0,
       cpwRanking: cpwRanking.slice(0, 20),
       bestValueItems,
       sleepingItems,

@@ -4,7 +4,7 @@
   "title": "A inventory UI rev",
   "visibility": "PRIVATE",
   "createTime": "2026-11-16T15:16:01.899610Z",
-  "updateTime": "2026-12-07T16:28:00.000Z",
+  "updateTime": "2026-12-09T02:37:21.000Z",
   "projectType": "TEXT_TO_UI_PRO",
   "origin": "WEB",
   "deviceType": "DESKTOP",
@@ -238,8 +238,8 @@
       "customColor": "#ffffff"
     }
   ],
-  "lastSyncTime": "2026-12-07T18:05:32.157Z",
-  "screenCount": 63,
+  "lastSyncTime": "2026-12-09T02:37:21.000Z",
+  "screenCount": 71,
   "screens": {
     "site-hero-variant-a": {
       "id": "576bdec0e56c4f099df84debd60440c4",
@@ -1279,6 +1279,176 @@
         "html": ".stitch/designs/dev-hq-portraits-clay.html",
         "png": ".stitch/designs/dev-hq-portraits-clay.png"
       }
+    },
+    "a2ui-closet-ai-variant-a": {
+      "id": "4fc0ca50cdc54bbd98fa5a4f7e04318b",
+      "sourceScreen": "projects/11505180160165595336/screens/4fc0ca50cdc54bbd98fa5a4f7e04318b",
+      "variantLabel": "Wave 1 A2UI Closet AI — Variant A: Compact Stacked Editorial Cards",
+      "title": "iNVTRY — 옷장 AI 스타일리스트 (Variant A: 컴팩트 스택드 에디토리얼 카드)",
+      "screenType": "DESIGN",
+      "deviceType": "MOBILE",
+      "designSystem": "assets/98bc4c44edea4f0898f4a037ca720090",
+      "pair": "a2ui-closet-ai-wave1",
+      "direction": "A",
+      "screenLabel": "UPM-AI-01 · AlwaysOnClosetAiSheet A2UI 1.0 (A안: 2x2 스택드 에디토리얼 카드)",
+      "width": 780,
+      "height": 1768,
+      "renderWidth": 780,
+      "renderHeight": 1768,
+      "localFiles": {
+        "html": ".stitch/designs/a2ui-closet-ai-variant-a.html",
+        "png": ".stitch/designs/a2ui-closet-ai-variant-a.png"
+      },
+      "syncedAt": "2026-12-08T15:19:51.000Z"
+    },
+    "a2ui-closet-ai-variant-b": {
+      "id": "5a8315ea22ad408ea8b36203f3c095ed",
+      "sourceScreen": "projects/11505180160165595336/screens/5a8315ea22ad408ea8b36203f3c095ed",
+      "variantLabel": "Wave 1 A2UI Closet AI — Variant B: Lookbook Carousel & Pinned Action Bar",
+      "title": "iNVTRY — 옷장 AI 스타일리스트 (Variant B: 룩북 캐러셀 & 고정 액션 바)",
+      "screenType": "DESIGN",
+      "deviceType": "MOBILE",
+      "designSystem": "assets/98bc4c44edea4f0898f4a037ca720090",
+      "pair": "a2ui-closet-ai-wave1",
+      "direction": "B",
+      "screenLabel": "UPM-AI-01 · AlwaysOnClosetAiSheet A2UI 1.0 (B안: 가로 룩북 캐러셀 & 통합 액션 바)",
+      "width": 780,
+      "height": 1768,
+      "renderWidth": 780,
+      "renderHeight": 1768,
+      "localFiles": {
+        "html": ".stitch/designs/a2ui-closet-ai-variant-b.html",
+        "png": ".stitch/designs/a2ui-closet-ai-variant-b.png"
+      },
+      "syncedAt": "2026-12-08T15:19:51.000Z"
+    },
+    "a2ui-closet-ai-variant-a-polished-light": {
+      "id": "f4579ab192da48c1b2312d5147af4822",
+      "sourceScreen": "projects/11505180160165595336/screens/f4579ab192da48c1b2312d5147af4822",
+      "derivedFromScreen": "4fc0ca50cdc54bbd98fa5a4f7e04318b",
+      "variantLabel": "Wave 1 A2UI Closet AI — Variant A Polished (Daylight Atelier)",
+      "title": "iNVTRY — 옷장 AI 스타일리스트 (Variant A: 정제된 컴팩트 에디토리얼 시트)",
+      "screenType": "DESIGN",
+      "deviceType": "MOBILE",
+      "designSystem": "assets/98bc4c44edea4f0898f4a037ca720090",
+      "pair": "a2ui-closet-ai-wave1-polished",
+      "direction": "A-LIGHT",
+      "screenLabel": "UPM-AI-01 · AlwaysOnClosetAiSheet A2UI 1.0 (Variant A 보완안 · Daylight 라이트)",
+      "width": 780,
+      "height": 1768,
+      "renderWidth": 780,
+      "renderHeight": 1768,
+      "localFiles": {
+        "html": ".stitch/designs/a2ui-closet-ai-variant-a-polished-light.html",
+        "png": ".stitch/designs/a2ui-closet-ai-variant-a-polished-light.png"
+      },
+      "syncedAt": "2026-12-08T15:31:05.000Z"
+    },
+    "a2ui-closet-ai-variant-a-polished-dark": {
+      "id": "e9fa07a053a34a369edc6e8ba6c16726",
+      "sourceScreen": "projects/11505180160165595336/screens/e9fa07a053a34a369edc6e8ba6c16726",
+      "derivedFromScreen": "4fc0ca50cdc54bbd98fa5a4f7e04318b",
+      "variantLabel": "Wave 1 A2UI Closet AI — Variant A Polished (Obsidian OLED Dark)",
+      "title": "iNVTRY — 옷장 AI 스타일리스트 (Variant A: 옵시디언 OLED 다크 모드)",
+      "screenType": "DESIGN",
+      "deviceType": "MOBILE",
+      "designSystem": "assets/f377d9fb092b47269e6db44043a53b24",
+      "pair": "a2ui-closet-ai-wave1-polished",
+      "direction": "A-DARK",
+      "screenLabel": "UPM-AI-01 · AlwaysOnClosetAiSheet A2UI 1.0 (Variant A 보완안 · OLED Noir 다크)",
+      "width": 780,
+      "height": 1768,
+      "renderWidth": 780,
+      "renderHeight": 1768,
+      "localFiles": {
+        "html": ".stitch/designs/a2ui-closet-ai-variant-a-polished-dark.html",
+        "png": ".stitch/designs/a2ui-closet-ai-variant-a-polished-dark.png"
+      },
+      "syncedAt": "2026-12-08T15:31:05.000Z"
+    },
+    "a2ui-wave2-ops-variant-a": {
+      "id": "7273bcbd59564d1dbf2328caa239692b",
+      "sourceScreen": "projects/11505180160165595336/screens/7273bcbd59564d1dbf2328caa239692b",
+      "variantLabel": "Wave 2 A2UI Ops — Variant A (Precision Split Command Workbench)",
+      "title": "iNVTRY — 관리자 운영 콘솔 & Dev HQ AIN Talk 워크벤치",
+      "screenType": "DESIGN",
+      "deviceType": "DESKTOP",
+      "designSystem": "assets/98bc4c44edea4f0898f4a037ca720090",
+      "pair": "a2ui-ops-wave2",
+      "direction": "A",
+      "screenLabel": "UPM-OPS-04 · UPM-OPS-05 A2UI 1.0 (A안: 정밀 분할 워크벤치)",
+      "width": 2560,
+      "height": 2048,
+      "renderWidth": 2560,
+      "renderHeight": 2048,
+      "localFiles": {
+        "html": ".stitch/designs/a2ui-wave2-ops-variant-a.html",
+        "png": ".stitch/designs/a2ui-wave2-ops-variant-a.png"
+      },
+      "syncedAt": "2026-12-08T16:54:03.000Z"
+    },
+    "a2ui-wave2-ops-variant-b": {
+      "id": "4f328c6ca4de41cea284c997a1827868",
+      "sourceScreen": "projects/11505180160165595336/screens/4f328c6ca4de41cea284c997a1827868",
+      "variantLabel": "Wave 2 A2UI Ops — Variant B (Editorial Executive Briefing Stream)",
+      "title": "iNVTRY 운영 브리핑 — CBT 지표 · 승인 & AIN Talk",
+      "screenType": "DESIGN",
+      "deviceType": "DESKTOP",
+      "designSystem": "assets/98bc4c44edea4f0898f4a037ca720090",
+      "pair": "a2ui-ops-wave2",
+      "direction": "B",
+      "screenLabel": "UPM-OPS-04 · UPM-OPS-05 A2UI 1.0 (B안: 에디토리얼 운영 브리핑)",
+      "width": 2560,
+      "height": 2048,
+      "renderWidth": 2560,
+      "renderHeight": 2048,
+      "localFiles": {
+        "html": ".stitch/designs/a2ui-wave2-ops-variant-b.html",
+        "png": ".stitch/designs/a2ui-wave2-ops-variant-b.png"
+      },
+      "syncedAt": "2026-12-08T16:54:03.000Z"
+    },
+    "a2ui-wave3-decision-variant-a": {
+      "id": "7ccabfd7c82b4793a311411af92c7786",
+      "sourceScreen": "projects/11505180160165595336/screens/7ccabfd7c82b4793a311411af92c7786",
+      "variantLabel": "Wave 3 A2UI Decision Sheets — Variant A (Structured Decision Workbench)",
+      "title": "iNVTRY — 매장 중복 판독 · 구매 결정 (Wave 3 Variant A)",
+      "screenType": "DESIGN",
+      "deviceType": "MOBILE",
+      "designSystem": "assets/98bc4c44edea4f0898f4a037ca720090",
+      "pair": "a2ui-decision-wave3",
+      "direction": "A",
+      "screenLabel": "UPM-CLOSET-04 · UPM-CAL-03 · UPM-STATS-01/02 · UPM-STUDIO-03 (A안: 구조화 의사결정 워크벤치)",
+      "width": 780,
+      "height": 2376,
+      "renderWidth": 780,
+      "renderHeight": 2376,
+      "localFiles": {
+        "html": ".stitch/designs/a2ui-wave3-decision-variant-a.html",
+        "png": ".stitch/designs/a2ui-wave3-decision-variant-a.png"
+      },
+      "syncedAt": "2026-12-09T02:37:21.000Z"
+    },
+    "a2ui-wave3-decision-variant-b": {
+      "id": "a51b8c4d7fc043f295cf70411659d5dd",
+      "sourceScreen": "projects/11505180160165595336/screens/a51b8c4d7fc043f295cf70411659d5dd",
+      "variantLabel": "Wave 3 A2UI Decision Sheets — Variant B (Editorial Maison Story Report)",
+      "title": "iNVTRY — 구매 전 옷장 비교 리포트 (Variant B: Editorial Maison Story Report)",
+      "screenType": "DESIGN",
+      "deviceType": "MOBILE",
+      "designSystem": "assets/98bc4c44edea4f0898f4a037ca720090",
+      "pair": "a2ui-decision-wave3",
+      "direction": "B",
+      "screenLabel": "UPM-CLOSET-04 · UPM-CAL-03 · UPM-STATS-01/02 · UPM-STUDIO-03 (B안: 에디토리얼 메종 스토리 리포트)",
+      "width": 780,
+      "height": 2830,
+      "renderWidth": 780,
+      "renderHeight": 2830,
+      "localFiles": {
+        "html": ".stitch/designs/a2ui-wave3-decision-variant-b.html",
+        "png": ".stitch/designs/a2ui-wave3-decision-variant-b.png"
+      },
+      "syncedAt": "2026-12-09T02:37:21.000Z"
     }
   },
   "metadata": {

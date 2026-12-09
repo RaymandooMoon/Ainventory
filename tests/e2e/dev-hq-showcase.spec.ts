@@ -59,4 +59,57 @@ test.describe('Autonomous AI Headquarters Simulation (/dev)', () => {
 
     expect(pageErrors).toEqual([]);
   });
+
+  test('[UPM-OPS-05] opens AIN Talk drawer, gates locked finance room, renders Tier-1 A2UI AtelierMetricStrip with zero Tier-2 leakage, and switches inspector actor via A2UI Button', async ({
+    page,
+  }) => {
+    const pageErrors: string[] = [];
+    page.on('pageerror', (err) => {
+      pageErrors.push(err.message);
+    });
+
+    await page.goto('/dev', { waitUntil: 'domcontentloaded' });
+    await expect(page.locator('[data-devhq-root="ready"]')).toBeVisible();
+
+    // First switch inspector AWAY from Anchor so clicking A2UI focusDevHqActor proves a real state change
+    const dockInspector = page.locator('[data-devhq-inspector="dock"]');
+    await page.locator('[data-devhq-actor-chip="Mirror"]').click();
+    await expect(dockInspector).toContainText('Claire Seo');
+
+    // Open AIN Talk drawer
+    await page.locator('[data-devhq-aintalk-fab="true"]').click();
+    const drawer = page.locator('[data-devhq-aintalk="true"]');
+    await expect(drawer).toBeVisible();
+    await expect(drawer.locator('[data-devhq-aintalk-tier="public_investor"]')).toBeVisible();
+
+    // Clicking locked private finance room in Tier-1 MUST open Chairman auth modal (not room chat)
+    const financeRoomBtn = drawer.locator('[data-devhq-aintalk-room="finance"]');
+    await expect(financeRoomBtn).toHaveClass(/is-locked/);
+    await financeRoomBtn.click();
+    const chairmanModal = page.locator('[data-devhq-modal="chairman"]');
+    await expect(chairmanModal).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(chairmanModal).toBeHidden();
+
+    // Enter public All-Hands Lounge and verify inline A2UI 1.0 AtelierMetricStrip renders real values
+    await drawer.locator('[data-devhq-aintalk-room="all-hands"]').click();
+    const a2uiWrap = drawer.locator('[data-devhq-aintalk-a2ui="true"]').first();
+    await expect(a2uiWrap).toBeVisible();
+    const metricStrip = a2uiWrap.locator('[data-a2ui-component="AtelierMetricStrip"]');
+    await expect(metricStrip).toBeVisible();
+    await expect(metricStrip).toContainText('18.0x');
+    await expect(metricStrip).toContainText('Tier-1');
+
+    // CISA Tier-1 invariant: zero ApprovalActionCard or ChoicePicker rendered for unauthenticated visitors
+    await expect(drawer.locator('[data-a2ui-component="ApprovalActionCard"]')).toHaveCount(0);
+    await expect(drawer.locator('[data-a2ui-component="ChoicePicker"]')).toHaveCount(0);
+
+    // Click A2UI focusDevHqActor button and verify inspector genuinely switches from Claire Seo to Julian Vance
+    const focusBtn = a2uiWrap.locator('[data-a2ui-component="Button"]').first();
+    await expect(focusBtn).toBeVisible();
+    await focusBtn.click();
+    await expect(dockInspector).toContainText('Julian Vance');
+
+    expect(pageErrors).toEqual([]);
+  });
 });
