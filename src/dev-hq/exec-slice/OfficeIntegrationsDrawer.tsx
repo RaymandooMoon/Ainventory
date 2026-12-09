@@ -1,0 +1,364 @@
+import React, { useState } from 'react';
+import type { LiveIntegrationStatus } from './officeCanvasOverlays.ts';
+
+export interface QueuedCommandItem {
+  readonly id: string;
+  readonly agentId: string;
+  readonly kind: string;
+  readonly note: string;
+  readonly status: string;
+  readonly createdAtIso: string;
+  readonly ackResult?: string | null;
+}
+
+interface OfficeIntegrationsDrawerProps {
+  readonly isNoir: boolean;
+  readonly tenantId: string;
+  readonly brandName: string;
+  readonly integrations: Record<string, LiveIntegrationStatus>;
+  readonly commands: readonly QueuedCommandItem[];
+  readonly probing: boolean;
+  readonly onRunLiveProbe: () => void;
+  readonly onTriggerSampleSignal: (source: 'github' | 'stitch' | 'gemini-browser' | 'cloudflare' | 'gcp') => void;
+  readonly onClose: () => void;
+}
+
+const ORDER = ['github', 'antigravity', 'stitch', 'gemini-browser', 'cloudflare', 'gcp'] as const;
+
+const DOT_COLORS: Record<string, string> = {
+  ok: '#4ADE80',
+  active: '#38BDF8',
+  warn: '#FBBF24',
+  error: '#F87171',
+  idle: '#71717A',
+};
+
+export const OfficeIntegrationsDrawer: React.FC<OfficeIntegrationsDrawerProps> = ({
+  isNoir,
+  tenantId,
+  brandName,
+  integrations,
+  commands,
+  probing,
+  onRunLiveProbe,
+  onTriggerSampleSignal,
+  onClose,
+}) => {
+  const [copied, setCopied] = useState<'mcp' | 'webhook' | null>(null);
+
+  const origin = typeof window !== 'undefined' ? window.location.origin : 'https://ainvtry.com';
+  const mcpConfigJson = JSON.stringify(
+    {
+      mcpServers: {
+        [`${tenantId}-hq`]: {
+          url: `${origin}/api/office-platform/v1/tenants/${tenantId}/mcp`,
+          headers: {
+            'x-office-api-key': '<OFFICE_PLATFORM_API_KEY>',
+          },
+          tools: [
+            'office_report_work',
+            'office_set_desk_props',
+            'office_request_approval',
+            'office_poll_commands',
+            'office_ack_command',
+          ],
+        },
+      },
+    },
+    null,
+    2
+  );
+
+  const webhookGuide = [
+    `# GitHub Webhook (pull_request, workflow_run, push)`,
+    `POST ${origin}/api/office-platform/v1/tenants/${tenantId}/adapters/github`,
+    `# Cloudflare Notification Webhook`,
+    `POST ${origin}/api/office-platform/v1/tenants/${tenantId}/adapters/cloudflare`,
+    `# GCP Cloud Monitoring Alert Webhook`,
+    `POST ${origin}/api/office-platform/v1/tenants/${tenantId}/adapters/gcp`,
+    `# Antigravity / Stitch / Gemini Browser Telemetry`,
+    `POST ${origin}/api/office-platform/v1/tenants/${tenantId}/adapters/agent-tool`,
+  ].join('\n');
+
+  const copyText = (kind: 'mcp' | 'webhook', text: string) => {
+    void navigator.clipboard?.writeText(text).catch(() => {});
+    setCopied(kind);
+    window.setTimeout(() => setCopied(null), 1800);
+  };
+
+  const pendingCmds = commands.filter((c) => c.status === 'pending');
+
+  return (
+    <aside
+      data-testid="slice-integrations-drawer"
+      style={{
+        position: 'absolute',
+        top: 14,
+        right: 14,
+        width: 356,
+        maxWidth: 'calc(100vw - 28px)',
+        maxHeight: 'calc(100% - 28px)',
+        overflowY: 'auto',
+        overflowX: 'hidden',
+        boxSizing: 'border-box',
+        padding: 13,
+        borderRadius: 14,
+        background: isNoir ? 'rgba(15, 17, 22, 0.95)' : 'rgba(255, 255, 255, 0.96)',
+        border: isNoir ? '1px solid rgba(255,255,255,0.14)' : '1px solid rgba(24,24,27,0.14)',
+        backdropFilter: 'blur(14px)',
+        boxShadow: '0 16px 40px rgba(0,0,0,0.34)',
+        zIndex: 19,
+        display: 'flex',
+        flexDirection: 'column',
+        gap: 10,
+      }}
+    >
+      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+        <div>
+          <div style={{ fontSize: 12.5, fontWeight: 700 }}>{brandName} · 6대 실전 연동 허브</div>
+          <div style={{ fontSize: 10.5, opacity: 0.65 }}>GitHub · Antigravity · Stitch · Browser · CF · GCP</div>
+        </div>
+        <button
+          type="button"
+          onClick={onClose}
+          style={{ border: 'none', background: 'transparent', color: 'inherit', opacity: 0.65, cursor: 'pointer', fontSize: 14 }}
+        >
+          ✕
+        </button>
+      </div>
+
+      {/* Live Infrastructure Probe Action */}
+      <button
+        type="button"
+        data-testid="slice-live-probe-btn"
+        disabled={probing}
+        onClick={onRunLiveProbe}
+        style={{
+          padding: '7px 11px',
+          borderRadius: 9,
+          border: '1px solid rgba(74, 222, 128, 0.5)',
+          background: 'rgba(74, 222, 128, 0.14)',
+          color: isNoir ? '#86EFAC' : '#166534',
+          fontSize: 11.5,
+          fontWeight: 700,
+          cursor: probing ? 'wait' : 'pointer',
+        }}
+      >
+        {probing ? '실시간 인프라 측정 중...' : '● GCP · GitHub · Cloudflare 라이브 프로브 실행'}
+      </button>
+
+      {/* 6-System Real-Time Status Grid */}
+      <div style={{ display: 'grid', gridTemplateColumns: 'minmax(0, 1fr) minmax(0, 1fr)', gap: 6 }}>
+        {ORDER.map((id) => {
+          const item = integrations[id] || {
+            id,
+            labelKo: id,
+            status: 'idle',
+            summary: '대기 중',
+            metric: '—',
+            updatedAtIso: null,
+            externalUrl: null,
+          };
+          const dot = DOT_COLORS[item.status] || '#71717A';
+          return (
+            <div
+              key={id}
+              data-testid={`integration-card-${id}`}
+              style={{
+                minWidth: 0,
+                overflow: 'hidden',
+                padding: '7.5px 8.5px',
+                borderRadius: 10,
+                background: isNoir ? 'rgba(255,255,255,0.045)' : 'rgba(24,24,27,0.04)',
+                border:
+                  item.status === 'error'
+                    ? '1px solid rgba(248, 113, 113, 0.55)'
+                    : isNoir
+                      ? '1px solid rgba(255,255,255,0.09)'
+                      : '1px solid rgba(24,24,27,0.09)',
+                display: 'flex',
+                flexDirection: 'column',
+                gap: 3,
+              }}
+            >
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 4, minWidth: 0 }}>
+                <span
+                  style={{
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: 5,
+                    fontSize: 10.5,
+                    fontWeight: 700,
+                    minWidth: 0,
+                    overflow: 'hidden',
+                    textOverflow: 'ellipsis',
+                    whiteSpace: 'nowrap',
+                  }}
+                >
+                  <span style={{ width: 6.5, height: 6.5, borderRadius: 99, background: dot, flexShrink: 0 }} />
+                  <span style={{ overflow: 'hidden', textOverflow: 'ellipsis' }}>{item.labelKo}</span>
+                </span>
+                {item.externalUrl && (
+                  <a
+                    href={item.externalUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    style={{ fontSize: 10, color: '#38BDF8', textDecoration: 'none', fontWeight: 700, flexShrink: 0 }}
+                  >
+                    ↗
+                  </a>
+                )}
+              </div>
+              <div
+                style={{
+                  fontSize: 11,
+                  fontWeight: 700,
+                  color: dot,
+                  fontVariantNumeric: 'tabular-nums',
+                  overflow: 'hidden',
+                  textOverflow: 'ellipsis',
+                  whiteSpace: 'nowrap',
+                }}
+              >
+                {item.metric}
+              </div>
+              <div
+                style={{
+                  fontSize: 9.8,
+                  opacity: 0.72,
+                  lineHeight: 1.3,
+                  overflow: 'hidden',
+                  textOverflow: 'ellipsis',
+                  whiteSpace: 'nowrap',
+                }}
+                title={item.summary}
+              >
+                {item.summary}
+              </div>
+            </div>
+          );
+        })}
+      </div>
+
+      {/* Quick Adapter Verification Triggers */}
+      <div>
+        <div style={{ fontSize: 10.5, fontWeight: 700, opacity: 0.65, marginBottom: 5 }}>
+          어댑터 수신 시뮬레이션 (실제 API 호출)
+        </div>
+        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 4.5 }}>
+          {(
+            [
+              { id: 'github', label: 'GitHub PR' },
+              { id: 'stitch', label: 'Stitch 시안' },
+              { id: 'gemini-browser', label: '가상 브라우저 QC' },
+              { id: 'cloudflare', label: 'CF 배포' },
+              { id: 'gcp', label: 'GCP 알림' },
+            ] as const
+          ).map((btn) => (
+            <button
+              key={btn.id}
+              type="button"
+              data-testid={`adapter-test-${btn.id}`}
+              onClick={() => onTriggerSampleSignal(btn.id)}
+              style={{
+                padding: '3.5px 8px',
+                borderRadius: 999,
+                border: isNoir ? '1px solid rgba(255,255,255,0.14)' : '1px solid rgba(24,24,27,0.14)',
+                background: 'transparent',
+                color: 'inherit',
+                fontSize: 10.5,
+                fontWeight: 600,
+                cursor: 'pointer',
+              }}
+            >
+              + {btn.label}
+            </button>
+          ))}
+        </div>
+      </div>
+
+      {/* Pull Command Queue Status (Local AI Bi-Directional Bridge) */}
+      <div>
+        <div style={{ fontSize: 10.5, fontWeight: 700, opacity: 0.65, marginBottom: 5, fontVariantNumeric: 'tabular-nums' }}>
+          로컬 AI Pull 명령 큐 (대기 {pendingCmds.length}건 · 최근 {commands.length}건)
+        </div>
+        {commands.length === 0 ? (
+          <div style={{ fontSize: 10.5, opacity: 0.6, padding: '6px 8px', borderRadius: 8, background: isNoir ? 'rgba(255,255,255,0.04)' : 'rgba(24,24,27,0.04)' }}>
+            임원을 클릭해 직접 지시를 보내면 로컬 AI(Antigravity · Claude Code)가 `office_poll_commands`로 즉시 수신합니다.
+          </div>
+        ) : (
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+            {commands.slice(0, 4).map((c) => (
+              <div
+                key={c.id}
+                style={{
+                  fontSize: 10.5,
+                  padding: '5.5px 8px',
+                  borderRadius: 8,
+                  background: isNoir ? 'rgba(255,255,255,0.05)' : 'rgba(24,24,27,0.04)',
+                  display: 'flex',
+                  justifyContent: 'space-between',
+                  gap: 6,
+                }}
+              >
+                <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                  <strong>{c.agentId.replace('exec-', '').toUpperCase()}</strong> · {c.note}
+                </span>
+                <span
+                  style={{
+                    fontSize: 9.5,
+                    fontWeight: 700,
+                    color: c.status === 'completed' ? '#4ADE80' : c.status === 'pending' ? '#FBBF24' : '#38BDF8',
+                    flexShrink: 0,
+                  }}
+                >
+                  {c.status.toUpperCase()}
+                </span>
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
+
+      {/* 1-Line MCP & Webhook Setup Wizard */}
+      <div style={{ display: 'flex', gap: 6 }}>
+        <button
+          type="button"
+          data-testid="slice-copy-mcp"
+          onClick={() => copyText('mcp', mcpConfigJson)}
+          style={{
+            flex: 1,
+            padding: '6px 8px',
+            borderRadius: 8,
+            border: '1px solid rgba(214, 184, 137, 0.5)',
+            background: 'rgba(214, 184, 137, 0.14)',
+            color: 'inherit',
+            fontSize: 11,
+            fontWeight: 700,
+            cursor: 'pointer',
+          }}
+        >
+          {copied === 'mcp' ? '✓ MCP JSON 복사됨' : '1-Line MCP 설정 복사'}
+        </button>
+        <button
+          type="button"
+          data-testid="slice-copy-webhooks"
+          onClick={() => copyText('webhook', webhookGuide)}
+          style={{
+            flex: 1,
+            padding: '6px 8px',
+            borderRadius: 8,
+            border: isNoir ? '1px solid rgba(255,255,255,0.16)' : '1px solid rgba(24,24,27,0.16)',
+            background: 'transparent',
+            color: 'inherit',
+            fontSize: 11,
+            fontWeight: 600,
+            cursor: 'pointer',
+          }}
+        >
+          {copied === 'webhook' ? '✓ 웹훅 URL 복사됨' : '웹훅 엔드포인트 복사'}
+        </button>
+      </div>
+    </aside>
+  );
+};

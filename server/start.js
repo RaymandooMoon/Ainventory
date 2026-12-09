@@ -258,6 +258,24 @@ app.use(
     : express.static(UPLOADS_DIR, { fallthrough: false })
 );
 
+const siteDistDir = path.join(ROOT_DIR, 'dist-site');
+if (fs.existsSync(siteDistDir)) {
+  for (const subRoute of ['/dev-slice', '/office-studio']) {
+    const subDir = path.join(siteDistDir, subRoute.slice(1));
+    if (fs.existsSync(subDir)) {
+      app.use(subRoute, express.static(subDir, { etag: true }));
+    }
+  }
+  const siteAssetsDir = path.join(siteDistDir, 'assets');
+  if (fs.existsSync(siteAssetsDir)) {
+    app.use('/assets', express.static(siteAssetsDir, { etag: true }));
+  }
+  const sitePacksDir = path.join(siteDistDir, 'office-packs');
+  if (fs.existsSync(sitePacksDir)) {
+    app.use('/office-packs', express.static(sitePacksDir, { etag: true }));
+  }
+}
+
 app.use(
   express.static(distDir, {
     etag: true,

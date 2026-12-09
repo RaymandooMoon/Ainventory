@@ -3451,11 +3451,40 @@ export function createApiRouter(options = {}) {
     resolveOptionalSessionUser,
   });
 
-  // White-Label Spatial AI HQ Platform — Universal Webhook, SSE Stream & Native MCP Bridge (/api/office-platform/v1/*)
+  // White-Label Spatial AI HQ Platform — Universal Webhook, SSE Stream, Pull Command Bus & Native MCP Bridge (/api/office-platform/v1/*)
   router.use(
     '/office-platform/v1',
     createOfficePlatformRouter({
+      db,
+      dbDialect: DB_DIALECT,
       dataDir: path.join(DATA_DIR, 'office-platform'),
+      resolveOperatorSession: async (req) => {
+        const chairmanToken = String(process.env.DEV_HQ_CHAIRMAN_TOKEN || '').trim();
+        const providedChairman = String(
+          req.headers['x-chairman-token'] || req.headers['x-dev-hq-chairman-token'] || ''
+        ).trim();
+        if (chairmanToken.length >= 24 && providedChairman.length > 0) {
+          const a = crypto.createHash('sha256').update(providedChairman, 'utf8').digest();
+          const b = crypto.createHash('sha256').update(chairmanToken, 'utf8').digest();
+          if (crypto.timingSafeEqual(a, b)) {
+            return { ok: true, actor: 'chairman-token' };
+          }
+        }
+        const sessionUser = await resolveOptionalSessionUser(req);
+        if (!sessionUser) return { ok: false };
+        if (sessionUser.role === 'admin') {
+          return { ok: true, actor: sessionUser.email || sessionUser.username || 'admin' };
+        }
+        try {
+          const rbac = await getUserRbacContext(db, sessionUser);
+          if (hasPermission({ ...sessionUser, ...rbac }, 'admin:manage_users')) {
+            return { ok: true, actor: sessionUser.email || sessionUser.username || 'admin' };
+          }
+        } catch {
+          // ignore RBAC lookup error
+        }
+        return { ok: false };
+      },
     })
   );
 

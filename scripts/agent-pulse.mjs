@@ -38,7 +38,9 @@ function loadLocalEnvSafe() {
 }
 
 /**
- * Emits a live work telemetry pulse to `/api/dev-hq/agent-telemetry`.
+ * Emits a live work telemetry pulse to `/api/dev-hq/agent-telemetry` AND dual-emits
+ * non-blocking to `/api/office-platform/v1/tenants/:tenantId/adapters/agent-tool`
+ * so both `/dev` and the 2D Pre-Rendered Spatial AI HQ (`/dev-slice`) animate live.
  * Always resolves cleanly (never throws) so tool execution is never blocked.
  */
 export async function emitAgentPulse({
@@ -52,48 +54,106 @@ export async function emitAgentPulse({
   detailKo = '',
   detailEn = '',
   ttlSec = 180,
+  externalUrl = '',
+  tenantId = process.env.OFFICE_PLATFORM_TENANT_ID || 'invtry-hq',
   endpointUrl = process.env.DEV_HQ_TELEMETRY_URL || 'https://ainvtry.com/api/dev-hq/agent-telemetry',
+  officePlatformBaseUrl = process.env.OFFICE_PLATFORM_BASE_URL || 'https://ainvtry.com/api/office-platform/v1',
   fetchImpl = fetch,
 } = {}) {
   loadLocalEnvSafe();
   const token = String(
     process.env.DEV_HQ_AGENT_TELEMETRY_TOKEN || process.env.DEV_HQ_CHAIRMAN_TOKEN || ''
   ).trim();
-  if (!token || !sessionId) {
+  const officeApiKey = String(process.env.OFFICE_PLATFORM_API_KEY || '').trim();
+  const chairmanToken = String(process.env.DEV_HQ_CHAIRMAN_TOKEN || '').trim();
+
+  if (!sessionId) {
     return { ok: false, skipped: true, reason: 'NO_TOKEN_OR_SESSION' };
   }
 
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 1500);
-  try {
-    const res = await fetchImpl(endpointUrl, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        Authorization: `Bearer ${token}`,
-        'X-Agent-Telemetry-Token': token,
-        'User-Agent': 'ainvtry-dev-hq/1.0',
-      },
-      body: JSON.stringify({
-        sessionId,
-        action,
-        actorIds,
-        collaboratorId,
-        source,
-        titlePublicKo,
-        titlePublicEn,
-        detailKo: detailKo || titlePublicKo,
-        detailEn: detailEn || titlePublicEn,
-        ttlSec,
-      }),
-      signal: controller.signal,
-    });
-    return { ok: Boolean(res?.ok), status: res?.status || 0 };
-  } catch {
-    return { ok: false, skipped: true, reason: 'NETWORK_TIMEOUT' };
-  } finally {
-    clearTimeout(timer);
+  const normalizedSource = String(source || 'ANTIGRAVITY').toLowerCase();
+  const officeToolSource = normalizedSource.includes('stitch')
+    ? 'stitch'
+    : normalizedSource.includes('browser')
+      ? 'gemini-browser'
+      : 'antigravity';
+  const primaryActor = Array.isArray(actorIds) && actorIds.length > 0 ? actorIds[0] : 'cto-marcus-han';
+
+  const emitLegacy = async () => {
+    if (!token) return { ok: false, skipped: true, reason: 'NO_TOKEN_OR_SESSION' };
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 1500);
+    try {
+      const res = await fetchImpl(endpointUrl, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`,
+          'X-Agent-Telemetry-Token': token,
+          'User-Agent': 'ainvtry-dev-hq/1.0',
+        },
+        body: JSON.stringify({
+          sessionId,
+          action,
+          actorIds,
+          collaboratorId,
+          source,
+          titlePublicKo,
+          titlePublicEn,
+          detailKo: detailKo || titlePublicKo,
+          detailEn: detailEn || titlePublicEn,
+          ttlSec,
+        }),
+        signal: controller.signal,
+      });
+      return { ok: Boolean(res?.ok), status: res?.status || 0 };
+    } catch {
+      return { ok: false, skipped: true, reason: 'NETWORK_TIMEOUT' };
+    } finally {
+      clearTimeout(timer);
+    }
+  };
+
+  const emitOfficePlatform = async () => {
+    if (!officeApiKey && !chairmanToken) return { ok: false, skipped: true };
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 1500);
+    try {
+      const url = `${officePlatformBaseUrl.replace(/\/+$/, '')}/tenants/${encodeURIComponent(tenantId)}/adapters/agent-tool`;
+      const res = await fetchImpl(url, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          ...(officeApiKey ? { 'x-office-api-key': officeApiKey } : {}),
+          ...(chairmanToken ? { 'x-chairman-token': chairmanToken } : {}),
+          'User-Agent': 'ainvtry-office-pulse/2.0',
+        },
+        body: JSON.stringify({
+          source: officeToolSource,
+          phase: action,
+          agentId: primaryActor,
+          title: detailKo || titlePublicKo,
+          externalUrl: externalUrl || undefined,
+        }),
+        signal: controller.signal,
+      });
+      return { ok: Boolean(res?.ok), status: res?.status || 0 };
+    } catch {
+      return { ok: false, skipped: true, reason: 'NETWORK_TIMEOUT' };
+    } finally {
+      clearTimeout(timer);
+    }
+  };
+
+  const [legacyRes, officeRes] = await Promise.all([emitLegacy(), emitOfficePlatform()]);
+  if (!token && !officeApiKey && !chairmanToken) {
+    return { ok: false, skipped: true, reason: 'NO_TOKEN_OR_SESSION' };
   }
+  return {
+    ok: Boolean(legacyRes.ok || officeRes.ok),
+    status: legacyRes.status || officeRes.status || 0,
+    officePlatformOk: Boolean(officeRes.ok),
+  };
 }
 
 // CLI entrypoint: node scripts/agent-pulse.mjs --action START --session s1 --actors dept-cto-stitch --title "..."
@@ -112,10 +172,11 @@ if (isMain) {
     .filter(Boolean);
   const collaboratorId = getArg('--collab', '') || null;
   const source = getArg('--source', 'AGENT_TASK').toUpperCase();
-  const titlePublicKo = getArg('--title-ko', getArg('--title', '부서 실무 작업 진행 중'));
+  const titlePublicKo = getArg('--title-ko', getArg('--title', getArg('--task', '부서 실무 작업 진행 중')));
   const titlePublicEn = getArg('--title-en', 'Department live task in progress');
   const detailKo = getArg('--detail-ko', titlePublicKo);
   const detailEn = getArg('--detail-en', titlePublicEn);
+  const externalUrl = getArg('--url', '');
   const ttlSec = Number(getArg('--ttl', '180')) || 180;
 
   emitAgentPulse({
@@ -128,6 +189,7 @@ if (isMain) {
     titlePublicEn,
     detailKo,
     detailEn,
+    externalUrl,
     ttlSec,
   }).then((res) => {
     process.stdout.write(`${JSON.stringify(res)}\n`);

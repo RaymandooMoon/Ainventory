@@ -1,13 +1,11 @@
 {
   "total": 40,
-  "e2eCovered": 39,
+  "e2eCovered": 40,
   "apiOrUnitCovered": 40,
-  "e2ePct": 98,
+  "e2ePct": 100,
   "p0Total": 14,
   "p0E2eCovered": 14,
-  "uncoveredE2eIds": [
-    "UPM-OPS-06"
-  ],
+  "uncoveredE2eIds": [],
   "byDomain": [
     {
       "domain": "auth",
@@ -70,7 +68,7 @@
       "code": "H",
       "labelKo": "CBT 피드백 · 관리자",
       "total": 6,
-      "e2eCovered": 5,
+      "e2eCovered": 6,
       "apiOrUnitCovered": 6
     }
   ]

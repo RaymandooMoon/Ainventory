@@ -1,0 +1,299 @@
+/**
+ * Spatial AI HQ — Live Boardroom OLED War-Room Projection, White-Label Isometric Wall Logo
+ * & Dynamic OfficePack Walkmask Grid Builder (Option A Day 4 & Day 6).
+ */
+
+import {
+  NAV_GRID_COLS,
+  NAV_GRID_ROWS,
+  pointInPolygon,
+  type UVPoint,
+  type UVRect,
+  type WalkmaskNavGrid,
+} from './execSuiteSceneData.ts';
+
+export type IntegrationHealthStatus = 'ok' | 'active' | 'warn' | 'error' | 'idle';
+
+export interface LiveIntegrationStatus {
+  readonly id: string;
+  readonly labelKo: string;
+  readonly status: IntegrationHealthStatus;
+  readonly summary: string;
+  readonly metric: string;
+  readonly updatedAtIso: string | null;
+  readonly externalUrl: string | null;
+}
+
+export interface OledWarRoomTelemetry {
+  readonly brandName: string;
+  readonly accentHex: string;
+  readonly pendingApprovals: number;
+  readonly pendingCommands: number;
+  readonly latestHeadline: string;
+  readonly integrations: Record<string, LiveIntegrationStatus>;
+}
+
+export interface OverlayStageRect {
+  readonly ox: number;
+  readonly oy: number;
+  readonly drawW: number;
+  readonly drawH: number;
+  readonly scale: number;
+}
+
+const TILE_ORDER = ['github', 'antigravity', 'stitch', 'gemini-browser', 'cloudflare', 'gcp'] as const;
+
+const STATUS_DOT_COLOR: Record<IntegrationHealthStatus, string> = {
+  ok: '#4ADE80',
+  active: '#38BDF8',
+  warn: '#FBBF24',
+  error: '#F87171',
+  idle: '#71717A',
+};
+
+let oledCanvas: HTMLCanvasElement | null = null;
+let oledCtx: CanvasRenderingContext2D | null = null;
+
+function ensureOledOffscreen(): { canvas: HTMLCanvasElement; ctx: CanvasRenderingContext2D } | null {
+  if (typeof document === 'undefined') return null;
+  if (!oledCanvas) {
+    oledCanvas = document.createElement('canvas');
+    oledCanvas.width = 520;
+    oledCanvas.height = 240;
+    oledCtx = oledCanvas.getContext('2d');
+  }
+  if (!oledCtx) return null;
+  return { canvas: oledCanvas, ctx: oledCtx };
+}
+
+/**
+ * Builds an A* walkmask navigation grid directly from any `OfficePackManifest` room's polygons.
+ */
+export function buildWalkmaskGridFromPolys(
+  walkablePolys: readonly (readonly UVPoint[])[],
+  obstaclePolys: readonly (readonly UVPoint[])[]
+): WalkmaskNavGrid {
+  const cells = new Uint8Array(NAV_GRID_COLS * NAV_GRID_ROWS);
+  for (let r = 0; r < NAV_GRID_ROWS; r += 1) {
+    const v = (r + 0.5) / NAV_GRID_ROWS;
+    for (let c = 0; c < NAV_GRID_COLS; c += 1) {
+      const u = (c + 0.5) / NAV_GRID_COLS;
+      const inFloor = walkablePolys.some((poly) => pointInPolygon(u, v, poly));
+      if (!inFloor) continue;
+      const blocked = obstaclePolys.some((obs) => pointInPolygon(u, v, obs));
+      cells[r * NAV_GRID_COLS + c] = blocked ? 0 : 1;
+    }
+  }
+  return { cols: NAV_GRID_COLS, rows: NAV_GRID_ROWS, cells };
+}
+
+/**
+ * Projects a live 6-system War-Room telemetry dashboard onto the Grand Boardroom's
+ * ultra-wide isometric OLED wall (`BOARDROOM_OLED_SCREEN_QUAD`) using exact affine mapping.
+ */
+export function renderBoardroomLiveOledWall(
+  ctx: CanvasRenderingContext2D,
+  quad: readonly [UVPoint, UVPoint, UVPoint, UVPoint],
+  rect: OverlayStageRect,
+  alpha: number,
+  telemetry: OledWarRoomTelemetry,
+  now: number
+): void {
+  if (alpha <= 0.04) return;
+  const off = ensureOledOffscreen();
+  if (!off) return;
+
+  const { canvas: src, ctx: octx } = off;
+  const W = src.width;
+  const H = src.height;
+
+  // 1. Paint crisp Apple HIG dark telemetry wall onto offscreen buffer
+  octx.clearRect(0, 0, W, H);
+  const bg = octx.createLinearGradient(0, 0, W, H);
+  bg.addColorStop(0, '#090B10');
+  bg.addColorStop(1, '#111622');
+  octx.fillStyle = bg;
+  octx.fillRect(0, 0, W, H);
+
+  // Top header strip
+  octx.fillStyle = 'rgba(255,255,255,0.06)';
+  octx.fillRect(0, 0, W, 36);
+  octx.fillStyle = telemetry.accentHex || '#D6B889';
+  octx.beginPath();
+  octx.arc(18, 18, 4.5, 0, Math.PI * 2);
+  octx.fill();
+
+  octx.fillStyle = '#F4F4F5';
+  octx.font = '700 13px Inter, -apple-system, sans-serif';
+  octx.textAlign = 'left';
+  octx.textBaseline = 'middle';
+  octx.fillText(`${telemetry.brandName} · LIVE OPS WAR ROOM`, 30, 18);
+
+  const badgeText = `결재 ${telemetry.pendingApprovals} · 명령 ${telemetry.pendingCommands}`;
+  octx.fillStyle = telemetry.pendingApprovals > 0 ? '#FBBF24' : '#4ADE80';
+  octx.font = '700 12px Inter, -apple-system, sans-serif';
+  octx.textAlign = 'right';
+  octx.fillText(badgeText, W - 16, 18);
+
+  // 3x2 grid of 6 live production systems
+  const padX = 14;
+  const startY = 46;
+  const gapX = 10;
+  const gapY = 10;
+  const cardW = (W - padX * 2 - gapX * 2) / 3;
+  const cardH = 66;
+
+  TILE_ORDER.forEach((id, idx) => {
+    const col = idx % 3;
+    const row = Math.floor(idx / 3);
+    const x = padX + col * (cardW + gapX);
+    const y = startY + row * (cardH + gapY);
+    const item = telemetry.integrations[id];
+    const status: IntegrationHealthStatus = item?.status ?? 'idle';
+    const dotColor = STATUS_DOT_COLOR[status];
+
+    octx.fillStyle = status === 'error' ? 'rgba(248, 113, 113, 0.14)' : 'rgba(255, 255, 255, 0.05)';
+    octx.strokeStyle =
+      status === 'error'
+        ? 'rgba(248, 113, 113, 0.55)'
+        : status === 'active'
+          ? 'rgba(56, 189, 248, 0.45)'
+          : 'rgba(255, 255, 255, 0.10)';
+    octx.lineWidth = 1.2;
+    octx.beginPath();
+    octx.roundRect(x, y, cardW, cardH, 8);
+    octx.fill();
+    octx.stroke();
+
+    // Status dot
+    octx.fillStyle = dotColor;
+    octx.beginPath();
+    octx.arc(x + 13, y + 17, 4, 0, Math.PI * 2);
+    octx.fill();
+
+    // System title
+    octx.fillStyle = '#E4E4E7';
+    octx.font = '700 11px Inter, -apple-system, sans-serif';
+    octx.textAlign = 'left';
+    octx.fillText((item?.labelKo || id).slice(0, 16), x + 23, y + 17);
+
+    // Metric value (tabular-nums style)
+    octx.fillStyle = dotColor;
+    octx.font = '700 13px Inter, -apple-system, sans-serif';
+    octx.fillText((item?.metric || '—').slice(0, 18), x + 12, y + 40);
+
+    // Compact summary
+    octx.fillStyle = 'rgba(228, 228, 231, 0.68)';
+    octx.font = '500 9.5px Inter, -apple-system, sans-serif';
+    octx.fillText((item?.summary || '대기 중').slice(0, 22), x + 12, y + 56);
+  });
+
+  // Bottom live event ticker bar
+  octx.fillStyle = 'rgba(255,255,255,0.06)';
+  octx.fillRect(0, H - 32, W, 32);
+  const pulse = 0.55 + Math.sin(now * 0.004) * 0.35;
+  octx.fillStyle = `rgba(74, 222, 128, ${pulse})`;
+  octx.beginPath();
+  octx.arc(16, H - 16, 3.5, 0, Math.PI * 2);
+  octx.fill();
+  octx.fillStyle = '#F4F4F5';
+  octx.font = '600 11.5px Inter, -apple-system, sans-serif';
+  octx.textAlign = 'left';
+  octx.fillText(
+    (telemetry.latestHeadline || '6대 인프라 · AI 에이전트 실시간 동기화 중').slice(0, 56),
+    28,
+    H - 16
+  );
+
+  // 2. Project offscreen canvas onto exact isometric OLED parallelogram (p0, p1, p3)
+  const [p0, p1, , p3] = quad;
+  const x0 = rect.ox + p0.u * rect.drawW;
+  const y0 = rect.oy + p0.v * rect.drawH;
+  const ux = ((p1.u - p0.u) * rect.drawW) / W;
+  const uy = ((p1.v - p0.v) * rect.drawH) / W;
+  const vx = ((p3.u - p0.u) * rect.drawW) / H;
+  const vy = ((p3.v - p0.v) * rect.drawH) / H;
+
+  ctx.save();
+  ctx.globalAlpha = Math.max(0, Math.min(1, alpha * 0.94));
+  ctx.transform(ux, uy, vx, vy, x0, y0);
+  ctx.drawImage(src, 0, 0);
+  ctx.restore();
+}
+
+/**
+ * Projects a client's custom brand wordmark onto the right isometric architecture wall
+ * with seamless wall plate blending and sunset accent halo glow (zero-code white-label delivery).
+ */
+export function renderCustomWallBrandLogo(
+  ctx: CanvasRenderingContext2D,
+  logoUv: UVRect,
+  rect: OverlayStageRect,
+  params: {
+    brandText: string;
+    subtext?: string;
+    accentHex: string;
+    isNoirDom: boolean;
+    lightsAlpha: number;
+    isBoardroom: boolean;
+    now: number;
+  }
+): void {
+  const cleanText = params.brandText.trim();
+  if (!cleanText) return;
+
+  // Calibrated directly onto the baked wordmark footprint (0px bleed under the plaque!)
+  const cx = rect.ox + (logoUv.u1 + logoUv.u2) * 0.5 * rect.drawW;
+  const cy = rect.oy + (logoUv.v1 + logoUv.v2) * (params.isBoardroom ? 0.495 : 0.535) * rect.drawH;
+  const plateW = (logoUv.u2 - logoUv.u1) * rect.drawW * (params.isBoardroom ? 0.84 : 0.88);
+  const plateH = plateW * (params.isBoardroom ? 0.39 : 0.44);
+  const wallSlope = 0.484; // exact isometric right-wall dy/dx measured against baked OLED quad
+
+  ctx.save();
+  // Isometric wall transform: horizontal x slides along (+1, +wallSlope), vertical y stays straight down!
+  ctx.transform(1, wallSlope, 0, 1, cx, cy);
+
+  // Seamless opaque architectural matte plaque covering the baked base wordmark cleanly
+  ctx.fillStyle = params.isNoirDom ? '#15171C' : '#E7E6DF';
+  ctx.strokeStyle = params.isNoirDom ? 'rgba(255, 255, 255, 0.14)' : 'rgba(24, 24, 27, 0.14)';
+  ctx.lineWidth = Math.max(1, 1.1 * rect.scale);
+  ctx.beginPath();
+  ctx.roundRect(-plateW * 0.5, -plateH * 0.5, plateW, plateH, Math.max(3, 5 * rect.scale));
+  ctx.fill();
+  ctx.stroke();
+
+  // Accent indirect halo glow after sunset / when lights active
+  const glowStrength = params.lightsAlpha * (0.55 + Math.sin(params.now * 0.0022) * 0.15);
+  if (glowStrength > 0.05) {
+    ctx.save();
+    ctx.shadowColor = params.accentHex || '#38BDF8';
+    ctx.shadowBlur = Math.max(8, 22 * rect.scale * glowStrength);
+    ctx.strokeStyle = params.accentHex || '#38BDF8';
+    ctx.globalAlpha = glowStrength * 0.65;
+    ctx.lineWidth = Math.max(1.2, 1.8 * rect.scale);
+    ctx.beginPath();
+    ctx.roundRect(-plateW * 0.5, -plateH * 0.5, plateW, plateH, Math.max(3, 5 * rect.scale));
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  // Primary customer brand wordmark
+  const fontSize = Math.max(10, Math.min(24 * rect.scale, (plateW * 0.78) / Math.max(4, cleanText.length * 0.62)));
+  ctx.fillStyle = params.isNoirDom ? '#FAFAFA' : '#18181B';
+  if (glowStrength > 0.05 && params.isNoirDom) {
+    ctx.shadowColor = params.accentHex || '#38BDF8';
+    ctx.shadowBlur = 14 * rect.scale * glowStrength;
+  }
+  ctx.font = `800 ${fontSize}px Inter, -apple-system, sans-serif`;
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(cleanText, 0, params.subtext ? -plateH * 0.1 : 0);
+
+  if (params.subtext) {
+    ctx.shadowBlur = 0;
+    ctx.fillStyle = params.accentHex || (params.isNoirDom ? '#A1A1AA' : '#52525B');
+    ctx.font = `700 ${Math.max(6, fontSize * 0.36)}px Inter, -apple-system, sans-serif`;
+    ctx.fillText(params.subtext.slice(0, 24), 0, plateH * 0.26);
+  }
+  ctx.restore();
+}

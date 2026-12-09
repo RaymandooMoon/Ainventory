@@ -41,6 +41,8 @@ const TABLES_WITHOUT_AUTO_ID = new Set([
   'closet_ai_messages',
   'authenticity_webhook_events',
   'authenticity_payment_orders',
+  'office_platform_tenants',
+  'office_platform_commands',
 ]);
 
 /**

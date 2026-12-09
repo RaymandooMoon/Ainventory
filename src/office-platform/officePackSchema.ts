@@ -31,6 +31,8 @@ export interface OfficePackTenantConfig {
   readonly lat: number;
   readonly lon: number;
   readonly accentHex: string;
+  readonly customWallLogoText?: string;
+  readonly customWallLogoSubtext?: string;
 }
 
 export interface OfficePackScreenQuad {
