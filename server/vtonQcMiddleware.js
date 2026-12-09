@@ -4,6 +4,7 @@ import zlib from 'node:zlib';
 import { ThinkingLevel, Type } from '@google/genai';
 import { DATA_DIR } from './db.js';
 import { getServerGeminiApiKey, getServerGeminiClient } from './geminiClient.js';
+import { parsePngHeaderDimensions, parseWebpHeaderDimensions } from './pngAlphaUtils.js';
 import { cutoutStudioBackdropToRgba } from '../src/services/cutoutService.ts';
 import {
   evaluateTurnaroundConsistencyQc,
@@ -78,7 +79,7 @@ function paethPredictor(a, b, c) {
 
 const ALLOWED_QC_IMAGE_DATA_URL_RE =
   /^data:(image\/(?:png|jpeg|jpg|webp));base64,([A-Za-z0-9+/=\s]+)$/i;
-const MAX_QC_IMAGE_DATA_URL_CHARS = 14 * 1024 * 1024;
+const MAX_QC_IMAGE_DATA_URL_CHARS = 48 * 1024 * 1024;
 
 /**
  * Parses a base64 raster `data:image/(png|jpeg|webp);base64,...` URI into `{ mimeType, buffer }`.
@@ -312,6 +313,12 @@ function parseJpegDimensions(buffer) {
     i += 2 + segLen;
   }
   return null;
+}
+
+function parseRasterHeaderDimensions(mimeType, buffer) {
+  if (mimeType === 'image/png') return parsePngHeaderDimensions(buffer);
+  if (mimeType === 'image/webp') return parseWebpHeaderDimensions(buffer);
+  return parseJpegDimensions(buffer);
 }
 
 function cropRgbaRect(src, srcW, sx, sy, cw, ch) {
@@ -549,7 +556,9 @@ export function validateSynthesizedVtonPayload(result) {
     };
   }
 
-  const studioBackdropHex = result.studioBackdropHex || null;
+  const isNativeAlpha = Boolean(result.nativeAlpha);
+  const studioBackdropHex = isNativeAlpha ? null : result.studioBackdropHex || null;
+  const cutoutOpts = isNativeAlpha ? { nativeAlpha: true } : undefined;
   const isTurnaround =
     result.layout === 'turnaround_4x2' ||
     result.layout === 'turnaround_3x2' ||
@@ -565,7 +574,7 @@ export function validateSynthesizedVtonPayload(result) {
       const parsed = parseImageDataUrl(rawUrl);
       if (!parsed) continue;
       if (parsed.mimeType !== 'image/png') {
-        const dims = parseJpegDimensions(parsed.buffer);
+        const dims = parseRasterHeaderDimensions(parsed.mimeType, parsed.buffer);
         if (!dims || dims.width < 32 || dims.height < 32) {
           return {
             ok: false,
@@ -590,7 +599,7 @@ export function validateSynthesizedVtonPayload(result) {
         };
       }
       const panelData = new Uint8ClampedArray(decoded.rgba);
-      cutoutStudioBackdropToRgba(panelData, decoded.width, decoded.height);
+      cutoutStudioBackdropToRgba(panelData, decoded.width, decoded.height, cutoutOpts);
       scrubCutoutArtifactsInBuffer(panelData, decoded.width, decoded.height);
       metricsByAngle[angle] = inspectPixelSliceQc(panelData, decoded.width, decoded.height, {
         studioBackdropHex,
@@ -632,8 +641,8 @@ export function validateSynthesizedVtonPayload(result) {
   }
 
   if (parsedComposite.mimeType !== 'image/png') {
-    const jpegDims = parseJpegDimensions(parsedComposite.buffer);
-    if (!jpegDims || jpegDims.width < 64 || jpegDims.height < 64) {
+    const dims = parseRasterHeaderDimensions(parsedComposite.mimeType, parsedComposite.buffer);
+    if (!dims || dims.width < 64 || dims.height < 64) {
       return {
         ok: false,
         skipped: false,
@@ -643,8 +652,8 @@ export function validateSynthesizedVtonPayload(result) {
         frontCutoutDataUrl: null,
       };
     }
-    // Non-PNG responses (e.g. direct model JPEG) pass basic dimension verification
-    // while client Canvas matting completes full pixel cutout & QC.
+    // Non-PNG responses (e.g. alpha-preserving WebP or direct JPEG) pass header dimension
+    // verification in <1ms while client Canvas completes slicing and display.
     return {
       ok: true,
       skipped: false,
@@ -681,7 +690,7 @@ export function validateSynthesizedVtonPayload(result) {
     for (const [angleStr, panel] of Object.entries(slicedPanels)) {
       const angle = Number(angleStr);
       const panelData = new Uint8ClampedArray(panel.rgba);
-      cutoutStudioBackdropToRgba(panelData, panel.width, panel.height);
+      cutoutStudioBackdropToRgba(panelData, panel.width, panel.height, cutoutOpts);
       scrubCutoutArtifactsInBuffer(panelData, panel.width, panel.height);
       metricsByAngle[angle] = inspectPixelSliceQc(panelData, panel.width, panel.height, {
         studioBackdropHex,
@@ -700,7 +709,7 @@ export function validateSynthesizedVtonPayload(result) {
   }
 
   const singleData = new Uint8ClampedArray(decoded.rgba);
-  cutoutStudioBackdropToRgba(singleData, decoded.width, decoded.height);
+  cutoutStudioBackdropToRgba(singleData, decoded.width, decoded.height, cutoutOpts);
   scrubCutoutArtifactsInBuffer(singleData, decoded.width, decoded.height);
   const singleMetrics = inspectPixelSliceQc(singleData, decoded.width, decoded.height, {
     studioBackdropHex,
@@ -1524,6 +1533,32 @@ export function createVtonQcMiddleware({
           return next();
         }
 
+        // Fast-path for cost-capped single-shot 4x2 Nano Banana 3 sheets (effectiveAttemptLimit === 1):
+        // Because single-shot mode never retries or evicts cache, verify raster header dimensions in <1ms
+        // instead of running ~1-2s of pure-JS 4.1M-pixel PNG decoding, 8-panel slicing, and front PNG re-encoding.
+        if (isSingleShot4x2Sheet && effectiveAttemptLimit === 1) {
+          const parsedFast = parseImageDataUrl(result.compositeImageUrl);
+          const fastDims = parsedFast
+            ? parseRasterHeaderDimensions(parsedFast.mimeType, parsedFast.buffer)
+            : null;
+          if (fastDims && fastDims.width >= 64 && fastDims.height >= 64) {
+            res.locals.vtonResult = {
+              ...result,
+              effectiveBagHandedness: normalizeHandedness(
+                result.handedness || baseParams.handedness,
+                'right'
+              ),
+              qcStatus: 'single_shot_budget_pass',
+              qcPassed: true,
+              qcAttempts: 1,
+              qcReasons: [],
+              failedAngles: [],
+              frontOnlyDegraded: false,
+            };
+            return next();
+          }
+        }
+
         const report = validateSynthesizedVtonPayload(result);
 
         const equippedList = Array.isArray(result.equippedSlots) ? result.equippedSlots : [];
@@ -1657,7 +1692,7 @@ export function createVtonQcMiddleware({
         return next();
       }
 
-      // Cost-safe single-shot 4x2 Nano Banana 2.1 sheet: return the generated 8-panel sheet
+      // Cost-safe single-shot 4x2 Nano Banana 3 sheet: return the generated 8-panel sheet
       // directly so the client slices all 8 angles locally at $0 extra API cost instead of triggering
       // paid retries or single-angle rescue calls.
       if (isSingleShot4x2Sheet && effectiveAttemptLimit === 1 && lastResult?.compositeImageUrl) {
@@ -1777,7 +1812,12 @@ export function createVtonQcMiddleware({
                 const cell0 = panels?.[0];
                 if (cell0) {
                   const cell0Data = new Uint8ClampedArray(cell0.rgba);
-                  cutoutStudioBackdropToRgba(cell0Data, cell0.width, cell0.height);
+                  cutoutStudioBackdropToRgba(
+                    cell0Data,
+                    cell0.width,
+                    cell0.height,
+                    lastResult?.nativeAlpha ? { nativeAlpha: true } : undefined
+                  );
                   scrubCutoutArtifactsInBuffer(cell0Data, cell0.width, cell0.height);
                   positiveOnlyImageUrl = encodeRgbaToPngDataUrl(
                     cell0.width,

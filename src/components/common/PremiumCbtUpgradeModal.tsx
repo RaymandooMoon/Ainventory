@@ -7,7 +7,6 @@ import {
   Image as ImageIcon,
   Loader2,
   MapPin,
-  RotateCw,
   WashingMachine,
   X,
 } from 'lucide-react';
@@ -30,8 +29,6 @@ export interface PremiumCbtUpgradeModalProps {
 
 function renderFeatureIcon(featureKey: string) {
   switch (featureKey) {
-    case 'turnaround_360':
-      return <RotateCw size={22} strokeWidth={1.75} />;
     case 'place_backdrop':
       return <MapPin size={22} strokeWidth={1.75} />;
     case 'original_hd':

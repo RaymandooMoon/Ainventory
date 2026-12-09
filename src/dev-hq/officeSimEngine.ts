@@ -455,7 +455,7 @@ export function syncRealOperationsToSim(
     const assigned = taskByActor.get(actor.id) ?? null;
 
     if (!assigned) {
-      if (!actor.activeTaskId && actor.state === 'IDLE_AT_DESK') {
+      if (!actor.activeTaskId && (actor.state === 'IDLE_AT_DESK' || actor.state === 'ESPRESSO_BREAK' || actor.state === 'PEER_DIALOGUE')) {
         return actor;
       }
       // Real task finished: walk back to desk if away, else settle into calm IDLE_AT_DESK
@@ -824,9 +824,77 @@ export function stepOfficeSimulation(prevState: OfficeSimState, rawDtSec: number
       actor = { ...actor, bubbleTextKo: null, bubbleTextEn: null };
     }
 
-    // Calm Standby: no fake movement, no fake popups when there is no real work
+    // Human-like autonomous office life when on standby (pantry espresso breaks & casual peer chats)
     if (actor.state === 'IDLE_AT_DESK') {
-      return actor;
+      const nextTimer = actor.stateTimerSec + dtSec;
+      const activeHumanBreaks = state.actors.filter(
+        (a) => !a.activeTaskId && (a.state === 'ESPRESSO_BREAK' || a.state === 'PEER_DIALOGUE')
+      ).length;
+      const triggerSec = 10 + (actor.leader.draftOrder % 6) * 2.5;
+      if (!boardVote.active && activeHumanBreaks < 3 && actor.collabCooldownSec <= 0 && nextTimer >= triggerSec) {
+        const rPick = stepRng(seed);
+        seed = rPick.nextSeed;
+        const rSlot = stepRng(seed);
+        seed = rSlot.nextSeed;
+        const rNext = stepRng(seed);
+        seed = rNext.nextSeed;
+        const nextCooldown = 16 + rNext.value * 22;
+
+        if (rPick.value < 0.62) {
+          // Visit Espresso Pantry Lounge (탕비실) through automatic/manual doors
+          const slot = ESPRESSO_SLOTS[Math.floor(rSlot.value * ESPRESSO_SLOTS.length) % ESPRESSO_SLOTS.length];
+          const path = findOfficePath({ tx: actor.tx, ty: actor.ty }, slot, blocked);
+          const pantryLinesKo = [
+            '아이스 아메리카노 한 잔만 뽑아올게요.',
+            '탕비실 잠깐 다녀올게요!',
+            '물 한 잔 마시고 스트레칭 좀 할게요.',
+            '에스프레소 향 좋네요, 한 잔만요!',
+          ];
+          const pantryLinesEn = [
+            'Grabbing a quick iced Americano.',
+            'Heading to the espresso pantry!',
+            'Quick water & stretch break.',
+            'Time for a fresh espresso shot!',
+          ];
+          const lIdx = Math.floor(rSlot.value * pantryLinesKo.length) % pantryLinesKo.length;
+          return {
+            ...actor,
+            state: 'ESPRESSO_BREAK',
+            subPhase: 'APPROACHING',
+            path,
+            pathIndex: 0,
+            stepProgress: 0,
+            stateTimerSec: 0,
+            collabCooldownSec: nextCooldown,
+            bubbleTextKo: pantryLinesKo[lIdx],
+            bubbleTextEn: pantryLinesEn[lIdx],
+            bubbleTtlSec: 3.6,
+          };
+        }
+
+        // Casual human check-in at a colleague's desk
+        const peers = state.actors.filter((p) => p.id !== actor.id && p.state === 'IDLE_AT_DESK');
+        if (peers.length > 0) {
+          const peer = peers[Math.floor(rSlot.value * peers.length) % peers.length];
+          const [vx, vy] = peer.leader.character.visitTile;
+          const path = findOfficePath({ tx: actor.tx, ty: actor.ty }, { tx: vx, ty: vy }, blocked);
+          return {
+            ...actor,
+            state: 'PEER_DIALOGUE',
+            subPhase: 'APPROACHING',
+            targetPeerId: peer.id,
+            path,
+            pathIndex: 0,
+            stepProgress: 0,
+            stateTimerSec: 0,
+            collabCooldownSec: nextCooldown,
+            bubbleTextKo: `${peer.leader.nickname}님, 커피 한 잔 하실래요?`,
+            bubbleTextEn: `Hey ${peer.leader.nickname}, quick coffee chat?`,
+            bubbleTtlSec: 3.4,
+          };
+        }
+      }
+      return { ...actor, stateTimerSec: nextTimer };
     }
 
     // Real Active Work at Desk (driven by GitHub CI, commit, Chairman directive, or P0 report)

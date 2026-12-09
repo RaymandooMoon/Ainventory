@@ -264,8 +264,9 @@ export async function runGeminiSynthesisFlight(ctx: GeminiSynthesisFlightContext
         continue;
       }
 
-      const modelName = String(json.model || 'gemini-nano-banana-2.1');
+      const modelName = String(json.model || 'gemini-nano-banana-3');
       lastModelName = modelName;
+      const isNativeAlpha = Boolean(json.nativeAlpha);
       const angleSlices: Partial<Record<TurnaroundAngleDeg, string>> = {};
       const entriesToPersist: CachedAiVtonSlice[] = [];
       const isTurnaroundResponse = json.layout
@@ -274,9 +275,12 @@ export async function runGeminiSynthesisFlight(ctx: GeminiSynthesisFlightContext
           json.layout === 'turnaround_2x2'
         : useTurnaroundSheet;
 
-      const flightStudioKeyHex = selectOptimalStudioKeyHex(
-        extractStudioKeyColorInputs(serializedSlots)
-      );
+      const flightStudioKeyHex = isNativeAlpha
+        ? null
+        : selectOptimalStudioKeyHex(extractStudioKeyColorInputs(serializedSlots));
+      const flightCutoutOpts = isNativeAlpha
+        ? { nativeAlpha: true }
+        : { studioKeyHex: flightStudioKeyHex };
 
       if (
         rawComposite &&
@@ -297,6 +301,7 @@ export async function runGeminiSynthesisFlight(ctx: GeminiSynthesisFlightContext
           json,
           rawComposite,
           studioKeyHex: flightStudioKeyHex,
+          nativeAlpha: isNativeAlpha,
         });
       }
 
@@ -305,8 +310,8 @@ export async function runGeminiSynthesisFlight(ctx: GeminiSynthesisFlightContext
           const rawCandidate = sanitizeImageCandidate(json.panelImages[String(a)]);
           if (rawCandidate) {
             const candidate = await ensureTransparentCutout(
-              await removeModelBackgroundToPng(rawCandidate, { studioKeyHex: flightStudioKeyHex }),
-              { studioKeyHex: flightStudioKeyHex }
+              await removeModelBackgroundToPng(rawCandidate, flightCutoutOpts),
+              flightCutoutOpts
             );
             const entryCacheKey = buildAiVtonCacheKey({
               avatarConfigHash: profile.avatarConfigHash,
@@ -342,6 +347,7 @@ export async function runGeminiSynthesisFlight(ctx: GeminiSynthesisFlightContext
           layout: resolvedSheetLayout,
           hasEquippedBag,
           studioKeyHex: flightStudioKeyHex,
+          nativeAlpha: isNativeAlpha,
         });
 
         // Cost-safe single-shot 4x2 mode: skip per-angle paid repair fan-out (1 sheet call = 1 charge)
@@ -472,8 +478,8 @@ export async function runGeminiSynthesisFlight(ctx: GeminiSynthesisFlightContext
           const sliceUrl =
             sliced[a] ||
             (await ensureTransparentCutout(
-              await removeModelBackgroundToPng(rawComposite, { studioKeyHex: flightStudioKeyHex }),
-              { studioKeyHex: flightStudioKeyHex }
+              await removeModelBackgroundToPng(rawComposite, flightCutoutOpts),
+              flightCutoutOpts
             ));
           const entryCacheKey = buildAiVtonCacheKey({
             avatarConfigHash: profile.avatarConfigHash,
@@ -509,8 +515,8 @@ export async function runGeminiSynthesisFlight(ctx: GeminiSynthesisFlightContext
         }
       } else if (rawComposite) {
         const cutoutComposite = await ensureTransparentCutout(
-          await removeModelBackgroundToPng(rawComposite, { studioKeyHex: flightStudioKeyHex }),
-          { studioKeyHex: flightStudioKeyHex }
+          await removeModelBackgroundToPng(rawComposite, flightCutoutOpts),
+          flightCutoutOpts
         );
         const singleMap: Partial<Record<TurnaroundAngleDeg, string>> = {
           [angleDeg]: cutoutComposite,

@@ -1,7 +1,13 @@
 import dns from 'node:dns/promises';
 import net from 'node:net';
 import { ThinkingLevel, Type } from '@google/genai';
-import { getServerGeminiClient } from './geminiClient.js';
+import {
+  NANO_BANANA_3_MODEL,
+  buildNanoBanana3HttpOptions,
+  getServerGeminiClient,
+  isNanoBanana3Model,
+} from './geminiClient.js';
+import { inspectPngNativeTransparency, transcodePngToAlphaWebp } from './pngAlphaUtils.js';
 import { decodeValidatedDataUrl, detectImageMimeType } from './vtonService.js';
 import {
   areColorFamiliesCompatible,
@@ -17,7 +23,8 @@ const REMOTE_FETCH_TIMEOUT_MS = 5500;
 
 export const DEFAULT_GEMINI_GARMENT_VISION_MODEL = 'gemini-4-hydrogen';
 export const DEFAULT_GEMINI_GARMENT_LOOKUP_MODEL = 'gemini-4-hydrogen';
-export const DEFAULT_GEMINI_STUDIO_CUTOUT_MODEL = 'gemini-3.1-flash-lite-image';
+export const DEFAULT_GEMINI_STUDIO_CUTOUT_MODEL = NANO_BANANA_3_MODEL;
+export const FALLBACK_GEMINI_STUDIO_CUTOUT_MODEL = 'gemini-3.1-flash-lite-image';
 
 export function resolveGarmentVisionModel() {
   return (
@@ -878,9 +885,34 @@ export async function lookupOfficialGarmentOnWeb({
   };
 }
 
+function buildStudioCutoutPrompt({ viewLabel, garmentHint, nativeAlpha }) {
+  const backdropRequirement = nativeAlpha
+    ? '- Isolate the garment on a 100% TRUE TRANSPARENT ALPHA BACKGROUND (RGBA alpha=0 everywhere outside the garment silhouette — ZERO solid white/grey backdrop fill, ZERO checkerboard pattern, ZERO floor wood grain, ZERO room background, ZERO human feet/hands/body parts, ZERO drop shadows, and ZERO external objects).'
+    : '- Place the garment on a completely flat, uniform, pure solid white (#FFFFFF) seamless background with ZERO floor wood grain, ZERO room background, ZERO human feet/hands/body parts, ZERO drop shadows, and ZERO external objects.';
+
+  return [
+    `Transform the attached garment photograph (${viewLabel} of a ${garmentHint}) into a crisp, professional luxury e-commerce flat-lay studio product packshot.`,
+    'STRICT REQUIREMENTS:',
+    '- Extract ONLY the single garment itself and center it neatly upright inside the 1:1 square frame with generous clean margin (~10% padding on all sides).',
+    backdropRequirement,
+    '- Faithfully preserve the exact garment shape, neckline/collar cut, silhouette, waistband construction (elastic gathers, belt loops, pockets), true color (including crisp white or cream fabrics cleanly separated from transparent alpha), and authentic fabric texture (e.g. corduroy ribs, knit weave, denim grain).',
+    '- LOGO, EMBLEM & PRINT PRESERVATION LOCK: Faithfully preserve EVERY authentic brand logo, embroidered crest/pony/emblem, stitched chest/sleeve patch, printed wordmark, monogram, and graphic print that ALREADY APPEARS ON the garment in the source photo — keep them razor-sharp in their exact position, scale, and color (NEVER erase, blur, or paint over existing garment logos or lettering!).',
+    '- Strictly ZERO floating watermarks, ZERO external UI captions, ZERO background text, ZERO newly invented logos that are not on the original garment, and ZERO extra garments.',
+  ].join('\n');
+}
+
 /**
- * 3) AI Studio Cutout Refinement via gemini-3.1-flash-lite-image (Paid Model confirmed by user)
- * Isolates the exact garment onto a clean pure-white studio flat-lay packshot with zero floor/feet/clutter.
+ * 3) AI Studio Cutout Refinement via Nano Banana 3 (`gemini-nano-banana-3`, native RGBA alpha transparency)
+ * Isolates the exact garment onto a clean transparent studio flat-lay packshot with zero floor/feet/clutter,
+ * falling back seamlessly to a pure-white studio cutout on legacy model overrides or transient errors.
+ *
+ * @param {object} params
+ * @param {string} params.imageData
+ * @param {string} [params.category]
+ * @param {string} [params.side]
+ * @param {string} [params.colorName]
+ * @param {string} [params.material]
+ * @param {any} [params.client]
  */
 export async function generateStudioCutoutImage({
   imageData,
@@ -888,8 +920,9 @@ export async function generateStudioCutoutImage({
   side = 'front',
   colorName = '',
   material = '',
+  client = null,
 }) {
-  const ai = getServerGeminiClient();
+  const ai = client || getServerGeminiClient();
   if (!ai) {
     const err = new Error('GEMINI_API_KEY가 설정되지 않아 AI 스튜디오 보정을 실행할 수 없습니다.');
     err.status = 503;
@@ -905,48 +938,131 @@ export async function generateStudioCutoutImage({
 
   const viewLabel = side === 'back' ? 'BACK view' : 'FRONT view';
   const garmentHint = [colorName, material, category].filter(Boolean).join(' ').trim() || 'garment';
+  const envPinnedModel = String(process.env.GEMINI_STUDIO_CUTOUT_MODEL || '').trim();
+  const primaryModel = resolveStudioCutoutModel();
+  const modelCandidates = envPinnedModel
+    ? [primaryModel]
+    : [...new Set([primaryModel, FALLBACK_GEMINI_STUDIO_CUTOUT_MODEL])];
+  const allowTransparent =
+    String(process.env.GEMINI_STUDIO_CUTOUT_BACKGROUND || '')
+      .trim()
+      .toUpperCase() !== 'OPAQUE';
 
-  const cutoutModel = resolveStudioCutoutModel();
-  const response = await ai.models.generateContent({
-    model: cutoutModel,
-    contents: [
-      {
-        inlineData: {
-          mimeType: decoded.mimeType,
-          data: decoded.base64Data,
-        },
-      },
-      {
-        text: [
-          `Transform the attached garment photograph (${viewLabel} of a ${garmentHint}) into a crisp, professional luxury e-commerce flat-lay studio product packshot.`,
-          'STRICT REQUIREMENTS:',
-          '- Extract ONLY the single garment itself and center it neatly upright inside the 1:1 square frame with generous clean margin (~10% padding on all sides).',
-          '- Place the garment on a completely flat, uniform, pure solid white (#FFFFFF) seamless background with ZERO floor wood grain, ZERO room background, ZERO human feet/hands/body parts, ZERO drop shadows, and ZERO external objects.',
-          '- Faithfully preserve the exact garment shape, neckline/collar cut, silhouette, waistband construction (elastic gathers, belt loops, pockets), true color, and authentic fabric texture (e.g. corduroy ribs, knit weave, denim grain).',
-          '- LOGO, EMBLEM & PRINT PRESERVATION LOCK: Faithfully preserve EVERY authentic brand logo, embroidered crest/pony/emblem, stitched chest/sleeve patch, printed wordmark, monogram, and graphic print that ALREADY APPEARS ON the garment in the source photo — keep them razor-sharp in their exact position, scale, and color (NEVER erase, blur, or paint over existing garment logos or lettering!).',
-          '- Strictly ZERO floating watermarks, ZERO external UI captions, ZERO background text, ZERO newly invented logos that are not on the original garment, and ZERO extra garments.',
-        ].join('\n'),
-      },
-    ],
-    config: {
-      responseModalities: ['IMAGE'],
-      imageConfig: {
-        aspectRatio: '1:1',
-      },
-    },
-  });
+  let lastError = null;
+  for (const cutoutModel of modelCandidates) {
+    const isNb3 = isNanoBanana3Model(cutoutModel);
+    const strategies =
+      isNb3 && allowTransparent
+        ? [
+            {
+              nativeAlpha: true,
+              config: {
+                httpOptions: buildNanoBanana3HttpOptions(),
+                responseModalities: ['IMAGE'],
+                imageConfig: {
+                  aspectRatio: '1:1',
+                  imageSize: '1K',
+                  background: 'TRANSPARENT',
+                },
+                thinkingConfig: { thinkingLevel: 'MINIMAL' },
+              },
+            },
+            {
+              nativeAlpha: false,
+              config: {
+                httpOptions: buildNanoBanana3HttpOptions(),
+                responseModalities: ['IMAGE'],
+                imageConfig: {
+                  aspectRatio: '1:1',
+                  imageSize: '1K',
+                },
+              },
+            },
+          ]
+        : [
+            {
+              nativeAlpha: false,
+              config: {
+                ...(isNb3 ? { httpOptions: buildNanoBanana3HttpOptions() } : {}),
+                responseModalities: ['IMAGE'],
+                imageConfig: {
+                  aspectRatio: '1:1',
+                  ...(isNb3 ? { imageSize: '1K' } : {}),
+                },
+              },
+            },
+          ];
 
-  const parts = response.candidates?.[0]?.content?.parts || [];
-  const imagePart = parts.find((p) => p?.inlineData?.data);
-  if (!imagePart?.inlineData?.data) {
-    const err = new Error('AI 스튜디오 보정 이미지를 생성하지 못했습니다.');
-    err.status = 502;
-    throw err;
+    for (const strategy of strategies) {
+      try {
+        const response = await ai.models.generateContent({
+          model: cutoutModel,
+          contents: [
+            {
+              inlineData: {
+                mimeType: decoded.mimeType,
+                data: decoded.base64Data,
+              },
+            },
+            {
+              text: buildStudioCutoutPrompt({
+                viewLabel,
+                garmentHint,
+                nativeAlpha: strategy.nativeAlpha,
+              }),
+            },
+          ],
+          config: strategy.config,
+        });
+
+        const parts = response.candidates?.[0]?.content?.parts || [];
+        const imagePart = parts.find((p) => p?.inlineData?.data);
+        if (!imagePart?.inlineData?.data) {
+          lastError = Object.assign(new Error('AI 스튜디오 보정 이미지를 생성하지 못했습니다.'), {
+            status: 502,
+          });
+          continue;
+        }
+
+        const rawBuf = Buffer.from(imagePart.inlineData.data, 'base64');
+        const mimeType =
+          detectImageMimeType(rawBuf) || imagePart.inlineData.mimeType || 'image/png';
+        const alphaCheck =
+          mimeType === 'image/png' ? inspectPngNativeTransparency(rawBuf) : null;
+        let outMime = mimeType;
+        let outBase64 = imagePart.inlineData.data;
+        if (mimeType === 'image/png') {
+          const transcoded = await transcodePngToAlphaWebp(rawBuf);
+          if (transcoded.transcoded) {
+            outMime = transcoded.mimeType;
+            outBase64 = transcoded.buffer.toString('base64');
+          }
+        }
+        return {
+          studioImageDataUrl: `data:${outMime};base64,${outBase64}`,
+          model: cutoutModel,
+          nativeAlpha: Boolean(alphaCheck?.isNativeAlphaCutout),
+        };
+      } catch (err) {
+        lastError = err;
+        const statusCode = Number(err?.status ?? err?.statusCode ?? 0) || 0;
+        // Stop immediately on auth / invalid key / billing errors instead of retrying fallback models
+        if (statusCode === 401 || statusCode === 403) {
+          throw err;
+        }
+        // On HTTP 400 for transparent strategy, continue seamlessly to opaque fallback config
+        if (statusCode === 400 && strategy.nativeAlpha) {
+          continue;
+        }
+        break;
+      }
+    }
   }
 
-  const mimeType = imagePart.inlineData.mimeType || 'image/png';
-  return {
-    studioImageDataUrl: `data:${mimeType};base64,${imagePart.inlineData.data}`,
-    model: cutoutModel,
-  };
+  if (lastError) {
+    throw lastError;
+  }
+  const err = new Error('AI 스튜디오 보정 이미지를 생성하지 못했습니다.');
+  err.status = 502;
+  throw err;
 }

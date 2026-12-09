@@ -366,22 +366,24 @@ function collectServerApiRoutes(rootDir) {
   const serverDir = path.join(rootDir, 'server');
   if (!fs.existsSync(serverDir)) return routes;
 
-  // Detect mounted sub-router prefixes (e.g. `app.use('/api/vton', createVtonRouter())` in server/start.js)
+  // Detect mounted sub-router prefixes (e.g. `app.use('/api/vton', createVtonRouter())` in server/start.js
+  // and `router.use('/office-platform/v1', createOfficePlatformRouter(...))` in server/api.js)
   const mountPrefixByFile = new Map();
-  const startPath = path.join(serverDir, 'start.js');
-  if (fs.existsSync(startPath)) {
-    const startSrc = fs.readFileSync(startPath, 'utf8');
+  for (const hostFile of ['start.js', 'api.js']) {
+    const hostPath = path.join(serverDir, hostFile);
+    if (!fs.existsSync(hostPath)) continue;
+    const hostSrc = fs.readFileSync(hostPath, 'utf8');
     const importMap = new Map();
     const impRe = /import\s+\{([^}]+)\}\s+from\s+['"]\.\/([^'"]+\.js)['"]/g;
     let im;
-    while ((im = impRe.exec(startSrc)) !== null) {
+    while ((im = impRe.exec(hostSrc)) !== null) {
       for (const sym of im[1].split(',').map((s) => s.trim().split(/\s+as\s+/)[0].trim())) {
         if (sym) importMap.set(sym, im[2]);
       }
     }
-    const useRe = /app\.use\(\s*['"]([^'"]+)['"]\s*,\s*([A-Za-z0-9_]+)\s*\(/g;
+    const useRe = /(?:app|router)\.use\(\s*['"]([^'"]+)['"]\s*,\s*([A-Za-z0-9_]+)\s*\(/g;
     let um;
-    while ((um = useRe.exec(startSrc)) !== null) {
+    while ((um = useRe.exec(hostSrc)) !== null) {
       const targetFile = importMap.get(um[2]);
       if (targetFile) {
         const prefix = um[1].replace(/^\/api(?=\/|$)/, '').replace(/\/+$/, '');

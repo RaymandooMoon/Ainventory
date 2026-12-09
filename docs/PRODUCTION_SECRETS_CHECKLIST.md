@@ -4,8 +4,8 @@
 > 새로운 운영 시크릿이 추가되어 `main`에 반영될 때마다 GitHub Actions([`pending-secrets-notify.yml`](../.github/workflows/pending-secrets-notify.yml))가 미등록 항목을 모아 대표님 이메일(`raymond@ainvtry.com`)로 자동 발송합니다.
 
 - **최종 갱신일**: `2026-12-01`
-- **미등록(대기) 항목**: **23건** (P0: 7건 · P1: 9건 · P2: 7건)
-- **체크리스트 내 완료 항목**: 4건
+- **미등록(대기) 항목**: **23건** (P0: 6건 · P1: 10건 · P2: 7건)
+- **체크리스트 내 완료 항목**: 5건
 - **GitHub Secrets 설정 경로**: https://github.com/RaymandooMoon/Ainventory/settings/secrets/actions
 - **GCP Secret Manager 경로**: https://console.cloud.google.com/security/secret-manager?project=ainventory-514018
 
@@ -40,7 +40,7 @@ gh workflow run pending-secrets-notify.yml --repo RaymandooMoon/Ainventory
 | ⬜ 미등록 | `POSSESSION_PROOF_SECRET` | GCP Secret Manager (Cloud Run) | 라이브 카메라 실물 촬영 증빙 토큰(pop1 HMAC-SHA256) 서명 및 검증에 사용합니다. 미설정 시 서버 OAuth 상태 시크릿에서 도메인 분리 파생 키로 안전 폴백됩니다. | 터미널에서 무작위 64자 시크릿을 생성해 GCP Secret Manager(AINVENTORY_POSSESSION_PROOF_SECRET)에 등록하세요. |
 | ⬜ 미등록 | `AI_CREDENTIAL_ENCRYPTION_KEY` | GCP Secret Manager (Cloud Run) | OpenRouter OAuth PKCE로 연결한 사용자의 API 키를 DB에 AES-256-GCM으로 암호화 저장하는 32바이트 마스터 키입니다. | 터미널에서 32바이트 hex 키(`openssl rand -hex 32`)를 생성해 GCP Secret Manager(AINVENTORY_AI_CREDENTIAL_ENCRYPTION_KEY)에 등록하세요. |
 | ⬜ 미등록 | `MCP_OAUTH_SIGNING_SECRET` | GCP Secret Manager (Cloud Run) | ChatGPT·Claude 연동용 Ainventory Remote MCP Server의 OAuth 2.1 인가 코드·리프레시 토큰 서명 및 해시에 사용합니다. | 터미널에서 무작위 64자 시크릿을 생성해 GCP Secret Manager(AINVENTORY_MCP_OAUTH_SIGNING_SECRET)에 등록하세요. |
-| ⬜ 미등록 | `CLOUDFLARE_API_TOKEN / CLOUDFLARE_ACCOUNT_ID` | GitHub Actions Secret | main 브랜치 푸시 시 GitHub Actions(`deploy-cloudflare-workers.yml`)가 `dist-site`를 빌드해 `https://ainvtry.com` 및 `/app`을 Cloudflare Workers로 자동 배포합니다. | Cloudflare Dashboard -> My Profile -> API Tokens -> 'Edit Cloudflare Workers' 템플릿으로 토큰 발급, Account ID는 Workers & Pages 우측 사이드바에서 복사해 GitHub Repository Secrets에 등록하세요. |
+| ✅ 완료 | `CLOUDFLARE_API_TOKEN / CLOUDFLARE_ACCOUNT_ID` | GitHub Actions Secret | main 브랜치 푸시 시 GitHub Actions(`deploy-cloudflare-workers.yml`) 단일 파이프라인이 `dist-site`를 빌드해 `https://ainvtry.com` 및 `/app`을 Cloudflare Workers로 자동 배포합니다(중복 방지를 위해 Cloudflare 대시보드 Workers Builds Git 연동은 해제 유지). | Cloudflare Dashboard -> My Profile -> API Tokens -> 'Edit Cloudflare Workers' 템플릿으로 토큰 발급, Account ID는 Workers & Pages 우측 사이드바에서 복사해 GitHub Repository Secrets에 등록하세요. |
 
 ---
 
@@ -59,6 +59,7 @@ gh workflow run pending-secrets-notify.yml --repo RaymandooMoon/Ainventory
 | ⬜ 미등록 | `LEGITGRAILS_API_KEY / LEGITGRAILS_WEBHOOK_SECRET` | GCP Secret Manager (Cloud Run) | 글로벌 1순위 정가품 감정 파트너(LegitGrails API v1) 주문 접수 및 웹훅 HMAC 서명 검증을 활성화합니다. | LegitGrails B2B Partner Portal에서 API Key와 Webhook Signing Secret을 발급받아 Cloud Run Secret Manager에 등록하세요. |
 | ⬜ 미등록 | `KR_AUTH_PARTNER_ENABLED / KR_AUTH_PARTNER_API_URL / KR_AUTH_PARTNER_API_KEY / KR_AUTH_PARTNER_WEBHOOK_SECRET` | GCP Secret Manager (Cloud Run), Cloud Run Env | 국내 정가품 감정 제휴사 API 연동 시 활성화하며, 등록 즉시 유저 감정기관 선택 화면에 국내 제휴사가 노출됩니다. | 국내 감정 제휴사 B2B 연동 승인 후 발급받은 Endpoint URL, API Key, Webhook Secret을 등록하세요. |
 | ✅ 완료 | `DEV_HQ_AGENT_TELEMETRY_TOKEN` | GCP Secret Manager (Cloud Run), Cloud Run Env, Local .env.local | 로컬 에이전트 및 Google Stitch MCP(`scripts/stitch-mcp.mjs`, `scripts/agent-pulse.mjs`)가 작업 시작·종료 펄스를 `POST /api/dev-hq/agent-telemetry`로 송신해 `/dev` 사옥의 담당 캐릭터(Prism 등)를 5초 이내 실시간 가동합니다. | 무작위 32자 이상 영문·숫자 문자열(`openssl rand -hex 32`)을 생성해 Cloud Run 환경변수와 로컬 `.env.local` 양쪽에 동일하게 등록하세요. |
+| ⬜ 미등록 | `OFFICE_PLATFORM_API_KEY / OFFICE_PLATFORM_HMAC_SECRET` | GCP Secret Manager (Cloud Run), Cloud Run Env | 외부 고객사 AI 에이전트 및 프로젝트가 `/api/office-platform/v1/tenants/:id/{events,mcp,commands}`를 호출할 때 API 키 및 HMAC-SHA256 서명을 강제 검증합니다. | 무작위 32바이트 시크릿 2종(`openssl rand -hex 32`)을 생성해 Cloud Run 환경변수에 등록하세요. |
 | ⬜ 미등록 | `DEV_HQ_APPROVAL_SIGNING_SECRET` | GCP Secret Manager (Cloud Run), Cloud Run Env | AIN Talk 이메일 1클릭 개발 승인 링크(`GET/POST /api/dev-hq/ain-talk/directives/:id/approve`)의 HMAC-SHA256 서명 및 검증 전용 시크릿입니다. 텔레메트리 토큰과 키를 분리하며, 프로덕션 미설정 시 안전하게 승인 링크 발급·검증을 차단(fail-closed)합니다. | 무작위 32자 이상 문자열(`openssl rand -hex 32`)을 새로 생성해 Cloud Run 환경변수에 등록하세요. |
 
 ---

@@ -63,7 +63,8 @@ export interface GeminiFrontOnlyDegradedContext {
   maxQcAttempts: number;
   json: VtonServerResponse;
   rawComposite: string;
-  studioKeyHex?: string;
+  studioKeyHex?: string | null;
+  nativeAlpha?: boolean;
 }
 
 export interface GeminiAngleRepairContext {

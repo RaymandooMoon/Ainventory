@@ -4,7 +4,6 @@
  */
 
 export const PREMIUM_FEATURE_KEYS = Object.freeze([
-  'turnaround_360',
   'place_backdrop',
   'original_hd',
   'smart_care',
@@ -16,19 +15,6 @@ export const PREMIUM_FEATURE_KEYS = Object.freeze([
 ]);
 
 export const PREMIUM_FEATURE_CATALOG = Object.freeze({
-  turnaround_360: Object.freeze({
-    key: 'turnaround_360',
-    titleKo: '360° 전체 각도 피팅은 프리미엄 기능이에요',
-    titleEn: '360° full-angle fitting is a Premium feature',
-    descKo:
-      '기본 계정에서는 정면 피팅만 먼저 보여드려요. 프리미엄 계정에서는 처음부터 앞·옆·뒤 8개 각도를 한 번에 생성해 바로 돌려볼 수 있어요.',
-    descEn:
-      'Standard accounts render a front view first. Premium generates all 8 front, side, and back angles in one go so you can rotate immediately.',
-    ctaKo: 'CBT 무료 업그레이드 후 360° 보기',
-    ctaEn: 'Upgrade free for CBT & view 360°',
-    dismissKo: '정면 피팅만 계속 보기',
-    dismissEn: 'Keep front view only',
-  }),
   place_backdrop: Object.freeze({
     key: 'place_backdrop',
     titleKo: '장소 배경 합성은 프리미엄 기능이에요',
@@ -125,9 +111,9 @@ export const PREMIUM_FEATURE_CATALOG = Object.freeze({
     titleKo: '프리미엄 기능을 무료로 체험해 보세요',
     titleEn: 'Try every Premium feature free during CBT',
     descKo:
-      '360° 회전 피팅, 장소 배경 합성, Look별 3가지 코디 비교, 클린 글래스 전환, 스마트 세탁·케어까지 지금 모두 열어둘 수 있어요.',
+      '장소 배경 합성, 고화질 원본 화보, Look별 3가지 코디 비교, 클린 글래스 전환, 스마트 세탁·케어까지 지금 모두 열어둘 수 있어요.',
     descEn:
-      'Unlock 360° rotation fitting, real place backdrops, 3 outfit options per Look, Clean Glass Mode, and smart laundry care right away.',
+      'Unlock real place backdrops, full-resolution lookbooks, 3 outfit options per Look, Clean Glass Mode, and smart laundry care right away.',
     ctaKo: 'CBT 무료 업그레이드 시작하기',
     ctaEn: 'Start free CBT Premium',
     dismissKo: '나중에 하기',

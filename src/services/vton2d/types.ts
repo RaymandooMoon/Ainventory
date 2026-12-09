@@ -104,9 +104,6 @@ export interface AiVtonSynthesisRequest extends GenderNeutralProfileInput {
   weather?: Record<string, any> | string | null;
   turnaroundSheet?: boolean;
   turnaroundLayout?: 'turnaround_4x2' | 'turnaround_3x2';
-  frontOnlyFastMode?: boolean;
-  /** When true, if a direct single-shot 360° request receives 403 PREMIUM_REQUIRED_360, fall back once to 0° front only. */
-  allowFrontFallbackOnPremiumDenied?: boolean;
   theme?: 'light' | 'dark';
   legacyMode?: unknown;
   mode?: unknown;
@@ -201,6 +198,8 @@ export interface VtonServerResponse {
   styleMode?: string;
   weatherMood?: string;
   geminiUsed?: boolean;
+  nativeAlpha?: boolean;
+  studioBackdropHex?: string | null;
   handedness?: string;
   bagAssetMirrored?: boolean;
   frontOnlyDegraded?: boolean;

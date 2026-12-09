@@ -30,6 +30,30 @@ export function createDefaultWeatherState(): DevHqWeatherState {
   return getCurrentWeatherSurfaceState();
 }
 
+function smoothstep(edge0: number, edge1: number, x: number): number {
+  const t = Math.max(0, Math.min(1, (x - edge0) / Math.max(1e-6, edge1 - edge0)));
+  return t * t * (3 - 2 * t);
+}
+
+/**
+ * Computes the continuous architectural wall morph factor (`0.0` = bright Atelier Daylight White,
+ * `1.0` = deep OLED Noir Black) synced 1:1 with `/app`'s live weather & solar phase.
+ */
+export function computeShellNoirAlpha(weather: DevHqWeatherState, nowDate: Date = new Date()): number {
+  const s = weather.surface;
+  if (s === 'clear_night' || weather.timePhase === 'night') return 1.0;
+  if (s === 'golden_hour' || weather.timePhase === 'golden') return 0.56;
+  if (s === 'thunderstorm' || s === 'typhoon' || s === 'dry_lightning') return 0.42;
+
+  // Live solar clock: luminous white during day (07:30..16:30), slowly melts to OLED Noir across sunset (16:30..19:45),
+  // and gradually brightens back to white across sunrise (05:15..07:30).
+  const hour = nowDate.getHours() + nowDate.getMinutes() / 60;
+  if (hour >= 19.75 || hour < 5.25) return 1.0;
+  if (hour >= 16.5) return smoothstep(16.5, 19.75, hour);
+  if (hour < 7.5) return 1.0 - smoothstep(5.25, 7.5, hour);
+  return 0.0;
+}
+
 export function computeSunShadowVector(weather: DevHqWeatherState): SunShadowVector {
   const nowHour = new Date().getHours() + new Date().getMinutes() / 60;
   const dayNorm = Math.max(-1, Math.min(1, (nowHour - 12.5) / 6.5));

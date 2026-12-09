@@ -110,7 +110,7 @@ function persistCharacterIdentityAnchorEntry(anchorKey: string, dataUrl: string)
 export async function saveCharacterIdentityAnchorFromZeroSlice(params: {
   anchorKey: string;
   zeroSliceDataUrl: string;
-  backdropHex: string;
+  backdropHex?: string | null;
 }): Promise<string | null> {
   const { anchorKey, zeroSliceDataUrl, backdropHex } = params;
   if (!anchorKey || !zeroSliceDataUrl || typeof document === 'undefined' || typeof Image === 'undefined') {

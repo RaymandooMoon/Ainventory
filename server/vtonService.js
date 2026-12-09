@@ -8,7 +8,14 @@ import db, {
   getServerProfileConfig,
   storage,
 } from './db.js';
-import { getServerGeminiApiKey, getServerGeminiClient } from './geminiClient.js';
+import {
+  NANO_BANANA_3_MODEL,
+  buildNanoBanana3HttpOptions,
+  getServerGeminiApiKey,
+  getServerGeminiClient,
+  isNanoBanana3Model,
+} from './geminiClient.js';
+import { inspectPngNativeTransparency, transcodePngToAlphaWebp } from './pngAlphaUtils.js';
 import {
   FOOTWEAR_PAIR_SYMMETRY_LOCK,
   SOLO_SINGLE_PERSON_PER_CELL_LOCK,
@@ -320,7 +327,10 @@ export const LOCAL_VTON_CACHE_TTL_MS =
   Number(process.env.VTON_LOCAL_CACHE_TTL_MS) > 0
     ? Number(process.env.VTON_LOCAL_CACHE_TTL_MS)
     : DEFAULT_LOCAL_VTON_CACHE_TTL_MS;
-const CACHE_SCHEMA_VERSION = 'v29-logo-and-neckline-lock';
+const CACHE_SCHEMA_VERSION = 'v30-nano-banana-3-native-alpha';
+export const DEFAULT_GEMINI_VTON_MODEL = NANO_BANANA_3_MODEL;
+export const LEGACY_GEMINI_VTON_MODEL = 'gemini-nano-banana-2.1';
+export const FALLBACK_GEMINI_VTON_MODEL = 'gemini-3.1-flash-lite-image';
 
 function resolveLocalVtonCacheTtlMs(overrideTtlMs) {
   if (overrideTtlMs !== undefined && overrideTtlMs !== null) {
@@ -332,7 +342,7 @@ function resolveLocalVtonCacheTtlMs(overrideTtlMs) {
   return LOCAL_VTON_CACHE_TTL_MS;
 }
 const CUTOUT_STAGE_HEX = '#94A3B8';
-const VALID_SHEET_IMAGE_SIZES = new Set(['1K', '2K', '4K']);
+const VALID_SHEET_IMAGE_SIZES = new Set(['1K', '2K', '4K', '8K']);
 const VALID_THINKING_LEVELS = new Set(['MINIMAL', 'LOW', 'MEDIUM', 'HIGH']);
 const POSE_BLUEPRINT_4X2_MALE_WEBP_PATH = path.join(
   ROOT_DIR,
@@ -365,6 +375,17 @@ export function resolveTurnaroundSheetImageSize() {
     .trim()
     .toUpperCase();
   return VALID_SHEET_IMAGE_SIZES.has(raw) ? raw : '2K';
+}
+
+export function resolveVtonNativeAlphaEnabled() {
+  const raw = String(readServerEnvVar('GEMINI_VTON_NATIVE_ALPHA') || '')
+    .trim()
+    .toLowerCase();
+  if (!raw) return true;
+  if (raw === '0' || raw === 'false' || raw === 'off' || raw === 'no' || raw === 'disabled') {
+    return false;
+  }
+  return true;
 }
 
 export function resolveTurnaroundThinkingLevel() {
@@ -794,8 +815,18 @@ export function resolveGeminiModelChain(options = {}) {
   const preferFallbackModel = Boolean(options?.preferFallbackModel);
   const envModel = readServerEnvVar('GEMINI_VTON_MODEL');
   const candidates = preferFallbackModel
-    ? ['gemini-3.1-flash-lite-image', envModel, 'gemini-nano-banana-2.1'].filter(Boolean)
-    : [envModel, 'gemini-nano-banana-2.1', 'gemini-3.1-flash-lite-image'].filter(Boolean);
+    ? [
+        FALLBACK_GEMINI_VTON_MODEL,
+        envModel,
+        DEFAULT_GEMINI_VTON_MODEL,
+        LEGACY_GEMINI_VTON_MODEL,
+      ].filter(Boolean)
+    : [
+        envModel,
+        DEFAULT_GEMINI_VTON_MODEL,
+        LEGACY_GEMINI_VTON_MODEL,
+        FALLBACK_GEMINI_VTON_MODEL,
+      ].filter(Boolean);
   return [...new Set(candidates)];
 }
 
@@ -1875,7 +1906,8 @@ function getCacheEntry(cacheKey) {
     const entry = {
       cacheKey,
       kind: parsed.kind === 'base' ? 'base' : 'combo',
-      model: String(parsed.model || 'gemini-2.5-flash-image'),
+      model: String(parsed.model || DEFAULT_GEMINI_VTON_MODEL),
+      nativeAlpha: Boolean(parsed.nativeAlpha),
       dataUrl: parsed.dataUrl,
       createdAt: parsedCreatedAt,
       lastAccessedAt: now,
@@ -1908,7 +1940,8 @@ async function getCacheEntryAsync(cacheKey) {
     const entry = {
       cacheKey,
       kind: parsed.kind === 'base' ? 'base' : 'combo',
-      model: String(parsed.model || 'gemini-nano-banana-2.1'),
+      model: String(parsed.model || DEFAULT_GEMINI_VTON_MODEL),
+      nativeAlpha: Boolean(parsed.nativeAlpha),
       dataUrl: parsed.dataUrl,
       createdAt: Number(parsed.createdAt) || Date.now(),
       lastAccessedAt: Date.now(),
@@ -2030,7 +2063,7 @@ function sweepDiskCache() {
   });
 }
 
-function setCacheEntry(cacheKey, { kind, model, dataUrl }) {
+function setCacheEntry(cacheKey, { kind, model, dataUrl, nativeAlpha = false }) {
   if (!SAFE_CACHE_KEY_RE.test(cacheKey)) return;
   if (typeof dataUrl !== 'string' || !dataUrl.startsWith('data:image/')) return;
 
@@ -2038,7 +2071,8 @@ function setCacheEntry(cacheKey, { kind, model, dataUrl }) {
   const entry = {
     cacheKey,
     kind: kind === 'base' ? 'base' : 'combo',
-    model: String(model || 'gemini-nano-banana-2.1'),
+    model: String(model || DEFAULT_GEMINI_VTON_MODEL),
+    nativeAlpha: Boolean(nativeAlpha),
     dataUrl,
     createdAt: now,
     lastAccessedAt: now,
@@ -2049,6 +2083,7 @@ function setCacheEntry(cacheKey, { kind, model, dataUrl }) {
     cacheKey,
     kind: entry.kind,
     model: entry.model,
+    nativeAlpha: entry.nativeAlpha,
     createdAt: entry.createdAt,
     dataUrl: entry.dataUrl,
   });
@@ -2146,8 +2181,15 @@ const FACIAL_HAIR_DESCRIPTIONS = Object.freeze({
   full_beard: 'full, dense, well-shaped natural beard with dimensional volume',
 });
 
-function describeIsoCameraAngle(viewAngleDeg, backdropHex = CUTOUT_STAGE_HEX) {
+function describeIsoCameraAngle(
+  viewAngleDeg,
+  backdropHex = CUTOUT_STAGE_HEX,
+  nativeAlpha = false
+) {
   const angle = normalizeIsoViewAngleDeg(viewAngleDeg, DEFAULT_ISO_VIEW_ANGLE);
+  const backdropPhrase = nativeAlpha
+    ? 'on a 100% transparent alpha background'
+    : `on a flat ${backdropHex} backdrop`;
   switch (angle) {
     case 45:
       return "Strict RIGID FULL-BODY 45° THREE-QUARTER POSE FACING TOWARD THE RIGHT BORDER OF THE PHOTO (-> 3 O'CLOCK ON SCREEN, NEVER TOWARD THE LEFT BORDER!). Eye-to-waist level, straight-on horizontal camera, zero tilt. Full-body head-to-shoe shot with 8–10% bottom margin. MANDATORY IMAGE-SPACE ORIENTATION & FULL-SKELETON 45° ROTATION: (1) NOSE, GAZE, CHEST BUTTONS, COAT LAPELS, PELVIS, AND BOTH SHOE TOES point unmistakably ~45° toward the RIGHT EDGE of the image frame (-> looking right across the photo toward the right border); (2) the shoulder on the LEFT side of the image (wearer's right shoulder/arm) is CLOSER to the camera in the foreground, while the shoulder on the RIGHT side of the image (wearer's left shoulder) recedes backward toward the right edge, narrowing torso width to ~78% of 0°; (3) staggered diagonal stance with BOTH boots/shoes pointing diagonally toward the RIGHT EDGE (->). [ABSOLUTE NEGATIVE: STRICTLY FORBIDDEN to face or point nose/toes toward the LEFT edge of the photo (<-)! NEVER turn only the head while leaving shoulders flat 0°! NEVER crop shoes or show back view].";
@@ -2160,9 +2202,9 @@ function describeIsoCameraAngle(viewAngleDeg, backdropHex = CUTOUT_STAGE_HEX) {
     case -90:
       return "Strict 270-degree (-90°) PURE ORTHOGRAPHIC SIDE-PROFILE full-body view FACING STRAIGHT TOWARD THE LEFT BORDER OF THE PHOTO (<- 9 O'CLOCK ON SCREEN, NEVER RIGHT!). Camera strictly perpendicular (90.0°) to shoulder axis (~50% of front width); show EXACTLY ONE eye, nose tip protruding straight toward the LEFT EDGE of the image (<-), wearer's left arm/shoulder closest to camera, and both shoes in pure horizontal side profile pointing straight toward the LEFT BORDER (<-) with 8–10% bottom margin (NEVER face right border, NEVER show broad back of coat).";
     case 135:
-      return `Strict 135-degree BACK-RIGHT THREE-QUARTER REAR VIEW (MODEL TURNED AWAY FROM CAMERA FACING BACK-RIGHT ->). Eye-to-waist level, straight-on horizontal camera, zero tilt, full-body shot from head crown to shoe soles with 8–10% bottom margin showing ONLY: (1) rear 3/4 back of head and hair silhouette + back of right ear turned away toward SCREEN-RIGHT -> (STRICTLY ZERO eyes, ZERO nose, ZERO mouth, ZERO front torso/chest!), (2) diagonal rear back of outer coat/top with right shoulder blade and outer right sleeve prominent, and (3) rear heels & staggered shoes pointing away toward SCREEN-RIGHT -> on a flat ${backdropHex} backdrop.`;
+      return `Strict 135-degree BACK-RIGHT THREE-QUARTER REAR VIEW (MODEL TURNED AWAY FROM CAMERA FACING BACK-RIGHT ->). Eye-to-waist level, straight-on horizontal camera, zero tilt, full-body shot from head crown to shoe soles with 8–10% bottom margin showing ONLY: (1) rear 3/4 back of head and hair silhouette + back of right ear turned away toward SCREEN-RIGHT -> (STRICTLY ZERO eyes, ZERO nose, ZERO mouth, ZERO front torso/chest!), (2) diagonal rear back of outer coat/top with right shoulder blade and outer right sleeve prominent, and (3) rear heels & staggered shoes pointing away toward SCREEN-RIGHT -> ${backdropPhrase}.`;
     case -135:
-      return `Strict 225-degree (-135°) BACK-LEFT THREE-QUARTER REAR VIEW (MODEL TURNED AWAY FROM CAMERA FACING BACK-LEFT <-). Eye-to-waist level, straight-on horizontal camera, zero tilt, full-body shot from head crown to shoe soles with 8–10% bottom margin showing ONLY: (1) rear 3/4 back of head and hair silhouette + back of left ear turned away toward SCREEN-LEFT <- (STRICTLY ZERO eyes, ZERO nose, ZERO mouth, ZERO front torso/chest!), (2) diagonal rear back of outer coat/top with left shoulder blade and outer left sleeve prominent, and (3) rear heels & staggered shoes pointing away toward SCREEN-LEFT <- on a flat ${backdropHex} backdrop.`;
+      return `Strict 225-degree (-135°) BACK-LEFT THREE-QUARTER REAR VIEW (MODEL TURNED AWAY FROM CAMERA FACING BACK-LEFT <-). Eye-to-waist level, straight-on horizontal camera, zero tilt, full-body shot from head crown to shoe soles with 8–10% bottom margin showing ONLY: (1) rear 3/4 back of head and hair silhouette + back of left ear turned away toward SCREEN-LEFT <- (STRICTLY ZERO eyes, ZERO nose, ZERO mouth, ZERO front torso/chest!), (2) diagonal rear back of outer coat/top with left shoulder blade and outer left sleeve prominent, and (3) rear heels & staggered shoes pointing away toward SCREEN-LEFT <- ${backdropPhrase}.`;
     case 180:
       return 'Strict symmetrical 180-degree PURE STRAIGHT REAR BACK-FACING full-body view. Eye-to-waist level, straight-on horizontal camera, zero tilt; model standing with perpendicular shoulders and back 100% turned directly toward camera (center-back seam vertical down spine) showing ONLY symmetrical back of hair, level back shoulders, rear garment back, and straight rear heels of both shoes with 8–10% bottom margin (STRICTLY ZERO eyes, ZERO nose, ZERO mouth, ZERO front buttons or collar).';
     default:
@@ -2170,7 +2212,11 @@ function describeIsoCameraAngle(viewAngleDeg, backdropHex = CUTOUT_STAGE_HEX) {
   }
 }
 
-function describeMstLightingDirective(profile, backdropHex = CUTOUT_STAGE_HEX) {
+function describeMstLightingDirective(
+  profile,
+  backdropHex = CUTOUT_STAGE_HEX,
+  nativeAlpha = false
+) {
   const mst = profile.mstLevel ?? 5;
   const undertone = profile.mstUndertone || 'neutral';
   if (mst >= 8) {
@@ -2188,7 +2234,11 @@ function describeMstLightingDirective(profile, backdropHex = CUTOUT_STAGE_HEX) {
   }
   return [
     `Monk Skin Tone MST-${mst} (${undertone} undertone), exact base hex ${profile.skinToneHex} — FAIR-LUMINANCE EDGE LOCK:`,
-    `Preserve delicate fair/light complexion (${profile.skinToneHex}) with subtle natural undertone warmth/coolness while keeping crisp contour separation against the flat ${backdropHex} studio backdrop.`,
+    `Preserve delicate fair/light complexion (${profile.skinToneHex}) with subtle natural undertone warmth/coolness while keeping crisp contour separation ${
+      nativeAlpha
+        ? 'against a 100% transparent alpha background.'
+        : `against the flat ${backdropHex} studio backdrop.`
+    }`,
   ].join(' ');
 }
 
@@ -2319,8 +2369,10 @@ function buildEditorialStyleAndBodyPrompt(
   hasEquippedUmbrella = false,
   backdropHex = CUTOUT_STAGE_HEX,
   hasEquippedBag = false,
-  activeBagSpec = null
+  activeBagSpec = null,
+  options = {}
 ) {
+  const nativeAlpha = Boolean(options?.nativeAlpha);
   const pcDesc =
     PERSONAL_COLOR_DESCRIPTIONS[profile.personalColor] ||
     PERSONAL_COLOR_DESCRIPTIONS.autumn_warm;
@@ -2337,8 +2389,8 @@ function buildEditorialStyleAndBodyPrompt(
         ? 'compact grounded vertical stature'
         : 'natural medium adult stature';
 
-  const cameraLock = describeIsoCameraAngle(profile.viewAngleDeg, backdropHex);
-  const mstLightingLock = describeMstLightingDirective(profile, backdropHex);
+  const cameraLock = describeIsoCameraAngle(profile.viewAngleDeg, backdropHex, nativeAlpha);
+  const mstLightingLock = describeMstLightingDirective(profile, backdropHex, nativeAlpha);
   const softTissueLock = describeCoupledSoftTissueDirective(profile);
   const isStylizedIso = profile.styleMode === 'stylized_isometric';
   const resolvedMood =
@@ -2348,8 +2400,9 @@ function buildEditorialStyleAndBodyPrompt(
       : profile.weatherMood || WEATHER_POSE_DIRECTIVES.clear;
   const weatherDesc = resolvedMood.description;
   const rawWeatherPoseBlock = resolvedMood.poseBlock || WEATHER_POSE_DIRECTIVES.clear.poseBlock;
-  const weatherPoseBlock =
-    backdropHex !== CUTOUT_STAGE_HEX
+  const weatherPoseBlock = nativeAlpha
+    ? rawWeatherPoseBlock.replaceAll(CUTOUT_STAGE_HEX, 'transparent alpha')
+    : backdropHex !== CUTOUT_STAGE_HEX
       ? rawWeatherPoseBlock.replaceAll(CUTOUT_STAGE_HEX, backdropHex)
       : rawWeatherPoseBlock;
 
@@ -2392,7 +2445,9 @@ function buildEditorialStyleAndBodyPrompt(
     ? is4x2Sheet
       ? [
           'CAMERA & 8-ANGLE 4x2 FULL-BODY TURNAROUND SHEET (4:3 BORDERLESS CANVAS — EQUAL-SCALE FULL-BODY BOTH-ROWS):',
-          `- Photograph one seamless, borderless 4:3 studio turnaround contact sheet containing 8 full-body views of the same solitary subject arranged in 4 equal columns by 2 equal rows on a completely flat, solid, shadow-free ${backdropHex} studio backdrop (with flat ${backdropHex} filling every enclosed gap between arms, legs, and straps).`,
+          nativeAlpha
+            ? '- Photograph one seamless, borderless 4:3 studio turnaround contact sheet containing 8 full-body views of the same solitary subject arranged in 4 equal columns by 2 equal rows on a 100% TRUE TRANSPARENT ALPHA BACKGROUND (RGBA alpha=0; ZERO solid backdrop color fill, ZERO checkerboard pattern, ZERO floor shadow, and completely transparent alpha inside every enclosed gap between arms, legs, and straps).'
+            : `- Photograph one seamless, borderless 4:3 studio turnaround contact sheet containing 8 full-body views of the same solitary subject arranged in 4 equal columns by 2 equal rows on a completely flat, solid, shadow-free ${backdropHex} studio backdrop (with flat ${backdropHex} filling every enclosed gap between arms, legs, and straps).`,
           '- Reference Role Mapping [IMAGE 1 — 8-ANGLE 4x2 POSE, FACING & SCALE BLUEPRINT ONLY]: Use Image 1 (the 4x2 neutral grey retail fashion mannequin blueprint) exclusively for the 4x2 grid spacing, identical 1:1 head-to-shoe scale (~42% of total canvas height in both rows), camera angles, straight arms-down lookbook posture, and head/torso/foot facing directions. CRITICAL POSTURE LOCK (ZERO A-POSE): Both shoulders are relaxed and BOTH ARMS HANG STRAIGHT DOWN VERTICALLY FLUSH AGAINST THE SIDES OF THE TORSO AND HIPS (0° outward angle, elbows brushing the waist, palms turned INWARD facing the outer thighs, relaxed gently closed fingers resting lightly beside trouser side seams — NEVER flared outward in an A-pose, NEVER wide arm-body gap, NEVER open splayed fingers). Replace the grey mannequin entirely with the target character identity, skin tone, hair, and equipped garments from the garment reference photos.',
           '- Framing & EQUAL-SCALE FULL-BODY BOTH-ROWS alignment: Use one uniform eye-to-waist straight-on horizontal studio camera across all 8 figures. Top Row (0°, 45°, 90°, 135°): head crowns align at y=4% and both shoe soles rest cleanly at y=46%. Bottom Row (180°, 225°, 270°, 315°): head crowns align at y=54% and both shoe soles rest cleanly at y=96%, leaving an open horizontal gutter between rows and clear vertical gutters between all 4 columns.',
           `- ${SOLO_SINGLE_PERSON_PER_CELL_LOCK}`,
@@ -2411,7 +2466,9 @@ function buildEditorialStyleAndBodyPrompt(
         ]
       : [
           'CAMERA & 6-ANGLE 3x2 UNDIVIDED TURNAROUND STUDIO SHEET LOCK (3:2 LANDSCAPE — 3 COLUMNS BY 2 ROWS = 6 EQUAL PORTRAIT ZONES ON ONE CONTINUOUS BORDERLESS CANVAS):',
-          `- Compose ONE continuous, completely undivided 3:2 Turnaround Studio Sheet arranged in STRICTLY 3 EQUAL COLUMNS BY 2 EQUAL ROWS = EXACTLY 6 FIGURES TOTAL (3 on Top Row, 3 on Bottom Row — NEVER 4 columns, NEVER 8 figures) directly on a 100% flat solid uniform chromakey-free studio (${backdropHex}) backdrop, including 100% flat shadowless ${backdropHex} inside EVERY enclosed gap — STRICTLY ZERO white/grey/black vertical dividing lines, ZERO horizontal dividing lines, ZERO panel borders, ZERO frames, NO studio floor horizon line, NO wall-to-floor seam, NO vignette, NO cast floor shadow, and ZERO airborne weather particles in the background.`,
+          nativeAlpha
+            ? '- Compose ONE continuous, completely undivided 3:2 Turnaround Studio Sheet arranged in STRICTLY 3 EQUAL COLUMNS BY 2 EQUAL ROWS = EXACTLY 6 FIGURES TOTAL (3 on Top Row, 3 on Bottom Row — NEVER 4 columns, NEVER 8 figures) directly on a 100% TRUE TRANSPARENT ALPHA BACKGROUND (RGBA alpha=0), including 100% transparent alpha inside EVERY enclosed gap — STRICTLY ZERO solid background color fill, ZERO checkerboard pattern, ZERO white/grey/black vertical dividing lines, ZERO horizontal dividing lines, ZERO panel borders, ZERO frames, NO studio floor horizon line, NO wall-to-floor seam, NO vignette, NO cast floor shadow, and ZERO airborne weather particles in the background.'
+            : `- Compose ONE continuous, completely undivided 3:2 Turnaround Studio Sheet arranged in STRICTLY 3 EQUAL COLUMNS BY 2 EQUAL ROWS = EXACTLY 6 FIGURES TOTAL (3 on Top Row, 3 on Bottom Row — NEVER 4 columns, NEVER 8 figures) directly on a 100% flat solid uniform chromakey-free studio (${backdropHex}) backdrop, including 100% flat shadowless ${backdropHex} inside EVERY enclosed gap — STRICTLY ZERO white/grey/black vertical dividing lines, ZERO horizontal dividing lines, ZERO panel borders, ZERO frames, NO studio floor horizon line, NO wall-to-floor seam, NO vignette, NO cast floor shadow, and ZERO airborne weather particles in the background.`,
           '- CAMERA HEIGHT & FULL-BODY FRAMING LOCK: Lock ALL 6 figures (0°, 45°, 90°, 135°, 180°, 225°) to the EXACT SAME eye-to-waist level, straight-on horizontal camera, zero tilt (NEVER half-body, NEVER waist-up, NEVER thigh-up, NEVER crop heads, ankles, or shoes). Top Row (0°, 45°, 90°) sits strictly within y=2%..46%; Bottom Row (135°, 180°, 225°) sits strictly within y=54%..98%, leaving a clean >=6% horizontal background gutter around y=50% so Row 1 shoes and Row 2 head crowns NEVER touch or get clipped! Mandatory full-body head-to-shoe silhouette (~80% of each row height), both shoes completely visible.',
           `- ${SOLO_SINGLE_PERSON_PER_CELL_LOCK}`,
           `- ${FOOTWEAR_PAIR_SYMMETRY_LOCK}`,
@@ -2433,7 +2490,9 @@ function buildEditorialStyleAndBodyPrompt(
         '- STRICT SINGLE-SUBJECT RULE: Render EXACTLY ONE (1) solitary full-body person centered in the frame — NEVER render twin/duplicate figures, side-by-side clones, or extra background models.',
         `- ${FOOTWEAR_PAIR_SYMMETRY_LOCK}`,
         "- For 90° lateral side views, face cleanly toward VIEWER'S RIGHT (screen-right) with authentic side head/jaw/ear profile, full dimensional hair volume at crown and back of head, natural relaxed hands/fingers, and true lateral garment thickness, side seams, and natural gravity folds.",
-        `- CRITICAL RGBA CUTOUT & ENCLOSED-HOLE BACKDROP RULE: Render the ENTIRE background behind, beneath, AND inside every enclosed negative-space gap of the model (underneath the open umbrella canopy around the shaft/head/shoulders, between bent arms and waist, between legs/ankles, beneath/between both shoes, and inside bag handles/straps) as a 100% flat solid uniform chromakey-free studio (${backdropHex}) backdrop, STRICTLY NO studio floor horizon line, NO wall-to-floor seam, NO vignette, NO cast floor shadow, NO colored shadow pool or dark reflection beneath or between shoes/soles, ZERO shading inside enclosed loops, ZERO gradients, ZERO props, ZERO plinth tiles, and ZERO airborne rain/snow/mist particles in the background. Keep hands naturally relaxed with fingers softly closed together (NO thin background slits trapped between spread fingers). Include ZERO text and ZERO UI labels.`,
+        nativeAlpha
+          ? '- CRITICAL NATIVE RGBA ALPHA TRANSPARENCY RULE: Render the ENTIRE background behind, beneath, AND inside every enclosed negative-space gap of the model (underneath the open umbrella canopy around the shaft/head/shoulders, between bent arms and waist, between legs/ankles, beneath/between both shoes, and inside bag handles/straps) as 100% TRUE TRANSPARENT ALPHA (RGBA alpha=0) — STRICTLY ZERO solid background color fill, ZERO checkerboard pattern, NO studio floor horizon line, NO wall-to-floor seam, NO vignette, NO cast floor shadow, NO colored shadow pool or dark reflection beneath or between shoes/soles, ZERO shading inside enclosed loops, ZERO gradients, ZERO props, ZERO plinth tiles, and ZERO airborne rain/snow/mist particles in the background. Keep hands naturally relaxed with fingers softly closed together. Include ZERO text and ZERO UI labels.'
+          : `- CRITICAL RGBA CUTOUT & ENCLOSED-HOLE BACKDROP RULE: Render the ENTIRE background behind, beneath, AND inside every enclosed negative-space gap of the model (underneath the open umbrella canopy around the shaft/head/shoulders, between bent arms and waist, between legs/ankles, beneath/between both shoes, and inside bag handles/straps) as a 100% flat solid uniform chromakey-free studio (${backdropHex}) backdrop, STRICTLY NO studio floor horizon line, NO wall-to-floor seam, NO vignette, NO cast floor shadow, NO colored shadow pool or dark reflection beneath or between shoes/soles, ZERO shading inside enclosed loops, ZERO gradients, ZERO props, ZERO plinth tiles, and ZERO airborne rain/snow/mist particles in the background. Keep hands naturally relaxed with fingers softly closed together (NO thin background slits trapped between spread fingers). Include ZERO text and ZERO UI labels.`,
       ];
 
   return [
@@ -2444,7 +2503,9 @@ function buildEditorialStyleAndBodyPrompt(
     ...cameraBlock,
     '',
     `WEATHER-ADAPTIVE POSE, GARMENT PHYSICAL TRACES & LIGHTING (${resolvedMood.effectiveWeather.toUpperCase()}):`,
-    `- Lighting: ${weatherDesc} while keeping the ${backdropHex} background 100% flat and shadow-free ( high ΔE contrast from both pure white snow/sneakers #FFFFFF and black coats #111111 ).`,
+    nativeAlpha
+      ? `- Lighting: ${weatherDesc} while keeping the transparent alpha background 100% clean, shadow-free, and crisp around both pure white garments/sneakers (#FFFFFF) and black coats (#111111).`
+      : `- Lighting: ${weatherDesc} while keeping the ${backdropHex} background 100% flat and shadow-free ( high ΔE contrast from both pure white snow/sneakers #FFFFFF and black coats #111111 ).`,
     weatherPoseBlock,
     '',
     'INCLUSIVE CASTING, PROPORTION & COMPLEXION LOCK (ZERO MODEL BIAS):',
@@ -2528,8 +2589,21 @@ function appendPortraitParts(parts, profile) {
   }
 }
 
-function buildBaseModelParts(profile) {
-  const parts = [{ text: buildEditorialStyleAndBodyPrompt(profile) }];
+function buildBaseModelParts(profile, options = {}) {
+  const nativeAlpha = Boolean(options?.nativeAlpha);
+  const lowResBlueprint = Boolean(options?.lowResBlueprint);
+  const parts = [
+    {
+      text: buildEditorialStyleAndBodyPrompt(
+        profile,
+        false,
+        CUTOUT_STAGE_HEX,
+        false,
+        null,
+        { nativeAlpha }
+      ),
+    },
+  ];
   const poseBlueprintPart = buildServerPoseBlueprintPart(profile);
   if (poseBlueprintPart) {
     parts.push({
@@ -2537,6 +2611,7 @@ function buildBaseModelParts(profile) {
     });
     parts.push({
       inlineData: poseBlueprintPart,
+      ...(lowResBlueprint ? { mediaResolution: { level: 'MEDIA_RESOLUTION_LOW' } } : {}),
     });
   }
   appendPortraitParts(parts, profile);
@@ -2560,10 +2635,12 @@ function buildBaseModelParts(profile) {
   return parts;
 }
 
-export function buildCompositeLookParts(profile, resolvedSlots) {
+export function buildCompositeLookParts(profile, resolvedSlots, options = {}) {
+  const nativeAlpha = Boolean(options?.nativeAlpha);
+  const lowResBlueprint = Boolean(options?.lowResBlueprint);
   const equippedKeys = PROMPT_SLOT_ORDER.filter((slot) => Boolean(resolvedSlots[slot]));
   if (equippedKeys.length === 0) {
-    return buildBaseModelParts(profile);
+    return buildBaseModelParts(profile, { nativeAlpha, lowResBlueprint });
   }
 
   const equippedColorInputs = equippedKeys.map((slot) => {
@@ -2601,7 +2678,8 @@ export function buildCompositeLookParts(profile, resolvedSlots) {
         hasEquippedUmbrella,
         backdropHex,
         hasEquippedBag,
-        activeBagSpec
+        activeBagSpec,
+        { nativeAlpha }
       ),
     },
   ];
@@ -2690,6 +2768,7 @@ THIS ATTACHED IMAGE IS THE ALREADY-VERIFIED ${secLabel} VIEW OF THIS EXACT SAME 
     });
     parts.push({
       inlineData: poseBlueprintPart,
+      ...(lowResBlueprint ? { mediaResolution: { level: 'MEDIA_RESOLUTION_LOW' } } : {}),
     });
   }
 
@@ -2708,7 +2787,11 @@ THIS ATTACHED IMAGE IS THE ALREADY-VERIFIED ${secLabel} VIEW OF THIS EXACT SAME 
         ? ` EXACT BAG POSITION FOR THIS ${canonicalBagAngle}° VIEW: ${bagAnatomy.perAngleScreenPrompt[canonicalBagAngle]}`
         : '';
       parts.push({
-        text: `[BAG & HAND-ROLE SPATIAL LOCK — has_strap=${bagAnatomy.hasStrap}, carry_style=${bagAnatomy.bagCarryStyle}, dominant_hand=${bagAnatomy.dominantHand}]: ${bagAnatomy.dualHandRolePrompt}${singleAngleBagNote} Hold/wear ONLY the natural realistic bag cleanly beside the body — NEVER tuck the bag under the armpit, NEVER invent a strap when has_strap=false, and render STRICTLY ZERO studio props, ZERO colored backdrop boxes/boards/plinths, and ZERO rectangular panels behind or beside the bag or legs (keep the entire background around the bag 100% flat uniform ${backdropHex}).`,
+        text: `[BAG & HAND-ROLE SPATIAL LOCK — has_strap=${bagAnatomy.hasStrap}, carry_style=${bagAnatomy.bagCarryStyle}, dominant_hand=${bagAnatomy.dominantHand}]: ${bagAnatomy.dualHandRolePrompt}${singleAngleBagNote} Hold/wear ONLY the natural realistic bag cleanly beside the body — NEVER tuck the bag under the armpit, NEVER invent a strap when has_strap=false, and render STRICTLY ZERO studio props, ZERO colored backdrop boxes/boards/plinths, and ZERO rectangular panels behind or beside the bag or legs (${
+          nativeAlpha
+            ? 'keep the entire background around the bag 100% transparent alpha'
+            : `keep the entire background around the bag 100% flat uniform ${backdropHex}`
+        }).`,
       });
     }
   }
@@ -2822,7 +2905,9 @@ THIS ATTACHED IMAGE IS THE ALREADY-VERIFIED ${secLabel} VIEW OF THIS EXACT SAME 
   }
   if (hasEquippedUmbrella || effectiveWeather === 'rain') {
     layeringRules.push(
-      `- UMBRELLA UNDER-CANOPY NEGATIVE SPACE CUTOUT RULE: Keep the ENTIRE enclosed cavity underneath the open umbrella dome (between the canopy underside ribs, thin handle/shaft, crown/sides of the head, neck, and shoulders) filled 100% with flat uniform solid (${backdropHex}) backdrop color so background removal keys cleanly through — ZERO grey sky haze, ZERO dark overhang fill, ZERO shadow gradient inside the canopy loop.`
+      nativeAlpha
+        ? '- UMBRELLA UNDER-CANOPY NEGATIVE SPACE CUTOUT RULE: Keep the ENTIRE enclosed cavity underneath the open umbrella dome (between the canopy underside ribs, thin handle/shaft, crown/sides of the head, neck, and shoulders) 100% TRUE TRANSPARENT ALPHA (RGBA alpha=0) — ZERO grey sky haze, ZERO dark overhang fill, ZERO shadow gradient inside the canopy loop.'
+        : `- UMBRELLA UNDER-CANOPY NEGATIVE SPACE CUTOUT RULE: Keep the ENTIRE enclosed cavity underneath the open umbrella dome (between the canopy underside ribs, thin handle/shaft, crown/sides of the head, neck, and shoulders) filled 100% with flat uniform solid (${backdropHex}) backdrop color so background removal keys cleanly through — ZERO grey sky haze, ZERO dark overhang fill, ZERO shadow gradient inside the canopy loop.`
     );
   }
   if (hasOnepiece && isSwimwearOnepiece) {
@@ -3080,7 +3165,9 @@ THIS ATTACHED IMAGE IS THE ALREADY-VERIFIED ${secLabel} VIEW OF THIS EXACT SAME 
   }
 
   parts.push({
-    text: 'Final output rule: Generate ONLY the solitary full-body person wearing the garments on a completely blank solid uniform backdrop. Faithfully preserve authentic brand logos, wordmarks, emblems, embroidery, and graphics printed or stitched ON the garments themselves as shown in the reference photos, while keeping STRICTLY ZERO floating UI captions, ZERO garment name tags, ZERO background text/letters outside the garments, ZERO hex color codes, ZERO arrows, ZERO infographic callouts, and ZERO watermarks anywhere in the image.',
+    text: nativeAlpha
+      ? 'Final output rule: Generate ONLY the solitary full-body person wearing the garments on a completely transparent alpha background (RGBA alpha=0; ZERO solid backdrop color fill, ZERO checkerboard pattern, ZERO floor shadows). Faithfully preserve authentic brand logos, wordmarks, emblems, embroidery, and graphics printed or stitched ON the garments themselves as shown in the reference photos, while keeping STRICTLY ZERO floating UI captions, ZERO garment name tags, ZERO background text/letters outside the garments, ZERO hex color codes, ZERO arrows, ZERO infographic callouts, and ZERO watermarks anywhere in the image.'
+      : 'Final output rule: Generate ONLY the solitary full-body person wearing the garments on a completely blank solid uniform backdrop. Faithfully preserve authentic brand logos, wordmarks, emblems, embroidery, and graphics printed or stitched ON the garments themselves as shown in the reference photos, while keeping STRICTLY ZERO floating UI captions, ZERO garment name tags, ZERO background text/letters outside the garments, ZERO hex color codes, ZERO arrows, ZERO infographic callouts, and ZERO watermarks anywhere in the image.',
   });
 
   return parts;
@@ -3383,22 +3470,23 @@ export function buildServerBagPositionGuidePngPart(
  * Deterministic helper returning the full structured anti-bias multi-angle Gemini text prompt
  * for inspection, diagnostics, and verification.
  */
-export function buildGeminiTryOnPrompt(profile, resolvedSlots = {}) {
+export function buildGeminiTryOnPrompt(profile, resolvedSlots = {}, options = {}) {
   const normalized =
     profile && typeof profile.mstLevel === 'number' && typeof profile.bmi === 'number'
       ? profile
       : normalizeVtonProfile(profile);
+  const promptOpts = { nativeAlpha: Boolean(options?.nativeAlpha) };
   const parts =
     resolvedSlots && Object.keys(resolvedSlots).length > 0
-      ? buildCompositeLookParts(normalized, resolvedSlots)
-      : buildBaseModelParts(normalized);
+      ? buildCompositeLookParts(normalized, resolvedSlots, promptOpts)
+      : buildBaseModelParts(normalized, promptOpts);
   return parts
     .filter((part) => typeof part?.text === 'string')
     .map((part) => part.text)
     .join('\n\n');
 }
 
-function extractInlineImageFromGeminiResponse(payload) {
+function extractInlineImagePayloadFromGeminiResponse(payload) {
   const candidates = Array.isArray(payload?.candidates) ? payload.candidates : [];
   for (const candidate of candidates) {
     const parts = Array.isArray(candidate?.content?.parts) ? candidate.content.parts : [];
@@ -3419,17 +3507,200 @@ function extractInlineImageFromGeminiResponse(payload) {
         detectedMime ||
         (declaredMime.startsWith('image/') ? declaredMime : null);
       if (!finalMime || buf.length === 0) continue;
-      return `data:${finalMime};base64,${cleanB64}`;
+      const nativeAlpha =
+        finalMime === 'image/png'
+          ? Boolean(inspectPngNativeTransparency(buf).isNativeAlphaCutout)
+          : false;
+      return {
+        buffer: buf,
+        mimeType: finalMime,
+        dataUrl: `data:${finalMime};base64,${cleanB64}`,
+        nativeAlpha,
+      };
     }
   }
   return null;
 }
 
-function buildVertexRequestTarget(model, vertexCfg) {
+/**
+ * Resolves the safe `thinkingLevel` for a specific Gemini image generation model:
+ * - Nano Banana 3 (`gemini-nano-banana-3`): supports MINIMAL, MEDIUM, HIGH (maps LOW -> MINIMAL)
+ * - Nano Banana 2.1 (`gemini-nano-banana-2.1`): supports MINIMAL, HIGH (rejects LOW/MEDIUM)
+ * - Pro image models: passes configured thinkingLevel verbatim
+ */
+export function resolveEffectiveThinkingLevelForModel(model, rawThinkingLevel) {
+  if (!rawThinkingLevel) return null;
+  if (isNanoBanana3Model(model)) {
+    if (rawThinkingLevel === 'LOW') return 'MINIMAL';
+    if (
+      rawThinkingLevel === 'MINIMAL' ||
+      rawThinkingLevel === 'MEDIUM' ||
+      rawThinkingLevel === 'HIGH'
+    ) {
+      return rawThinkingLevel;
+    }
+    return 'MINIMAL';
+  }
+  if (model === LEGACY_GEMINI_VTON_MODEL) {
+    return rawThinkingLevel === 'MINIMAL' || rawThinkingLevel === 'HIGH'
+      ? rawThinkingLevel
+      : null;
+  }
+  return rawThinkingLevel;
+}
+
+/**
+ * Builds the ordered list of Gemini `generateContent` image configuration strategies for a given model,
+ * prioritizing Nano Banana 3 native RGBA transparency (`background: 'TRANSPARENT'`) and clamping
+ * 8K resolution safely to 4K on legacy fallback models.
+ */
+export function buildGeminiImageRequestConfigs({
+  model,
+  isTurnaroundSheet = false,
+  turnaroundLayout = 'turnaround_4x2',
+  sheetImageSize = resolveTurnaroundSheetImageSize(),
+  thinkingLevel = resolveTurnaroundThinkingLevel(),
+  nativeAlpha = resolveVtonNativeAlphaEnabled(),
+}) {
+  const isNb3 = isNanoBanana3Model(model);
+  const supportsImageSize =
+    isNb3 ||
+    model === LEGACY_GEMINI_VTON_MODEL ||
+    model === 'gemini-3-pro-image' ||
+    String(model || '').includes('pro-image');
+  const is4x2Sheet = isTurnaroundSheet && turnaroundLayout !== 'turnaround_3x2';
+  const aspectRatio = isTurnaroundSheet ? (is4x2Sheet ? '4:3' : '3:2') : '3:4';
+  const targetImageSize = isTurnaroundSheet
+    ? sheetImageSize === '8K' && !isNb3
+      ? '4K'
+      : sheetImageSize
+    : '1K';
+  const effectiveThinkingLevel = supportsImageSize
+    ? resolveEffectiveThinkingLevelForModel(model, thinkingLevel)
+    : null;
+  const thinkingCfgObj = effectiveThinkingLevel
+    ? { thinkingConfig: { thinkingLevel: effectiveThinkingLevel } }
+    : {};
+  const hasThinkingCfg = Boolean(thinkingCfgObj.thinkingConfig);
+  const wantNativeAlpha = Boolean(isNb3 && nativeAlpha);
+
+  if (!supportsImageSize) {
+    return [
+      {
+        responseModalities: ['IMAGE'],
+        imageConfig: { aspectRatio },
+        nativeAlpha: false,
+      },
+      {
+        responseModalities: ['TEXT', 'IMAGE'],
+        imageConfig: { aspectRatio },
+        nativeAlpha: false,
+      },
+      {
+        responseModalities: ['IMAGE'],
+        nativeAlpha: false,
+      },
+      {
+        responseModalities: ['TEXT', 'IMAGE'],
+        nativeAlpha: false,
+      },
+    ];
+  }
+
+  const transparentStrategies = wantNativeAlpha
+    ? [
+        ...(hasThinkingCfg
+          ? [
+              {
+                responseModalities: ['IMAGE'],
+                imageConfig: {
+                  aspectRatio,
+                  imageSize: targetImageSize,
+                  background: 'TRANSPARENT',
+                },
+                ...thinkingCfgObj,
+                nativeAlpha: true,
+              },
+              {
+                responseModalities: ['TEXT', 'IMAGE'],
+                imageConfig: {
+                  aspectRatio,
+                  imageSize: targetImageSize,
+                  background: 'TRANSPARENT',
+                },
+                ...thinkingCfgObj,
+                nativeAlpha: true,
+              },
+            ]
+          : []),
+        {
+          responseModalities: ['IMAGE'],
+          imageConfig: {
+            aspectRatio,
+            imageSize: targetImageSize,
+            background: 'TRANSPARENT',
+          },
+          nativeAlpha: true,
+        },
+        {
+          responseModalities: ['TEXT', 'IMAGE'],
+          imageConfig: {
+            aspectRatio,
+            imageSize: targetImageSize,
+            background: 'TRANSPARENT',
+          },
+          nativeAlpha: true,
+        },
+      ]
+    : [];
+
+  const opaqueStrategies = [
+    ...(hasThinkingCfg
+      ? [
+          {
+            responseModalities: ['IMAGE'],
+            imageConfig: { aspectRatio, imageSize: targetImageSize },
+            ...thinkingCfgObj,
+            nativeAlpha: false,
+          },
+          {
+            responseModalities: ['TEXT', 'IMAGE'],
+            imageConfig: { aspectRatio, imageSize: targetImageSize },
+            ...thinkingCfgObj,
+            nativeAlpha: false,
+          },
+        ]
+      : []),
+    {
+      responseModalities: ['IMAGE'],
+      imageConfig: { aspectRatio, imageSize: targetImageSize },
+      nativeAlpha: false,
+    },
+    {
+      responseModalities: ['TEXT', 'IMAGE'],
+      imageConfig: { aspectRatio, imageSize: targetImageSize },
+      nativeAlpha: false,
+    },
+    {
+      responseModalities: ['TEXT', 'IMAGE'],
+      imageConfig: { aspectRatio },
+      nativeAlpha: false,
+    },
+    {
+      responseModalities: ['IMAGE'],
+      nativeAlpha: false,
+    },
+  ];
+
+  return [...transparentStrategies, ...opaqueStrategies];
+}
+
+function buildVertexRequestTarget(model, vertexCfg, options = {}) {
   if (vertexCfg?.enabled) {
+    const apiVer = isNanoBanana3Model(model) && options?.useBeta ? 'v1beta1' : 'v1';
     const baseUrl = vertexCfg.customEndpoint
       ? vertexCfg.customEndpoint.replace(/\{model\}/g, encodeURIComponent(model))
-      : `https://${encodeURIComponent(vertexCfg.location)}-aiplatform.googleapis.com/v1/projects/${encodeURIComponent(vertexCfg.project)}/locations/${encodeURIComponent(vertexCfg.location)}/publishers/google/models/${encodeURIComponent(model)}:generateContent`;
+      : `https://${encodeURIComponent(vertexCfg.location)}-aiplatform.googleapis.com/${apiVer}/projects/${encodeURIComponent(vertexCfg.project)}/locations/${encodeURIComponent(vertexCfg.location)}/publishers/google/models/${encodeURIComponent(model)}:generateContent`;
     const url = vertexCfg.apiKey
       ? `${baseUrl}${baseUrl.includes('?') ? '&' : '?'}key=${encodeURIComponent(vertexCfg.apiKey)}`
       : baseUrl;
@@ -3506,7 +3777,7 @@ function isFatalCredentialReason(reason) {
 }
 
 async function generateWithGeminiModelChain(
-  parts,
+  partsOrBuilder,
   apiKey,
   modelChain,
   vertexCfg = null,
@@ -3516,156 +3787,73 @@ async function generateWithGeminiModelChain(
   let lastReason = 'gemini_no_image_generated';
   const isTurnaroundSheet = Boolean(options?.turnaroundSheet);
   const geminiClient = apiKey ? getServerGeminiClient(apiKey) : null;
+  const sheetImageSize = resolveTurnaroundSheetImageSize();
+  const isUltraHighRes = isTurnaroundSheet && (sheetImageSize === '4K' || sheetImageSize === '8K');
+  const maxTotalBudgetMs = isUltraHighRes
+    ? Math.max(MAX_TOTAL_SYNTHESIS_MS, 300_000)
+    : MAX_TOTAL_SYNTHESIS_MS;
+  const perAttemptBudgetMs = isUltraHighRes
+    ? Math.max(GEMINI_TIMEOUT_MS, 240_000)
+    : GEMINI_TIMEOUT_MS;
+  const partsCache = new Map();
+  const resolveParts = (model, useNativeAlpha) => {
+    if (typeof partsOrBuilder !== 'function') {
+      return partsOrBuilder;
+    }
+    const lowResBlueprint = isNanoBanana3Model(model);
+    const key = `${lowResBlueprint ? 'nb3' : 'legacy'}:${useNativeAlpha ? 'alpha' : 'opaque'}`;
+    if (!partsCache.has(key)) {
+      partsCache.set(
+        key,
+        partsOrBuilder({ model, nativeAlpha: useNativeAlpha, lowResBlueprint })
+      );
+    }
+    return partsCache.get(key);
+  };
 
   for (const model of modelChain) {
     const elapsed = Date.now() - startedAt;
-    if (elapsed >= MAX_TOTAL_SYNTHESIS_MS) {
+    if (elapsed >= maxTotalBudgetMs) {
       lastReason = 'gemini_timeout_budget_exceeded';
       break;
     }
     const remainingTimeoutMs = Math.min(
-      GEMINI_TIMEOUT_MS,
-      Math.max(5000, MAX_TOTAL_SYNTHESIS_MS - elapsed)
+      perAttemptBudgetMs,
+      Math.max(5000, maxTotalBudgetMs - elapsed)
     );
-    const vertexTarget = !geminiClient ? buildVertexRequestTarget(model, vertexCfg) : null;
+    const isNb3 = isNanoBanana3Model(model);
+    const requestConfigs = buildGeminiImageRequestConfigs({
+      model,
+      isTurnaroundSheet,
+      turnaroundLayout: options?.turnaroundLayout,
+      sheetImageSize,
+      thinkingLevel: resolveTurnaroundThinkingLevel(),
+      nativeAlpha: resolveVtonNativeAlphaEnabled(),
+    });
+    const vertexTarget = !geminiClient
+      ? buildVertexRequestTarget(model, vertexCfg, {
+          useBeta: isNb3 && (resolveVtonNativeAlphaEnabled() || sheetImageSize === '8K'),
+        })
+      : null;
     if (!geminiClient && !vertexTarget) {
       lastReason = 'gemini_api_key_not_configured';
       break;
     }
 
-    const supportsImageSize =
-      model === 'gemini-nano-banana-2.1' ||
-      model === 'gemini-3-pro-image' ||
-      model.includes('pro-image');
-    const is4x2Sheet = isTurnaroundSheet && options?.turnaroundLayout !== 'turnaround_3x2';
-    const sheetAspectRatio = is4x2Sheet ? '4:3' : '3:2';
-    const sheetImageSize = resolveTurnaroundSheetImageSize();
-    const sheetThinkingLevel = resolveTurnaroundThinkingLevel();
-    // gemini-nano-banana-2.1 rejects thinkingLevel LOW/MEDIUM with HTTP 400 INVALID_ARGUMENT;
-    // default to MINIMAL (lowest latency) and fall back seamlessly if rejected.
-    const effectiveThinkingLevel =
-      sheetThinkingLevel &&
-      (model !== 'gemini-nano-banana-2.1' ||
-        sheetThinkingLevel === 'MINIMAL' ||
-        sheetThinkingLevel === 'HIGH')
-        ? sheetThinkingLevel
-        : null;
-    const thinkingCfgObj =
-      supportsImageSize && effectiveThinkingLevel
-        ? { thinkingConfig: { thinkingLevel: effectiveThinkingLevel } }
-        : {};
-    const hasThinkingCfg = Boolean(thinkingCfgObj.thinkingConfig);
-
-    const requestConfigs = isTurnaroundSheet
-      ? supportsImageSize
-        ? [
-            ...(hasThinkingCfg
-              ? [
-                  {
-                    responseModalities: ['IMAGE'],
-                    imageConfig: { aspectRatio: sheetAspectRatio, imageSize: sheetImageSize },
-                    ...thinkingCfgObj,
-                  },
-                  {
-                    responseModalities: ['TEXT', 'IMAGE'],
-                    imageConfig: { aspectRatio: sheetAspectRatio, imageSize: sheetImageSize },
-                    ...thinkingCfgObj,
-                  },
-                ]
-              : []),
-            {
-              responseModalities: ['IMAGE'],
-              imageConfig: { aspectRatio: sheetAspectRatio, imageSize: sheetImageSize },
-            },
-            {
-              responseModalities: ['TEXT', 'IMAGE'],
-              imageConfig: { aspectRatio: sheetAspectRatio, imageSize: sheetImageSize },
-            },
-            {
-              responseModalities: ['TEXT', 'IMAGE'],
-              imageConfig: { aspectRatio: sheetAspectRatio },
-            },
-            {
-              responseModalities: ['IMAGE'],
-            },
-          ]
-        : [
-            {
-              responseModalities: ['IMAGE'],
-              imageConfig: { aspectRatio: sheetAspectRatio },
-            },
-            {
-              responseModalities: ['TEXT', 'IMAGE'],
-              imageConfig: { aspectRatio: sheetAspectRatio },
-            },
-            {
-              responseModalities: ['IMAGE'],
-            },
-            {
-              responseModalities: ['TEXT', 'IMAGE'],
-            },
-          ]
-      : supportsImageSize
-        ? [
-            ...(hasThinkingCfg
-              ? [
-                  {
-                    responseModalities: ['IMAGE'],
-                    imageConfig: { aspectRatio: '3:4', imageSize: '1K' },
-                    ...thinkingCfgObj,
-                  },
-                  {
-                    responseModalities: ['TEXT', 'IMAGE'],
-                    imageConfig: { aspectRatio: '3:4', imageSize: '1K' },
-                    ...thinkingCfgObj,
-                  },
-                ]
-              : []),
-            {
-              responseModalities: ['IMAGE'],
-              imageConfig: { aspectRatio: '3:4', imageSize: '1K' },
-            },
-            {
-              responseModalities: ['TEXT', 'IMAGE'],
-              imageConfig: { aspectRatio: '3:4', imageSize: '1K' },
-            },
-            {
-              responseModalities: ['TEXT', 'IMAGE'],
-              imageConfig: { aspectRatio: '3:4' },
-            },
-            {
-              responseModalities: ['IMAGE'],
-            },
-          ]
-        : [
-            {
-              responseModalities: ['IMAGE'],
-              imageConfig: { aspectRatio: '3:4' },
-            },
-            {
-              responseModalities: ['TEXT', 'IMAGE'],
-              imageConfig: { aspectRatio: '3:4' },
-            },
-            {
-              responseModalities: ['IMAGE'],
-            },
-            {
-              responseModalities: ['TEXT', 'IMAGE'],
-            },
-          ];
-
     for (let stratIdx = 0; stratIdx < requestConfigs.length; stratIdx += 1) {
-      const generationConfig = requestConfigs[stratIdx];
+      const strategy = requestConfigs[stratIdx];
+      const { nativeAlpha: strategyNativeAlpha, ...generationConfig } = strategy;
       const responseModalities = generationConfig.responseModalities;
       const innerElapsed = Date.now() - startedAt;
-      if (innerElapsed >= MAX_TOTAL_SYNTHESIS_MS) {
+      if (innerElapsed >= maxTotalBudgetMs) {
         lastReason = 'gemini_timeout_budget_exceeded';
         break;
       }
       const attemptTimeoutMs = Math.min(
         remainingTimeoutMs,
-        Math.max(5000, MAX_TOTAL_SYNTHESIS_MS - innerElapsed)
+        Math.max(5000, maxTotalBudgetMs - innerElapsed)
       );
+      const parts = resolveParts(model, Boolean(strategyNativeAlpha));
 
       try {
         let json = null;
@@ -3675,6 +3863,7 @@ async function generateWithGeminiModelChain(
             model,
             contents: [{ role: 'user', parts }],
             config: {
+              ...(isNb3 ? { httpOptions: buildNanoBanana3HttpOptions() } : {}),
               responseModalities,
               ...(generationConfig.imageConfig
                 ? { imageConfig: generationConfig.imageConfig }
@@ -3710,7 +3899,7 @@ async function generateWithGeminiModelChain(
               generationConfig
             );
             if (decision.action === 'return') {
-              return { ok: false, model: null, dataUrl: null, reason: decision.reason };
+              return { ok: false, model: null, dataUrl: null, nativeAlpha: false, reason: decision.reason };
             }
             if (decision.action === 'continue') {
               continue;
@@ -3728,12 +3917,20 @@ async function generateWithGeminiModelChain(
           json = await res.json();
         }
 
-        const dataUrl = extractInlineImageFromGeminiResponse(json);
-        if (dataUrl) {
+        const extracted = extractInlineImagePayloadFromGeminiResponse(json);
+        if (extracted?.dataUrl) {
+          let finalDataUrl = extracted.dataUrl;
+          if (extracted.mimeType === 'image/png' && Buffer.isBuffer(extracted.buffer)) {
+            const transcoded = await transcodePngToAlphaWebp(extracted.buffer);
+            if (transcoded.transcoded) {
+              finalDataUrl = `data:${transcoded.mimeType};base64,${transcoded.buffer.toString('base64')}`;
+            }
+          }
           return {
             ok: true,
             model,
-            dataUrl,
+            dataUrl: finalDataUrl,
+            nativeAlpha: Boolean(extracted.nativeAlpha),
             reason: null,
             latencyMs: Date.now() - startedAt,
           };
@@ -3754,9 +3951,13 @@ async function generateWithGeminiModelChain(
 
         // Retry with ['IMAGE']-only modality if ['TEXT','IMAGE'] returned a plain text STOP
         if (responseModalities.includes('TEXT') && finishReason.toUpperCase() === 'STOP') {
-          stratIdx =
-            requestConfigs.findIndex((cfg) => !cfg.responseModalities.includes('TEXT')) - 1;
-          if (stratIdx >= 0) continue;
+          const nextImageOnlyIdx = requestConfigs.findIndex(
+            (cfg, idx) => idx > stratIdx && !cfg.responseModalities.includes('TEXT')
+          );
+          if (nextImageOnlyIdx >= 0) {
+            stratIdx = nextImageOnlyIdx - 1;
+            continue;
+          }
         }
         break;
       } catch (err) {
@@ -3766,7 +3967,7 @@ async function generateWithGeminiModelChain(
           console.warn(`[VTON Gemini] ${model} SDK HTTP ${statusCode}: ${errMsg.slice(0, 180)}`);
           const decision = classifyGeminiHttpError(statusCode, '', errMsg, generationConfig);
           if (decision.action === 'return') {
-            return { ok: false, model: null, dataUrl: null, reason: decision.reason };
+            return { ok: false, model: null, dataUrl: null, nativeAlpha: false, reason: decision.reason };
           }
           if (decision.action === 'continue') {
             continue;
@@ -3792,7 +3993,7 @@ async function generateWithGeminiModelChain(
     }
   }
 
-  return { ok: false, model: null, dataUrl: null, reason: lastReason };
+  return { ok: false, model: null, dataUrl: null, nativeAlpha: false, reason: lastReason };
 }
 
 export function getVtonServiceStatus() {
@@ -3807,7 +4008,9 @@ export function getVtonServiceStatus() {
     turnaroundAngles: [...TURNAROUND_ANGLES],
     geminiConfigured: Boolean(apiKey || vertexCfg.enabled),
     vertexConfigured: Boolean(vertexCfg.enabled),
-    model: modelChain[0] || 'gemini-nano-banana-2.1',
+    model: modelChain[0] || DEFAULT_GEMINI_VTON_MODEL,
+    nativeAlphaEnabled: resolveVtonNativeAlphaEnabled(),
+    sheetImageSize: resolveTurnaroundSheetImageSize(),
     cacheEntries: countTotalCacheEntries(),
   };
 }
@@ -3927,6 +4130,7 @@ export async function synthesizeVtonLook(params = {}) {
     provider: 'flatlay-fallback',
     model: null,
     geminiUsed: false,
+    nativeAlpha: false,
     cached: false,
     comboHash,
     baseHash,
@@ -3955,6 +4159,7 @@ export async function synthesizeVtonLook(params = {}) {
     const cachedBase = includeBaseModel ? await getCacheEntryAsync(baseCacheKey) : null;
 
     if (cachedCombo && (!includeBaseModel || cachedBase)) {
+      const cachedNativeAlpha = Boolean(cachedCombo.nativeAlpha);
       return {
         ok: true,
         mode: VTON_MODE,
@@ -3965,11 +4170,12 @@ export async function synthesizeVtonLook(params = {}) {
         provider: 'gemini-vton',
         model: cachedCombo.model,
         geminiUsed: true,
+        nativeAlpha: cachedNativeAlpha,
         cached: true,
         comboHash,
         baseHash,
         cacheKey: comboCacheKey,
-        studioBackdropHex,
+        studioBackdropHex: cachedNativeAlpha ? null : studioBackdropHex,
         viewAngleDeg: normalizedProfile.viewAngleDeg,
         avatarConfigHash: normalizedProfile.avatarConfigHash,
         handedness: normalizedProfile.dominantHand,
@@ -4031,9 +4237,16 @@ export async function synthesizeVtonLook(params = {}) {
 
       if (isBaseOnlyLook) {
         let baseGen = existingCombo
-          ? { ok: true, model: existingCombo.model, dataUrl: existingCombo.dataUrl, cached: true }
+          ? {
+              ok: true,
+              model: existingCombo.model,
+              dataUrl: existingCombo.dataUrl,
+              nativeAlpha: Boolean(existingCombo.nativeAlpha),
+              cached: true,
+            }
           : await generateWithGeminiModelChain(
-              buildBaseModelParts(normalizedProfile),
+              ({ nativeAlpha, lowResBlueprint }) =>
+                buildBaseModelParts(normalizedProfile, { nativeAlpha, lowResBlueprint }),
               apiKey,
               modelChain,
               vertexCfg,
@@ -4055,9 +4268,16 @@ export async function synthesizeVtonLook(params = {}) {
           finalBaseCacheKey = `base-${singleHashes.baseHash}`;
           const cachedSingle = !forceRefresh ? await getCacheEntryAsync(finalBaseCacheKey) : null;
           baseGen = cachedSingle
-            ? { ok: true, model: cachedSingle.model, dataUrl: cachedSingle.dataUrl, cached: true }
+            ? {
+                ok: true,
+                model: cachedSingle.model,
+                dataUrl: cachedSingle.dataUrl,
+                nativeAlpha: Boolean(cachedSingle.nativeAlpha),
+                cached: true,
+              }
             : await generateWithGeminiModelChain(
-                buildBaseModelParts(singleProfile),
+                ({ nativeAlpha, lowResBlueprint }) =>
+                  buildBaseModelParts(singleProfile, { nativeAlpha, lowResBlueprint }),
                 apiKey,
                 modelChain,
                 vertexCfg,
@@ -4072,11 +4292,13 @@ export async function synthesizeVtonLook(params = {}) {
           return buildFallbackResult(baseGen.reason || 'gemini_synthesis_failed');
         }
 
+        const baseNativeAlpha = Boolean(baseGen.nativeAlpha);
         if (!baseGen.cached && !skipCacheWrite) {
           setCacheEntry(finalBaseCacheKey, {
             kind: 'base',
             model: baseGen.model,
             dataUrl: baseGen.dataUrl,
+            nativeAlpha: baseNativeAlpha,
           });
         }
 
@@ -4090,11 +4312,12 @@ export async function synthesizeVtonLook(params = {}) {
           provider: 'gemini-vton',
           model: baseGen.model,
           geminiUsed: true,
+          nativeAlpha: baseNativeAlpha,
           cached: Boolean(baseGen.cached),
           comboHash,
           baseHash,
           cacheKey: finalBaseCacheKey,
-          studioBackdropHex,
+          studioBackdropHex: baseNativeAlpha ? null : studioBackdropHex,
           viewAngleDeg: normalizedProfile.viewAngleDeg,
           avatarConfigHash: normalizedProfile.avatarConfigHash,
           handedness: normalizedProfile.dominantHand,
@@ -4111,10 +4334,15 @@ export async function synthesizeVtonLook(params = {}) {
             ok: true,
             model: existingCombo.model,
             dataUrl: existingCombo.dataUrl,
+            nativeAlpha: Boolean(existingCombo.nativeAlpha),
             fromCache: true,
           })
         : generateWithGeminiModelChain(
-            buildCompositeLookParts(normalizedProfile, resolvedSlots),
+            ({ nativeAlpha, lowResBlueprint }) =>
+              buildCompositeLookParts(normalizedProfile, resolvedSlots, {
+                nativeAlpha,
+                lowResBlueprint,
+              }),
             apiKey,
             modelChain,
             vertexCfg,
@@ -4131,10 +4359,12 @@ export async function synthesizeVtonLook(params = {}) {
               ok: true,
               model: existingBase.model,
               dataUrl: existingBase.dataUrl,
+              nativeAlpha: Boolean(existingBase.nativeAlpha),
               fromCache: true,
             })
           : generateWithGeminiModelChain(
-              buildBaseModelParts(normalizedProfile),
+              ({ nativeAlpha, lowResBlueprint }) =>
+                buildBaseModelParts(normalizedProfile, { nativeAlpha, lowResBlueprint }),
               apiKey,
               modelChain,
               vertexCfg,
@@ -4169,13 +4399,15 @@ export async function synthesizeVtonLook(params = {}) {
             ok: true,
             model: cachedSingle.model,
             dataUrl: cachedSingle.dataUrl,
+            nativeAlpha: Boolean(cachedSingle.nativeAlpha),
             fromCache: true,
           };
           finalLayout = 'single';
           finalComboCacheKey = singleKey;
         } else {
           const retrySingle = await generateWithGeminiModelChain(
-            buildCompositeLookParts(singleProfile, resolvedSlots),
+            ({ nativeAlpha }) =>
+              buildCompositeLookParts(singleProfile, resolvedSlots, { nativeAlpha }),
             apiKey,
             modelChain,
             vertexCfg,
@@ -4208,7 +4440,8 @@ export async function synthesizeVtonLook(params = {}) {
       ) {
         const safeRetryProfile = { ...normalizedProfile, safeCatalogRetry: true };
         const safeRetryRes = await generateWithGeminiModelChain(
-          buildCompositeLookParts(safeRetryProfile, resolvedSlots),
+          ({ nativeAlpha }) =>
+            buildCompositeLookParts(safeRetryProfile, resolvedSlots, { nativeAlpha }),
           apiKey,
           modelChain,
           vertexCfg,
@@ -4223,11 +4456,13 @@ export async function synthesizeVtonLook(params = {}) {
         return buildFallbackResult(comboRes?.reason || 'gemini_synthesis_failed');
       }
 
+      const comboNativeAlpha = Boolean(comboRes.nativeAlpha);
       if (!comboRes.fromCache && !skipCacheWrite) {
         setCacheEntry(finalComboCacheKey, {
           kind: 'combo',
           model: comboRes.model,
           dataUrl: comboRes.dataUrl,
+          nativeAlpha: comboNativeAlpha,
         });
       }
 
@@ -4239,6 +4474,7 @@ export async function synthesizeVtonLook(params = {}) {
             kind: 'base',
             model: baseRes.model,
             dataUrl: baseRes.dataUrl,
+            nativeAlpha: Boolean(baseRes.nativeAlpha),
           });
         }
       }
@@ -4253,11 +4489,12 @@ export async function synthesizeVtonLook(params = {}) {
         provider: 'gemini-vton',
         model: comboRes.model,
         geminiUsed: true,
+        nativeAlpha: comboNativeAlpha,
         cached: Boolean(comboRes.fromCache && (!includeBaseModel || baseRes?.fromCache)),
         comboHash,
         baseHash,
         cacheKey: finalComboCacheKey,
-        studioBackdropHex,
+        studioBackdropHex: comboNativeAlpha ? null : studioBackdropHex,
         viewAngleDeg: normalizedProfile.viewAngleDeg,
         avatarConfigHash: normalizedProfile.avatarConfigHash,
         handedness: normalizedProfile.dominantHand,

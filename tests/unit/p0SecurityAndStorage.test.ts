@@ -521,8 +521,24 @@ describe('P0 #3 — server/vtonRouter.js Sample Spend Hole Closure & Daily Quota
         '오늘 AI 피팅 이용 한도에 도달했습니다. 내일 다시 이용해 주세요.'
       );
 
-      // 7) Premium 360° turnaround consumes 2 units in a single call, exhausting limit=2
-      const first360Res = await fetch(`${spySrv.baseUrl}/api/vton/synthesize`, {
+      // 7) Unified 360° 4x2 turnaround consumes 1 unit per call (2 calls OK under limit=2, 3rd returns 429)
+      for (let i = 0; i < 2; i += 1) {
+        const res360 = await fetch(`${spySrv.baseUrl}/api/vton/synthesize`, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${premiumToken}`,
+          },
+          body: JSON.stringify({
+            turnaroundSheet: true,
+            turnaroundLayout: 'turnaround_4x2',
+            slots: { top: { name: '셔츠', category: 'top' } },
+          }),
+        });
+        assert.equal(res360.status, 200);
+      }
+
+      const third360OverQuotaRes = await fetch(`${spySrv.baseUrl}/api/vton/synthesize`, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
@@ -534,17 +550,7 @@ describe('P0 #3 — server/vtonRouter.js Sample Spend Hole Closure & Daily Quota
           slots: { top: { name: '셔츠', category: 'top' } },
         }),
       });
-      assert.equal(first360Res.status, 200);
-
-      const secondSingleAfter360Res = await fetch(`${spySrv.baseUrl}/api/vton/synthesize`, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${premiumToken}`,
-        },
-        body: JSON.stringify({ slots: { top: { name: '셔츠', category: 'top' } } }),
-      });
-      assert.equal(secondSingleAfter360Res.status, 429);
+      assert.equal(third360OverQuotaRes.status, 429);
 
       // 8) Admin bypasses daily quota cap
       for (let i = 0; i < 3; i += 1) {

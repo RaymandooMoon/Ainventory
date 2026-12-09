@@ -36,8 +36,14 @@ export async function buildGeminiFrontOnlyDegradedOutcome(ctx: GeminiFrontOnlyDe
     json,
     rawComposite,
     studioKeyHex,
+    nativeAlpha,
   } = ctx;
-  const cutoutOpts = studioKeyHex ? { studioKeyHex } : undefined;
+  const isNativeAlpha = Boolean(nativeAlpha ?? json?.nativeAlpha);
+  const cutoutOpts = isNativeAlpha
+    ? { nativeAlpha: true }
+    : studioKeyHex
+      ? { studioKeyHex }
+      : undefined;
   const zeroCut = await ensureTransparentCutout(
     await removeModelBackgroundToPng(rawComposite, cutoutOpts),
     cutoutOpts
@@ -118,6 +124,7 @@ export function createGeminiAngleRepairAttempt(ctx: GeminiAngleRepairContext) {
   return async (repairAngle: TurnaroundAngleDeg) => {
     try {
       let repairRaw: string | null = null;
+      let repairNativeAlpha = false;
       if (synthesisSource === 'gemini' && !isStaticStandalone) {
         const reqHeaders = buildVtonRequestAuthHeaders({
           'X-Profile-Key': serverProfileConfig.profileKey,
@@ -133,7 +140,7 @@ export function createGeminiAngleRepairAttempt(ctx: GeminiAngleRepairContext) {
             turnaroundSheet: false,
             weather: serializedWeatherPayload,
             saggingFit: Boolean(request.saggingFit),
-      topTuckMode: normalizeTopTuckMode(request.topTuckMode),
+            topTuckMode: normalizeTopTuckMode(request.topTuckMode),
             profileKey: serverProfileConfig.profileKey,
             handedness: effectiveProfile.dominantHand,
             avatarSpec: effectiveProfile.avatarSpec,
@@ -148,10 +155,10 @@ export function createGeminiAngleRepairAttempt(ctx: GeminiAngleRepairContext) {
               heightCm: effectiveProfile.heightCm,
               weightKg: effectiveProfile.weightKg,
               bodyShape: effectiveProfile.bodyShape,
-        ...(effectiveProfile.bodyFatPct !== null && effectiveProfile.bodyFatPct !== undefined
-          ? { bodyFatPct: effectiveProfile.bodyFatPct }
-          : {}),
-        ...(effectiveProfile.inbodyType ? { inbodyType: effectiveProfile.inbodyType } : {}),
+              ...(effectiveProfile.bodyFatPct !== null && effectiveProfile.bodyFatPct !== undefined
+                ? { bodyFatPct: effectiveProfile.bodyFatPct }
+                : {}),
+              ...(effectiveProfile.inbodyType ? { inbodyType: effectiveProfile.inbodyType } : {}),
               shoulderScale: effectiveProfile.shoulderScale,
               waistScale: effectiveProfile.waistScale,
               hipScale: effectiveProfile.hipScale,
@@ -172,14 +179,19 @@ export function createGeminiAngleRepairAttempt(ctx: GeminiAngleRepairContext) {
         repairRaw = sanitizeImageCandidate(
           serverRepair?.compositeImageUrl ?? serverRepair?.afterImageUrl ?? null
         );
+        repairNativeAlpha = Boolean(serverRepair?.nativeAlpha);
       }
       if (repairRaw) {
-        const repairStudioKeyHex = selectOptimalStudioKeyHex(
-          extractStudioKeyColorInputs(serializedSlots)
-        );
+        const repairCutoutOpts = repairNativeAlpha
+          ? { nativeAlpha: true }
+          : {
+              studioKeyHex: selectOptimalStudioKeyHex(
+                extractStudioKeyColorInputs(serializedSlots)
+              ),
+            };
         const repairCut = await ensureTransparentCutout(
-          await removeModelBackgroundToPng(repairRaw, { studioKeyHex: repairStudioKeyHex }),
-          { studioKeyHex: repairStudioKeyHex }
+          await removeModelBackgroundToPng(repairRaw, repairCutoutOpts),
+          repairCutoutOpts
         );
         const repairCheck = await inspectCutoutDataUrlIntegrity(repairCut);
         if (repairCheck.ok) {
@@ -230,6 +242,7 @@ export async function resolveGeminiUnpassedQcOutcome(ctx: GeminiUnpassedQcContex
   if (!bestValidZeroSlice && !isFatalReason(lastFailureReason) && !effectiveSignal?.aborted) {
     try {
       let rescueRaw: string | null = null;
+      let rescueNativeAlpha = false;
       if (!isStaticStandalone) {
         const reqHeaders = buildVtonRequestAuthHeaders({
           'X-Profile-Key': serverProfileConfig.profileKey,
@@ -245,7 +258,7 @@ export async function resolveGeminiUnpassedQcOutcome(ctx: GeminiUnpassedQcContex
             turnaroundSheet: false,
             weather: serializedWeatherPayload,
             saggingFit: Boolean(request.saggingFit),
-          topTuckMode: normalizeTopTuckMode(request.topTuckMode),
+            topTuckMode: normalizeTopTuckMode(request.topTuckMode),
             profileKey: serverProfileConfig.profileKey,
             handedness: effectiveProfile.dominantHand,
             avatarSpec: effectiveProfile.avatarSpec,
@@ -260,10 +273,10 @@ export async function resolveGeminiUnpassedQcOutcome(ctx: GeminiUnpassedQcContex
               heightCm: effectiveProfile.heightCm,
               weightKg: effectiveProfile.weightKg,
               bodyShape: effectiveProfile.bodyShape,
-            ...(effectiveProfile.bodyFatPct !== null && effectiveProfile.bodyFatPct !== undefined
-              ? { bodyFatPct: effectiveProfile.bodyFatPct }
-              : {}),
-            ...(effectiveProfile.inbodyType ? { inbodyType: effectiveProfile.inbodyType } : {}),
+              ...(effectiveProfile.bodyFatPct !== null && effectiveProfile.bodyFatPct !== undefined
+                ? { bodyFatPct: effectiveProfile.bodyFatPct }
+                : {}),
+              ...(effectiveProfile.inbodyType ? { inbodyType: effectiveProfile.inbodyType } : {}),
               shoulderScale: effectiveProfile.shoulderScale,
               waistScale: effectiveProfile.waistScale,
               hipScale: effectiveProfile.hipScale,
@@ -281,14 +294,19 @@ export async function resolveGeminiUnpassedQcOutcome(ctx: GeminiUnpassedQcContex
         rescueRaw = sanitizeImageCandidate(
           serverRescue?.compositeImageUrl ?? serverRescue?.afterImageUrl ?? null
         );
+        rescueNativeAlpha = Boolean(serverRescue?.nativeAlpha);
       }
       if (rescueRaw && !effectiveSignal?.aborted) {
-        const rescueStudioKeyHex = selectOptimalStudioKeyHex(
-          extractStudioKeyColorInputs(serializedSlots)
-        );
+        const rescueCutoutOpts = rescueNativeAlpha
+          ? { nativeAlpha: true }
+          : {
+              studioKeyHex: selectOptimalStudioKeyHex(
+                extractStudioKeyColorInputs(serializedSlots)
+              ),
+            };
         const rescueCut = await ensureTransparentCutout(
-          await removeModelBackgroundToPng(rescueRaw, { studioKeyHex: rescueStudioKeyHex }),
-          { studioKeyHex: rescueStudioKeyHex }
+          await removeModelBackgroundToPng(rescueRaw, rescueCutoutOpts),
+          rescueCutoutOpts
         );
         const rescueCheck = await inspectCutoutDataUrlIntegrity(rescueCut);
         if (rescueCheck.ok) {
