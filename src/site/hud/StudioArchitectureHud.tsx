@@ -243,6 +243,7 @@ export interface ArchitectureStageHudProps {
   readonly selectedPrivacyShield: SitePrivacyShield['id'];
   readonly onSelectPrivacyShield: (id: SitePrivacyShield['id']) => void;
   readonly onUpdateInteraction: (patch: Partial<StageInteractionState>) => void;
+  readonly onOpenLiveStudio?: () => void;
 }
 
 export function ArchitectureStageHud({
@@ -253,6 +254,7 @@ export function ArchitectureStageHud({
   selectedPrivacyShield,
   onSelectPrivacyShield,
   onUpdateInteraction,
+  onOpenLiveStudio,
 }: ArchitectureStageHudProps) {
   const arch = copy.architecture;
   const [selectedNodeId, setSelectedNodeId] = useState<string>('core-vton');
@@ -809,7 +811,11 @@ export function ArchitectureStageHud({
             </div>
           }
         >
-          <SiteArchA2uiLiveDemo lang={lang} onUpdateInteraction={onUpdateInteraction} />
+          <SiteArchA2uiLiveDemo
+            lang={lang}
+            onUpdateInteraction={onUpdateInteraction}
+            onOpenLiveStudio={onOpenLiveStudio}
+          />
         </Suspense>
       </div>
     );

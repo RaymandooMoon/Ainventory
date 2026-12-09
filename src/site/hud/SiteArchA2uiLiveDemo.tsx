@@ -9,8 +9,7 @@
  * Runs 100% locally with deterministic data (₩0 LLM cost, 0ms edge latency).
  */
 
-import { useMemo, useState } from 'react';
-import { ChevronDown, ChevronUp, RefreshCw } from 'lucide-react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import A2uiSurfaceRenderer from '../../a2ui/A2uiSurfaceRenderer.tsx';
 import { canInvokeAtelierFunction } from '../../a2ui/a2uiCatalogSpec.ts';
 import type { A2uiActionEvent, A2uiActionResult } from '../../a2ui/AtelierCatalog.tsx';
@@ -36,16 +35,18 @@ const ALLOWED_SITE_DEMO_ACTIONS = new Set([
 export interface SiteArchA2uiLiveDemoProps {
   readonly lang: SiteLang;
   readonly onUpdateInteraction: (patch: Partial<StageInteractionState>) => void;
+  readonly onOpenLiveStudio?: () => void;
 }
 
 export default function SiteArchA2uiLiveDemo({
   lang,
   onUpdateInteraction,
+  onOpenLiveStudio,
 }: SiteArchA2uiLiveDemoProps) {
   const isEn = lang === 'en';
   const [presetId, setPresetId] = useState<SiteArchDemoPresetId>('rainy_commute');
-  const [schemaOpen, setSchemaOpen] = useState(false);
   const [syncMessage, setSyncMessage] = useState<string | null>(null);
+  const didMountSyncRef = useRef(false);
 
   const preset = useMemo(() => getSiteArchDemoPreset(presetId), [presetId]);
   const authorizedGarments = useMemo(() => createSiteDemoAuthorizedGarmentMap(lang), [lang]);
@@ -60,25 +61,33 @@ export default function SiteArchA2uiLiveDemo({
         .filter((g): g is NonNullable<typeof g> => Boolean(g)),
     [preset.previewGarmentIds]
   );
-  const formattedWireJson = useMemo(() => JSON.stringify(surfaceMessages, null, 2), [surfaceMessages]);
 
-  const syncStageForPreset = (targetPresetId: SiteArchDemoPresetId, announce = true) => {
+  // Snap the left 3D tower to default Tier 04 + Rain once on mount when entering Live Demo
+  useEffect(() => {
+    if (didMountSyncRef.current) return;
+    didMountSyncRef.current = true;
+    const initial = getSiteArchDemoPreset('rainy_commute');
+    onUpdateInteraction({
+      architectureTier: initial.tierIndex,
+      architectureTechIndex: 0,
+      weatherMood: initial.weatherMood,
+    });
+  }, [onUpdateInteraction]);
+
+  const syncStageForPreset = (targetPresetId: SiteArchDemoPresetId) => {
     const target = getSiteArchDemoPreset(targetPresetId);
     onUpdateInteraction({
       architectureTier: target.tierIndex,
       architectureTechIndex: 0,
       weatherMood: target.weatherMood,
     });
-    if (announce) {
-      setSyncMessage(isEn ? target.syncToastEn : target.syncToastKo);
-    }
   };
 
   const handleSelectPreset = (nextId: SiteArchDemoPresetId) => {
     triggerHaptic('selection');
     setPresetId(nextId);
     setSyncMessage(null);
-    syncStageForPreset(nextId, false);
+    syncStageForPreset(nextId);
   };
 
   const handleSurfaceAction = (event: A2uiActionEvent): A2uiActionResult => {
@@ -89,7 +98,11 @@ export default function SiteArchA2uiLiveDemo({
     if (!gate.ok) return { ok: false };
     triggerHaptic('selection');
     if (event.name === 'equipOutfitInStudio') {
-      syncStageForPreset(presetId, true);
+      if (onOpenLiveStudio) {
+        onOpenLiveStudio();
+      } else if (typeof window !== 'undefined') {
+        window.location.assign('/app');
+      }
       return { ok: true };
     }
     if (event.name === 'recordShoppingDecision') {
@@ -103,15 +116,15 @@ export default function SiteArchA2uiLiveDemo({
     if (event.name === 'openGarmentDetail') {
       const gid = Number(event.payload?.garmentId ?? 0);
       const matched = SITE_DEMO_GARMENTS.find((g) => g.id === gid);
-      syncStageForPreset(presetId, false);
+      syncStageForPreset(presetId);
       setSyncMessage(
         matched
           ? isEn
             ? `Matched in closet: ${matched.nameEn}`
             : `내 옷장 대조 확인: ${matched.nameKo}`
           : isEn
-            ? preset.syncToastEn
-            : preset.syncToastKo
+            ? 'Checked against your closet.'
+            : '내 옷장 대조를 확인했어요.'
       );
       return { ok: true };
     }
@@ -215,51 +228,11 @@ export default function SiteArchA2uiLiveDemo({
           />
         </div>
 
-        {/* Primary Stage Sync CTA */}
-        <button
-          type="button"
-          className="site-a2ui-sync-btn"
-          data-site-a2ui-sync-stage-btn="true"
-          onClick={() => {
-            triggerHaptic('medium');
-            syncStageForPreset(presetId, true);
-          }}
-        >
-          <RefreshCw size={15} aria-hidden="true" />
-          <span>{isEn ? 'Sync 3D Architecture Stage' : '3D 아키텍처 무대 동기화'}</span>
-        </button>
-
         {syncMessage ? (
           <p className="site-a2ui-sync-feedback" role="status" data-site-a2ui-sync-status="true">
             {syncMessage}
           </p>
         ) : null}
-
-        {/* Collapsed-by-default Wire Schema Accordion (Variant B) */}
-        <div className="site-a2ui-schema-accordion">
-          <button
-            type="button"
-            className="site-a2ui-schema-trigger"
-            aria-expanded={schemaOpen}
-            data-site-a2ui-schema-toggle="true"
-            onClick={() => {
-              triggerHaptic('selection');
-              setSchemaOpen((prev) => !prev);
-            }}
-          >
-            <span>{isEn ? 'Inspect Wire Schema' : '전송 구조 자세히 보기'}</span>
-            {schemaOpen ? (
-              <ChevronUp size={15} aria-hidden="true" />
-            ) : (
-              <ChevronDown size={15} aria-hidden="true" />
-            )}
-          </button>
-          {schemaOpen ? (
-            <pre className="site-a2ui-schema-pre" data-site-a2ui-schema-panel="true">
-              <code>{formattedWireJson}</code>
-            </pre>
-          ) : null}
-        </div>
       </article>
     </div>
   );

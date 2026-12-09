@@ -123,7 +123,13 @@ describe('Wave 4 Track 4B — Official Site 02 Architecture Live Demo (Variant B
           assert.equal(outfitNode?.swapEnabled, false);
           assert.equal(outfitNode?.saveAction, null);
           assert.equal(outfitNode?.logWearAction, null);
-          assert.ok((outfitNode?.primaryAction as { label?: string })?.label);
+          const primaryLabel = String((outfitNode?.primaryAction as { label?: string })?.label ?? '');
+          assert.equal(
+            primaryLabel,
+            lang === 'en' ? 'Try On in Live Studio →' : '라이브 스튜디오에서 직접 입혀보기 →'
+          );
+          assert.equal(primaryLabel.includes('3D 무대에 이 룩 반영'), false);
+          assert.equal(primaryLabel.includes('Sync 3D Stage with Look'), false);
           assert.ok(String(resolveA2uiValue(outfitNode?.title, hydratedModel)).length > 0);
           const chips = resolveA2uiValue(outfitNode?.metaChips, hydratedModel) as string[];
           assert.equal(chips.length, 3);
@@ -285,7 +291,7 @@ describe('Wave 4 Track 4B — Official Site 02 Architecture Live Demo (Variant B
     stage.dispose();
   });
 
-  it('enforces lazy-loading isolation in source & built dist-site/index.html (0 KB Hero FCP/LCP) and preserves ?embed=ir-cover', () => {
+  it('enforces lazy-loading isolation in source & built dist-site/index.html (0 KB Hero FCP/LCP), wires Studio CTA plumbing, and preserves ?embed=ir-cover', () => {
     const hudSrc = fs.readFileSync(
       path.join(REPO_ROOT, 'src/site/hud/StudioArchitectureHud.tsx'),
       'utf8'
@@ -302,6 +308,21 @@ describe('Wave 4 Track 4B — Official Site 02 Architecture Live Demo (Variant B
       hudSrc.includes('<Suspense') && hudSrc.includes("interaction.architectureSubtab === 'live-demo'"),
       'StudioArchitectureHud must wrap SiteArchA2uiLiveDemo in Suspense under live-demo subtab'
     );
+    assert.ok(
+      hudSrc.includes('onOpenLiveStudio?: () => void') &&
+        hudSrc.includes('onOpenLiveStudio={onOpenLiveStudio}'),
+      'StudioArchitectureHud must accept and forward onOpenLiveStudio to lazy SiteArchA2uiLiveDemo'
+    );
+
+    const stageHudSrc = fs.readFileSync(
+      path.join(REPO_ROOT, 'src/site/SiteStageHud.tsx'),
+      'utf8'
+    );
+    assert.ok(
+      stageHudSrc.includes('onOpenLiveStudio?: () => void') &&
+        stageHudSrc.includes('onOpenLiveStudio={onOpenLiveStudio}'),
+      'SiteStageHud must accept and forward onOpenLiveStudio to ArchitectureStageHud'
+    );
 
     const siteAppSrc = fs.readFileSync(
       path.join(REPO_ROOT, 'src/site/AinvtrySiteApp.tsx'),
@@ -310,6 +331,11 @@ describe('Wave 4 Track 4B — Official Site 02 Architecture Live Demo (Variant B
     assert.ok(
       !siteAppSrc.includes('SiteArchA2uiLiveDemo') && !siteAppSrc.includes('A2uiSurfaceRenderer'),
       'AinvtrySiteApp root entry must not eagerly import Live Demo or A2UI renderer'
+    );
+    assert.ok(
+      siteAppSrc.includes("handleSelectStage('studio', 'dock')") &&
+        siteAppSrc.includes('onOpenLiveStudio={handleOpenLiveStudio}'),
+      'AinvtrySiteApp must wire handleOpenLiveStudio to SiteStageHud via handleSelectStage("studio", "dock")'
     );
     assert.ok(
       siteAppSrc.includes('ir-cover'),
@@ -323,7 +349,7 @@ describe('Wave 4 Track 4B — Official Site 02 Architecture Live Demo (Variant B
     assert.ok(stageSrc.includes("patch.architectureSubtab === 'live-demo'"));
     assert.ok(stageSrc.includes("architectureSubtab === 'maps' || architectureSubtab === 'live-demo'"));
 
-    // Built dist-site/index.html check (when build:site output exists)
+    // Built dist-site/index.html & lazy chunk hygiene check (when build:site output exists)
     const distSiteIndexPath = path.join(REPO_ROOT, 'dist-site/index.html');
     if (fs.existsSync(distSiteIndexPath)) {
       const distHtml = fs.readFileSync(distSiteIndexPath, 'utf8');
@@ -333,14 +359,55 @@ describe('Wave 4 Track 4B — Official Site 02 Architecture Live Demo (Variant B
         'dist-site/index.html must contain ZERO eager script/modulepreload/stylesheet references to Live Demo or A2UI chunks'
       );
     }
+
+    const distAssetsDir = path.join(REPO_ROOT, 'dist-site/assets');
+    if (fs.existsSync(distAssetsDir)) {
+      const demoChunks = fs
+        .readdirSync(distAssetsDir)
+        .filter((fileName) => /^SiteArchA2uiLiveDemo-.*\.js$/.test(fileName));
+      assert.ok(
+        demoChunks.length >= 1,
+        'dist-site/assets must emit lazy SiteArchA2uiLiveDemo-*.js chunk'
+      );
+      for (const chunkName of demoChunks) {
+        const chunkJs = fs.readFileSync(path.join(distAssetsDir, chunkName), 'utf8');
+        for (const removedMarker of [
+          'data-site-a2ui-schema-toggle',
+          'data-site-a2ui-schema-panel',
+          '전송 구조 자세히 보기',
+          'Inspect Wire Schema',
+          'data-site-a2ui-sync-stage-btn',
+          '3D 아키텍처 무대 동기화',
+          'Sync 3D Architecture Stage',
+          '3D 무대에 이 룩 반영',
+          'Sync 3D Stage with Look',
+        ]) {
+          assert.equal(
+            chunkJs.includes(removedMarker),
+            false,
+            `Built ${chunkName} must not contain removed schema accordion, sync button, or legacy CTA marker: "${removedMarker}"`
+          );
+        }
+        assert.ok(
+          chunkJs.includes('라이브 스튜디오에서 직접 입혀보기 →') &&
+            chunkJs.includes('Try On in Live Studio →'),
+          `Built ${chunkName} must ship updated KO/EN Live Studio CTA copy`
+        );
+      }
+    }
   });
 
-  it('enforces fail-closed action gating, Humanizer guardrails, zero raw A2UI visible leaks, and full dark/light HIG CSS tokens', () => {
+  it('enforces fail-closed action gating, zero wire-JSON dump & sync-btn removal, mount sync, Humanizer guardrails, and full dark/light HIG CSS tokens', () => {
     // Action gating: non-user-activated calls rejected fail-closed by catalog spec
     assert.equal(canInvokeAtelierFunction('recordShoppingDecision', 'renderer', false).ok, false);
     assert.equal(canInvokeAtelierFunction('recordShoppingDecision', 'renderer', true).ok, true);
     assert.equal(canInvokeAtelierFunction('equipOutfitInStudio', 'renderer', true).ok, true);
     assert.equal(canInvokeAtelierFunction('openGarmentDetail', 'renderer', true).ok, true);
+
+    for (const preset of SITE_ARCH_DEMO_PRESETS) {
+      assert.equal('syncToastKo' in preset, false, 'Removed syncToastKo must not remain on presets');
+      assert.equal('syncToastEn' in preset, false, 'Removed syncToastEn must not remain on presets');
+    }
 
     const allPresetCopy = [
       ...collectAllStrings(SITE_ARCH_DEMO_PRESETS),
@@ -370,9 +437,46 @@ describe('Wave 4 Track 4B — Official Site 02 Architecture Live Demo (Variant B
     assert.ok(demoTsx.includes('return { ok: false };'));
     assert.ok(demoTsx.includes('garmentMap={authorizedGarments}'));
     assert.ok(demoTsx.includes('data-site-a2ui-live-demo="true"'));
-    assert.ok(demoTsx.includes('data-site-a2ui-schema-toggle="true"'));
+    assert.ok(demoTsx.includes('data-site-a2ui-sync-status="true"'));
+    assert.ok(
+      demoTsx.includes('didMountSyncRef') &&
+        demoTsx.includes('useEffect(') &&
+        demoTsx.includes("getSiteArchDemoPreset('rainy_commute')"),
+      'SiteArchA2uiLiveDemo must sync left 3D tower to rainy_commute once on mount via ref-guarded useEffect'
+    );
+    assert.ok(
+      demoTsx.includes('onOpenLiveStudio') &&
+        demoTsx.includes("window.location.assign('/app')"),
+      'SiteArchA2uiLiveDemo must route equipOutfitInStudio to onOpenLiveStudio with /app fallback'
+    );
     assert.equal(demoTsx.match(/[가-힣]·[가-힣]/), null);
     assert.equal(demoTsx.includes('(#${matched.id})'), false, 'User-facing status toast must not leak raw internal garment IDs');
+
+    // Negative guardrails: wire schema accordion, raw JSON wire dump, and duplicate bottom sync button MUST stay absent
+    for (const forbidden of [
+      'data-site-a2ui-schema-toggle',
+      'data-site-a2ui-schema-panel',
+      'site-a2ui-schema-accordion',
+      'site-a2ui-schema-trigger',
+      'site-a2ui-schema-pre',
+      'formattedWireJson',
+      'JSON.stringify',
+      'schemaOpen',
+      '전송 구조 자세히 보기',
+      'Inspect Wire Schema',
+      'data-site-a2ui-sync-stage-btn',
+      'site-a2ui-sync-btn',
+      '3D 아키텍처 무대 동기화',
+      'Sync 3D Architecture Stage',
+      'syncToastKo',
+      'syncToastEn',
+    ]) {
+      assert.equal(
+        demoTsx.includes(forbidden),
+        false,
+        `SiteArchA2uiLiveDemo.tsx must not contain removed accordion/wire-JSON/sync-btn marker: "${forbidden}"`
+      );
+    }
 
     // Inspect JSX visible strings (between >...< and localized quoted strings inside return(...))
     const jsxBody = demoTsx.slice(demoTsx.indexOf('return ('));
@@ -404,9 +508,23 @@ describe('Wave 4 Track 4B — Official Site 02 Architecture Live Demo (Variant B
       '--a2ui-tone-high',
       '.site-a2ui-live-surface-wrap .a2ui-meta-pill',
       '.site-a2ui-live-surface-wrap .a2ui-checklist-row.is-checked .a2ui-checklist-label',
+      '.site-a2ui-live-surface-wrap .a2ui-btn-primary',
+      '.site-a2ui-sync-feedback',
       'white-space: normal',
     ]) {
       assert.ok(demoCss.includes(requiredToken), `SiteArchA2uiLiveDemo.css missing required HIG token: ${requiredToken}`);
+    }
+    for (const deadSelector of [
+      '.site-a2ui-schema-accordion',
+      '.site-a2ui-schema-trigger',
+      '.site-a2ui-schema-pre',
+      '.site-a2ui-sync-btn',
+    ]) {
+      assert.equal(
+        demoCss.includes(deadSelector),
+        false,
+        `SiteArchA2uiLiveDemo.css must not retain dead selector: ${deadSelector}`
+      );
     }
 
     const atelierCss = fs.readFileSync(
@@ -416,13 +534,14 @@ describe('Wave 4 Track 4B — Official Site 02 Architecture Live Demo (Variant B
     for (const requiredToken of [
       'container-type: inline-size',
       '@container (max-width: 240px)',
+      'min-height: 44px',
       'white-space: normal',
       'white-space: nowrap',
       '.a2ui-metric-cell:last-child:nth-child(odd)',
       '.a2ui-duplicate-actions',
       '.a2ui-checklist-copy',
     ]) {
-      assert.ok(atelierCss.includes(requiredToken), `a2uiAtelier.css missing narrow-container guard: ${requiredToken}`);
+      assert.ok(atelierCss.includes(requiredToken), `a2uiAtelier.css missing narrow-container or 44px HIG guard: ${requiredToken}`);
     }
 
     // 5-tab Architecture footer dock must scroll horizontally without text overlap on narrow mobile drawers

@@ -299,43 +299,11 @@ html[data-site-theme='light'] .site-a2ui-live-surface-wrap {
   }
 }
 
-.site-a2ui-sync-btn {
-  width: 100%;
-  min-width: 0;
-  max-width: 100%;
+.site-a2ui-live-surface-wrap .a2ui-btn-primary {
   min-height: 44px;
-  padding: 8px 14px;
-  border-radius: var(--r-pill, 9999px);
-  border: none;
-  background: var(--ctrl-active-bg);
-  color: var(--ctrl-active-fg);
-  font-size: 0.82rem;
-  font-weight: 680;
-  line-height: 1.25;
-  letter-spacing: -0.01em;
-  text-align: center;
   white-space: normal;
   word-break: keep-all;
-  box-sizing: border-box;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 8px;
-  cursor: pointer;
-  transition: transform 0.14s ease, opacity 0.16s ease;
-}
-
-.site-a2ui-sync-btn svg,
-.site-a2ui-schema-trigger svg {
-  flex-shrink: 0;
-}
-
-.site-a2ui-sync-btn:hover {
-  opacity: 0.92;
-}
-
-.site-a2ui-sync-btn:active {
-  transform: scale(0.985);
+  text-wrap: balance;
 }
 
 .site-a2ui-sync-feedback {
@@ -344,48 +312,6 @@ html[data-site-theme='light'] .site-a2ui-live-surface-wrap {
   line-height: 1.45;
   color: var(--ink-secondary);
   text-align: center;
-}
-
-.site-a2ui-schema-accordion {
-  border-top: 1px solid var(--hairline);
-  padding-top: 10px;
-}
-
-.site-a2ui-schema-trigger {
-  width: 100%;
-  min-height: 44px;
-  padding: 4px 2px;
-  border: none;
-  background: transparent;
-  color: var(--ink-secondary);
-  font-size: 0.76rem;
-  font-weight: 620;
-  text-align: left;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  cursor: pointer;
-}
-
-.site-a2ui-schema-trigger:hover {
-  color: var(--ink-primary);
-}
-
-.site-a2ui-schema-pre {
-  margin: 8px 0 0;
-  padding: 12px;
-  border-radius: 12px;
-  border: 1px solid var(--hairline);
-  background: var(--bg-sunken);
-  color: var(--ink-primary);
-  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
-  font-size: 0.69rem;
-  line-height: 1.5;
-  max-height: 220px;
-  overflow: auto;
-  white-space: pre;
-  font-variant-numeric: tabular-nums;
 }
 
 /* Narrow split-drawer container refinement (collapsed 200px mobile drawer)
@@ -428,9 +354,12 @@ html[data-site-theme='light'] .site-a2ui-live-surface-wrap {
     white-space: nowrap;
   }
 
-  .site-a2ui-sync-btn {
-    font-size: 0.76rem;
+  .site-a2ui-live-surface-wrap .a2ui-btn-primary {
+    min-height: 44px;
+    font-size: 12px;
     padding: 8px 10px;
+    gap: 5px;
+    text-wrap: balance;
   }
 }
 

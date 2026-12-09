@@ -27,6 +27,7 @@ export interface SiteStageHudProps {
   readonly selectedPrivacyShield: SitePrivacyShield['id'];
   readonly onSelectPrivacyShield: (id: SitePrivacyShield['id']) => void;
   readonly onUpdateInteraction: (patch: Partial<StageInteractionState>) => void;
+  readonly onOpenLiveStudio?: () => void;
 }
 
 interface SubtabOption<T extends string> {
@@ -114,6 +115,7 @@ function SiteStageHudPanel({
   selectedPrivacyShield,
   onSelectPrivacyShield,
   onUpdateInteraction,
+  onOpenLiveStudio,
 }: SiteStageHudProps) {
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const subtabsRef = useRef<HTMLDivElement | null>(null);
@@ -522,6 +524,7 @@ function SiteStageHudPanel({
             selectedPrivacyShield={selectedPrivacyShield}
             onSelectPrivacyShield={onSelectPrivacyShield}
             onUpdateInteraction={onUpdateInteraction}
+            onOpenLiveStudio={onOpenLiveStudio}
           />
         )}
 
