@@ -74,6 +74,8 @@ function rootPublicAssetFallbackPlugin(): Plugin {
           req.url = `/dev/index.html${search ? `?${search}` : ''}`;
         } else if (pathname === '/dev-compare' || pathname === '/dev-compare/') {
           req.url = `/dev-compare/index.html${search ? `?${search}` : ''}`;
+        } else if (pathname === '/dev-slice' || pathname === '/dev-slice/') {
+          req.url = `/dev-slice/index.html${search ? `?${search}` : ''}`;
         } else if (
           pathname === '/app' ||
           pathname === '/app/' ||
@@ -207,6 +209,7 @@ export default defineConfig(({ mode }) => {
           minigame: path.resolve(rootDir, 'minigame/index.html'),
           devHq: path.resolve(rootDir, 'dev/index.html'),
           devCompare: path.resolve(rootDir, 'dev-compare/index.html'),
+          devSlice: path.resolve(rootDir, 'dev-slice/index.html'),
         },
         output: {
           manualChunks(id: string): string | undefined {
