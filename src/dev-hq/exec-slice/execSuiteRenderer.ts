@@ -84,6 +84,15 @@ export interface ExecSuiteController {
   setShowWalkmask: (show: boolean) => void;
   focusPreset: (preset: SliceCameraPreset) => void;
   triggerAppEvent: (kind: SliceAppEventKind) => void;
+  handlePlatformBridgeEvent: (ev: {
+    agentId: string;
+    action: string;
+    sourceApp?: string;
+    title: string;
+    workIntensity?: number;
+    curtainsClosed?: boolean;
+    lightsMode?: LightsMode;
+  }) => void;
   syncExternalTelemetry: (events: readonly { actorId: string; textKo: string }[]) => void;
   getSnapshot: () => ExecSuiteSnapshot;
   destroy: () => void;
@@ -1075,6 +1084,58 @@ export function mountExecSuiteSlice(
       } else if (kind === 'exec-huddle') {
         triggerHuddleAll(agents, navGrid, pushLog);
       }
+    },
+    handlePlatformBridgeEvent(ev) {
+      const ag =
+        agents.find((a) => a.bp.id === ev.agentId || a.bp.nickname.toLowerCase() === ev.agentId.toLowerCase()) ??
+        agents[2];
+      const action = ev.action.toUpperCase();
+      const tag = ev.sourceApp ? `[${ev.sourceApp}] ` : '';
+
+      if (action === 'CURTAIN' && typeof ev.curtainsClosed === 'boolean') {
+        curtainsClosed = ev.curtainsClosed;
+        pushLog(ag.bp.nickname, `${tag}외부 연동 → 커튼 ${ev.curtainsClosed ? '닫기' : '열기'}`);
+        return;
+      }
+      if (action === 'LIGHTS' && ev.lightsMode) {
+        lightsMode = ev.lightsMode;
+        pushLog(ag.bp.nickname, `${tag}외부 연동 → 조명 모드(${ev.lightsMode})`);
+        return;
+      }
+      if (action === 'MEETING') {
+        dispatchExecutiveAction(
+          ag,
+          navGrid,
+          EXEC_OUTSIDE_LANDING_UV,
+          'MEETING_LAPTOP_OUT',
+          ev.title,
+          `${tag}${ev.title}`,
+          { carryingLaptop: true }
+        );
+        pushLog(ag.bp.nickname, `${tag}외부 회의 이벤트 → 노트북 지참 자동문 통과`);
+        return;
+      }
+      if (action === 'BREAK') {
+        dispatchExecutiveAction(
+          ag,
+          navGrid,
+          EXEC_ESPRESSO_SPOT_UV,
+          'ESPRESSO',
+          ev.title,
+          `${tag}${ev.title}`
+        );
+        pushLog(ag.bp.nickname, `${tag}휴식 이벤트 → 에스프레소 바 이동`);
+        return;
+      }
+
+      // Priority 1 Real Work / Approval Request override
+      ag.drives.workIntensity = ev.workIntensity ?? 92;
+      ag.statusKo = `${tag}${ev.title}`;
+      ag.speech = ev.title.slice(0, 38);
+      if (ag.activity === 'SEATED') {
+        ag.deskState = 'busy';
+      }
+      pushLog(ag.bp.nickname, `${tag}${ev.title}`);
     },
     syncExternalTelemetry(events) {
       for (const ev of events) {

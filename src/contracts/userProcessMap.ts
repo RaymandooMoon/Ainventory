@@ -119,7 +119,7 @@ export const USER_PROCESS_DOMAINS: readonly UserProcessDomainMeta[] = Object.fre
     code: 'H',
     labelKo: 'CBT 피드백 · 관리자',
     labelEn: 'CBT Feedback & Admin Console',
-    routeHint: 'Floating Cloud, /admin, /dev, /api/ops/*',
+    routeHint: 'Floating Cloud, /admin, /dev, /dev-slice, /office-studio, /api/ops/*',
   },
 ]);
 
@@ -1289,7 +1289,7 @@ export const USER_PROCESS_MAP: readonly UserProcessJourney[] = Object.freeze([
     },
   },
 
-  // ==================== H. CBT 피드백 · 관리자 (5) ====================
+  // ==================== H. CBT 피드백 · 관리자 (6) ====================
   {
     id: 'UPM-OPS-01',
     domain: 'ops',
@@ -1479,6 +1479,60 @@ export const USER_PROCESS_MAP: readonly UserProcessJourney[] = Object.freeze([
       e2e: ['tests/e2e/dev-hq-showcase.spec.ts'],
       api: ['tests/api/devHqRouter.test.ts'],
       unit: ['tests/unit/devHqSimAndRedaction.test.ts'],
+    },
+  },
+  {
+    id: 'UPM-OPS-06',
+    domain: 'ops',
+    priority: 'P1',
+    titleKo: '화이트라벨 AI 사옥 플랫폼 브리지 · 납품용 오피스 스튜디오 (/office-studio, /dev-slice)',
+    titleEn: 'White-Label Spatial AI HQ Platform Bridge & Office Studio Delivery Editor',
+    actor: 'admin',
+    entry: {
+      route: '/office-studio, /dev-slice',
+      triggerLabelKo:
+        '/office-studio 납품 에디터에서 레이어·테넌트 팩을 편집·내보내기하거나 /dev-slice에서 외부 Webhook·MCP 승인 요청 수신',
+      selector: '[data-testid="studio-preview-runner"]',
+    },
+    steps: [
+      '/office-studio에서 OfficePackManifest v1.0(보행 구역·책상 장애물·임원 핀·자동문 포털·모니터 Quad·창문 클리핑·실시간 A* 테스트)을 편집하고 office-pack.json 내보내기([data-testid="studio-export-json"]) 또는 실구동 프리뷰([data-testid="studio-preview-runner"])로 /dev-slice/?pack=studio 실행',
+      'GET /api/office-platform/v1/health · GET /api/office-platform/v1/tenants/:tenantId/state · GET /api/office-platform/v1/tenants/:tenantId/stream SSE로 테넌트별 실시간 상태와 승인 대기열 동기화',
+      '외부 AI 에이전트·앱이 API 키·HMAC-SHA256 서명으로 POST /api/office-platform/v1/tenants/:tenantId/events(Webhook) 또는 POST /api/office-platform/v1/tenants/:tenantId/mcp(JSON-RPC 2.0 도구 5종) 호출 -> /dev-slice 승인 카드([data-testid="slice-approval-card"]) 노출',
+      '운영자가 승인([data-testid="slice-approve-btn"])·반려([data-testid="slice-reject-btn"]) 선택 -> POST /api/office-platform/v1/tenants/:tenantId/commands로 상태 갱신 및 SSRF 차단 검증을 통과한 아웃바운드 콜백 발송',
+    ],
+    exit: {
+      outcomeKo:
+        '화이트라벨 오피스 팩 검증·실구동 프리뷰, 실시간 SSE 동기화, HMAC/MCP 인바운드 이벤트 수신 및 인간 승인 카드([data-testid="slice-approval-card"]) 기반 양방향 커맨드·감사 로그 기록 완료',
+      selector: '[data-testid="slice-approval-card"]',
+      apiEndpoints: [
+        'GET /api/office-platform/v1/health',
+        'GET /api/office-platform/v1/tenants/:tenantId/state',
+        'GET /api/office-platform/v1/tenants/:tenantId/stream',
+        'POST /api/office-platform/v1/tenants/:tenantId/events',
+        'POST /api/office-platform/v1/tenants/:tenantId/commands',
+        'POST /api/office-platform/v1/tenants/:tenantId/mcp',
+      ],
+    },
+    sourceFiles: [
+      'site/office-studio/index.html',
+      'site/office-studio/main.tsx',
+      'site/dev-slice/index.html',
+      'site/dev-slice/main.tsx',
+      'src/office-platform/OfficeStudioEditorPage.tsx',
+      'src/office-platform/officePackSchema.ts',
+      'src/office-platform/defaultInvtryPack.ts',
+      'public/office-packs/invtry-exec-pack.json',
+      'src/dev-hq/exec-slice/ExecSuiteSlicePage.tsx',
+      'src/dev-hq/exec-slice/execSuiteRenderer.ts',
+      'src/dev-hq/exec-slice/execAutonomousLife.ts',
+      'src/dev-hq/exec-slice/execSuiteSceneData.ts',
+      'server/officePlatformRouter.js',
+      'server/api.js',
+    ],
+    coverage: {
+      e2e: [],
+      api: ['tests/api/officePlatformBridge.test.ts'],
+      unit: ['tests/unit/officePackSchema.test.ts', 'tests/unit/execSuiteSlice.test.ts'],
     },
   },
 ]);

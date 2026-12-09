@@ -1,0 +1,489 @@
+{
+  "schemaVersion": "1.0",
+  "packId": "invtry-exec-suite-v1",
+  "updatedAtIso": "2026-12-09T04:10:00Z",
+  "tenant": {
+    "tenantId": "invtry-hq",
+    "brandName": "iNVTRY",
+    "taglineKo": "임원실 자율 AI 스튜디오",
+    "taglineEn": "Executive Autonomous AI Studio",
+    "cityKey": "seoul",
+    "cityNameKo": "서울",
+    "lat": 37.5665,
+    "lon": 126.978,
+    "accentHex": "#D6B889"
+  },
+  "defaultRoomId": "exec-suite",
+  "rooms": [
+    {
+      "id": "exec-suite",
+      "labelKo": "임원실 (Executive Suite)",
+      "labelEn": "Executive Suite",
+      "width": 1344,
+      "height": 756,
+      "backdropHex": {
+        "day": "#F1F2ED",
+        "noir": "#0E0F12"
+      },
+      "layers": {
+        "bgDay": "/assets/dev-hq/exec-slice/suite-day-closed.webp",
+        "bgGolden": "/assets/dev-hq/exec-slice/suite-golden-closed.webp",
+        "bgNoir": "/assets/dev-hq/exec-slice/suite-noir-closed.webp",
+        "doorOpenNoir": "/assets/dev-hq/exec-slice/door-open-noir.webp",
+        "doorOpenDay": "/assets/dev-hq/exec-slice/door-open-day.webp",
+        "curtainNoir": "/assets/dev-hq/exec-slice/curtain-noir.webp",
+        "curtainDay": "/assets/dev-hq/exec-slice/curtain-day.webp",
+        "logoLightNoir": "/assets/dev-hq/exec-slice/light-logo-noir.webp",
+        "occDoorClosedNoir": "/assets/dev-hq/exec-slice/occ-door-wall-closed-noir.webp",
+        "occDoorClosedDay": "/assets/dev-hq/exec-slice/occ-door-wall-closed-day.webp",
+        "occDoorOpenNoir": "/assets/dev-hq/exec-slice/occ-door-wall-open-noir.webp",
+        "occDoorOpenDay": "/assets/dev-hq/exec-slice/occ-door-wall-open-day.webp"
+      },
+      "windowGlassPoly": [
+        {
+          "u": 0.242,
+          "v": 0.366
+        },
+        {
+          "u": 0.466,
+          "v": 0.132
+        },
+        {
+          "u": 0.466,
+          "v": 0.365
+        },
+        {
+          "u": 0.242,
+          "v": 0.562
+        }
+      ],
+      "curtainPatchUV": {
+        "u1": 0.218,
+        "v1": 0.1,
+        "u2": 0.506,
+        "v2": 0.575
+      },
+      "logoLightUV": {
+        "u1": 0.525,
+        "v1": 0.165,
+        "u2": 0.695,
+        "v2": 0.415
+      },
+      "walkablePolys": [
+        [
+          {
+            "u": 0.498,
+            "v": 0.372
+          },
+          {
+            "u": 0.675,
+            "v": 0.505
+          },
+          {
+            "u": 0.752,
+            "v": 0.648
+          },
+          {
+            "u": 0.502,
+            "v": 0.838
+          },
+          {
+            "u": 0.285,
+            "v": 0.562
+          }
+        ],
+        [
+          {
+            "u": 0.338,
+            "v": 0.708
+          },
+          {
+            "u": 0.415,
+            "v": 0.692
+          },
+          {
+            "u": 0.402,
+            "v": 0.745
+          },
+          {
+            "u": 0.318,
+            "v": 0.808
+          },
+          {
+            "u": 0.278,
+            "v": 0.774
+          }
+        ]
+      ],
+      "obstaclePolys": [
+        [
+          {
+            "u": 0.474,
+            "v": 0.45
+          },
+          {
+            "u": 0.52,
+            "v": 0.414
+          },
+          {
+            "u": 0.604,
+            "v": 0.498
+          },
+          {
+            "u": 0.562,
+            "v": 0.556
+          }
+        ],
+        [
+          {
+            "u": 0.352,
+            "v": 0.542
+          },
+          {
+            "u": 0.398,
+            "v": 0.502
+          },
+          {
+            "u": 0.484,
+            "v": 0.586
+          },
+          {
+            "u": 0.436,
+            "v": 0.636
+          }
+        ],
+        [
+          {
+            "u": 0.51,
+            "v": 0.672
+          },
+          {
+            "u": 0.598,
+            "v": 0.592
+          },
+          {
+            "u": 0.644,
+            "v": 0.638
+          },
+          {
+            "u": 0.556,
+            "v": 0.754
+          }
+        ],
+        [
+          {
+            "u": 0.668,
+            "v": 0.482
+          },
+          {
+            "u": 0.72,
+            "v": 0.452
+          },
+          {
+            "u": 0.802,
+            "v": 0.545
+          },
+          {
+            "u": 0.77,
+            "v": 0.662
+          },
+          {
+            "u": 0.676,
+            "v": 0.568
+          }
+        ]
+      ],
+      "activitySpots": {
+        "espressoUV": {
+          "u": 0.678,
+          "v": 0.592
+        },
+        "windowCurtainUV": {
+          "u": 0.398,
+          "v": 0.486
+        },
+        "huddleUVs": [
+          {
+            "u": 0.5,
+            "v": 0.562
+          },
+          {
+            "u": 0.545,
+            "v": 0.592
+          },
+          {
+            "u": 0.486,
+            "v": 0.618
+          }
+        ]
+      },
+      "portal": {
+        "id": "main-auto-door",
+        "labelKo": "대회의실 연결 자동문",
+        "targetRoomId": "boardroom-hallway",
+        "thresholdUV": {
+          "u": 0.352,
+          "v": 0.738
+        },
+        "outsideUV": {
+          "u": 0.304,
+          "v": 0.782
+        },
+        "insideUV": {
+          "u": 0.402,
+          "v": 0.708
+        },
+        "doorPatchUV": {
+          "u1": 0.312,
+          "v1": 0.572,
+          "u2": 0.386,
+          "v2": 0.838
+        },
+        "occlusionDepthV": 0.752
+      },
+      "desks": [
+        {
+          "id": "ceo",
+          "patchUV": {
+            "u1": 0.468,
+            "v1": 0.365,
+            "u2": 0.618,
+            "v2": 0.562
+          },
+          "coffeeSteamUV": {
+            "u": 0.522,
+            "v": 0.402
+          },
+          "occlusionDepthV": 0.495,
+          "assets": {
+            "busyNoir": "/assets/dev-hq/exec-slice/desk-ceo-busy-noir.webp",
+            "busyDay": "/assets/dev-hq/exec-slice/desk-ceo-busy-day.webp",
+            "nolaptopNoir": "/assets/dev-hq/exec-slice/desk-ceo-nolaptop-noir.webp",
+            "nolaptopDay": "/assets/dev-hq/exec-slice/desk-ceo-nolaptop-day.webp",
+            "litNoir": "/assets/dev-hq/exec-slice/desk-ceo-lit-noir.webp",
+            "occCleanNoir": "/assets/dev-hq/exec-slice/occ-ceo-desk-noir.webp",
+            "occCleanDay": "/assets/dev-hq/exec-slice/occ-ceo-desk-day.webp",
+            "occBusyNoir": "/assets/dev-hq/exec-slice/occ-ceo-busy-noir.webp",
+            "occBusyDay": "/assets/dev-hq/exec-slice/occ-ceo-busy-day.webp",
+            "occNolaptopNoir": "/assets/dev-hq/exec-slice/occ-ceo-nolaptop-noir.webp",
+            "occNolaptopDay": "/assets/dev-hq/exec-slice/occ-ceo-nolaptop-day.webp"
+          }
+        },
+        {
+          "id": "aro",
+          "patchUV": {
+            "u1": 0.348,
+            "v1": 0.452,
+            "u2": 0.492,
+            "v2": 0.648
+          },
+          "coffeeSteamUV": {
+            "u": 0.46,
+            "v": 0.532
+          },
+          "occlusionDepthV": 0.58,
+          "assets": {
+            "busyNoir": "/assets/dev-hq/exec-slice/desk-aro-busy-noir.webp",
+            "busyDay": "/assets/dev-hq/exec-slice/desk-aro-busy-day.webp",
+            "nolaptopNoir": "/assets/dev-hq/exec-slice/desk-aro-nolaptop-noir.webp",
+            "nolaptopDay": "/assets/dev-hq/exec-slice/desk-aro-nolaptop-day.webp",
+            "litNoir": "/assets/dev-hq/exec-slice/desk-aro-lit-noir.webp",
+            "occCleanNoir": "/assets/dev-hq/exec-slice/occ-aro-desk-noir.webp",
+            "occCleanDay": "/assets/dev-hq/exec-slice/occ-aro-desk-day.webp",
+            "occBusyNoir": "/assets/dev-hq/exec-slice/occ-aro-busy-noir.webp",
+            "occBusyDay": "/assets/dev-hq/exec-slice/occ-aro-busy-day.webp",
+            "occNolaptopNoir": "/assets/dev-hq/exec-slice/occ-aro-nolaptop-noir.webp",
+            "occNolaptopDay": "/assets/dev-hq/exec-slice/occ-aro-nolaptop-day.webp"
+          }
+        },
+        {
+          "id": "cto",
+          "patchUV": {
+            "u1": 0.506,
+            "v1": 0.556,
+            "u2": 0.656,
+            "v2": 0.762
+          },
+          "coffeeSteamUV": {
+            "u": 0.55,
+            "v": 0.635
+          },
+          "occlusionDepthV": 0.668,
+          "assets": {
+            "busyNoir": "/assets/dev-hq/exec-slice/desk-cto-busy-noir.webp",
+            "busyDay": "/assets/dev-hq/exec-slice/desk-cto-busy-day.webp",
+            "nolaptopNoir": "/assets/dev-hq/exec-slice/desk-cto-nolaptop-noir.webp",
+            "nolaptopDay": "/assets/dev-hq/exec-slice/desk-cto-nolaptop-day.webp",
+            "litNoir": "/assets/dev-hq/exec-slice/desk-cto-lit-noir.webp",
+            "occCleanNoir": "/assets/dev-hq/exec-slice/occ-cto-desk-noir.webp",
+            "occCleanDay": "/assets/dev-hq/exec-slice/occ-cto-desk-day.webp",
+            "occBusyNoir": "/assets/dev-hq/exec-slice/occ-cto-busy-noir.webp",
+            "occBusyDay": "/assets/dev-hq/exec-slice/occ-cto-busy-day.webp",
+            "occNolaptopNoir": "/assets/dev-hq/exec-slice/occ-cto-nolaptop-noir.webp",
+            "occNolaptopDay": "/assets/dev-hq/exec-slice/occ-cto-nolaptop-day.webp"
+          }
+        }
+      ],
+      "screenQuads": [
+        {
+          "id": "screen-aro-0",
+          "deskId": "aro",
+          "kind": "laptop",
+          "quad": [
+            {
+              "u": 0.414,
+              "v": 0.481
+            },
+            {
+              "u": 0.436,
+              "v": 0.496
+            },
+            {
+              "u": 0.431,
+              "v": 0.519
+            },
+            {
+              "u": 0.41,
+              "v": 0.503
+            }
+          ],
+          "accentRgb": "226, 238, 255"
+        },
+        {
+          "id": "screen-cto-1",
+          "deskId": "cto",
+          "kind": "laptop",
+          "quad": [
+            {
+              "u": 0.562,
+              "v": 0.617
+            },
+            {
+              "u": 0.582,
+              "v": 0.602
+            },
+            {
+              "u": 0.586,
+              "v": 0.627
+            },
+            {
+              "u": 0.566,
+              "v": 0.642
+            }
+          ],
+          "accentRgb": "125, 211, 252"
+        },
+        {
+          "id": "screen-cto-2",
+          "deskId": "cto",
+          "kind": "external-monitor",
+          "quad": [
+            {
+              "u": 0.585,
+              "v": 0.573
+            },
+            {
+              "u": 0.62,
+              "v": 0.566
+            },
+            {
+              "u": 0.62,
+              "v": 0.6
+            },
+            {
+              "u": 0.585,
+              "v": 0.607
+            }
+          ],
+          "accentRgb": "96, 165, 250"
+        }
+      ]
+    }
+  ],
+  "agents": [
+    {
+      "id": "exec-ceo",
+      "deskId": "ceo",
+      "roomId": "exec-suite",
+      "spriteKey": "anchor",
+      "spriteBasePath": "/assets/dev-hq/exec-slice/sprites-v2",
+      "name": "Julian Vance",
+      "nickname": "Anchor",
+      "roleKo": "최고경영자 (CEO)",
+      "roleEn": "Chief Executive Officer",
+      "laptopModelKo": "샴페인 실버 13\" 울트라북",
+      "hasDualMonitor": false,
+      "portraitSrc": "/assets/dev-hq/portraits/clay/anchor.webp?v=7",
+      "seatUV": {
+        "u": 0.564,
+        "v": 0.468
+      },
+      "standUV": {
+        "u": 0.612,
+        "v": 0.528
+      },
+      "visitUV": {
+        "u": 0.556,
+        "v": 0.576
+      },
+      "heightRatio": 0.132,
+      "defaultStatusKo": "전사 전략 및 의장님 앱 연동 현황 검토 중"
+    },
+    {
+      "id": "exec-aro",
+      "deskId": "aro",
+      "roomId": "exec-suite",
+      "spriteKey": "mirror",
+      "spriteBasePath": "/assets/dev-hq/exec-slice/sprites-v2",
+      "name": "Claire Seo",
+      "nickname": "Mirror",
+      "roleKo": "최고감사·인사책임자 (ARO)",
+      "roleEn": "Chief Audit & Resource Officer",
+      "laptopModelKo": "스타라이트 화이트 14\" 슬림북",
+      "hasDualMonitor": false,
+      "portraitSrc": "/assets/dev-hq/portraits/clay/mirror.webp?v=7",
+      "seatUV": {
+        "u": 0.398,
+        "v": 0.612
+      },
+      "standUV": {
+        "u": 0.434,
+        "v": 0.658
+      },
+      "visitUV": {
+        "u": 0.478,
+        "v": 0.612
+      },
+      "heightRatio": 0.135,
+      "defaultStatusKo": "실시간 품질 게이트 및 독립 감사 모니터링 중"
+    },
+    {
+      "id": "exec-cto",
+      "deskId": "cto",
+      "roomId": "exec-suite",
+      "spriteKey": "forge",
+      "spriteBasePath": "/assets/dev-hq/exec-slice/sprites-v2",
+      "name": "Marcus Han",
+      "nickname": "Forge",
+      "roleKo": "최고기술·제품책임자 (CTO)",
+      "roleEn": "Chief Technology Officer",
+      "laptopModelKo": "스페이스 블랙 16\" 프로 + 27\" 듀얼모니터",
+      "hasDualMonitor": true,
+      "portraitSrc": "/assets/dev-hq/portraits/clay/forge.webp?v=7",
+      "seatUV": {
+        "u": 0.598,
+        "v": 0.728
+      },
+      "standUV": {
+        "u": 0.638,
+        "v": 0.692
+      },
+      "visitUV": {
+        "u": 0.532,
+        "v": 0.618
+      },
+      "heightRatio": 0.138,
+      "defaultStatusKo": "GitHub PR · 빌드 파이프라인 실시간 추적 중"
+    }
+  ]
+}

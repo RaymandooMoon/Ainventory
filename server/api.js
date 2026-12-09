@@ -203,6 +203,7 @@ import {
 } from './pushNotificationService.js';
 import { registerBillingAndAccountRoutes } from './billingAndAccountRouter.js';
 import { ensureDevHqTables, registerDevHqRoutes } from './devHqRouter.js';
+import { createOfficePlatformRouter } from './officePlatformRouter.js';
 import { registerOpsBriefingRoutes } from './opsBriefingRouter.js';
 import { registerPhase1Routes } from './phase1Router.js';
 import { registerPhase2Routes } from './phase2Router.js';
@@ -3444,6 +3445,14 @@ export function createApiRouter(options = {}) {
     db,
     resolveOptionalSessionUser,
   });
+
+  // White-Label Spatial AI HQ Platform — Universal Webhook, SSE Stream & Native MCP Bridge (/api/office-platform/v1/*)
+  router.use(
+    '/office-platform/v1',
+    createOfficePlatformRouter({
+      dataDir: path.join(DATA_DIR, 'office-platform'),
+    })
+  );
 
   // CBT Feedback Founder 1-Click Approval Gate & Single-Report Detail
   registerCbtApprovalRoutes(router, {

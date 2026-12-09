@@ -1,4 +1,10 @@
 import React, { useEffect, useRef, useState } from 'react';
+import { createDefaultInvtryOfficePack } from '../../office-platform/defaultInvtryPack.ts';
+import {
+  loadOfficePackFromUrl,
+  validateOfficePackManifest,
+  type OfficePackManifest,
+} from '../../office-platform/officePackSchema.ts';
 import { fetchDirectOpenMeteoWeather } from '../../utils/liveWeatherClient.ts';
 import type { SliceWeatherKind } from './execAutonomousLife.ts';
 import {
@@ -10,6 +16,18 @@ import {
   type SliceAppEventKind,
   type SliceCameraPreset,
 } from './execSuiteRenderer.ts';
+
+interface PendingApprovalItem {
+  readonly id: string;
+  readonly agentId: string;
+  readonly sourceApp: string;
+  readonly title: string;
+  readonly summary?: string;
+  readonly externalUrl?: string | null;
+  readonly status: 'pending' | 'approved' | 'rejected';
+}
+
+const STUDIO_PREVIEW_STORAGE_KEY = 'spatial_ai_hq_studio_pack_v1';
 
 const PRESETS: readonly { key: SliceCameraPreset; label: string }[] = [
   { key: 'ALL', label: '전체' },
@@ -56,6 +74,7 @@ export const ExecSuiteSlicePage: React.FC = () => {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const ctrlRef = useRef<ExecSuiteController | null>(null);
 
+  const [pack, setPack] = useState<OfficePackManifest>(() => createDefaultInvtryOfficePack());
   const [solarHour, setSolarHour] = useState<number>(21.0);
   const [weather, setWeather] = useState<SliceWeatherKind>('clear');
   const [liveWeatherBadge, setLiveWeatherBadge] = useState<string>('서울 LIVE');
@@ -66,6 +85,35 @@ export const ExecSuiteSlicePage: React.FC = () => {
   const [showLogs, setShowLogs] = useState<boolean>(false);
   const [selected, setSelected] = useState<ExecLiveActorState | null>(null);
   const [snapshot, setSnapshot] = useState<ExecSuiteSnapshot | null>(null);
+  const [bridgeConnected, setBridgeConnected] = useState<boolean>(false);
+  const [approvals, setApprovals] = useState<PendingApprovalItem[]>([]);
+
+  // Load White-Label `OfficePackManifest` dynamically (`?pack=studio` or `/office-packs/invtry-exec-pack.json`)
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    const packParam = params.get('pack');
+    if (packParam === 'studio') {
+      try {
+        const raw = window.localStorage.getItem(STUDIO_PREVIEW_STORAGE_KEY);
+        if (raw) {
+          const parsed: unknown = JSON.parse(raw);
+          if (validateOfficePackManifest(parsed).valid) {
+            setPack(parsed as OfficePackManifest);
+            return;
+          }
+        }
+      } catch {
+        // fallback to default JSON pack
+      }
+    }
+    const targetUrl =
+      packParam && packParam.startsWith('/') ? packParam : '/office-packs/invtry-exec-pack.json';
+    void loadOfficePackFromUrl(targetUrl)
+      .then((loaded) => setPack(loaded))
+      .catch(() => {
+        // Keep built-in reference pack on offline preview
+      });
+  }, []);
 
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -103,22 +151,22 @@ export const ExecSuiteSlicePage: React.FC = () => {
     ctrlRef.current?.setShowWalkmask(showWalkmask);
   }, [showWalkmask]);
 
-  // 1:1 Sync with `/app` Live Weather Client (Open-Meteo Seoul + Air Quality Dust!)
+  // 1:1 Live Weather Sync driven by tenant's `OfficePackManifest` lat/lon
   useEffect(() => {
     let active = true;
     const loadLiveWeather = async () => {
       try {
         const w = await fetchDirectOpenMeteoWeather({
-          cityKey: 'seoul',
-          cityName: '서울',
-          lat: 37.5665,
-          lon: 126.978,
+          cityKey: pack.tenant.cityKey,
+          cityName: pack.tenant.cityNameKo,
+          lat: pack.tenant.lat,
+          lon: pack.tenant.lon,
           dayTarget: 'today',
         });
         if (!active || !w) return;
         const mapped = mapOpenMeteoToSliceWeather(w.currentWeatherCode ?? w.weatherCode, w.airQuality?.grade);
         const temp = Math.round(w.currentTemp ?? w.tempC);
-        setLiveWeatherBadge(`서울 ${temp}° · ${w.condition}`);
+        setLiveWeatherBadge(`${pack.tenant.cityNameKo} ${temp}° · ${w.condition}`);
         setWeather(mapped);
       } catch {
         // Offline safe fallback
@@ -128,41 +176,130 @@ export const ExecSuiteSlicePage: React.FC = () => {
     return () => {
       active = false;
     };
-  }, []);
+  }, [pack.tenant.cityKey, pack.tenant.cityNameKo, pack.tenant.lat, pack.tenant.lon]);
 
-  // Real-App Live Telemetry Poll
+  // Universal External Agent & App Bridge — Real-Time SSE Subscription + State Hydration
   useEffect(() => {
-    let active = true;
-    const poll = async () => {
-      try {
-        const res = await fetch('/api/dev-hq/state', { cache: 'no-store' });
-        if (!res.ok) return;
-        const data = (await res.json()) as {
-          liveActivity?: { actorId?: string; titleKo?: string; summaryKo?: string }[];
-        };
-        if (!active) return;
-        const mapped = (data.liveActivity ?? [])
-          .filter((item) => item.actorId && (item.titleKo || item.summaryKo))
-          .map((item) => ({
-            actorId: String(item.actorId),
-            textKo: String(item.titleKo || item.summaryKo),
-          }));
-        if (mapped.length > 0) {
-          ctrlRef.current?.syncExternalTelemetry(mapped);
+    const tenantId = pack.tenant.tenantId || 'invtry-hq';
+    let closed = false;
+
+    void fetch(`/api/office-platform/v1/tenants/${encodeURIComponent(tenantId)}/state`, { cache: 'no-store' })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((data: { ok?: boolean; approvals?: PendingApprovalItem[] } | null) => {
+        if (!closed && data?.ok && Array.isArray(data.approvals)) {
+          setApprovals(data.approvals.filter((a) => a.status === 'pending'));
         }
-      } catch {
-        // Offline safe fallback
-      }
-    };
-    void poll();
-    const timer = window.setInterval(() => {
-      void poll();
-    }, 15000);
+      })
+      .catch(() => {});
+
+    let es: EventSource | null = null;
+    try {
+      es = new EventSource(`/api/office-platform/v1/tenants/${encodeURIComponent(tenantId)}/stream`);
+      es.addEventListener('connected', () => {
+        if (!closed) setBridgeConnected(true);
+      });
+      es.addEventListener('office_event', (msg) => {
+        try {
+          const ev = JSON.parse((msg as MessageEvent).data) as {
+            agentId: string;
+            action: string;
+            sourceApp?: string;
+            title: string;
+            workIntensity?: number;
+            curtainsClosed?: boolean;
+            lightsMode?: LightsMode;
+          };
+          ctrlRef.current?.handlePlatformBridgeEvent(ev);
+        } catch {
+          // ignore malformed SSE payload
+        }
+      });
+      es.addEventListener('approval_update', (msg) => {
+        try {
+          const item = JSON.parse((msg as MessageEvent).data) as PendingApprovalItem;
+          setApprovals((prev) => {
+            const without = prev.filter((p) => p.id !== item.id);
+            return item.status === 'pending' ? [item, ...without].slice(0, 5) : without;
+          });
+        } catch {
+          // ignore
+        }
+      });
+      es.onerror = () => {
+        if (!closed) setBridgeConnected(false);
+      };
+    } catch {
+      // EventSource unavailable
+    }
+
     return () => {
-      active = false;
-      window.clearInterval(timer);
+      closed = true;
+      es?.close();
     };
-  }, []);
+  }, [pack.tenant.tenantId]);
+
+  const handleTriggerLiveMcpApproval = async () => {
+    const tenantId = pack.tenant.tenantId || 'invtry-hq';
+    const payload = {
+      jsonrpc: '2.0',
+      id: Date.now(),
+      method: 'tools/call',
+      params: {
+        name: 'office_request_approval',
+        arguments: {
+          agentId: 'exec-cto',
+          sourceApp: 'github-mcp',
+          title: 'PR #128 프로덕션 배포 승인 요청',
+          summary: 'E2E 136건 통과 · 번들 크기 -4% 확인됨. 승인 시 자동 머지 실행.',
+        },
+      },
+    };
+    try {
+      const res = await fetch(`/api/office-platform/v1/tenants/${encodeURIComponent(tenantId)}/mcp`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      });
+      if (!res.ok) throw new Error('offline');
+    } catch {
+      // Static preview offline fallback so Chairman can test Approval UI even without backend
+      const localItem: PendingApprovalItem = {
+        id: `apr_local_${Date.now()}`,
+        agentId: 'exec-cto',
+        sourceApp: 'github-mcp',
+        title: 'PR #128 프로덕션 배포 승인 요청',
+        summary: 'E2E 136건 통과 · 번들 크기 -4% 확인됨. 승인 시 자동 머지 실행.',
+        status: 'pending',
+      };
+      setApprovals((prev) => [localItem, ...prev].slice(0, 5));
+      ctrlRef.current?.handlePlatformBridgeEvent({
+        agentId: 'exec-cto',
+        action: 'APPROVAL_REQUEST',
+        sourceApp: 'github-mcp',
+        title: localItem.title,
+      });
+    }
+  };
+
+  const handleApprovalDecision = async (item: PendingApprovalItem, kind: 'approve' | 'reject') => {
+    const tenantId = pack.tenant.tenantId || 'invtry-hq';
+    setApprovals((prev) => prev.filter((a) => a.id !== item.id));
+    try {
+      await fetch(`/api/office-platform/v1/tenants/${encodeURIComponent(tenantId)}/commands`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ kind, approvalId: item.id, agentId: item.agentId }),
+      });
+    } catch {
+      // local fallback visual feedback
+      ctrlRef.current?.handlePlatformBridgeEvent({
+        agentId: item.agentId,
+        action: kind === 'approve' ? 'WORKING' : 'COMPLETE',
+        sourceApp: 'human-command',
+        title: kind === 'approve' ? `승인 확인! "${item.title}" 즉시 실행합니다.` : `"${item.title}" 반려 확인했습니다.`,
+      });
+    }
+  };
 
   const isNoir = solarHour >= 18.2 || solarHour < 6.2;
 
@@ -222,27 +359,31 @@ export const ExecSuiteSlicePage: React.FC = () => {
               background: isNoir ? '#FFFFFF' : '#18181B',
               color: isNoir ? '#18181B' : '#FFFFFF',
               fontWeight: 800,
-              fontSize: 11,
+              fontSize: 10.5,
               display: 'inline-flex',
               alignItems: 'center',
               justifyContent: 'center',
             }}
           >
-            iN
+            {pack.tenant.brandName.slice(0, 2)}
           </span>
-          <strong style={{ fontSize: 13.5, letterSpacing: '-0.02em' }}>임원실 자율 AI 스튜디오</strong>
+          <strong style={{ fontSize: 13.5, letterSpacing: '-0.02em' }}>
+            {pack.tenant.brandName} · {pack.tenant.taglineKo}
+          </strong>
           <span
             style={{
               fontSize: 11,
               padding: '2px 8px',
               borderRadius: 999,
               background: isNoir ? 'rgba(255,255,255,0.08)' : 'rgba(24,24,27,0.07)',
-              color: snapshot?.doorOpen ? '#4ADE80' : isNoir ? '#D4D4D8' : '#3F3F46',
+              color: snapshot?.doorOpen || bridgeConnected ? '#4ADE80' : isNoir ? '#D4D4D8' : '#3F3F46',
               fontWeight: 600,
               fontVariantNumeric: 'tabular-nums',
             }}
           >
-            {snapshot?.doorOpen ? '● 자동문 열림' : `${hourDisplay} · ${liveWeatherBadge}`}
+            {snapshot?.doorOpen
+              ? '● 자동문 열림'
+              : `${bridgeConnected ? '● MCP/SSE ' : ''}${hourDisplay} · ${liveWeatherBadge}`}
           </span>
         </div>
 
@@ -340,6 +481,21 @@ export const ExecSuiteSlicePage: React.FC = () => {
           >
             동선
           </button>
+
+          <a
+            href="/office-studio/"
+            style={{
+              padding: '4.5px 9.5px',
+              borderRadius: 999,
+              border: '1px solid rgba(255,255,255,0.2)',
+              color: 'inherit',
+              textDecoration: 'none',
+              fontSize: 11,
+              fontWeight: 600,
+            }}
+          >
+            납품 에디터 ↗
+          </a>
         </div>
       </header>
 
@@ -349,6 +505,71 @@ export const ExecSuiteSlicePage: React.FC = () => {
           ref={canvasRef}
           style={{ width: '100%', height: '100%', display: 'block', cursor: 'grab', touchAction: 'none' }}
         />
+
+        {/* Real-Time Bi-Directional MCP/Webhook Human Approval Card */}
+        {approvals.length > 0 && (
+          <aside
+            data-testid="slice-approval-card"
+            style={{
+              position: 'absolute',
+              bottom: 16,
+              right: 16,
+              width: 292,
+              padding: 13,
+              borderRadius: 14,
+              background: isNoir ? 'rgba(18, 20, 25, 0.95)' : 'rgba(255, 255, 255, 0.96)',
+              border: '1px solid rgba(214, 184, 137, 0.65)',
+              backdropFilter: 'blur(12px)',
+              boxShadow: '0 14px 36px rgba(0,0,0,0.34)',
+              zIndex: 18,
+            }}
+          >
+            <div style={{ fontSize: 10.5, fontWeight: 700, color: '#D6B889', marginBottom: 4 }}>
+              ● 외부 AI 승인 요청 ({approvals[0].sourceApp})
+            </div>
+            <div style={{ fontSize: 13, fontWeight: 700, lineHeight: 1.35 }}>{approvals[0].title}</div>
+            {approvals[0].summary && (
+              <div style={{ fontSize: 11.5, opacity: 0.78, marginTop: 5, lineHeight: 1.4 }}>{approvals[0].summary}</div>
+            )}
+            <div style={{ display: 'flex', gap: 7, marginTop: 11 }}>
+              <button
+                type="button"
+                data-testid="slice-approve-btn"
+                onClick={() => void handleApprovalDecision(approvals[0], 'approve')}
+                style={{
+                  flex: 1,
+                  padding: '6.5px 10px',
+                  borderRadius: 9,
+                  border: 'none',
+                  background: '#4ADE80',
+                  color: '#0E0F12',
+                  fontSize: 12,
+                  fontWeight: 700,
+                  cursor: 'pointer',
+                }}
+              >
+                승인 · 즉시 실행
+              </button>
+              <button
+                type="button"
+                data-testid="slice-reject-btn"
+                onClick={() => void handleApprovalDecision(approvals[0], 'reject')}
+                style={{
+                  padding: '6.5px 12px',
+                  borderRadius: 9,
+                  border: isNoir ? '1px solid rgba(255,255,255,0.2)' : '1px solid rgba(24,24,27,0.2)',
+                  background: 'transparent',
+                  color: 'inherit',
+                  fontSize: 12,
+                  fontWeight: 600,
+                  cursor: 'pointer',
+                }}
+              >
+                반려
+              </button>
+            </div>
+          </aside>
+        )}
 
         {/* Selected Executive Compact Inspector */}
         {selectedLive && (
@@ -437,7 +658,7 @@ export const ExecSuiteSlicePage: React.FC = () => {
             }}
           >
             <div style={{ fontSize: 11.5, fontWeight: 700, marginBottom: 8, opacity: 0.85 }}>
-              실시간 자율 판단 로그 (Utility AI)
+              실시간 자율 판단 & 외부 연동 로그
             </div>
             <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
               {snapshot.logs.map((entry) => (
@@ -460,7 +681,7 @@ export const ExecSuiteSlicePage: React.FC = () => {
         )}
       </main>
 
-      {/* Bottom Environment (Solar / Weather) + App Event Trigger Dock */}
+      {/* Bottom Environment (Solar / Weather) + App Event & MCP Bridge Trigger Dock */}
       <footer
         style={{
           display: 'flex',
@@ -472,7 +693,6 @@ export const ExecSuiteSlicePage: React.FC = () => {
           zIndex: 20,
         }}
       >
-        {/* Row 1: Solar Time Slider + Weather Selector */}
         <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 8, flexWrap: 'wrap' }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: 5, flexWrap: 'wrap', justifyContent: 'center' }}>
             {TIME_PRESETS.map((tp) => (
@@ -534,7 +754,6 @@ export const ExecSuiteSlicePage: React.FC = () => {
           </div>
         </div>
 
-        {/* Row 2: Live App Event Triggers */}
         <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 6, flexWrap: 'wrap' }}>
           {APP_EVENTS.map((ev) => (
             <button
@@ -556,6 +775,23 @@ export const ExecSuiteSlicePage: React.FC = () => {
               {ev.label}
             </button>
           ))}
+          <button
+            type="button"
+            data-testid="slice-event-mcp-approval"
+            onClick={() => void handleTriggerLiveMcpApproval()}
+            style={{
+              padding: '5px 11px',
+              borderRadius: 999,
+              border: '1px solid rgba(74, 222, 128, 0.55)',
+              background: 'rgba(74, 222, 128, 0.14)',
+              color: isNoir ? '#86EFAC' : '#166534',
+              fontSize: 11.5,
+              fontWeight: 700,
+              cursor: 'pointer',
+            }}
+          >
+            외부 MCP 승인 요청 테스트
+          </button>
         </div>
       </footer>
     </div>
