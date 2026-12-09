@@ -1,12 +1,7 @@
 /**
- * Executive Triumvirate 1-Room Vertical Slice — Pre-Rendered 2D Scene Geometry,
- * Walkmask Navigation Grid, Depth Occlusion Layers & Pixel-Locked Door Patch Spec.
- *
- * Architecture: AAA Pre-Rendered 2D Isometric Engine (Disco Elysium / Baldur's Gate pattern)
- * paired with pixel-locked Nano Banana 3 image-to-image state diffs.
- * - Zero floating furniture stickers (all 3 desks, chairs, laptops, espresso bar, shadows baked in)
- * - Zero procedural rectangle doors (pixel-locked OPEN door delta patch + emerald LED)
- * - Exact polygon walkmask + A* pathfinding (0% desk/wall/window clipping guaranteed)
+ * Executive Triumvirate 1-Room Vertical Slice (Phase 2) — Pre-Rendered 2D Scene Geometry,
+ * Window Weather Clipping Polygon, Pixel-Locked Curtain / Logo Light / Per-Desk State Patches,
+ * Walkmask Navigation Grid, Depth Occlusion Layers & Bespoke Laptop Profiles.
  */
 
 export const EXEC_SUITE_W = 1344;
@@ -24,18 +19,88 @@ export interface UVRect {
   readonly v2: number;
 }
 
-/** Exact pixel-locked Open Door bounding box (verified via pixel diff) */
-export const EXEC_DOOR_PATCH_UV: UVRect = {
-  u1: 0.312,
-  v1: 0.572,
-  u2: 0.386,
-  v2: 0.838,
+export type ExecId = 'exec-ceo' | 'exec-aro' | 'exec-cto';
+export type DeskId = 'ceo' | 'aro' | 'cto';
+export type DeskVisualState = 'clean' | 'busy' | 'nolaptop';
+
+/** Exact pixel-locked patch rectangles (verified against generated NB3 twins) */
+export const EXEC_DOOR_PATCH_UV: UVRect = { u1: 0.312, v1: 0.572, u2: 0.386, v2: 0.838 };
+export const EXEC_CURTAIN_PATCH_UV: UVRect = { u1: 0.218, v1: 0.100, u2: 0.506, v2: 0.575 };
+export const EXEC_LOGO_LIGHT_UV: UVRect = { u1: 0.525, v1: 0.165, u2: 0.695, v2: 0.415 };
+
+export const EXEC_DESK_PATCH_UVS: Record<DeskId, UVRect> = {
+  ceo: { u1: 0.468, v1: 0.365, u2: 0.618, v2: 0.562 },
+  aro: { u1: 0.348, v1: 0.452, u2: 0.492, v2: 0.648 },
+  cto: { u1: 0.506, v1: 0.556, u2: 0.656, v2: 0.762 },
+};
+
+/** Exact 4-pane panoramic window glass polygon for strictly outside-only weather rendering */
+export const SUITE_WINDOW_GLASS_POLY: readonly UVPoint[] = [
+  { u: 0.242, v: 0.366 },
+  { u: 0.466, v: 0.132 },
+  { u: 0.466, v: 0.365 },
+  { u: 0.242, v: 0.562 },
+];
+
+/** Exact 4-corner quads for 1:1 live laptop & dual-monitor screen glow animation */
+export interface ScreenQuadSpec {
+  readonly deskId: DeskId;
+  readonly kind: 'laptop' | 'external-monitor';
+  readonly quad: readonly [UVPoint, UVPoint, UVPoint, UVPoint];
+  readonly accentRgb: string;
+}
+
+export const EXEC_SCREEN_QUADS: readonly ScreenQuadSpec[] = [
+  // Mirror's Starlight Ivory laptop screen
+  {
+    deskId: 'aro',
+    kind: 'laptop',
+    quad: [
+      { u: 0.414, v: 0.481 },
+      { u: 0.436, v: 0.496 },
+      { u: 0.431, v: 0.519 },
+      { u: 0.410, v: 0.503 },
+    ],
+    accentRgb: '226, 238, 255',
+  },
+  // Forge's Space-Black 16" Pro laptop screen
+  {
+    deskId: 'cto',
+    kind: 'laptop',
+    quad: [
+      { u: 0.562, v: 0.617 },
+      { u: 0.582, v: 0.602 },
+      { u: 0.586, v: 0.627 },
+      { u: 0.566, v: 0.642 },
+    ],
+    accentRgb: '125, 211, 252',
+  },
+  // Forge's 27" Standing External Dual Monitor
+  {
+    deskId: 'cto',
+    kind: 'external-monitor',
+    quad: [
+      { u: 0.585, v: 0.573 },
+      { u: 0.620, v: 0.566 },
+      { u: 0.620, v: 0.600 },
+      { u: 0.585, v: 0.607 },
+    ],
+    accentRgb: '96, 165, 250',
+  },
+];
+
+/** Subtle desk coffee mug steam anchor per executive when `hasCoffeeOnDesk` is true */
+export const EXEC_DESK_COFFEE_STEAM_UV: Record<DeskId, UVPoint> = {
+  ceo: { u: 0.522, v: 0.402 },
+  aro: { u: 0.460, v: 0.532 },
+  cto: { u: 0.550, v: 0.635 },
 };
 
 export const EXEC_DOOR_THRESHOLD_UV: UVPoint = { u: 0.352, v: 0.738 };
 export const EXEC_OUTSIDE_LANDING_UV: UVPoint = { u: 0.304, v: 0.782 };
 export const EXEC_INSIDE_FOYER_UV: UVPoint = { u: 0.402, v: 0.708 };
 export const EXEC_ESPRESSO_SPOT_UV: UVPoint = { u: 0.678, v: 0.592 };
+export const EXEC_WINDOW_CURTAIN_SPOT_UV: UVPoint = { u: 0.398, v: 0.486 };
 
 export const EXEC_HUDDLE_SPOTS: readonly UVPoint[] = [
   { u: 0.500, v: 0.562 },
@@ -44,19 +109,22 @@ export const EXEC_HUDDLE_SPOTS: readonly UVPoint[] = [
 ];
 
 export interface ExecActorBlueprint {
-  readonly id: 'exec-ceo' | 'exec-aro' | 'exec-cto';
+  readonly id: ExecId;
+  readonly deskId: DeskId;
   readonly spriteKey: 'anchor' | 'mirror' | 'forge';
   readonly name: string;
   readonly nickname: string;
   readonly roleKo: string;
   readonly roleEn: string;
+  readonly laptopModelKo: string;
+  readonly hasDualMonitor: boolean;
   readonly portraitSrc: string;
   /** Visually calibrated floor-anchor UV while seated in the baked chair */
   readonly seatUV: UVPoint;
   /** Walkable point right next to the chair for smooth stand-up / sit-down */
   readonly standUV: UVPoint;
-  readonly seatedSpriteSuffix: '-seated' | '-seated-back';
-  readonly seatedFlipX: boolean;
+  /** Walkable visitor spot when a colleague stops by for a 1:1 chat */
+  readonly visitUV: UVPoint;
   /** Height as a fraction of EXEC_SUITE_H (calibrated to baked desk/door scale) */
   readonly heightRatio: number;
   readonly defaultStatusKo: string;
@@ -65,46 +133,52 @@ export interface ExecActorBlueprint {
 export const EXEC_TRIUMVIRATE_BLUEPRINTS: readonly ExecActorBlueprint[] = [
   {
     id: 'exec-ceo',
+    deskId: 'ceo',
     spriteKey: 'anchor',
     name: 'Julian Vance',
     nickname: 'Anchor',
     roleKo: '최고경영자 (CEO)',
     roleEn: 'Chief Executive Officer',
+    laptopModelKo: '샴페인 실버 13" 울트라북',
+    hasDualMonitor: false,
     portraitSrc: '/assets/dev-hq/portraits/clay/anchor.webp?v=7',
-    seatUV: { u: 0.565, v: 0.468 },
+    seatUV: { u: 0.564, v: 0.468 },
     standUV: { u: 0.612, v: 0.528 },
-    seatedSpriteSuffix: '-seated',
-    seatedFlipX: false,
+    visitUV: { u: 0.556, v: 0.576 },
     heightRatio: 0.132,
     defaultStatusKo: '전사 전략 및 의장님 앱 연동 현황 검토 중',
   },
   {
     id: 'exec-aro',
+    deskId: 'aro',
     spriteKey: 'mirror',
     name: 'Claire Seo',
     nickname: 'Mirror',
     roleKo: '최고감사·인사책임자 (ARO)',
     roleEn: 'Chief Audit & Resource Officer',
+    laptopModelKo: '스타라이트 화이트 14" 슬림북',
+    hasDualMonitor: false,
     portraitSrc: '/assets/dev-hq/portraits/clay/mirror.webp?v=7',
-    seatUV: { u: 0.400, v: 0.614 },
+    seatUV: { u: 0.398, v: 0.612 },
     standUV: { u: 0.434, v: 0.658 },
-    seatedSpriteSuffix: '-seated-back',
-    seatedFlipX: true,
+    visitUV: { u: 0.478, v: 0.612 },
     heightRatio: 0.135,
     defaultStatusKo: '실시간 품질 게이트 및 독립 감사 모니터링 중',
   },
   {
     id: 'exec-cto',
+    deskId: 'cto',
     spriteKey: 'forge',
     name: 'Marcus Han',
     nickname: 'Forge',
     roleKo: '최고기술·제품책임자 (CTO)',
     roleEn: 'Chief Technology Officer',
+    laptopModelKo: '스페이스 블랙 16" 프로 + 27" 듀얼모니터',
+    hasDualMonitor: true,
     portraitSrc: '/assets/dev-hq/portraits/clay/forge.webp?v=7',
     seatUV: { u: 0.598, v: 0.728 },
     standUV: { u: 0.638, v: 0.692 },
-    seatedSpriteSuffix: '-seated-back',
-    seatedFlipX: false,
+    visitUV: { u: 0.532, v: 0.618 },
     heightRatio: 0.138,
     defaultStatusKo: 'GitHub PR · 빌드 파이프라인 실시간 추적 중',
   },
@@ -132,7 +206,7 @@ export const SUITE_INTERIOR_FLOOR_POLY: readonly UVPoint[] = [
   { u: 0.675, v: 0.505 },
   { u: 0.752, v: 0.648 },
   { u: 0.502, v: 0.838 },
-  { u: 0.312, v: 0.605 },
+  { u: 0.285, v: 0.562 },
 ];
 
 /** Narrow corridor strip connecting interior foyer -> open automatic sliding door -> exterior landing */
@@ -254,7 +328,6 @@ function hasLineOfSight(grid: WalkmaskNavGrid, a: UVPoint, b: UVPoint): boolean 
 
 /**
  * A* pathfinder with string-pulling line-of-sight smoothing strictly inside the baked Walkmask.
- * Guarantees 0% desk/wall/window clipping and natural straight/diagonal human trajectories!
  */
 export function findWalkmaskPath(grid: WalkmaskNavGrid, from: UVPoint, to: UVPoint): UVPoint[] {
   const [sc, sr] = nearestWalkableCell(grid, from.u, from.v);
@@ -307,7 +380,6 @@ export function findWalkmaskPath(grid: WalkmaskNavGrid, from: UVPoint, to: UVPoi
       if (nc < 0 || nc >= grid.cols || nr < 0 || nr >= grid.rows) continue;
       const nIdx = nr * grid.cols + nc;
       if (closed[nIdx] || grid.cells[nIdx] === 0) continue;
-      // Prevent corner-cutting diagonally through blocked edges
       if (dc !== 0 && dr !== 0) {
         if (grid.cells[cr * grid.cols + nc] === 0 || grid.cells[nr * grid.cols + cc] === 0) continue;
       }
@@ -335,7 +407,6 @@ export function findWalkmaskPath(grid: WalkmaskNavGrid, from: UVPoint, to: UVPoi
   raw[0] = from;
   raw[raw.length - 1] = to;
 
-  // String-pulling LOS smoothing so trajectories are clean & human-like
   const smoothed: UVPoint[] = [raw[0]];
   let anchor = 0;
   while (anchor < raw.length - 1) {
