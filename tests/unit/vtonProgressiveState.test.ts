@@ -122,7 +122,7 @@ test('computeScrollbarLightingState advances contiguously and NEVER falsely ligh
   assert.equal(allReady.readyTicks[180], true);
 });
 
-test('Server model chain prioritizes nano-banana-2.1 by default for high-res 4x2 sheets and falls back to flash-lite', async () => {
+test('Server model chain prioritizes nano-banana-3 by default for high-res 4x2 sheets and falls back safely', async () => {
   const { resolveTurnaroundSheetImageSize, buildGeminiTryOnPrompt, buildServerBagPositionGuidePngPart } =
     await import('../../server/vtonService.js');
   const prev = process.env.GEMINI_VTON_MODEL;
@@ -131,17 +131,21 @@ test('Server model chain prioritizes nano-banana-2.1 by default for high-res 4x2
   delete process.env.GEMINI_VTON_SHEET_IMAGE_SIZE;
   try {
     const chain = resolveGeminiModelChain();
-    assert.equal(chain[0], 'gemini-nano-banana-2.1');
-    assert.equal(chain[1], 'gemini-3.1-flash-lite-image');
+    assert.equal(chain[0], 'gemini-nano-banana-3');
+    assert.equal(chain[1], 'gemini-nano-banana-2.1');
+    assert.equal(chain[2], 'gemini-3.1-flash-lite-image');
 
     const fallbackChain = resolveGeminiModelChain({ preferFallbackModel: true });
     assert.equal(fallbackChain[0], 'gemini-3.1-flash-lite-image');
-    assert.equal(fallbackChain[1], 'gemini-nano-banana-2.1');
+    assert.equal(fallbackChain[1], 'gemini-nano-banana-3');
+    assert.equal(fallbackChain[2], 'gemini-nano-banana-2.1');
 
-    // High-res 2K default for 8-angle 4x2 sheets (configurable to 4K via env)
+    // High-res 2K default for 8-angle 4x2 sheets (configurable to 4K / 8K via env)
     assert.equal(resolveTurnaroundSheetImageSize(), '2K');
     process.env.GEMINI_VTON_SHEET_IMAGE_SIZE = '4K';
     assert.equal(resolveTurnaroundSheetImageSize(), '4K');
+    process.env.GEMINI_VTON_SHEET_IMAGE_SIZE = '8K';
+    assert.equal(resolveTurnaroundSheetImageSize(), '8K');
 
     // Default turnaround sheet prompt locks 8-angle 4x2 4:3 full-body grid (0°..315°)
     const prompt4x2 = buildGeminiTryOnPrompt({
@@ -983,39 +987,17 @@ test('single-angle bag synthesis uses text-only spatial lock and never attaches 
   assert.ok(!prompt.includes('amber highlight zone'));
 });
 
-test('Premium subscribers synthesize 360° in a single 4x2 call while Free/demo users stay front-only first', () => {
-  // Premium, Pro, snake_case subscription_tier, and Admin go straight to single-shot 360°
-  for (const premiumUser of [
-    { id: 101, role: 'member', subscriptionTier: 'premium', isPremium: true },
-    { id: 102, role: 'member', subscriptionTier: 'pro' },
-    { id: 103, role: 'member', subscription_tier: 'premium' },
-    { id: 1, role: 'admin', subscriptionTier: 'free' },
-  ]) {
-    const strategy = resolveInitialVtonSynthesisStrategy({
-      user: premiumUser,
-      isDemoAccount: false,
-      demoShowcaseEnabled: false,
-    });
-    assert.deepEqual(strategy, {
-      turnaroundSheet: true,
-      frontOnlyFastMode: false,
-      turnaroundLayout: 'turnaround_4x2',
-      singleShot360: true,
-      allowFrontFallbackOnPremiumDenied: true,
-    });
-  }
-
-  // Free members, guests, demo accounts, and active demo showcase keep fast 0° front-only mode
+test('All accounts synthesize full 8-angle 360° in a single 4x2 call (single-front 0° mode retired)', () => {
+  // Premium, Pro, Admin, Free, guest, and demo callers all resolve to unified single-shot 4x2 360°
   for (const params of [
+    { user: { id: 101, role: 'member', subscriptionTier: 'premium', isPremium: true } },
+    { user: { id: 102, role: 'member', subscriptionTier: 'pro' } },
+    { user: { id: 103, role: 'member', subscription_tier: 'premium' } },
+    { user: { id: 1, role: 'admin', subscriptionTier: 'free' } },
     { user: { id: 201, role: 'member', subscriptionTier: 'free', isPremium: false } },
     { user: { id: 202, role: 'member' } },
     { user: null },
-    { user: { id: 2, role: 'site_demo', isSiteDemo: true, isPremium: true } },
-    { user: { id: 3, role: 'member', isSampleDemo: true, isPremium: true } },
-    {
-      user: { id: 101, role: 'member', subscriptionTier: 'premium', isPremium: true },
-      isDemoAccount: true,
-    },
+    { user: { id: 2, role: 'site_demo', isSiteDemo: true, isPremium: true }, isDemoAccount: true },
     {
       user: { id: 101, role: 'member', subscriptionTier: 'premium', isPremium: true },
       demoShowcaseEnabled: true,
@@ -1023,11 +1005,9 @@ test('Premium subscribers synthesize 360° in a single 4x2 call while Free/demo 
   ]) {
     const strategy = resolveInitialVtonSynthesisStrategy(params);
     assert.deepEqual(strategy, {
-      turnaroundSheet: false,
-      frontOnlyFastMode: true,
+      turnaroundSheet: true,
       turnaroundLayout: 'turnaround_4x2',
-      singleShot360: false,
-      allowFrontFallbackOnPremiumDenied: false,
+      singleShot360: true,
     });
   }
 
@@ -1040,7 +1020,7 @@ test('Premium subscribers synthesize 360° in a single 4x2 call while Free/demo 
     false
   );
 
-  // Verify Studio2DFittingViewer & progressiveSynthesis orchestrator wire single-shot 360° + stale-403 fallback
+  // Verify Studio2DFittingViewer & progressiveSynthesis orchestrator wire unified single-shot 360°
   const repoRoot = process.cwd();
   const studioSrc = fs.readFileSync(
     path.join(repoRoot, 'src/components/Studio2DFittingViewer.jsx'),
@@ -1048,11 +1028,8 @@ test('Premium subscribers synthesize 360° in a single 4x2 call while Free/demo 
   );
   assert.match(studioSrc, /resolveInitialVtonSynthesisStrategy/);
   assert.match(studioSrc, /turnaroundSheet:\s*synthStrategy\.turnaroundSheet/);
-  assert.match(studioSrc, /frontOnlyFastMode:\s*synthStrategy\.frontOnlyFastMode/);
-  assert.match(
-    studioSrc,
-    /allowFrontFallbackOnPremiumDenied:\s*synthStrategy\.allowFrontFallbackOnPremiumDenied/
-  );
+  assert.doesNotMatch(studioSrc, /frontOnlyFastMode/);
+  assert.doesNotMatch(studioSrc, /onRequestPremiumFeature\('turnaround_360'/);
   assert.match(studioSrc, /singleShot360:\s*initialVtonStrategy\.singleShot360/);
   assert.match(studioSrc, /allowBackgroundResume:\s*false/);
 
@@ -1060,8 +1037,8 @@ test('Premium subscribers synthesize 360° in a single 4x2 call while Free/demo 
     path.join(repoRoot, 'src/services/vton2d/progressiveSynthesis.ts'),
     'utf8'
   );
-  assert.match(orchestratorSrc, /sheetOutcome\.reason !== 'premium_required_360'/);
-  assert.match(orchestratorSrc, /fellBackFromPremium360/);
+  assert.match(orchestratorSrc, /return await synthesizeProgressiveSingleShotSheet\(/);
+  assert.doesNotMatch(orchestratorSrc, /frontOnlyFastMode/);
 
   const serverCallSrc = fs.readFileSync(
     path.join(repoRoot, 'src/services/vton2d/progressiveSynthesisServer.ts'),

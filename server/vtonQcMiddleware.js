@@ -78,7 +78,7 @@ function paethPredictor(a, b, c) {
 
 const ALLOWED_QC_IMAGE_DATA_URL_RE =
   /^data:(image\/(?:png|jpeg|jpg|webp));base64,([A-Za-z0-9+/=\s]+)$/i;
-const MAX_QC_IMAGE_DATA_URL_CHARS = 14 * 1024 * 1024;
+const MAX_QC_IMAGE_DATA_URL_CHARS = 48 * 1024 * 1024;
 
 /**
  * Parses a base64 raster `data:image/(png|jpeg|webp);base64,...` URI into `{ mimeType, buffer }`.
@@ -549,7 +549,9 @@ export function validateSynthesizedVtonPayload(result) {
     };
   }
 
-  const studioBackdropHex = result.studioBackdropHex || null;
+  const isNativeAlpha = Boolean(result.nativeAlpha);
+  const studioBackdropHex = isNativeAlpha ? null : result.studioBackdropHex || null;
+  const cutoutOpts = isNativeAlpha ? { nativeAlpha: true } : undefined;
   const isTurnaround =
     result.layout === 'turnaround_4x2' ||
     result.layout === 'turnaround_3x2' ||
@@ -590,7 +592,7 @@ export function validateSynthesizedVtonPayload(result) {
         };
       }
       const panelData = new Uint8ClampedArray(decoded.rgba);
-      cutoutStudioBackdropToRgba(panelData, decoded.width, decoded.height);
+      cutoutStudioBackdropToRgba(panelData, decoded.width, decoded.height, cutoutOpts);
       scrubCutoutArtifactsInBuffer(panelData, decoded.width, decoded.height);
       metricsByAngle[angle] = inspectPixelSliceQc(panelData, decoded.width, decoded.height, {
         studioBackdropHex,
@@ -681,7 +683,7 @@ export function validateSynthesizedVtonPayload(result) {
     for (const [angleStr, panel] of Object.entries(slicedPanels)) {
       const angle = Number(angleStr);
       const panelData = new Uint8ClampedArray(panel.rgba);
-      cutoutStudioBackdropToRgba(panelData, panel.width, panel.height);
+      cutoutStudioBackdropToRgba(panelData, panel.width, panel.height, cutoutOpts);
       scrubCutoutArtifactsInBuffer(panelData, panel.width, panel.height);
       metricsByAngle[angle] = inspectPixelSliceQc(panelData, panel.width, panel.height, {
         studioBackdropHex,
@@ -700,7 +702,7 @@ export function validateSynthesizedVtonPayload(result) {
   }
 
   const singleData = new Uint8ClampedArray(decoded.rgba);
-  cutoutStudioBackdropToRgba(singleData, decoded.width, decoded.height);
+  cutoutStudioBackdropToRgba(singleData, decoded.width, decoded.height, cutoutOpts);
   scrubCutoutArtifactsInBuffer(singleData, decoded.width, decoded.height);
   const singleMetrics = inspectPixelSliceQc(singleData, decoded.width, decoded.height, {
     studioBackdropHex,
@@ -1657,7 +1659,7 @@ export function createVtonQcMiddleware({
         return next();
       }
 
-      // Cost-safe single-shot 4x2 Nano Banana 2.1 sheet: return the generated 8-panel sheet
+      // Cost-safe single-shot 4x2 Nano Banana 3 sheet: return the generated 8-panel sheet
       // directly so the client slices all 8 angles locally at $0 extra API cost instead of triggering
       // paid retries or single-angle rescue calls.
       if (isSingleShot4x2Sheet && effectiveAttemptLimit === 1 && lastResult?.compositeImageUrl) {
@@ -1777,7 +1779,12 @@ export function createVtonQcMiddleware({
                 const cell0 = panels?.[0];
                 if (cell0) {
                   const cell0Data = new Uint8ClampedArray(cell0.rgba);
-                  cutoutStudioBackdropToRgba(cell0Data, cell0.width, cell0.height);
+                  cutoutStudioBackdropToRgba(
+                    cell0Data,
+                    cell0.width,
+                    cell0.height,
+                    lastResult?.nativeAlpha ? { nativeAlpha: true } : undefined
+                  );
                   scrubCutoutArtifactsInBuffer(cell0Data, cell0.width, cell0.height);
                   positiveOnlyImageUrl = encodeRgbaToPngDataUrl(
                     cell0.width,

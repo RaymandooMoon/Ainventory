@@ -282,8 +282,8 @@ export default function ProSubscriptionModal({
       const msg = confirmRes?.sandbox
         ? tx(
             lang,
-            'iNVTRY Pro 테스트 결제가 완료되어 360° 피팅과 월 60회 한도가 열렸어요.',
-            'iNVTRY Pro sandbox checkout complete. 360° try-on and 60 monthly credits unlocked.'
+            'iNVTRY Pro 테스트 결제가 완료되어 월 60회 피팅 한도가 열렸어요.',
+            'iNVTRY Pro sandbox checkout complete. 60 monthly try-on credits unlocked.'
           )
         : tx(
             lang,
@@ -520,7 +520,7 @@ export default function ProSubscriptionModal({
             <ul className="pro-plan-list">
               <li>
                 <Check size={14} aria-hidden="true" />
-                <span>{tx(lang, '정면 가상 피팅 일 3회', '3 front try-ons / day')}</span>
+                <span>{tx(lang, '360° 8각도 피팅 일 3회', '3 360° try-ons / day')}</span>
               </li>
               <li>
                 <Check size={14} aria-hidden="true" />

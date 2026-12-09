@@ -794,13 +794,13 @@ describe('Google OAuth 2.0 / OIDC (PKCE + ID Token + Account Linking) API Integr
     assert.equal(cleanupBody.removedCount, 6);
     assert.equal(cleanupBody.user.starterCapsuleCount, 0);
 
-    // 8. 360° turnaround requires Premium -> 403 PREMIUM_REQUIRED_360 for free users,
-    // and CBT free upgrade (POST /api/auth/cbt-upgrade-premium) unlocks it idempotently
+    // 8. 360° turnaround is now the default unified VTON mode (never blocked by 403 for free users),
+    // and CBT free upgrade (POST /api/auth/cbt-upgrade-premium) upgrades to premium idempotently
     assert.equal(cleanupBody.user.subscriptionTier, 'free');
     assert.equal(cleanupBody.user.isPremium, false);
     assert.equal(cleanupBody.user.cbtFreeUpgradeAvailable, true);
 
-    const blocked360Res = await fetch(`${baseUrl}/api/vton/synthesize`, {
+    const free360Res = await fetch(`${baseUrl}/api/vton/synthesize`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', Cookie: sessionCookie },
       body: JSON.stringify({
@@ -809,10 +809,7 @@ describe('Google OAuth 2.0 / OIDC (PKCE + ID Token + Account Linking) API Integr
         slots: { top: { name: '화이트 셔츠', category: 'top', color_name: '화이트' } },
       }),
     });
-    assert.equal(blocked360Res.status, 403);
-    const blocked360Body = await blocked360Res.json();
-    assert.equal(blocked360Body.code, 'PREMIUM_REQUIRED_360');
-    assert.equal(blocked360Body.cbtFreeUpgradeAvailable, true);
+    assert.notEqual(free360Res.status, 403);
 
     const upgradeRes = await fetch(`${baseUrl}/api/auth/cbt-upgrade-premium`, {
       method: 'POST',
@@ -839,7 +836,7 @@ describe('Google OAuth 2.0 / OIDC (PKCE + ID Token + Account Linking) API Integr
     assert.equal(upgradeAgainBody.upgraded, false);
     assert.equal(upgradeAgainBody.alreadyPremium, true);
 
-    // After premium upgrade, 360° request is NO LONGER blocked by 403 PREMIUM_REQUIRED_360
+    // After premium upgrade, 360° request continues working cleanly
     const unlocked360Res = await fetch(`${baseUrl}/api/vton/synthesize`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', Cookie: sessionCookie },

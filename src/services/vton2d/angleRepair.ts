@@ -198,12 +198,16 @@ export async function repairSingleVtonAngle(
       };
     }
 
-    const angleStudioKeyHex = selectOptimalStudioKeyHex(
-      extractStudioKeyColorInputs(serializedSlots)
-    );
+    const isNativeAlpha = Boolean(json?.nativeAlpha);
+    const angleStudioKeyHex = isNativeAlpha
+      ? null
+      : selectOptimalStudioKeyHex(extractStudioKeyColorInputs(serializedSlots));
+    const cutoutOpts = isNativeAlpha
+      ? { nativeAlpha: true }
+      : { studioKeyHex: angleStudioKeyHex };
     const rawCut = await ensureTransparentCutout(
-      await removeModelBackgroundToPng(rawComposite, { studioKeyHex: angleStudioKeyHex }),
-      { studioKeyHex: angleStudioKeyHex }
+      await removeModelBackgroundToPng(rawComposite, cutoutOpts),
+      cutoutOpts
     );
     if (request.signal?.aborted) {
       return { ok: false, angleDeg: targetAngle, imageUrl: null, model: null, reason: 'aborted' };
@@ -215,7 +219,7 @@ export async function repairSingleVtonAngle(
     }
     await normalizeTurnaroundDataUrlsToFloorBaseline(alignMap);
     const finalUrl = alignMap[targetAngle] || rawCut;
-    const modelName = String(json?.model || 'gemini-nano-banana-2.1');
+    const modelName = String(json?.model || 'gemini-nano-banana-3');
     const entryCacheKey = buildAiVtonCacheKey({
       avatarConfigHash: profile.avatarConfigHash,
       outfitComboId,

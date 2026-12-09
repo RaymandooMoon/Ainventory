@@ -78,9 +78,8 @@ describe('Premium Features Catalog & CBT Free Upgrade Access Gate', () => {
     assert.equal(hasStrictPremiumAccess({ id: 1, role: 'admin', subscriptionTier: 'free' }), true);
   });
 
-  it('defines complete KO/EN copy for all 9 premium feature keys and falls back to general', () => {
+  it('defines complete KO/EN copy for all 8 premium feature keys and falls back to general', () => {
     assert.deepEqual([...PREMIUM_FEATURE_KEYS], [
-      'turnaround_360',
       'place_backdrop',
       'original_hd',
       'smart_care',

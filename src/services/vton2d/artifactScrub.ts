@@ -86,6 +86,8 @@ export function eraseSheetGridDividerLinesInBuffer(
   const rSamples: number[] = [];
   const gSamples: number[] = [];
   const bSamples: number[] = [];
+  let transparentSamples = 0;
+  let totalSamples = 0;
   const sampleYs = [4, Math.floor(h * 0.25), Math.floor(h * 0.75), h - 5];
   const sampleXs = [
     Math.floor(w * 0.06),
@@ -98,14 +100,17 @@ export function eraseSheetGridDividerLinesInBuffer(
     for (const sx of sampleXs) {
       if (sx < 0 || sx >= w) continue;
       const idx = (sy * w + sx) * 4;
-      if (data[idx + 3] >= 180) {
+      totalSamples += 1;
+      if (data[idx + 3] < 40) {
+        transparentSamples += 1;
+      } else if (data[idx + 3] >= 180) {
         rSamples.push(data[idx]);
         gSamples.push(data[idx + 1]);
         bSamples.push(data[idx + 2]);
       }
     }
   }
-  if (rSamples.length === 0) return;
+  if (rSamples.length === 0 || (totalSamples > 0 && transparentSamples * 2 >= totalSamples)) return;
   rSamples.sort((a, b) => a - b);
   gSamples.sort((a, b) => a - b);
   bSamples.sort((a, b) => a - b);

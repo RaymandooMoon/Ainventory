@@ -8,9 +8,24 @@ export interface HorizontalSpan {
   x1: number;
 }
 
+function isRowEdgeTransparent(
+  data: Uint8ClampedArray,
+  rowOff: number,
+  edgeXs: number[]
+): boolean {
+  let transparentCount = 0;
+  for (const ex of edgeXs) {
+    const idx = rowOff + ex * 4;
+    if (data[idx + 3] < 40) {
+      transparentCount += 1;
+    }
+  }
+  return transparentCount * 2 >= edgeXs.length;
+}
+
 function estimateRowMedianEdgeBackdropRgb(
   data: Uint8ClampedArray,
-  w: number,
+  _w: number,
   rowOff: number,
   edgeXs: number[]
 ): [number, number, number] {
@@ -43,11 +58,18 @@ export function detectRowSubjectClustersInBuffer(
 
   for (let y = yStart; y < yEnd; y += 2) {
     const rowOff = y * w * 4;
-    const [bgR, bgG, bgB] = estimateRowMedianEdgeBackdropRgb(data, w, rowOff, edgeXs);
+    const rowTransparentEdge = isRowEdgeTransparent(data, rowOff, edgeXs);
+    const [bgR, bgG, bgB] = rowTransparentEdge
+      ? [0, 0, 0]
+      : estimateRowMedianEdgeBackdropRgb(data, w, rowOff, edgeXs);
 
     for (let x = 2; x < w - 2; x += 1) {
       const idx = rowOff + x * 4;
       if (data[idx + 3] < 40) continue;
+      if (rowTransparentEdge) {
+        colHits[x] += 1;
+        continue;
+      }
       const dr = data[idx] - bgR;
       const dg = data[idx + 1] - bgG;
       const db = data[idx + 2] - bgB;
@@ -114,11 +136,18 @@ export function detectRowHeadClustersInBuffer(
 
   for (let y = yStart; y < yEnd; y += 1) {
     const rowOff = y * w * 4;
-    const [bgR, bgG, bgB] = estimateRowMedianEdgeBackdropRgb(data, w, rowOff, edgeXs);
+    const rowTransparentEdge = isRowEdgeTransparent(data, rowOff, edgeXs);
+    const [bgR, bgG, bgB] = rowTransparentEdge
+      ? [0, 0, 0]
+      : estimateRowMedianEdgeBackdropRgb(data, w, rowOff, edgeXs);
 
     for (let x = 2; x < w - 2; x += 1) {
       const idx = rowOff + x * 4;
       if (data[idx + 3] < 40) continue;
+      if (rowTransparentEdge) {
+        colHits[x] += 1;
+        continue;
+      }
       const dr = data[idx] - bgR;
       const dg = data[idx + 1] - bgG;
       const db = data[idx + 2] - bgB;
@@ -189,11 +218,18 @@ export function measureRowCenterForegroundDensityInBuffer(
 
   for (let y = yStart; y < yEnd; y += 2) {
     const rowOff = y * w * 4;
-    const [bgR, bgG, bgB] = estimateRowMedianEdgeBackdropRgb(data, w, rowOff, edgeXs);
+    const rowTransparentEdge = isRowEdgeTransparent(data, rowOff, edgeXs);
+    const [bgR, bgG, bgB] = rowTransparentEdge
+      ? [0, 0, 0]
+      : estimateRowMedianEdgeBackdropRgb(data, w, rowOff, edgeXs);
     for (let x = xStart; x <= xEnd; x += 1) {
       totalPixels += 1;
       const idx = rowOff + x * 4;
       if (data[idx + 3] < 40) continue;
+      if (rowTransparentEdge) {
+        fgPixels += 1;
+        continue;
+      }
       const dr = data[idx] - bgR;
       const dg = data[idx + 1] - bgG;
       const db = data[idx + 2] - bgB;
@@ -300,11 +336,18 @@ export function resolveTurnaroundRowSplitYInBuffer(
 
   for (let y = yMin; y <= yMax; y += 1) {
     const rowOff = y * w * 4;
-    const [bgR, bgG, bgB] = estimateRowMedianEdgeBackdropRgb(sheetRgba, w, rowOff, edgeXs);
+    const rowTransparentEdge = isRowEdgeTransparent(sheetRgba, rowOff, edgeXs);
+    const [bgR, bgG, bgB] = rowTransparentEdge
+      ? [0, 0, 0]
+      : estimateRowMedianEdgeBackdropRgb(sheetRgba, w, rowOff, edgeXs);
     let fg = 0;
     for (let x = xMin; x <= xMax; x += 2) {
       const idx = rowOff + x * 4;
       if (sheetRgba[idx + 3] < 40) continue;
+      if (rowTransparentEdge) {
+        fg += 2;
+        continue;
+      }
       const dr = sheetRgba[idx] - bgR;
       const dg = sheetRgba[idx + 1] - bgG;
       const db = sheetRgba[idx + 2] - bgB;
