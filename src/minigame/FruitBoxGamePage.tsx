@@ -131,6 +131,10 @@ export default function FruitBoxGamePage({
   const dragTagRef = useRef<HTMLDivElement | null>(null);
   const hitFlashRef = useRef<HTMLDivElement | null>(null);
   const hitFlashRafRef = useRef<number>(0);
+  const megaCalloutRef = useRef<HTMLDivElement | null>(null);
+  const megaTitleRef = useRef<HTMLSpanElement | null>(null);
+  const megaSubRef = useRef<HTMLSpanElement | null>(null);
+  const megaCalloutRafRef = useRef<number>(0);
   const prefsRef = useRef<FruitBoxPreferences>(prefs);
   const gameStateRef = useRef<FruitBoxGameState>(gameState);
   const phaseRef = useRef<GamePhase>(phase);
@@ -171,6 +175,27 @@ export default function FruitBoxGamePage({
       }
     });
   }, []);
+
+  const triggerMegaCallout = useCallback(
+    (title: string, sub: string, tier: 'nice' | 'combo' | 'golden' | 'fever') => {
+      const box = megaCalloutRef.current;
+      if (!box) return;
+      if (megaTitleRef.current) megaTitleRef.current.textContent = title;
+      if (megaSubRef.current) megaSubRef.current.textContent = sub;
+      if (megaCalloutRafRef.current) {
+        window.cancelAnimationFrame(megaCalloutRafRef.current);
+        megaCalloutRafRef.current = 0;
+      }
+      box.className = 'mg-mega-callout';
+      megaCalloutRafRef.current = window.requestAnimationFrame(() => {
+        megaCalloutRafRef.current = 0;
+        if (megaCalloutRef.current) {
+          megaCalloutRef.current.className = `mg-mega-callout is-active is-${tier}`;
+        }
+      });
+    },
+    []
+  );
 
   const resetDragHud = useCallback(() => {
     const sumEl = sumPillRef.current;
@@ -245,6 +270,9 @@ export default function FruitBoxGamePage({
       unsubConn();
       if (hitFlashRafRef.current) {
         window.cancelAnimationFrame(hitFlashRafRef.current);
+      }
+      if (megaCalloutRafRef.current) {
+        window.cancelAnimationFrame(megaCalloutRafRef.current);
       }
     };
   }, []);
@@ -325,6 +353,9 @@ export default function FruitBoxGamePage({
       isUrgentRef.current = false;
       setIsUrgent(false);
       resetDragHud();
+      if (megaCalloutRef.current) {
+        megaCalloutRef.current.className = 'mg-mega-callout';
+      }
       dragRef.current = null;
       stageCtrlRef.current?.setSelection(null, [], 'idle');
       stageCtrlRef.current?.setHintIds([]);
@@ -371,6 +402,9 @@ export default function FruitBoxGamePage({
         energyFillRef.current.style.transform = 'scaleX(1)';
       }
       resetDragHud();
+      if (megaCalloutRef.current) {
+        megaCalloutRef.current.className = 'mg-mega-callout';
+      }
       setIsNewBest(false);
       setIsAllClearResult(false);
       setNoMoreMoves(false);
@@ -693,8 +727,38 @@ export default function FruitBoxGamePage({
       );
       if (result.goldenCount > 0) {
         triggerHitFlash('golden');
-      } else if (result.state.combo >= 2 || result.clearedCells.length >= 4) {
+        triggerMegaCallout(
+          result.state.combo >= 2 ? `GOLDEN ${result.state.combo}× COMBO!` : 'GOLDEN SLICE!',
+          `+${result.pointsAwarded} PTS · ${result.clearedCells.length} APPLES`,
+          'golden'
+        );
+      } else if (result.state.isFeverActive) {
+        triggerHitFlash('golden');
+        triggerMegaCallout(
+          `${result.state.combo}× FEVER SLICE!`,
+          `+${result.pointsAwarded} PTS · OVERDRIVE`,
+          'fever'
+        );
+      } else if (result.state.combo >= 2) {
         triggerHitFlash('burst');
+        const label =
+          result.state.combo >= 5
+            ? `${result.state.combo}× UNBELIEVABLE!`
+            : result.state.combo >= 3
+              ? `${result.state.combo}× SUPER COMBO!`
+              : `${result.state.combo}× COMBO!`;
+        triggerMegaCallout(
+          label,
+          `+${result.pointsAwarded} PTS · ${result.clearedCells.length} APPLES`,
+          'combo'
+        );
+      } else if (result.clearedCells.length >= 3) {
+        triggerHitFlash('burst');
+        triggerMegaCallout(
+          result.clearedCells.length >= 4 ? 'MEGA SLICE!' : 'NICE SLICE!',
+          `+${result.pointsAwarded} PTS · ${result.clearedCells.length} APPLES`,
+          'nice'
+        );
       }
       triggerMiniHaptic(result.goldenCount > 0 || result.state.combo >= 4 ? 'success' : 'light');
 
@@ -726,7 +790,7 @@ export default function FruitBoxGamePage({
         finishGame(result.state, true);
       }
     },
-    [finishGame, resetDragHud, spawnFloatingCallout, triggerHitFlash]
+    [finishGame, resetDragHud, spawnFloatingCallout, triggerHitFlash, triggerMegaCallout]
   );
 
   // Guard against stuck selection boxes if pointer releases outside browser or window blurs
@@ -1105,8 +1169,26 @@ export default function FruitBoxGamePage({
         {/* Floating live drag sum badge near cursor (imperatively positioned via GPU translate3d) */}
         <div ref={dragTagRef} aria-hidden="true" />
 
+        {/* Dynamic screen-edge Fever flame / plasma aura */}
+        <div
+          className={`mg-fever-aura ${
+            phase === 'playing' && (gameState.isFeverActive || gameState.combo >= 4)
+              ? 'is-blazing'
+              : phase === 'playing' && (gameState.combo >= 2 || gameState.feverMeter >= 0.25)
+                ? 'is-warm'
+                : ''
+          }`}
+          aria-hidden="true"
+        />
+
         {/* Imperative GPU perimeter burst flash on combos & golden clears */}
         <div ref={hitFlashRef} className="mg-hit-flash" aria-hidden="true" />
+
+        {/* Giant upper-center arcade combo / slice callout (zero React renders) */}
+        <div ref={megaCalloutRef} className="mg-mega-callout" aria-hidden="true">
+          <span ref={megaTitleRef} className="mg-mega-title" />
+          <span ref={megaSubRef} className="mg-mega-sub" />
+        </div>
 
         {/* Animated burst score popups */}
         <div className="mg-popup-layer" aria-hidden="true">
@@ -1159,8 +1241,8 @@ export default function FruitBoxGamePage({
                   <img
                     src={MINIGAME_ASSETS.heroEmblemPaper}
                     alt=""
-                    width={78}
-                    height={78}
+                    width={92}
+                    height={92}
                     className="mg-hero-emblem-paper"
                     decoding="async"
                   />
@@ -1168,8 +1250,8 @@ export default function FruitBoxGamePage({
                   <img
                     src={MINIGAME_ASSETS.heroEmblem3d}
                     alt=""
-                    width={78}
-                    height={78}
+                    width={92}
+                    height={92}
                     className="mg-hero-emblem-3d"
                     decoding="async"
                   />

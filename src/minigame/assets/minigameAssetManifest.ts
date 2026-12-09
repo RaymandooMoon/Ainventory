@@ -2,24 +2,28 @@ import appleSkinAlbedoUrl from './apple-skin-albedo.webp';
 import heroEmblem3dUrl from './hero-emblem-3d.webp';
 import heroEmblemPaperUrl from './hero-emblem-paper.webp';
 import neonArcadeBgUrl from './neon-arcade-bg.webp';
+import neonStudioEnvUrl from './neon-studio-env.webp';
 import paperCottonGrainUrl from './paper-cotton-grain.webp';
+import paperDeskWoodUrl from './paper-desk-wood.webp';
 import paperTokenGoldUrl from './paper-token-gold.webp';
 import paperTokenRedUrl from './paper-token-red.webp';
 import paperTokenSoftUrl from './paper-token-soft.webp';
 
 /**
- * Nano Banana 3 curated visual asset manifest for `/minigame` (APPLE 10 — Neon 3D & Paper 2D).
+ * Nano Banana 3 curated visual asset manifest for `/minigame` (APPLE 10 — Neon 3D & Studio 2D).
  * All assets are statically imported through Vite so both `dist/` and `dist-site/`
  * emit immutable hashed `/assets/*.webp` bundles cached offline by `sw.js`.
  */
 export const MINIGAME_ASSETS = {
   appleSkinAlbedo: appleSkinAlbedoUrl,
   neonArcadeBg: neonArcadeBgUrl,
+  neonStudioEnv: neonStudioEnvUrl,
   heroEmblem3d: heroEmblem3dUrl,
   paperTokenRed: paperTokenRedUrl,
   paperTokenGold: paperTokenGoldUrl,
   paperTokenSoft: paperTokenSoftUrl,
   paperCottonGrain: paperCottonGrainUrl,
+  paperDeskWood: paperDeskWoodUrl,
   heroEmblemPaper: heroEmblemPaperUrl,
 } as const;
 
@@ -68,7 +72,7 @@ let preloaded = false;
 
 /**
  * Quietly warms all APPLE 10 WebP assets into browser memory & Service Worker cache
- * so 3D <-> Paper 2D switching and offline launches display immediately with zero pop-in.
+ * so 3D <-> 2D switching and offline launches display immediately with zero pop-in.
  */
 export function preloadMinigameAssets(): void {
   if (preloaded || typeof window === 'undefined') return;

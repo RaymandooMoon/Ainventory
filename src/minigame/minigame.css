@@ -43,25 +43,46 @@
   z-index: 220;
 }
 
-/* Fever Overdrive ambient perimeter pulse */
-.mg-shell.is-fever::after {
-  content: '';
+/* Fever Overdrive blazing perimeter flame / plasma aura */
+.mg-fever-aura {
   position: absolute;
   inset: 0;
   pointer-events: none;
-  z-index: 6;
-  box-shadow:
-    inset 0 0 42px rgba(255, 42, 133, 0.42),
-    inset 0 0 92px rgba(0, 245, 255, 0.22);
-  animation: mgFeverPulse 1.1s ease-in-out infinite alternate;
+  z-index: 13;
+  opacity: 0;
+  transition: opacity 0.25s ease;
+  will-change: opacity, transform;
 }
 
-@keyframes mgFeverPulse {
-  from {
-    opacity: 0.55;
+.mg-fever-aura.is-warm {
+  opacity: 0.55;
+  box-shadow:
+    inset 0 0 38px rgba(0, 245, 255, 0.36),
+    inset 0 0 84px rgba(255, 42, 133, 0.24);
+}
+
+.mg-fever-aura.is-blazing {
+  opacity: 1;
+  background:
+    radial-gradient(ellipse at 50% 0%, rgba(0, 245, 255, 0.32) 0%, transparent 44%),
+    radial-gradient(ellipse at 50% 100%, rgba(255, 42, 133, 0.38) 0%, transparent 46%),
+    radial-gradient(ellipse at 0% 50%, rgba(255, 215, 0, 0.28) 0%, transparent 32%),
+    radial-gradient(ellipse at 100% 50%, rgba(255, 42, 133, 0.32) 0%, transparent 32%);
+  box-shadow:
+    inset 0 0 54px rgba(255, 42, 133, 0.65),
+    inset 0 0 110px rgba(0, 245, 255, 0.42),
+    inset 0 0 22px rgba(255, 215, 0, 0.55);
+  animation: mgFeverBlaze 0.72s ease-in-out infinite alternate;
+}
+
+@keyframes mgFeverBlaze {
+  0% {
+    opacity: 0.72;
+    transform: scale(1);
   }
-  to {
+  100% {
     opacity: 1;
+    transform: scale(1.012);
   }
 }
 
@@ -844,25 +865,34 @@
 }
 
 .mg-shell.is-paper-2d {
-  --mg-paper-page: #efefec;
-  --mg-paper-card: #ffffff;
-  --mg-paper-line: #dcdcd7;
-  --mg-paper-ink: #1c1c1e;
-  --mg-paper-muted: #6e6e73;
-  --mg-paper-red: #e5484d;
-  --mg-paper-green: #1f8a4c;
+  --mg-paper-page: #e5dac6;
+  --mg-paper-card: #faf6ee;
+  --mg-paper-line: #d4c5aa;
+  --mg-paper-ink: #241e19;
+  --mg-paper-muted: #6e6254;
+  --mg-paper-red: #d93636;
+  --mg-paper-green: #158f4c;
   --mg-paper-over: #c62828;
-  --mg-paper-gold: #f2b300;
+  --mg-paper-gold: #e8a317;
   background: var(--mg-paper-page);
   color: var(--mg-paper-ink);
 }
 
-.mg-shell.is-paper-2d.is-fever::after {
-  box-shadow: inset 0 0 0 3px rgba(242, 179, 0, 0.55);
+.mg-shell.is-paper-2d .mg-fever-aura.is-warm {
+  box-shadow: inset 0 0 36px rgba(232, 163, 23, 0.34);
+}
+
+.mg-shell.is-paper-2d .mg-fever-aura.is-blazing {
+  background:
+    radial-gradient(ellipse at 50% 0%, rgba(232, 163, 23, 0.28) 0%, transparent 44%),
+    radial-gradient(ellipse at 50% 100%, rgba(217, 54, 54, 0.24) 0%, transparent 46%);
+  box-shadow:
+    inset 0 0 48px rgba(232, 163, 23, 0.56),
+    inset 0 0 18px rgba(217, 54, 54, 0.34);
 }
 
 .mg-shell.is-paper-2d .mg-topbar {
-  background: rgba(255, 255, 255, 0.94);
+  background: rgba(250, 246, 238, 0.94);
   border-bottom: 1px solid var(--mg-paper-line);
 }
 
@@ -1167,37 +1197,163 @@
   }
 }
 
-/* Nano Banana 3 Hero Emblems (Neon 3D & Paper 2D) & Imperative GPU Hit-Flash */
+/* Nano Banana 3 Hero Emblems (Neon 3D & Studio 2D), Giant Arcade Combo Banner & GPU Hit-Flash */
 .mg-hero-emblem-wrap {
   display: flex;
   align-items: center;
   justify-content: center;
-  margin: 0 auto 8px;
-  height: 78px;
+  margin: 0 auto 6px;
+  height: 92px;
 }
 
 .mg-hero-emblem-3d {
-  width: 78px;
-  height: 78px;
+  width: 92px;
+  height: 92px;
   object-fit: contain;
-  filter: drop-shadow(0 0 16px rgba(0, 245, 255, 0.55));
-  animation: mgEmblemFloat 3.4s ease-in-out infinite alternate;
+  filter: drop-shadow(0 0 22px rgba(0, 245, 255, 0.72)) drop-shadow(0 0 10px rgba(255, 42, 133, 0.55));
+  animation: mgEmblemFloat 3.2s ease-in-out infinite alternate;
 }
 
 .mg-hero-emblem-paper {
-  width: 78px;
-  height: 78px;
+  width: 92px;
+  height: 92px;
   object-fit: contain;
-  filter: drop-shadow(0 4px 10px rgba(28, 28, 30, 0.1));
-  animation: mgEmblemFloat 3.8s ease-in-out infinite alternate;
+  filter: drop-shadow(0 6px 14px rgba(56, 38, 18, 0.22));
+  animation: mgEmblemFloat 3.6s ease-in-out infinite alternate;
 }
 
 @keyframes mgEmblemFloat {
   from {
-    transform: translateY(2px);
+    transform: translateY(2px) scale(0.99);
   }
   to {
-    transform: translateY(-4px);
+    transform: translateY(-5px) scale(1.03);
+  }
+}
+
+.mg-mega-callout {
+  position: absolute;
+  top: 14%;
+  left: 50%;
+  z-index: 18;
+  pointer-events: none;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  opacity: 0;
+  transform: translate(-50%, -24px) scale(0.55);
+  will-change: transform, opacity;
+  white-space: nowrap;
+}
+
+.mg-mega-callout.is-active {
+  animation: mgMegaSlam 960ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+.mg-mega-title {
+  font-size: clamp(1.55rem, 4.2vw, 2.5rem);
+  font-weight: 950;
+  font-style: italic;
+  letter-spacing: 0.04em;
+  line-height: 1.04;
+  color: #ffffff;
+  text-shadow:
+    0 0 18px rgba(0, 245, 255, 0.92),
+    0 0 38px rgba(255, 42, 133, 0.75),
+    0 4px 12px rgba(0, 0, 0, 0.72);
+}
+
+.mg-mega-sub {
+  font-size: 0.78rem;
+  font-weight: 850;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  padding: 3px 12px;
+  border-radius: 999px;
+  background: rgba(10, 6, 28, 0.88);
+  border: 1px solid rgba(0, 245, 255, 0.72);
+  color: #a6fcff;
+  box-shadow: 0 4px 18px rgba(0, 0, 0, 0.45);
+}
+
+.mg-mega-callout.is-combo .mg-mega-title {
+  background: linear-gradient(95deg, #ffffff 0%, #6efaff 45%, #39ff14 100%);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  filter: drop-shadow(0 0 16px rgba(57, 255, 20, 0.78)) drop-shadow(0 3px 8px rgba(0, 0, 0, 0.75));
+}
+
+.mg-mega-callout.is-golden .mg-mega-title {
+  background: linear-gradient(95deg, #fffbe0 0%, #ffd700 45%, #ff8800 100%);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  filter: drop-shadow(0 0 22px rgba(255, 215, 0, 0.95)) drop-shadow(0 3px 10px rgba(0, 0, 0, 0.78));
+}
+
+.mg-mega-callout.is-golden .mg-mega-sub {
+  border-color: rgba(255, 215, 0, 0.9);
+  color: #ffe87a;
+}
+
+.mg-mega-callout.is-fever .mg-mega-title {
+  background: linear-gradient(95deg, #6efaff 0%, #ff55b8 50%, #ffe066 100%);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  filter: drop-shadow(0 0 24px rgba(255, 42, 133, 0.95)) drop-shadow(0 3px 10px rgba(0, 0, 0, 0.8));
+}
+
+.mg-mega-callout.is-fever .mg-mega-sub {
+  border-color: rgba(255, 42, 133, 0.9);
+  color: #ffb0dc;
+}
+
+.mg-shell.is-paper-2d .mg-mega-title {
+  background: none;
+  -webkit-background-clip: initial;
+  background-clip: initial;
+  color: #1f1710;
+  filter: none;
+  text-shadow:
+    0 2px 0 rgba(255, 252, 244, 0.95),
+    0 6px 20px rgba(48, 30, 12, 0.25);
+}
+
+.mg-shell.is-paper-2d .mg-mega-callout.is-golden .mg-mega-title,
+.mg-shell.is-paper-2d .mg-mega-callout.is-fever .mg-mega-title {
+  color: #b86a00;
+}
+
+.mg-shell.is-paper-2d .mg-mega-sub {
+  background: rgba(250, 246, 238, 0.96);
+  border-color: #c9a66b;
+  color: #5c3f18;
+  box-shadow: 0 4px 12px rgba(48, 30, 12, 0.16);
+}
+
+@keyframes mgMegaSlam {
+  0% {
+    opacity: 0;
+    transform: translate(-50%, 8px) scale(0.58);
+  }
+  8% {
+    opacity: 1;
+    transform: translate(-50%, -6px) scale(1.16);
+  }
+  20% {
+    opacity: 1;
+    transform: translate(-50%, -4px) scale(1);
+  }
+  76% {
+    opacity: 1;
+    transform: translate(-50%, -12px) scale(1.02);
+  }
+  100% {
+    opacity: 0;
+    transform: translate(-50%, -34px) scale(0.92);
   }
 }
 
@@ -1213,44 +1369,44 @@
 .mg-hit-flash.is-burst {
   background: radial-gradient(
     circle at center,
-    transparent 52%,
-    rgba(57, 255, 20, 0.22) 86%,
-    rgba(0, 245, 255, 0.34) 100%
+    transparent 46%,
+    rgba(57, 255, 20, 0.28) 82%,
+    rgba(0, 245, 255, 0.48) 100%
   );
-  animation: mgHitFlashPop 320ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+  animation: mgHitFlashPop 340ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
 }
 
 .mg-hit-flash.is-golden {
   background: radial-gradient(
     circle at center,
-    transparent 48%,
-    rgba(255, 215, 0, 0.32) 84%,
-    rgba(255, 42, 133, 0.36) 100%
+    transparent 42%,
+    rgba(255, 215, 0, 0.42) 80%,
+    rgba(255, 42, 133, 0.5) 100%
   );
-  animation: mgHitFlashPop 400ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+  animation: mgHitFlashPop 440ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
 }
 
 .mg-shell.is-paper-2d .mg-hit-flash.is-burst {
   background: radial-gradient(
     circle at center,
-    transparent 62%,
-    rgba(31, 138, 76, 0.14) 94%,
-    rgba(31, 138, 76, 0.22) 100%
+    transparent 56%,
+    rgba(21, 143, 76, 0.18) 88%,
+    rgba(21, 143, 76, 0.3) 100%
   );
 }
 
 .mg-shell.is-paper-2d .mg-hit-flash.is-golden {
   background: radial-gradient(
     circle at center,
-    transparent 60%,
-    rgba(242, 179, 0, 0.18) 92%,
-    rgba(242, 179, 0, 0.28) 100%
+    transparent 52%,
+    rgba(232, 163, 23, 0.26) 86%,
+    rgba(217, 54, 54, 0.34) 100%
   );
 }
 
 @keyframes mgHitFlashPop {
   0% {
-    opacity: 0.95;
+    opacity: 1;
     transform: scale(0.985);
   }
   100% {
@@ -1260,10 +1416,11 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .mg-shell.is-fever::after,
+  .mg-fever-aura.is-blazing,
   .mg-stat-chip.is-timer.is-urgent,
   .mg-hero-emblem-3d,
   .mg-hero-emblem-paper,
+  .mg-mega-callout.is-active,
   .mg-hit-flash.is-burst,
   .mg-hit-flash.is-golden {
     animation: none;

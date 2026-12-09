@@ -10,11 +10,25 @@ import type {
   SelectionVisualState,
 } from './AppleArcadeStage.ts';
 
-interface PopToken2D {
+interface SlicedHalf2D {
   x: number;
   y: number;
-  value: number;
+  vx: number;
+  vy: number;
+  rot: number;
+  vRot: number;
+  side: -1 | 1;
   isGolden: boolean;
+  age: number;
+  life: number;
+}
+
+interface SlashStreak2D {
+  x1: number;
+  y1: number;
+  x2: number;
+  y2: number;
+  color: string;
   age: number;
   life: number;
 }
@@ -30,7 +44,7 @@ interface PopRing2D {
   dashed: boolean;
 }
 
-interface InkSpark2D {
+interface JuiceParticle2D {
   x: number;
   y: number;
   vx: number;
@@ -39,37 +53,42 @@ interface InkSpark2D {
   rot: number;
   vRot: number;
   color: string;
-  shape: 'diamond' | 'tick' | 'dot';
+  shape: 'tear' | 'star4' | 'dot';
   age: number;
   life: number;
 }
 
 const MAX_CELLS = 170;
-const POP_LIFE_SEC = 0.34;
+const SLICE_LIFE_SEC = 0.56;
 
-/** Paper 2D palette — achromatic cotton paper + ink, single vermilion accent on tokens. */
-const PAPER = {
-  page: '#efefec',
-  board: '#ffffff',
-  boardEdge: '#d8d8d2',
-  gridLine: 'rgba(28, 28, 30, 0.055)',
-  ink: '#1c1c1e',
-  exact: '#1f8a4c',
-  over: '#c62828',
-  token: '#e5484d',
-  tokenSoft: '#d4898b',
-  gold: '#f2b300',
-  goldSoft: '#e2c472',
+/** Warm Studio Botanical Paper 2D Palette — Japanese hinoki wood, fine-art ivory mat, brass & ruby glaze. */
+const STUDIO = {
+  deskFallback: '#dfd3be',
+  matOuter: '#c9b492',
+  matEdge: '#9e845c',
+  paper: '#faf6ee',
+  wellFill: 'rgba(186, 166, 134, 0.13)',
+  wellRim: 'rgba(164, 142, 108, 0.24)',
+  ink: '#241e19',
+  cyanChain: '#0ea5a8',
+  exact: '#158f4c',
+  exactGlow: '#29d173',
+  over: '#d12638',
+  ruby: '#df3438',
+  rubySoft: '#d87b70',
+  gold: '#e8a317',
+  goldSoft: '#dfc06e',
+  flesh: '#fff5da',
+  seed: '#4f3321',
 } as const;
 
 /**
- * High-Performance Paper 2D Canvas Renderer — Ainvtry's own flat, minimal editorial board style
- * upgraded with Nano Banana 3 archival cotton paper grain, letterpress gouache token stamps,
- * and refined architectural ink-stamp & drafting VFX.
- * Preserves instant 0-lag drag responsiveness:
- * - Pre-bakes Hi-DPI offscreen stamps (Nano Banana 3 letterpress WebP + crisp digits 1..9) once per resize/tint.
- * - Pre-bakes archival cotton-rag page + card + hairline graph grid into `bgCache` (0ms per-frame overhead).
- * - Uses zero-allocation `Uint8Array` bitmasks, cached `DOMRect`, and synchronous drag painting.
+ * High-Performance Illustrated Studio 2D Canvas Renderer:
+ * - Nano Banana 3 warm Japanese hinoki wood + woven oatmeal linen studio desk (`paperDeskWood`)
+ * - Crafted brass-beveled fine-art ivory cotton board (`paperCottonGrain`) with recessed pressed cell wells
+ * - Nano Banana 3 painterly glazed 3D-shaded apple sprites (Ruby / Honey Gold / Soft Peach) with contact shadows
+ * - Full Arcade VFX: live animated glowing energy chain, sliced illustrated apple halves with creamy flesh & seeds,
+ *   diagonal slash streak, directional teardrop juice droplets, 4-point starbursts, micro-shake & fever golden rim!
  */
 export function createPaperBoard2D(options: {
   readonly canvas: HTMLCanvasElement;
@@ -85,12 +104,15 @@ export function createPaperBoard2D(options: {
   let boardRows = options.rows;
   let cells: readonly FruitBoxCell[] = [];
   const selectedMask = new Uint8Array(MAX_CELLS);
+  let orderedSelectedIds: number[] = [];
   const hintMask = new Uint8Array(MAX_CELLS);
   let hasActiveHint = false;
   let selectionRect: GridSelectionRect | null = null;
   let selectionState: SelectionVisualState = 'idle';
   let softColors = Boolean(options.softColors);
   let reducedMotion = false;
+  let feverLevel = 0;
+  let boardShake = 0;
 
   let viewportW = Math.max(2, canvas.clientWidth || 960);
   let viewportH = Math.max(2, canvas.clientHeight || 600);
@@ -100,74 +122,152 @@ export function createPaperBoard2D(options: {
   let boardY = 0;
   let cellSize = 40;
 
-  // Nano Banana 3 decoded Paper 2D editorial art handles
-  let redTokenImg: HTMLImageElement | null = getCachedMinigameImageSync(MINIGAME_ASSETS.paperTokenRed);
-  let goldTokenImg: HTMLImageElement | null = getCachedMinigameImageSync(MINIGAME_ASSETS.paperTokenGold);
-  let softTokenImg: HTMLImageElement | null = getCachedMinigameImageSync(MINIGAME_ASSETS.paperTokenSoft);
+  // Nano Banana 3 decoded Studio 2D artwork handles
+  let redAppleImg: HTMLImageElement | null = getCachedMinigameImageSync(MINIGAME_ASSETS.paperTokenRed);
+  let goldAppleImg: HTMLImageElement | null = getCachedMinigameImageSync(MINIGAME_ASSETS.paperTokenGold);
+  let softAppleImg: HTMLImageElement | null = getCachedMinigameImageSync(MINIGAME_ASSETS.paperTokenSoft);
   let paperGrainImg: HTMLImageElement | null = getCachedMinigameImageSync(MINIGAME_ASSETS.paperCottonGrain);
+  let deskWoodImg: HTMLImageElement | null = getCachedMinigameImageSync(MINIGAME_ASSETS.paperDeskWood);
 
-  // Offscreen sprite & static background caches
+  // Offscreen static desk/board cache & Hi-DPI whole + sliced apple sprite caches
   let bgCache: HTMLCanvasElement | null = null;
   let spritePixelSize = 0;
   let spriteHalfLogical = 0;
   const tokenSprites: (HTMLCanvasElement | null)[] = new Array(10).fill(null);
   const goldSprites: (HTMLCanvasElement | null)[] = new Array(10).fill(null);
+  let halfLeftRed: HTMLCanvasElement | null = null;
+  let halfRightRed: HTMLCanvasElement | null = null;
+  let halfLeftGold: HTMLCanvasElement | null = null;
+  let halfRightGold: HTMLCanvasElement | null = null;
 
-  const popTokens: PopToken2D[] = [];
+  const slicedHalves: SlicedHalf2D[] = [];
+  const slashStreaks: SlashStreak2D[] = [];
   const popRings: PopRing2D[] = [];
-  const inkSparks: InkSpark2D[] = [];
+  const juiceParticles: JuiceParticle2D[] = [];
   let disposed = false;
   let rafId = 0;
   let dirty = true;
   let lastTime = performance.now();
   let elapsed = 0;
 
-  const paintFlatTokenStamp = (
+  const paintIllustratedApple = (
     c: CanvasRenderingContext2D,
     r: number,
     value: number,
     isGolden: boolean
   ): void => {
-    const artImg = isGolden ? goldTokenImg : softColors ? softTokenImg ?? redTokenImg : redTokenImg;
+    // Soft warm grounding contact shadow beneath the apple on the fine-art paper mat
+    c.save();
+    c.fillStyle = 'rgba(54, 38, 22, 0.22)';
+    c.beginPath();
+    c.ellipse(0, r * 0.78, r * 0.72, r * 0.22, 0, 0, Math.PI * 2);
+    c.fill();
+    c.restore();
+
+    const artImg = isGolden ? goldAppleImg : softColors ? softAppleImg ?? redAppleImg : redAppleImg;
     if (artImg) {
-      // Letterpress matte pigment disc + minimal ink stem (measured disc center y=0.569)
-      const drawDim = r * 2.04;
+      // Measured v2 illustrated apple belly center is y=0.582 -> align belly precisely to tile center
+      const drawDim = r * 2.52;
       c.imageSmoothingEnabled = true;
       c.imageSmoothingQuality = 'high';
-      c.drawImage(artImg, -drawDim * 0.5, -drawDim * 0.57, drawDim, drawDim);
+      c.drawImage(artImg, -drawDim * 0.5, -drawDim * 0.545, drawDim, drawDim);
     } else {
       c.fillStyle = isGolden
         ? softColors
-          ? PAPER.goldSoft
-          : PAPER.gold
+          ? STUDIO.goldSoft
+          : STUDIO.gold
         : softColors
-          ? PAPER.tokenSoft
-          : PAPER.token;
+          ? STUDIO.rubySoft
+          : STUDIO.ruby;
       c.beginPath();
-      c.arc(0, 0, r * 0.86, 0, Math.PI * 2);
+      c.arc(0, 0, r * 0.88, 0, Math.PI * 2);
       c.fill();
-
-      c.strokeStyle = PAPER.ink;
-      c.lineWidth = Math.max(1.4, r * 0.1);
-      c.lineCap = 'round';
-      c.beginPath();
-      c.moveTo(0, -r * 0.8);
-      c.lineTo(0, -r * 1.02);
-      c.stroke();
     }
 
-    // Crisp editorial tabular numeral centered inside the pigment disc
-    c.font = `750 ${Math.max(12, Math.round(r * 1.04))}px 'Pretendard Variable', 'SF Pro Text', system-ui, -apple-system, sans-serif`;
+    // Razor-sharp numeral centered over the luminous apple belly
+    const fontPx = Math.max(13, Math.round(r * 1.06));
+    c.font = `850 ${fontPx}px 'Pretendard Variable', 'SF Pro Rounded', system-ui, -apple-system, sans-serif`;
     c.textAlign = 'center';
     c.textBaseline = 'middle';
-    c.fillStyle = isGolden ? PAPER.ink : '#ffffff';
-    c.fillText(String(value), 0, r * 0.05);
+    c.lineJoin = 'round';
+    if (isGolden) {
+      c.lineWidth = Math.max(2.4, r * 0.14);
+      c.strokeStyle = 'rgba(255, 248, 220, 0.85)';
+      c.strokeText(String(value), 0, r * 0.12);
+      c.fillStyle = '#2d1c08';
+      c.fillText(String(value), 0, r * 0.12);
+    } else {
+      c.lineWidth = Math.max(2.6, r * 0.16);
+      c.strokeStyle = 'rgba(56, 12, 14, 0.72)';
+      c.strokeText(String(value), 0, r * 0.12);
+      c.fillStyle = '#ffffff';
+      c.fillText(String(value), 0, r * 0.12);
+    }
+  };
+
+  const bakeHalfSprite = (
+    r: number,
+    isGolden: boolean,
+    side: -1 | 1,
+    logicalBox: number
+  ): HTMLCanvasElement | null => {
+    const off = document.createElement('canvas');
+    off.width = spritePixelSize;
+    off.height = spritePixelSize;
+    const octx = off.getContext('2d');
+    if (!octx) return null;
+
+    octx.setTransform(currentDpr, 0, 0, currentDpr, spriteHalfLogical * currentDpr, spriteHalfLogical * currentDpr);
+    octx.clearRect(-spriteHalfLogical, -spriteHalfLogical, logicalBox, logicalBox);
+
+    const artImg = isGolden ? goldAppleImg : softColors ? softAppleImg ?? redAppleImg : redAppleImg;
+    const drawDim = r * 2.52;
+
+    // Clip cleanly to left or right half of the illustrated apple
+    octx.save();
+    octx.beginPath();
+    if (side < 0) {
+      octx.rect(-spriteHalfLogical, -spriteHalfLogical, spriteHalfLogical + 1, logicalBox);
+    } else {
+      octx.rect(-1, -spriteHalfLogical, spriteHalfLogical + 1, logicalBox);
+    }
+    octx.clip();
+    if (artImg) {
+      octx.imageSmoothingEnabled = true;
+      octx.imageSmoothingQuality = 'high';
+      octx.drawImage(artImg, -drawDim * 0.5, -drawDim * 0.545, drawDim, drawDim);
+    } else {
+      octx.fillStyle = isGolden ? STUDIO.gold : STUDIO.ruby;
+      octx.beginPath();
+      octx.arc(0, 0, r * 0.88, 0, Math.PI * 2);
+      octx.fill();
+    }
+    octx.restore();
+
+    // Paint juicy creamy-ivory sliced cross-section rim + tiny apple seed along the cut edge!
+    octx.save();
+    octx.fillStyle = STUDIO.flesh;
+    octx.strokeStyle = isGolden ? '#d98f10' : '#a81c24';
+    octx.lineWidth = Math.max(1.2, r * 0.08);
+    octx.beginPath();
+    octx.ellipse(side * 1.2, r * 0.06, r * 0.24, r * 0.68, 0, 0, Math.PI * 2);
+    octx.fill();
+    octx.stroke();
+
+    // Cute tiny dark apple seed inside the creamy cut flesh
+    octx.fillStyle = STUDIO.seed;
+    octx.beginPath();
+    octx.ellipse(side * r * 0.08, r * 0.06, r * 0.06, r * 0.11, side * 0.25, 0, Math.PI * 2);
+    octx.fill();
+    octx.restore();
+
+    return off;
   };
 
   const rebuildTokenSprites = (): void => {
     if (typeof document === 'undefined' || cellSize <= 0) return;
-    const tokenRadius = cellSize * 0.4;
-    const logicalBox = Math.ceil(tokenRadius * 2.55);
+    const tokenRadius = cellSize * 0.41;
+    const logicalBox = Math.ceil(tokenRadius * 2.75);
     spriteHalfLogical = logicalBox * 0.5;
     spritePixelSize = Math.max(16, Math.ceil(logicalBox * currentDpr));
 
@@ -185,9 +285,14 @@ export function createPaperBoard2D(options: {
         if (!octx) continue;
         octx.setTransform(currentDpr, 0, 0, currentDpr, spriteHalfLogical * currentDpr, spriteHalfLogical * currentDpr);
         octx.clearRect(-spriteHalfLogical, -spriteHalfLogical, logicalBox, logicalBox);
-        paintFlatTokenStamp(octx, tokenRadius, digit, isGolden);
+        paintIllustratedApple(octx, tokenRadius, digit, isGolden);
       }
     }
+
+    halfLeftRed = bakeHalfSprite(tokenRadius, false, -1, logicalBox);
+    halfRightRed = bakeHalfSprite(tokenRadius, false, 1, logicalBox);
+    halfLeftGold = bakeHalfSprite(tokenRadius, true, -1, logicalBox);
+    halfRightGold = bakeHalfSprite(tokenRadius, true, 1, logicalBox);
   };
 
   const rebuildBackgroundCache = (): void => {
@@ -201,93 +306,118 @@ export function createPaperBoard2D(options: {
     if (!bctx) return;
 
     bctx.setTransform(currentDpr, 0, 0, currentDpr, 0, 0);
-    bctx.fillStyle = PAPER.page;
+    bctx.fillStyle = STUDIO.deskFallback;
     bctx.fillRect(0, 0, viewportW, viewportH);
 
-    // Subtle tiled archival Japanese cotton-rag paper texture on desk surface
-    const grainPattern = paperGrainImg ? bctx.createPattern(paperGrainImg, 'repeat') : null;
-    if (grainPattern) {
-      bctx.save();
-      bctx.globalAlpha = 0.65;
-      bctx.fillStyle = grainPattern;
-      bctx.fillRect(0, 0, viewportW, viewportH);
-      bctx.restore();
+    // 1) Nano Banana 3 Japanese hinoki blond oak & woven oatmeal linen studio tabletop (cover-fit)
+    if (deskWoodImg && deskWoodImg.naturalWidth > 0) {
+      const imgAspect = deskWoodImg.naturalWidth / deskWoodImg.naturalHeight;
+      const viewAspect = viewportW / viewportH;
+      let dw = viewportW;
+      let dh = viewportH;
+      let dx = 0;
+      let dy = 0;
+      if (viewAspect > imgAspect) {
+        dh = viewportW / imgAspect;
+        dy = (viewportH - dh) * 0.5;
+      } else {
+        dw = viewportH * imgAspect;
+        dx = (viewportW - dw) * 0.5;
+      }
+      bctx.imageSmoothingEnabled = true;
+      bctx.imageSmoothingQuality = 'high';
+      bctx.drawImage(deskWoodImg, dx, dy, dw, dh);
     }
 
-    const pad = Math.max(8, cellSize * 0.24);
+    const pad = Math.max(12, cellSize * 0.34);
     const frameX = boardX - pad;
     const frameY = boardY - pad;
     const frameW = boardCols * cellSize + pad * 2;
     const frameH = boardRows * cellSize + pad * 2;
 
+    // 2) Sculpted warm walnut-brass outer tray frame with elevated shadow on the wood/linen desk
     bctx.save();
-    bctx.shadowColor = 'rgba(20, 20, 22, 0.08)';
-    bctx.shadowBlur = 18;
-    bctx.shadowOffsetY = 3;
-    bctx.fillStyle = PAPER.board;
+    bctx.shadowColor = 'rgba(42, 28, 14, 0.28)';
+    bctx.shadowBlur = 28;
+    bctx.shadowOffsetY = 8;
+    const trayGrad = bctx.createLinearGradient(frameX, frameY, frameX, frameY + frameH);
+    trayGrad.addColorStop(0, '#e3d3b6');
+    trayGrad.addColorStop(0.5, '#cbb48f');
+    trayGrad.addColorStop(1, '#b59970');
+    bctx.fillStyle = trayGrad;
     bctx.beginPath();
-    bctx.roundRect(frameX, frameY, frameW, frameH, 12);
+    bctx.roundRect(frameX - 5, frameY - 5, frameW + 10, frameH + 10, 18);
     bctx.fill();
     bctx.restore();
 
-    // Very subtle tactile cotton tooth inside the white archival card
+    // Inner archival ivory fine-art cotton paper mat
+    bctx.save();
+    bctx.fillStyle = STUDIO.paper;
+    bctx.beginPath();
+    bctx.roundRect(frameX, frameY, frameW, frameH, 13);
+    bctx.fill();
+    bctx.restore();
+
+    // Clearly visible cold-press cotton paper texture inside the fine-art board
+    const grainPattern = paperGrainImg ? bctx.createPattern(paperGrainImg, 'repeat') : null;
     if (grainPattern) {
       bctx.save();
       bctx.beginPath();
-      bctx.roundRect(frameX, frameY, frameW, frameH, 12);
+      bctx.roundRect(frameX, frameY, frameW, frameH, 13);
       bctx.clip();
-      bctx.globalAlpha = 0.24;
+      bctx.globalCompositeOperation = 'multiply';
+      bctx.globalAlpha = 0.44;
       bctx.fillStyle = grainPattern;
       bctx.fillRect(frameX, frameY, frameW, frameH);
       bctx.restore();
     }
 
-    bctx.strokeStyle = PAPER.boardEdge;
-    bctx.lineWidth = 1;
+    // Crisp brushed-brass inner rim & corner rivets
+    bctx.strokeStyle = STUDIO.matEdge;
+    bctx.lineWidth = 1.5;
     bctx.beginPath();
-    bctx.roundRect(frameX + 0.5, frameY + 0.5, frameW - 1, frameH - 1, 12);
+    bctx.roundRect(frameX + 0.75, frameY + 0.75, frameW - 1.5, frameH - 1.5, 13);
     bctx.stroke();
 
-    // Fine drafting registration marks at outer corners of the archival board
-    const regLen = Math.max(6, Math.min(11, pad * 0.72));
-    const regOff = 5;
-    bctx.strokeStyle = 'rgba(28, 28, 30, 0.22)';
-    bctx.lineWidth = 1;
-    bctx.beginPath();
-    bctx.moveTo(frameX - regOff, frameY + regLen);
-    bctx.lineTo(frameX - regOff, frameY - regOff);
-    bctx.lineTo(frameX + regLen, frameY - regOff);
-    bctx.moveTo(frameX + frameW - regLen, frameY - regOff);
-    bctx.lineTo(frameX + frameW + regOff, frameY - regOff);
-    bctx.lineTo(frameX + frameW + regOff, frameY + regLen);
-    bctx.moveTo(frameX - regOff, frameY + frameH - regLen);
-    bctx.lineTo(frameX - regOff, frameY + frameH + regOff);
-    bctx.lineTo(frameX + regLen, frameY + frameH + regOff);
-    bctx.moveTo(frameX + frameW - regLen, frameY + frameH + regOff);
-    bctx.lineTo(frameX + frameW + regOff, frameY + frameH + regOff);
-    bctx.lineTo(frameX + frameW + regOff, frameY + frameH - regLen);
-    bctx.stroke();
+    const rivetOff = Math.max(7, pad * 0.46);
+    const rivetPts = [
+      [frameX + rivetOff, frameY + rivetOff],
+      [frameX + frameW - rivetOff, frameY + rivetOff],
+      [frameX + rivetOff, frameY + frameH - rivetOff],
+      [frameX + frameW - rivetOff, frameY + frameH - rivetOff],
+    ];
+    for (const [rx, ry] of rivetPts) {
+      bctx.fillStyle = '#c49d56';
+      bctx.beginPath();
+      bctx.arc(rx, ry, 2.8, 0, Math.PI * 2);
+      bctx.fill();
+      bctx.strokeStyle = 'rgba(72, 48, 20, 0.35)';
+      bctx.lineWidth = 0.8;
+      bctx.stroke();
+    }
 
-    // Hairline cell grid (archival graph-paper feel)
-    bctx.strokeStyle = PAPER.gridLine;
+    // 3) 170 Pressed letterpress recessed tile wells (gives tactile physical depth even on empty slots!)
+    const wellGap = Math.max(2.5, cellSize * 0.065);
+    const wellSize = cellSize - wellGap * 2;
+    const wellRad = Math.max(5, cellSize * 0.16);
+    bctx.fillStyle = STUDIO.wellFill;
+    bctx.strokeStyle = STUDIO.wellRim;
     bctx.lineWidth = 1;
-    bctx.beginPath();
-    for (let c = 1; c < boardCols; c += 1) {
-      const x = Math.round(boardX + c * cellSize) + 0.5;
-      bctx.moveTo(x, boardY);
-      bctx.lineTo(x, boardY + boardRows * cellSize);
+    for (let r = 0; r < boardRows; r += 1) {
+      for (let c = 0; c < boardCols; c += 1) {
+        const wx = boardX + c * cellSize + wellGap;
+        const wy = boardY + r * cellSize + wellGap;
+        bctx.beginPath();
+        bctx.roundRect(wx, wy, wellSize, wellSize, wellRad);
+        bctx.fill();
+        bctx.stroke();
+      }
     }
-    for (let r = 1; r < boardRows; r += 1) {
-      const y = Math.round(boardY + r * cellSize) + 0.5;
-      bctx.moveTo(boardX, y);
-      bctx.lineTo(boardX + boardCols * cellSize, y);
-    }
-    bctx.stroke();
   };
 
   const computeLayout = (): void => {
-    const padX = Math.max(16, viewportW * 0.04);
-    const padY = Math.max(16, viewportH * 0.04);
+    const padX = Math.max(24, viewportW * 0.055);
+    const padY = Math.max(20, viewportH * 0.05);
     const availW = Math.max(100, viewportW - padX * 2);
     const availH = Math.max(100, viewportH - padY * 2);
     cellSize = Math.min(availW / boardCols, availH / boardRows);
@@ -301,23 +431,55 @@ export function createPaperBoard2D(options: {
   };
 
   const selectionColor = (state: SelectionVisualState): string =>
-    state === 'exact' ? PAPER.exact : state === 'over' ? PAPER.over : PAPER.ink;
+    state === 'exact' ? STUDIO.exact : state === 'over' ? STUDIO.over : STUDIO.cyanChain;
 
   const drawFrame = (dt: number): void => {
+    if (boardShake > 0.001) {
+      boardShake = Math.max(0, boardShake - dt * 5.2);
+    }
+    const shakeX = reducedMotion || boardShake <= 0.001 ? 0 : Math.sin(elapsed * 78) * boardShake * 5.5;
+    const shakeY = reducedMotion || boardShake <= 0.001 ? 0 : Math.cos(elapsed * 86) * boardShake * 4.5;
+
+    ctx.save();
+    if (shakeX !== 0 || shakeY !== 0) {
+      ctx.translate(shakeX, shakeY);
+    }
+
     if (bgCache) {
       ctx.drawImage(bgCache, 0, 0, viewportW, viewportH);
     } else {
-      ctx.fillStyle = PAPER.page;
+      ctx.fillStyle = STUDIO.deskFallback;
       ctx.fillRect(0, 0, viewportW, viewportH);
     }
 
-    const drawSize = spriteHalfLogical * 2;
-    const markInset = cellSize * 0.08;
-    const markSize = cellSize - markInset * 2;
-    const markStrokeW = Math.max(1.5, cellSize * 0.05);
-    const exactScale = selectionState === 'exact' ? 0.96 + 0.03 * Math.sin(elapsed * 14) : 0.92;
+    // Warm gilded Fever rim glow around the handcrafted studio board when Fever climbs
+    if (feverLevel > 0.15) {
+      const pad = Math.max(12, cellSize * 0.34);
+      const pulse = 0.65 + 0.35 * Math.sin(elapsed * 7.0);
+      ctx.save();
+      ctx.shadowColor = `rgba(242, 169, 24, ${(feverLevel * 0.72 * pulse).toFixed(2)})`;
+      ctx.shadowBlur = 24;
+      ctx.strokeStyle = `rgba(245, 178, 28, ${(feverLevel * 0.85 * pulse).toFixed(2)})`;
+      ctx.lineWidth = 3.5;
+      ctx.beginPath();
+      ctx.roundRect(
+        boardX - pad - 3,
+        boardY - pad - 3,
+        boardCols * cellSize + pad * 2 + 6,
+        boardRows * cellSize + pad * 2 + 6,
+        16
+      );
+      ctx.stroke();
+      ctx.restore();
+    }
 
-    // Draw all active letterpress tokens using pre-baked Hi-DPI sprite stamps
+    const drawSize = spriteHalfLogical * 2;
+    const markInset = cellSize * 0.055;
+    const markSize = cellSize - markInset * 2;
+    const markStrokeW = Math.max(2, cellSize * 0.06);
+    const exactPulse = selectionState === 'exact' ? 1.07 + 0.04 * Math.sin(elapsed * 16) : 1.04;
+
+    // 1) Draw all active illustrated apples with vibrant selection halos
     for (let i = 0; i < cells.length; i += 1) {
       const cell = cells[i];
       if (cell.cleared) continue;
@@ -330,39 +492,50 @@ export function createPaperBoard2D(options: {
       const isHint = cell.id >= 0 && cell.id < MAX_CELLS && hintMask[cell.id] === 1;
 
       if (isSelected || isHint) {
-        ctx.lineWidth = isSelected && selectionState === 'exact' ? markStrokeW * 1.25 : markStrokeW;
+        ctx.save();
         if (isSelected) {
           const selCol = selectionColor(selectionState);
           if (selectionState === 'exact') {
-            ctx.fillStyle = 'rgba(31, 138, 76, 0.09)';
-            ctx.beginPath();
-            ctx.roundRect(cellX + markInset, cellY + markInset, markSize, markSize, cellSize * 0.18);
-            ctx.fill();
+            ctx.shadowColor = 'rgba(41, 209, 115, 0.75)';
+            ctx.shadowBlur = 14;
+            ctx.fillStyle = 'rgba(41, 209, 115, 0.22)';
+          } else if (selectionState === 'over') {
+            ctx.fillStyle = 'rgba(209, 38, 56, 0.14)';
+          } else {
+            ctx.fillStyle = 'rgba(14, 165, 168, 0.15)';
           }
+          ctx.beginPath();
+          ctx.roundRect(cellX + markInset, cellY + markInset, markSize, markSize, cellSize * 0.2);
+          ctx.fill();
           ctx.strokeStyle = selCol;
-          ctx.globalAlpha = 1;
+          ctx.lineWidth = selectionState === 'exact' ? markStrokeW * 1.25 : markStrokeW;
+          ctx.stroke();
         } else {
-          ctx.strokeStyle = PAPER.ink;
-          ctx.globalAlpha = 0.25 + 0.55 * (0.5 + 0.5 * Math.sin(elapsed * 7.0));
+          const hp = 0.35 + 0.65 * (0.5 + 0.5 * Math.sin(elapsed * 8.0));
+          ctx.strokeStyle = STUDIO.cyanChain;
+          ctx.globalAlpha = hp;
+          ctx.lineWidth = markStrokeW * 1.15;
+          ctx.beginPath();
+          ctx.roundRect(cellX + markInset, cellY + markInset, markSize, markSize, cellSize * 0.2);
+          ctx.stroke();
         }
-        ctx.beginPath();
-        ctx.roundRect(cellX + markInset, cellY + markInset, markSize, markSize, cellSize * 0.18);
-        ctx.stroke();
-        ctx.globalAlpha = 1;
+        ctx.restore();
       }
 
       const sprite = (cell.isGolden ? goldSprites : tokenSprites)[cell.value];
       if (sprite) {
         if (isSelected) {
-          const scaled = drawSize * exactScale;
-          ctx.drawImage(sprite, cx - scaled * 0.5, cy - scaled * 0.5, scaled, scaled);
+          const wobbleX =
+            selectionState === 'over' && !reducedMotion ? Math.sin(elapsed * 42 + cell.id) * 2.2 : 0;
+          const scaled = drawSize * exactPulse;
+          ctx.drawImage(sprite, cx + wobbleX - scaled * 0.5, cy - scaled * 0.5, scaled, scaled);
         } else {
           ctx.drawImage(sprite, cx - spriteHalfLogical, cy - spriteHalfLogical, drawSize, drawSize);
         }
       }
     }
 
-    // Ink drag rectangle with animated drafting dashes & precision corner ticks
+    // 2) Live Glowing Energy Chain connecting selected apples + animated selection cage
     if (selectionRect) {
       const minX = boardX + Math.min(selectionRect.x1, selectionRect.x2) * cellSize;
       const minY = boardY + Math.min(selectionRect.y1, selectionRect.y2) * cellSize;
@@ -371,22 +544,28 @@ export function createPaperBoard2D(options: {
       const color = selectionColor(selectionState);
 
       ctx.save();
-      ctx.globalAlpha = selectionState === 'exact' ? 0.1 : 0.06;
+      ctx.globalAlpha = selectionState === 'exact' ? 0.14 : 0.08;
       ctx.fillStyle = color;
       ctx.fillRect(minX, minY, w, h);
       ctx.globalAlpha = 1;
+
+      if (selectionState === 'exact') {
+        ctx.shadowColor = STUDIO.exactGlow;
+        ctx.shadowBlur = 12;
+      }
       ctx.strokeStyle = color;
-      ctx.lineWidth = selectionState === 'exact' ? 2 : 1.5;
-      ctx.setLineDash([6, 4]);
-      if (selectionState === 'exact' && !reducedMotion) {
-        ctx.lineDashOffset = -elapsed * 28;
+      ctx.lineWidth = selectionState === 'exact' ? 2.8 : 2;
+      ctx.setLineDash([7, 4]);
+      if (!reducedMotion) {
+        ctx.lineDashOffset = -elapsed * (selectionState === 'exact' ? 42 : 20);
       }
       ctx.strokeRect(minX, minY, w, h);
       ctx.setLineDash([]);
 
-      const tick = Math.min(13, w * 0.3, h * 0.3);
-      ctx.lineWidth = selectionState === 'exact' ? 3.5 : 3;
-      ctx.lineCap = 'square';
+      // Heavy precision corner brackets
+      const tick = Math.min(15, w * 0.34, h * 0.34);
+      ctx.lineWidth = selectionState === 'exact' ? 4.2 : 3.2;
+      ctx.lineCap = 'round';
       ctx.beginPath();
       ctx.moveTo(minX, minY + tick);
       ctx.lineTo(minX, minY);
@@ -401,30 +580,106 @@ export function createPaperBoard2D(options: {
       ctx.lineTo(minX, minY + h);
       ctx.lineTo(minX, minY + h - tick);
       ctx.stroke();
+
+      // Crackling electric/luminous energy chain connecting 2+ selected apples
+      if (orderedSelectedIds.length >= 2) {
+        const chainJitter = reducedMotion ? 0 : selectionState === 'exact' ? 5.5 : 2.8;
+        ctx.beginPath();
+        let started = false;
+        let prevX = 0;
+        let prevY = 0;
+        for (let i = 0; i < orderedSelectedIds.length; i += 1) {
+          const c = cells[orderedSelectedIds[i]];
+          if (!c || c.cleared) continue;
+          const px = boardX + (c.col + 0.5) * cellSize;
+          const py = boardY + (c.row + 0.5) * cellSize;
+          if (!started) {
+            ctx.moveTo(px, py);
+            started = true;
+          } else {
+            const mx = (prevX + px) * 0.5 + Math.sin(elapsed * 45 + i * 3.7) * chainJitter;
+            const my = (prevY + py) * 0.5 + Math.cos(elapsed * 52 + i * 2.9) * chainJitter;
+            ctx.lineTo(mx, my);
+            ctx.lineTo(px, py);
+          }
+          prevX = px;
+          prevY = py;
+        }
+        ctx.strokeStyle = selectionState === 'exact' ? STUDIO.exactGlow : color;
+        ctx.lineWidth = selectionState === 'exact' ? 4.5 : 2.6;
+        ctx.globalAlpha = 0.55;
+        ctx.stroke();
+
+        ctx.strokeStyle = selectionState === 'exact' ? '#fff7b8' : '#ffffff';
+        ctx.lineWidth = selectionState === 'exact' ? 2.0 : 1.2;
+        ctx.globalAlpha = 0.9;
+        ctx.stroke();
+      }
       ctx.restore();
     }
 
-    // In-place letterpress pop: token swells cleanly and fades with ease-out
-    for (let i = popTokens.length - 1; i >= 0; i -= 1) {
-      const pt = popTokens[i];
-      pt.age += dt;
-      if (pt.age >= pt.life) {
-        popTokens.splice(i, 1);
+    // 3) Sliced Illustrated Apple Halves tumbling apart with juicy physics
+    for (let i = slicedHalves.length - 1; i >= 0; i -= 1) {
+      const sh = slicedHalves[i];
+      sh.age += dt;
+      if (sh.age >= sh.life) {
+        slicedHalves.splice(i, 1);
         continue;
       }
-      const t = pt.age / pt.life;
-      const eased = 1 - Math.pow(1 - t, 3);
-      const sprite = (pt.isGolden ? goldSprites : tokenSprites)[pt.value];
+      const t = sh.age / sh.life;
+      sh.vy += 680 * dt;
+      sh.x += sh.vx * dt;
+      sh.y += sh.vy * dt;
+      sh.rot += sh.vRot * dt;
+
+      const sprite = sh.isGolden
+        ? sh.side < 0
+          ? halfLeftGold
+          : halfRightGold
+        : sh.side < 0
+          ? halfLeftRed
+          : halfRightRed;
       if (sprite) {
-        const scaled = drawSize * (1 + 0.38 * eased);
+        const scale = 1.06 - t * 0.25;
         ctx.save();
-        ctx.globalAlpha = Math.pow(1 - t, 1.3);
-        ctx.drawImage(sprite, pt.x - scaled * 0.5, pt.y - scaled * 0.5, scaled, scaled);
+        ctx.globalAlpha = Math.max(0, Math.pow(1 - t, 1.15));
+        ctx.translate(sh.x, sh.y);
+        ctx.rotate(sh.rot);
+        ctx.scale(scale, scale);
+        ctx.drawImage(sprite, -spriteHalfLogical, -spriteHalfLogical, drawSize, drawSize);
         ctx.restore();
       }
     }
 
-    // Expanding concentric architectural ink ripples
+    // 4) Diagonal Energy Cut Slash Streaks
+    for (let i = slashStreaks.length - 1; i >= 0; i -= 1) {
+      const sl = slashStreaks[i];
+      sl.age += dt;
+      if (sl.age >= sl.life) {
+        slashStreaks.splice(i, 1);
+        continue;
+      }
+      const t = sl.age / sl.life;
+      const alpha = Math.pow(1 - t, 1.3);
+      ctx.save();
+      ctx.globalAlpha = alpha;
+      ctx.lineCap = 'round';
+      ctx.shadowColor = sl.color;
+      ctx.shadowBlur = 16;
+      ctx.strokeStyle = sl.color;
+      ctx.lineWidth = Math.max(2, (1 - t) * 10);
+      ctx.beginPath();
+      ctx.moveTo(sl.x1, sl.y1);
+      ctx.lineTo(sl.x2, sl.y2);
+      ctx.stroke();
+
+      ctx.strokeStyle = '#ffffff';
+      ctx.lineWidth = Math.max(1, (1 - t) * 4.5);
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    // 5) Expanding Concentric Juicy Splash Rings
     for (let i = popRings.length - 1; i >= 0; i -= 1) {
       const ring = popRings[i];
       ring.age += dt;
@@ -436,11 +691,11 @@ export function createPaperBoard2D(options: {
       const eased = 1 - Math.pow(1 - t, 3);
       const r = ring.startR + (ring.endR - ring.startR) * eased;
       ctx.save();
-      ctx.globalAlpha = (1 - t) * 0.72;
+      ctx.globalAlpha = (1 - t) * 0.82;
       ctx.strokeStyle = ring.color;
-      ctx.lineWidth = Math.max(1, 2.2 * (1 - t));
+      ctx.lineWidth = Math.max(1.2, 3.2 * (1 - t));
       if (ring.dashed) {
-        ctx.setLineDash([4, 4]);
+        ctx.setLineDash([6, 4]);
       }
       ctx.beginPath();
       ctx.arc(ring.x, ring.y, r, 0, Math.PI * 2);
@@ -448,58 +703,67 @@ export function createPaperBoard2D(options: {
       ctx.restore();
     }
 
-    // Minimalist architectural ink ticks & geometric paper confetti
-    for (let i = inkSparks.length - 1; i >= 0; i -= 1) {
-      const sp = inkSparks[i];
+    // 6) Glossy Directional Teardrop Juice Droplets & 4-Point Arcade Starbursts
+    for (let i = juiceParticles.length - 1; i >= 0; i -= 1) {
+      const sp = juiceParticles[i];
       sp.age += dt;
       if (sp.age >= sp.life) {
-        inkSparks.splice(i, 1);
+        juiceParticles.splice(i, 1);
         continue;
       }
       const t = sp.age / sp.life;
-      sp.vx *= Math.max(0, 1 - dt * 4.5);
-      sp.vy *= Math.max(0, 1 - dt * 4.5);
+      sp.vx *= Math.max(0, 1 - dt * 2.4);
+      sp.vy = sp.vy * Math.max(0, 1 - dt * 1.8) + 420 * dt;
       sp.x += sp.vx * dt;
       sp.y += sp.vy * dt;
       sp.rot += sp.vRot * dt;
 
       ctx.save();
-      ctx.globalAlpha = 1 - t;
+      ctx.globalAlpha = Math.max(0, 1 - Math.pow(t, 1.4));
       ctx.translate(sp.x, sp.y);
-      ctx.rotate(sp.rot);
       ctx.fillStyle = sp.color;
-      ctx.strokeStyle = sp.color;
-      if (sp.shape === 'tick') {
-        ctx.lineWidth = 1.6;
-        ctx.lineCap = 'round';
-        ctx.beginPath();
-        ctx.moveTo(-sp.size, 0);
-        ctx.lineTo(sp.size, 0);
-        ctx.stroke();
-      } else if (sp.shape === 'diamond') {
+      if (sp.shape === 'tear') {
+        const ang = Math.atan2(sp.vy, sp.vx);
+        ctx.rotate(ang);
         const s = sp.size * (1 - t * 0.35);
         ctx.beginPath();
-        ctx.moveTo(0, -s);
-        ctx.lineTo(s, 0);
-        ctx.lineTo(0, s);
-        ctx.lineTo(-s, 0);
+        ctx.moveTo(s * 1.45, 0);
+        ctx.quadraticCurveTo(0, s * 0.72, -s * 0.85, 0);
+        ctx.quadraticCurveTo(0, -s * 0.72, s * 1.45, 0);
+        ctx.fill();
+      } else if (sp.shape === 'star4') {
+        ctx.rotate(sp.rot);
+        const s = sp.size * 1.25 * (1 - t * 0.25);
+        const inner = s * 0.3;
+        ctx.beginPath();
+        for (let k = 0; k < 8; k += 1) {
+          const rad = k % 2 === 0 ? s : inner;
+          const a = (k * Math.PI) / 4;
+          if (k === 0) ctx.moveTo(Math.cos(a) * rad, Math.sin(a) * rad);
+          else ctx.lineTo(Math.cos(a) * rad, Math.sin(a) * rad);
+        }
         ctx.closePath();
         ctx.fill();
       } else {
         ctx.beginPath();
-        ctx.arc(0, 0, sp.size * 0.65 * (1 - t * 0.4), 0, Math.PI * 2);
+        ctx.arc(0, 0, sp.size * 0.7 * (1 - t * 0.4), 0, Math.PI * 2);
         ctx.fill();
       }
       ctx.restore();
     }
+
+    ctx.restore();
   };
 
   const hasPendingAnimation = (): boolean =>
-    popTokens.length > 0 ||
+    slicedHalves.length > 0 ||
+    slashStreaks.length > 0 ||
     popRings.length > 0 ||
-    inkSparks.length > 0 ||
+    juiceParticles.length > 0 ||
+    boardShake > 0.001 ||
+    feverLevel > 0.15 ||
     hasActiveHint ||
-    (selectionRect !== null && selectionState === 'exact' && !reducedMotion);
+    (selectionRect !== null && !reducedMotion);
 
   const scheduleLoop = (): void => {
     if (disposed || rafId !== 0) return;
@@ -543,30 +807,29 @@ export function createPaperBoard2D(options: {
     }
   };
 
-  // Async hydrate any Nano Banana 3 Paper 2D assets not yet decoded in cache
-  const hydratePaperAssets = (): void => {
-    if (!redTokenImg) {
+  const hydrateStudioAssets = (): void => {
+    if (!redAppleImg) {
       void loadMinigameImage(MINIGAME_ASSETS.paperTokenRed).then((img) => {
         if (disposed || !img) return;
-        redTokenImg = img;
+        redAppleImg = img;
         rebuildTokenSprites();
         dirty = true;
         scheduleLoop();
       });
     }
-    if (!goldTokenImg) {
+    if (!goldAppleImg) {
       void loadMinigameImage(MINIGAME_ASSETS.paperTokenGold).then((img) => {
         if (disposed || !img) return;
-        goldTokenImg = img;
+        goldAppleImg = img;
         rebuildTokenSprites();
         dirty = true;
         scheduleLoop();
       });
     }
-    if (!softTokenImg) {
+    if (!softAppleImg) {
       void loadMinigameImage(MINIGAME_ASSETS.paperTokenSoft).then((img) => {
         if (disposed || !img) return;
-        softTokenImg = img;
+        softAppleImg = img;
         if (softColors) {
           rebuildTokenSprites();
           dirty = true;
@@ -578,6 +841,15 @@ export function createPaperBoard2D(options: {
       void loadMinigameImage(MINIGAME_ASSETS.paperCottonGrain).then((img) => {
         if (disposed || !img) return;
         paperGrainImg = img;
+        rebuildBackgroundCache();
+        dirty = true;
+        scheduleLoop();
+      });
+    }
+    if (!deskWoodImg) {
+      void loadMinigameImage(MINIGAME_ASSETS.paperDeskWood).then((img) => {
+        if (disposed || !img) return;
+        deskWoodImg = img;
         rebuildBackgroundCache();
         dirty = true;
         scheduleLoop();
@@ -598,7 +870,7 @@ export function createPaperBoard2D(options: {
     scheduleLoop();
   };
 
-  hydratePaperAssets();
+  hydrateStudioAssets();
   resize(viewportW, viewportH);
 
   return {
@@ -615,9 +887,13 @@ export function createPaperBoard2D(options: {
     setSelection(rect, ids, state) {
       selectionRect = rect;
       selectedMask.fill(0);
+      orderedSelectedIds = [];
       for (let i = 0; i < ids.length; i += 1) {
         const id = ids[i];
-        if (id >= 0 && id < MAX_CELLS) selectedMask[id] = 1;
+        if (id >= 0 && id < MAX_CELLS) {
+          selectedMask[id] = 1;
+          orderedSelectedIds.push(id);
+        }
       }
       selectionState = state;
       requestPaintNow();
@@ -638,63 +914,99 @@ export function createPaperBoard2D(options: {
         const cy = boardY + event.centroidRow * cellSize;
         const hasGolden = event.goldenCount > 0;
 
-        // Centroid editorial drafting compass ring on multi-clears / combos / golden pops
-        if (event.clearedCells.length >= 3 || event.combo >= 2 || hasGolden) {
-          popRings.push({
-            x: cx,
-            y: cy,
-            startR: cellSize * 0.4,
-            endR: cellSize * (1.8 + event.clearedCells.length * 0.35),
-            color: hasGolden ? PAPER.gold : PAPER.exact,
-            age: 0,
-            life: POP_LIFE_SEC * 1.55,
-            dashed: true,
-          });
-        }
+        boardShake = Math.min(
+          1.1,
+          0.25 + event.clearedCells.length * 0.08 + (hasGolden ? 0.45 : 0) + Math.min(0.3, event.combo * 0.06)
+        );
 
-        const sparkPalette = hasGolden
-          ? [PAPER.gold, PAPER.ink, PAPER.exact]
-          : [PAPER.exact, PAPER.token, PAPER.ink];
-        const shapes: readonly ('diamond' | 'tick' | 'dot')[] = ['tick', 'diamond', 'dot'];
+        // Diagonal luminous slash streak cutting through cleared apple cluster
+        let minPx = cx;
+        let maxPx = cx;
+        let minPy = cy;
+        let maxPy = cy;
+        for (const c of event.clearedCells) {
+          const px = boardX + (c.col + 0.5) * cellSize;
+          const py = boardY + (c.row + 0.5) * cellSize;
+          if (px < minPx) minPx = px;
+          if (px > maxPx) maxPx = px;
+          if (py < minPy) minPy = py;
+          if (py > maxPy) maxPy = py;
+        }
+        const padSlash = cellSize * 0.85;
+        slashStreaks.push({
+          x1: minPx - padSlash,
+          y1: maxPy + padSlash * 0.45,
+          x2: maxPx + padSlash,
+          y2: minPy - padSlash * 0.45,
+          color: hasGolden ? STUDIO.gold : STUDIO.exactGlow,
+          age: 0,
+          life: 0.28,
+        });
+
+        popRings.push({
+          x: cx,
+          y: cy,
+          startR: cellSize * 0.45,
+          endR: cellSize * (2.1 + event.clearedCells.length * 0.4),
+          color: hasGolden ? STUDIO.gold : STUDIO.exactGlow,
+          age: 0,
+          life: 0.54,
+          dashed: true,
+        });
+
+        const juicePalette = hasGolden
+          ? ['#ffbf1f', '#ffe57f', '#ff5733', '#29d173']
+          : ['#eb3238', '#ff7b3b', '#29d173', '#ffd23f'];
+        const shapes: readonly ('tear' | 'star4' | 'dot')[] = ['tear', 'star4', 'tear', 'dot'];
 
         for (const cell of event.clearedCells) {
           const px = boardX + (cell.col + 0.5) * cellSize;
           const py = boardY + (cell.row + 0.5) * cellSize;
-          popTokens.push({
-            x: px,
-            y: py,
-            value: cell.value,
-            isGolden: cell.isGolden,
-            age: 0,
-            life: POP_LIFE_SEC,
-          });
+
+          // Slice every cleared illustrated apple cleanly into tumbling Left & Right halves!
+          for (const side of [-1, 1] as const) {
+            slicedHalves.push({
+              x: px + side * cellSize * 0.08,
+              y: py,
+              vx: side * (95 + Math.random() * 85),
+              vy: -(160 + Math.random() * 110),
+              rot: side * 0.14,
+              vRot: side * (3.6 + Math.random() * 3.8),
+              side,
+              isGolden: cell.isGolden,
+              age: 0,
+              life: SLICE_LIFE_SEC + Math.random() * 0.12,
+            });
+          }
+
           popRings.push({
             x: px,
             y: py,
             startR: cellSize * 0.28,
-            endR: cellSize * 0.82,
-            color: cell.isGolden ? PAPER.gold : PAPER.exact,
+            endR: cellSize * 0.96,
+            color: cell.isGolden ? STUDIO.gold : STUDIO.ruby,
             age: 0,
-            life: POP_LIFE_SEC * 1.35,
+            life: 0.42,
             dashed: false,
           });
 
-          // Crisp minimal geometric drafting bursts radiating outward from popped cell
-          for (let k = 0; k < 6; k += 1) {
-            const ang = (k / 6) * Math.PI * 2 + Math.random() * 0.45;
-            const speed = 75 + Math.random() * 115;
-            inkSparks.push({
-              x: px + Math.cos(ang) * cellSize * 0.16,
-              y: py + Math.sin(ang) * cellSize * 0.16,
+          // Lush directional juice splash droplets + 4-point starburst sparkles
+          const burstN = cell.isGolden ? 14 : 10;
+          for (let k = 0; k < burstN; k += 1) {
+            const ang = (k / burstN) * Math.PI * 2 + (Math.random() - 0.5) * 0.35;
+            const speed = 115 + Math.random() * 195;
+            juiceParticles.push({
+              x: px + Math.cos(ang) * cellSize * 0.15,
+              y: py + Math.sin(ang) * cellSize * 0.15,
               vx: Math.cos(ang) * speed,
-              vy: Math.sin(ang) * speed,
-              size: 2.5 + Math.random() * 2.8,
+              vy: Math.sin(ang) * speed - 75,
+              size: 3.8 + Math.random() * 4.2,
               rot: ang,
-              vRot: (Math.random() - 0.5) * 6,
-              color: sparkPalette[k % sparkPalette.length],
+              vRot: (Math.random() - 0.5) * 9,
+              color: juicePalette[k % juicePalette.length],
               shape: shapes[k % shapes.length],
               age: 0,
-              life: 0.34 + Math.random() * 0.16,
+              life: 0.44 + Math.random() * 0.24,
             });
           }
         }
@@ -702,8 +1014,13 @@ export function createPaperBoard2D(options: {
       dirty = true;
       scheduleLoop();
     },
-    setFeverLevel() {
-      // Paper 2D stays calm and editorial regardless of fever level
+    setFeverLevel(level) {
+      feverLevel = Math.max(0, Math.min(1, level));
+      if (feverLevel > 0.15) {
+        scheduleLoop();
+      } else {
+        dirty = true;
+      }
     },
     setSoftColors(soft) {
       if (softColors === soft) return;
@@ -713,7 +1030,7 @@ export function createPaperBoard2D(options: {
       scheduleLoop();
     },
     setHighFx() {
-      // Pre-baked 2D sprite engine always runs effortlessly at 60-120fps
+      // Pre-baked 2D sprite engine runs effortlessly at 60-120fps
     },
     setReducedMotion(reduced) {
       reducedMotion = reduced;
@@ -746,6 +1063,10 @@ export function createPaperBoard2D(options: {
         rafId = 0;
       }
       bgCache = null;
+      halfLeftRed = null;
+      halfRightRed = null;
+      halfLeftGold = null;
+      halfRightGold = null;
       for (let i = 0; i < 10; i += 1) {
         tokenSprites[i] = null;
         goldSprites[i] = null;
