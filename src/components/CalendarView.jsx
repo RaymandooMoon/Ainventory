@@ -603,6 +603,7 @@ export default function CalendarView({
         open={packingOpen}
         onClose={() => setPackingOpen(false)}
         activeCloset={activeCloset}
+        garments={garments}
         lang={lang}
         showToast={showToast}
       />

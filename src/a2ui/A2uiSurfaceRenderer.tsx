@@ -64,9 +64,15 @@ export interface A2uiSurfaceRendererProps {
   readonly onAction: (
     event: A2uiActionEvent
   ) => Promise<A2uiActionResult | void> | A2uiActionResult | void;
+  readonly onChecklistToggle?: (event: {
+    readonly surfaceId: string;
+    readonly key: string;
+    readonly checked: boolean;
+  }) => void;
 }
 
 const MAX_RENDER_DEPTH = 12;
+const FORBIDDEN_CHECKLIST_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
 
 /**
  * Extracts refinement chips from the latest valid A2UI surface so the sheet
@@ -130,6 +136,7 @@ export default function A2uiSurfaceRenderer({
   busy = false,
   hideChoicePicker = false,
   onAction,
+  onChecklistToggle,
 }: A2uiSurfaceRendererProps) {
   const [patchesBySurface, setPatchesBySurface] = useState<Record<string, A2uiLocalPatch>>({});
 
@@ -154,6 +161,7 @@ export default function A2uiSurfaceRenderer({
 
       try {
         const result = await onAction(event);
+        const actionSucceeded = !result || result.ok !== false;
         setPatchesBySurface((prev) => {
           const cur = prev[sid] || {};
           const isApproveDirective = event.name === 'approveDirective';
@@ -171,9 +179,9 @@ export default function A2uiSurfaceRenderer({
           const next: A2uiLocalPatch = {
             ...cur,
             busyAction: null,
-            ...(event.name === 'saveRecommendedOutfit' ? { saved: true } : {}),
-            ...(event.name === 'logWearToday' ? { loggedToday: true } : {}),
-            ...(event.name === 'recordShoppingDecision' ? { passed: true } : {}),
+            ...(actionSucceeded && event.name === 'saveRecommendedOutfit' ? { saved: true } : {}),
+            ...(actionSucceeded && event.name === 'logWearToday' ? { loggedToday: true } : {}),
+            ...(actionSucceeded && event.name === 'recordShoppingDecision' ? { passed: true } : {}),
             ...(statusOverride ? { approvalStatusOverride: statusOverride, approvedMode: null, rejected: false } : {}),
             ...(approvedMode ? { approvedMode, approvalStatusOverride: null, rejected: false } : {}),
             ...(isReject ? { rejected: true, approvalStatusOverride: null } : {}),
@@ -199,18 +207,26 @@ export default function A2uiSurfaceRenderer({
     [onAction]
   );
 
-  const handleToggleChecklistItem = useCallback((surfaceId: string, key: string, checked: boolean) => {
-    setPatchesBySurface((prev) => {
-      const cur = prev[surfaceId] || {};
-      return {
-        ...prev,
-        [surfaceId]: {
-          ...cur,
-          checkedMap: { ...(cur.checkedMap || {}), [key]: checked },
-        },
-      };
-    });
-  }, []);
+  const handleToggleChecklistItem = useCallback(
+    (surfaceId: string, key: string, checked: boolean) => {
+      if (!key || FORBIDDEN_CHECKLIST_KEYS.has(key)) return;
+      if (onChecklistToggle) {
+        onChecklistToggle({ surfaceId, key, checked });
+        return;
+      }
+      setPatchesBySurface((prev) => {
+        const cur = prev[surfaceId] || {};
+        return {
+          ...prev,
+          [surfaceId]: {
+            ...cur,
+            checkedMap: { ...(cur.checkedMap || {}), [key]: checked },
+          },
+        };
+      });
+    },
+    [onChecklistToggle]
+  );
 
   if (surfaces.length === 0) return null;
 
@@ -236,6 +252,7 @@ export default function A2uiSurfaceRenderer({
             busy,
             localPatch,
             hideChoicePicker,
+            controlledChecklist: Boolean(onChecklistToggle),
             onAction: (ev) => void handleAction(ev),
             onToggleChecklistItem: (k, c) => handleToggleChecklistItem(surface.surfaceId, k, c),
             renderChild: (cid) => renderNode(cid, depth + 1, nextVisited),

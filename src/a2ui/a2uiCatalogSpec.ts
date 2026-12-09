@@ -83,6 +83,20 @@ export const ATELIER_FUNCTION_SPECS: Readonly<Record<string, A2uiFunctionSpec>> 
     requiresUserActivation: false,
     descriptionEn: 'Pan and focus camera on a specific Dev HQ executive/department actor.',
   },
+  swapOutfitSlot: {
+    name: 'swapOutfitSlot',
+    target: 'renderer',
+    allowedCallers: ['renderer'],
+    requiresUserActivation: true,
+    descriptionEn: 'Swap a single Studio outfit slot or travel packing item with an authorized owned garmentId.',
+  },
+  selectDecisionOption: {
+    name: 'selectDecisionOption',
+    target: 'renderer',
+    allowedCallers: ['renderer'],
+    requiresUserActivation: false,
+    descriptionEn: 'Select a deterministic filter chip or pairing option inside a Wave 3 decision sheet.',
+  },
 
   // Agent-side functions (server mutations require explicit user click activation)
   saveRecommendedOutfit: {
@@ -131,6 +145,41 @@ export const ATELIER_FUNCTION_SPECS: Readonly<Record<string, A2uiFunctionSpec>> 
 
 const SAFE_RELATIVE_DIR_PREFIXES = ['/uploads/', '/seed/', '/assets/'];
 const SAFE_RELATIVE_ROUTE_PREFIXES = ['/app', '/closet', '/calendar', '/stats', '/dev'];
+const FORBIDDEN_SLOT_KEYS: ReadonlySet<string> = new Set(['__proto__', 'constructor', 'prototype']);
+
+/**
+ * SSOT allowlist of valid Studio outfit slots and packing garment categories
+ * permitted in `swapOutfitSlot` actions (prevents prototype-pollution or arbitrary slot injection).
+ */
+export const ALLOWED_STUDIO_SWAP_SLOTS: ReadonlySet<string> = new Set([
+  'outer',
+  'outer_mid',
+  'top',
+  'top_mid',
+  'bottom',
+  'shoes',
+  'acc_bag',
+  'acc_head',
+  'acc_neck',
+  'acc_gloves',
+  'acc_belt',
+  'socks',
+  'acc_umbrella',
+]);
+
+export const ALLOWED_SWAP_SLOTS: ReadonlySet<string> = new Set([
+  ...ALLOWED_STUDIO_SWAP_SLOTS,
+  'accessory',
+  'underwear',
+  'neckwear',
+  'gloves',
+]);
+
+export function isSafeSwapSlotKey(raw: unknown): raw is string {
+  if (typeof raw !== 'string') return false;
+  const trimmed = raw.trim();
+  return Boolean(trimmed) && !FORBIDDEN_SLOT_KEYS.has(trimmed) && ALLOWED_SWAP_SLOTS.has(trimmed);
+}
 
 function hasControlCharacter(input: string): boolean {
   for (let i = 0; i < input.length; i += 1) {
@@ -142,13 +191,13 @@ function hasControlCharacter(input: string): boolean {
 
 /**
  * Validates URLs referenced inside A2UI components or data models.
- * Blocks `javascript:`, `vbscript:`, `data:text/html`, traversal segments, and non-HTTPS schemes.
+ * Blocks `javascript:`, `vbscript:`, `data:text/html`, traversal segments, non-443 ports, and non-HTTPS schemes.
  */
 export function isSafeA2uiUrl(rawUrl: unknown, { allowRelative = true }: { allowRelative?: boolean } = {}): boolean {
   if (typeof rawUrl !== 'string') return false;
+  if (hasControlCharacter(rawUrl)) return false;
   const trimmed = rawUrl.trim();
   if (!trimmed || trimmed.length > 2048) return false;
-  if (hasControlCharacter(trimmed)) return false;
 
   if (trimmed.startsWith('/')) {
     if (
@@ -177,6 +226,7 @@ export function isSafeA2uiUrl(rawUrl: unknown, { allowRelative = true }: { allow
     const parsed = new URL(trimmed);
     if (parsed.protocol !== 'https:') return false;
     if (parsed.username || parsed.password) return false;
+    if (parsed.port && parsed.port !== '443') return false;
     return true;
   } catch {
     return false;

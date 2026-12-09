@@ -41,6 +41,7 @@ export interface A2uiActionEvent {
 }
 
 export interface A2uiActionResult {
+  readonly ok?: boolean;
   readonly approvalStatus?: string;
 }
 
@@ -64,6 +65,7 @@ export interface A2uiCatalogRenderContext {
   readonly busy?: boolean;
   readonly localPatch: A2uiLocalPatch;
   readonly hideChoicePicker?: boolean;
+  readonly controlledChecklist?: boolean;
   readonly onAction: (event: A2uiActionEvent) => void;
   readonly onToggleChecklistItem?: (key: string, checked: boolean) => void;
   readonly renderChild: (id: string) => ReactNode;
@@ -309,8 +311,10 @@ function renderOutfitCard(node: A2uiComponentNode, ctx: A2uiCatalogRenderContext
   );
   const swapEnabled = node.swapEnabled !== false;
   const primarySpec = node.primaryAction as { label?: string } | undefined;
-  const saveSpec = node.saveAction as { label?: string } | undefined;
-  const logSpec = node.logWearAction as { label?: string } | undefined;
+  const showSaveAction = node.saveAction !== null;
+  const showLogWearAction = node.logWearAction !== null;
+  const saveSpec = (node.saveAction || undefined) as { label?: string } | undefined;
+  const logSpec = (node.logWearAction || undefined) as { label?: string } | undefined;
   const busyAction = ctx.localPatch.busyAction;
 
   return (
@@ -366,55 +370,61 @@ function renderOutfitCard(node: A2uiComponentNode, ctx: A2uiCatalogRenderContext
           </button>
         )}
 
-        <div className="a2ui-outfit-sub-actions">
-          <button
-            type="button"
-            className={`a2ui-btn-secondary${saved ? ' is-done' : ''}`}
-            disabled={Boolean(ctx.busy) || saved || busyAction === 'saveRecommendedOutfit'}
-            data-a2ui-action="saveRecommendedOutfit"
-            onClick={() =>
-              dispatchGuardedAction(ctx, node.id, 'saveRecommendedOutfit', {
-                garmentIds: resolvedIds,
-                title,
-              })
-            }
-          >
-            {saved ? (
-              <Check size={14} strokeWidth={2.4} aria-hidden="true" />
-            ) : (
-              <Bookmark size={14} strokeWidth={2} aria-hidden="true" />
+        {(showSaveAction || showLogWearAction) && (
+          <div className="a2ui-outfit-sub-actions">
+            {showSaveAction && (
+              <button
+                type="button"
+                className={`a2ui-btn-secondary${saved ? ' is-done' : ''}`}
+                disabled={Boolean(ctx.busy) || saved || busyAction === 'saveRecommendedOutfit'}
+                data-a2ui-action="saveRecommendedOutfit"
+                onClick={() =>
+                  dispatchGuardedAction(ctx, node.id, 'saveRecommendedOutfit', {
+                    garmentIds: resolvedIds,
+                    title,
+                  })
+                }
+              >
+                {saved ? (
+                  <Check size={14} strokeWidth={2.4} aria-hidden="true" />
+                ) : (
+                  <Bookmark size={14} strokeWidth={2} aria-hidden="true" />
+                )}
+                <span>
+                  {saved
+                    ? tx(ctx.lang, '저장됨', 'Saved')
+                    : asString(saveSpec?.label, tx(ctx.lang, '코디 저장', 'Save Outfit'))}
+                </span>
+              </button>
             )}
-            <span>
-              {saved
-                ? tx(ctx.lang, '저장됨', 'Saved')
-                : asString(saveSpec?.label, tx(ctx.lang, '코디 저장', 'Save Outfit'))}
-            </span>
-          </button>
 
-          <button
-            type="button"
-            className={`a2ui-btn-secondary${loggedToday ? ' is-done' : ''}`}
-            disabled={Boolean(ctx.busy) || loggedToday || busyAction === 'logWearToday'}
-            data-a2ui-action="logWearToday"
-            onClick={() =>
-              dispatchGuardedAction(ctx, node.id, 'logWearToday', {
-                garmentIds: resolvedIds,
-                title,
-              })
-            }
-          >
-            {loggedToday ? (
-              <Check size={14} strokeWidth={2.4} aria-hidden="true" />
-            ) : (
-              <CalendarCheck size={14} strokeWidth={2} aria-hidden="true" />
+            {showLogWearAction && (
+              <button
+                type="button"
+                className={`a2ui-btn-secondary${loggedToday ? ' is-done' : ''}`}
+                disabled={Boolean(ctx.busy) || loggedToday || busyAction === 'logWearToday'}
+                data-a2ui-action="logWearToday"
+                onClick={() =>
+                  dispatchGuardedAction(ctx, node.id, 'logWearToday', {
+                    garmentIds: resolvedIds,
+                    title,
+                  })
+                }
+              >
+                {loggedToday ? (
+                  <Check size={14} strokeWidth={2.4} aria-hidden="true" />
+                ) : (
+                  <CalendarCheck size={14} strokeWidth={2} aria-hidden="true" />
+                )}
+                <span>
+                  {loggedToday
+                    ? tx(ctx.lang, '착용 기록됨', 'Logged')
+                    : asString(logSpec?.label, tx(ctx.lang, '오늘 착용 기록', 'Log Wear Today'))}
+                </span>
+              </button>
             )}
-            <span>
-              {loggedToday
-                ? tx(ctx.lang, '착용 기록됨', 'Logged')
-                : asString(logSpec?.label, tx(ctx.lang, '오늘 착용 기록', 'Log Wear Today'))}
-            </span>
-          </button>
-        </div>
+          </div>
+        )}
       </footer>
     </section>
   );
@@ -630,32 +640,42 @@ export function renderAtelierComponent(
 
     case 'ChoicePicker': {
       if (ctx.hideChoicePicker) return null;
-      const options = asChoices(resolveA2uiValue(node.options, ctx.dataModel));
+      const options = asChoices(resolveA2uiValue(node.options, ctx.dataModel)).slice(0, 24);
       if (options.length === 0) return null;
+      const selectedId = asString(resolveA2uiValue(node.selectedId, ctx.dataModel));
+      const selectionMode = asString(node.selectionMode, 'refine');
+      const pinnedActionName =
+        selectionMode === 'decision' ? 'selectDecisionOption' : 'refineOutfit';
       return (
         <div
           key={node.id}
           className="a2ui-choice-rail"
           role="list"
           data-a2ui-component="ChoicePicker"
+          data-a2ui-choice-mode={selectionMode}
         >
-          {options.map((opt) => (
-            <button
-              key={opt.id}
-              type="button"
-              className="a2ui-choice-chip"
-              disabled={Boolean(ctx.busy)}
-              onClick={() =>
-                dispatchGuardedAction(ctx, node.id, 'refineOutfit', {
-                  choiceId: opt.id,
-                  label: opt.label,
-                  prompt: opt.prompt || opt.label,
-                })
-              }
-            >
-              {opt.label}
-            </button>
-          ))}
+          {options.map((opt) => {
+            const isActive = Boolean(selectedId && opt.id === selectedId);
+            return (
+              <button
+                key={opt.id}
+                type="button"
+                className={`a2ui-choice-chip${isActive ? ' is-active' : ''}`}
+                aria-pressed={selectedId ? isActive : undefined}
+                data-a2ui-choice-id={opt.id}
+                disabled={Boolean(ctx.busy)}
+                onClick={() =>
+                  dispatchGuardedAction(ctx, node.id, pinnedActionName, {
+                    choiceId: opt.id,
+                    label: opt.label,
+                    prompt: opt.prompt || opt.label,
+                  })
+                }
+              >
+                {opt.label}
+              </button>
+            );
+          })}
         </div>
       );
     }

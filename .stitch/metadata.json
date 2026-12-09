@@ -4,7 +4,7 @@
   "title": "A inventory UI rev",
   "visibility": "PRIVATE",
   "createTime": "2026-11-16T15:16:01.899610Z",
-  "updateTime": "2026-12-08T16:54:03.000Z",
+  "updateTime": "2026-12-09T02:37:21.000Z",
   "projectType": "TEXT_TO_UI_PRO",
   "origin": "WEB",
   "deviceType": "DESKTOP",
@@ -238,8 +238,8 @@
       "customColor": "#ffffff"
     }
   ],
-  "lastSyncTime": "2026-12-08T16:54:03.000Z",
-  "screenCount": 69,
+  "lastSyncTime": "2026-12-09T02:37:21.000Z",
+  "screenCount": 71,
   "screens": {
     "site-hero-variant-a": {
       "id": "576bdec0e56c4f099df84debd60440c4",
@@ -1407,6 +1407,48 @@
         "png": ".stitch/designs/a2ui-wave2-ops-variant-b.png"
       },
       "syncedAt": "2026-12-08T16:54:03.000Z"
+    },
+    "a2ui-wave3-decision-variant-a": {
+      "id": "7ccabfd7c82b4793a311411af92c7786",
+      "sourceScreen": "projects/11505180160165595336/screens/7ccabfd7c82b4793a311411af92c7786",
+      "variantLabel": "Wave 3 A2UI Decision Sheets — Variant A (Structured Decision Workbench)",
+      "title": "iNVTRY — 매장 중복 판독 · 구매 결정 (Wave 3 Variant A)",
+      "screenType": "DESIGN",
+      "deviceType": "MOBILE",
+      "designSystem": "assets/98bc4c44edea4f0898f4a037ca720090",
+      "pair": "a2ui-decision-wave3",
+      "direction": "A",
+      "screenLabel": "UPM-CLOSET-04 · UPM-CAL-03 · UPM-STATS-01/02 · UPM-STUDIO-03 (A안: 구조화 의사결정 워크벤치)",
+      "width": 780,
+      "height": 2376,
+      "renderWidth": 780,
+      "renderHeight": 2376,
+      "localFiles": {
+        "html": ".stitch/designs/a2ui-wave3-decision-variant-a.html",
+        "png": ".stitch/designs/a2ui-wave3-decision-variant-a.png"
+      },
+      "syncedAt": "2026-12-09T02:37:21.000Z"
+    },
+    "a2ui-wave3-decision-variant-b": {
+      "id": "a51b8c4d7fc043f295cf70411659d5dd",
+      "sourceScreen": "projects/11505180160165595336/screens/a51b8c4d7fc043f295cf70411659d5dd",
+      "variantLabel": "Wave 3 A2UI Decision Sheets — Variant B (Editorial Maison Story Report)",
+      "title": "iNVTRY — 구매 전 옷장 비교 리포트 (Variant B: Editorial Maison Story Report)",
+      "screenType": "DESIGN",
+      "deviceType": "MOBILE",
+      "designSystem": "assets/98bc4c44edea4f0898f4a037ca720090",
+      "pair": "a2ui-decision-wave3",
+      "direction": "B",
+      "screenLabel": "UPM-CLOSET-04 · UPM-CAL-03 · UPM-STATS-01/02 · UPM-STUDIO-03 (B안: 에디토리얼 메종 스토리 리포트)",
+      "width": 780,
+      "height": 2830,
+      "renderWidth": 780,
+      "renderHeight": 2830,
+      "localFiles": {
+        "html": ".stitch/designs/a2ui-wave3-decision-variant-b.html",
+        "png": ".stitch/designs/a2ui-wave3-decision-variant-b.png"
+      },
+      "syncedAt": "2026-12-09T02:37:21.000Z"
     }
   },
   "metadata": {

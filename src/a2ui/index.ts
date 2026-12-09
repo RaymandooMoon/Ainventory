@@ -34,12 +34,15 @@ export type {
 } from './a2uiTypes.ts';
 
 export {
+  ALLOWED_STUDIO_SWAP_SLOTS,
+  ALLOWED_SWAP_SLOTS,
   ATELIER_APPROVED_CATALOG_IDS,
   ATELIER_COMPONENT_ALLOWLIST,
   ATELIER_FUNCTION_SPECS,
   buildAtelierCatalogPromptDescriptor,
   canInvokeAtelierFunction,
   isSafeA2uiUrl,
+  isSafeSwapSlotKey,
 } from './a2uiCatalogSpec.ts';
 export type { A2uiCallerRole, A2uiFunctionSpec } from './a2uiCatalogSpec.ts';
 

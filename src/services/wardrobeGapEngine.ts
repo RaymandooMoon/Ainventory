@@ -40,6 +40,58 @@ export interface WardrobeGapRecommendation {
   affiliateLinks: AffiliateSearchLink[];
 }
 
+export const ALLOWED_AFFILIATE_STORE_HOSTS: ReadonlySet<string> = new Set([
+  'www.musinsa.com',
+  'search.29cm.co.kr',
+  'www.ssg.com',
+  'www.google.com',
+]);
+
+const ALLOWED_AFFILIATE_HOST_PATHS: Readonly<Record<string, readonly string[]>> = Object.freeze(
+  Object.assign(Object.create(null), {
+    'www.musinsa.com': ['/search/goods'],
+    'search.29cm.co.kr': ['/'],
+    'www.ssg.com': ['/search.ssg'],
+    'www.google.com': ['/search'],
+  })
+);
+
+function hasControlChar(input: string): boolean {
+  for (let i = 0; i < input.length; i += 1) {
+    const code = input.charCodeAt(i);
+    if (code <= 0x1f || code === 0x7f) return true;
+  }
+  return false;
+}
+
+/**
+ * Strict fail-closed validator for Gap Affiliate external store links.
+ * Permits only HTTPS URLs targeting Ainventory's allowlisted partner search domains
+ * and exact search paths (blocks Google `/url` open redirector, credentials,
+ * control characters, and non-standard ports).
+ */
+export function isSafeAffiliateStoreUrl(rawUrl: unknown): boolean {
+  if (typeof rawUrl !== 'string') return false;
+  if (hasControlChar(rawUrl)) return false;
+  const trimmed = rawUrl.trim();
+  if (!trimmed || trimmed.length > 2048) return false;
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol !== 'https:') return false;
+    if (parsed.username || parsed.password) return false;
+    if (parsed.port && parsed.port !== '443') return false;
+    const host = parsed.hostname.toLowerCase();
+    if (!ALLOWED_AFFILIATE_STORE_HOSTS.has(host)) return false;
+    const allowedPaths = Object.prototype.hasOwnProperty.call(ALLOWED_AFFILIATE_HOST_PATHS, host)
+      ? ALLOWED_AFFILIATE_HOST_PATHS[host]
+      : null;
+    if (!allowedPaths || !allowedPaths.includes(parsed.pathname)) return false;
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 export function buildAffiliateSearchLinks(queryKo: string, queryEn: string): AffiliateSearchLink[] {
   const qKo = encodeURIComponent(String(queryKo || '').trim());
   const qEn = encodeURIComponent(String(queryEn || queryKo || '').trim());
@@ -347,4 +399,96 @@ export function analyzeWardrobeGaps(
   return recommendations
     .sort((a, b) => b.priorityScore - a.priorityScore)
     .slice(0, Math.max(1, limit));
+}
+
+export interface GapRecommendationFilterOptions {
+  readonly budget?: 'all' | 'under100k' | 'under200k' | 'signature';
+  readonly focus?: 'all' | 'tone' | 'silhouette';
+  readonly skinToneSeason?: string | null;
+  readonly bodyBuild?: string | null;
+}
+
+const WARM_TONE_RE = /warm|spring|autumn|봄|가을|웜/i;
+const COOL_TONE_RE = /cool|summer|winter|여름|겨울|쿨/i;
+
+function scoreToneAlignment(rec: WardrobeGapRecommendation, skinToneSeason?: string | null): number {
+  const tone = String(skinToneSeason || '');
+  const color = `${rec.colorNameKo} ${rec.colorNameEn}`.toLowerCase();
+  if (WARM_TONE_RE.test(tone)) {
+    return /beige|베이지|camel|brown|ivory|아이보리/.test(color) ? 24 : /charcoal|차콜|white|화이트/.test(color) ? 10 : 4;
+  }
+  if (COOL_TONE_RE.test(tone)) {
+    return /black|블랙|charcoal|차콜|white|화이트|navy/.test(color) ? 24 : 6;
+  }
+  return /black|charcoal|white|beige/.test(color) ? 14 : 8;
+}
+
+function scoreSilhouetteAlignment(rec: WardrobeGapRecommendation, bodyBuild?: string | null): number {
+  const build = String(bodyBuild || '').trim().toLowerCase();
+  if (/slim|tall|슬림|마른/.test(build)) {
+    return rec.category === 'outer' || rec.category === 'bottom' ? 24 : 8;
+  }
+  if (/upper_developed|muscular|athletic|broad|상체|탄탄|머슬|근육|어깨/.test(build)) {
+    return rec.category === 'bottom' || rec.category === 'shoes' ? 24 : 10;
+  }
+  if (/lower_developed|curvy|하체|볼륨/.test(build)) {
+    return rec.category === 'outer' || rec.category === 'top' ? 24 : 10;
+  }
+  if (/standard_balanced|balanced|표준/.test(build)) {
+    return rec.category === 'outer' || rec.category === 'shoes' ? 18 : 12;
+  }
+  return rec.category === 'outer' || rec.category === 'shoes' ? 16 : 10;
+}
+
+/**
+ * Deterministically filters and ranks WardrobeGapRecommendations by budget tier,
+ * personal-color tone affinity, or body-silhouette priority (₩0 LLM cost).
+ * When no recommendation matches a strict budget tier, falls back cleanly by
+ * closest price distance without letting priority score overwrite price proximity.
+ */
+export function filterWardrobeGapRecommendations(
+  recommendations: ReadonlyArray<WardrobeGapRecommendation>,
+  options: GapRecommendationFilterOptions = {}
+): WardrobeGapRecommendation[] {
+  const list = Array.isArray(recommendations) ? [...recommendations] : [];
+  if (list.length === 0) return [];
+
+  const budget = options.budget || 'all';
+  const focus = options.focus || 'all';
+
+  let filtered = list;
+  let fallbackPriceMode: 'asc' | 'desc' | null = null;
+  if (budget === 'under100k') {
+    const exact = list.filter((r) => r.estimatedPriceKrw <= 100000);
+    if (exact.length > 0) filtered = exact;
+    else fallbackPriceMode = 'asc';
+  } else if (budget === 'under200k') {
+    const exact = list.filter((r) => r.estimatedPriceKrw <= 200000);
+    if (exact.length > 0) filtered = exact;
+    else fallbackPriceMode = 'asc';
+  } else if (budget === 'signature') {
+    const exact = list.filter((r) => r.estimatedPriceKrw >= 150000);
+    if (exact.length > 0) filtered = exact;
+    else fallbackPriceMode = 'desc';
+  }
+
+  const scoreOf = (rec: WardrobeGapRecommendation): number => {
+    const bonus =
+      focus === 'tone'
+        ? scoreToneAlignment(rec, options.skinToneSeason)
+        : focus === 'silhouette'
+          ? scoreSilhouetteAlignment(rec, options.bodyBuild)
+          : 0;
+    return rec.priorityScore + bonus;
+  };
+
+  return [...filtered].sort((a, b) => {
+    if (fallbackPriceMode === 'asc' && a.estimatedPriceKrw !== b.estimatedPriceKrw) {
+      return a.estimatedPriceKrw - b.estimatedPriceKrw;
+    }
+    if (fallbackPriceMode === 'desc' && a.estimatedPriceKrw !== b.estimatedPriceKrw) {
+      return b.estimatedPriceKrw - a.estimatedPriceKrw;
+    }
+    return scoreOf(b) - scoreOf(a);
+  });
 }

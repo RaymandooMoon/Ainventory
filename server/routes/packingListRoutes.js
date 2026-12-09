@@ -1,18 +1,73 @@
 /**
  * server/routes/packingListRoutes.js
  * ---------------------------------------------------------------------------
- * Trip packing list CRUD endpoints.
+ * Trip packing list CRUD endpoints with zero-LLM-cost A2UI 1.0 packing surfaces.
  *
- * Extracted verbatim from `server/api.js#createApiRouter` (refactor/api-domain-routers)
- * with zero API behavior change: identical paths, middleware order, and response
- * schemas. The register call stays at the exact original position inside
- * createApiRouter, so global guards mounted earlier there (e.g. `router.use(requireAuth)`)
- * still run first. Closure/module helpers are injected through `deps`.
- * CBT autonomous runner policy: EDITABLE domain router (scripts/cbt-approved-dev-runner.mjs).
+ * Security Invariants:
+ *   - Fail-closed ownership hydration via `ownedGarmentMap` on GET, POST, and PATCH:
+ *     client-supplied `image_url` is NEVER trusted or persisted directly; only
+ *     owned garments' validated asset paths are emitted.
+ *   - Strict climate allowlist (`mild`, `cool`, `cold`, `warm`, `rainy`) blocks
+ *     prototype-chain lookups (`constructor`, `__proto__`, `toString`).
+ *   - Strict positive integer `:id` validation + write rate limiting (`checkRateLimit`).
+ *   - Forbidden prototype keys (`__proto__`, `constructor`, `prototype`) stripped
+ *     from item `key` and `category`.
  */
 
+import { buildTravelPackingA2uiSurface } from '../a2uiDecisionBuilder.js';
 import db from '../db.js';
 import { buildTripPackingList } from '../engine.js';
+
+const ALLOWED_CLIMATES = new Set(['mild', 'cool', 'cold', 'warm', 'rainy']);
+const FORBIDDEN_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
+const SAFE_PACKING_IMAGE_RE =
+  /^\/(?:uploads|seed|assets)\/[A-Za-z0-9_./-]{1,220}\.(?:jpg|jpeg|png|webp|avif)$/i;
+const MAX_PACKING_WRITES_PER_WINDOW = 60;
+
+function hasControlCharacter(input) {
+  for (let i = 0; i < input.length; i += 1) {
+    const code = input.charCodeAt(i);
+    if (code <= 0x1f || code === 0x7f) return true;
+  }
+  return false;
+}
+
+function stripControlChars(input) {
+  let out = '';
+  for (let i = 0; i < input.length; i += 1) {
+    const code = input.charCodeAt(i);
+    if (code > 0x1f && code !== 0x7f) out += input[i];
+  }
+  return out;
+}
+
+function isSafePackingImageUrl(raw) {
+  if (typeof raw !== 'string') return false;
+  const trimmed = raw.trim();
+  if (!trimmed || trimmed.length > 256 || hasControlCharacter(trimmed)) return false;
+  if (
+    trimmed.includes('..') ||
+    trimmed.includes('//') ||
+    trimmed.includes('\\') ||
+    /%2e/i.test(trimmed) ||
+    /%5c/i.test(trimmed) ||
+    /%2f/i.test(trimmed)
+  ) {
+    return false;
+  }
+  return SAFE_PACKING_IMAGE_RE.test(trimmed);
+}
+
+function sanitizeSafeClimate(raw) {
+  const normalized = String(raw || 'mild').trim().toLowerCase();
+  return ALLOWED_CLIMATES.has(normalized) ? normalized : 'mild';
+}
+
+function sanitizeSafeToken(raw, fallback, maxLen = 64) {
+  const clean = stripControlChars(String(raw || '')).trim().slice(0, maxLen);
+  if (!clean || FORBIDDEN_KEYS.has(clean)) return fallback;
+  return clean;
+}
 
 /**
  * @param {import('express').Router} router
@@ -22,6 +77,7 @@ export function registerPackingListRoutes(router, deps) {
   const {
     requireStrictUserAuth,
     requirePermission,
+    checkRateLimit,
     resolveAuthorizedClosets,
     buildClosetInClause,
     safeParseJsonArray,
@@ -29,16 +85,113 @@ export function registerPackingListRoutes(router, deps) {
     canWriteClosetOwner,
   } = deps;
 
+  function enforcePackingWriteRateLimit(req, res) {
+    if (typeof checkRateLimit !== 'function') return true;
+    const rate = checkRateLimit(
+      `packingwrite:${req.user?.id || req.ip || 'local'}`,
+      MAX_PACKING_WRITES_PER_WINDOW
+    );
+    if (!rate.allowed) {
+      res.status(429).json({
+        error: `패킹 목록 변경 요청이 너무 많습니다. ${rate.retryAfterSec}초 후 다시 시도해 주세요.`,
+        code: 'RATE_LIMITED',
+        retryAfterSec: rate.retryAfterSec,
+      });
+      return false;
+    }
+    return true;
+  }
 
-  function normalizePackingItems(rawList) {
+  function parsePositivePackingId(rawId, res) {
+    const id = Number(rawId);
+    if (!Number.isSafeInteger(id) || id <= 0) {
+      res.status(400).json({ error: '올바른 패킹 리스트 ID가 아닙니다.' });
+      return null;
+    }
+    return id;
+  }
+
+  /**
+   * Normalizes packing items fail-closed against `ownedGarmentMap`:
+   *   - Never trusts client-supplied `it.image_url` when `ownedGarmentMap` is provided.
+   *   - Strips foreign/deleted `garment_id` values and resolves name/category/image_url
+   *     strictly from the authenticated closet's owned garments.
+   */
+  function normalizePackingItems(rawList, ownedGarmentMap) {
     if (!Array.isArray(rawList)) return [];
-    return rawList.map((it) => {
-      if (!it || typeof it !== 'object') return it;
-      const isPacked = Boolean(
-        it.packed !== undefined ? it.packed : it.checked !== undefined ? it.checked : false
-      );
-      return { ...it, checked: isPacked, packed: isPacked };
-    });
+    return rawList
+      .filter((it) => Boolean(it && typeof it === 'object'))
+      .slice(0, 60)
+      .map((it, idx) => {
+        const isPacked = Boolean(
+          it.packed !== undefined ? it.packed : it.checked !== undefined ? it.checked : false
+        );
+        const rawGid =
+          it.garment_id !== undefined && it.garment_id !== null ? Number(it.garment_id) : null;
+        let safeGarmentId = Number.isSafeInteger(rawGid) && rawGid > 0 ? rawGid : null;
+        let resolvedName =
+          stripControlChars(String(it.name || '')).trim().slice(0, 120) || `Item ${idx + 1}`;
+        let resolvedCategory = sanitizeSafeToken(it.category, '', 40) || undefined;
+        // Fail-closed: NEVER trust client-supplied image_url (prevents cross-closet /uploads/ injection & DB bloat)
+        let resolvedImageUrl = null;
+
+        if (ownedGarmentMap && safeGarmentId !== null) {
+          const owned = ownedGarmentMap.get(safeGarmentId);
+          if (!owned) {
+            safeGarmentId = null;
+          } else {
+            resolvedName =
+              stripControlChars(String(owned.name || resolvedName)).trim().slice(0, 120) ||
+              resolvedName;
+            resolvedCategory =
+              sanitizeSafeToken(owned.category, resolvedCategory || '', 40) || undefined;
+            resolvedImageUrl = isSafePackingImageUrl(owned.image_url)
+              ? String(owned.image_url).trim()
+              : null;
+          }
+        }
+
+        const safeDay =
+          Number.isFinite(Number(it.day)) && Number(it.day) >= 1
+            ? Math.min(21, Math.round(Number(it.day)))
+            : undefined;
+        const safeQty =
+          Number.isFinite(Number(it.qty)) && Number(it.qty) >= 1
+            ? Math.min(20, Math.round(Number(it.qty)))
+            : 1;
+        const defaultKey = safeGarmentId ? `g-${safeGarmentId}` : `item-${idx}`;
+
+        return {
+          key: sanitizeSafeToken(it.key, defaultKey, 64),
+          garment_id: safeGarmentId,
+          name: resolvedName,
+          ...(resolvedCategory ? { category: resolvedCategory } : {}),
+          image_url: resolvedImageUrl,
+          ...(safeDay !== undefined ? { day: safeDay } : {}),
+          qty: safeQty,
+          checked: isPacked,
+          packed: isPacked,
+        };
+      });
+  }
+
+  async function loadClosetContextForPacking(closetOwner) {
+    const garments = (
+      await db.prepare('SELECT * FROM garments WHERE closet_owner = ?').all(closetOwner)
+    ).map(parseGarmentRow);
+    const ownedMap = new Map(garments.map((g) => [Number(g.id), g]));
+    let unwashedGarmentIds = [];
+    try {
+      const laundryRows = await db
+        .prepare('SELECT garment_id FROM laundry_basket_items WHERE closet_owner = ? AND in_basket = 1')
+        .all(closetOwner);
+      unwashedGarmentIds = laundryRows
+        .map((r) => Number(r.garment_id))
+        .filter((id) => Number.isSafeInteger(id) && id > 0 && ownedMap.has(id));
+    } catch {
+      unwashedGarmentIds = [];
+    }
+    return { garments, ownedMap, unwashedGarmentIds };
   }
 
   // Trip Packing Lists CRUD (Requirement 7.a)
@@ -52,10 +205,36 @@ export function registerPackingListRoutes(router, deps) {
       .prepare(`SELECT * FROM packing_lists WHERE ${inSpec.clause} ORDER BY id DESC LIMIT 30`)
       .all(...inSpec.params);
 
-    const lists = rows.map((r) => ({
-      ...r,
-      items: normalizePackingItems(safeParseJsonArray(r.items_json, [])),
-    }));
+    const reqLang = String(req.query.lang || 'ko').toLowerCase() === 'en' ? 'en' : 'ko';
+    const contextCache = new Map();
+
+    const lists = [];
+    for (const r of rows) {
+      const ownerKey = String(r.closet_owner || '');
+      if (!contextCache.has(ownerKey)) {
+        contextCache.set(ownerKey, await loadClosetContextForPacking(ownerKey));
+      }
+      const ctx = contextCache.get(ownerKey);
+      const normalizedItems = normalizePackingItems(
+        safeParseJsonArray(r.items_json, []),
+        ctx.ownedMap
+      );
+      const safeClimate = sanitizeSafeClimate(r.climate);
+      const listObj = {
+        ...r,
+        climate: safeClimate,
+        items: normalizedItems,
+      };
+      lists.push({
+        ...listObj,
+        a2uiMessages: buildTravelPackingA2uiSurface({
+          list: listObj,
+          garments: ctx.garments,
+          unwashedGarmentIds: ctx.unwashedGarmentIds,
+          lang: reqLang,
+        }),
+      });
+    }
     res.json({ lists });
   });
 
@@ -64,105 +243,153 @@ export function registerPackingListRoutes(router, deps) {
     requireStrictUserAuth,
     requirePermission('packing:write'),
     async (req, res) => {
-    const {
-      closet_owner = req.user.defaultCloset,
-      title = '',
-      destination = '도쿄',
-      start_date = new Date().toISOString().slice(0, 10),
-      end_date = new Date(Date.now() + 2 * 86400000).toISOString().slice(0, 10),
-      climate = 'mild',
-      items,
-    } = req.body || {};
+      if (!enforcePackingWriteRateLimit(req, res)) return;
+      const {
+        closet_owner = req.user.defaultCloset,
+        title = '',
+        destination = '도쿄',
+        start_date = new Date().toISOString().slice(0, 10),
+        end_date = new Date(Date.now() + 2 * 86400000).toISOString().slice(0, 10),
+        climate = 'mild',
+        items,
+        lang = 'ko',
+      } = req.body || {};
 
-    const authz = resolveAuthorizedClosets(req, closet_owner, { mode: 'write' });
-    if (!authz.ok) {
-      return res.status(authz.status).json({ error: authz.error });
-    }
-    const targetCloset = authz.primaryCloset;
+      const authz = resolveAuthorizedClosets(req, closet_owner, { mode: 'write' });
+      if (!authz.ok) {
+        return res.status(authz.status).json({ error: authz.error });
+      }
+      const targetCloset = authz.primaryCloset;
+      const safeClimate = sanitizeSafeClimate(climate);
+      const cleanDestination =
+        stripControlChars(String(destination || '도쿄')).trim().slice(0, 80) || '도쿄';
+      const ctx = await loadClosetContextForPacking(targetCloset);
 
-    let finalItems = Array.isArray(items) ? normalizePackingItems(items) : null;
-    if (!finalItems) {
-      const garments = (
-        await db.prepare('SELECT * FROM garments WHERE closet_owner = ?').all(targetCloset)
-      ).map(parseGarmentRow);
-      finalItems = normalizePackingItems(
-        buildTripPackingList({
-          destination,
-          startDate: start_date,
-          endDate: end_date,
-          climate,
-          garments,
-        }).items
-      );
-    }
+      let finalItems = Array.isArray(items)
+        ? normalizePackingItems(items, ctx.ownedMap)
+        : null;
+      if (!finalItems) {
+        finalItems = normalizePackingItems(
+          buildTripPackingList({
+            destination: cleanDestination,
+            startDate: start_date,
+            endDate: end_date,
+            climate: safeClimate,
+            garments: ctx.garments,
+          }).items,
+          ctx.ownedMap
+        );
+      }
 
-    const cleanTitle = String(title || `${destination} 패킹 리스트`).trim().slice(0, 120);
-    const r = await db
-      .prepare(`
-        INSERT INTO packing_lists (closet_owner, title, destination, start_date, end_date, climate, items_json)
-        VALUES (?, ?, ?, ?, ?, ?, ?)
-      `)
-      .run(
-        targetCloset,
-        cleanTitle,
-        String(destination).trim().slice(0, 80),
-        String(start_date).slice(0, 10),
-        String(end_date).slice(0, 10),
-        String(climate || 'mild').slice(0, 24),
-        JSON.stringify(finalItems)
-      );
+      const cleanTitle =
+        stripControlChars(String(title || `${cleanDestination} 패킹 리스트`))
+          .trim()
+          .slice(0, 120) || `${cleanDestination} 패킹 리스트`;
+      const r = await db
+        .prepare(`
+          INSERT INTO packing_lists (closet_owner, title, destination, start_date, end_date, climate, items_json)
+          VALUES (?, ?, ?, ?, ?, ?, ?)
+        `)
+        .run(
+          targetCloset,
+          cleanTitle,
+          cleanDestination,
+          String(start_date).slice(0, 10),
+          String(end_date).slice(0, 10),
+          safeClimate,
+          JSON.stringify(finalItems)
+        );
 
-    const created = await db.prepare('SELECT * FROM packing_lists WHERE id = ?').get(r.lastInsertRowid);
-    res.status(201).json({
-      list: {
+      const created = await db.prepare('SELECT * FROM packing_lists WHERE id = ?').get(r.lastInsertRowid);
+      const listObj = {
         ...created,
+        climate: safeClimate,
         items: finalItems,
-      },
-    });
-  });
+      };
+      const reqLang = String(lang || 'ko').toLowerCase() === 'en' ? 'en' : 'ko';
+      res.status(201).json({
+        list: {
+          ...listObj,
+          a2uiMessages: buildTravelPackingA2uiSurface({
+            list: listObj,
+            garments: ctx.garments,
+            unwashedGarmentIds: ctx.unwashedGarmentIds,
+            lang: reqLang,
+          }),
+        },
+      });
+    }
+  );
 
   router.patch(
     '/packing-lists/:id',
     requireStrictUserAuth,
     requirePermission('packing:write'),
     async (req, res) => {
-    const id = Number(req.params.id);
-    const existing = await db.prepare('SELECT * FROM packing_lists WHERE id = ?').get(id);
-    if (!existing) return res.status(404).json({ error: '패킹 리스트를 찾을 수 없습니다.' });
-    if (!canWriteClosetOwner(req, existing.closet_owner)) {
-      return res.status(403).json({ error: '다른 사용자의 패킹 리스트는 수정할 수 없습니다.' });
-    }
+      if (!enforcePackingWriteRateLimit(req, res)) return;
+      const id = parsePositivePackingId(req.params.id, res);
+      if (id === null) return;
 
-    let items = normalizePackingItems(safeParseJsonArray(existing.items_json, []));
+      const existing = await db.prepare('SELECT * FROM packing_lists WHERE id = ?').get(id);
+      if (!existing) return res.status(404).json({ error: '패킹 리스트를 찾을 수 없습니다.' });
+      if (!canWriteClosetOwner(req, existing.closet_owner)) {
+        return res.status(403).json({ error: '다른 사용자의 패킹 리스트는 수정할 수 없습니다.' });
+      }
 
-    if (Array.isArray(req.body?.items)) {
-      items = normalizePackingItems(req.body.items);
-    } else if (req.body?.toggleKey) {
-      items = items.map((it) => {
-        if (it.key !== req.body.toggleKey) return it;
-        const nextChecked = !Boolean(it.checked ?? it.packed);
-        return { ...it, checked: nextChecked, packed: nextChecked };
+      const ctx = await loadClosetContextForPacking(existing.closet_owner);
+      let items = normalizePackingItems(
+        safeParseJsonArray(existing.items_json, []),
+        ctx.ownedMap
+      );
+
+      if (Array.isArray(req.body?.items)) {
+        items = normalizePackingItems(req.body.items, ctx.ownedMap);
+      } else if (req.body?.toggleKey) {
+        const toggleKey = sanitizeSafeToken(req.body.toggleKey, '', 64);
+        if (toggleKey) {
+          items = items.map((it) => {
+            if (it.key !== toggleKey) return it;
+            const nextChecked = !Boolean(it.checked ?? it.packed);
+            return { ...it, checked: nextChecked, packed: nextChecked };
+          });
+        }
+      }
+
+      await db
+        .prepare('UPDATE packing_lists SET items_json = ? WHERE id = ?')
+        .run(JSON.stringify(items), id);
+
+      const safeClimate = sanitizeSafeClimate(existing.climate);
+      const reqLang = String(req.body?.lang || 'ko').toLowerCase() === 'en' ? 'en' : 'ko';
+      res.json({
+        ok: true,
+        items,
+        a2uiMessages: buildTravelPackingA2uiSurface({
+          list: { ...existing, climate: safeClimate, items },
+          garments: ctx.garments,
+          unwashedGarmentIds: ctx.unwashedGarmentIds,
+          lang: reqLang,
+        }),
       });
     }
-
-    await db
-      .prepare('UPDATE packing_lists SET items_json = ? WHERE id = ?')
-      .run(JSON.stringify(items), id);
-    res.json({ ok: true, items });
-  });
+  );
 
   router.delete(
     '/packing-lists/:id',
     requireStrictUserAuth,
     requirePermission('packing:write'),
     async (req, res) => {
-    const id = Number(req.params.id);
-    const existing = await db.prepare('SELECT * FROM packing_lists WHERE id = ?').get(id);
-    if (!existing) return res.status(404).json({ error: '패킹 리스트를 찾을 수 없습니다.' });
-    if (!canWriteClosetOwner(req, existing.closet_owner)) {
-      return res.status(403).json({ error: '다른 사용자의 패킹 리스트는 삭제할 수 없습니다.' });
+      if (!enforcePackingWriteRateLimit(req, res)) return;
+      const id = parsePositivePackingId(req.params.id, res);
+      if (id === null) return;
+
+      const existing = await db.prepare('SELECT * FROM packing_lists WHERE id = ?').get(id);
+      if (!existing) return res.status(404).json({ error: '패킹 리스트를 찾을 수 없습니다.' });
+      if (!canWriteClosetOwner(req, existing.closet_owner)) {
+        return res.status(403).json({ error: '다른 사용자의 패킹 리스트는 삭제할 수 없습니다.' });
+      }
+      await db.prepare('DELETE FROM packing_lists WHERE id = ?').run(id);
+      res.json({ ok: true });
     }
-    await db.prepare('DELETE FROM packing_lists WHERE id = ?').run(id);
-    res.json({ ok: true });
-  });
+  );
 }

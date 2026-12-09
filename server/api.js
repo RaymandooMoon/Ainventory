@@ -4871,6 +4871,7 @@ export function createApiRouter(options = {}) {
   registerPackingListRoutes(router, {
     requireStrictUserAuth,
     requirePermission,
+    checkRateLimit,
     resolveAuthorizedClosets,
     buildClosetInClause,
     safeParseJsonArray,

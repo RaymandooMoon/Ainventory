@@ -67,11 +67,17 @@
 
 .packing-sheet-body {
   flex: 1 1 auto;
+  min-height: 0;
   overflow-y: auto;
+  overscroll-behavior: contain;
   padding: 14px 20px 20px;
   display: flex;
   flex-direction: column;
   gap: 14px;
+}
+
+.packing-sheet-body > * {
+  flex-shrink: 0;
 }
 
 .packing-create-card {
@@ -214,4 +220,49 @@
   background: var(--ink-primary, #1d1d1f);
   color: var(--card-bg, #ffffff);
   border-color: transparent;
+}
+
+.packing-drag-handle {
+  width: 38px;
+  height: 4px;
+  border-radius: 9999px;
+  background: var(--card-border, rgba(29, 29, 31, 0.2));
+  margin: 10px auto 0;
+  flex-shrink: 0;
+}
+
+.packing-item-shell {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.packing-item-shell > .packing-item-row {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.packing-story-thumbs {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px;
+}
+
+.packing-story-thumb {
+  aspect-ratio: 1 / 1;
+  border-radius: 10px;
+  background: var(--card-bg, #ffffff);
+  border: 1px solid var(--card-border, rgba(29, 29, 31, 0.08));
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+  padding: 4px;
+}
+
+.packing-story-thumb img {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  display: block;
 }

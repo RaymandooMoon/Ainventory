@@ -14,8 +14,8 @@
  */
 
 import type { ReactNode } from 'react';
-import { Check, CheckCircle2, ExternalLink, Rocket } from 'lucide-react';
-import { canInvokeAtelierFunction } from './a2uiCatalogSpec.ts';
+import { ArrowLeftRight, Check, CheckCircle2, ExternalLink, Rocket } from 'lucide-react';
+import { canInvokeAtelierFunction, isSafeSwapSlotKey } from './a2uiCatalogSpec.ts';
 import { resolveA2uiValue } from './a2uiSurfaceStore.ts';
 import type { A2uiComponentNode } from './a2uiTypes.ts';
 import type { A2uiCatalogRenderContext } from './AtelierCatalog.tsx';
@@ -179,7 +179,7 @@ export function renderChecklistGroup(
   const title = asString(resolveA2uiValue(node.title, ctx.dataModel));
   const compact = Boolean(node.compact);
   const rawItems = resolveA2uiValue(node.items, ctx.dataModel);
-  const items = Array.isArray(rawItems) ? rawItems : [];
+  const items = Array.isArray(rawItems) ? rawItems.slice(0, 60) : [];
   if (items.length === 0) return null;
 
   const listBody = (
@@ -194,25 +194,91 @@ export function renderChecklistGroup(
         const key = FORBIDDEN_KEYS.has(rawKey) ? `item_${idx}` : rawKey;
         const label = asString(rec.label ?? rec.name);
         if (!label) return null;
+        const caption = asString(rec.caption ?? rec.sublabel);
         const checkedMap = ctx.localPatch.checkedMap;
         const checked =
-          checkedMap && Object.prototype.hasOwnProperty.call(checkedMap, key)
+          !ctx.controlledChecklist &&
+          checkedMap &&
+          Object.prototype.hasOwnProperty.call(checkedMap, key)
             ? Boolean(checkedMap[key])
             : Boolean(rec.checked ?? rec.packed);
+
+        // Authorized 1-tap swap button (Variant B circular swap affordance, fail-closed against garmentMap & slot allowlist)
+        const swapGarmentId = Number(rec.swapGarmentId ?? 0);
+        const authorizedReplacement =
+          Number.isSafeInteger(swapGarmentId) && swapGarmentId > 0
+            ? ctx.garmentMap.get(swapGarmentId)
+            : undefined;
+        const rawSlotKey = asString(rec.slotKey);
+        const slotKey = isSafeSwapSlotKey(rawSlotKey) ? rawSlotKey : '';
+        const rawItemIndex = Number(rec.itemIndex);
+        const itemIndex = Number.isInteger(rawItemIndex) && rawItemIndex >= 0 ? rawItemIndex : undefined;
+        const canDispatchSwap = Boolean(
+          authorizedReplacement && (slotKey || itemIndex !== undefined)
+        );
+        const swapLabel = asString(
+          rec.swapLabel,
+          authorizedReplacement
+            ? tx(
+                ctx.lang,
+                `${authorizedReplacement.name} 교체`,
+                `Swap to ${authorizedReplacement.name}`
+              )
+            : tx(ctx.lang, '아이템 교체', 'Swap item')
+        );
+
+        const handleSwapClick = () => {
+          if (!canDispatchSwap || !authorizedReplacement) return;
+          const gate = canInvokeAtelierFunction('swapOutfitSlot', 'renderer', true);
+          if (!gate.ok) return;
+          ctx.onAction({
+            surfaceId: ctx.surfaceId,
+            sourceComponentId: node.id,
+            name: 'swapOutfitSlot',
+            userActivated: true,
+            payload: {
+              key,
+              ...(slotKey ? { slotKey } : {}),
+              replacementGarmentId: authorizedReplacement.id,
+              replacementName: authorizedReplacement.name,
+              ...(itemIndex !== undefined ? { itemIndex } : {}),
+            },
+          });
+        };
+
         return (
-          <button
-            key={key}
-            type="button"
-            role="checkbox"
-            aria-checked={checked}
-            className={`a2ui-checklist-row${checked ? ' is-checked' : ''}`}
-            onClick={() => ctx.onToggleChecklistItem?.(key, !checked)}
-          >
-            <span className="a2ui-check-box">
-              {checked && <Check size={12} strokeWidth={2.8} aria-hidden="true" />}
-            </span>
-            <span className="a2ui-checklist-label">{label}</span>
-          </button>
+          <div key={key} className="a2ui-checklist-item-shell" data-a2ui-checklist-key={key}>
+            <button
+              type="button"
+              role="checkbox"
+              aria-checked={checked}
+              className={`a2ui-checklist-row${checked ? ' is-checked' : ''}`}
+              onClick={() => ctx.onToggleChecklistItem?.(key, !checked)}
+            >
+              <span className="a2ui-check-box">
+                {checked && <Check size={12} strokeWidth={2.8} aria-hidden="true" />}
+              </span>
+              <span className="a2ui-checklist-copy">
+                <span className="a2ui-checklist-label">{label}</span>
+                {caption ? <span className="a2ui-checklist-caption">{caption}</span> : null}
+              </span>
+            </button>
+            {canDispatchSwap && authorizedReplacement ? (
+              <button
+                type="button"
+                className="a2ui-checklist-swap-btn"
+                disabled={Boolean(ctx.busy)}
+                aria-label={swapLabel}
+                title={swapLabel}
+                data-a2ui-action="swapOutfitSlot"
+                data-a2ui-swap-target={authorizedReplacement.id}
+                {...(slotKey ? { 'data-a2ui-swap-slot': slotKey } : {})}
+                onClick={handleSwapClick}
+              >
+                <ArrowLeftRight size={15} strokeWidth={2} aria-hidden="true" />
+              </button>
+            ) : null}
+          </div>
         );
       })}
     </div>

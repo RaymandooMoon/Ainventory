@@ -484,6 +484,9 @@ export function hydrateAuthorizedGarmentsInDataModel(
   const walk = (node: unknown): unknown => {
     if (Array.isArray(node)) return node.map(walk);
     if (!isRecord(node)) return node;
+    const dropUnauthorizedSwap =
+      Object.prototype.hasOwnProperty.call(node, 'swapGarmentId') &&
+      hydrateList([node.swapGarmentId]).length === 0;
     const next: Record<string, unknown> = {};
     for (const [k, v] of Object.entries(node)) {
       if (k === 'garmentIds' || k === 'suggestedGarmentIds') {
@@ -499,6 +502,13 @@ export function hydrateAuthorizedGarmentsInDataModel(
       } else if (k === 'topSimilarGarmentId') {
         const hydrated = hydrateList([v]);
         next.topSimilarGarmentId = hydrated.length > 0 ? hydrated[0].id : null;
+      } else if (k === 'swapGarmentId') {
+        const hydrated = hydrateList([v]);
+        if (hydrated.length > 0) {
+          next.swapGarmentId = hydrated[0].id;
+        }
+      } else if (k === 'swapLabel' && dropUnauthorizedSwap) {
+        continue;
       } else if (k === 'garment' && isRecord(v)) {
         const hydrated = hydrateList([v]);
         next.garment = hydrated.length > 0 ? hydrated[0] : null;
