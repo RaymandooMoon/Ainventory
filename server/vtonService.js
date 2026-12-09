@@ -15,7 +15,7 @@ import {
   getServerGeminiClient,
   isNanoBanana3Model,
 } from './geminiClient.js';
-import { inspectPngNativeTransparency } from './pngAlphaUtils.js';
+import { inspectPngNativeTransparency, transcodePngToAlphaWebp } from './pngAlphaUtils.js';
 import {
   FOOTWEAR_PAIR_SYMMETRY_LOCK,
   SOLO_SINGLE_PERSON_PER_CELL_LOCK,
@@ -2591,6 +2591,7 @@ function appendPortraitParts(parts, profile) {
 
 function buildBaseModelParts(profile, options = {}) {
   const nativeAlpha = Boolean(options?.nativeAlpha);
+  const lowResBlueprint = Boolean(options?.lowResBlueprint);
   const parts = [
     {
       text: buildEditorialStyleAndBodyPrompt(
@@ -2610,6 +2611,7 @@ function buildBaseModelParts(profile, options = {}) {
     });
     parts.push({
       inlineData: poseBlueprintPart,
+      ...(lowResBlueprint ? { mediaResolution: { level: 'MEDIA_RESOLUTION_LOW' } } : {}),
     });
   }
   appendPortraitParts(parts, profile);
@@ -2635,9 +2637,10 @@ function buildBaseModelParts(profile, options = {}) {
 
 export function buildCompositeLookParts(profile, resolvedSlots, options = {}) {
   const nativeAlpha = Boolean(options?.nativeAlpha);
+  const lowResBlueprint = Boolean(options?.lowResBlueprint);
   const equippedKeys = PROMPT_SLOT_ORDER.filter((slot) => Boolean(resolvedSlots[slot]));
   if (equippedKeys.length === 0) {
-    return buildBaseModelParts(profile, { nativeAlpha });
+    return buildBaseModelParts(profile, { nativeAlpha, lowResBlueprint });
   }
 
   const equippedColorInputs = equippedKeys.map((slot) => {
@@ -2765,6 +2768,7 @@ THIS ATTACHED IMAGE IS THE ALREADY-VERIFIED ${secLabel} VIEW OF THIS EXACT SAME 
     });
     parts.push({
       inlineData: poseBlueprintPart,
+      ...(lowResBlueprint ? { mediaResolution: { level: 'MEDIA_RESOLUTION_LOW' } } : {}),
     });
   }
 
@@ -3508,6 +3512,8 @@ function extractInlineImagePayloadFromGeminiResponse(payload) {
           ? Boolean(inspectPngNativeTransparency(buf).isNativeAlphaCutout)
           : false;
       return {
+        buffer: buf,
+        mimeType: finalMime,
         dataUrl: `data:${finalMime};base64,${cleanB64}`,
         nativeAlpha,
       };
@@ -3794,9 +3800,13 @@ async function generateWithGeminiModelChain(
     if (typeof partsOrBuilder !== 'function') {
       return partsOrBuilder;
     }
-    const key = useNativeAlpha ? 'alpha' : 'opaque';
+    const lowResBlueprint = isNanoBanana3Model(model);
+    const key = `${lowResBlueprint ? 'nb3' : 'legacy'}:${useNativeAlpha ? 'alpha' : 'opaque'}`;
     if (!partsCache.has(key)) {
-      partsCache.set(key, partsOrBuilder({ model, nativeAlpha: useNativeAlpha }));
+      partsCache.set(
+        key,
+        partsOrBuilder({ model, nativeAlpha: useNativeAlpha, lowResBlueprint })
+      );
     }
     return partsCache.get(key);
   };
@@ -3909,10 +3919,17 @@ async function generateWithGeminiModelChain(
 
         const extracted = extractInlineImagePayloadFromGeminiResponse(json);
         if (extracted?.dataUrl) {
+          let finalDataUrl = extracted.dataUrl;
+          if (extracted.mimeType === 'image/png' && Buffer.isBuffer(extracted.buffer)) {
+            const transcoded = await transcodePngToAlphaWebp(extracted.buffer);
+            if (transcoded.transcoded) {
+              finalDataUrl = `data:${transcoded.mimeType};base64,${transcoded.buffer.toString('base64')}`;
+            }
+          }
           return {
             ok: true,
             model,
-            dataUrl: extracted.dataUrl,
+            dataUrl: finalDataUrl,
             nativeAlpha: Boolean(extracted.nativeAlpha),
             reason: null,
             latencyMs: Date.now() - startedAt,
@@ -4228,7 +4245,8 @@ export async function synthesizeVtonLook(params = {}) {
               cached: true,
             }
           : await generateWithGeminiModelChain(
-              ({ nativeAlpha }) => buildBaseModelParts(normalizedProfile, { nativeAlpha }),
+              ({ nativeAlpha, lowResBlueprint }) =>
+                buildBaseModelParts(normalizedProfile, { nativeAlpha, lowResBlueprint }),
               apiKey,
               modelChain,
               vertexCfg,
@@ -4258,7 +4276,8 @@ export async function synthesizeVtonLook(params = {}) {
                 cached: true,
               }
             : await generateWithGeminiModelChain(
-                ({ nativeAlpha }) => buildBaseModelParts(singleProfile, { nativeAlpha }),
+                ({ nativeAlpha, lowResBlueprint }) =>
+                  buildBaseModelParts(singleProfile, { nativeAlpha, lowResBlueprint }),
                 apiKey,
                 modelChain,
                 vertexCfg,
@@ -4319,8 +4338,11 @@ export async function synthesizeVtonLook(params = {}) {
             fromCache: true,
           })
         : generateWithGeminiModelChain(
-            ({ nativeAlpha }) =>
-              buildCompositeLookParts(normalizedProfile, resolvedSlots, { nativeAlpha }),
+            ({ nativeAlpha, lowResBlueprint }) =>
+              buildCompositeLookParts(normalizedProfile, resolvedSlots, {
+                nativeAlpha,
+                lowResBlueprint,
+              }),
             apiKey,
             modelChain,
             vertexCfg,
@@ -4341,7 +4363,8 @@ export async function synthesizeVtonLook(params = {}) {
               fromCache: true,
             })
           : generateWithGeminiModelChain(
-              ({ nativeAlpha }) => buildBaseModelParts(normalizedProfile, { nativeAlpha }),
+              ({ nativeAlpha, lowResBlueprint }) =>
+                buildBaseModelParts(normalizedProfile, { nativeAlpha, lowResBlueprint }),
               apiKey,
               modelChain,
               vertexCfg,

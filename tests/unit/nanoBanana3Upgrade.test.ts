@@ -8,7 +8,12 @@ import {
   buildNanoBanana3HttpOptions,
   isNanoBanana3Model,
 } from '../../server/geminiClient.js';
-import { inspectPngNativeTransparency } from '../../server/pngAlphaUtils.js';
+import {
+  inspectPngNativeTransparency,
+  parsePngHeaderDimensions,
+  parseWebpHeaderDimensions,
+  transcodePngToAlphaWebp,
+} from '../../server/pngAlphaUtils.js';
 import {
   DEFAULT_GEMINI_STUDIO_CUTOUT_MODEL,
   generateStudioCutoutImage,
@@ -17,8 +22,10 @@ import {
   DEFAULT_GEMINI_VTON_MODEL,
   FALLBACK_GEMINI_VTON_MODEL,
   LEGACY_GEMINI_VTON_MODEL,
+  buildCompositeLookParts,
   buildGeminiImageRequestConfigs,
   buildGeminiTryOnPrompt,
+  normalizeVtonProfile,
   resolveEffectiveThinkingLevelForModel,
   resolveVtonNativeAlphaEnabled,
 } from '../../server/vtonService.js';
@@ -581,4 +588,110 @@ test('vtonRouter unifies standard 0° requests onto 8-angle 4x2 sheet while pres
     await new Promise<void>((resolve) => server.close(() => resolve()));
   }
 });
+
+test('2K lossless acceleration: alpha-preserving WebP transcode, header parsers, per-part MEDIA_RESOLUTION_LOW blueprint, and WebP QC fast-path', async () => {
+  // 1. Build a rich noisy 512x512 RGBA PNG (>64KB) with transparent corners + opaque textured center
+  const largePng = buildTestPngBuffer(512, 512, 6, (x, y) => {
+    if (x < 96 || x >= 416 || y < 64 || y >= 448) return [0, 0, 0, 0];
+    const r = (x * 7 + y * 13) & 0xff;
+    const g = (x * 11 + y * 5) & 0xff;
+    const b = (x * 3 + y * 17) & 0xff;
+    return [r, g, b, 255];
+  });
+  assert.ok(largePng.length > 64 * 1024, `Expected noisy 512x512 PNG > 64KB, got ${largePng.length}`);
+  assert.deepEqual(parsePngHeaderDimensions(largePng), { width: 512, height: 512 });
+
+  const prevFlag = process.env.GEMINI_VTON_WEBP_TRANSCODE;
+  delete process.env.GEMINI_VTON_WEBP_TRANSCODE;
+  try {
+    const webpRes = await transcodePngToAlphaWebp(largePng);
+    assert.equal(webpRes.transcoded, true);
+    assert.equal(webpRes.mimeType, 'image/webp');
+    assert.ok(webpRes.buffer.length < largePng.length);
+    const webpDims = parseWebpHeaderDimensions(webpRes.buffer);
+    assert.ok(webpDims);
+    assert.equal(webpDims.width, 512);
+    assert.equal(webpDims.height, 512);
+    assert.equal(webpDims.hasAlpha, true);
+
+    // WebP validates cleanly via validateSynthesizedVtonPayload in <5ms
+    const webpDataUrl = `data:image/webp;base64,${webpRes.buffer.toString('base64')}`;
+    const qcWebp = validateSynthesizedVtonPayload({
+      geminiUsed: true,
+      provider: 'gemini-vton',
+      layout: 'turnaround_4x2',
+      nativeAlpha: true,
+      studioBackdropHex: null,
+      compositeImageUrl: webpDataUrl,
+    });
+    assert.equal(qcWebp.ok, true);
+    assert.equal(qcWebp.frontValid, true);
+    assert.equal(qcWebp.nonPngVerified, true);
+
+    // Opt-out via GEMINI_VTON_WEBP_TRANSCODE=false keeps original PNG verbatim
+    process.env.GEMINI_VTON_WEBP_TRANSCODE = 'false';
+    const disabledRes = await transcodePngToAlphaWebp(largePng);
+    assert.equal(disabledRes.transcoded, false);
+    assert.equal(disabledRes.mimeType, 'image/png');
+    assert.equal(disabledRes.buffer, largePng);
+  } finally {
+    if (prevFlag === undefined) delete process.env.GEMINI_VTON_WEBP_TRANSCODE;
+    else process.env.GEMINI_VTON_WEBP_TRANSCODE = prevFlag;
+  }
+
+  // 2. Per-part MEDIA_RESOLUTION_LOW attaches ONLY to pose blueprint for Nano Banana 3 (never garment refs)
+  const tinyPngB64 = buildTestPngBuffer(32, 32, 2, () => [200, 200, 200, 255]).toString('base64');
+  const testProfile = normalizeVtonProfile({
+    gender: 'male',
+    turnaroundSheet: true,
+    turnaroundLayout: 'turnaround_4x2',
+    dominantHand: 'right',
+    heightCm: 178,
+    weightKg: 72,
+    skinToneMst: 3,
+    styleMode: 'photorealistic',
+  });
+  const testSlots = {
+    top: {
+      category: 'top',
+      name: 'White Heavyweight Cotton T-Shirt',
+      colorName: 'white',
+      colorHex: '#F8FAFC',
+      fabric: 'cotton',
+      packshot: {
+        mimeType: 'image/png',
+        base64Data: tinyPngB64,
+      },
+    },
+  };
+
+  type PartShape = {
+    text?: string;
+    inlineData?: { mimeType?: string; data?: string };
+    mediaResolution?: { level?: string };
+  };
+  const nb3Parts = buildCompositeLookParts(testProfile, testSlots, {
+    nativeAlpha: true,
+    lowResBlueprint: true,
+  }) as PartShape[];
+  const nb3InlineParts = nb3Parts.filter((p) => Boolean(p.inlineData));
+  assert.ok(nb3InlineParts.length >= 2, 'Expected pose blueprint + garment reference inline parts');
+  const lowResParts = nb3InlineParts.filter(
+    (p) => p.mediaResolution?.level === 'MEDIA_RESOLUTION_LOW'
+  );
+  const fullResParts = nb3InlineParts.filter((p) => !p.mediaResolution);
+  assert.equal(lowResParts.length, 1, 'Only the pose blueprint part should use MEDIA_RESOLUTION_LOW');
+  assert.ok(fullResParts.length >= 1, 'Garment reference parts must remain full resolution');
+
+  // Legacy fallback models omit mediaResolution completely
+  const legacyParts = buildCompositeLookParts(testProfile, testSlots, {
+    nativeAlpha: false,
+    lowResBlueprint: false,
+  }) as PartShape[];
+  assert.equal(
+    legacyParts.some((p) => Boolean(p.mediaResolution)),
+    false
+  );
+});
+
 

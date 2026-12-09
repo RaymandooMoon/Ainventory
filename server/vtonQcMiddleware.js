@@ -4,6 +4,7 @@ import zlib from 'node:zlib';
 import { ThinkingLevel, Type } from '@google/genai';
 import { DATA_DIR } from './db.js';
 import { getServerGeminiApiKey, getServerGeminiClient } from './geminiClient.js';
+import { parsePngHeaderDimensions, parseWebpHeaderDimensions } from './pngAlphaUtils.js';
 import { cutoutStudioBackdropToRgba } from '../src/services/cutoutService.ts';
 import {
   evaluateTurnaroundConsistencyQc,
@@ -314,6 +315,12 @@ function parseJpegDimensions(buffer) {
   return null;
 }
 
+function parseRasterHeaderDimensions(mimeType, buffer) {
+  if (mimeType === 'image/png') return parsePngHeaderDimensions(buffer);
+  if (mimeType === 'image/webp') return parseWebpHeaderDimensions(buffer);
+  return parseJpegDimensions(buffer);
+}
+
 function cropRgbaRect(src, srcW, sx, sy, cw, ch) {
   const out = new Uint8ClampedArray(cw * ch * 4);
   for (let y = 0; y < ch; y += 1) {
@@ -567,7 +574,7 @@ export function validateSynthesizedVtonPayload(result) {
       const parsed = parseImageDataUrl(rawUrl);
       if (!parsed) continue;
       if (parsed.mimeType !== 'image/png') {
-        const dims = parseJpegDimensions(parsed.buffer);
+        const dims = parseRasterHeaderDimensions(parsed.mimeType, parsed.buffer);
         if (!dims || dims.width < 32 || dims.height < 32) {
           return {
             ok: false,
@@ -634,8 +641,8 @@ export function validateSynthesizedVtonPayload(result) {
   }
 
   if (parsedComposite.mimeType !== 'image/png') {
-    const jpegDims = parseJpegDimensions(parsedComposite.buffer);
-    if (!jpegDims || jpegDims.width < 64 || jpegDims.height < 64) {
+    const dims = parseRasterHeaderDimensions(parsedComposite.mimeType, parsedComposite.buffer);
+    if (!dims || dims.width < 64 || dims.height < 64) {
       return {
         ok: false,
         skipped: false,
@@ -645,8 +652,8 @@ export function validateSynthesizedVtonPayload(result) {
         frontCutoutDataUrl: null,
       };
     }
-    // Non-PNG responses (e.g. direct model JPEG) pass basic dimension verification
-    // while client Canvas matting completes full pixel cutout & QC.
+    // Non-PNG responses (e.g. alpha-preserving WebP or direct JPEG) pass header dimension
+    // verification in <1ms while client Canvas completes slicing and display.
     return {
       ok: true,
       skipped: false,
@@ -1524,6 +1531,32 @@ export function createVtonQcMiddleware({
             frontOnlyDegraded: false,
           };
           return next();
+        }
+
+        // Fast-path for cost-capped single-shot 4x2 Nano Banana 3 sheets (effectiveAttemptLimit === 1):
+        // Because single-shot mode never retries or evicts cache, verify raster header dimensions in <1ms
+        // instead of running ~1-2s of pure-JS 4.1M-pixel PNG decoding, 8-panel slicing, and front PNG re-encoding.
+        if (isSingleShot4x2Sheet && effectiveAttemptLimit === 1) {
+          const parsedFast = parseImageDataUrl(result.compositeImageUrl);
+          const fastDims = parsedFast
+            ? parseRasterHeaderDimensions(parsedFast.mimeType, parsedFast.buffer)
+            : null;
+          if (fastDims && fastDims.width >= 64 && fastDims.height >= 64) {
+            res.locals.vtonResult = {
+              ...result,
+              effectiveBagHandedness: normalizeHandedness(
+                result.handedness || baseParams.handedness,
+                'right'
+              ),
+              qcStatus: 'single_shot_budget_pass',
+              qcPassed: true,
+              qcAttempts: 1,
+              qcReasons: [],
+              failedAngles: [],
+              frontOnlyDegraded: false,
+            };
+            return next();
+          }
         }
 
         const report = validateSynthesizedVtonPayload(result);

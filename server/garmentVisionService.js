@@ -7,7 +7,7 @@ import {
   getServerGeminiClient,
   isNanoBanana3Model,
 } from './geminiClient.js';
-import { inspectPngNativeTransparency } from './pngAlphaUtils.js';
+import { inspectPngNativeTransparency, transcodePngToAlphaWebp } from './pngAlphaUtils.js';
 import { decodeValidatedDataUrl, detectImageMimeType } from './vtonService.js';
 import {
   areColorFamiliesCompatible,
@@ -1029,8 +1029,17 @@ export async function generateStudioCutoutImage({
           detectImageMimeType(rawBuf) || imagePart.inlineData.mimeType || 'image/png';
         const alphaCheck =
           mimeType === 'image/png' ? inspectPngNativeTransparency(rawBuf) : null;
+        let outMime = mimeType;
+        let outBase64 = imagePart.inlineData.data;
+        if (mimeType === 'image/png') {
+          const transcoded = await transcodePngToAlphaWebp(rawBuf);
+          if (transcoded.transcoded) {
+            outMime = transcoded.mimeType;
+            outBase64 = transcoded.buffer.toString('base64');
+          }
+        }
         return {
-          studioImageDataUrl: `data:${mimeType};base64,${imagePart.inlineData.data}`,
+          studioImageDataUrl: `data:${outMime};base64,${outBase64}`,
           model: cutoutModel,
           nativeAlpha: Boolean(alphaCheck?.isNativeAlphaCutout),
         };
