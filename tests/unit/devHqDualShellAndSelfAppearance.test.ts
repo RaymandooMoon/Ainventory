@@ -112,3 +112,26 @@ test('all 64 Dual-Shell 2K tiles, 32 portraits, and 160 dual-walk bespoke sprite
     }
   }
 });
+
+test('officeDoorsAndRouting routes inter-room trips strictly through doorway portals and opens doors on proximity', async () => {
+  const { buildDoorwayWaypoints, computeDoorOpenRatios, getOfficeDoorsForSkin, sampleDoorwayPolyline } =
+    await import('../../src/dev-hq/officeDoorsAndRouting.ts');
+
+  for (const skin of ['pixel-tycoon', 'clay-diorama'] as const) {
+    const doors = getOfficeDoorsForSkin(skin);
+    assert.ok(doors.some((d) => d.kind === 'auto-sliding'), 'expected automatic sliding doors');
+    assert.ok(doors.some((d) => d.kind === 'manual-swing'), 'expected manual hinged swing doors');
+
+    const route = buildDoorwayWaypoints({ u: 0.33, v: 0.71 }, 'EXEC_ARO', { u: 0.79, v: 0.69 }, 'PANTRY', skin);
+    assert.ok(route.length >= 7, `expected multi-segment doorway route, got ${route.length}`);
+
+    const mid = sampleDoorwayPolyline(route, 0.5);
+    assert.ok(mid.u > 0 && mid.u < 1 && mid.v > 0 && mid.v < 1);
+
+    const ratiosAtDoor = computeDoorOpenRatios(doors, [{ u: doors[0].u, v: doors[0].v }]);
+    assert.equal(ratiosAtDoor.get(doors[0].id), 1);
+
+    const ratiosFar = computeDoorOpenRatios(doors, [{ u: 0.01, v: 0.01 }]);
+    assert.equal(ratiosFar.get(doors[0].id), 0);
+  }
+});

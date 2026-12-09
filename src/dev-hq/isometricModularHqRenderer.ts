@@ -37,6 +37,15 @@ import {
   drawOfficeWeatherAndLightingOverlay,
   type DevHqWeatherState,
 } from './officeWeatherShadowOverlay.ts';
+import {
+  buildDoorwayWaypoints,
+  computeDoorOpenRatios,
+  drawAnimatedOfficeDoor,
+  getOfficeDoorsForSkin,
+  getRoomForActorWorkstation,
+  sampleDoorwayPolyline,
+  type UVPoint,
+} from './officeDoorsAndRouting.ts';
 
 export const SHELL_16_COLS = 4;
 export const SHELL_16_ROWS = 4;
@@ -73,71 +82,71 @@ export interface IsoModularWorkstation {
 }
 
 /**
- * Pixel (`nbp_pixel_hq_b` / `nbp_pixel_hq_b_day_white`) calibrated empty room workstations:
- * - Executive Triumvirate + ARO Audit: Center-bottom walnut herringbone glass suite (`u: 0.36..0.56, v: 0.61..0.82`)
- * - CEO 4 Business & Finance + CTO 6 3D Atelier: Upper-right expansive slate atelier hall (`u: 0.58..0.90, v: 0.32..0.57`)
- * - Grand Boardroom: Massive upper-left hall (`u: 0.12..0.44, v: 0.27..0.54`) reserved 100% for 16->32+ boardroom!
+ * Nano Banana 3 Pixel (`nb3_pixel_hq_night` / `nb3_pixel_hq_day`) calibrated empty room workstations:
+ * - Executive Triumvirate + ARO Audit: Lower-left walnut herringbone glass suite (`u: 0.28..0.52, v: 0.65..0.84`)
+ * - CEO 4 + CTO 6: Upper-right expansive slate 3D Fashion Atelier hall (`u: 0.57..0.85, v: 0.28..0.48`)
+ * - Grand Boardroom: Upper-left hall (`u: 0.12..0.38, v: 0.25..0.52`) — 100% dedicated to 16->32+ boardroom!
+ * - Espresso Pantry & Kudos Lounge (탕비실): Bottom-right marble room (`u: 0.72..0.90, v: 0.64..0.84`)!
  */
 export const PIXEL_MODULAR_WORKSTATIONS: readonly IsoModularWorkstation[] = [
   // Executive Triumvirate (walnut herringbone glass suite, north row facing SE)
-  { actorId: 'exec-ceo', u: 0.390, v: 0.665, facing: 'SE', deskStyle: 'walnut' },
-  { actorId: 'exec-aro', u: 0.445, v: 0.630, facing: 'SE', deskStyle: 'walnut' },
-  { actorId: 'exec-cto', u: 0.498, v: 0.662, facing: 'SE', deskStyle: 'walnut' },
+  { actorId: 'exec-ceo', u: 0.335, v: 0.715, facing: 'SE', deskStyle: 'walnut' },
+  { actorId: 'exec-aro', u: 0.390, v: 0.680, facing: 'SE', deskStyle: 'walnut' },
+  { actorId: 'exec-cto', u: 0.445, v: 0.712, facing: 'SE', deskStyle: 'walnut' },
 
   // ARO 3 Audit & Talent Departments (walnut herringbone glass suite, south row facing NW)
-  { actorId: 'dept-aro-audit', u: 0.405, v: 0.752, facing: 'NW', deskStyle: 'walnut' },
-  { actorId: 'dept-aro-eval', u: 0.460, v: 0.785, facing: 'NW', deskStyle: 'walnut' },
-  { actorId: 'dept-aro-talent', u: 0.512, v: 0.742, facing: 'NW', deskStyle: 'walnut' },
+  { actorId: 'dept-aro-audit', u: 0.362, v: 0.798, facing: 'NW', deskStyle: 'walnut' },
+  { actorId: 'dept-aro-eval', u: 0.418, v: 0.828, facing: 'NW', deskStyle: 'walnut' },
+  { actorId: 'dept-aro-talent', u: 0.472, v: 0.788, facing: 'NW', deskStyle: 'walnut' },
 
-  // CEO 4 Business & Finance Departments (upper-right hall west bay — cleanly clear of window wall)
-  { actorId: 'dept-ceo-finance', u: 0.648, v: 0.415, facing: 'SE', deskStyle: 'walnut' },
-  { actorId: 'dept-ceo-treasury', u: 0.694, v: 0.388, facing: 'SE', deskStyle: 'walnut' },
-  { actorId: 'dept-ceo-marketing', u: 0.680, v: 0.485, facing: 'NW', deskStyle: 'walnut' },
-  { actorId: 'dept-ceo-sales', u: 0.726, v: 0.456, facing: 'NW', deskStyle: 'walnut' },
+  // CEO 4 Business & Finance Departments (upper-right hall west bay)
+  { actorId: 'dept-ceo-finance', u: 0.602, v: 0.382, facing: 'SE', deskStyle: 'walnut' },
+  { actorId: 'dept-ceo-treasury', u: 0.652, v: 0.352, facing: 'SE', deskStyle: 'walnut' },
+  { actorId: 'dept-ceo-marketing', u: 0.642, v: 0.452, facing: 'NW', deskStyle: 'walnut' },
+  { actorId: 'dept-ceo-sales', u: 0.692, v: 0.422, facing: 'NW', deskStyle: 'walnut' },
 
-  // CTO 6 Engineering & 3D Fashion Atelier Departments (upper-right hall east bay along runway alcove)
-  { actorId: 'dept-cto-3d-ai', u: 0.752, v: 0.358, facing: 'SE', deskStyle: 'carbon' },
-  { actorId: 'dept-cto-stitch', u: 0.802, v: 0.388, facing: 'SE', deskStyle: 'carbon' },
-  { actorId: 'dept-cto-client', u: 0.852, v: 0.418, facing: 'SE', deskStyle: 'carbon' },
-  { actorId: 'dept-cto-backend', u: 0.778, v: 0.472, facing: 'NW', deskStyle: 'carbon' },
-  { actorId: 'dept-cto-qc', u: 0.826, v: 0.498, facing: 'NW', deskStyle: 'carbon' },
-  { actorId: 'dept-cto-security', u: 0.874, v: 0.468, facing: 'NW', deskStyle: 'carbon' },
+  // CTO 6 Engineering & 3D Fashion Atelier Departments (upper-right hall east bay)
+  { actorId: 'dept-cto-3d-ai', u: 0.708, v: 0.325, facing: 'SE', deskStyle: 'carbon' },
+  { actorId: 'dept-cto-stitch', u: 0.758, v: 0.355, facing: 'SE', deskStyle: 'carbon' },
+  { actorId: 'dept-cto-client', u: 0.808, v: 0.385, facing: 'SE', deskStyle: 'carbon' },
+  { actorId: 'dept-cto-backend', u: 0.742, v: 0.445, facing: 'NW', deskStyle: 'carbon' },
+  { actorId: 'dept-cto-qc', u: 0.792, v: 0.472, facing: 'NW', deskStyle: 'carbon' },
+  { actorId: 'dept-cto-security', u: 0.826, v: 0.446, facing: 'NW', deskStyle: 'carbon' },
 ];
 
 /**
- * 3D Clay (`nbp_clay_hq_b` / `nbp_clay_hq_b_day_white`) strictly verified room-interior workstations:
- * - Each narrow herringbone bay holds a single clean diagonal centerline of desks (zero glass wall clipping!)
- * - Spacious upper-right terrazzo hall holds CTO 6 + overflow departments with wide aisles.
+ * Nano Banana 3 3D Clay (`nb3_clay_hq_night` / `nb3_clay_hq_day`) calibrated empty room workstations:
+ * - Lower-left herringbone glass wing (`u: 0.14..0.38, v: 0.51..0.72`): Executive 3 + ARO 3
+ * - Upper-right expansive terrazzo runway hall (`u: 0.60..0.86, v: 0.28..0.52`): CEO 4 + CTO 6
+ * - Grand Boardroom: Upper-left-center hall (`u: 0.24..0.48, v: 0.24..0.47`)
+ * - Espresso Pantry & Kudos Lounge (탕비실): Bottom-right marble room (`u: 0.59..0.74, v: 0.56..0.75`)
  */
 export const CLAY_MODULAR_WORKSTATIONS: readonly IsoModularWorkstation[] = [
-  // Bay 1 (leftmost herringbone room centerline — 2 exec desks, 100% inside glass walls)
-  { actorId: 'exec-ceo', u: 0.145, v: 0.555, facing: 'SE', deskStyle: 'walnut' },
-  { actorId: 'exec-aro', u: 0.196, v: 0.515, facing: 'SE', deskStyle: 'walnut' },
+  // Executive Triumvirate (lower-left herringbone suite, north row)
+  { actorId: 'exec-ceo', u: 0.178, v: 0.565, facing: 'SE', deskStyle: 'walnut' },
+  { actorId: 'exec-aro', u: 0.232, v: 0.535, facing: 'SE', deskStyle: 'walnut' },
+  { actorId: 'exec-cto', u: 0.278, v: 0.568, facing: 'SE', deskStyle: 'walnut' },
 
-  // Bay 2 (middle herringbone room centerline — 3 desks, 100% inside glass walls)
-  { actorId: 'exec-cto', u: 0.242, v: 0.618, facing: 'SE', deskStyle: 'walnut' },
-  { actorId: 'dept-ceo-finance', u: 0.286, v: 0.584, facing: 'SE', deskStyle: 'walnut' },
-  { actorId: 'dept-ceo-treasury', u: 0.330, v: 0.550, facing: 'SE', deskStyle: 'walnut' },
+  // ARO 3 Audit & Talent Departments (lower-left herringbone suite, south row)
+  { actorId: 'dept-aro-audit', u: 0.212, v: 0.652, facing: 'NW', deskStyle: 'walnut' },
+  { actorId: 'dept-aro-eval', u: 0.262, v: 0.680, facing: 'NW', deskStyle: 'walnut' },
+  { actorId: 'dept-aro-talent', u: 0.302, v: 0.635, facing: 'NW', deskStyle: 'walnut' },
 
-  // Bay 3 (rightmost herringbone room centerline — 2 desks, 100% inside glass & curved walls)
-  { actorId: 'dept-aro-audit', u: 0.352, v: 0.684, facing: 'SE', deskStyle: 'walnut' },
-  { actorId: 'dept-aro-eval', u: 0.400, v: 0.646, facing: 'SE', deskStyle: 'walnut' },
+  // CEO 4 Business & Finance Departments (upper-right terrazzo hall west bay)
+  { actorId: 'dept-ceo-finance', u: 0.602, v: 0.312, facing: 'SE', deskStyle: 'walnut' },
+  { actorId: 'dept-ceo-treasury', u: 0.652, v: 0.285, facing: 'SE', deskStyle: 'walnut' },
+  { actorId: 'dept-ceo-marketing', u: 0.652, v: 0.365, facing: 'NW', deskStyle: 'walnut' },
+  { actorId: 'dept-ceo-sales', u: 0.696, v: 0.342, facing: 'NW', deskStyle: 'walnut' },
 
-  // Upper-Right Massive Terrazzo Hall (3 clean rows — CEO Growth/Sales + ARO Talent + CTO 6)
-  { actorId: 'dept-cto-3d-ai', u: 0.658, v: 0.398, facing: 'SE', deskStyle: 'carbon' },
-  { actorId: 'dept-cto-stitch', u: 0.722, v: 0.428, facing: 'SE', deskStyle: 'carbon' },
-  { actorId: 'dept-cto-client', u: 0.786, v: 0.458, facing: 'SE', deskStyle: 'carbon' },
-
-  { actorId: 'dept-ceo-marketing', u: 0.646, v: 0.468, facing: 'SE', deskStyle: 'walnut' },
-  { actorId: 'dept-ceo-sales', u: 0.710, v: 0.498, facing: 'SE', deskStyle: 'walnut' },
-  { actorId: 'dept-aro-talent', u: 0.774, v: 0.528, facing: 'SE', deskStyle: 'walnut' },
-
-  { actorId: 'dept-cto-backend', u: 0.728, v: 0.535, facing: 'NW', deskStyle: 'carbon' },
-  { actorId: 'dept-cto-qc', u: 0.788, v: 0.562, facing: 'NW', deskStyle: 'carbon' },
-  { actorId: 'dept-cto-security', u: 0.842, v: 0.525, facing: 'NW', deskStyle: 'carbon' },
+  // CTO 6 Engineering & 3D Fashion Atelier Departments (upper-right terrazzo hall east bay)
+  { actorId: 'dept-cto-3d-ai', u: 0.728, v: 0.388, facing: 'SE', deskStyle: 'carbon' },
+  { actorId: 'dept-cto-stitch', u: 0.778, v: 0.415, facing: 'SE', deskStyle: 'carbon' },
+  { actorId: 'dept-cto-client', u: 0.828, v: 0.442, facing: 'SE', deskStyle: 'carbon' },
+  { actorId: 'dept-cto-backend', u: 0.768, v: 0.468, facing: 'NW', deskStyle: 'carbon' },
+  { actorId: 'dept-cto-qc', u: 0.816, v: 0.495, facing: 'NW', deskStyle: 'carbon' },
+  { actorId: 'dept-cto-security', u: 0.858, v: 0.468, facing: 'NW', deskStyle: 'carbon' },
 ];
 
-// Kept exported for backward-compatible unit test imports
 export const ISO_MODULAR_WORKSTATIONS = PIXEL_MODULAR_WORKSTATIONS;
 
 function getWorkstationListForSkin(skin: DevHqSkinMode): readonly IsoModularWorkstation[] {
@@ -162,32 +171,25 @@ interface BoardroomGeometry {
 
 function getBoardroomGeometry(skin: DevHqSkinMode): BoardroomGeometry {
   if (skin === 'clay-diorama') {
-    // True 30-deg isometric NE axis in 16:9 UV (dv/du ≈ -1.03), centered inside Clay Grand Boardroom
     return {
-      startU: 0.305,
-      startV: 0.388,
-      endU: 0.435,
-      endV: 0.254,
-      centerU: 0.370,
-      centerV: 0.321,
+      startU: 0.312,
+      startV: 0.422,
+      endU: 0.438,
+      endV: 0.292,
+      centerU: 0.375,
+      centerV: 0.357,
     };
   }
-  // True 30-deg isometric NE axis in 16:9 UV (dv/du ≈ -1.03), parallel to Pixel panoramic windows
   return {
-    startU: 0.184,
-    startV: 0.496,
-    endU: 0.354,
-    endV: 0.321,
-    centerU: 0.269,
-    centerV: 0.408,
+    startU: 0.155,
+    startV: 0.482,
+    endU: 0.325,
+    endV: 0.308,
+    centerU: 0.240,
+    centerV: 0.395,
   };
 }
 
-/**
- * Dynamically expands Grand Boardroom seating from 16 -> 24 -> 32+ (up to 40) seats as new AI
- * employees are hired. Seats <=24 sit directly along the monolithic 30-deg travertine table;
- * overflow seats >24 automatically spawn an outer executive gallery lounge ring.
- */
 export function computeExpandableBoardroomSeats(
   totalCount: number,
   skin: DevHqSkinMode = 'pixel-tycoon'
@@ -199,7 +201,6 @@ export function computeExpandableBoardroomSeats(
   const geom = getBoardroomGeometry(skin);
   const seats: DynamicBoardroomSeat[] = [];
 
-  // Perpendicular SE/NW offset in 16:9 UV matching true 30-deg isometric table width
   const perpU = skin === 'clay-diorama' ? 0.022 : 0.024;
   const perpV = skin === 'clay-diorama' ? 0.023 : 0.025;
 
@@ -207,14 +208,12 @@ export function computeExpandableBoardroomSeats(
     const t = perSide === 1 ? 0.5 : i / (perSide - 1);
     const baseU = geom.startU + (geom.endU - geom.startU) * t;
     const baseV = geom.startV + (geom.endV - geom.startV) * t;
-    // Back row (NW of table, facing SE inward toward table)
     seats.push({ u: baseU - perpU, v: baseV - perpV, facing: 'SE', ring: 'primary' });
   }
   for (let i = 0; i < primaryCount - perSide; i += 1) {
     const t = perSide === 1 ? 0.5 : i / (perSide - 1);
     const baseU = geom.startU + (geom.endU - geom.startU) * t;
     const baseV = geom.startV + (geom.endV - geom.startV) * t;
-    // Front row (SE of table, facing NW inward toward table)
     seats.push({ u: baseU + perpU, v: baseV + perpV, facing: 'NW', ring: 'primary' });
   }
   for (let i = 0; i < outerCount; i += 1) {
@@ -227,7 +226,7 @@ export function computeExpandableBoardroomSeats(
 }
 
 function getEspressoUV(skin: DevHqSkinMode): { u: number; v: number } {
-  return skin === 'clay-diorama' ? { u: 0.655, v: 0.745 } : { u: 0.725, v: 0.765 };
+  return skin === 'clay-diorama' ? { u: 0.665, v: 0.618 } : { u: 0.798, v: 0.692 };
 }
 
 export function getIsoModularCameraPreset(
@@ -343,14 +342,22 @@ function resolveIsoModularActorPose(
     };
   }
 
+  const fromRoom = getRoomForActorWorkstation(actor.id);
+
   if (actor.state === 'WALKING_TO_BOARDROOM') {
-    const u = ws.u + (bSeat.u - ws.u) * pathRatio;
-    const v = ws.v + (bSeat.v - ws.v) * pathRatio;
+    const route = buildDoorwayWaypoints(
+      { u: ws.u, v: ws.v },
+      fromRoom,
+      { u: bSeat.u, v: bSeat.v },
+      'BOARDROOM',
+      skin
+    );
+    const sampled = sampleDoorwayPolyline(route, pathRatio);
     return {
-      u,
-      v,
-      facing: bSeat.v < ws.v ? 'NW' : 'SE',
-      facingLeft: bSeat.u < ws.u,
+      u: sampled.u,
+      v: sampled.v,
+      facing: sampled.facing,
+      facingLeft: sampled.facingLeft,
       isSeated: false,
       isMoving: true,
       isWorking: false,
@@ -363,11 +370,19 @@ function resolveIsoModularActorPose(
     const targetU = espUV.u + ((idx % 3) - 1) * 0.022;
     const targetV = espUV.v + 0.018;
     const p = actor.subPhase === 'ACTIVE' ? 1 : actor.subPhase === 'RETURNING' ? 1 - pathRatio : pathRatio;
+    const route = buildDoorwayWaypoints(
+      { u: ws.u, v: ws.v },
+      fromRoom,
+      { u: targetU, v: targetV },
+      'PANTRY',
+      skin
+    );
+    const sampled = sampleDoorwayPolyline(route, p);
     return {
-      u: ws.u + (targetU - ws.u) * p,
-      v: ws.v + (targetV - ws.v) * p,
-      facing: 'SE',
-      facingLeft: targetU < ws.u,
+      u: sampled.u,
+      v: sampled.v,
+      facing: actor.subPhase === 'ACTIVE' ? 'NW' : sampled.facing,
+      facingLeft: actor.subPhase === 'RETURNING' ? !sampled.facingLeft : sampled.facingLeft,
       isSeated: false,
       isMoving: actor.subPhase !== 'ACTIVE',
       isWorking: false,
@@ -381,16 +396,26 @@ function resolveIsoModularActorPose(
     actor.state === 'PEER_DIALOGUE' ||
     actor.state === 'ARO_KUDOS_VISIT'
   ) {
-    const peerIdx = Math.max(0, allActors.findIndex((a) => a.id === actor.targetPeerId));
-    const peerWs = getWorkstationForActor(actor.targetPeerId || 'exec-ceo', peerIdx, skin);
-    const targetU = peerWs.u + (peerWs.u > ws.u ? -0.025 : 0.025);
+    const peerId = actor.targetPeerId || 'exec-ceo';
+    const peerIdx = Math.max(0, allActors.findIndex((a) => a.id === peerId));
+    const peerWs = getWorkstationForActor(peerId, peerIdx, skin);
+    const peerRoom = getRoomForActorWorkstation(peerId);
+    const targetU = peerWs.u + (peerWs.u > ws.u ? -0.024 : 0.024);
     const targetV = peerWs.v + 0.015;
     const p = actor.subPhase === 'ACTIVE' ? 1 : actor.subPhase === 'RETURNING' ? 1 - pathRatio : pathRatio;
+    const route = buildDoorwayWaypoints(
+      { u: ws.u, v: ws.v },
+      fromRoom,
+      { u: targetU, v: targetV },
+      peerRoom,
+      skin
+    );
+    const sampled = sampleDoorwayPolyline(route, p);
     return {
-      u: ws.u + (targetU - ws.u) * p,
-      v: ws.v + (targetV - ws.v) * p,
-      facing: 'SE',
-      facingLeft: targetU < ws.u,
+      u: sampled.u,
+      v: sampled.v,
+      facing: sampled.facing,
+      facingLeft: actor.subPhase === 'RETURNING' ? !sampled.facingLeft : sampled.facingLeft,
       isSeated: false,
       isMoving: actor.subPhase !== 'ACTIVE',
       isWorking: actor.subPhase === 'ACTIVE',
@@ -452,7 +477,7 @@ function drawModularDeskSprite(
   const styleSlug = deskStyle === 'carbon' ? 'carbon' : 'walnut';
   // Both SE-facing (behind desk) and NW-facing (in front of desk) face the NE-SW long edge (`-se.webp`).
   // Using `-sw.webp` rotates the desk 90deg so staff sit at the side end instead of the front!
-  const deskImg = getCachedImg(`/assets/dev-hq/furniture/${folder}/desk-${styleSlug}-se.webp?v=6`);
+  const deskImg = getCachedImg(`/assets/dev-hq/furniture/${folder}/desk-${styleSlug}-se.webp?v=7`);
   const s = Math.max(0.35, scale * 1.04);
 
   if (deskImg) {
@@ -617,8 +642,8 @@ function drawIndependentIsoChair(
   // Use directional chair sprites so BOTH back row (SE) and front row (NW) face cleanly inward toward the table
   const chairUrl =
     isBoardroom && facing === 'SE'
-      ? `/assets/dev-hq/furniture/${folder}/boardroom-chair.webp?v=5`
-      : `/assets/dev-hq/furniture/${folder}/chair-${facing === 'SE' ? 'se' : 'nw'}.webp?v=5`;
+      ? `/assets/dev-hq/furniture/${folder}/boardroom-chair.webp?v=7`
+      : `/assets/dev-hq/furniture/${folder}/chair-${facing === 'SE' ? 'se' : 'nw'}.webp?v=7`;
   const chairImg = getCachedImg(chairUrl) || getCachedOfficeChairImage(skin);
   if (!chairImg || chairImg.naturalHeight <= 0) return;
 
@@ -649,7 +674,7 @@ function draw16TileLayer(
   ctx.imageSmoothingEnabled = true;
   ctx.imageSmoothingQuality = 'high';
 
-  const preview = getCachedImg(`/assets/dev-hq/shell-16/${shellKey}/preview.webp?v=2`);
+  const preview = getCachedImg(`/assets/dev-hq/shell-16/${shellKey}/preview.webp?v=3`);
   if (preview) {
     ctx.drawImage(preview, tf.drawX, tf.drawY, tf.drawW, tf.drawH);
   }
@@ -662,16 +687,12 @@ function draw16TileLayer(
     for (let c = 0; c < SHELL_16_COLS; c += 1) {
       const tx = tf.drawX + c * tileW;
       if (tx + tileW < -32 || tx > vpW + 32) continue;
-      const tileImg = getCachedImg(`/assets/dev-hq/shell-16/${shellKey}/tile_r${r}_c${c}.webp?v=2`);
+      const tileImg = getCachedImg(`/assets/dev-hq/shell-16/${shellKey}/tile_r${r}_c${c}.webp?v=3`);
       if (!tileImg) continue;
       ctx.drawImage(tileImg, tx, ty, tileW + 0.6, tileH + 0.6);
     }
   }
   ctx.restore();
-}
-
-function lerpChannel(a: number, b: number, t: number): number {
-  return Math.round(a + (b - a) * t);
 }
 
 interface LabelRect {
@@ -715,15 +736,8 @@ export function renderIsometricModularHqCanvas(
   const folder = skinFolder(skin);
 
   ctx.save();
-  // Smooth outer backdrop matching Day-White <-> OLED Noir architectural shells
-  if (skin === 'clay-diorama') {
-    const r = lerpChannel(245, 5, noirAlpha);
-    const g = lerpChannel(244, 5, noirAlpha);
-    const b = lerpChannel(240, 7, noirAlpha);
-    ctx.fillStyle = `rgb(${r}, ${g}, ${b})`;
-  } else {
-    ctx.fillStyle = '#000000';
-  }
+  // Pure OLED black outer studio backdrop matching both Nano Banana 3 Day-White & OLED Noir floating dioramas
+  ctx.fillStyle = '#000000';
   ctx.fillRect(0, 0, vpW, vpH);
 
   const tf = computeStageTransform(camera, vpW, vpH);
@@ -744,6 +758,29 @@ export function renderIsometricModularHqCanvas(
   const actorById = new Map<string, SimActor>(state.actors.map((a) => [a.id, a]));
   const actorTopMap = new Map<string, { sx: number; sy: number; pose: ResolvedIsoActorPose }>();
   const workstations = getWorkstationListForSkin(skin);
+
+  // Pre-resolve actor poses so animated doors react in real time to approaching staff
+  const resolvedPoses = new Map<string, ResolvedIsoActorPose>();
+  const movingUVs: UVPoint[] = [];
+  for (const actor of state.actors) {
+    const pose = resolveIsoModularActorPose(actor, state.actors, boardSeats, skin);
+    resolvedPoses.set(actor.id, pose);
+    if (pose.isMoving) {
+      movingUVs.push({ u: pose.u, v: pose.v });
+    }
+  }
+
+  // 2d. Animated Automatic Sliding Doors & Manual Hinged Swing Doors
+  const doors = getOfficeDoorsForSkin(skin);
+  const doorRatios = computeDoorOpenRatios(doors, movingUVs);
+  for (const door of doors) {
+    const openRatio = doorRatios.get(door.id) ?? 0;
+    queue.push({
+      sortV: door.v,
+      tie: 2,
+      draw: () => drawAnimatedOfficeDoor(ctx, door, openRatio, camera, vpW, vpH, tf.scale, noirAlpha),
+    });
+  }
 
   // 2a. Expandable Grand Boardroom Table + Dynamic Independent Chairs (16 -> 24 -> 32+ seats)
   queue.push({
@@ -772,9 +809,8 @@ export function renderIsometricModularHqCanvas(
         ? workstations[i]
         : getWorkstationForActor(state.actors[i]?.id || `hire-${i}`, i, skin);
     const actor = actorById.get(ws.actorId);
-    const pose = actor ? resolveIsoModularActorPose(actor, state.actors, boardSeats, skin) : null;
+    const pose = actor ? resolvedPoses.get(actor.id) ?? null : null;
     const seatPos = stageUVToScreen({ u: ws.u, v: ws.v }, camera, vpW, vpH);
-    // Exact 30-degree isometric vector straight ahead of chair (perpendicular to NE-SW desk long edge)
     const sDesk = Math.max(0.35, tf.scale * 1.04);
     const dirSign = ws.facing === 'SE' ? 1 : -1;
     const deskPos = {
@@ -796,7 +832,6 @@ export function renderIsometricModularHqCanvas(
         drawModularDeskSprite(ctx, deskPos.sx, deskPos.sy, tf.scale, ws.deskStyle, ws.facing, skin);
         const s = Math.max(0.35, tf.scale * 1.04);
 
-        // Personal Stitch Laptop on desk only while employee is seated at desk
         if (actor && pose && pose.isSeated && !pose.isVoting) {
           const laptopImg = getCachedLaptopImage(skin, ws.facing === 'SE' ? 'open-back' : 'open-screen');
           if (laptopImg && laptopImg.naturalHeight > 0) {
@@ -810,14 +845,13 @@ export function renderIsometricModularHqCanvas(
           }
         }
 
-        // Personal Stitch Desk Props
         if (actor) {
           const placedIds = state.deskDecorByActor?.[actor.id] || [];
           const profile = getAssignedDeskProfile(actor.id);
           placedIds.forEach((itemId, pIdx) => {
             const item = profile.items.find((it) => it.id === itemId);
             if (!item) return;
-            const propImg = getCachedImg(`/assets/dev-hq/props/${folder}/${item.propKind}.webp?v=4`);
+            const propImg = getCachedImg(`/assets/dev-hq/props/${folder}/${item.propKind}.webp?v=7`);
             if (!propImg || propImg.naturalHeight <= 0) return;
             const size = 14 * s;
             const aspect = propImg.naturalWidth / propImg.naturalHeight;
@@ -833,20 +867,12 @@ export function renderIsometricModularHqCanvas(
         }
       },
     });
-
-    if (ws.facing === 'NW') {
-      queue.push({
-        sortV: ws.v + 0.008,
-        tie: 4,
-        draw: () => drawIndependentIsoChair(ctx, seatPos.sx, seatPos.sy, ws.facing, tf.scale, 'backrest-only', skin),
-      });
-    }
   }
 
-  // 2c. All 16+ Live Characters (Self-Chosen Bespoke Sprites + True Dual Walk Motion)
+  // 2c. All 16+ Live Characters (NB3 Bespoke Sprites + Dual Walk + Pantry Coffee Carry)
   const charScale = Math.max(0.35, tf.scale * 1.04);
   for (const actor of state.actors) {
-    const pose = resolveIsoModularActorPose(actor, state.actors, boardSeats, skin);
+    const pose = resolvedPoses.get(actor.id) ?? resolveIsoModularActorPose(actor, state.actors, boardSeats, skin);
     const pos = stageUVToScreen({ u: pose.u, v: pose.v }, camera, vpW, vpH);
     const isSelected = actor.id === selectedActorId;
 
@@ -910,6 +936,25 @@ export function renderIsometricModularHqCanvas(
           ctx.imageSmoothingEnabled = skin === 'clay-diorama';
           ctx.drawImage(sprite, -spriteW * 0.5, -spriteH, spriteW, spriteH);
           ctx.restore();
+
+          // Hold a warm espresso cup when returning from the Pantry Lounge!
+          if (actor.state === 'ESPRESSO_BREAK' && actor.subPhase === 'RETURNING') {
+            const mugImg = getCachedImg(`/assets/dev-hq/props/${folder}/mug.webp?v=7`);
+            if (mugImg) {
+              const mw = 9.5 * charScale;
+              const mh = mw / (mugImg.naturalWidth / mugImg.naturalHeight);
+              ctx.save();
+              ctx.imageSmoothingEnabled = skin === 'clay-diorama';
+              ctx.drawImage(
+                mugImg,
+                cx + (pose.facingLeft ? -8 : 3) * charScale,
+                cy + sinkY - spriteH * 0.48,
+                mw,
+                mh
+              );
+              ctx.restore();
+            }
+          }
 
           actorTopMap.set(actor.id, { sx: cx, sy: cy + sinkY - spriteH - 2 * charScale, pose });
         }

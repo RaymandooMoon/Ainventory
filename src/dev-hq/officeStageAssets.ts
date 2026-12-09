@@ -34,7 +34,7 @@ export function getPortraitUrl(nickname: string, skin: DevHqSkinMode): string {
     .toLowerCase()
     .replace(/[^a-z0-9]/g, '');
   const folder = skin === 'pixel-tycoon' ? 'pixel' : 'clay';
-  return `/assets/dev-hq/portraits/${folder}/${slug || 'anchor'}.webp?v=4`;
+  return `/assets/dev-hq/portraits/${folder}/${slug || 'anchor'}.webp?v=7`;
 }
 
 export type SpritePoseKind = 'seated' | 'seated-back' | 'stand' | 'walk' | 'walk-handsfree';
@@ -60,11 +60,11 @@ export function getSpriteUrl(
     .replace(/[^a-z0-9]/g, '');
   const folder = skin === 'pixel-tycoon' ? 'pixel' : 'clay';
   const base = slug || 'anchor';
-  if (pose === 'seated-back') return `/assets/dev-hq/sprites/${folder}/${base}-seated-back.webp?v=5`;
-  if (pose === 'seated') return `/assets/dev-hq/sprites/${folder}/${base}-seated.webp?v=5`;
-  if (pose === 'walk-handsfree') return `/assets/dev-hq/sprites/${folder}/${base}-walk-handsfree.webp?v=5`;
-  if (pose === 'walk') return `/assets/dev-hq/sprites/${folder}/${base}-walk.webp?v=5`;
-  return `/assets/dev-hq/sprites/${folder}/${base}.webp?v=5`;
+  if (pose === 'seated-back') return `/assets/dev-hq/sprites/${folder}/${base}-seated-back.webp?v=7`;
+  if (pose === 'seated') return `/assets/dev-hq/sprites/${folder}/${base}-seated.webp?v=7`;
+  if (pose === 'walk-handsfree') return `/assets/dev-hq/sprites/${folder}/${base}-walk-handsfree.webp?v=7`;
+  if (pose === 'walk') return `/assets/dev-hq/sprites/${folder}/${base}-walk.webp?v=7`;
+  return `/assets/dev-hq/sprites/${folder}/${base}.webp?v=7`;
 }
 
 export interface DeskSeatAnchor {
