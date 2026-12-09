@@ -383,6 +383,28 @@
     letter-spacing: -0.03em;
   }
 
+  .site-hud-footer-dock[data-tab-count='5'] .site-hud-subtabs {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    overflow-x: auto;
+    overflow-y: hidden;
+    scrollbar-width: none;
+    -webkit-overflow-scrolling: touch;
+    touch-action: pan-x;
+    scroll-snap-type: x proximity;
+  }
+
+  .site-hud-footer-dock[data-tab-count='5'] .site-hud-subtab-btn {
+    flex: 0 0 auto;
+    width: auto;
+    min-width: max-content;
+    min-height: 40px;
+    padding: 0 10px;
+    font-size: 0.72rem;
+    letter-spacing: -0.015em;
+  }
+
   .hud-metrics-mode-rail .hud-tier-index-btn {
     padding: 0 4px;
     font-size: 0.69rem;

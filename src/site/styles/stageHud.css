@@ -289,6 +289,30 @@
   font-size: 0.76rem;
 }
 
+.site-hud-footer-dock[data-tab-count='5'] .site-hud-subtabs {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  overflow-x: auto;
+  overflow-y: hidden;
+  scrollbar-width: none;
+  -webkit-overflow-scrolling: touch;
+  touch-action: pan-x;
+  scroll-snap-type: x proximity;
+}
+
+.site-hud-footer-dock[data-tab-count='5'] .site-hud-subtabs::-webkit-scrollbar {
+  display: none;
+}
+
+.site-hud-footer-dock[data-tab-count='5'] .site-hud-subtab-btn {
+  flex: 1 0 auto;
+  width: auto;
+  padding: 0 9px;
+  font-size: 0.74rem;
+  scroll-snap-align: center;
+}
+
 /* --------------------------------------------------------------------------
  * 3. Quiet Editorial Spotlight Deck (Zero Nested-Box Clutter)
  * -------------------------------------------------------------------------- */

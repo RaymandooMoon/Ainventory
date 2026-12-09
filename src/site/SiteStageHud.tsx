@@ -116,6 +116,7 @@ function SiteStageHudPanel({
   onUpdateInteraction,
 }: SiteStageHudProps) {
   const scrollRef = useRef<HTMLDivElement | null>(null);
+  const subtabsRef = useRef<HTMLDivElement | null>(null);
   const [isSheetExpanded, setIsSheetExpanded] = useState(false);
   const [isCompactPhone, setIsCompactPhone] = useState<boolean>(
     () => typeof window !== 'undefined' && window.innerWidth <= ABOUT_BOTTOM_SHEET_MAX_WIDTH
@@ -166,6 +167,13 @@ function SiteStageHudPanel({
   useEffect(() => {
     if (scrollRef.current) {
       scrollRef.current.scrollTop = 0;
+    }
+    const listEl = subtabsRef.current;
+    if (listEl && listEl.scrollWidth > listEl.clientWidth + 2) {
+      const activeBtn = listEl.querySelector<HTMLElement>('[aria-selected="true"]');
+      if (activeBtn && typeof activeBtn.scrollIntoView === 'function') {
+        activeBtn.scrollIntoView({ behavior: 'smooth', block: 'nearest', inline: 'center' });
+      }
     }
   }, [activeStage, activeSubtabKey]);
 
@@ -548,6 +556,7 @@ function SiteStageHudPanel({
         onTouchStart={(e) => beginSheetGesture(e, 'header')}
       >
         <div
+          ref={subtabsRef}
           className="site-hud-subtabs"
           role="tablist"
           aria-label={stageHeader.ariaLabel}

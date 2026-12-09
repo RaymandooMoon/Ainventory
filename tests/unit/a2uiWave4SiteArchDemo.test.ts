@@ -399,8 +399,30 @@ describe('Wave 4 Track 4B — Official Site 02 Architecture Live Demo (Variant B
       '--a2ui-caution-bg',
       '--a2ui-tone-low',
       '--a2ui-tone-high',
+      '.site-a2ui-live-surface-wrap .a2ui-meta-pill',
+      'white-space: normal',
     ]) {
       assert.ok(demoCss.includes(requiredToken), `SiteArchA2uiLiveDemo.css missing required HIG token: ${requiredToken}`);
     }
+
+    // 5-tab Architecture footer dock must scroll horizontally without text overlap on narrow mobile drawers
+    const stageHudCss = fs.readFileSync(
+      path.join(REPO_ROOT, 'src/site/styles/stageHud.css'),
+      'utf8'
+    );
+    const responsiveCss = fs.readFileSync(
+      path.join(REPO_ROOT, 'src/site/styles/responsive.css'),
+      'utf8'
+    );
+    assert.ok(
+      stageHudCss.includes(".site-hud-footer-dock[data-tab-count='5'] .site-hud-subtabs") &&
+        stageHudCss.includes('overflow-x: auto'),
+      'stageHud.css must configure horizontal scroll for 5-tab Architecture footer dock'
+    );
+    assert.ok(
+      responsiveCss.includes(".site-hud-footer-dock[data-tab-count='5'] .site-hud-subtab-btn") &&
+        responsiveCss.includes('min-width: max-content'),
+      'responsive.css must prevent 5-tab buttons from collapsing/overlapping on narrow mobile split drawers'
+    );
   });
 });
