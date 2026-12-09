@@ -755,6 +755,10 @@ export default function AinvtrySiteApp() {
     [isIosWebKit, isIrCoverEmbed, stageTracker]
   );
 
+  const handleOpenLiveStudio = useCallback(() => {
+    handleSelectStage('studio', 'dock');
+  }, [handleSelectStage]);
+
   const handleUpdateInteraction = useCallback(
     (patch: Partial<StageInteractionState>) => {
       const prev = stageInteractionRef.current;
@@ -1519,6 +1523,7 @@ export default function AinvtrySiteApp() {
                 selectedPrivacyShield={selectedPrivacyShield}
                 onSelectPrivacyShield={handleSelectPrivacyShield}
                 onUpdateInteraction={handleUpdateInteraction}
+                onOpenLiveStudio={handleOpenLiveStudio}
               />
               {activeStage !== 'studio' && systemReducedMotion && !motionOverrideEnabled && (
                 <div className="site-stage-motion-banner" data-no-marble="true">

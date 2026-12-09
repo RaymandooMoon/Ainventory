@@ -36,8 +36,6 @@ export interface SiteArchDemoPresetMeta {
   readonly matchBadgeEn: string;
   readonly captionKo: string;
   readonly captionEn: string;
-  readonly syncToastKo: string;
-  readonly syncToastEn: string;
   readonly previewGarmentIds: readonly number[];
   readonly metrics: readonly {
     readonly labelKo: string;
@@ -146,8 +144,6 @@ export const SITE_ARCH_DEMO_PRESETS: readonly SiteArchDemoPresetMeta[] = Object.
     matchBadgeEn: '98% Match',
     captionKo: '발수 트렌치, 캐시미어 니트, 울 슬랙스를 14°C 비 오는 날에 맞춰 조합했어요',
     captionEn: 'Water-repellent trench, cashmere knit, and wool slacks layered for rain',
-    syncToastKo: '3D 무대를 04 iNVTRY Core · 우천 모드로 동기화했어요.',
-    syncToastEn: 'Synced 3D stage to 04 iNVTRY Core · Rain mode.',
     previewGarmentIds: [901, 902, 903],
     metrics: [
       { labelKo: '추론 비용', labelEn: 'AI Cost', valueKo: '₩0', valueEn: '₩0', tone: 'low' },
@@ -169,8 +165,6 @@ export const SITE_ARCH_DEMO_PRESETS: readonly SiteArchDemoPresetMeta[] = Object.
     matchBadgeEn: 'Skip Advised',
     captionKo: '내 옷장의 베이지 트렌치, 울 슬랙스와 겹치는지 결제 전에 바로 비교해요',
     captionEn: 'Compare color and silhouette against owned garments before checkout',
-    syncToastKo: '3D 무대를 03 엣지 API · 중복 판독 계층으로 동기화했어요.',
-    syncToastEn: 'Synced 3D stage to 03 Edge API · Duplicate Check tier.',
     previewGarmentIds: [901, 903, 904],
     metrics: [
       { labelKo: '최대 중복도', labelEn: 'Max Overlap', valueKo: '88%', valueEn: '88%', tone: 'high' },
@@ -192,8 +186,6 @@ export const SITE_ARCH_DEMO_PRESETS: readonly SiteArchDemoPresetMeta[] = Object.
     matchBadgeEn: 'OAuth 2.1',
     captionKo: 'PKCE 인증과 15분 만료 서명 URL로 외부 AI에서도 내 옷장 카드를 안전하게 띄워요',
     captionEn: 'OAuth 2.1 PKCE and 15-minute signed URLs stream owned wardrobe cards safely',
-    syncToastKo: '3D 무대를 06 외부 AI · 원격 MCP 브리지 계층으로 동기화했어요.',
-    syncToastEn: 'Synced 3D stage to 06 External AI · Remote MCP tier.',
     previewGarmentIds: [901, 902, 904],
     metrics: [
       { labelKo: '서명 URL', labelEn: 'Signed URL', valueKo: '15분 만료', valueEn: '15m TTL', tone: 'low' },
@@ -353,7 +345,7 @@ export function buildSiteArchDemoA2uiMessages(
             garments: { '@path': '/outfit/garments' },
             swapEnabled: false,
             primaryAction: {
-              label: isEn ? 'Sync 3D Stage with Look' : '3D 무대에 이 룩 반영',
+              label: isEn ? 'Try On in Live Studio →' : '라이브 스튜디오에서 직접 입혀보기 →',
             },
             saveAction: null,
             logWearAction: null,
