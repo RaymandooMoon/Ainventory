@@ -152,7 +152,7 @@ export const SITE_ARCH_DEMO_PRESETS: readonly SiteArchDemoPresetMeta[] = Object.
     metrics: [
       { labelKo: '추론 비용', labelEn: 'AI Cost', valueKo: '₩0', valueEn: '₩0', tone: 'low' },
       { labelKo: '렌더 지연', labelEn: 'Latency', valueKo: '0ms', valueEn: '0ms', tone: 'neutral' },
-      { labelKo: '보안 정책', labelEn: 'Security', valueKo: '3중 CSP 유지', valueEn: '3-Layer CSP', tone: 'low' },
+      { labelKo: '보안 정책', labelEn: 'Security', valueKo: '3중 CSP', valueEn: '3-Layer CSP', tone: 'low' },
     ],
   },
   {
