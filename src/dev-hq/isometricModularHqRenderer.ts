@@ -80,60 +80,61 @@ export interface IsoModularWorkstation {
  */
 export const PIXEL_MODULAR_WORKSTATIONS: readonly IsoModularWorkstation[] = [
   // Executive Triumvirate (walnut herringbone glass suite, north row facing SE)
-  { actorId: 'exec-ceo', u: 0.405, v: 0.655, facing: 'SE', deskStyle: 'walnut' },
-  { actorId: 'exec-aro', u: 0.455, v: 0.625, facing: 'SE', deskStyle: 'walnut' },
-  { actorId: 'exec-cto', u: 0.505, v: 0.658, facing: 'SE', deskStyle: 'walnut' },
+  { actorId: 'exec-ceo', u: 0.390, v: 0.665, facing: 'SE', deskStyle: 'walnut' },
+  { actorId: 'exec-aro', u: 0.445, v: 0.630, facing: 'SE', deskStyle: 'walnut' },
+  { actorId: 'exec-cto', u: 0.498, v: 0.662, facing: 'SE', deskStyle: 'walnut' },
 
   // ARO 3 Audit & Talent Departments (walnut herringbone glass suite, south row facing NW)
-  { actorId: 'dept-aro-audit', u: 0.422, v: 0.755, facing: 'NW', deskStyle: 'walnut' },
-  { actorId: 'dept-aro-eval', u: 0.472, v: 0.785, facing: 'NW', deskStyle: 'walnut' },
-  { actorId: 'dept-aro-talent', u: 0.522, v: 0.742, facing: 'NW', deskStyle: 'walnut' },
+  { actorId: 'dept-aro-audit', u: 0.405, v: 0.752, facing: 'NW', deskStyle: 'walnut' },
+  { actorId: 'dept-aro-eval', u: 0.460, v: 0.785, facing: 'NW', deskStyle: 'walnut' },
+  { actorId: 'dept-aro-talent', u: 0.512, v: 0.742, facing: 'NW', deskStyle: 'walnut' },
 
   // CEO 4 Business & Finance Departments (upper-right hall west bay)
-  { actorId: 'dept-ceo-finance', u: 0.618, v: 0.415, facing: 'SE', deskStyle: 'walnut' },
-  { actorId: 'dept-ceo-treasury', u: 0.668, v: 0.382, facing: 'SE', deskStyle: 'walnut' },
-  { actorId: 'dept-ceo-marketing', u: 0.648, v: 0.488, facing: 'NW', deskStyle: 'walnut' },
-  { actorId: 'dept-ceo-sales', u: 0.700, v: 0.455, facing: 'NW', deskStyle: 'walnut' },
+  { actorId: 'dept-ceo-finance', u: 0.618, v: 0.405, facing: 'SE', deskStyle: 'walnut' },
+  { actorId: 'dept-ceo-treasury', u: 0.668, v: 0.375, facing: 'SE', deskStyle: 'walnut' },
+  { actorId: 'dept-ceo-marketing', u: 0.648, v: 0.478, facing: 'NW', deskStyle: 'walnut' },
+  { actorId: 'dept-ceo-sales', u: 0.700, v: 0.448, facing: 'NW', deskStyle: 'walnut' },
 
   // CTO 6 Engineering & 3D Fashion Atelier Departments (upper-right hall east bay along runway alcove)
-  { actorId: 'dept-cto-3d-ai', u: 0.728, v: 0.352, facing: 'SE', deskStyle: 'carbon' },
-  { actorId: 'dept-cto-stitch', u: 0.782, v: 0.382, facing: 'SE', deskStyle: 'carbon' },
-  { actorId: 'dept-cto-client', u: 0.836, v: 0.415, facing: 'SE', deskStyle: 'carbon' },
+  { actorId: 'dept-cto-3d-ai', u: 0.728, v: 0.348, facing: 'SE', deskStyle: 'carbon' },
+  { actorId: 'dept-cto-stitch', u: 0.782, v: 0.378, facing: 'SE', deskStyle: 'carbon' },
+  { actorId: 'dept-cto-client', u: 0.836, v: 0.410, facing: 'SE', deskStyle: 'carbon' },
   { actorId: 'dept-cto-backend', u: 0.760, v: 0.468, facing: 'NW', deskStyle: 'carbon' },
   { actorId: 'dept-cto-qc', u: 0.812, v: 0.495, facing: 'NW', deskStyle: 'carbon' },
-  { actorId: 'dept-cto-security', u: 0.864, v: 0.465, facing: 'NW', deskStyle: 'carbon' },
+  { actorId: 'dept-cto-security', u: 0.864, v: 0.462, facing: 'NW', deskStyle: 'carbon' },
 ];
 
 /**
- * 3D Clay (`nbp_clay_hq_b` / `nbp_clay_hq_b_day_white`) calibrated empty room workstations:
- * - Lower-left 3-bay herringbone wing (`u: 0.11..0.46, v: 0.47..0.77`): Executive 3 + CEO 4 + ARO 3
- * - Upper-right terrazzo 3D Fashion Atelier (`u: 0.60..0.89, v: 0.35..0.60`): CTO 6
- * - Grand Boardroom: Upper-left-center hall (`u: 0.24..0.52, v: 0.21..0.43`) reserved 100% for 16->32+ boardroom!
+ * 3D Clay (`nbp_clay_hq_b` / `nbp_clay_hq_b_day_white`) strictly verified room-interior workstations:
+ * - Each narrow herringbone bay holds a single clean diagonal centerline of desks (zero glass wall clipping!)
+ * - Spacious upper-right terrazzo hall holds CTO 6 + overflow departments with wide aisles.
  */
 export const CLAY_MODULAR_WORKSTATIONS: readonly IsoModularWorkstation[] = [
-  // Executive Triumvirate (leftmost herringbone bay)
-  { actorId: 'exec-ceo', u: 0.148, v: 0.542, facing: 'SE', deskStyle: 'walnut' },
-  { actorId: 'exec-aro', u: 0.195, v: 0.508, facing: 'SE', deskStyle: 'walnut' },
-  { actorId: 'exec-cto', u: 0.222, v: 0.572, facing: 'NW', deskStyle: 'walnut' },
+  // Bay 1 (leftmost herringbone room centerline — 2 exec desks, 100% inside glass walls)
+  { actorId: 'exec-ceo', u: 0.145, v: 0.555, facing: 'SE', deskStyle: 'walnut' },
+  { actorId: 'exec-aro', u: 0.196, v: 0.515, facing: 'SE', deskStyle: 'walnut' },
 
-  // CEO 4 Business & Finance Departments (middle herringbone bay)
-  { actorId: 'dept-ceo-finance', u: 0.268, v: 0.585, facing: 'SE', deskStyle: 'walnut' },
-  { actorId: 'dept-ceo-treasury', u: 0.312, v: 0.555, facing: 'SE', deskStyle: 'walnut' },
-  { actorId: 'dept-ceo-marketing', u: 0.285, v: 0.655, facing: 'NW', deskStyle: 'walnut' },
-  { actorId: 'dept-ceo-sales', u: 0.335, v: 0.625, facing: 'NW', deskStyle: 'walnut' },
+  // Bay 2 (middle herringbone room centerline — 3 desks, 100% inside glass walls)
+  { actorId: 'exec-cto', u: 0.242, v: 0.618, facing: 'SE', deskStyle: 'walnut' },
+  { actorId: 'dept-ceo-finance', u: 0.286, v: 0.584, facing: 'SE', deskStyle: 'walnut' },
+  { actorId: 'dept-ceo-treasury', u: 0.330, v: 0.550, facing: 'SE', deskStyle: 'walnut' },
 
-  // ARO 3 Audit & Talent Departments (rightmost herringbone bay)
-  { actorId: 'dept-aro-audit', u: 0.365, v: 0.672, facing: 'SE', deskStyle: 'walnut' },
-  { actorId: 'dept-aro-eval', u: 0.412, v: 0.645, facing: 'SE', deskStyle: 'walnut' },
-  { actorId: 'dept-aro-talent', u: 0.402, v: 0.722, facing: 'NW', deskStyle: 'walnut' },
+  // Bay 3 (rightmost herringbone room centerline — 2 desks, 100% inside glass & curved walls)
+  { actorId: 'dept-aro-audit', u: 0.352, v: 0.684, facing: 'SE', deskStyle: 'walnut' },
+  { actorId: 'dept-aro-eval', u: 0.400, v: 0.646, facing: 'SE', deskStyle: 'walnut' },
 
-  // CTO 6 Engineering & 3D Fashion Atelier Departments (upper-right terrazzo hall)
-  { actorId: 'dept-cto-3d-ai', u: 0.675, v: 0.418, facing: 'SE', deskStyle: 'carbon' },
-  { actorId: 'dept-cto-stitch', u: 0.735, v: 0.448, facing: 'SE', deskStyle: 'carbon' },
-  { actorId: 'dept-cto-client', u: 0.798, v: 0.478, facing: 'SE', deskStyle: 'carbon' },
-  { actorId: 'dept-cto-backend', u: 0.715, v: 0.525, facing: 'NW', deskStyle: 'carbon' },
-  { actorId: 'dept-cto-qc', u: 0.775, v: 0.555, facing: 'NW', deskStyle: 'carbon' },
-  { actorId: 'dept-cto-security', u: 0.838, v: 0.525, facing: 'NW', deskStyle: 'carbon' },
+  // Upper-Right Massive Terrazzo Hall (3 clean rows — CEO Growth/Sales + ARO Talent + CTO 6)
+  { actorId: 'dept-cto-3d-ai', u: 0.658, v: 0.398, facing: 'SE', deskStyle: 'carbon' },
+  { actorId: 'dept-cto-stitch', u: 0.722, v: 0.428, facing: 'SE', deskStyle: 'carbon' },
+  { actorId: 'dept-cto-client', u: 0.786, v: 0.458, facing: 'SE', deskStyle: 'carbon' },
+
+  { actorId: 'dept-ceo-marketing', u: 0.646, v: 0.468, facing: 'SE', deskStyle: 'walnut' },
+  { actorId: 'dept-ceo-sales', u: 0.710, v: 0.498, facing: 'SE', deskStyle: 'walnut' },
+  { actorId: 'dept-aro-talent', u: 0.774, v: 0.528, facing: 'SE', deskStyle: 'walnut' },
+
+  { actorId: 'dept-cto-backend', u: 0.728, v: 0.535, facing: 'NW', deskStyle: 'carbon' },
+  { actorId: 'dept-cto-qc', u: 0.788, v: 0.562, facing: 'NW', deskStyle: 'carbon' },
+  { actorId: 'dept-cto-security', u: 0.842, v: 0.525, facing: 'NW', deskStyle: 'carbon' },
 ];
 
 // Kept exported for backward-compatible unit test imports
@@ -442,7 +443,7 @@ function drawModularDeskSprite(
   const folder = skinFolder(skin);
   const styleSlug = deskStyle === 'carbon' ? 'carbon' : 'walnut';
   const dirSlug = facing === 'SE' ? 'se' : 'sw';
-  const deskImg = getCachedImg(`/assets/dev-hq/furniture/${folder}/desk-${styleSlug}-${dirSlug}.webp?v=4`);
+  const deskImg = getCachedImg(`/assets/dev-hq/furniture/${folder}/desk-${styleSlug}-${dirSlug}.webp?v=6`);
   const s = Math.max(0.35, scale * 1.04);
 
   if (deskImg) {
@@ -455,7 +456,6 @@ function drawModularDeskSprite(
     return;
   }
 
-  // Fallback minimalist isometric slab while image streams in
   const hw = 24 * s;
   const hh = 12 * s;
   ctx.save();
@@ -470,46 +470,125 @@ function drawModularDeskSprite(
   ctx.restore();
 }
 
+/**
+ * Renders a single, seamless, perspective-locked 30-degree isometric Honed Travertine + Brushed
+ * Champagne-Brass Grand Boardroom table along the exact hall axis (`startU..endU`).
+ * Eliminates horizontal staircase artifacts and segment seams while scaling dynamically from 16 -> 32+ seats.
+ */
 function drawExpandableBoardroomTable(
   ctx: CanvasRenderingContext2D,
-  state: OfficeSimState,
+  _state: OfficeSimState,
   camera: OfficeSimCamera,
   vpW: number,
   vpH: number,
   scale: number,
   skin: DevHqSkinMode
 ): void {
-  const folder = skinFolder(skin);
   const geom = getBoardroomGeometry(skin);
   const s = Math.max(0.35, scale * 1.04);
 
-  const pStart = stageUVToScreen({ u: geom.startU, v: geom.startV }, camera, vpW, vpH);
-  const pEnd = stageUVToScreen({ u: geom.endU, v: geom.endV }, camera, vpW, vpH);
-  const spanPx = Math.hypot(pEnd.sx - pStart.sx, pEnd.sy - pStart.sy);
-  const targetW = (skin === 'clay-diorama' ? 68 : 82) * s;
-  const seatCount = Math.max(16, state.actors.length);
-  const minLeaves = seatCount <= 16 ? 5 : seatCount <= 24 ? 7 : 9;
-  const totalParts = Math.max(minLeaves, Math.ceil(spanPx / Math.max(18, targetW * 0.42)) + 1);
+  const p0 = stageUVToScreen({ u: geom.startU, v: geom.startV }, camera, vpW, vpH);
+  const p1 = stageUVToScreen({ u: geom.endU, v: geom.endV }, camera, vpW, vpH);
 
-  const capL = getCachedImg(`/assets/dev-hq/furniture/${folder}/boardroom-cap-left.webp?v=4`);
-  const midLeaf = getCachedImg(`/assets/dev-hq/furniture/${folder}/boardroom-leaf-mid.webp?v=4`);
-  const capR = getCachedImg(`/assets/dev-hq/furniture/${folder}/boardroom-cap-right.webp?v=4`);
+  // Unit vector along table length & perpendicular isometric width vector
+  const vx = p1.sx - p0.sx;
+  const vy = p1.sy - p0.sy;
+  const len = Math.max(1, Math.hypot(vx, vy));
+  const ux = vx / len;
+  const uy = vy / len;
 
-  // Draw modular travertine+brass segments back-to-front (end -> start) with seamless overlap
-  for (let i = totalParts - 1; i >= 0; i -= 1) {
-    const t = totalParts === 1 ? 0.5 : i / (totalParts - 1);
-    const u = geom.startU + (geom.endU - geom.startU) * t;
-    const v = geom.startV + (geom.endV - geom.startV) * t;
-    const pos = stageUVToScreen({ u, v }, camera, vpW, vpH);
-    const sprite = i === 0 ? capL : i === totalParts - 1 ? capR : midLeaf;
-    if (sprite) {
-      const targetH = targetW / (sprite.naturalWidth / sprite.naturalHeight);
-      ctx.save();
-      ctx.imageSmoothingEnabled = skin === 'clay-diorama';
-      ctx.drawImage(sprite, pos.sx - targetW * 0.5, pos.sy - targetH * 0.55, targetW, targetH);
-      ctx.restore();
-    }
+  // Extend slightly past outermost chairs for executive overhang
+  const pad = 16 * s;
+  const ax = p0.sx - ux * pad;
+  const ay = p0.sy - uy * pad;
+  const bx = p1.sx + ux * pad;
+  const by = p1.sy + uy * pad;
+
+  // Isometric half-width perpendicular to NE-SW axis (tilted SE-NW)
+  const halfW = (skin === 'clay-diorama' ? 14.5 : 17.5) * s;
+  const wx = 0.866 * halfW;
+  const wy = 0.5 * halfW;
+  const thickness = 8.5 * s;
+  const legDrop = 13 * s;
+
+  // 4 corners of the monolithic travertine slab top
+  const c0x = ax - wx;
+  const c0y = ay - wy;
+  const c1x = bx - wx;
+  const c1y = by - wy;
+  const c2x = bx + wx;
+  const c2y = by + wy;
+  const c3x = ax + wx;
+  const c3y = ay + wy;
+
+  ctx.save();
+  // Soft grounded architectural contact shadow
+  ctx.fillStyle = 'rgba(15, 23, 42, 0.22)';
+  ctx.beginPath();
+  ctx.moveTo(c0x + 2 * s, c0y + legDrop + 3 * s);
+  ctx.lineTo(c1x + 2 * s, c1y + legDrop + 3 * s);
+  ctx.lineTo(c2x + 3 * s, c2y + legDrop + 4 * s);
+  ctx.lineTo(c3x + 3 * s, c3y + legDrop + 4 * s);
+  ctx.closePath();
+  ctx.fill();
+
+  // Architectural twin fluted travertine pedestals underneath
+  for (const t of [0.22, 0.5, 0.78]) {
+    const px = ax + (bx - ax) * t;
+    const py = ay + (by - ay) * t;
+    ctx.fillStyle = '#9E8D78';
+    ctx.beginPath();
+    ctx.ellipse(px, py + legDrop + 1 * s, 9.5 * s, 5.2 * s, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#B8A690';
+    ctx.fillRect(px - 8.5 * s, py + thickness * 0.4, 17 * s, legDrop - thickness * 0.2);
   }
+
+  // Front-South-East vertical brushed brass/travertine apron
+  ctx.fillStyle = '#B69D78';
+  ctx.beginPath();
+  ctx.moveTo(c3x, c3y);
+  ctx.lineTo(c2x, c2y);
+  ctx.lineTo(c2x, c2y + thickness);
+  ctx.lineTo(c3x, c3y + thickness);
+  ctx.closePath();
+  ctx.fill();
+
+  // Left-South-West vertical end bevel
+  ctx.fillStyle = '#9A8363';
+  ctx.beginPath();
+  ctx.moveTo(c0x, c0y);
+  ctx.lineTo(c3x, c3y);
+  ctx.lineTo(c3x, c3y + thickness);
+  ctx.lineTo(c0x, c0y + thickness);
+  ctx.closePath();
+  ctx.fill();
+
+  // Honed Travertine Monolithic Top Surface
+  const topGrad = ctx.createLinearGradient(c0x, c0y, c2x, c2y);
+  topGrad.addColorStop(0, '#EFE9DF');
+  topGrad.addColorStop(0.5, '#E4DACB');
+  topGrad.addColorStop(1, '#D7CAB6');
+  ctx.fillStyle = topGrad;
+  ctx.strokeStyle = skin === 'pixel-tycoon' ? '#27272A' : 'rgba(122, 95, 62, 0.55)';
+  ctx.lineWidth = skin === 'pixel-tycoon' ? Math.max(1.2, 1.4 * s) : Math.max(0.9, 1.0 * s);
+  ctx.beginPath();
+  ctx.moveTo(c0x, c0y);
+  ctx.lineTo(c1x, c1y);
+  ctx.lineTo(c2x, c2y);
+  ctx.lineTo(c3x, c3y);
+  ctx.closePath();
+  ctx.fill();
+  ctx.stroke();
+
+  // Center recessed brushed champagne-gold power/data inlay strip
+  ctx.strokeStyle = '#C9A978';
+  ctx.lineWidth = Math.max(2.0, 3.2 * s);
+  ctx.beginPath();
+  ctx.moveTo(ax + ux * 10 * s, ay + uy * 10 * s);
+  ctx.lineTo(bx - ux * 10 * s, by - uy * 10 * s);
+  ctx.stroke();
+  ctx.restore();
 }
 
 function drawIndependentIsoChair(
@@ -522,30 +601,18 @@ function drawIndependentIsoChair(
   skin: DevHqSkinMode,
   isBoardroom = false
 ): void {
+  // Single clean chair sprite per seat — no offset duplicate backrest overlay
+  if (layer === 'backrest-only') return;
+
   const folder = skinFolder(skin);
   const s = Math.max(0.35, scale * 1.04);
-
-  if (layer === 'backrest-only') {
-    if (isBoardroom) return;
-    const backImg = getCachedOfficeChairImage(skin);
-    if (!backImg || backImg.naturalHeight <= 0) return;
-    const bh = 21 * s;
-    const bw = bh * (backImg.naturalWidth / backImg.naturalHeight);
-    ctx.save();
-    ctx.translate(sx + 2 * s, sy + 5 * s);
-    ctx.imageSmoothingEnabled = skin === 'clay-diorama';
-    ctx.drawImage(backImg, -bw * 0.5, -bh, bw, bh);
-    ctx.restore();
-    return;
-  }
-
   const chairUrl = isBoardroom
-    ? `/assets/dev-hq/furniture/${folder}/boardroom-chair.webp?v=4`
-    : `/assets/dev-hq/furniture/${folder}/chair-${facing === 'SE' ? 'se' : 'nw'}.webp?v=4`;
+    ? `/assets/dev-hq/furniture/${folder}/boardroom-chair.webp?v=5`
+    : `/assets/dev-hq/furniture/${folder}/chair-${facing === 'SE' ? 'se' : 'nw'}.webp?v=5`;
   const chairImg = getCachedImg(chairUrl) || getCachedOfficeChairImage(skin);
   if (!chairImg || chairImg.naturalHeight <= 0) return;
 
-  const chairH = (isBoardroom ? 29 : 31) * s;
+  const chairH = (isBoardroom ? 28 : 30) * s;
   const chairW = chairH * (chairImg.naturalWidth / chairImg.naturalHeight);
   ctx.save();
   ctx.translate(sx, sy + 9 * s);
