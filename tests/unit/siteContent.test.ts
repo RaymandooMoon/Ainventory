@@ -128,6 +128,7 @@ describe('ainvtry.com official site content & icon-first architecture contract',
       assert.equal(copy.architecture.privacyShields.length, 4);
       assert.equal(copy.architecture.mapsNodes.length, 6);
       assert.equal(copy.subtabs.archMaps, 'Google API × Three.js 3D');
+      assert.equal(copy.subtabs.archLiveDemo, lang === 'ko' ? '라이브 데모' : 'Live Demo');
       assert.ok(
         copy.architecture.tiers.some((tier) => tier.highlight && tier.id === 'core'),
         'Core service tier must spotlight iNVTRY'

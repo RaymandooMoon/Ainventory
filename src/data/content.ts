@@ -468,6 +468,7 @@ export interface SiteCopy {
     readonly studioIntel: string;
     readonly archBlueprint: string;
     readonly archPrivacy: string;
+    readonly archLiveDemo: string;
     readonly archMaps: string;
     readonly archMetrics: string;
     readonly archMetricsFull: string;
@@ -732,6 +733,7 @@ export const SITE_COPY: Readonly<Record<SiteLang, SiteCopy>> = {
       studioIntel: 'Care',
       archBlueprint: 'Blueprint',
       archPrivacy: 'Privacy',
+      archLiveDemo: 'Live Demo',
       archMaps: 'Google API × Three.js 3D',
       archMetrics: 'Metrics',
       archMetricsFull: '7-Layer Metrics & Tech Stack',
@@ -2193,6 +2195,7 @@ export const SITE_COPY: Readonly<Record<SiteLang, SiteCopy>> = {
       studioIntel: '케어',
       archBlueprint: '구성도',
       archPrivacy: '보안',
+      archLiveDemo: '라이브 데모',
       archMaps: 'Google API × Three.js 3D',
       archMetrics: '지표 · 스택',
       archMetricsFull: '7계층 6대 실측 지표 · 기술 스택',

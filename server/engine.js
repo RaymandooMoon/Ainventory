@@ -435,9 +435,12 @@ export function analyzeShoppingCandidate(candidate, closetGarments, partnerGarme
   const scored = sameCategoryItems
     .map((item) => {
       let subScore = 14;
+      const relatedSubs = Object.hasOwn(RELATED_SUBCATEGORIES, subcategory)
+        ? RELATED_SUBCATEGORIES[subcategory]
+        : [];
       if (item.subcategory === subcategory) {
         subScore = 45;
-      } else if ((RELATED_SUBCATEGORIES[subcategory] || []).includes(item.subcategory)) {
+      } else if (relatedSubs.includes(item.subcategory)) {
         subScore = 28;
       }
 
@@ -1344,7 +1347,7 @@ export function getSubcategoryLabel(sub) {
     belt: '레더 벨트',
     glasses: '아이웨어 · 안경',
   };
-  return map[sub] || sub;
+  return Object.hasOwn(map, sub) ? map[sub] : sub;
 }
 
 /**

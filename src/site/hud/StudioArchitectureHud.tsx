@@ -1,8 +1,10 @@
-import { Fragment, useEffect, useMemo, useState, type CSSProperties } from 'react';
+import { Fragment, Suspense, lazy, useEffect, useMemo, useState, type CSSProperties } from 'react';
 import { CloudSun, SlidersHorizontal } from 'lucide-react';
 import type { StageInteractionState } from '../../three/ainvtryStageDirector.ts';
 import { triggerHaptic } from '../../utils/nativeBridge.ts';
 import { SiteIcon, type SiteIconKey } from '../SiteIcon.tsx';
+
+const SiteArchA2uiLiveDemo = lazy(() => import('./SiteArchA2uiLiveDemo.tsx'));
 import {
   resolveVisualAssetSrc,
   STUDIO_GARMENT_ASSETS,
@@ -791,6 +793,24 @@ export function ArchitectureStageHud({
             <span className="hud-mono-val">{copy.interactive.ingestionMeta}</span>
           </div>
         </div>
+      </div>
+    );
+  }
+
+  if (interaction.architectureSubtab === 'live-demo') {
+    return (
+      <div className="hud-stack">
+        <Suspense
+          fallback={
+            <div className="hud-card" role="status">
+              <p className="hud-body-copy">
+                {lang === 'en' ? 'Loading live showcase…' : '라이브 쇼케이스를 준비하고 있어요…'}
+              </p>
+            </div>
+          }
+        >
+          <SiteArchA2uiLiveDemo lang={lang} onUpdateInteraction={onUpdateInteraction} />
+        </Suspense>
       </div>
     );
   }

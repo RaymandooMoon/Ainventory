@@ -89,12 +89,20 @@ describe('getTopControlsDockKind', () => {
     );
   });
 
-  it('returns none for Architecture Privacy and About stages', () => {
+  it('returns none for Architecture Privacy, Live Demo, and About stages', () => {
     assert.equal(
       getTopControlsDockKind(
         'architecture',
         makeInteraction({ architectureSubtab: 'privacy' }),
         SITE_COPY.en
+      ),
+      'none'
+    );
+    assert.equal(
+      getTopControlsDockKind(
+        'architecture',
+        makeInteraction({ architectureSubtab: 'live-demo' }),
+        SITE_COPY.ko
       ),
       'none'
     );
