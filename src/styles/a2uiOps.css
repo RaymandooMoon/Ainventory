@@ -1,0 +1,253 @@
+/* ============================================================================
+ * src/styles/a2uiOps.css
+ * Wave 2 — Variant A Operational A2UI Surfaces (`/dev` AIN Talk & `/admin` CBT)
+ * Faithful to Stitch Variant A (`7273bcbd59564d1dbf2328caa239692b`)
+ * Strict Apple HIG Monochrome · 8pt Grid · tabular-nums
+ * ============================================================================ */
+
+.a2ui-text.is-title {
+  font-size: 14.5px;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+  color: var(--a2ui-ink);
+  word-break: keep-all;
+}
+
+.a2ui-row {
+  justify-content: space-between;
+  flex-wrap: wrap;
+}
+
+.a2ui-row > .a2ui-btn-secondary,
+.a2ui-row > .a2ui-btn-primary {
+  width: auto;
+  min-height: 32px;
+  padding: 0 12px;
+  font-size: 12px;
+}
+
+.a2ui-metric-value.is-tone-low {
+  color: var(--a2ui-tone-low);
+}
+
+.a2ui-metric-value.is-tone-high {
+  color: var(--a2ui-tone-high);
+}
+
+.a2ui-approval-card {
+  gap: 10px;
+  padding: 12px 14px;
+  border-radius: 16px;
+}
+
+.a2ui-approval-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.a2ui-approval-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 13px;
+  font-weight: 700;
+  letter-spacing: -0.015em;
+  color: var(--a2ui-ink);
+  word-break: keep-all;
+}
+
+.a2ui-approval-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 999px;
+  background: var(--a2ui-ink);
+  flex-shrink: 0;
+}
+
+.a2ui-approval-badge {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--a2ui-ink-muted);
+  white-space: nowrap;
+}
+
+.a2ui-detail-rows {
+  margin: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.a2ui-detail-row {
+  display: grid;
+  grid-template-columns: 44px minmax(0, 1fr);
+  gap: 8px;
+  align-items: baseline;
+  font-size: 12.5px;
+  line-height: 1.5;
+}
+
+.a2ui-detail-label {
+  color: var(--a2ui-ink-muted);
+  font-weight: 600;
+  font-size: 12px;
+}
+
+.a2ui-detail-value {
+  margin: 0;
+  color: var(--a2ui-ink-secondary);
+  word-break: keep-all;
+}
+
+.a2ui-file-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.a2ui-file-chip {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 11px;
+  padding: 2px 8px;
+  border-radius: 7px;
+  border: 1px solid var(--a2ui-hairline);
+  background: var(--a2ui-card-elevated);
+  color: var(--a2ui-ink-secondary);
+}
+
+.a2ui-checklist-embedded {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.a2ui-checklist.is-compact .a2ui-checklist-row {
+  min-height: 34px;
+  padding: 6px 10px;
+  font-size: 12px;
+  background: var(--a2ui-card-bg);
+}
+
+.a2ui-approval-footer {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding-top: 2px;
+}
+
+.a2ui-approval-status-chip {
+  display: inline-flex;
+  align-items: center;
+  align-self: flex-start;
+  gap: 5px;
+  height: 26px;
+  padding: 0 10px;
+  border-radius: 999px;
+  background: var(--a2ui-skip-bg);
+  color: var(--a2ui-skip-ink);
+  font-size: 11.5px;
+  font-weight: 650;
+}
+
+.a2ui-approval-actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.a2ui-approval-primary-pair {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  flex: 1 1 auto;
+}
+
+.a2ui-approval-primary-pair > .a2ui-btn-primary,
+.a2ui-approval-primary-pair > .a2ui-btn-secondary {
+  width: auto;
+  min-height: 36px;
+  padding: 0 14px;
+  font-size: 12px;
+}
+
+.a2ui-btn-ghost {
+  border: 0;
+  background: transparent;
+  color: var(--a2ui-ink-muted);
+  font-size: 12px;
+  font-weight: 600;
+  padding: 6px 10px;
+  border-radius: 999px;
+  cursor: pointer;
+  transition: color 140ms ease, background 140ms ease;
+}
+
+.a2ui-btn-ghost:hover:not(:disabled) {
+  color: var(--a2ui-ink);
+  background: var(--a2ui-pill-bg);
+}
+
+.a2ui-btn-ghost:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.a2ui-run-link {
+  width: auto;
+  align-self: flex-start;
+  min-height: 32px;
+  padding: 0 12px;
+  text-decoration: none;
+}
+
+/* Compact inline fit inside `/dev` AIN Talk drawer */
+.devhq-aintalk-a2ui-wrap {
+  margin-top: 6px;
+  width: 100%;
+  max-width: 100%;
+}
+
+.devhq-aintalk-a2ui-wrap .a2ui-card {
+  padding: 10px 12px;
+  border-radius: 14px;
+  gap: 8px;
+}
+
+.devhq-aintalk-a2ui-wrap .a2ui-approval-primary-pair {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  width: 100%;
+}
+
+.devhq-aintalk-a2ui-wrap .a2ui-approval-primary-pair > .a2ui-btn-primary,
+.devhq-aintalk-a2ui-wrap .a2ui-approval-primary-pair > .a2ui-btn-secondary {
+  width: 100%;
+  min-height: 34px;
+  padding: 0 10px;
+  font-size: 11.5px;
+}
+
+.devhq-aintalk-tier-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 22px;
+  padding: 0 8px;
+  border-radius: 999px;
+  font-size: 10.5px;
+  font-weight: 650;
+  letter-spacing: -0.01em;
+  background: var(--a2ui-skip-bg);
+  color: var(--a2ui-skip-ink);
+  white-space: nowrap;
+}
+
+.devhq-aintalk-tier-badge.is-public {
+  background: var(--a2ui-pill-bg);
+  color: var(--a2ui-ink-muted);
+}

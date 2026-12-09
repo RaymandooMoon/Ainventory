@@ -25,9 +25,12 @@
   --a2ui-skip-ink: #6ee7b7;
   --a2ui-caution-bg: rgba(245, 158, 11, 0.15);
   --a2ui-caution-ink: #fcd34d;
+  --a2ui-tone-low: #6ee7b7;
+  --a2ui-tone-high: #fca5a5;
 }
 
-[data-theme='light'] {
+[data-theme='light'],
+.devhq-shell[data-devhq-theme='light'] {
   --a2ui-card-bg: #ffffff;
   --a2ui-card-elevated: #f5f5f7;
   --a2ui-packshot-bg: #f6f6f4;
@@ -45,6 +48,8 @@
   --a2ui-skip-ink: #065f46;
   --a2ui-caution-bg: #fffbeb;
   --a2ui-caution-ink: #92400e;
+  --a2ui-tone-low: #166534;
+  --a2ui-tone-high: #b91c1c;
 }
 
 .a2ui-surface-stack {
@@ -558,3 +563,4 @@
   0%, 100% { opacity: 0.35; transform: scale(0.88); }
   50% { opacity: 1; transform: scale(1.12); }
 }
+

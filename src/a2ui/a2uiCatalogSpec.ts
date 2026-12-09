@@ -188,10 +188,10 @@ export function canInvokeAtelierFunction(
   caller: A2uiCallerRole,
   userActivated: boolean
 ): { readonly ok: boolean; readonly code?: 'CALLER_FORBIDDEN' | 'USER_ACTIVATION_REQUIRED'; readonly reason?: string } {
-  const spec = ATELIER_FUNCTION_SPECS[functionName];
-  if (!spec) {
+  if (!Object.prototype.hasOwnProperty.call(ATELIER_FUNCTION_SPECS, functionName)) {
     return { ok: false, code: 'CALLER_FORBIDDEN', reason: `Unknown function: ${functionName}` };
   }
+  const spec = ATELIER_FUNCTION_SPECS[functionName];
   if (!spec.allowedCallers.includes(caller)) {
     return {
       ok: false,

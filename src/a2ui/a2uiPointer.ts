@@ -127,7 +127,7 @@ export function setByJsonPointerImmutable(
   return { ok: true, dataModel: updated };
 }
 
-function sanitizeUnknownValue(val: unknown, depth: number): unknown {
+export function sanitizeUnknownValue(val: unknown, depth = 0): unknown {
   if (depth > MAX_POINTER_DEPTH) return null;
   if (Array.isArray(val)) {
     return val.map((item) => sanitizeUnknownValue(item, depth + 1));

@@ -175,6 +175,11 @@ import {
   registerCbtApprovalRoutes,
 } from './cbtApprovalService.js';
 import {
+  A2UI_OPS_CATALOG_ID,
+  buildCbtAnalyticsDiagnosticA2uiMessages,
+  buildCbtFeedbackTriageA2uiMessages,
+} from './a2uiOpsBuilder.js';
+import {
   computeCbtAnalyticsReport,
   ensureProductAnalyticsTables,
   recordProductEvents,
@@ -3542,12 +3547,94 @@ export function createApiRouter(options = {}) {
     return res.json({ ok: true, report: result.report });
   });
 
+  // Wave 2 A2UI 1.0: Generate validated A2UI triage & approval surface for a CBT report (UPM-OPS-04)
+  router.post('/admin/cbt-feedback/a2ui-triage', requireAdminOrBatchToken, async (req, res) => {
+    res.setHeader('Cache-Control', 'private, no-store');
+    res.setHeader('X-A2UI-Catalog', A2UI_OPS_CATALOG_ID);
+
+    const rateKey = `cbt-a2ui-triage:${req.user?.id || 'batch'}`;
+    const rate = await checkDistributedRateLimit(rateKey, 40, 10 * 60 * 1000);
+    if (!rate.allowed) {
+      return res.status(429).json({
+        ok: false,
+        code: 'RATE_LIMITED',
+        error: '요청이 너무 많습니다. 잠시 후 다시 시도해 주세요.',
+      });
+    }
+
+    const reportId = Number(req.body?.reportId ?? req.body?.id ?? 0);
+    if (!Number.isInteger(reportId) || reportId <= 0) {
+      return res.status(400).json({
+        ok: false,
+        code: 'INVALID_REPORT_ID',
+        error: '유효한 피드백 번호(reportId)를 입력해 주세요.',
+      });
+    }
+
+    const report = await getFeedbackById(db, reportId);
+    if (!report) {
+      return res.status(404).json({
+        ok: false,
+        code: 'NOT_FOUND',
+        error: '피드백 리포트를 찾을 수 없습니다.',
+      });
+    }
+
+    const lang = String(req.body?.lang || '').trim().toLowerCase() === 'en' ? 'en' : 'ko';
+    const { plan, a2uiMessages } = buildCbtFeedbackTriageA2uiMessages({ report, lang });
+
+    return res.status(200).json({
+      ok: true,
+      reportId,
+      a2uiCatalogId: A2UI_OPS_CATALOG_ID,
+      plan,
+      a2uiMessages,
+    });
+  });
+
   // Wave 2: Admin CBT Activation Funnel & Cohort Retention Analytics (Admin OR Batch Digest Token)
   router.get('/admin/cbt-analytics', requireAdminOrBatchToken, async (req, res) => {
     res.setHeader('Cache-Control', 'private, no-store');
+    const rateKey = `cbt-analytics:${req.user?.id || 'batch'}`;
+    const rate = await checkDistributedRateLimit(rateKey, 60, 10 * 60 * 1000);
+    if (!rate.allowed) {
+      return res.status(429).json({
+        ok: false,
+        code: 'RATE_LIMITED',
+        error: '요청이 너무 많습니다. 잠시 후 다시 시도해 주세요.',
+      });
+    }
     const lookbackDays = Number(req.query?.lookbackDays || req.query?.days) || 56;
     const report = await computeCbtAnalyticsReport(db, { lookbackDays });
-    res.json({ ok: true, ...report });
+
+    let pendingApprovalCount = 0;
+    try {
+      await ensureCbtFeedbackTable(db);
+      const pendingRow = await db
+        .prepare(
+          `SELECT COUNT(*) AS cnt
+           FROM cbt_feedback_reports
+           WHERE COALESCE(approval_status, 'pending') = 'pending'
+             AND LOWER(COALESCE(status, 'new')) NOT IN ('resolved', 'dismissed', 'deployed')`
+        )
+        .get();
+      pendingApprovalCount = Number(pendingRow?.cnt || 0);
+    } catch {
+      pendingApprovalCount = 0;
+    }
+
+    const a2uiDiagnosticBrief = {
+      ko: buildCbtAnalyticsDiagnosticA2uiMessages({ report, pendingApprovalCount, lang: 'ko' }),
+      en: buildCbtAnalyticsDiagnosticA2uiMessages({ report, pendingApprovalCount, lang: 'en' }),
+    };
+
+    res.json({
+      ok: true,
+      ...report,
+      pendingApprovalCount,
+      a2uiCatalogId: A2UI_OPS_CATALOG_ID,
+      a2uiDiagnosticBrief,
+    });
   });
 
   // Wave 3: Public Billing Plans & Toss Payments / PortOne Idempotent Webhook

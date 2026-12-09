@@ -29,6 +29,7 @@ import { hydrateAuthorizedGarmentsInDataModel } from './a2uiValidator.ts';
 import {
   renderAtelierComponent,
   type A2uiActionEvent,
+  type A2uiActionResult,
   type A2uiLocalPatch,
 } from './AtelierCatalog.tsx';
 import '../styles/a2uiAtelier.css';
@@ -60,7 +61,9 @@ export interface A2uiSurfaceRendererProps {
   readonly lang?: 'ko' | 'en';
   readonly busy?: boolean;
   readonly hideChoicePicker?: boolean;
-  readonly onAction: (event: A2uiActionEvent) => Promise<void> | void;
+  readonly onAction: (
+    event: A2uiActionEvent
+  ) => Promise<A2uiActionResult | void> | A2uiActionResult | void;
 }
 
 const MAX_RENDER_DEPTH = 12;
@@ -150,23 +153,47 @@ export default function A2uiSurfaceRenderer({
       }));
 
       try {
-        await onAction(event);
+        const result = await onAction(event);
         setPatchesBySurface((prev) => {
           const cur = prev[sid] || {};
+          const isApproveDirective = event.name === 'approveDirective';
+          const isReject = isApproveDirective && event.payload?.decision === 'reject';
+          const isExplicitApprove = isApproveDirective && event.payload?.decision === 'approve';
+          const rawMode = event.payload?.approvalMode;
+          const statusOverride =
+            result && typeof result.approvalStatus === 'string' && result.approvalStatus
+              ? result.approvalStatus
+              : null;
+          const approvedMode =
+            isExplicitApprove && !statusOverride && (rawMode === 'auto_deploy' || rawMode === 'pr_only')
+              ? rawMode
+              : undefined;
           const next: A2uiLocalPatch = {
             ...cur,
             busyAction: null,
             ...(event.name === 'saveRecommendedOutfit' ? { saved: true } : {}),
             ...(event.name === 'logWearToday' ? { loggedToday: true } : {}),
             ...(event.name === 'recordShoppingDecision' ? { passed: true } : {}),
+            ...(statusOverride ? { approvalStatusOverride: statusOverride, approvedMode: null, rejected: false } : {}),
+            ...(approvedMode ? { approvedMode, approvalStatusOverride: null, rejected: false } : {}),
+            ...(isReject ? { rejected: true, approvalStatusOverride: null } : {}),
           };
           return { ...prev, [sid]: next };
         });
       } catch {
-        setPatchesBySurface((prev) => ({
-          ...prev,
-          [sid]: { ...prev[sid], busyAction: null },
-        }));
+        setPatchesBySurface((prev) => {
+          const cur = prev[sid] || {};
+          return {
+            ...prev,
+            [sid]: {
+              ...cur,
+              busyAction: null,
+              ...(event.name === 'approveDirective'
+                ? { approvalStatusOverride: null, approvedMode: null, rejected: false }
+                : {}),
+            },
+          };
+        });
       }
     },
     [onAction]
@@ -190,9 +217,12 @@ export default function A2uiSurfaceRenderer({
   return (
     <div className="a2ui-surface-stack" data-a2ui-renderer="v1.0">
       {surfaces.map((surface) => {
-        const localPatch = patchesBySurface[surface.surfaceId] || {};
+        const localPatch = Object.prototype.hasOwnProperty.call(patchesBySurface, surface.surfaceId)
+          ? patchesBySurface[surface.surfaceId]
+          : {};
         const renderNode = (nodeId: string, depth: number, visited: Set<string>): ReactNode => {
           if (depth > MAX_RENDER_DEPTH || visited.has(nodeId)) return null;
+          if (!Object.prototype.hasOwnProperty.call(surface.componentsById, nodeId)) return null;
           const node = surface.componentsById[nodeId];
           if (!node) return null;
           const nextVisited = new Set(visited);

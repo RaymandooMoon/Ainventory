@@ -106,7 +106,9 @@ export function applyA2uiMessage(
 
   if ('updateComponents' in msg) {
     const uc = msg.updateComponents;
-    const existing = state.surfaces[uc.surfaceId];
+    const existing = Object.prototype.hasOwnProperty.call(state.surfaces, uc.surfaceId)
+      ? state.surfaces[uc.surfaceId]
+      : undefined;
     if (!existing) {
       return appendError(state, {
         code: 'INVALID_COMPONENT_GRAPH',
@@ -130,7 +132,9 @@ export function applyA2uiMessage(
 
   if ('updateDataModel' in msg) {
     const ud = msg.updateDataModel;
-    const existing = state.surfaces[ud.surfaceId];
+    const existing = Object.prototype.hasOwnProperty.call(state.surfaces, ud.surfaceId)
+      ? state.surfaces[ud.surfaceId]
+      : undefined;
     if (!existing) {
       return appendError(state, {
         code: 'INVALID_POINTER',

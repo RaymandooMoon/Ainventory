@@ -1229,6 +1229,22 @@ test.describe('Executable User Process Map — CBT Founder 1-Click Approval E2E'
       });
       expect(patchRes.ok()).toBeTruthy();
 
+      // 2b. Seed a second untriaged CBT report to exercise on-demand POST /api/admin/cbt-feedback/a2ui-triage & C3 error resilience
+      const untriagedRes = await page.request.post('/api/cbt/feedback', {
+        data: {
+          category: 'bug',
+          severity: 'high',
+          message: `[${uniqueTag}-UNTRIAGED] 썸네일 로딩 지연 확인 필요`,
+          route: '/app',
+          viewport: '393x852',
+          deviceInfo: 'Playwright Mobile',
+          appVersion: '0.1.0-cbt',
+        },
+      });
+      expect(untriagedRes.status()).toBe(201);
+      const untriaged = (await untriagedRes.json()) as { ok: boolean; id: number };
+      expect(untriaged.ok).toBe(true);
+
       // 3. Fetch single-report detail with signed 7-day approvalUrl
       const detailRes = await page.request.get(`/api/admin/cbt-feedback/${created.id}`, {
         headers: adminHeaders,
@@ -1243,7 +1259,7 @@ test.describe('Executable User Process Map — CBT Founder 1-Click Approval E2E'
         /\/api\/admin\/cbt-feedback\/\d+\/approve\?sig=.+&exp=\d+/
       );
 
-      // 4. Verify Admin Console /admin CBT feedback tab exposes the real approval block & CTA
+      // 4. Verify Admin Console /admin CBT feedback tab exposes Wave 2 A2UI ApprovalActionCard, ChecklistGroup & on-demand triage
       await page.addInitScript(
         ({ token, user }) => {
           localStorage.setItem('ainventory_auth_token', token);
@@ -1264,12 +1280,154 @@ test.describe('Executable User Process Map — CBT Founder 1-Click Approval E2E'
       await feedbackTab.click();
       await assertJourneyEntry(page, 'UPM-OPS-04', { timeout: 15000 });
       await assertJourneyExit(page, 'UPM-OPS-04', { timeout: 15000 });
-      await expect(
-        page.locator(`[data-cbt-approval-block="${created.id}"]`)
-      ).toBeVisible({ timeout: 15000 });
+
+      const approvalBlock = page.locator(`[data-cbt-approval-block="${created.id}"][data-cbt-approval-a2ui="true"]`);
+      await expect(approvalBlock).toBeVisible({ timeout: 15000 });
+      await expect(approvalBlock.locator('[data-a2ui-component="ApprovalActionCard"]')).toBeVisible();
       await expect(
         page.locator(`[data-cbt-approve-deploy-btn="${created.id}"]`)
       ).toBeVisible({ timeout: 15000 });
+
+      // Toggle embedded ChecklistGroup checkbox and verify aria-checked flips cleanly
+      const firstChecklistBox = approvalBlock
+        .locator('[data-a2ui-component="ChecklistGroup"] button[role="checkbox"]')
+        .first();
+      await expect(firstChecklistBox).toBeVisible();
+      const beforeChecked = await firstChecklistBox.getAttribute('aria-checked');
+      await firstChecklistBox.click();
+      await expect(firstChecklistBox).toHaveAttribute(
+        'aria-checked',
+        beforeChecked === 'true' ? 'false' : 'true'
+      );
+
+      // Click on-demand "AI 개선 방안 생성" button on untriaged report -> POST /api/admin/cbt-feedback/a2ui-triage
+      const generateBtn = page.locator(`[data-cbt-generate-a2ui-btn="${untriaged.id}"]`);
+      await expect(generateBtn).toBeVisible({ timeout: 15000 });
+      const triageRespPromise = page.waitForResponse(
+        (resp) => resp.url().includes('/api/admin/cbt-feedback/a2ui-triage') && resp.request().method() === 'POST'
+      );
+      await generateBtn.click();
+      const triageResp = await triageRespPromise;
+      expect(triageResp.status()).toBe(200);
+      const untriagedBlock = page.locator(`[data-cbt-approval-block="${untriaged.id}"]`);
+      await expect(untriagedBlock.locator('[data-a2ui-component="ChecklistGroup"]')).toBeVisible({ timeout: 15000 });
+      await expect(generateBtn).toBeHidden();
+
+      // C3 Error-resilience: simulate HTTP 500 on approve -> await response, assert card stays unlocked & button re-enabled
+      const failApproveRoute = `**/api/admin/cbt-feedback/${untriaged.id}/approve`;
+      await page.route(failApproveRoute, async (route) => {
+        await route.fulfill({
+          status: 500,
+          contentType: 'application/json',
+          body: JSON.stringify({ ok: false, error: 'Simulated approval error' }),
+        });
+      });
+      const prBtn = page.locator(`[data-cbt-approve-pr-btn="${untriaged.id}"]`);
+      const fail500Promise = page.waitForResponse(
+        (resp) => resp.url().includes(`/api/admin/cbt-feedback/${untriaged.id}/approve`) && resp.request().method() === 'POST'
+      );
+      await prBtn.click();
+      const fail500Resp = await fail500Promise;
+      expect(fail500Resp.status()).toBe(500);
+      await expect(prBtn).toBeEnabled({ timeout: 10000 });
+      await expect(untriagedBlock.locator('[data-a2ui-component="ApprovalActionCard"]')).toHaveAttribute(
+        'data-a2ui-approval-status',
+        'pending'
+      );
+      await page.unroute(failApproveRoute);
+
+      // QC Gap #1: simulate HTTP 200 missing_github_dispatch_token after on-demand a2ui-triage
+      // Card MUST transition to 'approved_pending_token' (NOT falsely lock as 'approved') and stay enabled for retry
+      await page.route(failApproveRoute, async (route) => {
+        await route.fulfill({
+          status: 200,
+          contentType: 'application/json',
+          body: JSON.stringify({
+            ok: true,
+            alreadyApproved: false,
+            dispatched: false,
+            dispatchReason: 'missing_github_dispatch_token',
+            report: {
+              id: untriaged.id,
+              category: 'bug',
+              severity: 'high',
+              status: 'approved_for_dev',
+              approval_status: 'approved',
+              message: `[${uniqueTag}-UNTRIAGED] 썸네일 로딩 지연 확인 필요`,
+              created_at: new Date().toISOString(),
+            },
+          }),
+        });
+      });
+      const pendingTokenPromise = page.waitForResponse(
+        (resp) => resp.url().includes(`/api/admin/cbt-feedback/${untriaged.id}/approve`) && resp.request().method() === 'POST'
+      );
+      await prBtn.click();
+      const pendingTokenResp = await pendingTokenPromise;
+      expect(pendingTokenResp.status()).toBe(200);
+      await expect(untriagedBlock.locator('[data-a2ui-component="ApprovalActionCard"]')).toHaveAttribute(
+        'data-a2ui-approval-status',
+        'approved_pending_token',
+        { timeout: 10000 }
+      );
+      await expect(prBtn).toBeEnabled({ timeout: 10000 });
+      await page.unroute(failApproveRoute);
+
+      // QC Gaps #2 & #3: retrying from approved_pending_token MUST send forceRetry=true,
+      // and HTTP 200 approval_status='failed' MUST clear stale override and render 'failed' (enabled)
+      let sawForceRetry = false;
+      await page.route(failApproveRoute, async (route) => {
+        const postPayload = route.request().postDataJSON() as { forceRetry?: boolean } | null;
+        sawForceRetry = postPayload?.forceRetry === true;
+        await route.fulfill({
+          status: 200,
+          contentType: 'application/json',
+          body: JSON.stringify({
+            ok: true,
+            alreadyApproved: false,
+            dispatched: false,
+            dispatchReason: 'HTTP_502',
+            report: {
+              id: untriaged.id,
+              category: 'bug',
+              severity: 'high',
+              status: 'approved_for_dev',
+              approval_status: 'failed',
+              message: `[${uniqueTag}-UNTRIAGED] 썸네일 로딩 지연 확인 필요`,
+              created_at: new Date().toISOString(),
+            },
+          }),
+        });
+      });
+      const fail200Promise = page.waitForResponse(
+        (resp) => resp.url().includes(`/api/admin/cbt-feedback/${untriaged.id}/approve`) && resp.request().method() === 'POST'
+      );
+      await prBtn.click();
+      const fail200Resp = await fail200Promise;
+      expect(fail200Resp.status()).toBe(200);
+      expect(sawForceRetry).toBe(true);
+      await expect(untriagedBlock.locator('[data-a2ui-component="ApprovalActionCard"]')).toHaveAttribute(
+        'data-a2ui-approval-status',
+        'failed',
+        { timeout: 10000 }
+      );
+      await expect(prBtn).toBeEnabled({ timeout: 10000 });
+      await page.unroute(failApproveRoute);
+
+      // 4b. Open Analytics subtab -> verify Wave 2 AI Diagnostic Brief A2UI 1.0 KPIs & feedback tab jump
+      const analyticsTab = page.locator('[data-admin-subtab="analytics"]');
+      await expect(analyticsTab).toBeVisible();
+      await analyticsTab.click();
+      const briefCard = page.locator('[data-analytics-a2ui-brief="true"]');
+      await expect(briefCard).toBeVisible({ timeout: 15000 });
+      const briefMetrics = briefCard.locator('[data-a2ui-component="AtelierMetricStrip"]');
+      await expect(briefMetrics).toBeVisible();
+      await expect(briefMetrics).toContainText('%');
+      await expect(briefMetrics).toContainText('건');
+      const jumpToFeedbackBtn = briefCard.locator('[data-a2ui-component="Button"]').first();
+      await expect(jumpToFeedbackBtn).toBeVisible();
+      await jumpToFeedbackBtn.click();
+      await expect(approvalBlock).toBeVisible({ timeout: 15000 });
 
       // 5. Open read-only signed confirmation page (CSP script-free & prefetcher-safe GET)
       const parsedApproval = new URL(String(detail.report.approvalUrl));

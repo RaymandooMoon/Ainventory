@@ -52,7 +52,9 @@ interface CbtFeedbackListResponse {
 
 interface CbtFeedbackPatchResponse {
   readonly ok?: boolean;
+  readonly alreadyApproved?: boolean;
   readonly dispatched?: boolean;
+  readonly dispatchReason?: string | null;
   readonly report?: CbtFeedbackReport;
 }
 
@@ -72,12 +74,12 @@ interface ScreenshotLightboxState {
 }
 
 function isSafeGithubHref(raw: string | null | undefined): raw is string {
-  if (!raw || typeof raw !== 'string') return false;
-  const trimmed = raw.trim();
-  if (!trimmed) return false;
+  if (!raw || typeof raw !== 'string' || !raw.trim()) return false;
   try {
-    const parsed = new URL(trimmed);
-    return parsed.protocol === 'https:' && parsed.hostname.toLowerCase() === 'github.com';
+    const parsed = new URL(raw.trim());
+    return parsed.protocol === 'https:' && parsed.hostname.toLowerCase() === 'github.com'
+      && !parsed.username && !parsed.password && (!parsed.port || parsed.port === '443')
+      && parsed.pathname.toLowerCase().startsWith('/raymandoomoon/ainventory/');
   } catch {
     return false;
   }
@@ -337,25 +339,50 @@ export default function AdminCbtFeedbackPanel({
     }
   };
 
-  const handleApproveReport = async (report: CbtFeedbackReport, mode: 'auto_deploy' | 'pr_only') => {
-    if (busyReportId !== null) return;
+  const handleApproveReport = async (
+    report: CbtFeedbackReport,
+    mode: 'auto_deploy' | 'pr_only',
+    decision: 'approve' | 'reject' = 'approve'
+  ): Promise<{ readonly approvalStatus?: string } | void> => {
+    if (busyReportId !== null) throw new Error('BUSY');
     setBusyReportId(report.id);
     triggerHaptic('selection');
+    const shouldForceRetry =
+      decision === 'approve' &&
+      (report.approval_status === 'approved_pending_token' || report.approval_status === 'failed');
     try {
       const res = await apiFetch<CbtFeedbackPatchResponse>(`/admin/cbt-feedback/${report.id}/approve`, {
         method: 'POST',
-        body: JSON.stringify({ decision: 'approve', mode }),
+        body: JSON.stringify({ decision, mode, ...(shouldForceRetry ? { forceRetry: true } : {}) }),
       });
-      if (res?.report) {
-        setReports((prev) => prev.map((item) => (item.id === report.id ? res.report! : item)));
+      if (decision === 'reject') {
+        if (res?.report) setReports((prev) => prev.map((item) => (item.id === report.id ? res.report! : item)));
+        showToast?.(tx(lang, `#${report.id} 항목을 보류 처리했습니다.`, `Marked #${report.id} as held.`));
+        return;
       }
-      showToast?.(
-        res?.dispatched
-          ? tx(lang, `#${report.id} 승인 완료 — 안티그라비티 개발·배포를 시작했습니다.`, `Approved #${report.id} — Antigravity pipeline started.`)
-          : tx(lang, `#${report.id} 승인을 저장했습니다 (자동 호출 토큰 설정 필요).`, `Saved approval for #${report.id} (dispatch token needed).`)
-      );
+      if (res?.alreadyApproved) {
+        if (res.report) setReports((prev) => prev.map((item) => (item.id === report.id ? res.report! : item)));
+        showToast?.(tx(lang, `#${report.id} 항목은 이미 승인되어 처리 중입니다.`, `#${report.id} is already approved and running.`));
+        return { approvalStatus: res.report?.approval_status || 'approved' };
+      }
+      if (res?.report?.approval_status === 'failed') {
+        setReports((prev) => prev.map((item) => (item.id === report.id ? res.report! : item)));
+        showToast?.(tx(lang, `#${report.id} 자동 호출에 실패했습니다. 다시 시도해 주세요.`, `Dispatch failed for #${report.id}. Please retry.`));
+        throw new Error('DISPATCH_FAILED');
+      }
+      if (!res?.dispatched) {
+        const pendingReport = { ...(res?.report || report), approval_status: 'approved_pending_token' };
+        setReports((prev) => prev.map((item) => (item.id === report.id ? pendingReport : item)));
+        showToast?.(tx(lang, `#${report.id} 승인을 저장했습니다 (자동 호출 토큰 설정 필요).`, `Saved approval for #${report.id} (dispatch token needed).`));
+        return { approvalStatus: 'approved_pending_token' };
+      }
+      if (res.report) setReports((prev) => prev.map((item) => (item.id === report.id ? res.report! : item)));
+      showToast?.(tx(lang, `#${report.id} 승인 완료 — 안티그라비티 개발·배포를 시작했습니다.`, `Approved #${report.id} — Antigravity pipeline started.`));
     } catch (err) {
-      showToast?.(err instanceof Error && err.message ? err.message : tx(lang, '승인 처리에 실패했습니다.', 'Could not approve report.'));
+      if (!(err instanceof Error && err.message === 'DISPATCH_FAILED')) {
+        showToast?.(err instanceof Error && err.message ? err.message : tx(lang, '처리에 실패했습니다.', 'Could not update approval.'));
+      }
+      throw err;
     } finally {
       setBusyReportId(null);
     }
@@ -659,59 +686,32 @@ export default function AdminCbtFeedbackPanel({
                   report={report}
                   lang={lang}
                   busy={busyReportId !== null}
-                  onApprove={(target, mode) => void handleApproveReport(target, mode)}
+                  onApprove={(target, mode) => handleApproveReport(target, mode, 'approve')}
+                  onReject={(target) => handleApproveReport(target, 'auto_deploy', 'reject')}
                 />
 
                 {(hasShot || extraAttachmentCount > 0 || issueHref || prHref) && (
                   <div style={STYLES.footerRow}>
                     {hasShot && (
-                      <button
-                        type="button"
-                        data-cbt-screenshot-btn={report.id}
-                        onClick={() => void handleOpenScreenshot(report, null)}
-                        className="admin-console-outline-btn"
-                        style={STYLES.actionBtn}
-                      >
+                      <button type="button" data-cbt-screenshot-btn={report.id} onClick={() => void handleOpenScreenshot(report, null)} className="admin-console-outline-btn" style={STYLES.actionBtn}>
                         <ImageIcon size={13} aria-hidden="true" />
                         <span>{tx(lang, '스크린샷 보기', 'View Screenshot')}</span>
                       </button>
                     )}
-
                     {Array.from({ length: extraAttachmentCount }, (_, idx) => (
-                      <button
-                        key={`${report.id}-att-${idx}`}
-                        type="button"
-                        data-cbt-attachment-btn={`${report.id}-${idx}`}
-                        onClick={() => void handleOpenScreenshot(report, idx)}
-                        className="admin-console-outline-btn"
-                        style={STYLES.actionBtnTabular}
-                      >
+                      <button key={`${report.id}-att-${idx}`} type="button" data-cbt-attachment-btn={`${report.id}-${idx}`} onClick={() => void handleOpenScreenshot(report, idx)} className="admin-console-outline-btn" style={STYLES.actionBtnTabular}>
                         <ImageIcon size={13} aria-hidden="true" />
                         <span>{tx(lang, `추가 이미지 ${idx + 1}`, `Image ${idx + 1}`)}</span>
                       </button>
                     ))}
-
                     {issueHref && (
-                      <a
-                        href={issueHref}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="admin-console-outline-btn"
-                        style={STYLES.linkBtn}
-                      >
+                      <a href={issueHref} target="_blank" rel="noopener noreferrer" className="admin-console-outline-btn" style={STYLES.linkBtn}>
                         <ExternalLink size={13} aria-hidden="true" />
                         <span>{tx(lang, 'GitHub 이슈', 'GitHub Issue')}</span>
                       </a>
                     )}
-
                     {prHref && (
-                      <a
-                        href={prHref}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="admin-console-outline-btn"
-                        style={STYLES.linkBtn}
-                      >
+                      <a href={prHref} target="_blank" rel="noopener noreferrer" className="admin-console-outline-btn" style={STYLES.linkBtn}>
                         <ExternalLink size={13} aria-hidden="true" />
                         <span>{tx(lang, 'GitHub PR', 'GitHub PR')}</span>
                       </a>
@@ -731,20 +731,14 @@ export default function AdminCbtFeedbackPanel({
           aria-modal="true"
           aria-label={tx(lang, '첨부 이미지 미리보기', 'Attached image preview')}
           data-cbt-screenshot-lightbox="true"
-          onClick={(e) => {
-            if (e.target === e.currentTarget) closeLightbox();
-          }}
+          onClick={(e) => { if (e.target === e.currentTarget) closeLightbox(); }}
         >
           <div style={STYLES.lightboxCard}>
             <div style={STYLES.lightboxHead}>
               <span style={{ fontSize: '0.88rem', fontWeight: 700, fontVariantNumeric: 'tabular-nums' }}>
                 {lightbox.attachmentIndex === null
                   ? tx(lang, `피드백 #${lightbox.reportId} 첨부 스크린샷`, `Report #${lightbox.reportId} Screenshot`)
-                  : tx(
-                      lang,
-                      `피드백 #${lightbox.reportId} 추가 이미지 ${lightbox.attachmentIndex + 1}`,
-                      `Report #${lightbox.reportId} Image ${lightbox.attachmentIndex + 1}`
-                    )}
+                  : tx(lang, `피드백 #${lightbox.reportId} 추가 이미지 ${lightbox.attachmentIndex + 1}`, `Report #${lightbox.reportId} Image ${lightbox.attachmentIndex + 1}`)}
               </span>
               <button
                 ref={closeLightboxBtnRef}
@@ -758,7 +752,6 @@ export default function AdminCbtFeedbackPanel({
                 <span>{tx(lang, '닫기', 'Close')}</span>
               </button>
             </div>
-
             <div style={STYLES.lightboxBody}>
               {lightbox.loading ? (
                 <div className="admin-console-loading" style={{ padding: '32px 16px' }}>
@@ -770,11 +763,7 @@ export default function AdminCbtFeedbackPanel({
               ) : lightbox.objectUrl ? (
                 <img
                   src={lightbox.objectUrl}
-                  alt={
-                    lightbox.attachmentIndex === null
-                      ? tx(lang, `피드백 #${lightbox.reportId} 첨부 스크린샷`, `Report #${lightbox.reportId} screenshot`)
-                      : tx(lang, `피드백 #${lightbox.reportId} 추가 이미지 ${lightbox.attachmentIndex + 1}`, `Report #${lightbox.reportId} image ${lightbox.attachmentIndex + 1}`)
-                  }
+                  alt={lightbox.attachmentIndex === null ? tx(lang, `피드백 #${lightbox.reportId} 첨부 스크린샷`, `Report #${lightbox.reportId} screenshot`) : tx(lang, `피드백 #${lightbox.reportId} 추가 이미지 ${lightbox.attachmentIndex + 1}`, `Report #${lightbox.reportId} image ${lightbox.attachmentIndex + 1}`)}
                   style={STYLES.lightboxImg}
                 />
               ) : null}

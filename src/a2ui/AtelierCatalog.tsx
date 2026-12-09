@@ -21,11 +21,15 @@ import {
   Check,
   ShieldCheck,
   Shirt,
-  Sparkles,
 } from 'lucide-react';
 import { canInvokeAtelierFunction, isSafeA2uiUrl } from './a2uiCatalogSpec.ts';
 import { resolveA2uiValue } from './a2uiSurfaceStore.ts';
 import type { A2uiComponentNode, AuthorizedGarmentSummary } from './a2uiTypes.ts';
+import {
+  renderApprovalActionCard,
+  renderAtelierMetricStrip,
+  renderChecklistGroup,
+} from './AtelierOpsCards.tsx';
 import { tx } from '../utils/i18n.ts';
 
 export interface A2uiActionEvent {
@@ -36,10 +40,17 @@ export interface A2uiActionEvent {
   readonly payload: Readonly<Record<string, unknown>>;
 }
 
+export interface A2uiActionResult {
+  readonly approvalStatus?: string;
+}
+
 export interface A2uiLocalPatch {
   readonly saved?: boolean;
   readonly loggedToday?: boolean;
   readonly passed?: boolean;
+  readonly approvedMode?: 'auto_deploy' | 'pr_only' | null;
+  readonly approvalStatusOverride?: string | null;
+  readonly rejected?: boolean;
   readonly checkedMap?: Readonly<Record<string, boolean>>;
   readonly busyAction?: string | null;
 }
@@ -673,88 +684,14 @@ export function renderAtelierComponent(
     case 'DuplicateVerdictCard':
       return renderDuplicateVerdictCard(node, ctx);
 
-    case 'AtelierMetricStrip': {
-      const metrics = asMetrics(resolveA2uiValue(node.metrics, ctx.dataModel));
-      if (metrics.length === 0) return null;
-      return (
-        <div key={node.id} className="a2ui-metric-strip" data-a2ui-component="AtelierMetricStrip">
-          {metrics.map((m) => (
-            <div key={m.label} className="a2ui-metric-cell">
-              <span className="a2ui-metric-label">{m.label}</span>
-              <span className="a2ui-metric-value">{m.value}</span>
-            </div>
-          ))}
-        </div>
-      );
-    }
+    case 'AtelierMetricStrip':
+      return renderAtelierMetricStrip(node, ctx);
 
-    case 'ChecklistGroup': {
-      const title = asString(resolveA2uiValue(node.title, ctx.dataModel));
-      const rawItems = resolveA2uiValue(node.items, ctx.dataModel);
-      const items = Array.isArray(rawItems) ? rawItems : [];
-      return (
-        <section key={node.id} className="a2ui-card" data-a2ui-component="ChecklistGroup">
-          {title && <h4 className="a2ui-duplicate-headline">{title}</h4>}
-          <div className="a2ui-checklist">
-            {items.map((raw, idx) => {
-              if (!raw || typeof raw !== 'object') return null;
-              const rec = raw as Record<string, unknown>;
-              const key = asString(rec.key, `item_${idx}`);
-              const label = asString(rec.label ?? rec.name);
-              if (!label) return null;
-              const checked =
-                ctx.localPatch.checkedMap?.[key] ?? Boolean(rec.checked ?? rec.packed);
-              return (
-                <button
-                  key={key}
-                  type="button"
-                  role="checkbox"
-                  aria-checked={checked}
-                  className={`a2ui-checklist-row${checked ? ' is-checked' : ''}`}
-                  onClick={() => ctx.onToggleChecklistItem?.(key, !checked)}
-                >
-                  <span className="a2ui-check-box">
-                    {checked && <Check size={12} strokeWidth={2.8} aria-hidden="true" />}
-                  </span>
-                  <span className="a2ui-checklist-label">{label}</span>
-                </button>
-              );
-            })}
-          </div>
-        </section>
-      );
-    }
+    case 'ChecklistGroup':
+      return renderChecklistGroup(node, ctx);
 
-    case 'ApprovalActionCard': {
-      const title = asString(resolveA2uiValue(node.title, ctx.dataModel));
-      const summary = asString(resolveA2uiValue(node.summary, ctx.dataModel));
-      const approveLabel = asString(
-        node.approveLabel,
-        tx(ctx.lang, '승인', 'Approve')
-      );
-      return (
-        <section key={node.id} className="a2ui-card" data-a2ui-component="ApprovalActionCard">
-          <div className="a2ui-duplicate-head">
-            <span className="a2ui-kicker">
-              <Sparkles size={11} aria-hidden="true" /> {title}
-            </span>
-          </div>
-          {summary && <p className="a2ui-text is-body">{summary}</p>}
-          <button
-            type="button"
-            className="a2ui-btn-primary is-compact"
-            disabled={Boolean(ctx.busy)}
-            onClick={() =>
-              dispatchGuardedAction(ctx, node.id, 'approveDirective', {
-                directiveId: asString(resolveA2uiValue(node.directiveId, ctx.dataModel)),
-              })
-            }
-          >
-            <span>{approveLabel}</span>
-          </button>
-        </section>
-      );
-    }
+    case 'ApprovalActionCard':
+      return renderApprovalActionCard(node, ctx);
 
     default:
       return null;

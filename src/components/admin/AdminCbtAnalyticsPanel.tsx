@@ -1,7 +1,13 @@
 import { useCallback, useEffect, useState } from 'react';
 import { BarChart3, RefreshCw, TrendingUp, Users } from 'lucide-react';
+import type { A2uiAgentToRendererMessage } from '../../a2ui/index.ts';
+import A2uiSurfaceRenderer, {
+  type AuthorizedGarmentLookup,
+} from '../../a2ui/A2uiSurfaceRenderer.tsx';
+import type { A2uiActionEvent } from '../../a2ui/AtelierCatalog.tsx';
 import { apiFetch } from '../../utils/api.ts';
 import { localizeApiMessage, tx } from '../../utils/i18n.ts';
+import { dispatchCbtA2uiAction } from './AdminCbtA2uiBridge.ts';
 
 interface FunnelStep {
   key: string;
@@ -21,6 +27,11 @@ interface CohortRow {
 
 interface CbtAnalyticsReport {
   generatedAt: string;
+  pendingApprovalCount?: number;
+  a2uiDiagnosticBrief?: {
+    ko?: A2uiAgentToRendererMessage[];
+    en?: A2uiAgentToRendererMessage[];
+  };
   kpis: {
     totalRegisteredUsers: number;
     activeUsers7d: number;
@@ -35,7 +46,10 @@ interface CbtAnalyticsReport {
 interface AdminCbtAnalyticsPanelProps {
   lang?: string;
   refreshKey?: number;
+  onOpenFeedbackTab?: () => void;
 }
+
+const EMPTY_GARMENT_MAP: ReadonlyMap<number, AuthorizedGarmentLookup> = new Map();
 
 function heatCellStyle(pct: number | null) {
   if (pct === null) {
@@ -55,8 +69,10 @@ function heatCellStyle(pct: number | null) {
 export default function AdminCbtAnalyticsPanel({
   lang = 'ko',
   refreshKey = 0,
+  onOpenFeedbackTab,
 }: AdminCbtAnalyticsPanelProps) {
   const isEn = lang === 'en';
+  const normalizedLang: 'ko' | 'en' = isEn ? 'en' : 'ko';
   const [report, setReport] = useState<CbtAnalyticsReport | null>(null);
   const [loading, setLoading] = useState(true);
   const [errorMsg, setErrorMsg] = useState('');
@@ -80,6 +96,19 @@ export default function AdminCbtAnalyticsPanel({
   useEffect(() => {
     void loadAnalytics();
   }, [loadAnalytics, refreshKey]);
+
+  const handleBriefAction = useCallback(
+    async (event: A2uiActionEvent) => {
+      await dispatchCbtA2uiAction(event, {
+        onNavigateFeedbackTab: onOpenFeedbackTab,
+      });
+    },
+    [onOpenFeedbackTab]
+  );
+
+  const briefMessages = isEn
+    ? report?.a2uiDiagnosticBrief?.en
+    : report?.a2uiDiagnosticBrief?.ko;
 
   const kpis = report?.kpis || {
     totalRegisteredUsers: 0,
@@ -123,6 +152,19 @@ export default function AdminCbtAnalyticsPanel({
       </div>
 
       {errorMsg ? <div className="admin-console-error">{errorMsg}</div> : null}
+
+      {/* Wave 2 Variant A: AI Diagnostic Brief A2UI 1.0 Surface */}
+      {Array.isArray(briefMessages) && briefMessages.length > 0 && (
+        <div data-analytics-a2ui-brief="true">
+          <A2uiSurfaceRenderer
+            messages={briefMessages}
+            garmentMap={EMPTY_GARMENT_MAP}
+            lang={normalizedLang}
+            busy={loading}
+            onAction={handleBriefAction}
+          />
+        </div>
+      )}
 
       {/* Top 4 KPI Cards (Stitch UI-6 Variant B) */}
       <div

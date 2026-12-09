@@ -4,7 +4,7 @@
   "title": "A inventory UI rev",
   "visibility": "PRIVATE",
   "createTime": "2026-11-16T15:16:01.899610Z",
-  "updateTime": "2026-12-08T15:31:05.000Z",
+  "updateTime": "2026-12-08T16:54:03.000Z",
   "projectType": "TEXT_TO_UI_PRO",
   "origin": "WEB",
   "deviceType": "DESKTOP",
@@ -238,8 +238,8 @@
       "customColor": "#ffffff"
     }
   ],
-  "lastSyncTime": "2026-12-08T15:31:05.000Z",
-  "screenCount": 67,
+  "lastSyncTime": "2026-12-08T16:54:03.000Z",
+  "screenCount": 69,
   "screens": {
     "site-hero-variant-a": {
       "id": "576bdec0e56c4f099df84debd60440c4",
@@ -1365,6 +1365,48 @@
         "png": ".stitch/designs/a2ui-closet-ai-variant-a-polished-dark.png"
       },
       "syncedAt": "2026-12-08T15:31:05.000Z"
+    },
+    "a2ui-wave2-ops-variant-a": {
+      "id": "7273bcbd59564d1dbf2328caa239692b",
+      "sourceScreen": "projects/11505180160165595336/screens/7273bcbd59564d1dbf2328caa239692b",
+      "variantLabel": "Wave 2 A2UI Ops — Variant A (Precision Split Command Workbench)",
+      "title": "iNVTRY — 관리자 운영 콘솔 & Dev HQ AIN Talk 워크벤치",
+      "screenType": "DESIGN",
+      "deviceType": "DESKTOP",
+      "designSystem": "assets/98bc4c44edea4f0898f4a037ca720090",
+      "pair": "a2ui-ops-wave2",
+      "direction": "A",
+      "screenLabel": "UPM-OPS-04 · UPM-OPS-05 A2UI 1.0 (A안: 정밀 분할 워크벤치)",
+      "width": 2560,
+      "height": 2048,
+      "renderWidth": 2560,
+      "renderHeight": 2048,
+      "localFiles": {
+        "html": ".stitch/designs/a2ui-wave2-ops-variant-a.html",
+        "png": ".stitch/designs/a2ui-wave2-ops-variant-a.png"
+      },
+      "syncedAt": "2026-12-08T16:54:03.000Z"
+    },
+    "a2ui-wave2-ops-variant-b": {
+      "id": "4f328c6ca4de41cea284c997a1827868",
+      "sourceScreen": "projects/11505180160165595336/screens/4f328c6ca4de41cea284c997a1827868",
+      "variantLabel": "Wave 2 A2UI Ops — Variant B (Editorial Executive Briefing Stream)",
+      "title": "iNVTRY 운영 브리핑 — CBT 지표 · 승인 & AIN Talk",
+      "screenType": "DESIGN",
+      "deviceType": "DESKTOP",
+      "designSystem": "assets/98bc4c44edea4f0898f4a037ca720090",
+      "pair": "a2ui-ops-wave2",
+      "direction": "B",
+      "screenLabel": "UPM-OPS-04 · UPM-OPS-05 A2UI 1.0 (B안: 에디토리얼 운영 브리핑)",
+      "width": 2560,
+      "height": 2048,
+      "renderWidth": 2560,
+      "renderHeight": 2048,
+      "localFiles": {
+        "html": ".stitch/designs/a2ui-wave2-ops-variant-b.html",
+        "png": ".stitch/designs/a2ui-wave2-ops-variant-b.png"
+      },
+      "syncedAt": "2026-12-08T16:54:03.000Z"
     }
   },
   "metadata": {

@@ -1,0 +1,437 @@
+<!DOCTYPE html>
+
+<html lang="ko"><head>
+<meta charset="utf-8"/>
+<meta content="width=device-width, initial-scale=1.0" name="viewport"/>
+<title>iNVTRY — 관리자 운영 콘솔</title>
+<link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&display=swap" rel="stylesheet"/>
+<link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&display=swap" rel="stylesheet"/>
+<link href="https://fonts.googleapis.com/css2?family=-apple-system,+BlinkMacSystemFont,+'SF+Pro+Display',+'Pretendard+Variable',+'Pretendard',+system-ui,+sans-serif:wght@100..900&display=swap" rel="stylesheet"/>
+<script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+<script id="tailwind-config">
+    tailwind.config = {
+      darkMode: "class",
+      theme: {
+        extend: {
+          "colors": {
+            "primary": "#030304",
+            "info": "#1D4ED8",
+            "on-primary": "#ffffff",
+            "tertiary-fixed-dim": "#cec4c2",
+            "surface-tint": "#5f5e60",
+            "outline": "#77767b",
+            "surface-container-low": "#f7f3f2",
+            "on-error-container": "#93000a",
+            "on-tertiary-fixed": "#1f1a19",
+            "surface-bright": "#fdf8f8",
+            "tertiary-fixed": "#ebe0de",
+            "primary-fixed-dim": "#c8c6c8",
+            "tertiary-container": "#211c1b",
+            "success": "#065F46",
+            "background": "#fdf8f8",
+            "surface-container-lowest": "#ffffff",
+            "dark-elevated": "#1C1C1F",
+            "on-primary-fixed": "#1b1b1d",
+            "error": "#ba1a1a",
+            "atelier-cyclorama": "#F4F0E8",
+            "on-tertiary-container": "#8c8382",
+            "secondary": "#5e5e61",
+            "secondary-container": "#e1dfe2",
+            "surface": "#F5F5F7",
+            "primary-container": "#1d1d1f",
+            "on-secondary": "#ffffff",
+            "surface-container": "#f1edec",
+            "info-surface": "#EFF6FF",
+            "on-background": "#1c1b1b",
+            "secondary-fixed": "#e4e2e5",
+            "on-tertiary-fixed-variant": "#4c4544",
+            "inverse-primary": "#c8c6c8",
+            "atelier-sand": "#D8C3A5",
+            "dark-canvas": "#000000",
+            "primary-fixed": "#e4e2e4",
+            "atelier-packshot": "#F7F7F5",
+            "on-primary-container": "#868587",
+            "surface-dim": "#ddd9d9",
+            "on-secondary-container": "#626265",
+            "outline-variant": "#c7c6ca",
+            "on-primary-fixed-variant": "#474649",
+            "atelier-obsidian": "#141413",
+            "on-secondary-fixed": "#1b1b1e",
+            "muted": "#6E6E73",
+            "surface-container-high": "#ebe7e7",
+            "on-surface": "#1c1b1b",
+            "inverse-on-surface": "#f4f0ef",
+            "on-tertiary": "#ffffff",
+            "tertiary": "#040302",
+            "dark-surface": "#161618",
+            "secondary-fixed-dim": "#c7c6c9",
+            "danger": "#B91C1C",
+            "error-container": "#ffdad6",
+            "inverse-surface": "#313030",
+            "success-surface": "#ECFDF5",
+            "on-secondary-fixed-variant": "#464649",
+            "surface-tertiary": "#E8E8ED",
+            "dark-muted": "#AEAEB2",
+            "on-error": "#ffffff",
+            "on-surface-variant": "#46464a",
+            "dark-ink": "#F5F5F7",
+            "canvas": "#FAFBFD",
+            "surface-variant": "#e5e2e1",
+            "atelier-ink-light": "#1D1C1A",
+            "danger-surface": "#FEF2F2",
+            "surface-container-highest": "#e5e2e1"
+          },
+          "borderRadius": {
+            "DEFAULT": "0.25rem",
+            "lg": "0.5rem",
+            "xl": "0.75rem",
+            "full": "9999px"
+          },
+          "spacing": {
+            "xs": "4px",
+            "touch": "48px",
+            "gutter": "16px",
+            "margin": "24px",
+            "lg": "24px",
+            "md": "16px",
+            "space-sm": "8px",
+            "space-md": "16px",
+            "space-2xl": "40px",
+            "xl": "32px",
+            "sm": "8px",
+            "space-lg": "24px",
+            "space-xs": "4px",
+            "2xl": "40px",
+            "space-xl": "32px"
+          },
+          "fontFamily": {
+            "body-md": ["\"-apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Pretendard Variable', 'Pretendard', system-ui, sans-serif\""],
+            "headline": ["\"-apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Pretendard Variable', 'Pretendard', system-ui, sans-serif\""],
+            "label-md": ["\"-apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Pretendard Variable', 'Pretendard', system-ui, sans-serif\""],
+            "hero": ["\"-apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Pretendard Variable', 'Pretendard', system-ui, sans-serif\""],
+            "caption": ["\"-apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Pretendard Variable', 'Pretendard', system-ui, sans-serif\""],
+            "screen-title": ["\"-apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Pretendard Variable', 'Pretendard', system-ui, sans-serif\""],
+            "mono-metric": ["\"'JetBrains Mono', 'SFMono-Regular', Menlo, Consolas, ui-monospace, monospace\""],
+            "kicker-caps": ["\"-apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Pretendard Variable', 'Pretendard', system-ui, sans-serif\""]
+          },
+          "fontSize": {
+            "body-md": ["0.9375rem", { "lineHeight": "1.48", "letterSpacing": "-0.014em", "fontWeight": "500" }],
+            "headline": ["1.125rem", { "lineHeight": "1.24", "letterSpacing": "-0.022em", "fontWeight": "680" }],
+            "label-md": ["0.8125rem", { "lineHeight": "1.4", "letterSpacing": "-0.01em", "fontWeight": "640" }],
+            "hero": ["2.25rem", { "lineHeight": "1.08", "letterSpacing": "-0.034em", "fontWeight": "750" }],
+            "caption": ["0.78rem", { "lineHeight": "1.42", "letterSpacing": "-0.008em", "fontWeight": "540" }],
+            "screen-title": ["1.75rem", { "lineHeight": "1.12", "letterSpacing": "-0.032em", "fontWeight": "740" }],
+            "mono-metric": ["0.8125rem", { "lineHeight": "1.3", "letterSpacing": "0em", "fontWeight": "600" }],
+            "kicker-caps": ["0.6875rem", { "lineHeight": "1.2", "letterSpacing": "0.085em", "fontWeight": "700" }]
+          }
+        }
+      }
+    }
+  </script>
+<style>
+    .tabular-nums { font-variant-numeric: tabular-nums; }
+    .material-symbols-outlined {
+      font-variation-settings: 'FILL' 0, 'wght' 400, 'GRAD' 0, 'opsz' 20;
+      font-size: 18px;
+      line-height: 1;
+      vertical-align: middle;
+    }
+  </style>
+</head>
+<body class="bg-canvas text-primary-container antialiased min-h-screen flex flex-col">
+<!-- Top Navigation Bar -->
+<header class="docked full-width top-0 sticky z-50 bg-surface-container-lowest dark:bg-dark-surface shadow-sm dark:shadow-none">
+<div class="flex justify-between items-center w-full px-6 py-3 max-w-7xl mx-auto">
+<div class="flex items-center gap-4">
+<span class="text-headline font-headline text-primary dark:text-dark-ink tracking-tight">iNVTRY</span>
+<span class="h-4 w-px bg-outline-variant/60"></span>
+<h1 class="text-label-md font-label-md text-on-surface-variant">관리자 운영 콘솔</h1>
+</div>
+<nav aria-label="Primary Tabs" class="hidden md:flex items-center bg-surface p-1 rounded-full border border-surface-tertiary">
+<button class="tab-btn px-4 py-1.5 rounded-full text-label-md font-label-md bg-surface-container-lowest text-primary shadow-sm transition-all duration-200" data-tab="feedback" type="button">
+          피드백 관리
+        </button>
+<button class="tab-btn px-4 py-1.5 rounded-full text-label-md font-label-md text-muted hover:text-primary transition-all duration-200" data-tab="analytics" type="button">
+          활성화 지표
+        </button>
+<button class="tab-btn px-4 py-1.5 rounded-full text-label-md font-label-md text-muted hover:text-primary transition-all duration-200" data-tab="permissions" type="button">
+          권한 관리
+        </button>
+</nav>
+<div class="flex items-center gap-2">
+<button class="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full border border-outline-variant/80 bg-surface-container-lowest text-label-md font-label-md text-primary hover:bg-surface-container-low active:scale-[0.98] transition-all duration-200" id="refreshBtn" type="button">
+<span class="material-symbols-outlined">refresh</span>
+<span>새로고침</span>
+</button>
+</div>
+</div>
+</header>
+<!-- Main 12-Column Workbench -->
+<main class="flex-1 w-full max-w-7xl mx-auto px-6 py-6 grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+<!-- Primary Left Workspace (8 Columns — CBT Triage & Analytics) -->
+<section class="lg:col-span-8 space-y-5">
+<!-- AI Diagnostic Brief Card -->
+<div class="bg-surface-container-lowest rounded-xl border border-surface-tertiary p-5 shadow-sm">
+<div class="flex flex-wrap items-center justify-between gap-3 mb-4">
+<div class="flex items-center gap-2">
+<span class="inline-flex items-center justify-center w-6 h-6 rounded-lg bg-surface text-primary">
+<span class="material-symbols-outlined" style="font-size: 16px;">auto_awesome</span>
+</span>
+<h2 class="text-headline font-headline text-primary-container">AI 진단 브리핑</h2>
+</div>
+<button class="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full border border-outline-variant/80 bg-surface-container-lowest text-label-md font-label-md text-primary hover:bg-surface-container-low active:scale-[0.98] transition-all duration-200" type="button">
+<span>이탈 구간 피드백 보기</span>
+<span class="material-symbols-outlined" style="font-size: 16px;">arrow_forward</span>
+</button>
+</div>
+<!-- 3-Column Tabular Metric Strip -->
+<div class="grid grid-cols-1 sm:grid-cols-3 divide-y sm:divide-y-0 sm:divide-x divide-surface-tertiary bg-surface rounded-lg border border-surface-tertiary/80 mb-3.5">
+<div class="px-4 py-3">
+<p class="text-caption font-caption text-muted">최대 이탈 구간</p>
+<p class="text-label-md font-label-md text-primary-container tabular-nums mt-0.5">온보딩 2단계 <span class="text-danger">-31%</span></p>
+</div>
+<div class="px-4 py-3">
+<p class="text-caption font-caption text-muted">D7 잔존율</p>
+<p class="text-label-md font-label-md text-primary-container tabular-nums mt-0.5">42.4%</p>
+</div>
+<div class="px-4 py-3">
+<p class="text-caption font-caption text-muted">즉시 조치 대상</p>
+<p class="text-label-md font-label-md text-primary-container tabular-nums mt-0.5">2건</p>
+</div>
+</div>
+<!-- Concise One-Line Diagnostic Sentence -->
+<p class="text-body-md font-body-md text-on-surface-variant">
+          옷 등록 첫 화면에서 사진 선택 대기 시간이 길어 이탈이 집중됩니다.
+        </p>
+</div>
+<!-- CBT Feedback Report & Inline A2UI Approval Card -->
+<article class="bg-surface-container-lowest rounded-xl border border-surface-tertiary p-5 shadow-sm space-y-4">
+<!-- Report Header -->
+<div class="flex flex-wrap items-center justify-between gap-3">
+<div class="flex flex-wrap items-center gap-2">
+<span class="px-2.5 py-1 rounded-lg bg-surface text-mono-metric font-mono-metric text-primary-container tabular-nums border border-surface-tertiary">#142</span>
+<span class="px-2.5 py-1 rounded-full bg-danger-surface text-danger text-caption font-caption">버그</span>
+<span class="px-2.5 py-1 rounded-full bg-surface text-primary-container text-caption font-caption border border-outline-variant/60">대표 검토 필요</span>
+</div>
+<div class="relative">
+<select aria-label="상태 선택" class="appearance-none bg-surface border border-surface-tertiary rounded-full pl-3.5 pr-8 py-1.5 text-label-md font-label-md text-primary-container focus:outline-none focus:ring-1 focus:ring-primary cursor-pointer">
+<option selected="">검토 대기</option>
+<option>진행 중</option>
+<option>해결 완료</option>
+</select>
+<span class="material-symbols-outlined pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2 text-muted" style="font-size: 16px;">expand_more</span>
+</div>
+</div>
+<!-- Reporter Metadata & Feedback Text -->
+<div class="space-y-1.5">
+<p class="text-caption font-caption text-muted tabular-nums">테스터 박지민 · iOS 18.2 · 12분 전</p>
+<p class="text-body-md font-body-md text-primary-container">
+            옷 등록 첫 화면에서 갤러리 사진 선택 후 썸네일 로딩이 4초 이상 멈춥니다.
+          </p>
+</div>
+<!-- Elevated Nested A2UI ApprovalActionCard -->
+<div class="bg-surface rounded-xl border border-outline-variant/50 p-4 space-y-4">
+<div class="flex items-center justify-between">
+<div class="flex items-center gap-2">
+<span class="w-2 h-2 rounded-full bg-info"></span>
+<h3 class="text-label-md font-label-md text-primary-container">개선 방안 · 승인 대기</h3>
+</div>
+<span class="text-caption font-caption text-muted">A2UI 자동 생성</span>
+</div>
+<!-- 3-Cell Tabular Metric Strip -->
+<div class="grid grid-cols-3 divide-x divide-surface-tertiary bg-surface-container-lowest rounded-lg border border-surface-tertiary">
+<div class="px-3.5 py-2.5">
+<p class="text-caption font-caption text-muted">리스크</p>
+<p class="text-label-md font-label-md text-success tabular-nums mt-0.5">낮음</p>
+</div>
+<div class="px-3.5 py-2.5">
+<p class="text-caption font-caption text-muted">수정 파일</p>
+<p class="text-label-md font-label-md text-primary-container tabular-nums mt-0.5">2개</p>
+</div>
+<div class="px-3.5 py-2.5">
+<p class="text-caption font-caption text-muted">예상 소요</p>
+<p class="text-label-md font-label-md text-primary-container tabular-nums mt-0.5">3분</p>
+</div>
+</div>
+<!-- Structured Label-Value Rows -->
+<div class="space-y-2 text-body-md font-body-md">
+<div class="flex items-start gap-3">
+<span class="w-12 shrink-0 text-caption font-caption text-muted pt-0.5">원인</span>
+<p class="text-on-surface-variant">원본 고해상도 이미지 디코딩이 메인 스레드에서 동기 처리되어 UI 프레임 드랍 발생</p>
+</div>
+<div class="flex items-start gap-3">
+<span class="w-12 shrink-0 text-caption font-caption text-muted pt-0.5">조치</span>
+<p class="text-on-surface-variant">백그라운드 다운샘플링 파이프라인 적용 및 저해상도 프리뷰 즉시 렌더링</p>
+</div>
+</div>
+<!-- 3-Item Interactive Checklist Group -->
+<div class="space-y-2 pt-1">
+<label class="flex items-center gap-2.5 p-2.5 rounded-lg bg-surface-container-lowest border border-surface-tertiary/80 cursor-pointer hover:bg-surface-container-low transition-colors">
+<input checked="" class="rounded border-outline-variant text-primary focus:ring-primary w-4 h-4" type="checkbox"/>
+<span class="text-label-md font-label-md text-primary-container">PHImageManager 비동기 썸네일 프리패치 적용</span>
+</label>
+<label class="flex items-center gap-2.5 p-2.5 rounded-lg bg-surface-container-lowest border border-surface-tertiary/80 cursor-pointer hover:bg-surface-container-low transition-colors">
+<input checked="" class="rounded border-outline-variant text-primary focus:ring-primary w-4 h-4" type="checkbox"/>
+<span class="text-label-md font-label-md text-primary-container">최대 1024px 리사이징 워커 스레드 분리</span>
+</label>
+<label class="flex items-center gap-2.5 p-2.5 rounded-lg bg-surface-container-lowest border border-surface-tertiary/80 cursor-pointer hover:bg-surface-container-low transition-colors">
+<input class="rounded border-outline-variant text-primary focus:ring-primary w-4 h-4" type="checkbox"/>
+<span class="text-label-md font-label-md text-primary-container">iOS 18.2 실기기 4초 지연 회귀 테스트 통과</span>
+</label>
+</div>
+<!-- Horizontal Action Footer -->
+<div class="flex flex-wrap items-center gap-2.5 pt-2 border-t border-surface-tertiary">
+<button class="px-4 py-2 rounded-full bg-primary text-on-primary text-label-md font-label-md hover:bg-primary-container active:scale-[0.98] transition-all duration-200" type="button">
+              승인 · 자동 배포
+            </button>
+<button class="px-4 py-2 rounded-full border border-outline-variant bg-surface-container-lowest text-primary text-label-md font-label-md hover:bg-surface-container-low active:scale-[0.98] transition-all duration-200" type="button">
+              승인 · PR만 생성
+            </button>
+<button class="px-3.5 py-2 rounded-full text-muted text-label-md font-label-md hover:text-primary hover:bg-surface-container-low transition-all duration-200 ml-auto" type="button">
+              보류
+            </button>
+</div>
+</div>
+</article>
+</section>
+<!-- Right Floating Drawer (4 Columns — Dev HQ AIN Talk) -->
+<aside class="lg:col-span-4 bg-surface-container-lowest rounded-xl border border-surface-tertiary shadow-sm flex flex-col overflow-hidden sticky top-20 max-h-[calc(100vh-6.5rem)]">
+<!-- Top Drag Handle & Compact Header -->
+<div class="px-4 pt-2.5 pb-3 border-b border-surface-tertiary bg-surface-container-lowest">
+<div class="w-9 h-1 rounded-full bg-outline-variant/70 mx-auto mb-2.5"></div>
+<div class="flex items-center justify-between gap-2">
+<div class="flex items-center gap-2 min-w-0">
+<h2 class="text-label-md font-label-md text-primary-container truncate tabular-nums">전사 회의실 · 16명</h2>
+<span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-success-surface text-success text-caption font-caption shrink-0">
+<span class="material-symbols-outlined" style="font-size: 13px; font-variation-settings: 'FILL' 1;">verified</span>
+<span>의장 인증됨</span>
+</span>
+</div>
+<div class="flex items-center gap-1 shrink-0">
+<button aria-label="확대" class="p-1.5 rounded-full text-muted hover:text-primary hover:bg-surface transition-colors" type="button">
+<span class="material-symbols-outlined" style="font-size: 18px;">open_in_full</span>
+</button>
+<button aria-label="닫기" class="p-1.5 rounded-full text-muted hover:text-primary hover:bg-surface transition-colors" type="button">
+<span class="material-symbols-outlined" style="font-size: 18px;">close</span>
+</button>
+</div>
+</div>
+</div>
+<!-- Message Stream -->
+<div class="flex-1 overflow-y-auto p-4 space-y-4 bg-canvas">
+<!-- Reply 1: Ledger · 재무 -->
+<div class="space-y-2">
+<div class="flex items-center justify-between">
+<span class="text-label-md font-label-md text-primary-container">Ledger · 재무</span>
+<span class="text-caption font-caption text-muted tabular-nums">방금 전</span>
+</div>
+<div class="bg-surface-container-lowest rounded-xl border border-surface-tertiary p-3.5 space-y-3 shadow-sm">
+<p class="text-body-md font-body-md text-on-surface-variant">이번 달 단위 경제성 점검 결과입니다.</p>
+<div class="grid grid-cols-3 divide-x divide-surface-tertiary bg-surface rounded-lg border border-surface-tertiary/80">
+<div class="px-2.5 py-2">
+<p class="text-caption font-caption text-muted">총마진율</p>
+<p class="text-label-md font-label-md text-primary-container tabular-nums mt-0.5">68.4%</p>
+</div>
+<div class="px-2.5 py-2">
+<p class="text-caption font-caption text-muted">건당 AI 원가</p>
+<p class="text-label-md font-label-md text-primary-container tabular-nums mt-0.5">₩18</p>
+</div>
+<div class="px-2.5 py-2">
+<p class="text-caption font-caption text-muted">목표 대비</p>
+<p class="text-label-md font-label-md text-success tabular-nums mt-0.5">+3.4%p</p>
+</div>
+</div>
+<button class="inline-flex items-center gap-1 text-label-md font-label-md text-info hover:underline" type="button">
+<span>사옥에서 바로 보기</span>
+<span class="material-symbols-outlined" style="font-size: 15px;">arrow_forward</span>
+</button>
+</div>
+</div>
+<!-- Reply 2: Anchor · CEO -->
+<div class="space-y-2">
+<div class="flex items-center justify-between">
+<span class="text-label-md font-label-md text-primary-container">Anchor · CEO</span>
+<span class="text-caption font-caption text-muted tabular-nums">1분 전</span>
+</div>
+<div class="bg-surface-container-lowest rounded-xl border border-surface-tertiary p-3.5 space-y-3 shadow-sm">
+<p class="text-body-md font-body-md text-on-surface-variant">
+              의장님 지시 #408 실행 계획을 정리했습니다. 승인해 주시면 바로 진행합니다.
+            </p>
+<!-- Inline ApprovalActionCard -->
+<div class="bg-surface rounded-lg border border-outline-variant/50 p-3 space-y-2.5">
+<div class="flex items-center justify-between">
+<span class="text-label-md font-label-md text-primary-container tabular-nums">지시 #408 승인 대기</span>
+<span class="w-2 h-2 rounded-full bg-info"></span>
+</div>
+<p class="text-caption font-caption text-on-surface-variant">
+                옷장 검색 응답 캐시 최적화 및 모바일 목록 지연 개선
+              </p>
+<div class="flex items-center gap-2 pt-1">
+<button class="flex-1 px-3 py-1.5 rounded-full bg-primary text-on-primary text-caption font-caption hover:bg-primary-container active:scale-[0.98] transition-all" type="button">
+                  자동 배포 승인
+                </button>
+<button class="flex-1 px-3 py-1.5 rounded-full border border-outline-variant bg-surface-container-lowest text-primary text-caption font-caption hover:bg-surface-container-low active:scale-[0.98] transition-all" type="button">
+                  PR만 생성
+                </button>
+</div>
+</div>
+<!-- Quick Follow-Up Chips -->
+<div class="flex items-center gap-2 overflow-x-auto pt-0.5">
+<button class="quick-chip shrink-0 px-3 py-1 rounded-full bg-surface border border-surface-tertiary text-caption font-caption text-primary-container hover:bg-surface-container-low transition-colors" type="button">
+                테스트 기준 확인
+              </button>
+<button class="quick-chip shrink-0 px-3 py-1 rounded-full bg-surface border border-surface-tertiary text-caption font-caption text-primary-container hover:bg-surface-container-low transition-colors" type="button">
+                담당자 호출
+              </button>
+</div>
+</div>
+</div>
+</div>
+<!-- Sticky Bottom Composer Bar -->
+<div class="p-3 border-t border-surface-tertiary bg-surface-container-lowest">
+<div class="flex items-center gap-1.5 bg-surface rounded-full border border-surface-tertiary px-2 py-1.5">
+<button aria-label="첨부" class="p-1.5 rounded-full text-muted hover:text-primary hover:bg-surface-container-lowest transition-colors" type="button">
+<span class="material-symbols-outlined" style="font-size: 18px;">attach_file</span>
+</button>
+<button aria-label="멘션" class="p-1.5 rounded-full text-muted hover:text-primary hover:bg-surface-container-lowest transition-colors" type="button">
+<span class="material-symbols-outlined" style="font-size: 18px;">alternate_email</span>
+</button>
+<input class="flex-1 bg-transparent border-0 text-body-md font-body-md text-primary-container placeholder:text-muted focus:ring-0 px-1 py-1 min-w-0" id="composerInput" placeholder="의장님 메시지를 입력하세요..." type="text"/>
+<button class="px-3.5 py-1.5 rounded-full bg-primary text-on-primary text-label-md font-label-md hover:bg-primary-container active:scale-[0.98] transition-all shrink-0" id="sendBtn" type="button">
+            전송
+          </button>
+</div>
+</div>
+</aside>
+</main>
+<script>
+    // Tab switching micro-interaction
+    document.querySelectorAll('.tab-btn').forEach(btn => {
+      btn.addEventListener('click', () => {
+        document.querySelectorAll('.tab-btn').forEach(b => {
+          b.classList.remove('bg-surface-container-lowest', 'text-primary', 'shadow-sm');
+          b.classList.add('text-muted');
+        });
+        btn.classList.add('bg-surface-container-lowest', 'text-primary', 'shadow-sm');
+        btn.classList.remove('text-muted');
+      });
+    });
+
+    // Quick follow-up chip populates composer
+    const composerInput = document.getElementById('composerInput');
+    document.querySelectorAll('.quick-chip').forEach(chip => {
+      chip.addEventListener('click', () => {
+        composerInput.value = chip.textContent.trim();
+        composerInput.focus();
+      });
+    });
+
+    // Refresh button subtle spin feedback
+    const refreshBtn = document.getElementById('refreshBtn');
+    refreshBtn.addEventListener('click', () => {
+      const icon = refreshBtn.querySelector('.material-symbols-outlined');
+      icon.classList.add('animate-spin');
+      setTimeout(() => icon.classList.remove('animate-spin'), 500);
+    });
+  </script>
+</body></html>

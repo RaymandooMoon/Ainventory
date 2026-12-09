@@ -18,7 +18,7 @@ import {
   canInvokeAtelierFunction,
   isSafeA2uiUrl,
 } from './a2uiCatalogSpec.ts';
-import { parseJsonPointer, sanitizePlainRecord } from './a2uiPointer.ts';
+import { parseJsonPointer, sanitizePlainRecord, sanitizeUnknownValue } from './a2uiPointer.ts';
 import {
   A2UI_PROTOCOL_VERSION,
   type A2uiAgentToRendererMessage,
@@ -29,9 +29,54 @@ import {
 } from './a2uiTypes.ts';
 
 const VALID_ID_RE = /^[A-Za-z_][A-Za-z0-9_.-]{0,63}$/;
+const FORBIDDEN_ID_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
 const MAX_COMPONENTS_PER_MESSAGE = 80;
 const MAX_STRING_LEN = 2000;
-const URL_PROP_KEYS = new Set(['href', 'url', 'src', 'imageUrl', 'image_url']);
+const URL_PROP_KEYS = new Set(['href', 'url', 'src', 'imageUrl', 'image_url', 'runUrl']);
+
+function isValidA2uiId(raw: unknown): raw is string {
+  if (typeof raw !== 'string') return false;
+  const trimmed = raw.trim();
+  return VALID_ID_RE.test(trimmed) && !FORBIDDEN_ID_KEYS.has(trimmed);
+}
+
+function validateDataModelUrls(
+  val: unknown,
+  surfaceId: string,
+  propPath: string,
+  keyName: string,
+  depth = 0
+): A2uiSafeError | null {
+  if (depth > 10) {
+    return makeError('INVALID_COMPONENT_GRAPH', 'Data model nesting exceeds limit.', {
+      surfaceId,
+      path: propPath,
+    });
+  }
+  if (typeof val === 'string') {
+    if (URL_PROP_KEYS.has(keyName) && val.trim() && !isSafeA2uiUrl(val)) {
+      return makeError('UNSAFE_URL', `Unsafe URL rejected in dataModel for "${keyName}".`, {
+        surfaceId,
+        path: propPath,
+      });
+    }
+    return null;
+  }
+  if (Array.isArray(val)) {
+    for (let i = 0; i < val.length; i += 1) {
+      const err = validateDataModelUrls(val[i], surfaceId, `${propPath}/${i}`, keyName, depth + 1);
+      if (err) return err;
+    }
+    return null;
+  }
+  if (isRecord(val)) {
+    for (const [k, v] of Object.entries(val)) {
+      const err = validateDataModelUrls(v, surfaceId, `${propPath}/${k}`, k, depth + 1);
+      if (err) return err;
+    }
+  }
+  return null;
+}
 
 export interface A2uiValidationResult {
   readonly ok: boolean;
@@ -91,7 +136,7 @@ function validateComponentNode(
     };
   }
   const id = typeof raw.id === 'string' ? raw.id.trim() : '';
-  if (!VALID_ID_RE.test(id)) {
+  if (!isValidA2uiId(id)) {
     return {
       ok: false,
       error: makeError('INVALID_COMPONENT_GRAPH', `Invalid component id at index ${index}.`, {
@@ -213,7 +258,7 @@ export function validateA2uiMessage(
     const cs = raw.createSurface;
     const surfaceId = typeof cs.surfaceId === 'string' ? cs.surfaceId.trim() : '';
     const catalogId = typeof cs.catalogId === 'string' ? cs.catalogId.trim() : '';
-    if (!VALID_ID_RE.test(surfaceId)) {
+    if (!isValidA2uiId(surfaceId)) {
       return { ok: false, error: makeError('INVALID_ENVELOPE', 'Invalid createSurface.surfaceId.') };
     }
     if (!allowedCatalogs.has(catalogId)) {
@@ -241,6 +286,10 @@ export function validateA2uiMessage(
       components = compRes.components;
     }
     const dataModel = isRecord(cs.dataModel) ? sanitizePlainRecord(cs.dataModel) : undefined;
+    if (dataModel) {
+      const urlErr = validateDataModelUrls(dataModel, surfaceId, '/dataModel', '', 0);
+      if (urlErr) return { ok: false, error: urlErr };
+    }
     const metadata = isRecord(cs['@metadata']) ? sanitizePlainRecord(cs['@metadata']) : undefined;
 
     return {
@@ -262,7 +311,7 @@ export function validateA2uiMessage(
   if (isRecord(raw.updateComponents)) {
     const uc = raw.updateComponents;
     const surfaceId = typeof uc.surfaceId === 'string' ? uc.surfaceId.trim() : '';
-    if (!VALID_ID_RE.test(surfaceId)) {
+    if (!isValidA2uiId(surfaceId)) {
       return { ok: false, error: makeError('INVALID_ENVELOPE', 'Invalid updateComponents.surfaceId.') };
     }
     const compRes = validateComponentsList(uc.components, surfaceId);
@@ -279,10 +328,12 @@ export function validateA2uiMessage(
   if (isRecord(raw.updateDataModel)) {
     const ud = raw.updateDataModel;
     const surfaceId = typeof ud.surfaceId === 'string' ? ud.surfaceId.trim() : '';
-    if (!VALID_ID_RE.test(surfaceId)) {
+    if (!isValidA2uiId(surfaceId)) {
       return { ok: false, error: makeError('INVALID_ENVELOPE', 'Invalid updateDataModel.surfaceId.') };
     }
-    if (typeof ud.path !== 'string' || !parseJsonPointer(ud.path).ok) {
+    const rawPath = typeof ud.path === 'string' ? ud.path : '';
+    const parsedPtr = rawPath ? parseJsonPointer(rawPath) : { ok: false, segments: [] as string[] };
+    if (!parsedPtr.ok) {
       return {
         ok: false,
         error: makeError('INVALID_POINTER', 'Invalid JSON Pointer in updateDataModel.path.', {
@@ -295,23 +346,26 @@ export function validateA2uiMessage(
         ok: false,
         error: makeError('VALIDATION_FAILED', 'A2UI 1.0 requires an explicit value field on updateDataModel.', {
           surfaceId,
-          path: ud.path,
+          path: rawPath,
         }),
       };
     }
-    const cleanVal = isRecord(ud.value) ? sanitizePlainRecord(ud.value) : ud.value;
+    const cleanVal = sanitizeUnknownValue(ud.value, 0);
+    const leafKey = parsedPtr.segments.length > 0 ? parsedPtr.segments[parsedPtr.segments.length - 1] : '';
+    const urlErr = validateDataModelUrls(cleanVal, surfaceId, rawPath, leafKey, 0);
+    if (urlErr) return { ok: false, error: urlErr };
     return {
       ok: true,
       message: {
         version: A2UI_PROTOCOL_VERSION,
-        updateDataModel: { surfaceId, path: ud.path, value: cleanVal },
+        updateDataModel: { surfaceId, path: rawPath, value: cleanVal },
       },
     };
   }
 
   if (isRecord(raw.deleteSurface)) {
     const surfaceId = typeof raw.deleteSurface.surfaceId === 'string' ? raw.deleteSurface.surfaceId.trim() : '';
-    if (!VALID_ID_RE.test(surfaceId)) {
+    if (!isValidA2uiId(surfaceId)) {
       return { ok: false, error: makeError('INVALID_ENVELOPE', 'Invalid deleteSurface.surfaceId.') };
     }
     return {
@@ -326,7 +380,7 @@ export function validateA2uiMessage(
     const functionCallId = typeof call.functionCallId === 'string' ? call.functionCallId.trim() : '';
     const fnExpr = isRecord(call.callFunction) ? call.callFunction : null;
     const fnName = fnExpr && typeof fnExpr['@call'] === 'string' ? fnExpr['@call'].trim() : '';
-    if (!VALID_ID_RE.test(surfaceId) || !functionCallId || !fnName) {
+    if (!isValidA2uiId(surfaceId) || !functionCallId || !fnName) {
       return {
         ok: false,
         error: makeError('INVALID_ENVELOPE', 'Malformed callRendererFunction message.', { surfaceId }),
@@ -362,7 +416,7 @@ export function validateA2uiMessage(
     const resp = raw.agentFunctionResponse;
     const surfaceId = typeof resp.surfaceId === 'string' ? resp.surfaceId.trim() : '';
     const functionCallId = typeof resp.functionCallId === 'string' ? resp.functionCallId.trim() : '';
-    if (!VALID_ID_RE.test(surfaceId) || !functionCallId) {
+    if (!isValidA2uiId(surfaceId) || !functionCallId) {
       return { ok: false, error: makeError('INVALID_ENVELOPE', 'Malformed agentFunctionResponse.') };
     }
     return {
@@ -372,7 +426,7 @@ export function validateA2uiMessage(
         agentFunctionResponse: {
           surfaceId,
           functionCallId,
-          ...(resp.result !== undefined ? { result: resp.result } : {}),
+          ...(resp.result !== undefined ? { result: sanitizeUnknownValue(resp.result, 0) } : {}),
           ...(resp.error !== undefined ? { error: sanitizeA2uiError(resp.error, surfaceId) } : {}),
         },
       },

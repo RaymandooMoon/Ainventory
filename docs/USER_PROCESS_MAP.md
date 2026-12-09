@@ -70,8 +70,8 @@ flowchart TD
         UPM_OPS_01["UPM-OPS-01 [E2E] CBT 플로팅 구름 위젯 스크린샷 · 다중 이미지 버그/의견 제보"]
         UPM_OPS_02["UPM-OPS-02 [E2E] 관리자 RBAC 권한 · CBT 초대코드 · D1/D7 코호트 분석 (/admin)"]
         UPM_OPS_03["UPM-OPS-03 [E2E] 대표 정시 운영 브리핑(08:00·18:00 KST) 및 15분 장애 감시 알림"]
-        UPM_OPS_04["UPM-OPS-04 [E2E] CBT 개선 방안 · 대표 1클릭 승인 · 안티그라비티 자동 개발/배포"]
-        UPM_OPS_05["UPM-OPS-05 [E2E] 자율 AI 가상 사옥 시뮬레이션 · CISA 2계층 의장 관제 (/dev)"]
+        UPM_OPS_04["UPM-OPS-04 [E2E] CBT A2UI 개선 방안 · 대표 1클릭 승인 · 자동 개발/배포 및 지표 진단"]
+        UPM_OPS_05["UPM-OPS-05 [E2E] 자율 AI 가상 사옥 · CISA 2계층 의장 관제 · AIN Talk A2UI (/dev)"]
     end
     START --> DOM_A
     DOM_A --> HUB
@@ -163,8 +163,8 @@ flowchart TD
 | `UPM-OPS-01` | **P1** | CBT 플로팅 구름 위젯 스크린샷 · 다중 이미지 버그/의견 제보 | `/stats`<br/>화면 우측 하단 플로팅 구름 버튼 탭<br/>`[data-testid="cbt-cloud-fab"]` | POST /api/cbt/feedback 2xx 접수 완료 및 전송 확인 화면 표시<br/>`[data-testid="cbt-feedback-sheet"]` | **E2E**: `user-process-map-journeys.spec.ts`<br/>API/Unit: `cbtAuthAndFeedback.test.ts`, `cbtFloatingCloudWidget.test.ts` |
 | `UPM-OPS-02` | **P1** | 관리자 RBAC 권한 · CBT 초대코드 · D1/D7 코호트 분석 (/admin) | `/admin`<br/>관리자 계정으로 하단 [Admin] 탭 진입<br/>`[data-admin-management-page="true"]` | 관리자 서브탭 전환 및 권한·CBT 정책 실시간 반영<br/>`[data-admin-subtab="analytics"]` | **E2E**: `user-process-map-journeys.spec.ts`<br/>API/Unit: `wave2GrowthAndSync.test.ts`, `rbacSiteDemo.test.ts` |
 | `UPM-OPS-03` | **P1** | 대표 정시 운영 브리핑(08:00·18:00 KST) 및 15분 장애 감시 알림 | `/api/ops/founder-briefing`<br/>GCP Cloud Scheduler(OIDC) 또는 운영 토큰으로 정시 브리핑·15분 장애 감시 호출 | 브리핑 슬롯별 1회 발송(ops_briefing_dispatches) 및 장애·복구 상태 기록(ops_watchdog_state) | **E2E**: `user-process-map-journeys.spec.ts`<br/>API/Unit: `opsBriefingRouter.test.ts`, `founderBriefingAndAlerts.test.ts` |
-| `UPM-OPS-04` | **P1** | CBT 개선 방안 · 대표 1클릭 승인 · 안티그라비티 자동 개발/배포 | `/admin, /api/admin/cbt-feedback/:id/approve`<br/>브리핑 이메일 7일 서명 승인 링크 열람 또는 관리자 CBT 피드백함 승인 버튼 클릭<br/>`[data-cbt-approve-deploy-btn]` | 승인·보류 상태 영속 저장, GitHub Actions 개발·배포 워크플로우 실행 및 관리자 승인 블록 상태 반영<br/>`[data-cbt-approval-block]` | **E2E**: `user-process-map-journeys.spec.ts`<br/>API/Unit: `cbtAuthAndFeedback.test.ts`, `cbtApprovedDevRunner.test.ts` |
-| `UPM-OPS-05` | **P1** | 자율 AI 가상 사옥 시뮬레이션 · CISA 2계층 의장 관제 (/dev) | `/dev`<br/>/dev 경로 진입 (공개 투자자 쇼케이스 시뮬레이션 가동 및 상단 의장 관제 버튼 선택)<br/>`[data-devhq-root="ready"]` | 픽셀 타이쿤·클레이 디오라마 2종 스킨 전환, 16인 리더 인스펙터, 18.0x 이사회 표결, AIN Talk 2계층 메신저·투명도·다크모드 동기화가 정상 작동하고, CISA 2계층 의장 인증 모달([data-devhq-modal="chairman"]) 게이트와 Tier-2 지시·2채널 보고 원장이 검증됨<br/>`[data-devhq-modal="chairman"]` | **E2E**: `dev-hq-showcase.spec.ts`<br/>API/Unit: `devHqRouter.test.ts`, `devHqSimAndRedaction.test.ts` |
+| `UPM-OPS-04` | **P1** | CBT A2UI 개선 방안 · 대표 1클릭 승인 · 자동 개발/배포 및 지표 진단 | `/admin, /api/admin/cbt-feedback/:id/approve`<br/>브리핑 이메일 7일 서명 승인 링크 열람 또는 관리자 CBT 피드백함 승인 버튼 클릭<br/>`[data-cbt-approve-deploy-btn]` | A2UI 승인 카드·지표 진단 브리프가 표시되고, 승인·보류 상태 영속 저장 및 GitHub Actions 개발·배포 워크플로우 실행이 완료됨<br/>`[data-cbt-approval-block]` | **E2E**: `user-process-map-journeys.spec.ts`<br/>API/Unit: `cbtAuthAndFeedback.test.ts`, `a2uiWave2OpsApi.test.ts` |
+| `UPM-OPS-05` | **P1** | 자율 AI 가상 사옥 · CISA 2계층 의장 관제 · AIN Talk A2UI (/dev) | `/dev`<br/>/dev 경로 진입 (공개 투자자 쇼케이스 시뮬레이션 가동 및 상단 의장 관제 버튼 선택)<br/>`[data-devhq-root="ready"]` | 2종 스킨 전환, 16인 리더 인스펙터, 18.0x 이사회 표결, CISA 2계층 의장 인증 게이트([data-devhq-modal="chairman"])와 AIN Talk SSE 스트리밍·A2UI 1.0 카드(Tier-1 E2E 마스킹·Tier-2 API 인라인 승인)가 정상 작동함<br/>`[data-devhq-modal="chairman"]` | **E2E**: `dev-hq-showcase.spec.ts`<br/>API/Unit: `devHqRouter.test.ts`, `a2uiWave2OpsApi.test.ts` |
 
 ## 4. 자동 유지보수 · QC 거버넌스
 
