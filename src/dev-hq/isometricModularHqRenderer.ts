@@ -162,28 +162,30 @@ interface BoardroomGeometry {
 
 function getBoardroomGeometry(skin: DevHqSkinMode): BoardroomGeometry {
   if (skin === 'clay-diorama') {
+    // True 30-deg isometric NE axis in 16:9 UV (dv/du ≈ -1.03), centered inside Clay Grand Boardroom
     return {
-      startU: 0.285,
-      startV: 0.345,
-      endU: 0.445,
-      endV: 0.265,
-      centerU: 0.365,
-      centerV: 0.305,
+      startU: 0.305,
+      startV: 0.388,
+      endU: 0.435,
+      endV: 0.254,
+      centerU: 0.370,
+      centerV: 0.321,
     };
   }
+  // True 30-deg isometric NE axis in 16:9 UV (dv/du ≈ -1.03), parallel to Pixel panoramic windows
   return {
-    startU: 0.148,
-    startV: 0.455,
-    endU: 0.378,
-    endV: 0.325,
-    centerU: 0.263,
-    centerV: 0.390,
+    startU: 0.184,
+    startV: 0.496,
+    endU: 0.354,
+    endV: 0.321,
+    centerU: 0.269,
+    centerV: 0.408,
   };
 }
 
 /**
  * Dynamically expands Grand Boardroom seating from 16 -> 24 -> 32+ (up to 40) seats as new AI
- * employees are hired. Seats <=24 sit directly along the modular travertine conference table;
+ * employees are hired. Seats <=24 sit directly along the monolithic 30-deg travertine table;
  * overflow seats >24 automatically spawn an outer executive gallery lounge ring.
  */
 export function computeExpandableBoardroomSeats(
@@ -197,23 +199,29 @@ export function computeExpandableBoardroomSeats(
   const geom = getBoardroomGeometry(skin);
   const seats: DynamicBoardroomSeat[] = [];
 
+  // Perpendicular SE/NW offset in 16:9 UV matching true 30-deg isometric table width
+  const perpU = skin === 'clay-diorama' ? 0.022 : 0.024;
+  const perpV = skin === 'clay-diorama' ? 0.023 : 0.025;
+
   for (let i = 0; i < perSide; i += 1) {
     const t = perSide === 1 ? 0.5 : i / (perSide - 1);
     const baseU = geom.startU + (geom.endU - geom.startU) * t;
     const baseV = geom.startV + (geom.endV - geom.startV) * t;
-    seats.push({ u: baseU - 0.018, v: baseV - 0.036, facing: 'SE', ring: 'primary' });
+    // Back row (NW of table, facing SE inward toward table)
+    seats.push({ u: baseU - perpU, v: baseV - perpV, facing: 'SE', ring: 'primary' });
   }
   for (let i = 0; i < primaryCount - perSide; i += 1) {
     const t = perSide === 1 ? 0.5 : i / (perSide - 1);
     const baseU = geom.startU + (geom.endU - geom.startU) * t;
     const baseV = geom.startV + (geom.endV - geom.startV) * t;
-    seats.push({ u: baseU + 0.022, v: baseV + 0.038, facing: 'NW', ring: 'primary' });
+    // Front row (SE of table, facing NW inward toward table)
+    seats.push({ u: baseU + perpU, v: baseV + perpV, facing: 'NW', ring: 'primary' });
   }
   for (let i = 0; i < outerCount; i += 1) {
     const t = outerCount === 1 ? 0.5 : i / (outerCount - 1);
     const baseU = geom.startU + (geom.endU - geom.startU) * t;
     const baseV = geom.startV + (geom.endV - geom.startV) * t;
-    seats.push({ u: baseU + 0.048, v: baseV + 0.072, facing: 'NW', ring: 'outer' });
+    seats.push({ u: baseU + perpU * 2.1, v: baseV + perpV * 2.1, facing: 'NW', ring: 'outer' });
   }
   return seats;
 }
@@ -602,22 +610,24 @@ function drawIndependentIsoChair(
   skin: DevHqSkinMode,
   isBoardroom = false
 ): void {
-  // Single clean chair sprite per seat — no offset duplicate backrest overlay
   if (layer === 'backrest-only') return;
 
   const folder = skinFolder(skin);
   const s = Math.max(0.35, scale * 1.04);
-  const chairUrl = isBoardroom
-    ? `/assets/dev-hq/furniture/${folder}/boardroom-chair.webp?v=5`
-    : `/assets/dev-hq/furniture/${folder}/chair-${facing === 'SE' ? 'se' : 'nw'}.webp?v=5`;
+  // Use directional chair sprites so BOTH back row (SE) and front row (NW) face cleanly inward toward the table
+  const chairUrl =
+    isBoardroom && facing === 'SE'
+      ? `/assets/dev-hq/furniture/${folder}/boardroom-chair.webp?v=5`
+      : `/assets/dev-hq/furniture/${folder}/chair-${facing === 'SE' ? 'se' : 'nw'}.webp?v=5`;
   const chairImg = getCachedImg(chairUrl) || getCachedOfficeChairImage(skin);
   if (!chairImg || chairImg.naturalHeight <= 0) return;
 
-  const chairH = (isBoardroom ? 28 : 30) * s;
+  const chairH = (isBoardroom ? 27 : 30) * s;
   const chairW = chairH * (chairImg.naturalWidth / chairImg.naturalHeight);
   ctx.save();
   ctx.translate(sx, sy + 9 * s);
-  if (isBoardroom && facing === 'NW') {
+  if (isBoardroom && facing === 'SE' && skin === 'pixel-tycoon') {
+    // Pixel boardroom-chair natively faces SW; flip horizontally to face SE cleanly toward table
     ctx.scale(-1, 1);
   }
   ctx.imageSmoothingEnabled = skin === 'clay-diorama';
@@ -743,18 +753,15 @@ export function renderIsometricModularHqCanvas(
   });
   for (const bs of boardSeats) {
     const pos = stageUVToScreen({ u: bs.u, v: bs.v }, camera, vpW, vpH);
+    const seatSortV =
+      bs.facing === 'SE'
+        ? Math.min(bs.v, boardGeom.centerV - 0.03)
+        : Math.max(bs.v, boardGeom.centerV + 0.03);
     queue.push({
-      sortV: bs.v - 0.008,
-      tie: 0,
+      sortV: seatSortV,
+      tie: bs.facing === 'SE' ? 0 : 3,
       draw: () => drawIndependentIsoChair(ctx, pos.sx, pos.sy, bs.facing, tf.scale, 'full', skin, true),
     });
-    if (bs.facing === 'NW') {
-      queue.push({
-        sortV: bs.v + 0.008,
-        tie: 4,
-        draw: () => drawIndependentIsoChair(ctx, pos.sx, pos.sy, bs.facing, tf.scale, 'backrest-only', skin, true),
-      });
-    }
   }
 
   // 2b. All Independent Workstations (Desks + Chairs + Laptops + Personal Stitch Props)
