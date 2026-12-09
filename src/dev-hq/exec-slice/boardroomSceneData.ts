@@ -72,15 +72,15 @@ export interface BoardroomSeatSpec {
 
 export const BOARDROOM_SEATS: Record<ExecId, BoardroomSeatSpec> = {
   'exec-ceo': {
-    seatUV: { u: 0.547, v: 0.572 },
+    seatUV: { u: 0.543, v: 0.588 },
     standUV: { u: 0.628, v: 0.486 },
   },
   'exec-aro': {
-    seatUV: { u: 0.462, v: 0.678 },
+    seatUV: { u: 0.474, v: 0.665 },
     standUV: { u: 0.422, v: 0.702 },
   },
   'exec-cto': {
-    seatUV: { u: 0.603, v: 0.724 },
+    seatUV: { u: 0.595, v: 0.715 },
     standUV: { u: 0.668, v: 0.712 },
   },
 };

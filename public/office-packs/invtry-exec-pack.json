@@ -629,8 +629,8 @@
       "hasDualMonitor": false,
       "portraitSrc": "/assets/dev-hq/portraits/clay/anchor.webp?v=7",
       "seatUV": {
-        "u": 0.564,
-        "v": 0.468
+        "u": 0.556,
+        "v": 0.485
       },
       "standUV": {
         "u": 0.612,
@@ -657,8 +657,8 @@
       "hasDualMonitor": false,
       "portraitSrc": "/assets/dev-hq/portraits/clay/mirror.webp?v=7",
       "seatUV": {
-        "u": 0.398,
-        "v": 0.612
+        "u": 0.406,
+        "v": 0.604
       },
       "standUV": {
         "u": 0.434,
@@ -685,8 +685,8 @@
       "hasDualMonitor": true,
       "portraitSrc": "/assets/dev-hq/portraits/clay/forge.webp?v=7",
       "seatUV": {
-        "u": 0.598,
-        "v": 0.728
+        "u": 0.594,
+        "v": 0.723
       },
       "standUV": {
         "u": 0.638,
