@@ -89,19 +89,19 @@ export const PIXEL_MODULAR_WORKSTATIONS: readonly IsoModularWorkstation[] = [
   { actorId: 'dept-aro-eval', u: 0.460, v: 0.785, facing: 'NW', deskStyle: 'walnut' },
   { actorId: 'dept-aro-talent', u: 0.512, v: 0.742, facing: 'NW', deskStyle: 'walnut' },
 
-  // CEO 4 Business & Finance Departments (upper-right hall west bay)
-  { actorId: 'dept-ceo-finance', u: 0.618, v: 0.405, facing: 'SE', deskStyle: 'walnut' },
-  { actorId: 'dept-ceo-treasury', u: 0.668, v: 0.375, facing: 'SE', deskStyle: 'walnut' },
-  { actorId: 'dept-ceo-marketing', u: 0.648, v: 0.478, facing: 'NW', deskStyle: 'walnut' },
-  { actorId: 'dept-ceo-sales', u: 0.700, v: 0.448, facing: 'NW', deskStyle: 'walnut' },
+  // CEO 4 Business & Finance Departments (upper-right hall west bay — cleanly clear of window wall)
+  { actorId: 'dept-ceo-finance', u: 0.648, v: 0.415, facing: 'SE', deskStyle: 'walnut' },
+  { actorId: 'dept-ceo-treasury', u: 0.694, v: 0.388, facing: 'SE', deskStyle: 'walnut' },
+  { actorId: 'dept-ceo-marketing', u: 0.680, v: 0.485, facing: 'NW', deskStyle: 'walnut' },
+  { actorId: 'dept-ceo-sales', u: 0.726, v: 0.456, facing: 'NW', deskStyle: 'walnut' },
 
   // CTO 6 Engineering & 3D Fashion Atelier Departments (upper-right hall east bay along runway alcove)
-  { actorId: 'dept-cto-3d-ai', u: 0.728, v: 0.348, facing: 'SE', deskStyle: 'carbon' },
-  { actorId: 'dept-cto-stitch', u: 0.782, v: 0.378, facing: 'SE', deskStyle: 'carbon' },
-  { actorId: 'dept-cto-client', u: 0.836, v: 0.410, facing: 'SE', deskStyle: 'carbon' },
-  { actorId: 'dept-cto-backend', u: 0.760, v: 0.468, facing: 'NW', deskStyle: 'carbon' },
-  { actorId: 'dept-cto-qc', u: 0.812, v: 0.495, facing: 'NW', deskStyle: 'carbon' },
-  { actorId: 'dept-cto-security', u: 0.864, v: 0.462, facing: 'NW', deskStyle: 'carbon' },
+  { actorId: 'dept-cto-3d-ai', u: 0.752, v: 0.358, facing: 'SE', deskStyle: 'carbon' },
+  { actorId: 'dept-cto-stitch', u: 0.802, v: 0.388, facing: 'SE', deskStyle: 'carbon' },
+  { actorId: 'dept-cto-client', u: 0.852, v: 0.418, facing: 'SE', deskStyle: 'carbon' },
+  { actorId: 'dept-cto-backend', u: 0.778, v: 0.472, facing: 'NW', deskStyle: 'carbon' },
+  { actorId: 'dept-cto-qc', u: 0.826, v: 0.498, facing: 'NW', deskStyle: 'carbon' },
+  { actorId: 'dept-cto-security', u: 0.874, v: 0.468, facing: 'NW', deskStyle: 'carbon' },
 ];
 
 /**
@@ -437,13 +437,14 @@ function drawModularDeskSprite(
   sy: number,
   scale: number,
   deskStyle: IsoModularWorkstation['deskStyle'],
-  facing: 'SE' | 'NW',
+  _facing: 'SE' | 'NW',
   skin: DevHqSkinMode
 ): void {
   const folder = skinFolder(skin);
   const styleSlug = deskStyle === 'carbon' ? 'carbon' : 'walnut';
-  const dirSlug = facing === 'SE' ? 'se' : 'sw';
-  const deskImg = getCachedImg(`/assets/dev-hq/furniture/${folder}/desk-${styleSlug}-${dirSlug}.webp?v=6`);
+  // Both SE-facing (behind desk) and NW-facing (in front of desk) face the NE-SW long edge (`-se.webp`).
+  // Using `-sw.webp` rotates the desk 90deg so staff sit at the side end instead of the front!
+  const deskImg = getCachedImg(`/assets/dev-hq/furniture/${folder}/desk-${styleSlug}-se.webp?v=6`);
   const s = Math.max(0.35, scale * 1.04);
 
   if (deskImg) {
@@ -766,10 +767,14 @@ export function renderIsometricModularHqCanvas(
     const actor = actorById.get(ws.actorId);
     const pose = actor ? resolveIsoModularActorPose(actor, state.actors, boardSeats, skin) : null;
     const seatPos = stageUVToScreen({ u: ws.u, v: ws.v }, camera, vpW, vpH);
-
-    const deskU = ws.facing === 'SE' ? ws.u + 0.017 : ws.u - 0.017;
-    const deskV = ws.facing === 'SE' ? ws.v + 0.020 : ws.v - 0.020;
-    const deskPos = stageUVToScreen({ u: deskU, v: deskV }, camera, vpW, vpH);
+    // Exact 30-degree isometric vector straight ahead of chair (perpendicular to NE-SW desk long edge)
+    const sDesk = Math.max(0.35, tf.scale * 1.04);
+    const dirSign = ws.facing === 'SE' ? 1 : -1;
+    const deskPos = {
+      sx: seatPos.sx + dirSign * 14.5 * sDesk,
+      sy: seatPos.sy + dirSign * 8.5 * sDesk,
+    };
+    const deskV = ws.v + dirSign * 0.014;
 
     queue.push({
       sortV: ws.v - 0.008,
