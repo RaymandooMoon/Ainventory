@@ -20,6 +20,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import {
+  collectLiveApprovalCandidates,
   createDefaultIntegrations,
   mapAgentToolToOfficeEvent,
   mapCloudflareWebhookToOfficeEvent,
@@ -27,6 +28,7 @@ import {
   mapGithubWebhookToOfficeEvent,
   runLiveInfrastructureProbe,
 } from './officePlatformAdapters.js';
+import { executeApprovedAction, generateExecutiveQuickBrief } from './officePlatformExecutor.js';
 
 const ALLOWED_ACTIONS = new Set([
   'START',
@@ -63,6 +65,12 @@ function sanitizeText(value, maxLen = 180) {
   return value.replace(/[\u0000-\u001F\u007F]/g, ' ').trim().slice(0, maxLen);
 }
 
+const REPO_SLUG_RE = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
+
+function sha256Hex(raw) {
+  return crypto.createHash('sha256').update(String(raw || ''), 'utf8').digest('hex');
+}
+
 function constantTimeEquals(provided, expected) {
   const a = String(provided || '').trim();
   const b = String(expected || '').trim();
@@ -70,6 +78,56 @@ function constantTimeEquals(provided, expected) {
   const hashA = crypto.createHash('sha256').update(a, 'utf8').digest();
   const hashB = crypto.createHash('sha256').update(b, 'utf8').digest();
   return crypto.timingSafeEqual(hashA, hashB);
+}
+
+function constantTimeMatchesHash(provided, expectedHex) {
+  const cleanProvided = String(provided || '').trim();
+  const cleanExpected = String(expectedHex || '').trim().toLowerCase();
+  if (!cleanProvided || !/^[0-9a-f]{64}$/.test(cleanExpected)) return false;
+  const actualBuf = Buffer.from(sha256Hex(cleanProvided), 'hex');
+  const expectedBuf = Buffer.from(cleanExpected, 'hex');
+  return actualBuf.length === expectedBuf.length && crypto.timingSafeEqual(actualBuf, expectedBuf);
+}
+
+function validatePackManifestPayload(raw, expectedTenantId) {
+  if (!raw || typeof raw !== 'object') {
+    return { ok: false, error: 'Pack manifest JSON object is required' };
+  }
+  if (typeof raw.packId !== 'string' || !raw.packId.trim()) {
+    return { ok: false, error: 'packId is required' };
+  }
+  if (!raw.tenant || typeof raw.tenant !== 'object') {
+    return { ok: false, error: 'tenant config is required' };
+  }
+  const packTenantId = String(raw.tenant.tenantId || '').trim().toLowerCase();
+  if (!TENANT_ID_RE.test(packTenantId) || packTenantId !== expectedTenantId) {
+    return { ok: false, error: `tenant.tenantId must match route tenantId (${expectedTenantId})` };
+  }
+  if (typeof raw.tenant.brandName !== 'string' || !raw.tenant.brandName.trim()) {
+    return { ok: false, error: 'tenant.brandName is required' };
+  }
+  if (raw.tenant.githubRepo && !REPO_SLUG_RE.test(String(raw.tenant.githubRepo).trim())) {
+    return { ok: false, error: 'tenant.githubRepo must match owner/repo format' };
+  }
+  if (raw.tenant.probeUrl && !isSafeOutboundCallbackUrl(String(raw.tenant.probeUrl).trim())) {
+    return { ok: false, error: 'tenant.probeUrl must be a safe public HTTP(S) URL' };
+  }
+  if (!Array.isArray(raw.rooms) || raw.rooms.length < 1 || raw.rooms.length > 12) {
+    return { ok: false, error: 'rooms must contain 1..12 rooms' };
+  }
+  if (!Array.isArray(raw.agents) || raw.agents.length < 1 || raw.agents.length > 6) {
+    return { ok: false, error: 'agents must contain 1..6 dynamic agents' };
+  }
+  for (const ag of raw.agents) {
+    if (!ag || typeof ag !== 'object' || typeof ag.id !== 'string' || !ag.id.trim() || typeof ag.name !== 'string' || !ag.name.trim()) {
+      return { ok: false, error: 'Each agent must define id and name' };
+    }
+  }
+  const serialized = JSON.stringify(raw);
+  if (serialized.length > 180_000) {
+    return { ok: false, error: 'Pack manifest exceeds maximum allowed size (180KB)' };
+  }
+  return { ok: true, serialized };
 }
 
 function parseTenantTokensMap(raw) {
@@ -99,17 +157,34 @@ export function isSafeOutboundCallbackUrl(rawUrl) {
     return false;
   }
   if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') return false;
-  const host = parsed.hostname.toLowerCase().replace(/^\[|\]$/g, '');
+  const host = parsed.hostname.toLowerCase().replace(/^\[|\]$/g, '').replace(/\.$/, '');
+  if (!host) return false;
   if (
     host === 'localhost' ||
     host.endsWith('.localhost') ||
     host.endsWith('.local') ||
-    host === '::1' ||
-    host.startsWith('fc') ||
-    host.startsWith('fd') ||
-    host.startsWith('fe80')
+    host === 'metadata' ||
+    host === 'metadata.google.internal' ||
+    host.endsWith('.metadata.google.internal') ||
+    host === 'metadata.goog' ||
+    host.endsWith('.internal')
   ) {
     return false;
+  }
+  if (host.includes(':')) {
+    if (
+      host === '::' ||
+      host === '::1' ||
+      host === '0:0:0:0:0:0:0:0' ||
+      host === '0:0:0:0:0:0:0:1' ||
+      host.startsWith('::ffff:') ||
+      host.startsWith('0:0:0:0:0:ffff:') ||
+      host.startsWith('fc') ||
+      host.startsWith('fd') ||
+      host.startsWith('fe80')
+    ) {
+      return false;
+    }
   }
   const ipv4 = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(host);
   if (ipv4) {
@@ -118,9 +193,11 @@ export function isSafeOutboundCallbackUrl(rawUrl) {
       a === 0 ||
       a === 10 ||
       a === 127 ||
+      (a === 100 && b >= 64 && b <= 127) ||
       (a === 169 && b === 254) ||
       (a === 172 && b >= 16 && b <= 31) ||
-      (a === 192 && b === 168)
+      (a === 192 && b === 168) ||
+      a >= 224
     ) {
       return false;
     }
@@ -289,25 +366,38 @@ export function createOfficePlatformRouter(options = {}) {
   const db = options.db || null;
   const dbDialect = options.dbDialect || (db ? 'sqlite' : 'memory');
   const dataDir = options.dataDir || null;
-  const apiKey = options.apiKey ?? process.env.OFFICE_PLATFORM_API_KEY ?? '';
-  const hmacSecret = options.hmacSecret ?? process.env.OFFICE_PLATFORM_HMAC_SECRET ?? '';
-  const readToken = options.readToken ?? process.env.OFFICE_PLATFORM_READ_TOKEN ?? '';
-  const tenantTokens = parseTenantTokensMap(options.tenantTokens ?? process.env.OFFICE_PLATFORM_TENANT_TOKENS ?? '');
-  const githubWebhookSecret = options.githubWebhookSecret ?? process.env.GITHUB_WEBHOOK_SECRET ?? '';
-  const cloudflareWebhookSecret = options.cloudflareWebhookSecret ?? process.env.CLOUDFLARE_WEBHOOK_SECRET ?? '';
-  const gcpWebhookToken = options.gcpWebhookToken ?? process.env.GCP_MONITORING_WEBHOOK_TOKEN ?? '';
+  const env = options.env || process.env;
+  const apiKey = options.apiKey ?? env.OFFICE_PLATFORM_API_KEY ?? '';
+  const hmacSecret = options.hmacSecret ?? env.OFFICE_PLATFORM_HMAC_SECRET ?? '';
+  const readToken = options.readToken ?? env.OFFICE_PLATFORM_READ_TOKEN ?? '';
+  const tenantTokens = parseTenantTokensMap(options.tenantTokens ?? env.OFFICE_PLATFORM_TENANT_TOKENS ?? '');
+  const githubWebhookSecret = options.githubWebhookSecret ?? env.GITHUB_WEBHOOK_SECRET ?? '';
+  const cloudflareWebhookSecret = options.cloudflareWebhookSecret ?? env.CLOUDFLARE_WEBHOOK_SECRET ?? '';
+  const gcpWebhookToken = options.gcpWebhookToken ?? env.GCP_MONITORING_WEBHOOK_TOKEN ?? '';
   const failClosedInProduction =
     typeof options.failClosedInProduction === 'boolean'
       ? options.failClosedInProduction
-      : process.env.NODE_ENV === 'production';
+      : env.NODE_ENV === 'production';
   const resolveOperatorSession = typeof options.resolveOperatorSession === 'function' ? options.resolveOperatorSession : null;
   const outboundDispatcher = options.outboundDispatcher ?? null;
   const fetchImpl = options.fetchImpl ?? null;
-  const githubRepo = options.githubRepo ?? process.env.GITHUB_REPOSITORY ?? 'RaymandooMoon/Ainventory';
-  const cloudflareProbeUrl = options.cloudflareProbeUrl ?? process.env.CLOUDFLARE_PROBE_URL ?? 'https://ainvtry.com/';
+  const getGeminiClient =
+    typeof options.getGeminiClient === 'function'
+      ? options.getGeminiClient
+      : options.geminiClient
+        ? () => options.geminiClient
+        : null;
+  const cbtTriageUpdater = typeof options.cbtTriageUpdater === 'function' ? options.cbtTriageUpdater : null;
+  const stitchDir = options.stitchDir ?? path.resolve(process.cwd(), '.stitch');
+  const githubRepo = options.githubRepo ?? env.GITHUB_REPOSITORY ?? 'RaymandooMoon/Ainventory';
+  const cloudflareProbeUrl = options.cloudflareProbeUrl ?? env.CLOUDFLARE_PROBE_URL ?? 'https://ainvtry.com/';
 
   /** @type {Map<string, any>} */
   const tenants = new Map();
+  /** @type {Map<string, any>} */
+  const packRecords = new Map();
+  /** @type {Map<string, number[]>} */
+  const briefRateLimits = new Map();
   let schemaReadyPromise = null;
 
   async function ensureDbSchema() {
@@ -332,6 +422,13 @@ export function createOfficePlatformRouter(options = {}) {
             acked_at TEXT,
             ack_result TEXT
           );
+          CREATE TABLE IF NOT EXISTS office_platform_packs (
+            tenant_id TEXT PRIMARY KEY,
+            pack_json TEXT NOT NULL,
+            api_key_hash TEXT,
+            read_token_hash TEXT,
+            updated_at TEXT NOT NULL
+          );
         `);
       })().catch((err) => {
         schemaReadyPromise = null;
@@ -341,20 +438,124 @@ export function createOfficePlatformRouter(options = {}) {
     await schemaReadyPromise;
   }
 
-  function createEmptyStore() {
+  async function getStoredPackRecord(tenantId) {
+    if (packRecords.has(tenantId)) return packRecords.get(tenantId);
+    if (db && typeof db.prepare === 'function') {
+      try {
+        await ensureDbSchema();
+        const row = await db
+          .prepare(
+            'SELECT tenant_id, pack_json, api_key_hash, read_token_hash, updated_at FROM office_platform_packs WHERE tenant_id = ?'
+          )
+          .get(tenantId);
+        if (row?.pack_json) {
+          const rec = {
+            tenantId: String(row.tenant_id),
+            pack: JSON.parse(String(row.pack_json)),
+            apiKeyHash: row.api_key_hash ? String(row.api_key_hash) : null,
+            readTokenHash: row.read_token_hash ? String(row.read_token_hash) : null,
+            updatedAtIso: String(row.updated_at || new Date().toISOString()),
+          };
+          packRecords.set(tenantId, rec);
+          return rec;
+        }
+      } catch {
+        // non-fatal DB pack lookup warning
+      }
+    } else if (dataDir) {
+      const file = path.join(dataDir, `pack-${tenantId}.json`);
+      if (fs.existsSync(file)) {
+        try {
+          const parsed = JSON.parse(fs.readFileSync(file, 'utf8'));
+          if (parsed?.pack) {
+            packRecords.set(tenantId, parsed);
+            return parsed;
+          }
+        } catch {
+          // ignore corrupt pack cache
+        }
+      }
+    }
+    return null;
+  }
+
+  async function saveStoredPackRecord(tenantId, { pack, apiKeyHash = null, readTokenHash = null }) {
+    const existing = await getStoredPackRecord(tenantId);
+    const nowIso = new Date().toISOString();
+    const rec = {
+      tenantId,
+      pack,
+      apiKeyHash: apiKeyHash !== undefined && apiKeyHash !== null ? apiKeyHash : existing?.apiKeyHash ?? null,
+      readTokenHash:
+        readTokenHash !== undefined && readTokenHash !== null ? readTokenHash : existing?.readTokenHash ?? null,
+      updatedAtIso: nowIso,
+    };
+    const packJson = JSON.stringify(pack);
+    packRecords.set(tenantId, rec);
+
+    if (db && typeof db.prepare === 'function') {
+      await ensureDbSchema();
+      const row = await db
+        .prepare('SELECT tenant_id FROM office_platform_packs WHERE tenant_id = ?')
+        .get(tenantId);
+      if (row) {
+        await db
+          .prepare(
+            'UPDATE office_platform_packs SET pack_json = ?, api_key_hash = ?, read_token_hash = ?, updated_at = ? WHERE tenant_id = ?'
+          )
+          .run(packJson, rec.apiKeyHash, rec.readTokenHash, nowIso, tenantId);
+      } else {
+        await db
+          .prepare(
+            'INSERT INTO office_platform_packs (tenant_id, pack_json, api_key_hash, read_token_hash, updated_at) VALUES (?, ?, ?, ?, ?)'
+          )
+          .run(tenantId, packJson, rec.apiKeyHash, rec.readTokenHash, nowIso);
+      }
+      return rec;
+    }
+
+    if (dataDir) {
+      try {
+        fs.mkdirSync(dataDir, { recursive: true });
+        fs.writeFileSync(path.join(dataDir, `pack-${tenantId}.json`), JSON.stringify(rec));
+      } catch {
+        // non-fatal disk write warning
+      }
+    }
+    return rec;
+  }
+
+  function resolveAgentMeta(pack, agentId) {
+    const fallbackMap = {
+      'exec-ceo': { name: 'Julian Vance (Anchor)', role: 'CEO' },
+      'exec-aro': { name: 'Claire Seo (Mirror)', role: 'ARO' },
+      'exec-cto': { name: 'Marcus Han (Forge)', role: 'CTO' },
+    };
+    const found = Array.isArray(pack?.agents) ? pack.agents.find((a) => a.id === agentId) : null;
+    if (found) {
+      const nick = found.nickname ? ` (${found.nickname})` : '';
+      return {
+        name: `${found.name}${nick}`,
+        role: found.roleBadge || found.role || 'AI',
+      };
+    }
+    return fallbackMap[agentId] || { name: agentId, role: 'AI Agent' };
+  }
+
+  function createEmptyStore(repoOverride = githubRepo, siteOverride = cloudflareProbeUrl) {
     return {
       events: [],
       approvals: [],
       commands: [],
       audit: [],
       roomControls: { curtainsClosed: null, lightsMode: null },
-      integrations: createDefaultIntegrations(githubRepo, cloudflareProbeUrl),
+      integrations: createDefaultIntegrations(repoOverride, siteOverride),
       subscribers: new Set(),
     };
   }
 
-  function mergeIntegrations(loaded) {
-    const base = createDefaultIntegrations(githubRepo, cloudflareProbeUrl);
+  function mergeIntegrations(loaded, repoOverride = githubRepo, siteOverride = cloudflareProbeUrl) {
+    const base = createDefaultIntegrations(repoOverride, siteOverride);
     if (loaded && typeof loaded === 'object') {
       for (const key of Object.keys(base)) {
         if (loaded[key] && typeof loaded[key] === 'object') {
@@ -369,7 +570,14 @@ export function createOfficePlatformRouter(options = {}) {
     let store = tenants.get(tenantId);
     if (store) return store;
 
-    store = createEmptyStore();
+    const packRec = await getStoredPackRecord(tenantId);
+    const tenantRepo =
+      packRec?.pack?.tenant?.githubRepo || (tenantId === 'invtry-hq' ? githubRepo : `${tenantId}/workspace`);
+    const tenantSite =
+      packRec?.pack?.tenant?.probeUrl ||
+      (tenantId === 'invtry-hq' ? cloudflareProbeUrl : `https://${tenantId}.example/`);
+
+    store = createEmptyStore(tenantRepo, tenantSite);
     if (db && typeof db.prepare === 'function') {
       try {
         await ensureDbSchema();
@@ -382,7 +590,7 @@ export function createOfficePlatformRouter(options = {}) {
           store.approvals = Array.isArray(loaded.approvals) ? loaded.approvals.slice(0, 40) : [];
           store.audit = Array.isArray(loaded.audit) ? loaded.audit.slice(0, 120) : [];
           if (loaded.roomControls) store.roomControls = loaded.roomControls;
-          store.integrations = mergeIntegrations(loaded.integrations);
+          store.integrations = mergeIntegrations(loaded.integrations, tenantRepo, tenantSite);
         }
         const cmdRows = await db
           .prepare(
@@ -409,6 +617,9 @@ export function createOfficePlatformRouter(options = {}) {
               note: String(r.note),
               approvalId: payload.approvalId ?? null,
               externalUrl: payload.externalUrl ?? null,
+              aiBrief: payload.aiBrief ?? null,
+              briefMode: payload.briefMode ?? null,
+              briefedAtIso: payload.briefedAtIso ?? null,
               status: String(r.status),
               createdAtIso: String(r.created_at),
               ackedAtIso: r.acked_at ? String(r.acked_at) : null,
@@ -429,7 +640,7 @@ export function createOfficePlatformRouter(options = {}) {
           store.commands = Array.isArray(loaded.commands) ? loaded.commands.slice(0, 40) : [];
           store.audit = Array.isArray(loaded.audit) ? loaded.audit.slice(0, 120) : [];
           if (loaded.roomControls) store.roomControls = loaded.roomControls;
-          store.integrations = mergeIntegrations(loaded.integrations);
+          store.integrations = mergeIntegrations(loaded.integrations, tenantRepo, tenantSite);
         } catch {
           // ignore corrupt disk cache
         }
@@ -473,13 +684,22 @@ export function createOfficePlatformRouter(options = {}) {
           const payloadJson = JSON.stringify({
             approvalId: changedCommand.approvalId ?? null,
             externalUrl: changedCommand.externalUrl ?? null,
+            aiBrief: changedCommand.aiBrief ?? null,
+            briefMode: changedCommand.briefMode ?? null,
+            briefedAtIso: changedCommand.briefedAtIso ?? null,
           });
           if (existingCmd) {
             await db
               .prepare(
-                'UPDATE office_platform_commands SET status = ?, acked_at = ?, ack_result = ? WHERE id = ?'
+                'UPDATE office_platform_commands SET payload_json = ?, status = ?, acked_at = ?, ack_result = ? WHERE id = ?'
               )
-              .run(changedCommand.status, changedCommand.ackedAtIso, changedCommand.ackResult, changedCommand.id);
+              .run(
+                payloadJson,
+                changedCommand.status,
+                changedCommand.ackedAtIso,
+                changedCommand.ackResult,
+                changedCommand.id
+              );
           } else {
             await db
               .prepare(
@@ -586,8 +806,10 @@ export function createOfficePlatformRouter(options = {}) {
       return true;
     }
 
+    const packRec = await getStoredPackRecord(tenantId);
     const tenantKey = tenantTokens[tenantId] || '';
-    const hasWriteGuard = Boolean(apiKey || hmacSecret || tenantKey);
+    const storedApiKeyHash = packRec?.apiKeyHash || '';
+    const hasWriteGuard = Boolean(apiKey || hmacSecret || tenantKey || storedApiKeyHash);
 
     // CISA Fail-Closed invariant: never leave production write endpoints unauthenticated!
     if (failClosedInProduction && !hasWriteGuard) {
@@ -600,10 +822,12 @@ export function createOfficePlatformRouter(options = {}) {
     }
 
     const providedKey = String(req.headers['x-office-api-key'] || '').trim();
-    if (tenantKey) {
-      const matchTenant = constantTimeEquals(providedKey, tenantKey);
+    let matchedStoredTenant = false;
+    if (tenantKey || storedApiKeyHash) {
+      const matchEnvTenant = tenantKey ? constantTimeEquals(providedKey, tenantKey) : false;
+      matchedStoredTenant = storedApiKeyHash ? constantTimeMatchesHash(providedKey, storedApiKeyHash) : false;
       const matchGlobal = apiKey ? constantTimeEquals(providedKey, apiKey) : false;
-      if (!matchTenant && !matchGlobal) {
+      if (!matchEnvTenant && !matchedStoredTenant && !matchGlobal) {
         res.status(401).json({ ok: false, error: 'Unauthorized: invalid tenant x-office-api-key' });
         return false;
       }
@@ -614,9 +838,11 @@ export function createOfficePlatformRouter(options = {}) {
 
     if (hmacSecret) {
       const sig = req.headers['x-office-signature'];
-      if (!verifyHmacSignature(req.rawBody || '', sig, hmacSecret)) {
-        res.status(401).json({ ok: false, error: 'Unauthorized: invalid HMAC-SHA256 x-office-signature' });
-        return false;
+      if (!matchedStoredTenant || (typeof sig === 'string' && sig.trim().length > 0)) {
+        if (!verifyHmacSignature(req.rawBody || '', sig, hmacSecret)) {
+          res.status(401).json({ ok: false, error: 'Unauthorized: invalid HMAC-SHA256 x-office-signature' });
+          return false;
+        }
       }
     }
 
@@ -624,8 +850,11 @@ export function createOfficePlatformRouter(options = {}) {
   }
 
   async function authorizeRead(req, res, tenantId) {
+    const packRec = await getStoredPackRecord(tenantId);
     const tenantKey = tenantTokens[tenantId] || '';
-    if (!readToken && !tenantKey) {
+    const storedReadHash = packRec?.readTokenHash || '';
+    const storedApiKeyHash = packRec?.apiKeyHash || '';
+    if (!readToken && !tenantKey && !storedReadHash) {
       return true;
     }
     if (await isVerifiedOperator(req)) {
@@ -638,9 +867,11 @@ export function createOfficePlatformRouter(options = {}) {
         ''
     ).trim();
 
-    if (tenantKey) {
+    if (tenantKey || storedReadHash) {
       // Strictly tenant-isolated: another tenant's token MUST fail!
-      if (constantTimeEquals(provided, tenantKey)) return true;
+      if (tenantKey && constantTimeEquals(provided, tenantKey)) return true;
+      if (storedReadHash && constantTimeMatchesHash(provided, storedReadHash)) return true;
+      if (storedApiKeyHash && constantTimeMatchesHash(provided, storedApiKeyHash)) return true;
       if (apiKey && constantTimeEquals(provided, apiKey)) return true;
       res.status(401).json({ ok: false, error: 'Unauthorized: tenant read token required' });
       return false;
@@ -714,16 +945,28 @@ export function createOfficePlatformRouter(options = {}) {
     let approval = null;
     if (action === 'APPROVAL_REQUEST' || body.requiresApproval === true) {
       const cb = typeof body.callbackUrl === 'string' ? body.callbackUrl.trim() : '';
+      const actionType = ['github_merge', 'github_workflow', 'cbt_approve', 'standard'].includes(
+        String(body.actionType || '').toLowerCase()
+      )
+        ? String(body.actionType).toLowerCase()
+        : 'standard';
+      const externalKey = typeof body.externalKey === 'string' ? sanitizeText(body.externalKey, 96) : null;
+      const meta = body.meta && typeof body.meta === 'object' ? body.meta : null;
       approval = {
         id: `apr_${crypto.randomUUID().slice(0, 10)}`,
         tenantId,
         agentId,
         sourceApp,
+        actionType,
+        externalKey,
+        meta,
         title,
         summary,
         externalUrl,
         callbackUrl: cb && isSafeOutboundCallbackUrl(cb) ? cb : null,
         status: 'pending',
+        executionStatus: null,
+        executionResult: null,
         createdAtIso: ev.createdAtIso,
         decidedAtIso: null,
         decisionNote: null,
@@ -759,6 +1002,9 @@ export function createOfficePlatformRouter(options = {}) {
       note,
       approvalId,
       externalUrl,
+      aiBrief: null,
+      briefMode: null,
+      briefedAtIso: null,
       status: 'pending',
       createdAtIso: new Date().toISOString(),
       ackedAtIso: null,
@@ -832,13 +1078,107 @@ export function createOfficePlatformRouter(options = {}) {
     res.json({
       ok: true,
       platform: 'spatial-ai-hq-platform',
-      version: '2.0.0',
-      protocols: ['webhook-v1', 'mcp-jsonrpc-2.0', 'sse-stream-v1', 'pull-command-bus-v1'],
+      version: '3.0.0',
+      protocols: [
+        'webhook-v1',
+        'mcp-jsonrpc-2.0',
+        'sse-stream-v1',
+        'pull-command-bus-v1',
+        'hybrid-gemini-brief-v1',
+        'two-step-executor-v1',
+      ],
       adapters: ['github', 'antigravity', 'stitch', 'gemini-browser', 'cloudflare', 'gcp'],
       persistence: db ? `db:${dbDialect}` : dataDir ? 'json-file' : 'memory',
       failClosedInProduction,
       activeTenants: tenants.size,
+      publishedPacks: packRecords.size,
       mcpToolsCount: MCP_TOOLS.length,
+    });
+  });
+
+  // 1b. Published White-Label Tenant Pack Retrieval (DB-backed)
+  router.get('/tenants/:tenantId/pack', async (req, res) => {
+    const tenantId = validateTenantParam(req, res);
+    if (!tenantId) return;
+    if (!(await authorizeRead(req, res, tenantId))) return;
+    const rec = await getStoredPackRecord(tenantId);
+    if (!rec) {
+      res.status(404).json({ ok: false, error: 'Published tenant pack not found' });
+      return;
+    }
+    res.setHeader('Cache-Control', 'no-store');
+    res.json({
+      ok: true,
+      tenantId,
+      pack: rec.pack,
+      updatedAtIso: rec.updatedAtIso,
+      hasTenantKeys: Boolean(rec.apiKeyHash || rec.readTokenHash),
+    });
+  });
+
+  // 1c. 1-Click White-Label Tenant Pack Publish (+ Optional Per-Tenant API Key Issuance)
+  router.post('/tenants/:tenantId/pack', async (req, res) => {
+    const tenantId = validateTenantParam(req, res);
+    if (!tenantId) return;
+    if (!(await authorizeWrite(req, res, tenantId))) return;
+    const body = req.body || {};
+    const manifest = body.pack && typeof body.pack === 'object' ? body.pack : body;
+    const verdict = validatePackManifestPayload(manifest, tenantId);
+    if (!verdict.ok) {
+      res.status(400).json({ ok: false, error: verdict.error });
+      return;
+    }
+
+    let issuedCredentials = null;
+    let apiKeyHash = null;
+    let readTokenHash = null;
+    if (body.issueTenantCredentials === true) {
+      const nextApiKey = `off_live_${crypto.randomBytes(20).toString('hex')}`;
+      const nextReadToken = `off_read_${crypto.randomBytes(16).toString('hex')}`;
+      apiKeyHash = sha256Hex(nextApiKey);
+      readTokenHash = sha256Hex(nextReadToken);
+      issuedCredentials = {
+        apiKey: nextApiKey,
+        readToken: nextReadToken,
+      };
+    }
+
+    const saved = await saveStoredPackRecord(tenantId, {
+      pack: manifest,
+      apiKeyHash,
+      readTokenHash,
+    });
+
+    // Refresh tenant store integrations metadata if tenant has custom repo/probeUrl
+    const store = await getTenantStore(tenantId);
+    if (manifest.tenant?.githubRepo) {
+      store.integrations.github = {
+        ...store.integrations.github,
+        summary: `${manifest.tenant.githubRepo} 연동 준비`,
+        externalUrl: `https://github.com/${manifest.tenant.githubRepo}`,
+      };
+    }
+    if (manifest.tenant?.probeUrl) {
+      store.integrations.cloudflare = {
+        ...store.integrations.cloudflare,
+        externalUrl: manifest.tenant.probeUrl,
+      };
+    }
+    appendAudit(
+      store,
+      'office-studio',
+      'PACK_PUBLISHED',
+      `${manifest.tenant.brandName} (${manifest.agents.length}명) 라이브 발행`
+    );
+    await persistTenant(tenantId, store);
+
+    res.status(201).json({
+      ok: true,
+      tenantId,
+      packId: manifest.packId,
+      updatedAtIso: saved.updatedAtIso,
+      sharePath: `/dev-slice/?tenant=${encodeURIComponent(tenantId)}`,
+      issuedCredentials,
     });
   });
 
@@ -854,7 +1194,7 @@ export function createOfficePlatformRouter(options = {}) {
       tenantId,
       roomControls: store.roomControls,
       events: store.events.slice(0, 25),
-      approvals: store.approvals.slice(0, 15),
+      approvals: store.approvals.slice(0, 25),
       commands: store.commands.slice(0, 20),
       integrations: store.integrations,
       audit: store.audit.slice(0, 30),
@@ -1003,6 +1343,58 @@ export function createOfficePlatformRouter(options = {}) {
       if (store.events.length > 60) store.events.length = 60;
       broadcastSse(store, 'office_event', ev);
       appendAudit(store, 'human-owner', 'DIRECT_COMMAND', `${agentId}: ${ev.title}`);
+
+      // Track 2 (Hybrid): Immediate server-side Gemini first-pass persona briefing grounded in live 6-system telemetry
+      const packRec = await getStoredPackRecord(tenantId);
+      const persona = resolveAgentMeta(packRec?.pack, agentId);
+      const runBriefTask = async () => {
+        try {
+          const geminiClient = getGeminiClient ? getGeminiClient() : null;
+          const brief = await generateExecutiveQuickBrief({
+            geminiClient,
+            tenantId,
+            brandName: packRec?.pack?.tenant?.brandName || 'iNVTRY',
+            agentId,
+            agentName: persona.name,
+            agentRole: persona.role,
+            directive: directiveText,
+            integrations: store.integrations,
+            recentEvents: store.events.slice(0, 5),
+            rateLimitState: briefRateLimits,
+          });
+          if (brief?.ok && brief.text) {
+            queuedCommand.aiBrief = brief.text;
+            queuedCommand.briefMode = brief.mode || 'gemini-live';
+            queuedCommand.briefedAtIso = new Date().toISOString();
+            const briefEv = {
+              id: `evt_${crypto.randomUUID().slice(0, 10)}`,
+              tenantId,
+              agentId,
+              action: 'WORKING',
+              sourceApp: 'gemini-brief',
+              title: brief.text,
+              summary: `1차 브리핑 (${queuedCommand.briefMode}) · 명령 ${queuedCommand.id}`,
+              externalUrl: queuedCommand.externalUrl,
+              workIntensity: 90,
+              deskProps: { notebook: true, tablet: true },
+              createdAtIso: queuedCommand.briefedAtIso,
+            };
+            store.events.unshift(briefEv);
+            if (store.events.length > 60) store.events.length = 60;
+            broadcastSse(store, 'command_update', queuedCommand);
+            broadcastSse(store, 'office_event', briefEv);
+            await persistTenant(tenantId, store, queuedCommand);
+          }
+        } catch {
+          // Strictly fail-open: Pull queue remains unaffected
+        }
+      };
+
+      if (body.awaitBrief === true) {
+        await runBriefTask();
+      } else {
+        void runBriefTask();
+      }
     }
 
     // Optional SSRF-safe signed outbound webhook dispatch back to public HTTPS AI runtime
@@ -1029,6 +1421,7 @@ export function createOfficePlatformRouter(options = {}) {
           } else {
             await fetch(callbackTarget, {
               method: 'POST',
+              redirect: 'manual',
               headers: {
                 'Content-Type': 'application/json',
                 ...(sig ? { 'X-Office-Signature-256': sig } : {}),
@@ -1046,6 +1439,195 @@ export function createOfficePlatformRouter(options = {}) {
 
     await persistTenant(tenantId, store, queuedCommand);
     res.json({ ok: true, approval: updatedApproval, command: queuedCommand, outboundDispatch });
+  });
+
+  // 5a. 2-Step Confirmed Real Production Action Executor (GitHub PR Merge / Actions Dispatch / CBT Triage)
+  router.post('/tenants/:tenantId/approvals/:approvalId/execute', async (req, res) => {
+    const tenantId = validateTenantParam(req, res);
+    if (!tenantId) return;
+    if (!(await authorizeWrite(req, res, tenantId))) return;
+
+    const body = req.body || {};
+    if (body.confirm !== true) {
+      res.status(400).json({
+        ok: false,
+        code: 'CONFIRMATION_REQUIRED',
+        error: '2단계 안전 확인(confirm: true)이 필요합니다.',
+      });
+      return;
+    }
+
+    const store = await getTenantStore(tenantId);
+    const approvalId = sanitizeText(req.params.approvalId || '', 64);
+    const item = store.approvals.find((a) => a.id === approvalId);
+    if (!item) {
+      res.status(404).json({ ok: false, error: 'Approval item not found' });
+      return;
+    }
+    if (item.status === 'rejected') {
+      res.status(409).json({
+        ok: false,
+        code: 'ALREADY_REJECTED',
+        error: '이미 반려된 결재 항목은 실행할 수 없습니다.',
+        approval: item,
+      });
+      return;
+    }
+    if (item.executionStatus === 'executed') {
+      res.status(409).json({
+        ok: false,
+        code: 'ALREADY_EXECUTED',
+        error: '이미 실행 완료된 결재 항목입니다.',
+        approval: item,
+      });
+      return;
+    }
+    if (item.executionStatus === 'executing') {
+      res.status(409).json({
+        ok: false,
+        code: 'EXECUTION_IN_PROGRESS',
+        error: '동일 결재 항목이 이미 실행 중입니다.',
+        approval: item,
+      });
+      return;
+    }
+
+    // Synchronous in-flight lock before async external execution to prevent concurrent double-execution
+    item.executionStatus = 'executing';
+    const actionType = String(body.actionType || item.actionType || 'standard').toLowerCase();
+    let execResult;
+    try {
+      execResult = await executeApprovedAction({
+        approval: item,
+        actionType,
+        payload: body.payload && typeof body.payload === 'object' ? body.payload : body,
+        db,
+        env,
+        fetchImpl: fetchImpl || fetch,
+        cbtTriageUpdater,
+      });
+    } catch (err) {
+      item.executionStatus = 'failed';
+      execResult = { ok: false, code: 'EXECUTION_UNEXPECTED_ERROR', error: String(err?.message || 'Execution failed') };
+    }
+
+    const nowIso = new Date().toISOString();
+    item.executionResult = execResult;
+    if (execResult.ok) {
+      item.status = 'approved';
+      item.executionStatus = 'executed';
+      item.decidedAtIso = nowIso;
+      item.decisionNote = sanitizeText(execResult.summary || body.note || '2단계 승인 실행 완료', 200);
+
+      const ev = {
+        id: `evt_${crypto.randomUUID().slice(0, 10)}`,
+        tenantId,
+        agentId: item.agentId || 'exec-cto',
+        action: 'COMPLETE',
+        sourceApp: actionType.startsWith('github') ? 'github' : item.sourceApp || 'human-command',
+        title: item.decisionNote,
+        summary: `2단계 실행 완료 (${actionType})`,
+        externalUrl: execResult.externalUrl || item.externalUrl || null,
+        workIntensity: 84,
+        deskProps: { documents: false, notebook: true },
+        createdAtIso: nowIso,
+      };
+      store.events.unshift(ev);
+      if (store.events.length > 60) store.events.length = 60;
+      broadcastSse(store, 'approval_update', item);
+      broadcastSse(store, 'office_event', ev);
+      appendAudit(store, 'human-owner', `EXECUTE_${actionType.toUpperCase()}_OK`, item.decisionNote);
+      await persistTenant(tenantId, store);
+      res.json({ ok: true, approval: item, execution: execResult });
+      return;
+    }
+
+    item.executionStatus = 'failed';
+    appendAudit(
+      store,
+      'human-owner',
+      `EXECUTE_${actionType.toUpperCase()}_FAIL`,
+      `${execResult.code || 'ERROR'}: ${execResult.error || '실행 실패'}`
+    );
+    broadcastSse(store, 'approval_update', item);
+    await persistTenant(tenantId, store);
+    res.status(422).json({
+      ok: false,
+      code: execResult.code || 'EXECUTION_FAILED',
+      error: execResult.error || '실행에 실패했습니다.',
+      manualUrl: execResult.manualUrl || item.externalUrl || null,
+      approval: item,
+      execution: execResult,
+    });
+  });
+
+  // 5a-2. Sync Live Open GitHub PRs & Pending CBT Feedback Reports into Approval Inbox (Idempotent)
+  router.post('/tenants/:tenantId/sync-live-approvals', async (req, res) => {
+    const tenantId = validateTenantParam(req, res);
+    if (!tenantId) return;
+    if (!(await authorizeWrite(req, res, tenantId))) return;
+
+    const store = await getTenantStore(tenantId);
+    const packRec = await getStoredPackRecord(tenantId);
+    const reqRepo = typeof req.body?.githubRepo === 'string' ? req.body.githubRepo.trim() : '';
+    const resolvedRepo =
+      (REPO_SLUG_RE.test(reqRepo) && reqRepo) ||
+      packRec?.pack?.tenant?.githubRepo ||
+      (tenantId === 'invtry-hq' ? githubRepo : '');
+    const includeCbt = tenantId === 'invtry-hq' && req.body?.includeCbt !== false;
+
+    const candidates = await collectLiveApprovalCandidates({
+      db,
+      env,
+      fetchImpl,
+      githubRepo: resolvedRepo,
+      includeCbt,
+    });
+
+    const existingKeys = new Set(store.approvals.map((a) => a.externalKey).filter(Boolean));
+    const added = [];
+    for (const c of candidates) {
+      if (c.externalKey && existingKeys.has(c.externalKey)) continue;
+      const nowIso = new Date().toISOString();
+      const item = {
+        id: `apr_${crypto.randomUUID().slice(0, 10)}`,
+        tenantId,
+        agentId: c.agentId || 'exec-aro',
+        sourceApp: c.sourceApp || 'github',
+        actionType: c.actionType || 'standard',
+        externalKey: c.externalKey || null,
+        meta: c.meta || null,
+        title: c.title,
+        summary: c.summary || '',
+        externalUrl: c.externalUrl || null,
+        callbackUrl: null,
+        status: 'pending',
+        executionStatus: null,
+        executionResult: null,
+        createdAtIso: nowIso,
+        decidedAtIso: null,
+        decisionNote: null,
+      };
+      store.approvals.unshift(item);
+      existingKeys.add(c.externalKey);
+      added.push(item);
+      broadcastSse(store, 'approval_update', item);
+    }
+
+    if (store.approvals.length > 40) store.approvals.length = 40;
+    if (added.length > 0) {
+      appendAudit(store, 'live-sync', 'SYNC_APPROVALS', `실데이터 결재 항목 ${added.length}건 동기화 (${resolvedRepo || tenantId})`);
+      await persistTenant(tenantId, store);
+    }
+
+    res.json({
+      ok: true,
+      tenantId,
+      addedCount: added.length,
+      totalScanned: candidates.length,
+      added,
+      approvals: store.approvals.slice(0, 25),
+    });
   });
 
   // 5b. Pull Command Queue Polling (for firewalled local Antigravity / Claude Code / Cursor)
@@ -1305,27 +1887,71 @@ export function createOfficePlatformRouter(options = {}) {
     });
   });
 
-  // 11. Real-Time Live Infrastructure Probe (GCP Runtime + GitHub PR/CI + Cloudflare Edge TTFB)
+  // 11. Real-Time 6/6 Live Infrastructure Probe (Tenant-Isolated Repo/Domain + Stitch + Gemini Browser)
   router.post('/tenants/:tenantId/telemetry/live-probe', async (req, res) => {
     const tenantId = validateTenantParam(req, res);
     if (!tenantId) return;
     if (!(await authorizeRead(req, res, tenantId))) return;
 
     const store = await getTenantStore(tenantId);
+    const packRec = await getStoredPackRecord(tenantId);
+    const reqRepo = typeof req.body?.githubRepo === 'string' ? req.body.githubRepo.trim() : '';
+    const reqProbeUrl = typeof req.body?.probeUrl === 'string' ? req.body.probeUrl.trim() : '';
+    const reqBrowserUrl = typeof req.body?.browserProbeUrl === 'string' ? req.body.browserProbeUrl.trim() : '';
+
+    if (reqProbeUrl && !isSafeOutboundCallbackUrl(reqProbeUrl)) {
+      res.status(400).json({
+        ok: false,
+        code: 'SSRF_BLOCKED_UNSAFE_URL',
+        error: '허용되지 않는 내부/메타데이터 probeUrl입니다.',
+      });
+      return;
+    }
+    if (reqBrowserUrl && !isSafeOutboundCallbackUrl(reqBrowserUrl)) {
+      res.status(400).json({
+        ok: false,
+        code: 'SSRF_BLOCKED_UNSAFE_URL',
+        error: '허용되지 않는 내부/메타데이터 browserProbeUrl입니다.',
+      });
+      return;
+    }
+
+    const resolvedRepo =
+      (REPO_SLUG_RE.test(reqRepo) && reqRepo) ||
+      packRec?.pack?.tenant?.githubRepo ||
+      (tenantId === 'invtry-hq' ? githubRepo : `${tenantId}/workspace`);
+    const resolvedProbeUrl =
+      reqProbeUrl ||
+      (packRec?.pack?.tenant?.probeUrl && isSafeOutboundCallbackUrl(packRec.pack.tenant.probeUrl)
+        ? packRec.pack.tenant.probeUrl
+        : '') ||
+      (tenantId === 'invtry-hq' ? cloudflareProbeUrl : '');
+    const resolvedBrowserUrl = reqBrowserUrl || '';
+
     const updates = await runLiveInfrastructureProbe({
       fetchImpl,
-      githubRepo,
-      cloudflareProbeUrl,
+      env,
+      tenantId,
+      githubRepo: resolvedRepo,
+      cloudflareProbeUrl: resolvedProbeUrl,
+      browserProbeUrl: resolvedBrowserUrl,
+      stitchDir,
       dbDialect,
       connectedViewers: store.subscribers.size,
       pendingApprovals: store.approvals.filter((a) => a.status === 'pending').length,
       pendingCommands: store.commands.filter((c) => c.status === 'pending').length,
+      existingIntegrations: store.integrations,
     });
 
     for (const patch of Object.values(updates)) {
       updateIntegration(store, patch);
     }
-    appendAudit(store, 'live-probe', 'INFRA_PROBE', `GCP · GitHub · Cloudflare 실시간 상태 점검 완료`);
+    appendAudit(
+      store,
+      'live-probe',
+      'INFRA_PROBE',
+      `6대 커넥터 실시간 상태 점검 완료 (${resolvedRepo || tenantId})`
+    );
     await persistTenant(tenantId, store);
 
     res.json({

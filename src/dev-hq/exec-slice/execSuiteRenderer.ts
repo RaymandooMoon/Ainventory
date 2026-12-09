@@ -25,14 +25,15 @@ import {
   BOARDROOM_OBSTACLE_POLYS,
   BOARDROOM_OLED_PATCH_UV,
   BOARDROOM_OLED_SCREEN_QUAD,
-  BOARDROOM_SEATS,
   BOARDROOM_TABLE_LAPTOP_UVS,
   BOARDROOM_TABLE_OCCLUSION_DEPTH_V,
   BOARDROOM_WINDOW_GLASS_POLY,
   buildBoardroomWalkmaskGrid,
+  resolveBoardroomSeat,
   type RoomId,
 } from './boardroomSceneData.ts';
 import {
+  createAgentFromBlueprint,
   createInitialExecutiveAgents,
   dispatchExecutiveAction,
   recallAllToExecSuite,
@@ -63,15 +64,19 @@ import {
   EXEC_SUITE_H,
   EXEC_SUITE_W,
   EXEC_TRIUMVIRATE_BLUEPRINTS,
+  isFixedDeskId,
   SUITE_DOORWAY_CORRIDOR_POLY,
   SUITE_INTERIOR_FLOOR_POLY,
   SUITE_OBSTACLE_POLYS,
   SUITE_WINDOW_GLASS_POLY,
+  type AgentSlotType,
   type DeskId,
   type DeskPropId,
   type DeskPropState,
   type DeskVisualState,
+  type ExecActorBlueprint,
   type ExecId,
+  type FixedDeskId,
   type UVPoint,
   type UVRect,
 } from './execSuiteSceneData.ts';
@@ -110,6 +115,9 @@ export interface ExecLiveActorState {
   readonly seatedInBoardroom: boolean;
   readonly name: string;
   readonly nickname: string;
+  readonly roleBadge: string;
+  readonly slotType: AgentSlotType;
+  readonly hasFixedDesk: boolean;
   readonly roleKo: string;
   readonly laptopModelKo: string;
   readonly hasDualMonitor: boolean;
@@ -170,6 +178,7 @@ export interface ExecSuiteController {
   applyOfficePack: (pack: OfficePackManifest) => void;
   setOledTelemetry: (telemetry: OledWarRoomTelemetry) => void;
   playSoundCue: (cue: OfficeSoundCue) => void;
+  triggerRelayBriefing: (headline: string, sourceApp?: string) => void;
   focusPreset: (preset: SliceCameraPreset) => void;
   triggerAppEvent: (kind: SliceAppEventKind) => void;
   handlePlatformBridgeEvent: (ev: PlatformBridgeVisualEvent) => void;
@@ -334,16 +343,9 @@ export function mountExecSuiteSlice(
     integrations: {},
   };
 
-  const actorExternalUrlByExec: Record<ExecId, string | null> = {
-    'exec-ceo': null,
-    'exec-aro': null,
-    'exec-cto': null,
-  };
-  const actorSourceAppByExec: Record<ExecId, string | null> = {
-    'exec-ceo': null,
-    'exec-aro': null,
-    'exec-cto': null,
-  };
+  const actorExternalUrlByExec = new Map<string, string | null>();
+  const actorSourceAppByExec = new Map<string, string | null>();
+  const relayTimers: ReturnType<typeof setTimeout>[] = [];
 
   const logs: AutonomousDecisionLog[] = [
     {
@@ -492,7 +494,7 @@ export function mountExecSuiteSlice(
         documents: loadImg(`${bpRoot}/props/prop-cto-documents.webp`),
         headphones: loadImg(`${bpRoot}/props/prop-cto-headphones.webp`),
       },
-    } as Record<DeskId, Record<DeskPropId, HTMLImageElement>>,
+    } as Record<FixedDeskId, Record<DeskPropId, HTMLImageElement>>,
   };
 
   const boardroomAssets = {
@@ -544,16 +546,49 @@ export function mountExecSuiteSlice(
   }
 
   const agents: SimExecutiveAgent[] = createInitialExecutiveAgents(20261209);
-  const screenPowerByExec: Record<ExecId, number> = {
-    'exec-ceo': 1,
-    'exec-aro': 1,
-    'exec-cto': 1,
-  };
-  const propAlphasByExec: Record<ExecId, Record<DeskPropId, number>> = {
-    'exec-ceo': { coffee: 0, notebook: 1, tablet: 0, documents: 1, headphones: 0 },
-    'exec-aro': { coffee: 0, notebook: 0, tablet: 1, documents: 0, headphones: 0 },
-    'exec-cto': { coffee: 1, notebook: 1, tablet: 0, documents: 0, headphones: 1 },
-  };
+  const screenPowerByExec = new Map<string, number>();
+  const propAlphasByExec = new Map<string, Record<DeskPropId, number>>();
+
+  function ensureAgentRenderState(ag: SimExecutiveAgent) {
+    if (!screenPowerByExec.has(ag.bp.id)) {
+      screenPowerByExec.set(ag.bp.id, isFixedDeskId(ag.bp.deskId) ? 1 : 0);
+    }
+    if (!propAlphasByExec.has(ag.bp.id)) {
+      propAlphasByExec.set(ag.bp.id, {
+        coffee: ag.deskProps.coffee ? 1 : 0,
+        notebook: ag.deskProps.notebook ? 1 : 0,
+        tablet: ag.deskProps.tablet ? 1 : 0,
+        documents: ag.deskProps.documents ? 1 : 0,
+        headphones: ag.deskProps.headphones ? 1 : 0,
+      });
+    }
+  }
+
+  for (const ag of agents) {
+    ensureAgentRenderState(ag);
+  }
+
+  function getScreenPower(id: string): number {
+    return screenPowerByExec.get(id) ?? 0;
+  }
+
+  function getPropAlphas(id: string): Record<DeskPropId, number> {
+    let map = propAlphasByExec.get(id);
+    if (!map) {
+      map = { coffee: 0, notebook: 0, tablet: 0, documents: 0, headphones: 0 };
+      propAlphasByExec.set(id, map);
+    }
+    return map;
+  }
+
+  function resolveRoleBadge(bp: ExecActorBlueprint): string {
+    if (bp.roleBadge && bp.roleBadge.trim()) return bp.roleBadge.trim().slice(0, 8).toUpperCase();
+    if (bp.id === 'exec-ceo') return 'CEO';
+    if (bp.id === 'exec-aro') return 'ARO';
+    if (bp.id === 'exec-cto') return 'CTO';
+    return 'AI';
+  }
+
   const doorOpenAlpha: Record<RoomId, number> = {
     'exec-suite': 0,
     'boardroom-suite': 0,
@@ -563,6 +598,7 @@ export function mountExecSuiteSlice(
     'boardroom-suite': false,
   };
   let lastSnapshotTs = 0;
+  let lastAppliedPackSignature = '';
 
   function swapImgIfChanged(target: HTMLImageElement, nextUrl?: string): HTMLImageElement {
     if (!nextUrl || target.getAttribute('data-src') === nextUrl) return target;
@@ -571,7 +607,27 @@ export function mountExecSuiteSlice(
     return im;
   }
 
+  function toValidSpriteKey(raw: string): 'anchor' | 'mirror' | 'forge' {
+    if (raw === 'mirror' || raw === 'forge' || raw === 'anchor') return raw;
+    return 'anchor';
+  }
+
   function applyPackInternal(nextPack: OfficePackManifest) {
+    const sig = [
+      nextPack.packId,
+      nextPack.updatedAtIso,
+      nextPack.tenant.tenantId,
+      nextPack.tenant.brandName,
+      nextPack.tenant.customWallLogoText || '',
+      nextPack.agents
+        .map((a) => `${a.id}:${a.name}:${a.nickname}:${a.roleBadge || ''}:${a.slotType || ''}:${a.seatUV.u.toFixed(3)}`)
+        .join(','),
+    ].join('|');
+    if (sig === lastAppliedPackSignature) {
+      return;
+    }
+    lastAppliedPackSignature = sig;
+
     activePack = nextPack;
     oledTelemetry = {
       ...oledTelemetry,
@@ -615,49 +671,68 @@ export function mountExecSuiteSlice(
       }
     }
 
-    // 2. Bind dynamic agent profiles & studio-calibrated pins (`seatUV`, `standUV`, `visitUV`, `heightRatio`)
-    for (const ag of agents) {
-      const pSpec = nextPack.agents.find((a) => a.id === ag.bp.id || a.deskId === ag.bp.deskId);
-      if (!pSpec) continue;
-      const mutableBp = ag.bp as {
-        name: string;
-        nickname: string;
-        roleKo: string;
-        roleEn: string;
-        laptopModelKo: string;
-        hasDualMonitor: boolean;
-        portraitSrc: string;
-        seatUV: UVPoint;
-        standUV: UVPoint;
-        visitUV: UVPoint;
-        heightRatio: number;
-        defaultStatusKo: string;
-      };
-      mutableBp.name = pSpec.name;
-      mutableBp.nickname = pSpec.nickname;
-      mutableBp.roleKo = pSpec.roleKo;
-      mutableBp.roleEn = pSpec.roleEn;
-      mutableBp.laptopModelKo = pSpec.laptopModelKo;
-      mutableBp.hasDualMonitor = pSpec.hasDualMonitor;
-      mutableBp.portraitSrc = pSpec.portraitSrc;
-      mutableBp.seatUV = { ...pSpec.seatUV };
-      mutableBp.standUV = { ...pSpec.standUV };
-      mutableBp.visitUV = { ...pSpec.visitUV };
-      mutableBp.heightRatio = pSpec.heightRatio;
-      mutableBp.defaultStatusKo = pSpec.defaultStatusKo;
+    // 2. Dynamically reconcile 1..6 agents (preserving verified 0px-drift 1..3 seats + adding/removing 4..6 slots!)
+    const desiredPackAgents = nextPack.agents.slice(0, 6);
+    const nextAgents: SimExecutiveAgent[] = [];
 
-      if (ag.roomId === 'exec-suite' && ag.activity === 'SEATED') {
-        ag.u = pSpec.seatUV.u;
-        ag.v = pSpec.seatUV.v;
-        if (!actorSourceAppByExec[ag.bp.id]) {
-          ag.statusKo = pSpec.defaultStatusKo;
+    desiredPackAgents.forEach((pSpec, idx) => {
+      const existing = agents.find((a) => a.bp.id === pSpec.id);
+      const safeDeskId: DeskId = isFixedDeskId(pSpec.deskId) ? pSpec.deskId : 'none';
+      const safeSlotType: AgentSlotType =
+        pSpec.slotType ?? (isFixedDeskId(safeDeskId) ? 'exec-desk' : 'boardroom-seat');
+      const nextBp: ExecActorBlueprint = {
+        id: pSpec.id,
+        deskId: safeDeskId,
+        spriteKey: toValidSpriteKey(pSpec.spriteKey),
+        name: pSpec.name,
+        nickname: pSpec.nickname,
+        roleBadge: pSpec.roleBadge,
+        slotType: safeSlotType,
+        roleKo: pSpec.roleKo,
+        roleEn: pSpec.roleEn,
+        laptopModelKo: pSpec.laptopModelKo,
+        hasDualMonitor: pSpec.hasDualMonitor,
+        portraitSrc: pSpec.portraitSrc,
+        seatUV: { ...pSpec.seatUV },
+        standUV: { ...pSpec.standUV },
+        visitUV: { ...pSpec.visitUV },
+        heightRatio: pSpec.heightRatio,
+        defaultStatusKo: pSpec.defaultStatusKo,
+      };
+
+      if (existing) {
+        existing.slotIndex = idx;
+        Object.assign(existing.bp, nextBp);
+        if (existing.roomId === 'exec-suite' && existing.activity === 'SEATED' && safeSlotType === 'exec-desk') {
+          existing.u = pSpec.seatUV.u;
+          existing.v = pSpec.seatUV.v;
+          if (!actorSourceAppByExec.get(existing.bp.id)) {
+            existing.statusKo = pSpec.defaultStatusKo;
+          }
         }
+        ensureAgentRenderState(existing);
+        nextAgents.push(existing);
+      } else {
+        const spawned = createAgentFromBlueprint(nextBp, idx);
+        ensureAgentRenderState(spawned);
+        nextAgents.push(spawned);
       }
+    });
+
+    agents.length = 0;
+    agents.push(...nextAgents);
+
+    if (selectedId && !agents.some((a) => a.bp.id === selectedId)) {
+      selectedId = null;
+      options.onSelectActor?.(null);
+    }
+    if (followActorId && !agents.some((a) => a.bp.id === followActorId)) {
+      followActorId = null;
     }
 
     pushLog(
       nextPack.tenant.brandName,
-      `화이트라벨 팩 [${nextPack.packId}] 캔버스 · 보행마스크 · 좌석 핀 실시간 바인딩 완료`
+      `화이트라벨 팩 [${nextPack.packId}] (${agents.length}명) 실시간 바인딩 완료`
     );
     options.onSnapshot?.(buildSnapshot());
   }
@@ -693,17 +768,20 @@ export function mountExecSuiteSlice(
       seatedInBoardroom: a.seatedInBoardroom,
       name: a.bp.name,
       nickname: a.bp.nickname,
+      roleBadge: resolveRoleBadge(a.bp),
+      slotType: a.bp.slotType ?? (isFixedDeskId(a.bp.deskId) ? 'exec-desk' : 'boardroom-seat'),
+      hasFixedDesk: isFixedDeskId(a.bp.deskId),
       roleKo: a.bp.roleKo,
       laptopModelKo: a.bp.laptopModelKo,
       hasDualMonitor: a.bp.hasDualMonitor,
       portraitSrc: a.bp.portraitSrc,
       statusKo: a.statusKo,
-      latestExternalUrl: actorExternalUrlByExec[a.bp.id],
-      latestSourceApp: actorSourceAppByExec[a.bp.id],
+      latestExternalUrl: actorExternalUrlByExec.get(a.bp.id) ?? null,
+      latestSourceApp: actorSourceAppByExec.get(a.bp.id) ?? null,
       activity: a.activity,
       deskState: a.deskState,
       deskProps: { ...a.deskProps },
-      screenPoweredOn: screenPowerByExec[a.bp.id] > 0.35,
+      screenPoweredOn: getScreenPower(a.bp.id) > 0.35,
       carryingLaptop: a.carryingLaptop,
       carryingCoffee: a.carryingCoffee,
       hasCoffeeOnDesk: a.deskProps.coffee,
@@ -768,7 +846,8 @@ export function mountExecSuiteSlice(
     const clickV = (cy - rect.oy) / rect.drawH;
     const interactiveProps: readonly DeskPropId[] = ['documents', 'tablet'];
     for (const ag of agents) {
-      const pMap = propAlphasByExec[ag.bp.id];
+      if (!isFixedDeskId(ag.bp.deskId)) continue;
+      const pMap = getPropAlphas(ag.bp.id);
       const rects = EXEC_DESK_PROP_RECTS[ag.bp.deskId];
       for (const pid of interactiveProps) {
         if (pMap[pid] < 0.45) continue;
@@ -995,15 +1074,20 @@ export function mountExecSuiteSlice(
     // 1:1 synchronized per-executive screen power & smooth per-item modular desk prop fades
     for (const ag of agents) {
       const targetPower =
-        ag.roomId === 'exec-suite' && ag.activity === 'SEATED' && ag.deskState !== 'nolaptop' ? 1 : 0;
-      const curPower = screenPowerByExec[ag.bp.id];
+        isFixedDeskId(ag.bp.deskId) &&
+        ag.roomId === 'exec-suite' &&
+        ag.activity === 'SEATED' &&
+        ag.deskState !== 'nolaptop'
+          ? 1
+          : 0;
+      const curPower = getScreenPower(ag.bp.id);
       const rate = targetPower > curPower ? 6.5 : 8.0;
       let nextPower = curPower + (targetPower - curPower) * Math.min(1, dt * rate);
       if (nextPower < 0.005) nextPower = 0;
       if (nextPower > 0.995) nextPower = 1;
-      screenPowerByExec[ag.bp.id] = nextPower;
+      screenPowerByExec.set(ag.bp.id, nextPower);
 
-      const pMap = propAlphasByExec[ag.bp.id];
+      const pMap = getPropAlphas(ag.bp.id);
       for (const pid of DESK_PROP_IDS) {
         const tgt = ag.deskProps[pid] ? 1 : 0;
         let nextA = pMap[pid] + (tgt - pMap[pid]) * Math.min(1, dt * 5.8);
@@ -1166,8 +1250,9 @@ export function mountExecSuiteSlice(
   }
 
   function renderDeskScreenAndSteamForAgent(ag: SimExecutiveAgent, rect: StageRect, now: number) {
-    const did: DeskId = ag.bp.deskId;
-    const power = screenPowerByExec[ag.bp.id];
+    if (!isFixedDeskId(ag.bp.deskId)) return;
+    const did: FixedDeskId = ag.bp.deskId;
+    const power = getScreenPower(ag.bp.id);
 
     // 1. Pixel-locked 0px-drift illuminated screens strictly synchronized to seated work state!
     //    When executive stands up or leaves desk -> power drops to 0 -> clean matte-black OFF glass!
@@ -1203,7 +1288,7 @@ export function mountExecSuiteSlice(
 
     // 2. Render all 5 independent live modular desk props (coffee, notebook, tablet, documents, headphones)
     //    Works seamlessly in BOTH Noir & Daylight White AND even while laptop is carried away (`nolaptop`)!
-    const pAlphas = propAlphasByExec[ag.bp.id];
+    const pAlphas = getPropAlphas(ag.bp.id);
     const deskPropImgs = execAssets.modularProps[did];
     const deskPropRects = EXEC_DESK_PROP_RECTS[did];
     for (const pid of DESK_PROP_IDS) {
@@ -1448,7 +1533,8 @@ export function mountExecSuiteSlice(
     // Layer 0.5 (`exec-suite` only): `nolaptop` empty-mat swap when carried out + individual warm desk lamps!
     if (!isBoardroom) {
       for (const ag of agents) {
-        const did: DeskId = ag.bp.deskId;
+        if (!isFixedDeskId(ag.bp.deskId)) continue;
+        const did: FixedDeskId = ag.bp.deskId;
         const dRect = EXEC_DESK_PATCH_UVS[did];
         const set = execAssets.deskPatches[did];
         if (ag.deskState === 'nolaptop') {
@@ -1525,9 +1611,9 @@ export function mountExecSuiteSlice(
     const queue: DrawItem[] = [];
 
     if (!isBoardroom) {
-      const ceoAgent = agents.find((a) => a.bp.id === 'exec-ceo')!;
-      const aroAgent = agents.find((a) => a.bp.id === 'exec-aro')!;
-      const ctoAgent = agents.find((a) => a.bp.id === 'exec-cto')!;
+      const ceoAgent = agents.find((a) => a.bp.deskId === 'ceo') ?? null;
+      const aroAgent = agents.find((a) => a.bp.deskId === 'aro') ?? null;
+      const ctoAgent = agents.find((a) => a.bp.deskId === 'cto') ?? null;
       const pickDeskOcc = (
         set: {
           cleanNoir: HTMLImageElement;
@@ -1552,13 +1638,13 @@ export function mountExecSuiteSlice(
             let img: HTMLImageElement;
             let deskOwner: SimExecutiveAgent | null = null;
             if (occ.id === 'ceo-desk') {
-              img = pickDeskOcc(execAssets.occ.ceo, ceoAgent.deskState);
+              img = pickDeskOcc(execAssets.occ.ceo, ceoAgent?.deskState ?? 'clean');
               deskOwner = ceoAgent;
             } else if (occ.id === 'aro-desk') {
-              img = pickDeskOcc(execAssets.occ.aro, aroAgent.deskState);
+              img = pickDeskOcc(execAssets.occ.aro, aroAgent?.deskState ?? 'clean');
               deskOwner = aroAgent;
             } else if (occ.id === 'cto-desk') {
-              img = pickDeskOcc(execAssets.occ.cto, ctoAgent.deskState);
+              img = pickDeskOcc(execAssets.occ.cto, ctoAgent?.deskState ?? 'clean');
               deskOwner = ctoAgent;
             } else {
               img =
@@ -1590,7 +1676,7 @@ export function mountExecSuiteSlice(
           }
           // Render each seated executive's bespoke laptop onto the cream travertine table!
           for (const ag of agents) {
-            if (ag.roomId === 'boardroom-suite' && ag.seatedInBoardroom) {
+            if (ag.roomId === 'boardroom-suite' && ag.seatedInBoardroom && isFixedDeskId(ag.bp.deskId)) {
               const laptopImg = boardroomAssets.tableLaptops[ag.bp.deskId];
               drawPatch(laptopImg, BOARDROOM_TABLE_LAPTOP_UVS[ag.bp.deskId], rect, 1);
             }
@@ -1646,7 +1732,7 @@ export function mountExecSuiteSlice(
       const badgeY = sy - targetH - 12 * uiScale;
 
       ctx.save();
-      const roleShort = ag.bp.id === 'exec-ceo' ? 'CEO' : ag.bp.id === 'exec-aro' ? 'ARO' : 'CTO';
+      const roleShort = resolveRoleBadge(ag.bp);
       const label = `${ag.bp.nickname} · ${roleShort}`;
       ctx.font = `600 ${Math.round(10.5 * uiScale * 10) / 10}px Inter, -apple-system, sans-serif`;
       const tw = ctx.measureText(label).width + 16 * uiScale;
@@ -1797,6 +1883,38 @@ export function mountExecSuiteSlice(
     playSoundCue(cue) {
       soundscape.playCue(cue);
     },
+    triggerRelayBriefing(headline, sourceApp = 'live-ops') {
+      while (relayTimers.length > 0) {
+        const t = relayTimers.pop();
+        if (t !== undefined) clearTimeout(t);
+      }
+      const cleanHeadline = headline.trim().slice(0, 42) || '실시간 이벤트 브리핑';
+      const cto = agents.find((a) => a.bp.id === 'exec-cto') ?? agents[agents.length - 1];
+      const aro = agents.find((a) => a.bp.id === 'exec-aro') ?? agents[Math.min(1, agents.length - 1)];
+      const ceo = agents.find((a) => a.bp.id === 'exec-ceo') ?? agents[0];
+
+      const steps: Array<{ ag: SimExecutiveAgent | undefined; delayMs: number; line: string }> = [
+        { ag: cto, delayMs: 0, line: `[${sourceApp}] ${cleanHeadline} 기술 지표 확인 중` },
+        { ag: aro, delayMs: 1800, line: `보안·품질 게이트 교차 검증 완료했습니다.` },
+        { ag: ceo, delayMs: 3600, line: `의장님 결재·조치 요약 준비 완료했습니다.` },
+      ];
+
+      for (const step of steps) {
+        if (!step.ag) continue;
+        const target = step.ag;
+        const timer = setTimeout(() => {
+          target.speech = step.line.slice(0, 42);
+          target.statusKo = step.line;
+          target.drives.workIntensity = Math.max(target.drives.workIntensity, 88);
+          if (target.roomId === activeRoomId) {
+            triggerDirectorFocus(target.u, target.v - 0.04, 1.66, 1500);
+          }
+          options.onSnapshot?.(buildSnapshot());
+        }, step.delayMs);
+        relayTimers.push(timer);
+      }
+      pushLog('3자 릴레이', `${cto?.bp.nickname ?? 'Forge'} → ${aro?.bp.nickname ?? 'Mirror'} → ${ceo?.bp.nickname ?? 'Anchor'}: ${cleanHeadline}`);
+    },
     focusPreset(preset) {
       followActorId = null;
       directorActive = false;
@@ -1808,41 +1926,43 @@ export function mountExecSuiteSlice(
       } else if (preset === 'CEO') {
         cam.targetU = activeRoomId === 'boardroom-suite' ? 0.55 : 0.545;
         cam.targetV = activeRoomId === 'boardroom-suite' ? 0.53 : 0.455;
-        cam.targetZoom = 2.3;
+        cam.targetZoom = 2.15;
       } else if (preset === 'ARO') {
         cam.targetU = activeRoomId === 'boardroom-suite' ? 0.47 : 0.415;
         cam.targetV = activeRoomId === 'boardroom-suite' ? 0.62 : 0.565;
-        cam.targetZoom = 2.3;
+        cam.targetZoom = 2.15;
       } else if (preset === 'CTO') {
+        // Safe-area calibrated so Anchor's top nameplate & Forge's desk stay completely unclipped
         cam.targetU = activeRoomId === 'boardroom-suite' ? 0.59 : 0.585;
-        cam.targetV = activeRoomId === 'boardroom-suite' ? 0.67 : 0.665;
-        cam.targetZoom = 2.3;
+        cam.targetV = activeRoomId === 'boardroom-suite' ? 0.65 : 0.630;
+        cam.targetZoom = 2.02;
       } else if (preset === 'TABLE') {
         cam.targetU = 0.52;
         cam.targetV = 0.57;
-        cam.targetZoom = 2.15;
+        cam.targetZoom = 2.05;
       } else if (preset === 'OLED') {
-        cam.targetU = 0.635;
-        cam.targetV = 0.365;
-        cam.targetZoom = 2.25;
+        // Safe-area calibrated so OLED war-room wall is crisp without slicing seated agents at bottom edge
+        cam.targetU = 0.625;
+        cam.targetV = 0.390;
+        cam.targetZoom = 1.96;
       } else if (preset === 'DOOR') {
         cam.targetU = 0.355;
         cam.targetV = 0.71;
-        cam.targetZoom = 2.4;
+        cam.targetZoom = 2.25;
       } else if (preset === 'ESPRESSO') {
         cam.targetU = 0.705;
         cam.targetV = 0.565;
-        cam.targetZoom = 2.35;
+        cam.targetZoom = 2.2;
       } else if (preset === 'WINDOW') {
         cam.targetU = 0.38;
         cam.targetV = 0.36;
-        cam.targetZoom = 2.15;
+        cam.targetZoom = 2.05;
       }
     },
     triggerAppEvent(kind) {
-      const ceo = agents.find((a) => a.bp.id === 'exec-ceo')!;
-      const aro = agents.find((a) => a.bp.id === 'exec-aro')!;
-      const cto = agents.find((a) => a.bp.id === 'exec-cto')!;
+      const ceo = agents.find((a) => a.bp.id === 'exec-ceo') ?? agents[0];
+      const aro = agents.find((a) => a.bp.id === 'exec-aro') ?? agents[Math.min(1, agents.length - 1)];
+      const cto = agents.find((a) => a.bp.id === 'exec-cto') ?? agents[agents.length - 1];
 
       if (kind === 'boardroom-council') {
         triggerBoardroomCouncilAll(agents, navGrids, pushLog);
@@ -1850,11 +1970,11 @@ export function mountExecSuiteSlice(
       } else if (kind === 'recall-exec-suite') {
         recallAllToExecSuite(agents, navGrids, pushLog);
         soundscape.playCue('door');
-      } else if (kind === 'meeting-laptop') {
+      } else if (kind === 'meeting-laptop' && aro) {
         dispatchExecutiveAction(
           aro,
           navGrids,
-          BOARDROOM_SEATS[aro.bp.id].standUV,
+          resolveBoardroomSeat(aro.bp.id, Math.max(0, aro.slotIndex - 3)).standUV,
           'MEETING_LAPTOP_OUT',
           '스타라이트 노트북 챙겨 대회의실 다녀오겠습니다!',
           '개인 노트북 지참 · 자동문 통과 대회의실 이동',
@@ -1864,33 +1984,37 @@ export function mountExecSuiteSlice(
       } else if (kind === 'busy-sprint') {
         for (const ag of agents) {
           ag.drives.workIntensity = 94;
-          setExecutiveDeskProp(ag, 'coffee', true);
-          setExecutiveDeskProp(ag, 'notebook', true);
-          setExecutiveDeskProp(ag, 'tablet', true);
-          setExecutiveDeskProp(ag, 'headphones', true);
-          if (ag.roomId === 'exec-suite' && ag.activity === 'SEATED') {
-            ag.deskState = 'busy';
-            ag.coffeeRemainingSec = 65;
-            ag.statusKo = `${ag.bp.laptopModelKo} 초집중 스프린트 중`;
+          if (isFixedDeskId(ag.bp.deskId)) {
+            setExecutiveDeskProp(ag, 'coffee', true);
+            setExecutiveDeskProp(ag, 'notebook', true);
+            setExecutiveDeskProp(ag, 'tablet', true);
+            setExecutiveDeskProp(ag, 'headphones', true);
+            if (ag.roomId === 'exec-suite' && ag.activity === 'SEATED') {
+              ag.deskState = 'busy';
+              ag.coffeeRemainingSec = 65;
+              ag.statusKo = `${ag.bp.laptopModelKo} 초집중 스프린트 중`;
+            }
           }
         }
-        cto.speech = '듀얼모니터 점등 · 커피·노트·태블릿·헤드폰 풀세팅!';
-        ceo.speech = '의장님 보고안 최종 점검 들어갑니다.';
+        if (cto) cto.speech = '듀얼모니터 점등 · 커피·노트·태블릿·헤드폰 풀세팅!';
+        if (ceo) ceo.speech = '의장님 보고안 최종 점검 들어갑니다.';
         soundscape.playCue('command');
-        pushLog(cto.bp.nickname, '전 임원 집중 스프린트(듀얼모니터 1:1 점등 + 소품 풀세팅)');
+        pushLog(cto?.bp.nickname ?? 'Forge', '전 임원 집중 스프린트(듀얼모니터 1:1 점등 + 소품 풀세팅)');
       } else if (kind === 'espresso-break') {
         const pick = agents.find((a) => a.roomId === 'exec-suite' && a.activity === 'SEATED') ?? cto;
-        dispatchExecutiveAction(
-          pick,
-          navGrids,
-          EXEC_ESPRESSO_SPOT_UV,
-          'ESPRESSO',
-          '에스프레소 한 잔 내려서 책상으로 가져갈게요.',
-          '에스프레소 바 이동 중',
-          { targetRoomId: 'exec-suite' }
-        );
-        soundscape.playCue('espresso');
-        pushLog(pick.bp.nickname, '에스프레소 바 이동 → 커피 추출 후 책상 배치');
+        if (pick) {
+          dispatchExecutiveAction(
+            pick,
+            navGrids,
+            EXEC_ESPRESSO_SPOT_UV,
+            'ESPRESSO',
+            '에스프레소 한 잔 내려서 책상으로 가져갈게요.',
+            '에스프레소 바 이동 중',
+            { targetRoomId: 'exec-suite' }
+          );
+          soundscape.playCue('espresso');
+          pushLog(pick.bp.nickname, '에스프레소 바 이동 → 커피 추출 후 책상 배치');
+        }
       } else if (kind === 'exec-huddle') {
         triggerHuddleAll(agents, navGrids, pushLog);
       }
@@ -1899,19 +2023,21 @@ export function mountExecSuiteSlice(
     handlePlatformBridgeEvent(ev) {
       const ag =
         agents.find((a) => a.bp.id === ev.agentId || a.bp.nickname.toLowerCase() === ev.agentId.toLowerCase()) ??
-        agents[2];
+        agents[agents.length - 1] ??
+        agents[0];
+      if (!ag) return;
       const action = ev.action.toUpperCase();
       const tag = ev.sourceApp ? `[${ev.sourceApp}] ` : '';
 
       if (ev.externalUrl && /^https?:\/\//i.test(ev.externalUrl)) {
-        actorExternalUrlByExec[ag.bp.id] = ev.externalUrl;
+        actorExternalUrlByExec.set(ag.bp.id, ev.externalUrl);
       }
       if (ev.sourceApp) {
-        actorSourceAppByExec[ag.bp.id] = ev.sourceApp;
+        actorSourceAppByExec.set(ag.bp.id, ev.sourceApp);
       }
 
       // Apply any explicit live modular desk props sent via Webhook / MCP!
-      if (ev.deskProps) {
+      if (ev.deskProps && isFixedDeskId(ag.bp.deskId)) {
         for (const pid of DESK_PROP_IDS) {
           if (typeof ev.deskProps[pid] === 'boolean') {
             setExecutiveDeskProp(ag, pid, ev.deskProps[pid]!);
@@ -1919,18 +2045,18 @@ export function mountExecSuiteSlice(
         }
       }
       if (action === 'APPROVAL_REQUEST') {
-        setExecutiveDeskProp(ag, 'documents', true);
+        if (isFixedDeskId(ag.bp.deskId)) setExecutiveDeskProp(ag, 'documents', true);
         soundscape.playCue('approval');
         if (ag.roomId === activeRoomId) {
           triggerDirectorFocus(ag.u, ag.v - 0.04, 1.78, 2800);
         }
       } else if (action === 'ALERT') {
-        setExecutiveDeskProp(ag, 'documents', true);
+        if (isFixedDeskId(ag.bp.deskId)) setExecutiveDeskProp(ag, 'documents', true);
         soundscape.playCue('alert');
         if (ag.roomId === activeRoomId) {
           triggerDirectorFocus(ag.u, ag.v - 0.04, 1.82, 3000);
         }
-      } else if (ev.sourceApp === 'human-command') {
+      } else if (ev.sourceApp === 'human-command' || ev.sourceApp === 'gemini-brief') {
         soundscape.playCue('command');
         if (ag.roomId === activeRoomId) {
           triggerDirectorFocus(ag.u, ag.v - 0.04, 1.65, 2200);
@@ -1960,7 +2086,7 @@ export function mountExecSuiteSlice(
         dispatchExecutiveAction(
           ag,
           navGrids,
-          BOARDROOM_SEATS[ag.bp.id].standUV,
+          resolveBoardroomSeat(ag.bp.id, Math.max(0, ag.slotIndex - 3)).standUV,
           'MEETING_LAPTOP_OUT',
           ev.title,
           `${tag}${ev.title}`,
@@ -1987,8 +2113,8 @@ export function mountExecSuiteSlice(
 
       ag.drives.workIntensity = ev.workIntensity ?? 92;
       ag.statusKo = `${tag}${ev.title}`;
-      ag.speech = ev.title.slice(0, 38);
-      if (ag.roomId === 'exec-suite' && ag.activity === 'SEATED') {
+      ag.speech = ev.title.slice(0, 42);
+      if (ag.roomId === 'exec-suite' && ag.activity === 'SEATED' && isFixedDeskId(ag.bp.deskId)) {
         ag.deskState = 'busy';
       }
       pushLog(ag.bp.nickname, `${tag}${ev.title}`);
@@ -1996,24 +2122,25 @@ export function mountExecSuiteSlice(
     },
     hydrateExternalEvents(events) {
       // Restore most recent state per agent on page reload without triggering loud sound/zoom spam
-      const seen = new Set<ExecId>();
+      const seen = new Set<string>();
       for (const ev of events) {
         const ag =
           agents.find((a) => a.bp.id === ev.agentId || a.bp.nickname.toLowerCase() === ev.agentId.toLowerCase()) ??
-          agents[2];
-        if (seen.has(ag.bp.id)) continue;
+          agents[agents.length - 1] ??
+          agents[0];
+        if (!ag || seen.has(ag.bp.id)) continue;
         seen.add(ag.bp.id);
         const tag = ev.sourceApp ? `[${ev.sourceApp}] ` : '';
         ag.statusKo = `${tag}${ev.title}`;
-        ag.speech = ev.title.slice(0, 38);
+        ag.speech = ev.title.slice(0, 42);
         ag.drives.workIntensity = ev.workIntensity ?? 88;
         if (ev.externalUrl && /^https?:\/\//i.test(ev.externalUrl)) {
-          actorExternalUrlByExec[ag.bp.id] = ev.externalUrl;
+          actorExternalUrlByExec.set(ag.bp.id, ev.externalUrl);
         }
         if (ev.sourceApp) {
-          actorSourceAppByExec[ag.bp.id] = ev.sourceApp;
+          actorSourceAppByExec.set(ag.bp.id, ev.sourceApp);
         }
-        if (ev.deskProps) {
+        if (ev.deskProps && isFixedDeskId(ag.bp.deskId)) {
           for (const pid of DESK_PROP_IDS) {
             if (typeof ev.deskProps[pid] === 'boolean') {
               setExecutiveDeskProp(ag, pid, ev.deskProps[pid]!);
@@ -2029,7 +2156,7 @@ export function mountExecSuiteSlice(
         if (!ag) continue;
         ag.statusKo = ev.textKo;
         ag.drives.workIntensity = 88;
-        if (ag.roomId === 'exec-suite' && ag.activity === 'SEATED') {
+        if (ag.roomId === 'exec-suite' && ag.activity === 'SEATED' && isFixedDeskId(ag.bp.deskId)) {
           ag.deskState = 'busy';
           ag.speech = ev.textKo.slice(0, 34);
         }
@@ -2037,6 +2164,10 @@ export function mountExecSuiteSlice(
     },
     getSnapshot: buildSnapshot,
     destroy() {
+      while (relayTimers.length > 0) {
+        const t = relayTimers.pop();
+        if (t !== undefined) clearTimeout(t);
+      }
       cancelAnimationFrame(rafId);
       soundscape.destroy();
       canvas.removeEventListener('pointerdown', onDown);

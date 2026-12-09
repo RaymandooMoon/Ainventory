@@ -1,6 +1,8 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { BOARDROOM_EXTRA_SEATS } from '../dev-hq/exec-slice/boardroomSceneData.ts';
 import {
   buildSuiteWalkmaskGrid,
+  EXEC_HUDDLE_SPOTS,
   findWalkmaskPath,
   NAV_GRID_COLS,
   NAV_GRID_ROWS,
@@ -10,6 +12,8 @@ import { createDefaultInvtryOfficePack } from './defaultInvtryPack.ts';
 import {
   loadOfficePackFromUrl,
   validateOfficePackManifest,
+  type OfficePackAgentSlotType,
+  type OfficePackAgentSpec,
   type OfficePackManifest,
   type UVPoint,
 } from './officePackSchema.ts';
@@ -33,7 +37,34 @@ interface DragHandle {
   readonly color: string;
 }
 
+interface PublishedTenantResult {
+  readonly tenantId: string;
+  readonly brandName: string;
+  readonly agentCount: number;
+  readonly sharePath: string;
+  readonly updatedAtIso: string;
+  readonly issuedCredentials: {
+    readonly apiKey: string;
+    readonly readToken: string;
+  } | null;
+}
+
 const STUDIO_PREVIEW_STORAGE_KEY = 'spatial_ai_hq_studio_pack_v1';
+const EXTRA_AGENT_PRESETS: readonly {
+  readonly name: string;
+  readonly nickname: string;
+  readonly roleBadge: string;
+  readonly roleKo: string;
+  readonly roleEn: string;
+  readonly spriteKey: 'anchor' | 'mirror' | 'forge';
+}[] = [
+  { name: 'Kai Chen', nickname: 'Flux', roleBadge: 'OPS', roleKo: '자율 운영 에이전트', roleEn: 'Autonomous Ops Agent', spriteKey: 'anchor' },
+  { name: 'Sora Kim', nickname: 'Lumen', roleBadge: 'DATA', roleKo: '데이터·매출 분석 에이전트', roleEn: 'Data & FinOps Agent', spriteKey: 'mirror' },
+  { name: 'Liam Park', nickname: 'Shield', roleBadge: 'QA', roleKo: '릴리스·품질 검증 에이전트', roleEn: 'Release QA Agent', spriteKey: 'forge' },
+  { name: 'Maya Lin', nickname: 'Echo', roleBadge: 'PM', roleKo: '제품 로드맵 에이전트', roleEn: 'Product Ops Agent', spriteKey: 'mirror' },
+  { name: 'Noah Cho', nickname: 'Vega', roleBadge: 'SEC', roleKo: '보안·컴플라이언스 에이전트', roleEn: 'Security Audit Agent', spriteKey: 'forge' },
+  { name: 'Aria Jung', nickname: 'Atlas', roleBadge: 'IR', roleKo: '전략·IR 리포팅 에이전트', roleEn: 'Strategy & IR Agent', spriteKey: 'anchor' },
+];
 
 export const OfficeStudioEditorPage: React.FC = () => {
   const [pack, setPack] = useState<OfficePackManifest>(() => createDefaultInvtryOfficePack());
@@ -46,8 +77,11 @@ export const OfficeStudioEditorPage: React.FC = () => {
   const [hoverUV, setHoverUV] = useState<UVPoint | null>(null);
   const [astarPoints, setAstarPoints] = useState<UVPoint[]>([]);
   const [astarRoute, setAstarRoute] = useState<UVPoint[]>([]);
-  const [copiedSnippet, setCopiedSnippet] = useState<'webhook' | 'mcp' | null>(null);
+  const [copiedSnippet, setCopiedSnippet] = useState<'webhook' | 'mcp' | 'share' | 'apiKey' | 'readToken' | null>(null);
   const [saveToast, setSaveToast] = useState<string | null>(null);
+  const [issueTenantCredentials, setIssueTenantCredentials] = useState<boolean>(false);
+  const [publishing, setPublishing] = useState<boolean>(false);
+  const [publishResult, setPublishResult] = useState<PublishedTenantResult | null>(null);
 
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const dragRef = useRef<DragHandle | null>(null);
@@ -55,6 +89,10 @@ export const OfficeStudioEditorPage: React.FC = () => {
 
   const room = pack.rooms[activeRoomIdx] ?? pack.rooms[0];
   const validation = useMemo(() => validateOfficePackManifest(pack), [pack]);
+
+  useEffect(() => {
+    document.title = `${pack.tenant.brandName} · Office Pack Studio`;
+  }, [pack.tenant.brandName]);
 
   // Preload active room layers (including optional Boardroom OLED wall)
   useEffect(() => {
@@ -135,6 +173,8 @@ export const OfficeStudioEditorPage: React.FC = () => {
       });
     } else if (layer === 'agents') {
       pack.agents.forEach((ag, aIdx) => {
+        const agentRoom = ag.roomId || 'exec-suite';
+        if (agentRoom !== room.id) return;
         out.push({
           kind: 'agent',
           groupIdx: aIdx,
@@ -380,10 +420,14 @@ export const OfficeStudioEditorPage: React.FC = () => {
           ctx.restore();
         }
 
-        // Draw draggable vertices & pin handles
-        for (const h of activeHandles) {
-          const sx = rect.ox + h.uv.u * rect.drawW;
-          const sy = rect.oy + h.uv.v * rect.drawH;
+        // Pass 1: Draw all draggable vertex & pin circles first, and reserve their hitboxes so labels never collide with dots
+        const placedBoxes: Array<{ x: number; y: number; w: number; h: number }> = [];
+        const handleCoords = activeHandles.map((h) => ({
+          h,
+          sx: rect.ox + h.uv.u * rect.drawW,
+          sy: rect.oy + h.uv.v * rect.drawH,
+        }));
+        for (const { h, sx, sy } of handleCoords) {
           ctx.save();
           ctx.fillStyle = h.color;
           ctx.strokeStyle = '#0E0F12';
@@ -392,17 +436,62 @@ export const OfficeStudioEditorPage: React.FC = () => {
           ctx.arc(sx, sy, 6, 0, Math.PI * 2);
           ctx.fill();
           ctx.stroke();
+          ctx.restore();
+          placedBoxes.push({ x: sx, y: sy, w: 18, h: 18 });
+        }
 
+        // Pass 2: Draw anti-overlap label pills above all dots, avoiding every dot and previously placed pill
+        for (const { h, sx, sy } of handleCoords) {
+          ctx.save();
           ctx.font = '600 10px Inter, sans-serif';
           const tw = ctx.measureText(h.label).width + 10;
-          ctx.fillStyle = 'rgba(14, 15, 18, 0.88)';
+          const th = 15;
+          const candidates: Array<{ lx: number; ly: number }> = [
+            { lx: sx, ly: sy - 18 },
+            { lx: sx, ly: sy + 19 },
+            { lx: sx + tw * 0.5 + 13, ly: sy },
+            { lx: sx - tw * 0.5 - 13, ly: sy },
+            { lx: sx + tw * 0.5 + 12, ly: sy - 16 },
+            { lx: sx - tw * 0.5 - 12, ly: sy - 16 },
+            { lx: sx + tw * 0.5 + 12, ly: sy + 16 },
+            { lx: sx - tw * 0.5 - 12, ly: sy + 16 },
+            { lx: sx, ly: sy - 36 },
+            { lx: sx, ly: sy + 37 },
+          ];
+          let chosen = candidates[0];
+          for (const cand of candidates) {
+            const collides = placedBoxes.some(
+              (prev) =>
+                Math.abs(cand.lx - prev.x) < (tw + prev.w) * 0.5 + 3 &&
+                Math.abs(cand.ly - prev.y) < (th + prev.h) * 0.5 + 3
+            );
+            if (!collides) {
+              chosen = cand;
+              break;
+            }
+          }
+          placedBoxes.push({ x: chosen.lx, y: chosen.ly, w: tw, h: th });
+
+          if (Math.hypot(chosen.lx - sx, chosen.ly - sy) > 21) {
+            ctx.strokeStyle = 'rgba(244, 244, 245, 0.5)';
+            ctx.lineWidth = 1;
+            ctx.beginPath();
+            ctx.moveTo(sx, sy);
+            ctx.lineTo(chosen.lx, chosen.ly);
+            ctx.stroke();
+          }
+
+          ctx.fillStyle = 'rgba(14, 15, 18, 0.92)';
           ctx.beginPath();
-          ctx.roundRect(sx - tw * 0.5, sy - 22, tw, 15, 6);
+          ctx.roundRect(chosen.lx - tw * 0.5, chosen.ly - th * 0.5, tw, th, 6);
           ctx.fill();
+          ctx.strokeStyle = 'rgba(255, 255, 255, 0.16)';
+          ctx.lineWidth = 1;
+          ctx.stroke();
           ctx.fillStyle = '#F4F4F5';
           ctx.textAlign = 'center';
           ctx.textBaseline = 'middle';
-          ctx.fillText(h.label, sx, sy - 14.5);
+          ctx.fillText(h.label, chosen.lx, chosen.ly);
           ctx.restore();
         }
       }
@@ -542,16 +631,181 @@ export const OfficeStudioEditorPage: React.FC = () => {
     }
   };
 
-  const webhookCurl = `curl -X POST https://ainvtry.com/api/office-platform/v1/tenants/${pack.tenant.tenantId}/events \\
+  const showToast = (msg: string, ms = 2600) => {
+    setSaveToast(msg);
+    window.setTimeout(() => setSaveToast(null), ms);
+  };
+
+  const handleAddAgent = () => {
+    if (pack.agents.length >= 6) {
+      showToast('AI 사원은 최대 6명까지 배치할 수 있습니다.');
+      return;
+    }
+    setPack((prev) => {
+      if (prev.agents.length >= 6) return prev;
+      const existingIds = new Set(prev.agents.map((a) => a.id));
+      let suffix = prev.agents.length + 1;
+      while (existingIds.has(`exec-agent-${suffix}`)) suffix += 1;
+
+      const extraCount = prev.agents.filter((a) => a.deskId === 'none').length;
+      const preset = EXTRA_AGENT_PRESETS[extraCount % EXTRA_AGENT_PRESETS.length];
+      const extraSeat = BOARDROOM_EXTRA_SEATS[extraCount % BOARDROOM_EXTRA_SEATS.length];
+      const nextAgent: OfficePackAgentSpec = {
+        id: `exec-agent-${suffix}`,
+        deskId: 'none',
+        roomId: 'boardroom-suite',
+        spriteKey: preset.spriteKey,
+        spriteBasePath: '/assets/dev-hq/exec-slice/sprites-v2',
+        name: preset.name,
+        nickname: preset.nickname,
+        roleBadge: preset.roleBadge,
+        slotType: 'boardroom-seat',
+        roleKo: preset.roleKo,
+        roleEn: preset.roleEn,
+        laptopModelKo: '스페이스 블랙 14" 프로',
+        hasDualMonitor: false,
+        portraitSrc: `/assets/dev-hq/portraits/clay/${preset.spriteKey}.webp?v=7`,
+        seatUV: extraSeat.seatUV,
+        standUV: extraSeat.standUV,
+        visitUV: extraSeat.standUV,
+        heightRatio: 0.134,
+        defaultStatusKo: `${preset.roleKo} · 대회의실 워룸 상시 대기 중`,
+      };
+      return {
+        ...prev,
+        updatedAtIso: new Date().toISOString(),
+        agents: [...prev.agents, nextAgent],
+      };
+    });
+    showToast('신규 AI 사원 1명 추가됨 (대회의실 좌석 배정)');
+  };
+
+  const handleUpdateAgent = (
+    idx: number,
+    patch: Partial<Pick<OfficePackAgentSpec, 'name' | 'nickname' | 'roleBadge' | 'slotType'>>
+  ) => {
+    setPack((prev) => ({
+      ...prev,
+      updatedAtIso: new Date().toISOString(),
+      agents: prev.agents.map((ag, i) => {
+        if (i !== idx) return ag;
+        const nextSlot: OfficePackAgentSlotType = patch.slotType ?? ag.slotType ?? 'exec-desk';
+        let nextRoomId = ag.roomId;
+        let nextSeatUV = ag.seatUV;
+        let nextStandUV = ag.standUV;
+        if (patch.slotType && ag.deskId === 'none') {
+          if (nextSlot === 'boardroom-seat') {
+            nextRoomId = 'boardroom-suite';
+            const seat = BOARDROOM_EXTRA_SEATS[Math.max(0, i - 3) % BOARDROOM_EXTRA_SEATS.length];
+            nextSeatUV = seat.seatUV;
+            nextStandUV = seat.standUV;
+          } else if (nextSlot === 'lounge-roam') {
+            nextRoomId = 'exec-suite';
+            const spot = EXEC_HUDDLE_SPOTS[i % EXEC_HUDDLE_SPOTS.length];
+            nextSeatUV = spot;
+            nextStandUV = spot;
+          }
+        }
+        return {
+          ...ag,
+          ...patch,
+          slotType: nextSlot,
+          roomId: nextRoomId,
+          seatUV: nextSeatUV,
+          standUV: nextStandUV,
+        };
+      }),
+    }));
+  };
+
+  const handleDeleteAgent = (idx: number) => {
+    if (pack.agents.length <= 1) {
+      showToast('최소 1명의 AI 사원이 필요합니다.');
+      return;
+    }
+    setPack((prev) => {
+      if (prev.agents.length <= 1) return prev;
+      return {
+        ...prev,
+        updatedAtIso: new Date().toISOString(),
+        agents: prev.agents.filter((_, i) => i !== idx),
+      };
+    });
+    showToast('AI 사원 1명 제거됨');
+  };
+
+  const handlePublishLiveTenant = async () => {
+    const tenantId = pack.tenant.tenantId.trim();
+    if (!tenantId) {
+      showToast('테넌트 ID를 입력해 주세요.');
+      return;
+    }
+    if (!validation.valid) {
+      showToast(`팩 유효성 오류: ${validation.errors[0]}`);
+      return;
+    }
+    setPublishing(true);
+    try {
+      const payloadPack: OfficePackManifest = {
+        ...pack,
+        packId: `${tenantId}-hq-v1`,
+        updatedAtIso: new Date().toISOString(),
+      };
+      const res = await fetch(`/api/office-platform/v1/tenants/${encodeURIComponent(tenantId)}/pack`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        credentials: 'include',
+        body: JSON.stringify({
+          pack: payloadPack,
+          issueTenantCredentials,
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data?.ok) {
+        const msg =
+          res.status === 401 || res.status === 403
+            ? '운영자 인증 또는 API 키가 필요합니다.'
+            : typeof data?.error === 'string'
+              ? data.error
+              : `라이브 발행 실패 (HTTP ${res.status})`;
+        showToast(msg, 3400);
+        return;
+      }
+      setPack(payloadPack);
+      setPublishResult({
+        tenantId: data.tenantId || tenantId,
+        brandName: payloadPack.tenant.brandName,
+        agentCount: payloadPack.agents.length,
+        sharePath: data.sharePath || `/dev-slice/?tenant=${encodeURIComponent(tenantId)}`,
+        updatedAtIso: data.updatedAtIso || payloadPack.updatedAtIso,
+        issuedCredentials: data.issuedCredentials || null,
+      });
+      showToast(`${payloadPack.tenant.brandName} 라이브 DB 발행 완료 ✓`);
+    } catch {
+      showToast('서버 연결에 실패했습니다. 로컬 API 서버 상태를 확인해 주세요.', 3200);
+    } finally {
+      setPublishing(false);
+    }
+  };
+
+  const originBase = typeof window !== 'undefined' ? window.location.origin : 'https://ainvtry.com';
+  const activeKeyHeader = publishResult?.issuedCredentials?.apiKey
+    ? ` \\\n  -H "x-office-api-key: ${publishResult.issuedCredentials.apiKey}"`
+    : '';
+
+  const webhookCurl = `curl -X POST ${originBase}/api/office-platform/v1/tenants/${pack.tenant.tenantId}/events${activeKeyHeader} \\
   -H "Content-Type: application/json" \\
-  -d '{"agentId":"exec-cto","action":"WORKING","sourceApp":"github","title":"PR #102 배포 검증 통과","requiresApproval":true}'`;
+  -d '{"agentId":"${pack.agents[0]?.id ?? 'exec-cto'}","action":"WORKING","sourceApp":"github","title":"PR #102 배포 검증 통과","requiresApproval":true}'`;
 
   const mcpJson = JSON.stringify(
     {
       mcpServers: {
         'spatial-ai-hq': {
-          url: `https://ainvtry.com/api/office-platform/v1/tenants/${pack.tenant.tenantId}/mcp`,
+          url: `${originBase}/api/office-platform/v1/tenants/${pack.tenant.tenantId}/mcp`,
           transport: 'http-jsonrpc-2.0',
+          ...(publishResult?.issuedCredentials?.apiKey
+            ? { headers: { 'x-office-api-key': publishResult.issuedCredentials.apiKey } }
+            : {}),
         },
       },
     },
@@ -559,7 +813,7 @@ export const OfficeStudioEditorPage: React.FC = () => {
     2
   );
 
-  const copyText = async (kind: 'webhook' | 'mcp', text: string) => {
+  const copyText = async (kind: 'webhook' | 'mcp' | 'share' | 'apiKey' | 'readToken', text: string) => {
     try {
       await navigator.clipboard.writeText(text);
       setCopiedSnippet(kind);
@@ -635,7 +889,9 @@ export const OfficeStudioEditorPage: React.FC = () => {
               fontWeight: 600,
             }}
           >
-            {validation.valid ? `OfficePack v1.0 · ${pack.rooms.length} Rooms ✓` : `오류 ${validation.errors.length}건`}
+            {validation.valid
+              ? `OfficePack v1.0 · ${pack.rooms.length} Rooms · ${pack.agents.length} Agents ✓`
+              : `오류 ${validation.errors.length}건`}
           </span>
         </div>
 
@@ -713,15 +969,15 @@ export const OfficeStudioEditorPage: React.FC = () => {
             style={{
               padding: '5px 12px',
               borderRadius: 999,
-              border: 'none',
-              background: '#FFFFFF',
-              color: '#0E0F12',
+              border: '1px solid rgba(255,255,255,0.2)',
+              background: 'rgba(255,255,255,0.08)',
+              color: '#F4F4F5',
               fontSize: 11.5,
               fontWeight: 700,
               cursor: 'pointer',
             }}
           >
-            office-pack.json 내보내기
+            JSON 내보내기
           </button>
           <button
             type="button"
@@ -731,7 +987,7 @@ export const OfficeStudioEditorPage: React.FC = () => {
               padding: '5px 12px',
               borderRadius: 999,
               border: '1px solid rgba(214, 184, 137, 0.7)',
-              background: 'rgba(214, 184, 137, 0.16)',
+              background: 'rgba(214, 184, 137, 0.14)',
               color: '#F5DFB8',
               fontSize: 11.5,
               fontWeight: 700,
@@ -740,11 +996,30 @@ export const OfficeStudioEditorPage: React.FC = () => {
           >
             실구동 프리뷰 ↗
           </button>
+          <button
+            type="button"
+            data-testid="studio-publish-live-btn"
+            disabled={publishing}
+            onClick={() => void handlePublishLiveTenant()}
+            style={{
+              padding: '5.5px 13px',
+              borderRadius: 999,
+              border: 'none',
+              background: '#D6B889',
+              color: '#0E0F12',
+              fontSize: 11.5,
+              fontWeight: 800,
+              cursor: publishing ? 'wait' : 'pointer',
+              opacity: publishing ? 0.65 : 1,
+            }}
+          >
+            {publishing ? '발행 중…' : '라이브 테넌트 발행 ↗'}
+          </button>
         </div>
       </header>
 
       {/* Main 3-Pane Studio Workspace */}
-      <div style={{ flex: 1, display: 'grid', gridTemplateColumns: '220px 1fr 300px', minHeight: 0 }}>
+      <div style={{ flex: 1, display: 'grid', gridTemplateColumns: '220px 1fr 336px', minHeight: 0 }}>
         {/* Left Tool Rail */}
         <aside
           style={{
@@ -1006,8 +1281,231 @@ export const OfficeStudioEditorPage: React.FC = () => {
                 background: 'rgba(255,255,255,0.05)',
                 color: '#F4F4F5',
                 fontSize: 12,
+                marginBottom: 8,
               }}
             />
+            <label style={{ display: 'block', fontSize: 11, opacity: 0.75, marginBottom: 3 }}>GitHub 저장소 (owner/repo)</label>
+            <input
+              type="text"
+              data-testid="studio-repo-input"
+              placeholder="RaymandooMoon/Ainventory"
+              value={pack.tenant.githubRepo ?? ''}
+              onChange={(e) =>
+                setPack((p) => ({
+                  ...p,
+                  tenant: {
+                    ...p.tenant,
+                    githubRepo: e.target.value.trim() ? e.target.value.trim() : undefined,
+                  },
+                }))
+              }
+              style={{
+                width: '100%',
+                boxSizing: 'border-box',
+                padding: '6px 9px',
+                borderRadius: 8,
+                border: '1px solid rgba(255,255,255,0.14)',
+                background: 'rgba(255,255,255,0.05)',
+                color: '#F4F4F5',
+                fontSize: 12,
+                marginBottom: 8,
+              }}
+            />
+            <label style={{ display: 'block', fontSize: 11, opacity: 0.75, marginBottom: 3 }}>라이브 헬스체크 URL (HTTPS)</label>
+            <input
+              type="text"
+              data-testid="studio-probe-url-input"
+              placeholder="https://ainvtry.com/"
+              value={pack.tenant.probeUrl ?? ''}
+              onChange={(e) =>
+                setPack((p) => ({
+                  ...p,
+                  tenant: {
+                    ...p.tenant,
+                    probeUrl: e.target.value.trim() ? e.target.value.trim() : undefined,
+                  },
+                }))
+              }
+              style={{
+                width: '100%',
+                boxSizing: 'border-box',
+                padding: '6px 9px',
+                borderRadius: 8,
+                border: '1px solid rgba(255,255,255,0.14)',
+                background: 'rgba(255,255,255,0.05)',
+                color: '#F4F4F5',
+                fontSize: 12,
+                marginBottom: 8,
+              }}
+            />
+            <label
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                gap: 7,
+                padding: '6px 8px',
+                borderRadius: 8,
+                background: 'rgba(214, 184, 137, 0.08)',
+                border: '1px solid rgba(214, 184, 137, 0.22)',
+                fontSize: 11,
+                color: '#F5DFB8',
+                cursor: 'pointer',
+              }}
+            >
+              <input
+                type="checkbox"
+                data-testid="studio-issue-keys-checkbox"
+                checked={issueTenantCredentials}
+                onChange={(e) => setIssueTenantCredentials(e.target.checked)}
+                style={{ accentColor: '#D6B889', cursor: 'pointer' }}
+              />
+              <span>발행 시 테넌트 전용 API 키 · 읽기 토큰 신규 발급</span>
+            </label>
+          </div>
+
+          {/* 1-6 Dynamic AI Agent Roster Editor */}
+          <div style={{ borderTop: '1px solid rgba(255,255,255,0.08)', paddingTop: 10 }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 7 }}>
+              <span style={{ fontSize: 11, fontWeight: 700, opacity: 0.72, fontVariantNumeric: 'tabular-nums' }}>
+                AI 사원 로스터 ({pack.agents.length}/6명)
+              </span>
+              <button
+                type="button"
+                data-testid="studio-add-agent-btn"
+                disabled={pack.agents.length >= 6}
+                onClick={handleAddAgent}
+                style={{
+                  padding: '3px 8px',
+                  borderRadius: 999,
+                  border: '1px solid rgba(74, 222, 128, 0.5)',
+                  background: pack.agents.length >= 6 ? 'transparent' : 'rgba(74, 222, 128, 0.14)',
+                  color: pack.agents.length >= 6 ? '#71717A' : '#86EFAC',
+                  fontSize: 10.5,
+                  fontWeight: 700,
+                  cursor: pack.agents.length >= 6 ? 'not-allowed' : 'pointer',
+                }}
+              >
+                + AI 사원 추가
+              </button>
+            </div>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+              {pack.agents.map((ag, idx) => {
+                const isFixedDesk = ag.deskId === 'ceo' || ag.deskId === 'aro' || ag.deskId === 'cto';
+                const currentSlot: OfficePackAgentSlotType = ag.slotType ?? (isFixedDesk ? 'exec-desk' : 'boardroom-seat');
+                return (
+                  <div
+                    key={ag.id}
+                    data-testid={`studio-agent-row-${ag.id}`}
+                    style={{
+                      padding: 8,
+                      borderRadius: 9,
+                      border: '1px solid rgba(255,255,255,0.09)',
+                      background: 'rgba(255,255,255,0.03)',
+                      display: 'flex',
+                      flexDirection: 'column',
+                      gap: 5,
+                    }}
+                  >
+                    <div style={{ display: 'grid', gridTemplateColumns: '1fr 68px auto', gap: 5, alignItems: 'center' }}>
+                      <input
+                        type="text"
+                        aria-label={`${ag.id} 닉네임`}
+                        data-testid={`studio-agent-nickname-${idx}`}
+                        value={ag.nickname}
+                        onChange={(e) => handleUpdateAgent(idx, { nickname: e.target.value })}
+                        placeholder="닉네임"
+                        style={{
+                          padding: '4px 7px',
+                          borderRadius: 6,
+                          border: '1px solid rgba(255,255,255,0.12)',
+                          background: 'rgba(0,0,0,0.28)',
+                          color: '#F4F4F5',
+                          fontSize: 11.5,
+                          fontWeight: 700,
+                          minWidth: 0,
+                        }}
+                      />
+                      <input
+                        type="text"
+                        aria-label={`${ag.id} 역할 배지`}
+                        data-testid={`studio-agent-badge-${idx}`}
+                        maxLength={8}
+                        value={ag.roleBadge ?? ag.deskId.toUpperCase()}
+                        onChange={(e) => handleUpdateAgent(idx, { roleBadge: e.target.value.toUpperCase() })}
+                        placeholder="배지"
+                        style={{
+                          padding: '4px 6px',
+                          borderRadius: 6,
+                          border: '1px solid rgba(214, 184, 137, 0.35)',
+                          background: 'rgba(214, 184, 137, 0.1)',
+                          color: '#F5DFB8',
+                          fontSize: 10.5,
+                          fontWeight: 800,
+                          textAlign: 'center',
+                          minWidth: 0,
+                        }}
+                      />
+                      <button
+                        type="button"
+                        data-testid={`studio-agent-delete-${idx}`}
+                        disabled={pack.agents.length <= 1}
+                        onClick={() => handleDeleteAgent(idx)}
+                        style={{
+                          padding: '3.5px 6px',
+                          borderRadius: 6,
+                          border: '1px solid rgba(248, 113, 113, 0.35)',
+                          background: 'transparent',
+                          color: pack.agents.length <= 1 ? '#52525B' : '#FCA5A5',
+                          fontSize: 10,
+                          fontWeight: 700,
+                          cursor: pack.agents.length <= 1 ? 'not-allowed' : 'pointer',
+                        }}
+                      >
+                        삭제
+                      </button>
+                    </div>
+                    <div style={{ display: 'grid', gridTemplateColumns: '1fr 112px', gap: 5 }}>
+                      <input
+                        type="text"
+                        aria-label={`${ag.id} 이름`}
+                        data-testid={`studio-agent-name-${idx}`}
+                        value={ag.name}
+                        onChange={(e) => handleUpdateAgent(idx, { name: e.target.value })}
+                        placeholder="성명"
+                        style={{
+                          padding: '4px 7px',
+                          borderRadius: 6,
+                          border: '1px solid rgba(255,255,255,0.1)',
+                          background: 'rgba(0,0,0,0.22)',
+                          color: '#D4D4D8',
+                          fontSize: 11,
+                          minWidth: 0,
+                        }}
+                      />
+                      <select
+                        aria-label={`${ag.id} 배치 슬롯`}
+                        data-testid={`studio-agent-slot-${idx}`}
+                        value={currentSlot}
+                        onChange={(e) => handleUpdateAgent(idx, { slotType: e.target.value as OfficePackAgentSlotType })}
+                        style={{
+                          padding: '4px 5px',
+                          borderRadius: 6,
+                          border: '1px solid rgba(255,255,255,0.12)',
+                          background: '#18181B',
+                          color: '#E4E4E7',
+                          fontSize: 10.5,
+                          cursor: 'pointer',
+                        }}
+                      >
+                        {isFixedDesk && <option value="exec-desk">임원 책상</option>}
+                        <option value="boardroom-seat">대회의실 좌석</option>
+                        <option value="lounge-roam">라운지 순찰</option>
+                      </select>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
           </div>
 
           <div style={{ borderTop: '1px solid rgba(255,255,255,0.08)', paddingTop: 10 }}>
@@ -1081,6 +1579,250 @@ export const OfficeStudioEditorPage: React.FC = () => {
           </div>
         </aside>
       </div>
+
+      {/* 1-Click Live DB Publish Result Modal */}
+      {publishResult && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          data-testid="studio-publish-modal"
+          style={{
+            position: 'fixed',
+            inset: 0,
+            background: 'rgba(9, 10, 14, 0.74)',
+            backdropFilter: 'blur(8px)',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            padding: 18,
+            zIndex: 50,
+          }}
+        >
+          <div
+            style={{
+              width: 520,
+              maxWidth: '100%',
+              maxHeight: '90dvh',
+              overflowY: 'auto',
+              borderRadius: 16,
+              background: '#14161C',
+              border: '1px solid rgba(214, 184, 137, 0.4)',
+              padding: 18,
+              boxShadow: '0 24px 64px rgba(0,0,0,0.6)',
+              display: 'flex',
+              flexDirection: 'column',
+              gap: 12,
+            }}
+          >
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+              <div>
+                <div style={{ fontSize: 14.5, fontWeight: 800, color: '#F4F4F5' }}>
+                  라이브 테넌트 발행 완료 — {publishResult.brandName}
+                </div>
+                <div style={{ fontSize: 11, color: '#A1A1AA', marginTop: 2 }}>
+                  DB 영구 저장됨 · 테넌트 <code>{publishResult.tenantId}</code> · AI 사원 {publishResult.agentCount}명
+                </div>
+              </div>
+              <button
+                type="button"
+                data-testid="studio-publish-modal-close"
+                onClick={() => setPublishResult(null)}
+                style={{
+                  border: 'none',
+                  background: 'rgba(255,255,255,0.08)',
+                  color: '#F4F4F5',
+                  width: 28,
+                  height: 28,
+                  borderRadius: 999,
+                  cursor: 'pointer',
+                  fontWeight: 700,
+                }}
+              >
+                ✕
+              </button>
+            </div>
+
+            <div
+              style={{
+                padding: 11,
+                borderRadius: 10,
+                background: 'rgba(74, 222, 128, 0.08)',
+                border: '1px solid rgba(74, 222, 128, 0.3)',
+              }}
+            >
+              <div style={{ fontSize: 10.5, fontWeight: 700, color: '#86EFAC', marginBottom: 4 }}>
+                고객사 전용 공유 URL (클릭 즉시 사옥 부팅)
+              </div>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                <code
+                  data-testid="studio-published-share-url"
+                  style={{
+                    flex: 1,
+                    fontSize: 11.5,
+                    color: '#F4F4F5',
+                    background: 'rgba(0,0,0,0.35)',
+                    padding: '5px 8px',
+                    borderRadius: 6,
+                    wordBreak: 'break-all',
+                  }}
+                >
+                  {`${originBase}${publishResult.sharePath}`}
+                </code>
+                <button
+                  type="button"
+                  onClick={() => void copyText('share', `${originBase}${publishResult.sharePath}`)}
+                  style={{
+                    padding: '5px 10px',
+                    borderRadius: 7,
+                    border: '1px solid rgba(255,255,255,0.2)',
+                    background: 'transparent',
+                    color: '#F4F4F5',
+                    fontSize: 11,
+                    fontWeight: 700,
+                    cursor: 'pointer',
+                  }}
+                >
+                  {copiedSnippet === 'share' ? '복사됨 ✓' : 'URL 복사'}
+                </button>
+                <a
+                  href={publishResult.sharePath}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  data-testid="studio-open-published-link"
+                  style={{
+                    padding: '5.5px 11px',
+                    borderRadius: 7,
+                    background: '#4ADE80',
+                    color: '#0E0F12',
+                    fontSize: 11,
+                    fontWeight: 800,
+                    textDecoration: 'none',
+                  }}
+                >
+                  새 탭에서 바로 열기 ↗
+                </a>
+              </div>
+            </div>
+
+            {publishResult.issuedCredentials && (
+              <div
+                style={{
+                  padding: 11,
+                  borderRadius: 10,
+                  background: 'rgba(251, 191, 36, 0.09)',
+                  border: '1px solid rgba(251, 191, 36, 0.35)',
+                  display: 'flex',
+                  flexDirection: 'column',
+                  gap: 6,
+                }}
+              >
+                <div style={{ fontSize: 11, fontWeight: 800, color: '#FDE68A' }}>
+                  ⚠ 1회성 테넌트 보안 키 발급 완료 (SHA-256 해시만 저장 · 지금 복사 필수)
+                </div>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                  <span style={{ fontSize: 10.5, width: 104, color: '#D4D4D8' }}>x-office-api-key</span>
+                  <code
+                    data-testid="studio-issued-api-key"
+                    style={{
+                      flex: 1,
+                      fontSize: 10.5,
+                      padding: '4px 7px',
+                      borderRadius: 6,
+                      background: 'rgba(0,0,0,0.45)',
+                      color: '#FDE68A',
+                      overflowX: 'auto',
+                    }}
+                  >
+                    {publishResult.issuedCredentials.apiKey}
+                  </code>
+                  <button
+                    type="button"
+                    onClick={() => void copyText('apiKey', publishResult.issuedCredentials!.apiKey)}
+                    style={{
+                      padding: '4px 8px',
+                      borderRadius: 6,
+                      border: '1px solid rgba(251,191,36,0.4)',
+                      background: 'transparent',
+                      color: '#FDE68A',
+                      fontSize: 10.5,
+                      cursor: 'pointer',
+                    }}
+                  >
+                    {copiedSnippet === 'apiKey' ? '복사됨 ✓' : '복사'}
+                  </button>
+                </div>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                  <span style={{ fontSize: 10.5, width: 104, color: '#D4D4D8' }}>x-office-read-token</span>
+                  <code
+                    data-testid="studio-issued-read-token"
+                    style={{
+                      flex: 1,
+                      fontSize: 10.5,
+                      padding: '4px 7px',
+                      borderRadius: 6,
+                      background: 'rgba(0,0,0,0.45)',
+                      color: '#93C5FD',
+                      overflowX: 'auto',
+                    }}
+                  >
+                    {publishResult.issuedCredentials.readToken}
+                  </code>
+                  <button
+                    type="button"
+                    onClick={() => void copyText('readToken', publishResult.issuedCredentials!.readToken)}
+                    style={{
+                      padding: '4px 8px',
+                      borderRadius: 6,
+                      border: '1px solid rgba(147,197,253,0.4)',
+                      background: 'transparent',
+                      color: '#93C5FD',
+                      fontSize: 10.5,
+                      cursor: 'pointer',
+                    }}
+                  >
+                    {copiedSnippet === 'readToken' ? '복사됨 ✓' : '복사'}
+                  </button>
+                </div>
+              </div>
+            )}
+
+            <div>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 4 }}>
+                <span style={{ fontSize: 11, fontWeight: 700, opacity: 0.78 }}>MCP 연결 JSON (즉시 붙여넣기)</span>
+                <button
+                  type="button"
+                  onClick={() => void copyText('mcp', mcpJson)}
+                  style={{
+                    padding: '2px 7px',
+                    borderRadius: 6,
+                    border: '1px solid rgba(255,255,255,0.18)',
+                    background: 'transparent',
+                    color: '#4ADE80',
+                    fontSize: 10.5,
+                    cursor: 'pointer',
+                  }}
+                >
+                  {copiedSnippet === 'mcp' ? '복사됨 ✓' : '복사'}
+                </button>
+              </div>
+              <pre
+                style={{
+                  margin: 0,
+                  padding: 8,
+                  borderRadius: 8,
+                  background: 'rgba(0,0,0,0.5)',
+                  fontSize: 10,
+                  lineHeight: 1.45,
+                  overflowX: 'auto',
+                  color: '#D4D4D8',
+                }}
+              >
+                {mcpJson}
+              </pre>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 };

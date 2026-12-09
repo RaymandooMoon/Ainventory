@@ -9,6 +9,10 @@ export interface QueuedCommandItem {
   readonly status: string;
   readonly createdAtIso: string;
   readonly ackResult?: string | null;
+  readonly aiBrief?: string | null;
+  readonly briefMode?: string | null;
+  readonly briefedAtIso?: string | null;
+  readonly externalUrl?: string | null;
 }
 
 interface OfficeIntegrationsDrawerProps {
@@ -144,7 +148,7 @@ export const OfficeIntegrationsDrawer: React.FC<OfficeIntegrationsDrawerProps> =
           cursor: probing ? 'wait' : 'pointer',
         }}
       >
-        {probing ? '실시간 인프라 측정 중...' : '● GCP · GitHub · Cloudflare 라이브 프로브 실행'}
+        {probing ? '6대 커넥터 실시간 측정 중...' : '● 6대 커넥터 전체 라이브 프로브 실행'}
       </button>
 
       {/* 6-System Real-Time Status Grid */}

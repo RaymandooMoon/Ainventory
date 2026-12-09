@@ -72,7 +72,7 @@ flowchart TD
         UPM_OPS_03["UPM-OPS-03 [E2E] 대표 정시 운영 브리핑(08:00·18:00 KST) 및 15분 장애 감시 알림"]
         UPM_OPS_04["UPM-OPS-04 [E2E] CBT A2UI 개선 방안 · 대표 1클릭 승인 · 자동 개발/배포 및 지표 진단"]
         UPM_OPS_05["UPM-OPS-05 [E2E] 자율 AI 가상 사옥 · CISA 2계층 의장 관제 · AIN Talk A2UI (/dev)"]
-        UPM_OPS_06["UPM-OPS-06 [E2E] 화이트라벨 AI 사옥 플랫폼 브리지 · 납품용 오피스 스튜디오 (/office-studio, /dev-slice)"]
+        UPM_OPS_06["UPM-OPS-06 [E2E] 화이트라벨 AI 사옥 플랫폼 OS · 2단계 실전 실행 · 통합 인박스 · 1클릭 DB 발행 (/office-studio, /dev-slice)"]
     end
     START --> DOM_A
     DOM_A --> HUB
@@ -166,7 +166,7 @@ flowchart TD
 | `UPM-OPS-03` | **P1** | 대표 정시 운영 브리핑(08:00·18:00 KST) 및 15분 장애 감시 알림 | `/api/ops/founder-briefing`<br/>GCP Cloud Scheduler(OIDC) 또는 운영 토큰으로 정시 브리핑·15분 장애 감시 호출 | 브리핑 슬롯별 1회 발송(ops_briefing_dispatches) 및 장애·복구 상태 기록(ops_watchdog_state) | **E2E**: `user-process-map-journeys.spec.ts`<br/>API/Unit: `opsBriefingRouter.test.ts`, `founderBriefingAndAlerts.test.ts` |
 | `UPM-OPS-04` | **P1** | CBT A2UI 개선 방안 · 대표 1클릭 승인 · 자동 개발/배포 및 지표 진단 | `/admin, /api/admin/cbt-feedback/:id/approve`<br/>브리핑 이메일 7일 서명 승인 링크 열람 또는 관리자 CBT 피드백함 승인 버튼 클릭<br/>`[data-cbt-approve-deploy-btn]` | A2UI 승인 카드·지표 진단 브리프가 표시되고, 승인·보류 상태 영속 저장 및 GitHub Actions 개발·배포 워크플로우 실행이 완료됨<br/>`[data-cbt-approval-block]` | **E2E**: `user-process-map-journeys.spec.ts`<br/>API/Unit: `cbtAuthAndFeedback.test.ts`, `a2uiWave2OpsApi.test.ts` |
 | `UPM-OPS-05` | **P1** | 자율 AI 가상 사옥 · CISA 2계층 의장 관제 · AIN Talk A2UI (/dev) | `/dev`<br/>/dev 경로 진입 (공개 투자자 쇼케이스 시뮬레이션 가동 및 상단 의장 관제 버튼 선택)<br/>`[data-devhq-root="ready"]` | 2종 스킨 전환, 16인 리더 인스펙터, 18.0x 이사회 표결, CISA 2계층 의장 인증 게이트([data-devhq-modal="chairman"])와 AIN Talk SSE 스트리밍·A2UI 1.0 카드(Tier-1 E2E 마스킹·Tier-2 API 인라인 승인)가 정상 작동함<br/>`[data-devhq-modal="chairman"]` | **E2E**: `dev-hq-showcase.spec.ts`<br/>API/Unit: `devHqRouter.test.ts`, `a2uiWave2OpsApi.test.ts` |
-| `UPM-OPS-06` | **P1** | 화이트라벨 AI 사옥 플랫폼 브리지 · 납품용 오피스 스튜디오 (/office-studio, /dev-slice) | `/office-studio, /dev-slice`<br/>/office-studio 납품 에디터에서 레이어·테넌트 팩을 편집·내보내기하거나 /dev-slice에서 외부 Webhook·MCP 승인 요청 수신<br/>`[data-testid="studio-preview-runner"]` | 무코드 화이트라벨 오피스 팩 전환·동적 벽면 로고 투영, DB 영속 Fail-Closed 실시간 SSE 동기화, 6대 실전 어댑터·라이브 프로브, 인간 직접 지시·승인 카드([data-testid="slice-approval-card"]) 기반 양방향 Pull/Push 커맨드 완료<br/>`[data-testid="slice-approval-card"]` | **E2E**: `officePlatform.spec.ts`<br/>API/Unit: `officePlatformBridge.test.ts`, `officePackSchema.test.ts` |
+| `UPM-OPS-06` | **P1** | 화이트라벨 AI 사옥 플랫폼 OS · 2단계 실전 실행 · 통합 인박스 · 1클릭 DB 발행 (/office-studio, /dev-slice) | `/office-studio, /dev-slice`<br/>/office-studio에서 1~6인 동적 AI 사원·화이트라벨 팩을 1클릭 DB 발행하거나 /dev-slice 통합 인박스·직접 지시로 6/6 인프라·실전 결재 집행<br/>`[data-testid="studio-publish-live-btn"]` | 1클릭 DB 발행·1~6인 동적 사원 배치·6/6 실측 커넥터·하이브리드 1차 브리핑·통합 인박스 2단계 확인 모달([data-testid="inbox-confirm-modal"]) 기반 실전 결재 집행 완료<br/>`[data-testid="slice-approval-card"]` | **E2E**: `officePlatform.spec.ts`<br/>API/Unit: `officePlatformBridge.test.ts`, `officePackSchema.test.ts` |
 
 ## 4. 자동 유지보수 · QC 거버넌스
 

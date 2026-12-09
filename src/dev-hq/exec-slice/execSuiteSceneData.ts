@@ -19,11 +19,18 @@ export interface UVRect {
   readonly v2: number;
 }
 
-export type ExecId = 'exec-ceo' | 'exec-aro' | 'exec-cto';
-export type DeskId = 'ceo' | 'aro' | 'cto';
+export type CoreExecId = 'exec-ceo' | 'exec-aro' | 'exec-cto';
+export type ExecId = string;
+export type FixedDeskId = 'ceo' | 'aro' | 'cto';
+export type DeskId = FixedDeskId | 'none';
+export type AgentSlotType = 'exec-desk' | 'boardroom-seat' | 'lounge-roam';
 export type DeskVisualState = 'clean' | 'busy' | 'nolaptop';
 export type DeskPropId = 'coffee' | 'notebook' | 'tablet' | 'documents' | 'headphones';
 export type DeskPropState = Record<DeskPropId, boolean>;
+
+export function isFixedDeskId(id: string): id is FixedDeskId {
+  return id === 'ceo' || id === 'aro' || id === 'cto';
+}
 
 export const DESK_PROP_IDS: readonly DeskPropId[] = ['coffee', 'notebook', 'tablet', 'documents', 'headphones'];
 
@@ -40,7 +47,7 @@ export const EXEC_DOOR_PATCH_UV: UVRect = { u1: 0.312, v1: 0.572, u2: 0.386, v2:
 export const EXEC_CURTAIN_PATCH_UV: UVRect = { u1: 0.218, v1: 0.100, u2: 0.506, v2: 0.575 };
 export const EXEC_LOGO_LIGHT_UV: UVRect = { u1: 0.525, v1: 0.165, u2: 0.695, v2: 0.415 };
 
-export const EXEC_DESK_PATCH_UVS: Record<DeskId, UVRect> = {
+export const EXEC_DESK_PATCH_UVS: Record<FixedDeskId, UVRect> = {
   ceo: { u1: 0.468, v1: 0.365, u2: 0.618, v2: 0.562 },
   aro: { u1: 0.348, v1: 0.452, u2: 0.492, v2: 0.648 },
   cto: { u1: 0.506, v1: 0.556, u2: 0.656, v2: 0.762 },
@@ -50,7 +57,7 @@ export const EXEC_DESK_PATCH_UVS: Record<DeskId, UVRect> = {
  * 15 independent difference-matted modular desk prop placement rectangles (5 items x 3 desks).
  * Verified at 300% zoom with zero overlap against laptops, monitors, and desk edges.
  */
-export const EXEC_DESK_PROP_RECTS: Record<DeskId, Record<DeskPropId, UVRect>> = {
+export const EXEC_DESK_PROP_RECTS: Record<FixedDeskId, Record<DeskPropId, UVRect>> = {
   ceo: {
     coffee: { u1: 0.511, v1: 0.386, u2: 0.531, v2: 0.412 },
     notebook: { u1: 0.496, v1: 0.404, u2: 0.528, v2: 0.436 },
@@ -92,7 +99,7 @@ export const SUITE_WINDOW_GLASS_POLY: readonly UVPoint[] = [
 
 /** Exact 0px-drift 4-corner inner-bezel quads for 1:1 synchronized laptop & dual-monitor live shimmer */
 export interface ScreenQuadSpec {
-  readonly deskId: DeskId;
+  readonly deskId: FixedDeskId;
   readonly kind: 'laptop' | 'external-monitor';
   readonly quad: readonly [UVPoint, UVPoint, UVPoint, UVPoint];
   readonly accentRgb: string;
@@ -138,7 +145,7 @@ export const EXEC_SCREEN_QUADS: readonly ScreenQuadSpec[] = [
 ];
 
 /** Exact porcelain espresso cup rim anchors for rising coffee steam when `deskProps.coffee` is active */
-export const EXEC_DESK_COFFEE_STEAM_UV: Record<DeskId, UVPoint> = {
+export const EXEC_DESK_COFFEE_STEAM_UV: Record<FixedDeskId, UVPoint> = {
   ceo: { u: 0.521, v: 0.391 },
   aro: { u: 0.404, v: 0.484 },
   cto: { u: 0.548, v: 0.637 },
@@ -154,6 +161,9 @@ export const EXEC_HUDDLE_SPOTS: readonly UVPoint[] = [
   { u: 0.500, v: 0.562 },
   { u: 0.545, v: 0.592 },
   { u: 0.486, v: 0.618 },
+  { u: 0.635, v: 0.558 },
+  { u: 0.436, v: 0.682 },
+  { u: 0.528, v: 0.768 },
 ];
 
 export interface ExecActorBlueprint {
@@ -162,6 +172,8 @@ export interface ExecActorBlueprint {
   readonly spriteKey: 'anchor' | 'mirror' | 'forge';
   readonly name: string;
   readonly nickname: string;
+  readonly roleBadge?: string;
+  readonly slotType?: AgentSlotType;
   readonly roleKo: string;
   readonly roleEn: string;
   readonly laptopModelKo: string;
@@ -185,6 +197,8 @@ export const EXEC_TRIUMVIRATE_BLUEPRINTS: readonly ExecActorBlueprint[] = [
     spriteKey: 'anchor',
     name: 'Julian Vance',
     nickname: 'Anchor',
+    roleBadge: 'CEO',
+    slotType: 'exec-desk',
     roleKo: '최고경영자 (CEO)',
     roleEn: 'Chief Executive Officer',
     laptopModelKo: '샴페인 실버 13" 울트라북',
@@ -202,6 +216,8 @@ export const EXEC_TRIUMVIRATE_BLUEPRINTS: readonly ExecActorBlueprint[] = [
     spriteKey: 'mirror',
     name: 'Claire Seo',
     nickname: 'Mirror',
+    roleBadge: 'ARO',
+    slotType: 'exec-desk',
     roleKo: '최고감사·인사책임자 (ARO)',
     roleEn: 'Chief Audit & Resource Officer',
     laptopModelKo: '스타라이트 화이트 14" 슬림북',
@@ -219,6 +235,8 @@ export const EXEC_TRIUMVIRATE_BLUEPRINTS: readonly ExecActorBlueprint[] = [
     spriteKey: 'forge',
     name: 'Marcus Han',
     nickname: 'Forge',
+    roleBadge: 'CTO',
+    slotType: 'exec-desk',
     roleKo: '최고기술·제품책임자 (CTO)',
     roleEn: 'Chief Technology Officer',
     laptopModelKo: '스페이스 블랙 16" 프로 + 27" 듀얼모니터',

@@ -25,17 +25,18 @@ import {
   type SliceCameraPreset,
 } from './execSuiteRenderer.ts';
 import type { LiveIntegrationStatus } from './officeCanvasOverlays.ts';
+import {
+  ApprovalCommandInboxDrawer,
+  type PendingApprovalItem,
+} from './ApprovalCommandInboxDrawer.tsx';
 import { OfficeIntegrationsDrawer, type QueuedCommandItem } from './OfficeIntegrationsDrawer.tsx';
 
-interface PendingApprovalItem {
-  readonly id: string;
-  readonly agentId: string;
-  readonly sourceApp: string;
-  readonly title: string;
-  readonly summary?: string;
-  readonly externalUrl?: string | null;
-  readonly status: 'pending' | 'approved' | 'rejected';
-}
+const QUICK_COMMAND_CHIPS: readonly { id: string; label: string; prompt: string }[] = [
+  { id: 'pr', label: '열린 PR 분석', prompt: '현재 열린 GitHub PR과 최근 CI 상태를 요약하고 머지 리스크를 보고해줘.' },
+  { id: 'qa', label: '가상 브라우저 QA', prompt: '라이브 페이지 DOM · 보안 헤더 · 모바일 레이아웃 QA 점검 후 보고해줘.' },
+  { id: 'infra', label: 'GCP·CF 진단', prompt: 'Cloud Run 메모리·지연 시간과 Cloudflare Edge 응답 속도를 점검해줘.' },
+  { id: 'stitch', label: 'Stitch 시안 점검', prompt: '현재 Google Stitch DESIGN.md와 최신 UI 시안 정합성을 확인해줘.' },
+];
 
 const STUDIO_PREVIEW_STORAGE_KEY = 'spatial_ai_hq_studio_pack_v1';
 
@@ -75,62 +76,68 @@ const APP_EVENTS: readonly { kind: SliceAppEventKind; label: string; highlight?:
   { kind: 'exec-huddle', label: '임원실 허들' },
 ];
 
-const DEFAULT_INTEGRATIONS: Record<string, LiveIntegrationStatus> = {
-  github: {
-    id: 'github',
-    labelKo: 'GitHub PR/CI',
-    status: 'idle',
-    summary: 'RaymandooMoon/Ainventory 대기 중',
-    metric: 'PR — · CI —',
-    updatedAtIso: null,
-    externalUrl: 'https://github.com/RaymandooMoon/Ainventory',
-  },
-  antigravity: {
-    id: 'antigravity',
-    labelKo: 'Antigravity 세션',
-    status: 'ok',
-    summary: 'MCP 양방향 브리지 연결 대기',
-    metric: '명령 큐 0건',
-    updatedAtIso: null,
-    externalUrl: null,
-  },
-  stitch: {
-    id: 'stitch',
-    labelKo: 'Google Stitch',
-    status: 'idle',
-    summary: 'UI 시안 · DESIGN.md 연동 대기',
-    metric: '스크린 —',
-    updatedAtIso: null,
-    externalUrl: null,
-  },
-  'gemini-browser': {
-    id: 'gemini-browser',
-    labelKo: 'Gemini 가상 브라우저',
-    status: 'idle',
-    summary: 'Playwright · 라이브 QA 대기',
-    metric: 'QC —',
-    updatedAtIso: null,
-    externalUrl: null,
-  },
-  cloudflare: {
-    id: 'cloudflare',
-    labelKo: 'Cloudflare Edge',
-    status: 'idle',
-    summary: 'ainvtry.com Edge · Pages 대기',
-    metric: 'TTFB —',
-    updatedAtIso: null,
-    externalUrl: 'https://ainvtry.com/',
-  },
-  gcp: {
-    id: 'gcp',
-    labelKo: 'GCP 서버',
-    status: 'ok',
-    summary: 'Cloud Run 런타임 정상 가동',
-    metric: '메모리 측정 대기',
-    updatedAtIso: null,
-    externalUrl: null,
-  },
-};
+function createTenantDefaultIntegrations(
+  repo = 'RaymandooMoon/Ainventory',
+  siteUrl = 'https://ainvtry.com/'
+): Record<string, LiveIntegrationStatus> {
+  const host = siteUrl.replace(/^https?:\/\//i, '').replace(/\/.*$/, '') || 'ainvtry.com';
+  return {
+    github: {
+      id: 'github',
+      labelKo: 'GitHub PR/CI',
+      status: 'idle',
+      summary: `${repo} 대기 중`,
+      metric: 'PR — · CI —',
+      updatedAtIso: null,
+      externalUrl: `https://github.com/${repo}`,
+    },
+    antigravity: {
+      id: 'antigravity',
+      labelKo: 'Antigravity 세션',
+      status: 'idle',
+      summary: 'MCP 양방향 브리지 연결 대기',
+      metric: '명령 큐 0건',
+      updatedAtIso: null,
+      externalUrl: null,
+    },
+    stitch: {
+      id: 'stitch',
+      labelKo: 'Google Stitch',
+      status: 'idle',
+      summary: 'UI 시안 · DESIGN.md 연동 대기',
+      metric: '스크린 —',
+      updatedAtIso: null,
+      externalUrl: null,
+    },
+    'gemini-browser': {
+      id: 'gemini-browser',
+      labelKo: 'Gemini 가상 브라우저',
+      status: 'idle',
+      summary: 'Playwright · 라이브 QA 대기',
+      metric: 'QC —',
+      updatedAtIso: null,
+      externalUrl: null,
+    },
+    cloudflare: {
+      id: 'cloudflare',
+      labelKo: 'Cloudflare Edge',
+      status: 'idle',
+      summary: `${host} Edge · Pages 대기`,
+      metric: 'TTFB —',
+      updatedAtIso: null,
+      externalUrl: siteUrl,
+    },
+    gcp: {
+      id: 'gcp',
+      labelKo: 'GCP 서버',
+      status: 'idle',
+      summary: 'Cloud Run 런타임 측정 대기',
+      metric: '메모리 측정 대기',
+      updatedAtIso: null,
+      externalUrl: null,
+    },
+  };
+}
 
 function mapOpenMeteoToSliceWeather(code: number, dustGrade?: string): SliceWeatherKind {
   if (dustGrade === 'bad' || dustGrade === 'very_bad') return 'yellow_dust';
@@ -158,23 +165,44 @@ export const ExecSuiteSlicePage: React.FC = () => {
   const [lightsMode, setLightsMode] = useState<LightsMode>('auto');
   const [preset, setPreset] = useState<SliceCameraPreset>('ALL');
   const [showWalkmask, setShowWalkmask] = useState<boolean>(false);
-  const [showLogs, setShowLogs] = useState<boolean>(false);
-  const [showIntegrations, setShowIntegrations] = useState<boolean>(false);
+  const [rightDrawer, setRightDrawer] = useState<'none' | 'integrations' | 'inbox' | 'logs'>('none');
+  const [inboxInitialTab, setInboxInitialTab] = useState<'approvals' | 'commands'>('approvals');
+  const [hudHidden, setHudHidden] = useState<boolean>(false);
+  const [notificationsEnabled, setNotificationsEnabled] = useState<boolean>(false);
   const [sandboxMode, setSandboxMode] = useState<boolean>(() => {
     return new URLSearchParams(window.location.search).get('mode') === 'sandbox';
   });
   const [selected, setSelected] = useState<ExecLiveActorState | null>(null);
   const [snapshot, setSnapshot] = useState<ExecSuiteSnapshot | null>(null);
   const [bridgeConnected, setBridgeConnected] = useState<boolean>(false);
-  const [approvals, setApprovals] = useState<PendingApprovalItem[]>([]);
+  const [allApprovals, setAllApprovals] = useState<PendingApprovalItem[]>([]);
   const [approvalHighlight, setApprovalHighlight] = useState<boolean>(false);
   const [commands, setCommands] = useState<QueuedCommandItem[]>([]);
-  const [integrations, setIntegrations] = useState<Record<string, LiveIntegrationStatus>>(DEFAULT_INTEGRATIONS);
+  const [integrations, setIntegrations] = useState<Record<string, LiveIntegrationStatus>>(() =>
+    createTenantDefaultIntegrations()
+  );
+  const [initialProbeDone, setInitialProbeDone] = useState<boolean>(false);
   const [latestHeadline, setLatestHeadline] = useState<string>('6대 실전 시스템 실시간 관제 대기 중');
   const [probing, setProbing] = useState<boolean>(false);
+  const [syncingApprovals, setSyncingApprovals] = useState<boolean>(false);
+  const [syncNotice, setSyncNotice] = useState<string | null>(null);
   const [commandInput, setCommandInput] = useState<string>('');
   const [commandSending, setCommandSending] = useState<boolean>(false);
   const [commandFeedback, setCommandFeedback] = useState<string | null>(null);
+
+  const approvals = useMemo(() => allApprovals.filter((a) => a.status === 'pending'), [allApprovals]);
+
+  const toggleRightDrawer = useCallback((next: 'integrations' | 'inbox' | 'logs', tab?: 'approvals' | 'commands') => {
+    if (tab) setInboxInitialTab(tab);
+    setRightDrawer((prev) => {
+      const opening = prev !== next || Boolean(tab && prev === 'inbox');
+      const target = prev === next && !tab ? 'none' : next;
+      if (opening && typeof window !== 'undefined' && window.innerWidth < 1280) {
+        setSelected(null);
+      }
+      return target;
+    });
+  }, []);
 
   const loadPackByKeyOrUrl = useCallback(async (key: string, url: string) => {
     try {
@@ -186,9 +214,35 @@ export const ExecSuiteSlicePage: React.FC = () => {
     }
   }, []);
 
-  // Load White-Label `OfficePackManifest` dynamically (`?pack=studio`, `?pack=acme`, or JSON path)
+  // Load White-Label `OfficePackManifest` dynamically (`?tenant=<id>`, `?pack=studio`, `?pack=acme`, or JSON path)
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
+    const tenantParam = params.get('tenant')?.trim().toLowerCase();
+    const readTokenParam = params.get('token')?.trim() || '';
+    if (tenantParam && /^[a-z0-9][a-z0-9_-]{1,47}$/.test(tenantParam)) {
+      const headers: Record<string, string> = {};
+      if (readTokenParam) headers['x-office-read-token'] = readTokenParam;
+      void fetch(`/api/office-platform/v1/tenants/${encodeURIComponent(tenantParam)}/pack`, {
+        cache: 'no-store',
+        headers,
+      })
+        .then((r) => (r.ok ? r.json() : null))
+        .then((data: { ok?: boolean; pack?: unknown } | null) => {
+          if (data?.ok && data.pack && validateOfficePackManifest(data.pack).valid) {
+            setPack(data.pack as OfficePackManifest);
+            setActivePackKey('tenant');
+          } else if (tenantParam.includes('acme')) {
+            void loadPackByKeyOrUrl('acme', '/office-packs/acme-ai-studio-pack.json');
+          }
+        })
+        .catch(() => {
+          if (tenantParam.includes('acme')) {
+            void loadPackByKeyOrUrl('acme', '/office-packs/acme-ai-studio-pack.json');
+          }
+        });
+      return;
+    }
+
     const packParam = params.get('pack');
     if (packParam === 'studio') {
       try {
@@ -215,6 +269,66 @@ export const ExecSuiteSlicePage: React.FC = () => {
     void loadPackByKeyOrUrl(key, targetUrl);
   }, [loadPackByKeyOrUrl]);
 
+  // Dynamic <title> synchronization with active brandName + pending approval badge `(N)`!
+  useEffect(() => {
+    const baseTitle = `${pack.tenant.brandName} · ${pack.tenant.taglineKo}`;
+    document.title = approvals.length > 0 ? `(${approvals.length}) ${baseTitle}` : baseTitle;
+  }, [pack.tenant.brandName, pack.tenant.taglineKo, approvals.length]);
+
+  // Keyboard shortcut `H` toggles clean HUD Hide / Wallpaper Mode (ignored while typing in form inputs)
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.isContentEditable)) {
+        return;
+      }
+      if (!e.metaKey && !e.ctrlKey && !e.altKey && (e.key === 'h' || e.key === 'H')) {
+        setHudHidden((prev) => {
+          const next = !prev;
+          if (next) {
+            setRightDrawer('none');
+            setSelected(null);
+          }
+          return next;
+        });
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, []);
+
+  const notifyIfEnabled = useCallback(
+    (title: string, body: string) => {
+      if (!notificationsEnabled || typeof window === 'undefined' || !('Notification' in window)) return;
+      if (Notification.permission === 'granted') {
+        try {
+          new Notification(title, { body });
+        } catch {
+          // ignore notification failure
+        }
+      }
+    },
+    [notificationsEnabled]
+  );
+
+  const handleToggleNotifications = async () => {
+    if (typeof window === 'undefined' || !('Notification' in window)) return;
+    if (notificationsEnabled) {
+      setNotificationsEnabled(false);
+      return;
+    }
+    if (Notification.permission === 'granted') {
+      setNotificationsEnabled(true);
+      return;
+    }
+    try {
+      const perm = await Notification.requestPermission();
+      if (perm === 'granted') setNotificationsEnabled(true);
+    } catch {
+      // ignore permission denial
+    }
+  };
+
   // Mount 2D Pre-Rendered Engine once and bind live pack & spatial prop click handler
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -228,6 +342,8 @@ export const ExecSuiteSlicePage: React.FC = () => {
       onClickDeskProp: (_actorId: ExecId, prop: DeskPropId) => {
         if (prop === 'documents') {
           setApprovalHighlight(true);
+          setRightDrawer('inbox');
+          setInboxInitialTab('approvals');
           window.setTimeout(() => setApprovalHighlight(false), 2000);
         }
       },
@@ -306,14 +422,23 @@ export const ExecSuiteSlicePage: React.FC = () => {
     };
   }, [pack.tenant.cityKey, pack.tenant.cityNameKo, pack.tenant.lat, pack.tenant.lon]);
 
-  // Live Infrastructure Probe (GCP + GitHub + Cloudflare)
+  // Live 6/6 Infrastructure Probe (Strictly Tenant-Isolated Repo & Probe URL)
   const handleRunLiveProbe = useCallback(async () => {
     const tenantId = pack.tenant.tenantId || 'invtry-hq';
+    const readTok =
+      typeof window !== 'undefined' ? new URLSearchParams(window.location.search).get('token')?.trim() || '' : '';
     setProbing(true);
     try {
       const res = await fetch(`/api/office-platform/v1/tenants/${encodeURIComponent(tenantId)}/telemetry/live-probe`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          ...(readTok ? { 'x-office-read-token': readTok } : {}),
+        },
+        body: JSON.stringify({
+          githubRepo: pack.tenant.githubRepo || undefined,
+          probeUrl: pack.tenant.probeUrl || undefined,
+        }),
       });
       if (res.ok) {
         const data = (await res.json()) as {
@@ -321,23 +446,40 @@ export const ExecSuiteSlicePage: React.FC = () => {
           integrations?: Record<string, LiveIntegrationStatus>;
         };
         if (data.ok && data.integrations) {
-          setIntegrations((prev) => ({ ...prev, ...data.integrations }));
-          setLatestHeadline('GCP · GitHub · Cloudflare 실시간 라이브 프로브 동기화 완료');
+          setIntegrations(data.integrations);
+          setLatestHeadline(`${pack.tenant.brandName} · 6대 커넥터 라이브 프로브 동기화 완료`);
         }
       }
     } catch {
       // ignore offline probe error
     } finally {
       setProbing(false);
+      setInitialProbeDone(true);
     }
-  }, [pack.tenant.tenantId]);
+  }, [pack.tenant.tenantId, pack.tenant.brandName, pack.tenant.githubRepo, pack.tenant.probeUrl]);
 
-  // Universal External Agent & App Bridge — Real-Time SSE Subscription + Full State Hydration
+  // Universal External Agent & App Bridge — Real-Time SSE Subscription + Tenant-Isolated State Hydration
   useEffect(() => {
     const tenantId = pack.tenant.tenantId || 'invtry-hq';
+    const readTok =
+      typeof window !== 'undefined' ? new URLSearchParams(window.location.search).get('token')?.trim() || '' : '';
     let closed = false;
 
-    void fetch(`/api/office-platform/v1/tenants/${encodeURIComponent(tenantId)}/state`, { cache: 'no-store' })
+    // Reset tenant-scoped telemetry immediately on tenant switch so external tenants never inherit iNVTRY metrics
+    setInitialProbeDone(false);
+    setAllApprovals([]);
+    setCommands([]);
+    setIntegrations(
+      createTenantDefaultIntegrations(
+        pack.tenant.githubRepo || (tenantId === 'invtry-hq' ? 'RaymandooMoon/Ainventory' : `${tenantId}/workspace`),
+        pack.tenant.probeUrl || (tenantId === 'invtry-hq' ? 'https://ainvtry.com/' : `https://${tenantId}.example/`)
+      )
+    );
+
+    void fetch(`/api/office-platform/v1/tenants/${encodeURIComponent(tenantId)}/state`, {
+      cache: 'no-store',
+      headers: readTok ? { 'x-office-read-token': readTok } : undefined,
+    })
       .then((r) => (r.ok ? r.json() : null))
       .then(
         (
@@ -351,7 +493,7 @@ export const ExecSuiteSlicePage: React.FC = () => {
         ) => {
           if (closed || !data?.ok) return;
           if (Array.isArray(data.approvals)) {
-            setApprovals(data.approvals.filter((a) => a.status === 'pending'));
+            setAllApprovals(data.approvals);
           }
           if (Array.isArray(data.commands)) {
             setCommands(data.commands);
@@ -367,12 +509,13 @@ export const ExecSuiteSlicePage: React.FC = () => {
       )
       .catch(() => {});
 
-    // Run 1 non-blocking initial live infrastructure probe on mount
+    // Run 1 non-blocking initial live 6/6 infrastructure probe on mount / tenant switch
     void handleRunLiveProbe();
 
     let es: EventSource | null = null;
     try {
-      es = new EventSource(`/api/office-platform/v1/tenants/${encodeURIComponent(tenantId)}/stream`);
+      const streamQs = readTok ? `?token=${encodeURIComponent(readTok)}` : '';
+      es = new EventSource(`/api/office-platform/v1/tenants/${encodeURIComponent(tenantId)}/stream${streamQs}`);
       es.addEventListener('connected', (msg) => {
         if (closed) return;
         setBridgeConnected(true);
@@ -392,6 +535,12 @@ export const ExecSuiteSlicePage: React.FC = () => {
           const ev = JSON.parse((msg as MessageEvent).data) as PlatformBridgeVisualEvent;
           setLatestHeadline(`[${ev.sourceApp || 'live'}] ${ev.title}`);
           ctrlRef.current?.handlePlatformBridgeEvent(ev);
+          if (ev.action === 'ALERT' || ev.action === 'APPROVAL_REQUEST') {
+            notifyIfEnabled(`${pack.tenant.brandName} · ${ev.sourceApp || 'LIVE'}`, ev.title);
+            if (ev.sourceApp === 'github' || ev.sourceApp === 'gcp' || ev.sourceApp === 'cloudflare') {
+              ctrlRef.current?.triggerRelayBriefing(ev.title, ev.sourceApp);
+            }
+          }
         } catch {
           // ignore malformed SSE payload
         }
@@ -399,10 +548,10 @@ export const ExecSuiteSlicePage: React.FC = () => {
       es.addEventListener('approval_update', (msg) => {
         try {
           const item = JSON.parse((msg as MessageEvent).data) as PendingApprovalItem;
-          setApprovals((prev) => {
-            const without = prev.filter((p) => p.id !== item.id);
-            return item.status === 'pending' ? [item, ...without].slice(0, 5) : without;
-          });
+          setAllApprovals((prev) => [item, ...prev.filter((p) => p.id !== item.id)].slice(0, 25));
+          if (item.status === 'pending') {
+            notifyIfEnabled(`${pack.tenant.brandName} · 결재 요청`, item.title);
+          }
         } catch {
           // ignore
         }
@@ -436,11 +585,10 @@ export const ExecSuiteSlicePage: React.FC = () => {
       closed = true;
       es?.close();
     };
-  }, [pack.tenant.tenantId, handleRunLiveProbe]);
+  }, [pack.tenant.tenantId, pack.tenant.brandName, pack.tenant.githubRepo, pack.tenant.probeUrl, handleRunLiveProbe, notifyIfEnabled]);
 
-  const handleSendDirectCommand = async (e: React.FormEvent) => {
-    e.preventDefault();
-    const note = commandInput.trim();
+  const sendDirectiveText = async (rawNote: string) => {
+    const note = rawNote.trim();
     if (!note || !selectedLive || commandSending) return;
     const tenantId = pack.tenant.tenantId || 'invtry-hq';
     setCommandSending(true);
@@ -461,7 +609,7 @@ export const ExecSuiteSlicePage: React.FC = () => {
         setCommands((prev) => [data.command!, ...prev.filter((c) => c.id !== data.command!.id)].slice(0, 20));
       }
       setCommandInput('');
-      setCommandFeedback('지시 큐 적재 완료 · 로컬 AI 수신 대기');
+      setCommandFeedback('Pull 큐 적재 + Gemini 1차 브리핑 생성 중...');
     } catch {
       // Offline preview visual fallback
       ctrlRef.current?.handlePlatformBridgeEvent({
@@ -475,7 +623,92 @@ export const ExecSuiteSlicePage: React.FC = () => {
       setCommandFeedback('로컬 프리뷰 지시 반영됨');
     } finally {
       setCommandSending(false);
-      window.setTimeout(() => setCommandFeedback(null), 2600);
+      window.setTimeout(() => setCommandFeedback(null), 3200);
+    }
+  };
+
+  const handleSendDirectCommand = async (e: React.FormEvent) => {
+    e.preventDefault();
+    await sendDirectiveText(commandInput);
+  };
+
+  const handleSyncLiveApprovals = async () => {
+    const tenantId = pack.tenant.tenantId || 'invtry-hq';
+    setSyncingApprovals(true);
+    setSyncNotice(null);
+    try {
+      const res = await fetch(
+        `/api/office-platform/v1/tenants/${encodeURIComponent(tenantId)}/sync-live-approvals`,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ githubRepo: pack.tenant.githubRepo || undefined }),
+        }
+      );
+      if (!res.ok) {
+        setSyncNotice(res.status === 401 || res.status === 503 ? '운영자 세션 또는 API 키 인증이 필요합니다.' : '실데이터 동기화 요청에 실패했습니다.');
+        return;
+      }
+      const data = (await res.json()) as {
+        ok?: boolean;
+        addedCount?: number;
+        totalScanned?: number;
+        approvals?: PendingApprovalItem[];
+      };
+      if (Array.isArray(data.approvals)) {
+        setAllApprovals(data.approvals);
+      }
+      setSyncNotice(
+        data.addedCount && data.addedCount > 0
+          ? `신규 결재 ${data.addedCount}건 동기화 완료 (총 스캔 ${data.totalScanned ?? data.addedCount}건)`
+          : `최신 상태입니다 (열린 PR · CBT ${data.totalScanned ?? 0}건 스캔됨)`
+      );
+    } catch {
+      setSyncNotice('네트워크 연결을 확인해 주세요.');
+    } finally {
+      setSyncingApprovals(false);
+      window.setTimeout(() => setSyncNotice(null), 4000);
+    }
+  };
+
+  const handleExecuteApproval = async (item: PendingApprovalItem, note?: string) => {
+    const tenantId = pack.tenant.tenantId || 'invtry-hq';
+    try {
+      const res = await fetch(
+        `/api/office-platform/v1/tenants/${encodeURIComponent(tenantId)}/approvals/${encodeURIComponent(item.id)}/execute`,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            confirm: true,
+            actionType: item.actionType || 'standard',
+            note,
+            payload: item.meta || {},
+          }),
+        }
+      );
+      const data = (await res.json().catch(() => ({}))) as {
+        ok?: boolean;
+        error?: string;
+        manualUrl?: string | null;
+        approval?: PendingApprovalItem;
+        execution?: { summary?: string; error?: string; manualUrl?: string | null };
+      };
+      if (data.approval) {
+        setAllApprovals((prev) => [data.approval!, ...prev.filter((a) => a.id !== data.approval!.id)].slice(0, 25));
+      }
+      if (res.ok && data.ok) {
+        ctrlRef.current?.playSoundCue('approved');
+        return { ok: true, summary: data.execution?.summary || '2단계 실행 완료' };
+      }
+      ctrlRef.current?.playSoundCue('alert');
+      return {
+        ok: false,
+        error: data.error || data.execution?.error || `실행 실패 (HTTP ${res.status})`,
+        manualUrl: data.manualUrl || data.execution?.manualUrl || item.externalUrl || null,
+      };
+    } catch {
+      return { ok: false, error: '실행 API 연결에 실패했습니다.', manualUrl: item.externalUrl || null };
     }
   };
 
@@ -495,11 +728,11 @@ export const ExecSuiteSlicePage: React.FC = () => {
         ? {
             event: 'pull_request',
             action: 'opened',
-            repository: { full_name: 'RaymandooMoon/Ainventory' },
+            repository: { full_name: pack.tenant.githubRepo || 'RaymandooMoon/Ainventory' },
             pull_request: {
               number: 142,
               title: 'Spatial AI HQ 실전 브리지 · OLED 워룸 연동',
-              html_url: 'https://github.com/RaymandooMoon/Ainventory/pulls',
+              html_url: `https://github.com/${pack.tenant.githubRepo || 'RaymandooMoon/Ainventory'}/pulls`,
               user: { login: 'RaymandooMoon' },
             },
           }
@@ -508,7 +741,7 @@ export const ExecSuiteSlicePage: React.FC = () => {
               alert_type: 'pages_deployment',
               severity: 'info',
               text: 'ainvtry.com Pages 프로덕션 배포 완료 (Edge 38ms)',
-              url: 'https://ainvtry.com/dev-slice/',
+              url: pack.tenant.probeUrl || 'https://ainvtry.com/dev-slice/',
             }
           : source === 'gcp'
             ? {
@@ -533,7 +766,7 @@ export const ExecSuiteSlicePage: React.FC = () => {
                   phase: 'COMPLETE',
                   agentId: 'exec-aro',
                   title: 'Gemini 가상 브라우저 모바일 390px Visual QC PASS',
-                  externalUrl: 'https://ainvtry.com/dev-slice/',
+                  externalUrl: pack.tenant.probeUrl || 'https://ainvtry.com/dev-slice/',
                 };
 
     try {
@@ -568,7 +801,7 @@ export const ExecSuiteSlicePage: React.FC = () => {
           sourceApp: 'github',
           title: 'PR #128 프로덕션 배포 승인 요청',
           summary: 'E2E 136건 통과 · 번들 크기 -4% 확인됨. 승인 시 자동 머지 실행.',
-          externalUrl: 'https://github.com/RaymandooMoon/Ainventory/pulls',
+          externalUrl: `https://github.com/${pack.tenant.githubRepo || 'RaymandooMoon/Ainventory'}/pulls`,
         },
       },
     };
@@ -584,12 +817,13 @@ export const ExecSuiteSlicePage: React.FC = () => {
         id: `apr_local_${Date.now()}`,
         agentId: 'exec-cto',
         sourceApp: 'github',
+        actionType: 'standard',
         title: 'PR #128 프로덕션 배포 승인 요청',
         summary: 'E2E 136건 통과 · 번들 크기 -4% 확인됨. 승인 시 자동 머지 실행.',
         externalUrl: 'https://github.com/RaymandooMoon/Ainventory/pulls',
         status: 'pending',
       };
-      setApprovals((prev) => [localItem, ...prev].slice(0, 5));
+      setAllApprovals((prev) => [localItem, ...prev].slice(0, 25));
       ctrlRef.current?.handlePlatformBridgeEvent({
         agentId: 'exec-cto',
         action: 'APPROVAL_REQUEST',
@@ -603,7 +837,9 @@ export const ExecSuiteSlicePage: React.FC = () => {
 
   const handleApprovalDecision = async (item: PendingApprovalItem, kind: 'approve' | 'reject') => {
     const tenantId = pack.tenant.tenantId || 'invtry-hq';
-    setApprovals((prev) => prev.filter((a) => a.id !== item.id));
+    setAllApprovals((prev) =>
+      prev.map((a) => (a.id === item.id ? { ...a, status: kind === 'approve' ? 'approved' : 'rejected' } : a))
+    );
     ctrlRef.current?.playSoundCue(kind === 'approve' ? 'approved' : 'rejected');
     try {
       await fetch(`/api/office-platform/v1/tenants/${encodeURIComponent(tenantId)}/commands`, {
@@ -646,6 +882,13 @@ export const ExecSuiteSlicePage: React.FC = () => {
     setActiveRoomId(roomId);
     setPreset('ALL');
     ctrlRef.current?.setActiveRoom(roomId);
+    // Clear stale inspector if selected executive is in the other room!
+    if (selected && snapshot) {
+      const live = snapshot.actors.find((a) => a.id === selected.id);
+      if (live && live.roomId !== roomId) {
+        setSelected(null);
+      }
+    }
   };
 
   const handlePreset = (next: SliceCameraPreset) => {
@@ -654,7 +897,12 @@ export const ExecSuiteSlicePage: React.FC = () => {
     if (next === 'CEO' || next === 'ARO' || next === 'CTO') {
       const targetId = next === 'CEO' ? 'exec-ceo' : next === 'ARO' ? 'exec-aro' : 'exec-cto';
       const found = snapshot?.actors.find((a) => a.id === targetId);
-      if (found) setSelected(found);
+      if (found) {
+        setSelected(found);
+        if (typeof window !== 'undefined' && window.innerWidth < 960) {
+          setRightDrawer('none');
+        }
+      }
     }
   };
 
@@ -699,317 +947,386 @@ export const ExecSuiteSlicePage: React.FC = () => {
         position: 'relative',
       }}
     >
-      {/* Top Apple HIG Monochrome Control Bar */}
-      <header
-        style={{
-          display: 'flex',
-          alignItems: 'center',
-          justifyContent: 'space-between',
-          gap: 8,
-          padding: '8px 14px',
-          borderBottom: isNoir ? '1px solid rgba(255,255,255,0.08)' : '1px solid rgba(24,24,27,0.08)',
-          background: isNoir ? 'rgba(14, 15, 18, 0.90)' : 'rgba(241, 242, 237, 0.92)',
-          backdropFilter: 'blur(12px)',
-          flexWrap: 'wrap',
-          zIndex: 20,
-        }}
-      >
-        <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-          <span
-            style={{
-              width: 24,
-              height: 24,
-              borderRadius: 6,
-              background: activePackKey === 'acme' ? pack.tenant.accentHex : isNoir ? '#FFFFFF' : '#18181B',
-              color: activePackKey === 'acme' ? '#0E0F12' : isNoir ? '#18181B' : '#FFFFFF',
-              fontWeight: 800,
-              fontSize: 10.5,
-              display: 'inline-flex',
-              alignItems: 'center',
-              justifyContent: 'center',
-            }}
-          >
-            {pack.tenant.brandName.slice(0, 2)}
-          </span>
-          <strong data-testid="slice-brand-title" style={{ fontSize: 13, letterSpacing: '-0.02em' }}>
-            {pack.tenant.brandName} · {pack.tenant.taglineKo}
-          </strong>
+      {/* Top Apple HIG Monochrome Control Bar (hidden cleanly in HUD Wallpaper mode!) */}
+      {!hudHidden && (
+        <header
+          data-testid="slice-top-header"
+          style={{
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            gap: 8,
+            padding: '8px 14px',
+            borderBottom: isNoir ? '1px solid rgba(255,255,255,0.08)' : '1px solid rgba(24,24,27,0.08)',
+            background: isNoir ? 'rgba(14, 15, 18, 0.90)' : 'rgba(241, 242, 237, 0.92)',
+            backdropFilter: 'blur(12px)',
+            flexWrap: 'wrap',
+            zIndex: 20,
+          }}
+        >
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+            <span
+              style={{
+                width: 24,
+                height: 24,
+                borderRadius: 6,
+                background: activePackKey !== 'invtry' ? pack.tenant.accentHex : isNoir ? '#FFFFFF' : '#18181B',
+                color: activePackKey !== 'invtry' ? '#0E0F12' : isNoir ? '#18181B' : '#FFFFFF',
+                fontWeight: 800,
+                fontSize: 10.5,
+                display: 'inline-flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+              }}
+            >
+              {pack.tenant.brandName.slice(0, 2)}
+            </span>
+            <strong data-testid="slice-brand-title" style={{ fontSize: 13, letterSpacing: '-0.02em' }}>
+              {pack.tenant.brandName} · {pack.tenant.taglineKo}
+            </strong>
 
-          {/* Zero-Code White-Label Customer Pack Switcher */}
-          <button
-            type="button"
-            data-testid="slice-pack-switch"
-            onClick={handleSwitchWhiteLabelPack}
-            title="코드 수정 없이 다른 고객사 화이트라벨 사옥 팩으로 즉시 전환"
-            style={{
-              padding: '3.5px 8.5px',
-              borderRadius: 999,
-              border: `1px solid ${activePackKey === 'acme' ? '#38BDF8' : 'rgba(214, 184, 137, 0.45)'}`,
-              background: activePackKey === 'acme' ? 'rgba(56, 189, 248, 0.16)' : 'transparent',
-              color: activePackKey === 'acme' ? (isNoir ? '#7DD3FC' : '#0369A1') : 'inherit',
-              fontSize: 10.5,
-              fontWeight: 700,
-              cursor: 'pointer',
-              whiteSpace: 'nowrap',
-            }}
-          >
-            {activePackKey === 'acme' ? '← iNVTRY 복귀' : '고객사 팩 전환 ⇄'}
-          </button>
+            {/* Zero-Code White-Label Customer Pack Switcher */}
+            <button
+              type="button"
+              data-testid="slice-pack-switch"
+              onClick={handleSwitchWhiteLabelPack}
+              title="코드 수정 없이 다른 고객사 화이트라벨 사옥 팩으로 즉시 전환"
+              style={{
+                padding: '3.5px 8.5px',
+                borderRadius: 999,
+                border: `1px solid ${activePackKey === 'acme' ? '#38BDF8' : 'rgba(214, 184, 137, 0.45)'}`,
+                background: activePackKey === 'acme' ? 'rgba(56, 189, 248, 0.16)' : 'transparent',
+                color: activePackKey === 'acme' ? (isNoir ? '#7DD3FC' : '#0369A1') : 'inherit',
+                fontSize: 10.5,
+                fontWeight: 700,
+                cursor: 'pointer',
+                whiteSpace: 'nowrap',
+              }}
+            >
+              {activePackKey === 'acme' ? '← iNVTRY 복귀' : '고객사 팩 전환 ⇄'}
+            </button>
 
-          {/* Seamless Multi-Room Switcher Segmented Control */}
-          <div
-            role="tablist"
-            aria-label="사옥 공간 전환"
-            style={{
-              display: 'inline-flex',
-              alignItems: 'center',
-              padding: 2.5,
-              borderRadius: 999,
-              background: isNoir ? 'rgba(255,255,255,0.08)' : 'rgba(24,24,27,0.08)',
-              border: isNoir ? '1px solid rgba(255,255,255,0.12)' : '1px solid rgba(24,24,27,0.12)',
-              gap: 2,
-            }}
-          >
-            {(
-              [
-                { id: 'exec-suite' as RoomId, label: '임원실', count: execCount },
-                { id: 'boardroom-suite' as RoomId, label: '대회의실', count: boardroomCount },
-              ] as const
-            ).map((rm) => {
-              const active = activeRoomId === rm.id;
-              return (
-                <button
-                  key={rm.id}
-                  type="button"
-                  role="tab"
-                  aria-selected={active}
-                  data-testid={`slice-room-${rm.id}`}
-                  onClick={() => handleSwitchRoom(rm.id)}
-                  style={{
-                    display: 'inline-flex',
-                    alignItems: 'center',
-                    gap: 5,
-                    padding: '4px 10px',
-                    borderRadius: 999,
-                    border: 'none',
-                    background: active ? (isNoir ? '#FFFFFF' : '#18181B') : 'transparent',
-                    color: active ? (isNoir ? '#0E0F12' : '#FFFFFF') : 'inherit',
-                    fontSize: 11.5,
-                    fontWeight: 700,
-                    cursor: 'pointer',
-                    fontVariantNumeric: 'tabular-nums',
-                    whiteSpace: 'nowrap',
-                  }}
-                >
-                  <span>{rm.label}</span>
-                  <span
+            {/* Seamless Multi-Room Switcher Segmented Control */}
+            <div
+              role="tablist"
+              aria-label="사옥 공간 전환"
+              style={{
+                display: 'inline-flex',
+                alignItems: 'center',
+                padding: 2.5,
+                borderRadius: 999,
+                background: isNoir ? 'rgba(255,255,255,0.08)' : 'rgba(24,24,27,0.08)',
+                border: isNoir ? '1px solid rgba(255,255,255,0.12)' : '1px solid rgba(24,24,27,0.12)',
+                gap: 2,
+              }}
+            >
+              {(
+                [
+                  { id: 'exec-suite' as RoomId, label: '임원실', count: execCount },
+                  { id: 'boardroom-suite' as RoomId, label: '대회의실', count: boardroomCount },
+                ] as const
+              ).map((rm) => {
+                const active = activeRoomId === rm.id;
+                return (
+                  <button
+                    key={rm.id}
+                    type="button"
+                    role="tab"
+                    aria-selected={active}
+                    data-testid={`slice-room-${rm.id}`}
+                    onClick={() => handleSwitchRoom(rm.id)}
                     style={{
-                      minWidth: 16,
-                      height: 16,
-                      padding: '0 4px',
-                      borderRadius: 999,
                       display: 'inline-flex',
                       alignItems: 'center',
-                      justifyContent: 'center',
-                      fontSize: 10,
+                      gap: 5,
+                      padding: '4px 10px',
+                      borderRadius: 999,
+                      border: 'none',
+                      background: active ? (isNoir ? '#FFFFFF' : '#18181B') : 'transparent',
+                      color: active ? (isNoir ? '#0E0F12' : '#FFFFFF') : 'inherit',
+                      fontSize: 11.5,
                       fontWeight: 700,
-                      background:
-                        rm.count > 0
-                          ? active
-                            ? '#4ADE80'
-                            : 'rgba(74, 222, 128, 0.22)'
-                          : isNoir
-                            ? 'rgba(255,255,255,0.12)'
-                            : 'rgba(24,24,27,0.1)',
-                      color:
-                        rm.count > 0
-                          ? active
-                            ? '#0E0F12'
-                            : isNoir
-                              ? '#86EFAC'
-                              : '#166534'
-                          : active
-                            ? isNoir
-                              ? '#52525B'
-                              : '#D4D4D8'
-                            : 'inherit',
+                      cursor: 'pointer',
+                      fontVariantNumeric: 'tabular-nums',
+                      whiteSpace: 'nowrap',
                     }}
                   >
-                    {rm.count}
-                  </span>
-                </button>
-              );
-            })}
+                    <span>{rm.label}</span>
+                    <span
+                      style={{
+                        minWidth: 16,
+                        height: 16,
+                        padding: '0 4px',
+                        borderRadius: 999,
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                        fontSize: 10,
+                        fontWeight: 700,
+                        background:
+                          rm.count > 0
+                            ? active
+                              ? '#4ADE80'
+                              : 'rgba(74, 222, 128, 0.22)'
+                            : isNoir
+                              ? 'rgba(255,255,255,0.12)'
+                              : 'rgba(24,24,27,0.1)',
+                        color:
+                          rm.count > 0
+                            ? active
+                              ? '#0E0F12'
+                              : isNoir
+                                ? '#86EFAC'
+                                : '#166534'
+                            : active
+                              ? isNoir
+                                ? '#52525B'
+                                : '#D4D4D8'
+                              : 'inherit',
+                      }}
+                    >
+                      {rm.count}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+
+            <span
+              style={{
+                fontSize: 11,
+                padding: '2px 8px',
+                borderRadius: 999,
+                background: isNoir ? 'rgba(255,255,255,0.08)' : 'rgba(24,24,27,0.07)',
+                color:
+                  snapshot?.doorOpen || snapshot?.boardroomOledActive || bridgeConnected
+                    ? '#4ADE80'
+                    : isNoir
+                      ? '#D4D4D8'
+                      : '#3F3F46',
+                fontWeight: 600,
+                fontVariantNumeric: 'tabular-nums',
+                whiteSpace: 'nowrap',
+              }}
+            >
+              {snapshot?.doorOpen
+                ? '● 자동문 열림'
+                : activeRoomId === 'boardroom-suite' && snapshot?.boardroomOledActive
+                  ? '● OLED 워룸 가동'
+                  : `${bridgeConnected ? '● LIVE ' : ''}${hourDisplay} · ${liveWeatherBadge}`}
+            </span>
           </div>
 
-          <span
-            style={{
-              fontSize: 11,
-              padding: '2px 8px',
-              borderRadius: 999,
-              background: isNoir ? 'rgba(255,255,255,0.08)' : 'rgba(24,24,27,0.07)',
-              color:
-                snapshot?.doorOpen || snapshot?.boardroomOledActive || bridgeConnected
-                  ? '#4ADE80'
-                  : isNoir
-                    ? '#D4D4D8'
-                    : '#3F3F46',
-              fontWeight: 600,
-              fontVariantNumeric: 'tabular-nums',
-              whiteSpace: 'nowrap',
-            }}
-          >
-            {snapshot?.doorOpen
-              ? '● 자동문 열림'
-              : activeRoomId === 'boardroom-suite' && snapshot?.boardroomOledActive
-                ? '● OLED 워룸 가동'
-                : `${bridgeConnected ? '● LIVE ' : ''}${hourDisplay} · ${liveWeatherBadge}`}
-          </span>
-        </div>
+          {/* Camera Focus & Key Operations Controls */}
+          <div style={{ display: 'flex', gap: 5, flexWrap: 'wrap', alignItems: 'center' }}>
+            {activePresets.map((p) => (
+              <button
+                key={p.key}
+                type="button"
+                data-testid={`slice-preset-${p.key}`}
+                onClick={() => handlePreset(p.key)}
+                style={{
+                  padding: '4.5px 9px',
+                  borderRadius: 999,
+                  border: isNoir ? '1px solid rgba(255,255,255,0.14)' : '1px solid rgba(24,24,27,0.14)',
+                  background: preset === p.key ? (isNoir ? '#FFFFFF' : '#18181B') : 'transparent',
+                  color: preset === p.key ? (isNoir ? '#18181B' : '#FFFFFF') : 'inherit',
+                  fontSize: 11,
+                  fontWeight: 600,
+                  cursor: 'pointer',
+                  whiteSpace: 'nowrap',
+                }}
+              >
+                {p.label}
+              </button>
+            ))}
 
-        {/* Camera Focus & Key Operations Controls */}
-        <div style={{ display: 'flex', gap: 5, flexWrap: 'wrap', alignItems: 'center' }}>
-          {activePresets.map((p) => (
             <button
-              key={p.key}
               type="button"
-              data-testid={`slice-preset-${p.key}`}
-              onClick={() => handlePreset(p.key)}
+              data-testid="slice-toggle-integrations"
+              onClick={() => toggleRightDrawer('integrations')}
+              style={{
+                padding: '4.5px 9.5px',
+                borderRadius: 999,
+                border: '1px solid rgba(56, 189, 248, 0.55)',
+                background: rightDrawer === 'integrations' ? '#38BDF8' : 'rgba(56, 189, 248, 0.12)',
+                color: rightDrawer === 'integrations' ? '#0E0F12' : isNoir ? '#7DD3FC' : '#0369A1',
+                fontSize: 11,
+                fontWeight: 700,
+                cursor: 'pointer',
+                fontVariantNumeric: 'tabular-nums',
+                whiteSpace: 'nowrap',
+              }}
+            >
+              {initialProbeDone ? `연동 허브 (${healthyIntegrations}/6)` : '연동 허브 (측정 중)'}
+            </button>
+
+            <button
+              type="button"
+              data-testid="slice-toggle-inbox-top"
+              onClick={() => toggleRightDrawer('inbox')}
+              style={{
+                padding: '4.5px 9.5px',
+                borderRadius: 999,
+                border:
+                  approvals.length > 0
+                    ? '1px solid rgba(251, 191, 36, 0.7)'
+                    : '1px solid rgba(214, 184, 137, 0.55)',
+                background:
+                  rightDrawer === 'inbox'
+                    ? '#D6B889'
+                    : approvals.length > 0
+                      ? 'rgba(251, 191, 36, 0.16)'
+                      : 'transparent',
+                color: rightDrawer === 'inbox' ? '#0E0F12' : 'inherit',
+                fontSize: 11,
+                fontWeight: 700,
+                cursor: 'pointer',
+                fontVariantNumeric: 'tabular-nums',
+                whiteSpace: 'nowrap',
+              }}
+            >
+              인박스 ({approvals.length})
+            </button>
+
+            <button
+              type="button"
+              data-testid="slice-toggle-curtain"
+              onClick={handleToggleCurtains}
               style={{
                 padding: '4.5px 9px',
                 borderRadius: 999,
-                border: isNoir ? '1px solid rgba(255,255,255,0.14)' : '1px solid rgba(24,24,27,0.14)',
-                background: preset === p.key ? (isNoir ? '#FFFFFF' : '#18181B') : 'transparent',
-                color: preset === p.key ? (isNoir ? '#18181B' : '#FFFFFF') : 'inherit',
+                border: '1px solid rgba(214, 184, 137, 0.55)',
+                background: curtainsClosed ? '#D6B889' : 'transparent',
+                color: curtainsClosed ? '#18181B' : 'inherit',
                 fontSize: 11,
                 fontWeight: 600,
                 cursor: 'pointer',
                 whiteSpace: 'nowrap',
               }}
             >
-              {p.label}
+              {curtainsClosed ? '커튼 닫힘' : '커튼 열림'}
             </button>
-          ))}
 
-          <button
-            type="button"
-            data-testid="slice-toggle-integrations"
-            onClick={() => {
-              setShowIntegrations((v) => !v);
-              setShowLogs(false);
-            }}
-            style={{
-              padding: '4.5px 9.5px',
-              borderRadius: 999,
-              border: '1px solid rgba(56, 189, 248, 0.55)',
-              background: showIntegrations ? '#38BDF8' : 'rgba(56, 189, 248, 0.12)',
-              color: showIntegrations ? '#0E0F12' : isNoir ? '#7DD3FC' : '#0369A1',
-              fontSize: 11,
-              fontWeight: 700,
-              cursor: 'pointer',
-              fontVariantNumeric: 'tabular-nums',
-              whiteSpace: 'nowrap',
-            }}
-          >
-            연동 허브 ({healthyIntegrations}/6)
-          </button>
+            <button
+              type="button"
+              data-testid="slice-toggle-lights"
+              onClick={handleCycleLights}
+              style={{
+                padding: '4.5px 9px',
+                borderRadius: 999,
+                border: '1px solid rgba(214, 184, 137, 0.55)',
+                background: snapshot?.lightsActive ? 'rgba(214, 184, 137, 0.22)' : 'transparent',
+                color: 'inherit',
+                fontSize: 11,
+                fontWeight: 600,
+                cursor: 'pointer',
+                whiteSpace: 'nowrap',
+              }}
+            >
+              조명: {lightsMode === 'auto' ? '자동' : lightsMode === 'on' ? '켜짐' : '꺼짐'}
+            </button>
 
-          <button
-            type="button"
-            data-testid="slice-toggle-curtain"
-            onClick={handleToggleCurtains}
-            style={{
-              padding: '4.5px 9px',
-              borderRadius: 999,
-              border: '1px solid rgba(214, 184, 137, 0.55)',
-              background: curtainsClosed ? '#D6B889' : 'transparent',
-              color: curtainsClosed ? '#18181B' : 'inherit',
-              fontSize: 11,
-              fontWeight: 600,
-              cursor: 'pointer',
-              whiteSpace: 'nowrap',
-            }}
-          >
-            {curtainsClosed ? '커튼 닫힘' : '커튼 열림'}
-          </button>
+            <button
+              type="button"
+              data-testid="slice-toggle-sound"
+              onClick={() => ctrlRef.current?.setSoundEnabled(!snapshot?.soundEnabled)}
+              style={{
+                padding: '4.5px 9px',
+                borderRadius: 999,
+                border: isNoir ? '1px solid rgba(255,255,255,0.14)' : '1px solid rgba(24,24,27,0.14)',
+                background: snapshot?.soundEnabled ? '#4ADE80' : 'transparent',
+                color: snapshot?.soundEnabled ? '#0E0F12' : 'inherit',
+                fontSize: 11,
+                fontWeight: 600,
+                cursor: 'pointer',
+                whiteSpace: 'nowrap',
+              }}
+            >
+              {snapshot?.soundEnabled ? '사운드 ON' : '음소거'}
+            </button>
 
-          <button
-            type="button"
-            data-testid="slice-toggle-lights"
-            onClick={handleCycleLights}
-            style={{
-              padding: '4.5px 9px',
-              borderRadius: 999,
-              border: '1px solid rgba(214, 184, 137, 0.55)',
-              background: snapshot?.lightsActive ? 'rgba(214, 184, 137, 0.22)' : 'transparent',
-              color: 'inherit',
-              fontSize: 11,
-              fontWeight: 600,
-              cursor: 'pointer',
-              whiteSpace: 'nowrap',
-            }}
-          >
-            조명: {lightsMode === 'auto' ? '자동' : lightsMode === 'on' ? '켜짐' : '꺼짐'}
-          </button>
+            <button
+              type="button"
+              data-testid="slice-toggle-notify"
+              onClick={() => void handleToggleNotifications()}
+              title="백그라운드 탭 결재·경보 OS 알림 토글"
+              style={{
+                padding: '4.5px 9px',
+                borderRadius: 999,
+                border: isNoir ? '1px solid rgba(255,255,255,0.14)' : '1px solid rgba(24,24,27,0.14)',
+                background: notificationsEnabled ? '#38BDF8' : 'transparent',
+                color: notificationsEnabled ? '#0E0F12' : 'inherit',
+                fontSize: 11,
+                fontWeight: 600,
+                cursor: 'pointer',
+                whiteSpace: 'nowrap',
+              }}
+            >
+              {notificationsEnabled ? '알림 ON' : '알림'}
+            </button>
 
-          <button
-            type="button"
-            data-testid="slice-toggle-sound"
-            onClick={() => ctrlRef.current?.setSoundEnabled(!snapshot?.soundEnabled)}
-            style={{
-              padding: '4.5px 9px',
-              borderRadius: 999,
-              border: isNoir ? '1px solid rgba(255,255,255,0.14)' : '1px solid rgba(24,24,27,0.14)',
-              background: snapshot?.soundEnabled ? '#4ADE80' : 'transparent',
-              color: snapshot?.soundEnabled ? '#0E0F12' : 'inherit',
-              fontSize: 11,
-              fontWeight: 600,
-              cursor: 'pointer',
-              whiteSpace: 'nowrap',
-            }}
-          >
-            {snapshot?.soundEnabled ? '사운드 ON' : '음소거'}
-          </button>
+            <button
+              type="button"
+              data-testid="slice-toggle-logs"
+              onClick={() => toggleRightDrawer('logs')}
+              style={{
+                padding: '4.5px 9px',
+                borderRadius: 999,
+                border: isNoir ? '1px solid rgba(255,255,255,0.14)' : '1px solid rgba(24,24,27,0.14)',
+                background: rightDrawer === 'logs' ? '#4ADE80' : 'transparent',
+                color: rightDrawer === 'logs' ? '#0E0F12' : 'inherit',
+                fontSize: 11,
+                fontWeight: 600,
+                cursor: 'pointer',
+                whiteSpace: 'nowrap',
+              }}
+            >
+              로그
+            </button>
 
-          <button
-            type="button"
-            data-testid="slice-toggle-logs"
-            onClick={() => {
-              setShowLogs((v) => !v);
-              setShowIntegrations(false);
-            }}
-            style={{
-              padding: '4.5px 9px',
-              borderRadius: 999,
-              border: isNoir ? '1px solid rgba(255,255,255,0.14)' : '1px solid rgba(24,24,27,0.14)',
-              background: showLogs ? '#4ADE80' : 'transparent',
-              color: showLogs ? '#0E0F12' : 'inherit',
-              fontSize: 11,
-              fontWeight: 600,
-              cursor: 'pointer',
-              whiteSpace: 'nowrap',
-            }}
-          >
-            로그
-          </button>
+            <button
+              type="button"
+              data-testid="slice-hud-hide"
+              onClick={() => {
+                setHudHidden(true);
+                setRightDrawer('none');
+                setSelected(null);
+              }}
+              title="순수 2D 사옥 월페이퍼 모드 전환 (단축키 H)"
+              style={{
+                padding: '4.5px 8.5px',
+                borderRadius: 999,
+                border: isNoir ? '1px solid rgba(255,255,255,0.14)' : '1px solid rgba(24,24,27,0.14)',
+                background: 'transparent',
+                color: 'inherit',
+                fontSize: 11,
+                fontWeight: 600,
+                cursor: 'pointer',
+                whiteSpace: 'nowrap',
+              }}
+            >
+              HUD 숨김
+            </button>
 
-          <a
-            href="/office-studio/"
-            style={{
-              padding: '4.5px 9px',
-              borderRadius: 999,
-              border: isNoir ? '1px solid rgba(255,255,255,0.2)' : '1px solid rgba(24,24,27,0.2)',
-              color: 'inherit',
-              textDecoration: 'none',
-              fontSize: 11,
-              fontWeight: 600,
-              whiteSpace: 'nowrap',
-            }}
-          >
-            납품 에디터 ↗
-          </a>
-        </div>
-      </header>
+            <a
+              href="/office-studio/"
+              style={{
+                padding: '4.5px 9px',
+                borderRadius: 999,
+                border: isNoir ? '1px solid rgba(255,255,255,0.2)' : '1px solid rgba(24,24,27,0.2)',
+                color: 'inherit',
+                textDecoration: 'none',
+                fontSize: 11,
+                fontWeight: 600,
+                whiteSpace: 'nowrap',
+              }}
+            >
+              납품 에디터 ↗
+            </a>
+          </div>
+        </header>
+      )}
 
       {/* Main Responsive Stage Canvas */}
       <main style={{ flex: 1, position: 'relative', minHeight: 0, width: '100%' }}>
@@ -1018,8 +1335,35 @@ export const ExecSuiteSlicePage: React.FC = () => {
           style={{ width: '100%', height: '100%', display: 'block', cursor: 'grab', touchAction: 'none' }}
         />
 
-        {/* Real-Time Bi-Directional MCP/Webhook Human Approval Card */}
-        {approvals.length > 0 && (
+        {/* Minimal Floating Restore Pill in HUD Wallpaper Mode (`H` key) */}
+        {hudHidden && (
+          <button
+            type="button"
+            data-testid="slice-hud-restore"
+            onClick={() => setHudHidden(false)}
+            style={{
+              position: 'absolute',
+              bottom: 16,
+              right: 16,
+              padding: '7px 14px',
+              borderRadius: 999,
+              border: '1px solid rgba(255,255,255,0.22)',
+              background: 'rgba(14, 15, 18, 0.78)',
+              color: '#F4F4F5',
+              backdropFilter: 'blur(12px)',
+              fontSize: 11.5,
+              fontWeight: 700,
+              cursor: 'pointer',
+              zIndex: 25,
+              boxShadow: '0 8px 24px rgba(0,0,0,0.38)',
+            }}
+          >
+            HUD 복원 (H){approvals.length > 0 ? ` · 결재 ${approvals.length}` : ''}
+          </button>
+        )}
+
+        {/* Real-Time Bi-Directional MCP/Webhook Human Approval Card (hidden when Inbox drawer open or HUD hidden) */}
+        {!hudHidden && approvals.length > 0 && rightDrawer !== 'inbox' && (
           <aside
             data-testid="slice-approval-card"
             style={{
@@ -1033,7 +1377,9 @@ export const ExecSuiteSlicePage: React.FC = () => {
               background: isNoir ? 'rgba(18, 20, 25, 0.95)' : 'rgba(255, 255, 255, 0.96)',
               border: approvalHighlight ? '2px solid #4ADE80' : '1px solid rgba(214, 184, 137, 0.65)',
               backdropFilter: 'blur(12px)',
-              boxShadow: approvalHighlight ? '0 0 0 4px rgba(74,222,128,0.25), 0 14px 36px rgba(0,0,0,0.36)' : '0 14px 36px rgba(0,0,0,0.34)',
+              boxShadow: approvalHighlight
+                ? '0 0 0 4px rgba(74,222,128,0.25), 0 14px 36px rgba(0,0,0,0.36)'
+                : '0 14px 36px rgba(0,0,0,0.34)',
               zIndex: 24,
               transition: 'box-shadow 0.25s ease, border-color 0.25s ease',
             }}
@@ -1062,7 +1408,14 @@ export const ExecSuiteSlicePage: React.FC = () => {
               <button
                 type="button"
                 data-testid="slice-approve-btn"
-                onClick={() => void handleApprovalDecision(approvals[0], 'approve')}
+                onClick={() => {
+                  const act = approvals[0].actionType;
+                  if (act === 'github_merge' || act === 'github_workflow' || act === 'cbt_approve') {
+                    toggleRightDrawer('inbox', 'approvals');
+                  } else {
+                    void handleApprovalDecision(approvals[0], 'approve');
+                  }
+                }}
                 style={{
                   flex: 1,
                   padding: '6.5px 10px',
@@ -1075,7 +1428,9 @@ export const ExecSuiteSlicePage: React.FC = () => {
                   cursor: 'pointer',
                 }}
               >
-                승인 · 즉시 실행
+                {approvals[0].actionType && approvals[0].actionType !== 'standard'
+                  ? '2단계 안전 확인 →'
+                  : '승인 · 즉시 실행'}
               </button>
               <button
                 type="button"
@@ -1099,15 +1454,18 @@ export const ExecSuiteSlicePage: React.FC = () => {
         )}
 
         {/* Selected Executive Command & Artifact Inspector */}
-        {selectedLive && (
+        {!hudHidden && selectedLive && (
           <aside
             data-testid="slice-actor-inspector"
             style={{
               position: 'absolute',
               top: 14,
               left: 14,
-              width: 282,
+              width: 292,
               maxWidth: 'calc(100vw - 28px)',
+              maxHeight: 'calc(100% - 28px)',
+              overflowY: 'auto',
+              boxSizing: 'border-box',
               padding: 12,
               borderRadius: 14,
               background: isNoir ? 'rgba(18, 20, 25, 0.94)' : 'rgba(255, 255, 255, 0.95)',
@@ -1124,8 +1482,23 @@ export const ExecSuiteSlicePage: React.FC = () => {
                 style={{ width: 42, height: 42, borderRadius: 10, objectFit: 'cover' }}
               />
               <div style={{ flex: 1, minWidth: 0 }}>
-                <div style={{ fontSize: 13, fontWeight: 700 }}>
-                  {selectedLive.name} ({selectedLive.nickname})
+                <div style={{ display: 'flex', alignItems: 'center', gap: 5, flexWrap: 'wrap' }}>
+                  <span style={{ fontSize: 13, fontWeight: 700 }}>
+                    {selectedLive.name} ({selectedLive.nickname})
+                  </span>
+                  <span
+                    data-testid="slice-actor-role-badge"
+                    style={{
+                      fontSize: 9.5,
+                      fontWeight: 800,
+                      padding: '1.5px 6px',
+                      borderRadius: 999,
+                      background: isNoir ? 'rgba(214, 184, 137, 0.2)' : 'rgba(24,24,27,0.08)',
+                      color: isNoir ? '#F5DFB8' : '#18181B',
+                    }}
+                  >
+                    {selectedLive.roleBadge}
+                  </span>
                 </div>
                 <div style={{ fontSize: 11, opacity: 0.72 }}>{selectedLive.roleKo}</div>
               </div>
@@ -1143,24 +1516,49 @@ export const ExecSuiteSlicePage: React.FC = () => {
                 <strong>{selectedLive.roomId === 'boardroom-suite' ? '대회의실 (Grand Boardroom)' : '임원실 (Executive Suite)'}</strong>
               </div>
               <div>장비: {selectedLive.laptopModelKo}</div>
-              <div>
-                화면 싱크:{' '}
-                <strong style={{ color: selectedLive.screenPoweredOn ? '#4ADE80' : '#A1A1AA' }}>
-                  {selectedLive.deskState === 'nolaptop'
-                    ? '노트북 지참 이동 (모니터 절전 OFF)'
-                    : selectedLive.screenPoweredOn
-                      ? selectedLive.hasDualMonitor
-                        ? '● ON (노트북 + 27" 듀얼모니터)'
-                        : '● ON (1:1 화면 점등)'
-                      : '○ 절전 OFF (자리 비움)'}
-                </strong>
-              </div>
+              {selectedLive.hasFixedDesk && (
+                <div>
+                  화면 싱크:{' '}
+                  <strong style={{ color: selectedLive.screenPoweredOn ? '#4ADE80' : '#A1A1AA' }}>
+                    {selectedLive.deskState === 'nolaptop'
+                      ? '노트북 지참 이동 (모니터 절전 OFF)'
+                      : selectedLive.screenPoweredOn
+                        ? selectedLive.hasDualMonitor
+                          ? '● ON (노트북 + 27" 듀얼모니터)'
+                          : '● ON (1:1 화면 점등)'
+                        : '○ 절전 OFF (자리 비움)'}
+                  </strong>
+                </div>
+              )}
             </div>
 
-            {/* Direct Natural-Language Command Bar (Human -> Local AI Pull Queue) */}
+            {/* Context Quick Command Chips + Direct Natural-Language Command Bar */}
             <form onSubmit={(e) => void handleSendDirectCommand(e)} style={{ marginTop: 9 }}>
               <div style={{ fontSize: 10.5, fontWeight: 700, opacity: 0.68, marginBottom: 4 }}>
-                직접 업무 지시 (로컬 AI 양방향 큐 전송)
+                직접 업무 지시 (Gemini 1차 브리핑 + 로컬 AI 큐)
+              </div>
+              <div style={{ display: 'flex', flexWrap: 'wrap', gap: 4, marginBottom: 6 }}>
+                {QUICK_COMMAND_CHIPS.map((chip) => (
+                  <button
+                    key={chip.id}
+                    type="button"
+                    data-testid={`slice-quick-chip-${chip.id}`}
+                    disabled={commandSending}
+                    onClick={() => void sendDirectiveText(chip.prompt)}
+                    style={{
+                      padding: '2.5px 7px',
+                      borderRadius: 999,
+                      border: '1px solid rgba(56, 189, 248, 0.35)',
+                      background: 'rgba(56, 189, 248, 0.10)',
+                      color: isNoir ? '#BAE6FD' : '#0369A1',
+                      fontSize: 10,
+                      fontWeight: 600,
+                      cursor: commandSending ? 'wait' : 'pointer',
+                    }}
+                  >
+                    ⚡ {chip.label}
+                  </button>
+                ))}
               </div>
               <div style={{ display: 'flex', gap: 5 }}>
                 <input
@@ -1207,42 +1605,44 @@ export const ExecSuiteSlicePage: React.FC = () => {
               )}
             </form>
 
-            {/* Live Modular Desk Props Control (5 Independent Physical Objects) */}
-            <div style={{ marginTop: 9 }}>
-              <div style={{ fontSize: 10.5, fontWeight: 700, opacity: 0.65, marginBottom: 5 }}>
-                책상 위 라이브 소품 (서류 · 태블릿 클릭 연동)
+            {/* Live Modular Desk Props Control (Fixed Exec Desks Only) */}
+            {selectedLive.hasFixedDesk && (
+              <div style={{ marginTop: 9 }}>
+                <div style={{ fontSize: 10.5, fontWeight: 700, opacity: 0.65, marginBottom: 5 }}>
+                  책상 위 라이브 소품 (서류 · 태블릿 클릭 연동)
+                </div>
+                <div style={{ display: 'flex', flexWrap: 'wrap', gap: 4.5 }}>
+                  {DESK_PROP_IDS.map((pid) => {
+                    const active = selectedLive.deskProps[pid];
+                    return (
+                      <button
+                        key={pid}
+                        type="button"
+                        data-testid={`slice-prop-${pid}`}
+                        onClick={() => ctrlRef.current?.toggleDeskProp(selectedLive.id, pid)}
+                        style={{
+                          padding: '3.5px 8px',
+                          borderRadius: 999,
+                          border: active
+                            ? '1px solid #D6B889'
+                            : isNoir
+                              ? '1px solid rgba(255,255,255,0.14)'
+                              : '1px solid rgba(24,24,27,0.16)',
+                          background: active ? '#D6B889' : 'transparent',
+                          color: active ? '#0E0F12' : 'inherit',
+                          fontSize: 10.5,
+                          fontWeight: active ? 700 : 600,
+                          cursor: 'pointer',
+                        }}
+                      >
+                        {active ? '✓ ' : '+ '}
+                        {DESK_PROP_LABELS_KO[pid]}
+                      </button>
+                    );
+                  })}
+                </div>
               </div>
-              <div style={{ display: 'flex', flexWrap: 'wrap', gap: 4.5 }}>
-                {DESK_PROP_IDS.map((pid) => {
-                  const active = selectedLive.deskProps[pid];
-                  return (
-                    <button
-                      key={pid}
-                      type="button"
-                      data-testid={`slice-prop-${pid}`}
-                      onClick={() => ctrlRef.current?.toggleDeskProp(selectedLive.id, pid)}
-                      style={{
-                        padding: '3.5px 8px',
-                        borderRadius: 999,
-                        border: active
-                          ? '1px solid #D6B889'
-                          : isNoir
-                            ? '1px solid rgba(255,255,255,0.14)'
-                            : '1px solid rgba(24,24,27,0.16)',
-                        background: active ? '#D6B889' : 'transparent',
-                        color: active ? '#0E0F12' : 'inherit',
-                        fontSize: 10.5,
-                        fontWeight: active ? 700 : 600,
-                        cursor: 'pointer',
-                      }}
-                    >
-                      {active ? '✓ ' : '+ '}
-                      {DESK_PROP_LABELS_KO[pid]}
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
+            )}
 
             <div
               style={{
@@ -1292,14 +1692,18 @@ export const ExecSuiteSlicePage: React.FC = () => {
                   cursor: 'pointer',
                 }}
               >
-                {snapshot?.followActorId === selectedLive.id ? '● 따라가기 활성 (해제)' : '자동문 따라가기'}
+                {snapshot?.followActorId === selectedLive.id
+                  ? '● 카메라 추적 활성 (해제)'
+                  : selectedLive.activity === 'WALKING'
+                    ? '이동 경로 따라가기'
+                    : '카메라 추적 고정'}
               </button>
             </div>
           </aside>
         )}
 
         {/* 6-System Live Integrations Hub Drawer */}
-        {showIntegrations && (
+        {!hudHidden && rightDrawer === 'integrations' && (
           <OfficeIntegrationsDrawer
             isNoir={isNoir}
             tenantId={pack.tenant.tenantId || 'invtry-hq'}
@@ -1309,31 +1713,58 @@ export const ExecSuiteSlicePage: React.FC = () => {
             probing={probing}
             onRunLiveProbe={() => void handleRunLiveProbe()}
             onTriggerSampleSignal={(src) => void handleTriggerAdapterSample(src)}
-            onClose={() => setShowIntegrations(false)}
+            onClose={() => setRightDrawer('none')}
+          />
+        )}
+
+        {/* Unified Approval & Command Inbox Drawer (with 2-Step Confirmation Modal!) */}
+        {!hudHidden && rightDrawer === 'inbox' && (
+          <ApprovalCommandInboxDrawer
+            isNoir={isNoir}
+            brandName={pack.tenant.brandName}
+            initialTab={inboxInitialTab}
+            approvals={allApprovals}
+            commands={commands}
+            syncingApprovals={syncingApprovals}
+            syncNotice={syncNotice}
+            onSyncLiveApprovals={handleSyncLiveApprovals}
+            onDecideApproval={handleApprovalDecision}
+            onExecuteApproval={handleExecuteApproval}
+            onTriggerRelayBriefing={(headline, src) => ctrlRef.current?.triggerRelayBriefing(headline, src)}
+            onClose={() => setRightDrawer('none')}
           />
         )}
 
         {/* Autonomous Thought & Decision Log Drawer */}
-        {showLogs && snapshot && (
+        {!hudHidden && rightDrawer === 'logs' && snapshot && (
           <aside
+            data-testid="slice-logs-drawer"
             style={{
               position: 'absolute',
               top: 14,
               right: 14,
-              width: 285,
-              maxHeight: '55%',
+              width: 295,
+              maxWidth: 'calc(100vw - 28px)',
+              maxHeight: '58%',
               overflowY: 'auto',
               padding: 12,
               borderRadius: 14,
-              background: isNoir ? 'rgba(18, 20, 25, 0.92)' : 'rgba(255, 255, 255, 0.94)',
+              background: isNoir ? 'rgba(18, 20, 25, 0.94)' : 'rgba(255, 255, 255, 0.95)',
               border: isNoir ? '1px solid rgba(255,255,255,0.12)' : '1px solid rgba(24,24,27,0.12)',
               backdropFilter: 'blur(12px)',
               boxShadow: '0 12px 32px rgba(0,0,0,0.28)',
-              zIndex: 15,
+              zIndex: 18,
             }}
           >
-            <div style={{ fontSize: 11.5, fontWeight: 700, marginBottom: 8, opacity: 0.85 }}>
-              실시간 자율 판단 & 외부 연동 로그
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 }}>
+              <span style={{ fontSize: 11.5, fontWeight: 700, opacity: 0.85 }}>실시간 자율 판단 & 외부 연동 로그</span>
+              <button
+                type="button"
+                onClick={() => setRightDrawer('none')}
+                style={{ border: 'none', background: 'transparent', color: 'inherit', opacity: 0.65, cursor: 'pointer' }}
+              >
+                ✕
+              </button>
             </div>
             <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
               {snapshot.logs.map((entry) => (
@@ -1357,41 +1788,66 @@ export const ExecSuiteSlicePage: React.FC = () => {
       </main>
 
       {/* Bottom Dock: Clean Operations Mode Strip (default) + Expandable Sandbox Simulator */}
-      <footer
-        style={{
-          display: 'flex',
-          flexDirection: 'column',
-          gap: 7,
-          padding: '7px 14px 9px',
-          borderTop: isNoir ? '1px solid rgba(255,255,255,0.08)' : '1px solid rgba(24,24,27,0.08)',
-          background: isNoir ? 'rgba(14, 15, 18, 0.94)' : 'rgba(241, 242, 237, 0.95)',
-          zIndex: 20,
-        }}
-      >
-        {/* Minimal Live Operations Strip */}
-        <div
-          data-testid="slice-ops-strip"
-          style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap' }}
+      {!hudHidden && (
+        <footer
+          style={{
+            display: 'flex',
+            flexDirection: 'column',
+            gap: 7,
+            padding: '7px 14px 9px',
+            borderTop: isNoir ? '1px solid rgba(255,255,255,0.08)' : '1px solid rgba(24,24,27,0.08)',
+            background: isNoir ? 'rgba(14, 15, 18, 0.94)' : 'rgba(241, 242, 237, 0.95)',
+            zIndex: 20,
+          }}
         >
-          <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap', fontSize: 11 }}>
-            <span style={{ fontWeight: 700, color: bridgeConnected ? '#4ADE80' : '#D6B889', whiteSpace: 'nowrap' }}>
-              {bridgeConnected ? '● 실전 관제 연결됨' : '○ 로컬 스탠드얼론'}
-            </span>
-            <span style={{ opacity: 0.72, fontVariantNumeric: 'tabular-nums', whiteSpace: 'nowrap' }}>
-              결재 대기 {approvals.length} · 명령 큐 {pendingCommandCount} · 커넥터 {healthyIntegrations}/6
-            </span>
-            <span
-              style={{
-                opacity: 0.65,
-                maxWidth: 360,
-                overflow: 'hidden',
-                textOverflow: 'ellipsis',
-                whiteSpace: 'nowrap',
-              }}
-            >
-              {latestHeadline}
-            </span>
-          </div>
+          {/* Minimal Live Operations Strip */}
+          <div
+            data-testid="slice-ops-strip"
+            style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap' }}
+          >
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap', fontSize: 11 }}>
+              <span style={{ fontWeight: 700, color: bridgeConnected ? '#4ADE80' : '#D6B889', whiteSpace: 'nowrap' }}>
+                {bridgeConnected ? '● 실전 관제 연결됨' : '○ 로컬 스탠드얼론'}
+              </span>
+              <button
+                type="button"
+                data-testid="slice-open-inbox-btn"
+                onClick={() => toggleRightDrawer('inbox', approvals.length > 0 ? 'approvals' : 'commands')}
+                style={{
+                  padding: '2.5px 8.5px',
+                  borderRadius: 999,
+                  border:
+                    approvals.length > 0
+                      ? '1px solid rgba(251, 191, 36, 0.65)'
+                      : isNoir
+                        ? '1px solid rgba(255,255,255,0.16)'
+                        : '1px solid rgba(24,24,27,0.16)',
+                  background: approvals.length > 0 ? 'rgba(251, 191, 36, 0.14)' : 'transparent',
+                  color: 'inherit',
+                  fontSize: 11,
+                  fontWeight: 700,
+                  cursor: 'pointer',
+                  fontVariantNumeric: 'tabular-nums',
+                  whiteSpace: 'nowrap',
+                }}
+              >
+                결재 대기 {approvals.length} · 명령 큐 {pendingCommandCount}
+              </button>
+              <span style={{ opacity: 0.72, fontVariantNumeric: 'tabular-nums', whiteSpace: 'nowrap' }}>
+                커넥터 {initialProbeDone ? `${healthyIntegrations}/6` : '측정 중'} · 에이전트 {pack.agents.length}명
+              </span>
+              <span
+                style={{
+                  opacity: 0.65,
+                  maxWidth: 320,
+                  overflow: 'hidden',
+                  textOverflow: 'ellipsis',
+                  whiteSpace: 'nowrap',
+                }}
+              >
+                {latestHeadline}
+              </span>
+            </div>
 
           <div style={{ display: 'flex', alignItems: 'center', gap: 5, flexWrap: 'wrap' }}>
             <button
@@ -1618,6 +2074,7 @@ export const ExecSuiteSlicePage: React.FC = () => {
           </div>
         )}
       </footer>
+      )}
     </div>
   );
 };

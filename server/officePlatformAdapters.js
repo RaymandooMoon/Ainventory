@@ -11,6 +11,9 @@
  *   6. gcp             — GCP Cloud Run / Cloud Monitoring server health & alerts
  */
 
+import fs from 'node:fs';
+import path from 'node:path';
+
 export const INTEGRATION_IDS = Object.freeze([
   'github',
   'antigravity',
@@ -19,6 +22,8 @@ export const INTEGRATION_IDS = Object.freeze([
   'cloudflare',
   'gcp',
 ]);
+
+const REPO_SLUG_RE = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
 
 function clean(value, maxLen = 160) {
   if (typeof value !== 'string') return '';
@@ -31,7 +36,17 @@ function safeHttpUrl(raw) {
   return /^https?:\/\//i.test(trimmed) ? trimmed.slice(0, 320) : null;
 }
 
+function formatHostLabel(rawUrl, fallback = 'ainvtry.com') {
+  try {
+    const parsed = new URL(String(rawUrl || ''));
+    return parsed.hostname || fallback;
+  } catch {
+    return clean(String(rawUrl || fallback).replace(/^https?:\/\//i, '').replace(/\/.*$/, ''), 48) || fallback;
+  }
+}
+
 export function createDefaultIntegrations(repo = 'RaymandooMoon/Ainventory', siteUrl = 'https://ainvtry.com/') {
+  const hostLabel = formatHostLabel(siteUrl);
   return {
     github: {
       id: 'github',
@@ -73,7 +88,7 @@ export function createDefaultIntegrations(repo = 'RaymandooMoon/Ainventory', sit
       id: 'cloudflare',
       labelKo: 'Cloudflare Edge',
       status: 'idle',
-      summary: 'ainvtry.com Edge · Pages 대기',
+      summary: `${hostLabel} Edge · Pages 대기`,
       metric: 'TTFB —',
       updatedAtIso: null,
       externalUrl: siteUrl,
@@ -377,31 +392,118 @@ export function mapAgentToolToOfficeEvent(body = {}) {
 }
 
 /**
- * Executes a fast, non-blocking live probe across GCP runtime, GitHub repo, and Cloudflare edge.
+ * Reads local `.stitch/metadata.json` & `.stitch/DESIGN.md` (primary tenant) or remote GitHub
+ * `.stitch/metadata.json` (external tenant) for live Google Stitch telemetry.
+ */
+async function probeStitchIntegration({
+  stitchDir,
+  isPrimaryTenant,
+  githubRepo,
+  fetchJsonTimeout,
+  ghHeaders,
+  nowIso,
+}) {
+  if (isPrimaryTenant && stitchDir) {
+    try {
+      const metaPath = path.join(stitchDir, 'metadata.json');
+      const designPath = path.join(stitchDir, 'DESIGN.md');
+      if (fs.existsSync(metaPath)) {
+        const meta = JSON.parse(fs.readFileSync(metaPath, 'utf8'));
+        const screenCount =
+          Number(meta?.screenCount) ||
+          (Array.isArray(meta?.screens)
+            ? meta.screens.length
+            : meta?.screens && typeof meta.screens === 'object'
+              ? Object.keys(meta.screens).length
+              : 0);
+        const title = clean(meta?.title || 'Stitch Workspace', 42);
+        const hasDesignMd = fs.existsSync(designPath);
+        return {
+          id: 'stitch',
+          labelKo: 'Google Stitch',
+          status: 'ok',
+          summary: `${title} · DESIGN.md ${hasDesignMd ? 'OK' : '확인'}`,
+          metric: `스크린 ${screenCount}개`,
+          updatedAtIso: nowIso,
+          externalUrl: 'https://stitch.withgoogle.com/',
+        };
+      }
+    } catch {
+      // fall through to remote probe or neutral status
+    }
+  }
+
+  if (fetchJsonTimeout && REPO_SLUG_RE.test(githubRepo)) {
+    const remoteMeta = await fetchJsonTimeout(
+      `https://raw.githubusercontent.com/${githubRepo}/main/.stitch/metadata.json`,
+      ghHeaders,
+      2000
+    );
+    if (remoteMeta && typeof remoteMeta === 'object') {
+      const screenCount =
+        Number(remoteMeta?.screenCount) ||
+        (Array.isArray(remoteMeta?.screens)
+          ? remoteMeta.screens.length
+          : remoteMeta?.screens && typeof remoteMeta.screens === 'object'
+            ? Object.keys(remoteMeta.screens).length
+            : 0);
+      const title = clean(remoteMeta?.title || githubRepo.split('/').pop() || 'Stitch', 42);
+      return {
+        id: 'stitch',
+        labelKo: 'Google Stitch',
+        status: 'ok',
+        summary: `${title} · DESIGN.md 연동`,
+        metric: `스크린 ${screenCount}개`,
+        updatedAtIso: nowIso,
+        externalUrl: `https://github.com/${githubRepo}/tree/main/.stitch`,
+      };
+    }
+  }
+
+  return {
+    id: 'stitch',
+    labelKo: 'Google Stitch',
+    status: 'idle',
+    summary: `${githubRepo} Stitch 메타 대기`,
+    metric: '스크린 —',
+    updatedAtIso: nowIso,
+    externalUrl: null,
+  };
+}
+
+/**
+ * Executes a fast, non-blocking 6/6 live probe across GCP, Antigravity, Google Stitch,
+ * Gemini Virtual Browser (DOM/CSP/HSTS check), GitHub PR/CI, and Cloudflare Edge.
  * Strictly guards against external network calls during unit tests unless a custom `fetchImpl` is injected.
  */
 export async function runLiveInfrastructureProbe({
   fetchImpl = null,
   env = process.env,
+  tenantId = 'invtry-hq',
   githubRepo = 'RaymandooMoon/Ainventory',
   cloudflareProbeUrl = 'https://ainvtry.com/',
+  browserProbeUrl = '',
+  stitchDir = path.resolve(process.cwd(), '.stitch'),
   dbDialect = 'sqlite',
   connectedViewers = 0,
   pendingApprovals = 0,
   pendingCommands = 0,
+  existingIntegrations = null,
 } = {}) {
   const nowIso = new Date().toISOString();
   const memMb = Math.round(process.memoryUsage().rss / (1024 * 1024));
   const uptimeMin = Math.max(1, Math.round(process.uptime() / 60));
   const serviceName = clean(env.K_SERVICE || 'ainventory-api', 48);
-  const revision = clean(env.K_REVISION || 'local-dev', 40);
+  const dialectLabel = String(dbDialect || 'sqlite').toUpperCase().slice(0, 12);
+  const isPrimaryTenant = tenantId === 'invtry-hq' && githubRepo === 'RaymandooMoon/Ainventory';
+  const hostLabel = formatHostLabel(cloudflareProbeUrl, 'ainvtry.com');
 
   const updates = {
     gcp: {
       id: 'gcp',
       labelKo: 'GCP 서버',
       status: memMb > 1400 ? 'warn' : 'ok',
-      summary: `${serviceName} (${revision}) · DB ${dbDialect} · SSE ${connectedViewers}`,
+      summary: `${serviceName} · ${dialectLabel} · SSE ${connectedViewers}`,
       metric: `RSS ${memMb}MB · Up ${uptimeMin}m`,
       updatedAtIso: nowIso,
       externalUrl: null,
@@ -412,8 +514,8 @@ export async function runLiveInfrastructureProbe({
       status: pendingCommands > 0 ? 'active' : 'ok',
       summary:
         pendingCommands > 0
-          ? `로컬 AI Pull 명령 ${pendingCommands}건 대기 · 결재 ${pendingApprovals}건`
-          : `MCP 양방향 브리지 연결 정상 · 결재 ${pendingApprovals}건`,
+          ? `Pull 명령 ${pendingCommands}건 대기 · 결재 ${pendingApprovals}건`
+          : `MCP 양방향 브리지 정상 · 결재 ${pendingApprovals}건`,
       metric: `명령 큐 ${pendingCommands}건`,
       updatedAtIso: nowIso,
       externalUrl: null,
@@ -422,89 +524,290 @@ export async function runLiveInfrastructureProbe({
 
   const isTestEnv = env.NODE_ENV === 'test' || Boolean(env.VITEST) || env.OFFICE_PLATFORM_DISABLE_LIVE_PROBE === '1';
   const activeFetch = fetchImpl || (!isTestEnv ? fetch : null);
+
+  const fetchJsonTimeout = activeFetch
+    ? async (url, headers = {}, timeoutMs = 2400) => {
+        const ctrl = new AbortController();
+        const timer = setTimeout(() => ctrl.abort(), timeoutMs);
+        try {
+          const res = await activeFetch(url, { headers, signal: ctrl.signal });
+          if (!res?.ok) return null;
+          return await res.json();
+        } catch {
+          return null;
+        } finally {
+          clearTimeout(timer);
+        }
+      }
+    : null;
+
+  const ghToken = env.GITHUB_TOKEN || env.GITHUB_ACTIONS_DISPATCH_TOKEN || '';
+  const ghHeaders = {
+    Accept: 'application/vnd.github+json',
+    'User-Agent': 'spatial-ai-hq-probe/3.0',
+    ...(ghToken ? { Authorization: `Bearer ${ghToken}` } : {}),
+  };
+
+  // 3. Google Stitch live workspace probe (0ms local for primary tenant, isolated remote check for B2B tenants)
+  const stitchUpdate = await probeStitchIntegration({
+    stitchDir,
+    isPrimaryTenant,
+    githubRepo,
+    fetchJsonTimeout,
+    ghHeaders,
+    nowIso,
+  });
+  // Preserve fresh live Stitch MCP pulse if it arrived recently (within 10m) and is active
+  const prevStitch = existingIntegrations?.stitch;
+  const prevStitchRecent =
+    prevStitch?.status === 'active' &&
+    prevStitch?.updatedAtIso &&
+    Date.now() - Date.parse(prevStitch.updatedAtIso) < 10 * 60_000;
+  if (!prevStitchRecent) {
+    updates.stitch = stitchUpdate;
+  }
+
   if (!activeFetch) {
     return updates;
   }
 
-  const fetchJsonTimeout = async (url, headers = {}, timeoutMs = 2400) => {
-    const ctrl = new AbortController();
-    const timer = setTimeout(() => ctrl.abort(), timeoutMs);
-    try {
-      const res = await activeFetch(url, { headers, signal: ctrl.signal });
-      if (!res?.ok) return null;
-      return await res.json();
-    } catch {
-      return null;
-    } finally {
-      clearTimeout(timer);
+  // 1. Live GitHub PR / Actions probe (strictly tenant repo scoped)
+  if (REPO_SLUG_RE.test(githubRepo)) {
+    const [pulls, runsPayload] = await Promise.all([
+      fetchJsonTimeout(`https://api.github.com/repos/${githubRepo}/pulls?state=open&per_page=5`, ghHeaders),
+      fetchJsonTimeout(`https://api.github.com/repos/${githubRepo}/actions/runs?per_page=3`, ghHeaders),
+    ]);
+
+    if (Array.isArray(pulls) || Array.isArray(runsPayload?.workflow_runs)) {
+      const openPrs = Array.isArray(pulls) ? pulls.length : 0;
+      const latestRun = Array.isArray(runsPayload?.workflow_runs) ? runsPayload.workflow_runs[0] : null;
+      const latestConclusion = String(latestRun?.conclusion || latestRun?.status || 'idle').toLowerCase();
+      const ciFail = latestConclusion === 'failure' || latestConclusion === 'timed_out';
+      const ciRunning = latestConclusion === 'in_progress' || latestConclusion === 'queued';
+      updates.github = {
+        id: 'github',
+        labelKo: 'GitHub PR/CI',
+        status: ciFail ? 'error' : ciRunning || openPrs > 0 ? 'active' : 'ok',
+        summary: latestRun?.name
+          ? `${githubRepo.split('/').pop()} · PR ${openPrs}건 · ${clean(latestRun.name, 36)} (${latestConclusion})`
+          : `${githubRepo} · 오픈 PR ${openPrs}건`,
+        metric: `PR ${openPrs} · CI ${ciFail ? 'FAIL' : ciRunning ? 'RUN' : 'OK'}`,
+        updatedAtIso: nowIso,
+        externalUrl: safeHttpUrl(latestRun?.html_url || pulls?.[0]?.html_url || `https://github.com/${githubRepo}`),
+      };
+    } else if (!isPrimaryTenant) {
+      updates.github = {
+        id: 'github',
+        labelKo: 'GitHub PR/CI',
+        status: 'idle',
+        summary: `${githubRepo} Webhook 연동 대기`,
+        metric: 'PR — · CI —',
+        updatedAtIso: nowIso,
+        externalUrl: `https://github.com/${githubRepo}`,
+      };
     }
-  };
-
-  // 1. Live GitHub PR / Actions probe
-  const ghHeaders = {
-    Accept: 'application/vnd.github+json',
-    'User-Agent': 'spatial-ai-hq-probe/2.0',
-    ...(env.GITHUB_TOKEN ? { Authorization: `Bearer ${env.GITHUB_TOKEN}` } : {}),
-  };
-  const [pulls, runsPayload] = await Promise.all([
-    fetchJsonTimeout(`https://api.github.com/repos/${githubRepo}/pulls?state=open&per_page=5`, ghHeaders),
-    fetchJsonTimeout(`https://api.github.com/repos/${githubRepo}/actions/runs?per_page=3`, ghHeaders),
-  ]);
-
-  if (Array.isArray(pulls) || Array.isArray(runsPayload?.workflow_runs)) {
-    const openPrs = Array.isArray(pulls) ? pulls.length : 0;
-    const latestRun = Array.isArray(runsPayload?.workflow_runs) ? runsPayload.workflow_runs[0] : null;
-    const latestConclusion = String(latestRun?.conclusion || latestRun?.status || 'idle').toLowerCase();
-    const ciFail = latestConclusion === 'failure' || latestConclusion === 'timed_out';
-    const ciRunning = latestConclusion === 'in_progress' || latestConclusion === 'queued';
-    updates.github = {
-      id: 'github',
-      labelKo: 'GitHub PR/CI',
-      status: ciFail ? 'error' : ciRunning || openPrs > 0 ? 'active' : 'ok',
-      summary: latestRun?.name
-        ? `${githubRepo} · 오픈 PR ${openPrs}건 · 최근 CI: ${clean(latestRun.name, 48)} (${latestConclusion})`
-        : `${githubRepo} · 오픈 PR ${openPrs}건`,
-      metric: `PR ${openPrs} · CI ${ciFail ? 'FAIL' : ciRunning ? 'RUN' : 'OK'}`,
-      updatedAtIso: nowIso,
-      externalUrl: safeHttpUrl(latestRun?.html_url || pulls?.[0]?.html_url || `https://github.com/${githubRepo}`),
-    };
   }
 
-  // 2. Live Cloudflare Edge Probe (HEAD ainvtry.com)
-  const cfCtrl = new AbortController();
-  const cfTimer = setTimeout(() => cfCtrl.abort(), 2400);
-  const t0 = Date.now();
-  try {
-    const cfRes = await activeFetch(cloudflareProbeUrl, {
-      method: 'HEAD',
-      headers: { 'User-Agent': 'spatial-ai-hq-probe/2.0' },
-      signal: cfCtrl.signal,
-    });
-    const ttfbMs = Math.max(1, Date.now() - t0);
-    const cfRay = clean(cfRes?.headers?.get?.('cf-ray') || '', 28);
-    const ok = Boolean(cfRes?.ok || (cfRes?.status >= 200 && cfRes?.status < 400));
-    updates.cloudflare = {
-      id: 'cloudflare',
-      labelKo: 'Cloudflare Edge',
-      status: ok ? (ttfbMs > 1200 ? 'warn' : 'ok') : 'error',
-      summary: `${cloudflareProbeUrl} HTTP ${cfRes?.status ?? 0}${cfRay ? ` · CF-Ray ${cfRay}` : ''}`,
-      metric: `HTTP ${cfRes?.status ?? 0} · ${ttfbMs}ms`,
-      updatedAtIso: nowIso,
-      externalUrl: safeHttpUrl(cloudflareProbeUrl),
-    };
-  } catch {
-    updates.cloudflare = {
-      id: 'cloudflare',
-      labelKo: 'Cloudflare Edge',
-      status: 'warn',
-      summary: `${cloudflareProbeUrl} 에지 프로브 타임아웃`,
-      metric: 'TIMEOUT',
-      updatedAtIso: nowIso,
-      externalUrl: safeHttpUrl(cloudflareProbeUrl),
-    };
-  } finally {
-    clearTimeout(cfTimer);
+  // 2. Live Cloudflare Edge Probe (HEAD tenant domain)
+  const safeProbeUrl = safeHttpUrl(cloudflareProbeUrl);
+  if (safeProbeUrl) {
+    const cfCtrl = new AbortController();
+    const cfTimer = setTimeout(() => cfCtrl.abort(), 2400);
+    const t0 = Date.now();
+    try {
+      const cfRes = await activeFetch(safeProbeUrl, {
+        method: 'HEAD',
+        redirect: 'manual',
+        headers: { 'User-Agent': 'spatial-ai-hq-probe/3.0' },
+        signal: cfCtrl.signal,
+      });
+      const ttfbMs = Math.max(1, Date.now() - t0);
+      const cfRay = clean(cfRes?.headers?.get?.('cf-ray') || '', 16);
+      const ok = Boolean(cfRes?.ok || (cfRes?.status >= 200 && cfRes?.status < 400));
+      updates.cloudflare = {
+        id: 'cloudflare',
+        labelKo: 'Cloudflare Edge',
+        status: ok ? (ttfbMs > 1200 ? 'warn' : 'ok') : 'error',
+        summary: `${hostLabel} · HTTP ${cfRes?.status ?? 0}${cfRay ? ` · ${cfRay}` : ''}`,
+        metric: `HTTP ${cfRes?.status ?? 0} · ${ttfbMs}ms`,
+        updatedAtIso: nowIso,
+        externalUrl: safeProbeUrl,
+      };
+    } catch {
+      updates.cloudflare = {
+        id: 'cloudflare',
+        labelKo: 'Cloudflare Edge',
+        status: isPrimaryTenant ? 'warn' : 'idle',
+        summary: isPrimaryTenant ? `${hostLabel} 에지 프로브 타임아웃` : `${hostLabel} 프로브 대기`,
+        metric: isPrimaryTenant ? 'TIMEOUT' : '대기',
+        updatedAtIso: nowIso,
+        externalUrl: safeProbeUrl,
+      };
+    } finally {
+      clearTimeout(cfTimer);
+    }
+  }
+
+  // 4. Live Gemini Virtual Browser Synthetic QA Probe (DOM / CSP / HSTS check)
+  const prevBrowser = existingIntegrations?.['gemini-browser'];
+  const prevBrowserRecent =
+    prevBrowser?.status === 'active' &&
+    prevBrowser?.updatedAtIso &&
+    Date.now() - Date.parse(prevBrowser.updatedAtIso) < 10 * 60_000;
+
+  if (!prevBrowserRecent && safeProbeUrl) {
+    const resolvedBrowserUrl =
+      safeHttpUrl(browserProbeUrl) ||
+      (isPrimaryTenant ? new URL('/dev-slice/', safeProbeUrl).toString() : safeProbeUrl);
+    const brCtrl = new AbortController();
+    const brTimer = setTimeout(() => brCtrl.abort(), 2400);
+    const brT0 = Date.now();
+    try {
+      const brRes = await activeFetch(resolvedBrowserUrl, {
+        method: 'GET',
+        redirect: 'manual',
+        headers: {
+          Accept: 'text/html,*/*;q=0.8',
+          'User-Agent': 'gemini-virtual-browser-probe/3.0',
+        },
+        signal: brCtrl.signal,
+      });
+      const brMs = Math.max(1, Date.now() - brT0);
+      const status = Number(brRes?.status ?? 0);
+      const ok = Boolean(brRes?.ok || (status >= 200 && status < 400));
+      const hasCsp = Boolean(brRes?.headers?.get?.('content-security-policy'));
+      const hasHsts = Boolean(brRes?.headers?.get?.('strict-transport-security'));
+      // Drain/cancel body cleanly so sockets are not leaked
+      try {
+        await brRes?.body?.cancel?.();
+      } catch {
+        // ignore cancel error
+      }
+      updates['gemini-browser'] = {
+        id: 'gemini-browser',
+        labelKo: 'Gemini 가상 브라우저',
+        status: ok ? 'ok' : 'warn',
+        summary: `${hostLabel} DOM ${status} · ${hasCsp ? 'CSP OK' : 'HTML OK'}${hasHsts ? ' · HSTS' : ''}`,
+        metric: `DOM ${status} · ${brMs}ms`,
+        updatedAtIso: nowIso,
+        externalUrl: resolvedBrowserUrl,
+      };
+    } catch {
+      updates['gemini-browser'] = {
+        id: 'gemini-browser',
+        labelKo: 'Gemini 가상 브라우저',
+        status: isPrimaryTenant ? 'warn' : 'idle',
+        summary: isPrimaryTenant ? `${hostLabel} 라이브 QA 타임아웃` : `${hostLabel} QA 대기`,
+        metric: isPrimaryTenant ? 'QA 지연' : 'QC —',
+        updatedAtIso: nowIso,
+        externalUrl: resolvedBrowserUrl,
+      };
+    } finally {
+      clearTimeout(brTimer);
+    }
   }
 
   return updates;
+}
+
+/**
+ * Collects live real-world approval candidates from open GitHub PRs and pending CBT feedback rows.
+ * Normalized with deterministic `externalKey` so repeated sync calls are strictly idempotent.
+ */
+export async function collectLiveApprovalCandidates({
+  db = null,
+  env = process.env,
+  fetchImpl = null,
+  githubRepo = 'RaymandooMoon/Ainventory',
+  includeCbt = true,
+} = {}) {
+  /** @type {Array<Record<string, any>>} */
+  const candidates = [];
+
+  const isTestEnv = env.NODE_ENV === 'test' || Boolean(env.VITEST) || env.OFFICE_PLATFORM_DISABLE_LIVE_PROBE === '1';
+  const activeFetch = fetchImpl || (!isTestEnv ? fetch : null);
+
+  if (activeFetch && REPO_SLUG_RE.test(githubRepo)) {
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), 3000);
+    try {
+      const ghToken = env.GITHUB_TOKEN || env.GITHUB_ACTIONS_DISPATCH_TOKEN || '';
+      const res = await activeFetch(`https://api.github.com/repos/${githubRepo}/pulls?state=open&per_page=8`, {
+        headers: {
+          Accept: 'application/vnd.github+json',
+          'User-Agent': 'spatial-ai-hq-sync/3.0',
+          ...(ghToken ? { Authorization: `Bearer ${ghToken}` } : {}),
+        },
+        signal: ctrl.signal,
+      });
+      if (res?.ok) {
+        const pulls = await res.json();
+        if (Array.isArray(pulls)) {
+          for (const pr of pulls) {
+            const num = Number(pr?.number);
+            if (!Number.isInteger(num) || num <= 0) continue;
+            candidates.push({
+              externalKey: `gh-pr:${githubRepo}#${num}`,
+              actionType: 'github_merge',
+              agentId: 'exec-aro',
+              sourceApp: 'github',
+              title: `PR #${num}: ${clean(pr?.title || 'Pull Request', 96)}`,
+              summary: `${githubRepo} · ${clean(pr?.user?.login || 'author', 36)} · ${clean(pr?.head?.ref || '', 32)} → ${clean(pr?.base?.ref || 'main', 24)}`,
+              externalUrl: safeHttpUrl(pr?.html_url) || `https://github.com/${githubRepo}/pull/${num}`,
+              meta: {
+                repo: githubRepo,
+                pullNumber: num,
+                headRef: clean(pr?.head?.ref || '', 64),
+                baseRef: clean(pr?.base?.ref || 'main', 64),
+              },
+            });
+          }
+        }
+      }
+    } catch {
+      // non-fatal GitHub PR sync failure
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  if (includeCbt && db && typeof db.prepare === 'function') {
+    try {
+      const rows = await db
+        .prepare(
+          `SELECT id, category, severity, message, route, status, created_at
+           FROM cbt_feedback_reports
+           WHERE status IN ('new', 'triaged', 'needs_founder')
+           ORDER BY created_at DESC
+           LIMIT 8`
+        )
+        .all();
+      if (Array.isArray(rows)) {
+        for (const row of rows) {
+          const fid = Number(row?.id);
+          if (!Number.isInteger(fid) || fid <= 0) continue;
+          const severity = clean(String(row?.severity || 'normal'), 24);
+          const category = clean(String(row?.category || 'bug'), 24);
+          candidates.push({
+            externalKey: `cbt-feedback:${fid}`,
+            actionType: 'cbt_approve',
+            agentId: severity === 'p0_crash' ? 'exec-cto' : 'exec-aro',
+            sourceApp: 'cbt-feedback',
+            title: `CBT #${fid} [${severity}]: ${clean(String(row?.message || '사용자 피드백'), 84)}`,
+            summary: `유형 ${category} · 경로 ${clean(String(row?.route || '/'), 40)} · 상태 ${clean(String(row?.status || 'new'), 24)}`,
+            externalUrl: null,
+            meta: {
+              feedbackId: String(fid),
+              severity,
+              category,
+            },
+          });
+        }
+      }
+    } catch {
+      // CBT table may not exist in isolated test databases
+    }
+  }
+
+  return candidates;
 }

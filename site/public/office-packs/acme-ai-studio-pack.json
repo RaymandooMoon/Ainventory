@@ -13,7 +13,9 @@
     "lon": -122.4194,
     "accentHex": "#38BDF8",
     "customWallLogoText": "ACME AI",
-    "customWallLogoSubtext": "FINOPS STUDIO"
+    "customWallLogoSubtext": "FINOPS STUDIO",
+    "githubRepo": "acme-ai/finops-core",
+    "probeUrl": "https://acme-ai.example/"
   },
   "defaultRoomId": "exec-suite",
   "rooms": [
@@ -625,6 +627,8 @@
       "spriteBasePath": "/assets/dev-hq/exec-slice/sprites-v2",
       "name": "Elena Park",
       "nickname": "Nova",
+      "roleBadge": "CEO",
+      "slotType": "exec-desk",
       "roleKo": "Chief FinOps Agent",
       "roleEn": "Chief FinOps Agent",
       "laptopModelKo": "MacBook Pro 16 (Silver)",
@@ -653,6 +657,8 @@
       "spriteBasePath": "/assets/dev-hq/exec-slice/sprites-v2",
       "name": "Sora Lin",
       "nickname": "Audit",
+      "roleBadge": "RISK",
+      "slotType": "exec-desk",
       "roleKo": "Risk & Compliance AI",
       "roleEn": "Risk & Compliance AI",
       "laptopModelKo": "Surface Studio (Starlight)",
@@ -681,6 +687,8 @@
       "spriteBasePath": "/assets/dev-hq/exec-slice/sprites-v2",
       "name": "Devon Kim",
       "nickname": "Pulse",
+      "roleBadge": "INFRA",
+      "slotType": "exec-desk",
       "roleKo": "Staff Infra AI",
       "roleEn": "Staff Infra AI",
       "laptopModelKo": "ThinkPad X1 + 27\" 4K Monitor",
@@ -700,6 +708,36 @@
       },
       "heightRatio": 0.138,
       "defaultStatusKo": "GCP · Cloudflare Edge 배포 파이프라인 관제 중"
+    },
+    {
+      "id": "exec-ops",
+      "deskId": "none",
+      "roomId": "boardroom-suite",
+      "spriteKey": "anchor",
+      "spriteBasePath": "/assets/dev-hq/exec-slice/sprites-v2",
+      "name": "Kai Chen",
+      "nickname": "Flux",
+      "roleBadge": "OPS",
+      "slotType": "boardroom-seat",
+      "roleKo": "Autonomous Ops Agent",
+      "roleEn": "Autonomous Ops Agent",
+      "laptopModelKo": "MacBook Air 15 (Midnight)",
+      "hasDualMonitor": false,
+      "portraitSrc": "/assets/dev-hq/portraits/clay/anchor.webp?v=7",
+      "seatUV": {
+        "u": 0.485,
+        "v": 0.538
+      },
+      "standUV": {
+        "u": 0.545,
+        "v": 0.415
+      },
+      "visitUV": {
+        "u": 0.545,
+        "v": 0.415
+      },
+      "heightRatio": 0.132,
+      "defaultStatusKo": "대회의실 워룸 · 클라우드 비용 알림 상시 모니터링 중"
     }
   ]
 }

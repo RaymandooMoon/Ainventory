@@ -13,8 +13,8 @@ import {
   NAV_GRID_COLS,
   NAV_GRID_ROWS,
   pointInPolygon,
-  type DeskId,
-  type ExecId,
+  type CoreExecId,
+  type FixedDeskId,
   type UVPoint,
   type UVRect,
   type WalkmaskNavGrid,
@@ -40,7 +40,7 @@ export const BOARDROOM_OLED_SCREEN_QUAD: readonly [UVPoint, UVPoint, UVPoint, UV
 ];
 
 /** Exact difference-matted bespoke laptop drop patches on the cream travertine conference table */
-export const BOARDROOM_TABLE_LAPTOP_UVS: Record<DeskId, UVRect> = {
+export const BOARDROOM_TABLE_LAPTOP_UVS: Record<FixedDeskId, UVRect> = {
   ceo: { u1: 0.508, v1: 0.502, u2: 0.556, v2: 0.562 },
   aro: { u1: 0.464, v1: 0.524, u2: 0.514, v2: 0.598 },
   cto: { u1: 0.550, v1: 0.564, u2: 0.608, v2: 0.648 },
@@ -64,13 +64,14 @@ export const BOARDROOM_WINDOW_CURTAIN_SPOT_UV: UVPoint = { u: 0.376, v: 0.488 };
  * - Anchor (CEO): far-NE center chair facing SW (behind travertine tabletop occlusion!)
  * - Mirror (ARO): near-SW center chair facing NE (in front of tabletop!)
  * - Forge (CTO): SE short-end chair facing NW (in front of tabletop!)
+ * - Extra Seats 4-6: Spare baked chairs along the travertine conference table for dynamic B2B agents!
  */
 export interface BoardroomSeatSpec {
   readonly seatUV: UVPoint;
   readonly standUV: UVPoint;
 }
 
-export const BOARDROOM_SEATS: Record<ExecId, BoardroomSeatSpec> = {
+export const BOARDROOM_SEATS: Record<CoreExecId, BoardroomSeatSpec> = {
   'exec-ceo': {
     seatUV: { u: 0.543, v: 0.588 },
     standUV: { u: 0.628, v: 0.486 },
@@ -85,10 +86,27 @@ export const BOARDROOM_SEATS: Record<ExecId, BoardroomSeatSpec> = {
   },
 };
 
+export const BOARDROOM_EXTRA_SEATS: readonly BoardroomSeatSpec[] = [
+  { seatUV: { u: 0.485, v: 0.538 }, standUV: { u: 0.545, v: 0.415 } },
+  { seatUV: { u: 0.530, v: 0.712 }, standUV: { u: 0.488, v: 0.768 } },
+  { seatUV: { u: 0.422, v: 0.502 }, standUV: { u: 0.362, v: 0.510 } },
+];
+
+export function resolveBoardroomSeat(agentId: string, fallbackIndex = 0): BoardroomSeatSpec {
+  if (agentId in BOARDROOM_SEATS) {
+    return BOARDROOM_SEATS[agentId as CoreExecId];
+  }
+  const idx = Math.max(0, fallbackIndex) % BOARDROOM_EXTRA_SEATS.length;
+  return BOARDROOM_EXTRA_SEATS[idx];
+}
+
 export const BOARDROOM_HUDDLE_SPOTS: readonly UVPoint[] = [
   { u: 0.628, v: 0.486 },
   { u: 0.422, v: 0.702 },
   { u: 0.668, v: 0.712 },
+  { u: 0.545, v: 0.415 },
+  { u: 0.488, v: 0.768 },
+  { u: 0.362, v: 0.510 },
 ];
 
 export const BOARDROOM_TABLE_OCCLUSION_DEPTH_V = 0.595;

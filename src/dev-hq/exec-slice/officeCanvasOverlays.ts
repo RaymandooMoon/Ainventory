@@ -87,6 +87,17 @@ export function buildWalkmaskGridFromPolys(
   return { cols: NAV_GRID_COLS, rows: NAV_GRID_ROWS, cells };
 }
 
+function cleanOledLine(raw: string | undefined, maxLen: number, fallback: string): string {
+  const cleaned = String(raw || '')
+    .replace(/^https?:\/\//i, '')
+    .replace(/\/+(?=\s|$)/g, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+  const base = cleaned || fallback;
+  if (base.length <= maxLen) return base;
+  return `${base.slice(0, Math.max(1, maxLen - 1)).trimEnd()}…`;
+}
+
 /**
  * Projects a live 6-system War-Room telemetry dashboard onto the Grand Boardroom's
  * ultra-wide isometric OLED wall (`BOARDROOM_OLED_SCREEN_QUAD`) using exact affine mapping.
@@ -173,19 +184,19 @@ export function renderBoardroomLiveOledWall(
 
     // System title
     octx.fillStyle = '#E4E4E7';
-    octx.font = '700 11px Inter, -apple-system, sans-serif';
+    octx.font = '700 10.5px Inter, -apple-system, sans-serif';
     octx.textAlign = 'left';
-    octx.fillText((item?.labelKo || id).slice(0, 16), x + 23, y + 17);
+    octx.fillText(cleanOledLine(item?.labelKo || id, 15, id), x + 23, y + 17);
 
     // Metric value (tabular-nums style)
     octx.fillStyle = dotColor;
-    octx.font = '700 13px Inter, -apple-system, sans-serif';
-    octx.fillText((item?.metric || '—').slice(0, 18), x + 12, y + 40);
+    octx.font = '700 12.5px Inter, -apple-system, sans-serif';
+    octx.fillText(cleanOledLine(item?.metric, 17, '—'), x + 12, y + 40);
 
-    // Compact summary
-    octx.fillStyle = 'rgba(228, 228, 231, 0.68)';
-    octx.font = '500 9.5px Inter, -apple-system, sans-serif';
-    octx.fillText((item?.summary || '대기 중').slice(0, 22), x + 12, y + 56);
+    // Compact summary (clean host & service label with zero broken URL truncation)
+    octx.fillStyle = 'rgba(228, 228, 231, 0.72)';
+    octx.font = '500 9px Inter, -apple-system, sans-serif';
+    octx.fillText(cleanOledLine(item?.summary, 24, '대기 중'), x + 12, y + 56);
   });
 
   // Bottom live event ticker bar
@@ -197,10 +208,10 @@ export function renderBoardroomLiveOledWall(
   octx.arc(16, H - 16, 3.5, 0, Math.PI * 2);
   octx.fill();
   octx.fillStyle = '#F4F4F5';
-  octx.font = '600 11.5px Inter, -apple-system, sans-serif';
+  octx.font = '600 11px Inter, -apple-system, sans-serif';
   octx.textAlign = 'left';
   octx.fillText(
-    (telemetry.latestHeadline || '6대 인프라 · AI 에이전트 실시간 동기화 중').slice(0, 56),
+    cleanOledLine(telemetry.latestHeadline, 54, '6대 인프라 · AI 에이전트 실시간 동기화 중'),
     28,
     H - 16
   );

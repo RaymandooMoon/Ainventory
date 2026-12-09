@@ -15,7 +15,7 @@
 
 import {
   BOARDROOM_OUTSIDE_LANDING_UV,
-  BOARDROOM_SEATS,
+  resolveBoardroomSeat,
   buildBoardroomWalkmaskGrid,
   type RoomId,
 } from './boardroomSceneData.ts';
@@ -26,6 +26,7 @@ import {
   EXEC_TRIUMVIRATE_BLUEPRINTS,
   EXEC_WINDOW_CURTAIN_SPOT_UV,
   findWalkmaskPath,
+  isFixedDeskId,
   type DeskPropId,
   type DeskPropState,
   type DeskVisualState,
@@ -66,6 +67,8 @@ export interface ExecutiveDrives {
 
 export interface SimExecutiveAgent {
   readonly bp: ExecActorBlueprint;
+  /** Stable slot index (0..5) used to assign spare boardroom chairs & huddle spots */
+  slotIndex: number;
   roomId: RoomId;
   targetRoomId: RoomId;
   /** True while seated in their assigned chair at the Grand Boardroom travertine table */
@@ -135,6 +138,10 @@ function createRng(seed: number): () => number {
   };
 }
 
+function getAgentBoardroomSeat(agent: SimExecutiveAgent) {
+  return resolveBoardroomSeat(agent.bp.id, Math.max(0, agent.slotIndex - 3));
+}
+
 export function setExecutiveDeskProp(agent: SimExecutiveAgent, prop: DeskPropId, active: boolean): void {
   agent.deskProps[prop] = active;
   if (prop === 'coffee') {
@@ -143,55 +150,71 @@ export function setExecutiveDeskProp(agent: SimExecutiveAgent, prop: DeskPropId,
   }
 }
 
+export function createAgentFromBlueprint(
+  bp: ExecActorBlueprint,
+  idx: number,
+  rng: () => number = createRng(20261209 + idx * 97)
+): SimExecutiveAgent {
+  const slotType = bp.slotType ?? (isFixedDeskId(bp.deskId) ? 'exec-desk' : 'boardroom-seat');
+  const isBoardroomResident = slotType === 'boardroom-seat';
+  const isLoungeRoamer = slotType === 'lounge-roam';
+  const startBusy = idx === 2 ? true : rng() > 0.42;
+  const initialProps: DeskPropState =
+    idx === 0
+      ? { coffee: false, notebook: true, tablet: false, documents: true, headphones: false }
+      : idx === 1
+        ? { coffee: false, notebook: false, tablet: true, documents: false, headphones: false }
+        : idx === 2
+          ? { coffee: true, notebook: true, tablet: false, documents: false, headphones: true }
+          : { coffee: false, notebook: true, tablet: false, documents: false, headphones: false };
+
+  const brSeat = resolveBoardroomSeat(bp.id, Math.max(0, idx - 3));
+  const loungeSpot = EXEC_HUDDLE_SPOTS[idx % EXEC_HUDDLE_SPOTS.length] ?? bp.standUV;
+
+  return {
+    bp: { ...bp, slotType },
+    slotIndex: idx,
+    roomId: isBoardroomResident ? 'boardroom-suite' : 'exec-suite',
+    targetRoomId: isBoardroomResident ? 'boardroom-suite' : 'exec-suite',
+    seatedInBoardroom: isBoardroomResident,
+    boardroomHoldSec: isBoardroomResident ? 26.0 : 9.0,
+    u: isBoardroomResident ? brSeat.seatUV.u : isLoungeRoamer ? loungeSpot.u : bp.seatUV.u,
+    v: isBoardroomResident ? brSeat.seatUV.v : isLoungeRoamer ? loungeSpot.v : bp.seatUV.v,
+    facingLeft: false,
+    activity: isBoardroomResident ? 'ACTIVITY' : isLoungeRoamer ? 'ACTIVITY' : 'SEATED',
+    phase: isBoardroomResident || isLoungeRoamer ? 'AT_TARGET' : 'IDLE',
+    intent: isBoardroomResident ? 'BOARDROOM_COUNCIL' : 'NONE',
+    path: [],
+    pathIdx: 0,
+    strideDist: 0,
+    typingClock: idx * 1.3,
+    timer: isBoardroomResident ? 24 + idx * 4 : 4.5 + idx * 3.8 + rng() * 3.5,
+    speech: null,
+    statusKo: isBoardroomResident || isLoungeRoamer ? bp.defaultStatusKo : startBusy ? `${bp.laptopModelKo} 집중 작업 중` : bp.defaultStatusKo,
+    carryingLaptop: false,
+    carryingCoffee: false,
+    deskState: isFixedDeskId(bp.deskId) ? (startBusy ? 'busy' : 'clean') : 'clean',
+    deskProps: initialProps,
+    hasCoffeeOnDesk: initialProps.coffee,
+    coffeeRemainingSec: initialProps.coffee ? 50 + rng() * 30 : 0,
+    deskLampActive: false,
+    drives: {
+      caffeineNeed: 32 + rng() * 36,
+      fatigue: 18 + rng() * 28,
+      socialNeed: 25 + rng() * 38,
+      workIntensity: startBusy ? 72 + rng() * 22 : 42 + rng() * 28,
+    },
+  };
+}
+
 export function createInitialExecutiveAgents(seed = Date.now()): SimExecutiveAgent[] {
   const rng = createRng(seed);
-  return EXEC_TRIUMVIRATE_BLUEPRINTS.map((bp, idx) => {
-    const startBusy = idx === 2 ? true : rng() > 0.42;
-    const initialProps: DeskPropState =
-      idx === 0
-        ? { coffee: false, notebook: true, tablet: false, documents: true, headphones: false }
-        : idx === 1
-          ? { coffee: false, notebook: false, tablet: true, documents: false, headphones: false }
-          : { coffee: true, notebook: true, tablet: false, documents: false, headphones: true };
-    return {
-      bp,
-      roomId: 'exec-suite',
-      targetRoomId: 'exec-suite',
-      seatedInBoardroom: false,
-      boardroomHoldSec: 9.0,
-      u: bp.seatUV.u,
-      v: bp.seatUV.v,
-      facingLeft: false,
-      activity: 'SEATED',
-      phase: 'IDLE',
-      intent: 'NONE',
-      path: [],
-      pathIdx: 0,
-      strideDist: 0,
-      typingClock: idx * 1.3,
-      timer: 4.5 + idx * 3.8 + rng() * 3.5,
-      speech: null,
-      statusKo: startBusy ? `${bp.laptopModelKo} 집중 작업 중` : bp.defaultStatusKo,
-      carryingLaptop: false,
-      carryingCoffee: false,
-      deskState: startBusy ? 'busy' : 'clean',
-      deskProps: initialProps,
-      hasCoffeeOnDesk: initialProps.coffee,
-      coffeeRemainingSec: initialProps.coffee ? 50 + rng() * 30 : 0,
-      deskLampActive: false,
-      drives: {
-        caffeineNeed: 32 + rng() * 36,
-        fatigue: 18 + rng() * 28,
-        socialNeed: 25 + rng() * 38,
-        workIntensity: startBusy ? 72 + rng() * 22 : 42 + rng() * 28,
-      },
-    };
-  });
+  return EXEC_TRIUMVIRATE_BLUEPRINTS.map((bp, idx) => createAgentFromBlueprint(bp, idx, rng));
 }
 
 function getStandOrigin(agent: SimExecutiveAgent): UVPoint {
   if (agent.roomId === 'boardroom-suite' && agent.seatedInBoardroom) {
-    return BOARDROOM_SEATS[agent.bp.id].standUV;
+    return getAgentBoardroomSeat(agent).standUV;
   }
   if (agent.roomId === 'exec-suite' && agent.activity === 'SEATED') {
     return agent.bp.standUV;
@@ -227,7 +250,7 @@ export function dispatchExecutiveAction(
         ? EXEC_OUTSIDE_LANDING_UV
         : BOARDROOM_OUTSIDE_LANDING_UV
       : targetRoom === 'boardroom-suite'
-        ? BOARDROOM_SEATS[agent.bp.id].standUV
+        ? getAgentBoardroomSeat(agent).standUV
         : destUV;
 
   const route = findWalkmaskPath(grids[agent.roomId], startUV, effectiveDest);
@@ -242,7 +265,7 @@ export function dispatchExecutiveAction(
   agent.statusKo = statusKo;
   agent.carryingLaptop = Boolean(options.carryingLaptop || targetRoom === 'boardroom-suite');
   agent.carryingCoffee = Boolean(options.carryingCoffee);
-  if (agent.carryingLaptop) {
+  if (agent.carryingLaptop && isFixedDeskId(agent.bp.deskId)) {
     agent.deskState = 'nolaptop';
   }
 }
@@ -255,13 +278,39 @@ export function returnExecutiveToDesk(
 ): void {
   const grids = resolveNavGrids(navInput);
   const startUV = getStandOrigin(agent);
+
+  // Dynamic boardroom-resident agents (slots 4-6 with slotType === 'boardroom-seat') return to their boardroom seat!
+  if (agent.bp.slotType === 'boardroom-seat') {
+    const brSeat = getAgentBoardroomSeat(agent);
+    agent.seatedInBoardroom = false;
+    agent.targetRoomId = 'boardroom-suite';
+    agent.u = startUV.u;
+    agent.v = startUV.v;
+    const firstLegDest = agent.roomId === 'exec-suite' ? EXEC_OUTSIDE_LANDING_UV : brSeat.standUV;
+    agent.path = findWalkmaskPath(grids[agent.roomId], startUV, firstLegDest);
+    agent.pathIdx = 0;
+    agent.activity = 'WALKING';
+    agent.phase = 'GOING_TARGET';
+    agent.intent = 'BOARDROOM_COUNCIL';
+    agent.boardroomHoldSec = 26;
+    agent.speech = speech ?? '대회의실 워룸 자리로 복귀합니다.';
+    agent.carryingLaptop = true;
+    agent.carryingCoffee = Boolean(options.carryingCoffee);
+    agent.statusKo = '대회의실 워룸 복귀 중';
+    return;
+  }
+
   agent.seatedInBoardroom = false;
   agent.targetRoomId = 'exec-suite';
   agent.u = startUV.u;
   agent.v = startUV.v;
 
   // If currently in Boardroom, walk out through Boardroom's automatic sliding door first!
-  const firstLegDest = agent.roomId === 'boardroom-suite' ? BOARDROOM_OUTSIDE_LANDING_UV : agent.bp.standUV;
+  const execHomeUV =
+    agent.bp.slotType === 'lounge-roam'
+      ? EXEC_HUDDLE_SPOTS[agent.slotIndex % EXEC_HUDDLE_SPOTS.length] ?? agent.bp.standUV
+      : agent.bp.standUV;
+  const firstLegDest = agent.roomId === 'boardroom-suite' ? BOARDROOM_OUTSIDE_LANDING_UV : execHomeUV;
   const route = findWalkmaskPath(grids[agent.roomId], startUV, firstLegDest);
   agent.path = route;
   agent.pathIdx = 0;
@@ -284,7 +333,7 @@ function chooseAutonomousBehavior(
   env: AutonomousEnvContext,
   rng: () => number
 ): void {
-  const busyWalkers = allAgents.filter((a) => a.activity !== 'SEATED').length;
+  const busyWalkers = allAgents.filter((a) => a.activity !== 'SEATED' && !a.seatedInBoardroom).length;
   if (busyWalkers >= 2) {
     agent.timer = 4 + rng() * 5;
     return;
@@ -373,7 +422,7 @@ function chooseAutonomousBehavior(
     dispatchExecutiveAction(
       agent,
       grids,
-      BOARDROOM_SEATS[agent.bp.id].standUV,
+      getAgentBoardroomSeat(agent).standUV,
       'MEETING_LAPTOP_OUT',
       lines[Math.floor(rng() * lines.length)],
       '개인 노트북 지참 · 대회의실 이동 중',
@@ -436,7 +485,7 @@ export function stepExecutiveAutonomousLife(
       ag.drives.caffeineNeed = Math.min(100, ag.drives.caffeineNeed + dt * 1.4);
       ag.drives.fatigue = Math.min(100, ag.drives.fatigue + dt * 1.1);
       ag.drives.socialNeed = Math.min(100, ag.drives.socialNeed + dt * 0.9);
-      ag.deskLampActive = isEvening;
+      ag.deskLampActive = isEvening && isFixedDeskId(ag.bp.deskId);
       if (ag.deskProps.coffee) {
         ag.hasCoffeeOnDesk = true;
         ag.coffeeRemainingSec -= dt;
@@ -446,7 +495,7 @@ export function stepExecutiveAutonomousLife(
           ag.deskProps.coffee = false;
         }
       }
-      if (ag.deskState === 'clean' && ag.drives.workIntensity > 66) {
+      if (isFixedDeskId(ag.bp.deskId) && ag.deskState === 'clean' && ag.drives.workIntensity > 66) {
         ag.deskState = 'busy';
       }
     } else if (ag.seatedInBoardroom) {
@@ -459,7 +508,7 @@ export function stepExecutiveAutonomousLife(
     if (ag.activity === 'WALKING') {
       const pt = ag.path[ag.pathIdx];
       if (!pt) {
-        ag.activity = 'SEATED';
+        ag.activity = ag.bp.slotType === 'lounge-roam' ? 'ACTIVITY' : 'SEATED';
         continue;
       }
       const du = pt.u - ag.u;
@@ -482,7 +531,7 @@ export function stepExecutiveAutonomousLife(
             ag.roomId = 'boardroom-suite';
             ag.u = BOARDROOM_OUTSIDE_LANDING_UV.u;
             ag.v = BOARDROOM_OUTSIDE_LANDING_UV.v;
-            const seatSpec = BOARDROOM_SEATS[ag.bp.id];
+            const seatSpec = getAgentBoardroomSeat(ag);
             ag.path = findWalkmaskPath(grids['boardroom-suite'], BOARDROOM_OUTSIDE_LANDING_UV, seatSpec.standUV);
             ag.pathIdx = 0;
             ag.statusKo = '대회의실 자동문 통과 · 회의 좌석 착석 이동 중';
@@ -495,7 +544,11 @@ export function stepExecutiveAutonomousLife(
             ag.roomId = 'exec-suite';
             ag.u = EXEC_OUTSIDE_LANDING_UV.u;
             ag.v = EXEC_OUTSIDE_LANDING_UV.v;
-            ag.path = findWalkmaskPath(grids['exec-suite'], EXEC_OUTSIDE_LANDING_UV, ag.bp.standUV);
+            const destInExec =
+              ag.bp.slotType === 'lounge-roam'
+                ? EXEC_HUDDLE_SPOTS[ag.slotIndex % EXEC_HUDDLE_SPOTS.length] ?? ag.bp.standUV
+                : ag.bp.standUV;
+            ag.path = findWalkmaskPath(grids['exec-suite'], EXEC_OUTSIDE_LANDING_UV, destInExec);
             ag.pathIdx = 0;
             ag.statusKo = `${ag.bp.laptopModelKo} 들고 임원실 자리 복귀 중`;
             env.onRoomTransfer?.(ag, 'boardroom-suite', 'exec-suite');
@@ -506,40 +559,53 @@ export function stepExecutiveAutonomousLife(
             const finishedIntent = ag.intent;
             ag.roomId = 'exec-suite';
             ag.seatedInBoardroom = false;
-            ag.u = ag.bp.seatUV.u;
-            ag.v = ag.bp.seatUV.v;
-            ag.activity = 'SEATED';
-            ag.phase = 'IDLE';
-            if (ag.carryingCoffee) {
-              setExecutiveDeskProp(ag, 'coffee', true);
-              ag.coffeeRemainingSec = 65;
-              ag.deskState = 'busy';
-              ag.drives.caffeineNeed = 12;
-              env.pushLog(ag.bp.nickname, '에스프레소 머그 책상 배치 (실시간 소품 추가)');
-            } else if (ag.carryingLaptop) {
-              ag.deskState = ag.drives.workIntensity > 60 ? 'busy' : 'clean';
-              // Returning from Boardroom meeting places open meeting notebook on desk!
-              ag.deskProps.notebook = true;
-              env.pushLog(ag.bp.nickname, '회의 복귀 → 노트북 거치 및 회의 노트 펼침');
-            } else if (finishedIntent === 'PEER_CHAT') {
-              ag.deskProps.notebook = true;
-              ag.deskProps.tablet = true;
+            if (ag.bp.slotType === 'lounge-roam') {
+              const loungeSpot = EXEC_HUDDLE_SPOTS[ag.slotIndex % EXEC_HUDDLE_SPOTS.length] ?? ag.bp.standUV;
+              ag.u = loungeSpot.u;
+              ag.v = loungeSpot.v;
+              ag.activity = 'ACTIVITY';
+              ag.phase = 'AT_TARGET';
+              ag.intent = 'NONE';
+              ag.carryingCoffee = false;
+              ag.carryingLaptop = false;
+              ag.speech = null;
+              ag.statusKo = ag.bp.defaultStatusKo;
+              ag.timer = 9 + rng() * 8;
+            } else {
+              ag.u = ag.bp.seatUV.u;
+              ag.v = ag.bp.seatUV.v;
+              ag.activity = 'SEATED';
+              ag.phase = 'IDLE';
+              if (ag.carryingCoffee && isFixedDeskId(ag.bp.deskId)) {
+                setExecutiveDeskProp(ag, 'coffee', true);
+                ag.coffeeRemainingSec = 65;
+                ag.deskState = 'busy';
+                ag.drives.caffeineNeed = 12;
+                env.pushLog(ag.bp.nickname, '에스프레소 머그 책상 배치 (실시간 소품 추가)');
+              } else if (ag.carryingLaptop && isFixedDeskId(ag.bp.deskId)) {
+                ag.deskState = ag.drives.workIntensity > 60 ? 'busy' : 'clean';
+                ag.deskProps.notebook = true;
+                env.pushLog(ag.bp.nickname, '회의 복귀 → 노트북 거치 및 회의 노트 펼침');
+              } else if (finishedIntent === 'PEER_CHAT' && isFixedDeskId(ag.bp.deskId)) {
+                ag.deskProps.notebook = true;
+                ag.deskProps.tablet = true;
+              }
+              ag.carryingCoffee = false;
+              ag.carryingLaptop = false;
+              ag.intent = 'NONE';
+              ag.speech = null;
+              ag.statusKo =
+                ag.deskState === 'busy'
+                  ? `${ag.bp.laptopModelKo} 집중 작업 중`
+                  : ag.bp.defaultStatusKo;
+              ag.timer = 8 + rng() * 10;
             }
-            ag.carryingCoffee = false;
-            ag.carryingLaptop = false;
-            ag.intent = 'NONE';
-            ag.speech = null;
-            ag.statusKo =
-              ag.deskState === 'busy'
-                ? `${ag.bp.laptopModelKo} 집중 작업 중`
-                : ag.bp.defaultStatusKo;
-            ag.timer = 8 + rng() * 10;
           } else {
             // Arrived at target destination!
             ag.activity = 'ACTIVITY';
             ag.phase = 'AT_TARGET';
             if (ag.roomId === 'boardroom-suite' && (ag.intent === 'MEETING_LAPTOP_OUT' || ag.intent === 'BOARDROOM_COUNCIL')) {
-              const seat = BOARDROOM_SEATS[ag.bp.id];
+              const seat = getAgentBoardroomSeat(ag);
               ag.u = seat.seatUV.u;
               ag.v = seat.seatUV.v;
               ag.seatedInBoardroom = true;
@@ -551,9 +617,14 @@ export function stepExecutiveAutonomousLife(
                     ? 'OLED 대시보드 켰습니다. 전사 우선순위 의결하죠.'
                     : ag.bp.id === 'exec-aro'
                       ? '감사·품질 게이트 핵심 지표 화면에 공유했습니다.'
-                      : '아키텍처 로드맵 및 실시간 빌드 메트릭 띄웠습니다.'
+                      : ag.bp.id === 'exec-cto'
+                        ? '아키텍처 로드맵 및 실시간 빌드 메트릭 띄웠습니다.'
+                        : `${ag.bp.nickname} · 워룸 지표 모니터링 중입니다.`
                   : '대회의실 OLED 화면 보며 검토 진행 중입니다.';
-              ag.statusKo = '대회의실 착석 · OLED 스크린 브리핑 진행 중';
+              ag.statusKo =
+                ag.bp.slotType === 'boardroom-seat'
+                  ? ag.bp.defaultStatusKo
+                  : '대회의실 착석 · OLED 스크린 브리핑 진행 중';
               ag.timer = ag.boardroomHoldSec;
               env.pushLog(ag.bp.nickname, '대회의실 착석 · 개인 노트북 거치 및 OLED 스크린 활성화');
             } else if (ag.intent === 'CURTAIN_CLOSE') {
@@ -586,6 +657,28 @@ export function stepExecutiveAutonomousLife(
     } else if (ag.activity === 'ACTIVITY') {
       ag.timer -= dt;
       if (ag.timer <= 0) {
+        if (ag.bp.slotType === 'boardroom-seat' && ag.roomId === 'boardroom-suite' && ag.seatedInBoardroom) {
+          // Boardroom-resident agents mostly stay in war room, occasionally grabbing espresso in exec-suite
+          if (rng() < 0.35) {
+            dispatchExecutiveAction(
+              ag,
+              grids,
+              EXEC_ESPRESSO_SPOT_UV,
+              'ESPRESSO',
+              '에스프레소 한 잔 뽑고 대회의실로 돌아올게요.',
+              '에스프레소 바 이동 중',
+              { targetRoomId: 'exec-suite', carryingLaptop: false }
+            );
+          } else {
+            ag.timer = 20 + rng() * 14;
+            ag.speech = null;
+          }
+          continue;
+        }
+        if (ag.bp.slotType === 'lounge-roam' && ag.roomId === 'exec-suite' && ag.intent === 'NONE') {
+          chooseAutonomousBehavior(ag, agents, grids, env, rng);
+          continue;
+        }
         const carryCoffee = ag.intent === 'ESPRESSO';
         const fromBoardroom = ag.roomId === 'boardroom-suite';
         const carryLaptop = fromBoardroom || ag.intent === 'MEETING_LAPTOP_OUT' || ag.intent === 'BOARDROOM_COUNCIL';
@@ -609,12 +702,13 @@ export function stepExecutiveAutonomousLife(
         if (!needsCurtainReaction && rng() < 0.32) {
           const goIntense = ag.drives.workIntensity <= 65;
           ag.drives.workIntensity = goIntense ? 78 + rng() * 20 : 40 + rng() * 20;
-          ag.deskState = goIntense ? 'busy' : 'clean';
-          if (goIntense) {
-            // Organically bring out tablet / headphones / notebook when shifting into deep work!
-            if (ag.bp.id === 'exec-cto') ag.deskProps.headphones = true;
-            else if (ag.bp.id === 'exec-aro') ag.deskProps.tablet = true;
-            else ag.deskProps.notebook = true;
+          if (isFixedDeskId(ag.bp.deskId)) {
+            ag.deskState = goIntense ? 'busy' : 'clean';
+            if (goIntense) {
+              if (ag.bp.id === 'exec-cto') ag.deskProps.headphones = true;
+              else if (ag.bp.id === 'exec-aro') ag.deskProps.tablet = true;
+              else ag.deskProps.notebook = true;
+            }
           }
           ag.statusKo = goIntense ? `${ag.bp.laptopModelKo} 고속 집중 작업 중` : ag.bp.defaultStatusKo;
           ag.timer = 5 + rng() * 6;
@@ -633,9 +727,10 @@ export function triggerHuddleAll(
 ): void {
   const grids = resolveNavGrids(navInput);
   const msgs = [
-    '임원 3인 긴급 동기화 시작합시다.',
+    '전원 긴급 동기화 시작합시다.',
     '품질 게이트 지표 공유드립니다.',
     '배포 파이프라인 현황 바로 보고하겠습니다.',
+    '워룸 관제 지표 합류 보고드립니다.',
   ];
   agents.forEach((ag, i) => {
     if (ag.roomId === 'boardroom-suite') {
@@ -645,14 +740,14 @@ export function triggerHuddleAll(
     dispatchExecutiveAction(
       ag,
       grids,
-      EXEC_HUDDLE_SPOTS[i] ?? EXEC_HUDDLE_SPOTS[0],
+      EXEC_HUDDLE_SPOTS[i % EXEC_HUDDLE_SPOTS.length] ?? EXEC_HUDDLE_SPOTS[0],
       'HUDDLE',
-      msgs[i] ?? '합류하겠습니다.',
-      '임원 3인 스탠드업 허들 진행 중',
+      msgs[i % msgs.length] ?? '합류하겠습니다.',
+      `전원(${agents.length}명) 스탠드업 허들 진행 중`,
       { targetRoomId: 'exec-suite' }
     );
   });
-  pushLog('Anchor', '임원 3인 중앙 스탠드업 허들 소집');
+  pushLog(agents[0]?.bp.nickname ?? 'Anchor', `임원·에이전트 ${agents.length}명 중앙 스탠드업 허들 소집`);
 }
 
 export function triggerBoardroomCouncilAll(
@@ -665,24 +760,25 @@ export function triggerBoardroomCouncilAll(
     '샴페인 실버 노트북 챙겼습니다. 대회의실로 이동하죠.',
     '스타라이트 노트북 챙겨 대회의실 합류합니다.',
     '스페이스 블랙 프로 챙겨서 OLED 브리핑 준비하겠습니다.',
+    '워룸 브리핑 합류하겠습니다.',
   ];
   agents.forEach((ag, i) => {
     if (ag.roomId === 'boardroom-suite' && ag.seatedInBoardroom) {
-      ag.timer = 16;
+      ag.timer = 18;
       ag.speech = '대회의실 좌석 준비 완료됐습니다.';
       return;
     }
     dispatchExecutiveAction(
       ag,
       grids,
-      BOARDROOM_SEATS[ag.bp.id].standUV,
+      getAgentBoardroomSeat(ag).standUV,
       'BOARDROOM_COUNCIL',
-      msgs[i] ?? '대회의실로 이동합니다.',
+      msgs[i % msgs.length] ?? '대회의실로 이동합니다.',
       '개인 노트북 지참 · 대회의실 임원 회의 소집 이동 중',
       { carryingLaptop: true, targetRoomId: 'boardroom-suite', holdSec: 18 }
     );
   });
-  pushLog('Anchor', '전 임원 대회의실 소집 → 개인 노트북 지참 후 자동문 통과');
+  pushLog(agents[0]?.bp.nickname ?? 'Anchor', '전 에이전트 대회의실 소집 → 개인 노트북 지참 후 자동문 통과');
 }
 
 export function recallAllToExecSuite(
@@ -693,12 +789,13 @@ export function recallAllToExecSuite(
   const grids = resolveNavGrids(navInput);
   let moved = 0;
   for (const ag of agents) {
+    if (ag.bp.slotType === 'boardroom-seat') continue;
     if (ag.roomId === 'boardroom-suite' || ag.targetRoomId === 'boardroom-suite') {
       returnExecutiveToDesk(ag, grids, '회의 종료! 노트북 챙겨 임원실로 돌아갑니다.', { carryingLaptop: true });
       moved += 1;
     }
   }
   if (moved > 0) {
-    pushLog('Anchor', `대회의실 회의 종료 → 임원 ${moved}명 임원실 복귀 지시`);
+    pushLog(agents[0]?.bp.nickname ?? 'Anchor', `대회의실 회의 종료 → ${moved}명 임원실 복귀 지시`);
   }
 }

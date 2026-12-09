@@ -25,6 +25,7 @@ COPY scripts/send-dev-hq-hourly-report.mjs ./scripts/send-dev-hq-hourly-report.m
 COPY docs/PRODUCTION_SECRETS_CHECKLIST.json ./docs/PRODUCTION_SECRETS_CHECKLIST.json
 COPY docs/user-process-map.summary.json ./docs/user-process-map.summary.json
 COPY ops/company ./ops/company
+COPY .stitch/metadata.json .stitch/DESIGN.md ./.stitch/
 
 # Prepare writable data/uploads/cache directory owned by unprivileged node user (local fallback / tmp)
 RUN mkdir -p /app/data/uploads /app/data/outbox /app/data/vton-cache \

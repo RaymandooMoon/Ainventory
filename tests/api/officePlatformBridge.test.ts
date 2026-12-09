@@ -17,6 +17,7 @@ import {
 interface BridgeTestOptions {
   db?: unknown;
   dbDialect?: string;
+  env?: Record<string, string | undefined>;
   apiKey?: string;
   hmacSecret?: string;
   readToken?: string;
@@ -28,6 +29,8 @@ interface BridgeTestOptions {
   resolveOperatorSession?: (req: unknown) => Promise<{ ok: boolean; actor?: string }>;
   outboundDispatcher?: (url: string, payload: string, sig: string) => Promise<void>;
   fetchImpl?: (url: string, init?: unknown) => Promise<unknown>;
+  getGeminiClient?: () => unknown;
+  cbtTriageUpdater?: (db: unknown, id: unknown, patch: Record<string, unknown>) => Promise<{ ok: boolean; error?: string }>;
 }
 
 function startTestServer(routerOptions: BridgeTestOptions): Promise<{ server: http.Server; baseUrl: string }> {
@@ -42,11 +45,19 @@ function startTestServer(routerOptions: BridgeTestOptions): Promise<{ server: ht
   });
 }
 
-test('[UPM-OPS-06] OfficePlatformBridge: SSRF guard blocks loopback, private RFC1918, metadata IPs, and non-HTTP schemes', () => {
+test('[UPM-OPS-06] OfficePlatformBridge: SSRF guard blocks loopback, private RFC1918, Cloud Run metadata, IPv6-mapped IPv4, CGNAT, and non-HTTP schemes', () => {
   assert.equal(isSafeOutboundCallbackUrl('https://hooks.client-app.io/ai-callback'), true);
+  assert.equal(isSafeOutboundCallbackUrl('https://fc-studio.example/health'), true);
   assert.equal(isSafeOutboundCallbackUrl('http://127.0.0.1:8080/admin'), false);
   assert.equal(isSafeOutboundCallbackUrl('http://localhost/internal'), false);
   assert.equal(isSafeOutboundCallbackUrl('http://169.254.169.254/latest/meta-data/'), false);
+  assert.equal(isSafeOutboundCallbackUrl('http://metadata.google.internal/computeMetadata/v1/'), false);
+  assert.equal(isSafeOutboundCallbackUrl('http://metadata/computeMetadata/v1/'), false);
+  assert.equal(isSafeOutboundCallbackUrl('http://[::]/'), false);
+  assert.equal(isSafeOutboundCallbackUrl('http://[::1]/'), false);
+  assert.equal(isSafeOutboundCallbackUrl('http://[::ffff:169.254.169.254]/'), false);
+  assert.equal(isSafeOutboundCallbackUrl('http://[::ffff:127.0.0.1]/'), false);
+  assert.equal(isSafeOutboundCallbackUrl('http://100.64.0.1/cgnat'), false);
   assert.equal(isSafeOutboundCallbackUrl('http://10.0.0.5/hook'), false);
   assert.equal(isSafeOutboundCallbackUrl('http://192.168.1.2/hook'), false);
   assert.equal(isSafeOutboundCallbackUrl('file:///etc/passwd'), false);
@@ -440,5 +451,512 @@ test('[UPM-OPS-06] OfficePlatformBridge: DB persistence across restarts + 6-Syst
     s2.close();
     closeAndFlush();
     fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test('[UPM-OPS-06] Wave 2: Hybrid 2-Track Direct Command (Gemini 1st-pass brief + deterministic fail-open fallback)', async () => {
+  const apiKey = crypto.randomBytes(12).toString('hex');
+  let shouldThrow = false;
+  const { server, baseUrl } = await startTestServer({
+    apiKey,
+    getGeminiClient: () => ({
+      models: {
+        generateContent: async () => {
+          if (shouldThrow) throw new Error('Simulated Gemini timeout');
+          return { text: 'Forge 보고: PR #142 및 Cloudflare Edge TTFB 1차 점검 완료, 로컬 세션에 실행 지시 전달했습니다.' };
+        },
+      },
+    }),
+  });
+
+  try {
+    // 1. Live Gemini 1st-pass persona briefing (`awaitBrief: true`)
+    const okRes = await fetch(`${baseUrl}/tenants/invtry-hq/commands`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-office-api-key': apiKey },
+      body: JSON.stringify({
+        kind: 'message',
+        agentId: 'exec-cto',
+        note: '배포 상태 점검 보고',
+        awaitBrief: true,
+      }),
+    });
+    assert.equal(okRes.status, 200);
+    const okJson = (await okRes.json()) as {
+      command: { id: string; status: string; aiBrief: string | null; briefMode: string | null };
+    };
+    assert.equal(okJson.command.status, 'pending');
+    assert.equal(okJson.command.briefMode, 'gemini-live');
+    assert.ok(okJson.command.aiBrief?.includes('Forge 보고'));
+
+    // 2. Fail-open deterministic fallback when Gemini errors
+    shouldThrow = true;
+    const fbRes = await fetch(`${baseUrl}/tenants/invtry-hq/commands`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-office-api-key': apiKey },
+      body: JSON.stringify({
+        kind: 'message',
+        agentId: 'exec-ceo',
+        note: '전사 IR 체크',
+        awaitBrief: true,
+      }),
+    });
+    assert.equal(fbRes.status, 200);
+    const fbJson = (await fbRes.json()) as {
+      command: { aiBrief: string | null; briefMode: string | null };
+    };
+    assert.equal(fbJson.command.briefMode, 'live-context-fallback');
+    assert.ok((fbJson.command.aiBrief || '').length > 10);
+  } finally {
+    server.close();
+  }
+});
+
+test('[UPM-OPS-06] Wave 2: Live PR & CBT Approval Sync (idempotent) + 2-Step Confirmed Execution (400/200/409/422)', async () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'office-plat-exec-'));
+  const dbPath = path.join(tmpDir, 'exec.sqlite');
+  const { db, closeAndFlush } = await createDatabaseAdapter({ dbPath, forceSqlJs: true });
+
+  await db.exec(`
+    CREATE TABLE IF NOT EXISTS cbt_feedback_reports (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      category TEXT,
+      severity TEXT,
+      message TEXT,
+      route TEXT,
+      status TEXT,
+      created_at TEXT
+    );
+  `);
+  await db
+    .prepare(
+      `INSERT INTO cbt_feedback_reports (category, severity, message, route, status, created_at)
+       VALUES (?, ?, ?, ?, ?, ?)`
+    )
+    .run('ui', 'p1_ux', '옷장 검색 필터 개선: 모바일에서 필터 칩이 잘립니다', '/closet', 'needs_founder', new Date().toISOString());
+
+  const apiKey = crypto.randomBytes(12).toString('hex');
+  const mockGhToken = `ghp_${crypto.randomBytes(16).toString('hex')}`;
+  const ghCalls: Array<{ url: string; method: string }> = [];
+  const cbtPatches: Array<{ id: unknown; patch: Record<string, unknown> }> = [];
+
+  const mockFetch = async (url: string, init?: unknown) => {
+    const method = ((init as { method?: string } | undefined)?.method || 'GET').toUpperCase();
+    ghCalls.push({ url, method });
+    if (url.includes('/pulls?state=open')) {
+      return {
+        ok: true,
+        status: 200,
+        json: async () => [
+          {
+            number: 142,
+            title: 'Wave 2 Spatial HQ',
+            html_url: 'https://github.com/RaymandooMoon/Ainventory/pull/142',
+            user: { login: 'RaymandooMoon' },
+            head: { ref: 'feat/wave2' },
+            base: { ref: 'main' },
+          },
+        ],
+      };
+    }
+    if (url.includes('/pulls/142/merge') && method === 'PUT') {
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({ merged: true, sha: 'abc1234567890', message: 'Pull Request successfully merged' }),
+      };
+    }
+    return { ok: true, status: 200, json: async () => ({}) };
+  };
+
+  const { server, baseUrl } = await startTestServer({
+    db,
+    dbDialect: 'sqlite',
+    apiKey,
+    env: { GITHUB_TOKEN: mockGhToken },
+    fetchImpl: mockFetch,
+    cbtTriageUpdater: async (_db, id, patch) => {
+      cbtPatches.push({ id, patch });
+      return { ok: true };
+    },
+  });
+
+  try {
+    // 1. Sync live open PR + pending CBT feedback idempotently
+    const sync1 = await fetch(`${baseUrl}/tenants/invtry-hq/sync-live-approvals`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-office-api-key': apiKey },
+    });
+    assert.equal(sync1.status, 200);
+    const s1Json = (await sync1.json()) as {
+      addedCount: number;
+      approvals: Array<{ id: string; actionType: string }>;
+    };
+    assert.equal(s1Json.addedCount, 2);
+
+    const sync2 = await fetch(`${baseUrl}/tenants/invtry-hq/sync-live-approvals`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-office-api-key': apiKey },
+    });
+    assert.equal(sync2.status, 200);
+    const s2Json = (await sync2.json()) as { addedCount: number };
+    assert.equal(s2Json.addedCount, 0, 'Second sync must be strictly idempotent');
+
+    const prApproval = s1Json.approvals.find((a) => a.actionType === 'github_merge');
+    const cbtApproval = s1Json.approvals.find((a) => a.actionType === 'cbt_approve');
+    assert.ok(prApproval && cbtApproval);
+
+    // 2. Reject execution without explicit confirm: true (400)
+    const noConfirm = await fetch(`${baseUrl}/tenants/invtry-hq/approvals/${prApproval.id}/execute`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-office-api-key': apiKey },
+      body: JSON.stringify({ confirm: false }),
+    });
+    assert.equal(noConfirm.status, 400);
+
+    // 3. Execute GitHub PR Merge with confirm: true -> 200 + PUT /pulls/142/merge
+    const execPr = await fetch(`${baseUrl}/tenants/invtry-hq/approvals/${prApproval.id}/execute`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-office-api-key': apiKey },
+      body: JSON.stringify({ confirm: true, note: '의장 2단계 승인' }),
+    });
+    assert.equal(execPr.status, 200);
+    const execPrJson = (await execPr.json()) as { approval: { status: string; executionStatus: string } };
+    assert.equal(execPrJson.approval.status, 'approved');
+    assert.equal(execPrJson.approval.executionStatus, 'executed');
+    assert.ok(ghCalls.some((c) => c.method === 'PUT' && c.url.includes('/pulls/142/merge')));
+
+    // 4. Replay on already executed approval -> 409 ALREADY_EXECUTED
+    const replay = await fetch(`${baseUrl}/tenants/invtry-hq/approvals/${prApproval.id}/execute`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-office-api-key': apiKey },
+      body: JSON.stringify({ confirm: true }),
+    });
+    assert.equal(replay.status, 409);
+
+    // 5. Execute CBT approval -> calls updateFeedbackTriage with status: 'approved_for_dev'
+    const execCbt = await fetch(`${baseUrl}/tenants/invtry-hq/approvals/${cbtApproval.id}/execute`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-office-api-key': apiKey },
+      body: JSON.stringify({ confirm: true, note: '개발 착수 승인' }),
+    });
+    assert.equal(execCbt.status, 200);
+    assert.equal(cbtPatches.length, 1);
+    assert.equal(cbtPatches[0].patch.status, 'approved_for_dev');
+    assert.equal(cbtPatches[0].patch.approvalStatus, 'approved');
+  } finally {
+    server.close();
+  }
+
+  // 6. Missing GITHUB_TOKEN returns 422 with manualUrl fallback
+  const { server: sNoTok, baseUrl: noTokUrl } = await startTestServer({
+    apiKey,
+    env: {},
+  });
+  try {
+    const evRes = await fetch(`${noTokUrl}/tenants/invtry-hq/events`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-office-api-key': apiKey },
+      body: JSON.stringify({
+        agentId: 'exec-cto',
+        action: 'APPROVAL_REQUEST',
+        sourceApp: 'github',
+        actionType: 'github_merge',
+        title: 'PR #999 Merge',
+        externalUrl: 'https://github.com/RaymandooMoon/Ainventory/pull/999',
+        meta: { repo: 'RaymandooMoon/Ainventory', pullNumber: 999 },
+        requiresApproval: true,
+      }),
+    });
+    const evJson = (await evRes.json()) as { approval: { id: string } };
+    const execFail = await fetch(`${noTokUrl}/tenants/invtry-hq/approvals/${evJson.approval.id}/execute`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-office-api-key': apiKey },
+      body: JSON.stringify({ confirm: true }),
+    });
+    assert.equal(execFail.status, 422);
+    const failJson = (await execFail.json()) as { code: string; manualUrl: string };
+    assert.equal(failJson.code, 'GITHUB_TOKEN_NOT_CONFIGURED');
+    assert.equal(failJson.manualUrl, 'https://github.com/RaymandooMoon/Ainventory/pull/999');
+  } finally {
+    sNoTok.close();
+    closeAndFlush();
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test('[UPM-OPS-06] Wave 2: 1-Click DB Pack Publish + Per-Tenant Hashed Credential Isolation + 6/6 Live Probe', async () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'office-plat-pack-'));
+  const dbPath = path.join(tmpDir, 'pack.sqlite');
+  const { db, closeAndFlush } = await createDatabaseAdapter({ dbPath, forceSqlJs: true });
+  const adminApiKey = crypto.randomBytes(12).toString('hex');
+
+  const acmePath = path.resolve(import.meta.dirname, '../../public/office-packs/acme-ai-studio-pack.json');
+  const basePack = JSON.parse(fs.readFileSync(acmePath, 'utf8'));
+  const customPack = {
+    ...basePack,
+    packId: 'nebula-ops-hq-v1',
+    tenant: {
+      ...basePack.tenant,
+      tenantId: 'nebula-ops',
+      brandName: 'NEBULA OPS',
+      githubRepo: 'nebula-ops/platform',
+      probeUrl: 'https://nebula-ops.example/',
+    },
+  };
+
+  let issuedApiKey = '';
+  let issuedReadToken = '';
+
+  const mockFetch = async (url: string) => {
+    if (url.includes('/pulls')) {
+      return { ok: true, status: 200, json: async () => [] };
+    }
+    if (url.includes('/actions/runs')) {
+      return { ok: true, status: 200, json: async () => ({ workflow_runs: [{ conclusion: 'success', html_url: 'https://github.com/nebula-ops/platform/actions' }] }) };
+    }
+    if (url.includes('raw.githubusercontent.com')) {
+      return { ok: true, status: 200, json: async () => ({ title: 'Nebula Stitch', screens: { a: {}, b: {} } }) };
+    }
+    return {
+      ok: true,
+      status: 200,
+      headers: {
+        get: (k: string) => {
+          const lower = k.toLowerCase();
+          if (lower === 'cf-ray') return 'abc-ICN';
+          if (lower === 'strict-transport-security') return 'max-age=31536000';
+          return null;
+        },
+      },
+      text: async () => '<!doctype html><html><head><title>NEBULA OPS</title></head><body>OK</body></html>',
+    };
+  };
+
+  // Instance #1: Publish tenant pack with 1-time credentials
+  const { server: s1, baseUrl: url1 } = await startTestServer({
+    db,
+    dbDialect: 'sqlite',
+    apiKey: adminApiKey,
+    fetchImpl: mockFetch,
+  });
+  try {
+    // Reject unsafe probeUrl on POST /pack with HTTP 400 (HTTP-level SSRF gate)
+    const ssrfPackRes = await fetch(`${url1}/tenants/nebula-ops/pack`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-office-api-key': adminApiKey },
+      body: JSON.stringify({
+        pack: { ...customPack, tenant: { ...customPack.tenant, probeUrl: 'http://metadata.google.internal/computeMetadata/v1/' } },
+      }),
+    });
+    assert.equal(ssrfPackRes.status, 400);
+
+    const pubRes = await fetch(`${url1}/tenants/nebula-ops/pack`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-office-api-key': adminApiKey },
+      body: JSON.stringify({ pack: customPack, issueTenantCredentials: true }),
+    });
+    assert.equal(pubRes.status, 201);
+    const pubJson = (await pubRes.json()) as {
+      ok: boolean;
+      sharePath: string;
+      issuedCredentials: { apiKey: string; readToken: string };
+    };
+    assert.equal(pubJson.ok, true);
+    assert.equal(pubJson.sharePath, '/dev-slice/?tenant=nebula-ops');
+    assert.ok(pubJson.issuedCredentials.apiKey.startsWith('off_live_'));
+    assert.ok(pubJson.issuedCredentials.readToken.startsWith('off_read_'));
+    issuedApiKey = pubJson.issuedCredentials.apiKey;
+    issuedReadToken = pubJson.issuedCredentials.readToken;
+
+    // Verify DB stores ONLY SHA-256 hashes and NEVER plaintext issued tokens
+    const dbRow = (await db
+      .prepare('SELECT pack_json, api_key_hash, read_token_hash FROM office_platform_packs WHERE tenant_id = ?')
+      .get('nebula-ops')) as { pack_json: string; api_key_hash: string; read_token_hash: string };
+    assert.equal(dbRow.api_key_hash.length, 64);
+    assert.equal(dbRow.read_token_hash.length, 64);
+    assert.equal(dbRow.api_key_hash.includes('off_live_'), false);
+    assert.equal(dbRow.read_token_hash.includes('off_read_'), false);
+    assert.equal(dbRow.pack_json.includes(issuedApiKey), false);
+    assert.equal(dbRow.pack_json.includes(issuedReadToken), false);
+  } finally {
+    s1.close();
+  }
+
+  // Instance #2 (Fail-Closed Production + Global HMAC): Verify DB reload, strict tenant key isolation, HMAC compat, and 6/6 live probe!
+  const globalHmac = crypto.randomBytes(16).toString('hex');
+  const { server: s2, baseUrl: url2 } = await startTestServer({
+    db,
+    dbDialect: 'sqlite',
+    failClosedInProduction: true,
+    apiKey: adminApiKey,
+    hmacSecret: globalHmac,
+    fetchImpl: mockFetch,
+  });
+  try {
+    // Unauthenticated read to tenant with issued readToken must be rejected (401)
+    const unauthPack = await fetch(`${url2}/tenants/nebula-ops/pack`);
+    assert.equal(unauthPack.status, 401);
+
+    // Valid per-tenant readToken loads DB-persisted pack
+    const authedPack = await fetch(`${url2}/tenants/nebula-ops/pack`, {
+      headers: { 'x-office-read-token': issuedReadToken },
+    });
+    assert.equal(authedPack.status, 200);
+    const packJson = (await authedPack.json()) as { pack: { tenant: { brandName: string }; agents: unknown[] } };
+    assert.equal(packJson.pack.tenant.brandName, 'NEBULA OPS');
+    assert.equal(packJson.pack.agents.length, 4);
+
+    // Per-tenant off_live_ apiKey can write to its own tenant (202) even when global HMAC is set, NOT to invtry-hq (401)
+    const ownWrite = await fetch(`${url2}/tenants/nebula-ops/events`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-office-api-key': issuedApiKey },
+      body: JSON.stringify({ agentId: 'exec-ops', action: 'WORKING', title: 'Tenant key verified' }),
+    });
+    assert.equal(ownWrite.status, 202);
+
+    const crossWrite = await fetch(`${url2}/tenants/invtry-hq/events`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-office-api-key': issuedApiKey },
+      body: JSON.stringify({ agentId: 'exec-cto', action: 'WORKING', title: 'Cross-tenant attempt' }),
+    });
+    assert.equal(crossWrite.status, 401);
+
+    // HTTP-level SSRF rejection on POST /telemetry/live-probe
+    const ssrfProbe = await fetch(`${url2}/tenants/nebula-ops/telemetry/live-probe`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-office-read-token': issuedReadToken },
+      body: JSON.stringify({ probeUrl: 'http://169.254.169.254/latest/meta-data/' }),
+    });
+    assert.equal(ssrfProbe.status, 400);
+    const ssrfJson = (await ssrfProbe.json()) as { code: string };
+    assert.equal(ssrfJson.code, 'SSRF_BLOCKED_UNSAFE_URL');
+
+    // External tenant 6/6 live probe uses isolated nebula-ops/platform repo & remote Stitch metadata!
+    const extProbeRes = await fetch(`${url2}/tenants/nebula-ops/telemetry/live-probe`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-office-read-token': issuedReadToken },
+    });
+    assert.equal(extProbeRes.status, 200);
+    const extProbeJson = (await extProbeRes.json()) as {
+      integrations: Record<string, { status: string; metric: string; summary: string }>;
+    };
+    assert.equal(extProbeJson.integrations.stitch.metric, '스크린 2개');
+    assert.ok(extProbeJson.integrations.cloudflare.summary.includes('nebula-ops.example'));
+    assert.ok(extProbeJson.integrations['gemini-browser'].metric.includes('DOM'));
+
+    // Primary tenant 6/6 Live Infrastructure Probe (uses local .stitch/metadata.json + mockFetch)
+    const probeRes = await fetch(`${url2}/tenants/invtry-hq/telemetry/live-probe`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-office-api-key': adminApiKey },
+    });
+    assert.equal(probeRes.status, 200);
+    const probeJson = (await probeRes.json()) as {
+      integrations: Record<string, { status: string; metric: string; summary: string }>;
+    };
+    for (const id of ['github', 'antigravity', 'stitch', 'gemini-browser', 'cloudflare', 'gcp']) {
+      assert.ok(
+        probeJson.integrations[id]?.status === 'ok' || probeJson.integrations[id]?.status === 'active',
+        `Expected ${id} to be live (ok/active), got ${probeJson.integrations[id]?.status}`
+      );
+    }
+    assert.ok(probeJson.integrations.stitch.metric.includes('스크린'));
+    assert.ok(probeJson.integrations['gemini-browser'].metric.includes('DOM'));
+  } finally {
+    s2.close();
+    closeAndFlush();
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test('[UPM-OPS-06] Wave 2: Concurrent execution race lock (409), rejected-approval guard (409), github_workflow dispatch & live SSE frame', async () => {
+  const apiKey = crypto.randomBytes(12).toString('hex');
+  const mockGhToken = `ghp_${crypto.randomBytes(16).toString('hex')}`;
+  let dispatchCalls = 0;
+
+  const slowMockFetch = async (url: string, init?: unknown) => {
+    const method = ((init as { method?: string } | undefined)?.method || 'GET').toUpperCase();
+    if (url.includes('/dispatches') && method === 'POST') {
+      dispatchCalls += 1;
+      await new Promise((r) => setTimeout(r, 60));
+      return { ok: true, status: 204, json: async () => ({}) };
+    }
+    return { ok: true, status: 200, json: async () => ({}) };
+  };
+
+  const { server, baseUrl } = await startTestServer({
+    apiKey,
+    env: { GITHUB_ACTIONS_DISPATCH_TOKEN: mockGhToken },
+    fetchImpl: slowMockFetch,
+  });
+
+  try {
+    // 1. Seed github_workflow approval and fire TWO concurrent execute requests -> 1 succeeds (200), 1 gets 409 EXECUTION_IN_PROGRESS
+    const wfEv = await fetch(`${baseUrl}/tenants/invtry-hq/events`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-office-api-key': apiKey },
+      body: JSON.stringify({
+        agentId: 'exec-cto',
+        action: 'APPROVAL_REQUEST',
+        sourceApp: 'github',
+        actionType: 'github_workflow',
+        title: 'Run CBT Auto Deploy Workflow',
+        meta: { repo: 'RaymandooMoon/Ainventory', workflowFile: 'cbt-approved-dev-deploy.yml', ref: 'main' },
+        requiresApproval: true,
+      }),
+    });
+    const wfJson = (await wfEv.json()) as { approval: { id: string } };
+    const execReq = () =>
+      fetch(`${baseUrl}/tenants/invtry-hq/approvals/${wfJson.approval.id}/execute`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'x-office-api-key': apiKey },
+        body: JSON.stringify({ confirm: true }),
+      });
+
+    const [r1, r2] = await Promise.all([execReq(), execReq()]);
+    const statuses = [r1.status, r2.status].sort((a, b) => a - b);
+    assert.deepEqual(statuses, [200, 409]);
+    assert.equal(dispatchCalls, 1, 'External GitHub workflow dispatch must execute strictly once under concurrency');
+
+    // 2. Rejected approval MUST NOT be executable (409 ALREADY_REJECTED)
+    const rejEv = await fetch(`${baseUrl}/tenants/invtry-hq/events`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-office-api-key': apiKey },
+      body: JSON.stringify({
+        agentId: 'exec-aro',
+        action: 'APPROVAL_REQUEST',
+        sourceApp: 'github',
+        actionType: 'standard',
+        title: 'Rejected item test',
+        requiresApproval: true,
+      }),
+    });
+    const rejEvJson = (await rejEv.json()) as { approval: { id: string } };
+    await fetch(`${baseUrl}/tenants/invtry-hq/commands`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-office-api-key': apiKey },
+      body: JSON.stringify({ kind: 'reject', approvalId: rejEvJson.approval.id, note: '반려' }),
+    });
+    const execRejected = await fetch(`${baseUrl}/tenants/invtry-hq/approvals/${rejEvJson.approval.id}/execute`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-office-api-key': apiKey },
+      body: JSON.stringify({ confirm: true }),
+    });
+    assert.equal(execRejected.status, 409);
+    const execRejJson = (await execRejected.json()) as { code: string };
+    assert.equal(execRejJson.code, 'ALREADY_REJECTED');
+
+    // 3. Direct SSE /stream frame verification
+    const sseCtrl = new AbortController();
+    const sseRes = await fetch(`${baseUrl}/tenants/invtry-hq/stream`, { signal: sseCtrl.signal });
+    assert.equal(sseRes.status, 200);
+    assert.ok(sseRes.headers.get('content-type')?.includes('text/event-stream'));
+    const reader = sseRes.body!.getReader();
+    const firstChunk = await reader.read();
+    const text = new TextDecoder().decode(firstChunk.value);
+    assert.ok(text.includes('event: connected'), `Expected connected SSE frame, got: ${text.slice(0, 120)}`);
+    sseCtrl.abort();
+  } finally {
+    server.close();
   }
 });

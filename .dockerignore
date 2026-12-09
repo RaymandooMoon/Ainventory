@@ -25,3 +25,7 @@ playwright.config.ts
 tsconfig.json
 capacitor.config.ts
 .oxlintrc.json
+!.stitch
+.stitch/*
+!.stitch/metadata.json
+!.stitch/DESIGN.md

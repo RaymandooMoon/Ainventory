@@ -11,7 +11,9 @@
     "cityNameKo": "서울",
     "lat": 37.5665,
     "lon": 126.978,
-    "accentHex": "#D6B889"
+    "accentHex": "#D6B889",
+    "githubRepo": "RaymandooMoon/Ainventory",
+    "probeUrl": "https://ainvtry.com/"
   },
   "defaultRoomId": "exec-suite",
   "rooms": [
@@ -623,6 +625,8 @@
       "spriteBasePath": "/assets/dev-hq/exec-slice/sprites-v2",
       "name": "Julian Vance",
       "nickname": "Anchor",
+      "roleBadge": "CEO",
+      "slotType": "exec-desk",
       "roleKo": "최고경영자 (CEO)",
       "roleEn": "Chief Executive Officer",
       "laptopModelKo": "샴페인 실버 13\" 울트라북",
@@ -651,6 +655,8 @@
       "spriteBasePath": "/assets/dev-hq/exec-slice/sprites-v2",
       "name": "Claire Seo",
       "nickname": "Mirror",
+      "roleBadge": "ARO",
+      "slotType": "exec-desk",
       "roleKo": "최고감사·인사책임자 (ARO)",
       "roleEn": "Chief Audit & Resource Officer",
       "laptopModelKo": "스타라이트 화이트 14\" 슬림북",
@@ -679,6 +685,8 @@
       "spriteBasePath": "/assets/dev-hq/exec-slice/sprites-v2",
       "name": "Marcus Han",
       "nickname": "Forge",
+      "roleBadge": "CTO",
+      "slotType": "exec-desk",
       "roleKo": "최고기술·제품책임자 (CTO)",
       "roleEn": "Chief Technology Officer",
       "laptopModelKo": "스페이스 블랙 16\" 프로 + 27\" 듀얼모니터",

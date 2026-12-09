@@ -110,4 +110,107 @@ test.describe('[UPM-OPS-06] Spatial AI HQ Platform & Office Studio E2E', () => {
     await page.getByTestId('studio-layer-astar-test').click();
     await expect(page.getByTestId('studio-preview-runner')).toBeVisible();
   });
+
+  test('[UPM-OPS-06] Wave 2: Unified Approval & Command Inbox, 2-Step Confirm Modal, Quick Chip & Hybrid Briefing', async ({
+    page,
+    request,
+  }) => {
+    // Pre-clean pending approvals for deterministic run
+    const initState = await request.get('/api/office-platform/v1/tenants/invtry-hq/state');
+    if (initState.ok()) {
+      const st = (await initState.json()) as { approvals?: { id: string; status: string }[] };
+      for (const a of st.approvals || []) {
+        if (a.status === 'pending') {
+          await request.post('/api/office-platform/v1/tenants/invtry-hq/commands', {
+            data: { kind: 'reject', approvalId: a.id, note: 'e2e-w2-preclean' },
+          });
+        }
+      }
+    }
+
+    // Seed a standard approval cleanly via webhook event
+    await request.post('/api/office-platform/v1/tenants/invtry-hq/events', {
+      data: {
+        agentId: 'exec-cto',
+        action: 'APPROVAL_REQUEST',
+        sourceApp: 'github',
+        actionType: 'standard',
+        title: 'Wave 2 E2E 2단계 승인 테스트',
+        summary: '2단계 모달 확인 후 집행 검증',
+        requiresApproval: true,
+      },
+    });
+
+    await page.goto('/dev-slice/', { waitUntil: 'networkidle' });
+
+    // Open Unified Inbox via clickable bottom ops strip
+    await page.getByTestId('slice-open-inbox-btn').click();
+    await expect(page.getByTestId('slice-inbox-drawer')).toBeVisible();
+
+    // Trigger 2-Step Confirmation Modal and confirm execution
+    await page.getByTestId('inbox-open-confirm-btn').first().click();
+    await expect(page.getByTestId('inbox-confirm-modal')).toBeVisible();
+    await page.getByTestId('inbox-confirm-execute-btn').click();
+    await expect(page.getByTestId('inbox-confirm-modal')).toHaveCount(0);
+    await page.getByTestId('inbox-close-btn').click();
+
+    // Send Quick Command Chip directive from CTO Inspector and verify Hybrid 1st-pass brief in Command Timeline
+    await page.getByTestId('slice-preset-CTO').click();
+    await expect(page.getByTestId('slice-actor-inspector')).toBeVisible();
+    await page.getByTestId('slice-quick-chip-pr').click();
+    await expect(page.getByTestId('slice-direct-command-feedback')).toBeVisible();
+
+    await page.getByTestId('slice-open-inbox-btn').click();
+    await page.getByTestId('inbox-tab-commands').click();
+    await expect(page.getByTestId('inbox-cmd-brief').first()).toBeVisible({ timeout: 8000 });
+  });
+
+  test('[UPM-OPS-06] Wave 2: HUD Hide Wallpaper Mode (H) & ACME AI 4-Agent Dynamic Title and Room Counts', async ({
+    page,
+  }) => {
+    await page.goto('/dev-slice/', { waitUntil: 'networkidle' });
+
+    // Toggle HUD Hide Wallpaper Mode via button and restore cleanly
+    await page.getByTestId('slice-hud-hide').click();
+    await expect(page.getByTestId('slice-hud-restore')).toBeVisible();
+    await expect(page.getByTestId('slice-ops-strip')).toHaveCount(0);
+    await page.getByTestId('slice-hud-restore').click();
+    await expect(page.getByTestId('slice-ops-strip')).toBeVisible();
+
+    // Switch to ACME AI (4 dynamic agents: 3 exec-suite + 1 boardroom-suite)
+    await page.getByTestId('slice-pack-switch').click();
+    await expect(page.getByTestId('slice-brand-title')).toContainText('ACME AI');
+    await expect(page).toHaveTitle(/ACME AI/);
+    await expect(page.getByTestId('slice-room-exec-suite')).toContainText('3');
+    await expect(page.getByTestId('slice-room-boardroom-suite')).toContainText('1');
+  });
+
+  test('[UPM-OPS-06] Wave 2: Office Studio Dynamic Agent Add + 1-Click DB Live Publish -> /dev-slice/?tenant= Round-Trip', async ({
+    page,
+  }) => {
+    await page.goto('/office-studio/', { waitUntil: 'networkidle' });
+    await page.getByTestId('studio-load-acme-pack').click();
+    await expect(page.getByTestId('studio-brand-input')).toHaveValue('ACME AI');
+
+    await page.getByTestId('studio-brand-input').fill('ORBITAL OPS');
+    await page.getByTestId('studio-tenant-input').fill('orbital-e2e');
+    await page.getByTestId('studio-repo-input').fill('orbital-ops/hq-core');
+    await page.getByTestId('studio-probe-url-input').fill('https://orbital-ops.example/');
+
+    // Add 5th dynamic AI agent via Roster Editor
+    await page.getByTestId('studio-add-agent-btn').click();
+    await expect(page.getByTestId('studio-agent-nickname-4')).toBeVisible();
+
+    // 1-Click DB Publish -> opens Publish Result Modal with live share URL
+    await page.getByTestId('studio-publish-live-btn').click();
+    await expect(page.getByTestId('studio-publish-modal')).toBeVisible();
+    await expect(page.getByTestId('studio-published-share-url')).toContainText('/dev-slice/?tenant=orbital-e2e');
+    await expect(page.getByTestId('studio-open-published-link')).toHaveAttribute('href', '/dev-slice/?tenant=orbital-e2e');
+
+    // Navigate directly to the live DB-backed tenant URL and verify white-label hydration!
+    await page.goto('/dev-slice/?tenant=orbital-e2e', { waitUntil: 'networkidle' });
+    await expect(page.getByTestId('slice-brand-title')).toContainText('ORBITAL OPS');
+    await expect(page).toHaveTitle(/ORBITAL OPS/);
+    await expect(page.getByTestId('slice-room-boardroom-suite')).toContainText('2');
+  });
 });

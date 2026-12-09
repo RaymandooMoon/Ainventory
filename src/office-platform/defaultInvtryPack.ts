@@ -69,6 +69,8 @@ export function createDefaultInvtryOfficePack(): OfficePackManifest {
       lat: 37.5665,
       lon: 126.978,
       accentHex: '#D6B889',
+      githubRepo: 'RaymandooMoon/Ainventory',
+      probeUrl: 'https://ainvtry.com/',
     },
     defaultRoomId: 'exec-suite',
     rooms: [
@@ -212,6 +214,8 @@ export function createDefaultInvtryOfficePack(): OfficePackManifest {
       spriteBasePath: `${ASSET_ROOT}/sprites-v2`,
       name: bp.name,
       nickname: bp.nickname,
+      roleBadge: bp.roleBadge,
+      slotType: bp.slotType ?? 'exec-desk',
       roleKo: bp.roleKo,
       roleEn: bp.roleEn,
       laptopModelKo: bp.laptopModelKo,

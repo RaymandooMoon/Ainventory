@@ -24,7 +24,7 @@ test('[UPM-OPS-06] OfficePackSchema: default Invtry manifest and public JSON pac
   assert.equal(validateOfficePackManifest(invtryDisk).valid, true);
   assert.equal(invtryDisk.rooms.length, 2);
 
-  // Zero-code white-label customer sample pack (`acme-ai-studio`)
+  // Zero-code white-label customer sample pack (`acme-ai-studio`, 4 dynamic agents)
   const acmePath = path.resolve(import.meta.dirname, '../../public/office-packs/acme-ai-studio-pack.json');
   const acmeDisk = JSON.parse(fs.readFileSync(acmePath, 'utf8'));
   const acmeRes = validateOfficePackManifest(acmeDisk);
@@ -32,13 +32,21 @@ test('[UPM-OPS-06] OfficePackSchema: default Invtry manifest and public JSON pac
   assert.equal(acmeDisk.tenant.tenantId, 'acme-ai-studio');
   assert.equal(acmeDisk.tenant.brandName, 'ACME AI');
   assert.equal(acmeDisk.tenant.customWallLogoText, 'ACME AI');
+  assert.equal(acmeDisk.tenant.githubRepo, 'acme-ai/finops-core');
+  assert.equal(acmeDisk.tenant.probeUrl, 'https://acme-ai.example/');
   assert.deepEqual(
     acmeDisk.agents.map((a: { nickname: string }) => a.nickname),
-    ['Nova', 'Audit', 'Pulse']
+    ['Nova', 'Audit', 'Pulse', 'Flux']
   );
+  assert.deepEqual(
+    acmeDisk.agents.map((a: { roleBadge?: string }) => a.roleBadge),
+    ['CEO', 'RISK', 'INFRA', 'OPS']
+  );
+  assert.equal(acmeDisk.agents[3].slotType, 'boardroom-seat');
+  assert.equal(acmeDisk.agents[3].roomId, 'boardroom-suite');
 });
 
-test('[UPM-OPS-06] OfficePackSchema: rejects invalid version, empty rooms, or out-of-range UV coordinates', () => {
+test('[UPM-OPS-06] OfficePackSchema: rejects invalid version, empty rooms, 0 or >6 agents, or out-of-range UV coordinates', () => {
   const broken = {
     schemaVersion: '2.0',
     packId: '',
@@ -49,6 +57,33 @@ test('[UPM-OPS-06] OfficePackSchema: rejects invalid version, empty rooms, or ou
   const res = validateOfficePackManifest(broken);
   assert.equal(res.valid, false);
   assert.ok(res.errors.length >= 4);
+
+  const base = createDefaultInvtryOfficePack();
+  const zeroAgents = { ...base, agents: [] };
+  assert.equal(validateOfficePackManifest(zeroAgents).valid, false);
+
+  const sevenAgents = {
+    ...base,
+    agents: Array.from({ length: 7 }, (_, i) => ({
+      ...base.agents[0],
+      id: `exec-extra-${i}`,
+      deskId: i < 3 ? base.agents[i % 3].deskId : 'none',
+    })),
+  };
+  const sevenRes = validateOfficePackManifest(sevenAgents);
+  assert.equal(sevenRes.valid, false);
+  assert.ok(sevenRes.errors.some((e) => e.includes('6')));
+
+  const sixAgents = {
+    ...base,
+    agents: Array.from({ length: 6 }, (_, i) => ({
+      ...base.agents[i % 3],
+      id: `exec-slot-${i}`,
+      deskId: i < 3 ? base.agents[i].deskId : 'none',
+      slotType: i < 3 ? ('exec-desk' as const) : ('boardroom-seat' as const),
+    })),
+  };
+  assert.equal(validateOfficePackManifest(sixAgents).valid, true);
 });
 
 test('[UPM-OPS-06] Dynamic Walkmask Builder & 0KB Soundscape SSR Guard', () => {

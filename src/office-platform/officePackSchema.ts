@@ -33,6 +33,8 @@ export interface OfficePackTenantConfig {
   readonly accentHex: string;
   readonly customWallLogoText?: string;
   readonly customWallLogoSubtext?: string;
+  readonly githubRepo?: string;
+  readonly probeUrl?: string;
 }
 
 export interface OfficePackScreenQuad {
@@ -118,6 +120,8 @@ export interface OfficePackRoomSpec {
   readonly screenQuads: readonly OfficePackScreenQuad[];
 }
 
+export type OfficePackAgentSlotType = 'exec-desk' | 'boardroom-seat' | 'lounge-roam';
+
 export interface OfficePackAgentSpec {
   readonly id: string;
   readonly deskId: string;
@@ -126,6 +130,8 @@ export interface OfficePackAgentSpec {
   readonly spriteBasePath: string;
   readonly name: string;
   readonly nickname: string;
+  readonly roleBadge?: string;
+  readonly slotType?: OfficePackAgentSlotType;
   readonly roleKo: string;
   readonly roleEn: string;
   readonly laptopModelKo: string;
@@ -230,6 +236,8 @@ export function validateOfficePackManifest(input: unknown): OfficePackValidation
 
   if (!Array.isArray(m.agents) || m.agents.length === 0) {
     errors.push('agents must contain at least one AI employee');
+  } else if (m.agents.length > 6) {
+    errors.push('agents may contain at most 6 dynamic AI employees');
   } else {
     for (const ag of m.agents) {
       if (!ag.id || !ag.name) errors.push('agent.id and agent.name are required');
