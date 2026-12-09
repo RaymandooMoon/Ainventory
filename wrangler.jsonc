@@ -1,5 +1,6 @@
 {
   // Cloudflare Workers + Static Assets deployment config for https://ainvtry.com
+  // Single deployer: .github/workflows/deploy-cloudflare-workers.yml (keep Cloudflare Dashboard Workers Builds Git integration disconnected)
   "name": "ainventory",
   "main": "worker/index.js",
   "compatibility_date": "2026-11-01",

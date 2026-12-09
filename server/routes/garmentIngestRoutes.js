@@ -215,7 +215,7 @@ export function registerGarmentIngestRoutes(router, deps) {
     }
   });
 
-  // AI Studio Cutout Refinement (Server-side gemini-3.1-flash-lite-image)
+  // AI Studio Cutout Refinement (Server-side gemini-nano-banana-3 with native RGBA transparency)
   router.post(
     '/garments/studio-cutout',
     requireStrictUserAuth,

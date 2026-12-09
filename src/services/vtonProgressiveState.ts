@@ -1,34 +1,26 @@
-import { hasStrictPremiumAccess } from '../shared/premiumFeatures.js';
 import type { TurnaroundAngleDeg } from './vton2DService.ts';
 
 export interface InitialVtonSynthesisStrategy {
-  readonly turnaroundSheet: boolean;
-  readonly frontOnlyFastMode: boolean;
+  readonly turnaroundSheet: true;
   readonly turnaroundLayout: 'turnaround_4x2';
-  readonly singleShot360: boolean;
-  readonly allowFrontFallbackOnPremiumDenied: boolean;
+  readonly singleShot360: true;
 }
 
 /**
  * Decides the initial Studio VTON synthesis strategy:
- * - Authenticated Premium / Pro / Admin subscribers generate the full 8-angle 360° 4x2 sheet
- *   in a single API call instead of paying for a separate 0° front pass first.
- * - Free accounts, guests, and demo sessions render a fast 0° front view first and unlock 360° on demand.
+ * - Single-front 0° fitting mode has been retired because Nano Banana 3 2K 4x2 (8 angles)
+ *   costs nearly the same as a 1K 0° single portrait.
+ * - Every VTON synthesis request generates the full 8-angle 360° 4x2 turnaround sheet in one shot.
  */
-export function resolveInitialVtonSynthesisStrategy(params: {
-  user: Record<string, unknown> | null | undefined;
+export function resolveInitialVtonSynthesisStrategy(_params?: {
+  user?: Record<string, unknown> | null;
   isDemoAccount?: boolean;
   demoShowcaseEnabled?: boolean;
 }): InitialVtonSynthesisStrategy {
-  const singleShot360 = Boolean(
-    !params.isDemoAccount && !params.demoShowcaseEnabled && hasStrictPremiumAccess(params.user)
-  );
   return {
-    turnaroundSheet: singleShot360,
-    frontOnlyFastMode: !singleShot360,
+    turnaroundSheet: true,
     turnaroundLayout: 'turnaround_4x2',
-    singleShot360,
-    allowFrontFallbackOnPremiumDenied: singleShot360,
+    singleShot360: true,
   };
 }
 

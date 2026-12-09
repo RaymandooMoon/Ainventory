@@ -38,10 +38,39 @@ const MIME = {
   '.woff2': 'font/woff2',
 };
 
+function buildMock16StaffState() {
+  const roster = JSON.parse(fs.readFileSync(path.join(ROOT, 'ops', 'company', 'roster.json'), 'utf8'));
+  return {
+    ok: true,
+    tier: 'public_investor',
+    organization: { nameKo: 'iNVTRY 주식회사', nameEn: 'iNVTRY Inc.' },
+    nicknameSeason: { currentSeason: roster.nicknameSeason || '2026-12', nextDraftDateIso: '2027-01-01' },
+    publicMetrics: {
+      automatedChecksPass: 909,
+      testSuiteCount: 136,
+      garmentCompressionPct: '-96%',
+      onDeviceBiometricUploadBytes: 0,
+      stageMaxFps: 120,
+      totalKudosIssued: 238,
+      financialLedgerRedacted: true,
+    },
+    executives: roster.executives || [],
+    departments: roster.departments || [],
+    recentMinutes: [],
+    liveActivity: [],
+  };
+}
+
 function startStaticServer(rootDir) {
+  const mockStateJson = JSON.stringify(buildMock16StaffState());
   return new Promise((resolve, reject) => {
     const server = http.createServer((req, res) => {
       const reqUrl = (req.url || '/').split('?')[0];
+      if (reqUrl === '/api/dev-hq/state') {
+        res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
+        res.end(mockStateJson);
+        return;
+      }
       if (reqUrl.startsWith('/api/')) {
         res.writeHead(503, { 'Content-Type': 'application/json' });
         res.end(JSON.stringify({ ok: false, offlineQc: true }));
@@ -86,40 +115,53 @@ async function run() {
 
     await page.goto(url, { waitUntil: 'domcontentloaded', timeout: 30000 });
     await page.waitForSelector('canvas', { timeout: 15000 });
-    // Allow 8-tile 2K stage + laptop + chair sprites to finish decoding
     await page.waitForTimeout(2600);
 
-    // 1. Pixel Tycoon Full View
-    await page.screenshot({ path: path.join(outDir, 'qc_pixel_full.png') });
+    // 1. Pixel Tycoon Full View (ALL 16 employees)
+    await page.screenshot({ path: path.join(outDir, 'qc_pixel_16staff_full.png') });
 
-    // 2. Pixel Tycoon Zoomed Close-Up on ARO/CEO desks (Gavel front-facing + Ledger/Runway back-facing)
-    const aroBtn = page.getByRole('button', { name: /인사·감사|ARO/i }).first();
-    if (await aroBtn.isVisible().catch(() => false)) {
-      await aroBtn.click();
-      await page.waitForTimeout(900);
-    }
-    const zoomInBtn = page.locator('button[title*="확대"], button[aria-label*="확대"], button:has-text("+")').first();
-    for (let i = 0; i < 4; i += 1) {
-      if (await zoomInBtn.isVisible().catch(() => false)) {
-        await zoomInBtn.click();
-        await page.waitForTimeout(180);
-      }
-    }
-    await page.waitForTimeout(700);
-    await page.screenshot({ path: path.join(outDir, 'qc_pixel_zoom_seating.png') });
-
-    // 3. Switch to 3D Clay Diorama Full View
+    // 2. Switch to 3D Clay Diorama Full View (ALL 16 employees)
     const clayBtn = page.getByRole('button', { name: /3D 디오라마|3D Diorama/i }).first();
     if (await clayBtn.isVisible().catch(() => false)) {
       await clayBtn.click();
-      await page.waitForTimeout(2200);
+      await page.waitForTimeout(2400);
     }
     const allBtn = page.getByRole('button', { name: /전체 사옥|Full HQ/i }).first();
     if (await allBtn.isVisible().catch(() => false)) {
       await allBtn.click();
       await page.waitForTimeout(800);
     }
-    await page.screenshot({ path: path.join(outDir, 'qc_clay_full.png') });
+    await page.screenshot({ path: path.join(outDir, 'qc_clay_16staff_full.png') });
+
+    // 3. Clay Zoomed Close-Up on CEO/ARO Herringbone Bays (260% zoom inspection)
+    const ceoBtn = page.getByRole('button', { name: /경영·재무|CEO/i }).first();
+    if (await ceoBtn.isVisible().catch(() => false)) {
+      await ceoBtn.click();
+      await page.waitForTimeout(900);
+    }
+    const zoomInBtn = page.locator('button[title*="확대"], button[aria-label*="확대"], button:has-text("+")').first();
+    for (let i = 0; i < 3; i += 1) {
+      if (await zoomInBtn.isVisible().catch(() => false)) {
+        await zoomInBtn.click();
+        await page.waitForTimeout(180);
+      }
+    }
+    await page.waitForTimeout(700);
+    await page.screenshot({ path: path.join(outDir, 'qc_clay_16staff_zoom_bays.png') });
+
+    // 4. Mobile Chrome Viewport (390x844) 3D Clay Full Inspection
+    const mobPage = await browser.newPage({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 2 });
+    mobPage.on('pageerror', (err) => pageErrors.push(String(err)));
+    await mobPage.goto(url, { waitUntil: 'domcontentloaded', timeout: 30000 });
+    await mobPage.waitForSelector('canvas', { timeout: 15000 });
+    await mobPage.waitForTimeout(2400);
+    const mobClayBtn = mobPage.getByRole('button', { name: /3D 디오라마|3D Diorama/i }).first();
+    if (await mobClayBtn.isVisible().catch(() => false)) {
+      await mobClayBtn.click();
+      await mobPage.waitForTimeout(1600);
+    }
+    await mobPage.screenshot({ path: path.join(outDir, 'qc_clay_mobile_390.png') });
+    await mobPage.close();
 
     if (pageErrors.length > 0) {
       throw new Error(`Page errors during /dev Visual QC:\n${pageErrors.join('\n')}`);
@@ -128,11 +170,7 @@ async function run() {
       JSON.stringify({
         ok: true,
         outDir,
-        screenshots: [
-          path.join(outDir, 'qc_pixel_full.png'),
-          path.join(outDir, 'qc_pixel_zoom_seating.png'),
-          path.join(outDir, 'qc_clay_full.png'),
-        ],
+        screenshots: fs.readdirSync(outDir).filter((f) => f.endsWith('.png')).map((f) => path.join(outDir, f)),
       }) + '\n'
     );
   } finally {

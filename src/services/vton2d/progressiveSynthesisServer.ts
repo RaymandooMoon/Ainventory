@@ -187,7 +187,7 @@ export function createProgressiveSingleAngleSynthesizer(ctx: ProgressiveSingleAn
         return {
           rawImageUrl: null,
           cutoutUrl: null,
-          modelName: String(json?.model || 'gemini-nano-banana-2.1'),
+          modelName: String(json?.model || 'gemini-nano-banana-3'),
           cached: false,
           latencyMs: Number(json?.latencyMs) || 0,
           reason: json?.fallbackReason || 'gemini_synthesis_failed',
@@ -198,7 +198,7 @@ export function createProgressiveSingleAngleSynthesizer(ctx: ProgressiveSingleAn
         return {
           rawImageUrl: null,
           cutoutUrl: null,
-          modelName: String(json?.model || 'gemini-nano-banana-2.1'),
+          modelName: String(json?.model || 'gemini-nano-banana-3'),
           cached: false,
           latencyMs: 0,
           reason: 'aborted',
@@ -213,20 +213,25 @@ export function createProgressiveSingleAngleSynthesizer(ctx: ProgressiveSingleAn
         (json?.layout === 'turnaround_4x2' ||
           json?.layout === 'turnaround_3x2' ||
           json?.layout === 'turnaround_2x2');
-      const singleStudioKeyHex = selectOptimalStudioKeyHex(
-        extractStudioKeyColorInputs(serializedSlots)
-      );
+      const isSingleNativeAlpha = Boolean(json?.nativeAlpha);
+      const singleStudioKeyHex = isSingleNativeAlpha
+        ? null
+        : selectOptimalStudioKeyHex(extractStudioKeyColorInputs(serializedSlots));
+      const singleCutoutOpts = isSingleNativeAlpha
+        ? { nativeAlpha: true }
+        : { studioKeyHex: singleStudioKeyHex };
       if (isSheetPayload) {
         const sliced = await sliceTurnaround2x2Sheet(rawUrl, {
           layout: json.layout,
           hasEquippedBag,
           studioKeyHex: singleStudioKeyHex,
+          nativeAlpha: isSingleNativeAlpha,
         });
         if (request.signal?.aborted) {
           return {
             rawImageUrl: null,
             cutoutUrl: null,
-            modelName: String(json?.model || 'gemini-nano-banana-2.1'),
+            modelName: String(json?.model || 'gemini-nano-banana-3'),
             cached: false,
             latencyMs: 0,
             reason: 'aborted',
@@ -239,7 +244,7 @@ export function createProgressiveSingleAngleSynthesizer(ctx: ProgressiveSingleAn
           angleSlices: sliced,
           sheetImageUrl: rawUrl,
           frontOnlyDegraded: false,
-          modelName: String(json?.model || 'gemini-nano-banana-2.1'),
+          modelName: String(json?.model || 'gemini-nano-banana-3'),
           cached: Boolean(json?.cached),
           latencyMs: Number(json?.latencyMs) || 0,
           reason: null,
@@ -247,8 +252,8 @@ export function createProgressiveSingleAngleSynthesizer(ctx: ProgressiveSingleAn
         };
       }
       const cutout = await ensureTransparentCutout(
-        await removeModelBackgroundToPng(rawUrl, { studioKeyHex: singleStudioKeyHex }),
-        { studioKeyHex: singleStudioKeyHex }
+        await removeModelBackgroundToPng(rawUrl, singleCutoutOpts),
+        singleCutoutOpts
       );
       const singleMap: Partial<Record<TurnaroundAngleDeg, string>> = {
         [targetAngle]: cutout,
@@ -268,7 +273,7 @@ export function createProgressiveSingleAngleSynthesizer(ctx: ProgressiveSingleAn
         qcAttempts: Number(json?.qcAttempts) || 0,
         qcReasons: Array.isArray(json?.qcReasons) ? json.qcReasons : [],
         failedAngles: Array.isArray(json?.failedAngles) ? json.failedAngles : [],
-        modelName: String(json?.model || 'gemini-nano-banana-2.1'),
+        modelName: String(json?.model || 'gemini-nano-banana-3'),
         cached: Boolean(json?.cached),
         latencyMs: Number(json?.latencyMs) || 0,
         reason: isDegradedFrontOnly ? json?.fallbackReason || 'qc_front_only_fallback' : null,
@@ -279,7 +284,7 @@ export function createProgressiveSingleAngleSynthesizer(ctx: ProgressiveSingleAn
       return {
         rawImageUrl: null,
         cutoutUrl: null,
-        modelName: 'gemini-nano-banana-2.1',
+        modelName: 'gemini-nano-banana-3',
         cached: false,
         latencyMs: 0,
         reason: mapVtonRequestErrorReason(err, isParentAbort, angleController.signal.aborted),
@@ -398,7 +403,8 @@ export async function synthesizeProgressiveSingleShotSheet(ctx: ProgressiveSingl
       return buildEmptyOutcome(json?.fallbackReason || 'gemini_synthesis_failed');
     }
 
-    const modelName = String(json?.model || 'gemini-nano-banana-2.1');
+    const modelName = String(json?.model || 'gemini-nano-banana-3');
+    const isSheetNativeAlpha = Boolean(json?.nativeAlpha);
     const resolvedLayout = json?.layout || targetSheetLayout;
     const isSheetPayload =
       resolvedLayout === 'turnaround_4x2' ||
@@ -407,14 +413,15 @@ export async function synthesizeProgressiveSingleShotSheet(ctx: ProgressiveSingl
     const nowTs = Date.now();
     const entriesToPersist: CachedAiVtonSlice[] = [];
 
-    const sheetStudioKeyHex = selectOptimalStudioKeyHex(
-      extractStudioKeyColorInputs(serializedSlots)
-    );
+    const sheetStudioKeyHex = isSheetNativeAlpha
+      ? null
+      : selectOptimalStudioKeyHex(extractStudioKeyColorInputs(serializedSlots));
     if (isSheetPayload && !json?.frontOnlyDegraded && json?.fallbackView !== 'positive-only') {
       const sliced = await sliceTurnaround2x2Sheet(rawComposite, {
         layout: resolvedLayout,
         hasEquippedBag,
         studioKeyHex: sheetStudioKeyHex,
+        nativeAlpha: isSheetNativeAlpha,
       });
       if (request.signal?.aborted) return buildEmptyOutcome('aborted');
 
@@ -449,12 +456,12 @@ export async function synthesizeProgressiveSingleShotSheet(ctx: ProgressiveSingl
         });
       }
     } else {
-      const fastStudioKeyHex = selectOptimalStudioKeyHex(
-        extractStudioKeyColorInputs(serializedSlots)
-      );
+      const fastCutoutOpts = isSheetNativeAlpha
+        ? { nativeAlpha: true }
+        : { studioKeyHex: sheetStudioKeyHex };
       const zeroCut = await ensureTransparentCutout(
-        await removeModelBackgroundToPng(rawComposite, { studioKeyHex: fastStudioKeyHex }),
-        { studioKeyHex: fastStudioKeyHex }
+        await removeModelBackgroundToPng(rawComposite, fastCutoutOpts),
+        fastCutoutOpts
       );
       if (request.signal?.aborted) return buildEmptyOutcome('aborted');
       const zeroMap: Partial<Record<TurnaroundAngleDeg, string>> = { 0: zeroCut };

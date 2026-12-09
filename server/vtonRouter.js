@@ -439,17 +439,34 @@ export function createVtonRouter(options = {}) {
         rawClientProfile.weather ??
         rawClientProfile.weatherMood ??
         null,
-      turnaroundSheet: Boolean(
-        payload.turnaroundSheet ??
+      ...(() => {
+        const explicitTurnaround =
+          payload.turnaroundSheet ??
           payload.turnaround_sheet ??
-          rawClientProfile.turnaroundSheet ??
-          false
-      ),
-      turnaroundLayout:
-        payload.turnaroundLayout ??
-        payload.turnaround_layout ??
-        rawClientProfile.turnaroundLayout ??
-        null,
+          rawClientProfile.turnaroundSheet;
+        const resolvedAngleDeg = Number(
+          payload.viewAngleDeg ?? payload.angleDeg ?? rawClientProfile.viewAngleDeg ?? 0
+        );
+        const hasMasterAnchor = Boolean(
+          payload.masterAnchorDataUrl ??
+            payload.master_anchor_data_url ??
+            rawClientProfile.masterAnchorDataUrl
+        );
+        const isTargetedAngleRepair =
+          explicitTurnaround === false && (resolvedAngleDeg !== 0 || hasMasterAnchor);
+        // Single-front 0° fitting mode is retired: all standard VTON syntheses generate the full
+        // 8-angle 4x2 turnaround sheet in one shot, keeping single-angle strictly for targeted repairs.
+        const turnaroundSheet = !isTargetedAngleRepair;
+        const upgradedFromLegacyFrontOnly = explicitTurnaround !== true && turnaroundSheet;
+        return {
+          turnaroundSheet,
+          turnaroundLayout:
+            payload.turnaroundLayout ??
+            payload.turnaround_layout ??
+            rawClientProfile.turnaroundLayout ??
+            (upgradedFromLegacyFrontOnly ? 'turnaround_4x2' : null),
+        };
+      })(),
       portraitDataUrl:
         rawClientProfile.portraitDataUrl ??
         payload.portraitDataUrl ??
@@ -511,26 +528,6 @@ export function createVtonRouter(options = {}) {
       isSampleGuest: req.vtonAuth.isSampleGuest,
       isAuthenticated: req.vtonAuth.isAuthenticated,
     };
-    const userRow = req.vtonAuth?.userRow || null;
-    const isAdminUser = req.vtonAuth?.roleCode === 'admin' || userRow?.role === 'admin';
-    const rawTier = String(userRow?.subscription_tier || 'free').trim().toLowerCase();
-    const isPremiumMember = isAdminUser || rawTier === 'premium' || rawTier === 'pro';
-    const cbtFreeUpgradeAvailable = process.env.CBT_FREE_PREMIUM_UPGRADE !== '0';
-
-    if (
-      req.vtonSynthesisParams.turnaroundSheet &&
-      req.vtonAuth?.isAuthenticated &&
-      !req.vtonAuth?.isSampleGuest &&
-      !isPremiumMember
-    ) {
-      return res.status(403).json({
-        ok: false,
-        code: 'PREMIUM_REQUIRED_360',
-        error: '360° 전체 각도 피팅은 프리미엄 계정에서 이용할 수 있어요.',
-        subscriptionTier: 'free',
-        cbtFreeUpgradeAvailable,
-      });
-    }
 
     return next();
   }
@@ -577,7 +574,8 @@ export function createVtonRouter(options = {}) {
     }
     try {
       const is360 = Boolean(req.vtonSynthesisParams?.turnaroundSheet);
-      const units = is360 ? 2 : 1;
+      // Unified single-shot 4x2 VTON consumes 1 quota unit per fitting across all tiers.
+      const units = 1;
       const quota = await checkAndConsumeAiQuota(targetDb, {
         userId: req.vtonAuth.userRow.id,
         role: req.vtonAuth.roleCode || req.vtonAuth.userRow.role || 'member',

@@ -7,10 +7,10 @@
 
 | 지표 | 현황 | 비고 |
 | :--- | :---: | :--- |
-| **전체 유저 여정** | **39개** | 8개 서비스 도메인 |
-| **Playwright 브라우저 E2E 커버리지** | **39 / 39 (100%)** | P0 핵심 여정 14/14 E2E 완료 |
-| **API · 단위 테스트 커버리지** | **39 / 39 (100%)** | 전 도메인 계약 검증 |
-| **E2E 추가 보강 후보** | **0개** | 없음 (100%) |
+| **전체 유저 여정** | **40개** | 8개 서비스 도메인 |
+| **Playwright 브라우저 E2E 커버리지** | **39 / 40 (98%)** | P0 핵심 여정 14/14 E2E 완료 |
+| **API · 단위 테스트 커버리지** | **40 / 40 (100%)** | 전 도메인 계약 검증 |
+| **E2E 추가 보강 후보** | **1개** | `UPM-OPS-06` |
 
 ## 2. 전체 서비스 유저 프로세스 다이어그램
 
@@ -66,12 +66,13 @@ flowchart TD
         UPM_ACCT_04["UPM-ACCT-04 [E2E] 계정 및 모든 개인 데이터 즉시 영구 삭제 (PIPA / 스토어 5.1.1)"]
         UPM_AI_02["UPM-AI-02 [E2E] ChatGPT · Claude 원격 MCP 커넥터 (OAuth 2.1 + PKCE S256 + Streamable HTTP)"]
     end
-    subgraph DOM_H["H. CBT 피드백 · 관리자 (5개)"]
+    subgraph DOM_H["H. CBT 피드백 · 관리자 (6개)"]
         UPM_OPS_01["UPM-OPS-01 [E2E] CBT 플로팅 구름 위젯 스크린샷 · 다중 이미지 버그/의견 제보"]
         UPM_OPS_02["UPM-OPS-02 [E2E] 관리자 RBAC 권한 · CBT 초대코드 · D1/D7 코호트 분석 (/admin)"]
         UPM_OPS_03["UPM-OPS-03 [E2E] 대표 정시 운영 브리핑(08:00·18:00 KST) 및 15분 장애 감시 알림"]
         UPM_OPS_04["UPM-OPS-04 [E2E] CBT A2UI 개선 방안 · 대표 1클릭 승인 · 자동 개발/배포 및 지표 진단"]
         UPM_OPS_05["UPM-OPS-05 [E2E] 자율 AI 가상 사옥 · CISA 2계층 의장 관제 · AIN Talk A2UI (/dev)"]
+        UPM_OPS_06["UPM-OPS-06 [API] 화이트라벨 AI 사옥 플랫폼 브리지 · 납품용 오피스 스튜디오 (/office-studio, /dev-slice)"]
     end
     START --> DOM_A
     DOM_A --> HUB
@@ -156,7 +157,7 @@ flowchart TD
 | `UPM-ACCT-04` | **P0** | 계정 및 모든 개인 데이터 즉시 영구 삭제 (PIPA / 스토어 5.1.1) | `/stats`<br/>계정 설정 최하단 [계정 영구 삭제] 2단계 확인 실행 | 계정 영구 삭제 완료 및 로그아웃/초기 화면 전환 | **E2E**: `mobile-flows.spec.ts`<br/>API/Unit: `cbtAuthAndFeedback.test.ts`, `p0FrontendFixes.test.ts` |
 | `UPM-AI-02` | **P1** | ChatGPT · Claude 원격 MCP 커넥터 (OAuth 2.1 + PKCE S256 + Streamable HTTP) | `/stats, /oauth/authorize`<br/>계정 설정 AI 커넥터 패널의 MCP 카드에서 주소 복사 또는 외부 AI 앱 OAuth 승인 진입<br/>`[data-ai-mcp-card="true"]` | OAuth 2.1 + PKCE S256 승인 모달([data-mcp-oauth-consent="true"])을 통해 외부 AI 앱 연결 완료, A2UI 1.0 리소스·서명 썸네일 병행 응답 및 설정에서 즉시 해제 가능<br/>`[data-mcp-oauth-consent="true"]` | **E2E**: `user-process-map-journeys.spec.ts`<br/>API/Unit: `phase2AlwaysOnAiAndMcp.test.ts`, `a2uiWave4McpA2ui.test.ts` |
 
-### H. CBT 피드백 · 관리자 (5/5 E2E)
+### H. CBT 피드백 · 관리자 (5/6 E2E)
 
 | UPM-ID | 우선순위 | 여정 | 시작점 (Entry) | 끝점 (Exit) | 임플란트 테스트 |
 | :--- | :---: | :--- | :--- | :--- | :--- |
@@ -165,6 +166,7 @@ flowchart TD
 | `UPM-OPS-03` | **P1** | 대표 정시 운영 브리핑(08:00·18:00 KST) 및 15분 장애 감시 알림 | `/api/ops/founder-briefing`<br/>GCP Cloud Scheduler(OIDC) 또는 운영 토큰으로 정시 브리핑·15분 장애 감시 호출 | 브리핑 슬롯별 1회 발송(ops_briefing_dispatches) 및 장애·복구 상태 기록(ops_watchdog_state) | **E2E**: `user-process-map-journeys.spec.ts`<br/>API/Unit: `opsBriefingRouter.test.ts`, `founderBriefingAndAlerts.test.ts` |
 | `UPM-OPS-04` | **P1** | CBT A2UI 개선 방안 · 대표 1클릭 승인 · 자동 개발/배포 및 지표 진단 | `/admin, /api/admin/cbt-feedback/:id/approve`<br/>브리핑 이메일 7일 서명 승인 링크 열람 또는 관리자 CBT 피드백함 승인 버튼 클릭<br/>`[data-cbt-approve-deploy-btn]` | A2UI 승인 카드·지표 진단 브리프가 표시되고, 승인·보류 상태 영속 저장 및 GitHub Actions 개발·배포 워크플로우 실행이 완료됨<br/>`[data-cbt-approval-block]` | **E2E**: `user-process-map-journeys.spec.ts`<br/>API/Unit: `cbtAuthAndFeedback.test.ts`, `a2uiWave2OpsApi.test.ts` |
 | `UPM-OPS-05` | **P1** | 자율 AI 가상 사옥 · CISA 2계층 의장 관제 · AIN Talk A2UI (/dev) | `/dev`<br/>/dev 경로 진입 (공개 투자자 쇼케이스 시뮬레이션 가동 및 상단 의장 관제 버튼 선택)<br/>`[data-devhq-root="ready"]` | 2종 스킨 전환, 16인 리더 인스펙터, 18.0x 이사회 표결, CISA 2계층 의장 인증 게이트([data-devhq-modal="chairman"])와 AIN Talk SSE 스트리밍·A2UI 1.0 카드(Tier-1 E2E 마스킹·Tier-2 API 인라인 승인)가 정상 작동함<br/>`[data-devhq-modal="chairman"]` | **E2E**: `dev-hq-showcase.spec.ts`<br/>API/Unit: `devHqRouter.test.ts`, `a2uiWave2OpsApi.test.ts` |
+| `UPM-OPS-06` | **P1** | 화이트라벨 AI 사옥 플랫폼 브리지 · 납품용 오피스 스튜디오 (/office-studio, /dev-slice) | `/office-studio, /dev-slice`<br/>/office-studio 납품 에디터에서 레이어·테넌트 팩을 편집·내보내기하거나 /dev-slice에서 외부 Webhook·MCP 승인 요청 수신<br/>`[data-testid="studio-preview-runner"]` | 화이트라벨 오피스 팩 검증·실구동 프리뷰, 실시간 SSE 동기화, HMAC/MCP 인바운드 이벤트 수신 및 인간 승인 카드([data-testid="slice-approval-card"]) 기반 양방향 커맨드·감사 로그 기록 완료<br/>`[data-testid="slice-approval-card"]` | **E2E**: _미커버_<br/>API/Unit: `officePlatformBridge.test.ts`, `officePackSchema.test.ts` |
 
 ## 4. 자동 유지보수 · QC 거버넌스
 

@@ -1,12 +1,15 @@
 /**
- * Option A — iNVTRY Isometric Empty-Shell (16-Tile 2K / 8K UHD) + Independent Stitch Furniture Entity Engine.
+ * iNVTRY Unified Dual-Shell (16-Tile 2K / 8K UHD Day-White <-> Sunset OLED Noir)
+ * + Independent Nano Banana Pro Stitch Furniture Entity Engine.
  *
- * - Renders the 100% empty iNVTRY monochrome luxury architectural shell via a 4x4 (16-tile) 2K
- *   viewport-culled tile grid (7680x4320 effective 8K UHD) so 4K displays at 300% zoom never pixelate.
- * - Spawns ALL desks, swivel chairs, personal Stitch laptops, personal Stitch desk props, and an
- *   auto-expanding Grand Boardroom table + dynamic chairs as independent Y-sorted entities.
- * - When new AI employees are hired (16 -> 24 -> 32+), chairs and boardroom seats expand automatically
- *   with zero background edits, zero double chairs, and natural desk occlusion.
+ * - Powers BOTH Isometric Pixel (`pixel-tycoon`) AND Isometric 3D Clay Diorama (`clay-diorama`).
+ * - Renders pixel-locked Daylight-White and OLED-Noir 16-tile (4x4 2K = 7680x4320 8K UHD) empty
+ *   architectural shells with viewport frustum culling, smoothly cross-fading walls from luminous
+ *   white during the day to sleek OLED Noir black at sunset synced 1:1 with `/app` solar/weather state.
+ * - Spawns ALL desks, 4-way swivel chairs, separated backrest occluders, personal laptops, personal
+ *   desk props, and an auto-expanding Grand Boardroom (16 -> 24 -> 32+ seats) as independent Y-sorted entities.
+ * - Renders bespoke self-chosen AI employee sprites with dual walking poses (`walk` carrying folded
+ *   laptop for boardroom/peer dispatch vs. `walk-handsfree` for Espresso break / ARO Kudos visit).
  */
 
 import type {
@@ -27,151 +30,228 @@ import {
   type StageDrawTransform,
 } from './officeStageAssets.ts';
 import {
+  computeShellNoirAlpha,
   computeSunShadowVector,
   createDefaultWeatherState,
   drawDirectionalEntityShadow,
   drawOfficeWeatherAndLightingOverlay,
   type DevHqWeatherState,
 } from './officeWeatherShadowOverlay.ts';
+import {
+  buildDoorwayWaypoints,
+  computeDoorOpenRatios,
+  drawAnimatedOfficeDoor,
+  getOfficeDoorsForSkin,
+  getRoomForActorWorkstation,
+  sampleDoorwayPolyline,
+  type UVPoint,
+} from './officeDoorsAndRouting.ts';
 
 export const SHELL_16_COLS = 4;
 export const SHELL_16_ROWS = 4;
 
-// Cached image loaders for 16-tile 2K (8K) empty shell + personal Stitch pixel props
-const shellImageCache = new Map<string, HTMLImageElement>();
-const propSpriteCache = new Map<string, HTMLImageElement | 'loading' | 'error'>();
+const imageCache = new Map<string, HTMLImageElement | 'error'>();
 
-function getCachedShellImage(url: string): HTMLImageElement | null {
+function getCachedImg(url: string): HTMLImageElement | null {
   if (typeof Image === 'undefined') return null;
-  let img = shellImageCache.get(url);
-  if (!img) {
-    img = new Image();
-    img.decoding = 'async';
-    img.src = url;
-    shellImageCache.set(url, img);
+  const existing = imageCache.get(url);
+  if (existing === 'error') return null;
+  if (existing) {
+    return existing.complete && existing.naturalWidth > 0 ? existing : null;
   }
+  const img = new Image();
+  img.decoding = 'async';
+  img.onerror = () => {
+    imageCache.set(url, 'error');
+  };
+  img.src = url;
+  imageCache.set(url, img);
   return img.complete && img.naturalWidth > 0 ? img : null;
 }
 
-function getCachedPixelDeskProp(propKind: string): HTMLImageElement | null {
-  if (typeof window === 'undefined') return null;
-  const existing = propSpriteCache.get(propKind);
-  if (existing && existing !== 'loading' && existing !== 'error') return existing;
-  if (existing === 'loading' || existing === 'error') return null;
-  propSpriteCache.set(propKind, 'loading');
-  const img = new Image();
-  img.decoding = 'async';
-  img.onload = () => {
-    propSpriteCache.set(propKind, img);
-  };
-  img.onerror = () => {
-    propSpriteCache.set(propKind, 'error');
-  };
-  img.src = `/assets/dev-hq/props/pixel/${propKind}.webp`;
-  return null;
+function skinFolder(skin: DevHqSkinMode): 'pixel' | 'clay' {
+  return skin === 'pixel-tycoon' ? 'pixel' : 'clay';
 }
 
 export interface IsoModularWorkstation {
   readonly actorId: string;
-  /** Seat UV on the 16-tile empty architectural shell */
   readonly u: number;
   readonly v: number;
-  /** 'SE' = front-facing behind desk (camera sees front of person & back of desk); 'NW' = rear-facing toward desk */
   readonly facing: 'SE' | 'NW';
   readonly deskStyle: 'walnut' | 'oak' | 'alabaster' | 'carbon';
 }
 
 /**
- * Calibrated to the 100% empty rooms of `invtry_iso_pixel_empty_shell`:
- * - Executive Suite (upper-left sunlit wood room)
- * - CEO Business & ARO Audit Wing (lower-left sunlit wood hall)
- * - CTO 6 Product & Engineering Wing (right matte-carbon 3D Fashion Atelier)
+ * Nano Banana 3 Pixel (`nb3_pixel_hq_night` / `nb3_pixel_hq_day`) calibrated empty room workstations:
+ * - Executive Triumvirate + ARO Audit: Lower-left walnut herringbone glass suite (`u: 0.28..0.52, v: 0.65..0.84`)
+ * - CEO 4 + CTO 6: Upper-right expansive slate 3D Fashion Atelier hall (`u: 0.57..0.85, v: 0.28..0.48`)
+ * - Grand Boardroom: Upper-left hall (`u: 0.12..0.38, v: 0.25..0.52`) — 100% dedicated to 16->32+ boardroom!
+ * - Espresso Pantry & Kudos Lounge (탕비실): Bottom-right marble room (`u: 0.72..0.90, v: 0.64..0.84`)!
  */
-export const ISO_MODULAR_WORKSTATIONS: readonly IsoModularWorkstation[] = [
-  // Executive Triumvirate (upper-left executive suite, facing SE behind executive desks)
-  { actorId: 'exec-ceo', u: 0.130, v: 0.430, facing: 'SE', deskStyle: 'walnut' },
-  { actorId: 'exec-aro', u: 0.184, v: 0.388, facing: 'SE', deskStyle: 'walnut' },
-  { actorId: 'exec-cto', u: 0.236, v: 0.346, facing: 'SE', deskStyle: 'walnut' },
+export const PIXEL_MODULAR_WORKSTATIONS: readonly IsoModularWorkstation[] = [
+  // Executive Triumvirate (walnut herringbone glass suite, north row facing SE)
+  { actorId: 'exec-ceo', u: 0.335, v: 0.715, facing: 'SE', deskStyle: 'walnut' },
+  { actorId: 'exec-aro', u: 0.390, v: 0.680, facing: 'SE', deskStyle: 'walnut' },
+  { actorId: 'exec-cto', u: 0.445, v: 0.712, facing: 'SE', deskStyle: 'walnut' },
 
-  // CEO 4 Business & Finance Departments (lower-left wood hall — north row facing SE, south row facing NW)
-  { actorId: 'dept-ceo-finance', u: 0.205, v: 0.548, facing: 'SE', deskStyle: 'oak' },
-  { actorId: 'dept-ceo-treasury', u: 0.262, v: 0.506, facing: 'SE', deskStyle: 'oak' },
-  { actorId: 'dept-ceo-marketing', u: 0.262, v: 0.630, facing: 'NW', deskStyle: 'oak' },
-  { actorId: 'dept-ceo-sales', u: 0.318, v: 0.588, facing: 'NW', deskStyle: 'oak' },
+  // ARO 3 Audit & Talent Departments (walnut herringbone glass suite, south row facing NW)
+  { actorId: 'dept-aro-audit', u: 0.362, v: 0.798, facing: 'NW', deskStyle: 'walnut' },
+  { actorId: 'dept-aro-eval', u: 0.418, v: 0.828, facing: 'NW', deskStyle: 'walnut' },
+  { actorId: 'dept-aro-talent', u: 0.472, v: 0.788, facing: 'NW', deskStyle: 'walnut' },
 
-  // ARO 3 Audit & Talent Departments (inside lower-left wood hall east bay, cleanly inside glass wall)
-  { actorId: 'dept-aro-audit', u: 0.314, v: 0.472, facing: 'SE', deskStyle: 'alabaster' },
-  { actorId: 'dept-aro-eval', u: 0.362, v: 0.556, facing: 'NW', deskStyle: 'alabaster' },
-  { actorId: 'dept-aro-talent', u: 0.402, v: 0.526, facing: 'NW', deskStyle: 'alabaster' },
+  // CEO 4 Business & Finance Departments (upper-right hall west bay)
+  { actorId: 'dept-ceo-finance', u: 0.602, v: 0.382, facing: 'SE', deskStyle: 'walnut' },
+  { actorId: 'dept-ceo-treasury', u: 0.652, v: 0.352, facing: 'SE', deskStyle: 'walnut' },
+  { actorId: 'dept-ceo-marketing', u: 0.642, v: 0.452, facing: 'NW', deskStyle: 'walnut' },
+  { actorId: 'dept-ceo-sales', u: 0.692, v: 0.422, facing: 'NW', deskStyle: 'walnut' },
 
-  // CTO 6 Engineering & Design Departments (right matte-carbon 3D Fashion Atelier)
-  { actorId: 'dept-cto-3d-ai', u: 0.722, v: 0.435, facing: 'SE', deskStyle: 'carbon' },
-  { actorId: 'dept-cto-stitch', u: 0.784, v: 0.388, facing: 'SE', deskStyle: 'carbon' },
-  { actorId: 'dept-cto-client', u: 0.844, v: 0.440, facing: 'SE', deskStyle: 'carbon' },
-  { actorId: 'dept-cto-backend', u: 0.768, v: 0.525, facing: 'NW', deskStyle: 'carbon' },
-  { actorId: 'dept-cto-qc', u: 0.828, v: 0.562, facing: 'NW', deskStyle: 'carbon' },
-  { actorId: 'dept-cto-security', u: 0.888, v: 0.515, facing: 'NW', deskStyle: 'carbon' },
+  // CTO 6 Engineering & 3D Fashion Atelier Departments (upper-right hall east bay)
+  { actorId: 'dept-cto-3d-ai', u: 0.708, v: 0.325, facing: 'SE', deskStyle: 'carbon' },
+  { actorId: 'dept-cto-stitch', u: 0.758, v: 0.355, facing: 'SE', deskStyle: 'carbon' },
+  { actorId: 'dept-cto-client', u: 0.808, v: 0.385, facing: 'SE', deskStyle: 'carbon' },
+  { actorId: 'dept-cto-backend', u: 0.742, v: 0.445, facing: 'NW', deskStyle: 'carbon' },
+  { actorId: 'dept-cto-qc', u: 0.792, v: 0.472, facing: 'NW', deskStyle: 'carbon' },
+  { actorId: 'dept-cto-security', u: 0.826, v: 0.446, facing: 'NW', deskStyle: 'carbon' },
 ];
 
-const WORKSTATION_BY_ID = new Map<string, IsoModularWorkstation>(
-  ISO_MODULAR_WORKSTATIONS.map((ws) => [ws.actorId, ws])
-);
+/**
+ * Nano Banana 3 3D Clay (`nb3_clay_hq_night` / `nb3_clay_hq_day`) calibrated empty room workstations:
+ * - Lower-left herringbone glass wing (`u: 0.14..0.38, v: 0.51..0.72`): Executive 3 + ARO 3
+ * - Upper-right expansive terrazzo runway hall (`u: 0.60..0.86, v: 0.28..0.52`): CEO 4 + CTO 6
+ * - Grand Boardroom: Upper-left-center hall (`u: 0.24..0.48, v: 0.24..0.47`)
+ * - Espresso Pantry & Kudos Lounge (탕비실): Bottom-right marble room (`u: 0.59..0.74, v: 0.56..0.75`)
+ */
+export const CLAY_MODULAR_WORKSTATIONS: readonly IsoModularWorkstation[] = [
+  // Executive Triumvirate (lower-left herringbone suite, north row)
+  { actorId: 'exec-ceo', u: 0.178, v: 0.565, facing: 'SE', deskStyle: 'walnut' },
+  { actorId: 'exec-aro', u: 0.232, v: 0.535, facing: 'SE', deskStyle: 'walnut' },
+  { actorId: 'exec-cto', u: 0.278, v: 0.568, facing: 'SE', deskStyle: 'walnut' },
+
+  // ARO 3 Audit & Talent Departments (lower-left herringbone suite, south row)
+  { actorId: 'dept-aro-audit', u: 0.212, v: 0.652, facing: 'NW', deskStyle: 'walnut' },
+  { actorId: 'dept-aro-eval', u: 0.262, v: 0.680, facing: 'NW', deskStyle: 'walnut' },
+  { actorId: 'dept-aro-talent', u: 0.302, v: 0.635, facing: 'NW', deskStyle: 'walnut' },
+
+  // CEO 4 Business & Finance Departments (upper-right terrazzo hall west bay)
+  { actorId: 'dept-ceo-finance', u: 0.602, v: 0.312, facing: 'SE', deskStyle: 'walnut' },
+  { actorId: 'dept-ceo-treasury', u: 0.652, v: 0.285, facing: 'SE', deskStyle: 'walnut' },
+  { actorId: 'dept-ceo-marketing', u: 0.652, v: 0.365, facing: 'NW', deskStyle: 'walnut' },
+  { actorId: 'dept-ceo-sales', u: 0.696, v: 0.342, facing: 'NW', deskStyle: 'walnut' },
+
+  // CTO 6 Engineering & 3D Fashion Atelier Departments (upper-right terrazzo hall east bay)
+  { actorId: 'dept-cto-3d-ai', u: 0.728, v: 0.388, facing: 'SE', deskStyle: 'carbon' },
+  { actorId: 'dept-cto-stitch', u: 0.778, v: 0.415, facing: 'SE', deskStyle: 'carbon' },
+  { actorId: 'dept-cto-client', u: 0.828, v: 0.442, facing: 'SE', deskStyle: 'carbon' },
+  { actorId: 'dept-cto-backend', u: 0.768, v: 0.468, facing: 'NW', deskStyle: 'carbon' },
+  { actorId: 'dept-cto-qc', u: 0.816, v: 0.495, facing: 'NW', deskStyle: 'carbon' },
+  { actorId: 'dept-cto-security', u: 0.858, v: 0.468, facing: 'NW', deskStyle: 'carbon' },
+];
+
+export const ISO_MODULAR_WORKSTATIONS = PIXEL_MODULAR_WORKSTATIONS;
+
+function getWorkstationListForSkin(skin: DevHqSkinMode): readonly IsoModularWorkstation[] {
+  return skin === 'clay-diorama' ? CLAY_MODULAR_WORKSTATIONS : PIXEL_MODULAR_WORKSTATIONS;
+}
 
 export interface DynamicBoardroomSeat {
   readonly u: number;
   readonly v: number;
   readonly facing: 'SE' | 'NW';
+  readonly ring: 'primary' | 'outer';
 }
 
-/**
- * Dynamically generates boardroom chairs along the massive upper-center Grand Boardroom Hall
- * (`u: 0.38..0.67, v: 0.16..0.41`). Automatically expands from 16 -> 24 -> 32+ seats as
- * iNVTRY hires new AI employees!
- */
-export function computeExpandableBoardroomSeats(totalCount: number): DynamicBoardroomSeat[] {
+interface BoardroomGeometry {
+  readonly startU: number;
+  readonly startV: number;
+  readonly endU: number;
+  readonly endV: number;
+  readonly centerU: number;
+  readonly centerV: number;
+}
+
+function getBoardroomGeometry(skin: DevHqSkinMode): BoardroomGeometry {
+  if (skin === 'clay-diorama') {
+    return {
+      startU: 0.312,
+      startV: 0.422,
+      endU: 0.438,
+      endV: 0.292,
+      centerU: 0.375,
+      centerV: 0.357,
+    };
+  }
+  return {
+    startU: 0.155,
+    startV: 0.482,
+    endU: 0.325,
+    endV: 0.308,
+    centerU: 0.240,
+    centerV: 0.395,
+  };
+}
+
+export function computeExpandableBoardroomSeats(
+  totalCount: number,
+  skin: DevHqSkinMode = 'pixel-tycoon'
+): DynamicBoardroomSeat[] {
   const seatCount = Math.max(16, totalCount);
-  const perSide = Math.ceil(seatCount / 2);
+  const primaryCount = Math.min(24, seatCount);
+  const outerCount = Math.max(0, seatCount - primaryCount);
+  const perSide = Math.ceil(primaryCount / 2);
+  const geom = getBoardroomGeometry(skin);
   const seats: DynamicBoardroomSeat[] = [];
 
-  // Isometric axis of the Grand Boardroom Hall (runs NW-to-SE along upper-center floor)
-  const startU = 0.445;
-  const startV = 0.225;
-  const endU = 0.625;
-  const endV = 0.345;
+  const perpU = skin === 'clay-diorama' ? 0.022 : 0.024;
+  const perpV = skin === 'clay-diorama' ? 0.023 : 0.025;
 
   for (let i = 0; i < perSide; i += 1) {
     const t = perSide === 1 ? 0.5 : i / (perSide - 1);
-    const baseU = startU + (endU - startU) * t;
-    const baseV = startV + (endV - startV) * t;
-    // North-East side (behind conference table, facing SW/SE toward table)
-    seats.push({ u: baseU + 0.032, v: baseV - 0.038, facing: 'SE' });
+    const baseU = geom.startU + (geom.endU - geom.startU) * t;
+    const baseV = geom.startV + (geom.endV - geom.startV) * t;
+    seats.push({ u: baseU - perpU, v: baseV - perpV, facing: 'SE', ring: 'primary' });
   }
-  for (let i = 0; i < seatCount - perSide; i += 1) {
+  for (let i = 0; i < primaryCount - perSide; i += 1) {
     const t = perSide === 1 ? 0.5 : i / (perSide - 1);
-    const baseU = startU + (endU - startU) * t;
-    const baseV = startV + (endV - startV) * t;
-    // South-West side (in front of conference table, facing NW toward table)
-    seats.push({ u: baseU - 0.032, v: baseV + 0.042, facing: 'NW' });
+    const baseU = geom.startU + (geom.endU - geom.startU) * t;
+    const baseV = geom.startV + (geom.endV - geom.startV) * t;
+    seats.push({ u: baseU + perpU, v: baseV + perpV, facing: 'NW', ring: 'primary' });
+  }
+  for (let i = 0; i < outerCount; i += 1) {
+    const t = outerCount === 1 ? 0.5 : i / (outerCount - 1);
+    const baseU = geom.startU + (geom.endU - geom.startU) * t;
+    const baseV = geom.startV + (geom.endV - geom.startV) * t;
+    seats.push({ u: baseU + perpU * 2.1, v: baseV + perpV * 2.1, facing: 'NW', ring: 'outer' });
   }
   return seats;
 }
 
-const ESPRESSO_SHELL_UV = { u: 0.535, v: 0.725 };
+function getEspressoUV(skin: DevHqSkinMode): { u: number; v: number } {
+  return skin === 'clay-diorama' ? { u: 0.665, v: 0.618 } : { u: 0.798, v: 0.692 };
+}
 
 export function getIsoModularCameraPreset(
   zone: DevHqCameraZone,
-  isMobile: boolean
+  isMobile: boolean,
+  skin: DevHqSkinMode = 'pixel-tycoon'
 ): { targetX: number; targetY: number; targetZoom: number } {
   if (zone === 'ALL') {
     return { targetX: 0, targetY: 0, targetZoom: isMobile ? 1.05 : 1.02 };
   }
   const focusZoom = isMobile ? 1.65 : 1.6;
-  const focusUV: Record<Exclude<DevHqCameraZone, 'ALL'>, { u: number; v: number }> = {
-    BOARDROOM: { u: 0.53, v: 0.28 },
-    CTO: { u: 0.79, v: 0.48 },
-    CEO: { u: 0.24, v: 0.50 },
-    ARO: { u: 0.37, v: 0.51 },
-  };
+  const focusUV: Record<Exclude<DevHqCameraZone, 'ALL'>, { u: number; v: number }> =
+    skin === 'clay-diorama'
+      ? {
+          BOARDROOM: { u: 0.37, v: 0.31 },
+          CTO: { u: 0.74, v: 0.48 },
+          CEO: { u: 0.25, v: 0.59 },
+          ARO: { u: 0.39, v: 0.69 },
+        }
+      : {
+          BOARDROOM: { u: 0.27, v: 0.39 },
+          CTO: { u: 0.77, v: 0.45 },
+          CEO: { u: 0.54, v: 0.54 },
+          ARO: { u: 0.47, v: 0.72 },
+        };
   const target = focusUV[zone];
   const baseSpanW = isMobile ? 540 : 1120;
   const baseSpanH = isMobile ? 320 : 620;
@@ -194,28 +274,34 @@ interface ResolvedIsoActorPose {
   readonly isIdle: boolean;
 }
 
-function getWorkstationForActor(actorId: string, index: number): IsoModularWorkstation {
-  const existing = WORKSTATION_BY_ID.get(actorId);
+function getWorkstationForActor(
+  actorId: string,
+  index: number,
+  skin: DevHqSkinMode
+): IsoModularWorkstation {
+  const list = getWorkstationListForSkin(skin);
+  const existing = list.find((ws) => ws.actorId === actorId);
   if (existing) return existing;
-  // Auto-assign expansion seat for newly hired employees beyond initial 16
-  const extraIdx = Math.max(0, index - ISO_MODULAR_WORKSTATIONS.length);
+  const extraIdx = Math.max(0, index - list.length);
   return {
     actorId,
-    u: 0.44 + (extraIdx % 4) * 0.055,
-    v: 0.56 + Math.floor(extraIdx / 4) * 0.065,
+    u: 0.60 + (extraIdx % 4) * 0.055,
+    v: 0.44 + Math.floor(extraIdx / 4) * 0.055,
     facing: extraIdx % 2 === 0 ? 'SE' : 'NW',
-    deskStyle: 'alabaster',
+    deskStyle: 'carbon',
   };
 }
 
 function resolveIsoModularActorPose(
   actor: SimActor,
   allActors: readonly SimActor[],
-  boardSeats: readonly DynamicBoardroomSeat[]
+  boardSeats: readonly DynamicBoardroomSeat[],
+  skin: DevHqSkinMode
 ): ResolvedIsoActorPose {
   const idx = Math.max(0, allActors.findIndex((a) => a.id === actor.id));
-  const ws = getWorkstationForActor(actor.id, idx);
+  const ws = getWorkstationForActor(actor.id, idx, skin);
   const bSeat = boardSeats[idx % boardSeats.length];
+  const espUV = getEspressoUV(skin);
 
   const isVoting = actor.state === 'COUNCIL_VOTE';
   const isMoving =
@@ -256,14 +342,22 @@ function resolveIsoModularActorPose(
     };
   }
 
+  const fromRoom = getRoomForActorWorkstation(actor.id);
+
   if (actor.state === 'WALKING_TO_BOARDROOM') {
-    const u = ws.u + (bSeat.u - ws.u) * pathRatio;
-    const v = ws.v + (bSeat.v - ws.v) * pathRatio;
+    const route = buildDoorwayWaypoints(
+      { u: ws.u, v: ws.v },
+      fromRoom,
+      { u: bSeat.u, v: bSeat.v },
+      'BOARDROOM',
+      skin
+    );
+    const sampled = sampleDoorwayPolyline(route, pathRatio);
     return {
-      u,
-      v,
-      facing: bSeat.v < ws.v ? 'NW' : 'SE',
-      facingLeft: bSeat.u < ws.u,
+      u: sampled.u,
+      v: sampled.v,
+      facing: sampled.facing,
+      facingLeft: sampled.facingLeft,
       isSeated: false,
       isMoving: true,
       isWorking: false,
@@ -273,14 +367,22 @@ function resolveIsoModularActorPose(
   }
 
   if (actor.state === 'ESPRESSO_BREAK') {
-    const targetU = ESPRESSO_SHELL_UV.u + ((idx % 3) - 1) * 0.025;
-    const targetV = ESPRESSO_SHELL_UV.v + 0.02;
+    const targetU = espUV.u + ((idx % 3) - 1) * 0.022;
+    const targetV = espUV.v + 0.018;
     const p = actor.subPhase === 'ACTIVE' ? 1 : actor.subPhase === 'RETURNING' ? 1 - pathRatio : pathRatio;
+    const route = buildDoorwayWaypoints(
+      { u: ws.u, v: ws.v },
+      fromRoom,
+      { u: targetU, v: targetV },
+      'PANTRY',
+      skin
+    );
+    const sampled = sampleDoorwayPolyline(route, p);
     return {
-      u: ws.u + (targetU - ws.u) * p,
-      v: ws.v + (targetV - ws.v) * p,
-      facing: 'NW',
-      facingLeft: targetU < ws.u,
+      u: sampled.u,
+      v: sampled.v,
+      facing: actor.subPhase === 'ACTIVE' ? 'NW' : sampled.facing,
+      facingLeft: actor.subPhase === 'RETURNING' ? !sampled.facingLeft : sampled.facingLeft,
       isSeated: false,
       isMoving: actor.subPhase !== 'ACTIVE',
       isWorking: false,
@@ -294,16 +396,26 @@ function resolveIsoModularActorPose(
     actor.state === 'PEER_DIALOGUE' ||
     actor.state === 'ARO_KUDOS_VISIT'
   ) {
-    const peerIdx = actor.targetPeerId ? Math.max(0, allActors.findIndex((a) => a.id === actor.targetPeerId)) : 0;
-    const peerWs = getWorkstationForActor(actor.targetPeerId || 'exec-ceo', peerIdx);
-    const meetU = peerWs.u + (peerWs.u > 0.5 ? -0.032 : 0.032);
-    const meetV = peerWs.v + 0.025;
+    const peerId = actor.targetPeerId || 'exec-ceo';
+    const peerIdx = Math.max(0, allActors.findIndex((a) => a.id === peerId));
+    const peerWs = getWorkstationForActor(peerId, peerIdx, skin);
+    const peerRoom = getRoomForActorWorkstation(peerId);
+    const targetU = peerWs.u + (peerWs.u > ws.u ? -0.024 : 0.024);
+    const targetV = peerWs.v + 0.015;
     const p = actor.subPhase === 'ACTIVE' ? 1 : actor.subPhase === 'RETURNING' ? 1 - pathRatio : pathRatio;
+    const route = buildDoorwayWaypoints(
+      { u: ws.u, v: ws.v },
+      fromRoom,
+      { u: targetU, v: targetV },
+      peerRoom,
+      skin
+    );
+    const sampled = sampleDoorwayPolyline(route, p);
     return {
-      u: ws.u + (meetU - ws.u) * p,
-      v: ws.v + (meetV - ws.v) * p,
-      facing: 'SE',
-      facingLeft: meetU < ws.u,
+      u: sampled.u,
+      v: sampled.v,
+      facing: sampled.facing,
+      facingLeft: actor.subPhase === 'RETURNING' ? !sampled.facingLeft : sampled.facingLeft,
       isSeated: false,
       isMoving: actor.subPhase !== 'ACTIVE',
       isWorking: actor.subPhase === 'ACTIVE',
@@ -316,112 +428,72 @@ function resolveIsoModularActorPose(
     u: ws.u,
     v: ws.v,
     facing: ws.facing,
-    facingLeft: ws.facing === 'NW',
+    facingLeft: false,
     isSeated,
     isMoving,
     isWorking,
-    isVoting: false,
+    isVoting,
     isIdle,
   };
 }
 
 export function pickIsoModularActorAtScreen(
-  clickX: number,
-  clickY: number,
+  canvasX: number,
+  canvasY: number,
   actors: readonly SimActor[],
   camera: OfficeSimCamera,
   vpW: number,
-  vpH: number
+  vpH: number,
+  skin: DevHqSkinMode = 'pixel-tycoon'
 ): string | null {
-  const boardSeats = computeExpandableBoardroomSeats(actors.length);
-  const hitRadius = 38 * Math.max(0.8, camera.zoom);
+  const boardSeats = computeExpandableBoardroomSeats(actors.length, skin);
+  const tf = computeStageTransform(camera, vpW, vpH);
+  const hitRadius = Math.max(22, 28 * tf.scale);
   let bestId: string | null = null;
-  let bestDist = hitRadius;
+  let bestDist = Infinity;
+
   for (const actor of actors) {
-    const pose = resolveIsoModularActorPose(actor, actors, boardSeats);
-    const p = stageUVToScreen({ u: pose.u, v: pose.v }, camera, vpW, vpH);
-    const d = Math.hypot(clickX - p.sx, clickY - (p.sy - 16 * camera.zoom));
-    if (d < bestDist) {
-      bestDist = d;
+    const pose = resolveIsoModularActorPose(actor, actors, boardSeats, skin);
+    const pos = stageUVToScreen({ u: pose.u, v: pose.v }, camera, vpW, vpH);
+    const d = Math.hypot(canvasX - pos.sx, canvasY - (pos.sy - 14 * tf.scale));
+    if (d <= hitRadius && d < bestDist) {
       bestId = actor.id;
+      bestDist = d;
     }
   }
   return bestId;
 }
 
-// ---------------------------------------------------------------------------
-// Independent Isometric Modular Furniture Renderers (Apple HIG Monochrome)
-// ---------------------------------------------------------------------------
-
-function drawIsoDeskEntity(
+function drawModularDeskSprite(
   ctx: CanvasRenderingContext2D,
   sx: number,
   sy: number,
   scale: number,
-  style: 'walnut' | 'oak' | 'alabaster' | 'carbon'
+  deskStyle: IsoModularWorkstation['deskStyle'],
+  _facing: 'SE' | 'NW',
+  skin: DevHqSkinMode
 ): void {
-  const s = Math.max(0.35, scale * 1.05);
-  // Isometric diamond desk top: 2:1 ratio matching shell perspective
-  const hw = 24 * s;
-  const hh = 12 * s;
-  const thick = 4 * s;
-  const legH = 14 * s;
+  const folder = skinFolder(skin);
+  const styleSlug = deskStyle === 'carbon' ? 'carbon' : 'walnut';
+  // Both SE-facing (behind desk) and NW-facing (in front of desk) face the NE-SW long edge (`-se.webp`).
+  // Using `-sw.webp` rotates the desk 90deg so staff sit at the side end instead of the front!
+  const deskImg = getCachedImg(`/assets/dev-hq/furniture/${folder}/desk-${styleSlug}-se.webp?v=7`);
+  const s = Math.max(0.35, scale * 1.04);
 
-  const palette = {
-    walnut: { top: '#785035', left: '#5A3A24', right: '#482E1C', leg: '#27272A', outline: '#18181B' },
-    oak: { top: '#D8B88C', left: '#BC9B6E', right: '#A6855A', leg: '#3F3F46', outline: '#27272A' },
-    alabaster: { top: '#F4F4F5', left: '#E4E4E7', right: '#D4D4D8', leg: '#52525B', outline: '#27272A' },
-    carbon: { top: '#27272A', left: '#18181B', right: '#111113', leg: '#52525B', outline: '#09090B' },
-  }[style];
-
-  ctx.save();
-  // Ground shadow
-  ctx.fillStyle = 'rgba(0, 0, 0, 0.18)';
-  ctx.beginPath();
-  ctx.moveTo(sx, sy + hh + legH + 2 * s);
-  ctx.lineTo(sx + hw, sy + legH + 2 * s);
-  ctx.lineTo(sx, sy - hh + legH + 2 * s);
-  ctx.lineTo(sx - hw, sy + legH + 2 * s);
-  ctx.closePath();
-  ctx.fill();
-
-  // 4 sleek brushed-steel / carbon legs
-  ctx.strokeStyle = palette.leg;
-  ctx.lineWidth = Math.max(1.5, 2.2 * s);
-  const legPts: Array<[number, number]> = [
-    [sx - hw * 0.85, sy + thick],
-    [sx + hw * 0.85, sy + thick],
-    [sx, sy + hh * 0.88 + thick],
-  ];
-  for (const [lx, ly] of legPts) {
-    ctx.beginPath();
-    ctx.moveTo(lx, ly);
-    ctx.lineTo(lx, ly + legH);
-    ctx.stroke();
+  if (deskImg) {
+    const targetW = 54 * s;
+    const targetH = targetW / (deskImg.naturalWidth / deskImg.naturalHeight);
+    ctx.save();
+    ctx.imageSmoothingEnabled = skin === 'clay-diorama';
+    ctx.drawImage(deskImg, sx - targetW * 0.5, sy - targetH * 0.58, targetW, targetH);
+    ctx.restore();
+    return;
   }
 
-  // Left thickness edge
-  ctx.fillStyle = palette.left;
-  ctx.beginPath();
-  ctx.moveTo(sx - hw, sy);
-  ctx.lineTo(sx, sy + hh);
-  ctx.lineTo(sx, sy + hh + thick);
-  ctx.lineTo(sx - hw, sy + thick);
-  ctx.closePath();
-  ctx.fill();
-
-  // Right thickness edge
-  ctx.fillStyle = palette.right;
-  ctx.beginPath();
-  ctx.moveTo(sx + hw, sy);
-  ctx.lineTo(sx, sy + hh);
-  ctx.lineTo(sx, sy + hh + thick);
-  ctx.lineTo(sx + hw, sy + thick);
-  ctx.closePath();
-  ctx.fill();
-
-  // Tabletop diamond
-  ctx.fillStyle = palette.top;
+  const hw = 24 * s;
+  const hh = 12 * s;
+  ctx.save();
+  ctx.fillStyle = styleSlug === 'carbon' ? '#27272A' : '#8C6239';
   ctx.beginPath();
   ctx.moveTo(sx, sy - hh);
   ctx.lineTo(sx + hw, sy);
@@ -429,154 +501,184 @@ function drawIsoDeskEntity(
   ctx.lineTo(sx - hw, sy);
   ctx.closePath();
   ctx.fill();
-
-  ctx.strokeStyle = palette.outline;
-  ctx.lineWidth = Math.max(1, 1.15 * s);
-  ctx.stroke();
   ctx.restore();
 }
 
-function drawExpandableIsoBoardroomTable(
+/**
+ * Renders a single, seamless, perspective-locked 30-degree isometric Honed Travertine + Brushed
+ * Champagne-Brass Grand Boardroom table along the exact hall axis (`startU..endU`).
+ * Eliminates horizontal staircase artifacts and segment seams while scaling dynamically from 16 -> 32+ seats.
+ */
+function drawExpandableBoardroomTable(
   ctx: CanvasRenderingContext2D,
-  state: OfficeSimState,
+  _state: OfficeSimState,
   camera: OfficeSimCamera,
   vpW: number,
   vpH: number,
-  scale: number
+  scale: number,
+  skin: DevHqSkinMode
 ): void {
-  const s = Math.max(0.35, scale * 1.05);
-  const start = stageUVToScreen({ u: 0.43, v: 0.215 }, camera, vpW, vpH);
-  const end = stageUVToScreen({ u: 0.64, v: 0.355 }, camera, vpW, vpH);
+  const geom = getBoardroomGeometry(skin);
+  const s = Math.max(0.35, scale * 1.04);
 
-  // Perpendicular isometric thickness vector for the grand conference tabletop
-  const perpX = 28 * s;
-  const perpY = -16 * s;
-  const thick = 6 * s;
-  const legH = 14 * s;
+  const p0 = stageUVToScreen({ u: geom.startU, v: geom.startV }, camera, vpW, vpH);
+  const p1 = stageUVToScreen({ u: geom.endU, v: geom.endV }, camera, vpW, vpH);
 
-  const p0 = { x: start.sx + perpX, y: start.sy + perpY };
-  const p1 = { x: end.sx + perpX, y: end.sy + perpY };
-  const p2 = { x: end.sx - perpX, y: end.sy - perpY };
-  const p3 = { x: start.sx - perpX, y: start.sy - perpY };
+  // Unit vector along table length & perpendicular isometric width vector
+  const vx = p1.sx - p0.sx;
+  const vy = p1.sy - p0.sy;
+  const len = Math.max(1, Math.hypot(vx, vy));
+  const ux = vx / len;
+  const uy = vy / len;
+
+  // Extend slightly past outermost chairs for executive overhang
+  const pad = 16 * s;
+  const ax = p0.sx - ux * pad;
+  const ay = p0.sy - uy * pad;
+  const bx = p1.sx + ux * pad;
+  const by = p1.sy + uy * pad;
+
+  // Isometric half-width perpendicular to NE-SW axis (tilted SE-NW)
+  const halfW = (skin === 'clay-diorama' ? 14.5 : 17.5) * s;
+  const wx = 0.866 * halfW;
+  const wy = 0.5 * halfW;
+  const thickness = 8.5 * s;
+  const legDrop = 13 * s;
+
+  // 4 corners of the monolithic travertine slab top
+  const c0x = ax - wx;
+  const c0y = ay - wy;
+  const c1x = bx - wx;
+  const c1y = by - wy;
+  const c2x = bx + wx;
+  const c2y = by + wy;
+  const c3x = ax + wx;
+  const c3y = ay + wy;
 
   ctx.save();
-  // Floor shadow
-  ctx.fillStyle = 'rgba(0,0,0,0.16)';
+  // Soft grounded architectural contact shadow
+  ctx.fillStyle = 'rgba(15, 23, 42, 0.22)';
   ctx.beginPath();
-  ctx.moveTo(p0.x, p0.y + legH + 4 * s);
-  ctx.lineTo(p1.x, p1.y + legH + 4 * s);
-  ctx.lineTo(p2.x, p2.y + legH + 4 * s);
-  ctx.lineTo(p3.x, p3.y + legH + 4 * s);
+  ctx.moveTo(c0x + 2 * s, c0y + legDrop + 3 * s);
+  ctx.lineTo(c1x + 2 * s, c1y + legDrop + 3 * s);
+  ctx.lineTo(c2x + 3 * s, c2y + legDrop + 4 * s);
+  ctx.lineTo(c3x + 3 * s, c3y + legDrop + 4 * s);
   ctx.closePath();
   ctx.fill();
 
-  // Pedestal legs
-  ctx.fillStyle = '#3F3F46';
-  const mid1X = start.sx * 0.72 + end.sx * 0.28;
-  const mid1Y = start.sy * 0.72 + end.sy * 0.28;
-  const mid2X = start.sx * 0.28 + end.sx * 0.72;
-  const mid2Y = start.sy * 0.28 + end.sy * 0.72;
-  ctx.fillRect(mid1X - 5 * s, mid1Y, 10 * s, legH + 4 * s);
-  ctx.fillRect(mid2X - 5 * s, mid2Y, 10 * s, legH + 4 * s);
-
-  // Front-SW rim
-  ctx.fillStyle = '#B8A082';
-  ctx.beginPath();
-  ctx.moveTo(p3.x, p3.y);
-  ctx.lineTo(p2.x, p2.y);
-  ctx.lineTo(p2.x, p2.y + thick);
-  ctx.lineTo(p3.x, p3.y + thick);
-  ctx.closePath();
-  ctx.fill();
-
-  // Front-SE rim
-  ctx.fillStyle = '#9F876A';
-  ctx.beginPath();
-  ctx.moveTo(p2.x, p2.y);
-  ctx.lineTo(p1.x, p1.y);
-  ctx.lineTo(p1.x, p1.y + thick);
-  ctx.lineTo(p2.x, p2.y + thick);
-  ctx.closePath();
-  ctx.fill();
-
-  // Main pale Nordic oak tabletop
-  ctx.fillStyle = '#E5D5BE';
-  ctx.beginPath();
-  ctx.moveTo(p0.x, p0.y);
-  ctx.lineTo(p1.x, p1.y);
-  ctx.lineTo(p2.x, p2.y);
-  ctx.lineTo(p3.x, p3.y);
-  ctx.closePath();
-  ctx.fill();
-  ctx.strokeStyle = '#3F3F46';
-  ctx.lineWidth = Math.max(1.2, 1.4 * s);
-  ctx.stroke();
-
-  // Brushed-aluminum center cable/power inlay
-  ctx.strokeStyle = '#F4F4F5';
-  ctx.lineWidth = Math.max(3, 5 * s);
-  ctx.beginPath();
-  ctx.moveTo(start.sx * 0.85 + end.sx * 0.15, start.sy * 0.85 + end.sy * 0.15);
-  ctx.lineTo(start.sx * 0.15 + end.sx * 0.85, start.sy * 0.15 + end.sy * 0.85);
-  ctx.stroke();
-
-  // Live meeting holographic ring
-  if (state.boardVote.active) {
-    const cx = (start.sx + end.sx) * 0.5;
-    const cy = (start.sy + end.sy) * 0.5;
-    const pulseR = (24 + Math.sin(state.elapsedSec * 5) * 3.5) * s;
-    ctx.strokeStyle = '#16A34A';
-    ctx.lineWidth = Math.max(1.5, 2 * s);
+  // Architectural twin fluted travertine pedestals underneath
+  for (const t of [0.22, 0.5, 0.78]) {
+    const px = ax + (bx - ax) * t;
+    const py = ay + (by - ay) * t;
+    ctx.fillStyle = '#9E8D78';
     ctx.beginPath();
-    ctx.ellipse(cx, cy, pulseR * 1.7, pulseR * 0.85, 0.52, 0, Math.PI * 2);
-    ctx.stroke();
+    ctx.ellipse(px, py + legDrop + 1 * s, 9.5 * s, 5.2 * s, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#B8A690';
+    ctx.fillRect(px - 8.5 * s, py + thickness * 0.4, 17 * s, legDrop - thickness * 0.2);
   }
+
+  // Front-South-East vertical brushed brass/travertine apron
+  ctx.fillStyle = '#B69D78';
+  ctx.beginPath();
+  ctx.moveTo(c3x, c3y);
+  ctx.lineTo(c2x, c2y);
+  ctx.lineTo(c2x, c2y + thickness);
+  ctx.lineTo(c3x, c3y + thickness);
+  ctx.closePath();
+  ctx.fill();
+
+  // Left-South-West vertical end bevel
+  ctx.fillStyle = '#9A8363';
+  ctx.beginPath();
+  ctx.moveTo(c0x, c0y);
+  ctx.lineTo(c3x, c3y);
+  ctx.lineTo(c3x, c3y + thickness);
+  ctx.lineTo(c0x, c0y + thickness);
+  ctx.closePath();
+  ctx.fill();
+
+  // Honed Travertine Monolithic Top Surface
+  const topGrad = ctx.createLinearGradient(c0x, c0y, c2x, c2y);
+  topGrad.addColorStop(0, '#EFE9DF');
+  topGrad.addColorStop(0.5, '#E4DACB');
+  topGrad.addColorStop(1, '#D7CAB6');
+  ctx.fillStyle = topGrad;
+  ctx.strokeStyle = skin === 'pixel-tycoon' ? '#27272A' : 'rgba(122, 95, 62, 0.55)';
+  ctx.lineWidth = skin === 'pixel-tycoon' ? Math.max(1.2, 1.4 * s) : Math.max(0.9, 1.0 * s);
+  ctx.beginPath();
+  ctx.moveTo(c0x, c0y);
+  ctx.lineTo(c1x, c1y);
+  ctx.lineTo(c2x, c2y);
+  ctx.lineTo(c3x, c3y);
+  ctx.closePath();
+  ctx.fill();
+  ctx.stroke();
+
+  // Center recessed brushed champagne-gold power/data inlay strip
+  ctx.strokeStyle = '#C9A978';
+  ctx.lineWidth = Math.max(2.0, 3.2 * s);
+  ctx.beginPath();
+  ctx.moveTo(ax + ux * 10 * s, ay + uy * 10 * s);
+  ctx.lineTo(bx - ux * 10 * s, by - uy * 10 * s);
+  ctx.stroke();
   ctx.restore();
 }
 
 function drawIndependentIsoChair(
   ctx: CanvasRenderingContext2D,
-  chairImg: HTMLImageElement | null,
   sx: number,
   sy: number,
   facing: 'SE' | 'NW',
   scale: number,
-  layer: 'full' | 'backrest-only'
+  layer: 'full' | 'backrest-only',
+  skin: DevHqSkinMode,
+  isBoardroom = false
 ): void {
-  if (!chairImg || chairImg.naturalHeight <= 0) return;
-  const s = Math.max(0.35, scale * 1.04);
-  const chairH = 31 * s;
-  const chairW = chairH * (chairImg.naturalWidth / chairImg.naturalHeight);
-  // Chair sprite natively faces NW (backrest on right). Flip for SE-facing seats!
-  const flipX = facing === 'NW' ? 1 : -1;
+  if (layer === 'backrest-only') return;
 
+  const folder = skinFolder(skin);
+  const s = Math.max(0.35, scale * 1.04);
+  // Use directional chair sprites so BOTH back row (SE) and front row (NW) face cleanly inward toward the table
+  const chairUrl =
+    isBoardroom && facing === 'SE'
+      ? `/assets/dev-hq/furniture/${folder}/boardroom-chair.webp?v=7`
+      : `/assets/dev-hq/furniture/${folder}/chair-${facing === 'SE' ? 'se' : 'nw'}.webp?v=7`;
+  const chairImg = getCachedImg(chairUrl) || getCachedOfficeChairImage(skin);
+  if (!chairImg || chairImg.naturalHeight <= 0) return;
+
+  const chairH = (isBoardroom ? 27 : 30) * s;
+  const chairW = chairH * (chairImg.naturalWidth / chairImg.naturalHeight);
   ctx.save();
-  ctx.translate(sx, sy + 10 * s);
-  ctx.scale(flipX, 1);
-  if (layer === 'backrest-only') {
-    ctx.beginPath();
-    ctx.rect(chairW * 0.02, -chairH * 0.96, chairW * 0.48, chairH * 0.48);
-    ctx.clip();
+  ctx.translate(sx, sy + 9 * s);
+  if (isBoardroom && facing === 'SE' && skin === 'pixel-tycoon') {
+    // Pixel boardroom-chair natively faces SW; flip horizontally to face SE cleanly toward table
+    ctx.scale(-1, 1);
   }
-  ctx.imageSmoothingEnabled = false;
+  ctx.imageSmoothingEnabled = skin === 'clay-diorama';
   ctx.drawImage(chairImg, -chairW * 0.5, -chairH, chairW, chairH);
   ctx.restore();
 }
 
-function draw16TileEmptyShell(
+function draw16TileLayer(
   ctx: CanvasRenderingContext2D,
+  shellKey: string,
   tf: StageDrawTransform,
   vpW: number,
-  vpH: number
+  vpH: number,
+  alpha: number
 ): void {
-  const base4k = getCachedShellImage('/assets/dev-hq/shell-16/pixel/base-4k.webp?v=1');
+  if (alpha <= 0.005) return;
+  ctx.save();
+  ctx.globalAlpha = Math.max(0, Math.min(1, alpha));
   ctx.imageSmoothingEnabled = true;
   ctx.imageSmoothingQuality = 'high';
-  if (base4k) {
-    ctx.drawImage(base4k, tf.drawX, tf.drawY, tf.drawW, tf.drawH);
+
+  const preview = getCachedImg(`/assets/dev-hq/shell-16/${shellKey}/preview.webp?v=3`);
+  if (preview) {
+    ctx.drawImage(preview, tf.drawX, tf.drawY, tf.drawW, tf.drawH);
   }
 
-  // Viewport-culled 16-tile (4x4) 2K (7680x4320 8K UHD) overlay
   const tileW = tf.drawW / SHELL_16_COLS;
   const tileH = tf.drawH / SHELL_16_ROWS;
   for (let r = 0; r < SHELL_16_ROWS; r += 1) {
@@ -585,11 +687,12 @@ function draw16TileEmptyShell(
     for (let c = 0; c < SHELL_16_COLS; c += 1) {
       const tx = tf.drawX + c * tileW;
       if (tx + tileW < -32 || tx > vpW + 32) continue;
-      const tileImg = getCachedShellImage(`/assets/dev-hq/shell-16/pixel/tile_r${r}_c${c}.webp?v=1`);
+      const tileImg = getCachedImg(`/assets/dev-hq/shell-16/${shellKey}/tile_r${r}_c${c}.webp?v=3`);
       if (!tileImg) continue;
       ctx.drawImage(tileImg, tx, ty, tileW + 0.6, tileH + 0.6);
     }
   }
+  ctx.restore();
 }
 
 interface LabelRect {
@@ -629,129 +732,147 @@ export function renderIsometricModularHqCanvas(
 ): void {
   const activeWeather = weather ?? createDefaultWeatherState();
   const sun = computeSunShadowVector(activeWeather);
+  const noirAlpha = computeShellNoirAlpha(activeWeather);
+  const folder = skinFolder(skin);
+
   ctx.save();
-  // Clean pure Apple HIG alabaster studio backdrop matching empty shell
-  const isNight = activeWeather.surface === 'clear_night' || activeWeather.timePhase === 'night';
-  ctx.fillStyle = isNight ? '#18181B' : '#F7F6F3';
+  // Pure OLED black outer studio backdrop matching both Nano Banana 3 Day-White & OLED Noir floating dioramas
+  ctx.fillStyle = '#000000';
   ctx.fillRect(0, 0, vpW, vpH);
 
   const tf = computeStageTransform(camera, vpW, vpH);
-  // 1. 16-Tile 2K (8K UHD) Empty Architectural Shell (ZERO baked chairs/desks/monitors)
-  draw16TileEmptyShell(ctx, tf, vpW, vpH);
+
+  // 1. Pixel-Locked Dual-Shell 16-Tile 2K (8K UHD) Day-White <-> Sunset OLED Noir Cross-Fade
+  if (noirAlpha < 0.995) {
+    draw16TileLayer(ctx, `${folder}-day`, tf, vpW, vpH, 1.0);
+  }
+  if (noirAlpha > 0.005) {
+    draw16TileLayer(ctx, `${folder}-night`, tf, vpW, vpH, noirAlpha);
+  }
 
   // 2. Unified Isometric Y-Sorted Entity Render Queue
   type EntityItem = { sortV: number; tie: number; draw: () => void };
   const queue: EntityItem[] = [];
-  const chairImg = getCachedOfficeChairImage(skin);
-  const boardSeats = computeExpandableBoardroomSeats(state.actors.length);
+  const boardSeats = computeExpandableBoardroomSeats(state.actors.length, skin);
+  const boardGeom = getBoardroomGeometry(skin);
   const actorById = new Map<string, SimActor>(state.actors.map((a) => [a.id, a]));
   const actorTopMap = new Map<string, { sx: number; sy: number; pose: ResolvedIsoActorPose }>();
+  const workstations = getWorkstationListForSkin(skin);
 
-  // 2a. Expandable Grand Boardroom Table + Dynamic Independent Chairs
-  queue.push({
-    sortV: 0.285,
-    tie: 2,
-    draw: () => drawExpandableIsoBoardroomTable(ctx, state, camera, vpW, vpH, tf.scale),
-  });
-  for (const bs of boardSeats) {
-    const pos = stageUVToScreen({ u: bs.u, v: bs.v }, camera, vpW, vpH);
-    queue.push({
-      sortV: bs.v - 0.008,
-      tie: 0,
-      draw: () => drawIndependentIsoChair(ctx, chairImg, pos.sx, pos.sy, bs.facing, tf.scale, 'full'),
-    });
-    if (bs.facing === 'NW') {
-      queue.push({
-        sortV: bs.v + 0.008,
-        tie: 4,
-        draw: () => drawIndependentIsoChair(ctx, chairImg, pos.sx, pos.sy, bs.facing, tf.scale, 'backrest-only'),
-      });
+  // Pre-resolve actor poses so animated doors react in real time to approaching staff
+  const resolvedPoses = new Map<string, ResolvedIsoActorPose>();
+  const movingUVs: UVPoint[] = [];
+  for (const actor of state.actors) {
+    const pose = resolveIsoModularActorPose(actor, state.actors, boardSeats, skin);
+    resolvedPoses.set(actor.id, pose);
+    if (pose.isMoving) {
+      movingUVs.push({ u: pose.u, v: pose.v });
     }
   }
 
+  // 2d. Animated Automatic Sliding Doors & Manual Hinged Swing Doors
+  const doors = getOfficeDoorsForSkin(skin);
+  const doorRatios = computeDoorOpenRatios(doors, movingUVs);
+  for (const door of doors) {
+    const openRatio = doorRatios.get(door.id) ?? 0;
+    queue.push({
+      sortV: door.v,
+      tie: 2,
+      draw: () => drawAnimatedOfficeDoor(ctx, door, openRatio, camera, vpW, vpH, tf.scale, noirAlpha),
+    });
+  }
+
+  // 2a. Expandable Grand Boardroom Table + Dynamic Independent Chairs (16 -> 24 -> 32+ seats)
+  queue.push({
+    sortV: boardGeom.centerV,
+    tie: 2,
+    draw: () => drawExpandableBoardroomTable(ctx, state, camera, vpW, vpH, tf.scale, skin),
+  });
+  for (const bs of boardSeats) {
+    const pos = stageUVToScreen({ u: bs.u, v: bs.v }, camera, vpW, vpH);
+    const seatSortV =
+      bs.facing === 'SE'
+        ? Math.min(bs.v, boardGeom.centerV - 0.03)
+        : Math.max(bs.v, boardGeom.centerV + 0.03);
+    queue.push({
+      sortV: seatSortV,
+      tie: bs.facing === 'SE' ? 0 : 3,
+      draw: () => drawIndependentIsoChair(ctx, pos.sx, pos.sy, bs.facing, tf.scale, 'full', skin, true),
+    });
+  }
+
   // 2b. All Independent Workstations (Desks + Chairs + Laptops + Personal Stitch Props)
-  const totalWorkstations = Math.max(ISO_MODULAR_WORKSTATIONS.length, state.actors.length);
+  const totalWorkstations = Math.max(workstations.length, state.actors.length);
   for (let i = 0; i < totalWorkstations; i += 1) {
     const ws =
-      i < ISO_MODULAR_WORKSTATIONS.length
-        ? ISO_MODULAR_WORKSTATIONS[i]
-        : getWorkstationForActor(state.actors[i]?.id || `hire-${i}`, i);
+      i < workstations.length
+        ? workstations[i]
+        : getWorkstationForActor(state.actors[i]?.id || `hire-${i}`, i, skin);
     const actor = actorById.get(ws.actorId);
-    const pose = actor ? resolveIsoModularActorPose(actor, state.actors, boardSeats) : null;
+    const pose = actor ? resolvedPoses.get(actor.id) ?? null : null;
     const seatPos = stageUVToScreen({ u: ws.u, v: ws.v }, camera, vpW, vpH);
+    const sDesk = Math.max(0.35, tf.scale * 1.04);
+    const dirSign = ws.facing === 'SE' ? 1 : -1;
+    const deskPos = {
+      sx: seatPos.sx + dirSign * 14.5 * sDesk,
+      sy: seatPos.sy + dirSign * 8.5 * sDesk,
+    };
+    const deskV = ws.v + dirSign * 0.014;
 
-    // Desk sits slightly SE of SE-facing seat (in front of knees) or slightly NW of NW-facing seat (behind)
-    const deskU = ws.facing === 'SE' ? ws.u + 0.018 : ws.u - 0.018;
-    const deskV = ws.facing === 'SE' ? ws.v + 0.022 : ws.v - 0.022;
-    const deskPos = stageUVToScreen({ u: deskU, v: deskV }, camera, vpW, vpH);
-
-    // Independent Chair Entity
     queue.push({
       sortV: ws.v - 0.008,
       tie: 0,
-      draw: () => drawIndependentIsoChair(ctx, chairImg, seatPos.sx, seatPos.sy, ws.facing, tf.scale, 'full'),
+      draw: () => drawIndependentIsoChair(ctx, seatPos.sx, seatPos.sy, ws.facing, tf.scale, 'full', skin),
     });
 
-    // Independent Desk Entity + Personal Stitch Laptop + Personal Stitch Desk Props
     queue.push({
       sortV: deskV,
       tie: 2,
       draw: () => {
-        drawIsoDeskEntity(ctx, deskPos.sx, deskPos.sy, tf.scale, ws.deskStyle);
-        const s = Math.max(0.35, tf.scale * 1.05);
+        drawModularDeskSprite(ctx, deskPos.sx, deskPos.sy, tf.scale, ws.deskStyle, ws.facing, skin);
+        const s = Math.max(0.35, tf.scale * 1.04);
 
-        // Personal Stitch Laptop on desk only while employee is seated at desk
         if (actor && pose && pose.isSeated && !pose.isVoting) {
           const laptopImg = getCachedLaptopImage(skin, ws.facing === 'SE' ? 'open-back' : 'open-screen');
           if (laptopImg && laptopImg.naturalHeight > 0) {
-            const lw = 19 * s;
+            const lw = 18 * s;
             const lh = lw / (laptopImg.naturalWidth / laptopImg.naturalHeight);
             ctx.save();
-            ctx.translate(deskPos.sx, deskPos.sy - 2 * s);
-            ctx.imageSmoothingEnabled = false;
+            ctx.translate(deskPos.sx, deskPos.sy - 3 * s);
+            ctx.imageSmoothingEnabled = skin === 'clay-diorama';
             ctx.drawImage(laptopImg, -lw * 0.5, -lh * 0.72, lw, lh);
             ctx.restore();
           }
         }
 
-        // Personal Stitch Desk Props
         if (actor) {
           const placedIds = state.deskDecorByActor?.[actor.id] || [];
           const profile = getAssignedDeskProfile(actor.id);
           placedIds.forEach((itemId, pIdx) => {
             const item = profile.items.find((it) => it.id === itemId);
             if (!item) return;
-            const propImg = getCachedPixelDeskProp(item.propKind);
+            const propImg = getCachedImg(`/assets/dev-hq/props/${folder}/${item.propKind}.webp?v=7`);
             if (!propImg || propImg.naturalHeight <= 0) return;
-            const size = 15 * s;
+            const size = 14 * s;
             const aspect = propImg.naturalWidth / propImg.naturalHeight;
             const dw = aspect >= 1 ? size : size * aspect;
             const dh = aspect >= 1 ? size / aspect : size;
             const ox = pIdx === 0 ? -13 * s : pIdx === 1 ? 13 * s : -6 * s;
-            const oy = pIdx === 2 ? -6 * s : 2 * s;
+            const oy = pIdx === 2 ? -6 * s : 1 * s;
             ctx.save();
-            ctx.imageSmoothingEnabled = false;
+            ctx.imageSmoothingEnabled = skin === 'clay-diorama';
             ctx.drawImage(propImg, deskPos.sx + ox - dw * 0.5, deskPos.sy + oy - dh * 0.85, dw, dh);
             ctx.restore();
           });
         }
       },
     });
-
-    // Chair backrest overlay for NW-facing seated staff (wraps cleanly behind their lower back)
-    if (ws.facing === 'NW') {
-      queue.push({
-        sortV: ws.v + 0.008,
-        tie: 4,
-        draw: () => drawIndependentIsoChair(ctx, chairImg, seatPos.sx, seatPos.sy, ws.facing, tf.scale, 'backrest-only'),
-      });
-    }
   }
 
-  // 2c. All 16+ Live Characters (Stitch Pixel Sprites + Carry Laptop when walking)
+  // 2c. All 16+ Live Characters (NB3 Bespoke Sprites + Dual Walk + Pantry Coffee Carry)
   const charScale = Math.max(0.35, tf.scale * 1.04);
   for (const actor of state.actors) {
-    const pose = resolveIsoModularActorPose(actor, state.actors, boardSeats);
+    const pose = resolvedPoses.get(actor.id) ?? resolveIsoModularActorPose(actor, state.actors, boardSeats, skin);
     const pos = stageUVToScreen({ u: pose.u, v: pose.v }, camera, vpW, vpH);
     const isSelected = actor.id === selectedActorId;
 
@@ -760,67 +881,77 @@ export function renderIsometricModularHqCanvas(
       tie: 1,
       draw: () => {
         const bounce = pose.isMoving
-          ? Math.abs(Math.sin(state.elapsedSec * 11 + actor.leader.draftOrder)) * 3.8 * charScale
+          ? Math.abs(Math.sin(state.elapsedSec * 11 + actor.leader.draftOrder)) * 3.5 * charScale
           : pose.isWorking && !pose.isVoting
-            ? Math.sin(state.elapsedSec * 13 + actor.leader.draftOrder) * 0.7 * charScale
+            ? Math.sin(state.elapsedSec * 13 + actor.leader.draftOrder) * 0.6 * charScale
             : 0;
         const cx = pos.sx;
         const cy = pos.sy - bounce;
 
-        // Dynamic directional sun shadow beneath employee
         drawDirectionalEntityShadow(
           ctx,
           pos.sx,
           pos.sy + 3 * charScale,
-          10.5 * charScale,
-          4.8 * charScale,
+          10 * charScale,
+          4.6 * charScale,
           charScale,
           sun
         );
 
-        // Selection / Live-work floor halo
         if (isSelected || pose.isMoving || pose.isWorking) {
           ctx.save();
-          ctx.strokeStyle = isSelected ? '#18181B' : pose.isMoving ? '#16A34A' : 'rgba(22,163,74,0.55)';
-          ctx.fillStyle = isSelected ? 'rgba(255,255,255,0.42)' : 'rgba(22,163,74,0.12)';
-          ctx.lineWidth = isSelected ? 1.8 : 1.3;
+          ctx.strokeStyle = isSelected ? '#D6B889' : pose.isMoving ? '#4ADE80' : 'rgba(74,222,128,0.55)';
+          ctx.fillStyle = isSelected ? 'rgba(214,184,137,0.22)' : 'rgba(74,222,128,0.12)';
+          ctx.lineWidth = isSelected ? 1.8 : 1.2;
           ctx.beginPath();
-          ctx.ellipse(pos.sx, pos.sy + 3 * charScale, 13 * charScale, 6 * charScale, 0, 0, Math.PI * 2);
+          ctx.ellipse(pos.sx, pos.sy + 3 * charScale, 12.5 * charScale, 5.8 * charScale, 0, 0, Math.PI * 2);
           ctx.fill();
           ctx.stroke();
           ctx.restore();
         }
 
-        const desiredPose = pose.isSeated ? (pose.facing === 'NW' ? 'seated-back' : 'seated') : 'walk';
+        const carriesLaptop =
+          pose.isMoving &&
+          actor.state !== 'ESPRESSO_BREAK' &&
+          actor.state !== 'ARO_KUDOS_VISIT';
+        const desiredPose = pose.isSeated
+          ? pose.facing === 'NW'
+            ? 'seated-back'
+            : 'seated'
+          : pose.isMoving
+            ? carriesLaptop
+              ? 'walk'
+              : 'walk-handsfree'
+            : 'stand';
         const sprite = getCachedSpriteImage(actor.leader.nickname, skin, desiredPose);
         if (sprite && sprite.naturalHeight > 0) {
-          const spriteH = (pose.isSeated ? 40 : 45) * charScale * (isSelected ? 1.06 : 1.0);
+          const spriteH = (pose.isSeated ? 39 : 44) * charScale * (isSelected ? 1.06 : 1.0);
           const aspect = Math.min(1.15, Math.max(0.32, sprite.naturalWidth / sprite.naturalHeight));
           const spriteW = spriteH * aspect;
-          const sinkY = pose.isSeated ? 8.0 * charScale : 3.0 * charScale;
+          const sinkY = pose.isSeated ? 7.5 * charScale : 3.0 * charScale;
 
           ctx.save();
           ctx.translate(cx, cy + sinkY);
           ctx.scale(pose.facingLeft ? -1 : 1, 1);
-          ctx.imageSmoothingEnabled = false;
+          ctx.imageSmoothingEnabled = skin === 'clay-diorama';
           ctx.drawImage(sprite, -spriteW * 0.5, -spriteH, spriteW, spriteH);
           ctx.restore();
 
-          // Carry personal Stitch laptop when walking to boardroom/peer (hands-free during Espresso/Kudos)
-          const carriesLaptop =
-            pose.isMoving &&
-            actor.state !== 'ESPRESSO_BREAK' &&
-            actor.state !== 'ARO_KUDOS_VISIT';
-          if (carriesLaptop) {
-            const carryImg = getCachedLaptopImage(skin, 'carry');
-            if (carryImg && carryImg.naturalHeight > 0) {
-              const lw = 13 * charScale;
-              const lh = lw / (carryImg.naturalWidth / carryImg.naturalHeight);
+          // Hold a warm espresso cup when returning from the Pantry Lounge!
+          if (actor.state === 'ESPRESSO_BREAK' && actor.subPhase === 'RETURNING') {
+            const mugImg = getCachedImg(`/assets/dev-hq/props/${folder}/mug.webp?v=7`);
+            if (mugImg) {
+              const mw = 9.5 * charScale;
+              const mh = mw / (mugImg.naturalWidth / mugImg.naturalHeight);
               ctx.save();
-              ctx.translate(cx + (pose.facingLeft ? -6.5 : 6.5) * charScale, cy + sinkY - spriteH * 0.36);
-              ctx.rotate(pose.facingLeft ? -0.35 : 0.35);
-              ctx.imageSmoothingEnabled = false;
-              ctx.drawImage(carryImg, -lw * 0.5, -lh * 0.5, lw, lh);
+              ctx.imageSmoothingEnabled = skin === 'clay-diorama';
+              ctx.drawImage(
+                mugImg,
+                cx + (pose.facingLeft ? -8 : 3) * charScale,
+                cy + sinkY - spriteH * 0.48,
+                mw,
+                mh
+              );
               ctx.restore();
             }
           }
@@ -836,15 +967,15 @@ export function renderIsometricModularHqCanvas(
     item.draw();
   }
 
-  // 3. Espresso Machine Animated Steam & Live Weather / Sunlight Shafts Overlay
-  const espPos = stageUVToScreen(ESPRESSO_SHELL_UV, camera, vpW, vpH);
+  // 3. Espresso Machine Steam & 1:1 `/app` Live Weather / Yellow Dust / Sun Shafts Overlay
+  const espPos = stageUVToScreen(getEspressoUV(skin), camera, vpW, vpH);
   for (let i = 0; i < 3; i += 1) {
     const phase = (state.elapsedSec * 0.75 + i * 0.33) % 1;
-    const sx = espPos.sx + 6 * tf.scale + Math.sin(state.elapsedSec * 2.4 + i * 2) * 3 * tf.scale;
+    const sx = espPos.sx + 5 * tf.scale + Math.sin(state.elapsedSec * 2.4 + i * 2) * 3 * tf.scale;
     const sy = espPos.sy - 14 * tf.scale - phase * 18 * tf.scale;
-    ctx.fillStyle = `rgba(255,255,255,${((1 - phase) * 0.65).toFixed(2)})`;
+    ctx.fillStyle = `rgba(255,255,255,${((1 - phase) * 0.6).toFixed(2)})`;
     ctx.beginPath();
-    ctx.arc(sx, sy, (2.2 + phase * 2.4) * tf.scale, 0, Math.PI * 2);
+    ctx.arc(sx, sy, (2.1 + phase * 2.2) * tf.scale, 0, Math.PI * 2);
     ctx.fill();
   }
   drawOfficeWeatherAndLightingOverlay(ctx, activeWeather, tf, vpW, vpH, state.elapsedSec);
@@ -863,7 +994,7 @@ export function renderIsometricModularHqCanvas(
     if (!info) continue;
     const isSelected = actor.id === selectedActorId;
     const isActive = info.pose.isMoving || info.pose.isWorking;
-    const isDark = actor.id === 'exec-ceo' || isSelected;
+    const isDarkPill = actor.id === 'exec-ceo' || isSelected || noirAlpha > 0.5;
     const tagText = actor.leader.isExecutive
       ? `${actor.leader.nickname} (${actor.leader.officeOrWing})`
       : actor.leader.nickname;
@@ -876,20 +1007,26 @@ export function renderIsometricModularHqCanvas(
       { x: info.sx - tw * 0.5, y: info.sy - th - 4 * z, w: tw, h: th },
       placed
     );
-    ctx.fillStyle = isDark ? 'rgba(24,24,27,0.94)' : 'rgba(255,255,255,0.94)';
-    ctx.strokeStyle = isDark ? '#18181B' : isActive ? 'rgba(22,163,74,0.55)' : 'rgba(24,24,27,0.16)';
-    ctx.lineWidth = 1;
+    ctx.fillStyle = isDarkPill ? 'rgba(20,20,24,0.92)' : 'rgba(255,255,255,0.94)';
+    ctx.strokeStyle = isSelected
+      ? '#D6B889'
+      : isActive
+        ? 'rgba(74,222,128,0.60)'
+        : isDarkPill
+          ? 'rgba(245,245,247,0.18)'
+          : 'rgba(24,24,27,0.16)';
+    ctx.lineWidth = isSelected ? 1.4 : 1;
     ctx.beginPath();
     ctx.roundRect(rect.x, rect.y, rect.w, rect.h, 8.5 * z);
     ctx.fill();
     ctx.stroke();
 
-    ctx.fillStyle = isActive ? '#16A34A' : '#9CA3AF';
+    ctx.fillStyle = isActive ? '#4ADE80' : '#9CA3AF';
     ctx.beginPath();
     ctx.arc(rect.x + 8 * z, rect.y + rect.h * 0.5, 2.7 * z, 0, Math.PI * 2);
     ctx.fill();
 
-    ctx.fillStyle = isDark ? '#FFFFFF' : '#18181B';
+    ctx.fillStyle = isDarkPill ? '#F5F5F7' : '#18181B';
     ctx.textAlign = 'left';
     ctx.textBaseline = 'middle';
     ctx.fillText(tagText, rect.x + 14 * z, rect.y + rect.h * 0.5);
@@ -911,14 +1048,14 @@ export function renderIsometricModularHqCanvas(
       { x: Math.max(10, Math.min(vpW - bw - 10, info.sx - bw * 0.5)), y: Math.max(54, info.sy - 46 * z), w: bw, h: bh },
       placed
     );
-    ctx.fillStyle = '#FFFFFF';
-    ctx.strokeStyle = 'rgba(24,24,27,0.22)';
+    ctx.fillStyle = noirAlpha > 0.5 ? 'rgba(24,24,27,0.95)' : '#FFFFFF';
+    ctx.strokeStyle = noirAlpha > 0.5 ? 'rgba(214,184,137,0.45)' : 'rgba(24,24,27,0.22)';
     ctx.lineWidth = 1;
     ctx.beginPath();
     ctx.roundRect(rect.x, rect.y, rect.w, rect.h, 10 * z);
     ctx.fill();
     ctx.stroke();
-    ctx.fillStyle = '#18181B';
+    ctx.fillStyle = noirAlpha > 0.5 ? '#F5F5F7' : '#18181B';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
     ctx.fillText(text, rect.x + rect.w * 0.5, rect.y + rect.h * 0.5);

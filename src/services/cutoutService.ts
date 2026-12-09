@@ -25,6 +25,7 @@ export interface CutoutOptions {
   aiTimeoutMs?: number;
   inferredBackdropRgb?: readonly [number, number, number] | null;
   studioKeyHex?: string | null;
+  nativeAlpha?: boolean;
 }
 
 const DEFAULT_MAX_DIMENSION = 2048;
@@ -1829,6 +1830,11 @@ export function cutoutStudioBackdropToRgba(
   const bgMask = new Uint8Array(nPx);
 
   if (bgModel.alreadyTransparent) {
+    // Nano Banana 3 native RGBA transparent outputs carry genuine alpha channels with zero
+    // chroma-key studio backdrop — preserve edges & garments verbatim without chroma hole-purging.
+    if (options.nativeAlpha) {
+      return { modified: false, purgedHolePixels: 0 };
+    }
     // Outer perimeter is already transparent (e.g., cached V3/V4 slice or @imgly output),
     // but enclosed interior studio backdrop islands (#4D79B8, #94A3B8, #5E9C7E, #8E6F9E, #D8CFC4)
     // and chromatic 1px fringes (under shoes, between fingers) may still remain!
@@ -3078,25 +3084,52 @@ export async function removeModelBackgroundToPng(
   try {
     let origPixels: Uint8ClampedArray | null = null;
     let mattingOptions = options;
+    let alreadyNativeTransparent = false;
     if (canvas.width >= 16 && canvas.height >= 16) {
       try {
         origPixels = ctx.getImageData(0, 0, canvas.width, canvas.height).data;
-        if (!options.inferredBackdropRgb) {
-          const inferredBackdropRgb = inferOuterPerimeterBackdropRgb(
-            origPixels,
-            canvas.width,
-            canvas.height
-          );
-          if (inferredBackdropRgb) {
-            mattingOptions = { ...options, inferredBackdropRgb };
+        const cornersTransparent = areFourCornersTransparent(
+          origPixels,
+          canvas.width,
+          canvas.height,
+          CORNER_ALPHA_OPAQUE_THRESHOLD
+        );
+        const inferredBackdropRgb = options.inferredBackdropRgb
+          ? options.inferredBackdropRgb
+          : inferOuterPerimeterBackdropRgb(origPixels, canvas.width, canvas.height);
+
+        if (cornersTransparent) {
+          let opaqueSamples = 0;
+          const totalSamples = Math.max(1, Math.floor(origPixels.length / 16));
+          for (let i = 3; i < origPixels.length; i += 16) {
+            if (origPixels[i] > 32) opaqueSamples += 1;
           }
+          const opaqueRatio = opaqueSamples / totalSamples;
+          if (opaqueRatio >= 0.015 && opaqueRatio <= 0.96) {
+            if (options.nativeAlpha) {
+              // Nano Banana 3 native RGBA PNG: skip @imgly WASM & chroma-key matting completely!
+              return typeof imageSource === 'string' &&
+                (imageSource.startsWith('data:image/png') ||
+                  imageSource.startsWith('data:image/webp'))
+                ? imageSource
+                : canvas.toDataURL('image/png');
+            }
+            if (!inferredBackdropRgb) {
+              // Entire outer 4% border is already transparent — no need to run @imgly segmentation
+              alreadyNativeTransparent = true;
+            }
+          }
+        }
+
+        if (!options.inferredBackdropRgb && inferredBackdropRgb) {
+          mattingOptions = { ...options, inferredBackdropRgb };
         }
       } catch {
         // Ignore perimeter inference failures on tainted or unreadable canvases
       }
     }
 
-    if (!options.skipAiModel) {
+    if (!options.skipAiModel && !alreadyNativeTransparent) {
       const aiBlob = await tryImglySemanticCutout(
         canvas,
         options.aiTimeoutMs ?? DEFAULT_AI_TIMEOUT_MS
@@ -3203,6 +3236,10 @@ export async function ensureTransparentCutout(
         (imageSource.startsWith('data:image/png') || imageSource.startsWith('data:image/webp')) &&
         areFourCornersTransparent(d, w, h, CORNER_ALPHA_OPAQUE_THRESHOLD)
       ) {
+        // Nano Banana 3 native RGBA PNG already has crisp true transparency — preserve verbatim!
+        if (options.nativeAlpha) {
+          return imageSource;
+        }
         // Even when outer corners are already transparent, purge any trapped enclosed holes & edge spill!
         const holeSweep = applyV4HoleAwareMattingOnCanvas(canvas, options);
         if (holeSweep.modified) {

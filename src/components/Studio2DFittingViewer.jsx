@@ -488,7 +488,7 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
       const sign = stepSign >= 0 ? 1 : -1;
       const startAngle = viewAngleRef.current;
 
-      // Fast 0° Front-First mode: swiping the mannequin prompts Premium/CBT or triggers on-demand 360°
+      // Legacy single-angle cache fallback: swiping upgrades directly to full 8-angle 360° without paywall
       if (
         latestReadyTurnaroundCountRef.current <= 1 &&
         !latestIsDemoAccountRef.current &&
@@ -629,7 +629,7 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
     setAngularVelocityDegPerSec(0);
     const curScroll = angleScrollRef.current;
 
-    // Fast 0° Front-First mode: dragging away from 0° when only front is loaded prompts Premium/CBT or expands 360°
+    // Legacy single-angle cache fallback: dragging away from 0° upgrades directly to full 8-angle 360° without paywall
     if (
       Math.abs(curScroll) >= 24 &&
       latestReadyTurnaroundCountRef.current <= 1 &&
@@ -2478,9 +2478,7 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
             styleMode: liveSnap.styleMode,
             weather: liveSnap.weather,
             turnaroundSheet: synthStrategy.turnaroundSheet,
-            frontOnlyFastMode: synthStrategy.frontOnlyFastMode,
             turnaroundLayout: synthStrategy.turnaroundLayout,
-            allowFrontFallbackOnPremiumDenied: synthStrategy.allowFrontFallbackOnPremiumDenied,
             theme: liveSnap.resolvedTheme,
             legacyMode: liveSnap.rawLegacyMode,
             saggingFit: Boolean(liveSnap.saggingFit),
@@ -3278,7 +3276,6 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
             styleMode: liveSnap.styleMode,
             weather: liveSnap.weather,
             turnaroundSheet: true,
-            frontOnlyFastMode: false,
             turnaroundLayout: 'turnaround_4x2',
             theme: liveSnap.resolvedTheme,
             legacyMode: liveSnap.rawLegacyMode,
@@ -3336,7 +3333,6 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
         } else if (outcome.reason !== 'aborted') {
           const surfaceReasons = new Set([
             'daily_vton_quota_exceeded',
-            'premium_required_360',
             'vton_timeout',
             'backend_unavailable',
           ]);
@@ -3368,15 +3364,9 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
         setStatusToast({ reason: 'generating_360', ts: Date.now() });
         return;
       }
-      if (onRequestPremiumFeature) {
-        onRequestPremiumFeature('turnaround_360', () => {
-          void expand360TurnaroundNow(targetSignedDeg);
-        });
-        return;
-      }
       void expand360TurnaroundNow(targetSignedDeg);
     },
-    [expand360TurnaroundNow, onRequestPremiumFeature]
+    [expand360TurnaroundNow]
   );
 
   const handleOpenOriginalImage = useCallback(

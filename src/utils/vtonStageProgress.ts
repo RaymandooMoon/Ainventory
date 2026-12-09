@@ -66,7 +66,7 @@ export function computeVtonStageProgress(
   }
 
   if (input.aiLoading) {
-    const isDirect360 = Boolean(input.singleShot360);
+    const isDirect360 = input.singleShot360 !== false;
     const tauMs = isDirect360 ? 12000 : 9000;
     // Smooth asymptotic progress capped at 94% until the render resolves
     const pct = Math.round(clamp(10 + (1 - Math.exp(-elapsed / tauMs)) * 84, 10, 94));
