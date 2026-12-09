@@ -5,6 +5,7 @@
  * ========================================================================== */
 
 .site-a2ui-demo {
+  container-type: inline-size;
   display: flex;
   flex-direction: column;
   gap: 14px;
@@ -242,6 +243,12 @@
   word-break: keep-all;
 }
 
+.site-a2ui-live-surface-wrap .a2ui-checklist-row.is-checked .a2ui-checklist-label {
+  text-decoration: none;
+  color: var(--a2ui-ink);
+  font-weight: 620;
+}
+
 html[data-site-theme='light'] .site-a2ui-live-surface-wrap {
   --a2ui-skip-bg: #ecfdf5;
   --a2ui-skip-ink: #065f46;
@@ -294,21 +301,33 @@ html[data-site-theme='light'] .site-a2ui-live-surface-wrap {
 
 .site-a2ui-sync-btn {
   width: 100%;
+  min-width: 0;
+  max-width: 100%;
   min-height: 44px;
-  padding: 0 16px;
+  padding: 8px 14px;
   border-radius: var(--r-pill, 9999px);
   border: none;
   background: var(--ctrl-active-bg);
   color: var(--ctrl-active-fg);
   font-size: 0.82rem;
   font-weight: 680;
+  line-height: 1.25;
   letter-spacing: -0.01em;
+  text-align: center;
+  white-space: normal;
+  word-break: keep-all;
+  box-sizing: border-box;
   display: inline-flex;
   align-items: center;
   justify-content: center;
   gap: 8px;
   cursor: pointer;
   transition: transform 0.14s ease, opacity 0.16s ease;
+}
+
+.site-a2ui-sync-btn svg,
+.site-a2ui-schema-trigger svg {
+  flex-shrink: 0;
 }
 
 .site-a2ui-sync-btn:hover {
@@ -341,6 +360,7 @@ html[data-site-theme='light'] .site-a2ui-live-surface-wrap {
   color: var(--ink-secondary);
   font-size: 0.76rem;
   font-weight: 620;
+  text-align: left;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -367,3 +387,50 @@ html[data-site-theme='light'] .site-a2ui-live-surface-wrap {
   white-space: pre;
   font-variant-numeric: tabular-nums;
 }
+
+/* Narrow split-drawer container refinement (collapsed 200px mobile drawer)
+ * Preserves full 3-column desktop (471px) and expanded mobile drawer (372px) layouts. */
+@container (max-width: 240px) {
+  .site-a2ui-showcase-card {
+    padding: 10px;
+    gap: 10px;
+  }
+
+  .site-a2ui-live-surface-wrap .a2ui-card {
+    padding: 10px;
+  }
+
+  .site-a2ui-thumb-strip {
+    gap: 5px;
+  }
+
+  .site-a2ui-thumb-cell {
+    padding: 4px;
+    border-radius: 10px;
+  }
+
+  .site-a2ui-stat-bar {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 6px;
+    padding: 8px 10px;
+  }
+
+  .site-a2ui-stat-cell {
+    flex-direction: row;
+    align-items: center;
+    justify-content: space-between;
+    text-align: left;
+    gap: 8px;
+  }
+
+  .site-a2ui-stat-label,
+  .site-a2ui-stat-val {
+    white-space: nowrap;
+  }
+
+  .site-a2ui-sync-btn {
+    font-size: 0.76rem;
+    padding: 8px 10px;
+  }
+}
+

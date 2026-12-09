@@ -400,9 +400,9 @@
     width: auto;
     min-width: max-content;
     min-height: 40px;
-    padding: 0 10px;
-    font-size: 0.72rem;
-    letter-spacing: -0.015em;
+    padding: 0 8px;
+    font-size: 0.7rem;
+    letter-spacing: -0.02em;
   }
 
   .hud-metrics-mode-rail .hud-tier-index-btn {
