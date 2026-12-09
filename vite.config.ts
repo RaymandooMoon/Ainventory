@@ -33,17 +33,21 @@ function ainventoryBackendPlugin(): Plugin {
   const createBackendApp = async () => {
     const [
       { default: express },
-      { createApiRouter },
+      { createApiRouter, checkDistributedRateLimit },
       { createVtonRouter },
-      { UPLOADS_DIR },
+      dbMod,
       { createJsonGzipMiddleware },
+      { mountMcpAndOAuthRoutes, resolveValidatedMcpOrigin },
     ] = await Promise.all([
       import('express'),
       import('./server/api.js'),
       import('./server/vtonRouter.js'),
       import('./server/db.js'),
       import('./server/httpCompression.js'),
+      import('./server/mcpRemoteServer.js'),
     ]);
+    const db = dbMod.default;
+    const { UPLOADS_DIR, storage } = dbMod;
     const app = express();
     app.disable('x-powered-by');
     app.use('/api', createJsonGzipMiddleware());
@@ -53,7 +57,92 @@ function ainventoryBackendPlugin(): Plugin {
     });
     app.use('/api/vton', createVtonRouter());
     app.use('/api', createApiRouter());
+
+    // Wave 4 Track 4A: Local dev/preview parity for Remote MCP (/mcp, /oauth, /.well-known/oauth-*)
+    app.use(
+      [
+        '/mcp',
+        '/oauth',
+        '/.well-known/oauth-protected-resource',
+        '/.well-known/oauth-authorization-server',
+      ],
+      (req, res, next) => {
+        res.setHeader('X-Content-Type-Options', 'nosniff');
+        res.setHeader('Referrer-Policy', 'no-referrer');
+        res.setHeader('Access-Control-Allow-Origin', '*');
+        res.setHeader('Access-Control-Allow-Methods', 'GET, POST, DELETE, OPTIONS');
+        res.setHeader(
+          'Access-Control-Allow-Headers',
+          'Authorization, Content-Type, Accept, MCP-Protocol-Version, Mcp-Session-Id'
+        );
+        res.setHeader(
+          'Access-Control-Expose-Headers',
+          'WWW-Authenticate, MCP-Protocol-Version, Mcp-Session-Id'
+        );
+        if (req.method === 'OPTIONS') {
+          res.status(204).end();
+          return;
+        }
+        next();
+      }
+    );
+    app.use(['/mcp', '/oauth'], express.json({ limit: '512kb' }));
+    app.use(['/mcp', '/oauth'], express.urlencoded({ extended: false, limit: '128kb' }));
+    mountMcpAndOAuthRoutes(app, {
+      db,
+      storage,
+      resolveOrigin: (req) => resolveValidatedMcpOrigin(req, { fallbackOrigin: 'http://localhost:3000' }),
+      checkRateLimit: checkDistributedRateLimit,
+    });
+
     app.use('/uploads', express.static(UPLOADS_DIR, { maxAge: '1h' }));
+
+    // Sanitized JSON error handler (prevents Express dev HTML stack-trace leakage on /mcp, /oauth, /api)
+    app.use(
+      (
+        err: { status?: number; statusCode?: number; type?: string; message?: string },
+        req: { path?: string },
+        res: { status: (code: number) => { json: (body: unknown) => void } },
+        _next: unknown
+      ) => {
+        const status = Number(err?.status || err?.statusCode) || 500;
+        const reqPath = String(req?.path || '');
+        if (reqPath === '/mcp' || reqPath.startsWith('/mcp/')) {
+          if (status === 400 && err?.type === 'entity.parse.failed') {
+            res.status(400).json({
+              jsonrpc: '2.0',
+              id: null,
+              error: { code: -32700, message: 'Parse error: malformed JSON body' },
+            });
+            return;
+          }
+          if (status === 413) {
+            res.status(413).json({
+              jsonrpc: '2.0',
+              id: null,
+              error: { code: -32600, message: 'Payload too large' },
+            });
+            return;
+          }
+          res.status(status >= 400 && status < 600 ? status : 500).json({
+            jsonrpc: '2.0',
+            id: null,
+            error: { code: -32603, message: status >= 400 && status < 500 ? 'Invalid request' : 'Internal error' },
+          });
+          return;
+        }
+        if (reqPath.startsWith('/oauth')) {
+          res.status(status >= 400 && status < 600 ? status : 500).json({
+            error: status >= 500 ? 'server_error' : 'invalid_request',
+          });
+          return;
+        }
+        res.status(status >= 400 && status < 600 ? status : 500).json({
+          error: status >= 500 ? 'Internal server error' : 'Invalid request',
+        });
+      }
+    );
+
     return app;
   };
 
@@ -63,8 +152,16 @@ function ainventoryBackendPlugin(): Plugin {
       console.error('[ainventory-backend] Failed to initialize API router:', err);
     });
     server.middlewares.use((req, res, next) => {
-      const url = req.url || '';
-      if (!url.startsWith('/api') && !url.startsWith('/uploads')) {
+      const rawUrl = req.url || '';
+      const pathname = rawUrl.split('?')[0];
+      const isBackendPath =
+        pathname.startsWith('/api') ||
+        pathname.startsWith('/uploads') ||
+        pathname === '/mcp' ||
+        pathname.startsWith('/oauth/') ||
+        pathname === '/.well-known/oauth-protected-resource' ||
+        pathname === '/.well-known/oauth-authorization-server';
+      if (!isBackendPath) {
         next();
         return;
       }

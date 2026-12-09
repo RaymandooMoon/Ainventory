@@ -1,0 +1,411 @@
+<!DOCTYPE html>
+
+<html lang="ko"><head>
+<meta charset="utf-8"/>
+<meta content="width=device-width, initial-scale=1.0" name="viewport"/>
+<title>iNVTRY — 02 Architecture</title>
+<script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+<link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&amp;display=swap" rel="stylesheet"/>
+<link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&amp;display=swap" rel="stylesheet"/>
+<script id="tailwind-config">
+    tailwind.config = {
+      darkMode: "class",
+      theme: {
+        extend: {
+          "colors": {
+            "on-tertiary-fixed-variant": "#4c4544",
+            "on-secondary-fixed-variant": "#464649",
+            "dark-surface": "#161618",
+            "surface-container": "#f1edec",
+            "atelier-sand": "#D8C3A5",
+            "atelier-packshot": "#F7F7F5",
+            "primary": "#030304",
+            "on-error": "#ffffff",
+            "canvas": "#FAFBFD",
+            "surface-variant": "#e5e2e1",
+            "error-container": "#ffdad6",
+            "outline": "#77767b",
+            "success-surface": "#ECFDF5",
+            "muted": "#6E6E73",
+            "secondary-container": "#e1dfe2",
+            "primary-fixed": "#e4e2e4",
+            "tertiary-fixed": "#ebe0de",
+            "inverse-surface": "#313030",
+            "surface-tint": "#5f5e60",
+            "atelier-ink-light": "#1D1C1A",
+            "surface-container-highest": "#e5e2e1",
+            "on-tertiary-container": "#8c8382",
+            "dark-elevated": "#1C1C1F",
+            "dark-canvas": "#000000",
+            "secondary-fixed": "#e4e2e5",
+            "on-surface-variant": "#46464a",
+            "success": "#065F46",
+            "info-surface": "#EFF6FF",
+            "on-surface": "#1c1b1b",
+            "atelier-obsidian": "#141413",
+            "danger": "#B91C1C",
+            "surface-container-high": "#ebe7e7",
+            "surface-bright": "#fdf8f8",
+            "on-secondary-fixed": "#1b1b1e",
+            "background": "#fdf8f8",
+            "secondary": "#5e5e61",
+            "dark-ink": "#F5F5F7",
+            "surface-tertiary": "#E8E8ED",
+            "secondary-fixed-dim": "#c7c6c9",
+            "on-tertiary-fixed": "#1f1a19",
+            "inverse-primary": "#c8c6c8",
+            "on-primary-fixed-variant": "#474649",
+            "on-tertiary": "#ffffff",
+            "info": "#1D4ED8",
+            "tertiary-fixed-dim": "#cec4c2",
+            "surface-container-low": "#f7f3f2",
+            "outline-variant": "#c7c6ca",
+            "inverse-on-surface": "#f4f0ef",
+            "danger-surface": "#FEF2F2",
+            "primary-fixed-dim": "#c8c6c8",
+            "on-secondary": "#ffffff",
+            "on-error-container": "#93000a",
+            "on-primary": "#ffffff",
+            "dark-muted": "#AEAEB2",
+            "on-primary-fixed": "#1b1b1d",
+            "on-primary-container": "#868587",
+            "surface-container-lowest": "#ffffff",
+            "tertiary": "#040302",
+            "error": "#ba1a1a",
+            "tertiary-container": "#211c1b",
+            "primary-container": "#1d1d1f",
+            "on-secondary-container": "#626265",
+            "atelier-cyclorama": "#F4F0E8",
+            "surface": "#F5F5F7",
+            "surface-dim": "#ddd9d9",
+            "on-background": "#1c1b1b"
+          },
+          "borderRadius": {
+            "DEFAULT": "0.25rem",
+            "lg": "0.5rem",
+            "xl": "0.75rem",
+            "full": "9999px"
+          },
+          "spacing": {
+            "margin": "24px",
+            "2xl": "40px",
+            "space-lg": "24px",
+            "space-md": "16px",
+            "touch": "48px",
+            "space-2xl": "40px",
+            "xl": "32px",
+            "space-sm": "8px",
+            "xs": "4px",
+            "md": "16px",
+            "gutter": "16px",
+            "lg": "24px",
+            "space-xs": "4px",
+            "sm": "8px",
+            "space-xl": "32px"
+          },
+          "fontFamily": {
+            "hero": [
+              "\"-apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Pretendard Variable', 'Pretendard', system-ui, sans-serif\""
+            ],
+            "kicker-caps": [
+              "\"-apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Pretendard Variable', 'Pretendard', system-ui, sans-serif\""
+            ],
+            "mono-metric": [
+              "\"'JetBrains Mono', 'SFMono-Regular', Menlo, Consolas, ui-monospace, monospace\""
+            ],
+            "headline": [
+              "\"-apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Pretendard Variable', 'Pretendard', system-ui, sans-serif\""
+            ],
+            "label-md": [
+              "\"-apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Pretendard Variable', 'Pretendard', system-ui, sans-serif\""
+            ],
+            "body-md": [
+              "\"-apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Pretendard Variable', 'Pretendard', system-ui, sans-serif\""
+            ],
+            "screen-title": [
+              "\"-apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Pretendard Variable', 'Pretendard', system-ui, sans-serif\""
+            ],
+            "caption": [
+              "\"-apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Pretendard Variable', 'Pretendard', system-ui, sans-serif\""
+            ]
+          },
+          "fontSize": {
+            "hero": [
+              "2.25rem",
+              {
+                "lineHeight": "1.08",
+                "letterSpacing": "-0.034em",
+                "fontWeight": "750"
+              }
+            ],
+            "kicker-caps": [
+              "0.6875rem",
+              {
+                "lineHeight": "1.2",
+                "letterSpacing": "0.085em",
+                "fontWeight": "700"
+              }
+            ],
+            "mono-metric": [
+              "0.8125rem",
+              {
+                "lineHeight": "1.3",
+                "letterSpacing": "0em",
+                "fontWeight": "600"
+              }
+            ],
+            "headline": [
+              "1.125rem",
+              {
+                "lineHeight": "1.24",
+                "letterSpacing": "-0.022em",
+                "fontWeight": "680"
+              }
+            ],
+            "label-md": [
+              "0.8125rem",
+              {
+                "lineHeight": "1.4",
+                "letterSpacing": "-0.01em",
+                "fontWeight": "640"
+              }
+            ],
+            "body-md": [
+              "0.9375rem",
+              {
+                "lineHeight": "1.48",
+                "letterSpacing": "-0.014em",
+                "fontWeight": "500"
+              }
+            ],
+            "screen-title": [
+              "1.75rem",
+              {
+                "lineHeight": "1.12",
+                "letterSpacing": "-0.032em",
+                "fontWeight": "740"
+              }
+            ],
+            "caption": [
+              "0.78rem",
+              {
+                "lineHeight": "1.42",
+                "letterSpacing": "-0.008em",
+                "fontWeight": "540"
+              }
+            ]
+          }
+        },
+      },
+    }
+  </script>
+<style>
+    .tabular-nums {
+      font-variant-numeric: tabular-nums;
+    }
+  </style>
+</head>
+<body class="bg-canvas text-on-surface antialiased selection:bg-primary selection:text-on-primary min-h-screen overflow-x-hidden">
+<!-- Top Navigation Bar -->
+<header class="fixed top-0 left-0 right-0 z-50 bg-surface/80 dark:bg-dark-surface/80 backdrop-blur-md shadow-sm dark:shadow-none">
+<div class="flex justify-between items-center px-lg max-w-7xl mx-auto h-16">
+<!-- Left: Minimalist brand wordmark -->
+<a class="text-headline font-headline font-bold tracking-tight text-on-surface dark:text-dark-ink" href="#">iNVTRY</a>
+<!-- Center: Numbered stage tabs -->
+<nav class="hidden md:flex items-center gap-xl">
+<a class="text-label-md font-label-md text-on-surface-variant dark:text-dark-muted pb-1 hover:text-on-surface dark:hover:text-dark-ink transition-colors duration-200" href="#">01 Studio</a>
+<a class="text-label-md font-label-md text-primary dark:text-dark-ink font-semibold border-b-2 border-primary dark:border-dark-ink pb-1 hover:text-on-surface dark:hover:text-dark-ink transition-colors duration-200" href="#">02 Architecture</a>
+<a class="text-label-md font-label-md text-on-surface-variant dark:text-dark-muted pb-1 hover:text-on-surface dark:hover:text-dark-ink transition-colors duration-200" href="#">03 Core</a>
+<a class="text-label-md font-label-md text-on-surface-variant dark:text-dark-muted pb-1 hover:text-on-surface dark:hover:text-dark-ink transition-colors duration-200" href="#">04 About</a>
+</nav>
+<!-- Right: Compact language toggle & theme toggle pills -->
+<div class="flex items-center gap-sm">
+<button class="flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-surface-container-low text-on-surface-variant hover:text-on-surface transition-colors duration-200 active:scale-95" id="lang-toggle" type="button">
+<span class="material-symbols-outlined text-base">language</span>
+<span class="text-caption font-caption font-semibold">KO / EN</span>
+</button>
+<button aria-label="Toggle theme" class="flex items-center justify-center w-9 h-9 rounded-full bg-surface-container-low text-on-surface-variant hover:text-on-surface transition-colors duration-200 active:scale-95" id="theme-toggle" type="button">
+<span class="material-symbols-outlined text-base">dark_mode</span>
+</button>
+</div>
+</div>
+</header>
+<!-- Main Split-Stage Layout (58% Left / 42% Right) -->
+<main class="pt-20 pb-24 px-lg max-w-7xl mx-auto">
+<div class="flex flex-col lg:flex-row gap-lg items-stretch min-h-[calc(100vh-11rem)]">
+<!-- Left 3D Stage Canvas (58% width) -->
+<section class="w-full lg:w-[58%] bg-atelier-obsidian rounded-xl overflow-hidden relative flex items-center justify-center min-h-[540px] shadow-lg">
+<!-- 7-tier translucent frosted glass architectural stack image -->
+<img alt="7-tier translucent frosted glass architectural stack with luminous orb beside 04 iNVTRY Core" class="w-full h-full object-cover object-center" src="https://lh3.googleusercontent.com/aida/ALJJyrB-9hkdXReoaXc0IOUapV5NTIc5gyVfyLYUT74ktTGeNl6BazrfVAyO3QyO5DJ5kTLlXvEwUaVP3B4R-w6mq-Am3iMEaKgNzTNsxZpC1Ev_YWtRBrjxyRE-SMD1f118i2w0tXgvUQvgm6XcEOuF5z9AMDgc_aVQ8DivvM2ZQ9cs6-14MHffdeDLtHE1cJ2zLXOOX4YEKe8PuBz7RaCz4MjOcpkY2m_7iHvqVXOlPydk"/>
+<!-- Top-right badge -->
+<div class="absolute top-5 right-5 flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-dark-elevated/80 backdrop-blur-md text-dark-ink shadow-md">
+<span class="w-2 h-2 rounded-full bg-atelier-sand animate-pulse"></span>
+<span class="text-caption font-caption tracking-tight">Zero-Cost Live Sync</span>
+</div>
+<!-- Bottom-left compact floating tier legend -->
+<div class="absolute bottom-5 left-5 px-4 py-2 rounded-full bg-dark-elevated/80 backdrop-blur-md text-dark-ink shadow-md flex items-center gap-2.5">
+<span class="material-symbols-outlined text-sm text-atelier-sand" style="font-variation-settings: 'FILL' 1;">layers</span>
+<span class="text-caption font-caption text-dark-ink">04 iNVTRY Core (Active) · 01–07 Deterministic Mesh</span>
+</div>
+</section>
+<!-- Right Floating Glass HUD Panel (42% width) — Variant A Protocol Inspector & Prompt Console -->
+<aside class="w-full lg:w-[42%] bg-surface-container-lowest/90 backdrop-blur-xl rounded-xl p-lg shadow-sm flex flex-col justify-between gap-md">
+<div class="flex flex-col gap-md">
+<!-- Subtab Navigation Strip -->
+<div class="flex items-center gap-1.5 overflow-x-auto pb-1">
+<button class="subtab-btn px-3 py-1.5 rounded-full text-caption font-caption text-on-surface-variant hover:text-on-surface hover:bg-surface-container-low transition-colors duration-200 whitespace-nowrap" type="button">Blueprint</button>
+<button class="subtab-btn px-3 py-1.5 rounded-full text-caption font-caption text-on-surface-variant hover:text-on-surface hover:bg-surface-container-low transition-colors duration-200 whitespace-nowrap" type="button">Google API</button>
+<button class="subtab-btn px-3 py-1.5 rounded-full text-caption font-caption text-on-surface-variant hover:text-on-surface hover:bg-surface-container-low transition-colors duration-200 whitespace-nowrap" type="button">Metrics</button>
+<button class="subtab-btn px-3 py-1.5 rounded-full text-caption font-caption text-on-surface-variant hover:text-on-surface hover:bg-surface-container-low transition-colors duration-200 whitespace-nowrap" type="button">Privacy</button>
+<button class="subtab-btn px-3 py-1.5 rounded-full text-caption font-caption bg-primary text-on-primary font-semibold whitespace-nowrap" type="button">Live Demo</button>
+</div>
+<!-- Scenario Prompt Selector -->
+<div class="flex items-center gap-2 flex-wrap">
+<button class="scenario-chip px-3.5 py-1.5 rounded-full text-label-md font-label-md bg-primary text-on-primary transition-all duration-200 active:scale-95" data-scenario="rain" type="button">우천 출근 코디</button>
+<button class="scenario-chip px-3.5 py-1.5 rounded-full text-label-md font-label-md bg-surface-container-low text-on-surface-variant hover:text-on-surface transition-all duration-200 active:scale-95" data-scenario="duplicate" type="button">매장 중복 판독</button>
+<button class="scenario-chip px-3.5 py-1.5 rounded-full text-label-md font-label-md bg-surface-container-low text-on-surface-variant hover:text-on-surface transition-all duration-200 active:scale-95" data-scenario="mcp" type="button">원격 MCP 연동</button>
+</div>
+<!-- 3-Column Tabular Telemetry Strip -->
+<div class="grid grid-cols-3 gap-sm bg-surface-container-low rounded-xl p-3 tabular-nums">
+<div class="flex flex-col">
+<span class="text-caption font-caption text-muted">추가 AI 비용</span>
+<span class="text-mono-metric font-mono-metric text-on-surface mt-0.5">₩0</span>
+</div>
+<div class="flex flex-col">
+<span class="text-caption font-caption text-muted">응답 속도</span>
+<span class="text-mono-metric font-mono-metric text-on-surface mt-0.5">0ms</span>
+</div>
+<div class="flex flex-col">
+<span class="text-caption font-caption text-muted">허용 카탈로그</span>
+<span class="text-mono-metric font-mono-metric text-on-surface mt-0.5">14종</span>
+</div>
+</div>
+<!-- Live Interactive Surface Preview Card -->
+<div class="bg-surface-container-low/70 rounded-xl p-md flex flex-col gap-md">
+<div class="flex items-center justify-between gap-2">
+<h2 class="text-headline font-headline text-on-surface" id="preview-title">비 오는 출근길 · 방수 밸런스 룩</h2>
+<span class="px-2.5 py-0.5 rounded-full bg-success-surface text-success text-caption font-caption font-semibold shrink-0">Deterministic</span>
+</div>
+<!-- 3-Card Horizontal Garment Thumbnail Strip -->
+<div class="grid grid-cols-3 gap-sm">
+<!-- Card 1: Charcoal Coat -->
+<div class="bg-atelier-packshot rounded-xl p-2 flex flex-col gap-2">
+<div class="aspect-square rounded-lg overflow-hidden bg-surface-container-lowest">
+<img class="w-full h-full object-cover" data-alt="Minimalist studio packshot of a tailored charcoal wool overcoat on a clean warm off-white atelier background. Soft diffused overhead gallery lighting highlights the fine matte wool texture and structured lapels. Apple HIG monochrome editorial aesthetic with subtle ambient shadow." src="https://lh3.googleusercontent.com/aida-public/AB6AXuBRUK04QS1pFae9vQ9vm0xSdWFzQ4lzNRotm1og6_j4mKjZgIZnYlCgxfzIo5HqQbSAVJCFVuDCC7ZxgqUkbjDXI_8IghoCeSgwhvVlEtfMPOivHlnr56Z_g-oy39oRkeEqC3dW_Aw7z63jW-SUI2LE2C7jI46ZUZZRgYBw8RJeZ0moQqnRsm7P18zf8b4rq3gaxq1nGvzn3WtsmTByK49Ab0QScNpD3eSehrvD95Dscp6P3GLCven2c5qeXn-ofAE"/>
+</div>
+<div class="px-0.5">
+<p class="text-caption font-caption text-on-surface font-semibold leading-tight">차콜 울 코트</p>
+<p class="text-caption font-caption text-muted tabular-nums">12회 착용</p>
+</div>
+</div>
+<!-- Card 2: Wool Slacks -->
+<div class="bg-atelier-packshot rounded-xl p-2 flex flex-col gap-2">
+<div class="aspect-square rounded-lg overflow-hidden bg-surface-container-lowest">
+<img class="w-full h-full object-cover" data-alt="Minimalist studio packshot of pleated dark slate wool trousers neatly arranged on a clean warm off-white atelier surface. Crisp natural studio lighting emphasizes the tailored crease and refined drape. Monochrome luxury digital wardrobe aesthetic." src="https://lh3.googleusercontent.com/aida-public/AB6AXuB7dHiwKHY2h1aS_AvxrRT2iv2kiqcY5GLq4La10RSSYwusAn8e2QUN1sH8C3Jwi5va2JGzrzb3pfZaA7DOk5y2F45ri4ZkJjyBIVqBIprENrEf-uCL75Lre_EUfkI2AReNB1laRf8cb6IOoeGZFw7r1trY5kccsD4trpzwOvma94ObZCHQYNmEnlSkatDaqjkIJLfuGxTYGA3RALxKccvFxjIcv7AHBMIg2Be-kHBy9OjtbC5dXXBIRSaSDLBr35Y"/>
+</div>
+<div class="px-0.5">
+<p class="text-caption font-caption text-on-surface font-semibold leading-tight">울 슬랙스</p>
+<p class="text-caption font-caption text-muted tabular-nums">19회 착용</p>
+</div>
+</div>
+<!-- Card 3: Waterproof Loafer -->
+<div class="bg-atelier-packshot rounded-xl p-2 flex flex-col gap-2">
+<div class="aspect-square rounded-lg overflow-hidden bg-surface-container-lowest">
+<img class="w-full h-full object-cover" data-alt="Minimalist studio packshot of a sleek black waterproof leather penny loafer photographed in three-quarter profile on a warm off-white atelier background. Soft studio lighting accentuates the matte water-repellent finish and lugged rubber sole. High-end monochrome editorial style." src="https://lh3.googleusercontent.com/aida-public/AB6AXuDKGoD7fAfwzGYiQRXJ3sKLRvojPdNsGjqPEOZnnIL1_F3RDb6z7QdIF8AEg4Sg1NzArZO9IsRUIiCBHxi8d45AkDoRSANSG-7xYwljjaQlYCh0WwCcsbD-QaWREuknFH4HvjQWKwv99F5fZlgX6zn4iNe5LXX5-m9hiI5sjhhybxziQk2pw-W_1hVyf-uRESaW6Bru-188iF47bNPSv8FuTHSw-6zY8_bM-7zfZYPlK65qdp_ZioMPKMF3OmvDJgI"/>
+</div>
+<div class="px-0.5">
+<p class="text-caption font-caption text-on-surface font-semibold leading-tight">방수 로퍼</p>
+<p class="text-caption font-caption text-muted tabular-nums">8회 착용</p>
+</div>
+</div>
+</div>
+<!-- Two Action Pills -->
+<div class="flex items-center gap-sm pt-1">
+<button class="flex-1 h-10 px-4 rounded-full bg-primary text-on-primary text-label-md font-label-md hover:opacity-90 transition-all duration-200 active:scale-95" id="sync-stage-btn" type="button">3D 무대 반영</button>
+<button class="flex-1 h-10 px-4 rounded-full bg-surface-container-lowest text-on-surface text-label-md font-label-md hover:bg-surface-container transition-all duration-200 active:scale-95" id="alt-combo-btn" type="button">다른 조합 보기</button>
+</div>
+</div>
+</div>
+<!-- Collapsible Protocol Wire Inspector Drawer -->
+<div class="bg-atelier-obsidian rounded-xl overflow-hidden text-dark-ink">
+<button class="w-full px-4 py-3 flex items-center justify-between text-left hover:bg-dark-elevated/60 transition-colors duration-200" id="json-drawer-toggle" type="button">
+<div class="flex items-center gap-2">
+<span class="material-symbols-outlined text-base text-dark-muted">code</span>
+<span class="text-label-md font-label-md text-dark-ink">선언형 JSON 페이로드 보기</span>
+</div>
+<div class="flex items-center gap-2">
+<span class="px-2.5 py-0.5 rounded-full bg-dark-elevated text-atelier-sand text-caption font-caption">04 iNVTRY Core 연동</span>
+<span class="material-symbols-outlined text-base text-dark-muted transition-transform duration-200 rotate-180" id="drawer-chevron">expand_more</span>
+</div>
+</button>
+<div class="px-4 pb-4 pt-1" id="json-drawer-body">
+<pre class="text-mono-metric font-mono-metric text-dark-muted overflow-x-auto leading-relaxed"><code>{
+  "surfaceId": "outfit-rain-commute-01",
+  "catalogId": "invtry-core-v2.4",
+  "garmentId": ["coat_charcoal_04", "slacks_wool_11", "loafer_wp_02"],
+  "llmCostKrw": 0
+}</code></pre>
+</div>
+</div>
+</aside>
+</div>
+</main>
+<!-- Bottom Persistent Control Bar -->
+<nav aria-label="Stage navigation" class="fixed bottom-6 left-1/2 -translate-x-1/2 z-50 flex items-center justify-between gap-md px-md py-sm w-auto max-w-2xl bg-surface-container/75 dark:bg-dark-elevated/75 backdrop-blur-xl rounded-full shadow-lg dark:shadow-none">
+<div class="flex items-center gap-1">
+<a class="text-label-md font-label-md text-on-surface-variant dark:text-dark-muted px-3 py-1 hover:text-on-surface dark:hover:text-dark-ink transition-colors duration-200" href="#">01</a>
+<a class="text-label-md font-label-md bg-primary text-on-primary dark:bg-dark-ink dark:text-dark-canvas rounded-full px-3 py-1" href="#">02</a>
+<a class="text-label-md font-label-md text-on-surface-variant dark:text-dark-muted px-3 py-1 hover:text-on-surface dark:hover:text-dark-ink transition-colors duration-200" href="#">03</a>
+<a class="text-label-md font-label-md text-on-surface-variant dark:text-dark-muted px-3 py-1 hover:text-on-surface dark:hover:text-dark-ink transition-colors duration-200" href="#">04</a>
+</div>
+<a class="px-4 py-1.5 rounded-full bg-primary text-on-primary dark:bg-dark-ink dark:text-dark-canvas text-label-md font-label-md hover:opacity-90 transition-all duration-200 active:scale-95 whitespace-nowrap" href="#">앱 바로 열기</a>
+</nav>
+<script>
+    // Collapsible JSON Inspector Drawer
+    const drawerToggle = document.getElementById('json-drawer-toggle');
+    const drawerBody = document.getElementById('json-drawer-body');
+    const drawerChevron = document.getElementById('drawer-chevron');
+
+    drawerToggle.addEventListener('click', () => {
+      const isHidden = drawerBody.classList.toggle('hidden');
+      drawerChevron.classList.toggle('rotate-180', !isHidden);
+    });
+
+    // Scenario Prompt Selector
+    const scenarioChips = document.querySelectorAll('.scenario-chip');
+    const previewTitle = document.getElementById('preview-title');
+    const scenarioTitles = {
+      rain: '비 오는 출근길 · 방수 밸런스 룩',
+      duplicate: '매장 중복 판독 · 99.4% 실루엣 매칭',
+      mcp: '원격 MCP 연동 · 실시간 컨텍스트 동기화'
+    };
+
+    scenarioChips.forEach(chip => {
+      chip.addEventListener('click', () => {
+        scenarioChips.forEach(c => {
+          c.classList.remove('bg-primary', 'text-on-primary');
+          c.classList.add('bg-surface-container-low', 'text-on-surface-variant');
+        });
+        chip.classList.remove('bg-surface-container-low', 'text-on-surface-variant');
+        chip.classList.add('bg-primary', 'text-on-primary');
+        const key = chip.getAttribute('data-scenario');
+        if (scenarioTitles[key]) {
+          previewTitle.textContent = scenarioTitles[key];
+        }
+      });
+    });
+
+    // Subtab Navigation Strip
+    const subtabBtns = document.querySelectorAll('.subtab-btn');
+    subtabBtns.forEach(btn => {
+      btn.addEventListener('click', () => {
+        subtabBtns.forEach(b => {
+          b.classList.remove('bg-primary', 'text-on-primary', 'font-semibold');
+          b.classList.add('text-on-surface-variant');
+        });
+        btn.classList.remove('text-on-surface-variant');
+        btn.classList.add('bg-primary', 'text-on-primary', 'font-semibold');
+      });
+    });
+  </script>
+</body></html>

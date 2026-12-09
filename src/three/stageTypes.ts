@@ -9,7 +9,7 @@ export interface StageInteractionState {
   studioPose: 'stand' | 'walk' | 'rain';
   studioModelMode: 'dressform' | 'mannequin';
   studioAngleRad: number;
-  architectureSubtab: 'blueprint' | 'maps' | 'metrics' | 'privacy';
+  architectureSubtab: 'blueprint' | 'maps' | 'metrics' | 'privacy' | 'live-demo';
   architectureMetricsMode: 'kpi' | 'stack';
   architectureTier: number; // 0..6 (01 Client -> 07 Governance)
   architectureMode: 'mvp' | 'prod';

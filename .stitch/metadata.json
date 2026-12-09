@@ -4,7 +4,7 @@
   "title": "A inventory UI rev",
   "visibility": "PRIVATE",
   "createTime": "2026-11-16T15:16:01.899610Z",
-  "updateTime": "2026-12-09T02:37:21.000Z",
+  "updateTime": "2026-12-09T06:45:00.365Z",
   "projectType": "TEXT_TO_UI_PRO",
   "origin": "WEB",
   "deviceType": "DESKTOP",
@@ -239,7 +239,7 @@
     }
   ],
   "lastSyncTime": "2026-12-09T02:37:21.000Z",
-  "screenCount": 71,
+  "screenCount": 73,
   "screens": {
     "site-hero-variant-a": {
       "id": "576bdec0e56c4f099df84debd60440c4",
@@ -1449,6 +1449,48 @@
         "png": ".stitch/designs/a2ui-wave3-decision-variant-b.png"
       },
       "syncedAt": "2026-12-09T02:37:21.000Z"
+    },
+    "a2ui-wave4-site-arch-variant-a": {
+      "id": "5796d4d11773420986700d9226448cc7",
+      "sourceScreen": "projects/11505180160165595336/screens/5796d4d11773420986700d9226448cc7",
+      "variantLabel": "Wave 4 Official Site 02 Architecture A2UI Live Demo — Variant A (Interactive Protocol Inspector & Prompt Console)",
+      "title": "iNVTRY — Architecture Showcase & Deterministic Live Demo (Desktop)",
+      "screenType": "DESIGN",
+      "deviceType": "DESKTOP",
+      "designSystem": "assets/98bc4c44edea4f0898f4a037ca720090",
+      "pair": "a2ui-site-arch-wave4",
+      "direction": "A",
+      "screenLabel": "Official Site 02 Architecture · A2UI 1.0 Live Demo (A안: 인터랙티브 프로토콜 인스펙터 & 프롬프트 콘솔)",
+      "width": 2560,
+      "height": 2048,
+      "renderWidth": 2560,
+      "renderHeight": 2048,
+      "localFiles": {
+        "html": ".stitch/designs/a2ui-wave4-site-arch-variant-a.html",
+        "png": ".stitch/designs/a2ui-wave4-site-arch-variant-a.png"
+      },
+      "syncedAt": "2026-12-09T06:45:00.365Z"
+    },
+    "a2ui-wave4-site-arch-variant-b": {
+      "id": "1f0bf08ad2084a4287e48becd4d6ffc9",
+      "sourceScreen": "projects/11505180160165595336/screens/1f0bf08ad2084a4287e48becd4d6ffc9",
+      "variantLabel": "Wave 4 Official Site 02 Architecture A2UI Live Demo — Variant B (Editorial Maison Stage Director & Showcase Card)",
+      "title": "iNVTRY — Architecture Showcase (Desktop 1440px Split-Stage)",
+      "screenType": "DESIGN",
+      "deviceType": "DESKTOP",
+      "designSystem": "assets/98bc4c44edea4f0898f4a037ca720090",
+      "pair": "a2ui-site-arch-wave4",
+      "direction": "B",
+      "screenLabel": "Official Site 02 Architecture · A2UI 1.0 Live Demo (B안: 에디토리얼 메종 스테이지 디렉터 & 쇼케이스 카드)",
+      "width": 2560,
+      "height": 2048,
+      "renderWidth": 2560,
+      "renderHeight": 2048,
+      "localFiles": {
+        "html": ".stitch/designs/a2ui-wave4-site-arch-variant-b.html",
+        "png": ".stitch/designs/a2ui-wave4-site-arch-variant-b.png"
+      },
+      "syncedAt": "2026-12-09T06:45:00.365Z"
     }
   },
   "metadata": {

@@ -12,7 +12,21 @@
 
 import crypto from 'node:crypto';
 import { computeGarmentInventoryGrade } from '../src/shared/inventoryRarityEngine.js';
+import {
+  LOOK_STYLE_PRESETS,
+  generateStyledLookCandidates,
+  selectDistinctVariantsFromCandidates,
+} from '../src/shared/outfitStylingEngine.js';
 import { analyzeShoppingCandidate } from './engine.js';
+import {
+  MCP_A2UI_RESOURCES,
+  buildMcpDuplicateA2uiResource,
+  buildMcpOutfitA2uiResource,
+  buildMcpSearchA2uiResource,
+  buildMcpStatsA2uiResource,
+  getMcpA2uiStaticResource,
+  resolveMcpGarmentListWithThumbnails,
+} from './mcpA2uiBuilder.js';
 import { getCategoryPriceBenchmarks } from './possessionProofService.js';
 import { getProgressionSnapshot } from './progressionService.js';
 import { SITE_DEMO_ROLE_CODE } from './rbac.js';
@@ -840,12 +854,13 @@ const MCP_TOOLS = Object.freeze([
   },
   {
     name: 'get_outfit_recommendation',
-    description: 'Generate a cohesive outfit recommendation built strictly from the user owned garments.',
+    description: 'Generate a cohesive outfit recommendation built strictly from the user owned garments using Ainventory Outfit Styling Engine.',
     inputSchema: {
       type: 'object',
       properties: {
-        occasion: { type: 'string', description: 'Occasion e.g. office, weekend, formal, date' },
+        occasion: { type: 'string', description: 'Occasion e.g. office, weekend, formal, date, street' },
         tempC: { type: 'number', description: 'Expected temperature in Celsius' },
+        isRainy: { type: 'boolean', description: 'Whether rain or precipitation is expected' },
       },
     },
   },
@@ -871,21 +886,332 @@ const MCP_TOOLS = Object.freeze([
   },
 ]);
 
-const TOOL_REQUIRED_SCOPE = Object.freeze({
-  search_closet: 'closet:read',
-  get_closet_stats: 'closet:read',
-  get_outfit_recommendation: 'closet:style',
-  check_duplicate_candidate: 'closet:style',
-});
+const TOOL_REQUIRED_SCOPE = Object.freeze(
+  Object.assign(Object.create(null), {
+    search_closet: 'closet:read',
+    get_closet_stats: 'closet:read',
+    get_outfit_recommendation: 'closet:style',
+    check_duplicate_candidate: 'closet:style',
+  })
+);
+
+const FORBIDDEN_SLUG_KEYS = new Set([
+  '__proto__',
+  'constructor',
+  'prototype',
+  'tostring',
+  'valueof',
+  'hasownproperty',
+]);
+
+const MCP_GARMENT_SELECT_COLUMNS = [
+  'id',
+  'name',
+  'category',
+  'subcategory',
+  'color_name',
+  'color_hex',
+  'seasons',
+  'min_temp',
+  'max_temp',
+  'water_resistant',
+  'formality',
+  'brand',
+  'size',
+  'price',
+  'wear_count',
+  'last_worn_date',
+  'status',
+  'is_favorite',
+  'image_url',
+  'fabric',
+  'slot_key',
+  'fit',
+  'texture_feel',
+  'material_composition',
+  'thickness',
+  'style_mood',
+  'acquisition_type',
+  'official_locked',
+  'possession_verified',
+  'authenticity_status',
+  'inventory_grade',
+  'created_at',
+].join(', ');
+
+const TRUSTED_MCP_HOST_PATTERNS = [
+  /^ainvtry\.com$/i,
+  /^www\.ainvtry\.com$/i,
+  /^[a-z0-9-]+\.ainvtry\.com$/i,
+  /^ainventory[a-z0-9-]*\.a\.run\.app$/i,
+];
+
+function isValidLocalHost(host) {
+  const m = /^(localhost|127\.0\.0\.1|\[::1\])(?::(\d{1,5}))?$/i.exec(host);
+  if (!m) return false;
+  if (m[2] !== undefined) {
+    const port = Number(m[2]);
+    if (!Number.isInteger(port) || port < 1 || port > 65535) return false;
+  }
+  return true;
+}
+
+function getConfiguredPublicOrigin() {
+  const envOrigin = String(process.env.APP_PUBLIC_ORIGIN || '').trim();
+  if (!envOrigin) return '';
+  try {
+    const parsed = new URL(envOrigin);
+    if ((parsed.protocol === 'https:' || parsed.protocol === 'http:') && !parsed.username && !parsed.password) {
+      return parsed.origin;
+    }
+  } catch {
+    // ignore invalid env
+  }
+  return '';
+}
+
+function hasControlChars(str) {
+  for (let i = 0; i < str.length; i += 1) {
+    const c = str.charCodeAt(i);
+    if (c <= 0x1f || c === 0x7f) return true;
+  }
+  return false;
+}
+
+function isTrustedMcpHost(rawHost, isProd) {
+  if (typeof rawHost !== 'string') return false;
+  const host = rawHost.trim();
+  if (!host || host.length > 253) return false;
+  if (hasControlChars(host) || /[\s"'<>\\/@]/.test(host)) return false;
+  const configured = getConfiguredPublicOrigin();
+  if (configured) {
+    try {
+      if (new URL(configured).host.toLowerCase() === host.toLowerCase()) return true;
+    } catch {
+      // ignore
+    }
+  }
+  if (TRUSTED_MCP_HOST_PATTERNS.some((re) => re.test(host))) return true;
+  if (!isProd && isValidLocalHost(host)) return true;
+  return false;
+}
+
+/**
+ * Strictly validates the public origin from an HTTP request for OAuth 2.1 / MCP
+ * metadata, `WWW-Authenticate` headers, and `/oauth/authorize` redirects.
+ * Rejects spoofed `Host` / `X-Forwarded-Host` headers in BOTH dev and production.
+ *
+ * @param {any} req
+ * @param {{ fallbackOrigin?: string }} [options]
+ */
+export function resolveValidatedMcpOrigin(req, { fallbackOrigin } = {}) {
+  const configured = getConfiguredPublicOrigin();
+  if (configured) return configured;
+
+  const isProd =
+    process.env.NODE_ENV === 'production' ||
+    Boolean(process.env.K_SERVICE) ||
+    process.env.RENDER === 'true';
+  const safeFallback =
+    typeof fallbackOrigin === 'string' && /^https?:\/\/[a-z0-9.:[\]-]+$/i.test(fallbackOrigin)
+      ? fallbackOrigin
+      : isProd
+        ? 'https://ainvtry.com'
+        : 'http://localhost:3000';
+
+  const rawHostHeader = String(
+    (isProd ? req?.headers?.['x-forwarded-host'] : '') ||
+      req?.headers?.host ||
+      (typeof req?.get === 'function' ? req.get('host') : '') ||
+      ''
+  )
+    .split(',')[0]
+    .trim();
+
+  if (!isTrustedMcpHost(rawHostHeader, isProd)) {
+    return safeFallback;
+  }
+
+  const forwardedProto = String(req?.headers?.['x-forwarded-proto'] || '')
+    .split(',')[0]
+    .trim()
+    .toLowerCase();
+  const rawProto = String(req?.protocol || '').trim().toLowerCase();
+  const isLocal = isValidLocalHost(rawHostHeader);
+  const proto = isLocal
+    ? rawProto === 'https' || forwardedProto === 'https'
+      ? 'https'
+      : 'http'
+    : isProd || forwardedProto === 'https' || rawProto === 'https' || req?.secure
+      ? 'https'
+      : 'http';
+
+  return `${proto}://${rawHostHeader}`;
+}
+
+function sanitizeResolvedOrigin(rawOrigin, fallback = 'http://localhost:3000') {
+  if (typeof rawOrigin !== 'string') return fallback;
+  const trimmed = rawOrigin.trim();
+  if (!trimmed || trimmed.length > 256 || hasControlChars(trimmed) || /[\s"'<>\\]/.test(trimmed)) {
+    return fallback;
+  }
+  const isProd =
+    process.env.NODE_ENV === 'production' ||
+    Boolean(process.env.K_SERVICE) ||
+    process.env.RENDER === 'true';
+  try {
+    const parsed = new URL(trimmed);
+    if ((parsed.protocol !== 'https:' && parsed.protocol !== 'http:') || parsed.username || parsed.password) {
+      return fallback;
+    }
+    if (!isTrustedMcpHost(parsed.host, isProd)) {
+      return fallback;
+    }
+    return parsed.origin;
+  } catch {
+    return fallback;
+  }
+}
+
+function stripMcpControlChars(raw, maxLen = 120) {
+  if (typeof raw !== 'string') return '';
+  const bounded = raw.slice(0, Math.max(256, maxLen * 4));
+  let out = '';
+  for (let i = 0; i < bounded.length && out.length < maxLen; i += 1) {
+    const c = bounded.charCodeAt(i);
+    if (c > 0x1f && c !== 0x7f) out += bounded[i];
+  }
+  return out.trim();
+}
+
+function sanitizeMcpSlug(raw, fallback = '') {
+  const cleaned = stripMcpControlChars(raw, 40).toLowerCase();
+  if (!cleaned || FORBIDDEN_SLUG_KEYS.has(cleaned) || !/^[a-z0-9_-]{1,40}$/.test(cleaned)) {
+    return fallback;
+  }
+  return cleaned;
+}
+
+function parseStrictFiniteTempC(raw, fallback = 18) {
+  if (typeof raw === 'number' && Number.isFinite(raw)) {
+    return Math.max(-35, Math.min(50, raw));
+  }
+  if (typeof raw === 'string' && raw.trim() !== '') {
+    const parsed = Number(raw.trim());
+    if (Number.isFinite(parsed)) {
+      return Math.max(-35, Math.min(50, parsed));
+    }
+  }
+  return fallback;
+}
+
+function parseStrictBoolean(raw) {
+  if (raw === true) return true;
+  if (typeof raw === 'string' && raw.trim().toLowerCase() === 'true') return true;
+  return false;
+}
+
+function mapMcpOccasionToPresetKey(rawOccasion) {
+  const val = String(rawOccasion || '').trim().toLowerCase();
+  if (/formal|wedding|interview|suit|정장|격식|포멀/.test(val)) return 'formal_office';
+  if (/office|work|business|commute|출근|오피스|비즈니스/.test(val)) return 'business_casual';
+  if (/street|urban|스트릿/.test(val)) return 'street';
+  if (/hiphop|hip-hop|힙합/.test(val)) return 'hiphop';
+  if (/weekend|casual|relax|주말|캐주얼|편한/.test(val)) return 'comfortable_casual';
+  return 'minimal_daily';
+}
+
+function projectDuplicateGarmentItem(hydratedItem, rawItem) {
+  const out = {
+    id: hydratedItem.id,
+    name: hydratedItem.name,
+    brand: hydratedItem.brand,
+    category: hydratedItem.category,
+    color: hydratedItem.color,
+    grade: hydratedItem.grade,
+    wearCount: hydratedItem.wearCount,
+    price: hydratedItem.price,
+    ...(hydratedItem.imageUrl ? { imageUrl: hydratedItem.imageUrl } : {}),
+  };
+  if (rawItem && Number.isFinite(Number(rawItem.similarity))) {
+    out.similarity = Math.round(Number(rawItem.similarity));
+  }
+  if (rawItem && Number.isFinite(Number(rawItem.cpw))) {
+    out.cpw = Math.round(Number(rawItem.cpw));
+  }
+  return out;
+}
+
+async function buildSanitizedDuplicateAnalysisDto(analysis, thumbOpts) {
+  const rawSimilar = Array.isArray(analysis?.similarItems) ? analysis.similarItems.slice(0, 8) : [];
+  const rawClosest = Array.isArray(analysis?.closestOtherItems)
+    ? analysis.closestOtherItems.slice(0, 6)
+    : [];
+  const rawPairings = Array.isArray(analysis?.pairingOutfits)
+    ? analysis.pairingOutfits.slice(0, 4)
+    : [];
+
+  const [hydratedSimilar, hydratedClosest] = await Promise.all([
+    resolveMcpGarmentListWithThumbnails(rawSimilar, thumbOpts),
+    resolveMcpGarmentListWithThumbnails(rawClosest, thumbOpts),
+  ]);
+
+  const sanitizedPairings = await Promise.all(
+    rawPairings.map(async (outfit) => {
+      const existingRaw = Array.isArray(outfit?.existingItems)
+        ? outfit.existingItems.slice(0, 6)
+        : [];
+      const hydratedExisting = await resolveMcpGarmentListWithThumbnails(existingRaw, thumbOpts);
+      return {
+        title: stripMcpControlChars(String(outfit?.label || outfit?.title || ''), 80),
+        score: Number.isFinite(Number(outfit?.score)) ? Math.round(Number(outfit.score)) : 0,
+        existingItems: hydratedExisting.map((h, idx) => projectDuplicateGarmentItem(h, existingRaw[idx])),
+      };
+    })
+  );
+
+  return {
+    verdict:
+      analysis?.verdict === 'skip' || analysis?.verdict === 'buy' || analysis?.verdict === 'consider'
+        ? analysis.verdict
+        : 'consider',
+    confidenceLabel: stripMcpControlChars(String(analysis?.confidenceLabel || ''), 60),
+    headline: stripMcpControlChars(String(analysis?.headline || ''), 180),
+    summary: stripMcpControlChars(String(analysis?.summary || ''), 280),
+    similarCount: Math.max(0, Number(analysis?.similarCount) || 0),
+    maxSimilarity: Math.max(0, Math.min(100, Math.round(Number(analysis?.maxSimilarity) || 0))),
+    compatibleCount: Math.max(0, Number(analysis?.compatibleCount) || 0),
+    estimatedCpw10Wears: Math.max(0, Math.round(Number(analysis?.estimatedCpw10Wears) || 0)),
+    similarItems: hydratedSimilar.map((h, idx) => projectDuplicateGarmentItem(h, rawSimilar[idx])),
+    closestOtherItems: hydratedClosest.map((h, idx) =>
+      projectDuplicateGarmentItem(h, rawClosest[idx])
+    ),
+    pairingOutfits: sanitizedPairings,
+  };
+}
 
 /**
  * Execute an MCP JSON-RPC 2.0 request for an authenticated MCP token context.
+ *
+ * @param {any} db
+ * @param {any} authCtx
+ * @param {any} rpcBody
+ * @param {{ storage?: { mode?: string, getSignedUploadUrl?: (filename: string, ttlSeconds?: number) => Promise<{ url?: string, expiresInSec?: number }> } | null, publicOrigin?: string }} [options]
  */
-export async function handleMcpJsonRpcRequest(db, authCtx, rpcBody) {
+export async function handleMcpJsonRpcRequest(
+  db,
+  authCtx,
+  rpcBody,
+  { storage = null, publicOrigin = '' } = {}
+) {
   const id = rpcBody?.id ?? null;
-  const method = String(rpcBody?.method || '').trim();
-  const params = rpcBody?.params && typeof rpcBody.params === 'object' ? rpcBody.params : {};
+  const method = typeof rpcBody?.method === 'string' ? rpcBody.method.trim() : '';
+  const params =
+    rpcBody?.params && typeof rpcBody.params === 'object' && !Array.isArray(rpcBody.params)
+      ? rpcBody.params
+      : {};
   const grantedScopes = new Set(Array.isArray(authCtx?.scopes) ? authCtx.scopes : []);
+  const thumbOpts = { storage, publicOrigin };
 
   if (method === 'initialize') {
     return {
@@ -899,7 +1225,7 @@ export async function handleMcpJsonRpcRequest(db, authCtx, rpcBody) {
         },
         serverInfo: {
           name: 'Ainventory Closet MCP',
-          version: '2.5.0',
+          version: '2.6.0',
         },
       },
     };
@@ -911,23 +1237,34 @@ export async function handleMcpJsonRpcRequest(db, authCtx, rpcBody) {
 
   if (method === 'tools/list') {
     const allowedTools = MCP_TOOLS.filter((tool) => {
-      const reqScope = TOOL_REQUIRED_SCOPE[tool.name];
+      const reqScope = Object.hasOwn(TOOL_REQUIRED_SCOPE, tool.name)
+        ? TOOL_REQUIRED_SCOPE[tool.name]
+        : null;
       return !reqScope || grantedScopes.has(reqScope);
     });
     return { jsonrpc: '2.0', id, result: { tools: allowedTools } };
   }
 
   if (method === 'resources/list') {
-    const resources = grantedScopes.has('closet:read')
-      ? [
-          {
-            uri: 'ainventory://closet/summary',
-            name: 'Owned Wardrobe Summary',
-            mimeType: 'application/json',
-            description: 'Structured summary of the user owned garments, rarity grades, and Atelier mastery.',
-          },
-        ]
-      : [];
+    const resources = [];
+    if (grantedScopes.has('closet:read')) {
+      resources.push({
+        uri: 'ainventory://closet/summary',
+        name: 'Owned Wardrobe Summary',
+        mimeType: 'application/json',
+        description: 'Structured summary of the user owned garments, rarity grades, and Atelier mastery.',
+      });
+    }
+    for (const tpl of MCP_A2UI_RESOURCES) {
+      if (grantedScopes.has(tpl.requiredScope)) {
+        resources.push({
+          uri: tpl.uri,
+          name: tpl.name,
+          mimeType: tpl.mimeType,
+          description: tpl.description,
+        });
+      }
+    }
     return {
       jsonrpc: '2.0',
       id,
@@ -935,24 +1272,72 @@ export async function handleMcpJsonRpcRequest(db, authCtx, rpcBody) {
     };
   }
 
-  // Enforce OAuth 2.1 scope BEFORE querying user wardrobe data
-  if (method === 'resources/read' && !grantedScopes.has('closet:read')) {
+  // Normalize resource URI BEFORE scope & static-template checks (zero DB reads for static or unknown URIs)
+  const targetUri = method === 'resources/read' && typeof params.uri === 'string' ? params.uri.trim() : '';
+
+  if (method === 'resources/read' && targetUri.startsWith('a2ui://')) {
+    const meta = MCP_A2UI_RESOURCES.find((r) => r.uri === targetUri);
+    if (!meta) {
+      return { jsonrpc: '2.0', id, error: { code: -32602, message: 'Unknown resource URI' } };
+    }
+    if (!grantedScopes.has(meta.requiredScope)) {
+      return {
+        jsonrpc: '2.0',
+        id,
+        error: {
+          code: -32003,
+          message: `Forbidden: insufficient OAuth scope (${meta.requiredScope} required)`,
+          data: { requiredScope: meta.requiredScope },
+        },
+        _httpStatus: 403,
+        _requiredScope: meta.requiredScope,
+      };
+    }
+    const staticRes = getMcpA2uiStaticResource(targetUri);
+    if (!staticRes) {
+      return { jsonrpc: '2.0', id, error: { code: -32602, message: 'Unknown resource URI' } };
+    }
     return {
       jsonrpc: '2.0',
       id,
-      error: {
-        code: -32003,
-        message: 'Forbidden: insufficient OAuth scope (closet:read required)',
-        data: { requiredScope: 'closet:read' },
+      result: {
+        contents: [
+          {
+            uri: staticRes.uri,
+            mimeType: staticRes.mimeType,
+            text: JSON.stringify(staticRes.messages),
+          },
+        ],
       },
-      _httpStatus: 403,
-      _requiredScope: 'closet:read',
     };
   }
 
+  // Enforce OAuth 2.1 scope AND known URI BEFORE querying user wardrobe data
+  if (method === 'resources/read') {
+    if (!grantedScopes.has('closet:read')) {
+      return {
+        jsonrpc: '2.0',
+        id,
+        error: {
+          code: -32003,
+          message: 'Forbidden: insufficient OAuth scope (closet:read required)',
+          data: { requiredScope: 'closet:read' },
+        },
+        _httpStatus: 403,
+        _requiredScope: 'closet:read',
+      };
+    }
+    if (targetUri !== 'ainventory://closet/summary') {
+      return { jsonrpc: '2.0', id, error: { code: -32602, message: 'Unknown resource URI' } };
+    }
+  }
+
+  let validatedToolName = '';
   if (method === 'tools/call') {
-    const toolName = String(params.name || '').trim();
-    const requiredScope = TOOL_REQUIRED_SCOPE[toolName];
+    validatedToolName = typeof params.name === 'string' ? params.name.trim() : '';
+    const requiredScope = Object.hasOwn(TOOL_REQUIRED_SCOPE, validatedToolName)
+      ? TOOL_REQUIRED_SCOPE[validatedToolName]
+      : null;
     if (!requiredScope) {
       return { jsonrpc: '2.0', id, error: { code: -32601, message: 'Unknown MCP tool' } };
     }
@@ -975,21 +1360,29 @@ export async function handleMcpJsonRpcRequest(db, authCtx, rpcBody) {
     return { jsonrpc: '2.0', id, error: { code: -32601, message: 'Unsupported MCP method' } };
   }
 
-  const closetKey = String(authCtx.user.default_closet || 'sample');
-  const rawGarments = await db
-    .prepare('SELECT * FROM garments WHERE closet_owner = ? ORDER BY is_favorite DESC, id DESC LIMIT 120')
-    .all(closetKey);
-  const benchmarks = await getCategoryPriceBenchmarks(db);
+  // Fail closed when authenticated account lacks an assigned closet key (never fall back to 'sample')
+  const closetKey = typeof authCtx?.user?.default_closet === 'string'
+    ? authCtx.user.default_closet.trim()
+    : '';
+  const rawGarments = closetKey
+    ? await db
+        .prepare(
+          `SELECT ${MCP_GARMENT_SELECT_COLUMNS} FROM garments WHERE closet_owner = ? ORDER BY is_favorite DESC, id DESC LIMIT 120`
+        )
+        .all(closetKey)
+    : [];
+  const benchmarks = rawGarments.length > 0 ? await getCategoryPriceBenchmarks(db) : new Map();
   const enriched = rawGarments.map((g) => ({
     ...g,
     rarity: computeGarmentInventoryGrade(g, rawGarments, { benchmarks }),
   }));
 
   if (method === 'resources/read') {
-    if (params.uri !== 'ainventory://closet/summary') {
-      return { jsonrpc: '2.0', id, error: { code: -32602, message: 'Unknown resource URI' } };
-    }
     const progression = await getProgressionSnapshot(db, authCtx.user.id);
+    const hydratedSummaryItems = await resolveMcpGarmentListWithThumbnails(
+      enriched.slice(0, 25),
+      thumbOpts
+    );
     return {
       jsonrpc: '2.0',
       id,
@@ -1002,15 +1395,16 @@ export async function handleMcpJsonRpcRequest(db, authCtx, rpcBody) {
               totalGarments: enriched.length,
               atelierLevel: progression.level,
               activeTitle: progression.activeTitle.nameEn,
-              items: enriched.slice(0, 50).map((g) => ({
+              items: hydratedSummaryItems.map((g) => ({
                 id: g.id,
                 name: g.name,
                 brand: g.brand,
                 category: g.category,
-                color: g.color_name,
-                grade: g.rarity.tier,
-                possessionVerified: Boolean(Number(g.possession_verified || 0) === 1),
-                wearCount: Number(g.wear_count || 0),
+                color: g.color,
+                grade: g.grade,
+                possessionVerified: g.possessionVerified,
+                wearCount: g.wearCount,
+                ...(g.imageUrl ? { imageUrl: g.imageUrl } : {}),
               })),
             }),
           },
@@ -1020,13 +1414,16 @@ export async function handleMcpJsonRpcRequest(db, authCtx, rpcBody) {
   }
 
   if (method === 'tools/call') {
-    const toolName = String(params.name || '').trim();
-    const args = params.arguments && typeof params.arguments === 'object' ? params.arguments : {};
+    const toolName = validatedToolName;
+    const args =
+      params.arguments && typeof params.arguments === 'object' && !Array.isArray(params.arguments)
+        ? params.arguments
+        : {};
 
     if (toolName === 'search_closet') {
-      const q = String(args.query || '').trim().toLowerCase();
-      const cat = String(args.category || '').trim().toLowerCase();
-      const grade = String(args.grade || '').trim().toLowerCase();
+      const q = stripMcpControlChars(args.query, 80).toLowerCase();
+      const cat = sanitizeMcpSlug(args.category, '');
+      const grade = sanitizeMcpSlug(args.grade, '');
       const matched = enriched.filter((g) => {
         if (cat && String(g.category || '').toLowerCase() !== cat) return false;
         if (grade && g.rarity.tier !== grade) return false;
@@ -1035,6 +1432,14 @@ export async function handleMcpJsonRpcRequest(db, authCtx, rpcBody) {
           if (!hay.includes(q)) return false;
         }
         return true;
+      });
+      const hydrated = await resolveMcpGarmentListWithThumbnails(matched.slice(0, 25), thumbOpts);
+      const a2uiResource = buildMcpSearchA2uiResource({
+        query: q,
+        category: cat,
+        grade,
+        totalCount: matched.length,
+        items: hydrated,
       });
       return {
         jsonrpc: '2.0',
@@ -1045,28 +1450,80 @@ export async function handleMcpJsonRpcRequest(db, authCtx, rpcBody) {
               type: 'text',
               text: JSON.stringify({
                 count: matched.length,
-                items: matched.slice(0, 25).map((g) => ({
+                items: hydrated.map((g) => ({
                   id: g.id,
                   name: g.name,
                   brand: g.brand,
                   category: g.category,
-                  color: g.color_name,
-                  grade: g.rarity.tier,
-                  wearCount: Number(g.wear_count || 0),
-                  price: Number(g.price || 0),
+                  color: g.color,
+                  grade: g.grade,
+                  wearCount: g.wearCount,
+                  price: g.price,
+                  ...(g.imageUrl ? { imageUrl: g.imageUrl } : {}),
                 })),
               }),
             },
+            a2uiResource,
           ],
         },
       };
     }
 
     if (toolName === 'get_outfit_recommendation') {
-      const tempC = Number.isFinite(Number(args.tempC)) ? Number(args.tempC) : 18;
-      const needOuter = tempC < 21;
-      const pick = (c) => enriched.find((g) => g.category === c) || null;
-      const outfit = [needOuter ? pick('outer') : null, pick('top'), pick('bottom'), pick('shoes')].filter(Boolean);
+      const tempC = parseStrictFiniteTempC(args.tempC, 18);
+      const isRainy = parseStrictBoolean(args.isRainy);
+      const occasion = stripMcpControlChars(args.occasion, 40) || 'daily';
+      const presetKey = mapMcpOccasionToPresetKey(occasion);
+      const presetMeta = LOOK_STYLE_PRESETS[presetKey] || LOOK_STYLE_PRESETS.minimal_daily;
+
+      const weatherCtx = {
+        avgTemp: tempC,
+        minTemp: tempC - 3,
+        maxTemp: tempC + 3,
+        diurnalSwing: 6,
+        isRainy,
+        isSnowy: tempC <= 0 && isRainy,
+        isWindy: false,
+        needOuter: tempC < 21,
+        needWarmAcc: tempC <= 6,
+      };
+
+      const { candidates } = generateStyledLookCandidates({
+        weatherCtx,
+        garments: enriched,
+        presetKey,
+        lookId: 'mcp_styled_look',
+        closetOwner: closetKey || 'empty',
+        tpoCategory: occasion,
+        maxCandidates: 6,
+      });
+      const selectedVariants = selectDistinctVariantsFromCandidates(candidates, {
+        count: 1,
+        closetOwner: closetKey || 'empty',
+        presetKey,
+      });
+      const topVariant = selectedVariants[0] || null;
+
+      let chosenGarments = Array.isArray(topVariant?.items) ? topVariant.items : [];
+      if (chosenGarments.length === 0) {
+        const pick = (c) => enriched.find((g) => g.category === c) || null;
+        chosenGarments = [weatherCtx.needOuter ? pick('outer') : null, pick('top'), pick('bottom'), pick('shoes')].filter(
+          Boolean
+        );
+      }
+
+      const hydratedPieces = await resolveMcpGarmentListWithThumbnails(chosenGarments, thumbOpts);
+      const ensembleScore = topVariant?.ensembleScore ?? null;
+      const a2uiResource = buildMcpOutfitA2uiResource({
+        occasion,
+        tempC,
+        isRainy,
+        presetKey: presetMeta.key,
+        presetLabel: presetMeta.en,
+        ensembleScore,
+        pieces: hydratedPieces,
+      });
+
       return {
         jsonrpc: '2.0',
         id,
@@ -1075,18 +1532,24 @@ export async function handleMcpJsonRpcRequest(db, authCtx, rpcBody) {
             {
               type: 'text',
               text: JSON.stringify({
-                occasion: String(args.occasion || 'daily'),
+                occasion,
                 tempC,
-                pieces: outfit.map((g) => ({
+                isRainy,
+                presetKey: presetMeta.key,
+                engine: topVariant ? 'outfitStylingEngine' : 'categoryFallback',
+                ...(ensembleScore !== null ? { ensembleScore } : {}),
+                pieces: hydratedPieces.map((g) => ({
                   id: g.id,
                   name: g.name,
                   brand: g.brand,
                   category: g.category,
-                  color: g.color_name,
-                  grade: g.rarity.tier,
+                  color: g.color,
+                  grade: g.grade,
+                  ...(g.imageUrl ? { imageUrl: g.imageUrl } : {}),
                 })),
               }),
             },
+            a2uiResource,
           ],
         },
       };
@@ -1098,7 +1561,25 @@ export async function handleMcpJsonRpcRequest(db, authCtx, rpcBody) {
       for (const g of enriched) {
         gradeCounts[g.rarity.tier] = (gradeCounts[g.rarity.tier] || 0) + 1;
       }
-      const sleeping = enriched.filter((g) => Number(g.wear_count || 0) === 0).slice(0, 8);
+      // Map sleeping items directly without unnecessary GCS signing RPCs (thumbnails unused in stats)
+      const sleepingSummary = enriched
+        .filter((g) => Number(g.wear_count || 0) === 0)
+        .slice(0, 8)
+        .map((g) => ({
+          id: Number(g.id) || 0,
+          name: stripMcpControlChars(String(g.name || ''), 60) || 'Unworn Piece',
+          category: stripMcpControlChars(String(g.category || ''), 24) || 'item',
+          grade: stripMcpControlChars(String(g.rarity?.tier || ''), 16) || 'normal',
+        }));
+      const verifiedPhysicalCount = enriched.filter((g) => Number(g.possession_verified || 0) === 1).length;
+      const a2uiResource = buildMcpStatsA2uiResource({
+        totalGarments: enriched.length,
+        verifiedPhysicalCount,
+        atelierLevel: progression.level,
+        atelierTitle: progression.activeTitle.nameEn,
+        sleepingItems: sleepingSummary,
+      });
+
       return {
         jsonrpc: '2.0',
         id,
@@ -1108,45 +1589,62 @@ export async function handleMcpJsonRpcRequest(db, authCtx, rpcBody) {
               type: 'text',
               text: JSON.stringify({
                 totalGarments: enriched.length,
-                verifiedPhysicalCount: enriched.filter((g) => Number(g.possession_verified || 0) === 1).length,
+                verifiedPhysicalCount,
                 gradeCounts,
                 atelierLevel: progression.level,
                 atelierTitle: progression.activeTitle.nameEn,
-                sleepingGarmentCount: sleeping.length,
+                sleepingGarmentCount: sleepingSummary.length,
               }),
             },
+            a2uiResource,
           ],
         },
       };
     }
 
     if (toolName === 'check_duplicate_candidate') {
-      const candidateLabel = String(args.name || 'Candidate');
-      const analysis = analyzeShoppingCandidate(
-        {
-          name: candidateLabel,
-          candidate_name: candidateLabel,
-          category: String(args.category || 'top'),
-          subcategory: String(args.subcategory || ''),
-          color_name: String(args.color_name || '블랙'),
-          color_hex: '#1D1D1F',
-          price: Math.max(0, Number(args.price) || 0),
-        },
-        enriched
-      );
+      const candidateLabel = stripMcpControlChars(args.name, 120) || 'Candidate';
+      const cleanCategory = sanitizeMcpSlug(args.category, 'top');
+      const cleanSubcategory = sanitizeMcpSlug(args.subcategory, '');
+      const cleanColorName = stripMcpControlChars(args.color_name, 40) || '블랙';
+      const rawPrice =
+        typeof args.price === 'number' || (typeof args.price === 'string' && args.price.trim() !== '')
+          ? Number(args.price)
+          : NaN;
+      const cleanPrice = Number.isFinite(rawPrice)
+        ? Math.min(100_000_000, Math.max(0, Math.round(rawPrice)))
+        : 0;
+      const candidateObj = {
+        name: candidateLabel,
+        candidate_name: candidateLabel,
+        category: cleanCategory,
+        subcategory: cleanSubcategory,
+        color_name: cleanColorName,
+        color_hex: '#1D1D1F',
+        price: cleanPrice,
+      };
+      const rawAnalysis = analyzeShoppingCandidate(candidateObj, enriched);
+      const safeAnalysis = await buildSanitizedDuplicateAnalysisDto(rawAnalysis, thumbOpts);
+      const a2uiResource = buildMcpDuplicateA2uiResource({
+        candidate: candidateObj,
+        analysis: safeAnalysis,
+      });
       return {
         jsonrpc: '2.0',
         id,
         result: {
-          content: [{ type: 'text', text: JSON.stringify(analysis) }],
+          content: [
+            { type: 'text', text: JSON.stringify(safeAnalysis) },
+            a2uiResource,
+          ],
         },
       };
     }
 
-    return { jsonrpc: '2.0', id, error: { code: -32601, message: `Unknown MCP tool: ${toolName}` } };
+    return { jsonrpc: '2.0', id, error: { code: -32601, message: 'Unknown MCP tool' } };
   }
 
-  return { jsonrpc: '2.0', id, error: { code: -32601, message: `Unsupported MCP method: ${method}` } };
+  return { jsonrpc: '2.0', id, error: { code: -32601, message: 'Unsupported MCP method' } };
 }
 
 function createBoundedFallbackRateLimiter(windowMs = 60_000, maxKeys = 10_000) {
@@ -1179,11 +1677,20 @@ function createBoundedFallbackRateLimiter(windowMs = 60_000, maxKeys = 10_000) {
 /**
  * Mounts public OAuth 2.1 metadata, DCR, authorize/token/revoke, and Streamable HTTP `/mcp`
  * directly onto an Express `app` (used by both `server/start.js` and API integration tests).
+ *
+ * @param {any} app
+ * @param {{ db: any, storage?: { mode?: string, getSignedUploadUrl?: (filename: string, ttlSeconds?: number) => Promise<{ url?: string, expiresInSec?: number }> } | null, resolveOrigin?: (req: any) => string, checkRateLimit?: any }} options
  */
 export function mountMcpAndOAuthRoutes(
   app,
-  { db, resolveOrigin = (req) => `${req.protocol}://${req.get('host')}`, checkRateLimit = null }
+  {
+    db,
+    storage = null,
+    resolveOrigin = (req) => resolveValidatedMcpOrigin(req),
+    checkRateLimit = null,
+  }
 ) {
+  const safeOriginFor = (req) => sanitizeResolvedOrigin(resolveOrigin(req), resolveValidatedMcpOrigin(req));
   const fallbackLimiter = createBoundedFallbackRateLimiter();
   const limiterFn = typeof checkRateLimit === 'function' ? checkRateLimit : fallbackLimiter;
 
@@ -1208,7 +1715,7 @@ export function mountMcpAndOAuthRoutes(
 
   // RFC 9728 Protected Resource Metadata
   app.get('/.well-known/oauth-protected-resource', (req, res) => {
-    const origin = resolveOrigin(req);
+    const origin = safeOriginFor(req);
     res.setHeader('Cache-Control', 'public, max-age=300');
     return res.json({
       resource: `${origin}/mcp`,
@@ -1220,7 +1727,7 @@ export function mountMcpAndOAuthRoutes(
 
   // RFC 8414 OAuth 2.1 Authorization Server Metadata
   app.get('/.well-known/oauth-authorization-server', (req, res) => {
-    const origin = resolveOrigin(req);
+    const origin = safeOriginFor(req);
     res.setHeader('Cache-Control', 'public, max-age=300');
     return res.json({
       issuer: origin,
@@ -1256,7 +1763,7 @@ export function mountMcpAndOAuthRoutes(
 
   // OAuth 2.1 Authorization Endpoint (creates server-backed consent request to prevent spoofing)
   app.get('/oauth/authorize', enforceLimit('authorize', 40), async (req, res) => {
-    const origin = resolveOrigin(req);
+    const origin = safeOriginFor(req);
     const responseType = String(req.query?.response_type || '').trim();
     if (responseType !== 'code') {
       return res.status(400).json({
@@ -1330,7 +1837,7 @@ export function mountMcpAndOAuthRoutes(
 
   // Streamable HTTP MCP Endpoint (`GET /mcp` probe -> 401 if unauth, 405 POST-only if auth)
   app.get('/mcp', enforceLimit('rpc', 60), async (req, res) => {
-    const origin = resolveOrigin(req);
+    const origin = safeOriginFor(req);
     const authCtx = await authenticateMcpBearerToken(db, req.headers.authorization);
     if (!authCtx) {
       res.setHeader(
@@ -1345,7 +1852,7 @@ export function mountMcpAndOAuthRoutes(
 
   // Streamable HTTP MCP Endpoint (`POST /mcp`)
   app.post('/mcp', enforceLimit('rpc', 90), async (req, res) => {
-    const origin = resolveOrigin(req);
+    const origin = safeOriginFor(req);
     const authCtx = await authenticateMcpBearerToken(db, req.headers.authorization);
     if (!authCtx) {
       res.setHeader(
@@ -1359,10 +1866,14 @@ export function mountMcpAndOAuthRoutes(
       });
     }
 
-    const rpcBody = req.body && typeof req.body === 'object' ? req.body : {};
+    const rpcBody =
+      req.body && typeof req.body === 'object' && !Array.isArray(req.body) ? req.body : {};
     const isNotification =
       !Object.prototype.hasOwnProperty.call(rpcBody, 'id') || rpcBody.id === undefined;
-    const rpcResponse = await handleMcpJsonRpcRequest(db, authCtx, rpcBody);
+    const rpcResponse = await handleMcpJsonRpcRequest(db, authCtx, rpcBody, {
+      storage,
+      publicOrigin: origin,
+    });
     res.setHeader('Cache-Control', 'private, no-store');
     res.setHeader('MCP-Protocol-Version', MCP_PROTOCOL_VERSION);
     if (isNotification && !rpcResponse?.error) {

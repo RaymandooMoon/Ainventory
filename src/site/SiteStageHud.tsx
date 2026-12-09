@@ -375,6 +375,7 @@ function SiteStageHudPanel({
           fullLabel: copy.subtabs.archMetricsFull,
         },
         { id: 'privacy', label: copy.subtabs.archPrivacy },
+        { id: 'live-demo', label: copy.subtabs.archLiveDemo },
       ];
       return {
         ariaLabel: 'Architecture modules',

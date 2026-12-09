@@ -114,6 +114,7 @@ app.use(['/mcp', '/oauth'], express.json({ limit: '512kb' }));
 app.use(['/mcp', '/oauth'], express.urlencoded({ extended: false, limit: '128kb' }));
 mountMcpAndOAuthRoutes(app, {
   db,
+  storage,
   resolveOrigin: resolvePublicOrigin,
   checkRateLimit: checkDistributedRateLimit,
 });
@@ -303,6 +304,50 @@ app.get('/{*splat}', (req, res) => {
 
 app.use((err, req, res, _next) => {
   const status = Number(err?.status || err?.statusCode) || 500;
+  if (req.path === '/mcp' || req.path.startsWith('/mcp/')) {
+    if (status === 400 && err?.type === 'entity.parse.failed') {
+      res.status(400).json({
+        jsonrpc: '2.0',
+        id: null,
+        error: { code: -32700, message: 'Parse error: malformed JSON body' },
+      });
+      return;
+    }
+    if (status === 413) {
+      res.status(413).json({
+        jsonrpc: '2.0',
+        id: null,
+        error: { code: -32600, message: 'Payload too large' },
+      });
+      return;
+    }
+    if (status >= 500) {
+      console.error('[Server] Unhandled MCP error:', err?.message || err);
+    }
+    res.status(status >= 400 && status < 600 ? status : 500).json({
+      jsonrpc: '2.0',
+      id: null,
+      error: { code: -32603, message: status >= 500 ? 'Internal error' : 'Invalid request' },
+    });
+    return;
+  }
+  if (req.path.startsWith('/oauth')) {
+    if (status === 400 && err?.type === 'entity.parse.failed') {
+      res.status(400).json({ error: 'invalid_request', error_description: 'Malformed request body.' });
+      return;
+    }
+    if (status === 413) {
+      res.status(413).json({ error: 'invalid_request', error_description: 'Payload too large.' });
+      return;
+    }
+    if (status >= 500) {
+      console.error('[Server] Unhandled OAuth error:', err?.message || err);
+    }
+    res.status(status >= 400 && status < 600 ? status : 500).json({
+      error: status >= 500 ? 'server_error' : 'invalid_request',
+    });
+    return;
+  }
   if (req.path.startsWith('/api')) {
     if (status === 400 && err?.type === 'entity.parse.failed') {
       res.status(400).json({ error: '잘못된 JSON 요청 본문입니다.', code: 'INVALID_JSON' });

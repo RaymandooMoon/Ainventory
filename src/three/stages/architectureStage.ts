@@ -1657,14 +1657,16 @@ export function createArchitectureStage(): StageModule {
     const isNarrowSplit = aspect < 0.85;
 
     const targetMaps = architectureSubtab === 'maps' ? 1 : 0;
+    const targetWeather =
+      architectureSubtab === 'maps' || architectureSubtab === 'live-demo' ? 1 : 0;
     const targetMetrics = architectureSubtab === 'metrics' ? 1 : 0;
     prodBlend = THREE.MathUtils.lerp(prodBlend, architectureMode === 'prod' ? 1 : 0, smooth);
     privacyBlend = THREE.MathUtils.lerp(privacyBlend, architectureSubtab === 'privacy' ? 1 : 0, smooth);
     mapsBlend = THREE.MathUtils.lerp(mapsBlend, targetMaps, smooth);
     metricsBlend = THREE.MathUtils.lerp(metricsBlend, targetMetrics, smooth);
-    rainBlend = THREE.MathUtils.lerp(rainBlend, targetMaps * (weatherMood === 'rain' ? 1 : 0), smooth);
-    windBlend = THREE.MathUtils.lerp(windBlend, targetMaps * (weatherMood === 'wind' ? 1 : 0), smooth);
-    sunnyBlend = THREE.MathUtils.lerp(sunnyBlend, targetMaps * (weatherMood === 'sunny' ? 1 : 0), smooth);
+    rainBlend = THREE.MathUtils.lerp(rainBlend, targetWeather * (weatherMood === 'rain' ? 1 : 0), smooth);
+    windBlend = THREE.MathUtils.lerp(windBlend, targetWeather * (weatherMood === 'wind' ? 1 : 0), smooth);
+    sunnyBlend = THREE.MathUtils.lerp(sunnyBlend, targetWeather * (weatherMood === 'sunny' ? 1 : 0), smooth);
 
     // Update activeWeights first so we can compute exact collision-free vertical accordion layout
     const govActiveWeight = THREE.MathUtils.lerp(
@@ -2118,6 +2120,7 @@ export function createArchitectureStage(): StageModule {
       patch.architectureSubtab === 'privacy' ||
       patch.architectureSubtab === 'maps' ||
       patch.architectureSubtab === 'metrics' ||
+      patch.architectureSubtab === 'live-demo' ||
       patch.privacyShieldId !== undefined ||
       patch.googleApiIndex !== undefined ||
       patch.specsFocusedIndex !== undefined ||

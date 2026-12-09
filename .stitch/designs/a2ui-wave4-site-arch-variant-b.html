@@ -1,0 +1,458 @@
+<!DOCTYPE html>
+
+<html lang="ko"><head>
+<meta charset="utf-8"/>
+<meta content="width=device-width, initial-scale=1.0" name="viewport"/>
+<title>iNVTRY — 02 Architecture</title>
+<script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+<link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&amp;display=swap" rel="stylesheet"/>
+<link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&amp;display=swap" rel="stylesheet"/>
+<script id="tailwind-config">
+    tailwind.config = {
+      darkMode: "class",
+      theme: {
+        extend: {
+          "colors": {
+            "on-tertiary": "#ffffff",
+            "on-error-container": "#93000a",
+            "surface-bright": "#fdf8f8",
+            "dark-elevated": "#1C1C1F",
+            "surface-container-high": "#ebe7e7",
+            "inverse-primary": "#c8c6c8",
+            "outline": "#77767b",
+            "on-tertiary-fixed": "#1f1a19",
+            "on-secondary": "#ffffff",
+            "primary-container": "#1d1d1f",
+            "outline-variant": "#c7c6ca",
+            "surface-variant": "#e5e2e1",
+            "success-surface": "#ECFDF5",
+            "tertiary-container": "#211c1b",
+            "surface": "#F5F5F7",
+            "primary-fixed": "#e4e2e4",
+            "atelier-packshot": "#F7F7F5",
+            "dark-muted": "#AEAEB2",
+            "on-primary-fixed": "#1b1b1d",
+            "tertiary-fixed-dim": "#cec4c2",
+            "surface-container-low": "#f7f3f2",
+            "inverse-on-surface": "#f4f0ef",
+            "surface-tertiary": "#E8E8ED",
+            "primary": "#030304",
+            "info-surface": "#EFF6FF",
+            "on-secondary-fixed-variant": "#464649",
+            "primary-fixed-dim": "#c8c6c8",
+            "on-error": "#ffffff",
+            "background": "#fdf8f8",
+            "on-background": "#1c1b1b",
+            "on-secondary-container": "#626265",
+            "surface-tint": "#5f5e60",
+            "tertiary-fixed": "#ebe0de",
+            "secondary-fixed-dim": "#c7c6c9",
+            "on-surface": "#1c1b1b",
+            "secondary-container": "#e1dfe2",
+            "surface-container-lowest": "#ffffff",
+            "canvas": "#FAFBFD",
+            "danger": "#B91C1C",
+            "surface-container": "#f1edec",
+            "error-container": "#ffdad6",
+            "on-primary-container": "#868587",
+            "dark-surface": "#161618",
+            "atelier-sand": "#D8C3A5",
+            "muted": "#6E6E73",
+            "inverse-surface": "#313030",
+            "surface-container-highest": "#e5e2e1",
+            "secondary": "#5e5e61",
+            "danger-surface": "#FEF2F2",
+            "on-secondary-fixed": "#1b1b1e",
+            "atelier-ink-light": "#1D1C1A",
+            "dark-ink": "#F5F5F7",
+            "info": "#1D4ED8",
+            "on-tertiary-container": "#8c8382",
+            "on-primary-fixed-variant": "#474649",
+            "atelier-obsidian": "#141413",
+            "atelier-cyclorama": "#F4F0E8",
+            "surface-dim": "#ddd9d9",
+            "on-primary": "#ffffff",
+            "error": "#ba1a1a",
+            "success": "#065F46",
+            "on-surface-variant": "#46464a",
+            "secondary-fixed": "#e4e2e5",
+            "on-tertiary-fixed-variant": "#4c4544",
+            "dark-canvas": "#000000",
+            "tertiary": "#040302"
+          },
+          "borderRadius": {
+            "DEFAULT": "0.25rem",
+            "lg": "0.5rem",
+            "xl": "0.75rem",
+            "full": "9999px"
+          },
+          "spacing": {
+            "lg": "24px",
+            "2xl": "40px",
+            "space-md": "16px",
+            "space-xs": "4px",
+            "space-xl": "32px",
+            "xl": "32px",
+            "md": "16px",
+            "sm": "8px",
+            "gutter": "16px",
+            "space-sm": "8px",
+            "space-lg": "24px",
+            "touch": "48px",
+            "margin": "24px",
+            "xs": "4px",
+            "space-2xl": "40px"
+          },
+          "fontFamily": {
+            "label-md": [
+              "\"-apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Pretendard Variable', 'Pretendard', system-ui, sans-serif\""
+            ],
+            "mono-metric": [
+              "\"'JetBrains Mono', 'SFMono-Regular', Menlo, Consolas, ui-monospace, monospace\""
+            ],
+            "caption": [
+              "\"-apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Pretendard Variable', 'Pretendard', system-ui, sans-serif\""
+            ],
+            "hero": [
+              "\"-apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Pretendard Variable', 'Pretendard', system-ui, sans-serif\""
+            ],
+            "screen-title": [
+              "\"-apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Pretendard Variable', 'Pretendard', system-ui, sans-serif\""
+            ],
+            "body-md": [
+              "\"-apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Pretendard Variable', 'Pretendard', system-ui, sans-serif\""
+            ],
+            "headline": [
+              "\"-apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Pretendard Variable', 'Pretendard', system-ui, sans-serif\""
+            ],
+            "kicker-caps": [
+              "\"-apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Pretendard Variable', 'Pretendard', system-ui, sans-serif\""
+            ]
+          },
+          "fontSize": {
+            "label-md": [
+              "0.8125rem",
+              {
+                "lineHeight": "1.4",
+                "letterSpacing": "-0.01em",
+                "fontWeight": "640"
+              }
+            ],
+            "mono-metric": [
+              "0.8125rem",
+              {
+                "lineHeight": "1.3",
+                "letterSpacing": "0em",
+                "fontWeight": "600"
+              }
+            ],
+            "caption": [
+              "0.78rem",
+              {
+                "lineHeight": "1.42",
+                "letterSpacing": "-0.008em",
+                "fontWeight": "540"
+              }
+            ],
+            "hero": [
+              "2.25rem",
+              {
+                "lineHeight": "1.08",
+                "letterSpacing": "-0.034em",
+                "fontWeight": "750"
+              }
+            ],
+            "screen-title": [
+              "1.75rem",
+              {
+                "lineHeight": "1.12",
+                "letterSpacing": "-0.032em",
+                "fontWeight": "740"
+              }
+            ],
+            "body-md": [
+              "0.9375rem",
+              {
+                "lineHeight": "1.48",
+                "letterSpacing": "-0.014em",
+                "fontWeight": "500"
+              }
+            ],
+            "headline": [
+              "1.125rem",
+              {
+                "lineHeight": "1.24",
+                "letterSpacing": "-0.022em",
+                "fontWeight": "680"
+              }
+            ],
+            "kicker-caps": [
+              "0.6875rem",
+              {
+                "lineHeight": "1.2",
+                "letterSpacing": "0.085em",
+                "fontWeight": "700"
+              }
+            ]
+          }
+        },
+      },
+    }
+  </script>
+<style>
+    .material-symbols-outlined {
+      font-variation-settings: 'FILL' 0, 'wght' 400, 'GRAD' 0, 'opsz' 20;
+    }
+    @keyframes pulse-orb {
+      0%, 100% { opacity: 0.75; transform: scale(1); }
+      50% { opacity: 1; transform: scale(1.12); }
+    }
+    .orb-sync-active {
+      animation: pulse-orb 1.4s ease-in-out 2;
+    }
+  </style>
+</head>
+<body class="bg-surface text-on-surface antialiased selection:bg-atelier-sand/30 selection:text-primary overflow-x-hidden">
+<!-- TopNavBar -->
+<header class="fixed top-0 left-0 w-full z-50 bg-surface/80 dark:bg-dark-canvas/80 backdrop-blur-md shadow-sm dark:shadow-none">
+<div class="flex justify-between items-center px-8 py-4 max-w-7xl mx-auto">
+<a class="font-headline text-headline font-bold tracking-tight text-primary dark:text-dark-ink" href="#">iNVTRY</a>
+<nav aria-label="Primary" class="hidden md:flex items-center gap-8">
+<a class="font-label-md text-label-md text-muted dark:text-dark-muted hover:text-primary dark:hover:text-dark-ink transition-colors duration-200 active:scale-95 transition-transform duration-150" href="#">01 Studio</a>
+<a class="font-label-md text-label-md text-primary dark:text-dark-ink font-semibold border-b-2 border-primary dark:border-dark-ink pb-1 active:scale-95 transition-transform duration-150" href="#">02 Architecture</a>
+<a class="font-label-md text-label-md text-muted dark:text-dark-muted hover:text-primary dark:hover:text-dark-ink transition-colors duration-200 active:scale-95 transition-transform duration-150" href="#">03 Core</a>
+<a class="font-label-md text-label-md text-muted dark:text-dark-muted hover:text-primary dark:hover:text-dark-ink transition-colors duration-200 active:scale-95 transition-transform duration-150" href="#">04 About</a>
+</nav>
+<div class="flex items-center gap-2">
+<button aria-label="Language toggle" class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-surface-container-high/80 hover:bg-surface-container-highest text-primary font-label-md text-label-md transition-colors duration-200 active:scale-95 transition-transform duration-150" id="lang-toggle" type="button">
+<span class="material-symbols-outlined text-[18px]">language</span>
+<span>KO</span>
+</button>
+<button aria-label="Theme toggle" class="inline-flex items-center justify-center w-9 h-9 rounded-full bg-surface-container-high/80 hover:bg-surface-container-highest text-primary transition-colors duration-200 active:scale-95 transition-transform duration-150" id="theme-toggle" type="button">
+<span class="material-symbols-outlined text-[18px]">contrast</span>
+</button>
+</div>
+</div>
+</header>
+<!-- Main Split-Stage Spatial Layout (58% Left / 42% Right) -->
+<main class="pt-[68px] min-h-screen flex flex-col lg:flex-row w-full">
+<!-- Left 3D Stage Canvas (58% width) -->
+<section class="w-full lg:w-[58%] bg-atelier-obsidian relative flex flex-col justify-between min-h-[640px] lg:min-h-[calc(100vh-68px)] overflow-hidden px-8 py-10 lg:px-12 lg:py-12">
+<!-- Subtle top stage metadata -->
+<div class="relative z-10 flex items-center justify-between">
+<div class="flex items-center gap-2.5">
+<span class="w-2 h-2 rounded-full bg-atelier-sand" id="stage-sync-dot"></span>
+<span class="font-kicker-caps text-kicker-caps text-atelier-sand uppercase">7-TIER ISOMETRIC STACK</span>
+</div>
+<span class="font-mono-metric text-mono-metric text-dark-muted tabular-nums">SYNC: 0ms · DETERMINISTIC</span>
+</div>
+<!-- Center 3D Tower Image & Tier Callouts -->
+<div class="relative z-10 my-auto flex items-center justify-center py-6">
+<div class="relative w-full max-w-[660px] aspect-[1.34/1] flex items-center justify-center">
+<img class="w-full h-full object-contain select-none pointer-events-none drop-shadow-2xl" src="https://lh3.googleusercontent.com/aida/ALJJyrB-9hkdXReoaXc0IOUapV5NTIc5gyVfyLYUT74ktTGeNl6BazrfVAyO3QyO5DJ5kTLlXvEwUaVP3B4R-w6mq-Am3iMEaKgNzTNsxZpC1Ev_YWtRBrjxyRE-SMD1f118i2w0tXgvUQvgm6XcEOuF5z9AMDgc_aVQ8DivvM2ZQ9cs6-14MHffdeDLtHE1cJ2zLXOOX4YEKe8PuBz7RaCz4MjOcpkY2m_7iHvqVXOlPydk"/>
+<!-- Understated Numeric Tier Callouts -->
+<div class="hidden sm:flex flex-col justify-between absolute right-0 top-[10%] bottom-[12%] w-48 pointer-events-auto">
+<button class="tier-callout group flex items-center gap-2.5 text-left py-1 transition-all duration-200" data-tier="01" type="button">
+<span class="w-4 h-[1px] bg-dark-muted/40 group-hover:bg-dark-ink transition-colors"></span>
+<span class="font-mono-metric text-mono-metric text-dark-muted group-hover:text-dark-ink">01 Presentation</span>
+</button>
+<button class="tier-callout group flex items-center gap-2.5 text-left py-1 transition-all duration-200" data-tier="02" type="button">
+<span class="w-4 h-[1px] bg-dark-muted/40 group-hover:bg-dark-ink transition-colors"></span>
+<span class="font-mono-metric text-mono-metric text-dark-muted group-hover:text-dark-ink">02 Surface HUD</span>
+</button>
+<button class="tier-callout group flex items-center gap-2.5 text-left py-1 transition-all duration-200" data-tier="03" type="button">
+<span class="w-4 h-[1px] bg-dark-muted/40 group-hover:bg-dark-ink transition-colors"></span>
+<span class="font-mono-metric text-mono-metric text-dark-muted group-hover:text-dark-ink">03 Schema Bridge</span>
+</button>
+<button class="tier-callout active-tier group flex items-center gap-2.5 text-left py-1.5 px-2.5 -ml-2.5 rounded-full bg-atelier-sand/15 border border-atelier-sand/40 transition-all duration-200" data-tier="04" type="button">
+<span class="w-2 h-2 rounded-full bg-atelier-sand"></span>
+<span class="font-mono-metric text-mono-metric text-atelier-sand font-semibold">04 iNVTRY Core</span>
+</button>
+<button class="tier-callout group flex items-center gap-2.5 text-left py-1 transition-all duration-200" data-tier="05" type="button">
+<span class="w-4 h-[1px] bg-dark-muted/40 group-hover:bg-dark-ink transition-colors"></span>
+<span class="font-mono-metric text-mono-metric text-dark-muted group-hover:text-dark-ink">05 Wardrobe Graph</span>
+</button>
+<button class="tier-callout group flex items-center gap-2.5 text-left py-1 transition-all duration-200" data-tier="06" type="button">
+<span class="w-4 h-[1px] bg-dark-muted/40 group-hover:bg-dark-ink transition-colors"></span>
+<span class="font-mono-metric text-mono-metric text-dark-muted group-hover:text-dark-ink">06 CSP Sandbox</span>
+</button>
+<button class="tier-callout group flex items-center gap-2.5 text-left py-1 transition-all duration-200" data-tier="07" type="button">
+<span class="w-4 h-[1px] bg-dark-muted/40 group-hover:bg-dark-ink transition-colors"></span>
+<span class="font-mono-metric text-mono-metric text-dark-muted group-hover:text-dark-ink">07 Edge Runtime</span>
+</button>
+</div>
+</div>
+</div>
+<!-- Bottom stage caption -->
+<div class="relative z-10 flex items-center justify-between text-dark-muted pb-14 lg:pb-12">
+<span class="font-caption text-caption">Obsidian Gallery · 2.5D Atelier Stack</span>
+<span class="font-mono-metric text-mono-metric text-atelier-sand" id="active-tier-caption">LAYER 04 · ACTIVE</span>
+</div>
+</section>
+<!-- Right Editorial Glass HUD Panel (42% width) -->
+<section class="w-full lg:w-[42%] bg-surface-container-low/70 backdrop-blur-xl flex flex-col justify-start px-6 py-8 lg:px-10 lg:py-10 pb-28">
+<div class="max-w-xl mx-auto w-full flex flex-col gap-6">
+<!-- Subtab Strip -->
+<div class="flex items-center gap-1.5 overflow-x-auto pb-1 no-scrollbar" role="tablist">
+<button class="subtab-btn px-3.5 py-1.5 rounded-full font-label-md text-label-md text-muted hover:text-primary hover:bg-surface-container-high/60 transition-colors whitespace-nowrap" type="button">Blueprint</button>
+<button class="subtab-btn px-3.5 py-1.5 rounded-full font-label-md text-label-md text-muted hover:text-primary hover:bg-surface-container-high/60 transition-colors whitespace-nowrap" type="button">Google API</button>
+<button class="subtab-btn px-3.5 py-1.5 rounded-full font-label-md text-label-md text-muted hover:text-primary hover:bg-surface-container-high/60 transition-colors whitespace-nowrap" type="button">Metrics</button>
+<button class="subtab-btn px-3.5 py-1.5 rounded-full font-label-md text-label-md text-muted hover:text-primary hover:bg-surface-container-high/60 transition-colors whitespace-nowrap" type="button">Privacy</button>
+<button class="subtab-btn px-3.5 py-1.5 rounded-full font-label-md text-label-md bg-primary text-on-primary shadow-sm whitespace-nowrap" type="button">Live Demo</button>
+</div>
+<!-- Editorial Header Block -->
+<div class="flex flex-col gap-2">
+<span class="font-kicker-caps text-kicker-caps text-muted uppercase">LIVE ARCHITECTURE SHOWCASE</span>
+<h1 class="font-screen-title text-screen-title text-primary">선언형 UI · 3D 무대 실시간 연동</h1>
+<p class="font-body-md text-body-md text-muted">코드 실행 없이 0ms 만에 결정론적으로 렌더링되는 선언형 카드</p>
+</div>
+<!-- Horizontal Scenario Rail -->
+<div class="flex flex-wrap items-center justify-between gap-2">
+<div class="flex items-center gap-1.5 flex-wrap">
+<button class="scenario-btn px-3.5 py-1.5 rounded-full font-label-md text-label-md bg-surface-container-lowest text-primary shadow-sm border border-outline-variant/40 transition-all active:scale-95" data-scenario="rain" type="button">우천 출근 코디</button>
+<button class="scenario-btn px-3.5 py-1.5 rounded-full font-label-md text-label-md text-muted hover:text-primary hover:bg-surface-container-high/60 transition-all active:scale-95" data-scenario="duplicate" type="button">매장 중복 판독</button>
+<button class="scenario-btn px-3.5 py-1.5 rounded-full font-label-md text-label-md text-muted hover:text-primary hover:bg-surface-container-high/60 transition-all active:scale-95" data-scenario="ai" type="button">외부 AI 연결</button>
+</div>
+<span class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-atelier-sand/25 text-atelier-ink-light font-label-md text-label-md" id="scenario-badge">
+<span class="w-1.5 h-1.5 rounded-full bg-atelier-ink-light"></span>
+<span>04 코어 연동</span>
+</span>
+</div>
+<!-- Hero Editorial Decision Card -->
+<article class="bg-surface-container-lowest rounded-xl shadow-sm border border-outline-variant/30 p-6 flex flex-col gap-5">
+<!-- 3 Crisp Square Garment Previews -->
+<div class="grid grid-cols-3 gap-3">
+<div class="aspect-square rounded-lg bg-atelier-packshot overflow-hidden p-2 flex items-center justify-center">
+<img class="w-full h-full object-cover rounded" data-alt="Minimalist luxury tailored wool trench coat in warm sand beige, studio flat-lay packshot on a soft off-white #F7F7F5 atelier background. Crisp diffused Apple HIG overhead lighting, subtle fabric weave texture, monochrome editorial fashion photography, clean silhouette, no text or watermarks." src="https://lh3.googleusercontent.com/aida-public/AB6AXuAYcqqdA0Nh7ZYAAiKXsVOyvzCPLNm2FMYu5p7wsXkDJACXifYWpImobXmA4hvOhA6d9eOtQrw5dfpkQUZZbhaJMcfUyPRH8sBZbKMkQIN3Cv2Dp0a-VL6aaVOl2vOfIEAcey3_u-FxM9vJRZSre7iw4CCClvjLhm4CsTw0rS0RvpfXaKLQhfip4yfouyjxvh4spktSGp3xWpVbGHdPZRxHjVWiAF9UoSkr8dZVVHqblbbVX2mbkZo-yNf9WPGfAh4"/>
+</div>
+<div class="aspect-square rounded-lg bg-atelier-packshot overflow-hidden p-2 flex items-center justify-center">
+<img class="w-full h-full object-cover rounded" data-alt="Fine-gauge charcoal cashmere crewneck knit sweater, folded neatly in a minimalist luxury studio packshot on a soft off-white #F7F7F5 background. High-key diffused studio lighting, tactile wool fibers, Apple HIG monochrome aesthetic, ultra-clean editorial presentation, no labels." src="https://lh3.googleusercontent.com/aida-public/AB6AXuDOaM2PX4ilVJyIbtYxVDT8vxZYrSQNPGnxUYNBJ6ZQuKckSQIEzxbGWjdT-wWR-tZ9kBVCkz0Ptv9mKvivotx9H_JFAH9DyhRIMpX3-wsLm2NQbbc1mk1ONDix518Tmsrk6eDdkFT7SAhjouiEj-vvvrYCbffKx-H0QeBpRlUVEPVZm2n9KsgN3VsMC-do_eHtPFu0HMFaD3ybPGM9ju7BDTui1P0s00OFLRnOhsGx99tKfs_v14Y49VkLLkuxYRQ"/>
+</div>
+<div class="aspect-square rounded-lg bg-atelier-packshot overflow-hidden p-2 flex items-center justify-center">
+<img class="w-full h-full object-cover rounded" data-alt="Tailored obsidian black pleated wool slacks, crisp editorial studio packshot on a soft off-white #F7F7F5 atelier cyclorama. Soft ambient shadows, refined sartorial drape, minimalist luxury monochrome aesthetic, sharp focus, no text." src="https://lh3.googleusercontent.com/aida-public/AB6AXuDwvf7cN9pAAwly9hrA1L0fMDY2EeGIoRsYcU24qwQ0jHi22Ys9cLrRwcKqrkuh-0K4KQPrDlfkMzJURu9Vdkio7sj0Ogh7rzBdpPN6mVO1iAlv07hHN3ocXdDp4fZG64C8WTB4MlgU0RyFNZWarRW_S8SGV5-V3PYXeJNInz0XZz05RSjUeoCCL3hsalw_aW2t9KViuC61fcASAAg2zeZfccIhcP4-TniNF8V6iggdohtP-QAz5AIdsqOas8oTvqI"/>
+</div>
+</div>
+<!-- Clean Editorial Caption -->
+<div class="flex flex-col gap-1">
+<div class="flex items-center justify-between">
+<h2 class="font-headline text-headline text-primary" id="card-title">Rainy Commute · 14°C</h2>
+<span class="font-caption text-caption text-success bg-success-surface px-2.5 py-0.5 rounded-full">98% Match</span>
+</div>
+<p class="font-body-md text-body-md text-muted" id="card-desc">발수 개버딘 트렌치와 캐시미어 이너, 울 슬랙스의 3피스 레이어링 조합</p>
+</div>
+<!-- 3-Cell Tabular Metric Bar -->
+<div class="grid grid-cols-3 divide-x divide-outline-variant/40 bg-surface-container-low rounded-lg py-3 px-2 text-center">
+<div class="flex flex-col gap-0.5 px-2">
+<span class="font-caption text-caption text-muted">추론 비용</span>
+<span class="font-mono-metric text-mono-metric text-primary tabular-nums">₩0</span>
+</div>
+<div class="flex flex-col gap-0.5 px-2">
+<span class="font-caption text-caption text-muted">지연</span>
+<span class="font-mono-metric text-mono-metric text-primary tabular-nums">0ms</span>
+</div>
+<div class="flex flex-col gap-0.5 px-2">
+<span class="font-caption text-caption text-muted">보안</span>
+<span class="font-mono-metric text-mono-metric text-primary tabular-nums">3중 CSP 유지</span>
+</div>
+</div>
+<!-- Prominent Primary Pill Button -->
+<button class="w-full h-12 rounded-full bg-primary text-on-primary font-label-md text-label-md flex items-center justify-center gap-2 hover:bg-primary-container transition-colors duration-200 active:scale-95 transition-transform duration-150" id="sync-stage-btn" type="button">
+<span class="material-symbols-outlined text-[18px]">sync</span>
+<span>3D 아키텍처 무대 동기화</span>
+</button>
+<!-- Collapsed Accordion Footer -->
+<div class="border-t border-outline-variant/30 pt-3">
+<button aria-expanded="false" class="w-full flex items-center justify-between text-muted hover:text-primary transition-colors py-1" id="accordion-toggle" type="button">
+<span class="font-label-md text-label-md">전송 구조 자세히 보기</span>
+<span class="material-symbols-outlined text-[18px] transition-transform duration-200" id="accordion-icon">expand_more</span>
+</button>
+<div class="hidden mt-3 p-3.5 rounded-lg bg-surface-container-low font-mono-metric text-mono-metric text-on-surface-variant overflow-x-auto" id="accordion-content">
+<pre class="whitespace-pre-wrap leading-relaxed">{
+  "layer": "04_iNVTRY_Core",
+  "mode": "deterministic_declarative",
+  "csp": ["script-src 'none'", "sandbox allow-same-origin"],
+  "latency_ms": 0
+}</pre>
+</div>
+</div>
+</article>
+</div>
+</section>
+</main>
+<!-- Bottom Persistent Control Bar (Footer) -->
+<footer class="fixed bottom-6 left-1/2 -translate-x-1/2 z-50 flex justify-between items-center px-6 py-3 w-[calc(100%-2rem)] max-w-5xl rounded-full bg-surface-container/80 dark:bg-dark-elevated/80 backdrop-blur-md shadow-lg dark:shadow-none">
+<div class="flex items-center gap-6">
+<span class="font-label-md text-label-md text-primary dark:text-dark-ink">© iNVTRY</span>
+<nav aria-label="Footer" class="hidden sm:flex items-center gap-5">
+<a class="font-caption text-caption text-muted dark:text-dark-muted hover:text-primary dark:hover:text-dark-ink transition-colors duration-200 active:scale-95 transition-transform duration-150" href="#">Privacy</a>
+<a class="font-caption text-caption text-muted dark:text-dark-muted hover:text-primary dark:hover:text-dark-ink transition-colors duration-200 active:scale-95 transition-transform duration-150" href="#">Terms</a>
+<a class="font-caption text-caption text-muted dark:text-dark-muted hover:text-primary dark:hover:text-dark-ink transition-colors duration-200 active:scale-95 transition-transform duration-150" href="#">Contact</a>
+</nav>
+</div>
+<a class="px-5 py-2 rounded-full bg-primary text-on-primary font-label-md text-label-md hover:bg-primary-container transition-colors duration-200 active:scale-95 transition-transform duration-150" href="#">앱 체험하기</a>
+</footer>
+<script>
+    // Accordion toggle
+    const accordionToggle = document.getElementById('accordion-toggle');
+    const accordionContent = document.getElementById('accordion-content');
+    const accordionIcon = document.getElementById('accordion-icon');
+
+    accordionToggle.addEventListener('click', () => {
+      const isExpanded = accordionToggle.getAttribute('aria-expanded') === 'true';
+      accordionToggle.setAttribute('aria-expanded', String(!isExpanded));
+      accordionContent.classList.toggle('hidden');
+      accordionIcon.style.transform = isExpanded ? 'rotate(0deg)' : 'rotate(180deg)';
+    });
+
+    // Scenario switches
+    const scenarios = {
+      rain: {
+        title: 'Rainy Commute · 14°C',
+        desc: '발수 개버딘 트렌치와 캐시미어 이너, 울 슬랙스의 3피스 레이어링 조합',
+        badge: '04 코어 연동'
+      },
+      duplicate: {
+        title: 'In-Store Duplicate Check',
+        desc: '매장 내 유사 실루엣 및 컬러 톤 보유 여부를 0ms 만에 즉시 대조 판독',
+        badge: '05 그래프 연동'
+      },
+      ai: {
+        title: 'External AI Schema Bridge',
+        desc: '외부 LLM 응답을 샌드박스 내 선언형 카드로 안전하게 직렬화 렌더링',
+        badge: '03 브리지 연동'
+      }
+    };
+
+    const scenarioBtns = document.querySelectorAll('.scenario-btn');
+    const cardTitle = document.getElementById('card-title');
+    const cardDesc = document.getElementById('card-desc');
+    const scenarioBadge = document.getElementById('scenario-badge').querySelector('span:last-child');
+
+    scenarioBtns.forEach(btn => {
+      btn.addEventListener('click', () => {
+        scenarioBtns.forEach(b => {
+          b.classList.remove('bg-surface-container-lowest', 'text-primary', 'shadow-sm', 'border', 'border-outline-variant/40');
+          b.classList.add('text-muted');
+        });
+        btn.classList.add('bg-surface-container-lowest', 'text-primary', 'shadow-sm', 'border', 'border-outline-variant/40');
+        btn.classList.remove('text-muted');
+
+        const data = scenarios[btn.dataset.scenario];
+        if (data) {
+          cardTitle.textContent = data.title;
+          cardDesc.textContent = data.desc;
+          scenarioBadge.textContent = data.badge;
+        }
+      });
+    });
+
+    // 3D Stage Sync Pulse
+    const syncBtn = document.getElementById('sync-stage-btn');
+    const syncDot = document.getElementById('stage-sync-dot');
+    syncBtn.addEventListener('click', () => {
+      syncDot.classList.remove('orb-sync-active');
+      void syncDot.offsetWidth;
+      syncDot.classList.add('orb-sync-active');
+    });
+  </script>
+</body></html>
