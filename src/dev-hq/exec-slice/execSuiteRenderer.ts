@@ -1,23 +1,45 @@
 /**
- * Executive Triumvirate 1-Room Vertical Slice (Phase 2) — Pre-Rendered 2D Canvas Engine
+ * Multi-Room Pre-Rendered 2D Canvas Engine (`exec-suite` <-> `boardroom-suite`)
  *
  * Features:
- * 1. Continuous 24h Solar Clock cross-fading Daylight White <-> Golden Hour Sunset <-> OLED Noir
- * 2. Window-clipped Live `/app` Weather (Clear, Rain, Snow, Yellow Dust, Thunderstorm, Fog) + Raindrops
- * 3. Progressive Sliding Architectural Curtains (manual OR autonomous executive control) blocking sun shafts
- * 4. Sunset Auto-Lighting: Glowing `iNVTRY` wall logo halo backlight + individual executive desk lamps
- * 5. Dynamic Daily Desks (`clean` / `busy` / `nolaptop`) + 1:1 Glowing Laptop & Dual-Monitor Quads + Coffee Steam
- * 6. 24 Hollywood Chroma-Key Despilled Sprites: true 4-frame walk cycle, 3-frame live typing/busy action,
- *    and personal color-matched laptop carry (Silver / Starlight White / Space Black 16")
- * 7. Responsive auto-fit `contain` framing across 1440px, 950px narrow desktop, and 390px mobile
+ * 1. Seamless Multi-Room Switching with 350ms Apple HIG cross-fade, interactive doorway portal pill,
+ *    and Follow-Agent camera mode that rides across rooms when an executive walks through the auto-door.
+ * 2. Continuous 24h Solar Clock cross-fading Daylight White <-> Golden Hour Sunset <-> OLED Noir across BOTH rooms.
+ * 3. Window-clipped Live `/app` Weather (Clear, Rain, Snow, Yellow Dust, Thunderstorm, Fog) + progressive curtains.
+ * 4. Sunset Auto-Lighting: Glowing `iNVTRY` wall logo halo backlight (both rooms) + individual desk lamps (`exec-suite`)
+ *    + Auto-Activated Ultra-Wide OLED Presentation Wall (`boardroom-suite`) when executives hold meetings!
+ * 5. Per-Executive Bespoke Table Laptops: carried through automatic doors (`nolaptop` desk patch -> carry sprite ->
+ *    placed on the Boardroom travertine conference table while seated!).
+ * 6. 24 Hollywood Chroma-Key Despilled Sprites + 2.5D depth-sorted foreground occlusion layers.
  */
 
 import {
+  BOARDROOM_CURTAIN_PATCH_UV,
+  BOARDROOM_DOOR_OCCLUSION_DEPTH_V,
+  BOARDROOM_DOOR_PATCH_UV,
+  BOARDROOM_DOOR_THRESHOLD_UV,
+  BOARDROOM_DOORWAY_CORRIDOR_POLY,
+  BOARDROOM_INTERIOR_FLOOR_POLY,
+  BOARDROOM_LOGO_LIGHT_UV,
+  BOARDROOM_OBSTACLE_POLYS,
+  BOARDROOM_OLED_PATCH_UV,
+  BOARDROOM_OLED_SCREEN_QUAD,
+  BOARDROOM_SEATS,
+  BOARDROOM_TABLE_LAPTOP_UVS,
+  BOARDROOM_TABLE_OCCLUSION_DEPTH_V,
+  BOARDROOM_WINDOW_GLASS_POLY,
+  buildBoardroomWalkmaskGrid,
+  type RoomId,
+} from './boardroomSceneData.ts';
+import {
   createInitialExecutiveAgents,
   dispatchExecutiveAction,
+  recallAllToExecSuite,
   stepExecutiveAutonomousLife,
+  triggerBoardroomCouncilAll,
   triggerHuddleAll,
   type AutonomousDecisionLog,
+  type MultiRoomNavGrids,
   type SimExecutiveAgent,
   type SliceWeatherKind,
 } from './execAutonomousLife.ts';
@@ -31,7 +53,6 @@ import {
   EXEC_ESPRESSO_SPOT_UV,
   EXEC_LOGO_LIGHT_UV,
   EXEC_OCCLUSION_LAYERS,
-  EXEC_OUTSIDE_LANDING_UV,
   EXEC_SCREEN_QUADS,
   EXEC_SUITE_H,
   EXEC_SUITE_W,
@@ -43,16 +64,36 @@ import {
   type DeskId,
   type DeskVisualState,
   type ExecActorBlueprint,
+  type ExecId,
   type UVPoint,
   type UVRect,
 } from './execSuiteSceneData.ts';
 
-export type SliceCameraPreset = 'ALL' | 'CEO' | 'ARO' | 'CTO' | 'DOOR' | 'ESPRESSO' | 'WINDOW';
-export type SliceAppEventKind = 'meeting-laptop' | 'busy-sprint' | 'espresso-break' | 'exec-huddle';
+export type SliceCameraPreset =
+  | 'ALL'
+  | 'CEO'
+  | 'ARO'
+  | 'CTO'
+  | 'DOOR'
+  | 'ESPRESSO'
+  | 'WINDOW'
+  | 'TABLE'
+  | 'OLED';
+
+export type SliceAppEventKind =
+  | 'meeting-laptop'
+  | 'boardroom-council'
+  | 'recall-exec-suite'
+  | 'busy-sprint'
+  | 'espresso-break'
+  | 'exec-huddle';
+
 export type LightsMode = 'auto' | 'on' | 'off';
 
 export interface ExecLiveActorState {
-  readonly id: ExecActorBlueprint['id'];
+  readonly id: ExecId;
+  readonly roomId: RoomId;
+  readonly seatedInBoardroom: boolean;
   readonly name: string;
   readonly nickname: string;
   readonly roleKo: string;
@@ -69,6 +110,10 @@ export interface ExecLiveActorState {
 }
 
 export interface ExecSuiteSnapshot {
+  readonly activeRoomId: RoomId;
+  readonly followActorId: ExecId | null;
+  readonly roomCounts: Record<RoomId, number>;
+  readonly boardroomOledActive: boolean;
   readonly actors: ExecLiveActorState[];
   readonly doorOpen: boolean;
   readonly curtainsClosed: boolean;
@@ -77,6 +122,8 @@ export interface ExecSuiteSnapshot {
 }
 
 export interface ExecSuiteController {
+  setActiveRoom: (roomId: RoomId) => void;
+  setFollowActor: (actorId: ExecId | null) => void;
   setSolarHour: (hour: number) => void;
   setWeather: (weather: SliceWeatherKind) => void;
   setCurtainsClosed: (closed: boolean) => void;
@@ -106,6 +153,22 @@ interface WeatherParticle {
   drift: number;
 }
 
+interface StageRect {
+  ox: number;
+  oy: number;
+  drawW: number;
+  drawH: number;
+  scale: number;
+}
+
+interface PortalHitBox {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+  targetRoomId: RoomId;
+}
+
 function loadImg(src: string): HTMLImageElement {
   const img = new Image();
   img.crossOrigin = 'anonymous';
@@ -124,7 +187,6 @@ function smoothstep(a: number, b: number, x: number): number {
 
 function computeSolarWeights(hour: number): { day: number; golden: number; noir: number } {
   const h = ((hour % 24) + 24) % 24;
-  // Day peak: 8.5..15.5 | Golden sunrise: 5.5..8.5 | Golden sunset: 16.0..19.5 | Noir night: 19.5..5.5
   let golden = 0;
   let noir = 0;
   if (h >= 19.5 || h < 5.2) {
@@ -152,6 +214,7 @@ function blendHex(a: [number, number, number], b: [number, number, number], t: n
 export function mountExecSuiteSlice(
   canvas: HTMLCanvasElement,
   options: {
+    initialRoomId?: RoomId;
     initialHour?: number;
     initialWeather?: SliceWeatherKind;
     onSelectActor?: (actor: ExecLiveActorState | null) => void;
@@ -159,24 +222,32 @@ export function mountExecSuiteSlice(
   } = {}
 ): ExecSuiteController {
   const ctx = canvas.getContext('2d')!;
-  const navGrid = buildSuiteWalkmaskGrid();
+  const navGrids: MultiRoomNavGrids = {
+    'exec-suite': buildSuiteWalkmaskGrid(),
+    'boardroom-suite': buildBoardroomWalkmaskGrid(),
+  };
 
-  let solarHour = options.initialHour ?? 20.5; // Default atmospheric OLED Noir evening with lit iNVTRY logo!
+  let activeRoomId: RoomId = options.initialRoomId ?? 'exec-suite';
+  let followActorId: ExecId | null = null;
+  let roomFadeAlpha = 0; // Smooth 350ms room switch cross-fade veil
+  let solarHour = options.initialHour ?? 20.5;
   let weather: SliceWeatherKind = options.initialWeather ?? 'clear';
   let curtainsClosed = false;
   let curtainAlpha = 0;
   let lightsMode: LightsMode = 'auto';
   let lightsAlpha = 1;
+  let boardroomOledAlpha = 0;
   let showWalkmask = false;
-  let selectedId: ExecActorBlueprint['id'] | null = null;
+  let selectedId: ExecId | null = null;
   let lightningFlash = 0;
+  let portalHitBox: PortalHitBox | null = null;
 
   const logs: AutonomousDecisionLog[] = [
     {
       id: 'init-1',
       timeLabel: '방금',
       actorNickname: 'Forge',
-      reasonKo: '스페이스 블랙 16" 프로 + 27" 듀얼모니터 활성화',
+      reasonKo: '스페이스 블랙 16" 프로 + 27" 듀얼모니터 활성화 (멀티룸 자동문 연동)',
     },
   ];
   let logSeq = 2;
@@ -191,7 +262,7 @@ export function mountExecSuiteSlice(
       actorNickname,
       reasonKo,
     });
-    if (logs.length > 14) logs.length = 14;
+    if (logs.length > 16) logs.length = 16;
   }
 
   const cam = {
@@ -203,14 +274,15 @@ export function mountExecSuiteSlice(
     targetZoom: 1.0,
   };
 
-  // Load all pixel-locked architectural bases, curtains, logo light, per-desk states & 24 chroma sprites
+  // Load BOTH `exec-suite` and `boardroom-suite` pixel-locked assets + shared 24 chroma-key sprites
   const bpRoot = '/assets/dev-hq/exec-slice';
-  const assets = {
+  const brRoot = '/assets/dev-hq/boardroom-slice';
+
+  const execAssets = {
     bg: {
       day: loadImg(`${bpRoot}/suite-day-closed.webp`),
       golden: loadImg(`${bpRoot}/suite-golden-closed.webp`),
       noir: loadImg(`${bpRoot}/suite-noir-closed.webp`),
-      noirLit: loadImg(`${bpRoot}/suite-noir-lit.webp`),
     },
     doorOpen: {
       noir: loadImg(`${bpRoot}/door-open-noir.webp`),
@@ -278,22 +350,63 @@ export function mountExecSuiteSlice(
         day: loadImg(`${bpRoot}/occ-door-wall-open-day.webp`),
       },
     },
-    sprites: new Map<string, HTMLImageElement>(),
   };
 
+  const boardroomAssets = {
+    bg: {
+      day: loadImg(`${brRoot}/boardroom-day-closed.webp`),
+      golden: loadImg(`${brRoot}/boardroom-golden-closed.webp`),
+      noir: loadImg(`${brRoot}/boardroom-noir-closed.webp`),
+    },
+    doorOpen: {
+      noir: loadImg(`${brRoot}/door-open-noir.webp`),
+      day: loadImg(`${brRoot}/door-open-day.webp`),
+    },
+    curtain: {
+      noir: loadImg(`${brRoot}/curtain-noir.webp`),
+      day: loadImg(`${brRoot}/curtain-day.webp`),
+    },
+    logoLight: loadImg(`${brRoot}/light-logo-noir.webp`),
+    oledActive: {
+      noir: loadImg(`${brRoot}/oled-active-noir.webp`),
+      day: loadImg(`${brRoot}/oled-active-day.webp`),
+    },
+    tableLaptops: {
+      ceo: loadImg(`${brRoot}/laptop-ceo.webp`),
+      aro: loadImg(`${brRoot}/laptop-aro.webp`),
+      cto: loadImg(`${brRoot}/laptop-cto.webp`),
+    },
+    occ: {
+      table: {
+        noir: loadImg(`${brRoot}/occ-boardroom-table-noir.webp`),
+        day: loadImg(`${brRoot}/occ-boardroom-table-day.webp`),
+      },
+      doorClosed: {
+        noir: loadImg(`${brRoot}/occ-door-wall-closed-noir.webp`),
+        day: loadImg(`${brRoot}/occ-door-wall-closed-day.webp`),
+      },
+      doorOpen: {
+        noir: loadImg(`${brRoot}/occ-door-wall-open-noir.webp`),
+        day: loadImg(`${brRoot}/occ-door-wall-open-day.webp`),
+      },
+    },
+  };
+
+  const sprites = new Map<string, HTMLImageElement>();
   for (const bp of EXEC_TRIUMVIRATE_BLUEPRINTS) {
     for (const k of ['walk-0', 'walk-1', 'walk-2', 'walk-3', 'carry', 'type-0', 'type-1', 'type-2']) {
       const key = `${bp.spriteKey}-${k}`;
-      assets.sprites.set(key, loadImg(`${bpRoot}/sprites-v2/${key}.webp`));
+      sprites.set(key, loadImg(`${bpRoot}/sprites-v2/${key}.webp`));
     }
   }
 
-  // Initialize autonomous executives
   const agents: SimExecutiveAgent[] = createInitialExecutiveAgents(20261209);
-  let doorOpenAlpha = 0;
+  const doorOpenAlpha: Record<RoomId, number> = {
+    'exec-suite': 0,
+    'boardroom-suite': 0,
+  };
   let lastSnapshotTs = 0;
 
-  // Deterministic weather particles inside window UV bounds
   const particles: WeatherParticle[] = Array.from({ length: 72 }, (_, i) => ({
     u: 0.23 + ((i * 37) % 100) * 0.0025,
     v: 0.12 + ((i * 53) % 100) * 0.0046,
@@ -302,9 +415,23 @@ export function mountExecSuiteSlice(
     drift: -0.04 + (i % 5) * 0.015,
   }));
 
+  function switchActiveRoom(nextRoom: RoomId, resetCamera = true) {
+    if (activeRoomId === nextRoom) return;
+    activeRoomId = nextRoom;
+    roomFadeAlpha = 0.88;
+    if (resetCamera && !followActorId) {
+      cam.targetU = 0.5;
+      cam.targetV = 0.52;
+      cam.targetZoom = 1.0;
+    }
+    options.onSnapshot?.(buildSnapshot());
+  }
+
   function toActorState(a: SimExecutiveAgent): ExecLiveActorState {
     return {
       id: a.bp.id,
+      roomId: a.roomId,
+      seatedInBoardroom: a.seatedInBoardroom,
       name: a.bp.name,
       nickname: a.bp.nickname,
       roleKo: a.bp.roleKo,
@@ -322,16 +449,24 @@ export function mountExecSuiteSlice(
   }
 
   function buildSnapshot(): ExecSuiteSnapshot {
+    const roomCounts: Record<RoomId, number> = { 'exec-suite': 0, 'boardroom-suite': 0 };
+    for (const a of agents) {
+      roomCounts[a.roomId] += 1;
+    }
     return {
+      activeRoomId,
+      followActorId,
+      roomCounts,
+      boardroomOledActive: boardroomOledAlpha > 0.3,
       actors: agents.map(toActorState),
-      doorOpen: doorOpenAlpha > 0.3,
+      doorOpen: doorOpenAlpha[activeRoomId] > 0.3,
       curtainsClosed,
       lightsActive: lightsAlpha > 0.35,
       logs: [...logs],
     };
   }
 
-  function computeStageRect(vpW: number, vpH: number) {
+  function computeStageRect(vpW: number, vpH: number): StageRect {
     const padX = vpW < 640 ? 0.98 : 0.96;
     const padY = vpH < 640 ? 0.92 : 0.94;
     const baseScale = Math.min((vpW * padX) / EXEC_SUITE_W, (vpH * padY) / EXEC_SUITE_H);
@@ -343,7 +478,7 @@ export function mountExecSuiteSlice(
     return { ox, oy, drawW, drawH, scale };
   }
 
-  function drawPatch(img: HTMLImageElement, uv: UVRect, rect: ReturnType<typeof computeStageRect>, alpha = 1) {
+  function drawPatch(img: HTMLImageElement, uv: UVRect, rect: StageRect, alpha = 1) {
     if (alpha <= 0.005 || !img.complete || img.naturalWidth === 0) return;
     ctx.save();
     ctx.globalAlpha = clamp01(alpha);
@@ -357,7 +492,7 @@ export function mountExecSuiteSlice(
     ctx.restore();
   }
 
-  // Interactive pan / zoom / click-to-select
+  // Interactive pan / zoom / click-to-select / click doorway portal to switch room
   let dragging = false;
   let moved = false;
   let lastX = 0;
@@ -371,10 +506,25 @@ export function mountExecSuiteSlice(
     canvas.setPointerCapture(e.pointerId);
   };
   const onMove = (e: PointerEvent) => {
-    if (!dragging) return;
+    const box = canvas.getBoundingClientRect();
+    const cx = e.clientX - box.left;
+    const cy = e.clientY - box.top;
+    if (!dragging) {
+      const overPortal =
+        portalHitBox !== null &&
+        cx >= portalHitBox.x &&
+        cx <= portalHitBox.x + portalHitBox.w &&
+        cy >= portalHitBox.y &&
+        cy <= portalHitBox.y + portalHitBox.h;
+      canvas.style.cursor = overPortal ? 'pointer' : 'grab';
+      return;
+    }
     const dx = e.clientX - lastX;
     const dy = e.clientY - lastY;
-    if (Math.hypot(dx, dy) > 4) moved = true;
+    if (Math.hypot(dx, dy) > 4) {
+      moved = true;
+      followActorId = null; // Manual pan releases camera follow
+    }
     lastX = e.clientX;
     lastY = e.clientY;
     const rect = computeStageRect(canvas.clientWidth || 1280, canvas.clientHeight || 720);
@@ -394,10 +544,26 @@ export function mountExecSuiteSlice(
       const box = canvas.getBoundingClientRect();
       const cx = e.clientX - box.left;
       const cy = e.clientY - box.top;
+
+      // 1. Check direct click on interactive automatic doorway portal pill
+      if (
+        portalHitBox &&
+        cx >= portalHitBox.x &&
+        cx <= portalHitBox.x + portalHitBox.w &&
+        cy >= portalHitBox.y &&
+        cy <= portalHitBox.y + portalHitBox.h
+      ) {
+        followActorId = null;
+        switchActiveRoom(portalHitBox.targetRoomId, true);
+        return;
+      }
+
+      // 2. Check click on visible executive in active room
       const rect = computeStageRect(box.width, box.height);
       let hit: SimExecutiveAgent | null = null;
       let bestDist = 48;
       for (const ag of agents) {
+        if (ag.roomId !== activeRoomId) continue;
         const sx = rect.ox + ag.u * rect.drawW;
         const sy = rect.oy + ag.v * rect.drawH - ag.bp.heightRatio * rect.drawH * 0.5;
         const d = Math.hypot(cx - sx, cy - sy);
@@ -422,14 +588,30 @@ export function mountExecSuiteSlice(
   canvas.addEventListener('wheel', onWheel, { passive: false });
 
   function stepFrame(dt: number) {
-    // Camera lerp
+    // Follow-Agent smooth camera tracking across rooms
+    if (followActorId) {
+      const targetAg = agents.find((a) => a.bp.id === followActorId);
+      if (targetAg) {
+        if (targetAg.roomId !== activeRoomId) {
+          switchActiveRoom(targetAg.roomId, false);
+        }
+        cam.targetU = Math.max(0.28, Math.min(0.72, targetAg.u));
+        cam.targetV = Math.max(0.32, Math.min(0.76, targetAg.v - 0.04));
+        cam.targetZoom = 1.65;
+      }
+    }
+
     const cl = Math.min(1, dt * 7);
     cam.focusU += (cam.targetU - cam.focusU) * cl;
     cam.focusV += (cam.targetV - cam.focusV) * cl;
     cam.zoom += (cam.targetZoom - cam.zoom) * cl;
 
-    // Step fully autonomous utility AI life!
-    stepExecutiveAutonomousLife(agents, navGrid, dt, {
+    if (roomFadeAlpha > 0) {
+      roomFadeAlpha = Math.max(0, roomFadeAlpha - dt * 2.9); // ~340ms smooth cross-fade
+    }
+
+    // Step ALL executives continuously across BOTH rooms!
+    stepExecutiveAutonomousLife(agents, navGrids, dt, {
       weather,
       solarHour,
       curtainsClosed,
@@ -437,33 +619,52 @@ export function mountExecSuiteSlice(
         curtainsClosed = closed;
       },
       pushLog,
+      onRoomTransfer: (ag, _fromRoom, toRoom) => {
+        if (followActorId === ag.bp.id) {
+          switchActiveRoom(toRoom, false);
+          pushLog(ag.bp.nickname, `따라가기 카메라 → ${toRoom === 'boardroom-suite' ? '대회의실' : '임원실'} 자동 전환`);
+        }
+      },
     });
 
-    // Smooth curtain slide animation (0 = open, 1 = fully drawn closed)
+    // Smooth curtain slide
     const targetCurtain = curtainsClosed ? 1 : 0;
     curtainAlpha += (targetCurtain - curtainAlpha) * Math.min(1, dt * 3.8);
     if (curtainAlpha < 0.004) curtainAlpha = 0;
     if (curtainAlpha > 0.996) curtainAlpha = 1;
 
-    // Smooth sunset architectural lighting + iNVTRY logo backlight ramp
+    // Sunset architectural lighting & iNVTRY wall logo backlight
     const solar = computeSolarWeights(solarHour);
     const autoLights = clamp01(solar.noir * 1.15 + solar.golden * 0.52 + (weather === 'thunderstorm' ? 0.45 : 0));
     const targetLights = lightsMode === 'on' ? 1 : lightsMode === 'off' ? 0 : autoLights;
     lightsAlpha += (targetLights - lightsAlpha) * Math.min(1, dt * 3.2);
 
-    // Automatic sliding glass door proximity sensor
-    let nearestDoor = Infinity;
-    for (const ag of agents) {
-      if (ag.activity === 'SEATED') continue;
-      const d = Math.hypot(ag.u - EXEC_DOOR_THRESHOLD_UV.u, ag.v - EXEC_DOOR_THRESHOLD_UV.v);
-      if (d < nearestDoor) nearestDoor = d;
-    }
-    const targetDoor = nearestDoor < 0.095 ? 1 : 0;
-    doorOpenAlpha += (targetDoor - doorOpenAlpha) * Math.min(1, dt * 7.5);
-    if (doorOpenAlpha < 0.005) doorOpenAlpha = 0;
-    if (doorOpenAlpha > 0.995) doorOpenAlpha = 1;
+    // Ultra-wide Boardroom OLED Presentation Screen auto-activates when >=1 executive enters Boardroom!
+    const hasBoardroomOccupant = agents.some((a) => a.roomId === 'boardroom-suite');
+    const targetOled = hasBoardroomOccupant ? 1 : 0;
+    boardroomOledAlpha += (targetOled - boardroomOledAlpha) * Math.min(1, dt * 3.6);
+    if (boardroomOledAlpha < 0.005) boardroomOledAlpha = 0;
+    if (boardroomOledAlpha > 0.995) boardroomOledAlpha = 1;
 
-    // Step window weather particles
+    // Independent automatic sliding glass door proximity sensors per room
+    const thresholds: Record<RoomId, UVPoint> = {
+      'exec-suite': EXEC_DOOR_THRESHOLD_UV,
+      'boardroom-suite': BOARDROOM_DOOR_THRESHOLD_UV,
+    };
+    for (const rid of ['exec-suite', 'boardroom-suite'] as const) {
+      let nearest = Infinity;
+      for (const ag of agents) {
+        if (ag.roomId !== rid || ag.activity === 'SEATED' || ag.seatedInBoardroom) continue;
+        const d = Math.hypot(ag.u - thresholds[rid].u, ag.v - thresholds[rid].v);
+        if (d < nearest) nearest = d;
+      }
+      const targetDoor = nearest < 0.098 ? 1 : 0;
+      doorOpenAlpha[rid] += (targetDoor - doorOpenAlpha[rid]) * Math.min(1, dt * 7.5);
+      if (doorOpenAlpha[rid] < 0.005) doorOpenAlpha[rid] = 0;
+      if (doorOpenAlpha[rid] > 0.995) doorOpenAlpha[rid] = 1;
+    }
+
+    // Window weather particles
     for (const p of particles) {
       const speedMult = weather === 'snow' ? 0.25 : weather === 'yellow_dust' || weather === 'fog' ? 0.14 : 1.0;
       p.v += p.speed * speedMult * dt;
@@ -483,17 +684,17 @@ export function mountExecSuiteSlice(
     }
 
     const now = performance.now();
-    if (now - lastSnapshotTs > 450) {
+    if (now - lastSnapshotTs > 350) {
       lastSnapshotTs = now;
       options.onSnapshot?.(buildSnapshot());
     }
   }
 
-  function renderWindowWeather(rect: ReturnType<typeof computeStageRect>, now: number) {
-    if (curtainAlpha > 0.97) return; // Curtains fully closed hide outside window!
+  function renderWindowWeather(rect: StageRect, now: number, windowPoly: readonly UVPoint[]) {
+    if (curtainAlpha > 0.97) return;
     ctx.save();
     ctx.beginPath();
-    SUITE_WINDOW_GLASS_POLY.forEach((p, idx) => {
+    windowPoly.forEach((p, idx) => {
       const sx = rect.ox + p.u * rect.drawW;
       const sy = rect.oy + p.v * rect.drawH;
       if (idx === 0) ctx.moveTo(sx, sy);
@@ -503,10 +704,8 @@ export function mountExecSuiteSlice(
     ctx.clip();
 
     if (weather === 'rain' || weather === 'thunderstorm') {
-      // Moody overcast glass tint
       ctx.fillStyle = weather === 'thunderstorm' ? 'rgba(15, 23, 42, 0.38)' : 'rgba(30, 41, 59, 0.22)';
       ctx.fillRect(rect.ox, rect.oy, rect.drawW, rect.drawH);
-      // Diagonal rain streaks strictly outside window panes
       ctx.strokeStyle = 'rgba(203, 224, 245, 0.52)';
       ctx.lineWidth = Math.max(1, 1.15 * rect.scale);
       for (const p of particles) {
@@ -534,7 +733,6 @@ export function mountExecSuiteSlice(
         ctx.fill();
       }
     } else if (weather === 'yellow_dust') {
-      // Authentic Korean 황사 amber particulate haze strictly outside the panoramic glass!
       ctx.fillStyle = 'rgba(202, 138, 4, 0.34)';
       ctx.fillRect(rect.ox, rect.oy, rect.drawW, rect.drawH);
       ctx.fillStyle = 'rgba(234, 179, 8, 0.42)';
@@ -553,11 +751,13 @@ export function mountExecSuiteSlice(
     ctx.restore();
   }
 
-  function renderSolarShafts(rect: ReturnType<typeof computeStageRect>, solar: { day: number; golden: number; noir: number }) {
-    const sunStrength = (solar.day * 0.75 + solar.golden * 1.0) * (1 - curtainAlpha) * (weather === 'rain' || weather === 'thunderstorm' ? 0.15 : 1);
+  function renderSolarShafts(rect: StageRect, solar: { day: number; golden: number; noir: number }) {
+    const sunStrength =
+      (solar.day * 0.75 + solar.golden * 1.0) *
+      (1 - curtainAlpha) *
+      (weather === 'rain' || weather === 'thunderstorm' ? 0.15 : 1);
     if (sunStrength <= 0.04) return;
 
-    // Shift sun shaft direction smoothly across floor as solarHour moves 7 -> 18!
     const hourNorm = clamp01((solarHour - 7) / 11);
     const shiftU = 0.09 + hourNorm * 0.12;
     const shiftV = 0.12 + (1 - Math.abs(hourNorm - 0.5) * 2) * 0.07;
@@ -567,7 +767,7 @@ export function mountExecSuiteSlice(
     const isWarm = solar.golden > 0.25 || weather === 'yellow_dust';
     const colRgb = weather === 'yellow_dust' ? '234, 179, 8' : isWarm ? '253, 186, 116' : '255, 250, 235';
     const grad = ctx.createLinearGradient(
-      rect.ox + 0.30 * rect.drawW,
+      rect.ox + 0.3 * rect.drawW,
       rect.oy + 0.34 * rect.drawH,
       rect.ox + (0.36 + shiftU) * rect.drawW,
       rect.oy + (0.48 + shiftV) * rect.drawH
@@ -576,7 +776,6 @@ export function mountExecSuiteSlice(
     grad.addColorStop(1, `rgba(${colRgb}, 0)`);
     ctx.fillStyle = grad;
 
-    // 3 architectural sunlit panes pouring across the herringbone floor
     for (let i = 0; i < 3; i += 1) {
       const uA = 0.28 + i * 0.062;
       const vA = 0.49 - i * 0.048;
@@ -593,12 +792,8 @@ export function mountExecSuiteSlice(
     ctx.restore();
   }
 
-  function renderDeskScreenAndSteamForAgent(
-    ag: SimExecutiveAgent,
-    rect: ReturnType<typeof computeStageRect>,
-    now: number
-  ) {
-    const isWorkingAtDesk = ag.activity === 'SEATED' && ag.deskState !== 'nolaptop';
+  function renderDeskScreenAndSteamForAgent(ag: SimExecutiveAgent, rect: StageRect, now: number) {
+    const isWorkingAtDesk = ag.roomId === 'exec-suite' && ag.activity === 'SEATED' && ag.deskState !== 'nolaptop';
     for (const sq of EXEC_SCREEN_QUADS) {
       if (sq.deskId !== ag.bp.deskId) continue;
       if (sq.kind === 'laptop' && ag.deskState === 'nolaptop') continue;
@@ -645,6 +840,117 @@ export function mountExecSuiteSlice(
     }
   }
 
+  function renderExecutiveSprite(
+    ag: SimExecutiveAgent,
+    rect: StageRect,
+    sunShiftX: number,
+    sunShadowOp: number
+  ) {
+    const sx = rect.ox + ag.u * rect.drawW;
+    const sy = rect.oy + ag.v * rect.drawH;
+    const targetH = ag.bp.heightRatio * rect.drawH;
+    const isSeatedPose = ag.activity === 'SEATED' || ag.seatedInBoardroom;
+
+    let spriteKey = `${ag.bp.spriteKey}-walk-0`;
+    let flipX = false;
+    let bob = 0;
+
+    if (isSeatedPose) {
+      const isBusy = ag.drives.workIntensity > 68 || ag.seatedInBoardroom;
+      const phase = Math.floor(ag.typingClock) % (isBusy ? 4 : 3);
+      const tIdx = isBusy ? (phase === 0 || phase === 2 ? 2 : 1) : phase === 1 ? 1 : 0;
+      spriteKey = `${ag.bp.spriteKey}-type-${tIdx}`;
+      flipX = false; // Exact seated angle matches both exec-suite AND boardroom chairs!
+    } else if (ag.activity === 'WALKING') {
+      const strideFrame = Math.floor(ag.strideDist * 38) % 4;
+      spriteKey = ag.carryingLaptop ? `${ag.bp.spriteKey}-carry` : `${ag.bp.spriteKey}-walk-${strideFrame}`;
+      flipX = ag.facingLeft;
+      bob = Math.abs(Math.sin(ag.strideDist * 38 * (Math.PI * 0.5))) * (targetH * 0.028);
+    } else {
+      spriteKey = ag.carryingLaptop ? `${ag.bp.spriteKey}-carry` : `${ag.bp.spriteKey}-walk-1`;
+      flipX = ag.facingLeft;
+    }
+
+    const sp = sprites.get(spriteKey);
+
+    if (!isSeatedPose) {
+      ctx.save();
+      ctx.fillStyle = `rgba(0, 0, 0, ${sunShadowOp})`;
+      ctx.beginPath();
+      ctx.ellipse(sx + sunShiftX * 0.45, sy - 1, targetH * 0.23, targetH * 0.085, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+    }
+
+    if (selectedId === ag.bp.id || followActorId === ag.bp.id) {
+      ctx.save();
+      ctx.strokeStyle = followActorId === ag.bp.id ? '#4ADE80' : '#D6B889';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.ellipse(sx, sy - 2, targetH * 0.28, targetH * 0.105, 0, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    if (sp && sp.complete && sp.naturalWidth > 0) {
+      const drawW = targetH * (sp.naturalWidth / sp.naturalHeight);
+      ctx.save();
+      ctx.translate(sx, sy - bob);
+      if (flipX) ctx.scale(-1, 1);
+      ctx.drawImage(sp, -drawW * 0.5, -targetH, drawW, targetH);
+      ctx.restore();
+
+      if (ag.carryingCoffee && !isSeatedPose) {
+        const mugX = sx + (ag.facingLeft ? -drawW * 0.3 : drawW * 0.3);
+        const mugY = sy - targetH * 0.44 - bob;
+        ctx.save();
+        ctx.fillStyle = '#F5F5F4';
+        ctx.strokeStyle = '#52525B';
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.roundRect(mugX - 3.5, mugY - 4.5, 7, 8, 1.5);
+        ctx.fill();
+        ctx.stroke();
+        ctx.restore();
+      }
+    }
+  }
+
+  function renderInteractivePortalPill(rect: StageRect, isNoirDom: boolean, vpW: number) {
+    const targetRoom: RoomId = activeRoomId === 'exec-suite' ? 'boardroom-suite' : 'exec-suite';
+    const targetCount = agents.filter((a) => a.roomId === targetRoom).length;
+    const label =
+      activeRoomId === 'exec-suite'
+        ? `대회의실 이동 →${targetCount > 0 ? ` (${targetCount})` : ''}`
+        : `← 임원실 복귀${targetCount > 0 ? ` (${targetCount})` : ''}`;
+    const uiScale = vpW < 520 ? 0.8 : 1.0;
+    const px = rect.ox + 0.326 * rect.drawW;
+    const py = rect.oy + 0.848 * rect.drawH;
+
+    ctx.save();
+    ctx.font = `600 ${Math.round(11 * uiScale * 10) / 10}px Inter, -apple-system, sans-serif`;
+    const tw = ctx.measureText(label).width + 20 * uiScale;
+    const bh = 23 * uiScale;
+    const rx = px - tw * 0.5;
+    const ry = py - bh * 0.5;
+
+    portalHitBox = { x: rx, y: ry, w: tw, h: bh, targetRoomId: targetRoom };
+
+    ctx.fillStyle = isNoirDom ? 'rgba(18, 20, 25, 0.90)' : 'rgba(255, 255, 255, 0.94)';
+    ctx.strokeStyle = targetCount > 0 ? 'rgba(74, 222, 128, 0.78)' : 'rgba(214, 184, 137, 0.65)';
+    ctx.lineWidth = 1.25;
+    ctx.beginPath();
+    ctx.roundRect(rx, ry, tw, bh, bh * 0.5);
+    ctx.fill();
+    ctx.stroke();
+
+    ctx.fillStyle = isNoirDom ? '#F4F4F5' : '#18181B';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(label, px, py + 0.5);
+    ctx.restore();
+  }
+
   function render(now: number) {
     const dpr = Math.min(window.devicePixelRatio || 1, 2);
     const vpW = canvas.clientWidth || 1280;
@@ -657,49 +963,85 @@ export function mountExecSuiteSlice(
 
     const solar = computeSolarWeights(solarHour);
     const isNoirDom = solar.noir >= 0.5;
-    // Exact outer studio backdrop smoothly interpolating Day (#F1F2ED) <-> Noir (#0E0F12)
-    ctx.fillStyle = blendHex([241, 242, 237], [14, 15, 18], solar.noir);
+    const backdropColor = blendHex([241, 242, 237], [14, 15, 18], solar.noir);
+    ctx.fillStyle = backdropColor;
     ctx.fillRect(0, 0, vpW, vpH);
 
     const rect = computeStageRect(vpW, vpH);
-    const baseImg = assets.bg.day;
-    if (!baseImg.complete || baseImg.naturalWidth === 0) return;
+    const isBoardroom = activeRoomId === 'boardroom-suite';
+    const roomBg = isBoardroom ? boardroomAssets.bg : execAssets.bg;
+    if (!roomBg.day.complete || roomBg.day.naturalWidth === 0) return;
 
     // Layer 0: Smooth 3-stage pixel-locked solar background (Day -> Golden Hour -> OLED Noir)
-    ctx.drawImage(assets.bg.day, rect.ox, rect.oy, rect.drawW, rect.drawH);
-    if (solar.golden > 0.01 && assets.bg.golden.complete) {
+    ctx.drawImage(roomBg.day, rect.ox, rect.oy, rect.drawW, rect.drawH);
+    if (solar.golden > 0.01 && roomBg.golden.complete) {
       ctx.save();
       ctx.globalAlpha = solar.golden;
-      ctx.drawImage(assets.bg.golden, rect.ox, rect.oy, rect.drawW, rect.drawH);
+      ctx.drawImage(roomBg.golden, rect.ox, rect.oy, rect.drawW, rect.drawH);
       ctx.restore();
     }
-    if (solar.noir > 0.01 && assets.bg.noir.complete) {
+    if (solar.noir > 0.01 && roomBg.noir.complete) {
       ctx.save();
       ctx.globalAlpha = solar.noir;
-      ctx.drawImage(assets.bg.noir, rect.ox, rect.oy, rect.drawW, rect.drawH);
+      ctx.drawImage(roomBg.noir, rect.ox, rect.oy, rect.drawW, rect.drawH);
       ctx.restore();
     }
 
-    // Layer 0.2: Glowing `iNVTRY` wall logo backlight & evening architectural cove lighting!
+    // Layer 0.2: Glowing `iNVTRY` wall logo halo backlight
     if (lightsAlpha > 0.02) {
       const logoPulse = 0.88 + Math.sin(now * 0.0022) * 0.12;
-      drawPatch(assets.logoLight, EXEC_LOGO_LIGHT_UV, rect, lightsAlpha * logoPulse * (0.45 + solar.noir * 0.55));
+      drawPatch(
+        isBoardroom ? boardroomAssets.logoLight : execAssets.logoLight,
+        isBoardroom ? BOARDROOM_LOGO_LIGHT_UV : EXEC_LOGO_LIGHT_UV,
+        rect,
+        lightsAlpha * logoPulse * (0.45 + solar.noir * 0.55)
+      );
     }
 
-    // Layer 0.3: Window-clipped Live `/app` Weather FX (strictly outside panoramic glass!)
-    renderWindowWeather(rect, now);
+    // Layer 0.25: Ultra-wide Boardroom OLED Presentation Screen (powers ON when executives occupy Boardroom!)
+    if (isBoardroom && boardroomOledAlpha > 0.01) {
+      drawPatch(
+        isNoirDom ? boardroomAssets.oledActive.noir : boardroomAssets.oledActive.day,
+        BOARDROOM_OLED_PATCH_UV,
+        rect,
+        boardroomOledAlpha
+      );
+      // Subtle animated golden/cyan telemetry scan pulse across active OLED wall
+      const scanPulse = 0.06 + Math.sin(now * 0.0032) * 0.04;
+      ctx.save();
+      ctx.beginPath();
+      BOARDROOM_OLED_SCREEN_QUAD.forEach((p, idx) => {
+        const sx = rect.ox + p.u * rect.drawW;
+        const sy = rect.oy + p.v * rect.drawH;
+        if (idx === 0) ctx.moveTo(sx, sy);
+        else ctx.lineTo(sx, sy);
+      });
+      ctx.closePath();
+      ctx.fillStyle = `rgba(125, 211, 252, ${scanPulse * boardroomOledAlpha})`;
+      ctx.fill();
+      ctx.restore();
+    }
 
-    // Layer 0.4: Progressive Sliding Architectural Curtains (left + right panels closing smoothly!)
+    // Layer 0.3: Window-clipped Live `/app` Weather FX
+    renderWindowWeather(rect, now, isBoardroom ? BOARDROOM_WINDOW_GLASS_POLY : SUITE_WINDOW_GLASS_POLY);
+
+    // Layer 0.4: Progressive Sliding Architectural Curtains
     if (curtainAlpha > 0.01) {
-      const curImg = isNoirDom ? assets.curtain.noir : assets.curtain.day;
+      const curImg = isBoardroom
+        ? isNoirDom
+          ? boardroomAssets.curtain.noir
+          : boardroomAssets.curtain.day
+        : isNoirDom
+          ? execAssets.curtain.noir
+          : execAssets.curtain.day;
+      const curUv = isBoardroom ? BOARDROOM_CURTAIN_PATCH_UV : EXEC_CURTAIN_PATCH_UV;
       if (curImg.complete && curImg.naturalWidth > 0) {
-        const cx = rect.ox + EXEC_CURTAIN_PATCH_UV.u1 * rect.drawW;
-        const cy = rect.oy + EXEC_CURTAIN_PATCH_UV.v1 * rect.drawH;
-        const cw = (EXEC_CURTAIN_PATCH_UV.u2 - EXEC_CURTAIN_PATCH_UV.u1) * rect.drawW;
-        const ch = (EXEC_CURTAIN_PATCH_UV.v2 - EXEC_CURTAIN_PATCH_UV.v1) * rect.drawH;
+        const cx = rect.ox + curUv.u1 * rect.drawW;
+        const cy = rect.oy + curUv.v1 * rect.drawH;
+        const cw = (curUv.u2 - curUv.u1) * rect.drawW;
+        const ch = (curUv.v2 - curUv.v1) * rect.drawH;
         const halfDraw = cw * 0.5 * curtainAlpha;
         ctx.save();
-        // Left curtain panel sliding right + right curtain panel sliding left
         ctx.beginPath();
         ctx.rect(cx, cy, halfDraw + 2, ch);
         ctx.rect(cx + cw - halfDraw - 2, cy, halfDraw + 2, ch);
@@ -709,28 +1051,37 @@ export function mountExecSuiteSlice(
       }
     }
 
-    // Layer 0.5: Dynamic Per-Desk Daily State Patches (`clean` / `busy` / `nolaptop` + individual desk lamp!)
-    for (const ag of agents) {
-      const did: DeskId = ag.bp.deskId;
-      const dRect = EXEC_DESK_PATCH_UVS[did];
-      const set = assets.deskPatches[did];
-      if (ag.deskState === 'busy') {
-        drawPatch(isNoirDom ? set.busyNoir : set.busyDay, dRect, rect, 1);
-      } else if (ag.deskState === 'nolaptop') {
-        drawPatch(isNoirDom ? set.nolaptopNoir : set.nolaptopDay, dRect, rect, 1);
-      }
-      // Individual executive brass desk lamp lights up warmly when working after sunset!
-      if (lightsAlpha > 0.15 && (ag.deskLampActive || lightsMode === 'on') && isNoirDom) {
-        drawPatch(set.litNoir, dRect, rect, lightsAlpha * (ag.deskState === 'nolaptop' ? 0.25 : 0.72));
+    // Layer 0.5 (`exec-suite` only): Dynamic Per-Desk Daily State Patches (`clean`/`busy`/`nolaptop` + desk lamps!)
+    if (!isBoardroom) {
+      for (const ag of agents) {
+        const did: DeskId = ag.bp.deskId;
+        const dRect = EXEC_DESK_PATCH_UVS[did];
+        const set = execAssets.deskPatches[did];
+        if (ag.deskState === 'busy') {
+          drawPatch(isNoirDom ? set.busyNoir : set.busyDay, dRect, rect, 1);
+        } else if (ag.deskState === 'nolaptop') {
+          drawPatch(isNoirDom ? set.nolaptopNoir : set.nolaptopDay, dRect, rect, 1);
+        }
+        if (lightsAlpha > 0.15 && (ag.deskLampActive || lightsMode === 'on') && isNoirDom) {
+          drawPatch(set.litNoir, dRect, rect, lightsAlpha * (ag.deskState === 'nolaptop' ? 0.25 : 0.72));
+        }
       }
     }
 
-    // Layer 0.7: Pixel-Locked Feathered Open Automatic Sliding Door Patch
-    if (doorOpenAlpha > 0.01) {
-      drawPatch(isNoirDom ? assets.doorOpen.noir : assets.doorOpen.day, EXEC_DOOR_PATCH_UV, rect, doorOpenAlpha);
+    // Layer 0.7: Pixel-Locked Feathered Open Automatic Sliding Door Patch (per active room!)
+    const activeDoorAlpha = doorOpenAlpha[activeRoomId];
+    if (activeDoorAlpha > 0.01) {
+      const doorImg = isBoardroom
+        ? isNoirDom
+          ? boardroomAssets.doorOpen.noir
+          : boardroomAssets.doorOpen.day
+        : isNoirDom
+          ? execAssets.doorOpen.noir
+          : execAssets.doorOpen.day;
+      drawPatch(doorImg, isBoardroom ? BOARDROOM_DOOR_PATCH_UV : EXEC_DOOR_PATCH_UV, rect, activeDoorAlpha);
     }
 
-    // Optional Walkmask & A* Route Visual Debug Layer
+    // Optional Walkmask & A* Route Debug Layer for active room
     if (showWalkmask) {
       ctx.save();
       const drawPoly = (pts: readonly UVPoint[], fill: string, stroke: string) => {
@@ -748,13 +1099,21 @@ export function mountExecSuiteSlice(
         ctx.fill();
         ctx.stroke();
       };
-      drawPoly(SUITE_INTERIOR_FLOOR_POLY, 'rgba(74, 222, 128, 0.14)', 'rgba(74, 222, 128, 0.65)');
-      drawPoly(SUITE_DOORWAY_CORRIDOR_POLY, 'rgba(56, 189, 248, 0.18)', 'rgba(56, 189, 248, 0.8)');
-      for (const obs of SUITE_OBSTACLE_POLYS) {
+      drawPoly(
+        isBoardroom ? BOARDROOM_INTERIOR_FLOOR_POLY : SUITE_INTERIOR_FLOOR_POLY,
+        'rgba(74, 222, 128, 0.14)',
+        'rgba(74, 222, 128, 0.65)'
+      );
+      drawPoly(
+        isBoardroom ? BOARDROOM_DOORWAY_CORRIDOR_POLY : SUITE_DOORWAY_CORRIDOR_POLY,
+        'rgba(56, 189, 248, 0.18)',
+        'rgba(56, 189, 248, 0.8)'
+      );
+      for (const obs of isBoardroom ? BOARDROOM_OBSTACLE_POLYS : SUITE_OBSTACLE_POLYS) {
         drawPoly(obs, 'rgba(248, 113, 113, 0.22)', 'rgba(248, 113, 113, 0.85)');
       }
       for (const ag of agents) {
-        if (ag.activity === 'WALKING' && ag.path.length > 1) {
+        if (ag.roomId === activeRoomId && ag.activity === 'WALKING' && ag.path.length > 1) {
           ctx.strokeStyle = '#FACC15';
           ctx.lineWidth = 2.2;
           ctx.setLineDash([5, 4]);
@@ -772,165 +1131,132 @@ export function mountExecSuiteSlice(
       ctx.restore();
     }
 
-    // Unified Y-Depth Queue combining 3 Chroma-Key Animated Executives + 4 Dynamic Foreground Occlusion Layers
+    // Unified 2.5D Y-Depth Queue for visible executives + foreground occlusion layers
     type DrawItem = { depthV: number; draw: () => void };
     const queue: DrawItem[] = [];
-    const ceoAgent = agents.find((a) => a.bp.id === 'exec-ceo')!;
-    const aroAgent = agents.find((a) => a.bp.id === 'exec-aro')!;
-    const ctoAgent = agents.find((a) => a.bp.id === 'exec-cto')!;
 
-    const pickDeskOcc = (
-      set: {
-        cleanNoir: HTMLImageElement;
-        cleanDay: HTMLImageElement;
-        busyNoir: HTMLImageElement;
-        busyDay: HTMLImageElement;
-        nolaptopNoir: HTMLImageElement;
-        nolaptopDay: HTMLImageElement;
-      },
-      st: DeskVisualState
-    ) =>
-      st === 'busy'
-        ? isNoirDom
-          ? set.busyNoir
-          : set.busyDay
-        : st === 'nolaptop'
+    if (!isBoardroom) {
+      const ceoAgent = agents.find((a) => a.bp.id === 'exec-ceo')!;
+      const aroAgent = agents.find((a) => a.bp.id === 'exec-aro')!;
+      const ctoAgent = agents.find((a) => a.bp.id === 'exec-cto')!;
+      const pickDeskOcc = (
+        set: {
+          cleanNoir: HTMLImageElement;
+          cleanDay: HTMLImageElement;
+          busyNoir: HTMLImageElement;
+          busyDay: HTMLImageElement;
+          nolaptopNoir: HTMLImageElement;
+          nolaptopDay: HTMLImageElement;
+        },
+        st: DeskVisualState
+      ) =>
+        st === 'busy'
           ? isNoirDom
-            ? set.nolaptopNoir
-            : set.nolaptopDay
-          : isNoirDom
-            ? set.cleanNoir
-            : set.cleanDay;
+            ? set.busyNoir
+            : set.busyDay
+          : st === 'nolaptop'
+            ? isNoirDom
+              ? set.nolaptopNoir
+              : set.nolaptopDay
+            : isNoirDom
+              ? set.cleanNoir
+              : set.cleanDay;
 
-    for (const occ of EXEC_OCCLUSION_LAYERS) {
+      for (const occ of EXEC_OCCLUSION_LAYERS) {
+        queue.push({
+          depthV: occ.depthV,
+          draw: () => {
+            let img: HTMLImageElement;
+            let deskOwner: SimExecutiveAgent | null = null;
+            if (occ.id === 'ceo-desk') {
+              img = pickDeskOcc(execAssets.occ.ceo, ceoAgent.deskState);
+              deskOwner = ceoAgent;
+            } else if (occ.id === 'aro-desk') {
+              img = pickDeskOcc(execAssets.occ.aro, aroAgent.deskState);
+              deskOwner = aroAgent;
+            } else if (occ.id === 'cto-desk') {
+              img = pickDeskOcc(execAssets.occ.cto, ctoAgent.deskState);
+              deskOwner = ctoAgent;
+            } else {
+              img =
+                activeDoorAlpha > 0.35
+                  ? isNoirDom
+                    ? execAssets.occ.doorOpen.noir
+                    : execAssets.occ.doorOpen.day
+                  : isNoirDom
+                    ? execAssets.occ.doorClosed.noir
+                    : execAssets.occ.doorClosed.day;
+            }
+            if (img.complete && img.naturalWidth > 0) {
+              ctx.drawImage(img, rect.ox, rect.oy, rect.drawW, rect.drawH);
+            }
+            if (deskOwner) {
+              renderDeskScreenAndSteamForAgent(deskOwner, rect, now);
+            }
+          },
+        });
+      }
+    } else {
+      // Boardroom Foreground Occlusion #1: Monolithic Travertine Table + Seated Executives' Bespoke Laptops!
       queue.push({
-        depthV: occ.depthV,
+        depthV: BOARDROOM_TABLE_OCCLUSION_DEPTH_V,
         draw: () => {
-          let img: HTMLImageElement;
-          let deskOwner: SimExecutiveAgent | null = null;
-          if (occ.id === 'ceo-desk') {
-            img = pickDeskOcc(assets.occ.ceo, ceoAgent.deskState);
-            deskOwner = ceoAgent;
-          } else if (occ.id === 'aro-desk') {
-            img = pickDeskOcc(assets.occ.aro, aroAgent.deskState);
-            deskOwner = aroAgent;
-          } else if (occ.id === 'cto-desk') {
-            img = pickDeskOcc(assets.occ.cto, ctoAgent.deskState);
-            deskOwner = ctoAgent;
-          } else {
-            img =
-              doorOpenAlpha > 0.35
-                ? isNoirDom
-                  ? assets.occ.doorOpen.noir
-                  : assets.occ.doorOpen.day
-                : isNoirDom
-                  ? assets.occ.doorClosed.noir
-                  : assets.occ.doorClosed.day;
+          const tableImg = isNoirDom ? boardroomAssets.occ.table.noir : boardroomAssets.occ.table.day;
+          if (tableImg.complete && tableImg.naturalWidth > 0) {
+            ctx.drawImage(tableImg, rect.ox, rect.oy, rect.drawW, rect.drawH);
           }
+          // Render each seated executive's bespoke laptop onto the cream travertine table!
+          for (const ag of agents) {
+            if (ag.roomId === 'boardroom-suite' && ag.seatedInBoardroom) {
+              const laptopImg = boardroomAssets.tableLaptops[ag.bp.deskId];
+              drawPatch(laptopImg, BOARDROOM_TABLE_LAPTOP_UVS[ag.bp.deskId], rect, 1);
+            }
+          }
+        },
+      });
+      // Boardroom Foreground Occlusion #2: Automatic Door Wall Header & Jambs
+      queue.push({
+        depthV: BOARDROOM_DOOR_OCCLUSION_DEPTH_V,
+        draw: () => {
+          const img =
+            activeDoorAlpha > 0.35
+              ? isNoirDom
+                ? boardroomAssets.occ.doorOpen.noir
+                : boardroomAssets.occ.doorOpen.day
+              : isNoirDom
+                ? boardroomAssets.occ.doorClosed.noir
+                : boardroomAssets.occ.doorClosed.day;
           if (img.complete && img.naturalWidth > 0) {
             ctx.drawImage(img, rect.ox, rect.oy, rect.drawW, rect.drawH);
-          }
-          if (deskOwner) {
-            renderDeskScreenAndSteamForAgent(deskOwner, rect, now);
           }
         },
       });
     }
 
-    // Solar directional shadow vector for walking characters
     const sunShiftX = ((solarHour - 12.5) / 6) * 8 * rect.scale;
     const sunShadowOp = isNoirDom ? 0.36 : 0.24 * (1 - curtainAlpha * 0.45);
 
-    for (const ag of agents) {
+    const visibleAgents = agents.filter((a) => a.roomId === activeRoomId);
+    for (const ag of visibleAgents) {
       queue.push({
         depthV: ag.v,
-        draw: () => {
-          const sx = rect.ox + ag.u * rect.drawW;
-          const sy = rect.oy + ag.v * rect.drawH;
-          const targetH = ag.bp.heightRatio * rect.drawH;
-
-          // Select smooth 4-frame walk, bespoke laptop carry, or live 3-frame seated typing sprite!
-          let spriteKey = `${ag.bp.spriteKey}-walk-0`;
-          let flipX = false;
-          let bob = 0;
-
-          if (ag.activity === 'SEATED') {
-            const isBusy = ag.drives.workIntensity > 68;
-            const phase = Math.floor(ag.typingClock) % (isBusy ? 4 : 3);
-            const tIdx = isBusy ? (phase === 0 || phase === 2 ? 2 : 1) : phase === 1 ? 1 : 0;
-            spriteKey = `${ag.bp.spriteKey}-type-${tIdx}`;
-            flipX = false; // All 3 chroma seated sheets already face their exact desk angle!
-          } else if (ag.activity === 'WALKING') {
-            const strideFrame = Math.floor(ag.strideDist * 38) % 4;
-            spriteKey = ag.carryingLaptop
-              ? `${ag.bp.spriteKey}-carry`
-              : `${ag.bp.spriteKey}-walk-${strideFrame}`;
-            flipX = ag.facingLeft; // All walk/carry sprites natively face RIGHT (+X)
-            bob = Math.abs(Math.sin(ag.strideDist * 38 * (Math.PI * 0.5))) * (targetH * 0.028);
-          } else {
-            // Standing at Espresso Bar / Window / Peer Desk
-            spriteKey = ag.carryingLaptop ? `${ag.bp.spriteKey}-carry` : `${ag.bp.spriteKey}-walk-1`;
-            flipX = ag.facingLeft;
-          }
-
-          const sp = assets.sprites.get(spriteKey);
-
-          // Dynamic directional ground shadow (shifts with solar hour & softens when curtains close!)
-          if (ag.activity !== 'SEATED') {
-            ctx.save();
-            ctx.fillStyle = `rgba(0, 0, 0, ${sunShadowOp})`;
-            ctx.beginPath();
-            ctx.ellipse(sx + sunShiftX * 0.45, sy - 1, targetH * 0.23, targetH * 0.085, 0, 0, Math.PI * 2);
-            ctx.fill();
-            ctx.restore();
-          }
-
-          if (selectedId === ag.bp.id) {
-            ctx.save();
-            ctx.strokeStyle = '#D6B889';
-            ctx.lineWidth = 2;
-            ctx.beginPath();
-            ctx.ellipse(sx, sy - 2, targetH * 0.28, targetH * 0.105, 0, 0, Math.PI * 2);
-            ctx.stroke();
-            ctx.restore();
-          }
-
-          if (sp && sp.complete && sp.naturalWidth > 0) {
-            const drawW = targetH * (sp.naturalWidth / sp.naturalHeight);
-            ctx.save();
-            ctx.translate(sx, sy - bob);
-            if (flipX) ctx.scale(-1, 1);
-            ctx.drawImage(sp, -drawW * 0.5, -targetH, drawW, targetH);
-            ctx.restore();
-
-            // Ceramic coffee mug carried cleanly when returning from Espresso Bar
-            if (ag.carryingCoffee && ag.activity !== 'SEATED') {
-              const mugX = sx + (ag.facingLeft ? -drawW * 0.30 : drawW * 0.30);
-              const mugY = sy - targetH * 0.44 - bob;
-              ctx.save();
-              ctx.fillStyle = '#F5F5F4';
-              ctx.strokeStyle = '#52525B';
-              ctx.lineWidth = 1;
-              ctx.beginPath();
-              ctx.roundRect(mugX - 3.5, mugY - 4.5, 7, 8, 1.5);
-              ctx.fill();
-              ctx.stroke();
-              ctx.restore();
-            }
-          }
-        },
+        draw: () => renderExecutiveSprite(ag, rect, sunShiftX, sunShadowOp),
       });
     }
 
     queue.sort((a, b) => a.depthV - b.depthV);
     for (const item of queue) item.draw();
 
-    // Volumetric solar sun shafts sweeping over floor & desks (dimmed automatically when curtains close!)
+    // Volumetric solar sun shafts sweeping over floor & table
     renderSolarShafts(rect, solar);
 
-    // Crisp Apple HIG name tags & live speech bubbles
-    const uiScale = vpW < 520 ? 0.78 : 1.0;
-    for (const ag of agents) {
+    // Interactive Portal Doorway Switcher Pill right at the automatic glass door
+    renderInteractivePortalPill(rect, isNoirDom, vpW);
+
+    // Crisp Apple HIG name tags & live speech bubbles for executives in active room
+    const isNarrow = vpW < 520;
+    const uiScale = isNarrow ? 0.72 : 1.0;
+    for (const ag of visibleAgents) {
       const sx = rect.ox + ag.u * rect.drawW;
       const sy = rect.oy + ag.v * rect.drawH;
       const targetH = ag.bp.heightRatio * rect.drawH;
@@ -943,14 +1269,20 @@ export function mountExecSuiteSlice(
       const tw = ctx.measureText(label).width + 16 * uiScale;
       const bh = 18 * uiScale;
       ctx.fillStyle = isNoirDom ? 'rgba(15, 17, 21, 0.86)' : 'rgba(255, 255, 255, 0.92)';
-      ctx.strokeStyle = selectedId === ag.bp.id ? '#D6B889' : isNoirDom ? 'rgba(255,255,255,0.16)' : 'rgba(24,24,27,0.14)';
+      ctx.strokeStyle =
+        followActorId === ag.bp.id
+          ? '#4ADE80'
+          : selectedId === ag.bp.id
+            ? '#D6B889'
+            : isNoirDom
+              ? 'rgba(255,255,255,0.16)'
+              : 'rgba(24,24,27,0.14)';
       ctx.lineWidth = 1;
       ctx.beginPath();
       ctx.roundRect(sx - tw * 0.5, badgeY - bh * 0.5, tw, bh, bh * 0.5);
       ctx.fill();
       ctx.stroke();
 
-      // Status dot: green = walking/busy, amber = high-speed sprint typing, grey = calm seated
       ctx.fillStyle =
         ag.activity !== 'SEATED' ? '#4ADE80' : ag.drives.workIntensity > 68 ? '#F59E0B' : '#A1A1AA';
       ctx.beginPath();
@@ -963,10 +1295,12 @@ export function mountExecSuiteSlice(
       ctx.fillText(label, sx - tw * 0.5 + 13 * uiScale, badgeY + 0.5);
 
       if (ag.speech) {
-        ctx.font = `600 ${Math.round(11 * uiScale * 10) / 10}px Inter, -apple-system, sans-serif`;
-        const sw = ctx.measureText(ag.speech).width + 18 * uiScale;
-        const sh = 22 * uiScale;
-        const sbY = badgeY - 24 * uiScale;
+        const speechText =
+          isNarrow && ag.speech.length > 18 ? `${ag.speech.slice(0, 17)}…` : ag.speech;
+        ctx.font = `600 ${Math.round((isNarrow ? 9.5 : 11) * 10) / 10}px Inter, -apple-system, sans-serif`;
+        const sw = ctx.measureText(speechText).width + (isNarrow ? 12 : 18);
+        const sh = isNarrow ? 18 : 22;
+        const sbY = badgeY - (isNarrow ? 19 : 24);
         ctx.fillStyle = 'rgba(255, 255, 255, 0.96)';
         ctx.strokeStyle = 'rgba(24, 24, 27, 0.16)';
         ctx.lineWidth = 1;
@@ -976,8 +1310,17 @@ export function mountExecSuiteSlice(
         ctx.stroke();
         ctx.fillStyle = '#18181B';
         ctx.textAlign = 'center';
-        ctx.fillText(ag.speech, sx, sbY + 0.5);
+        ctx.fillText(speechText, sx, sbY + 0.5);
       }
+      ctx.restore();
+    }
+
+    // Smooth 350ms Apple-style cross-fade veil on room switch
+    if (roomFadeAlpha > 0.01) {
+      ctx.save();
+      ctx.globalAlpha = roomFadeAlpha;
+      ctx.fillStyle = backdropColor;
+      ctx.fillRect(0, 0, vpW, vpH);
       ctx.restore();
     }
   }
@@ -994,6 +1337,24 @@ export function mountExecSuiteSlice(
   rafId = requestAnimationFrame(loop);
 
   return {
+    setActiveRoom(roomId) {
+      followActorId = null;
+      switchActiveRoom(roomId, true);
+    },
+    setFollowActor(actorId) {
+      followActorId = actorId;
+      if (actorId) {
+        const ag = agents.find((a) => a.bp.id === actorId);
+        if (ag && ag.roomId !== activeRoomId) {
+          switchActiveRoom(ag.roomId, false);
+        }
+      } else {
+        cam.targetU = 0.5;
+        cam.targetV = 0.52;
+        cam.targetZoom = 1.0;
+      }
+      options.onSnapshot?.(buildSnapshot());
+    },
     setSolarHour(h) {
       solarHour = ((h % 24) + 24) % 24;
     },
@@ -1002,7 +1363,7 @@ export function mountExecSuiteSlice(
     },
     setCurtainsClosed(closed) {
       curtainsClosed = closed;
-      pushLog('의장님', closed ? '임원실 커튼 닫기 실행' : '임원실 커튼 열기 실행');
+      pushLog('의장님', closed ? '전 층 커튼 닫기 실행' : '전 층 커튼 열기 실행');
     },
     setLightsMode(mode) {
       lightsMode = mode;
@@ -1011,25 +1372,34 @@ export function mountExecSuiteSlice(
       showWalkmask = show;
     },
     focusPreset(preset) {
+      followActorId = null;
       if (preset === 'ALL') {
         cam.targetU = 0.5;
         cam.targetV = 0.52;
         cam.targetZoom = 1.0;
       } else if (preset === 'CEO') {
-        cam.targetU = 0.545;
-        cam.targetV = 0.455;
-        cam.targetZoom = 2.35;
+        cam.targetU = activeRoomId === 'boardroom-suite' ? 0.55 : 0.545;
+        cam.targetV = activeRoomId === 'boardroom-suite' ? 0.53 : 0.455;
+        cam.targetZoom = 2.3;
       } else if (preset === 'ARO') {
-        cam.targetU = 0.415;
-        cam.targetV = 0.565;
-        cam.targetZoom = 2.35;
+        cam.targetU = activeRoomId === 'boardroom-suite' ? 0.47 : 0.415;
+        cam.targetV = activeRoomId === 'boardroom-suite' ? 0.62 : 0.565;
+        cam.targetZoom = 2.3;
       } else if (preset === 'CTO') {
-        cam.targetU = 0.585;
-        cam.targetV = 0.665;
-        cam.targetZoom = 2.35;
+        cam.targetU = activeRoomId === 'boardroom-suite' ? 0.59 : 0.585;
+        cam.targetV = activeRoomId === 'boardroom-suite' ? 0.67 : 0.665;
+        cam.targetZoom = 2.3;
+      } else if (preset === 'TABLE') {
+        cam.targetU = 0.52;
+        cam.targetV = 0.57;
+        cam.targetZoom = 2.15;
+      } else if (preset === 'OLED') {
+        cam.targetU = 0.635;
+        cam.targetV = 0.365;
+        cam.targetZoom = 2.25;
       } else if (preset === 'DOOR') {
         cam.targetU = 0.355;
-        cam.targetV = 0.705;
+        cam.targetV = 0.71;
         cam.targetZoom = 2.4;
       } else if (preset === 'ESPRESSO') {
         cam.targetU = 0.705;
@@ -1046,21 +1416,25 @@ export function mountExecSuiteSlice(
       const aro = agents.find((a) => a.bp.id === 'exec-aro')!;
       const cto = agents.find((a) => a.bp.id === 'exec-cto')!;
 
-      if (kind === 'meeting-laptop') {
+      if (kind === 'boardroom-council') {
+        triggerBoardroomCouncilAll(agents, navGrids, pushLog);
+      } else if (kind === 'recall-exec-suite') {
+        recallAllToExecSuite(agents, navGrids, pushLog);
+      } else if (kind === 'meeting-laptop') {
         dispatchExecutiveAction(
           aro,
-          navGrid,
-          EXEC_OUTSIDE_LANDING_UV,
+          navGrids,
+          BOARDROOM_SEATS[aro.bp.id].standUV,
           'MEETING_LAPTOP_OUT',
-          '스타라이트 노트북 챙겨 회의실 다녀오겠습니다!',
-          '개인 노트북 지참 · 자동문 통과 회의 이동',
-          { carryingLaptop: true }
+          '스타라이트 노트북 챙겨 대회의실 다녀오겠습니다!',
+          '개인 노트북 지참 · 자동문 통과 대회의실 이동',
+          { carryingLaptop: true, targetRoomId: 'boardroom-suite', holdSec: 12 }
         );
-        pushLog('Mirror', '스타라이트 화이트 노트북 지참(책상에서 제거) → 자동문 통과');
+        pushLog('Mirror', '스타라이트 화이트 노트북 지참 → 자동문 통과 · 대회의실 이동');
       } else if (kind === 'busy-sprint') {
         for (const ag of agents) {
           ag.drives.workIntensity = 94;
-          if (ag.activity === 'SEATED') {
+          if (ag.roomId === 'exec-suite' && ag.activity === 'SEATED') {
             ag.deskState = 'busy';
             ag.hasCoffeeOnDesk = true;
             ag.coffeeRemainingSec = 60;
@@ -1071,19 +1445,21 @@ export function mountExecSuiteSlice(
         ceo.speech = '의장님 보고안 최종 점검 들어갑니다.';
         pushLog('Forge', '전 임원 집중 스프린트(고속 타이핑 + 듀얼모니터/노트북 점등)');
       } else if (kind === 'espresso-break') {
-        const pick = agents.find((a) => a.activity === 'SEATED') ?? cto;
+        const pick = agents.find((a) => a.roomId === 'exec-suite' && a.activity === 'SEATED') ?? cto;
         dispatchExecutiveAction(
           pick,
-          navGrid,
+          navGrids,
           EXEC_ESPRESSO_SPOT_UV,
           'ESPRESSO',
           '에스프레소 한 잔 내려서 책상으로 가져갈게요.',
-          '에스프레소 바 이동 중'
+          '에스프레소 바 이동 중',
+          { targetRoomId: 'exec-suite' }
         );
         pushLog(pick.bp.nickname, '에스프레소 바 이동 → 커피 추출 후 책상 배치');
       } else if (kind === 'exec-huddle') {
-        triggerHuddleAll(agents, navGrid, pushLog);
+        triggerHuddleAll(agents, navGrids, pushLog);
       }
+      options.onSnapshot?.(buildSnapshot());
     },
     handlePlatformBridgeEvent(ev) {
       const ag =
@@ -1105,34 +1481,34 @@ export function mountExecSuiteSlice(
       if (action === 'MEETING') {
         dispatchExecutiveAction(
           ag,
-          navGrid,
-          EXEC_OUTSIDE_LANDING_UV,
+          navGrids,
+          BOARDROOM_SEATS[ag.bp.id].standUV,
           'MEETING_LAPTOP_OUT',
           ev.title,
           `${tag}${ev.title}`,
-          { carryingLaptop: true }
+          { carryingLaptop: true, targetRoomId: 'boardroom-suite', holdSec: 12 }
         );
-        pushLog(ag.bp.nickname, `${tag}외부 회의 이벤트 → 노트북 지참 자동문 통과`);
+        pushLog(ag.bp.nickname, `${tag}외부 회의 이벤트 → 노트북 지참 대회의실 이동`);
         return;
       }
       if (action === 'BREAK') {
         dispatchExecutiveAction(
           ag,
-          navGrid,
+          navGrids,
           EXEC_ESPRESSO_SPOT_UV,
           'ESPRESSO',
           ev.title,
-          `${tag}${ev.title}`
+          `${tag}${ev.title}`,
+          { targetRoomId: 'exec-suite' }
         );
         pushLog(ag.bp.nickname, `${tag}휴식 이벤트 → 에스프레소 바 이동`);
         return;
       }
 
-      // Priority 1 Real Work / Approval Request override
       ag.drives.workIntensity = ev.workIntensity ?? 92;
       ag.statusKo = `${tag}${ev.title}`;
       ag.speech = ev.title.slice(0, 38);
-      if (ag.activity === 'SEATED') {
+      if (ag.roomId === 'exec-suite' && ag.activity === 'SEATED') {
         ag.deskState = 'busy';
       }
       pushLog(ag.bp.nickname, `${tag}${ev.title}`);
@@ -1143,7 +1519,7 @@ export function mountExecSuiteSlice(
         if (!ag) continue;
         ag.statusKo = ev.textKo;
         ag.drives.workIntensity = 88;
-        if (ag.activity === 'SEATED') {
+        if (ag.roomId === 'exec-suite' && ag.activity === 'SEATED') {
           ag.deskState = 'busy';
           ag.speech = ev.textKo.slice(0, 34);
         }

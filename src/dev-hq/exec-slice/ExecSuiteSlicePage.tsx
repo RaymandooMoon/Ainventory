@@ -6,6 +6,7 @@ import {
   type OfficePackManifest,
 } from '../../office-platform/officePackSchema.ts';
 import { fetchDirectOpenMeteoWeather } from '../../utils/liveWeatherClient.ts';
+import type { RoomId } from './boardroomSceneData.ts';
 import type { SliceWeatherKind } from './execAutonomousLife.ts';
 import {
   mountExecSuiteSlice,
@@ -29,7 +30,7 @@ interface PendingApprovalItem {
 
 const STUDIO_PREVIEW_STORAGE_KEY = 'spatial_ai_hq_studio_pack_v1';
 
-const PRESETS: readonly { key: SliceCameraPreset; label: string }[] = [
+const EXEC_PRESETS: readonly { key: SliceCameraPreset; label: string }[] = [
   { key: 'ALL', label: '전체' },
   { key: 'CEO', label: 'Anchor' },
   { key: 'ARO', label: 'Mirror' },
@@ -37,6 +38,14 @@ const PRESETS: readonly { key: SliceCameraPreset; label: string }[] = [
   { key: 'WINDOW', label: '창문·커튼' },
   { key: 'DOOR', label: '자동문' },
   { key: 'ESPRESSO', label: '커피바' },
+];
+
+const BOARDROOM_PRESETS: readonly { key: SliceCameraPreset; label: string }[] = [
+  { key: 'ALL', label: '전체' },
+  { key: 'TABLE', label: '회의 테이블' },
+  { key: 'OLED', label: 'OLED 월' },
+  { key: 'WINDOW', label: '창문·커튼' },
+  { key: 'DOOR', label: '자동문' },
 ];
 
 const WEATHER_OPTIONS: readonly { key: SliceWeatherKind; label: string }[] = [
@@ -54,11 +63,12 @@ const TIME_PRESETS: readonly { hour: number; label: string }[] = [
   { hour: 21.5, label: '야간 22시' },
 ];
 
-const APP_EVENTS: readonly { kind: SliceAppEventKind; label: string }[] = [
-  { kind: 'meeting-laptop', label: '노트북 들고 회의(자동문)' },
+const APP_EVENTS: readonly { kind: SliceAppEventKind; label: string; highlight?: boolean }[] = [
+  { kind: 'boardroom-council', label: '전 임원 대회의실 소집', highlight: true },
+  { kind: 'meeting-laptop', label: 'Mirror 노트북 회의 이동' },
   { kind: 'busy-sprint', label: '집중 업무(듀얼모니터)' },
   { kind: 'espresso-break', label: '커피 브레이크' },
-  { kind: 'exec-huddle', label: '임원 3인 허들' },
+  { kind: 'exec-huddle', label: '임원실 허들' },
 ];
 
 function mapOpenMeteoToSliceWeather(code: number, dustGrade?: string): SliceWeatherKind {
@@ -75,6 +85,10 @@ export const ExecSuiteSlicePage: React.FC = () => {
   const ctrlRef = useRef<ExecSuiteController | null>(null);
 
   const [pack, setPack] = useState<OfficePackManifest>(() => createDefaultInvtryOfficePack());
+  const [activeRoomId, setActiveRoomId] = useState<RoomId>(() => {
+    const rm = new URLSearchParams(window.location.search).get('room');
+    return rm === 'boardroom' || rm === 'boardroom-suite' ? 'boardroom-suite' : 'exec-suite';
+  });
   const [solarHour, setSolarHour] = useState<number>(21.0);
   const [weather, setWeather] = useState<SliceWeatherKind>('clear');
   const [liveWeatherBadge, setLiveWeatherBadge] = useState<string>('서울 LIVE');
@@ -119,11 +133,13 @@ export const ExecSuiteSlicePage: React.FC = () => {
     const canvas = canvasRef.current;
     if (!canvas) return undefined;
     const ctrl = mountExecSuiteSlice(canvas, {
+      initialRoomId: activeRoomId,
       initialHour: solarHour,
       initialWeather: weather,
       onSelectActor: (a) => setSelected(a),
       onSnapshot: (snap) => {
         setSnapshot(snap);
+        setActiveRoomId(snap.activeRoomId);
         setCurtainsClosed(snap.curtainsClosed);
       },
     });
@@ -302,10 +318,24 @@ export const ExecSuiteSlicePage: React.FC = () => {
   };
 
   const isNoir = solarHour >= 18.2 || solarHour < 6.2;
+  const activePresets = activeRoomId === 'boardroom-suite' ? BOARDROOM_PRESETS : EXEC_PRESETS;
+  const execCount = snapshot?.roomCounts['exec-suite'] ?? 3;
+  const boardroomCount = snapshot?.roomCounts['boardroom-suite'] ?? 0;
+
+  const handleSwitchRoom = (roomId: RoomId) => {
+    setActiveRoomId(roomId);
+    setPreset('ALL');
+    ctrlRef.current?.setActiveRoom(roomId);
+  };
 
   const handlePreset = (next: SliceCameraPreset) => {
     setPreset(next);
     ctrlRef.current?.focusPreset(next);
+  };
+
+  const handleToggleFollow = (actorId: ExecLiveActorState['id']) => {
+    const next = snapshot?.followActorId === actorId ? null : actorId;
+    ctrlRef.current?.setFollowActor(next);
   };
 
   const handleToggleCurtains = () => {
@@ -350,7 +380,7 @@ export const ExecSuiteSlicePage: React.FC = () => {
           zIndex: 20,
         }}
       >
-        <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
           <span
             style={{
               width: 24,
@@ -370,26 +400,119 @@ export const ExecSuiteSlicePage: React.FC = () => {
           <strong style={{ fontSize: 13.5, letterSpacing: '-0.02em' }}>
             {pack.tenant.brandName} · {pack.tenant.taglineKo}
           </strong>
+
+          {/* Seamless Multi-Room Switcher Segmented Control */}
+          <div
+            role="tablist"
+            aria-label="사옥 공간 전환"
+            style={{
+              display: 'inline-flex',
+              alignItems: 'center',
+              padding: 2.5,
+              borderRadius: 999,
+              background: isNoir ? 'rgba(255,255,255,0.08)' : 'rgba(24,24,27,0.08)',
+              border: isNoir ? '1px solid rgba(255,255,255,0.12)' : '1px solid rgba(24,24,27,0.12)',
+              gap: 2,
+            }}
+          >
+            {(
+              [
+                { id: 'exec-suite' as RoomId, label: '임원실', count: execCount },
+                { id: 'boardroom-suite' as RoomId, label: '대회의실', count: boardroomCount },
+              ] as const
+            ).map((rm) => {
+              const active = activeRoomId === rm.id;
+              return (
+                <button
+                  key={rm.id}
+                  type="button"
+                  role="tab"
+                  aria-selected={active}
+                  data-testid={`slice-room-${rm.id}`}
+                  onClick={() => handleSwitchRoom(rm.id)}
+                  style={{
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: 5,
+                    padding: '4px 10px',
+                    borderRadius: 999,
+                    border: 'none',
+                    background: active ? (isNoir ? '#FFFFFF' : '#18181B') : 'transparent',
+                    color: active ? (isNoir ? '#0E0F12' : '#FFFFFF') : 'inherit',
+                    fontSize: 11.5,
+                    fontWeight: 700,
+                    cursor: 'pointer',
+                    fontVariantNumeric: 'tabular-nums',
+                  }}
+                >
+                  <span>{rm.label}</span>
+                  <span
+                    style={{
+                      minWidth: 16,
+                      height: 16,
+                      padding: '0 4px',
+                      borderRadius: 999,
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                      fontSize: 10,
+                      fontWeight: 700,
+                      background:
+                        rm.count > 0
+                          ? active
+                            ? '#4ADE80'
+                            : 'rgba(74, 222, 128, 0.22)'
+                          : isNoir
+                            ? 'rgba(255,255,255,0.12)'
+                            : 'rgba(24,24,27,0.1)',
+                      color:
+                        rm.count > 0
+                          ? active
+                            ? '#0E0F12'
+                            : isNoir
+                              ? '#86EFAC'
+                              : '#166534'
+                          : active
+                            ? isNoir
+                              ? '#52525B'
+                              : '#D4D4D8'
+                            : 'inherit',
+                    }}
+                  >
+                    {rm.count}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+
           <span
             style={{
               fontSize: 11,
               padding: '2px 8px',
               borderRadius: 999,
               background: isNoir ? 'rgba(255,255,255,0.08)' : 'rgba(24,24,27,0.07)',
-              color: snapshot?.doorOpen || bridgeConnected ? '#4ADE80' : isNoir ? '#D4D4D8' : '#3F3F46',
+              color:
+                snapshot?.doorOpen || snapshot?.boardroomOledActive || bridgeConnected
+                  ? '#4ADE80'
+                  : isNoir
+                    ? '#D4D4D8'
+                    : '#3F3F46',
               fontWeight: 600,
               fontVariantNumeric: 'tabular-nums',
             }}
           >
             {snapshot?.doorOpen
               ? '● 자동문 열림'
-              : `${bridgeConnected ? '● MCP/SSE ' : ''}${hourDisplay} · ${liveWeatherBadge}`}
+              : activeRoomId === 'boardroom-suite' && snapshot?.boardroomOledActive
+                ? '● OLED 회의 활성'
+                : `${bridgeConnected ? '● MCP/SSE ' : ''}${hourDisplay} · ${liveWeatherBadge}`}
           </span>
         </div>
 
         {/* Camera Focus & Room Controls */}
         <div style={{ display: 'flex', gap: 5, flexWrap: 'wrap', alignItems: 'center' }}>
-          {PRESETS.map((p) => (
+          {activePresets.map((p) => (
             <button
               key={p.key}
               type="button"
@@ -609,12 +732,16 @@ export const ExecSuiteSlicePage: React.FC = () => {
               </button>
             </div>
             <div style={{ marginTop: 9, fontSize: 11, opacity: 0.85, display: 'flex', flexDirection: 'column', gap: 4 }}>
+              <div>
+                현재 공간:{' '}
+                <strong>{selectedLive.roomId === 'boardroom-suite' ? '대회의실 (Grand Boardroom)' : '임원실 (Executive Suite)'}</strong>
+              </div>
               <div>장비: {selectedLive.laptopModelKo}</div>
               <div>
                 책상 상태:{' '}
                 <strong>
                   {selectedLive.deskState === 'nolaptop'
-                    ? '노트북 지참 외출 (빈 매트)'
+                    ? '노트북 지참 이동 (빈 매트)'
                     : selectedLive.deskState === 'busy'
                       ? selectedLive.hasCoffeeOnDesk
                         ? '집중 작업 · 커피 머그 배치'
@@ -634,6 +761,32 @@ export const ExecSuiteSlicePage: React.FC = () => {
               }}
             >
               {selectedLive.statusKo}
+            </div>
+            <div style={{ marginTop: 8, display: 'flex', gap: 6 }}>
+              <button
+                type="button"
+                data-testid="slice-follow-actor"
+                onClick={() => handleToggleFollow(selectedLive.id)}
+                style={{
+                  flex: 1,
+                  padding: '6px 9px',
+                  borderRadius: 8,
+                  border:
+                    snapshot?.followActorId === selectedLive.id
+                      ? '1px solid #4ADE80'
+                      : '1px solid rgba(214, 184, 137, 0.5)',
+                  background:
+                    snapshot?.followActorId === selectedLive.id
+                      ? '#4ADE80'
+                      : 'rgba(214, 184, 137, 0.14)',
+                  color: snapshot?.followActorId === selectedLive.id ? '#0E0F12' : 'inherit',
+                  fontSize: 11.5,
+                  fontWeight: 700,
+                  cursor: 'pointer',
+                }}
+              >
+                {snapshot?.followActorId === selectedLive.id ? '● 따라가기 활성 (해제)' : '자동문 따라가기'}
+              </button>
             </div>
           </aside>
         )}
@@ -764,17 +917,44 @@ export const ExecSuiteSlicePage: React.FC = () => {
               style={{
                 padding: '5px 11px',
                 borderRadius: 999,
-                border: isNoir ? '1px solid rgba(255,255,255,0.16)' : '1px solid rgba(24,24,27,0.16)',
-                background: isNoir ? 'rgba(255,255,255,0.07)' : '#FFFFFF',
-                color: 'inherit',
+                border: ev.highlight
+                  ? '1px solid rgba(214, 184, 137, 0.78)'
+                  : isNoir
+                    ? '1px solid rgba(255,255,255,0.16)'
+                    : '1px solid rgba(24,24,27,0.16)',
+                background: ev.highlight
+                  ? '#D6B889'
+                  : isNoir
+                    ? 'rgba(255,255,255,0.07)'
+                    : '#FFFFFF',
+                color: ev.highlight ? '#0E0F12' : 'inherit',
                 fontSize: 11.5,
-                fontWeight: 600,
+                fontWeight: ev.highlight ? 700 : 600,
                 cursor: 'pointer',
               }}
             >
               {ev.label}
             </button>
           ))}
+          {boardroomCount > 0 && (
+            <button
+              type="button"
+              data-testid="slice-event-recall-exec-suite"
+              onClick={() => ctrlRef.current?.triggerAppEvent('recall-exec-suite')}
+              style={{
+                padding: '5px 11px',
+                borderRadius: 999,
+                border: '1px solid rgba(56, 189, 248, 0.55)',
+                background: 'rgba(56, 189, 248, 0.14)',
+                color: isNoir ? '#7DD3FC' : '#0369A1',
+                fontSize: 11.5,
+                fontWeight: 700,
+                cursor: 'pointer',
+              }}
+            >
+              임원실 전원 복귀
+            </button>
+          )}
           <button
             type="button"
             data-testid="slice-event-mcp-approval"

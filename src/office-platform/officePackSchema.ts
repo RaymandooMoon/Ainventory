@@ -91,6 +91,10 @@ export interface OfficePackRoomSpec {
     readonly curtainNoir: string;
     readonly curtainDay: string;
     readonly logoLightNoir: string;
+    readonly oledActiveNoir?: string;
+    readonly oledActiveDay?: string;
+    readonly occTableNoir?: string;
+    readonly occTableDay?: string;
     readonly occDoorClosedNoir: string;
     readonly occDoorClosedDay: string;
     readonly occDoorOpenNoir: string;
@@ -99,6 +103,7 @@ export interface OfficePackRoomSpec {
   readonly windowGlassPoly: readonly UVPoint[];
   readonly curtainPatchUV: UVRect;
   readonly logoLightUV: UVRect;
+  readonly oledPatchUV?: UVRect;
   readonly walkablePolys: readonly (readonly UVPoint[])[];
   readonly obstaclePolys: readonly (readonly UVPoint[])[];
   readonly activitySpots: {

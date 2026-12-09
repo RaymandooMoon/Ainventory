@@ -1,12 +1,12 @@
 {
   "schemaVersion": "1.0",
-  "packId": "invtry-exec-suite-v1",
-  "updatedAtIso": "2026-12-09T04:10:00Z",
+  "packId": "invtry-exec-suite-v2-multiroom",
+  "updatedAtIso": "2026-12-09T05:15:00Z",
   "tenant": {
     "tenantId": "invtry-hq",
     "brandName": "iNVTRY",
-    "taglineKo": "임원실 자율 AI 스튜디오",
-    "taglineEn": "Executive Autonomous AI Studio",
+    "taglineKo": "자율 AI 멀티룸 사옥",
+    "taglineEn": "Autonomous Multi-Room AI HQ",
     "cityKey": "seoul",
     "cityNameKo": "서울",
     "lat": 37.5665,
@@ -218,9 +218,9 @@
         ]
       },
       "portal": {
-        "id": "main-auto-door",
+        "id": "exec-to-boardroom",
         "labelKo": "대회의실 연결 자동문",
-        "targetRoomId": "boardroom-hallway",
+        "targetRoomId": "boardroom-suite",
         "thresholdUV": {
           "u": 0.352,
           "v": 0.738
@@ -396,6 +396,220 @@
             }
           ],
           "accentRgb": "96, 165, 250"
+        }
+      ]
+    },
+    {
+      "id": "boardroom-suite",
+      "labelKo": "대회의실 (Grand Boardroom)",
+      "labelEn": "Grand Boardroom",
+      "width": 1344,
+      "height": 756,
+      "backdropHex": {
+        "day": "#F1F2ED",
+        "noir": "#0E0F12"
+      },
+      "layers": {
+        "bgDay": "/assets/dev-hq/boardroom-slice/boardroom-day-closed.webp",
+        "bgGolden": "/assets/dev-hq/boardroom-slice/boardroom-golden-closed.webp",
+        "bgNoir": "/assets/dev-hq/boardroom-slice/boardroom-noir-closed.webp",
+        "doorOpenNoir": "/assets/dev-hq/boardroom-slice/door-open-noir.webp",
+        "doorOpenDay": "/assets/dev-hq/boardroom-slice/door-open-day.webp",
+        "curtainNoir": "/assets/dev-hq/boardroom-slice/curtain-noir.webp",
+        "curtainDay": "/assets/dev-hq/boardroom-slice/curtain-day.webp",
+        "logoLightNoir": "/assets/dev-hq/boardroom-slice/light-logo-noir.webp",
+        "oledActiveNoir": "/assets/dev-hq/boardroom-slice/oled-active-noir.webp",
+        "oledActiveDay": "/assets/dev-hq/boardroom-slice/oled-active-day.webp",
+        "occTableNoir": "/assets/dev-hq/boardroom-slice/occ-boardroom-table-noir.webp",
+        "occTableDay": "/assets/dev-hq/boardroom-slice/occ-boardroom-table-day.webp",
+        "occDoorClosedNoir": "/assets/dev-hq/boardroom-slice/occ-door-wall-closed-noir.webp",
+        "occDoorClosedDay": "/assets/dev-hq/boardroom-slice/occ-door-wall-closed-day.webp",
+        "occDoorOpenNoir": "/assets/dev-hq/boardroom-slice/occ-door-wall-open-noir.webp",
+        "occDoorOpenDay": "/assets/dev-hq/boardroom-slice/occ-door-wall-open-day.webp"
+      },
+      "windowGlassPoly": [
+        {
+          "u": 0.242,
+          "v": 0.366
+        },
+        {
+          "u": 0.464,
+          "v": 0.132
+        },
+        {
+          "u": 0.464,
+          "v": 0.366
+        },
+        {
+          "u": 0.242,
+          "v": 0.562
+        }
+      ],
+      "curtainPatchUV": {
+        "u1": 0.214,
+        "v1": 0.095,
+        "u2": 0.506,
+        "v2": 0.58
+      },
+      "logoLightUV": {
+        "u1": 0.576,
+        "v1": 0.18,
+        "u2": 0.716,
+        "v2": 0.352
+      },
+      "oledPatchUV": {
+        "u1": 0.588,
+        "v1": 0.272,
+        "u2": 0.706,
+        "v2": 0.492
+      },
+      "walkablePolys": [
+        [
+          {
+            "u": 0.504,
+            "v": 0.365
+          },
+          {
+            "u": 0.778,
+            "v": 0.622
+          },
+          {
+            "u": 0.52,
+            "v": 0.848
+          },
+          {
+            "u": 0.402,
+            "v": 0.735
+          },
+          {
+            "u": 0.296,
+            "v": 0.555
+          }
+        ],
+        [
+          {
+            "u": 0.338,
+            "v": 0.708
+          },
+          {
+            "u": 0.415,
+            "v": 0.692
+          },
+          {
+            "u": 0.404,
+            "v": 0.752
+          },
+          {
+            "u": 0.318,
+            "v": 0.812
+          },
+          {
+            "u": 0.278,
+            "v": 0.776
+          }
+        ]
+      ],
+      "obstaclePolys": [
+        [
+          {
+            "u": 0.374,
+            "v": 0.515
+          },
+          {
+            "u": 0.478,
+            "v": 0.404
+          },
+          {
+            "u": 0.648,
+            "v": 0.562
+          },
+          {
+            "u": 0.628,
+            "v": 0.732
+          },
+          {
+            "u": 0.548,
+            "v": 0.724
+          },
+          {
+            "u": 0.372,
+            "v": 0.586
+          }
+        ]
+      ],
+      "activitySpots": {
+        "espressoUV": {
+          "u": 0.402,
+          "v": 0.712
+        },
+        "windowCurtainUV": {
+          "u": 0.376,
+          "v": 0.488
+        },
+        "huddleUVs": [
+          {
+            "u": 0.628,
+            "v": 0.486
+          },
+          {
+            "u": 0.422,
+            "v": 0.702
+          },
+          {
+            "u": 0.668,
+            "v": 0.712
+          }
+        ]
+      },
+      "portal": {
+        "id": "boardroom-to-exec",
+        "labelKo": "임원실 연결 자동문",
+        "targetRoomId": "exec-suite",
+        "thresholdUV": {
+          "u": 0.352,
+          "v": 0.742
+        },
+        "outsideUV": {
+          "u": 0.302,
+          "v": 0.785
+        },
+        "insideUV": {
+          "u": 0.402,
+          "v": 0.712
+        },
+        "doorPatchUV": {
+          "u1": 0.308,
+          "v1": 0.57,
+          "u2": 0.386,
+          "v2": 0.822
+        },
+        "occlusionDepthV": 0.758
+      },
+      "desks": [],
+      "screenQuads": [
+        {
+          "id": "boardroom-oled-wall",
+          "deskId": "boardroom",
+          "kind": "external-monitor",
+          "quad": [
+            {
+              "u": 0.595,
+              "v": 0.279
+            },
+            {
+              "u": 0.696,
+              "v": 0.366
+            },
+            {
+              "u": 0.696,
+              "v": 0.48
+            },
+            {
+              "u": 0.595,
+              "v": 0.391
+            }
+          ],
+          "accentRgb": "214, 184, 137"
         }
       ]
     }

@@ -36,10 +36,12 @@ const STUDIO_PREVIEW_STORAGE_KEY = 'spatial_ai_hq_studio_pack_v1';
 
 export const OfficeStudioEditorPage: React.FC = () => {
   const [pack, setPack] = useState<OfficePackManifest>(() => createDefaultInvtryOfficePack());
+  const [activeRoomIdx, setActiveRoomIdx] = useState<number>(0);
   const [layer, setLayer] = useState<EditorLayerKey>('walkable');
   const [previewTheme, setPreviewTheme] = useState<'noir' | 'day'>('noir');
   const [previewCurtain, setPreviewCurtain] = useState<boolean>(false);
   const [previewDoorOpen, setPreviewDoorOpen] = useState<boolean>(false);
+  const [previewOled, setPreviewOled] = useState<boolean>(true);
   const [hoverUV, setHoverUV] = useState<UVPoint | null>(null);
   const [astarPoints, setAstarPoints] = useState<UVPoint[]>([]);
   const [astarRoute, setAstarRoute] = useState<UVPoint[]>([]);
@@ -50,10 +52,10 @@ export const OfficeStudioEditorPage: React.FC = () => {
   const dragRef = useRef<DragHandle | null>(null);
   const imgsRef = useRef<Record<string, HTMLImageElement>>({});
 
-  const room = pack.rooms[0];
+  const room = pack.rooms[activeRoomIdx] ?? pack.rooms[0];
   const validation = useMemo(() => validateOfficePackManifest(pack), [pack]);
 
-  // Preload room layers
+  // Preload active room layers (including optional Boardroom OLED wall)
   useEffect(() => {
     const urls = [
       room.layers.bgNoir,
@@ -62,7 +64,9 @@ export const OfficeStudioEditorPage: React.FC = () => {
       room.layers.curtainDay,
       room.layers.doorOpenNoir,
       room.layers.doorOpenDay,
-    ];
+      room.layers.oledActiveNoir,
+      room.layers.oledActiveDay,
+    ].filter((u): u is string => Boolean(u));
     for (const u of urls) {
       if (!imgsRef.current[u]) {
         const im = new Image();
@@ -246,6 +250,21 @@ export const OfficeStudioEditorPage: React.FC = () => {
           ctx.drawImage(bg, rect.ox, rect.oy, rect.drawW, rect.drawH);
         }
 
+        if (previewOled && room.oledPatchUV) {
+          const oledUrl = previewTheme === 'noir' ? room.layers.oledActiveNoir : room.layers.oledActiveDay;
+          const oledImg = oledUrl ? imgsRef.current[oledUrl] : undefined;
+          if (oledImg && oledImg.complete && oledImg.naturalWidth > 0) {
+            const o = room.oledPatchUV;
+            ctx.drawImage(
+              oledImg,
+              rect.ox + o.u1 * rect.drawW,
+              rect.oy + o.v1 * rect.drawH,
+              (o.u2 - o.u1) * rect.drawW,
+              (o.v2 - o.v1) * rect.drawH
+            );
+          }
+        }
+
         if (previewCurtain) {
           const cur = imgsRef.current[previewTheme === 'noir' ? room.layers.curtainNoir : room.layers.curtainDay];
           if (cur && cur.complete && cur.naturalWidth > 0) {
@@ -390,7 +409,7 @@ export const OfficeStudioEditorPage: React.FC = () => {
     };
     rafId = requestAnimationFrame(draw);
     return () => cancelAnimationFrame(rafId);
-  }, [activeHandles, astarPoints, astarRoute, computeStageRect, layer, previewCurtain, previewDoorOpen, previewTheme, room]);
+  }, [activeHandles, astarPoints, astarRoute, computeStageRect, layer, previewCurtain, previewDoorOpen, previewOled, previewTheme, room]);
 
   const clientToUV = (e: React.PointerEvent<HTMLCanvasElement>): UVPoint => {
     const canvas = canvasRef.current!;
@@ -403,7 +422,11 @@ export const OfficeStudioEditorPage: React.FC = () => {
 
   const applyHandleMove = (handle: DragHandle, uv: UVPoint) => {
     setPack((prev) => {
-      const nextRoom = { ...prev.rooms[0] };
+      const idx = Math.min(activeRoomIdx, prev.rooms.length - 1);
+      const nextRoom = { ...prev.rooms[idx] };
+      const replaceActiveRoom = (updated: typeof nextRoom) =>
+        prev.rooms.map((rm, rIdx) => (rIdx === idx ? updated : rm));
+
       if (handle.kind === 'poly') {
         if (layer === 'walkable') {
           nextRoom.walkablePolys = nextRoom.walkablePolys.map((poly, gi) =>
@@ -416,14 +439,14 @@ export const OfficeStudioEditorPage: React.FC = () => {
         } else if (layer === 'window') {
           nextRoom.windowGlassPoly = nextRoom.windowGlassPoly.map((p, pi) => (pi === handle.ptIdx ? uv : p));
         }
-        return { ...prev, updatedAtIso: new Date().toISOString(), rooms: [nextRoom] };
+        return { ...prev, updatedAtIso: new Date().toISOString(), rooms: replaceActiveRoom(nextRoom) };
       }
       if (handle.kind === 'agent' && (handle.field === 'seatUV' || handle.field === 'standUV')) {
         const field = handle.field;
         return {
           ...prev,
           updatedAtIso: new Date().toISOString(),
-          agents: prev.agents.map((ag, idx) => (idx === handle.groupIdx ? { ...ag, [field]: uv } : ag)),
+          agents: prev.agents.map((ag, aIdx) => (aIdx === handle.groupIdx ? { ...ag, [field]: uv } : ag)),
         };
       }
       if (handle.kind === 'spot') {
@@ -432,7 +455,7 @@ export const OfficeStudioEditorPage: React.FC = () => {
         } else if (handle.field === 'thresholdUV' || handle.field === 'outsideUV') {
           nextRoom.portal = { ...nextRoom.portal, [handle.field]: uv };
         }
-        return { ...prev, updatedAtIso: new Date().toISOString(), rooms: [nextRoom] };
+        return { ...prev, updatedAtIso: new Date().toISOString(), rooms: replaceActiveRoom(nextRoom) };
       }
       if (handle.kind === 'screen') {
         nextRoom.screenQuads = nextRoom.screenQuads.map((sq, si) => {
@@ -440,7 +463,7 @@ export const OfficeStudioEditorPage: React.FC = () => {
           const nextQuad = sq.quad.map((p, pi) => (pi === handle.ptIdx ? uv : p)) as [UVPoint, UVPoint, UVPoint, UVPoint];
           return { ...sq, quad: nextQuad };
         });
-        return { ...prev, updatedAtIso: new Date().toISOString(), rooms: [nextRoom] };
+        return { ...prev, updatedAtIso: new Date().toISOString(), rooms: replaceActiveRoom(nextRoom) };
       }
       return prev;
     });
@@ -611,7 +634,7 @@ export const OfficeStudioEditorPage: React.FC = () => {
               fontWeight: 600,
             }}
           >
-            {validation.valid ? 'OfficePack v1.0 유효 ✓' : `오류 ${validation.errors.length}건`}
+            {validation.valid ? `OfficePack v1.0 · ${pack.rooms.length} Rooms ✓` : `오류 ${validation.errors.length}건`}
           </span>
         </div>
 
@@ -664,6 +687,24 @@ export const OfficeStudioEditorPage: React.FC = () => {
           >
             자동문 열림 미리보기
           </button>
+          {room.oledPatchUV && (
+            <button
+              type="button"
+              onClick={() => setPreviewOled((v) => !v)}
+              style={{
+                padding: '5px 10px',
+                borderRadius: 999,
+                border: '1px solid rgba(96, 165, 250, 0.5)',
+                background: previewOled ? '#60A5FA' : 'transparent',
+                color: previewOled ? '#0E0F12' : '#F4F4F5',
+                fontSize: 11.5,
+                fontWeight: 600,
+                cursor: 'pointer',
+              }}
+            >
+              OLED 화면 미리보기
+            </button>
+          )}
           <button
             type="button"
             data-testid="studio-export-json"
@@ -714,6 +755,47 @@ export const OfficeStudioEditorPage: React.FC = () => {
             overflowY: 'auto',
           }}
         >
+          <div style={{ fontSize: 11, fontWeight: 700, opacity: 0.6, marginBottom: 2 }}>
+            멀티룸 선택 ({pack.rooms.length}개 공간)
+          </div>
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 5, marginBottom: 8 }}>
+            {pack.rooms.map((rm, idx) => {
+              const selected = idx === activeRoomIdx;
+              return (
+                <button
+                  key={rm.id}
+                  type="button"
+                  data-testid={`studio-room-${rm.id}`}
+                  onClick={() => {
+                    setActiveRoomIdx(idx);
+                    setAstarPoints([]);
+                    setAstarRoute([]);
+                  }}
+                  style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'space-between',
+                    gap: 6,
+                    padding: '7.5px 10px',
+                    borderRadius: 10,
+                    border: selected ? '1px solid #D6B889' : '1px solid rgba(255,255,255,0.1)',
+                    background: selected ? 'rgba(214, 184, 137, 0.18)' : 'transparent',
+                    color: selected ? '#F5DFB8' : '#E4E4E7',
+                    fontSize: 11.5,
+                    fontWeight: 700,
+                    textAlign: 'left',
+                    cursor: 'pointer',
+                  }}
+                >
+                  <span>{rm.labelKo}</span>
+                  <span style={{ fontSize: 10, opacity: 0.72, whiteSpace: 'nowrap', flexShrink: 0 }}>
+                    {selected ? '편집 중' : ''}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+
           <div style={{ fontSize: 11, fontWeight: 700, opacity: 0.6, marginBottom: 2 }}>캘리브레이션 레이어</div>
           {LAYERS.map((item) => (
             <button

@@ -7,6 +7,25 @@
  */
 
 import {
+  BOARDROOM_CURTAIN_PATCH_UV,
+  BOARDROOM_DOOR_OCCLUSION_DEPTH_V,
+  BOARDROOM_DOOR_PATCH_UV,
+  BOARDROOM_DOOR_THRESHOLD_UV,
+  BOARDROOM_DOORWAY_CORRIDOR_POLY,
+  BOARDROOM_H,
+  BOARDROOM_HUDDLE_SPOTS,
+  BOARDROOM_INSIDE_FOYER_UV,
+  BOARDROOM_INTERIOR_FLOOR_POLY,
+  BOARDROOM_LOGO_LIGHT_UV,
+  BOARDROOM_OBSTACLE_POLYS,
+  BOARDROOM_OLED_PATCH_UV,
+  BOARDROOM_OLED_SCREEN_QUAD,
+  BOARDROOM_OUTSIDE_LANDING_UV,
+  BOARDROOM_W,
+  BOARDROOM_WINDOW_CURTAIN_SPOT_UV,
+  BOARDROOM_WINDOW_GLASS_POLY,
+} from '../dev-hq/exec-slice/boardroomSceneData.ts';
+import {
   EXEC_CURTAIN_PATCH_UV,
   EXEC_DESK_COFFEE_STEAM_UV,
   EXEC_DESK_PATCH_UVS,
@@ -31,19 +50,20 @@ import {
 import type { OfficePackManifest } from './officePackSchema.ts';
 
 const ASSET_ROOT = '/assets/dev-hq/exec-slice';
+const BOARDROOM_ASSET_ROOT = '/assets/dev-hq/boardroom-slice';
 
 export function createDefaultInvtryOfficePack(): OfficePackManifest {
   const depthMap = new Map(EXEC_OCCLUSION_LAYERS.map((o) => [o.id, o.depthV]));
 
   return {
     schemaVersion: '1.0',
-    packId: 'invtry-exec-suite-v1',
-    updatedAtIso: '2026-12-09T04:10:00Z',
+    packId: 'invtry-exec-suite-v2-multiroom',
+    updatedAtIso: '2026-12-09T05:15:00Z',
     tenant: {
       tenantId: 'invtry-hq',
       brandName: 'iNVTRY',
-      taglineKo: '임원실 자율 AI 스튜디오',
-      taglineEn: 'Executive Autonomous AI Studio',
+      taglineKo: '자율 AI 멀티룸 사옥',
+      taglineEn: 'Autonomous Multi-Room AI HQ',
       cityKey: 'seoul',
       cityNameKo: '서울',
       lat: 37.5665,
@@ -87,9 +107,9 @@ export function createDefaultInvtryOfficePack(): OfficePackManifest {
           huddleUVs: EXEC_HUDDLE_SPOTS,
         },
         portal: {
-          id: 'main-auto-door',
+          id: 'exec-to-boardroom',
           labelKo: '대회의실 연결 자동문',
-          targetRoomId: 'boardroom-hallway',
+          targetRoomId: 'boardroom-suite',
           thresholdUV: EXEC_DOOR_THRESHOLD_UV,
           outsideUV: EXEC_OUTSIDE_LANDING_UV,
           insideUV: EXEC_INSIDE_FOYER_UV,
@@ -122,6 +142,66 @@ export function createDefaultInvtryOfficePack(): OfficePackManifest {
           quad: sq.quad,
           accentRgb: sq.accentRgb,
         })),
+      },
+      {
+        id: 'boardroom-suite',
+        labelKo: '대회의실 (Grand Boardroom)',
+        labelEn: 'Grand Boardroom',
+        width: BOARDROOM_W,
+        height: BOARDROOM_H,
+        backdropHex: {
+          day: '#F1F2ED',
+          noir: '#0E0F12',
+        },
+        layers: {
+          bgDay: `${BOARDROOM_ASSET_ROOT}/boardroom-day-closed.webp`,
+          bgGolden: `${BOARDROOM_ASSET_ROOT}/boardroom-golden-closed.webp`,
+          bgNoir: `${BOARDROOM_ASSET_ROOT}/boardroom-noir-closed.webp`,
+          doorOpenNoir: `${BOARDROOM_ASSET_ROOT}/door-open-noir.webp`,
+          doorOpenDay: `${BOARDROOM_ASSET_ROOT}/door-open-day.webp`,
+          curtainNoir: `${BOARDROOM_ASSET_ROOT}/curtain-noir.webp`,
+          curtainDay: `${BOARDROOM_ASSET_ROOT}/curtain-day.webp`,
+          logoLightNoir: `${BOARDROOM_ASSET_ROOT}/light-logo-noir.webp`,
+          oledActiveNoir: `${BOARDROOM_ASSET_ROOT}/oled-active-noir.webp`,
+          oledActiveDay: `${BOARDROOM_ASSET_ROOT}/oled-active-day.webp`,
+          occTableNoir: `${BOARDROOM_ASSET_ROOT}/occ-boardroom-table-noir.webp`,
+          occTableDay: `${BOARDROOM_ASSET_ROOT}/occ-boardroom-table-day.webp`,
+          occDoorClosedNoir: `${BOARDROOM_ASSET_ROOT}/occ-door-wall-closed-noir.webp`,
+          occDoorClosedDay: `${BOARDROOM_ASSET_ROOT}/occ-door-wall-closed-day.webp`,
+          occDoorOpenNoir: `${BOARDROOM_ASSET_ROOT}/occ-door-wall-open-noir.webp`,
+          occDoorOpenDay: `${BOARDROOM_ASSET_ROOT}/occ-door-wall-open-day.webp`,
+        },
+        windowGlassPoly: BOARDROOM_WINDOW_GLASS_POLY,
+        curtainPatchUV: BOARDROOM_CURTAIN_PATCH_UV,
+        logoLightUV: BOARDROOM_LOGO_LIGHT_UV,
+        oledPatchUV: BOARDROOM_OLED_PATCH_UV,
+        walkablePolys: [BOARDROOM_INTERIOR_FLOOR_POLY, BOARDROOM_DOORWAY_CORRIDOR_POLY],
+        obstaclePolys: BOARDROOM_OBSTACLE_POLYS,
+        activitySpots: {
+          espressoUV: BOARDROOM_INSIDE_FOYER_UV,
+          windowCurtainUV: BOARDROOM_WINDOW_CURTAIN_SPOT_UV,
+          huddleUVs: BOARDROOM_HUDDLE_SPOTS,
+        },
+        portal: {
+          id: 'boardroom-to-exec',
+          labelKo: '임원실 연결 자동문',
+          targetRoomId: 'exec-suite',
+          thresholdUV: BOARDROOM_DOOR_THRESHOLD_UV,
+          outsideUV: BOARDROOM_OUTSIDE_LANDING_UV,
+          insideUV: BOARDROOM_INSIDE_FOYER_UV,
+          doorPatchUV: BOARDROOM_DOOR_PATCH_UV,
+          occlusionDepthV: BOARDROOM_DOOR_OCCLUSION_DEPTH_V,
+        },
+        desks: [],
+        screenQuads: [
+          {
+            id: 'boardroom-oled-wall',
+            deskId: 'boardroom',
+            kind: 'external-monitor',
+            quad: BOARDROOM_OLED_SCREEN_QUAD,
+            accentRgb: '214, 184, 137',
+          },
+        ],
       },
     ],
     agents: EXEC_TRIUMVIRATE_BLUEPRINTS.map((bp) => ({
