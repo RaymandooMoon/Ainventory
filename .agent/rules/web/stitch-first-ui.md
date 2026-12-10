@@ -6,7 +6,7 @@ trigger: always_on
 # Stitch-First UI Design Rule (필수 법칙)
 
 **앞으로 Ainventory의 모든 UI 디자인은 반드시 Google Stitch를 통해 진행한다.**
-All new or changed UI design (screens, layouts, components, visual redesigns) MUST be designed in Google Stitch first. Code is written only after a Stitch design has been chosen by the user.
+All new or changed UI design (screens, layouts, components, visual redesigns) MUST be designed in Google Stitch first. Code is written only after a design has been chosen by the user. Before starting, ask the user which tool to use (Stitch, `apple-design` build mode, or both); see 시안 도구 선택 게이트 below. The Mandatory Workflow applies when Stitch is chosen.
 
 ## Scope
 
@@ -21,18 +21,21 @@ All new or changed UI design (screens, layouts, components, visual redesigns) MU
 4. **Download, audit & report for review** — Download generated HTML and full-resolution screenshots (`screenshot.downloadUrl` with `=w{width}` appended) into `.stitch/designs/` via shell/curl (`fetch-stitch.sh`), visually inspect each `.png` before coding, and persist updated screen IDs and sync timestamps in `.stitch/metadata.json`. Run `/humanizer` ([`humanizer-ui-gate.md`](humanizer-ui-gate.md)) on any visible UI copy before sharing variant previews or summaries with the user. Give the user each variant's Screen ID, title, and key layout changes so they can preview at stitch.google.com. *(See skill: `generate-design`, `react-components`, `stitch-loop`, `humanizer`)*
 5. **User picks, then implement** — Do not change React/CSS source until the user selects a design. Implement on a separate branch, matching the chosen Stitch screen and the Ainventory design contract (monochrome, 8pt grid, `tabular-nums`, 44–48px hit targets), and complete the mandatory `/humanizer` copy pass ([`humanizer-ui-gate.md`](humanizer-ui-gate.md)) before committing, uploading, or sharing the implemented UI.
 
-## Apple HIG Review Layer (`apple-design`)
+## 시안 도구 선택 게이트 (Stitch / `apple-design` 빌드 모드)
 
-외부 플러그인 `apple-design`(`dickwu/apple-design-skill`)은 Stitch를 **대체하지 않고 리뷰어로만** 사용합니다. 플러그인은 저장소가 아닌 사용자 환경(`~/.gemini/config/plugins/`)에 설치되므로, 없으면 이 단계를 건너뜁니다.
+새 UI 디자인 작업(위 Scope에 해당)을 시작하기 전에, **어떤 도구로 시안을 만들지 사용자에게 먼저 묻고** 답을 받은 뒤 진행합니다. 사용자가 이미 도구를 지정했다면 다시 묻지 않습니다.
 
-| 시점 | 사용법 | 이유 |
-| :--- | :--- | :--- |
-| Stitch 시안을 내려받은 뒤, 사용자에게 보여주기 전 | 각 시안 스크린샷을 `/apple-design`으로 리뷰하고 HIG 위반(히트 영역, 대비, 내비게이션, 접근성)을 시안 요약에 한 줄씩 덧붙입니다. | 시안 선택 전에 플랫폼 기본기 문제를 걸러냅니다. |
-| 사용자가 시안을 고르고 구현한 뒤, 커밋 전 | 변경한 `src/components/**` 코드를 리뷰 모드로 점검하고 지적 사항을 반영합니다. | 구현 과정에서 생긴 HIG 이탈을 잡습니다. |
+| 선택 | 진행 방식 |
+| :--- | :--- |
+| **Stitch** | 위 Mandatory Workflow 그대로 진행합니다. |
+| **`apple-design` 빌드 모드** | HIG 기반 HTML/CSS 시안을 만들고, 사용자가 고른 뒤에 구현합니다. 이 경우 Stitch 단계(1~4)는 사용자 승인 하에 생략합니다. |
+| **둘 다** | 같은 요구사항으로 양쪽 시안을 만들어 나란히 비교하고, 사용자가 하나를 고릅니다. |
 
-- **생성 모드 금지**: `apple-design`의 build mode(새 HTML/CSS 화면 생성)로 시안을 만들지 않습니다. UI 시안 생성은 항상 Stitch입니다.
-- **충돌 시 우선순위**: Ainventory 디자인 계약(무채색, 8pt 그리드, `tabular-nums`, `.stitch/DESIGN.md`)이 먼저입니다. Liquid Glass 같은 Apple 시각 언어 제안이 계약과 충돌하면 계약을 따르고, 충돌 사실만 사용자에게 알립니다.
-- 리뷰 지적이 Stitch 시안 수정으로 이어지면 기존 화면을 덮어쓰지 말고 새 변형을 만듭니다.
+- 외부 플러그인 `apple-design`(`dickwu/apple-design-skill`)은 저장소가 아닌 사용자 환경(`~/.gemini/config/plugins/`)에 설치됩니다. 없으면 Stitch만 선택지로 제시합니다.
+- 어느 쪽이든 시안을 사용자가 고르기 전에는 React/CSS 소스를 바꾸지 않습니다.
+- **리뷰 용도**: 선택과 무관하게 `/apple-design` 리뷰 모드는 시안 공개 전(스크린샷)과 구현 후 커밋 전(코드)에 HIG 위반을 점검하는 데 쓸 수 있습니다.
+- **충돌 시 우선순위**: Ainventory 디자인 계약(무채색, 8pt 그리드, `tabular-nums`, `.stitch/DESIGN.md`)이 먼저입니다. Liquid Glass 같은 Apple 시각 언어 제안이 계약과 충돌하면 계약을 따르고, 충돌 사실만 알립니다.
+- Stitch 시안을 수정할 때는 기존 화면을 덮어쓰지 말고 새 변형을 만듭니다.
 
 ## Checkpoints & Artifact Hygiene
 
