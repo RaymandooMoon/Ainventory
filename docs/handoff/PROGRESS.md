@@ -35,5 +35,14 @@
 - security-reviewer: 1차 FAIL(사용량 PK에 workspace_id 없음 → 테넌트 간 덮어쓰기) → 수정 후 PASS. 지적 LOW: 기존 DB는 옛 PK를 유지함 → HQ DB가 아직 없으므로(플래그 미사용) 영향 없음, 운영 켜기 전 확인.
 - 남은 일: 수집기 스케줄러·내부 트리거, ChatGPT용 OAuth 2.1(F), /connect E2E.
 
+### B — 실시간 계층: WorkspaceRoom Durable Object (완료, 배포 안 함, `2ee73f9`)
+- `workers/hq-realtime/` 워커 + `WorkspaceRoom` DO. 워크스페이스마다 방 하나, 최근 이벤트 200건을 DO SQLite에 보관하고 접속(hello)·재접속(resume) 때 다시 보냄.
+- 접속: `POST /api/hq/v1/workspaces/:workspaceId/ws-ticket` → 60초 일회용 티켓. 티켓은 URL이 아니라 `Sec-WebSocket-Protocol`로만 전달(G5). 방이 티켓 ID를 소모해 재사용 불가.
+- 서버 → 방: 에이전트 생성, 외형 제안·확정, 승인 요청·결정, 사용량 보고 때 서명 이벤트 발송(실패해도 요청은 성공, 리다이렉트 안 따라감). 계정 삭제 시 그 사용자 소켓을 닫음(4003).
+- 제한: 워크스페이스당 이벤트 분당 120건(재전송 ID 10분 기억), 소켓당 메시지 분당 120건·1KB·resume 분당 6회, 방당 소켓 50개, 소켓 수명 1시간, 허용 출처 미설정 시 전부 거절.
+- 테스트: 단위 22건(티켓 7·방/라우터 15), API 7건. verify:quick 842/842, upm:check PASS(43 여정).
+- security-reviewer: PASS. MEDIUM 3건(탈퇴자 소켓 유지, resume 대량 전송, 서명 요청 재전송으로 한도 소진)과 LOW 5건 반영. pr-test-analyzer: `UPM QC VERDICT: PASS`, 지적 사항(외형 이벤트·방 정원·뷰어 티켓 테스트) 보강.
+- 남은 일: 실제 배포와 1만 동시 접속 비용 측정(배포 승인 필요), Cloudflare 레이트 리밋 규칙, 멤버 제거·역할 변경 시 소켓 회수(해당 API가 아직 없음), 프런트엔드 연결 코드.
+
 ## 다음 할 일
-B → E → D → F·H·I 준비
+E → D → F·H·I 준비
