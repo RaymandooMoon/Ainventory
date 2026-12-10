@@ -5,7 +5,6 @@ import { SampleImportSheet, StatusCapsule } from './components/common/AppUI.jsx'
 import PermissionDeniedModal from './components/PermissionDeniedModal.jsx';
 import AppErrorBoundary from './components/AppErrorBoundary.tsx';
 import { BottomTabBar } from './components/ui/BottomTabBar.tsx';
-import WeatherGlassScissorOverlay from './components/weather/WeatherGlassScissorOverlay.tsx';
 import {
   guardUserPermission,
   notifyPermissionDenied,
@@ -177,6 +176,9 @@ const AdminMegascansLabModal = lazyWithChunkRetry(
 const SharedClosetModal = lazyWithChunkRetry(() => import('./components/SharedClosetModal.tsx'));
 const InviteLandingOverlay = lazyWithChunkRetry(
   () => import('./components/InviteLandingOverlay.tsx')
+);
+const WeatherGlassScissorOverlay = lazy(
+  () => import('./components/weather/WeatherGlassScissorOverlay.tsx')
 );
 const CbtFloatingCloudWidget = lazy(() => import('./components/CbtFloatingCloudWidget.tsx'));
 const WardrobeCareArchiveSheet = lazyWithChunkRetry(
@@ -2628,7 +2630,9 @@ export default function App() {
       />
 
       {/* Interactive Viewport-Wide WebGL Scissor Weather Glass Overlay (clipped strictly to [data-weather-glass="true"]) */}
-      <WeatherGlassScissorOverlay />
+      <Suspense fallback={null}>
+        <WeatherGlassScissorOverlay />
+      </Suspense>
 
       {/* Item Detail Route Sheet (`/item/:id`) */}
       {selectedGarment && (
