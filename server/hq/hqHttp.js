@@ -1,0 +1,89 @@
+/**
+ * Small HTTP helpers shared by the HQ routers: cookies, CSRF header gate,
+ * session resolution and uniform JSON errors.
+ */
+import { HQ_CSRF_HEADER, hqSessionCookieName, isProductionRuntime } from './hqConfig.js';
+import { consumeDistributedRateLimit } from '../rateLimitStore.js';
+import { resolveHqSession } from './hqUserStore.js';
+import { HqError } from './hqWorkspaceService.js';
+
+export function readCookie(req, name) {
+  const header = String(req.headers?.cookie || '');
+  for (const part of header.split(';')) {
+    const idx = part.indexOf('=');
+    if (idx < 0) continue;
+    if (part.slice(0, idx).trim() === name) {
+      try {
+        return decodeURIComponent(part.slice(idx + 1).trim());
+      } catch {
+        return '';
+      }
+    }
+  }
+  return '';
+}
+
+export function cookieOptions(env, maxAgeMs) {
+  return {
+    httpOnly: true,
+    secure: isProductionRuntime(env),
+    sameSite: 'lax',
+    path: '/',
+    ...(maxAgeMs ? { maxAge: maxAgeMs } : {}),
+  };
+}
+
+/** State-changing requests must carry a custom header, which a cross-site form cannot send. */
+export function requireCsrfHeader(req, res, next) {
+  if (req.method === 'GET' || req.method === 'HEAD' || req.method === 'OPTIONS') return next();
+  if (String(req.headers[HQ_CSRF_HEADER] || '') !== '1') {
+    return res.status(403).json({ ok: false, error: 'HQ_CSRF_HEADER_REQUIRED' });
+  }
+  return next();
+}
+
+export function requireHqUser(db, env = process.env) {
+  return async (req, res, next) => {
+    try {
+      const user = await resolveHqSession(db, readCookie(req, hqSessionCookieName(env)));
+      if (!user) return res.status(401).json({ ok: false, error: 'HQ_AUTH_REQUIRED' });
+      req.hqUser = user;
+      return next();
+    } catch (err) {
+      return next(err);
+    }
+  };
+}
+
+/** Per-user cap on authenticated writes (60/min) so one session cannot flood hq_* tables. */
+export function rateLimitHqWrites(db) {
+  return asyncRoute(async (req, res, next) => {
+    if (req.method === 'GET' || req.method === 'HEAD') return next();
+    const verdict = await consumeDistributedRateLimit(db, `hq:write:${req.hqUser.id}`, { maxCount: 60, windowMs: 60_000 });
+    if (!verdict.allowed) {
+      res.set('Retry-After', String(verdict.retryAfterSec));
+      return res.status(429).json({ ok: false, error: 'HQ_RATE_LIMITED' });
+    }
+    return next();
+  });
+}
+
+/** Members carry a role; only owners and admins may change a workspace. */
+export function hasWorkspaceRole(workspace, roles) {
+  return roles.includes(String(workspace?.role || ''));
+}
+
+export function asyncRoute(handler) {
+  return (req, res, next) => Promise.resolve(handler(req, res, next)).catch(next);
+}
+
+// Express error handlers are identified by arity, so all four parameters stay.
+export function hqErrorHandler(err, req, res, _next) {
+  if (err instanceof HqError) {
+    return res.status(err.status).json({ ok: false, error: err.code });
+  }
+  if (err?.type === 'entity.parse.failed' || err?.type === 'entity.too.large') {
+    return res.status(400).json({ ok: false, error: 'HQ_BAD_REQUEST' });
+  }
+  return res.status(500).json({ ok: false, error: 'HQ_INTERNAL' });
+}

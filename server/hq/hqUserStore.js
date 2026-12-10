@@ -1,0 +1,95 @@
+/**
+ * HQ users and sessions. Accounts are separate from the iNVTRY wardrobe
+ * `users` table (decision #8). Session tokens are random 32-byte values;
+ * only their SHA-256 hash is stored.
+ */
+import crypto from 'node:crypto';
+import { ensureHqSchema } from './hqSchema.js';
+import { HQ_SESSION_TTL_MS } from './hqConfig.js';
+
+export const HQ_PROVIDERS = Object.freeze(['google', 'github']);
+const SUPPORTED_LOCALES = new Set(['en', 'ko']);
+
+export function hashSessionToken(rawToken) {
+  return crypto.createHash('sha256').update(String(rawToken), 'utf8').digest('hex');
+}
+
+function normalizeProfile(profile) {
+  const provider = String(profile?.provider || '');
+  const subject = String(profile?.subject || '').trim().slice(0, 128);
+  if (!HQ_PROVIDERS.includes(provider) || !subject) {
+    throw new Error('HQ_INVALID_PROFILE');
+  }
+  const locale = SUPPORTED_LOCALES.has(String(profile?.locale)) ? String(profile.locale) : 'en';
+  return {
+    provider,
+    subject,
+    email: profile?.email ? String(profile.email).trim().toLowerCase().slice(0, 254) : null,
+    displayName: profile?.displayName ? String(profile.displayName).trim().slice(0, 80) : null,
+    locale,
+  };
+}
+
+export function toPublicUser(row) {
+  if (!row) return null;
+  return {
+    id: String(row.id),
+    provider: String(row.provider),
+    email: row.email ? String(row.email) : null,
+    displayName: row.display_name ? String(row.display_name) : null,
+    locale: String(row.locale || 'en'),
+    createdAt: String(row.created_at),
+  };
+}
+
+/** Finds or creates the HQ user for a verified OAuth profile. */
+export async function upsertHqUser(db, profile, now = new Date()) {
+  await ensureHqSchema(db);
+  const p = normalizeProfile(profile);
+  const existing = await db
+    .prepare('SELECT * FROM hq_users WHERE provider = ? AND provider_subject = ? AND deleted_at IS NULL')
+    .get(p.provider, p.subject);
+  if (existing) {
+    await db
+      .prepare('UPDATE hq_users SET email = ?, display_name = ? WHERE id = ?')
+      .run(p.email, p.displayName, existing.id);
+    return { user: toPublicUser({ ...existing, email: p.email, display_name: p.displayName }), created: false };
+  }
+  const id = `usr_${crypto.randomUUID()}`;
+  await db
+    .prepare(
+      'INSERT INTO hq_users (id, provider, provider_subject, email, display_name, locale, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)'
+    )
+    .run(id, p.provider, p.subject, p.email, p.displayName, p.locale, now.toISOString());
+  const row = await db.prepare('SELECT * FROM hq_users WHERE id = ?').get(id);
+  return { user: toPublicUser(row), created: true };
+}
+
+export async function createHqSession(db, userId, nowMs = Date.now()) {
+  await ensureHqSchema(db);
+  await db.prepare('DELETE FROM hq_sessions WHERE user_id = ? AND expires_at_ms <= ?').run(userId, nowMs);
+  const rawToken = crypto.randomBytes(32).toString('base64url');
+  await db
+    .prepare('INSERT INTO hq_sessions (token_hash, user_id, created_at, expires_at_ms) VALUES (?, ?, ?, ?)')
+    .run(hashSessionToken(rawToken), userId, new Date(nowMs).toISOString(), nowMs + HQ_SESSION_TTL_MS);
+  return { rawToken, expiresAtMs: nowMs + HQ_SESSION_TTL_MS };
+}
+
+export async function resolveHqSession(db, rawToken, nowMs = Date.now()) {
+  if (!rawToken || typeof rawToken !== 'string' || rawToken.length > 128) return null;
+  await ensureHqSchema(db);
+  const row = await db
+    .prepare(
+      `SELECT u.*, s.expires_at_ms FROM hq_sessions s JOIN hq_users u ON u.id = s.user_id
+       WHERE s.token_hash = ? AND u.deleted_at IS NULL`
+    )
+    .get(hashSessionToken(rawToken));
+  if (!row || Number(row.expires_at_ms) <= nowMs) return null;
+  return toPublicUser(row);
+}
+
+export async function revokeHqSession(db, rawToken) {
+  if (!rawToken || typeof rawToken !== 'string') return;
+  await ensureHqSchema(db);
+  await db.prepare('DELETE FROM hq_sessions WHERE token_hash = ?').run(hashSessionToken(rawToken));
+}

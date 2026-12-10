@@ -1,0 +1,70 @@
+/**
+ * Account export and deletion (G9: store review + GDPR/PIPA).
+ * Deletion is immediate and hard: owned workspaces and every child row go.
+ * The audit trail keeps only a salted hash of the deleted user id.
+ */
+import crypto from 'node:crypto';
+import { ensureHqSchema } from './hqSchema.js';
+import { appendHqAudit } from './hqAuditLog.js';
+import { toPublicUser } from './hqUserStore.js';
+
+const WORKSPACE_CHILD_TABLES = Object.freeze([
+  'hq_agents',
+  'hq_connector_credentials',
+  'hq_entitlements',
+  'hq_usage_daily',
+  'hq_audit_log',
+  'hq_members',
+]);
+
+async function ownedWorkspaceIds(db, userId) {
+  const rows = await db.prepare('SELECT id FROM hq_workspaces WHERE owner_user_id = ?').all(userId);
+  return rows.map((r) => String(r.id));
+}
+
+async function exportWorkspace(db, workspaceId) {
+  const [workspace, agents, entitlements, usage, audit] = await Promise.all([
+    db.prepare('SELECT id, name, template_id, plan, region, created_at FROM hq_workspaces WHERE id = ?').get(workspaceId),
+    db.prepare('SELECT id, display_name, tool_kind, appearance_json, appearance_reason, created_at FROM hq_agents WHERE workspace_id = ?').all(workspaceId),
+    db.prepare('SELECT * FROM hq_entitlements WHERE workspace_id = ?').get(workspaceId),
+    db.prepare('SELECT agent_id, day, source, tokens_in, tokens_out, cost_usd, errors FROM hq_usage_daily WHERE workspace_id = ?').all(workspaceId),
+    db.prepare('SELECT actor, action, meta_json, at FROM hq_audit_log WHERE workspace_id = ? ORDER BY at ASC').all(workspaceId),
+  ]);
+  // Connector credentials are listed by provider only; ciphertext never leaves the server.
+  const connectors = await db
+    .prepare('SELECT provider, masked_prefix, created_at FROM hq_connector_credentials WHERE workspace_id = ?')
+    .all(workspaceId);
+  return { workspace, agents, entitlements, usage, audit, connectors };
+}
+
+export async function exportHqAccount(db, userId, now = new Date()) {
+  await ensureHqSchema(db);
+  const user = await db.prepare('SELECT * FROM hq_users WHERE id = ? AND deleted_at IS NULL').get(userId);
+  if (!user) return null;
+  const ids = await ownedWorkspaceIds(db, userId);
+  const workspaces = [];
+  for (const id of ids) {
+    workspaces.push(await exportWorkspace(db, id));
+  }
+  return { format: 'hq-account-export/v1', exportedAt: now.toISOString(), user: toPublicUser(user), workspaces };
+}
+
+export async function deleteHqAccount(db, userId, env = process.env) {
+  await ensureHqSchema(db);
+  const ids = await ownedWorkspaceIds(db, userId);
+  await db.transaction(async (tx) => {
+    for (const id of ids) {
+      for (const table of WORKSPACE_CHILD_TABLES) {
+        await tx.prepare(`DELETE FROM ${table} WHERE workspace_id = ?`).run(id);
+      }
+      await tx.prepare('DELETE FROM hq_workspaces WHERE id = ?').run(id);
+    }
+    await tx.prepare('DELETE FROM hq_members WHERE user_id = ?').run(userId);
+    await tx.prepare('DELETE FROM hq_sessions WHERE user_id = ?').run(userId);
+    await tx.prepare('DELETE FROM hq_users WHERE id = ?').run(userId);
+  });
+  const salt = String(env.HQ_AUDIT_HASH_SALT || 'hq-audit');
+  const userHash = crypto.createHash('sha256').update(`${salt}:${userId}`).digest('hex').slice(0, 16);
+  await appendHqAudit(db, { actor: 'system', action: 'account.deleted', meta: { userHash, workspaces: ids.length } });
+  return { deletedWorkspaces: ids.length };
+}

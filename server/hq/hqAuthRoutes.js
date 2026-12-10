@@ -1,0 +1,127 @@
+/**
+ * HQ login routes: /auth/:provider/start, /auth/:provider/callback,
+ * /auth/logout, and a mock login that exists only outside production.
+ */
+import { resolveOAuthStateSecret, resolvePublicOrigin, signOAuthStateCookie, verifyOAuthStateCookie } from '../googleOAuthService.js';
+import { consumeDistributedRateLimit } from '../rateLimitStore.js';
+import {
+  HQ_BRAND,
+  HQ_MOCK_SUBJECT_PREFIX,
+  HQ_OAUTH_STATE_COOKIE,
+  HQ_SESSION_TTL_MS,
+  hqSessionCookieName,
+  isHqMockAuthAllowed,
+  isProductionRuntime,
+} from './hqConfig.js';
+import { appendHqAudit } from './hqAuditLog.js';
+import { asyncRoute, cookieOptions, readCookie } from './hqHttp.js';
+import { buildHqAuthorizationUrl, createHqOAuthStart, exchangeHqOAuthProfile, resolveHqOAuthClient } from './hqOAuthProviders.js';
+import { HQ_PROVIDERS, createHqSession, revokeHqSession, upsertHqUser } from './hqUserStore.js';
+import { createWorkspace, listWorkspacesForUser } from './hqWorkspaceService.js';
+
+const STATE_TTL_MS = 10 * 60 * 1000;
+const LOGIN_DONE_PATH = '/hq/';
+
+function definedOnly(obj) {
+  return Object.fromEntries(Object.entries(obj || {}).filter(([, v]) => v !== undefined));
+}
+
+/** Production requires a dedicated secret; the shared fallback may derive from a public client id. */
+function stateSecret(env) {
+  const explicit = String(env.HQ_OAUTH_STATE_SECRET || '').trim();
+  if (isProductionRuntime(env)) return explicit.length >= 32 ? explicit : '';
+  return explicit.length >= 16 ? explicit : resolveOAuthStateSecret();
+}
+
+function redirectUriFor(req, env, provider) {
+  const origin = String(env.HQ_PUBLIC_ORIGIN || '').trim() || resolvePublicOrigin(req);
+  return `${origin}${HQ_BRAND.apiBase}/auth/${provider}/callback`;
+}
+
+function rateLimitAuth(db) {
+  return asyncRoute(async (req, res, next) => {
+    const verdict = await consumeDistributedRateLimit(db, `hq:auth:${req.ip}`, { maxCount: 20, windowMs: 60_000 });
+    if (!verdict.allowed) {
+      res.set('Retry-After', String(verdict.retryAfterSec));
+      return res.status(429).json({ ok: false, error: 'HQ_RATE_LIMITED' });
+    }
+    return next();
+  });
+}
+
+/** Signs a user in: creates a personal workspace on first login and sets the session cookie. */
+async function completeLogin(db, env, res, profile) {
+  const { user, created } = await upsertHqUser(db, profile);
+  const existing = await listWorkspacesForUser(db, user.id);
+  const workspace = existing[0] || (await createWorkspace(db, user.id, { name: 'My HQ' }));
+  const session = await createHqSession(db, user.id);
+  res.cookie(hqSessionCookieName(env), session.rawToken, cookieOptions(env, HQ_SESSION_TTL_MS));
+  await appendHqAudit(db, {
+    workspaceId: workspace.id,
+    actor: user.id,
+    action: created ? 'user.signup' : 'user.login',
+    meta: { provider: profile.provider },
+  });
+  return { user, workspace };
+}
+
+function startHandler(env) {
+  return (req, res) => {
+    const provider = String(req.params.provider);
+    const client = resolveHqOAuthClient(provider, env);
+    const secret = stateSecret(env);
+    if (!client || !secret) return res.status(503).json({ ok: false, error: 'HQ_OAUTH_NOT_CONFIGURED' });
+    const start = createHqOAuthStart();
+    const redirectUri = redirectUriFor(req, env, provider);
+    const cookie = signOAuthStateCookie({ provider, state: start.state, nonce: start.nonce, codeVerifier: start.codeVerifier, exp: Date.now() + STATE_TTL_MS }, secret);
+    res.cookie(HQ_OAUTH_STATE_COOKIE, cookie, cookieOptions(env, STATE_TTL_MS));
+    return res.redirect(302, buildHqAuthorizationUrl(provider, { clientId: client.clientId, redirectUri, ...start }));
+  };
+}
+
+function callbackHandler(db, env, deps) {
+  return asyncRoute(async (req, res) => {
+    const provider = String(req.params.provider);
+    const client = resolveHqOAuthClient(provider, env);
+    const saved = verifyOAuthStateCookie(readCookie(req, HQ_OAUTH_STATE_COOKIE), stateSecret(env));
+    res.clearCookie(HQ_OAUTH_STATE_COOKIE, cookieOptions(env));
+    const code = String(req.query.code || '');
+    if (!client || !saved || saved.provider !== provider || saved.state !== String(req.query.state || '') || !code) {
+      return res.status(400).json({ ok: false, error: 'HQ_OAUTH_STATE_INVALID' });
+    }
+    let profile;
+    try {
+      profile = await exchangeHqOAuthProfile(provider, {
+        code, client, redirectUri: redirectUriFor(req, env, provider), codeVerifier: saved.codeVerifier, nonce: saved.nonce, ...definedOnly(deps),
+      });
+    } catch {
+      return res.status(502).json({ ok: false, error: 'HQ_OAUTH_EXCHANGE_FAILED' });
+    }
+    await completeLogin(db, env, res, profile);
+    return res.redirect(302, LOGIN_DONE_PATH);
+  });
+}
+
+function mockLoginHandler(db, env) {
+  return asyncRoute(async (req, res) => {
+    if (!isHqMockAuthAllowed(env)) return res.status(404).json({ ok: false, error: 'HQ_NOT_FOUND' });
+    const body = req.body || {};
+    const provider = HQ_PROVIDERS.includes(body.provider) ? body.provider : 'github';
+    const result = await completeLogin(db, env, res, { provider, subject: `${HQ_MOCK_SUBJECT_PREFIX}${String(body.subject || 'user').slice(0, 64)}`, email: body.email, displayName: body.displayName, locale: body.locale });
+    return res.json({ ok: true, ...result });
+  });
+}
+
+export function registerHqAuthRoutes(router, { db, env, fetchImpl, verifyIdToken }) {
+  const providerGuard = (req, res, next) =>
+    HQ_PROVIDERS.includes(String(req.params.provider)) ? next() : res.status(404).json({ ok: false, error: 'HQ_NOT_FOUND' });
+  router.use('/auth', rateLimitAuth(db));
+  router.get('/auth/:provider/start', providerGuard, startHandler(env));
+  router.get('/auth/:provider/callback', providerGuard, callbackHandler(db, env, { fetchImpl, verifyIdToken }));
+  router.post('/auth/mock', mockLoginHandler(db, env));
+  router.post('/auth/logout', asyncRoute(async (req, res) => {
+    await revokeHqSession(db, readCookie(req, hqSessionCookieName(env)));
+    res.clearCookie(hqSessionCookieName(env), cookieOptions(env));
+    return res.json({ ok: true });
+  }));
+}

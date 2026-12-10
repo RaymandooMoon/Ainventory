@@ -1,0 +1,125 @@
+/**
+ * `hq_*` tables for the Spatial AI HQ product (masterplan §3-1).
+ * Portable SQL: runs on node:sqlite / sql.js and on PostgreSQL through
+ * `translateSqlForPostgres`. Created lazily and only when HQ is enabled;
+ * nothing here is applied to production until the flag is turned on.
+ */
+
+export const HQ_TABLES = Object.freeze([
+  'hq_users',
+  'hq_sessions',
+  'hq_workspaces',
+  'hq_members',
+  'hq_agents',
+  'hq_connector_credentials',
+  'hq_entitlements',
+  'hq_usage_daily',
+  'hq_audit_log',
+]);
+
+const HQ_SCHEMA_SQL = `
+  CREATE TABLE IF NOT EXISTS hq_users (
+    id TEXT PRIMARY KEY,
+    provider TEXT NOT NULL,
+    provider_subject TEXT NOT NULL,
+    email TEXT,
+    display_name TEXT,
+    locale TEXT NOT NULL DEFAULT 'en',
+    created_at TEXT NOT NULL,
+    deleted_at TEXT,
+    UNIQUE (provider, provider_subject)
+  );
+  CREATE TABLE IF NOT EXISTS hq_sessions (
+    token_hash TEXT PRIMARY KEY,
+    user_id TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    expires_at_ms BIGINT NOT NULL
+  );
+  CREATE TABLE IF NOT EXISTS hq_workspaces (
+    id TEXT PRIMARY KEY,
+    name TEXT NOT NULL,
+    template_id TEXT NOT NULL,
+    plan TEXT NOT NULL,
+    region TEXT NOT NULL,
+    owner_user_id TEXT NOT NULL,
+    created_at TEXT NOT NULL
+  );
+  CREATE TABLE IF NOT EXISTS hq_members (
+    workspace_id TEXT NOT NULL,
+    user_id TEXT NOT NULL,
+    role TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    PRIMARY KEY (workspace_id, user_id)
+  );
+  CREATE TABLE IF NOT EXISTS hq_agents (
+    id TEXT PRIMARY KEY,
+    workspace_id TEXT NOT NULL,
+    display_name TEXT NOT NULL,
+    tool_kind TEXT NOT NULL,
+    appearance_json TEXT,
+    appearance_reason TEXT,
+    appearance_locked INTEGER NOT NULL DEFAULT 0,
+    oauth_client_id TEXT,
+    created_at TEXT NOT NULL
+  );
+  CREATE TABLE IF NOT EXISTS hq_connector_credentials (
+    id TEXT PRIMARY KEY,
+    workspace_id TEXT NOT NULL,
+    provider TEXT NOT NULL,
+    ciphertext TEXT NOT NULL,
+    masked_prefix TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    last_polled_at TEXT
+  );
+  CREATE TABLE IF NOT EXISTS hq_entitlements (
+    workspace_id TEXT PRIMARY KEY,
+    plan TEXT NOT NULL,
+    max_agents INTEGER NOT NULL,
+    appearance_change INTEGER NOT NULL,
+    appearance_rechoose_remaining INTEGER NOT NULL,
+    gemini_brief_daily INTEGER NOT NULL,
+    retention_days INTEGER NOT NULL,
+    updated_at TEXT NOT NULL
+  );
+  CREATE TABLE IF NOT EXISTS hq_usage_daily (
+    workspace_id TEXT NOT NULL,
+    agent_id TEXT NOT NULL,
+    day TEXT NOT NULL,
+    source TEXT NOT NULL,
+    tokens_in BIGINT NOT NULL DEFAULT 0,
+    tokens_out BIGINT NOT NULL DEFAULT 0,
+    cost_usd REAL NOT NULL DEFAULT 0,
+    errors INTEGER NOT NULL DEFAULT 0,
+    updated_at TEXT NOT NULL,
+    PRIMARY KEY (agent_id, day, source)
+  );
+  CREATE TABLE IF NOT EXISTS hq_audit_log (
+    id TEXT PRIMARY KEY,
+    workspace_id TEXT,
+    actor TEXT NOT NULL,
+    action TEXT NOT NULL,
+    meta_json TEXT NOT NULL,
+    at TEXT NOT NULL
+  );
+  CREATE INDEX IF NOT EXISTS hq_members_user_idx ON hq_members (user_id);
+  CREATE INDEX IF NOT EXISTS hq_agents_workspace_idx ON hq_agents (workspace_id);
+  CREATE INDEX IF NOT EXISTS hq_audit_workspace_idx ON hq_audit_log (workspace_id, at);
+  CREATE INDEX IF NOT EXISTS hq_usage_workspace_idx ON hq_usage_daily (workspace_id, day);
+`;
+
+const readyByDb = new WeakMap();
+
+/** Idempotently creates every `hq_*` table; memoized per adapter instance. */
+export async function ensureHqSchema(db) {
+  if (!db || typeof db.exec !== 'function') {
+    throw new Error('HQ requires a database adapter');
+  }
+  if (!readyByDb.has(db)) {
+    const ready = db.exec(HQ_SCHEMA_SQL).catch((err) => {
+      readyByDb.delete(db);
+      throw err;
+    });
+    readyByDb.set(db, ready);
+  }
+  await readyByDb.get(db);
+}

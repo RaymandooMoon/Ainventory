@@ -407,13 +407,22 @@ function collectServerApiRoutes(rootDir) {
   };
   const routeRe =
     /(router|app)\.(get|post|put|patch|delete)\(\s*['"]([^'"]+)['"]/gi;
-  const scanDirs = [serverDir, path.join(serverDir, 'routes')];
+  // Product sub-packages (e.g. server/hq/*) share the prefix of the router their package mounts.
+  const packagePrefix = (subdir) => {
+    for (const [file, prefix] of mountPrefixByFile) {
+      if (file.startsWith(`${subdir}/`)) return prefix;
+    }
+    return '';
+  };
+  const scanDirs = [serverDir, path.join(serverDir, 'routes'), path.join(serverDir, 'hq')];
   for (const dir of scanDirs) {
     if (!fs.existsSync(dir)) continue;
+    const subdir = path.relative(serverDir, dir);
     for (const ent of fs.readdirSync(dir, { withFileTypes: true })) {
       if (!ent.isFile() || !ent.name.endsWith('.js') || ent.name.includes('.test.')) continue;
       const content = fs.readFileSync(path.join(dir, ent.name), 'utf8');
-      const mountPrefix = dir === serverDir ? mountPrefixByFile.get(ent.name) || '' : '';
+      const mountPrefix =
+        dir === serverDir ? mountPrefixByFile.get(ent.name) || '' : subdir === 'hq' ? packagePrefix('hq') : '';
       let m;
       while ((m = routeRe.exec(content)) !== null) {
         routes.add(normalizeRoute(m[1], m[2], m[3], mountPrefix));

@@ -3,8 +3,8 @@
 > 이 문서는 [`docs/PRODUCTION_SECRETS_CHECKLIST.json`](PRODUCTION_SECRETS_CHECKLIST.json)에서 자동 생성됩니다(`npm run secrets:sync`).
 > 새로운 운영 시크릿이 추가되어 `main`에 반영될 때마다 GitHub Actions([`pending-secrets-notify.yml`](../.github/workflows/pending-secrets-notify.yml))가 미등록 항목을 모아 대표님 이메일(`raymond@ainvtry.com`)로 자동 발송합니다.
 
-- **최종 갱신일**: `2026-12-01`
-- **미등록(대기) 항목**: **24건** (P0: 6건 · P1: 10건 · P2: 8건)
+- **최종 갱신일**: `2026-12-10`
+- **미등록(대기) 항목**: **34건** (P0: 6건 · P1: 15건 · P2: 13건)
 - **체크리스트 내 완료 항목**: 5건
 - **GitHub Secrets 설정 경로**: https://github.com/RaymandooMoon/Ainventory/settings/secrets/actions
 - **GCP Secret Manager 경로**: https://console.cloud.google.com/security/secret-manager?project=ainventory-514018
@@ -61,6 +61,11 @@ gh workflow run pending-secrets-notify.yml --repo RaymandooMoon/Ainventory
 | ✅ 완료 | `DEV_HQ_AGENT_TELEMETRY_TOKEN` | GCP Secret Manager (Cloud Run), Cloud Run Env, Local .env.local | 로컬 에이전트 및 Google Stitch MCP(`scripts/stitch-mcp.mjs`, `scripts/agent-pulse.mjs`)가 작업 시작·종료 펄스를 `POST /api/dev-hq/agent-telemetry`로 송신해 `/dev` 사옥의 담당 캐릭터(Prism 등)를 5초 이내 실시간 가동합니다. | 무작위 32자 이상 영문·숫자 문자열(`openssl rand -hex 32`)을 생성해 Cloud Run 환경변수와 로컬 `.env.local` 양쪽에 동일하게 등록하세요. |
 | ⬜ 미등록 | `OFFICE_PLATFORM_API_KEY / OFFICE_PLATFORM_HMAC_SECRET / OFFICE_PLATFORM_READ_TOKEN` | GCP Secret Manager (Cloud Run), Cloud Run Env, Local .env.local | 프로덕션에서 외부 AI 에이전트 및 프로젝트가 `/api/office-platform/v1/tenants/:id/{events,mcp,commands,adapters/*}`를 호출할 때 API 키·HMAC-SHA256 서명을 Fail-Closed로 강제 검증하고, `OFFICE_PLATFORM_READ_TOKEN`(또는 `OFFICE_PLATFORM_TENANT_TOKENS`)으로 테넌트별 상태/SSE 읽기를 격리합니다. | 무작위 32바이트 시크릿 3종(`openssl rand -hex 32`)을 생성해 Cloud Run 환경변수에 등록하세요. |
 | ⬜ 미등록 | `DEV_HQ_APPROVAL_SIGNING_SECRET` | GCP Secret Manager (Cloud Run), Cloud Run Env | AIN Talk 이메일 1클릭 개발 승인 링크(`GET/POST /api/dev-hq/ain-talk/directives/:id/approve`)의 HMAC-SHA256 서명 및 검증 전용 시크릿입니다. 텔레메트리 토큰과 키를 분리하며, 프로덕션 미설정 시 안전하게 승인 링크 발급·검증을 차단(fail-closed)합니다. | 무작위 32자 이상 문자열(`openssl rand -hex 32`)을 새로 생성해 Cloud Run 환경변수에 등록하세요. |
+| ⬜ 미등록 | `HQ_GITHUB_OAUTH_CLIENT_ID / HQ_GITHUB_OAUTH_CLIENT_SECRET` | GCP Secret Manager (Cloud Run), Cloud Run Env | HQ 전용 GitHub OAuth 앱입니다. 콜백 URL은 `https://hq.ainvtry.com/api/hq/v1/auth/github/callback`(제품명 확정 시 변경)입니다. 옷장 앱과 계정을 분리하므로 별도 앱으로 만듭니다. | GitHub → Settings → Developer settings → OAuth Apps → New OAuth App |
+| ⬜ 미등록 | `HQ_GOOGLE_OAUTH_CLIENT_ID / HQ_GOOGLE_OAUTH_CLIENT_SECRET` | GCP Secret Manager (Cloud Run), Cloud Run Env | HQ 전용 Google OAuth 클라이언트입니다. 비워 두면 기존 `GOOGLE_CLIENT_ID/SECRET`을 씁니다. 동의 화면 브랜드를 분리하려면 새 클라이언트를 만듭니다. | Google Cloud Console → API 및 서비스 → 사용자 인증 정보 → OAuth 클라이언트 ID(웹) |
+| ⬜ 미등록 | `HQ_OAUTH_STATE_SECRET` | GCP Secret Manager (Cloud Run), Cloud Run Env | 로그인 중 PKCE verifier·nonce를 담은 `hq_oauth` 쿠키의 HMAC 서명 키입니다. 비워 두면 `OAUTH_STATE_SECRET`을 씁니다. | 새 무작위 값을 생성합니다. |
+| ⬜ 미등록 | `HQ_CREDENTIAL_ENC_KEY` | GCP Secret Manager (Cloud Run), Cloud Run Env | 사용자가 등록한 OpenAI·Anthropic 관리자 키를 `hq_connector_credentials`에 암호화해 저장하는 키입니다. 옷장 앱의 `AI_CREDENTIAL_ENCRYPTION_KEY`와 분리합니다. | 새 32바이트 키를 생성합니다. |
+| ⬜ 미등록 | `HQ_DO_INTERNAL_SIGNING_KEY` | GCP Secret Manager (Cloud Run), Cloud Run Env, Cloudflare Worker Secret | Durable Object가 Cloud Run 내부 API를 부를 때, 그리고 Cloud Run이 WebSocket 티켓을 발급할 때 쓰는 HMAC 키입니다. 양쪽에 같은 값을 넣습니다. | 새 무작위 값을 생성해 `wrangler secret put`과 Secret Manager에 같이 등록합니다. |
 
 ---
 
@@ -78,6 +83,11 @@ iOS TestFlight 자동 업로드, 해외 Stripe 결제, AI 쿼터 커스터마이
 | ⬜ 미등록 | `PRO_MONTHLY_AI_CREDITS / PRO_MONTHLY_AUTH_INCLUDED_CREDITS` | Cloud Run Env | Pro 멤버십 기본 포함 Managed AI 월간 크레딧(기본 200)과 정가품 검사 월간 우대 크레딧(기본 1)을 운영 상황에 맞게 조정합니다. | 숫자 값으로 직접 지정 (예: PRO_MONTHLY_AI_CREDITS=200, PRO_MONTHLY_AUTH_INCLUDED_CREDITS=1) |
 | ⬜ 미등록 | `DEV_HQ_CHAIRMAN_TOKEN` | GCP Secret Manager (Cloud Run), Cloud Run Env | ainvtry.com/dev에서 Google OAuth(raymond@ainvtry.com) 로그인 외에 별도 의장 비상 토큰으로도 Tier 2 의장 관제 콘솔을 열고 싶을 때 선택적으로 사용합니다. | 무작위 32자 이상 영문·숫자 문자열(`openssl rand -hex 32`)을 생성해 등록하세요. (미등록 시 Google OAuth 의장 로그인만 허용되어 안전하게 동작합니다) |
 | ⬜ 미등록 | `GITHUB_WEBHOOK_SECRET / CLOUDFLARE_WEBHOOK_SECRET / GCP_MONITORING_WEBHOOK_TOKEN` | GCP Secret Manager (Cloud Run), GitHub Repo Webhooks, Cloudflare Notifications, GCP Cloud Monitoring | GitHub(`X-Hub-Signature-256`), Cloudflare(`cf-webhook-auth`), GCP Cloud Monitoring(`x-gcp-webhook-token`) 실시간 알림 웹훅을 검증해 가상 사옥 임원·책상·대회의실 OLED에 즉시 반영합니다. | 각 콘솔(GitHub Repo Settings → Webhooks, Cloudflare Notifications, GCP Alerting)에서 웹훅 시크릿을 생성해 Cloud Run 환경변수에 동일하게 등록하세요. |
+| ⬜ 미등록 | `HQ_ENABLED` | Cloud Run Env | `/api/hq/v1` 전체를 켜는 플래그입니다. 값이 `1`이 아니면 모든 경로가 404를 돌려주고 `hq_*` 테이블도 만들지 않습니다. 베타 공개 직전까지 설정하지 않습니다. | 시크릿이 아닌 일반 환경변수입니다. 공개 시점에 `1`로 설정합니다. |
+| ⬜ 미등록 | `HQ_PUBLIC_ORIGIN` | Cloud Run Env | OAuth 콜백 URL을 만들 때 쓰는 공개 origin입니다(예: `https://hq.ainvtry.com`). 도메인 확정 전 임시값입니다. | 시크릿이 아닌 일반 환경변수입니다. |
+| ⬜ 미등록 | `HQ_AUDIT_HASH_SALT` | GCP Secret Manager (Cloud Run), Cloud Run Env | 계정 삭제 시 감사 로그에 남기는 사용자 ID 해시의 솔트입니다. 삭제된 사용자를 역추적할 수 없게 합니다. | 새 무작위 값을 생성합니다. |
+| ⬜ 미등록 | `HQ_FCM_SERVICE_ACCOUNT` | GCP Secret Manager (Cloud Run), Cloud Run Env | 승인 요청·비용 상한 알림 푸시를 보내는 Firebase 서비스 계정 JSON입니다. | Firebase 콘솔 → 프로젝트 설정 → 서비스 계정 → 새 비공개 키 |
+| ⬜ 미등록 | `HQ_PLAY_UPLOAD_KEY` | GitHub Secret | `com.ainvtry.hq` 앱 서명용 업로드 키스토어입니다. 옷장 앱과 분리합니다. | keytool로 새 키스토어를 만들고 base64로 등록합니다. |
 
 ---
 
