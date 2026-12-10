@@ -480,7 +480,7 @@ export default function FruitBoxGamePage({
       remainingSecRef.current = CLASSIC_DURATION_SEC;
       setScoreSubmittedInfo(null);
       setLeaderboardError(null);
-      setLeaderboardTab(nextMode);
+      setLeaderboardTab(mode);
       phaseRef.current = 'playing';
       setPhase('playing');
     },
