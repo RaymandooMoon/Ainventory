@@ -1,0 +1,660 @@
+/* ==========================================================================
+ * Ainvtry — Nano Banana 3 Multi-Plane 2.5D Parallax & 3D Exploded Layer View
+ * Apple HIG Monochrome Obsidian / Alabaster · Champagne Gold (#D6B889) Hairlines
+ * Zero Neon Slop · Compositor-Only Transforms · 60fps Reduced-Motion Safe
+ * ========================================================================== */
+
+.nbp-viewport {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  min-height: 200px;
+  overflow: hidden;
+  border-radius: inherit;
+  background: radial-gradient(circle at 50% 38%, rgba(28, 28, 34, 0.96) 0%, #09090c 100%);
+  user-select: none;
+  -webkit-user-select: none;
+  isolation: isolate;
+}
+
+html[data-site-theme='light'] .nbp-viewport {
+  background: radial-gradient(circle at 50% 38%, #f3efe7 0%, #e5dfd3 100%);
+}
+
+/* Variant Aspect & Sizing Harmony */
+.nbp-viewport--hero {
+  aspect-ratio: 16 / 10.6;
+  min-height: 230px;
+}
+
+.nbp-viewport--feature,
+.nbp-viewport--compare {
+  aspect-ratio: 4 / 3;
+  min-height: 210px;
+}
+
+.nbp-viewport--privacy {
+  aspect-ratio: 16 / 9.8;
+  min-height: 204px;
+  border-radius: var(--r-sm);
+}
+
+.nbp-viewport--journey {
+  width: 100%;
+  height: 100%;
+  min-height: 180px;
+}
+
+/* Tactile Clay Mode Synchronization */
+.nbp-viewport.is-clay-style .nbp-plane-img {
+  filter: saturate(0.76) contrast(0.95) brightness(1.04) sepia(0.08);
+}
+
+/* --------------------------------------------------------------------------
+ * Top Architectural Chrome (Zero-Pill Restraint · Sharp Hairline Segmented)
+ * -------------------------------------------------------------------------- */
+
+.nbp-top-chrome {
+  position: absolute;
+  top: 8px;
+  left: 9px;
+  right: 9px;
+  z-index: 30;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  pointer-events: none;
+}
+
+.nbp-scene-tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 8px;
+  border-radius: var(--r-micro);
+  border: 1px solid rgba(245, 245, 247, 0.14);
+  background: rgba(10, 10, 13, 0.66);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  color: rgba(245, 245, 247, 0.84);
+  font-size: 0.61rem;
+  font-weight: 660;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  font-variant-numeric: tabular-nums;
+  pointer-events: auto;
+}
+
+html[data-site-theme='light'] .nbp-scene-tag {
+  border-color: rgba(29, 29, 31, 0.14);
+  background: rgba(248, 245, 239, 0.82);
+  color: #1d1d1f;
+}
+
+.nbp-scene-dot {
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: var(--accent-gold, #d6b889);
+  flex-shrink: 0;
+}
+
+.nbp-mode-switch {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 2px;
+  border-radius: var(--r-sm);
+  border: 1px solid rgba(245, 245, 247, 0.16);
+  background: rgba(10, 10, 13, 0.72);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+  pointer-events: auto;
+}
+
+html[data-site-theme='light'] .nbp-mode-switch {
+  border-color: rgba(29, 29, 31, 0.16);
+  background: rgba(248, 245, 239, 0.86);
+}
+
+.nbp-mode-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 28px;
+  padding: 0 9px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: rgba(235, 235, 240, 0.74);
+  font-family: inherit;
+  font-size: 0.65rem;
+  font-weight: 620;
+  letter-spacing: -0.01em;
+  white-space: nowrap;
+  cursor: pointer;
+  transition:
+    background-color 0.2s var(--site-ease),
+    color 0.2s var(--site-ease),
+    transform 0.14s var(--site-ease);
+}
+
+html[data-site-theme='light'] .nbp-mode-btn {
+  color: rgba(29, 29, 31, 0.7);
+}
+
+.nbp-mode-btn:hover {
+  color: #ffffff;
+}
+
+html[data-site-theme='light'] .nbp-mode-btn:hover {
+  color: #111114;
+}
+
+.nbp-mode-btn.is-active {
+  background: #f5f5f7;
+  color: #101013;
+  font-weight: 700;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.34);
+}
+
+html[data-site-theme='light'] .nbp-mode-btn.is-active {
+  background: #1d1d1f;
+  color: #f6f3ec;
+}
+
+/* --------------------------------------------------------------------------
+ * 3D Perspective Box & Multi-Plane Stack (preserve-3d)
+ * -------------------------------------------------------------------------- */
+
+.nbp-perspective-box {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  perspective: 1650px;
+  perspective-origin: 50% 48%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+}
+
+.nbp-stage-3d {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  transform-style: preserve-3d;
+  will-change: transform;
+  transition: transform 0.78s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+/* Subtle Architectural Frustum Wireframe (Visible only in 3D Exploded View) */
+.nbp-frustum-frame {
+  position: absolute;
+  inset: 0;
+  border: 1px dashed rgba(214, 184, 137, 0.28);
+  border-radius: 10px;
+  transform: translateZ(-116px);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.55s var(--site-ease);
+}
+
+.nbp-viewport.is-exploded .nbp-frustum-frame {
+  opacity: 1;
+}
+
+html[data-site-theme='light'] .nbp-frustum-frame {
+  border-color: rgba(140, 108, 58, 0.34);
+}
+
+/* Individual Depth Plane */
+.nbp-plane {
+  position: absolute;
+  inset: 0;
+  transform-style: preserve-3d;
+  will-change: transform, opacity;
+  border-radius: 8px;
+  border: 1px solid transparent;
+  transition:
+    transform 0.75s cubic-bezier(0.22, 1, 0.36, 1),
+    opacity 0.35s var(--site-ease),
+    border-color 0.35s var(--site-ease),
+    box-shadow 0.35s var(--site-ease),
+    background-color 0.35s var(--site-ease);
+}
+
+/* Disable CSS transition on transform while pointer is actively moving in 2.5D mode */
+.nbp-viewport:not(.is-exploded) .nbp-plane {
+  transition:
+    opacity 0.35s var(--site-ease),
+    border-color 0.35s var(--site-ease);
+}
+
+.nbp-viewport.is-exploded .nbp-plane {
+  cursor: pointer;
+  border-color: rgba(245, 245, 247, 0.24);
+  background: rgba(14, 14, 18, 0.14);
+  box-shadow: 0 18px 42px -18px rgba(0, 0, 0, 0.62);
+}
+
+html[data-site-theme='light'] .nbp-viewport.is-exploded .nbp-plane {
+  border-color: rgba(29, 29, 31, 0.22);
+  background: rgba(255, 255, 255, 0.18);
+  box-shadow: 0 16px 34px -18px rgba(29, 29, 31, 0.28);
+}
+
+.nbp-viewport.is-exploded .nbp-plane.is-focused {
+  border-color: var(--accent-gold, #d6b889);
+  box-shadow:
+    0 0 0 1px rgba(214, 184, 137, 0.45),
+    0 24px 52px -16px rgba(0, 0, 0, 0.72);
+}
+
+.nbp-viewport.is-exploded .nbp-plane.is-dimmed {
+  opacity: 0.24;
+}
+
+.nbp-plane-img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: center 42%;
+  display: block;
+  border-radius: inherit;
+  pointer-events: none;
+}
+
+/* Optical depth shadow cast by subject cutout onto Z-Sandwiched typography behind it */
+.nbp-plane--subject .nbp-plane-img {
+  filter: drop-shadow(0 14px 26px rgba(0, 0, 0, 0.44));
+}
+
+.nbp-viewport.is-clay-style .nbp-plane--subject .nbp-plane-img {
+  filter: saturate(0.76) contrast(0.95) brightness(1.04) sepia(0.08)
+    drop-shadow(0 14px 24px rgba(0, 0, 0, 0.36));
+}
+
+/* --------------------------------------------------------------------------
+ * Privacy Discarded Background Veil (Architecture Privacy L0)
+ * -------------------------------------------------------------------------- */
+
+.nbp-discard-veil {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: flex-end;
+  justify-content: flex-start;
+  padding: 10px 12px;
+  border-radius: inherit;
+  background: linear-gradient(
+    180deg,
+    rgba(10, 10, 14, 0.24) 0%,
+    rgba(10, 10, 14, 0.56) 100%
+  );
+  opacity: 0.58;
+  transition: opacity 0.35s var(--site-ease);
+  pointer-events: none;
+}
+
+.nbp-viewport.is-exploded .nbp-plane.is-discarded-layer {
+  border-style: dashed;
+  border-color: rgba(232, 118, 104, 0.58);
+}
+
+.nbp-viewport.is-exploded .nbp-discard-veil {
+  opacity: 0.92;
+  background:
+    repeating-linear-gradient(
+      -45deg,
+      rgba(224, 96, 84, 0.08) 0 8px,
+      transparent 8px 16px
+    ),
+    rgba(12, 10, 12, 0.56);
+}
+
+.nbp-discard-stamp {
+  font-size: 0.6rem;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: #f6b3aa;
+  padding: 3px 7px;
+  border-radius: 5px;
+  border: 1px solid rgba(246, 179, 170, 0.38);
+  background: rgba(18, 10, 12, 0.78);
+  font-variant-numeric: tabular-nums;
+}
+
+/* --------------------------------------------------------------------------
+ * Z-Sandwiched Editorial Typography Layer (Between Background & Garment)
+ * -------------------------------------------------------------------------- */
+
+.nbp-plane--z-typography {
+  display: flex;
+  align-items: flex-start;
+  justify-content: center;
+  padding: 44px 16px 18px;
+  pointer-events: none;
+}
+
+.nbp-viewport.is-exploded .nbp-plane--z-typography {
+  pointer-events: auto;
+  background: rgba(214, 184, 137, 0.05);
+}
+
+.nbp-z-type-wrap {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  gap: 2px;
+  max-width: 92%;
+}
+
+.nbp-z-type-wrap--center {
+  margin-top: auto;
+  margin-bottom: auto;
+}
+
+.nbp-z-kicker {
+  font-size: 0.56rem;
+  font-weight: 700;
+  letter-spacing: 0.22em;
+  text-transform: uppercase;
+  color: rgba(226, 207, 168, 0.88);
+  text-shadow: 0 2px 10px rgba(0, 0, 0, 0.7);
+  font-variant-numeric: tabular-nums;
+}
+
+.nbp-z-display {
+  font-family: var(--site-font-sans);
+  font-size: clamp(2.1rem, 4.6vw, 3.6rem);
+  font-weight: 800;
+  line-height: 0.92;
+  letter-spacing: -0.04em;
+  color: rgba(248, 248, 250, 0.86);
+  text-shadow:
+    0 8px 28px rgba(0, 0, 0, 0.55),
+    0 1px 0 rgba(255, 255, 255, 0.22);
+  font-variant-numeric: tabular-nums;
+}
+
+.nbp-z-sub {
+  margin-top: 2px;
+  font-size: 0.65rem;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  color: rgba(245, 245, 247, 0.78);
+  text-shadow: 0 2px 12px rgba(0, 0, 0, 0.78);
+}
+
+/* --------------------------------------------------------------------------
+ * Architectural Hairline Callouts (3D Exploded Mode Only)
+ * -------------------------------------------------------------------------- */
+
+.nbp-plane-callout {
+  position: absolute;
+  top: 8px;
+  left: 8px;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 6px;
+  border-radius: 5px;
+  border: 1px solid rgba(214, 184, 137, 0.34);
+  background: rgba(10, 10, 14, 0.72);
+  opacity: 0;
+  pointer-events: none;
+  white-space: nowrap;
+  transition: opacity 0.42s var(--site-ease);
+}
+
+html[data-site-theme='light'] .nbp-plane-callout {
+  border-color: rgba(140, 108, 58, 0.34);
+  background: rgba(248, 245, 239, 0.86);
+}
+
+.nbp-viewport.is-exploded .nbp-plane-callout {
+  opacity: 0.92;
+}
+
+.nbp-plane.is-dimmed .nbp-plane-callout {
+  opacity: 0.16;
+}
+
+.nbp-callout-line,
+.nbp-callout-name {
+  display: none;
+}
+
+.nbp-callout-idx {
+  font-size: 0.56rem;
+  font-weight: 760;
+  letter-spacing: 0.06em;
+  color: var(--accent-gold-ink, #e2cfa8);
+  font-variant-numeric: tabular-nums;
+}
+
+html[data-site-theme='light'] .nbp-callout-idx {
+  color: #8c6b32;
+}
+
+.nbp-callout-speed {
+  font-size: 0.54rem;
+  font-weight: 680;
+  color: rgba(235, 235, 240, 0.74);
+  font-variant-numeric: tabular-nums;
+}
+
+html[data-site-theme='light'] .nbp-callout-speed {
+  color: rgba(29, 29, 31, 0.72);
+}
+
+/* --------------------------------------------------------------------------
+ * Bottom Interactive Layer Inspector Rail (3D Exploded View)
+ * -------------------------------------------------------------------------- */
+
+.nbp-inspector-bar {
+  position: absolute;
+  left: 8px;
+  right: 8px;
+  bottom: 8px;
+  z-index: 30;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding: 6px 8px;
+  border-radius: var(--r-sm);
+  border: 1px solid rgba(245, 245, 247, 0.15);
+  background: rgba(10, 10, 14, 0.82);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+}
+
+html[data-site-theme='light'] .nbp-inspector-bar {
+  border-color: rgba(29, 29, 31, 0.16);
+  background: rgba(248, 245, 239, 0.9);
+}
+
+.nbp-inspector-rail {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex-wrap: wrap;
+}
+
+.nbp-inspector-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 7px;
+  border-radius: 6px;
+  border: 1px solid rgba(245, 245, 247, 0.14);
+  background: rgba(255, 255, 255, 0.04);
+  color: rgba(235, 235, 240, 0.8);
+  font-family: inherit;
+  font-size: 0.62rem;
+  font-weight: 640;
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+  transition:
+    background-color 0.16s var(--site-ease),
+    border-color 0.16s var(--site-ease),
+    color 0.16s var(--site-ease);
+}
+
+html[data-site-theme='light'] .nbp-inspector-btn {
+  border-color: rgba(29, 29, 31, 0.16);
+  background: rgba(29, 29, 31, 0.04);
+  color: rgba(29, 29, 31, 0.78);
+}
+
+.nbp-inspector-btn.is-discard {
+  border-style: dashed;
+  border-color: rgba(232, 118, 104, 0.45);
+}
+
+.nbp-inspector-btn.is-active,
+.nbp-inspector-btn:hover {
+  border-color: var(--accent-gold, #d6b889);
+  background: rgba(214, 184, 137, 0.16);
+  color: #ffffff;
+}
+
+html[data-site-theme='light'] .nbp-inspector-btn.is-active,
+html[data-site-theme='light'] .nbp-inspector-btn:hover {
+  color: #111114;
+}
+
+.nbp-inspector-idx {
+  color: var(--accent-gold-ink, #e2cfa8);
+  font-weight: 760;
+}
+
+html[data-site-theme='light'] .nbp-inspector-idx {
+  color: #8c6b32;
+}
+
+.nbp-inspector-spd {
+  opacity: 0.76;
+}
+
+.nbp-inspector-readout {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+  font-size: 0.66rem;
+  line-height: 1.3;
+  color: rgba(235, 235, 240, 0.76);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+html[data-site-theme='light'] .nbp-inspector-readout {
+  color: rgba(29, 29, 31, 0.76);
+}
+
+.nbp-readout-title {
+  color: #f5f5f7;
+  font-weight: 660;
+}
+
+html[data-site-theme='light'] .nbp-readout-title {
+  color: #1d1d1f;
+}
+
+.nbp-readout-sep {
+  opacity: 0.45;
+}
+
+.nbp-readout-meta,
+.nbp-readout-hint {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* Architecture Privacy Card Mode Bar (2D Wipe vs. 3D Layer View) */
+.hud-privacy-mode-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.hud-privacy-mode-title {
+  font-size: 0.7rem;
+  font-weight: 660;
+  letter-spacing: 0.04em;
+  color: var(--ink-secondary);
+}
+
+.hud-privacy-mode-tabs {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 2px;
+  border-radius: var(--r-sm);
+  border: 1px solid var(--hairline);
+  background: var(--bg-sunken);
+}
+
+.hud-privacy-mode-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 26px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--ink-tertiary);
+  font-family: inherit;
+  font-size: 0.64rem;
+  font-weight: 620;
+  cursor: pointer;
+  transition:
+    background-color 0.16s var(--site-ease),
+    color 0.16s var(--site-ease);
+}
+
+.hud-privacy-mode-btn.is-active {
+  background: var(--ctrl-active-bg);
+  color: var(--ctrl-active-fg);
+  font-weight: 700;
+}
+
+/* --------------------------------------------------------------------------
+ * Mobile (<= 859px) & Reduced Motion Guards
+ * -------------------------------------------------------------------------- */
+
+@media (max-width: 859px) {
+  .nbp-plane-callout {
+    display: none;
+  }
+
+  .nbp-z-display {
+    font-size: clamp(1.7rem, 7vw, 2.5rem);
+  }
+
+  .nbp-inspector-bar {
+    padding: 5px 6px;
+  }
+
+  .nbp-mode-btn {
+    padding: 0 7px;
+    font-size: 0.62rem;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .nbp-stage-3d,
+  .nbp-plane {
+    transition-duration: 0.18s !important;
+  }
+}

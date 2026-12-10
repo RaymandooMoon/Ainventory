@@ -1,26 +1,31 @@
 import { useRef, useState } from 'react';
 import { ArrowRight, ArrowUpRight, SlidersHorizontal } from 'lucide-react';
 import { triggerHaptic } from '../utils/nativeBridge.ts';
+import NanoBananaParallaxViewport from './components/NanoBananaParallaxViewport.tsx';
+import { getParallaxScene } from './data/parallaxScenes.ts';
 import {
   resolveAppPreviewSrc,
   STUDIO_GARMENT_ASSETS,
   type SiteCopy,
   type SiteLang,
   type SiteTheme,
+  type SiteVisualStyle,
 } from './siteContent.ts';
 
 export interface HeroVisualProofCardProps {
   readonly copy: SiteCopy;
   readonly lang: SiteLang;
   readonly theme: SiteTheme;
+  readonly visualStyle?: SiteVisualStyle;
   readonly onLaunchStudio: () => void;
 }
 
-type ProofMode = 'vton' | 'exif';
-const PROOF_MODES: readonly ProofMode[] = ['vton', 'exif'];
+type ProofMode = 'depth' | 'vton' | 'exif';
+const PROOF_MODES: readonly ProofMode[] = ['depth', 'vton', 'exif'];
 
 /**
  * Spatial Editorial Noir visual proof showcase rendered on the HERO stage.
+ * - `depth` mode: Nano Banana 3 multi-plane Z-sandwiched atelier parallax with 2.5D <-> 3D exploded view.
  * - `vton` mode: pairs real 24 KB background-removed garment input on a neutral architectural
  *   stone studio surface with the live multi-angle 2D VTON fitting output.
  * - `exif` mode: interactive Before/After wipe proving client-side 582 KB -> 24 KB WebP (-96%)
@@ -30,16 +35,32 @@ export default function HeroVisualProofCard({
   copy,
   lang,
   theme,
+  visualStyle = 'real',
   onLaunchStudio,
 }: HeroVisualProofCardProps) {
-  const [mode, setMode] = useState<ProofMode>('vton');
+  const [mode, setMode] = useState<ProofMode>('depth');
   const [splitPct, setSplitPct] = useState<number>(52);
+  const depthTabRef = useRef<HTMLButtonElement | null>(null);
   const vtonTabRef = useRef<HTMLButtonElement | null>(null);
   const exifTabRef = useRef<HTMLButtonElement | null>(null);
 
   const fittingPreviewSrc = resolveAppPreviewSrc('outfits', lang, theme);
   const tablistLabel = lang === 'ko' ? '히어로 실증 프리뷰 전환' : 'Hero proof preview mode';
-  const activeTabId = mode === 'vton' ? 'hero-proof-tab-vton' : 'hero-proof-tab-exif';
+  const activeTabId =
+    mode === 'depth'
+      ? 'hero-proof-tab-depth'
+      : mode === 'vton'
+        ? 'hero-proof-tab-vton'
+        : 'hero-proof-tab-exif';
+  const depthTabLabel = lang === 'ko' ? '3D 깊이' : 'Depth';
+  const activeBadge =
+    mode === 'depth'
+      ? lang === 'ko'
+        ? '멀티플레인 공간 실증'
+        : 'MULTI-PLANE SPATIAL PROOF'
+      : mode === 'vton'
+        ? copy.hero.proofBadgeVton
+        : copy.hero.proofBadgeExif;
 
   const handleSelectMode = (nextMode: ProofMode) => {
     if (nextMode === mode) return;
@@ -59,21 +80,24 @@ export default function HeroVisualProofCard({
     e.preventDefault();
     const nextMode = PROOF_MODES[nextIdx];
     handleSelectMode(nextMode);
-    (nextMode === 'vton' ? vtonTabRef.current : exifTabRef.current)?.focus();
+    const refMap = {
+      depth: depthTabRef.current,
+      vton: vtonTabRef.current,
+      exif: exifTabRef.current,
+    };
+    refMap[nextMode]?.focus();
   };
 
   return (
     <aside
       className="site-hero-proof-card"
       data-no-marble="true"
-      aria-label={mode === 'vton' ? copy.hero.proofBadgeVton : copy.hero.proofBadgeExif}
+      aria-label={activeBadge}
     >
       <header className="site-hero-proof-head">
         <div className="site-hero-proof-status">
           <span className="site-hero-proof-dot" aria-hidden="true" />
-          <span className="site-hero-proof-badge">
-            {mode === 'vton' ? copy.hero.proofBadgeVton : copy.hero.proofBadgeExif}
-          </span>
+          <span className="site-hero-proof-badge">{activeBadge}</span>
         </div>
 
         <div
@@ -82,6 +106,19 @@ export default function HeroVisualProofCard({
           aria-label={tablistLabel}
           onKeyDown={handleTabKeyDown}
         >
+          <button
+            ref={depthTabRef}
+            id="hero-proof-tab-depth"
+            type="button"
+            role="tab"
+            aria-selected={mode === 'depth'}
+            aria-controls="hero-proof-panel"
+            tabIndex={mode === 'depth' ? 0 : -1}
+            className={`site-hero-proof-tab ${mode === 'depth' ? 'is-active' : ''}`}
+            onClick={() => handleSelectMode('depth')}
+          >
+            {depthTabLabel}
+          </button>
           <button
             ref={vtonTabRef}
             id="hero-proof-tab-vton"
@@ -112,7 +149,14 @@ export default function HeroVisualProofCard({
       </header>
 
       <div id="hero-proof-panel" role="tabpanel" aria-labelledby={activeTabId}>
-        {mode === 'vton' ? (
+        {mode === 'depth' ? (
+          <NanoBananaParallaxViewport
+            scene={getParallaxScene('hero-atelier')}
+            lang={lang}
+            visualStyle={visualStyle}
+            variant="hero"
+          />
+        ) : mode === 'vton' ? (
           <div className="site-hero-proof-split">
             <figure className="site-hero-proof-pane site-hero-proof-pane--stone">
               <img

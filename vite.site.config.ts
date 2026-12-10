@@ -142,7 +142,7 @@ function rootPublicAssetFallbackPlugin(): Plugin {
 
   return {
     name: 'ainventory-root-public-fallback',
-    configureServer: (server) => mountStaticFallback(server, true),
+    configureServer: (server) => mountStaticFallback(server, false),
     configurePreviewServer: (server) => mountStaticFallback(server, false),
     closeBundle() {
       for (const subdir of ['seed', 'models', 'textures', 'mediapipe', 'assets']) {

@@ -1,0 +1,1660 @@
+<!DOCTYPE html>
+<html lang="ko" class="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>NANO BANANA PARALLAX — 2.5D Multi-Plane Decomposition</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800;900&family=JetBrains+Mono:wght@400;600;700&family=Montserrat:wght@800;900&display=swap" rel="stylesheet">
+  <style>
+    :root {
+      --bg-dark: #070d14;
+      --glass-bg: rgba(11, 20, 31, 0.76);
+      --glass-border: rgba(148, 210, 255, 0.24);
+      --accent-cyan: #5ce1e6;
+      --accent-amber: #fbbf24;
+    }
+
+    * {
+      box-sizing: border-box;
+      user-select: none;
+    }
+
+    body {
+      margin: 0;
+      padding: 0;
+      background-color: var(--bg-dark);
+      color: #e2e8f0;
+      font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
+      overflow-x: hidden;
+    }
+
+    .font-mono-tech {
+      font-family: 'JetBrains Mono', monospace;
+    }
+
+    .font-hero {
+      font-family: 'Montserrat', 'Inter', sans-serif;
+    }
+
+    /* Scroll driver container */
+    #scroll-driver {
+      height: 360vh;
+      width: 100%;
+      position: relative;
+    }
+
+    /* Fixed main stage */
+    #fixed-stage {
+      position: fixed;
+      inset: 0;
+      width: 100vw;
+      height: 100vh;
+      overflow: hidden;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      perspective: 2200px;
+      background:
+        radial-gradient(circle at 65% 35%, rgba(26, 54, 78, 0.42), transparent 60%),
+        radial-gradient(circle at 20% 80%, rgba(15, 32, 48, 0.6), transparent 65%),
+        linear-gradient(160deg, #070d14 0%, #0b1622 50%, #060b11 100%);
+    }
+
+    /* Background architectural blueprint grid visible in 3D mode */
+    #blueprint-grid {
+      position: absolute;
+      inset: 0;
+      background-image:
+        linear-gradient(rgba(125, 211, 252, 0.06) 1px, transparent 1px),
+        linear-gradient(90deg, rgba(125, 211, 252, 0.06) 1px, transparent 1px);
+      background-size: 48px 48px;
+      opacity: 0;
+      transition: opacity 0.8s cubic-bezier(0.16, 1, 0.3, 1);
+      pointer-events: none;
+    }
+
+    body.mode-3d #blueprint-grid {
+      opacity: 1;
+    }
+
+    /* 3D Scene Assembly */
+    #scene-assembly {
+      position: relative;
+      width: 100vw;
+      height: 100vh;
+      transform-style: preserve-3d;
+      transition:
+        width 0.9s cubic-bezier(0.16, 1, 0.3, 1),
+        height 0.9s cubic-bezier(0.16, 1, 0.3, 1),
+        transform 0.95s cubic-bezier(0.16, 1, 0.3, 1);
+    }
+
+    /* When in 3D Exploded Isometric Mode */
+    body.mode-3d #scene-assembly {
+      width: min(64vw, 860px);
+      height: min(38vw, 510px);
+      min-width: 320px;
+      min-height: 200px;
+      transform: translate3d(5vw, 4vh, -260px) rotateX(16deg) rotateY(-38deg) rotateZ(4deg);
+    }
+
+    @media (max-width: 768px) {
+      body.mode-3d #scene-assembly {
+        width: 76vw;
+        height: 46vw;
+        transform: translate3d(2vw, 3vh, -360px) rotateX(18deg) rotateY(-34deg) rotateZ(3deg) scale(0.76);
+      }
+    }
+
+    /* Individual Plane Card */
+    .parallax-plane {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      transform-style: preserve-3d;
+      transition:
+        transform 0.85s cubic-bezier(0.16, 1, 0.3, 1),
+        border-color 0.6s ease,
+        box-shadow 0.6s ease,
+        background-color 0.6s ease,
+        opacity 0.35s ease;
+      will-change: transform;
+    }
+
+    /* Inner clipped frame so parallax artwork doesn't spill outside glass pane in 3D mode */
+    .plane-clip {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      border-radius: 0px;
+      transition: border-radius 0.6s ease, border 0.6s ease, box-shadow 0.6s ease;
+    }
+
+    body.mode-3d .plane-clip {
+      border-radius: 8px;
+      border: 2px solid rgba(165, 226, 255, 0.42);
+      box-shadow:
+        0 20px 50px rgba(0, 0, 0, 0.55),
+        inset 0 0 0 1px rgba(255, 255, 255, 0.14);
+      background: linear-gradient(135deg, rgba(148, 215, 255, 0.06), rgba(15, 23, 42, 0.03));
+    }
+
+    /* Artwork shift container inside each plane (handles scroll & tilt translation cleanly) */
+    .plane-content {
+      position: absolute;
+      inset: -14%;
+      width: 128%;
+      height: 128%;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      will-change: transform;
+    }
+
+    .plane-content svg,
+    .plane-content canvas {
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+      display: block;
+    }
+
+    /* 3D Callout Labels & Speed Badges (Only visible in 3D Exploded Mode) */
+    .callout-tag {
+      position: absolute;
+      top: 10px;
+      left: -14px;
+      transform: translateX(-100%);
+      opacity: 0;
+      pointer-events: none;
+      transition: opacity 0.5s ease 0.15s, transform 0.6s cubic-bezier(0.16, 1, 0.3, 1);
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      white-space: nowrap;
+    }
+
+    body.mode-3d .callout-tag {
+      opacity: 1;
+      transform: translateX(-100%) translateZ(10px);
+    }
+
+    .callout-line {
+      width: 34px;
+      height: 1.5px;
+      background: linear-gradient(90deg, rgba(148, 210, 255, 0.4), #bae6fd);
+      position: relative;
+    }
+
+    .callout-line::after {
+      content: '';
+      position: absolute;
+      right: -4px;
+      top: -3px;
+      width: 7px;
+      height: 7px;
+      border-radius: 50%;
+      background: #e0f2fe;
+      box-shadow: 0 0 8px #38bdf8;
+    }
+
+    .speed-badge {
+      position: absolute;
+      bottom: 8px;
+      right: -14px;
+      transform: translateX(100%);
+      opacity: 0;
+      pointer-events: none;
+      transition: opacity 0.5s ease 0.2s;
+      background: rgba(15, 29, 44, 0.88);
+      border: 1px solid rgba(148, 210, 255, 0.38);
+      color: #f8fafc;
+      padding: 4px 10px;
+      border-radius: 6px;
+      font-family: 'JetBrains Mono', monospace;
+      font-size: 13px;
+      font-weight: 700;
+      box-shadow: 0 8px 20px rgba(0,0,0,0.45);
+    }
+
+    body.mode-3d .speed-badge {
+      opacity: 1;
+    }
+
+    /* Camera Frustum Wireframe in front of Layer 5 (Only in 3D Mode) */
+    #camera-frustum {
+      position: absolute;
+      inset: 6%;
+      border: 2px solid rgba(186, 230, 253, 0.55);
+      border-radius: 10px;
+      background: rgba(56, 189, 248, 0.03);
+      box-shadow: 0 0 30px rgba(56, 189, 248, 0.08), inset 0 0 24px rgba(186, 230, 253, 0.07);
+      transform: translateZ(350px);
+      opacity: 0;
+      pointer-events: none;
+      transition: opacity 0.6s ease, transform 0.9s cubic-bezier(0.16, 1, 0.3, 1);
+      transform-style: preserve-3d;
+    }
+
+    body.mode-3d #camera-frustum {
+      opacity: 1;
+    }
+
+    /* Depth Axis Arrow underneath 3D stack */
+    #z-depth-axis {
+      position: absolute;
+      bottom: -58px;
+      right: -75px;
+      width: 2px;
+      height: 10px;
+      opacity: 0;
+      pointer-events: none;
+      transition: opacity 0.6s ease 0.2s;
+      transform-style: preserve-3d;
+    }
+
+    body.mode-3d #z-depth-axis {
+      opacity: 1;
+    }
+
+    /* Shimmer animation for Alpine Lake */
+    @keyframes lakeShimmer {
+      0%, 100% { opacity: 0.32; transform: translateX(-1%) scaleY(1); }
+      50% { opacity: 0.62; transform: translateX(1.2%) scaleY(1.04); }
+    }
+
+    .lake-shimmer {
+      animation: lakeShimmer 5.5s ease-in-out infinite;
+    }
+
+    @keyframes canoeBob {
+      0%, 100% { transform: translateY(0px) rotate(0deg); }
+      50% { transform: translateY(-2.5px) rotate(0.4deg); }
+    }
+
+    .canoe-bob {
+      animation: canoeBob 4.2s ease-in-out infinite;
+      transform-origin: center;
+    }
+
+    /* Glassmorphism UI Panels */
+    .glass-panel {
+      background: var(--glass-bg);
+      backdrop-filter: blur(18px);
+      -webkit-backdrop-filter: blur(18px);
+      border: 1px solid var(--glass-border);
+      box-shadow: 0 20px 50px rgba(0, 0, 0, 0.5);
+    }
+
+    /* Custom Range Slider */
+    input[type="range"] {
+      -webkit-appearance: none;
+      appearance: none;
+      background: rgba(148, 163, 184, 0.22);
+      height: 5px;
+      border-radius: 999px;
+      outline: none;
+    }
+
+    input[type="range"]::-webkit-slider-thumb {
+      -webkit-appearance: none;
+      appearance: none;
+      width: 15px;
+      height: 15px;
+      border-radius: 50%;
+      background: #38bdf8;
+      cursor: pointer;
+      border: 2px solid #e0f2fe;
+      box-shadow: 0 0 10px rgba(56, 189, 248, 0.7);
+    }
+
+    /* Hero Z-Sandwiched Typography Styling */
+    .z-hero-title {
+      letter-spacing: 0.04em;
+      line-height: 0.92;
+      text-shadow:
+        0 10px 35px rgba(0, 0, 0, 0.45),
+        0 2px 8px rgba(0, 0, 0, 0.3);
+    }
+
+    .z-hero-sub {
+      letter-spacing: 0.22em;
+      text-shadow: 0 4px 16px rgba(0, 0, 0, 0.6);
+    }
+
+    /* Custom scrollbar */
+    ::-webkit-scrollbar {
+      width: 7px;
+    }
+    ::-webkit-scrollbar-track {
+      background: #050a10;
+    }
+    ::-webkit-scrollbar-thumb {
+      background: rgba(100, 145, 180, 0.35);
+      border-radius: 999px;
+    }
+    ::-webkit-scrollbar-thumb:hover {
+      background: rgba(125, 211, 252, 0.6);
+    }
+  </style>
+</head>
+<body class="antialiased selection:bg-sky-400/30 selection:text-sky-100">
+
+  <!-- Scroll Driver (Creates natural vertical scroll travel 0% -> 100%) -->
+  <div id="scroll-driver"></div>
+
+  <!-- Fixed Interactive Stage -->
+  <main id="fixed-stage">
+    <!-- Architectural Grid Backdrop (Visible in 3D Mode) -->
+    <div id="blueprint-grid"></div>
+
+    <!-- 5-Layer Multi-Plane Assembly -->
+    <div id="scene-assembly">
+
+      <!-- ================= LAYER 1: z-scene (BACKGROUND SKY & SUNSET) ================= -->
+      <div id="plane-1" class="parallax-plane" data-layer="1">
+        <div class="callout-tag">
+          <div class="text-right">
+            <div class="text-xs font-bold text-white tracking-wide">LAYER 1: z-scene</div>
+            <div class="text-[10px] font-mono-tech text-sky-200/80">(BACKGROUND)</div>
+          </div>
+          <div class="callout-line"></div>
+        </div>
+        <div class="plane-clip">
+          <div id="content-1" class="plane-content">
+            <!-- Dynamic SVG / AI Canvas Injected Here -->
+          </div>
+        </div>
+        <div id="badge-1" class="speed-badge">0.2x</div>
+      </div>
+
+      <!-- ================= LAYER 2: z-scene (MOUNTAIN RANGE) ================= -->
+      <div id="plane-2" class="parallax-plane" data-layer="2">
+        <div class="callout-tag" style="top: 16px;">
+          <div class="text-right">
+            <div class="text-xs font-bold text-white tracking-wide">LAYER 2: z-scene</div>
+            <div class="text-[10px] font-mono-tech text-sky-200/80">(MOUNTAIN RANGE)</div>
+          </div>
+          <div class="callout-line"></div>
+        </div>
+        <div class="plane-clip">
+          <div id="content-2" class="plane-content"></div>
+        </div>
+        <div id="badge-2" class="speed-badge">0.5x</div>
+      </div>
+
+      <!-- ================= LAYER 3: z-text (Z-SANDWICHED TYPOGRAPHY) ================= -->
+      <div id="plane-3" class="parallax-plane" data-layer="3">
+        <div class="callout-tag" style="top: 22px;">
+          <div class="text-right">
+            <div class="text-xs font-bold text-amber-200 tracking-wide">LAYER 3: z-text</div>
+            <div class="text-[10px] font-mono-tech text-amber-100/80">(Z-SANDWICHED TYPOGRAPHY)</div>
+          </div>
+          <div class="callout-line"></div>
+        </div>
+        <div class="plane-clip">
+          <div id="content-3" class="plane-content flex flex-col items-center justify-center pointer-events-none px-4 text-center">
+            <div id="typography-wrapper" class="transition-transform duration-150" style="transform: translateY(-4vh);">
+              <h1 id="hero-title" class="font-hero font-black text-white z-hero-title select-none" style="font-size: clamp(3.4rem, 11.5vw, 10.5rem);">
+                BANFF
+              </h1>
+              <p id="hero-subtitle" class="font-hero font-extrabold text-amber-50/95 z-hero-sub mt-1 md:mt-2 select-none" style="font-size: clamp(0.75rem, 1.9vw, 1.65rem);">
+                THE CANADIAN ROCKIES
+              </p>
+            </div>
+          </div>
+        </div>
+        <div id="badge-3" class="speed-badge border-amber-300/50 text-amber-200">0.65x</div>
+      </div>
+
+      <!-- ================= LAYER 4: z-mid (LAKE & CANOE) ================= -->
+      <div id="plane-4" class="parallax-plane" data-layer="4">
+        <div class="callout-tag" style="top: 28px;">
+          <div class="text-right">
+            <div class="text-xs font-bold text-white tracking-wide">LAYER 4: z-mid</div>
+            <div class="text-[10px] font-mono-tech text-sky-200/80">(LAKE &amp; CANOE)</div>
+          </div>
+          <div class="callout-line"></div>
+        </div>
+        <div class="plane-clip">
+          <div id="content-4" class="plane-content"></div>
+        </div>
+        <div id="badge-4" class="speed-badge">0.8x</div>
+      </div>
+
+      <!-- ================= LAYER 5: z-near (FOREGROUND FRAMING) ================= -->
+      <div id="plane-5" class="parallax-plane" data-layer="5">
+        <div class="callout-tag" style="top: 34px;">
+          <div class="text-right">
+            <div class="text-xs font-bold text-white tracking-wide">LAYER 5: z-near</div>
+            <div class="text-[10px] font-mono-tech text-sky-200/80">(FOREGROUND FRAMING)</div>
+          </div>
+          <div class="callout-line"></div>
+        </div>
+        <div class="plane-clip">
+          <div id="content-5" class="plane-content"></div>
+          <!-- Subtle Vignette for depth-of-field framing -->
+          <div class="absolute inset-0 pointer-events-none" style="background: radial-gradient(circle at 50% 48%, transparent 56%, rgba(4, 10, 18, 0.52) 100%);"></div>
+        </div>
+        <div id="badge-5" class="speed-badge border-emerald-300/50 text-emerald-200">1.2x</div>
+      </div>
+
+      <!-- ================= 2.5D CAMERA FRUSTUM WIREFRAME (3D INSPECTOR ONLY) ================= -->
+      <div id="camera-frustum">
+        <!-- Corner brackets -->
+        <div class="absolute top-3 left-3 w-6 h-6 border-t-2 border-l-2 border-sky-200/80"></div>
+        <div class="absolute top-3 right-3 w-6 h-6 border-t-2 border-r-2 border-sky-200/80"></div>
+        <div class="absolute bottom-3 left-3 w-6 h-6 border-b-2 border-l-2 border-sky-200/80"></div>
+        <div class="absolute bottom-3 right-3 w-6 h-6 border-b-2 border-r-2 border-sky-200/80"></div>
+
+        <!-- Center Focus Reticle & Dashed Projection Lines -->
+        <svg class="w-full h-full opacity-55" viewBox="0 0 400 240" fill="none">
+          <line x1="0" y1="0" x2="155" y2="92" stroke="#bae6fd" stroke-width="1" stroke-dasharray="5 5"/>
+          <line x1="400" y1="0" x2="245" y2="92" stroke="#bae6fd" stroke-width="1" stroke-dasharray="5 5"/>
+          <line x1="0" y1="240" x2="155" y2="148" stroke="#bae6fd" stroke-width="1" stroke-dasharray="5 5"/>
+          <line x1="400" y1="240" x2="245" y2="148" stroke="#bae6fd" stroke-width="1" stroke-dasharray="5 5"/>
+          <rect x="155" y="92" width="90" height="56" stroke="#e0f2fe" stroke-width="1.3" rx="2"/>
+          <circle cx="200" cy="120" r="3" fill="#38bdf8"/>
+        </svg>
+
+        <!-- Camera Label Underneath -->
+        <div class="absolute -bottom-12 left-1/2 -translate-x-1/2 text-center whitespace-nowrap">
+          <div class="text-xs font-bold tracking-widest text-sky-100">2.5D PARALLAX VIEWPORT</div>
+          <div class="text-[10px] font-mono-tech text-sky-300/80">(CAMERA FRUSTUM)</div>
+        </div>
+      </div>
+
+    </div>
+  </main>
+
+  <!-- ================= TOP-LEFT ARCHITECTURAL HEADER HUD ================= -->
+  <header class="fixed top-4 left-4 right-16 md:right-auto z-40 pointer-events-none flex flex-col gap-2 max-w-xl">
+    <div class="glass-panel rounded-2xl px-4 py-3.5 pointer-events-auto border border-sky-300/25">
+      <div class="flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <div class="flex items-center gap-2">
+            <span class="inline-block w-2 h-2 rounded-full bg-amber-400 animate-pulse"></span>
+            <h2 class="text-sm sm:text-base md:text-lg font-black tracking-wider text-white">
+              NANO BANANA PARALLAX
+            </h2>
+          </div>
+          <p class="text-[10px] sm:text-xs font-mono-tech text-sky-200/75 tracking-wider mt-0.5">
+            2.5D MULTI-PLANE DECOMPOSITION // GOOGLE GEMINI DEMOLAB
+          </p>
+        </div>
+
+        <!-- Studio Control Toggle Button -->
+        <button id="btn-toggle-drawer" class="px-3 py-1.5 rounded-xl bg-sky-400/15 hover:bg-sky-400/25 border border-sky-300/35 text-xs font-semibold text-sky-100 flex items-center gap-1.5 transition">
+          <svg class="w-4 h-4 text-sky-300" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M10.5 6h9.75M10.5 6a1.5 1.5 0 11-3 0m3 0a1.5 1.5 0 10-3 0M3.75 6H7.5m3 12h9.75m-9.75 0a1.5 1.5 0 01-3 0m3 0a1.5 1.5 0 00-3 0m-3.75 0H7.5m9-6h3.75m-3.75 0a1.5 1.5 0 01-3 0m3 0a1.5 1.5 0 00-3 0m-9.75 0h9.75"/>
+          </svg>
+          <span>스튜디오 설정</span>
+        </button>
+      </div>
+
+      <!-- Dual Viewport Mode Switcher -->
+      <div class="mt-3 grid grid-cols-2 gap-1.5 p-1 rounded-xl bg-slate-950/70 border border-slate-700/60">
+        <button id="mode-btn-2d" class="px-3 py-2 rounded-lg text-xs font-bold transition flex items-center justify-center gap-1.5 bg-sky-500 text-slate-950 shadow-lg shadow-sky-500/25">
+          <span>🎥 2.5D 카메라 뷰포트</span>
+        </button>
+        <button id="mode-btn-3d" class="px-3 py-2 rounded-lg text-xs font-bold transition flex items-center justify-center gap-1.5 text-slate-300 hover:text-white hover:bg-white/5">
+          <span>🧊 3D 레이어 분해 뷰</span>
+        </button>
+      </div>
+
+      <!-- Active Badge & Quick Auto-Scroll Demo -->
+      <div class="mt-2.5 flex items-center justify-between gap-2 text-[11px]">
+        <span class="px-2 py-0.5 rounded-md bg-slate-800/90 border border-slate-600/60 font-mono-tech text-[10px] text-amber-300">
+          POWERED BY GEMINI NANO BANANA
+        </span>
+        <div class="flex items-center gap-2">
+          <button id="btn-auto-play" class="px-2.5 py-1 rounded-lg bg-amber-400/15 hover:bg-amber-400/25 border border-amber-300/35 text-amber-200 font-semibold transition flex items-center gap-1">
+            <span id="auto-play-icon">▶</span>
+            <span id="auto-play-label">자동 스크롤 데모</span>
+          </button>
+        </div>
+      </div>
+    </div>
+  </header>
+
+  <!-- ================= RIGHT VERTICAL SCROLL RAIL (SCROLL: 0% -> 100%) ================= -->
+  <aside class="fixed right-3 sm:right-5 top-1/2 -translate-y-1/2 z-40 flex flex-col items-center gap-3 pointer-events-auto">
+    <div class="glass-panel rounded-full py-4 px-2 flex flex-col items-center gap-2.5 border border-sky-300/25">
+      <span id="scroll-pct-top" class="font-mono-tech text-[10px] font-bold text-sky-300">0%</span>
+
+      <!-- Interactive Scrubbable Progress Track -->
+      <div id="scroll-rail-track" class="relative w-2 h-44 sm:h-56 bg-slate-800/90 rounded-full overflow-hidden cursor-pointer border border-slate-700/70" title="클릭하거나 드래그하여 스크롤 깊이 조절">
+        <div id="scroll-rail-fill" class="absolute top-0 left-0 right-0 bg-gradient-to-b from-sky-400 via-cyan-300 to-amber-300 rounded-full transition-all duration-75" style="height: 0%;"></div>
+      </div>
+
+      <span class="font-mono-tech text-[9px] text-slate-400 tracking-widest" style="writing-mode: vertical-rl;">
+        SCROLL: 0% → 100%
+      </span>
+    </div>
+  </aside>
+
+  <!-- ================= BOTTOM QUICK PRESET PILLS & HINT ================= -->
+  <div class="fixed bottom-4 left-4 right-14 md:right-auto z-30 flex flex-wrap items-center gap-2 pointer-events-auto">
+    <div class="glass-panel rounded-2xl px-3 py-2 flex flex-wrap items-center gap-1.5">
+      <span class="text-[11px] font-semibold text-slate-300 mr-1">프리셋 테마:</span>
+      <button data-preset="banff" class="preset-btn px-2.5 py-1 rounded-xl text-xs font-semibold bg-sky-500/25 border border-sky-300/50 text-white transition">
+        🏔️ 밴프 로키산맥
+      </button>
+      <button data-preset="hallasan" class="preset-btn px-2.5 py-1 rounded-xl text-xs font-semibold bg-slate-800/70 hover:bg-slate-700/70 border border-slate-600/50 text-slate-200 transition">
+        🌅 제주 한라산 여명
+      </button>
+      <button data-preset="kyoto" class="preset-btn px-2.5 py-1 rounded-xl text-xs font-semibold bg-slate-800/70 hover:bg-slate-700/70 border border-slate-600/50 text-slate-200 transition">
+        🎋 교토 안개 대나무숲
+      </button>
+    </div>
+    <div class="hidden lg:flex glass-panel rounded-xl px-3 py-2 text-[11px] text-sky-200/85 items-center gap-2">
+      <span>🖱️ 스크롤 또는 마우스 이동으로 Z-Depth 시차 확인</span>
+    </div>
+  </div>
+
+  <!-- ================= COLLAPSIBLE STUDIO CONTROL DRAWER ================= -->
+  <section id="control-drawer" class="fixed top-4 right-14 sm:right-16 bottom-4 w-[calc(100vw-4.5rem)] max-w-sm z-50 glass-panel rounded-2xl flex flex-col overflow-hidden transition-all duration-300 translate-x-[120%] opacity-0 pointer-events-none">
+    <!-- Drawer Header -->
+    <div class="px-4 py-3.5 border-b border-slate-700/70 flex items-center justify-between bg-slate-900/60">
+      <div>
+        <h3 class="text-sm font-bold text-white flex items-center gap-2">
+          <span>🍌 Nano Banana 멀티플레인 스튜디오</span>
+        </h3>
+        <p class="text-[11px] text-slate-400">Z-Sandwiched 타이포그래피 &amp; AI 레이어 분해</p>
+      </div>
+      <button id="btn-close-drawer" class="p-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 transition">
+        <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+          <path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12"/>
+        </svg>
+      </button>
+    </div>
+
+    <!-- Scrollable Drawer Body -->
+    <div class="p-4 overflow-y-auto space-y-5 flex-1 text-xs">
+
+      <!-- 1. NANO BANANA AI CUSTOM SCENE GENERATOR -->
+      <div class="p-3.5 rounded-xl bg-gradient-to-br from-amber-500/15 via-sky-500/10 to-slate-900/80 border border-amber-400/35 space-y-2.5">
+        <div class="flex items-center justify-between">
+          <span class="font-bold text-amber-300 flex items-center gap-1.5">
+            ✨ Nano Banana AI 커스텀 씬 생성
+          </span>
+          <span class="font-mono-tech text-[10px] px-1.5 py-0.5 rounded bg-amber-400/20 text-amber-200">gemini-3.1-flash-image</span>
+        </div>
+        <p class="text-[11px] text-slate-300 leading-relaxed">
+          원하는 여행지나 풍경을 입력하면 AI가 시네마틱 아트워크를 생성하고 깊이 마스크(Horizon &amp; Luminance Slicing)로 5개의 패럴랙스 레이어로 자동 분해합니다.
+        </p>
+        <div class="space-y-2">
+          <input id="ai-prompt-input" type="text" placeholder="예: 스위스 마테호른 황혼, 사이버펑크 네오 서울..." class="w-full px-3 py-2 rounded-xl bg-slate-950/85 border border-slate-700 text-white placeholder-slate-500 focus:outline-none focus:border-amber-400 select-text" />
+          <div class="flex flex-wrap gap-1">
+            <button type="button" class="ai-sample-chip px-2 py-0.5 rounded-md bg-slate-800/80 hover:bg-slate-700 text-[10px] text-slate-300" data-sample="Swiss Matterhorn alpine lake at golden hour">스위스 마테호른</button>
+            <button type="button" class="ai-sample-chip px-2 py-0.5 rounded-md bg-slate-800/80 hover:bg-slate-700 text-[10px] text-slate-300" data-sample="Cyberpunk Neo-Seoul futuristic skyline at neon dusk with river">네오 서울</button>
+            <button type="button" class="ai-sample-chip px-2 py-0.5 rounded-md bg-slate-800/80 hover:bg-slate-700 text-[10px] text-slate-300" data-sample="Norwegian Lofoten aurora borealis fjord mountains and red cabin">노르웨이 오로라</button>
+          </div>
+          <button id="btn-ai-generate" class="w-full py-2.5 rounded-xl bg-gradient-to-r from-amber-400 to-orange-400 hover:from-amber-300 hover:to-orange-300 text-slate-950 font-extrabold shadow-lg shadow-amber-500/20 transition flex items-center justify-center gap-2">
+            <span id="ai-btn-text">🍌 AI 5-레이어 씬 생성 및 분해</span>
+          </button>
+        </div>
+        <!-- Status / Error Message Box (No alert()) -->
+        <div id="ai-status-box" class="hidden p-2.5 rounded-lg text-[11px] leading-relaxed border"></div>
+      </div>
+
+      <!-- 2. Z-SANDWICHED TYPOGRAPHY EDITOR (LAYER 3) -->
+      <div class="p-3.5 rounded-xl bg-slate-900/70 border border-slate-700/70 space-y-3">
+        <div class="font-bold text-sky-300 flex items-center justify-between">
+          <span>🔤 LAYER 3: Z-샌드위치 타이포그래피</span>
+          <span class="font-mono-tech text-[10px] text-slate-400">z-text</span>
+        </div>
+        <div class="space-y-2">
+          <div>
+            <label class="block text-[11px] text-slate-400 mb-1">메인 타이틀 (Main Title)</label>
+            <input id="input-hero-title" type="text" value="BANFF" class="w-full px-2.5 py-1.5 rounded-lg bg-slate-950 border border-slate-700 text-white font-bold select-text" />
+          </div>
+          <div>
+            <label class="block text-[11px] text-slate-400 mb-1">서브 타이틀 (Subtitle)</label>
+            <input id="input-hero-sub" type="text" value="THE CANADIAN ROCKIES" class="w-full px-2.5 py-1.5 rounded-lg bg-slate-950 border border-slate-700 text-white select-text" />
+          </div>
+          <div class="grid grid-cols-2 gap-3 pt-1">
+            <div>
+              <div class="flex justify-between text-[11px] text-slate-400 mb-1">
+                <span>텍스트 크기</span>
+                <span id="lbl-font-scale" class="font-mono-tech text-sky-300">100%</span>
+              </div>
+              <input id="slider-font-scale" type="range" min="60" max="145" value="100" class="w-full" />
+            </div>
+            <div>
+              <div class="flex justify-between text-[11px] text-slate-400 mb-1">
+                <span>수직 Z-샌드위치 위치</span>
+                <span id="lbl-text-offset" class="font-mono-tech text-sky-300">-4vh</span>
+              </div>
+              <input id="slider-text-offset" type="range" min="-22" max="16" value="-4" class="w-full" />
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- 3. LAYER SPEED MULTIPLIERS & VISIBILITY -->
+      <div class="p-3.5 rounded-xl bg-slate-900/70 border border-slate-700/70 space-y-3">
+        <div class="flex items-center justify-between">
+          <span class="font-bold text-sky-300">📐 레이어별 속도 배율 &amp; 가시성</span>
+          <button id="btn-reset-speeds" class="text-[10px] text-sky-400 hover:underline">초기화</button>
+        </div>
+
+        <div id="layer-controls-list" class="space-y-2.5">
+          <!-- Populated dynamically via JS -->
+        </div>
+      </div>
+
+      <!-- 4. 3D EXPLODED SPACING CONTROL -->
+      <div class="p-3.5 rounded-xl bg-slate-900/70 border border-slate-700/70 space-y-2">
+        <div class="flex justify-between items-center">
+          <span class="font-bold text-sky-300">🧊 3D 분해 뷰 Z-간격 (Depth Spacing)</span>
+          <span id="lbl-z-gap" class="font-mono-tech text-[11px] text-amber-300">155px</span>
+        </div>
+        <input id="slider-z-gap" type="range" min="80" max="240" value="155" class="w-full" />
+      </div>
+
+    </div>
+  </section>
+
+  <!-- ================= APPLICATION JAVASCRIPT ================= -->
+  <script>
+    // =========================================================================
+    // 1. STATE & ARCHITECTURE CONFIGURATION
+    // =========================================================================
+    const state = {
+      mode: '2d', // '2d' | '3d'
+      scrollProgress: 0, // 0.0 -> 1.0
+      targetScroll: 0,
+      mouseX: 0, // -1.0 -> 1.0
+      mouseY: 0,
+      smoothMouseX: 0,
+      smoothMouseY: 0,
+      autoPlay: false,
+      autoPlayDir: 1,
+      zGap: 155,
+      fontScale: 100,
+      textOffsetVh: -4,
+      currentPreset: 'banff',
+      layers: [
+        { id: 1, code: 'z-scene', desc: 'BACKGROUND SKY', speed: 0.20, defaultSpeed: 0.20, visible: true },
+        { id: 2, code: 'z-scene', desc: 'MOUNTAIN RANGE', speed: 0.50, defaultSpeed: 0.50, visible: true },
+        { id: 3, code: 'z-text',  desc: 'Z-SANDWICHED TEXT', speed: 0.65, defaultSpeed: 0.65, visible: true },
+        { id: 4, code: 'z-mid',   desc: 'LAKE & CANOE', speed: 0.80, defaultSpeed: 0.80, visible: true },
+        { id: 5, code: 'z-near',  desc: 'FOREGROUND FRAMING', speed: 1.20, defaultSpeed: 1.20, visible: true }
+      ]
+    };
+
+    // =========================================================================
+    // 2. PROCEDURAL CINEMATIC 5-LAYER VECTOR ARTWORK GENERATORS (ZERO-WAIT)
+    // =========================================================================
+
+    // Helper: Generate dense alpine pine tree silhouettes along a ridge path
+    function generatePineBeltSVG(points, treeHeight, color, density = 1) {
+      let d = '';
+      for (let i = 0; i < points.length - 1; i++) {
+        const [x1, y1] = points[i];
+        const [x2, y2] = points[i + 1];
+        const segLen = Math.hypot(x2 - x1, y2 - y1);
+        const steps = Math.max(2, Math.floor((segLen / 12) * density));
+        for (let s = 0; s < steps; s++) {
+          const t = s / steps;
+          const cx = x1 + (x2 - x1) * t;
+          const cy = y1 + (y2 - y1) * t;
+          const h = treeHeight * (0.7 + 0.55 * Math.abs(Math.sin(cx * 0.17 + i)));
+          const w = h * 0.36;
+          d += `M${(cx - w).toFixed(1)},${(cy + 6).toFixed(1)} L${cx.toFixed(1)},${(cy - h).toFixed(1)} L${(cx + w).toFixed(1)},${(cy + 6).toFixed(1)} Z `;
+        }
+      }
+      return `<path d="${d}" fill="${color}" />`;
+    }
+
+    //Helper: Detailed close-up evergreen pine tree for foreground framing
+    function generateDetailedPineSVG(x, baseY, scale, flip = false, darkTone = '#0d1b18', midTone = '#193229') {
+      const s = scale;
+      const dir = flip ? -1 : 1;
+      let branches = '';
+      for (let i = 0; i < 13; i++) {
+        const y = baseY - i * 34 * s;
+        const spread = (135 - i * 8.5) * s;
+        const droop = (26 - i * 1.1) * s;
+        branches += `
+          <path d="M ${x} ${y - 22 * s}
+                   L ${x - spread} ${y + droop}
+                   L ${x - spread * 0.45} ${y + droop * 0.55}
+                   L ${x - spread * 0.82} ${y + droop * 1.35}
+                   L ${x} ${y + droop * 0.85}
+                   L ${x + spread * 0.82} ${y + droop * 1.35}
+                   L ${x + spread * 0.45} ${y + droop * 0.55}
+                   L ${x + spread} ${y + droop} Z"
+                fill="${i % 2 === 0 ? darkTone : midTone}" />
+        `;
+      }
+      return `
+        <g transform="translate(0,0)">
+          <rect x="${x - 10 * s}" y="${baseY - 400 * s}" width="${20 * s}" height="${440 * s}" fill="#1a1412" />
+          ${branches}
+        </g>
+      `;
+    }
+
+    const PRESETS = {
+      // -----------------------------------------------------------------------
+      // PRESET 1: BANFF - THE CANADIAN ROCKIES (Matches Diagram)
+      // -----------------------------------------------------------------------
+      banff: {
+        title: 'BANFF',
+        subtitle: 'THE CANADIAN ROCKIES',
+        textOffsetVh: -4,
+        renderLayers() {
+          // LAYER 1: Golden Sunset Sky & Glowing Horizon Clouds
+          const layer1 = `
+            <svg viewBox="0 0 1600 1000" preserveAspectRatio="xMidYMid slice">
+              <defs>
+                <linearGradient id="banff-sky" x1="0%" y1="0%" x2="15%" y2="100%">
+                  <stop offset="0%" stop-color="#1b3556" />
+                  <stop offset="32%" stop-color="#3c6282" />
+                  <stop offset="62%" stop-color="#c49b76" />
+                  <stop offset="84%" stop-color="#f6c278" />
+                  <stop offset="100%" stop-color="#fde4a6" />
+                </linearGradient>
+                <radialGradient id="banff-sun" cx="78%" cy="62%" r="38%">
+                  <stop offset="0%" stop-color="#fffbeb" stop-opacity="1" />
+                  <stop offset="22%" stop-color="#fde68a" stop-opacity="0.88" />
+                  <stop offset="55%" stop-color="#f59e0b" stop-opacity="0.32" />
+                  <stop offset="100%" stop-color="#f59e0b" stop-opacity="0" />
+                </radialGradient>
+                <linearGradient id="cloud-warm" x1="0%" y1="0%" x2="0%" y2="100%">
+                  <stop offset="0%" stop-color="#94a3b8" stop-opacity="0.45" />
+                  <stop offset="100%" stop-color="#fed7aa" stop-opacity="0.8" />
+                </linearGradient>
+              </defs>
+              <rect width="1600" height="1000" fill="url(#banff-sky)" />
+              <rect width="1600" height="1000" fill="url(#banff-sun)" />
+              <circle cx="1248" cy="615" r="56" fill="#fffef0" opacity="0.95" />
+
+              <!-- Atmospheric Golden Sunset Clouds -->
+              <g opacity="0.78">
+                <path d="M-50,330 Q220,275 470,320 T980,295 T1460,340 L1650,370 L1650,430 L-50,410 Z" fill="url(#cloud-warm)" opacity="0.5"/>
+                <ellipse cx="420" cy="240" rx="290" ry="42" fill="#e2c6a8" opacity="0.35" />
+                <ellipse cx="940" cy="210" rx="340" ry="52" fill="#f8d8a8" opacity="0.45" />
+                <ellipse cx="1190" cy="340" rx="280" ry="38" fill="#fde68a" opacity="0.55" />
+                <ellipse cx="720" cy="430" rx="390" ry="36" fill="#fed7aa" opacity="0.45" />
+              </g>
+            </svg>
+          `;
+
+          // LAYER 2: Snow-Capped Canadian Rockies Range (Sits BEHIND "BANFF" text)
+          const distantPines = generatePineBeltSVG([[0,635],[360,625],[780,640],[1180,632],[1600,620]], 38, '#1e3830', 1.2);
+          const layer2 = `
+            <svg viewBox="0 0 1600 1000" preserveAspectRatio="xMidYMid slice">
+              <defs>
+                <linearGradient id="rock-shadow" x1="0%" y1="0%" x2="100%" y2="100%">
+                  <stop offset="0%" stop-color="#33485e" />
+                  <stop offset="60%" stop-color="#253649" />
+                  <stop offset="100%" stop-color="#1c2a38" />
+                </linearGradient>
+                <linearGradient id="rock-sunlit" x1="100%" y1="0%" x2="0%" y2="100%">
+                  <stop offset="0%" stop-color="#c9a88d" />
+                  <stop offset="50%" stop-color="#7c7a84" />
+                  <stop offset="100%" stop-color="#3c4b5e" />
+                </linearGradient>
+                <linearGradient id="haze-base" x1="0%" y1="55%" x2="0%" y2="100%">
+                  <stop offset="0%" stop-color="#f8d49d" stop-opacity="0" />
+                  <stop offset="100%" stop-color="#e7c697" stop-opacity="0.42" />
+                </linearGradient>
+              </defs>
+
+              <!-- Far hazy ridge -->
+              <path d="M-40,640 L120,460 L250,515 L410,365 L555,465 L710,335 L870,455 L1035,355 L1190,480 L1340,405 L1490,520 L1640,465 L1640,760 L-40,760 Z"
+                    fill="#5c6f84" opacity="0.58" />
+
+              <!-- Main Iconic jagged Banff Rockies Peaks -->
+              <path d="M-40,670 L95,435 L210,490 L355,285 L475,410 L625,255 L770,405 L915,290 L1055,435 L1185,345 L1325,470 L1460,415 L1640,565 L1640,780 L-40,780 Z"
+                    fill="url(#rock-shadow)" />
+
+              <!-- Sunlit warm eastern facets -->
+              <path d="M355,285 L475,410 L405,620 L335,510 Z" fill="url(#rock-sunlit)" opacity="0.88" />
+              <path d="M625,255 L770,405 L700,630 L605,495 Z" fill="url(#rock-sunlit)" opacity="0.92" />
+              <path d="M915,290 L1055,435 L990,630 L895,500 Z" fill="url(#rock-sunlit)" opacity="0.88" />
+              <path d="M1185,345 L1325,470 L1265,640 L1175,525 Z" fill="url(#rock-sunlit)" opacity="0.85" />
+
+              <!-- Crisp Snow Ridges & Glaciers -->
+              <path d="M355,285 L395,330 L372,365 L350,338 L322,380 L308,350 Z" fill="#f8fafc" opacity="0.92"/>
+              <path d="M625,255 L688,320 L655,368 L628,332 L585,388 L572,340 Z" fill="#fffbeb" opacity="0.95"/>
+              <path d="M915,290 L978,355 L945,392 L912,358 L875,405 L865,360 Z" fill="#fffbeb" opacity="0.92"/>
+              <path d="M1185,345 L1238,395 L1212,425 L1182,392 L1155,422 Z" fill="#fef3c7" opacity="0.9"/>
+              <!-- Horizontal glacial striations (Rundle/Moraine style) -->
+              <path d="M290,415 L425,442 M555,395 L725,432 M855,418 L1015,452" stroke="#f8fafc" stroke-width="4" stroke-linecap="round" opacity="0.55" />
+              <path d="M265,452 L445,482 M530,440 L745,478 M840,462 L1035,492" stroke="#e2e8f0" stroke-width="3" stroke-linecap="round" opacity="0.42" />
+
+              <!-- Distant Timberline Forest -->
+              ${distantPines}
+              <rect y="500" width="1600" height="320" fill="url(#haze-base)" />
+            </svg>
+          `;
+
+          // LAYER 4: Midground Cliffs (Occluding bottom of Layer 3 Typography!), Turquoise Lake & Red Canoe
+          const leftCliffPines = generatePineBeltSVG([[0,555],[180,575],[370,602],[540,625]], 54, '#142c24', 1.35);
+          const rightShorePines = generatePineBeltSVG([[920,622],[1150,605],[1390,590],[1600,578]], 58, '#163028', 1.35);
+
+          const layer4 = `
+            <svg viewBox="0 0 1600 1000" preserveAspectRatio="xMidYMid slice">
+              <defs>
+                <linearGradient id="turquoise-lake" x1="0%" y1="0%" x2="100%" y2="100%">
+                  <stop offset="0%" stop-color="#1b7a8c" />
+                  <stop offset="45%" stop-color="#156778" />
+                  <stop offset="80%" stop-color="#0e4a5a" />
+                  <stop offset="100%" stop-color="#09313d" />
+                </linearGradient>
+                <linearGradient id="lake-sun-glint" x1="80%" y1="0%" x2="30%" y2="100%">
+                  <stop offset="0%" stop-color="#fde68a" stop-opacity="0.55" />
+                  <stop offset="45%" stop-color="#38bdf8" stop-opacity="0.2" />
+                  <stop offset="100%" stop-color="#0f172a" stop-opacity="0" />
+                </linearGradient>
+                <linearGradient id="mid-cliff" x1="0%" y1="0%" x2="100%" y2="80%">
+                  <stop offset="0%" stop-color="#4e4b47" />
+                  <stop offset="55%" stop-color="#36393c" />
+                  <stop offset="100%" stop-color="#1f282d" />
+                </linearGradient>
+              </defs>
+
+              <!-- Midground Steep Slope on Left (Sandwiches & partially occludes Layer 3 BANFF typography!) -->
+              <path d="M-40,375 L155,435 L335,525 L525,615 L635,642 L-40,665 Z" fill="url(#mid-cliff)" />
+              <path d="M-40,375 L155,435 L265,555 L85,540 Z" fill="#8b7765" opacity="0.45" />
+              ${leftCliffPines}
+
+              <!-- Midground Forested Peninsula on Right (Also occludes lower right of typography) -->
+              <path d="M860,642 L1060,608 L1340,588 L1640,565 L1640,665 L860,665 Z" fill="#1b352c" />
+              ${rightShorePines}
+
+              <!-- Turquoise Moraine Alpine Lake -->
+              <path d="M-40,638 Q420,628 820,636 Q1220,642 1640,630 L1640,1040 L-40,1040 Z" fill="url(#turquoise-lake)" />
+              <path d="M-40,638 Q420,628 820,636 Q1220,642 1640,630 L1640,1040 L-40,1040 Z" fill="url(#lake-sun-glint)" />
+
+              <!-- Subtle Mountain Reflection & Animated Water Shimmer -->
+              <g class="lake-shimmer">
+                <ellipse cx="1080" cy="690" rx="280" ry="8" fill="#fde68a" opacity="0.38" />
+                <ellipse cx="960" cy="735" rx="220" ry="6" fill="#bae6fd" opacity="0.3" />
+                <ellipse cx="1140" cy="785" rx="190" ry="5" fill="#fde68a" opacity="0.26" />
+                <ellipse cx="760" cy="760" rx="250" ry="6" fill="#7dd3fc" opacity="0.22" />
+                <ellipse cx="620" cy="835" rx="180" ry="5" fill="#bae6fd" opacity="0.2" />
+              </g>
+
+              <!-- Shoreline Pebbles / Reflection Edge -->
+              <path d="M-40,640 L635,642" stroke="#99f6e4" stroke-width="2" opacity="0.35" />
+              <path d="M860,641 L1640,633" stroke="#fde68a" stroke-width="2" opacity="0.4" />
+
+              <!-- Iconic Red Canoe & Paddler in Golden Light -->
+              <g class="canoe-bob" transform="translate(995, 790) scale(1.05)">
+                <!-- Water ripple beneath canoe -->
+                <ellipse cx="55" cy="36" rx="95" ry="11" fill="#06232d" opacity="0.55" />
+                <ellipse cx="55" cy="40" rx="112" ry="6" stroke="#bae6fd" stroke-width="1.3" fill="none" opacity="0.45" />
+
+                <!-- Paddler silhouette & orange jacket -->
+                <circle cx="58" cy="-14" r="7.5" fill="#3b2820" />
+                <path d="M44,14 C45,-4 52,-7 61,-6 C69,-5 73,4 74,16 Z" fill="#ea580c" />
+                <!-- Wooden Paddle -->
+                <line x1="36" y1="-10" x2="86" y2="38" stroke="#fde68a" stroke-width="2.6" stroke-linecap="round" />
+                <polygon points="83,34 93,43 88,46 79,37" fill="#d97706" />
+
+                <!-- Sleek Red Canoe Hull -->
+                <path d="M-32,8 Q-20,33 55,33 Q130,33 144,6 Q124,16 55,17 Q-12,16 -32,8 Z" fill="#b91c1c" />
+                <path d="M-30,8 Q55,19 142,6" stroke="#fca5a5" stroke-width="2" fill="none" />
+                <!-- Canoe reflection -->
+                <path d="M-20,38 Q55,48 130,37" stroke="#991b1b" stroke-width="5" opacity="0.35" fill="none" />
+              </g>
+            </svg>
+          `;
+
+          // LAYER 5: Foreground Framing (Close Rocky Outcrops & Tall Corner Alpine Pines - 1.2x)
+          const leftBigPine = generateDetailedPineSVG(95, 940, 1.48, false, '#091512', '#122822');
+          const leftMidPine = generateDetailedPineSVG(245, 980, 0.95, true, '#0b1915', '#163028');
+          const rightBigPine = generateDetailedPineSVG(1515, 955, 1.38, true, '#091512', '#132922');
+          const rightSmallPine = generateDetailedPineSVG(1360, 995, 0.85, false, '#0c1c18', '#17332b');
+
+          const layer5 = `
+            <svg viewBox="0 0 1600 1000" preserveAspectRatio="xMidYMid slice">
+              <!-- Framing Tall Alpine Pines on Left & Right -->
+              ${leftBigPine}
+              ${leftMidPine}
+              ${rightBigPine}
+              ${rightSmallPine}
+
+              <!-- Foreground Left Rocky Outcrop & Shrubs -->
+              <path d="M-60,825 L120,805 L285,855 L465,910 L595,1030 L-60,1030 Z" fill="#182026" />
+              <path d="M120,805 L285,855 L235,935 L85,895 Z" fill="#37414a" />
+              <path d="M285,855 L465,910 L405,980 L255,940 Z" fill="#2b343c" />
+
+              <!-- Foreground Right Rocky Boulders -->
+              <path d="M1045,1030 L1190,905 L1385,845 L1650,810 L1650,1030 Z" fill="#151d22" />
+              <path d="M1190,905 L1385,845 L1345,945 L1165,975 Z" fill="#323c44" />
+              <path d="M1385,845 L1540,825 L1495,935 L1350,945 Z" fill="#464f57" />
+            </svg>
+          `;
+
+          return [layer1, layer2, layer4, layer5];
+        }
+      },
+
+      // -----------------------------------------------------------------------
+      // PRESET 2: JEJU HALLASAN DAWN (제주 한라산 여명)
+      // -----------------------------------------------------------------------
+      hallasan: {
+        title: 'HALLASAN',
+        subtitle: 'JEJU VOLCANIC ISLAND // DAWN',
+        textOffsetVh: -5,
+        renderLayers() {
+          const layer1 = `
+            <svg viewBox="0 0 1600 1000" preserveAspectRatio="xMidYMid slice">
+              <defs>
+                <linearGradient id="jeju-sky" x1="0%" y1="0%" x2="0%" y2="100%">
+                  <stop offset="0%" stop-color="#14112e" />
+                  <stop offset="38%" stop-color="#3b2d64" />
+                  <stop offset="70%" stop-color="#c06c84" />
+                  <stop offset="92%" stop-color="#f8b195" />
+                  <stop offset="100%" stop-color="#fde68a" />
+                </linearGradient>
+              </defs>
+              <rect width="1600" height="1000" fill="url(#jeju-sky)" />
+              <circle cx="800" cy="560" r="95" fill="#fde68a" opacity="0.65" />
+              <ellipse cx="450" cy="280" rx="340" ry="38" fill="#f472b6" opacity="0.22" />
+              <ellipse cx="1150" cy="320" rx="380" ry="44" fill="#fb923c" opacity="0.26" />
+            </svg>
+          `;
+
+          const layer2 = `
+            <svg viewBox="0 0 1600 1000" preserveAspectRatio="xMidYMid slice">
+              <!-- Shield Volcano Silhouette with Baengnokdam Crater Peak -->
+              <path d="M-50,660 Q320,540 660,335 L735,310 L800,322 L865,308 L945,338 Q1280,540 1650,660 L1650,780 L-50,780 Z"
+                    fill="#2b2447" />
+              <path d="M735,310 L800,322 L865,308 L930,365 L700,365 Z" fill="#f8b195" opacity="0.32" />
+              <!-- Sea of Dawn Clouds around mid-slope -->
+              <ellipse cx="380" cy="610" rx="460" ry="55" fill="#fbcfe8" opacity="0.35" />
+              <ellipse cx="1200" cy="615" rx="490" ry="60" fill="#fed7aa" opacity="0.38" />
+            </svg>
+          `;
+
+          const layer4 = `
+            <svg viewBox="0 0 1600 1000" preserveAspectRatio="xMidYMid slice">
+              <!-- Rolling Oreum Volcanic Cones occluding lower text -->
+              <path d="M-40,565 Q240,455 560,620 L-40,660 Z" fill="#231f3a" />
+              <path d="M960,630 Q1310,460 1640,575 L1640,660 Z" fill="#1e1b33" />
+              <!-- Calm Dawn Crater Lake / Coastal Cove -->
+              <rect x="-40" y="630" width="1680" height="400" fill="#242b4d" />
+              <g class="lake-shimmer">
+                <ellipse cx="800" cy="705" rx="340" ry="12" fill="#f8b195" opacity="0.4" />
+                <ellipse cx="800" cy="775" rx="220" ry="7" fill="#fbcfe8" opacity="0.3" />
+              </g>
+              <!-- Traditional Jeju Wooden Boat (Teu) -->
+              <g class="canoe-bob" transform="translate(740, 795)">
+                <ellipse cx="60" cy="24" rx="80" ry="9" fill="#0f172a" opacity="0.5" />
+                <path d="M0,12 L120,12 L106,24 L14,24 Z" fill="#78350f" />
+                <circle cx="56" cy="-8" r="6" fill="#1e1b4b" />
+                <path d="M46,12 L54,-3 L66,12 Z" fill="#f97316" />
+              </g>
+            </svg>
+          `;
+
+          const leftPine = generateDetailedPineSVG(110, 960, 1.35, false, '#111022', '#1f1d3a');
+          const rightPine = generateDetailedPineSVG(1490, 960, 1.35, true, '#111022', '#1f1d3a');
+          const layer5 = `
+            <svg viewBox="0 0 1600 1000" preserveAspectRatio="xMidYMid slice">
+              ${leftPine}
+              ${rightPine}
+              <!-- Dark Basalt Volcanic Rocks & Canola Blossoms -->
+              <path d="M-50,835 L290,865 L520,1020 L-50,1020 Z" fill="#121320" />
+              <path d="M1090,1020 L1320,860 L1650,830 L1650,1020 Z" fill="#121320" />
+              <circle cx="210" cy="880" r="6" fill="#facc15" />
+              <circle cx="235" cy="892" r="5" fill="#fde047" />
+              <circle cx="1360" cy="885" r="6" fill="#facc15" />
+              <circle cx="1390" cy="872" r="5" fill="#fde047" />
+            </svg>
+          `;
+          return [layer1, layer2, layer4, layer5];
+        }
+      },
+
+      // -----------------------------------------------------------------------
+      // PRESET 3: KYOTO MISTY BAMBOO & PAGODA (교토 안개 대나무숲)
+      // -----------------------------------------------------------------------
+      kyoto: {
+        title: 'KYOTO',
+        subtitle: 'ARASHIYAMA MISTY SANCTUARY',
+        textOffsetVh: -4,
+        renderLayers() {
+          const layer1 = `
+            <svg viewBox="0 0 1600 1000" preserveAspectRatio="xMidYMid slice">
+              <defs>
+                <linearGradient id="kyoto-sky" x1="0%" y1="0%" x2="0%" y2="100%">
+                  <stop offset="0%" stop-color="#0f292a" />
+                  <stop offset="50%" stop-color="#2b5853" />
+                  <stop offset="85%" stop-color="#88b3a2" />
+                  <stop offset="100%" stop-color="#d7ece2" />
+                </linearGradient>
+              </defs>
+              <rect width="1600" height="1000" fill="url(#kyoto-sky)" />
+              <circle cx="1140" cy="390" r="78" fill="#fef9c3" opacity="0.82" />
+            </svg>
+          `;
+
+          const layer2 = `
+            <svg viewBox="0 0 1600 1000" preserveAspectRatio="xMidYMid slice">
+              <!-- Misty Arashiyama Hills & Pagoda Silhouette -->
+              <path d="M-40,650 Q280,410 620,540 Q980,360 1350,490 L1640,430 L1640,760 L-40,760 Z" fill="#1e423d" opacity="0.85" />
+              <!-- 5-Story Pagoda Silhouette on Distant Ridge -->
+              <g transform="translate(1155, 315)" fill="#0f2623">
+                <rect x="28" y="-30" width="4" height="35" />
+                <polygon points="0,20 60,20 48,8 12,8" />
+                <polygon points="-6,42 66,42 52,28 8,28" />
+                <polygon points="-12,66 72,66 56,50 4,50" />
+                <polygon points="-18,92 78,92 60,74 0,74" />
+                <rect x="14" y="15" width="32" height="95" />
+              </g>
+              <ellipse cx="800" cy="610" rx="850" ry="70" fill="#d1fae5" opacity="0.38" />
+            </svg>
+          `;
+
+          const layer4 = `
+            <svg viewBox="0 0 1600 1000" preserveAspectRatio="xMidYMid slice">
+              <!-- Midground Hill & Torii Gate occluding lower text -->
+              <path d="M-40,510 Q240,540 520,635 L-40,650 Z" fill="#13302c" />
+              <path d="M1020,638 Q1340,535 1640,505 L1640,650 Z" fill="#13302c" />
+              <!-- Emerald Katsura River -->
+              <rect x="-40" y="635" width="1680" height="400" fill="#11403c" />
+              <g class="lake-shimmer">
+                <ellipse cx="1050" cy="710" rx="280" ry="9" fill="#a7f3d0" opacity="0.35" />
+                <ellipse cx="720" cy="770" rx="210" ry="6" fill="#fef08a" opacity="0.25" />
+              </g>
+              <!-- Wooden River Boat -->
+              <g class="canoe-bob" transform="translate(920, 790)">
+                <path d="M-30,10 Q55,30 145,8 Q115,18 55,18 Q-5,18 -30,10 Z" fill="#451a03" />
+                <circle cx="45" cy="-12" r="7" fill="#1c1917" />
+                <polygon points="34,-14 56,-14 45,-23" fill="#d6d3d1" />
+                <path d="M36,12 L45,-6 L55,12 Z" fill="#065f46" />
+              </g>
+            </svg>
+          `;
+
+          // Bamboo stalks on left & right foreground
+          let bambooStalks = '';
+          [65, 130, 195, 1425, 1495, 1555].forEach((bx, idx) => {
+            const w = idx % 2 === 0 ? 18 : 13;
+            bambooStalks += `<rect x="${bx}" y="-40" width="${w}" height="1080" fill="#071a17" rx="4" />`;
+            for (let y = 80; y < 980; y += 130) {
+              bambooStalks += `<rect x="${bx - 2}" y="${y}" width="${w + 4}" height="4" fill="#1e4940" />`;
+            }
+          });
+
+          const layer5 = `
+            <svg viewBox="0 0 1600 1000" preserveAspectRatio="xMidYMid slice">
+              ${bambooStalks}
+              <path d="M-50,860 L360,910 L480,1030 L-50,1030 Z" fill="#061412" />
+              <path d="M1140,1030 L1280,900 L1650,850 L1650,1030 Z" fill="#061412" />
+            </svg>
+          `;
+          return [layer1, layer2, layer4, layer5];
+        }
+      }
+    };
+
+    // =========================================================================
+    // 3. RENDER SCENE & LAYER CONTROLS
+    // =========================================================================
+    function applyPreset(presetKey) {
+      const preset = PRESETS[presetKey];
+      if (!preset) return;
+      state.currentPreset = presetKey;
+
+      const [l1, l2, l4, l5] = preset.renderLayers();
+      document.getElementById('content-1').innerHTML = l1;
+      document.getElementById('content-2').innerHTML = l2;
+      document.getElementById('content-4').innerHTML = l4;
+      document.getElementById('content-5').innerHTML = l5;
+
+      // Update Typography
+      document.getElementById('hero-title').textContent = preset.title;
+      document.getElementById('hero-subtitle').textContent = preset.subtitle;
+      document.getElementById('input-hero-title').value = preset.title;
+      document.getElementById('input-hero-sub').value = preset.subtitle;
+
+      state.textOffsetVh = preset.textOffsetVh;
+      document.getElementById('slider-text-offset').value = preset.textOffsetVh;
+      document.getElementById('lbl-text-offset').textContent = `${preset.textOffsetVh}vh`;
+      updateTypographyTransform();
+
+      // Highlight active preset button
+      document.querySelectorAll('.preset-btn').forEach(btn => {
+        const active = btn.dataset.preset === presetKey;
+        btn.className = active
+          ? 'preset-btn px-2.5 py-1 rounded-xl text-xs font-semibold bg-sky-500/30 border border-sky-300/60 text-white transition'
+          : 'preset-btn px-2.5 py-1 rounded-xl text-xs font-semibold bg-slate-800/70 hover:bg-slate-700/70 border border-slate-600/50 text-slate-200 transition';
+      });
+    }
+
+    function updateTypographyTransform() {
+      const wrap = document.getElementById('typography-wrapper');
+      const scale = state.fontScale / 100;
+      wrap.style.transform = `translateY(${state.textOffsetVh}vh) scale(${scale})`;
+    }
+
+    function buildLayerControls() {
+      const container = document.getElementById('layer-controls-list');
+      container.innerHTML = '';
+      state.layers.forEach((layer, idx) => {
+        const row = document.createElement('div');
+        row.className = 'p-2 rounded-lg bg-slate-950/75 border border-slate-800 space-y-1.5';
+        row.innerHTML = `
+          <div class="flex items-center justify-between">
+            <label class="flex items-center gap-2 cursor-pointer">
+              <input type="checkbox" data-vis-idx="${idx}" ${layer.visible ? 'checked' : ''} class="rounded accent-sky-400" />
+              <span class="font-semibold text-slate-200">L${layer.id}: <span class="font-mono-tech text-sky-300">${layer.code}</span></span>
+            </label>
+            <span id="ctrl-speed-lbl-${layer.id}" class="font-mono-tech text-[11px] font-bold text-amber-300">${layer.speed.toFixed(2)}x</span>
+          </div>
+          <input type="range" data-speed-idx="${idx}" min="0" max="1.8" step="0.05" value="${layer.speed}" class="w-full" />
+        `;
+        container.appendChild(row);
+      });
+
+      // Visibility listeners
+      container.querySelectorAll('input[data-vis-idx]').forEach(chk => {
+        chk.addEventListener('change', (e) => {
+          const i = parseInt(e.target.dataset.visIdx, 10);
+          state.layers[i].visible = e.target.checked;
+          const plane = document.getElementById(`plane-${state.layers[i].id}`);
+          plane.style.opacity = e.target.checked ? '1' : '0.06';
+        });
+      });
+
+      // Speed multiplier listeners
+      container.querySelectorAll('input[data-speed-idx]').forEach(rng => {
+        rng.addEventListener('input', (e) => {
+          const i = parseInt(e.target.dataset.speedIdx, 10);
+          const val = parseFloat(e.target.value);
+          state.layers[i].speed = val;
+          const id = state.layers[i].id;
+          document.getElementById(`ctrl-speed-lbl-${id}`).textContent = `${val.toFixed(2)}x`;
+          document.getElementById(`badge-${id}`).textContent = `${val.toFixed(2).replace(/\.00$/, '.0').replace(/(\.\d)0$/, '$1')}x`;
+        });
+      });
+    }
+
+    // =========================================================================
+    // 4. REAL-TIME 2.5D & 3D MULTI-PLANE ANIMATION LOOP
+    // =========================================================================
+    function updatePlanePositions() {
+      // Smoothly interpolate scroll & pointer
+      const maxScroll = Math.max(1, document.getElementById('scroll-driver').offsetHeight - window.innerHeight);
+
+      if (state.autoPlay) {
+        let nextScroll = window.scrollY + state.autoPlayDir * (maxScroll * 0.0042);
+        if (nextScroll >= maxScroll) {
+          nextScroll = maxScroll;
+          state.autoPlayDir = -1;
+        } else if (nextScroll <= 0) {
+          nextScroll = 0;
+          state.autoPlayDir = 1;
+        }
+        window.scrollTo(0, nextScroll);
+      }
+
+      state.targetScroll = Math.min(1, Math.max(0, window.scrollY / maxScroll));
+      state.scrollProgress += (state.targetScroll - state.scrollProgress) * 0.12;
+
+      state.smoothMouseX += (state.mouseX - state.smoothMouseX) * 0.08;
+      state.smoothMouseY += (state.mouseY - state.smoothMouseY) * 0.08;
+
+      // Update vertical scroll rail HUD
+      const pct = Math.round(state.scrollProgress * 100);
+      document.getElementById('scroll-pct-top').textContent = `${pct}%`;
+      document.getElementById('scroll-rail-fill').style.height = `${pct}%`;
+
+      // Base travel range in pixels (centered at 50% scroll so 0%->100% sweeps smoothly across Z-sandwich)
+      const centeredScroll = (state.scrollProgress - 0.32); // Slightly biased so load (0%) looks hero-framed
+      const maxVerticalTravel = window.innerHeight * 0.24;
+
+      state.layers.forEach((layer, idx) => {
+        const planeEl = document.getElementById(`plane-${layer.id}`);
+        const contentEl = document.getElementById(`content-${layer.id}`);
+
+        // Z-Depth position in 3D Exploded Inspector Mode (-2 -> +2 * zGap)
+        const zIndexOffset = idx - 2; // -2, -1, 0, +1, +2
+        if (state.mode === '3d') {
+          const zPos = zIndexOffset * state.zGap;
+          planeEl.style.transform = `translate3d(0px, 0px, ${zPos}px)`;
+        } else {
+          planeEl.style.transform = `translate3d(0px, 0px, 0px)`;
+        }
+
+        // Parallax Displacement inside each plane (active in BOTH 2.5D and 3D Exploded modes!)
+        const dyScroll = -centeredScroll * maxVerticalTravel * layer.speed;
+        const dxMouse = -state.smoothMouseX * 26 * layer.speed;
+        const dyMouse = -state.smoothMouseY * 16 * layer.speed;
+
+        // Slight scale compensation on foreground during scroll for natural camera push-in
+        const pushScale = state.mode === '2d'
+          ? 1 + (state.scrollProgress * 0.045 * layer.speed)
+          : 1.02;
+
+        contentEl.style.transform = `translate3d(${dxMouse.toFixed(2)}px, ${(dyScroll + dyMouse).toFixed(2)}px, 0px) scale(${pushScale.toFixed(4)})`;
+      });
+
+      // Keep Camera Frustum placed cleanly in front of Layer 5 in 3D mode
+      const frustumEl = document.getElementById('camera-frustum');
+      if (state.mode === '3d') {
+        frustumEl.style.transform = `translateZ(${(2.85 * state.zGap).toFixed(0)}px)`;
+      }
+
+      requestAnimationFrame(updatePlanePositions);
+    }
+
+    // =========================================================================
+    // 5. NANO BANANA AI (gemini-3.1-flash-image) SCENE GENERATOR & 5-LAYER SLICER
+    // =========================================================================
+    function showAIStatus(msg, type = 'info') {
+      const box = document.getElementById('ai-status-box');
+      box.classList.remove('hidden', 'bg-sky-500/15', 'border-sky-400/40', 'text-sky-100', 'bg-rose-500/15', 'border-rose-400/40', 'text-rose-200', 'bg-emerald-500/15', 'border-emerald-400/40', 'text-emerald-200');
+      if (type === 'error') {
+        box.classList.add('bg-rose-500/15', 'border-rose-400/40', 'text-rose-200');
+      } else if (type === 'success') {
+        box.classList.add('bg-emerald-500/15', 'border-emerald-400/40', 'text-emerald-200');
+      } else {
+        box.classList.add('bg-sky-500/15', 'border-sky-400/40', 'text-sky-100');
+      }
+      box.textContent = msg;
+    }
+
+    async function fetchWithRetry(url, options, maxRetries = 3) {
+      let delay = 1000;
+      for (let attempt = 0; attempt <= maxRetries; attempt++) {
+        try {
+          const res = await fetch(url, options);
+          if (res.ok) return await res.json();
+          if (attempt === maxRetries) {
+            const errText = await res.text();
+            throw new Error(`HTTP ${res.status}: ${errText.slice(0, 140)}`);
+          }
+        } catch (err) {
+          if (attempt === maxRetries) throw err;
+        }
+        await new Promise(r => setTimeout(r, delay));
+        delay *= 2;
+      }
+    }
+
+    // Decompose a single AI landscape image into 4 visual alpha-masked depth planes (+ Layer 3 Z-Sandwiched Typography)
+    function decomposeImageToMultiPlane(imgElement) {
+      const W = 1280;
+      const H = 720;
+
+      // Draw source image onto master buffer
+      const srcCanvas = document.createElement('canvas');
+      srcCanvas.width = W;
+      srcCanvas.height = H;
+      const srcCtx = srcCanvas.getContext('2d');
+      srcCtx.drawImage(imgElement, 0, 0, W, H);
+      const srcData = srcCtx.getImageData(0, 0, W, H);
+      const px = srcData.data;
+
+      // Create 4 destination canvases for Layer 1 (Sky), Layer 2 (Mountains), Layer 4 (Midground/Water), Layer 5 (Foreground Frame)
+      const makeLayerCanvas = () => {
+        const c = document.createElement('canvas');
+        c.width = W;
+        c.height = H;
+        return c;
+      };
+
+      const c1 = makeLayerCanvas(); // Layer 1: Complete atmospheric backdrop + blurred lower fill
+      const c2 = makeLayerCanvas(); // Layer 2: Mountain Horizon Band (y: 16% -> 68% smart luminance/horizon mask)
+      const c4 = makeLayerCanvas(); // Layer 4: Midground cliffs & lake (occludes lower portion of Layer 3 typography!)
+      const c5 = makeLayerCanvas(); // Layer 5: Foreground corners & close dark silhouettes
+
+      // Layer 1 gets full background (slightly softened in lower half so parallax gaps never show empty holes)
+      const ctx1 = c1.getContext('2d');
+      ctx1.filter = ' saturate(1.06)';
+      ctx1.drawImage(srcCanvas, 0, 0);
+
+      const img2 = ctx1.createImageData(W, H);
+      const img4 = ctx1.createImageData(W, H);
+      const img5 = ctx1.createImageData(W, H);
+      const d2 = img2.data;
+      const d4 = img4.data;
+      const d5 = img5.data;
+
+      // Smart Multi-Plane Horizon + Luminance + Vignette Depth Slicing
+      for (let y = 0; y < H; y++) {
+        const ny = y / H; // 0.0 (top) -> 1.0 (bottom)
+        for (let x = 0; x < W; x++) {
+          const nx = x / W; // 0.0 (left) -> 1.0 (right)
+          const idx = (y * W + x) * 4;
+          const r = px[idx];
+          const g = px[idx + 1];
+          const b = px[idx + 2];
+
+          // Normalized luminance (sky/clouds tend to be brighter & lower contrast than mountain ridges)
+          const lum = (0.299 * r + 0.587 * g + 0.114 * b) / 255;
+
+          // --- LAYER 2 MASK (Mountain Range: sits BEHIND Layer 3 Typography) ---
+          // Captures silhouette peaks starting around ny=0.20 down to ny=0.72, keying out bright upper sky
+          const ridgeWave = 0.27 + 0.05 * Math.sin(nx * Math.PI * 3.2) + 0.03 * Math.cos(nx * 11.0);
+          let a2 = 0;
+          if (ny > 0.15 && ny < 0.80) {
+            const skyKey = Math.max(0, Math.min(1, (0.82 - lum) * 2.6 + (ny - ridgeWave) * 3.8));
+            const bottomFade = ny > 0.68 ? Math.max(0, 1 - (ny - 0.68) / 0.12) : 1;
+            a2 = Math.max(0, Math.min(1, skyKey * bottomFade));
+          }
+          d2[idx] = r; d2[idx + 1] = g; d2[idx + 2] = b; d2[idx + 3] = Math.round(a2 * 255);
+
+          // --- LAYER 4 MASK (Midground Cliffs, Shore & Lake: OCCLUDES bottom of Layer 3 Typography!) ---
+          // Rising side slopes on left/right (V-valley contour) so center typography sits nestled inside the valley!
+          const valleyContour = 0.56 - 0.16 * Math.pow(Math.abs(nx - 0.5) * 2, 1.55) + 0.015 * Math.sin(nx * 24);
+          let a4 = 0;
+          if (ny >= valleyContour - 0.03) {
+            const edgeSoft = Math.min(1, (ny - (valleyContour - 0.03)) / 0.045);
+            // Darker cliffs/trees near contour get crisp occlusion
+            const detailBoost = ny < valleyContour + 0.04 ? Math.min(1, edgeSoft * (1.25 - lum * 0.4)) : 1;
+            a4 = Math.max(0, Math.min(1, detailBoost));
+          }
+          d4[idx] = r; d4[idx + 1] = g; d4[idx + 2] = b; d4[idx + 3] = Math.round(a4 * 255);
+
+          // --- LAYER 5 MASK (Foreground Framing: Left/Right Trees & Bottom Rocky Outcrops at 1.2x) ---
+          const cornerDist = Math.pow(Math.abs(nx - 0.5) * 2, 2.1); // 0 center -> 1 edges
+          const fgThreshold = 0.87 - 0.48 * cornerDist; // Side framing reaches up to ny=0.39 on extreme left/right corners
+          let a5 = 0;
+          if (ny > fgThreshold) {
+            const rawFg = Math.min(1, (ny - fgThreshold) / 0.09);
+            // Prefer darker foreground foliage/rock silhouettes on upper side corners
+            const darkWeight = ny < 0.78 ? Math.max(0, Math.min(1, (0.68 - lum) * 2.4)) : 1;
+            a5 = Math.max(0, Math.min(1, rawFg * darkWeight));
+          }
+          d5[idx] = r; d5[idx + 1] = g; d5[idx + 2] = b; d5[idx + 3] = Math.round(a5 * 255);
+        }
+      }
+
+      c2.getContext('2d').putImageData(img2, 0, 0);
+      c4.getContext('2d').putImageData(img4, 0, 0);
+      c5.getContext('2d').putImageData(img5, 0, 0);
+
+      // Inject canvases directly into the 4 visual planes
+      const mountCanvas = (id, canvas) => {
+        const el = document.getElementById(id);
+        el.innerHTML = '';
+        el.appendChild(canvas);
+      };
+
+      mountCanvas('content-1', c1);
+      mountCanvas('content-2', c2);
+      mountCanvas('content-4', c4);
+      mountCanvas('content-5', c5);
+    }
+
+    async function generateCustomAIScene() {
+      const promptInput = document.getElementById('ai-prompt-input');
+      const userScene = promptInput.value.trim();
+      if (!userScene) {
+        showAIStatus('생성할 여행지나 풍경 프롬프트를 입력해 주세요. (예: 스위스 마테호른)', 'error');
+        return;
+      }
+
+      const btn = document.getElementById('btn-ai-generate');
+      const btnText = document.getElementById('ai-btn-text');
+      btn.disabled = true;
+      btn.classList.add('opacity-70', 'cursor-wait');
+      btnText.textContent = '⏳ Nano Banana 이미지 생성 및 5-레이어 분해 중...';
+      showAIStatus(`"${userScene}" 시네마틱 풍경과 Z-샌드위치 타이포그래피를 생성하고 있습니다...`, 'info');
+
+      const apiKey = "";
+
+      try {
+        // 1) Parallel Call A: Generate clean English Hero Title & Subtitle via gemini-3-flash-preview
+        const textUrl = `https://generativelanguage.googleapis.com/v1beta/models/gemini-3-flash-preview:generateContent?key=${apiKey}`;
+        const textPayload = {
+          contents: [{
+            parts: [{
+              text: `Create a dramatic travel poster main title (1-2 uppercase English words, max 12 chars, e.g. "MATTERHORN" or "NEO SEOUL") and subtitle (3-5 uppercase English words, e.g. "THE SWISS ALPS") for this scene: "${userScene}".`
+            }]
+          }],
+          generationConfig: {
+            responseMimeType: "application/json",
+            responseSchema: {
+              type: "OBJECT",
+              properties: {
+                title: { type: "STRING" },
+                subtitle: { type: "STRING" }
+              },
+              propertyOrdering: ["title", "subtitle"]
+            }
+          }
+        };
+
+        // 2) Parallel Call B: Generate Wide Cinematic Landscape Artwork via Nano Banana (gemini-3.1-flash-image)
+        const imgUrl = `https://generativelanguage.googleapis.com/v1beta/models/gemini-3.1-flash-image:generateContent?key=${apiKey}`;
+        const enrichedImagePrompt = `Breathtaking wide-angle cinematic landscape photograph of ${userScene}, clear depth separation: bright atmospheric sunset or dramatic sky at top, majestic distant peaks or skyline in upper-middle, reflective water or valley in lower-middle, dark framing trees or rocky outcrops on left and right foreground edges. No text, no watermark, ultra-detailed.`;
+
+        const imgPayload = {
+          contents: [{
+            role: 'user',
+            parts: [{ text: enrichedImagePrompt }]
+          }],
+          generationConfig: {
+            responseModalities: ['IMAGE'],
+            imageConfig: { aspectRatio: "16:9" }
+          }
+        };
+
+        const [metaResult, imgResult] = await Promise.all([
+          fetchWithRetry(textUrl, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(textPayload)
+          }).catch(() => null),
+          fetchWithRetry(imgUrl, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(imgPayload)
+          })
+        ]);
+
+        const imagePart = imgResult?.candidates?.[0]?.content?.parts?.find(p => p.inlineData);
+        if (!imagePart || !imagePart.inlineData?.data) {
+          throw new Error('이미지 데이터를 받지 못했습니다. 다른 표현으로 다시 시도해 주세요.');
+        }
+
+        // Load Base64 image & run 5-Layer Multi-Plane Canvas Slicer
+        const dataUri = `data:${imagePart.inlineData.mimeType || 'image/png'};base64,${imagePart.inlineData.data}`;
+        const loadedImg = await new Promise((resolve, reject) => {
+          const im = new Image();
+          im.onload = () => resolve(im);
+          im.onerror = () => reject(new Error('이미지 디코딩에 실패했습니다.'));
+          im.src = dataUri;
+        });
+
+        decomposeImageToMultiPlane(loadedImg);
+
+        // Update Layer 3 Z-Sandwiched Typography
+        let newTitle = userScene.toUpperCase().slice(0, 12);
+        let newSub = 'NANO BANANA MULTI-PLANE SCENE';
+        if (metaResult?.candidates?.[0]?.content?.parts?.[0]?.text) {
+          try {
+            const parsed = JSON.parse(metaResult.candidates[0].content.parts[0].text);
+            if (parsed.title) newTitle = parsed.title.toUpperCase();
+            if (parsed.subtitle) newSub = parsed.subtitle.toUpperCase();
+          } catch (_) {}
+        }
+
+        document.getElementById('hero-title').textContent = newTitle;
+        document.getElementById('hero-subtitle').textContent = newSub;
+        document.getElementById('input-hero-title').value = newTitle;
+        document.getElementById('input-hero-sub').value = newSub;
+
+        // Deselect static preset pills
+        document.querySelectorAll('.preset-btn').forEach(b => {
+          b.className = 'preset-btn px-2.5 py-1 rounded-xl text-xs font-semibold bg-slate-800/70 hover:bg-slate-700/70 border border-slate-600/50 text-slate-200 transition';
+        });
+
+        showAIStatus(`✅ "${newTitle}" 5-레이어 분해가 완료되었습니다! [3D 레이어 분해 뷰]로 전환하거나 스크롤해 보세요.`, 'success');
+      } catch (err) {
+        showAIStatus(`⚠️ AI 생성 오류: ${err.message}`, 'error');
+      } finally {
+        btn.disabled = false;
+        btn.classList.remove('opacity-70', 'cursor-wait');
+        btnText.textContent = '🍌 AI 5-레이어 씬 생성 및 분해';
+      }
+    }
+
+    // =========================================================================
+    // 6. UI EVENT LISTENERS & INTERACTION WIRING
+    // =========================================================================
+    function setViewportMode(mode) {
+      state.mode = mode;
+      const btn2d = document.getElementById('mode-btn-2d');
+      const btn3d = document.getElementById('mode-btn-3d');
+
+      if (mode === '3d') {
+        document.body.classList.add('mode-3d');
+        btn3d.className = 'px-3 py-2 rounded-lg text-xs font-bold transition flex items-center justify-center gap-1.5 bg-sky-400 text-slate-950 shadow-lg shadow-sky-400/25';
+        btn2d.className = 'px-3 py-2 rounded-lg text-xs font-bold transition flex items-center justify-center gap-1.5 text-slate-300 hover:text-white hover:bg-white/5';
+      } else {
+        document.body.classList.remove('mode-3d');
+        btn2d.className = 'px-3 py-2 rounded-lg text-xs font-bold transition flex items-center justify-center gap-1.5 bg-sky-500 text-slate-950 shadow-lg shadow-sky-500/25';
+        btn3d.className = 'px-3 py-2 rounded-lg text-xs font-bold transition flex items-center justify-center gap-1.5 text-slate-300 hover:text-white hover:bg-white/5';
+      }
+    }
+
+    function toggleDrawer(forceOpen) {
+      const drawer = document.getElementById('control-drawer');
+      const isClosed = drawer.classList.contains('translate-x-[120%]');
+      const shouldOpen = typeof forceOpen === 'boolean' ? forceOpen : isClosed;
+
+      if (shouldOpen) {
+        drawer.classList.remove('translate-x-[120%]', 'opacity-0', 'pointer-events-none');
+        drawer.classList.add('translate-x-0', 'opacity-100', 'pointer-events-auto');
+      } else {
+        drawer.classList.add('translate-x-[120%]', 'opacity-0', 'pointer-events-none');
+        drawer.classList.remove('translate-x-0', 'opacity-100', 'pointer-events-auto');
+      }
+    }
+
+    window.addEventListener('DOMContentLoaded', () => {
+      // Immediate Zero-Wait Render of Banff 5-Layer Scene
+      applyPreset('banff');
+      buildLayerControls();
+
+      // Mode Toggle Buttons
+      document.getElementById('mode-btn-2d').addEventListener('click', () => setViewportMode('2d'));
+      document.getElementById('mode-btn-3d').addEventListener('click', () => setViewportMode('3d'));
+
+      // Drawer Toggle
+      document.getElementById('btn-toggle-drawer').addEventListener('click', () => toggleDrawer());
+      document.getElementById('btn-close-drawer').addEventListener('click', () => toggleDrawer(false));
+
+      // Auto-Scroll Demo Button
+      document.getElementById('btn-auto-play').addEventListener('click', () => {
+        state.autoPlay = !state.autoPlay;
+        document.getElementById('auto-play-icon').textContent = state.autoPlay ? '⏸' : '▶';
+        document.getElementById('auto-play-label').textContent = state.autoPlay ? '데모 일시정지' : '자동 스크롤 데모';
+      });
+
+      // Stop auto-scroll if user manually scrolls with wheel/touch
+      window.addEventListener('wheel', () => {
+        if (state.autoPlay) {
+          state.autoPlay = false;
+          document.getElementById('auto-play-icon').textContent = '▶';
+          document.getElementById('auto-play-label').textContent = '자동 스크롤 데모';
+        }
+      }, { passive: true });
+
+      // Mouse / Pointer 2.5D Tilt Tracking
+      window.addEventListener('mousemove', (e) => {
+        state.mouseX = (e.clientX / window.innerWidth) * 2 - 1;
+        state.mouseY = (e.clientY / window.innerHeight) * 2 - 1;
+      });
+
+      window.addEventListener('touchmove', (e) => {
+        if (e.touches.length > 0) {
+          state.mouseX = (e.touches[0].clientX / window.innerWidth) * 2 - 1;
+          state.mouseY = (e.touches[0].clientY / window.innerHeight) * 2 - 1;
+        }
+      }, { passive: true });
+
+      // Right Vertical Scroll Rail Scrubbing
+      const railTrack = document.getElementById('scroll-rail-track');
+      let isScrubbingRail = false;
+      const scrubToClientY = (clientY) => {
+        const rect = railTrack.getBoundingClientRect();
+        const ratio = Math.min(1, Math.max(0, (clientY - rect.top) / rect.height));
+        const maxScroll = Math.max(1, document.getElementById('scroll-driver').offsetHeight - window.innerHeight);
+        window.scrollTo(0, ratio * maxScroll);
+      };
+      railTrack.addEventListener('mousedown', (e) => {
+        isScrubbingRail = true;
+        scrubToClientY(e.clientY);
+      });
+      window.addEventListener('mousemove', (e) => {
+        if (isScrubbingRail) scrubToClientY(e.clientY);
+      });
+      window.addEventListener('mouseup', () => { isScrubbingRail = false; });
+
+      // Preset Theme Buttons
+      document.querySelectorAll('.preset-btn').forEach(btn => {
+        btn.addEventListener('click', () => applyPreset(btn.dataset.preset));
+      });
+
+      // Live Typography Editor Inputs
+      document.getElementById('input-hero-title').addEventListener('input', (e) => {
+        document.getElementById('hero-title').textContent = e.target.value || ' ';
+      });
+      document.getElementById('input-hero-sub').addEventListener('input', (e) => {
+        document.getElementById('hero-subtitle').textContent = e.target.value || ' ';
+      });
+      document.getElementById('slider-font-scale').addEventListener('input', (e) => {
+        state.fontScale = parseInt(e.target.value, 10);
+        document.getElementById('lbl-font-scale').textContent = `${state.fontScale}%`;
+        updateTypographyTransform();
+      });
+      document.getElementById('slider-text-offset').addEventListener('input', (e) => {
+        state.textOffsetVh = parseInt(e.target.value, 10);
+        document.getElementById('lbl-text-offset').textContent = `${state.textOffsetVh}vh`;
+        updateTypographyTransform();
+      });
+
+      // Reset Speeds
+      document.getElementById('btn-reset-speeds').addEventListener('click', () => {
+        state.layers.forEach(l => {
+          l.speed = l.defaultSpeed;
+          l.visible = true;
+          document.getElementById(`plane-${l.id}`).style.opacity = '1';
+          document.getElementById(`badge-${l.id}`).textContent = `${l.speed}x`;
+        });
+        buildLayerControls();
+      });
+
+      // 3D Z-Spacing Slider
+      document.getElementById('slider-z-gap').addEventListener('input', (e) => {
+        state.zGap = parseInt(e.target.value, 10);
+        document.getElementById('lbl-z-gap').textContent = `${state.zGap}px`;
+      });
+
+      // AI Sample Prompt Chips & Generate Button
+      document.querySelectorAll('.ai-sample-chip').forEach(chip => {
+        chip.addEventListener('click', () => {
+          document.getElementById('ai-prompt-input').value = chip.dataset.sample;
+        });
+      });
+      document.getElementById('btn-ai-generate').addEventListener('click', generateCustomAIScene);
+      document.getElementById('ai-prompt-input').addEventListener('keydown', (e) => {
+        if (e.key === 'Enter') generateCustomAIScene();
+      });
+
+      // Kick off 60fps Multi-Plane Loop
+      requestAnimationFrame(updatePlanePositions);
+    });
+  </script>
+</body>
+</html>

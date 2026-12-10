@@ -11,17 +11,14 @@ import {
   Play,
   Unlock,
 } from 'lucide-react';
-import cfStep01Img from '../../assets/images/cf_step_01_dupcheck_1795959838093.jpg';
-import cfStep02Img from '../../assets/images/cf_step_02_cutout_1795959841098.jpg';
-import cfStep03Img from '../../assets/images/cf_step_03_weather_1795959842064.jpg';
-import cfStep04Img from '../../assets/images/cf_step_04_angles_1795959842348.jpg';
-import cfStep05Img from '../../assets/images/cf_step_05_care_1795959843549.jpg';
-import cfStep06Img from '../../assets/images/cf_step_06_resale_1795959843941.jpg';
 import type { StageInteractionState } from '../../three/ainvtryStageDirector.ts';
 import { triggerHaptic } from '../../utils/nativeBridge.ts';
+import NanoBananaParallaxViewport, {
+  type ParallaxViewMode,
+} from '../components/NanoBananaParallaxViewport.tsx';
+import { getParallaxScene } from '../data/parallaxScenes.ts';
 import {
   BRAND_LOGO_ASSETS,
-  resolveVisualAssetSrc,
   SITE_IR_DECK_HREF,
   SITE_META,
   type SiteBusinessModelSummary,
@@ -35,24 +32,6 @@ import {
 import { SiteIcon } from '../SiteIcon.tsx';
 import { SiteNewsletterForm } from '../SiteNewsletterModal.tsx';
 import { HudSpotlightDeck, type HudSpotlightItem } from './HudSpotlightDeck.tsx';
-
-const CORE_FEATURE_VISUALS_REAL: Readonly<Record<string, string>> = {
-  buy: cfStep01Img,
-  scan: cfStep02Img,
-  weather: cfStep03Img,
-  share: cfStep04Img,
-  care: cfStep05Img,
-  resale: cfStep06Img,
-};
-
-const CORE_FEATURE_VISUALS_CLAY: Readonly<Record<string, string>> = {
-  buy: '/assets/journey/clay-cut-01-v1.webp',
-  scan: '/assets/journey/clay-cut-02-v1.webp',
-  weather: '/assets/journey/clay-cut-03-v1.webp',
-  share: '/assets/journey/clay-cut-04-v1.webp',
-  care: '/assets/journey/clay-cut-05-v1.webp',
-  resale: '/assets/journey/clay-cut-06-v1.webp',
-};
 
 interface InvestorBriefData {
   readonly revenueNote: string;
@@ -81,6 +60,8 @@ export function SpecsStageHud({ copy, lang, visualStyle, interaction }: SpecsSta
   const cf = copy.coreFeatures;
   const [activeStepId, setActiveStepId] = useState<string>(cf.steps[0].id);
   const [activePeerId, setActivePeerId] = useState<string>('doppl');
+  const [cfParallaxMode, setCfParallaxMode] = useState<ParallaxViewMode>('parallax');
+  const [compareParallaxMode, setCompareParallaxMode] = useState<ParallaxViewMode>('exploded');
 
   if (interaction.specsSubtab === 'care') {
     const selectedPeer = cf.peers.find((peer) => peer.id === activePeerId) ?? cf.peers[5] ?? cf.peers[0];
@@ -142,11 +123,13 @@ export function SpecsStageHud({ copy, lang, visualStyle, interaction }: SpecsSta
 
           <figure className="hud-compare-visual-stage">
             <div className="hud-cf-visual-frame hud-compare-visual-frame">
-              <img
-                src={visualStyle === 'clay' ? '/assets/painpoints/pain-cut-03.webp' : cfStep04Img}
-                alt={compareVisualCaption}
-                referrerPolicy="no-referrer"
-                className="hud-cf-visual-img"
+              <NanoBananaParallaxViewport
+                scene={getParallaxScene('studio-4layer')}
+                lang={lang}
+                visualStyle={visualStyle}
+                variant="compare"
+                viewMode={compareParallaxMode}
+                onViewModeChange={setCompareParallaxMode}
               />
             </div>
             <figcaption className="hud-cf-visual-caption">
@@ -230,11 +213,6 @@ export function SpecsStageHud({ copy, lang, visualStyle, interaction }: SpecsSta
 
   // Default subtab: Unified Fitting + Care 6-Step Loop (IR Page 10)
   const selectedStep = cf.steps.find((s) => s.id === activeStepId) ?? cf.steps[0];
-  const featureVisuals =
-    visualStyle === 'clay' ? CORE_FEATURE_VISUALS_CLAY : CORE_FEATURE_VISUALS_REAL;
-  const selectedVisual =
-    featureVisuals[selectedStep.id] ??
-    (visualStyle === 'clay' ? '/assets/journey/clay-cut-01-v1.webp' : cfStep01Img);
 
   return (
     <div className="hud-stack hud-cf-fitcare">
@@ -288,12 +266,15 @@ export function SpecsStageHud({ copy, lang, visualStyle, interaction }: SpecsSta
 
         <figure className="hud-cf-visual-stage">
           <div className="hud-cf-visual-frame">
-            <img
-              key={selectedStep.id}
-              src={selectedVisual}
-              alt={selectedStep.title}
-              referrerPolicy="no-referrer"
-              className="hud-cf-visual-img"
+            <NanoBananaParallaxViewport
+              scene={getParallaxScene(selectedStep.id)}
+              lang={lang}
+              visualStyle={visualStyle}
+              variant="feature"
+              viewMode={cfParallaxMode}
+              onViewModeChange={setCfParallaxMode}
+              customZDisplay={selectedStep.step}
+              customZSub={selectedStep.shortTitle}
             />
           </div>
           <figcaption className="hud-cf-visual-caption">
@@ -376,6 +357,7 @@ export function AboutStageHud({
 }: AboutStageHudProps) {
   const [journeyAutoPlay, setJourneyAutoPlay] = useState<boolean>(() => !prefersReducedMotion());
   const [journeyPhotoExpanded, setJourneyPhotoExpanded] = useState<boolean>(false);
+  const [journeyParallaxMode, setJourneyParallaxMode] = useState<ParallaxViewMode>('parallax');
   const [selectedMilestoneId, setSelectedMilestoneId] = useState<string>(
     copy.vision.milestones[0].id
   );
@@ -561,14 +543,21 @@ export function AboutStageHud({
           <div
             className={`hud-journey-stage ${journeyPhotoExpanded ? 'is-expanded' : ''}`}
           >
-            <img
-              src={resolveVisualAssetSrc(activeCut.imageSrc, visualStyle)}
-              alt={activeCut.imageAlt}
-              width={960}
-              height={720}
-              decoding="sync"
-              className="hud-journey-img"
-              onClick={() => {
+            <NanoBananaParallaxViewport
+              scene={getParallaxScene(activeCut.id)}
+              lang={lang}
+              visualStyle={visualStyle}
+              variant="journey"
+              viewMode={journeyParallaxMode}
+              onViewModeChange={(nextMode) => {
+                setJourneyParallaxMode(nextMode);
+                if (nextMode === 'exploded') {
+                  setJourneyAutoPlay(false);
+                }
+              }}
+              customZDisplay={activeCut.num}
+              customZSub={activeCut.title}
+              onStageClick={() => {
                 triggerHaptic('selection');
                 setJourneyPhotoExpanded((prev) => !prev);
               }}

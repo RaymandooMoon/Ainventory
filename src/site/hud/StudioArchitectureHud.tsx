@@ -1,7 +1,9 @@
 import { Fragment, Suspense, lazy, useEffect, useMemo, useState, type CSSProperties } from 'react';
-import { CloudSun, SlidersHorizontal } from 'lucide-react';
+import { Box, CloudSun, Layers, SlidersHorizontal } from 'lucide-react';
 import type { StageInteractionState } from '../../three/ainvtryStageDirector.ts';
 import { triggerHaptic } from '../../utils/nativeBridge.ts';
+import NanoBananaParallaxViewport from '../components/NanoBananaParallaxViewport.tsx';
+import { getParallaxScene } from '../data/parallaxScenes.ts';
 import { SiteIcon, type SiteIconKey } from '../SiteIcon.tsx';
 
 const SiteArchA2uiLiveDemo = lazy(() => import('./SiteArchA2uiLiveDemo.tsx'));
@@ -260,6 +262,9 @@ export function ArchitectureStageHud({
   const [selectedNodeId, setSelectedNodeId] = useState<string>('core-vton');
   const [selectedTechId, setSelectedTechId] = useState<string | null>(null);
   const [splitPct, setSplitPct] = useState<number>(52);
+  const [privacyInspectMode, setPrivacyInspectMode] = useState<'exploded' | 'parallax' | 'wipe'>(
+    'exploded'
+  );
   const metricsMode = interaction.architectureMetricsMode;
 
   const allBlueprintNodes = useMemo<readonly SiteBlueprintNode[]>(
@@ -745,52 +750,113 @@ export function ArchitectureStageHud({
         />
 
         <div className="hud-card hud-compare-card">
-          <div className="site-compare-viewport hud-compare-viewport" data-no-marble="true">
-            <div className="site-compare-layer site-compare-after">
-              <img
-                src={STUDIO_GARMENT_ASSETS.trenchWebp}
-                alt="Alpha-matted WebP garment cutout"
-                width={480}
-                height={640}
-                decoding="async"
-              />
-              <span className="site-compare-chip site-compare-chip--right">
-                {copy.interactive.afterLabel}
-              </span>
-            </div>
-
+          <div className="hud-privacy-mode-head">
+            <span className="hud-privacy-mode-title">
+              {lang === 'ko' ? '기기 내 배경 분리' : 'On-Device Cutout'}
+            </span>
             <div
-              className="site-compare-layer site-compare-before"
-              style={{ clipPath: `inset(0 ${100 - splitPct}% 0 0)` }}
+              className="hud-privacy-mode-tabs"
+              role="group"
+              aria-label={lang === 'ko' ? '배경 분리 보기 방식 전환' : 'Switch cutout view mode'}
             >
-              <img
-                src={STUDIO_GARMENT_ASSETS.trenchOriginalJpg}
-                alt="Original garment photograph before background removal"
-                width={480}
-                height={640}
-                decoding="async"
-              />
-              <span className="site-compare-chip site-compare-chip--left">
-                {copy.interactive.beforeLabel}
-              </span>
+              <button
+                type="button"
+                className={`hud-privacy-mode-btn ${privacyInspectMode === 'exploded' ? 'is-active' : ''}`}
+                aria-pressed={privacyInspectMode === 'exploded'}
+                onClick={() => {
+                  triggerHaptic('selection');
+                  setPrivacyInspectMode('exploded');
+                }}
+              >
+                <Box size={11} aria-hidden="true" />
+                <span>{lang === 'ko' ? '3D 펼침' : '3D'}</span>
+              </button>
+              <button
+                type="button"
+                className={`hud-privacy-mode-btn ${privacyInspectMode === 'parallax' ? 'is-active' : ''}`}
+                aria-pressed={privacyInspectMode === 'parallax'}
+                onClick={() => {
+                  triggerHaptic('selection');
+                  setPrivacyInspectMode('parallax');
+                }}
+              >
+                <Layers size={11} aria-hidden="true" />
+                <span>2.5D</span>
+              </button>
+              <button
+                type="button"
+                className={`hud-privacy-mode-btn ${privacyInspectMode === 'wipe' ? 'is-active' : ''}`}
+                aria-pressed={privacyInspectMode === 'wipe'}
+                onClick={() => {
+                  triggerHaptic('selection');
+                  setPrivacyInspectMode('wipe');
+                }}
+              >
+                <SlidersHorizontal size={11} aria-hidden="true" />
+                <span>{lang === 'ko' ? '전후 비교' : 'Compare'}</span>
+              </button>
             </div>
-
-            <div className="site-compare-divider" style={{ left: `${splitPct}%` }} aria-hidden="true">
-              <span className="site-compare-knob">
-                <SlidersHorizontal size={13} />
-              </span>
-            </div>
-
-            <input
-              type="range"
-              min={12}
-              max={88}
-              value={splitPct}
-              onChange={(e) => setSplitPct(Number(e.target.value))}
-              aria-label={copy.interactive.sliderHint}
-              className="site-compare-range"
-            />
           </div>
+
+          {privacyInspectMode === 'wipe' ? (
+            <div className="site-compare-viewport hud-compare-viewport" data-no-marble="true">
+              <div className="site-compare-layer site-compare-after">
+                <img
+                  src={STUDIO_GARMENT_ASSETS.trenchWebp}
+                  alt="Alpha-matted WebP garment cutout"
+                  width={480}
+                  height={640}
+                  decoding="async"
+                />
+                <span className="site-compare-chip site-compare-chip--right">
+                  {copy.interactive.afterLabel}
+                </span>
+              </div>
+
+              <div
+                className="site-compare-layer site-compare-before"
+                style={{ clipPath: `inset(0 ${100 - splitPct}% 0 0)` }}
+              >
+                <img
+                  src={STUDIO_GARMENT_ASSETS.trenchOriginalJpg}
+                  alt="Original garment photograph before background removal"
+                  width={480}
+                  height={640}
+                  decoding="async"
+                />
+                <span className="site-compare-chip site-compare-chip--left">
+                  {copy.interactive.beforeLabel}
+                </span>
+              </div>
+
+              <div className="site-compare-divider" style={{ left: `${splitPct}%` }} aria-hidden="true">
+                <span className="site-compare-knob">
+                  <SlidersHorizontal size={13} />
+                </span>
+              </div>
+
+              <input
+                type="range"
+                min={12}
+                max={88}
+                value={splitPct}
+                onChange={(e) => setSplitPct(Number(e.target.value))}
+                aria-label={copy.interactive.sliderHint}
+                className="site-compare-range"
+              />
+            </div>
+          ) : (
+            <NanoBananaParallaxViewport
+              scene={getParallaxScene('privacy-cutout')}
+              lang={lang}
+              visualStyle={visualStyle}
+              variant="privacy"
+              viewMode={privacyInspectMode}
+              onViewModeChange={(next) => setPrivacyInspectMode(next)}
+              hideModeToggle
+            />
+          )}
+
           <div className="hud-compare-meta">
             <span className="hud-mono-val">{copy.interactive.ingestionMeta}</span>
           </div>
