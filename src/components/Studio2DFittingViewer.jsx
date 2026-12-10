@@ -156,6 +156,7 @@ import StageGroundDeck from './FittingWeatherGroundDeck.tsx';
 import StageStreetViewMapSheet from './StageStreetViewMapSheet.tsx';
 import StudioGarmentImage from './StudioGarmentImage.jsx';
 import WeatherCanvasOverlay from './WeatherCanvasOverlay.tsx';
+import { shouldRenderWeatherOverlay } from '../utils/weatherCanvasPolicy.ts';
 import {
   isRainLikeWeather,
   publishActiveWeatherGlassState,
@@ -4811,8 +4812,8 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
         outfitSaveBar={outfitSaveBar}
       />
 
-      {/* Layer 3 (z-30): Interactive Foreground 2D Weather & Disaster Physics Overlay (all 13 presets) */}
-      {!canReturnToCharacter && (
+      {/* Layer 3 (z-30): 2D foreground weather overlay — WebGL-lost fallback only; three.js owns weather otherwise */}
+      {shouldRenderWeatherOverlay({ canReturnToCharacter: Boolean(canReturnToCharacter), threeStageAvailable }) && (
         <WeatherCanvasOverlay
           weather={stageEffectiveWeather}
           isDark={resolvedTheme === 'dark'}

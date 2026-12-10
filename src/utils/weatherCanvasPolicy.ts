@@ -15,3 +15,18 @@ export function resolveOverlayWeather(weather: OverlayWeatherMode, isIndoorStage
 export function shouldMountWeatherCanvas(activeWeather: OverlayWeatherMode): boolean {
   return activeWeather !== 'clear';
 }
+
+/**
+ * The three.js stage owns outdoor weather (rain, wet mirror, umbrella). The 2D foreground
+ * overlay is the fallback for when WebGL is unavailable or was lost, and it stays hidden
+ * while the character-return flow covers the stage.
+ */
+export function shouldRenderWeatherOverlay({
+  canReturnToCharacter,
+  threeStageAvailable,
+}: {
+  canReturnToCharacter: boolean;
+  threeStageAvailable: boolean;
+}): boolean {
+  return !canReturnToCharacter && !threeStageAvailable;
+}
