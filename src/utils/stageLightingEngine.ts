@@ -19,6 +19,11 @@ export type OutdoorOpticalRegime =
   | 'bright_fog'
   | 'sunshower'
   | 'rain'
+  | 'mud_rain'
+  | 'sleet'
+  | 'dry_lightning'
+  | 'typhoon'
+  | 'earthquake'
   | 'snow'
   | 'wind';
 
@@ -478,13 +483,70 @@ export function classifyOutdoorWeatherOptics(
     !isSnowSignal &&
     (windSpeed >= 24 || /강풍|돌풍|칼바람|한파|wind|gale|coldwave/.test(condText));
 
+  // Disaster / special-scenario regimes (explicit scenario keys or Korean labels)
+  if (/earthquake|지진/.test(condText)) {
+    return {
+      regime: 'earthquake',
+      directRatio: 0.62,
+      diffuseRatio: 0.56,
+      mieScattering: 0.34,
+      godRayStrength: 0.18,
+      wetSpecularBoost: 0.06,
+      rainSunGlint: 0,
+    };
+  }
+  if (/typhoon|태풍/.test(condText) || (windSpeed >= 60 && isRainSignal)) {
+    return {
+      regime: 'typhoon',
+      directRatio: 0.08,
+      diffuseRatio: 0.62,
+      mieScattering: 0.82,
+      godRayStrength: 0,
+      wetSpecularBoost: 1,
+      rainSunGlint: 0,
+    };
+  }
+  if (/dry_lightning|dry lightning|마른\s*번개|건조\s*번개/.test(condText)) {
+    return {
+      regime: 'dry_lightning',
+      directRatio: 0.3,
+      diffuseRatio: 0.7,
+      mieScattering: 0.42,
+      godRayStrength: 0.1,
+      wetSpecularBoost: 0.06,
+      rainSunGlint: 0,
+    };
+  }
+  if (/mud_rain|mud rain|황사비|흙비/.test(condText)) {
+    return {
+      regime: 'mud_rain',
+      directRatio: 0.14,
+      diffuseRatio: 0.6,
+      mieScattering: 0.86,
+      godRayStrength: 0,
+      wetSpecularBoost: 0.7,
+      rainSunGlint: 0,
+    };
+  }
+  if (/sleet|진눈깨비/.test(condText)) {
+    return {
+      regime: 'sleet',
+      directRatio: 0.2,
+      diffuseRatio: 0.8,
+      mieScattering: 0.5,
+      godRayStrength: 0.04,
+      wetSpecularBoost: 0.6,
+      rainSunGlint: 0,
+    };
+  }
+
   if (isSunshowerSignal) {
     return {
       regime: 'sunshower',
       directRatio: 0.76,
       diffuseRatio: 0.58,
       mieScattering: 0.62,
-      godRayStrength: 0.85,
+      godRayStrength: 0.92,
       wetSpecularBoost: 0.92,
       rainSunGlint: 1.0,
     };

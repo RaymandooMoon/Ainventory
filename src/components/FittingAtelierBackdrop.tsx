@@ -320,7 +320,10 @@ const FittingAtelierBackdrop = memo(function FittingAtelierBackdrop({
       effectiveWeather === 'thunderstorm' ||
       effectiveWeather === 'typhoon' ||
       effectiveWeather === 'sleet' ||
-      lightingFrame.opticalRegime === 'rain');
+      lightingFrame.opticalRegime === 'rain' ||
+      lightingFrame.opticalRegime === 'mud_rain' ||
+      lightingFrame.opticalRegime === 'typhoon' ||
+      lightingFrame.opticalRegime === 'sleet');
 
   useEffect(() => {
     const el = rootRef.current;
