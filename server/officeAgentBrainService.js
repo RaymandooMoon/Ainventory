@@ -308,6 +308,7 @@ export function createAgentBrainRegistry() {
     };
   }
 
+  /** @param {any} params */
   async function thinkForAgent({
     tenantId,
     agentId,
@@ -553,6 +554,7 @@ export function createAgentBrainRegistry() {
     }
   }
 
+  /** @param {any} params */
   async function replyInAinTalk({
     tenantId,
     roomId = 'all-hands',

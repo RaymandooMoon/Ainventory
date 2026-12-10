@@ -50,8 +50,8 @@ test('WEATHER_SIMULATION_PRESETS exposes all 13 canonical presets (11 weather + 
     assert.equal(resolveWeatherGlassPreset(undefined, preset.scenarioKey), preset.glassPreset);
     assert.equal(getWeatherSimulationPreset(preset.scenarioKey)?.glassPreset, preset.glassPreset);
 
-    const badgeKo = getWeatherStageBadgeMeta({ scenarioKey: preset.scenarioKey }, false);
-    const badgeEn = getWeatherStageBadgeMeta({ scenarioKey: preset.scenarioKey }, true);
+    const badgeKo = getWeatherStageBadgeMeta({ scenarioKey: preset.scenarioKey }, "ko");
+    const badgeEn = getWeatherStageBadgeMeta({ scenarioKey: preset.scenarioKey }, "en");
     assert.equal(badgeKo.effectiveWeather, preset.effectiveWeather);
     assert.ok(badgeKo.weatherLabel.length > 0 && badgeEn.weatherLabel.length > 0);
   }
