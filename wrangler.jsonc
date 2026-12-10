@@ -37,7 +37,8 @@
       "!/assets/models/*",
       "!/assets/previews/*",
       "!/assets/aistudio/*",
-      "!/assets/backgrounds/*"
+      "!/assets/backgrounds/*",
+      "!/assets/parallax/*"
     ]
   },
   "vars": {

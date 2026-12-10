@@ -265,7 +265,15 @@ html[data-site-theme='light'] .nbp-viewport.is-exploded .nbp-plane {
   object-position: center 42%;
   display: block;
   border-radius: inherit;
+  color: transparent;
+  font-size: 0;
   pointer-events: none;
+}
+
+.nbp-plane-img--contain {
+  object-fit: contain;
+  object-position: center 54%;
+  padding: 12% 16% 6%;
 }
 
 /* Optical depth shadow cast by subject cutout onto Z-Sandwiched typography behind it */

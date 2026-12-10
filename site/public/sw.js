@@ -7,7 +7,7 @@
  * - Strictly bypasses `/api/*`, `/ir/*`, and `/uploads/*` to preserve security & freshness.
  */
 
-const CACHE_NAME = 'ainvtry-offline-v4';
+const CACHE_NAME = 'ainvtry-offline-v5';
 const APP_SHELL_CACHE_KEY = '/app';
 const EXCLUDED_SEGMENTS = ['/api', '/ir', '/uploads'];
 
@@ -224,7 +224,8 @@ self.addEventListener('fetch', (event) => {
         if (cached) return cached;
         try {
           const networkRes = await fetch(request);
-          if (networkRes.ok) {
+          const contentType = (networkRes.headers.get('content-type') || '').toLowerCase();
+          if (networkRes.ok && !contentType.includes('text/html')) {
             void cache.put(url.href, networkRes.clone());
           }
           return networkRes;

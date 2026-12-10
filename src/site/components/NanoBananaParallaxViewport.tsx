@@ -143,7 +143,9 @@ export default function NanoBananaParallaxViewport({
         const speed = layer.speedMultiplier;
         const dx = reducedMotion || isExploded ? 0 : cur.x * travelX * speed;
         const dy = reducedMotion || isExploded ? 0 : cur.y * travelY * speed;
-        const baseZ = isExploded ? layer.zExploded * zScale : layer.z25D * 0.45;
+        const baseZ = isExploded
+          ? layer.zExploded * zScale
+          : Math.max(2, (layer.z25D + 40) * 0.42);
         const focusBoost = isExploded && isFocused ? 18 : 0;
         // Slight scale compensation in 2.5D mode so edges never reveal gaps during parallax shift
         const planeScale = isExploded ? 1 : layer.role === 'backdrop' ? 1.07 : 1.045;
@@ -267,7 +269,38 @@ export default function NanoBananaParallaxViewport({
             const isDimmed =
               isExploded && focusedLayerId !== null && focusedLayerId !== layer.id;
             const isFocused = isExploded && focusedLayerId === layer.id;
-            const hasImage = Boolean(layer.src && !failedSrcs[layer.src]);
+
+            const primaryReady = Boolean(layer.src && !failedSrcs[layer.src]);
+            const layerFallbackRaw =
+              visualStyle === 'clay' && layer.clayFallbackSrc
+                ? layer.clayFallbackSrc
+                : layer.fallbackSrc;
+            const sceneFallbackRaw =
+              visualStyle === 'clay' && scene.clayFallbackSrc
+                ? scene.clayFallbackSrc
+                : scene.fallbackSrc;
+
+            let resolvedSrc: string | undefined;
+            let useContainFit = false;
+
+            if (layer.role !== 'z-typography') {
+              if (primaryReady) {
+                resolvedSrc = layer.src;
+              } else if (
+                layerFallbackRaw &&
+                !failedSrcs[layerFallbackRaw] &&
+                (!layer.fallbackExplodedOnly || isExploded)
+              ) {
+                resolvedSrc = layerFallbackRaw;
+                useContainFit = layer.fallbackFit === 'contain';
+              } else if (
+                layer.role === 'backdrop' &&
+                sceneFallbackRaw &&
+                !failedSrcs[sceneFallbackRaw]
+              ) {
+                resolvedSrc = sceneFallbackRaw;
+              }
+            }
 
             return (
               <div
@@ -292,26 +325,16 @@ export default function NanoBananaParallaxViewport({
                   setFocusedLayerId((prev) => (prev === layer.id ? null : layer.id));
                 }}
               >
-                {/* Raster Image Plane (Nano Banana 3 Decomposed WebP/RGBA) */}
-                {layer.role !== 'z-typography' && hasImage && (
+                {/* Raster Image Plane (Nano Banana 3 Decomposed WebP/RGBA with Verified Live Fallback) */}
+                {resolvedSrc && (
                   <img
-                    src={layer.src}
+                    key={resolvedSrc}
+                    src={resolvedSrc}
                     alt={getLayerLabel(layer, lang)}
-                    className="nbp-plane-img"
+                    className={`nbp-plane-img ${useContainFit ? 'nbp-plane-img--contain' : ''}`}
                     decoding="async"
                     draggable={false}
-                    onError={() => markSrcFailed(layer.src)}
-                  />
-                )}
-
-                {/* Fallback master image if Layer 0 fails */}
-                {layer.role === 'backdrop' && !hasImage && (
-                  <img
-                    src={scene.masterSrc}
-                    alt={lang === 'ko' ? scene.titleKo : scene.titleEn}
-                    className="nbp-plane-img"
-                    decoding="async"
-                    draggable={false}
+                    onError={() => markSrcFailed(resolvedSrc)}
                   />
                 )}
 

@@ -2118,6 +2118,20 @@ export function createWorkerHandler(fetchImpl = fetch) {
             ? new Request(new URL(`/minigame/${url.search}`, url.origin), request)
             : request;
         const assetRes = await env.ASSETS.fetch(assetRequest);
+        if (
+          url.pathname.startsWith('/assets/') &&
+          /\.(?:webp|png|jpe?g|gif|svg|avif|ico|json|css|m?js|woff2?|glb|wasm)$/i.test(url.pathname) &&
+          String(assetRes.headers.get('content-type') || '').toLowerCase().includes('text/html')
+        ) {
+          return new Response('Asset Not Found', {
+            status: 404,
+            headers: {
+              'Content-Type': 'text/plain; charset=utf-8',
+              'Cache-Control': 'no-store',
+              'X-Content-Type-Options': 'nosniff',
+            },
+          });
+        }
         if (isJsBundle || isMinigameEntry || url.pathname === '/' || url.pathname === '/index.html') {
           const headers = new Headers(assetRes.headers);
           headers.set(
