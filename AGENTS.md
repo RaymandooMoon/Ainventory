@@ -45,16 +45,16 @@ npm run hooks:install
 ```
 
 ### 0-3. Antigravity 전용 환경 규약
-1. **장기 실행 프로세스**: 개발 서버(`npm run dev`, `npm start`) 실행 시 반드시 `run_command`의 `IsDaemon: true`를 사용합니다.
+1. **장기 실행 프로세스**: 개발 서버(`npm run dev`, `npm start`)는 턴이 끝나도 계속 떠 있어야 하므로 `run_command`의 `IsDaemon: true`로 실행합니다.
 2. **린터 설정 보호 (`Config Protection`)**: [.oxlintrc.json](.oxlintrc.json) 규칙을 임의로 완화·삭제하지 말고 실제 소스 코드를 수정합니다.
 3. **디자인 계약 준수**: [.agent/rules/web/design-quality.md](.agent/rules/web/design-quality.md), [src/contracts/carbonDesignContract.ts](src/contracts/carbonDesignContract.ts), [src/styles/atelierTokens.css](src/styles/atelierTokens.css)의 무채색 미니멀·8pt 그리드·`tabular-nums` 원칙을 준수합니다.
 4. **네이티브 플러그인 우선**: GitHub 작업은 내장 `gh` CLI(`github` 스킬)를 우선 사용합니다.
-5. **Stitch-First UI 디자인 (필수 법칙)**: 모든 UI 디자인은 Google Stitch로 시안(기본 2종, 비파괴, [.stitch/DESIGN.md](.stitch/DESIGN.md) 연동)을 먼저 만들고 사용자 선택 후 구현하며, API 키는 절대 노출·커밋하지 않습니다. 상세: [.agent/rules/web/stitch-first-ui.md](.agent/rules/web/stitch-first-ui.md)
-6. **Humanizer UI 카피 사전 교정 (필수 법칙)**: 모든 UI 수정은 업로드·공유 전 반드시 `/humanizer`([.agent/skills/humanizer/SKILL.md](.agent/skills/humanizer/SKILL.md))로 교정하고 한영 쌍 동기화·대표님 카피 보호·`npm run verify:quick` 통과를 확인합니다. 상세: [.agent/rules/web/humanizer-ui-gate.md](.agent/rules/web/humanizer-ui-gate.md)
-7. **운영 시크릿 체크리스트 누적 (필수 법칙)**: 신규 운영 시크릿·환경변수 추가 시 [docs/PRODUCTION_SECRETS_CHECKLIST.json](docs/PRODUCTION_SECRETS_CHECKLIST.json)에 `status: "pending"`으로 등록하고 `npm run secrets:sync`로 `.md`를 갱신합니다(실제 키 값 기록 금지).
-8. **유저 프로세스 맵 자동 갱신 & QC 교차 검증 (필수 법칙)**: 신규 화면·라우트·API·권한·이벤트 감지(`npm run upm:drift`) 시 `process-map-curator`([.agent/agents/process-map-curator.md](.agent/agents/process-map-curator.md))가 [src/contracts/userProcessMap.ts](src/contracts/userProcessMap.ts) 갱신·`npm run upm:sync`·`UPM-ID` 임플란트를 수행하고 `pr-test-analyzer`([.agent/agents/pr-test-analyzer.md](.agent/agents/pr-test-analyzer.md))가 교차 감사(`UPM QC VERDICT: PASS`)합니다. 상세: [.agent/rules/common/user-process-map-gate.md](.agent/rules/common/user-process-map-gate.md)
+5. **Stitch-First UI 디자인**: 모든 UI 디자인은 Google Stitch로 시안(기본 2종, 비파괴, [.stitch/DESIGN.md](.stitch/DESIGN.md) 연동)을 먼저 만들고 사용자 선택 후 구현하며, API 키는 절대 노출·커밋하지 않습니다. 상세: [.agent/rules/web/stitch-first-ui.md](.agent/rules/web/stitch-first-ui.md)
+6. **Humanizer UI 카피 사전 교정**: 모든 UI 수정은 업로드·공유 전에 `/humanizer`([.agent/skills/humanizer/SKILL.md](.agent/skills/humanizer/SKILL.md))로 교정하고 한영 쌍 동기화·대표님 카피 보호·`npm run verify:quick` 통과를 확인합니다. 상세: [.agent/rules/web/humanizer-ui-gate.md](.agent/rules/web/humanizer-ui-gate.md)
+7. **운영 시크릿 체크리스트 누적**: 신규 운영 시크릿·환경변수 추가 시 [docs/PRODUCTION_SECRETS_CHECKLIST.json](docs/PRODUCTION_SECRETS_CHECKLIST.json)에 `status: "pending"`으로 등록하고 `npm run secrets:sync`로 `.md`를 갱신합니다(실제 키 값 기록 금지).
+8. **유저 프로세스 맵 자동 갱신 & QC 교차 검증**: 신규 화면·라우트·API·권한·이벤트 감지(`npm run upm:drift`) 시 `process-map-curator`([.agent/agents/process-map-curator.md](.agent/agents/process-map-curator.md))가 [src/contracts/userProcessMap.ts](src/contracts/userProcessMap.ts) 갱신·`npm run upm:sync`·`UPM-ID` 임플란트를 수행하고 `pr-test-analyzer`([.agent/agents/pr-test-analyzer.md](.agent/agents/pr-test-analyzer.md))가 교차 감사(`UPM QC VERDICT: PASS`)합니다. 상세: [.agent/rules/common/user-process-map-gate.md](.agent/rules/common/user-process-map-gate.md)
 9. **인덱싱 데드락 및 컨텍스트 초과 방지**: 루트에 `.agents -> .agent` 심볼릭 링크 생성을 금지하며(`context deadline exceeded` 방지), 다중 Wave 작업 후에는 고정 대화를 무한 재사용하지 말고 `+ New Conversation`으로 분리합니다.
-10. **실시간 사옥 텔레메트리 의무 발신 (`MINUTES-2026-002` 상시 규약)**: 디자인(`generate_image` · Stitch MCP), 코드 수정, 테스트, 감사 등 모든 실무 착수 시 **첫 번째 도구 호출과 병행하여** 반드시 `node scripts/agent-pulse.mjs --status START --actors <담당자> ...`를 발송하고, 작업 완료 시 `--status COMPLETE`를 발송해 `ainvtry.com/dev`에서 담당 직원이 즉시 움직이는 모습이 보이도록 합니다(토큰 출력·커밋 금지).
+10. **실시간 사옥 텔레메트리 (`MINUTES-2026-002`)**: 디자인·코드 수정·테스트·감사 같은 실무의 시작과 완료가 `ainvtry.com/dev`에서 담당 직원의 움직임으로 보이게 합니다. `node scripts/agent-pulse.mjs --status START|COMPLETE --actors <담당자> ...`로 발송하며, 토큰은 출력·커밋하지 않습니다. 토큰이 없으면 `NO_TOKEN_OR_SESSION`으로 건너뛰어도 됩니다.
 
 ### 0-4. 컨텍스트 초과(`HTTP 400`) 방지를 위한 하위 원문 온디맨드 참조 인덱스
 `<user_rules>` 절단 방지를 위해 상세 원문은 `.agent/` 하위에 분리되어 있으니 필요 시 온디맨드 열람하세요.
