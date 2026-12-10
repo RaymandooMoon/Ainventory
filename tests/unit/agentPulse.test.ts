@@ -15,7 +15,11 @@ const ENV_KEYS = [
   'DEV_HQ_CHAIRMAN_TOKEN',
   'OFFICE_PLATFORM_API_KEY',
   'OFFICE_PLATFORM_HMAC_SECRET',
+  'OFFICE_PLATFORM_BASE_URL',
+  'OFFICE_PLATFORM_TENANT_ID',
+  'DEV_HQ_TELEMETRY_URL',
 ] as const;
+const FAKE_OFFICE_CREDENTIAL = ['fake', 'office', 'credential'].join('-');
 let saved: Record<string, string | undefined> = {};
 
 beforeEach(() => {
@@ -52,7 +56,7 @@ test('[UPM-OPS-06] agent-pulse reports why the office-platform sync was skipped 
 });
 
 test('[UPM-OPS-06] agent-pulse signs the office-platform body with HMAC-SHA256 when the secret is configured', async () => {
-  process.env.OFFICE_PLATFORM_API_KEY = 'office-api-key-for-tests';
+  process.env.OFFICE_PLATFORM_API_KEY = FAKE_OFFICE_CREDENTIAL;
   process.env.OFFICE_PLATFORM_HMAC_SECRET = 'office-hmac-secret-for-tests';
   const { calls, fetchImpl } = recorder(() => 202);
   const res = await emitAgentPulse({ sessionId: 's2', actorIds: ['cto'], fetchImpl });
@@ -65,19 +69,24 @@ test('[UPM-OPS-06] agent-pulse signs the office-platform body with HMAC-SHA256 w
 });
 
 test('[UPM-OPS-06] agent-pulse surfaces the HTTP status of a rejected office-platform sync without leaking secrets', async () => {
-  process.env.OFFICE_PLATFORM_API_KEY = 'office-api-key-for-tests';
+  process.env.OFFICE_PLATFORM_API_KEY = FAKE_OFFICE_CREDENTIAL;
   const { fetchImpl } = recorder((url) => (url.includes('/adapters/agent-tool') ? 401 : 200));
   const res = await emitAgentPulse({ sessionId: 's3', actorIds: ['cto'], fetchImpl });
   assert.deepEqual(res.officePlatform, { ok: false, status: 401, reason: 'HTTP_401' });
-  assert.ok(!JSON.stringify(res).includes('office-api-key-for-tests'));
+  assert.ok(!JSON.stringify(res).includes(FAKE_OFFICE_CREDENTIAL));
 });
 
-test('[UPM-OPS-06] agent-pulse reports a network timeout on the office-platform sync', async () => {
-  process.env.OFFICE_PLATFORM_API_KEY = 'office-api-key-for-tests';
-  const fetchImpl = async () => {
-    throw new Error('aborted');
+test('[UPM-OPS-06] agent-pulse tells a network error apart from an office-platform timeout', async () => {
+  process.env.OFFICE_PLATFORM_API_KEY = FAKE_OFFICE_CREDENTIAL;
+  const refused = async () => {
+    throw new Error('ECONNREFUSED');
   };
-  const res = await emitAgentPulse({ sessionId: 's4', actorIds: ['cto'], fetchImpl });
+  const res = await emitAgentPulse({ sessionId: 's4', actorIds: ['cto'], fetchImpl: refused });
   assert.equal(res.ok, false);
-  assert.deepEqual(res.officePlatform, { ok: false, status: 0, reason: 'NETWORK_TIMEOUT' });
+  assert.deepEqual(res.officePlatform, { ok: false, status: 0, reason: 'NETWORK_ERROR' });
+
+  const hang = (_url: string, init: { signal: AbortSignal }) =>
+    new Promise((_resolve, reject) => init.signal.addEventListener('abort', () => reject(new Error('aborted'))));
+  const timedOut = await emitAgentPulse({ sessionId: 's5', actorIds: ['cto'], fetchImpl: hang, officeTimeoutMs: 20 });
+  assert.deepEqual(timedOut.officePlatform, { ok: false, status: 0, reason: 'NETWORK_TIMEOUT' });
 });

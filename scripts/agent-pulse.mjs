@@ -126,7 +126,8 @@ export async function emitAgentPulse({
       return { ok: false, status: 0, reason: 'NO_OFFICE_PLATFORM_CREDENTIAL' };
     }
     const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), officeTimeoutMs);
+    const safeTimeoutMs = Number.isFinite(officeTimeoutMs) && officeTimeoutMs > 0 ? officeTimeoutMs : 4000;
+    const timer = setTimeout(() => controller.abort(), safeTimeoutMs);
     try {
       const url = `${officePlatformBaseUrl.replace(/\/+$/, '')}/tenants/${encodeURIComponent(tenantId)}/adapters/agent-tool`;
       const body = JSON.stringify({
@@ -155,7 +156,7 @@ export async function emitAgentPulse({
       const ok = Boolean(res?.ok);
       return { ok, status, reason: ok ? '' : `HTTP_${status}` };
     } catch {
-      return { ok: false, status: 0, reason: 'NETWORK_TIMEOUT' };
+      return { ok: false, status: 0, reason: controller.signal.aborted ? 'NETWORK_TIMEOUT' : 'NETWORK_ERROR' };
     } finally {
       clearTimeout(timer);
     }

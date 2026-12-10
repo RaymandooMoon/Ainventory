@@ -87,8 +87,8 @@ export function computeIdealOverviewZoom(
     return 1.0;
   }
   const baseScale = computeBaseStageScale(safeVpW, safeVpH, stageW, stageH);
-  const baseDrawW = Math.max(1, stageW * baseScale);
-  const baseDrawH = Math.max(1, stageH * baseScale);
+  const baseDrawW = Math.max(1, safeDim(stageW) * baseScale);
+  const baseDrawH = Math.max(1, safeDim(stageH) * baseScale);
 
   // Isometric suite architecture occupies ~63% of stage width and ~84% of stage height
   const zoomByRoomWidth = (safeVpW * 0.96) / (baseDrawW * 0.63);
@@ -176,8 +176,8 @@ export function computeResponsiveStageRect(
   const safeZoom = clampStageZoom(cam.zoom);
   const baseScale = computeBaseStageScale(safeVpW, safeVpH, stageW, stageH);
   const scale = baseScale * safeZoom;
-  const drawW = stageW * scale;
-  const drawH = stageH * scale;
+  const drawW = safeDim(stageW) * scale;
+  const drawH = safeDim(stageH) * scale;
   const clamped = clampStageCamera(cam, safeVpW, safeVpH, stageW, stageH);
 
   const pxShift = parallaxOffset ? parallaxOffset.x : 0;

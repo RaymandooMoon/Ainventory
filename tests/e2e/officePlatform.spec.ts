@@ -27,6 +27,12 @@ const pinchCanvas = async (page: Page, fromHalf: number, toHalf: number): Promis
   );
 };
 
+/** On compact viewports (<1080px) the studio side panes live behind bottom tabs; open the one a step needs. */
+const showStudioPane = async (page: Page, pane: 'canvas' | 'layers' | 'inspector'): Promise<void> => {
+  const tab = page.getByTestId(`studio-mobile-tab-${pane}`);
+  if (await tab.isVisible()) await tab.click();
+};
+
 const expectNoHorizontalOverflow = async (page: Page): Promise<void> => {
   const { scrollWidth, innerWidth } = await page.evaluate(() => ({
     scrollWidth: document.documentElement.scrollWidth,
@@ -134,12 +140,14 @@ test.describe('[UPM-OPS-06] Spatial AI HQ Platform & Office Studio E2E', () => {
     await page.goto('/office-studio/', { waitUntil: 'networkidle' });
 
     await expect(page.getByTestId('studio-export-json')).toBeVisible();
+    await showStudioPane(page, 'inspector');
     await page.getByTestId('studio-load-acme-pack').click();
     await expect(page.getByTestId('studio-brand-input')).toHaveValue('ACME AI');
     await expect(page.getByTestId('studio-wall-logo-input')).toHaveValue('ACME AI');
 
     await page.getByTestId('studio-wall-logo-input').fill('ORBITAL AI');
     await expect(page.getByTestId('studio-wall-logo-input')).toHaveValue('ORBITAL AI');
+    await showStudioPane(page, 'layers');
     await page.getByTestId('studio-room-boardroom-suite').click();
     await page.getByTestId('studio-layer-astar-test').click();
     await expect(page.getByTestId('studio-preview-runner')).toBeVisible();
@@ -223,6 +231,7 @@ test.describe('[UPM-OPS-06] Spatial AI HQ Platform & Office Studio E2E', () => {
     page,
   }) => {
     await page.goto('/office-studio/', { waitUntil: 'networkidle' });
+    await showStudioPane(page, 'inspector');
     await page.getByTestId('studio-load-acme-pack').click();
     await expect(page.getByTestId('studio-brand-input')).toHaveValue('ACME AI');
 
