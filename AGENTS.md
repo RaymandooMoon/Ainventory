@@ -84,8 +84,8 @@ npm run hooks:install
 3. **Security-First** — Never hardcode secrets; validate all boundary inputs; parameterize SQL; sanitize HTML; verify auth/RBAC and rate limits. Detailed rules: [.agent/rules/common/security.md](.agent/rules/common/security.md).
 4. **Immutability & Cohesive Files** — Always return new copies rather than mutating objects in place; keep functions `<50` lines and files `<800` lines; handle all errors explicitly without silent swallowing. Detailed rules: [.agent/rules/common/coding-style.md](.agent/rules/common/coding-style.md).
 5. **Skill Routing by File Scope**:
-   - `*.tsx`, `*.jsx`, `src/components/**` → `react-patterns`, `react-performance`, `react-testing`, `react-components`, `humanizer`
+   - `*.tsx`, `*.jsx`, `src/components/**` → `react-patterns`, `react-performance`, `react-testing`, `react-components`, `humanizer`, `apple-design` *(리뷰 전용)*
    - `*.ts`, `src/services/**`, `src/utils/**`, `server/**` → `typescript-patterns`, `backend-patterns`, `vite-patterns`, `error-handling`
    - `src/utils/i18n.ts`, `src/data/content.ts`, `src/site/**`, `docs/ir-deck/**` → `humanizer`, `i18n-sync`
-   - `.stitch/**`, `site/**`, UI design flows → `generate-design`, `manage-design-system`, `design-md`, `extract-design-md`, `extract-static-html`, `code-to-design`, `upload-to-stitch`, `enhance-prompt`, `stitch-loop`, `humanizer`
+   - `.stitch/**`, `site/**`, UI design flows → `generate-design`, `manage-design-system`, `design-md`, `extract-design-md`, `extract-static-html`, `code-to-design`, `upload-to-stitch`, `enhance-prompt`, `stitch-loop`, `humanizer`, `apple-design` *(Stitch 시안 리뷰 전용 — 생성 금지)*
    - `tests/e2e/**`, `playwright.config.ts` → `e2e-testing`, `browser-qa`
