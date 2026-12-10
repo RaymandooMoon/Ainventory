@@ -1,0 +1,74 @@
+/**
+ * Daily usage/cost rows (hq_usage_daily). Sources: `self_report` (MCP
+ * office_report_usage for tools without a usage API), `openai`, `anthropic`.
+ * Values are bounded so one bad report cannot poison a dashboard.
+ */
+import { ensureHqSchema } from './hqSchema.js';
+import { HqError } from './hqWorkspaceService.js';
+
+export const HQ_USAGE_SOURCES = Object.freeze(['self_report', 'openai', 'anthropic']);
+const MAX_TOKENS_PER_REPORT = 50_000_000;
+const MAX_COST_PER_REPORT = 10_000;
+const DAY_RE = /^\d{4}-\d{2}-\d{2}$/;
+
+function boundedInt(value, max) {
+  const n = Number(value ?? 0);
+  if (!Number.isFinite(n) || n < 0 || n > max) throw new HqError('HQ_USAGE_OUT_OF_RANGE', 400);
+  return Math.floor(n);
+}
+
+export function normalizeUsageReport(input, now = new Date()) {
+  const day = input?.day ? String(input.day) : now.toISOString().slice(0, 10);
+  if (!DAY_RE.test(day) || Number.isNaN(Date.parse(`${day}T00:00:00Z`))) throw new HqError('HQ_USAGE_DAY_INVALID', 400);
+  const ageDays = (now.getTime() - Date.parse(`${day}T00:00:00Z`)) / 86_400_000;
+  if (ageDays > 31 || ageDays < -1) throw new HqError('HQ_USAGE_DAY_INVALID', 400);
+  const cost = Number(input?.costUsd ?? 0);
+  if (!Number.isFinite(cost) || cost < 0 || cost > MAX_COST_PER_REPORT) throw new HqError('HQ_USAGE_OUT_OF_RANGE', 400);
+  return {
+    day,
+    tokensIn: boundedInt(input?.tokensIn, MAX_TOKENS_PER_REPORT),
+    tokensOut: boundedInt(input?.tokensOut, MAX_TOKENS_PER_REPORT),
+    costUsd: Math.round(cost * 1e6) / 1e6,
+    errors: boundedInt(input?.errors, 100_000),
+  };
+}
+
+/** Self reports accumulate; collector rows replace the day's value (APIs return totals). */
+export async function recordHqUsage(db, { workspaceId, agentId, source }, report, now = new Date()) {
+  if (!HQ_USAGE_SOURCES.includes(source)) throw new HqError('HQ_USAGE_SOURCE_INVALID', 400);
+  await ensureHqSchema(db);
+  const r = normalizeUsageReport(report, now);
+  const accumulate = source === 'self_report';
+  const set = accumulate
+    ? 'tokens_in = hq_usage_daily.tokens_in + excluded.tokens_in, tokens_out = hq_usage_daily.tokens_out + excluded.tokens_out, cost_usd = hq_usage_daily.cost_usd + excluded.cost_usd, errors = hq_usage_daily.errors + excluded.errors'
+    : 'tokens_in = excluded.tokens_in, tokens_out = excluded.tokens_out, cost_usd = excluded.cost_usd, errors = excluded.errors';
+  await db
+    .prepare(
+      `INSERT INTO hq_usage_daily (workspace_id, agent_id, day, source, tokens_in, tokens_out, cost_usd, errors, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+       ON CONFLICT (workspace_id, agent_id, day, source) DO UPDATE SET ${set}, updated_at = excluded.updated_at`
+    )
+    .run(workspaceId, agentId, r.day, source, r.tokensIn, r.tokensOut, r.costUsd, r.errors, now.toISOString());
+  return r;
+}
+
+export async function listHqUsage(db, workspaceId, days = 7, now = new Date()) {
+  await ensureHqSchema(db);
+  const safeDays = Math.min(90, Math.max(1, Math.floor(Number(days) || 7)));
+  const since = new Date(now.getTime() - (safeDays - 1) * 86_400_000).toISOString().slice(0, 10);
+  const rows = await db
+    .prepare(
+      `SELECT agent_id, day, source, tokens_in, tokens_out, cost_usd, errors FROM hq_usage_daily
+       WHERE workspace_id = ? AND day >= ? ORDER BY day ASC, agent_id ASC, source ASC`
+    )
+    .all(workspaceId, since);
+  return rows.map((r) => ({
+    agentId: String(r.agent_id),
+    day: String(r.day),
+    source: String(r.source),
+    tokensIn: Number(r.tokens_in),
+    tokensOut: Number(r.tokens_out),
+    costUsd: Number(r.cost_usd),
+    errors: Number(r.errors),
+  }));
+}

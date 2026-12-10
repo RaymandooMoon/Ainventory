@@ -15,6 +15,8 @@ const WORKSPACE_CHILD_TABLES = Object.freeze([
   'hq_usage_daily',
   'hq_audit_log',
   'hq_members',
+  'hq_agent_tokens',
+  'hq_approvals',
 ]);
 
 async function ownedWorkspaceIds(db, userId) {

@@ -1,0 +1,110 @@
+import { useEffect, useMemo, useState } from 'react';
+import { HQ_COPY, HQ_TOOL_COPY, resolveHqLang } from '../hqCopy.ts';
+import type { HqLang } from '../hqCopy.ts';
+import { buildConnectSnippets } from './connectSnippets.ts';
+import type { ConnectSnippet } from './connectSnippets.ts';
+import { issueAgentToken, loadConnectState } from './hqConnectApi.ts';
+import type { HqAgentSummary, HqLoadState } from './hqConnectApi.ts';
+import './connect.css';
+
+interface IssuedKey {
+  token: string;
+  mcpPath: string;
+  serverName: string;
+}
+
+function ToolRow({ snippet, lang, copied, onCopy }: { snippet: ConnectSnippet; lang: HqLang; copied: boolean; onCopy: (s: ConnectSnippet) => void }) {
+  const copy = HQ_TOOL_COPY[lang][snippet.tool];
+  const label = copied ? HQ_COPY[lang].copied : copy.button;
+  return (
+    <li className="hq-connect-row" data-hq-connect-tool={snippet.tool}>
+      <div className="hq-connect-logo" aria-hidden="true">{copy.name.split(' ').map((w) => w[0]).join('').slice(0, 2)}</div>
+      <div className="hq-connect-text">
+        <div className="hq-connect-name">{copy.name}</div>
+        <div className="hq-connect-how">{copy.how}</div>
+        {snippet.action === 'copy' && snippet.preview.includes(' ') ? <code className="hq-connect-code">{snippet.preview}</code> : null}
+      </div>
+      {snippet.action === 'open' ? (
+        <a className="hq-connect-btn" href={snippet.value}>{label}</a>
+      ) : (
+        <button type="button" className="hq-connect-btn" disabled={snippet.action === 'unavailable'} onClick={() => onCopy(snippet)}>
+          {label}
+        </button>
+      )}
+    </li>
+  );
+}
+
+function AgentCard({ agent, lang }: { agent: HqAgentSummary; lang: HqLang }) {
+  return (
+    <div className="hq-connect-agent" data-testid="hq-connect-agent">
+      <div className="hq-connect-avatar" aria-hidden="true">{agent.displayName.slice(0, 1)}</div>
+      <div>
+        <strong>{agent.displayName}</strong>
+        <small>{HQ_COPY[lang].newHire}</small>
+      </div>
+      <span className="hq-connect-pill">{HQ_COPY[lang].waiting}</span>
+    </div>
+  );
+}
+
+export function ConnectPage({ initialLang }: { initialLang?: HqLang }) {
+  const lang = initialLang ?? resolveHqLang(typeof navigator === 'undefined' ? 'en' : navigator.language);
+  const t = HQ_COPY[lang];
+  const [state, setState] = useState<HqLoadState | null>(null);
+  const [key, setKey] = useState<IssuedKey | null>(null);
+  const [copiedTool, setCopiedTool] = useState<string | null>(null);
+
+  useEffect(() => {
+    let alive = true;
+    loadConnectState().then((next) => alive && setState(next));
+    return () => {
+      alive = false;
+    };
+  }, []);
+
+  const agent = state?.kind === 'ready' ? state.agents[0] : undefined;
+  const snippets = useMemo(
+    () => (key ? buildConnectSnippets({ origin: window.location.origin, mcpPath: key.mcpPath, serverName: key.serverName, token: key.token }) : []),
+    [key]
+  );
+
+  const requestKey = async () => {
+    if (state?.kind !== 'ready' || !agent) return;
+    try {
+      setKey(await issueAgentToken(state.workspaceId, agent.id));
+    } catch {
+      setState({ kind: 'error' });
+    }
+  };
+  const copySnippet = async (snippet: ConnectSnippet) => {
+    await navigator.clipboard?.writeText(snippet.value);
+    setCopiedTool(snippet.tool);
+  };
+
+  const message = !state ? null : state.kind === 'closed' ? t.closed : state.kind === 'signed-out' ? t.signIn : state.kind === 'error' ? t.loadFailed : !agent ? t.noAgents : null;
+
+  return (
+    <main className="hq-connect" data-testid="hq-connect-page" lang={lang}>
+      <p className="hq-connect-eyebrow">{t.eyebrow}</p>
+      <h1>{t.title}</h1>
+      <p className="hq-connect-lede">{t.lede}</p>
+      {message ? <p className="hq-connect-message" role="status">{message}</p> : null}
+      {agent ? <AgentCard agent={agent} lang={lang} /> : null}
+      {agent && !key ? (
+        <button type="button" className="hq-connect-btn" data-testid="hq-connect-get-key" onClick={requestKey}>{t.getKey}</button>
+      ) : null}
+      {key ? (
+        <>
+          <ul className="hq-connect-list">
+            {snippets.map((s) => (
+              <ToolRow key={s.tool} snippet={s} lang={lang} copied={copiedTool === s.tool} onCopy={copySnippet} />
+            ))}
+          </ul>
+          <p className="hq-connect-note">{t.keyNote}</p>
+          <button type="button" className="hq-connect-btn is-ghost" onClick={requestKey}>{t.makeKey}</button>
+        </>
+      ) : null}
+    </main>
+  );
+}

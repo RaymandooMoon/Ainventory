@@ -15,6 +15,8 @@ export const HQ_TABLES = Object.freeze([
   'hq_entitlements',
   'hq_usage_daily',
   'hq_audit_log',
+  'hq_agent_tokens',
+  'hq_approvals',
 ]);
 
 const HQ_SCHEMA_SQL = `
@@ -59,6 +61,8 @@ const HQ_SCHEMA_SQL = `
     appearance_json TEXT,
     appearance_reason TEXT,
     appearance_locked INTEGER NOT NULL DEFAULT 0,
+    appearance_proposal_json TEXT,
+    appearance_proposal_reason TEXT,
     oauth_client_id TEXT,
     created_at TEXT NOT NULL
   );
@@ -91,7 +95,7 @@ const HQ_SCHEMA_SQL = `
     cost_usd REAL NOT NULL DEFAULT 0,
     errors INTEGER NOT NULL DEFAULT 0,
     updated_at TEXT NOT NULL,
-    PRIMARY KEY (agent_id, day, source)
+    PRIMARY KEY (workspace_id, agent_id, day, source)
   );
   CREATE TABLE IF NOT EXISTS hq_audit_log (
     id TEXT PRIMARY KEY,
@@ -101,6 +105,27 @@ const HQ_SCHEMA_SQL = `
     meta_json TEXT NOT NULL,
     at TEXT NOT NULL
   );
+  CREATE TABLE IF NOT EXISTS hq_agent_tokens (
+    token_hash TEXT PRIMARY KEY,
+    agent_id TEXT NOT NULL,
+    workspace_id TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    last_used_at TEXT
+  );
+  CREATE TABLE IF NOT EXISTS hq_approvals (
+    id TEXT PRIMARY KEY,
+    workspace_id TEXT NOT NULL,
+    agent_id TEXT NOT NULL,
+    title TEXT NOT NULL,
+    detail TEXT,
+    status TEXT NOT NULL,
+    decided_by TEXT,
+    decision_note TEXT,
+    created_at TEXT NOT NULL,
+    decided_at TEXT
+  );
+  CREATE INDEX IF NOT EXISTS hq_approvals_workspace_idx ON hq_approvals (workspace_id, status);
+  CREATE INDEX IF NOT EXISTS hq_agent_tokens_agent_idx ON hq_agent_tokens (agent_id);
   CREATE INDEX IF NOT EXISTS hq_members_user_idx ON hq_members (user_id);
   CREATE INDEX IF NOT EXISTS hq_agents_workspace_idx ON hq_agents (workspace_id);
   CREATE INDEX IF NOT EXISTS hq_audit_workspace_idx ON hq_audit_log (workspace_id, at);

@@ -11,29 +11,25 @@ import { registerHqAuthRoutes } from './hqAuthRoutes.js';
 import {
   asyncRoute,
   cookieOptions,
-  hasWorkspaceRole,
   hqErrorHandler,
+  loadWorkspace,
   rateLimitHqWrites,
   requireCsrfHeader,
   requireHqUser,
 } from './hqHttp.js';
-import { HqError } from './hqWorkspaceService.js';
+import { registerHqConnectRoutes } from './hqConnectRoutes.js';
+import { createHqMcpHandler } from './hqMcp.js';
 import {
   createAgent,
   createWorkspace,
   getEntitlements,
-  getWorkspaceForMember,
   listAgents,
   listWorkspacesForUser,
 } from './hqWorkspaceService.js';
 
 function registerWorkspaceRoutes(router, { db }) {
-  const member = async (req) => getWorkspaceForMember(db, req.hqUser.id, req.params.workspaceId);
-  const manager = async (req) => {
-    const workspace = await member(req);
-    if (!hasWorkspaceRole(workspace, ['owner', 'admin'])) throw new HqError('HQ_ROLE_REQUIRED', 403);
-    return workspace;
-  };
+  const member = (req) => loadWorkspace(db, req);
+  const manager = (req) => loadWorkspace(db, req, { manage: true });
 
   router.get('/me', asyncRoute(async (req, res) => {
     res.json({ ok: true, user: req.hqUser, workspaces: await listWorkspacesForUser(db, req.hqUser.id) });
@@ -90,10 +86,12 @@ export function createHqRouter({ db, env = process.env, fetchImpl, verifyIdToken
   router.use(requireCsrfHeader);
   router.get('/health', (req, res) => res.json({ ok: true, enabled: true }));
   registerHqAuthRoutes(router, { db, env, fetchImpl, verifyIdToken });
+  router.post('/mcp', createHqMcpHandler(db));
   router.use(requireHqUser(db, env));
   router.use(rateLimitHqWrites(db));
   registerWorkspaceRoutes(router, { db });
   registerAccountRoutes(router, { db, env });
+  registerHqConnectRoutes(router, { db, env });
   if (typeof extend === 'function') extend(router, { db, env });
   router.use((req, res) => res.status(404).json({ ok: false, error: 'HQ_NOT_FOUND' }));
   router.use(hqErrorHandler);

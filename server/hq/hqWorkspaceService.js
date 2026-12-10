@@ -62,6 +62,9 @@ function toAgent(row) {
     toolKind: String(row.tool_kind),
     appearance: row.appearance_json ? JSON.parse(String(row.appearance_json)) : null,
     appearanceReason: row.appearance_reason ? String(row.appearance_reason) : null,
+    appearanceProposal: row.appearance_proposal_json
+      ? { appearance: JSON.parse(String(row.appearance_proposal_json)), reason: String(row.appearance_proposal_reason || '') }
+      : null,
     createdAt: String(row.created_at),
   };
 }
@@ -172,7 +175,7 @@ export async function setAgentAppearance(db, workspaceId, agentId, { appearance,
         .run(next.appearanceRechooseRemaining, new Date().toISOString(), workspaceId);
     }
     await tx
-      .prepare('UPDATE hq_agents SET appearance_json = ?, appearance_reason = ? WHERE id = ?')
+      .prepare('UPDATE hq_agents SET appearance_json = ?, appearance_reason = ?, appearance_proposal_json = NULL, appearance_proposal_reason = NULL WHERE id = ?')
       .run(JSON.stringify(appearance), cleanName(reason, '', 280) || null, row.id);
     const updated = await getAgentRow(tx, workspaceId, agentId);
     return { agent: toAgent(updated), verdict };

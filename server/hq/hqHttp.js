@@ -5,7 +5,7 @@
 import { HQ_CSRF_HEADER, hqSessionCookieName, isProductionRuntime } from './hqConfig.js';
 import { consumeDistributedRateLimit } from '../rateLimitStore.js';
 import { resolveHqSession } from './hqUserStore.js';
-import { HqError } from './hqWorkspaceService.js';
+import { HqError, getWorkspaceForMember } from './hqWorkspaceService.js';
 
 export function readCookie(req, name) {
   const header = String(req.headers?.cookie || '');
@@ -36,6 +36,8 @@ export function cookieOptions(env, maxAgeMs) {
 /** State-changing requests must carry a custom header, which a cross-site form cannot send. */
 export function requireCsrfHeader(req, res, next) {
   if (req.method === 'GET' || req.method === 'HEAD' || req.method === 'OPTIONS') return next();
+  // MCP uses a bearer token, never the session cookie, so a cross-site form cannot ride it.
+  if (req.path === '/mcp') return next();
   if (String(req.headers[HQ_CSRF_HEADER] || '') !== '1') {
     return res.status(403).json({ ok: false, error: 'HQ_CSRF_HEADER_REQUIRED' });
   }
@@ -71,6 +73,13 @@ export function rateLimitHqWrites(db) {
 /** Members carry a role; only owners and admins may change a workspace. */
 export function hasWorkspaceRole(workspace, roles) {
   return roles.includes(String(workspace?.role || ''));
+}
+
+/** Loads the route's workspace for the signed-in member; `manage` requires owner/admin. */
+export async function loadWorkspace(db, req, { manage = false } = {}) {
+  const workspace = await getWorkspaceForMember(db, req.hqUser.id, req.params.workspaceId);
+  if (manage && !hasWorkspaceRole(workspace, ['owner', 'admin'])) throw new HqError('HQ_ROLE_REQUIRED', 403);
+  return workspace;
 }
 
 export function asyncRoute(handler) {

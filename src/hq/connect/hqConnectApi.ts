@@ -1,0 +1,46 @@
+/** Thin fetch wrappers for /connect. Cookies carry the session; writes send the CSRF header. */
+import { HQ_CLIENT_BRAND } from '../hqBrand.ts';
+
+export interface HqAgentSummary {
+  id: string;
+  displayName: string;
+  toolKind: string;
+  appearance: Record<string, string> | null;
+}
+
+export type HqLoadState =
+  | { kind: 'closed' }
+  | { kind: 'signed-out' }
+  | { kind: 'error' }
+  | { kind: 'ready'; workspaceId: string; agents: HqAgentSummary[] };
+
+const api = (path: string) => `${HQ_CLIENT_BRAND.apiBase}${path}`;
+
+export async function loadConnectState(fetchImpl: typeof fetch = fetch): Promise<HqLoadState> {
+  try {
+    const me = await fetchImpl(api('/me'), { credentials: 'same-origin' });
+    if (me.status === 404) return { kind: 'closed' };
+    if (me.status === 401) return { kind: 'signed-out' };
+    if (!me.ok) return { kind: 'error' };
+    const meJson = (await me.json()) as { workspaces: Array<{ id: string }> };
+    const workspaceId = meJson.workspaces[0]?.id;
+    if (!workspaceId) return { kind: 'error' };
+    const ws = await fetchImpl(api(`/workspaces/${encodeURIComponent(workspaceId)}/agents`), { credentials: 'same-origin' });
+    if (!ws.ok) return { kind: 'error' };
+    const wsJson = (await ws.json()) as { agents: HqAgentSummary[] };
+    return { kind: 'ready', workspaceId, agents: wsJson.agents };
+  } catch {
+    return { kind: 'error' };
+  }
+}
+
+export async function issueAgentToken(workspaceId: string, agentId: string, fetchImpl: typeof fetch = fetch) {
+  const res = await fetchImpl(api(`/workspaces/${encodeURIComponent(workspaceId)}/agents/${encodeURIComponent(agentId)}/token`), {
+    method: 'POST',
+    credentials: 'same-origin',
+    headers: { 'content-type': 'application/json', 'x-hq-request': '1' },
+    body: '{}',
+  });
+  if (!res.ok) throw new Error(`HQ_TOKEN_${res.status}`);
+  return (await res.json()) as { token: string; mcpPath: string; serverName: string };
+}

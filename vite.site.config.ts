@@ -92,6 +92,8 @@ function rootPublicAssetFallbackPlugin(): Plugin {
           req.url = `/dev-slice/index.html${search ? `?${search}` : ''}`;
         } else if (pathname === '/office-studio' || pathname === '/office-studio/') {
           req.url = `/office-studio/index.html${search ? `?${search}` : ''}`;
+        } else if (pathname === '/hq' || pathname === '/hq/') {
+          req.url = `/hq/index.html${search ? `?${search}` : ''}`;
         } else if (
           pathname === '/app' ||
           pathname === '/app/' ||
@@ -227,6 +229,7 @@ export default defineConfig(({ mode }) => {
           devCompare: path.resolve(rootDir, 'dev-compare/index.html'),
           devSlice: path.resolve(rootDir, 'dev-slice/index.html'),
           officeStudio: path.resolve(rootDir, 'office-studio/index.html'),
+          hq: path.resolve(rootDir, 'hq/index.html'),
         },
         output: {
           manualChunks(id: string): string | undefined {
