@@ -17,6 +17,7 @@ import {
   clampStageZoom,
   computeResponsiveStageRect,
   createDefaultStageCamera,
+  createOverviewStageCamera,
   type StageCameraState,
 } from '../dev-hq/exec-slice/stageCameraMath.ts';
 import { createDefaultInvtryOfficePack } from './defaultInvtryPack.ts';
@@ -100,6 +101,8 @@ export const OfficeStudioEditorPage: React.FC = () => {
   const dragRef = useRef<DragHandle | null>(null);
   const imgsRef = useRef<Record<string, HTMLImageElement>>({});
   const cameraRef = useRef<StageCameraState>(createDefaultStageCamera());
+  // Re-frame to the device-aware overview once the canvas has a measured size (initial load, room switch).
+  const needsOverviewFramingRef = useRef<boolean>(true);
   const activePointersRef = useRef<Map<number, { x: number; y: number }>>(new Map());
   const panActiveRef = useRef<boolean>(false);
 
@@ -297,9 +300,19 @@ export const OfficeStudioEditorPage: React.FC = () => {
   );
 
   const handleStudioZoomReset = useCallback(() => {
-    cameraRef.current = createDefaultStageCamera();
+    const canvas = canvasRef.current;
+    cameraRef.current = createOverviewStageCamera(
+      canvas?.clientWidth || 0,
+      canvas?.clientHeight || 0,
+      room.width,
+      room.height
+    );
     syncZoomReadout();
-  }, [syncZoomReadout]);
+  }, [room.height, room.width, syncZoomReadout]);
+
+  useEffect(() => {
+    needsOverviewFramingRef.current = true;
+  }, [room.id]);
 
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -343,6 +356,11 @@ export const OfficeStudioEditorPage: React.FC = () => {
           canvas.height = Math.round(vpH * dpr);
         }
         ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+        if (needsOverviewFramingRef.current && canvas.clientWidth > 0 && canvas.clientHeight > 0) {
+          needsOverviewFramingRef.current = false;
+          cameraRef.current = createOverviewStageCamera(canvas.clientWidth, canvas.clientHeight, room.width, room.height);
+          syncZoomReadout();
+        }
         ctx.fillStyle = previewTheme === 'noir' ? room.backdropHex.noir : room.backdropHex.day;
         ctx.fillRect(0, 0, vpW, vpH);
 
@@ -561,7 +579,7 @@ export const OfficeStudioEditorPage: React.FC = () => {
     };
     rafId = requestAnimationFrame(draw);
     return () => cancelAnimationFrame(rafId);
-  }, [activeHandles, astarPoints, astarRoute, computeStageRect, layer, previewCurtain, previewDoorOpen, previewOled, previewTheme, room]);
+  }, [activeHandles, astarPoints, astarRoute, computeStageRect, layer, previewCurtain, previewDoorOpen, previewOled, previewTheme, room, syncZoomReadout]);
 
   const clientToUV = (e: React.PointerEvent<HTMLCanvasElement>): UVPoint => {
     const canvas = canvasRef.current!;

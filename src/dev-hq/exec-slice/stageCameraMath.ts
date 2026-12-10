@@ -31,6 +31,15 @@ export const MAX_STAGE_ZOOM = 3.2;
 export const DEFAULT_STAGE_FOCUS_U = 0.5;
 export const DEFAULT_STAGE_FOCUS_V = 0.5;
 
+/** Coerces a viewport/stage dimension to a finite value >= 1 (NaN/Infinity/negative -> 1). */
+function safeDim(value: number): number {
+  return Number.isFinite(value) ? Math.max(1, value) : 1;
+}
+
+function safeFocus(value: number, fallback: number): number {
+  return Number.isFinite(value) ? value : fallback;
+}
+
 export function createDefaultStageCamera(): StageCameraState {
   return {
     focusU: DEFAULT_STAGE_FOCUS_U,
@@ -50,10 +59,10 @@ export function computeBaseStageScale(
   stageW: number,
   stageH: number
 ): number {
-  const safeVpW = Math.max(1, vpW);
-  const safeVpH = Math.max(1, vpH);
-  const safeStageW = Math.max(1, stageW);
-  const safeStageH = Math.max(1, stageH);
+  const safeVpW = safeDim(vpW);
+  const safeVpH = safeDim(vpH);
+  const safeStageW = safeDim(stageW);
+  const safeStageH = safeDim(stageH);
   const isCompact = safeVpW < 768;
   const padX = isCompact ? 0.99 : 0.96;
   const padY = safeVpH < 640 ? 0.96 : 0.94;
@@ -72,8 +81,8 @@ export function computeIdealOverviewZoom(
   stageW: number,
   stageH: number
 ): number {
-  const safeVpW = Math.max(1, vpW);
-  const safeVpH = Math.max(1, vpH);
+  const safeVpW = safeDim(vpW);
+  const safeVpH = safeDim(vpH);
   if (safeVpW >= 768 || safeVpH <= safeVpW) {
     return 1.0;
   }
@@ -86,6 +95,24 @@ export function computeIdealOverviewZoom(
   const zoomByRoomHeight = (safeVpH * 0.78) / (baseDrawH * 0.84);
   const ideal = Math.min(1.56, Math.max(1.34, Math.min(zoomByRoomWidth, zoomByRoomHeight)));
   return clampStageZoom(Math.round(ideal * 100) / 100);
+}
+
+/**
+ * Builds the initial overview camera for a measured viewport. Unmeasured
+ * (zero-size) canvases fall back to the 1.0x default so first paint never jumps.
+ */
+export function createOverviewStageCamera(
+  vpW: number,
+  vpH: number,
+  stageW: number,
+  stageH: number
+): StageCameraState {
+  if (!(vpW > 0 && vpH > 0)) return createDefaultStageCamera();
+  return {
+    focusU: DEFAULT_STAGE_FOCUS_U,
+    focusV: DEFAULT_STAGE_FOCUS_V,
+    zoom: computeIdealOverviewZoom(vpW, vpH, stageW, stageH),
+  };
 }
 
 /**
@@ -131,8 +158,8 @@ export function clampStageCamera(
   const bounds = computeStageFocusBounds(vpW, vpH, stageW, stageH, zoom);
   return {
     zoom,
-    focusU: Math.max(bounds.minU, Math.min(bounds.maxU, cam.focusU)),
-    focusV: Math.max(bounds.minV, Math.min(bounds.maxV, cam.focusV)),
+    focusU: Math.max(bounds.minU, Math.min(bounds.maxU, safeFocus(cam.focusU, DEFAULT_STAGE_FOCUS_U))),
+    focusV: Math.max(bounds.minV, Math.min(bounds.maxV, safeFocus(cam.focusV, DEFAULT_STAGE_FOCUS_V))),
   };
 }
 
@@ -144,8 +171,8 @@ export function computeResponsiveStageRect(
   cam: StageCameraState,
   parallaxOffset?: { x: number; y: number }
 ): StageRect {
-  const safeVpW = Math.max(1, vpW);
-  const safeVpH = Math.max(1, vpH);
+  const safeVpW = safeDim(vpW);
+  const safeVpH = safeDim(vpH);
   const safeZoom = clampStageZoom(cam.zoom);
   const baseScale = computeBaseStageScale(safeVpW, safeVpH, stageW, stageH);
   const scale = baseScale * safeZoom;

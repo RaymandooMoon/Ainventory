@@ -1,5 +1,39 @@
 // [UPM-OPS-06] White-Label Spatial AI HQ Platform & Office Studio Delivery Editor Playwright E2E Suite
-import { expect, test } from '@playwright/test';
+import { expect, test, type Page } from '@playwright/test';
+
+const readZoomPercent = async (page: Page, prefix: 'slice' | 'studio'): Promise<number> =>
+  Number((await page.getByTestId(`${prefix}-zoom-reset`).innerText()).replace(/[^0-9.]/g, ''));
+
+/** Dispatches a two-pointer touch pinch on the first canvas, moving each finger from `fromHalf` to `toHalf` px off center. */
+const pinchCanvas = async (page: Page, fromHalf: number, toHalf: number): Promise<void> => {
+  await page.evaluate(
+    ([from, to]) => {
+      const el = document.querySelector('canvas') as HTMLCanvasElement;
+      const r = el.getBoundingClientRect();
+      const cx = r.left + r.width * 0.5;
+      const cy = r.top + r.height * 0.5;
+      const emit = (type: string, id: number, x: number, primary: boolean) =>
+        el.dispatchEvent(
+          new PointerEvent(type, { pointerId: id, pointerType: 'touch', clientX: x, clientY: cy, isPrimary: primary, bubbles: true, cancelable: true })
+        );
+      emit('pointerdown', 701, cx - from, true);
+      emit('pointerdown', 702, cx + from, false);
+      emit('pointermove', 701, cx - to, true);
+      emit('pointermove', 702, cx + to, false);
+      emit('pointerup', 702, cx + to, false);
+      emit('pointerup', 701, cx - to, true);
+    },
+    [fromHalf, toHalf]
+  );
+};
+
+const expectNoHorizontalOverflow = async (page: Page): Promise<void> => {
+  const { scrollWidth, innerWidth } = await page.evaluate(() => ({
+    scrollWidth: document.documentElement.scrollWidth,
+    innerWidth: window.innerWidth,
+  }));
+  expect(scrollWidth).toBeLessThanOrEqual(innerWidth + 1);
+};
 
 test.describe('[UPM-OPS-06] Spatial AI HQ Platform & Office Studio E2E', () => {
   test('[UPM-OPS-06] Operations mode, 6-System Integrations Hub, Live Probe, and GitHub Approval round-trip', async ({
@@ -213,4 +247,36 @@ test.describe('[UPM-OPS-06] Spatial AI HQ Platform & Office Studio E2E', () => {
     await expect(page).toHaveTitle(/ORBITAL OPS/);
     await expect(page.getByTestId('slice-room-boardroom-suite')).toContainText('2');
   });
+  for (const prefix of ['slice', 'studio'] as const) {
+    const path = prefix === 'slice' ? '/dev-slice/' : '/office-studio/';
+    test(`[UPM-OPS-06] Mobile button + two-finger pinch zoom on ${path} without layout overflow`, async ({ page }) => {
+      const errors: string[] = [];
+      page.on('pageerror', (err) => errors.push(err.message));
+      await page.goto(path, { waitUntil: 'networkidle' });
+      await expect(page.getByTestId(`${prefix}-zoom-dock`)).toBeVisible();
+      await expectNoHorizontalOverflow(page);
+
+      const box = (await page.locator('canvas').first().boundingBox())!;
+      const isPortraitPhone = box.width < 768 && box.height > box.width;
+      await expect.poll(() => readZoomPercent(page, prefix)).toBeGreaterThanOrEqual(isPortraitPhone ? 134 : 100);
+      const overview = await readZoomPercent(page, prefix);
+
+      await page.getByTestId(`${prefix}-zoom-in`).click();
+      await expect.poll(() => readZoomPercent(page, prefix)).toBeGreaterThan(overview);
+      await page.getByTestId(`${prefix}-zoom-out`).click();
+      await page.getByTestId(`${prefix}-zoom-out`).click();
+      await expect.poll(() => readZoomPercent(page, prefix)).toBeLessThan(overview);
+      await page.getByTestId(`${prefix}-zoom-reset`).click();
+      await expect.poll(() => readZoomPercent(page, prefix)).toBe(overview);
+
+      await pinchCanvas(page, 35, 105);
+      await expect.poll(() => readZoomPercent(page, prefix)).toBeGreaterThan(overview * 1.8);
+      const spread = await readZoomPercent(page, prefix);
+      await pinchCanvas(page, 110, 40);
+      await expect.poll(() => readZoomPercent(page, prefix)).toBeLessThan(spread);
+
+      await expectNoHorizontalOverflow(page);
+      expect(errors).toEqual([]);
+    });
+  }
 });
