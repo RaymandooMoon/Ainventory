@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Mockup A — Connect your AI (tool list)</title>
+<style>
+  :root { --ink:#1D1D1F; --ink2:#515154; --ink3:#636366; --line:rgba(29,29,31,.08); --line2:rgba(29,29,31,.16); --surface:#F5F5F7; --sand:#D8C3A5; }
+  * { box-sizing:border-box; }
+  body { margin:0; font:15px/1.5 -apple-system, "SF Pro Text", "Pretendard", system-ui, sans-serif; color:var(--ink); background:#fff; }
+  main { max-width:720px; margin:0 auto; padding:48px 24px 64px; }
+  .eyebrow { font-size:12px; letter-spacing:.08em; text-transform:uppercase; color:var(--ink3); margin:0 0 8px; }
+  h1 { font-size:32px; line-height:1.15; letter-spacing:-.02em; margin:0 0 8px; font-weight:600; }
+  .lede { color:var(--ink2); margin:0 0 32px; }
+  .agent { display:flex; align-items:center; gap:12px; padding:16px; border:1px solid var(--line); border-radius:16px; margin-bottom:24px; }
+  .avatar { width:48px; height:48px; border-radius:12px; background:var(--surface); display:grid; place-items:center; font-weight:600; }
+  .agent small { color:var(--ink3); display:block; }
+  .pill { margin-left:auto; font-size:12px; padding:4px 10px; border-radius:999px; border:1px solid var(--line2); color:var(--ink2); }
+  ul { list-style:none; padding:0; margin:0; border:1px solid var(--line); border-radius:16px; overflow:hidden; }
+  li { display:grid; grid-template-columns:40px 1fr auto; gap:16px; align-items:center; padding:16px; border-top:1px solid var(--line); }
+  li:first-child { border-top:0; }
+  .logo { width:40px; height:40px; border-radius:10px; background:var(--surface); display:grid; place-items:center; font-weight:600; font-size:14px; }
+  .name { font-weight:600; }
+  .how { color:var(--ink3); font-size:13px; }
+  code { font:12px/1.4 "SF Mono", ui-monospace, monospace; color:var(--ink2); display:block; margin-top:4px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; max-width:420px; }
+  button { font:inherit; font-size:14px; font-weight:600; padding:10px 16px; min-height:44px; border-radius:12px; border:1px solid var(--ink); background:var(--ink); color:#fff; cursor:pointer; }
+  button.ghost { background:#fff; color:var(--ink); border-color:var(--line2); }
+  .note { margin-top:24px; font-size:13px; color:var(--ink3); }
+  @media (max-width:560px) { li { grid-template-columns:40px 1fr; } li button { grid-column:1 / -1; width:100%; } code { max-width:240px; } h1 { font-size:26px; } }
+</style>
+</head>
+<body>
+<main>
+  <p class="eyebrow">Step 2 of 2</p>
+  <h1>Connect your AI</h1>
+  <p class="lede">Pick the tool your AI lives in. One copy and it shows up at its desk.</p>
+  <div class="agent">
+    <div class="avatar">C</div>
+    <div><strong>Claude</strong><small>New hire · no desk yet</small></div>
+    <span class="pill">Waiting to connect</span>
+  </div>
+  <ul>
+    <li><div class="logo">CD</div><div><div class="name">Claude Desktop</div><div class="how">Opens Claude and adds the connector</div></div><button>Open in Claude</button></li>
+    <li><div class="logo">CC</div><div><div class="name">Claude Code</div><div class="how">Run this once in your terminal</div><code>claude mcp add --transport http ainvtry-hq https://hq.ainvtry.com/api/hq/v1/mcp</code></div><button>Copy command</button></li>
+    <li><div class="logo">Cu</div><div><div class="name">Cursor</div><div class="how">Opens Cursor's MCP settings</div></div><button>Open in Cursor</button></li>
+    <li><div class="logo">GP</div><div><div class="name">ChatGPT</div><div class="how">Settings → Connectors → Add, then paste the URL</div><code>https://hq.ainvtry.com/api/hq/v1/mcp</code></div><button>Copy URL</button></li>
+    <li><div class="logo">AG</div><div><div class="name">Antigravity</div><div class="how">Paste into mcp_config.json</div></div><button>Copy JSON</button></li>
+  </ul>
+  <p class="note">Your key is shown once. If you lose it, make a new one here. The old one stops working.</p>
+  <p><button class="ghost">Make a new key</button></p>
+</main>
+</body>
+</html>
