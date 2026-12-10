@@ -1,0 +1,19 @@
+# Spatial AI HQ realtime worker. NOT DEPLOYED: no route or custom domain is set,
+# and no CI workflow deploys this directory. Deploying needs the chairman's go-ahead
+# (see docs/handoff/MORNING_DECISIONS.md) and `wrangler secret put HQ_DO_INTERNAL_SIGNING_KEY`.
+name = "ainvtry-hq-realtime"
+main = "src/index.js"
+compatibility_date = "2026-11-01"
+workers_dev = false
+
+[[durable_objects.bindings]]
+name = "WORKSPACE_ROOM"
+class_name = "WorkspaceRoom"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["WorkspaceRoom"]
+
+[vars]
+# Comma-separated browser origins allowed to open sockets. Empty refuses every socket (fails closed).
+HQ_REALTIME_ALLOWED_ORIGINS = "https://hq.ainvtry.com"

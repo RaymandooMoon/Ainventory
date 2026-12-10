@@ -93,9 +93,27 @@ const TOOL_HANDLERS = Object.freeze({
       : textResult({ approvals: await listDecidedApprovalsForAgent(db, agent) }),
 });
 
+/** Tool → realtime event; payloads carry ids and counts only, never free text. */
+const TOOL_EVENTS = Object.freeze({
+  office_choose_appearance: (agent) => ['appearance.proposed', { agentId: agent.agentId }],
+  office_report_usage: (agent) => ['usage.updated', { agentId: agent.agentId }],
+  office_request_approval: (agent, result) => ['approval.created', { agentId: agent.agentId, approvalId: result.structuredContent?.approval?.id }],
+});
+
+/** Publishes only after a tool succeeded; a mapping problem never fails the RPC. */
+function notifyRealtime(publish, agent, toolName, result) {
+  const toEvent = TOOL_EVENTS[toolName];
+  if (!toEvent || result?.isError) return;
+  try {
+    void publish(agent.workspaceId, ...toEvent(agent, result));
+  } catch {
+    // Realtime is best effort; the tool call already succeeded.
+  }
+}
+
 const rpcError = (id, code, message) => ({ jsonrpc: '2.0', id: id ?? null, error: { code, message } });
 
-async function dispatch(db, agent, msg) {
+async function dispatch(db, agent, msg, publish) {
   const { id, method, params } = msg || {};
   if (method === 'initialize') {
     return { jsonrpc: '2.0', id, result: { protocolVersion: HQ_MCP_PROTOCOL_VERSION, capabilities: { tools: {} }, serverInfo: { name: HQ_BRAND.mcpServerName, version: '0.1.0' } } };
@@ -106,7 +124,9 @@ async function dispatch(db, agent, msg) {
   const handler = TOOL_HANDLERS[String(params?.name || '')];
   if (!handler) return rpcError(id, -32602, 'Unknown tool');
   try {
-    return { jsonrpc: '2.0', id, result: await handler(db, agent, params?.arguments || {}) };
+    const result = await handler(db, agent, params?.arguments || {});
+    notifyRealtime(publish, agent, String(params?.name), result);
+    return { jsonrpc: '2.0', id, result };
   } catch (err) {
     if (err instanceof HqError) return { jsonrpc: '2.0', id, result: { isError: true, content: [{ type: 'text', text: err.code }] } };
     throw err;
@@ -114,7 +134,7 @@ async function dispatch(db, agent, msg) {
 }
 
 /** Express handler for POST /mcp. */
-export function createHqMcpHandler(db) {
+export function createHqMcpHandler(db, { publish = async () => false } = {}) {
   return async (req, res, next) => {
     try {
       const agent = await resolveHqAgentToken(db, readBearerToken(req));
@@ -135,7 +155,7 @@ export function createHqMcpHandler(db) {
         return res.status(400).json(rpcError(null, -32600, 'Invalid Request'));
       }
       if (msg.id === undefined) return res.status(202).end();
-      return res.json(await dispatch(db, agent, msg));
+      return res.json(await dispatch(db, agent, msg, publish));
     } catch (err) {
       return next(err);
     }

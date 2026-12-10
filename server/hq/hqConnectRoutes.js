@@ -18,7 +18,7 @@ async function findAgent(db, workspaceId, agentId) {
   return agent;
 }
 
-function registerAgentRoutes(router, { db }) {
+function registerAgentRoutes(router, { db, publish }) {
   router.post('/workspaces/:workspaceId/agents/:agentId/token', asyncRoute(async (req, res) => {
     const ws = await loadWorkspace(db, req, { manage: true });
     const agent = await findAgent(db, ws.id, req.params.agentId);
@@ -33,11 +33,12 @@ function registerAgentRoutes(router, { db }) {
     if (!agent.appearanceProposal) throw new HqError('HQ_APPEARANCE_NO_PROPOSAL', 409);
     const result = await setAgentAppearance(db, ws.id, agent.id, agent.appearanceProposal);
     await appendHqAudit(db, { workspaceId: ws.id, actor: req.hqUser.id, action: 'appearance.accept', meta: { agentId: agent.id, reason: result.verdict.reason } });
+    void publish(ws.id, 'appearance.accepted', { agentId: agent.id });
     res.json({ ok: true, agent: result.agent, verdict: result.verdict });
   }));
 }
 
-function registerApprovalRoutes(router, { db }) {
+function registerApprovalRoutes(router, { db, publish }) {
   router.get('/workspaces/:workspaceId/approvals', asyncRoute(async (req, res) => {
     const ws = await loadWorkspace(db, req);
     const status = ['pending', 'approved', 'rejected'].includes(req.query.status) ? req.query.status : undefined;
@@ -48,6 +49,7 @@ function registerApprovalRoutes(router, { db }) {
     const body = req.body || {};
     const approval = await decideHqApproval(db, ws.id, req.params.approvalId, { decision: body.decision, note: body.note, actor: req.hqUser.id });
     await appendHqAudit(db, { workspaceId: ws.id, actor: req.hqUser.id, action: `approval.${approval.status}`, meta: { approvalId: approval.id } });
+    void publish(ws.id, 'approval.decided', { approvalId: approval.id, status: approval.status });
     res.json({ ok: true, approval });
   }));
   router.get('/workspaces/:workspaceId/usage', asyncRoute(async (req, res) => {

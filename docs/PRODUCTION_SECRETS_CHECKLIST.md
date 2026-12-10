@@ -4,7 +4,7 @@
 > 새로운 운영 시크릿이 추가되어 `main`에 반영될 때마다 GitHub Actions([`pending-secrets-notify.yml`](../.github/workflows/pending-secrets-notify.yml))가 미등록 항목을 모아 대표님 이메일(`raymond@ainvtry.com`)로 자동 발송합니다.
 
 - **최종 갱신일**: `2026-12-10`
-- **미등록(대기) 항목**: **34건** (P0: 6건 · P1: 15건 · P2: 13건)
+- **미등록(대기) 항목**: **37건** (P0: 6건 · P1: 16건 · P2: 15건)
 - **체크리스트 내 완료 항목**: 5건
 - **GitHub Secrets 설정 경로**: https://github.com/RaymandooMoon/Ainventory/settings/secrets/actions
 - **GCP Secret Manager 경로**: https://console.cloud.google.com/security/secret-manager?project=ainventory-514018
@@ -66,6 +66,7 @@ gh workflow run pending-secrets-notify.yml --repo RaymandooMoon/Ainventory
 | ⬜ 미등록 | `HQ_OAUTH_STATE_SECRET` | GCP Secret Manager (Cloud Run), Cloud Run Env | 로그인 중 PKCE verifier·nonce를 담은 `hq_oauth` 쿠키의 HMAC 서명 키입니다. 비워 두면 `OAUTH_STATE_SECRET`을 씁니다. | 새 무작위 값을 생성합니다. |
 | ⬜ 미등록 | `HQ_CREDENTIAL_ENC_KEY` | GCP Secret Manager (Cloud Run), Cloud Run Env | 사용자가 등록한 OpenAI·Anthropic 관리자 키를 `hq_connector_credentials`에 암호화해 저장하는 키입니다. 옷장 앱의 `AI_CREDENTIAL_ENCRYPTION_KEY`와 분리합니다. | 새 32바이트 키를 생성합니다. |
 | ⬜ 미등록 | `HQ_DO_INTERNAL_SIGNING_KEY` | GCP Secret Manager (Cloud Run), Cloud Run Env, Cloudflare Worker Secret | Durable Object가 Cloud Run 내부 API를 부를 때, 그리고 Cloud Run이 WebSocket 티켓을 발급할 때 쓰는 HMAC 키입니다. 양쪽에 같은 값을 넣습니다. | 새 무작위 값을 생성해 `wrangler secret put`과 Secret Manager에 같이 등록합니다. |
+| ⬜ 미등록 | `HQ_REALTIME_ORIGIN` | Cloud Run Env | hq-realtime 워커의 https 주소입니다. 비어 있으면 WebSocket 티켓 발급이 503을 돌려주고 이벤트 발송을 건너뜁니다. 비밀 값은 아닙니다. | workers/hq-realtime 배포 후 붙인 커스텀 도메인 (예: 실시간 전용 서브도메인) |
 
 ---
 
@@ -86,6 +87,8 @@ iOS TestFlight 자동 업로드, 해외 Stripe 결제, AI 쿼터 커스터마이
 | ⬜ 미등록 | `HQ_ENABLED` | Cloud Run Env | `/api/hq/v1` 전체를 켜는 플래그입니다. 값이 `1`이 아니면 모든 경로가 404를 돌려주고 `hq_*` 테이블도 만들지 않습니다. 베타 공개 직전까지 설정하지 않습니다. | 시크릿이 아닌 일반 환경변수입니다. 공개 시점에 `1`로 설정합니다. |
 | ⬜ 미등록 | `HQ_PUBLIC_ORIGIN` | Cloud Run Env | OAuth 콜백 URL을 만들 때 쓰는 공개 origin입니다(예: `https://hq.ainvtry.com`). 도메인 확정 전 임시값입니다. | 시크릿이 아닌 일반 환경변수입니다. |
 | ⬜ 미등록 | `HQ_AUDIT_HASH_SALT` | GCP Secret Manager (Cloud Run), Cloud Run Env | 계정 삭제 시 감사 로그에 남기는 사용자 ID 해시의 솔트입니다. 삭제된 사용자를 역추적할 수 없게 합니다. | 새 무작위 값을 생성합니다. |
+| ⬜ 미등록 | `HQ_REALTIME_ALLOWED_ORIGINS` | Cloudflare Worker Var | WebSocket을 열 수 있는 브라우저 출처 목록입니다. wrangler.toml 기본값은 HQ 웹 주소 하나입니다. 비밀 값은 아닙니다. | 제품명·도메인이 정해지면 그 주소로 바꿉니다. |
+| ⬜ 미등록 | `OFFICE_PLATFORM_EXECUTOR_TENANTS` | Cloud Run Env | github_merge·github_workflow·cbt_approve를 서버가 대신 실행해도 되는 테넌트 목록입니다. 비우면 기본값 invtry-hq만 허용됩니다. 비밀 값은 아닙니다. | 자사 테넌트 ID |
 | ⬜ 미등록 | `HQ_FCM_SERVICE_ACCOUNT` | GCP Secret Manager (Cloud Run), Cloud Run Env | 승인 요청·비용 상한 알림 푸시를 보내는 Firebase 서비스 계정 JSON입니다. | Firebase 콘솔 → 프로젝트 설정 → 서비스 계정 → 새 비공개 키 |
 | ⬜ 미등록 | `HQ_PLAY_UPLOAD_KEY` | GitHub Secret | `com.ainvtry.hq` 앱 서명용 업로드 키스토어입니다. 옷장 앱과 분리합니다. | keytool로 새 키스토어를 만들고 base64로 등록합니다. |
 

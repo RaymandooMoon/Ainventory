@@ -13,7 +13,7 @@
     "build": "vite build",
     "build:site": "npm run site:seo:sync && vite build --config vite.site.config.ts",
     "start": "node server/start.js",
-    "lint": "oxlint src server tests",
+    "lint": "oxlint src server tests workers",
     "typecheck": "tsc --noEmit",
     "preview": "vite preview",
     "preview:site": "vite preview --config vite.site.config.ts",

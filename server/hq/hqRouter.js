@@ -19,6 +19,7 @@ import {
 } from './hqHttp.js';
 import { registerHqConnectRoutes } from './hqConnectRoutes.js';
 import { createHqMcpHandler } from './hqMcp.js';
+import { createHqRealtimePublisher, registerHqRealtimeRoutes } from './hqRealtime.js';
 import {
   createAgent,
   createWorkspace,
@@ -27,7 +28,7 @@ import {
   listWorkspacesForUser,
 } from './hqWorkspaceService.js';
 
-function registerWorkspaceRoutes(router, { db }) {
+function registerWorkspaceRoutes(router, { db, publish }) {
   const member = (req) => loadWorkspace(db, req);
   const manager = (req) => loadWorkspace(db, req, { manage: true });
 
@@ -51,6 +52,7 @@ function registerWorkspaceRoutes(router, { db }) {
     const workspace = await manager(req);
     const agent = await createAgent(db, workspace.id, req.body || {});
     await appendHqAudit(db, { workspaceId: workspace.id, actor: req.hqUser.id, action: 'agent.create', meta: { agentId: agent.id, toolKind: agent.toolKind } });
+    void publish(workspace.id, 'agent.created', { agentId: agent.id });
     res.status(201).json({ ok: true, agent });
   }));
   router.get('/workspaces/:workspaceId/audit', asyncRoute(async (req, res) => {
@@ -59,14 +61,17 @@ function registerWorkspaceRoutes(router, { db }) {
   }));
 }
 
-function registerAccountRoutes(router, { db, env }) {
+function registerAccountRoutes(router, { db, env, publish }) {
   router.get('/account/export', asyncRoute(async (req, res) => {
     const data = await exportHqAccount(db, req.hqUser.id);
     res.set('Content-Disposition', 'attachment; filename="hq-account-export.json"');
     res.json(data);
   }));
   router.delete('/account', asyncRoute(async (req, res) => {
+    const workspaces = await listWorkspacesForUser(db, req.hqUser.id);
     const result = await deleteHqAccount(db, req.hqUser.id, env);
+    // Close the user's live sockets in every workspace they could see.
+    for (const workspace of workspaces) void publish.revokeUser(workspace.id, req.hqUser.id);
     res.clearCookie(hqSessionCookieName(env), cookieOptions(env));
     res.json({ ok: true, ...result });
   }));
@@ -85,13 +90,15 @@ export function createHqRouter({ db, env = process.env, fetchImpl, verifyIdToken
   router.use(express.json({ limit: '32kb' }));
   router.use(requireCsrfHeader);
   router.get('/health', (req, res) => res.json({ ok: true, enabled: true }));
+  const publish = createHqRealtimePublisher({ env, ...(fetchImpl ? { fetchImpl } : {}) });
   registerHqAuthRoutes(router, { db, env, fetchImpl, verifyIdToken });
-  router.post('/mcp', createHqMcpHandler(db));
+  router.post('/mcp', createHqMcpHandler(db, { publish }));
   router.use(requireHqUser(db, env));
   router.use(rateLimitHqWrites(db));
-  registerWorkspaceRoutes(router, { db });
-  registerAccountRoutes(router, { db, env });
-  registerHqConnectRoutes(router, { db, env });
+  registerWorkspaceRoutes(router, { db, publish });
+  registerAccountRoutes(router, { db, env, publish });
+  registerHqConnectRoutes(router, { db, env, publish });
+  registerHqRealtimeRoutes(router, { db, env });
   if (typeof extend === 'function') extend(router, { db, env });
   router.use((req, res) => res.status(404).json({ ok: false, error: 'HQ_NOT_FOUND' }));
   router.use(hqErrorHandler);

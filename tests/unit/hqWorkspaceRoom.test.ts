@@ -1,0 +1,242 @@
+// [UPM-HQ-03] WorkspaceRoom Durable Object + hq-realtime worker router (no deploy; runtime faked)
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { signHqRealtimeEvent, signHqRealtimeTicket } from '../../src/shared/hqRealtimeTicket.js';
+import { handleRealtimeRequest } from '../../workers/hq-realtime/src/router.js';
+import { FakeSocket, fakeNamespace, installFakeRuntime } from './hqRealtimeFakes.ts';
+
+const KEY = 'k'.repeat(40);
+const ORIGIN = 'https://hq.ainvtry.com';
+
+function setup(extra: Record<string, string> = {}) {
+  const servers = installFakeRuntime();
+  const env: Record<string, unknown> = { HQ_DO_INTERNAL_SIGNING_KEY: KEY, HQ_REALTIME_ALLOWED_ORIGINS: ORIGIN, ...extra };
+  const ns = fakeNamespace(env);
+  env.WORKSPACE_ROOM = ns;
+  return { env, ns, servers };
+}
+
+async function connect(env: Record<string, unknown>, ticket: string, init: { origin?: string; protocols?: string[] } = {}) {
+  const headers: Record<string, string> = {
+    upgrade: 'websocket',
+    'sec-websocket-protocol': (init.protocols ?? ['hq.v1', `ticket.${ticket}`]).join(', '),
+  };
+  headers.origin = init.origin ?? ORIGIN;
+  return handleRealtimeRequest(new Request('https://rt.example/ws', { headers }), env as any);
+}
+
+function internalRequest(path: string, body: string, headers: Record<string, string>) {
+  return new Request(`https://rt.example${path}`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', 'content-length': String(Buffer.byteLength(body)), ...headers },
+    body,
+  });
+}
+
+async function signed(env: Record<string, unknown>, workspaceId: string, payload: unknown, opts: { timestamp?: number; key?: string; scope?: 'event' | 'revoke' } = {}) {
+  const body = JSON.stringify(payload);
+  const timestamp = opts.timestamp ?? Date.now();
+  const scope = opts.scope ?? 'event';
+  const signature = await signHqRealtimeEvent(opts.key ?? KEY, { timestamp, workspaceId, body, scope });
+  const path = `/internal/workspaces/${workspaceId}/${scope === 'event' ? 'events' : 'revoke'}`;
+  return handleRealtimeRequest(internalRequest(path, body, { 'x-hq-timestamp': String(timestamp), 'x-hq-signature': signature }), env as any);
+}
+
+const publish = (env: Record<string, unknown>, workspaceId: string, event: unknown, opts: { timestamp?: number; key?: string } = {}) =>
+  signed(env, workspaceId, event, opts);
+
+const ticketFor = (workspaceId: string, role = 'owner') => signHqRealtimeTicket(KEY, { workspaceId, userId: 'u1', role });
+const evt = (id: string, type = 'approval.created') => ({ id, type, data: { n: id } });
+
+test('[UPM-HQ-03] a valid ticket opens a socket on its workspace room and receives a hello with the backlog', async () => {
+  const { env, ns, servers } = setup();
+  assert.equal((await publish(env, 'ws1', evt('e1'))).status, 202);
+  const res = await connect(env, await ticketFor('ws1'));
+  assert.equal(res.headers.get('x-test-upgrade'), '1');
+  assert.equal(res.headers.get('sec-websocket-protocol'), 'hq.v1');
+  const server = servers.at(-1)!;
+  assert.equal(server.sent[0].kind, 'hello');
+  assert.deepEqual(server.sent[0].events.map((e: any) => e.id), ['e1']);
+  assert.equal(ns.rooms.has('ws1'), true);
+  assert.equal(server.deserializeAttachment().role, 'owner');
+});
+
+test('[UPM-HQ-03] tickets are single use, and bad or missing tickets never reach a room', async () => {
+  const { env, ns } = setup();
+  const ticket = await ticketFor('ws1');
+  await connect(env, ticket);
+  const reused = await connect(env, ticket);
+  assert.equal(reused.status, 401);
+  assert.equal((await reused.json()).error, 'TICKET_REUSED');
+  assert.equal((await connect(env, 'nope.nope')).status, 401);
+  assert.equal((await connect(env, ticket, { protocols: ['hq.v1'] })).status, 401);
+  const plain = await handleRealtimeRequest(new Request('https://rt.example/ws'), env as any);
+  assert.equal(plain.status, 426);
+  assert.deepEqual([...ns.rooms.keys()], ['ws1']);
+});
+
+test('[UPM-HQ-03] the ticket is never accepted from the URL query', async () => {
+  const { env } = setup();
+  const ticket = await ticketFor('ws1');
+  const res = await handleRealtimeRequest(
+    new Request(`https://rt.example/ws?ticket=${ticket}`, { headers: { upgrade: 'websocket', 'sec-websocket-protocol': 'hq.v1', origin: ORIGIN } }),
+    env as any,
+  );
+  assert.equal(res.status, 401);
+});
+
+test('[UPM-HQ-03] published events fan out only to sockets of the same workspace', async () => {
+  const { env, servers } = setup();
+  await connect(env, await ticketFor('ws1'));
+  const a = servers.at(-1)!;
+  await connect(env, await ticketFor('ws2'));
+  const b = servers.at(-1)!;
+  assert.equal((await publish(env, 'ws1', evt('e1'))).status, 202);
+  assert.deepEqual(a.sent.filter((m) => m.kind === 'event').map((m) => m.event.id), ['e1']);
+  assert.equal(b.sent.filter((m) => m.kind === 'event').length, 0);
+});
+
+test('[UPM-HQ-03] the room keeps only the latest 200 events and ignores duplicate ids', async () => {
+  const { env, ns } = setup();
+  for (let i = 0; i < 205; i += 1) {
+    if (i > 0 && i % 100 === 0) ns.rooms.get('ws1')!.state.storage.sql.exec('DELETE FROM rate_window');
+    await publish(env, 'ws1', evt(`e${i}`));
+  }
+  const dup = await publish(env, 'ws1', evt('e204'));
+  assert.equal(dup.status, 200);
+  assert.equal(((await dup.json()) as { duplicate: boolean }).duplicate, true);
+  const rows = ns.rooms.get('ws1')!.state.storage.sql.exec('SELECT id FROM events ORDER BY seq').toArray();
+  assert.equal(rows.length, 200);
+  assert.equal(rows[0].id, 'e5');
+});
+
+test('[UPM-HQ-03] publishing is limited to 120 events per minute per workspace', { timeout: 20_000 }, async () => {
+  const { env } = setup();
+  const statuses: number[] = [];
+  for (let i = 0; i < 122; i += 1) statuses.push((await publish(env, 'ws1', evt(`r${i}`))).status);
+  assert.equal(statuses.filter((s) => s === 202).length, 120);
+  assert.equal(statuses.at(-1), 429);
+  assert.equal((await publish(env, 'ws2', evt('other'))).status, 202, 'another workspace has its own budget');
+});
+
+test('[UPM-HQ-03] unsigned, stale, cross-workspace or invalid server events are refused', async () => {
+  const { env, ns } = setup();
+  assert.equal((await publish(env, 'ws1', evt('e1'), { key: 'z'.repeat(40) })).status, 401);
+  assert.equal((await publish(env, 'ws1', evt('e1'), { timestamp: Date.now() - 10 * 60_000 })).status, 401);
+  assert.equal((await publish(env, 'ws1', { id: 'x', type: 'shell.exec', data: {} })).status, 400);
+  const body = JSON.stringify(evt('e1'));
+  const timestamp = Date.now();
+  const signature = await signHqRealtimeEvent(KEY, { timestamp, workspaceId: 'ws1', body });
+  const replayed = await handleRealtimeRequest(
+    internalRequest('/internal/workspaces/ws2/events', body, { 'x-hq-timestamp': String(timestamp), 'x-hq-signature': signature }),
+    env as any,
+  );
+  assert.equal(replayed.status, 401);
+  assert.equal(ns.rooms.size, 0, 'nothing invalid reached a room');
+});
+
+test('[UPM-HQ-03] socket messages: ping, resume after a sequence, size and rate limits', async () => {
+  const { env, ns, servers } = setup();
+  for (const id of ['e1', 'e2', 'e3']) await publish(env, 'ws1', evt(id));
+  await connect(env, await ticketFor('ws1'));
+  const server = servers.at(-1)!;
+  const room = ns.rooms.get('ws1')!.room;
+  const firstSeq = server.sent[0].events[0].seq;
+  await room.webSocketMessage(server as any, JSON.stringify({ kind: 'ping' }));
+  assert.equal(server.sent.at(-1).kind, 'pong');
+  await room.webSocketMessage(server as any, JSON.stringify({ kind: 'resume', after: firstSeq }));
+  assert.deepEqual(server.sent.at(-1).events.map((e: any) => e.id), ['e2', 'e3']);
+  await room.webSocketMessage(server as any, 'not json');
+  assert.equal(server.sent.at(-1).error, 'BAD_MESSAGE');
+  const big = new FakeSocket();
+  big.serializeAttachment(server.deserializeAttachment());
+  await room.webSocketMessage(big as any, 'x'.repeat(5000));
+  assert.equal(big.closed?.code, 1009);
+  for (let i = 0; i < 125; i += 1) await room.webSocketMessage(server as any, JSON.stringify({ kind: 'ping' }));
+  assert.equal(server.closed?.code, 1008);
+});
+
+test('[UPM-HQ-03] origins must be listed (fails closed when empty), and a missing key disables the worker', async () => {
+  const { env } = setup();
+  assert.equal((await connect(env, await ticketFor('ws1'), { origin: 'https://evil.example' })).status, 403);
+  const open = setup({ HQ_REALTIME_ALLOWED_ORIGINS: '' });
+  assert.equal((await connect(open.env, await ticketFor('ws1'))).status, 403);
+  assert.equal((await connect(env, await ticketFor('ws1'), { origin: 'https://hq.ainvtry.com' })).headers.get('x-test-upgrade'), '1');
+  const off = setup({ HQ_DO_INTERNAL_SIGNING_KEY: 'short' });
+  assert.equal((await connect(off.env, 'a.b')).status, 503);
+  const health = await handleRealtimeRequest(new Request('https://rt.example/health'), env as any);
+  assert.deepEqual((await health.json()) as unknown, { ok: true });
+  assert.equal((await handleRealtimeRequest(new Request('https://rt.example/else'), env as any)).status, 404);
+});
+
+test('[UPM-HQ-03] a revoked user loses every socket in that workspace; others stay connected', async () => {
+  const { env, servers } = setup();
+  await connect(env, await signHqRealtimeTicket(KEY, { workspaceId: 'ws1', userId: 'usr_gone', role: 'member' }));
+  const gone = servers.at(-1)!;
+  await connect(env, await signHqRealtimeTicket(KEY, { workspaceId: 'ws1', userId: 'usr_stay', role: 'owner' }));
+  const stay = servers.at(-1)!;
+  const res = await signed(env, 'ws1', { userId: 'usr_gone' }, { scope: 'revoke' });
+  assert.equal(res.status, 200);
+  assert.equal(gone.closed?.code, 4003);
+  assert.equal(stay.closed, null);
+  assert.equal((await signed(env, 'ws1', { userId: 'usr_stay' })).status, 400, 'an event signature cannot revoke');
+  assert.equal((await signed(env, 'ws1', { userId: '../x' }, { scope: 'revoke' })).status, 400);
+});
+
+test('[UPM-HQ-03] a full room refuses new sockets without burning the ticket', async () => {
+  const { env } = setup();
+  for (let i = 0; i < 50; i += 1) await connect(env, await ticketFor('ws1'));
+  const ticket = await ticketFor('ws1');
+  const full = await connect(env, ticket);
+  assert.equal(full.status, 503);
+  assert.equal(((await full.json()) as { error: string }).error, 'ROOM_FULL');
+});
+
+test('[UPM-HQ-03] sockets older than one hour must renew; resume has its own 6/min budget', async () => {
+  const { env, ns, servers } = setup();
+  await publish(env, 'ws1', evt('e1'));
+  await connect(env, await ticketFor('ws1'));
+  const server = servers.at(-1)!;
+  const room = ns.rooms.get('ws1')!.room;
+  for (let i = 0; i < 7; i += 1) await room.webSocketMessage(server as any, JSON.stringify({ kind: 'resume', after: 0 }));
+  assert.deepEqual(server.sent.slice(-2).map((m) => m.kind ?? m.error), ['resume', 'error']);
+  assert.equal(server.sent.at(-1).error, 'RESUME_LIMITED');
+  server.serializeAttachment({ ...server.deserializeAttachment(), connectedAt: Date.now() - 61 * 60_000 });
+  await room.webSocketMessage(server as any, JSON.stringify({ kind: 'ping' }));
+  assert.equal(server.closed?.code, 4001);
+});
+
+test('[UPM-HQ-03] a replayed event id is ignored without using a rate slot, even after the buffer rotates', async () => {
+  const { env, ns } = setup();
+  await publish(env, 'ws1', evt('first'));
+  ns.rooms.get('ws1')!.state.storage.sql.exec('DELETE FROM events');
+  for (let i = 0; i < 130; i += 1) {
+    const res = await publish(env, 'ws1', evt('first'));
+    assert.equal(res.status, 200);
+  }
+  assert.equal((await publish(env, 'ws1', evt('second'))).status, 202);
+});
+
+test('[UPM-HQ-03] internal calls without fresh signed headers or a length are refused before the body is read', async () => {
+  const { env } = setup();
+  const body = JSON.stringify(evt('e1'));
+  assert.equal((await handleRealtimeRequest(internalRequest('/internal/workspaces/ws1/events', body, {}), env as any)).status, 401);
+  const timestamp = Date.now();
+  const signature = await signHqRealtimeEvent(KEY, { timestamp, workspaceId: 'ws1', body });
+  const noLength = new Request('https://rt.example/internal/workspaces/ws1/events', {
+    method: 'POST',
+    headers: { 'x-hq-timestamp': String(timestamp), 'x-hq-signature': signature },
+    body,
+  });
+  assert.equal((await handleRealtimeRequest(noLength, env as any)).status, 411);
+  const huge = internalRequest('/internal/workspaces/ws1/events', body, { 'x-hq-timestamp': String(timestamp), 'x-hq-signature': signature, 'content-length': '100000' });
+  assert.equal((await handleRealtimeRequest(huge, env as any)).status, 413);
+});
+
+test('[UPM-HQ-03] client message size is measured in bytes', async () => {
+  const { env, ns, servers } = setup();
+  await connect(env, await ticketFor('ws1'));
+  const server = servers.at(-1)!;
+  await ns.rooms.get('ws1')!.room.webSocketMessage(server as any, '한'.repeat(400));
+  assert.equal(server.closed?.code, 1009, '400 Hangul characters are 1200 bytes');
+});

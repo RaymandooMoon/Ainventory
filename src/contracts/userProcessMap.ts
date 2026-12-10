@@ -1776,6 +1776,42 @@ export const USER_PROCESS_MAP: readonly UserProcessJourney[] = Object.freeze([
       unit: ['tests/unit/hqUsageCollectors.test.ts', 'tests/unit/hqAvatarCatalog.test.ts', 'tests/unit/officeExecutorTenantGuard.test.ts', 'tests/unit/hqConnectSnippets.test.ts'],
     },
   },
+  {
+    id: 'UPM-HQ-03',
+    domain: 'account',
+    priority: 'P1',
+    titleKo: 'Spatial AI HQ 실시간: 60초 일회용 WebSocket 티켓과 워크스페이스별 Durable Object 방 (배포 전)',
+    titleEn: 'Spatial AI HQ realtime: 60-second single-use WebSocket tickets and one Durable Object room per workspace (not deployed)',
+    actor: 'member',
+    entry: {
+      route: '/api/hq/v1/workspaces/:workspaceId/ws-ticket',
+      triggerLabelKo: 'HQ_ENABLED=1, HQ_DO_INTERNAL_SIGNING_KEY·HQ_REALTIME_ORIGIN이 설정된 상태에서 HQ 앱이 사무실 화면을 열 때',
+    },
+    steps: [
+      'POST /api/hq/v1/workspaces/:workspaceId/ws-ticket → 멤버에게 60초 일회용 티켓 발급(no-store). 설정이 없으면 503 HQ_REALTIME_UNCONFIGURED',
+      '브라우저가 hq-realtime 워커 /ws에 접속하며 티켓을 Sec-WebSocket-Protocol(ticket.<t>)로 전달 → 워커가 서명·만료·출처 확인 → WorkspaceRoom이 티켓 jti를 소모(재사용 401)',
+      '방이 최근 이벤트 200건을 hello로 보내고, resume(after)로 이어 받기. 클라이언트 메시지 소켓당 분당 120건·1KB 제한',
+      'Express가 에이전트 생성·외형 제안/확정·승인 요청/결정·사용량 보고 때 HMAC 서명 이벤트를 /internal/workspaces/:id/events로 발송 → 워크스페이스당 분당 120건 제한 후 같은 방 소켓에만 전달',
+      '계정 삭제 시 서버가 별도 서명 범위(revoke)로 /internal/workspaces/:id/revoke를 호출 → 방이 그 사용자의 소켓을 4003으로 닫음. 소켓은 최대 1시간 후 새 티켓 필요(4001)',
+    ],
+    exit: {
+      outcomeKo: '서버 여러 대에서도 같은 워크스페이스 사용자 모두가 같은 이벤트를 받고, URL에 영구 토큰이 실리지 않음. 실시간 장애는 DB 기록에 영향 없음',
+      apiEndpoints: ['POST /api/hq/v1/workspaces/:workspaceId/ws-ticket'],
+    },
+    sourceFiles: [
+      'server/hq/hqRealtime.js',
+      'src/shared/hqRealtimeTicket.js',
+      'workers/hq-realtime/src/router.js',
+      'workers/hq-realtime/src/workspaceRoom.js',
+      'workers/hq-realtime/src/index.js',
+      'workers/hq-realtime/wrangler.toml',
+    ],
+    coverage: {
+      e2e: [],
+      api: ['tests/api/hqRealtime.test.ts'],
+      unit: ['tests/unit/hqRealtimeTicket.test.ts', 'tests/unit/hqWorkspaceRoom.test.ts'],
+    },
+  },
 ]);
 
 export function getJourneyById(id: string): UserProcessJourney | undefined {

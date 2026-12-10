@@ -13,12 +13,12 @@ export type Json = Record<string, any>;
 
 export const HQ_TEST_ENV: Env = { HQ_ENABLED: '1', HQ_AUTH_MOCK: '1', NODE_ENV: 'test' };
 
-export async function startHqServer(env: Env = HQ_TEST_ENV) {
+export async function startHqServer(env: Env = HQ_TEST_ENV, deps: { fetchImpl?: typeof fetch } = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hq-api-'));
   const handle = await createDatabaseAdapter({ databaseUrl: '', dbPath: path.join(dir, 'hq.db') });
   const db = handle.db;
   const app = express();
-  app.use('/api/hq/v1', createHqRouter({ db, env }));
+  app.use('/api/hq/v1', createHqRouter({ db, env, ...deps }));
   const server = http.createServer(app);
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
   const { port } = server.address() as AddressInfo;
