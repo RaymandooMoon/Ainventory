@@ -1,0 +1,544 @@
+/**
+ * Multi-Room Pre-Rendered 2D Canvas Engine (`exec-suite` <-> `boardroom-suite`)
+ *
+ * Features:
+ * 1. Seamless Multi-Room Switching with 350ms Apple HIG cross-fade, interactive doorway portal pill,
+ *    and Follow-Agent camera mode that rides across rooms when an executive walks through the auto-door.
+ * 2. Continuous 24h Solar Clock cross-fading Daylight White <-> Golden Hour Sunset <-> OLED Noir across BOTH rooms.
+ * 3. Window-clipped Live `/app` Weather (Clear, Rain, Snow, Yellow Dust, Thunderstorm, Fog) + progressive curtains.
+ * 4. Sunset Auto-Lighting: Glowing `iNVTRY` wall logo halo backlight (both rooms) + individual desk lamps (`exec-suite`)
+ *    + Auto-Activated Ultra-Wide OLED Presentation Wall (`boardroom-suite`) when executives hold meetings!
+ * 5. Per-Executive Bespoke Table Laptops: carried through automatic doors (`nolaptop` desk patch -> carry sprite ->
+ *    placed on the Boardroom travertine conference table while seated!).
+ * 6. 24 Hollywood Chroma-Key Despilled Sprites + 2.5D depth-sorted foreground occlusion layers.
+ */
+
+import {
+  BOARDROOM_CHAIR_BACKREST_UVS,
+  BOARDROOM_DOOR_OCCLUSION_DEPTH_V,
+  BOARDROOM_DOORWAY_CORRIDOR_POLY,
+  BOARDROOM_INTERIOR_FLOOR_POLY,
+  BOARDROOM_OLED_PATCH_UV,
+  BOARDROOM_OLED_SCREEN_QUAD,
+  BOARDROOM_TABLE_LAPTOP_UVS,
+  BOARDROOM_TABLE_OCCLUSION_DEPTH_V,
+} from './boardroomSceneData.ts';
+import {
+  renderBoardroomFrontSeatBackrest,
+  renderChairBackrestLayer,
+  renderChairBaseLayer,
+} from './chairEntities.ts';
+import { computeSceneLighting, renderTabletopLaptopShadow } from './dynamicLightingShadows.ts';
+import { type SimExecutiveAgent } from './execAutonomousLife.ts';
+import {
+  EXEC_DESK_PATCH_UVS,
+  EXEC_OCCLUSION_LAYERS,
+  EXEC_SUITE_H,
+  EXEC_SUITE_W,
+  isFixedDeskId,
+  SUITE_DOORWAY_CORRIDOR_POLY,
+  SUITE_INTERIOR_FLOOR_POLY,
+  type DeskVisualState,
+  type FixedDeskId,
+  type UVPoint,
+} from './execSuiteSceneData.ts';
+import { renderBoardroomLiveOledWall, renderCustomWallBrandLogo } from './officeCanvasOverlays.ts';
+import { computeIdealOverviewZoom } from './stageCameraMath.ts';
+import { computeSolarWeights, blendHex } from './execSuiteHelpers.ts';
+import type { ExecScene } from './execSuiteScene.ts';
+import type { createExecInput } from './execSuiteInput.ts';
+import type { createExecDraw } from './execSuiteDraw.ts';
+
+/** Frame render for the exec-suite renderer. */
+export function createExecRender(
+  s: ExecScene,
+  inputApi: ReturnType<typeof createExecInput>,
+  drawApi: ReturnType<typeof createExecDraw>,
+) {
+  const {
+    ctx,
+    st,
+    roomMeta,
+    cam,
+    execAssets,
+    boardroomAssets,
+    chairSprites,
+    chairEntities,
+    agents,
+    resolveRoleBadge,
+    doorOpenAlpha,
+    computeStageRect,
+    drawPatch,
+    canvas,
+  } = s;
+  const { emitZoomSnapshotIfChanged } = inputApi;
+  const {
+    renderWindowWeather,
+    renderSolarShafts,
+    renderDeskScreenAndSteamForAgent,
+    getEffectiveAgentHeight,
+    renderCeoHandsOverDesk,
+    renderExecutiveSprite,
+    renderInteractivePortalPill,
+  } = drawApi;
+  function render(now: number) {
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const vpW = canvas.clientWidth || 1280;
+    const vpH = canvas.clientHeight || 720;
+    if (canvas.width !== Math.round(vpW * dpr) || canvas.height !== Math.round(vpH * dpr)) {
+      canvas.width = Math.round(vpW * dpr);
+      canvas.height = Math.round(vpH * dpr);
+    }
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+
+    const solar = computeSolarWeights(st.solarHour);
+    const isNoirDom = solar.noir >= 0.5;
+    const backdropColor = blendHex([241, 242, 237], [14, 15, 18], solar.noir);
+    ctx.fillStyle = backdropColor;
+    ctx.fillRect(0, 0, vpW, vpH);
+
+    if (!st.hasSyncedInitialLayoutZoom && canvas.clientWidth > 0 && canvas.clientHeight > 0) {
+      st.hasSyncedInitialLayoutZoom = true;
+      if (st.manualCameraUntilTs === 0 && !st.followActorId && !st.directorActive) {
+        const idealZoom = computeIdealOverviewZoom(vpW, vpH, EXEC_SUITE_W, EXEC_SUITE_H);
+        const idealFocusV = idealZoom > 1.05 ? 0.5 : 0.52;
+        cam.zoom = idealZoom;
+        cam.targetZoom = idealZoom;
+        cam.focusV = idealFocusV;
+        cam.targetV = idealFocusV;
+        emitZoomSnapshotIfChanged(true);
+      }
+    }
+
+    const rect = computeStageRect(vpW, vpH);
+    const isBoardroom = st.activeRoomId === 'boardroom-suite';
+    const roomBg = isBoardroom ? boardroomAssets.bg : execAssets.bg;
+    if (!roomBg.day.complete || roomBg.day.naturalWidth === 0) return;
+
+    // Layer 0: Smooth 3-stage pixel-locked solar background (Day -> Golden Hour -> OLED Noir)
+    ctx.drawImage(roomBg.day, rect.ox, rect.oy, rect.drawW, rect.drawH);
+    if (solar.golden > 0.01 && roomBg.golden.complete) {
+      ctx.save();
+      ctx.globalAlpha = solar.golden;
+      ctx.drawImage(roomBg.golden, rect.ox, rect.oy, rect.drawW, rect.drawH);
+      ctx.restore();
+    }
+    if (solar.noir > 0.01 && roomBg.noir.complete) {
+      ctx.save();
+      ctx.globalAlpha = solar.noir;
+      ctx.drawImage(roomBg.noir, rect.ox, rect.oy, rect.drawW, rect.drawH);
+      ctx.restore();
+    }
+
+    // Layer 0.05: Seamless backdrop edge feathering (eliminates faint 16:9 image borders on portrait OLED screens)
+    {
+      const bgR = Math.round(241 + (14 - 241) * solar.noir);
+      const bgG = Math.round(242 + (15 - 242) * solar.noir);
+      const bgB = Math.round(237 + (18 - 237) * solar.noir);
+      const solidBg = `rgba(${bgR},${bgG},${bgB},1)`;
+      const clearBg = `rgba(${bgR},${bgG},${bgB},0)`;
+      const featherX = Math.max(14, Math.round(rect.drawW * 0.04));
+      const featherY = Math.max(16, Math.round(rect.drawH * 0.058));
+
+      const topGrad = ctx.createLinearGradient(0, rect.oy - 2, 0, rect.oy + featherY);
+      topGrad.addColorStop(0, solidBg);
+      topGrad.addColorStop(1, clearBg);
+      ctx.fillStyle = topGrad;
+      ctx.fillRect(rect.ox - 2, rect.oy - 2, rect.drawW + 4, featherY + 2);
+
+      const botGrad = ctx.createLinearGradient(0, rect.oy + rect.drawH + 2, 0, rect.oy + rect.drawH - featherY);
+      botGrad.addColorStop(0, solidBg);
+      botGrad.addColorStop(1, clearBg);
+      ctx.fillStyle = botGrad;
+      ctx.fillRect(rect.ox - 2, rect.oy + rect.drawH - featherY, rect.drawW + 4, featherY + 4);
+
+      const leftGrad = ctx.createLinearGradient(rect.ox - 2, 0, rect.ox + featherX, 0);
+      leftGrad.addColorStop(0, solidBg);
+      leftGrad.addColorStop(1, clearBg);
+      ctx.fillStyle = leftGrad;
+      ctx.fillRect(rect.ox - 2, rect.oy - 2, featherX + 2, rect.drawH + 4);
+
+      const rightGrad = ctx.createLinearGradient(rect.ox + rect.drawW + 2, 0, rect.ox + rect.drawW - featherX, 0);
+      rightGrad.addColorStop(0, solidBg);
+      rightGrad.addColorStop(1, clearBg);
+      ctx.fillStyle = rightGrad;
+      ctx.fillRect(rect.ox + rect.drawW - featherX, rect.oy - 2, featherX + 4, rect.drawH + 4);
+    }
+
+    const activeMeta = roomMeta[st.activeRoomId];
+    const customLogoText =
+      st.activePack?.tenant.customWallLogoText ||
+      (st.activePack && st.activePack.tenant.brandName !== 'iNVTRY' ? st.activePack.tenant.brandName : '');
+
+    // Layer 0.2: Glowing baked `iNVTRY` wall logo halo OR zero-code White-Label Customer Isometric Wall Logo!
+    if (customLogoText) {
+      renderCustomWallBrandLogo(ctx, activeMeta.logoLightUV, rect, {
+        brandText: customLogoText,
+        subtext: st.activePack?.tenant.customWallLogoSubtext,
+        accentHex: st.activePack?.tenant.accentHex || '#38BDF8',
+        isNoirDom,
+        lightsAlpha: st.lightsAlpha,
+        isBoardroom,
+        now,
+      });
+    } else if (st.lightsAlpha > 0.02) {
+      const logoPulse = 0.88 + Math.sin(now * 0.0022) * 0.12;
+      drawPatch(
+        isBoardroom ? boardroomAssets.logoLight : execAssets.logoLight,
+        activeMeta.logoLightUV,
+        rect,
+        st.lightsAlpha * logoPulse * (0.45 + solar.noir * 0.55)
+      );
+    }
+
+    // Layer 0.25: Ultra-wide Boardroom OLED Live War-Room Telemetry Wall (6 Real Production Systems!)
+    if (isBoardroom && st.boardroomOledAlpha > 0.01) {
+      drawPatch(
+        isNoirDom ? boardroomAssets.oledActive.noir : boardroomAssets.oledActive.day,
+        BOARDROOM_OLED_PATCH_UV,
+        rect,
+        st.boardroomOledAlpha
+      );
+      renderBoardroomLiveOledWall(ctx, BOARDROOM_OLED_SCREEN_QUAD, rect, st.boardroomOledAlpha, st.oledTelemetry, now);
+    }
+
+    // Layer 0.3: Window-clipped Live `/app` Weather FX (uses dynamic pack windowGlassPoly)
+    renderWindowWeather(rect, now, activeMeta.windowGlassPoly);
+
+    // Layer 0.4: Progressive Sliding Architectural Curtains
+    if (st.curtainAlpha > 0.01) {
+      const curImg = isBoardroom
+        ? isNoirDom
+          ? boardroomAssets.curtain.noir
+          : boardroomAssets.curtain.day
+        : isNoirDom
+          ? execAssets.curtain.noir
+          : execAssets.curtain.day;
+      const curUv = activeMeta.curtainPatchUV;
+      if (curImg.complete && curImg.naturalWidth > 0) {
+        const cx = rect.ox + curUv.u1 * rect.drawW;
+        const cy = rect.oy + curUv.v1 * rect.drawH;
+        const cw = (curUv.u2 - curUv.u1) * rect.drawW;
+        const ch = (curUv.v2 - curUv.v1) * rect.drawH;
+        const halfDraw = cw * 0.5 * st.curtainAlpha;
+        ctx.save();
+        ctx.beginPath();
+        ctx.rect(cx, cy, halfDraw + 2, ch);
+        ctx.rect(cx + cw - halfDraw - 2, cy, halfDraw + 2, ch);
+        ctx.clip();
+        ctx.drawImage(curImg, cx, cy, cw, ch);
+        ctx.restore();
+      }
+    }
+
+    // Layer 0.5 (`exec-suite` only): `nolaptop` empty-mat swap when carried out + individual warm desk lamps!
+    if (!isBoardroom) {
+      for (const ag of agents) {
+        if (!isFixedDeskId(ag.bp.deskId)) continue;
+        const did: FixedDeskId = ag.bp.deskId;
+        const dRect = EXEC_DESK_PATCH_UVS[did];
+        const set = execAssets.deskPatches[did];
+        if (ag.deskState === 'nolaptop') {
+          drawPatch(isNoirDom ? set.nolaptopNoir : set.nolaptopDay, dRect, rect, 1);
+        }
+        if (st.lightsAlpha > 0.15 && (ag.deskLampActive || st.lightsMode === 'on') && isNoirDom) {
+          drawPatch(set.litNoir, dRect, rect, st.lightsAlpha * (ag.deskState === 'nolaptop' ? 0.25 : 0.65));
+        }
+      }
+    }
+
+    // Layer 0.7: Pixel-Locked Feathered Open Automatic Sliding Door Patch (per active room!)
+    const activeDoorAlpha = doorOpenAlpha[st.activeRoomId];
+    if (activeDoorAlpha > 0.01) {
+      const doorImg = isBoardroom
+        ? isNoirDom
+          ? boardroomAssets.doorOpen.noir
+          : boardroomAssets.doorOpen.day
+        : isNoirDom
+          ? execAssets.doorOpen.noir
+          : execAssets.doorOpen.day;
+      drawPatch(doorImg, activeMeta.doorPatchUV, rect, activeDoorAlpha);
+    }
+
+    // Optional Walkmask & A* Route Debug Layer driven directly by active `OfficePackManifest`
+    if (st.showWalkmask) {
+      ctx.save();
+      const drawPoly = (pts: readonly UVPoint[], fill: string, stroke: string) => {
+        ctx.fillStyle = fill;
+        ctx.strokeStyle = stroke;
+        ctx.lineWidth = 1.4;
+        ctx.beginPath();
+        pts.forEach((p, idx) => {
+          const sx = rect.ox + p.u * rect.drawW;
+          const sy = rect.oy + p.v * rect.drawH;
+          if (idx === 0) ctx.moveTo(sx, sy);
+          else ctx.lineTo(sx, sy);
+        });
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+      };
+      activeMeta.walkablePolys.forEach((poly, idx) => {
+        drawPoly(
+          poly,
+          idx === 0 ? 'rgba(74, 222, 128, 0.14)' : 'rgba(56, 189, 248, 0.18)',
+          idx === 0 ? 'rgba(74, 222, 128, 0.65)' : 'rgba(56, 189, 248, 0.8)'
+        );
+      });
+      for (const obs of activeMeta.obstaclePolys) {
+        drawPoly(obs, 'rgba(248, 113, 113, 0.22)', 'rgba(248, 113, 113, 0.85)');
+      }
+      for (const ag of agents) {
+        if (ag.roomId === st.activeRoomId && ag.activity === 'WALKING' && ag.path.length > 1) {
+          ctx.strokeStyle = '#FACC15';
+          ctx.lineWidth = 2.2;
+          ctx.setLineDash([5, 4]);
+          ctx.beginPath();
+          ag.path.forEach((p, idx) => {
+            const sx = rect.ox + p.u * rect.drawW;
+            const sy = rect.oy + p.v * rect.drawH;
+            if (idx === 0) ctx.moveTo(sx, sy);
+            else ctx.lineTo(sx, sy);
+          });
+          ctx.stroke();
+          ctx.setLineDash([]);
+        }
+      }
+      ctx.restore();
+    }
+
+    // Unified 2.5D Y-Depth Queue for visible executives + foreground occlusion layers
+    type DrawItem = { depthV: number; draw: () => void };
+    const queue: DrawItem[] = [];
+
+    const sceneLighting = computeSceneLighting({
+      solarHour: st.solarHour,
+      solar,
+      weather: st.weather,
+      curtainAlpha: st.curtainAlpha,
+      lightsAlpha: st.lightsAlpha,
+      isBoardroom,
+      boardroomOledActive: st.boardroomOledAlpha > 0.3,
+    });
+    const floorClipPolys = isBoardroom
+      ? [BOARDROOM_INTERIOR_FLOOR_POLY, BOARDROOM_DOORWAY_CORRIDOR_POLY]
+      : [SUITE_INTERIOR_FLOOR_POLY, SUITE_DOORWAY_CORRIDOR_POLY];
+
+    if (!isBoardroom) {
+      const ceoAgent = agents.find((a) => a.bp.deskId === 'ceo') ?? null;
+      const aroAgent = agents.find((a) => a.bp.deskId === 'aro') ?? null;
+      const ctoAgent = agents.find((a) => a.bp.deskId === 'cto') ?? null;
+      const pickDeskOcc = (
+        set: {
+          cleanNoir: HTMLImageElement;
+          cleanDay: HTMLImageElement;
+          nolaptopNoir: HTMLImageElement;
+          nolaptopDay: HTMLImageElement;
+        },
+        st: DeskVisualState
+      ) =>
+        st === 'nolaptop'
+          ? isNoirDom
+            ? set.nolaptopNoir
+            : set.nolaptopDay
+          : isNoirDom
+            ? set.cleanNoir
+            : set.cleanDay;
+
+      for (const occ of EXEC_OCCLUSION_LAYERS) {
+        queue.push({
+          depthV: occ.depthV,
+          draw: () => {
+            let img: HTMLImageElement;
+            let deskOwner: SimExecutiveAgent | null = null;
+            if (occ.id === 'ceo-desk') {
+              img = pickDeskOcc(execAssets.occ.ceo, ceoAgent?.deskState ?? 'clean');
+              deskOwner = ceoAgent;
+            } else if (occ.id === 'aro-desk') {
+              img = pickDeskOcc(execAssets.occ.aro, aroAgent?.deskState ?? 'clean');
+              deskOwner = aroAgent;
+            } else if (occ.id === 'cto-desk') {
+              img = pickDeskOcc(execAssets.occ.cto, ctoAgent?.deskState ?? 'clean');
+              deskOwner = ctoAgent;
+            } else {
+              img =
+                activeDoorAlpha > 0.35
+                  ? isNoirDom
+                    ? execAssets.occ.doorOpen.noir
+                    : execAssets.occ.doorOpen.day
+                  : isNoirDom
+                    ? execAssets.occ.doorClosed.noir
+                    : execAssets.occ.doorClosed.day;
+            }
+            if (img.complete && img.naturalWidth > 0) {
+              ctx.drawImage(img, rect.ox, rect.oy, rect.drawW, rect.drawH);
+            }
+            if (deskOwner) {
+              renderDeskScreenAndSteamForAgent(deskOwner, rect, now);
+            }
+          },
+        });
+      }
+
+      // Independent 2-Layer Photorealistic Chair Entities (Base behind executive, Backrest IN FRONT of seated ARO & CTO!)
+      for (const deskId of ['ceo', 'aro', 'cto'] as const) {
+        const ch = chairEntities[deskId];
+        const dvOffset = ch.spec.pushVectorUV.dv * ch.pushOut;
+        queue.push({
+          depthV: ch.spec.baseDepthV + dvOffset,
+          draw: () => renderChairBaseLayer(ctx, ch, chairSprites, rect, isNoirDom),
+        });
+        if (ch.spec.backrestDepthV !== null) {
+          queue.push({
+            depthV: ch.spec.backrestDepthV + dvOffset,
+            draw: () => renderChairBackrestLayer(ctx, ch, chairSprites, rect, isNoirDom),
+          });
+        }
+      }
+    } else {
+      // Boardroom Foreground Occlusion #1: Monolithic Travertine Table + Grounded Laptop Contact Shadows + Bespoke Laptops!
+      queue.push({
+        depthV: BOARDROOM_TABLE_OCCLUSION_DEPTH_V,
+        draw: () => {
+          const tableImg = isNoirDom ? boardroomAssets.occ.table.noir : boardroomAssets.occ.table.day;
+          if (tableImg.complete && tableImg.naturalWidth > 0) {
+            ctx.drawImage(tableImg, rect.ox, rect.oy, rect.drawW, rect.drawH);
+          }
+          // Render light-grounded shadow + bespoke laptop onto the cream travertine table for each seated executive!
+          for (const ag of agents) {
+            if (ag.roomId === 'boardroom-suite' && ag.seatedInBoardroom && isFixedDeskId(ag.bp.deskId)) {
+              const laptopUv = BOARDROOM_TABLE_LAPTOP_UVS[ag.bp.deskId];
+              renderTabletopLaptopShadow(ctx, laptopUv, sceneLighting, rect);
+              const laptopImg = boardroomAssets.tableLaptops[ag.bp.deskId];
+              drawPatch(laptopImg, laptopUv, rect, 1);
+            }
+          }
+        },
+      });
+      // Boardroom Foreground Occlusion #2: Automatic Door Wall Header & Jambs
+      queue.push({
+        depthV: BOARDROOM_DOOR_OCCLUSION_DEPTH_V,
+        draw: () => {
+          const img =
+            activeDoorAlpha > 0.35
+              ? isNoirDom
+                ? boardroomAssets.occ.doorOpen.noir
+                : boardroomAssets.occ.doorOpen.day
+              : isNoirDom
+                ? boardroomAssets.occ.doorClosed.noir
+                : boardroomAssets.occ.doorClosed.day;
+          if (img.complete && img.naturalWidth > 0) {
+            ctx.drawImage(img, rect.ox, rect.oy, rect.drawW, rect.drawH);
+          }
+        },
+      });
+    }
+
+    const visibleAgents = agents.filter((a) => a.roomId === st.activeRoomId);
+    for (const ag of visibleAgents) {
+      queue.push({
+        depthV: ag.v,
+        draw: () => renderExecutiveSprite(ag, rect, sceneLighting, floorClipPolys),
+      });
+      if (!isBoardroom && ag.bp.spriteKey === 'anchor' && ag.activity === 'SEATED') {
+        queue.push({
+          depthV: 0.499,
+          draw: () => renderCeoHandsOverDesk(ag, rect, sceneLighting, false),
+        });
+      }
+      if (isBoardroom && ag.bp.spriteKey === 'anchor' && ag.seatedInBoardroom) {
+        queue.push({
+          depthV: BOARDROOM_TABLE_OCCLUSION_DEPTH_V + 0.002,
+          draw: () => renderCeoHandsOverDesk(ag, rect, sceneLighting, true),
+        });
+      }
+      if (isBoardroom && ag.seatedInBoardroom && ag.v >= 0.61) {
+        queue.push({
+          depthV: ag.v + 0.014,
+          draw: () => {
+            if (ag.bp.deskId === 'aro' || ag.bp.deskId === 'cto') {
+              const pair = boardroomAssets.chairBackrests[ag.bp.deskId];
+              const img = isNoirDom ? pair.noir : pair.day;
+              if (img.complete && img.naturalWidth > 0) {
+                drawPatch(img, BOARDROOM_CHAIR_BACKREST_UVS[ag.bp.deskId], rect, 1);
+                return;
+              }
+            }
+            renderBoardroomFrontSeatBackrest(ctx, ag, rect, isNoirDom);
+          },
+        });
+      }
+    }
+
+    queue.sort((a, b) => a.depthV - b.depthV);
+    for (const item of queue) item.draw();
+
+    // Volumetric solar sun shafts sweeping over floor & table
+    renderSolarShafts(rect, solar);
+
+    // Interactive Portal Doorway Switcher Pill right at the automatic glass door
+    renderInteractivePortalPill(rect, isNoirDom, vpW);
+
+    // Crisp Apple HIG name tags (silent stage: zero speech bubbles above characters)
+    const isNarrow = vpW < 520;
+    const uiScale = isNarrow ? 0.72 : 1.0;
+    for (const ag of visibleAgents) {
+      const sx = rect.ox + ag.u * rect.drawW;
+      const sy = rect.oy + ag.v * rect.drawH;
+      const targetH = getEffectiveAgentHeight(ag, rect);
+      const badgeY = sy - targetH - 12 * uiScale;
+      const isThinking = st.thinkingAgentId === ag.bp.id;
+
+      ctx.save();
+      const roleShort = resolveRoleBadge(ag.bp);
+      const label = `${ag.bp.nickname} · ${roleShort}`;
+      ctx.font = `600 ${Math.round(10.5 * uiScale * 10) / 10}px Inter, -apple-system, sans-serif`;
+      const tw = ctx.measureText(label).width + 16 * uiScale;
+      const bh = 18 * uiScale;
+      ctx.fillStyle = isNoirDom ? 'rgba(15, 17, 21, 0.86)' : 'rgba(255, 255, 255, 0.92)';
+      ctx.strokeStyle =
+        st.followActorId === ag.bp.id
+          ? '#4ADE80'
+          : isThinking
+            ? `rgba(253, 230, 138, ${(0.55 + Math.sin(now * 0.008) * 0.35).toFixed(2)})`
+            : st.selectedId === ag.bp.id
+              ? '#D6B889'
+              : isNoirDom
+                ? 'rgba(255,255,255,0.16)'
+                : 'rgba(24,24,27,0.14)';
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.roundRect(sx - tw * 0.5, badgeY - bh * 0.5, tw, bh, bh * 0.5);
+      ctx.fill();
+      ctx.stroke();
+
+      ctx.fillStyle = isThinking
+        ? '#FDE68A'
+        : ag.activity !== 'SEATED'
+          ? '#4ADE80'
+          : ag.drives.workIntensity > 68
+            ? '#F59E0B'
+            : '#A1A1AA';
+      ctx.beginPath();
+      ctx.arc(sx - tw * 0.5 + 7.5 * uiScale, badgeY, (isThinking ? 2.8 : 2.4) * uiScale, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.fillStyle = isNoirDom ? '#F4F4F5' : '#18181B';
+      ctx.textAlign = 'left';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(label, sx - tw * 0.5 + 13 * uiScale, badgeY + 0.5);
+      ctx.restore();
+    }
+
+    // Smooth 350ms Apple-style cross-fade veil on room switch
+    if (st.roomFadeAlpha > 0.01) {
+      ctx.save();
+      ctx.globalAlpha = st.roomFadeAlpha;
+      ctx.fillStyle = backdropColor;
+      ctx.fillRect(0, 0, vpW, vpH);
+      ctx.restore();
+    }
+  }
+
+  return { render };
+}
