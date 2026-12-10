@@ -30,6 +30,7 @@ import {
   type PendingApprovalItem,
 } from './ApprovalCommandInboxDrawer.tsx';
 import { OfficeIntegrationsDrawer, type QueuedCommandItem } from './OfficeIntegrationsDrawer.tsx';
+import './execSuiteSlice.css';
 
 const QUICK_COMMAND_CHIPS: readonly { id: string; label: string; prompt: string }[] = [
   { id: 'pr', label: '열린 PR 분석', prompt: '현재 열린 GitHub PR과 최근 CI 상태를 요약하고 머지 리스크를 보고해줘.' },
@@ -338,7 +339,12 @@ export const ExecSuiteSlicePage: React.FC = () => {
       initialHour: solarHour,
       initialWeather: weather,
       officePack: pack,
-      onSelectActor: (a) => setSelected(a),
+      onSelectActor: (a) => {
+        setSelected(a);
+        if (a && typeof window !== 'undefined' && window.innerWidth < 960) {
+          setRightDrawer('none');
+        }
+      },
       onClickDeskProp: (_actorId: ExecId, prop: DeskPropId) => {
         if (prop === 'documents') {
           setApprovalHighlight(true);
@@ -933,169 +939,174 @@ export const ExecSuiteSlicePage: React.FC = () => {
   ).length;
   const pendingCommandCount = commands.filter((c) => c.status === 'pending').length;
 
+  const zoomPct = Math.round((snapshot?.zoom ?? 1) * 100);
+
   return (
     <div
+      className="exec-slice-root"
       style={{
-        width: '100vw',
-        height: '100dvh',
-        display: 'flex',
-        flexDirection: 'column',
         background: isNoir ? '#0E0F12' : '#F1F2ED',
         color: isNoir ? '#F4F4F5' : '#18181B',
-        fontFamily: 'Inter, -apple-system, BlinkMacSystemFont, sans-serif',
-        overflow: 'hidden',
-        position: 'relative',
       }}
     >
       {/* Top Apple HIG Monochrome Control Bar (hidden cleanly in HUD Wallpaper mode!) */}
       {!hudHidden && (
         <header
           data-testid="slice-top-header"
+          className="exec-slice-header"
           style={{
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'space-between',
-            gap: 8,
-            padding: '8px 14px',
             borderBottom: isNoir ? '1px solid rgba(255,255,255,0.08)' : '1px solid rgba(24,24,27,0.08)',
             background: isNoir ? 'rgba(14, 15, 18, 0.90)' : 'rgba(241, 242, 237, 0.92)',
-            backdropFilter: 'blur(12px)',
-            flexWrap: 'wrap',
-            zIndex: 20,
           }}
         >
-          <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-            <span
-              style={{
-                width: 24,
-                height: 24,
-                borderRadius: 6,
-                background: activePackKey !== 'invtry' ? pack.tenant.accentHex : isNoir ? '#FFFFFF' : '#18181B',
-                color: activePackKey !== 'invtry' ? '#0E0F12' : isNoir ? '#18181B' : '#FFFFFF',
-                fontWeight: 800,
-                fontSize: 10.5,
-                display: 'inline-flex',
-                alignItems: 'center',
-                justifyContent: 'center',
-              }}
-            >
-              {pack.tenant.brandName.slice(0, 2)}
-            </span>
-            <strong data-testid="slice-brand-title" style={{ fontSize: 13, letterSpacing: '-0.02em' }}>
-              {pack.tenant.brandName} · {pack.tenant.taglineKo}
-            </strong>
-
-            {/* Zero-Code White-Label Customer Pack Switcher */}
-            <button
-              type="button"
-              data-testid="slice-pack-switch"
-              onClick={handleSwitchWhiteLabelPack}
-              title="코드 수정 없이 다른 고객사 화이트라벨 사옥 팩으로 즉시 전환"
-              style={{
-                padding: '3.5px 8.5px',
-                borderRadius: 999,
-                border: `1px solid ${activePackKey === 'acme' ? '#38BDF8' : 'rgba(214, 184, 137, 0.45)'}`,
-                background: activePackKey === 'acme' ? 'rgba(56, 189, 248, 0.16)' : 'transparent',
-                color: activePackKey === 'acme' ? (isNoir ? '#7DD3FC' : '#0369A1') : 'inherit',
-                fontSize: 10.5,
-                fontWeight: 700,
-                cursor: 'pointer',
-                whiteSpace: 'nowrap',
-              }}
-            >
-              {activePackKey === 'acme' ? '← iNVTRY 복귀' : '고객사 팩 전환 ⇄'}
-            </button>
-
-            {/* Seamless Multi-Room Switcher Segmented Control */}
-            <div
-              role="tablist"
-              aria-label="사옥 공간 전환"
-              style={{
-                display: 'inline-flex',
-                alignItems: 'center',
-                padding: 2.5,
-                borderRadius: 999,
-                background: isNoir ? 'rgba(255,255,255,0.08)' : 'rgba(24,24,27,0.08)',
-                border: isNoir ? '1px solid rgba(255,255,255,0.12)' : '1px solid rgba(24,24,27,0.12)',
-                gap: 2,
-              }}
-            >
-              {(
-                [
-                  { id: 'exec-suite' as RoomId, label: '임원실', count: execCount },
-                  { id: 'boardroom-suite' as RoomId, label: '대회의실', count: boardroomCount },
-                ] as const
-              ).map((rm) => {
-                const active = activeRoomId === rm.id;
-                return (
-                  <button
-                    key={rm.id}
-                    type="button"
-                    role="tab"
-                    aria-selected={active}
-                    data-testid={`slice-room-${rm.id}`}
-                    onClick={() => handleSwitchRoom(rm.id)}
-                    style={{
-                      display: 'inline-flex',
-                      alignItems: 'center',
-                      gap: 5,
-                      padding: '4px 10px',
-                      borderRadius: 999,
-                      border: 'none',
-                      background: active ? (isNoir ? '#FFFFFF' : '#18181B') : 'transparent',
-                      color: active ? (isNoir ? '#0E0F12' : '#FFFFFF') : 'inherit',
-                      fontSize: 11.5,
-                      fontWeight: 700,
-                      cursor: 'pointer',
-                      fontVariantNumeric: 'tabular-nums',
-                      whiteSpace: 'nowrap',
-                    }}
-                  >
-                    <span>{rm.label}</span>
-                    <span
-                      style={{
-                        minWidth: 16,
-                        height: 16,
-                        padding: '0 4px',
-                        borderRadius: 999,
-                        display: 'inline-flex',
-                        alignItems: 'center',
-                        justifyContent: 'center',
-                        fontSize: 10,
-                        fontWeight: 700,
-                        background:
-                          rm.count > 0
-                            ? active
-                              ? '#4ADE80'
-                              : 'rgba(74, 222, 128, 0.22)'
-                            : isNoir
-                              ? 'rgba(255,255,255,0.12)'
-                              : 'rgba(24,24,27,0.1)',
-                        color:
-                          rm.count > 0
-                            ? active
-                              ? '#0E0F12'
-                              : isNoir
-                                ? '#86EFAC'
-                                : '#166534'
-                            : active
-                              ? isNoir
-                                ? '#52525B'
-                                : '#D4D4D8'
-                              : 'inherit',
-                      }}
-                    >
-                      {rm.count}
-                    </span>
-                  </button>
-                );
-              })}
+          <div className="exec-slice-header-row1">
+            <div className="exec-slice-brand-wrap">
+              <span
+                style={{
+                  width: 22,
+                  height: 22,
+                  borderRadius: 6,
+                  background: activePackKey !== 'invtry' ? pack.tenant.accentHex : isNoir ? '#FFFFFF' : '#18181B',
+                  color: activePackKey !== 'invtry' ? '#0E0F12' : isNoir ? '#18181B' : '#FFFFFF',
+                  fontWeight: 800,
+                  fontSize: 10,
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  flexShrink: 0,
+                }}
+              >
+                {pack.tenant.brandName.slice(0, 2)}
+              </span>
+              <strong data-testid="slice-brand-title" className="exec-slice-brand-title">
+                <span>{pack.tenant.brandName}</span>
+                <span className="exec-slice-tagline"> · {pack.tenant.taglineKo}</span>
+              </strong>
             </div>
 
+            <div style={{ display: 'inline-flex', alignItems: 'center', gap: 6, flexShrink: 0 }}>
+              {/* Seamless Multi-Room Switcher Segmented Control */}
+              <div
+                role="tablist"
+                aria-label="사옥 공간 전환"
+                style={{
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  padding: 2,
+                  borderRadius: 999,
+                  background: isNoir ? 'rgba(255,255,255,0.08)' : 'rgba(24,24,27,0.08)',
+                  border: isNoir ? '1px solid rgba(255,255,255,0.12)' : '1px solid rgba(24,24,27,0.12)',
+                  gap: 2,
+                }}
+              >
+                {(
+                  [
+                    { id: 'exec-suite' as RoomId, label: '임원실', count: execCount },
+                    { id: 'boardroom-suite' as RoomId, label: '대회의실', count: boardroomCount },
+                  ] as const
+                ).map((rm) => {
+                  const active = activeRoomId === rm.id;
+                  return (
+                    <button
+                      key={rm.id}
+                      type="button"
+                      role="tab"
+                      aria-selected={active}
+                      data-testid={`slice-room-${rm.id}`}
+                      onClick={() => handleSwitchRoom(rm.id)}
+                      style={{
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                        gap: 4,
+                        padding: '3.5px 8.5px',
+                        borderRadius: 999,
+                        border: 'none',
+                        background: active ? (isNoir ? '#FFFFFF' : '#18181B') : 'transparent',
+                        color: active ? (isNoir ? '#0E0F12' : '#FFFFFF') : 'inherit',
+                        fontSize: 11,
+                        fontWeight: 700,
+                        cursor: 'pointer',
+                        fontVariantNumeric: 'tabular-nums',
+                        whiteSpace: 'nowrap',
+                      }}
+                    >
+                      <span>{rm.label}</span>
+                      <span
+                        style={{
+                          minWidth: 16,
+                          height: 16,
+                          padding: '0 4px',
+                          borderRadius: 999,
+                          display: 'inline-flex',
+                          alignItems: 'center',
+                          justifyContent: 'center',
+                          fontSize: 10,
+                          fontWeight: 700,
+                          background:
+                            rm.count > 0
+                              ? active
+                                ? '#4ADE80'
+                                : 'rgba(74, 222, 128, 0.22)'
+                              : isNoir
+                                ? 'rgba(255,255,255,0.12)'
+                                : 'rgba(24,24,27,0.1)',
+                          color:
+                            rm.count > 0
+                              ? active
+                                ? '#0E0F12'
+                                : isNoir
+                                  ? '#86EFAC'
+                                  : '#166534'
+                              : active
+                                ? isNoir
+                                  ? '#52525B'
+                                  : '#D4D4D8'
+                                : 'inherit',
+                        }}
+                      >
+                        {rm.count}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+
+              {/* Zero-Code White-Label Customer Pack Switcher */}
+              <button
+                type="button"
+                data-testid="slice-pack-switch"
+                onClick={handleSwitchWhiteLabelPack}
+                title="코드 수정 없이 다른 고객사 화이트라벨 사옥 팩으로 즉시 전환"
+                className="exec-slice-pill"
+                style={{
+                  padding: '3.5px 8px',
+                  borderRadius: 999,
+                  border: `1px solid ${activePackKey === 'acme' ? '#38BDF8' : 'rgba(214, 184, 137, 0.45)'}`,
+                  background: activePackKey === 'acme' ? 'rgba(56, 189, 248, 0.16)' : 'transparent',
+                  color: activePackKey === 'acme' ? (isNoir ? '#7DD3FC' : '#0369A1') : 'inherit',
+                  fontSize: 10.5,
+                  fontWeight: 700,
+                  cursor: 'pointer',
+                  whiteSpace: 'nowrap',
+                }}
+              >
+                <span className="exec-slice-label-full">
+                  {activePackKey === 'acme' ? '← iNVTRY 복귀' : '고객사 팩 전환 ⇄'}
+                </span>
+                <span className="exec-slice-label-short">
+                  {activePackKey === 'acme' ? 'iNVTRY' : '팩 전환'}
+                </span>
+              </button>
+            </div>
+          </div>
+
+          {/* Camera Focus & Key Operations Controls (Single Horizontally Scrollable Rail on Mobile) */}
+          <div className="exec-slice-header-rail">
             <span
+              className="exec-slice-pill"
               style={{
-                fontSize: 11,
-                padding: '2px 8px',
+                fontSize: 10.5,
+                padding: '3.5px 8px',
                 borderRadius: 999,
                 background: isNoir ? 'rgba(255,255,255,0.08)' : 'rgba(24,24,27,0.07)',
                 color:
@@ -1106,7 +1117,6 @@ export const ExecSuiteSlicePage: React.FC = () => {
                       : '#3F3F46',
                 fontWeight: 600,
                 fontVariantNumeric: 'tabular-nums',
-                whiteSpace: 'nowrap',
               }}
             >
               {snapshot?.doorOpen
@@ -1115,16 +1125,14 @@ export const ExecSuiteSlicePage: React.FC = () => {
                   ? '● OLED 워룸 가동'
                   : `${bridgeConnected ? '● LIVE ' : ''}${hourDisplay} · ${liveWeatherBadge}`}
             </span>
-          </div>
 
-          {/* Camera Focus & Key Operations Controls */}
-          <div style={{ display: 'flex', gap: 5, flexWrap: 'wrap', alignItems: 'center' }}>
             {activePresets.map((p) => (
               <button
                 key={p.key}
                 type="button"
                 data-testid={`slice-preset-${p.key}`}
                 onClick={() => handlePreset(p.key)}
+                className="exec-slice-pill"
                 style={{
                   padding: '4.5px 9px',
                   borderRadius: 999,
@@ -1134,17 +1142,19 @@ export const ExecSuiteSlicePage: React.FC = () => {
                   fontSize: 11,
                   fontWeight: 600,
                   cursor: 'pointer',
-                  whiteSpace: 'nowrap',
                 }}
               >
                 {p.label}
               </button>
             ))}
 
+            <span className="exec-slice-rail-sep" aria-hidden="true" />
+
             <button
               type="button"
               data-testid="slice-toggle-integrations"
               onClick={() => toggleRightDrawer('integrations')}
+              className="exec-slice-pill"
               style={{
                 padding: '4.5px 9.5px',
                 borderRadius: 999,
@@ -1155,7 +1165,6 @@ export const ExecSuiteSlicePage: React.FC = () => {
                 fontWeight: 700,
                 cursor: 'pointer',
                 fontVariantNumeric: 'tabular-nums',
-                whiteSpace: 'nowrap',
               }}
             >
               {initialProbeDone ? `연동 허브 (${healthyIntegrations}/6)` : '연동 허브 (측정 중)'}
@@ -1165,6 +1174,7 @@ export const ExecSuiteSlicePage: React.FC = () => {
               type="button"
               data-testid="slice-toggle-inbox-top"
               onClick={() => toggleRightDrawer('inbox')}
+              className="exec-slice-pill"
               style={{
                 padding: '4.5px 9.5px',
                 borderRadius: 999,
@@ -1183,7 +1193,6 @@ export const ExecSuiteSlicePage: React.FC = () => {
                 fontWeight: 700,
                 cursor: 'pointer',
                 fontVariantNumeric: 'tabular-nums',
-                whiteSpace: 'nowrap',
               }}
             >
               인박스 ({approvals.length})
@@ -1193,6 +1202,7 @@ export const ExecSuiteSlicePage: React.FC = () => {
               type="button"
               data-testid="slice-toggle-curtain"
               onClick={handleToggleCurtains}
+              className="exec-slice-pill"
               style={{
                 padding: '4.5px 9px',
                 borderRadius: 999,
@@ -1202,7 +1212,6 @@ export const ExecSuiteSlicePage: React.FC = () => {
                 fontSize: 11,
                 fontWeight: 600,
                 cursor: 'pointer',
-                whiteSpace: 'nowrap',
               }}
             >
               {curtainsClosed ? '커튼 닫힘' : '커튼 열림'}
@@ -1212,6 +1221,7 @@ export const ExecSuiteSlicePage: React.FC = () => {
               type="button"
               data-testid="slice-toggle-lights"
               onClick={handleCycleLights}
+              className="exec-slice-pill"
               style={{
                 padding: '4.5px 9px',
                 borderRadius: 999,
@@ -1221,7 +1231,6 @@ export const ExecSuiteSlicePage: React.FC = () => {
                 fontSize: 11,
                 fontWeight: 600,
                 cursor: 'pointer',
-                whiteSpace: 'nowrap',
               }}
             >
               조명: {lightsMode === 'auto' ? '자동' : lightsMode === 'on' ? '켜짐' : '꺼짐'}
@@ -1231,6 +1240,7 @@ export const ExecSuiteSlicePage: React.FC = () => {
               type="button"
               data-testid="slice-toggle-sound"
               onClick={() => ctrlRef.current?.setSoundEnabled(!snapshot?.soundEnabled)}
+              className="exec-slice-pill"
               style={{
                 padding: '4.5px 9px',
                 borderRadius: 999,
@@ -1240,7 +1250,6 @@ export const ExecSuiteSlicePage: React.FC = () => {
                 fontSize: 11,
                 fontWeight: 600,
                 cursor: 'pointer',
-                whiteSpace: 'nowrap',
               }}
             >
               {snapshot?.soundEnabled ? '사운드 ON' : '음소거'}
@@ -1251,6 +1260,7 @@ export const ExecSuiteSlicePage: React.FC = () => {
               data-testid="slice-toggle-notify"
               onClick={() => void handleToggleNotifications()}
               title="백그라운드 탭 결재·경보 OS 알림 토글"
+              className="exec-slice-pill"
               style={{
                 padding: '4.5px 9px',
                 borderRadius: 999,
@@ -1260,7 +1270,6 @@ export const ExecSuiteSlicePage: React.FC = () => {
                 fontSize: 11,
                 fontWeight: 600,
                 cursor: 'pointer',
-                whiteSpace: 'nowrap',
               }}
             >
               {notificationsEnabled ? '알림 ON' : '알림'}
@@ -1270,6 +1279,7 @@ export const ExecSuiteSlicePage: React.FC = () => {
               type="button"
               data-testid="slice-toggle-logs"
               onClick={() => toggleRightDrawer('logs')}
+              className="exec-slice-pill"
               style={{
                 padding: '4.5px 9px',
                 borderRadius: 999,
@@ -1279,7 +1289,6 @@ export const ExecSuiteSlicePage: React.FC = () => {
                 fontSize: 11,
                 fontWeight: 600,
                 cursor: 'pointer',
-                whiteSpace: 'nowrap',
               }}
             >
               로그
@@ -1294,6 +1303,7 @@ export const ExecSuiteSlicePage: React.FC = () => {
                 setSelected(null);
               }}
               title="순수 2D 사옥 월페이퍼 모드 전환 (단축키 H)"
+              className="exec-slice-pill"
               style={{
                 padding: '4.5px 8.5px',
                 borderRadius: 999,
@@ -1303,7 +1313,6 @@ export const ExecSuiteSlicePage: React.FC = () => {
                 fontSize: 11,
                 fontWeight: 600,
                 cursor: 'pointer',
-                whiteSpace: 'nowrap',
               }}
             >
               HUD 숨김
@@ -1311,6 +1320,7 @@ export const ExecSuiteSlicePage: React.FC = () => {
 
             <a
               href="/office-studio/"
+              className="exec-slice-pill"
               style={{
                 padding: '4.5px 9px',
                 borderRadius: 999,
@@ -1319,7 +1329,6 @@ export const ExecSuiteSlicePage: React.FC = () => {
                 textDecoration: 'none',
                 fontSize: 11,
                 fontWeight: 600,
-                whiteSpace: 'nowrap',
               }}
             >
               납품 에디터 ↗
@@ -1329,11 +1338,53 @@ export const ExecSuiteSlicePage: React.FC = () => {
       )}
 
       {/* Main Responsive Stage Canvas */}
-      <main style={{ flex: 1, position: 'relative', minHeight: 0, width: '100%' }}>
+      <main style={{ flex: 1, position: 'relative', minHeight: 0, width: '100%', overflow: 'hidden' }}>
         <canvas
           ref={canvasRef}
+          data-testid="slice-canvas"
           style={{ width: '100%', height: '100%', display: 'block', cursor: 'grab', touchAction: 'none' }}
         />
+
+        {/* Floating Bottom-Left Zoom Controls Pill (`zIndex: 14`) */}
+        {!hudHidden && (
+          <div
+            data-testid="slice-zoom-controls"
+            className={`exec-slice-zoom-controls ${isNoir ? 'exec-slice-zoom-controls--noir' : 'exec-slice-zoom-controls--day'}`}
+            role="group"
+            aria-label="화면 배율 조절"
+          >
+            <button
+              type="button"
+              data-testid="slice-zoom-out"
+              aria-label="화면 축소"
+              className="exec-slice-zoom-btn"
+              onClick={() => ctrlRef.current?.zoomBy(1 / 1.25)}
+            >
+              −
+            </button>
+            <button
+              type="button"
+              data-testid="slice-zoom-reset"
+              aria-label="화면 배율 초기화"
+              className="exec-slice-zoom-pct"
+              onClick={() => {
+                setPreset('ALL');
+                ctrlRef.current?.resetCamera();
+              }}
+            >
+              {zoomPct}%
+            </button>
+            <button
+              type="button"
+              data-testid="slice-zoom-in"
+              aria-label="화면 확대"
+              className="exec-slice-zoom-btn"
+              onClick={() => ctrlRef.current?.zoomBy(1.25)}
+            >
+              +
+            </button>
+          </div>
+        )}
 
         {/* Minimal Floating Restore Pill in HUD Wallpaper Mode (`H` key) */}
         {hudHidden && (
@@ -1343,9 +1394,10 @@ export const ExecSuiteSlicePage: React.FC = () => {
             onClick={() => setHudHidden(false)}
             style={{
               position: 'absolute',
-              bottom: 16,
-              right: 16,
+              bottom: 'max(16px, env(safe-area-inset-bottom))',
+              right: 'max(16px, env(safe-area-inset-right))',
               padding: '7px 14px',
+              minHeight: 40,
               borderRadius: 999,
               border: '1px solid rgba(255,255,255,0.22)',
               background: 'rgba(14, 15, 18, 0.78)',
@@ -1366,12 +1418,8 @@ export const ExecSuiteSlicePage: React.FC = () => {
         {!hudHidden && approvals.length > 0 && rightDrawer !== 'inbox' && (
           <aside
             data-testid="slice-approval-card"
+            className="exec-slice-approval-card"
             style={{
-              position: 'absolute',
-              bottom: 16,
-              right: 16,
-              width: 304,
-              maxWidth: 'calc(100vw - 32px)',
               padding: 13,
               borderRadius: 14,
               background: isNoir ? 'rgba(18, 20, 25, 0.95)' : 'rgba(255, 255, 255, 0.96)',
@@ -1457,17 +1505,9 @@ export const ExecSuiteSlicePage: React.FC = () => {
         {!hudHidden && selectedLive && (
           <aside
             data-testid="slice-actor-inspector"
+            className="exec-slice-sheet exec-slice-sheet--inspector"
             style={{
-              position: 'absolute',
-              top: 14,
-              left: 14,
-              width: 292,
-              maxWidth: 'calc(100vw - 28px)',
-              maxHeight: 'calc(100% - 28px)',
-              overflowY: 'auto',
-              boxSizing: 'border-box',
               padding: 12,
-              borderRadius: 14,
               background: isNoir ? 'rgba(18, 20, 25, 0.94)' : 'rgba(255, 255, 255, 0.95)',
               border: isNoir ? '1px solid rgba(255,255,255,0.12)' : '1px solid rgba(24,24,27,0.12)',
               backdropFilter: 'blur(12px)',
@@ -1504,8 +1544,9 @@ export const ExecSuiteSlicePage: React.FC = () => {
               </div>
               <button
                 type="button"
+                aria-label="닫기"
+                className="exec-slice-close-btn"
                 onClick={() => setSelected(null)}
-                style={{ border: 'none', background: 'transparent', color: 'inherit', opacity: 0.6, cursor: 'pointer' }}
               >
                 ✕
               </button>
@@ -1564,6 +1605,7 @@ export const ExecSuiteSlicePage: React.FC = () => {
                 <input
                   type="text"
                   data-testid="slice-direct-command-input"
+                  className="exec-slice-input"
                   value={commandInput}
                   onChange={(e) => setCommandInput(e.target.value)}
                   placeholder={`${selectedLive.nickname}에게 바로 지시 입력...`}
@@ -1739,16 +1781,9 @@ export const ExecSuiteSlicePage: React.FC = () => {
         {!hudHidden && rightDrawer === 'logs' && snapshot && (
           <aside
             data-testid="slice-logs-drawer"
+            className="exec-slice-sheet exec-slice-sheet--logs"
             style={{
-              position: 'absolute',
-              top: 14,
-              right: 14,
-              width: 295,
-              maxWidth: 'calc(100vw - 28px)',
-              maxHeight: '58%',
-              overflowY: 'auto',
               padding: 12,
-              borderRadius: 14,
               background: isNoir ? 'rgba(18, 20, 25, 0.94)' : 'rgba(255, 255, 255, 0.95)',
               border: isNoir ? '1px solid rgba(255,255,255,0.12)' : '1px solid rgba(24,24,27,0.12)',
               backdropFilter: 'blur(12px)',
@@ -1760,8 +1795,9 @@ export const ExecSuiteSlicePage: React.FC = () => {
               <span style={{ fontSize: 11.5, fontWeight: 700, opacity: 0.85 }}>실시간 자율 판단 & 외부 연동 로그</span>
               <button
                 type="button"
+                aria-label="닫기"
+                className="exec-slice-close-btn"
                 onClick={() => setRightDrawer('none')}
-                style={{ border: 'none', background: 'transparent', color: 'inherit', opacity: 0.65, cursor: 'pointer' }}
               >
                 ✕
               </button>
@@ -1790,29 +1826,23 @@ export const ExecSuiteSlicePage: React.FC = () => {
       {/* Bottom Dock: Clean Operations Mode Strip (default) + Expandable Sandbox Simulator */}
       {!hudHidden && (
         <footer
+          className="exec-slice-footer"
           style={{
-            display: 'flex',
-            flexDirection: 'column',
-            gap: 7,
-            padding: '7px 14px 9px',
             borderTop: isNoir ? '1px solid rgba(255,255,255,0.08)' : '1px solid rgba(24,24,27,0.08)',
             background: isNoir ? 'rgba(14, 15, 18, 0.94)' : 'rgba(241, 242, 237, 0.95)',
-            zIndex: 20,
           }}
         >
           {/* Minimal Live Operations Strip */}
-          <div
-            data-testid="slice-ops-strip"
-            style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap' }}
-          >
-            <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap', fontSize: 11 }}>
-              <span style={{ fontWeight: 700, color: bridgeConnected ? '#4ADE80' : '#D6B889', whiteSpace: 'nowrap' }}>
+          <div data-testid="slice-ops-strip" className="exec-slice-ops-strip">
+            <div className="exec-slice-ops-meta">
+              <span style={{ fontWeight: 700, color: bridgeConnected ? '#4ADE80' : '#D6B889', whiteSpace: 'nowrap', flexShrink: 0 }}>
                 {bridgeConnected ? '● 실전 관제 연결됨' : '○ 로컬 스탠드얼론'}
               </span>
               <button
                 type="button"
                 data-testid="slice-open-inbox-btn"
                 onClick={() => toggleRightDrawer('inbox', approvals.length > 0 ? 'approvals' : 'commands')}
+                className="exec-slice-pill"
                 style={{
                   padding: '2.5px 8.5px',
                   borderRadius: 999,
@@ -1828,15 +1858,15 @@ export const ExecSuiteSlicePage: React.FC = () => {
                   fontWeight: 700,
                   cursor: 'pointer',
                   fontVariantNumeric: 'tabular-nums',
-                  whiteSpace: 'nowrap',
                 }}
               >
                 결재 대기 {approvals.length} · 명령 큐 {pendingCommandCount}
               </button>
-              <span style={{ opacity: 0.72, fontVariantNumeric: 'tabular-nums', whiteSpace: 'nowrap' }}>
+              <span style={{ opacity: 0.72, fontVariantNumeric: 'tabular-nums', whiteSpace: 'nowrap', flexShrink: 0 }}>
                 커넥터 {initialProbeDone ? `${healthyIntegrations}/6` : '측정 중'} · 에이전트 {pack.agents.length}명
               </span>
               <span
+                className="exec-slice-headline"
                 style={{
                   opacity: 0.65,
                   maxWidth: 320,
@@ -1849,101 +1879,98 @@ export const ExecSuiteSlicePage: React.FC = () => {
               </span>
             </div>
 
-          <div style={{ display: 'flex', alignItems: 'center', gap: 5, flexWrap: 'wrap' }}>
-            <button
-              type="button"
-              data-testid="slice-toggle-roam"
-              onClick={() => ctrlRef.current?.setAutonomousRoam(!snapshot?.autonomousRoamEnabled)}
-              style={{
-                padding: '3.5px 8.5px',
-                borderRadius: 999,
-                border: isNoir ? '1px solid rgba(255,255,255,0.14)' : '1px solid rgba(24,24,27,0.14)',
-                background: snapshot?.autonomousRoamEnabled === false ? '#38BDF8' : 'transparent',
-                color: snapshot?.autonomousRoamEnabled === false ? '#0E0F12' : 'inherit',
-                fontSize: 10.5,
-                fontWeight: 600,
-                cursor: 'pointer',
-                whiteSpace: 'nowrap',
-              }}
-            >
-              {snapshot?.autonomousRoamEnabled === false ? '실업무 전용 ON' : '자율 생활 활성'}
-            </button>
+            <div className="exec-slice-ops-actions">
+              <button
+                type="button"
+                data-testid="slice-toggle-roam"
+                onClick={() => ctrlRef.current?.setAutonomousRoam(!snapshot?.autonomousRoamEnabled)}
+                className="exec-slice-pill"
+                style={{
+                  padding: '3.5px 8.5px',
+                  borderRadius: 999,
+                  border: isNoir ? '1px solid rgba(255,255,255,0.14)' : '1px solid rgba(24,24,27,0.14)',
+                  background: snapshot?.autonomousRoamEnabled === false ? '#38BDF8' : 'transparent',
+                  color: snapshot?.autonomousRoamEnabled === false ? '#0E0F12' : 'inherit',
+                  fontSize: 10.5,
+                  fontWeight: 600,
+                  cursor: 'pointer',
+                }}
+              >
+                {snapshot?.autonomousRoamEnabled === false ? '실업무 전용 ON' : '자율 생활 활성'}
+              </button>
 
-            <button
-              type="button"
-              data-testid="slice-toggle-director"
-              onClick={() => ctrlRef.current?.setAutoDirector(!snapshot?.autoDirectorEnabled)}
-              style={{
-                padding: '3.5px 8.5px',
-                borderRadius: 999,
-                border: isNoir ? '1px solid rgba(255,255,255,0.14)' : '1px solid rgba(24,24,27,0.14)',
-                background: snapshot?.autoDirectorEnabled ? 'rgba(214, 184, 137, 0.22)' : 'transparent',
-                color: 'inherit',
-                fontSize: 10.5,
-                fontWeight: 600,
-                cursor: 'pointer',
-                whiteSpace: 'nowrap',
-              }}
-            >
-              오토 카메라 {snapshot?.autoDirectorEnabled ? 'ON' : 'OFF'}
-            </button>
+              <button
+                type="button"
+                data-testid="slice-toggle-director"
+                onClick={() => ctrlRef.current?.setAutoDirector(!snapshot?.autoDirectorEnabled)}
+                className="exec-slice-pill"
+                style={{
+                  padding: '3.5px 8.5px',
+                  borderRadius: 999,
+                  border: isNoir ? '1px solid rgba(255,255,255,0.14)' : '1px solid rgba(24,24,27,0.14)',
+                  background: snapshot?.autoDirectorEnabled ? 'rgba(214, 184, 137, 0.22)' : 'transparent',
+                  color: 'inherit',
+                  fontSize: 10.5,
+                  fontWeight: 600,
+                  cursor: 'pointer',
+                }}
+              >
+                오토 카메라 {snapshot?.autoDirectorEnabled ? 'ON' : 'OFF'}
+              </button>
 
-            <button
-              type="button"
-              data-testid="slice-toggle-walkmask"
-              onClick={() => setShowWalkmask((v) => !v)}
-              style={{
-                padding: '3.5px 8.5px',
-                borderRadius: 999,
-                border: isNoir ? '1px solid rgba(255,255,255,0.14)' : '1px solid rgba(24,24,27,0.14)',
-                background: showWalkmask ? '#38BDF8' : 'transparent',
-                color: showWalkmask ? '#0E0F12' : 'inherit',
-                fontSize: 10.5,
-                fontWeight: 600,
-                cursor: 'pointer',
-                whiteSpace: 'nowrap',
-              }}
-            >
-              동선
-            </button>
+              <button
+                type="button"
+                data-testid="slice-toggle-walkmask"
+                onClick={() => setShowWalkmask((v) => !v)}
+                className="exec-slice-pill"
+                style={{
+                  padding: '3.5px 8.5px',
+                  borderRadius: 999,
+                  border: isNoir ? '1px solid rgba(255,255,255,0.14)' : '1px solid rgba(24,24,27,0.14)',
+                  background: showWalkmask ? '#38BDF8' : 'transparent',
+                  color: showWalkmask ? '#0E0F12' : 'inherit',
+                  fontSize: 10.5,
+                  fontWeight: 600,
+                  cursor: 'pointer',
+                }}
+              >
+                동선
+              </button>
 
-            <button
-              type="button"
-              data-testid="slice-mode-toggle"
-              onClick={() => setSandboxMode((v) => !v)}
-              style={{
-                padding: '3.5px 9.5px',
-                borderRadius: 999,
-                border: sandboxMode
-                  ? '1px solid #D6B889'
-                  : isNoir
-                    ? '1px solid rgba(255,255,255,0.2)'
-                    : '1px solid rgba(24,24,27,0.2)',
-                background: sandboxMode ? '#D6B889' : 'transparent',
-                color: sandboxMode ? '#0E0F12' : 'inherit',
-                fontSize: 10.5,
-                fontWeight: 700,
-                cursor: 'pointer',
-                whiteSpace: 'nowrap',
-              }}
-            >
-              {sandboxMode ? '샌드박스 닫기 ▾' : '샌드박스 · 시뮬레이터 ▴'}
-            </button>
+              <button
+                type="button"
+                data-testid="slice-mode-toggle"
+                onClick={() => setSandboxMode((v) => !v)}
+                className="exec-slice-pill"
+                style={{
+                  padding: '3.5px 9.5px',
+                  borderRadius: 999,
+                  border: sandboxMode
+                    ? '1px solid #D6B889'
+                    : isNoir
+                      ? '1px solid rgba(255,255,255,0.2)'
+                      : '1px solid rgba(24,24,27,0.2)',
+                  background: sandboxMode ? '#D6B889' : 'transparent',
+                  color: sandboxMode ? '#0E0F12' : 'inherit',
+                  fontSize: 10.5,
+                  fontWeight: 700,
+                  cursor: 'pointer',
+                }}
+              >
+                {sandboxMode ? '샌드박스 닫기 ▾' : '샌드박스 · 시뮬레이터 ▴'}
+              </button>
+            </div>
           </div>
-        </div>
 
-        {/* Expandable Sandbox Simulator Controls (hidden by default in clean Production Ops mode!) */}
-        {sandboxMode && (
-          <div
-            data-testid="slice-sandbox-panel"
-            style={{
-              display: 'flex',
-              flexDirection: 'column',
-              gap: 6,
-              paddingTop: 6,
-              borderTop: isNoir ? '1px dashed rgba(255,255,255,0.1)' : '1px dashed rgba(24,24,27,0.1)',
-            }}
-          >
+          {/* Expandable Sandbox Simulator Controls (hidden by default in clean Production Ops mode!) */}
+          {sandboxMode && (
+            <div
+              data-testid="slice-sandbox-panel"
+              className="exec-slice-sandbox-panel"
+              style={{
+                borderTop: isNoir ? '1px dashed rgba(255,255,255,0.1)' : '1px dashed rgba(24,24,27,0.1)',
+              }}
+            >
             <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 8, flexWrap: 'wrap' }}>
               <div style={{ display: 'flex', alignItems: 'center', gap: 5, flexWrap: 'wrap', justifyContent: 'center' }}>
                 {TIME_PRESETS.map((tp) => (

@@ -17,6 +17,18 @@ import {
   type OfficePackManifest,
   type UVPoint,
 } from './officePackSchema.ts';
+import {
+  clampCameraFocus,
+  computeAnchoredZoom,
+  computePinchUpdate,
+  computeStageRect as computeStageRectMath,
+  type StageContentBounds,
+} from './stageCameraMath.ts';
+import './officeStudio.css';
+
+const STUDIO_MIN_ZOOM = 0.85;
+const STUDIO_MAX_ZOOM = 4.0;
+const STUDIO_DEFAULT_ZOOM = 1.0;
 
 type EditorLayerKey =
   | 'walkable'
@@ -74,7 +86,7 @@ export const OfficeStudioEditorPage: React.FC = () => {
   const [previewCurtain, setPreviewCurtain] = useState<boolean>(false);
   const [previewDoorOpen, setPreviewDoorOpen] = useState<boolean>(false);
   const [previewOled, setPreviewOled] = useState<boolean>(true);
-  const [hoverUV, setHoverUV] = useState<UVPoint | null>(null);
+  const [zoomPct, setZoomPct] = useState<number>(100);
   const [astarPoints, setAstarPoints] = useState<UVPoint[]>([]);
   const [astarRoute, setAstarRoute] = useState<UVPoint[]>([]);
   const [copiedSnippet, setCopiedSnippet] = useState<'webhook' | 'mcp' | 'share' | 'apiKey' | 'readToken' | null>(null);
@@ -84,11 +96,44 @@ export const OfficeStudioEditorPage: React.FC = () => {
   const [publishResult, setPublishResult] = useState<PublishedTenantResult | null>(null);
 
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const uvBadgeRef = useRef<HTMLDivElement | null>(null);
   const dragRef = useRef<DragHandle | null>(null);
   const imgsRef = useRef<Record<string, HTMLImageElement>>({});
+  const camRef = useRef({
+    zoom: STUDIO_DEFAULT_ZOOM,
+    targetZoom: STUDIO_DEFAULT_ZOOM,
+    focusU: 0.5,
+    focusV: 0.5,
+    targetU: 0.5,
+    targetV: 0.5,
+  });
+  const pointersRef = useRef<Map<number, { x: number; y: number }>>(new Map());
+  const pinchRef = useRef<{ active: boolean; midX: number; midY: number; dist: number }>({
+    active: false,
+    midX: 0,
+    midY: 0,
+    dist: 0,
+  });
+  const panRef = useRef<{ pointerId: number; lastX: number; lastY: number } | null>(null);
+  const movedRef = useRef<boolean>(false);
+  const wasPinchingRef = useRef<boolean>(false);
 
   const room = pack.rooms[activeRoomIdx] ?? pack.rooms[0];
   const validation = useMemo(() => validateOfficePackManifest(pack), [pack]);
+
+  const stageBounds = useMemo<StageContentBounds>(
+    () => ({
+      stageW: room.width,
+      stageH: room.height,
+      contentWFrac: 0.78,
+      contentHFrac: 0.94,
+      defaultFocusU: 0.5,
+      defaultFocusV: 0.5,
+      padX: 0.94,
+      padY: 0.92,
+    }),
+    [room.width, room.height]
+  );
 
   useEffect(() => {
     document.title = `${pack.tenant.brandName} · Office Pack Studio`;
@@ -252,247 +297,401 @@ export const OfficeStudioEditorPage: React.FC = () => {
 
   const computeStageRect = useCallback(
     (vpW: number, vpH: number) => {
-      const scale = Math.min((vpW * 0.96) / room.width, (vpH * 0.94) / room.height);
-      const drawW = room.width * scale;
-      const drawH = room.height * scale;
-      return {
-        ox: (vpW - drawW) * 0.5,
-        oy: (vpH - drawH) * 0.5,
-        drawW,
-        drawH,
-        scale,
-      };
+      const cam = camRef.current;
+      return computeStageRectMath(
+        vpW,
+        vpH,
+        { zoom: cam.zoom, focusU: cam.focusU, focusV: cam.focusV },
+        stageBounds
+      );
     },
-    [room.width, room.height]
+    [stageBounds]
   );
+
+  const syncZoomPct = useCallback((nextZoom: number) => {
+    const pct = Math.round(nextZoom * 100);
+    setZoomPct((prev) => (prev === pct ? prev : pct));
+  }, []);
+
+  const zoomStudioBy = useCallback(
+    (factor: number) => {
+      const canvas = canvasRef.current;
+      const vpW = canvas?.clientWidth || 960;
+      const vpH = canvas?.clientHeight || 540;
+      const cam = camRef.current;
+      const next = computeAnchoredZoom(
+        vpW,
+        vpH,
+        { zoom: cam.targetZoom, focusU: cam.targetU, focusV: cam.targetV },
+        cam.targetZoom * factor,
+        vpW * 0.5,
+        vpH * 0.5,
+        stageBounds,
+        STUDIO_MIN_ZOOM,
+        STUDIO_MAX_ZOOM
+      );
+      cam.targetZoom = next.zoom;
+      cam.targetU = next.focusU;
+      cam.targetV = next.focusV;
+      syncZoomPct(next.zoom);
+    },
+    [stageBounds, syncZoomPct]
+  );
+
+  const resetStudioCamera = useCallback(() => {
+    const cam = camRef.current;
+    cam.targetZoom = STUDIO_DEFAULT_ZOOM;
+    cam.targetU = stageBounds.defaultFocusU;
+    cam.targetV = stageBounds.defaultFocusV;
+    syncZoomPct(STUDIO_DEFAULT_ZOOM);
+  }, [stageBounds.defaultFocusU, stageBounds.defaultFocusV, syncZoomPct]);
+
+  // Reset camera cleanly when switching rooms
+  useEffect(() => {
+    resetStudioCamera();
+  }, [activeRoomIdx, resetStudioCamera]);
+
+  // Native non-passive wheel zoom, Safari gesture pinch guard & ResizeObserver pan re-clamp
+  useEffect(() => {
+    const canvas = canvasRef.current;
+    if (!canvas) return undefined;
+
+    const onWheel = (e: WheelEvent) => {
+      e.preventDefault();
+      const box = canvas.getBoundingClientRect();
+      const vpW = box.width || canvas.clientWidth || 960;
+      const vpH = box.height || canvas.clientHeight || 540;
+      const cx = e.clientX - box.left;
+      const cy = e.clientY - box.top;
+      const factor = e.ctrlKey
+        ? Math.max(0.75, Math.min(1.35, Math.exp(-e.deltaY * 0.01)))
+        : e.deltaY < 0
+          ? 1.14
+          : 1 / 1.14;
+      const cam = camRef.current;
+      const next = computeAnchoredZoom(
+        vpW,
+        vpH,
+        { zoom: cam.targetZoom, focusU: cam.targetU, focusV: cam.targetV },
+        cam.targetZoom * factor,
+        cx,
+        cy,
+        stageBounds,
+        STUDIO_MIN_ZOOM,
+        STUDIO_MAX_ZOOM
+      );
+      cam.targetZoom = next.zoom;
+      cam.targetU = next.focusU;
+      cam.targetV = next.focusV;
+      syncZoomPct(next.zoom);
+    };
+
+    const onGestureGuard = (e: Event) => {
+      e.preventDefault();
+    };
+
+    canvas.addEventListener('wheel', onWheel, { passive: false });
+    canvas.addEventListener('gesturestart', onGestureGuard, { passive: false });
+    canvas.addEventListener('gesturechange', onGestureGuard, { passive: false });
+
+    const ro =
+      typeof ResizeObserver !== 'undefined'
+        ? new ResizeObserver(() => {
+            const vpW = canvas.clientWidth;
+            const vpH = canvas.clientHeight;
+            if (vpW <= 0 || vpH <= 0) return;
+            const cam = camRef.current;
+            const cTarget = clampCameraFocus(cam.targetU, cam.targetV, vpW, vpH, cam.targetZoom, stageBounds);
+            const cCur = clampCameraFocus(cam.focusU, cam.focusV, vpW, vpH, cam.zoom, stageBounds);
+            cam.targetU = cTarget.focusU;
+            cam.targetV = cTarget.focusV;
+            cam.focusU = cCur.focusU;
+            cam.focusV = cCur.focusV;
+          })
+        : null;
+    ro?.observe(canvas);
+
+    return () => {
+      ro?.disconnect();
+      canvas.removeEventListener('wheel', onWheel);
+      canvas.removeEventListener('gesturestart', onGestureGuard);
+      canvas.removeEventListener('gesturechange', onGestureGuard);
+    };
+  }, [stageBounds, syncZoomPct]);
 
   // Canvas render loop
   useEffect(() => {
     let rafId = 0;
-    const draw = () => {
+    let lastTs = performance.now();
+    let lastAttrZoom = '';
+    let lastAttrOx = '';
+    let lastAttrOy = '';
+    let lastAttrW = '';
+    let lastAttrH = '';
+
+    const draw = (now: number) => {
+      const dt = Math.min(0.05, Math.max(0.001, (now - lastTs) / 1000));
+      lastTs = now;
       const canvas = canvasRef.current;
       if (canvas) {
+        const cam = camRef.current;
+        const cl = Math.min(1, dt * 11);
+        cam.zoom += (cam.targetZoom - cam.zoom) * cl;
+        cam.focusU += (cam.targetU - cam.focusU) * cl;
+        cam.focusV += (cam.targetV - cam.focusV) * cl;
+
         const ctx = canvas.getContext('2d')!;
         const dpr = Math.min(window.devicePixelRatio || 1, 2);
-        const vpW = canvas.clientWidth || 960;
-        const vpH = canvas.clientHeight || 640;
-        if (canvas.width !== Math.round(vpW * dpr) || canvas.height !== Math.round(vpH * dpr)) {
-          canvas.width = Math.round(vpW * dpr);
-          canvas.height = Math.round(vpH * dpr);
-        }
-        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-        ctx.fillStyle = previewTheme === 'noir' ? room.backdropHex.noir : room.backdropHex.day;
-        ctx.fillRect(0, 0, vpW, vpH);
-
-        const rect = computeStageRect(vpW, vpH);
-        const bgUrl = previewTheme === 'noir' ? room.layers.bgNoir : room.layers.bgDay;
-        const bg = imgsRef.current[bgUrl];
-        if (bg && bg.complete && bg.naturalWidth > 0) {
-          ctx.drawImage(bg, rect.ox, rect.oy, rect.drawW, rect.drawH);
-        }
-
-        if (previewOled && room.oledPatchUV) {
-          const oledUrl = previewTheme === 'noir' ? room.layers.oledActiveNoir : room.layers.oledActiveDay;
-          const oledImg = oledUrl ? imgsRef.current[oledUrl] : undefined;
-          if (oledImg && oledImg.complete && oledImg.naturalWidth > 0) {
-            const o = room.oledPatchUV;
-            ctx.drawImage(
-              oledImg,
-              rect.ox + o.u1 * rect.drawW,
-              rect.oy + o.v1 * rect.drawH,
-              (o.u2 - o.u1) * rect.drawW,
-              (o.v2 - o.v1) * rect.drawH
-            );
+        const vpW = canvas.clientWidth;
+        const vpH = canvas.clientHeight;
+        if (vpW > 0 && vpH > 0) {
+          if (canvas.width !== Math.round(vpW * dpr) || canvas.height !== Math.round(vpH * dpr)) {
+            canvas.width = Math.round(vpW * dpr);
+            canvas.height = Math.round(vpH * dpr);
           }
-        }
+          ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+          ctx.fillStyle = previewTheme === 'noir' ? room.backdropHex.noir : room.backdropHex.day;
+          ctx.fillRect(0, 0, vpW, vpH);
 
-        if (previewCurtain) {
-          const cur = imgsRef.current[previewTheme === 'noir' ? room.layers.curtainNoir : room.layers.curtainDay];
-          if (cur && cur.complete && cur.naturalWidth > 0) {
-            const c = room.curtainPatchUV;
-            ctx.drawImage(
-              cur,
-              rect.ox + c.u1 * rect.drawW,
-              rect.oy + c.v1 * rect.drawH,
-              (c.u2 - c.u1) * rect.drawW,
-              (c.v2 - c.v1) * rect.drawH
-            );
+          const rect = computeStageRect(vpW, vpH);
+          const zStr = cam.zoom.toFixed(3);
+          const oxStr = String(Math.round(rect.ox));
+          const oyStr = String(Math.round(rect.oy));
+          const wStr = String(Math.round(rect.drawW));
+          const hStr = String(Math.round(rect.drawH));
+          if (zStr !== lastAttrZoom) {
+            lastAttrZoom = zStr;
+            canvas.dataset.zoom = zStr;
           }
-        }
-
-        if (previewDoorOpen) {
-          const dr = imgsRef.current[previewTheme === 'noir' ? room.layers.doorOpenNoir : room.layers.doorOpenDay];
-          if (dr && dr.complete && dr.naturalWidth > 0) {
-            const d = room.portal.doorPatchUV;
-            ctx.drawImage(
-              dr,
-              rect.ox + d.u1 * rect.drawW,
-              rect.oy + d.v1 * rect.drawH,
-              (d.u2 - d.u1) * rect.drawW,
-              (d.v2 - d.v1) * rect.drawH
-            );
+          if (oxStr !== lastAttrOx) {
+            lastAttrOx = oxStr;
+            canvas.dataset.stageOx = oxStr;
           }
-        }
-
-        const drawPoly = (pts: readonly UVPoint[], fill: string, stroke: string, lineWidth = 1.6) => {
-          if (pts.length < 3) return;
-          ctx.save();
-          ctx.fillStyle = fill;
-          ctx.strokeStyle = stroke;
-          ctx.lineWidth = lineWidth;
-          ctx.beginPath();
-          pts.forEach((p, idx) => {
-            const sx = rect.ox + p.u * rect.drawW;
-            const sy = rect.oy + p.v * rect.drawH;
-            if (idx === 0) ctx.moveTo(sx, sy);
-            else ctx.lineTo(sx, sy);
-          });
-          ctx.closePath();
-          ctx.fill();
-          ctx.stroke();
-          ctx.restore();
-        };
-
-        // Always render faint context geometry; emphasize active layer!
-        room.walkablePolys.forEach((poly, i) => {
-          const active = layer === 'walkable' || layer === 'astar-test';
-          drawPoly(
-            poly,
-            i === 0
-              ? active
-                ? 'rgba(74, 222, 128, 0.16)'
-                : 'rgba(74, 222, 128, 0.05)'
-              : active
-                ? 'rgba(56, 189, 248, 0.22)'
-                : 'rgba(56, 189, 248, 0.07)',
-            i === 0 ? (active ? '#4ADE80' : 'rgba(74,222,128,0.3)') : active ? '#38BDF8' : 'rgba(56,189,248,0.35)',
-            active ? 2 : 1
-          );
-        });
-
-        room.obstaclePolys.forEach((obs) => {
-          const active = layer === 'obstacles' || layer === 'astar-test';
-          drawPoly(
-            obs,
-            active ? 'rgba(248, 113, 113, 0.28)' : 'rgba(248, 113, 113, 0.09)',
-            active ? '#F87171' : 'rgba(248, 113, 113, 0.35)',
-            active ? 2 : 1
-          );
-        });
-
-        drawPoly(
-          room.windowGlassPoly,
-          layer === 'window' ? 'rgba(251, 191, 36, 0.22)' : 'rgba(251, 191, 36, 0.05)',
-          layer === 'window' ? '#FBBF24' : 'rgba(251, 191, 36, 0.3)',
-          layer === 'window' ? 2 : 1
-        );
-
-        room.screenQuads.forEach((sq) => {
-          drawPoly(
-            sq.quad,
-            layer === 'screens' ? 'rgba(96, 165, 250, 0.34)' : 'rgba(96, 165, 250, 0.12)',
-            layer === 'screens' ? '#60A5FA' : 'rgba(96, 165, 250, 0.45)',
-            layer === 'screens' ? 2 : 1
-          );
-        });
-
-        // A* Live Test Route
-        if (astarRoute.length >= 2) {
-          ctx.save();
-          ctx.strokeStyle = '#FACC15';
-          ctx.lineWidth = 3;
-          ctx.setLineDash([6, 4]);
-          ctx.beginPath();
-          astarRoute.forEach((p, idx) => {
-            const sx = rect.ox + p.u * rect.drawW;
-            const sy = rect.oy + p.v * rect.drawH;
-            if (idx === 0) ctx.moveTo(sx, sy);
-            else ctx.lineTo(sx, sy);
-          });
-          ctx.stroke();
-          ctx.setLineDash([]);
-          for (const pt of astarPoints) {
-            ctx.fillStyle = '#FACC15';
-            ctx.beginPath();
-            ctx.arc(rect.ox + pt.u * rect.drawW, rect.oy + pt.v * rect.drawH, 5.5, 0, Math.PI * 2);
-            ctx.fill();
+          if (oyStr !== lastAttrOy) {
+            lastAttrOy = oyStr;
+            canvas.dataset.stageOy = oyStr;
           }
-          ctx.restore();
-        }
+          if (wStr !== lastAttrW) {
+            lastAttrW = wStr;
+            canvas.dataset.stageW = wStr;
+          }
+          if (hStr !== lastAttrH) {
+            lastAttrH = hStr;
+            canvas.dataset.stageH = hStr;
+          }
 
-        // Pass 1: Draw all draggable vertex & pin circles first, and reserve their hitboxes so labels never collide with dots
-        const placedBoxes: Array<{ x: number; y: number; w: number; h: number }> = [];
-        const handleCoords = activeHandles.map((h) => ({
-          h,
-          sx: rect.ox + h.uv.u * rect.drawW,
-          sy: rect.oy + h.uv.v * rect.drawH,
-        }));
-        for (const { h, sx, sy } of handleCoords) {
-          ctx.save();
-          ctx.fillStyle = h.color;
-          ctx.strokeStyle = '#0E0F12';
-          ctx.lineWidth = 2;
-          ctx.beginPath();
-          ctx.arc(sx, sy, 6, 0, Math.PI * 2);
-          ctx.fill();
-          ctx.stroke();
-          ctx.restore();
-          placedBoxes.push({ x: sx, y: sy, w: 18, h: 18 });
-        }
+          const bgUrl = previewTheme === 'noir' ? room.layers.bgNoir : room.layers.bgDay;
+          const bg = imgsRef.current[bgUrl];
+          if (bg && bg.complete && bg.naturalWidth > 0) {
+            ctx.drawImage(bg, rect.ox, rect.oy, rect.drawW, rect.drawH);
+          }
 
-        // Pass 2: Draw anti-overlap label pills above all dots, avoiding every dot and previously placed pill
-        for (const { h, sx, sy } of handleCoords) {
-          ctx.save();
-          ctx.font = '600 10px Inter, sans-serif';
-          const tw = ctx.measureText(h.label).width + 10;
-          const th = 15;
-          const candidates: Array<{ lx: number; ly: number }> = [
-            { lx: sx, ly: sy - 18 },
-            { lx: sx, ly: sy + 19 },
-            { lx: sx + tw * 0.5 + 13, ly: sy },
-            { lx: sx - tw * 0.5 - 13, ly: sy },
-            { lx: sx + tw * 0.5 + 12, ly: sy - 16 },
-            { lx: sx - tw * 0.5 - 12, ly: sy - 16 },
-            { lx: sx + tw * 0.5 + 12, ly: sy + 16 },
-            { lx: sx - tw * 0.5 - 12, ly: sy + 16 },
-            { lx: sx, ly: sy - 36 },
-            { lx: sx, ly: sy + 37 },
-          ];
-          let chosen = candidates[0];
-          for (const cand of candidates) {
-            const collides = placedBoxes.some(
-              (prev) =>
-                Math.abs(cand.lx - prev.x) < (tw + prev.w) * 0.5 + 3 &&
-                Math.abs(cand.ly - prev.y) < (th + prev.h) * 0.5 + 3
-            );
-            if (!collides) {
-              chosen = cand;
-              break;
+          if (previewOled && room.oledPatchUV) {
+            const oledUrl = previewTheme === 'noir' ? room.layers.oledActiveNoir : room.layers.oledActiveDay;
+            const oledImg = oledUrl ? imgsRef.current[oledUrl] : undefined;
+            if (oledImg && oledImg.complete && oledImg.naturalWidth > 0) {
+              const o = room.oledPatchUV;
+              ctx.drawImage(
+                oledImg,
+                rect.ox + o.u1 * rect.drawW,
+                rect.oy + o.v1 * rect.drawH,
+                (o.u2 - o.u1) * rect.drawW,
+                (o.v2 - o.v1) * rect.drawH
+              );
             }
           }
-          placedBoxes.push({ x: chosen.lx, y: chosen.ly, w: tw, h: th });
 
-          if (Math.hypot(chosen.lx - sx, chosen.ly - sy) > 21) {
-            ctx.strokeStyle = 'rgba(244, 244, 245, 0.5)';
-            ctx.lineWidth = 1;
-            ctx.beginPath();
-            ctx.moveTo(sx, sy);
-            ctx.lineTo(chosen.lx, chosen.ly);
-            ctx.stroke();
+          if (previewCurtain) {
+            const cur = imgsRef.current[previewTheme === 'noir' ? room.layers.curtainNoir : room.layers.curtainDay];
+            if (cur && cur.complete && cur.naturalWidth > 0) {
+              const c = room.curtainPatchUV;
+              ctx.drawImage(
+                cur,
+                rect.ox + c.u1 * rect.drawW,
+                rect.oy + c.v1 * rect.drawH,
+                (c.u2 - c.u1) * rect.drawW,
+                (c.v2 - c.v1) * rect.drawH
+              );
+            }
           }
 
-          ctx.fillStyle = 'rgba(14, 15, 18, 0.92)';
-          ctx.beginPath();
-          ctx.roundRect(chosen.lx - tw * 0.5, chosen.ly - th * 0.5, tw, th, 6);
-          ctx.fill();
-          ctx.strokeStyle = 'rgba(255, 255, 255, 0.16)';
-          ctx.lineWidth = 1;
-          ctx.stroke();
-          ctx.fillStyle = '#F4F4F5';
-          ctx.textAlign = 'center';
-          ctx.textBaseline = 'middle';
-          ctx.fillText(h.label, chosen.lx, chosen.ly);
-          ctx.restore();
+          if (previewDoorOpen) {
+            const dr = imgsRef.current[previewTheme === 'noir' ? room.layers.doorOpenNoir : room.layers.doorOpenDay];
+            if (dr && dr.complete && dr.naturalWidth > 0) {
+              const d = room.portal.doorPatchUV;
+              ctx.drawImage(
+                dr,
+                rect.ox + d.u1 * rect.drawW,
+                rect.oy + d.v1 * rect.drawH,
+                (d.u2 - d.u1) * rect.drawW,
+                (d.v2 - d.v1) * rect.drawH
+              );
+            }
+          }
+
+          const drawPoly = (pts: readonly UVPoint[], fill: string, stroke: string, lineWidth = 1.6) => {
+            if (pts.length < 3) return;
+            ctx.save();
+            ctx.fillStyle = fill;
+            ctx.strokeStyle = stroke;
+            ctx.lineWidth = lineWidth;
+            ctx.beginPath();
+            pts.forEach((p, idx) => {
+              const sx = rect.ox + p.u * rect.drawW;
+              const sy = rect.oy + p.v * rect.drawH;
+              if (idx === 0) ctx.moveTo(sx, sy);
+              else ctx.lineTo(sx, sy);
+            });
+            ctx.closePath();
+            ctx.fill();
+            ctx.stroke();
+            ctx.restore();
+          };
+
+          // Always render faint context geometry; emphasize active layer!
+          room.walkablePolys.forEach((poly, i) => {
+            const active = layer === 'walkable' || layer === 'astar-test';
+            drawPoly(
+              poly,
+              i === 0
+                ? active
+                  ? 'rgba(74, 222, 128, 0.16)'
+                  : 'rgba(74, 222, 128, 0.05)'
+                : active
+                  ? 'rgba(56, 189, 248, 0.22)'
+                  : 'rgba(56, 189, 248, 0.07)',
+              i === 0 ? (active ? '#4ADE80' : 'rgba(74,222,128,0.3)') : active ? '#38BDF8' : 'rgba(56,189,248,0.35)',
+              active ? 2 : 1
+            );
+          });
+
+          room.obstaclePolys.forEach((obs) => {
+            const active = layer === 'obstacles' || layer === 'astar-test';
+            drawPoly(
+              obs,
+              active ? 'rgba(248, 113, 113, 0.28)' : 'rgba(248, 113, 113, 0.09)',
+              active ? '#F87171' : 'rgba(248, 113, 113, 0.35)',
+              active ? 2 : 1
+            );
+          });
+
+          drawPoly(
+            room.windowGlassPoly,
+            layer === 'window' ? 'rgba(251, 191, 36, 0.22)' : 'rgba(251, 191, 36, 0.05)',
+            layer === 'window' ? '#FBBF24' : 'rgba(251, 191, 36, 0.3)',
+            layer === 'window' ? 2 : 1
+          );
+
+          room.screenQuads.forEach((sq) => {
+            drawPoly(
+              sq.quad,
+              layer === 'screens' ? 'rgba(96, 165, 250, 0.34)' : 'rgba(96, 165, 250, 0.12)',
+              layer === 'screens' ? '#60A5FA' : 'rgba(96, 165, 250, 0.45)',
+              layer === 'screens' ? 2 : 1
+            );
+          });
+
+          // A* Live Test Route
+          if (astarRoute.length >= 2) {
+            ctx.save();
+            ctx.strokeStyle = '#FACC15';
+            ctx.lineWidth = 3;
+            ctx.setLineDash([6, 4]);
+            ctx.beginPath();
+            astarRoute.forEach((p, idx) => {
+              const sx = rect.ox + p.u * rect.drawW;
+              const sy = rect.oy + p.v * rect.drawH;
+              if (idx === 0) ctx.moveTo(sx, sy);
+              else ctx.lineTo(sx, sy);
+            });
+            ctx.stroke();
+            ctx.setLineDash([]);
+            for (const pt of astarPoints) {
+              ctx.fillStyle = '#FACC15';
+              ctx.beginPath();
+              ctx.arc(rect.ox + pt.u * rect.drawW, rect.oy + pt.v * rect.drawH, 5.5, 0, Math.PI * 2);
+              ctx.fill();
+            }
+            ctx.restore();
+          }
+
+          // Pass 1: Draw all draggable vertex & pin circles first, and reserve their hitboxes so labels never collide with dots
+          const placedBoxes: Array<{ x: number; y: number; w: number; h: number }> = [];
+          const handleCoords = activeHandles.map((h) => ({
+            h,
+            sx: rect.ox + h.uv.u * rect.drawW,
+            sy: rect.oy + h.uv.v * rect.drawH,
+          }));
+          for (const { h, sx, sy } of handleCoords) {
+            ctx.save();
+            ctx.fillStyle = h.color;
+            ctx.strokeStyle = '#0E0F12';
+            ctx.lineWidth = 2;
+            ctx.beginPath();
+            ctx.arc(sx, sy, 6, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.stroke();
+            ctx.restore();
+            placedBoxes.push({ x: sx, y: sy, w: 18, h: 18 });
+          }
+
+          // Pass 2: Draw anti-overlap label pills clamped cleanly inside canvas bounds
+          for (const { h, sx, sy } of handleCoords) {
+            if (sx < -24 || sx > vpW + 24 || sy < -24 || sy > vpH + 24) continue;
+            ctx.save();
+            ctx.font = '600 10px Inter, sans-serif';
+            const tw = ctx.measureText(h.label).width + 10;
+            const th = 15;
+            const clampX = (x: number) => Math.max(tw * 0.5 + 4, Math.min(Math.max(tw * 0.5 + 4, vpW - tw * 0.5 - 4), x));
+            const clampY = (y: number) => Math.max(th * 0.5 + 4, Math.min(Math.max(th * 0.5 + 4, vpH - th * 0.5 - 4), y));
+            const candidates: Array<{ lx: number; ly: number }> = [
+              { lx: clampX(sx), ly: clampY(sy - 18) },
+              { lx: clampX(sx), ly: clampY(sy + 19) },
+              { lx: clampX(sx + tw * 0.5 + 13), ly: clampY(sy) },
+              { lx: clampX(sx - tw * 0.5 - 13), ly: clampY(sy) },
+              { lx: clampX(sx + tw * 0.5 + 12), ly: clampY(sy - 16) },
+              { lx: clampX(sx - tw * 0.5 - 12), ly: clampY(sy - 16) },
+              { lx: clampX(sx + tw * 0.5 + 12), ly: clampY(sy + 16) },
+              { lx: clampX(sx - tw * 0.5 - 12), ly: clampY(sy + 16) },
+              { lx: clampX(sx), ly: clampY(sy - 36) },
+              { lx: clampX(sx), ly: clampY(sy + 37) },
+            ];
+            let chosen = candidates[0];
+            for (const cand of candidates) {
+              const collides = placedBoxes.some(
+                (prev) =>
+                  Math.abs(cand.lx - prev.x) < (tw + prev.w) * 0.5 + 3 &&
+                  Math.abs(cand.ly - prev.y) < (th + prev.h) * 0.5 + 3
+              );
+              if (!collides) {
+                chosen = cand;
+                break;
+              }
+            }
+            placedBoxes.push({ x: chosen.lx, y: chosen.ly, w: tw, h: th });
+
+            if (Math.hypot(chosen.lx - sx, chosen.ly - sy) > 21) {
+              ctx.strokeStyle = 'rgba(244, 244, 245, 0.5)';
+              ctx.lineWidth = 1;
+              ctx.beginPath();
+              ctx.moveTo(sx, sy);
+              ctx.lineTo(chosen.lx, chosen.ly);
+              ctx.stroke();
+            }
+
+            ctx.fillStyle = 'rgba(14, 15, 18, 0.92)';
+            ctx.beginPath();
+            ctx.roundRect(chosen.lx - tw * 0.5, chosen.ly - th * 0.5, tw, th, 6);
+            ctx.fill();
+            ctx.strokeStyle = 'rgba(255, 255, 255, 0.16)';
+            ctx.lineWidth = 1;
+            ctx.stroke();
+            ctx.fillStyle = '#F4F4F5';
+            ctx.textAlign = 'center';
+            ctx.textBaseline = 'middle';
+            ctx.fillText(h.label, chosen.lx, chosen.ly);
+            ctx.restore();
+          }
         }
       }
       rafId = requestAnimationFrame(draw);
@@ -501,10 +700,13 @@ export const OfficeStudioEditorPage: React.FC = () => {
     return () => cancelAnimationFrame(rafId);
   }, [activeHandles, astarPoints, astarRoute, computeStageRect, layer, previewCurtain, previewDoorOpen, previewOled, previewTheme, room]);
 
-  const clientToUV = (e: React.PointerEvent<HTMLCanvasElement>): UVPoint => {
-    const canvas = canvasRef.current!;
+  const clientToUV = (e: React.PointerEvent<HTMLCanvasElement>): UVPoint | null => {
+    const canvas = canvasRef.current;
+    if (!canvas) return null;
     const box = canvas.getBoundingClientRect();
+    if (box.width <= 0 || box.height <= 0) return null;
     const rect = computeStageRect(box.width, box.height);
+    if (rect.drawW <= 1e-3 || rect.drawH <= 1e-3) return null;
     const u = Math.max(0.01, Math.min(0.99, (e.clientX - box.left - rect.ox) / rect.drawW));
     const v = Math.max(0.01, Math.min(0.99, (e.clientY - box.top - rect.oy) / rect.drawH));
     return { u: Math.round(u * 1000) / 1000, v: Math.round(v * 1000) / 1000 };
@@ -559,55 +761,209 @@ export const OfficeStudioEditorPage: React.FC = () => {
     });
   };
 
+  const seedStudioPinch = (box: DOMRect) => {
+    const pts = Array.from(pointersRef.current.values());
+    if (pts.length < 2) return;
+    const p1 = pts[0];
+    const p2 = pts[1];
+    pinchRef.current = {
+      active: true,
+      midX: (p1.x + p2.x) * 0.5 - box.left,
+      midY: (p1.y + p2.y) * 0.5 - box.top,
+      dist: Math.hypot(p2.x - p1.x, p2.y - p1.y),
+    };
+  };
+
   const onPointerDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
-    const uv = clientToUV(e);
-    if (layer === 'astar-test') {
-      const nextPts = astarPoints.length >= 2 ? [uv] : [...astarPoints, uv];
-      setAstarPoints(nextPts);
-      if (nextPts.length === 2) {
-        const grid = customNavGrid.cells.some((c) => c === 1) ? customNavGrid : buildSuiteWalkmaskGrid();
-        setAstarRoute(findWalkmaskPath(grid, nextPts[0], nextPts[1]));
-      } else {
-        setAstarRoute([]);
-      }
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    try {
+      canvas.setPointerCapture(e.pointerId);
+    } catch {
+      // Synthetic PointerEvents in automated tests may not hold native browser capture
+    }
+
+    pointersRef.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    const box = canvas.getBoundingClientRect();
+
+    if (pointersRef.current.size >= 2) {
+      // 2-finger pinch cancels active handle drag or single-pointer pan
+      dragRef.current = null;
+      panRef.current = null;
+      movedRef.current = true;
+      wasPinchingRef.current = true;
+      seedStudioPinch(box);
       return;
     }
 
-    const canvas = canvasRef.current!;
-    const box = canvas.getBoundingClientRect();
-    const rect = computeStageRect(box.width, box.height);
-    const cx = e.clientX - box.left;
-    const cy = e.clientY - box.top;
+    movedRef.current = false;
+    wasPinchingRef.current = false;
 
-    for (const h of activeHandles) {
-      const sx = rect.ox + h.uv.u * rect.drawW;
-      const sy = rect.oy + h.uv.v * rect.drawH;
-      if (Math.hypot(cx - sx, cy - sy) <= 14) {
-        dragRef.current = h;
-        canvas.setPointerCapture(e.pointerId);
+    if (layer !== 'astar-test' && box.width > 0 && box.height > 0) {
+      const rect = computeStageRect(box.width, box.height);
+      const cx = e.clientX - box.left;
+      const cy = e.clientY - box.top;
+      const hitRadius = e.pointerType === 'touch' ? 24 : 14;
+      let bestHandle: DragHandle | null = null;
+      let bestDist = hitRadius;
+      for (const h of activeHandles) {
+        const sx = rect.ox + h.uv.u * rect.drawW;
+        const sy = rect.oy + h.uv.v * rect.drawH;
+        const d = Math.hypot(cx - sx, cy - sy);
+        if (d <= bestDist) {
+          bestDist = d;
+          bestHandle = h;
+        }
+      }
+      if (bestHandle) {
+        dragRef.current = bestHandle;
+        panRef.current = null;
         return;
       }
     }
+
+    // Empty canvas area -> 1-finger / mouse drag pan (and in astar-test, clean tap commits waypoint on pointerup)
+    panRef.current = { pointerId: e.pointerId, lastX: e.clientX, lastY: e.clientY };
   };
 
   const onPointerMove = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    const canvas = canvasRef.current;
+    if (!canvas) return;
     const uv = clientToUV(e);
-    setHoverUV(uv);
-    if (dragRef.current) {
+    if (uv && uvBadgeRef.current) {
+      uvBadgeRef.current.textContent = `UV ${uv.u.toFixed(3)}, ${uv.v.toFixed(3)}`;
+    }
+
+    if (!pointersRef.current.has(e.pointerId)) return;
+    pointersRef.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    const box = canvas.getBoundingClientRect();
+    const vpW = box.width || canvas.clientWidth;
+    const vpH = box.height || canvas.clientHeight;
+    if (vpW <= 0 || vpH <= 0) return;
+
+    if (pointersRef.current.size >= 2) {
+      const pts = Array.from(pointersRef.current.values());
+      const p1 = pts[0];
+      const p2 = pts[1];
+      const currMidX = (p1.x + p2.x) * 0.5 - box.left;
+      const currMidY = (p1.y + p2.y) * 0.5 - box.top;
+      const currDist = Math.hypot(p2.x - p1.x, p2.y - p1.y);
+      if (!pinchRef.current.active || pinchRef.current.dist < 1e-3) {
+        pinchRef.current = { active: true, midX: currMidX, midY: currMidY, dist: currDist };
+        return;
+      }
+      const cam = camRef.current;
+      const next = computePinchUpdate(
+        vpW,
+        vpH,
+        { zoom: cam.zoom, focusU: cam.focusU, focusV: cam.focusV },
+        pinchRef.current.midX,
+        pinchRef.current.midY,
+        pinchRef.current.dist,
+        currMidX,
+        currMidY,
+        currDist,
+        stageBounds,
+        STUDIO_MIN_ZOOM,
+        STUDIO_MAX_ZOOM
+      );
+      cam.zoom = next.zoom;
+      cam.targetZoom = next.zoom;
+      cam.focusU = next.focusU;
+      cam.targetU = next.focusU;
+      cam.focusV = next.focusV;
+      cam.targetV = next.focusV;
+      pinchRef.current = { active: true, midX: currMidX, midY: currMidY, dist: currDist };
+      syncZoomPct(next.zoom);
+      return;
+    }
+
+    if (dragRef.current && uv) {
+      movedRef.current = true;
       applyHandleMove(dragRef.current, uv);
+      return;
+    }
+
+    if (panRef.current && panRef.current.pointerId === e.pointerId) {
+      const dx = e.clientX - panRef.current.lastX;
+      const dy = e.clientY - panRef.current.lastY;
+      if (Math.hypot(dx, dy) > 5) {
+        movedRef.current = true;
+      }
+      panRef.current.lastX = e.clientX;
+      panRef.current.lastY = e.clientY;
+      const rect = computeStageRect(vpW, vpH);
+      if (rect.drawW <= 1e-3 || rect.drawH <= 1e-3) return;
+      const cam = camRef.current;
+      const clamped = clampCameraFocus(
+        cam.targetU - dx / rect.drawW,
+        cam.targetV - dy / rect.drawH,
+        vpW,
+        vpH,
+        cam.targetZoom,
+        stageBounds
+      );
+      cam.targetU = clamped.focusU;
+      cam.targetV = clamped.focusV;
+      cam.focusU = clamped.focusU;
+      cam.focusV = clamped.focusV;
     }
   };
 
-  const onPointerUp = (e: React.PointerEvent<HTMLCanvasElement>) => {
-    if (dragRef.current) {
+  const handleStudioPointerEnd = (e: React.PointerEvent<HTMLCanvasElement>, cancelled: boolean) => {
+    const hadPointer = pointersRef.current.has(e.pointerId);
+    const wasCleanTap =
+      !cancelled &&
+      hadPointer &&
+      pointersRef.current.size === 1 &&
+      !movedRef.current &&
+      !wasPinchingRef.current &&
+      !dragRef.current;
+    pointersRef.current.delete(e.pointerId);
+    try {
+      canvasRef.current?.releasePointerCapture(e.pointerId);
+    } catch {
+      // ignore
+    }
+
+    if (pointersRef.current.size === 1) {
+      const [[remId, remPt]] = Array.from(pointersRef.current.entries());
+      pinchRef.current.active = false;
       dragRef.current = null;
-      try {
-        canvasRef.current?.releasePointerCapture(e.pointerId);
-      } catch {
-        // ignore
+      panRef.current = { pointerId: remId, lastX: remPt.x, lastY: remPt.y };
+      wasPinchingRef.current = true;
+      return;
+    }
+
+    if (pointersRef.current.size >= 2) {
+      const box = canvasRef.current?.getBoundingClientRect();
+      if (box) seedStudioPinch(box);
+      return;
+    }
+
+    dragRef.current = null;
+    panRef.current = null;
+    pinchRef.current.active = false;
+
+    if (wasCleanTap && layer === 'astar-test') {
+      const uv = clientToUV(e);
+      if (uv) {
+        const nextPts = astarPoints.length >= 2 ? [uv] : [...astarPoints, uv];
+        setAstarPoints(nextPts);
+        if (nextPts.length === 2) {
+          const grid = customNavGrid.cells.some((c) => c === 1) ? customNavGrid : buildSuiteWalkmaskGrid();
+          setAstarRoute(findWalkmaskPath(grid, nextPts[0], nextPts[1]));
+        } else {
+          setAstarRoute([]);
+        }
       }
     }
+    wasPinchingRef.current = false;
+    movedRef.current = false;
   };
+
+  const onPointerUp = (e: React.PointerEvent<HTMLCanvasElement>) => handleStudioPointerEnd(e, false);
+  const onPointerCancel = (e: React.PointerEvent<HTMLCanvasElement>) => handleStudioPointerEnd(e, true);
 
   const handleExportJson = () => {
     const blob = new Blob([JSON.stringify(pack, null, 2)], { type: 'application/json' });
@@ -834,51 +1190,33 @@ export const OfficeStudioEditorPage: React.FC = () => {
   ];
 
   return (
-    <div
-      style={{
-        width: '100vw',
-        height: '100dvh',
-        display: 'flex',
-        flexDirection: 'column',
-        background: '#0E0F12',
-        color: '#F4F4F5',
-        fontFamily: 'Inter, -apple-system, BlinkMacSystemFont, sans-serif',
-        overflow: 'hidden',
-      }}
-    >
+    <div className="office-studio-root">
       {/* Top Studio Bar */}
-      <header
-        style={{
-          display: 'flex',
-          alignItems: 'center',
-          justifyContent: 'space-between',
-          padding: '9px 16px',
-          borderBottom: '1px solid rgba(255,255,255,0.09)',
-          background: 'rgba(14,15,18,0.95)',
-          gap: 10,
-          flexWrap: 'wrap',
-        }}
-      >
-        <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-          <span
-            style={{
-              width: 24,
-              height: 24,
-              borderRadius: 6,
-              background: '#FFFFFF',
-              color: '#0E0F12',
-              fontWeight: 800,
-              fontSize: 11,
-              display: 'inline-flex',
-              alignItems: 'center',
-              justifyContent: 'center',
-            }}
-          >
-            HQ
-          </span>
-          <strong style={{ fontSize: 13.5, letterSpacing: '-0.02em' }}>
-            Office Pack Studio — 납품용 5분 비주얼 핀 · 동선 에디터
-          </strong>
+      <header data-testid="studio-top-header" className="office-studio-header">
+        <div className="office-studio-brand-row">
+          <div style={{ display: 'inline-flex', alignItems: 'center', gap: 8, minWidth: 0 }}>
+            <span
+              style={{
+                width: 24,
+                height: 24,
+                borderRadius: 6,
+                background: '#FFFFFF',
+                color: '#0E0F12',
+                fontWeight: 800,
+                fontSize: 11,
+                display: 'inline-flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                flexShrink: 0,
+              }}
+            >
+              HQ
+            </span>
+            <strong className="office-studio-title">
+              <span>Office Pack Studio</span>
+              <span className="office-studio-subtitle"> — 납품용 5분 비주얼 핀 · 동선 에디터</span>
+            </strong>
+          </div>
           <span
             style={{
               fontSize: 11,
@@ -887,17 +1225,21 @@ export const OfficeStudioEditorPage: React.FC = () => {
               background: validation.valid ? 'rgba(74, 222, 128, 0.14)' : 'rgba(248, 113, 113, 0.18)',
               color: validation.valid ? '#4ADE80' : '#F87171',
               fontWeight: 600,
+              fontVariantNumeric: 'tabular-nums',
+              whiteSpace: 'nowrap',
+              flexShrink: 0,
             }}
           >
             {validation.valid
-              ? `OfficePack v1.0 · ${pack.rooms.length} Rooms · ${pack.agents.length} Agents ✓`
+              ? `v1.0 · ${pack.rooms.length}R · ${pack.agents.length}A ✓`
               : `오류 ${validation.errors.length}건`}
           </span>
         </div>
 
-        <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+        <div className="office-studio-actions-rail">
           <button
             type="button"
+            className="office-studio-btn"
             onClick={() => setPreviewTheme((t) => (t === 'noir' ? 'day' : 'noir'))}
             style={{
               padding: '5px 10px',
@@ -914,6 +1256,7 @@ export const OfficeStudioEditorPage: React.FC = () => {
           </button>
           <button
             type="button"
+            className="office-studio-btn"
             onClick={() => setPreviewCurtain((v) => !v)}
             style={{
               padding: '5px 10px',
@@ -930,6 +1273,7 @@ export const OfficeStudioEditorPage: React.FC = () => {
           </button>
           <button
             type="button"
+            className="office-studio-btn"
             onClick={() => setPreviewDoorOpen((v) => !v)}
             style={{
               padding: '5px 10px',
@@ -947,6 +1291,7 @@ export const OfficeStudioEditorPage: React.FC = () => {
           {room.oledPatchUV && (
             <button
               type="button"
+              className="office-studio-btn"
               onClick={() => setPreviewOled((v) => !v)}
               style={{
                 padding: '5px 10px',
@@ -965,6 +1310,7 @@ export const OfficeStudioEditorPage: React.FC = () => {
           <button
             type="button"
             data-testid="studio-export-json"
+            className="office-studio-btn"
             onClick={handleExportJson}
             style={{
               padding: '5px 12px',
@@ -982,6 +1328,7 @@ export const OfficeStudioEditorPage: React.FC = () => {
           <button
             type="button"
             data-testid="studio-preview-runner"
+            className="office-studio-btn"
             onClick={handlePreviewInRunner}
             style={{
               padding: '5px 12px',
@@ -999,6 +1346,7 @@ export const OfficeStudioEditorPage: React.FC = () => {
           <button
             type="button"
             data-testid="studio-publish-live-btn"
+            className="office-studio-btn"
             disabled={publishing}
             onClick={() => void handlePublishLiveTenant()}
             style={{
@@ -1018,23 +1366,14 @@ export const OfficeStudioEditorPage: React.FC = () => {
         </div>
       </header>
 
-      {/* Main 3-Pane Studio Workspace */}
-      <div style={{ flex: 1, display: 'grid', gridTemplateColumns: '220px 1fr 336px', minHeight: 0 }}>
-        {/* Left Tool Rail */}
-        <aside
-          style={{
-            padding: 12,
-            borderRight: '1px solid rgba(255,255,255,0.08)',
-            display: 'flex',
-            flexDirection: 'column',
-            gap: 7,
-            overflowY: 'auto',
-          }}
-        >
+      {/* Responsive Workspace: Desktop 3-Pane (>= 1080px) -> Mobile/Foldable Stacked Canvas-First (< 1080px) */}
+      <div className="office-studio-workspace">
+        {/* Left Tool Rail (2nd below Canvas on Mobile/Foldable) */}
+        <aside className="office-studio-rail">
           <div style={{ fontSize: 11, fontWeight: 700, opacity: 0.6, marginBottom: 2 }}>
             멀티룸 선택 ({pack.rooms.length}개 공간)
           </div>
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 5, marginBottom: 8 }}>
+          <div className="office-studio-room-list">
             {pack.rooms.map((rm, idx) => {
               const selected = idx === activeRoomIdx;
               return (
@@ -1042,6 +1381,7 @@ export const OfficeStudioEditorPage: React.FC = () => {
                   key={rm.id}
                   type="button"
                   data-testid={`studio-room-${rm.id}`}
+                  className="office-studio-btn"
                   onClick={() => {
                     setActiveRoomIdx(idx);
                     setAstarPoints([]);
@@ -1073,39 +1413,43 @@ export const OfficeStudioEditorPage: React.FC = () => {
           </div>
 
           <div style={{ fontSize: 11, fontWeight: 700, opacity: 0.6, marginBottom: 2 }}>캘리브레이션 레이어</div>
-          {LAYERS.map((item) => (
-            <button
-              key={item.key}
-              type="button"
-              data-testid={`studio-layer-${item.key}`}
-              onClick={() => {
-                setLayer(item.key);
-                if (item.key !== 'astar-test') {
-                  setAstarPoints([]);
-                  setAstarRoute([]);
-                }
-              }}
-              style={{
-                display: 'flex',
-                alignItems: 'center',
-                gap: 8,
-                padding: '8px 10px',
-                borderRadius: 10,
-                border: layer === item.key ? `1px solid ${item.color}` : '1px solid rgba(255,255,255,0.08)',
-                background: layer === item.key ? 'rgba(255,255,255,0.08)' : 'transparent',
-                color: '#F4F4F5',
-                fontSize: 12,
-                fontWeight: 600,
-                textAlign: 'left',
-                cursor: 'pointer',
-              }}
-            >
-              <span style={{ width: 8, height: 8, borderRadius: 999, background: item.color, flexShrink: 0 }} />
-              {item.label}
-            </button>
-          ))}
+          <div className="office-studio-layer-list">
+            {LAYERS.map((item) => (
+              <button
+                key={item.key}
+                type="button"
+                data-testid={`studio-layer-${item.key}`}
+                className="office-studio-btn"
+                onClick={() => {
+                  setLayer(item.key);
+                  if (item.key !== 'astar-test') {
+                    setAstarPoints([]);
+                    setAstarRoute([]);
+                  }
+                }}
+                style={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: 8,
+                  padding: '8px 10px',
+                  borderRadius: 10,
+                  border: layer === item.key ? `1px solid ${item.color}` : '1px solid rgba(255,255,255,0.08)',
+                  background: layer === item.key ? 'rgba(255,255,255,0.08)' : 'transparent',
+                  color: '#F4F4F5',
+                  fontSize: 12,
+                  fontWeight: 600,
+                  textAlign: 'left',
+                  cursor: 'pointer',
+                }}
+              >
+                <span style={{ width: 8, height: 8, borderRadius: 999, background: item.color, flexShrink: 0 }} />
+                {item.label}
+              </button>
+            ))}
+          </div>
 
           <div
+            className="office-studio-rail-hint"
             style={{
               marginTop: 10,
               padding: 10,
@@ -1117,40 +1461,76 @@ export const OfficeStudioEditorPage: React.FC = () => {
             }}
           >
             {layer === 'astar-test'
-              ? '바닥의 두 지점을 클릭하면 실시간 보행 마스크 기반 A* 우회 경로가 노란 점선으로 계산됩니다.'
-              : '선택한 레이어의 원형 핀을 드래그해 픽셀 정밀도로 좌표를 조정할 수 있습니다.'}
+              ? '바닥의 두 지점을 탭하면 보행 마스크 기반 A* 경로가 노란 점선으로 계산됩니다.'
+              : '선택한 레이어의 원형 핀을 드래그해 좌표를 조정하고, 두 손가락으로 확대·축소할 수 있습니다.'}
           </div>
-
-          {hoverUV && (
-            <div
-              style={{
-                marginTop: 'auto',
-                padding: '8px 10px',
-                borderRadius: 8,
-                background: 'rgba(255,255,255,0.05)',
-                fontSize: 11.5,
-                fontVariantNumeric: 'tabular-nums',
-              }}
-            >
-              커서 UV: <strong>{hoverUV.u.toFixed(3)}</strong>, <strong>{hoverUV.v.toFixed(3)}</strong>
-            </div>
-          )}
         </aside>
 
-        {/* Center Visual Canvas */}
-        <main style={{ position: 'relative', minWidth: 0, minHeight: 0 }}>
+        {/* Center Visual Canvas (1st Full-Width Zoomable Stage on Mobile/Foldable) */}
+        <main className="office-studio-stage">
           <canvas
             ref={canvasRef}
+            data-testid="studio-canvas"
             onPointerDown={onPointerDown}
             onPointerMove={onPointerMove}
             onPointerUp={onPointerUp}
-            style={{ width: '100%', height: '100%', display: 'block', cursor: layer === 'astar-test' ? 'crosshair' : 'default' }}
+            onPointerCancel={onPointerCancel}
+            onLostPointerCapture={onPointerCancel}
+            style={{
+              width: '100%',
+              height: '100%',
+              display: 'block',
+              touchAction: 'none',
+              cursor: layer === 'astar-test' ? 'crosshair' : 'grab',
+            }}
           />
+
+          {/* Zero-Re-Render Floating UV Readout Badge */}
+          <div ref={uvBadgeRef} data-testid="studio-uv-readout" className="office-studio-uv-badge">
+            UV 0.500, 0.500
+          </div>
+
+          {/* Floating Bottom-Right Zoom Capsule */}
+          <div
+            data-testid="studio-zoom-controls"
+            className="office-studio-zoom-controls"
+            role="group"
+            aria-label="화면 배율 조절"
+          >
+            <button
+              type="button"
+              data-testid="studio-zoom-out"
+              aria-label="화면 축소"
+              className="office-studio-zoom-btn"
+              onClick={() => zoomStudioBy(1 / 1.25)}
+            >
+              −
+            </button>
+            <button
+              type="button"
+              data-testid="studio-zoom-reset"
+              aria-label="기본 배율로 맞춤"
+              className="office-studio-zoom-pct"
+              onClick={resetStudioCamera}
+            >
+              {zoomPct}%
+            </button>
+            <button
+              type="button"
+              data-testid="studio-zoom-in"
+              aria-label="화면 확대"
+              className="office-studio-zoom-btn"
+              onClick={() => zoomStudioBy(1.25)}
+            >
+              +
+            </button>
+          </div>
+
           {saveToast && (
             <div
               style={{
                 position: 'absolute',
-                bottom: 16,
+                bottom: 62,
                 left: '50%',
                 transform: 'translateX(-50%)',
                 padding: '7px 14px',
@@ -1160,6 +1540,9 @@ export const OfficeStudioEditorPage: React.FC = () => {
                 fontSize: 12,
                 fontWeight: 700,
                 boxShadow: '0 8px 24px rgba(0,0,0,0.4)',
+                maxWidth: 'calc(100% - 24px)',
+                textAlign: 'center',
+                zIndex: 16,
               }}
             >
               {saveToast}
@@ -1167,23 +1550,15 @@ export const OfficeStudioEditorPage: React.FC = () => {
           )}
         </main>
 
-        {/* Right Client Delivery & External Integration Inspector */}
-        <aside
-          style={{
-            padding: 14,
-            borderLeft: '1px solid rgba(255,255,255,0.08)',
-            display: 'flex',
-            flexDirection: 'column',
-            gap: 12,
-            overflowY: 'auto',
-          }}
-        >
-          <div>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 6 }}>
+        {/* Right Client Delivery & External Integration Inspector (3rd Full-Width on Mobile/Foldable) */}
+        <aside className="office-studio-inspector">
+          <div className="office-studio-inspector-block">
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6, marginBottom: 6, flexWrap: 'wrap' }}>
               <span style={{ fontSize: 11, fontWeight: 700, opacity: 0.6 }}>고객사 테넌트 설정 (화이트라벨)</span>
               <button
                 type="button"
                 data-testid="studio-load-acme-pack"
+                className="office-studio-btn"
                 onClick={() => {
                   void loadOfficePackFromUrl('/office-packs/acme-ai-studio-pack.json')
                     .then((loaded) => {
@@ -1194,12 +1569,12 @@ export const OfficeStudioEditorPage: React.FC = () => {
                     .catch(() => {});
                 }}
                 style={{
-                  padding: '2px 7px',
+                  padding: '2px 8px',
                   borderRadius: 6,
                   border: '1px solid rgba(56, 189, 248, 0.45)',
                   background: 'rgba(56, 189, 248, 0.14)',
                   color: '#7DD3FC',
-                  fontSize: 10,
+                  fontSize: 10.5,
                   fontWeight: 700,
                   cursor: 'pointer',
                 }}
@@ -1211,6 +1586,7 @@ export const OfficeStudioEditorPage: React.FC = () => {
             <input
               type="text"
               data-testid="studio-brand-input"
+              className="office-studio-input"
               value={pack.tenant.brandName}
               onChange={(e) =>
                 setPack((p) => ({
@@ -1238,6 +1614,7 @@ export const OfficeStudioEditorPage: React.FC = () => {
             <input
               type="text"
               data-testid="studio-wall-logo-input"
+              className="office-studio-input"
               placeholder="비워두면 기본 iNVTRY 벽면 유지"
               value={pack.tenant.customWallLogoText ?? ''}
               onChange={(e) =>
@@ -1265,6 +1642,7 @@ export const OfficeStudioEditorPage: React.FC = () => {
             <input
               type="text"
               data-testid="studio-tenant-input"
+              className="office-studio-input"
               value={pack.tenant.tenantId}
               onChange={(e) =>
                 setPack((p) => ({
@@ -1288,6 +1666,7 @@ export const OfficeStudioEditorPage: React.FC = () => {
             <input
               type="text"
               data-testid="studio-repo-input"
+              className="office-studio-input"
               placeholder="RaymandooMoon/Ainventory"
               value={pack.tenant.githubRepo ?? ''}
               onChange={(e) =>
@@ -1315,6 +1694,7 @@ export const OfficeStudioEditorPage: React.FC = () => {
             <input
               type="text"
               data-testid="studio-probe-url-input"
+              className="office-studio-input"
               placeholder="https://ainvtry.com/"
               value={pack.tenant.probeUrl ?? ''}
               onChange={(e) =>
@@ -1343,7 +1723,7 @@ export const OfficeStudioEditorPage: React.FC = () => {
                 display: 'flex',
                 alignItems: 'center',
                 gap: 7,
-                padding: '6px 8px',
+                padding: '8px 10px',
                 borderRadius: 8,
                 background: 'rgba(214, 184, 137, 0.08)',
                 border: '1px solid rgba(214, 184, 137, 0.22)',
@@ -1357,25 +1737,26 @@ export const OfficeStudioEditorPage: React.FC = () => {
                 data-testid="studio-issue-keys-checkbox"
                 checked={issueTenantCredentials}
                 onChange={(e) => setIssueTenantCredentials(e.target.checked)}
-                style={{ accentColor: '#D6B889', cursor: 'pointer' }}
+                style={{ accentColor: '#D6B889', cursor: 'pointer', width: 18, height: 18, flexShrink: 0 }}
               />
               <span>발행 시 테넌트 전용 API 키 · 읽기 토큰 신규 발급</span>
             </label>
           </div>
 
           {/* 1-6 Dynamic AI Agent Roster Editor */}
-          <div style={{ borderTop: '1px solid rgba(255,255,255,0.08)', paddingTop: 10 }}>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 7 }}>
+          <div className="office-studio-inspector-block" style={{ borderTop: '1px solid rgba(255,255,255,0.08)', paddingTop: 10 }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6, marginBottom: 7 }}>
               <span style={{ fontSize: 11, fontWeight: 700, opacity: 0.72, fontVariantNumeric: 'tabular-nums' }}>
                 AI 사원 로스터 ({pack.agents.length}/6명)
               </span>
               <button
                 type="button"
                 data-testid="studio-add-agent-btn"
+                className="office-studio-btn"
                 disabled={pack.agents.length >= 6}
                 onClick={handleAddAgent}
                 style={{
-                  padding: '3px 8px',
+                  padding: '3px 9px',
                   borderRadius: 999,
                   border: '1px solid rgba(74, 222, 128, 0.5)',
                   background: pack.agents.length >= 6 ? 'transparent' : 'rgba(74, 222, 128, 0.14)',
@@ -1404,13 +1785,15 @@ export const OfficeStudioEditorPage: React.FC = () => {
                       display: 'flex',
                       flexDirection: 'column',
                       gap: 5,
+                      minWidth: 0,
                     }}
                   >
-                    <div style={{ display: 'grid', gridTemplateColumns: '1fr 68px auto', gap: 5, alignItems: 'center' }}>
+                    <div style={{ display: 'grid', gridTemplateColumns: 'minmax(0, 1fr) 74px auto', gap: 5, alignItems: 'center' }}>
                       <input
                         type="text"
                         aria-label={`${ag.id} 닉네임`}
                         data-testid={`studio-agent-nickname-${idx}`}
+                        className="office-studio-input"
                         value={ag.nickname}
                         onChange={(e) => handleUpdateAgent(idx, { nickname: e.target.value })}
                         placeholder="닉네임"
@@ -1423,12 +1806,14 @@ export const OfficeStudioEditorPage: React.FC = () => {
                           fontSize: 11.5,
                           fontWeight: 700,
                           minWidth: 0,
+                          boxSizing: 'border-box',
                         }}
                       />
                       <input
                         type="text"
                         aria-label={`${ag.id} 역할 배지`}
                         data-testid={`studio-agent-badge-${idx}`}
+                        className="office-studio-input"
                         maxLength={8}
                         value={ag.roleBadge ?? ag.deskId.toUpperCase()}
                         onChange={(e) => handleUpdateAgent(idx, { roleBadge: e.target.value.toUpperCase() })}
@@ -1443,15 +1828,17 @@ export const OfficeStudioEditorPage: React.FC = () => {
                           fontWeight: 800,
                           textAlign: 'center',
                           minWidth: 0,
+                          boxSizing: 'border-box',
                         }}
                       />
                       <button
                         type="button"
                         data-testid={`studio-agent-delete-${idx}`}
+                        className="office-studio-btn"
                         disabled={pack.agents.length <= 1}
                         onClick={() => handleDeleteAgent(idx)}
                         style={{
-                          padding: '3.5px 6px',
+                          padding: '3.5px 8px',
                           borderRadius: 6,
                           border: '1px solid rgba(248, 113, 113, 0.35)',
                           background: 'transparent',
@@ -1464,11 +1851,12 @@ export const OfficeStudioEditorPage: React.FC = () => {
                         삭제
                       </button>
                     </div>
-                    <div style={{ display: 'grid', gridTemplateColumns: '1fr 112px', gap: 5 }}>
+                    <div style={{ display: 'grid', gridTemplateColumns: 'minmax(0, 1fr) minmax(112px, auto)', gap: 5 }}>
                       <input
                         type="text"
                         aria-label={`${ag.id} 이름`}
                         data-testid={`studio-agent-name-${idx}`}
+                        className="office-studio-input"
                         value={ag.name}
                         onChange={(e) => handleUpdateAgent(idx, { name: e.target.value })}
                         placeholder="성명"
@@ -1480,11 +1868,13 @@ export const OfficeStudioEditorPage: React.FC = () => {
                           color: '#D4D4D8',
                           fontSize: 11,
                           minWidth: 0,
+                          boxSizing: 'border-box',
                         }}
                       />
                       <select
                         aria-label={`${ag.id} 배치 슬롯`}
                         data-testid={`studio-agent-slot-${idx}`}
+                        className="office-studio-select"
                         value={currentSlot}
                         onChange={(e) => handleUpdateAgent(idx, { slotType: e.target.value as OfficePackAgentSlotType })}
                         style={{
@@ -1495,6 +1885,7 @@ export const OfficeStudioEditorPage: React.FC = () => {
                           color: '#E4E4E7',
                           fontSize: 10.5,
                           cursor: 'pointer',
+                          minWidth: 0,
                         }}
                       >
                         {isFixedDesk && <option value="exec-desk">임원 책상</option>}
@@ -1508,14 +1899,15 @@ export const OfficeStudioEditorPage: React.FC = () => {
             </div>
           </div>
 
-          <div style={{ borderTop: '1px solid rgba(255,255,255,0.08)', paddingTop: 10 }}>
+          <div className="office-studio-inspector-block" style={{ borderTop: '1px solid rgba(255,255,255,0.08)', paddingTop: 10 }}>
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 6 }}>
               <span style={{ fontSize: 11, fontWeight: 700, opacity: 0.7 }}>외부 프로젝트 Webhook 연동</span>
               <button
                 type="button"
+                className="office-studio-btn"
                 onClick={() => void copyText('webhook', webhookCurl)}
                 style={{
-                  padding: '2px 7px',
+                  padding: '2px 9px',
                   borderRadius: 6,
                   border: '1px solid rgba(255,255,255,0.18)',
                   background: 'transparent',
@@ -1527,30 +1919,18 @@ export const OfficeStudioEditorPage: React.FC = () => {
                 {copiedSnippet === 'webhook' ? '복사됨 ✓' : '복사'}
               </button>
             </div>
-            <pre
-              style={{
-                margin: 0,
-                padding: 8,
-                borderRadius: 8,
-                background: 'rgba(0,0,0,0.45)',
-                fontSize: 10,
-                lineHeight: 1.45,
-                overflowX: 'auto',
-                color: '#A1A1AA',
-              }}
-            >
-              {webhookCurl}
-            </pre>
+            <pre className="office-studio-pre">{webhookCurl}</pre>
           </div>
 
-          <div style={{ borderTop: '1px solid rgba(255,255,255,0.08)', paddingTop: 10 }}>
+          <div className="office-studio-inspector-block" style={{ borderTop: '1px solid rgba(255,255,255,0.08)', paddingTop: 10 }}>
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 6 }}>
               <span style={{ fontSize: 11, fontWeight: 700, opacity: 0.7 }}>네이티브 MCP 서버 연결 (Claude/Cursor)</span>
               <button
                 type="button"
+                className="office-studio-btn"
                 onClick={() => void copyText('mcp', mcpJson)}
                 style={{
-                  padding: '2px 7px',
+                  padding: '2px 9px',
                   borderRadius: 6,
                   border: '1px solid rgba(255,255,255,0.18)',
                   background: 'transparent',
@@ -1562,20 +1942,7 @@ export const OfficeStudioEditorPage: React.FC = () => {
                 {copiedSnippet === 'mcp' ? '복사됨 ✓' : '복사'}
               </button>
             </div>
-            <pre
-              style={{
-                margin: 0,
-                padding: 8,
-                borderRadius: 8,
-                background: 'rgba(0,0,0,0.45)',
-                fontSize: 10,
-                lineHeight: 1.45,
-                overflowX: 'auto',
-                color: '#A1A1AA',
-              }}
-            >
-              {mcpJson}
-            </pre>
+            <pre className="office-studio-pre">{mcpJson}</pre>
           </div>
         </aside>
       </div>
@@ -1594,28 +1961,14 @@ export const OfficeStudioEditorPage: React.FC = () => {
             display: 'flex',
             alignItems: 'center',
             justifyContent: 'center',
-            padding: 18,
+            padding: 14,
             zIndex: 50,
+            boxSizing: 'border-box',
           }}
         >
-          <div
-            style={{
-              width: 520,
-              maxWidth: '100%',
-              maxHeight: '90dvh',
-              overflowY: 'auto',
-              borderRadius: 16,
-              background: '#14161C',
-              border: '1px solid rgba(214, 184, 137, 0.4)',
-              padding: 18,
-              boxShadow: '0 24px 64px rgba(0,0,0,0.6)',
-              display: 'flex',
-              flexDirection: 'column',
-              gap: 12,
-            }}
-          >
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-              <div>
+          <div className="office-studio-modal-card">
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
+              <div style={{ minWidth: 0 }}>
                 <div style={{ fontSize: 14.5, fontWeight: 800, color: '#F4F4F5' }}>
                   라이브 테넌트 발행 완료 — {publishResult.brandName}
                 </div>
@@ -1626,17 +1979,9 @@ export const OfficeStudioEditorPage: React.FC = () => {
               <button
                 type="button"
                 data-testid="studio-publish-modal-close"
+                aria-label="닫기"
+                className="office-studio-modal-close"
                 onClick={() => setPublishResult(null)}
-                style={{
-                  border: 'none',
-                  background: 'rgba(255,255,255,0.08)',
-                  color: '#F4F4F5',
-                  width: 28,
-                  height: 28,
-                  borderRadius: 999,
-                  cursor: 'pointer',
-                  fontWeight: 700,
-                }}
               >
                 ✕
               </button>
@@ -1648,16 +1993,18 @@ export const OfficeStudioEditorPage: React.FC = () => {
                 borderRadius: 10,
                 background: 'rgba(74, 222, 128, 0.08)',
                 border: '1px solid rgba(74, 222, 128, 0.3)',
+                minWidth: 0,
               }}
             >
               <div style={{ fontSize: 10.5, fontWeight: 700, color: '#86EFAC', marginBottom: 4 }}>
                 고객사 전용 공유 URL (클릭 즉시 사옥 부팅)
               </div>
-              <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap', minWidth: 0 }}>
                 <code
                   data-testid="studio-published-share-url"
                   style={{
-                    flex: 1,
+                    flex: '1 1 200px',
+                    minWidth: 0,
                     fontSize: 11.5,
                     color: '#F4F4F5',
                     background: 'rgba(0,0,0,0.35)',
@@ -1670,6 +2017,7 @@ export const OfficeStudioEditorPage: React.FC = () => {
                 </code>
                 <button
                   type="button"
+                  className="office-studio-btn"
                   onClick={() => void copyText('share', `${originBase}${publishResult.sharePath}`)}
                   style={{
                     padding: '5px 10px',
@@ -1689,6 +2037,7 @@ export const OfficeStudioEditorPage: React.FC = () => {
                   target="_blank"
                   rel="noopener noreferrer"
                   data-testid="studio-open-published-link"
+                  className="office-studio-btn"
                   style={{
                     padding: '5.5px 11px',
                     borderRadius: 7,
@@ -1714,29 +2063,24 @@ export const OfficeStudioEditorPage: React.FC = () => {
                   display: 'flex',
                   flexDirection: 'column',
                   gap: 6,
+                  minWidth: 0,
                 }}
               >
                 <div style={{ fontSize: 11, fontWeight: 800, color: '#FDE68A' }}>
                   ⚠ 1회성 테넌트 보안 키 발급 완료 (SHA-256 해시만 저장 · 지금 복사 필수)
                 </div>
-                <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-                  <span style={{ fontSize: 10.5, width: 104, color: '#D4D4D8' }}>x-office-api-key</span>
+                <div className="office-studio-cred-row">
+                  <span style={{ fontSize: 10.5, minWidth: 104, color: '#D4D4D8' }}>x-office-api-key</span>
                   <code
                     data-testid="studio-issued-api-key"
-                    style={{
-                      flex: 1,
-                      fontSize: 10.5,
-                      padding: '4px 7px',
-                      borderRadius: 6,
-                      background: 'rgba(0,0,0,0.45)',
-                      color: '#FDE68A',
-                      overflowX: 'auto',
-                    }}
+                    className="office-studio-cred-code"
+                    style={{ color: '#FDE68A' }}
                   >
                     {publishResult.issuedCredentials.apiKey}
                   </code>
                   <button
                     type="button"
+                    className="office-studio-btn"
                     onClick={() => void copyText('apiKey', publishResult.issuedCredentials!.apiKey)}
                     style={{
                       padding: '4px 8px',
@@ -1751,24 +2095,18 @@ export const OfficeStudioEditorPage: React.FC = () => {
                     {copiedSnippet === 'apiKey' ? '복사됨 ✓' : '복사'}
                   </button>
                 </div>
-                <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-                  <span style={{ fontSize: 10.5, width: 104, color: '#D4D4D8' }}>x-office-read-token</span>
+                <div className="office-studio-cred-row">
+                  <span style={{ fontSize: 10.5, minWidth: 104, color: '#D4D4D8' }}>x-office-read-token</span>
                   <code
                     data-testid="studio-issued-read-token"
-                    style={{
-                      flex: 1,
-                      fontSize: 10.5,
-                      padding: '4px 7px',
-                      borderRadius: 6,
-                      background: 'rgba(0,0,0,0.45)',
-                      color: '#93C5FD',
-                      overflowX: 'auto',
-                    }}
+                    className="office-studio-cred-code"
+                    style={{ color: '#93C5FD' }}
                   >
                     {publishResult.issuedCredentials.readToken}
                   </code>
                   <button
                     type="button"
+                    className="office-studio-btn"
                     onClick={() => void copyText('readToken', publishResult.issuedCredentials!.readToken)}
                     style={{
                       padding: '4px 8px',
@@ -1786,14 +2124,15 @@ export const OfficeStudioEditorPage: React.FC = () => {
               </div>
             )}
 
-            <div>
+            <div className="office-studio-inspector-block">
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 4 }}>
                 <span style={{ fontSize: 11, fontWeight: 700, opacity: 0.78 }}>MCP 연결 JSON (즉시 붙여넣기)</span>
                 <button
                   type="button"
+                  className="office-studio-btn"
                   onClick={() => void copyText('mcp', mcpJson)}
                   style={{
-                    padding: '2px 7px',
+                    padding: '2px 9px',
                     borderRadius: 6,
                     border: '1px solid rgba(255,255,255,0.18)',
                     background: 'transparent',
@@ -1805,18 +2144,7 @@ export const OfficeStudioEditorPage: React.FC = () => {
                   {copiedSnippet === 'mcp' ? '복사됨 ✓' : '복사'}
                 </button>
               </div>
-              <pre
-                style={{
-                  margin: 0,
-                  padding: 8,
-                  borderRadius: 8,
-                  background: 'rgba(0,0,0,0.5)',
-                  fontSize: 10,
-                  lineHeight: 1.45,
-                  overflowX: 'auto',
-                  color: '#D4D4D8',
-                }}
-              >
+              <pre className="office-studio-pre" style={{ background: 'rgba(0,0,0,0.5)', color: '#D4D4D8' }}>
                 {mcpJson}
               </pre>
             </div>

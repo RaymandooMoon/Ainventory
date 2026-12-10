@@ -329,3 +329,165 @@ test('[UPM-OPS-06] Dynamic 1-6 Agents: BOARDROOM_EXTRA_SEATS stand points are wa
     assert.ok(ag.u >= 0 && ag.u <= 1 && ag.v >= 0 && ag.v <= 1);
   }
 });
+
+import {
+  clampCameraFocus,
+  computeAnchoredZoom,
+  computeBaseScale,
+  computePinchUpdate,
+  computeStageRect,
+  type StageContentBounds,
+} from '../../src/office-platform/stageCameraMath.ts';
+
+const SLICE_BOUNDS: StageContentBounds = {
+  stageW: 1344,
+  stageH: 756,
+  contentWFrac: 0.70,
+  contentHFrac: 0.94,
+  defaultFocusU: 0.50,
+  defaultFocusV: 0.51,
+  padX: 0.96,
+  padY: 0.94,
+};
+
+test('[UPM-OPS-06] StageCameraMath: content-aware mobile fit centers room ~1.4x larger than naive width fit without clipping', () => {
+  const vpW = 393;
+  const vpH = 670;
+  const naiveScale = Math.min((vpW * 0.98) / 1344, (vpH * 0.94) / 756);
+  const contentScale = computeBaseScale(vpW, vpH, SLICE_BOUNDS);
+  assert.ok(contentScale > naiveScale * 1.35, `Portrait contentScale (${contentScale}) should be >1.35x naive (${naiveScale})`);
+
+  const rect = computeStageRect(vpW, vpH, { zoom: 1.0, focusU: 0.50, focusV: 0.51 }, SLICE_BOUNDS);
+  const roomCenterX = rect.ox + 0.50 * rect.drawW;
+  assert.ok(Math.abs(roomCenterX - vpW * 0.5) < 0.5, 'Room must stay horizontally centered');
+  // Architectural building content occupies u in [0.187, 0.818] -> must fit completely inside [0, vpW]
+  const buildingLeft = rect.ox + 0.187 * rect.drawW;
+  const buildingRight = rect.ox + 0.818 * rect.drawW;
+  assert.ok(buildingLeft > 8 && buildingRight < vpW - 8, `Building [${buildingLeft.toFixed(1)}, ${buildingRight.toFixed(1)}] must stay unclipped inside 0..${vpW}`);
+});
+
+test('[UPM-OPS-06] StageCameraMath: zero-size viewports and near-zero pinch distance never produce NaN or Infinity', () => {
+  assert.ok(Number.isFinite(computeBaseScale(0, 0, SLICE_BOUNDS)));
+  assert.ok(Number.isFinite(computeBaseScale(-10, Number.NaN, SLICE_BOUNDS)));
+
+  const zeroRect = computeStageRect(0, 0, { zoom: 1, focusU: 0.5, focusV: 0.51 }, SLICE_BOUNDS);
+  assert.ok(Number.isFinite(zeroRect.ox) && Number.isFinite(zeroRect.oy) && Number.isFinite(zeroRect.drawW));
+
+  const zeroClamp = clampCameraFocus(0.2, 0.2, 0, 0, 1.0, SLICE_BOUNDS);
+  assert.equal(zeroClamp.focusU, 0.5);
+  assert.equal(zeroClamp.focusV, 0.51);
+
+  const zeroPinch = computePinchUpdate(
+    393,
+    670,
+    { zoom: 1.2, focusU: 0.5, focusV: 0.51 },
+    196,
+    335,
+    0,
+    200,
+    340,
+    120,
+    SLICE_BOUNDS,
+    0.85,
+    3.6
+  );
+  assert.ok(Number.isFinite(zeroPinch.zoom) && Number.isFinite(zeroPinch.focusU) && Number.isFinite(zeroPinch.focusV));
+  assert.equal(zeroPinch.zoom, 1.2);
+});
+
+test('[UPM-OPS-06] StageCameraMath: dynamic pan clamping prevents corner shove at 1.0x and unlocks proportional panning when zoomed in', () => {
+  // At 1.0x on portrait phone, dragging wildly toward (0.2, 0.2) stays centered (cannot shove room off-screen!)
+  const atOneX = clampCameraFocus(0.2, 0.2, 393, 670, 1.0, SLICE_BOUNDS);
+  assert.equal(atOneX.focusU, 0.50);
+  assert.equal(atOneX.focusV, 0.51);
+
+  // At 2.5x, horizontal panning unlocks smoothly to inspect both sides of the room
+  const atZoomLeft = clampCameraFocus(0.1, 0.51, 393, 670, 2.5, SLICE_BOUNDS);
+  const atZoomRight = clampCameraFocus(0.9, 0.51, 393, 670, 2.5, SLICE_BOUNDS);
+  assert.ok(atZoomLeft.focusU < 0.35, `Zoomed-in left pan should unlock (got ${atZoomLeft.focusU})`);
+  assert.ok(atZoomRight.focusU > 0.65, `Zoomed-in right pan should unlock (got ${atZoomRight.focusU})`);
+
+  // Zooming back out to 1.0x via computeAnchoredZoom immediately re-centers focus
+  const zoomedOut = computeAnchoredZoom(
+    393,
+    670,
+    { zoom: 2.5, focusU: atZoomLeft.focusU, focusV: 0.51 },
+    1.0,
+    196,
+    335,
+    SLICE_BOUNDS,
+    0.85,
+    3.6
+  );
+  assert.equal(zoomedOut.zoom, 1.0);
+  assert.equal(zoomedOut.focusU, 0.50);
+  assert.equal(zoomedOut.focusV, 0.51);
+});
+
+test('[UPM-OPS-06] StageCameraMath: anchored zoom and two-finger pinch keep focal UV locked and respect bounds', () => {
+  const vpW = 393;
+  const vpH = 670;
+  const startCam = { zoom: 1.0, focusU: 0.50, focusV: 0.51 };
+  const anchorX = 270;
+  const anchorY = 360;
+
+  // Spread fingers 80px -> 200px (2.5x zoom)
+  const spread = computePinchUpdate(
+    vpW,
+    vpH,
+    startCam,
+    anchorX,
+    anchorY,
+    80,
+    anchorX,
+    anchorY,
+    200,
+    SLICE_BOUNDS,
+    0.85,
+    3.6
+  );
+  assert.ok(Math.abs(spread.zoom - 2.5) < 1e-6, `Expected 2.5x zoom after 2.5x spread, got ${spread.zoom}`);
+
+  // Verify world UV originally under (anchorX, anchorY) stays close to anchorX after spread
+  const beforeRect = computeStageRect(vpW, vpH, startCam, SLICE_BOUNDS);
+  const afterRect = computeStageRect(vpW, vpH, spread, SLICE_BOUNDS);
+  const worldUBefore = (anchorX - beforeRect.ox) / beforeRect.drawW;
+  const screenXAfter = afterRect.ox + worldUBefore * afterRect.drawW;
+  assert.ok(Math.abs(screenXAfter - anchorX) < 1.5, `Pinch anchor X drifted: expected ~${anchorX}, got ${screenXAfter}`);
+
+  // Pinch inward 200px -> 60px -> clamps cleanly at minZoom (0.85) and re-centers!
+  const pinchedIn = computePinchUpdate(
+    vpW,
+    vpH,
+    spread,
+    anchorX,
+    anchorY,
+    200,
+    anchorX,
+    anchorY,
+    60,
+    SLICE_BOUNDS,
+    0.85,
+    3.6
+  );
+  assert.equal(pinchedIn.zoom, 0.85);
+  assert.equal(pinchedIn.focusU, 0.50);
+  assert.equal(pinchedIn.focusV, 0.51);
+
+  // Overspread clamps cleanly at maxZoom (3.6)
+  const maxSpread = computePinchUpdate(
+    vpW,
+    vpH,
+    spread,
+    anchorX,
+    anchorY,
+    50,
+    anchorX,
+    anchorY,
+    400,
+    SLICE_BOUNDS,
+    0.85,
+    3.6
+  );
+  assert.equal(maxSpread.zoom, 3.6);
+});

@@ -95,18 +95,9 @@ export const OfficeIntegrationsDrawer: React.FC<OfficeIntegrationsDrawerProps> =
   return (
     <aside
       data-testid="slice-integrations-drawer"
+      className="exec-slice-sheet exec-slice-sheet--integrations"
       style={{
-        position: 'absolute',
-        top: 14,
-        right: 14,
-        width: 356,
-        maxWidth: 'calc(100vw - 28px)',
-        maxHeight: 'calc(100% - 28px)',
-        overflowY: 'auto',
-        overflowX: 'hidden',
-        boxSizing: 'border-box',
         padding: 13,
-        borderRadius: 14,
         background: isNoir ? 'rgba(15, 17, 22, 0.95)' : 'rgba(255, 255, 255, 0.96)',
         border: isNoir ? '1px solid rgba(255,255,255,0.14)' : '1px solid rgba(24,24,27,0.14)',
         backdropFilter: 'blur(14px)',
@@ -118,14 +109,15 @@ export const OfficeIntegrationsDrawer: React.FC<OfficeIntegrationsDrawerProps> =
       }}
     >
       <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
-        <div>
+        <div style={{ minWidth: 0 }}>
           <div style={{ fontSize: 12.5, fontWeight: 700 }}>{brandName} · 6대 실전 연동 허브</div>
           <div style={{ fontSize: 10.5, opacity: 0.65 }}>GitHub · Antigravity · Stitch · Browser · CF · GCP</div>
         </div>
         <button
           type="button"
+          aria-label="닫기"
+          className="exec-slice-close-btn"
           onClick={onClose}
-          style={{ border: 'none', background: 'transparent', color: 'inherit', opacity: 0.65, cursor: 'pointer', fontSize: 14 }}
         >
           ✕
         </button>

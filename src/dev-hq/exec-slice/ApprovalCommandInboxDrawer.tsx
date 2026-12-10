@@ -119,18 +119,9 @@ export const ApprovalCommandInboxDrawer: React.FC<ApprovalCommandInboxDrawerProp
     <>
       <aside
         data-testid="slice-inbox-drawer"
+        className="exec-slice-sheet exec-slice-sheet--inbox"
         style={{
-          position: 'absolute',
-          top: 14,
-          right: 14,
-          width: 372,
-          maxWidth: 'calc(100vw - 28px)',
-          maxHeight: 'calc(100% - 28px)',
-          overflowY: 'auto',
-          overflowX: 'hidden',
-          boxSizing: 'border-box',
           padding: 13,
-          borderRadius: 14,
           background: isNoir ? 'rgba(15, 17, 22, 0.96)' : 'rgba(255, 255, 255, 0.97)',
           border: isNoir ? '1px solid rgba(255,255,255,0.14)' : '1px solid rgba(24,24,27,0.14)',
           backdropFilter: 'blur(14px)',
@@ -142,22 +133,16 @@ export const ApprovalCommandInboxDrawer: React.FC<ApprovalCommandInboxDrawerProp
         }}
       >
         <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
-          <div>
+          <div style={{ minWidth: 0 }}>
             <div style={{ fontSize: 12.5, fontWeight: 700 }}>{brandName} · 통합 결재 · 명령 인박스</div>
             <div style={{ fontSize: 10.5, opacity: 0.65 }}>실데이터 PR/CBT 2단계 실행 · 하이브리드 1차 브리핑</div>
           </div>
           <button
             type="button"
             data-testid="inbox-close-btn"
+            aria-label="닫기"
+            className="exec-slice-close-btn"
             onClick={onClose}
-            style={{
-              border: 'none',
-              background: 'transparent',
-              color: 'inherit',
-              opacity: 0.65,
-              cursor: 'pointer',
-              fontSize: 14,
-            }}
           >
             ✕
           </button>
@@ -528,9 +513,8 @@ export const ApprovalCommandInboxDrawer: React.FC<ApprovalCommandInboxDrawerProp
           }}
         >
           <div
+            className="exec-slice-confirm-card"
             style={{
-              width: 380,
-              maxWidth: '100%',
               padding: 16,
               borderRadius: 16,
               background: isNoir ? '#14161B' : '#FFFFFF',
@@ -580,6 +564,7 @@ export const ApprovalCommandInboxDrawer: React.FC<ApprovalCommandInboxDrawerProp
             <input
               type="text"
               data-testid="inbox-confirm-note-input"
+              className="exec-slice-input"
               value={confirmNote}
               onChange={(e) => setConfirmNote(e.target.value)}
               placeholder="선택: 감사 원장에 남길 승인 메모..."

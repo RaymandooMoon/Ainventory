@@ -1,0 +1,407 @@
+/* Scoped responsive styles for Wave 2 Office Pack Studio Delivery Editor (`/office-studio/`) */
+
+.office-studio-root {
+  width: 100%;
+  height: 100dvh;
+  display: flex;
+  flex-direction: column;
+  background: #0E0F12;
+  color: #F4F4F5;
+  font-family: -apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Pretendard Variable', 'Pretendard', Inter, system-ui, sans-serif;
+  overflow: hidden;
+  box-sizing: border-box;
+}
+
+.office-studio-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: max(9px, env(safe-area-inset-top)) max(16px, env(safe-area-inset-right)) 9px max(16px, env(safe-area-inset-left));
+  border-bottom: 1px solid rgba(255, 255, 255, 0.09);
+  background: rgba(14, 15, 18, 0.95);
+  backdrop-filter: blur(12px);
+  gap: 10px;
+  flex-wrap: wrap;
+  z-index: 20;
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
+}
+
+.office-studio-brand-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  flex-wrap: wrap;
+}
+
+.office-studio-title {
+  font-size: 13.5px;
+  letter-spacing: -0.02em;
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.office-studio-actions-rail {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+
+.office-studio-actions-rail::-webkit-scrollbar,
+.office-studio-room-list::-webkit-scrollbar,
+.office-studio-layer-list::-webkit-scrollbar {
+  display: none;
+}
+
+.office-studio-btn {
+  flex-shrink: 0;
+  white-space: nowrap;
+}
+
+/* Desktop 3-pane workspace (>= 1080px) */
+.office-studio-workspace {
+  flex: 1;
+  display: grid;
+  grid-template-columns: 220px minmax(0, 1fr) 336px;
+  min-height: 0;
+  min-width: 0;
+  width: 100%;
+}
+
+.office-studio-rail {
+  padding: 12px;
+  border-right: 1px solid rgba(255, 255, 255, 0.08);
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  overflow-y: auto;
+  min-width: 0;
+  box-sizing: border-box;
+}
+
+.office-studio-room-list {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  margin-bottom: 8px;
+}
+
+.office-studio-layer-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.office-studio-stage {
+  position: relative;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.office-studio-inspector {
+  padding: 14px;
+  border-left: 1px solid rgba(255, 255, 255, 0.08);
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  overflow-y: auto;
+  min-width: 0;
+  box-sizing: border-box;
+}
+
+.office-studio-inspector-block {
+  min-width: 0;
+  max-width: 100%;
+}
+
+.office-studio-pre {
+  margin: 0;
+  padding: 8px;
+  border-radius: 8px;
+  background: rgba(0, 0, 0, 0.45);
+  font-size: 10px;
+  line-height: 1.45;
+  overflow-x: auto;
+  max-width: 100%;
+  box-sizing: border-box;
+  color: #A1A1AA;
+}
+
+/* Floating UV Readout Badge inside Canvas Top-Left (ref-updated, zero React churn) */
+.office-studio-uv-badge {
+  position: absolute;
+  top: 10px;
+  left: 10px;
+  z-index: 12;
+  padding: 4px 9px;
+  border-radius: 9999px;
+  background: rgba(14, 15, 18, 0.82);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  backdrop-filter: blur(10px);
+  color: #E4E4E7;
+  font-size: 11px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  pointer-events: none;
+  white-space: nowrap;
+}
+
+/* Floating Bottom-Right Zoom Capsule inside Studio Canvas */
+.office-studio-zoom-controls {
+  position: absolute;
+  right: 12px;
+  bottom: 12px;
+  z-index: 14;
+  display: inline-flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 2px;
+  padding: 3px;
+  border-radius: 9999px;
+  background: rgba(16, 18, 24, 0.88);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  color: #F4F4F5;
+  backdrop-filter: blur(16px) saturate(160%);
+  box-shadow: 0 10px 26px rgba(0, 0, 0, 0.34);
+}
+
+.office-studio-zoom-btn {
+  min-width: 34px;
+  min-height: 34px;
+  padding: 0 6px;
+  border-radius: 9999px;
+  border: none;
+  background: transparent;
+  color: inherit;
+  font-size: 16px;
+  font-weight: 700;
+  line-height: 1;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  transition: background 140ms ease, transform 110ms ease;
+}
+
+.office-studio-zoom-btn:hover {
+  background: rgba(255, 255, 255, 0.12);
+}
+
+.office-studio-zoom-btn:active {
+  transform: scale(0.94);
+}
+
+.office-studio-zoom-pct {
+  min-width: 48px;
+  min-height: 30px;
+  padding: 0 7px;
+  border-radius: 9999px;
+  border: none;
+  background: rgba(255, 255, 255, 0.1);
+  color: inherit;
+  font-size: 11px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  white-space: nowrap;
+}
+
+/* Modal responsiveness */
+.office-studio-modal-card {
+  width: 520px;
+  max-width: 100%;
+  max-height: 90dvh;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  border-radius: 16px;
+  background: #14161C;
+  border: 1px solid rgba(214, 184, 137, 0.4);
+  padding: 18px 18px calc(18px + env(safe-area-inset-bottom));
+  box-shadow: 0 24px 64px rgba(0, 0, 0, 0.6);
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  box-sizing: border-box;
+}
+
+.office-studio-modal-close {
+  border: none;
+  background: rgba(255, 255, 255, 0.08);
+  color: #F4F4F5;
+  width: 36px;
+  height: 36px;
+  border-radius: 9999px;
+  cursor: pointer;
+  font-weight: 700;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.office-studio-cred-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+
+.office-studio-cred-code {
+  flex: 1 1 180px;
+  min-width: 0;
+  max-width: 100%;
+  font-size: 10.5px;
+  padding: 4px 7px;
+  border-radius: 6px;
+  background: rgba(0, 0, 0, 0.45);
+  overflow-x: auto;
+  box-sizing: border-box;
+}
+
+/* Tablet, Foldable (`717x841`) & Mobile (`360-430px` / `393x852`): Stacked Vertical Layout (< 1080px) */
+@media (max-width: 1079px) {
+  .office-studio-root {
+    height: auto;
+    min-height: 100dvh;
+    overflow-x: hidden;
+    overflow-y: visible;
+  }
+
+  .office-studio-header {
+    position: sticky;
+    top: 0;
+    flex-direction: column;
+    align-items: stretch;
+    gap: 6px;
+    padding: max(8px, env(safe-area-inset-top)) max(10px, env(safe-area-inset-right)) 8px max(10px, env(safe-area-inset-left));
+  }
+
+  .office-studio-brand-row {
+    flex-wrap: nowrap;
+    justify-content: space-between;
+    width: 100%;
+  }
+
+  .office-studio-actions-rail {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    scrollbar-width: none;
+    -webkit-overflow-scrolling: touch;
+    width: 100%;
+    padding-bottom: 1px;
+  }
+
+  .office-studio-workspace {
+    display: flex;
+    flex-direction: column;
+    flex: 0 0 auto;
+    width: 100%;
+    min-width: 0;
+    padding-bottom: max(16px, env(safe-area-inset-bottom));
+  }
+
+  /* 1st: Full-Width Zoomable Calibration Canvas */
+  .office-studio-stage {
+    order: 1;
+    width: 100%;
+    height: clamp(280px, 48dvh, 460px);
+    border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+  }
+
+  /* 2nd: Compact Horizontal Room & Layer Strip */
+  .office-studio-rail {
+    order: 2;
+    width: 100%;
+    border-right: none;
+    border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+    padding: 10px max(12px, env(safe-area-inset-right)) 10px max(12px, env(safe-area-inset-left));
+    overflow: visible;
+    gap: 6px;
+  }
+
+  .office-studio-room-list {
+    flex-direction: row;
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    scrollbar-width: none;
+    -webkit-overflow-scrolling: touch;
+    margin-bottom: 4px;
+  }
+
+  .office-studio-layer-list {
+    flex-direction: row;
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    scrollbar-width: none;
+    -webkit-overflow-scrolling: touch;
+  }
+
+  .office-studio-rail-hint {
+    margin-top: 2px !important;
+  }
+
+  /* 3rd: Full-Width Delivery & Roster Inspector */
+  .office-studio-inspector {
+    order: 3;
+    width: 100%;
+    border-left: none;
+    padding: 12px max(12px, env(safe-area-inset-right)) 18px max(12px, env(safe-area-inset-left));
+    overflow: visible;
+  }
+}
+
+@media (max-width: 1079px) and (orientation: landscape) {
+  .office-studio-stage {
+    height: clamp(240px, 56dvh, 380px);
+  }
+}
+
+@media (max-width: 639px) {
+  .office-studio-subtitle {
+    display: none;
+  }
+}
+
+/* Apple HIG >= 44px touch targets & 16px mobile input font-size (prevents iOS Safari auto-zoom) */
+@media (max-width: 1079px), (pointer: coarse) {
+  .office-studio-btn {
+    min-height: 44px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+  }
+
+  .office-studio-zoom-btn {
+    min-width: 44px;
+    min-height: 44px;
+    font-size: 18px;
+  }
+
+  .office-studio-zoom-pct {
+    min-width: 52px;
+    min-height: 44px;
+    font-size: 11.5px;
+  }
+
+  .office-studio-modal-close {
+    min-width: 44px;
+    min-height: 44px;
+  }
+
+  .office-studio-input,
+  .office-studio-select {
+    font-size: 16px !important;
+    min-height: 44px;
+  }
+}

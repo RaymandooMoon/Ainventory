@@ -2,10 +2,36 @@
 <html lang="ko">
   <head>
     <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <meta name="color-scheme" content="dark" />
+    <meta name="theme-color" content="#0E0F12" />
+    <meta name="format-detection" content="telephone=no" />
+    <meta name="robots" content="noindex, nofollow, noarchive, nosnippet, noai, noimageai" />
     <title>Spatial AI HQ — Office Pack Studio Editor</title>
     <style>
-      html, body, #root { margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden; }
+      html, body, #root {
+        margin: 0;
+        padding: 0;
+        width: 100%;
+        min-height: 100%;
+        height: 100%;
+        background: #0E0F12;
+        overscroll-behavior-x: none;
+        -webkit-tap-highlight-color: transparent;
+      }
+      @media (max-width: 1079px) {
+        html, body, #root {
+          height: auto;
+          min-height: 100dvh;
+          overflow-x: hidden;
+          overflow-y: auto;
+        }
+      }
+      @media (min-width: 1080px) {
+        html, body, #root {
+          overflow: hidden;
+        }
+      }
     </style>
   </head>
   <body>

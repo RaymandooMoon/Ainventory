@@ -213,4 +213,274 @@ test.describe('[UPM-OPS-06] Spatial AI HQ Platform & Office Studio E2E', () => {
     await expect(page).toHaveTitle(/ORBITAL OPS/);
     await expect(page.getByTestId('slice-room-boardroom-suite')).toContainText('2');
   });
+
+  test('[UPM-OPS-06] Mobile Optimization & Pinch/Button/Wheel Zoom on /dev-slice/', async ({ page }) => {
+    const errors: string[] = [];
+    page.on('pageerror', (err) => errors.push(err.message));
+
+    await page.goto('/dev-slice/', { waitUntil: 'networkidle' });
+    const canvas = page.getByTestId('slice-canvas');
+    await expect(canvas).toBeVisible();
+    await expect(page.getByTestId('slice-zoom-controls')).toBeVisible();
+
+    const vp = page.viewportSize()!;
+
+    // 1. Zero horizontal document overflow & compact mobile header budget
+    const layoutMetrics = await page.evaluate(() => {
+      const header = document.querySelector('[data-testid="slice-top-header"]');
+      const headerRect = header ? header.getBoundingClientRect() : null;
+      const canvasEl = document.querySelector('[data-testid="slice-canvas"]');
+      const canvasRect = canvasEl ? canvasEl.getBoundingClientRect() : null;
+      return {
+        scrollWidth: document.documentElement.scrollWidth,
+        innerWidth: window.innerWidth,
+        headerHeight: headerRect ? Math.round(headerRect.height) : 0,
+        canvasW: canvasRect ? Math.round(canvasRect.width) : 0,
+        canvasH: canvasRect ? Math.round(canvasRect.height) : 0,
+      };
+    });
+    expect(layoutMetrics.scrollWidth).toBeLessThanOrEqual(layoutMetrics.innerWidth + 1);
+    if (vp.width <= 430) {
+      expect(layoutMetrics.headerHeight).toBeLessThanOrEqual(100);
+    }
+    expect(layoutMetrics.canvasW).toBeGreaterThanOrEqual(vp.width - 2);
+    expect(layoutMetrics.canvasH).toBeGreaterThanOrEqual(Math.round(vp.height * 0.58));
+
+    // 2. Stage starts at 1.0x and horizontally centered without clipping
+    await expect
+      .poll(async () => Number((await canvas.getAttribute('data-zoom')) ?? '0'))
+      .toBeCloseTo(1.0, 1);
+
+    const initialCenterDelta = await page.evaluate(() => {
+      const el = document.querySelector('[data-testid="slice-canvas"]') as HTMLElement | null;
+      if (!el) return 999;
+      const ox = Number(el.dataset.stageOx ?? '0');
+      const w = Number(el.dataset.stageW ?? '0');
+      return Math.abs(ox + w * 0.5 - el.clientWidth * 0.5);
+    });
+    expect(initialCenterDelta).toBeLessThan(6);
+
+    // 3. On-screen Zoom In / Out / Reset buttons smoothly change zoom state
+    await page.getByTestId('slice-zoom-in').click();
+    await page.getByTestId('slice-zoom-in').click();
+    await expect
+      .poll(async () => Number((await canvas.getAttribute('data-zoom')) ?? '0'))
+      .toBeGreaterThan(1.4);
+    await expect(page.getByTestId('slice-zoom-reset')).toContainText('%');
+
+    await page.getByTestId('slice-zoom-out').click();
+    const afterOut = await expect
+      .poll(async () => Number((await canvas.getAttribute('data-zoom')) ?? '0'))
+      .toBeLessThan(1.45);
+    void afterOut;
+
+    await page.getByTestId('slice-zoom-reset').click();
+    await expect
+      .poll(async () => Number((await canvas.getAttribute('data-zoom')) ?? '0'))
+      .toBeCloseTo(1.0, 1);
+    await expect(page.getByTestId('slice-zoom-reset')).toHaveText('100%');
+
+    // 4. Wheel zoom increases and decreases rendered zoom
+    const box = (await canvas.boundingBox())!;
+    await page.mouse.move(box.x + box.width * 0.5, box.y + box.height * 0.5);
+    await page.mouse.wheel(0, -180);
+    await expect
+      .poll(async () => Number((await canvas.getAttribute('data-zoom')) ?? '0'))
+      .toBeGreaterThan(1.08);
+    await page.getByTestId('slice-zoom-reset').click();
+    await expect
+      .poll(async () => Number((await canvas.getAttribute('data-zoom')) ?? '0'))
+      .toBeCloseTo(1.0, 1);
+
+    // 5. Real two-pointer touch pinch spread -> zoom in, then pinch inward -> zoom out without corner shove!
+    const pinchTelemetry = await page.evaluate(() => {
+      const el = document.querySelector('[data-testid="slice-canvas"]') as HTMLElement;
+      const r = el.getBoundingClientRect();
+      const cx = r.left + r.width * 0.5;
+      const cy = r.top + r.height * 0.5;
+      const emit = (type: string, id: number, x: number, y: number, primary: boolean) => {
+        el.dispatchEvent(
+          new PointerEvent(type, {
+            pointerId: id,
+            pointerType: 'touch',
+            clientX: x,
+            clientY: y,
+            isPrimary: primary,
+            bubbles: true,
+            cancelable: true,
+          })
+        );
+      };
+
+      emit('pointerdown', 101, cx - 35, cy, true);
+      emit('pointerdown', 102, cx + 35, cy, false);
+      emit('pointermove', 101, cx - 105, cy, true);
+      emit('pointermove', 102, cx + 105, cy, false);
+      const afterSpreadZoom = Number(el.dataset.zoom ?? '0');
+
+      emit('pointermove', 101, cx - 45, cy, true);
+      emit('pointermove', 102, cx + 45, cy, false);
+      emit('pointerup', 102, cx + 45, cy, false);
+      // Verify 2->1 transition doesn't slam stage into corner
+      emit('pointermove', 101, cx - 42, cy, true);
+      emit('pointerup', 101, cx - 42, cy, true);
+      return { afterSpreadZoom };
+    });
+    void pinchTelemetry;
+
+    // Wait one animation frame for dataset sync after spread/pinch sequence, and verify fresh spread alone:
+    await page.getByTestId('slice-zoom-reset').click();
+    await expect
+      .poll(async () => Number((await canvas.getAttribute('data-zoom')) ?? '0'))
+      .toBeCloseTo(1.0, 1);
+
+    await page.evaluate(() => {
+      const el = document.querySelector('[data-testid="slice-canvas"]') as HTMLElement;
+      const r = el.getBoundingClientRect();
+      const cx = r.left + r.width * 0.5;
+      const cy = r.top + r.height * 0.5;
+      const emit = (type: string, id: number, x: number, y: number, primary: boolean) => {
+        el.dispatchEvent(
+          new PointerEvent(type, {
+            pointerId: id,
+            pointerType: 'touch',
+            clientX: x,
+            clientY: y,
+            isPrimary: primary,
+            bubbles: true,
+            cancelable: true,
+          })
+        );
+      };
+      emit('pointerdown', 201, cx - 35, cy, true);
+      emit('pointerdown', 202, cx + 35, cy, false);
+      emit('pointermove', 201, cx - 105, cy, true);
+      emit('pointermove', 202, cx + 105, cy, false);
+      emit('pointerup', 202, cx + 105, cy, false);
+      emit('pointerup', 201, cx - 105, cy, true);
+    });
+
+    await expect
+      .poll(async () => Number((await canvas.getAttribute('data-zoom')) ?? '0'))
+      .toBeGreaterThan(2.0);
+
+    // Pinch back inward and confirm zoom decreases cleanly and stage stays finite/centered
+    await page.evaluate(() => {
+      const el = document.querySelector('[data-testid="slice-canvas"]') as HTMLElement;
+      const r = el.getBoundingClientRect();
+      const cx = r.left + r.width * 0.5;
+      const cy = r.top + r.height * 0.5;
+      const emit = (type: string, id: number, x: number, y: number, primary: boolean) => {
+        el.dispatchEvent(
+          new PointerEvent(type, {
+            pointerId: id,
+            pointerType: 'touch',
+            clientX: x,
+            clientY: y,
+            isPrimary: primary,
+            bubbles: true,
+            cancelable: true,
+          })
+        );
+      };
+      emit('pointerdown', 301, cx - 110, cy, true);
+      emit('pointerdown', 302, cx + 110, cy, false);
+      emit('pointermove', 301, cx - 40, cy, true);
+      emit('pointermove', 302, cx + 40, cy, false);
+      emit('pointerup', 302, cx + 40, cy, false);
+      emit('pointerup', 301, cx - 40, cy, true);
+    });
+
+    await expect
+      .poll(async () => Number((await canvas.getAttribute('data-zoom')) ?? '0'))
+      .toBeLessThan(1.2);
+
+    const postPinchMetrics = await page.evaluate(() => {
+      const el = document.querySelector('[data-testid="slice-canvas"]') as HTMLElement;
+      const ox = Number(el.dataset.stageOx ?? 'NaN');
+      const oy = Number(el.dataset.stageOy ?? 'NaN');
+      const w = Number(el.dataset.stageW ?? 'NaN');
+      return { ox, oy, w, centerDelta: Math.abs(ox + w * 0.5 - el.clientWidth * 0.5) };
+    });
+    expect(Number.isFinite(postPinchMetrics.ox)).toBeTruthy();
+    expect(Number.isFinite(postPinchMetrics.oy)).toBeTruthy();
+    expect(postPinchMetrics.centerDelta).toBeLessThan(20);
+    expect(errors).toEqual([]);
+  });
+
+  test('[UPM-OPS-06] Mobile Responsive Canvas-First Layout & Pinch/Button Zoom on /office-studio/', async ({
+    page,
+  }) => {
+    const errors: string[] = [];
+    page.on('pageerror', (err) => errors.push(err.message));
+
+    await page.goto('/office-studio/', { waitUntil: 'networkidle' });
+    const canvas = page.getByTestId('studio-canvas');
+    await expect(canvas).toBeVisible();
+    await expect(page.getByTestId('studio-zoom-controls')).toBeVisible();
+
+    // 1. Zero horizontal overflow & non-collapsed studio canvas (>= 300x220 on mobile/foldable!)
+    const metrics = await page.evaluate(() => {
+      const c = document.querySelector('[data-testid="studio-canvas"]');
+      const r = c ? c.getBoundingClientRect() : null;
+      return {
+        scrollWidth: document.documentElement.scrollWidth,
+        innerWidth: window.innerWidth,
+        canvasW: r ? Math.round(r.width) : 0,
+        canvasH: r ? Math.round(r.height) : 0,
+      };
+    });
+    expect(metrics.scrollWidth).toBeLessThanOrEqual(metrics.innerWidth + 1);
+    expect(metrics.canvasW).toBeGreaterThanOrEqual(300);
+    expect(metrics.canvasH).toBeGreaterThanOrEqual(220);
+
+    // 2. Button zoom in / out / reset
+    await page.getByTestId('studio-zoom-in').click();
+    await page.getByTestId('studio-zoom-in').click();
+    await expect
+      .poll(async () => Number((await canvas.getAttribute('data-zoom')) ?? '0'))
+      .toBeGreaterThan(1.4);
+
+    await page.getByTestId('studio-zoom-reset').click();
+    await expect
+      .poll(async () => Number((await canvas.getAttribute('data-zoom')) ?? '0'))
+      .toBeCloseTo(1.0, 1);
+    await expect(page.getByTestId('studio-zoom-reset')).toHaveText('100%');
+
+    // 3. Two-pointer touch pinch spread & pinch-in on studio canvas
+    await page.evaluate(() => {
+      const el = document.querySelector('[data-testid="studio-canvas"]') as HTMLElement;
+      const r = el.getBoundingClientRect();
+      const cx = r.left + r.width * 0.5;
+      const cy = r.top + r.height * 0.5;
+      const emit = (type: string, id: number, x: number, y: number, primary: boolean) => {
+        el.dispatchEvent(
+          new PointerEvent(type, {
+            pointerId: id,
+            pointerType: 'touch',
+            clientX: x,
+            clientY: y,
+            isPrimary: primary,
+            bubbles: true,
+            cancelable: true,
+          })
+        );
+      };
+      emit('pointerdown', 401, cx - 35, cy, true);
+      emit('pointerdown', 402, cx + 35, cy, false);
+      emit('pointermove', 401, cx - 95, cy, true);
+      emit('pointermove', 402, cx + 95, cy, false);
+      emit('pointerup', 402, cx + 95, cy, false);
+      emit('pointerup', 401, cx - 95, cy, true);
+    });
+    await expect
+      .poll(async () => Number((await canvas.getAttribute('data-zoom')) ?? '0'))
+      .toBeGreaterThan(1.8);
+
+    await page.getByTestId('studio-zoom-out').click();
+    await expect
+      .poll(async () => Number((await canvas.getAttribute('data-zoom')) ?? '0'))
+      .toBeLessThan(2.5);
+    expect(errors).toEqual([]);
+  });
 });

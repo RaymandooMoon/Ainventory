@@ -1,0 +1,427 @@
+/* Scoped responsive styles for Wave 2 Spatial AI HQ Live Command Center (`/dev-slice/`) */
+
+.exec-slice-root {
+  width: 100%;
+  height: 100dvh;
+  display: flex;
+  flex-direction: column;
+  font-family: -apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Pretendard Variable', 'Pretendard', Inter, system-ui, sans-serif;
+  overflow: hidden;
+  position: relative;
+}
+
+.exec-slice-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: max(8px, env(safe-area-inset-top)) max(14px, env(safe-area-inset-right)) 8px max(14px, env(safe-area-inset-left));
+  backdrop-filter: blur(12px);
+  flex-wrap: wrap;
+  z-index: 20;
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
+}
+
+.exec-slice-header-row1 {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+
+.exec-slice-brand-wrap {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+}
+
+.exec-slice-brand-title {
+  font-size: 13px;
+  letter-spacing: -0.02em;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  min-width: 0;
+}
+
+.exec-slice-label-short {
+  display: none;
+}
+
+.exec-slice-header-rail {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+
+.exec-slice-header-rail::-webkit-scrollbar,
+.exec-slice-ops-meta::-webkit-scrollbar,
+.exec-slice-ops-actions::-webkit-scrollbar {
+  display: none;
+}
+
+.exec-slice-rail-sep {
+  width: 1px;
+  height: 16px;
+  background: currentColor;
+  opacity: 0.16;
+  flex-shrink: 0;
+  margin: 0 2px;
+}
+
+.exec-slice-pill {
+  flex-shrink: 0;
+  white-space: nowrap;
+}
+
+/* Floating Bottom-Left Apple HIG Zoom Pill (`z-index: 14`, opposite bottom-right approval card `z-index: 24`) */
+.exec-slice-zoom-controls {
+  position: absolute;
+  left: max(12px, env(safe-area-inset-left));
+  bottom: 12px;
+  z-index: 14;
+  display: inline-flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 2px;
+  padding: 3px;
+  border-radius: 9999px;
+  backdrop-filter: blur(16px) saturate(160%);
+  box-shadow: 0 10px 26px rgba(0, 0, 0, 0.3);
+}
+
+.exec-slice-zoom-controls--noir {
+  background: rgba(16, 18, 24, 0.88);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  color: #F4F4F5;
+}
+
+.exec-slice-zoom-controls--day {
+  background: rgba(255, 255, 255, 0.92);
+  border: 1px solid rgba(24, 24, 27, 0.14);
+  color: #18181B;
+}
+
+.exec-slice-zoom-btn {
+  min-width: 34px;
+  min-height: 34px;
+  padding: 0 6px;
+  border-radius: 9999px;
+  border: none;
+  background: transparent;
+  color: inherit;
+  font-size: 16px;
+  font-weight: 700;
+  line-height: 1;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  transition: background 140ms ease, transform 110ms ease;
+}
+
+.exec-slice-zoom-btn:hover {
+  background: rgba(128, 128, 140, 0.16);
+}
+
+.exec-slice-zoom-btn:active {
+  transform: scale(0.94);
+}
+
+.exec-slice-zoom-pct {
+  min-width: 48px;
+  min-height: 30px;
+  padding: 0 7px;
+  border-radius: 9999px;
+  border: none;
+  background: rgba(128, 128, 140, 0.14);
+  color: inherit;
+  font-size: 11px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  white-space: nowrap;
+}
+
+/* Desktop floating overlay sheets -> Mobile bottom sheets on < 768px */
+.exec-slice-sheet {
+  position: absolute;
+  overflow-y: auto;
+  overflow-x: hidden;
+  overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
+  box-sizing: border-box;
+  border-radius: 14px;
+}
+
+.exec-slice-sheet--inspector {
+  top: 14px;
+  left: 14px;
+  width: 292px;
+  max-width: calc(100% - 28px);
+  max-height: calc(100% - 28px);
+}
+
+.exec-slice-sheet--logs {
+  top: 14px;
+  right: 14px;
+  width: 295px;
+  max-width: calc(100% - 28px);
+  max-height: 58%;
+}
+
+.exec-slice-sheet--integrations {
+  top: 14px;
+  right: 14px;
+  width: 356px;
+  max-width: calc(100% - 28px);
+  max-height: calc(100% - 28px);
+}
+
+.exec-slice-sheet--inbox {
+  top: 14px;
+  right: 14px;
+  width: 372px;
+  max-width: calc(100% - 28px);
+  max-height: calc(100% - 28px);
+}
+
+.exec-slice-close-btn {
+  min-width: 36px;
+  min-height: 36px;
+  border: none;
+  border-radius: 9999px;
+  background: transparent;
+  color: inherit;
+  opacity: 0.72;
+  cursor: pointer;
+  font-size: 15px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.exec-slice-close-btn:hover {
+  background: rgba(128, 128, 140, 0.16);
+  opacity: 1;
+}
+
+.exec-slice-confirm-card {
+  width: 380px;
+  max-width: 100%;
+  max-height: calc(100dvh - 32px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  box-sizing: border-box;
+}
+
+.exec-slice-approval-card {
+  position: absolute;
+  bottom: 14px;
+  right: max(14px, env(safe-area-inset-right));
+  width: 304px;
+  max-width: calc(100% - 28px);
+  box-sizing: border-box;
+}
+
+/* Footer & Operations Strip */
+.exec-slice-footer {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 7px max(14px, env(safe-area-inset-right)) max(9px, env(safe-area-inset-bottom)) max(14px, env(safe-area-inset-left));
+  z-index: 20;
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
+}
+
+.exec-slice-ops-strip {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+
+.exec-slice-ops-meta {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  font-size: 11px;
+  min-width: 0;
+}
+
+.exec-slice-ops-actions {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+
+.exec-slice-sandbox-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding-top: 6px;
+}
+
+/* Tablet & Mobile horizontal scrollable control rail (< 1024px) */
+@media (max-width: 1023px) {
+  .exec-slice-header {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 5px;
+    padding: max(6px, env(safe-area-inset-top)) max(10px, env(safe-area-inset-right)) 6px max(10px, env(safe-area-inset-left));
+  }
+
+  .exec-slice-header-row1 {
+    flex-wrap: nowrap;
+    justify-content: space-between;
+    gap: 6px;
+    width: 100%;
+  }
+
+  .exec-slice-header-rail {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    scrollbar-width: none;
+    -webkit-overflow-scrolling: touch;
+    width: 100%;
+    padding-bottom: 1px;
+  }
+}
+
+/* Mobile Portrait & Narrow Phones (< 768px) */
+@media (max-width: 767px) {
+  .exec-slice-sheet {
+    top: auto;
+    left: max(8px, env(safe-area-inset-left));
+    right: max(8px, env(safe-area-inset-right));
+    bottom: 8px;
+    width: auto;
+    max-width: none;
+    max-height: 62%;
+    border-radius: 16px;
+  }
+
+  .exec-slice-approval-card {
+    bottom: 10px;
+    right: max(10px, env(safe-area-inset-right));
+    max-width: calc(100% - 20px);
+  }
+
+  .exec-slice-sandbox-panel {
+    max-height: 34dvh;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    -webkit-overflow-scrolling: touch;
+  }
+
+  .exec-slice-footer {
+    padding: 5px max(10px, env(safe-area-inset-right)) max(7px, env(safe-area-inset-bottom)) max(10px, env(safe-area-inset-left));
+    gap: 5px;
+  }
+
+  .exec-slice-ops-strip {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 5px;
+  }
+
+  .exec-slice-ops-meta {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    scrollbar-width: none;
+    -webkit-overflow-scrolling: touch;
+    gap: 6px;
+  }
+
+  .exec-slice-ops-actions {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    scrollbar-width: none;
+    -webkit-overflow-scrolling: touch;
+    gap: 5px;
+  }
+}
+
+/* Compact 2-row phone header (< 640px) — keeps header height <= 96px on 393x852 */
+@media (max-width: 639px) {
+  .exec-slice-tagline {
+    display: none;
+  }
+
+  .exec-slice-headline {
+    display: none;
+  }
+
+  .exec-slice-brand-title {
+    font-size: 12.5px;
+  }
+}
+
+@media (max-width: 479px) {
+  .exec-slice-label-full {
+    display: none;
+  }
+
+  .exec-slice-label-short {
+    display: inline;
+  }
+}
+
+/* Landscape phone optimization */
+@media (max-height: 460px) {
+  .exec-slice-header {
+    padding-top: max(4px, env(safe-area-inset-top));
+    padding-bottom: 4px;
+    gap: 4px;
+  }
+
+  .exec-slice-footer {
+    padding-top: 4px;
+    padding-bottom: max(5px, env(safe-area-inset-bottom));
+  }
+
+  .exec-slice-sheet {
+    max-height: 78%;
+  }
+}
+
+/* Apple HIG >= 44px touch targets & 16px input font-size (prevents iOS Safari auto-zoom) */
+@media (max-width: 767px), (pointer: coarse) {
+  .exec-slice-zoom-btn {
+    min-width: 44px;
+    min-height: 44px;
+    font-size: 18px;
+  }
+
+  .exec-slice-zoom-pct {
+    min-width: 52px;
+    min-height: 44px;
+    font-size: 11.5px;
+  }
+
+  .exec-slice-close-btn {
+    min-width: 44px;
+    min-height: 44px;
+  }
+
+  .exec-slice-input {
+    font-size: 16px !important;
+  }
+}

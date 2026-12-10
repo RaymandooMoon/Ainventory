@@ -15,6 +15,15 @@
 
 import type { OfficePackManifest } from '../../office-platform/officePackSchema.ts';
 import {
+  clampCameraFocus,
+  computeAnchoredZoom,
+  computePinchUpdate,
+  computeStageRect as computeStageRectMath,
+  type StageContentBounds,
+  type StageParallaxOffset,
+  type StageRect,
+} from '../../office-platform/stageCameraMath.ts';
+import {
   BOARDROOM_CURTAIN_PATCH_UV,
   BOARDROOM_DOOR_OCCLUSION_DEPTH_V,
   BOARDROOM_DOOR_PATCH_UV,
@@ -148,6 +157,13 @@ export interface ExecSuiteSnapshot {
   readonly doorOpen: boolean;
   readonly curtainsClosed: boolean;
   readonly lightsActive: boolean;
+  readonly zoom: number;
+  readonly stageRect: {
+    readonly ox: number;
+    readonly oy: number;
+    readonly drawW: number;
+    readonly drawH: number;
+  };
   readonly logs: readonly AutonomousDecisionLog[];
 }
 
@@ -180,6 +196,9 @@ export interface ExecSuiteController {
   playSoundCue: (cue: OfficeSoundCue) => void;
   triggerRelayBriefing: (headline: string, sourceApp?: string) => void;
   focusPreset: (preset: SliceCameraPreset) => void;
+  zoomBy: (factor: number) => void;
+  setZoom: (zoom: number) => void;
+  resetCamera: () => void;
   triggerAppEvent: (kind: SliceAppEventKind) => void;
   handlePlatformBridgeEvent: (ev: PlatformBridgeVisualEvent) => void;
   hydrateExternalEvents: (events: readonly PlatformBridgeVisualEvent[]) => void;
@@ -194,14 +213,6 @@ interface WeatherParticle {
   speed: number;
   size: number;
   drift: number;
-}
-
-interface StageRect {
-  ox: number;
-  oy: number;
-  drawW: number;
-  drawH: number;
-  scale: number;
 }
 
 interface PortalHitBox {
@@ -370,22 +381,58 @@ export function mountExecSuiteSlice(
     if (logs.length > 18) logs.length = 18;
   }
 
-  const cam = {
-    focusU: 0.5,
-    focusV: 0.52,
-    zoom: 1.0,
-    targetU: 0.5,
-    targetV: 0.52,
-    targetZoom: 1.0,
+  const SLICE_MIN_ZOOM = 0.85;
+  const SLICE_MAX_ZOOM = 3.6;
+  const SLICE_DEFAULT_ZOOM = 1.0;
+  const SLICE_STAGE_BOUNDS: StageContentBounds = {
+    stageW: EXEC_SUITE_W,
+    stageH: EXEC_SUITE_H,
+    contentWFrac: 0.70,
+    contentHFrac: 0.94,
+    defaultFocusU: 0.50,
+    defaultFocusV: 0.51,
+    padX: 0.96,
+    padY: 0.94,
   };
+
+  let userCameraLock = false;
+
+  const cam = {
+    focusU: SLICE_STAGE_BOUNDS.defaultFocusU,
+    focusV: SLICE_STAGE_BOUNDS.defaultFocusV,
+    zoom: SLICE_DEFAULT_ZOOM,
+    targetU: SLICE_STAGE_BOUNDS.defaultFocusU,
+    targetV: SLICE_STAGE_BOUNDS.defaultFocusV,
+    targetZoom: SLICE_DEFAULT_ZOOM,
+  };
+
+  function getViewportSize(): { vpW: number; vpH: number } {
+    return {
+      vpW: canvas.clientWidth || 1280,
+      vpH: canvas.clientHeight || 720,
+    };
+  }
+
+  function getParallaxOffset(): StageParallaxOffset {
+    if (prefersReducedMotion) return { x: 0, y: 0 };
+    const z = Math.min(1.4, cam.zoom);
+    return {
+      x: parallax.x * 6.5 * z,
+      y: parallax.y * 3.8 * z,
+    };
+  }
 
   function triggerDirectorFocus(u: number, v: number, zoom = 1.72, holdMs = 2600) {
     if (!autoDirectorEnabled || followActorId) return;
+    if (userCameraLock && Math.abs(cam.targetZoom - SLICE_DEFAULT_ZOOM) > 0.04) return;
     const nowMs = performance.now();
     if (nowMs < manualCameraUntilTs) return;
-    cam.targetU = Math.max(0.28, Math.min(0.72, u));
-    cam.targetV = Math.max(0.32, Math.min(0.74, v));
-    cam.targetZoom = zoom;
+    const { vpW, vpH } = getViewportSize();
+    const clampedZoom = Math.max(SLICE_MIN_ZOOM, Math.min(SLICE_MAX_ZOOM, zoom));
+    const clamped = clampCameraFocus(u, v, vpW, vpH, clampedZoom, SLICE_STAGE_BOUNDS);
+    cam.targetU = clamped.focusU;
+    cam.targetV = clamped.focusV;
+    cam.targetZoom = clampedZoom;
     directorActive = true;
     directorHoldUntilTs = nowMs + holdMs;
   }
@@ -749,14 +796,15 @@ export function mountExecSuiteSlice(
     drift: -0.04 + (i % 5) * 0.015,
   }));
 
-  function switchActiveRoom(nextRoom: RoomId, resetCamera = true) {
+  function switchActiveRoom(nextRoom: RoomId, resetCameraView = true) {
     if (activeRoomId === nextRoom) return;
     activeRoomId = nextRoom;
     roomFadeAlpha = 0.88;
-    if (resetCamera && !followActorId) {
-      cam.targetU = 0.5;
-      cam.targetV = 0.52;
-      cam.targetZoom = 1.0;
+    if (resetCameraView && !followActorId) {
+      userCameraLock = false;
+      cam.targetU = SLICE_STAGE_BOUNDS.defaultFocusU;
+      cam.targetV = SLICE_STAGE_BOUNDS.defaultFocusV;
+      cam.targetZoom = SLICE_DEFAULT_ZOOM;
     }
     options.onSnapshot?.(buildSnapshot());
   }
@@ -789,11 +837,35 @@ export function mountExecSuiteSlice(
     };
   }
 
+  function computeStageRect(vpW: number, vpH: number): StageRect {
+    return computeStageRectMath(
+      vpW,
+      vpH,
+      { zoom: cam.zoom, focusU: cam.focusU, focusV: cam.focusV },
+      SLICE_STAGE_BOUNDS,
+      getParallaxOffset()
+    );
+  }
+
+  function reclampCamera(immediate = false) {
+    const { vpW, vpH } = getViewportSize();
+    const clampedTarget = clampCameraFocus(cam.targetU, cam.targetV, vpW, vpH, cam.targetZoom, SLICE_STAGE_BOUNDS);
+    cam.targetU = clampedTarget.focusU;
+    cam.targetV = clampedTarget.focusV;
+    if (immediate) {
+      const clampedCurrent = clampCameraFocus(cam.focusU, cam.focusV, vpW, vpH, cam.zoom, SLICE_STAGE_BOUNDS);
+      cam.focusU = clampedCurrent.focusU;
+      cam.focusV = clampedCurrent.focusV;
+    }
+  }
+
   function buildSnapshot(): ExecSuiteSnapshot {
     const roomCounts: Record<RoomId, number> = { 'exec-suite': 0, 'boardroom-suite': 0 };
     for (const a of agents) {
       roomCounts[a.roomId] += 1;
     }
+    const { vpW, vpH } = getViewportSize();
+    const rect = computeStageRect(vpW, vpH);
     return {
       activeRoomId,
       followActorId,
@@ -807,23 +879,22 @@ export function mountExecSuiteSlice(
       doorOpen: doorOpenAlpha[activeRoomId] > 0.3,
       curtainsClosed,
       lightsActive: lightsAlpha > 0.35,
+      zoom: Math.round(cam.targetZoom * 1000) / 1000,
+      stageRect: {
+        ox: Math.round(rect.ox),
+        oy: Math.round(rect.oy),
+        drawW: Math.round(rect.drawW),
+        drawH: Math.round(rect.drawH),
+      },
       logs: [...logs],
     };
   }
 
-  function computeStageRect(vpW: number, vpH: number): StageRect {
-    const padX = vpW < 640 ? 0.98 : 0.96;
-    const padY = vpH < 640 ? 0.92 : 0.94;
-    const baseScale = Math.min((vpW * padX) / EXEC_SUITE_W, (vpH * padY) / EXEC_SUITE_H);
-    const scale = baseScale * cam.zoom;
-    const drawW = EXEC_SUITE_W * scale;
-    const drawH = EXEC_SUITE_H * scale;
-    // Fixed 1-view subtle 2.5D parallax shift applied uniformly to the interior plane so 0px-drift patches never separate!
-    const pxShift = prefersReducedMotion ? 0 : parallax.x * 6.5 * Math.min(1.4, cam.zoom);
-    const pyShift = prefersReducedMotion ? 0 : parallax.y * 3.8 * Math.min(1.4, cam.zoom);
-    const ox = vpW * 0.5 - cam.focusU * drawW + pxShift;
-    const oy = vpH * 0.5 - cam.focusV * drawH + pyShift;
-    return { ox, oy, drawW, drawH, scale };
+  function emitZoomSnapshot(force = false) {
+    const nowMs = performance.now();
+    if (!force && nowMs - lastZoomSnapTs < 110) return;
+    lastZoomSnapTs = nowMs;
+    options.onSnapshot?.(buildSnapshot());
   }
 
   function drawPatch(img: HTMLImageElement, uv: UVRect, rect: StageRect, alpha = 1) {
@@ -842,6 +913,7 @@ export function mountExecSuiteSlice(
 
   function hitTestInteractiveDeskProp(cx: number, cy: number, rect: StageRect): { actor: SimExecutiveAgent; prop: DeskPropId } | null {
     if (activeRoomId !== 'exec-suite') return null;
+    if (rect.drawW <= 1e-3 || rect.drawH <= 1e-3) return null;
     const clickU = (cx - rect.ox) / rect.drawW;
     const clickV = (cy - rect.oy) / rect.drawH;
     const interactiveProps: readonly DeskPropId[] = ['documents', 'tablet'];
@@ -860,66 +932,251 @@ export function mountExecSuiteSlice(
     return null;
   }
 
-  // Interactive pan / zoom / 2.5D parallax / click-to-select / desk prop spatial click / doorway portal
-  let dragging = false;
+  // Multi-touch pinch-to-zoom, 2-finger pan, 1-finger pan, touch double-tap, cursor-anchored wheel/trackpad pinch
+  const activePointers = new Map<number, { x: number; y: number }>();
+  let primaryPointerId: number | null = null;
   let moved = false;
+  let isPinching = false;
+  let suppressClick = false;
   let lastX = 0;
   let lastY = 0;
+  let lastPinchMidX = 0;
+  let lastPinchMidY = 0;
+  let lastPinchDist = 0;
+  let lastTapTs = 0;
+  let lastTapX = 0;
+  let lastTapY = 0;
+  let lastZoomSnapTs = 0;
+
+  function seedPinchBaseline(box: DOMRect) {
+    const pts = Array.from(activePointers.values());
+    if (pts.length < 2) return;
+    const p1 = pts[0];
+    const p2 = pts[1];
+    lastPinchMidX = (p1.x + p2.x) * 0.5 - box.left;
+    lastPinchMidY = (p1.y + p2.y) * 0.5 - box.top;
+    lastPinchDist = Math.hypot(p2.x - p1.x, p2.y - p1.y);
+  }
+
+  function applyCenterZoom(nextZoom: number) {
+    const { vpW, vpH } = getViewportSize();
+    const next = computeAnchoredZoom(
+      vpW,
+      vpH,
+      { zoom: cam.targetZoom, focusU: cam.targetU, focusV: cam.targetV },
+      nextZoom,
+      vpW * 0.5,
+      vpH * 0.5,
+      SLICE_STAGE_BOUNDS,
+      SLICE_MIN_ZOOM,
+      SLICE_MAX_ZOOM,
+      getParallaxOffset()
+    );
+    directorActive = false;
+    manualCameraUntilTs = performance.now() + 25000;
+    userCameraLock = Math.abs(next.zoom - SLICE_DEFAULT_ZOOM) > 0.02;
+    cam.targetZoom = next.zoom;
+    cam.targetU = next.focusU;
+    cam.targetV = next.focusV;
+    if (prefersReducedMotion) {
+      cam.zoom = next.zoom;
+      cam.focusU = next.focusU;
+      cam.focusV = next.focusV;
+    }
+    emitZoomSnapshot(true);
+  }
+
+  function resetCameraInternal() {
+    followActorId = null;
+    directorActive = false;
+    userCameraLock = false;
+    manualCameraUntilTs = 0;
+    cam.targetZoom = SLICE_DEFAULT_ZOOM;
+    cam.targetU = SLICE_STAGE_BOUNDS.defaultFocusU;
+    cam.targetV = SLICE_STAGE_BOUNDS.defaultFocusV;
+    if (prefersReducedMotion) {
+      cam.zoom = SLICE_DEFAULT_ZOOM;
+      cam.focusU = SLICE_STAGE_BOUNDS.defaultFocusU;
+      cam.focusV = SLICE_STAGE_BOUNDS.defaultFocusV;
+    }
+    emitZoomSnapshot(true);
+  }
 
   const onDown = (e: PointerEvent) => {
-    dragging = true;
-    moved = false;
-    lastX = e.clientX;
-    lastY = e.clientY;
-    canvas.setPointerCapture(e.pointerId);
+    try {
+      canvas.setPointerCapture(e.pointerId);
+    } catch {
+      // Synthetic PointerEvents in automated tests may not have an active browser pointer ID
+    }
+    activePointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    if (e.pointerType !== 'mouse') {
+      parallax.targetX = 0;
+      parallax.targetY = 0;
+    }
+    if (activePointers.size === 1) {
+      primaryPointerId = e.pointerId;
+      moved = false;
+      isPinching = false;
+      suppressClick = false;
+      lastX = e.clientX;
+      lastY = e.clientY;
+    } else if (activePointers.size >= 2) {
+      isPinching = true;
+      suppressClick = true;
+      moved = true;
+      followActorId = null;
+      directorActive = false;
+      userCameraLock = true;
+      manualCameraUntilTs = performance.now() + 30000;
+      seedPinchBaseline(canvas.getBoundingClientRect());
+    }
   };
+
   const onMove = (e: PointerEvent) => {
     const box = canvas.getBoundingClientRect();
     const cx = e.clientX - box.left;
     const cy = e.clientY - box.top;
-    if (box.width > 0 && box.height > 0) {
+    if (e.pointerType === 'mouse' && box.width > 0 && box.height > 0) {
       parallax.targetX = Math.max(-1, Math.min(1, (cx / box.width - 0.5) * 2));
       parallax.targetY = Math.max(-1, Math.min(1, (cy / box.height - 0.5) * 2));
+    } else if (e.pointerType !== 'mouse') {
+      parallax.targetX = 0;
+      parallax.targetY = 0;
     }
-    if (!dragging) {
+
+    if (!activePointers.has(e.pointerId)) {
       const overPortal =
         portalHitBox !== null &&
         cx >= portalHitBox.x &&
         cx <= portalHitBox.x + portalHitBox.w &&
         cy >= portalHitBox.y &&
         cy <= portalHitBox.y + portalHitBox.h;
-      const rect = computeStageRect(box.width, box.height);
+      const rect = computeStageRect(box.width || canvas.clientWidth || 1280, box.height || canvas.clientHeight || 720);
       const overProp = !overPortal && hitTestInteractiveDeskProp(cx, cy, rect) !== null;
       canvas.style.cursor = overPortal || overProp ? 'pointer' : 'grab';
       return;
     }
+
+    activePointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    const vpW = box.width || canvas.clientWidth || 1280;
+    const vpH = box.height || canvas.clientHeight || 720;
+
+    if (activePointers.size >= 2) {
+      e.preventDefault();
+      const pts = Array.from(activePointers.values());
+      const p1 = pts[0];
+      const p2 = pts[1];
+      const currMidX = (p1.x + p2.x) * 0.5 - box.left;
+      const currMidY = (p1.y + p2.y) * 0.5 - box.top;
+      const currDist = Math.hypot(p2.x - p1.x, p2.y - p1.y);
+
+      if (!isPinching || lastPinchDist < 1e-3) {
+        isPinching = true;
+        suppressClick = true;
+        lastPinchMidX = currMidX;
+        lastPinchMidY = currMidY;
+        lastPinchDist = currDist;
+        return;
+      }
+
+      const next = computePinchUpdate(
+        vpW,
+        vpH,
+        { zoom: cam.zoom, focusU: cam.focusU, focusV: cam.focusV },
+        lastPinchMidX,
+        lastPinchMidY,
+        lastPinchDist,
+        currMidX,
+        currMidY,
+        currDist,
+        SLICE_STAGE_BOUNDS,
+        SLICE_MIN_ZOOM,
+        SLICE_MAX_ZOOM,
+        getParallaxOffset()
+      );
+      cam.zoom = next.zoom;
+      cam.targetZoom = next.zoom;
+      cam.focusU = next.focusU;
+      cam.targetU = next.focusU;
+      cam.focusV = next.focusV;
+      cam.targetV = next.focusV;
+      lastPinchMidX = currMidX;
+      lastPinchMidY = currMidY;
+      lastPinchDist = currDist;
+      userCameraLock = Math.abs(next.zoom - SLICE_DEFAULT_ZOOM) > 0.02;
+      manualCameraUntilTs = performance.now() + 30000;
+      emitZoomSnapshot(false);
+      return;
+    }
+
+    if (e.pointerId !== primaryPointerId) return;
     const dx = e.clientX - lastX;
     const dy = e.clientY - lastY;
     if (Math.hypot(dx, dy) > 4) {
       moved = true;
       followActorId = null; // Manual pan releases camera follow
       directorActive = false;
-      manualCameraUntilTs = performance.now() + 16000;
+      userCameraLock = true;
+      manualCameraUntilTs = performance.now() + 20000;
     }
     lastX = e.clientX;
     lastY = e.clientY;
-    const rect = computeStageRect(canvas.clientWidth || 1280, canvas.clientHeight || 720);
-    cam.targetU = Math.max(0.2, Math.min(0.8, cam.targetU - dx / rect.drawW));
-    cam.targetV = Math.max(0.2, Math.min(0.85, cam.targetV - dy / rect.drawH));
-    cam.focusU = cam.targetU;
-    cam.focusV = cam.targetV;
+    const rect = computeStageRect(vpW, vpH);
+    if (rect.drawW <= 1e-3 || rect.drawH <= 1e-3) return;
+    const clamped = clampCameraFocus(
+      cam.targetU - dx / rect.drawW,
+      cam.targetV - dy / rect.drawH,
+      vpW,
+      vpH,
+      cam.targetZoom,
+      SLICE_STAGE_BOUNDS
+    );
+    cam.targetU = clamped.focusU;
+    cam.targetV = clamped.focusV;
+    cam.focusU = clamped.focusU;
+    cam.focusV = clamped.focusV;
   };
-  const onUp = (e: PointerEvent) => {
-    dragging = false;
+
+  const handlePointerEnd = (e: PointerEvent, cancelled: boolean) => {
+    const hadPointer = activePointers.has(e.pointerId);
+    const wasSingleTap = !cancelled && hadPointer && activePointers.size === 1 && !moved && !suppressClick && !isPinching;
+    activePointers.delete(e.pointerId);
     try {
       canvas.releasePointerCapture(e.pointerId);
     } catch {
       // ignore
     }
-    if (!moved) {
+
+    if (activePointers.size === 1) {
+      // Seamless 2 -> 1 finger transition without pan jump or accidental tap
+      const [[remId, remPt]] = Array.from(activePointers.entries());
+      primaryPointerId = remId;
+      lastX = remPt.x;
+      lastY = remPt.y;
+      isPinching = false;
+      suppressClick = true;
+      return;
+    }
+
+    if (activePointers.size >= 2) {
+      seedPinchBaseline(canvas.getBoundingClientRect());
+      return;
+    }
+
+    const endedPinch = isPinching || suppressClick;
+    primaryPointerId = null;
+    isPinching = false;
+    suppressClick = false;
+    if (endedPinch) {
+      emitZoomSnapshot(true);
+    }
+
+    if (wasSingleTap) {
       const box = canvas.getBoundingClientRect();
       const cx = e.clientX - box.left;
       const cy = e.clientY - box.top;
+      const vpW = box.width || canvas.clientWidth || 1280;
+      const vpH = box.height || canvas.clientHeight || 720;
 
       // 1. Direct click on interactive automatic doorway portal pill
       if (
@@ -929,6 +1186,7 @@ export function mountExecSuiteSlice(
         cy >= portalHitBox.y &&
         cy <= portalHitBox.y + portalHitBox.h
       ) {
+        lastTapTs = 0;
         followActorId = null;
         directorActive = false;
         soundscape.playCue('door');
@@ -936,11 +1194,12 @@ export function mountExecSuiteSlice(
         return;
       }
 
-      const rect = computeStageRect(box.width, box.height);
+      const rect = computeStageRect(vpW, vpH);
 
       // 2. Spatial Affordance: Direct click on physical desk approval dossier or tablet!
       const propHit = hitTestInteractiveDeskProp(cx, cy, rect);
       if (propHit) {
+        lastTapTs = 0;
         selectedId = propHit.actor.bp.id;
         options.onSelectActor?.(toActorState(propHit.actor));
         options.onClickDeskProp?.(propHit.actor.bp.id, propHit.prop);
@@ -948,9 +1207,44 @@ export function mountExecSuiteSlice(
         return;
       }
 
-      // 3. Direct click on visible executive in active room
+      // 3. Touch double-tap zoom toggle (1.0x <-> 2.1x anchored on tap point)
+      if (e.pointerType === 'touch') {
+        const nowTap = performance.now();
+        if (nowTap - lastTapTs < 300 && Math.hypot(cx - lastTapX, cy - lastTapY) < 32) {
+          lastTapTs = 0;
+          if (cam.targetZoom > 1.35) {
+            resetCameraInternal();
+          } else {
+            const next = computeAnchoredZoom(
+              vpW,
+              vpH,
+              { zoom: cam.zoom, focusU: cam.focusU, focusV: cam.focusV },
+              2.1,
+              cx,
+              cy,
+              SLICE_STAGE_BOUNDS,
+              SLICE_MIN_ZOOM,
+              SLICE_MAX_ZOOM,
+              getParallaxOffset()
+            );
+            directorActive = false;
+            userCameraLock = true;
+            manualCameraUntilTs = performance.now() + 25000;
+            cam.targetZoom = next.zoom;
+            cam.targetU = next.focusU;
+            cam.targetV = next.focusV;
+            emitZoomSnapshot(true);
+          }
+          return;
+        }
+        lastTapTs = nowTap;
+        lastTapX = cx;
+        lastTapY = cy;
+      }
+
+      // 4. Direct click on visible executive in active room (zoom-scaled hit radius)
       let hit: SimExecutiveAgent | null = null;
-      let bestDist = 48;
+      let bestDist = Math.max(44, Math.min(84, 44 * Math.sqrt(Math.max(0.5, cam.zoom))));
       for (const ag of agents) {
         if (ag.roomId !== activeRoomId) continue;
         const sx = rect.ox + ag.u * rect.drawW;
@@ -965,48 +1259,105 @@ export function mountExecSuiteSlice(
       options.onSelectActor?.(hit ? toActorState(hit) : null);
     }
   };
+
+  const onUp = (e: PointerEvent) => handlePointerEnd(e, false);
+  const onCancel = (e: PointerEvent) => handlePointerEnd(e, true);
+  const onGestureGuard = (e: Event) => {
+    e.preventDefault();
+  };
+
   const onWheel = (e: WheelEvent) => {
     e.preventDefault();
+    const box = canvas.getBoundingClientRect();
+    const vpW = box.width || canvas.clientWidth || 1280;
+    const vpH = box.height || canvas.clientHeight || 720;
+    const cx = e.clientX - box.left;
+    const cy = e.clientY - box.top;
+    const factor = e.ctrlKey
+      ? Math.max(0.75, Math.min(1.35, Math.exp(-e.deltaY * 0.01)))
+      : e.deltaY < 0
+        ? 1.14
+        : 1 / 1.14;
+    const next = computeAnchoredZoom(
+      vpW,
+      vpH,
+      { zoom: cam.targetZoom, focusU: cam.targetU, focusV: cam.targetV },
+      cam.targetZoom * factor,
+      cx,
+      cy,
+      SLICE_STAGE_BOUNDS,
+      SLICE_MIN_ZOOM,
+      SLICE_MAX_ZOOM,
+      getParallaxOffset()
+    );
     directorActive = false;
-    manualCameraUntilTs = performance.now() + 16000;
-    const factor = e.deltaY < 0 ? 1.12 : 0.89;
-    cam.targetZoom = Math.max(0.95, Math.min(3.0, cam.targetZoom * factor));
+    userCameraLock = Math.abs(next.zoom - SLICE_DEFAULT_ZOOM) > 0.02;
+    manualCameraUntilTs = performance.now() + 25000;
+    cam.targetZoom = next.zoom;
+    cam.targetU = next.focusU;
+    cam.targetV = next.focusV;
+    if (prefersReducedMotion) {
+      cam.zoom = next.zoom;
+      cam.focusU = next.focusU;
+      cam.focusV = next.focusV;
+    }
+    emitZoomSnapshot(true);
   };
 
   canvas.addEventListener('pointerdown', onDown);
   canvas.addEventListener('pointermove', onMove);
   canvas.addEventListener('pointerup', onUp);
+  canvas.addEventListener('pointercancel', onCancel);
+  canvas.addEventListener('lostpointercapture', onCancel);
   canvas.addEventListener('wheel', onWheel, { passive: false });
+  canvas.addEventListener('gesturestart', onGestureGuard, { passive: false });
+  canvas.addEventListener('gesturechange', onGestureGuard, { passive: false });
+
+  const resizeObserver =
+    typeof ResizeObserver !== 'undefined'
+      ? new ResizeObserver(() => {
+          reclampCamera(true);
+        })
+      : null;
+  resizeObserver?.observe(canvas);
 
   function stepFrame(dt: number) {
-    // Smooth 2.5D pointer parallax
+    // Smooth 2.5D pointer parallax (zeroed on touch)
     const pLerp = Math.min(1, dt * 4.2);
     parallax.x += (parallax.targetX - parallax.x) * pLerp;
     parallax.y += (parallax.targetY - parallax.y) * pLerp;
 
-    // Auto-Director gentle return to full wide view after cinematic focus hold
+    // Auto-Director gentle return to full wide view after cinematic focus hold (yields to manual zoom)
     const nowPerf = performance.now();
-    if (directorActive && !followActorId && nowPerf > directorHoldUntilTs) {
+    if (directorActive && !followActorId && !userCameraLock && nowPerf > directorHoldUntilTs) {
       directorActive = false;
-      cam.targetU = 0.5;
-      cam.targetV = 0.52;
-      cam.targetZoom = 1.0;
+      cam.targetU = SLICE_STAGE_BOUNDS.defaultFocusU;
+      cam.targetV = SLICE_STAGE_BOUNDS.defaultFocusV;
+      cam.targetZoom = SLICE_DEFAULT_ZOOM;
     }
 
-    // Follow-Agent smooth camera tracking across rooms
+    // Follow-Agent smooth camera tracking across rooms (preserves user-adjusted zoom!)
     if (followActorId) {
       const targetAg = agents.find((a) => a.bp.id === followActorId);
       if (targetAg) {
         if (targetAg.roomId !== activeRoomId) {
           switchActiveRoom(targetAg.roomId, false);
         }
-        cam.targetU = Math.max(0.28, Math.min(0.72, targetAg.u));
-        cam.targetV = Math.max(0.32, Math.min(0.76, targetAg.v - 0.04));
-        cam.targetZoom = 1.65;
+        const { vpW, vpH } = getViewportSize();
+        const clampedFollow = clampCameraFocus(
+          targetAg.u,
+          targetAg.v - 0.04,
+          vpW,
+          vpH,
+          cam.targetZoom,
+          SLICE_STAGE_BOUNDS
+        );
+        cam.targetU = clampedFollow.focusU;
+        cam.targetV = clampedFollow.focusV;
       }
     }
 
-    const cl = Math.min(1, dt * 7);
+    const cl = prefersReducedMotion ? 1 : Math.min(1, dt * 10);
     cam.focusU += (cam.targetU - cam.focusU) * cl;
     cam.focusV += (cam.targetV - cam.focusV) * cl;
     cam.zoom += (cam.targetZoom - cam.zoom) * cl;
@@ -1393,25 +1744,35 @@ export function mountExecSuiteSlice(
     }
   }
 
-  function renderInteractivePortalPill(rect: StageRect, isNoirDom: boolean, vpW: number) {
+  function renderInteractivePortalPill(rect: StageRect, isNoirDom: boolean, vpW: number, vpH: number) {
     const targetRoom: RoomId = activeRoomId === 'exec-suite' ? 'boardroom-suite' : 'exec-suite';
     const targetCount = agents.filter((a) => a.roomId === targetRoom).length;
     const label =
       activeRoomId === 'exec-suite'
         ? `대회의실 이동 →${targetCount > 0 ? ` (${targetCount})` : ''}`
         : `← 임원실 복귀${targetCount > 0 ? ` (${targetCount})` : ''}`;
-    const uiScale = vpW < 520 ? 0.8 : 1.0;
-    const px = rect.ox + 0.326 * rect.drawW;
-    const py = rect.oy + 0.848 * rect.drawH;
+    const uiScale = vpW < 520 ? 0.84 : 1.0;
+    const rawPx = rect.ox + 0.326 * rect.drawW;
+    const rawPy = rect.oy + 0.848 * rect.drawH;
 
     ctx.save();
     ctx.font = `600 ${Math.round(11 * uiScale * 10) / 10}px Inter, -apple-system, sans-serif`;
     const tw = ctx.measureText(label).width + 20 * uiScale;
     const bh = 23 * uiScale;
-    const rx = px - tw * 0.5;
-    const ry = py - bh * 0.5;
+    const rx = Math.max(8, Math.min(Math.max(8, vpW - tw - 8), rawPx - tw * 0.5));
+    const ry = Math.max(8, Math.min(Math.max(8, vpH - bh - 8), rawPy - bh * 0.5));
+    const px = rx + tw * 0.5;
+    const py = ry + bh * 0.5;
 
-    portalHitBox = { x: rx, y: ry, w: tw, h: bh, targetRoomId: targetRoom };
+    const padHitX = Math.max(0, (44 - tw) * 0.5);
+    const padHitY = Math.max(0, (44 - bh) * 0.5);
+    portalHitBox = {
+      x: rx - padHitX,
+      y: ry - padHitY,
+      w: tw + padHitX * 2,
+      h: bh + padHitY * 2,
+      targetRoomId: targetRoom,
+    };
 
     ctx.fillStyle = isNoirDom ? 'rgba(18, 20, 25, 0.90)' : 'rgba(255, 255, 255, 0.94)';
     ctx.strokeStyle = targetCount > 0 ? 'rgba(74, 222, 128, 0.78)' : 'rgba(214, 184, 137, 0.65)';
@@ -1426,6 +1787,40 @@ export function mountExecSuiteSlice(
     ctx.textBaseline = 'middle';
     ctx.fillText(label, px, py + 0.5);
     ctx.restore();
+  }
+
+  let lastCanvasZoomAttr = '';
+  let lastCanvasStageOxAttr = '';
+  let lastCanvasStageOyAttr = '';
+  let lastCanvasStageWAttr = '';
+  let lastCanvasStageHAttr = '';
+
+  function syncCanvasCameraDataset(rect: StageRect) {
+    const zStr = cam.zoom.toFixed(3);
+    const oxStr = String(Math.round(rect.ox));
+    const oyStr = String(Math.round(rect.oy));
+    const wStr = String(Math.round(rect.drawW));
+    const hStr = String(Math.round(rect.drawH));
+    if (zStr !== lastCanvasZoomAttr) {
+      lastCanvasZoomAttr = zStr;
+      canvas.dataset.zoom = zStr;
+    }
+    if (oxStr !== lastCanvasStageOxAttr) {
+      lastCanvasStageOxAttr = oxStr;
+      canvas.dataset.stageOx = oxStr;
+    }
+    if (oyStr !== lastCanvasStageOyAttr) {
+      lastCanvasStageOyAttr = oyStr;
+      canvas.dataset.stageOy = oyStr;
+    }
+    if (wStr !== lastCanvasStageWAttr) {
+      lastCanvasStageWAttr = wStr;
+      canvas.dataset.stageW = wStr;
+    }
+    if (hStr !== lastCanvasStageHAttr) {
+      lastCanvasStageHAttr = hStr;
+      canvas.dataset.stageH = hStr;
+    }
   }
 
   function render(now: number) {
@@ -1445,19 +1840,24 @@ export function mountExecSuiteSlice(
     ctx.fillRect(0, 0, vpW, vpH);
 
     const rect = computeStageRect(vpW, vpH);
+    syncCanvasCameraDataset(rect);
     const isBoardroom = activeRoomId === 'boardroom-suite';
     const roomBg = isBoardroom ? boardroomAssets.bg : execAssets.bg;
-    if (!roomBg.day.complete || roomBg.day.naturalWidth === 0) return;
+    const hasDay = roomBg.day.complete && roomBg.day.naturalWidth > 0;
+    const hasNoir = roomBg.noir.complete && roomBg.noir.naturalWidth > 0;
+    if (!hasDay && !hasNoir) return;
 
-    // Layer 0: Smooth 3-stage pixel-locked solar background (Day -> Golden Hour -> OLED Noir)
-    ctx.drawImage(roomBg.day, rect.ox, rect.oy, rect.drawW, rect.drawH);
-    if (solar.golden > 0.01 && roomBg.golden.complete) {
+    // Layer 0: Smooth 3-stage pixel-locked solar background (skip Day draw in pure Noir to eliminate 1px edge seam!)
+    if (hasDay && (solar.day > 0.01 || !hasNoir)) {
+      ctx.drawImage(roomBg.day, rect.ox, rect.oy, rect.drawW, rect.drawH);
+    }
+    if (solar.golden > 0.01 && roomBg.golden.complete && roomBg.golden.naturalWidth > 0) {
       ctx.save();
       ctx.globalAlpha = solar.golden;
       ctx.drawImage(roomBg.golden, rect.ox, rect.oy, rect.drawW, rect.drawH);
       ctx.restore();
     }
-    if (solar.noir > 0.01 && roomBg.noir.complete) {
+    if (solar.noir > 0.01 && hasNoir) {
       ctx.save();
       ctx.globalAlpha = solar.noir;
       ctx.drawImage(roomBg.noir, rect.ox, rect.oy, rect.drawW, rect.drawH);
@@ -1720,23 +2120,28 @@ export function mountExecSuiteSlice(
     renderSolarShafts(rect, solar);
 
     // Interactive Portal Doorway Switcher Pill right at the automatic glass door
-    renderInteractivePortalPill(rect, isNoirDom, vpW);
+    renderInteractivePortalPill(rect, isNoirDom, vpW, vpH);
 
-    // Crisp Apple HIG name tags & live speech bubbles for executives in active room
+    // Crisp Apple HIG name tags & live speech bubbles clamped strictly within [8, vpW-8] x [8, vpH-8]
     const isNarrow = vpW < 520;
-    const uiScale = isNarrow ? 0.72 : 1.0;
+    const uiScale = isNarrow ? 0.78 : 1.0;
+    const margin = 8;
     for (const ag of visibleAgents) {
       const sx = rect.ox + ag.u * rect.drawW;
       const sy = rect.oy + ag.v * rect.drawH;
       const targetH = ag.bp.heightRatio * rect.drawH;
-      const badgeY = sy - targetH - 12 * uiScale;
+      const rawBadgeY = sy - targetH - 12 * uiScale;
 
       ctx.save();
       const roleShort = resolveRoleBadge(ag.bp);
       const label = `${ag.bp.nickname} · ${roleShort}`;
       ctx.font = `600 ${Math.round(10.5 * uiScale * 10) / 10}px Inter, -apple-system, sans-serif`;
-      const tw = ctx.measureText(label).width + 16 * uiScale;
+      const tw = Math.min(Math.max(40, vpW - margin * 2), ctx.measureText(label).width + 16 * uiScale);
       const bh = 18 * uiScale;
+      const badgeLeft = Math.max(margin, Math.min(Math.max(margin, vpW - tw - margin), sx - tw * 0.5));
+      const badgeTop = Math.max(margin, Math.min(Math.max(margin, vpH - bh - margin), rawBadgeY - bh * 0.5));
+      const badgeCenterY = badgeTop + bh * 0.5;
+
       ctx.fillStyle = isNoirDom ? 'rgba(15, 17, 21, 0.86)' : 'rgba(255, 255, 255, 0.92)';
       ctx.strokeStyle =
         followActorId === ag.bp.id
@@ -1748,38 +2153,54 @@ export function mountExecSuiteSlice(
               : 'rgba(24,24,27,0.14)';
       ctx.lineWidth = 1;
       ctx.beginPath();
-      ctx.roundRect(sx - tw * 0.5, badgeY - bh * 0.5, tw, bh, bh * 0.5);
+      ctx.roundRect(badgeLeft, badgeTop, tw, bh, bh * 0.5);
       ctx.fill();
       ctx.stroke();
 
       ctx.fillStyle =
         ag.activity !== 'SEATED' ? '#4ADE80' : ag.drives.workIntensity > 68 ? '#F59E0B' : '#A1A1AA';
       ctx.beginPath();
-      ctx.arc(sx - tw * 0.5 + 7.5 * uiScale, badgeY, 2.4 * uiScale, 0, Math.PI * 2);
+      ctx.arc(badgeLeft + 7.5 * uiScale, badgeCenterY, 2.4 * uiScale, 0, Math.PI * 2);
       ctx.fill();
 
       ctx.fillStyle = isNoirDom ? '#F4F4F5' : '#18181B';
       ctx.textAlign = 'left';
       ctx.textBaseline = 'middle';
-      ctx.fillText(label, sx - tw * 0.5 + 13 * uiScale, badgeY + 0.5);
+      ctx.fillText(label, badgeLeft + 13 * uiScale, badgeCenterY + 0.5);
 
       if (ag.speech) {
-        const speechText =
-          isNarrow && ag.speech.length > 18 ? `${ag.speech.slice(0, 17)}…` : ag.speech;
+        const padX = isNarrow ? 12 : 18;
+        const maxBubbleW = Math.max(80, Math.min(vpW - margin * 2, isNarrow ? 210 : 320));
         ctx.font = `600 ${Math.round((isNarrow ? 9.5 : 11) * 10) / 10}px Inter, -apple-system, sans-serif`;
-        const sw = ctx.measureText(speechText).width + (isNarrow ? 12 : 18);
+        let speechText = ag.speech;
+        if (ctx.measureText(speechText).width + padX > maxBubbleW) {
+          let lo = 1;
+          let hi = speechText.length;
+          while (lo < hi) {
+            const mid = Math.ceil((lo + hi) / 2);
+            const cand = `${ag.speech.slice(0, mid)}…`;
+            if (ctx.measureText(cand).width + padX <= maxBubbleW) {
+              lo = mid;
+            } else {
+              hi = mid - 1;
+            }
+          }
+          speechText = `${ag.speech.slice(0, Math.max(1, lo))}…`;
+        }
+        const sw = Math.min(maxBubbleW, ctx.measureText(speechText).width + padX);
         const sh = isNarrow ? 18 : 22;
-        const sbY = badgeY - (isNarrow ? 19 : 24);
+        const sbLeft = Math.max(margin, Math.min(Math.max(margin, vpW - sw - margin), sx - sw * 0.5));
+        const sbTop = Math.max(margin, Math.min(Math.max(margin, vpH - sh - margin), badgeTop - sh - 4));
         ctx.fillStyle = 'rgba(255, 255, 255, 0.96)';
         ctx.strokeStyle = 'rgba(24, 24, 27, 0.16)';
         ctx.lineWidth = 1;
         ctx.beginPath();
-        ctx.roundRect(sx - sw * 0.5, sbY - sh * 0.5, sw, sh, sh * 0.5);
+        ctx.roundRect(sbLeft, sbTop, sw, sh, sh * 0.5);
         ctx.fill();
         ctx.stroke();
         ctx.fillStyle = '#18181B';
         ctx.textAlign = 'center';
-        ctx.fillText(speechText, sx, sbY + 0.5);
+        ctx.fillText(speechText, sbLeft + sw * 0.5, sbTop + sh * 0.5 + 0.5);
       }
       ctx.restore();
     }
@@ -1819,10 +2240,12 @@ export function mountExecSuiteSlice(
         if (ag && ag.roomId !== activeRoomId) {
           switchActiveRoom(ag.roomId, false);
         }
+        // Set comfortable initial zoom once without overwriting user zoom every frame
+        cam.targetZoom = Math.max(cam.targetZoom, 1.65);
+        reclampCamera(false);
       } else {
-        cam.targetU = 0.5;
-        cam.targetV = 0.52;
-        cam.targetZoom = 1.0;
+        resetCameraInternal();
+        return;
       }
       options.onSnapshot?.(buildSnapshot());
     },
@@ -1866,7 +2289,11 @@ export function mountExecSuiteSlice(
     },
     setAutoDirector(enabled) {
       autoDirectorEnabled = Boolean(enabled);
-      if (!autoDirectorEnabled) directorActive = false;
+      if (!autoDirectorEnabled) {
+        directorActive = false;
+      } else {
+        userCameraLock = false;
+      }
       options.onSnapshot?.(buildSnapshot());
     },
     setAutonomousRoam(enabled) {
@@ -1920,44 +2347,65 @@ export function mountExecSuiteSlice(
       directorActive = false;
       manualCameraUntilTs = performance.now() + 12000;
       if (preset === 'ALL') {
-        cam.targetU = 0.5;
-        cam.targetV = 0.52;
-        cam.targetZoom = 1.0;
-      } else if (preset === 'CEO') {
-        cam.targetU = activeRoomId === 'boardroom-suite' ? 0.55 : 0.545;
-        cam.targetV = activeRoomId === 'boardroom-suite' ? 0.53 : 0.455;
-        cam.targetZoom = 2.15;
+        resetCameraInternal();
+        return;
+      }
+      let nextU = SLICE_STAGE_BOUNDS.defaultFocusU;
+      let nextV = SLICE_STAGE_BOUNDS.defaultFocusV;
+      let nextZoom = SLICE_DEFAULT_ZOOM;
+      if (preset === 'CEO') {
+        nextU = activeRoomId === 'boardroom-suite' ? 0.55 : 0.545;
+        nextV = activeRoomId === 'boardroom-suite' ? 0.53 : 0.455;
+        nextZoom = 2.15;
       } else if (preset === 'ARO') {
-        cam.targetU = activeRoomId === 'boardroom-suite' ? 0.47 : 0.415;
-        cam.targetV = activeRoomId === 'boardroom-suite' ? 0.62 : 0.565;
-        cam.targetZoom = 2.15;
+        nextU = activeRoomId === 'boardroom-suite' ? 0.47 : 0.415;
+        nextV = activeRoomId === 'boardroom-suite' ? 0.62 : 0.565;
+        nextZoom = 2.15;
       } else if (preset === 'CTO') {
         // Safe-area calibrated so Anchor's top nameplate & Forge's desk stay completely unclipped
-        cam.targetU = activeRoomId === 'boardroom-suite' ? 0.59 : 0.585;
-        cam.targetV = activeRoomId === 'boardroom-suite' ? 0.65 : 0.630;
-        cam.targetZoom = 2.02;
+        nextU = activeRoomId === 'boardroom-suite' ? 0.59 : 0.585;
+        nextV = activeRoomId === 'boardroom-suite' ? 0.65 : 0.630;
+        nextZoom = 2.02;
       } else if (preset === 'TABLE') {
-        cam.targetU = 0.52;
-        cam.targetV = 0.57;
-        cam.targetZoom = 2.05;
+        nextU = 0.52;
+        nextV = 0.57;
+        nextZoom = 2.05;
       } else if (preset === 'OLED') {
         // Safe-area calibrated so OLED war-room wall is crisp without slicing seated agents at bottom edge
-        cam.targetU = 0.625;
-        cam.targetV = 0.390;
-        cam.targetZoom = 1.96;
+        nextU = 0.625;
+        nextV = 0.390;
+        nextZoom = 1.96;
       } else if (preset === 'DOOR') {
-        cam.targetU = 0.355;
-        cam.targetV = 0.71;
-        cam.targetZoom = 2.25;
+        nextU = 0.355;
+        nextV = 0.71;
+        nextZoom = 2.25;
       } else if (preset === 'ESPRESSO') {
-        cam.targetU = 0.705;
-        cam.targetV = 0.565;
-        cam.targetZoom = 2.2;
+        nextU = 0.705;
+        nextV = 0.565;
+        nextZoom = 2.2;
       } else if (preset === 'WINDOW') {
-        cam.targetU = 0.38;
-        cam.targetV = 0.36;
-        cam.targetZoom = 2.05;
+        nextU = 0.38;
+        nextV = 0.36;
+        nextZoom = 2.05;
       }
+      const { vpW, vpH } = getViewportSize();
+      const clamped = clampCameraFocus(nextU, nextV, vpW, vpH, nextZoom, SLICE_STAGE_BOUNDS);
+      cam.targetU = clamped.focusU;
+      cam.targetV = clamped.focusV;
+      cam.targetZoom = nextZoom;
+      userCameraLock = true;
+      emitZoomSnapshot(true);
+    },
+    zoomBy(factor) {
+      if (!Number.isFinite(factor) || factor <= 0) return;
+      applyCenterZoom(cam.targetZoom * factor);
+    },
+    setZoom(zoom) {
+      if (!Number.isFinite(zoom) || zoom <= 0) return;
+      applyCenterZoom(zoom);
+    },
+    resetCamera() {
+      resetCameraInternal();
     },
     triggerAppEvent(kind) {
       const ceo = agents.find((a) => a.bp.id === 'exec-ceo') ?? agents[0];
@@ -2169,11 +2617,16 @@ export function mountExecSuiteSlice(
         if (t !== undefined) clearTimeout(t);
       }
       cancelAnimationFrame(rafId);
+      resizeObserver?.disconnect();
       soundscape.destroy();
       canvas.removeEventListener('pointerdown', onDown);
       canvas.removeEventListener('pointermove', onMove);
       canvas.removeEventListener('pointerup', onUp);
+      canvas.removeEventListener('pointercancel', onCancel);
+      canvas.removeEventListener('lostpointercapture', onCancel);
       canvas.removeEventListener('wheel', onWheel);
+      canvas.removeEventListener('gesturestart', onGestureGuard);
+      canvas.removeEventListener('gesturechange', onGestureGuard);
     },
   };
 }
