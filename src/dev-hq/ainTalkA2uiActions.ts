@@ -36,6 +36,7 @@ export interface StreamAinTalkParams {
   readonly attachmentMime?: string | null;
   readonly lang: DevHqLocale;
   readonly chairmanToken: string;
+  readonly apiBasePath?: string;
   readonly signal?: AbortSignal;
   readonly onTextDelta?: (accumulatedText: string) => void;
   readonly onA2uiMessage?: (msg: A2uiAgentToRendererMessage) => void;
@@ -75,7 +76,8 @@ export async function streamAinTalkMessage(
     lang: params.lang,
   });
 
-  const res = await fetch('/api/dev-hq/ain-talk/stream', {
+  const basePath = (params.apiBasePath || '/api/dev-hq/ain-talk').replace(/\/+$/, '');
+  const res = await fetch(`${basePath}/stream`, {
     method: 'POST',
     credentials: 'include',
     headers: buildAuthHeaders(params.chairmanToken, 'text/event-stream, application/json'),
@@ -94,7 +96,7 @@ export async function streamAinTalkMessage(
   }
 
   if (!contentType.includes('text/event-stream') || !res.body) {
-    const fallbackRes = await fetch('/api/dev-hq/ain-talk/messages', {
+    const fallbackRes = await fetch(`${basePath}/messages`, {
       method: 'POST',
       credentials: 'include',
       headers: buildAuthHeaders(params.chairmanToken, 'application/json'),

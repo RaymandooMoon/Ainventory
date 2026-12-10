@@ -1,0 +1,525 @@
+/* Responsive Mobile & Pinch-Zoom Layout for `/dev-slice/` and `/office-studio/`
+ * Preserves Apple HIG monochrome minimal aesthetic across desktop and mobile viewports.
+ */
+
+.exec-slice-root {
+  width: 100vw;
+  height: 100dvh;
+  padding-top: env(safe-area-inset-top, 0px);
+  padding-bottom: env(safe-area-inset-bottom, 0px);
+  box-sizing: border-box;
+}
+
+.exec-slice-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 14px;
+  flex-wrap: wrap;
+}
+
+.exec-slice-header-left {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+
+.exec-slice-header-controls {
+  display: flex;
+  gap: 5px;
+  flex-wrap: wrap;
+  align-items: center;
+}
+
+.exec-slice-footer {
+  padding: 6px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.exec-slice-footer-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.exec-slice-footer-actions {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  flex-wrap: wrap;
+}
+
+.exec-slice-slash-bar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.exec-slice-slash-chips {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+}
+
+.exec-slice-label-mobile {
+  display: none;
+}
+
+.exec-slice-label-desktop {
+  display: inline;
+}
+
+@keyframes execApprovalPulse {
+  0%, 100% {
+    box-shadow: 0 0 0 0 rgba(251, 191, 36, 0.42), 0 8px 24px rgba(0, 0, 0, 0.36);
+  }
+  50% {
+    box-shadow: 0 0 0 6px rgba(251, 191, 36, 0), 0 8px 24px rgba(0, 0, 0, 0.36);
+  }
+}
+
+.exec-slice-approval-pulse {
+  animation: execApprovalPulse 2.2s infinite;
+}
+
+.exec-slice-zoom-dock {
+  position: absolute;
+  bottom: 14px;
+  left: 14px;
+  z-index: 18;
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 3px;
+  border-radius: 999px;
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.28);
+  font-variant-numeric: tabular-nums;
+}
+
+.exec-slice-zoom-dock.is-noir {
+  background: rgba(18, 20, 25, 0.86);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  color: #f4f4f5;
+}
+
+.exec-slice-zoom-dock.is-day {
+  background: rgba(255, 255, 255, 0.9);
+  border: 1px solid rgba(24, 24, 27, 0.14);
+  color: #18181b;
+}
+
+.exec-slice-zoom-btn {
+  min-width: 30px;
+  height: 28px;
+  padding: 0 8px;
+  border: none;
+  border-radius: 999px;
+  background: transparent;
+  color: inherit;
+  font-size: 12px;
+  font-weight: 700;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  user-select: none;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.exec-slice-zoom-btn:hover {
+  background: rgba(128, 128, 138, 0.18);
+}
+
+.exec-slice-zoom-btn:active {
+  transform: scale(0.95);
+}
+
+.exec-slice-zoom-readout {
+  min-width: 46px;
+  font-size: 11px;
+  font-weight: 700;
+  opacity: 0.9;
+}
+
+/* Office Studio 3-pane desktop layout + mobile bottom-tab drawer layout */
+.office-studio-root {
+  width: 100vw;
+  height: 100dvh;
+  display: flex;
+  flex-direction: column;
+  background: #0e0f12;
+  color: #f4f4f5;
+  font-family: Inter, -apple-system, BlinkMacSystemFont, sans-serif;
+  overflow: hidden;
+  padding-top: env(safe-area-inset-top, 0px);
+  padding-bottom: env(safe-area-inset-bottom, 0px);
+  box-sizing: border-box;
+}
+
+.office-studio-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 9px 16px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.09);
+  background: rgba(14, 15, 18, 0.95);
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.office-studio-header-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.office-studio-workspace {
+  flex: 1;
+  display: grid;
+  grid-template-columns: 220px 1fr 336px;
+  min-height: 0;
+  position: relative;
+}
+
+.office-studio-mobile-tabs {
+  display: none;
+}
+
+.office-studio-canvas-wrap {
+  position: relative;
+  min-width: 0;
+  min-height: 0;
+  touch-action: none;
+}
+
+@media (max-width: 860px) {
+  .exec-slice-header {
+    padding: 6px 10px;
+    gap: 5px;
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .exec-slice-header-left {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    scrollbar-width: none;
+    -webkit-overflow-scrolling: touch;
+    gap: 6px;
+  }
+
+  .exec-slice-header-left::-webkit-scrollbar,
+  .exec-slice-header-controls::-webkit-scrollbar,
+  .exec-slice-footer-row::-webkit-scrollbar,
+  .exec-slice-footer-actions::-webkit-scrollbar {
+    display: none;
+  }
+
+  .exec-slice-brand-tagline {
+    display: none;
+  }
+
+  .exec-slice-header-controls {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    scrollbar-width: none;
+    -webkit-overflow-scrolling: touch;
+    padding-bottom: 1px;
+  }
+
+  .exec-slice-footer {
+    padding: 5px 10px 6px;
+    gap: 4px;
+  }
+
+  .exec-slice-footer-row {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    scrollbar-width: none;
+    -webkit-overflow-scrolling: touch;
+    justify-content: flex-start;
+    gap: 6px;
+  }
+
+  .exec-slice-ops-status {
+    width: auto !important;
+    flex-shrink: 0;
+    overflow: visible !important;
+    gap: 6px !important;
+  }
+
+  .exec-slice-headline {
+    display: none;
+  }
+
+  .exec-slice-footer-actions {
+    width: auto;
+    flex-shrink: 0;
+    flex-wrap: nowrap;
+    overflow: visible;
+    min-width: 0;
+    gap: 5px;
+    padding-bottom: 0;
+  }
+
+  .exec-slice-footer-actions > button {
+    padding: 3.5px 8px !important;
+    font-size: 10.5px !important;
+  }
+
+  .exec-slice-slash-bar {
+    flex-wrap: nowrap;
+    gap: 5px;
+  }
+
+  .exec-slice-slash-chips {
+    display: none;
+  }
+
+  .exec-slice-zoom-dock {
+    bottom: 10px;
+    left: 10px;
+    padding: 2.5px;
+  }
+
+  .exec-slice-zoom-btn {
+    min-width: 30px;
+    height: 30px;
+    font-size: 12.5px;
+  }
+
+  .exec-slice-zoom-readout {
+    min-width: 44px;
+    font-size: 11px;
+  }
+
+  .exec-slice-mission-strip {
+    top: 8px !important;
+    left: 8px !important;
+    max-width: calc(100vw - 16px) !important;
+    border-radius: 10px !important;
+    padding: 5px 9px !important;
+  }
+
+  .exec-slice-monitor-drawer {
+    top: 8px !important;
+    left: 8px !important;
+    right: 8px !important;
+    width: auto !important;
+    max-width: none !important;
+    max-height: calc(100% - 54px) !important;
+    padding: 11px !important;
+    border-radius: 12px !important;
+  }
+
+  .exec-slice-mobile-sheet {
+    top: auto !important;
+    bottom: 10px !important;
+    left: 10px !important;
+    right: 10px !important;
+    width: auto !important;
+    max-width: none !important;
+    max-height: 54dvh !important;
+  }
+}
+
+@media (max-width: 640px) {
+  .exec-slice-label-desktop {
+    display: none;
+  }
+
+  .exec-slice-label-mobile {
+    display: inline;
+  }
+
+  .exec-slice-header {
+    padding: 5px 8px;
+    gap: 4px;
+  }
+
+  .exec-slice-header-left {
+    gap: 5px;
+  }
+
+  .exec-slice-pack-switch-btn {
+    padding: 3px 7px !important;
+    font-size: 10px !important;
+  }
+
+  .exec-slice-room-tab {
+    padding: 3.5px 8px !important;
+    font-size: 11px !important;
+    gap: 4px !important;
+  }
+
+  .exec-slice-live-pill {
+    padding: 2.5px 7px !important;
+    font-size: 10.5px !important;
+  }
+
+  .exec-slice-header-controls > button,
+  .exec-slice-header-controls > a {
+    padding: 3.5px 8px !important;
+    font-size: 10.5px !important;
+  }
+
+  .exec-slice-ops-meta {
+    display: none !important;
+  }
+
+  .exec-slice-slash-input {
+    min-width: 0 !important;
+    padding: 4.5px 9px !important;
+    font-size: 11px !important;
+  }
+
+  .exec-slice-slash-submit {
+    padding: 4.5px 10px !important;
+    font-size: 10.5px !important;
+  }
+}
+
+@media (max-width: 960px) {
+  .office-studio-header {
+    padding: 6px 10px;
+    gap: 6px;
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .office-studio-title-sub {
+    display: none;
+  }
+
+  .office-studio-header-actions {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    scrollbar-width: none;
+    -webkit-overflow-scrolling: touch;
+  }
+
+  .office-studio-header-actions::-webkit-scrollbar {
+    display: none;
+  }
+
+  .office-studio-header-actions > button {
+    white-space: nowrap;
+    flex-shrink: 0;
+  }
+
+  .office-studio-workspace {
+    display: block;
+    position: relative;
+    overflow: hidden;
+  }
+
+  .office-studio-canvas-wrap {
+    width: 100%;
+    height: 100%;
+  }
+
+  .office-studio-pane-left,
+  .office-studio-pane-right {
+    position: absolute !important;
+    inset: 0 !important;
+    z-index: 22;
+    background: rgba(14, 15, 18, 0.97) !important;
+    border: none !important;
+    display: none !important;
+  }
+
+  .office-studio-pane-left.is-mobile-open,
+  .office-studio-pane-right.is-mobile-open {
+    display: flex !important;
+  }
+
+  .office-studio-mobile-tabs {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 6px;
+    padding: 6px 10px;
+    border-top: 1px solid rgba(255, 255, 255, 0.1);
+    background: rgba(14, 15, 18, 0.98);
+    flex-shrink: 0;
+  }
+
+  .office-studio-mobile-tab {
+    padding: 8px 6px;
+    border-radius: 10px;
+    border: 1px solid rgba(255, 255, 255, 0.12);
+    background: transparent;
+    color: #d4d4d8;
+    font-size: 12px;
+    font-weight: 700;
+    cursor: pointer;
+  }
+
+  .office-studio-mobile-tab.is-active {
+    background: #d6b889;
+    border-color: #d6b889;
+    color: #0e0f12;
+  }
+}
+
+/* AIN Talk Floating Messenger Host inside /dev-slice/ Executive Suite */
+.devhq-shell.exec-slice-aintalk-host,
+.devhq-shell.exec-slice-aintalk-host[data-devhq-theme='dark'],
+.devhq-shell.exec-slice-aintalk-host[data-devhq-theme='light'] {
+  position: fixed;
+  inset: 0;
+  min-height: 0;
+  height: auto;
+  width: auto;
+  background: transparent !important;
+  background-color: transparent !important;
+  pointer-events: none !important;
+  z-index: 60;
+  overflow: visible;
+}
+
+.devhq-shell.exec-slice-aintalk-host .devhq-aintalk-fab,
+.devhq-shell.exec-slice-aintalk-host .devhq-aintalk-window {
+  pointer-events: auto;
+}
+
+.devhq-shell.exec-slice-aintalk-host .devhq-aintalk-fab {
+  right: 16px;
+  bottom: calc(96px + env(safe-area-inset-bottom, 0px));
+  z-index: 62;
+}
+
+.devhq-shell.exec-slice-aintalk-host .devhq-aintalk-window {
+  right: 16px;
+  bottom: calc(96px + env(safe-area-inset-bottom, 0px));
+  max-height: calc(100dvh - 116px);
+  z-index: 64;
+}
+
+@media (max-width: 860px) {
+  .devhq-shell.exec-slice-aintalk-host .devhq-aintalk-fab {
+    right: 10px;
+    bottom: calc(70px + env(safe-area-inset-bottom, 0px));
+    padding: 8px 13px;
+    font-size: 12.5px;
+  }
+
+  .devhq-shell.exec-slice-aintalk-host .devhq-aintalk-window {
+    right: 0;
+    left: 0;
+    bottom: 0;
+    max-height: 82dvh;
+  }
+}
+

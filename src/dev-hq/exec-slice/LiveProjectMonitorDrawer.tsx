@@ -1,0 +1,847 @@
+import React, { useMemo, useState } from 'react';
+import type { ExecLiveActorState } from './execSuiteRenderer.ts';
+import type { LiveIntegrationStatus } from './officeCanvasOverlays.ts';
+
+export interface RealProjectRecentFile {
+  readonly path: string;
+  readonly area: string;
+  readonly sizeKb: number;
+  readonly updatedAtIso: string;
+}
+
+export interface RealProjectPendingSecret {
+  readonly key: string;
+  readonly priority: string;
+  readonly category: string;
+  readonly targets: readonly string[];
+}
+
+export interface RealProjectSnapshotDto {
+  readonly collectedAtIso: string;
+  readonly project: {
+    readonly name: string;
+    readonly version: string;
+    readonly scriptCount: number;
+    readonly dependencyCount: number;
+  };
+  readonly workspace: {
+    readonly fileCounts: { src: number; server: number; tests: number; docs: number };
+    readonly totalTrackedFiles: number;
+    readonly recentFiles: readonly RealProjectRecentFile[];
+  };
+  readonly secrets: {
+    readonly available: boolean;
+    readonly total: number;
+    readonly registered: number;
+    readonly pending: number;
+    readonly pendingP0Count: number;
+    readonly readinessPct: number;
+    readonly pendingP0Items: readonly RealProjectPendingSecret[];
+    readonly repository: string;
+    readonly gcpProjectId: string;
+  };
+  readonly stitch: {
+    readonly available: boolean;
+    readonly title: string;
+    readonly screenCount: number;
+    readonly hasDesignMd: boolean;
+    readonly hasUxAudit: boolean;
+  };
+  readonly upm: {
+    readonly available: boolean;
+    readonly flowCount: number;
+  };
+  readonly cbt: {
+    readonly available: boolean;
+    readonly openCount: number;
+    readonly p0Count: number;
+    readonly recentOpen: readonly {
+      readonly id: number;
+      readonly severity: string;
+      readonly category: string;
+      readonly route: string;
+      readonly summary: string;
+    }[];
+  };
+  readonly liveOps: {
+    readonly pendingApprovalsCount: number;
+    readonly pendingCommandsCount: number;
+  };
+}
+
+export interface ExecutiveActivityRecord {
+  readonly id: string;
+  readonly timestampIso: string;
+  readonly agentId: string;
+  readonly agentName: string;
+  readonly role: string;
+  readonly source: string;
+  readonly action: string;
+  readonly targetZone: string;
+  readonly projectArea: string;
+  readonly targetRef: string | null;
+  readonly meaningKo: string;
+  readonly modelId: string | null;
+}
+
+interface FilePreviewState {
+  readonly loading: boolean;
+  readonly path: string;
+  readonly content: string | null;
+  readonly lineCount?: number;
+  readonly sizeKb?: number;
+  readonly truncated?: boolean;
+  readonly error?: string | null;
+}
+
+interface LiveProjectMonitorDrawerProps {
+  readonly isNoir: boolean;
+  readonly tenantId: string;
+  readonly brandName: string;
+  readonly actors: readonly ExecLiveActorState[];
+  readonly projectSnapshot: RealProjectSnapshotDto | null;
+  readonly activityLog: readonly ExecutiveActivityRecord[];
+  readonly integrations: Record<string, LiveIntegrationStatus>;
+  readonly refreshing: boolean;
+  readonly thinkingAgentId: string | null;
+  readonly onRefreshProject: () => void;
+  readonly onFocusActor: (actorId: string) => void;
+  readonly onTriggerThink: (agentId: string) => void;
+  readonly onClose: () => void;
+}
+
+const AREA_LABELS_KO: Record<string, string> = {
+  github: 'GitHub PR/CI',
+  secrets: 'P0 운영 시크릿',
+  cbt: 'CBT 피드백',
+  stitch: 'Stitch 디자인',
+  infra: '인프라 · Edge',
+  codebase: '실제 코드베이스',
+  commands: '에이전트 명령 큐',
+  approvals: '승인 결재',
+  break: '리프레시',
+};
+
+const ACTION_LABELS_KO: Record<string, string> = {
+  WORK_FOCUS: '책상 집중',
+  RETURN_DESK: '자리 복귀',
+  BOARDROOM: '대회의실 이동',
+  WINDOW: '창가 인프라 점검',
+  CURTAIN_TOGGLE: '채광·커튼 조절',
+  FREE_ROAM: '현장 점검 이동',
+  COFFEE: '에스프레소 리프레시',
+  TIDY_DESK: '책상 정돈',
+};
+
+function isInspectableProjectPath(ref: string | null | undefined): boolean {
+  if (!ref) return false;
+  const clean = ref.trim();
+  return (
+    clean === 'package.json' ||
+    clean === 'README.md' ||
+    clean === 'AGENTS.md' ||
+    /^(?:src|server|docs|\.stitch|tests)\/[A-Za-z0-9._/-]+$/.test(clean)
+  );
+}
+
+function formatClock(iso: string): string {
+  try {
+    const d = new Date(iso);
+    if (Number.isNaN(d.getTime())) return '--:--:--';
+    return d.toLocaleTimeString('ko-KR', { hour12: false, hour: '2-digit', minute: '2-digit', second: '2-digit' });
+  } catch {
+    return '--:--:--';
+  }
+}
+
+export const LiveProjectMonitorDrawer: React.FC<LiveProjectMonitorDrawerProps> = ({
+  isNoir,
+  tenantId,
+  brandName,
+  actors,
+  projectSnapshot,
+  activityLog,
+  integrations,
+  refreshing,
+  thinkingAgentId,
+  onRefreshProject,
+  onFocusActor,
+  onTriggerThink,
+  onClose,
+}) => {
+  const [activeTab, setActiveTab] = useState<'movements' | 'project'>('movements');
+  const [actorFilter, setActorFilter] = useState<string>('ALL');
+  const [filePreview, setFilePreview] = useState<FilePreviewState | null>(null);
+
+  const filteredActivity = useMemo(() => {
+    if (actorFilter === 'ALL') return activityLog.slice(0, 30);
+    return activityLog.filter((item) => item.agentId === actorFilter).slice(0, 30);
+  }, [activityLog, actorFilter]);
+
+  const handleInspectFile = async (relPath: string) => {
+    setFilePreview({ loading: true, path: relPath, content: null, error: null });
+    try {
+      const res = await fetch(
+        `/api/office-platform/v1/tenants/${encodeURIComponent(tenantId)}/project/file?path=${encodeURIComponent(relPath)}`,
+        { cache: 'no-store' }
+      );
+      const data = (await res.json().catch(() => ({}))) as {
+        ok?: boolean;
+        content?: string;
+        lineCount?: number;
+        sizeKb?: number;
+        truncated?: boolean;
+        error?: string;
+      };
+      if (!res.ok || !data.ok) {
+        setFilePreview({
+          loading: false,
+          path: relPath,
+          content: null,
+          error: data.error || '파일 미리보기를 불러올 수 없습니다.',
+        });
+        return;
+      }
+      setFilePreview({
+        loading: false,
+        path: relPath,
+        content: data.content ?? '',
+        lineCount: data.lineCount,
+        sizeKb: data.sizeKb,
+        truncated: data.truncated,
+        error: null,
+      });
+    } catch {
+      setFilePreview({
+        loading: false,
+        path: relPath,
+        content: null,
+        error: '프로젝트 파일 미리보기 서버에 연결하지 못했습니다.',
+      });
+    }
+  };
+
+  const surfaceBg = isNoir ? 'rgba(15, 17, 22, 0.96)' : 'rgba(255, 255, 255, 0.97)';
+  const cardBg = isNoir ? 'rgba(255,255,255,0.045)' : 'rgba(24,24,27,0.04)';
+  const borderSubtle = isNoir ? '1px solid rgba(255,255,255,0.11)' : '1px solid rgba(24,24,27,0.12)';
+  const mutedText = isNoir ? '#A1A1AA' : '#52525B';
+
+  return (
+    <aside
+      data-testid="slice-project-monitor-drawer"
+      className="exec-slice-monitor-drawer"
+      style={{
+        position: 'absolute',
+        top: 14,
+        right: 14,
+        width: 396,
+        maxWidth: 'calc(100vw - 28px)',
+        maxHeight: 'calc(100% - 88px)',
+        overflowY: 'auto',
+        overflowX: 'hidden',
+        boxSizing: 'border-box',
+        padding: 13,
+        borderRadius: 14,
+        background: surfaceBg,
+        border: isNoir ? '1px solid rgba(255,255,255,0.15)' : '1px solid rgba(24,24,27,0.15)',
+        backdropFilter: 'blur(16px)',
+        boxShadow: '0 18px 44px rgba(0,0,0,0.36)',
+        zIndex: 21,
+        display: 'flex',
+        flexDirection: 'column',
+        gap: 10,
+        fontVariantNumeric: 'tabular-nums',
+      }}
+    >
+      {/* Header */}
+      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+        <div style={{ minWidth: 0 }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+            <span
+              style={{
+                width: 7,
+                height: 7,
+                borderRadius: '50%',
+                background: '#4ADE80',
+                flexShrink: 0,
+              }}
+            />
+            <span style={{ fontSize: 12.5, fontWeight: 700, letterSpacing: '-0.01em' }}>
+              {brandName} · 실 프로젝트 동작 모니터
+            </span>
+          </div>
+          <div style={{ fontSize: 10.5, color: mutedText, marginTop: 1 }}>
+            {projectSnapshot
+              ? `${projectSnapshot.project.name} v${projectSnapshot.project.version} · 추적 파일 ${projectSnapshot.workspace.totalTrackedFiles}개`
+              : '실제 워크스페이스 데이터 동기화 중...'}
+          </div>
+        </div>
+
+        <div style={{ display: 'flex', alignItems: 'center', gap: 5, flexShrink: 0 }}>
+          <button
+            type="button"
+            data-testid="monitor-refresh-btn"
+            disabled={refreshing}
+            onClick={onRefreshProject}
+            style={{
+              padding: '4px 8px',
+              borderRadius: 8,
+              border: borderSubtle,
+              background: cardBg,
+              color: 'inherit',
+              fontSize: 10.5,
+              fontWeight: 600,
+              cursor: refreshing ? 'wait' : 'pointer',
+            }}
+          >
+            {refreshing ? '동기화 중...' : '새로고침'}
+          </button>
+          <button
+            type="button"
+            aria-label="모니터 닫기"
+            onClick={onClose}
+            style={{
+              border: 'none',
+              background: 'transparent',
+              color: 'inherit',
+              opacity: 0.7,
+              cursor: 'pointer',
+              fontSize: 14,
+              padding: '2px 4px',
+            }}
+          >
+            ✕
+          </button>
+        </div>
+      </div>
+
+      {/* Tab Switcher */}
+      <div
+        style={{
+          display: 'grid',
+          gridTemplateColumns: '1fr 1fr',
+          gap: 4,
+          padding: 3,
+          borderRadius: 10,
+          background: cardBg,
+          border: borderSubtle,
+        }}
+      >
+        <button
+          type="button"
+          data-testid="monitor-tab-movements"
+          onClick={() => setActiveTab('movements')}
+          style={{
+            padding: '6px 8px',
+            borderRadius: 7,
+            border: 'none',
+            background: activeTab === 'movements' ? (isNoir ? '#FFFFFF' : '#18181B') : 'transparent',
+            color: activeTab === 'movements' ? (isNoir ? '#18181B' : '#FFFFFF') : 'inherit',
+            fontSize: 11.5,
+            fontWeight: 700,
+            cursor: 'pointer',
+          }}
+        >
+          실시간 동작 · 의미 ({actors.length})
+        </button>
+        <button
+          type="button"
+          data-testid="monitor-tab-project"
+          onClick={() => setActiveTab('project')}
+          style={{
+            padding: '6px 8px',
+            borderRadius: 7,
+            border: 'none',
+            background: activeTab === 'project' ? (isNoir ? '#FFFFFF' : '#18181B') : 'transparent',
+            color: activeTab === 'project' ? (isNoir ? '#18181B' : '#FFFFFF') : 'inherit',
+            fontSize: 11.5,
+            fontWeight: 700,
+            cursor: 'pointer',
+          }}
+        >
+          실 프로젝트 현황
+        </button>
+      </div>
+
+      {/* Inline Safe Read-Only File Preview Panel */}
+      {filePreview && (
+        <div
+          data-testid="monitor-file-preview"
+          style={{
+            padding: 10,
+            borderRadius: 10,
+            background: isNoir ? 'rgba(9, 10, 14, 0.96)' : 'rgba(244, 244, 245, 0.98)',
+            border: '1px solid rgba(56, 189, 248, 0.45)',
+            display: 'flex',
+            flexDirection: 'column',
+            gap: 6,
+          }}
+        >
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 6 }}>
+            <div style={{ fontSize: 11, fontWeight: 700, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+              {filePreview.path}
+            </div>
+            <button
+              type="button"
+              onClick={() => setFilePreview(null)}
+              style={{
+                border: 'none',
+                background: 'transparent',
+                color: 'inherit',
+                fontSize: 11,
+                cursor: 'pointer',
+                opacity: 0.75,
+              }}
+            >
+              닫기
+            </button>
+          </div>
+          {filePreview.loading ? (
+            <div style={{ fontSize: 11, color: mutedText }}>읽기 전용 미리보기 불러오는 중...</div>
+          ) : filePreview.error ? (
+            <div style={{ fontSize: 11, color: '#F87171' }}>{filePreview.error}</div>
+          ) : (
+            <>
+              <div style={{ fontSize: 10, color: mutedText }}>
+                총 {filePreview.lineCount ?? 0}줄 · {filePreview.sizeKb ?? 0}KB
+                {filePreview.truncated ? ' (상단 일부 표시)' : ''}
+              </div>
+              <pre
+                style={{
+                  margin: 0,
+                  padding: 8,
+                  borderRadius: 7,
+                  background: isNoir ? '#0B0C10' : '#FFFFFF',
+                  border: borderSubtle,
+                  fontSize: 10.5,
+                  lineHeight: 1.45,
+                  maxHeight: 190,
+                  overflow: 'auto',
+                  whiteSpace: 'pre-wrap',
+                  wordBreak: 'break-word',
+                  fontFamily: 'ui-monospace, SFMono-Regular, Menlo, monospace',
+                }}
+              >
+                {filePreview.content}
+              </pre>
+            </>
+          )}
+        </div>
+      )}
+
+      {/* TAB 1: Live Executive Movements & Meanings */}
+      {activeTab === 'movements' && (
+        <>
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 7 }}>
+            {actors.map((actor) => {
+              const areaLabel = AREA_LABELS_KO[actor.projectArea || ''] || '실무 운영';
+              const isMoving = actor.activity === 'WALKING';
+              const isThinking = thinkingAgentId === actor.id;
+              const inspectable = isInspectableProjectPath(actor.targetRef);
+
+              return (
+                <div
+                  key={actor.id}
+                  data-testid={`monitor-actor-card-${actor.id}`}
+                  style={{
+                    padding: '9px 10px',
+                    borderRadius: 11,
+                    background: cardBg,
+                    border: isMoving
+                      ? '1px solid rgba(74, 222, 128, 0.5)'
+                      : borderSubtle,
+                    display: 'flex',
+                    flexDirection: 'column',
+                    gap: 5,
+                  }}
+                >
+                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 6 }}>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 6, minWidth: 0 }}>
+                      <span
+                        style={{
+                          width: 7,
+                          height: 7,
+                          borderRadius: '50%',
+                          background: isThinking ? '#FDE68A' : isMoving ? '#4ADE80' : '#38BDF8',
+                          flexShrink: 0,
+                        }}
+                      />
+                      <strong style={{ fontSize: 12 }}>{actor.nickname}</strong>
+                      <span style={{ fontSize: 10.5, color: mutedText }}>{actor.roleBadge}</span>
+                    </div>
+                    <span
+                      style={{
+                        fontSize: 10,
+                        fontWeight: 700,
+                        padding: '2px 7px',
+                        borderRadius: 6,
+                        background: isMoving
+                          ? 'rgba(74, 222, 128, 0.16)'
+                          : isNoir
+                            ? 'rgba(255,255,255,0.08)'
+                            : 'rgba(24,24,27,0.08)',
+                        color: isMoving ? (isNoir ? '#86EFAC' : '#166534') : 'inherit',
+                      }}
+                    >
+                      {isThinking ? '실무 판단 중...' : actor.actionLocationLabelKo}
+                    </span>
+                  </div>
+
+                  {/* Exact Meaning of Current Physical Action */}
+                  <div style={{ fontSize: 11.5, lineHeight: 1.42, fontWeight: 500 }}>
+                    {actor.actionMeaningKo || actor.lastBrainThought || actor.statusKo}
+                  </div>
+
+                  {/* Area + Clickable Target Artifact + Controls */}
+                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 6, flexWrap: 'wrap' }}>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 5, minWidth: 0, flexWrap: 'wrap' }}>
+                      <span
+                        style={{
+                          fontSize: 10,
+                          fontWeight: 700,
+                          color: isNoir ? '#D6B889' : '#92400E',
+                        }}
+                      >
+                        [{areaLabel}]
+                      </span>
+                      {actor.targetRef &&
+                        (inspectable ? (
+                          <button
+                            type="button"
+                            onClick={() => void handleInspectFile(actor.targetRef!)}
+                            style={{
+                              border: borderSubtle,
+                              background: isNoir ? 'rgba(56, 189, 248, 0.12)' : 'rgba(2, 132, 199, 0.08)',
+                              color: isNoir ? '#7DD3FC' : '#0369A1',
+                              borderRadius: 6,
+                              padding: '1.5px 6px',
+                              fontSize: 10,
+                              fontWeight: 600,
+                              cursor: 'pointer',
+                              maxWidth: 195,
+                              overflow: 'hidden',
+                              textOverflow: 'ellipsis',
+                              whiteSpace: 'nowrap',
+                            }}
+                            title={`${actor.targetRef} 읽기 전용 열람`}
+                          >
+                            {actor.targetRef}
+                          </button>
+                        ) : (
+                          <span style={{ fontSize: 10, color: mutedText }}>{actor.targetRef}</span>
+                        ))}
+                    </div>
+
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
+                      <button
+                        type="button"
+                        onClick={() => onFocusActor(actor.id)}
+                        style={{
+                          padding: '2.5px 7px',
+                          borderRadius: 6,
+                          border: borderSubtle,
+                          background: 'transparent',
+                          color: 'inherit',
+                          fontSize: 10,
+                          fontWeight: 600,
+                          cursor: 'pointer',
+                        }}
+                      >
+                        포커스
+                      </button>
+                      <button
+                        type="button"
+                        disabled={Boolean(thinkingAgentId)}
+                        onClick={() => onTriggerThink(actor.id)}
+                        style={{
+                          padding: '2.5px 7px',
+                          borderRadius: 6,
+                          border: borderSubtle,
+                          background: cardBg,
+                          color: 'inherit',
+                          fontSize: 10,
+                          fontWeight: 600,
+                          cursor: thinkingAgentId ? 'wait' : 'pointer',
+                        }}
+                      >
+                        실무 재판단
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+
+          {/* Chronological Movement & Decision Audit Timeline */}
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 6, marginTop: 2 }}>
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 6 }}>
+              <span style={{ fontSize: 11, fontWeight: 700 }}>실시간 이동 · 판단 타임라인</span>
+              <div style={{ display: 'flex', gap: 3 }}>
+                {[
+                  { id: 'ALL', label: '전체' },
+                  { id: 'exec-ceo', label: 'Anchor' },
+                  { id: 'exec-aro', label: 'Mirror' },
+                  { id: 'exec-cto', label: 'Forge' },
+                ].map((f) => (
+                  <button
+                    key={f.id}
+                    type="button"
+                    onClick={() => setActorFilter(f.id)}
+                    style={{
+                      padding: '2px 6px',
+                      borderRadius: 6,
+                      border: borderSubtle,
+                      background: actorFilter === f.id ? (isNoir ? '#FFFFFF' : '#18181B') : 'transparent',
+                      color: actorFilter === f.id ? (isNoir ? '#18181B' : '#FFFFFF') : mutedText,
+                      fontSize: 10,
+                      fontWeight: 700,
+                      cursor: 'pointer',
+                    }}
+                  >
+                    {f.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            {filteredActivity.length === 0 ? (
+              <div
+                style={{
+                  padding: '12px 10px',
+                  borderRadius: 10,
+                  background: cardBg,
+                  border: borderSubtle,
+                  fontSize: 11,
+                  color: mutedText,
+                  textAlign: 'center',
+                }}
+              >
+                임원진의 실무 판단이나 AIN Talk 지시가 발생하면 동작과 근거가 이곳에 실시간 기록됩니다.
+              </div>
+            ) : (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 5, maxHeight: 230, overflowY: 'auto' }}>
+                {filteredActivity.map((item) => {
+                  const actionKo = ACTION_LABELS_KO[item.action] || item.action;
+                  const areaKo = AREA_LABELS_KO[item.projectArea] || item.projectArea;
+                  const canPreview = isInspectableProjectPath(item.targetRef);
+                  return (
+                    <div
+                      key={item.id}
+                      data-testid="monitor-timeline-item"
+                      style={{
+                        padding: '7px 8.5px',
+                        borderRadius: 9,
+                        background: cardBg,
+                        border: borderSubtle,
+                        display: 'flex',
+                        flexDirection: 'column',
+                        gap: 3,
+                      }}
+                    >
+                      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 6 }}>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: 5, fontSize: 10.5 }}>
+                          <strong>{item.agentName.split('(')[0].trim()}</strong>
+                          <span style={{ color: isNoir ? '#86EFAC' : '#166534', fontWeight: 700 }}>{actionKo}</span>
+                          <span style={{ color: mutedText }}>· {item.source === 'ain-talk' ? 'AIN Talk' : '자율'}</span>
+                        </div>
+                        <span style={{ fontSize: 10, color: mutedText }}>{formatClock(item.timestampIso)}</span>
+                      </div>
+                      <div style={{ fontSize: 11, lineHeight: 1.38 }}>{item.meaningKo}</div>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 5, fontSize: 10, color: mutedText }}>
+                        <span>#{areaKo}</span>
+                        {item.targetRef &&
+                          (canPreview ? (
+                            <button
+                              type="button"
+                              onClick={() => void handleInspectFile(item.targetRef!)}
+                              style={{
+                                border: 'none',
+                                background: 'transparent',
+                                color: isNoir ? '#7DD3FC' : '#0369A1',
+                                padding: 0,
+                                fontSize: 10,
+                                cursor: 'pointer',
+                                textDecoration: 'underline',
+                              }}
+                            >
+                              {item.targetRef}
+                            </button>
+                          ) : (
+                            <span>· {item.targetRef}</span>
+                          ))}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        </>
+      )}
+
+      {/* TAB 2: Live Real Project State */}
+      {activeTab === 'project' && (
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 9 }}>
+          {projectSnapshot ? (
+            <>
+              {/* 2x2 Real Workspace KPI Grid */}
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 6 }}>
+                <div style={{ padding: 9, borderRadius: 10, background: cardBg, border: borderSubtle }}>
+                  <div style={{ fontSize: 10, color: mutedText }}>실제 소스 파일</div>
+                  <div style={{ fontSize: 16, fontWeight: 800, marginTop: 2 }}>
+                    {projectSnapshot.workspace.totalTrackedFiles}
+                  </div>
+                  <div style={{ fontSize: 10, color: mutedText, marginTop: 2 }}>
+                    src {projectSnapshot.workspace.fileCounts.src} · server {projectSnapshot.workspace.fileCounts.server} · tests {projectSnapshot.workspace.fileCounts.tests}
+                  </div>
+                </div>
+                <div style={{ padding: 9, borderRadius: 10, background: cardBg, border: borderSubtle }}>
+                  <div style={{ fontSize: 10, color: mutedText }}>운영 시크릿 준비율</div>
+                  <div style={{ fontSize: 16, fontWeight: 800, marginTop: 2 }}>
+                    {projectSnapshot.secrets.readinessPct}%
+                  </div>
+                  <div style={{ fontSize: 10, color: projectSnapshot.secrets.pendingP0Count > 0 ? '#FBBF24' : '#4ADE80', marginTop: 2 }}>
+                    P0 미등록 {projectSnapshot.secrets.pendingP0Count}건 · 전체 {projectSnapshot.secrets.registered}/{projectSnapshot.secrets.total}
+                  </div>
+                </div>
+                <div style={{ padding: 9, borderRadius: 10, background: cardBg, border: borderSubtle }}>
+                  <div style={{ fontSize: 10, color: mutedText }}>Stitch · UPM 계약</div>
+                  <div style={{ fontSize: 16, fontWeight: 800, marginTop: 2 }}>
+                    {projectSnapshot.stitch.screenCount} 스크린
+                  </div>
+                  <div style={{ fontSize: 10, color: mutedText, marginTop: 2 }}>
+                    DESIGN.md {projectSnapshot.stitch.hasDesignMd ? 'OK' : '없음'} · UPM {projectSnapshot.upm.flowCount}건
+                  </div>
+                </div>
+                <div style={{ padding: 9, borderRadius: 10, background: cardBg, border: borderSubtle }}>
+                  <div style={{ fontSize: 10, color: mutedText }}>실시간 운영 큐</div>
+                  <div style={{ fontSize: 16, fontWeight: 800, marginTop: 2 }}>
+                    결재 {projectSnapshot.liveOps.pendingApprovalsCount} · 큐 {projectSnapshot.liveOps.pendingCommandsCount}
+                  </div>
+                  <div style={{ fontSize: 10, color: mutedText, marginTop: 2 }}>
+                    CBT 오픈 {projectSnapshot.cbt.openCount}건 · {integrations.gcp?.metric || 'GCP OK'}
+                  </div>
+                </div>
+              </div>
+
+              {/* Pending P0 Secrets (Names/Categories Only — Zero Values) */}
+              <div style={{ padding: 9, borderRadius: 10, background: cardBg, border: borderSubtle }}>
+                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 5 }}>
+                  <span style={{ fontSize: 11, fontWeight: 700 }}>미등록 P0 운영 시크릿 (키 이름만 표시)</span>
+                  <button
+                    type="button"
+                    onClick={() => void handleInspectFile('docs/PRODUCTION_SECRETS_CHECKLIST.json')}
+                    style={{
+                      border: 'none',
+                      background: 'transparent',
+                      color: isNoir ? '#7DD3FC' : '#0369A1',
+                      fontSize: 10,
+                      cursor: 'pointer',
+                    }}
+                  >
+                    체크리스트 보기
+                  </button>
+                </div>
+                {projectSnapshot.secrets.pendingP0Items.length === 0 ? (
+                  <div style={{ fontSize: 11, color: '#4ADE80' }}>모든 P0 운영 시크릿이 등록되어 있습니다.</div>
+                ) : (
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+                    {projectSnapshot.secrets.pendingP0Items.slice(0, 6).map((sec) => (
+                      <div
+                        key={sec.key}
+                        style={{
+                          display: 'flex',
+                          alignItems: 'center',
+                          justifyContent: 'space-between',
+                          gap: 8,
+                          fontSize: 10.5,
+                        }}
+                      >
+                        <code
+                          title={sec.key}
+                          style={{
+                            fontFamily: 'ui-monospace, monospace',
+                            fontWeight: 700,
+                            whiteSpace: 'nowrap',
+                            overflow: 'hidden',
+                            textOverflow: 'ellipsis',
+                            maxWidth: '58%',
+                          }}
+                        >
+                          {sec.key}
+                        </code>
+                        <span
+                          title={sec.category}
+                          style={{
+                            color: mutedText,
+                            fontSize: 10,
+                            whiteSpace: 'nowrap',
+                            overflow: 'hidden',
+                            textOverflow: 'ellipsis',
+                            textAlign: 'right',
+                            maxWidth: '40%',
+                          }}
+                        >
+                          {sec.category}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+
+              {/* Recently Modified Real Project Files */}
+              <div style={{ padding: 9, borderRadius: 10, background: cardBg, border: borderSubtle }}>
+                <div style={{ fontSize: 11, fontWeight: 700, marginBottom: 6 }}>
+                  최근 수정된 실제 워크스페이스 파일 (클릭 시 열람)
+                </div>
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+                  {projectSnapshot.workspace.recentFiles.slice(0, 8).map((f) => (
+                    <button
+                      key={f.path}
+                      type="button"
+                      data-testid="monitor-recent-file-btn"
+                      onClick={() => void handleInspectFile(f.path)}
+                      style={{
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'space-between',
+                        gap: 8,
+                        width: '100%',
+                        padding: '5px 7px',
+                        borderRadius: 7,
+                        border: borderSubtle,
+                        background: isNoir ? 'rgba(255,255,255,0.03)' : '#FFFFFF',
+                        color: 'inherit',
+                        cursor: 'pointer',
+                        textAlign: 'left',
+                      }}
+                    >
+                      <span
+                        style={{
+                          fontSize: 10.5,
+                          fontFamily: 'ui-monospace, monospace',
+                          overflow: 'hidden',
+                          textOverflow: 'ellipsis',
+                          whiteSpace: 'nowrap',
+                        }}
+                      >
+                        {f.path}
+                      </span>
+                      <span style={{ fontSize: 10, color: mutedText, flexShrink: 0 }}>{f.sizeKb}KB</span>
+                    </button>
+                  ))}
+                </div>
+              </div>
+            </>
+          ) : (
+            <div style={{ fontSize: 11.5, color: mutedText, padding: 12, textAlign: 'center' }}>
+              실 프로젝트 현황을 불러오는 중입니다...
+            </div>
+          )}
+        </div>
+      )}
+    </aside>
+  );
+};

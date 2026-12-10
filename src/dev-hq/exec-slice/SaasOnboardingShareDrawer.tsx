@@ -1,0 +1,708 @@
+import React, { useEffect, useState } from 'react';
+import { OFFICE_SKINS, type OfficeSkinId } from './officeSkins.ts';
+
+export type SaasDrawerTab = 'onboard' | 'share' | 'skins';
+
+interface PublicStatusSnapshot {
+  readonly brandName: string;
+  readonly status: 'live' | 'standby';
+  readonly activeAgents: number;
+  readonly totalAgents: number;
+  readonly activityCategory: string;
+  readonly healthyConnectors: number;
+  readonly totalConnectors: number;
+  readonly privacyMasked: boolean;
+}
+
+interface SaasOnboardingShareDrawerProps {
+  readonly isNoir: boolean;
+  readonly tenantId: string;
+  readonly brandName: string;
+  readonly githubRepo: string;
+  readonly activeSkinId: OfficeSkinId;
+  readonly initialTab?: SaasDrawerTab;
+  readonly onSelectSkin: (skinId: OfficeSkinId) => void;
+  readonly onQuickWorkspaceApply: (next: { tenantId: string; brandName: string; githubRepo: string }) => Promise<{ ok: boolean; message: string }>;
+  readonly onSendTestSignal: () => Promise<{ ok: boolean; latencyMs?: number; message: string }>;
+  readonly onOpenPublicPreview: () => void;
+  readonly onClose: () => void;
+}
+
+const TENANT_SLUG_RE = /^[a-z0-9][a-z0-9_-]{1,47}$/;
+const REPO_SLUG_RE = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
+
+export const SaasOnboardingShareDrawer: React.FC<SaasOnboardingShareDrawerProps> = ({
+  isNoir,
+  tenantId,
+  brandName,
+  githubRepo,
+  activeSkinId,
+  initialTab = 'onboard',
+  onSelectSkin,
+  onQuickWorkspaceApply,
+  onSendTestSignal,
+  onOpenPublicPreview,
+  onClose,
+}) => {
+  const [tab, setTab] = useState<SaasDrawerTab>(initialTab);
+  const [draftBrand, setDraftBrand] = useState(brandName);
+  const [draftTenant, setDraftTenant] = useState(tenantId);
+  const [draftRepo, setDraftRepo] = useState(githubRepo);
+  const [applyingWorkspace, setApplyingWorkspace] = useState(false);
+  const [workspaceNotice, setWorkspaceNotice] = useState<string | null>(null);
+  const [sendingSignal, setSendingSignal] = useState(false);
+  const [signalNotice, setSignalNotice] = useState<string | null>(null);
+  const [copiedKey, setCopiedKey] = useState<string | null>(null);
+  const [publicStatus, setPublicStatus] = useState<PublicStatusSnapshot | null>(null);
+  const [badgeNonce, setBadgeNonce] = useState<number>(() => Date.now());
+
+  useEffect(() => {
+    setDraftBrand(brandName);
+    setDraftTenant(tenantId);
+    setDraftRepo(githubRepo);
+  }, [brandName, tenantId, githubRepo]);
+
+  useEffect(() => {
+    if (tab !== 'share') return;
+    let cancelled = false;
+    void fetch(`/api/office-platform/v1/tenants/${encodeURIComponent(tenantId)}/public-status`, {
+      cache: 'no-store',
+    })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data: PublicStatusSnapshot | null) => {
+        if (!cancelled && data) {
+          setPublicStatus(data);
+        }
+      })
+      .catch(() => {
+        // Keep local fallback preview
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [tab, tenantId]);
+
+  const origin = typeof window !== 'undefined' ? window.location.origin : 'https://ainvtry.com';
+  const encTenant = encodeURIComponent(tenantId);
+  const mcpUrl = `${origin}/api/office-platform/v1/tenants/${encTenant}/mcp`;
+  const eventsUrl = `${origin}/api/office-platform/v1/tenants/${encTenant}/events`;
+  const githubWebhookUrl = `${origin}/api/office-platform/v1/tenants/${encTenant}/adapters/github`;
+  const badgeUrl = `${origin}/api/office-platform/v1/tenants/${encTenant}/badge.svg`;
+  const publicUrl = `${origin}/dev-slice/?tenant=${encTenant}&view=public`;
+
+  const mcpSnippet = JSON.stringify(
+    {
+      mcpServers: {
+        [`${tenantId}-ai-hq`]: {
+          url: mcpUrl,
+          headers: { 'x-office-api-key': '<OFFICE_PLATFORM_API_KEY>' },
+        },
+      },
+    },
+    null,
+    2
+  );
+
+  const curlSnippet = [
+    `curl -sS -X POST "${eventsUrl}" \\`,
+    `  -H "Content-Type: application/json" \\`,
+    `  -H "x-office-api-key: $OFFICE_PLATFORM_API_KEY" \\`,
+    `  -d '{"agentId":"exec-cto","action":"WORKING","sourceApp":"cli-heartbeat","title":"개발 세션 연결 완료"}'`,
+  ].join('\n');
+
+  const readmeBadgeMarkdown = `[![${brandName} AI HQ Live](${badgeUrl})](${publicUrl})`;
+  const iframeEmbedSnippet = `<iframe src="${publicUrl}" width="720" height="420" style="border:0;border-radius:12px;" loading="lazy" title="${brandName} Spatial AI HQ"></iframe>`;
+
+  const copyValue = (key: string, text: string) => {
+    void navigator.clipboard?.writeText(text).catch(() => {});
+    setCopiedKey(key);
+    window.setTimeout(() => setCopiedKey(null), 1800);
+  };
+
+  const handleApplyWorkspace = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const cleanTenant = draftTenant.trim().toLowerCase();
+    const cleanBrand = draftBrand.trim();
+    const cleanRepo = draftRepo.trim();
+
+    if (!TENANT_SLUG_RE.test(cleanTenant)) {
+      setWorkspaceNotice('워크스페이스 ID는 영문 소문자·숫자·하이픈(2~48자)만 가능합니다.');
+      return;
+    }
+    if (!cleanBrand) {
+      setWorkspaceNotice('브랜드/프로젝트 이름을 입력해 주세요.');
+      return;
+    }
+    if (cleanRepo && !REPO_SLUG_RE.test(cleanRepo)) {
+      setWorkspaceNotice('GitHub 저장소는 owner/repo 형식이어야 합니다.');
+      return;
+    }
+
+    setApplyingWorkspace(true);
+    setWorkspaceNotice(null);
+    const result = await onQuickWorkspaceApply({
+      tenantId: cleanTenant,
+      brandName: cleanBrand,
+      githubRepo: cleanRepo || `${cleanTenant}/workspace`,
+    });
+    setApplyingWorkspace(false);
+    setWorkspaceNotice(result.message);
+    if (result.ok) {
+      setBadgeNonce(Date.now());
+    }
+  };
+
+  const handleTestSignal = async () => {
+    setSendingSignal(true);
+    setSignalNotice(null);
+    const result = await onSendTestSignal();
+    setSendingSignal(false);
+    setSignalNotice(
+      result.ok
+        ? `✓ ${result.message}${result.latencyMs ? ` (${result.latencyMs}ms)` : ''}`
+        : result.message
+    );
+    setBadgeNonce(Date.now());
+  };
+
+  const cardBg = isNoir ? 'rgba(255,255,255,0.045)' : 'rgba(24,24,27,0.04)';
+  const subtleBorder = isNoir ? '1px solid rgba(255,255,255,0.11)' : '1px solid rgba(24,24,27,0.11)';
+
+  return (
+    <aside
+      data-testid="slice-saas-drawer"
+      className="exec-slice-mobile-sheet"
+      style={{
+        position: 'absolute',
+        top: 14,
+        right: 14,
+        width: 372,
+        maxWidth: 'calc(100vw - 28px)',
+        maxHeight: 'calc(100% - 28px)',
+        overflowY: 'auto',
+        overflowX: 'hidden',
+        boxSizing: 'border-box',
+        padding: 13,
+        borderRadius: 14,
+        background: isNoir ? 'rgba(15, 17, 22, 0.96)' : 'rgba(255, 255, 255, 0.97)',
+        border: isNoir ? '1px solid rgba(255,255,255,0.14)' : '1px solid rgba(24,24,27,0.14)',
+        backdropFilter: 'blur(14px)',
+        boxShadow: '0 16px 40px rgba(0,0,0,0.34)',
+        zIndex: 21,
+        display: 'flex',
+        flexDirection: 'column',
+        gap: 10,
+      }}
+    >
+      {/* Header */}
+      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+        <div>
+          <div style={{ fontSize: 12.5, fontWeight: 800, letterSpacing: '-0.01em' }}>
+            SaaS 온보딩 · 공유 · 스킨
+          </div>
+          <div style={{ fontSize: 10.5, opacity: 0.65 }}>
+            30초 내 프로젝트 연동 · 마스킹 공개 배지 · 오피스 테마
+          </div>
+        </div>
+        <button
+          type="button"
+          aria-label="닫기"
+          onClick={onClose}
+          style={{ border: 'none', background: 'transparent', color: 'inherit', opacity: 0.65, cursor: 'pointer', fontSize: 14 }}
+        >
+          ✕
+        </button>
+      </div>
+
+      {/* Segmented Tabs */}
+      <div
+        role="tablist"
+        aria-label="SaaS 설정 탭"
+        style={{
+          display: 'grid',
+          gridTemplateColumns: 'repeat(3, 1fr)',
+          gap: 4,
+          padding: 3,
+          borderRadius: 10,
+          background: cardBg,
+          border: subtleBorder,
+        }}
+      >
+        {(
+          [
+            { id: 'onboard', label: '1. 30초 연동' },
+            { id: 'share', label: '2. 공유·배지' },
+            { id: 'skins', label: '3. 스킨' },
+          ] as const
+        ).map((item) => {
+          const active = tab === item.id;
+          return (
+            <button
+              key={item.id}
+              type="button"
+              role="tab"
+              aria-selected={active}
+              data-testid={`saas-tab-${item.id}`}
+              onClick={() => setTab(item.id)}
+              style={{
+                padding: '6px 4px',
+                borderRadius: 7,
+                border: 'none',
+                background: active ? (isNoir ? '#FFFFFF' : '#18181B') : 'transparent',
+                color: active ? (isNoir ? '#0E0F12' : '#FFFFFF') : 'inherit',
+                fontSize: 11,
+                fontWeight: 700,
+                cursor: 'pointer',
+                whiteSpace: 'nowrap',
+              }}
+            >
+              {item.label}
+            </button>
+          );
+        })}
+      </div>
+
+      {/* TAB 1: Stage 1 — 30-Second Self-Serve Onboarding */}
+      {tab === 'onboard' && (
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+          <form
+            onSubmit={handleApplyWorkspace}
+            style={{
+              padding: 10,
+              borderRadius: 10,
+              background: cardBg,
+              border: subtleBorder,
+              display: 'flex',
+              flexDirection: 'column',
+              gap: 7,
+            }}
+          >
+            <div style={{ fontSize: 11, fontWeight: 700 }}>① 내 프로젝트 워크스페이스 지정</div>
+            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 6 }}>
+              <label style={{ display: 'flex', flexDirection: 'column', gap: 3, fontSize: 10 }}>
+                <span style={{ opacity: 0.7 }}>브랜드명</span>
+                <input
+                  type="text"
+                  value={draftBrand}
+                  onChange={(e) => setDraftBrand(e.target.value)}
+                  placeholder="예: MyStudio"
+                  style={{
+                    padding: '6px 8px',
+                    borderRadius: 7,
+                    border: subtleBorder,
+                    background: isNoir ? 'rgba(0,0,0,0.35)' : '#FFFFFF',
+                    color: 'inherit',
+                    fontSize: 11,
+                    outline: 'none',
+                  }}
+                />
+              </label>
+              <label style={{ display: 'flex', flexDirection: 'column', gap: 3, fontSize: 10 }}>
+                <span style={{ opacity: 0.7 }}>테넌트 ID</span>
+                <input
+                  type="text"
+                  value={draftTenant}
+                  onChange={(e) => setDraftTenant(e.target.value)}
+                  placeholder="my-studio-hq"
+                  style={{
+                    padding: '6px 8px',
+                    borderRadius: 7,
+                    border: subtleBorder,
+                    background: isNoir ? 'rgba(0,0,0,0.35)' : '#FFFFFF',
+                    color: 'inherit',
+                    fontSize: 11,
+                    outline: 'none',
+                  }}
+                />
+              </label>
+            </div>
+            <label style={{ display: 'flex', flexDirection: 'column', gap: 3, fontSize: 10 }}>
+              <span style={{ opacity: 0.7 }}>GitHub 저장소 (owner/repo)</span>
+              <input
+                type="text"
+                value={draftRepo}
+                onChange={(e) => setDraftRepo(e.target.value)}
+                placeholder="owner/repo"
+                style={{
+                  padding: '6px 8px',
+                  borderRadius: 7,
+                  border: subtleBorder,
+                  background: isNoir ? 'rgba(0,0,0,0.35)' : '#FFFFFF',
+                  color: 'inherit',
+                  fontSize: 11,
+                  outline: 'none',
+                }}
+              />
+            </label>
+            <button
+              type="submit"
+              data-testid="saas-apply-workspace-btn"
+              disabled={applyingWorkspace}
+              style={{
+                padding: '7px 10px',
+                borderRadius: 8,
+                border: 'none',
+                background: isNoir ? '#FFFFFF' : '#18181B',
+                color: isNoir ? '#0E0F12' : '#FFFFFF',
+                fontSize: 11,
+                fontWeight: 700,
+                cursor: applyingWorkspace ? 'wait' : 'pointer',
+              }}
+            >
+              {applyingWorkspace ? '워크스페이스 반영 중...' : '내 프로젝트에 즉시 적용'}
+            </button>
+            {workspaceNotice && (
+              <div style={{ fontSize: 10.5, color: '#4ADE80', fontWeight: 600 }}>{workspaceNotice}</div>
+            )}
+          </form>
+
+          {/* Step 2: Copy Snippets */}
+          <div
+            style={{
+              padding: 10,
+              borderRadius: 10,
+              background: cardBg,
+              border: subtleBorder,
+              display: 'flex',
+              flexDirection: 'column',
+              gap: 7,
+            }}
+          >
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+              <span style={{ fontSize: 11, fontWeight: 700 }}>② Claude Code · Cursor · Antigravity MCP</span>
+              <button
+                type="button"
+                data-testid="saas-copy-mcp-btn"
+                onClick={() => copyValue('mcp', mcpSnippet)}
+                style={{
+                  padding: '3.5px 8px',
+                  borderRadius: 6,
+                  border: subtleBorder,
+                  background: copiedKey === 'mcp' ? '#4ADE80' : 'transparent',
+                  color: copiedKey === 'mcp' ? '#0E0F12' : 'inherit',
+                  fontSize: 10,
+                  fontWeight: 700,
+                  cursor: 'pointer',
+                }}
+              >
+                {copiedKey === 'mcp' ? '✓ 복사됨' : 'MCP JSON 복사'}
+              </button>
+            </div>
+            <pre
+              style={{
+                margin: 0,
+                padding: 8,
+                borderRadius: 7,
+                background: isNoir ? 'rgba(0,0,0,0.45)' : 'rgba(24,24,27,0.06)',
+                fontSize: 9.8,
+                lineHeight: 1.4,
+                overflowX: 'auto',
+                fontFamily: 'ui-monospace, SFMono-Regular, Menlo, monospace',
+              }}
+            >
+              {mcpSnippet}
+            </pre>
+
+            <div style={{ display: 'flex', gap: 6 }}>
+              <button
+                type="button"
+                data-testid="saas-copy-curl-btn"
+                onClick={() => copyValue('curl', curlSnippet)}
+                style={{
+                  flex: 1,
+                  padding: '6px 8px',
+                  borderRadius: 8,
+                  border: subtleBorder,
+                  background: copiedKey === 'curl' ? '#4ADE80' : 'transparent',
+                  color: copiedKey === 'curl' ? '#0E0F12' : 'inherit',
+                  fontSize: 10.5,
+                  fontWeight: 700,
+                  cursor: 'pointer',
+                }}
+              >
+                {copiedKey === 'curl' ? '✓ 1줄 curl 복사됨' : '1줄 Heartbeat 복사'}
+              </button>
+              <button
+                type="button"
+                data-testid="saas-copy-gh-webhook-btn"
+                onClick={() => copyValue('webhook', githubWebhookUrl)}
+                style={{
+                  flex: 1,
+                  padding: '6px 8px',
+                  borderRadius: 8,
+                  border: subtleBorder,
+                  background: copiedKey === 'webhook' ? '#4ADE80' : 'transparent',
+                  color: copiedKey === 'webhook' ? '#0E0F12' : 'inherit',
+                  fontSize: 10.5,
+                  fontWeight: 700,
+                  cursor: 'pointer',
+                }}
+              >
+                {copiedKey === 'webhook' ? '✓ 웹훅 URL 복사됨' : 'GitHub 웹훅 복사'}
+              </button>
+            </div>
+          </div>
+
+          {/* Step 3: Instant 30s Verification */}
+          <div
+            style={{
+              padding: 10,
+              borderRadius: 10,
+              background: 'rgba(74, 222, 128, 0.08)',
+              border: '1px solid rgba(74, 222, 128, 0.35)',
+              display: 'flex',
+              flexDirection: 'column',
+              gap: 6,
+            }}
+          >
+            <div style={{ fontSize: 11, fontWeight: 700 }}>③ 30초 연동 확인 (즉시 무대 반응)</div>
+            <div style={{ fontSize: 10.2, opacity: 0.78, lineHeight: 1.4 }}>
+              테스트 신호를 보내면 CTO 책상에 즉시 작업 이벤트가 도착하고 SSE 실시간 브리지 상태를 검증합니다.
+            </div>
+            <button
+              type="button"
+              data-testid="saas-test-signal-btn"
+              disabled={sendingSignal}
+              onClick={() => void handleTestSignal()}
+              style={{
+                padding: '7.5px 10px',
+                borderRadius: 8,
+                border: 'none',
+                background: '#4ADE80',
+                color: '#0E0F12',
+                fontSize: 11.5,
+                fontWeight: 800,
+                cursor: sendingSignal ? 'wait' : 'pointer',
+              }}
+            >
+              {sendingSignal ? '신호 발송 중...' : '● 테스트 신호 쏘기 (실시간 확인)'}
+            </button>
+            {signalNotice && (
+              <div data-testid="saas-test-signal-result" style={{ fontSize: 10.5, fontWeight: 700, color: '#4ADE80' }}>
+                {signalNotice}
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* TAB 2: Stage 3 — Privacy-Safe Public Share & GitHub README Badge */}
+      {tab === 'share' && (
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+          {/* Live SVG Badge Preview */}
+          <div
+            style={{
+              padding: 10,
+              borderRadius: 10,
+              background: cardBg,
+              border: subtleBorder,
+              display: 'flex',
+              flexDirection: 'column',
+              gap: 7,
+            }}
+          >
+            <div style={{ fontSize: 11, fontWeight: 700 }}>GitHub README · 포트폴리오 라이브 배지</div>
+            <div
+              style={{
+                padding: 10,
+                borderRadius: 8,
+                background: isNoir ? 'rgba(0,0,0,0.4)' : 'rgba(24,24,27,0.06)',
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                minHeight: 38,
+              }}
+            >
+              <img
+                src={`${badgeUrl}?v=${badgeNonce}`}
+                alt={`${brandName} AI HQ Live Status Badge`}
+                style={{ height: 24, display: 'block' }}
+              />
+            </div>
+            <div style={{ display: 'flex', gap: 6 }}>
+              <button
+                type="button"
+                data-testid="saas-copy-badge-md-btn"
+                onClick={() => copyValue('badge-md', readmeBadgeMarkdown)}
+                style={{
+                  flex: 1,
+                  padding: '6.5px 8px',
+                  borderRadius: 8,
+                  border: 'none',
+                  background: copiedKey === 'badge-md' ? '#4ADE80' : isNoir ? '#FFFFFF' : '#18181B',
+                  color: copiedKey === 'badge-md' ? '#0E0F12' : isNoir ? '#0E0F12' : '#FFFFFF',
+                  fontSize: 10.8,
+                  fontWeight: 700,
+                  cursor: 'pointer',
+                }}
+              >
+                {copiedKey === 'badge-md' ? '✓ Markdown 복사됨' : 'README 배지 복사'}
+              </button>
+              <button
+                type="button"
+                data-testid="saas-copy-embed-btn"
+                onClick={() => copyValue('embed', iframeEmbedSnippet)}
+                style={{
+                  flex: 1,
+                  padding: '6.5px 8px',
+                  borderRadius: 8,
+                  border: subtleBorder,
+                  background: copiedKey === 'embed' ? '#4ADE80' : 'transparent',
+                  color: copiedKey === 'embed' ? '#0E0F12' : 'inherit',
+                  fontSize: 10.8,
+                  fontWeight: 700,
+                  cursor: 'pointer',
+                }}
+              >
+                {copiedKey === 'embed' ? '✓ iframe 복사됨' : 'iframe 임베드 복사'}
+              </button>
+            </div>
+          </div>
+
+          {/* Privacy Masking Guarantee Card */}
+          <div
+            style={{
+              padding: 10,
+              borderRadius: 10,
+              background: cardBg,
+              border: subtleBorder,
+              display: 'flex',
+              flexDirection: 'column',
+              gap: 6,
+            }}
+          >
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+              <span style={{ fontSize: 11, fontWeight: 700 }}>프라이버시 자동 마스킹 미리보기</span>
+              <span
+                style={{
+                  fontSize: 9.5,
+                  fontWeight: 700,
+                  padding: '2px 6px',
+                  borderRadius: 999,
+                  background: 'rgba(74, 222, 128, 0.16)',
+                  color: '#4ADE80',
+                }}
+              >
+                SAFE PUBLIC
+              </span>
+            </div>
+            <div style={{ fontSize: 10.5, lineHeight: 1.45, fontVariantNumeric: 'tabular-nums' }}>
+              <div>
+                <strong>공개:</strong> {publicStatus?.brandName || brandName} ·{' '}
+                {publicStatus ? `${publicStatus.activeAgents}/${publicStatus.totalAgents}명 활동` : '3/3명 활동'} ·{' '}
+                {publicStatus?.activityCategory || 'Active Build'}
+              </div>
+              <div style={{ opacity: 0.68, marginTop: 3 }}>
+                <strong>차단됨:</strong> 커밋 메시지, PR 제목·URL, 결재 내역, 내부 명령, API 키는 공개 API에서 원천 제외됩니다.
+              </div>
+            </div>
+            <div style={{ display: 'flex', gap: 6, marginTop: 2 }}>
+              <button
+                type="button"
+                data-testid="saas-copy-public-link-btn"
+                onClick={() => copyValue('public-url', publicUrl)}
+                style={{
+                  flex: 1,
+                  padding: '6.5px 8px',
+                  borderRadius: 8,
+                  border: subtleBorder,
+                  background: copiedKey === 'public-url' ? '#4ADE80' : 'transparent',
+                  color: copiedKey === 'public-url' ? '#0E0F12' : 'inherit',
+                  fontSize: 10.8,
+                  fontWeight: 700,
+                  cursor: 'pointer',
+                }}
+              >
+                {copiedKey === 'public-url' ? '✓ 공개 링크 복사됨' : '공개 링크 복사'}
+              </button>
+              <button
+                type="button"
+                data-testid="saas-open-public-preview-btn"
+                onClick={onOpenPublicPreview}
+                style={{
+                  flex: 1,
+                  padding: '6.5px 8px',
+                  borderRadius: 8,
+                  border: '1px solid rgba(56, 189, 248, 0.5)',
+                  background: 'rgba(56, 189, 248, 0.14)',
+                  color: isNoir ? '#7DD3FC' : '#0369A1',
+                  fontSize: 10.8,
+                  fontWeight: 700,
+                  cursor: 'pointer',
+                }}
+              >
+                공개 뷰 미리보기 →
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* TAB 3: Stage 3 — Office Theme Skins */}
+      {tab === 'skins' && (
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 7 }}>
+          <div style={{ fontSize: 10.5, opacity: 0.72, lineHeight: 1.4 }}>
+            오피스 분위기와 HUD 톤을 즉시 전환합니다. 모든 스킨은 8pt 그리드와 높은 텍스트 대비를 유지합니다.
+          </div>
+          {OFFICE_SKINS.map((skin) => {
+            const active = activeSkinId === skin.id;
+            return (
+              <button
+                key={skin.id}
+                type="button"
+                data-testid={`saas-skin-${skin.id}`}
+                onClick={() => onSelectSkin(skin.id)}
+                style={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                  gap: 10,
+                  padding: '9px 10px',
+                  borderRadius: 10,
+                  border: active ? `1.5px solid ${skin.accentHex}` : subtleBorder,
+                  background: active ? (isNoir ? 'rgba(255,255,255,0.09)' : 'rgba(24,24,27,0.08)') : cardBg,
+                  color: 'inherit',
+                  textAlign: 'left',
+                  cursor: 'pointer',
+                }}
+              >
+                <div style={{ minWidth: 0 }}>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                    <span style={{ fontSize: 11.5, fontWeight: 700 }}>{skin.nameKo}</span>
+                    <span
+                      style={{
+                        fontSize: 9,
+                        fontWeight: 800,
+                        padding: '1.5px 5px',
+                        borderRadius: 999,
+                        background: skin.tier === 'PRO' ? 'rgba(214, 184, 137, 0.22)' : 'rgba(74, 222, 128, 0.16)',
+                        color: skin.tier === 'PRO' ? '#D6B889' : '#4ADE80',
+                      }}
+                    >
+                      {skin.tier}
+                    </span>
+                  </div>
+                  <div style={{ fontSize: 10, opacity: 0.68, marginTop: 2 }}>{skin.taglineKo}</div>
+                </div>
+                <div style={{ display: 'inline-flex', alignItems: 'center', gap: 3, flexShrink: 0 }}>
+                  {skin.previewSwatches.map((hex) => (
+                    <span
+                      key={hex}
+                      style={{
+                        width: 12,
+                        height: 12,
+                        borderRadius: 999,
+                        background: hex,
+                        border: '1px solid rgba(128,128,138,0.45)',
+                      }}
+                    />
+                  ))}
+                </div>
+              </button>
+            );
+          })}
+        </div>
+      )}
+    </aside>
+  );
+};

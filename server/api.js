@@ -215,6 +215,10 @@ import { registerPhase1Routes } from './phase1Router.js';
 import { registerPhase2Routes } from './phase2Router.js';
 import { registerPhase3PublicWebhooks, registerPhase3Routes } from './phase3Router.js';
 import { registerNewsletterRoutes } from './routes/newsletterRoutes.js';
+import {
+  ensureMinigameLeaderboardTable,
+  registerMinigameRoutes,
+} from './routes/minigameRoutes.js';
 import { registerMapsRoutes } from './routes/mapsRoutes.js';
 import { registerGarmentIngestRoutes } from './routes/garmentIngestRoutes.js';
 import { registerGarmentCrudRoutes } from './routes/garmentCrudRoutes.js';
@@ -263,6 +267,7 @@ await ensureAiCredentialTables(db);
 await ensureClosetAiHistoryTables(db);
 await ensureMcpOAuthTables(db);
 await ensureAuthenticityTables(db);
+await ensureMinigameLeaderboardTable(db);
 
 // Curated 4-Season + Multi-Part Accessories & Jewelry Capsule Catalog
 export const SAMPLE_CAPSULE_CATALOG = [
@@ -1518,6 +1523,10 @@ export function createApiRouter(options = {}) {
     rateBuckets,
     options,
     isDevOtpPreviewAllowed,
+  });
+
+  registerMinigameRoutes(router, {
+    checkRateLimit,
   });
 
   // Pre-registration Email OTP Step 1: Send 6-digit OTP persisted in email_otp_codes via Resend

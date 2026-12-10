@@ -4,6 +4,30 @@
  * Guarantees: 0px Chrome Overlap · 0px Horizontal Overflow · >= 44px Touch Targets
  * ========================================================================== */
 
+@media (max-width: 1180px) {
+  .site-bottombar {
+    gap: 8px;
+  }
+
+  .site-bottombar-left {
+    gap: 4px;
+  }
+
+  .site-bottombar-email,
+  .site-bottombar-link-full {
+    display: none;
+  }
+
+  .site-bottombar-link-short {
+    display: inline;
+  }
+
+  .site-bottombar-link {
+    padding: 0 6px;
+    font-size: 0.72rem;
+  }
+}
+
 @media (max-width: 1080px) {
   .site-root {
     --hud-panel-width: clamp(350px, 42vw, 460px);
@@ -12,6 +36,24 @@
 
   .site-hud-panel[data-stage='about'] {
     width: clamp(420px, 48vw, 560px);
+  }
+}
+
+@media (max-width: 980px) {
+  .site-bottombar-rights {
+    display: none;
+  }
+
+  .site-bottombar-right {
+    gap: 6px;
+  }
+
+  .site-analytics-trigger-btn {
+    padding: 0 8px;
+  }
+
+  .site-opacity-drag-btn {
+    padding: 0 10px;
   }
 }
 

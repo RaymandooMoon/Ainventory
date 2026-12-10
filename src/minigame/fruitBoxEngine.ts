@@ -8,8 +8,13 @@ export const CLASSIC_TOTAL_APPLES = CLASSIC_COLS * CLASSIC_ROWS;
 export const CLASSIC_DURATION_SEC = 120;
 export const TARGET_SUM = 10;
 export const GOLDEN_BONUS_POINTS = 4;
-export const COMBO_WINDOW_MS = 3600;
+export const COMBO_WINDOW_MS = 5000;
 export const FEVER_COMBO_THRESHOLD = 4;
+export const HINT_PENALTY_POINTS = 10;
+export const ALL_CLEAR_BONUS_POINTS = 50;
+export const FEVER_ALL_CLEAR_TIME_BONUS_SEC = 10;
+export const LEADERBOARD_MIN_SCORE = 101;
+export const LEADERBOARD_TOP_LIMIT = 5;
 
 export interface FruitBoxCell {
   readonly id: number;
@@ -65,6 +70,8 @@ export interface FruitBoxGameState {
   readonly boardRound: number;
   readonly startedAtMs: number | null;
   readonly clearTimeMs: number | null;
+  readonly bonusTimeSec: number;
+  readonly hasAllClear: boolean;
   readonly seed: number;
 }
 
@@ -80,13 +87,22 @@ export interface ApplyClearResult {
   readonly state: FruitBoxGameState;
   readonly clearedCells: readonly FruitBoxCell[];
   readonly pointsAwarded: number;
+  readonly allClearBonusPoints: number;
+  readonly timeBonusSec: number;
   readonly comboMultiplier: number;
   readonly goldenCount: number;
   readonly isAllClear: boolean;
+  readonly isBoardAllClear: boolean;
   readonly boardRefilled: boolean;
   readonly noMoreMoves: boolean;
   readonly centroidCol: number;
   readonly centroidRow: number;
+}
+
+export interface HintPenaltyResult {
+  readonly state: FruitBoxGameState;
+  readonly pointsDeducted: number;
+  readonly comboLost: number;
 }
 
 function createMulberry32(seed: number): () => number {
@@ -248,6 +264,8 @@ export function createFruitBoxGame(options: CreateFruitBoxOptions = {}): FruitBo
     boardRound: 1,
     startedAtMs: null,
     clearTimeMs: null,
+    bonusTimeSec: 0,
+    hasAllClear: false,
     seed,
   };
 }
@@ -321,10 +339,46 @@ export function getComboMultiplier(mode: FruitBoxMode, combo: number): number {
   return 1;
 }
 
+/**
+ * Combo-proportional micro time bonus (seconds) awarded when continuing a combo (combo >= 2).
+ * Starts at +0.2s on 2x combo and climbs by +0.12s per combo step up to +1.5s per clear.
+ */
+export function computeComboTimeBonusSec(combo: number): number {
+  if (!Number.isFinite(combo) || combo < 2) return 0;
+  return Math.min(1.5, Math.round((0.2 + (combo - 2) * 0.12) * 100) / 100);
+}
+
+export function isLeaderboardEligible(score: number): boolean {
+  return Number.isFinite(score) && Math.floor(score) >= LEADERBOARD_MIN_SCORE;
+}
+
+/**
+ * Using a hint breaks any active combo/fever streak and deducts 10 points (clamped at 0).
+ */
+export function applyHintPenalty(state: FruitBoxGameState): HintPenaltyResult {
+  const nextScore = Math.max(0, state.score - HINT_PENALTY_POINTS);
+  const pointsDeducted = state.score - nextScore;
+  const comboLost = state.combo;
+  const nextState: FruitBoxGameState = {
+    ...state,
+    score: nextScore,
+    combo: 0,
+    lastClearAtMs: null,
+    feverMeter: 0,
+    isFeverActive: false,
+  };
+  return {
+    state: nextState,
+    pointsDeducted,
+    comboLost,
+  };
+}
+
 export function applyClearSelection(
   state: FruitBoxGameState,
   rect: GridSelectionRect,
-  nowMs: number = Date.now()
+  nowMs: number = Date.now(),
+  remainingSec: number = 0
 ): ApplyClearResult {
   const evaluation = evaluateSelectionRect(state.cells, rect);
   if (!evaluation.isExactTen) {
@@ -333,9 +387,12 @@ export function applyClearSelection(
       state,
       clearedCells: [],
       pointsAwarded: 0,
+      allClearBonusPoints: 0,
+      timeBonusSec: 0,
       comboMultiplier: getComboMultiplier(state.mode, state.combo),
       goldenCount: 0,
       isAllClear: false,
+      isBoardAllClear: false,
       boardRefilled: false,
       noMoreMoves: false,
       centroidCol: evaluation.centroidCol,
@@ -357,12 +414,29 @@ export function applyClearSelection(
   const basePoints =
     evaluation.selectedCells.length +
     (state.mode === 'fever' ? evaluation.goldenCount * GOLDEN_BONUS_POINTS : 0);
-  const pointsAwarded =
+  const clearPoints =
     state.mode === 'fever' ? Math.round(basePoints * comboMultiplier) : basePoints;
 
   const nextClearedCount = state.clearedCount + evaluation.selectedCells.length;
   const remainingActive = nextCells.reduce((acc, cell) => acc + (cell.cleared ? 0 : 1), 0);
-  const isAllClear = state.mode === 'classic' && remainingActive === 0;
+  const isBoardAllClear = remainingActive === 0;
+  const isAllClear = state.mode === 'classic' && isBoardAllClear;
+
+  // All-clear jackpots:
+  // - Classic: +50 bonus points + 1 point per remaining whole second (+ Top 5 crown)
+  // - Fever: +50 bonus points + 10s bonus time + fresh board (+ Top 5 crown)
+  const safeRemainingWholeSec = Math.max(0, Math.floor(Number.isFinite(remainingSec) ? remainingSec : 0));
+  const allClearBonusPoints = isBoardAllClear
+    ? state.mode === 'classic'
+      ? ALL_CLEAR_BONUS_POINTS + safeRemainingWholeSec
+      : ALL_CLEAR_BONUS_POINTS
+    : 0;
+  const allClearTimeBonusSec =
+    isBoardAllClear && state.mode === 'fever' ? FEVER_ALL_CLEAR_TIME_BONUS_SEC : 0;
+  const comboTimeBonusSec = computeComboTimeBonusSec(nextCombo);
+  const timeBonusSec = Math.round((comboTimeBonusSec + allClearTimeBonusSec) * 100) / 100;
+  const pointsAwarded = clearPoints + allClearBonusPoints;
+
   const startedAtMs = state.startedAtMs ?? nowMs;
   const clearTimeMs = isAllClear ? Math.max(0, nowMs - startedAtMs) : state.clearTimeMs;
 
@@ -407,6 +481,8 @@ export function applyClearSelection(
     boardRound: nextBoardRound,
     startedAtMs,
     clearTimeMs,
+    bonusTimeSec: Math.round((state.bonusTimeSec + timeBonusSec) * 100) / 100,
+    hasAllClear: state.hasAllClear || isBoardAllClear,
   };
 
   return {
@@ -414,9 +490,12 @@ export function applyClearSelection(
     state: nextState,
     clearedCells: evaluation.selectedCells,
     pointsAwarded,
+    allClearBonusPoints,
+    timeBonusSec,
     comboMultiplier,
     goldenCount: evaluation.goldenCount,
     isAllClear,
+    isBoardAllClear,
     boardRefilled,
     noMoreMoves,
     centroidCol: evaluation.centroidCol,

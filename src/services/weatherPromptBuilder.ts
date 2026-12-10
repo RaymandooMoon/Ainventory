@@ -6,10 +6,17 @@ export type WeatherMode =
   | 'clear'
   | 'cloudy'
   | 'rain'
+  | 'sunshower'
+  | 'thunderstorm'
+  | 'dry_lightning'
+  | 'mud_rain'
+  | 'sleet'
   | 'snow'
   | 'wind'
   | 'heatwave'
-  | 'coldwave';
+  | 'coldwave'
+  | 'typhoon'
+  | 'earthquake';
 
 export type EffectiveWeatherMode = Exclude<WeatherMode, 'realtime'>;
 
@@ -285,24 +292,68 @@ export function resolveEffectiveWeather(
 }
 
 function inferLiveConditionFromRaw(raw: Record<string, unknown>): EffectiveWeatherMode {
-  if (raw.isSnowy || raw.isSnowing) return 'snow';
+  const condText = String(
+    raw.condition || raw.conditionKo || raw.label || raw.mood || raw.scenarioKey || ''
+  ).toLowerCase();
+
+  if (condText.includes('지진') || condText.includes('earthquake') || condText.includes('seismic')) {
+    return 'earthquake';
+  }
+  if (condText.includes('태풍') || condText.includes('typhoon') || condText.includes('hurricane')) {
+    return 'typhoon';
+  }
+  if (
+    condText.includes('마른 번개') ||
+    condText.includes('마른번개') ||
+    condText.includes('건뇌') ||
+    condText.includes('dry_lightning') ||
+    condText.includes('dry lightning')
+  ) {
+    return 'dry_lightning';
+  }
+  if (
+    condText.includes('천둥') ||
+    condText.includes('뇌우') ||
+    condText.includes('thunderstorm') ||
+    condText.includes('thunder')
+  ) {
+    return 'thunderstorm';
+  }
+  if (
+    condText.includes('황사비') ||
+    condText.includes('흙비') ||
+    condText.includes('mud_rain') ||
+    condText.includes('mud rain') ||
+    condText.includes('yellow dust rain')
+  ) {
+    return 'mud_rain';
+  }
+  if (condText.includes('진눈깨비') || condText.includes('sleet')) {
+    return 'sleet';
+  }
+  if (
+    condText.includes('여우비') ||
+    condText.includes('sunshower') ||
+    condText.includes('비 오면서 해')
+  ) {
+    return 'sunshower';
+  }
+
+  if (raw.isSnowy || raw.isSnowing) {
+    if (raw.isRainy || raw.isRaining) return 'sleet';
+    return 'snow';
+  }
   if (raw.isRainy || raw.isRaining) return 'rain';
 
   const code = Number(raw.weatherCode ?? raw.code ?? NaN);
   if (Number.isFinite(code)) {
+    if (code === 68 || code === 69) return 'sleet';
+    if (code >= 95 && code <= 99) return 'thunderstorm';
     if ((code >= 71 && code <= 77) || code === 85 || code === 86) return 'snow';
-    if (
-      (code >= 51 && code <= 67) ||
-      (code >= 80 && code <= 82) ||
-      (code >= 95 && code <= 99)
-    ) {
+    if ((code >= 51 && code <= 67) || (code >= 80 && code <= 82)) {
       return 'rain';
     }
   }
-
-  const condText = String(
-    raw.condition || raw.conditionKo || raw.label || raw.mood || ''
-  ).toLowerCase();
 
   if (condText.includes('한파') || condText.includes('강추위') || condText.includes('coldwave')) {
     return 'coldwave';
@@ -363,6 +414,27 @@ function mapScenarioTokenToWeatherMode(token: string): WeatherMode | null {
   if (!clean) return null;
   if (clean === 'live' || clean === 'realtime' || clean === '예보' || clean === '실시간') {
     return 'realtime';
+  }
+  if (clean === 'sunshower' || clean === '여우비') {
+    return 'sunshower';
+  }
+  if (clean === 'thunderstorm' || clean === 'thunder' || clean === '천둥번개' || clean === '뇌우') {
+    return 'thunderstorm';
+  }
+  if (clean === 'dry_lightning' || clean === 'dry lightning' || clean === '마른 번개' || clean === '마른번개' || clean === '건뇌') {
+    return 'dry_lightning';
+  }
+  if (clean === 'mud_rain' || clean === 'mud rain' || clean === '황사비' || clean === '흙비') {
+    return 'mud_rain';
+  }
+  if (clean === 'sleet' || clean === '진눈깨비') {
+    return 'sleet';
+  }
+  if (clean === 'typhoon' || clean === '태풍') {
+    return 'typhoon';
+  }
+  if (clean === 'earthquake' || clean === '지진') {
+    return 'earthquake';
   }
   if (
     clean === 'rain' ||
@@ -439,10 +511,17 @@ export function normalizeRawWeatherToContext(rawWeather?: unknown): WeatherConte
         clear: 16,
         cloudy: 14,
         rain: 11,
+        sunshower: 20,
+        thunderstorm: 16,
+        dry_lightning: 22,
+        mud_rain: 15,
+        sleet: 1,
         snow: -2,
         wind: 11,
         heatwave: 33,
         coldwave: -8,
+        typhoon: 20,
+        earthquake: 17,
       };
       return { mode: mapped, temperature: defaultTempByMode[mapped] };
     }
@@ -872,7 +951,12 @@ export function buildWeatherPosePromptDirectives(
   let negativeDirective = '';
 
   switch (effectiveMode) {
-    case 'rain': {
+    case 'rain':
+    case 'sunshower':
+    case 'thunderstorm':
+    case 'mud_rain':
+    case 'sleet':
+    case 'typhoon': {
       poseDirective =
         'RAINY DAY POSE (MANDATORY WIDE-OPEN UMBRELLA OVERHEAD): The upright 7.5-head adult model MUST hold a WIDE-OPEN full-canopy umbrella high above their head with one hand, tilting the open umbrella canopy slightly backward (~15 degrees) so the model’s entire face, locked haircut length, and full-body 7.5-head outfit silhouette remain 100% unobstructed, brightly illuminated, and clearly visible. Maintain generous 14% headroom clearance above the top dome/tip of the open umbrella and >=10% bottom margin below both shoes so neither the open umbrella canopy nor the feet are EVER cropped by the frame or quadrant boundary.';
       physicalTraceDirective =
@@ -996,6 +1080,48 @@ export function getWeatherStageBadgeMeta(
       koWeather: '비',
       enCuration: 'Rain · Umbrella Look',
       enWeather: 'Rain',
+    },
+    sunshower: {
+      koCuration: '여우비 · 햇살 우산 코디',
+      koWeather: '여우비',
+      enCuration: 'Sunshower · Bright Rain Look',
+      enWeather: 'Sunshower',
+    },
+    thunderstorm: {
+      koCuration: '천둥번개 · 폭우 방수 코디',
+      koWeather: '천둥번개',
+      enCuration: 'Thunderstorm · Stormproof Look',
+      enWeather: 'Thunderstorm',
+    },
+    dry_lightning: {
+      koCuration: '마른 번개 · 안전 데일리 코디',
+      koWeather: '마른 번개',
+      enCuration: 'Dry Lightning · Safe Daily Look',
+      enWeather: 'Dry Lightning',
+    },
+    mud_rain: {
+      koCuration: '황사비 · 방오 아우터 코디',
+      koWeather: '황사비',
+      enCuration: 'Mud Rain · Protective Shell Look',
+      enWeather: 'Mud Rain',
+    },
+    sleet: {
+      koCuration: '진눈깨비 · 방수 방한 코디',
+      koWeather: '진눈깨비',
+      enCuration: 'Sleet · Waterproof Winter Look',
+      enWeather: 'Sleet',
+    },
+    typhoon: {
+      koCuration: '태풍 재해 · 초방수 안전 코디',
+      koWeather: '태풍',
+      enCuration: 'Typhoon · Severe Storm Gear',
+      enWeather: 'Typhoon',
+    },
+    earthquake: {
+      koCuration: '지진 재해 · 활동성 안전 코디',
+      koWeather: '지진',
+      enCuration: 'Earthquake · Mobility Safety Look',
+      enWeather: 'Earthquake',
     },
     coldwave: {
       koCuration: '한파 · 방한 코디',

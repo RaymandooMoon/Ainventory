@@ -10,6 +10,8 @@ function getDirectiveAdjustmentLabel(directive, lang = 'ko') {
     rain_storm: { ko: '방수·우산 보정 적용', en: 'Rain protection applied' },
     snow_ice: { ko: '방한·방수 부츠 보정 적용', en: 'Snow/Ice protection applied' },
     extreme_heat: { ko: '통기성·경량 보정 적용', en: 'Heat-relief styling applied' },
+    disaster_typhoon: { ko: '태풍 재해 경보 · 방수·안전 보정', en: 'Typhoon alert · Storm safety gear' },
+    disaster_earthquake: { ko: '지진 재난 경보 · 대피 활동성 보정', en: 'Earthquake alert · Safe mobility gear' },
     advisory: { ko: '기상 주의 반영', en: 'Weather advisory active' },
   };
   const entry = map[directive] || map.advisory;

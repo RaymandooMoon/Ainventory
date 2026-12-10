@@ -1,5 +1,6 @@
 import React from 'react';
 import type { EffectiveWeatherMode } from '../services/weatherPromptBuilder.ts';
+import { isRainLikeWeather } from '../utils/weatherSimulationEngine.ts';
 
 export interface StageGroundDeckProps {
   effectiveWeather: EffectiveWeatherMode;
@@ -58,13 +59,16 @@ export function StageGroundDeck({
 
   const hasModelImage = Boolean(modelImageUrl);
   const stageWeather: EffectiveWeatherMode = isOutdoor ? effectiveWeather : 'clear';
+  const isWetWeather = isRainLikeWeather(stageWeather);
+  const isSunshower = stageWeather === 'sunshower';
+  const isMudRain = stageWeather === 'mud_rain';
+  const isSleet = stageWeather === 'sleet';
 
-  const deckVariant: 'wet-pavement' | 'frost-snow' | 'runway-studio' =
-    stageWeather === 'rain'
-      ? 'wet-pavement'
-      : stageWeather === 'coldwave' || stageWeather === 'snow'
-        ? 'frost-snow'
-        : 'runway-studio';
+  const deckVariant: 'wet-pavement' | 'frost-snow' | 'runway-studio' = isWetWeather
+    ? 'wet-pavement'
+    : stageWeather === 'coldwave' || stageWeather === 'snow'
+      ? 'frost-snow'
+      : 'runway-studio';
 
   const safeZoom = Number.isFinite(zoom) ? Math.max(1, Math.min(3, zoom)) : 1;
   const safeBaseScale = Number.isFinite(idealBaseScale)
@@ -115,13 +119,21 @@ export function StageGroundDeck({
         pointerEvents: 'none',
         WebkitMaskImage: featheredFloorMask,
         maskImage: featheredFloorMask,
-        background: hasArchitecturalBackdrop
+        background: isMudRain
           ? isDark
-            ? 'linear-gradient(180deg, rgba(16, 22, 32, 0.08) 0%, rgba(12, 18, 28, 0.28) 54%, rgba(8, 12, 20, 0.44) 100%)'
-            : 'linear-gradient(180deg, rgba(164, 176, 192, 0.08) 0%, rgba(126, 140, 158, 0.18) 52%, rgba(96, 110, 128, 0.28) 100%)'
-          : isDark
-            ? 'linear-gradient(180deg, rgba(24, 30, 40, 0.28) 0%, rgba(18, 23, 31, 0.62) 48%, rgba(11, 14, 20, 0.86) 100%)'
-            : 'linear-gradient(180deg, rgba(176, 184, 194, 0.16) 0%, rgba(142, 152, 164, 0.30) 50%, rgba(112, 122, 136, 0.44) 100%)',
+            ? 'linear-gradient(180deg, rgba(46, 36, 20, 0.14) 0%, rgba(56, 44, 24, 0.32) 54%, rgba(36, 28, 16, 0.48) 100%)'
+            : 'linear-gradient(180deg, rgba(188, 164, 122, 0.14) 0%, rgba(154, 128, 86, 0.24) 52%, rgba(124, 100, 64, 0.34) 100%)'
+          : isSunshower
+            ? isDark
+              ? 'linear-gradient(180deg, rgba(36, 32, 24, 0.06) 0%, rgba(44, 38, 28, 0.20) 54%, rgba(28, 24, 18, 0.32) 100%)'
+              : 'linear-gradient(180deg, rgba(246, 224, 178, 0.10) 0%, rgba(212, 194, 158, 0.16) 52%, rgba(176, 162, 134, 0.24) 100%)'
+            : hasArchitecturalBackdrop
+              ? isDark
+                ? 'linear-gradient(180deg, rgba(16, 22, 32, 0.08) 0%, rgba(12, 18, 28, 0.28) 54%, rgba(8, 12, 20, 0.44) 100%)'
+                : 'linear-gradient(180deg, rgba(164, 176, 192, 0.08) 0%, rgba(126, 140, 158, 0.18) 52%, rgba(96, 110, 128, 0.28) 100%)'
+              : isDark
+                ? 'linear-gradient(180deg, rgba(24, 30, 40, 0.28) 0%, rgba(18, 23, 31, 0.62) 48%, rgba(11, 14, 20, 0.86) 100%)'
+                : 'linear-gradient(180deg, rgba(176, 184, 194, 0.16) 0%, rgba(142, 152, 164, 0.30) 50%, rgba(112, 122, 136, 0.44) 100%)',
       }
     : {
         top: '76%',
@@ -133,9 +145,13 @@ export function StageGroundDeck({
   const wetSheenStyle: React.CSSProperties = isWetPavement
     ? {
         pointerEvents: 'none',
-        background: isDark
-          ? 'radial-gradient(ellipse 76% 64% at 50% 38%, rgba(226, 232, 240, 0.10) 0%, rgba(148, 197, 255, 0.08) 48%, transparent 84%)'
-          : 'radial-gradient(ellipse 76% 64% at 50% 38%, rgba(255, 255, 255, 0.28) 0%, rgba(186, 214, 242, 0.10) 52%, transparent 84%)',
+        background: isSunshower
+          ? 'radial-gradient(ellipse 78% 64% at 50% 38%, rgba(255, 244, 204, 0.34) 0%, rgba(253, 214, 128, 0.16) 52%, transparent 84%)'
+          : isMudRain
+            ? 'radial-gradient(ellipse 76% 64% at 50% 38%, rgba(218, 184, 122, 0.22) 0%, rgba(178, 142, 84, 0.12) 52%, transparent 84%)'
+            : isDark
+              ? 'radial-gradient(ellipse 76% 64% at 50% 38%, rgba(226, 232, 240, 0.10) 0%, rgba(148, 197, 255, 0.08) 48%, transparent 84%)'
+              : 'radial-gradient(ellipse 76% 64% at 50% 38%, rgba(255, 255, 255, 0.28) 0%, rgba(186, 214, 242, 0.10) 52%, transparent 84%)',
       }
     : { pointerEvents: 'none' };
 
@@ -188,13 +204,13 @@ export function StageGroundDeck({
             style={{ pointerEvents: 'none' }}
           />
         )}
-        {deckVariant === 'frost-snow' && (
+        {(deckVariant === 'frost-snow' || isSleet) && (
           <div className="studio-ground-frost-glaze" style={{ pointerEvents: 'none' }} />
         )}
       </div>
 
-      {/* Real-time Wet Pavement Mirror Reflection (`rain` mode outdoors + transparent cutout model) */}
-      {stageWeather === 'rain' && hasModelImage && modelImageUrl && (
+      {/* Real-time Wet Pavement Mirror Reflection (rain-like modes outdoors + transparent cutout model) */}
+      {isWetWeather && hasModelImage && modelImageUrl && (
         <div
           data-wet-mirror-reflection="true"
           className="studio-ground-wet-reflection-viewport"

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowLeft,
+  Crown,
   Flame,
   Lightbulb,
   Music,
@@ -23,12 +24,16 @@ import {
 import { createArcadeAudioEngine, type ArcadeAudioController } from './arcadeAudioEngine.ts';
 import {
   CLASSIC_DURATION_SEC,
+  HINT_PENALTY_POINTS,
+  LEADERBOARD_MIN_SCORE,
   applyClearSelection,
+  applyHintPenalty,
   computeArcadeRank,
   createFruitBoxGame,
   evaluateSelectionRect,
   findHintMove,
   formatTimerDisplay,
+  isLeaderboardEligible,
   type BoardOrientation,
   type FruitBoxGameState,
   type FruitBoxMode,
@@ -36,13 +41,19 @@ import {
   type SelectionEvaluation,
 } from './fruitBoxEngine.ts';
 import {
+  EMPTY_LEADERBOARD,
+  fetchLeaderboard,
   readFruitBoxPreferences,
   readFruitBoxRecords,
+  readLastPlayerName,
+  readLocalLeaderboard,
   saveGameResultToRecords,
+  submitLeaderboardScore,
   writeFruitBoxPreferences,
   type FruitBoxPreferences,
   type FruitBoxRecords,
   type FruitBoxVisualStyle,
+  type LeaderboardSnapshot,
 } from './fruitBoxStorage.ts';
 import { MINIGAME_ASSETS, preloadMinigameAssets } from './assets/minigameAssetManifest.ts';
 import { createAppleArcadeCanvas2D } from './three/AppleArcadeCanvas2D.ts';
@@ -108,6 +119,15 @@ export default function FruitBoxGamePage({
   const [isNewBest, setIsNewBest] = useState(false);
   const [isAllClearResult, setIsAllClearResult] = useState(false);
   const [noMoreMoves, setNoMoreMoves] = useState(false);
+  const [leaderboard, setLeaderboard] = useState<LeaderboardSnapshot>(() => readLocalLeaderboard());
+  const [leaderboardTab, setLeaderboardTab] = useState<FruitBoxMode>(prefs.mode);
+  const [playerName, setPlayerName] = useState<string>(() => readLastPlayerName());
+  const [submittingScore, setSubmittingScore] = useState(false);
+  const [scoreSubmittedInfo, setScoreSubmittedInfo] = useState<{
+    rank: number | null;
+    online: boolean;
+  } | null>(null);
+  const [leaderboardError, setLeaderboardError] = useState<string | null>(null);
 
   const [gameState, setGameState] = useState<FruitBoxGameState>(() => {
     const initial = createFruitBoxGame({
@@ -150,6 +170,7 @@ export default function FruitBoxGamePage({
     lastSum: number;
   } | null>(null);
   const timerStartRef = useRef<number | null>(autoStart ? performance.now() : null);
+  const remainingSecRef = useRef<number>(CLASSIC_DURATION_SEC);
   const lastTimerSecRef = useRef<number>(CLASSIC_DURATION_SEC);
   const lastCountdownSecRef = useRef<number>(CLASSIC_DURATION_SEC);
   const isUrgentRef = useRef<boolean>(false);
@@ -159,6 +180,40 @@ export default function FruitBoxGamePage({
   const prevFocusRef = useRef<HTMLElement | null>(null);
   const playBtnRef = useRef<HTMLButtonElement | null>(null);
   const replayBtnRef = useRef<HTMLButtonElement | null>(null);
+
+  const refreshLeaderboard = useCallback(async () => {
+    const result = await fetchLeaderboard();
+    setLeaderboard(result.snapshot ?? EMPTY_LEADERBOARD);
+  }, []);
+
+  useEffect(() => {
+    void refreshLeaderboard();
+  }, [refreshLeaderboard]);
+
+  const handleSubmitLeaderboard = useCallback(async () => {
+    if (submittingScore || scoreSubmittedInfo) return;
+    setLeaderboardError(null);
+    setSubmittingScore(true);
+    try {
+      const res = await submitLeaderboardScore({
+        mode: gameStateRef.current.mode,
+        playerName,
+        score: gameStateRef.current.score,
+        maxCombo: gameStateRef.current.maxCombo,
+        allClear: gameStateRef.current.hasAllClear || isAllClearResult,
+        clearTimeMs: gameStateRef.current.clearTimeMs,
+      });
+      setLeaderboard(res.snapshot);
+      if (res.ok) {
+        setScoreSubmittedInfo({ rank: res.rank, online: res.online });
+        setLeaderboardTab(gameStateRef.current.mode);
+      } else {
+        setLeaderboardError(res.error || '등록하지 못했습니다.');
+      }
+    } finally {
+      setSubmittingScore(false);
+    }
+  }, [isAllClearResult, playerName, scoreSubmittedInfo, submittingScore]);
 
   const triggerHitFlash = useCallback((kind: 'burst' | 'golden') => {
     const el = hitFlashRef.current;
@@ -422,6 +477,10 @@ export default function FruitBoxGamePage({
       audioRef.current?.startBgm();
       triggerMiniHaptic('selection');
 
+      remainingSecRef.current = CLASSIC_DURATION_SEC;
+      setScoreSubmittedInfo(null);
+      setLeaderboardError(null);
+      setLeaderboardTab(nextMode);
       phaseRef.current = 'playing';
       setPhase('playing');
     },
@@ -541,7 +600,7 @@ export default function FruitBoxGamePage({
     return () => mq.removeEventListener?.('change', onChange);
   }, []);
 
-  // High-precision 120s countdown loop (zero React re-renders: direct GPU scaleX + 1Hz text update)
+  // High-precision 120s + combo/all-clear bonus countdown loop (zero React re-renders)
   useEffect(() => {
     if (phase !== 'playing') return undefined;
     if (timerStartRef.current === null) {
@@ -553,9 +612,11 @@ export default function FruitBoxGamePage({
       if (phaseRef.current !== 'playing') return;
       const start = timerStartRef.current ?? performance.now();
       const elapsedSec = (performance.now() - start) / 1000;
-      const duration = Math.max(1, gameStateRef.current.durationSec);
-      const left = Math.max(0, duration - elapsedSec);
-      const ratio = Math.max(0, Math.min(1, left / duration));
+      const baseDuration = Math.max(1, gameStateRef.current.durationSec);
+      const totalDuration = Math.max(1, baseDuration + gameStateRef.current.bonusTimeSec);
+      const left = Math.max(0, totalDuration - elapsedSec);
+      remainingSecRef.current = left;
+      const ratio = Math.max(0, Math.min(1, left / baseDuration));
 
       if (energyFillRef.current) {
         energyFillRef.current.style.transform = `scaleX(${ratio.toFixed(4)})`;
@@ -591,6 +652,7 @@ export default function FruitBoxGamePage({
         if (energyFillRef.current) {
           energyFillRef.current.style.transform = 'scaleX(0)';
         }
+        void refreshLeaderboard();
         finishGame(gameStateRef.current, false);
         return;
       }
@@ -601,9 +663,9 @@ export default function FruitBoxGamePage({
     return () => {
       window.cancelAnimationFrame(rafId);
     };
-  }, [phase, finishGame]);
+  }, [phase, finishGame, refreshLeaderboard]);
 
-  // Hint action: pulses a valid 10-sum group in neon cyan for 2.4 seconds
+  // Hint action: pulses a valid 10-sum group, deducts -10 points, and resets active combo
   const handleHint = useCallback(() => {
     if (phaseRef.current !== 'playing') return;
     const hint = findHintMove(
@@ -622,9 +684,25 @@ export default function FruitBoxGamePage({
       );
       return;
     }
+
+    const penalty = applyHintPenalty(gameStateRef.current);
+    gameStateRef.current = penalty.state;
+    setGameState(penalty.state);
+    stageCtrlRef.current?.setFeverLevel(0);
     stageCtrlRef.current?.setHintIds(hint.cellIds);
-    audioRef.current?.playSelectTick(hint.cellIds.length, 10);
+    audioRef.current?.playInvalidRelease();
     triggerMiniHaptic('selection');
+
+    const hintCenterCol = (hint.minCol + hint.maxCol + 1) * 0.5;
+    const hintCenterRow = (hint.minRow + hint.maxRow + 1) * 0.5;
+    spawnFloatingCallout(
+      hintCenterCol,
+      hintCenterRow,
+      `-${HINT_PENALTY_POINTS}`,
+      penalty.comboLost > 0 ? '힌트 · 콤보 초기화' : '힌트 패널티',
+      false
+    );
+
     if (hintTimerRef.current !== null) {
       window.clearTimeout(hintTimerRef.current);
     }
@@ -684,7 +762,12 @@ export default function FruitBoxGamePage({
         return;
       }
 
-      const result = applyClearSelection(gameStateRef.current, dragSnapshot.currentRect, Date.now());
+      const result = applyClearSelection(
+        gameStateRef.current,
+        dragSnapshot.currentRect,
+        Date.now(),
+        remainingSecRef.current
+      );
       if (!result.cleared) {
         stage?.setSelection(null, [], 'idle');
         const dragDist =
@@ -723,20 +806,34 @@ export default function FruitBoxGamePage({
       audioRef.current?.playClearPop(
         result.clearedCells.length,
         result.state.combo,
-        result.goldenCount > 0
+        result.goldenCount > 0 || result.isBoardAllClear
       );
-      if (result.goldenCount > 0) {
+      const timeBonusLabel =
+        result.timeBonusSec > 0
+          ? `+${result.timeBonusSec >= 1 ? result.timeBonusSec.toFixed(1).replace(/\.0$/, '') : result.timeBonusSec.toFixed(1)}s`
+          : '';
+
+      if (result.isBoardAllClear) {
+        triggerHitFlash('golden');
+        triggerMegaCallout(
+          'ALL CLEAR JACKPOT!',
+          result.state.mode === 'fever'
+            ? `+${result.allClearBonusPoints} PTS · +10s · CROWN!`
+            : `+${result.allClearBonusPoints} BONUS · CROWN!`,
+          'golden'
+        );
+      } else if (result.goldenCount > 0) {
         triggerHitFlash('golden');
         triggerMegaCallout(
           result.state.combo >= 2 ? `GOLDEN ${result.state.combo}× COMBO!` : 'GOLDEN SLICE!',
-          `+${result.pointsAwarded} PTS · ${result.clearedCells.length} APPLES`,
+          `+${result.pointsAwarded} PTS${timeBonusLabel ? ` · ${timeBonusLabel}` : ''}`,
           'golden'
         );
       } else if (result.state.isFeverActive) {
         triggerHitFlash('golden');
         triggerMegaCallout(
           `${result.state.combo}× FEVER SLICE!`,
-          `+${result.pointsAwarded} PTS · OVERDRIVE`,
+          `+${result.pointsAwarded} PTS${timeBonusLabel ? ` · ${timeBonusLabel}` : ' · OVERDRIVE'}`,
           'fever'
         );
       } else if (result.state.combo >= 2) {
@@ -749,7 +846,7 @@ export default function FruitBoxGamePage({
               : `${result.state.combo}× COMBO!`;
         triggerMegaCallout(
           label,
-          `+${result.pointsAwarded} PTS · ${result.clearedCells.length} APPLES`,
+          `+${result.pointsAwarded} PTS${timeBonusLabel ? ` · ${timeBonusLabel}` : ''}`,
           'combo'
         );
       } else if (result.clearedCells.length >= 3) {
@@ -760,11 +857,15 @@ export default function FruitBoxGamePage({
           'nice'
         );
       }
-      triggerMiniHaptic(result.goldenCount > 0 || result.state.combo >= 4 ? 'success' : 'light');
+      triggerMiniHaptic(
+        result.isBoardAllClear || result.goldenCount > 0 || result.state.combo >= 4 ? 'success' : 'light'
+      );
 
       const subParts: string[] = [];
+      if (result.isBoardAllClear) subParts.push(`ALL CLEAR +${result.allClearBonusPoints}`);
       if (result.goldenCount > 0) subParts.push(`GOLDEN +${result.goldenCount * 4}`);
       if (result.state.combo >= 2) subParts.push(`${result.state.combo} COMBO`);
+      if (timeBonusLabel) subParts.push(timeBonusLabel);
       if (result.state.isFeverActive) subParts.push('FEVER!');
 
       spawnFloatingCallout(
@@ -772,7 +873,7 @@ export default function FruitBoxGamePage({
         result.centroidRow,
         `+${result.pointsAwarded}`,
         subParts.join(' · ') || `${result.clearedCells.length} APPLES`,
-        result.goldenCount > 0
+        result.goldenCount > 0 || result.isBoardAllClear
       );
 
       if (result.boardRefilled) {
@@ -780,17 +881,18 @@ export default function FruitBoxGamePage({
         spawnFloatingCallout(
           result.state.cols * 0.5,
           result.state.rows * 0.45,
-          `STAGE ${result.state.boardRound}`,
-          'FRESH BOARD BONUS!',
+          result.isBoardAllClear ? 'ALL CLEAR +50 · +10s' : `STAGE ${result.state.boardRound}`,
+          result.isBoardAllClear ? 'CROWN UNLOCKED · NEXT BOARD!' : 'FRESH BOARD BONUS!',
           true
         );
       }
 
       if (result.isAllClear) {
+        void refreshLeaderboard();
         finishGame(result.state, true);
       }
     },
-    [finishGame, resetDragHud, spawnFloatingCallout, triggerHitFlash, triggerMegaCallout]
+    [finishGame, refreshLeaderboard, resetDragHud, spawnFloatingCallout, triggerHitFlash, triggerMegaCallout]
   );
 
   // Guard against stuck selection boxes if pointer releases outside browser or window blurs
@@ -1058,15 +1160,6 @@ export default function FruitBoxGamePage({
             <span className="mg-stat-label">TIME</span>
             <span ref={timerTextRef} className="mg-stat-value" data-testid="mg-timer" />
           </div>
-
-          {gameState.combo >= 2 && phase === 'playing' && (
-            <div className="mg-combo-pill">
-              <Flame size={14} aria-hidden="true" />
-              <span>
-                {gameState.combo} COMBO{gameState.isFeverActive ? ' · FEVER!' : ''}
-              </span>
-            </div>
-          )}
         </div>
 
         {/* Right Controls */}
@@ -1087,11 +1180,11 @@ export default function FruitBoxGamePage({
             className="mg-icon-btn"
             onClick={handleHint}
             disabled={phase !== 'playing'}
-            title="힌트 보기 (H)"
-            aria-label="힌트 보기"
+            title={`힌트 보기 (-${HINT_PENALTY_POINTS}점 · 콤보 초기화 · H)`}
+            aria-label={`힌트 보기 (-${HINT_PENALTY_POINTS}점, 콤보 초기화)`}
           >
             <Lightbulb size={16} aria-hidden="true" />
-            <span className="mg-icon-btn-text">힌트</span>
+            <span className="mg-icon-btn-text">힌트 -10</span>
           </button>
 
           <button
@@ -1168,6 +1261,16 @@ export default function FruitBoxGamePage({
 
         {/* Floating live drag sum badge near cursor (imperatively positioned via GPU translate3d) */}
         <div ref={dragTagRef} aria-hidden="true" />
+
+        {/* Floating Combo HUD Pill (decoupled from topbar so combo activation never wraps/shifts board!) */}
+        {gameState.combo >= 2 && phase === 'playing' && (
+          <div className="mg-combo-pill mg-combo-pill--floating" data-testid="mg-combo-pill">
+            <Flame size={13} aria-hidden="true" />
+            <span>
+              {gameState.combo} COMBO{gameState.isFeverActive ? ' · FEVER!' : ''}
+            </span>
+          </div>
+        )}
 
         {/* Dynamic screen-edge Fever flame / plasma aura */}
         <div
@@ -1332,6 +1435,62 @@ export default function FruitBoxGamePage({
               </div>
             </div>
 
+            {/* Hall of Fame Top 5 (Classic & Fever separately) */}
+            <section className="mg-hof-card" aria-label="명예의 전당 TOP 5" data-testid="mg-hof-title">
+              <div className="mg-hof-head">
+                <span className="mg-hof-title">
+                  <Crown size={14} aria-hidden="true" />
+                  <span>명예의 전당 TOP 5</span>
+                </span>
+                <div className="mg-hof-tabs" role="tablist" aria-label="명예의 전당 모드 선택">
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={leaderboardTab === 'classic'}
+                    className={`mg-hof-tab ${leaderboardTab === 'classic' ? 'is-active' : ''}`}
+                    onClick={() => setLeaderboardTab('classic')}
+                  >
+                    클래식
+                  </button>
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={leaderboardTab === 'fever'}
+                    className={`mg-hof-tab ${leaderboardTab === 'fever' ? 'is-active' : ''}`}
+                    onClick={() => setLeaderboardTab('fever')}
+                  >
+                    피버
+                  </button>
+                </div>
+              </div>
+              {(leaderboardTab === 'fever' ? leaderboard.fever : leaderboard.classic).length === 0 ? (
+                <p className="mg-hof-empty">
+                  {LEADERBOARD_MIN_SCORE}점 이상 달성 시 첫 기록을 남길 수 있어요
+                </p>
+              ) : (
+                <ol className="mg-hof-list">
+                  {(leaderboardTab === 'fever' ? leaderboard.fever : leaderboard.classic).map(
+                    (entry, idx) => (
+                      <li key={entry.id} className="mg-hof-row">
+                        <span className="mg-hof-rank">#{idx + 1}</span>
+                        <span className="mg-hof-name">
+                          {entry.allClear && (
+                            <Crown
+                              size={13}
+                              className="mg-hof-crown"
+                              aria-label="올클리어 왕관"
+                            />
+                          )}
+                          <span>{entry.playerName}</span>
+                        </span>
+                        <span className="mg-hof-score">{entry.score}</span>
+                      </li>
+                    )
+                  )}
+                </ol>
+              )}
+            </section>
+
             <button
               ref={playBtnRef}
               type="button"
@@ -1352,17 +1511,30 @@ export default function FruitBoxGamePage({
           <div className="mg-modal-card mg-modal-card--compact">
             <div className="mg-result-header">
               <div>
-                {isNewBest && (
-                  <span className="mg-new-best-chip">
-                    <Sparkles size={12} aria-hidden="true" />
-                    <span>NEW BEST</span>
-                  </span>
-                )}
-                <h2 id="mg-result-h2" className="mg-hero-title" style={{ marginTop: isNewBest ? 6 : 0 }}>
-                  {isAllClearResult ? 'ALL CLEAR!' : `${gameState.score}점`}
+                <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                  {isNewBest && (
+                    <span className="mg-new-best-chip">
+                      <Sparkles size={12} aria-hidden="true" />
+                      <span>NEW BEST</span>
+                    </span>
+                  )}
+                  {(isAllClearResult || gameState.hasAllClear) && (
+                    <span className="mg-crown-chip" data-testid="mg-allclear-crown">
+                      <Crown size={12} aria-hidden="true" />
+                      <span>ALL CLEAR CROWN</span>
+                    </span>
+                  )}
+                </div>
+                <h2
+                  id="mg-result-h2"
+                  className="mg-hero-title"
+                  style={{ marginTop: isNewBest || isAllClearResult || gameState.hasAllClear ? 6 : 0 }}
+                >
+                  {isAllClearResult ? `ALL CLEAR · ${gameState.score}점` : `${gameState.score}점`}
                 </h2>
                 <p className="mg-hero-desc">
                   {gameState.mode === 'classic' ? '클래식' : '피버 3D'}
+                  {gameState.bonusTimeSec > 0 ? ` · 보너스 +${gameState.bonusTimeSec.toFixed(1)}s` : ''}
                 </p>
               </div>
               <div className="mg-rank-badge" aria-label={`등급 ${rank}`}>
@@ -1392,6 +1564,87 @@ export default function FruitBoxGamePage({
                 </span>
               </div>
             </div>
+
+            {/* Hall of Fame Inscription (>100 pts) + Top 5 */}
+            <section className="mg-hof-card" aria-label="명예의 전당 등록 및 순위" data-testid="mg-hof-result">
+              {isLeaderboardEligible(gameState.score) ? (
+                scoreSubmittedInfo ? (
+                  <p className="mg-hof-confirm" data-testid="mg-hof-confirmed">
+                    <Crown size={14} aria-hidden="true" />
+                    <span>
+                      {scoreSubmittedInfo.rank
+                        ? `명예의 전당 #${scoreSubmittedInfo.rank} 등재 완료!`
+                        : '기록 저장 완료!'}
+                      {!scoreSubmittedInfo.online ? ' (오프라인 기기 저장)' : ''}
+                    </span>
+                  </p>
+                ) : (
+                  <form
+                    className="mg-hof-form"
+                    onSubmit={(e) => {
+                      e.preventDefault();
+                      void handleSubmitLeaderboard();
+                    }}
+                  >
+                    <input
+                      type="text"
+                      className="mg-hof-input"
+                      data-testid="mg-hof-name-input"
+                      value={playerName}
+                      onChange={(e) => setPlayerName(e.target.value)}
+                      maxLength={16}
+                      placeholder="닉네임 입력 (최대 16자)"
+                      aria-label="명예의 전당 닉네임"
+                    />
+                    <button
+                      type="submit"
+                      className="mg-hof-submit"
+                      data-testid="mg-hof-submit-btn"
+                      disabled={submittingScore || playerName.trim().length === 0}
+                    >
+                      {submittingScore ? '등록 중…' : 'TOP 5 등록'}
+                    </button>
+                  </form>
+                )
+              ) : (
+                <p className="mg-hof-empty">
+                  {LEADERBOARD_MIN_SCORE}점 이상 달성 시 명예의 전당 TOP 5에 이름을 올릴 수 있어요
+                </p>
+              )}
+
+              {leaderboardError && <p className="mg-hof-error">{leaderboardError}</p>}
+
+              <div className="mg-hof-head" style={{ marginTop: 8 }}>
+                <span className="mg-hof-title">
+                  <Crown size={14} aria-hidden="true" />
+                  <span>{gameState.mode === 'fever' ? '피버 TOP 5' : '클래식 TOP 5'}</span>
+                </span>
+              </div>
+              {(gameState.mode === 'fever' ? leaderboard.fever : leaderboard.classic).length === 0 ? (
+                <p className="mg-hof-empty">아직 등록된 기록이 없습니다</p>
+              ) : (
+                <ol className="mg-hof-list">
+                  {(gameState.mode === 'fever' ? leaderboard.fever : leaderboard.classic).map(
+                    (entry, idx) => (
+                      <li key={entry.id} className="mg-hof-row">
+                        <span className="mg-hof-rank">#{idx + 1}</span>
+                        <span className="mg-hof-name">
+                          {entry.allClear && (
+                            <Crown
+                              size={13}
+                              className="mg-hof-crown"
+                              aria-label="올클리어 왕관"
+                            />
+                          )}
+                          <span>{entry.playerName}</span>
+                        </span>
+                        <span className="mg-hof-score">{entry.score}</span>
+                      </li>
+                    )
+                  )}
+                </ol>
+              )}
+            </section>
 
             <button
               ref={replayBtnRef}

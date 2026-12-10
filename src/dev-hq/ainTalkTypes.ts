@@ -371,7 +371,10 @@ export function buildAinTalkMessagesByRoom(params: {
     }
   }
 
+  const seenServerIds = new Set<number>();
   for (const srv of serverMessages) {
+    if (seenServerIds.has(srv.id)) continue;
+    seenServerIds.add(srv.id);
     if (!map[srv.roomId]) continue;
     const isPrivateSrv =
       srv.isPrivate ||

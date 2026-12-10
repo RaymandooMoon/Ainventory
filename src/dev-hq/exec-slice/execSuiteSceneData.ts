@@ -166,6 +166,24 @@ export const EXEC_HUDDLE_SPOTS: readonly UVPoint[] = [
   { u: 0.528, v: 0.768 },
 ];
 
+export type FreeRoamZoneId =
+  | 'window'
+  | 'espresso'
+  | 'plant_corner'
+  | 'logo_wall'
+  | 'center_lounge'
+  | 'foyer'
+  | 'random';
+
+export const EXEC_FREE_ROAM_ZONES: Record<Exclude<FreeRoamZoneId, 'random'>, UVPoint> = {
+  window: EXEC_WINDOW_CURTAIN_SPOT_UV,
+  espresso: EXEC_ESPRESSO_SPOT_UV,
+  plant_corner: { u: 0.466, v: 0.436 },
+  logo_wall: { u: 0.626, v: 0.524 },
+  center_lounge: { u: 0.514, v: 0.588 },
+  foyer: { u: 0.432, v: 0.706 },
+};
+
 export interface ExecActorBlueprint {
   readonly id: ExecId;
   readonly deskId: DeskId;
@@ -204,10 +222,10 @@ export const EXEC_TRIUMVIRATE_BLUEPRINTS: readonly ExecActorBlueprint[] = [
     laptopModelKo: '샴페인 실버 13" 울트라북',
     hasDualMonitor: false,
     portraitSrc: '/assets/dev-hq/portraits/clay/anchor.webp?v=7',
-    seatUV: { u: 0.556, v: 0.485 },
+    seatUV: { u: 0.558, v: 0.487 },
     standUV: { u: 0.612, v: 0.528 },
     visitUV: { u: 0.556, v: 0.576 },
-    heightRatio: 0.132,
+    heightRatio: 0.136,
     defaultStatusKo: '전사 전략 및 의장님 앱 연동 현황 검토 중',
   },
   {
@@ -223,10 +241,10 @@ export const EXEC_TRIUMVIRATE_BLUEPRINTS: readonly ExecActorBlueprint[] = [
     laptopModelKo: '스타라이트 화이트 14" 슬림북',
     hasDualMonitor: false,
     portraitSrc: '/assets/dev-hq/portraits/clay/mirror.webp?v=7',
-    seatUV: { u: 0.406, v: 0.604 },
+    seatUV: { u: 0.402, v: 0.592 },
     standUV: { u: 0.434, v: 0.658 },
     visitUV: { u: 0.478, v: 0.612 },
-    heightRatio: 0.135,
+    heightRatio: 0.130,
     defaultStatusKo: '실시간 품질 게이트 및 독립 감사 모니터링 중',
   },
   {
@@ -242,7 +260,7 @@ export const EXEC_TRIUMVIRATE_BLUEPRINTS: readonly ExecActorBlueprint[] = [
     laptopModelKo: '스페이스 블랙 16" 프로 + 27" 듀얼모니터',
     hasDualMonitor: true,
     portraitSrc: '/assets/dev-hq/portraits/clay/forge.webp?v=7',
-    seatUV: { u: 0.594, v: 0.723 },
+    seatUV: { u: 0.594, v: 0.713 },
     standUV: { u: 0.638, v: 0.692 },
     visitUV: { u: 0.532, v: 0.618 },
     heightRatio: 0.138,
@@ -488,3 +506,95 @@ export function findWalkmaskPath(grid: WalkmaskNavGrid, from: UVPoint, to: UVPoi
   }
   return smoothed;
 }
+
+export function isGridCellWalkable(grid: WalkmaskNavGrid, u: number, v: number): boolean {
+  if (u <= 0 || u >= 1 || v <= 0 || v >= 1) return false;
+  const c = Math.max(0, Math.min(grid.cols - 1, Math.floor(u * grid.cols)));
+  const r = Math.max(0, Math.min(grid.rows - 1, Math.floor(v * grid.rows)));
+  return grid.cells[r * grid.cols + c] === 1;
+}
+
+export interface SampleWalkableOptions {
+  readonly nearUV?: UVPoint;
+  readonly maxRadius?: number;
+  readonly minDistFrom?: UVPoint;
+  readonly minDist?: number;
+  readonly avoidExterior?: boolean;
+}
+
+/**
+ * Samples a genuine free-roam coordinate anywhere across the walkable floor grid
+ * so agents are never locked to a small list of canned waypoints.
+ */
+export function sampleRandomWalkablePoint(
+  grid: WalkmaskNavGrid,
+  rng: () => number = Math.random,
+  options: SampleWalkableOptions = {}
+): UVPoint {
+  const avoidExterior = options.avoidExterior ?? true;
+  const candidates: UVPoint[] = [];
+
+  for (let r = 1; r < grid.rows - 1; r += 1) {
+    const v = (r + 0.5) / grid.rows;
+    if (avoidExterior && (v < 0.39 || v > 0.805)) continue;
+    for (let c = 1; c < grid.cols - 1; c += 1) {
+      if (grid.cells[r * grid.cols + c] !== 1) continue;
+      // Avoid 1-cell border huggers so characters don't brush desks/walls
+      if (
+        grid.cells[r * grid.cols + (c - 1)] === 0 ||
+        grid.cells[r * grid.cols + (c + 1)] === 0 ||
+        grid.cells[(r - 1) * grid.cols + c] === 0 ||
+        grid.cells[(r + 1) * grid.cols + c] === 0
+      ) {
+        continue;
+      }
+      const u = (c + 0.5) / grid.cols;
+      if (avoidExterior && u < 0.345 && v > 0.72) continue;
+      if (options.nearUV && typeof options.maxRadius === 'number') {
+        if (Math.hypot(u - options.nearUV.u, v - options.nearUV.v) > options.maxRadius) continue;
+      }
+      if (options.minDistFrom && typeof options.minDist === 'number') {
+        if (Math.hypot(u - options.minDistFrom.u, v - options.minDistFrom.v) < options.minDist) continue;
+      }
+      candidates.push({ u, v });
+    }
+  }
+
+  if (candidates.length > 0) {
+    return candidates[Math.floor(rng() * candidates.length)];
+  }
+
+  // Fallback: relax radius/minDist constraints but stay strictly walkable
+  if (options.nearUV) {
+    const [nc, nr] = nearestWalkableCell(grid, options.nearUV.u, options.nearUV.v);
+    return { u: (nc + 0.5) / grid.cols, v: (nr + 0.5) / grid.rows };
+  }
+  return EXEC_HUDDLE_SPOTS[Math.floor(rng() * EXEC_HUDDLE_SPOTS.length)] ?? { u: 0.514, v: 0.588 };
+}
+
+/**
+ * Finds a natural conversational standing point near any moving or stationary peer.
+ */
+export function findNearestWalkableNear(
+  grid: WalkmaskNavGrid,
+  targetUV: UVPoint,
+  preferredRadius = 0.052,
+  rng: () => number = Math.random
+): UVPoint {
+  const radii = [preferredRadius, preferredRadius * 1.35, preferredRadius * 0.75, preferredRadius * 1.75];
+  const baseAngle = rng() * Math.PI * 2;
+  for (const rad of radii) {
+    for (let i = 0; i < 12; i += 1) {
+      const ang = baseAngle + (i / 12) * Math.PI * 2;
+      const u = targetUV.u + Math.cos(ang) * rad;
+      const v = targetUV.v + Math.sin(ang) * rad * 0.85;
+      if (u < 0.345 && v > 0.72) continue;
+      if (isGridCellWalkable(grid, u, v)) {
+        return { u, v };
+      }
+    }
+  }
+  const [nc, nr] = nearestWalkableCell(grid, targetUV.u, targetUV.v);
+  return { u: (nc + 0.5) / grid.cols, v: (nr + 0.5) / grid.rows };
+}
+

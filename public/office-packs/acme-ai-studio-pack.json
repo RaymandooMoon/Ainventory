@@ -635,8 +635,8 @@
       "hasDualMonitor": false,
       "portraitSrc": "/assets/dev-hq/portraits/clay/anchor.webp?v=7",
       "seatUV": {
-        "u": 0.556,
-        "v": 0.485
+        "u": 0.558,
+        "v": 0.487
       },
       "standUV": {
         "u": 0.612,
@@ -646,7 +646,7 @@
         "u": 0.556,
         "v": 0.576
       },
-      "heightRatio": 0.132,
+      "heightRatio": 0.136,
       "defaultStatusKo": "Stripe 매출 · Cloud 비용 실시간 분석 중"
     },
     {
@@ -665,8 +665,8 @@
       "hasDualMonitor": false,
       "portraitSrc": "/assets/dev-hq/portraits/clay/mirror.webp?v=7",
       "seatUV": {
-        "u": 0.406,
-        "v": 0.604
+        "u": 0.402,
+        "v": 0.592
       },
       "standUV": {
         "u": 0.434,
@@ -676,7 +676,7 @@
         "u": 0.478,
         "v": 0.612
       },
-      "heightRatio": 0.135,
+      "heightRatio": 0.13,
       "defaultStatusKo": "SOC2 · PR 보안 정책 자동 감사 중"
     },
     {
@@ -696,7 +696,7 @@
       "portraitSrc": "/assets/dev-hq/portraits/clay/forge.webp?v=7",
       "seatUV": {
         "u": 0.594,
-        "v": 0.723
+        "v": 0.713
       },
       "standUV": {
         "u": 0.638,
@@ -736,7 +736,7 @@
         "u": 0.545,
         "v": 0.415
       },
-      "heightRatio": 0.132,
+      "heightRatio": 0.136,
       "defaultStatusKo": "대회의실 워룸 · 클라우드 비용 알림 상시 모니터링 중"
     }
   ]

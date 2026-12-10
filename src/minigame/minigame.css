@@ -1167,10 +1167,299 @@
   color: #ffffff;
 }
 
+/* Floating Combo HUD Pill inside Stage (prevents topbar reflow/wrap on combo activation) */
+.mg-combo-pill--floating {
+  position: absolute;
+  top: 10px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 16;
+  pointer-events: none;
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.42);
+}
+
+/* Hall of Fame Top 5 & All-Clear Crown Styles (Neon 3D + Paper 2D) */
+.mg-hof-card {
+  width: 100%;
+  box-sizing: border-box;
+  margin-top: 2px;
+  padding: 10px 12px;
+  border-radius: 14px;
+  background: rgba(255, 255, 255, 0.045);
+  border: 1px solid rgba(114, 232, 255, 0.22);
+  text-align: left;
+}
+
+.mg-hof-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 6px;
+}
+
+.mg-hof-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 0.74rem;
+  font-weight: 800;
+  letter-spacing: 0.05em;
+  color: #ffd700;
+}
+
+.mg-hof-tabs {
+  display: inline-flex;
+  gap: 4px;
+}
+
+.mg-hof-tab {
+  padding: 3px 8px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  background: transparent;
+  color: var(--mg-ink-muted);
+  font-size: 0.68rem;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.mg-hof-tab.is-active {
+  background: rgba(0, 245, 255, 0.2);
+  border-color: var(--mg-cyan);
+  color: #ffffff;
+}
+
+.mg-hof-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.mg-hof-row {
+  display: grid;
+  grid-template-columns: 28px 1fr auto;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 8px;
+  border-radius: 9px;
+  background: rgba(255, 255, 255, 0.04);
+  font-size: 0.78rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.mg-hof-rank {
+  font-weight: 800;
+  color: #7ef9ff;
+}
+
+.mg-hof-name {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 650;
+  color: #ffffff;
+}
+
+.mg-hof-crown {
+  color: #ffd700;
+  flex-shrink: 0;
+}
+
+.mg-hof-score {
+  font-weight: 850;
+  color: #ffe87a;
+}
+
+.mg-hof-empty {
+  margin: 2px 0 0;
+  font-size: 0.72rem;
+  color: var(--mg-ink-muted);
+  text-align: center;
+}
+
+.mg-hof-form {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+}
+
+.mg-hof-input {
+  flex: 1;
+  min-width: 0;
+  height: 34px;
+  padding: 0 10px;
+  border-radius: 10px;
+  border: 1px solid rgba(114, 232, 255, 0.36);
+  background: rgba(8, 5, 22, 0.75);
+  color: #ffffff;
+  font-size: 0.8rem;
+  font-weight: 600;
+}
+
+.mg-hof-submit {
+  height: 34px;
+  padding: 0 12px;
+  border-radius: 10px;
+  border: none;
+  background: linear-gradient(135deg, #ffd700 0%, #ff9900 100%);
+  color: #161005;
+  font-size: 0.76rem;
+  font-weight: 850;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.mg-hof-submit:disabled {
+  opacity: 0.48;
+  cursor: not-allowed;
+}
+
+.mg-hof-confirm {
+  margin: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  font-size: 0.76rem;
+  font-weight: 750;
+  color: #7ef9ff;
+}
+
+.mg-hof-error {
+  margin: 4px 0 0;
+  font-size: 0.72rem;
+  color: #ff7ab6;
+}
+
+.mg-crown-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: rgba(255, 215, 0, 0.18);
+  border: 1px solid rgba(255, 215, 0, 0.72);
+  color: #ffe87a;
+  font-size: 0.66rem;
+  font-weight: 850;
+  letter-spacing: 0.06em;
+}
+
+.mg-shell.is-paper-2d .mg-hof-card {
+  background: rgba(255, 252, 245, 0.92);
+  border-color: var(--mg-paper-line);
+}
+
+.mg-shell.is-paper-2d .mg-hof-title,
+.mg-shell.is-paper-2d .mg-hof-crown {
+  color: #b86a00;
+}
+
+.mg-shell.is-paper-2d .mg-hof-tab {
+  border-color: var(--mg-paper-line);
+  color: var(--mg-paper-muted);
+}
+
+.mg-shell.is-paper-2d .mg-hof-tab.is-active {
+  background: var(--mg-paper-ink);
+  border-color: var(--mg-paper-ink);
+  color: #ffffff;
+}
+
+.mg-shell.is-paper-2d .mg-hof-row {
+  background: rgba(31, 23, 16, 0.045);
+}
+
+.mg-shell.is-paper-2d .mg-hof-rank {
+  color: #b86a00;
+}
+
+.mg-shell.is-paper-2d .mg-hof-name {
+  color: var(--mg-paper-ink);
+}
+
+.mg-shell.is-paper-2d .mg-hof-score {
+  color: #158f4c;
+}
+
+.mg-shell.is-paper-2d .mg-hof-input {
+  background: #ffffff;
+  border-color: var(--mg-paper-line);
+  color: var(--mg-paper-ink);
+}
+
+.mg-shell.is-paper-2d .mg-hof-confirm {
+  color: #158f4c;
+}
+
+.mg-shell.is-paper-2d .mg-crown-chip {
+  background: rgba(232, 163, 23, 0.16);
+  border-color: #c98a12;
+  color: #8f5600;
+}
+
+.mg-modal-card {
+  max-height: 92dvh;
+  overflow-y: auto;
+}
+
+/* Mobile Header Wrap Fix: deterministic 2-row grid with zero wrapping or board height jump */
 @media (max-width: 720px) {
   .mg-topbar {
-    padding: calc(8px + env(safe-area-inset-top, 0px)) 10px 6px;
+    display: grid;
+    grid-template-columns: auto 1fr;
+    align-items: center;
+    row-gap: 5px;
+    column-gap: 6px;
+    padding: calc(6px + env(safe-area-inset-top, 0px)) 8px 6px;
+    flex-wrap: nowrap;
+  }
+  .mg-brand-cluster {
+    grid-column: 1;
+    grid-row: 1;
+    gap: 4px;
+  }
+  .mg-home-link {
+    min-height: 32px;
+    padding: 0 9px;
+    font-size: 0.74rem;
+    white-space: nowrap;
+  }
+  .mg-actions {
+    grid-column: 2;
+    grid-row: 1;
+    justify-content: flex-end;
+    gap: 4px;
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+  .mg-actions::-webkit-scrollbar {
+    display: none;
+  }
+  .mg-icon-btn {
+    min-width: 32px;
+    min-height: 32px;
+    padding: 0 7px;
+    flex-shrink: 0;
+  }
+  .mg-hud-metrics {
+    grid-column: 1 / -1;
+    grid-row: 2;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+    align-items: center;
     gap: 6px;
+    flex-wrap: nowrap;
+    width: 100%;
   }
   .mg-icon-btn-text {
     display: none;
@@ -1179,18 +1468,28 @@
     display: none;
   }
   .mg-stat-chip {
-    padding: 5px 10px;
+    padding: 4px 8px;
+    gap: 5px;
+    justify-content: center;
+    min-width: 0;
+  }
+  .mg-stat-chip.is-timer {
+    min-width: 0;
+  }
+  .mg-stat-label {
+    font-size: 0.6rem;
   }
   .mg-stat-value {
-    font-size: 1.05rem;
+    font-size: 0.98rem;
   }
   .mg-sum-pill {
-    min-width: 78px;
-    font-size: 0.8rem;
-    padding: 5px 10px;
+    min-width: 68px;
+    font-size: 0.74rem;
+    padding: 4px 8px;
+    white-space: nowrap;
   }
   .mg-modal-card {
-    padding: 20px 18px;
+    padding: 16px 14px;
   }
   .mg-mode-grid {
     grid-template-columns: 1fr;

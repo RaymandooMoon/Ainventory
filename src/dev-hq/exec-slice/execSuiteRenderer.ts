@@ -15,6 +15,8 @@
 
 import type { OfficePackManifest } from '../../office-platform/officePackSchema.ts';
 import {
+  BOARDROOM_CEO_LAPTOP_LID_POLY,
+  BOARDROOM_CHAIR_BACKREST_UVS,
   BOARDROOM_CURTAIN_PATCH_UV,
   BOARDROOM_DOOR_OCCLUSION_DEPTH_V,
   BOARDROOM_DOOR_PATCH_UV,
@@ -33,8 +35,25 @@ import {
   type RoomId,
 } from './boardroomSceneData.ts';
 import {
+  createInitialChairEntities,
+  loadChairSpriteBank,
+  renderBoardroomFrontSeatBackrest,
+  renderChairBackrestLayer,
+  renderChairBaseLayer,
+  updateChairEntities,
+} from './chairEntities.ts';
+import {
+  computeSceneLighting,
+  drawRelitExecutiveSprite,
+  renderDynamicCharacterShadow,
+  renderTabletopLaptopShadow,
+  type SceneLightingState,
+} from './dynamicLightingShadows.ts';
+import {
+  applyBrainDecisionToAgent,
   createAgentFromBlueprint,
   createInitialExecutiveAgents,
+  describeAgentActionLocationKo,
   dispatchExecutiveAction,
   recallAllToExecSuite,
   setExecutiveDeskProp,
@@ -42,6 +61,7 @@ import {
   triggerBoardroomCouncilAll,
   triggerHuddleAll,
   type AutonomousDecisionLog,
+  type ExternalBrainDecision,
   type MultiRoomNavGrids,
   type SimExecutiveAgent,
   type SliceWeatherKind,
@@ -87,6 +107,18 @@ import {
   type OledWarRoomTelemetry,
 } from './officeCanvasOverlays.ts';
 import { createOfficeSoundscape, type OfficeSoundCue } from './officeSoundscape.ts';
+import {
+  applyPanDelta,
+  applyPinchGesture,
+  applyZoomAtScreenPoint,
+  clampStageCamera,
+  clampStageZoom,
+  computeIdealOverviewZoom,
+  computeResponsiveStageRect,
+  DEFAULT_STAGE_FOCUS_U,
+  DEFAULT_STAGE_FOCUS_V,
+  type StageRect,
+} from './stageCameraMath.ts';
 
 export type SliceCameraPreset =
   | 'ALL'
@@ -133,6 +165,16 @@ export interface ExecLiveActorState {
   readonly carryingCoffee: boolean;
   readonly hasCoffeeOnDesk: boolean;
   readonly workIntensity: number;
+  readonly caffeineNeed: number;
+  readonly fatigue: number;
+  readonly u: number;
+  readonly v: number;
+  readonly lastBrainThought: string | null;
+  readonly lastBrainModel: string | null;
+  readonly projectArea: string | null;
+  readonly targetRef: string | null;
+  readonly actionMeaningKo: string | null;
+  readonly actionLocationLabelKo: string;
 }
 
 export interface ExecSuiteSnapshot {
@@ -148,12 +190,17 @@ export interface ExecSuiteSnapshot {
   readonly doorOpen: boolean;
   readonly curtainsClosed: boolean;
   readonly lightsActive: boolean;
+  readonly zoom: number;
   readonly logs: readonly AutonomousDecisionLog[];
 }
 
 export interface PlatformBridgeVisualEvent {
   readonly agentId: string;
   readonly action: string;
+  readonly moveAction?: string;
+  readonly projectArea?: string | null;
+  readonly targetRef?: string | null;
+  readonly meaningKo?: string | null;
   readonly sourceApp?: string;
   readonly title: string;
   readonly externalUrl?: string | null;
@@ -180,7 +227,13 @@ export interface ExecSuiteController {
   playSoundCue: (cue: OfficeSoundCue) => void;
   triggerRelayBriefing: (headline: string, sourceApp?: string) => void;
   focusPreset: (preset: SliceCameraPreset) => void;
+  zoomBy: (factor: number) => void;
+  resetCamera: () => void;
   triggerAppEvent: (kind: SliceAppEventKind) => void;
+  applyAgentBrainDecision: (agentId: ExecId, decision: ExternalBrainDecision, meta?: { modelId?: string }) => void;
+  setThinkingAgent: (agentId: ExecId | null) => void;
+  setInspectorOpen: (open: boolean) => void;
+  walkAgentToPoint: (agentId: ExecId, u: number, v: number, speech?: string) => void;
   handlePlatformBridgeEvent: (ev: PlatformBridgeVisualEvent) => void;
   hydrateExternalEvents: (events: readonly PlatformBridgeVisualEvent[]) => void;
   syncExternalTelemetry: (events: readonly { actorId: string; textKo: string }[]) => void;
@@ -196,14 +249,6 @@ interface WeatherParticle {
   drift: number;
 }
 
-interface StageRect {
-  ox: number;
-  oy: number;
-  drawW: number;
-  drawH: number;
-  scale: number;
-}
-
 interface PortalHitBox {
   x: number;
   y: number;
@@ -212,10 +257,35 @@ interface PortalHitBox {
   targetRoomId: RoomId;
 }
 
+const EXEC_SLICE_ASSET_VER = 'chair6';
+
+/**
+ * Seated sprites compress leg length into ~82-94% of standing height; scaling them by
+ * per-character posture ratios preserves 1:1 head & shoulder proportions between standing and seated.
+ */
+const SEATED_HEIGHT_SCALE: Record<'anchor' | 'mirror' | 'forge', number> = {
+  anchor: 0.94,
+  mirror: 0.86,
+  forge: 0.83,
+};
+
+/** Upright back face of CEO Anchor's silver laptop screen lid only (never clips the keyboard deck). */
+const CEO_LAPTOP_LID_POLY: readonly UVPoint[] = [
+  { u: 0.528, v: 0.399 },
+  { u: 0.5475, v: 0.417 },
+  { u: 0.5465, v: 0.444 },
+  { u: 0.529, v: 0.431 },
+];
+
+function withExecAssetVer(src: string): string {
+  if (!src.includes('/assets/dev-hq/exec-slice/') || src.includes('?v=')) return src;
+  return `${src}?v=${EXEC_SLICE_ASSET_VER}`;
+}
+
 function loadImg(src: string): HTMLImageElement {
   const img = new Image();
   img.crossOrigin = 'anonymous';
-  img.src = src;
+  img.src = withExecAssetVer(src);
   return img;
 }
 
@@ -263,6 +333,12 @@ export function mountExecSuiteSlice(
     officePack?: OfficePackManifest;
     onSelectActor?: (actor: ExecLiveActorState | null) => void;
     onClickDeskProp?: (actorId: ExecId, prop: DeskPropId) => void;
+    onPeerSpoke?: (event: {
+      speakerId: ExecId;
+      speakerNickname: string;
+      listenerId: ExecId;
+      message: string;
+    }) => void;
     onSnapshot?: (snap: ExecSuiteSnapshot) => void;
   } = {}
 ): ExecSuiteController {
@@ -275,6 +351,8 @@ export function mountExecSuiteSlice(
   let activePack: OfficePackManifest | null = options.officePack ?? null;
   let activeRoomId: RoomId = options.initialRoomId ?? 'exec-suite';
   let followActorId: ExecId | null = null;
+  let inspectorOpen = false;
+  let inspectorShiftU = 0;
   let roomFadeAlpha = 0; // Smooth 350ms room switch cross-fade veil
   let solarHour = options.initialHour ?? 20.5;
   let weather: SliceWeatherKind = options.initialWeather ?? 'clear';
@@ -285,6 +363,7 @@ export function mountExecSuiteSlice(
   let boardroomOledAlpha = 0;
   let showWalkmask = false;
   let selectedId: ExecId | null = null;
+  let thinkingAgentId: ExecId | null = null;
   let lightningFlash = 0;
   let portalHitBox: PortalHitBox | null = null;
 
@@ -370,13 +449,27 @@ export function mountExecSuiteSlice(
     if (logs.length > 18) logs.length = 18;
   }
 
+  function getDefaultOverviewZoom(): number {
+    const vpW = canvas.clientWidth || (typeof window !== 'undefined' ? window.innerWidth : 1280);
+    const vpH = canvas.clientHeight || (typeof window !== 'undefined' ? window.innerHeight : 720);
+    return computeIdealOverviewZoom(vpW, vpH, EXEC_SUITE_W, EXEC_SUITE_H);
+  }
+
+  function getDefaultOverviewFocusV(): number {
+    return getDefaultOverviewZoom() > 1.05 ? 0.5 : 0.52;
+  }
+
+  const initialOverviewZoom = getDefaultOverviewZoom();
+  const initialOverviewFocusV = initialOverviewZoom > 1.05 ? 0.5 : 0.52;
+  let hasSyncedInitialLayoutZoom = false;
+
   const cam = {
     focusU: 0.5,
-    focusV: 0.52,
-    zoom: 1.0,
+    focusV: initialOverviewFocusV,
+    zoom: initialOverviewZoom,
     targetU: 0.5,
-    targetV: 0.52,
-    targetZoom: 1.0,
+    targetV: initialOverviewFocusV,
+    targetZoom: initialOverviewZoom,
   };
 
   function triggerDirectorFocus(u: number, v: number, zoom = 1.72, holdMs = 2600) {
@@ -521,6 +614,16 @@ export function mountExecSuiteSlice(
       aro: loadImg(`${brRoot}/laptop-aro.webp`),
       cto: loadImg(`${brRoot}/laptop-cto.webp`),
     },
+    chairBackrests: {
+      aro: {
+        noir: loadImg(`${brRoot}/chair-br-aro-backrest-noir.webp`),
+        day: loadImg(`${brRoot}/chair-br-aro-backrest-day.webp`),
+      },
+      cto: {
+        noir: loadImg(`${brRoot}/chair-br-cto-backrest-noir.webp`),
+        day: loadImg(`${brRoot}/chair-br-cto-backrest-day.webp`),
+      },
+    },
     occ: {
       table: {
         noir: loadImg(`${brRoot}/occ-boardroom-table-noir.webp`),
@@ -545,6 +648,8 @@ export function mountExecSuiteSlice(
     }
   }
 
+  const chairSprites = loadChairSpriteBank(loadImg);
+  const chairEntities = createInitialChairEntities();
   const agents: SimExecutiveAgent[] = createInitialExecutiveAgents(20261209);
   const screenPowerByExec = new Map<string, number>();
   const propAlphasByExec = new Map<string, Record<DeskPropId, number>>();
@@ -755,8 +860,8 @@ export function mountExecSuiteSlice(
     roomFadeAlpha = 0.88;
     if (resetCamera && !followActorId) {
       cam.targetU = 0.5;
-      cam.targetV = 0.52;
-      cam.targetZoom = 1.0;
+      cam.targetV = getDefaultOverviewFocusV();
+      cam.targetZoom = getDefaultOverviewZoom();
     }
     options.onSnapshot?.(buildSnapshot());
   }
@@ -786,6 +891,16 @@ export function mountExecSuiteSlice(
       carryingCoffee: a.carryingCoffee,
       hasCoffeeOnDesk: a.deskProps.coffee,
       workIntensity: Math.round(a.drives.workIntensity),
+      caffeineNeed: Math.round(a.drives.caffeineNeed),
+      fatigue: Math.round(a.drives.fatigue),
+      u: Number(a.u.toFixed(4)),
+      v: Number(a.v.toFixed(4)),
+      lastBrainThought: a.lastBrainThought,
+      lastBrainModel: a.lastBrainModel,
+      projectArea: a.projectArea,
+      targetRef: a.targetRef,
+      actionMeaningKo: a.actionMeaningKo,
+      actionLocationLabelKo: describeAgentActionLocationKo(a),
     };
   }
 
@@ -807,23 +922,26 @@ export function mountExecSuiteSlice(
       doorOpen: doorOpenAlpha[activeRoomId] > 0.3,
       curtainsClosed,
       lightsActive: lightsAlpha > 0.35,
+      zoom: Math.round(cam.targetZoom * 100) / 100,
       logs: [...logs],
     };
   }
 
   function computeStageRect(vpW: number, vpH: number): StageRect {
-    const padX = vpW < 640 ? 0.98 : 0.96;
-    const padY = vpH < 640 ? 0.92 : 0.94;
-    const baseScale = Math.min((vpW * padX) / EXEC_SUITE_W, (vpH * padY) / EXEC_SUITE_H);
-    const scale = baseScale * cam.zoom;
-    const drawW = EXEC_SUITE_W * scale;
-    const drawH = EXEC_SUITE_H * scale;
     // Fixed 1-view subtle 2.5D parallax shift applied uniformly to the interior plane so 0px-drift patches never separate!
-    const pxShift = prefersReducedMotion ? 0 : parallax.x * 6.5 * Math.min(1.4, cam.zoom);
-    const pyShift = prefersReducedMotion ? 0 : parallax.y * 3.8 * Math.min(1.4, cam.zoom);
-    const ox = vpW * 0.5 - cam.focusU * drawW + pxShift;
-    const oy = vpH * 0.5 - cam.focusV * drawH + pyShift;
-    return { ox, oy, drawW, drawH, scale };
+    const pxShift = prefersReducedMotion || vpW < 768 ? 0 : parallax.x * 6.5 * Math.min(1.4, cam.zoom);
+    const pyShift = prefersReducedMotion || vpW < 768 ? 0 : parallax.y * 3.8 * Math.min(1.4, cam.zoom);
+    // When left Actor Inspector is open on desktop while zoomed in, smoothly shift focus slightly left
+    // so the subject sits comfortably in the open right-of-inspector stage instead of behind the card!
+    const desktopInspectorOffset = vpW >= 860 && cam.zoom > 1.2 ? inspectorShiftU : 0;
+    const effectiveCam =
+      desktopInspectorOffset !== 0
+        ? { ...cam, focusU: Math.max(0.18, Math.min(0.82, cam.focusU - desktopInspectorOffset)) }
+        : cam;
+    return computeResponsiveStageRect(vpW, vpH, EXEC_SUITE_W, EXEC_SUITE_H, effectiveCam, {
+      x: pxShift,
+      y: pyShift,
+    });
   }
 
   function drawPatch(img: HTMLImageElement, uv: UVRect, rect: StageRect, alpha = 1) {
@@ -860,122 +978,262 @@ export function mountExecSuiteSlice(
     return null;
   }
 
-  // Interactive pan / zoom / 2.5D parallax / click-to-select / desk prop spatial click / doorway portal
-  let dragging = false;
+  // Interactive pan / pinch-to-zoom / wheel zoom / double-tap reset / 2.5D parallax / spatial click
+  const activePointers = new Map<number, { x: number; y: number }>();
   let moved = false;
-  let lastX = 0;
-  let lastY = 0;
+  let pinchGestureActive = false;
+  let lastTapTs = 0;
+  let lastTapX = 0;
+  let lastTapY = 0;
+  let lastReportedZoom = 1.0;
+
+  function emitZoomSnapshotIfChanged(force = false) {
+    if (force || Math.abs(cam.targetZoom - lastReportedZoom) >= 0.04) {
+      lastReportedZoom = cam.targetZoom;
+      options.onSnapshot?.(buildSnapshot());
+    }
+  }
+
+  const getLocalPoint = (e: { clientX: number; clientY: number }) => {
+    const box = canvas.getBoundingClientRect();
+    return {
+      x: e.clientX - box.left,
+      y: e.clientY - box.top,
+      vpW: box.width || canvas.clientWidth || 1280,
+      vpH: box.height || canvas.clientHeight || 720,
+    };
+  };
 
   const onDown = (e: PointerEvent) => {
-    dragging = true;
-    moved = false;
-    lastX = e.clientX;
-    lastY = e.clientY;
-    canvas.setPointerCapture(e.pointerId);
-  };
-  const onMove = (e: PointerEvent) => {
-    const box = canvas.getBoundingClientRect();
-    const cx = e.clientX - box.left;
-    const cy = e.clientY - box.top;
-    if (box.width > 0 && box.height > 0) {
-      parallax.targetX = Math.max(-1, Math.min(1, (cx / box.width - 0.5) * 2));
-      parallax.targetY = Math.max(-1, Math.min(1, (cy / box.height - 0.5) * 2));
+    const pt = getLocalPoint(e);
+    activePointers.set(e.pointerId, { x: pt.x, y: pt.y });
+    if (activePointers.size === 1) {
+      moved = false;
+      pinchGestureActive = false;
+    } else if (activePointers.size >= 2) {
+      moved = true;
+      pinchGestureActive = true;
+      followActorId = null;
+      directorActive = false;
+      manualCameraUntilTs = performance.now() + 18000;
     }
-    if (!dragging) {
+    try {
+      canvas.setPointerCapture(e.pointerId);
+    } catch {
+      // ignore synthetic events
+    }
+  };
+
+  const onMove = (e: PointerEvent) => {
+    const pt = getLocalPoint(e);
+    if (pt.vpW > 0 && pt.vpH > 0) {
+      parallax.targetX = Math.max(-1, Math.min(1, (pt.x / pt.vpW - 0.5) * 2));
+      parallax.targetY = Math.max(-1, Math.min(1, (pt.y / pt.vpH - 0.5) * 2));
+    }
+
+    if (activePointers.size === 0) {
       const overPortal =
         portalHitBox !== null &&
-        cx >= portalHitBox.x &&
-        cx <= portalHitBox.x + portalHitBox.w &&
-        cy >= portalHitBox.y &&
-        cy <= portalHitBox.y + portalHitBox.h;
-      const rect = computeStageRect(box.width, box.height);
-      const overProp = !overPortal && hitTestInteractiveDeskProp(cx, cy, rect) !== null;
+        pt.x >= portalHitBox.x &&
+        pt.x <= portalHitBox.x + portalHitBox.w &&
+        pt.y >= portalHitBox.y &&
+        pt.y <= portalHitBox.y + portalHitBox.h;
+      const rect = computeStageRect(pt.vpW, pt.vpH);
+      const overProp = !overPortal && hitTestInteractiveDeskProp(pt.x, pt.y, rect) !== null;
       canvas.style.cursor = overPortal || overProp ? 'pointer' : 'grab';
       return;
     }
-    const dx = e.clientX - lastX;
-    const dy = e.clientY - lastY;
-    if (Math.hypot(dx, dy) > 4) {
+
+    const prev = activePointers.get(e.pointerId);
+    if (!prev) return;
+
+    // Two-finger pinch zoom + midpoint pan
+    if (activePointers.size >= 2) {
+      const entries = Array.from(activePointers.entries());
+      const [idA, ptA] = entries[0];
+      const [idB, ptB] = entries[1];
+      if (e.pointerId === idA || e.pointerId === idB) {
+        const nextA = e.pointerId === idA ? { x: pt.x, y: pt.y } : ptA;
+        const nextB = e.pointerId === idB ? { x: pt.x, y: pt.y } : ptB;
+        const nextCam = applyPinchGesture(
+          { focusU: cam.targetU, focusV: cam.targetV, zoom: cam.targetZoom },
+          pt.vpW,
+          pt.vpH,
+          EXEC_SUITE_W,
+          EXEC_SUITE_H,
+          ptA,
+          ptB,
+          nextA,
+          nextB
+        );
+        cam.targetU = nextCam.focusU;
+        cam.targetV = nextCam.focusV;
+        cam.targetZoom = nextCam.zoom;
+        cam.focusU = nextCam.focusU;
+        cam.focusV = nextCam.focusV;
+        cam.zoom = nextCam.zoom;
+        activePointers.set(e.pointerId, { x: pt.x, y: pt.y });
+        moved = true;
+        pinchGestureActive = true;
+        followActorId = null;
+        directorActive = false;
+        manualCameraUntilTs = performance.now() + 18000;
+        emitZoomSnapshotIfChanged();
+      } else {
+        activePointers.set(e.pointerId, { x: pt.x, y: pt.y });
+      }
+      return;
+    }
+
+    // Single-pointer drag pan (clamped to current zoom bounds)
+    const dx = pt.x - prev.x;
+    const dy = pt.y - prev.y;
+    activePointers.set(e.pointerId, { x: pt.x, y: pt.y });
+    if (pinchGestureActive) return;
+
+    if (Math.hypot(dx, dy) > 3.5) {
       moved = true;
-      followActorId = null; // Manual pan releases camera follow
+      followActorId = null;
       directorActive = false;
       manualCameraUntilTs = performance.now() + 16000;
     }
-    lastX = e.clientX;
-    lastY = e.clientY;
-    const rect = computeStageRect(canvas.clientWidth || 1280, canvas.clientHeight || 720);
-    cam.targetU = Math.max(0.2, Math.min(0.8, cam.targetU - dx / rect.drawW));
-    cam.targetV = Math.max(0.2, Math.min(0.85, cam.targetV - dy / rect.drawH));
-    cam.focusU = cam.targetU;
-    cam.focusV = cam.targetV;
+
+    const panned = applyPanDelta(
+      { focusU: cam.targetU, focusV: cam.targetV, zoom: cam.targetZoom },
+      pt.vpW,
+      pt.vpH,
+      EXEC_SUITE_W,
+      EXEC_SUITE_H,
+      dx,
+      dy
+    );
+    cam.targetU = panned.focusU;
+    cam.targetV = panned.focusV;
+    cam.focusU = panned.focusU;
+    cam.focusV = panned.focusV;
   };
+
   const onUp = (e: PointerEvent) => {
-    dragging = false;
+    const wasSinglePointer = activePointers.size <= 1;
+    activePointers.delete(e.pointerId);
+    if (activePointers.size === 0) {
+      pinchGestureActive = false;
+    }
     try {
       canvas.releasePointerCapture(e.pointerId);
     } catch {
       // ignore
     }
-    if (!moved) {
-      const box = canvas.getBoundingClientRect();
-      const cx = e.clientX - box.left;
-      const cy = e.clientY - box.top;
+    if (!wasSinglePointer || moved) return;
 
-      // 1. Direct click on interactive automatic doorway portal pill
-      if (
-        portalHitBox &&
-        cx >= portalHitBox.x &&
-        cx <= portalHitBox.x + portalHitBox.w &&
-        cy >= portalHitBox.y &&
-        cy <= portalHitBox.y + portalHitBox.h
-      ) {
-        followActorId = null;
-        directorActive = false;
-        soundscape.playCue('door');
-        switchActiveRoom(portalHitBox.targetRoomId, true);
-        return;
+    const pt = getLocalPoint(e);
+    const now = performance.now();
+
+    // Double-tap resets zoom cleanly to overview framing on mobile & desktop
+    const overviewZoom = getDefaultOverviewZoom();
+    if (
+      now - lastTapTs < 300 &&
+      Math.hypot(pt.x - lastTapX, pt.y - lastTapY) < 28 &&
+      Math.abs(cam.targetZoom - overviewZoom) > 0.12
+    ) {
+      lastTapTs = 0;
+      followActorId = null;
+      directorActive = false;
+      cam.targetU = DEFAULT_STAGE_FOCUS_U;
+      cam.targetV = getDefaultOverviewFocusV();
+      cam.targetZoom = overviewZoom;
+      emitZoomSnapshotIfChanged(true);
+      return;
+    }
+    lastTapTs = now;
+    lastTapX = pt.x;
+    lastTapY = pt.y;
+
+    const cx = pt.x;
+    const cy = pt.y;
+
+    // 1. Direct click on interactive automatic doorway portal pill
+    if (
+      portalHitBox &&
+      cx >= portalHitBox.x &&
+      cx <= portalHitBox.x + portalHitBox.w &&
+      cy >= portalHitBox.y &&
+      cy <= portalHitBox.y + portalHitBox.h
+    ) {
+      followActorId = null;
+      directorActive = false;
+      soundscape.playCue('door');
+      switchActiveRoom(portalHitBox.targetRoomId, true);
+      return;
+    }
+
+    const rect = computeStageRect(pt.vpW, pt.vpH);
+
+    // 2. Spatial Affordance: Direct click on physical desk approval dossier or tablet!
+    const propHit = hitTestInteractiveDeskProp(cx, cy, rect);
+    if (propHit) {
+      selectedId = propHit.actor.bp.id;
+      options.onSelectActor?.(toActorState(propHit.actor));
+      options.onClickDeskProp?.(propHit.actor.bp.id, propHit.prop);
+      soundscape.playCue('command');
+      return;
+    }
+
+    // 3. Direct click on visible executive in active room
+    let hit: SimExecutiveAgent | null = null;
+    let bestDist = 48;
+    for (const ag of agents) {
+      if (ag.roomId !== activeRoomId) continue;
+      const sx = rect.ox + ag.u * rect.drawW;
+      const isSeatedHit = ag.activity === 'SEATED' || ag.seatedInBoardroom;
+      const hitH =
+        ag.bp.heightRatio * rect.drawH * (isSeatedHit ? SEATED_HEIGHT_SCALE[ag.bp.spriteKey] : 1);
+      const sy = rect.oy + ag.v * rect.drawH - hitH * 0.5;
+      const d = Math.hypot(cx - sx, cy - sy);
+      if (d < bestDist) {
+        bestDist = d;
+        hit = ag;
       }
+    }
+    selectedId = hit ? hit.bp.id : null;
+    options.onSelectActor?.(hit ? toActorState(hit) : null);
+  };
 
-      const rect = computeStageRect(box.width, box.height);
-
-      // 2. Spatial Affordance: Direct click on physical desk approval dossier or tablet!
-      const propHit = hitTestInteractiveDeskProp(cx, cy, rect);
-      if (propHit) {
-        selectedId = propHit.actor.bp.id;
-        options.onSelectActor?.(toActorState(propHit.actor));
-        options.onClickDeskProp?.(propHit.actor.bp.id, propHit.prop);
-        soundscape.playCue('command');
-        return;
-      }
-
-      // 3. Direct click on visible executive in active room
-      let hit: SimExecutiveAgent | null = null;
-      let bestDist = 48;
-      for (const ag of agents) {
-        if (ag.roomId !== activeRoomId) continue;
-        const sx = rect.ox + ag.u * rect.drawW;
-        const sy = rect.oy + ag.v * rect.drawH - ag.bp.heightRatio * rect.drawH * 0.5;
-        const d = Math.hypot(cx - sx, cy - sy);
-        if (d < bestDist) {
-          bestDist = d;
-          hit = ag;
-        }
-      }
-      selectedId = hit ? hit.bp.id : null;
-      options.onSelectActor?.(hit ? toActorState(hit) : null);
+  const onCancel = (e: PointerEvent) => {
+    activePointers.delete(e.pointerId);
+    if (activePointers.size === 0) {
+      pinchGestureActive = false;
     }
   };
+
   const onWheel = (e: WheelEvent) => {
     e.preventDefault();
+    followActorId = null;
     directorActive = false;
     manualCameraUntilTs = performance.now() + 16000;
+    const pt = getLocalPoint(e);
     const factor = e.deltaY < 0 ? 1.12 : 0.89;
-    cam.targetZoom = Math.max(0.95, Math.min(3.0, cam.targetZoom * factor));
+    const nextZoom = clampStageZoom(cam.targetZoom * factor);
+    const zoomed = applyZoomAtScreenPoint(
+      { focusU: cam.targetU, focusV: cam.targetV, zoom: cam.targetZoom },
+      pt.vpW,
+      pt.vpH,
+      EXEC_SUITE_W,
+      EXEC_SUITE_H,
+      pt.x,
+      pt.y,
+      nextZoom
+    );
+    cam.targetU = zoomed.focusU;
+    cam.targetV = zoomed.focusV;
+    cam.targetZoom = zoomed.zoom;
+    emitZoomSnapshotIfChanged();
   };
 
   canvas.addEventListener('pointerdown', onDown);
   canvas.addEventListener('pointermove', onMove);
   canvas.addEventListener('pointerup', onUp);
+  canvas.addEventListener('pointercancel', onCancel);
   canvas.addEventListener('wheel', onWheel, { passive: false });
 
   function stepFrame(dt: number) {
@@ -989,8 +1247,8 @@ export function mountExecSuiteSlice(
     if (directorActive && !followActorId && nowPerf > directorHoldUntilTs) {
       directorActive = false;
       cam.targetU = 0.5;
-      cam.targetV = 0.52;
-      cam.targetZoom = 1.0;
+      cam.targetV = getDefaultOverviewFocusV();
+      cam.targetZoom = getDefaultOverviewZoom();
     }
 
     // Follow-Agent smooth camera tracking across rooms
@@ -1010,6 +1268,8 @@ export function mountExecSuiteSlice(
     cam.focusU += (cam.targetU - cam.focusU) * cl;
     cam.focusV += (cam.targetV - cam.focusV) * cl;
     cam.zoom += (cam.targetZoom - cam.zoom) * cl;
+    const targetInspectorShift = inspectorOpen ? 0.055 : 0;
+    inspectorShiftU += (targetInspectorShift - inspectorShiftU) * Math.min(1, dt * 6);
 
     if (roomFadeAlpha > 0) {
       roomFadeAlpha = Math.max(0, roomFadeAlpha - dt * 2.9); // ~340ms smooth cross-fade
@@ -1051,6 +1311,9 @@ export function mountExecSuiteSlice(
         }
       }
     }
+
+    // Step independent 2-layer chair roll-out & swivel kinematics
+    updateChairEntities(chairEntities, agents, dt);
 
     // Smooth curtain slide
     const targetCurtain = curtainsClosed ? 1 : 0;
@@ -1317,26 +1580,36 @@ export function mountExecSuiteSlice(
     }
   }
 
-  function renderExecutiveSprite(
-    ag: SimExecutiveAgent,
-    rect: StageRect,
-    sunShiftX: number,
-    sunShadowOp: number
-  ) {
-    const sx = rect.ox + ag.u * rect.drawW;
-    const sy = rect.oy + ag.v * rect.drawH;
-    const targetH = ag.bp.heightRatio * rect.drawH;
+  function getEffectiveAgentHeight(ag: SimExecutiveAgent, rect: StageRect): number {
     const isSeatedPose = ag.activity === 'SEATED' || ag.seatedInBoardroom;
+    const scale = isSeatedPose ? SEATED_HEIGHT_SCALE[ag.bp.spriteKey] : 1;
+    return ag.bp.heightRatio * rect.drawH * scale;
+  }
 
+  function resolveExecutivePose(ag: SimExecutiveAgent, targetH: number): {
+    spriteKey: string;
+    flipX: boolean;
+    bob: number;
+    isSeatedPose: boolean;
+  } {
+    const isSeatedPose = ag.activity === 'SEATED' || ag.seatedInBoardroom;
     let spriteKey = `${ag.bp.spriteKey}-walk-0`;
     let flipX = false;
     let bob = 0;
 
     if (isSeatedPose) {
-      const isBusy = ag.drives.workIntensity > 68 || ag.seatedInBoardroom;
-      const phase = Math.floor(ag.typingClock) % (isBusy ? 4 : 3);
-      const tIdx = isBusy ? (phase === 0 || phase === 2 ? 2 : 1) : phase === 1 ? 1 : 0;
-      spriteKey = `${ag.bp.spriteKey}-type-${tIdx}`;
+      if (ag.bp.spriteKey === 'anchor') {
+        // Anchor faces the camera directly; type-1/type-2 droop head & eyelids like nodding off.
+        // Keep upright alert type-0 posture with subtle breathing/typing rhythm and rare brief keyboard glance.
+        const cycle = Math.floor(ag.typingClock * 0.75) % 16;
+        spriteKey = cycle === 15 ? 'anchor-type-1' : 'anchor-type-0';
+        bob = Math.sin(ag.typingClock * 1.6) * (targetH * 0.004);
+      } else {
+        const isBusy = ag.drives.workIntensity > 68 || ag.seatedInBoardroom;
+        const phase = Math.floor(ag.typingClock) % (isBusy ? 4 : 3);
+        const tIdx = isBusy ? (phase === 0 || phase === 2 ? 2 : 1) : phase === 1 ? 1 : 0;
+        spriteKey = `${ag.bp.spriteKey}-type-${tIdx}`;
+      }
       flipX = false; // Exact seated angle matches both exec-suite AND boardroom chairs!
     } else if (ag.activity === 'WALKING') {
       const strideFrame = Math.floor(ag.strideDist * 38) % 4;
@@ -1347,17 +1620,137 @@ export function mountExecSuiteSlice(
       spriteKey = ag.carryingLaptop ? `${ag.bp.spriteKey}-carry` : `${ag.bp.spriteKey}-walk-1`;
       flipX = ag.facingLeft;
     }
+    return { spriteKey, flipX, bob, isSeatedPose };
+  }
+
+  /**
+   * Renders CEO Anchor's full connected upper body, sleeves, wrists & typing hands strictly
+   * IN FRONT OF his walnut desk occlusion (depthV 0.499 > ceo-desk 0.495) along his natural
+   * forearm underside while keeping his lap/legs hidden behind the desk and clipping ONLY
+   * the upright back face of his silver laptop screen lid when the laptop is present.
+   */
+  function renderCeoHandsOverDesk(
+    ag: SimExecutiveAgent,
+    rect: StageRect,
+    lighting: SceneLightingState,
+    inBoardroom = false
+  ) {
+    const targetH = getEffectiveAgentHeight(ag, rect);
+    const { spriteKey, bob } = resolveExecutivePose(ag, targetH);
+    const sp = sprites.get(spriteKey);
+    if (!sp || !sp.complete || sp.naturalWidth <= 0) return;
+
+    const sx = rect.ox + ag.u * rect.drawW;
+    const sy = rect.oy + ag.v * rect.drawH;
+    const drawW = targetH * (sp.naturalWidth / sp.naturalHeight);
+    const leftX = sx - drawW * 0.5;
+    const topY = sy - bob - targetH;
+
+    ctx.save();
+    // Clip out ONLY the upright back face of the silver laptop lid when Anchor's laptop is present
+    const lidPoly = inBoardroom ? BOARDROOM_CEO_LAPTOP_LID_POLY : CEO_LAPTOP_LID_POLY;
+    if (inBoardroom || ag.deskState !== 'nolaptop') {
+      ctx.beginPath();
+      ctx.rect(rect.ox, rect.oy, rect.drawW, rect.drawH);
+      lidPoly.forEach((p, idx) => {
+        const px = rect.ox + p.u * rect.drawW;
+        const py = rect.oy + p.v * rect.drawH;
+        if (idx === 0) ctx.moveTo(px, py);
+        else ctx.lineTo(px, py);
+      });
+      ctx.closePath();
+      ctx.clip('evenodd');
+    }
+
+    // Soft grounded tabletop shadow beneath Anchor's hands & forearms
+    const [sr, sg, sb] = lighting.shadowRgb;
+    ctx.save();
+    ctx.fillStyle = `rgba(${sr}, ${sg}, ${sb}, ${Math.min(0.24, lighting.laptopShadowOpacity * 0.6)})`;
+    ctx.beginPath();
+    ctx.ellipse(
+      leftX + drawW * 0.56,
+      topY + targetH * (inBoardroom ? 0.508 : 0.520),
+      drawW * 0.14,
+      targetH * 0.014,
+      inBoardroom ? 0.36 : -0.08,
+      0,
+      Math.PI * 2
+    );
+    ctx.fill();
+    ctx.restore();
+
+    // Clip Anchor's upper body + sleeves + typing hands over the desk/table while keeping
+    // his lower jacket skirt & lap cleanly occluded behind the desk/table bevel!
+    ctx.beginPath();
+    if (inBoardroom) {
+      // Follow the isometric diagonal back-edge of the travertine conference table cleanly,
+      // dipping smoothly around his typing forearms & left hand onto the keyboard deck!
+      ctx.moveTo(leftX - 2, topY - 2);
+      ctx.lineTo(leftX + drawW + 2, topY - 2);
+      ctx.lineTo(leftX + drawW + 2, topY + targetH * 0.505);
+      ctx.lineTo(leftX + drawW * 0.80, topY + targetH * 0.510);
+      ctx.lineTo(leftX + drawW * 0.64, topY + targetH * 0.528);
+      ctx.lineTo(leftX + drawW * 0.45, topY + targetH * 0.516);
+      ctx.lineTo(leftX + drawW * 0.30, topY + targetH * 0.488);
+      ctx.lineTo(leftX - 2, topY + targetH * 0.460);
+    } else {
+      ctx.moveTo(leftX - 2, topY - 2);
+      ctx.lineTo(leftX + drawW + 2, topY - 2);
+      ctx.lineTo(leftX + drawW + 2, topY + targetH * 0.524);
+      ctx.lineTo(leftX + drawW * 0.72, topY + targetH * 0.524);
+      ctx.lineTo(leftX + drawW * 0.56, topY + targetH * 0.518);
+      ctx.lineTo(leftX + drawW * 0.43, topY + targetH * 0.506);
+      ctx.lineTo(leftX + drawW * 0.34, topY + targetH * 0.508);
+      ctx.lineTo(leftX - 2, topY + targetH * 0.508);
+    }
+    ctx.closePath();
+    ctx.clip();
+
+    drawRelitExecutiveSprite({
+      ctx,
+      spriteImg: sp,
+      leftX,
+      topY,
+      drawW,
+      targetH,
+      flipX: false,
+      lighting,
+      deskLampLit: !inBoardroom && (ag.deskLampActive || lightsMode === 'on'),
+      boardroomOledLit: inBoardroom && boardroomOledAlpha > 0.3,
+    });
+    ctx.restore();
+  }
+
+  function renderExecutiveSprite(
+    ag: SimExecutiveAgent,
+    rect: StageRect,
+    lighting: SceneLightingState,
+    floorClipPolys: readonly (readonly UVPoint[])[]
+  ) {
+    const sx = rect.ox + ag.u * rect.drawW;
+    const sy = rect.oy + ag.v * rect.drawH;
+    const targetH = getEffectiveAgentHeight(ag, rect);
+    const { spriteKey, flipX, bob, isSeatedPose } = resolveExecutivePose(ag, targetH);
 
     const sp = sprites.get(spriteKey);
+    const drawW = sp && sp.complete && sp.naturalWidth > 0 ? targetH * (sp.naturalWidth / sp.naturalHeight) : targetH * 0.52;
 
-    if (!isSeatedPose) {
-      ctx.save();
-      ctx.fillStyle = `rgba(0, 0, 0, ${sunShadowOp})`;
-      ctx.beginPath();
-      ctx.ellipse(sx + sunShiftX * 0.45, sy - 1, targetH * 0.23, targetH * 0.085, 0, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.restore();
-    }
+    renderDynamicCharacterShadow({
+      ctx,
+      spriteKey,
+      spriteImg: sp,
+      sx,
+      sy,
+      drawW,
+      targetH,
+      flipX,
+      isSeatedPose,
+      roomId: activeRoomId,
+      actorSpriteGroup: ag.bp.spriteKey,
+      lighting,
+      rect,
+      floorClipPolys,
+    });
 
     if (selectedId === ag.bp.id || followActorId === ag.bp.id) {
       ctx.save();
@@ -1370,12 +1763,18 @@ export function mountExecSuiteSlice(
     }
 
     if (sp && sp.complete && sp.naturalWidth > 0) {
-      const drawW = targetH * (sp.naturalWidth / sp.naturalHeight);
-      ctx.save();
-      ctx.translate(sx, sy - bob);
-      if (flipX) ctx.scale(-1, 1);
-      ctx.drawImage(sp, -drawW * 0.5, -targetH, drawW, targetH);
-      ctx.restore();
+      drawRelitExecutiveSprite({
+        ctx,
+        spriteImg: sp,
+        leftX: sx - drawW * 0.5,
+        topY: sy - bob - targetH,
+        drawW,
+        targetH,
+        flipX,
+        lighting,
+        deskLampLit: activeRoomId === 'exec-suite' && isSeatedPose && (ag.deskLampActive || lightsMode === 'on'),
+        boardroomOledLit: activeRoomId === 'boardroom-suite' && boardroomOledAlpha > 0.3,
+      });
 
       if (ag.carryingCoffee && !isSeatedPose) {
         const mugX = sx + (ag.facingLeft ? -drawW * 0.3 : drawW * 0.3);
@@ -1444,6 +1843,19 @@ export function mountExecSuiteSlice(
     ctx.fillStyle = backdropColor;
     ctx.fillRect(0, 0, vpW, vpH);
 
+    if (!hasSyncedInitialLayoutZoom && canvas.clientWidth > 0 && canvas.clientHeight > 0) {
+      hasSyncedInitialLayoutZoom = true;
+      if (manualCameraUntilTs === 0 && !followActorId && !directorActive) {
+        const idealZoom = computeIdealOverviewZoom(vpW, vpH, EXEC_SUITE_W, EXEC_SUITE_H);
+        const idealFocusV = idealZoom > 1.05 ? 0.5 : 0.52;
+        cam.zoom = idealZoom;
+        cam.targetZoom = idealZoom;
+        cam.focusV = idealFocusV;
+        cam.targetV = idealFocusV;
+        emitZoomSnapshotIfChanged(true);
+      }
+    }
+
     const rect = computeStageRect(vpW, vpH);
     const isBoardroom = activeRoomId === 'boardroom-suite';
     const roomBg = isBoardroom ? boardroomAssets.bg : execAssets.bg;
@@ -1462,6 +1874,41 @@ export function mountExecSuiteSlice(
       ctx.globalAlpha = solar.noir;
       ctx.drawImage(roomBg.noir, rect.ox, rect.oy, rect.drawW, rect.drawH);
       ctx.restore();
+    }
+
+    // Layer 0.05: Seamless backdrop edge feathering (eliminates faint 16:9 image borders on portrait OLED screens)
+    {
+      const bgR = Math.round(241 + (14 - 241) * solar.noir);
+      const bgG = Math.round(242 + (15 - 242) * solar.noir);
+      const bgB = Math.round(237 + (18 - 237) * solar.noir);
+      const solidBg = `rgba(${bgR},${bgG},${bgB},1)`;
+      const clearBg = `rgba(${bgR},${bgG},${bgB},0)`;
+      const featherX = Math.max(14, Math.round(rect.drawW * 0.04));
+      const featherY = Math.max(16, Math.round(rect.drawH * 0.058));
+
+      const topGrad = ctx.createLinearGradient(0, rect.oy - 2, 0, rect.oy + featherY);
+      topGrad.addColorStop(0, solidBg);
+      topGrad.addColorStop(1, clearBg);
+      ctx.fillStyle = topGrad;
+      ctx.fillRect(rect.ox - 2, rect.oy - 2, rect.drawW + 4, featherY + 2);
+
+      const botGrad = ctx.createLinearGradient(0, rect.oy + rect.drawH + 2, 0, rect.oy + rect.drawH - featherY);
+      botGrad.addColorStop(0, solidBg);
+      botGrad.addColorStop(1, clearBg);
+      ctx.fillStyle = botGrad;
+      ctx.fillRect(rect.ox - 2, rect.oy + rect.drawH - featherY, rect.drawW + 4, featherY + 4);
+
+      const leftGrad = ctx.createLinearGradient(rect.ox - 2, 0, rect.ox + featherX, 0);
+      leftGrad.addColorStop(0, solidBg);
+      leftGrad.addColorStop(1, clearBg);
+      ctx.fillStyle = leftGrad;
+      ctx.fillRect(rect.ox - 2, rect.oy - 2, featherX + 2, rect.drawH + 4);
+
+      const rightGrad = ctx.createLinearGradient(rect.ox + rect.drawW + 2, 0, rect.ox + rect.drawW - featherX, 0);
+      rightGrad.addColorStop(0, solidBg);
+      rightGrad.addColorStop(1, clearBg);
+      ctx.fillStyle = rightGrad;
+      ctx.fillRect(rect.ox + rect.drawW - featherX, rect.oy - 2, featherX + 4, rect.drawH + 4);
     }
 
     const activeMeta = roomMeta[activeRoomId];
@@ -1610,6 +2057,19 @@ export function mountExecSuiteSlice(
     type DrawItem = { depthV: number; draw: () => void };
     const queue: DrawItem[] = [];
 
+    const sceneLighting = computeSceneLighting({
+      solarHour,
+      solar,
+      weather,
+      curtainAlpha,
+      lightsAlpha,
+      isBoardroom,
+      boardroomOledActive: boardroomOledAlpha > 0.3,
+    });
+    const floorClipPolys = isBoardroom
+      ? [BOARDROOM_INTERIOR_FLOOR_POLY, BOARDROOM_DOORWAY_CORRIDOR_POLY]
+      : [SUITE_INTERIOR_FLOOR_POLY, SUITE_DOORWAY_CORRIDOR_POLY];
+
     if (!isBoardroom) {
       const ceoAgent = agents.find((a) => a.bp.deskId === 'ceo') ?? null;
       const aroAgent = agents.find((a) => a.bp.deskId === 'aro') ?? null;
@@ -1665,8 +2125,24 @@ export function mountExecSuiteSlice(
           },
         });
       }
+
+      // Independent 2-Layer Photorealistic Chair Entities (Base behind executive, Backrest IN FRONT of seated ARO & CTO!)
+      for (const deskId of ['ceo', 'aro', 'cto'] as const) {
+        const ch = chairEntities[deskId];
+        const dvOffset = ch.spec.pushVectorUV.dv * ch.pushOut;
+        queue.push({
+          depthV: ch.spec.baseDepthV + dvOffset,
+          draw: () => renderChairBaseLayer(ctx, ch, chairSprites, rect, isNoirDom),
+        });
+        if (ch.spec.backrestDepthV !== null) {
+          queue.push({
+            depthV: ch.spec.backrestDepthV + dvOffset,
+            draw: () => renderChairBackrestLayer(ctx, ch, chairSprites, rect, isNoirDom),
+          });
+        }
+      }
     } else {
-      // Boardroom Foreground Occlusion #1: Monolithic Travertine Table + Seated Executives' Bespoke Laptops!
+      // Boardroom Foreground Occlusion #1: Monolithic Travertine Table + Grounded Laptop Contact Shadows + Bespoke Laptops!
       queue.push({
         depthV: BOARDROOM_TABLE_OCCLUSION_DEPTH_V,
         draw: () => {
@@ -1674,11 +2150,13 @@ export function mountExecSuiteSlice(
           if (tableImg.complete && tableImg.naturalWidth > 0) {
             ctx.drawImage(tableImg, rect.ox, rect.oy, rect.drawW, rect.drawH);
           }
-          // Render each seated executive's bespoke laptop onto the cream travertine table!
+          // Render light-grounded shadow + bespoke laptop onto the cream travertine table for each seated executive!
           for (const ag of agents) {
             if (ag.roomId === 'boardroom-suite' && ag.seatedInBoardroom && isFixedDeskId(ag.bp.deskId)) {
+              const laptopUv = BOARDROOM_TABLE_LAPTOP_UVS[ag.bp.deskId];
+              renderTabletopLaptopShadow(ctx, laptopUv, sceneLighting, rect);
               const laptopImg = boardroomAssets.tableLaptops[ag.bp.deskId];
-              drawPatch(laptopImg, BOARDROOM_TABLE_LAPTOP_UVS[ag.bp.deskId], rect, 1);
+              drawPatch(laptopImg, laptopUv, rect, 1);
             }
           }
         },
@@ -1702,15 +2180,40 @@ export function mountExecSuiteSlice(
       });
     }
 
-    const sunShiftX = ((solarHour - 12.5) / 6) * 8 * rect.scale;
-    const sunShadowOp = isNoirDom ? 0.36 : 0.24 * (1 - curtainAlpha * 0.45);
-
     const visibleAgents = agents.filter((a) => a.roomId === activeRoomId);
     for (const ag of visibleAgents) {
       queue.push({
         depthV: ag.v,
-        draw: () => renderExecutiveSprite(ag, rect, sunShiftX, sunShadowOp),
+        draw: () => renderExecutiveSprite(ag, rect, sceneLighting, floorClipPolys),
       });
+      if (!isBoardroom && ag.bp.spriteKey === 'anchor' && ag.activity === 'SEATED') {
+        queue.push({
+          depthV: 0.499,
+          draw: () => renderCeoHandsOverDesk(ag, rect, sceneLighting, false),
+        });
+      }
+      if (isBoardroom && ag.bp.spriteKey === 'anchor' && ag.seatedInBoardroom) {
+        queue.push({
+          depthV: BOARDROOM_TABLE_OCCLUSION_DEPTH_V + 0.002,
+          draw: () => renderCeoHandsOverDesk(ag, rect, sceneLighting, true),
+        });
+      }
+      if (isBoardroom && ag.seatedInBoardroom && ag.v >= 0.61) {
+        queue.push({
+          depthV: ag.v + 0.014,
+          draw: () => {
+            if (ag.bp.deskId === 'aro' || ag.bp.deskId === 'cto') {
+              const pair = boardroomAssets.chairBackrests[ag.bp.deskId];
+              const img = isNoirDom ? pair.noir : pair.day;
+              if (img.complete && img.naturalWidth > 0) {
+                drawPatch(img, BOARDROOM_CHAIR_BACKREST_UVS[ag.bp.deskId], rect, 1);
+                return;
+              }
+            }
+            renderBoardroomFrontSeatBackrest(ctx, ag, rect, isNoirDom);
+          },
+        });
+      }
     }
 
     queue.sort((a, b) => a.depthV - b.depthV);
@@ -1722,14 +2225,15 @@ export function mountExecSuiteSlice(
     // Interactive Portal Doorway Switcher Pill right at the automatic glass door
     renderInteractivePortalPill(rect, isNoirDom, vpW);
 
-    // Crisp Apple HIG name tags & live speech bubbles for executives in active room
+    // Crisp Apple HIG name tags (silent stage: zero speech bubbles above characters)
     const isNarrow = vpW < 520;
     const uiScale = isNarrow ? 0.72 : 1.0;
     for (const ag of visibleAgents) {
       const sx = rect.ox + ag.u * rect.drawW;
       const sy = rect.oy + ag.v * rect.drawH;
-      const targetH = ag.bp.heightRatio * rect.drawH;
+      const targetH = getEffectiveAgentHeight(ag, rect);
       const badgeY = sy - targetH - 12 * uiScale;
+      const isThinking = thinkingAgentId === ag.bp.id;
 
       ctx.save();
       const roleShort = resolveRoleBadge(ag.bp);
@@ -1741,46 +2245,34 @@ export function mountExecSuiteSlice(
       ctx.strokeStyle =
         followActorId === ag.bp.id
           ? '#4ADE80'
-          : selectedId === ag.bp.id
-            ? '#D6B889'
-            : isNoirDom
-              ? 'rgba(255,255,255,0.16)'
-              : 'rgba(24,24,27,0.14)';
+          : isThinking
+            ? `rgba(253, 230, 138, ${(0.55 + Math.sin(now * 0.008) * 0.35).toFixed(2)})`
+            : selectedId === ag.bp.id
+              ? '#D6B889'
+              : isNoirDom
+                ? 'rgba(255,255,255,0.16)'
+                : 'rgba(24,24,27,0.14)';
       ctx.lineWidth = 1;
       ctx.beginPath();
       ctx.roundRect(sx - tw * 0.5, badgeY - bh * 0.5, tw, bh, bh * 0.5);
       ctx.fill();
       ctx.stroke();
 
-      ctx.fillStyle =
-        ag.activity !== 'SEATED' ? '#4ADE80' : ag.drives.workIntensity > 68 ? '#F59E0B' : '#A1A1AA';
+      ctx.fillStyle = isThinking
+        ? '#FDE68A'
+        : ag.activity !== 'SEATED'
+          ? '#4ADE80'
+          : ag.drives.workIntensity > 68
+            ? '#F59E0B'
+            : '#A1A1AA';
       ctx.beginPath();
-      ctx.arc(sx - tw * 0.5 + 7.5 * uiScale, badgeY, 2.4 * uiScale, 0, Math.PI * 2);
+      ctx.arc(sx - tw * 0.5 + 7.5 * uiScale, badgeY, (isThinking ? 2.8 : 2.4) * uiScale, 0, Math.PI * 2);
       ctx.fill();
 
       ctx.fillStyle = isNoirDom ? '#F4F4F5' : '#18181B';
       ctx.textAlign = 'left';
       ctx.textBaseline = 'middle';
       ctx.fillText(label, sx - tw * 0.5 + 13 * uiScale, badgeY + 0.5);
-
-      if (ag.speech) {
-        const speechText =
-          isNarrow && ag.speech.length > 18 ? `${ag.speech.slice(0, 17)}…` : ag.speech;
-        ctx.font = `600 ${Math.round((isNarrow ? 9.5 : 11) * 10) / 10}px Inter, -apple-system, sans-serif`;
-        const sw = ctx.measureText(speechText).width + (isNarrow ? 12 : 18);
-        const sh = isNarrow ? 18 : 22;
-        const sbY = badgeY - (isNarrow ? 19 : 24);
-        ctx.fillStyle = 'rgba(255, 255, 255, 0.96)';
-        ctx.strokeStyle = 'rgba(24, 24, 27, 0.16)';
-        ctx.lineWidth = 1;
-        ctx.beginPath();
-        ctx.roundRect(sx - sw * 0.5, sbY - sh * 0.5, sw, sh, sh * 0.5);
-        ctx.fill();
-        ctx.stroke();
-        ctx.fillStyle = '#18181B';
-        ctx.textAlign = 'center';
-        ctx.fillText(speechText, sx, sbY + 0.5);
-      }
       ctx.restore();
     }
 
@@ -1821,8 +2313,8 @@ export function mountExecSuiteSlice(
         }
       } else {
         cam.targetU = 0.5;
-        cam.targetV = 0.52;
-        cam.targetZoom = 1.0;
+        cam.targetV = getDefaultOverviewFocusV();
+        cam.targetZoom = getDefaultOverviewZoom();
       }
       options.onSnapshot?.(buildSnapshot());
     },
@@ -1903,7 +2395,7 @@ export function mountExecSuiteSlice(
         if (!step.ag) continue;
         const target = step.ag;
         const timer = setTimeout(() => {
-          target.speech = step.line.slice(0, 42);
+          target.speech = null;
           target.statusKo = step.line;
           target.drives.workIntensity = Math.max(target.drives.workIntensity, 88);
           if (target.roomId === activeRoomId) {
@@ -1921,8 +2413,8 @@ export function mountExecSuiteSlice(
       manualCameraUntilTs = performance.now() + 12000;
       if (preset === 'ALL') {
         cam.targetU = 0.5;
-        cam.targetV = 0.52;
-        cam.targetZoom = 1.0;
+        cam.targetV = getDefaultOverviewFocusV();
+        cam.targetZoom = getDefaultOverviewZoom();
       } else if (preset === 'CEO') {
         cam.targetU = activeRoomId === 'boardroom-suite' ? 0.55 : 0.545;
         cam.targetV = activeRoomId === 'boardroom-suite' ? 0.53 : 0.455;
@@ -1958,6 +2450,35 @@ export function mountExecSuiteSlice(
         cam.targetV = 0.36;
         cam.targetZoom = 2.05;
       }
+      emitZoomSnapshotIfChanged(true);
+    },
+    zoomBy(factor) {
+      followActorId = null;
+      directorActive = false;
+      manualCameraUntilTs = performance.now() + 16000;
+      const vpW = canvas.clientWidth || 1280;
+      const vpH = canvas.clientHeight || 720;
+      const nextZoom = clampStageZoom(cam.targetZoom * factor);
+      const nextCam = clampStageCamera(
+        { focusU: cam.targetU, focusV: cam.targetV, zoom: nextZoom },
+        vpW,
+        vpH,
+        EXEC_SUITE_W,
+        EXEC_SUITE_H
+      );
+      cam.targetU = nextCam.focusU;
+      cam.targetV = nextCam.focusV;
+      cam.targetZoom = nextCam.zoom;
+      emitZoomSnapshotIfChanged(true);
+    },
+    resetCamera() {
+      followActorId = null;
+      directorActive = false;
+      manualCameraUntilTs = performance.now() + 12000;
+      cam.targetU = DEFAULT_STAGE_FOCUS_U;
+      cam.targetV = getDefaultOverviewFocusV();
+      cam.targetZoom = getDefaultOverviewZoom();
+      emitZoomSnapshotIfChanged(true);
     },
     triggerAppEvent(kind) {
       const ceo = agents.find((a) => a.bp.id === 'exec-ceo') ?? agents[0];
@@ -1996,8 +2517,6 @@ export function mountExecSuiteSlice(
             }
           }
         }
-        if (cto) cto.speech = '듀얼모니터 점등 · 커피·노트·태블릿·헤드폰 풀세팅!';
-        if (ceo) ceo.speech = '의장님 보고안 최종 점검 들어갑니다.';
         soundscape.playCue('command');
         pushLog(cto?.bp.nickname ?? 'Forge', '전 임원 집중 스프린트(듀얼모니터 1:1 점등 + 소품 풀세팅)');
       } else if (kind === 'espresso-break') {
@@ -2008,7 +2527,7 @@ export function mountExecSuiteSlice(
             navGrids,
             EXEC_ESPRESSO_SPOT_UV,
             'ESPRESSO',
-            '에스프레소 한 잔 내려서 책상으로 가져갈게요.',
+            '',
             '에스프레소 바 이동 중',
             { targetRoomId: 'exec-suite' }
           );
@@ -2018,6 +2537,33 @@ export function mountExecSuiteSlice(
       } else if (kind === 'exec-huddle') {
         triggerHuddleAll(agents, navGrids, pushLog);
       }
+      options.onSnapshot?.(buildSnapshot());
+    },
+    applyAgentBrainDecision(agentId, decision, meta = {}) {
+      const ag = agents.find((a) => a.bp.id === agentId);
+      if (!ag) return;
+      applyBrainDecisionToAgent(ag, agents, navGrids, decision, { pushLog, curtainsClosed }, { modelId: meta.modelId });
+      options.onSnapshot?.(buildSnapshot());
+    },
+    setThinkingAgent(agentId) {
+      thinkingAgentId = agentId;
+    },
+    setInspectorOpen(open) {
+      inspectorOpen = Boolean(open);
+    },
+    walkAgentToPoint(agentId, u, v) {
+      const ag = agents.find((a) => a.bp.id === agentId);
+      if (!ag) return;
+      dispatchExecutiveAction(
+        ag,
+        navGrids,
+        { u, v },
+        'FREE_ROAM',
+        '',
+        '자유 위치 이동 중',
+        { targetRoomId: 'exec-suite', holdSec: 6.0 }
+      );
+      pushLog(ag.bp.nickname, `임의 좌표 (${Math.round(u * 100)}, ${Math.round(v * 100)}) 이동`);
       options.onSnapshot?.(buildSnapshot());
     },
     handlePlatformBridgeEvent(ev) {
@@ -2063,9 +2609,49 @@ export function mountExecSuiteSlice(
         }
       }
 
+      if (ev.projectArea) {
+        ag.projectArea = ev.projectArea;
+      }
+      if (ev.targetRef !== undefined) {
+        ag.targetRef = ev.targetRef || null;
+      }
+      if (ev.meaningKo || ev.title) {
+        ag.actionMeaningKo = ev.meaningKo || ev.title;
+      }
+
+      const rawMoveAction = String(ev.moveAction || '').toUpperCase();
+      if (
+        rawMoveAction === 'BOARDROOM' ||
+        rawMoveAction === 'WINDOW' ||
+        rawMoveAction === 'COFFEE' ||
+        rawMoveAction === 'FREE_ROAM' ||
+        rawMoveAction === 'RETURN_DESK' ||
+        rawMoveAction === 'WORK_FOCUS'
+      ) {
+        applyBrainDecisionToAgent(
+          ag,
+          agents,
+          navGrids,
+          {
+            action: rawMoveAction,
+            projectArea: ev.projectArea ?? ag.projectArea,
+            targetRef: ev.targetRef ?? ag.targetRef,
+            meaningKo: ev.meaningKo || ev.title,
+            thought: ev.meaningKo || ev.title,
+            holdSec: 12,
+          },
+          { pushLog, curtainsClosed }
+        );
+        if (rawMoveAction === 'BOARDROOM') soundscape.playCue('door');
+        else if (rawMoveAction === 'COFFEE') soundscape.playCue('espresso');
+        else soundscape.playCue('command');
+        options.onSnapshot?.(buildSnapshot());
+        return;
+      }
+
       if (action === 'DESK_PROPS') {
         ag.statusKo = `${tag}${ev.title}`;
-        ag.speech = ev.title.slice(0, 38);
+        ag.speech = null;
         pushLog(ag.bp.nickname, `${tag}${ev.title}`);
         options.onSnapshot?.(buildSnapshot());
         return;
@@ -2088,7 +2674,7 @@ export function mountExecSuiteSlice(
           navGrids,
           resolveBoardroomSeat(ag.bp.id, Math.max(0, ag.slotIndex - 3)).standUV,
           'MEETING_LAPTOP_OUT',
-          ev.title,
+          '',
           `${tag}${ev.title}`,
           { carryingLaptop: true, targetRoomId: 'boardroom-suite', holdSec: 12 }
         );
@@ -2102,7 +2688,7 @@ export function mountExecSuiteSlice(
           navGrids,
           EXEC_ESPRESSO_SPOT_UV,
           'ESPRESSO',
-          ev.title,
+          '',
           `${tag}${ev.title}`,
           { targetRoomId: 'exec-suite' }
         );
@@ -2113,7 +2699,7 @@ export function mountExecSuiteSlice(
 
       ag.drives.workIntensity = ev.workIntensity ?? 92;
       ag.statusKo = `${tag}${ev.title}`;
-      ag.speech = ev.title.slice(0, 42);
+      ag.speech = null;
       if (ag.roomId === 'exec-suite' && ag.activity === 'SEATED' && isFixedDeskId(ag.bp.deskId)) {
         ag.deskState = 'busy';
       }
@@ -2132,7 +2718,7 @@ export function mountExecSuiteSlice(
         seen.add(ag.bp.id);
         const tag = ev.sourceApp ? `[${ev.sourceApp}] ` : '';
         ag.statusKo = `${tag}${ev.title}`;
-        ag.speech = ev.title.slice(0, 42);
+        ag.speech = null;
         ag.drives.workIntensity = ev.workIntensity ?? 88;
         if (ev.externalUrl && /^https?:\/\//i.test(ev.externalUrl)) {
           actorExternalUrlByExec.set(ag.bp.id, ev.externalUrl);
@@ -2158,7 +2744,7 @@ export function mountExecSuiteSlice(
         ag.drives.workIntensity = 88;
         if (ag.roomId === 'exec-suite' && ag.activity === 'SEATED' && isFixedDeskId(ag.bp.deskId)) {
           ag.deskState = 'busy';
-          ag.speech = ev.textKo.slice(0, 34);
+          ag.speech = null;
         }
       }
     },
@@ -2173,6 +2759,7 @@ export function mountExecSuiteSlice(
       canvas.removeEventListener('pointerdown', onDown);
       canvas.removeEventListener('pointermove', onMove);
       canvas.removeEventListener('pointerup', onUp);
+      canvas.removeEventListener('pointercancel', onCancel);
       canvas.removeEventListener('wheel', onWheel);
     },
   };

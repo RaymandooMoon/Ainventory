@@ -1626,9 +1626,12 @@ html[data-ios-safari='true'] .site-live-app-stage {
   gap: 8px;
   flex: 1 1 auto;
   min-width: 0;
+  overflow: hidden;
 }
 
 .site-bottombar-right {
+  position: relative;
+  z-index: 1;
   display: flex;
   align-items: center;
   gap: 8px;
@@ -1639,6 +1642,8 @@ html[data-ios-safari='true'] .site-live-app-stage {
   font-size: 0.73rem;
   color: var(--ink-tertiary);
   white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .site-bottombar-link {

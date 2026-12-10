@@ -1,4 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import '../devHq.css';
+import './execSuiteSlice.css';
 import { createDefaultInvtryOfficePack } from '../../office-platform/defaultInvtryPack.ts';
 import {
   loadOfficePackFromUrl,
@@ -7,7 +9,7 @@ import {
 } from '../../office-platform/officePackSchema.ts';
 import { fetchDirectOpenMeteoWeather } from '../../utils/liveWeatherClient.ts';
 import type { RoomId } from './boardroomSceneData.ts';
-import type { SliceWeatherKind } from './execAutonomousLife.ts';
+import type { ExternalBrainDecision, SliceWeatherKind } from './execAutonomousLife.ts';
 import {
   DESK_PROP_IDS,
   DESK_PROP_LABELS_KO,
@@ -30,6 +32,16 @@ import {
   type PendingApprovalItem,
 } from './ApprovalCommandInboxDrawer.tsx';
 import { OfficeIntegrationsDrawer, type QueuedCommandItem } from './OfficeIntegrationsDrawer.tsx';
+import { SaasOnboardingShareDrawer } from './SaasOnboardingShareDrawer.tsx';
+import { parseExecSlashCommand, SLASH_COMMAND_SUGGESTIONS } from './slashCommandParser.ts';
+import { getOfficeSkin, OFFICE_SKIN_STORAGE_KEY, type OfficeSkinId } from './officeSkins.ts';
+import { AinTalkWidget, type AinTalkRoomId } from '../AinTalkWidget.tsx';
+import type { SimDialogueEntry } from '../devHqTypes.ts';
+import {
+  LiveProjectMonitorDrawer,
+  type ExecutiveActivityRecord,
+  type RealProjectSnapshotDto,
+} from './LiveProjectMonitorDrawer.tsx';
 
 const QUICK_COMMAND_CHIPS: readonly { id: string; label: string; prompt: string }[] = [
   { id: 'pr', label: '열린 PR 분석', prompt: '현재 열린 GitHub PR과 최근 CI 상태를 요약하고 머지 리스크를 보고해줘.' },
@@ -37,6 +49,31 @@ const QUICK_COMMAND_CHIPS: readonly { id: string; label: string; prompt: string 
   { id: 'infra', label: 'GCP·CF 진단', prompt: 'Cloud Run 메모리·지연 시간과 Cloudflare Edge 응답 속도를 점검해줘.' },
   { id: 'stitch', label: 'Stitch 시안 점검', prompt: '현재 Google Stitch DESIGN.md와 최신 UI 시안 정합성을 확인해줘.' },
 ];
+
+interface AgentBrainModelOption {
+  readonly id: string;
+  readonly label: string;
+  readonly tier?: string;
+}
+
+interface AgentBrainProfileState {
+  readonly agentId: string;
+  readonly modelId: string;
+  readonly autonomyEnabled: boolean;
+  readonly personaPrompt?: string;
+}
+
+const DEFAULT_BRAIN_MODELS: readonly AgentBrainModelOption[] = [
+  { id: 'gemini-4-hydrogen', label: 'Gemini 4 Hydrogen (균형 · 자율 의지)', tier: 'free-compatible' },
+  { id: 'gemini-3.1-flash-lite', label: 'Gemini 3.1 Flash Lite (초고속 · 저비용)', tier: 'free-compatible' },
+  { id: 'gemini-2.5-flash', label: 'Gemini 2.5 Flash (안정형)', tier: 'free-compatible' },
+];
+
+const DEFAULT_BRAIN_PROFILES: Record<string, AgentBrainProfileState> = {
+  'exec-ceo': { agentId: 'exec-ceo', modelId: 'gemini-4-hydrogen', autonomyEnabled: true },
+  'exec-aro': { agentId: 'exec-aro', modelId: 'gemini-3.1-flash-lite', autonomyEnabled: true },
+  'exec-cto': { agentId: 'exec-cto', modelId: 'gemini-4-hydrogen', autonomyEnabled: true },
+};
 
 const STUDIO_PREVIEW_STORAGE_KEY = 'spatial_ai_hq_studio_pack_v1';
 
@@ -165,9 +202,27 @@ export const ExecSuiteSlicePage: React.FC = () => {
   const [lightsMode, setLightsMode] = useState<LightsMode>('auto');
   const [preset, setPreset] = useState<SliceCameraPreset>('ALL');
   const [showWalkmask, setShowWalkmask] = useState<boolean>(false);
-  const [rightDrawer, setRightDrawer] = useState<'none' | 'integrations' | 'inbox' | 'logs'>('none');
+  const [rightDrawer, setRightDrawer] = useState<'none' | 'integrations' | 'inbox' | 'logs' | 'saas' | 'monitor'>('none');
   const [inboxInitialTab, setInboxInitialTab] = useState<'approvals' | 'commands'>('approvals');
   const [hudHidden, setHudHidden] = useState<boolean>(false);
+  const [ainTalkOpen, setAinTalkOpen] = useState<boolean>(false);
+  const [projectSnapshot, setProjectSnapshot] = useState<RealProjectSnapshotDto | null>(null);
+  const [projectRefreshing, setProjectRefreshing] = useState<boolean>(false);
+  const [activityLog, setActivityLog] = useState<ExecutiveActivityRecord[]>([]);
+  const [missionStripCollapsed, setMissionStripCollapsed] = useState<boolean>(() => {
+    return typeof window !== 'undefined' && window.innerWidth < 960;
+  });
+  const [publicViewMode, setPublicViewMode] = useState<boolean>(() => {
+    return new URLSearchParams(window.location.search).get('view') === 'public';
+  });
+  const [officeSkinId, setOfficeSkinId] = useState<OfficeSkinId>(() => {
+    try {
+      const saved = window.localStorage.getItem(OFFICE_SKIN_STORAGE_KEY);
+      return getOfficeSkin(saved).id;
+    } catch {
+      return 'apple-mono';
+    }
+  });
   const [notificationsEnabled, setNotificationsEnabled] = useState<boolean>(false);
   const [sandboxMode, setSandboxMode] = useState<boolean>(() => {
     return new URLSearchParams(window.location.search).get('mode') === 'sandbox';
@@ -189,20 +244,72 @@ export const ExecSuiteSlicePage: React.FC = () => {
   const [commandInput, setCommandInput] = useState<string>('');
   const [commandSending, setCommandSending] = useState<boolean>(false);
   const [commandFeedback, setCommandFeedback] = useState<string | null>(null);
+  const [globalCommandInput, setGlobalCommandInput] = useState<string>('');
+  const [globalCommandNotice, setGlobalCommandNotice] = useState<string | null>(null);
+  const [brainModels, setBrainModels] = useState<readonly AgentBrainModelOption[]>(DEFAULT_BRAIN_MODELS);
+  const [agentBrainProfiles, setAgentBrainProfiles] =
+    useState<Record<string, AgentBrainProfileState>>(DEFAULT_BRAIN_PROFILES);
+  const [brainThinkingAgentId, setBrainThinkingAgentId] = useState<string | null>(null);
+  const [brainErrorByAgent, setBrainErrorByAgent] = useState<Record<string, string | null>>({});
+  const [lastBrainBanner, setLastBrainBanner] = useState<string>('');
+
+  const latestThinkContextRef = useRef<{
+    tenantId: string;
+    brandName: string;
+    solarHour: number;
+    weather: SliceWeatherKind;
+    curtainsClosed: boolean;
+    integrations: Record<string, LiveIntegrationStatus>;
+    profiles: Record<string, AgentBrainProfileState>;
+    publicViewMode: boolean;
+  }>({
+    tenantId: 'invtry-hq',
+    brandName: 'iNVTRY',
+    solarHour: 21.0,
+    weather: 'clear',
+    curtainsClosed: false,
+    integrations: {},
+    profiles: DEFAULT_BRAIN_PROFILES,
+    publicViewMode: false,
+  });
+
+  latestThinkContextRef.current = {
+    tenantId: pack.tenant.tenantId || 'invtry-hq',
+    brandName: pack.tenant.brandName,
+    solarHour,
+    weather,
+    curtainsClosed,
+    integrations,
+    profiles: agentBrainProfiles,
+    publicViewMode,
+  };
 
   const approvals = useMemo(() => allApprovals.filter((a) => a.status === 'pending'), [allApprovals]);
+  const activeSkin = useMemo(() => getOfficeSkin(officeSkinId), [officeSkinId]);
 
-  const toggleRightDrawer = useCallback((next: 'integrations' | 'inbox' | 'logs', tab?: 'approvals' | 'commands') => {
-    if (tab) setInboxInitialTab(tab);
-    setRightDrawer((prev) => {
-      const opening = prev !== next || Boolean(tab && prev === 'inbox');
-      const target = prev === next && !tab ? 'none' : next;
-      if (opening && typeof window !== 'undefined' && window.innerWidth < 1280) {
-        setSelected(null);
-      }
-      return target;
-    });
+  const handleSelectOfficeSkin = useCallback((nextSkin: OfficeSkinId) => {
+    setOfficeSkinId(nextSkin);
+    try {
+      window.localStorage.setItem(OFFICE_SKIN_STORAGE_KEY, nextSkin);
+    } catch {
+      // Ignore storage quota errors
+    }
   }, []);
+
+  const toggleRightDrawer = useCallback(
+    (next: 'integrations' | 'inbox' | 'logs' | 'saas' | 'monitor', tab?: 'approvals' | 'commands') => {
+      if (tab) setInboxInitialTab(tab);
+      setRightDrawer((prev) => {
+        const opening = prev !== next || Boolean(tab && prev === 'inbox');
+        const target = prev === next && !tab ? 'none' : next;
+        if (opening && typeof window !== 'undefined' && window.innerWidth < 1280) {
+          setSelected(null);
+        }
+        return target;
+      });
+    },
+    []
+  );
 
   const loadPackByKeyOrUrl = useCallback(async (key: string, url: string) => {
     try {
@@ -288,6 +395,7 @@ export const ExecSuiteSlicePage: React.FC = () => {
           if (next) {
             setRightDrawer('none');
             setSelected(null);
+            setAinTalkOpen(false);
           }
           return next;
         });
@@ -329,6 +437,130 @@ export const ExecSuiteSlicePage: React.FC = () => {
     }
   };
 
+  const nextThinkAtByAgentRef = useRef<Record<string, number>>({});
+  const thinkingLockRef = useRef<boolean>(false);
+
+  const triggerAgentBrainThink = useCallback(async (agentId: string) => {
+    const ctxNow = latestThinkContextRef.current;
+    const snap = ctrlRef.current?.getSnapshot();
+    const selfActor = snap?.actors.find((a) => a.id === agentId);
+    if (!snap || !selfActor) return;
+
+    const profile = ctxNow.profiles[agentId];
+    thinkingLockRef.current = true;
+    setBrainThinkingAgentId(agentId);
+    ctrlRef.current?.setThinkingAgent(agentId);
+    setBrainErrorByAgent((prev) => ({ ...prev, [agentId]: null }));
+    try {
+      const peers = snap.actors
+        .filter((a) => a.id !== agentId)
+        .map((a) => ({
+          id: a.id,
+          nickname: a.nickname,
+          role: a.roleBadge,
+          roomId: a.roomId,
+          activity: a.activity,
+          u: a.u,
+          v: a.v,
+        }));
+      const res = await fetch(
+        `/api/office-platform/v1/tenants/${encodeURIComponent(ctxNow.tenantId)}/agents/${encodeURIComponent(agentId)}/think`,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            brandName: ctxNow.brandName,
+            roomId: selfActor.roomId,
+            solarHour: ctxNow.solarHour,
+            weather: ctxNow.weather,
+            curtainsClosed: ctxNow.curtainsClosed,
+            selfState: {
+              activity: selfActor.activity,
+              u: selfActor.u,
+              v: selfActor.v,
+              workIntensity: selfActor.workIntensity,
+              caffeineNeed: selfActor.caffeineNeed,
+              fatigue: selfActor.fatigue,
+              deskState: selfActor.deskState,
+              hasCoffeeOnDesk: selfActor.hasCoffeeOnDesk,
+            },
+            peers,
+            integrations: ctxNow.integrations,
+            modelId: profile?.modelId,
+          }),
+        }
+      );
+      const data = (await res.json().catch(() => ({}))) as {
+        ok?: boolean;
+        modelId?: string;
+        decision?: ExternalBrainDecision;
+        error?: string;
+      };
+      if (res.ok && data.ok && data.decision) {
+        const usedModel = data.modelId || profile?.modelId || 'gemini-4-hydrogen';
+        ctrlRef.current?.applyAgentBrainDecision(agentId, data.decision, {
+          modelId: usedModel,
+        });
+        const nextDelayMs = Math.max(12, Math.min(40, Number(data.decision.nextThinkSec) || 20)) * 1000;
+        nextThinkAtByAgentRef.current[agentId] = Date.now() + nextDelayMs;
+        const summaryLine = data.decision.thought || data.decision.action;
+        setLastBrainBanner(`${selfActor.nickname} (${usedModel}): ${summaryLine}`);
+      } else {
+        nextThinkAtByAgentRef.current[agentId] = Date.now() + 26_000;
+        setBrainErrorByAgent((prev) => ({
+          ...prev,
+          [agentId]: data.error || `AI 브레인 호출 실패 (HTTP ${res.status})`,
+        }));
+      }
+    } catch {
+      nextThinkAtByAgentRef.current[agentId] = Date.now() + 26_000;
+      setBrainErrorByAgent((prev) => ({
+        ...prev,
+        [agentId]: '서버 AI 브레인 API에 연결할 수 없습니다.',
+      }));
+    } finally {
+      thinkingLockRef.current = false;
+      setBrainThinkingAgentId((cur) => (cur === agentId ? null : cur));
+      ctrlRef.current?.setThinkingAgent(null);
+    }
+  }, []);
+
+  const handleUpdateAgentBrain = useCallback(
+    async (agentId: string, patch: { modelId?: string; autonomyEnabled?: boolean }) => {
+      const tenantId = pack.tenant.tenantId || 'invtry-hq';
+      setAgentBrainProfiles((prev) => {
+        const cur = prev[agentId] ?? { agentId, modelId: 'gemini-4-hydrogen', autonomyEnabled: true };
+        return {
+          ...prev,
+          [agentId]: {
+            ...cur,
+            ...(patch.modelId !== undefined ? { modelId: patch.modelId } : {}),
+            ...(patch.autonomyEnabled !== undefined ? { autonomyEnabled: patch.autonomyEnabled } : {}),
+          },
+        };
+      });
+      try {
+        const res = await fetch(
+          `/api/office-platform/v1/tenants/${encodeURIComponent(tenantId)}/agent-brains/${encodeURIComponent(agentId)}`,
+          {
+            method: 'PUT',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(patch),
+          }
+        );
+        if (res.ok) {
+          const data = (await res.json()) as { ok?: boolean; profile?: AgentBrainProfileState };
+          if (data.ok && data.profile) {
+            setAgentBrainProfiles((prev) => ({ ...prev, [agentId]: data.profile! }));
+          }
+        }
+      } catch {
+        // Keep optimistic local model selection
+      }
+    },
+    [pack.tenant.tenantId]
+  );
+
   // Mount 2D Pre-Rendered Engine once and bind live pack & spatial prop click handler
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -359,7 +591,86 @@ export const ExecSuiteSlicePage: React.FC = () => {
       ctrl.destroy();
       ctrlRef.current = null;
     };
-  }, []);
+  }, [triggerAgentBrainThink]);
+
+  // Fetch per-agent LLM Brain profiles when tenant changes
+  useEffect(() => {
+    const tenantId = pack.tenant.tenantId || 'invtry-hq';
+    let cancelled = false;
+    void fetch(`/api/office-platform/v1/tenants/${encodeURIComponent(tenantId)}/agent-brains`, { cache: 'no-store' })
+      .then((r) => (r.ok ? r.json() : null))
+      .then(
+        (
+          data: {
+            ok?: boolean;
+            models?: AgentBrainModelOption[];
+            profiles?: Record<string, AgentBrainProfileState>;
+          } | null
+        ) => {
+          if (cancelled || !data?.ok) return;
+          if (Array.isArray(data.models) && data.models.length > 0) {
+            setBrainModels(data.models);
+          }
+          if (data.profiles && typeof data.profiles === 'object') {
+            setAgentBrainProfiles((prev) => ({ ...prev, ...data.profiles }));
+          }
+        }
+      )
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [pack.tenant.tenantId]);
+
+  // Independent per-agent free-will scheduler: each executive follows their own nextThinkSec rhythm
+  useEffect(() => {
+    if (publicViewMode || snapshot?.autonomousRoamEnabled === false) return undefined;
+    const nowInit = Date.now();
+    const snapInit = ctrlRef.current?.getSnapshot();
+    if (snapInit) {
+      snapInit.actors.forEach((a, idx) => {
+        if (!nextThinkAtByAgentRef.current[a.id]) {
+          // Stagger initial independent decisions naturally (1.8s, 5.8s, 10.4s...)
+          nextThinkAtByAgentRef.current[a.id] = nowInit + 1800 + idx * 4200;
+        }
+      });
+    }
+
+    const pollIndependentWills = () => {
+      if (document.visibilityState !== 'visible' || thinkingLockRef.current) return;
+      const snap = ctrlRef.current?.getSnapshot();
+      if (!snap || snap.actors.length === 0) return;
+      const now = Date.now();
+      const dueActors = snap.actors.filter((a, idx) => {
+        const prof = latestThinkContextRef.current.profiles[a.id];
+        if (prof && !prof.autonomyEnabled) return false;
+        if (a.activity === 'WALKING') return false;
+        if (!nextThinkAtByAgentRef.current[a.id]) {
+          nextThinkAtByAgentRef.current[a.id] = now + 2000 + idx * 4200;
+          return false;
+        }
+        return now >= nextThinkAtByAgentRef.current[a.id];
+      });
+      if (dueActors.length === 0) return;
+      dueActors.sort((a, b) => (nextThinkAtByAgentRef.current[a.id] ?? 0) - (nextThinkAtByAgentRef.current[b.id] ?? 0));
+      const chosen = dueActors[0];
+      if (chosen) {
+        // Reserve next slot immediately to prevent double-firing before response resolves
+        nextThinkAtByAgentRef.current[chosen.id] = now + 22_000;
+        void triggerAgentBrainThink(chosen.id);
+      }
+    };
+
+    const interval = window.setInterval(pollIndependentWills, 1500);
+    return () => {
+      window.clearInterval(interval);
+    };
+  }, [publicViewMode, snapshot?.autonomousRoamEnabled, triggerAgentBrainThink]);
+
+  // Shift desktop camera slightly rightward when left Actor Inspector is open so name tags stay unobstructed
+  useEffect(() => {
+    ctrlRef.current?.setInspectorOpen(Boolean(!hudHidden && !publicViewMode && selected));
+  }, [hudHidden, publicViewMode, selected]);
 
   // Bind any dynamically loaded or switched `OfficePackManifest` 100% into the live canvas engine!
   useEffect(() => {
@@ -457,6 +768,47 @@ export const ExecSuiteSlicePage: React.FC = () => {
       setInitialProbeDone(true);
     }
   }, [pack.tenant.tenantId, pack.tenant.brandName, pack.tenant.githubRepo, pack.tenant.probeUrl]);
+
+  const loadRealProjectSnapshot = useCallback(
+    async (forceRefresh = false) => {
+      if (publicViewMode) return;
+      const tenantId = pack.tenant.tenantId || 'invtry-hq';
+      const readTok =
+        typeof window !== 'undefined' ? new URLSearchParams(window.location.search).get('token')?.trim() || '' : '';
+      setProjectRefreshing(true);
+      try {
+        const res = await fetch(
+          `/api/office-platform/v1/tenants/${encodeURIComponent(tenantId)}/project/snapshot${forceRefresh ? '?refresh=1' : ''}`,
+          {
+            cache: 'no-store',
+            headers: readTok ? { 'x-office-read-token': readTok } : undefined,
+          }
+        );
+        if (!res.ok) return;
+        const data = (await res.json()) as {
+          ok?: boolean;
+          snapshot?: RealProjectSnapshotDto;
+          activityLog?: ExecutiveActivityRecord[];
+        };
+        if (data.ok) {
+          if (data.snapshot) setProjectSnapshot(data.snapshot);
+          if (Array.isArray(data.activityLog)) setActivityLog(data.activityLog);
+        }
+      } catch {
+        // Keep last project snapshot if offline
+      } finally {
+        setProjectRefreshing(false);
+      }
+    },
+    [pack.tenant.tenantId, publicViewMode]
+  );
+
+  useEffect(() => {
+    if (publicViewMode) return;
+    void loadRealProjectSnapshot(false);
+    const timer = window.setInterval(() => void loadRealProjectSnapshot(false), 30_000);
+    return () => window.clearInterval(timer);
+  }, [publicViewMode, loadRealProjectSnapshot]);
 
   // Universal External Agent & App Bridge — Real-Time SSE Subscription + Tenant-Isolated State Hydration
   useEffect(() => {
@@ -574,6 +926,16 @@ export const ExecSuiteSlicePage: React.FC = () => {
           // ignore
         }
       });
+      es.addEventListener('activity_log', (msg) => {
+        try {
+          const entry = JSON.parse((msg as MessageEvent).data) as ExecutiveActivityRecord;
+          if (entry?.id) {
+            setActivityLog((prev) => [entry, ...prev.filter((a) => a.id !== entry.id)].slice(0, 80));
+          }
+        } catch {
+          // ignore
+        }
+      });
       es.onerror = () => {
         if (!closed) setBridgeConnected(false);
       };
@@ -630,6 +992,126 @@ export const ExecSuiteSlicePage: React.FC = () => {
   const handleSendDirectCommand = async (e: React.FormEvent) => {
     e.preventDefault();
     await sendDirectiveText(commandInput);
+  };
+
+  // SaaS Stage 2: Global Slash Command Bar (`/goal`, `/meeting`, `/deploy`, `/status`)
+  const handleSendGlobalSlashCommand = async (e?: React.FormEvent, explicitText?: string) => {
+    if (e) e.preventDefault();
+    const raw = (explicitText ?? globalCommandInput).trim();
+    if (!raw || commandSending) return;
+
+    const parsed = parseExecSlashCommand(raw, selectedLive?.id || 'exec-ceo');
+    const tenantId = pack.tenant.tenantId || 'invtry-hq';
+    setCommandSending(true);
+    setGlobalCommandNotice(null);
+
+    if (parsed.kind === 'status') {
+      void handleRunLiveProbe();
+    }
+
+    try {
+      const res = await fetch(`/api/office-platform/v1/tenants/${encodeURIComponent(tenantId)}/commands`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          kind: parsed.kind === 'directive' ? 'message' : parsed.kind,
+          agentId: parsed.targetAgentId,
+          note: raw,
+        }),
+      });
+      if (!res.ok) throw new Error('offline');
+      const data = (await res.json()) as { command?: QueuedCommandItem };
+      if (data.command) {
+        setCommands((prev) => [data.command!, ...prev.filter((c) => c.id !== data.command!.id)].slice(0, 20));
+      }
+      setLatestHeadline(parsed.relayHeadline);
+      if (parsed.triggersBoardroom && parsed.kind === 'meeting') {
+        ctrlRef.current?.triggerAppEvent('boardroom-council');
+      } else {
+        ctrlRef.current?.triggerRelayBriefing(parsed.relayHeadline, parsed.kind);
+      }
+      setGlobalCommandInput('');
+      setGlobalCommandNotice(
+        parsed.kind === 'goal'
+          ? `CEO→CTO→ARO 3단계 분해 및 큐 적재 완료`
+          : `지시 전송 완료 (${parsed.targetAgentId.replace('exec-', '').toUpperCase()})`
+      );
+    } catch {
+      for (const step of parsed.steps.length > 0 ? parsed.steps : [{ agentId: parsed.targetAgentId, roleLabel: 'EXEC', task: parsed.relayHeadline }]) {
+        ctrlRef.current?.handlePlatformBridgeEvent({
+          agentId: step.agentId,
+          action: parsed.kind === 'meeting' ? 'MEETING' : 'WORKING',
+          sourceApp: 'slash-command',
+          title: step.task,
+          deskProps: { notebook: true },
+        });
+      }
+      ctrlRef.current?.triggerRelayBriefing(parsed.relayHeadline, parsed.kind);
+      setLatestHeadline(parsed.relayHeadline);
+      setGlobalCommandInput('');
+      setGlobalCommandNotice('로컬 프리뷰 명령 반영 완료');
+    } finally {
+      setCommandSending(false);
+      window.setTimeout(() => setGlobalCommandNotice(null), 3400);
+    }
+  };
+
+  // SaaS Stage 1: Self-Serve Quick Workspace Apply (Updates brand, tenantId, GitHub repo immediately)
+  const handleQuickWorkspaceApply = async (next: { tenantId: string; brandName: string; githubRepo: string }) => {
+    const nextPack: OfficePackManifest = {
+      ...pack,
+      packId: `${next.tenantId}-pack-v1`,
+      tenant: {
+        ...pack.tenant,
+        tenantId: next.tenantId,
+        brandName: next.brandName,
+        githubRepo: next.githubRepo,
+      },
+    };
+    setPack(nextPack);
+    setActivePackKey('custom');
+    try {
+      const res = await fetch(`/api/office-platform/v1/tenants/${encodeURIComponent(next.tenantId)}/pack`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ pack: nextPack }),
+      });
+      if (res.ok) {
+        return { ok: true, message: `${next.brandName} (${next.tenantId}) 라이브 워크스페이스 발행 완료` };
+      }
+      return { ok: true, message: `${next.brandName} 프리뷰 적용됨 (서버 발행은 API 키 설정 후 저장)` };
+    } catch {
+      return { ok: true, message: `${next.brandName} 로컬 프리뷰 워크스페이스 적용 완료` };
+    }
+  };
+
+  // SaaS Stage 1: Instant 30-Second Connection Test Signal
+  const handleSendOnboardingTestSignal = async () => {
+    const tenantId = pack.tenant.tenantId || 'invtry-hq';
+    try {
+      const res = await fetch(`/api/office-platform/v1/tenants/${encodeURIComponent(tenantId)}/test-signal`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          agentId: 'exec-cto',
+          note: `${pack.tenant.brandName} 30초 연동 테스트 신호 수신 완료`,
+        }),
+      });
+      if (!res.ok) throw new Error('offline');
+      const data = (await res.json()) as { latencyMs?: number };
+      ctrlRef.current?.playSoundCue('approved');
+      return { ok: true, latencyMs: data.latencyMs, message: '실시간 브리지 신호 수신 확인 완료' };
+    } catch {
+      ctrlRef.current?.handlePlatformBridgeEvent({
+        agentId: 'exec-cto',
+        action: 'WORKING',
+        sourceApp: 'onboarding-test',
+        title: `${pack.tenant.brandName} 30초 연동 테스트 신호 수신 완료`,
+        deskProps: { notebook: true, tablet: true },
+      });
+      ctrlRef.current?.playSoundCue('approved');
+      return { ok: true, message: '로컬 무대 테스트 신호 반응 확인됨' };
+    }
   };
 
   const handleSyncLiveApprovals = async () => {
@@ -906,6 +1388,61 @@ export const ExecSuiteSlicePage: React.FC = () => {
     }
   };
 
+  const ainTalkApiBasePath = useMemo(() => {
+    const tid = encodeURIComponent(pack.tenant.tenantId || 'invtry-hq');
+    return `/api/office-platform/v1/tenants/${tid}/ain-talk`;
+  }, [pack.tenant.tenantId]);
+
+  const ainTalkSimDialogues = useMemo<SimDialogueEntry[]>(() => {
+    const logs = snapshot?.logs ?? [];
+    return logs.slice(0, 12).map((entry, idx) => {
+      const nick = entry.actorNickname || 'Anchor';
+      const matchedAgent = pack.agents.find(
+        (a) => a.nickname.toLowerCase() === nick.toLowerCase()
+      );
+      const fromId =
+        matchedAgent?.id ||
+        (nick.toLowerCase().includes('mirror')
+          ? 'exec-aro'
+          : nick.toLowerCase().includes('forge')
+            ? 'exec-cto'
+            : 'exec-ceo');
+      const fromRoleKo =
+        fromId === 'exec-aro' ? 'ARO' : fromId === 'exec-cto' ? 'CTO' : 'CEO';
+      return {
+        id: idx + 1,
+        timeLabel: entry.timeLabel,
+        fromId,
+        fromName: nick,
+        fromRoleKo,
+        toId: 'all-hands',
+        toName: '임원실',
+        toRoleKo: '임원실',
+        messageKo: entry.reasonKo,
+        messageEn: entry.reasonKo,
+        channel: 'OPS',
+      };
+    });
+  }, [snapshot?.logs, pack.agents]);
+
+  const handleFocusActorFromAinTalk = (actorId: string) => {
+    const normalized = actorId.toLowerCase();
+    if (normalized.includes('aro') || normalized.includes('audit') || normalized.includes('mirror')) {
+      handlePreset('ARO');
+    } else if (normalized.includes('cto') || normalized.includes('forge') || normalized.includes('stitch')) {
+      handlePreset('CTO');
+    } else {
+      handlePreset('CEO');
+    }
+  };
+
+  const handleAinTalkMessageSent = (_roomId: AinTalkRoomId, text: string) => {
+    const preview = text.trim().slice(0, 48);
+    if (preview) {
+      setLatestHeadline(`AIN Talk 지시 · ${preview}`);
+    }
+  };
+
   const handleToggleFollow = (actorId: ExecLiveActorState['id']) => {
     const next = snapshot?.followActorId === actorId ? null : actorId;
     ctrlRef.current?.setFollowActor(next);
@@ -935,9 +1472,8 @@ export const ExecSuiteSlicePage: React.FC = () => {
 
   return (
     <div
+      className="exec-slice-root"
       style={{
-        width: '100vw',
-        height: '100dvh',
         display: 'flex',
         flexDirection: 'column',
         background: isNoir ? '#0E0F12' : '#F1F2ED',
@@ -947,24 +1483,84 @@ export const ExecSuiteSlicePage: React.FC = () => {
         position: 'relative',
       }}
     >
-      {/* Top Apple HIG Monochrome Control Bar (hidden cleanly in HUD Wallpaper mode!) */}
-      {!hudHidden && (
+      {/* Public Spectator Mode Top Bar (`?view=public` — Privacy-Masked Read-Only Viewer) */}
+      {!hudHidden && publicViewMode && (
         <header
-          data-testid="slice-top-header"
+          data-testid="slice-public-header"
+          className="exec-slice-header"
           style={{
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'space-between',
-            gap: 8,
-            padding: '8px 14px',
-            borderBottom: isNoir ? '1px solid rgba(255,255,255,0.08)' : '1px solid rgba(24,24,27,0.08)',
-            background: isNoir ? 'rgba(14, 15, 18, 0.90)' : 'rgba(241, 242, 237, 0.92)',
+            borderBottom: `1px solid ${activeSkin.borderAccent}`,
+            background: isNoir ? activeSkin.surfaceTintNoir : activeSkin.surfaceTintDay,
             backdropFilter: 'blur(12px)',
-            flexWrap: 'wrap',
             zIndex: 20,
           }}
         >
-          <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+          <div className="exec-slice-header-left">
+            <span
+              style={{
+                width: 22,
+                height: 22,
+                borderRadius: 6,
+                background: activeSkin.accentHex,
+                color: '#0E0F12',
+                fontWeight: 800,
+                fontSize: 10,
+                display: 'inline-flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+              }}
+            >
+              {pack.tenant.brandName.slice(0, 2)}
+            </span>
+            <strong style={{ fontSize: 13, letterSpacing: '-0.02em' }}>{pack.tenant.brandName} AI HQ</strong>
+            <span
+              style={{
+                fontSize: 10.5,
+                fontWeight: 700,
+                padding: '2.5px 8px',
+                borderRadius: 999,
+                background: 'rgba(74, 222, 128, 0.16)',
+                color: '#4ADE80',
+              }}
+            >
+              ● LIVE 공개 관제 (민감 정보 마스킹됨)
+            </span>
+          </div>
+          <div className="exec-slice-header-controls">
+            <button
+              type="button"
+              data-testid="slice-exit-public-view"
+              onClick={() => setPublicViewMode(false)}
+              style={{
+                padding: '4.5px 10px',
+                borderRadius: 999,
+                border: isNoir ? '1px solid rgba(255,255,255,0.2)' : '1px solid rgba(24,24,27,0.2)',
+                background: 'transparent',
+                color: 'inherit',
+                fontSize: 11,
+                fontWeight: 700,
+                cursor: 'pointer',
+              }}
+            >
+              ← 운영자 모드로 복귀
+            </button>
+          </div>
+        </header>
+      )}
+
+      {/* Top Apple HIG Monochrome Control Bar (hidden cleanly in HUD Wallpaper mode or Public mode!) */}
+      {!hudHidden && !publicViewMode && (
+        <header
+          data-testid="slice-top-header"
+          className="exec-slice-header"
+          style={{
+            borderBottom: `1px solid ${activeSkin.borderAccent}`,
+            background: isNoir ? activeSkin.surfaceTintNoir : activeSkin.surfaceTintDay,
+            backdropFilter: 'blur(12px)',
+            zIndex: 20,
+          }}
+        >
+          <div className="exec-slice-header-left">
             <span
               style={{
                 width: 24,
@@ -977,18 +1573,21 @@ export const ExecSuiteSlicePage: React.FC = () => {
                 display: 'inline-flex',
                 alignItems: 'center',
                 justifyContent: 'center',
+                flexShrink: 0,
               }}
             >
               {pack.tenant.brandName.slice(0, 2)}
             </span>
-            <strong data-testid="slice-brand-title" style={{ fontSize: 13, letterSpacing: '-0.02em' }}>
-              {pack.tenant.brandName} · {pack.tenant.taglineKo}
+            <strong data-testid="slice-brand-title" style={{ fontSize: 13, letterSpacing: '-0.02em', whiteSpace: 'nowrap' }}>
+              {pack.tenant.brandName}
+              <span className="exec-slice-brand-tagline"> · {pack.tenant.taglineKo}</span>
             </strong>
 
             {/* Zero-Code White-Label Customer Pack Switcher */}
             <button
               type="button"
               data-testid="slice-pack-switch"
+              className="exec-slice-pack-switch-btn"
               onClick={handleSwitchWhiteLabelPack}
               title="코드 수정 없이 다른 고객사 화이트라벨 사옥 팩으로 즉시 전환"
               style={{
@@ -1001,15 +1600,22 @@ export const ExecSuiteSlicePage: React.FC = () => {
                 fontWeight: 700,
                 cursor: 'pointer',
                 whiteSpace: 'nowrap',
+                flexShrink: 0,
               }}
             >
-              {activePackKey === 'acme' ? '← iNVTRY 복귀' : '고객사 팩 전환 ⇄'}
+              <span className="exec-slice-label-desktop">
+                {activePackKey === 'acme' ? '← iNVTRY 복귀' : '고객사 팩 전환 ⇄'}
+              </span>
+              <span className="exec-slice-label-mobile">
+                {activePackKey === 'acme' ? '← iN' : '팩 ⇄'}
+              </span>
             </button>
 
             {/* Seamless Multi-Room Switcher Segmented Control */}
             <div
               role="tablist"
               aria-label="사옥 공간 전환"
+              className="exec-slice-room-tabs"
               style={{
                 display: 'inline-flex',
                 alignItems: 'center',
@@ -1018,6 +1624,7 @@ export const ExecSuiteSlicePage: React.FC = () => {
                 background: isNoir ? 'rgba(255,255,255,0.08)' : 'rgba(24,24,27,0.08)',
                 border: isNoir ? '1px solid rgba(255,255,255,0.12)' : '1px solid rgba(24,24,27,0.12)',
                 gap: 2,
+                flexShrink: 0,
               }}
             >
               {(
@@ -1034,6 +1641,7 @@ export const ExecSuiteSlicePage: React.FC = () => {
                     role="tab"
                     aria-selected={active}
                     data-testid={`slice-room-${rm.id}`}
+                    className="exec-slice-room-tab"
                     onClick={() => handleSwitchRoom(rm.id)}
                     style={{
                       display: 'inline-flex',
@@ -1093,6 +1701,7 @@ export const ExecSuiteSlicePage: React.FC = () => {
             </div>
 
             <span
+              className="exec-slice-live-pill"
               style={{
                 fontSize: 11,
                 padding: '2px 8px',
@@ -1107,18 +1716,28 @@ export const ExecSuiteSlicePage: React.FC = () => {
                 fontWeight: 600,
                 fontVariantNumeric: 'tabular-nums',
                 whiteSpace: 'nowrap',
+                flexShrink: 0,
               }}
             >
-              {snapshot?.doorOpen
-                ? '● 자동문 열림'
-                : activeRoomId === 'boardroom-suite' && snapshot?.boardroomOledActive
-                  ? '● OLED 워룸 가동'
-                  : `${bridgeConnected ? '● LIVE ' : ''}${hourDisplay} · ${liveWeatherBadge}`}
+              <span className="exec-slice-label-desktop">
+                {snapshot?.doorOpen
+                  ? '● 자동문 열림'
+                  : activeRoomId === 'boardroom-suite' && snapshot?.boardroomOledActive
+                    ? '● OLED 워룸 가동'
+                    : `${bridgeConnected ? '● LIVE ' : ''}${hourDisplay} · ${liveWeatherBadge}`}
+              </span>
+              <span className="exec-slice-label-mobile">
+                {snapshot?.doorOpen
+                  ? '● 자동문'
+                  : activeRoomId === 'boardroom-suite' && snapshot?.boardroomOledActive
+                    ? '● OLED'
+                    : `${bridgeConnected ? '● ' : ''}${hourDisplay}`}
+              </span>
             </span>
           </div>
 
           {/* Camera Focus & Key Operations Controls */}
-          <div style={{ display: 'flex', gap: 5, flexWrap: 'wrap', alignItems: 'center' }}>
+          <div className="exec-slice-header-controls">
             {activePresets.map((p) => (
               <button
                 key={p.key}
@@ -1140,6 +1759,25 @@ export const ExecSuiteSlicePage: React.FC = () => {
                 {p.label}
               </button>
             ))}
+
+            <button
+              type="button"
+              data-testid="slice-toggle-saas"
+              onClick={() => toggleRightDrawer('saas')}
+              style={{
+                padding: '4.5px 9.5px',
+                borderRadius: 999,
+                border: '1px solid rgba(74, 222, 128, 0.55)',
+                background: rightDrawer === 'saas' ? '#4ADE80' : 'rgba(74, 222, 128, 0.14)',
+                color: rightDrawer === 'saas' ? '#0E0F12' : isNoir ? '#86EFAC' : '#166534',
+                fontSize: 11,
+                fontWeight: 700,
+                cursor: 'pointer',
+                whiteSpace: 'nowrap',
+              }}
+            >
+              30초 연동 · 공유
+            </button>
 
             <button
               type="button"
@@ -1187,6 +1825,66 @@ export const ExecSuiteSlicePage: React.FC = () => {
               }}
             >
               인박스 ({approvals.length})
+            </button>
+
+            <button
+              type="button"
+              data-testid="slice-toggle-aintalk"
+              onClick={() => setAinTalkOpen((prev) => !prev)}
+              style={{
+                padding: '4.5px 9.5px',
+                borderRadius: 999,
+                border: ainTalkOpen
+                  ? '1px solid #FFFFFF'
+                  : isNoir
+                    ? '1px solid rgba(255,255,255,0.22)'
+                    : '1px solid rgba(24,24,27,0.22)',
+                background: ainTalkOpen
+                  ? isNoir
+                    ? '#FFFFFF'
+                    : '#18181B'
+                  : isNoir
+                    ? 'rgba(255,255,255,0.08)'
+                    : 'rgba(24,24,27,0.06)',
+                color: ainTalkOpen ? (isNoir ? '#18181B' : '#FFFFFF') : 'inherit',
+                fontSize: 11,
+                fontWeight: 700,
+                cursor: 'pointer',
+                whiteSpace: 'nowrap',
+              }}
+            >
+              AIN Talk
+            </button>
+
+            <button
+              type="button"
+              data-testid="slice-toggle-monitor"
+              onClick={() => toggleRightDrawer('monitor')}
+              style={{
+                padding: '4.5px 9.5px',
+                borderRadius: 999,
+                border:
+                  rightDrawer === 'monitor'
+                    ? '1px solid #4ADE80'
+                    : '1px solid rgba(74, 222, 128, 0.45)',
+                background:
+                  rightDrawer === 'monitor'
+                    ? '#4ADE80'
+                    : 'rgba(74, 222, 128, 0.12)',
+                color:
+                  rightDrawer === 'monitor'
+                    ? '#0E0F12'
+                    : isNoir
+                      ? '#86EFAC'
+                      : '#166534',
+                fontSize: 11,
+                fontWeight: 700,
+                cursor: 'pointer',
+                fontVariantNumeric: 'tabular-nums',
+                whiteSpace: 'nowrap',
+              }}
+            >
+              ● 실시간 모니터
             </button>
 
             <button
@@ -1332,38 +2030,252 @@ export const ExecSuiteSlicePage: React.FC = () => {
       <main style={{ flex: 1, position: 'relative', minHeight: 0, width: '100%' }}>
         <canvas
           ref={canvasRef}
-          style={{ width: '100%', height: '100%', display: 'block', cursor: 'grab', touchAction: 'none' }}
+          style={{
+            width: '100%',
+            height: '100%',
+            display: 'block',
+            cursor: 'grab',
+            touchAction: 'none',
+            filter: activeSkin.canvasFilter,
+            transition: 'filter 0.25s ease',
+          }}
         />
 
-        {/* Minimal Floating Restore Pill in HUD Wallpaper Mode (`H` key) */}
-        {hudHidden && (
+        {/* Compact Always-Visible Executive Movement & Meaning Strip (Top-Left, Collapsible) */}
+        {!hudHidden && !publicViewMode && !selected && snapshot && (
+          <div
+            data-testid="slice-live-mission-strip"
+            className="exec-slice-mission-strip"
+            style={{
+              position: 'absolute',
+              top: 14,
+              left: 14,
+              zIndex: 16,
+              width: missionStripCollapsed ? 'auto' : 308,
+              maxWidth: 'calc(100vw - 28px)',
+              borderRadius: 12,
+              padding: missionStripCollapsed ? '6px 10px' : '8px 10px',
+              background: isNoir ? 'rgba(14, 16, 21, 0.84)' : 'rgba(255, 255, 255, 0.90)',
+              border: isNoir ? '1px solid rgba(255,255,255,0.12)' : '1px solid rgba(24,24,27,0.12)',
+              backdropFilter: 'blur(14px)',
+              boxShadow: '0 10px 28px rgba(0,0,0,0.24)',
+              fontVariantNumeric: 'tabular-nums',
+            }}
+          >
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+              <button
+                type="button"
+                onClick={() => setMissionStripCollapsed((prev) => !prev)}
+                style={{
+                  border: 'none',
+                  background: 'transparent',
+                  color: 'inherit',
+                  padding: 0,
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: 6,
+                  fontSize: 11,
+                  fontWeight: 700,
+                  cursor: 'pointer',
+                }}
+              >
+                <span style={{ width: 6.5, height: 6.5, borderRadius: '50%', background: '#4ADE80' }} />
+                <span>
+                  실 프로젝트 동작 모니터
+                  {projectSnapshot ? ` · P0 ${projectSnapshot.secrets.pendingP0Count}건` : ''}
+                </span>
+                <span style={{ opacity: 0.6, fontSize: 10 }}>{missionStripCollapsed ? '▾' : '▴'}</span>
+              </button>
+              {!missionStripCollapsed && (
+                <button
+                  type="button"
+                  onClick={() => toggleRightDrawer('monitor')}
+                  style={{
+                    border: 'none',
+                    background: 'transparent',
+                    color: isNoir ? '#86EFAC' : '#166534',
+                    fontSize: 10.5,
+                    fontWeight: 700,
+                    cursor: 'pointer',
+                    padding: 0,
+                  }}
+                >
+                  상세 ↗
+                </button>
+              )}
+            </div>
+
+            {!missionStripCollapsed && (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 5, marginTop: 7 }}>
+                {snapshot.actors.map((actor) => {
+                  const isMoving = actor.activity === 'WALKING';
+                  const isThinking = brainThinkingAgentId === actor.id;
+                  return (
+                    <button
+                      key={actor.id}
+                      type="button"
+                      data-testid={`mission-strip-actor-${actor.id}`}
+                      onClick={() => handleFocusActorFromAinTalk(actor.id)}
+                      style={{
+                        display: 'flex',
+                        flexDirection: 'column',
+                        gap: 2,
+                        textAlign: 'left',
+                        width: '100%',
+                        padding: '5px 7px',
+                        borderRadius: 8,
+                        border: isMoving
+                          ? '1px solid rgba(74, 222, 128, 0.45)'
+                          : isNoir
+                            ? '1px solid rgba(255,255,255,0.08)'
+                            : '1px solid rgba(24,24,27,0.08)',
+                        background: isNoir ? 'rgba(255,255,255,0.04)' : 'rgba(24,24,27,0.035)',
+                        color: 'inherit',
+                        cursor: 'pointer',
+                      }}
+                    >
+                      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 6 }}>
+                        <span style={{ fontSize: 10.5, fontWeight: 700 }}>
+                          {actor.nickname} · {actor.roleBadge}
+                        </span>
+                        <span
+                          style={{
+                            fontSize: 9.5,
+                            fontWeight: 700,
+                            color: isThinking
+                              ? '#FDE68A'
+                              : isMoving
+                                ? isNoir
+                                  ? '#86EFAC'
+                                  : '#166534'
+                                : isNoir
+                                  ? '#A1A1AA'
+                                  : '#52525B',
+                          }}
+                        >
+                          {isThinking ? '실무 판단 중...' : actor.actionLocationLabelKo}
+                        </span>
+                      </div>
+                      <div
+                        style={{
+                          fontSize: 10.5,
+                          opacity: 0.88,
+                          overflow: 'hidden',
+                          textOverflow: 'ellipsis',
+                          whiteSpace: 'nowrap',
+                        }}
+                      >
+                        {actor.actionMeaningKo || actor.statusKo}
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* Apple HIG Floating Zoom Controls (Pinch + One-Tap Zoom In/Out/Reset) */}
+        <div
+          data-testid="slice-zoom-dock"
+          className={`exec-slice-zoom-dock ${isNoir ? 'is-noir' : 'is-day'}`}
+          role="group"
+          aria-label="화면 줌 조절"
+        >
           <button
             type="button"
-            data-testid="slice-hud-restore"
-            onClick={() => setHudHidden(false)}
+            data-testid="slice-zoom-out"
+            className="exec-slice-zoom-btn"
+            aria-label="축소"
+            onClick={() => ctrlRef.current?.zoomBy(0.82)}
+          >
+            −
+          </button>
+          <button
+            type="button"
+            data-testid="slice-zoom-reset"
+            className="exec-slice-zoom-btn exec-slice-zoom-readout"
+            aria-label="화면 배율 초기화"
+            onClick={() => {
+              setPreset('ALL');
+              ctrlRef.current?.resetCamera();
+            }}
+          >
+            {Math.round((snapshot?.zoom ?? 1) * 100)}%
+          </button>
+          <button
+            type="button"
+            data-testid="slice-zoom-in"
+            className="exec-slice-zoom-btn"
+            aria-label="확대"
+            onClick={() => ctrlRef.current?.zoomBy(1.22)}
+          >
+            +
+          </button>
+        </div>
+
+        {/* Minimal Floating Restore Pill in HUD Wallpaper Mode (`H` key) + Critical Approval Quick-Open */}
+        {hudHidden && (
+          <div
             style={{
               position: 'absolute',
               bottom: 16,
               right: 16,
-              padding: '7px 14px',
-              borderRadius: 999,
-              border: '1px solid rgba(255,255,255,0.22)',
-              background: 'rgba(14, 15, 18, 0.78)',
-              color: '#F4F4F5',
-              backdropFilter: 'blur(12px)',
-              fontSize: 11.5,
-              fontWeight: 700,
-              cursor: 'pointer',
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: 6,
               zIndex: 25,
-              boxShadow: '0 8px 24px rgba(0,0,0,0.38)',
             }}
           >
-            HUD 복원 (H){approvals.length > 0 ? ` · 결재 ${approvals.length}` : ''}
-          </button>
+            {!publicViewMode && approvals.length > 0 && (
+              <button
+                type="button"
+                data-testid="slice-hud-quick-approval"
+                onClick={() => {
+                  setHudHidden(false);
+                  toggleRightDrawer('inbox', 'approvals');
+                }}
+                className="exec-slice-approval-pulse"
+                style={{
+                  padding: '7px 13px',
+                  borderRadius: 999,
+                  border: '1px solid rgba(251, 191, 36, 0.8)',
+                  background: 'rgba(24, 18, 8, 0.88)',
+                  color: '#FDE68A',
+                  backdropFilter: 'blur(12px)',
+                  fontSize: 11.5,
+                  fontWeight: 700,
+                  cursor: 'pointer',
+                  fontVariantNumeric: 'tabular-nums',
+                }}
+              >
+                ● 결재 대기 {approvals.length}건 바로 확인
+              </button>
+            )}
+            <button
+              type="button"
+              data-testid="slice-hud-restore"
+              onClick={() => setHudHidden(false)}
+              style={{
+                padding: '7px 14px',
+                borderRadius: 999,
+                border: '1px solid rgba(255,255,255,0.22)',
+                background: 'rgba(14, 15, 18, 0.78)',
+                color: '#F4F4F5',
+                backdropFilter: 'blur(12px)',
+                fontSize: 11.5,
+                fontWeight: 700,
+                cursor: 'pointer',
+                boxShadow: '0 8px 24px rgba(0,0,0,0.38)',
+              }}
+            >
+              HUD 복원 (H)
+            </button>
+          </div>
         )}
 
-        {/* Real-Time Bi-Directional MCP/Webhook Human Approval Card (hidden when Inbox drawer open or HUD hidden) */}
-        {!hudHidden && approvals.length > 0 && rightDrawer !== 'inbox' && (
+        {/* Real-Time Bi-Directional MCP/Webhook Human Approval Card (hidden when Inbox open, HUD hidden, or Public mode) */}
+        {!hudHidden && !publicViewMode && approvals.length > 0 && rightDrawer !== 'inbox' && (
           <aside
             data-testid="slice-approval-card"
             style={{
@@ -1454,9 +2366,10 @@ export const ExecSuiteSlicePage: React.FC = () => {
         )}
 
         {/* Selected Executive Command & Artifact Inspector */}
-        {!hudHidden && selectedLive && (
+        {!hudHidden && !publicViewMode && selectedLive && (
           <aside
             data-testid="slice-actor-inspector"
+            className="exec-slice-mobile-sheet"
             style={{
               position: 'absolute',
               top: 14,
@@ -1531,6 +2444,119 @@ export const ExecSuiteSlicePage: React.FC = () => {
                 </div>
               )}
             </div>
+
+            {/* Individual Per-Agent LLM Brain & Free-Roam Autonomy Controls */}
+            {(() => {
+              const prof = agentBrainProfiles[selectedLive.id] ?? {
+                agentId: selectedLive.id,
+                modelId: 'gemini-4-hydrogen',
+                autonomyEnabled: true,
+              };
+              const isThinking = brainThinkingAgentId === selectedLive.id;
+              const brainErr = brainErrorByAgent[selectedLive.id];
+              return (
+                <div
+                  data-testid="slice-agent-brain-panel"
+                  style={{
+                    marginTop: 9,
+                    padding: '8px 9px',
+                    borderRadius: 10,
+                    background: isNoir ? 'rgba(255,255,255,0.05)' : 'rgba(24,24,27,0.04)',
+                    border: isNoir ? '1px solid rgba(255,255,255,0.1)' : '1px solid rgba(24,24,27,0.1)',
+                    display: 'flex',
+                    flexDirection: 'column',
+                    gap: 6,
+                  }}
+                >
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6 }}>
+                    <span style={{ fontSize: 10.5, fontWeight: 700, opacity: 0.78 }}>
+                      개별 AI 모델 브레인 (자율 행동)
+                    </span>
+                    <button
+                      type="button"
+                      data-testid="slice-agent-autonomy-toggle"
+                      onClick={() =>
+                        void handleUpdateAgentBrain(selectedLive.id, {
+                          autonomyEnabled: !prof.autonomyEnabled,
+                        })
+                      }
+                      style={{
+                        padding: '2px 7px',
+                        borderRadius: 999,
+                        border: prof.autonomyEnabled
+                          ? '1px solid rgba(74, 222, 128, 0.5)'
+                          : isNoir
+                            ? '1px solid rgba(255,255,255,0.18)'
+                            : '1px solid rgba(24,24,27,0.18)',
+                        background: prof.autonomyEnabled ? 'rgba(74, 222, 128, 0.16)' : 'transparent',
+                        color: prof.autonomyEnabled ? '#4ADE80' : 'inherit',
+                        fontSize: 10,
+                        fontWeight: 700,
+                        cursor: 'pointer',
+                      }}
+                    >
+                      {prof.autonomyEnabled ? '자율 ON' : '자율 OFF'}
+                    </button>
+                  </div>
+                  <select
+                    data-testid="slice-agent-model-select"
+                    aria-label="에이전트 개별 모델 선택"
+                    value={prof.modelId}
+                    onChange={(e) => void handleUpdateAgentBrain(selectedLive.id, { modelId: e.target.value })}
+                    style={{
+                      width: '100%',
+                      padding: '5px 7px',
+                      borderRadius: 7,
+                      border: isNoir ? '1px solid rgba(255,255,255,0.16)' : '1px solid rgba(24,24,27,0.18)',
+                      background: isNoir ? '#14161C' : '#FFFFFF',
+                      color: 'inherit',
+                      fontSize: 11,
+                      fontWeight: 600,
+                    }}
+                  >
+                    {brainModels.map((m) => (
+                      <option key={m.id} value={m.id}>
+                        {m.label}
+                      </option>
+                    ))}
+                  </select>
+                  <button
+                    type="button"
+                    data-testid="slice-agent-think-now"
+                    disabled={isThinking}
+                    onClick={() => void triggerAgentBrainThink(selectedLive.id)}
+                    style={{
+                      padding: '5.5px 9px',
+                      borderRadius: 8,
+                      border: '1px solid rgba(214, 184, 137, 0.55)',
+                      background: isThinking ? 'rgba(214, 184, 137, 0.12)' : 'rgba(214, 184, 137, 0.2)',
+                      color: 'inherit',
+                      fontSize: 11,
+                      fontWeight: 700,
+                      cursor: isThinking ? 'wait' : 'pointer',
+                    }}
+                  >
+                    {isThinking ? '모델 사고 중...' : '지금 스스로 생각하고 행동하기'}
+                  </button>
+                  {selectedLive.lastBrainThought && (
+                    <div
+                      data-testid="slice-agent-last-thought"
+                      style={{ fontSize: 10.5, opacity: 0.78, lineHeight: 1.38 }}
+                    >
+                      최근 판단: “{selectedLive.lastBrainThought}”
+                    </div>
+                  )}
+                  {brainErr && (
+                    <div
+                      data-testid="slice-agent-brain-error"
+                      style={{ fontSize: 10, color: '#FBBF24', lineHeight: 1.35 }}
+                    >
+                      {brainErr}
+                    </div>
+                  )}
+                </div>
+              );
+            })()}
 
             {/* Context Quick Command Chips + Direct Natural-Language Command Bar */}
             <form onSubmit={(e) => void handleSendDirectCommand(e)} style={{ marginTop: 9 }}>
@@ -1702,8 +2728,50 @@ export const ExecSuiteSlicePage: React.FC = () => {
           </aside>
         )}
 
+        {/* SaaS Stage 1 & 3 Onboarding, Privacy-Masked Share & Office Skins Drawer */}
+        {!hudHidden && !publicViewMode && rightDrawer === 'saas' && (
+          <SaasOnboardingShareDrawer
+            isNoir={isNoir}
+            tenantId={pack.tenant.tenantId || 'invtry-hq'}
+            brandName={pack.tenant.brandName}
+            githubRepo={pack.tenant.githubRepo || 'RaymandooMoon/Ainventory'}
+            activeSkinId={officeSkinId}
+            onSelectSkin={handleSelectOfficeSkin}
+            onQuickWorkspaceApply={handleQuickWorkspaceApply}
+            onSendTestSignal={handleSendOnboardingTestSignal}
+            onOpenPublicPreview={() => {
+              setRightDrawer('none');
+              setSelected(null);
+              setPublicViewMode(true);
+            }}
+            onClose={() => setRightDrawer('none')}
+          />
+        )}
+
+        {/* Live Real-Project & Executive Movement Monitor Drawer */}
+        {!hudHidden && !publicViewMode && rightDrawer === 'monitor' && snapshot && (
+          <LiveProjectMonitorDrawer
+            isNoir={isNoir}
+            tenantId={pack.tenant.tenantId || 'invtry-hq'}
+            brandName={pack.tenant.brandName}
+            actors={snapshot.actors}
+            projectSnapshot={projectSnapshot}
+            activityLog={activityLog}
+            integrations={integrations}
+            refreshing={projectRefreshing}
+            thinkingAgentId={brainThinkingAgentId}
+            onRefreshProject={() => {
+              void loadRealProjectSnapshot(true);
+              void handleRunLiveProbe();
+            }}
+            onFocusActor={(actorId) => handleFocusActorFromAinTalk(actorId)}
+            onTriggerThink={(agentId) => void triggerAgentBrainThink(agentId)}
+            onClose={() => setRightDrawer('none')}
+          />
+        )}
+
         {/* 6-System Live Integrations Hub Drawer */}
-        {!hudHidden && rightDrawer === 'integrations' && (
+        {!hudHidden && !publicViewMode && rightDrawer === 'integrations' && (
           <OfficeIntegrationsDrawer
             isNoir={isNoir}
             tenantId={pack.tenant.tenantId || 'invtry-hq'}
@@ -1718,7 +2786,7 @@ export const ExecSuiteSlicePage: React.FC = () => {
         )}
 
         {/* Unified Approval & Command Inbox Drawer (with 2-Step Confirmation Modal!) */}
-        {!hudHidden && rightDrawer === 'inbox' && (
+        {!hudHidden && !publicViewMode && rightDrawer === 'inbox' && (
           <ApprovalCommandInboxDrawer
             isNoir={isNoir}
             brandName={pack.tenant.brandName}
@@ -1736,7 +2804,7 @@ export const ExecSuiteSlicePage: React.FC = () => {
         )}
 
         {/* Autonomous Thought & Decision Log Drawer */}
-        {!hudHidden && rightDrawer === 'logs' && snapshot && (
+        {!hudHidden && !publicViewMode && rightDrawer === 'logs' && snapshot && (
           <aside
             data-testid="slice-logs-drawer"
             style={{
@@ -1787,27 +2855,114 @@ export const ExecSuiteSlicePage: React.FC = () => {
         )}
       </main>
 
-      {/* Bottom Dock: Clean Operations Mode Strip (default) + Expandable Sandbox Simulator */}
-      {!hudHidden && (
+      {/* Bottom Dock: Global /goal Command Bar + Clean Operations Strip + Expandable Sandbox */}
+      {!hudHidden && !publicViewMode && (
         <footer
+          className="exec-slice-footer"
           style={{
-            display: 'flex',
-            flexDirection: 'column',
-            gap: 7,
-            padding: '7px 14px 9px',
-            borderTop: isNoir ? '1px solid rgba(255,255,255,0.08)' : '1px solid rgba(24,24,27,0.08)',
-            background: isNoir ? 'rgba(14, 15, 18, 0.94)' : 'rgba(241, 242, 237, 0.95)',
+            borderTop: `1px solid ${activeSkin.borderAccent}`,
+            background: isNoir ? activeSkin.surfaceTintNoir : activeSkin.surfaceTintDay,
             zIndex: 20,
           }}
         >
+          {/* SaaS Stage 2: Global Slash Command Bar (`/goal`, `/meeting`, `/deploy`, `/status`) */}
+          <form
+            data-testid="slice-slash-command-bar"
+            className="exec-slice-slash-bar"
+            onSubmit={(e) => void handleSendGlobalSlashCommand(e)}
+          >
+            <div className="exec-slice-slash-chips">
+              {SLASH_COMMAND_SUGGESTIONS.map((item) => (
+                <button
+                  key={item.command}
+                  type="button"
+                  data-testid={`slice-slash-chip-${item.command.slice(1)}`}
+                  onClick={() => {
+                    if (item.command === '/status') {
+                      void handleSendGlobalSlashCommand(undefined, '/status');
+                    } else {
+                      setGlobalCommandInput(item.template);
+                    }
+                  }}
+                  style={{
+                    padding: '3px 7.5px',
+                    borderRadius: 999,
+                    border: isNoir ? '1px solid rgba(255,255,255,0.14)' : '1px solid rgba(24,24,27,0.14)',
+                    background: 'transparent',
+                    color: 'inherit',
+                    fontSize: 10.5,
+                    fontWeight: 700,
+                    cursor: 'pointer',
+                    whiteSpace: 'nowrap',
+                    fontFamily: 'ui-monospace, SFMono-Regular, Menlo, monospace',
+                  }}
+                >
+                  {item.command}
+                </button>
+              ))}
+            </div>
+            <input
+              type="text"
+              data-testid="slice-slash-input"
+              className="exec-slice-slash-input"
+              value={globalCommandInput}
+              onChange={(e) => setGlobalCommandInput(e.target.value)}
+              placeholder="/goal 목표 입력 (CEO→CTO→ARO 자동 분해) · /meeting · /deploy · /status"
+              style={{
+                flex: 1,
+                minWidth: 160,
+                padding: '5px 10px',
+                borderRadius: 999,
+                border: isNoir ? '1px solid rgba(255,255,255,0.16)' : '1px solid rgba(24,24,27,0.16)',
+                background: isNoir ? 'rgba(0,0,0,0.34)' : 'rgba(255,255,255,0.86)',
+                color: 'inherit',
+                fontSize: 11.5,
+                outline: 'none',
+              }}
+            />
+            <button
+              type="submit"
+              data-testid="slice-slash-submit"
+              className="exec-slice-slash-submit"
+              disabled={commandSending || !globalCommandInput.trim()}
+              style={{
+                padding: '5px 12px',
+                borderRadius: 999,
+                border: 'none',
+                background: globalCommandInput.trim() ? (isNoir ? '#FFFFFF' : '#18181B') : 'rgba(128,128,138,0.25)',
+                color: globalCommandInput.trim() ? (isNoir ? '#0E0F12' : '#FFFFFF') : 'inherit',
+                fontSize: 11,
+                fontWeight: 700,
+                cursor: commandSending || !globalCommandInput.trim() ? 'default' : 'pointer',
+                whiteSpace: 'nowrap',
+              }}
+            >
+              <span className="exec-slice-label-desktop">{commandSending ? '전송 중' : '명령 실행'}</span>
+              <span className="exec-slice-label-mobile">{commandSending ? '전송' : '실행'}</span>
+            </button>
+            {globalCommandNotice && (
+              <span
+                data-testid="slice-slash-notice"
+                style={{ fontSize: 10.5, fontWeight: 700, color: '#4ADE80', whiteSpace: 'nowrap' }}
+              >
+                {globalCommandNotice}
+              </span>
+            )}
+          </form>
+
           {/* Minimal Live Operations Strip */}
           <div
             data-testid="slice-ops-strip"
-            style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap' }}
+            className="exec-slice-footer-row"
           >
-            <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap', fontSize: 11 }}>
+            <div className="exec-slice-ops-status" style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'nowrap', fontSize: 11, minWidth: 0, overflowX: 'auto' }}>
               <span style={{ fontWeight: 700, color: bridgeConnected ? '#4ADE80' : '#D6B889', whiteSpace: 'nowrap' }}>
-                {bridgeConnected ? '● 실전 관제 연결됨' : '○ 로컬 스탠드얼론'}
+                <span className="exec-slice-label-desktop">
+                  {bridgeConnected ? '● 실전 관제 연결됨' : '○ 로컬 스탠드얼론'}
+                </span>
+                <span className="exec-slice-label-mobile">
+                  {bridgeConnected ? '● 관제 연결' : '○ 로컬'}
+                </span>
               </span>
               <button
                 type="button"
@@ -1833,23 +2988,27 @@ export const ExecSuiteSlicePage: React.FC = () => {
               >
                 결재 대기 {approvals.length} · 명령 큐 {pendingCommandCount}
               </button>
-              <span style={{ opacity: 0.72, fontVariantNumeric: 'tabular-nums', whiteSpace: 'nowrap' }}>
+              <span className="exec-slice-ops-meta" style={{ opacity: 0.72, fontVariantNumeric: 'tabular-nums', whiteSpace: 'nowrap' }}>
                 커넥터 {initialProbeDone ? `${healthyIntegrations}/6` : '측정 중'} · 에이전트 {pack.agents.length}명
               </span>
               <span
+                className="exec-slice-headline"
                 style={{
-                  opacity: 0.65,
-                  maxWidth: 320,
+                  opacity: brainThinkingAgentId ? 0.92 : 0.72,
+                  color: brainThinkingAgentId ? '#FDE68A' : 'inherit',
+                  maxWidth: 360,
                   overflow: 'hidden',
                   textOverflow: 'ellipsis',
                   whiteSpace: 'nowrap',
                 }}
               >
-                {latestHeadline}
+                {brainThinkingAgentId
+                  ? `AI 브레인 자율 판단 중 (${snapshot?.actors.find((a) => a.id === brainThinkingAgentId)?.nickname ?? brainThinkingAgentId})…`
+                  : lastBrainBanner || latestHeadline}
               </span>
             </div>
 
-          <div style={{ display: 'flex', alignItems: 'center', gap: 5, flexWrap: 'wrap' }}>
+          <div className="exec-slice-footer-actions">
             <button
               type="button"
               data-testid="slice-toggle-roam"
@@ -2074,6 +3233,33 @@ export const ExecSuiteSlicePage: React.FC = () => {
           </div>
         )}
       </footer>
+      )}
+
+      {!hudHidden && (
+        <div
+          className="devhq-shell exec-slice-aintalk-host"
+          data-devhq-theme={isNoir ? 'dark' : 'light'}
+          data-devhq-aintalk-open={ainTalkOpen ? 'true' : 'false'}
+        >
+          <AinTalkWidget
+            open={ainTalkOpen}
+            onOpen={() => setAinTalkOpen(true)}
+            onClose={() => setAinTalkOpen(false)}
+            locale="ko"
+            skin="clay-diorama"
+            chairmanAuthenticated={!publicViewMode}
+            chairmanToken=""
+            simDialogues={ainTalkSimDialogues}
+            onFocusActor={handleFocusActorFromAinTalk}
+            onRequestChairmanLogin={() => {
+              if (publicViewMode) {
+                setPublicViewMode(false);
+              }
+            }}
+            onChairmanMessageSent={handleAinTalkMessageSent}
+            apiBasePath={ainTalkApiBasePath}
+          />
+        </div>
       )}
     </div>
   );

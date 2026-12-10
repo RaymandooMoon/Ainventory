@@ -209,6 +209,8 @@ export default function WeatherDynamicIslandModal({
         tabIndex={-1}
         data-weather-island-expanded="true"
         data-weather-open-trigger={openTrigger}
+        data-weather-glass="true"
+        data-weather-glass-radius="26"
         className="weather-island-surface"
         style={surfaceStyle}
         onClick={(ev) => ev.stopPropagation()}

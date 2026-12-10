@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import '../dev-hq/exec-slice/execSuiteSlice.css';
 import { BOARDROOM_EXTRA_SEATS } from '../dev-hq/exec-slice/boardroomSceneData.ts';
 import {
   buildSuiteWalkmaskGrid,
@@ -8,6 +9,16 @@ import {
   NAV_GRID_ROWS,
   pointInPolygon,
 } from '../dev-hq/exec-slice/execSuiteSceneData.ts';
+import {
+  applyPanDelta,
+  applyPinchGesture,
+  applyZoomAtScreenPoint,
+  clampStageCamera,
+  clampStageZoom,
+  computeResponsiveStageRect,
+  createDefaultStageCamera,
+  type StageCameraState,
+} from '../dev-hq/exec-slice/stageCameraMath.ts';
 import { createDefaultInvtryOfficePack } from './defaultInvtryPack.ts';
 import {
   loadOfficePackFromUrl,
@@ -82,10 +93,15 @@ export const OfficeStudioEditorPage: React.FC = () => {
   const [issueTenantCredentials, setIssueTenantCredentials] = useState<boolean>(false);
   const [publishing, setPublishing] = useState<boolean>(false);
   const [publishResult, setPublishResult] = useState<PublishedTenantResult | null>(null);
+  const [zoomPercent, setZoomPercent] = useState<number>(100);
+  const [mobilePane, setMobilePane] = useState<'canvas' | 'layers' | 'inspector'>('canvas');
 
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const dragRef = useRef<DragHandle | null>(null);
   const imgsRef = useRef<Record<string, HTMLImageElement>>({});
+  const cameraRef = useRef<StageCameraState>(createDefaultStageCamera());
+  const activePointersRef = useRef<Map<number, { x: number; y: number }>>(new Map());
+  const panActiveRef = useRef<boolean>(false);
 
   const room = pack.rooms[activeRoomIdx] ?? pack.rooms[0];
   const validation = useMemo(() => validateOfficePackManifest(pack), [pack]);
@@ -251,20 +267,66 @@ export const OfficeStudioEditorPage: React.FC = () => {
   }, [layer, room, pack.agents]);
 
   const computeStageRect = useCallback(
-    (vpW: number, vpH: number) => {
-      const scale = Math.min((vpW * 0.96) / room.width, (vpH * 0.94) / room.height);
-      const drawW = room.width * scale;
-      const drawH = room.height * scale;
-      return {
-        ox: (vpW - drawW) * 0.5,
-        oy: (vpH - drawH) * 0.5,
-        drawW,
-        drawH,
-        scale,
-      };
-    },
+    (vpW: number, vpH: number) =>
+      computeResponsiveStageRect(vpW, vpH, room.width, room.height, cameraRef.current),
     [room.width, room.height]
   );
+
+  const syncZoomReadout = useCallback(() => {
+    setZoomPercent(Math.round(cameraRef.current.zoom * 100));
+  }, []);
+
+  const handleStudioZoomBy = useCallback(
+    (factor: number) => {
+      const canvas = canvasRef.current;
+      const vpW = canvas?.clientWidth || 960;
+      const vpH = canvas?.clientHeight || 640;
+      cameraRef.current = clampStageCamera(
+        {
+          ...cameraRef.current,
+          zoom: clampStageZoom(cameraRef.current.zoom * factor),
+        },
+        vpW,
+        vpH,
+        room.width,
+        room.height
+      );
+      syncZoomReadout();
+    },
+    [room.height, room.width, syncZoomReadout]
+  );
+
+  const handleStudioZoomReset = useCallback(() => {
+    cameraRef.current = createDefaultStageCamera();
+    syncZoomReadout();
+  }, [syncZoomReadout]);
+
+  useEffect(() => {
+    const canvas = canvasRef.current;
+    if (!canvas) return undefined;
+    const onWheel = (e: WheelEvent) => {
+      e.preventDefault();
+      const box = canvas.getBoundingClientRect();
+      const vpW = box.width || canvas.clientWidth || 960;
+      const vpH = box.height || canvas.clientHeight || 640;
+      const sx = e.clientX - box.left;
+      const sy = e.clientY - box.top;
+      const factor = e.deltaY < 0 ? 1.12 : 0.89;
+      cameraRef.current = applyZoomAtScreenPoint(
+        cameraRef.current,
+        vpW,
+        vpH,
+        room.width,
+        room.height,
+        sx,
+        sy,
+        clampStageZoom(cameraRef.current.zoom * factor)
+      );
+      syncZoomReadout();
+    };
+    canvas.addEventListener('wheel', onWheel, { passive: false });
+    return () => canvas.removeEventListener('wheel', onWheel);
+  }, [room.height, room.width, syncZoomReadout]);
 
   // Canvas render loop
   useEffect(() => {
@@ -560,6 +622,25 @@ export const OfficeStudioEditorPage: React.FC = () => {
   };
 
   const onPointerDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    const canvas = canvasRef.current!;
+    const box = canvas.getBoundingClientRect();
+    const cx = e.clientX - box.left;
+    const cy = e.clientY - box.top;
+    activePointersRef.current.set(e.pointerId, { x: cx, y: cy });
+
+    try {
+      canvas.setPointerCapture(e.pointerId);
+    } catch {
+      // ignore synthetic events
+    }
+
+    // Two-finger pinch cancels pin dragging and enters pinch zoom/pan mode
+    if (activePointersRef.current.size >= 2) {
+      dragRef.current = null;
+      panActiveRef.current = false;
+      return;
+    }
+
     const uv = clientToUV(e);
     if (layer === 'astar-test') {
       const nextPts = astarPoints.length >= 2 ? [uv] : [...astarPoints, uv];
@@ -573,39 +654,88 @@ export const OfficeStudioEditorPage: React.FC = () => {
       return;
     }
 
-    const canvas = canvasRef.current!;
-    const box = canvas.getBoundingClientRect();
     const rect = computeStageRect(box.width, box.height);
-    const cx = e.clientX - box.left;
-    const cy = e.clientY - box.top;
-
     for (const h of activeHandles) {
       const sx = rect.ox + h.uv.u * rect.drawW;
       const sy = rect.oy + h.uv.v * rect.drawH;
-      if (Math.hypot(cx - sx, cy - sy) <= 14) {
+      if (Math.hypot(cx - sx, cy - sy) <= 18) {
         dragRef.current = h;
-        canvas.setPointerCapture(e.pointerId);
+        panActiveRef.current = false;
         return;
       }
     }
+
+    // Empty stage drag pans camera smoothly when zoomed in
+    panActiveRef.current = true;
   };
 
   const onPointerMove = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    const canvas = canvasRef.current!;
+    const box = canvas.getBoundingClientRect();
+    const cx = e.clientX - box.left;
+    const cy = e.clientY - box.top;
+    const prev = activePointersRef.current.get(e.pointerId);
+
+    if (activePointersRef.current.size >= 2 && prev) {
+      const entries = Array.from(activePointersRef.current.entries());
+      const [idA, ptA] = entries[0];
+      const [idB, ptB] = entries[1];
+      if (e.pointerId === idA || e.pointerId === idB) {
+        const nextA = e.pointerId === idA ? { x: cx, y: cy } : ptA;
+        const nextB = e.pointerId === idB ? { x: cx, y: cy } : ptB;
+        cameraRef.current = applyPinchGesture(
+          cameraRef.current,
+          box.width || 960,
+          box.height || 640,
+          room.width,
+          room.height,
+          ptA,
+          ptB,
+          nextA,
+          nextB
+        );
+        activePointersRef.current.set(e.pointerId, { x: cx, y: cy });
+        syncZoomReadout();
+      } else {
+        activePointersRef.current.set(e.pointerId, { x: cx, y: cy });
+      }
+      return;
+    }
+
     const uv = clientToUV(e);
     setHoverUV(uv);
     if (dragRef.current) {
+      activePointersRef.current.set(e.pointerId, { x: cx, y: cy });
       applyHandleMove(dragRef.current, uv);
+      return;
+    }
+
+    if (panActiveRef.current && prev) {
+      const dx = cx - prev.x;
+      const dy = cy - prev.y;
+      activePointersRef.current.set(e.pointerId, { x: cx, y: cy });
+      cameraRef.current = applyPanDelta(
+        cameraRef.current,
+        box.width || 960,
+        box.height || 640,
+        room.width,
+        room.height,
+        dx,
+        dy
+      );
     }
   };
 
   const onPointerUp = (e: React.PointerEvent<HTMLCanvasElement>) => {
-    if (dragRef.current) {
+    activePointersRef.current.delete(e.pointerId);
+    if (activePointersRef.current.size === 0) {
       dragRef.current = null;
-      try {
-        canvasRef.current?.releasePointerCapture(e.pointerId);
-      } catch {
-        // ignore
-      }
+      panActiveRef.current = false;
+    }
+    try {
+      canvasRef.current?.releasePointerCapture(e.pointerId);
+    } catch {
+      // ignore
     }
   };
 
@@ -834,32 +964,10 @@ export const OfficeStudioEditorPage: React.FC = () => {
   ];
 
   return (
-    <div
-      style={{
-        width: '100vw',
-        height: '100dvh',
-        display: 'flex',
-        flexDirection: 'column',
-        background: '#0E0F12',
-        color: '#F4F4F5',
-        fontFamily: 'Inter, -apple-system, BlinkMacSystemFont, sans-serif',
-        overflow: 'hidden',
-      }}
-    >
+    <div className="office-studio-root">
       {/* Top Studio Bar */}
-      <header
-        style={{
-          display: 'flex',
-          alignItems: 'center',
-          justifyContent: 'space-between',
-          padding: '9px 16px',
-          borderBottom: '1px solid rgba(255,255,255,0.09)',
-          background: 'rgba(14,15,18,0.95)',
-          gap: 10,
-          flexWrap: 'wrap',
-        }}
-      >
-        <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+      <header className="office-studio-header">
+        <div style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0 }}>
           <span
             style={{
               width: 24,
@@ -872,12 +980,14 @@ export const OfficeStudioEditorPage: React.FC = () => {
               display: 'inline-flex',
               alignItems: 'center',
               justifyContent: 'center',
+              flexShrink: 0,
             }}
           >
             HQ
           </span>
-          <strong style={{ fontSize: 13.5, letterSpacing: '-0.02em' }}>
-            Office Pack Studio — 납품용 5분 비주얼 핀 · 동선 에디터
+          <strong style={{ fontSize: 13.5, letterSpacing: '-0.02em', whiteSpace: 'nowrap' }}>
+            Office Pack Studio
+            <span className="office-studio-title-sub"> — 납품용 5분 비주얼 핀 · 동선 에디터</span>
           </strong>
           <span
             style={{
@@ -887,15 +997,16 @@ export const OfficeStudioEditorPage: React.FC = () => {
               background: validation.valid ? 'rgba(74, 222, 128, 0.14)' : 'rgba(248, 113, 113, 0.18)',
               color: validation.valid ? '#4ADE80' : '#F87171',
               fontWeight: 600,
+              whiteSpace: 'nowrap',
             }}
           >
             {validation.valid
-              ? `OfficePack v1.0 · ${pack.rooms.length} Rooms · ${pack.agents.length} Agents ✓`
+              ? `v1.0 · ${pack.rooms.length}R · ${pack.agents.length}A ✓`
               : `오류 ${validation.errors.length}건`}
           </span>
         </div>
 
-        <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+        <div className="office-studio-header-actions">
           <button
             type="button"
             onClick={() => setPreviewTheme((t) => (t === 'noir' ? 'day' : 'noir'))}
@@ -1018,10 +1129,11 @@ export const OfficeStudioEditorPage: React.FC = () => {
         </div>
       </header>
 
-      {/* Main 3-Pane Studio Workspace */}
-      <div style={{ flex: 1, display: 'grid', gridTemplateColumns: '220px 1fr 336px', minHeight: 0 }}>
+      {/* Main 3-Pane Studio Workspace (switches to mobile tab drawers <= 960px) */}
+      <div className="office-studio-workspace">
         {/* Left Tool Rail */}
         <aside
+          className={`office-studio-pane-left ${mobilePane === 'layers' ? 'is-mobile-open' : ''}`}
           style={{
             padding: 12,
             borderRight: '1px solid rgba(255,255,255,0.08)',
@@ -1138,14 +1250,58 @@ export const OfficeStudioEditorPage: React.FC = () => {
         </aside>
 
         {/* Center Visual Canvas */}
-        <main style={{ position: 'relative', minWidth: 0, minHeight: 0 }}>
+        <main className="office-studio-canvas-wrap">
           <canvas
             ref={canvasRef}
             onPointerDown={onPointerDown}
             onPointerMove={onPointerMove}
             onPointerUp={onPointerUp}
-            style={{ width: '100%', height: '100%', display: 'block', cursor: layer === 'astar-test' ? 'crosshair' : 'default' }}
+            onPointerCancel={onPointerUp}
+            style={{
+              width: '100%',
+              height: '100%',
+              display: 'block',
+              touchAction: 'none',
+              cursor: layer === 'astar-test' ? 'crosshair' : 'grab',
+            }}
           />
+
+          {/* Floating Pinch / One-Tap Zoom Controls */}
+          <div
+            data-testid="studio-zoom-dock"
+            className="exec-slice-zoom-dock is-noir"
+            role="group"
+            aria-label="스튜디오 캔버스 줌"
+          >
+            <button
+              type="button"
+              data-testid="studio-zoom-out"
+              className="exec-slice-zoom-btn"
+              aria-label="축소"
+              onClick={() => handleStudioZoomBy(0.82)}
+            >
+              −
+            </button>
+            <button
+              type="button"
+              data-testid="studio-zoom-reset"
+              className="exec-slice-zoom-btn exec-slice-zoom-readout"
+              aria-label="배율 초기화"
+              onClick={handleStudioZoomReset}
+            >
+              {zoomPercent}%
+            </button>
+            <button
+              type="button"
+              data-testid="studio-zoom-in"
+              className="exec-slice-zoom-btn"
+              aria-label="확대"
+              onClick={() => handleStudioZoomBy(1.22)}
+            >
+              +
+            </button>
+          </div>
+
           {saveToast && (
             <div
               style={{
@@ -1160,6 +1316,7 @@ export const OfficeStudioEditorPage: React.FC = () => {
                 fontSize: 12,
                 fontWeight: 700,
                 boxShadow: '0 8px 24px rgba(0,0,0,0.4)',
+                whiteSpace: 'nowrap',
               }}
             >
               {saveToast}
@@ -1169,6 +1326,7 @@ export const OfficeStudioEditorPage: React.FC = () => {
 
         {/* Right Client Delivery & External Integration Inspector */}
         <aside
+          className={`office-studio-pane-right ${mobilePane === 'inspector' ? 'is-mobile-open' : ''}`}
           style={{
             padding: 14,
             borderLeft: '1px solid rgba(255,255,255,0.08)',
@@ -1823,6 +1981,31 @@ export const OfficeStudioEditorPage: React.FC = () => {
           </div>
         </div>
       )}
+
+      {/* Mobile Bottom Workspace Tab Switcher (hidden on desktop > 960px) */}
+      <nav
+        className="office-studio-mobile-tabs"
+        aria-label="모바일 스튜디오 패널 전환"
+        data-testid="studio-mobile-tabs"
+      >
+        {(
+          [
+            { key: 'canvas' as const, label: '캔버스' },
+            { key: 'layers' as const, label: '방 · 레이어' },
+            { key: 'inspector' as const, label: '테넌트 · 발행' },
+          ] as const
+        ).map((tab) => (
+          <button
+            key={tab.key}
+            type="button"
+            data-testid={`studio-mobile-tab-${tab.key}`}
+            className={`office-studio-mobile-tab ${mobilePane === tab.key ? 'is-active' : ''}`}
+            onClick={() => setMobilePane(tab.key)}
+          >
+            {tab.label}
+          </button>
+        ))}
+      </nav>
     </div>
   );
 };

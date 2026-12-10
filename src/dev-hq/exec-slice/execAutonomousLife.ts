@@ -21,16 +21,21 @@ import {
 } from './boardroomSceneData.ts';
 import {
   EXEC_ESPRESSO_SPOT_UV,
+  EXEC_FREE_ROAM_ZONES,
   EXEC_HUDDLE_SPOTS,
   EXEC_OUTSIDE_LANDING_UV,
   EXEC_TRIUMVIRATE_BLUEPRINTS,
   EXEC_WINDOW_CURTAIN_SPOT_UV,
+  findNearestWalkableNear,
   findWalkmaskPath,
   isFixedDeskId,
+  isGridCellWalkable,
+  sampleRandomWalkablePoint,
   type DeskPropId,
   type DeskPropState,
   type DeskVisualState,
   type ExecActorBlueprint,
+  type FreeRoamZoneId,
   type UVPoint,
   type WalkmaskNavGrid,
 } from './execSuiteSceneData.ts';
@@ -41,6 +46,7 @@ export type MultiRoomNavGrids = Record<RoomId, WalkmaskNavGrid>;
 
 export type AutonomousIntentKind =
   | 'NONE'
+  | 'FREE_ROAM'
   | 'ESPRESSO'
   | 'MEETING_LAPTOP_OUT'
   | 'BOARDROOM_COUNCIL'
@@ -50,6 +56,35 @@ export type AutonomousIntentKind =
   | 'PEER_CHAT'
   | 'HUDDLE'
   | 'TIDY_DESK';
+
+export interface ExternalBrainDecision {
+  readonly action:
+    | 'WORK_AT_DESK'
+    | 'WORK_FOCUS'
+    | 'FREE_ROAM'
+    | 'APPROACH_PEER'
+    | 'REPLY_PEER'
+    | 'ESPRESSO'
+    | 'COFFEE'
+    | 'WINDOW_GAZE'
+    | 'WINDOW'
+    | 'BOARDROOM'
+    | 'RETURN_DESK'
+    | 'CURTAIN_TOGGLE'
+    | 'TIDY_DESK';
+  readonly targetZone?: FreeRoamZoneId | 'random_floor' | 'desk' | 'boardroom' | 'peer' | null;
+  readonly targetPeerId?: string | null;
+  readonly freeU?: number | null;
+  readonly freeV?: number | null;
+  readonly holdSec?: number | null;
+  readonly mood?: string | null;
+  readonly projectArea?: string | null;
+  readonly targetRef?: string | null;
+  readonly meaningKo?: string | null;
+  readonly speech?: string | null;
+  readonly thought?: string | null;
+  readonly nextThinkSec?: number;
+}
 
 export interface AutonomousDecisionLog {
   readonly id: string;
@@ -100,7 +135,41 @@ export interface SimExecutiveAgent {
   coffeeRemainingSec: number;
   /** Individual desk lamp on/off (turns on automatically when seated in exec-suite after sunset) */
   deskLampActive: boolean;
+  /** Peer ID being approached for emergent 1:1 conversation */
+  targetPeerId: string | null;
+  /** Latest autonomous thought, real-project meaning & model ID from per-agent LLM Brain */
+  lastBrainThought: string | null;
+  lastBrainModel: string | null;
+  projectArea: string | null;
+  targetRef: string | null;
+  actionMeaningKo: string | null;
   drives: ExecutiveDrives;
+}
+
+export function describeAgentActionLocationKo(ag: SimExecutiveAgent): string {
+  if (ag.roomId === 'boardroom-suite') {
+    if (ag.seatedInBoardroom) return '대회의실 · 착석 검토';
+    return ag.activity === 'WALKING' ? '대회의실 이동 중' : '대회의실 활동';
+  }
+  if (ag.activity === 'WALKING') {
+    if (ag.targetRoomId === 'boardroom-suite' || ag.intent === 'BOARDROOM_COUNCIL' || ag.intent === 'MEETING_LAPTOP_OUT') {
+      return '대회의실로 이동 중';
+    }
+    if (ag.intent === 'WINDOW_GAZE' || ag.intent === 'CURTAIN_CLOSE' || ag.intent === 'CURTAIN_OPEN') {
+      return '창가로 이동 중';
+    }
+    if (ag.intent === 'ESPRESSO') return '커피바로 이동 중';
+    if (ag.phase === 'RETURNING') return '자리로 복귀 중';
+    return '임원실 이동 중';
+  }
+  if (ag.activity === 'ACTIVITY') {
+    if (ag.intent === 'WINDOW_GAZE' || ag.intent === 'CURTAIN_CLOSE' || ag.intent === 'CURTAIN_OPEN') {
+      return '창가 · 외부 점검';
+    }
+    if (ag.intent === 'ESPRESSO') return '커피바 · 리프레시';
+    return '임원실 · 현장 점검';
+  }
+  return ag.drives.workIntensity >= 68 ? '책상 · 집중 작업' : '책상 · 착석 대기';
 }
 
 export interface AutonomousEnvContext {
@@ -110,6 +179,7 @@ export interface AutonomousEnvContext {
   readonly setCurtainsClosed: (closed: boolean) => void;
   readonly pushLog: (actorNickname: string, reasonKo: string) => void;
   readonly onRoomTransfer?: (agent: SimExecutiveAgent, fromRoom: RoomId, toRoom: RoomId) => void;
+  readonly onPeerSpoke?: (speaker: SimExecutiveAgent, listener: SimExecutiveAgent, message: string) => void;
 }
 
 let cachedFallbackBoardroomGrid: WalkmaskNavGrid | null = null;
@@ -188,7 +258,7 @@ export function createAgentFromBlueprint(
     pathIdx: 0,
     strideDist: 0,
     typingClock: idx * 1.3,
-    timer: isBoardroomResident ? 24 + idx * 4 : 4.5 + idx * 3.8 + rng() * 3.5,
+    timer: isBoardroomResident ? 24 + idx * 4 : 11 + idx * 6.5 + rng() * 5.5,
     speech: null,
     statusKo: isBoardroomResident || isLoungeRoamer ? bp.defaultStatusKo : startBusy ? `${bp.laptopModelKo} 집중 작업 중` : bp.defaultStatusKo,
     carryingLaptop: false,
@@ -198,6 +268,22 @@ export function createAgentFromBlueprint(
     hasCoffeeOnDesk: initialProps.coffee,
     coffeeRemainingSec: initialProps.coffee ? 50 + rng() * 30 : 0,
     deskLampActive: false,
+    targetPeerId: null,
+    lastBrainThought: null,
+    lastBrainModel: null,
+    projectArea: idx === 0 ? 'secrets' : idx === 1 ? 'stitch' : 'codebase',
+    targetRef:
+      idx === 0
+        ? 'docs/PRODUCTION_SECRETS_CHECKLIST.json'
+        : idx === 1
+          ? '.stitch/DESIGN.md'
+          : 'server/officePlatformRouter.js',
+    actionMeaningKo:
+      idx === 0
+        ? '운영 시크릿 준비율 및 전사 출시 지표 점검 중'
+        : idx === 1
+          ? 'Stitch 디자인 정합성 및 UPM 품질 게이트 검증 중'
+          : '최근 수정된 서버·프론트 코드베이스 및 CI 상태 점검 중',
     drives: {
       caffeineNeed: 32 + rng() * 36,
       fatigue: 18 + rng() * 28,
@@ -229,7 +315,13 @@ export function dispatchExecutiveAction(
   intent: AutonomousIntentKind,
   speech: string,
   statusKo: string,
-  options: { carryingLaptop?: boolean; carryingCoffee?: boolean; targetRoomId?: RoomId; holdSec?: number } = {}
+  options: {
+    carryingLaptop?: boolean;
+    carryingCoffee?: boolean;
+    targetRoomId?: RoomId;
+    holdSec?: number;
+    targetPeerId?: string | null;
+  } = {}
 ): void {
   const grids = resolveNavGrids(navInput);
   const targetRoom: RoomId =
@@ -239,6 +331,7 @@ export function dispatchExecutiveAction(
   const startUV = getStandOrigin(agent);
   agent.seatedInBoardroom = false;
   agent.targetRoomId = targetRoom;
+  agent.targetPeerId = options.targetPeerId ?? null;
   if (typeof options.holdSec === 'number') {
     agent.boardroomHoldSec = options.holdSec;
   }
@@ -261,7 +354,7 @@ export function dispatchExecutiveAction(
   agent.activity = 'WALKING';
   agent.phase = 'GOING_TARGET';
   agent.intent = intent;
-  agent.speech = speech;
+  agent.speech = null;
   agent.statusKo = statusKo;
   agent.carryingLaptop = Boolean(options.carryingLaptop || targetRoom === 'boardroom-suite');
   agent.carryingCoffee = Boolean(options.carryingCoffee);
@@ -293,7 +386,7 @@ export function returnExecutiveToDesk(
     agent.phase = 'GOING_TARGET';
     agent.intent = 'BOARDROOM_COUNCIL';
     agent.boardroomHoldSec = 26;
-    agent.speech = speech ?? '대회의실 워룸 자리로 복귀합니다.';
+    agent.speech = null;
     agent.carryingLaptop = true;
     agent.carryingCoffee = Boolean(options.carryingCoffee);
     agent.statusKo = '대회의실 워룸 복귀 중';
@@ -316,7 +409,7 @@ export function returnExecutiveToDesk(
   agent.pathIdx = 0;
   agent.activity = 'WALKING';
   agent.phase = 'RETURNING';
-  agent.speech = speech;
+  agent.speech = null;
   agent.carryingLaptop = Boolean(options.carryingLaptop || agent.roomId === 'boardroom-suite');
   agent.carryingCoffee = Boolean(options.carryingCoffee);
   agent.statusKo = agent.carryingCoffee
@@ -334,51 +427,57 @@ function chooseAutonomousBehavior(
   rng: () => number
 ): void {
   const busyWalkers = allAgents.filter((a) => a.activity !== 'SEATED' && !a.seatedInBoardroom).length;
-  if (busyWalkers >= 2) {
-    agent.timer = 4 + rng() * 5;
+  if (busyWalkers >= Math.max(3, allAgents.length)) {
+    agent.timer = 3.5 + rng() * 4;
     return;
   }
 
-  // 1. Weather & Sunlight Reactive Autonomous Curtain Control!
+  // 1. Weather & Sunlight Reactive Autonomous Curtain Control (silent)
   const harshWeather = env.weather === 'yellow_dust' || env.weather === 'thunderstorm';
   const lateNight = env.solarHour >= 21.0 || env.solarHour < 5.5;
   const pleasantDay = env.weather === 'clear' && env.solarHour >= 8.5 && env.solarHour <= 17.5;
 
-  if (!env.curtainsClosed && (harshWeather || lateNight) && rng() < 0.62) {
-    const msg =
-      env.weather === 'yellow_dust'
-        ? '황사가 심해지네요. 창문 커튼 닫아둘게요.'
-        : env.weather === 'thunderstorm'
-          ? '번개가 세게 치네요, 커튼 좀 칠게요.'
-          : '밤이 늦었네요. 커튼을 닫아두겠습니다.';
+  if (!env.curtainsClosed && (harshWeather || lateNight) && rng() < 0.45) {
     env.pushLog(agent.bp.nickname, `환경 감지(${env.weather}) → 창가 이동 후 커튼 자율 닫기`);
-    dispatchExecutiveAction(agent, grids, EXEC_WINDOW_CURTAIN_SPOT_UV, 'CURTAIN_CLOSE', msg, '창가 이동 · 커튼 자율 조절 중');
+    dispatchExecutiveAction(agent, grids, EXEC_WINDOW_CURTAIN_SPOT_UV, 'CURTAIN_CLOSE', '', '창가 이동 · 커튼 자율 조절 중');
     return;
   }
 
-  if (env.curtainsClosed && pleasantDay && rng() < 0.45) {
+  if (env.curtainsClosed && pleasantDay && rng() < 0.38) {
     env.pushLog(agent.bp.nickname, '맑은 채광 감지 → 커튼 자율 열기');
-    dispatchExecutiveAction(
-      agent,
-      grids,
-      EXEC_WINDOW_CURTAIN_SPOT_UV,
-      'CURTAIN_OPEN',
-      '햇살이 좋네요, 커튼 좀 열어둘게요.',
-      '창가 이동 · 커튼 여는 중'
-    );
+    dispatchExecutiveAction(agent, grids, EXEC_WINDOW_CURTAIN_SPOT_UV, 'CURTAIN_OPEN', '', '창가 이동 · 커튼 여는 중');
     return;
   }
 
-  // 2. Utility scoring across human needs!
+  // 2. Silent organic free-will utility scoring (zero scripted peer chatter!)
   const scores: { kind: AutonomousIntentKind; score: number }[] = [
-    { kind: 'ESPRESSO', score: agent.drives.caffeineNeed + (agent.hasCoffeeOnDesk ? -35 : 15) + rng() * 18 },
-    { kind: 'MEETING_LAPTOP_OUT', score: 44 + (agent.drives.workIntensity > 65 ? 18 : 0) + rng() * 24 },
-    { kind: 'PEER_CHAT', score: agent.drives.socialNeed + rng() * 20 },
-    { kind: 'WINDOW_GAZE', score: agent.drives.fatigue + (env.curtainsClosed ? -30 : 12) + rng() * 18 },
-    { kind: 'TIDY_DESK', score: agent.deskState === 'busy' && !agent.hasCoffeeOnDesk ? 54 + rng() * 20 : 10 },
+    { kind: 'FREE_ROAM', score: 56 + agent.drives.fatigue * 0.35 + rng() * 34 },
+    { kind: 'ESPRESSO', score: agent.drives.caffeineNeed + (agent.hasCoffeeOnDesk ? -38 : 10) + rng() * 20 },
+    { kind: 'MEETING_LAPTOP_OUT', score: 34 + (agent.drives.workIntensity > 70 ? 14 : 0) + rng() * 22 },
+    { kind: 'WINDOW_GAZE', score: agent.drives.fatigue + (env.curtainsClosed ? -28 : 14) + rng() * 22 },
+    { kind: 'TIDY_DESK', score: agent.deskState === 'busy' && !agent.hasCoffeeOnDesk ? 44 + rng() * 18 : 8 },
   ];
   scores.sort((a, b) => b.score - a.score);
   const top = scores[0].kind;
+
+  if (top === 'FREE_ROAM') {
+    const dest = sampleRandomWalkablePoint(grids['exec-suite'], rng, {
+      minDistFrom: { u: agent.u, v: agent.v },
+      minDist: 0.085,
+      avoidExterior: true,
+    });
+    env.pushLog(agent.bp.nickname, `자유 산책 (${Math.round(dest.u * 100)}, ${Math.round(dest.v * 100)}) 이동`);
+    dispatchExecutiveAction(
+      agent,
+      grids,
+      dest,
+      'FREE_ROAM',
+      '',
+      '임원실 자유 산책 · 사색 중',
+      { holdSec: 5.5 + rng() * 6.0 }
+    );
+    return;
+  }
 
   if (top === 'TIDY_DESK') {
     agent.deskState = 'clean';
@@ -387,86 +486,266 @@ function chooseAutonomousBehavior(
     agent.deskProps.documents = false;
     agent.deskProps.headphones = false;
     agent.drives.workIntensity = Math.max(35, agent.drives.workIntensity - 25);
-    agent.speech = '책상 위 자료 깔끔하게 정돈했습니다.';
+    agent.speech = null;
     agent.statusKo = '책상 정돈 및 다음 업무 준비 중';
-    agent.timer = 7 + rng() * 7;
+    agent.timer = 11 + rng() * 9;
     env.pushLog(agent.bp.nickname, '업무 라운드 마무리 → 노트·서류·헤드폰 자율 정돈');
     return;
   }
 
   if (top === 'ESPRESSO') {
-    const lines = [
-      '카페인 보충하러 에스프레소 한 잔만요.',
-      '따뜻한 라떼 한 잔 뽑고 올게요.',
-      '집중력이 떨어지네요, 커피 한 잔 내려야겠어요.',
-    ];
     env.pushLog(agent.bp.nickname, `카페인 욕구 ${Math.round(agent.drives.caffeineNeed)}% → 에스프레소 바 자율 이동`);
     dispatchExecutiveAction(
       agent,
       grids,
       EXEC_ESPRESSO_SPOT_UV,
       'ESPRESSO',
-      lines[Math.floor(rng() * lines.length)],
+      '',
       '에스프레소 바 이동 중'
     );
     return;
   }
 
   if (top === 'MEETING_LAPTOP_OUT') {
-    const lines = [
-      `${agent.bp.laptopModelKo.split(' ')[0]} 노트북 챙겨 대회의실 다녀오겠습니다.`,
-      '대회의실 OLED 브리핑 준비하러 노트북 들고 이동합니다.',
-      '노트북 챙겨서 대회의실 자료 검토하고 올게요.',
-    ];
     env.pushLog(agent.bp.nickname, `${agent.bp.laptopModelKo} 지참 → 자동문 통과 · 대회의실 이동`);
     dispatchExecutiveAction(
       agent,
       grids,
       getAgentBoardroomSeat(agent).standUV,
       'MEETING_LAPTOP_OUT',
-      lines[Math.floor(rng() * lines.length)],
+      '',
       '개인 노트북 지참 · 대회의실 이동 중',
-      { carryingLaptop: true, targetRoomId: 'boardroom-suite', holdSec: 8.5 + rng() * 4 }
+      { carryingLaptop: true, targetRoomId: 'boardroom-suite', holdSec: 9.5 + rng() * 5 }
     );
     return;
   }
 
-  if (top === 'PEER_CHAT') {
-    const peers = allAgents.filter(
-      (p) => p.bp.id !== agent.bp.id && p.roomId === 'exec-suite' && p.activity === 'SEATED'
-    );
-    const peer = peers[Math.floor(rng() * peers.length)];
-    if (peer) {
-      env.pushLog(agent.bp.nickname, `소통 욕구 ${Math.round(agent.drives.socialNeed)}% → ${peer.bp.nickname} 책상 자율 방문`);
-      dispatchExecutiveAction(
-        agent,
-        grids,
-        peer.bp.visitUV,
-        'PEER_CHAT',
-        `${peer.bp.nickname}님, 방금 올라온 건 잠깐 얘기 나눌까요?`,
-        `${peer.bp.nickname}님과 1:1 즉석 논의 중`
-      );
-      return;
-    }
-  }
-
-  const weatherLine =
-    env.weather === 'rain'
-      ? '창밖 빗소리 들으니 머리 식히기 좋네요.'
-      : env.weather === 'snow'
-        ? '밖에 눈이 예쁘게 내리네요, 잠깐만 쉬었다 갈게요.'
-        : env.solarHour >= 16.5 && env.solarHour <= 19.2
-          ? '노을 빛이 임원실까지 들어오네요.'
-          : '잠깐 창밖 보며 스트레칭 좀 할게요.';
+  const windowDest = sampleRandomWalkablePoint(grids['exec-suite'], rng, {
+    nearUV: EXEC_WINDOW_CURTAIN_SPOT_UV,
+    maxRadius: 0.048,
+    avoidExterior: true,
+  });
   env.pushLog(agent.bp.nickname, `피로도 ${Math.round(agent.drives.fatigue)}% → 창가 리프레시`);
   dispatchExecutiveAction(
     agent,
     grids,
-    EXEC_WINDOW_CURTAIN_SPOT_UV,
+    windowDest,
     'WINDOW_GAZE',
-    weatherLine,
+    '',
     '창가 전망 보며 휴식 중'
   );
+}
+
+/**
+ * Executes an independent per-agent LLM Brain decision (from `/agents/:agentId/think`)
+ * into real silent free-will navigation, curtain/desk adjustments, coffee/window breaks, or deep desk focus.
+ */
+export function applyBrainDecisionToAgent(
+  agent: SimExecutiveAgent,
+  allAgents: readonly SimExecutiveAgent[],
+  navInput: WalkmaskNavGrid | MultiRoomNavGrids,
+  decision: ExternalBrainDecision,
+  env: Pick<AutonomousEnvContext, 'pushLog'> & Partial<Pick<AutonomousEnvContext, 'curtainsClosed'>>,
+  meta: { modelId?: string; rng?: () => number } = {}
+): void {
+  const grids = resolveNavGrids(navInput);
+  const rng = meta.rng ?? Math.random;
+  const thought = decision.thought?.trim() || null;
+  const meaning = decision.meaningKo?.trim() || thought;
+  if (thought) agent.lastBrainThought = thought;
+  if (meaning) agent.actionMeaningKo = meaning;
+  if (decision.projectArea) agent.projectArea = decision.projectArea.trim();
+  if (decision.targetRef !== undefined) agent.targetRef = decision.targetRef?.trim() || null;
+  if (meta.modelId) agent.lastBrainModel = meta.modelId;
+  // Silent free will: never populate canvas speech bubbles
+  agent.speech = null;
+
+  const holdSec =
+    typeof decision.holdSec === 'number' && Number.isFinite(decision.holdSec)
+      ? Math.max(4.0, Math.min(20, decision.holdSec))
+      : Math.max(4.5, Math.min(18, Number(decision.nextThinkSec) ? Number(decision.nextThinkSec) * 0.35 : 7.0));
+  const nextTimerSec = Math.max(12, Math.min(38, Number(decision.nextThinkSec) || 20));
+
+  if (decision.action === 'CURTAIN_TOGGLE') {
+    const intent: AutonomousIntentKind = env.curtainsClosed ? 'CURTAIN_OPEN' : 'CURTAIN_CLOSE';
+    dispatchExecutiveAction(
+      agent,
+      grids,
+      EXEC_WINDOW_CURTAIN_SPOT_UV,
+      intent,
+      '',
+      thought ? thought.slice(0, 34) : intent === 'CURTAIN_OPEN' ? '자율 판단 · 창가 커튼 열기' : '자율 판단 · 창가 커튼 닫기',
+      { targetRoomId: 'exec-suite', holdSec: 2.4 }
+    );
+    env.pushLog(agent.bp.nickname, `[자율 의지] ${thought || (intent === 'CURTAIN_OPEN' ? '커튼 열기 결정' : '커튼 닫기 결정')}`);
+    return;
+  }
+
+  if (decision.action === 'TIDY_DESK') {
+    if (agent.roomId === 'exec-suite' && agent.activity === 'SEATED') {
+      agent.deskState = 'clean';
+      agent.deskProps.notebook = false;
+      agent.deskProps.tablet = false;
+      agent.deskProps.documents = false;
+      agent.deskProps.headphones = false;
+      agent.drives.workIntensity = Math.max(38, agent.drives.workIntensity - 18);
+      agent.statusKo = thought ? thought.slice(0, 34) : '책상 정돈 및 다음 집중 준비 중';
+      agent.timer = nextTimerSec;
+      env.pushLog(agent.bp.nickname, `[자율 의지] ${thought || '책상 정돈 완료'}`);
+      return;
+    }
+    returnExecutiveToDesk(agent, grids, null);
+    agent.statusKo = thought ? thought.slice(0, 34) : '책상 정돈하러 자리 복귀 중';
+    env.pushLog(agent.bp.nickname, `[자율 의지] ${thought || '책상 정돈을 위해 자리 복귀'}`);
+    return;
+  }
+
+  if (decision.action === 'WORK_AT_DESK' || decision.action === 'WORK_FOCUS' || decision.action === 'RETURN_DESK') {
+    if (agent.roomId === 'exec-suite' && agent.activity === 'SEATED') {
+      agent.statusKo = thought ? thought.slice(0, 34) : `${agent.bp.laptopModelKo} 자율 집중 작업 중`;
+      agent.drives.workIntensity = Math.min(96, Math.max(68, agent.drives.workIntensity + 14));
+      if (isFixedDeskId(agent.bp.deskId)) {
+        agent.deskState = 'busy';
+      }
+      agent.timer = nextTimerSec;
+      env.pushLog(agent.bp.nickname, `[자율 의지] ${thought || '자리 집중 작업 유지'}`);
+      return;
+    }
+    returnExecutiveToDesk(agent, grids, null);
+    if (thought) agent.statusKo = thought.slice(0, 34);
+    env.pushLog(agent.bp.nickname, `[자율 의지] ${thought || '자리로 복귀'}`);
+    return;
+  }
+
+  if (decision.action === 'BOARDROOM') {
+    dispatchExecutiveAction(
+      agent,
+      grids,
+      getAgentBoardroomSeat(agent).standUV,
+      'MEETING_LAPTOP_OUT',
+      '',
+      thought ? thought.slice(0, 34) : '대회의실 이동 중',
+      { carryingLaptop: true, targetRoomId: 'boardroom-suite', holdSec: Math.max(10, holdSec + 4) }
+    );
+    env.pushLog(agent.bp.nickname, `[자율 의지] ${thought || '대회의실로 이동'}`);
+    return;
+  }
+
+  if (decision.action === 'ESPRESSO' || decision.action === 'COFFEE') {
+    dispatchExecutiveAction(
+      agent,
+      grids,
+      EXEC_ESPRESSO_SPOT_UV,
+      'ESPRESSO',
+      '',
+      thought ? thought.slice(0, 34) : '에스프레소 바 이동 중',
+      { targetRoomId: 'exec-suite', holdSec: 3.6 }
+    );
+    env.pushLog(agent.bp.nickname, `[자율 의지] ${thought || '에스프레소 바 이동'}`);
+    return;
+  }
+
+  if (decision.action === 'WINDOW_GAZE' || decision.action === 'WINDOW') {
+    const dest = sampleRandomWalkablePoint(grids['exec-suite'], rng, {
+      nearUV: EXEC_WINDOW_CURTAIN_SPOT_UV,
+      maxRadius: 0.052,
+      avoidExterior: true,
+    });
+    dispatchExecutiveAction(
+      agent,
+      grids,
+      dest,
+      'WINDOW_GAZE',
+      '',
+      thought ? thought.slice(0, 34) : '창가에서 생각 정리 중',
+      { targetRoomId: 'exec-suite', holdSec }
+    );
+    env.pushLog(agent.bp.nickname, `[자율 의지] ${thought || '창가 리프레시'}`);
+    return;
+  }
+
+  if (decision.action === 'REPLY_PEER') {
+    agent.statusKo = thought ? thought.slice(0, 34) : '업무 조율 중';
+    agent.timer = Math.max(agent.timer, 8.0);
+    env.pushLog(agent.bp.nickname, `[자율 의지] ${thought || '업무 맥락 반영'}`);
+    return;
+  }
+
+  // Default / FREE_ROAM (also silently absorbs any legacy APPROACH_PEER):
+  // Unrestricted floor movement anywhere on the herringbone walkmask!
+  const rawZone = decision.targetZone;
+  const knownZone =
+    rawZone && rawZone in EXEC_FREE_ROAM_ZONES
+      ? (rawZone as Exclude<FreeRoamZoneId, 'random'>)
+      : null;
+  const anchor = knownZone ? EXEC_FREE_ROAM_ZONES[knownZone] : undefined;
+  const customFreeUV =
+    typeof decision.freeU === 'number' &&
+    typeof decision.freeV === 'number' &&
+    isGridCellWalkable(grids['exec-suite'], decision.freeU, decision.freeV)
+      ? { u: decision.freeU, v: decision.freeV }
+      : typeof decision.freeU === 'number' && typeof decision.freeV === 'number'
+        ? findNearestWalkableNear(grids['exec-suite'], { u: decision.freeU, v: decision.freeV }, 0.06, rng)
+        : null;
+  const dest =
+    customFreeUV ??
+    sampleRandomWalkablePoint(grids['exec-suite'], rng, {
+      nearUV: anchor,
+      maxRadius: anchor ? 0.072 : undefined,
+      minDistFrom: { u: agent.u, v: agent.v },
+      minDist: 0.07,
+      avoidExterior: true,
+    });
+  dispatchExecutiveAction(
+    agent,
+    grids,
+    dest,
+    'FREE_ROAM',
+    '',
+    thought ? thought.slice(0, 34) : `임원실 자유 산책 (${knownZone ?? '오피스'})`,
+    { targetRoomId: 'exec-suite', holdSec }
+  );
+  env.pushLog(
+    agent.bp.nickname,
+    `[자율 의지] ${thought || `자유 동선 이동 (${Math.round(dest.u * 100)}, ${Math.round(dest.v * 100)})`}`
+  );
+}
+
+/**
+ * Soft personal-space repulsion so freely-roaming agents sidestep each other
+ * smoothly instead of walking through one another, while staying strictly inside the walkmask.
+ */
+function applyAgentSeparation(agents: SimExecutiveAgent[], grids: MultiRoomNavGrids, dt: number): void {
+  const minDist = 0.046;
+  const strength = Math.min(1, dt * 4.5);
+  for (let i = 0; i < agents.length; i += 1) {
+    const a = agents[i];
+    if (a.activity === 'SEATED' || a.seatedInBoardroom) continue;
+    for (let j = i + 1; j < agents.length; j += 1) {
+      const b = agents[j];
+      if (b.roomId !== a.roomId || b.activity === 'SEATED' || b.seatedInBoardroom) continue;
+      const du = b.u - a.u;
+      const dv = b.v - a.v;
+      const dist = Math.hypot(du, dv);
+      if (dist >= minDist || dist < 0.0005) continue;
+      const push = (minDist - dist) * 0.5 * strength;
+      const nx = du / dist;
+      const ny = dv / dist;
+      const grid = grids[a.roomId];
+      const nextAU = a.u - nx * push;
+      const nextAV = a.v - ny * push;
+      const nextBU = b.u + nx * push;
+      const nextBV = b.v + ny * push;
+      if (isGridCellWalkable(grid, nextAU, nextAV)) {
+        a.u = nextAU;
+        a.v = nextAV;
+      }
+      if (isGridCellWalkable(grid, nextBU, nextBV)) {
+        b.u = nextBU;
+        b.v = nextBV;
+      }
+    }
+  }
 }
 
 export function stepExecutiveAutonomousLife(
@@ -611,42 +890,39 @@ export function stepExecutiveAutonomousLife(
               ag.seatedInBoardroom = true;
               // Placed personal laptop onto the travertine conference table!
               ag.carryingLaptop = false;
-              ag.speech =
-                ag.intent === 'BOARDROOM_COUNCIL'
-                  ? ag.bp.id === 'exec-ceo'
-                    ? 'OLED 대시보드 켰습니다. 전사 우선순위 의결하죠.'
-                    : ag.bp.id === 'exec-aro'
-                      ? '감사·품질 게이트 핵심 지표 화면에 공유했습니다.'
-                      : ag.bp.id === 'exec-cto'
-                        ? '아키텍처 로드맵 및 실시간 빌드 메트릭 띄웠습니다.'
-                        : `${ag.bp.nickname} · 워룸 지표 모니터링 중입니다.`
-                  : '대회의실 OLED 화면 보며 검토 진행 중입니다.';
+              ag.speech = null;
               ag.statusKo =
                 ag.bp.slotType === 'boardroom-seat'
                   ? ag.bp.defaultStatusKo
-                  : '대회의실 착석 · OLED 스크린 브리핑 진행 중';
+                  : '대회의실 착석 · OLED 스크린 집중 검토 중';
               ag.timer = ag.boardroomHoldSec;
               env.pushLog(ag.bp.nickname, '대회의실 착석 · 개인 노트북 거치 및 OLED 스크린 활성화');
             } else if (ag.intent === 'CURTAIN_CLOSE') {
               env.setCurtainsClosed(true);
-              ag.speech = '커튼 깔끔하게 닫았습니다.';
+              ag.speech = null;
+              ag.statusKo = '커튼 닫기 완료';
               ag.timer = 2.0;
             } else if (ag.intent === 'CURTAIN_OPEN') {
               env.setCurtainsClosed(false);
-              ag.speech = '커튼 열었더니 훨씬 환하네요.';
+              ag.speech = null;
+              ag.statusKo = '커튼 열기 완료';
               ag.timer = 2.0;
             } else if (ag.intent === 'ESPRESSO') {
-              ag.speech = '갓 내린 에스프레소 향 좋네요!';
+              ag.speech = null;
+              ag.statusKo = '에스프레소 추출 중';
               ag.carryingCoffee = true;
               ag.timer = 3.2;
-            } else if (ag.intent === 'PEER_CHAT') {
-              ag.drives.socialNeed = 10;
-              ag.timer = 3.6;
+            } else if (ag.intent === 'FREE_ROAM') {
+              ag.speech = null;
+              ag.drives.fatigue = Math.max(8, ag.drives.fatigue - 16);
+              ag.timer = Math.max(4.2, Math.min(12.0, ag.boardroomHoldSec || 6.0));
             } else if (ag.intent === 'WINDOW_GAZE') {
+              ag.speech = null;
               ag.drives.fatigue = 12;
-              ag.timer = 3.8;
+              ag.timer = Math.max(4.0, Math.min(10.0, ag.boardroomHoldSec || 4.8));
             } else {
-              ag.timer = 4.0;
+              ag.speech = null;
+              ag.timer = 4.2;
             }
           }
         }
@@ -665,7 +941,7 @@ export function stepExecutiveAutonomousLife(
               grids,
               EXEC_ESPRESSO_SPOT_UV,
               'ESPRESSO',
-              '에스프레소 한 잔 뽑고 대회의실로 돌아올게요.',
+              '',
               '에스프레소 바 이동 중',
               { targetRoomId: 'exec-suite', carryingLaptop: false }
             );
@@ -679,17 +955,18 @@ export function stepExecutiveAutonomousLife(
           chooseAutonomousBehavior(ag, agents, grids, env, rng);
           continue;
         }
+        // Organic free-roam chaining: 45% of the time stroll directly to another spot instead of snapping back to desk!
+        if (ag.intent === 'FREE_ROAM' && ag.roomId === 'exec-suite' && rng() < 0.45) {
+          chooseAutonomousBehavior(ag, agents, grids, env, rng);
+          continue;
+        }
         const carryCoffee = ag.intent === 'ESPRESSO';
         const fromBoardroom = ag.roomId === 'boardroom-suite';
         const carryLaptop = fromBoardroom || ag.intent === 'MEETING_LAPTOP_OUT' || ag.intent === 'BOARDROOM_COUNCIL';
         returnExecutiveToDesk(
           ag,
           grids,
-          carryCoffee
-            ? '커피 챙겨서 자리로 돌아갑니다.'
-            : fromBoardroom
-              ? '회의 마쳤습니다. 노트북 챙겨 임원실로 복귀합니다.'
-              : null,
+          null,
           { carryingCoffee: carryCoffee, carryingLaptop: carryLaptop }
         );
       }
@@ -710,14 +987,18 @@ export function stepExecutiveAutonomousLife(
               else ag.deskProps.notebook = true;
             }
           }
+          ag.speech = null;
           ag.statusKo = goIntense ? `${ag.bp.laptopModelKo} 고속 집중 작업 중` : ag.bp.defaultStatusKo;
-          ag.timer = 5 + rng() * 6;
+          ag.timer = 11 + rng() * 9;
         } else {
           chooseAutonomousBehavior(ag, agents, grids, env, rng);
         }
       }
     }
   }
+
+  // Smooth personal-space separation for walking/standing agents
+  applyAgentSeparation(agents, grids, dt);
 }
 
 export function triggerHuddleAll(
@@ -726,15 +1007,9 @@ export function triggerHuddleAll(
   pushLog: (nick: string, reason: string) => void
 ): void {
   const grids = resolveNavGrids(navInput);
-  const msgs = [
-    '전원 긴급 동기화 시작합시다.',
-    '품질 게이트 지표 공유드립니다.',
-    '배포 파이프라인 현황 바로 보고하겠습니다.',
-    '워룸 관제 지표 합류 보고드립니다.',
-  ];
   agents.forEach((ag, i) => {
     if (ag.roomId === 'boardroom-suite') {
-      returnExecutiveToDesk(ag, grids, '임원실 허들 합류하러 복귀합니다.', { carryingLaptop: true });
+      returnExecutiveToDesk(ag, grids, null, { carryingLaptop: true });
       return;
     }
     dispatchExecutiveAction(
@@ -742,7 +1017,7 @@ export function triggerHuddleAll(
       grids,
       EXEC_HUDDLE_SPOTS[i % EXEC_HUDDLE_SPOTS.length] ?? EXEC_HUDDLE_SPOTS[0],
       'HUDDLE',
-      msgs[i % msgs.length] ?? '합류하겠습니다.',
+      '',
       `전원(${agents.length}명) 스탠드업 허들 진행 중`,
       { targetRoomId: 'exec-suite' }
     );
@@ -756,16 +1031,10 @@ export function triggerBoardroomCouncilAll(
   pushLog: (nick: string, reason: string) => void
 ): void {
   const grids = resolveNavGrids(navInput);
-  const msgs = [
-    '샴페인 실버 노트북 챙겼습니다. 대회의실로 이동하죠.',
-    '스타라이트 노트북 챙겨 대회의실 합류합니다.',
-    '스페이스 블랙 프로 챙겨서 OLED 브리핑 준비하겠습니다.',
-    '워룸 브리핑 합류하겠습니다.',
-  ];
-  agents.forEach((ag, i) => {
+  agents.forEach((ag) => {
     if (ag.roomId === 'boardroom-suite' && ag.seatedInBoardroom) {
       ag.timer = 18;
-      ag.speech = '대회의실 좌석 준비 완료됐습니다.';
+      ag.speech = null;
       return;
     }
     dispatchExecutiveAction(
@@ -773,7 +1042,7 @@ export function triggerBoardroomCouncilAll(
       grids,
       getAgentBoardroomSeat(ag).standUV,
       'BOARDROOM_COUNCIL',
-      msgs[i % msgs.length] ?? '대회의실로 이동합니다.',
+      '',
       '개인 노트북 지참 · 대회의실 임원 회의 소집 이동 중',
       { carryingLaptop: true, targetRoomId: 'boardroom-suite', holdSec: 18 }
     );
@@ -791,7 +1060,7 @@ export function recallAllToExecSuite(
   for (const ag of agents) {
     if (ag.bp.slotType === 'boardroom-seat') continue;
     if (ag.roomId === 'boardroom-suite' || ag.targetRoomId === 'boardroom-suite') {
-      returnExecutiveToDesk(ag, grids, '회의 종료! 노트북 챙겨 임원실로 돌아갑니다.', { carryingLaptop: true });
+      returnExecutiveToDesk(ag, grids, null, { carryingLaptop: true });
       moved += 1;
     }
   }

@@ -61,11 +61,25 @@ function ainventoryBackendPlugin(): Plugin {
  */
 function rootPublicAssetFallbackPlugin(): Plugin {
   const mountStaticFallback = async (
-    server: ViteDevServer | PreviewServer
+    server: ViteDevServer | PreviewServer,
+    redirectRootToApp: boolean
   ): Promise<void> => {
-    server.middlewares.use((req, _res, next) => {
+    server.middlewares.use((req, res, next) => {
       if (req.url) {
-        const [pathname, search] = req.url.split('?');
+        const [pathname, search = ''] = req.url.split('?');
+        const params = new URLSearchParams(search);
+        if (
+          redirectRootToApp &&
+          req.method === 'GET' &&
+          pathname === '/' &&
+          !params.has('site') &&
+          !params.has('embed')
+        ) {
+          res.statusCode = 302;
+          res.setHeader('Location', search ? `/dev-slice/?${search}` : '/dev-slice/');
+          res.end();
+          return;
+        }
         if (pathname === '/ir' || pathname === '/ir/') {
           req.url = `/ir/index.html${search ? `?${search}` : ''}`;
         } else if (pathname === '/minigame' || pathname === '/minigame/') {
@@ -128,8 +142,8 @@ function rootPublicAssetFallbackPlugin(): Plugin {
 
   return {
     name: 'ainventory-root-public-fallback',
-    configureServer: (server) => mountStaticFallback(server),
-    configurePreviewServer: (server) => mountStaticFallback(server),
+    configureServer: (server) => mountStaticFallback(server, true),
+    configurePreviewServer: (server) => mountStaticFallback(server, false),
     closeBundle() {
       for (const subdir of ['seed', 'models', 'textures', 'mediapipe', 'assets']) {
         copyDirNonDestructive(path.join(rootPublicDir, subdir), path.join(siteOutDir, subdir));

@@ -29,6 +29,14 @@ import {
   runLiveInfrastructureProbe,
 } from './officePlatformAdapters.js';
 import { executeApprovedAction, generateExecutiveQuickBrief } from './officePlatformExecutor.js';
+import {
+  buildOnboardingKit,
+  buildPublicStatusPayload,
+  parseServerSlashDirective,
+  renderPublicStatusBadgeSvg,
+} from './officePlatformSaasHelpers.js';
+import { ALLOWED_AGENT_BRAIN_MODELS, createAgentBrainRegistry } from './officeAgentBrainService.js';
+import { createRealProjectTelemetryService } from './realProjectTelemetryService.js';
 
 const ALLOWED_ACTIONS = new Set([
   'START',
@@ -398,6 +406,7 @@ export function createOfficePlatformRouter(options = {}) {
   const packRecords = new Map();
   /** @type {Map<string, number[]>} */
   const briefRateLimits = new Map();
+  const brainRegistry = createAgentBrainRegistry();
   let schemaReadyPromise = null;
 
   async function ensureDbSchema() {
@@ -542,16 +551,43 @@ export function createOfficePlatformRouter(options = {}) {
     return fallbackMap[agentId] || { name: agentId, role: 'AI Agent' };
   }
 
+  const projectTelemetry = createRealProjectTelemetryService({ workspaceRoot: process.cwd(), db });
+
   function createEmptyStore(repoOverride = githubRepo, siteOverride = cloudflareProbeUrl) {
     return {
       events: [],
       approvals: [],
       commands: [],
       audit: [],
+      ainTalkMessages: [],
+      activityLog: [],
       roomControls: { curtainsClosed: null, lightsMode: null },
       integrations: createDefaultIntegrations(repoOverride, siteOverride),
       subscribers: new Set(),
     };
+  }
+
+  function recordActivity(store, entry) {
+    if (!Array.isArray(store.activityLog)) store.activityLog = [];
+    const nowIso = new Date().toISOString();
+    const record = {
+      id: `act_${crypto.randomUUID().slice(0, 8)}`,
+      timestampIso: nowIso,
+      agentId: sanitizeText(String(entry.agentId || 'exec-ceo'), 48),
+      agentName: sanitizeText(String(entry.agentName || entry.agentId || 'Anchor'), 48),
+      role: sanitizeText(String(entry.role || 'EXEC'), 24),
+      source: sanitizeText(String(entry.source || 'brain'), 32),
+      action: sanitizeText(String(entry.action || 'WORK_FOCUS'), 32),
+      targetZone: sanitizeText(String(entry.targetZone || 'desk'), 32),
+      projectArea: sanitizeText(String(entry.projectArea || 'codebase'), 32),
+      targetRef: entry.targetRef ? sanitizeText(String(entry.targetRef), 96) : null,
+      meaningKo: sanitizeText(String(entry.meaningKo || entry.thought || ''), 140),
+      modelId: entry.modelId ? sanitizeText(String(entry.modelId), 48) : null,
+    };
+    store.activityLog.unshift(record);
+    if (store.activityLog.length > 80) store.activityLog.length = 80;
+    broadcastSse(store, 'activity_log', record);
+    return record;
   }
 
   function mergeIntegrations(loaded, repoOverride = githubRepo, siteOverride = cloudflareProbeUrl) {
@@ -589,6 +625,8 @@ export function createOfficePlatformRouter(options = {}) {
           store.events = Array.isArray(loaded.events) ? loaded.events.slice(0, 60) : [];
           store.approvals = Array.isArray(loaded.approvals) ? loaded.approvals.slice(0, 40) : [];
           store.audit = Array.isArray(loaded.audit) ? loaded.audit.slice(0, 120) : [];
+          store.ainTalkMessages = Array.isArray(loaded.ainTalkMessages) ? loaded.ainTalkMessages.slice(-80) : [];
+          store.activityLog = Array.isArray(loaded.activityLog) ? loaded.activityLog.slice(0, 80) : [];
           if (loaded.roomControls) store.roomControls = loaded.roomControls;
           store.integrations = mergeIntegrations(loaded.integrations, tenantRepo, tenantSite);
         }
@@ -639,6 +677,8 @@ export function createOfficePlatformRouter(options = {}) {
           store.approvals = Array.isArray(loaded.approvals) ? loaded.approvals.slice(0, 40) : [];
           store.commands = Array.isArray(loaded.commands) ? loaded.commands.slice(0, 40) : [];
           store.audit = Array.isArray(loaded.audit) ? loaded.audit.slice(0, 120) : [];
+          store.ainTalkMessages = Array.isArray(loaded.ainTalkMessages) ? loaded.ainTalkMessages.slice(-80) : [];
+          store.activityLog = Array.isArray(loaded.activityLog) ? loaded.activityLog.slice(0, 80) : [];
           if (loaded.roomControls) store.roomControls = loaded.roomControls;
           store.integrations = mergeIntegrations(loaded.integrations, tenantRepo, tenantSite);
         } catch {
@@ -657,6 +697,8 @@ export function createOfficePlatformRouter(options = {}) {
       approvals: store.approvals.slice(0, 40),
       commands: store.commands.slice(0, 40),
       audit: store.audit.slice(0, 120),
+      ainTalkMessages: (store.ainTalkMessages || []).slice(-80),
+      activityLog: (store.activityLog || []).slice(0, 80),
       roomControls: store.roomControls,
       integrations: store.integrations,
     });
@@ -1317,10 +1359,12 @@ export function createOfficePlatformRouter(options = {}) {
       });
       appendAudit(store, 'human-owner', `APPROVAL_${item.status.toUpperCase()}`, `${item.title} (${item.id})`);
     } else {
+      const parsedSlash = parseServerSlashDirective(note, agentId);
+      const effectiveAgentId = parsedSlash.primaryAgentId || agentId;
       const directiveText = note || '직접 지시 수신 · 즉시 처리 중';
       queuedCommand = await queueCommand(tenantId, store, {
-        agentId,
-        kind: 'message',
+        agentId: effectiveAgentId,
+        kind: parsedSlash.commandKind || 'message',
         note: directiveText,
         externalUrl:
           typeof body.externalUrl === 'string' && /^https?:\/\//i.test(body.externalUrl.trim())
@@ -1330,19 +1374,46 @@ export function createOfficePlatformRouter(options = {}) {
       const ev = {
         id: `evt_${crypto.randomUUID().slice(0, 10)}`,
         tenantId,
-        agentId,
-        action: 'WORKING',
-        sourceApp: 'human-command',
-        title: directiveText,
+        agentId: effectiveAgentId,
+        action: parsedSlash.officeAction || 'WORKING',
+        sourceApp: parsedSlash.commandKind === 'goal' ? 'slash-goal' : 'human-command',
+        title: parsedSlash.decomposedPlan ? parsedSlash.decomposedPlan[0].task : directiveText,
         externalUrl: queuedCommand.externalUrl,
         workIntensity: 94,
         deskProps: sanitizeDeskProps(body.deskProps) || { notebook: true },
         createdAtIso: queuedCommand.createdAtIso,
       };
       store.events.unshift(ev);
+      if (Array.isArray(parsedSlash.decomposedPlan) && parsedSlash.decomposedPlan.length > 1) {
+        for (const step of parsedSlash.decomposedPlan.slice(1)) {
+          const stepEv = {
+            id: `evt_${crypto.randomUUID().slice(0, 10)}`,
+            tenantId,
+            agentId: step.agentId,
+            action: 'WORKING',
+            sourceApp: parsedSlash.commandKind === 'goal' ? 'slash-goal' : 'human-command',
+            title: step.task,
+            externalUrl: queuedCommand.externalUrl,
+            workIntensity: 90,
+            deskProps: { notebook: true, tablet: true },
+            createdAtIso: new Date().toISOString(),
+          };
+          store.events.unshift(stepEv);
+          broadcastSse(store, 'office_event', stepEv);
+        }
+      }
       if (store.events.length > 60) store.events.length = 60;
       broadcastSse(store, 'office_event', ev);
-      appendAudit(store, 'human-owner', 'DIRECT_COMMAND', `${agentId}: ${ev.title}`);
+      appendAudit(
+        store,
+        'human-owner',
+        parsedSlash.commandKind === 'goal' ? 'SLASH_GOAL' : 'DIRECT_COMMAND',
+        `${effectiveAgentId}: ${ev.title}`
+      );
+      req._slashMeta = {
+        commandKind: parsedSlash.commandKind,
+        decomposedPlan: parsedSlash.decomposedPlan,
+      };
 
       // Track 2 (Hybrid): Immediate server-side Gemini first-pass persona briefing grounded in live 6-system telemetry
       const packRec = await getStoredPackRecord(tenantId);
@@ -1438,7 +1509,14 @@ export function createOfficePlatformRouter(options = {}) {
     }
 
     await persistTenant(tenantId, store, queuedCommand);
-    res.json({ ok: true, approval: updatedApproval, command: queuedCommand, outboundDispatch });
+    res.json({
+      ok: true,
+      approval: updatedApproval,
+      command: queuedCommand,
+      commandKind: req._slashMeta?.commandKind || kind,
+      decomposedPlan: req._slashMeta?.decomposedPlan || null,
+      outboundDispatch,
+    });
   });
 
   // 5a. 2-Step Confirmed Real Production Action Executor (GitHub PR Merge / Actions Dispatch / CBT Triage)
@@ -1960,6 +2038,570 @@ export function createOfficePlatformRouter(options = {}) {
       probedAtIso: new Date().toISOString(),
       integrations: store.integrations,
     });
+  });
+
+  // 12. SaaS Stage 1 — 30-Second Self-Serve Onboarding Kit (MCP JSON, 1-line curl, GitHub Webhook)
+  router.get('/tenants/:tenantId/onboarding-kit', async (req, res) => {
+    const tenantId = validateTenantParam(req, res);
+    if (!tenantId) return;
+    if (!(await authorizeRead(req, res, tenantId))) return;
+
+    const packRec = await getStoredPackRecord(tenantId);
+    const proto = String(req.headers['x-forwarded-proto'] || req.protocol || 'https').split(',')[0].trim();
+    const host = String(req.headers['x-forwarded-host'] || req.get('host') || 'ainvtry.com').split(',')[0].trim();
+    const safeOrigin = /^https?$/i.test(proto) && /^[A-Za-z0-9.:-]+$/.test(host) ? `${proto}://${host}` : 'https://ainvtry.com';
+
+    res.setHeader('Cache-Control', 'no-store');
+    res.json(
+      buildOnboardingKit({
+        tenantId,
+        brandName: packRec?.pack?.tenant?.brandName || (tenantId === 'invtry-hq' ? 'iNVTRY' : tenantId.toUpperCase()),
+        githubRepo: packRec?.pack?.tenant?.githubRepo || (tenantId === 'invtry-hq' ? githubRepo : `${tenantId}/workspace`),
+        origin: safeOrigin,
+      })
+    );
+  });
+
+  // 13. SaaS Stage 1 — 30-Second Instant Connection Test Signal
+  router.post('/tenants/:tenantId/test-signal', async (req, res) => {
+    const tenantId = validateTenantParam(req, res);
+    if (!tenantId) return;
+    if (!(await authorizeWrite(req, res, tenantId))) return;
+
+    const startedAt = Date.now();
+    const body = req.body || {};
+    const agentId = sanitizeText(body.agentId || 'exec-cto', 64) || 'exec-cto';
+    const note = sanitizeText(body.note || '30초 온보딩 연동 신호 수신 완료 · 실시간 관제 준비됨', 140);
+    const result = await ingestOfficeEvent(
+      tenantId,
+      {
+        agentId,
+        action: 'WORKING',
+        sourceApp: 'onboarding-test',
+        title: note,
+        summary: 'Self-Serve 30s Onboarding Verification',
+        workIntensity: 92,
+        deskProps: { notebook: true, tablet: true },
+      },
+      {
+        id: 'antigravity',
+        status: 'ok',
+        summary: '온보딩 테스트 신호 정상 수신됨',
+        metric: '연결 확인 완료',
+      }
+    );
+
+    if (result.error) {
+      res.status(400).json({ ok: false, error: result.error });
+      return;
+    }
+
+    res.status(202).json({
+      ok: true,
+      tenantId,
+      event: result.ev,
+      latencyMs: Math.max(1, Date.now() - startedAt),
+    });
+  });
+
+  // 14. SaaS Stage 3 — Public Privacy-Masked Live Status (Intentionally Public, Zero Private Data)
+  router.get('/tenants/:tenantId/public-status', async (req, res) => {
+    const tenantId = validateTenantParam(req, res);
+    if (!tenantId) return;
+
+    const [store, packRec] = await Promise.all([getTenantStore(tenantId), getStoredPackRecord(tenantId)]);
+    res.setHeader('Cache-Control', 'public, max-age=15');
+    res.json(
+      buildPublicStatusPayload({
+        tenantId,
+        brandName: packRec?.pack?.tenant?.brandName || (tenantId === 'invtry-hq' ? 'iNVTRY' : tenantId.toUpperCase()),
+        store,
+        pack: packRec?.pack || null,
+      })
+    );
+  });
+
+  // 15. SaaS Stage 3 — Public XSS-Safe Live SVG Badge for GitHub README / Portfolio
+  router.get('/tenants/:tenantId/badge.svg', async (req, res) => {
+    const tenantId = validateTenantParam(req, res);
+    if (!tenantId) return;
+
+    const [store, packRec] = await Promise.all([getTenantStore(tenantId), getStoredPackRecord(tenantId)]);
+    const status = buildPublicStatusPayload({
+      tenantId,
+      brandName: packRec?.pack?.tenant?.brandName || (tenantId === 'invtry-hq' ? 'iNVTRY' : tenantId.toUpperCase()),
+      store,
+      pack: packRec?.pack || null,
+    });
+    const svg = renderPublicStatusBadgeSvg(status);
+
+    res.setHeader('Content-Type', 'image/svg+xml; charset=utf-8');
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Cache-Control', 'public, max-age=30');
+    res.send(svg);
+  });
+
+  // 16. Track 1 — Per-Agent Autonomous LLM Brain Profiles & Allowed Models
+  router.get('/tenants/:tenantId/agent-brains', async (req, res) => {
+    const tenantId = validateTenantParam(req, res);
+    if (!tenantId) return;
+    if (!(await authorizeRead(req, res, tenantId))) return;
+    const profiles = brainRegistry.getProfiles(tenantId);
+    res.setHeader('Cache-Control', 'no-store');
+    res.json({
+      ok: true,
+      tenantId,
+      models: ALLOWED_AGENT_BRAIN_MODELS,
+      profiles,
+    });
+  });
+
+  // 17. Track 1 — Update Individual Agent Model / Persona / Autonomy Toggle
+  router.put('/tenants/:tenantId/agent-brains/:agentId', async (req, res) => {
+    const tenantId = validateTenantParam(req, res);
+    if (!tenantId) return;
+    if (!(await authorizeWrite(req, res, tenantId))) return;
+    const agentId = sanitizeText(String(req.params.agentId || ''), 64);
+    if (!agentId || !/^[a-z0-9][a-z0-9_-]{1,47}$/i.test(agentId)) {
+      res.status(400).json({ ok: false, error: 'Invalid agentId format' });
+      return;
+    }
+    const updated = brainRegistry.updateProfile(tenantId, agentId, req.body || {});
+    const store = await getTenantStore(tenantId);
+    appendAudit(store, 'human-owner', 'AGENT_BRAIN_CONFIG', `${agentId} -> ${updated.modelId} (auto=${updated.autonomyEnabled})`);
+    res.json({
+      ok: true,
+      tenantId,
+      profile: updated,
+      profiles: brainRegistry.getProfiles(tenantId),
+    });
+  });
+
+  // 18. Track 1 — Autonomous Per-Agent Think / Peer Reply Tick (Server-Side @google/genai)
+  router.post('/tenants/:tenantId/agents/:agentId/think', async (req, res) => {
+    const tenantId = validateTenantParam(req, res);
+    if (!tenantId) return;
+    if (!(await authorizeWrite(req, res, tenantId))) return;
+    const agentId = sanitizeText(String(req.params.agentId || ''), 64);
+    if (!agentId || !/^[a-z0-9][a-z0-9_-]{1,47}$/i.test(agentId)) {
+      res.status(400).json({ ok: false, error: 'Invalid agentId format' });
+      return;
+    }
+
+    const [store, packRec] = await Promise.all([getTenantStore(tenantId), getStoredPackRecord(tenantId)]);
+    const body = req.body || {};
+    const geminiClient = getGeminiClient ? getGeminiClient() : null;
+    const projectSnapshot = await projectTelemetry.collectSnapshot({
+      integrations: store.integrations,
+      approvals: store.approvals,
+      commands: store.commands,
+    });
+    const result = await brainRegistry.thinkForAgent({
+      tenantId,
+      agentId,
+      brandName: packRec?.pack?.tenant?.brandName || 'iNVTRY',
+      roomId: typeof body.roomId === 'string' ? body.roomId : 'exec-suite',
+      solarHour: typeof body.solarHour === 'number' ? body.solarHour : 14,
+      weather: typeof body.weather === 'string' ? body.weather : 'clear',
+      curtainsClosed: Boolean(body.curtainsClosed),
+      selfState: body.selfState && typeof body.selfState === 'object' ? body.selfState : {},
+      peers: Array.isArray(body.peers) ? body.peers : [],
+      recentEvents: store.events.slice(0, 5),
+      integrations: store.integrations,
+      projectSnapshot,
+      incomingPeerMessage: body.incomingPeerMessage && typeof body.incomingPeerMessage === 'object' ? body.incomingPeerMessage : null,
+      overrideModelId:
+        typeof body.modelId === 'string'
+          ? body.modelId
+          : typeof body.overrideModelId === 'string'
+            ? body.overrideModelId
+            : null,
+      geminiClient,
+    });
+
+    if (!result.ok) {
+      const status = result.code === 'BRAIN_RATE_LIMITED' ? 429 : result.code === 'GEMINI_API_KEY_MISSING' ? 503 : 502;
+      res.status(status).json(result);
+      return;
+    }
+
+    const actorMeta = resolveAgentMeta(packRec?.pack, agentId);
+    const activityEntry = recordActivity(store, {
+      agentId,
+      agentName: actorMeta.name,
+      role: actorMeta.role,
+      source: 'brain',
+      action: result.decision.action,
+      targetZone: result.decision.targetZone,
+      projectArea: result.decision.projectArea,
+      targetRef: result.decision.targetRef,
+      meaningKo: result.decision.meaningKo || result.decision.thought,
+      modelId: result.modelId,
+    });
+    appendAudit(
+      store,
+      `brain:${agentId}`,
+      `BRAIN_${result.decision.action}`,
+      `[${result.modelId}] ${result.decision.meaningKo || result.decision.thought}`
+    );
+    await persistTenant(tenantId, store);
+    res.json({ ...result, activityEntry });
+  });
+
+  // 19. AIN Talk Live Messenger Bridge (Tenant-Scoped, Gemini-Powered, Memory-Synced)
+  const AIN_TALK_ROOMS_SET = new Set(['all-hands', 'product', 'design', 'finance', 'audit', 'ceo-dm']);
+  const AIN_TALK_PRIVATE_SET = new Set(['finance', 'audit', 'ceo-dm']);
+  const AIN_TALK_ROOM_RESPONDER = {
+    'all-hands': 'exec-ceo',
+    product: 'exec-cto',
+    design: 'exec-aro',
+    finance: 'exec-ceo',
+    audit: 'exec-aro',
+    'ceo-dm': 'exec-ceo',
+  };
+
+  function sanitizeTalkAttachment(rawUrl, rawName) {
+    const url = String(rawUrl || '').trim();
+    if (!url || url.length > 680_000) return { url: null, name: null, mime: null };
+    const match = url.match(
+      /^data:(image\/(?:png|jpeg|jpg|webp|gif)|application\/pdf|text\/(?:plain|markdown|csv)|application\/json);base64,[A-Za-z0-9+/=]+$/i
+    );
+    if (!match) return { url: null, name: null, mime: null };
+    return {
+      url,
+      name: sanitizeText(String(rawName || 'attachment'), 120) || 'attachment',
+      mime: match[1].toLowerCase(),
+    };
+  }
+
+  function resolveAinTalkTargetAgent(rawBody, roomId, pack) {
+    const mentionMatch = String(rawBody || '').match(/@([A-Za-z0-9가-힣_-]{2,24})/);
+    if (mentionMatch) {
+      const token = mentionMatch[1].toLowerCase();
+      if (token === 'anchor' || token === 'ceo' || token === 'julian') return 'exec-ceo';
+      if (token === 'mirror' || token === 'aro' || token === 'claire') return 'exec-aro';
+      if (token === 'forge' || token === 'cto' || token === 'marcus') return 'exec-cto';
+      const dynamicMatch = Array.isArray(pack?.agents)
+        ? pack.agents.find(
+            (a) =>
+              String(a?.nickname || '').toLowerCase() === token ||
+              String(a?.id || '').toLowerCase() === token
+          )
+        : null;
+      if (dynamicMatch?.id) return String(dynamicMatch.id);
+    }
+    return AIN_TALK_ROOM_RESPONDER[roomId] || 'exec-ceo';
+  }
+
+  async function runTenantAinTalkTurn({ tenantId, roomId, rawBody, attachment, lang }) {
+    const [store, packRec] = await Promise.all([getTenantStore(tenantId), getStoredPackRecord(tenantId)]);
+    if (!Array.isArray(store.ainTalkMessages)) store.ainTalkMessages = [];
+    const targetAgentId = resolveAinTalkTargetAgent(rawBody, roomId, packRec?.pack);
+    const nowMs = Date.now();
+    const isPrivate = AIN_TALK_PRIVATE_SET.has(roomId);
+    const nextIdBase =
+      store.ainTalkMessages.reduce((max, m) => (Number(m.id) > max ? Number(m.id) : max), 0) + 1;
+
+    const chairmanMessage = {
+      id: nextIdBase,
+      roomId,
+      senderId: 'chairman',
+      senderName: '의장님',
+      senderRoleKo: 'Chairman',
+      senderKind: 'chairman',
+      recipientId: targetAgentId,
+      bodyKo: rawBody,
+      bodyEn: rawBody,
+      isPrivate,
+      attachmentUrl: attachment.url,
+      attachmentName: attachment.name,
+      attachmentMime: attachment.mime,
+      createdAtMs: nowMs,
+      createdAt: new Date(nowMs).toISOString(),
+    };
+
+    store.ainTalkMessages.push(chairmanMessage);
+    if (store.ainTalkMessages.length > 80) {
+      store.ainTalkMessages = store.ainTalkMessages.slice(-80);
+    }
+
+    const roomHistory = store.ainTalkMessages.filter((m) => m.roomId === roomId);
+    const geminiClient = getGeminiClient ? getGeminiClient() : null;
+    const projectSnapshot = await projectTelemetry.collectSnapshot({
+      integrations: store.integrations,
+      approvals: store.approvals,
+      commands: store.commands,
+    });
+    const aiReply = await brainRegistry.replyInAinTalk({
+      tenantId,
+      roomId,
+      agentId: targetAgentId,
+      brandName: packRec?.pack?.tenant?.brandName || 'iNVTRY',
+      userMessage: rawBody,
+      recentRoomMessages: roomHistory,
+      integrations: store.integrations,
+      projectSnapshot,
+      recentActivity: store.activityLog || [],
+      lang,
+      geminiClient,
+    });
+
+    if (!aiReply.ok) {
+      await persistTenant(tenantId, store);
+      return {
+        ok: false,
+        status: aiReply.code === 'BRAIN_RATE_LIMITED' ? 429 : aiReply.code === 'GEMINI_API_KEY_MISSING' ? 503 : 502,
+        error: aiReply.error,
+        code: aiReply.code,
+        message: chairmanMessage,
+      };
+    }
+
+    const replyMs = Date.now();
+    const directive = aiReply.officeDirective || {
+      moveAction: 'NONE',
+      projectArea: 'codebase',
+      targetRef: null,
+      meaningKo: `AIN Talk(${roomId}) 지시 응답`,
+      enqueueCommand: null,
+    };
+
+    const execReplyMessage = {
+      id: nextIdBase + 1,
+      roomId,
+      senderId: targetAgentId,
+      senderName: aiReply.responder?.name || targetAgentId,
+      senderRoleKo: aiReply.responder?.roleKo || 'EXEC',
+      senderKind: 'employee',
+      recipientId: 'chairman',
+      bodyKo: aiReply.replyKo,
+      bodyEn: aiReply.replyEn,
+      isPrivate,
+      createdAtMs: replyMs,
+      createdAt: new Date(replyMs).toISOString(),
+    };
+
+    store.ainTalkMessages.push(execReplyMessage);
+    if (store.ainTalkMessages.length > 80) {
+      store.ainTalkMessages = store.ainTalkMessages.slice(-80);
+    }
+
+    let queuedCmd = null;
+    if (directive.enqueueCommand) {
+      queuedCmd = {
+        id: `cmd_talk_${crypto.randomUUID().slice(0, 8)}`,
+        tenantId,
+        agentId: targetAgentId,
+        kind: 'ain-talk',
+        note: directive.enqueueCommand,
+        approvalId: null,
+        externalUrl: null,
+        aiBrief: aiReply.replyKo,
+        briefMode: 'ain-talk-live',
+        briefedAtIso: new Date(replyMs).toISOString(),
+        status: 'pending',
+        createdAtIso: new Date(replyMs).toISOString(),
+        ackedAtIso: null,
+        ackResult: null,
+      };
+      store.commands.unshift(queuedCmd);
+      if (store.commands.length > 40) store.commands.length = 40;
+      broadcastSse(store, 'command_update', queuedCmd);
+    }
+
+    const mappedOfficeAction =
+      directive.moveAction === 'BOARDROOM'
+        ? 'MEETING'
+        : directive.moveAction === 'COFFEE'
+          ? 'BREAK'
+          : 'WORKING';
+
+    const visualEvent = {
+      id: `evt_talk_${crypto.randomUUID().slice(0, 8)}`,
+      tenantId,
+      agentId: targetAgentId,
+      action: mappedOfficeAction,
+      moveAction: directive.moveAction,
+      projectArea: directive.projectArea,
+      targetRef: directive.targetRef,
+      meaningKo: directive.meaningKo,
+      sourceApp: 'ain-talk',
+      title: directive.meaningKo || `AIN Talk(${roomId}): ${rawBody.slice(0, 48)}`,
+      workIntensity: 88,
+      deskProps: { notebook: true, tablet: directive.projectArea === 'stitch' || directive.projectArea === 'cbt' },
+      timestampIso: new Date(replyMs).toISOString(),
+    };
+    store.events.unshift(visualEvent);
+    if (store.events.length > 60) store.events.length = 60;
+    broadcastSse(store, 'office_event', visualEvent);
+
+    const actorMeta = resolveAgentMeta(packRec?.pack, targetAgentId);
+    const activityEntry = recordActivity(store, {
+      agentId: targetAgentId,
+      agentName: actorMeta.name,
+      role: actorMeta.role,
+      source: 'ain-talk',
+      action: directive.moveAction !== 'NONE' ? directive.moveAction : 'WORK_FOCUS',
+      targetZone: directive.moveAction === 'BOARDROOM' ? 'boardroom' : directive.moveAction === 'WINDOW' ? 'window' : directive.moveAction === 'COFFEE' ? 'espresso' : 'desk',
+      projectArea: directive.projectArea,
+      targetRef: directive.targetRef,
+      meaningKo: directive.meaningKo,
+      modelId: aiReply.modelId,
+    });
+
+    appendAudit(store, `ain-talk:${targetAgentId}`, 'AIN_TALK_REPLY', `[${aiReply.modelId}] ${roomId} · ${directive.moveAction}`);
+    await persistTenant(tenantId, store, queuedCmd);
+
+    return {
+      ok: true,
+      modelUsed: aiReply.modelId,
+      aiPowered: true,
+      approvalEmailSent: false,
+      officeDirective: directive,
+      queuedCommand: queuedCmd,
+      activityEntry,
+      message: chairmanMessage,
+      reply: execReplyMessage,
+    };
+  }
+
+  router.get('/tenants/:tenantId/ain-talk/messages', async (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    const tenantId = validateTenantParam(req, res);
+    if (!tenantId) return;
+    if (!(await authorizeRead(req, res, tenantId))) return;
+    const store = await getTenantStore(tenantId);
+    const messages = Array.isArray(store.ainTalkMessages) ? store.ainTalkMessages : [];
+    res.json({
+      ok: true,
+      tenantId,
+      chairmanAuthenticated: true,
+      messages,
+    });
+  });
+
+  router.post('/tenants/:tenantId/ain-talk/messages', async (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    const tenantId = validateTenantParam(req, res);
+    if (!tenantId) return;
+    if (!(await authorizeWrite(req, res, tenantId))) return;
+
+    const roomId = String(req.body?.roomId || 'all-hands').trim();
+    if (!AIN_TALK_ROOMS_SET.has(roomId)) {
+      res.status(400).json({ ok: false, error: '유효하지 않은 대화방입니다.' });
+      return;
+    }
+    const attachment = sanitizeTalkAttachment(req.body?.attachmentUrl, req.body?.attachmentName);
+    const rawBody =
+      sanitizeText(String(req.body?.body || ''), 1000) ||
+      (attachment.name ? `[첨부 파일] ${attachment.name}` : '');
+    if (!rawBody) {
+      res.status(400).json({ ok: false, error: '메시지를 입력해 주세요.' });
+      return;
+    }
+    const lang = String(req.body?.lang || '').trim().toLowerCase() === 'en' ? 'en' : 'ko';
+    const turn = await runTenantAinTalkTurn({ tenantId, roomId, rawBody, attachment, lang });
+    if (!turn.ok) {
+      res.status(turn.status || 502).json({ ok: false, code: turn.code, error: turn.error });
+      return;
+    }
+    res.status(201).json(turn);
+  });
+
+  router.post('/tenants/:tenantId/ain-talk/stream', async (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    const tenantId = validateTenantParam(req, res);
+    if (!tenantId) return;
+    if (!(await authorizeWrite(req, res, tenantId))) return;
+
+    const roomId = String(req.body?.roomId || 'all-hands').trim();
+    if (!AIN_TALK_ROOMS_SET.has(roomId)) {
+      res.status(400).json({ ok: false, error: '유효하지 않은 대화방입니다.' });
+      return;
+    }
+    const attachment = sanitizeTalkAttachment(req.body?.attachmentUrl, req.body?.attachmentName);
+    const rawBody =
+      sanitizeText(String(req.body?.body || ''), 1000) ||
+      (attachment.name ? `[첨부 파일] ${attachment.name}` : '');
+    if (!rawBody) {
+      res.status(400).json({ ok: false, error: '메시지를 입력해 주세요.' });
+      return;
+    }
+    const lang = String(req.body?.lang || '').trim().toLowerCase() === 'en' ? 'en' : 'ko';
+
+    res.status(200);
+    res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
+    res.setHeader('Cache-Control', 'no-cache, no-transform');
+    res.setHeader('Connection', 'keep-alive');
+    res.setHeader('X-Accel-Buffering', 'no');
+    if (typeof res.flushHeaders === 'function') res.flushHeaders();
+
+    const writeEvent = (eventName, payload) => {
+      if (res.writableEnded) return;
+      res.write(`event: ${eventName}\ndata: ${JSON.stringify(payload)}\n\n`);
+    };
+
+    try {
+      writeEvent('meta', { roomId, tenantId });
+      const turn = await runTenantAinTalkTurn({ tenantId, roomId, rawBody, attachment, lang });
+      if (!turn.ok) {
+        writeEvent('error', { ok: false, code: turn.code, error: turn.error });
+        res.end();
+        return;
+      }
+      const streamText = lang === 'en' ? turn.reply.bodyEn : turn.reply.bodyKo;
+      for (let i = 0; i < streamText.length; i += 32) {
+        writeEvent('text_delta', { delta: streamText.slice(i, i + 32) });
+      }
+      writeEvent('done', turn);
+      res.end();
+    } catch {
+      writeEvent('error', { ok: false, error: '메시지 처리 중 일시적인 오류가 발생했습니다.' });
+      res.end();
+    }
+  });
+
+  // 20. Real Project Telemetry Snapshot & Safe Read-Only File Inspector (Movement Monitoring Bridge)
+  router.get('/tenants/:tenantId/project/snapshot', async (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    const tenantId = validateTenantParam(req, res);
+    if (!tenantId) return;
+    if (!(await authorizeRead(req, res, tenantId))) return;
+    const store = await getTenantStore(tenantId);
+    const forceRefresh = String(req.query?.refresh || '') === '1';
+    const snapshot = await projectTelemetry.collectSnapshot({
+      integrations: store.integrations,
+      approvals: store.approvals,
+      commands: store.commands,
+      forceRefresh,
+    });
+    res.json({
+      ok: true,
+      tenantId,
+      snapshot,
+      integrations: store.integrations,
+      activityLog: Array.isArray(store.activityLog) ? store.activityLog.slice(0, 60) : [],
+    });
+  });
+
+  router.get('/tenants/:tenantId/project/file', async (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    const tenantId = validateTenantParam(req, res);
+    if (!tenantId) return;
+    if (!(await authorizeRead(req, res, tenantId))) return;
+    const relPath = typeof req.query?.path === 'string' ? req.query.path : '';
+    const preview = projectTelemetry.readFilePreview(relPath);
+    if (!preview.ok) {
+      const status =
+        preview.code === 'FILE_NOT_FOUND'
+          ? 404
+          : preview.code === 'SENSITIVE_FILE_BLOCKED' || preview.code === 'PATH_TRAVERSAL_BLOCKED' || preview.code === 'PATH_NOT_ALLOWED'
+            ? 403
+            : 400;
+      res.status(status).json(preview);
+      return;
+    }
+    res.json(preview);
   });
 
   return router;

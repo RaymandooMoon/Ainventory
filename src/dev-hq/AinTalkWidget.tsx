@@ -35,6 +35,7 @@ export interface AinTalkWidgetProps {
   onFocusActor: (actorId: string) => void;
   onRequestChairmanLogin: () => void;
   onChairmanMessageSent?: (roomId: AinTalkRoomId, text: string) => void;
+  apiBasePath?: string;
 }
 
 export const AinTalkWidget: React.FC<AinTalkWidgetProps> = ({
@@ -49,6 +50,7 @@ export const AinTalkWidget: React.FC<AinTalkWidgetProps> = ({
   onFocusActor,
   onRequestChairmanLogin,
   onChairmanMessageSent,
+  apiBasePath = '/api/dev-hq/ain-talk',
 }) => {
   const isKo = locale === 'ko';
   const [view, setView] = useState<'list' | 'chat'>('list');
@@ -81,11 +83,13 @@ export const AinTalkWidget: React.FC<AinTalkWidgetProps> = ({
   } | null>(null);
   const feedEndRef = useRef<HTMLDivElement | null>(null);
 
+  const normalizedApiBase = apiBasePath.replace(/\/+$/, '');
+
   const loadMessages = useCallback(async () => {
     try {
       const headers: Record<string, string> = { Accept: 'application/json' };
       if (chairmanToken) headers['X-Chairman-Token'] = chairmanToken;
-      const res = await fetch('/api/dev-hq/ain-talk/messages', {
+      const res = await fetch(`${normalizedApiBase}/messages`, {
         credentials: 'include',
         headers,
       });
@@ -97,7 +101,7 @@ export const AinTalkWidget: React.FC<AinTalkWidgetProps> = ({
     } catch {
       // Keep local sim messages if offline
     }
-  }, [chairmanToken]);
+  }, [chairmanToken, normalizedApiBase]);
 
   // Poll server messages even while closed so the bottom-right FAB unread badge stays live
   useEffect(() => {
@@ -216,6 +220,7 @@ export const AinTalkWidget: React.FC<AinTalkWidgetProps> = ({
           attachmentMime: activeAttachment?.mime || null,
           lang: locale,
           chairmanToken,
+          apiBasePath: normalizedApiBase,
           signal: controller.signal,
           onTextDelta: (acc) => setStreamingText(acc),
           onA2uiMessage: (msg) => setStreamingA2ui((prev) => [...prev, msg]),
@@ -235,7 +240,16 @@ export const AinTalkWidget: React.FC<AinTalkWidgetProps> = ({
           if (outcome.message) appended.push(outcome.message);
           if (outcome.reply) appended.push(outcome.reply);
           if (appended.length > 0) {
-            setServerMessages((prev) => [...prev, ...appended]);
+            setServerMessages((prev) => {
+              const byId = new Map<number, AinTalkServerMessage>();
+              for (const item of prev) {
+                byId.set(item.id, item);
+              }
+              for (const item of appended) {
+                byId.set(item.id, item);
+              }
+              return Array.from(byId.values());
+            });
           }
           onChairmanMessageSent?.(activeRoomId, cleanText || `[첨부] ${activeAttachment?.name || ''}`);
         }
@@ -261,6 +275,7 @@ export const AinTalkWidget: React.FC<AinTalkWidgetProps> = ({
       requestApprovalEmail,
       locale,
       chairmanToken,
+      normalizedApiBase,
       isKo,
       showNotice,
       onChairmanMessageSent,

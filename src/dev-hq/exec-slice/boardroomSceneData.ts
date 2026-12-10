@@ -39,11 +39,25 @@ export const BOARDROOM_OLED_SCREEN_QUAD: readonly [UVPoint, UVPoint, UVPoint, UV
   { u: 0.595, v: 0.391 },
 ];
 
-/** Exact difference-matted bespoke laptop drop patches on the cream travertine conference table */
+/** Exact difference-matted bespoke laptop drop patches on the cream travertine conference table (calibrated 13-14" scale, 100% on tabletop, hand-locked) */
 export const BOARDROOM_TABLE_LAPTOP_UVS: Record<FixedDeskId, UVRect> = {
-  ceo: { u1: 0.508, v1: 0.502, u2: 0.556, v2: 0.562 },
-  aro: { u1: 0.464, v1: 0.524, u2: 0.514, v2: 0.598 },
-  cto: { u1: 0.550, v1: 0.564, u2: 0.608, v2: 0.648 },
+  ceo: { u1: 0.5313, v1: 0.5146, u2: 0.5632, v2: 0.5542 },
+  aro: { u1: 0.4732, v1: 0.569, u2: 0.5019, v2: 0.6116 },
+  cto: { u1: 0.5714, v1: 0.5992, u2: 0.6004, v2: 0.6415 },
+};
+
+/** Upright silver screen lid polygon of CEO's boardroom laptop so Anchor's right hand tucks cleanly behind the lid while his left hand types visibly on the keyboard */
+export const BOARDROOM_CEO_LAPTOP_LID_POLY: readonly UVPoint[] = [
+  { u: 0.5356, v: 0.5198 },
+  { u: 0.5474, v: 0.5304 },
+  { u: 0.5494, v: 0.5495 },
+  { u: 0.5376, v: 0.5385 },
+];
+
+/** Photorealistic real-leather foreground chair backrest patches extracted directly from boardroom scenes for near-side seats */
+export const BOARDROOM_CHAIR_BACKREST_UVS: Record<'aro' | 'cto', UVRect> = {
+  aro: { u1: 578 / 1344, v1: 424 / 756, u2: 642 / 1344, v2: 502 / 756 },
+  cto: { u1: 782 / 1344, v1: 462 / 756, u2: 850 / 1344, v2: 544 / 756 },
 };
 
 /** Exact 4-pane panoramic window glass polygon matching `exec-suite` architectural shell */
@@ -60,10 +74,10 @@ export const BOARDROOM_INSIDE_FOYER_UV: UVPoint = { u: 0.402, v: 0.712 };
 export const BOARDROOM_WINDOW_CURTAIN_SPOT_UV: UVPoint = { u: 0.376, v: 0.488 };
 
 /**
- * Visually calibrated Boardroom seat & stand-up approach points (verified at 240% zoom):
- * - Anchor (CEO): far-NE center chair facing SW (behind travertine tabletop occlusion!)
+ * Visually calibrated Boardroom seat & stand-up approach points (verified at 320% zoom):
+ * - Anchor (CEO): far-NE center chair facing SW (centered in leather chair, behind travertine tabletop occlusion!)
  * - Mirror (ARO): near-SW center chair facing NE (in front of tabletop!)
- * - Forge (CTO): SE short-end chair facing NW (in front of tabletop!)
+ * - Forge (CTO): SE short-end chair facing NW (tucked inside leather chair, laptop 100% on travertine surface!)
  * - Extra Seats 4-6: Spare baked chairs along the travertine conference table for dynamic B2B agents!
  */
 export interface BoardroomSeatSpec {
@@ -73,7 +87,7 @@ export interface BoardroomSeatSpec {
 
 export const BOARDROOM_SEATS: Record<CoreExecId, BoardroomSeatSpec> = {
   'exec-ceo': {
-    seatUV: { u: 0.543, v: 0.588 },
+    seatUV: { u: 0.555, v: 0.606 },
     standUV: { u: 0.628, v: 0.486 },
   },
   'exec-aro': {
@@ -81,7 +95,7 @@ export const BOARDROOM_SEATS: Record<CoreExecId, BoardroomSeatSpec> = {
     standUV: { u: 0.422, v: 0.702 },
   },
   'exec-cto': {
-    seatUV: { u: 0.595, v: 0.715 },
+    seatUV: { u: 0.601, v: 0.696 },
     standUV: { u: 0.668, v: 0.712 },
   },
 };
@@ -109,7 +123,7 @@ export const BOARDROOM_HUDDLE_SPOTS: readonly UVPoint[] = [
   { u: 0.362, v: 0.510 },
 ];
 
-export const BOARDROOM_TABLE_OCCLUSION_DEPTH_V = 0.595;
+export const BOARDROOM_TABLE_OCCLUSION_DEPTH_V = 0.618;
 export const BOARDROOM_DOOR_OCCLUSION_DEPTH_V = 0.758;
 
 /** Walkable herringbone floor perimeter inside the Grand Boardroom */

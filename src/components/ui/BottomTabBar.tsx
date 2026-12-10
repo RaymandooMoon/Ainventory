@@ -51,6 +51,8 @@ export function BottomTabBar({
   const navNode = (
     <nav
       id={id}
+      data-weather-glass="true"
+      data-weather-glass-radius="28"
       className={cn('hig-floating-tabbar ui-bottom-tabbar pb-[env(safe-area-inset-bottom)]', className)}
       aria-label={resolvedAriaLabel}
     >

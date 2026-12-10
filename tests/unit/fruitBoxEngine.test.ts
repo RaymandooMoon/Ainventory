@@ -1,18 +1,25 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import {
+  ALL_CLEAR_BONUS_POINTS,
   CLASSIC_COLS,
   CLASSIC_DURATION_SEC,
   CLASSIC_ROWS,
   COMBO_WINDOW_MS,
+  FEVER_ALL_CLEAR_TIME_BONUS_SEC,
   GOLDEN_BONUS_POINTS,
+  HINT_PENALTY_POINTS,
+  LEADERBOARD_MIN_SCORE,
   TARGET_SUM,
   applyClearSelection,
+  applyHintPenalty,
   computeArcadeRank,
+  computeComboTimeBonusSec,
   createFruitBoxGame,
   evaluateSelectionRect,
   findHintMove,
   hasAnyValidMove,
+  isLeaderboardEligible,
   isMinigamePathname,
   type FruitBoxCell,
 } from '../../src/minigame/fruitBoxEngine.ts';
@@ -281,5 +288,72 @@ describe('APPLE 10 Core Engine', () => {
     );
     assert.equal(slashRes.status, 200);
     assert.equal(requestedPaths[1], '/minigame/');
+  });
+
+  it('enforces 5s combo window, combo-proportional micro time bonus, hint penalty, and Classic/Fever all-clear jackpots', () => {
+    assert.equal(COMBO_WINDOW_MS, 5000);
+    assert.equal(computeComboTimeBonusSec(1), 0);
+    assert.ok(computeComboTimeBonusSec(2) > 0);
+    assert.ok(computeComboTimeBonusSec(5) > computeComboTimeBonusSec(2));
+
+    assert.equal(isLeaderboardEligible(100), false);
+    assert.equal(isLeaderboardEligible(LEADERBOARD_MIN_SCORE), true);
+
+    // Classic All-Clear: +50 bonus + floor(remainingSec) + crown flag
+    const classicFinal = {
+      ...createFruitBoxGame({ mode: 'classic', seed: 11 }),
+      cols: 2,
+      rows: 1,
+      cells: [
+        { id: 0, row: 0, col: 0, value: 4, cleared: false, isGolden: false },
+        { id: 1, row: 0, col: 1, value: 6, cleared: false, isGolden: false },
+      ],
+      startedAtMs: 1000,
+    };
+    const classicClear = applyClearSelection(classicFinal, { x1: 0, y1: 0, x2: 2, y2: 1 }, 5000, 42.9);
+    assert.equal(classicClear.isAllClear, true);
+    assert.equal(classicClear.isBoardAllClear, true);
+    assert.equal(classicClear.allClearBonusPoints, ALL_CLEAR_BONUS_POINTS + 42);
+    assert.equal(classicClear.pointsAwarded, 2 + ALL_CLEAR_BONUS_POINTS + 42);
+    assert.equal(classicClear.state.hasAllClear, true);
+
+    // Fever Board All-Clear: +50 bonus + 10s time bonus + board refill + crown flag
+    const feverFinal = {
+      ...createFruitBoxGame({ mode: 'fever', seed: 12 }),
+      cols: 2,
+      rows: 1,
+      cells: [
+        { id: 0, row: 0, col: 0, value: 3, cleared: false, isGolden: false },
+        { id: 1, row: 0, col: 1, value: 7, cleared: false, isGolden: false },
+      ],
+      combo: 2,
+      lastClearAtMs: 9000,
+    };
+    const feverClear = applyClearSelection(feverFinal, { x1: 0, y1: 0, x2: 2, y2: 1 }, 13_500, 30);
+    assert.equal(feverClear.state.combo, 3); // 4.5s <= 5s combo window!
+    assert.equal(feverClear.isBoardAllClear, true);
+    assert.equal(feverClear.boardRefilled, true);
+    assert.equal(feverClear.allClearBonusPoints, ALL_CLEAR_BONUS_POINTS);
+    assert.ok(feverClear.timeBonusSec >= FEVER_ALL_CLEAR_TIME_BONUS_SEC + computeComboTimeBonusSec(3) - 0.001);
+    assert.equal(feverClear.state.hasAllClear, true);
+
+    // Hint penalty: -10 pts (clamped >= 0) & resets combo/fever
+    const penalized = applyHintPenalty({
+      ...feverClear.state,
+      score: 25,
+      combo: 4,
+      feverMeter: 0.9,
+      isFeverActive: true,
+    });
+    assert.equal(penalized.pointsDeducted, HINT_PENALTY_POINTS);
+    assert.equal(penalized.comboLost, 4);
+    assert.equal(penalized.state.score, 15);
+    assert.equal(penalized.state.combo, 0);
+    assert.equal(penalized.state.isFeverActive, false);
+    assert.equal(penalized.state.feverMeter, 0);
+
+    const floorPenalized = applyHintPenalty({ ...penalized.state, score: 4 });
+    assert.equal(floorPenalized.state.score, 0);
+    assert.equal(floorPenalized.pointsDeducted, 4);
   });
 });

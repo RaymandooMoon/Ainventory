@@ -1,10 +1,14 @@
 import { Suspense, lazy, memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import {
+  Activity,
   ChevronDown,
   ChevronUp,
   Cloud,
+  CloudDrizzle,
+  CloudLightning,
   CloudRain,
+  CloudSnow,
   CloudSun,
   Download,
   FileText,
@@ -151,6 +155,12 @@ import FittingStyleOptionsModal from './FittingStyleOptionsModal.jsx';
 import StageGroundDeck from './FittingWeatherGroundDeck.tsx';
 import StageStreetViewMapSheet from './StageStreetViewMapSheet.tsx';
 import StudioGarmentImage from './StudioGarmentImage.jsx';
+import WeatherCanvasOverlay from './WeatherCanvasOverlay.tsx';
+import {
+  isRainLikeWeather,
+  publishActiveWeatherGlassState,
+  resolveWeatherGlassPreset,
+} from '../utils/weatherSimulationEngine.ts';
 import '../styles/atelierTokens.css';
 import './Studio2DFittingViewer.css';
 import './weather/WeatherDynamicIsland.css';
@@ -247,16 +257,30 @@ void ASYMMETRIC_ITEM_SLOT_KEYS;
 
 const WEATHER_CAPSULE_SHORT_LABELS = {
   rain: { ko: '비', en: 'Rain' },
+  sunshower: { ko: '여우비', en: 'Sunshower' },
+  thunderstorm: { ko: '천둥번개', en: 'Thunder' },
+  dry_lightning: { ko: '마른 번개', en: 'Dry Bolt' },
+  mud_rain: { ko: '황사비', en: 'Mud Rain' },
+  sleet: { ko: '진눈깨비', en: 'Sleet' },
   snow: { ko: '눈', en: 'Snow' },
   coldwave: { ko: '한파', en: 'Coldwave' },
   heatwave: { ko: '폭염', en: 'Heatwave' },
   wind: { ko: '강풍', en: 'Windy' },
+  typhoon: { ko: '태풍', en: 'Typhoon' },
+  earthquake: { ko: '지진', en: 'Earthquake' },
   cloudy: { ko: '흐림', en: 'Cloudy' },
   clear: { ko: '맑음', en: 'Clear' },
   mild: { ko: '포근', en: 'Mild' },
 };
 
 function renderWeatherCapsuleIcon(effectiveWeather, scenarioKey) {
+  if (effectiveWeather === 'sunshower') return <CloudSun size={15} />;
+  if (effectiveWeather === 'thunderstorm') return <CloudLightning size={15} />;
+  if (effectiveWeather === 'dry_lightning') return <Zap size={15} />;
+  if (effectiveWeather === 'mud_rain') return <CloudDrizzle size={15} />;
+  if (effectiveWeather === 'sleet') return <CloudSnow size={15} />;
+  if (effectiveWeather === 'typhoon') return <Wind size={15} />;
+  if (effectiveWeather === 'earthquake') return <Activity size={15} />;
   if (effectiveWeather === 'rain') return <CloudRain size={15} />;
   if (effectiveWeather === 'snow' || effectiveWeather === 'coldwave') {
     return <Snowflake size={15} />;
@@ -1443,8 +1467,23 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
   );
   const stageEffectiveWeather = isStageOutdoor ? effectiveWeather : 'clear';
 
+  useEffect(() => {
+    publishActiveWeatherGlassState({
+      glassPreset: resolveWeatherGlassPreset(effectiveWeather, scenarioKey),
+      effectiveWeather,
+      scenarioKey,
+      isDark: resolvedTheme === 'dark',
+      isOutdoor: isStageOutdoor,
+    });
+  }, [effectiveWeather, scenarioKey, resolvedTheme, isStageOutdoor]);
+
   const vtonWeather = useMemo(() => {
-    if (isStageOutdoor || effectiveWeather !== 'rain' || !weather || typeof weather !== 'object') {
+    if (
+      isStageOutdoor ||
+      !isRainLikeWeather(effectiveWeather) ||
+      !weather ||
+      typeof weather !== 'object'
+    ) {
       return weather;
     }
     return {
@@ -3678,7 +3717,14 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
     }
     if (effectiveWeather === 'coldwave') return -7;
     if (effectiveWeather === 'snow') return -1;
+    if (effectiveWeather === 'sleet') return 1;
     if (effectiveWeather === 'heatwave') return 31;
+    if (effectiveWeather === 'sunshower') return 20;
+    if (effectiveWeather === 'thunderstorm') return 16;
+    if (effectiveWeather === 'dry_lightning') return 22;
+    if (effectiveWeather === 'mud_rain') return 15;
+    if (effectiveWeather === 'typhoon') return 20;
+    if (effectiveWeather === 'earthquake') return 17;
     if (effectiveWeather === 'rain') return 11;
     if (scenarioKey === 'warm_spring') return 19;
     return 12;
@@ -4302,6 +4348,8 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
               weatherPopupOpen ? 'is-open' : ''
             }`.trim()}
             data-atelier-weather-capsule="true"
+            data-weather-glass="true"
+            data-weather-glass-radius="999"
             data-weather-stage-badge={effectiveWeather}
             data-weather-island-expanded={weatherPopupOpen ? 'true' : 'false'}
             data-weather-press-state="idle"
@@ -4762,6 +4810,17 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
         lang={resolvedLang}
         outfitSaveBar={outfitSaveBar}
       />
+
+      {/* Layer 3 (z-30): Interactive Foreground 2D Weather & Disaster Physics Overlay (all 13 presets) */}
+      {!canReturnToCharacter && (
+        <WeatherCanvasOverlay
+          weather={stageEffectiveWeather}
+          isDark={resolvedTheme === 'dark'}
+          timeOfDay={timeOfDay}
+          umbrellaCollisionEnabled={Boolean(slots?.acc_umbrella)}
+          isIndoorStage={!isStageOutdoor}
+        />
+      )}
 
       {/* Click-outside dismiss scrim for open stage HUD popovers */}
       {(historyOpen || densityMenuOpen || rationaleOpen) && (

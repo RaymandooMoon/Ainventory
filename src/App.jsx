@@ -5,6 +5,7 @@ import { SampleImportSheet, StatusCapsule } from './components/common/AppUI.jsx'
 import PermissionDeniedModal from './components/PermissionDeniedModal.jsx';
 import AppErrorBoundary from './components/AppErrorBoundary.tsx';
 import { BottomTabBar } from './components/ui/BottomTabBar.tsx';
+import WeatherGlassScissorOverlay from './components/weather/WeatherGlassScissorOverlay.tsx';
 import {
   guardUserPermission,
   notifyPermissionDenied,
@@ -2625,6 +2626,9 @@ export default function App() {
           setClosetAiSheetOpen((prev) => !prev);
         }}
       />
+
+      {/* Interactive Viewport-Wide WebGL Scissor Weather Glass Overlay (clipped strictly to [data-weather-glass="true"]) */}
+      <WeatherGlassScissorOverlay />
 
       {/* Item Detail Route Sheet (`/item/:id`) */}
       {selectedGarment && (

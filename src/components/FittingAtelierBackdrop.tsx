@@ -315,9 +315,15 @@ const FittingAtelierBackdrop = memo(function FittingAtelierBackdrop({
 
   const isRain =
     resolvedOutdoor &&
+    lightingFrame.opticalRegime !== 'sunshower' &&
     (effectiveWeather === 'rain' ||
+      effectiveWeather === 'thunderstorm' ||
+      effectiveWeather === 'typhoon' ||
+      effectiveWeather === 'sleet' ||
       lightingFrame.opticalRegime === 'rain' ||
-      lightingFrame.opticalRegime === 'sunshower');
+      lightingFrame.opticalRegime === 'thunderstorm' ||
+      lightingFrame.opticalRegime === 'typhoon' ||
+      lightingFrame.opticalRegime === 'sleet');
 
   useEffect(() => {
     const el = rootRef.current;
