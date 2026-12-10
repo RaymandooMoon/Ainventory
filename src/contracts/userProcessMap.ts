@@ -1660,7 +1660,12 @@ export const USER_PROCESS_MAP: readonly UserProcessJourney[] = Object.freeze([
     coverage: {
       e2e: ['tests/e2e/officePlatform.spec.ts'],
       api: ['tests/api/officePlatformBridge.test.ts'],
-      unit: ['tests/unit/officePackSchema.test.ts', 'tests/unit/execSuiteSlice.test.ts'],
+      unit: [
+        'tests/unit/officePackSchema.test.ts',
+        'tests/unit/execSuiteSlice.test.ts',
+        'tests/unit/stageCameraMathMobile.test.ts',
+        'tests/unit/agentPulse.test.ts',
+      ],
     },
   },
 ]);
