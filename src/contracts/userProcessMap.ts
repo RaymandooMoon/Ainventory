@@ -1769,11 +1769,13 @@ export const USER_PROCESS_MAP: readonly UserProcessJourney[] = Object.freeze([
       'src/hq/connect/connectSnippets.ts',
       'src/hq/connect/hqConnectApi.ts',
       'src/hq/hqCopy.ts',
+      'src/hq/avatar/avatarCatalog.ts',
+      'src/hq/avatar/avatarCompositor.ts',
     ],
     coverage: {
       e2e: [],
       api: ['tests/api/hqConnect.test.ts'],
-      unit: ['tests/unit/hqUsageCollectors.test.ts', 'tests/unit/hqAvatarCatalog.test.ts', 'tests/unit/officeExecutorTenantGuard.test.ts', 'tests/unit/hqConnectSnippets.test.ts'],
+      unit: ['tests/unit/hqUsageCollectors.test.ts', 'tests/unit/hqAvatarCatalog.test.ts', 'tests/unit/officeExecutorTenantGuard.test.ts', 'tests/unit/hqConnectSnippets.test.ts', 'tests/unit/hqAvatarCompositor.test.ts'],
     },
   },
   {
