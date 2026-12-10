@@ -125,10 +125,29 @@ export async function generateExecutiveQuickBrief({
   };
 }
 
+const PRIVILEGED_ACTION_KINDS = new Set(['github_merge', 'github_workflow', 'cbt_approve']);
+
+/**
+ * Tenants allowed to run privileged actions with our own GITHUB_TOKEN / CBT database (masterplan G3).
+ * External HQ workspaces never execute on our servers: their AI fetches the decision over MCP (decision #10).
+ */
+export function resolveExecutorTenantAllowlist(env = process.env) {
+  const raw = String(env.OFFICE_PLATFORM_EXECUTOR_TENANTS || 'invtry-hq');
+  return new Set(raw.split(',').map((t) => t.trim()).filter(Boolean));
+}
+
+export function isPrivilegedExecutionAllowed(tenantId, actionType, env = process.env) {
+  const kind = String(actionType || '').toLowerCase();
+  if (!PRIVILEGED_ACTION_KINDS.has(kind)) return true;
+  return resolveExecutorTenantAllowlist(env).has(String(tenantId || ''));
+}
+
 /**
  * Executes a real production action after 2-step confirmation (`confirm === true`).
+ * When `tenantId` is given, privileged kinds run only for allowlisted (own) tenants.
  */
 export async function executeApprovedAction({
+  tenantId = /** @type {string | null} */ (null),
   approval,
   actionType = 'standard',
   payload = {},
@@ -138,6 +157,13 @@ export async function executeApprovedAction({
   cbtTriageUpdater = null,
 } = {}) {
   const kind = String(actionType || approval?.actionType || 'standard').toLowerCase();
+  if (tenantId !== null && !isPrivilegedExecutionAllowed(tenantId, kind, env)) {
+    return {
+      ok: false,
+      code: 'EXECUTION_TENANT_NOT_ALLOWED',
+      error: '이 테넌트는 서버 측 실행이 허용되지 않습니다. 고객 AI가 MCP로 결과를 받아 실행합니다.',
+    };
+  }
 
   if (kind === 'github_merge') {
     const repo = String(payload.repo || approval?.meta?.repo || env.GITHUB_REPOSITORY || 'RaymandooMoon/Ainventory').trim();
