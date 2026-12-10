@@ -1,12 +1,12 @@
 import { memo, useEffect, useRef } from 'react';
-import type { EffectiveWeatherMode } from '../services/weatherPromptBuilder.ts';
 import type { TimeOfDayPhase } from '../utils/tomorrowPromptPolicy.ts';
+import {
+  resolveOverlayWeather,
+  shouldMountWeatherCanvas,
+  type OverlayWeatherMode,
+} from '../utils/weatherCanvasPolicy.ts';
 
-export type WeatherCanvasOverlayMode =
-  | EffectiveWeatherMode
-  | 'mild'
-  | 'forecast'
-  | 'realtime';
+export type WeatherCanvasOverlayMode = OverlayWeatherMode;
 
 export interface WeatherCanvasOverlayProps {
   weather: WeatherCanvasOverlayMode;
@@ -127,7 +127,8 @@ const WeatherCanvasOverlay = memo(function WeatherCanvasOverlay({
   const containerRef = useRef<HTMLDivElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
 
-  const activeWeather: WeatherCanvasOverlayMode = isIndoorStage ? 'clear' : weather;
+  const activeWeather: WeatherCanvasOverlayMode = resolveOverlayWeather(weather, isIndoorStage);
+  const mountsCanvas = shouldMountWeatherCanvas(activeWeather);
 
   useEffect(() => {
     const container = containerRef.current;
@@ -1191,22 +1192,24 @@ const WeatherCanvasOverlay = memo(function WeatherCanvasOverlay({
           }}
         />
       )}
-      <canvas
-        ref={canvasRef}
-        data-weather-foreground-canvas="true"
-        data-weather-mode={activeWeather}
-        className="weather-canvas-overlay-el weather-foreground-canvas-el studio-weather-foreground-canvas"
-        style={{
-          position: 'absolute',
-          inset: 0,
-          width: '100%',
-          height: '100%',
-          zIndex: 31,
-          pointerEvents: 'none',
-          display: 'block',
-          opacity: 0.76,
-        }}
-      />
+      {mountsCanvas && (
+        <canvas
+          ref={canvasRef}
+          data-weather-foreground-canvas="true"
+          data-weather-mode={activeWeather}
+          className="weather-canvas-overlay-el weather-foreground-canvas-el studio-weather-foreground-canvas"
+          style={{
+            position: 'absolute',
+            inset: 0,
+            width: '100%',
+            height: '100%',
+            zIndex: 31,
+            pointerEvents: 'none',
+            display: 'block',
+            opacity: 0.76,
+          }}
+        />
+      )}
     </div>
   );
 });
