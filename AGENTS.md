@@ -15,11 +15,11 @@
 - **Mobile Runtime**: Capacitor 8 (`com.ainventory.app`, `android/` · `ios/` 네이티브 래퍼, `@capacitor/{core,android,ios,app,haptics}`)
 - **Lint / Typecheck / E2E**: `oxlint` ([.oxlintrc.json](.oxlintrc.json)), `tsc --noEmit` ([tsconfig.json](tsconfig.json)), Playwright 모바일 뷰포트(`ios-notch`, `android-foldable` + SwiftShader WebGL — [playwright.config.ts](playwright.config.ts))
 
-### 0-2. Ainventory 필수 실행 · 검증 명령어 (`package.json`)
-`Ainventory`에서는 반드시 아래 스크립트를 기준으로 검증합니다.
+### 0-2. Ainventory 실행 · 검증 명령어 (`package.json`)
+`Ainventory`는 아래 스크립트를 기준으로 검증합니다.
 
 ```bash
-# 1) 개발 서버 구동 (Antigravity에서 실행 시 반드시 run_command의 IsDaemon: true 사용!)
+# 1) 개발 서버 구동 (장기 실행이므로 run_command의 IsDaemon: true, 상세는 0-3)
 npm run dev
 
 # 2) 코드 수정 직후 빠른 정적 검증 (oxlint + tsc --noEmit + unit tests)
