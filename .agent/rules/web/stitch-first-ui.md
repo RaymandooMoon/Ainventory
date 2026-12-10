@@ -6,7 +6,7 @@ trigger: always_on
 # Stitch-First UI Design Rule (필수 법칙)
 
 **앞으로 Ainventory의 모든 UI 디자인은 반드시 Google Stitch를 통해 진행한다.**
-All new or changed UI design (screens, layouts, components, visual redesigns) MUST be designed in Google Stitch first. Code is written only after a Stitch design has been chosen by the user.
+All new or changed UI design (screens, layouts, components, visual redesigns) MUST be designed in Google Stitch first. Code is written only after a design has been chosen by the user. Before starting, ask the user which tool to use (Stitch, `apple-design` build mode, or both); see 시안 도구 선택 게이트 below. The Mandatory Workflow applies when Stitch is chosen.
 
 ## Scope
 
@@ -20,6 +20,22 @@ All new or changed UI design (screens, layouts, components, visual redesigns) MU
 3. **Non-destructive** — Never overwrite or edit existing Stitch screens or design systems; generate new screens/variants instead (propose 2 variants by default).
 4. **Download, audit & report for review** — Download generated HTML and full-resolution screenshots (`screenshot.downloadUrl` with `=w{width}` appended) into `.stitch/designs/` via shell/curl (`fetch-stitch.sh`), visually inspect each `.png` before coding, and persist updated screen IDs and sync timestamps in `.stitch/metadata.json`. Run `/humanizer` ([`humanizer-ui-gate.md`](humanizer-ui-gate.md)) on any visible UI copy before sharing variant previews or summaries with the user. Give the user each variant's Screen ID, title, and key layout changes so they can preview at stitch.google.com. *(See skill: `generate-design`, `react-components`, `stitch-loop`, `humanizer`)*
 5. **User picks, then implement** — Do not change React/CSS source until the user selects a design. Implement on a separate branch, matching the chosen Stitch screen and the Ainventory design contract (monochrome, 8pt grid, `tabular-nums`, 44–48px hit targets), and complete the mandatory `/humanizer` copy pass ([`humanizer-ui-gate.md`](humanizer-ui-gate.md)) before committing, uploading, or sharing the implemented UI.
+
+## 시안 도구 선택 게이트 (Stitch / `apple-design` 빌드 모드)
+
+새 UI 디자인 작업(위 Scope에 해당)을 시작하기 전에, **어떤 도구로 시안을 만들지 사용자에게 먼저 묻고** 답을 받은 뒤 진행합니다. 사용자가 이미 도구를 지정했다면 다시 묻지 않습니다.
+
+| 선택 | 진행 방식 |
+| :--- | :--- |
+| **Stitch** | 위 Mandatory Workflow 그대로 진행합니다. |
+| **`apple-design` 빌드 모드** | HIG 기반 HTML/CSS 시안을 만들고, 사용자가 고른 뒤에 구현합니다. 이 경우 Stitch 단계(1~4)는 사용자 승인 하에 생략합니다. |
+| **둘 다** | 같은 요구사항으로 양쪽 시안을 만들어 나란히 비교하고, 사용자가 하나를 고릅니다. |
+
+- 외부 플러그인 `apple-design`(`dickwu/apple-design-skill`)은 저장소가 아닌 사용자 환경(`~/.gemini/config/plugins/`)에 설치됩니다. 없으면 Stitch만 선택지로 제시합니다.
+- 어느 쪽이든 시안을 사용자가 고르기 전에는 React/CSS 소스를 바꾸지 않습니다.
+- **리뷰 용도**: 선택과 무관하게 `/apple-design` 리뷰 모드는 시안 공개 전(스크린샷)과 구현 후 커밋 전(코드)에 HIG 위반을 점검하는 데 쓸 수 있습니다.
+- **충돌 시 우선순위**: Ainventory 디자인 계약(무채색, 8pt 그리드, `tabular-nums`, `.stitch/DESIGN.md`)이 먼저입니다. Liquid Glass 같은 Apple 시각 언어 제안이 계약과 충돌하면 계약을 따르고, 충돌 사실만 알립니다.
+- Stitch 시안을 수정할 때는 기존 화면을 덮어쓰지 말고 새 변형을 만듭니다.
 
 ## Checkpoints & Artifact Hygiene
 

@@ -49,7 +49,7 @@ npm run hooks:install
 2. **린터 설정 보호 (`Config Protection`)**: [.oxlintrc.json](.oxlintrc.json) 규칙을 임의로 완화·삭제하지 말고 실제 소스 코드를 수정합니다.
 3. **디자인 계약 준수**: [.agent/rules/web/design-quality.md](.agent/rules/web/design-quality.md), [src/contracts/carbonDesignContract.ts](src/contracts/carbonDesignContract.ts), [src/styles/atelierTokens.css](src/styles/atelierTokens.css)의 무채색 미니멀·8pt 그리드·`tabular-nums` 원칙을 준수합니다.
 4. **네이티브 플러그인 우선**: GitHub 작업은 내장 `gh` CLI(`github` 스킬)를 우선 사용합니다.
-5. **Stitch-First UI 디자인**: 모든 UI 디자인은 Google Stitch로 시안(기본 2종, 비파괴, [.stitch/DESIGN.md](.stitch/DESIGN.md) 연동)을 먼저 만들고 사용자 선택 후 구현하며, API 키는 절대 노출·커밋하지 않습니다. 상세: [.agent/rules/web/stitch-first-ui.md](.agent/rules/web/stitch-first-ui.md)
+5. **Stitch-First UI 디자인**: 새 UI 디자인은 시작 전에 사용자에게 시안 도구(Stitch / `apple-design` 빌드 모드 / 둘 다)를 물어 선택받고, Stitch를 고르면 Google Stitch로 시안(기본 2종, 비파괴, [.stitch/DESIGN.md](.stitch/DESIGN.md) 연동)을 먼저 만들고 사용자 선택 후 구현하며, API 키는 절대 노출·커밋하지 않습니다. 상세: [.agent/rules/web/stitch-first-ui.md](.agent/rules/web/stitch-first-ui.md)
 6. **Humanizer UI 카피 사전 교정**: 모든 UI 수정은 업로드·공유 전에 `/humanizer`([.agent/skills/humanizer/SKILL.md](.agent/skills/humanizer/SKILL.md))로 교정하고 한영 쌍 동기화·대표님 카피 보호·`npm run verify:quick` 통과를 확인합니다. 상세: [.agent/rules/web/humanizer-ui-gate.md](.agent/rules/web/humanizer-ui-gate.md)
 7. **운영 시크릿 체크리스트 누적**: 신규 운영 시크릿·환경변수 추가 시 [docs/PRODUCTION_SECRETS_CHECKLIST.json](docs/PRODUCTION_SECRETS_CHECKLIST.json)에 `status: "pending"`으로 등록하고 `npm run secrets:sync`로 `.md`를 갱신합니다(실제 키 값 기록 금지).
 8. **유저 프로세스 맵 자동 갱신 & QC 교차 검증**: 신규 화면·라우트·API·권한·이벤트 감지(`npm run upm:drift`) 시 `process-map-curator`([.agent/agents/process-map-curator.md](.agent/agents/process-map-curator.md))가 [src/contracts/userProcessMap.ts](src/contracts/userProcessMap.ts) 갱신·`npm run upm:sync`·`UPM-ID` 임플란트를 수행하고 `pr-test-analyzer`([.agent/agents/pr-test-analyzer.md](.agent/agents/pr-test-analyzer.md))가 교차 감사(`UPM QC VERDICT: PASS`)합니다. 상세: [.agent/rules/common/user-process-map-gate.md](.agent/rules/common/user-process-map-gate.md)
@@ -84,8 +84,8 @@ npm run hooks:install
 3. **Security-First** — Never hardcode secrets; validate all boundary inputs; parameterize SQL; sanitize HTML; verify auth/RBAC and rate limits. Detailed rules: [.agent/rules/common/security.md](.agent/rules/common/security.md).
 4. **Immutability & Cohesive Files** — Always return new copies rather than mutating objects in place; keep functions `<50` lines and files `<800` lines; handle all errors explicitly without silent swallowing. Detailed rules: [.agent/rules/common/coding-style.md](.agent/rules/common/coding-style.md).
 5. **Skill Routing by File Scope**:
-   - `*.tsx`, `*.jsx`, `src/components/**` → `react-patterns`, `react-performance`, `react-testing`, `react-components`, `humanizer`
+   - `*.tsx`, `*.jsx`, `src/components/**` → `react-patterns`, `react-performance`, `react-testing`, `react-components`, `humanizer`, `apple-design` *(리뷰 모드)*
    - `*.ts`, `src/services/**`, `src/utils/**`, `server/**` → `typescript-patterns`, `backend-patterns`, `vite-patterns`, `error-handling`
    - `src/utils/i18n.ts`, `src/data/content.ts`, `src/site/**`, `docs/ir-deck/**` → `humanizer`, `i18n-sync`
-   - `.stitch/**`, `site/**`, UI design flows → `generate-design`, `manage-design-system`, `design-md`, `extract-design-md`, `extract-static-html`, `code-to-design`, `upload-to-stitch`, `enhance-prompt`, `stitch-loop`, `humanizer`
+   - `.stitch/**`, `site/**`, UI design flows → `generate-design`, `manage-design-system`, `design-md`, `extract-design-md`, `extract-static-html`, `code-to-design`, `upload-to-stitch`, `enhance-prompt`, `stitch-loop`, `humanizer`, `apple-design` *(리뷰, 또는 사용자가 선택 시 빌드 모드)*
    - `tests/e2e/**`, `playwright.config.ts` → `e2e-testing`, `browser-qa`
