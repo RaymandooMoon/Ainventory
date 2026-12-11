@@ -1814,6 +1814,54 @@ export const USER_PROCESS_MAP: readonly UserProcessJourney[] = Object.freeze([
       unit: ['tests/unit/hqRealtimeTicket.test.ts', 'tests/unit/hqWorkspaceRoom.test.ts'],
     },
   },
+  {
+    id: 'UPM-HQ-04',
+    domain: 'account',
+    priority: 'P2',
+    titleKo: 'Spatial AI HQ 참 뷰: AI 한 명을 크게 보고 스와이프로 바꾸며 승인·옷 이유·해금·활동 확인 (VITE_HQ_CHARM 플래그, 기본 꺼짐)',
+    titleEn: 'Spatial AI HQ Charm view: one AI up close, swipe to switch, approvals, look reason, unlocks and activity (VITE_HQ_CHARM flag, off by default)',
+    actor: 'member',
+    entry: {
+      route: '/hq/?view=charm',
+      triggerLabelKo: 'VITE_HQ_CHARM=1로 빌드하고 HQ_ENABLED=1인 서버에서 /hq/?view=charm을 열 때. 플래그가 없으면 /connect 화면이 그대로 열림',
+    },
+    steps: [
+      '/me → 첫 워크스페이스의 agents·approvals(pending)·usage(14일)·audit(200건) 동시 조회. 뷰어는 audit 403이라 활동 없이 표시',
+      'AI마다 상태 결정: 대기 승인 → APPROVAL_REQUEST(손 들기·말풍선·진동), 오늘 오류 → ALERT(걱정 얼굴·빨간 테두리), 15분 안 자기 활동 → WORKING(노트북), 그 외 BREAK(커피). 오늘 비용 $1 이상이고 이전 평균의 2배 초과면 지갑 표시',
+      '좌우 스와이프나 위쪽 AI 목록으로 전환, 길게 누르면 인사 반응, 흔들면 놀람, 기울이면 시선 이동(iOS는 기울이기 켜기 버튼으로 권한 요청)',
+      '승인 카드: 승인 또는 거절 → POST approvals/:id/decision(소유자·매니저만. 403·409·그 밖의 실패를 구분해 안내) 후 다시 불러오기. 나중에는 이 화면에서만 숨기고 서버 요청은 대기 그대로. 기다리는 동안 방울 터뜨리기',
+      '두 손가락을 모으거나 사무실 전체 버튼 → 모든 AI 상태 그리드, 누르면 그 AI로 돌아옴',
+    ],
+    exit: {
+      outcomeKo: 'AI 상태와 승인을 한 손으로 확인·결정. 플래그가 꺼진 기본 빌드에서는 기존 /connect 동작 그대로',
+      apiEndpoints: [
+        'GET /api/hq/v1/me',
+        'GET /api/hq/v1/workspaces/:workspaceId/agents',
+        'GET /api/hq/v1/workspaces/:workspaceId/approvals',
+        'GET /api/hq/v1/workspaces/:workspaceId/usage',
+        'GET /api/hq/v1/workspaces/:workspaceId/audit',
+        'POST /api/hq/v1/workspaces/:workspaceId/approvals/:approvalId/decision',
+      ],
+    },
+    sourceFiles: [
+      'site/hq/main.tsx',
+      'src/hq/HqRoot.tsx',
+      'src/hq/hqView.ts',
+      'src/hq/charm/CharmPage.tsx',
+      'src/hq/charm/charmViews.tsx',
+      'src/hq/charm/CharmFigure.tsx',
+      'src/hq/charm/useCharmGestures.ts',
+      'src/hq/charm/charmModel.ts',
+      'src/hq/charm/charmCopy.ts',
+      'src/hq/charm/charmApi.ts',
+      'src/hq/charm/charm.css',
+    ],
+    coverage: {
+      e2e: ['tests/e2e/hq-charm-flag.spec.ts'],
+      api: ['tests/api/hqConnect.test.ts', 'tests/api/hqAccounts.test.ts'],
+      unit: ['tests/unit/hqCharmModel.test.ts', 'tests/unit/hqView.test.ts'],
+    },
+  },
 ]);
 
 export function getJourneyById(id: string): UserProcessJourney | undefined {
