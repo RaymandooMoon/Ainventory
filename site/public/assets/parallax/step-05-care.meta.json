@@ -1,0 +1,31 @@
+{
+  "id": "step-05-care",
+  "masterSrc": "/assets/parallax/step-05-care-master.webp",
+  "layerCount": 3,
+  "layers": [
+    {
+      "index": 0,
+      "src": "/assets/parallax/step-05-care-l0.webp",
+      "width": 1152,
+      "height": 864,
+      "bytes": 51510,
+      "transparent": false
+    },
+    {
+      "index": 1,
+      "src": "/assets/parallax/step-05-care-l1.webp",
+      "width": 1152,
+      "height": 864,
+      "bytes": 124496,
+      "transparent": true
+    },
+    {
+      "index": 2,
+      "src": "/assets/parallax/step-05-care-l2.webp",
+      "width": 1152,
+      "height": 864,
+      "bytes": 79788,
+      "transparent": true
+    }
+  ]
+}

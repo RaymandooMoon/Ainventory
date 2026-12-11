@@ -1,0 +1,305 @@
+{
+  "hero-atelier": {
+    "id": "hero-atelier",
+    "masterSrc": "/assets/parallax/hero-atelier-master.webp",
+    "layerCount": 4,
+    "layers": [
+      {
+        "index": 0,
+        "src": "/assets/parallax/hero-atelier-l0.webp",
+        "width": 1152,
+        "height": 864,
+        "bytes": 66480,
+        "transparent": false
+      },
+      {
+        "index": 1,
+        "src": "/assets/parallax/hero-atelier-l1.webp",
+        "width": 1152,
+        "height": 864,
+        "bytes": 99430,
+        "transparent": true
+      },
+      {
+        "index": 2,
+        "src": "/assets/parallax/hero-atelier-l2.webp",
+        "width": 1152,
+        "height": 864,
+        "bytes": 32170,
+        "transparent": true
+      },
+      {
+        "index": 3,
+        "src": "/assets/parallax/hero-atelier-l3.webp",
+        "width": 1152,
+        "height": 864,
+        "bytes": 20976,
+        "transparent": true
+      }
+    ]
+  },
+  "studio-4layer": {
+    "id": "studio-4layer",
+    "masterSrc": "/assets/parallax/studio-4layer-master.webp",
+    "layerCount": 4,
+    "layers": [
+      {
+        "index": 0,
+        "src": "/assets/parallax/studio-4layer-l0.webp",
+        "width": 1152,
+        "height": 864,
+        "bytes": 43510,
+        "transparent": false
+      },
+      {
+        "index": 1,
+        "src": "/assets/parallax/studio-4layer-l1.webp",
+        "width": 1152,
+        "height": 864,
+        "bytes": 68368,
+        "transparent": true
+      },
+      {
+        "index": 2,
+        "src": "/assets/parallax/studio-4layer-l2.webp",
+        "width": 1152,
+        "height": 864,
+        "bytes": 25858,
+        "transparent": true
+      },
+      {
+        "index": 3,
+        "src": "/assets/parallax/studio-4layer-l3.webp",
+        "width": 1152,
+        "height": 864,
+        "bytes": 60424,
+        "transparent": true
+      }
+    ]
+  },
+  "privacy-cutout": {
+    "id": "privacy-cutout",
+    "masterSrc": "/assets/parallax/privacy-cutout-master.webp",
+    "layerCount": 3,
+    "layers": [
+      {
+        "index": 0,
+        "src": "/assets/parallax/privacy-cutout-l0.webp",
+        "width": 1152,
+        "height": 864,
+        "bytes": 83652,
+        "transparent": false
+      },
+      {
+        "index": 1,
+        "src": "/assets/parallax/privacy-cutout-l1.webp",
+        "width": 1152,
+        "height": 864,
+        "bytes": 69862,
+        "transparent": true
+      },
+      {
+        "index": 2,
+        "src": "/assets/parallax/privacy-cutout-l2.webp",
+        "width": 1152,
+        "height": 864,
+        "bytes": 52472,
+        "transparent": true
+      }
+    ]
+  },
+  "step-01-buy": {
+    "id": "step-01-buy",
+    "masterSrc": "/assets/parallax/step-01-buy-master.webp",
+    "layerCount": 3,
+    "layers": [
+      {
+        "index": 0,
+        "src": "/assets/parallax/step-01-buy-l0.webp",
+        "width": 1152,
+        "height": 864,
+        "bytes": 75024,
+        "transparent": false
+      },
+      {
+        "index": 1,
+        "src": "/assets/parallax/step-01-buy-l1.webp",
+        "width": 1152,
+        "height": 864,
+        "bytes": 60774,
+        "transparent": true
+      },
+      {
+        "index": 2,
+        "src": "/assets/parallax/step-01-buy-l2.webp",
+        "width": 1152,
+        "height": 864,
+        "bytes": 63618,
+        "transparent": true
+      }
+    ]
+  },
+  "step-02-scan": {
+    "id": "step-02-scan",
+    "masterSrc": "/assets/parallax/step-02-scan-master.webp",
+    "layerCount": 3,
+    "layers": [
+      {
+        "index": 0,
+        "src": "/assets/parallax/step-02-scan-l0.webp",
+        "width": 1152,
+        "height": 864,
+        "bytes": 42702,
+        "transparent": false
+      },
+      {
+        "index": 1,
+        "src": "/assets/parallax/step-02-scan-l1.webp",
+        "width": 1152,
+        "height": 864,
+        "bytes": 39098,
+        "transparent": true
+      },
+      {
+        "index": 2,
+        "src": "/assets/parallax/step-02-scan-l2.webp",
+        "width": 1152,
+        "height": 864,
+        "bytes": 98976,
+        "transparent": true
+      }
+    ]
+  },
+  "step-03-weather": {
+    "id": "step-03-weather",
+    "masterSrc": "/assets/parallax/step-03-weather-master.webp",
+    "layerCount": 4,
+    "layers": [
+      {
+        "index": 0,
+        "src": "/assets/parallax/step-03-weather-l0.webp",
+        "width": 1152,
+        "height": 864,
+        "bytes": 98386,
+        "transparent": false
+      },
+      {
+        "index": 1,
+        "src": "/assets/parallax/step-03-weather-l1.webp",
+        "width": 1152,
+        "height": 864,
+        "bytes": 282088,
+        "transparent": true
+      },
+      {
+        "index": 2,
+        "src": "/assets/parallax/step-03-weather-l2.webp",
+        "width": 1152,
+        "height": 864,
+        "bytes": 56140,
+        "transparent": true
+      },
+      {
+        "index": 3,
+        "src": "/assets/parallax/step-03-weather-l3.webp",
+        "width": 1152,
+        "height": 864,
+        "bytes": 14800,
+        "transparent": true
+      }
+    ]
+  },
+  "step-04-share": {
+    "id": "step-04-share",
+    "masterSrc": "/assets/parallax/step-04-share-master.webp",
+    "layerCount": 3,
+    "layers": [
+      {
+        "index": 0,
+        "src": "/assets/parallax/step-04-share-l0.webp",
+        "width": 1152,
+        "height": 864,
+        "bytes": 41488,
+        "transparent": false
+      },
+      {
+        "index": 1,
+        "src": "/assets/parallax/step-04-share-l1.webp",
+        "width": 1152,
+        "height": 864,
+        "bytes": 30560,
+        "transparent": true
+      },
+      {
+        "index": 2,
+        "src": "/assets/parallax/step-04-share-l2.webp",
+        "width": 1152,
+        "height": 864,
+        "bytes": 29718,
+        "transparent": true
+      }
+    ]
+  },
+  "step-05-care": {
+    "id": "step-05-care",
+    "masterSrc": "/assets/parallax/step-05-care-master.webp",
+    "layerCount": 3,
+    "layers": [
+      {
+        "index": 0,
+        "src": "/assets/parallax/step-05-care-l0.webp",
+        "width": 1152,
+        "height": 864,
+        "bytes": 51510,
+        "transparent": false
+      },
+      {
+        "index": 1,
+        "src": "/assets/parallax/step-05-care-l1.webp",
+        "width": 1152,
+        "height": 864,
+        "bytes": 124496,
+        "transparent": true
+      },
+      {
+        "index": 2,
+        "src": "/assets/parallax/step-05-care-l2.webp",
+        "width": 1152,
+        "height": 864,
+        "bytes": 79788,
+        "transparent": true
+      }
+    ]
+  },
+  "step-06-resale": {
+    "id": "step-06-resale",
+    "masterSrc": "/assets/parallax/step-06-resale-master.webp",
+    "layerCount": 3,
+    "layers": [
+      {
+        "index": 0,
+        "src": "/assets/parallax/step-06-resale-l0.webp",
+        "width": 1152,
+        "height": 864,
+        "bytes": 88040,
+        "transparent": false
+      },
+      {
+        "index": 1,
+        "src": "/assets/parallax/step-06-resale-l1.webp",
+        "width": 1152,
+        "height": 864,
+        "bytes": 53964,
+        "transparent": true
+      },
+      {
+        "index": 2,
+        "src": "/assets/parallax/step-06-resale-l2.webp",
+        "width": 1152,
+        "height": 864,
+        "bytes": 80004,
+        "transparent": true
+      }
+    ]
+  }
+}

@@ -34,7 +34,7 @@
   <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%23050507'/%3E%3Ctext x='16' y='22' text-anchor='middle' font-family='Georgia,serif' font-size='19' font-style='italic' fill='%23D6B889'%3Ei%3C/text%3E%3C/svg%3E" />
   <link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin />
   <link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/variable/pretendardvariable-dynamic-subset.min.css" />
-  <link rel="stylesheet" href="./ir-deck.css?v=7" />
+  <link rel="stylesheet" href="./ir-deck.css?v=9" />
   <style id="ir-dynamic-page-style">@page { size: 1280px 720px; margin: 0; }</style>
 </head>
 <body>
@@ -416,13 +416,56 @@
                     <h3 class="hook4-title">내 옷 4겹 이상을 앞 · 옆 · 뒤로 미리 입어봅니다</h3>
                   </div>
                   <div class="hook4-media">
-                    <img
-                      src="/assets/moats/moat-real-01.webp"
-                      data-real-src="/assets/moats/moat-real-01.webp"
-                      data-clay-src="/assets/moats/moat-clay-01.webp"
-                      alt="4겹 레이어드 의류를 앞·옆·뒤 다각도로 확인하는 장면"
-                      referrerpolicy="no-referrer"
-                    />
+                    <div class="ir-ml-viewport" data-ir-parallax="studio-4layer" data-ml-mode="parallax">
+                      <div class="ir-ml-perspective">
+                        <div class="ir-ml-stage">
+                          <div class="ir-ml-frustum" aria-hidden="true"></div>
+                          <div class="ir-ml-plane ir-ml-plane--backdrop" data-ml-role="backdrop" data-ml-speed="0.2" data-ml-z25="4" data-ml-zex="-76">
+                            <img
+                              src="/assets/moats/moat-real-01.webp"
+                              data-ml-layer="l0"
+                              data-real-src="/assets/moats/moat-real-01.webp"
+                              data-clay-src="/assets/moats/moat-clay-01.webp"
+                              alt="4겹 레이어드 의류를 앞·옆·뒤 다각도로 확인하는 장면"
+                              referrerpolicy="no-referrer"
+                              draggable="false"
+                            />
+                            <span class="ir-ml-callout" aria-hidden="true">L0 · 0.2x</span>
+                          </div>
+                          <div class="ir-ml-plane ir-ml-plane--midground is-primary-only" data-ml-role="midground" data-ml-speed="0.5" data-ml-z25="10" data-ml-zex="-30">
+                            <img data-ml-layer="l1" alt="" aria-hidden="true" referrerpolicy="no-referrer" draggable="false" />
+                            <span class="ir-ml-callout" aria-hidden="true">L1 · 0.5x</span>
+                          </div>
+                          <div class="ir-ml-plane ir-ml-plane--ztype" data-ml-role="z-typography" data-ml-speed="0.65" data-ml-z25="16" data-ml-zex="10">
+                            <span class="ir-ml-z-kicker">4-LAYER STUDIO</span>
+                            <strong class="ir-ml-z-display">360°</strong>
+                            <span class="ir-ml-z-sub">4겹 다각도 착장</span>
+                            <span class="ir-ml-callout" aria-hidden="true">L2 · 0.7x</span>
+                          </div>
+                          <div class="ir-ml-plane ir-ml-plane--subject is-fallback-exploded-only" data-ml-role="subject" data-ml-speed="0.88" data-ml-z25="24" data-ml-zex="62">
+                            <img
+                              src="/assets/garments/beige-trench.webp"
+                              data-ml-layer="l2"
+                              data-fallback-src="/assets/garments/beige-trench.webp"
+                              class="ir-ml-img-contain"
+                              alt=""
+                              aria-hidden="true"
+                              referrerpolicy="no-referrer"
+                              draggable="false"
+                            />
+                            <span class="ir-ml-callout" aria-hidden="true">L3 · 0.9x</span>
+                          </div>
+                          <div class="ir-ml-plane ir-ml-plane--foreground is-primary-only" data-ml-role="foreground" data-ml-speed="1.15" data-ml-z25="32" data-ml-zex="102">
+                            <img data-ml-layer="l3" alt="" aria-hidden="true" referrerpolicy="no-referrer" draggable="false" />
+                            <span class="ir-ml-callout" aria-hidden="true">L4 · 1.2x</span>
+                          </div>
+                        </div>
+                      </div>
+                      <button type="button" class="ir-ml-toggle" data-ml-toggle aria-pressed="false" aria-label="레이어 펼침 전환">
+                        <span class="ir-ml-toggle-dot" aria-hidden="true"></span>
+                        <span class="ir-ml-toggle-label">레이어</span>
+                      </button>
+                    </div>
                   </div>
                   <div class="hook4-compare">
                     <p class="hook4-old">✕ 기존 AI 피팅 앱 8종은 정면 1벌 합성만 지원</p>
@@ -436,13 +479,56 @@
                     <h3 class="hook4-title">호기심에 한 번 쓰는 피팅 앱을 넘어, 매일 여는 옷장</h3>
                   </div>
                   <div class="hook4-media">
-                    <img
-                      src="/assets/moats/moat-real-02.webp"
-                      data-real-src="/assets/moats/moat-real-02.webp"
-                      data-clay-src="/assets/moats/moat-clay-02.webp"
-                      alt="매일 아침 날씨 코디와 옷장을 확인하는 일상 장면"
-                      referrerpolicy="no-referrer"
-                    />
+                    <div class="ir-ml-viewport" data-ir-parallax="hero-atelier" data-ml-mode="parallax">
+                      <div class="ir-ml-perspective">
+                        <div class="ir-ml-stage">
+                          <div class="ir-ml-frustum" aria-hidden="true"></div>
+                          <div class="ir-ml-plane ir-ml-plane--backdrop" data-ml-role="backdrop" data-ml-speed="0.2" data-ml-z25="4" data-ml-zex="-76">
+                            <img
+                              src="/assets/moats/moat-real-02.webp"
+                              data-ml-layer="l0"
+                              data-real-src="/assets/moats/moat-real-02.webp"
+                              data-clay-src="/assets/moats/moat-clay-02.webp"
+                              alt="매일 아침 날씨 코디와 옷장을 확인하는 일상 장면"
+                              referrerpolicy="no-referrer"
+                              draggable="false"
+                            />
+                            <span class="ir-ml-callout" aria-hidden="true">L0 · 0.2x</span>
+                          </div>
+                          <div class="ir-ml-plane ir-ml-plane--midground is-primary-only" data-ml-role="midground" data-ml-speed="0.5" data-ml-z25="10" data-ml-zex="-30">
+                            <img data-ml-layer="l1" alt="" aria-hidden="true" referrerpolicy="no-referrer" draggable="false" />
+                            <span class="ir-ml-callout" aria-hidden="true">L1 · 0.5x</span>
+                          </div>
+                          <div class="ir-ml-plane ir-ml-plane--ztype" data-ml-role="z-typography" data-ml-speed="0.65" data-ml-z25="16" data-ml-zex="10">
+                            <span class="ir-ml-z-kicker">DAILY CLOSET</span>
+                            <strong class="ir-ml-z-display">iNVTRY</strong>
+                            <span class="ir-ml-z-sub">24 KB 옷 사진 · 매일 코디</span>
+                            <span class="ir-ml-callout" aria-hidden="true">L2 · 0.7x</span>
+                          </div>
+                          <div class="ir-ml-plane ir-ml-plane--subject is-fallback-exploded-only" data-ml-role="subject" data-ml-speed="0.88" data-ml-z25="24" data-ml-zex="62">
+                            <img
+                              src="/assets/garments/cream-knit.webp"
+                              data-ml-layer="l2"
+                              data-fallback-src="/assets/garments/cream-knit.webp"
+                              class="ir-ml-img-contain"
+                              alt=""
+                              aria-hidden="true"
+                              referrerpolicy="no-referrer"
+                              draggable="false"
+                            />
+                            <span class="ir-ml-callout" aria-hidden="true">L3 · 0.9x</span>
+                          </div>
+                          <div class="ir-ml-plane ir-ml-plane--foreground is-primary-only" data-ml-role="foreground" data-ml-speed="1.15" data-ml-z25="32" data-ml-zex="102">
+                            <img data-ml-layer="l3" alt="" aria-hidden="true" referrerpolicy="no-referrer" draggable="false" />
+                            <span class="ir-ml-callout" aria-hidden="true">L4 · 1.2x</span>
+                          </div>
+                        </div>
+                      </div>
+                      <button type="button" class="ir-ml-toggle" data-ml-toggle aria-pressed="false" aria-label="레이어 펼침 전환">
+                        <span class="ir-ml-toggle-dot" aria-hidden="true"></span>
+                        <span class="ir-ml-toggle-label">레이어</span>
+                      </button>
+                    </div>
                   </div>
                   <div class="hook4-compare">
                     <p class="hook4-old">✕ 단독 피팅 앱은 호기심 체험 후 이탈 (Google Doppl 종료)</p>
@@ -456,13 +542,55 @@
                     <h3 class="hook4-title">얼굴 외부 전송 0 · 집 사진도 폰 안에서 정리</h3>
                   </div>
                   <div class="hook4-media">
-                    <img
-                      src="/assets/moats/moat-real-03.webp"
-                      data-real-src="/assets/moats/moat-real-03.webp"
-                      data-clay-src="/assets/moats/moat-clay-03.webp"
-                      alt="얼굴 사진과 위치정보를 기기 안에서 안전하게 보호하는 장면"
-                      referrerpolicy="no-referrer"
-                    />
+                    <div class="ir-ml-viewport" data-ir-parallax="privacy-cutout" data-ml-mode="parallax">
+                      <div class="ir-ml-perspective">
+                        <div class="ir-ml-stage">
+                          <div class="ir-ml-frustum" aria-hidden="true"></div>
+                          <div class="ir-ml-plane ir-ml-plane--backdrop is-discarded-layer" data-ml-role="backdrop" data-ml-speed="0.2" data-ml-z25="4" data-ml-zex="-76">
+                            <img
+                              src="/assets/moats/moat-real-03.webp"
+                              data-ml-layer="l0"
+                              data-real-src="/assets/moats/moat-real-03.webp"
+                              data-clay-src="/assets/moats/moat-clay-03.webp"
+                              alt="얼굴 사진과 위치정보를 기기 안에서 안전하게 보호하는 장면"
+                              referrerpolicy="no-referrer"
+                              draggable="false"
+                            />
+                            <div class="ir-ml-discard-veil" aria-hidden="true">
+                              <span class="ir-ml-discard-tag">방 배경 바로 삭제</span>
+                            </div>
+                            <span class="ir-ml-callout" aria-hidden="true">L0 · 0.2x</span>
+                          </div>
+                          <div class="ir-ml-plane ir-ml-plane--midground is-primary-only" data-ml-role="midground" data-ml-speed="0.5" data-ml-z25="10" data-ml-zex="-28">
+                            <img data-ml-layer="l1" alt="" aria-hidden="true" referrerpolicy="no-referrer" draggable="false" />
+                            <span class="ir-ml-callout" aria-hidden="true">L1 · 0.5x</span>
+                          </div>
+                          <div class="ir-ml-plane ir-ml-plane--ztype" data-ml-role="z-typography" data-ml-speed="0.65" data-ml-z25="16" data-ml-zex="16">
+                            <span class="ir-ml-z-kicker">ON-DEVICE ONLY</span>
+                            <strong class="ir-ml-z-display">24 KB</strong>
+                            <span class="ir-ml-z-sub">방 배경 삭제 · 0% 서버 전송</span>
+                            <span class="ir-ml-callout" aria-hidden="true">L2 · 0.7x</span>
+                          </div>
+                          <div class="ir-ml-plane ir-ml-plane--subject is-fallback-exploded-only" data-ml-role="subject" data-ml-speed="0.92" data-ml-z25="26" data-ml-zex="72">
+                            <img
+                              src="/assets/garments/beige-trench.webp"
+                              data-ml-layer="l2"
+                              data-fallback-src="/assets/garments/beige-trench.webp"
+                              class="ir-ml-img-contain"
+                              alt=""
+                              aria-hidden="true"
+                              referrerpolicy="no-referrer"
+                              draggable="false"
+                            />
+                            <span class="ir-ml-callout" aria-hidden="true">L3 · 0.9x</span>
+                          </div>
+                        </div>
+                      </div>
+                      <button type="button" class="ir-ml-toggle" data-ml-toggle aria-pressed="false" aria-label="레이어 펼침 전환">
+                        <span class="ir-ml-toggle-dot" aria-hidden="true"></span>
+                        <span class="ir-ml-toggle-label">레이어</span>
+                      </button>
+                    </div>
                   </div>
                   <div class="hook4-compare">
                     <p class="hook4-old">✕ 기존 앱은 얼굴 사진과 위치정보를 외부 서버로 전송</p>
@@ -789,7 +917,52 @@
               <div class="s03-loop-grid" role="group" aria-label="한 번 등록한 옷이 쇼핑, 피팅, 관리, 판매로 이어지는 4단계 순환">
                 <article class="panel s03-loop-card">
                   <div class="s03-loop-media">
-                    <img src="/assets/journey/real-cut-01-v1.webp" data-real-src="/assets/journey/real-cut-01-v1.webp" data-clay-src="/assets/journey/clay-cut-01-v1.webp" alt="구매 전 내 옷장 중복 체크" />
+                    <div class="ir-ml-viewport ir-ml-viewport--compact" data-ir-parallax="step-01-buy" data-ml-mode="parallax">
+                      <div class="ir-ml-perspective">
+                        <div class="ir-ml-stage">
+                          <div class="ir-ml-frustum" aria-hidden="true"></div>
+                          <div class="ir-ml-plane ir-ml-plane--backdrop" data-ml-role="backdrop" data-ml-speed="0.2" data-ml-z25="4" data-ml-zex="-68">
+                            <img
+                              src="/assets/journey/real-cut-01-v1.webp"
+                              data-ml-layer="l0"
+                              data-real-src="/assets/journey/real-cut-01-v1.webp"
+                              data-clay-src="/assets/journey/clay-cut-01-v1.webp"
+                              alt="구매 전 내 옷장 중복 체크"
+                              referrerpolicy="no-referrer"
+                              draggable="false"
+                            />
+                            <span class="ir-ml-callout" aria-hidden="true">L0 · 0.2x</span>
+                          </div>
+                          <div class="ir-ml-plane ir-ml-plane--midground is-primary-only" data-ml-role="midground" data-ml-speed="0.5" data-ml-z25="10" data-ml-zex="-24">
+                            <img data-ml-layer="l1" alt="" aria-hidden="true" referrerpolicy="no-referrer" draggable="false" />
+                            <span class="ir-ml-callout" aria-hidden="true">L1 · 0.5x</span>
+                          </div>
+                          <div class="ir-ml-plane ir-ml-plane--ztype" data-ml-role="z-typography" data-ml-speed="0.65" data-ml-z25="16" data-ml-zex="12">
+                            <span class="ir-ml-z-kicker">STEP 01 · CIELAB ΔE</span>
+                            <strong class="ir-ml-z-display">01</strong>
+                            <span class="ir-ml-z-sub">비슷한 옷 실시간 비교</span>
+                            <span class="ir-ml-callout" aria-hidden="true">L2 · 0.7x</span>
+                          </div>
+                          <div class="ir-ml-plane ir-ml-plane--subject is-fallback-exploded-only" data-ml-role="subject" data-ml-speed="0.9" data-ml-z25="24" data-ml-zex="60">
+                            <img
+                              src="/assets/garments/beige-trench.webp"
+                              data-ml-layer="l2"
+                              data-fallback-src="/assets/garments/beige-trench.webp"
+                              class="ir-ml-img-contain"
+                              alt=""
+                              aria-hidden="true"
+                              referrerpolicy="no-referrer"
+                              draggable="false"
+                            />
+                            <span class="ir-ml-callout" aria-hidden="true">L3 · 0.9x</span>
+                          </div>
+                        </div>
+                      </div>
+                      <button type="button" class="ir-ml-toggle" data-ml-toggle aria-pressed="false" aria-label="레이어 펼침 전환">
+                        <span class="ir-ml-toggle-dot" aria-hidden="true"></span>
+                        <span class="ir-ml-toggle-label">레이어</span>
+                      </button>
+                    </div>
                     <span class="s03-loop-badge">01 · SHOP</span>
                   </div>
                   <div class="s03-loop-body">
@@ -867,7 +1040,52 @@
 
                 <article class="panel panel--live s03-loop-card">
                   <div class="s03-loop-media">
-                    <img src="/assets/journey/real-cut-06-v1.webp" data-real-src="/assets/journey/real-cut-06-v1.webp" data-clay-src="/assets/journey/clay-cut-06-v1.webp" alt="이력 기반 중고 판매·기부" />
+                    <div class="ir-ml-viewport ir-ml-viewport--compact" data-ir-parallax="step-06-resale" data-ml-mode="parallax">
+                      <div class="ir-ml-perspective">
+                        <div class="ir-ml-stage">
+                          <div class="ir-ml-frustum" aria-hidden="true"></div>
+                          <div class="ir-ml-plane ir-ml-plane--backdrop" data-ml-role="backdrop" data-ml-speed="0.2" data-ml-z25="4" data-ml-zex="-68">
+                            <img
+                              src="/assets/journey/real-cut-06-v1.webp"
+                              data-ml-layer="l0"
+                              data-real-src="/assets/journey/real-cut-06-v1.webp"
+                              data-clay-src="/assets/journey/clay-cut-06-v1.webp"
+                              alt="이력 기반 중고 판매·기부"
+                              referrerpolicy="no-referrer"
+                              draggable="false"
+                            />
+                            <span class="ir-ml-callout" aria-hidden="true">L0 · 0.2x</span>
+                          </div>
+                          <div class="ir-ml-plane ir-ml-plane--midground is-primary-only" data-ml-role="midground" data-ml-speed="0.5" data-ml-z25="10" data-ml-zex="-24">
+                            <img data-ml-layer="l1" alt="" aria-hidden="true" referrerpolicy="no-referrer" draggable="false" />
+                            <span class="ir-ml-callout" aria-hidden="true">L1 · 0.5x</span>
+                          </div>
+                          <div class="ir-ml-plane ir-ml-plane--ztype" data-ml-role="z-typography" data-ml-speed="0.65" data-ml-z25="16" data-ml-zex="12">
+                            <span class="ir-ml-z-kicker">STEP 06 · HISTORY</span>
+                            <strong class="ir-ml-z-display">06</strong>
+                            <span class="ir-ml-z-sub">이력 그대로 원클릭 판매</span>
+                            <span class="ir-ml-callout" aria-hidden="true">L2 · 0.7x</span>
+                          </div>
+                          <div class="ir-ml-plane ir-ml-plane--subject is-fallback-exploded-only" data-ml-role="subject" data-ml-speed="0.9" data-ml-z25="24" data-ml-zex="60">
+                            <img
+                              src="/assets/garments/black-loafers.webp"
+                              data-ml-layer="l2"
+                              data-fallback-src="/assets/garments/black-loafers.webp"
+                              class="ir-ml-img-contain"
+                              alt=""
+                              aria-hidden="true"
+                              referrerpolicy="no-referrer"
+                              draggable="false"
+                            />
+                            <span class="ir-ml-callout" aria-hidden="true">L3 · 0.9x</span>
+                          </div>
+                        </div>
+                      </div>
+                      <button type="button" class="ir-ml-toggle" data-ml-toggle aria-pressed="false" aria-label="레이어 펼침 전환">
+                        <span class="ir-ml-toggle-dot" aria-hidden="true"></span>
+                        <span class="ir-ml-toggle-label">레이어</span>
+                      </button>
+                    </div>
                     <span class="s03-loop-badge">04 · RESALE</span>
                   </div>
                   <div class="s03-loop-body">
@@ -1288,7 +1506,35 @@
             <div class="s06-grid s06-grid--full">
               <article class="panel s06-cut">
                 <div class="s06-art">
-                  <img src="/assets/journey/real-cut-01-v1.webp" data-real-src="/assets/journey/real-cut-01-v1.webp" data-clay-src="/assets/journey/clay-cut-01-v1.webp" alt="온·오프라인 실시간 중복 확인" />
+                  <div class="ir-ml-viewport ir-ml-viewport--journey" data-ir-parallax="step-01-buy" data-ml-mode="parallax">
+                    <div class="ir-ml-perspective">
+                      <div class="ir-ml-stage">
+                        <div class="ir-ml-frustum" aria-hidden="true"></div>
+                        <div class="ir-ml-plane ir-ml-plane--backdrop" data-ml-role="backdrop" data-ml-speed="0.2" data-ml-z25="4" data-ml-zex="-72">
+                          <img src="/assets/journey/real-cut-01-v1.webp" data-ml-layer="l0" data-real-src="/assets/journey/real-cut-01-v1.webp" data-clay-src="/assets/journey/clay-cut-01-v1.webp" alt="온·오프라인 실시간 중복 확인" referrerpolicy="no-referrer" draggable="false" />
+                          <span class="ir-ml-callout" aria-hidden="true">L0 · 0.2x</span>
+                        </div>
+                        <div class="ir-ml-plane ir-ml-plane--midground is-primary-only" data-ml-role="midground" data-ml-speed="0.5" data-ml-z25="10" data-ml-zex="-26">
+                          <img data-ml-layer="l1" alt="" aria-hidden="true" referrerpolicy="no-referrer" draggable="false" />
+                          <span class="ir-ml-callout" aria-hidden="true">L1 · 0.5x</span>
+                        </div>
+                        <div class="ir-ml-plane ir-ml-plane--ztype" data-ml-role="z-typography" data-ml-speed="0.65" data-ml-z25="16" data-ml-zex="12">
+                          <span class="ir-ml-z-kicker">STEP 01 · CIELAB ΔE</span>
+                          <strong class="ir-ml-z-display">01</strong>
+                          <span class="ir-ml-z-sub">비슷한 옷 실시간 비교</span>
+                          <span class="ir-ml-callout" aria-hidden="true">L2 · 0.7x</span>
+                        </div>
+                        <div class="ir-ml-plane ir-ml-plane--subject is-fallback-exploded-only" data-ml-role="subject" data-ml-speed="0.9" data-ml-z25="24" data-ml-zex="64">
+                          <img src="/assets/garments/beige-trench.webp" data-ml-layer="l2" data-fallback-src="/assets/garments/beige-trench.webp" class="ir-ml-img-contain" alt="" aria-hidden="true" referrerpolicy="no-referrer" draggable="false" />
+                          <span class="ir-ml-callout" aria-hidden="true">L3 · 0.9x</span>
+                        </div>
+                      </div>
+                    </div>
+                    <button type="button" class="ir-ml-toggle" data-ml-toggle aria-pressed="false" aria-label="레이어 펼침 전환">
+                      <span class="ir-ml-toggle-dot" aria-hidden="true"></span>
+                      <span class="ir-ml-toggle-label">레이어</span>
+                    </button>
+                  </div>
                   <div class="s06-art-top">
                     <span class="s06-cut-id">01</span>
                     <span class="badge badge--live" data-ir-bind="journey.buy.badge">출시</span>
@@ -1305,7 +1551,35 @@
 
               <article class="panel s06-cut">
                 <div class="s06-art">
-                  <img src="/assets/journey/real-cut-02-v1.webp" data-real-src="/assets/journey/real-cut-02-v1.webp" data-clay-src="/assets/journey/clay-cut-02-v1.webp" alt="원탭 배경 제거 · 택 OCR" />
+                  <div class="ir-ml-viewport ir-ml-viewport--journey" data-ir-parallax="step-02-scan" data-ml-mode="parallax">
+                    <div class="ir-ml-perspective">
+                      <div class="ir-ml-stage">
+                        <div class="ir-ml-frustum" aria-hidden="true"></div>
+                        <div class="ir-ml-plane ir-ml-plane--backdrop" data-ml-role="backdrop" data-ml-speed="0.2" data-ml-z25="4" data-ml-zex="-72">
+                          <img src="/assets/journey/real-cut-02-v1.webp" data-ml-layer="l0" data-real-src="/assets/journey/real-cut-02-v1.webp" data-clay-src="/assets/journey/clay-cut-02-v1.webp" alt="원탭 배경 제거 · 택 OCR" referrerpolicy="no-referrer" draggable="false" />
+                          <span class="ir-ml-callout" aria-hidden="true">L0 · 0.2x</span>
+                        </div>
+                        <div class="ir-ml-plane ir-ml-plane--midground is-primary-only" data-ml-role="midground" data-ml-speed="0.5" data-ml-z25="10" data-ml-zex="-26">
+                          <img data-ml-layer="l1" alt="" aria-hidden="true" referrerpolicy="no-referrer" draggable="false" />
+                          <span class="ir-ml-callout" aria-hidden="true">L1 · 0.5x</span>
+                        </div>
+                        <div class="ir-ml-plane ir-ml-plane--ztype" data-ml-role="z-typography" data-ml-speed="0.65" data-ml-z25="16" data-ml-zex="12">
+                          <span class="ir-ml-z-kicker">STEP 02 · 24 KB WEBP</span>
+                          <strong class="ir-ml-z-display">02</strong>
+                          <span class="ir-ml-z-sub">배경 삭제 · 세탁 라벨</span>
+                          <span class="ir-ml-callout" aria-hidden="true">L2 · 0.7x</span>
+                        </div>
+                        <div class="ir-ml-plane ir-ml-plane--subject is-fallback-exploded-only" data-ml-role="subject" data-ml-speed="0.9" data-ml-z25="24" data-ml-zex="64">
+                          <img src="/assets/garments/cream-knit.webp" data-ml-layer="l2" data-fallback-src="/assets/garments/cream-knit.webp" class="ir-ml-img-contain" alt="" aria-hidden="true" referrerpolicy="no-referrer" draggable="false" />
+                          <span class="ir-ml-callout" aria-hidden="true">L3 · 0.9x</span>
+                        </div>
+                      </div>
+                    </div>
+                    <button type="button" class="ir-ml-toggle" data-ml-toggle aria-pressed="false" aria-label="레이어 펼침 전환">
+                      <span class="ir-ml-toggle-dot" aria-hidden="true"></span>
+                      <span class="ir-ml-toggle-label">레이어</span>
+                    </button>
+                  </div>
                   <div class="s06-art-top">
                     <span class="s06-cut-id">02</span>
                     <span class="badge badge--hybrid" data-ir-bind="journey.scan.badge">베타</span>
@@ -1322,7 +1596,39 @@
 
               <article class="panel s06-cut">
                 <div class="s06-art">
-                  <img src="/assets/journey/real-cut-03-v1.webp" data-real-src="/assets/journey/real-cut-03-v1.webp" data-clay-src="/assets/journey/clay-cut-03-v1.webp" alt="날씨 · 거리뷰 4겹 피팅" />
+                  <div class="ir-ml-viewport ir-ml-viewport--journey" data-ir-parallax="step-03-weather" data-ml-mode="parallax">
+                    <div class="ir-ml-perspective">
+                      <div class="ir-ml-stage">
+                        <div class="ir-ml-frustum" aria-hidden="true"></div>
+                        <div class="ir-ml-plane ir-ml-plane--backdrop" data-ml-role="backdrop" data-ml-speed="0.2" data-ml-z25="4" data-ml-zex="-76">
+                          <img src="/assets/journey/real-cut-03-v1.webp" data-ml-layer="l0" data-real-src="/assets/journey/real-cut-03-v1.webp" data-clay-src="/assets/journey/clay-cut-03-v1.webp" alt="날씨 · 거리뷰 4겹 피팅" referrerpolicy="no-referrer" draggable="false" />
+                          <span class="ir-ml-callout" aria-hidden="true">L0 · 0.2x</span>
+                        </div>
+                        <div class="ir-ml-plane ir-ml-plane--midground is-primary-only" data-ml-role="midground" data-ml-speed="0.5" data-ml-z25="10" data-ml-zex="-30">
+                          <img data-ml-layer="l1" alt="" aria-hidden="true" referrerpolicy="no-referrer" draggable="false" />
+                          <span class="ir-ml-callout" aria-hidden="true">L1 · 0.5x</span>
+                        </div>
+                        <div class="ir-ml-plane ir-ml-plane--ztype" data-ml-role="z-typography" data-ml-speed="0.65" data-ml-z25="16" data-ml-zex="10">
+                          <span class="ir-ml-z-kicker">STEP 03 · 120FPS</span>
+                          <strong class="ir-ml-z-display">03</strong>
+                          <span class="ir-ml-z-sub">비 오는 거리 · 4겹 피팅</span>
+                          <span class="ir-ml-callout" aria-hidden="true">L2 · 0.7x</span>
+                        </div>
+                        <div class="ir-ml-plane ir-ml-plane--subject is-fallback-exploded-only" data-ml-role="subject" data-ml-speed="0.88" data-ml-z25="24" data-ml-zex="60">
+                          <img src="/assets/garments/beige-trench.webp" data-ml-layer="l2" data-fallback-src="/assets/garments/beige-trench.webp" class="ir-ml-img-contain" alt="" aria-hidden="true" referrerpolicy="no-referrer" draggable="false" />
+                          <span class="ir-ml-callout" aria-hidden="true">L3 · 0.9x</span>
+                        </div>
+                        <div class="ir-ml-plane ir-ml-plane--foreground is-primary-only" data-ml-role="foreground" data-ml-speed="1.18" data-ml-z25="32" data-ml-zex="100">
+                          <img data-ml-layer="l3" alt="" aria-hidden="true" referrerpolicy="no-referrer" draggable="false" />
+                          <span class="ir-ml-callout" aria-hidden="true">L4 · 1.2x</span>
+                        </div>
+                      </div>
+                    </div>
+                    <button type="button" class="ir-ml-toggle" data-ml-toggle aria-pressed="false" aria-label="레이어 펼침 전환">
+                      <span class="ir-ml-toggle-dot" aria-hidden="true"></span>
+                      <span class="ir-ml-toggle-label">레이어</span>
+                    </button>
+                  </div>
                   <div class="s06-art-top">
                     <span class="s06-cut-id">03 · <span data-ir-bind="performance.fpsThreeChip">Three.js 3D · 120FPS</span></span>
                     <span class="badge badge--live" data-ir-bind="journey.weather.badge">출시</span>
@@ -1339,7 +1645,35 @@
 
               <article class="panel s06-cut">
                 <div class="s06-art">
-                  <img src="/assets/journey/real-cut-04-v1.webp" data-real-src="/assets/journey/real-cut-04-v1.webp" data-clay-src="/assets/journey/clay-cut-04-v1.webp" alt="OOTD 캘린더 · 코디 공유" />
+                  <div class="ir-ml-viewport ir-ml-viewport--journey" data-ir-parallax="step-04-share" data-ml-mode="parallax">
+                    <div class="ir-ml-perspective">
+                      <div class="ir-ml-stage">
+                        <div class="ir-ml-frustum" aria-hidden="true"></div>
+                        <div class="ir-ml-plane ir-ml-plane--backdrop" data-ml-role="backdrop" data-ml-speed="0.2" data-ml-z25="4" data-ml-zex="-72">
+                          <img src="/assets/journey/real-cut-04-v1.webp" data-ml-layer="l0" data-real-src="/assets/journey/real-cut-04-v1.webp" data-clay-src="/assets/journey/clay-cut-04-v1.webp" alt="OOTD 캘린더 · 코디 공유" referrerpolicy="no-referrer" draggable="false" />
+                          <span class="ir-ml-callout" aria-hidden="true">L0 · 0.2x</span>
+                        </div>
+                        <div class="ir-ml-plane ir-ml-plane--midground is-primary-only" data-ml-role="midground" data-ml-speed="0.5" data-ml-z25="10" data-ml-zex="-26">
+                          <img data-ml-layer="l1" alt="" aria-hidden="true" referrerpolicy="no-referrer" draggable="false" />
+                          <span class="ir-ml-callout" aria-hidden="true">L1 · 0.5x</span>
+                        </div>
+                        <div class="ir-ml-plane ir-ml-plane--ztype" data-ml-role="z-typography" data-ml-speed="0.65" data-ml-z25="16" data-ml-zex="12">
+                          <span class="ir-ml-z-kicker">STEP 04 · MULTI-ANGLE</span>
+                          <strong class="ir-ml-z-display">04</strong>
+                          <span class="ir-ml-z-sub">앞 · 옆 · 뒤 착장 기록</span>
+                          <span class="ir-ml-callout" aria-hidden="true">L2 · 0.7x</span>
+                        </div>
+                        <div class="ir-ml-plane ir-ml-plane--subject is-fallback-exploded-only" data-ml-role="subject" data-ml-speed="0.9" data-ml-z25="24" data-ml-zex="64">
+                          <img src="/assets/garments/charcoal-slacks.webp" data-ml-layer="l2" data-fallback-src="/assets/garments/charcoal-slacks.webp" class="ir-ml-img-contain" alt="" aria-hidden="true" referrerpolicy="no-referrer" draggable="false" />
+                          <span class="ir-ml-callout" aria-hidden="true">L3 · 0.9x</span>
+                        </div>
+                      </div>
+                    </div>
+                    <button type="button" class="ir-ml-toggle" data-ml-toggle aria-pressed="false" aria-label="레이어 펼침 전환">
+                      <span class="ir-ml-toggle-dot" aria-hidden="true"></span>
+                      <span class="ir-ml-toggle-label">레이어</span>
+                    </button>
+                  </div>
                   <div class="s06-art-top">
                     <span class="s06-cut-id">04</span>
                     <span class="badge badge--live" data-ir-bind="journey.share.badge">출시</span>
@@ -1356,7 +1690,35 @@
 
               <article class="panel s06-cut">
                 <div class="s06-art">
-                  <img src="/assets/journey/real-cut-05-v1.webp" data-real-src="/assets/journey/real-cut-05-v1.webp" data-clay-src="/assets/journey/clay-cut-05-v1.webp" alt="세탁소 지도 · O2O 수거" />
+                  <div class="ir-ml-viewport ir-ml-viewport--journey" data-ir-parallax="step-05-care" data-ml-mode="parallax">
+                    <div class="ir-ml-perspective">
+                      <div class="ir-ml-stage">
+                        <div class="ir-ml-frustum" aria-hidden="true"></div>
+                        <div class="ir-ml-plane ir-ml-plane--backdrop" data-ml-role="backdrop" data-ml-speed="0.2" data-ml-z25="4" data-ml-zex="-72">
+                          <img src="/assets/journey/real-cut-05-v1.webp" data-ml-layer="l0" data-real-src="/assets/journey/real-cut-05-v1.webp" data-clay-src="/assets/journey/clay-cut-05-v1.webp" alt="세탁소 지도 · O2O 수거" referrerpolicy="no-referrer" draggable="false" />
+                          <span class="ir-ml-callout" aria-hidden="true">L0 · 0.2x</span>
+                        </div>
+                        <div class="ir-ml-plane ir-ml-plane--midground is-primary-only" data-ml-role="midground" data-ml-speed="0.5" data-ml-z25="10" data-ml-zex="-26">
+                          <img data-ml-layer="l1" alt="" aria-hidden="true" referrerpolicy="no-referrer" draggable="false" />
+                          <span class="ir-ml-callout" aria-hidden="true">L1 · 0.5x</span>
+                        </div>
+                        <div class="ir-ml-plane ir-ml-plane--ztype" data-ml-role="z-typography" data-ml-speed="0.65" data-ml-z25="16" data-ml-zex="12">
+                          <span class="ir-ml-z-kicker">STEP 05 · FABRIC CARE</span>
+                          <strong class="ir-ml-z-display">05</strong>
+                          <span class="ir-ml-z-sub">소재 맞춤 세탁 · 수거</span>
+                          <span class="ir-ml-callout" aria-hidden="true">L2 · 0.7x</span>
+                        </div>
+                        <div class="ir-ml-plane ir-ml-plane--subject is-fallback-exploded-only" data-ml-role="subject" data-ml-speed="0.9" data-ml-z25="24" data-ml-zex="64">
+                          <img src="/assets/garments/cream-knit.webp" data-ml-layer="l2" data-fallback-src="/assets/garments/cream-knit.webp" class="ir-ml-img-contain" alt="" aria-hidden="true" referrerpolicy="no-referrer" draggable="false" />
+                          <span class="ir-ml-callout" aria-hidden="true">L3 · 0.9x</span>
+                        </div>
+                      </div>
+                    </div>
+                    <button type="button" class="ir-ml-toggle" data-ml-toggle aria-pressed="false" aria-label="레이어 펼침 전환">
+                      <span class="ir-ml-toggle-dot" aria-hidden="true"></span>
+                      <span class="ir-ml-toggle-label">레이어</span>
+                    </button>
+                  </div>
                   <div class="s06-art-top">
                     <span class="s06-cut-id">05</span>
                     <span class="badge badge--todo" data-ir-bind="journey.care.badge">개발 예정</span>
@@ -1373,7 +1735,35 @@
 
               <article class="panel s06-cut">
                 <div class="s06-art">
-                  <img src="/assets/journey/real-cut-06-v1.webp" data-real-src="/assets/journey/real-cut-06-v1.webp" data-clay-src="/assets/journey/clay-cut-06-v1.webp" alt="이력 기반 중고 판매·기부" />
+                  <div class="ir-ml-viewport ir-ml-viewport--journey" data-ir-parallax="step-06-resale" data-ml-mode="parallax">
+                    <div class="ir-ml-perspective">
+                      <div class="ir-ml-stage">
+                        <div class="ir-ml-frustum" aria-hidden="true"></div>
+                        <div class="ir-ml-plane ir-ml-plane--backdrop" data-ml-role="backdrop" data-ml-speed="0.2" data-ml-z25="4" data-ml-zex="-72">
+                          <img src="/assets/journey/real-cut-06-v1.webp" data-ml-layer="l0" data-real-src="/assets/journey/real-cut-06-v1.webp" data-clay-src="/assets/journey/clay-cut-06-v1.webp" alt="이력 기반 중고 판매·기부" referrerpolicy="no-referrer" draggable="false" />
+                          <span class="ir-ml-callout" aria-hidden="true">L0 · 0.2x</span>
+                        </div>
+                        <div class="ir-ml-plane ir-ml-plane--midground is-primary-only" data-ml-role="midground" data-ml-speed="0.5" data-ml-z25="10" data-ml-zex="-26">
+                          <img data-ml-layer="l1" alt="" aria-hidden="true" referrerpolicy="no-referrer" draggable="false" />
+                          <span class="ir-ml-callout" aria-hidden="true">L1 · 0.5x</span>
+                        </div>
+                        <div class="ir-ml-plane ir-ml-plane--ztype" data-ml-role="z-typography" data-ml-speed="0.65" data-ml-z25="16" data-ml-zex="12">
+                          <span class="ir-ml-z-kicker">STEP 06 · CPW · HISTORY</span>
+                          <strong class="ir-ml-z-display">06</strong>
+                          <span class="ir-ml-z-sub">이력 그대로 원클릭 판매</span>
+                          <span class="ir-ml-callout" aria-hidden="true">L2 · 0.7x</span>
+                        </div>
+                        <div class="ir-ml-plane ir-ml-plane--subject is-fallback-exploded-only" data-ml-role="subject" data-ml-speed="0.9" data-ml-z25="24" data-ml-zex="64">
+                          <img src="/assets/garments/black-loafers.webp" data-ml-layer="l2" data-fallback-src="/assets/garments/black-loafers.webp" class="ir-ml-img-contain" alt="" aria-hidden="true" referrerpolicy="no-referrer" draggable="false" />
+                          <span class="ir-ml-callout" aria-hidden="true">L3 · 0.9x</span>
+                        </div>
+                      </div>
+                    </div>
+                    <button type="button" class="ir-ml-toggle" data-ml-toggle aria-pressed="false" aria-label="레이어 펼침 전환">
+                      <span class="ir-ml-toggle-dot" aria-hidden="true"></span>
+                      <span class="ir-ml-toggle-label">레이어</span>
+                    </button>
+                  </div>
                   <div class="s06-art-top">
                     <span class="s06-cut-id">06</span>
                     <span class="badge badge--todo" data-ir-bind="journey.resale.badge">개발 예정</span>
@@ -2241,34 +2631,91 @@
 
               <!-- Right 68%: Interactive EXIF Photo Cutout Slider + 2x2 Big-Number Shield Cards -->
               <div class="arch7-sec-col">
-                <div class="arch7-exif-card" data-arch-tier="1">
-                  <div class="arch7-compare-box" id="arch7-exif-compare" style="--split:50%">
-                    <div class="arch7-compare-layer arch7-compare-layer--after">
-                      <img src="/assets/garments/beige-trench.webp" alt="비식별 WebP 배경 제거 의류" />
+                <div class="arch7-exif-card" id="arch7-exif-card" data-arch-tier="1" data-exif-view="layers">
+                  <div class="arch7-exif-visual-slot">
+                    <div class="arch7-compare-box" id="arch7-exif-compare" style="--split:50%">
+                      <div class="arch7-compare-layer arch7-compare-layer--after">
+                        <img src="/assets/garments/beige-trench.webp" alt="비식별 WebP 배경 제거 의류" />
+                      </div>
+                      <div class="arch7-compare-layer arch7-compare-layer--before">
+                        <img src="/assets/garments/beige-trench.jpg" alt="원본 JPEG 의류 사진" />
+                      </div>
+                      <div class="arch7-compare-divider" aria-hidden="true">
+                        <span class="arch7-compare-knob">↔</span>
+                      </div>
+                      <span class="arch7-compare-tag arch7-compare-tag--l">원본</span>
+                      <span class="arch7-compare-tag arch7-compare-tag--r">WebP</span>
+                      <input
+                        type="range"
+                        min="14"
+                        max="86"
+                        value="50"
+                        class="arch7-compare-range"
+                        id="arch7-exif-range"
+                        aria-label="원본과 배경 제거 WebP 비교"
+                      />
                     </div>
-                    <div class="arch7-compare-layer arch7-compare-layer--before">
-                      <img src="/assets/garments/beige-trench.jpg" alt="원본 JPEG 의류 사진" />
+                    <div
+                      class="arch7-exif-layers-box ir-ml-viewport ir-ml-viewport--privacy is-exploded"
+                      id="arch7-exif-layers"
+                      data-ir-parallax="privacy-cutout"
+                      data-ml-mode="exploded"
+                      aria-label="기기 내 방 배경 삭제 레이어 분해 보기"
+                    >
+                      <div class="ir-ml-perspective">
+                        <div class="ir-ml-stage">
+                          <div class="ir-ml-frustum" aria-hidden="true"></div>
+                          <div class="ir-ml-plane ir-ml-plane--backdrop is-discarded-layer" data-ml-role="backdrop" data-ml-speed="0.2" data-ml-z25="4" data-ml-zex="-62">
+                            <img
+                              src="/assets/garments/beige-trench.jpg"
+                              data-ml-layer="l0"
+                              data-real-src="/assets/garments/beige-trench.jpg"
+                              data-clay-src="/assets/garments/beige-trench.jpg"
+                              alt="원본 JPEG 의류 사진"
+                              referrerpolicy="no-referrer"
+                              draggable="false"
+                            />
+                            <div class="ir-ml-discard-veil" aria-hidden="true">
+                              <span class="ir-ml-discard-tag">방 배경 바로 삭제</span>
+                            </div>
+                            <span class="ir-ml-callout" aria-hidden="true">L0</span>
+                          </div>
+                          <div class="ir-ml-plane ir-ml-plane--midground is-primary-only" data-ml-role="midground" data-ml-speed="0.5" data-ml-z25="10" data-ml-zex="-20">
+                            <img data-ml-layer="l1" alt="" aria-hidden="true" referrerpolicy="no-referrer" draggable="false" />
+                            <span class="ir-ml-callout" aria-hidden="true">L1</span>
+                          </div>
+                          <div class="ir-ml-plane ir-ml-plane--ztype" data-ml-role="z-typography" data-ml-speed="0.65" data-ml-z25="16" data-ml-zex="16">
+                            <span class="ir-ml-z-kicker">ON-DEVICE</span>
+                            <strong class="ir-ml-z-display">24 KB</strong>
+                            <span class="ir-ml-callout" aria-hidden="true">L2</span>
+                          </div>
+                          <div class="ir-ml-plane ir-ml-plane--subject" data-ml-role="subject" data-ml-speed="0.92" data-ml-z25="24" data-ml-zex="58">
+                            <img
+                              src="/assets/garments/beige-trench.webp"
+                              data-ml-layer="l2"
+                              data-fallback-src="/assets/garments/beige-trench.webp"
+                              class="ir-ml-img-contain"
+                              alt="비식별 WebP 배경 제거 의류"
+                              referrerpolicy="no-referrer"
+                              draggable="false"
+                            />
+                            <span class="ir-ml-callout" aria-hidden="true">L3</span>
+                          </div>
+                        </div>
+                      </div>
                     </div>
-                    <div class="arch7-compare-divider" aria-hidden="true">
-                      <span class="arch7-compare-knob">↔</span>
-                    </div>
-                    <span class="arch7-compare-tag arch7-compare-tag--l">원본</span>
-                    <span class="arch7-compare-tag arch7-compare-tag--r">WebP</span>
-                    <input
-                      type="range"
-                      min="14"
-                      max="86"
-                      value="50"
-                      class="arch7-compare-range"
-                      id="arch7-exif-range"
-                      aria-label="원본과 배경 제거 WebP 비교"
-                    />
                   </div>
 
                   <div class="arch7-exif-body">
                     <div class="arch7-exif-head">
                       <span class="arch7-exif-title">폰 안에서 배경 · 위치정보 삭제</span>
-                      <span class="arch7-exif-pct" data-ir-bind="garment.compression">-96%</span>
+                      <div class="arch7-exif-head-right">
+                        <div class="arch7-exif-mode-tabs" role="group" aria-label="비교 방식 전환">
+                          <button type="button" class="arch7-exif-mode-btn is-active" data-exif-mode="layers" aria-pressed="true">레이어 펼침</button>
+                          <button type="button" class="arch7-exif-mode-btn" data-exif-mode="wipe" aria-pressed="false">2D 비교</button>
+                        </div>
+                        <span class="arch7-exif-pct" data-ir-bind="garment.compression">-96%</span>
+                      </div>
                     </div>
                     <div class="arch7-exif-flow">
                       <div class="arch7-exif-box arch7-exif-box--before">
@@ -3394,7 +3841,7 @@
           </div>
           <footer class="s-foot">
             <span class="s-foot-brand">Ainvtry Inc. (iNVTRY) · 사업계획서 v5.4</span>
-            <span data-ir-bind="meta.locationDate">대한민국 서울 · 2026.12</span>
+            <span data-ir-bind="meta.locationDate">대한민국 서울 · 2026.11</span>
             <span class="s-foot-num">24 / 24</span>
           </footer>
         </section>
@@ -3473,7 +3920,7 @@
     </div>
   </div>
 
-  <script src="./ir-deck-i18n.js?v=6"></script>
-  <script src="./ir-deck.js?v=2"></script>
+  <script src="./ir-deck-i18n.js?v=7"></script>
+  <script src="./ir-deck.js?v=4"></script>
 </body>
 </html>

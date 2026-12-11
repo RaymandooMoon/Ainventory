@@ -1,0 +1,39 @@
+{
+  "id": "hero-atelier",
+  "masterSrc": "/assets/parallax/hero-atelier-master.webp",
+  "layerCount": 4,
+  "layers": [
+    {
+      "index": 0,
+      "src": "/assets/parallax/hero-atelier-l0.webp",
+      "width": 1152,
+      "height": 864,
+      "bytes": 66480,
+      "transparent": false
+    },
+    {
+      "index": 1,
+      "src": "/assets/parallax/hero-atelier-l1.webp",
+      "width": 1152,
+      "height": 864,
+      "bytes": 99430,
+      "transparent": true
+    },
+    {
+      "index": 2,
+      "src": "/assets/parallax/hero-atelier-l2.webp",
+      "width": 1152,
+      "height": 864,
+      "bytes": 32170,
+      "transparent": true
+    },
+    {
+      "index": 3,
+      "src": "/assets/parallax/hero-atelier-l3.webp",
+      "width": 1152,
+      "height": 864,
+      "bytes": 20976,
+      "transparent": true
+    }
+  ]
+}

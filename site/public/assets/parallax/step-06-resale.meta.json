@@ -1,0 +1,31 @@
+{
+  "id": "step-06-resale",
+  "masterSrc": "/assets/parallax/step-06-resale-master.webp",
+  "layerCount": 3,
+  "layers": [
+    {
+      "index": 0,
+      "src": "/assets/parallax/step-06-resale-l0.webp",
+      "width": 1152,
+      "height": 864,
+      "bytes": 88040,
+      "transparent": false
+    },
+    {
+      "index": 1,
+      "src": "/assets/parallax/step-06-resale-l1.webp",
+      "width": 1152,
+      "height": 864,
+      "bytes": 53964,
+      "transparent": true
+    },
+    {
+      "index": 2,
+      "src": "/assets/parallax/step-06-resale-l2.webp",
+      "width": 1152,
+      "height": 864,
+      "bytes": 80004,
+      "transparent": true
+    }
+  ]
+}

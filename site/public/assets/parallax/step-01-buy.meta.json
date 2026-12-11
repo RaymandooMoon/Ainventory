@@ -1,0 +1,31 @@
+{
+  "id": "step-01-buy",
+  "masterSrc": "/assets/parallax/step-01-buy-master.webp",
+  "layerCount": 3,
+  "layers": [
+    {
+      "index": 0,
+      "src": "/assets/parallax/step-01-buy-l0.webp",
+      "width": 1152,
+      "height": 864,
+      "bytes": 75024,
+      "transparent": false
+    },
+    {
+      "index": 1,
+      "src": "/assets/parallax/step-01-buy-l1.webp",
+      "width": 1152,
+      "height": 864,
+      "bytes": 60774,
+      "transparent": true
+    },
+    {
+      "index": 2,
+      "src": "/assets/parallax/step-01-buy-l2.webp",
+      "width": 1152,
+      "height": 864,
+      "bytes": 63618,
+      "transparent": true
+    }
+  ]
+}

@@ -260,6 +260,8 @@
       }
     });
     document.querySelectorAll('img[data-real-src][data-clay-src]').forEach((img) => {
+      const mlHost = img.closest('[data-ir-parallax]');
+      if (mlHost && mlHost.classList.contains('is-primary-loaded')) return;
       const nextSrc =
         currentVisual === 'clay'
           ? img.getAttribute('data-clay-src')
@@ -267,6 +269,9 @@
       if (nextSrc && img.getAttribute('src') !== nextSrc) {
         img.setAttribute('src', nextSrc);
       }
+    });
+    document.querySelectorAll('[data-ir-parallax]').forEach((el) => {
+      el.classList.toggle('is-clay-style', currentVisual === 'clay');
     });
   }
 
@@ -788,6 +793,222 @@
     };
     exifRange.addEventListener('input', syncSplit);
     syncSplit();
+  }
+
+  /* =========================================================================
+   * Multi-Layer Parallax & Exploded Layer Controller (Slides 04, 06, 10, 15)
+   * - Probes dedicated Nano Banana 3 layer WebP files cleanly; upgrades only
+   *   when naturalWidth > 0 so verified live fallbacks render with 0 flash.
+   * - Runs GPU transform-only 2.5D pointer/ambient motion on active slides.
+   * ========================================================================= */
+  const exifCard = document.getElementById('arch7-exif-card');
+  const exifLayersBox = document.getElementById('arch7-exif-layers');
+  const mlModeSetters = new Map();
+  if (exifCard) {
+    const modeBtns = Array.from(exifCard.querySelectorAll('[data-exif-mode]'));
+    const setExifView = (mode) => {
+      const next = mode === 'wipe' ? 'wipe' : 'layers';
+      exifCard.setAttribute('data-exif-view', next);
+      modeBtns.forEach((btn) => {
+        const active = btn.getAttribute('data-exif-mode') === next;
+        btn.classList.toggle('is-active', active);
+        btn.setAttribute('aria-pressed', active ? 'true' : 'false');
+      });
+      if (exifLayersBox && next === 'layers') {
+        const setter = mlModeSetters.get(exifLayersBox);
+        if (setter) setter('exploded');
+      }
+    };
+    modeBtns.forEach((btn) => {
+      btn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        setExifView(btn.getAttribute('data-exif-mode') || 'layers');
+      });
+    });
+  }
+
+  const mlViewports = Array.from(document.querySelectorAll('[data-ir-parallax]')).map((el) => {
+    const stage = el.querySelector('.ir-ml-stage');
+    const toggleBtn = el.querySelector('[data-ml-toggle]');
+    const slot = el.closest('.ir-slide-slot');
+    const planes = Array.from(el.querySelectorAll('.ir-ml-plane')).map((planeEl) => ({
+      el: planeEl,
+      role: planeEl.getAttribute('data-ml-role') || 'backdrop',
+      speed: Number.parseFloat(planeEl.getAttribute('data-ml-speed') || '0.2') || 0.2,
+      z25: Number.parseFloat(planeEl.getAttribute('data-ml-z25') || '4') || 4,
+      zex: Number.parseFloat(planeEl.getAttribute('data-ml-zex') || '0') || 0,
+    }));
+
+    const state = {
+      el,
+      stage,
+      toggleBtn,
+      slot,
+      planes,
+      mode: el.getAttribute('data-ml-mode') === 'exploded' ? 'exploded' : 'parallax',
+      hover: false,
+      tx: 0,
+      ty: 0,
+      cx: 0,
+      cy: 0,
+      isPrivacyBox: el.classList.contains('ir-ml-viewport--privacy'),
+    };
+
+    const setMode = (next) => {
+      state.mode = next === 'exploded' ? 'exploded' : 'parallax';
+      el.setAttribute('data-ml-mode', state.mode);
+      el.classList.toggle('is-exploded', state.mode === 'exploded');
+      if (toggleBtn) {
+        toggleBtn.setAttribute('aria-pressed', state.mode === 'exploded' ? 'true' : 'false');
+      }
+    };
+    mlModeSetters.set(el, setMode);
+
+    if (toggleBtn) {
+      toggleBtn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        setMode(state.mode === 'exploded' ? 'parallax' : 'exploded');
+      });
+    }
+
+    el.addEventListener('click', () => {
+      if (state.isPrivacyBox) {
+        setMode(state.mode === 'exploded' ? 'parallax' : 'exploded');
+      } else if (state.mode === 'exploded') {
+        setMode('parallax');
+      }
+    });
+
+    el.addEventListener('pointermove', (e) => {
+      if (prefersReducedMotion() || e.pointerType === 'touch') return;
+      const rect = el.getBoundingClientRect();
+      if (!rect.width || !rect.height) return;
+      state.hover = true;
+      const nx = ((e.clientX - rect.left) / rect.width) * 2 - 1;
+      const ny = ((e.clientY - rect.top) / rect.height) * 2 - 1;
+      state.tx = Math.max(-1, Math.min(1, nx));
+      state.ty = Math.max(-1, Math.min(1, ny));
+    });
+
+    el.addEventListener('pointerleave', () => {
+      state.hover = false;
+    });
+
+    setMode(state.mode);
+    return state;
+  });
+
+  // Probe dedicated Nano Banana 3 decomposed layers once per scene without broken-image flash
+  const parallaxBaseUrl = isHttpRuntime
+    ? '/assets/parallax'
+    : '../../site/public/assets/parallax';
+  const primaryProbeCache = new Map();
+  function probePrimaryAsset(url) {
+    if (!url) return Promise.resolve(false);
+    if (primaryProbeCache.has(url)) return primaryProbeCache.get(url);
+    const promise = new Promise((resolve) => {
+      const testImg = new Image();
+      testImg.decoding = 'async';
+      testImg.onload = () => resolve(testImg.naturalWidth > 0);
+      testImg.onerror = () => resolve(false);
+      testImg.src = url;
+    });
+    primaryProbeCache.set(url, promise);
+    return promise;
+  }
+
+  mlViewports.forEach((vp) => {
+    const sceneId = vp.el.getAttribute('data-ir-parallax');
+    if (!sceneId) return;
+    const backdropImg = vp.el.querySelector('.ir-ml-plane--backdrop img[data-ml-layer]');
+    const backdropKey = backdropImg ? backdropImg.getAttribute('data-ml-layer') : null;
+    if (!backdropKey) return;
+    const probeUrl = `${parallaxBaseUrl}/${sceneId}-${backdropKey}.webp?v=3`;
+    probePrimaryAsset(probeUrl).then((ok) => {
+      if (!ok) return;
+      const layerImgs = Array.from(vp.el.querySelectorAll('img[data-ml-layer]'));
+      Promise.all(
+        layerImgs.map((img) => {
+          const key = img.getAttribute('data-ml-layer');
+          const url = key ? `${parallaxBaseUrl}/${sceneId}-${key}.webp?v=3` : null;
+          return probePrimaryAsset(url).then((loaded) => ({ img, url, loaded }));
+        })
+      ).then((results) => {
+        const backdropLoaded = results.some(
+          (r) => r.loaded && r.img === backdropImg
+        );
+        if (!backdropLoaded) return;
+        vp.el.classList.add('is-primary-loaded');
+        results.forEach(({ img, url, loaded }) => {
+          if (loaded && url) {
+            img.setAttribute('src', url);
+            img.classList.remove('ir-ml-img-contain');
+          } else if (img.closest('.is-primary-only')) {
+            img.closest('.is-primary-only').style.display = 'none';
+          }
+        });
+      });
+    });
+  });
+
+  if (mlViewports.length > 0) {
+    const startTs = performance.now();
+    const tickMl = (now) => {
+      const elapsed = (now - startTs) * 0.001;
+      const reduced = prefersReducedMotion();
+      const isCompact = currentLayout === 'mobile';
+
+      for (let i = 0; i < mlViewports.length; i += 1) {
+        const vp = mlViewports[i];
+        if (currentView === 'deck' && vp.slot && !vp.slot.classList.contains('is-current')) {
+          continue;
+        }
+        const isExploded = vp.mode === 'exploded';
+
+        if (reduced) {
+          vp.tx = 0;
+          vp.ty = 0;
+        } else if (!vp.hover) {
+          vp.tx = Math.sin(elapsed * 0.55 + i * 0.7) * 0.26;
+          vp.ty = Math.cos(elapsed * 0.42 + i * 0.5) * 0.16;
+        }
+
+        vp.cx += (vp.tx - vp.cx) * 0.09;
+        vp.cy += (vp.ty - vp.cy) * 0.09;
+
+        if (vp.stage) {
+          if (isExploded) {
+            const baseRx = vp.isPrivacyBox ? 18 : isCompact ? 17 : 20;
+            const baseRy = vp.isPrivacyBox ? -22 : isCompact ? -18 : -24;
+            const baseScale = vp.isPrivacyBox ? 0.62 : isCompact ? 0.68 : 0.67;
+            const rx = baseRx - vp.cy * (reduced ? 0 : 5);
+            const ry = baseRy + vp.cx * (reduced ? 0 : 8);
+            vp.stage.style.transform = `rotateX(${rx.toFixed(2)}deg) rotateY(${ry.toFixed(2)}deg) scale(${baseScale})`;
+          } else {
+            const tilt = isCompact || reduced ? 0 : 3.6;
+            const rx = -vp.cy * tilt;
+            const ry = vp.cx * tilt;
+            vp.stage.style.transform = `rotateX(${rx.toFixed(2)}deg) rotateY(${ry.toFixed(2)}deg) scale(1)`;
+          }
+        }
+
+        const zScale = vp.isPrivacyBox ? 0.65 : isCompact ? 0.55 : 0.8;
+        const travelX = vp.isPrivacyBox ? 6 : isCompact ? 6 : 11;
+        const travelY = vp.isPrivacyBox ? 4 : isCompact ? 4 : 7;
+
+        for (let j = 0; j < vp.planes.length; j += 1) {
+          const p = vp.planes[j];
+          const dx = reduced || isExploded ? 0 : vp.cx * travelX * p.speed;
+          const dy = reduced || isExploded ? 0 : vp.cy * travelY * p.speed;
+          const z = isExploded ? p.zex * zScale : p.z25;
+          const scale = isExploded ? 1 : p.role === 'backdrop' ? 1.06 : 1.035;
+          p.el.style.transform = `translate3d(${dx.toFixed(2)}px, ${dy.toFixed(2)}px, ${z.toFixed(1)}px) scale(${scale})`;
+        }
+      }
+
+      window.requestAnimationFrame(tickMl);
+    };
+    window.requestAnimationFrame(tickMl);
   }
 
   function handleViewportChange() {

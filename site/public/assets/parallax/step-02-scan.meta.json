@@ -1,0 +1,31 @@
+{
+  "id": "step-02-scan",
+  "masterSrc": "/assets/parallax/step-02-scan-master.webp",
+  "layerCount": 3,
+  "layers": [
+    {
+      "index": 0,
+      "src": "/assets/parallax/step-02-scan-l0.webp",
+      "width": 1152,
+      "height": 864,
+      "bytes": 42702,
+      "transparent": false
+    },
+    {
+      "index": 1,
+      "src": "/assets/parallax/step-02-scan-l1.webp",
+      "width": 1152,
+      "height": 864,
+      "bytes": 39098,
+      "transparent": true
+    },
+    {
+      "index": 2,
+      "src": "/assets/parallax/step-02-scan-l2.webp",
+      "width": 1152,
+      "height": 864,
+      "bytes": 98976,
+      "transparent": true
+    }
+  ]
+}

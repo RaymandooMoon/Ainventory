@@ -1,0 +1,39 @@
+{
+  "id": "studio-4layer",
+  "masterSrc": "/assets/parallax/studio-4layer-master.webp",
+  "layerCount": 4,
+  "layers": [
+    {
+      "index": 0,
+      "src": "/assets/parallax/studio-4layer-l0.webp",
+      "width": 1152,
+      "height": 864,
+      "bytes": 43510,
+      "transparent": false
+    },
+    {
+      "index": 1,
+      "src": "/assets/parallax/studio-4layer-l1.webp",
+      "width": 1152,
+      "height": 864,
+      "bytes": 68368,
+      "transparent": true
+    },
+    {
+      "index": 2,
+      "src": "/assets/parallax/studio-4layer-l2.webp",
+      "width": 1152,
+      "height": 864,
+      "bytes": 25858,
+      "transparent": true
+    },
+    {
+      "index": 3,
+      "src": "/assets/parallax/studio-4layer-l3.webp",
+      "width": 1152,
+      "height": 864,
+      "bytes": 60424,
+      "transparent": true
+    }
+  ]
+}

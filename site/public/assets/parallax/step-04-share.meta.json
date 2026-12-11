@@ -1,0 +1,31 @@
+{
+  "id": "step-04-share",
+  "masterSrc": "/assets/parallax/step-04-share-master.webp",
+  "layerCount": 3,
+  "layers": [
+    {
+      "index": 0,
+      "src": "/assets/parallax/step-04-share-l0.webp",
+      "width": 1152,
+      "height": 864,
+      "bytes": 41488,
+      "transparent": false
+    },
+    {
+      "index": 1,
+      "src": "/assets/parallax/step-04-share-l1.webp",
+      "width": 1152,
+      "height": 864,
+      "bytes": 30560,
+      "transparent": true
+    },
+    {
+      "index": 2,
+      "src": "/assets/parallax/step-04-share-l2.webp",
+      "width": 1152,
+      "height": 864,
+      "bytes": 29718,
+      "transparent": true
+    }
+  ]
+}

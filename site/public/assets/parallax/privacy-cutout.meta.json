@@ -1,0 +1,31 @@
+{
+  "id": "privacy-cutout",
+  "masterSrc": "/assets/parallax/privacy-cutout-master.webp",
+  "layerCount": 3,
+  "layers": [
+    {
+      "index": 0,
+      "src": "/assets/parallax/privacy-cutout-l0.webp",
+      "width": 1152,
+      "height": 864,
+      "bytes": 83652,
+      "transparent": false
+    },
+    {
+      "index": 1,
+      "src": "/assets/parallax/privacy-cutout-l1.webp",
+      "width": 1152,
+      "height": 864,
+      "bytes": 69862,
+      "transparent": true
+    },
+    {
+      "index": 2,
+      "src": "/assets/parallax/privacy-cutout-l2.webp",
+      "width": 1152,
+      "height": 864,
+      "bytes": 52472,
+      "transparent": true
+    }
+  ]
+}

@@ -2534,6 +2534,19 @@
     '✓ 매장 즉시 비교 · 아침 코디 · 착용 이력 기반 판매': '✓ Instant store check · morning outfit · log-backed resale',
     '아키텍처 기준: React 19 · Capacitor 8 · Three.js 0.187 · MediaPipe WASM(얼굴 0B) ·': 'Stack: React 19 · Capacitor 8 · Three.js 0.187 · MediaPipe WASM (0B face) ·',
     '기기 내 변환': 'on-device conversion',
+    '레이어': 'Layers',
+    '2D 비교': '2D Wipe',
+    '레이어 펼침': 'Layer View',
+    '4겹 다각도 착장': '4-Layer Multi-Angle Fit',
+    '24 KB 옷 사진 · 매일 코디': '24 KB Cutout · Daily Fit',
+    '방 배경 삭제 · 0% 서버 전송': 'Room Deleted · 0% Uploaded',
+    '방 배경 바로 삭제': 'Room Deleted Locally',
+    '비슷한 옷 실시간 비교': 'Live Duplicate Check',
+    '배경 삭제 · 세탁 라벨': 'Cutout & Care Tag',
+    '비 오는 거리 · 4겹 피팅': 'Rainy Street · 4-Layer',
+    '앞 · 옆 · 뒤 착장 기록': 'Front, Side & Back Log',
+    '소재 맞춤 세탁 · 수거': 'Fabric Care & Pickup',
+    '이력 그대로 원클릭 판매': '1-Tap History Resale',
   };
 
   const ATTR_EN = {
@@ -2662,6 +2675,9 @@
     '하나의 인벤토리 데이터 4단계 순환 플라이휠': 'Four-stage circular flywheel powered by one inventory dataset',
     '한 번 등록한 옷이 쇼핑, 피팅, 관리, 판매로 이어지는 4단계 순환': 'Four-stage connected wardrobe loop from shopping and try-on to daily care and resale',
     '구매 전 내 옷장 중복 체크': 'Pre-purchase duplicate check against owned wardrobe',
+    '레이어 펼침 전환': 'Toggle exploded layer view',
+    '비교 방식 전환': 'Switch comparison mode',
+    '기기 내 방 배경 삭제 레이어 분해 보기': 'On-device background removal exploded layer view',
   };
 
   function formatBoundEn(key, koText) {

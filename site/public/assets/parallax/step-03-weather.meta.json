@@ -1,0 +1,39 @@
+{
+  "id": "step-03-weather",
+  "masterSrc": "/assets/parallax/step-03-weather-master.webp",
+  "layerCount": 4,
+  "layers": [
+    {
+      "index": 0,
+      "src": "/assets/parallax/step-03-weather-l0.webp",
+      "width": 1152,
+      "height": 864,
+      "bytes": 98386,
+      "transparent": false
+    },
+    {
+      "index": 1,
+      "src": "/assets/parallax/step-03-weather-l1.webp",
+      "width": 1152,
+      "height": 864,
+      "bytes": 282088,
+      "transparent": true
+    },
+    {
+      "index": 2,
+      "src": "/assets/parallax/step-03-weather-l2.webp",
+      "width": 1152,
+      "height": 864,
+      "bytes": 56140,
+      "transparent": true
+    },
+    {
+      "index": 3,
+      "src": "/assets/parallax/step-03-weather-l3.webp",
+      "width": 1152,
+      "height": 864,
+      "bytes": 14800,
+      "transparent": true
+    }
+  ]
+}
