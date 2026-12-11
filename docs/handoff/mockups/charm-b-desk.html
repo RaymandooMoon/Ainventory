@@ -1,0 +1,106 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Mockup B — Charm view (desk diorama)</title>
+<style>
+  :root { --ink:#1D1D1F; --ink2:#515154; --ink3:#636366; --line:rgba(29,29,31,.08); --line2:rgba(29,29,31,.16); --surface:#F5F5F7; --sand:#D8C3A5; }
+  * { box-sizing:border-box; }
+  body { margin:0; font:15px/1.5 -apple-system, "SF Pro Text", "Pretendard", system-ui, sans-serif; color:var(--ink); background:#fff; }
+  .screen { max-width:960px; margin:0 auto; padding:16px 16px 32px; }
+  .roster { display:flex; gap:16px; overflow-x:auto; padding:8px 8px 16px; }
+  .roster div { flex:none; width:64px; text-align:center; font-size:12px; color:var(--ink3); }
+  .roster i { display:grid; place-items:center; width:56px; height:56px; margin:0 auto 4px; border-radius:50%; background:var(--surface); font-style:normal; font-weight:600; color:var(--ink); border:2px solid transparent; }
+  .roster .on i { border-color:var(--ink); }
+  .roster .waiting i { box-shadow:0 0 0 2px #fff, 0 0 0 4px var(--sand); }
+  .layout { display:grid; gap:16px; }
+  @media (min-width:800px) { .layout { grid-template-columns:1.3fr 1fr; } }
+  .room { position:relative; aspect-ratio:4/5; border-radius:24px; background:linear-gradient(#F5F5F7 62%, #ECE7DD 62%); overflow:hidden; border:1px solid var(--line); }
+  @media (min-width:800px) { .room { aspect-ratio:auto; min-height:560px; } }
+  .room svg { position:absolute; inset:0; width:100%; height:100%; }
+  .status { position:absolute; left:16px; right:16px; bottom:16px; display:flex; align-items:center; gap:12px; padding:12px 16px; border-radius:16px; background:rgba(255,255,255,.92); border:1px solid var(--line); }
+  .status strong { display:block; }
+  .status small { color:var(--ink3); font-size:13px; }
+  .status .state { margin-left:auto; font-size:12px; font-weight:600; text-transform:uppercase; letter-spacing:.04em; color:var(--ink2); }
+  .card { border:1px solid var(--line); border-radius:20px; padding:20px; margin-bottom:16px; }
+  .card h2 { font-size:15px; margin:0 0 12px; }
+  .ask { background:var(--ink); color:#fff; border-color:var(--ink); }
+  .ask p { margin:0 0 16px; color:rgba(255,255,255,.8); font-size:14px; }
+  .row { display:grid; grid-template-columns:1fr 1fr; gap:8px; }
+  button { font:inherit; font-weight:600; min-height:48px; border-radius:14px; border:1px solid #fff; background:#fff; color:var(--ink); }
+  button.ghost { background:transparent; color:#fff; border-color:rgba(255,255,255,.3); }
+  .stats { display:grid; grid-template-columns:repeat(3,1fr); gap:8px; text-align:center; font-variant-numeric:tabular-nums; }
+  .stats b { display:block; font-size:22px; }
+  .stats span { font-size:12px; color:var(--ink3); }
+  ol { list-style:none; margin:0; padding:0; font-size:14px; }
+  ol li { display:grid; grid-template-columns:48px 1fr; gap:8px; padding:8px 0; border-top:1px solid var(--line); }
+  ol li:first-child { border-top:0; }
+  ol time { color:var(--ink3); font-variant-numeric:tabular-nums; }
+  .why { font-size:14px; color:var(--ink2); margin:0; }
+  .locks { display:flex; gap:8px; margin-top:12px; }
+  .locks span { width:44px; height:44px; border-radius:10px; background:var(--surface); border:1px solid var(--line); display:grid; place-items:center; font-size:12px; color:var(--ink3); }
+</style>
+</head>
+<body>
+<div class="screen">
+  <nav class="roster" aria-label="Your AI team">
+    <div class="on"><i>Cl</i>Claude</div>
+    <div class="waiting"><i>Cu</i>Cursor</div>
+    <div><i>Ge</i>Gemini</div>
+    <div><i>AG</i>Antigravity</div>
+    <div><i>+</i>Hire</div>
+  </nav>
+
+  <div class="layout">
+    <section class="room" aria-label="Claude at the desk, typing">
+      <svg viewBox="0 0 400 500" preserveAspectRatio="xMidYMax meet">
+        <rect x="40" y="70" width="90" height="120" rx="6" fill="#fff" stroke="rgba(29,29,31,.12)"/>
+        <line x1="85" y1="70" x2="85" y2="190" stroke="rgba(29,29,31,.08)"/>
+        <rect x="270" y="110" width="80" height="6" rx="3" fill="#D8C3A5"/>
+        <rect x="282" y="84" width="16" height="26" rx="2" fill="#3A3A3C"/><rect x="302" y="90" width="12" height="20" rx="2" fill="#8E8E93"/>
+        <ellipse cx="200" cy="440" rx="120" ry="12" fill="rgba(0,0,0,.06)"/>
+        <circle cx="200" cy="230" r="34" fill="#EDE6DA"/>
+        <path d="M166 226 q34-42 68 0 q-8-22-34-24 q-26 2-34 24z" fill="#2C2C2E"/>
+        <path d="M188 236 h6 M206 236 h6" stroke="#1D1D1F" stroke-width="3" stroke-linecap="round"/>
+        <path d="M160 280 q40-18 80 0 l6 70 h-92z" fill="#D8C3A5"/>
+        <rect x="100" y="340" width="200" height="12" rx="4" fill="#3A3A3C"/>
+        <rect x="120" y="352" width="10" height="90" fill="#3A3A3C"/><rect x="270" y="352" width="10" height="90" fill="#3A3A3C"/>
+        <path d="M160 340 l18-52 h64 l18 52z" fill="#515154"/>
+        <circle cx="210" cy="314" r="4" fill="#fff"/>
+        <text x="250" y="262" font-size="18" fill="#636366">· · ·</text>
+      </svg>
+      <div class="status">
+        <div><strong>Claude</strong><small>Drafting the weekly report</small></div>
+        <span class="state">Working</span>
+      </div>
+    </section>
+
+    <aside>
+      <div class="card ask">
+        <h2>Cursor needs you</h2>
+        <p>Merge “fix login redirect” into staging?</p>
+        <div class="row"><button class="ghost">Not now</button><button>Approve</button></div>
+      </div>
+      <div class="card">
+        <h2>Today</h2>
+        <div class="stats"><div><b>12</b><span>tasks</span></div><div><b>4</b><span>day streak</span></div><div><b>$1.20</b><span>spent</span></div></div>
+      </div>
+      <div class="card">
+        <h2>Why this look</h2>
+        <p class="why">“Long writing day. I picked the sand knit because it feels calm.”</p>
+        <div class="locks"><span>On</span><span>8 left</span><span>Day 7</span></div>
+      </div>
+      <div class="card">
+        <h2>Activity</h2>
+        <ol>
+          <li><time>09:12</time>Started the weekly report</li>
+          <li><time>09:40</time>Took a coffee break</li>
+          <li><time>10:05</time>Asked to send it to #team</li>
+        </ol>
+      </div>
+    </aside>
+  </div>
+</div>
+</body>
+</html>
