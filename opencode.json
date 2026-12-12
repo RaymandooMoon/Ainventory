@@ -1,0 +1,26 @@
+{
+  "$schema": "https://opencode.ai/config.json",
+  "instructions": [
+    ".agent/rules/common/coding-style.md",
+    ".agent/rules/common/security.md",
+    ".agent/rules/common/testing.md",
+    ".agent/rules/common/user-process-map-gate.md",
+    ".agent/rules/web/humanizer-ui-gate.md",
+    ".agent/rules/web/design-quality.md"
+  ],
+  "permission": {
+    "edit": "ask",
+    "bash": {
+      "*": "ask",
+      "git status*": "allow",
+      "git diff*": "allow",
+      "git log*": "allow",
+      "npm run verify*": "allow",
+      "npm run lint*": "allow",
+      "npm run typecheck*": "allow",
+      "npm run test:unit*": "allow",
+      "git push*": "deny",
+      "cat .env*": "deny"
+    }
+  }
+}
