@@ -1910,6 +1910,45 @@ export const USER_PROCESS_MAP: readonly UserProcessJourney[] = Object.freeze([
       unit: ['tests/unit/hqLegal.test.ts', 'tests/unit/hqView.test.ts'],
     },
   },
+  {
+    id: 'UPM-HQ-06',
+    domain: 'account',
+    priority: 'P1',
+    titleKo: 'Mooncrew 고객 사무실 — 임원실(/dev-slice)에 내 AI들이 앉아 일하는 모습 보기',
+    titleEn: 'Mooncrew customer office: watch my AIs work in the executive suite (/dev-slice)',
+    actor: 'member',
+    entry: {
+      route: '/dev-slice/?source=mooncrew',
+      triggerLabelKo: '?source=mooncrew로 열 때만 켜짐. 없으면 기존 iNVTRY 임원실 그대로',
+    },
+    steps: [
+      'HQ 세션 쿠키로 /me → 첫 워크스페이스의 AI 목록·대기 중 승인을 15초마다 읽음',
+      '앞 3명은 임원 책상, 4~6번째는 대회의실 좌석. 벽 로고는 Mooncrew',
+      'AI가 office_set_status로 알린 상태(30분 이내)를 책상 작업·에스프레소 휴식·경고로 보여 주고, 새 승인 요청은 책상 서류로 표시',
+      '공개 보기로 고정: 운영자 모드 전환, AIN Talk, office-platform 호출(상태·스트림·브레인·프로브) 모두 꺼짐',
+    ],
+    exit: {
+      outcomeKo: '로그인 전이거나 HQ가 꺼져 있으면 빈 Mooncrew 사무실과 안내 문구. iNVTRY 임원·사내 데이터는 보이지 않음',
+      apiEndpoints: [
+        'GET /api/hq/v1/me',
+        'GET /api/hq/v1/workspaces/:workspaceId/agents',
+        'GET /api/hq/v1/workspaces/:workspaceId/approvals',
+      ],
+    },
+    sourceFiles: [
+      'src/dev-hq/exec-slice/mooncrewOfficeBridge.ts',
+      'src/dev-hq/exec-slice/useMooncrewOfficeSource.ts',
+      'src/dev-hq/exec-slice/execSliceCoreState.ts',
+      'src/dev-hq/exec-slice/execSliceLiveEffects.ts',
+      'src/dev-hq/exec-slice/execSliceTopBarsView.tsx',
+      'src/dev-hq/exec-slice/ExecSuiteSlicePage.tsx',
+    ],
+    coverage: {
+      e2e: ['tests/e2e/hq-mooncrew-office.spec.ts'],
+      api: [],
+      unit: ['tests/unit/mooncrewOfficeBridge.test.ts'],
+    },
+  },
 ]);
 
 export function getJourneyById(id: string): UserProcessJourney | undefined {

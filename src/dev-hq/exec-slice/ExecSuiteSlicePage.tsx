@@ -29,6 +29,7 @@ export const ExecSuiteSlicePage: React.FC = () => {
     setAinTalkOpen,
     publicViewMode,
     setPublicViewMode,
+    mooncrewMode,
     activeSkin,
     isNoir,
     ainTalkApiBasePath,
@@ -91,7 +92,7 @@ export const ExecSuiteSlicePage: React.FC = () => {
       {/* Bottom Dock: Global /goal Command Bar + Clean Operations Strip + Expandable Sandbox */}
       {renderBottomDock(view)}
 
-      {!hudHidden && (
+      {!hudHidden && !mooncrewMode && (
         <div
           className="devhq-shell exec-slice-aintalk-host"
           data-devhq-theme={isNoir ? 'dark' : 'light'}

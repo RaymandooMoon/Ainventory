@@ -1,3 +1,4 @@
+import { buildMooncrewOfficePack, isMooncrewOfficeSource } from './mooncrewOfficeBridge.ts';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import '../devHq.css';
 import './execSuiteSlice.css';
@@ -35,7 +36,14 @@ export function useSliceCoreState() {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const ctrlRef = useRef<ExecSuiteController | null>(null);
 
-  const [pack, setPack] = useState<OfficePackManifest>(() => createDefaultInvtryOfficePack());
+  // `?source=mooncrew`: a Mooncrew customer's workspace replaces the iNVTRY executives (see useMooncrewOfficeSource).
+  const [mooncrewMode] = useState<boolean>(() => isMooncrewOfficeSource(window.location.search));
+  const [mooncrewBasePack] = useState<OfficePackManifest>(createDefaultInvtryOfficePack);
+  const [pack, setPack] = useState<OfficePackManifest>(() =>
+    mooncrewMode
+      ? buildMooncrewOfficePack(mooncrewBasePack, { workspaceId: 'loading', agents: [] }, new Date(0))
+      : createDefaultInvtryOfficePack()
+  );
   const [activePackKey, setActivePackKey] = useState<string>('invtry');
   const [activeRoomId, setActiveRoomId] = useState<RoomId>(() => {
     const rm = new URLSearchParams(window.location.search).get('room');
@@ -58,9 +66,16 @@ export function useSliceCoreState() {
   const [missionStripCollapsed, setMissionStripCollapsed] = useState<boolean>(() => {
     return typeof window !== 'undefined' && window.innerWidth < 960;
   });
-  const [publicViewMode, setPublicViewMode] = useState<boolean>(() => {
-    return new URLSearchParams(window.location.search).get('view') === 'public';
+  const [publicViewMode, setPublicViewModeRaw] = useState<boolean>(() => {
+    return new URLSearchParams(window.location.search).get('view') === 'public' || isMooncrewOfficeSource(window.location.search);
   });
+  // Mooncrew customers never get the operator HUD: it drives iNVTRY's own office-platform tenant.
+  const setPublicViewMode = useCallback(
+    (next: boolean) => {
+      if (!mooncrewMode) setPublicViewModeRaw(next);
+    },
+    [mooncrewMode]
+  );
   const [officeSkinId, setOfficeSkinId] = useState<OfficeSkinId>(() => {
     try {
       const saved = window.localStorage.getItem(OFFICE_SKIN_STORAGE_KEY);
@@ -169,6 +184,7 @@ export function useSliceCoreState() {
 
   // Load White-Label `OfficePackManifest` dynamically (`?tenant=<id>`, `?pack=studio`, `?pack=acme`, or JSON path)
   useEffect(() => {
+    if (mooncrewMode) return;
     const params = new URLSearchParams(window.location.search);
     const tenantParam = params.get('tenant')?.trim().toLowerCase();
     const readTokenParam = params.get('token')?.trim() || '';
@@ -220,7 +236,7 @@ export function useSliceCoreState() {
       packParam && packParam.startsWith('/') ? packParam : '/office-packs/invtry-exec-pack.json';
     const key = targetUrl.includes('acme') ? 'acme' : 'invtry';
     void loadPackByKeyOrUrl(key, targetUrl);
-  }, [loadPackByKeyOrUrl]);
+  }, [loadPackByKeyOrUrl, mooncrewMode]);
 
   // Dynamic <title> synchronization with active brandName + pending approval badge `(N)`!
   useEffect(() => {
@@ -408,5 +424,5 @@ export function useSliceCoreState() {
   );
 
   // Mount 2D Pre-Rendered Engine once and bind live pack & spatial prop click handler
-  return { canvasRef, ctrlRef, pack, setPack, activePackKey, setActivePackKey, activeRoomId, setActiveRoomId, solarHour, setSolarHour, weather, setWeather, liveWeatherBadge, setLiveWeatherBadge, curtainsClosed, setCurtainsClosed, lightsMode, setLightsMode, preset, setPreset, showWalkmask, setShowWalkmask, rightDrawer, setRightDrawer, inboxInitialTab, setInboxInitialTab, hudHidden, setHudHidden, ainTalkOpen, setAinTalkOpen, projectSnapshot, setProjectSnapshot, projectRefreshing, setProjectRefreshing, activityLog, setActivityLog, missionStripCollapsed, setMissionStripCollapsed, publicViewMode, setPublicViewMode, officeSkinId, notificationsEnabled, sandboxMode, setSandboxMode, selected, setSelected, snapshot, setSnapshot, bridgeConnected, setBridgeConnected, allApprovals, setAllApprovals, approvalHighlight, setApprovalHighlight, commands, setCommands, integrations, setIntegrations, initialProbeDone, setInitialProbeDone, latestHeadline, setLatestHeadline, probing, setProbing, syncingApprovals, setSyncingApprovals, syncNotice, setSyncNotice, commandInput, setCommandInput, commandSending, setCommandSending, commandFeedback, setCommandFeedback, globalCommandInput, setGlobalCommandInput, globalCommandNotice, setGlobalCommandNotice, brainModels, setBrainModels, agentBrainProfiles, setAgentBrainProfiles, brainThinkingAgentId, brainErrorByAgent, lastBrainBanner, latestThinkContextRef, approvals, activeSkin, handleSelectOfficeSkin, toggleRightDrawer, loadPackByKeyOrUrl, notifyIfEnabled, handleToggleNotifications, nextThinkAtByAgentRef, thinkingLockRef, triggerAgentBrainThink, handleUpdateAgentBrain };
+  return { canvasRef, ctrlRef, mooncrewMode, mooncrewBasePack, pack, setPack, activePackKey, setActivePackKey, activeRoomId, setActiveRoomId, solarHour, setSolarHour, weather, setWeather, liveWeatherBadge, setLiveWeatherBadge, curtainsClosed, setCurtainsClosed, lightsMode, setLightsMode, preset, setPreset, showWalkmask, setShowWalkmask, rightDrawer, setRightDrawer, inboxInitialTab, setInboxInitialTab, hudHidden, setHudHidden, ainTalkOpen, setAinTalkOpen, projectSnapshot, setProjectSnapshot, projectRefreshing, setProjectRefreshing, activityLog, setActivityLog, missionStripCollapsed, setMissionStripCollapsed, publicViewMode, setPublicViewMode, officeSkinId, notificationsEnabled, sandboxMode, setSandboxMode, selected, setSelected, snapshot, setSnapshot, bridgeConnected, setBridgeConnected, allApprovals, setAllApprovals, approvalHighlight, setApprovalHighlight, commands, setCommands, integrations, setIntegrations, initialProbeDone, setInitialProbeDone, latestHeadline, setLatestHeadline, probing, setProbing, syncingApprovals, setSyncingApprovals, syncNotice, setSyncNotice, commandInput, setCommandInput, commandSending, setCommandSending, commandFeedback, setCommandFeedback, globalCommandInput, setGlobalCommandInput, globalCommandNotice, setGlobalCommandNotice, brainModels, setBrainModels, agentBrainProfiles, setAgentBrainProfiles, brainThinkingAgentId, brainErrorByAgent, lastBrainBanner, latestThinkContextRef, approvals, activeSkin, handleSelectOfficeSkin, toggleRightDrawer, loadPackByKeyOrUrl, notifyIfEnabled, handleToggleNotifications, nextThinkAtByAgentRef, thinkingLockRef, triggerAgentBrainThink, handleUpdateAgentBrain };
 }

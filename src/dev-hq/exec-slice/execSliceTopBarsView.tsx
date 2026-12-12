@@ -10,7 +10,7 @@ import type { createSliceCommandActions } from './execSliceCommandActions.ts';
 export function renderPublicTopBar(
   v: ReturnType<typeof useSliceCoreState> & ReturnType<typeof useSliceLiveEffects> & ReturnType<typeof useSliceViewModel> & ReturnType<typeof createSliceCommandActions>,
 ) {
-  const { pack, hudHidden, publicViewMode, setPublicViewMode, activeSkin, isNoir } = v;
+  const { pack, hudHidden, publicViewMode, setPublicViewMode, activeSkin, isNoir, mooncrewMode } = v;
   return (
 !hudHidden && publicViewMode && (
         <header
@@ -51,10 +51,11 @@ export function renderPublicTopBar(
                 color: '#4ADE80',
               }}
             >
-              ● LIVE 공개 관제 (민감 정보 마스킹됨)
+              {mooncrewMode ? '● LIVE · 내 AI 동료들' : '● LIVE 공개 관제 (민감 정보 마스킹됨)'}
             </span>
           </div>
           <div className="exec-slice-header-controls">
+            {!mooncrewMode && (
             <button
               type="button"
               data-testid="slice-exit-public-view"
@@ -72,6 +73,7 @@ export function renderPublicTopBar(
             >
               ← 운영자 모드로 복귀
             </button>
+            )}
           </div>
         </header>
       )
