@@ -17,12 +17,16 @@ const EN = {
   getKey: 'Get a key for this AI',
   copied: 'Copied',
   signIn: 'Sign in to connect an AI.',
-  closed: 'The HQ beta isn’t open yet.',
+  closed: 'The Mooncrew beta isn’t open yet.',
   noAgents: 'Add an AI first, then come back here.',
   addAgent: 'Add an AI',
   loadFailed: 'Something went wrong. Try again in a moment.',
   signupPaused: 'New sign-ups are paused for now. We’ll open more spots soon.',
   signupReview: 'We couldn’t finish your sign-up. Try an account with a verified email.',
+  privacy: 'Privacy',
+  terms: 'Terms',
+  legalBack: 'Back to Mooncrew',
+  legalLanguage: 'English',
 } as const;
 
 export type HqCopyKey = keyof typeof EN;
@@ -38,12 +42,16 @@ const KO: Record<HqCopyKey, string> = {
   getKey: '이 AI의 키 받기',
   copied: '복사했습니다',
   signIn: 'AI를 연결하려면 로그인하세요.',
-  closed: 'HQ 베타는 아직 열리지 않았습니다.',
+  closed: 'Mooncrew 베타는 아직 열리지 않았습니다.',
   noAgents: '먼저 AI를 추가한 뒤 다시 와 주세요.',
   addAgent: 'AI 추가',
   loadFailed: '문제가 생겼습니다. 잠시 뒤 다시 시도해 주세요.',
   signupPaused: '지금은 새 가입을 잠시 멈췄습니다. 곧 자리를 더 열겠습니다.',
   signupReview: '가입을 마치지 못했습니다. 인증된 이메일이 있는 계정으로 다시 시도해 주세요.',
+  privacy: '개인정보처리방침',
+  terms: '이용약관',
+  legalBack: 'Mooncrew로 돌아가기',
+  legalLanguage: '한국어',
 };
 
 export const HQ_COPY: Readonly<Record<HqLang, Readonly<Record<HqCopyKey, string>>>> = Object.freeze({ en: EN, ko: KO });

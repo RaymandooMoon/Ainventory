@@ -22,6 +22,8 @@
 .hq-connect-btn.is-ghost { background:#fff; color:var(--hq-ink); border-color:var(--hq-line2); }
 .hq-connect-btn:focus-visible { outline:2px solid #D8C3A5; outline-offset:2px; }
 .hq-connect-note { margin-top:24px; font-size:13px; color:var(--hq-ink3); }
+.hq-connect-legal { display:flex; gap:24px; margin-top:32px; font-size:13px; }
+.hq-connect-legal a { color:var(--hq-ink3); text-decoration:underline; text-underline-offset:3px; min-height:44px; display:inline-flex; align-items:center; }
 @media (max-width:560px) {
   .hq-connect h1 { font-size:26px; }
   .hq-connect-row { grid-template-columns:40px minmax(0,1fr); }

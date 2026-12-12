@@ -5,7 +5,7 @@ import { CONNECT_TOOL_ORDER, buildConnectSnippets, buildMcpUrl, maskToken } from
 import { HQ_COPY, HQ_TOOL_COPY, resolveHqLang } from '../../src/hq/hqCopy.ts';
 
 const TOKEN = `hqa_${'Z'.repeat(43)}`;
-const input = { origin: 'https://hq.ainvtry.com', mcpPath: '/api/hq/v1/mcp', serverName: 'ainvtry-hq', token: TOKEN };
+const input = { origin: 'https://hq.ainvtry.com', mcpPath: '/api/hq/v1/mcp', serverName: 'mooncrew', token: TOKEN };
 
 test('[UPM-HQ-02] every tool gets one snippet in display order; previews never show the full token', () => {
   const snippets = buildConnectSnippets(input);
@@ -17,11 +17,11 @@ test('[UPM-HQ-02] every tool gets one snippet in display order; previews never s
 
 test('[UPM-HQ-02] Claude Code command, desktop and Antigravity JSON carry the bearer header for the MCP URL', () => {
   const byTool = Object.fromEntries(buildConnectSnippets(input).map((s) => [s.tool, s]));
-  assert.equal(byTool['claude-code'].value, `claude mcp add --transport http ainvtry-hq https://hq.ainvtry.com/api/hq/v1/mcp --header "Authorization: Bearer ${TOKEN}"`);
+  assert.equal(byTool['claude-code'].value, `claude mcp add --transport http mooncrew https://hq.ainvtry.com/api/hq/v1/mcp --header "Authorization: Bearer ${TOKEN}"`);
   const desktop = JSON.parse(byTool['claude-desktop'].value);
-  assert.deepEqual(desktop.mcpServers['ainvtry-hq'].args.slice(-2), ['--header', `Authorization: Bearer ${TOKEN}`]);
+  assert.deepEqual(desktop.mcpServers['mooncrew'].args.slice(-2), ['--header', `Authorization: Bearer ${TOKEN}`]);
   const ag = JSON.parse(byTool.antigravity.value);
-  assert.equal(ag.mcpServers['ainvtry-hq'].serverUrl, 'https://hq.ainvtry.com/api/hq/v1/mcp');
+  assert.equal(ag.mcpServers['mooncrew'].serverUrl, 'https://hq.ainvtry.com/api/hq/v1/mcp');
   assert.equal(byTool.chatgpt.action, 'unavailable');
 });
 
@@ -29,7 +29,7 @@ test('[UPM-HQ-02] Cursor deeplink encodes a base64 config with url and header', 
   const cursor = buildConnectSnippets(input).find((s) => s.tool === 'cursor');
   const url = new URL(String(cursor?.value));
   assert.equal(url.protocol, 'cursor:');
-  assert.equal(url.searchParams.get('name'), 'ainvtry-hq');
+  assert.equal(url.searchParams.get('name'), 'mooncrew');
   const config = JSON.parse(Buffer.from(String(url.searchParams.get('config')), 'base64').toString('utf8'));
   assert.deepEqual(config, { url: 'https://hq.ainvtry.com/api/hq/v1/mcp', headers: { Authorization: `Bearer ${TOKEN}` } });
 });

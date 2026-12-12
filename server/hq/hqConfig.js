@@ -9,11 +9,11 @@
 import { isProductionRuntime } from '../authenticity/partnerRegistry.js';
 
 export const HQ_BRAND = Object.freeze({
-  productName: 'Spatial AI HQ',
+  productName: 'Mooncrew',
   webHost: 'hq.ainvtry.com',
   appId: 'com.ainvtry.hq',
   apiBase: '/api/hq/v1',
-  mcpServerName: 'ainvtry-hq',
+  mcpServerName: 'mooncrew',
 });
 
 export const HQ_SESSION_COOKIE = 'hq_session';

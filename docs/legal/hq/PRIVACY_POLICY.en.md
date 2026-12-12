@@ -1,10 +1,10 @@
-# {{PRODUCT}} Privacy Policy (draft)
+# Mooncrew Privacy Policy (beta)
 
-> Draft. Not to be published before legal review. Source of truth for the data list: [README.md](README.md)
+> A draft published for the beta (decision D12). It may change after legal review; we will say so in the service when it does.
 
 Effective date: {{EFFECTIVE_DATE}}
 
-{{OPERATOR}} ("we") runs {{PRODUCT}} (the "Service") under Korea's Personal Information Protection Act (PIPA) and the EU General Data Protection Regulation (GDPR). This policy explains what we process and why, how long we keep it, and what you can do about it.
+{{OPERATOR}} ("we") runs Mooncrew (the "Service") under Korea's Personal Information Protection Act (PIPA) and the EU General Data Protection Regulation (GDPR). This policy explains what we process and why, how long we keep it, and what you can do about it.
 
 ## 1. What we process and why
 
@@ -46,7 +46,7 @@ We don't sell your personal data or share it for advertising. We use these provi
 | Google LLC (Google Cloud) | Servers and database | Seoul region, South Korea |
 | Google LLC, GitHub, Inc. | Sign-in (only the one you choose) | United States and elsewhere |
 | OpenAI, L.L.C., Anthropic, PBC | Usage lookups with a key you added | United States |
-| {{Realtime provider, once adopted}} | Live screen updates | {{LOCATION}} |
+| Cloudflare, Inc. | Live screen updates | Worldwide, nearest to you |
 
 ## 4. International transfers
 
@@ -85,7 +85,7 @@ You must be at least 14 to sign up. {{Check the age threshold for GDPR countries
 ## 10. Contact
 
 - Privacy officer: {{DPO}}
-- Contact: {{CONTACT}}
+- Contact: raymond@ainvtry.com
 - Operator: {{OPERATOR}}, {{ADDRESS}}
 
 ## 11. Changes

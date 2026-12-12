@@ -8,12 +8,14 @@ import { ConnectPage } from './connect/ConnectPage.tsx';
 import { resolveHqView } from './hqView.ts';
 
 export const CharmPageLazy = lazy(() => import('./charm/CharmPage.tsx').then((m) => ({ default: m.CharmPage })));
+export const LegalPageLazy = lazy(() => import('./legal/LegalPage.tsx').then((m) => ({ default: m.LegalPage })));
 
 export function HqRoot({ search, charmFlag }: { search: string; charmFlag: string | undefined }) {
-  if (resolveHqView(search, charmFlag) !== 'charm') return <ConnectPage />;
+  const view = resolveHqView(search, charmFlag);
+  if (view === 'connect') return <ConnectPage />;
   return (
     <Suspense fallback={null}>
-      <CharmPageLazy />
+      {view === 'charm' ? <CharmPageLazy /> : <LegalPageLazy doc={view} search={search} />}
     </Suspense>
   );
 }

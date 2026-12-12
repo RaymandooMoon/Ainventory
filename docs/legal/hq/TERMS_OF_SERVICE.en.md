@@ -1,12 +1,12 @@
-# {{PRODUCT}} Terms of Service (draft)
+# Mooncrew Terms of Service (beta)
 
-> Draft. Not to be published before legal review.
+> A draft published for the beta (decision D12). It may change after legal review; we will say so in the service when it does.
 
 Effective date: {{EFFECTIVE_DATE}}
 
 ## 1. The Service
 
-{{PRODUCT}} (the "Service") shows the status, approval requests and usage of the AIs you connect, in one place. {{OPERATOR}} ("we") runs it.
+Mooncrew (the "Service") shows the status, approval requests and usage of the AIs you connect, in one place. {{OPERATOR}} ("we") runs it.
 
 ## 2. Free beta
 
@@ -18,7 +18,7 @@ Effective date: {{EFFECTIVE_DATE}}
 ## 3. Sign-up and accounts
 
 - You sign up with a Google or GitHub account. You must be at least 14.
-- To stop automated and abusive sign-ups, we score each new sign-up and may refuse low scores. If you think we got it wrong, ask for a review at {{CONTACT}}.
+- To stop automated and abusive sign-ups, we score each new sign-up and may refuse low scores. If you think we got it wrong, ask for a review at raymond@ainvtry.com.
 - Your account is yours alone. When you invite people to a workspace, what they do within their role counts as allowed by you.
 
 ## 4. Connecting AIs and keys
@@ -66,4 +66,4 @@ We'll post changes in the Service 7 days before they take effect, or 30 days bef
 
 ## 12. Contact
 
-{{OPERATOR}} · {{ADDRESS}} · {{CONTACT}}
+{{OPERATOR}} · {{ADDRESS}} · raymond@ainvtry.com

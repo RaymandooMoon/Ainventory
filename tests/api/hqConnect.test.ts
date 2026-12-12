@@ -31,7 +31,7 @@ test('[UPM-HQ-02] agent token is shown once, unauthenticated MCP is rejected, to
     assert.equal(forged.status, 401);
 
     const init = await mcp('initialize', { protocolVersion: '2025-06-18' });
-    assert.equal(init.json.result.serverInfo.name, 'ainvtry-hq');
+    assert.equal(init.json.result.serverInfo.name, 'mooncrew');
     const names = (await mcp('tools/list')).json.result.tools.map((t: Json) => t.name).sort();
     assert.deepEqual(names, ['office_choose_appearance', 'office_get_approval', 'office_report_usage', 'office_request_approval']);
     assert.equal((await mcp('resources/list')).json.error.code, -32601);
