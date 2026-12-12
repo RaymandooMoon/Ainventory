@@ -5,6 +5,7 @@
 import React, { useState } from 'react';
 import { charmDecisionError, decideCharmApproval } from '../../hq/charm/charmApi.ts';
 import type { MooncrewOfficeLoad } from './useMooncrewOfficeSource.ts';
+import { MooncrewCharacterPicker } from './MooncrewCharacterPicker.tsx';
 import './mooncrewOffice.css';
 
 const DECISION_ERROR_KO = {
@@ -80,6 +81,9 @@ export function MooncrewOfficePanel({ office, live, onChanged }: Props) {
         </ul>
       )}
       {notice ? <p className="mc-office-notice" role="status">{notice}</p> : null}
+      {office.agents.length > 0 ? (
+        <MooncrewCharacterPicker workspaceId={office.workspaceId} agents={office.agents} onSaved={onChanged} />
+      ) : null}
       <a className="mc-office-link" href="/hq/">AI 연결 관리</a>
     </aside>
   );

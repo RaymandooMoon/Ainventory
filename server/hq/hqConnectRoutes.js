@@ -11,6 +11,7 @@ import { deleteHqConnector, listHqConnectors, saveHqConnector } from './hqConnec
 import { asyncRoute, loadWorkspace } from './hqHttp.js';
 import { listHqUsage } from './hqUsage.js';
 import { HqError, listAgents, setAgentAppearance } from './hqWorkspaceService.js';
+import { setHqAgentCharacter } from './hqAgentCharacter.js';
 
 async function findAgent(db, workspaceId, agentId) {
   const agent = (await listAgents(db, workspaceId)).find((a) => a.id === String(agentId || ''));
@@ -35,6 +36,16 @@ function registerAgentRoutes(router, { db, publish }) {
     await appendHqAudit(db, { workspaceId: ws.id, actor: req.hqUser.id, action: 'appearance.accept', meta: { agentId: agent.id, reason: result.verdict.reason } });
     void publish(ws.id, 'appearance.accepted', { agentId: agent.id });
     res.json({ ok: true, agent: result.agent, verdict: result.verdict });
+  }));
+  // Mooncrew office: which crew character this AI appears as; `null` goes back to automatic.
+  router.put('/workspaces/:workspaceId/agents/:agentId/character', asyncRoute(async (req, res) => {
+    const ws = await loadWorkspace(db, req, { manage: true });
+    const agent = await findAgent(db, ws.id, req.params.agentId);
+    const requested = req.body?.character === null ? null : String(req.body?.character ?? '');
+    const character = await setHqAgentCharacter(db, ws.id, agent.id, requested);
+    await appendHqAudit(db, { workspaceId: ws.id, actor: req.hqUser.id, action: 'agent.character', meta: { agentId: agent.id, character } });
+    void publish(ws.id, 'appearance.accepted', { agentId: agent.id });
+    res.json({ ok: true, agentId: agent.id, character });
   }));
 }
 

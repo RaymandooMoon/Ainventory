@@ -1516,19 +1516,19 @@ export const USER_PROCESS_MAP: readonly UserProcessJourney[] = Object.freeze([
     id: 'UPM-OPS-05',
     domain: 'ops',
     priority: 'P1',
-    titleKo: '자율 AI 가상 사옥 · CISA 2계층 의장 관제 · AIN Talk A2UI (/dev)',
-    titleEn: 'Autonomous AI HQ, Dual-Tier CISA Governance & AIN Talk A2UI (/dev)',
+    titleKo: '자율 AI 가상 사옥 · CISA 2계층 의장 관제 · AIN Talk A2UI (/dev-office, 구 /dev)',
+    titleEn: 'Autonomous AI HQ, Dual-Tier CISA Governance & AIN Talk A2UI (/dev-office, formerly /dev)',
     actor: 'guest',
     entry: {
-      route: '/dev',
-      triggerLabelKo: '/dev 경로 진입 (공개 투자자 쇼케이스 시뮬레이션 가동 및 상단 의장 관제 버튼 선택)',
+      route: '/dev-office',
+      triggerLabelKo: '/dev-office 경로 진입 (/dev는 임원실로 바뀜. 공개 투자자 쇼케이스 시뮬레이션 가동 및 상단 의장 관제 버튼 선택)',
       selector: '[data-devhq-root="ready"]',
     },
     steps: [
       'GET /api/dev-hq/state 및 GET /api/dev-hq/minutes 조회 -> Tier-1 공개 투자자 보호 모드(비공개 별칭·원시 재무 수치·내부 경로 서버 마스킹)로 3인 임원·13개 부서장(총 16인, 의결 가중치 18.0x) 로드 및 60FPS 아이소메트릭 캔버스([data-devhq-canvas="office-sim"]) 가동',
       '16인 리더 로스터 칩([data-devhq-actor-chip]) 포커스 및 하단 독 인스펙터([data-devhq-inspector="dock"]) 확인, 상단 스킨 토글([data-devhq-skin-btn="clay-diorama"], [data-devhq-skin-btn="pixel-tycoon"]) 전환 시 플로팅 팝오버([data-devhq-inspector="floating"]) 연동',
       '이사회 소집 버튼([data-devhq-convene-board="true"])으로 18.0x 전원 가중치 표결 시뮬레이션 실행 및 상단 의장 관제 버튼([data-devhq-chairman-trigger="true"])으로 CISA 2계층 인증 모달([data-devhq-modal="chairman"]) 오픈',
-      'Google 의장 OAuth([data-devhq-oauth-login="google"] -> /api/auth/google/start?returnTo=/dev) 또는 X-Chairman-Token 상수 시간 검증 통과 시 Tier-2 관제 콘솔([data-devhq-tier2-unlocked="true"]) 잠금 해제 -> POST /api/dev-hq/chairman-command 지시 하달 및 2채널([iNVTRY CEO 직보] · [iNVTRY 전사 회의록]) 이메일 보고 발송(비인가 요청 403 차단)',
+      'Google 의장 OAuth([data-devhq-oauth-login="google"] -> /api/auth/google/start?returnTo=/dev-office) 또는 X-Chairman-Token 상수 시간 검증 통과 시 Tier-2 관제 콘솔([data-devhq-tier2-unlocked="true"]) 잠금 해제 -> POST /api/dev-hq/chairman-command 지시 하달 및 2채널([iNVTRY CEO 직보] · [iNVTRY 전사 회의록]) 이메일 보고 발송(비인가 요청 403 차단)',
       '사내 메신저 AIN Talk([data-devhq-comms-btn="true"]) 오픈([data-devhq-aintalk="true"]) · 상단 투명도/다크모드 동기화 -> GET /api/dev-hq/ain-talk/messages 및 POST /api/dev-hq/ain-talk/stream(SSE + A2UI 1.0 카드, 폴백 POST /api/dev-hq/ain-talk/messages) 실행 -> Tier-1은 공개 지표 스트립([data-a2ui-component="AtelierMetricStrip"])·사옥 포커스 버튼만 노출(비공개 방·승인 카드 마스킹), Tier-2 의장은 인라인 승인 카드([data-a2ui-component="ApprovalActionCard"])로 1클릭 승인',
     ],
     exit: {
@@ -1550,7 +1550,7 @@ export const USER_PROCESS_MAP: readonly UserProcessJourney[] = Object.freeze([
       ],
     },
     sourceFiles: [
-      'site/dev/index.html',
+      'site/dev-office/index.html',
       'src/main.jsx',
       'src/dev-hq/main.tsx',
       'src/dev-hq/DevHqApp.tsx',
@@ -1592,11 +1592,11 @@ export const USER_PROCESS_MAP: readonly UserProcessJourney[] = Object.freeze([
     id: 'UPM-OPS-06',
     domain: 'ops',
     priority: 'P1',
-    titleKo: '화이트라벨 AI 사옥 플랫폼 OS · 2단계 실전 실행 · 통합 인박스 · 1클릭 DB 발행 (/office-studio, /dev-slice)',
+    titleKo: '화이트라벨 AI 사옥 플랫폼 OS · 2단계 실전 실행 · 통합 인박스 · 1클릭 DB 발행 (/office-studio, /dev 임원실 = /dev-slice)',
     titleEn: 'White-Label Spatial AI HQ OS, 2-Step Live Execution, Unified Inbox & 1-Click DB Publish',
     actor: 'admin',
     entry: {
-      route: '/office-studio, /dev-slice',
+      route: '/office-studio, /dev, /dev-slice',
       triggerLabelKo:
         '/office-studio에서 1~6인 동적 AI 사원·화이트라벨 팩을 1클릭 DB 발행하거나 /dev-slice 통합 인박스·직접 지시로 6/6 인프라·실전 결재 집행',
       selector: '[data-testid="studio-publish-live-btn"]',
@@ -1635,6 +1635,7 @@ export const USER_PROCESS_MAP: readonly UserProcessJourney[] = Object.freeze([
     sourceFiles: [
       'site/office-studio/index.html',
       'site/office-studio/main.tsx',
+      'site/dev/index.html',
       'site/dev-slice/index.html',
       'site/dev-slice/main.tsx',
       'src/office-platform/OfficeStudioEditorPage.tsx',
@@ -1658,7 +1659,7 @@ export const USER_PROCESS_MAP: readonly UserProcessJourney[] = Object.freeze([
       'server/api.js',
     ],
     coverage: {
-      e2e: ['tests/e2e/officePlatform.spec.ts'],
+      e2e: ['tests/e2e/officePlatform.spec.ts', 'tests/e2e/dev-exec-suite.spec.ts'],
       api: ['tests/api/officePlatformBridge.test.ts'],
       unit: [
         'tests/unit/officePackSchema.test.ts',
@@ -1925,6 +1926,7 @@ export const USER_PROCESS_MAP: readonly UserProcessJourney[] = Object.freeze([
       'HQ 세션 쿠키로 /me → 첫 워크스페이스의 AI 목록·대기 중 승인을 15초마다 읽음',
       '앞 3명은 임원 책상, 4~6번째는 대회의실 좌석. 벽 로고는 Mooncrew',
       'AI마다 사옥 직원 13명 중 겹치지 않는 3D 캐릭터를 배정(임원 3명은 제외, 새로고침해도 같은 얼굴)',
+      '패널의 "캐릭터 고르기"에서 소유자·관리자가 AI별 캐릭터를 고르거나 "자동"으로 되돌림. 고른 캐릭터가 우선이고 나머지는 겹치지 않게 자동 배정. 변경은 감사 로그에 남고 계정 내보내기·삭제에 포함',
       'AI가 office_set_status로 알린 상태(30분 이내)를 책상 작업·에스프레소 휴식·경고로 보여 주고, 머리 위 상태 말풍선(작업·휴식·막힘·승인 요청·대기)으로 표시',
       'ws-ticket으로 실시간 소켓을 열어 변경 즉시 다시 읽음. 소켓이 없으면 15초, 있으면 60초 주기로 보강',
       '왼쪽 아래 패널에서 승인 요청을 바로 승인·거절(뷰어는 권한 안내). /hq 연결 화면의 "내 사무실 보기"로 진입',
@@ -1938,10 +1940,16 @@ export const USER_PROCESS_MAP: readonly UserProcessJourney[] = Object.freeze([
         'GET /api/hq/v1/workspaces/:workspaceId/approvals',
         'POST /api/hq/v1/workspaces/:workspaceId/approvals/:approvalId/decision',
         'POST /api/hq/v1/workspaces/:workspaceId/ws-ticket',
+        'PUT /api/hq/v1/workspaces/:workspaceId/agents/:agentId/character',
       ],
     },
     sourceFiles: [
       'src/dev-hq/exec-slice/mooncrewOfficeBridge.ts',
+      'src/dev-hq/exec-slice/MooncrewCharacterPicker.tsx',
+      'src/dev-hq/exec-slice/mooncrewCharacterApi.ts',
+      'src/shared/hqCrewCharacters.js',
+      'server/hq/hqAgentCharacter.js',
+      'server/hq/hqConnectRoutes.js',
       'src/dev-hq/exec-slice/useMooncrewOfficeSource.ts',
       'src/dev-hq/exec-slice/MooncrewOfficePanel.tsx',
       'src/dev-hq/exec-slice/execCrewSprites.ts',
@@ -1954,7 +1962,7 @@ export const USER_PROCESS_MAP: readonly UserProcessJourney[] = Object.freeze([
     ],
     coverage: {
       e2e: ['tests/e2e/hq-mooncrew-office.spec.ts'],
-      api: [],
+      api: ['tests/api/hqAgentCharacter.test.ts'],
       unit: ['tests/unit/mooncrewOfficeBridge.test.ts'],
     },
   },

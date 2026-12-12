@@ -30,6 +30,11 @@ export const TILE_H = 32;
 export const HALF_TILE_W = 32;
 export const HALF_TILE_H = 16;
 
+/** `/dev` now opens the executive suite; the former 16-person office moved to `/dev-office`. */
+export function isDevOfficePathname(pathname: string): boolean {
+  return /\/dev-office(?:\/|\/index\.html)?$/.test(String(pathname || '').trim());
+}
+
 export function isDevHqPathname(pathname: string): boolean {
   const clean = String(pathname || '').trim();
   return (

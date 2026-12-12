@@ -5,7 +5,7 @@
  */
 import type { OfficePackAgentSpec, OfficePackManifest } from '../../office-platform/officePackSchema.ts';
 import type { ActorStatusChip, PlatformBridgeVisualEvent } from './execSuiteTypes.ts';
-import { CREW_PORTRAIT_ROOT, CREW_SPRITE_KEYS, CREW_SPRITE_ROOT, crewSpriteKeyFor, type CrewSpriteKey } from './execCrewSprites.ts';
+import { CREW_PORTRAIT_ROOT, CREW_SPRITE_KEYS, CREW_SPRITE_ROOT, crewSpriteKeyFor, isCrewSpriteKey, type CrewSpriteKey } from './execCrewSprites.ts';
 
 export type MooncrewReportedStatus = {
   readonly status: 'working' | 'break' | 'blocked';
@@ -18,6 +18,8 @@ export interface MooncrewOfficeAgent {
   readonly displayName: string;
   readonly toolKind: string;
   readonly reportedStatus?: MooncrewReportedStatus | null;
+  /** Owner-chosen crew character; null/absent = automatic. */
+  readonly character?: string | null;
 }
 
 export interface MooncrewOfficeApproval {
@@ -82,10 +84,17 @@ export function mooncrewStatusKo(agent: MooncrewOfficeAgent, now: Date): string 
   return report.note ? `${STATUS_KO[report.status]} · ${report.note}` : STATUS_KO[report.status];
 }
 
-/** Each AI gets its own crew figure: a stable pick from its id, moved to the next free one on a clash. */
-export function assignCrewSpriteKeys(agentIds: readonly string[]): CrewSpriteKey[] {
-  const used = new Set<CrewSpriteKey>();
-  return agentIds.map((id) => {
+/**
+ * Each AI gets its own crew figure. An owner's choice always wins (two AIs may share one on purpose);
+ * the rest get a stable pick from their id, moved to the next figure nobody uses yet.
+ */
+export function assignCrewSpriteKeys(agents: ReadonlyArray<string | Pick<MooncrewOfficeAgent, 'id' | 'character'>>): CrewSpriteKey[] {
+  const list = agents.map((a) => (typeof a === 'string' ? { id: a, character: null } : a));
+  const chosen = list.map((a) => (a.character && isCrewSpriteKey(a.character) ? a.character : null));
+  const used = new Set<CrewSpriteKey>(chosen.filter((c): c is CrewSpriteKey => c !== null));
+  return list.map(({ id }, i) => {
+    const picked = chosen[i];
+    if (picked) return picked;
     const start = CREW_SPRITE_KEYS.indexOf(crewSpriteKeyFor(id));
     for (let step = 0; step < CREW_SPRITE_KEYS.length; step++) {
       const key = CREW_SPRITE_KEYS[(start + step) % CREW_SPRITE_KEYS.length];
@@ -145,7 +154,7 @@ export function buildMooncrewOfficePack(
       probeUrl: undefined,
     },
     agents: seatedAgents(input.agents).map((agent, i, list) =>
-      toSeat(base, agent, i, assignCrewSpriteKeys(list.map((a) => a.id))[i], now)
+      toSeat(base, agent, i, assignCrewSpriteKeys(list)[i], now)
     ),
   };
 }

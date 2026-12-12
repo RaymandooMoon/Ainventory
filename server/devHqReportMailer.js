@@ -161,7 +161,7 @@ export function buildDualChannelReportEmail(payload, { now = new Date(), env = p
     </ul>
     ${auditBlockHtml}
     <div style="margin-top:20px;padding-top:14px;border-top:1px solid #e5e5ea;font-size:12px;color:#636366;">
-      가상 사옥 실시간 관제: <a href="https://ainvtry.com/dev" style="color:#1d1d1f;font-weight:600;">https://ainvtry.com/dev</a>
+      가상 사옥 실시간 관제: <a href="https://ainvtry.com/dev-office" style="color:#1d1d1f;font-weight:600;">https://ainvtry.com/dev-office</a>
     </div>
   </div>
 </body>
@@ -174,7 +174,7 @@ export function buildDualChannelReportEmail(payload, { now = new Date(), env = p
     '',
     ...summaryLines.map((line, i) => `${i + 1}. ${line}`),
     quorumSummary ? `\n정족수: ${quorumSummary}` : '',
-    '\n사옥 관제: https://ainvtry.com/dev',
+    '\n사옥 관제: https://ainvtry.com/dev-office',
   ]
     .filter(Boolean)
     .join('\n');

@@ -116,7 +116,8 @@ function useMooncrewSocket(workspaceId: string | null, onNudge: () => void): boo
   return live;
 }
 
-const rosterKey = (agents: readonly MooncrewOfficeAgent[]) => agents.map((a) => `${a.id}:${a.displayName}:${a.toolKind}`).join(',');
+const rosterKey = (agents: readonly MooncrewOfficeAgent[]) =>
+  agents.map((a) => `${a.id}:${a.displayName}:${a.toolKind}:${a.character ?? ''}`).join(',');
 
 export function useMooncrewOfficeSource(opts: {
   readonly enabled: boolean;

@@ -1,3 +1,5 @@
+import { HQ_CREW_CHARACTERS } from '../../shared/hqCrewCharacters.js';
+
 /**
  * Crew characters for the executive suite. The three executives (anchor, mirror, forge) have the
  * full sprites-v2 frame set; the other 13 HQ staff figures come from the same 3D clay family with
@@ -11,11 +13,14 @@ export const CREW_SPRITE_KEYS = [
   'aegis', 'bridge', 'canvas', 'conduit', 'gavel', 'ledger', 'prism',
   'pulse', 'runway', 'spark', 'vault', 'voxel', 'weaver',
 ] as const;
+/** Picker entries (same ids as CREW_SPRITE_KEYS, checked by tests) with KR/EN labels. */
+export const CREW_CHARACTERS = HQ_CREW_CHARACTERS as ReadonlyArray<{ readonly id: CrewSpriteKey; readonly label: { readonly en: string; readonly ko: string } }>;
 export type CrewSpriteKey = (typeof CREW_SPRITE_KEYS)[number];
 export type ActorSpriteKey = ExecSpriteKey | CrewSpriteKey;
 
 export const CREW_SPRITE_ROOT = '/assets/dev-hq/sprites/clay';
 export const CREW_PORTRAIT_ROOT = '/assets/dev-hq/portraits/clay';
+export const CREW_SPRITE_VERSION = 7;
 const EXEC_V2_FRAMES = ['walk-0', 'walk-1', 'walk-2', 'walk-3', 'carry', 'type-0', 'type-1', 'type-2'] as const;
 const CREW_POSES = ['', '-walk', '-walk-handsfree', '-seated', '-seated-back'] as const;
 
@@ -42,7 +47,7 @@ export function seatedHeightScale(key: string): number {
 /** Image paths a sprite key needs, keyed by the frame name the renderer asks for. */
 export function spriteFramePaths(key: ActorSpriteKey, execRoot: string): ReadonlyArray<readonly [string, string]> {
   if (isExecSpriteKey(key)) return EXEC_V2_FRAMES.map((f) => [`${key}-${f}`, `${execRoot}/sprites-v2/${key}-${f}.webp`] as const);
-  return CREW_POSES.map((p) => [`${key}${p}`, `${CREW_SPRITE_ROOT}/${key}${p}.webp?v=7`] as const);
+  return CREW_POSES.map((p) => [`${key}${p}`, `${CREW_SPRITE_ROOT}/${key}${p}.webp?v=${CREW_SPRITE_VERSION}`] as const);
 }
 
 /**

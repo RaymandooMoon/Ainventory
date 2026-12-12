@@ -14,7 +14,8 @@ import {
   mooncrewStatusKo,
   type MooncrewOfficeAgent,
 } from '../../src/dev-hq/exec-slice/mooncrewOfficeBridge.ts';
-import { resolveCrewFrame, seatedHeightScale, spriteFramePaths, toActorSpriteKey } from '../../src/dev-hq/exec-slice/execCrewSprites.ts';
+import { CREW_CHARACTERS, CREW_SPRITE_KEYS, resolveCrewFrame, seatedHeightScale, spriteFramePaths, toActorSpriteKey } from '../../src/dev-hq/exec-slice/execCrewSprites.ts';
+import { mooncrewCharacterError, saveMooncrewCharacter } from '../../src/dev-hq/exec-slice/mooncrewCharacterApi.ts';
 import { clipChipText } from '../../src/dev-hq/exec-slice/execStatusChips.ts';
 
 const NOW = new Date('2026-12-12T10:00:00.000Z');
@@ -133,6 +134,44 @@ describe('crew figures', () => {
     const pack = buildMooncrewOfficePack(base, { workspaceId: 'w', agents: ids.map((id) => agent(id)) }, NOW);
     assert.deepEqual(pack.agents.map((a) => a.spriteKey), keys);
     assert.match(pack.agents[0].portraitSrc, /^\/assets\/dev-hq\/portraits\/clay\/[a-z]+\.webp/);
+  });
+
+  it('seats the character an owner picked and keeps automatic picks off it', () => {
+    const auto = assignCrewSpriteKeys(['a1', 'a2']);
+    const keys = assignCrewSpriteKeys([
+      { id: 'a1', character: auto[1] },
+      { id: 'a2', character: null },
+      { id: 'a3', character: 'forge' },
+      { id: 'a4', character: auto[1] },
+    ]);
+    assert.equal(keys[0], auto[1]);
+    assert.equal(keys[3], auto[1], 'two AIs may share a picked figure');
+    assert.notEqual(keys[1], auto[1], 'automatic picks avoid a chosen figure');
+    assert.ok(CREW_SPRITE_KEYS.includes(keys[2]), 'executives and unknown ids fall back to automatic');
+    const pack = buildMooncrewOfficePack(base, { workspaceId: 'w', agents: [{ ...agent('a1'), character: 'pulse' }] }, NOW);
+    assert.equal(pack.agents[0].spriteKey, 'pulse');
+    assert.match(pack.agents[0].portraitSrc, /clay\/pulse\.webp/);
+  });
+
+  it('offers the same 13 crew figures the server accepts', () => {
+    assert.deepEqual(CREW_CHARACTERS.map((c) => c.id), [...CREW_SPRITE_KEYS]);
+    assert.ok(CREW_CHARACTERS.every((c) => c.label.ko && c.label.en));
+  });
+
+  it('maps character save failures to what the owner is told', async () => {
+    assert.equal(mooncrewCharacterError(new Error('HQ_CHARACTER_403')), 'role');
+    assert.equal(mooncrewCharacterError(new Error('HQ_CHARACTER_400')), 'invalid');
+    assert.equal(mooncrewCharacterError(new Error('HQ_CHARACTER_500')), 'other');
+    let seen: { url: string; init?: RequestInit } | null = null;
+    const fake = (async (url: string, init?: RequestInit) => {
+      seen = { url, init };
+      return new Response('{}', { status: 200 });
+    }) as unknown as typeof fetch;
+    await saveMooncrewCharacter('w 1', 'ag/1', null, fake);
+    assert.equal(seen!.url, '/api/hq/v1/workspaces/w%201/agents/ag%2F1/character');
+    assert.equal(seen!.init?.method, 'PUT');
+    assert.equal((seen!.init?.headers as Record<string, string>)['x-hq-request'], '1');
+    assert.equal(seen!.init?.body, JSON.stringify({ character: null }));
   });
 
   it('maps crew poses to the clay pose set and keeps executives on sprites-v2', () => {

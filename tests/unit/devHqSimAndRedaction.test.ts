@@ -20,6 +20,7 @@ import {
   findOfficePath,
   injectChairmanDirective,
   isDevHqPathname,
+  isDevOfficePathname,
   stepOfficeSimulation,
 } from '../../src/dev-hq/officeSimEngine.ts';
 
@@ -162,9 +163,15 @@ describe('[UPM-OPS-05] Autonomous HQ (/dev) Simulation Engine, CISA Redaction & 
     assert.equal(isDevHqPathname('/dev/'), true);
     assert.equal(isDevHqPathname('/Ainventory/dev'), true);
     assert.equal(isDevHqPathname('/app'), false);
+    assert.equal(isDevHqPathname('/dev-office'), false);
+    assert.equal(isDevOfficePathname('/dev-office'), true);
+    assert.equal(isDevOfficePathname('/dev-office/'), true);
+    assert.equal(isDevOfficePathname('/dev'), false);
 
     assert.equal(sanitizeAppReturnTo('/dev'), '/dev');
     assert.equal(sanitizeAppReturnTo('/dev/'), '/dev/');
+    assert.equal(sanitizeAppReturnTo('/dev-office'), '/dev-office');
+    assert.equal(sanitizeAppReturnTo('/dev-officer'), '/app');
     assert.equal(sanitizeAppReturnTo('/dev-evil'), '/app');
     assert.equal(sanitizeAppReturnTo('//evil.com/dev'), '/app');
 

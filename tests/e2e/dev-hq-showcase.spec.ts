@@ -1,7 +1,7 @@
 import { expect, test } from '@playwright/test';
 
-test.describe('Autonomous AI Headquarters Simulation (/dev)', () => {
-  test('[UPM-OPS-05] renders Game Dev Story pixel-tycoon simulation at /dev, switches to 2.5D clay-diorama skin, focuses all 16 leaders, convenes 18.0x board vote, and enforces CISA dual-tier Chairman gate', async ({
+test.describe('Autonomous AI Headquarters Simulation (/dev-office)', () => {
+  test('[UPM-OPS-05] renders Game Dev Story pixel-tycoon simulation at /dev-office, switches to 2.5D clay-diorama skin, focuses all 16 leaders, convenes 18.0x board vote, and enforces CISA dual-tier Chairman gate', async ({
     page,
   }) => {
     const pageErrors: string[] = [];
@@ -9,7 +9,7 @@ test.describe('Autonomous AI Headquarters Simulation (/dev)', () => {
       pageErrors.push(err.message);
     });
 
-    await page.goto('/dev', { waitUntil: 'domcontentloaded' });
+    await page.goto('/dev-office', { waitUntil: 'domcontentloaded' });
 
     const root = page.locator('[data-devhq-root="ready"]');
     await expect(root).toBeVisible();
@@ -55,7 +55,7 @@ test.describe('Autonomous AI Headquarters Simulation (/dev)', () => {
     const modal = page.locator('[data-devhq-modal="chairman"]');
     await expect(modal).toBeVisible();
     const oauthLink = modal.locator('[data-devhq-oauth-login="google"]');
-    await expect(oauthLink).toHaveAttribute('href', '/api/auth/google/start?returnTo=/dev');
+    await expect(oauthLink).toHaveAttribute('href', '/api/auth/google/start?returnTo=/dev-office');
 
     expect(pageErrors).toEqual([]);
   });
@@ -68,7 +68,7 @@ test.describe('Autonomous AI Headquarters Simulation (/dev)', () => {
       pageErrors.push(err.message);
     });
 
-    await page.goto('/dev', { waitUntil: 'domcontentloaded' });
+    await page.goto('/dev-office', { waitUntil: 'domcontentloaded' });
     await expect(page.locator('[data-devhq-root="ready"]')).toBeVisible();
 
     // First switch inspector AWAY from Anchor so clicking A2UI focusDevHqActor proves a real state change
