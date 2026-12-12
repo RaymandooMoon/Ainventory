@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { HQ_COPY, HQ_TOOL_COPY, resolveHqLang } from '../hqCopy.ts';
 import type { HqLang } from '../hqCopy.ts';
 import { buildConnectSnippets } from './connectSnippets.ts';
+import { signupNoticeFor } from './signupNotice.ts';
 import type { ConnectSnippet } from './connectSnippets.ts';
 import { issueAgentToken, loadConnectState } from './hqConnectApi.ts';
 import type { HqAgentSummary, HqLoadState } from './hqConnectApi.ts';
@@ -82,7 +83,8 @@ export function ConnectPage({ initialLang }: { initialLang?: HqLang }) {
     setCopiedTool(snippet.tool);
   };
 
-  const message = !state ? null : state.kind === 'closed' ? t.closed : state.kind === 'signed-out' ? t.signIn : state.kind === 'error' ? t.loadFailed : !agent ? t.noAgents : null;
+  const signupNotice = signupNoticeFor(typeof window === 'undefined' ? '' : window.location.search, lang);
+  const message = !state ? null : state.kind === 'closed' ? t.closed : state.kind === 'signed-out' ? signupNotice ?? t.signIn : state.kind === 'error' ? t.loadFailed : !agent ? t.noAgents : null;
 
   return (
     <main className="hq-connect" data-testid="hq-connect-page" lang={lang}>

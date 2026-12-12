@@ -3,8 +3,8 @@
 > 이 문서는 [`docs/PRODUCTION_SECRETS_CHECKLIST.json`](PRODUCTION_SECRETS_CHECKLIST.json)에서 자동 생성됩니다(`npm run secrets:sync`).
 > 새로운 운영 시크릿이 추가되어 `main`에 반영될 때마다 GitHub Actions([`pending-secrets-notify.yml`](../.github/workflows/pending-secrets-notify.yml))가 미등록 항목을 모아 대표님 이메일(`raymond@ainvtry.com`)로 자동 발송합니다.
 
-- **최종 갱신일**: `2026-12-10`
-- **미등록(대기) 항목**: **37건** (P0: 6건 · P1: 16건 · P2: 15건)
+- **최종 갱신일**: `2026-12-12`
+- **미등록(대기) 항목**: **44건** (P0: 6건 · P1: 20건 · P2: 18건)
 - **체크리스트 내 완료 항목**: 5건
 - **GitHub Secrets 설정 경로**: https://github.com/RaymandooMoon/Ainventory/settings/secrets/actions
 - **GCP Secret Manager 경로**: https://console.cloud.google.com/security/secret-manager?project=ainventory-514018
@@ -67,6 +67,10 @@ gh workflow run pending-secrets-notify.yml --repo RaymandooMoon/Ainventory
 | ⬜ 미등록 | `HQ_CREDENTIAL_ENC_KEY` | GCP Secret Manager (Cloud Run), Cloud Run Env | 사용자가 등록한 OpenAI·Anthropic 관리자 키를 `hq_connector_credentials`에 암호화해 저장하는 키입니다. 옷장 앱의 `AI_CREDENTIAL_ENCRYPTION_KEY`와 분리합니다. | 새 32바이트 키를 생성합니다. |
 | ⬜ 미등록 | `HQ_DO_INTERNAL_SIGNING_KEY` | GCP Secret Manager (Cloud Run), Cloud Run Env, Cloudflare Worker Secret | Durable Object가 Cloud Run 내부 API를 부를 때, 그리고 Cloud Run이 WebSocket 티켓을 발급할 때 쓰는 HMAC 키입니다. 양쪽에 같은 값을 넣습니다. | 새 무작위 값을 생성해 `wrangler secret put`과 Secret Manager에 같이 등록합니다. |
 | ⬜ 미등록 | `HQ_REALTIME_ORIGIN` | Cloud Run Env | hq-realtime 워커의 https 주소입니다. 비어 있으면 WebSocket 티켓 발급이 503을 돌려주고 이벤트 발송을 건너뜁니다. 비밀 값은 아닙니다. | workers/hq-realtime 배포 후 붙인 커스텀 도메인 (예: 실시간 전용 서브도메인) |
+| ⬜ 미등록 | `HQ_GITHUB_OAUTH_CLIENT_ID` | Cloud Run Env | HQ GitHub 로그인용 OAuth 앱 Client ID입니다. 없으면 GitHub 로그인 시작이 503을 돌려줍니다. 비밀 값은 아닙니다. | GitHub Settings → Developer settings → OAuth Apps에서 HQ 전용 앱 생성 (콜백: <HQ 주소>/api/hq/v1/auth/github/callback) |
+| ⬜ 미등록 | `HQ_GITHUB_OAUTH_CLIENT_SECRET` | Secret Manager, Cloud Run Env | HQ GitHub OAuth 앱의 Client Secret입니다. 코드 교환에만 쓰고 기록하지 않습니다. | 위 OAuth 앱의 Generate a new client secret |
+| ⬜ 미등록 | `HQ_GOOGLE_OAUTH_CLIENT_ID` | Cloud Run Env | HQ Google 로그인용 OAuth Client ID입니다. 비우면 옷장 앱의 GOOGLE_CLIENT_ID를 대신 씁니다(계정 분리 원칙상 HQ 전용을 권장). 비밀 값은 아닙니다. | Google Cloud Console → API 및 서비스 → 사용자 인증 정보 → OAuth 클라이언트 ID(웹) |
+| ⬜ 미등록 | `HQ_GOOGLE_OAUTH_CLIENT_SECRET` | Secret Manager, Cloud Run Env | HQ Google OAuth 클라이언트 보안 비밀입니다. | 위 OAuth 클라이언트 상세 화면 |
 
 ---
 
@@ -91,6 +95,9 @@ iOS TestFlight 자동 업로드, 해외 Stripe 결제, AI 쿼터 커스터마이
 | ⬜ 미등록 | `OFFICE_PLATFORM_EXECUTOR_TENANTS` | Cloud Run Env | github_merge·github_workflow·cbt_approve를 서버가 대신 실행해도 되는 테넌트 목록입니다. 비우면 기본값 invtry-hq만 허용됩니다. 비밀 값은 아닙니다. | 자사 테넌트 ID |
 | ⬜ 미등록 | `HQ_FCM_SERVICE_ACCOUNT` | GCP Secret Manager (Cloud Run), Cloud Run Env | 승인 요청·비용 상한 알림 푸시를 보내는 Firebase 서비스 계정 JSON입니다. | Firebase 콘솔 → 프로젝트 설정 → 서비스 계정 → 새 비공개 키 |
 | ⬜ 미등록 | `HQ_PLAY_UPLOAD_KEY` | GitHub Secret | `com.ainvtry.hq` 앱 서명용 업로드 키스토어입니다. 옷장 앱과 분리합니다. | keytool로 새 키스토어를 만들고 base64로 등록합니다. |
+| ⬜ 미등록 | `HQ_SIGNUPS_PAUSED` | Cloud Run Env | 1이면 새 가입만 막고 기존 사용자는 계속 로그인합니다. 운영비가 월 상한의 80%에 닿을 때 켭니다(위험 R5). 비밀 값은 아닙니다. | 평소에는 비워 둡니다 |
+| ⬜ 미등록 | `HQ_SIGNUP_RISK_BLOCK` | Cloud Run Env | 1이면 위험 점수 50 미만 신규 가입(일회용 메일, 인증 메일 없음+새 계정 등)을 막습니다. 비우면 점수를 감사 로그에만 남깁니다. 비밀 값은 아닙니다. | 의장님 결정 D10에 따라 설정 |
+| ⬜ 미등록 | `VITE_HQ_CHARM` | Build Env | 1로 빌드하면 /hq/?view=charm에서 참 뷰가 열립니다. 비우면 /connect만 열립니다. 비밀 값은 아닙니다. | 공개 시점에 빌드 환경에 설정 |
 
 ---
 

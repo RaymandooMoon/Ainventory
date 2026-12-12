@@ -13,10 +13,11 @@ import {
   isHqMockAuthAllowed,
   isProductionRuntime,
 } from './hqConfig.js';
+import { decideHqSignup, resolveHqSignupPolicy, scoreHqSignup } from './hqAbuseGuard.js';
 import { appendHqAudit } from './hqAuditLog.js';
 import { asyncRoute, cookieOptions, readCookie } from './hqHttp.js';
 import { buildHqAuthorizationUrl, createHqOAuthStart, exchangeHqOAuthProfile, resolveHqOAuthClient } from './hqOAuthProviders.js';
-import { HQ_PROVIDERS, createHqSession, revokeHqSession, upsertHqUser } from './hqUserStore.js';
+import { HQ_PROVIDERS, createHqSession, hqUserExists, revokeHqSession, upsertHqUser } from './hqUserStore.js';
 import { createWorkspace, listWorkspacesForUser } from './hqWorkspaceService.js';
 
 const STATE_TTL_MS = 10 * 60 * 1000;
@@ -49,8 +50,27 @@ function rateLimitAuth(db) {
   });
 }
 
+/**
+ * Signup gate (masterplan H): existing users always pass; a new signup is
+ * scored, and turned away only while signups are paused or risky signups
+ * are blocked. A refusal stores nothing but an audit line without personal data.
+ */
+async function checkSignup(db, env, profile) {
+  const isNewUser = !(await hqUserExists(db, profile.provider, profile.subject));
+  const risk = isNewUser ? scoreHqSignup(profile) : null;
+  const decision = decideHqSignup({ isNewUser, score: risk?.score ?? 100 }, resolveHqSignupPolicy(env));
+  if (decision !== 'allow') {
+    await appendHqAudit(db, {
+      actor: 'system',
+      action: 'user.signup_refused',
+      meta: { provider: profile.provider, decision, riskScore: risk.score, riskReasons: risk.reasons.join(',') },
+    });
+  }
+  return { decision, risk };
+}
+
 /** Signs a user in: creates a personal workspace on first login and sets the session cookie. */
-async function completeLogin(db, env, res, profile) {
+async function completeLogin(db, env, res, profile, risk = null) {
   const { user, created } = await upsertHqUser(db, profile);
   const existing = await listWorkspacesForUser(db, user.id);
   const workspace = existing[0] || (await createWorkspace(db, user.id, { name: 'My HQ' }));
@@ -60,7 +80,7 @@ async function completeLogin(db, env, res, profile) {
     workspaceId: workspace.id,
     actor: user.id,
     action: created ? 'user.signup' : 'user.login',
-    meta: { provider: profile.provider },
+    meta: created && risk ? { provider: profile.provider, riskScore: risk.score, riskReasons: risk.reasons.join(',') } : { provider: profile.provider },
   });
   return { user, workspace };
 }
@@ -97,7 +117,9 @@ function callbackHandler(db, env, deps) {
     } catch {
       return res.status(502).json({ ok: false, error: 'HQ_OAUTH_EXCHANGE_FAILED' });
     }
-    await completeLogin(db, env, res, profile);
+    const gate = await checkSignup(db, env, profile);
+    if (gate.decision !== 'allow') return res.redirect(302, `${LOGIN_DONE_PATH}?signup=${gate.decision}`);
+    await completeLogin(db, env, res, profile, gate.risk);
     return res.redirect(302, LOGIN_DONE_PATH);
   });
 }
@@ -107,7 +129,17 @@ function mockLoginHandler(db, env) {
     if (!isHqMockAuthAllowed(env)) return res.status(404).json({ ok: false, error: 'HQ_NOT_FOUND' });
     const body = req.body || {};
     const provider = HQ_PROVIDERS.includes(body.provider) ? body.provider : 'github';
-    const result = await completeLogin(db, env, res, { provider, subject: `${HQ_MOCK_SUBJECT_PREFIX}${String(body.subject || 'user').slice(0, 64)}`, email: body.email, displayName: body.displayName, locale: body.locale });
+    const profile = {
+      provider,
+      subject: `${HQ_MOCK_SUBJECT_PREFIX}${String(body.subject || 'user').slice(0, 64)}`,
+      email: body.email,
+      displayName: body.displayName,
+      locale: body.locale,
+      accountCreatedAt: body.accountCreatedAt,
+    };
+    const gate = await checkSignup(db, env, profile);
+    if (gate.decision !== 'allow') return res.status(403).json({ ok: false, error: gate.decision === 'paused' ? 'HQ_SIGNUPS_PAUSED' : 'HQ_SIGNUP_REVIEW' });
+    const result = await completeLogin(db, env, res, profile, gate.risk);
     return res.json({ ok: true, ...result });
   });
 }

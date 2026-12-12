@@ -13,11 +13,13 @@ import {
   cookieOptions,
   hqErrorHandler,
   loadWorkspace,
+  rateLimitHqByIp,
   rateLimitHqWrites,
   requireCsrfHeader,
   requireHqUser,
 } from './hqHttp.js';
 import { registerHqConnectRoutes } from './hqConnectRoutes.js';
+import { registerHqMaintenanceRoutes } from './hqMaintenance.js';
 import { createHqMcpHandler } from './hqMcp.js';
 import { createHqRealtimePublisher, registerHqRealtimeRoutes } from './hqRealtime.js';
 import {
@@ -90,6 +92,8 @@ export function createHqRouter({ db, env = process.env, fetchImpl, verifyIdToken
   router.use(express.json({ limit: '32kb' }));
   router.use(requireCsrfHeader);
   router.get('/health', (req, res) => res.json({ ok: true, enabled: true }));
+  router.use(rateLimitHqByIp(db));
+  registerHqMaintenanceRoutes(router, { db, env, fetchImpl });
   const publish = createHqRealtimePublisher({ env, ...(fetchImpl ? { fetchImpl } : {}) });
   registerHqAuthRoutes(router, { db, env, fetchImpl, verifyIdToken });
   router.post('/mcp', createHqMcpHandler(db, { publish }));

@@ -75,7 +75,14 @@ async function exchangeGithubProfile({ code, client, redirectUri, codeVerifier, 
   const emails = await fetchJson(fetchImpl, `${GITHUB_API}/user/emails`, { headers }, 'GitHub email lookup');
   const primary = Array.isArray(emails) ? emails.find((e) => e?.primary && e?.verified) : null;
   if (!user?.id) throw new Error('GitHub user lookup returned no id');
-  return { provider: 'github', subject: String(user.id), email: primary?.email || null, displayName: user.name || user.login || null };
+  return {
+    provider: 'github',
+    subject: String(user.id),
+    email: primary?.email || null,
+    displayName: user.name || user.login || null,
+    // Used only for the signup risk score (masterplan H); never stored.
+    accountCreatedAt: typeof user.created_at === 'string' ? user.created_at : null,
+  };
 }
 
 async function exchangeGoogleProfile({ code, client, redirectUri, codeVerifier, nonce, fetchImpl, verifyIdToken }) {

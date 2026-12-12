@@ -38,6 +38,8 @@ export function requireCsrfHeader(req, res, next) {
   if (req.method === 'GET' || req.method === 'HEAD' || req.method === 'OPTIONS') return next();
   // MCP uses a bearer token, never the session cookie, so a cross-site form cannot ride it.
   if (req.path === '/mcp') return next();
+  // The maintenance route is called by the scheduler with a token, never with the session cookie.
+  if (req.path === '/internal/maintenance') return next();
   if (String(req.headers[HQ_CSRF_HEADER] || '') !== '1') {
     return res.status(403).json({ ok: false, error: 'HQ_CSRF_HEADER_REQUIRED' });
   }
@@ -55,6 +57,40 @@ export function requireHqUser(db, env = process.env) {
       return next(err);
     }
   };
+}
+
+function expandIpv6(ip) {
+  const [head, tail = ''] = ip.split('::');
+  const left = head ? head.split(':') : [];
+  const right = tail ? tail.split(':') : [];
+  const missing = ip.includes('::') ? Math.max(0, 8 - left.length - right.length) : 0;
+  return [...left, ...Array(missing).fill('0'), ...right];
+}
+
+/**
+ * Rate-limit bucket for a client address: IPv4 as is (also when IPv4-mapped),
+ * IPv6 by its /64 so one host cannot rotate through its own prefix.
+ * Which address Express reports depends on `trust proxy` (server/start.js).
+ */
+export function hqClientIpKey(ip) {
+  const raw = String(ip || '').trim().toLowerCase().replace(/%.*$/, '');
+  if (!raw) return 'unknown';
+  const mapped = /^::ffff:(\d+\.\d+\.\d+\.\d+)$/.exec(raw);
+  if (mapped) return mapped[1];
+  if (!raw.includes(':')) return raw;
+  return `${expandIpv6(raw).slice(0, 4).map((part) => part.replace(/^0+(?=.)/, '')).join(':')}::/64`;
+}
+
+/** Per-IP cap on every HQ request (300/min) before any login or token check (masterplan H). */
+export function rateLimitHqByIp(db) {
+  return asyncRoute(async (req, res, next) => {
+    const verdict = await consumeDistributedRateLimit(db, `hq:ip:${hqClientIpKey(req.ip)}`, { maxCount: 300, windowMs: 60_000 });
+    if (!verdict.allowed) {
+      res.set('Retry-After', String(verdict.retryAfterSec));
+      return res.status(429).json({ ok: false, error: 'HQ_RATE_LIMITED' });
+    }
+    return next();
+  });
 }
 
 /** Per-user cap on authenticated writes (60/min) so one session cannot flood hq_* tables. */

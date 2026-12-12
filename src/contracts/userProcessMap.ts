@@ -1683,6 +1683,8 @@ export const USER_PROCESS_MAP: readonly UserProcessJourney[] = Object.freeze([
       'GET /api/hq/v1/auth/:provider/callback → state 검증·코드 교환 후 hq_users 생성, 첫 로그인이면 개인 워크스페이스(beta_free 권한: AI 6명·외형 재선택 1회·브리핑 5회·보관 7일) 생성, hq_session 쿠키 발급',
       'GET /api/hq/v1/me, POST /api/hq/v1/workspaces, POST /api/hq/v1/workspaces/:workspaceId/agents (7번째 AI는 HQ_ENTITLEMENT_MAX_AGENTS 403), 다른 테넌트 접근은 404',
       'GET /api/hq/v1/workspaces/:workspaceId/audit로 감사 로그 확인(비밀처럼 보이는 키는 저장 전 제거), GET /api/hq/v1/account/export로 내보내기, DELETE /api/hq/v1/account로 즉시 파기',
+      '가입 관문: 신규 가입은 메일 인증·일회용 메일·GitHub 계정 나이로 0~100점을 매겨 감사 로그에 기록. HQ_SIGNUPS_PAUSED=1이면 신규만 /hq/?signup=paused, HQ_SIGNUP_RISK_BLOCK=1이면 50점 미만을 /hq/?signup=review로 돌려보냄(기존 사용자는 항상 로그인)',
+      'IP당 분당 300건 제한(/health 제외, 넘으면 429 HQ_RATE_LIMITED). 스케줄러가 POST /api/hq/v1/internal/maintenance(OPS_CRON_TOKEN 또는 Cloud Scheduler OIDC)를 부르면 워크스페이스별 보관 기간(베타 7일)이 지난 감사·사용량·승인(대기 중이던 것 포함)과 만료 세션을 지우고 사용량 수집을 1회 실행. 워크스페이스 없는 감사 행은 계정 삭제 증빙만 90일, 가입 거절 기록은 7일 보관. CBT 배치 토큰으로는 실행 불가',
     ],
     exit: {
       outcomeKo: '플래그가 켜진 환경에서 가입·워크스페이스·AI 등록·감사 로그·내보내기·삭제가 테넌트 격리 상태로 동작 (플래그가 꺼지면 모든 경로 404)',
@@ -1699,6 +1701,7 @@ export const USER_PROCESS_MAP: readonly UserProcessJourney[] = Object.freeze([
         'GET /api/hq/v1/workspaces/:workspaceId/audit',
         'GET /api/hq/v1/account/export',
         'DELETE /api/hq/v1/account',
+        'POST /api/hq/v1/internal/maintenance',
       ],
     },
     sourceFiles: [
@@ -1713,13 +1716,18 @@ export const USER_PROCESS_MAP: readonly UserProcessJourney[] = Object.freeze([
       'server/hq/hqSchema.js',
       'server/hq/hqHttp.js',
       'server/hq/hqConfig.js',
+      'server/hq/hqAbuseGuard.js',
+      'server/hq/hqRetention.js',
+      'server/hq/hqMaintenance.js',
+      'src/hq/connect/ConnectPage.tsx',
+      'src/hq/connect/signupNotice.ts',
       'server/api.js',
       'server/dbAdapter.js',
     ],
     coverage: {
       e2e: [],
-      api: ['tests/api/hqAccounts.test.ts'],
-      unit: ['tests/unit/hqEntitlements.test.ts'],
+      api: ['tests/api/hqAccounts.test.ts', 'tests/api/hqAbuseRetention.test.ts'],
+      unit: ['tests/unit/hqEntitlements.test.ts', 'tests/unit/hqAbuseGuard.test.ts'],
     },
   },  {
     id: 'UPM-HQ-02',

@@ -42,6 +42,15 @@ export function toPublicUser(row) {
   };
 }
 
+/** True when this OAuth identity already has a live HQ account (used before signup checks). */
+export async function hqUserExists(db, provider, subject) {
+  await ensureHqSchema(db);
+  const row = await db
+    .prepare('SELECT id FROM hq_users WHERE provider = ? AND provider_subject = ? AND deleted_at IS NULL')
+    .get(String(provider || ''), String(subject || '').trim().slice(0, 128));
+  return Boolean(row);
+}
+
 /** Finds or creates the HQ user for a verified OAuth profile. */
 export async function upsertHqUser(db, profile, now = new Date()) {
   await ensureHqSchema(db);
