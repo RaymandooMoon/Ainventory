@@ -81,10 +81,24 @@ export function hqClientIpKey(ip) {
   return `${expandIpv6(raw).slice(0, 4).map((part) => part.replace(/^0+(?=.)/, '')).join(':')}::/64`;
 }
 
+/**
+ * The client IP for HQ rate limits. In production the edge worker sets
+ * X-Forwarded-For to the visitor and Cloud Run appends the worker's address,
+ * so `trust proxy 1` would key everyone on a Cloudflare IP. HQ_CLIENT_IP_HOPS=2
+ * reads the entry the worker wrote, counting from the right. Unset keeps req.ip.
+ */
+export function resolveHqClientIp(req, env = process.env) {
+  const hops = Number.parseInt(String(env.HQ_CLIENT_IP_HOPS || ''), 10);
+  if (!Number.isInteger(hops) || hops < 1) return req.ip;
+  const entries = String(req.headers?.['x-forwarded-for'] || '').split(',').map((part) => part.trim());
+  if (entries.length < hops) return req.ip;
+  return entries[entries.length - hops] || req.ip;
+}
+
 /** Per-IP cap on every HQ request (300/min) before any login or token check (masterplan H). */
 export function rateLimitHqByIp(db) {
   return asyncRoute(async (req, res, next) => {
-    const verdict = await consumeDistributedRateLimit(db, `hq:ip:${hqClientIpKey(req.ip)}`, { maxCount: 300, windowMs: 60_000 });
+    const verdict = await consumeDistributedRateLimit(db, `hq:ip:${hqClientIpKey(resolveHqClientIp(req))}`, { maxCount: 300, windowMs: 60_000 });
     if (!verdict.allowed) {
       res.set('Retry-After', String(verdict.retryAfterSec));
       return res.status(429).json({ ok: false, error: 'HQ_RATE_LIMITED' });

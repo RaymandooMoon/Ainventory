@@ -2,7 +2,7 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 
-import { hqClientIpKey } from '../../server/hq/hqHttp.js';
+import { hqClientIpKey, resolveHqClientIp } from '../../server/hq/hqHttp.js';
 import { HQ_COPY } from '../../src/hq/hqCopy.ts';
 import { signupNoticeFor } from '../../src/hq/connect/signupNotice.ts';
 import { decideHqSignup, isDisposableEmail, resolveHqSignupPolicy, scoreHqSignup } from '../../server/hq/hqAbuseGuard.js';
@@ -70,6 +70,27 @@ describe('hqClientIpKey', () => {
     assert.equal(hqClientIpKey('fe80::1%eth0'), 'fe80:0:0:0::/64');
     assert.equal(hqClientIpKey('::1'), '0:0:0:0::/64');
     assert.equal(hqClientIpKey(undefined), 'unknown');
+  });
+});
+
+describe('resolveHqClientIp', () => {
+  const req = (xff: string | undefined, ip = '198.51.100.9') => ({ ip, headers: xff === undefined ? {} : { 'x-forwarded-for': xff } });
+
+  it('uses req.ip when HQ_CLIENT_IP_HOPS is unset or invalid', () => {
+    assert.equal(resolveHqClientIp(req('203.0.113.7, 104.16.0.1'), {}), '198.51.100.9');
+    assert.equal(resolveHqClientIp(req('203.0.113.7, 104.16.0.1'), { HQ_CLIENT_IP_HOPS: 'abc' }), '198.51.100.9');
+    assert.equal(resolveHqClientIp(req('203.0.113.7, 104.16.0.1'), { HQ_CLIENT_IP_HOPS: '0' }), '198.51.100.9');
+  });
+
+  it('reads the client the edge worker forwarded, counting hops from the right', () => {
+    assert.equal(resolveHqClientIp(req('203.0.113.7, 104.16.0.1'), { HQ_CLIENT_IP_HOPS: '2' }), '203.0.113.7');
+    assert.equal(resolveHqClientIp(req('spoof, 203.0.113.7, 104.16.0.1'), { HQ_CLIENT_IP_HOPS: '2' }), '203.0.113.7');
+  });
+
+  it('falls back to req.ip when the header has fewer entries than hops', () => {
+    assert.equal(resolveHqClientIp(req('104.16.0.1'), { HQ_CLIENT_IP_HOPS: '2' }), '198.51.100.9');
+    assert.equal(resolveHqClientIp(req(undefined), { HQ_CLIENT_IP_HOPS: '2' }), '198.51.100.9');
+    assert.equal(resolveHqClientIp(req(' , 104.16.0.1'), { HQ_CLIENT_IP_HOPS: '2' }), '198.51.100.9');
   });
 });
 

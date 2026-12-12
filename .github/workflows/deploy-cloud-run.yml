@@ -177,6 +177,7 @@ jobs:
           GCP_CLOUD_RUN_SERVICE: ${{ vars.GCP_CLOUD_RUN_SERVICE || 'ainventory-api' }}
           RUNTIME_SA: ${{ vars.GCP_CLOUD_RUN_RUNTIME_SA }}
           SERVICE_URL: ${{ steps.deploy.outputs.url }}
+          HQ_ENABLED: ${{ vars.HQ_ENABLED }}
         run: |
           set +e
           bash scripts/setup-gcp-scheduler.sh

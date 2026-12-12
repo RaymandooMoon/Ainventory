@@ -4,7 +4,7 @@
 > 새로운 운영 시크릿이 추가되어 `main`에 반영될 때마다 GitHub Actions([`pending-secrets-notify.yml`](../.github/workflows/pending-secrets-notify.yml))가 미등록 항목을 모아 대표님 이메일(`raymond@ainvtry.com`)로 자동 발송합니다.
 
 - **최종 갱신일**: `2026-12-12`
-- **미등록(대기) 항목**: **44건** (P0: 6건 · P1: 20건 · P2: 18건)
+- **미등록(대기) 항목**: **45건** (P0: 6건 · P1: 20건 · P2: 19건)
 - **체크리스트 내 완료 항목**: 5건
 - **GitHub Secrets 설정 경로**: https://github.com/RaymandooMoon/Ainventory/settings/secrets/actions
 - **GCP Secret Manager 경로**: https://console.cloud.google.com/security/secret-manager?project=ainventory-514018
@@ -88,7 +88,7 @@ iOS TestFlight 자동 업로드, 해외 Stripe 결제, AI 쿼터 커스터마이
 | ⬜ 미등록 | `PRO_MONTHLY_AI_CREDITS / PRO_MONTHLY_AUTH_INCLUDED_CREDITS` | Cloud Run Env | Pro 멤버십 기본 포함 Managed AI 월간 크레딧(기본 200)과 정가품 검사 월간 우대 크레딧(기본 1)을 운영 상황에 맞게 조정합니다. | 숫자 값으로 직접 지정 (예: PRO_MONTHLY_AI_CREDITS=200, PRO_MONTHLY_AUTH_INCLUDED_CREDITS=1) |
 | ⬜ 미등록 | `DEV_HQ_CHAIRMAN_TOKEN` | GCP Secret Manager (Cloud Run), Cloud Run Env | ainvtry.com/dev에서 Google OAuth(raymond@ainvtry.com) 로그인 외에 별도 의장 비상 토큰으로도 Tier 2 의장 관제 콘솔을 열고 싶을 때 선택적으로 사용합니다. | 무작위 32자 이상 영문·숫자 문자열(`openssl rand -hex 32`)을 생성해 등록하세요. (미등록 시 Google OAuth 의장 로그인만 허용되어 안전하게 동작합니다) |
 | ⬜ 미등록 | `GITHUB_WEBHOOK_SECRET / CLOUDFLARE_WEBHOOK_SECRET / GCP_MONITORING_WEBHOOK_TOKEN` | GCP Secret Manager (Cloud Run), GitHub Repo Webhooks, Cloudflare Notifications, GCP Cloud Monitoring | GitHub(`X-Hub-Signature-256`), Cloudflare(`cf-webhook-auth`), GCP Cloud Monitoring(`x-gcp-webhook-token`) 실시간 알림 웹훅을 검증해 가상 사옥 임원·책상·대회의실 OLED에 즉시 반영합니다. | 각 콘솔(GitHub Repo Settings → Webhooks, Cloudflare Notifications, GCP Alerting)에서 웹훅 시크릿을 생성해 Cloud Run 환경변수에 동일하게 등록하세요. |
-| ⬜ 미등록 | `HQ_ENABLED` | Cloud Run Env | `/api/hq/v1` 전체를 켜는 플래그입니다. 값이 `1`이 아니면 모든 경로가 404를 돌려주고 `hq_*` 테이블도 만들지 않습니다. 베타 공개 직전까지 설정하지 않습니다. | 시크릿이 아닌 일반 환경변수입니다. 공개 시점에 `1`로 설정합니다. |
+| ⬜ 미등록 | `HQ_ENABLED` | Cloud Run Env, GitHub Variables | `/api/hq/v1` 전체를 켜는 플래그입니다. 값이 `1`이 아니면 모든 경로가 404를 돌려주고 `hq_*` 테이블도 만들지 않습니다. 베타 공개 직전까지 설정하지 않습니다. | 시크릿이 아닌 일반 환경변수입니다. 공개 시점에 Cloud Run 환경변수와 GitHub Variables 둘 다 `1`로 설정합니다. GitHub Variables 값이 1이어야 배포 때 15분 정리 스케줄러(ainventory-hq-maintenance)가 만들어집니다(결정 D11). |
 | ⬜ 미등록 | `HQ_PUBLIC_ORIGIN` | Cloud Run Env | OAuth 콜백 URL을 만들 때 쓰는 공개 origin입니다(예: `https://hq.ainvtry.com`). 도메인 확정 전 임시값입니다. | 시크릿이 아닌 일반 환경변수입니다. |
 | ⬜ 미등록 | `HQ_AUDIT_HASH_SALT` | GCP Secret Manager (Cloud Run), Cloud Run Env | 계정 삭제 시 감사 로그에 남기는 사용자 ID 해시의 솔트입니다. 삭제된 사용자를 역추적할 수 없게 합니다. | 새 무작위 값을 생성합니다. |
 | ⬜ 미등록 | `HQ_REALTIME_ALLOWED_ORIGINS` | Cloudflare Worker Var | WebSocket을 열 수 있는 브라우저 출처 목록입니다. wrangler.toml 기본값은 HQ 웹 주소 하나입니다. 비밀 값은 아닙니다. | 제품명·도메인이 정해지면 그 주소로 바꿉니다. |
@@ -98,6 +98,7 @@ iOS TestFlight 자동 업로드, 해외 Stripe 결제, AI 쿼터 커스터마이
 | ⬜ 미등록 | `HQ_SIGNUPS_PAUSED` | Cloud Run Env | 1이면 새 가입만 막고 기존 사용자는 계속 로그인합니다. 운영비가 월 상한의 80%에 닿을 때 켭니다(위험 R5). 비밀 값은 아닙니다. | 평소에는 비워 둡니다 |
 | ⬜ 미등록 | `HQ_SIGNUP_RISK_BLOCK` | Cloud Run Env | 1이면 위험 점수 50 미만 신규 가입(일회용 메일, 인증 메일 없음+새 계정 등)을 막습니다. 비우면 점수를 감사 로그에만 남깁니다. 비밀 값은 아닙니다. | 의장님 결정 D10에 따라 설정 |
 | ⬜ 미등록 | `VITE_HQ_CHARM` | Build Env | 1로 빌드하면 /hq/?view=charm에서 참 뷰가 열립니다. 비우면 /connect만 열립니다. 비밀 값은 아닙니다. | 공개 시점에 빌드 환경에 설정 |
+| ⬜ 미등록 | `HQ_CLIENT_IP_HOPS` | Cloud Run Env | HQ IP 한도(분당 300회)가 방문자 IP를 읽을 X-Forwarded-For 위치입니다. 운영은 Cloudflare Worker가 방문자 IP를 쓰고 Cloud Run이 Worker IP를 덧붙이므로 2입니다. 비우면 req.ip(TRUST_PROXY=1)를 써서 모든 방문자가 Cloudflare IP 하나로 묶입니다. 비밀 값은 아닙니다. | HQ_ENABLED=1과 함께 설정 |
 
 ---
 
