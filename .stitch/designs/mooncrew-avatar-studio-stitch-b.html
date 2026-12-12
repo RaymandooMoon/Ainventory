@@ -1,0 +1,492 @@
+<!DOCTYPE html>
+
+<html lang="ko"><head>
+<meta charset="utf-8"/>
+<meta content="width=device-width, initial-scale=1.0" name="viewport"/>
+<title>Mooncrew — 2. 아바타 선택</title>
+<script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+<link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&amp;display=swap" rel="stylesheet"/>
+<link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&amp;display=swap" rel="stylesheet"/>
+<script id="tailwind-config">
+    tailwind.config = {
+      darkMode: "class",
+      theme: {
+        extend: {
+          "colors": {
+            "secondary": "#5e5e61",
+            "surface-container-lowest": "#ffffff",
+            "tertiary-fixed-dim": "#cec4c2",
+            "inverse-primary": "#c8c6c8",
+            "background": "#fdf8f8",
+            "on-secondary-container": "#626265",
+            "primary": "#030304",
+            "dark-ink": "#F5F5F7",
+            "on-primary": "#ffffff",
+            "primary-fixed": "#e4e2e4",
+            "on-tertiary-fixed": "#1f1a19",
+            "danger": "#B91C1C",
+            "surface-container": "#f1edec",
+            "danger-surface": "#FEF2F2",
+            "secondary-fixed-dim": "#c7c6c9",
+            "on-tertiary-fixed-variant": "#4c4544",
+            "success-surface": "#ECFDF5",
+            "surface-container-low": "#f7f3f2",
+            "primary-fixed-dim": "#c8c6c8",
+            "error": "#ba1a1a",
+            "atelier-obsidian": "#141413",
+            "surface-tertiary": "#E8E8ED",
+            "on-primary-fixed": "#1b1b1d",
+            "atelier-cyclorama": "#F4F0E8",
+            "on-secondary-fixed-variant": "#464649",
+            "info": "#1D4ED8",
+            "surface-container-highest": "#e5e2e1",
+            "error-container": "#ffdad6",
+            "on-primary-fixed-variant": "#474649",
+            "surface": "#F5F5F7",
+            "on-surface-variant": "#46464a",
+            "inverse-on-surface": "#f4f0ef",
+            "tertiary": "#040302",
+            "outline": "#77767b",
+            "tertiary-container": "#211c1b",
+            "on-secondary-fixed": "#1b1b1e",
+            "on-surface": "#1c1b1b",
+            "surface-variant": "#e5e2e1",
+            "outline-variant": "#c7c6ca",
+            "on-tertiary-container": "#8c8382",
+            "atelier-packshot": "#F7F7F5",
+            "on-error": "#ffffff",
+            "canvas": "#FAFBFD",
+            "atelier-sand": "#D8C3A5",
+            "dark-canvas": "#000000",
+            "primary-container": "#1d1d1f",
+            "inverse-surface": "#313030",
+            "secondary-fixed": "#e4e2e5",
+            "on-primary-container": "#868587",
+            "tertiary-fixed": "#ebe0de",
+            "info-surface": "#EFF6FF",
+            "surface-tint": "#5f5e60",
+            "secondary-container": "#e1dfe2",
+            "surface-bright": "#fdf8f8",
+            "dark-surface": "#161618",
+            "on-error-container": "#93000a",
+            "atelier-ink-light": "#1D1C1A",
+            "on-background": "#1c1b1b",
+            "on-secondary": "#ffffff",
+            "on-tertiary": "#ffffff",
+            "success": "#065F46",
+            "surface-container-high": "#ebe7e7",
+            "dark-muted": "#AEAEB2",
+            "muted": "#6E6E73",
+            "dark-elevated": "#1C1C1F",
+            "surface-dim": "#ddd9d9"
+          },
+          "borderRadius": {
+            "DEFAULT": "0.25rem",
+            "lg": "0.5rem",
+            "xl": "0.75rem",
+            "full": "9999px"
+          },
+          "spacing": {
+            "md": "16px",
+            "space-xs": "4px",
+            "touch": "48px",
+            "space-sm": "8px",
+            "xs": "4px",
+            "xl": "32px",
+            "space-lg": "24px",
+            "space-2xl": "40px",
+            "margin": "24px",
+            "sm": "8px",
+            "space-xl": "32px",
+            "gutter": "16px",
+            "2xl": "40px",
+            "lg": "24px",
+            "space-md": "16px"
+          },
+          "fontFamily": {
+            "headline": [
+              "\"-apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Pretendard Variable', 'Pretendard', system-ui, sans-serif\""
+            ],
+            "kicker-caps": [
+              "\"-apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Pretendard Variable', 'Pretendard', system-ui, sans-serif\""
+            ],
+            "hero": [
+              "\"-apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Pretendard Variable', 'Pretendard', system-ui, sans-serif\""
+            ],
+            "label-md": [
+              "\"-apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Pretendard Variable', 'Pretendard', system-ui, sans-serif\""
+            ],
+            "body-md": [
+              "\"-apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Pretendard Variable', 'Pretendard', system-ui, sans-serif\""
+            ],
+            "screen-title": [
+              "\"-apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Pretendard Variable', 'Pretendard', system-ui, sans-serif\""
+            ],
+            "mono-metric": [
+              "\"'JetBrains Mono', 'SFMono-Regular', Menlo, Consolas, ui-monospace, monospace\""
+            ],
+            "caption": [
+              "\"-apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Pretendard Variable', 'Pretendard', system-ui, sans-serif\""
+            ]
+          },
+          "fontSize": {
+            "headline": [
+              "1.125rem",
+              {
+                "lineHeight": "1.24",
+                "letterSpacing": "-0.022em",
+                "fontWeight": "680"
+              }
+            ],
+            "kicker-caps": [
+              "0.6875rem",
+              {
+                "lineHeight": "1.2",
+                "letterSpacing": "0.085em",
+                "fontWeight": "700"
+              }
+            ],
+            "hero": [
+              "2.25rem",
+              {
+                "lineHeight": "1.08",
+                "letterSpacing": "-0.034em",
+                "fontWeight": "750"
+              }
+            ],
+            "label-md": [
+              "0.8125rem",
+              {
+                "lineHeight": "1.4",
+                "letterSpacing": "-0.01em",
+                "fontWeight": "640"
+              }
+            ],
+            "body-md": [
+              "0.9375rem",
+              {
+                "lineHeight": "1.48",
+                "letterSpacing": "-0.014em",
+                "fontWeight": "500"
+              }
+            ],
+            "screen-title": [
+              "1.75rem",
+              {
+                "lineHeight": "1.12",
+                "letterSpacing": "-0.032em",
+                "fontWeight": "740"
+              }
+            ],
+            "mono-metric": [
+              "0.8125rem",
+              {
+                "lineHeight": "1.3",
+                "letterSpacing": "0em",
+                "fontWeight": "600"
+              }
+            ],
+            "caption": [
+              "0.78rem",
+              {
+                "lineHeight": "1.42",
+                "letterSpacing": "-0.008em",
+                "fontWeight": "540"
+              }
+            ]
+          }
+        }
+      }
+    }
+  </script>
+</head>
+<body class="bg-canvas text-on-surface antialiased min-h-screen flex flex-col">
+<!-- TopNavBar -->
+<header class="sticky top-0 z-40 w-full bg-surface dark:bg-dark-surface shadow-sm dark:shadow-none">
+<div class="flex justify-between items-center w-full max-w-7xl mx-auto px-8 py-4">
+<a class="font-headline text-headline font-bold text-primary dark:text-dark-ink tracking-tight" href="#">Mooncrew</a>
+<nav aria-label="온보딩 단계" class="hidden md:flex items-center gap-8">
+<a class="font-label-md text-label-md text-on-surface-variant dark:text-dark-muted pb-1 hover:text-primary dark:hover:text-dark-ink transition-colors duration-200" href="#">1. 동료 등록</a>
+<a aria-current="step" class="font-label-md text-label-md border-b-2 border-primary dark:border-dark-ink text-primary dark:text-dark-ink font-bold pb-1" href="#">2. 아바타 선택</a>
+<a class="font-label-md text-label-md text-on-surface-variant dark:text-dark-muted pb-1 hover:text-primary dark:hover:text-dark-ink transition-colors duration-200" href="#">3. 사무실 연결</a>
+</nav>
+<button class="font-label-md text-label-md text-on-surface-variant dark:text-dark-muted hover:text-primary dark:hover:text-dark-ink transition-colors duration-200 min-h-[44px] px-3 rounded-full active:scale-95 transition-transform duration-150" id="lang-toggle" type="button">한국어 / EN</button>
+</div>
+</header>
+<!-- Main Workspace -->
+<main class="flex-1 w-full max-w-7xl mx-auto px-8 pt-8 pb-32 space-y-10">
+<!-- Upper Hero Workspace: Split 2-Column Layout -->
+<section aria-label="아바타 미리보기 및 AI 프로필" class="grid grid-cols-1 lg:grid-cols-12 gap-6 items-stretch">
+<!-- Left Wide Editorial Preview Card -->
+<div class="lg:col-span-8 bg-surface-container-lowest border border-outline-variant/40 rounded-xl p-6 flex flex-col justify-between shadow-sm">
+<!-- Top Bar inside Preview -->
+<div class="flex flex-wrap items-center justify-between gap-4 mb-4">
+<div class="inline-flex items-center gap-2 bg-surface px-3.5 py-2 rounded-full border border-outline-variant/40">
+<span class="w-2 h-2 rounded-full bg-atelier-sand"></span>
+<span class="font-mono-metric text-mono-metric text-primary tabular-nums">임원실 1번 책상 · 3석 중 1석 배정</span>
+</div>
+<!-- Segmented Pose Selector -->
+<div aria-label="포즈 선택" class="inline-flex items-center bg-surface p-1 rounded-full border border-outline-variant/40" role="tablist">
+<button aria-selected="true" class="pose-btn font-label-md text-label-md px-4 min-h-[36px] rounded-full bg-surface-container-lowest text-primary shadow-sm transition-all duration-150" data-pose="서 있기" role="tab" type="button">서 있기</button>
+<button aria-selected="false" class="pose-btn font-label-md text-label-md px-4 min-h-[36px] rounded-full text-on-surface-variant hover:text-primary transition-all duration-150" data-pose="걷기" role="tab" type="button">걷기</button>
+<button aria-selected="false" class="pose-btn font-label-md text-label-md px-4 min-h-[36px] rounded-full text-on-surface-variant hover:text-primary transition-all duration-150" data-pose="책상에 앉기" role="tab" type="button">책상에 앉기</button>
+</div>
+</div>
+<!-- Studio Cyclorama Stage -->
+<div class="relative flex-1 min-h-[380px] bg-atelier-cyclorama rounded-xl overflow-hidden flex items-center justify-center border border-outline-variant/30">
+<img class="h-[340px] w-auto object-contain transition-transform duration-300" data-alt="A full-body 3D matte clay and porcelain office figurine standing calmly in a seamless warm alabaster studio cyclorama. The character wears a tailored monochrome charcoal blazer over a crisp white shirt and minimalist trousers, rendered with soft diffused daylight studio lighting, subtle ambient shadows on the floor, and an Apple HIG editorial aesthetic." id="hero-avatar-img" src="https://lh3.googleusercontent.com/aida-public/AB6AXuBVE-US97p4xw3f4XpyyWbQ6ALoSFdsZAG0UQJQ01RXJQBi-3NQogbqRDYN3-Y8yrQaFTAa_RSrWg_wihfbraouor-enM97Qk8ggIvJyPF54WXFIsvAv7reMj6kW8naKs5dC0470KJycA6mu_-ttczUSLvFw98FyqetWKyIW0hFgYEcMS-qpj6Lyc3OfP91anISLFyd9tU6mr7bHgh4b7APJomXSZB2Pt9MQT-KmVY-B_ADwdX6KXblkU8YKjuTv2E"/>
+<div class="absolute bottom-4 left-4 bg-surface-container-lowest/90 backdrop-blur-sm px-3.5 py-1.5 rounded-full border border-outline-variant/40">
+<span class="font-caption text-caption text-primary" id="preview-character-label">소라 · 미니멀 테일러드 수트</span>
+</div>
+</div>
+</div>
+<!-- Right Concise AI Profile Card -->
+<aside class="lg:col-span-4 bg-surface-container-lowest border border-outline-variant/40 rounded-xl p-6 flex flex-col justify-between shadow-sm">
+<div class="space-y-6">
+<div class="flex items-start justify-between gap-4 pb-5 border-b border-outline-variant/30">
+<div>
+<p class="font-kicker-caps text-kicker-caps text-muted uppercase mb-1">AI COLLEAGUE</p>
+<h1 class="font-screen-title text-screen-title text-primary">Claude</h1>
+</div>
+<span class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-surface text-primary border border-outline-variant/40 font-label-md text-label-md">
+<span class="material-symbols-outlined text-[16px]" data-icon="terminal">terminal</span>
+              Claude Code
+            </span>
+</div>
+<!-- Optional Toggle Switch -->
+<div class="flex items-center justify-between gap-4 py-2">
+<div>
+<p class="font-label-md text-label-md text-primary">AI가 직접 고르기</p>
+<p class="font-caption text-caption text-on-surface-variant">역할과 워크플로우에 맞는 모습 자동 추천</p>
+</div>
+<button aria-checked="true" class="relative inline-flex h-7 w-12 shrink-0 cursor-pointer rounded-full border-2 border-transparent bg-primary transition-colors duration-200 focus:outline-none" id="ai-auto-toggle" role="switch" type="button">
+<span class="pointer-events-none inline-block h-6 w-6 transform rounded-full bg-on-primary shadow-sm transition duration-200 translate-x-5" id="ai-auto-knob"></span>
+</button>
+</div>
+<!-- Approval Strip for AI-Suggested Look -->
+<div class="bg-surface rounded-xl p-4 border border-atelier-sand/70 space-y-3">
+<div class="flex items-center gap-2">
+<span class="material-symbols-outlined text-[18px] text-primary" data-icon="auto_awesome">auto_awesome</span>
+<span class="font-label-md text-label-md text-primary">AI 추천 스타일 제안</span>
+</div>
+<p class="font-caption text-caption text-on-surface-variant">
+              Claude Code의 아키텍처 리뷰 및 페어 프로그래밍 역할에 맞춰 차분한 모노크롬 테일러드 룩을 제안합니다.
+            </p>
+<button class="w-full min-h-[44px] rounded-full bg-surface-container-lowest border border-outline-variant/60 hover:border-primary text-primary font-label-md text-label-md transition-colors duration-150 active:scale-95" id="accept-suggestion-btn" type="button">
+              추천 모습 수락
+            </button>
+</div>
+</div>
+<div class="pt-6 mt-6 border-t border-outline-variant/30 flex items-center justify-between">
+<span class="font-caption text-caption text-muted">배정 공간</span>
+<span class="font-label-md text-label-md text-primary">임원실 · Executive Suite</span>
+</div>
+</aside>
+</section>
+<!-- Lower Full-Width Section: 13 Crew Avatars -->
+<section aria-label="크루 아바타 13종" class="space-y-6">
+<div class="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+<div class="flex items-baseline gap-3">
+<h2 class="font-screen-title text-screen-title text-primary">크루 아바타 13종</h2>
+<span class="font-mono-metric text-mono-metric text-muted tabular-nums">13</span>
+</div>
+<!-- Category Filter Chips -->
+<div aria-label="카테고리 필터" class="flex flex-wrap items-center gap-2" role="group">
+<button class="filter-chip min-h-[44px] px-5 rounded-full bg-primary text-on-primary font-label-md text-label-md transition-all duration-150" data-filter="전체" type="button">전체</button>
+<button class="filter-chip min-h-[44px] px-5 rounded-full bg-surface text-on-surface-variant hover:text-primary border border-outline-variant/40 font-label-md text-label-md transition-all duration-150" data-filter="포멀" type="button">포멀</button>
+<button class="filter-chip min-h-[44px] px-5 rounded-full bg-surface text-on-surface-variant hover:text-primary border border-outline-variant/40 font-label-md text-label-md transition-all duration-150" data-filter="캐주얼" type="button">캐주얼</button>
+<button class="filter-chip min-h-[44px] px-5 rounded-full bg-surface text-on-surface-variant hover:text-primary border border-outline-variant/40 font-label-md text-label-md transition-all duration-150" data-filter="크리에이티브" type="button">크리에이티브</button>
+</div>
+</div>
+<!-- 13 Portrait Cards Grid -->
+<div class="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-4" id="avatar-grid">
+<!-- Card 1 (Selected) -->
+<button class="avatar-card group text-left bg-surface-container-lowest rounded-xl p-3 border-2 border-atelier-sand shadow-sm transition-all duration-150" data-category="포멀" data-name="소라" data-outfit="미니멀 테일러드 수트" type="button">
+<div class="aspect-[4/5] w-full rounded-lg bg-atelier-packshot overflow-hidden mb-3 flex items-center justify-center">
+<img class="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300" data-alt="3D matte porcelain and clay portrait of a calm office character named Sora wearing a tailored charcoal blazer and crisp white shirt against a soft off-white packshot studio background with diffused daylight." src="https://lh3.googleusercontent.com/aida-public/AB6AXuAzMMyUS3gnIoBiwF7x-MU8FNjJd6ZgMqpQya7I2Veig2gcm0ABKT2Pwdi9Krk928FjR0esKCgKKabfouLIV-TG4RCrjl1ch7f5tiYsgJJNTR9zODkRLbtaKdfzPUruTXraZNbMQYYwZICfbZhIU9BvIhiFf4UYub2As3swcnJqyJQh5L_J7cKCm4_HlZrMXQOmrM66hWkeecCZvJb5u-NeX1rSjiZ5bP69ApXLzqwwKIXA9ZeJ7x0dx4Adpo-zZTs"/>
+</div>
+<div class="flex items-center justify-between gap-2">
+<span class="font-label-md text-label-md text-primary">소라</span>
+<span class="w-2 h-2 rounded-full bg-atelier-sand"></span>
+</div>
+<p class="font-caption text-caption text-on-surface-variant truncate">미니멀 테일러드 수트</p>
+</button>
+<!-- Card 2 -->
+<button class="avatar-card group text-left bg-surface-container-lowest rounded-xl p-3 border border-outline-variant/40 hover:border-outline transition-all duration-150" data-category="포멀" data-name="도윤" data-outfit="더블 브레스티드 코트" type="button">
+<div class="aspect-[4/5] w-full rounded-lg bg-atelier-packshot overflow-hidden mb-3 flex items-center justify-center">
+<img class="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300" data-alt="3D matte porcelain and clay portrait of an executive character named Doyun wearing a monochrome double-breasted wool coat over a turtleneck, lit by soft daylight in a minimalist off-white studio." src="https://lh3.googleusercontent.com/aida-public/AB6AXuCAx7VFaZJYihu8u7s6xW2P14k6ut-RiIsk9uVZt9PaLqpciMJBNXJxB4be6b6WTjWCSgQel6gsnbdA_8kZpch2e_78CC0KIyKnHL-ksHrG9echBizsOM9-kxs8yGeEhiVf--1v9z_KdkiVy7V-ulbBEd5F44VwiMwrzIXXrmbEtdK3KJpI-7Tn32iSr0zEOGYljzGWEc_AWijLEBe-zE1Yvn5ry5-Ky9Ujx7LBQKQ8fjC4dS_-6ym8sFbKCiJljus"/>
+</div>
+<span class="font-label-md text-label-md text-primary block">도윤</span>
+<p class="font-caption text-caption text-on-surface-variant truncate">더블 브레스티드 코트</p>
+</button>
+<!-- Card 3 -->
+<button class="avatar-card group text-left bg-surface-container-lowest rounded-xl p-3 border border-outline-variant/40 hover:border-outline transition-all duration-150" data-category="캐주얼" data-name="하린" data-outfit="오버사이즈 옥스퍼드 셔츠" type="button">
+<div class="aspect-[4/5] w-full rounded-lg bg-atelier-packshot overflow-hidden mb-3 flex items-center justify-center">
+<img class="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300" data-alt="3D matte clay character portrait of Harin wearing a relaxed crisp white Oxford shirt and slate trousers in an airy off-white packshot studio with soft natural lighting." src="https://lh3.googleusercontent.com/aida-public/AB6AXuBb0xkhFANvf44Q7lQzHcFpUzfrh8tveMVJfalmzhpcSB26b4-sFq9RkxF8tCnXTwt8kLktI6xfNaxKYOPdsmlSg17dIAUG_pfCM_SMN87T_oHfBqUnROnVKBCtjvuEs-B73mftWScX_oPLAEK6urVx0TIs7gYexZSd2MRcR3KPJpNWbIYx5cZKnAHdqGNSNsZk9z47ytjteN_OhIhh_uT68UkPt_pnxFs7ofUGv8tv-AEPfzLu6FvUaWLdKiSy67M"/>
+</div>
+<span class="font-label-md text-label-md text-primary block">하린</span>
+<p class="font-caption text-caption text-on-surface-variant truncate">오버사이즈 옥스퍼드 셔츠</p>
+</button>
+<!-- Card 4 -->
+<button class="avatar-card group text-left bg-surface-container-lowest rounded-xl p-3 border border-outline-variant/40 hover:border-outline transition-all duration-150" data-category="크리에이티브" data-name="지호" data-outfit="아뜰리에 워크웨어 자켓" type="button">
+<div class="aspect-[4/5] w-full rounded-lg bg-atelier-packshot overflow-hidden mb-3 flex items-center justify-center">
+<img class="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300" data-alt="3D matte clay character portrait of Jiho wearing a structured monochrome workwear jacket and round glasses in a clean alabaster studio with soft editorial shadows." src="https://lh3.googleusercontent.com/aida-public/AB6AXuBGmhp2TlcbIB_6N0n_zo_e4BLCjahYgNWEKHyhVDCJVsdsaTC8uPhnrC6tl9_vDTHPTN3f-Cf79aKENYO9JdhkhuVSVfAjGsDQeyp3cUxVWAi75RnV2PS6pezj4g8L5DQoGHWhiRnDVyUA3_kbsNL9BdYF67Tgv3gfZqr49V_Z_7O9d4voBxTvbjv-3k-plyBiNetftwumTTNLRL_qGcMPCBevaukhRq9du3tbrv5XRpjdIS8MoEM4gSDj5yksRgw"/>
+</div>
+<span class="font-label-md text-label-md text-primary block">지호</span>
+<p class="font-caption text-caption text-on-surface-variant truncate">아뜰리에 워크웨어 자켓</p>
+</button>
+<!-- Card 5 -->
+<button class="avatar-card group text-left bg-surface-container-lowest rounded-xl p-3 border border-outline-variant/40 hover:border-outline transition-all duration-150" data-category="포멀" data-name="서연" data-outfit="실크 블라우스 &amp; 슬랙스" type="button">
+<div class="aspect-[4/5] w-full rounded-lg bg-atelier-packshot overflow-hidden mb-3 flex items-center justify-center">
+<img class="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300" data-alt="3D matte porcelain character portrait of Seoyeon wearing an ivory silk blouse and tailored black slacks against a soft off-white cyclorama with high-key daylight." src="https://lh3.googleusercontent.com/aida-public/AB6AXuAWlvqRMkC_lUS1tM5jaAvvOpreG_8s-LpyCiLtrCCJ6cEgESKG9fnhvuvLFkZ5cd350A32_3IOPb235TrHfc8yFqZOCy0zJkkAkWLUPV3Xw6YClOOJGFc7Dh6ziVZCK9jkSHv6ccx2Dr_5jsan8pRPJR8ZkQykMWFL9_jqazay590uHHEakE3FfyMxwCj0fO4yerBGy__Rcmgyxk-tde4gBNUdzZV04nuBzID_vSm06Rj_IwlftrOfEssISRVQwB4"/>
+</div>
+<span class="font-label-md text-label-md text-primary block">서연</span>
+<p class="font-caption text-caption text-on-surface-variant truncate">실크 블라우스 &amp; 슬랙스</p>
+</button>
+<!-- Card 6 -->
+<button class="avatar-card group text-left bg-surface-container-lowest rounded-xl p-3 border border-outline-variant/40 hover:border-outline transition-all duration-150" data-category="캐주얼" data-name="민준" data-outfit="메리노 울 니트 폴로" type="button">
+<div class="aspect-[4/5] w-full rounded-lg bg-atelier-packshot overflow-hidden mb-3 flex items-center justify-center">
+<img class="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300" data-alt="3D matte clay character portrait of Minjun wearing a fine charcoal merino wool knit polo shirt in a minimalist off-white studio with gentle diffused lighting." src="https://lh3.googleusercontent.com/aida-public/AB6AXuBkIAA-LPkm_Zn_DThvMe0kUtlG8oUdXCE77ziVrJgDWo09l-swmTTn1bteVi5tQZQvuZ1QqaPnMorEnDW2s4ddl5yaTXhkhnfXDv0Ue2F5iISrMPKQVIHHIlIxeNU5GSpicKTXhXHt3Axar9MRkMxXTy6yjUTp4SXCiRRN_PPnceBgujl6_1ZlMxG1_2_wD6cbtRC0_XLzIm73QwlqavseUvlNY_hajujuTbT0MJBE7zgtvIWmeRnb8RVEb_7G8O8"/>
+</div>
+<span class="font-label-md text-label-md text-primary block">민준</span>
+<p class="font-caption text-caption text-on-surface-variant truncate">메리노 울 니트 폴로</p>
+</button>
+<!-- Card 7 -->
+<button class="avatar-card group text-left bg-surface-container-lowest rounded-xl p-3 border border-outline-variant/40 hover:border-outline transition-all duration-150" data-category="크리에이티브" data-name="유진" data-outfit="비대칭 드레이프 가디건" type="button">
+<div class="aspect-[4/5] w-full rounded-lg bg-atelier-packshot overflow-hidden mb-3 flex items-center justify-center">
+<img class="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300" data-alt="3D matte clay character portrait of Yujin wearing an architectural monochrome draped cardigan in a bright off-white atelier studio with soft shadows." src="https://lh3.googleusercontent.com/aida-public/AB6AXuB9uDoVnrFQekKKz27Ouxi0hGL1m3hT7A3bKpiJap1-15Ui-p803ZfNMOxZY5yXIoZBPwFFZdndAslZyxt4lBZWH-1DS4YSn9g8MyiKNlLH13tYhtAC-upm0gvkFtNaysGuw6ZjQStvtQmB5IrRwCt_QrFJr-4U3v2q5q8hhiMVcP3KylH_i3qaZ_bYmcRXnI8JUVulAm7j9YKumGdPZM5WbI7plAVl_bpAb7M2mDLtwx9AKuLfsuSVhkSZISqTkOc"/>
+</div>
+<span class="font-label-md text-label-md text-primary block">유진</span>
+<p class="font-caption text-caption text-on-surface-variant truncate">비대칭 드레이프 가디건</p>
+</button>
+<!-- Card 8 -->
+<button class="avatar-card group text-left bg-surface-container-lowest rounded-xl p-3 border border-outline-variant/40 hover:border-outline transition-all duration-150" data-category="캐주얼" data-name="태오" data-outfit="헤비웨이트 스웨트셔츠" type="button">
+<div class="aspect-[4/5] w-full rounded-lg bg-atelier-packshot overflow-hidden mb-3 flex items-center justify-center">
+<img class="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300" data-alt="3D matte clay character portrait of Taeo wearing a minimalist heather grey heavyweight sweatshirt against a clean off-white studio backdrop." src="https://lh3.googleusercontent.com/aida-public/AB6AXuDHHzZEk34xi1G3xZpstKHwls7Dx-7ijPqqzOUFPEtUJiFZfoZ7251f8ioB4f_-vZ2ENvGFeYjuYL0jchcreWRc57p_0K1n2SaysbyPp14kXCMQcl2KOwTu1SehYt0y3DbiWrNTxeuG1O6bRmfPsnplrdk-8t-O8t2z_SJd3qMHOiB7gnYtlxkgiyFKT_-WJk9DFKGFMUV9N7Qsfv5SK0RnLcpxds5xph0BKer8UY3ZCBnwHLdygDFb5mGNUwDuVfQ"/>
+</div>
+<span class="font-label-md text-label-md text-primary block">태오</span>
+<p class="font-caption text-caption text-on-surface-variant truncate">헤비웨이트 스웨트셔츠</p>
+</button>
+<!-- Card 9 -->
+<button class="avatar-card group text-left bg-surface-container-lowest rounded-xl p-3 border border-outline-variant/40 hover:border-outline transition-all duration-150" data-category="포멀" data-name="채원" data-outfit="크롭 트위드 자켓" type="button">
+<div class="aspect-[4/5] w-full rounded-lg bg-atelier-packshot overflow-hidden mb-3 flex items-center justify-center">
+<img class="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300" data-alt="3D matte porcelain character portrait of Chaewon wearing a monochrome cropped tweed jacket in a luminous off-white studio with soft daylight." src="https://lh3.googleusercontent.com/aida-public/AB6AXuDXA80A8nQuBKMXFLFZeVvBD6u_oBJMXl3nxzVw-1BCEa6ZJCeXN_dDZKo34R6PkwbA1-E_DYHhcWKfxXrkahZ__A5M2J9-vN9hnX1nKGFq2EG1_LMKk6vv6W-utLRXvZeKP5iH7u2rAOXL44O902lsXSQCmsSHJjuLKcZCfgA7wCMB3H1RUCp2TInZaYN_RRxTpDUCZ704M9ccnn6Abuw_iJWRsGhn5-aqAqyqy3k0Dxnn3KTgYN44Ns5EdyU4KdU"/>
+</div>
+<span class="font-label-md text-label-md text-primary block">채원</span>
+<p class="font-caption text-caption text-on-surface-variant truncate">크롭 트위드 자켓</p>
+</button>
+<!-- Card 10 -->
+<button class="avatar-card group text-left bg-surface-container-lowest rounded-xl p-3 border border-outline-variant/40 hover:border-outline transition-all duration-150" data-category="크리에이티브" data-name="현우" data-outfit="스튜디오 데님 셔켓" type="button">
+<div class="aspect-[4/5] w-full rounded-lg bg-atelier-packshot overflow-hidden mb-3 flex items-center justify-center">
+<img class="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300" data-alt="3D matte clay character portrait of Hyunwoo wearing a washed black studio denim overshirt in a bright minimalist packshot setting." src="https://lh3.googleusercontent.com/aida-public/AB6AXuA47260OjlTrd51wFYuK1il1iAU5Cdk39X9Rmu043efYfEo7XxvQYXzDoAVE60Qz3NGOweo3moYxxabOW5sVFWh6_p8XdXFZp3Yl-pclCGyLSObBKoDfq5_5_baDCBGXA_3e402T9Vl6rZdogQfvNlhFH2sADznlpReUfC5r1RRUcUe-b1iQYMRLhtsZwaKz9CnE-wa2eO2N6d4Y-t5g8dva1YAT8HLL0vGo1wDME9VtgP_AI9A2k6KfwAcud1if7w"/>
+</div>
+<span class="font-label-md text-label-md text-primary block">현우</span>
+<p class="font-caption text-caption text-on-surface-variant truncate">스튜디오 데님 셔켓</p>
+</button>
+<!-- Card 11 -->
+<button class="avatar-card group text-left bg-surface-container-lowest rounded-xl p-3 border border-outline-variant/40 hover:border-outline transition-all duration-150" data-category="캐주얼" data-name="수아" data-outfit="릴랙스드 린넨 셔츠" type="button">
+<div class="aspect-[4/5] w-full rounded-lg bg-atelier-packshot overflow-hidden mb-3 flex items-center justify-center">
+<img class="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300" data-alt="3D matte clay character portrait of Sua wearing a warm sand-toned relaxed linen shirt in a clean off-white studio with soft natural shadows." src="https://lh3.googleusercontent.com/aida-public/AB6AXuCm2OZKl9QPaaweyXohR-Jj5lNh5dqjSZ0JKCps98uZJpjLxVBVDLtjNT03Pq0Ar-v6rgslwsifkJHoUn7Ayh4yXSQmfwuAJ7HFdC6iogkdWAEJLOkiLbiLGmAIeExLts1GxuKQIUUcH64BUZ-NPpmCbZQ2W3qOZgWgKPQEABMb6w7GOPtNaVDlHCxASU7U4ueOcvqUJySJ4TW4mNfNvVCVEYI37HYcr08E02s_6STuXFLHX_E2d9oWDqpmNP8g2Oc"/>
+</div>
+<span class="font-label-md text-label-md text-primary block">수아</span>
+<p class="font-caption text-caption text-on-surface-variant truncate">릴랙스드 린넨 셔츠</p>
+</button>
+<!-- Card 12 -->
+<button class="avatar-card group text-left bg-surface-container-lowest rounded-xl p-3 border border-outline-variant/40 hover:border-outline transition-all duration-150" data-category="크리에이티브" data-name="은호" data-outfit="모노크롬 터틀넥 베스트" type="button">
+<div class="aspect-[4/5] w-full rounded-lg bg-atelier-packshot overflow-hidden mb-3 flex items-center justify-center">
+<img class="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300" data-alt="3D matte clay character portrait of Eunho wearing a monochrome knit vest layered over a crisp white turtleneck in an alabaster studio." src="https://lh3.googleusercontent.com/aida-public/AB6AXuCohp32EDgr57kTNNdWF4XZgE3qUc657o6QgQl6yWguJ5lnPgMPn4xkq3miu_k2akyfJowBFnHlg8hV42mZItUiY-pkhxJeyfpLUkLFB02VO2NDlp42GIu81GWpEYCpXZUaEsQYcVpiQbc0SDa9xq4H5Am4mlZCJsfDHeu50iR3L-Bkiq0yrKwFafK_56575U_u4e5db0CaMgRDg9RBYlVp5oMIK81KEGD8x2JFS8XAwlLoUhst38ZdYsJeUgUyt5Y"/>
+</div>
+<span class="font-label-md text-label-md text-primary block">은호</span>
+<p class="font-caption text-caption text-on-surface-variant truncate">모노크롬 터틀넥 베스트</p>
+</button>
+<!-- Card 13 -->
+<button class="avatar-card group text-left bg-surface-container-lowest rounded-xl p-3 border border-outline-variant/40 hover:border-outline transition-all duration-150" data-category="포멀" data-name="다인" data-outfit="싱글 브레스티드 블레이저" type="button">
+<div class="aspect-[4/5] w-full rounded-lg bg-atelier-packshot overflow-hidden mb-3 flex items-center justify-center">
+<img class="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300" data-alt="3D matte porcelain character portrait of Dain wearing a sleek black single-breasted blazer in a bright minimalist off-white studio." src="https://lh3.googleusercontent.com/aida-public/AB6AXuChZ7jqLokSrJgS4YGDpeunT9wrI9XOZr8lZN3713NSR0d7KXFkg7Ey_IFZh4WLhj404ZeHbWq8Z6LnXArUJSmjQv2tPQKBEfz4u61lrUHBLy5-B7OWOhFAUFVTTuuOzh1gEmfQF39FEntkKSpnQdASWvr4GXQM6fLedWoMBgNiHg1eHW_rPQYFBaSVmQjZj5O7FzerbTKHqzTgNCiTfY9iMlsOujC2GjzS0mafGzwr0KI2OomUtQufxjC76SZVmew"/>
+</div>
+<span class="font-label-md text-label-md text-primary block">다인</span>
+<p class="font-caption text-caption text-on-surface-variant truncate">싱글 브레스티드 블레이저</p>
+</button>
+</div>
+</section>
+</main>
+<!-- Bottom Floating Action Bar -->
+<footer class="fixed bottom-0 inset-x-0 z-40 bg-surface-container-lowest/90 backdrop-blur-md shadow-sm border-t border-outline-variant/30">
+<div class="max-w-7xl mx-auto px-8 py-4 flex items-center justify-between gap-4">
+<button class="min-h-[44px] px-6 rounded-full bg-surface text-primary border border-outline-variant/60 hover:border-primary font-label-md text-label-md transition-colors duration-150 active:scale-95" type="button">
+        이전 단계
+      </button>
+<button class="min-h-[44px] px-8 rounded-full bg-primary text-on-primary hover:bg-primary-container font-label-md text-label-md transition-colors duration-150 active:scale-95 shadow-sm" type="button">
+        선택 완료 · 사무실 연결
+      </button>
+</div>
+</footer>
+<script>
+    // Segmented Pose Selector
+    const poseButtons = document.querySelectorAll('.pose-btn');
+    poseButtons.forEach((btn) => {
+      btn.addEventListener('click', () => {
+        poseButtons.forEach((b) => {
+          b.setAttribute('aria-selected', 'false');
+          b.className = 'pose-btn font-label-md text-label-md px-4 min-h-[36px] rounded-full text-on-surface-variant hover:text-primary transition-all duration-150';
+        });
+        btn.setAttribute('aria-selected', 'true');
+        btn.className = 'pose-btn font-label-md text-label-md px-4 min-h-[36px] rounded-full bg-surface-container-lowest text-primary shadow-sm transition-all duration-150';
+      });
+    });
+
+    // Category Filter Chips
+    const filterChips = document.querySelectorAll('.filter-chip');
+    const avatarCards = document.querySelectorAll('.avatar-card');
+    filterChips.forEach((chip) => {
+      chip.addEventListener('click', () => {
+        const filter = chip.dataset.filter;
+        filterChips.forEach((c) => {
+          c.className = 'filter-chip min-h-[44px] px-5 rounded-full bg-surface text-on-surface-variant hover:text-primary border border-outline-variant/40 font-label-md text-label-md transition-all duration-150';
+        });
+        chip.className = 'filter-chip min-h-[44px] px-5 rounded-full bg-primary text-on-primary font-label-md text-label-md transition-all duration-150';
+
+        avatarCards.forEach((card) => {
+          if (filter === '전체' || card.dataset.category === filter) {
+            card.classList.remove('hidden');
+          } else {
+            card.classList.add('hidden');
+          }
+        });
+      });
+    });
+
+    // Avatar Card Selection
+    const previewLabel = document.getElementById('preview-character-label');
+    avatarCards.forEach((card) => {
+      card.addEventListener('click', () => {
+        avatarCards.forEach((c) => {
+          c.classList.remove('border-2', 'border-atelier-sand', 'shadow-sm');
+          c.classList.add('border', 'border-outline-variant/40');
+        });
+        card.classList.remove('border', 'border-outline-variant/40');
+        card.classList.add('border-2', 'border-atelier-sand', 'shadow-sm');
+        previewLabel.textContent = `${card.dataset.name} · ${card.dataset.outfit}`;
+      });
+    });
+
+    // AI Auto Toggle
+    const aiToggle = document.getElementById('ai-auto-toggle');
+    const aiKnob = document.getElementById('ai-auto-knob');
+    aiToggle.addEventListener('click', () => {
+      const checked = aiToggle.getAttribute('aria-checked') === 'true';
+      aiToggle.setAttribute('aria-checked', String(!checked));
+      if (!checked) {
+        aiToggle.classList.remove('bg-outline-variant');
+        aiToggle.classList.add('bg-primary');
+        aiKnob.classList.remove('translate-x-0');
+        aiKnob.classList.add('translate-x-5');
+      } else {
+        aiToggle.classList.remove('bg-primary');
+        aiToggle.classList.add('bg-outline-variant');
+        aiKnob.classList.remove('translate-x-5');
+        aiKnob.classList.add('translate-x-0');
+      }
+    });
+  </script>
+</body></html>

@@ -1,7 +1,10 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { HQ_COPY, HQ_TOOL_COPY, resolveHqLang } from '../hqCopy.ts';
 import type { HqLang } from '../hqCopy.ts';
 import { HQ_CLIENT_BRAND } from '../hqBrand.ts';
+import { AvatarCastingStudio } from '../studio/AvatarCastingStudio.tsx';
+import { commitMooncrewLineup } from '../studio/avatarCastingApi.ts';
+import { buildInitialMooncrewSlots, type CastingSlot } from '../studio/avatarCastingModel.ts';
 import { buildConnectSnippets } from './connectSnippets.ts';
 import { signupNoticeFor } from './signupNotice.ts';
 import type { ConnectSnippet } from './connectSnippets.ts';
@@ -56,6 +59,11 @@ export function ConnectPage({ initialLang }: { initialLang?: HqLang }) {
   const [state, setState] = useState<HqLoadState | null>(null);
   const [key, setKey] = useState<IssuedKey | null>(null);
   const [copiedTool, setCopiedTool] = useState<string | null>(null);
+  const [studioOpen, setStudioOpen] = useState(false);
+
+  const reloadConnect = useCallback(async () => {
+    setState(await loadConnectState());
+  }, []);
 
   useEffect(() => {
     let alive = true;
@@ -66,6 +74,19 @@ export function ConnectPage({ initialLang }: { initialLang?: HqLang }) {
   }, []);
 
   const agent = state?.kind === 'ready' ? state.agents[0] : undefined;
+  const initialCastingSlots = useMemo(
+    () => (state?.kind === 'ready' ? buildInitialMooncrewSlots(state.agents) : []),
+    [state]
+  );
+
+  const handleCommitLineup = useCallback(
+    async (slots: readonly CastingSlot[]) => {
+      if (state?.kind !== 'ready') return;
+      await commitMooncrewLineup(state.workspaceId, slots);
+      await reloadConnect();
+    },
+    [state, reloadConnect]
+  );
   const snippets = useMemo(
     () => (key ? buildConnectSnippets({ origin: window.location.origin, mcpPath: key.mcpPath, serverName: key.serverName, token: key.token }) : []),
     [key]
@@ -120,7 +141,27 @@ export function ConnectPage({ initialLang }: { initialLang?: HqLang }) {
         </>
       ) : null}
       {state?.kind === 'ready' ? (
-        <a className="hq-connect-btn is-ghost hq-connect-office" href="/dev-slice/?source=mooncrew" data-testid="hq-connect-office">{t.openOffice}</a>
+        <div className="hq-connect-auth-actions">
+          <button
+            type="button"
+            className={agent ? 'hq-connect-btn is-ghost' : 'hq-connect-btn'}
+            data-testid="hq-open-casting-studio"
+            onClick={() => setStudioOpen(true)}
+          >
+            {agent ? t.openCastingStudio : t.firstHireCta}
+          </button>
+          <a className="hq-connect-btn is-ghost" href="/dev-slice/?source=mooncrew" data-testid="hq-connect-office">{t.openOffice}</a>
+        </div>
+      ) : null}
+      {studioOpen && state?.kind === 'ready' ? (
+        <AvatarCastingStudio
+          mode="mooncrew"
+          lang={lang}
+          initialSlots={initialCastingSlots}
+          showConnectStepAfterCommit
+          onCommit={handleCommitLineup}
+          onClose={() => setStudioOpen(false)}
+        />
       ) : null}
       <nav className="hq-connect-legal" aria-label={`${t.privacy} · ${t.terms}`}>
         <a href={`/hq/?view=privacy&lang=${lang}`} data-testid="hq-connect-privacy">{t.privacy}</a>

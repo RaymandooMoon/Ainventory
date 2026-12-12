@@ -3,6 +3,9 @@ import '../devHq.css';
 import './execSuiteSlice.css';
 import { MooncrewOfficePanel } from './MooncrewOfficePanel.tsx';
 import { AinTalkWidget } from '../AinTalkWidget.tsx';
+import { AvatarCastingStudio } from '../../hq/studio/AvatarCastingStudio.tsx';
+import { commitMooncrewLineup } from '../../hq/studio/avatarCastingApi.ts';
+import { buildInitialExecutiveSlots, buildInitialMooncrewSlots } from '../../hq/studio/avatarCastingModel.ts';
 import { useSliceCoreState } from './execSliceCoreState.ts';
 import { useSliceLiveEffects } from './execSliceLiveEffects.ts';
 import { useSliceViewModel } from './execSliceViewModel.ts';
@@ -25,9 +28,14 @@ export const ExecSuiteSlicePage: React.FC = () => {
   const view = { ...core, ...live, ...viewModel, ...actions };
   const {
     canvasRef,
+    pack,
     hudHidden,
     ainTalkOpen,
     setAinTalkOpen,
+    castingStudioOpen,
+    setCastingStudioOpen,
+    handleApplyExecutiveCasting,
+    handleResetExecutiveCasting,
     chairmanAuthenticated,
     publicViewMode,
     setPublicViewMode,
@@ -96,7 +104,39 @@ export const ExecSuiteSlicePage: React.FC = () => {
       {renderBottomDock(view)}
 
       {mooncrewMode && !hudHidden ? (
-        <MooncrewOfficePanel office={mooncrew.office} live={mooncrew.live} onChanged={() => void mooncrew.refresh()} />
+        <MooncrewOfficePanel
+          office={mooncrew.office}
+          live={mooncrew.live}
+          onChanged={() => void mooncrew.refresh()}
+          onOpenCastingStudio={() => setCastingStudioOpen(true)}
+        />
+      ) : null}
+
+      {castingStudioOpen && mooncrewMode && mooncrew.office?.kind === 'ready' ? (
+        <AvatarCastingStudio
+          mode="mooncrew"
+          lang="ko"
+          initialSlots={buildInitialMooncrewSlots(mooncrew.office.agents)}
+          onCommit={async (nextSlots) => {
+            if (mooncrew.office?.kind !== 'ready') return;
+            await commitMooncrewLineup(mooncrew.office.workspaceId, nextSlots);
+            await mooncrew.refresh();
+          }}
+          onClose={() => setCastingStudioOpen(false)}
+        />
+      ) : null}
+
+      {castingStudioOpen && !mooncrewMode && !publicViewMode ? (
+        <AvatarCastingStudio
+          mode="executive"
+          lang="ko"
+          initialSlots={buildInitialExecutiveSlots(pack)}
+          onCommit={(nextSlots) => {
+            handleApplyExecutiveCasting(nextSlots);
+          }}
+          onResetExecutives={handleResetExecutiveCasting}
+          onClose={() => setCastingStudioOpen(false)}
+        />
       ) : null}
 
       {!hudHidden && !mooncrewMode && (

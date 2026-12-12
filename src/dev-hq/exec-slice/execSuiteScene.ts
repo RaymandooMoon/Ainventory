@@ -460,7 +460,7 @@ export function createExecScene(canvas: HTMLCanvasElement, options: ExecSuiteMou
       nextPack.tenant.brandName,
       nextPack.tenant.customWallLogoText || '',
       nextPack.agents
-        .map((a) => `${a.id}:${a.name}:${a.nickname}:${a.roleBadge || ''}:${a.slotType || ''}:${a.seatUV.u.toFixed(3)}`)
+        .map((a) => `${a.id}:${a.spriteKey}:${a.portraitSrc}:${a.name}:${a.nickname}:${a.roleBadge || ''}:${a.slotType || ''}:${a.seatUV.u.toFixed(3)}`)
         .join(','),
     ].join('|');
     if (sig === st.lastAppliedPackSignature) {

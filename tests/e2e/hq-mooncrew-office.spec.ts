@@ -66,6 +66,57 @@ test.describe('[UPM-HQ-06] Mooncrew office in the executive suite', () => {
     await expect(picker).toBeVisible();
   });
 
+  test('[UPM-HQ-06] owner casts up to 3 avatars in Avatar Casting Studio and seats all 3 at once', async ({ page }) => {
+    const agents: Array<{ id: string; displayName: string; toolKind: string; reportedStatus: null; character: string | null }> = [
+      { id: 'ag1', displayName: 'Claude', toolKind: 'claude', reportedStatus: null, character: 'pulse' },
+    ];
+    let seq = 2;
+    await page.route('**/api/hq/v1/**', async (route) => {
+      const url = new URL(route.request().url());
+      const method = route.request().method();
+      const json = (body: unknown, status = 200) => route.fulfill({ status, contentType: 'application/json', body: JSON.stringify(body) });
+      if (url.pathname.endsWith('/me')) return json({ workspaces: [{ id: 'ws1' }] });
+      if (url.pathname.endsWith('/agents') && method === 'GET') return json({ agents });
+      if (url.pathname.endsWith('/agents') && method === 'POST') {
+        expect(route.request().headers()['x-hq-request']).toBe('1');
+        const body = route.request().postDataJSON() as { displayName: string; toolKind: string };
+        const created = { id: `ag${seq++}`, displayName: body.displayName, toolKind: body.toolKind, reportedStatus: null, character: null };
+        agents.push(created);
+        return json({ ok: true, agent: created }, 201);
+      }
+      const charMatch = /\/agents\/([^/]+)\/character$/.exec(url.pathname);
+      if (charMatch && method === 'PUT') {
+        expect(route.request().headers()['x-hq-request']).toBe('1');
+        const body = route.request().postDataJSON() as { character: string | null };
+        const found = agents.find((a) => a.id === charMatch[1]);
+        if (found) found.character = body.character;
+        return json({ ok: true, agentId: charMatch[1], character: body.character });
+      }
+      if (url.pathname.endsWith('/approvals')) return json({ approvals: [] });
+      return json({ error: 'off' }, 503);
+    });
+
+    await page.goto('/dev-slice/?source=mooncrew');
+    await page.getByTestId('mooncrew-open-casting-studio').click();
+    const studio = page.getByTestId('avatar-casting-studio');
+    await expect(studio).toBeVisible();
+    await expect(studio.getByTestId('casting-slot-0')).toContainText('Claude');
+    await studio.getByTestId('casting-add-slot-1').click();
+    await studio.getByTestId('casting-avatar-prism').click();
+    await studio.getByTestId('casting-add-slot-2').click();
+    await studio.getByTestId('casting-avatar-voxel').click();
+    await expect(studio.getByTestId('casting-submit-btn')).toContainText('3명 사무실에 앉히기');
+    await studio.getByTestId('casting-submit-btn').click();
+    await expect(studio).toHaveCount(0);
+    expect(agents.map((a) => a.character)).toEqual(['pulse', 'prism', 'voxel']);
+
+    // Re-opening studio shows all 3 already pre-selected
+    await page.getByTestId('mooncrew-open-casting-studio').click();
+    await expect(page.getByTestId('casting-slot-0')).toBeVisible();
+    await expect(page.getByTestId('casting-slot-1')).toBeVisible();
+    await expect(page.getByTestId('casting-slot-2')).toBeVisible();
+  });
+
   test('[UPM-HQ-06] the default executive suite is unchanged without the flag', async ({ page }) => {
     await page.goto('/dev-slice/');
     await expect(page).not.toHaveTitle(/^Mooncrew/);

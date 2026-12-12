@@ -11,6 +11,23 @@ test.describe('/dev is the executive suite', () => {
     expect(pageErrors.filter((m) => !/open-meteo|Failed to fetch/i.test(m))).toEqual([]);
   });
 
+  test('[UPM-OPS-06] /dev Avatar Casting Studio pre-selects the 3 existing executives and seats updated avatars', async ({ page }) => {
+    await page.goto('/dev', { waitUntil: 'domcontentloaded' });
+    await page.getByTestId('slice-open-avatar-studio').click();
+    const studio = page.getByTestId('avatar-casting-studio');
+    await expect(studio).toBeVisible();
+    await expect(studio.getByTestId('casting-slot-0')).toContainText('Anchor');
+    await expect(studio.getByTestId('casting-slot-1')).toContainText('Mirror');
+    await expect(studio.getByTestId('casting-slot-2')).toContainText('Forge');
+    await studio.getByTestId('casting-avatar-pulse').click();
+    await studio.getByTestId('casting-pose-seated').click();
+    await studio.getByTestId('casting-slot-2').click();
+    await studio.getByTestId('casting-avatar-voxel').click();
+    await expect(studio.getByTestId('casting-submit-btn')).toContainText('3명 사무실에 앉히기');
+    await studio.getByTestId('casting-submit-btn').click();
+    await expect(studio).toHaveCount(0);
+  });
+
   test('[UPM-OPS-05] the former office still opens at /dev-office', async ({ page }) => {
     await page.goto('/dev-office', { waitUntil: 'domcontentloaded' });
     await expect(page.locator('[data-devhq-root="ready"]')).toBeVisible();

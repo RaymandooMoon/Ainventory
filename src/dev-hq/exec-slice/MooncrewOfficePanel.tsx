@@ -24,9 +24,10 @@ type Props = {
   readonly office: MooncrewOfficeLoad | null;
   readonly live: boolean;
   readonly onChanged: () => void;
+  readonly onOpenCastingStudio?: () => void;
 };
 
-export function MooncrewOfficePanel({ office, live, onChanged }: Props) {
+export function MooncrewOfficePanel({ office, live, onChanged, onOpenCastingStudio }: Props) {
   const [busyId, setBusyId] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [collapsed, setCollapsed] = useState<boolean>(false);
@@ -104,7 +105,19 @@ export function MooncrewOfficePanel({ office, live, onChanged }: Props) {
           {office.agents.length > 0 ? (
             <MooncrewCharacterPicker workspaceId={office.workspaceId} agents={office.agents} onSaved={onChanged} />
           ) : null}
-          <a className="mc-office-link" href="/hq/">AI 연결 관리</a>
+          <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 10, marginTop: 10 }}>
+            {onOpenCastingStudio ? (
+              <button
+                type="button"
+                className="mc-office-btn"
+                data-testid="mooncrew-open-casting-studio"
+                onClick={onOpenCastingStudio}
+              >
+                {office.agents.length === 0 ? '아바타 고르고 앉히기' : '아바타 스튜디오 (최대 3명)'}
+              </button>
+            ) : null}
+            <a className="mc-office-link" href="/hq/">AI 연결 관리</a>
+          </div>
         </>
       ) : null}
     </aside>

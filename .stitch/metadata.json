@@ -1761,6 +1761,44 @@
       },
       "syncedAt": "2026-12-12T06:25:00.000Z",
       "status": "alternative"
+    },
+    "mooncrew-avatar-studio-stitch-a": {
+      "id": "1b7b2fe6ea9744618c7b6a67b50674f1",
+      "sourceScreen": "projects/11505180160165595336/screens/1b7b2fe6ea9744618c7b6a67b50674f1",
+      "title": "Mooncrew — 아바타 선택 및 캐릭터 캐스팅 스튜디오 (Desktop OLED Dark)",
+      "screenType": "DESIGN",
+      "deviceType": "DESKTOP",
+      "designSystem": "assets/98bc4c44edea4f0898f4a037ca720090",
+      "pair": "mooncrew-avatar-casting-phase0",
+      "direction": "A",
+      "screenLabel": "Phase 0 · 3D 클레이 13종 캐스팅 스튜디오 A안 (OLED Noir 2컬럼 워크벤치 · HIG A안 채택)",
+      "width": 2560,
+      "height": 2364,
+      "files": {
+        "png": ".stitch/designs/mooncrew-avatar-studio-stitch-a.png",
+        "html": ".stitch/designs/mooncrew-avatar-studio-stitch-a.html"
+      },
+      "syncedAt": "2026-12-12T06:40:00.000Z",
+      "status": "selected"
+    },
+    "mooncrew-avatar-studio-stitch-b": {
+      "id": "3e00bc372018431d9a5f239f1b45d090",
+      "sourceScreen": "projects/11505180160165595336/screens/3e00bc372018431d9a5f239f1b45d090",
+      "title": "Mooncrew — 2. 아바타 선택 (Atelier Daylight)",
+      "screenType": "DESIGN",
+      "deviceType": "DESKTOP",
+      "designSystem": "assets/98bc4c44edea4f0898f4a037ca720090",
+      "pair": "mooncrew-avatar-casting-phase0",
+      "direction": "B",
+      "screenLabel": "Phase 0 · 3D 클레이 13종 캐스팅 스튜디오 B안 (Atelier Daylight 에디토리얼 시트)",
+      "width": 2560,
+      "height": 3712,
+      "files": {
+        "png": ".stitch/designs/mooncrew-avatar-studio-stitch-b.png",
+        "html": ".stitch/designs/mooncrew-avatar-studio-stitch-b.html"
+      },
+      "syncedAt": "2026-12-12T06:40:00.000Z",
+      "status": "alternative"
     }
   },
   "metadata": {

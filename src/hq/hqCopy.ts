@@ -29,6 +29,8 @@ const EN = {
   legalBack: 'Back to Mooncrew',
   legalLanguage: 'English',
   openOffice: 'See your office',
+  openCastingStudio: 'Avatar Studio (up to 3)',
+  firstHireCta: 'Add AI & pick avatars',
 } as const;
 
 export type HqCopyKey = keyof typeof EN;
@@ -56,6 +58,8 @@ const KO: Record<HqCopyKey, string> = {
   legalBack: 'Mooncrew로 돌아가기',
   legalLanguage: '한국어',
   openOffice: '내 사무실 보기',
+  openCastingStudio: '아바타 스튜디오 (최대 3명)',
+  firstHireCta: '동료 추가 · 아바타 고르기',
 };
 
 export const HQ_COPY: Readonly<Record<HqLang, Readonly<Record<HqCopyKey, string>>>> = Object.freeze({ en: EN, ko: KO });

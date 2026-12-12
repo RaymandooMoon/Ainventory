@@ -84,7 +84,7 @@ export function renderPublicTopBar(
 export function renderControlBar(
   v: ReturnType<typeof useSliceCoreState> & ReturnType<typeof useSliceLiveEffects> & ReturnType<typeof useSliceViewModel> & ReturnType<typeof createSliceCommandActions>,
 ) {
-  const { ctrlRef, pack, activePackKey, activeRoomId, liveWeatherBadge, curtainsClosed, lightsMode, preset, rightDrawer, setRightDrawer, hudHidden, setHudHidden, ainTalkOpen, setAinTalkOpen, publicViewMode, notificationsEnabled, setSelected, snapshot, bridgeConnected, initialProbeDone, approvals, activeSkin, toggleRightDrawer, handleToggleNotifications, isNoir, activePresets, execCount, boardroomCount, handleSwitchRoom, handlePreset, handleToggleCurtains, handleCycleLights, handleSwitchWhiteLabelPack, hourDisplay, healthyIntegrations } = v;
+  const { ctrlRef, pack, activePackKey, activeRoomId, liveWeatherBadge, curtainsClosed, lightsMode, preset, rightDrawer, setRightDrawer, hudHidden, setHudHidden, ainTalkOpen, setAinTalkOpen, setCastingStudioOpen, publicViewMode, notificationsEnabled, setSelected, snapshot, bridgeConnected, initialProbeDone, approvals, activeSkin, toggleRightDrawer, handleToggleNotifications, isNoir, activePresets, execCount, boardroomCount, handleSwitchRoom, handlePreset, handleToggleCurtains, handleCycleLights, handleSwitchWhiteLabelPack, hourDisplay, healthyIntegrations } = v;
   return (
 !hudHidden && !publicViewMode && (
         <header
@@ -362,6 +362,25 @@ export function renderControlBar(
               }}
             >
               인박스 ({approvals.length})
+            </button>
+
+            <button
+              type="button"
+              data-testid="slice-open-avatar-studio"
+              onClick={() => setCastingStudioOpen(true)}
+              style={{
+                padding: '4.5px 9.5px',
+                borderRadius: 999,
+                border: '1px solid rgba(214, 184, 137, 0.52)',
+                background: 'rgba(214, 184, 137, 0.14)',
+                color: isNoir ? '#F5E7CE' : '#7A5F3E',
+                fontSize: 11,
+                fontWeight: 700,
+                cursor: 'pointer',
+                whiteSpace: 'nowrap',
+              }}
+            >
+              아바타 스튜디오
             </button>
 
             <button
