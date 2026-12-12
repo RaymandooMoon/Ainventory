@@ -6,6 +6,10 @@
 #   1. ainventory-founder-briefing-morning  -> 08:00 KST daily
 #   2. ainventory-founder-briefing-evening  -> 18:00 KST daily
 #   3. ainventory-health-watchdog           -> every 15 minutes
+#   4. ainventory-dev-hq-hourly-ceo-report  -> every hour
+#   5. ainventory-hq-maintenance            -> every 15 minutes, only when
+#      HQ_ENABLED=1 (Spatial AI HQ retention + usage sweep; the route 404s
+#      while HQ is off, so the job is not created then)
 #
 # Required env vars (or pass via flags/defaults):
 #   GCP_PROJECT_ID   (default: ainventory-514018)
@@ -109,4 +113,24 @@ upsert_http_job \
   '{}' \
   "iNVTRY Hourly [CEO 직보] Progress Report (every hour on the hour KST, idempotent)"
 
-echo "[scheduler] All 4 Cloud Scheduler jobs verified in ${GCP_PROJECT_ID}/${GCP_REGION}."
+JOB_COUNT=4
+if [[ "${HQ_ENABLED:-}" == "1" ]]; then
+  upsert_http_job \
+    "ainventory-hq-maintenance" \
+    "*/15 * * * *" \
+    "/api/hq/v1/internal/maintenance" \
+    '{}' \
+    "Spatial AI HQ maintenance: retention purge + usage sweep (15-min interval)"
+  JOB_COUNT=5
+else
+  if gcloud scheduler jobs describe "ainventory-hq-maintenance" \
+    --project="${GCP_PROJECT_ID}" --location="${GCP_REGION}" >/dev/null 2>&1; then
+    echo "[scheduler] HQ_ENABLED is not 1; deleting ainventory-hq-maintenance."
+    gcloud scheduler jobs delete "ainventory-hq-maintenance" \
+      --project="${GCP_PROJECT_ID}" --location="${GCP_REGION}" --quiet
+  else
+    echo "[scheduler] HQ_ENABLED is not 1; skipping ainventory-hq-maintenance."
+  fi
+fi
+
+echo "[scheduler] All ${JOB_COUNT} Cloud Scheduler jobs verified in ${GCP_PROJECT_ID}/${GCP_REGION}."

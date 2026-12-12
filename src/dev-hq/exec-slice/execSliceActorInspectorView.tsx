@@ -1,0 +1,378 @@
+import '../devHq.css';
+import './execSuiteSlice.css';
+import { DESK_PROP_IDS, DESK_PROP_LABELS_KO } from './execSuiteSceneData.ts';
+import { QUICK_COMMAND_CHIPS } from './execSliceShared.ts';
+import type { useSliceCoreState } from './execSliceCoreState.ts';
+import type { useSliceLiveEffects } from './execSliceLiveEffects.ts';
+import type { useSliceViewModel } from './execSliceViewModel.ts';
+import type { createSliceCommandActions } from './execSliceCommandActions.ts';
+
+/** Selected executive command and artifact inspector. */
+export function renderActorInspector(
+  v: ReturnType<typeof useSliceCoreState> & ReturnType<typeof useSliceLiveEffects> & ReturnType<typeof useSliceViewModel> & ReturnType<typeof createSliceCommandActions>,
+) {
+  const { ctrlRef, hudHidden, publicViewMode, setSelected, snapshot, commandInput, setCommandInput, commandSending, commandFeedback, brainModels, agentBrainProfiles, brainThinkingAgentId, brainErrorByAgent, triggerAgentBrainThink, handleUpdateAgentBrain, sendDirectiveText, handleSendDirectCommand, isNoir, handleToggleFollow, selectedLive } = v;
+  return (
+!hudHidden && !publicViewMode && selectedLive && (
+          <aside
+            data-testid="slice-actor-inspector"
+            className="exec-slice-mobile-sheet"
+            style={{
+              position: 'absolute',
+              top: 14,
+              left: 14,
+              width: 292,
+              maxWidth: 'calc(100vw - 28px)',
+              maxHeight: 'calc(100% - 28px)',
+              overflowY: 'auto',
+              boxSizing: 'border-box',
+              padding: 12,
+              borderRadius: 14,
+              background: isNoir ? 'rgba(18, 20, 25, 0.94)' : 'rgba(255, 255, 255, 0.95)',
+              border: isNoir ? '1px solid rgba(255,255,255,0.12)' : '1px solid rgba(24,24,27,0.12)',
+              backdropFilter: 'blur(12px)',
+              boxShadow: '0 12px 32px rgba(0,0,0,0.28)',
+              zIndex: 15,
+            }}
+          >
+            <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+              <img
+                src={selectedLive.portraitSrc}
+                alt={selectedLive.name}
+                style={{ width: 42, height: 42, borderRadius: 10, objectFit: 'cover' }}
+              />
+              <div style={{ flex: 1, minWidth: 0 }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 5, flexWrap: 'wrap' }}>
+                  <span style={{ fontSize: 13, fontWeight: 700 }}>
+                    {selectedLive.name} ({selectedLive.nickname})
+                  </span>
+                  <span
+                    data-testid="slice-actor-role-badge"
+                    style={{
+                      fontSize: 9.5,
+                      fontWeight: 800,
+                      padding: '1.5px 6px',
+                      borderRadius: 999,
+                      background: isNoir ? 'rgba(214, 184, 137, 0.2)' : 'rgba(24,24,27,0.08)',
+                      color: isNoir ? '#F5DFB8' : '#18181B',
+                    }}
+                  >
+                    {selectedLive.roleBadge}
+                  </span>
+                </div>
+                <div style={{ fontSize: 11, opacity: 0.72 }}>{selectedLive.roleKo}</div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setSelected(null)}
+                style={{ border: 'none', background: 'transparent', color: 'inherit', opacity: 0.6, cursor: 'pointer' }}
+              >
+                ✕
+              </button>
+            </div>
+            <div style={{ marginTop: 9, fontSize: 11, opacity: 0.85, display: 'flex', flexDirection: 'column', gap: 4 }}>
+              <div>
+                현재 공간:{' '}
+                <strong>{selectedLive.roomId === 'boardroom-suite' ? '대회의실 (Grand Boardroom)' : '임원실 (Executive Suite)'}</strong>
+              </div>
+              <div>장비: {selectedLive.laptopModelKo}</div>
+              {selectedLive.hasFixedDesk && (
+                <div>
+                  화면 싱크:{' '}
+                  <strong style={{ color: selectedLive.screenPoweredOn ? '#4ADE80' : '#A1A1AA' }}>
+                    {selectedLive.deskState === 'nolaptop'
+                      ? '노트북 지참 이동 (모니터 절전 OFF)'
+                      : selectedLive.screenPoweredOn
+                        ? selectedLive.hasDualMonitor
+                          ? '● ON (노트북 + 27" 듀얼모니터)'
+                          : '● ON (1:1 화면 점등)'
+                        : '○ 절전 OFF (자리 비움)'}
+                  </strong>
+                </div>
+              )}
+            </div>
+
+            {/* Individual Per-Agent LLM Brain & Free-Roam Autonomy Controls */}
+            {(() => {
+              const prof = agentBrainProfiles[selectedLive.id] ?? {
+                agentId: selectedLive.id,
+                modelId: 'gemini-4-hydrogen',
+                autonomyEnabled: true,
+              };
+              const isThinking = brainThinkingAgentId === selectedLive.id;
+              const brainErr = brainErrorByAgent[selectedLive.id];
+              return (
+                <div
+                  data-testid="slice-agent-brain-panel"
+                  style={{
+                    marginTop: 9,
+                    padding: '8px 9px',
+                    borderRadius: 10,
+                    background: isNoir ? 'rgba(255,255,255,0.05)' : 'rgba(24,24,27,0.04)',
+                    border: isNoir ? '1px solid rgba(255,255,255,0.1)' : '1px solid rgba(24,24,27,0.1)',
+                    display: 'flex',
+                    flexDirection: 'column',
+                    gap: 6,
+                  }}
+                >
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6 }}>
+                    <span style={{ fontSize: 10.5, fontWeight: 700, opacity: 0.78 }}>
+                      개별 AI 모델 브레인 (자율 행동)
+                    </span>
+                    <button
+                      type="button"
+                      data-testid="slice-agent-autonomy-toggle"
+                      onClick={() =>
+                        void handleUpdateAgentBrain(selectedLive.id, {
+                          autonomyEnabled: !prof.autonomyEnabled,
+                        })
+                      }
+                      style={{
+                        padding: '2px 7px',
+                        borderRadius: 999,
+                        border: prof.autonomyEnabled
+                          ? '1px solid rgba(74, 222, 128, 0.5)'
+                          : isNoir
+                            ? '1px solid rgba(255,255,255,0.18)'
+                            : '1px solid rgba(24,24,27,0.18)',
+                        background: prof.autonomyEnabled ? 'rgba(74, 222, 128, 0.16)' : 'transparent',
+                        color: prof.autonomyEnabled ? '#4ADE80' : 'inherit',
+                        fontSize: 10,
+                        fontWeight: 700,
+                        cursor: 'pointer',
+                      }}
+                    >
+                      {prof.autonomyEnabled ? '자율 ON' : '자율 OFF'}
+                    </button>
+                  </div>
+                  <select
+                    data-testid="slice-agent-model-select"
+                    aria-label="에이전트 개별 모델 선택"
+                    value={prof.modelId}
+                    onChange={(e) => void handleUpdateAgentBrain(selectedLive.id, { modelId: e.target.value })}
+                    style={{
+                      width: '100%',
+                      padding: '5px 7px',
+                      borderRadius: 7,
+                      border: isNoir ? '1px solid rgba(255,255,255,0.16)' : '1px solid rgba(24,24,27,0.18)',
+                      background: isNoir ? '#14161C' : '#FFFFFF',
+                      color: 'inherit',
+                      fontSize: 11,
+                      fontWeight: 600,
+                    }}
+                  >
+                    {brainModels.map((m) => (
+                      <option key={m.id} value={m.id}>
+                        {m.label}
+                      </option>
+                    ))}
+                  </select>
+                  <button
+                    type="button"
+                    data-testid="slice-agent-think-now"
+                    disabled={isThinking}
+                    onClick={() => void triggerAgentBrainThink(selectedLive.id)}
+                    style={{
+                      padding: '5.5px 9px',
+                      borderRadius: 8,
+                      border: '1px solid rgba(214, 184, 137, 0.55)',
+                      background: isThinking ? 'rgba(214, 184, 137, 0.12)' : 'rgba(214, 184, 137, 0.2)',
+                      color: 'inherit',
+                      fontSize: 11,
+                      fontWeight: 700,
+                      cursor: isThinking ? 'wait' : 'pointer',
+                    }}
+                  >
+                    {isThinking ? '모델 사고 중...' : '지금 스스로 생각하고 행동하기'}
+                  </button>
+                  {selectedLive.lastBrainThought && (
+                    <div
+                      data-testid="slice-agent-last-thought"
+                      style={{ fontSize: 10.5, opacity: 0.78, lineHeight: 1.38 }}
+                    >
+                      최근 판단: “{selectedLive.lastBrainThought}”
+                    </div>
+                  )}
+                  {brainErr && (
+                    <div
+                      data-testid="slice-agent-brain-error"
+                      style={{ fontSize: 10, color: '#FBBF24', lineHeight: 1.35 }}
+                    >
+                      {brainErr}
+                    </div>
+                  )}
+                </div>
+              );
+            })()}
+
+            {/* Context Quick Command Chips + Direct Natural-Language Command Bar */}
+            <form onSubmit={(e) => void handleSendDirectCommand(e)} style={{ marginTop: 9 }}>
+              <div style={{ fontSize: 10.5, fontWeight: 700, opacity: 0.68, marginBottom: 4 }}>
+                직접 업무 지시 (Gemini 1차 브리핑 + 로컬 AI 큐)
+              </div>
+              <div style={{ display: 'flex', flexWrap: 'wrap', gap: 4, marginBottom: 6 }}>
+                {QUICK_COMMAND_CHIPS.map((chip) => (
+                  <button
+                    key={chip.id}
+                    type="button"
+                    data-testid={`slice-quick-chip-${chip.id}`}
+                    disabled={commandSending}
+                    onClick={() => void sendDirectiveText(chip.prompt)}
+                    style={{
+                      padding: '2.5px 7px',
+                      borderRadius: 999,
+                      border: '1px solid rgba(56, 189, 248, 0.35)',
+                      background: 'rgba(56, 189, 248, 0.10)',
+                      color: isNoir ? '#BAE6FD' : '#0369A1',
+                      fontSize: 10,
+                      fontWeight: 600,
+                      cursor: commandSending ? 'wait' : 'pointer',
+                    }}
+                  >
+                    ⚡ {chip.label}
+                  </button>
+                ))}
+              </div>
+              <div style={{ display: 'flex', gap: 5 }}>
+                <input
+                  type="text"
+                  data-testid="slice-direct-command-input"
+                  value={commandInput}
+                  onChange={(e) => setCommandInput(e.target.value)}
+                  placeholder={`${selectedLive.nickname}에게 바로 지시 입력...`}
+                  style={{
+                    flex: 1,
+                    minWidth: 0,
+                    padding: '5.5px 8px',
+                    borderRadius: 8,
+                    border: isNoir ? '1px solid rgba(255,255,255,0.16)' : '1px solid rgba(24,24,27,0.18)',
+                    background: isNoir ? 'rgba(255,255,255,0.06)' : '#FFFFFF',
+                    color: 'inherit',
+                    fontSize: 11,
+                  }}
+                />
+                <button
+                  type="submit"
+                  data-testid="slice-direct-command-send"
+                  disabled={commandSending || !commandInput.trim()}
+                  style={{
+                    padding: '5.5px 10px',
+                    borderRadius: 8,
+                    border: 'none',
+                    background: '#4ADE80',
+                    color: '#0E0F12',
+                    fontSize: 11,
+                    fontWeight: 700,
+                    cursor: commandInput.trim() ? 'pointer' : 'default',
+                    opacity: commandInput.trim() ? 1 : 0.45,
+                    whiteSpace: 'nowrap',
+                  }}
+                >
+                  전송
+                </button>
+              </div>
+              {commandFeedback && (
+                <div data-testid="slice-direct-command-feedback" style={{ fontSize: 10, color: '#4ADE80', marginTop: 4, fontWeight: 600 }}>
+                  ✓ {commandFeedback}
+                </div>
+              )}
+            </form>
+
+            {/* Live Modular Desk Props Control (Fixed Exec Desks Only) */}
+            {selectedLive.hasFixedDesk && (
+              <div style={{ marginTop: 9 }}>
+                <div style={{ fontSize: 10.5, fontWeight: 700, opacity: 0.65, marginBottom: 5 }}>
+                  책상 위 라이브 소품 (서류 · 태블릿 클릭 연동)
+                </div>
+                <div style={{ display: 'flex', flexWrap: 'wrap', gap: 4.5 }}>
+                  {DESK_PROP_IDS.map((pid) => {
+                    const active = selectedLive.deskProps[pid];
+                    return (
+                      <button
+                        key={pid}
+                        type="button"
+                        data-testid={`slice-prop-${pid}`}
+                        onClick={() => ctrlRef.current?.toggleDeskProp(selectedLive.id, pid)}
+                        style={{
+                          padding: '3.5px 8px',
+                          borderRadius: 999,
+                          border: active
+                            ? '1px solid #D6B889'
+                            : isNoir
+                              ? '1px solid rgba(255,255,255,0.14)'
+                              : '1px solid rgba(24,24,27,0.16)',
+                          background: active ? '#D6B889' : 'transparent',
+                          color: active ? '#0E0F12' : 'inherit',
+                          fontSize: 10.5,
+                          fontWeight: active ? 700 : 600,
+                          cursor: 'pointer',
+                        }}
+                      >
+                        {active ? '✓ ' : '+ '}
+                        {DESK_PROP_LABELS_KO[pid]}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+
+            <div
+              style={{
+                marginTop: 8,
+                padding: '7px 9px',
+                borderRadius: 8,
+                fontSize: 11.5,
+                lineHeight: 1.4,
+                background: isNoir ? 'rgba(255,255,255,0.06)' : 'rgba(24,24,27,0.05)',
+              }}
+            >
+              {selectedLive.statusKo}
+              {selectedLive.latestExternalUrl && (
+                <div style={{ marginTop: 5 }}>
+                  <a
+                    href={selectedLive.latestExternalUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    data-testid="slice-actor-external-link"
+                    style={{ fontSize: 11, fontWeight: 700, color: '#38BDF8', textDecoration: 'none' }}
+                  >
+                    원본 PR · 아티팩트 열기 ↗
+                  </a>
+                </div>
+              )}
+            </div>
+            <div style={{ marginTop: 8, display: 'flex', gap: 6 }}>
+              <button
+                type="button"
+                data-testid="slice-follow-actor"
+                onClick={() => handleToggleFollow(selectedLive.id)}
+                style={{
+                  flex: 1,
+                  padding: '6px 9px',
+                  borderRadius: 8,
+                  border:
+                    snapshot?.followActorId === selectedLive.id
+                      ? '1px solid #4ADE80'
+                      : '1px solid rgba(214, 184, 137, 0.5)',
+                  background:
+                    snapshot?.followActorId === selectedLive.id
+                      ? '#4ADE80'
+                      : 'rgba(214, 184, 137, 0.14)',
+                  color: snapshot?.followActorId === selectedLive.id ? '#0E0F12' : 'inherit',
+                  fontSize: 11.5,
+                  fontWeight: 700,
+                  cursor: 'pointer',
+                }}
+              >
+                {snapshot?.followActorId === selectedLive.id
+                  ? '● 카메라 추적 활성 (해제)'
+                  : selectedLive.activity === 'WALKING'
+                    ? '이동 경로 따라가기'
+                    : '카메라 추적 고정'}
+              </button>
+            </div>
+          </aside>
+        )
+  );
+}

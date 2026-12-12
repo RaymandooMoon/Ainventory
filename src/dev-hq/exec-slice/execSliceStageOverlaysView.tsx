@@ -1,0 +1,358 @@
+import '../devHq.css';
+import './execSuiteSlice.css';
+import type { useSliceCoreState } from './execSliceCoreState.ts';
+import type { useSliceLiveEffects } from './execSliceLiveEffects.ts';
+import type { useSliceViewModel } from './execSliceViewModel.ts';
+import type { createSliceCommandActions } from './execSliceCommandActions.ts';
+
+/** Executive movement and meaning strip. */
+export function renderMissionStrip(
+  v: ReturnType<typeof useSliceCoreState> & ReturnType<typeof useSliceLiveEffects> & ReturnType<typeof useSliceViewModel> & ReturnType<typeof createSliceCommandActions>,
+) {
+  const { hudHidden, projectSnapshot, missionStripCollapsed, setMissionStripCollapsed, publicViewMode, selected, snapshot, brainThinkingAgentId, toggleRightDrawer, isNoir, handleFocusActorFromAinTalk } = v;
+  return (
+!hudHidden && !publicViewMode && !selected && snapshot && (
+          <div
+            data-testid="slice-live-mission-strip"
+            className="exec-slice-mission-strip"
+            style={{
+              position: 'absolute',
+              top: 14,
+              left: 14,
+              zIndex: 16,
+              width: missionStripCollapsed ? 'auto' : 308,
+              maxWidth: 'calc(100vw - 28px)',
+              borderRadius: 12,
+              padding: missionStripCollapsed ? '6px 10px' : '8px 10px',
+              background: isNoir ? 'rgba(14, 16, 21, 0.84)' : 'rgba(255, 255, 255, 0.90)',
+              border: isNoir ? '1px solid rgba(255,255,255,0.12)' : '1px solid rgba(24,24,27,0.12)',
+              backdropFilter: 'blur(14px)',
+              boxShadow: '0 10px 28px rgba(0,0,0,0.24)',
+              fontVariantNumeric: 'tabular-nums',
+            }}
+          >
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+              <button
+                type="button"
+                onClick={() => setMissionStripCollapsed((prev) => !prev)}
+                style={{
+                  border: 'none',
+                  background: 'transparent',
+                  color: 'inherit',
+                  padding: 0,
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: 6,
+                  fontSize: 11,
+                  fontWeight: 700,
+                  cursor: 'pointer',
+                }}
+              >
+                <span style={{ width: 6.5, height: 6.5, borderRadius: '50%', background: '#4ADE80' }} />
+                <span>
+                  실 프로젝트 동작 모니터
+                  {projectSnapshot ? ` · P0 ${projectSnapshot.secrets.pendingP0Count}건` : ''}
+                </span>
+                <span style={{ opacity: 0.6, fontSize: 10 }}>{missionStripCollapsed ? '▾' : '▴'}</span>
+              </button>
+              {!missionStripCollapsed && (
+                <button
+                  type="button"
+                  onClick={() => toggleRightDrawer('monitor')}
+                  style={{
+                    border: 'none',
+                    background: 'transparent',
+                    color: isNoir ? '#86EFAC' : '#166534',
+                    fontSize: 10.5,
+                    fontWeight: 700,
+                    cursor: 'pointer',
+                    padding: 0,
+                  }}
+                >
+                  상세 ↗
+                </button>
+              )}
+            </div>
+
+            {!missionStripCollapsed && (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 5, marginTop: 7 }}>
+                {snapshot.actors.map((actor) => {
+                  const isMoving = actor.activity === 'WALKING';
+                  const isThinking = brainThinkingAgentId === actor.id;
+                  return (
+                    <button
+                      key={actor.id}
+                      type="button"
+                      data-testid={`mission-strip-actor-${actor.id}`}
+                      onClick={() => handleFocusActorFromAinTalk(actor.id)}
+                      style={{
+                        display: 'flex',
+                        flexDirection: 'column',
+                        gap: 2,
+                        textAlign: 'left',
+                        width: '100%',
+                        padding: '5px 7px',
+                        borderRadius: 8,
+                        border: isMoving
+                          ? '1px solid rgba(74, 222, 128, 0.45)'
+                          : isNoir
+                            ? '1px solid rgba(255,255,255,0.08)'
+                            : '1px solid rgba(24,24,27,0.08)',
+                        background: isNoir ? 'rgba(255,255,255,0.04)' : 'rgba(24,24,27,0.035)',
+                        color: 'inherit',
+                        cursor: 'pointer',
+                      }}
+                    >
+                      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 6 }}>
+                        <span style={{ fontSize: 10.5, fontWeight: 700 }}>
+                          {actor.nickname} · {actor.roleBadge}
+                        </span>
+                        <span
+                          style={{
+                            fontSize: 9.5,
+                            fontWeight: 700,
+                            color: isThinking
+                              ? '#FDE68A'
+                              : isMoving
+                                ? isNoir
+                                  ? '#86EFAC'
+                                  : '#166534'
+                                : isNoir
+                                  ? '#A1A1AA'
+                                  : '#52525B',
+                          }}
+                        >
+                          {isThinking ? '실무 판단 중...' : actor.actionLocationLabelKo}
+                        </span>
+                      </div>
+                      <div
+                        style={{
+                          fontSize: 10.5,
+                          opacity: 0.88,
+                          overflow: 'hidden',
+                          textOverflow: 'ellipsis',
+                          whiteSpace: 'nowrap',
+                        }}
+                      >
+                        {actor.actionMeaningKo || actor.statusKo}
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        )
+  );
+}
+
+/** Floating zoom controls. */
+export function renderZoomControls(
+  v: ReturnType<typeof useSliceCoreState> & ReturnType<typeof useSliceLiveEffects> & ReturnType<typeof useSliceViewModel> & ReturnType<typeof createSliceCommandActions>,
+) {
+  const { ctrlRef, setPreset, snapshot, isNoir } = v;
+  return (
+        <div
+          data-testid="slice-zoom-dock"
+          className={`exec-slice-zoom-dock ${isNoir ? 'is-noir' : 'is-day'}`}
+          role="group"
+          aria-label="화면 줌 조절"
+        >
+          <button
+            type="button"
+            data-testid="slice-zoom-out"
+            className="exec-slice-zoom-btn"
+            aria-label="축소"
+            onClick={() => ctrlRef.current?.zoomBy(0.82)}
+          >
+            −
+          </button>
+          <button
+            type="button"
+            data-testid="slice-zoom-reset"
+            className="exec-slice-zoom-btn exec-slice-zoom-readout"
+            aria-label="화면 배율 초기화"
+            onClick={() => {
+              setPreset('ALL');
+              ctrlRef.current?.resetCamera();
+            }}
+          >
+            {Math.round((snapshot?.zoom ?? 1) * 100)}%
+          </button>
+          <button
+            type="button"
+            data-testid="slice-zoom-in"
+            className="exec-slice-zoom-btn"
+            aria-label="확대"
+            onClick={() => ctrlRef.current?.zoomBy(1.22)}
+          >
+            +
+          </button>
+        </div>
+  );
+}
+
+/** Restore pill in HUD wallpaper mode. */
+export function renderHudRestore(
+  v: ReturnType<typeof useSliceCoreState> & ReturnType<typeof useSliceLiveEffects> & ReturnType<typeof useSliceViewModel> & ReturnType<typeof createSliceCommandActions>,
+) {
+  const { hudHidden, setHudHidden, publicViewMode, approvals, toggleRightDrawer } = v;
+  return (
+hudHidden && (
+          <div
+            style={{
+              position: 'absolute',
+              bottom: 16,
+              right: 16,
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: 6,
+              zIndex: 25,
+            }}
+          >
+            {!publicViewMode && approvals.length > 0 && (
+              <button
+                type="button"
+                data-testid="slice-hud-quick-approval"
+                onClick={() => {
+                  setHudHidden(false);
+                  toggleRightDrawer('inbox', 'approvals');
+                }}
+                className="exec-slice-approval-pulse"
+                style={{
+                  padding: '7px 13px',
+                  borderRadius: 999,
+                  border: '1px solid rgba(251, 191, 36, 0.8)',
+                  background: 'rgba(24, 18, 8, 0.88)',
+                  color: '#FDE68A',
+                  backdropFilter: 'blur(12px)',
+                  fontSize: 11.5,
+                  fontWeight: 700,
+                  cursor: 'pointer',
+                  fontVariantNumeric: 'tabular-nums',
+                }}
+              >
+                ● 결재 대기 {approvals.length}건 바로 확인
+              </button>
+            )}
+            <button
+              type="button"
+              data-testid="slice-hud-restore"
+              onClick={() => setHudHidden(false)}
+              style={{
+                padding: '7px 14px',
+                borderRadius: 999,
+                border: '1px solid rgba(255,255,255,0.22)',
+                background: 'rgba(14, 15, 18, 0.78)',
+                color: '#F4F4F5',
+                backdropFilter: 'blur(12px)',
+                fontSize: 11.5,
+                fontWeight: 700,
+                cursor: 'pointer',
+                boxShadow: '0 8px 24px rgba(0,0,0,0.38)',
+              }}
+            >
+              HUD 복원 (H)
+            </button>
+          </div>
+        )
+  );
+}
+
+/** Human approval card. */
+export function renderApprovalCard(
+  v: ReturnType<typeof useSliceCoreState> & ReturnType<typeof useSliceLiveEffects> & ReturnType<typeof useSliceViewModel> & ReturnType<typeof createSliceCommandActions>,
+) {
+  const { rightDrawer, hudHidden, publicViewMode, approvalHighlight, approvals, toggleRightDrawer, handleApprovalDecision, isNoir } = v;
+  return (
+!hudHidden && !publicViewMode && approvals.length > 0 && rightDrawer !== 'inbox' && (
+          <aside
+            data-testid="slice-approval-card"
+            style={{
+              position: 'absolute',
+              bottom: 16,
+              right: 16,
+              width: 304,
+              maxWidth: 'calc(100vw - 32px)',
+              padding: 13,
+              borderRadius: 14,
+              background: isNoir ? 'rgba(18, 20, 25, 0.95)' : 'rgba(255, 255, 255, 0.96)',
+              border: approvalHighlight ? '2px solid #4ADE80' : '1px solid rgba(214, 184, 137, 0.65)',
+              backdropFilter: 'blur(12px)',
+              boxShadow: approvalHighlight
+                ? '0 0 0 4px rgba(74,222,128,0.25), 0 14px 36px rgba(0,0,0,0.36)'
+                : '0 14px 36px rgba(0,0,0,0.34)',
+              zIndex: 24,
+              transition: 'box-shadow 0.25s ease, border-color 0.25s ease',
+            }}
+          >
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 4 }}>
+              <span style={{ fontSize: 10.5, fontWeight: 700, color: '#D6B889' }}>
+                ● 외부 AI 승인 요청 ({approvals[0].sourceApp})
+              </span>
+              {approvals[0].externalUrl && (
+                <a
+                  href={approvals[0].externalUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  data-testid="slice-approval-external-link"
+                  style={{ fontSize: 10.5, fontWeight: 700, color: '#38BDF8', textDecoration: 'none' }}
+                >
+                  원본 확인 ↗
+                </a>
+              )}
+            </div>
+            <div style={{ fontSize: 13, fontWeight: 700, lineHeight: 1.35 }}>{approvals[0].title}</div>
+            {approvals[0].summary && (
+              <div style={{ fontSize: 11.5, opacity: 0.78, marginTop: 5, lineHeight: 1.4 }}>{approvals[0].summary}</div>
+            )}
+            <div style={{ display: 'flex', gap: 7, marginTop: 11 }}>
+              <button
+                type="button"
+                data-testid="slice-approve-btn"
+                onClick={() => {
+                  const act = approvals[0].actionType;
+                  if (act === 'github_merge' || act === 'github_workflow' || act === 'cbt_approve') {
+                    toggleRightDrawer('inbox', 'approvals');
+                  } else {
+                    void handleApprovalDecision(approvals[0], 'approve');
+                  }
+                }}
+                style={{
+                  flex: 1,
+                  padding: '6.5px 10px',
+                  borderRadius: 9,
+                  border: 'none',
+                  background: '#4ADE80',
+                  color: '#0E0F12',
+                  fontSize: 12,
+                  fontWeight: 700,
+                  cursor: 'pointer',
+                }}
+              >
+                {approvals[0].actionType && approvals[0].actionType !== 'standard'
+                  ? '2단계 안전 확인 →'
+                  : '승인 · 즉시 실행'}
+              </button>
+              <button
+                type="button"
+                data-testid="slice-reject-btn"
+                onClick={() => void handleApprovalDecision(approvals[0], 'reject')}
+                style={{
+                  padding: '6.5px 12px',
+                  borderRadius: 9,
+                  border: isNoir ? '1px solid rgba(255,255,255,0.2)' : '1px solid rgba(24,24,27,0.2)',
+                  background: 'transparent',
+                  color: 'inherit',
+                  fontSize: 12,
+                  fontWeight: 600,
+                  cursor: 'pointer',
+                }}
+              >
+                반려
+              </button>
+            </div>
+          </aside>
+        )
+  );
+}

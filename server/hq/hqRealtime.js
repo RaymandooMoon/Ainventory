@@ -1,0 +1,103 @@
+/**
+ * Workstream B, server side: one-time WebSocket tickets and signed event
+ * publishing to the hq-realtime worker (workers/hq-realtime).
+ *
+ * Off unless HQ_DO_INTERNAL_SIGNING_KEY (32+ chars) and HQ_REALTIME_ORIGIN
+ * (https, or http on a non-production runtime) are both set. When off, the
+ * ticket route answers 503 and publishing is a no-op, so nothing else changes.
+ */
+import { randomUUID } from 'node:crypto';
+import {
+  HQ_REALTIME_EVENT_TYPES,
+  HQ_REALTIME_PROTOCOL,
+  HQ_REALTIME_TICKET_PREFIX,
+  isHqRealtimeKeyUsable,
+  signHqRealtimeEvent,
+  signHqRealtimeTicket,
+} from '../../src/shared/hqRealtimeTicket.js';
+import { isProductionRuntime } from '../authenticity/partnerRegistry.js';
+import { asyncRoute, loadWorkspace } from './hqHttp.js';
+import { HqError } from './hqWorkspaceService.js';
+
+const PUBLISH_TIMEOUT_MS = 3000;
+
+/** @param {Record<string, string | undefined>} env */
+export function resolveHqRealtimeConfig(env) {
+  const key = env.HQ_DO_INTERNAL_SIGNING_KEY;
+  if (!isHqRealtimeKeyUsable(key)) return null;
+  let origin;
+  try {
+    origin = new URL(String(env.HQ_REALTIME_ORIGIN || ''));
+  } catch {
+    return null;
+  }
+  const secure = origin.protocol === 'https:';
+  if (!secure && !(origin.protocol === 'http:' && !isProductionRuntime(env))) return null;
+  return {
+    key: /** @type {string} */ (key),
+    httpOrigin: origin.origin,
+    socketUrl: `${secure ? 'wss' : 'ws'}://${origin.host}/ws`,
+  };
+}
+
+export function registerHqRealtimeRoutes(router, { db, env }) {
+  router.post('/workspaces/:workspaceId/ws-ticket', asyncRoute(async (req, res) => {
+    const config = resolveHqRealtimeConfig(env);
+    if (!config) throw new HqError('HQ_REALTIME_UNCONFIGURED', 503);
+    const ws = await loadWorkspace(db, req);
+    const ticket = await signHqRealtimeTicket(config.key, { workspaceId: ws.id, userId: req.hqUser.id, role: ws.role });
+    res.set('Cache-Control', 'no-store');
+    res.status(201).json({
+      ok: true,
+      ticket,
+      url: config.socketUrl,
+      protocols: [HQ_REALTIME_PROTOCOL, `${HQ_REALTIME_TICKET_PREFIX}${ticket}`],
+      expiresInSeconds: 60,
+    });
+  }));
+}
+
+/**
+ * Signed POST to the worker. Never follows redirects, so a misconfigured origin
+ * cannot forward the signed body elsewhere. Never throws.
+ */
+async function postSigned(config, { workspaceId, scope, body, fetchImpl, logger, label }) {
+  try {
+    const timestamp = Date.now();
+    const signature = await signHqRealtimeEvent(config.key, { timestamp, workspaceId, body, scope });
+    const path = scope === 'revoke' ? 'revoke' : 'events';
+    const res = await fetchImpl(`${config.httpOrigin}/internal/workspaces/${encodeURIComponent(workspaceId)}/${path}`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', 'x-hq-timestamp': String(timestamp), 'x-hq-signature': signature },
+      body,
+      redirect: 'error',
+      signal: AbortSignal.timeout(PUBLISH_TIMEOUT_MS),
+    });
+    if (!res.ok) await res.body?.cancel();
+    return res.ok;
+  } catch (err) {
+    logger.warn('[hq-realtime] call failed', label, err instanceof Error ? err.name : 'unknown');
+    return false;
+  }
+}
+
+/**
+ * Returns publish(workspaceId, type, data) → Promise<boolean>, with
+ * publish.revokeUser(workspaceId, userId). Best effort: the database stays the
+ * source of truth and nothing here throws.
+ * @param {{ env: Record<string, string | undefined>, fetchImpl?: typeof fetch, logger?: { warn: (...a: unknown[]) => void } }} options
+ */
+export function createHqRealtimePublisher({ env, fetchImpl = fetch, logger = console }) {
+  async function publish(workspaceId, type, data) {
+    const config = resolveHqRealtimeConfig(env);
+    if (!config || !HQ_REALTIME_EVENT_TYPES.includes(type)) return false;
+    const body = JSON.stringify({ id: randomUUID(), type, at: new Date().toISOString(), data });
+    return postSigned(config, { workspaceId, scope: 'event', body, fetchImpl, logger, label: type });
+  }
+  publish.revokeUser = async function revokeUser(workspaceId, userId) {
+    const config = resolveHqRealtimeConfig(env);
+    if (!config) return false;
+    return postSigned(config, { workspaceId, scope: 'revoke', body: JSON.stringify({ userId }), fetchImpl, logger, label: 'revoke' });
+  };
+  return publish;
+}

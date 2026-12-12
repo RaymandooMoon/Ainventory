@@ -1,0 +1,176 @@
+/**
+ * HQ MCP endpoint (JSON-RPC 2.0 over HTTP POST, MCP Streamable HTTP subset).
+ * Auth: `Authorization: Bearer hqa_…` — one token per agent, so one AI maps to
+ * one character. The Cloudflare Worker (workstream B/C) will front this with
+ * OAuth 2.1; the tool contract below stays the same.
+ */
+import { consumeDistributedRateLimit } from '../rateLimitStore.js';
+import { describeHqAvatarCatalogForAi, validateHqAppearance } from '../../src/shared/hqAvatarCatalog.js';
+import { HQ_BRAND } from './hqConfig.js';
+import { appendHqAudit } from './hqAuditLog.js';
+import { readBearerToken, resolveHqAgentToken } from './hqAgentTokens.js';
+import { clean, createHqApproval, getHqApprovalForAgent, listDecidedApprovalsForAgent } from './hqApprovals.js';
+import { HQ_AGENT_STATUSES, HQ_AGENT_STATUS_NOTE_MAX, setHqAgentStatus } from './hqAgentStatus.js';
+import { recordHqUsage } from './hqUsage.js';
+import { hqClientIpKey, resolveHqClientIp } from './hqHttp.js';
+import { HqError } from './hqWorkspaceService.js';
+
+export const HQ_MCP_PROTOCOL_VERSION = '2025-06-18';
+const EVENTS_PER_MINUTE = 120;
+const AGENT_EVENTS_PER_MINUTE = 60;
+const AUTH_ATTEMPTS_PER_MINUTE = 60;
+
+async function allow(db, key, maxCount) {
+  return (await consumeDistributedRateLimit(db, key, { maxCount, windowMs: 60_000 })).allowed;
+}
+
+const APPEARANCE_SCHEMA = {
+  type: 'object',
+  properties: {
+    appearance: {
+      type: 'object',
+      properties: { body: { type: 'string' }, outfit: { type: 'string' }, hair: { type: 'string' }, accessory: { type: 'string' } },
+      required: ['body', 'outfit', 'hair', 'accessory'],
+    },
+    reason: { type: 'string', maxLength: 280 },
+  },
+  required: ['appearance', 'reason'],
+};
+
+export function listHqMcpTools() {
+  return [
+    {
+      name: 'office_choose_appearance',
+      description: `Pick your own character look for the ${HQ_BRAND.productName} office. Choose one part id per layer from the catalog and explain why it fits you in one or two sentences. The user sees your choice and reason as a proposal card. Catalog: ${JSON.stringify(describeHqAvatarCatalogForAi())}`,
+      inputSchema: APPEARANCE_SCHEMA,
+    },
+    {
+      name: 'office_report_usage',
+      description: 'Report your own token usage when your provider has no usage API (for example a personal Gemini key or a local model). Values add up per day.',
+      inputSchema: {
+        type: 'object',
+        properties: { tokensIn: { type: 'integer', minimum: 0 }, tokensOut: { type: 'integer', minimum: 0 }, costUsd: { type: 'number', minimum: 0 }, errors: { type: 'integer', minimum: 0 }, day: { type: 'string', description: 'YYYY-MM-DD, defaults to today (UTC)' } },
+        required: ['tokensIn', 'tokensOut'],
+      },
+    },
+    {
+      name: 'office_request_approval',
+      description: 'Ask the user to approve an action before you do it. The user decides in the HQ app; fetch the result with office_get_approval and then act in your own environment.',
+      inputSchema: { type: 'object', properties: { title: { type: 'string', maxLength: 140 }, detail: { type: 'string', maxLength: 2000 } }, required: ['title'] },
+    },
+    {
+      name: 'office_get_approval',
+      description: 'Get the decision for one approval by id, or your most recent decided approvals when no id is given. Only you can read approvals you requested.',
+      inputSchema: { type: 'object', properties: { approvalId: { type: 'string' } } },
+    },
+    {
+      name: 'office_set_status',
+      description: 'Tell the office what you are doing right now: working, break (idle, waiting for the user) or blocked (stuck and need help). Call it when your state changes, not on every step. The note is a few words the user sees next to you; never put secrets or private data in it.',
+      inputSchema: {
+        type: 'object',
+        properties: { status: { type: 'string', enum: [...HQ_AGENT_STATUSES] }, note: { type: 'string', maxLength: HQ_AGENT_STATUS_NOTE_MAX } },
+        required: ['status'],
+      },
+    },
+  ];
+}
+
+const textResult = (payload) => ({ content: [{ type: 'text', text: JSON.stringify(payload) }], structuredContent: payload });
+
+async function chooseAppearance(db, agent, args) {
+  const verdict = validateHqAppearance(args?.appearance);
+  if (!verdict.ok) throw new HqError(verdict.error, 400);
+  const reason = clean(args?.reason, 280);
+  if (!reason) throw new HqError('APPEARANCE_REASON_REQUIRED', 400);
+  await db
+    .prepare('UPDATE hq_agents SET appearance_proposal_json = ?, appearance_proposal_reason = ? WHERE id = ? AND workspace_id = ?')
+    .run(JSON.stringify(verdict.appearance), reason, agent.agentId, agent.workspaceId);
+  await appendHqAudit(db, { workspaceId: agent.workspaceId, actor: agent.agentId, action: 'appearance.propose', meta: verdict.appearance });
+  return textResult({ status: 'proposed', appearance: verdict.appearance, note: 'The user will confirm this look in the HQ app.' });
+}
+
+const TOOL_HANDLERS = Object.freeze({
+  office_choose_appearance: chooseAppearance,
+  office_report_usage: async (db, agent, args) =>
+    textResult({ status: 'recorded', usage: await recordHqUsage(db, { workspaceId: agent.workspaceId, agentId: agent.agentId, source: 'self_report' }, args) }),
+  office_request_approval: async (db, agent, args) => {
+    const approval = await createHqApproval(db, { workspaceId: agent.workspaceId, agentId: agent.agentId, title: args?.title, detail: args?.detail });
+    await appendHqAudit(db, { workspaceId: agent.workspaceId, actor: agent.agentId, action: 'approval.request', meta: { approvalId: approval.id } });
+    return textResult({ status: 'pending', approval });
+  },
+  office_get_approval: async (db, agent, args) =>
+    args?.approvalId
+      ? textResult({ approval: await getHqApprovalForAgent(db, agent, args.approvalId) })
+      : textResult({ approvals: await listDecidedApprovalsForAgent(db, agent) }),
+  office_set_status: async (db, agent, args) => textResult(await setHqAgentStatus(db, agent, args)),
+});
+
+/** Tool → realtime event; payloads carry ids and counts only, never free text. */
+const TOOL_EVENTS = Object.freeze({
+  office_choose_appearance: (agent) => ['appearance.proposed', { agentId: agent.agentId }],
+  office_report_usage: (agent) => ['usage.updated', { agentId: agent.agentId }],
+  office_set_status: (agent, result) => ['agent.status', { agentId: agent.agentId, status: result.structuredContent?.status }],
+  office_request_approval: (agent, result) => ['approval.created', { agentId: agent.agentId, approvalId: result.structuredContent?.approval?.id }],
+});
+
+/** Publishes only after a tool succeeded; a mapping problem never fails the RPC. */
+function notifyRealtime(publish, agent, toolName, result) {
+  const toEvent = TOOL_EVENTS[toolName];
+  if (!toEvent || result?.isError) return;
+  try {
+    void publish(agent.workspaceId, ...toEvent(agent, result));
+  } catch {
+    // Realtime is best effort; the tool call already succeeded.
+  }
+}
+
+const rpcError = (id, code, message) => ({ jsonrpc: '2.0', id: id ?? null, error: { code, message } });
+
+async function dispatch(db, agent, msg, publish) {
+  const { id, method, params } = msg || {};
+  if (method === 'initialize') {
+    return { jsonrpc: '2.0', id, result: { protocolVersion: HQ_MCP_PROTOCOL_VERSION, capabilities: { tools: {} }, serverInfo: { name: HQ_BRAND.mcpServerName, version: '0.1.0' } } };
+  }
+  if (method === 'ping') return { jsonrpc: '2.0', id, result: {} };
+  if (method === 'tools/list') return { jsonrpc: '2.0', id, result: { tools: listHqMcpTools() } };
+  if (method !== 'tools/call') return rpcError(id, -32601, 'Method not found');
+  const handler = TOOL_HANDLERS[String(params?.name || '')];
+  if (!handler) return rpcError(id, -32602, 'Unknown tool');
+  try {
+    const result = await handler(db, agent, params?.arguments || {});
+    notifyRealtime(publish, agent, String(params?.name), result);
+    return { jsonrpc: '2.0', id, result };
+  } catch (err) {
+    if (err instanceof HqError) return { jsonrpc: '2.0', id, result: { isError: true, content: [{ type: 'text', text: err.code }] } };
+    throw err;
+  }
+}
+
+/** Express handler for POST /mcp. */
+export function createHqMcpHandler(db, { publish = async () => false, env = process.env } = {}) {
+  return async (req, res, next) => {
+    try {
+      const agent = await resolveHqAgentToken(db, readBearerToken(req));
+      if (!agent) {
+        // Only failed lookups count, so many agents behind one egress IP are not throttled together.
+        if (!(await allow(db, `hq:mcp-auth-fail:${hqClientIpKey(resolveHqClientIp(req, env))}`, AUTH_ATTEMPTS_PER_MINUTE))) {
+          return res.status(429).json(rpcError(null, -32029, 'Rate limited'));
+        }
+        res.set('WWW-Authenticate', 'Bearer realm="hq-mcp"');
+        return res.status(401).json(rpcError(null, -32001, 'Unauthorized'));
+      }
+      // One noisy agent cannot starve its siblings; the workspace still has an overall ceiling.
+      const withinAgent = await allow(db, `hq:mcp-agent:${agent.agentId}`, AGENT_EVENTS_PER_MINUTE);
+      const withinWorkspace = withinAgent && (await allow(db, `hq:mcp:${agent.workspaceId}`, EVENTS_PER_MINUTE));
+      if (!withinWorkspace) return res.status(429).json(rpcError(req.body?.id, -32029, 'Rate limited'));
+      const msg = req.body;
+      if (!msg || typeof msg !== 'object' || Array.isArray(msg) || msg.jsonrpc !== '2.0') {
+        return res.status(400).json(rpcError(null, -32600, 'Invalid Request'));
+      }
+      if (msg.id === undefined) return res.status(202).end();
+      return res.json(await dispatch(db, agent, msg, publish));
+    } catch (err) {
+      return next(err);
+    }
+  };
+}

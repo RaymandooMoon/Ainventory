@@ -260,7 +260,7 @@ app.use(
 
 const siteDistDir = path.join(ROOT_DIR, 'dist-site');
 if (fs.existsSync(siteDistDir)) {
-  for (const subRoute of ['/dev-slice', '/office-studio']) {
+  for (const subRoute of ['/dev-slice', '/office-studio', '/hq']) {
     const subDir = path.join(siteDistDir, subRoute.slice(1));
     if (fs.existsSync(subDir)) {
       app.use(subRoute, express.static(subDir, { etag: true }));

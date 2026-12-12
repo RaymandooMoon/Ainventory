@@ -10,9 +10,14 @@
  * Security Invariants (RES-008):
  *   - Reads `DEV_HQ_AGENT_TELEMETRY_TOKEN` (or `DEV_HQ_CHAIRMAN_TOKEN`) from
  *     environment or gitignored `.env.local`. Never prints or logs any token.
- *   - Strictly fail-open (1.5s timeout): telemetry outage never blocks real work.
+ *   - Strictly fail-open (1.5s legacy / 4s office-platform timeout): telemetry
+ *     outage never blocks real work.
+ *   - Office-platform sync signs its body with `OFFICE_PLATFORM_HMAC_SECRET`
+ *     (`x-office-signature: sha256=<hex>`) when set, and reports a token-free
+ *     `officePlatform.reason` (e.g. `NO_OFFICE_PLATFORM_CREDENTIAL`, `HTTP_401`).
  */
 
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 
@@ -59,6 +64,7 @@ export async function emitAgentPulse({
   endpointUrl = process.env.DEV_HQ_TELEMETRY_URL || 'https://ainvtry.com/api/dev-hq/agent-telemetry',
   officePlatformBaseUrl = process.env.OFFICE_PLATFORM_BASE_URL || 'https://ainvtry.com/api/office-platform/v1',
   fetchImpl = fetch,
+  officeTimeoutMs = 4000,
 } = {}) {
   loadLocalEnvSafe();
   const token = String(
@@ -66,6 +72,7 @@ export async function emitAgentPulse({
   ).trim();
   const officeApiKey = String(process.env.OFFICE_PLATFORM_API_KEY || '').trim();
   const chairmanToken = String(process.env.DEV_HQ_CHAIRMAN_TOKEN || '').trim();
+  const officeHmacSecret = String(process.env.OFFICE_PLATFORM_HMAC_SECRET || '').trim();
 
   if (!sessionId) {
     return { ok: false, skipped: true, reason: 'NO_TOKEN_OR_SESSION' };
@@ -115,31 +122,41 @@ export async function emitAgentPulse({
   };
 
   const emitOfficePlatform = async () => {
-    if (!officeApiKey && !chairmanToken) return { ok: false, skipped: true };
+    if (!officeApiKey && !chairmanToken) {
+      return { ok: false, status: 0, reason: 'NO_OFFICE_PLATFORM_CREDENTIAL' };
+    }
     const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 1500);
+    const safeTimeoutMs = Number.isFinite(officeTimeoutMs) && officeTimeoutMs > 0 ? officeTimeoutMs : 4000;
+    const timer = setTimeout(() => controller.abort(), safeTimeoutMs);
     try {
       const url = `${officePlatformBaseUrl.replace(/\/+$/, '')}/tenants/${encodeURIComponent(tenantId)}/adapters/agent-tool`;
+      const body = JSON.stringify({
+        source: officeToolSource,
+        phase: action,
+        agentId: primaryActor,
+        title: detailKo || titlePublicKo,
+        externalUrl: externalUrl || undefined,
+      });
+      const signature = officeHmacSecret
+        ? `sha256=${crypto.createHmac('sha256', officeHmacSecret).update(body).digest('hex')}`
+        : '';
       const res = await fetchImpl(url, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
           ...(officeApiKey ? { 'x-office-api-key': officeApiKey } : {}),
           ...(chairmanToken ? { 'x-chairman-token': chairmanToken } : {}),
+          ...(signature ? { 'x-office-signature': signature } : {}),
           'User-Agent': 'ainvtry-office-pulse/2.0',
         },
-        body: JSON.stringify({
-          source: officeToolSource,
-          phase: action,
-          agentId: primaryActor,
-          title: detailKo || titlePublicKo,
-          externalUrl: externalUrl || undefined,
-        }),
+        body,
         signal: controller.signal,
       });
-      return { ok: Boolean(res?.ok), status: res?.status || 0 };
+      const status = res?.status || 0;
+      const ok = Boolean(res?.ok);
+      return { ok, status, reason: ok ? '' : `HTTP_${status}` };
     } catch {
-      return { ok: false, skipped: true, reason: 'NETWORK_TIMEOUT' };
+      return { ok: false, status: 0, reason: controller.signal.aborted ? 'NETWORK_TIMEOUT' : 'NETWORK_ERROR' };
     } finally {
       clearTimeout(timer);
     }
@@ -152,7 +169,8 @@ export async function emitAgentPulse({
   return {
     ok: Boolean(legacyRes.ok || officeRes.ok),
     status: legacyRes.status || officeRes.status || 0,
-    officePlatformOk: Boolean(officeRes.ok),
+    officePlatformOk: officeRes.ok,
+    officePlatform: officeRes,
   };
 }
 

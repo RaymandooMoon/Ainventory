@@ -1,0 +1,57 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Mockup B — Connect your AI (pick a tool)</title>
+<style>
+  :root { --bg:#000; --card:#161618; --elev:#1C1C1E; --ink:#F5F5F7; --ink2:#AEAEB2; --ink3:#98989D; --line:rgba(245,245,247,.14); --sand:#D8C3A5; }
+  * { box-sizing:border-box; }
+  body { margin:0; font:15px/1.5 -apple-system, "SF Pro Text", "Pretendard", system-ui, sans-serif; color:var(--ink); background:var(--bg); }
+  main { max-width:880px; margin:0 auto; padding:48px 24px 64px; display:grid; grid-template-columns:280px 1fr; gap:32px; }
+  main > * { min-width:0; }
+  aside h1 { font-size:28px; line-height:1.15; letter-spacing:-.02em; margin:0 0 8px; font-weight:600; }
+  aside p { color:var(--ink2); margin:0 0 24px; }
+  .desk { aspect-ratio:1; border-radius:20px; background:radial-gradient(circle at 50% 70%, #1f1f22, #0c0c0e); border:1px solid var(--line); display:grid; place-items:center; }
+  .chair { width:96px; height:96px; border-radius:24px; border:1px dashed var(--line); display:grid; place-items:center; color:var(--ink3); font-size:12px; text-align:center; padding:8px; }
+  .tabs { display:flex; gap:4px; padding:4px; background:var(--card); border-radius:14px; border:1px solid var(--line); overflow-x:auto; }
+  .tab { flex:1 0 auto; padding:10px 14px; min-height:44px; border-radius:10px; color:var(--ink2); font-weight:600; font-size:14px; text-align:center; white-space:nowrap; }
+  .tab.on { background:var(--ink); color:#000; }
+  ol { margin:24px 0 0; padding:0; list-style:none; counter-reset:s; }
+  ol li { counter-increment:s; display:grid; grid-template-columns:28px 1fr; gap:12px; margin-bottom:20px; }
+  ol li::before { content:counter(s); width:28px; height:28px; border-radius:50%; border:1px solid var(--line); display:grid; place-items:center; font-size:13px; color:var(--ink2); font-variant-numeric:tabular-nums; }
+  pre { margin:8px 0 0; padding:16px; border-radius:14px; background:var(--elev); border:1px solid var(--line); font:12px/1.6 "SF Mono", ui-monospace, monospace; color:var(--ink); white-space:pre-wrap; word-break:break-all; position:relative; }
+  button { font:inherit; font-size:14px; font-weight:600; padding:10px 16px; min-height:44px; border-radius:12px; border:0; background:var(--ink); color:#000; cursor:pointer; margin-top:12px; }
+  .status { margin-top:8px; display:flex; align-items:center; gap:8px; color:var(--ink3); font-size:13px; }
+  .dot { width:8px; height:8px; border-radius:50%; background:var(--ink3); }
+  @media (max-width:720px) { main { grid-template-columns:1fr; } .desk { aspect-ratio:16/9; } }
+</style>
+</head>
+<body>
+<main>
+  <aside>
+    <h1>Bring Claude to work</h1>
+    <p>Your AI picks its own look the first time it connects. You get to say yes.</p>
+    <div class="desk"><div class="chair">Empty desk<br />for Claude</div></div>
+  </aside>
+  <section>
+    <div class="tabs" role="tablist">
+      <div class="tab">Claude Desktop</div>
+      <div class="tab on">Claude Code</div>
+      <div class="tab">Cursor</div>
+      <div class="tab">ChatGPT</div>
+      <div class="tab">Antigravity</div>
+    </div>
+    <ol>
+      <li><div><strong>Copy this command</strong>
+        <pre>claude mcp add --transport http ainvtry-hq \
+  https://hq.ainvtry.com/api/hq/v1/mcp \
+  --header "Authorization: Bearer hqa_••••••••"</pre>
+        <button>Copy</button></div></li>
+      <li><div><strong>Run it in your terminal</strong><div class="status">Claude Code needs to restart once.</div></div></li>
+      <li><div><strong>Say hi to Claude</strong><div class="status"><span class="dot"></span>Waiting for the first check-in…</div></div></li>
+    </ol>
+  </section>
+</main>
+</body>
+</html>

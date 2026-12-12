@@ -1,0 +1,58 @@
+/**
+ * Per-agent MCP credentials: one AI = one character (masterplan C).
+ * The raw token (`hqa_…`) is shown once on /connect; only its SHA-256 is stored.
+ * Issuing a new token for an agent revokes the previous one.
+ */
+import crypto from 'node:crypto';
+import { ensureHqSchema } from './hqSchema.js';
+
+export const HQ_AGENT_TOKEN_PREFIX = 'hqa_';
+const TOKEN_RE = /^hqa_[A-Za-z0-9_-]{43}$/;
+
+function hashToken(raw) {
+  return crypto.createHash('sha256').update(String(raw), 'utf8').digest('hex');
+}
+
+export async function issueHqAgentToken(db, workspaceId, agentId, now = new Date()) {
+  await ensureHqSchema(db);
+  const rawToken = `${HQ_AGENT_TOKEN_PREFIX}${crypto.randomBytes(32).toString('base64url')}`;
+  await db.transaction(async (tx) => {
+    await tx.prepare('DELETE FROM hq_agent_tokens WHERE agent_id = ?').run(agentId);
+    await tx
+      .prepare('INSERT INTO hq_agent_tokens (token_hash, agent_id, workspace_id, created_at) VALUES (?, ?, ?, ?)')
+      .run(hashToken(rawToken), agentId, workspaceId, now.toISOString());
+  });
+  return rawToken;
+}
+
+/** Resolves a bearer token to its agent; returns null for anything malformed or unknown. */
+export async function resolveHqAgentToken(db, rawToken) {
+  const token = String(rawToken || '').trim();
+  if (!TOKEN_RE.test(token)) return null;
+  await ensureHqSchema(db);
+  const row = await db
+    .prepare(
+      `SELECT t.agent_id, t.workspace_id, t.last_used_at, a.display_name, a.tool_kind, a.appearance_json
+       FROM hq_agent_tokens t JOIN hq_agents a ON a.id = t.agent_id AND a.workspace_id = t.workspace_id
+       WHERE t.token_hash = ?`
+    )
+    .get(hashToken(token));
+  if (!row) return null;
+  const lastUsedMs = row.last_used_at ? Date.parse(String(row.last_used_at)) : 0;
+  if (Date.now() - lastUsedMs > 60_000) {
+    await db.prepare('UPDATE hq_agent_tokens SET last_used_at = ? WHERE token_hash = ?').run(new Date().toISOString(), hashToken(token));
+  }
+  return {
+    agentId: String(row.agent_id),
+    workspaceId: String(row.workspace_id),
+    displayName: String(row.display_name),
+    toolKind: String(row.tool_kind),
+    hasAppearance: Boolean(row.appearance_json),
+  };
+}
+
+export function readBearerToken(req) {
+  const header = String(req.headers?.authorization || '');
+  const match = /^Bearer\s+(\S+)$/i.exec(header);
+  return match ? match[1] : '';
+}

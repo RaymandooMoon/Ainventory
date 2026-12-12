@@ -209,6 +209,7 @@ import {
 import { registerBillingAndAccountRoutes } from './billingAndAccountRouter.js';
 import { ensureDevHqTables, registerDevHqRoutes } from './devHqRouter.js';
 import { createOfficePlatformRouter } from './officePlatformRouter.js';
+import { createHqRouter } from './hq/hqRouter.js';
 import { getServerGeminiClient } from './geminiClient.js';
 import { registerOpsBriefingRoutes } from './opsBriefingRouter.js';
 import { registerPhase1Routes } from './phase1Router.js';
@@ -1471,11 +1472,18 @@ export function createApiRouter(options = {}) {
   const AUTH_WEBHOOK_PATH_RE =
     /^\/(?:api\/)?authenticity\/webhooks\/(?:legitgrails|kr_atelier_partner)(?:\?.*)?$/i;
   const MAX_AUTH_WEBHOOK_BYTES = 128 * 1024;
+  const HQ_PATH_RE = /^\/(?:api\/)?hq\/v1(?:\/|$)/i;
+  const MAX_HQ_BODY_BYTES = 32 * 1024;
   router.use(
     express.json({
       limit: '24mb',
       verify: (req, _res, buf) => {
         const reqPath = String(req.originalUrl || req.url || '');
+        if (HQ_PATH_RE.test(reqPath) && buf.length > MAX_HQ_BODY_BYTES) {
+          const err = new Error('HQ payload too large');
+          err.status = 413;
+          throw err;
+        }
         if (AUTH_WEBHOOK_PATH_RE.test(reqPath)) {
           if (buf.length > MAX_AUTH_WEBHOOK_BYTES) {
             const err = new Error('Webhook payload too large');
@@ -3460,6 +3468,9 @@ export function createApiRouter(options = {}) {
     db,
     resolveOptionalSessionUser,
   });
+
+  // Spatial AI HQ product API (/api/hq/v1/*) — 404 unless HQ_ENABLED=1 (masterplan workstream A)
+  router.use('/hq/v1', createHqRouter({ db, env: process.env }));
 
   // White-Label Spatial AI HQ Platform — Universal Webhook, SSE Stream, Pull Command Bus & Native MCP Bridge (/api/office-platform/v1/*)
   router.use(

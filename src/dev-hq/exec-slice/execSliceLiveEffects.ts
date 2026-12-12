@@ -1,0 +1,453 @@
+import { useCallback, useEffect } from 'react';
+import '../devHq.css';
+import './execSuiteSlice.css';
+import { fetchDirectOpenMeteoWeather } from '../../utils/liveWeatherClient.ts';
+import { type DeskPropId, type ExecId } from './execSuiteSceneData.ts';
+import { mountExecSuiteSlice, type PlatformBridgeVisualEvent } from './execSuiteRenderer.ts';
+import type { LiveIntegrationStatus } from './officeCanvasOverlays.ts';
+import { type PendingApprovalItem } from './ApprovalCommandInboxDrawer.tsx';
+import { type QueuedCommandItem } from './OfficeIntegrationsDrawer.tsx';
+import { type ExecutiveActivityRecord, type RealProjectSnapshotDto } from './LiveProjectMonitorDrawer.tsx';
+import {
+  AgentBrainModelOption,
+  AgentBrainProfileState,
+  createTenantDefaultIntegrations,
+  mapOpenMeteoToSliceWeather,
+} from './execSliceShared.ts';
+import type { useSliceCoreState } from './execSliceCoreState.ts';
+
+/** Renderer mount, live bridge, probes and project-snapshot effects. */
+export function useSliceLiveEffects(s: ReturnType<typeof useSliceCoreState>) {
+  const {
+    canvasRef,
+    ctrlRef,
+    pack,
+    activeRoomId,
+    setActiveRoomId,
+    solarHour,
+    weather,
+    setWeather,
+    setLiveWeatherBadge,
+    setCurtainsClosed,
+    lightsMode,
+    showWalkmask,
+    setRightDrawer,
+    setInboxInitialTab,
+    hudHidden,
+    setProjectSnapshot,
+    setProjectRefreshing,
+    setActivityLog,
+    publicViewMode,
+    selected,
+    setSelected,
+    snapshot,
+    setSnapshot,
+    setBridgeConnected,
+    setAllApprovals,
+    setApprovalHighlight,
+    commands,
+    setCommands,
+    integrations,
+    setIntegrations,
+    setInitialProbeDone,
+    latestHeadline,
+    setLatestHeadline,
+    setProbing,
+    setBrainModels,
+    setAgentBrainProfiles,
+    latestThinkContextRef,
+    approvals,
+    notifyIfEnabled,
+    nextThinkAtByAgentRef,
+    thinkingLockRef,
+    triggerAgentBrainThink,
+  } = s;
+  useEffect(() => {
+    const canvas = canvasRef.current;
+    if (!canvas) return undefined;
+    const ctrl = mountExecSuiteSlice(canvas, {
+      initialRoomId: activeRoomId,
+      initialHour: solarHour,
+      initialWeather: weather,
+      officePack: pack,
+      onSelectActor: (a) => setSelected(a),
+      onClickDeskProp: (_actorId: ExecId, prop: DeskPropId) => {
+        if (prop === 'documents') {
+          setApprovalHighlight(true);
+          setRightDrawer('inbox');
+          setInboxInitialTab('approvals');
+          window.setTimeout(() => setApprovalHighlight(false), 2000);
+        }
+      },
+      onSnapshot: (snap) => {
+        setSnapshot(snap);
+        setActiveRoomId(snap.activeRoomId);
+        setCurtainsClosed(snap.curtainsClosed);
+      },
+    });
+    ctrlRef.current = ctrl;
+    setSnapshot(ctrl.getSnapshot());
+    return () => {
+      ctrl.destroy();
+      ctrlRef.current = null;
+    };
+  }, [triggerAgentBrainThink]);
+
+  // Fetch per-agent LLM Brain profiles when tenant changes
+  useEffect(() => {
+    const tenantId = pack.tenant.tenantId || 'invtry-hq';
+    let cancelled = false;
+    void fetch(`/api/office-platform/v1/tenants/${encodeURIComponent(tenantId)}/agent-brains`, { cache: 'no-store' })
+      .then((r) => (r.ok ? r.json() : null))
+      .then(
+        (
+          data: {
+            ok?: boolean;
+            models?: AgentBrainModelOption[];
+            profiles?: Record<string, AgentBrainProfileState>;
+          } | null
+        ) => {
+          if (cancelled || !data?.ok) return;
+          if (Array.isArray(data.models) && data.models.length > 0) {
+            setBrainModels(data.models);
+          }
+          if (data.profiles && typeof data.profiles === 'object') {
+            setAgentBrainProfiles((prev) => ({ ...prev, ...data.profiles }));
+          }
+        }
+      )
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [pack.tenant.tenantId]);
+
+  // Independent per-agent free-will scheduler: each executive follows their own nextThinkSec rhythm
+  useEffect(() => {
+    if (publicViewMode || snapshot?.autonomousRoamEnabled === false) return undefined;
+    const nowInit = Date.now();
+    const snapInit = ctrlRef.current?.getSnapshot();
+    if (snapInit) {
+      snapInit.actors.forEach((a, idx) => {
+        if (!nextThinkAtByAgentRef.current[a.id]) {
+          // Stagger initial independent decisions naturally (1.8s, 5.8s, 10.4s...)
+          nextThinkAtByAgentRef.current[a.id] = nowInit + 1800 + idx * 4200;
+        }
+      });
+    }
+
+    const pollIndependentWills = () => {
+      if (document.visibilityState !== 'visible' || thinkingLockRef.current) return;
+      const snap = ctrlRef.current?.getSnapshot();
+      if (!snap || snap.actors.length === 0) return;
+      const now = Date.now();
+      const dueActors = snap.actors.filter((a, idx) => {
+        const prof = latestThinkContextRef.current.profiles[a.id];
+        if (prof && !prof.autonomyEnabled) return false;
+        if (a.activity === 'WALKING') return false;
+        if (!nextThinkAtByAgentRef.current[a.id]) {
+          nextThinkAtByAgentRef.current[a.id] = now + 2000 + idx * 4200;
+          return false;
+        }
+        return now >= nextThinkAtByAgentRef.current[a.id];
+      });
+      if (dueActors.length === 0) return;
+      dueActors.sort((a, b) => (nextThinkAtByAgentRef.current[a.id] ?? 0) - (nextThinkAtByAgentRef.current[b.id] ?? 0));
+      const chosen = dueActors[0];
+      if (chosen) {
+        // Reserve next slot immediately to prevent double-firing before response resolves
+        nextThinkAtByAgentRef.current[chosen.id] = now + 22_000;
+        void triggerAgentBrainThink(chosen.id);
+      }
+    };
+
+    const interval = window.setInterval(pollIndependentWills, 1500);
+    return () => {
+      window.clearInterval(interval);
+    };
+  }, [publicViewMode, snapshot?.autonomousRoamEnabled, triggerAgentBrainThink]);
+
+  // Shift desktop camera slightly rightward when left Actor Inspector is open so name tags stay unobstructed
+  useEffect(() => {
+    ctrlRef.current?.setInspectorOpen(Boolean(!hudHidden && !publicViewMode && selected));
+  }, [hudHidden, publicViewMode, selected]);
+
+  // Bind any dynamically loaded or switched `OfficePackManifest` 100% into the live canvas engine!
+  useEffect(() => {
+    ctrlRef.current?.applyOfficePack(pack);
+  }, [pack]);
+
+  useEffect(() => {
+    ctrlRef.current?.setSolarHour(solarHour);
+  }, [solarHour]);
+
+  useEffect(() => {
+    ctrlRef.current?.setWeather(weather);
+  }, [weather]);
+
+  useEffect(() => {
+    ctrlRef.current?.setLightsMode(lightsMode);
+  }, [lightsMode]);
+
+  useEffect(() => {
+    ctrlRef.current?.setShowWalkmask(showWalkmask);
+  }, [showWalkmask]);
+
+  // Sync live 6-system telemetry directly into the Boardroom's ultra-wide OLED War-Room Wall!
+  useEffect(() => {
+    ctrlRef.current?.setOledTelemetry({
+      brandName: pack.tenant.brandName,
+      accentHex: pack.tenant.accentHex || '#D6B889',
+      pendingApprovals: approvals.length,
+      pendingCommands: commands.filter((c) => c.status === 'pending').length,
+      latestHeadline,
+      integrations,
+    });
+  }, [pack.tenant.brandName, pack.tenant.accentHex, approvals.length, commands, latestHeadline, integrations]);
+
+  // 1:1 Live Weather Sync driven by tenant's `OfficePackManifest` lat/lon
+  useEffect(() => {
+    let active = true;
+    setLiveWeatherBadge(`${pack.tenant.cityNameKo} LIVE`);
+    const loadLiveWeather = async () => {
+      try {
+        const w = await fetchDirectOpenMeteoWeather({
+          cityKey: pack.tenant.cityKey,
+          cityName: pack.tenant.cityNameKo,
+          lat: pack.tenant.lat,
+          lon: pack.tenant.lon,
+          dayTarget: 'today',
+        });
+        if (!active || !w) return;
+        const mapped = mapOpenMeteoToSliceWeather(w.currentWeatherCode ?? w.weatherCode, w.airQuality?.grade);
+        const temp = Math.round(w.currentTemp ?? w.tempC);
+        setLiveWeatherBadge(`${pack.tenant.cityNameKo} ${temp}° · ${w.condition}`);
+        setWeather(mapped);
+      } catch {
+        // Offline safe fallback
+      }
+    };
+    void loadLiveWeather();
+    return () => {
+      active = false;
+    };
+  }, [pack.tenant.cityKey, pack.tenant.cityNameKo, pack.tenant.lat, pack.tenant.lon]);
+
+  // Live 6/6 Infrastructure Probe (Strictly Tenant-Isolated Repo & Probe URL)
+  const handleRunLiveProbe = useCallback(async () => {
+    const tenantId = pack.tenant.tenantId || 'invtry-hq';
+    const readTok =
+      typeof window !== 'undefined' ? new URLSearchParams(window.location.search).get('token')?.trim() || '' : '';
+    setProbing(true);
+    try {
+      const res = await fetch(`/api/office-platform/v1/tenants/${encodeURIComponent(tenantId)}/telemetry/live-probe`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          ...(readTok ? { 'x-office-read-token': readTok } : {}),
+        },
+        body: JSON.stringify({
+          githubRepo: pack.tenant.githubRepo || undefined,
+          probeUrl: pack.tenant.probeUrl || undefined,
+        }),
+      });
+      if (res.ok) {
+        const data = (await res.json()) as {
+          ok?: boolean;
+          integrations?: Record<string, LiveIntegrationStatus>;
+        };
+        if (data.ok && data.integrations) {
+          setIntegrations(data.integrations);
+          setLatestHeadline(`${pack.tenant.brandName} · 6대 커넥터 라이브 프로브 동기화 완료`);
+        }
+      }
+    } catch {
+      // ignore offline probe error
+    } finally {
+      setProbing(false);
+      setInitialProbeDone(true);
+    }
+  }, [pack.tenant.tenantId, pack.tenant.brandName, pack.tenant.githubRepo, pack.tenant.probeUrl]);
+
+  const loadRealProjectSnapshot = useCallback(
+    async (forceRefresh = false) => {
+      if (publicViewMode) return;
+      const tenantId = pack.tenant.tenantId || 'invtry-hq';
+      const readTok =
+        typeof window !== 'undefined' ? new URLSearchParams(window.location.search).get('token')?.trim() || '' : '';
+      setProjectRefreshing(true);
+      try {
+        const res = await fetch(
+          `/api/office-platform/v1/tenants/${encodeURIComponent(tenantId)}/project/snapshot${forceRefresh ? '?refresh=1' : ''}`,
+          {
+            cache: 'no-store',
+            headers: readTok ? { 'x-office-read-token': readTok } : undefined,
+          }
+        );
+        if (!res.ok) return;
+        const data = (await res.json()) as {
+          ok?: boolean;
+          snapshot?: RealProjectSnapshotDto;
+          activityLog?: ExecutiveActivityRecord[];
+        };
+        if (data.ok) {
+          if (data.snapshot) setProjectSnapshot(data.snapshot);
+          if (Array.isArray(data.activityLog)) setActivityLog(data.activityLog);
+        }
+      } catch {
+        // Keep last project snapshot if offline
+      } finally {
+        setProjectRefreshing(false);
+      }
+    },
+    [pack.tenant.tenantId, publicViewMode]
+  );
+
+  useEffect(() => {
+    if (publicViewMode) return;
+    void loadRealProjectSnapshot(false);
+    const timer = window.setInterval(() => void loadRealProjectSnapshot(false), 30_000);
+    return () => window.clearInterval(timer);
+  }, [publicViewMode, loadRealProjectSnapshot]);
+
+  // Universal External Agent & App Bridge — Real-Time SSE Subscription + Tenant-Isolated State Hydration
+  useEffect(() => {
+    const tenantId = pack.tenant.tenantId || 'invtry-hq';
+    const readTok =
+      typeof window !== 'undefined' ? new URLSearchParams(window.location.search).get('token')?.trim() || '' : '';
+    let closed = false;
+
+    // Reset tenant-scoped telemetry immediately on tenant switch so external tenants never inherit iNVTRY metrics
+    setInitialProbeDone(false);
+    setAllApprovals([]);
+    setCommands([]);
+    setIntegrations(
+      createTenantDefaultIntegrations(
+        pack.tenant.githubRepo || (tenantId === 'invtry-hq' ? 'RaymandooMoon/Ainventory' : `${tenantId}/workspace`),
+        pack.tenant.probeUrl || (tenantId === 'invtry-hq' ? 'https://ainvtry.com/' : `https://${tenantId}.example/`)
+      )
+    );
+
+    void fetch(`/api/office-platform/v1/tenants/${encodeURIComponent(tenantId)}/state`, {
+      cache: 'no-store',
+      headers: readTok ? { 'x-office-read-token': readTok } : undefined,
+    })
+      .then((r) => (r.ok ? r.json() : null))
+      .then(
+        (
+          data: {
+            ok?: boolean;
+            approvals?: PendingApprovalItem[];
+            commands?: QueuedCommandItem[];
+            integrations?: Record<string, LiveIntegrationStatus>;
+            events?: PlatformBridgeVisualEvent[];
+          } | null
+        ) => {
+          if (closed || !data?.ok) return;
+          if (Array.isArray(data.approvals)) {
+            setAllApprovals(data.approvals);
+          }
+          if (Array.isArray(data.commands)) {
+            setCommands(data.commands);
+          }
+          if (data.integrations) {
+            setIntegrations((prev) => ({ ...prev, ...data.integrations }));
+          }
+          if (Array.isArray(data.events) && data.events.length > 0) {
+            setLatestHeadline(`[${data.events[0].sourceApp || 'live'}] ${data.events[0].title}`);
+            ctrlRef.current?.hydrateExternalEvents(data.events);
+          }
+        }
+      )
+      .catch(() => {});
+
+    // Run 1 non-blocking initial live 6/6 infrastructure probe on mount / tenant switch
+    void handleRunLiveProbe();
+
+    let es: EventSource | null = null;
+    try {
+      const streamQs = readTok ? `?token=${encodeURIComponent(readTok)}` : '';
+      es = new EventSource(`/api/office-platform/v1/tenants/${encodeURIComponent(tenantId)}/stream${streamQs}`);
+      es.addEventListener('connected', (msg) => {
+        if (closed) return;
+        setBridgeConnected(true);
+        try {
+          const payload = JSON.parse((msg as MessageEvent).data) as {
+            integrations?: Record<string, LiveIntegrationStatus>;
+          };
+          if (payload.integrations) {
+            setIntegrations((prev) => ({ ...prev, ...payload.integrations }));
+          }
+        } catch {
+          // ignore
+        }
+      });
+      es.addEventListener('office_event', (msg) => {
+        try {
+          const ev = JSON.parse((msg as MessageEvent).data) as PlatformBridgeVisualEvent;
+          setLatestHeadline(`[${ev.sourceApp || 'live'}] ${ev.title}`);
+          ctrlRef.current?.handlePlatformBridgeEvent(ev);
+          if (ev.action === 'ALERT' || ev.action === 'APPROVAL_REQUEST') {
+            notifyIfEnabled(`${pack.tenant.brandName} · ${ev.sourceApp || 'LIVE'}`, ev.title);
+            if (ev.sourceApp === 'github' || ev.sourceApp === 'gcp' || ev.sourceApp === 'cloudflare') {
+              ctrlRef.current?.triggerRelayBriefing(ev.title, ev.sourceApp);
+            }
+          }
+        } catch {
+          // ignore malformed SSE payload
+        }
+      });
+      es.addEventListener('approval_update', (msg) => {
+        try {
+          const item = JSON.parse((msg as MessageEvent).data) as PendingApprovalItem;
+          setAllApprovals((prev) => [item, ...prev.filter((p) => p.id !== item.id)].slice(0, 25));
+          if (item.status === 'pending') {
+            notifyIfEnabled(`${pack.tenant.brandName} · 결재 요청`, item.title);
+          }
+        } catch {
+          // ignore
+        }
+      });
+      es.addEventListener('command_update', (msg) => {
+        try {
+          const cmd = JSON.parse((msg as MessageEvent).data) as QueuedCommandItem;
+          setCommands((prev) => [cmd, ...prev.filter((c) => c.id !== cmd.id)].slice(0, 20));
+        } catch {
+          // ignore
+        }
+      });
+      es.addEventListener('integration_update', (msg) => {
+        try {
+          const item = JSON.parse((msg as MessageEvent).data) as LiveIntegrationStatus;
+          if (item?.id) {
+            setIntegrations((prev) => ({ ...prev, [item.id]: item }));
+          }
+        } catch {
+          // ignore
+        }
+      });
+      es.addEventListener('activity_log', (msg) => {
+        try {
+          const entry = JSON.parse((msg as MessageEvent).data) as ExecutiveActivityRecord;
+          if (entry?.id) {
+            setActivityLog((prev) => [entry, ...prev.filter((a) => a.id !== entry.id)].slice(0, 80));
+          }
+        } catch {
+          // ignore
+        }
+      });
+      es.onerror = () => {
+        if (!closed) setBridgeConnected(false);
+      };
+    } catch {
+      // EventSource unavailable
+    }
+
+    return () => {
+      closed = true;
+      es?.close();
+    };
+  }, [pack.tenant.tenantId, pack.tenant.brandName, pack.tenant.githubRepo, pack.tenant.probeUrl, handleRunLiveProbe, notifyIfEnabled]);
+
+  return { handleRunLiveProbe, loadRealProjectSnapshot };
+}

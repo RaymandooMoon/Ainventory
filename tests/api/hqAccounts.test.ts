@@ -1,0 +1,379 @@
+// [UPM-HQ-01] HQ accounts, workspaces, entitlements, audit, export & delete (/api/hq/v1, flag-gated)
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import http from 'node:http';
+import os from 'node:os';
+import path from 'node:path';
+import type { AddressInfo } from 'node:net';
+import express from 'express';
+import { createDatabaseAdapter } from '../../server/dbAdapter.js';
+import { createHqRouter } from '../../server/hq/hqRouter.js';
+import { setHqAgentStatus } from '../../server/hq/hqAgentStatus.js';
+
+type Env = Record<string, string | undefined>;
+type Json = Record<string, any>;
+
+const BASE_ENV: Env = { HQ_ENABLED: '1', HQ_AUTH_MOCK: '1', NODE_ENV: 'test' };
+
+async function startHq(env: Env, fetchImpl?: unknown, verifyIdToken?: unknown) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hq-api-'));
+  const handle = await createDatabaseAdapter({ databaseUrl: '', dbPath: path.join(dir, 'hq.db') });
+  const db = handle.db;
+  const app = express();
+  app.set('trust proxy', false);
+  app.use('/api/hq/v1', createHqRouter({ db, env, fetchImpl: fetchImpl as typeof fetch, verifyIdToken: verifyIdToken as never }));
+  const server = http.createServer(app);
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const { port } = server.address() as AddressInfo;
+  const close = async () => {
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+    handle.closeAndFlush?.();
+    fs.rmSync(dir, { recursive: true, force: true });
+  };
+  return { base: `http://127.0.0.1:${port}/api/hq/v1`, db, close };
+}
+
+function client(base: string) {
+  let cookie = '';
+  const call = async (method: string, route: string, body?: unknown, extraHeaders: Record<string, string> = {}) => {
+    const headers: Record<string, string> = { 'x-hq-request': '1', ...extraHeaders };
+    if (cookie) headers.cookie = cookie;
+    if (body !== undefined) headers['content-type'] = 'application/json';
+    const res = await fetch(`${base}${route}`, { method, headers, body: body === undefined ? undefined : JSON.stringify(body), redirect: 'manual' });
+    const setCookie = res.headers.get('set-cookie') || '';
+    const session = /hq_session=([^;]*)/.exec(setCookie);
+    if (session) cookie = session[1] ? `hq_session=${session[1]}` : '';
+    const text = await res.text();
+    let json: Json = {};
+    try {
+      json = text ? JSON.parse(text) : {};
+    } catch {
+      json = { raw: text };
+    }
+    return { status: res.status, json, headers: res.headers };
+  };
+  return { call, getCookie: () => cookie };
+}
+
+test('[UPM-HQ-01] HQ router is fully disabled (404 HQ_DISABLED) unless HQ_ENABLED=1', async () => {
+  const hq = await startHq({ HQ_AUTH_MOCK: '1' });
+  try {
+    const c = client(hq.base);
+    for (const route of ['/health', '/me', '/auth/github/start']) {
+      const res = await c.call('GET', route);
+      assert.equal(res.status, 404);
+      assert.equal(res.json.error, 'HQ_DISABLED');
+    }
+  } finally {
+    await hq.close();
+  }
+});
+
+test('[UPM-HQ-01] mock login creates a user + personal workspace; CSRF header required for writes', async () => {
+  const hq = await startHq(BASE_ENV);
+  try {
+    const c = client(hq.base);
+    const noCsrf = await fetch(`${hq.base}/auth/mock`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}' });
+    assert.equal(noCsrf.status, 403);
+
+    assert.equal((await c.call('GET', '/me')).status, 401);
+    const login = await c.call('POST', '/auth/mock', { provider: 'github', subject: 'gh-1', email: 'Dev@Example.com' });
+    assert.equal(login.status, 200);
+    assert.ok(c.getCookie().startsWith('hq_session='));
+    const me = await c.call('GET', '/me');
+    assert.equal(me.status, 200);
+    assert.equal(me.json.user.email, 'dev@example.com');
+    assert.equal(me.json.workspaces.length, 1);
+    assert.equal(me.json.workspaces[0].role, 'owner');
+
+    const again = await client(hq.base).call('POST', '/auth/mock', { provider: 'github', subject: 'gh-1' });
+    assert.equal(again.json.user.id, me.json.user.id, 'same provider subject maps to the same account');
+  } finally {
+    await hq.close();
+  }
+});
+
+test('[UPM-HQ-01] mock login is unavailable in production runtimes', async () => {
+  const hq = await startHq({ HQ_ENABLED: '1', HQ_AUTH_MOCK: '1', K_SERVICE: 'svc' });
+  try {
+    const res = await client(hq.base).call('POST', '/auth/mock', { subject: 'x' });
+    assert.equal(res.status, 404);
+  } finally {
+    await hq.close();
+  }
+});
+
+test('[UPM-HQ-01] beta workspace caps agents at 6 and isolates tenants', async () => {
+  const hq = await startHq(BASE_ENV);
+  try {
+    const owner = client(hq.base);
+    const login = await owner.call('POST', '/auth/mock', { subject: 'owner' });
+    const wsId = login.json.workspace.id;
+    for (let i = 0; i < 6; i += 1) {
+      const res = await owner.call('POST', `/workspaces/${wsId}/agents`, { displayName: `AI ${i}`, toolKind: 'claude' });
+      assert.equal(res.status, 201);
+    }
+    const seventh = await owner.call('POST', `/workspaces/${wsId}/agents`, { displayName: 'AI 7' });
+    assert.equal(seventh.status, 403);
+    assert.equal(seventh.json.error, 'HQ_ENTITLEMENT_MAX_AGENTS');
+
+    const detail = await owner.call('GET', `/workspaces/${wsId}`);
+    assert.equal(detail.json.agents.length, 6);
+    assert.equal(detail.json.entitlements.maxAgents, 6);
+    assert.equal(detail.json.entitlements.appearanceRechooseRemaining, 1);
+
+    const intruder = client(hq.base);
+    await intruder.call('POST', '/auth/mock', { subject: 'intruder' });
+    for (const route of [`/workspaces/${wsId}`, `/workspaces/${wsId}/agents`, `/workspaces/${wsId}/audit`]) {
+      const res = await intruder.call('GET', route);
+      assert.equal(res.status, 404, `${route} must not leak another tenant`);
+    }
+    assert.equal((await intruder.call('POST', `/workspaces/${wsId}/agents`, {})).status, 404);
+  } finally {
+    await hq.close();
+  }
+});
+
+test('[UPM-HQ-01] audit log records actions and never stores secret-looking meta', async () => {
+  const hq = await startHq(BASE_ENV);
+  try {
+    const c = client(hq.base);
+    const login = await c.call('POST', '/auth/mock', { subject: 'auditor' });
+    const wsId = login.json.workspace.id;
+    await c.call('POST', `/workspaces/${wsId}/agents`, { displayName: 'Claude' });
+    const audit = await c.call('GET', `/workspaces/${wsId}/audit`);
+    const actions = audit.json.entries.map((e: Json) => e.action);
+    assert.ok(actions.includes('user.signup'));
+    assert.ok(actions.includes('agent.create'));
+
+    const { appendHqAudit, listHqAudit } = await import('../../server/hq/hqAuditLog.js');
+    await appendHqAudit(hq.db, { workspaceId: wsId, actor: 't', action: 'probe', meta: { ['api' + 'Key']: 'x', ['access' + '_token']: 'y', ok: 1 } });
+    const entries = await listHqAudit(hq.db, wsId, 5);
+    const probe = entries.find((e: Json) => e.action === 'probe');
+    assert.deepEqual(probe?.meta, { ok: 1 });
+  } finally {
+    await hq.close();
+  }
+});
+
+test('[UPM-HQ-01] account export contains own data; delete hard-removes it and ends the session', async () => {
+  const hq = await startHq(BASE_ENV);
+  try {
+    const c = client(hq.base);
+    const login = await c.call('POST', '/auth/mock', { subject: 'leaver', email: 'leaver@example.com' });
+    const wsId = login.json.workspace.id;
+    const agent = (await c.call('POST', `/workspaces/${wsId}/agents`, { displayName: 'Cursor', toolKind: 'cursor' })).json.agent;
+    await setHqAgentStatus(hq.db, { agentId: agent.id, workspaceId: wsId }, { status: 'working', note: 'Refactoring' });
+    const exported = await c.call('GET', '/account/export');
+    assert.equal(exported.status, 200);
+    assert.equal(exported.json.format, 'hq-account-export/v1');
+    assert.equal(exported.json.workspaces[0].agents.length, 1);
+    assert.equal(exported.json.workspaces[0].agentStatus[0].note, 'Refactoring');
+    assert.equal(exported.json.workspaces[0].members[0].role, 'owner');
+    assert.deepEqual(exported.json.workspaces[0].approvals, []);
+    assert.match(String(exported.headers.get('content-disposition')), /attachment/);
+
+    const del = await c.call('DELETE', '/account');
+    assert.equal(del.status, 200);
+    assert.equal(del.json.deletedWorkspaces, 1);
+    assert.equal((await c.call('GET', '/me')).status, 401);
+    const left = await hq.db.prepare('SELECT COUNT(*) AS n FROM hq_agents WHERE workspace_id = ?').get(wsId);
+    assert.equal(Number(left.n), 0);
+    const statusLeft = await hq.db.prepare('SELECT COUNT(*) AS n FROM hq_agent_status WHERE workspace_id = ?').get(wsId);
+    assert.equal(Number(statusLeft.n), 0);
+    const users = await hq.db.prepare('SELECT COUNT(*) AS n FROM hq_users').get();
+    assert.equal(Number(users.n), 0);
+  } finally {
+    await hq.close();
+  }
+});
+
+test('[UPM-HQ-01] OAuth start returns 503 without config, and a PKCE redirect with config', async () => {
+  const off = await startHq(BASE_ENV);
+  try {
+    assert.equal((await client(off.base).call('GET', '/auth/github/start')).status, 503);
+    assert.equal((await client(off.base).call('GET', '/auth/twitter/start')).status, 404);
+  } finally {
+    await off.close();
+  }
+  const on = await startHq({ ...BASE_ENV, HQ_GITHUB_OAUTH_CLIENT_ID: 'cid', HQ_GITHUB_OAUTH_CLIENT_SECRET: 'test-only', HQ_OAUTH_STATE_SECRET: 'state-secret-for-tests', HQ_PUBLIC_ORIGIN: 'http://localhost:3000' });
+  try {
+    const res = await client(on.base).call('GET', '/auth/github/start');
+    assert.equal(res.status, 302);
+    const loc = new URL(String(res.headers.get('location')));
+    assert.equal(loc.host, 'github.com');
+    assert.equal(loc.searchParams.get('code_challenge_method'), 'S256');
+    assert.equal(loc.searchParams.get('redirect_uri'), 'http://localhost:3000/api/hq/v1/auth/github/callback');
+    assert.ok(String(res.headers.get('set-cookie')).includes('hq_oauth='));
+    assert.ok(String(res.headers.get('set-cookie')).includes('HttpOnly'));
+  } finally {
+    await on.close();
+  }
+});
+
+test('[UPM-HQ-01] GitHub callback verifies state, exchanges the code, and signs the user in', async () => {
+  const calls: string[] = [];
+  const fakeFetch = async (url: string) => {
+    calls.push(url);
+    const body = url.includes('access_token')
+      ? { access_token: 'gh-test-access' }
+      : url.endsWith('/user')
+        ? { id: 42, login: 'octo', name: 'Octo Cat' }
+        : [{ email: 'octo@example.com', primary: true, verified: true }];
+    return new Response(JSON.stringify(body), { status: 200, headers: { 'content-type': 'application/json' } });
+  };
+  const env = { ...BASE_ENV, HQ_GITHUB_OAUTH_CLIENT_ID: 'cid', HQ_GITHUB_OAUTH_CLIENT_SECRET: 'test-only', HQ_OAUTH_STATE_SECRET: 'state-secret-for-tests', HQ_PUBLIC_ORIGIN: 'http://localhost:3000' };
+  const hq = await startHq(env, fakeFetch);
+  try {
+    const start = await fetch(`${hq.base}/auth/github/start`, { redirect: 'manual' });
+    const stateCookie = /hq_oauth=([^;]*)/.exec(String(start.headers.get('set-cookie')))?.[1] || '';
+    const state = new URL(String(start.headers.get('location'))).searchParams.get('state');
+
+    const bad = await fetch(`${hq.base}/auth/github/callback?code=c&state=wrong`, { redirect: 'manual', headers: { cookie: `hq_oauth=${stateCookie}` } });
+    assert.equal(bad.status, 400);
+    const noCookie = await fetch(`${hq.base}/auth/github/callback?code=c&state=${state}`, { redirect: 'manual' });
+    assert.equal(noCookie.status, 400);
+
+    const ok = await fetch(`${hq.base}/auth/github/callback?code=c&state=${state}`, { redirect: 'manual', headers: { cookie: `hq_oauth=${stateCookie}` } });
+    assert.equal(ok.status, 302);
+    assert.equal(ok.headers.get('location'), '/hq/');
+    const session = /hq_session=([^;]+)/.exec(String(ok.headers.get('set-cookie')))?.[1];
+    assert.ok(session);
+    const me = await fetch(`${hq.base}/me`, { headers: { cookie: `hq_session=${session}` } });
+    const meJson = (await me.json()) as Json;
+    assert.equal(meJson.user.email, 'octo@example.com');
+    assert.equal(meJson.user.provider, 'github');
+    assert.ok(calls.some((u) => u.startsWith('https://github.com/login/oauth/access_token')));
+  } finally {
+    await hq.close();
+  }
+});
+
+test('[UPM-HQ-01] owners are capped at 3 workspaces and mock subjects cannot collide with real accounts', async () => {
+  const hq = await startHq(BASE_ENV);
+  try {
+    const c = client(hq.base);
+    await c.call('POST', '/auth/mock', { provider: 'github', subject: '42' });
+    assert.equal((await c.call('POST', '/workspaces', { name: 'Two' })).status, 201);
+    assert.equal((await c.call('POST', '/workspaces', { name: 'Three' })).status, 201);
+    const fourth = await c.call('POST', '/workspaces', { name: 'Four' });
+    assert.equal(fourth.status, 403);
+    assert.equal(fourth.json.error, 'HQ_WORKSPACE_LIMIT');
+
+    const { upsertHqUser } = await import('../../server/hq/hqUserStore.js');
+    const real = await upsertHqUser(hq.db, { provider: 'github', subject: '42' });
+    assert.equal(real.created, true, 'a real GitHub id 42 is a different account from mock "42"');
+  } finally {
+    await hq.close();
+  }
+});
+
+test('[UPM-HQ-01] production OAuth start refuses a missing or short dedicated state secret', async () => {
+  const env = { HQ_ENABLED: '1', K_SERVICE: 'svc', HQ_GITHUB_OAUTH_CLIENT_ID: 'cid', HQ_GITHUB_OAUTH_CLIENT_SECRET: 'test-only', HQ_OAUTH_STATE_SECRET: 'too-short-for-prod', HQ_PUBLIC_ORIGIN: 'https://hq.example' };
+  const hq = await startHq(env);
+  try {
+    const res = await fetch(`${hq.base}/auth/github/start`, { redirect: 'manual' });
+    assert.equal(res.status, 503);
+  } finally {
+    await hq.close();
+  }
+});
+
+test('[UPM-HQ-01] parallel agent creation never exceeds the entitlement cap', async () => {
+  const hq = await startHq(BASE_ENV);
+  try {
+    const c = client(hq.base);
+    const wsId = (await c.call('POST', '/auth/mock', { subject: 'racer' })).json.workspace.id;
+    const results = await Promise.all(Array.from({ length: 10 }, (_, i) => c.call('POST', `/workspaces/${wsId}/agents`, { displayName: `R${i}` })));
+    assert.equal(results.filter((r) => r.status === 201).length, 6);
+    const n = await hq.db.prepare('SELECT COUNT(*) AS n FROM hq_agents WHERE workspace_id = ?').get(wsId);
+    assert.equal(Number(n.n), 6);
+  } finally {
+    await hq.close();
+  }
+});
+
+test('[UPM-HQ-01] health answers when enabled; logout revokes the session and the old cookie stops working', async () => {
+  const hq = await startHq(BASE_ENV);
+  try {
+    const c = client(hq.base);
+    assert.deepEqual((await c.call('GET', '/health')).json, { ok: true, enabled: true });
+    await c.call('POST', '/auth/mock', { subject: 'bye' });
+    const oldCookie = c.getCookie();
+    assert.equal((await c.call('GET', '/me')).status, 200);
+    assert.equal((await c.call('POST', '/auth/logout', {})).status, 200);
+    assert.equal((await c.call('GET', '/me')).status, 401);
+    const replay = await fetch(`${hq.base}/me`, { headers: { cookie: oldCookie } });
+    assert.equal(replay.status, 401);
+  } finally {
+    await hq.close();
+  }
+});
+
+test('[UPM-HQ-01] a viewer member can read but cannot create agents or read the audit log', async () => {
+  const hq = await startHq(BASE_ENV);
+  try {
+    const owner = client(hq.base);
+    const wsId = (await owner.call('POST', '/auth/mock', { subject: 'boss' })).json.workspace.id;
+    const viewer = client(hq.base);
+    const viewerId = (await viewer.call('POST', '/auth/mock', { subject: 'viewer' })).json.user.id;
+    await hq.db.prepare('INSERT INTO hq_members (workspace_id, user_id, role, created_at) VALUES (?, ?, ?, ?)').run(wsId, viewerId, 'viewer', new Date().toISOString());
+    assert.equal((await viewer.call('GET', `/workspaces/${wsId}/agents`)).status, 200);
+    const create = await viewer.call('POST', `/workspaces/${wsId}/agents`, { displayName: 'x' });
+    assert.equal(create.status, 403);
+    assert.equal(create.json.error, 'HQ_ROLE_REQUIRED');
+    assert.equal((await viewer.call('GET', `/workspaces/${wsId}/audit`)).status, 403);
+  } finally {
+    await hq.close();
+  }
+});
+
+test('[UPM-HQ-01] auth endpoints are rate limited per IP (429 after 20/min)', async () => {
+  const hq = await startHq(BASE_ENV);
+  try {
+    const c = client(hq.base);
+    const statuses: number[] = [];
+    for (let i = 0; i < 21; i += 1) statuses.push((await c.call('POST', '/auth/logout', {})).status);
+    assert.equal(statuses.slice(0, 20).every((s) => s === 200), true);
+    assert.equal(statuses[20], 429);
+  } finally {
+    await hq.close();
+  }
+});
+
+test('[UPM-HQ-01] Google callback checks the nonce and maps exchange failures to 502', async () => {
+  const env = { ...BASE_ENV, HQ_GOOGLE_OAUTH_CLIENT_ID: 'gcid', HQ_GOOGLE_OAUTH_CLIENT_SECRET: 'test-only', HQ_OAUTH_STATE_SECRET: 'state-secret-for-tests', HQ_PUBLIC_ORIGIN: 'http://localhost:3000' };
+  let tokenStatus = 200;
+  const fakeFetch = async () => new Response(JSON.stringify({ id_token: 'fake.id.token', access_token: 'a' }), { status: tokenStatus, headers: { 'content-type': 'application/json' } });
+  const seenNonces: string[] = [];
+  let forceNonceMismatch = false;
+  const verify = async (_token: string, clientId: string, opts: { expectedNonce: string }) => {
+    assert.equal(clientId, 'gcid');
+    seenNonces.push(opts.expectedNonce);
+    if (forceNonceMismatch) throw new Error('Google identity token nonce mismatch');
+    return { sub: 'g-sub-1', email: 'g@example.com', email_verified: true, name: 'G' };
+  };
+  const hq = await startHq(env, fakeFetch, verify);
+  const runFlow = async () => {
+    const start = await fetch(`${hq.base}/auth/google/start`, { redirect: 'manual' });
+    const loc = new URL(String(start.headers.get('location')));
+    const cookie = /hq_oauth=([^;]*)/.exec(String(start.headers.get('set-cookie')))?.[1] || '';
+    const cb = await fetch(`${hq.base}/auth/google/callback?code=c&state=${loc.searchParams.get('state')}`, { redirect: 'manual', headers: { cookie: `hq_oauth=${cookie}` } });
+    return { loc, cb };
+  };
+  try {
+    const ok = await runFlow();
+    assert.equal(ok.loc.host, 'accounts.google.com');
+    assert.equal(ok.cb.status, 302);
+    assert.equal(seenNonces[0], ok.loc.searchParams.get('nonce'), 'nonce from the authorize URL is verified');
+
+    forceNonceMismatch = true;
+    assert.equal((await runFlow()).cb.status, 502);
+    forceNonceMismatch = false;
+    tokenStatus = 400;
+    assert.equal((await runFlow()).cb.status, 502);
+  } finally {
+    await hq.close();
+  }
+});

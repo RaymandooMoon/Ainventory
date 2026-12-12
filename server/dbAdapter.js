@@ -44,6 +44,19 @@ const TABLES_WITHOUT_AUTO_ID = new Set([
   'office_platform_tenants',
   'office_platform_commands',
   'office_platform_packs',
+  // Spatial AI HQ (server/hq/hqSchema.js): text or composite keys, no SERIAL id
+  'hq_users',
+  'hq_sessions',
+  'hq_workspaces',
+  'hq_members',
+  'hq_agents',
+  'hq_connector_credentials',
+  'hq_entitlements',
+  'hq_usage_daily',
+  'hq_audit_log',
+  'hq_agent_tokens',
+  'hq_approvals',
+  'hq_agent_status',
 ]);
 
 /**

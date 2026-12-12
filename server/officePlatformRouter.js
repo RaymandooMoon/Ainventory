@@ -1576,6 +1576,7 @@ export function createOfficePlatformRouter(options = {}) {
     let execResult;
     try {
       execResult = await executeApprovedAction({
+        tenantId,
         approval: item,
         actionType,
         payload: body.payload && typeof body.payload === 'object' ? body.payload : body,

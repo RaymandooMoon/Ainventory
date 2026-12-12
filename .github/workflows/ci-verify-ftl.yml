@@ -58,8 +58,11 @@ jobs:
           echo "=== [3/5] npx tsc --noEmit ===" | tee -a /tmp/web-verify.log
           npx tsc --noEmit 2>&1 | tee -a /tmp/web-verify.log
 
-          echo "=== [4/5] npm run build ===" | tee -a /tmp/web-verify.log
+          echo "=== [4/5] npm run build + build:site ===" | tee -a /tmp/web-verify.log
           npm run build 2>&1 | tee -a /tmp/web-verify.log
+          # /dev-slice, /office-studio and the marketing site are served from dist-site by server/start.js;
+          # without it those routes fall back to the wardrobe app and officePlatform E2E cannot pass.
+          npm run build:site 2>&1 | tee -a /tmp/web-verify.log
 
           echo "=== [5/5] npm run test (unit + API) ===" | tee -a /tmp/web-verify.log
           python3 -c "import PIL" 2>/dev/null || python3 -m pip install --quiet --break-system-packages pillow 2>&1 | tee -a /tmp/web-verify.log
@@ -70,7 +73,9 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: web-dist
-          path: dist/
+          path: |
+            dist/
+            dist-site/
           retention-days: 7
           if-no-files-found: error
 
@@ -134,7 +139,7 @@ jobs:
         uses: actions/download-artifact@v4
         with:
           name: web-dist
-          path: dist
+          path: .
 
       - name: Run sharded Playwright Chromium E2E
         shell: bash
@@ -184,7 +189,8 @@ jobs:
         uses: actions/download-artifact@v4
         with:
           name: web-dist
-          path: dist
+          # The artifact holds dist/ and dist-site/ (rooted at the repo), so it restores in place.
+          path: .
 
       - name: Sync Capacitor Android, run JVM unit tests & build debug APK
         shell: bash

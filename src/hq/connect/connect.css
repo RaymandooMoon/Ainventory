@@ -1,0 +1,31 @@
+/* /connect — mockup A (tool list). Monochrome minimal, 8pt grid, 44px touch targets. */
+.hq-connect { --hq-ink:#1D1D1F; --hq-ink2:#515154; --hq-ink3:#636366; --hq-line:rgba(29,29,31,.08); --hq-line2:rgba(29,29,31,.16); --hq-surface:#F5F5F7;
+  max-width:720px; margin:0 auto; padding:48px 24px 64px; color:var(--hq-ink); font:15px/1.5 -apple-system, "SF Pro Text", "Pretendard", system-ui, sans-serif; box-sizing:border-box; }
+.hq-connect *, .hq-connect *::before, .hq-connect *::after { box-sizing:border-box; }
+.hq-connect h1 { font-size:32px; line-height:1.15; letter-spacing:-.02em; margin:0 0 8px; font-weight:600; }
+.hq-connect-eyebrow { font-size:12px; letter-spacing:.08em; text-transform:uppercase; color:var(--hq-ink3); margin:0 0 8px; }
+.hq-connect-lede { color:var(--hq-ink2); margin:0 0 32px; }
+.hq-connect-message { padding:16px; border:1px solid var(--hq-line); border-radius:16px; color:var(--hq-ink2); }
+.hq-connect-agent { display:flex; align-items:center; gap:12px; padding:16px; border:1px solid var(--hq-line); border-radius:16px; margin-bottom:24px; }
+.hq-connect-agent small { display:block; color:var(--hq-ink3); }
+.hq-connect-avatar, .hq-connect-logo { width:48px; height:48px; border-radius:12px; background:var(--hq-surface); display:grid; place-items:center; font-weight:600; flex:none; }
+.hq-connect-logo { width:40px; height:40px; border-radius:10px; font-size:14px; }
+.hq-connect-pill { margin-left:auto; font-size:12px; padding:4px 10px; border-radius:999px; border:1px solid var(--hq-line2); color:var(--hq-ink2); white-space:nowrap; }
+.hq-connect-list { list-style:none; padding:0; margin:0; border:1px solid var(--hq-line); border-radius:16px; overflow:hidden; }
+.hq-connect-row { display:grid; grid-template-columns:40px minmax(0,1fr) auto; gap:16px; align-items:center; padding:16px; border-top:1px solid var(--hq-line); }
+.hq-connect-row:first-child { border-top:0; }
+.hq-connect-name { font-weight:600; }
+.hq-connect-how { color:var(--hq-ink3); font-size:13px; }
+.hq-connect-code { font:12px/1.4 "SF Mono", ui-monospace, monospace; color:var(--hq-ink2); display:block; margin-top:4px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.hq-connect-btn { display:inline-flex; align-items:center; justify-content:center; font:inherit; font-size:14px; font-weight:600; padding:10px 16px; min-height:44px; border-radius:12px; border:1px solid var(--hq-ink); background:var(--hq-ink); color:#fff; cursor:pointer; text-decoration:none; touch-action:manipulation; }
+.hq-connect-btn:disabled { background:var(--hq-surface); color:var(--hq-ink3); border-color:var(--hq-line2); cursor:default; }
+.hq-connect-btn.is-ghost { background:#fff; color:var(--hq-ink); border-color:var(--hq-line2); }
+.hq-connect-btn:focus-visible { outline:2px solid #D8C3A5; outline-offset:2px; }
+.hq-connect-note { margin-top:24px; font-size:13px; color:var(--hq-ink3); }
+.hq-connect-legal { display:flex; gap:24px; margin-top:32px; font-size:13px; }
+.hq-connect-legal a { color:var(--hq-ink3); text-decoration:underline; text-underline-offset:3px; min-height:44px; display:inline-flex; align-items:center; }
+@media (max-width:560px) {
+  .hq-connect h1 { font-size:26px; }
+  .hq-connect-row { grid-template-columns:40px minmax(0,1fr); }
+  .hq-connect-row .hq-connect-btn { grid-column:1 / -1; width:100%; }
+}

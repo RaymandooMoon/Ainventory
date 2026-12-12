@@ -1,0 +1,167 @@
+import { useMemo } from 'react';
+import '../devHq.css';
+import './execSuiteSlice.css';
+import type { RoomId } from './boardroomSceneData.ts';
+import { type ExecLiveActorState, type SliceCameraPreset } from './execSuiteRenderer.ts';
+import { type AinTalkRoomId } from '../AinTalkWidget.tsx';
+import type { SimDialogueEntry } from '../devHqTypes.ts';
+import { PACK_PRESETS, BOARDROOM_PRESETS } from './execSliceShared.ts';
+import type { useSliceCoreState } from './execSliceCoreState.ts';
+import type { useSliceLiveEffects } from './execSliceLiveEffects.ts';
+
+/** Derived view values and small UI handlers. */
+export function useSliceViewModel(
+  s: ReturnType<typeof useSliceCoreState> & ReturnType<typeof useSliceLiveEffects>,
+) {
+  const {
+    ctrlRef,
+    pack,
+    activePackKey,
+    activeRoomId,
+    setActiveRoomId,
+    solarHour,
+    curtainsClosed,
+    setCurtainsClosed,
+    setLightsMode,
+    setPreset,
+    setRightDrawer,
+    selected,
+    setSelected,
+    snapshot,
+    commands,
+    integrations,
+    setLatestHeadline,
+    loadPackByKeyOrUrl,
+  } = s;
+  const isNoir = solarHour >= 18.2 || solarHour < 6.2;
+  const execPresets = useMemo<readonly { key: SliceCameraPreset; label: string }[]>(() => {
+    const ceoNick = pack.agents.find((a) => a.id === 'exec-ceo')?.nickname || 'Anchor';
+    const aroNick = pack.agents.find((a) => a.id === 'exec-aro')?.nickname || 'Mirror';
+    const ctoNick = pack.agents.find((a) => a.id === 'exec-cto')?.nickname || 'Forge';
+    return [
+      { key: 'ALL', label: '전체' },
+      { key: 'CEO', label: ceoNick },
+      { key: 'ARO', label: aroNick },
+      { key: 'CTO', label: ctoNick },
+      { key: 'WINDOW', label: '창문·커튼' },
+      { key: 'DOOR', label: '자동문' },
+      { key: 'ESPRESSO', label: '커피바' },
+    ];
+  }, [pack.agents]);
+
+  const activePresets = activeRoomId === 'boardroom-suite' ? BOARDROOM_PRESETS : execPresets;
+  const execCount = snapshot?.roomCounts['exec-suite'] ?? 3;
+  const boardroomCount = snapshot?.roomCounts['boardroom-suite'] ?? 0;
+
+  const handleSwitchRoom = (roomId: RoomId) => {
+    setActiveRoomId(roomId);
+    setPreset('ALL');
+    ctrlRef.current?.setActiveRoom(roomId);
+    // Clear stale inspector if selected executive is in the other room!
+    if (selected && snapshot) {
+      const live = snapshot.actors.find((a) => a.id === selected.id);
+      if (live && live.roomId !== roomId) {
+        setSelected(null);
+      }
+    }
+  };
+
+  const handlePreset = (next: SliceCameraPreset) => {
+    setPreset(next);
+    ctrlRef.current?.focusPreset(next);
+    if (next === 'CEO' || next === 'ARO' || next === 'CTO') {
+      const targetId = next === 'CEO' ? 'exec-ceo' : next === 'ARO' ? 'exec-aro' : 'exec-cto';
+      const found = snapshot?.actors.find((a) => a.id === targetId);
+      if (found) {
+        setSelected(found);
+        if (typeof window !== 'undefined' && window.innerWidth < 960) {
+          setRightDrawer('none');
+        }
+      }
+    }
+  };
+
+  const ainTalkApiBasePath = useMemo(() => {
+    const tid = encodeURIComponent(pack.tenant.tenantId || 'invtry-hq');
+    return `/api/office-platform/v1/tenants/${tid}/ain-talk`;
+  }, [pack.tenant.tenantId]);
+
+  const ainTalkSimDialogues = useMemo<SimDialogueEntry[]>(() => {
+    const logs = snapshot?.logs ?? [];
+    return logs.slice(0, 12).map((entry, idx) => {
+      const nick = entry.actorNickname || 'Anchor';
+      const matchedAgent = pack.agents.find(
+        (a) => a.nickname.toLowerCase() === nick.toLowerCase()
+      );
+      const fromId =
+        matchedAgent?.id ||
+        (nick.toLowerCase().includes('mirror')
+          ? 'exec-aro'
+          : nick.toLowerCase().includes('forge')
+            ? 'exec-cto'
+            : 'exec-ceo');
+      const fromRoleKo =
+        fromId === 'exec-aro' ? 'ARO' : fromId === 'exec-cto' ? 'CTO' : 'CEO';
+      return {
+        id: idx + 1,
+        timeLabel: entry.timeLabel,
+        fromId,
+        fromName: nick,
+        fromRoleKo,
+        toId: 'all-hands',
+        toName: '임원실',
+        toRoleKo: '임원실',
+        messageKo: entry.reasonKo,
+        messageEn: entry.reasonKo,
+        channel: 'OPS',
+      };
+    });
+  }, [snapshot?.logs, pack.agents]);
+
+  const handleFocusActorFromAinTalk = (actorId: string) => {
+    const normalized = actorId.toLowerCase();
+    if (normalized.includes('aro') || normalized.includes('audit') || normalized.includes('mirror')) {
+      handlePreset('ARO');
+    } else if (normalized.includes('cto') || normalized.includes('forge') || normalized.includes('stitch')) {
+      handlePreset('CTO');
+    } else {
+      handlePreset('CEO');
+    }
+  };
+
+  const handleAinTalkMessageSent = (_roomId: AinTalkRoomId, text: string) => {
+    const preview = text.trim().slice(0, 48);
+    if (preview) {
+      setLatestHeadline(`AIN Talk 지시 · ${preview}`);
+    }
+  };
+
+  const handleToggleFollow = (actorId: ExecLiveActorState['id']) => {
+    const next = snapshot?.followActorId === actorId ? null : actorId;
+    ctrlRef.current?.setFollowActor(next);
+  };
+
+  const handleToggleCurtains = () => {
+    const next = !curtainsClosed;
+    setCurtainsClosed(next);
+    ctrlRef.current?.setCurtainsClosed(next);
+  };
+
+  const handleCycleLights = () => {
+    setLightsMode((prev) => (prev === 'auto' ? 'on' : prev === 'on' ? 'off' : 'auto'));
+  };
+
+  const handleSwitchWhiteLabelPack = () => {
+    const nextTarget = activePackKey === 'acme' ? PACK_PRESETS[0] : PACK_PRESETS[1];
+    void loadPackByKeyOrUrl(nextTarget.key, nextTarget.url);
+  };
+
+  const hourDisplay = `${String(Math.floor(solarHour)).padStart(2, '0')}:${String(Math.round((solarHour % 1) * 60)).padStart(2, '0')}`;
+  const selectedLive = selected ? snapshot?.actors.find((a) => a.id === selected.id) ?? selected : null;
+  const healthyIntegrations = Object.values(integrations).filter(
+    (i) => i.status === 'ok' || i.status === 'active'
+  ).length;
+  const pendingCommandCount = commands.filter((c) => c.status === 'pending').length;
+
+  return { isNoir, activePresets, execCount, boardroomCount, handleSwitchRoom, handlePreset, ainTalkApiBasePath, ainTalkSimDialogues, handleFocusActorFromAinTalk, handleAinTalkMessageSent, handleToggleFollow, handleToggleCurtains, handleCycleLights, handleSwitchWhiteLabelPack, hourDisplay, selectedLive, healthyIntegrations, pendingCommandCount };
+}

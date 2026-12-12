@@ -1,0 +1,164 @@
+// [UPM-HQ-03] WebSocket tickets from /api/hq/v1 and signed event publishing to the realtime worker
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { verifyHqRealtimeEvent, verifyHqRealtimeTicket } from '../../src/shared/hqRealtimeTicket.js';
+import { createHqRealtimePublisher } from '../../server/hq/hqRealtime.js';
+import { HQ_TEST_ENV, hqClient, mcpClient, startHqServer, toolCall } from './hqTestHarness.ts';
+
+const KEY = 's'.repeat(40);
+const LOOK = { body: 'skin-2', outfit: 'hoodie', hair: 'curly', accessory: 'headphones' };
+const RT_ENV = { ...HQ_TEST_ENV, HQ_DO_INTERNAL_SIGNING_KEY: KEY, HQ_REALTIME_ORIGIN: 'https://rt.example' };
+
+function recordingFetch() {
+  const calls: Array<{ url: string; init: RequestInit }> = [];
+  const fetchImpl = (async (url: string, init: RequestInit) => {
+    calls.push({ url, init });
+    return new Response('{}', { status: 202 });
+  }) as unknown as typeof fetch;
+  return { calls, fetchImpl };
+}
+
+test('[UPM-HQ-03] a member gets a 60s ticket for their own workspace, sent as a subprotocol not a URL', async () => {
+  const hq = await startHqServer(RT_ENV);
+  try {
+    const call = hqClient(hq.base);
+    const login = await call('POST', '/auth/mock', { subject: 'owner' });
+    const wsId = login.json.workspace.id;
+    const res = await call('POST', `/workspaces/${wsId}/ws-ticket`, {});
+    assert.equal(res.status, 201);
+    assert.equal(res.headers.get('cache-control'), 'no-store');
+    assert.equal(res.json.url, 'wss://rt.example/ws');
+    assert.deepEqual(res.json.protocols, ['hq.v1', `ticket.${res.json.ticket}`]);
+    assert.equal(res.json.url.includes(res.json.ticket), false);
+    const verdict = await verifyHqRealtimeTicket(KEY, res.json.ticket);
+    assert.equal(verdict.ok, true);
+    assert.equal(verdict.claims?.workspaceId, wsId);
+    assert.equal(verdict.claims?.userId, login.json.user.id);
+    assert.equal(verdict.claims?.role, 'owner');
+
+    const intruder = hqClient(hq.base);
+    await intruder('POST', '/auth/mock', { subject: 'intruder' });
+    assert.equal((await intruder('POST', `/workspaces/${wsId}/ws-ticket`, {})).status, 404);
+  } finally {
+    await hq.close();
+  }
+});
+
+test('[UPM-HQ-03] without a usable signing key or origin the ticket route answers 503', async () => {
+  for (const env of [HQ_TEST_ENV, { ...RT_ENV, HQ_DO_INTERNAL_SIGNING_KEY: 'short' }, { ...RT_ENV, HQ_REALTIME_ORIGIN: 'ftp://x' }]) {
+    const hq = await startHqServer(env);
+    try {
+      const call = hqClient(hq.base);
+      const wsId = (await call('POST', '/auth/mock', { subject: 'owner' })).json.workspace.id;
+      const res = await call('POST', `/workspaces/${wsId}/ws-ticket`, {});
+      assert.equal(res.status, 503);
+      assert.equal(res.json.error, 'HQ_REALTIME_UNCONFIGURED');
+    } finally {
+      await hq.close();
+    }
+  }
+});
+
+test('[UPM-HQ-03] the publisher signs events for the worker and never throws', async () => {
+  const { calls, fetchImpl } = recordingFetch();
+  const publish = createHqRealtimePublisher({ env: RT_ENV, fetchImpl });
+  assert.equal(await publish('ws1', 'approval.created', { approvalId: 'a1' }), true);
+  const { url, init } = calls[0];
+  assert.equal(url, 'https://rt.example/internal/workspaces/ws1/events');
+  const headers = init.headers as Record<string, string>;
+  const verdict = await verifyHqRealtimeEvent(KEY, {
+    timestamp: Number(headers['x-hq-timestamp']),
+    workspaceId: 'ws1',
+    body: String(init.body),
+    signature: headers['x-hq-signature'],
+  });
+  assert.equal(verdict, 'OK');
+  assert.equal(JSON.parse(String(init.body)).type, 'approval.created');
+
+  const off = createHqRealtimePublisher({ env: HQ_TEST_ENV, fetchImpl });
+  assert.equal(await off('ws1', 'approval.created', {}), false);
+  assert.equal(calls.length, 1);
+  const failing = createHqRealtimePublisher({ env: RT_ENV, fetchImpl: (async () => { throw new Error('down'); }) as unknown as typeof fetch, logger: { warn() {} } });
+  assert.equal(await failing('ws1', 'usage.updated', {}), false);
+  assert.equal(await createHqRealtimePublisher({ env: RT_ENV, fetchImpl })('ws1', 'shell.exec', {}), false);
+});
+
+test('[UPM-HQ-03] MCP tool calls and owner decisions publish realtime events', async () => {
+  const { calls, fetchImpl } = recordingFetch();
+  const hq = await startHqServer(RT_ENV, { fetchImpl });
+  try {
+    const call = hqClient(hq.base);
+    const wsId = (await call('POST', '/auth/mock', { subject: 'owner' })).json.workspace.id;
+    const agent = (await call('POST', `/workspaces/${wsId}/agents`, { displayName: 'Claude', toolKind: 'claude' })).json.agent;
+    const token = (await call('POST', `/workspaces/${wsId}/agents/${agent.id}/token`, {})).json.token;
+    const mcp = mcpClient(hq.base, token);
+    await mcp('tools/call', toolCall('office_choose_appearance', { appearance: { body: 'skin-1', outfit: 'nope', hair: 'curly', accessory: 'none' }, reason: 'x' }));
+    await mcp('tools/call', toolCall('office_choose_appearance', { appearance: LOOK, reason: 'Calm and focused' }));
+    await call('POST', `/workspaces/${wsId}/agents/${agent.id}/appearance/accept`, {});
+    const approval = (await mcp('tools/call', toolCall('office_request_approval', { title: 'Deploy', detail: 'v2' }))).json.result.structuredContent.approval;
+    await mcp('tools/call', toolCall('office_report_usage', { tokensIn: 5, tokensOut: 1 }));
+    await mcp('tools/call', toolCall('office_set_status', { status: 'blocked', note: 'Waiting on CI' }));
+    await call('POST', `/workspaces/${wsId}/approvals/${approval.id}/decision`, { decision: 'approved' });
+    await new Promise((r) => setTimeout(r, 20));
+    const types = calls.map((c) => JSON.parse(String(c.init.body)).type);
+    assert.deepEqual(types, ['agent.created', 'appearance.proposed', 'appearance.accepted', 'approval.created', 'usage.updated', 'agent.status', 'approval.decided'], 'a failed tool call publishes nothing');
+    const status = calls.map((c) => JSON.parse(String(c.init.body))).find((e) => e.type === 'agent.status');
+    assert.deepEqual(status.data, { agentId: agent.id, status: 'blocked' }, 'the free-text note stays out of realtime events');
+    assert.ok(calls.every((c) => c.init.redirect === 'error'), 'signed calls never follow redirects');
+    assert.ok(calls.every((c) => c.url === `https://rt.example/internal/workspaces/${wsId}/events`));
+    const bodies = calls.map((c) => String(c.init.body)).join('');
+    assert.equal(bodies.includes(token), false, 'agent tokens never leave in events');
+  } finally {
+    await hq.close();
+  }
+});
+
+test('[UPM-HQ-03] a viewer also gets a ticket carrying the viewer role', async () => {
+  const hq = await startHqServer(RT_ENV);
+  try {
+    const owner = hqClient(hq.base);
+    const wsId = (await owner('POST', '/auth/mock', { subject: 'owner' })).json.workspace.id;
+    const viewer = hqClient(hq.base);
+    const viewerId = (await viewer('POST', '/auth/mock', { subject: 'viewer' })).json.user.id;
+    await hq.db
+      .prepare('INSERT INTO hq_members (workspace_id, user_id, role, created_at) VALUES (?, ?, ?, ?)')
+      .run(wsId, viewerId, 'viewer', new Date().toISOString());
+    const res = await viewer('POST', `/workspaces/${wsId}/ws-ticket`, {});
+    assert.equal(res.status, 201);
+    assert.equal((await verifyHqRealtimeTicket(KEY, res.json.ticket)).claims?.role, 'viewer');
+  } finally {
+    await hq.close();
+  }
+});
+
+test('[UPM-HQ-03] deleting an account revokes its live sockets in every workspace it belonged to', async () => {
+  const { calls, fetchImpl } = recordingFetch();
+  const hq = await startHqServer(RT_ENV, { fetchImpl });
+  try {
+    const call = hqClient(hq.base);
+    const login = await call('POST', '/auth/mock', { subject: 'leaver' });
+    const wsId = login.json.workspace.id;
+    assert.equal((await call('DELETE', '/account')).status, 200);
+    await new Promise((r) => setTimeout(r, 20));
+    const revoke = calls.find((c) => c.url.endsWith('/revoke'));
+    assert.equal(revoke?.url, `https://rt.example/internal/workspaces/${wsId}/revoke`);
+    const headers = revoke!.init.headers as Record<string, string>;
+    const verdict = await verifyHqRealtimeEvent(KEY, {
+      timestamp: Number(headers['x-hq-timestamp']),
+      workspaceId: wsId,
+      body: String(revoke!.init.body),
+      signature: headers['x-hq-signature'],
+      scope: 'revoke',
+    });
+    assert.equal(verdict, 'OK');
+    assert.deepEqual(JSON.parse(String(revoke!.init.body)), { userId: login.json.user.id });
+  } finally {
+    await hq.close();
+  }
+});
+
+test('[UPM-HQ-03] plain http realtime origins are refused on a production runtime', async () => {
+  const { resolveHqRealtimeConfig } = await import('../../server/hq/hqRealtime.js');
+  assert.equal(resolveHqRealtimeConfig({ ...RT_ENV, HQ_REALTIME_ORIGIN: 'http://rt.example', NODE_ENV: 'production' }), null);
+  assert.equal(resolveHqRealtimeConfig({ ...RT_ENV, HQ_REALTIME_ORIGIN: 'http://127.0.0.1:8787' })?.socketUrl, 'ws://127.0.0.1:8787/ws');
+});

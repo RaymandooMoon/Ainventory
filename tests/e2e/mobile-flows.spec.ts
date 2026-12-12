@@ -599,7 +599,8 @@ test.describe('Apple HIG Inventory-First IA & 2.5D Pipeline E2E', () => {
     });
     await expect(studioCanvas).toHaveAttribute('data-stage-lighting', 'outdoor-sky');
     await expect(studioCanvas).toHaveAttribute('data-stage-bg-tier', 'A+');
-    await expect(studioCanvas.locator('.studio-25d-rain-layer')).toHaveCount(0);
+    // Flat-lay mode has no three.js stage, so the 2D overlay owns outdoor rain (chairman decision D6).
+    await expect(studioCanvas.locator('.studio-25d-rain-layer')).toHaveCount(1);
 
     await weatherCapsule.click();
     await expect(weatherPanel).toBeVisible();

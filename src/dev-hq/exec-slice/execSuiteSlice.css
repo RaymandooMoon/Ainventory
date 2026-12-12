@@ -120,6 +120,7 @@
 }
 
 .exec-slice-zoom-btn {
+  touch-action: manipulation;
   min-width: 30px;
   height: 28px;
   padding: 0 8px;
