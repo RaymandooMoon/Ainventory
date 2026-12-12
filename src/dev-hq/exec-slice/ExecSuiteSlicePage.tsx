@@ -16,6 +16,8 @@ import {
   renderZoomControls,
   renderHudRestore,
   renderApprovalCard,
+  renderSpatialToast,
+  renderMooncrewFunnelCard,
 } from './execSliceStageOverlaysView.tsx';
 import { renderActorInspector } from './execSliceActorInspectorView.tsx';
 import { renderDrawers, renderBottomDock } from './execSliceDrawersView.tsx';
@@ -94,6 +96,10 @@ export const ExecSuiteSlicePage: React.FC = () => {
         {/* Real-Time Bi-Directional MCP/Webhook Human Approval Card (hidden when Inbox open, HUD hidden, or Public mode) */}
         {renderApprovalCard(view)}
 
+        {/* Track C: Spatial Direct-Click Toast & Track D: Mooncrew Flagship Funnel Card */}
+        {renderSpatialToast(view)}
+        {renderMooncrewFunnelCard(view)}
+
         {/* Selected Executive Command & Artifact Inspector */}
         {renderActorInspector(view)}
 
@@ -126,7 +132,7 @@ export const ExecSuiteSlicePage: React.FC = () => {
         />
       ) : null}
 
-      {castingStudioOpen && !mooncrewMode && !publicViewMode ? (
+      {castingStudioOpen && !mooncrewMode ? (
         <AvatarCastingStudio
           mode="executive"
           lang="ko"
@@ -139,7 +145,7 @@ export const ExecSuiteSlicePage: React.FC = () => {
         />
       ) : null}
 
-      {!hudHidden && !mooncrewMode && (
+      {!hudHidden && !mooncrewMode && !publicViewMode && (
         <div
           className="devhq-shell exec-slice-aintalk-host"
           data-devhq-theme={isNoir ? 'dark' : 'light'}

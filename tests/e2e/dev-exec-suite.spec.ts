@@ -28,6 +28,20 @@ test.describe('/dev is the executive suite', () => {
     await expect(studio).toHaveCount(0);
   });
 
+  test('[UPM-OPS-06] spectator showcase mode hides ops chrome and exposes Mooncrew funnel card + avatar preview', async ({ page }) => {
+    await page.goto('/dev', { waitUntil: 'domcontentloaded' });
+    await page.getByTestId('slice-spectator-toggle').click();
+    await expect(page.getByTestId('slice-public-header')).toBeVisible();
+    const funnel = page.getByTestId('slice-mooncrew-funnel-cta');
+    await expect(funnel).toBeVisible();
+    await expect(funnel.locator('a[href="/hq/"]')).toBeVisible();
+    await page.getByTestId('slice-funnel-avatar-preview').click();
+    await expect(page.getByTestId('avatar-casting-studio')).toBeVisible();
+    await page.getByTestId('casting-close-btn').click();
+    await page.getByTestId('slice-exit-public-view').click();
+    await expect(page.getByTestId('slice-top-header')).toBeVisible();
+  });
+
   test('[UPM-OPS-05] the former office still opens at /dev-office', async ({ page }) => {
     await page.goto('/dev-office', { waitUntil: 'domcontentloaded' });
     await expect(page.locator('[data-devhq-root="ready"]')).toBeVisible();

@@ -43,6 +43,7 @@ export function createSliceCommandActions(
     try {
       const res = await fetch(`/api/office-platform/v1/tenants/${encodeURIComponent(tenantId)}/commands`, {
         method: 'POST',
+        credentials: 'include',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           kind: 'message',
@@ -97,6 +98,7 @@ export function createSliceCommandActions(
     try {
       const res = await fetch(`/api/office-platform/v1/tenants/${encodeURIComponent(tenantId)}/commands`, {
         method: 'POST',
+        credentials: 'include',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           kind: parsed.kind === 'directive' ? 'message' : parsed.kind,
@@ -158,6 +160,7 @@ export function createSliceCommandActions(
     try {
       const res = await fetch(`/api/office-platform/v1/tenants/${encodeURIComponent(next.tenantId)}/pack`, {
         method: 'POST',
+        credentials: 'include',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ pack: nextPack }),
       });
@@ -176,6 +179,7 @@ export function createSliceCommandActions(
     try {
       const res = await fetch(`/api/office-platform/v1/tenants/${encodeURIComponent(tenantId)}/test-signal`, {
         method: 'POST',
+        credentials: 'include',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           agentId: 'exec-cto',
@@ -208,6 +212,7 @@ export function createSliceCommandActions(
         `/api/office-platform/v1/tenants/${encodeURIComponent(tenantId)}/sync-live-approvals`,
         {
           method: 'POST',
+          credentials: 'include',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ githubRepo: pack.tenant.githubRepo || undefined }),
         }
@@ -245,6 +250,7 @@ export function createSliceCommandActions(
         `/api/office-platform/v1/tenants/${encodeURIComponent(tenantId)}/approvals/${encodeURIComponent(item.id)}/execute`,
         {
           method: 'POST',
+          credentials: 'include',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
             confirm: true,
@@ -339,6 +345,7 @@ export function createSliceCommandActions(
     try {
       const res = await fetch(endpoint, {
         method: 'POST',
+        credentials: 'include',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(payload),
       });
@@ -375,6 +382,7 @@ export function createSliceCommandActions(
     try {
       const res = await fetch(`/api/office-platform/v1/tenants/${encodeURIComponent(tenantId)}/mcp`, {
         method: 'POST',
+        credentials: 'include',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(payload),
       });
@@ -411,6 +419,7 @@ export function createSliceCommandActions(
     try {
       await fetch(`/api/office-platform/v1/tenants/${encodeURIComponent(tenantId)}/commands`, {
         method: 'POST',
+        credentials: 'include',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ kind, approvalId: item.id, agentId: item.agentId }),
       });

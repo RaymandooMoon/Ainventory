@@ -1799,6 +1799,44 @@
       },
       "syncedAt": "2026-12-12T06:40:00.000Z",
       "status": "alternative"
+    },
+    "dev-exec-suite-hud-a": {
+      "id": "5328c6ceb318444cad6abb6553ebe4c2",
+      "sourceScreen": "projects/11505180160165595336/screens/5328c6ceb318444cad6abb6553ebe4c2",
+      "title": "iNVTRY (/dev) — Dark Monochrome OLED Executive AI HQ Dashboard",
+      "screenType": "DESIGN",
+      "deviceType": "DESKTOP",
+      "designSystem": "assets/98bc4c44edea4f0898f4a037ca720090",
+      "pair": "dev-exec-suite-hud-upgrade",
+      "direction": "A",
+      "screenLabel": "UPM-OPS-06 · /dev 2-티어 HUD 정제 + 임원 상태 칩 + 의장 관제",
+      "width": 2560,
+      "height": 2048,
+      "files": {
+        "png": ".stitch/designs/dev-exec-suite-hud-a.png",
+        "html": ".stitch/designs/dev-exec-suite-hud-a.html"
+      },
+      "syncedAt": "2026-12-12T06:55:00.000Z",
+      "status": "selected"
+    },
+    "dev-exec-suite-hud-b": {
+      "id": "45acda68598e4ea7adeac8a48c1a6236",
+      "sourceScreen": "projects/11505180160165595336/screens/45acda68598e4ea7adeac8a48c1a6236",
+      "title": "iNVTRY (/dev) — Spectator Showcase Mode (OLED Executive HQ)",
+      "screenType": "DESIGN",
+      "deviceType": "DESKTOP",
+      "designSystem": "assets/98bc4c44edea4f0898f4a037ca720090",
+      "pair": "dev-exec-suite-hud-upgrade",
+      "direction": "B",
+      "screenLabel": "UPM-OPS-06 · /dev 공개 감상 모드 + Mooncrew 쇼룸 전환 카드",
+      "width": 2560,
+      "height": 2048,
+      "files": {
+        "png": ".stitch/designs/dev-exec-suite-hud-b.png",
+        "html": ".stitch/designs/dev-exec-suite-hud-b.html"
+      },
+      "syncedAt": "2026-12-12T06:55:00.000Z",
+      "status": "selected"
     }
   },
   "metadata": {

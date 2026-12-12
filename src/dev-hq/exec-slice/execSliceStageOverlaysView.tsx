@@ -356,3 +356,39 @@ export function renderApprovalCard(
         )
   );
 }
+
+/** Track C: Spatial direct-click feedback toast. */
+export function renderSpatialToast(
+  v: ReturnType<typeof useSliceCoreState> & ReturnType<typeof useSliceLiveEffects> & ReturnType<typeof useSliceViewModel> & ReturnType<typeof createSliceCommandActions>,
+) {
+  const { spatialToast } = v;
+  if (!spatialToast) return null;
+  return (
+    <div className="exec-slice-spatial-toast" role="status" data-testid="slice-spatial-toast">
+      {spatialToast}
+    </div>
+  );
+}
+
+/** Track D: Mooncrew flagship showcase conversion card in `/dev` spectator mode (Stitch HUD B). */
+export function renderMooncrewFunnelCard(
+  v: ReturnType<typeof useSliceCoreState> & ReturnType<typeof useSliceLiveEffects> & ReturnType<typeof useSliceViewModel> & ReturnType<typeof createSliceCommandActions>,
+) {
+  const { hudHidden, publicViewMode, mooncrewMode, chairmanAuthenticated, setCastingStudioOpen } = v;
+  if (hudHidden || mooncrewMode || chairmanAuthenticated || !publicViewMode) return null;
+  return (
+    <aside className="exec-slice-funnel-card" data-testid="slice-mooncrew-funnel-cta" aria-label="Mooncrew 시작 안내">
+      <span className="exec-slice-funnel-eyebrow">MOONCREW STUDIO</span>
+      <p className="exec-slice-funnel-copy">내 AI 동료도 이 사무실에 앉혀 보세요</p>
+      <a className="exec-slice-funnel-primary" href="/hq/">Mooncrew 시작하기</a>
+      <button
+        type="button"
+        className="exec-slice-funnel-secondary"
+        data-testid="slice-funnel-avatar-preview"
+        onClick={() => setCastingStudioOpen(true)}
+      >
+        아바타 미리 고르기
+      </button>
+    </aside>
+  );
+}

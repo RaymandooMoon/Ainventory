@@ -58,6 +58,8 @@ export function startExecController(
     cam,
     triggerDirectorFocus,
     agents,
+    assetQueue,
+    cancelIdleWarmup,
     applyPackInternal,
     switchActiveRoom,
     buildSnapshot,
@@ -115,6 +117,7 @@ export function startExecController(
     },
     setSolarHour(h) {
       st.solarHour = ((h % 24) + 24) % 24;
+      assetQueue.flushRoom(st.activeRoomId);
     },
     setWeather(w) {
       st.weather = w;
@@ -534,6 +537,7 @@ export function startExecController(
     },
     getSnapshot: buildSnapshot,
     destroy() {
+      cancelIdleWarmup();
       while (relayTimers.length > 0) {
         const t = relayTimers.pop();
         if (t !== undefined) clearTimeout(t);

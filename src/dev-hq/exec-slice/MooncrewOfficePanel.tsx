@@ -38,7 +38,20 @@ export function MooncrewOfficePanel({ office, live, onChanged, onOpenCastingStud
     return (
       <aside className="mc-office-panel" data-testid="mooncrew-office-panel" aria-label="Mooncrew">
         <p className="mc-office-text">{empty.text}</p>
-        <a className="mc-office-btn" href="/hq/" data-testid="mooncrew-office-cta">{empty.cta}</a>
+        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
+          {office.kind === 'signed-out' ? (
+            <a className="mc-office-btn" href="/api/hq/v1/auth/google/start" data-testid="mooncrew-office-signin-google">
+              Google로 로그인
+            </a>
+          ) : null}
+          <a
+            className={office.kind === 'signed-out' ? 'mc-office-btn is-ghost' : 'mc-office-btn'}
+            href="/hq/"
+            data-testid="mooncrew-office-cta"
+          >
+            {empty.cta}
+          </a>
+        </div>
       </aside>
     );
   }

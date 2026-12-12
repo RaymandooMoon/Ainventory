@@ -64,6 +64,7 @@ import { buildWalkmaskGridFromPolys } from './officeCanvasOverlays.ts';
 import { createOfficeSoundscape } from './officeSoundscape.ts';
 import { computeIdealOverviewZoom, computeResponsiveStageRect, type StageRect } from './stageCameraMath.ts';
 import { loadImg, clamp01 } from './execSuiteHelpers.ts';
+import { createPriorityImageLoader } from './execAssetPriority.ts';
 import type {
   ExecLiveActorState,
   ExecSuiteSnapshot,
@@ -216,159 +217,165 @@ export function createExecScene(canvas: HTMLCanvasElement, options: ExecSuiteMou
     st.directorHoldUntilTs = nowMs + holdMs;
   }
 
-  // Load BOTH `exec-suite` and `boardroom-suite` pixel-locked assets + shared 24 chroma-key sprites
+  // Priority / deferred loader: loads only active room + current solar lighting eagerly (~60% fewer initial requests)
   const bpRoot = '/assets/dev-hq/exec-slice';
   const brRoot = '/assets/dev-hq/boardroom-slice';
+  const assetQueue = createPriorityImageLoader(st.activeRoomId, st.solarHour, 'chair6');
+  const cancelIdleWarmup = assetQueue.scheduleIdleWarmup();
+  const loadExec = (src: string, bucket: 'day' | 'golden' | 'noir' | 'shared') =>
+    assetQueue.load(src, 'exec-suite', bucket);
+  const loadBr = (src: string, bucket: 'day' | 'golden' | 'noir' | 'shared') =>
+    assetQueue.load(src, 'boardroom-suite', bucket);
 
   const execAssets = {
     bg: {
-      day: loadImg(`${bpRoot}/suite-day-closed.webp`),
-      golden: loadImg(`${bpRoot}/suite-golden-closed.webp`),
-      noir: loadImg(`${bpRoot}/suite-noir-closed.webp`),
+      day: loadExec(`${bpRoot}/suite-day-closed.webp`, 'day'),
+      golden: loadExec(`${bpRoot}/suite-golden-closed.webp`, 'golden'),
+      noir: loadExec(`${bpRoot}/suite-noir-closed.webp`, 'noir'),
     },
     doorOpen: {
-      noir: loadImg(`${bpRoot}/door-open-noir.webp`),
-      day: loadImg(`${bpRoot}/door-open-day.webp`),
+      noir: loadExec(`${bpRoot}/door-open-noir.webp`, 'noir'),
+      day: loadExec(`${bpRoot}/door-open-day.webp`, 'day'),
     },
     curtain: {
-      noir: loadImg(`${bpRoot}/curtain-noir.webp`),
-      day: loadImg(`${bpRoot}/curtain-day.webp`),
+      noir: loadExec(`${bpRoot}/curtain-noir.webp`, 'noir'),
+      day: loadExec(`${bpRoot}/curtain-day.webp`, 'day'),
     },
-    logoLight: loadImg(`${bpRoot}/light-logo-noir.webp`),
+    logoLight: loadExec(`${bpRoot}/light-logo-noir.webp`, 'noir'),
     deskPatches: {
       ceo: {
-        busyNoir: loadImg(`${bpRoot}/desk-ceo-busy-noir.webp`),
-        busyDay: loadImg(`${bpRoot}/desk-ceo-busy-day.webp`),
-        nolaptopNoir: loadImg(`${bpRoot}/desk-ceo-nolaptop-noir.webp`),
-        nolaptopDay: loadImg(`${bpRoot}/desk-ceo-nolaptop-day.webp`),
-        litNoir: loadImg(`${bpRoot}/desk-ceo-lit-noir.webp`),
+        busyNoir: loadExec(`${bpRoot}/desk-ceo-busy-noir.webp`, 'noir'),
+        busyDay: loadExec(`${bpRoot}/desk-ceo-busy-day.webp`, 'day'),
+        nolaptopNoir: loadExec(`${bpRoot}/desk-ceo-nolaptop-noir.webp`, 'noir'),
+        nolaptopDay: loadExec(`${bpRoot}/desk-ceo-nolaptop-day.webp`, 'day'),
+        litNoir: loadExec(`${bpRoot}/desk-ceo-lit-noir.webp`, 'noir'),
       },
       aro: {
-        busyNoir: loadImg(`${bpRoot}/desk-aro-busy-noir.webp`),
-        busyDay: loadImg(`${bpRoot}/desk-aro-busy-day.webp`),
-        nolaptopNoir: loadImg(`${bpRoot}/desk-aro-nolaptop-noir.webp`),
-        nolaptopDay: loadImg(`${bpRoot}/desk-aro-nolaptop-day.webp`),
-        litNoir: loadImg(`${bpRoot}/desk-aro-lit-noir.webp`),
+        busyNoir: loadExec(`${bpRoot}/desk-aro-busy-noir.webp`, 'noir'),
+        busyDay: loadExec(`${bpRoot}/desk-aro-busy-day.webp`, 'day'),
+        nolaptopNoir: loadExec(`${bpRoot}/desk-aro-nolaptop-noir.webp`, 'noir'),
+        nolaptopDay: loadExec(`${bpRoot}/desk-aro-nolaptop-day.webp`, 'day'),
+        litNoir: loadExec(`${bpRoot}/desk-aro-lit-noir.webp`, 'noir'),
       },
       cto: {
-        busyNoir: loadImg(`${bpRoot}/desk-cto-busy-noir.webp`),
-        busyDay: loadImg(`${bpRoot}/desk-cto-busy-day.webp`),
-        nolaptopNoir: loadImg(`${bpRoot}/desk-cto-nolaptop-noir.webp`),
-        nolaptopDay: loadImg(`${bpRoot}/desk-cto-nolaptop-day.webp`),
-        litNoir: loadImg(`${bpRoot}/desk-cto-lit-noir.webp`),
+        busyNoir: loadExec(`${bpRoot}/desk-cto-busy-noir.webp`, 'noir'),
+        busyDay: loadExec(`${bpRoot}/desk-cto-busy-day.webp`, 'day'),
+        nolaptopNoir: loadExec(`${bpRoot}/desk-cto-nolaptop-noir.webp`, 'noir'),
+        nolaptopDay: loadExec(`${bpRoot}/desk-cto-nolaptop-day.webp`, 'day'),
+        litNoir: loadExec(`${bpRoot}/desk-cto-lit-noir.webp`, 'noir'),
       },
     },
     occ: {
       ceo: {
-        cleanNoir: loadImg(`${bpRoot}/occ-ceo-desk-noir.webp`),
-        cleanDay: loadImg(`${bpRoot}/occ-ceo-desk-day.webp`),
-        busyNoir: loadImg(`${bpRoot}/occ-ceo-busy-noir.webp`),
-        busyDay: loadImg(`${bpRoot}/occ-ceo-busy-day.webp`),
-        nolaptopNoir: loadImg(`${bpRoot}/occ-ceo-nolaptop-noir.webp`),
-        nolaptopDay: loadImg(`${bpRoot}/occ-ceo-nolaptop-day.webp`),
+        cleanNoir: loadExec(`${bpRoot}/occ-ceo-desk-noir.webp`, 'noir'),
+        cleanDay: loadExec(`${bpRoot}/occ-ceo-desk-day.webp`, 'day'),
+        busyNoir: loadExec(`${bpRoot}/occ-ceo-busy-noir.webp`, 'noir'),
+        busyDay: loadExec(`${bpRoot}/occ-ceo-busy-day.webp`, 'day'),
+        nolaptopNoir: loadExec(`${bpRoot}/occ-ceo-nolaptop-noir.webp`, 'noir'),
+        nolaptopDay: loadExec(`${bpRoot}/occ-ceo-nolaptop-day.webp`, 'day'),
       },
       aro: {
-        cleanNoir: loadImg(`${bpRoot}/occ-aro-desk-noir.webp`),
-        cleanDay: loadImg(`${bpRoot}/occ-aro-desk-day.webp`),
-        busyNoir: loadImg(`${bpRoot}/occ-aro-busy-noir.webp`),
-        busyDay: loadImg(`${bpRoot}/occ-aro-busy-day.webp`),
-        nolaptopNoir: loadImg(`${bpRoot}/occ-aro-nolaptop-noir.webp`),
-        nolaptopDay: loadImg(`${bpRoot}/occ-aro-nolaptop-day.webp`),
+        cleanNoir: loadExec(`${bpRoot}/occ-aro-desk-noir.webp`, 'noir'),
+        cleanDay: loadExec(`${bpRoot}/occ-aro-desk-day.webp`, 'day'),
+        busyNoir: loadExec(`${bpRoot}/occ-aro-busy-noir.webp`, 'noir'),
+        busyDay: loadExec(`${bpRoot}/occ-aro-busy-day.webp`, 'day'),
+        nolaptopNoir: loadExec(`${bpRoot}/occ-aro-nolaptop-noir.webp`, 'noir'),
+        nolaptopDay: loadExec(`${bpRoot}/occ-aro-nolaptop-day.webp`, 'day'),
       },
       cto: {
-        cleanNoir: loadImg(`${bpRoot}/occ-cto-desk-noir.webp`),
-        cleanDay: loadImg(`${bpRoot}/occ-cto-desk-day.webp`),
-        busyNoir: loadImg(`${bpRoot}/occ-cto-busy-noir.webp`),
-        busyDay: loadImg(`${bpRoot}/occ-cto-busy-day.webp`),
-        nolaptopNoir: loadImg(`${bpRoot}/occ-cto-nolaptop-noir.webp`),
-        nolaptopDay: loadImg(`${bpRoot}/occ-cto-nolaptop-day.webp`),
+        cleanNoir: loadExec(`${bpRoot}/occ-cto-desk-noir.webp`, 'noir'),
+        cleanDay: loadExec(`${bpRoot}/occ-cto-desk-day.webp`, 'day'),
+        busyNoir: loadExec(`${bpRoot}/occ-cto-busy-noir.webp`, 'noir'),
+        busyDay: loadExec(`${bpRoot}/occ-cto-busy-day.webp`, 'day'),
+        nolaptopNoir: loadExec(`${bpRoot}/occ-cto-nolaptop-noir.webp`, 'noir'),
+        nolaptopDay: loadExec(`${bpRoot}/occ-cto-nolaptop-day.webp`, 'day'),
       },
       doorClosed: {
-        noir: loadImg(`${bpRoot}/occ-door-wall-closed-noir.webp`),
-        day: loadImg(`${bpRoot}/occ-door-wall-closed-day.webp`),
+        noir: loadExec(`${bpRoot}/occ-door-wall-closed-noir.webp`, 'noir'),
+        day: loadExec(`${bpRoot}/occ-door-wall-closed-day.webp`, 'day'),
       },
       doorOpen: {
-        noir: loadImg(`${bpRoot}/occ-door-wall-open-noir.webp`),
-        day: loadImg(`${bpRoot}/occ-door-wall-open-day.webp`),
+        noir: loadExec(`${bpRoot}/occ-door-wall-open-noir.webp`, 'noir'),
+        day: loadExec(`${bpRoot}/occ-door-wall-open-day.webp`, 'day'),
       },
     },
     litScreens: {
-      ceoLaptop: loadImg(`${bpRoot}/props/${EXEC_LIT_SCREEN_PATCHES.ceoLaptop.file}`),
-      aroLaptop: loadImg(`${bpRoot}/props/${EXEC_LIT_SCREEN_PATCHES.aroLaptop.file}`),
-      ctoLaptop: loadImg(`${bpRoot}/props/${EXEC_LIT_SCREEN_PATCHES.ctoLaptop.file}`),
-      ctoMonitor: loadImg(`${bpRoot}/props/${EXEC_LIT_SCREEN_PATCHES.ctoMonitor.file}`),
+      ceoLaptop: loadExec(`${bpRoot}/props/${EXEC_LIT_SCREEN_PATCHES.ceoLaptop.file}`, 'shared'),
+      aroLaptop: loadExec(`${bpRoot}/props/${EXEC_LIT_SCREEN_PATCHES.aroLaptop.file}`, 'shared'),
+      ctoLaptop: loadExec(`${bpRoot}/props/${EXEC_LIT_SCREEN_PATCHES.ctoLaptop.file}`, 'shared'),
+      ctoMonitor: loadExec(`${bpRoot}/props/${EXEC_LIT_SCREEN_PATCHES.ctoMonitor.file}`, 'shared'),
     },
     modularProps: {
       ceo: {
-        coffee: loadImg(`${bpRoot}/props/prop-ceo-coffee.webp`),
-        notebook: loadImg(`${bpRoot}/props/prop-ceo-notebook.webp`),
-        tablet: loadImg(`${bpRoot}/props/prop-ceo-tablet.webp`),
-        documents: loadImg(`${bpRoot}/props/prop-ceo-documents.webp`),
-        headphones: loadImg(`${bpRoot}/props/prop-ceo-headphones.webp`),
+        coffee: loadExec(`${bpRoot}/props/prop-ceo-coffee.webp`, 'shared'),
+        notebook: loadExec(`${bpRoot}/props/prop-ceo-notebook.webp`, 'shared'),
+        tablet: loadExec(`${bpRoot}/props/prop-ceo-tablet.webp`, 'shared'),
+        documents: loadExec(`${bpRoot}/props/prop-ceo-documents.webp`, 'shared'),
+        headphones: loadExec(`${bpRoot}/props/prop-ceo-headphones.webp`, 'shared'),
       },
       aro: {
-        coffee: loadImg(`${bpRoot}/props/prop-aro-coffee.webp`),
-        notebook: loadImg(`${bpRoot}/props/prop-aro-notebook.webp`),
-        tablet: loadImg(`${bpRoot}/props/prop-aro-tablet.webp`),
-        documents: loadImg(`${bpRoot}/props/prop-aro-documents.webp`),
-        headphones: loadImg(`${bpRoot}/props/prop-aro-headphones.webp`),
+        coffee: loadExec(`${bpRoot}/props/prop-aro-coffee.webp`, 'shared'),
+        notebook: loadExec(`${bpRoot}/props/prop-aro-notebook.webp`, 'shared'),
+        tablet: loadExec(`${bpRoot}/props/prop-aro-tablet.webp`, 'shared'),
+        documents: loadExec(`${bpRoot}/props/prop-aro-documents.webp`, 'shared'),
+        headphones: loadExec(`${bpRoot}/props/prop-aro-headphones.webp`, 'shared'),
       },
       cto: {
-        coffee: loadImg(`${bpRoot}/props/prop-cto-coffee.webp`),
-        notebook: loadImg(`${bpRoot}/props/prop-cto-notebook.webp`),
-        tablet: loadImg(`${bpRoot}/props/prop-cto-tablet.webp`),
-        documents: loadImg(`${bpRoot}/props/prop-cto-documents.webp`),
-        headphones: loadImg(`${bpRoot}/props/prop-cto-headphones.webp`),
+        coffee: loadExec(`${bpRoot}/props/prop-cto-coffee.webp`, 'shared'),
+        notebook: loadExec(`${bpRoot}/props/prop-cto-notebook.webp`, 'shared'),
+        tablet: loadExec(`${bpRoot}/props/prop-cto-tablet.webp`, 'shared'),
+        documents: loadExec(`${bpRoot}/props/prop-cto-documents.webp`, 'shared'),
+        headphones: loadExec(`${bpRoot}/props/prop-cto-headphones.webp`, 'shared'),
       },
     } as Record<FixedDeskId, Record<DeskPropId, HTMLImageElement>>,
   };
 
   const boardroomAssets = {
     bg: {
-      day: loadImg(`${brRoot}/boardroom-day-closed.webp`),
-      golden: loadImg(`${brRoot}/boardroom-golden-closed.webp`),
-      noir: loadImg(`${brRoot}/boardroom-noir-closed.webp`),
+      day: loadBr(`${brRoot}/boardroom-day-closed.webp`, 'day'),
+      golden: loadBr(`${brRoot}/boardroom-golden-closed.webp`, 'golden'),
+      noir: loadBr(`${brRoot}/boardroom-noir-closed.webp`, 'noir'),
     },
     doorOpen: {
-      noir: loadImg(`${brRoot}/door-open-noir.webp`),
-      day: loadImg(`${brRoot}/door-open-day.webp`),
+      noir: loadBr(`${brRoot}/door-open-noir.webp`, 'noir'),
+      day: loadBr(`${brRoot}/door-open-day.webp`, 'day'),
     },
     curtain: {
-      noir: loadImg(`${brRoot}/curtain-noir.webp`),
-      day: loadImg(`${brRoot}/curtain-day.webp`),
+      noir: loadBr(`${brRoot}/curtain-noir.webp`, 'noir'),
+      day: loadBr(`${brRoot}/curtain-day.webp`, 'day'),
     },
-    logoLight: loadImg(`${brRoot}/light-logo-noir.webp`),
+    logoLight: loadBr(`${brRoot}/light-logo-noir.webp`, 'noir'),
     oledActive: {
-      noir: loadImg(`${brRoot}/oled-active-noir.webp`),
-      day: loadImg(`${brRoot}/oled-active-day.webp`),
+      noir: loadBr(`${brRoot}/oled-active-noir.webp`, 'noir'),
+      day: loadBr(`${brRoot}/oled-active-day.webp`, 'day'),
     },
     tableLaptops: {
-      ceo: loadImg(`${brRoot}/laptop-ceo.webp`),
-      aro: loadImg(`${brRoot}/laptop-aro.webp`),
-      cto: loadImg(`${brRoot}/laptop-cto.webp`),
+      ceo: loadBr(`${brRoot}/laptop-ceo.webp`, 'shared'),
+      aro: loadBr(`${brRoot}/laptop-aro.webp`, 'shared'),
+      cto: loadBr(`${brRoot}/laptop-cto.webp`, 'shared'),
     },
     chairBackrests: {
       aro: {
-        noir: loadImg(`${brRoot}/chair-br-aro-backrest-noir.webp`),
-        day: loadImg(`${brRoot}/chair-br-aro-backrest-day.webp`),
+        noir: loadBr(`${brRoot}/chair-br-aro-backrest-noir.webp`, 'noir'),
+        day: loadBr(`${brRoot}/chair-br-aro-backrest-day.webp`, 'day'),
       },
       cto: {
-        noir: loadImg(`${brRoot}/chair-br-cto-backrest-noir.webp`),
-        day: loadImg(`${brRoot}/chair-br-cto-backrest-day.webp`),
+        noir: loadBr(`${brRoot}/chair-br-cto-backrest-noir.webp`, 'noir'),
+        day: loadBr(`${brRoot}/chair-br-cto-backrest-day.webp`, 'day'),
       },
     },
     occ: {
       table: {
-        noir: loadImg(`${brRoot}/occ-boardroom-table-noir.webp`),
-        day: loadImg(`${brRoot}/occ-boardroom-table-day.webp`),
+        noir: loadBr(`${brRoot}/occ-boardroom-table-noir.webp`, 'noir'),
+        day: loadBr(`${brRoot}/occ-boardroom-table-day.webp`, 'day'),
       },
       doorClosed: {
-        noir: loadImg(`${brRoot}/occ-door-wall-closed-noir.webp`),
-        day: loadImg(`${brRoot}/occ-door-wall-closed-day.webp`),
+        noir: loadBr(`${brRoot}/occ-door-wall-closed-noir.webp`, 'noir'),
+        day: loadBr(`${brRoot}/occ-door-wall-closed-day.webp`, 'day'),
       },
       doorOpen: {
-        noir: loadImg(`${brRoot}/occ-door-wall-open-noir.webp`),
-        day: loadImg(`${brRoot}/occ-door-wall-open-day.webp`),
+        noir: loadBr(`${brRoot}/occ-door-wall-open-noir.webp`, 'noir'),
+        day: loadBr(`${brRoot}/occ-door-wall-open-day.webp`, 'day'),
       },
     },
   };
@@ -591,6 +598,7 @@ export function createExecScene(canvas: HTMLCanvasElement, options: ExecSuiteMou
 
   function switchActiveRoom(nextRoom: RoomId, resetCamera = true) {
     if (st.activeRoomId === nextRoom) return;
+    assetQueue.flushRoom(nextRoom);
     st.activeRoomId = nextRoom;
     st.roomFadeAlpha = 0.88;
     if (resetCamera && !st.followActorId) {
@@ -755,6 +763,8 @@ export function createExecScene(canvas: HTMLCanvasElement, options: ExecSuiteMou
     toValidSpriteKey,
     applyPackInternal,
     particles,
+    assetQueue,
+    cancelIdleWarmup,
     switchActiveRoom,
     toActorState,
     buildSnapshot,

@@ -1,0 +1,321 @@
+<!DOCTYPE html>
+
+<html class="dark" lang="ko"><head>
+<meta charset="utf-8"/>
+<meta content="width=device-width, initial-scale=1.0" name="viewport"/>
+<title>iNVTRY /dev — Executive AI Headquarters</title>
+<script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+<link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&amp;display=swap" rel="stylesheet"/>
+<link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&amp;display=swap" rel="stylesheet"/>
+<script id="tailwind-config">
+    tailwind.config = {
+      darkMode: "class",
+      theme: {
+        extend: {
+          "colors": {
+            "tertiary-container": "#211c1b",
+            "on-secondary-fixed": "#1b1b1e",
+            "secondary": "#5e5e61",
+            "primary-fixed-dim": "#c8c6c8",
+            "atelier-ink-light": "#1D1C1A",
+            "surface-container-highest": "#e5e2e1",
+            "dark-muted": "#AEAEB2",
+            "dark-elevated": "#1C1C1F",
+            "surface": "#F5F5F7",
+            "on-primary": "#ffffff",
+            "on-error-container": "#93000a",
+            "surface-dim": "#ddd9d9",
+            "on-primary-fixed": "#1b1b1d",
+            "tertiary-fixed-dim": "#cec4c2",
+            "on-tertiary-fixed": "#1f1a19",
+            "inverse-primary": "#c8c6c8",
+            "surface-container-high": "#ebe7e7",
+            "on-background": "#1c1b1b",
+            "info-surface": "#EFF6FF",
+            "inverse-surface": "#313030",
+            "success-surface": "#ECFDF5",
+            "on-surface": "#1c1b1b",
+            "surface-container-lowest": "#ffffff",
+            "on-secondary-container": "#626265",
+            "muted": "#6E6E73",
+            "success": "#065F46",
+            "secondary-container": "#e1dfe2",
+            "surface-variant": "#e5e2e1",
+            "on-secondary": "#ffffff",
+            "secondary-fixed": "#e4e2e5",
+            "atelier-cyclorama": "#F4F0E8",
+            "on-tertiary-container": "#8c8382",
+            "tertiary-fixed": "#ebe0de",
+            "atelier-obsidian": "#141413",
+            "atelier-packshot": "#F7F7F5",
+            "secondary-fixed-dim": "#c7c6c9",
+            "primary-fixed": "#e4e2e4",
+            "dark-ink": "#F5F5F7",
+            "surface-tint": "#5f5e60",
+            "info": "#1D4ED8",
+            "on-surface-variant": "#46464a",
+            "surface-container": "#f1edec",
+            "error": "#ba1a1a",
+            "surface-bright": "#fdf8f8",
+            "on-tertiary-fixed-variant": "#4c4544",
+            "on-secondary-fixed-variant": "#464649",
+            "on-primary-container": "#868587",
+            "background": "#fdf8f8",
+            "danger": "#B91C1C",
+            "tertiary": "#040302",
+            "atelier-sand": "#D8C3A5",
+            "outline": "#77767b",
+            "on-tertiary": "#ffffff",
+            "canvas": "#FAFBFD",
+            "surface-tertiary": "#E8E8ED",
+            "on-error": "#ffffff",
+            "inverse-on-surface": "#f4f0ef",
+            "surface-container-low": "#f7f3f2",
+            "outline-variant": "#c7c6ca",
+            "primary-container": "#1d1d1f",
+            "on-primary-fixed-variant": "#474649",
+            "dark-surface": "#161618",
+            "primary": "#030304",
+            "danger-surface": "#FEF2F2",
+            "error-container": "#ffdad6",
+            "dark-canvas": "#000000"
+          },
+          "borderRadius": {
+            "DEFAULT": "0.25rem",
+            "lg": "0.5rem",
+            "xl": "0.75rem",
+            "full": "9999px"
+          },
+          "spacing": {
+            "xs": "4px",
+            "touch": "48px",
+            "md": "16px",
+            "space-2xl": "40px",
+            "space-md": "16px",
+            "lg": "24px",
+            "sm": "8px",
+            "space-xl": "32px",
+            "gutter": "16px",
+            "2xl": "40px",
+            "xl": "32px",
+            "space-lg": "24px",
+            "margin": "24px",
+            "space-sm": "8px",
+            "space-xs": "4px"
+          },
+          "fontFamily": {
+            "mono-metric": [
+              "\"'JetBrains Mono', 'SFMono-Regular', Menlo, Consolas, ui-monospace, monospace\""
+            ],
+            "hero": [
+              "\"-apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Pretendard Variable', 'Pretendard', system-ui, sans-serif\""
+            ],
+            "screen-title": [
+              "\"-apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Pretendard Variable', 'Pretendard', system-ui, sans-serif\""
+            ],
+            "kicker-caps": [
+              "\"-apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Pretendard Variable', 'Pretendard', system-ui, sans-serif\""
+            ],
+            "label-md": [
+              "\"-apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Pretendard Variable', 'Pretendard', system-ui, sans-serif\""
+            ],
+            "body-md": [
+              "\"-apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Pretendard Variable', 'Pretendard', system-ui, sans-serif\""
+            ],
+            "caption": [
+              "\"-apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Pretendard Variable', 'Pretendard', system-ui, sans-serif\""
+            ],
+            "headline": [
+              "\"-apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Pretendard Variable', 'Pretendard', system-ui, sans-serif\""
+            ]
+          },
+          "fontSize": {
+            "mono-metric": [
+              "0.8125rem",
+              {
+                "lineHeight": "1.3",
+                "letterSpacing": "0em",
+                "fontWeight": "600"
+              }
+            ],
+            "hero": [
+              "2.25rem",
+              {
+                "lineHeight": "1.08",
+                "letterSpacing": "-0.034em",
+                "fontWeight": "750"
+              }
+            ],
+            "screen-title": [
+              "1.75rem",
+              {
+                "lineHeight": "1.12",
+                "letterSpacing": "-0.032em",
+                "fontWeight": "740"
+              }
+            ],
+            "kicker-caps": [
+              "0.6875rem",
+              {
+                "lineHeight": "1.2",
+                "letterSpacing": "0.085em",
+                "fontWeight": "700"
+              }
+            ],
+            "label-md": [
+              "0.8125rem",
+              {
+                "lineHeight": "1.4",
+                "letterSpacing": "-0.01em",
+                "fontWeight": "640"
+              }
+            ],
+            "body-md": [
+              "0.9375rem",
+              {
+                "lineHeight": "1.48",
+                "letterSpacing": "-0.014em",
+                "fontWeight": "500"
+              }
+            ],
+            "caption": [
+              "0.78rem",
+              {
+                "lineHeight": "1.42",
+                "letterSpacing": "-0.008em",
+                "fontWeight": "540"
+              }
+            ],
+            "headline": [
+              "1.125rem",
+              {
+                "lineHeight": "1.24",
+                "letterSpacing": "-0.022em",
+                "fontWeight": "680"
+              }
+            ]
+          }
+        }
+      }
+    }
+  </script>
+<style>
+    .tabular-nums {
+      font-variant-numeric: tabular-nums;
+    }
+    @keyframes pulse-soft {
+      0%, 100% { opacity: 0.75; transform: scale(1); }
+      50% { opacity: 1; transform: scale(1.08); }
+    }
+    .animate-pulse-soft {
+      animation: pulse-soft 3s ease-in-out infinite;
+    }
+  </style>
+</head>
+<body class="bg-dark-canvas text-dark-ink antialiased selection:bg-atelier-sand/30 selection:text-dark-ink overflow-hidden h-screen w-screen relative">
+<header class="fixed top-md left-1/2 -translate-x-1/2 z-50 flex items-center justify-between gap-lg px-lg py-sm max-w-4xl w-full bg-dark-surface/80 dark:bg-dark-surface/80 backdrop-blur-md rounded-full shadow-lg dark:shadow-none border border-dark-ink/10">
+<div class="flex items-center gap-sm">
+<span class="text-headline font-headline text-dark-ink dark:text-dark-ink tracking-tight font-bold">iNVTRY</span>
+<span class="px-sm py-xs rounded-full bg-dark-elevated text-dark-muted font-mono-metric text-mono-metric border border-dark-ink/10">/dev</span>
+</div>
+<nav aria-label="공간 전환" class="hidden md:flex items-center gap-xs bg-dark-canvas/60 p-xs rounded-full border border-dark-ink/5">
+<button class="room-tab px-md py-xs rounded-full bg-dark-elevated text-dark-ink dark:text-dark-ink font-semibold font-label-md text-label-md tabular-nums transition-all duration-200 active:scale-95" data-room="executive" type="button">
+        임원실 3
+      </button>
+<button class="room-tab px-md py-xs rounded-full text-dark-muted dark:text-dark-muted hover:text-dark-ink dark:hover:text-dark-ink font-label-md text-label-md tabular-nums transition-all duration-200 active:scale-95" data-room="meeting" type="button">
+        대회의실 0
+      </button>
+</nav>
+<div class="flex items-center gap-md">
+<div class="hidden lg:flex items-center gap-xs text-dark-muted font-caption text-caption tabular-nums">
+<span class="material-symbols-outlined text-atelier-sand text-body-md" data-icon="partly_cloudy_day">partly_cloudy_day</span>
+<span>서울 · 14°C · 맑음</span>
+</div>
+<button class="px-md py-sm rounded-full bg-dark-elevated hover:bg-dark-ink/10 text-dark-ink font-label-md text-label-md border border-dark-ink/10 transition-all duration-200 active:scale-95" id="control-toggle" type="button">
+        관제 도구 열기
+      </button>
+</div>
+</header>
+<main class="relative w-full h-full flex items-center justify-center bg-dark-canvas overflow-hidden">
+<div class="relative w-full max-w-6xl h-[90vh] flex items-center justify-center px-lg">
+<div class="relative w-full aspect-video max-h-[82vh] flex items-center justify-center">
+<img alt="iNVTRY Executive Suite Isometric Diorama" class="w-full h-full object-contain select-none pointer-events-none" src="https://lh3.googleusercontent.com/aida/ALJJyrBYYHaVB5cpU7opWU2s7nLHGrUOd3c_HOcAkUCJoq4xQy2urUOJcinJpEAKsGcUtzIdpMxutYHivh80h2bB7YXqhpWgGvt1RFAdb1qAEzPIfntPQsmQhG8aKlG3H_xdR4osn-MWIiTLnG58yqX_s9kZ9QScn7Rr0qiki4ZPnX80aYAlMlGGqli7gKt9rg6juVEOVPBsjNd_ewiVSbUFRjRoq084McOrCUsQh1CjbcwxsA"/>
+<div class="absolute top-[33%] left-[38%] -translate-x-1/2 -translate-y-1/2 flex flex-col items-center group cursor-pointer z-20">
+<div class="mb-sm px-md py-xs rounded-full bg-atelier-obsidian/85 backdrop-blur-md border border-dark-ink/15 shadow-lg flex items-center gap-sm whitespace-nowrap transition-transform duration-200 group-hover:-translate-y-1">
+<span class="w-2 h-2 rounded-full bg-atelier-sand animate-pulse-soft"></span>
+<span class="font-label-md text-label-md text-dark-ink">Anchor · CEO · 배포 검토</span>
+</div>
+<div class="w-24 h-24 md:w-28 md:h-28 relative flex items-center justify-center transition-transform duration-300 group-hover:scale-105">
+<img alt="Anchor CEO" class="w-full h-full object-contain mix-blend-multiply drop-shadow-xl" src="https://lh3.googleusercontent.com/aida/ALJJyrCbTE28acweAQSqdWOarce6JU_9NECdPzBkiEMHpxRaFHW7UnXTRAwLzMnU5ZRBcdNh_hZZIsYoI8pKLx-grEWD23izTrFlmg64UUglXHkW-omiqch9HuGyEKeeEYcxFfhD5Og8mzW5AS8SaLAKdA4h6WKBWQHS6aOjcJTZtHL7ExeMYtBfEAT-WBw7I0mPl_onayXmbhEM6BCb8xKKCDQlmOWuQAc_FilAO7HobTNEkQ"/>
+</div>
+</div>
+<div class="absolute top-[41%] left-[53%] -translate-x-1/2 -translate-y-1/2 flex flex-col items-center group cursor-pointer z-20">
+<div class="mb-sm px-md py-xs rounded-full bg-atelier-obsidian/85 backdrop-blur-md border border-dark-ink/15 shadow-lg flex items-center gap-sm whitespace-nowrap transition-transform duration-200 group-hover:-translate-y-1">
+<span class="w-2 h-2 rounded-full bg-success animate-pulse-soft"></span>
+<span class="font-label-md text-label-md text-dark-ink">Mirror · ARO · 감사 중</span>
+</div>
+<div class="w-24 h-24 md:w-28 md:h-28 relative flex items-center justify-center transition-transform duration-300 group-hover:scale-105">
+<img alt="Mirror ARO" class="w-full h-full object-contain mix-blend-multiply drop-shadow-xl" src="https://lh3.googleusercontent.com/aida/ALJJyrBU_b0RbdhAU_cQeICs8QevKbkwyhB-jIRfbep2LqPeR4r-810YDg50Ay_mCmBQAKQ2et_uK3mPEUAWmLKqDkv420yljGrSjbr-F0K87n4MQiJBYAsLrQcwAi-nGfuHGMghnJ8zx4Uo5ggHetJiJLGL6gsK2t14kIV5f054sSq47LgVJdokk-PdNWxvlgPbLcXeSTe05qKJqU3YswpY2zTAOgJnWC1QBNBRxAw7lbAg"/>
+</div>
+</div>
+<div class="absolute top-[52%] left-[63%] -translate-x-1/2 -translate-y-1/2 flex flex-col items-center group cursor-pointer z-20">
+<div class="mb-sm px-md py-xs rounded-full bg-atelier-obsidian/85 backdrop-blur-md border border-dark-ink/15 shadow-lg flex items-center gap-sm whitespace-nowrap transition-transform duration-200 group-hover:-translate-y-1">
+<span class="w-2 h-2 rounded-full bg-atelier-sand animate-pulse-soft"></span>
+<span class="font-label-md text-label-md text-dark-ink">Forge · CTO · 아키텍처</span>
+</div>
+<div class="w-24 h-24 md:w-28 md:h-28 relative flex items-center justify-center transition-transform duration-300 group-hover:scale-105">
+<img alt="Forge CTO" class="w-full h-full object-contain mix-blend-multiply drop-shadow-xl" src="https://lh3.googleusercontent.com/aida/ALJJyrCt3bIzQOcGTcEBkKcg-WKfUy0zjgqjLWTab91PbZegopCWvXz23zL42K8e4hU6oAvg02RN39Qy-cTT4NlfLe7crafiEuBgmcwnDXBhJnhuVcTk2XPOocxBcFUVItRyb9R_4ROXiTiwWTMYdm9XF3L2ciiB5WDinLT6TjKGMl67M2Wvm4me5PV6JhhfZaykNWcqBLS1e-xdVeCWzXmGuUG1lXxmb8PmXpzsKr5GuxV7"/>
+</div>
+</div>
+<button class="hotspot-btn absolute top-[24%] left-[58%] -translate-x-1/2 -translate-y-1/2 z-20 flex items-center gap-xs px-md py-xs rounded-full bg-atelier-obsidian/70 hover:bg-atelier-obsidian/90 backdrop-blur-md border border-dark-ink/15 text-dark-muted hover:text-dark-ink transition-all duration-200 active:scale-95" type="button">
+<span class="w-1.5 h-1.5 rounded-full bg-dark-ink/70"></span>
+<span class="font-caption text-caption">야간 서울 뷰</span>
+</button>
+<button class="hotspot-btn absolute top-[45%] left-[75%] -translate-x-1/2 -translate-y-1/2 z-20 flex items-center gap-xs px-md py-xs rounded-full bg-atelier-obsidian/70 hover:bg-atelier-obsidian/90 backdrop-blur-md border border-dark-ink/15 text-dark-muted hover:text-dark-ink transition-all duration-200 active:scale-95" type="button">
+<span class="w-1.5 h-1.5 rounded-full bg-atelier-sand/80"></span>
+<span class="font-caption text-caption">에스프레소 바</span>
+</button>
+<button class="absolute bottom-[20%] left-[26%] -translate-x-1/2 z-20 flex items-center gap-sm px-md py-sm rounded-full bg-atelier-obsidian/80 hover:bg-atelier-obsidian backdrop-blur-md border border-atelier-sand/50 shadow-lg text-atelier-sand font-label-md text-label-md transition-all duration-200 hover:border-atelier-sand active:scale-95" id="portal-door" type="button">
+<span>대회의실 이동 →</span>
+</button>
+</div>
+</div>
+</main>
+<aside class="fixed bottom-lg right-lg z-40 w-80 bg-dark-surface/95 backdrop-blur-xl border border-dark-ink/10 rounded-xl p-lg shadow-2xl flex flex-col gap-md">
+<div class="flex flex-col gap-xs">
+<span class="font-kicker-caps text-kicker-caps text-atelier-sand">MOONCREW STUDIO</span>
+<h2 class="font-headline text-headline text-dark-ink leading-snug">
+        내 AI 동료도 이 사무실에 앉혀 보세요
+      </h2>
+</div>
+<div class="flex flex-col gap-sm">
+<button class="w-full h-touch rounded-full bg-dark-ink text-dark-canvas font-label-md text-label-md hover:bg-surface transition-all duration-200 active:scale-95 flex items-center justify-center" type="button">
+        Mooncrew 시작하기
+      </button>
+<button class="w-full py-xs text-center font-caption text-caption text-dark-muted hover:text-dark-ink transition-colors duration-200" type="button">
+        아바타 미리 고르기
+      </button>
+</div>
+</aside>
+<script>
+    const roomTabs = document.querySelectorAll('.room-tab');
+    roomTabs.forEach(tab => {
+      tab.addEventListener('click', () => {
+        roomTabs.forEach(t => {
+          t.classList.remove('bg-dark-elevated', 'text-dark-ink', 'dark:text-dark-ink', 'font-semibold');
+          t.classList.add('text-dark-muted', 'dark:text-dark-muted');
+        });
+        tab.classList.add('bg-dark-elevated', 'text-dark-ink', 'dark:text-dark-ink', 'font-semibold');
+        tab.classList.remove('text-dark-muted', 'dark:text-dark-muted');
+      });
+    });
+
+    const portalDoor = document.getElementById('portal-door');
+    if (portalDoor) {
+      portalDoor.addEventListener('click', () => {
+        const meetingTab = document.querySelector('[data-room="meeting"]');
+        if (meetingTab) meetingTab.click();
+      });
+    }
+  </script>
+</body></html>
