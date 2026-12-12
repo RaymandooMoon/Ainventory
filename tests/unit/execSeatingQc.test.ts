@@ -311,7 +311,7 @@ test('Typing Contact QC: ARO, CTO, and CEO fingertips project strictly onto thei
   ]) {
     const bp = EXEC_TRIUMVIRATE_BLUEPRINTS.find((b) => b.id === spec.id)!;
     const meta = await sharp(path.join(SLICE_DIR, 'sprites-v2', spec.file)).metadata();
-    const targetH = bp.heightRatio * EXEC_SUITE_H * SEATED_SCALE[bp.spriteKey];
+    const targetH = bp.heightRatio * EXEC_SUITE_H * SEATED_SCALE[bp.spriteKey as keyof typeof SEATED_SCALE];
     const drawW = targetH * (meta.width! / meta.height!);
     const leftX = bp.seatUV.u * EXEC_SUITE_W - drawW * 0.5;
     const topY = bp.seatUV.v * EXEC_SUITE_H - targetH;
@@ -373,7 +373,7 @@ test('Boardroom Laptop Scale & Typing Contact QC: realistic laptop proportions, 
       .toBuffer({ resolveWithObject: true });
     const w = info.width;
     const h = info.height;
-    const targetH = bp.heightRatio * EXEC_SUITE_H * SEATED_SCALE[bp.spriteKey];
+    const targetH = bp.heightRatio * EXEC_SUITE_H * SEATED_SCALE[bp.spriteKey as keyof typeof SEATED_SCALE];
     const drawW = targetH * (w / h);
     const leftX = seat.u * EXEC_SUITE_W - drawW * 0.5;
     const topY = seat.v * EXEC_SUITE_H - targetH;

@@ -1,6 +1,7 @@
 import React from 'react';
 import '../devHq.css';
 import './execSuiteSlice.css';
+import { MooncrewOfficePanel } from './MooncrewOfficePanel.tsx';
 import { AinTalkWidget } from '../AinTalkWidget.tsx';
 import { useSliceCoreState } from './execSliceCoreState.ts';
 import { useSliceLiveEffects } from './execSliceLiveEffects.ts';
@@ -29,6 +30,8 @@ export const ExecSuiteSlicePage: React.FC = () => {
     setAinTalkOpen,
     publicViewMode,
     setPublicViewMode,
+    mooncrewMode,
+    mooncrew,
     activeSkin,
     isNoir,
     ainTalkApiBasePath,
@@ -91,7 +94,11 @@ export const ExecSuiteSlicePage: React.FC = () => {
       {/* Bottom Dock: Global /goal Command Bar + Clean Operations Strip + Expandable Sandbox */}
       {renderBottomDock(view)}
 
-      {!hudHidden && (
+      {mooncrewMode && !hudHidden ? (
+        <MooncrewOfficePanel office={mooncrew.office} live={mooncrew.live} onChanged={() => void mooncrew.refresh()} />
+      ) : null}
+
+      {!hudHidden && !mooncrewMode && (
         <div
           className="devhq-shell exec-slice-aintalk-host"
           data-devhq-theme={isNoir ? 'dark' : 'light'}

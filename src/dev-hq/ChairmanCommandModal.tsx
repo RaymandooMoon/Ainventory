@@ -141,7 +141,7 @@ export const ChairmanCommandModal: React.FC<ChairmanCommandModalProps> = ({
             </p>
 
             <a
-              href="/api/auth/google/start?returnTo=/dev"
+              href="/api/auth/google/start?returnTo=/dev-office"
               className="devhq-primary-cta"
               data-devhq-oauth-login="google"
             >

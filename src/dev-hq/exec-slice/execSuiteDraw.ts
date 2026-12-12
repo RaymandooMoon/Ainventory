@@ -31,8 +31,15 @@ import {
   type UVPoint,
 } from './execSuiteSceneData.ts';
 import { type StageRect } from './stageCameraMath.ts';
-import { SEATED_HEIGHT_SCALE, CEO_LAPTOP_LID_POLY, clamp01 } from './execSuiteHelpers.ts';
+import { CEO_LAPTOP_LID_POLY, clamp01 } from './execSuiteHelpers.ts';
+import { isCrewSpriteKey, resolveCrewFrame, seatedHeightScale } from './execCrewSprites.ts';
 import type { ExecScene } from './execSuiteScene.ts';
+
+/** Crew figures borrow the seated shadow offsets of the executive whose desk orientation they share. */
+function shadowGroupFor(key: string, deskId: string): 'anchor' | 'mirror' | 'forge' {
+  if (key === 'anchor' || key === 'mirror' || key === 'forge') return key;
+  return deskId === 'ceo' ? 'anchor' : deskId === 'aro' ? 'mirror' : 'forge';
+}
 
 /** Weather, solar and actor drawing helpers. */
 export function createExecDraw(s: ExecScene) {
@@ -225,7 +232,7 @@ export function createExecDraw(s: ExecScene) {
 
   function getEffectiveAgentHeight(ag: SimExecutiveAgent, rect: StageRect): number {
     const isSeatedPose = ag.activity === 'SEATED' || ag.seatedInBoardroom;
-    const scale = isSeatedPose ? SEATED_HEIGHT_SCALE[ag.bp.spriteKey] : 1;
+    const scale = isSeatedPose ? seatedHeightScale(ag.bp.spriteKey) : 1;
     return ag.bp.heightRatio * rect.drawH * scale;
   }
 
@@ -240,6 +247,19 @@ export function createExecDraw(s: ExecScene) {
     let flipX = false;
     let bob = 0;
 
+    const key = ag.bp.spriteKey;
+    if (isCrewSpriteKey(key)) {
+      const walking = ag.activity === 'WALKING';
+      const stride = Math.floor(ag.strideDist * 19);
+      spriteKey = resolveCrewFrame(key, { seated: isSeatedPose, walking, deskId: ag.bp.deskId, stride, carrying: ag.carryingLaptop });
+      flipX = isSeatedPose ? false : ag.facingLeft;
+      bob = isSeatedPose
+        ? Math.sin(ag.typingClock * 1.6) * (targetH * 0.004)
+        : walking
+          ? Math.abs(Math.sin(ag.strideDist * 38 * (Math.PI * 0.5))) * (targetH * 0.028)
+          : 0;
+      return { spriteKey, flipX, bob, isSeatedPose };
+    }
     if (isSeatedPose) {
       if (ag.bp.spriteKey === 'anchor') {
         // Anchor faces the camera directly; type-1/type-2 droop head & eyelids like nodding off.
@@ -389,7 +409,7 @@ export function createExecDraw(s: ExecScene) {
       flipX,
       isSeatedPose,
       roomId: st.activeRoomId,
-      actorSpriteGroup: ag.bp.spriteKey,
+      actorSpriteGroup: shadowGroupFor(ag.bp.spriteKey, ag.bp.deskId),
       lighting,
       rect,
       floorClipPolys,

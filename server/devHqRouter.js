@@ -2229,7 +2229,7 @@ export function registerDevHqRoutes(
             <main style="max-width:520px;margin:32px auto;background:#ffffff;border-radius:20px;border:1px solid #e5e5ea;padding:24px;">
               <h1 style="margin:0 0 10px;font-size:20px;">이미 승인된 지시입니다 (#${directiveId})</h1>
               <p style="margin:0 0 14px;font-size:14px;line-height:1.6;">중복 실행을 방지하기 위해 추가 워크플로우를 실행하지 않았습니다.</p>
-              <a href="https://ainvtry.com/dev" style="display:inline-block;padding:10px 18px;border-radius:9999px;background:#18181b;color:#ffffff;text-decoration:none;font-weight:700;font-size:13px;">사옥(/dev)으로 돌아가기</a>
+              <a href="https://ainvtry.com/dev-office" style="display:inline-block;padding:10px 18px;border-radius:9999px;background:#18181b;color:#ffffff;text-decoration:none;font-weight:700;font-size:13px;">사옥(/dev-office)으로 돌아가기</a>
             </main>
           </body></html>`);
       }
@@ -2334,7 +2334,7 @@ export function registerDevHqRoutes(
           <main style="max-width:520px;margin:32px auto;background:#ffffff;border-radius:20px;border:1px solid #e5e5ea;padding:24px;">
             <h1 style="margin:0 0 10px;font-size:20px;color:#16a34a;">✓ 승인 처리 완료</h1>
             <p style="margin:0 0 14px;font-size:14px;line-height:1.6;">${escapeHtmlSafe(statusKo)}</p>
-            <a href="https://ainvtry.com/dev" style="display:inline-block;padding:10px 18px;border-radius:9999px;background:#18181b;color:#ffffff;text-decoration:none;font-weight:700;font-size:13px;">사옥(/dev)으로 돌아가기</a>
+            <a href="https://ainvtry.com/dev-office" style="display:inline-block;padding:10px 18px;border-radius:9999px;background:#18181b;color:#ffffff;text-decoration:none;font-weight:700;font-size:13px;">사옥(/dev-office)으로 돌아가기</a>
           </main>
         </body></html>`);
     }

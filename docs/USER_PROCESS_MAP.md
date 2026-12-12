@@ -7,9 +7,9 @@
 
 | 지표 | 현황 | 비고 |
 | :--- | :---: | :--- |
-| **전체 유저 여정** | **45개** | 8개 서비스 도메인 |
-| **Playwright 브라우저 E2E 커버리지** | **42 / 45 (93%)** | P0 핵심 여정 14/14 E2E 완료 |
-| **API · 단위 테스트 커버리지** | **45 / 45 (100%)** | 전 도메인 계약 검증 |
+| **전체 유저 여정** | **46개** | 8개 서비스 도메인 |
+| **Playwright 브라우저 E2E 커버리지** | **43 / 46 (93%)** | P0 핵심 여정 14/14 E2E 완료 |
+| **API · 단위 테스트 커버리지** | **46 / 46 (100%)** | 전 도메인 계약 검증 |
 | **E2E 추가 보강 후보** | **3개** | `UPM-HQ-01`, `UPM-HQ-02`, `UPM-HQ-03` |
 
 ## 2. 전체 서비스 유저 프로세스 다이어그램
@@ -59,7 +59,7 @@ flowchart TD
         UPM_CARE_01["UPM-CARE-01 [E2E] 스마트 세탁 바구니 코스 분류 · 주변 세탁소 지도 · 소재 가이드 연동"]
         UPM_CARE_02["UPM-CARE-02 [E2E] 환절기 의류 케어 체크리스트 · 방문수거 · JSON/CSV/룩북 백업"]
     end
-    subgraph DOM_G["G. 구독 · 계정 · 알림 · PIPA 삭제 (10개)"]
+    subgraph DOM_G["G. 구독 · 계정 · 알림 · PIPA 삭제 (11개)"]
         UPM_ACCT_01["UPM-ACCT-01 [E2E] iNVTRY Pro 구독 결제/해지 · 7일 청약철회 · 네이티브 IAP 3.1.1 가드"]
         UPM_ACCT_02["UPM-ACCT-02 [E2E] 매일 07:30 날씨 코디 · 잠자는 옷 주간 웹푸시 알림 설정"]
         UPM_ACCT_03["UPM-ACCT-03 [E2E] 비밀번호 변경 · Google 계정 연동/해제 · 화면 테마/투명도 조정"]
@@ -70,14 +70,15 @@ flowchart TD
         UPM_HQ_03["UPM-HQ-03 [API] Mooncrew 실시간: 60초 일회용 WebSocket 티켓과 워크스페이스별 Durable Object 방 (배포 전)"]
         UPM_HQ_04["UPM-HQ-04 [E2E] Mooncrew 참 뷰: AI 한 명을 크게 보고 스와이프로 바꾸며 승인·옷 이유·해금·활동 확인 (VITE_HQ_CHARM 플래그, 기본 꺼짐)"]
         UPM_HQ_05["UPM-HQ-05 [E2E] Mooncrew 개인정보처리방침·이용약관 보기 (결정 D12: 초안 그대로 베타 게시, 한영 전환)"]
+        UPM_HQ_06["UPM-HQ-06 [E2E] Mooncrew 고객 사무실 — 임원실(/dev-slice)에 내 AI들이 앉아 일하는 모습 보기"]
     end
     subgraph DOM_H["H. CBT 피드백 · 관리자 (6개)"]
         UPM_OPS_01["UPM-OPS-01 [E2E] CBT 플로팅 구름 위젯 스크린샷 · 다중 이미지 버그/의견 제보"]
         UPM_OPS_02["UPM-OPS-02 [E2E] 관리자 RBAC 권한 · CBT 초대코드 · D1/D7 코호트 분석 (/admin)"]
         UPM_OPS_03["UPM-OPS-03 [E2E] 대표 정시 운영 브리핑(08:00·18:00 KST) 및 15분 장애 감시 알림"]
         UPM_OPS_04["UPM-OPS-04 [E2E] CBT A2UI 개선 방안 · 대표 1클릭 승인 · 자동 개발/배포 및 지표 진단"]
-        UPM_OPS_05["UPM-OPS-05 [E2E] 자율 AI 가상 사옥 · CISA 2계층 의장 관제 · AIN Talk A2UI (/dev)"]
-        UPM_OPS_06["UPM-OPS-06 [E2E] 화이트라벨 AI 사옥 플랫폼 OS · 2단계 실전 실행 · 통합 인박스 · 1클릭 DB 발행 (/office-studio, /dev-slice)"]
+        UPM_OPS_05["UPM-OPS-05 [E2E] 자율 AI 가상 사옥 · CISA 2계층 의장 관제 · AIN Talk A2UI (/dev-office, 구 /dev)"]
+        UPM_OPS_06["UPM-OPS-06 [E2E] 화이트라벨 AI 사옥 플랫폼 OS · 2단계 실전 실행 · 통합 인박스 · 1클릭 DB 발행 (/office-studio, /dev 임원실 = /dev-slice)"]
     end
     START --> DOM_A
     DOM_A --> HUB
@@ -152,7 +153,7 @@ flowchart TD
 | `UPM-CARE-01` | **P1** | 스마트 세탁 바구니 코스 분류 · 주변 세탁소 지도 · 소재 가이드 연동 | `/closet`<br/>옷장 상단 세탁 바구니 아이콘 버튼 탭<br/>`[data-laundry-basket-toggle="true"]` | 세탁 바구니 서버 동기화(PUT /api/laundry-basket) 및 케어 가이드 전환<br/>`[data-laundry-open-care-archive="true"]` | **E2E**: `user-process-map-journeys.spec.ts`<br/>API/Unit: `wave2GrowthAndSync.test.ts`, `smartLaundryAndTpoSuite.test.ts` |
 | `UPM-CARE-02` | **P0** | 환절기 의류 케어 체크리스트 · 방문수거 · JSON/CSV/룩북 백업 | `/stats`<br/>계정 설정 -> [의류 케어] 또는 [데이터 백업] 탭<br/>`[data-account-care-archive-card="true"]` | 체크리스트 진행률 갱신 및 민감정보 0건 포터블 백업 다운로드 준비 완료<br/>`[data-care-archive-sheet="true"]` | **E2E**: `wave-commercial-flows.spec.ts`<br/>API/Unit: `wave6AccountExport.test.ts`, `wave6CareAffiliateAndBackup.test.ts` |
 
-### G. 구독 · 계정 · 알림 · PIPA 삭제 (7/10 E2E)
+### G. 구독 · 계정 · 알림 · PIPA 삭제 (8/11 E2E)
 
 | UPM-ID | 우선순위 | 여정 | 시작점 (Entry) | 끝점 (Exit) | 임플란트 테스트 |
 | :--- | :---: | :--- | :--- | :--- | :--- |
@@ -166,6 +167,7 @@ flowchart TD
 | `UPM-HQ-03` | **P1** | Mooncrew 실시간: 60초 일회용 WebSocket 티켓과 워크스페이스별 Durable Object 방 (배포 전) | `/api/hq/v1/workspaces/:workspaceId/ws-ticket`<br/>HQ_ENABLED=1, HQ_DO_INTERNAL_SIGNING_KEY·HQ_REALTIME_ORIGIN이 설정된 상태에서 HQ 앱이 사무실 화면을 열 때 | 서버 여러 대에서도 같은 워크스페이스 사용자 모두가 같은 이벤트를 받고, URL에 영구 토큰이 실리지 않음. 실시간 장애는 DB 기록에 영향 없음 | **E2E**: _미커버_<br/>API/Unit: `hqRealtime.test.ts`, `hqRealtimeTicket.test.ts` |
 | `UPM-HQ-04` | **P2** | Mooncrew 참 뷰: AI 한 명을 크게 보고 스와이프로 바꾸며 승인·옷 이유·해금·활동 확인 (VITE_HQ_CHARM 플래그, 기본 꺼짐) | `/hq/?view=charm`<br/>VITE_HQ_CHARM=1로 빌드하고 HQ_ENABLED=1인 서버에서 /hq/?view=charm을 열 때. 플래그가 없으면 /connect 화면이 그대로 열림 | AI 상태와 승인을 한 손으로 확인·결정. 플래그가 꺼진 기본 빌드에서는 기존 /connect 동작 그대로 | **E2E**: `hq-charm-flag.spec.ts`<br/>API/Unit: `hqConnect.test.ts`, `hqAccounts.test.ts` |
 | `UPM-HQ-05` | **P2** | Mooncrew 개인정보처리방침·이용약관 보기 (결정 D12: 초안 그대로 베타 게시, 한영 전환) | `/hq/?view=privacy`<br/>/hq 연결 화면 아래 개인정보처리방침·이용약관 링크. 플래그 없이 항상 열림 | 로그인 없이 방침과 약관을 읽고 연결 화면으로 돌아감. 서버 호출 없음 | **E2E**: `hq-legal.spec.ts`<br/>API/Unit: `hqLegal.test.ts`, `hqView.test.ts` |
+| `UPM-HQ-06` | **P1** | Mooncrew 고객 사무실 — 임원실(/dev-slice)에 내 AI들이 앉아 일하는 모습 보기 | `/dev-slice/?source=mooncrew`<br/>?source=mooncrew로 열 때만 켜짐. 없으면 기존 iNVTRY 임원실 그대로 | 로그인 전이거나 HQ가 꺼져 있으면 빈 Mooncrew 사무실과 안내 문구. iNVTRY 임원·사내 데이터는 보이지 않음 | **E2E**: `hq-mooncrew-office.spec.ts`<br/>API/Unit: `hqAgentCharacter.test.ts`, `mooncrewOfficeBridge.test.ts` |
 
 ### H. CBT 피드백 · 관리자 (6/6 E2E)
 
@@ -175,8 +177,8 @@ flowchart TD
 | `UPM-OPS-02` | **P1** | 관리자 RBAC 권한 · CBT 초대코드 · D1/D7 코호트 분석 (/admin) | `/admin`<br/>관리자 계정으로 하단 [Admin] 탭 진입<br/>`[data-admin-management-page="true"]` | 관리자 서브탭 전환 및 권한·CBT 정책 실시간 반영<br/>`[data-admin-subtab="analytics"]` | **E2E**: `user-process-map-journeys.spec.ts`<br/>API/Unit: `wave2GrowthAndSync.test.ts`, `rbacSiteDemo.test.ts` |
 | `UPM-OPS-03` | **P1** | 대표 정시 운영 브리핑(08:00·18:00 KST) 및 15분 장애 감시 알림 | `/api/ops/founder-briefing`<br/>GCP Cloud Scheduler(OIDC) 또는 운영 토큰으로 정시 브리핑·15분 장애 감시 호출 | 브리핑 슬롯별 1회 발송(ops_briefing_dispatches) 및 장애·복구 상태 기록(ops_watchdog_state) | **E2E**: `user-process-map-journeys.spec.ts`<br/>API/Unit: `opsBriefingRouter.test.ts`, `founderBriefingAndAlerts.test.ts` |
 | `UPM-OPS-04` | **P1** | CBT A2UI 개선 방안 · 대표 1클릭 승인 · 자동 개발/배포 및 지표 진단 | `/admin, /api/admin/cbt-feedback/:id/approve`<br/>브리핑 이메일 7일 서명 승인 링크 열람 또는 관리자 CBT 피드백함 승인 버튼 클릭<br/>`[data-cbt-approve-deploy-btn]` | A2UI 승인 카드·지표 진단 브리프가 표시되고, 승인·보류 상태 영속 저장 및 GitHub Actions 개발·배포 워크플로우 실행이 완료됨<br/>`[data-cbt-approval-block]` | **E2E**: `user-process-map-journeys.spec.ts`<br/>API/Unit: `cbtAuthAndFeedback.test.ts`, `a2uiWave2OpsApi.test.ts` |
-| `UPM-OPS-05` | **P1** | 자율 AI 가상 사옥 · CISA 2계층 의장 관제 · AIN Talk A2UI (/dev) | `/dev`<br/>/dev 경로 진입 (공개 투자자 쇼케이스 시뮬레이션 가동 및 상단 의장 관제 버튼 선택)<br/>`[data-devhq-root="ready"]` | 2종 스킨 전환, 16인 리더 인스펙터, 18.0x 이사회 표결, CISA 2계층 의장 인증 게이트([data-devhq-modal="chairman"])와 AIN Talk SSE 스트리밍·A2UI 1.0 카드(Tier-1 E2E 마스킹·Tier-2 API 인라인 승인)가 정상 작동함<br/>`[data-devhq-modal="chairman"]` | **E2E**: `dev-hq-showcase.spec.ts`<br/>API/Unit: `devHqRouter.test.ts`, `a2uiWave2OpsApi.test.ts` |
-| `UPM-OPS-06` | **P1** | 화이트라벨 AI 사옥 플랫폼 OS · 2단계 실전 실행 · 통합 인박스 · 1클릭 DB 발행 (/office-studio, /dev-slice) | `/office-studio, /dev-slice`<br/>/office-studio에서 1~6인 동적 AI 사원·화이트라벨 팩을 1클릭 DB 발행하거나 /dev-slice 통합 인박스·직접 지시로 6/6 인프라·실전 결재 집행<br/>`[data-testid="studio-publish-live-btn"]` | 1클릭 DB 발행·1~6인 동적 사원 배치·6/6 실측 커넥터·하이브리드 1차 브리핑·통합 인박스 2단계 확인 모달([data-testid="inbox-confirm-modal"]) 기반 실전 결재 집행 완료<br/>`[data-testid="slice-approval-card"]` | **E2E**: `officePlatform.spec.ts`<br/>API/Unit: `officePlatformBridge.test.ts`, `officePackSchema.test.ts` |
+| `UPM-OPS-05` | **P1** | 자율 AI 가상 사옥 · CISA 2계층 의장 관제 · AIN Talk A2UI (/dev-office, 구 /dev) | `/dev-office`<br/>/dev-office 경로 진입 (/dev는 임원실로 바뀜. 공개 투자자 쇼케이스 시뮬레이션 가동 및 상단 의장 관제 버튼 선택)<br/>`[data-devhq-root="ready"]` | 2종 스킨 전환, 16인 리더 인스펙터, 18.0x 이사회 표결, CISA 2계층 의장 인증 게이트([data-devhq-modal="chairman"])와 AIN Talk SSE 스트리밍·A2UI 1.0 카드(Tier-1 E2E 마스킹·Tier-2 API 인라인 승인)가 정상 작동함<br/>`[data-devhq-modal="chairman"]` | **E2E**: `dev-hq-showcase.spec.ts`<br/>API/Unit: `devHqRouter.test.ts`, `a2uiWave2OpsApi.test.ts` |
+| `UPM-OPS-06` | **P1** | 화이트라벨 AI 사옥 플랫폼 OS · 2단계 실전 실행 · 통합 인박스 · 1클릭 DB 발행 (/office-studio, /dev 임원실 = /dev-slice) | `/office-studio, /dev, /dev-slice`<br/>/office-studio에서 1~6인 동적 AI 사원·화이트라벨 팩을 1클릭 DB 발행하거나 /dev-slice 통합 인박스·직접 지시로 6/6 인프라·실전 결재 집행<br/>`[data-testid="studio-publish-live-btn"]` | 1클릭 DB 발행·1~6인 동적 사원 배치·6/6 실측 커넥터·하이브리드 1차 브리핑·통합 인박스 2단계 확인 모달([data-testid="inbox-confirm-modal"]) 기반 실전 결재 집행 완료<br/>`[data-testid="slice-approval-card"]` | **E2E**: `officePlatform.spec.ts`, `dev-exec-suite.spec.ts`<br/>API/Unit: `officePlatformBridge.test.ts`, `officePackSchema.test.ts` |
 
 ## 4. 자동 유지보수 · QC 거버넌스
 

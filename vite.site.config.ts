@@ -86,6 +86,8 @@ function rootPublicAssetFallbackPlugin(): Plugin {
           req.url = `/minigame/index.html${search ? `?${search}` : ''}`;
         } else if (pathname === '/dev' || pathname === '/dev/') {
           req.url = `/dev/index.html${search ? `?${search}` : ''}`;
+        } else if (pathname === '/dev-office' || pathname === '/dev-office/') {
+          req.url = `/dev-office/index.html${search ? `?${search}` : ''}`;
         } else if (pathname === '/dev-compare' || pathname === '/dev-compare/') {
           req.url = `/dev-compare/index.html${search ? `?${search}` : ''}`;
         } else if (pathname === '/dev-slice' || pathname === '/dev-slice/') {
@@ -178,6 +180,7 @@ export default defineConfig(({ mode }) => {
         'site/app/index.html',
         'site/minigame/index.html',
         'site/dev/index.html',
+        'site/dev-office/index.html',
       ],
       include: [
         'react',
@@ -226,6 +229,7 @@ export default defineConfig(({ mode }) => {
           studioEmbed: path.resolve(rootDir, 'studio-embed/index.html'),
           minigame: path.resolve(rootDir, 'minigame/index.html'),
           devHq: path.resolve(rootDir, 'dev/index.html'),
+          devOffice: path.resolve(rootDir, 'dev-office/index.html'),
           devCompare: path.resolve(rootDir, 'dev-compare/index.html'),
           devSlice: path.resolve(rootDir, 'dev-slice/index.html'),
           officeStudio: path.resolve(rootDir, 'office-studio/index.html'),

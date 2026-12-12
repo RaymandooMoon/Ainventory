@@ -238,8 +238,8 @@
       "customColor": "#ffffff"
     }
   ],
-  "lastSyncTime": "2026-12-09T02:37:21.000Z",
-  "screenCount": 73,
+  "lastSyncTime": "2026-12-12T04:00:00.000Z",
+  "screenCount": 84,
   "screens": {
     "site-hero-variant-a": {
       "id": "576bdec0e56c4f099df84debd60440c4",
@@ -1491,6 +1491,194 @@
         "png": ".stitch/designs/a2ui-wave4-site-arch-variant-b.png"
       },
       "syncedAt": "2026-12-09T06:45:00.365Z"
+    },
+    "hq-connect-stitch-1": {
+      "id": "7a07ede9ec2d46d9b17ff10f798dd8e9",
+      "sourceScreen": "projects/11505180160165595336/screens/7a07ede9ec2d46d9b17ff10f798dd8e9",
+      "title": "Mooncrew — Connect your AI (Variant 1: One-Screen Tool List)",
+      "screenType": "DESIGN",
+      "deviceType": "MOBILE",
+      "designSystem": "assets/98bc4c44edea4f0898f4a037ca720090",
+      "pair": "hq-connect-d3",
+      "direction": "A",
+      "screenLabel": "/connect · 도구 목록 한 화면형",
+      "width": 780,
+      "height": 2538,
+      "files": {
+        "png": ".stitch/designs/hq-connect-stitch-1.png",
+        "html": ".stitch/designs/hq-connect-stitch-1.html"
+      },
+      "status": "rejected"
+    },
+    "hq-connect-stitch-2": {
+      "id": "da075cb224744e50aeaacf220685a7c4",
+      "sourceScreen": "projects/11505180160165595336/screens/da075cb224744e50aeaacf220685a7c4",
+      "title": "Mooncrew — Connect Your AI (Variant 2: Character-First)",
+      "screenType": "DESIGN",
+      "deviceType": "MOBILE",
+      "designSystem": "assets/98bc4c44edea4f0898f4a037ca720090",
+      "pair": "hq-connect-d3",
+      "direction": "B",
+      "screenLabel": "/connect · 캐릭터 우선 + 도구 타일형",
+      "width": 780,
+      "height": 2464,
+      "files": {
+        "png": ".stitch/designs/hq-connect-stitch-2.png",
+        "html": ".stitch/designs/hq-connect-stitch-2.html"
+      },
+      "status": "rejected"
+    },
+    "hq-avatar-parts-stitch-1": {
+      "id": "3abd379d1cb549cead05773e546b4788",
+      "sourceScreen": "projects/11505180160165595336/screens/3abd379d1cb549cead05773e546b4788",
+      "title": "Mooncrew — Avatar parts · v1 (Layered 2D Character Catalog)",
+      "screenType": "DESIGN",
+      "deviceType": "DESKTOP",
+      "designSystem": "assets/98bc4c44edea4f0898f4a037ca720090",
+      "pair": "hq-avatar-parts-d8",
+      "direction": "A",
+      "screenLabel": "아바타 파츠 · 일러스트 카탈로그형",
+      "width": 2560,
+      "height": 4274,
+      "files": {
+        "png": ".stitch/designs/hq-avatar-parts-stitch-1.png",
+        "html": ".stitch/designs/hq-avatar-parts-stitch-1.html"
+      },
+      "status": "rejected"
+    },
+    "hq-avatar-parts-stitch-2": {
+      "id": "82eef7d663234cd4b4c1483f255a0b81",
+      "sourceScreen": "projects/11505180160165595336/screens/82eef7d663234cd4b4c1483f255a0b81",
+      "title": "Mooncrew Avatar Rig v1 — Turnaround, Pose Sheet & Parts Catalog",
+      "screenType": "DESIGN",
+      "deviceType": "DESKTOP",
+      "designSystem": "assets/98bc4c44edea4f0898f4a037ca720090",
+      "pair": "hq-avatar-parts-d8",
+      "direction": "B",
+      "screenLabel": "아바타 파츠 · 리그(앵커·레이어) 시트형",
+      "width": 2560,
+      "height": 3792,
+      "files": {
+        "png": ".stitch/designs/hq-avatar-parts-stitch-2.png",
+        "html": ".stitch/designs/hq-avatar-parts-stitch-2.html"
+      },
+      "status": "rejected"
+    },
+    "hq-pix-connect-1-stitch-art": {
+      "id": "b686991a0d9043fc9fa3e4d8362782e8",
+      "sourceScreen": "projects/11505180160165595336/screens/b686991a0d9043fc9fa3e4d8362782e8",
+      "title": "/connect · 픽셀 오피스 히어로 + 도구 슬롯 · generated pixel art",
+      "screenType": "IMAGE",
+      "designSystem": "assets/5323736661276971081",
+      "pair": "hq-connect-d3-pixel",
+      "direction": "A",
+      "screenLabel": "/connect · 픽셀 오피스 히어로 + 도구 슬롯 (일러스트 원본)",
+      "width": 1200,
+      "height": 896,
+      "files": {
+        "jpg": ".stitch/designs/hq-pix-connect-1-stitch-art.jpg"
+      },
+      "status": "awaiting-selection"
+    },
+    "hq-pix-connect-1-stitch": {
+      "id": "30051f1805f04ce0b8a1fc82cec7c033",
+      "sourceScreen": "projects/11505180160165595336/screens/30051f1805f04ce0b8a1fc82cec7c033",
+      "title": "Mooncrew — Connect Your AI (Pixel Isometric Office HUD)",
+      "screenType": "DESIGN",
+      "designSystem": "assets/5323736661276971081",
+      "pair": "hq-connect-d3-pixel",
+      "direction": "A",
+      "screenLabel": "/connect · 픽셀 오피스 히어로 + 도구 슬롯",
+      "width": 780,
+      "height": 2206,
+      "files": {
+        "png": ".stitch/designs/hq-pix-connect-1-stitch.png",
+        "html": ".stitch/designs/hq-pix-connect-1-stitch.html"
+      },
+      "status": "awaiting-selection"
+    },
+    "hq-pix-connect-2-stitch-art": {
+      "id": "e95dbd00202449b4b67e6f79f105a75a",
+      "sourceScreen": "projects/11505180160165595336/screens/e95dbd00202449b4b67e6f79f105a75a",
+      "title": "/connect · 퀘스트 로그 3단계 · generated pixel art",
+      "screenType": "IMAGE",
+      "designSystem": "assets/5323736661276971081",
+      "pair": "hq-connect-d3-pixel",
+      "direction": "B",
+      "screenLabel": "/connect · 퀘스트 로그 3단계 (일러스트 원본)",
+      "width": 1200,
+      "height": 896,
+      "files": {
+        "jpg": ".stitch/designs/hq-pix-connect-2-stitch-art.jpg"
+      },
+      "status": "awaiting-selection"
+    },
+    "hq-pix-connect-2-stitch": {
+      "id": "cc550b081e754785a88df3387e304f34",
+      "sourceScreen": "projects/11505180160165595336/screens/cc550b081e754785a88df3387e304f34",
+      "title": "Mooncrew — Connect your AI (Quest HUD)",
+      "screenType": "DESIGN",
+      "designSystem": "assets/5323736661276971081",
+      "pair": "hq-connect-d3-pixel",
+      "direction": "B",
+      "screenLabel": "/connect · 퀘스트 로그 3단계",
+      "width": 780,
+      "height": 1768,
+      "files": {
+        "png": ".stitch/designs/hq-pix-connect-2-stitch.png",
+        "html": ".stitch/designs/hq-pix-connect-2-stitch.html"
+      },
+      "status": "awaiting-selection"
+    },
+    "hq-pix-parts-1-stitch": {
+      "id": "82dcf00887f441dea295a909fee3eead",
+      "sourceScreen": "projects/11505180160165595336/screens/82dcf00887f441dea295a909fee3eead",
+      "title": "Mooncrew — Avatar Parts Sprite Sheet",
+      "screenType": "DESIGN",
+      "designSystem": "assets/5323736661276971081",
+      "pair": "hq-avatar-parts-d8-pixel",
+      "direction": "A",
+      "screenLabel": "아바타 파츠 · 스프라이트 시트",
+      "width": 2560,
+      "height": 4476,
+      "files": {
+        "png": ".stitch/designs/hq-pix-parts-1-stitch.png",
+        "html": ".stitch/designs/hq-pix-parts-1-stitch.html"
+      },
+      "status": "awaiting-selection"
+    },
+    "hq-pix-parts-2-stitch-art": {
+      "id": "a43e72b28c2c4467911361c14b3c5618",
+      "sourceScreen": "projects/11505180160165595336/screens/a43e72b28c2c4467911361c14b3c5618",
+      "title": "오피스 장면 + 레이어 가이드 · generated pixel art",
+      "screenType": "IMAGE",
+      "designSystem": "assets/5323736661276971081",
+      "pair": "hq-avatar-parts-d8-pixel",
+      "direction": "B",
+      "screenLabel": "오피스 장면 + 레이어 가이드 (일러스트 원본)",
+      "width": 1200,
+      "height": 896,
+      "files": {
+        "jpg": ".stitch/designs/hq-pix-parts-2-stitch-art.jpg"
+      },
+      "status": "awaiting-selection"
+    },
+    "hq-pix-parts-2-stitch": {
+      "id": "94a5e244d7854932a68abcd77d249d52",
+      "sourceScreen": "projects/11505180160165595336/screens/94a5e244d7854932a68abcd77d249d52",
+      "title": "Mooncrew — Office Scene & Avatar Layer Guide",
+      "screenType": "DESIGN",
+      "designSystem": "assets/5323736661276971081",
+      "pair": "hq-avatar-parts-d8-pixel",
+      "direction": "B",
+      "screenLabel": "오피스 장면 + 레이어 가이드",
+      "width": 2560,
+      "height": 2048,
+      "files": {
+        "png": ".stitch/designs/hq-pix-parts-2-stitch.png",
+        "html": ".stitch/designs/hq-pix-parts-2-stitch.html"
+      },
+      "status": "awaiting-selection"
     }
   },
   "metadata": {
@@ -1533,5 +1721,10 @@
       },
       "lastSyncTime": "2026-11-26T07:55:00Z"
     }
+  },
+  "mooncrewDesignSystem": {
+    "asset": "assets/5323736661276971081",
+    "displayName": "Mooncrew — Pixel Isometric Office",
+    "created": "2026-12-12"
   }
 }

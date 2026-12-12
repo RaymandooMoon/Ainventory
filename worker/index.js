@@ -1842,7 +1842,9 @@ export function createWorkerHandler(fetchImpl = fetch) {
         (url.pathname === '/app' ||
           url.pathname.startsWith('/app/') ||
           url.pathname === '/dev' ||
-          url.pathname.startsWith('/dev/'))
+          url.pathname.startsWith('/dev/') ||
+          url.pathname === '/dev-office' ||
+          url.pathname.startsWith('/dev-office/'))
       ) {
         return new Response(null, {
           status: 301,
@@ -2080,14 +2082,12 @@ export function createWorkerHandler(fetchImpl = fetch) {
           });
         }
 
-        const isDevHqEntry =
-          url.pathname === '/dev' ||
-          url.pathname === '/dev/' ||
-          url.pathname === '/dev/index.html';
-        if (isDevHqEntry) {
+        // `/dev` is the executive suite; the former 16-person office lives on at `/dev-office`.
+        const devHqEntry = /^\/(dev|dev-office)(?:\/|\/index\.html)?$/.exec(url.pathname);
+        if (devHqEntry) {
           const devAssetReq =
-            url.pathname === '/dev'
-              ? new Request(new URL(`/dev/${url.search}`, url.origin), request)
+            url.pathname === `/${devHqEntry[1]}`
+              ? new Request(new URL(`/${devHqEntry[1]}/${url.search}`, url.origin), request)
               : request;
           const devAssetRes = await env.ASSETS.fetch(devAssetReq);
           const headers = new Headers(devAssetRes.headers);

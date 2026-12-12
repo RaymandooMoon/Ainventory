@@ -72,6 +72,7 @@ function toAgent(row) {
       ? { appearance: JSON.parse(String(row.appearance_proposal_json)), reason: String(row.appearance_proposal_reason || '') }
       : null,
     reportedStatus: toReportedStatus(row),
+    character: row.character_value ? String(row.character_value) : null,
     createdAt: String(row.created_at),
   };
 }
@@ -136,8 +137,9 @@ export async function getEntitlements(db, workspaceId) {
 export async function listAgents(db, workspaceId) {
   const rows = await db
     .prepare(
-      `SELECT a.*, s.status AS status_value, s.note AS status_note, s.updated_at AS status_updated_at
+      `SELECT a.*, s.status AS status_value, s.note AS status_note, s.updated_at AS status_updated_at, c.character_key AS character_value
        FROM hq_agents a LEFT JOIN hq_agent_status s ON s.agent_id = a.id AND s.workspace_id = a.workspace_id
+       LEFT JOIN hq_agent_character c ON c.agent_id = a.id AND c.workspace_id = a.workspace_id
        WHERE a.workspace_id = ? ORDER BY a.created_at ASC, a.id ASC`
     )
     .all(workspaceId);

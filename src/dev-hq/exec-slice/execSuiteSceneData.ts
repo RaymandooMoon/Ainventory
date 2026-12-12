@@ -4,6 +4,8 @@
  * Walkmask Navigation Grid, Depth Occlusion Layers & Bespoke Laptop Profiles.
  */
 
+import type { ActorSpriteKey } from './execCrewSprites.ts';
+
 export const EXEC_SUITE_W = 1344;
 export const EXEC_SUITE_H = 756;
 
@@ -187,7 +189,7 @@ export const EXEC_FREE_ROAM_ZONES: Record<Exclude<FreeRoamZoneId, 'random'>, UVP
 export interface ExecActorBlueprint {
   readonly id: ExecId;
   readonly deskId: DeskId;
-  readonly spriteKey: 'anchor' | 'mirror' | 'forge';
+  readonly spriteKey: ActorSpriteKey;
   readonly name: string;
   readonly nickname: string;
   readonly roleBadge?: string;

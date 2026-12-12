@@ -107,6 +107,9 @@ export function ConnectPage({ initialLang }: { initialLang?: HqLang }) {
           <button type="button" className="hq-connect-btn is-ghost" onClick={requestKey}>{t.makeKey}</button>
         </>
       ) : null}
+      {state?.kind === 'ready' ? (
+        <a className="hq-connect-btn is-ghost hq-connect-office" href="/dev-slice/?source=mooncrew" data-testid="hq-connect-office">{t.openOffice}</a>
+      ) : null}
       <nav className="hq-connect-legal" aria-label={`${t.privacy} · ${t.terms}`}>
         <a href={`/hq/?view=privacy&lang=${lang}`} data-testid="hq-connect-privacy">{t.privacy}</a>
         <a href={`/hq/?view=terms&lang=${lang}`}>{t.terms}</a>

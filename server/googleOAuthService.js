@@ -50,7 +50,8 @@ export function sanitizeAppReturnTo(rawReturnTo, fallback = '/app') {
   if (/[\r\n\u0000-\u001f\\]/.test(trimmed)) return fallback;
   if (trimmed.startsWith('//') || trimmed.includes('://')) return fallback;
   const isAppPath = trimmed === '/app' || trimmed.startsWith('/app/');
-  const isDevHqPath = trimmed === '/dev' || trimmed.startsWith('/dev/');
+  const isDevHqPath =
+    trimmed === '/dev' || trimmed.startsWith('/dev/') || trimmed === '/dev-office' || trimmed.startsWith('/dev-office/');
   if (!isAppPath && !isDevHqPath) return fallback;
   return trimmed;
 }

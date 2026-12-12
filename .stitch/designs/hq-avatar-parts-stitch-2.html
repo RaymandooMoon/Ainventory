@@ -1,0 +1,755 @@
+<!DOCTYPE html>
+
+<html class="light" lang="en"><head>
+<meta charset="utf-8"/>
+<meta content="width=device-width, initial-scale=1.0" name="viewport"/>
+<title>Mooncrew Avatar Rig v1 — Technical Turnaround & Pose Sheet</title>
+<script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+<link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&display=swap" rel="stylesheet"/>
+<link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&display=swap" rel="stylesheet"/>
+<link href="https://fonts.googleapis.com/css2?family=-apple-system,+BlinkMacSystemFont,+'SF+Pro+Display',+'Pretendard+Variable',+'Pretendard',+system-ui,+sans-serif:wght@100..900&display=swap" rel="stylesheet"/>
+<script id="tailwind-config">
+    tailwind.config = {
+      darkMode: "class",
+      theme: {
+        extend: {
+          "colors": {
+            "on-background": "#1c1b1b",
+            "info": "#1D4ED8",
+            "atelier-sand": "#D8C3A5",
+            "surface-container-lowest": "#ffffff",
+            "success-surface": "#ECFDF5",
+            "success": "#065F46",
+            "tertiary": "#040302",
+            "secondary-container": "#e1dfe2",
+            "atelier-cyclorama": "#F4F0E8",
+            "dark-muted": "#AEAEB2",
+            "on-tertiary": "#ffffff",
+            "surface-tertiary": "#E8E8ED",
+            "danger": "#B91C1C",
+            "secondary-fixed": "#e4e2e5",
+            "primary-fixed-dim": "#c8c6c8",
+            "on-secondary-fixed": "#1b1b1e",
+            "on-secondary-fixed-variant": "#464649",
+            "primary-container": "#1d1d1f",
+            "outline-variant": "#c7c6ca",
+            "on-primary-container": "#868587",
+            "on-tertiary-fixed-variant": "#4c4544",
+            "inverse-surface": "#313030",
+            "on-primary-fixed": "#1b1b1d",
+            "dark-ink": "#F5F5F7",
+            "surface-container-low": "#f7f3f2",
+            "on-primary": "#ffffff",
+            "danger-surface": "#FEF2F2",
+            "surface-variant": "#e5e2e1",
+            "atelier-packshot": "#F7F7F5",
+            "primary-fixed": "#e4e2e4",
+            "inverse-primary": "#c8c6c8",
+            "muted": "#6E6E73",
+            "on-primary-fixed-variant": "#474649",
+            "dark-surface": "#161618",
+            "dark-canvas": "#000000",
+            "primary": "#030304",
+            "inverse-on-surface": "#f4f0ef",
+            "atelier-obsidian": "#141413",
+            "on-secondary": "#ffffff",
+            "on-tertiary-fixed": "#1f1a19",
+            "error-container": "#ffdad6",
+            "tertiary-fixed": "#ebe0de",
+            "surface-tint": "#5f5e60",
+            "on-error": "#ffffff",
+            "surface-container": "#f1edec",
+            "on-surface": "#1c1b1b",
+            "info-surface": "#EFF6FF",
+            "on-secondary-container": "#626265",
+            "outline": "#77767b",
+            "on-error-container": "#93000a",
+            "secondary": "#5e5e61",
+            "surface-container-high": "#ebe7e7",
+            "secondary-fixed-dim": "#c7c6c9",
+            "background": "#fdf8f8",
+            "canvas": "#FAFBFD",
+            "tertiary-fixed-dim": "#cec4c2",
+            "dark-elevated": "#1C1C1F",
+            "on-tertiary-container": "#8c8382",
+            "surface": "#F5F5F7",
+            "atelier-ink-light": "#1D1C1A",
+            "on-surface-variant": "#46464a",
+            "tertiary-container": "#211c1b",
+            "surface-dim": "#ddd9d9",
+            "surface-container-highest": "#e5e2e1",
+            "error": "#ba1a1a",
+            "surface-bright": "#fdf8f8"
+          },
+          "borderRadius": {
+            "DEFAULT": "0.25rem",
+            "lg": "0.5rem",
+            "xl": "0.75rem",
+            "full": "9999px"
+          },
+          "spacing": {
+            "space-lg": "24px",
+            "xs": "4px",
+            "space-md": "16px",
+            "md": "16px",
+            "gutter": "16px",
+            "space-xs": "4px",
+            "margin": "24px",
+            "space-sm": "8px",
+            "touch": "48px",
+            "xl": "32px",
+            "space-xl": "32px",
+            "2xl": "40px",
+            "sm": "8px",
+            "space-2xl": "40px",
+            "lg": "24px"
+          },
+          "fontFamily": {
+            "label-md": ["\"-apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Pretendard Variable', 'Pretendard', system-ui, sans-serif\""],
+            "mono-metric": ["\"'JetBrains Mono', 'SFMono-Regular', Menlo, Consolas, ui-monospace, monospace\""],
+            "hero": ["\"-apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Pretendard Variable', 'Pretendard', system-ui, sans-serif\""],
+            "kicker-caps": ["\"-apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Pretendard Variable', 'Pretendard', system-ui, sans-serif\""],
+            "caption": ["\"-apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Pretendard Variable', 'Pretendard', system-ui, sans-serif\""],
+            "body-md": ["\"-apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Pretendard Variable', 'Pretendard', system-ui, sans-serif\""],
+            "headline": ["\"-apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Pretendard Variable', 'Pretendard', system-ui, sans-serif\""],
+            "screen-title": ["\"-apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Pretendard Variable', 'Pretendard', system-ui, sans-serif\""]
+          },
+          "fontSize": {
+            "label-md": ["0.8125rem", { "lineHeight": "1.4", "letterSpacing": "-0.01em", "fontWeight": "640" }],
+            "mono-metric": ["0.8125rem", { "lineHeight": "1.3", "letterSpacing": "0em", "fontWeight": "600" }],
+            "hero": ["2.25rem", { "lineHeight": "1.08", "letterSpacing": "-0.034em", "fontWeight": "750" }],
+            "kicker-caps": ["0.6875rem", { "lineHeight": "1.2", "letterSpacing": "0.085em", "fontWeight": "700" }],
+            "caption": ["0.78rem", { "lineHeight": "1.42", "letterSpacing": "-0.008em", "fontWeight": "540" }],
+            "body-md": ["0.9375rem", { "lineHeight": "1.48", "letterSpacing": "-0.014em", "fontWeight": "500" }],
+            "headline": ["1.125rem", { "lineHeight": "1.24", "letterSpacing": "-0.022em", "fontWeight": "680" }],
+            "screen-title": ["1.75rem", { "lineHeight": "1.12", "letterSpacing": "-0.032em", "fontWeight": "740" }]
+          }
+        }
+      }
+    }
+  </script>
+<style>
+    .rig-grid-bg {
+      background-image:
+        linear-gradient(to right, rgba(119, 118, 123, 0.12) 1px, transparent 1px),
+        linear-gradient(to bottom, rgba(119, 118, 123, 0.12) 1px, transparent 1px);
+      background-size: 20px 20px;
+    }
+    .rig-stroke {
+      stroke: #1c1b1b;
+      stroke-width: 2.25;
+      stroke-linecap: round;
+      stroke-linejoin: round;
+    }
+    .dark .rig-stroke {
+      stroke: #F5F5F7;
+    }
+    .tabular-nums {
+      font-variant-numeric: tabular-nums;
+    }
+  </style>
+</head>
+<body class="bg-surface dark:bg-dark-canvas text-on-surface dark:text-dark-ink antialiased selection:bg-primary selection:text-on-primary">
+<!-- TopNavBar -->
+<header class="sticky top-0 z-40 w-full bg-surface-container-low/95 dark:bg-dark-elevated/95 backdrop-blur-md shadow-sm dark:shadow-none">
+<div class="flex justify-between items-center w-full px-8 max-w-7xl mx-auto h-16">
+<div class="flex items-center gap-8">
+<a class="text-headline font-headline text-primary dark:text-dark-ink tracking-tight" href="#">Mooncrew Avatar Rig v1</a>
+<nav class="hidden md:flex items-center gap-6">
+<a class="text-label-md font-label-md text-primary dark:text-dark-ink font-bold border-b-2 border-primary dark:border-dark-ink pb-1 transition-all duration-200" href="#alignment">Alignment</a>
+<a class="text-label-md font-label-md text-on-surface-variant dark:text-dark-muted hover:text-primary dark:hover:text-dark-ink pb-1 transition-all duration-200" href="#poses">Poses</a>
+<a class="text-label-md font-label-md text-on-surface-variant dark:text-dark-muted hover:text-primary dark:hover:text-dark-ink pb-1 transition-all duration-200" href="#parts">Parts</a>
+<a class="text-label-md font-label-md text-on-surface-variant dark:text-dark-muted hover:text-primary dark:hover:text-dark-ink pb-1 transition-all duration-200" href="#examples">Examples</a>
+</nav>
+</div>
+<div class="flex items-center gap-2">
+<button class="w-10 h-10 rounded-full flex items-center justify-center text-on-surface-variant dark:text-dark-muted hover:text-primary dark:hover:text-dark-ink hover:bg-surface-container dark:hover:bg-dark-elevated active:scale-95 transition-all duration-200" id="toggle-grid-btn" title="Toggle Rig Guides" type="button">
+<span class="material-symbols-outlined text-[20px]">tune</span>
+</button>
+<button class="w-10 h-10 rounded-full flex items-center justify-center text-on-surface-variant dark:text-dark-muted hover:text-primary dark:hover:text-dark-ink hover:bg-surface-container dark:hover:bg-dark-elevated active:scale-95 transition-all duration-200" id="theme-toggle-btn" title="Toggle Dark Mode" type="button">
+<span class="material-symbols-outlined text-[20px]">dark_mode</span>
+</button>
+<button class="ml-2 px-5 h-10 rounded-full bg-primary dark:bg-dark-ink text-on-primary dark:text-dark-canvas text-label-md font-label-md hover:opacity-90 active:scale-95 transition-all duration-200" type="button">
+          Export Rig
+        </button>
+</div>
+</div>
+</header>
+<main class="max-w-7xl mx-auto px-8 py-10 space-y-12">
+<!-- 1. Header -->
+<section class="flex flex-col md:flex-row md:items-end justify-between gap-4 pb-6 border-b border-outline-variant/50 dark:border-dark-elevated">
+<div class="space-y-2">
+<div class="flex items-center gap-2.5">
+<span class="text-kicker-caps font-kicker-caps uppercase text-muted dark:text-dark-muted">TECHNICAL TURNAROUND & POSE SHEET</span>
+<span class="px-2 py-0.5 rounded-full bg-surface-container-high dark:bg-dark-elevated text-mono-metric font-mono-metric text-on-surface-variant dark:text-dark-muted tabular-nums">128×128 PX</span>
+</div>
+<h1 class="text-hero font-hero text-on-surface dark:text-dark-ink">Avatar rig · v1</h1>
+<p class="text-body-md font-body-md text-on-surface-variant dark:text-dark-muted">All parts share one anchor grid. Draw each layer on its own tile.</p>
+</div>
+<div class="flex items-center gap-3 text-mono-metric font-mono-metric text-on-surface-variant dark:text-dark-muted tabular-nums">
+<span class="px-3 py-1.5 rounded-lg bg-surface-container-lowest dark:bg-dark-surface border border-outline-variant/60 dark:border-dark-elevated">STROKE: 2.25px</span>
+<span class="px-3 py-1.5 rounded-lg bg-surface-container-lowest dark:bg-dark-surface border border-outline-variant/60 dark:border-dark-elevated">ANCHOR: (64, 112)</span>
+</div>
+</section>
+<!-- 2. Main Upper Section (2-column split) -->
+<section class="grid grid-cols-1 lg:grid-cols-12 gap-6 items-stretch" id="alignment">
+<!-- Left Panel: Alignment Grid + Layer Stack -->
+<div class="lg:col-span-7 bg-surface-container-lowest dark:bg-dark-surface rounded-xl border border-outline-variant/60 dark:border-dark-elevated p-6 flex flex-col justify-between">
+<div class="flex items-center justify-between mb-4">
+<div class="flex items-center gap-2">
+<span class="text-headline font-headline text-on-surface dark:text-dark-ink">Master Anchor Grid</span>
+<span class="text-caption font-caption text-muted dark:text-dark-muted">· Shared coordinate space</span>
+</div>
+<span class="text-mono-metric font-mono-metric text-muted dark:text-dark-muted tabular-nums">4 LAYERS</span>
+</div>
+<div class="grid grid-cols-1 md:grid-cols-12 gap-6 items-center my-auto">
+<!-- Assembled Character on Alignment Grid -->
+<div class="md:col-span-7 relative rounded-xl bg-atelier-packshot dark:bg-dark-elevated border border-outline-variant/60 dark:border-dark-surface rig-grid-bg p-4 flex items-center justify-center min-h-[340px]">
+<svg aria-label="Assembled character on alignment grid" class="w-full max-w-[300px] h-auto overflow-visible" viewbox="0 0 280 280">
+<!-- Vertical Center Axis -->
+<line class="rig-guide" stroke="#1D4ED8" stroke-dasharray="4 3" stroke-width="1" x1="120" x2="120" y1="16" y2="264"></line>
+<!-- Horizontal Anchor Lines -->
+<!-- Head Center -->
+<line class="rig-guide" stroke="#1D4ED8" stroke-dasharray="4 3" stroke-width="1" x1="20" x2="220" y1="84" y2="84"></line>
+<circle class="rig-guide" cx="120" cy="84" fill="#1D4ED8" r="3.5"></circle>
+<text class="rig-guide" fill="#1D4ED8" font-family="JetBrains Mono, monospace" font-size="10" font-weight="600" x="226" y="87">head center</text>
+<!-- Shoulders -->
+<line class="rig-guide" stroke="#065F46" stroke-dasharray="4 3" stroke-width="1" x1="20" x2="220" y1="142" y2="142"></line>
+<circle class="rig-guide" cx="94" cy="142" fill="#065F46" r="3"></circle>
+<circle class="rig-guide" cx="146" cy="142" fill="#065F46" r="3"></circle>
+<text class="rig-guide" fill="#065F46" font-family="JetBrains Mono, monospace" font-size="10" font-weight="600" x="226" y="145">shoulders</text>
+<!-- Hands -->
+<line class="rig-guide" stroke="#B91C1C" stroke-dasharray="4 3" stroke-width="1" x1="20" x2="220" y1="190" y2="190"></line>
+<circle class="rig-guide" cx="80" cy="190" fill="#B91C1C" r="3"></circle>
+<circle class="rig-guide" cx="160" cy="190" fill="#B91C1C" r="3"></circle>
+<text class="rig-guide" fill="#B91C1C" font-family="JetBrains Mono, monospace" font-size="10" font-weight="600" x="226" y="193">hands</text>
+<!-- Feet -->
+<line class="rig-guide" stroke="#1c1b1b" stroke-width="1.2" x1="20" x2="220" y1="242" y2="242"></line>
+<circle class="rig-guide" cx="106" cy="242" fill="#1c1b1b" r="3"></circle>
+<circle class="rig-guide" cx="134" cy="242" fill="#1c1b1b" r="3"></circle>
+<text class="rig-guide" fill="#1c1b1b" font-family="JetBrains Mono, monospace" font-size="10" font-weight="600" x="226" y="245">feet</text>
+<!-- Assembled Character (Sand tone, Hoodie, Bob hair, Glasses) -->
+<!-- Legs -->
+<rect class="rig-stroke" fill="#313030" height="40" rx="8" width="16" x="98" y="202"></rect>
+<rect class="rig-stroke" fill="#313030" height="40" rx="8" width="16" x="126" y="202"></rect>
+<!-- Shoes -->
+<path class="rig-stroke" d="M96 236 h20 a5 5 0 0 1 5 5 v1 h-25 z" fill="#ffffff"></path>
+<path class="rig-stroke" d="M124 236 h20 a5 5 0 0 1 5 5 v1 h-25 z" fill="#ffffff"></path>
+<!-- Arms -->
+<path d="M94 144 C82 152 78 174 80 188" fill="none" stroke="#D8C3A5" stroke-linecap="round" stroke-width="14"></path>
+<path class="rig-stroke" d="M94 144 C82 152 78 174 80 188" fill="none"></path>
+<path d="M146 144 C158 152 162 174 160 188" fill="none" stroke="#D8C3A5" stroke-linecap="round" stroke-width="14"></path>
+<path class="rig-stroke" d="M146 144 C158 152 162 174 160 188" fill="none"></path>
+<!-- Hands -->
+<circle class="rig-stroke" cx="80" cy="190" fill="#D8C3A5" r="7"></circle>
+<circle class="rig-stroke" cx="160" cy="190" fill="#D8C3A5" r="7"></circle>
+<!-- Torso / Hoodie -->
+<rect class="rig-stroke" fill="#e4e2e5" height="70" rx="18" width="56" x="92" y="136"></rect>
+<!-- Hoodie Pocket & Drawstrings -->
+<path class="rig-stroke" d="M104 184 h32 v12 a6 6 0 0 1 -6 6 h-20 a6 6 0 0 1 -6 -6 z" fill="#c7c6c9"></path>
+<line class="rig-stroke" x1="114" x2="114" y1="138" y2="156"></line>
+<line class="rig-stroke" x1="126" x2="126" y1="138" y2="156"></line>
+<!-- Head -->
+<rect class="rig-stroke" fill="#D8C3A5" height="72" rx="34" width="72" x="84" y="48"></rect>
+<!-- Hair (Bob) -->
+<path class="rig-stroke" d="M82 78 C82 44 158 44 158 78 L162 108 C154 112 148 106 148 96 L148 72 C136 62 104 62 92 72 L92 96 C92 106 86 112 78 108 Z" fill="#1c1b1b"></path>
+<!-- Eyes & Smile -->
+<circle cx="106" cy="86" fill="#1c1b1b" r="3"></circle>
+<circle cx="134" cy="86" fill="#1c1b1b" r="3"></circle>
+<path class="rig-stroke" d="M114 98 Q120 103 126 98" fill="none"></path>
+<!-- Glasses -->
+<rect class="rig-stroke" fill="rgba(255,255,255,0.25)" height="16" rx="4" width="20" x="96" y="77"></rect>
+<rect class="rig-stroke" fill="rgba(255,255,255,0.25)" height="16" rx="4" width="20" x="124" y="77"></rect>
+<line class="rig-stroke" x1="116" x2="124" y1="84" y2="84"></line>
+</svg>
+</div>
+<!-- Offset Translucent Layer Stack -->
+<div class="md:col-span-5 flex flex-col justify-center gap-3">
+<div class="text-kicker-caps font-kicker-caps uppercase text-muted dark:text-dark-muted mb-1">LAYER STACK (Z-ORDER)</div>
+<!-- Layer 4: Accessory -->
+<div class="relative flex items-center justify-between px-4 py-3 rounded-xl bg-surface-container-low/80 dark:bg-dark-elevated/80 backdrop-blur-sm border border-outline-variant/70 dark:border-dark-surface shadow-sm translate-x-3">
+<div class="flex items-center gap-3">
+<span class="w-6 h-6 rounded-md bg-surface-container-lowest dark:bg-dark-surface border border-outline-variant/60 flex items-center justify-center text-mono-metric font-mono-metric text-on-surface dark:text-dark-ink">4</span>
+<span class="text-label-md font-label-md text-on-surface dark:text-dark-ink">accessory</span>
+</div>
+<span class="text-caption font-caption text-muted dark:text-dark-muted">z: 40</span>
+</div>
+<!-- Layer 3: Hair -->
+<div class="relative flex items-center justify-between px-4 py-3 rounded-xl bg-surface-container-low/80 dark:bg-dark-elevated/80 backdrop-blur-sm border border-outline-variant/70 dark:border-dark-surface shadow-sm translate-x-2">
+<div class="flex items-center gap-3">
+<span class="w-6 h-6 rounded-md bg-surface-container-lowest dark:bg-dark-surface border border-outline-variant/60 flex items-center justify-center text-mono-metric font-mono-metric text-on-surface dark:text-dark-ink">3</span>
+<span class="text-label-md font-label-md text-on-surface dark:text-dark-ink">hair</span>
+</div>
+<span class="text-caption font-caption text-muted dark:text-dark-muted">z: 30</span>
+</div>
+<!-- Layer 2: Outfit -->
+<div class="relative flex items-center justify-between px-4 py-3 rounded-xl bg-surface-container-low/80 dark:bg-dark-elevated/80 backdrop-blur-sm border border-outline-variant/70 dark:border-dark-surface shadow-sm translate-x-1">
+<div class="flex items-center gap-3">
+<span class="w-6 h-6 rounded-md bg-surface-container-lowest dark:bg-dark-surface border border-outline-variant/60 flex items-center justify-center text-mono-metric font-mono-metric text-on-surface dark:text-dark-ink">2</span>
+<span class="text-label-md font-label-md text-on-surface dark:text-dark-ink">outfit</span>
+</div>
+<span class="text-caption font-caption text-muted dark:text-dark-muted">z: 20</span>
+</div>
+<!-- Layer 1: Body -->
+<div class="relative flex items-center justify-between px-4 py-3 rounded-xl bg-surface-container-low/80 dark:bg-dark-elevated/80 backdrop-blur-sm border border-outline-variant/70 dark:border-dark-surface shadow-sm">
+<div class="flex items-center gap-3">
+<span class="w-6 h-6 rounded-md bg-surface-container-lowest dark:bg-dark-surface border border-outline-variant/60 flex items-center justify-center text-mono-metric font-mono-metric text-on-surface dark:text-dark-ink">1</span>
+<span class="text-label-md font-label-md text-on-surface dark:text-dark-ink">body</span>
+</div>
+<span class="text-caption font-caption text-muted dark:text-dark-muted">z: 10</span>
+</div>
+</div>
+</div>
+</div>
+<!-- Right Panel: 6-Pose Strip -->
+<div class="lg:col-span-5 bg-surface-container-lowest dark:bg-dark-surface rounded-xl border border-outline-variant/60 dark:border-dark-elevated p-6 flex flex-col" id="poses">
+<div class="flex items-center justify-between mb-4">
+<div class="flex items-center gap-2">
+<span class="text-headline font-headline text-on-surface dark:text-dark-ink">Pose Strip</span>
+<span class="text-caption font-caption text-muted dark:text-dark-muted">· 6 core states</span>
+</div>
+<span class="text-mono-metric font-mono-metric text-muted dark:text-dark-muted tabular-nums">01–06</span>
+</div>
+<div class="grid grid-cols-2 sm:grid-cols-3 gap-3 flex-1">
+<!-- Pose 1: idle -->
+<div class="flex flex-col items-center justify-between p-3 rounded-xl bg-atelier-packshot dark:bg-dark-elevated border border-outline-variant/50 dark:border-dark-surface">
+<svg class="w-20 h-24" viewbox="0 0 100 110">
+<rect class="rig-stroke" fill="#313030" height="22" rx="4.5" width="9" x="38" y="76"></rect>
+<rect class="rig-stroke" fill="#313030" height="22" rx="4.5" width="9" x="53" y="76"></rect>
+<rect class="rig-stroke" fill="#e4e2e5" height="34" rx="10" width="32" x="34" y="46"></rect>
+<line stroke="#D8C3A5" stroke-linecap="round" stroke-width="7" x1="34" x2="26" y1="52" y2="72"></line>
+<line class="rig-stroke" x1="34" x2="26" y1="52" y2="72"></line>
+<line stroke="#D8C3A5" stroke-linecap="round" stroke-width="7" x1="66" x2="74" y1="52" y2="72"></line>
+<line class="rig-stroke" x1="66" x2="74" y1="52" y2="72"></line>
+<rect class="rig-stroke" fill="#D8C3A5" height="38" rx="18" width="38" x="31" y="10"></rect>
+<path class="rig-stroke" d="M30 26 C30 8 70 8 70 26 L70 34 C64 26 36 26 30 34 Z" fill="#1c1b1b"></path>
+<circle cx="43" cy="29" fill="#1c1b1b" r="2"></circle>
+<circle cx="57" cy="29" fill="#1c1b1b" r="2"></circle>
+</svg>
+<span class="text-label-md font-label-md text-on-surface dark:text-dark-ink mt-1">idle</span>
+</div>
+<!-- Pose 2: walk -->
+<div class="flex flex-col items-center justify-between p-3 rounded-xl bg-atelier-packshot dark:bg-dark-elevated border border-outline-variant/50 dark:border-dark-surface">
+<svg class="w-20 h-24" viewbox="0 0 100 110">
+<line stroke="#313030" stroke-linecap="round" stroke-width="9" x1="42" x2="32" y1="78" y2="96"></line>
+<line class="rig-stroke" x1="42" x2="32" y1="78" y2="96"></line>
+<line stroke="#313030" stroke-linecap="round" stroke-width="9" x1="58" x2="68" y1="78" y2="94"></line>
+<line class="rig-stroke" x1="58" x2="68" y1="78" y2="94"></line>
+<rect class="rig-stroke" fill="#e4e2e5" height="34" rx="10" width="32" x="34" y="45"></rect>
+<line stroke="#D8C3A5" stroke-linecap="round" stroke-width="7" x1="34" x2="22" y1="52" y2="66"></line>
+<line class="rig-stroke" x1="34" x2="22" y1="52" y2="66"></line>
+<line stroke="#D8C3A5" stroke-linecap="round" stroke-width="7" x1="66" x2="78" y1="52" y2="68"></line>
+<line class="rig-stroke" x1="66" x2="78" y1="52" y2="68"></line>
+<rect class="rig-stroke" fill="#D8C3A5" height="38" rx="18" width="38" x="31" y="9"></rect>
+<path class="rig-stroke" d="M30 25 C30 7 70 7 70 25 L70 33 C64 25 36 25 30 33 Z" fill="#1c1b1b"></path>
+<circle cx="44" cy="28" fill="#1c1b1b" r="2"></circle>
+<circle cx="58" cy="28" fill="#1c1b1b" r="2"></circle>
+</svg>
+<span class="text-label-md font-label-md text-on-surface dark:text-dark-ink mt-1">walk</span>
+</div>
+<!-- Pose 3: typing -->
+<div class="flex flex-col items-center justify-between p-3 rounded-xl bg-atelier-packshot dark:bg-dark-elevated border border-outline-variant/50 dark:border-dark-surface">
+<svg class="w-20 h-24" viewbox="0 0 100 110">
+<rect class="rig-stroke" fill="#313030" height="22" rx="4.5" width="9" x="38" y="76"></rect>
+<rect class="rig-stroke" fill="#313030" height="22" rx="4.5" width="9" x="53" y="76"></rect>
+<rect class="rig-stroke" fill="#e4e2e5" height="34" rx="10" width="32" x="34" y="46"></rect>
+<!-- Arms forward typing -->
+<path class="rig-stroke" d="M34 54 L26 66 L38 68" fill="none"></path>
+<path class="rig-stroke" d="M66 54 L74 66 L62 68" fill="none"></path>
+<circle class="rig-stroke" cx="40" cy="68" fill="#D8C3A5" r="3.5"></circle>
+<circle class="rig-stroke" cx="60" cy="68" fill="#D8C3A5" r="3.5"></circle>
+<rect class="rig-stroke" fill="#D8C3A5" height="38" rx="18" width="38" x="31" y="10"></rect>
+<path class="rig-stroke" d="M30 26 C30 8 70 8 70 26 L70 34 C64 26 36 26 30 34 Z" fill="#1c1b1b"></path>
+<circle cx="43" cy="29" fill="#1c1b1b" r="2"></circle>
+<circle cx="57" cy="29" fill="#1c1b1b" r="2"></circle>
+</svg>
+<span class="text-label-md font-label-md text-on-surface dark:text-dark-ink mt-1">typing</span>
+</div>
+<!-- Pose 4: laptop -->
+<div class="flex flex-col items-center justify-between p-3 rounded-xl bg-atelier-packshot dark:bg-dark-elevated border border-outline-variant/50 dark:border-dark-surface">
+<svg class="w-20 h-24" viewbox="0 0 100 110">
+<rect class="rig-stroke" fill="#313030" height="22" rx="4.5" width="9" x="38" y="76"></rect>
+<rect class="rig-stroke" fill="#313030" height="22" rx="4.5" width="9" x="53" y="76"></rect>
+<rect class="rig-stroke" fill="#e4e2e5" height="34" rx="10" width="32" x="34" y="46"></rect>
+<!-- Laptop -->
+<rect class="rig-stroke" fill="#ffffff" height="16" rx="2" width="32" x="34" y="60"></rect>
+<line class="rig-stroke" x1="30" x2="70" y1="76" y2="76"></line>
+<rect class="rig-stroke" fill="#D8C3A5" height="38" rx="18" width="38" x="31" y="10"></rect>
+<path class="rig-stroke" d="M30 26 C30 8 70 8 70 26 L70 34 C64 26 36 26 30 34 Z" fill="#1c1b1b"></path>
+<circle cx="43" cy="29" fill="#1c1b1b" r="2"></circle>
+<circle cx="57" cy="29" fill="#1c1b1b" r="2"></circle>
+</svg>
+<span class="text-label-md font-label-md text-on-surface dark:text-dark-ink mt-1">laptop</span>
+</div>
+<!-- Pose 5: happy (arms raised) -->
+<div class="flex flex-col items-center justify-between p-3 rounded-xl bg-atelier-packshot dark:bg-dark-elevated border border-outline-variant/50 dark:border-dark-surface">
+<svg class="w-20 h-24" viewbox="0 0 100 110">
+<rect class="rig-stroke" fill="#313030" height="22" rx="4.5" width="9" x="38" y="76"></rect>
+<rect class="rig-stroke" fill="#313030" height="22" rx="4.5" width="9" x="53" y="76"></rect>
+<rect class="rig-stroke" fill="#e4e2e5" height="34" rx="10" width="32" x="34" y="46"></rect>
+<!-- Arms raised -->
+<line stroke="#D8C3A5" stroke-linecap="round" stroke-width="7" x1="34" x2="20" y1="50" y2="30"></line>
+<line class="rig-stroke" x1="34" x2="20" y1="50" y2="30"></line>
+<line stroke="#D8C3A5" stroke-linecap="round" stroke-width="7" x1="66" x2="80" y1="50" y2="30"></line>
+<line class="rig-stroke" x1="66" x2="80" y1="50" y2="30"></line>
+<rect class="rig-stroke" fill="#D8C3A5" height="38" rx="18" width="38" x="31" y="10"></rect>
+<path class="rig-stroke" d="M30 26 C30 8 70 8 70 26 L70 34 C64 26 36 26 30 34 Z" fill="#1c1b1b"></path>
+<path class="rig-stroke" d="M41 29 Q43 26 45 29" fill="none"></path>
+<path class="rig-stroke" d="M55 29 Q57 26 59 29" fill="none"></path>
+<path class="rig-stroke" d="M46 36 Q50 40 54 36" fill="none"></path>
+</svg>
+<span class="text-label-md font-label-md text-on-surface dark:text-dark-ink mt-1">happy</span>
+</div>
+<!-- Pose 6: worried -->
+<div class="flex flex-col items-center justify-between p-3 rounded-xl bg-atelier-packshot dark:bg-dark-elevated border border-outline-variant/50 dark:border-dark-surface">
+<svg class="w-20 h-24" viewbox="0 0 100 110">
+<rect class="rig-stroke" fill="#313030" height="22" rx="4.5" width="9" x="38" y="76"></rect>
+<rect class="rig-stroke" fill="#313030" height="22" rx="4.5" width="9" x="53" y="76"></rect>
+<rect class="rig-stroke" fill="#e4e2e5" height="34" rx="10" width="32" x="34" y="46"></rect>
+<path class="rig-stroke" d="M34 54 L26 62 L36 60" fill="none"></path>
+<path class="rig-stroke" d="M66 54 L74 62 L64 60" fill="none"></path>
+<rect class="rig-stroke" fill="#D8C3A5" height="38" rx="18" width="38" x="31" y="10"></rect>
+<path class="rig-stroke" d="M30 26 C30 8 70 8 70 26 L70 34 C64 26 36 26 30 34 Z" fill="#1c1b1b"></path>
+<circle cx="43" cy="29" fill="#1c1b1b" r="2"></circle>
+<circle cx="57" cy="29" fill="#1c1b1b" r="2"></circle>
+<path class="rig-stroke" d="M45 38 Q50 35 55 38" fill="none"></path>
+</svg>
+<span class="text-label-md font-label-md text-on-surface dark:text-dark-ink mt-1">worried</span>
+</div>
+</div>
+</div>
+</section>
+<!-- 3. Compact Part Grids -->
+<section class="space-y-8" id="parts">
+<!-- Body (4 tones) -->
+<div class="space-y-3">
+<div class="flex items-center justify-between">
+<h2 class="text-headline font-headline text-on-surface dark:text-dark-ink">Body <span class="text-caption font-caption text-muted dark:text-dark-muted ml-1">4 tones</span></h2>
+<span class="text-mono-metric font-mono-metric text-muted dark:text-dark-muted">LAYER 01</span>
+</div>
+<div class="grid grid-cols-2 sm:grid-cols-4 gap-4">
+<div class="bg-surface-container-lowest dark:bg-dark-surface rounded-xl border border-outline-variant/60 dark:border-dark-elevated p-4 flex flex-col items-center gap-2">
+<svg class="w-16 h-16" viewbox="0 0 80 80">
+<circle class="rig-stroke" cx="40" cy="40" fill="#F7ECE4" r="22"></circle>
+</svg>
+<span class="text-label-md font-label-md text-on-surface dark:text-dark-ink">Porcelain</span>
+</div>
+<div class="bg-surface-container-lowest dark:bg-dark-surface rounded-xl border border-outline-variant/60 dark:border-dark-elevated p-4 flex flex-col items-center gap-2">
+<svg class="w-16 h-16" viewbox="0 0 80 80">
+<circle class="rig-stroke" cx="40" cy="40" fill="#D8C3A5" r="22"></circle>
+</svg>
+<span class="text-label-md font-label-md text-on-surface dark:text-dark-ink">Sand</span>
+</div>
+<div class="bg-surface-container-lowest dark:bg-dark-surface rounded-xl border border-outline-variant/60 dark:border-dark-elevated p-4 flex flex-col items-center gap-2">
+<svg class="w-16 h-16" viewbox="0 0 80 80">
+<circle class="rig-stroke" cx="40" cy="40" fill="#C68B59" r="22"></circle>
+</svg>
+<span class="text-label-md font-label-md text-on-surface dark:text-dark-ink">Amber</span>
+</div>
+<div class="bg-surface-container-lowest dark:bg-dark-surface rounded-xl border border-outline-variant/60 dark:border-dark-elevated p-4 flex flex-col items-center gap-2">
+<svg class="w-16 h-16" viewbox="0 0 80 80">
+<circle class="rig-stroke" cx="40" cy="40" fill="#6F4E37" r="22"></circle>
+</svg>
+<span class="text-label-md font-label-md text-on-surface dark:text-dark-ink">Umber</span>
+</div>
+</div>
+</div>
+<!-- Outfit (8) -->
+<div class="space-y-3">
+<div class="flex items-center justify-between">
+<h2 class="text-headline font-headline text-on-surface dark:text-dark-ink">Outfit <span class="text-caption font-caption text-muted dark:text-dark-muted ml-1">8 styles</span></h2>
+<span class="text-mono-metric font-mono-metric text-muted dark:text-dark-muted">LAYER 02</span>
+</div>
+<div class="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-8 gap-3">
+<div class="bg-surface-container-lowest dark:bg-dark-surface rounded-xl border border-outline-variant/60 dark:border-dark-elevated p-3 flex flex-col items-center gap-2">
+<svg class="w-14 h-14" viewbox="0 0 80 80">
+<rect class="rig-stroke" fill="#e4e2e5" height="44" rx="12" width="40" x="20" y="20"></rect>
+<line class="rig-stroke" x1="36" x2="36" y1="22" y2="36"></line>
+<line class="rig-stroke" x1="44" x2="44" y1="22" y2="36"></line>
+</svg>
+<span class="text-caption font-caption text-on-surface dark:text-dark-ink text-center">Hoodie</span>
+</div>
+<div class="bg-surface-container-lowest dark:bg-dark-surface rounded-xl border border-outline-variant/60 dark:border-dark-elevated p-3 flex flex-col items-center gap-2">
+<svg class="w-14 h-14" viewbox="0 0 80 80">
+<rect class="rig-stroke" fill="#313030" height="44" rx="8" width="40" x="20" y="20"></rect>
+<path class="rig-stroke" d="M32 20 L40 42 L48 20" fill="#ffffff"></path>
+</svg>
+<span class="text-caption font-caption text-on-surface dark:text-dark-ink text-center">Blazer</span>
+</div>
+<div class="bg-surface-container-lowest dark:bg-dark-surface rounded-xl border border-outline-variant/60 dark:border-dark-elevated p-3 flex flex-col items-center gap-2">
+<svg class="w-14 h-14" viewbox="0 0 80 80">
+<rect class="rig-stroke" fill="#D8C3A5" height="44" rx="12" width="40" x="20" y="20"></rect>
+<line class="rig-stroke" x1="22" x2="58" y1="34" y2="34"></line>
+<line class="rig-stroke" x1="22" x2="58" y1="48" y2="48"></line>
+</svg>
+<span class="text-caption font-caption text-on-surface dark:text-dark-ink text-center">Knit sweater</span>
+</div>
+<div class="bg-surface-container-lowest dark:bg-dark-surface rounded-xl border border-outline-variant/60 dark:border-dark-elevated p-3 flex flex-col items-center gap-2">
+<svg class="w-14 h-14" viewbox="0 0 80 80">
+<rect class="rig-stroke" fill="#ffffff" height="44" rx="8" width="40" x="20" y="20"></rect>
+<rect class="rig-stroke" fill="#1D4ED8" height="34" rx="4" width="28" x="26" y="30"></rect>
+<line class="rig-stroke" x1="30" x2="30" y1="20" y2="30"></line>
+<line class="rig-stroke" x1="50" x2="50" y1="20" y2="30"></line>
+</svg>
+<span class="text-caption font-caption text-on-surface dark:text-dark-ink text-center">Work overalls</span>
+</div>
+<div class="bg-surface-container-lowest dark:bg-dark-surface rounded-xl border border-outline-variant/60 dark:border-dark-elevated p-3 flex flex-col items-center gap-2">
+<svg class="w-14 h-14" viewbox="0 0 80 80">
+<rect class="rig-stroke" fill="#ffffff" height="48" rx="6" width="40" x="20" y="18"></rect>
+<line class="rig-stroke" x1="40" x2="40" y1="24" y2="66"></line>
+</svg>
+<span class="text-caption font-caption text-on-surface dark:text-dark-ink text-center">Lab coat</span>
+</div>
+<div class="bg-surface-container-lowest dark:bg-dark-surface rounded-xl border border-outline-variant/60 dark:border-dark-elevated p-3 flex flex-col items-center gap-2">
+<svg class="w-14 h-14" viewbox="0 0 80 80">
+<rect class="rig-stroke" fill="#1c1b1b" height="40" rx="10" width="40" x="20" y="24"></rect>
+<rect class="rig-stroke" fill="#1c1b1b" height="10" rx="3" width="20" x="30" y="16"></rect>
+</svg>
+<span class="text-caption font-caption text-on-surface dark:text-dark-ink text-center">Turtleneck</span>
+</div>
+<div class="bg-surface-container-lowest dark:bg-dark-surface rounded-xl border border-outline-variant/60 dark:border-dark-elevated p-3 flex flex-col items-center gap-2">
+<svg class="w-14 h-14" viewbox="0 0 80 80">
+<rect class="rig-stroke" fill="#065F46" height="44" rx="10" width="40" x="20" y="20"></rect>
+<line class="rig-stroke" x1="40" x2="40" y1="20" y2="64"></line>
+</svg>
+<span class="text-caption font-caption text-on-surface dark:text-dark-ink text-center">Track jacket</span>
+</div>
+<div class="bg-surface-container-lowest dark:bg-dark-surface rounded-xl border border-outline-variant/60 dark:border-dark-elevated p-3 flex flex-col items-center gap-2">
+<svg class="w-14 h-14" viewbox="0 0 80 80">
+<rect class="rig-stroke" fill="#ffffff" height="44" rx="8" width="40" x="20" y="20"></rect>
+<polygon class="rig-stroke" fill="#B91C1C" points="40,22 44,44 40,50 36,44"></polygon>
+</svg>
+<span class="text-caption font-caption text-on-surface dark:text-dark-ink text-center">Shirt and tie</span>
+</div>
+</div>
+</div>
+<!-- Hair (8) -->
+<div class="space-y-3">
+<div class="flex items-center justify-between">
+<h2 class="text-headline font-headline text-on-surface dark:text-dark-ink">Hair <span class="text-caption font-caption text-muted dark:text-dark-muted ml-1">8 styles</span></h2>
+<span class="text-mono-metric font-mono-metric text-muted dark:text-dark-muted">LAYER 03</span>
+</div>
+<div class="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-8 gap-3">
+<div class="bg-surface-container-lowest dark:bg-dark-surface rounded-xl border border-outline-variant/60 dark:border-dark-elevated p-3 flex flex-col items-center gap-2">
+<svg class="w-14 h-14" viewbox="0 0 80 80">
+<path class="rig-stroke" d="M22 42 C22 22 58 22 58 42 Z" fill="#1c1b1b"></path>
+</svg>
+<span class="text-caption font-caption text-on-surface dark:text-dark-ink text-center">Buzz cut</span>
+</div>
+<div class="bg-surface-container-lowest dark:bg-dark-surface rounded-xl border border-outline-variant/60 dark:border-dark-elevated p-3 flex flex-col items-center gap-2">
+<svg class="w-14 h-14" viewbox="0 0 80 80">
+<path class="rig-stroke" d="M20 44 C20 18 60 18 60 44 L62 58 L52 58 L52 36 L28 36 L28 58 L18 58 Z" fill="#1c1b1b"></path>
+</svg>
+<span class="text-caption font-caption text-on-surface dark:text-dark-ink text-center">Bob</span>
+</div>
+<div class="bg-surface-container-lowest dark:bg-dark-surface rounded-xl border border-outline-variant/60 dark:border-dark-elevated p-3 flex flex-col items-center gap-2">
+<svg class="w-14 h-14" viewbox="0 0 80 80">
+<circle class="rig-stroke" cx="28" cy="30" fill="#1c1b1b" r="10"></circle>
+<circle class="rig-stroke" cx="40" cy="24" fill="#1c1b1b" r="12"></circle>
+<circle class="rig-stroke" cx="52" cy="30" fill="#1c1b1b" r="10"></circle>
+</svg>
+<span class="text-caption font-caption text-on-surface dark:text-dark-ink text-center">Curly</span>
+</div>
+<div class="bg-surface-container-lowest dark:bg-dark-surface rounded-xl border border-outline-variant/60 dark:border-dark-elevated p-3 flex flex-col items-center gap-2">
+<svg class="w-14 h-14" viewbox="0 0 80 80">
+<path class="rig-stroke" d="M22 40 C22 20 58 20 58 40 Z" fill="#1c1b1b"></path>
+<path class="rig-stroke" d="M56 32 C68 32 68 54 60 60" fill="#1c1b1b"></path>
+</svg>
+<span class="text-caption font-caption text-on-surface dark:text-dark-ink text-center">Ponytail</span>
+</div>
+<div class="bg-surface-container-lowest dark:bg-dark-surface rounded-xl border border-outline-variant/60 dark:border-dark-elevated p-3 flex flex-col items-center gap-2">
+<svg class="w-14 h-14" viewbox="0 0 80 80">
+<path class="rig-stroke" d="M24 38 C24 18 58 18 56 36 L44 30 L24 38 Z" fill="#1c1b1b"></path>
+</svg>
+<span class="text-caption font-caption text-on-surface dark:text-dark-ink text-center">Undercut</span>
+</div>
+<div class="bg-surface-container-lowest dark:bg-dark-surface rounded-xl border border-outline-variant/60 dark:border-dark-elevated p-3 flex flex-col items-center gap-2">
+<svg class="w-14 h-14" viewbox="0 0 80 80">
+<path class="rig-stroke" d="M20 40 C20 18 60 18 60 40 L60 64 L50 64 L50 36 L30 36 L30 64 L20 64 Z" fill="#1c1b1b"></path>
+</svg>
+<span class="text-caption font-caption text-on-surface dark:text-dark-ink text-center">Long straight</span>
+</div>
+<div class="bg-surface-container-lowest dark:bg-dark-surface rounded-xl border border-outline-variant/60 dark:border-dark-elevated p-3 flex flex-col items-center gap-2">
+<svg class="w-14 h-14" viewbox="0 0 80 80">
+<circle class="rig-stroke" cx="40" cy="36" fill="#1c1b1b" r="22"></circle>
+</svg>
+<span class="text-caption font-caption text-on-surface dark:text-dark-ink text-center">Afro</span>
+</div>
+<div class="bg-surface-container-lowest dark:bg-dark-surface rounded-xl border border-outline-variant/60 dark:border-dark-elevated p-3 flex flex-col items-center gap-2">
+<svg class="w-14 h-14" viewbox="0 0 80 80">
+<circle class="rig-stroke" cx="40" cy="18" fill="#1c1b1b" r="9"></circle>
+<path class="rig-stroke" d="M22 42 C22 24 58 24 58 42 Z" fill="#1c1b1b"></path>
+</svg>
+<span class="text-caption font-caption text-on-surface dark:text-dark-ink text-center">Top bun</span>
+</div>
+</div>
+</div>
+<!-- Accessory (6) -->
+<div class="space-y-3">
+<div class="flex items-center justify-between">
+<h2 class="text-headline font-headline text-on-surface dark:text-dark-ink">Accessory <span class="text-caption font-caption text-muted dark:text-dark-muted ml-1">6 items</span></h2>
+<span class="text-mono-metric font-mono-metric text-muted dark:text-dark-muted">LAYER 04</span>
+</div>
+<div class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3">
+<div class="bg-surface-container-lowest dark:bg-dark-surface rounded-xl border border-outline-variant/60 dark:border-dark-elevated p-3 flex flex-col items-center gap-2">
+<svg class="w-14 h-14" viewbox="0 0 80 80">
+<circle cx="40" cy="40" fill="none" r="16" stroke="#c7c6ca" stroke-dasharray="4 4" stroke-width="2"></circle>
+</svg>
+<span class="text-caption font-caption text-on-surface dark:text-dark-ink text-center">None</span>
+</div>
+<div class="bg-surface-container-lowest dark:bg-dark-surface rounded-xl border border-outline-variant/60 dark:border-dark-elevated p-3 flex flex-col items-center gap-2">
+<svg class="w-14 h-14" viewbox="0 0 80 80">
+<rect class="rig-stroke" fill="none" height="14" rx="4" width="18" x="18" y="32"></rect>
+<rect class="rig-stroke" fill="none" height="14" rx="4" width="18" x="44" y="32"></rect>
+<line class="rig-stroke" x1="36" x2="44" y1="39" y2="39"></line>
+</svg>
+<span class="text-caption font-caption text-on-surface dark:text-dark-ink text-center">Glasses</span>
+</div>
+<div class="bg-surface-container-lowest dark:bg-dark-surface rounded-xl border border-outline-variant/60 dark:border-dark-elevated p-3 flex flex-col items-center gap-2">
+<svg class="w-14 h-14" viewbox="0 0 80 80">
+<path class="rig-stroke" d="M22 44 C22 20 58 20 58 44" fill="none"></path>
+<rect class="rig-stroke" fill="#313030" height="16" rx="4" width="8" x="16" y="38"></rect>
+<rect class="rig-stroke" fill="#313030" height="16" rx="4" width="8" x="56" y="38"></rect>
+</svg>
+<span class="text-caption font-caption text-on-surface dark:text-dark-ink text-center">Headphones</span>
+</div>
+<div class="bg-surface-container-lowest dark:bg-dark-surface rounded-xl border border-outline-variant/60 dark:border-dark-elevated p-3 flex flex-col items-center gap-2">
+<svg class="w-14 h-14" viewbox="0 0 80 80">
+<path class="rig-stroke" d="M22 46 C22 24 58 24 58 46 Z" fill="#B91C1C"></path>
+<rect class="rig-stroke" fill="#B91C1C" height="10" rx="4" width="40" x="20" y="42"></rect>
+</svg>
+<span class="text-caption font-caption text-on-surface dark:text-dark-ink text-center">Beanie</span>
+</div>
+<div class="bg-surface-container-lowest dark:bg-dark-surface rounded-xl border border-outline-variant/60 dark:border-dark-elevated p-3 flex flex-col items-center gap-2">
+<svg class="w-14 h-14" viewbox="0 0 80 80">
+<rect class="rig-stroke" fill="#1D4ED8" height="12" rx="6" width="36" x="22" y="34"></rect>
+<rect class="rig-stroke" fill="#1D4ED8" height="18" rx="3" width="10" x="44" y="42"></rect>
+</svg>
+<span class="text-caption font-caption text-on-surface dark:text-dark-ink text-center">Scarf</span>
+</div>
+<div class="bg-surface-container-lowest dark:bg-dark-surface rounded-xl border border-outline-variant/60 dark:border-dark-elevated p-3 flex flex-col items-center gap-2">
+<svg class="w-14 h-14" viewbox="0 0 80 80">
+<line class="rig-stroke" x1="40" x2="40" y1="18" y2="38"></line>
+<rect class="rig-stroke" fill="#ffffff" height="18" rx="3" width="24" x="28" y="38"></rect>
+<line class="rig-stroke" x1="33" x2="47" y1="45" y2="45"></line>
+</svg>
+<span class="text-caption font-caption text-on-surface dark:text-dark-ink text-center">ID badge</span>
+</div>
+</div>
+</div>
+</section>
+<!-- 4. Footer Row: 4 Mixed Example Characters -->
+<section class="space-y-4" id="examples">
+<div class="flex items-center justify-between">
+<h2 class="text-headline font-headline text-on-surface dark:text-dark-ink">Mixed Examples <span class="text-caption font-caption text-muted dark:text-dark-muted ml-1">4 combinations</span></h2>
+<span class="text-mono-metric font-mono-metric text-muted dark:text-dark-muted">COMPATIBILITY CHECK</span>
+</div>
+<div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+<!-- Example 1 -->
+<div class="bg-surface-container-lowest dark:bg-dark-surface rounded-xl border border-outline-variant/60 dark:border-dark-elevated p-5 flex flex-col items-center gap-3">
+<svg class="w-28 h-32" viewbox="0 0 120 130">
+<rect class="rig-stroke" fill="#313030" height="26" rx="5.5" width="11" x="46" y="90"></rect>
+<rect class="rig-stroke" fill="#313030" height="26" rx="5.5" width="11" x="63" y="90"></rect>
+<rect class="rig-stroke" fill="#313030" height="40" rx="12" width="40" x="40" y="54"></rect>
+<path class="rig-stroke" d="M52 54 L60 76 L68 54" fill="#ffffff"></path>
+<rect class="rig-stroke" fill="#F7ECE4" height="44" rx="20" width="44" x="38" y="14"></rect>
+<circle class="rig-stroke" cx="60" cy="14" fill="#1c1b1b" r="9"></circle>
+<path class="rig-stroke" d="M38 34 C38 14 82 14 82 34 Z" fill="#1c1b1b"></path>
+<circle cx="52" cy="36" fill="#1c1b1b" r="2.2"></circle>
+<circle cx="68" cy="36" fill="#1c1b1b" r="2.2"></circle>
+<rect class="rig-stroke" fill="none" height="11" rx="3" width="13" x="45" y="30"></rect>
+<rect class="rig-stroke" fill="none" height="11" rx="3" width="13" x="62" y="30"></rect>
+</svg>
+<div class="text-center">
+<div class="text-label-md font-label-md text-on-surface dark:text-dark-ink">Porcelain · Blazer</div>
+<div class="text-caption font-caption text-muted dark:text-dark-muted">Top bun + Glasses</div>
+</div>
+</div>
+<!-- Example 2 -->
+<div class="bg-surface-container-lowest dark:bg-dark-surface rounded-xl border border-outline-variant/60 dark:border-dark-elevated p-5 flex flex-col items-center gap-3">
+<svg class="w-28 h-32" viewbox="0 0 120 130">
+<rect class="rig-stroke" fill="#313030" height="26" rx="5.5" width="11" x="46" y="90"></rect>
+<rect class="rig-stroke" fill="#313030" height="26" rx="5.5" width="11" x="63" y="90"></rect>
+<rect class="rig-stroke" fill="#065F46" height="40" rx="12" width="40" x="40" y="54"></rect>
+<line class="rig-stroke" x1="60" x2="60" y1="54" y2="94"></line>
+<circle class="rig-stroke" cx="60" cy="34" fill="#1c1b1b" r="26"></circle>
+<rect class="rig-stroke" fill="#6F4E37" height="44" rx="20" width="44" x="38" y="14"></rect>
+<circle cx="52" cy="36" fill="#1c1b1b" r="2.2"></circle>
+<circle cx="68" cy="36" fill="#1c1b1b" r="2.2"></circle>
+<path class="rig-stroke" d="M55 44 Q60 48 65 44" fill="none"></path>
+</svg>
+<div class="text-center">
+<div class="text-label-md font-label-md text-on-surface dark:text-dark-ink">Umber · Track jacket</div>
+<div class="text-caption font-caption text-muted dark:text-dark-muted">Afro + None</div>
+</div>
+</div>
+<!-- Example 3 -->
+<div class="bg-surface-container-lowest dark:bg-dark-surface rounded-xl border border-outline-variant/60 dark:border-dark-elevated p-5 flex flex-col items-center gap-3">
+<svg class="w-28 h-32" viewbox="0 0 120 130">
+<rect class="rig-stroke" fill="#313030" height="26" rx="5.5" width="11" x="46" y="90"></rect>
+<rect class="rig-stroke" fill="#313030" height="26" rx="5.5" width="11" x="63" y="90"></rect>
+<rect class="rig-stroke" fill="#ffffff" height="40" rx="12" width="40" x="40" y="54"></rect>
+<rect class="rig-stroke" fill="#1D4ED8" height="30" rx="4" width="28" x="46" y="64"></rect>
+<rect class="rig-stroke" fill="#C68B59" height="44" rx="20" width="44" x="38" y="14"></rect>
+<path class="rig-stroke" d="M38 30 C38 12 82 12 82 30 Z" fill="#B91C1C"></path>
+<rect class="rig-stroke" fill="#B91C1C" height="9" rx="4" width="48" x="36" y="26"></rect>
+<circle cx="52" cy="38" fill="#1c1b1b" r="2.2"></circle>
+<circle cx="68" cy="38" fill="#1c1b1b" r="2.2"></circle>
+</svg>
+<div class="text-center">
+<div class="text-label-md font-label-md text-on-surface dark:text-dark-ink">Amber · Work overalls</div>
+<div class="text-caption font-caption text-muted dark:text-dark-muted">Buzz cut + Beanie</div>
+</div>
+</div>
+<!-- Example 4 -->
+<div class="bg-surface-container-lowest dark:bg-dark-surface rounded-xl border border-outline-variant/60 dark:border-dark-elevated p-5 flex flex-col items-center gap-3">
+<svg class="w-28 h-32" viewbox="0 0 120 130">
+<rect class="rig-stroke" fill="#313030" height="26" rx="5.5" width="11" x="46" y="90"></rect>
+<rect class="rig-stroke" fill="#313030" height="26" rx="5.5" width="11" x="63" y="90"></rect>
+<rect class="rig-stroke" fill="#ffffff" height="40" rx="12" width="40" x="40" y="54"></rect>
+<line class="rig-stroke" x1="60" x2="60" y1="54" y2="94"></line>
+<rect class="rig-stroke" fill="#D8C3A5" height="44" rx="20" width="44" x="38" y="14"></rect>
+<path class="rig-stroke" d="M36 34 C36 12 84 12 84 34 L84 52 L76 52 L76 30 L44 30 L44 52 L36 52 Z" fill="#1c1b1b"></path>
+<path class="rig-stroke" d="M36 32 C36 8 84 8 84 32" fill="none"></path>
+<rect class="rig-stroke" fill="#313030" height="14" rx="3.5" width="7" x="31" y="28"></rect>
+<rect class="rig-stroke" fill="#313030" height="14" rx="3.5" width="7" x="82" y="28"></rect>
+<circle cx="52" cy="36" fill="#1c1b1b" r="2.2"></circle>
+<circle cx="68" cy="36" fill="#1c1b1b" r="2.2"></circle>
+</svg>
+<div class="text-center">
+<div class="text-label-md font-label-md text-on-surface dark:text-dark-ink">Sand · Lab coat</div>
+<div class="text-caption font-caption text-muted dark:text-dark-muted">Long straight + Headphones</div>
+</div>
+</div>
+</div>
+</section>
+</main>
+<!-- Footer -->
+<footer class="w-full bg-surface-container-low dark:bg-dark-surface shadow-sm dark:shadow-none mt-12">
+<div class="flex flex-col sm:flex-row justify-between items-center w-full px-8 py-6 max-w-7xl mx-auto gap-4">
+<span class="text-body-md font-body-md text-on-surface-variant dark:text-dark-muted">Mooncrew Avatar Rig v1 — 2D Office Avatar System</span>
+<div class="flex items-center gap-6">
+<a class="text-label-md font-label-md text-on-surface-variant dark:text-dark-muted hover:text-primary dark:hover:text-dark-ink transition-colors" href="#alignment">Rig Specs</a>
+<a class="text-label-md font-label-md text-on-surface-variant dark:text-dark-muted hover:text-primary dark:hover:text-dark-ink transition-colors" href="#parts">Layer Guide</a>
+<a class="text-label-md font-label-md text-on-surface-variant dark:text-dark-muted hover:text-primary dark:hover:text-dark-ink transition-colors" href="#examples">Export</a>
+</div>
+</div>
+</footer>
+<script>
+    const themeBtn = document.getElementById('theme-toggle-btn');
+    const htmlEl = document.documentElement;
+    themeBtn.addEventListener('click', () => {
+      htmlEl.classList.toggle('dark');
+    });
+
+    const gridBtn = document.getElementById('toggle-grid-btn');
+    const guides = document.querySelectorAll('.rig-guide');
+    let guidesVisible = true;
+    gridBtn.addEventListener('click', () => {
+      guidesVisible = !guidesVisible;
+      guides.forEach(el => {
+        el.style.opacity = guidesVisible ? '1' : '0';
+      });
+    });
+  </script>
+</body></html>

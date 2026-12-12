@@ -13,6 +13,7 @@
  * 6. 24 Hollywood Chroma-Key Despilled Sprites + 2.5D depth-sorted foreground occlusion layers.
  */
 
+import { drawActorStatusChip } from './execStatusChips.ts';
 import {
   BOARDROOM_CHAIR_BACKREST_UVS,
   BOARDROOM_DOOR_OCCLUSION_DEPTH_V,
@@ -528,6 +529,9 @@ export function createExecRender(
       ctx.textBaseline = 'middle';
       ctx.fillText(label, sx - tw * 0.5 + 13 * uiScale, badgeY + 0.5);
       ctx.restore();
+
+      const chip = st.statusChips[ag.bp.id];
+      if (chip) drawActorStatusChip(ctx, { chip, x: sx, y: badgeY - bh - 4 * uiScale, uiScale, isNoir: isNoirDom, now });
     }
 
     // Smooth 350ms Apple-style cross-fade veil on room switch

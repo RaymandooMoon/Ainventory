@@ -1,3 +1,4 @@
+import { useMooncrewOfficeSource } from './useMooncrewOfficeSource.ts';
 import { useCallback, useEffect } from 'react';
 import '../devHq.css';
 import './execSuiteSlice.css';
@@ -61,7 +62,12 @@ export function useSliceLiveEffects(s: ReturnType<typeof useSliceCoreState>) {
     nextThinkAtByAgentRef,
     thinkingLockRef,
     triggerAgentBrainThink,
+    mooncrewMode,
+    mooncrewBasePack,
+    setPack,
   } = s;
+
+  const mooncrew = useMooncrewOfficeSource({ enabled: mooncrewMode, basePack: mooncrewBasePack, ctrlRef, setPack, setLatestHeadline });
   useEffect(() => {
     const canvas = canvasRef.current;
     if (!canvas) return undefined;
@@ -95,6 +101,7 @@ export function useSliceLiveEffects(s: ReturnType<typeof useSliceCoreState>) {
 
   // Fetch per-agent LLM Brain profiles when tenant changes
   useEffect(() => {
+    if (mooncrewMode) return undefined;
     const tenantId = pack.tenant.tenantId || 'invtry-hq';
     let cancelled = false;
     void fetch(`/api/office-platform/v1/tenants/${encodeURIComponent(tenantId)}/agent-brains`, { cache: 'no-store' })
@@ -120,7 +127,7 @@ export function useSliceLiveEffects(s: ReturnType<typeof useSliceCoreState>) {
     return () => {
       cancelled = true;
     };
-  }, [pack.tenant.tenantId]);
+  }, [pack.tenant.tenantId, mooncrewMode]);
 
   // Independent per-agent free-will scheduler: each executive follows their own nextThinkSec rhythm
   useEffect(() => {
@@ -312,6 +319,7 @@ export function useSliceLiveEffects(s: ReturnType<typeof useSliceCoreState>) {
 
   // Universal External Agent & App Bridge — Real-Time SSE Subscription + Tenant-Isolated State Hydration
   useEffect(() => {
+    if (mooncrewMode) return undefined;
     const tenantId = pack.tenant.tenantId || 'invtry-hq';
     const readTok =
       typeof window !== 'undefined' ? new URLSearchParams(window.location.search).get('token')?.trim() || '' : '';
@@ -447,7 +455,7 @@ export function useSliceLiveEffects(s: ReturnType<typeof useSliceCoreState>) {
       closed = true;
       es?.close();
     };
-  }, [pack.tenant.tenantId, pack.tenant.brandName, pack.tenant.githubRepo, pack.tenant.probeUrl, handleRunLiveProbe, notifyIfEnabled]);
+  }, [pack.tenant.tenantId, pack.tenant.brandName, pack.tenant.githubRepo, pack.tenant.probeUrl, handleRunLiveProbe, notifyIfEnabled, mooncrewMode]);
 
-  return { handleRunLiveProbe, loadRealProjectSnapshot };
+  return { handleRunLiveProbe, loadRealProjectSnapshot, mooncrew };
 }
