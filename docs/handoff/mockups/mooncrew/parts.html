@@ -1,0 +1,119 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Mooncrew — 아바타 파츠 (레이어 조합 시안)</title>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Do+Hyeon&family=IBM+Plex+Sans+KR:wght@400;600&family=Space+Mono:wght@400;700&display=swap">
+<style>
+  :root { --ink:#2B2D5C; --gold:#F2B843; --mint:#3FB8A0; --coral:#FF6F5E; --paper:#F7F0E1; --card:#FFFDF7; }
+  body { margin:0; background:var(--paper); color:var(--ink); font:15px/1.5 'IBM Plex Sans KR', sans-serif; }
+  .wrap { max-width:1120px; margin:0 auto; padding:32px; }
+  h1 { font:400 36px 'Do Hyeon', sans-serif; margin:0 0 4px; } .sub { margin:0 0 24px; color:#45487A; }
+  .mono { font-family:'Space Mono', monospace; }
+  .grid { display:grid; grid-template-columns: 340px 1fr; gap:24px; }
+  .panel { background:var(--card); border:2px solid var(--ink); border-radius:4px; box-shadow:4px 4px 0 var(--ink); }
+  .panel h2 { margin:0; padding:8px 12px; background:var(--ink); color:var(--gold); font:700 12px 'Space Mono', monospace; letter-spacing:.06em; }
+  .body { padding:16px; }
+  canvas { image-rendering:pixelated; display:block; }
+  .preview { display:grid; place-items:center; padding:20px; background:
+    repeating-conic-gradient(#EFE6D2 0 25%, #FFFDF7 0 50%) 0 0/16px 16px; }
+  .row { display:flex; flex-wrap:wrap; gap:8px; margin-bottom:14px; }
+  .row label { width:100%; font:700 11px 'Space Mono', monospace; }
+  .sw { border:2px solid var(--ink); border-radius:4px; background:var(--card); padding:4px; cursor:pointer; }
+  .sw[aria-pressed="true"] { background:#FFF3D1; outline:3px solid var(--gold); outline-offset:-5px; }
+  .dot { width:22px; height:22px; border:2px solid var(--ink); border-radius:4px; cursor:pointer; }
+  .dot[aria-pressed="true"] { outline:3px solid var(--gold); outline-offset:1px; }
+  .layers { display:flex; gap:12px; align-items:flex-end; flex-wrap:wrap; }
+  .layers figure { margin:0; text-align:center; font:700 10px 'Space Mono', monospace; }
+  .layers .plus { font:700 20px 'Space Mono'; padding-bottom:28px; }
+  .crew { display:flex; gap:18px; flex-wrap:wrap; }
+  .crew figure { margin:0; text-align:center; font:700 11px 'Space Mono', monospace; }
+  .crew figcaption span { display:inline-block; margin-top:6px; padding:1px 6px; border:2px solid var(--ink); border-radius:4px; background:var(--card); }
+  .states { display:flex; gap:18px; flex-wrap:wrap; }
+  .spec { font:12px 'Space Mono', monospace; color:#45487A; margin-top:12px; }
+  section + section { margin-top:24px; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>아바타 파츠 · 레이어 조합</h1>
+  <p class="sub">몸, 옷, 머리, 소품 네 겹을 갈아 끼워 캐릭터를 만듭니다. 오른쪽 사람은 전부 같은 몸 위에 파츠만 바꾼 결과예요.</p>
+  <div class="grid">
+    <div class="panel">
+      <h2>MIXER</h2>
+      <div class="preview"><canvas id="big" width="16" height="24"></canvas></div>
+      <div class="body" id="mixer"></div>
+    </div>
+    <div>
+      <section class="panel"><h2>LAYERS · 0 BODY → 3 ACCESSORY</h2><div class="body"><div class="layers" id="layers"></div>
+        <p class="spec">16 × 24 px · 발 기준점 (8, 23) · 화면 4배 · 외곽선 #2B2D5C 1px · 안티앨리어싱 없음</p></div></section>
+      <section class="panel"><h2>STATES</h2><div class="body"><div class="states" id="states"></div></div></section>
+      <section class="panel"><h2>CREW</h2><div class="body"><div class="crew" id="crew"></div></div></section>
+    </div>
+  </div>
+</div>
+<script src="mooncrew-pixel.js"></script>
+<script>
+  const M = window.Mooncrew;
+  const TOPS = ['#D97757', '#F2B843', '#3FB8A0', '#6E72C0', '#FF6F5E', '#F7F0E1'];
+  const HAIRS = ['#5A3B2A', '#1E2042', '#E8B04A', '#C2502F', '#9A9AB0', '#3FB8A0'];
+  let look = { skin: 0, outfit: 'hoodie', top: '#D97757', hairStyle: 'crop', hair: '#5A3B2A', acc: 'headphones', accent: '#F2B843' };
+
+  function sprite(lk, scale, opts) {
+    const c = document.createElement('canvas'); c.width = 16; c.height = 24;
+    c.style.width = 16 * scale + 'px'; c.style.height = 24 * scale + 'px';
+    M.drawSprite(c.getContext('2d'), lk, 0, 0, opts); return c;
+  }
+  function el(tag, props, ...kids) { const e = Object.assign(document.createElement(tag), props); e.append(...kids); return e; }
+
+  function mixer() {
+    const box = document.getElementById('mixer'); box.innerHTML = '';
+    const pick = (label, items, key, make) => {
+      const row = el('div', { className: 'row' }, el('label', { textContent: label }));
+      items.forEach((v) => { const b = make(v); b.setAttribute('aria-pressed', String(look[key] === v)); b.onclick = () => { look = { ...look, [key]: v }; draw(); }; row.append(b); });
+      box.append(row);
+    };
+    pick('피부', [0, 1, 2, 3], 'skin', (v) => el('button', { className: 'dot', style: `background:${M.SKINS[v][0]}` }));
+    pick('옷', Object.keys(M.OUTFITS), 'outfit', (v) => el('button', { className: 'sw' }, sprite({ ...look, outfit: v, acc: 'none' }, 2, { only: ['body', 'outfit'] })));
+    pick('옷 색', TOPS, 'top', (v) => el('button', { className: 'dot', style: `background:${v}` }));
+    pick('머리', Object.keys(M.HAIR), 'hairStyle', (v) => el('button', { className: 'sw' }, sprite({ ...look, hairStyle: v }, 2, { only: ['body', 'hair'], cropRows: 16 })));
+    pick('머리 색', HAIRS, 'hair', (v) => el('button', { className: 'dot', style: `background:${v}` }));
+    pick('소품', Object.keys(M.ACC), 'acc', (v) => el('button', { className: 'sw' }, sprite({ ...look, acc: v }, 2)));
+  }
+  function draw() {
+    const big = document.getElementById('big'); big.style.width = '128px'; big.style.height = '192px';
+    const ctx = big.getContext('2d'); ctx.clearRect(0, 0, 16, 24); M.drawSprite(ctx, look, 0, 0);
+    const L = document.getElementById('layers'); L.innerHTML = '';
+    [['body', '0 BODY'], ['outfit', '1 OUTFIT'], ['hair', '2 HAIR'], ['acc', '3 ACC']].forEach(([k, name], i) => {
+      if (i) L.append(el('div', { className: 'plus', textContent: '+' }));
+      L.append(el('figure', {}, sprite(look, 4, { only: [k] }), el('figcaption', { textContent: name })));
+    });
+    L.append(el('div', { className: 'plus', textContent: '=' }), el('figure', {}, sprite(look, 4), el('figcaption', { textContent: 'RESULT' })));
+    mixer();
+  }
+  draw();
+
+  const st = document.getElementById('states');
+  [['일하는 중', null], ['걷기', 1], ['휴식', 'mug'], ['막힘', '!'], ['연결 대기', '?']].forEach(([name, mod]) => {
+    const c = document.createElement('canvas'); c.width = 26; c.height = 34; c.style.width = '104px'; c.style.height = '136px';
+    const x = c.getContext('2d');
+    const lk = mod === 'mug' ? { ...look, acc: 'mug' } : look;
+    M.drawSprite(x, lk, 2, 10, { frame: mod === 1 ? 1 : 0 });
+    if (mod === '!' || mod === '?') M.bubble(x, 15, 0, mod);
+    st.append(el('figure', { style: 'margin:0;text-align:center;font:700 11px Space Mono' }, c, el('figcaption', { textContent: name })));
+  });
+
+  const CREW = [
+    ['CLAUDE', { skin: 0, outfit: 'hoodie', top: '#D97757', hairStyle: 'crop', hair: '#5A3B2A', acc: 'headphones', accent: '#F2B843' }],
+    ['CODEX', { skin: 2, outfit: 'blazer', top: '#2B2D5C', hairStyle: 'curly', hair: '#1E2042', acc: 'glasses' }],
+    ['CURSOR', { skin: 1, outfit: 'sweater', top: '#6E72C0', hairStyle: 'bob', hair: '#C2502F', acc: 'none' }],
+    ['GEMINI', { skin: 3, outfit: 'labcoat', top: '#F7F0E1', hairStyle: 'bun', hair: '#1E2042', acc: 'badge', accent: '#3A8EDC' }],
+    ['OPS', { skin: 1, outfit: 'apron', top: '#3FB8A0', hairStyle: 'beanie', hair: '#5A3B2A', hat: '#FF6F5E', acc: 'mug' }],
+    ['DESIGN', { skin: 0, outfit: 'hoodie', top: '#F2B843', hairStyle: 'long', hair: '#E8B04A', acc: 'glasses' }],
+  ];
+  const crew = document.getElementById('crew');
+  CREW.forEach(([n, lk]) => crew.append(el('figure', {}, sprite(lk, 4), el('figcaption', {}, el('span', { textContent: n })))));
+</script>
+</body>
+</html>

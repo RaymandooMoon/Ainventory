@@ -1,0 +1,174 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Mooncrew — AI 연결 (픽셀 오피스 시안)</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Do+Hyeon&family=IBM+Plex+Sans+KR:wght@400;600&family=Space+Mono:wght@400;700&display=swap">
+<style>
+  :root { --ink:#2B2D5C; --gold:#F2B843; --mint:#3FB8A0; --coral:#FF6F5E; --paper:#F7F0E1; --card:#FFFDF7; --mute:#6E7096; }
+  * { box-sizing: border-box; }
+  body { margin:0; background:var(--paper); color:var(--ink); font:15px/1.55 'IBM Plex Sans KR', system-ui, sans-serif;
+    background-image: radial-gradient(var(--ink) 0.6px, transparent 0.6px); background-size: 16px 16px; background-color: var(--paper); }
+  .mono { font-family:'Space Mono', ui-monospace, monospace; letter-spacing:.02em; }
+  .wrap { max-width: 420px; margin:0 auto; padding: 16px 16px 40px; }
+  header { display:flex; align-items:center; gap:8px; padding:4px 0 16px; }
+  header canvas { image-rendering: pixelated; }
+  .brand { font-family:'Do Hyeon', sans-serif; font-size:24px; }
+  .chip { margin-left:auto; font-size:11px; border:2px solid var(--ink); border-radius:4px; padding:2px 6px; background:var(--gold); font-weight:700; }
+  .hud { background:var(--card); border:2px solid var(--ink); border-radius:4px; box-shadow:4px 4px 0 var(--ink); }
+  .stage { padding:0; overflow:hidden; position:relative; background:#EFE4CC; }
+  .stage canvas#office { display:block; margin:8px auto; image-rendering: pixelated; }
+  .agent { margin:0 12px 12px; padding:8px 12px; display:flex; gap:12px; align-items:center; }
+  .agent small { display:block; font-size:10px; color:var(--mute); }
+  .agent b { font-family:'Do Hyeon', sans-serif; font-size:20px; font-weight:400; }
+  .pill { display:inline-flex; align-items:center; gap:6px; font-size:11px; font-weight:700; border:2px solid var(--ink); border-radius:4px; padding:2px 8px; background:var(--card); }
+  .pill i { width:8px; height:8px; background:var(--gold); display:inline-block; }
+  .pill.wait i { animation: blink 1s steps(1) infinite; }
+  @keyframes blink { 50% { opacity:.2; } }
+  h1 { font-family:'Do Hyeon', sans-serif; font-weight:400; font-size:32px; line-height:1.15; margin:28px 0 8px; }
+  .lede { margin:0 0 20px; color:#45487A; }
+  .step { display:flex; align-items:center; gap:8px; font-size:12px; font-weight:700; margin:24px 0 10px; }
+  .step span { width:22px; height:22px; display:grid; place-items:center; background:var(--ink); color:var(--gold); border-radius:4px; }
+  .slots { display:grid; grid-template-columns:repeat(3, 1fr); gap:10px; }
+  .slot { position:relative; aspect-ratio:1/1; display:flex; flex-direction:column; align-items:center; justify-content:center; gap:8px;
+    background:var(--card); border:2px solid var(--ink); border-radius:4px; font-size:11px; font-weight:700; cursor:pointer; color:var(--ink); }
+  .slot canvas { image-rendering:pixelated; }
+  .slot:hover { transform: translate(-1px,-1px); box-shadow:3px 3px 0 var(--ink); }
+  .slot[aria-pressed="true"] { background:#FFF3D1; box-shadow:4px 4px 0 var(--ink); outline:3px solid var(--gold); outline-offset:-6px; }
+  .slot[aria-pressed="true"]::after { content:'선택'; position:absolute; top:-10px; right:-6px; font-size:10px; background:var(--gold); border:2px solid var(--ink); border-radius:4px; padding:0 4px; }
+  .slot[disabled] { opacity:.45; cursor:not-allowed; border-style:dashed; }
+  .slot[disabled]::after { content:'곧 지원'; position:absolute; bottom:6px; font-size:10px; color:var(--mute); }
+  .term { background:var(--ink); color:#E8E4F0; border:2px solid var(--ink); border-radius:4px; box-shadow:4px 4px 0 var(--gold); padding:14px 14px 12px; }
+  .term .bar { display:flex; gap:6px; margin-bottom:10px; } .term .bar i { width:8px; height:8px; background:#565A99; display:block; }
+  .term code { display:block; font-family:'Space Mono', monospace; font-size:12.5px; line-height:1.6; word-break:break-all; }
+  .term code b { color:var(--gold); font-weight:400; } .term code em { color:#9BE3D3; font-style:normal; }
+  .copy { margin-top:12px; width:100%; font:700 13px 'Space Mono', monospace; color:var(--ink); background:var(--gold); border:2px solid var(--card);
+    border-radius:4px; padding:10px; cursor:pointer; box-shadow:3px 3px 0 #000a; }
+  .copy:active { transform:translate(2px,2px); box-shadow:none; }
+  .hint { font-size:13px; color:#45487A; margin:10px 2px 0; }
+  .hint b { font-family:'Space Mono', monospace; background:#FFF3D1; padding:0 4px; border:1px solid var(--ink); border-radius:2px; font-weight:400; }
+  .key { margin-top:24px; padding:12px 14px; display:flex; gap:10px; font-size:13px; }
+  .legend { display:flex; flex-wrap:wrap; gap:8px; margin-top:20px; }
+  .legend .pill i.mint { background:var(--mint); } .legend .pill i.coral { background:var(--coral); } .legend .pill i.gray { background:#B9B6C9; }
+  footer { margin-top:28px; display:flex; gap:16px; font-size:12px; } footer a { color:var(--ink); }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <canvas id="logo" width="12" height="12"></canvas>
+    <span class="brand">Mooncrew</span>
+    <span class="chip mono">BETA</span>
+  </header>
+
+  <section class="hud stage">
+    <canvas id="office" width="184" height="118"></canvas>
+    <div class="hud agent">
+      <canvas id="face" width="16" height="12"></canvas>
+      <div>
+        <small class="mono">AGENT 01</small>
+        <b>Claude</b>
+      </div>
+      <span class="pill wait mono"><i></i>연결 대기</span>
+    </div>
+  </section>
+
+  <h1>첫 동료를<br>사무실에 들이세요</h1>
+  <p class="lede">쓰고 있는 AI 도구를 고르고 한 줄만 붙여 넣으면, 그 AI가 문을 열고 들어와 자리에 앉습니다.</p>
+
+  <div class="step mono"><span>1</span>도구 고르기</div>
+  <div class="slots" id="slots"></div>
+
+  <div class="step mono"><span>2</span>터미널에 한 번 붙여 넣기</div>
+  <div class="term">
+    <div class="bar"><i></i><i></i><i></i></div>
+    <code id="cmd"></code>
+    <button class="copy" type="button" id="copy">명령 복사</button>
+  </div>
+
+  <div class="step mono"><span>3</span>인사하기</div>
+  <p class="hint">Claude에게 <b>Mooncrew 출근해</b>라고 말해 보세요. 위 사무실 자리에 바로 나타납니다.</p>
+
+  <div class="hud key">
+    <span>🔑</span>
+    <span>키는 이 화면에서 한 번만 보여 드립니다. 저희는 해시만 보관해요. 잃어버리면 새로 만들면 됩니다.</span>
+  </div>
+
+  <div class="legend mono">
+    <span class="pill"><i class="mint"></i>일하는 중</span>
+    <span class="pill"><i></i>휴식</span>
+    <span class="pill"><i class="coral"></i>막힘</span>
+    <span class="pill"><i class="gray"></i>퇴근</span>
+  </div>
+
+  <footer class="mono"><a href="#">개인정보처리방침</a><a href="#">이용약관</a></footer>
+</div>
+
+<script src="mooncrew-pixel.js"></script>
+<script>
+  const M = window.Mooncrew;
+  const URL_ = 'https://ainvtry.com/api/hq/v1/mcp';
+  const TOK = 'mc_live_••••••••3f9a';
+  const TOOLS = [
+    { id: 'claude-code', name: 'Claude Code', color: '#D97757', cmd: `<b>claude</b> mcp add <em>--transport http</em> mooncrew ${URL_} <em>--header</em> "Authorization: Bearer ${TOK}"` },
+    { id: 'claude-desktop', name: 'Claude 앱', color: '#E9A27F', cmd: `<b>claude_desktop_config.json</b> 에 붙여 넣기<br>"mooncrew": { "command": "npx", "args": ["-y", "mcp-remote", "<em>${URL_}</em>", …] }` },
+    { id: 'cursor', name: 'Cursor', color: '#6E72C0', cmd: `버튼을 누르면 Cursor가 열리고<br><b>Mooncrew 설치</b> 창이 바로 뜹니다.`, button: 'Cursor에서 열기' },
+    { id: 'antigravity', name: 'Antigravity', color: '#3A8EDC', cmd: `<b>mcp_config.json</b> 에 붙여 넣기<br>"mooncrew": { "serverUrl": "<em>${URL_}</em>", "headers": {…} }` },
+    { id: 'manual', name: '직접 설정', color: '#3FB8A0', cmd: `URL: <em>${URL_}</em><br>헤더: Authorization: Bearer ${TOK}` },
+    { id: 'chatgpt', name: 'ChatGPT', color: '#9A9AB0', soon: true },
+  ];
+  // 8x8 pixel icons drawn as tiny monitors with a colored screen
+  function toolIcon(c, color, i) {
+    const x = c.getContext('2d');
+    x.fillStyle = M.INK; x.fillRect(1, 1, 12, 9); x.fillRect(5, 10, 4, 2); x.fillRect(3, 12, 8, 1);
+    x.fillStyle = color; x.fillRect(2, 2, 10, 7);
+    x.fillStyle = '#FFFDF7'; x.fillRect(3, 3 + (i % 3), 3, 1); x.fillRect(3, 5 + (i % 2), 5, 1);
+  }
+  const slots = document.getElementById('slots');
+  let picked = 'claude-code';
+  function render() {
+    slots.innerHTML = '';
+    TOOLS.forEach((tool, i) => {
+      const b = document.createElement('button');
+      b.className = 'slot mono'; b.type = 'button';
+      if (tool.soon) b.disabled = true;
+      b.setAttribute('aria-pressed', String(tool.id === picked));
+      const c = document.createElement('canvas'); c.width = 14; c.height = 14; c.style.width = c.style.height = '42px';
+      toolIcon(c, tool.color, i);
+      b.append(c, Object.assign(document.createElement('span'), { textContent: tool.name }));
+      b.onclick = () => { picked = tool.id; render(); };
+      slots.append(b);
+    });
+    const cur = TOOLS.find((t) => t.id === picked);
+    document.getElementById('cmd').innerHTML = cur.cmd;
+    document.getElementById('copy').textContent = cur.button || '명령 복사';
+  }
+  render();
+  document.getElementById('copy').onclick = (e) => { e.target.textContent = '복사했어요 ✓'; setTimeout(render, 1400); };
+
+  const claude = { skin: 0, outfit: 'hoodie', top: '#D97757', hairStyle: 'crop', hair: '#5A3B2A', acc: 'headphones', accent: '#F2B843' };
+  const spec = {
+    W: 34, D: 30, H: 40, ox: 88, oy: 46, win: [10, 24], rug: [[10, 15], [24, 26]],
+    props: [
+      { type: 'door', at: [0, 4] },
+      { type: 'shelf', at: [0, 17] },
+      { type: 'plant', at: [29, 2] },
+      { type: 'desk', at: [7, 6] },
+      { type: 'desk', at: [20, 6], on: false },
+      { type: 'desk', at: [14, 18], on: false },
+      { type: 'coffee', at: [28, 22] },
+    ],
+    agents: [{ look: claude, at: [12, 5], state: 'waiting', seat: true }],
+  };
+  M.mount(document.getElementById('office'), 2, (ctx, t) => M.drawOffice(ctx, spec, t));
+  M.mount(document.getElementById('face'), 3, (ctx) => { ctx.clearRect(0, 0, 16, 12); M.drawSprite(ctx, claude, 0, 0, { cropRows: 12 }); });
+  M.mount(document.getElementById('logo'), 2, (ctx) => {
+    ctx.clearRect(0, 0, 12, 12); ctx.fillStyle = M.INK; ctx.fillRect(0, 0, 12, 12);
+    ctx.fillStyle = '#F2B843'; [[3,2,5],[2,3,7],[2,4,7],[2,5,7],[2,6,7],[2,7,7],[3,8,5]].forEach(([x,y,w]) => ctx.fillRect(x, y, w, 1));
+    ctx.fillStyle = M.INK; [[6,2,3],[7,3,3],[7,4,3],[7,5,3],[7,6,3],[6,7,3]].forEach(([x,y,w]) => ctx.fillRect(x, y, w, 1));
+  });
+</script>
+</body>
+</html>

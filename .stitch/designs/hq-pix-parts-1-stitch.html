@@ -1,0 +1,455 @@
+<!DOCTYPE html>
+
+<html lang="en"><head>
+<meta charset="utf-8"/>
+<meta content="width=device-width, initial-scale=1.0" name="viewport"/>
+<title>Mooncrew — Character Sprite Sheet</title>
+<link href="https://fonts.googleapis.com" rel="preconnect"/>
+<link crossorigin="" href="https://fonts.gstatic.com" rel="preconnect"/>
+<link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:wght@600;700;800&amp;family=DM+Sans:wght@400;500;700&amp;family=Public+Sans:wght@400;600;700&amp;family=Space+Mono:wght@400;700&amp;display=swap" rel="stylesheet"/>
+<link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&amp;display=swap" rel="stylesheet"/>
+<link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&amp;display=swap" rel="stylesheet"/>
+<script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+<script id="tailwind-config">
+    tailwind.config = {
+      darkMode: "class",
+      theme: {
+        extend: {
+          colors: {
+            "primary": "#F2B843",
+            "background-light": "#f8f7f6",
+            "background-dark": "#221c10",
+          },
+          fontFamily: {
+            "display": ["Public Sans"]
+          },
+          borderRadius: {"DEFAULT": "0.125rem", "lg": "0.25rem", "xl": "0.5rem", "full": "0.75rem"},
+        },
+      },
+    }
+  </script>
+<style>
+    :root {
+      --indigo: #2B2D5C;
+      --gold: #F2B843;
+      --mint: #3FB8A0;
+      --coral: #FF6F5E;
+      --cream-page: #FAF6EE;
+      --cream-panel: #FFFDF7;
+      --checker-a: #FFFFFF;
+      --checker-b: #EAE6DC;
+    }
+
+    body {
+      background-color: var(--cream-page);
+      color: var(--indigo);
+      font-family: 'DM Sans', sans-serif;
+    }
+
+    .font-headline {
+      font-family: 'Bricolage Grotesque', sans-serif;
+    }
+
+    .font-label {
+      font-family: 'Space Mono', monospace;
+    }
+
+    .hud-panel {
+      background-color: var(--cream-panel);
+      border: 2px solid var(--indigo);
+      border-radius: 4px;
+      box-shadow: 4px 4px 0 var(--indigo);
+    }
+
+    .hud-btn {
+      border: 2px solid var(--indigo);
+      border-radius: 4px;
+      box-shadow: 2px 2px 0 var(--indigo);
+      transition: transform 75ms ease, box-shadow 75ms ease;
+    }
+
+    .hud-btn:active {
+      transform: translate(2px, 2px);
+      box-shadow: 0 0 0 var(--indigo);
+    }
+
+    .pixel-checkerboard {
+      background-color: var(--checker-a);
+      background-image:
+        linear-gradient(45deg, var(--checker-b) 25%, transparent 25%),
+        linear-gradient(-45deg, var(--checker-b) 25%, transparent 25%),
+        linear-gradient(45deg, transparent 75%, var(--checker-b) 75%),
+        linear-gradient(-45deg, transparent 75%, var(--checker-b) 75%);
+      background-size: 16px 16px;
+      background-position: 0 0, 0 8px, 8px -8px, -8px 0;
+    }
+
+    .pixel-grid-overlay {
+      background-image:
+        linear-gradient(to right, rgba(43, 45, 92, 0.12) 1px, transparent 1px),
+        linear-gradient(to bottom, rgba(43, 45, 92, 0.12) 1px, transparent 1px);
+      background-size: 8px 8px;
+    }
+
+    .pixelated {
+      image-rendering: pixelated;
+      image-rendering: crisp-edges;
+    }
+  </style>
+</head>
+<body class="min-h-screen antialiased selection:bg-primary selection:text-indigo-950">
+<!-- TopNavBar -->
+<header class="sticky top-0 z-40 w-full bg-[#FFFDF7] border-b-2 border-[#2B2D5C]">
+<div class="flex justify-between items-center w-full max-w-7xl mx-auto px-6 py-3">
+<div class="flex items-center gap-3">
+<div class="w-8 h-8 bg-primary border-2 border-[#2B2D5C] rounded flex items-center justify-center shadow-[2px_2px_0_#2B2D5C]">
+<span class="font-label font-bold text-xs text-[#2B2D5C]">MC</span>
+</div>
+<span class="text-xl font-headline font-bold text-[#2B2D5C] tracking-tight">Mooncrew</span>
+</div>
+<nav class="hidden md:flex items-center gap-8">
+<a class="text-primary font-label font-bold border-b-2 border-primary pb-1 text-sm uppercase tracking-wider" href="#sprites">Sprites</a>
+<a class="text-[#2B2D5C]/70 hover:text-primary font-label text-sm uppercase tracking-wider transition-colors duration-150" href="#palettes">Palettes</a>
+<a class="text-[#2B2D5C]/70 hover:text-primary font-label text-sm uppercase tracking-wider transition-colors duration-150" href="#export">Export</a>
+</nav>
+<div class="flex items-center gap-3">
+<button class="hud-btn bg-[#FFFDF7] p-1.5 text-[#2B2D5C] hover:bg-primary/20 flex items-center justify-center" data-icon="grid_view" id="toggle-grid-btn" title="Toggle Pixel Grid" type="button">
+<span class="material-symbols-outlined text-[20px]">grid_view</span>
+</button>
+<button class="hud-btn bg-[#FFFDF7] p-1.5 text-[#2B2D5C] hover:bg-primary/20 flex items-center justify-center" data-icon="dark_mode" id="toggle-theme-btn" title="Night Preview" type="button">
+<span class="material-symbols-outlined text-[20px]">dark_mode</span>
+</button>
+<button class="hud-btn bg-primary text-[#2B2D5C] font-label font-bold text-xs uppercase tracking-wider px-4 py-2" id="export-sheet-btn" type="button">
+          Export Sheet
+        </button>
+</div>
+</div>
+</header>
+<!-- Main Sprite Sheet Canvas -->
+<main class="max-w-7xl mx-auto px-4 sm:px-6 py-8 space-y-8">
+<!-- Sheet Title & Spec Bar -->
+<section class="hud-panel p-5 flex flex-col md:flex-row md:items-center justify-between gap-4">
+<div>
+<div class="flex items-center gap-2 mb-1">
+<span class="inline-block w-2.5 h-2.5 bg-[#3FB8A0] border border-[#2B2D5C]"></span>
+<span class="font-label text-xs uppercase tracking-wider text-[#2B2D5C]/80">ASSET SHEET · v2.4 · 32×48PX @ 4X (128×192PX)</span>
+</div>
+<h1 class="font-headline font-bold text-2xl sm:text-3xl text-[#2B2D5C] tracking-tight">Mooncrew Isometric Character Sprite Sheet</h1>
+</div>
+<div class="flex flex-wrap items-center gap-2 font-label text-xs">
+<span class="px-2.5 py-1 bg-[#FAF6EE] border-2 border-[#2B2D5C] rounded">OUTLINE: #2B2D5C (1PX)</span>
+<span class="px-2.5 py-1 bg-[#FAF6EE] border-2 border-[#2B2D5C] rounded">SHADING: 2-TONE CEL</span>
+<span class="px-2.5 py-1 bg-[#FAF6EE] border-2 border-[#2B2D5C] rounded">SCALE: 4X NEAREST</span>
+</div>
+</section>
+<!-- 1. BASE · 4 SKIN TONES -->
+<section class="hud-panel overflow-hidden">
+<div class="bg-[#2B2D5C] text-[#FFFDF7] px-4 py-2.5 flex items-center justify-between">
+<h2 class="font-label font-bold text-sm tracking-wider uppercase">BASE · 4 SKIN TONES</h2>
+<span class="font-label text-xs text-[#F2B843]">32×48PX · 3/4 ISOMETRIC</span>
+</div>
+<div class="p-5 grid grid-cols-2 sm:grid-cols-4 gap-5">
+<div class="flex flex-col items-center">
+<div class="sprite-tile relative w-[128px] h-[192px] border-2 border-[#2B2D5C] pixel-checkerboard overflow-hidden">
+<img class="w-full h-full object-contain pixelated" data-alt="A 32x48 pixel-art sprite scaled 4x to 128x192px with crisp nearest-neighbor edges and no anti-aliasing. A bare chibi office worker base body facing front-right in an isometric 3/4 view, featuring a fair warm ivory skin tone with 2-tone flat cel shading and a 1px dark indigo #2B2D5C outline on a clean transparent background." src="https://lh3.googleusercontent.com/aida-public/AB6AXuBnwzf32pakMHGlu7wZ2QE-DdZRjmn0sAW9TtxefTZhoFslOmL7aDRsbAZ-T07pKhqoQXcdWuC_EpOy8yr4dbR4SZmVy2C8qMFZF7ycnMLi8EfHfveSEk3HeKo5d0XWkZUGxfxZC-BCwacj7Gpwecv6SrK3kN5vKD0LtavoEF1QO62ob6O3IWTn9bOled-CcYOJWP_ldppJaaxMjjJXTSkhB49TrhBOOxPseV49xBVYHUY-t0Gt-XaanhmrXIY2xeI"/>
+</div>
+<span class="mt-2 font-label text-xs font-bold uppercase text-[#2B2D5C]">TONE 01 · IVORY</span>
+</div>
+<div class="flex flex-col items-center">
+<div class="sprite-tile relative w-[128px] h-[192px] border-2 border-[#2B2D5C] pixel-checkerboard overflow-hidden">
+<img class="w-full h-full object-contain pixelated" data-alt="A 32x48 pixel-art sprite scaled 4x to 128x192px with crisp nearest-neighbor edges and no anti-aliasing. A bare chibi office worker base body facing front-right in an isometric 3/4 view, featuring a light golden peach skin tone with 2-tone flat cel shading and a 1px dark indigo #2B2D5C outline on a clean transparent background." src="https://lh3.googleusercontent.com/aida-public/AB6AXuAqEn8HapXOYLG7Y-c88blEYRkleOcJY4QqbwWjkk8j8jSHN-bGy3hVedWbkJP5ruHXhtAzw95Z9neVd4Zih4yoc24UH7EC6ZH4kiEjlEUCifnXUwmbNSAwH-z4e1X8S12t0aSXtuCUQjF2NzoqAu0uHsUHywg1W2dVlux05BYFAaMoYF5DoyGp80OfLHfUN1RUajHAtXVV8Jq405vXONrXS7vpZ_3a4qyTRP3TROksrLA361lhbNGXMEn4GoqiUOA"/>
+</div>
+<span class="mt-2 font-label text-xs font-bold uppercase text-[#2B2D5C]">TONE 02 · PEACH</span>
+</div>
+<div class="flex flex-col items-center">
+<div class="sprite-tile relative w-[128px] h-[192px] border-2 border-[#2B2D5C] pixel-checkerboard overflow-hidden">
+<img class="w-full h-full object-contain pixelated" data-alt="A 32x48 pixel-art sprite scaled 4x to 128x192px with crisp nearest-neighbor edges and no anti-aliasing. A bare chibi office worker base body facing front-right in an isometric 3/4 view, featuring a warm olive caramel skin tone with 2-tone flat cel shading and a 1px dark indigo #2B2D5C outline on a clean transparent background." src="https://lh3.googleusercontent.com/aida-public/AB6AXuBqXinKyaEkWCAlFziXYKnTeW7JZnqX2ER5nImy2t0M6egiJ0wkcV4TwTq_E_iDpeXSF-egaqu89HaayCbarawZDBzuQzmUIfY7W9fgiwQZjYn8k2ogjJMALoFElktxgNmwdlF7xg3-2KCVHEm8DSdm5D0ZTmUB6jnoPHPgH6dZKXzKAja_2IMv649Q3N5NVY-6-91vTCfTRXMW7c29Fmu2_eAwzrt3D4JcQWqddWz40YQuXEPN0iCWKrf9NvyfItk"/>
+</div>
+<span class="mt-2 font-label text-xs font-bold uppercase text-[#2B2D5C]">TONE 03 · CARAMEL</span>
+</div>
+<div class="flex flex-col items-center">
+<div class="sprite-tile relative w-[128px] h-[192px] border-2 border-[#2B2D5C] pixel-checkerboard overflow-hidden">
+<img class="w-full h-full object-contain pixelated" data-alt="A 32x48 pixel-art sprite scaled 4x to 128x192px with crisp nearest-neighbor edges and no anti-aliasing. A bare chibi office worker base body facing front-right in an isometric 3/4 view, featuring a rich deep espresso brown skin tone with 2-tone flat cel shading and a 1px dark indigo #2B2D5C outline on a clean transparent background." src="https://lh3.googleusercontent.com/aida-public/AB6AXuBdRONRyGseGmUwOvRpTDDeSk-Uw_r1YFGrjEdXybEiHMLeI0FXtRr5Q07kD2MtlW2I9k1_oBT1pgUf7_WW4xcr2Z8iTY3i3zSu4pFubc6agamfSzmwekcpy5D33IQZ0wlK1p-lSzrx7L19ZLKLU9T6f3A7yM9rPzl49hDPRlYHPNxY_71Av_LllW2DNUecsUtlJYXpkW3bHop08sAeFRbO2uijL-xm7GKAatz4k0W8kauQVivOZ5OO_wIMv18JaXU"/>
+</div>
+<span class="mt-2 font-label text-xs font-bold uppercase text-[#2B2D5C]">TONE 04 · ESPRESSO</span>
+</div>
+</div>
+</section>
+<!-- 2. HAIR · 8 -->
+<section class="hud-panel overflow-hidden">
+<div class="bg-[#2B2D5C] text-[#FFFDF7] px-4 py-2.5 flex items-center justify-between">
+<h2 class="font-label font-bold text-sm tracking-wider uppercase">HAIR · 8</h2>
+<span class="font-label text-xs text-[#F2B843]">ISOLATED HEADGEAR LAYER</span>
+</div>
+<div class="p-5 grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-8 gap-4">
+<div class="flex flex-col items-center">
+<div class="sprite-tile relative w-[128px] h-[192px] border-2 border-[#2B2D5C] pixel-checkerboard overflow-hidden">
+<img class="w-full h-full object-contain pixelated" data-alt="A 32x48 pixel-art sprite scaled 4x to 128x192px with crisp nearest-neighbor edges. An isolated chibi short crop hair piece alone with no head or body, facing front-right in isometric 3/4 view, colored in dark indigo with 2-tone flat cel shading and a 1px #2B2D5C outline." src="https://lh3.googleusercontent.com/aida-public/AB6AXuArM1q57lYiTRdNe1LauO8jaWKElWCAOH2cdjfvZzXbHIW8DMlEj0nT5X1HnBuF1R3z_7Yn25-KmuZRrdqI6NTfMePEoeScoFrTL3lCgsxNfqABNO8T-dSJTUDkgMqFYs1rCdTl_VpuqZtKJOQuMSUGd8xMu9dU_f5CiQOFOkt1_w8_uGo1RxbTz9zwVPkeNVvBvika8-9SBdgGjQ10-CMLOZmp28ZLu2NQjRsl7jNZ-BDrs7U_uNuCkvjKVdCbMqk"/>
+</div>
+<span class="mt-2 font-label text-[11px] font-bold uppercase text-[#2B2D5C]">SHORT CROP</span>
+</div>
+<div class="flex flex-col items-center">
+<div class="sprite-tile relative w-[128px] h-[192px] border-2 border-[#2B2D5C] pixel-checkerboard overflow-hidden">
+<img class="w-full h-full object-contain pixelated" data-alt="A 32x48 pixel-art sprite scaled 4x to 128x192px with crisp nearest-neighbor edges. An isolated chibi bob haircut piece alone with no head or body, facing front-right in isometric 3/4 view, colored in warm chestnut with 2-tone flat cel shading and a 1px #2B2D5C outline." src="https://lh3.googleusercontent.com/aida-public/AB6AXuAbWRSoZDKSEATxOdRlHJKcW_n7j5hVKFHMowUNFyDPvH2B5Juequ2GHWS51Azq8uX8MneZl3Ed6mnwTgD9LSbe9GJM9689pEC-9YHmEIw4KUlzYNgzKE06QEN_mTBED2H_X33dcXh6T7gRQvAL52qPVfWIVc4gl7lnrZ0Evc8MRXPgapPED5JQ_PrCwMZ1dIXmsm4g9ZQ-lilu7Yz2UYlDsrMW0eJ35yehJIZ5oUCWYh4XCWtSYfoAT9-CqlZStRE"/>
+</div>
+<span class="mt-2 font-label text-[11px] font-bold uppercase text-[#2B2D5C]">BOB</span>
+</div>
+<div class="flex flex-col items-center">
+<div class="sprite-tile relative w-[128px] h-[192px] border-2 border-[#2B2D5C] pixel-checkerboard overflow-hidden">
+<img class="w-full h-full object-contain pixelated" data-alt="A 32x48 pixel-art sprite scaled 4x to 128x192px with crisp nearest-neighbor edges. An isolated chibi long straight hair piece alone with no head or body, facing front-right in isometric 3/4 view, colored in midnight navy with 2-tone flat cel shading and a 1px #2B2D5C outline." src="https://lh3.googleusercontent.com/aida-public/AB6AXuD_a7TSHWRrqAIr2Lpb2rmKD38ZC7v3ASZz43bMqiMr6JLtWj-lZ1RZp-__DJ_1Hv7DgiHpyY_QPzkxVlJ1LHptX7XvoQTKhdGIeWJhmJ1lofEuHkcnv2Hd7FOFmH8SLTURT37rLhqVf7ieN_WsV0heX4D_q10_fajIGvVsCtWHoad2aVjScGCIePF6kLQd-utwbJff6dAwAQhx5zNLx8AvpWEiJ7Flv6r2PEuPz8L0kpJiujqVPflb_pph8qvY3qg"/>
+</div>
+<span class="mt-2 font-label text-[11px] font-bold uppercase text-[#2B2D5C]">LONG STRAIGHT</span>
+</div>
+<div class="flex flex-col items-center">
+<div class="sprite-tile relative w-[128px] h-[192px] border-2 border-[#2B2D5C] pixel-checkerboard overflow-hidden">
+<img class="w-full h-full object-contain pixelated" data-alt="A 32x48 pixel-art sprite scaled 4x to 128x192px with crisp nearest-neighbor edges. An isolated chibi curly afro hair piece alone with no head or body, facing front-right in isometric 3/4 view, colored in deep espresso brown with 2-tone flat cel shading and a 1px #2B2D5C outline." src="https://lh3.googleusercontent.com/aida-public/AB6AXuDdI8AbPQ8SyEQYZVYYbQM3Xdv1WRMGWYZnQKQ6Px06BD0Zs6_HSQOrhTB_nL7FCom25jMFTwQS4QZnx2w_4zpp9olgbrdYM-y87N9K0O5jrGRkUQh4x80dJNh4v2wtim3-c5-ZJAKkldQa9uHKYDgQf5TE8uMRkYyDDYPZSk9d_HRY5QG4rcXY2BJjYG9a1IlB3KdARIsQZHPD0px8boJMzv74T1LZRRezhLPW_FqkaMYXMkFnO5IEMoDmt0rNgDI"/>
+</div>
+<span class="mt-2 font-label text-[11px] font-bold uppercase text-[#2B2D5C]">CURLY AFRO</span>
+</div>
+<div class="flex flex-col items-center">
+<div class="sprite-tile relative w-[128px] h-[192px] border-2 border-[#2B2D5C] pixel-checkerboard overflow-hidden">
+<img class="w-full h-full object-contain pixelated" data-alt="A 32x48 pixel-art sprite scaled 4x to 128x192px with crisp nearest-neighbor edges. An isolated chibi top bun hair piece alone with no head or body, facing front-right in isometric 3/4 view, colored in moon gold #F2B843 with 2-tone flat cel shading and a 1px #2B2D5C outline." src="https://lh3.googleusercontent.com/aida-public/AB6AXuBWNgAbBhuhKTG9FICzvdS9rX9y8ZVWaOOOBUO_-oKs6WYe7hD4jlzNQbzEYRFy_n23Y1vzKWvRsJm1RqxqW7QvgHwAfpXw8tGxjONY1VsoRlH-BdV-wdoF5in2uJSMLvH-AsxRPZbSaiCNbiezUwEKysR_Edv6Me3_8tdI9ap_iODX5C9D3Qu4hu5FDpe_HZtazfFukyE1C9haZOauwDi4fk_XqeNXjrcGv86cyWJY3gCOOUbqkComR-aY7sBoj6o"/>
+</div>
+<span class="mt-2 font-label text-[11px] font-bold uppercase text-[#2B2D5C]">BUN</span>
+</div>
+<div class="flex flex-col items-center">
+<div class="sprite-tile relative w-[128px] h-[192px] border-2 border-[#2B2D5C] pixel-checkerboard overflow-hidden">
+<img class="w-full h-full object-contain pixelated" data-alt="A 32x48 pixel-art sprite scaled 4x to 128x192px with crisp nearest-neighbor edges. An isolated chibi ponytail hair piece alone with no head or body, facing front-right in isometric 3/4 view, colored in coral #FF6F5E with 2-tone flat cel shading and a 1px #2B2D5C outline." src="https://lh3.googleusercontent.com/aida-public/AB6AXuDDm0WjR4h_acMWLJFPaUMY___K8YSbp0YF3wIfxPz9RwOReXgAMyQRLepfgNJxw9QMV-sr4hI2sqy8a8EGiJSwV-ahiqnVrwxP0Ujhw5fSKCa-Vpvwl430h4zOBoOWPEYbT7QA2LsnI7go-WwyoxowO7A-ho8AMlgIGDzLEfZbHY6X1OMv2LgJXb64Lwfdy8zEhGsW8toMqo4GNb5gNUl14lGV55oTDz_EoUsvBD1dYP_nZxXQKZV9Ofg_wQLDoOw"/>
+</div>
+<span class="mt-2 font-label text-[11px] font-bold uppercase text-[#2B2D5C]">PONYTAIL</span>
+</div>
+<div class="flex flex-col items-center">
+<div class="sprite-tile relative w-[128px] h-[192px] border-2 border-[#2B2D5C] pixel-checkerboard overflow-hidden">
+<img class="w-full h-full object-contain pixelated" data-alt="A 32x48 pixel-art sprite scaled 4x to 128x192px with crisp nearest-neighbor edges. An isolated chibi buzz cut hair piece alone with no head or body, facing front-right in isometric 3/4 view, colored in charcoal indigo with 2-tone flat cel shading and a 1px #2B2D5C outline." src="https://lh3.googleusercontent.com/aida-public/AB6AXuDplesF8ALDOjruHF91uKKybD21n6uCtOrM5qWETUZ_tXLVt5RujP79CDtmz2hEQKVYwBuZdCc5bu8FjyFBhy1saPLqstbvjrn-cN4adaBjMapkIs-10AMfG2JtSIHV6gE5xJLNb6Kn0En9LyH7Gdp1262xN7wrHvpNIx2LDz56_xBY4LWqceqvU0srCTl5-PGkEiKOpWIZ5LeaOVNYpsZ4f9wccfHr2uZcdd2n4ZYcoZclMyF39zRRRwTI67D2Lic"/>
+</div>
+<span class="mt-2 font-label text-[11px] font-bold uppercase text-[#2B2D5C]">BUZZ</span>
+</div>
+<div class="flex flex-col items-center">
+<div class="sprite-tile relative w-[128px] h-[192px] border-2 border-[#2B2D5C] pixel-checkerboard overflow-hidden">
+<img class="w-full h-full object-contain pixelated" data-alt="A 32x48 pixel-art sprite scaled 4x to 128x192px with crisp nearest-neighbor edges. An isolated chibi knit beanie-hat piece alone with no head or body, facing front-right in isometric 3/4 view, colored in mint #3FB8A0 with 2-tone flat cel shading and a 1px #2B2D5C outline." src="https://lh3.googleusercontent.com/aida-public/AB6AXuBx7H_HTazJAcozbTrhq2h59yF-xwATKSnNMfGrBofzgREJudeW6F8AiCGlKdrEZMBYVRczzg7dm8G0RbjO1TF2BmDDWCOFn7m1WyGgSFo0feOHJy37Vvedu-ZV_Mi5ZWPhXkqnauzMqVykUkGVDv78NIyILpHRPtsm5tSJeigC5kQM0BbfHBB4-ErnvSYtjw3ck6kJEn3uI1p9ZBV2-zbjezJShvqtSyrlou6bAnaIfQ8eHRvSdWBtaLfG1wvY31A"/>
+</div>
+<span class="mt-2 font-label text-[11px] font-bold uppercase text-[#2B2D5C]">BEANIE-HAT</span>
+</div>
+</div>
+</section>
+<!-- 3. OUTFIT · 8 -->
+<section class="hud-panel overflow-hidden">
+<div class="bg-[#2B2D5C] text-[#FFFDF7] px-4 py-2.5 flex items-center justify-between">
+<h2 class="font-label font-bold text-sm tracking-wider uppercase">OUTFIT · 8</h2>
+<span class="font-label text-xs text-[#F2B843]">MOON GOLD · MINT · CORAL · INDIGO · CREAM</span>
+</div>
+<div class="p-5 grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-8 gap-4">
+<div class="flex flex-col items-center">
+<div class="sprite-tile relative w-[128px] h-[192px] border-2 border-[#2B2D5C] pixel-checkerboard overflow-hidden">
+<img class="w-full h-full object-contain pixelated" data-alt="A 32x48 pixel-art sprite scaled 4x to 128x192px with crisp nearest-neighbor edges. An isolated chibi cozy hoodie top alone with no head or legs, facing front-right in isometric 3/4 view, colored in moon gold #F2B843 with 2-tone flat cel shading and a 1px #2B2D5C outline." src="https://lh3.googleusercontent.com/aida-public/AB6AXuDdec7pze7SGx00UqQi_qWDtr6DXwy8YYYBGTjliheLpW3iHBYCVjwbmRzCVQC-uItxoTgphmGVOWGNMnYhjOZiWBP1G_-IBLZIO1txooXclpRlQKOEBp4xhBDSchljfjH0YJyvWO91Tf6cghXLBVVoZykOoGJRiaVRDAAkmW-i7N5tOxQfBV4jZcvyRTBLzP9BnkMiwaf35CL9I698cRTdZ2NcY9tryEnqLlsjwhS7bRXYZWy7b2C-_rNlHMN7MfE"/>
+</div>
+<span class="mt-2 font-label text-[11px] font-bold uppercase text-[#2B2D5C]">HOODIE</span>
+</div>
+<div class="flex flex-col items-center">
+<div class="sprite-tile relative w-[128px] h-[192px] border-2 border-[#2B2D5C] pixel-checkerboard overflow-hidden">
+<img class="w-full h-full object-contain pixelated" data-alt="A 32x48 pixel-art sprite scaled 4x to 128x192px with crisp nearest-neighbor edges. An isolated chibi knit cardigan top alone with no head or legs, facing front-right in isometric 3/4 view, colored in mint #3FB8A0 with 2-tone flat cel shading and a 1px #2B2D5C outline." src="https://lh3.googleusercontent.com/aida-public/AB6AXuCWMamqwGuvVVX61JYt29M580Se6bvslMhiasBm54Lo2Ls51rjGeOl5HxGqsZtVzjqY-i23bN7yL6PEV0T8WU1x3Fw7WXkl0TNW-gTjShc1Mtmg8sEOsAwkPs-m1OVnntx879ZXMlX1YLiuYreQH-6vBKamSajdW3ErWszWummn31PZEd0osCyEJ6yNvXKdSQl8LkO-lXZXscCKDcFUdH5eGJAaWZQr8Q0BYc5teI_x-jCKXsYLN-S9EB3OpNyz0Hg"/>
+</div>
+<span class="mt-2 font-label text-[11px] font-bold uppercase text-[#2B2D5C]">CARDIGAN</span>
+</div>
+<div class="flex flex-col items-center">
+<div class="sprite-tile relative w-[128px] h-[192px] border-2 border-[#2B2D5C] pixel-checkerboard overflow-hidden">
+<img class="w-full h-full object-contain pixelated" data-alt="A 32x48 pixel-art sprite scaled 4x to 128x192px with crisp nearest-neighbor edges. An isolated chibi tailored blazer top alone with no head or legs, facing front-right in isometric 3/4 view, colored in dark indigo #2B2D5C with 2-tone flat cel shading and a 1px #2B2D5C outline." src="https://lh3.googleusercontent.com/aida-public/AB6AXuBn34wnUXJN8BcrLjkuyIUd_89fqytnyIhA_M_oYCNEQyQ0ACPOHVSW0tPqQF-_DeNYZ6PfKJwVnjMbu2znhDa-CFuvlBZ1bvi0M0MOs0Im-wFIurpkX4HCOyjK6FYZWEwajy-baCMEYg5bxZSBN10Kbq9rn4RZT5GJiS7is9oZ8vqhQ2g74pQ-hzJUXIi0vxJi7xEZY8GWImahGn4MrT-AbrppYfZBXYDlaqS_VGreozLyoSCYKMNc6iO1xIxpiHU"/>
+</div>
+<span class="mt-2 font-label text-[11px] font-bold uppercase text-[#2B2D5C]">BLAZER</span>
+</div>
+<div class="flex flex-col items-center">
+<div class="sprite-tile relative w-[128px] h-[192px] border-2 border-[#2B2D5C] pixel-checkerboard overflow-hidden">
+<img class="w-full h-full object-contain pixelated" data-alt="A 32x48 pixel-art sprite scaled 4x to 128x192px with crisp nearest-neighbor edges. An isolated chibi turtleneck sweater top alone with no head or legs, facing front-right in isometric 3/4 view, colored in cream #F7F0E1 with 2-tone flat cel shading and a 1px #2B2D5C outline." src="https://lh3.googleusercontent.com/aida-public/AB6AXuBIpEZRHSryafw4w32b04HfE8ulOaVcX9H_vlD3PtI6OexCsXa97QXbQM88R0y45hUY3Z5LO-9feF1DmNyxSmxYqgBVSiDtxHUpYjRgdxWOZzBXspH5MvzhIZXPLUpI2TCzuzOWpJwfzN5GzERjzsslrav1dy5DSWXyGOHGGXGWMyIo9AwH3R3EIyz5BmS3BWIuNgKM4w_sk8CS_LZpkQSAphe1777jWeMItKWYjeAE5bcn7Vy0F3y5x43WrEfprT8"/>
+</div>
+<span class="mt-2 font-label text-[11px] font-bold uppercase text-[#2B2D5C]">TURTLENECK</span>
+</div>
+<div class="flex flex-col items-center">
+<div class="sprite-tile relative w-[128px] h-[192px] border-2 border-[#2B2D5C] pixel-checkerboard overflow-hidden">
+<img class="w-full h-full object-contain pixelated" data-alt="A 32x48 pixel-art sprite scaled 4x to 128x192px with crisp nearest-neighbor edges. An isolated chibi barista apron top alone with no head or legs, facing front-right in isometric 3/4 view, colored in coral #FF6F5E over cream with 2-tone flat cel shading and a 1px #2B2D5C outline." src="https://lh3.googleusercontent.com/aida-public/AB6AXuDVsVn-doy8KQdOuNz2tFYkIQw4LK9M1GDHqRGROQvch0eFAwPp2flxR-2Vxpm30w9QSuoxumtpsOPFXsa-T2oMV_fv4IaVd-HPhIVS4zh-YjSOY-orG1g67jgi27me449E0ie2Hp80v7OnWD96mxmAZcCcI9HfID83WfiIsHmumTH8c4yegALCBMT1lCFxYF35TQ9ndmPcn8sBaucZiyH0f9uhOfUP-v1huU5aQH2L35bs9q1wQU6jQHvfFbThL1M"/>
+</div>
+<span class="mt-2 font-label text-[11px] font-bold uppercase text-[#2B2D5C]">APRON</span>
+</div>
+<div class="flex flex-col items-center">
+<div class="sprite-tile relative w-[128px] h-[192px] border-2 border-[#2B2D5C] pixel-checkerboard overflow-hidden">
+<img class="w-full h-full object-contain pixelated" data-alt="A 32x48 pixel-art sprite scaled 4x to 128x192px with crisp nearest-neighbor edges. An isolated chibi plaid flannel shirt top alone with no head or legs, facing front-right in isometric 3/4 view, colored in coral #FF6F5E and indigo #2B2D5C with 2-tone flat cel shading and a 1px #2B2D5C outline." src="https://lh3.googleusercontent.com/aida-public/AB6AXuDyvQ1Q212T7cL6dWL3sHmgChcGfb9mrGgY6zNuXDZoPTT5zKdLA7m2TGykhQxybx7j9qdvhUBYAfbVPv7bP7OwD2LhS3vUyO8_s92xDsENy8zsOTfmWxqnc2tHz8Al-nJ3VuPuRgYNdtclaylK21ITJ9zreypKhCKFTMdANC9lnlkwtvILkNIYhHbz_DROArSN1MpUpCkJwl4lQ-TaY5-5afFSmamgSYVoZOSQbudrHU2O6HXRAcnZ-80NSYzEwnY"/>
+</div>
+<span class="mt-2 font-label text-[11px] font-bold uppercase text-[#2B2D5C]">FLANNEL SHIRT</span>
+</div>
+<div class="flex flex-col items-center">
+<div class="sprite-tile relative w-[128px] h-[192px] border-2 border-[#2B2D5C] pixel-checkerboard overflow-hidden">
+<img class="w-full h-full object-contain pixelated" data-alt="A 32x48 pixel-art sprite scaled 4x to 128x192px with crisp nearest-neighbor edges. An isolated chibi varsity jacket top alone with no head or legs, facing front-right in isometric 3/4 view, colored in indigo #2B2D5C with moon gold #F2B843 sleeves, 2-tone flat cel shading and a 1px #2B2D5C outline." src="https://lh3.googleusercontent.com/aida-public/AB6AXuBnCgQMKwbqKHpsPUXjemzetd-aF1imIVOsRw2vc-okha3j8F23kJEwX_kFznSWGNdZ6QdNQ8Sk4jv_Jhz2rBNzaL-BJTC5dc5zN1Xb58OeZl6VqEAE1__yPESmtILGBoFgkfZhGi8qwys4UqToC-9JNCn9Iz-hT01lzcfx0nO4XQ3tq-Lpfuh9qe3lz8-dBz4yMa_qftHdUSt7iOx1YhHZu6PvG_4dwvjFvj8JxU46rWhQmkLX5zCfUdoaTZo9uik"/>
+</div>
+<span class="mt-2 font-label text-[11px] font-bold uppercase text-[#2B2D5C]">VARSITY JACKET</span>
+</div>
+<div class="flex flex-col items-center">
+<div class="sprite-tile relative w-[128px] h-[192px] border-2 border-[#2B2D5C] pixel-checkerboard overflow-hidden">
+<img class="w-full h-full object-contain pixelated" data-alt="A 32x48 pixel-art sprite scaled 4x to 128x192px with crisp nearest-neighbor edges. An isolated chibi crisp lab coat top alone with no head or legs, facing front-right in isometric 3/4 view, colored in warm cream #FFFDF7 with mint #3FB8A0 pocket detail, 2-tone flat cel shading and a 1px #2B2D5C outline." src="https://lh3.googleusercontent.com/aida-public/AB6AXuD-7aeMQfLFHRv0jA9RGtvBKq3311DdyAw2UwJmV2X3lVBwXDkTZJrVJbCqVbwZVI_ZjDSk1LVLFchwXaxlMV90RT8OT32d-qQjgDOB6JmxgfSka1e8bJb0IQlAAQb2CFcEigG8wjfzTCmND2ChWNNReBUQxxffjySNaeJComAeeCI6kkGBmxNYXfl7jwf7mr7HmHZ_7Qq_6URrMRs1GnBqRDLvSX3WHujG8DwTv4CLSpd-7TEDvxaDXvnhTdJ3TRA"/>
+</div>
+<span class="mt-2 font-label text-[11px] font-bold uppercase text-[#2B2D5C]">LAB COAT</span>
+</div>
+</div>
+</section>
+<!-- 4. ACCESSORY · 6 -->
+<section class="hud-panel overflow-hidden">
+<div class="bg-[#2B2D5C] text-[#FFFDF7] px-4 py-2.5 flex items-center justify-between">
+<h2 class="font-label font-bold text-sm tracking-wider uppercase">ACCESSORY · 6</h2>
+<span class="font-label text-xs text-[#F2B843]">PROPS &amp; EQUIPABLES</span>
+</div>
+<div class="p-5 grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-5">
+<div class="flex flex-col items-center">
+<div class="sprite-tile relative w-[128px] h-[192px] border-2 border-[#2B2D5C] pixel-checkerboard overflow-hidden">
+<img class="w-full h-full object-contain pixelated" data-alt="A 32x48 pixel-art sprite scaled 4x to 128x192px with crisp nearest-neighbor edges. An isolated pair of chunky studio headphones alone, facing front-right in isometric 3/4 view, colored in moon gold #F2B843 and indigo #2B2D5C with 2-tone flat cel shading and a 1px #2B2D5C outline." src="https://lh3.googleusercontent.com/aida-public/AB6AXuBQa1RvEVP5LgiC48anpr23kddB7Ehg1ZrUfeoCe4Zv-_JOU6IK-pXubht0jOYrfwW9PW-4125IVY4r0g_pB893QWH1QBhxTxmz3uQcJkMBcVkFMXT0kd6VKl7UmK3DqUbqreKByQUJKpEKxUeoC2VRfZKl-BhbZ-ud9Kuv_EWe5gj1IfeAvcX8to2KtQhElukGahldf548yXF5HYVCRTQ8JuC9gTBVyPYBeDA4JZ4qHhfOsp5u8lQkkblwAwVa6Rw"/>
+</div>
+<span class="mt-2 font-label text-[11px] font-bold uppercase text-[#2B2D5C]">HEADPHONES</span>
+</div>
+<div class="flex flex-col items-center">
+<div class="sprite-tile relative w-[128px] h-[192px] border-2 border-[#2B2D5C] pixel-checkerboard overflow-hidden">
+<img class="w-full h-full object-contain pixelated" data-alt="A 32x48 pixel-art sprite scaled 4x to 128x192px with crisp nearest-neighbor edges. An isolated pair of round wire-rim glasses alone, facing front-right in isometric 3/4 view, colored in dark indigo #2B2D5C with pale mint lens highlight, 2-tone flat cel shading and a 1px #2B2D5C outline." src="https://lh3.googleusercontent.com/aida-public/AB6AXuDv3VWlOPzkrtkqCyfeUJqe_0I8pfF6FdPmAzaTspDajIrrDtqIHj1xQoRr6tZww5vb1BBknBcrLgO-tR6rg5cQGxL18V47nFau7lSmCoyUlzO56nIN_tG-bfNSDyiat2y-rbuq1G84ZmEooCKQyhEM-QIVbuNuDtxm-v7-Ez0CYS--xiXxCftsCPtW2b5oDsCxNTp96QZiXdcMuVZa5ZuJ-Oox90yF1N9TlqfX9kLB0N93deBAOHUR5w0SXLQPsak"/>
+</div>
+<span class="mt-2 font-label text-[11px] font-bold uppercase text-[#2B2D5C]">ROUND GLASSES</span>
+</div>
+<div class="flex flex-col items-center">
+<div class="sprite-tile relative w-[128px] h-[192px] border-2 border-[#2B2D5C] pixel-checkerboard overflow-hidden">
+<img class="w-full h-full object-contain pixelated" data-alt="A 32x48 pixel-art sprite scaled 4x to 128x192px with crisp nearest-neighbor edges. An isolated steaming ceramic coffee mug alone, facing front-right in isometric 3/4 view, colored in coral #FF6F5E with cream steam pixels, 2-tone flat cel shading and a 1px #2B2D5C outline." src="https://lh3.googleusercontent.com/aida-public/AB6AXuAaNN6X1uwf5dn2TRuqHnQEjsQ3izBX1m4cdHaNTiFbtcDSt8sfN4Qdn787nF0fJOJzkZwfTntRMs2AdczbNUcpXVG-uTp3y_YG_EkE5JXMI2eXgL8RVUGHCcW41JXfz32qZInqP8fheJz13NCS-iDijljtdPQD8z0yWIJrpAAtieBfng5cGzA-7u9FvGKDgk3B7pYBDBxnPvJI60UNRIBVImyg5j01ELCSkqjr8sIzuMaFuGYFGuOWROB5mcdZVHg"/>
+</div>
+<span class="mt-2 font-label text-[11px] font-bold uppercase text-[#2B2D5C]">COFFEE MUG</span>
+</div>
+<div class="flex flex-col items-center">
+<div class="sprite-tile relative w-[128px] h-[192px] border-2 border-[#2B2D5C] pixel-checkerboard overflow-hidden">
+<img class="w-full h-full object-contain pixelated" data-alt="A 32x48 pixel-art sprite scaled 4x to 128x192px with crisp nearest-neighbor edges. An isolated open pixel-art laptop alone, facing front-right in isometric 3/4 view, colored in indigo #2B2D5C with a glowing mint #3FB8A0 screen, 2-tone flat cel shading and a 1px #2B2D5C outline." src="https://lh3.googleusercontent.com/aida-public/AB6AXuCvuLfDusD3qCbPoTcA-pPx0_Tjo2mV2rjWuIyB_va7sM2DihMzzKQAawHR_eSFxFkeP0Uj_75kepEHaRyLBNQaTzZlfpeMwXK3O12jDlPah2xAziESRq3YSvVMOaYraTf1KPlKcxBRitzy2HkF3l9Hr-0X5nBa7NVZNXCdjXRKYqZkq1SrQJduVVUXHhrF92WL_DNRIxm4kPs-NHAx40YNeoVbJHiwWuLcIklfXAoaz8PfA6ZwCzV4AO_S_FGH8_M"/>
+</div>
+<span class="mt-2 font-label text-[11px] font-bold uppercase text-[#2B2D5C]">LAPTOP</span>
+</div>
+<div class="flex flex-col items-center">
+<div class="sprite-tile relative w-[128px] h-[192px] border-2 border-[#2B2D5C] pixel-checkerboard overflow-hidden">
+<img class="w-full h-full object-contain pixelated" data-alt="A 32x48 pixel-art sprite scaled 4x to 128x192px with crisp nearest-neighbor edges. An isolated tiny pixel-art cat sitting curled for a shoulder perch alone, facing front-right in isometric 3/4 view, colored in moon gold #F2B843 ginger tabby with 2-tone flat cel shading and a 1px #2B2D5C outline." src="https://lh3.googleusercontent.com/aida-public/AB6AXuASWySLC_TmxGJXtbTpSeOX3Vlou7-n9LvZlHujSoSp2oG9-gkNhAtsE7gVnN42qznevZX9EnAD7fqbEMjj7vtZvY5QpUV1YshxjDK_VE302ek6SY2wSa4WCBZJ7BeVxCY5tS7MHjUIhvSXPacc9LBRWTCMCstk9R7b8rTxjr4b-LdvFUoNvcasVIsfK-IMHR6szIb45pq2T7BqiMTJNZq2p5MWX1wkpIJ5x3_CPqADsbcJA24berfEGK9cXD2aV6I"/>
+</div>
+<span class="mt-2 font-label text-[11px] font-bold uppercase text-[#2B2D5C]">CAT ON SHOULDER</span>
+</div>
+<div class="flex flex-col items-center">
+<div class="sprite-tile relative w-[128px] h-[192px] border-2 border-[#2B2D5C] pixel-checkerboard overflow-hidden">
+<img class="w-full h-full object-contain pixelated" data-alt="A 32x48 pixel-art sprite scaled 4x to 128x192px with crisp nearest-neighbor edges. An isolated office lanyard name badge alone, facing front-right in isometric 3/4 view, colored in cream #FFFDF7 with a mint #3FB8A0 strap, 2-tone flat cel shading and a 1px #2B2D5C outline." src="https://lh3.googleusercontent.com/aida-public/AB6AXuCTkKyVwrQbfn9zNIuG0biGAyScObYMyexcTMfMCq6WDMkzrXMFnq_LoYLAs_NBBQ1_Cp7rOtYRAjEXkHx_AIOj5v2Nq-LdGaMRwrKM9l6w_Sfgpuh45ff846yAvbu6uzOLrMzYEXFA-s1gxlzBFHnHC-eaMbA0NjBaq_viUjWvnlsHipc1FYK2zdkyUZaziGgUyuTQD9m6CCSC4XvF3q-ybB-m8Dvi3o_ntemyRvaGkrMPqSygELcPaIwC66KWU3I"/>
+</div>
+<span class="mt-2 font-label text-[11px] font-bold uppercase text-[#2B2D5C]">NAME BADGE</span>
+</div>
+</div>
+</section>
+<!-- 5. POSES · 4 per character (+ Blocked) -->
+<section class="hud-panel overflow-hidden">
+<div class="bg-[#2B2D5C] text-[#FFFDF7] px-4 py-2.5 flex items-center justify-between">
+<h2 class="font-label font-bold text-sm tracking-wider uppercase">POSES · 4 per character</h2>
+<span class="font-label text-xs text-[#F2B843]">ANIMATION STATES + BLOCKED ALERT</span>
+</div>
+<div class="p-5 grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-5">
+<div class="flex flex-col items-center">
+<div class="sprite-tile relative w-[128px] h-[192px] border-2 border-[#2B2D5C] pixel-checkerboard overflow-hidden">
+<img class="w-full h-full object-contain pixelated" data-alt="A 32x48 pixel-art sprite scaled 4x to 128x192px with crisp nearest-neighbor edges. An assembled chibi office worker in a moon gold hoodie and dark indigo hair in an idle standing pose, facing front-right in isometric 3/4 view, 2-tone flat cel shading and 1px #2B2D5C outline." src="https://lh3.googleusercontent.com/aida-public/AB6AXuCbqc42jYp4xHoAimJxsirIEYShGYB6u6Vh224SZVc_mZOXvqUoF1iqsErcaazr-hVgLGryLH7K5nh1EEJVCE-5MEX_knwF2Eb1SNt28sYGciJ22TtLd8td1sybLqr8q1dAXK3DZXlQZ5bpZB5HZVTAJJO5A5lpe-IT2qUMJRngEe0N0irrBjRveeM28S0jRGa8DrAZYAvwFwMLwHMkekN0uVYHMtjprDivwwXsHSyj8OA48j4FDWFM-nFhliPiV5c"/>
+</div>
+<span class="mt-2 font-label text-[11px] font-bold uppercase text-[#2B2D5C]">IDLE STANDING</span>
+</div>
+<div class="flex flex-col items-center">
+<div class="sprite-tile relative w-[128px] h-[192px] border-2 border-[#2B2D5C] pixel-checkerboard overflow-hidden">
+<img class="w-full h-full object-contain pixelated" data-alt="A 32x48 pixel-art sprite scaled 4x to 128x192px with crisp nearest-neighbor edges. The same assembled chibi office worker in a moon gold hoodie seated and typing at a compact isometric pixel-art desk with a glowing mint laptop, facing front-right in isometric 3/4 view, 2-tone flat cel shading and 1px #2B2D5C outline." src="https://lh3.googleusercontent.com/aida-public/AB6AXuBXdVZ-cbvfHeXDY_MlkkNWoQpcbPVKEFzlZIQKWJQRst-BGEsDbeXD5k1IXQI4CkVs5Esz1xGONd8xoBxvpoDZs2NN_0RCXxbePTxOk304IDTZKKzS3Ea2XZuQXt7PfkAOqZ3Ep6-2_HbjRTKArFM1NVVBpzOW3fSZxIwVtEASg3SETKFSVBzAWhEd1vGNH973ta6h8wgR9EcaxzE0rbdeIUO1knTpRH1JDFZExgT79mMKzQ5ha8359203dn-kK1Y"/>
+</div>
+<span class="mt-2 font-label text-[11px] font-bold uppercase text-[#2B2D5C]">TYPING AT DESK</span>
+</div>
+<div class="flex flex-col items-center">
+<div class="sprite-tile relative w-[128px] h-[192px] border-2 border-[#2B2D5C] pixel-checkerboard overflow-hidden">
+<img class="w-full h-full object-contain pixelated" data-alt="A 32x48 pixel-art sprite scaled 4x to 128x192px with crisp nearest-neighbor edges. The same assembled chibi office worker in a moon gold hoodie in walking frame 1 with left foot forward, facing front-right in isometric 3/4 view, 2-tone flat cel shading and 1px #2B2D5C outline." src="https://lh3.googleusercontent.com/aida-public/AB6AXuDT5zTykbpYolMnlz_KF-C54sGZAIGBitpETUexp-GkRa_4zvbnq6SzAUU2oarfIJN4CAAHwnDuUU-x4A2JggElvJQ8PNGWVEWuNTk6_zArsRw_AOgTAxpjPgG7S8TPDU2ggIY_eYMFgDT2R5f3_VQlSen5g7S5S1u3oNfblTI3lXc8Y_ySWxEgweagUA9wsiYSpdsWG-H8ruEyYsBInjDjV6uqiWmLPwdUCGDQM7s4_UwVuHdA5_59wRbSZGqJNrs"/>
+</div>
+<span class="mt-2 font-label text-[11px] font-bold uppercase text-[#2B2D5C]">WALKING · F1</span>
+</div>
+<div class="flex flex-col items-center">
+<div class="sprite-tile relative w-[128px] h-[192px] border-2 border-[#2B2D5C] pixel-checkerboard overflow-hidden">
+<img class="w-full h-full object-contain pixelated" data-alt="A 32x48 pixel-art sprite scaled 4x to 128x192px with crisp nearest-neighbor edges. The same assembled chibi office worker in a moon gold hoodie in walking frame 2 with right foot forward, facing front-right in isometric 3/4 view, 2-tone flat cel shading and 1px #2B2D5C outline." src="https://lh3.googleusercontent.com/aida-public/AB6AXuCi575Y9GE89III8SjJd1-A7AyohaSEkkQSsWk0zHZYxoS50zj0WLzduDMdZDUW3hcE6wc5Uw3hJRhXPpA6YS_nELKa8RhHyrVjVE-e3xh8YReZeuQb-Sa61zIU6juiKoV2oAHvdheiQCLJyEp1PnnK5n0tQnryfXZyr4pyeZbuD182YYCM1sWxtY6Y1JWG-YCS3VmB2-2pPAaRoXQ4x__I8p46FxJa0tukeVJWioRMWgYVjlC3C48Mzpf2U1u6IAU"/>
+</div>
+<span class="mt-2 font-label text-[11px] font-bold uppercase text-[#2B2D5C]">WALKING · F2</span>
+</div>
+<div class="flex flex-col items-center">
+<div class="sprite-tile relative w-[128px] h-[192px] border-2 border-[#2B2D5C] pixel-checkerboard overflow-hidden">
+<img class="w-full h-full object-contain pixelated" data-alt="A 32x48 pixel-art sprite scaled 4x to 128x192px with crisp nearest-neighbor edges. The same assembled chibi office worker in a moon gold hoodie on a coffee break holding a steaming coral coffee mug, facing front-right in isometric 3/4 view, 2-tone flat cel shading and 1px #2B2D5C outline." src="https://lh3.googleusercontent.com/aida-public/AB6AXuCZsRIYYQM_YlgJ4hMDnCUO6knaouX2dZIs16UslY1XY-71IF1EbvjIDd-YRI_jaaEiw5IixaP11e6TeGj0aSUBnGxPZkppppronTFeVjNCFt9lagCIFgc1cKBT2vqpwBFaT1lM-WuX6XZML4rWdsQId0DltQE76kvzR-SSbzzRxEqmCIhFwPaBkKpHbWSKprNP1tAX0iwmIBz0KA07rIC2VJvLXlfHyq0FT0uGCLAwUdHcn6NrhvWO8WpN1rDSSA4"/>
+</div>
+<span class="mt-2 font-label text-[11px] font-bold uppercase text-[#2B2D5C]">COFFEE BREAK</span>
+</div>
+<div class="flex flex-col items-center">
+<div class="sprite-tile relative w-[128px] h-[192px] border-2 border-[#2B2D5C] pixel-checkerboard overflow-hidden">
+<img class="w-full h-full object-contain pixelated" data-alt="A 32x48 pixel-art sprite scaled 4x to 128x192px with crisp nearest-neighbor edges. The same assembled chibi office worker in a moon gold hoodie in a blocked pose with hands raised in frustration and a bright coral red exclamation mark pixel speech bubble overhead, facing front-right in isometric 3/4 view, 2-tone flat cel shading and 1px #2B2D5C outline." src="https://lh3.googleusercontent.com/aida-public/AB6AXuB4-tCL6HmN2X20Nw05GCWO9mdxG1wW49vffCp0yuXd37hnPvjxq2htBkst6_lW74f1r-BFLTyShLuTwplAnXjosMJRgmWR01oqTsnsuQ9ylW9qwHuyH32fF6V34bOgGeH2S0DirNLD90pkeRh5iR1oKwp5x7hpXSSOkSy_JhXLSWpH4UMp4thF1pGSnSAywbb-ayao6bUV0eu7Mzojdu4W6AFvtOPnNLBQmTnM6kr9j82nms1KMiZfVcnppnsGB5Y"/>
+</div>
+<span class="mt-2 font-label text-[11px] font-bold uppercase text-[#FF6F5E]">BLOCKED (!)</span>
+</div>
+</div>
+</section>
+<!-- 6. CREW -->
+<section class="hud-panel overflow-hidden">
+<div class="bg-[#2B2D5C] text-[#FFFDF7] px-4 py-2.5 flex items-center justify-between">
+<h2 class="font-label font-bold text-sm tracking-wider uppercase">CREW</h2>
+<span class="font-label text-xs text-[#F2B843]">6 ASSEMBLED AGENTS · ISOMETRIC FLOOR TILES</span>
+</div>
+<div class="p-6 bg-[#FAF6EE] grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-6">
+<div class="flex flex-col items-center">
+<div class="sprite-tile relative w-[128px] h-[192px] border-2 border-[#2B2D5C] pixel-checkerboard overflow-hidden">
+<img class="w-full h-full object-contain pixelated" data-alt="A 32x48 pixel-art sprite scaled 4x to 128x192px with crisp nearest-neighbor edges. An assembled chibi office worker named Claude standing on an isometric night-indigo floor tile, wearing a coral cardigan, round glasses, and holding a coffee mug, facing front-right in isometric 3/4 view, 2-tone flat cel shading and 1px #2B2D5C outline." src="https://lh3.googleusercontent.com/aida-public/AB6AXuCRXj7j9MYapW1X33QPUKhcivg7EhRyS41eVbrzYArPqPDe7Zsdy3OmRaAwTJTiUmzeLNcji_Y0kJ0-0QH-laK5EW7a6cpmDVAOTOedV2q4iaDct6bCZNH-NyvwtbcX9mCFA7tuBU4mHC4_Oq7t4T9v_lWrGH5Cbd3GloY80jYXgKaa0W6pRd7wzulUKLKysEo8ncn-iiD6yy9IjttICuvnejvgXajPh8D3XrBeGRMI0ygjkijSJId_e6RdFpUjHGM"/>
+</div>
+<span class="mt-2.5 px-3 py-1 bg-[#2B2D5C] text-[#FFFDF7] font-label text-xs font-bold tracking-wider rounded">CLAUDE</span>
+</div>
+<div class="flex flex-col items-center">
+<div class="sprite-tile relative w-[128px] h-[192px] border-2 border-[#2B2D5C] pixel-checkerboard overflow-hidden">
+<img class="w-full h-full object-contain pixelated" data-alt="A 32x48 pixel-art sprite scaled 4x to 128x192px with crisp nearest-neighbor edges. An assembled chibi office worker named Codex standing on an isometric night-indigo floor tile, wearing a mint beanie-hat, dark indigo blazer, and headphones, facing front-right in isometric 3/4 view, 2-tone flat cel shading and 1px #2B2D5C outline." src="https://lh3.googleusercontent.com/aida-public/AB6AXuATAVibHe-5yW0x5QCqsg7uMh98E4sGIrIahQz5hvXuU8VvJDPxVs7qDmOWloirJUlrJ2lUy4VKThH1QnW433HgUc5P1Art0d6qgBbk8Kreg5nKV5ZUgIqeB4QKhrBuENF3igScjdQVCAhQQnV9QsWKuHM-5hbz6vS3B1ZJJSAlx_KAjVf2UwukoF0mPgClfOzlCSN7hdoVZQsxEAzXBa455PzZnw0kjD5AzLEd0We4lWGsRelsushR0-DyMHrqzLg"/>
+</div>
+<span class="mt-2.5 px-3 py-1 bg-[#2B2D5C] text-[#FFFDF7] font-label text-xs font-bold tracking-wider rounded">CODEX</span>
+</div>
+<div class="flex flex-col items-center">
+<div class="sprite-tile relative w-[128px] h-[192px] border-2 border-[#2B2D5C] pixel-checkerboard overflow-hidden">
+<img class="w-full h-full object-contain pixelated" data-alt="A 32x48 pixel-art sprite scaled 4x to 128x192px with crisp nearest-neighbor edges. An assembled chibi office worker named Cursor standing on an isometric night-indigo floor tile, wearing a moon gold hoodie, short crop hair, and holding a laptop, facing front-right in isometric 3/4 view, 2-tone flat cel shading and 1px #2B2D5C outline." src="https://lh3.googleusercontent.com/aida-public/AB6AXuAcm4kcmjMdVLm_Hqvw4btWVbc4tZa3csOgjl-KlNm0Ul0MThjDF_ru-pYtcWo3oBoT79J9gjxyeXsR8Y0h_eyOC_Ng27xmEio2e6FD3DD49qrlbgsmTfjR_deGkR7rejecxKV8VnmhsL5R1_wekS-ssOEdKvwRX540YoWv9Ui6l5Ev2tbTnMiHbNwvnDTNuphBx2aJeVeacGXuvshcpKWcnC6tJk4xpwoP_0UuXYJscKOO6dA-rLvAO9eVhV1Yp_s"/>
+</div>
+<span class="mt-2.5 px-3 py-1 bg-[#2B2D5C] text-[#FFFDF7] font-label text-xs font-bold tracking-wider rounded">CURSOR</span>
+</div>
+<div class="flex flex-col items-center">
+<div class="sprite-tile relative w-[128px] h-[192px] border-2 border-[#2B2D5C] pixel-checkerboard overflow-hidden">
+<img class="w-full h-full object-contain pixelated" data-alt="A 32x48 pixel-art sprite scaled 4x to 128x192px with crisp nearest-neighbor edges. An assembled chibi office worker named Gemini standing on an isometric night-indigo floor tile, wearing a cream turtleneck, curly afro hair, and a tiny cat on their shoulder, facing front-right in isometric 3/4 view, 2-tone flat cel shading and 1px #2B2D5C outline." src="https://lh3.googleusercontent.com/aida-public/AB6AXuAcQ-nZyVG3rnOIHu_sK7k41V3RkgTMArz6LBzAZOEcgKTOiTsCdvY8L-Z3nw0URMXhZAajDVs-jD7SCaHCIKYWVCERkvTkvrW4pNTmtvnMts7FU-C5D49fYMfnNhVXNcwfv2kW8w81qKeM17dkYkagisLvfAiBeSGgQJOb_5S7eYkuj_D7QrK9WArXBgF4epINABoF1fi62XR4ZCL08RogGvyOYGgfmsVoDHANnNzdHs2vMWAqBYAfItPEu6ZYmWM"/>
+</div>
+<span class="mt-2.5 px-3 py-1 bg-[#2B2D5C] text-[#FFFDF7] font-label text-xs font-bold tracking-wider rounded">GEMINI</span>
+</div>
+<div class="flex flex-col items-center">
+<div class="sprite-tile relative w-[128px] h-[192px] border-2 border-[#2B2D5C] pixel-checkerboard overflow-hidden">
+<img class="w-full h-full object-contain pixelated" data-alt="A 32x48 pixel-art sprite scaled 4x to 128x192px with crisp nearest-neighbor edges. An assembled chibi office worker named Ops standing on an isometric night-indigo floor tile, wearing a varsity jacket, buzz cut, and a lanyard name badge, facing front-right in isometric 3/4 view, 2-tone flat cel shading and 1px #2B2D5C outline." src="https://lh3.googleusercontent.com/aida-public/AB6AXuD9w_3J4_91ZWaz0WvUEGs90sFU4XqVf078A1XW-4IONdZR9g_uolOl8HdHRnyZve125dmmqDXLv66bNFkfuRHno-8HKLywHcVfGZZAmkoDEyEIjdwyWr-Y2Pq_ygDKfpHsCK-nK_6hKjXbIlSkkRpXNsf8wvTqLrdHOOfsKODvj3eRboeftjTidXSwIDaSW2utUXl2eXSSP-kJD8peOTQqfAOSMZqeKZykLUChJC5Lpf-wBQfq4GNUyKdHRm1OMiE"/>
+</div>
+<span class="mt-2.5 px-3 py-1 bg-[#2B2D5C] text-[#FFFDF7] font-label text-xs font-bold tracking-wider rounded">OPS</span>
+</div>
+<div class="flex flex-col items-center">
+<div class="sprite-tile relative w-[128px] h-[192px] border-2 border-[#2B2D5C] pixel-checkerboard overflow-hidden">
+<img class="w-full h-full object-contain pixelated" data-alt="A 32x48 pixel-art sprite scaled 4x to 128x192px with crisp nearest-neighbor edges. An assembled chibi office worker named Design standing on an isometric night-indigo floor tile, wearing a coral apron over cream, a top bun, and round glasses, facing front-right in isometric 3/4 view, 2-tone flat cel shading and 1px #2B2D5C outline." src="https://lh3.googleusercontent.com/aida-public/AB6AXuDJKdIKUMXZn5rh9EU6-_6jQ5e2xUxFIWN2Lf7iDjRjIjjMJr5n-pkVRykjGlABecpkC4HaFIuzUnHVdvulwo2Uhl3VedccGXRH9KPBIv2rq3uKC-8i2m5rO2QZD4yOxMziRJDkfPAmN-cQz2ayD9yPRuUXPD0baoYGEAya_hcxW88W_PyHM2NCvGlMBbiDCaWa9FGo6JzR9UAt4uHrL2-YNLInS92LG4pULtA5_LBoz44oncalDY5PTAWqEQ1gvaM"/>
+</div>
+<span class="mt-2.5 px-3 py-1 bg-[#2B2D5C] text-[#FFFDF7] font-label text-xs font-bold tracking-wider rounded">DESIGN</span>
+</div>
+</div>
+</section>
+</main>
+<!-- Toast Feedback -->
+<div class="fixed bottom-6 right-6 z-50 hidden hud-panel bg-[#2B2D5C] text-[#FFFDF7] px-4 py-2.5 font-label text-xs uppercase tracking-wider" id="hud-toast">
+<span id="hud-toast-text">READY</span>
+</div>
+<script>
+    const gridBtn = document.getElementById('toggle-grid-btn');
+    const tiles = document.querySelectorAll('.sprite-tile');
+    const exportBtn = document.getElementById('export-sheet-btn');
+    const toast = document.getElementById('hud-toast');
+    const toastText = document.getElementById('hud-toast-text');
+
+    function showToast(msg) {
+      toastText.textContent = msg;
+      toast.classList.remove('hidden');
+      clearTimeout(window._toastTimer);
+      window._toastTimer = setTimeout(() => toast.classList.add('hidden'), 2200);
+    }
+
+    gridBtn.addEventListener('click', () => {
+      tiles.forEach(tile => tile.classList.toggle('pixel-grid-overlay'));
+      showToast('PIXEL GRID TOGGLED');
+    });
+
+    exportBtn.addEventListener('click', () => {
+      showToast('EXPORTING MOONCREW_SPRITES_4X.PNG...');
+    });
+  </script>
+</body></html>

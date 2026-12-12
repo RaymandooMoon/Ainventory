@@ -1,0 +1,466 @@
+<!DOCTYPE html>
+
+<html lang="en"><head>
+<meta charset="utf-8"/>
+<meta content="width=device-width, initial-scale=1.0" name="viewport"/>
+<title>Mooncrew — Isometric Office &amp; Layer Guide</title>
+<script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+<link href="https://fonts.googleapis.com" rel="preconnect"/>
+<link crossorigin="" href="https://fonts.gstatic.com" rel="preconnect"/>
+<link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:wght@600;700;800&amp;family=DM+Sans:wght@400;500;700&amp;family=Space+Mono:wght@400;700&amp;display=swap" rel="stylesheet"/>
+<link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&amp;display=swap" rel="stylesheet"/>
+<link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&amp;display=swap" rel="stylesheet"/>
+<script id="tailwind-config">
+    tailwind.config = {
+      darkMode: "class",
+      theme: {
+        extend: {
+          colors: {
+            "primary": "#F2B843",
+            "background-light": "#f8f7f6",
+            "background-dark": "#221c10",
+          },
+          fontFamily: {
+            "display": ["Public Sans"]
+          },
+          borderRadius: {"DEFAULT": "0.125rem", "lg": "0.25rem", "xl": "0.5rem", "full": "0.75rem"},
+        },
+      },
+    }
+  </script>
+<style>
+    :root {
+      --indigo: #2B2D5C;
+      --indigo-deep: #1E1B4B;
+      --gold: #F2B843;
+      --mint: #3FB8A0;
+      --coral: #FF6F5E;
+      --cream: #F7F0E1;
+      --warm-white: #FFFDF7;
+    }
+
+    body {
+      font-family: 'DM Sans', sans-serif;
+      background-color: var(--cream);
+      color: var(--indigo);
+    }
+
+    .font-headline {
+      font-family: 'Bricolage Grotesque', sans-serif;
+    }
+
+    .font-mono-hud {
+      font-family: 'Space Mono', monospace;
+    }
+
+    .hud-border {
+      border: 2px solid var(--indigo);
+    }
+
+    .hud-border-thin {
+      border: 1px solid var(--indigo-deep);
+    }
+
+    .hud-shadow {
+      box-shadow: 4px 4px 0 var(--indigo);
+    }
+
+    .hud-shadow-sm {
+      box-shadow: 2px 2px 0 var(--indigo);
+    }
+
+    .hud-card {
+      background-color: var(--warm-white);
+      border: 2px solid var(--indigo);
+      border-radius: 4px;
+      box-shadow: 4px 4px 0 var(--indigo);
+    }
+
+    .hud-btn:active {
+      transform: translate(2px, 2px);
+      box-shadow: 2px 2px 0 var(--indigo);
+    }
+
+    .pixel-crisp {
+      image-rendering: pixelated;
+      image-rendering: crisp-edges;
+    }
+
+    .bg-mint-hud { background-color: var(--mint); }
+    .bg-coral-hud { background-color: var(--coral); }
+    .bg-indigo-hud { background-color: var(--indigo); }
+    .bg-cream-hud { background-color: var(--cream); }
+    .bg-warm-white { background-color: var(--warm-white); }
+    .text-indigo-hud { color: var(--indigo); }
+    .text-mint-hud { color: var(--mint); }
+    .text-coral-hud { color: var(--coral); }
+    .border-indigo-hud { border-color: var(--indigo); }
+
+    /* Pixel coordinate grid background */
+    .pixel-grid-bg {
+      background-color: var(--cream);
+      background-image:
+        linear-gradient(to right, rgba(43, 45, 92, 0.12) 1px, transparent 1px),
+        linear-gradient(to bottom, rgba(43, 45, 92, 0.12) 1px, transparent 1px);
+      background-size: 12px 12px;
+    }
+
+    /* Subtle float animation for speech bubbles */
+    @keyframes pixelFloat {
+      0%, 100% { transform: translateY(0px); }
+      50% { transform: translateY(-3px); }
+    }
+    .animate-pixel-float {
+      animation: pixelFloat 2.8s steps(3, end) infinite;
+    }
+
+    .swatch-slot {
+      background-color: var(--cream);
+      border: 2px solid var(--indigo);
+      border-radius: 4px;
+      transition: transform 0.1s ease, background-color 0.15s ease;
+    }
+    .swatch-slot:hover {
+      background-color: var(--warm-white);
+      transform: translate(-1px, -1px);
+      box-shadow: 2px 2px 0 var(--indigo);
+    }
+    .swatch-slot.is-selected {
+      background-color: var(--gold);
+      box-shadow: 2px 2px 0 var(--indigo);
+    }
+  </style>
+</head>
+<body class="min-h-screen flex flex-col overflow-x-hidden">
+<!-- TopNavBar -->
+<header class="w-full px-6 py-3 flex justify-between items-center bg-warm-white sticky top-0 z-40" style="box-shadow: 0 4px 0 var(--indigo);">
+<div class="flex items-center gap-8">
+<!-- Brand Logo -->
+<a class="flex items-center gap-2.5 group" href="#">
+<div class="w-8 h-8 rounded bg-primary hud-border hud-shadow-sm flex items-center justify-center">
+<svg class="w-5 h-5 pixel-crisp" fill="none" viewbox="0 0 16 16">
+<rect fill="#2B2D5C" height="2" width="6" x="5" y="2"></rect>
+<rect fill="#2B2D5C" height="2" width="4" x="3" y="4"></rect>
+<rect fill="#2B2D5C" height="4" width="3" x="2" y="6"></rect>
+<rect fill="#2B2D5C" height="2" width="4" x="3" y="10"></rect>
+<rect fill="#2B2D5C" height="2" width="6" x="5" y="12"></rect>
+<rect fill="#2B2D5C" height="2" width="3" x="9" y="10"></rect>
+<rect fill="#FFFDF7" height="2" width="2" x="11" y="4"></rect>
+</svg>
+</div>
+<span class="text-xl font-headline font-extrabold tracking-tight text-indigo-hud">Mooncrew</span>
+</a>
+<!-- Desktop Navigation Links -->
+<nav class="hidden md:flex items-center gap-6">
+<a class="font-mono-hud text-sm text-indigo-hud/70 hover:text-primary transition-colors duration-150 pb-1" href="#">Office</a>
+<a class="font-mono-hud text-sm text-indigo-hud/70 hover:text-primary transition-colors duration-150 pb-1" href="#">Crew</a>
+<a class="font-mono-hud text-sm font-bold text-primary border-b-2 border-primary pb-1" href="#">Layer Guide</a>
+<a class="font-mono-hud text-sm text-indigo-hud/70 hover:text-primary transition-colors duration-150 pb-1" href="#">Assets</a>
+</nav>
+</div>
+<!-- Trailing Actions -->
+<div class="flex items-center gap-3">
+<button class="hud-btn bg-primary text-indigo-hud font-mono-hud text-xs font-bold px-3.5 py-2 rounded hud-border hud-shadow-sm flex items-center gap-1.5 hover:brightness-105 transition-all" id="export-hud-btn">
+<span class="material-symbols-outlined text-base" data-icon="download">download</span>
+<span>Export HUD</span>
+</button>
+<button aria-label="settings" class="hud-btn w-9 h-9 rounded bg-cream-hud hud-border hud-shadow-sm flex items-center justify-center text-indigo-hud hover:text-primary transition-colors">
+<span class="material-symbols-outlined text-lg" data-icon="settings">settings</span>
+</button>
+<button aria-label="notifications" class="hud-btn w-9 h-9 rounded bg-cream-hud hud-border hud-shadow-sm flex items-center justify-center text-indigo-hud hover:text-primary transition-colors relative">
+<span class="material-symbols-outlined text-lg" data-icon="notifications">notifications</span>
+<span class="absolute -top-1 -right-1 w-2.5 h-2.5 bg-coral-hud hud-border-thin rounded-sm"></span>
+</button>
+<div class="w-9 h-9 rounded hud-border hud-shadow-sm overflow-hidden bg-indigo-hud shrink-0">
+<img class="w-full h-full object-cover pixel-crisp" data-alt="A cute 16-bit pixel art chibi avatar of the Mooncrew team lead wearing retro round glasses and a warm golden-yellow beanie against a deep night indigo background. Crisp 1px dark indigo outlines, flat shading, no anti-aliasing, matching the cozy isometric pixel-art game HUD aesthetic." src="https://lh3.googleusercontent.com/aida-public/AB6AXuBNzOrBSCg6wMi1iZEzLQZGkeKCH6LF8ilP5kC7rK3OduyzaaLTzCQe4_Cxs8qnGqK5zNtdVeCVIzi0GExS5TLK1uWnLEVEUiZF0OSZaOPU3FknQtPlCPYG3sxIuzmdnLd_7SRIDxWUmHlvs-yGRaYudzTWUosIOJp9Gt3tEqjATK46HNmBnomx-RU_Ahf3Brdzd45TQ7mNX5gGAju9FB5iqH-TJwj6QQrqqf23h0fFcUkwzdHwUb-ZOgAIe4cEmq0"/>
+</div>
+</div>
+</header>
+<!-- Main Split-Screen Workspace -->
+<main class="flex-1 flex flex-col lg:flex-row w-full">
+<!-- LEFT 60%: Full-bleed Isometric Pixel-Art Office at Night -->
+<section class="w-full lg:w-[60%] p-4 lg:p-6 flex flex-col justify-between">
+<div class="relative w-full h-full min-h-[460px] lg:min-h-[680px] rounded overflow-hidden hud-border-thin hud-shadow bg-indigo-hud">
+<!-- Main Isometric Scene -->
+<img alt="Mooncrew isometric pixel-art office at night" class="w-full h-full object-cover pixel-crisp" src="https://lh3.googleusercontent.com/aida-public/AB6AXuCGC-FSZVz97UCNHy9qOA44hCKMHrELeAqpw4z3Ixod0tYFaLICaa7S8N8pxYflozkUF-qvAI9QjOtWZtZ80ANjTZiTH9nq6D56XZEtZzrgsXoSf81i4bNiM5zcGLat-zUAthgFDpBYt2kL9mbNNSIs2D4g2HEtJi27btM7v1uovSpn_wg7PCBBISH-Of8rvoqOx7cYPmDaUt7T8jxxrnmSFtZwHot8FyRTASGg0kE6STyLvv3nNKyc-VhJYQsIzBc"/>
+<!-- Top-left Scene Status Bar Overlay -->
+<div class="absolute top-3 left-3 flex items-center gap-2 bg-warm-white/95 hud-border hud-shadow-sm px-3 py-1.5 rounded">
+<span class="w-2.5 h-2.5 bg-mint-hud hud-border-thin inline-block"></span>
+<span class="font-mono-hud text-xs font-bold text-indigo-hud">NIGHT SHIFT · 02:14 AM</span>
+<span class="font-mono-hud text-[11px] text-indigo-hud/70 ml-1">6 AGENTS</span>
+</div>
+<!-- 3x WORKING mint mono tags above characters typing at desks -->
+<div class="absolute top-[36%] left-[22%] -translate-x-1/2 -translate-y-1/2 pointer-events-none">
+<div class="bg-mint-hud text-indigo-hud font-mono-hud text-[10px] font-bold px-2 py-0.5 rounded hud-border-thin hud-shadow-sm flex items-center gap-1.5">
+<span class="w-1.5 h-1.5 bg-warm-white inline-block"></span>
+<span>WORKING</span>
+</div>
+</div>
+<div class="absolute top-[45%] left-[44%] -translate-x-1/2 -translate-y-1/2 pointer-events-none">
+<div class="bg-mint-hud text-indigo-hud font-mono-hud text-[10px] font-bold px-2 py-0.5 rounded hud-border-thin hud-shadow-sm flex items-center gap-1.5">
+<span class="w-1.5 h-1.5 bg-warm-white inline-block"></span>
+<span>WORKING</span>
+</div>
+</div>
+<div class="absolute top-[55%] left-[63%] -translate-x-1/2 -translate-y-1/2 pointer-events-none">
+<div class="bg-mint-hud text-indigo-hud font-mono-hud text-[10px] font-bold px-2 py-0.5 rounded hud-border-thin hud-shadow-sm flex items-center gap-1.5">
+<span class="w-1.5 h-1.5 bg-warm-white inline-block"></span>
+<span>WORKING</span>
+</div>
+</div>
+<!-- 1x BREAK gold mono tag above character at coffee machine -->
+<div class="absolute top-[28%] right-[16%] -translate-y-1/2 pointer-events-none">
+<div class="bg-primary text-indigo-hud font-mono-hud text-[10px] font-bold px-2 py-0.5 rounded hud-border-thin hud-shadow-sm flex items-center gap-1.5">
+<span class="w-1.5 h-1.5 bg-indigo-hud inline-block"></span>
+<span>BREAK</span>
+</div>
+</div>
+<!-- 1x Coral "!" speech bubble with "BLOCKED" label above standing puzzled character -->
+<div class="absolute top-[60%] left-[33%] -translate-x-1/2 -translate-y-1/2 flex flex-col items-center gap-1 pointer-events-none animate-pixel-float">
+<div class="bg-coral-hud text-warm-white font-mono-hud text-xs font-bold w-6 h-6 rounded hud-border-thin hud-shadow-sm flex items-center justify-center">
+            !
+          </div>
+<div class="bg-coral-hud text-warm-white font-mono-hud text-[10px] font-bold px-2 py-0.5 rounded hud-border-thin hud-shadow-sm flex items-center gap-1">
+<span class="w-1.5 h-1.5 bg-warm-white inline-block"></span>
+<span>BLOCKED</span>
+</div>
+</div>
+<!-- Tiny floating pixel speech bubbles -->
+<div class="absolute top-[29%] left-[25%] pointer-events-none animate-pixel-float">
+<div class="bg-warm-white text-indigo-hud font-mono-hud text-[10px] font-bold px-2 py-1 rounded hud-border-thin hud-shadow-sm">
+            PR #84 merged
+          </div>
+</div>
+<div class="absolute top-[48%] left-[66%] pointer-events-none animate-pixel-float" style="animation-delay: 0.9s;">
+<div class="bg-warm-white text-indigo-hud font-mono-hud text-[10px] font-bold px-2 py-1 rounded hud-border-thin hud-shadow-sm">
+            tests 886/886
+          </div>
+</div>
+</div>
+</section>
+<!-- RIGHT 40%: Structured HUD Side Panel "LAYER GUIDE" -->
+<aside class="w-full lg:w-[40%] p-4 lg:p-6 lg:pl-0 flex flex-col gap-5">
+<div class="hud-card p-5 flex flex-col gap-5 h-full">
+<!-- Panel Header -->
+<div class="flex items-center justify-between border-b-2 border-indigo-hud pb-3">
+<div>
+<h1 class="font-headline font-extrabold text-xl tracking-tight text-indigo-hud">LAYER GUIDE</h1>
+<p class="font-mono-hud text-[11px] text-indigo-hud/70">SPRITE ASSEMBLY &amp; SWATCHES</p>
+</div>
+<span class="bg-primary text-indigo-hud font-mono-hud text-[11px] font-bold px-2.5 py-1 rounded hud-border-thin">v2.4 HUD</span>
+</div>
+<!-- 1. Exploded Character Layer Stack & 2. Anchor Grid (Side-by-side Bento) -->
+<div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+<!-- Exploded Character Layer Stack -->
+<div class="bg-cream-hud hud-border rounded p-3.5 flex flex-col gap-2.5">
+<div class="flex items-center justify-between">
+<span class="font-mono-hud text-[11px] font-bold text-indigo-hud">EXPLODED STACK</span>
+<span class="font-mono-hud text-[10px] text-indigo-hud/70">6 LAYERS</span>
+</div>
+<div class="flex flex-col gap-1.5" id="layer-stack">
+<!-- Layer 5 -->
+<button class="layer-item flex items-center justify-between bg-warm-white hover:bg-primary/30 hud-border-thin rounded px-2.5 py-1.5 text-left transition-colors" data-layer="5" type="button">
+<span class="font-mono-hud text-[11px] font-bold text-indigo-hud">5 BUBBLE</span>
+<span class="w-3 h-3 rounded-sm bg-coral-hud hud-border-thin"></span>
+</button>
+<!-- Layer 4 -->
+<button class="layer-item flex items-center justify-between bg-warm-white hover:bg-primary/30 hud-border-thin rounded px-2.5 py-1.5 text-left transition-colors" data-layer="4" type="button">
+<span class="font-mono-hud text-[11px] font-bold text-indigo-hud">4 ACCESSORY</span>
+<span class="w-3 h-3 rounded-sm bg-primary hud-border-thin"></span>
+</button>
+<!-- Layer 3 -->
+<button class="layer-item flex items-center justify-between bg-warm-white hover:bg-primary/30 hud-border-thin rounded px-2.5 py-1.5 text-left transition-colors" data-layer="3" type="button">
+<span class="font-mono-hud text-[11px] font-bold text-indigo-hud">3 HAIR</span>
+<span class="w-3 h-3 rounded-sm bg-indigo-hud hud-border-thin"></span>
+</button>
+<!-- Layer 2 -->
+<button class="layer-item flex items-center justify-between bg-warm-white hover:bg-primary/30 hud-border-thin rounded px-2.5 py-1.5 text-left transition-colors" data-layer="2" type="button">
+<span class="font-mono-hud text-[11px] font-bold text-indigo-hud">2 OUTFIT</span>
+<span class="w-3 h-3 rounded-sm bg-mint-hud hud-border-thin"></span>
+</button>
+<!-- Layer 1 -->
+<button class="layer-item flex items-center justify-between bg-warm-white hover:bg-primary/30 hud-border-thin rounded px-2.5 py-1.5 text-left transition-colors" data-layer="1" type="button">
+<span class="font-mono-hud text-[11px] font-bold text-indigo-hud">1 BODY</span>
+<span class="w-3 h-3 rounded-sm bg-cream-hud hud-border-thin"></span>
+</button>
+<!-- Layer 0 -->
+<button class="layer-item flex items-center justify-between bg-warm-white hover:bg-primary/30 hud-border-thin rounded px-2.5 py-1.5 text-left transition-colors" data-layer="0" type="button">
+<span class="font-mono-hud text-[11px] font-bold text-indigo-hud">0 SHADOW</span>
+<span class="w-3 h-3 rounded-sm bg-indigo-hud/40 hud-border-thin"></span>
+</button>
+</div>
+</div>
+<!-- 2. Anchor Grid -->
+<div class="bg-cream-hud hud-border rounded p-3.5 flex flex-col justify-between gap-2.5">
+<div class="flex items-center justify-between">
+<span class="font-mono-hud text-[11px] font-bold text-indigo-hud">ANCHOR GRID</span>
+<span class="w-2 h-2 bg-mint-hud hud-border-thin"></span>
+</div>
+<!-- Coordinate Grid Box -->
+<div class="pixel-grid-bg hud-border-thin rounded h-40 relative flex items-center justify-center overflow-hidden">
+<!-- Bounding Box 32x48 scaled -->
+<div class="w-20 h-28 border-2 border-dashed border-indigo-hud relative flex items-center justify-center bg-warm-white/40">
+<!-- Chibi Pixel Character SVG -->
+<svg class="w-16 h-24 pixel-crisp" viewbox="0 0 16 24">
+<!-- Shadow -->
+<rect fill="#2B2D5C" fill-opacity="0.25" height="2" width="8" x="4" y="21"></rect>
+<!-- Legs -->
+<rect fill="#2B2D5C" height="3" width="2" x="5" y="18"></rect>
+<rect fill="#2B2D5C" height="3" width="2" x="9" y="18"></rect>
+<!-- Outfit -->
+<rect fill="#3FB8A0" height="6" width="8" x="4" y="12"></rect>
+<rect fill="#2B2D5C" height="1" width="8" x="4" y="12"></rect>
+<!-- Head -->
+<rect fill="#F7F0E1" height="7" width="8" x="4" y="5"></rect>
+<!-- Eyes -->
+<rect fill="#2B2D5C" height="2" width="1" x="5" y="8"></rect>
+<rect fill="#2B2D5C" height="2" width="1" x="10" y="8"></rect>
+<!-- Hair -->
+<rect fill="#2B2D5C" height="3" width="10" x="3" y="3"></rect>
+<rect fill="#2B2D5C" height="3" width="2" x="3" y="5"></rect>
+<rect fill="#2B2D5C" height="2" width="2" x="11" y="5"></rect>
+<!-- Accessory (Gold Headphones) -->
+<rect fill="#F2B843" height="4" width="1" x="2" y="6"></rect>
+<rect fill="#F2B843" height="4" width="1" x="13" y="6"></rect>
+</svg>
+<!-- Bottom-center anchor point (16,46) -->
+<div class="absolute bottom-1 left-1/2 -translate-x-1/2 w-2.5 h-2.5 bg-coral-hud hud-border-thin rounded-none" title="Anchor (16,46)"></div>
+</div>
+</div>
+<div class="bg-warm-white hud-border-thin rounded px-2 py-1 text-center">
+<span class="font-mono-hud text-[10px] font-bold text-indigo-hud">32 × 48 px · anchor (16,46) · 4x</span>
+</div>
+</div>
+</div>
+<!-- 3. Swappable Parts Swatches -->
+<div class="flex flex-col gap-4">
+<!-- HAIR (8) -->
+<div>
+<div class="flex items-center justify-between mb-2">
+<span class="font-mono-hud text-xs font-bold text-indigo-hud">HAIR (8)</span>
+<span class="font-mono-hud text-[10px] text-indigo-hud/70" id="hair-selected-label">BOB INDIGO</span>
+</div>
+<div class="grid grid-cols-4 sm:grid-cols-8 gap-2">
+<button class="swatch-slot is-selected h-11 flex items-center justify-center p-1.5" data-group="hair" data-name="BOB INDIGO" type="button">
+<svg class="w-7 h-6 pixel-crisp" viewbox="0 0 12 10"><rect fill="#2B2D5C" height="3" width="8" x="2" y="1"></rect><rect fill="#2B2D5C" height="5" width="2" x="1" y="3"></rect><rect fill="#2B2D5C" height="5" width="2" x="9" y="3"></rect></svg>
+</button>
+<button class="swatch-slot h-11 flex items-center justify-center p-1.5" data-group="hair" data-name="SPIKY GOLD" type="button">
+<svg class="w-7 h-6 pixel-crisp" viewbox="0 0 12 10"><rect fill="#F2B843" height="3" width="6" x="3" y="2"></rect><rect fill="#F2B843" height="2" width="2" x="2" y="1"></rect><rect fill="#F2B843" height="2" width="2" x="5" y="0"></rect><rect fill="#F2B843" height="2" width="2" x="8" y="1"></rect></svg>
+</button>
+<button class="swatch-slot h-11 flex items-center justify-center p-1.5" data-group="hair" data-name="BUN MINT" type="button">
+<svg class="w-7 h-6 pixel-crisp" viewbox="0 0 12 10"><rect fill="#3FB8A0" height="3" width="4" x="4" y="0"></rect><rect fill="#3FB8A0" height="3" width="8" x="2" y="3"></rect></svg>
+</button>
+<button class="swatch-slot h-11 flex items-center justify-center p-1.5" data-group="hair" data-name="CURLY CORAL" type="button">
+<svg class="w-7 h-6 pixel-crisp" viewbox="0 0 12 10"><rect fill="#FF6F5E" height="4" width="8" x="2" y="1"></rect><rect fill="#FF6F5E" height="4" width="2" x="1" y="3"></rect><rect fill="#FF6F5E" height="4" width="2" x="9" y="3"></rect></svg>
+</button>
+<button class="swatch-slot h-11 flex items-center justify-center p-1.5" data-group="hair" data-name="SIDE PART" type="button">
+<svg class="w-7 h-6 pixel-crisp" viewbox="0 0 12 10"><rect fill="#2B2D5C" height="3" width="8" x="2" y="2"></rect><rect fill="#2B2D5C" height="3" width="3" x="2" y="4"></rect></svg>
+</button>
+<button class="swatch-slot h-11 flex items-center justify-center p-1.5" data-group="hair" data-name="PONYTAIL" type="button">
+<svg class="w-7 h-6 pixel-crisp" viewbox="0 0 12 10"><rect fill="#2B2D5C" height="3" width="7" x="2" y="2"></rect><rect fill="#F2B843" height="5" width="2" x="9" y="3"></rect></svg>
+</button>
+<button class="swatch-slot h-11 flex items-center justify-center p-1.5" data-group="hair" data-name="BUZZ CUT" type="button">
+<svg class="w-7 h-6 pixel-crisp" viewbox="0 0 12 10"><rect fill="#2B2D5C" height="2" width="6" x="3" y="3"></rect></svg>
+</button>
+<button class="swatch-slot h-11 flex items-center justify-center p-1.5" data-group="hair" data-name="LONG WAVE" type="button">
+<svg class="w-7 h-6 pixel-crisp" viewbox="0 0 12 10"><rect fill="#FF6F5E" height="3" width="8" x="2" y="1"></rect><rect fill="#FF6F5E" height="5" width="2" x="1" y="4"></rect><rect fill="#FF6F5E" height="5" width="2" x="9" y="4"></rect></svg>
+</button>
+</div>
+</div>
+<!-- OUTFITS (8) -->
+<div>
+<div class="flex items-center justify-between mb-2">
+<span class="font-mono-hud text-xs font-bold text-indigo-hud">OUTFITS (8)</span>
+<span class="font-mono-hud text-[10px] text-indigo-hud/70" id="outfit-selected-label">MINT HOODIE</span>
+</div>
+<div class="grid grid-cols-4 sm:grid-cols-8 gap-2">
+<button class="swatch-slot is-selected h-11 flex items-center justify-center p-1.5" data-group="outfit" data-name="MINT HOODIE" type="button">
+<svg class="w-7 h-6 pixel-crisp" viewbox="0 0 12 10"><rect fill="#3FB8A0" height="7" width="8" x="2" y="2"></rect><rect fill="#2B2D5C" height="2" width="4" x="4" y="2"></rect></svg>
+</button>
+<button class="swatch-slot h-11 flex items-center justify-center p-1.5" data-group="outfit" data-name="GOLD VEST" type="button">
+<svg class="w-7 h-6 pixel-crisp" viewbox="0 0 12 10"><rect fill="#F2B843" height="7" width="8" x="2" y="2"></rect><rect fill="#FFFDF7" height="6" width="4" x="4" y="3"></rect></svg>
+</button>
+<button class="swatch-slot h-11 flex items-center justify-center p-1.5" data-group="outfit" data-name="CORAL TEE" type="button">
+<svg class="w-7 h-6 pixel-crisp" viewbox="0 0 12 10"><rect fill="#FF6F5E" height="7" width="8" x="2" y="2"></rect></svg>
+</button>
+<button class="swatch-slot h-11 flex items-center justify-center p-1.5" data-group="outfit" data-name="INDIGO COAT" type="button">
+<svg class="w-7 h-6 pixel-crisp" viewbox="0 0 12 10"><rect fill="#2B2D5C" height="8" width="8" x="2" y="1"></rect><rect fill="#F2B843" height="7" width="2" x="5" y="2"></rect></svg>
+</button>
+<button class="swatch-slot h-11 flex items-center justify-center p-1.5" data-group="outfit" data-name="CREAM KNIT" type="button">
+<svg class="w-7 h-6 pixel-crisp" viewbox="0 0 12 10"><rect fill="#F7F0E1" height="7" width="8" x="2" y="2"></rect><rect fill="#2B2D5C" height="1" width="8" x="2" y="2"></rect></svg>
+</button>
+<button class="swatch-slot h-11 flex items-center justify-center p-1.5" data-group="outfit" data-name="OVERALLS" type="button">
+<svg class="w-7 h-6 pixel-crisp" viewbox="0 0 12 10"><rect fill="#FFFDF7" height="3" width="8" x="2" y="2"></rect><rect fill="#2B2D5C" height="5" width="6" x="3" y="4"></rect></svg>
+</button>
+<button class="swatch-slot h-11 flex items-center justify-center p-1.5" data-group="outfit" data-name="STRIPED" type="button">
+<svg class="w-7 h-6 pixel-crisp" viewbox="0 0 12 10"><rect fill="#2B2D5C" height="2" width="8" x="2" y="2"></rect><rect fill="#FFFDF7" height="2" width="8" x="2" y="4"></rect><rect fill="#2B2D5C" height="2" width="8" x="2" y="6"></rect></svg>
+</button>
+<button class="swatch-slot h-11 flex items-center justify-center p-1.5" data-group="outfit" data-name="FLIGHT SUIT" type="button">
+<svg class="w-7 h-6 pixel-crisp" viewbox="0 0 12 10"><rect fill="#3FB8A0" height="7" width="8" x="2" y="2"></rect><rect fill="#F2B843" height="2" width="2" x="3" y="4"></rect></svg>
+</button>
+</div>
+</div>
+<!-- ACCESSORIES (6) -->
+<div>
+<div class="flex items-center justify-between mb-2">
+<span class="font-mono-hud text-xs font-bold text-indigo-hud">ACCESSORIES (6)</span>
+<span class="font-mono-hud text-[10px] text-indigo-hud/70" id="acc-selected-label">HEADPHONES</span>
+</div>
+<div class="grid grid-cols-3 sm:grid-cols-6 gap-2">
+<!-- Glasses -->
+<button class="swatch-slot h-11 flex items-center justify-center p-1.5" data-group="acc" data-name="GLASSES" title="Glasses" type="button">
+<svg class="w-8 h-5 pixel-crisp" viewbox="0 0 14 8"><rect fill="#2B2D5C" height="4" width="4" x="1" y="2"></rect><rect fill="#FFFDF7" height="2" width="2" x="2" y="3"></rect><rect fill="#2B2D5C" height="1" width="4" x="5" y="3"></rect><rect fill="#2B2D5C" height="4" width="4" x="9" y="2"></rect><rect fill="#FFFDF7" height="2" width="2" x="10" y="3"></rect></svg>
+</button>
+<!-- Headphones -->
+<button class="swatch-slot is-selected h-11 flex items-center justify-center p-1.5" data-group="acc" data-name="HEADPHONES" title="Headphones" type="button">
+<svg class="w-8 h-6 pixel-crisp" viewbox="0 0 14 10"><rect fill="#2B2D5C" height="2" width="8" x="3" y="1"></rect><rect fill="#F2B843" height="5" width="3" x="1" y="3"></rect><rect fill="#F2B843" height="5" width="3" x="10" y="3"></rect></svg>
+</button>
+<!-- Cap -->
+<button class="swatch-slot h-11 flex items-center justify-center p-1.5" data-group="acc" data-name="CAP" title="Cap" type="button">
+<svg class="w-8 h-6 pixel-crisp" viewbox="0 0 14 10"><rect fill="#FF6F5E" height="4" width="7" x="3" y="2"></rect><rect fill="#2B2D5C" height="2" width="10" x="2" y="5"></rect></svg>
+</button>
+<!-- Coffee Mug -->
+<button class="swatch-slot h-11 flex items-center justify-center p-1.5" data-group="acc" data-name="COFFEE MUG" title="Coffee Mug" type="button">
+<svg class="w-7 h-6 pixel-crisp" viewbox="0 0 12 10"><rect fill="#FFFDF7" height="6" width="6" x="2" y="3"></rect><rect fill="#2B2D5C" height="4" width="4" x="3" y="4"></rect><rect fill="#FFFDF7" height="3" width="2" x="8" y="4"></rect></svg>
+</button>
+<!-- Scarf -->
+<button class="swatch-slot h-11 flex items-center justify-center p-1.5" data-group="acc" data-name="SCARF" title="Scarf" type="button">
+<svg class="w-8 h-6 pixel-crisp" viewbox="0 0 14 10"><rect fill="#3FB8A0" height="3" width="10" x="2" y="2"></rect><rect fill="#3FB8A0" height="4" width="3" x="8" y="5"></rect></svg>
+</button>
+<!-- Badge -->
+<button class="swatch-slot h-11 flex items-center justify-center p-1.5" data-group="acc" data-name="BADGE" title="Badge" type="button">
+<svg class="w-6 h-6 pixel-crisp" viewbox="0 0 12 12"><rect fill="#F2B843" height="8" width="6" x="3" y="2"></rect><rect fill="#2B2D5C" height="2" width="4" x="4" y="4"></rect><rect fill="#2B2D5C" height="1" width="4" x="4" y="7"></rect></svg>
+</button>
+</div>
+</div>
+</div>
+</div>
+</aside>
+</main>
+<!-- Toast Notification -->
+<div class="fixed bottom-5 right-5 bg-indigo-hud text-warm-white font-mono-hud text-xs font-bold px-4 py-2.5 rounded hud-border hud-shadow opacity-0 pointer-events-none transition-opacity duration-200 z-50" id="hud-toast">
+    HUD JSON EXPORTED
+  </div>
+<script>
+    // Swatch selection logic
+    document.querySelectorAll('.swatch-slot').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const group = btn.dataset.group;
+        const name = btn.dataset.name;
+        document.querySelectorAll(`.swatch-slot[data-group="${group}"]`).forEach(el => el.classList.remove('is-selected'));
+        btn.classList.add('is-selected');
+
+        const labelEl = document.getElementById(`${group}-selected-label`);
+        if (labelEl) labelEl.textContent = name;
+      });
+    });
+
+    // Export HUD button toast
+    const exportBtn = document.getElementById('export-hud-btn');
+    const toast = document.getElementById('hud-toast');
+    exportBtn.addEventListener('click', () => {
+      toast.classList.remove('opacity-0');
+      setTimeout(() => toast.classList.add('opacity-0'), 2000);
+    });
+  </script>
+</body></html>

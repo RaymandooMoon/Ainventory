@@ -1,0 +1,260 @@
+<!DOCTYPE html>
+
+<html lang="en"><head>
+<meta charset="utf-8"/>
+<meta content="width=device-width, initial-scale=1.0" name="viewport"/>
+<title>Mooncrew — Connect your AI</title>
+<script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+<link href="https://fonts.googleapis.com" rel="preconnect"/>
+<link crossorigin="" href="https://fonts.gstatic.com" rel="preconnect"/>
+<link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:wght@700;800&amp;family=DM+Sans:wght@400;500;700&amp;family=Public+Sans:wght@400;600;700&amp;family=Space+Mono:wght@400;700&amp;display=swap" rel="stylesheet"/>
+<link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&amp;display=swap" rel="stylesheet"/>
+<link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&amp;display=swap" rel="stylesheet"/>
+<script id="tailwind-config">
+    tailwind.config = {
+      darkMode: "class",
+      theme: {
+        extend: {
+          colors: {
+            "primary": "#F2B843",
+            "background-light": "#f8f7f6",
+            "background-dark": "#221c10",
+          },
+          fontFamily: {
+            "display": ["Public Sans"]
+          },
+          borderRadius: {"DEFAULT": "0.125rem", "lg": "0.25rem", "xl": "0.5rem", "full": "0.75rem"},
+        },
+      },
+    }
+  </script>
+<style>
+    :root {
+      --indigo-ink: #2B2D5C;
+      --cream-paper: #F7F0E1;
+      --warm-white: #FFFDF7;
+      --mint: #3FB8A0;
+      --coral: #FF6F5E;
+    }
+
+    body {
+      background-color: var(--cream-paper);
+      color: var(--indigo-ink);
+      font-family: 'DM Sans', sans-serif;
+    }
+
+    .font-headline {
+      font-family: 'Bricolage Grotesque', sans-serif;
+    }
+
+    .font-body {
+      font-family: 'DM Sans', sans-serif;
+    }
+
+    .font-label {
+      font-family: 'Space Mono', monospace;
+    }
+
+    .pixel-crisp {
+      image-rendering: pixelated;
+      image-rendering: crisp-edges;
+    }
+
+    .hud-border {
+      border: 2px solid var(--indigo-ink);
+    }
+
+    .hud-shadow {
+      box-shadow: 4px 4px 0px var(--indigo-ink);
+    }
+
+    .hud-shadow-sm {
+      box-shadow: 2px 2px 0px var(--indigo-ink);
+    }
+
+    .hud-card {
+      background-color: var(--warm-white);
+      border: 2px solid var(--indigo-ink);
+      box-shadow: 4px 4px 0px var(--indigo-ink);
+    }
+
+    .hud-terminal {
+      background-color: var(--indigo-ink);
+      border: 2px solid var(--indigo-ink);
+      box-shadow: 4px 4px 0px #191A38;
+    }
+
+    .pixel-btn:active {
+      transform: translate(2px, 2px);
+      box-shadow: 2px 2px 0px var(--indigo-ink);
+    }
+  </style>
+</head>
+<body class="min-h-screen flex flex-col items-center bg-background-light">
+<div class="w-full max-w-md min-h-screen flex flex-col relative" style="background-color: #F7F0E1;">
+<!-- TopAppBar -->
+<header class="flex justify-between items-center w-full px-4 py-3 sticky top-0 z-30" style="background-color: #FFFDF7; box-shadow: 0 2px 0 rgba(43, 45, 92, 0.08);">
+<div class="flex items-center gap-2">
+<span class="material-symbols-outlined text-primary text-2xl" data-icon="nights_stay" data-weight="fill" style="font-variation-settings: 'FILL' 1;">nights_stay</span>
+<span class="text-xl font-headline font-bold tracking-tight" style="color: #2B2D5C;">Mooncrew</span>
+</div>
+<button aria-label="Menu" class="p-1.5 rounded-lg transition-transform duration-150 active:translate-y-0.5 hover:bg-primary/20" type="button">
+<span class="material-symbols-outlined text-2xl" data-icon="menu" style="color: #2B2D5C;">menu</span>
+</button>
+</header>
+<!-- Main Content -->
+<main class="flex-1 flex flex-col pb-8">
+<!-- HERO (top ~45% of screen) -->
+<section class="relative w-full">
+<div class="w-full h-72 sm:h-80 overflow-hidden relative" style="background-color: #2B2D5C;">
+<img alt="Isometric pixel-art office floor at night under a glowing moon" class="w-full h-full object-cover object-center pixel-crisp" src="https://lh3.googleusercontent.com/aida-public/AB6AXuB-XV1KfmruiXTq68S2FY0S8vT5vnMQmUIABol7ZM_63V-Y9Zr5jpU61mNquX3rhkFmL1CAkUmp3dtPR9NN5HsIhInIzkNjpdX6nSJmcwrB_9fZjoMRAYhDeykLIpo3WfwF0AK16P9dBq1LIYzzcjmvo2hUplcX1jk5NBe0KhcAzClPxjgjEIjxu-rC3vrR7v_l1PpSXEp9BGuq2eERv7cR7MMlev96MTUDbBx0YLnL0eFATH6MNWz8lFyAFAVOPLE"/>
+</div>
+<!-- Overlapping HUD Card -->
+<div class="px-4 -mt-12 relative z-20">
+<div class="hud-card rounded-lg p-4">
+<div class="flex items-center justify-between gap-2 mb-1.5">
+<span class="font-label text-xs font-bold tracking-wider" style="color: #2B2D5C; opacity: 0.7;">AGENT 01</span>
+<span class="inline-flex items-center gap-1.5 px-2 py-0.5 rounded font-label text-[10px] font-bold" style="background-color: #F7F0E1; border: 1.5px solid #2B2D5C; color: #2B2D5C;">
+<span class="w-2 h-2 bg-primary inline-block"></span>
+                WAITING TO CONNECT
+              </span>
+</div>
+<h1 class="font-headline font-extrabold text-2xl tracking-tight" style="color: #2B2D5C;">Claude</h1>
+</div>
+</div>
+</section>
+<!-- BELOW THE HERO CARD -->
+<section class="px-4 mt-6">
+<h2 class="font-headline font-bold text-2xl leading-tight tracking-tight" style="color: #2B2D5C;">
+          Hire your first crew member
+        </h2>
+<p class="font-body text-sm mt-1.5 leading-snug" style="color: #2B2D5C; opacity: 0.85;">
+          Pick the AI tool you use. Paste one line and it walks into the office.
+        </p>
+</section>
+<!-- TOOL PICKER (2x3 grid of chunky pixel-game item slots) -->
+<section class="px-4 mt-5">
+<div class="grid grid-cols-2 gap-3" id="tool-grid">
+<!-- 1. Claude Code (Selected) -->
+<button class="tool-slot relative flex flex-col items-start justify-between p-3.5 rounded-lg text-left transition-transform duration-150 active:translate-y-0.5 hud-shadow-sm" data-cmd="$ claude mcp add mooncrew --transport http https://ainvtry.com/api/hq/v1/mcp" data-tool="claude-code" style="background-color: #FFFDF7; border: 2px solid #F2B843; box-shadow: 3px 3px 0px #2B2D5C;" type="button">
+<span class="picked-badge absolute top-0 right-0 px-1.5 py-0.5 font-label text-[10px] font-bold bg-primary" style="color: #2B2D5C; border-bottom: 2px solid #2B2D5C; border-left: 2px solid #2B2D5C;">PICKED</span>
+<div class="w-9 h-9 rounded flex items-center justify-center mb-2.5 bg-primary/20" style="border: 1.5px solid #2B2D5C;">
+<span class="material-symbols-outlined text-xl" data-icon="terminal" style="color: #2B2D5C;">terminal</span>
+</div>
+<span class="font-label text-xs font-bold" style="color: #2B2D5C;">Claude Code</span>
+</button>
+<!-- 2. Claude Desktop -->
+<button class="tool-slot relative flex flex-col items-start justify-between p-3.5 rounded-lg text-left transition-transform duration-150 active:translate-y-0.5" data-cmd="$ npx @mooncrew/cli connect --client claude-desktop" data-tool="claude-desktop" style="background-color: #FFFDF7; border: 2px solid #2B2D5C; box-shadow: 3px 3px 0px #2B2D5C;" type="button">
+<span class="picked-badge hidden absolute top-0 right-0 px-1.5 py-0.5 font-label text-[10px] font-bold bg-primary" style="color: #2B2D5C; border-bottom: 2px solid #2B2D5C; border-left: 2px solid #2B2D5C;">PICKED</span>
+<div class="w-9 h-9 rounded flex items-center justify-center mb-2.5" style="background-color: #F7F0E1; border: 1.5px solid #2B2D5C;">
+<span class="material-symbols-outlined text-xl" data-icon="desktop_windows" style="color: #2B2D5C;">desktop_windows</span>
+</div>
+<span class="font-label text-xs font-bold" style="color: #2B2D5C;">Claude Desktop</span>
+</button>
+<!-- 3. Cursor -->
+<button class="tool-slot relative flex flex-col items-start justify-between p-3.5 rounded-lg text-left transition-transform duration-150 active:translate-y-0.5" data-cmd="$ npx @mooncrew/cli connect --client cursor" data-tool="cursor" style="background-color: #FFFDF7; border: 2px solid #2B2D5C; box-shadow: 3px 3px 0px #2B2D5C;" type="button">
+<span class="picked-badge hidden absolute top-0 right-0 px-1.5 py-0.5 font-label text-[10px] font-bold bg-primary" style="color: #2B2D5C; border-bottom: 2px solid #2B2D5C; border-left: 2px solid #2B2D5C;">PICKED</span>
+<div class="w-9 h-9 rounded flex items-center justify-center mb-2.5" style="background-color: #F7F0E1; border: 1.5px solid #2B2D5C;">
+<span class="material-symbols-outlined text-xl" data-icon="arrow_selector_tool" style="color: #2B2D5C;">arrow_selector_tool</span>
+</div>
+<span class="font-label text-xs font-bold" style="color: #2B2D5C;">Cursor</span>
+</button>
+<!-- 4. VS Code -->
+<button class="tool-slot relative flex flex-col items-start justify-between p-3.5 rounded-lg text-left transition-transform duration-150 active:translate-y-0.5" data-cmd="$ npx @mooncrew/cli connect --client vscode" data-tool="vscode" style="background-color: #FFFDF7; border: 2px solid #2B2D5C; box-shadow: 3px 3px 0px #2B2D5C;" type="button">
+<span class="picked-badge hidden absolute top-0 right-0 px-1.5 py-0.5 font-label text-[10px] font-bold bg-primary" style="color: #2B2D5C; border-bottom: 2px solid #2B2D5C; border-left: 2px solid #2B2D5C;">PICKED</span>
+<div class="w-9 h-9 rounded flex items-center justify-center mb-2.5" style="background-color: #F7F0E1; border: 1.5px solid #2B2D5C;">
+<span class="material-symbols-outlined text-xl" data-icon="code" style="color: #2B2D5C;">code</span>
+</div>
+<span class="font-label text-xs font-bold" style="color: #2B2D5C;">VS Code</span>
+</button>
+<!-- 5. Codex CLI -->
+<button class="tool-slot relative flex flex-col items-start justify-between p-3.5 rounded-lg text-left transition-transform duration-150 active:translate-y-0.5" data-cmd="$ codex mcp add mooncrew https://ainvtry.com/api/hq/v1/mcp" data-tool="codex-cli" style="background-color: #FFFDF7; border: 2px solid #2B2D5C; box-shadow: 3px 3px 0px #2B2D5C;" type="button">
+<span class="picked-badge hidden absolute top-0 right-0 px-1.5 py-0.5 font-label text-[10px] font-bold bg-primary" style="color: #2B2D5C; border-bottom: 2px solid #2B2D5C; border-left: 2px solid #2B2D5C;">PICKED</span>
+<div class="w-9 h-9 rounded flex items-center justify-center mb-2.5" style="background-color: #F7F0E1; border: 1.5px solid #2B2D5C;">
+<span class="material-symbols-outlined text-xl" data-icon="data_object" style="color: #2B2D5C;">data_object</span>
+</div>
+<span class="font-label text-xs font-bold" style="color: #2B2D5C;">Codex CLI</span>
+</button>
+<!-- 6. ChatGPT (Dimmed / SOON) -->
+<div aria-disabled="true" class="relative flex flex-col items-start justify-between p-3.5 rounded-lg text-left opacity-55 cursor-not-allowed" style="background-color: #F7F0E1; border: 2px solid #2B2D5C;">
+<span class="absolute top-0 right-0 px-1.5 py-0.5 font-label text-[10px] font-bold" style="background-color: #2B2D5C; color: #FFFDF7;">SOON</span>
+<div class="w-9 h-9 rounded flex items-center justify-center mb-2.5" style="background-color: #FFFDF7; border: 1.5px solid #2B2D5C;">
+<span class="material-symbols-outlined text-xl" data-icon="chat_bubble" style="color: #2B2D5C;">chat_bubble</span>
+</div>
+<span class="font-label text-xs font-bold" style="color: #2B2D5C;">ChatGPT</span>
+</div>
+</div>
+</section>
+<!-- TERMINAL PANEL -->
+<section class="px-4 mt-5">
+<div class="hud-terminal rounded-lg p-3.5 flex flex-col gap-3">
+<div class="flex items-center justify-between">
+<div class="flex items-center gap-1.5">
+<span class="w-2.5 h-2.5 inline-block" style="background-color: #FF6F5E;"></span>
+<span class="w-2.5 h-2.5 inline-block bg-primary"></span>
+<span class="w-2.5 h-2.5 inline-block" style="background-color: #3FB8A0;"></span>
+</div>
+<span class="font-label text-[10px]" style="color: #F7F0E1; opacity: 0.65;">SHELL</span>
+</div>
+<code class="font-label text-xs leading-relaxed break-all select-all" id="terminal-cmd" style="color: #FFFDF7;">$ claude mcp add mooncrew --transport http https://ainvtry.com/api/hq/v1/mcp</code>
+<div class="flex justify-end">
+<button class="pixel-btn px-4 py-2 rounded font-label text-xs font-bold bg-primary transition-transform duration-150" id="copy-btn" style="color: #2B2D5C; border: 2px solid #191A38; box-shadow: 2px 2px 0px #191A38;" type="button">
+              Copy
+            </button>
+</div>
+</div>
+<!-- NOTE BELOW TERMINAL -->
+<p class="font-label text-[11px] mt-3 text-center" style="color: #2B2D5C; opacity: 0.75;">
+          Your key is shown once. We only keep a hash.
+        </p>
+</section>
+</main>
+<!-- Footer -->
+<footer class="flex justify-between items-center w-full px-4 py-3 mt-auto" style="background-color: #FFFDF7; border-top: 2px solid #2B2D5C;">
+<span class="text-sm font-headline font-bold" style="color: #2B2D5C;">Mooncrew</span>
+<nav class="font-label text-xs flex items-center gap-1.5" style="color: #2B2D5C;">
+<a class="hover:text-primary transition-colors duration-150" href="#privacy">Privacy</a>
+<span>·</span>
+<a class="hover:text-primary transition-colors duration-150" href="#terms">Terms</a>
+</nav>
+</footer>
+</div>
+<script>
+    const toolSlots = document.querySelectorAll('.tool-slot');
+    const terminalCmd = document.getElementById('terminal-cmd');
+    const copyBtn = document.getElementById('copy-btn');
+
+    toolSlots.forEach((slot) => {
+      slot.addEventListener('click', () => {
+        toolSlots.forEach((s) => {
+          s.style.borderColor = '#2B2D5C';
+          const badge = s.querySelector('.picked-badge');
+          if (badge) badge.classList.add('hidden');
+        });
+
+        slot.style.borderColor = '#F2B843';
+        const activeBadge = slot.querySelector('.picked-badge');
+        if (activeBadge) activeBadge.classList.remove('hidden');
+
+        const cmd = slot.getAttribute('data-cmd');
+        if (cmd) terminalCmd.textContent = cmd;
+      });
+    });
+
+    copyBtn.addEventListener('click', async () => {
+      const text = terminalCmd.textContent.replace(/^\$\s*/, '');
+      try {
+        await navigator.clipboard.writeText(text);
+        copyBtn.textContent = 'Copied!';
+        setTimeout(() => {
+          copyBtn.textContent = 'Copy';
+        }, 1500);
+      } catch {
+        copyBtn.textContent = 'Copied!';
+        setTimeout(() => {
+          copyBtn.textContent = 'Copy';
+        }, 1500);
+      }
+    });
+  </script>
+</body></html>
