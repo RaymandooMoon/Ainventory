@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { HQ_COPY, HQ_TOOL_COPY, resolveHqLang } from '../hqCopy.ts';
 import type { HqLang } from '../hqCopy.ts';
+import { HQ_CLIENT_BRAND } from '../hqBrand.ts';
 import { buildConnectSnippets } from './connectSnippets.ts';
 import { signupNoticeFor } from './signupNotice.ts';
 import type { ConnectSnippet } from './connectSnippets.ts';
@@ -92,6 +93,17 @@ export function ConnectPage({ initialLang }: { initialLang?: HqLang }) {
       <h1>{t.title}</h1>
       <p className="hq-connect-lede">{t.lede}</p>
       {message ? <p className="hq-connect-message" role="status">{message}</p> : null}
+      {state?.kind === 'signed-out' ? (
+        <div className="hq-connect-auth-actions">
+          <a
+            className="hq-connect-btn"
+            href={`${HQ_CLIENT_BRAND.apiBase}/auth/google/start`}
+            data-testid="hq-connect-signin-google"
+          >
+            {t.signInGoogle}
+          </a>
+        </div>
+      ) : null}
       {agent ? <AgentCard agent={agent} lang={lang} /> : null}
       {agent && !key ? (
         <button type="button" className="hq-connect-btn" data-testid="hq-connect-get-key" onClick={requestKey}>{t.getKey}</button>

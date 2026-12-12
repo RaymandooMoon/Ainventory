@@ -35,6 +35,7 @@ export function useSliceLiveEffects(s: ReturnType<typeof useSliceCoreState>) {
     setRightDrawer,
     setInboxInitialTab,
     hudHidden,
+    setChairmanAuthenticated,
     setProjectSnapshot,
     setProjectRefreshing,
     setActivityLog,
@@ -61,6 +62,7 @@ export function useSliceLiveEffects(s: ReturnType<typeof useSliceCoreState>) {
     notifyIfEnabled,
     nextThinkAtByAgentRef,
     thinkingLockRef,
+    brainAutoDisabledRef,
     triggerAgentBrainThink,
     mooncrewMode,
     mooncrewBasePack,
@@ -129,6 +131,28 @@ export function useSliceLiveEffects(s: ReturnType<typeof useSliceCoreState>) {
     };
   }, [pack.tenant.tenantId, mooncrewMode]);
 
+  // Probe real Chairman session status so AIN Talk never shows a false authenticated badge to guests
+  useEffect(() => {
+    if (mooncrewMode || publicViewMode) {
+      setChairmanAuthenticated(false);
+      return undefined;
+    }
+    let cancelled = false;
+    void fetch('/api/dev-hq/state', { credentials: 'include', cache: 'no-store' })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((data: { chairmanAuthenticated?: boolean } | null) => {
+        if (!cancelled) {
+          setChairmanAuthenticated(Boolean(data?.chairmanAuthenticated));
+        }
+      })
+      .catch(() => {
+        if (!cancelled) setChairmanAuthenticated(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [mooncrewMode, publicViewMode, setChairmanAuthenticated]);
+
   // Independent per-agent free-will scheduler: each executive follows their own nextThinkSec rhythm
   useEffect(() => {
     if (publicViewMode || snapshot?.autonomousRoamEnabled === false) return undefined;
@@ -144,7 +168,7 @@ export function useSliceLiveEffects(s: ReturnType<typeof useSliceCoreState>) {
     }
 
     const pollIndependentWills = () => {
-      if (document.visibilityState !== 'visible' || thinkingLockRef.current) return;
+      if (document.visibilityState !== 'visible' || thinkingLockRef.current || brainAutoDisabledRef.current) return;
       const snap = ctrlRef.current?.getSnapshot();
       if (!snap || snap.actors.length === 0) return;
       const now = Date.now();

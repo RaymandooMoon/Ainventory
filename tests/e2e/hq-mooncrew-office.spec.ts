@@ -54,6 +54,16 @@ test.describe('[UPM-HQ-06] Mooncrew office in the executive suite', () => {
     await picker.getByRole('button', { name: '자동' }).click();
     await expect(picker.getByRole('button', { name: '자동' })).toHaveAttribute('aria-pressed', 'true');
     expect(puts).toEqual(['pulse', null]);
+
+    // Panel collapses cleanly to a single header row and re-expands
+    const toggle = page.getByTestId('mooncrew-panel-toggle');
+    await expect(toggle).toHaveAttribute('aria-expanded', 'true');
+    await toggle.click();
+    await expect(toggle).toHaveAttribute('aria-expanded', 'false');
+    await expect(picker).toHaveCount(0);
+    await toggle.click();
+    await expect(toggle).toHaveAttribute('aria-expanded', 'true');
+    await expect(picker).toBeVisible();
   });
 
   test('[UPM-HQ-06] the default executive suite is unchanged without the flag', async ({ page }) => {

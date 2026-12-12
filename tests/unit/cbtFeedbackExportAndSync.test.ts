@@ -233,6 +233,23 @@ describe('Cloud Run Secret Binding Resolver (Auto-Preserve & Auto-Detect CBT_BAT
     assert.equal(byFlag.cbtBatchBound, true);
     assert.ok(byFlag.spec.includes('CBT_BATCH_API_TOKEN=AINVENTORY_CBT_BATCH_API_TOKEN:latest'));
   });
+
+  it('auto-binds Mooncrew HQ optional secrets when enabled in GCP Secret Manager', () => {
+    const res = resolveCloudRunSecretBindings({
+      existingServiceJson: null,
+      enabledSecretNames: [
+        'AINVENTORY_HQ_OAUTH_STATE_SECRET',
+        'AINVENTORY_HQ_CREDENTIAL_ENC_KEY',
+        'AINVENTORY_HQ_AUDIT_HASH_SALT',
+        'AINVENTORY_HQ_DO_INTERNAL_SIGNING_KEY',
+      ],
+      explicitEnableCbtBatch: false,
+    });
+    assert.ok(res.spec.includes('HQ_OAUTH_STATE_SECRET=AINVENTORY_HQ_OAUTH_STATE_SECRET:latest'));
+    assert.ok(res.spec.includes('HQ_CREDENTIAL_ENC_KEY=AINVENTORY_HQ_CREDENTIAL_ENC_KEY:latest'));
+    assert.ok(res.spec.includes('HQ_AUDIT_HASH_SALT=AINVENTORY_HQ_AUDIT_HASH_SALT:latest'));
+    assert.ok(res.spec.includes('HQ_DO_INTERNAL_SIGNING_KEY=AINVENTORY_HQ_DO_INTERNAL_SIGNING_KEY:latest'));
+  });
 });
 
 describe('CBT Triage Backfill (--all-pending) & Pipeline Wiring Contracts', () => {

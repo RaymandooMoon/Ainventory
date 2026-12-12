@@ -29,6 +29,7 @@ type Props = {
 export function MooncrewOfficePanel({ office, live, onChanged }: Props) {
   const [busyId, setBusyId] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  const [collapsed, setCollapsed] = useState<boolean>(false);
   if (!office) return null;
 
   if (office.kind !== 'ready') {
@@ -57,34 +58,55 @@ export function MooncrewOfficePanel({ office, live, onChanged }: Props) {
   };
 
   return (
-    <aside className="mc-office-panel" data-testid="mooncrew-office-panel" aria-label="Mooncrew 승인 요청">
+    <aside
+      className={collapsed ? 'mc-office-panel is-collapsed' : 'mc-office-panel'}
+      data-testid="mooncrew-office-panel"
+      data-collapsed={collapsed ? 'true' : 'false'}
+      aria-label="Mooncrew 승인 요청"
+    >
       <header className="mc-office-head">
-        <strong>승인 요청 {office.approvals.length}건</strong>
-        <span className={live ? 'mc-office-live is-on' : 'mc-office-live'}>{live ? '실시간' : '15초마다 갱신'}</span>
+        <div className="mc-office-head-meta">
+          <strong className="mc-office-title-num">승인 요청 {office.approvals.length}건</strong>
+          <span className={live ? 'mc-office-live is-on' : 'mc-office-live'}>{live ? '실시간' : '15초마다 갱신'}</span>
+        </div>
+        <button
+          type="button"
+          className="mc-office-toggle"
+          data-testid="mooncrew-panel-toggle"
+          aria-expanded={!collapsed}
+          aria-label={collapsed ? 'Mooncrew 패널 펼치기' : 'Mooncrew 패널 접기'}
+          onClick={() => setCollapsed((prev) => !prev)}
+        >
+          {collapsed ? '펼치기' : '접기'}
+        </button>
       </header>
-      {office.agents.length === 0 ? (
-        <p className="mc-office-text">아직 연결된 AI가 없어요.</p>
-      ) : office.approvals.length === 0 ? (
-        <p className="mc-office-text">지금은 기다리는 요청이 없어요.</p>
-      ) : (
-        <ul className="mc-office-list">
-          {office.approvals.slice(0, 5).map((ap) => (
-            <li key={ap.id} className="mc-office-item" data-testid="mooncrew-approval">
-              <span className="mc-office-who">{names.get(ap.agentId) ?? 'AI'}</span>
-              <span className="mc-office-title">{ap.title}</span>
-              <span className="mc-office-actions">
-                <button type="button" className="mc-office-btn" disabled={busyId === ap.id} onClick={() => void decide(ap.id, 'approved')}>승인</button>
-                <button type="button" className="mc-office-btn is-ghost" disabled={busyId === ap.id} onClick={() => void decide(ap.id, 'rejected')}>거절</button>
-              </span>
-            </li>
-          ))}
-        </ul>
-      )}
-      {notice ? <p className="mc-office-notice" role="status">{notice}</p> : null}
-      {office.agents.length > 0 ? (
-        <MooncrewCharacterPicker workspaceId={office.workspaceId} agents={office.agents} onSaved={onChanged} />
+      {!collapsed ? (
+        <>
+          {office.agents.length === 0 ? (
+            <p className="mc-office-text">아직 연결된 AI가 없어요.</p>
+          ) : office.approvals.length === 0 ? (
+            <p className="mc-office-text">지금은 기다리는 요청이 없어요.</p>
+          ) : (
+            <ul className="mc-office-list">
+              {office.approvals.slice(0, 5).map((ap) => (
+                <li key={ap.id} className="mc-office-item" data-testid="mooncrew-approval">
+                  <span className="mc-office-who">{names.get(ap.agentId) ?? 'AI'}</span>
+                  <span className="mc-office-title">{ap.title}</span>
+                  <span className="mc-office-actions">
+                    <button type="button" className="mc-office-btn" disabled={busyId === ap.id} onClick={() => void decide(ap.id, 'approved')}>승인</button>
+                    <button type="button" className="mc-office-btn is-ghost" disabled={busyId === ap.id} onClick={() => void decide(ap.id, 'rejected')}>거절</button>
+                  </span>
+                </li>
+              ))}
+            </ul>
+          )}
+          {notice ? <p className="mc-office-notice" role="status">{notice}</p> : null}
+          {office.agents.length > 0 ? (
+            <MooncrewCharacterPicker workspaceId={office.workspaceId} agents={office.agents} onSaved={onChanged} />
+          ) : null}
+          <a className="mc-office-link" href="/hq/">AI 연결 관리</a>
+        </>
       ) : null}
-      <a className="mc-office-link" href="/hq/">AI 연결 관리</a>
     </aside>
   );
 }

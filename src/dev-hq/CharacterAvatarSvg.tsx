@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import type { CharacterAvatarStyle, DevHqSkinMode } from './devHqTypes';
-import { getPortraitUrl } from './officeStageAssets';
+import { getPortraitUrl, hasPortraitAsset } from './officeStageAssets';
 
 const HAIR_MAP: Record<string, string> = {
   'obsidian-silver-streak': '#252830',
@@ -52,10 +52,11 @@ export const CharacterAvatarSvg: React.FC<CharacterAvatarSvgProps> = ({
   size = 64,
   label,
 }) => {
-  const portraitSrc = getPortraitUrl(label, skin);
+  const canUsePortrait = hasPortraitAsset(label);
+  const portraitSrc = canUsePortrait ? getPortraitUrl(label, skin) : '';
   const [failedSrc, setFailedSrc] = useState<string | null>(null);
 
-  if (failedSrc !== portraitSrc) {
+  if (canUsePortrait && failedSrc !== portraitSrc) {
     return (
       <img
         src={portraitSrc}

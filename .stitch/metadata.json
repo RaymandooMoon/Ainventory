@@ -238,8 +238,8 @@
       "customColor": "#ffffff"
     }
   ],
-  "lastSyncTime": "2026-12-12T04:00:00.000Z",
-  "screenCount": 84,
+  "lastSyncTime": "2026-12-12T05:30:00.000Z",
+  "screenCount": 86,
   "screens": {
     "site-hero-variant-a": {
       "id": "576bdec0e56c4f099df84debd60440c4",
@@ -1679,6 +1679,88 @@
         "html": ".stitch/designs/hq-pix-parts-2-stitch.html"
       },
       "status": "awaiting-selection"
+    },
+    "wardrobe-empty-state-variant-a": {
+      "id": "74120c17d6f14175a161434cc6972490",
+      "sourceScreen": "projects/11505180160165595336/screens/74120c17d6f14175a161434cc6972490",
+      "variantLabel": "WardrobeView Empty States (3-Case) — Variant A (Quiet Editorial Atelier Focus)",
+      "title": "iNVTRY — 옷장 빈 화면 상태 비교 (Empty States)",
+      "screenType": "DESIGN",
+      "deviceType": "MOBILE",
+      "designSystem": "assets/98bc4c44edea4f0898f4a037ca720090",
+      "pair": "wardrobe-empty-state",
+      "direction": "A",
+      "screenLabel": "옷장(WardrobeView) 빈 상태 3종 · A안 (조용한 아틀리에 단일 포커스형)",
+      "width": 780,
+      "height": 2402,
+      "renderWidth": 780,
+      "renderHeight": 2402,
+      "localFiles": {
+        "html": ".stitch/designs/wardrobe-empty-state-variant-a.html",
+        "png": ".stitch/designs/wardrobe-empty-state-variant-a.png"
+      },
+      "syncedAt": "2026-12-12T05:30:00.000Z",
+      "status": "awaiting-selection"
+    },
+    "wardrobe-empty-state-variant-b": {
+      "id": "6fb96ce0410f4645bfe80afca570d98a",
+      "sourceScreen": "projects/11505180160165595336/screens/6fb96ce0410f4645bfe80afca570d98a",
+      "variantLabel": "WardrobeView Empty States (3-Case) — Variant B (Structured 3-State Segment + Action Bento)",
+      "title": "iNVTRY — 옷장 빈 상태 3종 벤토 (내 옷장 · 사고 싶은 옷 · 검색 결과 없음)",
+      "screenType": "DESIGN",
+      "deviceType": "MOBILE",
+      "designSystem": "assets/98bc4c44edea4f0898f4a037ca720090",
+      "pair": "wardrobe-empty-state",
+      "direction": "B",
+      "screenLabel": "옷장(WardrobeView) 빈 상태 3종 · B안 (3상태 세그먼트 + 퀵 액션 벤토형)",
+      "width": 780,
+      "height": 2456,
+      "renderWidth": 780,
+      "renderHeight": 2456,
+      "localFiles": {
+        "html": ".stitch/designs/wardrobe-empty-state-variant-b.html",
+        "png": ".stitch/designs/wardrobe-empty-state-variant-b.png"
+      },
+      "syncedAt": "2026-12-12T05:30:00.000Z",
+      "status": "awaiting-selection"
+    },
+    "mooncrew-office-panel-stitch-a": {
+      "id": "48c39c449afe4dad833346ddaece9d79",
+      "sourceScreen": "projects/11505180160165595336/screens/48c39c449afe4dad833346ddaece9d79",
+      "title": "Mooncrew AI HQ — Dark Monochrome Virtual Office (Variant A: Bottom-Right Collapsible Panel)",
+      "screenType": "DESIGN",
+      "deviceType": "DESKTOP",
+      "designSystem": "assets/98bc4c44edea4f0898f4a037ca720090",
+      "pair": "mooncrew-office-panel-polish",
+      "direction": "A",
+      "screenLabel": "UPM-HQ-06 · Mooncrew 패널 우하단 도킹 + 접기/펼치기 (좌하단 대회의실 이동 포털 비겹침)",
+      "width": 2560,
+      "height": 2048,
+      "files": {
+        "png": ".stitch/designs/mooncrew-office-panel-stitch-a.png",
+        "html": ".stitch/designs/mooncrew-office-panel-stitch-a.html"
+      },
+      "syncedAt": "2026-12-12T06:25:00.000Z",
+      "status": "selected"
+    },
+    "mooncrew-office-panel-stitch-b": {
+      "id": "f482c235ddbf4cebab82f5d52740decb",
+      "sourceScreen": "projects/11505180160165595336/screens/f482c235ddbf4cebab82f5d52740decb",
+      "title": "Mooncrew AI HQ — Dark Monochrome Virtual AI Office (Variant B: Top-Right Side Drawer)",
+      "screenType": "DESIGN",
+      "deviceType": "DESKTOP",
+      "designSystem": "assets/98bc4c44edea4f0898f4a037ca720090",
+      "pair": "mooncrew-office-panel-polish",
+      "direction": "B",
+      "screenLabel": "UPM-HQ-06 · Mooncrew 우상단 세로 사이드 드로어 시안",
+      "width": 2560,
+      "height": 2048,
+      "files": {
+        "png": ".stitch/designs/mooncrew-office-panel-stitch-b.png",
+        "html": ".stitch/designs/mooncrew-office-panel-stitch-b.html"
+      },
+      "syncedAt": "2026-12-12T06:25:00.000Z",
+      "status": "alternative"
     }
   },
   "metadata": {

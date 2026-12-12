@@ -188,4 +188,63 @@ describe('Cloudflare Worker — ainvtry.com/app SPA, OAuth Reverse Proxy & Sandb
     );
     assert.equal(postRes.status, 405);
   });
+
+  it('[UPM-HQ-06] forwards x-hq-request CSRF header on /api/hq/* routes and allows configured HQ_REALTIME_ORIGIN wss in CSP', async () => {
+    let seenHqHeader: string | null = null;
+    let seenOtherHeader: string | null = null;
+    const mockFetch = async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
+      const url = String(input);
+      const headers = new Headers(init?.headers);
+      if (url.includes('/api/hq/')) {
+        seenHqHeader = headers.get('x-hq-request');
+      } else {
+        seenOtherHeader = headers.get('x-hq-request');
+      }
+      return new Response(JSON.stringify({ ok: true }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    };
+
+    const worker = createWorkerHandler(mockFetch as typeof fetch);
+
+    const hqRes = await worker.fetch(
+      new Request('https://ainvtry.com/api/hq/v1/workspaces/ws1/ws-ticket', {
+        method: 'POST',
+        headers: {
+          Cookie: '__Host-hq_session=sess_1',
+          'x-hq-request': '1',
+          'content-type': 'application/json',
+        },
+        body: '{}',
+      }),
+      { API_UPSTREAM_ORIGIN: 'https://ainventory-api-seoul.run.app' }
+    );
+    assert.equal(hqRes.status, 200);
+    assert.equal(seenHqHeader, '1');
+
+    await worker.fetch(
+      new Request('https://ainvtry.com/api/build-info', {
+        headers: { 'x-hq-request': '1' },
+      }),
+      { API_UPSTREAM_ORIGIN: 'https://ainventory-api-seoul.run.app' }
+    );
+    assert.equal(seenOtherHeader, null);
+
+    const devRes = await worker.fetch(
+      new Request('https://ainvtry.com/dev'),
+      {
+        ASSETS: {
+          fetch: async () => new Response('<!doctype html><html><body>dev</body></html>', {
+            status: 200,
+            headers: { 'Content-Type': 'text/html; charset=utf-8' },
+          }),
+        },
+        HQ_REALTIME_ORIGIN: 'https://ainvtry-hq-realtime-preview.example.workers.dev',
+      }
+    );
+    assert.equal(devRes.status, 200);
+    const csp = devRes.headers.get('content-security-policy') || '';
+    assert.match(csp, /connect-src[^;]*wss:\/\/ainvtry-hq-realtime-preview\.example\.workers\.dev/);
+  });
 });

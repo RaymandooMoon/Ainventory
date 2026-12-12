@@ -6,6 +6,7 @@
 .hq-connect-eyebrow { font-size:12px; letter-spacing:.08em; text-transform:uppercase; color:var(--hq-ink3); margin:0 0 8px; }
 .hq-connect-lede { color:var(--hq-ink2); margin:0 0 32px; }
 .hq-connect-message { padding:16px; border:1px solid var(--hq-line); border-radius:16px; color:var(--hq-ink2); }
+.hq-connect-auth-actions { display:flex; flex-wrap:wrap; gap:12px; margin-top:16px; }
 .hq-connect-agent { display:flex; align-items:center; gap:12px; padding:16px; border:1px solid var(--hq-line); border-radius:16px; margin-bottom:24px; }
 .hq-connect-agent small { display:block; color:var(--hq-ink3); }
 .hq-connect-avatar, .hq-connect-logo { width:48px; height:48px; border-radius:12px; background:var(--hq-surface); display:grid; place-items:center; font-weight:600; flex:none; }

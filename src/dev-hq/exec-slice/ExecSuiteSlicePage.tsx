@@ -28,6 +28,7 @@ export const ExecSuiteSlicePage: React.FC = () => {
     hudHidden,
     ainTalkOpen,
     setAinTalkOpen,
+    chairmanAuthenticated,
     publicViewMode,
     setPublicViewMode,
     mooncrewMode,
@@ -110,14 +111,16 @@ export const ExecSuiteSlicePage: React.FC = () => {
             onClose={() => setAinTalkOpen(false)}
             locale="ko"
             skin="clay-diorama"
-            chairmanAuthenticated={!publicViewMode}
+            chairmanAuthenticated={!publicViewMode && chairmanAuthenticated}
             chairmanToken=""
             simDialogues={ainTalkSimDialogues}
             onFocusActor={handleFocusActorFromAinTalk}
             onRequestChairmanLogin={() => {
               if (publicViewMode) {
                 setPublicViewMode(false);
+                return;
               }
+              window.location.href = '/api/auth/google/start?returnTo=%2Fdev';
             }}
             onChairmanMessageSent={handleAinTalkMessageSent}
             apiBasePath={ainTalkApiBasePath}

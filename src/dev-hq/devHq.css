@@ -1919,6 +1919,15 @@
   transform: translateY(-2px);
 }
 
+/* Lift Dev Monitor FAB/window above the classic bottom inspector dock so it never overlaps leader metadata */
+.devhq-shell:has(.devhq-bottom-dock) .devhq-devmon-fab {
+  bottom: calc(144px + env(safe-area-inset-bottom, 0px));
+}
+
+.devhq-shell:has(.devhq-bottom-dock) .devhq-devmon-window {
+  bottom: calc(144px + env(safe-area-inset-bottom, 0px));
+}
+
 .devhq-devmon-dot {
   width: 8px;
   height: 8px;
