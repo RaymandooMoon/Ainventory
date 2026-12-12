@@ -67,7 +67,7 @@ export function useSliceLiveEffects(s: ReturnType<typeof useSliceCoreState>) {
     setPack,
   } = s;
 
-  useMooncrewOfficeSource({ enabled: mooncrewMode, basePack: mooncrewBasePack, ctrlRef, setPack, setLatestHeadline });
+  const mooncrew = useMooncrewOfficeSource({ enabled: mooncrewMode, basePack: mooncrewBasePack, ctrlRef, setPack, setLatestHeadline });
   useEffect(() => {
     const canvas = canvasRef.current;
     if (!canvas) return undefined;
@@ -457,5 +457,5 @@ export function useSliceLiveEffects(s: ReturnType<typeof useSliceCoreState>) {
     };
   }, [pack.tenant.tenantId, pack.tenant.brandName, pack.tenant.githubRepo, pack.tenant.probeUrl, handleRunLiveProbe, notifyIfEnabled, mooncrewMode]);
 
-  return { handleRunLiveProbe, loadRealProjectSnapshot };
+  return { handleRunLiveProbe, loadRealProjectSnapshot, mooncrew };
 }

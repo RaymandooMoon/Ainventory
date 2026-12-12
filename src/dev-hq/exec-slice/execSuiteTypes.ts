@@ -105,6 +105,13 @@ export interface ExecSuiteSnapshot {
   readonly logs: readonly AutonomousDecisionLog[];
 }
 
+export type ActorStatusTone = 'working' | 'break' | 'blocked' | 'approval' | 'idle';
+
+export interface ActorStatusChip {
+  readonly tone: ActorStatusTone;
+  readonly text: string;
+}
+
 export interface PlatformBridgeVisualEvent {
   readonly agentId: string;
   readonly action: string;
@@ -144,6 +151,7 @@ export interface ExecSuiteController {
   applyAgentBrainDecision: (agentId: ExecId, decision: ExternalBrainDecision, meta?: { modelId?: string }) => void;
   setThinkingAgent: (agentId: ExecId | null) => void;
   setInspectorOpen: (open: boolean) => void;
+  setActorStatusChips: (chips: Readonly<Record<string, ActorStatusChip>>) => void;
   walkAgentToPoint: (agentId: ExecId, u: number, v: number, speech?: string) => void;
   handlePlatformBridgeEvent: (ev: PlatformBridgeVisualEvent) => void;
   hydrateExternalEvents: (events: readonly PlatformBridgeVisualEvent[]) => void;
@@ -198,6 +206,8 @@ export interface ExecSceneMutableState {
   hasSyncedInitialLayoutZoom: boolean;
   lastSnapshotTs: number;
   lastAppliedPackSignature: string;
+  /** Per-actor status pill above the name tag (white-label tenants such as Mooncrew); empty = silent stage. */
+  statusChips: Readonly<Record<string, ActorStatusChip>>;
 }
 
 export type ExecSuiteMountOptions = {

@@ -10,6 +10,7 @@ import { resolvePublicOrigin } from './googleOAuthService.js';
 import { createJsonGzipMiddleware } from './httpCompression.js';
 import { mountMcpAndOAuthRoutes, sweepExpiredMcpOAuthRows } from './mcpRemoteServer.js';
 import { createVtonRouter } from './vtonRouter.js';
+import { resolveHqRealtimeConfig } from './hq/hqRealtime.js';
 
 const app = express();
 const PORT = Number(process.env.PORT || 3000);
@@ -27,6 +28,14 @@ if (
   app.set('trust proxy', 1);
 }
 
+/** The Mooncrew office opens a WebSocket to the hq-realtime worker; allow only that origin, and only when configured. */
+const HQ_REALTIME_CONNECT_SRC = (() => {
+  const config = resolveHqRealtimeConfig(process.env);
+  if (!config) return '';
+  const socket = new URL(config.socketUrl);
+  return ` ${socket.protocol}//${socket.host}`;
+})();
+
 const BASE_CSP_DIRECTIVES = [
   "default-src 'self'",
   "script-src 'self' 'wasm-unsafe-eval' blob: https://accounts.google.com/gsi/client",
@@ -36,7 +45,7 @@ const BASE_CSP_DIRECTIVES = [
   "media-src 'self' blob: data:",
   "worker-src 'self' blob:",
   "frame-src 'self' https://accounts.google.com/gsi/",
-  "connect-src 'self' blob: data: https://accounts.google.com/gsi/ https://api.open-meteo.com https://air-quality-api.open-meteo.com https://appleid.apple.com https://staticimgly.com https://cdn.jsdelivr.net",
+  `connect-src 'self' blob: data: https://accounts.google.com/gsi/ https://api.open-meteo.com https://air-quality-api.open-meteo.com https://appleid.apple.com https://staticimgly.com https://cdn.jsdelivr.net${HQ_REALTIME_CONNECT_SRC}`,
   "object-src 'none'",
   "base-uri 'self'",
 ];

@@ -329,6 +329,9 @@ export function startExecController(
     setThinkingAgent(agentId) {
       st.thinkingAgentId = agentId;
     },
+    setActorStatusChips(chips) {
+      st.statusChips = { ...chips };
+    },
     setInspectorOpen(open) {
       st.inspectorOpen = Boolean(open);
     },

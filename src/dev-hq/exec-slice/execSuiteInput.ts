@@ -22,7 +22,7 @@ import {
   clampStageZoom,
   DEFAULT_STAGE_FOCUS_U,
 } from './stageCameraMath.ts';
-import { SEATED_HEIGHT_SCALE } from './execSuiteHelpers.ts';
+import { seatedHeightScale } from './execCrewSprites.ts';
 import type { ExecScene } from './execSuiteScene.ts';
 
 /** Pointer, pinch and wheel input for the exec-suite renderer. */
@@ -251,7 +251,7 @@ export function createExecInput(s: ExecScene) {
       const sx = rect.ox + ag.u * rect.drawW;
       const isSeatedHit = ag.activity === 'SEATED' || ag.seatedInBoardroom;
       const hitH =
-        ag.bp.heightRatio * rect.drawH * (isSeatedHit ? SEATED_HEIGHT_SCALE[ag.bp.spriteKey] : 1);
+        ag.bp.heightRatio * rect.drawH * (isSeatedHit ? seatedHeightScale(ag.bp.spriteKey) : 1);
       const sy = rect.oy + ag.v * rect.drawH - hitH * 0.5;
       const d = Math.hypot(cx - sx, cy - sy);
       if (d < bestDist) {

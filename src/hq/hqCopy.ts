@@ -27,6 +27,7 @@ const EN = {
   terms: 'Terms',
   legalBack: 'Back to Mooncrew',
   legalLanguage: 'English',
+  openOffice: 'See your office',
 } as const;
 
 export type HqCopyKey = keyof typeof EN;
@@ -52,6 +53,7 @@ const KO: Record<HqCopyKey, string> = {
   terms: '이용약관',
   legalBack: 'Mooncrew로 돌아가기',
   legalLanguage: '한국어',
+  openOffice: '내 사무실 보기',
 };
 
 export const HQ_COPY: Readonly<Record<HqLang, Readonly<Record<HqCopyKey, string>>>> = Object.freeze({ en: EN, ko: KO });

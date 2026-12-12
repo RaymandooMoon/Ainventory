@@ -13,6 +13,7 @@
  * 6. 24 Hollywood Chroma-Key Despilled Sprites + 2.5D depth-sorted foreground occlusion layers.
  */
 
+import { spriteFramePaths, toActorSpriteKey, type ActorSpriteKey } from './execCrewSprites.ts';
 import type { OfficePackManifest } from '../../office-platform/officePackSchema.ts';
 import {
   BOARDROOM_CURTAIN_PATCH_UV,
@@ -373,12 +374,12 @@ export function createExecScene(canvas: HTMLCanvasElement, options: ExecSuiteMou
   };
 
   const sprites = new Map<string, HTMLImageElement>();
-  for (const bp of EXEC_TRIUMVIRATE_BLUEPRINTS) {
-    for (const k of ['walk-0', 'walk-1', 'walk-2', 'walk-3', 'carry', 'type-0', 'type-1', 'type-2']) {
-      const key = `${bp.spriteKey}-${k}`;
-      sprites.set(key, loadImg(`${bpRoot}/sprites-v2/${key}.webp`));
+  function ensureSpriteFrames(key: ActorSpriteKey) {
+    for (const [frame, url] of spriteFramePaths(key, bpRoot)) {
+      if (!sprites.has(frame)) sprites.set(frame, loadImg(url));
     }
   }
+  for (const bp of EXEC_TRIUMVIRATE_BLUEPRINTS) ensureSpriteFrames(bp.spriteKey);
 
   const chairSprites = loadChairSpriteBank(loadImg);
   const chairEntities = createInitialChairEntities();
@@ -436,6 +437,7 @@ export function createExecScene(canvas: HTMLCanvasElement, options: ExecSuiteMou
   };
   st.lastSnapshotTs = 0;
   st.lastAppliedPackSignature = '';
+  st.statusChips = {};
 
   function swapImgIfChanged(target: HTMLImageElement, nextUrl?: string): HTMLImageElement {
     if (!nextUrl || target.getAttribute('data-src') === nextUrl) return target;
@@ -444,9 +446,10 @@ export function createExecScene(canvas: HTMLCanvasElement, options: ExecSuiteMou
     return im;
   }
 
-  function toValidSpriteKey(raw: string): 'anchor' | 'mirror' | 'forge' {
-    if (raw === 'mirror' || raw === 'forge' || raw === 'anchor') return raw;
-    return 'anchor';
+  function toValidSpriteKey(raw: string): ActorSpriteKey {
+    const key = toActorSpriteKey(raw);
+    ensureSpriteFrames(key);
+    return key;
   }
 
   function applyPackInternal(nextPack: OfficePackManifest) {

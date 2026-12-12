@@ -4,7 +4,8 @@
  * `PlatformBridgeVisualEvent`s the suite already animates (desk work, espresso break, alert, approval).
  */
 import type { OfficePackAgentSpec, OfficePackManifest } from '../../office-platform/officePackSchema.ts';
-import type { PlatformBridgeVisualEvent } from './execSuiteTypes.ts';
+import type { ActorStatusChip, PlatformBridgeVisualEvent } from './execSuiteTypes.ts';
+import { CREW_PORTRAIT_ROOT, CREW_SPRITE_KEYS, CREW_SPRITE_ROOT, crewSpriteKeyFor, type CrewSpriteKey } from './execCrewSprites.ts';
 
 export type MooncrewReportedStatus = {
   readonly status: 'working' | 'break' | 'blocked';
@@ -66,6 +67,7 @@ export function isMooncrewOfficeSource(search: string): boolean {
 }
 
 export const mooncrewActorId = (agentId: string): string => `mc-${agentId}`;
+const seatedAgents = (agents: readonly MooncrewOfficeAgent[]) => agents.slice(0, MOONCREW_MAX_SEATS);
 
 function freshReport(agent: MooncrewOfficeAgent, now: Date): MooncrewReportedStatus | null {
   const report = agent.reportedStatus;
@@ -80,13 +82,38 @@ export function mooncrewStatusKo(agent: MooncrewOfficeAgent, now: Date): string 
   return report.note ? `${STATUS_KO[report.status]} · ${report.note}` : STATUS_KO[report.status];
 }
 
-function toSeat(base: OfficePackManifest, agent: MooncrewOfficeAgent, index: number, now: Date): OfficePackAgentSpec {
+/** Each AI gets its own crew figure: a stable pick from its id, moved to the next free one on a clash. */
+export function assignCrewSpriteKeys(agentIds: readonly string[]): CrewSpriteKey[] {
+  const used = new Set<CrewSpriteKey>();
+  return agentIds.map((id) => {
+    const start = CREW_SPRITE_KEYS.indexOf(crewSpriteKeyFor(id));
+    for (let step = 0; step < CREW_SPRITE_KEYS.length; step++) {
+      const key = CREW_SPRITE_KEYS[(start + step) % CREW_SPRITE_KEYS.length];
+      if (!used.has(key)) {
+        used.add(key);
+        return key;
+      }
+    }
+    return CREW_SPRITE_KEYS[start];
+  });
+}
+
+function toSeat(
+  base: OfficePackManifest,
+  agent: MooncrewOfficeAgent,
+  index: number,
+  crewKey: CrewSpriteKey,
+  now: Date
+): OfficePackAgentSpec {
   const template = base.agents[index % base.agents.length];
   const atDesk = index < DESK_SEATS && index < base.agents.length;
   return {
     ...template,
     ...(atDesk ? {} : { ...BOARDROOM_SEAT, deskId: 'none', roomId: 'boardroom-suite', slotType: 'boardroom-seat' as const }),
     id: mooncrewActorId(agent.id),
+    spriteKey: crewKey,
+    spriteBasePath: CREW_SPRITE_ROOT,
+    portraitSrc: `${CREW_PORTRAIT_ROOT}/${crewKey}.webp?v=7`,
     name: agent.displayName,
     nickname: agent.displayName,
     roleBadge: 'AI',
@@ -117,7 +144,9 @@ export function buildMooncrewOfficePack(
       githubRepo: undefined,
       probeUrl: undefined,
     },
-    agents: input.agents.slice(0, MOONCREW_MAX_SEATS).map((agent, i) => toSeat(base, agent, i, now)),
+    agents: seatedAgents(input.agents).map((agent, i, list) =>
+      toSeat(base, agent, i, assignCrewSpriteKeys(list.map((a) => a.id))[i], now)
+    ),
   };
 }
 
@@ -152,4 +181,33 @@ export function mooncrewBridgeEvents(
     events.push({ agentId: mooncrewActorId(ap.agentId), action: 'APPROVAL_REQUEST', sourceApp: SOURCE_APP, title: ap.title });
   }
   return events;
+}
+
+/** Pill above each AI: a pending approval wins, then the fresh self-report, else "waiting". */
+export function mooncrewStatusChips(snapshot: MooncrewOfficeSnapshot, now: Date): Record<string, ActorStatusChip> {
+  const chips: Record<string, ActorStatusChip> = {};
+  for (const agent of seatedAgents(snapshot.agents)) {
+    const pending = snapshot.approvals.filter((a) => a.agentId === agent.id && a.status === 'pending').length;
+    const report = freshReport(agent, now);
+    chips[mooncrewActorId(agent.id)] =
+      pending > 0
+        ? { tone: 'approval', text: `승인 요청 ${pending}건` }
+        : report
+          ? { tone: report.status, text: report.note || STATUS_KO[report.status] }
+          : { tone: 'idle', text: '대기 중' };
+  }
+  return chips;
+}
+
+const REFRESH_EVENT_TYPES = new Set(['agent.created', 'agent.status', 'approval.created', 'approval.decided', 'appearance.accepted']);
+
+/** True when a realtime socket message means the office should re-read the workspace now. */
+export function isMooncrewRefreshMessage(raw: unknown): boolean {
+  if (typeof raw !== 'string' || raw.length > 8192) return false;
+  try {
+    const msg = JSON.parse(raw) as { kind?: unknown; event?: { type?: unknown } };
+    return msg.kind === 'event' && typeof msg.event?.type === 'string' && REFRESH_EVENT_TYPES.has(msg.event.type);
+  } catch {
+    return false;
+  }
 }

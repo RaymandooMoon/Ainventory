@@ -1,0 +1,70 @@
+/**
+ * Crew characters for the executive suite. The three executives (anchor, mirror, forge) have the
+ * full sprites-v2 frame set; the other 13 HQ staff figures come from the same 3D clay family with
+ * five poses (stand, walk, walk-handsfree, seated, seated-back). White-label tenants such as
+ * Mooncrew seat their own AIs as these crew characters instead of the iNVTRY executives.
+ */
+export const EXEC_SPRITE_KEYS = ['anchor', 'mirror', 'forge'] as const;
+export type ExecSpriteKey = (typeof EXEC_SPRITE_KEYS)[number];
+
+export const CREW_SPRITE_KEYS = [
+  'aegis', 'bridge', 'canvas', 'conduit', 'gavel', 'ledger', 'prism',
+  'pulse', 'runway', 'spark', 'vault', 'voxel', 'weaver',
+] as const;
+export type CrewSpriteKey = (typeof CREW_SPRITE_KEYS)[number];
+export type ActorSpriteKey = ExecSpriteKey | CrewSpriteKey;
+
+export const CREW_SPRITE_ROOT = '/assets/dev-hq/sprites/clay';
+export const CREW_PORTRAIT_ROOT = '/assets/dev-hq/portraits/clay';
+const EXEC_V2_FRAMES = ['walk-0', 'walk-1', 'walk-2', 'walk-3', 'carry', 'type-0', 'type-1', 'type-2'] as const;
+const CREW_POSES = ['', '-walk', '-walk-handsfree', '-seated', '-seated-back'] as const;
+
+/** Calibrated seated/standing height ratios; crew figures share the clay proportions. */
+const SEATED_SCALE: Record<ExecSpriteKey, number> = { anchor: 0.94, mirror: 0.86, forge: 0.83 };
+const CREW_SEATED_SCALE = 0.88;
+
+export function isExecSpriteKey(key: string): key is ExecSpriteKey {
+  return (EXEC_SPRITE_KEYS as readonly string[]).includes(key);
+}
+
+export function isCrewSpriteKey(key: string): key is CrewSpriteKey {
+  return (CREW_SPRITE_KEYS as readonly string[]).includes(key);
+}
+
+export function toActorSpriteKey(raw: string): ActorSpriteKey {
+  return isExecSpriteKey(raw) || isCrewSpriteKey(raw) ? raw : 'anchor';
+}
+
+export function seatedHeightScale(key: string): number {
+  return isExecSpriteKey(key) ? SEATED_SCALE[key] : CREW_SEATED_SCALE;
+}
+
+/** Image paths a sprite key needs, keyed by the frame name the renderer asks for. */
+export function spriteFramePaths(key: ActorSpriteKey, execRoot: string): ReadonlyArray<readonly [string, string]> {
+  if (isExecSpriteKey(key)) return EXEC_V2_FRAMES.map((f) => [`${key}-${f}`, `${execRoot}/sprites-v2/${key}-${f}.webp`] as const);
+  return CREW_POSES.map((p) => [`${key}${p}`, `${CREW_SPRITE_ROOT}/${key}${p}.webp?v=7`] as const);
+}
+
+/**
+ * Frame for a crew figure. Desk seats other than the CEO desk face away from the camera, like
+ * the executives' sprites-v2 typing frames; boardroom seats face away too.
+ */
+export function resolveCrewFrame(
+  key: CrewSpriteKey,
+  pose: { seated: boolean; walking: boolean; deskId: string; stride: number; carrying: boolean }
+): string {
+  if (pose.seated) return pose.deskId === 'ceo' ? `${key}-seated` : `${key}-seated-back`;
+  if (pose.walking && !pose.carrying) return pose.stride % 2 === 0 ? `${key}-walk` : `${key}-walk-handsfree`;
+  if (pose.walking) return `${key}-walk`;
+  return key;
+}
+
+/** Stable pick so the same AI always looks the same across reloads and devices. */
+export function crewSpriteKeyFor(id: string): CrewSpriteKey {
+  let h = 2166136261;
+  for (let i = 0; i < id.length; i++) {
+    h ^= id.charCodeAt(i);
+    h = Math.imul(h, 16777619);
+  }
+  return CREW_SPRITE_KEYS[(h >>> 0) % CREW_SPRITE_KEYS.length];
+}

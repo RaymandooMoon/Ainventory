@@ -7,10 +7,15 @@ import {
   MOONCREW_MAX_SEATS,
   buildMooncrewOfficePack,
   isMooncrewOfficeSource,
+  assignCrewSpriteKeys,
+  isMooncrewRefreshMessage,
   mooncrewBridgeEvents,
+  mooncrewStatusChips,
   mooncrewStatusKo,
   type MooncrewOfficeAgent,
 } from '../../src/dev-hq/exec-slice/mooncrewOfficeBridge.ts';
+import { resolveCrewFrame, seatedHeightScale, spriteFramePaths, toActorSpriteKey } from '../../src/dev-hq/exec-slice/execCrewSprites.ts';
+import { clipChipText } from '../../src/dev-hq/exec-slice/execStatusChips.ts';
 
 const NOW = new Date('2026-12-12T10:00:00.000Z');
 const fresh = (status: 'working' | 'break' | 'blocked', note: string | null = null) => ({
@@ -113,5 +118,61 @@ describe('mooncrewBridgeEvents', () => {
     const ap = { id: 'p1', agentId: 'a', title: '배포 승인', detail: '', status: 'pending', createdAt: NOW.toISOString() };
     const events = mooncrewBridgeEvents(null, { agents: [agent('a', { reportedStatus: fresh('working') })], approvals: [ap] }, NOW);
     assert.deepEqual(events.map((e) => e.action), ['WORKING']);
+  });
+});
+
+describe('crew figures', () => {
+  const base = createDefaultInvtryOfficePack();
+
+  it('gives every seated AI its own non-executive figure, stable across calls', () => {
+    const ids = ['a', 'b', 'c', 'd', 'e', 'f'];
+    const keys = assignCrewSpriteKeys(ids);
+    assert.equal(new Set(keys).size, ids.length);
+    assert.deepEqual(assignCrewSpriteKeys(ids), keys);
+    assert.ok(keys.every((k) => !['anchor', 'mirror', 'forge'].includes(k)));
+    const pack = buildMooncrewOfficePack(base, { workspaceId: 'w', agents: ids.map((id) => agent(id)) }, NOW);
+    assert.deepEqual(pack.agents.map((a) => a.spriteKey), keys);
+    assert.match(pack.agents[0].portraitSrc, /^\/assets\/dev-hq\/portraits\/clay\/[a-z]+\.webp/);
+  });
+
+  it('maps crew poses to the clay pose set and keeps executives on sprites-v2', () => {
+    assert.equal(resolveCrewFrame('pulse', { seated: true, walking: false, deskId: 'ceo', stride: 0, carrying: false }), 'pulse-seated');
+    assert.equal(resolveCrewFrame('pulse', { seated: true, walking: false, deskId: 'aro', stride: 0, carrying: false }), 'pulse-seated-back');
+    assert.equal(resolveCrewFrame('pulse', { seated: false, walking: true, deskId: 'aro', stride: 1, carrying: false }), 'pulse-walk-handsfree');
+    assert.equal(resolveCrewFrame('pulse', { seated: false, walking: false, deskId: 'aro', stride: 0, carrying: false }), 'pulse');
+    assert.equal(toActorSpriteKey('unknown'), 'anchor');
+    assert.ok(spriteFramePaths('forge', '/x').every(([, url]) => url.startsWith('/x/sprites-v2/')));
+    assert.equal(spriteFramePaths('pulse', '/x').length, 5);
+    assert.ok(seatedHeightScale('pulse') > 0.5 && seatedHeightScale('anchor') === 0.94);
+  });
+});
+
+describe('mooncrewStatusChips', () => {
+  it('prefers a pending approval, then the fresh report, then waiting', () => {
+    const ap = { id: 'p1', agentId: 'a', title: 't', detail: '', status: 'pending', createdAt: NOW.toISOString() };
+    const chips = mooncrewStatusChips(
+      { agents: [agent('a', { reportedStatus: fresh('working') }), agent('b', { reportedStatus: fresh('blocked', 'CI 실패') }), agent('c')], approvals: [ap] },
+      NOW
+    );
+    assert.deepEqual(chips, {
+      'mc-a': { tone: 'approval', text: '승인 요청 1건' },
+      'mc-b': { tone: 'blocked', text: 'CI 실패' },
+      'mc-c': { tone: 'idle', text: '대기 중' },
+    });
+  });
+
+  it('clips long notes on code points', () => {
+    assert.equal(clipChipText('😀'.repeat(30)), `${'😀'.repeat(21)}…`);
+    assert.equal(clipChipText('  짧은   메모 '), '짧은 메모');
+  });
+});
+
+describe('isMooncrewRefreshMessage', () => {
+  it('refreshes on workspace events only', () => {
+    assert.equal(isMooncrewRefreshMessage(JSON.stringify({ kind: 'event', event: { type: 'agent.status' } })), true);
+    assert.equal(isMooncrewRefreshMessage(JSON.stringify({ kind: 'event', event: { type: 'usage.updated' } })), false);
+    assert.equal(isMooncrewRefreshMessage(JSON.stringify({ kind: 'pong' })), false);
+    assert.equal(isMooncrewRefreshMessage('not json'), false);
+    assert.equal(isMooncrewRefreshMessage(new ArrayBuffer(4)), false);
   });
 });
