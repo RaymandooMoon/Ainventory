@@ -5,6 +5,7 @@
     ".agent/rules/common/security.md",
     ".agent/rules/common/testing.md",
     ".agent/rules/common/user-process-map-gate.md",
+    ".agent/rules/web/stitch-first-ui.md",
     ".agent/rules/web/humanizer-ui-gate.md",
     ".agent/rules/web/design-quality.md"
   ],
