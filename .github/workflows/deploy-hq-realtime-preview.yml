@@ -1,0 +1,74 @@
+# Mooncrew realtime worker PREVIEW (chairman decision D7: "preview deploy now, then measure cost").
+# Manual only. Deploys workers/hq-realtime [env.preview] to its workers.dev URL as
+# `ainvtry-hq-realtime-preview`. Production (`ainvtry-hq-realtime`) is untouched and
+# nothing in the app points at the preview, so it serves no real traffic.
+name: Deploy Mooncrew realtime preview (manual)
+
+on:
+  workflow_dispatch:
+    inputs:
+      rotate_signing_key:
+        description: 'Generate a new HQ_DO_INTERNAL_SIGNING_KEY for the preview (needed on the first run)'
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: cloudflare-hq-realtime-preview
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    name: Deploy hq-realtime [env.preview]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: workers/hq-realtime
+    env:
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Check Cloudflare secrets
+        shell: bash
+        run: |
+          if [ -z "${CLOUDFLARE_API_TOKEN}" ] || [ -z "${CLOUDFLARE_ACCOUNT_ID}" ]; then
+            echo "::error::CLOUDFLARE_API_TOKEN / CLOUDFLARE_ACCOUNT_ID repository secrets are missing."
+            exit 1
+          fi
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Install wrangler
+        run: npm install --prefix /tmp/wrangler-cli --no-save wrangler@4
+
+      - name: Deploy preview
+        run: /tmp/wrangler-cli/node_modules/.bin/wrangler deploy --config wrangler.toml --env preview
+
+      - name: Set preview signing key (generated here, never printed)
+        if: ${{ inputs.rotate_signing_key }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          openssl rand -hex 32 | /tmp/wrangler-cli/node_modules/.bin/wrangler secret put HQ_DO_INTERNAL_SIGNING_KEY --config wrangler.toml --env preview > /dev/null
+          echo "Preview signing key set."
+
+      - name: Smoke test /health
+        shell: bash
+        run: |
+          set -euo pipefail
+          SUBDOMAIN="$(curl -fsS -H "Authorization: Bearer ${CLOUDFLARE_API_TOKEN}" \
+            "https://api.cloudflare.com/client/v4/accounts/${CLOUDFLARE_ACCOUNT_ID}/workers/subdomain" | jq -r '.result.subdomain')"
+          URL="https://ainvtry-hq-realtime-preview.${SUBDOMAIN}.workers.dev"
+          for i in 1 2 3 4 5; do
+            if curl -fsS --max-time 10 "${URL}/health"; then echo; echo "Preview is up: ${URL}"; exit 0; fi
+            sleep $((i * 3))
+          done
+          echo "::error::Preview /health did not answer at ${URL}"
+          exit 1

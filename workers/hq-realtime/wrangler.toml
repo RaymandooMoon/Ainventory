@@ -1,5 +1,5 @@
-# Spatial AI HQ realtime worker. NOT DEPLOYED: no route or custom domain is set,
-# and no CI workflow deploys this directory. Deploying needs the chairman's go-ahead
+# Mooncrew realtime worker. Production is NOT DEPLOYED: no route or custom domain is set,
+# and only the manual preview workflow deploys [env.preview]. Production needs the chairman's go-ahead
 # (see docs/handoff/MORNING_DECISIONS.md) and `wrangler secret put HQ_DO_INTERNAL_SIGNING_KEY`.
 name = "ainvtry-hq-realtime"
 main = "src/index.js"
@@ -17,3 +17,16 @@ new_sqlite_classes = ["WorkspaceRoom"]
 [vars]
 # Comma-separated browser origins allowed to open sockets. Empty refuses every socket (fails closed).
 HQ_REALTIME_ALLOWED_ORIGINS = "https://hq.ainvtry.com"
+
+# Preview for cost measurement (chairman decision D7). Deployed only by the manual
+# workflow .github/workflows/deploy-hq-realtime-preview.yml to a workers.dev URL.
+# Nothing points at it: Cloud Run has no HQ_REALTIME_ORIGIN and HQ_ENABLED is off.
+[env.preview]
+workers_dev = true
+
+[[env.preview.durable_objects.bindings]]
+name = "WORKSPACE_ROOM"
+class_name = "WorkspaceRoom"
+
+[env.preview.vars]
+HQ_REALTIME_ALLOWED_ORIGINS = "https://ainvtry.com"
