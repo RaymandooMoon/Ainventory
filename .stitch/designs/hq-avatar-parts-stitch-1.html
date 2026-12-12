@@ -1,0 +1,699 @@
+<!DOCTYPE html>
+
+<html class="light" lang="en"><head>
+<meta charset="utf-8"/>
+<meta content="width=device-width, initial-scale=1.0" name="viewport"/>
+<title>Mooncrew — Avatar parts · v1</title>
+<script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+<link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&amp;display=swap" rel="stylesheet"/>
+<link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&amp;display=swap" rel="stylesheet"/>
+<script id="tailwind-config">
+    tailwind.config = {
+      darkMode: "class",
+      theme: {
+        extend: {
+          "colors": {
+            "danger": "#B91C1C",
+            "atelier-ink-light": "#1D1C1A",
+            "surface-container-low": "#f7f3f2",
+            "secondary": "#5e5e61",
+            "on-background": "#1c1b1b",
+            "secondary-container": "#e1dfe2",
+            "on-error-container": "#93000a",
+            "secondary-fixed": "#e4e2e5",
+            "on-tertiary-fixed-variant": "#4c4544",
+            "atelier-obsidian": "#141413",
+            "primary": "#030304",
+            "tertiary": "#040302",
+            "on-primary-container": "#868587",
+            "atelier-sand": "#D8C3A5",
+            "surface-tertiary": "#E8E8ED",
+            "canvas": "#FAFBFD",
+            "success-surface": "#ECFDF5",
+            "surface-container": "#f1edec",
+            "on-tertiary-container": "#8c8382",
+            "surface-container-highest": "#e5e2e1",
+            "outline": "#77767b",
+            "dark-elevated": "#1C1C1F",
+            "on-secondary": "#ffffff",
+            "dark-muted": "#AEAEB2",
+            "on-error": "#ffffff",
+            "inverse-on-surface": "#f4f0ef",
+            "info-surface": "#EFF6FF",
+            "tertiary-fixed-dim": "#cec4c2",
+            "secondary-fixed-dim": "#c7c6c9",
+            "inverse-primary": "#c8c6c8",
+            "primary-container": "#1d1d1f",
+            "surface-bright": "#fdf8f8",
+            "on-surface": "#1c1b1b",
+            "background": "#fdf8f8",
+            "atelier-cyclorama": "#F4F0E8",
+            "primary-fixed-dim": "#c8c6c8",
+            "inverse-surface": "#313030",
+            "surface-dim": "#ddd9d9",
+            "on-primary-fixed": "#1b1b1d",
+            "error": "#ba1a1a",
+            "on-primary": "#ffffff",
+            "outline-variant": "#c7c6ca",
+            "error-container": "#ffdad6",
+            "surface": "#F5F5F7",
+            "surface-tint": "#5f5e60",
+            "danger-surface": "#FEF2F2",
+            "info": "#1D4ED8",
+            "on-secondary-fixed-variant": "#464649",
+            "on-primary-fixed-variant": "#474649",
+            "tertiary-fixed": "#ebe0de",
+            "dark-ink": "#F5F5F7",
+            "surface-container-high": "#ebe7e7",
+            "surface-container-lowest": "#ffffff",
+            "tertiary-container": "#211c1b",
+            "on-tertiary": "#ffffff",
+            "dark-surface": "#161618",
+            "dark-canvas": "#000000",
+            "surface-variant": "#e5e2e1",
+            "muted": "#6E6E73",
+            "on-secondary-fixed": "#1b1b1e",
+            "on-tertiary-fixed": "#1f1a19",
+            "success": "#065F46",
+            "primary-fixed": "#e4e2e4",
+            "on-secondary-container": "#626265",
+            "atelier-packshot": "#F7F7F5",
+            "on-surface-variant": "#46464a"
+          },
+          "borderRadius": {
+            "DEFAULT": "0.25rem",
+            "lg": "0.5rem",
+            "xl": "0.75rem",
+            "full": "9999px"
+          },
+          "spacing": {
+            "space-md": "16px",
+            "margin": "24px",
+            "lg": "24px",
+            "xs": "4px",
+            "2xl": "40px",
+            "xl": "32px",
+            "space-xl": "32px",
+            "space-2xl": "40px",
+            "space-lg": "24px",
+            "gutter": "16px",
+            "space-sm": "8px",
+            "touch": "48px",
+            "space-xs": "4px",
+            "sm": "8px",
+            "md": "16px"
+          },
+          "fontFamily": {
+            "screen-title": [
+              "\"-apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Pretendard Variable', 'Pretendard', system-ui, sans-serif\""
+            ],
+            "body-md": [
+              "\"-apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Pretendard Variable', 'Pretendard', system-ui, sans-serif\""
+            ],
+            "hero": [
+              "\"-apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Pretendard Variable', 'Pretendard', system-ui, sans-serif\""
+            ],
+            "mono-metric": [
+              "\"'JetBrains Mono', 'SFMono-Regular', Menlo, Consolas, ui-monospace, monospace\""
+            ],
+            "kicker-caps": [
+              "\"-apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Pretendard Variable', 'Pretendard', system-ui, sans-serif\""
+            ],
+            "caption": [
+              "\"-apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Pretendard Variable', 'Pretendard', system-ui, sans-serif\""
+            ],
+            "label-md": [
+              "\"-apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Pretendard Variable', 'Pretendard', system-ui, sans-serif\""
+            ],
+            "headline": [
+              "\"-apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Pretendard Variable', 'Pretendard', system-ui, sans-serif\""
+            ]
+          },
+          "fontSize": {
+            "screen-title": [
+              "1.75rem",
+              {
+                "lineHeight": "1.12",
+                "letterSpacing": "-0.032em",
+                "fontWeight": "740"
+              }
+            ],
+            "body-md": [
+              "0.9375rem",
+              {
+                "lineHeight": "1.48",
+                "letterSpacing": "-0.014em",
+                "fontWeight": "500"
+              }
+            ],
+            "hero": [
+              "2.25rem",
+              {
+                "lineHeight": "1.08",
+                "letterSpacing": "-0.034em",
+                "fontWeight": "750"
+              }
+            ],
+            "mono-metric": [
+              "0.8125rem",
+              {
+                "lineHeight": "1.3",
+                "letterSpacing": "0em",
+                "fontWeight": "600"
+              }
+            ],
+            "kicker-caps": [
+              "0.6875rem",
+              {
+                "lineHeight": "1.2",
+                "letterSpacing": "0.085em",
+                "fontWeight": "700"
+              }
+            ],
+            "caption": [
+              "0.78rem",
+              {
+                "lineHeight": "1.42",
+                "letterSpacing": "-0.008em",
+                "fontWeight": "540"
+              }
+            ],
+            "label-md": [
+              "0.8125rem",
+              {
+                "lineHeight": "1.4",
+                "letterSpacing": "-0.01em",
+                "fontWeight": "640"
+              }
+            ],
+            "headline": [
+              "1.125rem",
+              {
+                "lineHeight": "1.24",
+                "letterSpacing": "-0.022em",
+                "fontWeight": "680"
+              }
+            ]
+          }
+        }
+      }
+    }
+  </script>
+<style>
+    .atelier-checker {
+      background-color: #F7F7F5;
+      background-image:
+        linear-gradient(45deg, rgba(28, 27, 27, 0.028) 25%, transparent 25%),
+        linear-gradient(-45deg, rgba(28, 27, 27, 0.028) 25%, transparent 25%),
+        linear-gradient(45deg, transparent 75%, rgba(28, 27, 27, 0.028) 75%),
+        linear-gradient(-45deg, transparent 75%, rgba(28, 27, 27, 0.028) 75%);
+      background-size: 16px 16px;
+      background-position: 0 0, 0 8px, 8px -8px, -8px 0;
+    }
+  </style>
+</head>
+<body class="bg-background text-on-surface min-h-screen antialiased selection:bg-primary selection:text-on-primary">
+<!-- TopNavBar -->
+<header class="sticky top-0 z-40 w-full bg-surface-container-low dark:bg-dark-surface shadow-sm dark:shadow-none">
+<div class="flex justify-between items-center w-full px-lg max-w-7xl mx-auto h-touch">
+<div class="flex items-center gap-xl">
+<a class="font-screen-title text-screen-title text-on-surface dark:text-dark-ink tracking-tight" href="#">Mooncrew</a>
+<nav class="hidden md:flex items-center gap-sm">
+<a class="px-md py-sm rounded-full text-primary dark:text-dark-ink font-label-md text-label-md bg-surface-container dark:bg-dark-elevated transition-all duration-200 active:scale-95" href="#catalog">Avatar parts · v1</a>
+<a class="px-md py-sm rounded-full text-on-surface-variant dark:text-dark-muted font-label-md text-label-md hover:text-on-surface dark:hover:text-dark-ink hover:bg-surface-container dark:hover:bg-dark-elevated transition-all duration-200 active:scale-95" href="#catalog">Catalog</a>
+<a class="px-md py-sm rounded-full text-on-surface-variant dark:text-dark-muted font-label-md text-label-md hover:text-on-surface dark:hover:text-dark-ink hover:bg-surface-container dark:hover:bg-dark-elevated transition-all duration-200 active:scale-95" href="#poses">Poses</a>
+</nav>
+</div>
+<div class="flex items-center gap-sm">
+<button aria-label="Tune" class="w-10 h-10 rounded-full flex items-center justify-center text-on-surface-variant hover:text-on-surface hover:bg-surface-container transition-all duration-200 active:scale-95" type="button">
+<span class="material-symbols-outlined text-[20px]">tune</span>
+</button>
+<button aria-label="Download" class="w-10 h-10 rounded-full flex items-center justify-center text-on-surface-variant hover:text-on-surface hover:bg-surface-container transition-all duration-200 active:scale-95" type="button">
+<span class="material-symbols-outlined text-[20px]">download</span>
+</button>
+<button class="ml-xs px-md h-9 rounded-full bg-primary text-on-primary font-label-md text-label-md flex items-center gap-sm hover:opacity-90 transition-all duration-200 active:scale-95" id="exportBtn" type="button">
+<span>Export Sheet</span>
+</button>
+</div>
+</div>
+</header>
+<!-- Main Art Board -->
+<main class="max-w-7xl mx-auto px-lg py-xl">
+<!-- Page Header -->
+<section class="mb-xl pb-lg border-b border-outline-variant/50">
+<div class="flex flex-col lg:flex-row lg:items-end lg:justify-between gap-md">
+<div>
+<span class="font-kicker-caps text-kicker-caps text-muted block mb-xs">MOONCREW DESIGN SYSTEM · SPRITE SHEET</span>
+<h1 class="font-hero text-hero text-on-surface">Avatar parts · v1</h1>
+<p class="font-body-md text-body-md text-on-surface-variant mt-sm max-w-2xl">
+            One AI, one character. Parts stack in this order: body, outfit, hair, accessory.
+          </p>
+</div>
+<!-- Pose Legend Chips -->
+<div class="flex flex-wrap items-center gap-sm">
+<span class="font-caption text-caption text-muted mr-xs">Poses:</span>
+<span class="px-md py-xs rounded-full bg-primary text-on-primary font-mono-metric text-mono-metric">idle</span>
+<span class="px-md py-xs rounded-full bg-surface-container text-on-surface-variant font-mono-metric text-mono-metric border border-outline-variant/40">walk</span>
+<span class="px-md py-xs rounded-full bg-surface-container text-on-surface-variant font-mono-metric text-mono-metric border border-outline-variant/40">typing</span>
+<span class="px-md py-xs rounded-full bg-surface-container text-on-surface-variant font-mono-metric text-mono-metric border border-outline-variant/40">laptop</span>
+<span class="px-md py-xs rounded-full bg-surface-container text-on-surface-variant font-mono-metric text-mono-metric border border-outline-variant/40">happy</span>
+<span class="px-md py-xs rounded-full bg-surface-container text-on-surface-variant font-mono-metric text-mono-metric border border-outline-variant/40">worried</span>
+</div>
+</div>
+</section>
+<!-- Two-Column Art Board Grid (~70% Left Catalog / ~30% Right Examples & Poses) -->
+<div class="grid grid-cols-1 lg:grid-cols-12 gap-xl items-start">
+<!-- LEFT COLUMN: Catalog (8 of 12 cols ~ 67%) -->
+<div class="lg:col-span-8 space-y-xl" id="catalog">
+<!-- Row 1: Body (4 tiles) -->
+<section>
+<div class="flex items-baseline justify-between mb-md">
+<div class="flex items-center gap-sm">
+<h2 class="font-headline text-headline text-on-surface">Body</h2>
+<span class="font-mono-metric text-mono-metric text-muted bg-surface-container px-sm py-xs rounded-full">04</span>
+</div>
+<span class="font-caption text-caption text-muted">Layer 1 · Base silhouette</span>
+</div>
+<div class="grid grid-cols-2 sm:grid-cols-4 gap-md" id="grid-body"></div>
+</section>
+<!-- Row 2: Outfit (8 tiles) -->
+<section>
+<div class="flex items-baseline justify-between mb-md">
+<div class="flex items-center gap-sm">
+<h2 class="font-headline text-headline text-on-surface">Outfit</h2>
+<span class="font-mono-metric text-mono-metric text-muted bg-surface-container px-sm py-xs rounded-full">08</span>
+</div>
+<span class="font-caption text-caption text-muted">Layer 2 · Torso &amp; legs</span>
+</div>
+<div class="grid grid-cols-2 sm:grid-cols-4 gap-md" id="grid-outfit"></div>
+</section>
+<!-- Row 3: Hair (8 tiles) -->
+<section>
+<div class="flex items-baseline justify-between mb-md">
+<div class="flex items-center gap-sm">
+<h2 class="font-headline text-headline text-on-surface">Hair</h2>
+<span class="font-mono-metric text-mono-metric text-muted bg-surface-container px-sm py-xs rounded-full">08</span>
+</div>
+<span class="font-caption text-caption text-muted">Layer 3 · Head anchor</span>
+</div>
+<div class="grid grid-cols-2 sm:grid-cols-4 gap-md" id="grid-hair"></div>
+</section>
+<!-- Row 4: Accessory (6 tiles) -->
+<section>
+<div class="flex items-baseline justify-between mb-md">
+<div class="flex items-center gap-sm">
+<h2 class="font-headline text-headline text-on-surface">Accessory</h2>
+<span class="font-mono-metric text-mono-metric text-muted bg-surface-container px-sm py-xs rounded-full">06</span>
+</div>
+<span class="font-caption text-caption text-muted">Layer 4 · Head, neck &amp; chest</span>
+</div>
+<div class="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-6 gap-md" id="grid-accessory"></div>
+</section>
+</div>
+<!-- RIGHT COLUMN: Assembled Examples & All 6 Poses (4 of 12 cols ~ 33%) -->
+<aside class="lg:col-span-4 space-y-xl">
+<!-- Assembled Examples -->
+<section class="bg-surface-container-low rounded-xl p-lg border border-outline-variant/40">
+<div class="flex items-baseline justify-between mb-md">
+<h2 class="font-headline text-headline text-on-surface">Assembled Examples</h2>
+<span class="font-mono-metric text-mono-metric text-muted">3 stacked</span>
+</div>
+<div class="space-y-md" id="assembled-examples"></div>
+</section>
+<!-- All 6 Poses -->
+<section class="bg-surface-container-low rounded-xl p-lg border border-outline-variant/40" id="poses">
+<div class="flex items-baseline justify-between mb-md">
+<h2 class="font-headline text-headline text-on-surface">All 6 Poses</h2>
+<span class="font-mono-metric text-mono-metric text-muted">2×3 grid</span>
+</div>
+<div class="grid grid-cols-2 gap-md" id="poses-grid"></div>
+</section>
+</aside>
+</div>
+</main>
+<!-- Toast Notification -->
+<div class="fixed bottom-lg right-lg z-50 hidden bg-primary text-on-primary px-lg py-md rounded-full shadow-lg font-label-md text-label-md flex items-center gap-sm" id="toast">
+<span class="material-symbols-outlined text-[18px]">check_circle</span>
+<span>Sprite sheet v1 exported</span>
+</div>
+<script>
+    // Shared SVG anchor system (viewBox="0 0 120 160")
+    // 2.5-heads-tall cute proportions, front-facing 3/4 view, flat vector + soft shading
+
+    const SKIN_TONES = {
+      'Porcelain': { base: '#FDE8DF', shade: '#F2CBBF', outline: '#D4A89B' },
+      'Sand':      { base: '#E9C5A0', shade: '#D4A67C', outline: '#B3845B' },
+      'Amber':     { base: '#C68652', shade: '#A86A3B', outline: '#854E26' },
+      'Umber':     { base: '#7B4E34', shade: '#5E3822', outline: '#422515' }
+    };
+
+    function renderBodySVG(toneName, pose = 'idle') {
+      const t = SKIN_TONES[toneName] || SKIN_TONES['Porcelain'];
+      let headY = 48, bodyY = 0;
+      let leftArm = `M39 76 C33 88, 33 98, 37 106`;
+      let rightArm = `M81 76 C87 88, 87 98, 83 106`;
+      let leftLeg = `M49 112 L47 140`;
+      let rightLeg = `M71 112 L73 140`;
+      let face = `
+        <circle cx="54" cy="${headY + 2}" r="2.3" fill="#1D1C1A"/>
+        <circle cx="70" cy="${headY + 2}" r="2.3" fill="#1D1C1A"/>
+        <path d="M58 ${headY + 10} Q62 ${headY + 13} 66 ${headY + 10}" fill="none" stroke="#1D1C1A" stroke-width="1.8" stroke-linecap="round"/>
+      `;
+
+      if (pose === 'walk') {
+        headY = 46;
+        leftArm = `M39 76 C31 84, 29 94, 33 102`;
+        rightArm = `M81 76 C89 84, 91 92, 87 100`;
+        leftLeg = `M49 112 L42 139`;
+        rightLeg = `M71 112 L79 137`;
+      } else if (pose === 'typing') {
+        headY = 50;
+        leftArm = `M39 76 C35 88, 43 96, 51 96`;
+        rightArm = `M81 76 C85 88, 77 96, 69 96`;
+      } else if (pose === 'laptop') {
+        headY = 49;
+        leftArm = `M39 76 C36 88, 44 95, 52 95`;
+        rightArm = `M81 76 C84 88, 76 95, 68 95`;
+      } else if (pose === 'happy') {
+        headY = 45;
+        leftArm = `M39 76 C28 66, 26 56, 30 48`;
+        rightArm = `M81 76 C92 66, 94 56, 90 48`;
+        face = `
+          <path d="M51 ${headY + 2} Q54 ${headY - 2} 57 ${headY + 2}" fill="none" stroke="#1D1C1A" stroke-width="2" stroke-linecap="round"/>
+          <path d="M67 ${headY + 2} Q70 ${headY - 2} 73 ${headY + 2}" fill="none" stroke="#1D1C1A" stroke-width="2" stroke-linecap="round"/>
+          <path d="M57 ${headY + 9} Q62 ${headY + 15} 67 ${headY + 9}" fill="none" stroke="#1D1C1A" stroke-width="2" stroke-linecap="round"/>
+        `;
+      } else if (pose === 'worried') {
+        headY = 49;
+        leftArm = `M39 76 C36 88, 40 98, 45 103`;
+        rightArm = `M81 76 C84 88, 80 98, 75 103`;
+        face = `
+          <path d="M50 ${headY - 3} L57 ${headY - 1}" stroke="#1D1C1A" stroke-width="1.6" stroke-linecap="round"/>
+          <path d="M74 ${headY - 3} L67 ${headY - 1}" stroke="#1D1C1A" stroke-width="1.6" stroke-linecap="round"/>
+          <circle cx="54" cy="${headY + 3}" r="2.1" fill="#1D1C1A"/>
+          <circle cx="70" cy="${headY + 3}" r="2.1" fill="#1D1C1A"/>
+          <path d="M58 ${headY + 12} Q62 ${headY + 9} 66 ${headY + 12}" fill="none" stroke="#1D1C1A" stroke-width="1.8" stroke-linecap="round"/>
+        `;
+      }
+
+      return `
+        <g id="layer-body">
+          <!-- Shadow -->
+          <ellipse cx="60" cy="145" rx="22" ry="4" fill="#1D1C1A" opacity="0.08"/>
+          <!-- Legs -->
+          <path d="${leftLeg}" stroke="${t.shade}" stroke-width="10" stroke-linecap="round"/>
+          <path d="${rightLeg}" stroke="${t.base}" stroke-width="10" stroke-linecap="round"/>
+          <!-- Arms -->
+          <path d="${leftArm}" fill="none" stroke="${t.shade}" stroke-width="9" stroke-linecap="round"/>
+          <path d="${rightArm}" fill="none" stroke="${t.base}" stroke-width="9" stroke-linecap="round"/>
+          <!-- Torso -->
+          <rect x="41" y="72" width="38" height="42" rx="14" fill="${t.base}" stroke="${t.outline}" stroke-width="1.2"/>
+          <path d="M41 86 C41 75, 48 72, 54 72 L49 114 L45 114 C42 114, 41 108, 41 102 Z" fill="${t.shade}" opacity="0.45"/>
+          <!-- Neck -->
+          <rect x="54" y="${headY + 16}" width="12" height="10" rx="4" fill="${t.shade}"/>
+          <!-- Head -->
+          <ellipse cx="60" cy="${headY}" rx="21" ry="22" fill="${t.base}" stroke="${t.outline}" stroke-width="1.2"/>
+          <path d="M40 ${headY - 4} C39 ${headY + 10}, 45 ${headY + 20}, 56 ${headY + 21} C48 ${headY + 16}, 44 ${headY + 6}, 45 ${headY - 6} Z" fill="${t.shade}" opacity="0.45"/>
+          <!-- Ear -->
+          <ellipse cx="39" cy="${headY + 2}" rx="3.5" ry="5" fill="${t.shade}"/>
+          <!-- Face -->
+          ${face}
+        </g>
+      `;
+    }
+
+    function renderOutfitSVG(name) {
+      switch (name) {
+        case 'Hoodie':
+          return `
+            <g id="layer-outfit">
+              <path d="M44 112 L42 141 L54 141 L56 114 L64 114 L66 141 L78 141 L76 112 Z" fill="#2C2E33"/>
+              <rect x="38" y="71" width="44" height="43" rx="13" fill="#4A5568"/>
+              <path d="M47 72 Q60 80 73 72 L70 84 Q60 89 50 84 Z" fill="#3B4454"/>
+              <rect x="48" y="96" width="24" height="12" rx="4" fill="#3B4454"/>
+              <line x1="55" y1="82" x2="55" y2="93" stroke="#E2E8F0" stroke-width="1.6" stroke-linecap="round"/>
+              <line x1="65" y1="82" x2="65" y2="93" stroke="#E2E8F0" stroke-width="1.6" stroke-linecap="round"/>
+            </g>`;
+        case 'Blazer':
+          return `
+            <g id="layer-outfit">
+              <path d="M44 112 L43 141 L54 141 L56 114 L64 114 L66 141 L77 141 L76 112 Z" fill="#1F242D"/>
+              <rect x="39" y="71" width="42" height="42" rx="11" fill="#2D333F"/>
+              <polygon points="52,72 68,72 60,96" fill="#F7F7F5"/>
+              <polygon points="48,72 56,72 58,92 47,84" fill="#1F242D"/>
+              <polygon points="72,72 64,72 62,92 73,84" fill="#1F242D"/>
+              <circle cx="60" cy="99" r="1.8" fill="#94A3B8"/>
+            </g>`;
+        case 'Knit sweater':
+          return `
+            <g id="layer-outfit">
+              <path d="M44 112 L43 141 L54 141 L56 114 L64 114 L66 141 L77 141 L76 112 Z" fill="#3B3A36"/>
+              <rect x="38" y="71" width="44" height="42" rx="13" fill="#C49A76"/>
+              <rect x="49" y="69" width="22" height="6" rx="3" fill="#B08460"/>
+              <rect x="40" y="106" width="40" height="6" rx="2" fill="#B08460"/>
+              <line x1="46" y1="82" x2="74" y2="82" stroke="#B08460" stroke-width="1.5" stroke-dasharray="3 3"/>
+              <line x1="44" y1="92" x2="76" y2="92" stroke="#B08460" stroke-width="1.5" stroke-dasharray="3 3"/>
+            </g>`;
+        case 'Work overalls':
+          return `
+            <g id="layer-outfit">
+              <rect x="39" y="72" width="42" height="30" rx="11" fill="#F1EDE8"/>
+              <path d="M43 84 L77 84 L78 141 L66 141 L64 115 L56 115 L54 141 L42 141 Z" fill="#4B6584"/>
+              <rect x="46" y="72" width="5" height="16" fill="#3B526B"/>
+              <rect x="69" y="72" width="5" height="16" fill="#3B526B"/>
+              <rect x="52" y="90" width="16" height="11" rx="2" fill="#3B526B"/>
+            </g>`;
+        case 'Lab coat':
+          return `
+            <g id="layer-outfit">
+              <path d="M45 112 L44 141 L54 141 L56 114 L64 114 L66 141 L76 141 L75 112 Z" fill="#475569"/>
+              <rect x="38" y="71" width="44" height="49" rx="10" fill="#FFFFFF" stroke="#CBD5E1" stroke-width="1.2"/>
+              <polygon points="53,71 67,71 60,94" fill="#94A3B8"/>
+              <line x1="60" y1="94" x2="60" y2="120" stroke="#CBD5E1" stroke-width="1.2"/>
+              <rect x="44" y="96" width="10" height="11" rx="2" fill="#F1F5F9" stroke="#CBD5E1" stroke-width="1"/>
+            </g>`;
+        case 'Turtleneck':
+          return `
+            <g id="layer-outfit">
+              <path d="M44 112 L43 141 L54 141 L56 114 L64 114 L66 141 L77 141 L76 112 Z" fill="#403D39"/>
+              <rect x="39" y="71" width="42" height="42" rx="12" fill="#1D1C1A"/>
+              <rect x="51" y="64" width="18" height="11" rx="4" fill="#1D1C1A"/>
+              <line x1="52" y1="69" x2="68" y2="69" stroke="#363430" stroke-width="1.2"/>
+            </g>`;
+        case 'Track jacket':
+          return `
+            <g id="layer-outfit">
+              <path d="M44 112 L43 141 L54 141 L56 114 L64 114 L66 141 L77 141 L76 112 Z" fill="#1E293B"/>
+              <rect x="38" y="71" width="44" height="42" rx="12" fill="#0F766E"/>
+              <line x1="60" y1="71" x2="60" y2="113" stroke="#F8FAFC" stroke-width="1.8"/>
+              <rect x="40" y="83" width="38" height="4" fill="#F8FAFC" opacity="0.85"/>
+              <rect x="51" y="67" width="18" height="6" rx="2" fill="#115E59"/>
+            </g>`;
+        case 'Shirt and tie':
+          return `
+            <g id="layer-outfit">
+              <path d="M44 112 L43 141 L54 141 L56 114 L64 114 L66 141 L77 141 L76 112 Z" fill="#334155"/>
+              <rect x="39" y="71" width="42" height="42" rx="11" fill="#F8FAFC" stroke="#CBD5E1" stroke-width="1"/>
+              <polygon points="57,72 63,72 65,97 60,103 55,97" fill="#B91C1C"/>
+              <polygon points="51,71 58,76 54,79" fill="#E2E8F0"/>
+              <polygon points="69,71 62,76 66,79" fill="#E2E8F0"/>
+            </g>`;
+        default:
+          return '';
+      }
+    }
+
+    function renderHairSVG(name, headY = 48) {
+      switch (name) {
+        case 'Buzz cut':
+          return `
+            <g id="layer-hair">
+              <path d="M39 ${headY - 2} C39 ${headY - 18}, 48 ${headY - 23}, 60 ${headY - 23} C72 ${headY - 23}, 81 ${headY - 18}, 81 ${headY - 2} C75 ${headY - 11}, 45 ${headY - 11}, 39 ${headY - 2} Z" fill="#2A2624"/>
+            </g>`;
+        case 'Bob':
+          return `
+            <g id="layer-hair">
+              <path d="M37 ${headY + 12} C35 ${headY - 14}, 45 ${headY - 25}, 60 ${headY - 25} C75 ${headY - 25}, 85 ${headY - 14}, 83 ${headY + 12} C79 ${headY + 14}, 76 ${headY + 6}, 77 ${headY - 6} C68 ${headY - 12}, 52 ${headY - 12}, 43 ${headY - 6} C44 ${headY + 6}, 41 ${headY + 14}, 37 ${headY + 12} Z" fill="#3B2F2F"/>
+            </g>`;
+        case 'Curly':
+          return `
+            <g id="layer-hair">
+              <circle cx="44" cy="${headY - 12}" r="9" fill="#2D231E"/>
+              <circle cx="55" cy="${headY - 18}" r="10" fill="#2D231E"/>
+              <circle cx="68" cy="${headY - 17}" r="10" fill="#2D231E"/>
+              <circle cx="77" cy="${headY - 9}" r="8" fill="#2D231E"/>
+              <circle cx="40" cy="${headY - 2}" r="7" fill="#2D231E"/>
+            </g>`;
+        case 'Ponytail':
+          return `
+            <g id="layer-hair">
+              <path d="M39 ${headY - 3} C39 ${headY - 19}, 48 ${headY - 24}, 60 ${headY - 24} C72 ${headY - 24}, 81 ${headY - 19}, 81 ${headY - 3} C73 ${headY - 12}, 47 ${headY - 12}, 39 ${headY - 3} Z" fill="#5A3E36"/>
+              <path d="M38 ${headY - 10} C26 ${headY - 12}, 24 ${headY + 4}, 31 ${headY + 16} C35 ${headY + 10}, 36 ${headY + 2}, 40 ${headY - 4} Z" fill="#4A312A"/>
+              <circle cx="38" cy="${headY - 8}" r="3" fill="#D8C3A5"/>
+            </g>`;
+        case 'Undercut':
+          return `
+            <g id="layer-hair">
+              <path d="M40 ${headY - 5} C41 ${headY - 22}, 52 ${headY - 27}, 66 ${headY - 24} C76 ${headY - 22}, 82 ${headY - 14}, 79 ${headY - 6} C71 ${headY - 13}, 50 ${headY - 13}, 40 ${headY - 5} Z" fill="#1F1D1C"/>
+            </g>`;
+        case 'Long straight':
+          return `
+            <g id="layer-hair">
+              <path d="M36 ${headY + 28} L37 ${headY - 6} C37 ${headY - 20}, 47 ${headY - 25}, 60 ${headY - 25} C73 ${headY - 25}, 83 ${headY - 20}, 83 ${headY - 6} L84 ${headY + 28} L76 ${headY + 28} L77 ${headY - 4} C68 ${headY - 12}, 52 ${headY - 12}, 43 ${headY - 4} L44 ${headY + 28} Z" fill="#4A3525"/>
+            </g>`;
+        case 'Afro':
+          return `
+            <g id="layer-hair">
+              <circle cx="60" cy="${headY - 10}" r="27" fill="#1C1917"/>
+              <circle cx="42" cy="${headY - 4}" r="11" fill="#1C1917"/>
+              <circle cx="78" cy="${headY - 4}" r="11" fill="#1C1917"/>
+            </g>`;
+        case 'Top bun':
+          return `
+            <g id="layer-hair">
+              <circle cx="60" cy="${headY - 26}" r="10" fill="#2A2321"/>
+              <path d="M39 ${headY - 3} C39 ${headY - 19}, 48 ${headY - 23}, 60 ${headY - 23} C72 ${headY - 23}, 81 ${headY - 19}, 81 ${headY - 3} C73 ${headY - 12}, 47 ${headY - 12}, 39 ${headY - 3} Z" fill="#2A2321"/>
+            </g>`;
+        default:
+          return '';
+      }
+    }
+
+    function renderAccessorySVG(name, headY = 48) {
+      switch (name) {
+        case 'None':
+          return `<g id="layer-accessory"><circle cx="60" cy="80" r="14" fill="none" stroke="#C7C6CA" stroke-width="1.2" stroke-dasharray="3 3"/></g>`;
+        case 'Glasses':
+          return `
+            <g id="layer-accessory">
+              <rect x="47" y="${headY - 3}" width="12" height="9" rx="3" fill="none" stroke="#1D1C1A" stroke-width="1.8"/>
+              <rect x="64" y="${headY - 3}" width="12" height="9" rx="3" fill="none" stroke="#1D1C1A" stroke-width="1.8"/>
+              <line x1="59" y1="${headY + 1}" x2="64" y2="${headY + 1}" stroke="#1D1C1A" stroke-width="1.8"/>
+            </g>`;
+        case 'Headphones':
+          return `
+            <g id="layer-accessory">
+              <path d="M38 ${headY + 2} C37 ${headY - 22}, 83 ${headY - 22}, 82 ${headY + 2}" fill="none" stroke="#1D1C1A" stroke-width="3.5" stroke-linecap="round"/>
+              <rect x="34" y="${headY - 5}" width="7" height="14" rx="3.5" fill="#334155"/>
+              <rect x="79" y="${headY - 5}" width="7" height="14" rx="3.5" fill="#334155"/>
+            </g>`;
+        case 'Beanie':
+          return `
+            <g id="layer-accessory">
+              <path d="M39 ${headY - 8} C40 ${headY - 25}, 80 ${headY - 25}, 81 ${headY - 8} Z" fill="#B91C1C"/>
+              <rect x="37" y="${headY - 11}" width="46" height="7" rx="3.5" fill="#991B1B"/>
+            </g>`;
+        case 'Scarf':
+          return `
+            <g id="layer-accessory">
+              <rect x="45" y="66" width="30" height="10" rx="5" fill="#D97706"/>
+              <rect x="58" y="72" width="10" height="20" rx="3" fill="#B45309"/>
+            </g>`;
+        case 'ID badge':
+          return `
+            <g id="layer-accessory">
+              <line x1="53" y1="71" x2="60" y2="85" stroke="#1D4ED8" stroke-width="1.8"/>
+              <line x1="67" y1="71" x2="60" y2="85" stroke="#1D4ED8" stroke-width="1.8"/>
+              <rect x="54" y="85" width="12" height="15" rx="2" fill="#FFFFFF" stroke="#94A3B8" stroke-width="1.2"/>
+              <circle cx="60" cy="90" r="2.2" fill="#94A3B8"/>
+              <line x1="57" y1="95" x2="63" y2="95" stroke="#CBD5E1" stroke-width="1.5"/>
+            </g>`;
+        default:
+          return '';
+      }
+    }
+
+    function createTile(label, svgContent) {
+      return `
+        <div class="group flex flex-col">
+          <div class="aspect-[3/4] w-full atelier-checker rounded-xl border border-outline-variant/40 flex items-center justify-center p-sm transition-all duration-200 group-hover:border-outline group-hover:shadow-sm">
+            <svg viewBox="0 0 120 160" class="w-full h-full overflow-visible">
+              ${svgContent}
+            </svg>
+          </div>
+          <span class="font-label-md text-label-md text-on-surface mt-sm text-center">${label}</span>
+        </div>
+      `;
+    }
+
+    // Populate Body Row
+    const bodies = ['Porcelain', 'Sand', 'Amber', 'Umber'];
+    document.getElementById('grid-body').innerHTML = bodies.map(b => createTile(b, renderBodySVG(b))).join('');
+
+    // Populate Outfit Row (with subtle ghost body silhouette for anchor clarity)
+    const outfits = ['Hoodie', 'Blazer', 'Knit sweater', 'Work overalls', 'Lab coat', 'Turtleneck', 'Track jacket', 'Shirt and tie'];
+    document.getElementById('grid-outfit').innerHTML = outfits.map(o => createTile(o, `
+      <ellipse cx="60" cy="48" rx="18" ry="19" fill="#E5E2E1" opacity="0.45"/>
+      ${renderOutfitSVG(o)}
+    `)).join('');
+
+    // Populate Hair Row
+    const hairs = ['Buzz cut', 'Bob', 'Curly', 'Ponytail', 'Undercut', 'Long straight', 'Afro', 'Top bun'];
+    document.getElementById('grid-hair').innerHTML = hairs.map(h => createTile(h, `
+      <ellipse cx="60" cy="48" rx="20" ry="21" fill="#E5E2E1" opacity="0.45"/>
+      ${renderHairSVG(h)}
+    `)).join('');
+
+    // Populate Accessory Row
+    const accessories = ['None', 'Glasses', 'Headphones', 'Beanie', 'Scarf', 'ID badge'];
+    document.getElementById('grid-accessory').innerHTML = accessories.map(a => createTile(a, `
+      <ellipse cx="60" cy="48" rx="19" ry="20" fill="#E5E2E1" opacity="0.4"/>
+      ${renderAccessorySVG(a)}
+    `)).join('');
+
+    // Populate Assembled Examples
+    const examples = [
+      { body: 'Porcelain', outfit: 'Blazer', hair: 'Bob', acc: 'Glasses' },
+      { body: 'Amber', outfit: 'Hoodie', hair: 'Afro', acc: 'Headphones' },
+      { body: 'Sand', outfit: 'Work overalls', hair: 'Top bun', acc: 'ID badge' }
+    ];
+
+    document.getElementById('assembled-examples').innerHTML = examples.map(ex => `
+      <div class="flex items-center gap-md bg-surface-container-lowest rounded-xl p-md border border-outline-variant/30">
+        <div class="w-20 aspect-[3/4] atelier-checker rounded-lg border border-outline-variant/30 shrink-0">
+          <svg viewBox="0 0 120 160" class="w-full h-full">
+            ${renderBodySVG(ex.body)}
+            ${renderOutfitSVG(ex.outfit)}
+            ${renderHairSVG(ex.hair)}
+            ${renderAccessorySVG(ex.acc)}
+          </svg>
+        </div>
+        <div class="min-w-0">
+          <span class="font-kicker-caps text-kicker-caps text-muted block mb-xs">STACKED</span>
+          <p class="font-label-md text-label-md text-on-surface leading-snug">
+            ${ex.body} · ${ex.outfit} · ${ex.hair} · ${ex.acc}
+          </p>
+        </div>
+      </div>
+    `).join('');
+
+    // Populate All 6 Poses (2x3 grid)
+    const poses = ['idle', 'walk', 'typing', 'laptop', 'happy', 'worried'];
+    document.getElementById('poses-grid').innerHTML = poses.map(pose => {
+      const headY = pose === 'walk' ? 46 : pose === 'typing' ? 50 : pose === 'laptop' ? 49 : pose === 'happy' ? 45 : pose === 'worried' ? 49 : 48;
+      const laptopProp = pose === 'laptop' ? `<rect x="44" y="88" width="32" height="18" rx="2" fill="#CBD5E1" stroke="#64748B" stroke-width="1.2"/>` : '';
+      return `
+        <div class="flex flex-col">
+          <div class="aspect-[3/4] atelier-checker rounded-xl border border-outline-variant/40 p-xs">
+            <svg viewBox="0 0 120 160" class="w-full h-full">
+              ${renderBodySVG('Porcelain', pose)}
+              ${renderOutfitSVG('Blazer')}
+              ${renderHairSVG('Bob', headY)}
+              ${renderAccessorySVG('Glasses', headY)}
+              ${laptopProp}
+            </svg>
+          </div>
+          <span class="font-mono-metric text-mono-metric text-on-surface-variant mt-xs text-center">${pose}</span>
+        </div>
+      `;
+    }).join('');
+
+    // Export Sheet micro-interaction
+    const exportBtn = document.getElementById('exportBtn');
+    const toast = document.getElementById('toast');
+    exportBtn.addEventListener('click', () => {
+      toast.classList.remove('hidden');
+      setTimeout(() => toast.classList.add('hidden'), 2400);
+    });
+  </script>
+</body></html>

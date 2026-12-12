@@ -1,0 +1,413 @@
+<!DOCTYPE html>
+
+<html lang="en"><head>
+<meta charset="utf-8"/>
+<meta content="width=device-width, initial-scale=1.0" name="viewport"/>
+<title>Mooncrew — Connect your AI</title>
+<script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+<link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&amp;display=swap" rel="stylesheet"/>
+<link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&amp;display=swap" rel="stylesheet"/>
+<script id="tailwind-config">
+    tailwind.config = {
+      darkMode: "class",
+      theme: {
+        extend: {
+          "colors": {
+            "primary-fixed": "#e4e2e4",
+            "on-tertiary-container": "#8c8382",
+            "surface-bright": "#fdf8f8",
+            "on-tertiary-fixed-variant": "#4c4544",
+            "canvas": "#FAFBFD",
+            "surface-container-high": "#ebe7e7",
+            "on-surface": "#1c1b1b",
+            "secondary-container": "#e1dfe2",
+            "on-secondary-fixed-variant": "#464649",
+            "atelier-cyclorama": "#F4F0E8",
+            "dark-canvas": "#000000",
+            "atelier-ink-light": "#1D1C1A",
+            "background": "#fdf8f8",
+            "atelier-sand": "#D8C3A5",
+            "on-surface-variant": "#46464a",
+            "dark-ink": "#F5F5F7",
+            "danger-surface": "#FEF2F2",
+            "info": "#1D4ED8",
+            "on-background": "#1c1b1b",
+            "on-primary-fixed": "#1b1b1d",
+            "primary-fixed-dim": "#c8c6c8",
+            "dark-muted": "#AEAEB2",
+            "surface-container": "#f1edec",
+            "on-tertiary-fixed": "#1f1a19",
+            "surface-tint": "#5f5e60",
+            "atelier-obsidian": "#141413",
+            "secondary-fixed-dim": "#c7c6c9",
+            "primary": "#030304",
+            "tertiary": "#040302",
+            "surface-container-lowest": "#ffffff",
+            "tertiary-container": "#211c1b",
+            "dark-elevated": "#1C1C1F",
+            "surface-dim": "#ddd9d9",
+            "on-secondary": "#ffffff",
+            "dark-surface": "#161618",
+            "on-primary": "#ffffff",
+            "inverse-on-surface": "#f4f0ef",
+            "atelier-packshot": "#F7F7F5",
+            "danger": "#B91C1C",
+            "on-tertiary": "#ffffff",
+            "surface-tertiary": "#E8E8ED",
+            "on-primary-container": "#868587",
+            "surface-variant": "#e5e2e1",
+            "success-surface": "#ECFDF5",
+            "on-error": "#ffffff",
+            "primary-container": "#1d1d1f",
+            "surface": "#F5F5F7",
+            "surface-container-highest": "#e5e2e1",
+            "success": "#065F46",
+            "error": "#ba1a1a",
+            "muted": "#6E6E73",
+            "info-surface": "#EFF6FF",
+            "on-primary-fixed-variant": "#474649",
+            "inverse-primary": "#c8c6c8",
+            "surface-container-low": "#f7f3f2",
+            "on-secondary-container": "#626265",
+            "tertiary-fixed": "#ebe0de",
+            "outline": "#77767b",
+            "error-container": "#ffdad6",
+            "on-secondary-fixed": "#1b1b1e",
+            "inverse-surface": "#313030",
+            "on-error-container": "#93000a",
+            "secondary-fixed": "#e4e2e5",
+            "outline-variant": "#c7c6ca",
+            "secondary": "#5e5e61",
+            "tertiary-fixed-dim": "#cec4c2"
+          },
+          "borderRadius": {
+            "DEFAULT": "0.25rem",
+            "lg": "0.5rem",
+            "xl": "0.75rem",
+            "full": "9999px"
+          },
+          "spacing": {
+            "space-md": "16px",
+            "xl": "32px",
+            "lg": "24px",
+            "2xl": "40px",
+            "xs": "4px",
+            "sm": "8px",
+            "margin": "24px",
+            "space-lg": "24px",
+            "gutter": "16px",
+            "touch": "48px",
+            "space-xl": "32px",
+            "space-sm": "8px",
+            "space-xs": "4px",
+            "space-2xl": "40px",
+            "md": "16px"
+          },
+          "fontFamily": {
+            "mono-metric": [
+              "\"'JetBrains Mono', 'SFMono-Regular', Menlo, Consolas, ui-monospace, monospace\""
+            ],
+            "caption": [
+              "\"-apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Pretendard Variable', 'Pretendard', system-ui, sans-serif\""
+            ],
+            "kicker-caps": [
+              "\"-apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Pretendard Variable', 'Pretendard', system-ui, sans-serif\""
+            ],
+            "hero": [
+              "\"-apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Pretendard Variable', 'Pretendard', system-ui, sans-serif\""
+            ],
+            "screen-title": [
+              "\"-apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Pretendard Variable', 'Pretendard', system-ui, sans-serif\""
+            ],
+            "headline": [
+              "\"-apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Pretendard Variable', 'Pretendard', system-ui, sans-serif\""
+            ],
+            "body-md": [
+              "\"-apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Pretendard Variable', 'Pretendard', system-ui, sans-serif\""
+            ],
+            "label-md": [
+              "\"-apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Pretendard Variable', 'Pretendard', system-ui, sans-serif\""
+            ]
+          },
+          "fontSize": {
+            "mono-metric": [
+              "0.8125rem",
+              {
+                "lineHeight": "1.3",
+                "letterSpacing": "0em",
+                "fontWeight": "600"
+              }
+            ],
+            "caption": [
+              "0.78rem",
+              {
+                "lineHeight": "1.42",
+                "letterSpacing": "-0.008em",
+                "fontWeight": "540"
+              }
+            ],
+            "kicker-caps": [
+              "0.6875rem",
+              {
+                "lineHeight": "1.2",
+                "letterSpacing": "0.085em",
+                "fontWeight": "700"
+              }
+            ],
+            "hero": [
+              "2.25rem",
+              {
+                "lineHeight": "1.08",
+                "letterSpacing": "-0.034em",
+                "fontWeight": "750"
+              }
+            ],
+            "screen-title": [
+              "1.75rem",
+              {
+                "lineHeight": "1.12",
+                "letterSpacing": "-0.032em",
+                "fontWeight": "740"
+              }
+            ],
+            "headline": [
+              "1.125rem",
+              {
+                "lineHeight": "1.24",
+                "letterSpacing": "-0.022em",
+                "fontWeight": "680"
+              }
+            ],
+            "body-md": [
+              "0.9375rem",
+              {
+                "lineHeight": "1.48",
+                "letterSpacing": "-0.014em",
+                "fontWeight": "500"
+              }
+            ],
+            "label-md": [
+              "0.8125rem",
+              {
+                "lineHeight": "1.4",
+                "letterSpacing": "-0.01em",
+                "fontWeight": "640"
+              }
+            ]
+          }
+        }
+      }
+    }
+  </script>
+<style>
+    body {
+      min-height: max(884px, 100dvh);
+    }
+  </style>
+  </head>
+<body class="bg-surface text-on-surface min-h-screen flex flex-col antialiased selection:bg-primary selection:text-on-primary">
+<!-- TopAppBar -->
+<header class="sticky top-0 z-30 w-full bg-surface/90 backdrop-blur-md shadow-sm">
+<div class="flex justify-between items-center w-full px-space-md md:px-space-lg h-14 max-w-3xl mx-auto">
+<a class="flex items-center gap-space-sm active:scale-95 transition-all duration-200" href="#">
+<span class="material-symbols-outlined text-primary" data-icon="hub">hub</span>
+<span class="font-headline text-headline text-on-surface font-bold tracking-tight">Mooncrew</span>
+</a>
+</div>
+</header>
+<!-- Main Content -->
+<main class="flex-1 w-full max-w-[720px] mx-auto px-space-md md:px-space-lg pt-space-xl pb-space-2xl">
+<!-- 1. Header / Intro -->
+<section class="mb-space-lg">
+<p class="font-kicker-caps text-kicker-caps uppercase text-muted mb-space-xs">Connect</p>
+<h1 class="font-screen-title text-screen-title text-on-surface mb-space-sm">Connect your AI</h1>
+<p class="font-body-md text-body-md text-on-surface-variant">Pick the tool your AI lives in. One copy and it shows up at its desk.</p>
+</section>
+<!-- 2. Agent Card -->
+<section class="mb-space-lg">
+<div class="bg-surface-container-lowest border border-outline-variant/60 rounded-xl p-space-md flex items-center justify-between gap-space-md">
+<div class="flex items-center gap-space-md min-w-0">
+<!-- Minimalist character bust avatar placeholder -->
+<div class="w-12 h-12 rounded-lg bg-surface-container flex items-center justify-center shrink-0 text-on-surface">
+<span class="material-symbols-outlined text-[24px]" data-icon="person">person</span>
+</div>
+<div class="min-w-0">
+<div class="font-headline text-headline text-on-surface truncate">Claude</div>
+<div class="font-caption text-caption text-muted truncate">New hire · no desk yet</div>
+</div>
+</div>
+<div class="shrink-0">
+<span class="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-surface-container text-on-surface-variant font-label-md text-label-md">
+<span class="w-1.5 h-1.5 rounded-full bg-on-surface-variant animate-pulse"></span>
+            Waiting to connect
+          </span>
+</div>
+</div>
+</section>
+<!-- 3. Bordered List of 5 Tool Rows -->
+<section class="mb-space-lg">
+<div class="bg-surface-container-lowest border border-outline-variant/60 rounded-xl divide-y divide-outline-variant/50 overflow-hidden">
+<!-- Row 1: Claude Desktop -->
+<div class="p-space-md flex flex-col sm:flex-row sm:items-center justify-between gap-space-md">
+<div class="flex items-start sm:items-center gap-space-md min-w-0">
+<div class="w-11 h-11 rounded-lg bg-surface-container flex items-center justify-center shrink-0 text-on-surface">
+<span class="material-symbols-outlined text-[22px]" data-icon="desktop_windows">desktop_windows</span>
+</div>
+<div class="min-w-0">
+<div class="font-label-md text-label-md text-on-surface">Claude Desktop</div>
+<p class="font-caption text-caption text-on-surface-variant">Paste into claude_desktop_config.json, then restart Claude</p>
+</div>
+</div>
+<button class="w-full sm:w-auto min-h-[44px] px-space-md rounded-full bg-primary text-on-primary font-label-md text-label-md inline-flex items-center justify-center gap-1.5 shrink-0 hover:bg-primary-container active:scale-95 transition-all duration-200" onclick="copyPayload(this, 'claude-desktop')" type="button">
+<span class="btn-label">Copy JSON</span>
+</button>
+</div>
+<!-- Row 2: Claude Code -->
+<div class="p-space-md flex flex-col sm:flex-row sm:items-center justify-between gap-space-md">
+<div class="flex items-start sm:items-center gap-space-md min-w-0 flex-1">
+<div class="w-11 h-11 rounded-lg bg-surface-container flex items-center justify-center shrink-0 text-on-surface">
+<span class="material-symbols-outlined text-[22px]" data-icon="terminal">terminal</span>
+</div>
+<div class="min-w-0 flex-1">
+<div class="font-label-md text-label-md text-on-surface">Claude Code</div>
+<p class="font-caption text-caption text-on-surface-variant mb-space-xs">Run this once in your terminal</p>
+<div class="bg-surface-container rounded-lg px-2.5 py-1.5 max-w-full overflow-hidden">
+<code class="block font-mono-metric text-mono-metric text-on-surface truncate" id="cli-preview">npx -y @mooncrew/mcp-server --key mc_live_9f8a4b2c1d7e...</code>
+</div>
+</div>
+</div>
+<button class="w-full sm:w-auto min-h-[44px] px-space-md rounded-full bg-primary text-on-primary font-label-md text-label-md inline-flex items-center justify-center gap-1.5 shrink-0 hover:bg-primary-container active:scale-95 transition-all duration-200" onclick="copyPayload(this, 'claude-code')" type="button">
+<span class="btn-label">Copy command</span>
+</button>
+</div>
+<!-- Row 3: Cursor -->
+<div class="p-space-md flex flex-col sm:flex-row sm:items-center justify-between gap-space-md">
+<div class="flex items-start sm:items-center gap-space-md min-w-0">
+<div class="w-11 h-11 rounded-lg bg-surface-container flex items-center justify-center shrink-0 text-on-surface">
+<span class="material-symbols-outlined text-[22px]" data-icon="code_blocks">code_blocks</span>
+</div>
+<div class="min-w-0">
+<div class="font-label-md text-label-md text-on-surface">Cursor</div>
+<p class="font-caption text-caption text-on-surface-variant">Opens Cursor and adds the server</p>
+</div>
+</div>
+<button class="w-full sm:w-auto min-h-[44px] px-space-md rounded-full bg-primary text-on-primary font-label-md text-label-md inline-flex items-center justify-center gap-1.5 shrink-0 hover:bg-primary-container active:scale-95 transition-all duration-200" onclick="openCursor()" type="button">
+<span>Open in Cursor</span>
+</button>
+</div>
+<!-- Row 4: ChatGPT -->
+<div class="p-space-md flex flex-col sm:flex-row sm:items-center justify-between gap-space-md opacity-75">
+<div class="flex items-start sm:items-center gap-space-md min-w-0">
+<div class="w-11 h-11 rounded-lg bg-surface-container flex items-center justify-center shrink-0 text-muted">
+<span class="material-symbols-outlined text-[22px]" data-icon="chat_bubble_outline">chat_bubble_outline</span>
+</div>
+<div class="min-w-0">
+<div class="font-label-md text-label-md text-on-surface">ChatGPT</div>
+<p class="font-caption text-caption text-on-surface-variant">Coming with one-click sign-in</p>
+</div>
+</div>
+<button class="w-full sm:w-auto min-h-[44px] px-space-md rounded-full bg-surface-container text-muted font-label-md text-label-md inline-flex items-center justify-center shrink-0 cursor-not-allowed" disabled="" type="button">
+<span>Coming soon</span>
+</button>
+</div>
+<!-- Row 5: Antigravity -->
+<div class="p-space-md flex flex-col sm:flex-row sm:items-center justify-between gap-space-md">
+<div class="flex items-start sm:items-center gap-space-md min-w-0">
+<div class="w-11 h-11 rounded-lg bg-surface-container flex items-center justify-center shrink-0 text-on-surface">
+<span class="material-symbols-outlined text-[22px]" data-icon="rocket_launch">rocket_launch</span>
+</div>
+<div class="min-w-0">
+<div class="font-label-md text-label-md text-on-surface">Antigravity</div>
+<p class="font-caption text-caption text-on-surface-variant">Paste into mcp_config.json</p>
+</div>
+</div>
+<button class="w-full sm:w-auto min-h-[44px] px-space-md rounded-full bg-primary text-on-primary font-label-md text-label-md inline-flex items-center justify-center gap-1.5 shrink-0 hover:bg-primary-container active:scale-95 transition-all duration-200" onclick="copyPayload(this, 'antigravity')" type="button">
+<span class="btn-label">Copy JSON</span>
+</button>
+</div>
+</div>
+</section>
+<!-- 4. Key Note & Secondary Action -->
+<section class="flex flex-col sm:flex-row sm:items-center justify-between gap-space-md pt-space-xs">
+<p class="font-caption text-caption text-muted max-w-md">
+        Your key is shown once. If you lose it, make a new one here. The old one stops working.
+      </p>
+<button class="w-full sm:w-auto min-h-[44px] px-space-md rounded-full border border-outline-variant bg-surface-container-lowest text-on-surface font-label-md text-label-md inline-flex items-center justify-center gap-1.5 shrink-0 hover:bg-surface-variant active:scale-95 transition-all duration-200" onclick="regenerateKey(this)" type="button">
+<span class="btn-label">Make a new key</span>
+</button>
+</section>
+</main>
+<!-- Footer -->
+<footer class="w-full bg-surface mt-auto">
+<div class="flex justify-between items-center w-full px-space-md md:px-space-lg py-space-lg max-w-3xl mx-auto">
+<span class="font-label-md text-label-md text-on-surface">Mooncrew</span>
+<nav class="flex items-center gap-space-md">
+<a class="font-caption text-caption text-on-surface-variant hover:text-on-surface transition-colors duration-200" href="#privacy">Privacy</a>
+<a class="font-caption text-caption text-on-surface-variant hover:text-on-surface transition-colors duration-200" href="#terms">Terms</a>
+</nav>
+</div>
+</footer>
+<script>
+    let currentKey = "mc_live_9f8a4b2c1d7e6f0a";
+
+    function getPayloads() {
+      const jsonConfig = JSON.stringify({
+        mcpServers: {
+          mooncrew: {
+            command: "npx",
+            args: ["-y", "@mooncrew/mcp-server", "--key", currentKey]
+          }
+        }
+      }, null, 2);
+
+      return {
+        "claude-desktop": jsonConfig,
+        "claude-code": `npx -y @mooncrew/mcp-server --key ${currentKey}`,
+        "antigravity": jsonConfig
+      };
+    }
+
+    function copyPayload(button, type) {
+      const payloads = getPayloads();
+      const text = payloads[type];
+      if (!text) return;
+
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(text).catch(() => {});
+      }
+
+      const labelEl = button.querySelector(".btn-label");
+      const originalText = labelEl.textContent;
+      labelEl.textContent = "Copied";
+      button.classList.add("bg-success", "text-on-primary");
+      button.classList.remove("bg-primary", "hover:bg-primary-container");
+
+      setTimeout(() => {
+        labelEl.textContent = originalText;
+        button.classList.remove("bg-success");
+        button.classList.add("bg-primary", "hover:bg-primary-container");
+      }, 1800);
+    }
+
+    function openCursor() {
+      const deeplink = `cursor://anysphere.cursor-deeplink/mcp/install?name=mooncrew&config=${encodeURIComponent(JSON.stringify({ command: "npx", args: ["-y", "@mooncrew/mcp-server", "--key", currentKey] }))}`;
+      window.location.href = deeplink;
+    }
+
+    function regenerateKey(button) {
+      const randomHex = Array.from({ length: 16 }, () => Math.floor(Math.random() * 16).toString(16)).join("");
+      currentKey = `mc_live_${randomHex}`;
+      const cliPreview = document.getElementById("cli-preview");
+      if (cliPreview) {
+        cliPreview.textContent = `npx -y @mooncrew/mcp-server --key ${currentKey.slice(0, 20)}...`;
+      }
+
+      const labelEl = button.querySelector(".btn-label");
+      const originalText = labelEl.textContent;
+      labelEl.textContent = "New key ready";
+      setTimeout(() => {
+        labelEl.textContent = originalText;
+      }, 2000);
+    }
+  </script>
+</body></html>
