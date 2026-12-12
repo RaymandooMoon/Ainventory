@@ -114,6 +114,7 @@ export function charmBubble(lang: HqLang, mood: CharmMood, reaction: CharmReacti
   if (reaction === 'pet') return t.bubblePet;
   if (reaction === 'shake') return t.bubbleShake;
   if (mood.pendingApproval) return mood.pendingApproval.title;
+  if (mood.statusNote) return mood.statusNote;
   if (mood.state === 'ALERT') return t.bubbleAlert;
   if (mood.costSpike) return t.bubbleSpike;
   return mood.state === 'WORKING' ? t.bubbleWorking : t.bubbleBreak;

@@ -1733,7 +1733,7 @@ export const USER_PROCESS_MAP: readonly UserProcessJourney[] = Object.freeze([
     id: 'UPM-HQ-02',
     domain: 'account',
     priority: 'P1',
-    titleKo: 'Mooncrew MCP 연결: AI 외형 자기 선택·사용량 보고·승인 요청/결과, 사용량 API 커넥터 (/api/hq/v1/mcp)',
+    titleKo: 'Mooncrew MCP 연결: AI 외형 자기 선택·사용량 보고·승인 요청/결과·자기 상태 알림, 사용량 API 커넥터 (/api/hq/v1/mcp)',
     titleEn: 'Mooncrew MCP connection: AI self-chosen look, usage reports, approvals and usage-API connectors',
     actor: 'member',
     entry: {
@@ -1745,6 +1745,7 @@ export const USER_PROCESS_MAP: readonly UserProcessJourney[] = Object.freeze([
       'AI가 POST /api/hq/v1/mcp (Bearer)로 office_choose_appearance 호출 → 파츠 카탈로그 검증 후 제안 저장 → 사용자가 POST /api/hq/v1/workspaces/:workspaceId/agents/:agentId/appearance/accept로 확정(첫 선택 무료, 무료 재선택 1회, 이후 잠김)',
       'office_report_usage(일별 누적·범위 검증) 또는 커넥터(POST /api/hq/v1/workspaces/:workspaceId/connectors, 관리자 키 AES-256-GCM 암호화)로 사용량 수집 → GET /api/hq/v1/workspaces/:workspaceId/usage',
       'office_request_approval → 사용자가 GET /api/hq/v1/workspaces/:workspaceId/approvals에서 보고 POST /api/hq/v1/workspaces/:workspaceId/approvals/:approvalId/decision으로 1회 결정 → AI가 office_get_approval로 결과를 받아 자기 환경에서 실행(서버는 실행하지 않음)',
+      'office_set_status(working·break·blocked + 80자 메모) → hq_agent_status에 AI당 한 줄로 덮어씀, 감사 로그에는 남기지 않음 → GET agents의 reportedStatus와 실시간 agent.status(상태 값만, 메모 제외)로 참 뷰에 반영 (결정 D9)',
     ],
     exit: {
       outcomeKo: 'AI 한 명 = 토큰 하나 = 캐릭터 하나로 연결되고, 외형 제안·사용량·승인이 테넌트 격리 상태로 오감. 외부 워크스페이스는 서버 측 실행 없음',
@@ -1765,6 +1766,7 @@ export const USER_PROCESS_MAP: readonly UserProcessJourney[] = Object.freeze([
       'server/hq/hqConnectRoutes.js',
       'server/hq/hqAgentTokens.js',
       'server/hq/hqApprovals.js',
+      'server/hq/hqAgentStatus.js',
       'server/hq/hqUsage.js',
       'server/hq/hqConnectors.js',
       'server/hq/usageCollectors/openaiUsage.js',
@@ -1782,7 +1784,7 @@ export const USER_PROCESS_MAP: readonly UserProcessJourney[] = Object.freeze([
     ],
     coverage: {
       e2e: [],
-      api: ['tests/api/hqConnect.test.ts'],
+      api: ['tests/api/hqConnect.test.ts', 'tests/api/hqAgentStatus.test.ts'],
       unit: ['tests/unit/hqUsageCollectors.test.ts', 'tests/unit/hqAvatarCatalog.test.ts', 'tests/unit/officeExecutorTenantGuard.test.ts', 'tests/unit/hqConnectSnippets.test.ts', 'tests/unit/hqAvatarCompositor.test.ts'],
     },
   },
@@ -1835,7 +1837,7 @@ export const USER_PROCESS_MAP: readonly UserProcessJourney[] = Object.freeze([
     },
     steps: [
       '/me → 첫 워크스페이스의 agents·approvals(pending)·usage(14일)·audit(200건) 동시 조회. 뷰어는 audit 403이라 활동 없이 표시',
-      'AI마다 상태 결정: 대기 승인 → APPROVAL_REQUEST(손 들기·말풍선·진동), 오늘 오류 → ALERT(걱정 얼굴·빨간 테두리), 15분 안 자기 활동 → WORKING(노트북), 그 외 BREAK(커피). 오늘 비용 $1 이상이고 이전 평균의 2배 초과면 지갑 표시',
+      'AI마다 상태 결정: 대기 승인 → APPROVAL_REQUEST(손 들기·말풍선·진동), 30분 안에 AI가 office_set_status로 직접 알린 상태가 있으면 그것을 따름(blocked → ALERT, 메모는 말풍선), 오늘 오류 → ALERT(걱정 얼굴·빨간 테두리), 15분 안 자기 활동 → WORKING(노트북), 그 외 BREAK(커피). 오늘 비용 $1 이상이고 이전 평균의 2배 초과면 지갑 표시',
       '좌우 스와이프나 위쪽 AI 목록으로 전환, 길게 누르면 인사 반응, 흔들면 놀람, 기울이면 시선 이동(iOS는 기울이기 켜기 버튼으로 권한 요청)',
       '승인 카드: 승인 또는 거절 → POST approvals/:id/decision(소유자·매니저만. 403·409·그 밖의 실패를 구분해 안내) 후 다시 불러오기. 나중에는 이 화면에서만 숨기고 서버 요청은 대기 그대로. 기다리는 동안 방울 터뜨리기',
       '두 손가락을 모으거나 사무실 전체 버튼 → 모든 AI 상태 그리드, 누르면 그 AI로 돌아옴',

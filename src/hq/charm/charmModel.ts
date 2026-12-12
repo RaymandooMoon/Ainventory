@@ -39,6 +39,15 @@ export interface CharmMood {
   costSpike: boolean;
   todayCostUsd: number;
   pendingApproval: CharmApproval | null;
+  /** The AI's own few words from office_set_status, when fresh (decision D9). */
+  statusNote: string | null;
+}
+
+/** What the AI last said it was doing (MCP office_set_status). */
+export interface CharmReportedStatus {
+  status: 'working' | 'break' | 'blocked';
+  note: string | null;
+  updatedAt: string;
 }
 
 export interface CharmProgress {
@@ -50,6 +59,16 @@ export interface CharmProgress {
 }
 
 export const CHARM_WORKING_WINDOW_MS = 15 * 60_000;
+/** A self-report older than this no longer describes the AI (it may have quit without saying). */
+export const CHARM_REPORT_FRESH_MS = 30 * 60_000;
+
+const REPORTED_STATE: Record<CharmReportedStatus['status'], CharmState> = { working: 'WORKING', break: 'BREAK', blocked: 'ALERT' };
+
+function freshReport(reported: CharmReportedStatus | null | undefined, now: Date): CharmReportedStatus | null {
+  if (!reported || !(reported.status in REPORTED_STATE)) return null;
+  const age = now.getTime() - Date.parse(reported.updatedAt);
+  return age >= 0 && age <= CHARM_REPORT_FRESH_MS ? reported : null;
+}
 export const CHARM_LONG_PRESS_MS = 500;
 export const CHARM_SHAKE_THRESHOLD = 18;
 const XP_PER_TASK = 10;
@@ -100,22 +119,26 @@ export function deriveCharmMood(input: {
   approvals: readonly CharmApproval[];
   usage: readonly CharmUsageRow[];
   audit: readonly CharmAuditEntry[];
+  reported?: CharmReportedStatus | null;
   now: Date;
 }): CharmMood {
   const { agentId, now } = input;
+  const report = freshReport(input.reported, now);
   const today = utcDay(now);
   const days = costByDay(input.usage, agentId);
   const pendingApproval = newestPending(input.approvals, agentId);
   const recentlyActive = input.audit.some(
     (entry) => entry.actor === agentId && now.getTime() - Date.parse(entry.at) <= CHARM_WORKING_WINDOW_MS
   );
-  const state = pickState(pendingApproval, days.get(today)?.errors ?? 0, recentlyActive);
+  const derived = pickState(pendingApproval, days.get(today)?.errors ?? 0, recentlyActive);
+  const state = report && !pendingApproval ? REPORTED_STATE[report.status] : derived;
   return {
     state,
     pose: STATE_POSE[state],
     costSpike: isCostSpike(days, today),
     todayCostUsd: Math.round((days.get(today)?.cost ?? 0) * 100) / 100,
     pendingApproval,
+    statusNote: report?.note ?? null,
   };
 }
 

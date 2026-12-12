@@ -35,6 +35,7 @@
 | OpenAI·Anthropic 관리자 키 (AES-256-GCM 암호화, 앞자리 마스킹만 표시) | `hq_connector_credentials` | 사용자가 직접 등록 | 사용자가 지우거나 계정 삭제 시 즉시 삭제 |
 | 일별 토큰 사용량·비용·오류 수 | `hq_usage_daily` | AI 자가 보고, 등록한 키로 제공자 사용량 API 조회 | 7일 (베타) |
 | 승인 요청 제목·내용, 결정 | `hq_approvals` | AI가 MCP로 요청, 사용자가 결정 | 7일 (베타) |
+| AI가 마지막으로 알린 상태와 80자 메모 (AI당 한 줄, 새 보고가 덮어씀) | `hq_agent_status` | AI가 MCP `office_set_status`로 보고 (결정 D9) | 계정 삭제 시 즉시 삭제 |
 | 감사 기록 (행동 종류, 비밀처럼 보이는 키를 뺀 메타 정보) | `hq_audit_log` | 서버 | 7일 (베타) |
 | 가입 위험 점수와 사유 코드 | `hq_audit_log` (`user.signup`) | GitHub 계정 생성일, 메일 인증 여부·도메인 | 7일. 계정 생성일 자체는 저장하지 않음 |
 | 계정 삭제·가입 거절 기록 (사용자 ID의 솔트 해시 또는 제공자 이름만) | `hq_audit_log` (워크스페이스 없음) | 서버 | 90일 |

@@ -10,6 +10,7 @@ import { HQ_BRAND } from './hqConfig.js';
 import { appendHqAudit } from './hqAuditLog.js';
 import { readBearerToken, resolveHqAgentToken } from './hqAgentTokens.js';
 import { clean, createHqApproval, getHqApprovalForAgent, listDecidedApprovalsForAgent } from './hqApprovals.js';
+import { HQ_AGENT_STATUSES, HQ_AGENT_STATUS_NOTE_MAX, setHqAgentStatus } from './hqAgentStatus.js';
 import { recordHqUsage } from './hqUsage.js';
 import { HqError } from './hqWorkspaceService.js';
 
@@ -61,6 +62,15 @@ export function listHqMcpTools() {
       description: 'Get the decision for one approval by id, or your most recent decided approvals when no id is given. Only you can read approvals you requested.',
       inputSchema: { type: 'object', properties: { approvalId: { type: 'string' } } },
     },
+    {
+      name: 'office_set_status',
+      description: 'Tell the office what you are doing right now: working, break (idle, waiting for the user) or blocked (stuck and need help). Call it when your state changes, not on every step. The note is a few words the user sees next to you; never put secrets or private data in it.',
+      inputSchema: {
+        type: 'object',
+        properties: { status: { type: 'string', enum: [...HQ_AGENT_STATUSES] }, note: { type: 'string', maxLength: HQ_AGENT_STATUS_NOTE_MAX } },
+        required: ['status'],
+      },
+    },
   ];
 }
 
@@ -91,12 +101,14 @@ const TOOL_HANDLERS = Object.freeze({
     args?.approvalId
       ? textResult({ approval: await getHqApprovalForAgent(db, agent, args.approvalId) })
       : textResult({ approvals: await listDecidedApprovalsForAgent(db, agent) }),
+  office_set_status: async (db, agent, args) => textResult(await setHqAgentStatus(db, agent, args)),
 });
 
 /** Tool → realtime event; payloads carry ids and counts only, never free text. */
 const TOOL_EVENTS = Object.freeze({
   office_choose_appearance: (agent) => ['appearance.proposed', { agentId: agent.agentId }],
   office_report_usage: (agent) => ['usage.updated', { agentId: agent.agentId }],
+  office_set_status: (agent, result) => ['agent.status', { agentId: agent.agentId, status: result.structuredContent?.status }],
   office_request_approval: (agent, result) => ['approval.created', { agentId: agent.agentId, approvalId: result.structuredContent?.approval?.id }],
 });
 

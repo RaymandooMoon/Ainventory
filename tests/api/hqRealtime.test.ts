@@ -97,10 +97,13 @@ test('[UPM-HQ-03] MCP tool calls and owner decisions publish realtime events', a
     await call('POST', `/workspaces/${wsId}/agents/${agent.id}/appearance/accept`, {});
     const approval = (await mcp('tools/call', toolCall('office_request_approval', { title: 'Deploy', detail: 'v2' }))).json.result.structuredContent.approval;
     await mcp('tools/call', toolCall('office_report_usage', { tokensIn: 5, tokensOut: 1 }));
+    await mcp('tools/call', toolCall('office_set_status', { status: 'blocked', note: 'Waiting on CI' }));
     await call('POST', `/workspaces/${wsId}/approvals/${approval.id}/decision`, { decision: 'approved' });
     await new Promise((r) => setTimeout(r, 20));
     const types = calls.map((c) => JSON.parse(String(c.init.body)).type);
-    assert.deepEqual(types, ['agent.created', 'appearance.proposed', 'appearance.accepted', 'approval.created', 'usage.updated', 'approval.decided'], 'a failed tool call publishes nothing');
+    assert.deepEqual(types, ['agent.created', 'appearance.proposed', 'appearance.accepted', 'approval.created', 'usage.updated', 'agent.status', 'approval.decided'], 'a failed tool call publishes nothing');
+    const status = calls.map((c) => JSON.parse(String(c.init.body))).find((e) => e.type === 'agent.status');
+    assert.deepEqual(status.data, { agentId: agent.id, status: 'blocked' }, 'the free-text note stays out of realtime events');
     assert.ok(calls.every((c) => c.init.redirect === 'error'), 'signed calls never follow redirects');
     assert.ok(calls.every((c) => c.url === `https://rt.example/internal/workspaces/${wsId}/events`));
     const bodies = calls.map((c) => String(c.init.body)).join('');

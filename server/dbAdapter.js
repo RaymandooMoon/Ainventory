@@ -56,6 +56,7 @@ const TABLES_WITHOUT_AUTO_ID = new Set([
   'hq_audit_log',
   'hq_agent_tokens',
   'hq_approvals',
+  'hq_agent_status',
 ]);
 
 /**

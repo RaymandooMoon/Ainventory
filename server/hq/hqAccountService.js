@@ -17,6 +17,7 @@ const WORKSPACE_CHILD_TABLES = Object.freeze([
   'hq_members',
   'hq_agent_tokens',
   'hq_approvals',
+  'hq_agent_status',
 ]);
 
 async function ownedWorkspaceIds(db, userId) {
@@ -36,7 +37,8 @@ async function exportWorkspace(db, workspaceId) {
   const connectors = await db
     .prepare('SELECT provider, masked_prefix, created_at FROM hq_connector_credentials WHERE workspace_id = ?')
     .all(workspaceId);
-  return { workspace, agents, entitlements, usage, audit, connectors };
+  const agentStatus = await db.prepare('SELECT agent_id, status, note, updated_at FROM hq_agent_status WHERE workspace_id = ?').all(workspaceId);
+  return { workspace, agents, agentStatus, entitlements, usage, audit, connectors };
 }
 
 export async function exportHqAccount(db, userId, now = new Date()) {

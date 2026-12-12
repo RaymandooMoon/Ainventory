@@ -24,6 +24,28 @@ const audit = (actor: string, action: string, at: string): CharmAuditEntry => ({
 const usage = (agentId: string, day: string, costUsd = 0, errors = 0): CharmUsageRow => ({ agentId, day, costUsd, errors });
 const approval = (agentId: string, status = 'pending'): CharmApproval => ({ id: `apr_${agentId}`, agentId, title: 'Send the weekly report', detail: '', status, createdAt: minutesAgo(1) });
 
+describe('deriveCharmMood with a self-reported status (decision D9)', () => {
+  const reported = (status: 'working' | 'break' | 'blocked', minutes: number, note: string | null = null) => ({ status, note, updatedAt: minutesAgo(minutes) });
+
+  it('prefers a fresh report over what the audit log suggests and carries the note', () => {
+    const busyAudit = [audit('a1', 'usage.report', minutesAgo(2))];
+    const onBreak = deriveCharmMood({ agentId: 'a1', approvals: [], usage: [], audit: busyAudit, reported: reported('break', 5), now: NOW });
+    assert.equal(onBreak.state, 'BREAK');
+    const blocked = deriveCharmMood({ agentId: 'a1', approvals: [], usage: [], audit: [], reported: reported('blocked', 1, 'Waiting on CI'), now: NOW });
+    assert.equal(blocked.state, 'ALERT');
+    assert.equal(blocked.statusNote, 'Waiting on CI');
+    assert.equal(charmBubble('en', blocked, null), 'Waiting on CI');
+  });
+
+  it('still raises a hand for a pending approval, and ignores reports older than 30 minutes', () => {
+    const asking = deriveCharmMood({ agentId: 'a1', approvals: [approval('a1')], usage: [], audit: [], reported: reported('working', 1), now: NOW });
+    assert.equal(asking.state, 'APPROVAL_REQUEST');
+    const stale = deriveCharmMood({ agentId: 'a1', approvals: [], usage: [], audit: [], reported: reported('working', 31, 'old'), now: NOW });
+    assert.equal(stale.state, 'BREAK');
+    assert.equal(stale.statusNote, null);
+  });
+});
+
 describe('deriveCharmMood', () => {
   it('is BREAK with the idle pose when nothing happened recently', () => {
     const mood = deriveCharmMood({ agentId: 'a1', approvals: [], usage: [], audit: [audit('a1', 'approval.request', minutesAgo(90))], now: NOW });
@@ -180,7 +202,7 @@ describe('pointer gestures', () => {
 });
 
 describe('charmBubble', () => {
-  const mood = (over: Partial<ReturnType<typeof deriveCharmMood>>) => ({ state: 'BREAK' as const, pose: 'idle' as const, costSpike: false, todayCostUsd: 0, pendingApproval: null, ...over });
+  const mood = (over: Partial<ReturnType<typeof deriveCharmMood>>) => ({ state: 'BREAK' as const, pose: 'idle' as const, costSpike: false, todayCostUsd: 0, pendingApproval: null, statusNote: null, ...over });
   it('puts reactions first, then the approval title, then alert, cost and mood', () => {
     const asking = mood({ state: 'APPROVAL_REQUEST', pendingApproval: approval('a1') });
     assert.equal(charmBubble('en', asking, 'pet'), CHARM_COPY.en.bubblePet);

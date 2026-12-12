@@ -9,6 +9,7 @@ import type { AddressInfo } from 'node:net';
 import express from 'express';
 import { createDatabaseAdapter } from '../../server/dbAdapter.js';
 import { createHqRouter } from '../../server/hq/hqRouter.js';
+import { setHqAgentStatus } from '../../server/hq/hqAgentStatus.js';
 
 type Env = Record<string, string | undefined>;
 type Json = Record<string, any>;
@@ -162,11 +163,13 @@ test('[UPM-HQ-01] account export contains own data; delete hard-removes it and e
     const c = client(hq.base);
     const login = await c.call('POST', '/auth/mock', { subject: 'leaver', email: 'leaver@example.com' });
     const wsId = login.json.workspace.id;
-    await c.call('POST', `/workspaces/${wsId}/agents`, { displayName: 'Cursor', toolKind: 'cursor' });
+    const agent = (await c.call('POST', `/workspaces/${wsId}/agents`, { displayName: 'Cursor', toolKind: 'cursor' })).json.agent;
+    await setHqAgentStatus(hq.db, { agentId: agent.id, workspaceId: wsId }, { status: 'working', note: 'Refactoring' });
     const exported = await c.call('GET', '/account/export');
     assert.equal(exported.status, 200);
     assert.equal(exported.json.format, 'hq-account-export/v1');
     assert.equal(exported.json.workspaces[0].agents.length, 1);
+    assert.equal(exported.json.workspaces[0].agentStatus[0].note, 'Refactoring');
     assert.match(String(exported.headers.get('content-disposition')), /attachment/);
 
     const del = await c.call('DELETE', '/account');
@@ -175,6 +178,8 @@ test('[UPM-HQ-01] account export contains own data; delete hard-removes it and e
     assert.equal((await c.call('GET', '/me')).status, 401);
     const left = await hq.db.prepare('SELECT COUNT(*) AS n FROM hq_agents WHERE workspace_id = ?').get(wsId);
     assert.equal(Number(left.n), 0);
+    const statusLeft = await hq.db.prepare('SELECT COUNT(*) AS n FROM hq_agent_status WHERE workspace_id = ?').get(wsId);
+    assert.equal(Number(statusLeft.n), 0);
     const users = await hq.db.prepare('SELECT COUNT(*) AS n FROM hq_users').get();
     assert.equal(Number(users.n), 0);
   } finally {

@@ -15,11 +15,12 @@ const MAX_PENDING_PER_AGENT = 20;
 const FORMAT_CHAR_RE = /\p{Cf}/u;
 
 export function clean(value, max) {
-  return Array.from(String(value ?? ''))
-    .filter((ch) => (ch.charCodeAt(0) >= 0x20 || ch === '\n') && ch !== '\u007f' && !FORMAT_CHAR_RE.test(ch))
+  const kept = Array.from(String(value ?? ''))
+    .filter((ch) => (ch === '\n' || !/\p{Cc}/u.test(ch)) && !FORMAT_CHAR_RE.test(ch))
     .join('')
-    .trim()
-    .slice(0, max);
+    .trim();
+  // Cut on code points so an emoji is never split in half.
+  return Array.from(kept).slice(0, max).join('');
 }
 
 export function toApproval(row) {

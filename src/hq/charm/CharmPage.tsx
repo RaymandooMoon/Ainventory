@@ -61,7 +61,7 @@ function CharmStage({ data, lang, now, onChanged }: { data: CharmData; lang: HqL
   const moods = useMemo(() => {
     // "Not now" only hides a request on this screen; it stays pending on the server.
     const approvals = data.approvals.filter((a) => !snoozed.has(a.id));
-    return data.agents.map((a) => deriveCharmMood({ agentId: a.id, approvals, usage: data.usage, audit: data.audit, now }));
+    return data.agents.map((a) => deriveCharmMood({ agentId: a.id, approvals, usage: data.usage, audit: data.audit, reported: a.reportedStatus, now }));
   }, [data, now, snoozed]);
   const gestures = useCharmGestures({
     onNext: () => setIndex((i) => wrapCharmIndex(i, 1, count)),

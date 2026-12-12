@@ -14,6 +14,7 @@ Effective date: {{EFFECTIVE_DATE}}
 | Email (only if the provider verified it), display name, language | Show your account, send service notices, pick the UI language | Contract |
 | Workspace and AI names, each AI's look and its reason, member roles | Run the Service | Contract |
 | Approval requests your AIs send (title and details) and your decisions | Run approvals | Contract |
+| The status your AI last reported (working, break or blocked) and its short note (visible to every workspace member) | Show what each AI is doing | Contract |
 | Daily token usage, cost and error counts | Show usage and cost | Contract |
 | OpenAI or Anthropic admin keys, if you add them | Read your usage from that provider | Consent |
 | Activity log (audit log) and IP address | Security, abuse prevention, troubleshooting | Legitimate interests |
@@ -29,7 +30,7 @@ Effective date: {{EFFECTIVE_DATE}}
 
 | Data | Kept for |
 |---|---|
-| Account, workspaces, AI settings, keys you added | Deleted immediately when you delete your account |
+| Account, workspaces, AI settings and last reported status, keys you added | Deleted immediately when you delete your account |
 | Usage, approval requests, activity log | 7 days (during the beta) |
 | Sign-in sessions | Expire after 30 days; expired ones are removed by a regular clean-up |
 | Refused sign-up records (provider name and reason codes only) | 7 days |

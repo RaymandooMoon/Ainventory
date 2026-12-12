@@ -16,7 +16,7 @@ async function setupAgent(base: string, subject = 'owner') {
 
 const parsed = (res: { json: Json }) => res.json.result?.structuredContent;
 
-test('[UPM-HQ-02] agent token is shown once, unauthenticated MCP is rejected, tools/list exposes the four HQ tools', async () => {
+test('[UPM-HQ-02] agent token is shown once, unauthenticated MCP is rejected, tools/list exposes the five HQ tools', async () => {
   const hq = await startHqServer();
   try {
     const { tokenRes, mcp } = await setupAgent(hq.base);
@@ -33,7 +33,7 @@ test('[UPM-HQ-02] agent token is shown once, unauthenticated MCP is rejected, to
     const init = await mcp('initialize', { protocolVersion: '2025-06-18' });
     assert.equal(init.json.result.serverInfo.name, 'mooncrew');
     const names = (await mcp('tools/list')).json.result.tools.map((t: Json) => t.name).sort();
-    assert.deepEqual(names, ['office_choose_appearance', 'office_get_approval', 'office_report_usage', 'office_request_approval']);
+    assert.deepEqual(names, ['office_choose_appearance', 'office_get_approval', 'office_report_usage', 'office_request_approval', 'office_set_status']);
     assert.equal((await mcp('resources/list')).json.error.code, -32601);
   } finally {
     await hq.close();
