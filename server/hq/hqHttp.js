@@ -96,9 +96,9 @@ export function resolveHqClientIp(req, env = process.env) {
 }
 
 /** Per-IP cap on every HQ request (300/min) before any login or token check (masterplan H). */
-export function rateLimitHqByIp(db) {
+export function rateLimitHqByIp(db, env = process.env) {
   return asyncRoute(async (req, res, next) => {
-    const verdict = await consumeDistributedRateLimit(db, `hq:ip:${hqClientIpKey(resolveHqClientIp(req))}`, { maxCount: 300, windowMs: 60_000 });
+    const verdict = await consumeDistributedRateLimit(db, `hq:ip:${hqClientIpKey(resolveHqClientIp(req, env))}`, { maxCount: 300, windowMs: 60_000 });
     if (!verdict.allowed) {
       res.set('Retry-After', String(verdict.retryAfterSec));
       return res.status(429).json({ ok: false, error: 'HQ_RATE_LIMITED' });

@@ -123,7 +123,14 @@ if [[ "${HQ_ENABLED:-}" == "1" ]]; then
     "Spatial AI HQ maintenance: retention purge + usage sweep (15-min interval)"
   JOB_COUNT=5
 else
-  echo "[scheduler] HQ_ENABLED is not 1; skipping ainventory-hq-maintenance."
+  if gcloud scheduler jobs describe "ainventory-hq-maintenance" \
+    --project="${GCP_PROJECT_ID}" --location="${GCP_REGION}" >/dev/null 2>&1; then
+    echo "[scheduler] HQ_ENABLED is not 1; deleting ainventory-hq-maintenance."
+    gcloud scheduler jobs delete "ainventory-hq-maintenance" \
+      --project="${GCP_PROJECT_ID}" --location="${GCP_REGION}" --quiet
+  else
+    echo "[scheduler] HQ_ENABLED is not 1; skipping ainventory-hq-maintenance."
+  fi
 fi
 
 echo "[scheduler] All ${JOB_COUNT} Cloud Scheduler jobs verified in ${GCP_PROJECT_ID}/${GCP_REGION}."

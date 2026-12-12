@@ -78,13 +78,15 @@ function toAgent(row) {
 
 export async function createWorkspace(db, userId, input = {}, now = new Date()) {
   await ensureHqSchema(db);
-  const owned = await db.prepare('SELECT COUNT(*) AS n FROM hq_workspaces WHERE owner_user_id = ?').get(userId);
-  if (Number(owned?.n || 0) >= HQ_MAX_OWNED_WORKSPACES) throw new HqError('HQ_WORKSPACE_LIMIT', 403);
   const templateId = HQ_TEMPLATES.includes(input.templateId) ? input.templateId : 'home-office';
   const id = `ws_${crypto.randomUUID()}`;
   const at = now.toISOString();
   const ent = defaultEntitlementsForPlan('beta_free');
+  // Count and insert share one transaction; on Postgres the user row lock serializes parallel creates.
   await db.transaction(async (tx) => {
+    if (tx.dialect === 'postgres') await tx.prepare('SELECT id FROM hq_users WHERE id = ? FOR UPDATE').get(userId);
+    const owned = await tx.prepare('SELECT COUNT(*) AS n FROM hq_workspaces WHERE owner_user_id = ?').get(userId);
+    if (Number(owned?.n || 0) >= HQ_MAX_OWNED_WORKSPACES) throw new HqError('HQ_WORKSPACE_LIMIT', 403);
     await tx
       .prepare('INSERT INTO hq_workspaces (id, name, template_id, plan, region, owner_user_id, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)')
       .run(id, cleanName(input.name, 'My HQ'), templateId, ent.plan, 'asia-northeast3', userId, at);

@@ -15,7 +15,7 @@ import {
 } from './hqConfig.js';
 import { decideHqSignup, resolveHqSignupPolicy, scoreHqSignup } from './hqAbuseGuard.js';
 import { appendHqAudit } from './hqAuditLog.js';
-import { asyncRoute, cookieOptions, readCookie } from './hqHttp.js';
+import { asyncRoute, cookieOptions, hqClientIpKey, readCookie, resolveHqClientIp } from './hqHttp.js';
 import { buildHqAuthorizationUrl, createHqOAuthStart, exchangeHqOAuthProfile, resolveHqOAuthClient } from './hqOAuthProviders.js';
 import { HQ_PROVIDERS, createHqSession, hqUserExists, revokeHqSession, upsertHqUser } from './hqUserStore.js';
 import { createWorkspace, listWorkspacesForUser } from './hqWorkspaceService.js';
@@ -39,9 +39,9 @@ function redirectUriFor(req, env, provider) {
   return `${origin}${HQ_BRAND.apiBase}/auth/${provider}/callback`;
 }
 
-function rateLimitAuth(db) {
+function rateLimitAuth(db, env) {
   return asyncRoute(async (req, res, next) => {
-    const verdict = await consumeDistributedRateLimit(db, `hq:auth:${req.ip}`, { maxCount: 20, windowMs: 60_000 });
+    const verdict = await consumeDistributedRateLimit(db, `hq:auth:${hqClientIpKey(resolveHqClientIp(req, env))}`, { maxCount: 20, windowMs: 60_000 });
     if (!verdict.allowed) {
       res.set('Retry-After', String(verdict.retryAfterSec));
       return res.status(429).json({ ok: false, error: 'HQ_RATE_LIMITED' });
@@ -147,7 +147,7 @@ function mockLoginHandler(db, env) {
 export function registerHqAuthRoutes(router, { db, env, fetchImpl, verifyIdToken }) {
   const providerGuard = (req, res, next) =>
     HQ_PROVIDERS.includes(String(req.params.provider)) ? next() : res.status(404).json({ ok: false, error: 'HQ_NOT_FOUND' });
-  router.use('/auth', rateLimitAuth(db));
+  router.use('/auth', rateLimitAuth(db, env));
   router.get('/auth/:provider/start', providerGuard, startHandler(env));
   router.get('/auth/:provider/callback', providerGuard, callbackHandler(db, env, { fetchImpl, verifyIdToken }));
   router.post('/auth/mock', mockLoginHandler(db, env));

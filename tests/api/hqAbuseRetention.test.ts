@@ -257,3 +257,21 @@ test('[UPM-HQ-01] each workspace keeps its own retention, orphaned rows and refu
     await hq.close();
   }
 });
+
+test('[UPM-HQ-01] behind the edge worker, login limits key on each visitor, not the shared worker IP (D11)', async () => {
+  const hq = await startHqServer({ ...HQ_TEST_ENV, HQ_CLIENT_IP_HOPS: '2' });
+  try {
+    const login = (visitor: string) =>
+      fetch(`${hq.base}/auth/mock`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', 'x-hq-request': '1', 'x-forwarded-for': `${visitor}, 104.16.0.1` },
+        body: JSON.stringify({ subject: `v${visitor.replace(/\D/g, '')}` }),
+      });
+    for (let i = 1; i <= 21; i += 1) assert.equal((await login(`203.0.113.${i}`)).status, 200, `visitor ${i}`);
+    let last = 0;
+    for (let i = 0; i < 21; i += 1) last = (await login('198.51.100.7')).status;
+    assert.equal(last, 429, 'one visitor still hits the 20/min auth limit');
+  } finally {
+    await hq.close();
+  }
+});

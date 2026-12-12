@@ -12,6 +12,7 @@ import { readBearerToken, resolveHqAgentToken } from './hqAgentTokens.js';
 import { clean, createHqApproval, getHqApprovalForAgent, listDecidedApprovalsForAgent } from './hqApprovals.js';
 import { HQ_AGENT_STATUSES, HQ_AGENT_STATUS_NOTE_MAX, setHqAgentStatus } from './hqAgentStatus.js';
 import { recordHqUsage } from './hqUsage.js';
+import { hqClientIpKey, resolveHqClientIp } from './hqHttp.js';
 import { HqError } from './hqWorkspaceService.js';
 
 export const HQ_MCP_PROTOCOL_VERSION = '2025-06-18';
@@ -146,13 +147,13 @@ async function dispatch(db, agent, msg, publish) {
 }
 
 /** Express handler for POST /mcp. */
-export function createHqMcpHandler(db, { publish = async () => false } = {}) {
+export function createHqMcpHandler(db, { publish = async () => false, env = process.env } = {}) {
   return async (req, res, next) => {
     try {
       const agent = await resolveHqAgentToken(db, readBearerToken(req));
       if (!agent) {
         // Only failed lookups count, so many agents behind one egress IP are not throttled together.
-        if (!(await allow(db, `hq:mcp-auth-fail:${req.ip}`, AUTH_ATTEMPTS_PER_MINUTE))) {
+        if (!(await allow(db, `hq:mcp-auth-fail:${hqClientIpKey(resolveHqClientIp(req, env))}`, AUTH_ATTEMPTS_PER_MINUTE))) {
           return res.status(429).json(rpcError(null, -32029, 'Rate limited'));
         }
         res.set('WWW-Authenticate', 'Bearer realm="hq-mcp"');

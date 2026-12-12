@@ -189,7 +189,8 @@ jobs:
         uses: actions/download-artifact@v4
         with:
           name: web-dist
-          path: dist
+          # The artifact holds dist/ and dist-site/ (rooted at the repo), so it restores in place.
+          path: .
 
       - name: Sync Capacitor Android, run JVM unit tests & build debug APK
         shell: bash

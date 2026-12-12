@@ -37,8 +37,14 @@ async function exportWorkspace(db, workspaceId) {
   const connectors = await db
     .prepare('SELECT provider, masked_prefix, created_at FROM hq_connector_credentials WHERE workspace_id = ?')
     .all(workspaceId);
-  const agentStatus = await db.prepare('SELECT agent_id, status, note, updated_at FROM hq_agent_status WHERE workspace_id = ?').all(workspaceId);
-  return { workspace, agents, agentStatus, entitlements, usage, audit, connectors };
+  const [agentStatus, approvals, members] = await Promise.all([
+    db.prepare('SELECT agent_id, status, note, updated_at FROM hq_agent_status WHERE workspace_id = ?').all(workspaceId),
+    db
+      .prepare('SELECT id, agent_id, title, detail, status, decision_note, created_at, decided_at FROM hq_approvals WHERE workspace_id = ? ORDER BY created_at ASC')
+      .all(workspaceId),
+    db.prepare('SELECT user_id, role, created_at FROM hq_members WHERE workspace_id = ?').all(workspaceId),
+  ]);
+  return { workspace, agents, agentStatus, approvals, members, entitlements, usage, audit, connectors };
 }
 
 export async function exportHqAccount(db, userId, now = new Date()) {

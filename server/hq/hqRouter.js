@@ -92,11 +92,11 @@ export function createHqRouter({ db, env = process.env, fetchImpl, verifyIdToken
   router.use(express.json({ limit: '32kb' }));
   router.use(requireCsrfHeader);
   router.get('/health', (req, res) => res.json({ ok: true, enabled: true }));
-  router.use(rateLimitHqByIp(db));
+  router.use(rateLimitHqByIp(db, env));
   registerHqMaintenanceRoutes(router, { db, env, fetchImpl });
   const publish = createHqRealtimePublisher({ env, ...(fetchImpl ? { fetchImpl } : {}) });
   registerHqAuthRoutes(router, { db, env, fetchImpl, verifyIdToken });
-  router.post('/mcp', createHqMcpHandler(db, { publish }));
+  router.post('/mcp', createHqMcpHandler(db, { publish, env }));
   router.use(requireHqUser(db, env));
   router.use(rateLimitHqWrites(db));
   registerWorkspaceRoutes(router, { db, publish });

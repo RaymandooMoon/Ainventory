@@ -170,6 +170,8 @@ test('[UPM-HQ-01] account export contains own data; delete hard-removes it and e
     assert.equal(exported.json.format, 'hq-account-export/v1');
     assert.equal(exported.json.workspaces[0].agents.length, 1);
     assert.equal(exported.json.workspaces[0].agentStatus[0].note, 'Refactoring');
+    assert.equal(exported.json.workspaces[0].members[0].role, 'owner');
+    assert.deepEqual(exported.json.workspaces[0].approvals, []);
     assert.match(String(exported.headers.get('content-disposition')), /attachment/);
 
     const del = await c.call('DELETE', '/account');
