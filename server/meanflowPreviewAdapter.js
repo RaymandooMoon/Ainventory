@@ -22,7 +22,7 @@ export const MEANFLOW_PREVIEW_DEFAULTS = Object.freeze({
 
 const MODESTY_SLOT_KEYS = new Set(['underwear', 'underwear_top']);
 const MODESTY_KEYWORD_RE =
-  /\b(?:swimwear|swimsuit|bikini|lingerie|underwear|bra|briefs|boxer)\b|수영복|비키니|속옷|언더웨어|브래지어|브라탑|스포츠\s*브라|팬티|란제리/i;
+  /(?:^|[^a-z])(?:swimwear|swimsuit|swim[\s_-]*trunks?|bikini|lingerie|underwear|bras?|bralettes?|briefs?|boxers?|pant(?:y|ies)|thong)(?:$|[^a-z])|수영복|스윔웨어|비키니|속옷|언더웨어|브래지어|브라탑|브라렛|누드브라|누브라|팬티|드로즈|란제리|(?:^|[\s/_·-])브라(?:$|[\s/_·-])/i;
 
 const BLOCKED_IPV4_PATTERNS = [
   /^127\./,
@@ -33,6 +33,7 @@ const BLOCKED_IPV4_PATTERNS = [
   /^172\.(1[6-9]|2\d|3[01])\./,
   /^100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\./,
   /^198\.1[89]\./,
+  /^2(?:2[4-9]|[3-5]\d)\./,
 ];
 
 const BLOCKED_EXACT_HOSTS = new Set([

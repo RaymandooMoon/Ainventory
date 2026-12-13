@@ -24,6 +24,18 @@ const DEFAULT_USER_DAILY_PREVIEW_CAP = 60;
 const MAX_PREVIEW_SLOTS = 32;
 const VALID_STYLE_MODES = new Set(['photorealistic', 'stylized_isometric']);
 
+const MAX_IMAGE_URL_LEN = 2048;
+
+function sanitizeSlotImageUrl(raw) {
+  if (typeof raw !== 'string') return undefined;
+  const trimmed = raw.trim();
+  if (!trimmed || trimmed.length > MAX_IMAGE_URL_LEN) return undefined;
+  if (trimmed.startsWith('https://') || (trimmed.startsWith('/') && !trimmed.startsWith('//'))) {
+    return trimmed;
+  }
+  return undefined;
+}
+
 function sanitizeSlotEntry(raw) {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
   const cleanStr = (v, max) => (typeof v === 'string' ? v.trim().slice(0, max) : undefined);
@@ -34,7 +46,7 @@ function sanitizeSlotEntry(raw) {
     sub_category: cleanStr(raw.sub_category, 60),
     color: cleanStr(raw.color, 60),
     tags: cleanStr(raw.tags, 160),
-    image_url: cleanStr(raw.image_url, 256),
+    image_url: sanitizeSlotImageUrl(raw.image_url),
   };
 }
 

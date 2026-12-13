@@ -190,14 +190,35 @@ describe('MeanFlow Phase 2: SSRF Guard, Canary Routing, VESFlow Safety & Fallbac
     assert.ok(modest.flaggedSlots.includes('top'));
     assert.ok(modest.flaggedSlots.includes('onepiece'));
 
-    const braWord = evaluateVtonSafetyPolicy({ top: { name: 'Silk Bra' } });
-    assert.equal(braWord.safetyMode, 'editorial_modesty_lock');
+    const modestNames = [
+      '레이스 브라',
+      '와이어리스 브라',
+      '누드브라',
+      '브라렛',
+      'Lace Bralette',
+      'Cotton Boxers',
+      'Panties',
+      'Sports Bras',
+      'swim trunks',
+      'bikini_top',
+      'Silk Bra',
+    ];
+    for (const itemName of modestNames) {
+      const res = evaluateVtonSafetyPolicy({ top: { name: itemName } });
+      assert.equal(
+        res.safetyMode,
+        'editorial_modesty_lock',
+        `Expected editorial_modesty_lock for "${itemName}"`
+      );
+    }
   });
 
-  it('strips portrait/PII fields via sanitizePreviewPayload and keeps default NFE when env/input is empty or null', () => {
+  it('strips portrait/PII fields via sanitizePreviewPayload, preserves signed image_url without truncation, and keeps default NFE', () => {
+    const signedUrl = `https://cdn.ainvtry.example/garments/knit.webp?sig=${'a'.repeat(320)}`;
     const clean = sanitizePreviewPayload({
       slots: {
-        top: { id: 7, name: 'Ivory Knit', extraSecret: 'drop-me' },
+        top: { id: 7, name: 'Ivory Knit', image_url: signedUrl, extraSecret: 'drop-me' },
+        bottom: { id: 8, name: 'Bad URL', image_url: 'javascript:alert(1)' },
       },
       profile: {
         heightCm: 175,
@@ -208,11 +229,14 @@ describe('MeanFlow Phase 2: SSRF Guard, Canary Routing, VESFlow Safety & Fallbac
       styleMode: 'injected_mode',
       nfe: null,
     });
+    const cleanSlots = clean.slots as Record<string, Record<string, unknown>>;
     assert.equal(clean.styleMode, 'photorealistic');
     assert.equal(clean.profile.heightCm, 175);
     assert.equal('portraitDataUrl' in clean.profile, false);
     assert.equal('personReferenceUrl' in clean.profile, false);
-    assert.equal('extraSecret' in (clean.slots as Record<string, Record<string, unknown>>).top, false);
+    assert.equal('extraSecret' in cleanSlots.top, false);
+    assert.equal(cleanSlots.top.image_url, signedUrl);
+    assert.equal(cleanSlots.bottom.image_url, undefined);
 
     const defaultCfg = resolveMeanflowPreviewConfig({
       MEANFLOW_PREVIEW_NFE: '',
