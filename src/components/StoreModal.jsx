@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { Suspense, useEffect, useMemo, useState } from 'react';
 import { Calendar, Check, Gem, Gift, Lock, Sparkles, Store } from 'lucide-react';
 import {
   GUARANTEED_PRISM_TIERS,
@@ -18,10 +18,21 @@ import {
 } from '../utils/stageBackgroundCatalog.ts';
 import { tx } from '../utils/i18n.ts';
 import { triggerHaptic, withPublicBaseUrl } from '../utils/nativeBridge.ts';
+import { lazyWithChunkRetry } from '../utils/lazyWithChunkRetry.ts';
 import { ResponsiveSheetModal } from './common/AppUI.jsx';
-import GachaFullScreenPortal from './gacha/GachaFullScreenPortal.tsx';
-import StoreThreeGachaStage from './three/StoreThreeGachaStage.tsx';
+import {
+  GachaPortalErrorBoundary,
+  GachaPortalLoadingBackdrop,
+  SilentStageErrorBoundary,
+} from './gacha/GachaPortalFallback2D.tsx';
 import { unlockGachaAudio } from '../three/gacha/gachaSoundEngine.ts';
+
+const GachaFullScreenPortal = lazyWithChunkRetry(
+  () => import('./gacha/GachaFullScreenPortal.tsx')
+);
+const StoreThreeGachaStage = lazyWithChunkRetry(
+  () => import('./three/StoreThreeGachaStage.tsx')
+);
 
 const PRISM_SLOT_META = {
   B: {
@@ -432,12 +443,18 @@ export default function StoreModal({
 
           {/* Hero 3D Showcase Capsule + Draw Controls */}
           <div className="stage-store-hero-card is-phase-idle">
-            <StoreThreeGachaStage
-              phase={lastOutcome ? 'revealed' : 'idle'}
-              activeTier={showcaseBg.tier}
-              isOutdoor={Boolean(showcaseBg.isOutdoor)}
-              theme={resolvedModalTheme}
-            />
+            <SilentStageErrorBoundary
+              fallback={<div className="store-three-gacha-stage" aria-hidden="true" />}
+            >
+              <Suspense fallback={<div className="store-three-gacha-stage" aria-hidden="true" />}>
+                <StoreThreeGachaStage
+                  phase={lastOutcome ? 'revealed' : 'idle'}
+                  activeTier={showcaseBg.tier}
+                  isOutdoor={Boolean(showcaseBg.isOutdoor)}
+                  theme={resolvedModalTheme}
+                />
+              </Suspense>
+            </SilentStageErrorBoundary>
 
             <div className="stage-store-idle-content">
               <div className="stage-store-idle-icon" aria-hidden="true">
@@ -635,24 +652,36 @@ export default function StoreModal({
       </ResponsiveSheetModal>
 
       {portalOpen && activeOutcome ? (
-        <GachaFullScreenPortal
-          open
+        <GachaPortalErrorBoundary
+          key={`${activeOutcome.background?.id || 'portal'}-${activeOutcome.newStackCount ?? 0}`}
           lang={lang}
           outcome={activeOutcome}
           batchResults={activeBatch?.results ?? null}
           craftedPrismsSummary={activeBatch?.craftedPrismsSummary ?? null}
-          newUnlockCount={activeBatch?.newUnlockCount ?? 0}
-          equippedBackgroundId={equippedId}
-          iBalance={iBalance}
-          totalPrisms={totalPrisms}
-          freeDrawAvailable={freeAvailable}
-          drawCostI={STORE_DRAW_COST_I}
-          multiDrawCostI={STORE_MULTI_DRAW_COST_I}
           onEquipBackground={handleEquipFromPortal}
           onKeepInVault={handleKeepInVault}
-          onRedraw={handleTriggerDraw}
-          onRedrawMulti={onPerformMultiDraw ? handleTriggerMultiDraw : undefined}
-        />
+        >
+          <Suspense fallback={<GachaPortalLoadingBackdrop lang={lang} onClose={handleKeepInVault} />}>
+            <GachaFullScreenPortal
+              open
+              lang={lang}
+              outcome={activeOutcome}
+              batchResults={activeBatch?.results ?? null}
+              craftedPrismsSummary={activeBatch?.craftedPrismsSummary ?? null}
+              newUnlockCount={activeBatch?.newUnlockCount ?? 0}
+              equippedBackgroundId={equippedId}
+              iBalance={iBalance}
+              totalPrisms={totalPrisms}
+              freeDrawAvailable={freeAvailable}
+              drawCostI={STORE_DRAW_COST_I}
+              multiDrawCostI={STORE_MULTI_DRAW_COST_I}
+              onEquipBackground={handleEquipFromPortal}
+              onKeepInVault={handleKeepInVault}
+              onRedraw={handleTriggerDraw}
+              onRedrawMulti={onPerformMultiDraw ? handleTriggerMultiDraw : undefined}
+            />
+          </Suspense>
+        </GachaPortalErrorBoundary>
       ) : null}
     </>
   );

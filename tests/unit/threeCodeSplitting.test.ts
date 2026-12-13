@@ -1,0 +1,88 @@
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import { beforeEach, describe, it } from 'node:test';
+import {
+  detectSoftwareWebGlFromContext,
+  peekCachedSoftwareWebGl,
+  resetSoftwareWebGlCacheForTests,
+} from '../../src/utils/webglCapabilities.ts';
+import { isChunkImportFailure } from '../../src/utils/lazyWithChunkRetry.ts';
+
+function readRepoFile(relPath: string): string {
+  return fs.readFileSync(path.resolve(process.cwd(), relPath), 'utf8');
+}
+
+describe('Three.js Code-Splitting & Zero-Three WebGL Capability Contracts', () => {
+  beforeEach(() => {
+    resetSoftwareWebGlCacheForTests();
+  });
+
+  it('classifies hardware vs software WebGL renderers without importing three and caches the result', () => {
+    assert.equal(peekCachedSoftwareWebGl(), null);
+
+    const mockSwGl = {
+      RENDERER: 0x1f01,
+      getExtension: (name: string) =>
+        name === 'WEBGL_debug_renderer_info' ? { UNMASKED_RENDERER_WEBGL: 0x9246 } : null,
+      getParameter: (param: number) => (param === 0x9246 ? 'Google SwiftShader' : 'WebGL'),
+    } as unknown as WebGLRenderingContext;
+
+    assert.equal(detectSoftwareWebGlFromContext(mockSwGl), true);
+    assert.equal(peekCachedSoftwareWebGl(), true);
+
+    resetSoftwareWebGlCacheForTests();
+    const mockHwGl = {
+      RENDERER: 0x1f01,
+      getExtension: () => ({ UNMASKED_RENDERER_WEBGL: 0x9246 }),
+      getParameter: () => 'Apple GPU',
+    } as unknown as WebGLRenderingContext;
+
+    assert.equal(detectSoftwareWebGlFromContext(mockHwGl), false);
+    assert.equal(peekCachedSoftwareWebGl(), false);
+  });
+
+  it('detects dynamic chunk load failures accurately for retry handling', () => {
+    assert.equal(isChunkImportFailure(new Error('Failed to fetch dynamically imported module')), true);
+    assert.equal(isChunkImportFailure(new Error('Importing a module script failed.')), true);
+    assert.equal(isChunkImportFailure(Object.assign(new Error('boom'), { name: 'ChunkLoadError' })), true);
+    assert.equal(isChunkImportFailure(new TypeError('Cannot read properties of undefined')), false);
+    assert.equal(isChunkImportFailure(null), false);
+  });
+
+  it('keeps WeatherGlassScissorOverlay, OutfitStudioView, LazyStoreModalHost, and GachaPortalFallback2D free of static three imports', () => {
+    const webglCapSrc = readRepoFile('src/utils/webglCapabilities.ts');
+    assert.doesNotMatch(webglCapSrc, /from\s+['"]three(?:\/|['"])/);
+
+    const scissorSrc = readRepoFile('src/components/weather/WeatherGlassScissorOverlay.tsx');
+    assert.doesNotMatch(scissorSrc, /threeRuntimeCapabilities/);
+    assert.doesNotMatch(scissorSrc, /from\s+['"]three(?:\/|['"])/);
+    assert.match(scissorSrc, /webglCapabilities\.ts/);
+
+    const studioSrc = readRepoFile('src/components/OutfitStudioView.jsx');
+    assert.doesNotMatch(studioSrc, /import\s+StoreModal\s+from\s+['"]\.\/StoreModal\.jsx['"]/);
+    assert.match(studioSrc, /LazyStoreModalHost/);
+
+    const hostSrc = readRepoFile('src/components/gacha/LazyStoreModalHost.tsx');
+    assert.doesNotMatch(hostSrc, /from\s+['"]three(?:\/|['"])/);
+    assert.match(hostSrc, /createLazyStoreModal/);
+
+    const loaderSrc = readRepoFile('src/components/gacha/storeModalLoader.ts');
+    assert.doesNotMatch(loaderSrc, /from\s+['"]three(?:\/|['"])/);
+    assert.match(loaderSrc, /import\(['"]\.\.\/StoreModal\.jsx['"]\)/);
+
+    const fallbackSrc = readRepoFile('src/components/gacha/GachaPortalFallback2D.tsx');
+    assert.doesNotMatch(fallbackSrc, /from\s+['"]three(?:\/|['"])/);
+
+    const storeSrc = readRepoFile('src/components/StoreModal.jsx');
+    assert.doesNotMatch(storeSrc, /import\s+GachaFullScreenPortal\s+from/);
+    assert.doesNotMatch(storeSrc, /import\s+StoreThreeGachaStage\s+from/);
+    assert.match(storeSrc, /unlockGachaAudio/);
+  });
+
+  it('unifies RoomEnvironment imports on three/addons/environments/RoomEnvironment.js', () => {
+    const materialsSrc = readRepoFile('src/three/stages/stageMaterials.ts');
+    assert.doesNotMatch(materialsSrc, /three\/examples\/jsm\/environments\/RoomEnvironment\.js/);
+    assert.match(materialsSrc, /three\/addons\/environments\/RoomEnvironment\.js/);
+  });
+});

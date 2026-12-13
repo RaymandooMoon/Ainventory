@@ -127,32 +127,7 @@ import { exchangeOpenRouterPkce, fetchMcpOAuthConsentRequest } from './services/
 import { clearCachedClosetAiHistory } from './services/closetAiHistoryStore.ts';
 import LevelUpToast from './components/progression/LevelUpToast.tsx';
 import WeatherGlassThreeHost from './components/ui/WeatherGlassThreeHost.tsx';
-
-const CHUNK_LOAD_ERROR_PATTERN =
-  /importing a module script failed|failed to fetch dynamically imported module|error loading dynamically imported module|loading (?:css )?chunk \S+ failed/i;
-
-function isChunkImportFailure(error) {
-  if (!error) return false;
-  const name = String(error?.name || '');
-  const message = String(error?.message || '');
-  return name === 'ChunkLoadError' || CHUNK_LOAD_ERROR_PATTERN.test(message);
-}
-
-function lazyWithChunkRetry(importer) {
-  return lazy(async () => {
-    try {
-      return await importer();
-    } catch (firstError) {
-      if (!isChunkImportFailure(firstError)) {
-        throw firstError;
-      }
-      await new Promise((resolve) => {
-        setTimeout(resolve, 350);
-      });
-      return importer();
-    }
-  });
-}
+import { lazyWithChunkRetry } from './utils/lazyWithChunkRetry.ts';
 
 const LoginView = lazyWithChunkRetry(() => import('./components/LoginView.jsx'));
 const WardrobeView = lazyWithChunkRetry(() => import('./components/WardrobeView.jsx'));

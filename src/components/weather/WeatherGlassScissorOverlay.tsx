@@ -10,7 +10,7 @@ import {
   getStoredWeatherGlassEnabled,
   hasLightningWeather,
 } from '../../utils/weatherSimulationEngine.ts';
-import { detectSoftwareWebGlFromContext } from '../three/threeRuntimeCapabilities.ts';
+import { detectSoftwareWebGlFromContext } from '../../utils/webglCapabilities.ts';
 
 const PRESET_TO_SHADER_ID: Record<WeatherGlassPresetId, number> = {
   clear: 0,
