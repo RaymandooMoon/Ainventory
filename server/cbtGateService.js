@@ -306,16 +306,28 @@ export async function verifyEmailOtp(
     return { ok: false, status: 400, code: 'OTP_REQUIRED', error: '이메일 인증코드 확인이 필요합니다.' };
   }
 
+  const reserved = await db
+    .prepare('UPDATE email_otp_codes SET attempts = attempts + 1 WHERE email = ? AND attempts < ?')
+    .run(cleanEmail, maxAttempts);
+  if (Number(reserved?.changes || 0) === 0) {
+    await db.prepare('DELETE FROM email_otp_codes WHERE email = ?').run(cleanEmail);
+    return {
+      ok: false,
+      status: 429,
+      code: 'OTP_ATTEMPTS_EXCEEDED',
+      error: `인증번호 입력 실패 횟수(${maxAttempts}회)를 초과했습니다. 인증번호를 다시 발송해 주세요.`,
+    };
+  }
+
   const candidateHash = hashGateCode(cleanPurpose, cleanEmail, cleanCode);
   if (!timingSafeHexEquals(record.code_hash, candidateHash)) {
-    const nextAttempts = record.attempts + 1;
-    const remainingAttempts = Math.max(0, maxAttempts - nextAttempts);
-    if (nextAttempts >= maxAttempts) {
+    const afterRow = await db
+      .prepare('SELECT attempts FROM email_otp_codes WHERE email = ?')
+      .get(cleanEmail);
+    const usedAttempts = Number(afterRow?.attempts || maxAttempts);
+    const remainingAttempts = Math.max(0, maxAttempts - usedAttempts);
+    if (usedAttempts >= maxAttempts) {
       await db.prepare('DELETE FROM email_otp_codes WHERE email = ?').run(cleanEmail);
-    } else {
-      await db
-        .prepare('UPDATE email_otp_codes SET attempts = attempts + 1 WHERE email = ?')
-        .run(cleanEmail);
     }
     return {
       ok: false,
@@ -337,6 +349,13 @@ export async function verifyEmailOtp(
       .prepare('UPDATE email_otp_codes SET payload_json = ?, attempts = 0, expires_at = ? WHERE email = ?')
       .run(JSON.stringify(nextPayload), extendedExpiresAt, cleanEmail);
     return { ok: true, email: cleanEmail, payload: nextPayload, codeHash: candidateHash };
+  } else {
+    // Refund reserved attempt on valid non-consumed check so legitimate retries do not exhaust quota
+    await db
+      .prepare(
+        'UPDATE email_otp_codes SET attempts = CASE WHEN attempts > 0 THEN attempts - 1 ELSE 0 END WHERE email = ?'
+      )
+      .run(cleanEmail);
   }
 
   return { ok: true, email: cleanEmail, payload: record.payload, codeHash: candidateHash };
@@ -421,7 +440,12 @@ export async function verifyAndConsumePasswordResetToken(
     };
   }
 
-  if (record.attempts >= maxAttempts) {
+  const reserved = await db
+    .prepare(
+      'UPDATE password_reset_tokens SET attempts = attempts + 1 WHERE email = ? AND attempts < ?'
+    )
+    .run(cleanEmail, maxAttempts);
+  if (Number(reserved?.changes || 0) === 0) {
     await db.prepare('DELETE FROM password_reset_tokens WHERE email = ?').run(cleanEmail);
     return {
       ok: false,
@@ -433,14 +457,13 @@ export async function verifyAndConsumePasswordResetToken(
 
   const candidateHash = hashGateCode('password_reset', cleanEmail, cleanCode);
   if (!timingSafeHexEquals(record.code_hash, candidateHash)) {
-    const nextAttempts = record.attempts + 1;
-    const remainingAttempts = Math.max(0, maxAttempts - nextAttempts);
-    if (nextAttempts >= maxAttempts) {
+    const afterRow = await db
+      .prepare('SELECT attempts FROM password_reset_tokens WHERE email = ?')
+      .get(cleanEmail);
+    const usedAttempts = Number(afterRow?.attempts || maxAttempts);
+    const remainingAttempts = Math.max(0, maxAttempts - usedAttempts);
+    if (usedAttempts >= maxAttempts) {
       await db.prepare('DELETE FROM password_reset_tokens WHERE email = ?').run(cleanEmail);
-    } else {
-      await db
-        .prepare('UPDATE password_reset_tokens SET attempts = attempts + 1 WHERE email = ?')
-        .run(cleanEmail);
     }
     return {
       ok: false,

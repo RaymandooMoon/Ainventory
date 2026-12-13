@@ -75,7 +75,18 @@ export function registerBillingAndAccountRoutes(
     });
   });
 
-  router.post('/billing/checkout', requireStrictUserAuth, async (req, res) => {
+  const rejectSiteDemoBilling = (req, res, next) => {
+    if (req.user?.isSiteDemo || String(req.user?.role || '').toLowerCase() === 'site_demo') {
+      return res.status(403).json({
+        ok: false,
+        code: 'PERMISSION_DENIED',
+        error: '사이트 데모 계정에서는 결제를 진행할 수 없습니다.',
+      });
+    }
+    return next();
+  };
+
+  router.post('/billing/checkout', requireStrictUserAuth, rejectSiteDemoBilling, async (req, res) => {
     const planKey = String(req.body?.planKey || req.body?.plan_key || 'pro_monthly').trim();
     const provider = String(req.body?.provider || 'toss_portone').trim();
     const result = await createCheckoutOrder(db, {
@@ -89,15 +100,13 @@ export function registerBillingAndAccountRoutes(
     return res.status(201).json(result);
   });
 
-  router.post('/billing/confirm', requireStrictUserAuth, async (req, res) => {
+  router.post('/billing/confirm', requireStrictUserAuth, rejectSiteDemoBilling, async (req, res) => {
     const orderId = String(req.body?.orderId || req.body?.order_id || '').trim();
     const paymentKey = String(req.body?.paymentKey || req.body?.payment_key || '').trim();
-    const provider = String(req.body?.provider || 'toss_portone').trim();
     const result = await confirmCheckoutPayment(db, {
       userId: req.user.id,
       orderId,
       paymentKey,
-      provider,
     });
     if (!result.ok) {
       return res.status(result.status || 400).json(result);
@@ -109,7 +118,7 @@ export function registerBillingAndAccountRoutes(
     });
   });
 
-  router.post('/billing/cancel', requireStrictUserAuth, async (req, res) => {
+  router.post('/billing/cancel', requireStrictUserAuth, rejectSiteDemoBilling, async (req, res) => {
     const subscription = await cancelUserSubscription(db, req.user.id);
     const updatedUser = await db.prepare('SELECT * FROM users WHERE id = ?').get(req.user.id);
     return res.json({
