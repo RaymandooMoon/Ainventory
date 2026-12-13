@@ -1,4 +1,6 @@
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
 import { describe, it } from 'node:test';
 import { createWorkerHandler } from '../../worker/index.js';
 
@@ -246,5 +248,133 @@ describe('Cloudflare Worker — ainvtry.com/app SPA, OAuth Reverse Proxy & Sandb
     assert.equal(devRes.status, 200);
     const csp = devRes.headers.get('content-security-policy') || '';
     assert.match(csp, /connect-src[^;]*wss:\/\/ainvtry-hq-realtime-preview\.example\.workers\.dev/);
+  });
+
+  it('configures wrangler.jsonc with not_found_handling="none" so missing static assets reach the Worker 404/nosniff guard', () => {
+    const wranglerPath = path.resolve(process.cwd(), 'wrangler.jsonc');
+    const raw = fs.readFileSync(wranglerPath, 'utf8').replace(/^\s*\/\/.*$/gm, '');
+    const config = JSON.parse(raw) as {
+      assets?: {
+        not_found_handling?: string;
+        run_worker_first?: string[];
+      };
+    };
+
+    assert.equal(config.assets?.not_found_handling, 'none');
+    assert.ok(config.assets?.run_worker_first?.includes('/assets/*'));
+    assert.ok(config.assets?.run_worker_first?.includes('!/assets/parallax/*'));
+    assert.equal(
+      config.assets?.run_worker_first?.includes('!/assets/aistudio/*'),
+      false,
+      'deleted public/assets/aistudio directory must not keep a stale run_worker_first exclusion'
+    );
+  });
+
+  it('returns 404 Asset Not Found with nosniff and no-store for missing static assets regardless of Accept header', async () => {
+    const worker = createWorkerHandler();
+    const browserHeaders = {
+      'User-Agent': 'Mozilla/5.0 (Macintosh; Intel Mac OS X 14_0) AppleWebKit/537.36',
+      Accept: 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
+    };
+
+    // Case 1: Cloudflare not_found_handling="none" returns 404 from ASSETS.fetch
+    const notFoundAssets = {
+      fetch: async (req: Request) => {
+        const { pathname } = new URL(req.url);
+        if (pathname === '/assets/parallax/hero-atelier-l0.webp') {
+          return new Response(new Uint8Array([82, 73, 70, 70]), {
+            status: 200,
+            headers: { 'Content-Type': 'image/webp' },
+          });
+        }
+        return new Response('Not Found', { status: 404 });
+      },
+    };
+
+    for (const missingPath of [
+      '/assets/parallax/does-not-exist.webp',
+      '/assets/aistudio/Screenshot_20261211_111045_Chrome_45b741e5.jpg',
+      '/missing-image.png',
+    ]) {
+      const res = await worker.fetch(
+        new Request(`https://ainvtry.com${missingPath}`, { headers: browserHeaders }),
+        { ASSETS: notFoundAssets }
+      );
+      assert.equal(res.status, 404, `expected 404 for ${missingPath}`);
+      assert.equal(res.headers.get('x-content-type-options'), 'nosniff');
+      assert.equal(res.headers.get('cache-control'), 'no-store');
+      assert.equal(await res.text(), 'Asset Not Found');
+    }
+
+    // Existing static asset passes through intact
+    const existingRes = await worker.fetch(
+      new Request('https://ainvtry.com/assets/parallax/hero-atelier-l0.webp', {
+        headers: browserHeaders,
+      }),
+      { ASSETS: notFoundAssets }
+    );
+    assert.equal(existingRes.status, 200);
+    assert.equal(existingRes.headers.get('content-type'), 'image/webp');
+
+    // Case 2: Defensive guard if ASSETS.fetch ever returns 200 text/html for an asset path
+    const spaFallbackAssets = {
+      fetch: async () =>
+        new Response('<!doctype html><title>SPA</title>', {
+          status: 200,
+          headers: { 'Content-Type': 'text/html; charset=utf-8' },
+        }),
+    };
+    const guardedRes = await worker.fetch(
+      new Request('https://ainvtry.com/assets/parallax/missing.webp', { headers: browserHeaders }),
+      { ASSETS: spaFallbackAssets }
+    );
+    assert.equal(guardedRes.status, 404);
+    assert.equal(guardedRes.headers.get('x-content-type-options'), 'nosniff');
+    assert.equal(guardedRes.headers.get('cache-control'), 'no-store');
+  });
+
+  it('falls back to landing SPA only for browser HTML navigation on unknown non-asset paths', async () => {
+    const worker = createWorkerHandler();
+    const seenPaths: string[] = [];
+    const assets = {
+      fetch: async (req: Request) => {
+        const { pathname } = new URL(req.url);
+        seenPaths.push(pathname);
+        if (pathname === '/') {
+          return new Response('<!doctype html><title>iNVTRY</title>', {
+            status: 200,
+            headers: { 'Content-Type': 'text/html; charset=utf-8' },
+          });
+        }
+        return new Response('Not Found', { status: 404 });
+      },
+    };
+
+    const htmlNavRes = await worker.fetch(
+      new Request('https://ainvtry.com/story/preview', {
+        headers: {
+          'User-Agent': 'Mozilla/5.0 AppleWebKit/537.36',
+          Accept: 'text/html,application/xhtml+xml,*/*;q=0.8',
+        },
+      }),
+      { ASSETS: assets }
+    );
+    assert.equal(htmlNavRes.status, 200);
+    assert.match(await htmlNavRes.text(), /iNVTRY/);
+    assert.equal(htmlNavRes.headers.get('x-robots-tag'), 'noai, noimageai');
+    assert.deepEqual(seenPaths, ['/story/preview', '/']);
+
+    const nonHtmlRes = await worker.fetch(
+      new Request('https://ainvtry.com/story/preview', {
+        headers: {
+          'User-Agent': 'Mozilla/5.0 AppleWebKit/537.36',
+          Accept: 'application/json',
+        },
+      }),
+      { ASSETS: assets }
+    );
+    assert.equal(nonHtmlRes.status, 404);
+    assert.equal(nonHtmlRes.headers.get('x-content-type-options'), 'nosniff');
+    assert.equal(nonHtmlRes.headers.get('cache-control'), 'no-store');
   });
 });
