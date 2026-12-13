@@ -4,26 +4,17 @@ import path from 'node:path';
 import {
   ACCESSORY_JEWELRY_CATALOG,
   getPersonalColorLabels,
-  getStudioSeedImageForGarment,
-  inferBagCarrySpec,
   resolveManifestSlotAndGlb,
 } from '../src/shared/garmentTaxonomy.js';
-import {
-  SEASONAL_120_BY_IMAGE_URL,
-  SEASONAL_120_CATALOG,
-} from '../src/shared/seasonal120Catalog.js';
+import { SEASONAL_120_CATALOG } from '../src/shared/seasonal120Catalog.js';
 import db, {
   DATA_DIR,
   DB_DIALECT,
   OUTBOX_DIR,
-  computeVerificationHash,
-  ensureSiteDemoAccount,
-  hashPassword,
   initDb,
   normalizeHandednessConfig,
   saveServerProfileConfig,
   storage,
-  verifyPassword,
 } from './db.js';
 import { resolvePublicOrigin, verifyGoogleIdTokenJwks } from './googleOAuthService.js';
 import { classifyInBodyType } from '../src/shared/inbodyBodyType.js';
@@ -37,48 +28,25 @@ import {
   buildWishlistClosetKey,
   ensureUserPersonalAndWishlistClosets,
   getAuthorizedClosetsForUser,
-  isClosetKeyTaken,
   isWishlistClosetKey,
-  normalizeOwnershipScope,
-  normalizeWishlistPriority,
 } from './closetService.js';
 import {
   SITE_DEMO_ROLE_CODE,
-  assignUserRole,
   getAdminContactEmail,
   getUserRbacContext,
   hasPermission,
 } from './rbac.js';
-import {
-  normalizeAcquisitionType,
-  normalizeOfficialMeasurementsPayload,
-} from '../src/shared/garmentAcquisition.js';
-import {
-  AGE_GROUPS,
-  BODY_SHAPE_OPTIONS,
-  WEAR_SLOTS,
-  computeBodyMetrics,
-  normalizeAgeGroupKey,
-  normalizeBodyShapeKey,
-} from './wardrobeStatsAndGenerator.js';
-import { sendVerificationOtpEmail } from './mailer.js';
+import { computeBodyMetrics, normalizeBodyShapeKey } from './wardrobeStatsAndGenerator.js';
 import {
   EMAIL_OTP_COOLDOWN_MS,
   addCbtAllowlistEmail,
-  consumeEmailOtp,
   createCbtInviteCode,
-  createEmailOtp,
   deleteCbtInviteCode,
   ensureCbtGateTables,
-  getEmailOtpRecord,
   isCbtGateEnabled,
   listCbtAllowlistEmails,
   listCbtInviteCodes,
-  normalizeGateEmail,
-  redeemCbtInviteCode,
   removeCbtAllowlistEmail,
-  validateCbtAccess,
-  verifyEmailOtp,
 } from './cbtGateService.js';
 import {
   buildSignedFeedbackApprovalUrl,
@@ -105,15 +73,8 @@ import {
 import {
   computeCbtAnalyticsReport,
   ensureProductAnalyticsTables,
-  recordProductEvents,
 } from './productAnalyticsService.js';
-import {
-  ensureUserStateTables,
-  getClosetLaundryBasket,
-  getUserEconomyState,
-  replaceClosetLaundryBasket,
-  upsertUserEconomyState,
-} from './userStateService.js';
+import { ensureUserStateTables } from './userStateService.js';
 import { ensureAiQuotaTable } from './aiQuotaService.js';
 import { ensureVtonJobsTable } from './vtonJobService.js';
 import {
@@ -152,14 +113,29 @@ import { registerOutfitRoutes } from './routes/outfitRoutes.js';
 import { registerCalendarRoutes } from './routes/calendarRoutes.js';
 import { registerPackingListRoutes } from './routes/packingListRoutes.js';
 import { registerAuthEmailSignupRoutes } from './routes/authEmailSignupRoutes.js';
+import { registerAuthLegacyAndLoginRoutes } from './routes/authLegacyAndLoginRoutes.js';
 import { registerAuthPasswordResetRoutes } from './routes/authPasswordResetRoutes.js';
 import { registerAuthOAuthRoutes } from './routes/authOAuthRoutes.js';
+import {
+  registerAuthSessionAndUploadsRoutes,
+  registerUserStateAndTelemetryRoutes,
+} from './routes/authSessionAndUserStateRoutes.js';
 import { registerAuthAccountProfileRoutes } from './routes/authAccountProfileRoutes.js';
 import { registerAdminCoreRoutes } from './routes/adminCoreRoutes.js';
 import {
   registerAnalyticsRoutes,
   registerWeatherRoutes,
 } from './routes/wardrobeInsightsRoutes.js';
+import {
+  escapeIcsText,
+  parseGarmentRow,
+  safeParseJsonArray,
+  sanitizeGarmentDetailsInput,
+  sanitizeOwnerPrefix,
+  sanitizeSafeHttpsUrl,
+  saveDataUrlImage,
+  unlinkUploadIfUnreferenced,
+} from './garmentMediaHelpers.js';
 import { ensureAiCredentialTables } from './aiCredentialService.js';
 import { ensureAuthenticityTables } from './authenticity/authenticityService.js';
 import { ensureMcpOAuthTables } from './mcpRemoteServer.js';
@@ -171,6 +147,8 @@ import {
   ensureScaleGuardTables,
 } from './rateLimitStore.js';
 import { ensureClosetAiHistoryTables } from './closetAiHistoryRepository.js';
+
+export { safeParseJsonArray };
 
 await initDb();
 await ensureCbtGateTables(db);
@@ -247,12 +225,12 @@ const MAX_WARDROBE_REGEN_PER_WINDOW = 10;
 const MAX_ANALYTICS_READS_PER_WINDOW = 120;
 const MAX_NEWSLETTER_SUBSCRIBES_PER_WINDOW = 15;
 const MAX_MAP_ENTRIES = 2000;
-const MAX_UPLOAD_BYTES = 5 * 1024 * 1024;
 const MIN_PASSWORD_LEN = 6;
 const MAX_PASSWORD_LEN = 128;
 
 let appleJwksCache = { fetchedAt: 0, keys: [] };
 let appleJwksInflight = null;
+let lastAppleJwksMissRefreshAt = 0;
 let lastDistributedRateLimitWarnAt = 0;
 
 function isDevOtpPreviewAllowed() {
@@ -353,376 +331,6 @@ function sanitizeSafeSlug(raw, fallback = 'member') {
     .replace(/^\.+|\.+$/g, '')
     .slice(0, 48);
   return cleaned || fallback;
-}
-
-function escapeIcsText(raw) {
-  return String(raw ?? '')
-    .replace(/\\/g, '\\\\')
-    .replace(/;/g, '\\;')
-    .replace(/,/g, '\\,')
-    .replace(/\r?\n/g, '\\n');
-}
-
-export function safeParseJsonArray(raw, fallback = []) {
-  if (Array.isArray(raw)) return raw;
-  if (typeof raw !== 'string' || !raw.trim()) return [...fallback];
-  try {
-    const parsed = JSON.parse(raw);
-    return Array.isArray(parsed) ? parsed : [...fallback];
-  } catch {
-    return [...fallback];
-  }
-}
-
-function detectImageMagicExt(buffer) {
-  if (!Buffer.isBuffer(buffer) || buffer.length < 4) return null;
-  // PNG: 89 50 4E 47 0D 0A 1A 0A
-  if (
-    buffer.length >= 8 &&
-    buffer[0] === 0x89 &&
-    buffer[1] === 0x50 &&
-    buffer[2] === 0x4e &&
-    buffer[3] === 0x47 &&
-    buffer[4] === 0x0d &&
-    buffer[5] === 0x0a &&
-    buffer[6] === 0x1a &&
-    buffer[7] === 0x0a
-  ) {
-    return 'png';
-  }
-  // JPEG: FF D8 FF
-  if (buffer.length >= 3 && buffer[0] === 0xff && buffer[1] === 0xd8 && buffer[2] === 0xff) {
-    return 'jpg';
-  }
-  // WEBP: RIFF....WEBP
-  if (
-    buffer.length >= 12 &&
-    buffer.subarray(0, 4).toString('ascii') === 'RIFF' &&
-    buffer.subarray(8, 12).toString('ascii') === 'WEBP'
-  ) {
-    return 'webp';
-  }
-  return null;
-}
-
-function sanitizeOwnerPrefix(ownerPrefix) {
-  return (
-    String(ownerPrefix || 'closet')
-      .trim()
-      .toLowerCase()
-      .replace(/[^a-z0-9_-]/g, '')
-      .slice(0, 40) || 'closet'
-  );
-}
-
-function validateAndDecodeDataUrl(dataUrl) {
-  const match = String(dataUrl).match(
-    /^data:image\/(webp|png|jpeg|jpg);base64,([A-Za-z0-9+/=\s]+)$/i
-  );
-  if (!match) {
-    return { ok: false, status: 400, error: '지원하지 않는 이미지 데이터 형식입니다.' };
-  }
-  const b64 = match[2].replace(/\s+/g, '');
-  // Fast pre-check before allocating buffer (> 5MB decoded ~= 6.99M base64 chars)
-  if (!b64 || b64.length > Math.ceil((MAX_UPLOAD_BYTES * 4) / 3) + 16) {
-    return { ok: false, status: 413, error: '업로드 이미지는 최대 5MB 이하만 허용됩니다.' };
-  }
-  const buffer = Buffer.from(b64, 'base64');
-  if (buffer.length === 0 || buffer.length > MAX_UPLOAD_BYTES) {
-    return { ok: false, status: 413, error: '업로드 이미지는 최대 5MB 이하만 허용됩니다.' };
-  }
-  const magicExt = detectImageMagicExt(buffer);
-  if (!magicExt) {
-    return {
-      ok: false,
-      status: 400,
-      error: '유효하지 않은 이미지 파일 헤더입니다. (PNG/JPEG/WEBP만 허용)',
-    };
-  }
-  return { ok: true, buffer, ext: magicExt };
-}
-
-async function saveDataUrlImage(
-  dataUrl,
-  ownerPrefix,
-  fallbackUrl = '/seed/cream-knit.jpg',
-  options = {}
-) {
-  const { persistToDisk = true } = options;
-  if (!dataUrl || typeof dataUrl !== 'string') {
-    return { ok: true, url: fallbackUrl };
-  }
-
-  const trimmed = dataUrl.trim();
-  if (trimmed.startsWith('/seed/')) {
-    const base = path.basename(trimmed);
-    if (
-      trimmed !== `/seed/${base}` ||
-      base === 'store-terracotta-cardigan.jpg' ||
-      !/^[a-zA-Z0-9_.-]+\.(jpg|jpeg|png|webp)$/.test(base)
-    ) {
-      return { ok: true, url: fallbackUrl };
-    }
-    return { ok: true, url: trimmed };
-  }
-
-  const safeOwner = sanitizeOwnerPrefix(ownerPrefix);
-
-  if (trimmed.startsWith('/uploads/')) {
-    const base = path.basename(trimmed);
-    if (trimmed !== `/uploads/${base}` || !/^[a-zA-Z0-9_.-]+\.(jpg|png|webp)$/.test(base)) {
-      return { ok: false, status: 400, error: '유효하지 않은 업로드 경로입니다.' };
-    }
-    const normalizedPath = `/uploads/${base}`;
-    const hasOwnerPrefix = base.toLowerCase().startsWith(`${safeOwner}-`);
-    const referencedByOwner =
-      hasOwnerPrefix ||
-      Boolean(
-        await db
-          .prepare('SELECT 1 FROM garments WHERE closet_owner = ? AND image_url = ? LIMIT 1')
-          .get(String(ownerPrefix || ''), normalizedPath)
-      ) ||
-      Boolean(
-        await db
-          .prepare('SELECT 1 FROM shopping_checks WHERE closet_owner = ? AND image_url = ? LIMIT 1')
-          .get(String(ownerPrefix || ''), normalizedPath)
-      );
-
-    if (!referencedByOwner) {
-      return {
-        ok: false,
-        status: 403,
-        error: '다른 사용자의 업로드 이미지를 참조할 수 없습니다.',
-      };
-    }
-    return { ok: true, url: normalizedPath };
-  }
-
-  if (trimmed.startsWith('data:')) {
-    const decoded = validateAndDecodeDataUrl(trimmed);
-    if (!decoded.ok) return decoded;
-    if (!persistToDisk) {
-      return { ok: true, url: fallbackUrl };
-    }
-    const filename = `${safeOwner}-${crypto.randomUUID()}.${decoded.ext}`;
-    const contentType =
-      decoded.ext === 'webp' ? 'image/webp' : decoded.ext === 'png' ? 'image/png' : 'image/jpeg';
-    try {
-      const stored = await storage.putUpload(filename, decoded.buffer, contentType);
-      return { ok: true, url: stored.url };
-    } catch {
-      return { ok: false, status: 400, error: '유효하지 않은 업로드 파일명입니다.' };
-    }
-  }
-
-  return { ok: true, url: fallbackUrl };
-}
-
-async function unlinkUploadIfUnreferenced(imageUrl) {
-  if (!imageUrl || typeof imageUrl !== 'string' || !imageUrl.startsWith('/uploads/')) return;
-  const safeBase = path.basename(imageUrl);
-  if (imageUrl !== `/uploads/${safeBase}`) return;
-
-  // Never delete if another garment or shopping_check row still references this upload
-  const stillReferencedByGarment = await db
-    .prepare(
-      'SELECT 1 FROM garments WHERE image_url = ? OR back_image_url = ? OR original_front_url = ? OR receipt_image_url = ? LIMIT 1'
-    )
-    .get(imageUrl, imageUrl, imageUrl, imageUrl);
-  if (stillReferencedByGarment) return;
-
-  const stillReferencedByCheck = await db
-    .prepare('SELECT 1 FROM shopping_checks WHERE image_url = ? LIMIT 1')
-    .get(imageUrl);
-  if (stillReferencedByCheck) return;
-
-  try {
-    await storage.deleteUpload(safeBase);
-  } catch (err) {
-    if (err && typeof err === 'object' && 'code' in err && err.code !== 'ENOENT') {
-      console.warn('[Uploads] Failed to unlink orphaned upload:', safeBase, err.code);
-    }
-  }
-}
-
-function safeParseJsonObject(raw) {
-  if (!raw) return {};
-  if (typeof raw === 'object' && !Array.isArray(raw)) return raw;
-  try {
-    const parsed = JSON.parse(String(raw));
-    return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : {};
-  } catch {
-    return {};
-  }
-}
-
-function sanitizeGarmentDetailsInput(raw) {
-  const obj = safeParseJsonObject(raw);
-  const clean = {};
-  const allowedStringKeys = [
-    'waist_type',
-    'rise',
-    'length_profile',
-    'neckline',
-    'sleeve_length',
-    'tuck_in',
-    'coat_length',
-    'closure_type',
-    'heel_height',
-    'shaft_height',
-    'back_detail',
-  ];
-  for (const key of allowedStringKeys) {
-    if (obj[key] !== undefined && obj[key] !== null && String(obj[key]).trim()) {
-      clean[key] = String(obj[key]).trim().slice(0, 120);
-    }
-  }
-  if (typeof obj.belt_compatible === 'boolean') {
-    clean.belt_compatible = obj.belt_compatible;
-  }
-  const allowedSizeSystems = new Set(['inch', 'kr_women', 'alpha', 'kr_numeric', 'shoe_mm', 'custom']);
-  if (typeof obj.size_system === 'string' && allowedSizeSystems.has(obj.size_system.trim())) {
-    clean.size_system = obj.size_system.trim();
-  }
-  const parsedWaistInch = Number(obj.waist_inch);
-  if (
-    clean.size_system === 'inch' &&
-    Number.isInteger(parsedWaistInch) &&
-    parsedWaistInch >= 23 &&
-    parsedWaistInch <= 42
-  ) {
-    clean.waist_inch = parsedWaistInch;
-  }
-  if (obj.care_profile && typeof obj.care_profile === 'object' && !Array.isArray(obj.care_profile)) {
-    const cp = obj.care_profile;
-    const safeCareLabelUrl =
-      typeof cp.careLabelImageUrl === 'string' &&
-      cp.careLabelImageUrl.length <= 120000 &&
-      (/^data:image\/(?:png|jpeg|jpg|webp);base64,[A-Za-z0-9+/=\s]+$/i.test(cp.careLabelImageUrl) ||
-        /^\/uploads\/[A-Za-z0-9_.-]+\.(?:png|jpe?g|webp)$/i.test(cp.careLabelImageUrl))
-        ? cp.careLabelImageUrl
-        : null;
-    clean.care_profile = {
-      ...(cp.washMethod ? { washMethod: String(cp.washMethod).trim().slice(0, 32) } : {}),
-      ...(Number.isFinite(Number(cp.waterTempC)) ? { waterTempC: Number(cp.waterTempC) } : {}),
-      ...(cp.tumbleDry ? { tumbleDry: String(cp.tumbleDry).trim().slice(0, 32) } : {}),
-      ...(cp.bleach ? { bleach: String(cp.bleach).trim().slice(0, 32) } : {}),
-      ...(cp.iron ? { iron: String(cp.iron).trim().slice(0, 32) } : {}),
-      ...(cp.colorBleedRisk ? { colorBleedRisk: String(cp.colorBleedRisk).trim().slice(0, 24) } : {}),
-      ...(cp.colorGroup ? { colorGroup: String(cp.colorGroup).trim().slice(0, 24) } : {}),
-      ...(typeof cp.needsLaundryNet === 'boolean' ? { needsLaundryNet: cp.needsLaundryNet } : {}),
-      ...(cp.source ? { source: String(cp.source).trim().slice(0, 32) } : {}),
-      ...(safeCareLabelUrl ? { careLabelImageUrl: safeCareLabelUrl } : {}),
-    };
-  }
-  return clean;
-}
-
-function sanitizeSafeHttpsUrl(raw) {
-  const s = String(raw || '').trim();
-  if (!s) return '';
-  try {
-    const u = new URL(s);
-    if (u.protocol !== 'https:') return '';
-    return u.toString().slice(0, 500);
-  } catch {
-    return '';
-  }
-}
-
-function parseGarmentRow(row) {
-  if (!row) return null;
-  const seasons = safeParseJsonArray(row.seasons, ['봄', '가을']);
-  const cpw = row.wear_count > 0 ? Math.round(row.price / row.wear_count) : row.price;
-  let imageUrl = row.image_url;
-  if (
-    !imageUrl ||
-    imageUrl.startsWith('data:image/svg+xml') ||
-    imageUrl === '/seed/store-terracotta-cardigan.jpg'
-  ) {
-    imageUrl = getStudioSeedImageForGarment(row.category, row.subcategory);
-  }
-  const manifestSpec = resolveManifestSlotAndGlb(row.category, row.subcategory);
-  const bagSpec = inferBagCarrySpec(row);
-  const resolvedNotes = row.notes || '';
-  const garmentDetails = safeParseJsonObject(row.garment_details_json);
-  const officialMeasurements = normalizeOfficialMeasurementsPayload(row.official_measurements_json);
-  const seasonalMeta = SEASONAL_120_BY_IMAGE_URL[imageUrl] || null;
-  return {
-    ...row,
-    ...(seasonalMeta
-      ? {
-          name_en: seasonalMeta.name_en,
-          primary_season: seasonalMeta.primary_season,
-          sleeveLength: seasonalMeta.sleeveLength,
-          hemLength: seasonalMeta.hemLength,
-          shoeExposure: seasonalMeta.shoeExposure,
-          layerOrder: seasonalMeta.layerOrder,
-        }
-      : {}),
-    image_url: imageUrl,
-    back_image_url: row.back_image_url || null,
-    original_front_url: row.original_front_url || null,
-    seasons,
-    size: row.size || '',
-    price: Number(row.price || 0),
-    purchase_price: Number(row.price || 0),
-    notes: resolvedNotes,
-    memo: resolvedNotes,
-    fabric: row.fabric || 'cotton',
-    fit: row.fit || '',
-    texture_feel: row.texture_feel || '',
-    material_composition: row.material_composition || '',
-    thickness: row.thickness || 'medium',
-    style_mood: row.style_mood || 'minimal',
-    purchase_date: row.purchase_date || '',
-    purchase_store: row.purchase_store || '',
-    product_code: row.product_code || '',
-    care_tip: row.care_tip || '',
-    fit_note: row.fit_note || '',
-    garment_details: garmentDetails,
-    official_source_url: row.official_source_url || '',
-    cutout_source: row.cutout_source || 'local',
-    acquisition_type: normalizeAcquisitionType(row.acquisition_type),
-    official_locked: Boolean(Number(row.official_locked || 0) === 1),
-    barcode: row.barcode || '',
-    official_measurements: officialMeasurements,
-    owner_user_id:
-      row.owner_user_id !== null && row.owner_user_id !== undefined
-        ? Number(row.owner_user_id)
-        : null,
-    owner_display_name: row.owner_display_name || null,
-    ownership_scope: normalizeOwnershipScope(row.ownership_scope, 'personal'),
-    source_closet_key: row.source_closet_key || null,
-    wishlist_url: row.wishlist_url || '',
-    wishlist_priority: normalizeWishlistPriority(row.wishlist_priority, 'medium'),
-    is_wishlist: isWishlistClosetKey(row.closet_owner),
-    slot_key: row.slot_key || manifestSpec.slotKey,
-    base_glb: row.base_glb || manifestSpec.baseGlb,
-    physics_preset: row.physics_preset || manifestSpec.physicsPreset,
-    custom_texture: Boolean(row.custom_texture || String(imageUrl).startsWith('/uploads/')),
-    water_resistant: Boolean(row.water_resistant),
-    is_favorite: Boolean(row.is_favorite),
-    has_strap: bagSpec.isBag ? bagSpec.has_strap : null,
-    bag_carry_style: bagSpec.isBag ? bagSpec.bag_carry_style : null,
-    possession_verified: Boolean(Number(row.possession_verified || 0) === 1),
-    possession_proof_id: row.possession_proof_id || null,
-    possession_verified_at: row.possession_verified_at || null,
-    ownership_proof_method: String(
-      row.ownership_proof_method ||
-        (Number(row.possession_verified || 0) === 1 ? 'live_camera' : 'none')
-    ),
-    receipt_image_url: row.receipt_image_url || null,
-    receipt_verified_at: row.receipt_verified_at || null,
-    receipt_meta: safeParseJsonObject(row.receipt_meta_json),
-    authenticity_status: String(row.authenticity_status || 'none'),
-    authenticity_partner: row.authenticity_partner || null,
-    authenticity_submission_id: row.authenticity_submission_id || null,
-    authenticity_verified_at: row.authenticity_verified_at || null,
-    inventory_grade: String(row.inventory_grade || 'normal'),
-    custom_rune_note: row.custom_rune_note || '',
-    cpw,
-  };
 }
 
 export async function formatUserPayload(u) {
@@ -1320,6 +928,7 @@ function clearSessionCookie(req, res) {
 export function resetAppleJwksCacheForTest() {
   appleJwksCache = { fetchedAt: 0, keys: [] };
   appleJwksInflight = null;
+  lastAppleJwksMissRefreshAt = 0;
 }
 
 export async function verifyAppleIdentityToken(idToken, expectedClientId, options = {}) {
@@ -1385,10 +994,16 @@ export async function verifyAppleIdentityToken(idToken, expectedClientId, option
     }
 
     let jwk = appleJwksCache.keys.find((k) => k.kid === header.kid && k.kty === 'RSA');
-    // Auto-refresh Apple JWKS once on unknown kid cache miss (handles Apple key rotation gracefully)
+    // Auto-refresh Apple JWKS on unknown kid cache miss with 60s cooldown (prevents upstream JWKS flood)
     if (!jwk && !refreshedInCall) {
-      await refreshAppleJwks();
-      jwk = appleJwksCache.keys.find((k) => k.kid === header.kid && k.kty === 'RSA');
+      if (appleJwksInflight) {
+        await appleJwksInflight;
+        jwk = appleJwksCache.keys.find((k) => k.kid === header.kid && k.kty === 'RSA');
+      } else if (Date.now() - lastAppleJwksMissRefreshAt >= 60 * 1000) {
+        lastAppleJwksMissRefreshAt = Date.now();
+        await refreshAppleJwks();
+        jwk = appleJwksCache.keys.find((k) => k.kid === header.kid && k.kty === 'RSA');
+      }
     }
     if (!jwk) throw new Error('Matching Apple JWK not found');
     publicKey = crypto.createPublicKey({ key: jwk, format: 'jwk' });
@@ -1503,483 +1118,28 @@ export function createApiRouter(options = {}) {
     },
   });
 
-  // 1. Email-verified registration (creates EMPTY personal closet_<username>, persists OTP in DB + sends Resend mail)
-  router.post('/auth/register', async (req, res) => {
-    const {
-      username = '',
-      email = '',
-      password = '',
-      display_name = '',
-      displayName = '',
-      closet_name = '',
-      closetName = '',
-      lang = 'ko',
-    } = req.body || {};
-
-    const ipKey = `reg:${req.ip || 'local'}`;
-    const rate = checkRateLimit(ipKey, 12);
-    if (!rate.allowed) {
-      return res.status(429).json({
-        error: `요청이 너무 많습니다. ${rate.retryAfterSec}초 후에 다시 시도해 주세요.`,
-        retryAfterSec: rate.retryAfterSec,
-      });
-    }
-
-    const cleanUsername = sanitizeSafeSlug(username, '');
-    const cleanEmail = normalizeGateEmail(email);
-    const cleanDisplayName = String(display_name || displayName || cleanUsername)
-      .trim()
-      .slice(0, 60);
-    const cleanClosetName =
-      String(closet_name || closetName || '').trim().slice(0, 80) || null;
-    const pwStr = typeof password === 'string' ? password : String(password ?? '');
-
-    if (!cleanUsername || cleanUsername.length < 2) {
-      return res.status(400).json({ error: '아이디는 영문/숫자 2자 이상으로 입력해 주세요.' });
-    }
-    if (!cleanEmail) {
-      return res.status(400).json({ error: '유효한 이메일 주소를 입력해 주세요.' });
-    }
-    if (pwStr.length < MIN_PASSWORD_LEN || pwStr.length > MAX_PASSWORD_LEN) {
-      return res.status(400).json({
-        error: `비밀번호는 ${MIN_PASSWORD_LEN}자 이상 ${MAX_PASSWORD_LEN}자 이하로 입력해 주세요.`,
-      });
-    }
-
-    const exists = await db.prepare('SELECT id FROM users WHERE username = ?').get(cleanUsername);
-    if (exists) {
-      return res.status(409).json({ error: '이미 사용 중인 아이디입니다.' });
-    }
-    const emailExists = await db
-      .prepare('SELECT id FROM users WHERE lower(email) = ?')
-      .get(cleanEmail);
-    if (emailExists) {
-      return res.status(409).json({ error: '이미 가입된 이메일 주소입니다.' });
-    }
-
-    const inviteCode = extractInviteCode(req);
-    const gateCheck = await validateCbtAccess(db, { email: cleanEmail, inviteCode });
-    if (!gateCheck.allowed) {
-      return res.status(gateCheck.status || 403).json({
-        error: gateCheck.error,
-        code: gateCheck.code,
-      });
-    }
-
-    let closetKey = `closet_${cleanUsername}`;
-    for (let attempt = 0; attempt < 25 && (await isClosetKeyTaken(db, closetKey)); attempt += 1) {
-      closetKey = `closet_${cleanUsername}_${crypto.randomBytes(4).toString('hex')}`;
-    }
-    const verifyToken = crypto.randomBytes(24).toString('hex');
-    const verificationCode = String(crypto.randomInt(100000, 1000000));
-    const nowIso = new Date().toISOString();
-
-    try {
-      await db.transaction(async () => {
-        if (gateCheck.matchedBy === 'invite_code') {
-          const redeemed = await redeemCbtInviteCode(db, gateCheck.inviteCode);
-          if (!redeemed.ok) {
-            const gateErr = new Error(redeemed.error);
-            gateErr.status = redeemed.status || 403;
-            gateErr.code = redeemed.code;
-            throw gateErr;
-          }
-        }
-        const inserted = await db
-          .prepare(`
-            INSERT INTO users (
-              username, email, password_hash, display_name, role, default_closet,
-              closet_name, verification_token, verification_code, verified_at, verification_hash,
-              profile_completed, auth_provider, verify_last_sent_at, verify_send_count, verify_fail_count
-            ) VALUES (?, ?, ?, ?, 'member', ?, ?, ?, ?, NULL, NULL, 0, 'email', ?, 1, 0)
-          `)
-          .run(
-            cleanUsername,
-            cleanEmail,
-            hashPassword(pwStr),
-            cleanDisplayName,
-            closetKey,
-            cleanClosetName,
-            verifyToken,
-            verificationCode,
-            nowIso
-          );
-        const createdId = Number(inserted?.lastInsertRowid || 0);
-        if (createdId > 0) {
-          await assignUserRole(db, createdId, 'member');
-        }
-      });
-    } catch (err) {
-      if (err?.status === 403 && err?.code) {
-        return res.status(403).json({ error: err.message, code: err.code });
-      }
-      throw err;
-    }
-
-    await createEmailOtp(db, {
-      email: cleanEmail,
-      code: verificationCode,
-      purpose: 'verify_account',
-      payload: { username: cleanUsername, token: verifyToken },
-      ttlMs: OTP_TTL_MS,
-    });
-
-    const verifyUrl = `/?verify_token=${verifyToken}`;
-    const fullVerifyUrl = `${resolvePublicOrigin(req)}${verifyUrl}`;
-    const mailResult = await sendVerificationOtpEmail(
-      {
-        to: cleanEmail,
-        code: verificationCode,
-        lang: String(lang || 'ko').trim().toLowerCase() === 'en' ? 'en' : 'ko',
-        expiresMinutes: Math.round(OTP_TTL_MS / 60_000),
-        verifyUrl: fullVerifyUrl,
-      },
-      mailerOptions
-    );
-    if (mailResult.provider === 'missing_key') {
-      console.error('[Auth Mailer] RESEND_API_KEY is missing in production (register)');
-    }
-
-    const allowPreview = isDevOtpPreviewAllowed();
-    const responsePayload = {
-      ok: true,
-      username: cleanUsername,
-      email: cleanEmail,
-      displayName: cleanDisplayName,
-      defaultCloset: closetKey,
-      cooldownSec: 60,
-      delivered: mailResult.delivered,
-      mailProvider: mailResult.provider,
-      user: {
-        username: cleanUsername,
-        email: cleanEmail,
-        displayName: cleanDisplayName,
-        defaultCloset: closetKey,
-      },
-      verification: {
-        cooldownSec: 60,
-        expiresInSec: Math.floor(OTP_TTL_MS / 1000),
-        remainingResends: MAX_DISPATCH_PER_WINDOW - 1,
-        ...(allowPreview
-          ? {
-              token: verifyToken,
-              code: verificationCode,
-              verifyUrl,
-            }
-          : {}),
-      },
-      message: '인증 메일이 발송되었습니다.',
-    };
-    if (allowPreview) {
-      responsePayload.verificationToken = verifyToken;
-      responsePayload.verificationCode = verificationCode;
-      responsePayload.verifyUrl = verifyUrl;
-      responsePayload.devPreviewCode = verificationCode;
-      responsePayload.devOtpCode = verificationCode;
-    }
-
-    res.status(201).json(responsePayload);
-  });
-
-  // 1b. Resend email verification with 60s cooldown, DB OTP persistence & Resend delivery
-  router.post('/auth/resend-verification', async (req, res) => {
-    const ipRate = checkRateLimit(`resendip:${req.ip || 'local'}`, MAX_DISPATCH_PER_WINDOW * 3);
-    if (!ipRate.allowed) {
-      return res.status(429).json({
-        error: `재발송 요청이 너무 많습니다. ${ipRate.retryAfterSec}초 후 다시 시도해 주세요.`,
-        code: 'RATE_LIMITED',
-        retryAfterSec: ipRate.retryAfterSec,
-      });
-    }
-
-    const identifier = String(req.body?.identifier || req.body?.email || req.body?.username || '')
-      .trim()
-      .toLowerCase();
-    if (!identifier) {
-      return res.status(400).json({ error: '아이디 또는 이메일을 입력해 주세요.' });
-    }
-    const user = await db
-      .prepare('SELECT * FROM users WHERE lower(username) = ? OR lower(email) = ?')
-      .get(identifier, identifier);
-    if (!user) {
-      return res.status(404).json({ error: '해당 계정을 찾을 수 없습니다.' });
-    }
-    if (user.verified_at && user.verification_hash) {
-      return res.status(400).json({ error: '이미 이메일 인증이 완료된 계정입니다.' });
-    }
-
-    if (user.verify_last_sent_at) {
-      const elapsedMs = Date.now() - new Date(user.verify_last_sent_at).getTime();
-      if (elapsedMs < RESEND_COOLDOWN_MS) {
-        const retryAfterSec = Math.max(1, Math.ceil((RESEND_COOLDOWN_MS - elapsedMs) / 1000));
-        return res.status(429).json({
-          error: `재발송 쿨타임 중입니다. ${retryAfterSec}초 후에 다시 요청해 주세요.`,
-          code: 'RESEND_COOLDOWN',
-          retryAfterSec,
-        });
-      }
-    }
-
-    const rate = checkRateLimit(`resend:${user.id}`, MAX_DISPATCH_PER_WINDOW);
-    if (!rate.allowed) {
-      return res.status(429).json({
-        error: `인증 메일 발송 한도(10분당 ${MAX_DISPATCH_PER_WINDOW}회)를 초과했습니다. ${rate.retryAfterSec}초 후 다시 시도해 주세요.`,
-        code: 'RATE_LIMITED',
-        retryAfterSec: rate.retryAfterSec,
-      });
-    }
-
-    const verifyToken = crypto.randomBytes(24).toString('hex');
-    const verificationCode = String(crypto.randomInt(100000, 1000000));
-    const nowIso = new Date().toISOString();
-    await db
-      .prepare(`
-        UPDATE users
-        SET verification_token = ?,
-            verification_code = ?,
-            verify_last_sent_at = ?,
-            verify_send_count = COALESCE(verify_send_count, 0) + 1,
-            verify_fail_count = 0
-        WHERE id = ?
-      `)
-      .run(verifyToken, verificationCode, nowIso, user.id);
-    rateBuckets.delete(`otpfail:${user.id}`);
-
-    if (user.email) {
-      await createEmailOtp(db, {
-        email: user.email,
-        code: verificationCode,
-        purpose: 'verify_account',
-        payload: { username: user.username, token: verifyToken },
-        ttlMs: OTP_TTL_MS,
-      });
-    }
-
-    const verifyUrl = `/?verify_token=${verifyToken}`;
-    const fullVerifyUrl = `${resolvePublicOrigin(req)}${verifyUrl}`;
-    const lang = String(req.body?.lang || 'ko').trim().toLowerCase() === 'en' ? 'en' : 'ko';
-    const mailResult = await sendVerificationOtpEmail(
-      {
-        to: user.email,
-        code: verificationCode,
-        lang,
-        expiresMinutes: Math.round(OTP_TTL_MS / 60_000),
-        verifyUrl: fullVerifyUrl,
-      },
-      mailerOptions
-    );
-    if (mailResult.provider === 'missing_key') {
-      console.error('[Auth Mailer] RESEND_API_KEY is missing in production (resend-verification)');
-      return res.status(503).json({
-        ok: false,
-        error: '이메일 발송 서비스가 아직 구성되지 않았습니다.',
-        code: 'RESEND_API_KEY_NOT_CONFIGURED',
-      });
-    }
-
-    const allowPreview = isDevOtpPreviewAllowed();
-    const payload = {
-      ok: true,
-      cooldownSec: 60,
-      remainingResends: rate.remaining,
-      delivered: mailResult.delivered,
-      mailProvider: mailResult.provider,
-      user: {
-        username: user.username,
-        email: user.email,
-        displayName: user.display_name,
-      },
-      verification: {
-        cooldownSec: 60,
-        expiresInSec: Math.floor(OTP_TTL_MS / 1000),
-        remainingResends: rate.remaining,
-        ...(allowPreview
-          ? {
-              token: verifyToken,
-              code: verificationCode,
-              verifyUrl,
-            }
-          : {}),
-      },
-    };
-    if (allowPreview) {
-      payload.devPreviewCode = verificationCode;
-      payload.devOtpCode = verificationCode;
-    }
-
-    res.json(payload);
-  });
-
-  // 2. Verify landing info
-  router.get('/auth/verify-info', async (req, res) => {
-    const token = String(req.query.token || '').trim();
-    if (!token) {
-      return res.status(400).json({ error: '인증 토큰이 누락되었습니다.' });
-    }
-    const user = await db.prepare('SELECT * FROM users WHERE verification_token = ?').get(token);
-    if (!user || !timingSafeStringEquals(user.verification_token || '', token)) {
-      return res.status(404).json({ error: '유효하지 않거나 만료된 이메일 인증 링크입니다.' });
-    }
-    const alreadyVerified = Boolean(user.verified_at && user.verification_hash);
-    if (
-      !alreadyVerified &&
-      user.verify_last_sent_at &&
-      Date.now() - new Date(user.verify_last_sent_at).getTime() > OTP_TTL_MS
-    ) {
-      return res.status(400).json({
-        error: '이메일 인증 링크 유효시간(10분)이 만료되었습니다. 재발송 후 다시 시도해 주세요.',
-        code: 'OTP_EXPIRED',
-      });
-    }
-
-    res.json({
-      ok: true,
-      username: user.username,
-      email: user.email,
-      displayName: user.display_name,
-      alreadyVerified,
-      verifiedAt: user.verified_at,
-      verificationHash: user.verification_hash,
-      account: {
-        username: user.username,
-        email: user.email,
-        display_name: user.display_name,
-        alreadyVerified,
-      },
-    });
-  });
-
-  // 3. Complete email verification with DB OTP check, TTL & attempt rate limiting
-  router.post('/auth/verify-email', async (req, res) => {
-    const token = String(req.body?.token || '').trim();
-    const code = String(req.body?.code || '').trim();
-    const identifier = String(req.body?.identifier || req.body?.email || req.body?.username || '')
-      .trim()
-      .toLowerCase();
-    const issueSession = Boolean(req.body?.issueSession);
-
-    let user = null;
-    if (code && identifier) {
-      const candidate = await db
-        .prepare('SELECT * FROM users WHERE lower(username) = ? OR lower(email) = ?')
-        .get(identifier, identifier);
-      if (!candidate) {
-        return res.status(404).json({ error: '해당 계정을 찾을 수 없습니다.' });
-      }
-
-      const blockCheck = peekRateLimitBlocked(`otpfail:${candidate.id}`, MAX_VERIFY_FAILS_PER_WINDOW);
-      if (blockCheck.blocked || Number(candidate.verify_fail_count || 0) >= MAX_VERIFY_FAILS_PER_WINDOW) {
-        return res.status(429).json({
-          error: `인증번호 입력 실패 횟수(${MAX_VERIFY_FAILS_PER_WINDOW}회)를 초과했습니다. 인증 메일을 재발송해 주세요.`,
-          code: 'OTP_ATTEMPTS_EXCEEDED',
-          retryAfterSec: blockCheck.retryAfterSec || 60,
-        });
-      }
-
-      const dbOtpRow = candidate.email ? await getEmailOtpRecord(db, candidate.email) : null;
-      if (dbOtpRow && dbOtpRow.purpose === 'verify_account') {
-        const otpRes = await verifyEmailOtp(db, {
-          email: candidate.email,
-          code,
-          purpose: 'verify_account',
-          consume: false,
-          maxAttempts: MAX_VERIFY_FAILS_PER_WINDOW,
-        });
-        if (!otpRes.ok) {
-          if (otpRes.code === 'OTP_MISMATCH') {
-            checkRateLimit(`otpfail:${candidate.id}`, MAX_VERIFY_FAILS_PER_WINDOW);
-            await db
-              .prepare('UPDATE users SET verify_fail_count = COALESCE(verify_fail_count, 0) + 1 WHERE id = ?')
-              .run(candidate.id);
-          }
-          return res.status(otpRes.status || 400).json({
-            error: otpRes.error,
-            code: otpRes.code,
-            ...(otpRes.remainingAttempts !== undefined
-              ? { remainingAttempts: otpRes.remainingAttempts }
-              : {}),
-          });
-        }
-      } else {
-        if (
-          !candidate.verified_at &&
-          candidate.verify_last_sent_at &&
-          Date.now() - new Date(candidate.verify_last_sent_at).getTime() > OTP_TTL_MS
-        ) {
-          return res.status(400).json({
-            error: '인증코드 유효시간(10분)이 만료되었습니다. 재발송 후 다시 시도해 주세요.',
-            code: 'OTP_EXPIRED',
-          });
-        }
-
-        if (!timingSafeStringEquals(candidate.verification_code || '', code)) {
-          const failRes = checkRateLimit(`otpfail:${candidate.id}`, MAX_VERIFY_FAILS_PER_WINDOW);
-          await db
-            .prepare('UPDATE users SET verify_fail_count = COALESCE(verify_fail_count, 0) + 1 WHERE id = ?')
-            .run(candidate.id);
-          return res.status(400).json({
-            error: `인증코드 6자리가 일치하지 않습니다. (남은 시도 ${failRes.remaining}회)`,
-            remainingAttempts: failRes.remaining,
-          });
-        }
-      }
-      user = candidate;
-    } else if (token) {
-      const candidate = await db
-        .prepare('SELECT * FROM users WHERE verification_token = ?')
-        .get(token);
-      if (!candidate || !timingSafeStringEquals(candidate.verification_token || '', token)) {
-        return res.status(404).json({ error: '유효하지 않은 이메일 인증 토큰입니다.' });
-      }
-      if (
-        !candidate.verified_at &&
-        candidate.verify_last_sent_at &&
-        Date.now() - new Date(candidate.verify_last_sent_at).getTime() > OTP_TTL_MS
-      ) {
-        return res.status(400).json({
-          error: '이메일 인증 토큰 유효시간(10분)이 만료되었습니다. 재발송 후 다시 시도해 주세요.',
-          code: 'OTP_EXPIRED',
-        });
-      }
-      user = candidate;
-    } else {
-      return res.status(400).json({ error: '6자리 인증코드 또는 인증 토큰이 필요합니다.' });
-    }
-
-    const verifiedAt = user.verified_at || new Date().toISOString();
-    const verificationHash =
-      user.verification_hash || computeVerificationHash(user.username, user.email, verifiedAt);
-
-    await db
-      .prepare(`
-        UPDATE users
-        SET verified_at = ?,
-            verification_hash = ?,
-            verification_code = NULL,
-            verification_token = NULL,
-            verify_fail_count = 0
-        WHERE id = ?
-      `)
-      .run(verifiedAt, verificationHash, user.id);
-
-    if (user.email) {
-      await consumeEmailOtp(db, user.email);
-    }
-
-    const updatedUser = await db.prepare('SELECT * FROM users WHERE id = ?').get(user.id);
-    const sessionToken =
-      issueSession && updatedUser ? await issueUserSession(req, res, updatedUser) : null;
-
-    res.json({
-      ok: true,
-      username: updatedUser.username,
-      email: updatedUser.email,
-      displayName: updatedUser.display_name,
-      verifiedAt,
-      verificationHash,
-      sessionToken,
-      user: sessionToken ? await formatUserPayload(updatedUser) : undefined,
-    });
+  // Email-verified registration, verification resend/info/verify-email, login, and site_demo routes
+  registerAuthLegacyAndLoginRoutes(router, {
+    checkRateLimit,
+    checkDistributedRateLimit,
+    peekRateLimitBlocked,
+    rateBuckets,
+    timingSafeStringEquals,
+    sanitizeSafeSlug,
+    isDevOtpPreviewAllowed,
+    extractInviteCode,
+    mailerOptions,
+    issueUserSession,
+    formatUserPayload,
+    limits: {
+      MAX_DISPATCH_PER_WINDOW,
+      MAX_VERIFY_FAILS_PER_WINDOW,
+      MAX_AUTH_ATTEMPTS_PER_WINDOW,
+      MIN_PASSWORD_LEN,
+      MAX_PASSWORD_LEN,
+      OTP_TTL_MS,
+      RESEND_COOLDOWN_MS,
+    },
   });
 
   registerAuthPasswordResetRoutes(router, {
@@ -1993,89 +1153,6 @@ export function createApiRouter(options = {}) {
       MIN_PASSWORD_LEN,
       MAX_PASSWORD_LEN,
     },
-  });
-
-  // 4. Login by username OR email with brute-force rate limiting
-  router.post('/auth/login', async (req, res) => {
-    const { username = '', password = '' } = req.body || {};
-    const idClean = String(username).trim();
-    const pwStr = typeof password === 'string' ? password : '';
-    const loginBucketKey = `login:${req.ip || 'local'}:${idClean.toLowerCase()}`;
-
-    const blockCheck = peekRateLimitBlocked(loginBucketKey, MAX_AUTH_ATTEMPTS_PER_WINDOW);
-    if (blockCheck.blocked) {
-      return res.status(429).json({
-        error: `로그인 시도가 너무 많습니다. ${blockCheck.retryAfterSec}초 후에 다시 시도해 주세요.`,
-        code: 'RATE_LIMITED',
-        retryAfterSec: blockCheck.retryAfterSec,
-      });
-    }
-
-    const user = idClean
-      ? await db
-          .prepare('SELECT * FROM users WHERE username = ? OR lower(email) = lower(?)')
-          .get(idClean, idClean)
-      : null;
-
-    if (!user || !verifyPassword(pwStr, user.password_hash)) {
-      checkRateLimit(loginBucketKey, MAX_AUTH_ATTEMPTS_PER_WINDOW);
-      return res.status(401).json({ error: '아이디(이메일) 또는 비밀번호가 올바르지 않습니다.' });
-    }
-
-    if (!user.verified_at || !user.verification_hash) {
-      const allowPreview = isDevOtpPreviewAllowed();
-      return res.status(403).json({
-        error: '이메일 인증이 완료되지 않은 계정입니다. 먼저 이메일 인증을 완료해 주세요.',
-        code: 'EMAIL_NOT_VERIFIED',
-        username: user.username,
-        email: user.email,
-        ...(allowPreview
-          ? {
-              verificationToken: user.verification_token,
-              verifyUrl: user.verification_token
-                ? `/?verify_token=${user.verification_token}`
-                : null,
-            }
-          : {}),
-      });
-    }
-
-    rateBuckets.delete(loginBucketKey);
-    const token = await issueUserSession(req, res, user);
-    res.json({
-      token,
-      user: await formatUserPayload(user),
-    });
-  });
-
-  // 4a. One-Tap Site Demo Session (RBAC-scoped read-only 'site_demo' user; never exposes secret password)
-  router.post('/auth/site-demo', async (req, res) => {
-    const rate = checkRateLimit(`site-demo:${req.ip || 'local'}`, 60);
-    if (!rate.allowed) {
-      return res.status(429).json({
-        error: `데모 체험 요청이 너무 많습니다. ${rate.retryAfterSec}초 후에 다시 시도해 주세요.`,
-        code: 'RATE_LIMITED',
-        retryAfterSec: rate.retryAfterSec,
-      });
-    }
-
-    const demoUser = await ensureSiteDemoAccount();
-    if (!demoUser) {
-      return res.status(503).json({ error: '사이트 데모 계정을 초기화할 수 없습니다.' });
-    }
-
-    const isEmbedRequest = Boolean(req.body?.embed);
-    // Keep site_demo sessions short-lived (2 hours) and avoid overwriting standalone cookies when embedded
-    const token = await issueUserSession(req, res, demoUser, {
-      ttlMs: 2 * 60 * 60 * 1000,
-      setCookie: !isEmbedRequest,
-    });
-
-    res.setHeader('Cache-Control', 'private, no-store');
-    return res.json({
-      token,
-      user: await formatUserPayload(demoUser),
-    });
   });
 
   // Social OAuth (Apple Sign-In, Google OAuth 2.0 PKCE, One Tap), auth config & logout
@@ -2668,10 +1745,6 @@ export function createApiRouter(options = {}) {
   // Protected or Guest Sample Demo routes below
   router.use(requireAuth);
 
-  router.get('/auth/me', requireStrictUserAuth, (req, res) => {
-    res.json({ user: req.user });
-  });
-
   // Wave 3-6 Modular Billing, Quota, Notification Prefs & Account Export Routes
   registerBillingAndAccountRoutes(router, {
     db,
@@ -2709,199 +1782,13 @@ export function createApiRouter(options = {}) {
     resolvePublicOrigin,
   });
 
-  // CBT Free Premium Upgrade (idempotent, strict user auth — excludes site_demo)
-  router.post('/auth/cbt-upgrade-premium', requireStrictUserAuth, async (req, res) => {
-    const cbtEnabled = process.env.CBT_FREE_PREMIUM_UPGRADE !== '0';
-    if (!cbtEnabled) {
-      return res.status(403).json({
-        ok: false,
-        code: 'CBT_UPGRADE_ENDED',
-        error: 'CBT 무료 프리미엄 업그레이드 기간이 종료되었습니다.',
-      });
-    }
-    const existing = await db.prepare('SELECT * FROM users WHERE id = ?').get(req.user.id);
-    if (!existing) {
-      return res.status(404).json({ ok: false, error: '사용자를 찾을 수 없습니다.' });
-    }
-    if (
-      req.user?.isSiteDemo ||
-      String(existing.role || '').trim().toLowerCase() === 'site_demo'
-    ) {
-      return res.status(403).json({
-        ok: false,
-        code: 'SITE_DEMO_FORBIDDEN',
-        error: '체험 계정에서는 프리미엄 업그레이드를 진행할 수 없어요. 로그인 후 이용해 주세요.',
-      });
-    }
-    const alreadyPremium =
-      existing.role === 'admin' ||
-      String(existing.subscription_tier || 'free').trim().toLowerCase() === 'premium';
-    if (!alreadyPremium) {
-      const nowIso = new Date().toISOString();
-      await db
-        .prepare(
-          `UPDATE users
-           SET subscription_tier = 'premium',
-               subscription_source = 'cbt_free',
-               premium_upgraded_at = COALESCE(premium_upgraded_at, ?)
-           WHERE id = ?`
-        )
-        .run(nowIso, req.user.id);
-    }
-    const updated = await db.prepare('SELECT * FROM users WHERE id = ?').get(req.user.id);
-    return res.json({
-      ok: true,
-      upgraded: !alreadyPremium,
-      alreadyPremium,
-      user: await formatUserPayload(updated),
-    });
-  });
-
-  router.get('/auth/permissions', (req, res) => {
-    res.setHeader('Cache-Control', 'private, no-store');
-    res.json({
-      role: req.user?.role || 'guest',
-      roleMeta: req.user?.roleMeta || null,
-      permissions: Array.isArray(req.user?.permissions) ? req.user.permissions : [],
-      isSiteDemo: Boolean(req.user?.isSiteDemo),
-    });
-  });
-
-  // Linked OAuth identity providers for the authenticated user
-  router.get('/auth/providers', requireStrictUserAuth, async (req, res) => {
-    res.setHeader('Cache-Control', 'private, no-store');
-    const userRow = await db
-      .prepare('SELECT id, auth_provider, email FROM users WHERE id = ?')
-      .get(req.user.id);
-    if (!userRow) {
-      return res.status(404).json({ ok: false, error: '계정 정보를 찾을 수 없습니다.', code: 'USER_NOT_FOUND' });
-    }
-    const identities = await db
-      .prepare(
-        `SELECT provider, provider_email, email_verified, linked_at
-         FROM user_identities
-         WHERE user_id = ?
-         ORDER BY linked_at ASC`
-      )
-      .all(req.user.id);
-
-    const hasPassword = userRow.auth_provider === 'email' || !userRow.auth_provider;
-    const hasGoogle = identities.some((row) => row.provider === 'google');
-    const otherIdentityCount = identities.filter((row) => row.provider !== 'google').length;
-    const canUnlinkGoogle = hasGoogle && (hasPassword || otherIdentityCount > 0);
-
-    return res.json({
-      ok: true,
-      authProvider: userRow.auth_provider || 'email',
-      hasPassword,
-      canUnlinkGoogle,
-      providers: identities.map((row) => ({
-        provider: row.provider,
-        email: row.provider_email || null,
-        emailVerified: Boolean(row.email_verified),
-        linkedAt: row.linked_at || null,
-      })),
-    });
-  });
-
-  router.delete(
-    '/auth/providers/google',
+  // Authenticated session, permissions, linked OAuth providers, CBT upgrade, and signed upload URLs
+  registerAuthSessionAndUploadsRoutes(router, {
     requireStrictUserAuth,
-    requirePermission('profile:write', '사이트 데모 계정은 로그인 연동 설정을 변경할 수 없습니다.'),
-    async (req, res) => {
-      res.setHeader('Cache-Control', 'private, no-store');
-      const userRow = await db
-        .prepare('SELECT id, auth_provider FROM users WHERE id = ?')
-        .get(req.user.id);
-      if (!userRow) {
-        return res.status(404).json({ ok: false, error: '계정 정보를 찾을 수 없습니다.', code: 'USER_NOT_FOUND' });
-      }
-      const identities = await db
-        .prepare('SELECT id, provider FROM user_identities WHERE user_id = ?')
-        .all(req.user.id);
-      const googleRow = identities.find((row) => row.provider === 'google');
-      if (!googleRow) {
-        return res.status(404).json({
-          ok: false,
-          error: '연결된 Google 계정이 없습니다.',
-          code: 'PROVIDER_NOT_LINKED',
-        });
-      }
-      const hasPassword = userRow.auth_provider === 'email' || !userRow.auth_provider;
-      const otherProviders = identities.filter((row) => row.provider !== 'google');
-      if (!hasPassword && otherProviders.length === 0) {
-        return res.status(400).json({
-          ok: false,
-          error: '유일한 로그인 수단인 Google 계정은 연결을 해제할 수 없습니다.',
-          code: 'LAST_AUTH_METHOD',
-        });
-      }
-
-      await db.transaction(async () => {
-        if (userRow.auth_provider === 'google') {
-          const fallbackProvider = otherProviders[0]?.provider || 'email';
-          await db
-            .prepare('UPDATE users SET auth_provider = ?, apple_sub = NULL WHERE id = ?')
-            .run(fallbackProvider, req.user.id);
-        }
-        await db
-          .prepare("DELETE FROM user_identities WHERE user_id = ? AND provider = 'google'")
-          .run(req.user.id);
-      });
-
-      return res.json({ ok: true, unlinked: 'google' });
-    }
-  );
-
-  // Zone B Private Storage Signed URL issuer with strict closet ownership verification (<= 15m TTL)
-  router.get('/uploads/signed-url/:filename', requireStrictUserAuth, async (req, res) => {
-    res.setHeader('Cache-Control', 'private, no-store');
-    const filename = String(req.params.filename || '').trim();
-    if (!/^[a-zA-Z0-9._-]{4,160}$/.test(filename) || filename.includes('..')) {
-      return res.status(400).json({ ok: false, error: '유효하지 않은 파일 이름입니다.', code: 'INVALID_FILENAME' });
-    }
-
-    const authz = resolveAuthorizedClosets(req, undefined, { mode: 'read' });
-    if (!authz.ok) {
-      return res.status(authz.status).json({ ok: false, error: authz.error });
-    }
-    const uploadUrl = `/uploads/${filename}`;
-    const inSpec = buildClosetInClause(authz.closets, 'closet_owner');
-    const garmentOwner = await db
-      .prepare(
-        `SELECT id FROM garments
-         WHERE ${inSpec.clause}
-           AND (image_url = ? OR back_image_url = ? OR original_front_url = ?)
-         LIMIT 1`
-      )
-      .get(...inSpec.params, uploadUrl, uploadUrl, uploadUrl);
-    const checkOwner = garmentOwner
-      ? garmentOwner
-      : await db
-          .prepare(
-            `SELECT id FROM shopping_checks
-             WHERE ${inSpec.clause} AND image_url = ?
-             LIMIT 1`
-          )
-          .get(...inSpec.params, uploadUrl);
-
-    if (!checkOwner) {
-      return res.status(404).json({ ok: false, error: '요청한 이미지를 찾을 수 없습니다.', code: 'NOT_FOUND' });
-    }
-
-    const signed = await storage.getSignedUploadUrl(filename, 900);
-    const expiresInSec = Number(signed.expiresInSec || 900);
-    const expiresAt =
-      typeof signed.expiresAt === 'string' && signed.expiresAt
-        ? signed.expiresAt
-        : new Date(Date.now() + expiresInSec * 1000).toISOString();
-    return res.json({
-      ok: true,
-      url: signed.url,
-      expiresInSec,
-      expiresAt,
-      mode: storage.mode,
-    });
+    requirePermission,
+    formatUserPayload,
+    resolveAuthorizedClosets,
+    buildClosetInClause,
   });
 
   // Password change, server profile config, permanent account erasure, closet/profile setup
@@ -2949,37 +1836,6 @@ export function createApiRouter(options = {}) {
     parseGarmentRow,
     saveDataUrlImage,
     inviteEmailSender: options.inviteEmailSender,
-  });
-
-  // Statistical wardrobe benchmarks endpoint
-  router.get('/wardrobe/benchmarks', async (req, res) => {
-    const ageGroup = normalizeAgeGroupKey(
-      req.query.age_group || req.user.ageGroup,
-      req.user.age
-    );
-    const rows = await db
-      .prepare('SELECT * FROM wardrobe_statistics_benchmarks WHERE age_group = ?')
-      .all(ageGroup);
-    res.json({
-      ageGroup,
-      ageGroups: AGE_GROUPS,
-      wearSlots: WEAR_SLOTS,
-      benchmarks: rows,
-    });
-  });
-
-  router.get('/body-shapes', (req, res) => {
-    res.json({
-      bodyShapes: BODY_SHAPE_OPTIONS.map(({ key, labelKo, labelEn, shortKo, badge, summaryKo }) => ({
-        key,
-        labelKo,
-        labelEn,
-        shortKo,
-        badge,
-        summaryKo,
-      })),
-      current: req.user.bodyShape || null,
-    });
   });
 
   registerGarmentIngestRoutes(router, {
@@ -3076,66 +1932,12 @@ export function createApiRouter(options = {}) {
     },
   });
 
-  // Wave 2: Product Telemetry Event Ingestion
-  router.post('/telemetry/events', async (req, res) => {
-    const rawEvents = Array.isArray(req.body?.events)
-      ? req.body.events
-      : req.body?.event_name || req.body?.eventName
-        ? [req.body]
-        : [];
-    const uid =
-      req.user && Number(req.user.id) > 0 && !req.isSampleDemo ? Number(req.user.id) : null;
-    const result = await recordProductEvents(db, {
-      userId: uid,
-      sessionId: req.body?.session_id || null,
-      platform: req.body?.platform || 'web',
-      events: rawEvents,
-    });
-    res.status(202).json({ ok: true, ...result });
-  });
-
-  // Wave 2: Cloud-Synced User Economy State (i Coin Balance, Attendance Streak, Unlocked Backgrounds)
-  router.get('/user/economy', requireStrictUserAuth, async (req, res) => {
-    const state = await getUserEconomyState(db, req.user.id);
-    res.json({ ok: true, state, economy: state });
-  });
-
-  router.put('/user/economy', requireStrictUserAuth, async (req, res) => {
-    if (req.user?.role === SITE_DEMO_ROLE_CODE) {
-      return res.status(403).json({
-        error: '사이트 데모 계정에서는 경제 상태를 변경할 수 없습니다.',
-        code: 'PERMISSION_DENIED',
-        requiredPermission: 'profile:write',
-        role: req.user.role,
-      });
-    }
-    const merge = Boolean(req.body?.merge);
-    const state = await upsertUserEconomyState(db, req.user.id, req.body || {}, { merge });
-    res.json({ ok: true, state, economy: state });
-  });
-
-  // Wave 2: Cloud-Synced Personal & Shared Closet Laundry Basket
-  router.get('/laundry-basket', requireStrictUserAuth, async (req, res) => {
-    const authz = resolveAuthorizedClosets(req, req.query?.closet, { mode: 'read' });
-    if (!authz.ok) {
-      return res.status(authz.status).json({ error: authz.error });
-    }
-    const basket = await getClosetLaundryBasket(db, authz.primaryCloset);
-    res.json({ ok: true, basket });
-  });
-
-  router.put('/laundry-basket', requireStrictUserAuth, async (req, res) => {
-    const closetTarget = req.body?.closet_owner || req.body?.closet || req.user.defaultCloset;
-    const authz = resolveAuthorizedClosets(req, closetTarget, { mode: 'write' });
-    if (!authz.ok) {
-      return res.status(authz.status).json({ error: authz.error });
-    }
-    const basket = await replaceClosetLaundryBasket(db, authz.primaryCloset, {
-      garmentIds: req.body?.garmentIds || [],
-      lastWashedByGarmentId: req.body?.lastWashedByGarmentId || {},
-      updatedByUserId: req.user.id,
-    });
-    res.json({ ok: true, basket });
+  // Wardrobe benchmarks, body shapes, product telemetry, user economy, and laundry basket routes
+  registerUserStateAndTelemetryRoutes(router, {
+    requireStrictUserAuth,
+    requirePermission,
+    resolveAuthorizedClosets,
+    checkDistributedRateLimit,
   });
 
   // Admin core routes (overview, users, RBAC, demo reset, newsletter subscribers)

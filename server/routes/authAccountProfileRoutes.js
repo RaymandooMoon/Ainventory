@@ -240,7 +240,7 @@ async function collectClosetUploadUrls(closetsToPurge) {
   return Array.from(txUploads);
 }
 
-async function purgeAccountTransactional(userId, closetKey, wishlistKey) {
+async function purgeAccountTransactional(userId, closetKey, wishlistKey, userEmail) {
   return db.transaction(async () => {
     const dedicated = await checkIsDedicatedCloset(closetKey, userId);
     const closetsToPurge = [...(dedicated ? [closetKey] : []), ...(wishlistKey ? [wishlistKey] : [])];
@@ -262,14 +262,92 @@ async function purgeAccountTransactional(userId, closetKey, wishlistKey) {
     for (const table of PIPA_OPTIONAL_USER_TABLES) {
       await deleteOptionalUserTableRow(db, `DELETE FROM ${table} WHERE user_id = ?`, userId);
     }
+    const feedbackFileKeysToCleanup = await purgeExtendedComplianceTables(userId, userEmail);
     await db.prepare('DELETE FROM user_identities WHERE user_id = ?').run(userId);
     await db.prepare('DELETE FROM user_roles WHERE user_id = ?').run(userId);
     await db.prepare('DELETE FROM user_permission_overrides WHERE user_id = ?').run(userId);
     await db.prepare('DELETE FROM profile_configs WHERE user_id = ?').run(userId);
     await db.prepare('DELETE FROM sessions WHERE user_id = ?').run(userId);
     await db.prepare('DELETE FROM users WHERE id = ?').run(userId);
-    return { isDedicatedCloset: dedicated, uploadUrlsToCleanup };
+    return { isDedicatedCloset: dedicated, uploadUrlsToCleanup, feedbackFileKeysToCleanup };
   });
+}
+
+async function collectFeedbackAttachmentKeys(userId, cleanEmail) {
+  const keys = new Set();
+  try {
+    const rows = await db.transaction(() =>
+      db
+        .prepare(
+          `SELECT screenshot_key, attachment_keys_json FROM cbt_feedback_reports
+           WHERE user_id = ? OR (? != '' AND lower(user_email) = ?)`
+        )
+        .all(userId, cleanEmail, cleanEmail)
+    );
+    for (const row of rows || []) {
+      if (row?.screenshot_key) keys.add(String(row.screenshot_key));
+      if (row?.attachment_keys_json) {
+        try {
+          const parsed = JSON.parse(String(row.attachment_keys_json));
+          if (Array.isArray(parsed)) {
+            for (const k of parsed) if (k) keys.add(String(k));
+          }
+        } catch {
+          // ignore malformed attachment JSON
+        }
+      }
+    }
+  } catch (err) {
+    const code = String(err?.code || '');
+    const msg = String(err?.message || '');
+    if (code !== '42P01' && !/no such table/i.test(msg)) throw err;
+  }
+  return Array.from(keys);
+}
+
+async function purgeExtendedComplianceTables(userId, userEmail) {
+  const nowIso = new Date().toISOString();
+  const cleanEmail = String(userEmail || '').trim().toLowerCase();
+  const strUserId = String(userId);
+  await deleteOptionalUserTableRow(
+    db,
+    `UPDATE payment_events SET payload_json = NULL
+     WHERE status = 'logged' AND order_id IN (SELECT order_id FROM subscriptions WHERE user_id = ?)`,
+    userId
+  );
+  await deleteOptionalUserTableRow(
+    db,
+    `DELETE FROM subscriptions WHERE user_id = ? AND status = 'pending'
+       AND NOT EXISTS (SELECT 1 FROM payment_events p WHERE p.order_id = subscriptions.order_id)`,
+    userId
+  );
+  await deleteOptionalUserTableRow(
+    db,
+    `UPDATE subscriptions SET provider_customer_id = NULL,
+       status = CASE WHEN status = 'active' THEN 'canceled' ELSE status END,
+       canceled_at = COALESCE(canceled_at, ?), updated_at = ? WHERE user_id = ?`,
+    nowIso,
+    nowIso,
+    userId
+  );
+  await deleteOptionalUserTableRow(db, 'DELETE FROM product_events WHERE user_id = ?', userId);
+  await deleteOptionalUserTableRow(db, 'DELETE FROM vton_jobs WHERE user_id = ?', userId);
+  await deleteOptionalUserTableRow(db, 'DELETE FROM ai_usage_logs WHERE user_id = ?', strUserId);
+  await deleteOptionalUserTableRow(db, 'DELETE FROM ai_quota_reservations WHERE user_id = ?', strUserId);
+  const feedbackFileKeys = await collectFeedbackAttachmentKeys(strUserId, cleanEmail);
+  await deleteOptionalUserTableRow(
+    db,
+    `UPDATE cbt_feedback_reports
+     SET user_id = NULL, user_email = NULL, user_display_name = NULL,
+         screenshot_key = NULL, attachment_keys_json = NULL,
+         device_info = NULL, diagnostics_json = NULL, message = '[deleted]', updated_at = ?
+     WHERE user_id = ? OR (? != '' AND lower(user_email) = ?)`,
+    nowIso,
+    strUserId,
+    cleanEmail,
+    cleanEmail
+  );
+  return feedbackFileKeys;
 }
 
 async function sweepAccountVtonCache(closetKey, sanitizeOwnerPrefix) {
@@ -337,12 +415,18 @@ async function handleDeleteAccount(req, res, deps) {
   }
 
   const closetKey = userRow.default_closet;
-  const { isDedicatedCloset, uploadUrlsToCleanup } = await purgeAccountTransactional(
-    userId,
-    closetKey,
-    buildWishlistClosetKey(userId)
-  );
+  const { isDedicatedCloset, uploadUrlsToCleanup, feedbackFileKeysToCleanup } =
+    await purgeAccountTransactional(userId, closetKey, buildWishlistClosetKey(userId), userRow.email);
   for (const url of uploadUrlsToCleanup) await deps.unlinkUploadIfUnreferenced(url);
+  for (const fbKey of feedbackFileKeysToCleanup || []) {
+    try {
+      await storage.deleteUpload(path.basename(fbKey));
+    } catch (err) {
+      if (err?.code !== 'ENOENT') {
+        console.warn('[AccountPurge] Failed to delete feedback file:', err?.message || err);
+      }
+    }
+  }
   if (isDedicatedCloset) await sweepAccountVtonCache(closetKey, deps.sanitizeOwnerPrefix);
   await cleanupAccountOutboxAndTokens(userRow, userId, deps.rateBuckets, deps.sanitizeSafeSlug);
   deps.clearSessionCookie(req, res);

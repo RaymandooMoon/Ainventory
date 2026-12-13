@@ -423,13 +423,40 @@ async function findExistingGoogleOrEmailUser(claims) {
   return Boolean(existingGoogleUser || existingEmailUser || isVerifiedChairmanClaim);
 }
 
+async function retryExistingGoogleIdentity(claims, googleUserDeps, peopleProfile) {
+  const resolvedSub = String(claims?.sub || '').trim();
+  if (!resolvedSub) return null;
+  const identity = await db
+    .prepare("SELECT user_id FROM user_identities WHERE provider = 'google' AND provider_sub = ?")
+    .get(resolvedSub);
+  if (!identity) return null;
+  return resolveOrCreateGoogleUser(db, claims, { ...googleUserDeps, linkUserId: null, peopleProfile });
+}
+
+async function resolveGoogleWithoutCbtGate(claims, { linkUserId, peopleProfile, googleUserDeps }) {
+  try {
+    const resolved = await resolveOrCreateGoogleUser(db, claims, { ...googleUserDeps, linkUserId, peopleProfile });
+    if (!linkUserId && resolved?.code === 'ACCOUNT_EMAIL_CONFLICT') {
+      const retried = await retryExistingGoogleIdentity(claims, googleUserDeps, peopleProfile);
+      if (retried) return retried;
+    }
+    return resolved;
+  } catch (err) {
+    if (!linkUserId && isUniqueConstraintError(err)) {
+      const retried = await retryExistingGoogleIdentity(claims, googleUserDeps, peopleProfile);
+      if (retried) return retried;
+    }
+    throw err;
+  }
+}
+
 async function resolveGoogleUserWithCbtGate(
   claims,
   { linkUserId = null, peopleProfile = null, inviteCode = '' } = {}
 ) {
   const googleUserDeps = { hashPassword, computeVerificationHash, assignUserRole };
   if (linkUserId || !isCbtGateEnabled()) {
-    return resolveOrCreateGoogleUser(db, claims, { ...googleUserDeps, linkUserId, peopleProfile });
+    return resolveGoogleWithoutCbtGate(claims, { linkUserId, peopleProfile, googleUserDeps });
   }
   if (await findExistingGoogleOrEmailUser(claims)) {
     return resolveOrCreateGoogleUser(db, claims, { ...googleUserDeps, linkUserId: null, peopleProfile });
@@ -440,6 +467,8 @@ async function resolveGoogleUserWithCbtGate(
     inviteCode,
   });
   if (!gateCheck.allowed) {
+    const retried = await retryExistingGoogleIdentity(claims, googleUserDeps, peopleProfile);
+    if (retried) return retried;
     return { ok: false, status: gateCheck.status || 403, code: gateCheck.code, error: gateCheck.error };
   }
 
@@ -462,6 +491,14 @@ async function resolveGoogleUserWithCbtGate(
       return resolved;
     });
   } catch (err) {
+    const isRaceFailure =
+      isUniqueConstraintError(err) ||
+      err?.resolvedFailure?.code === 'ACCOUNT_EMAIL_CONFLICT' ||
+      err?.resolvedFailure?.status === 403;
+    if (isRaceFailure) {
+      const retried = await retryExistingGoogleIdentity(claims, googleUserDeps, peopleProfile);
+      if (retried) return retried;
+    }
     if (err?.resolvedFailure) return err.resolvedFailure;
     throw err;
   }
