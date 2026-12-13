@@ -20,7 +20,6 @@ import db, {
   OUTBOX_DIR,
   SQLITE_DRIVER,
   computeVerificationHash,
-  ensureCyberDemoLookSeeds,
   ensureLuxuryStreetSeeds,
   ensureNewSubcategoryMaterialSeeds,
   ensureSiteDemoAccount,
@@ -76,9 +75,7 @@ import {
   updateRolePermissions,
 } from './rbac.js';
 import {
-  analyzeShoppingCandidate,
   assembleWeatherRecommendationsResponse,
-  buildTripPackingList,
   buildWeatherRecommendations,
   fetchTomorrowWeather,
   prepareWeatherRecommendationPlan,
@@ -91,39 +88,10 @@ import {
 import { shiftIsoDate } from '../src/shared/outfitStylingEngine.js';
 import { hasPremiumFeatureAccess } from '../src/shared/premiumFeatures.js';
 import {
-  analyzeGarmentPhotos,
-  generateStudioCutoutImage,
-  lookupOfficialGarmentOnWeb,
-} from './garmentVisionService.js';
-import {
-  buildAuthoritativeOfficialGarmentData,
-  ingestOnlineProductUrl,
-  ingestOnlineScreenshots,
-  inspectGarmentTagAndLookup,
-  resolveOfficialSnapshotForUser,
-} from './officialAcquisitionService.js';
-import {
-  detectOfficialLockedPatchViolations,
   normalizeAcquisitionType,
   normalizeOfficialMeasurementsPayload,
 } from '../src/shared/garmentAcquisition.js';
-import {
-  autocompletePlaces,
-  getPlaceDetails,
-  getServerGoogleMapsApiKey,
-  searchNearbyCareShops,
-  searchPlacesWithLocation,
-} from './mapsProxyService.js';
-import {
-  dispatchNewsletterNotifications,
-  resolveSafeWebhookUrl,
-  sendNewsletterVerificationEmail,
-} from './newsletterNotifications.js';
-import {
-  fetchPlaceBackdropBundle,
-  proxyPlacePhotoMedia,
-  proxyStreetViewImage,
-} from './mapsBackdropService.js';
+import { resolveSafeWebhookUrl } from './newsletterNotifications.js';
 import {
   AGE_GROUPS,
   BODY_SHAPE_OPTIONS,
@@ -232,19 +200,8 @@ import { ensureAiCredentialTables } from './aiCredentialService.js';
 import { ensureAuthenticityTables } from './authenticity/authenticityService.js';
 import { ensureMcpOAuthTables } from './mcpRemoteServer.js';
 import { createGeminiAntiSpoofChecker } from './possessionAntiSpoofService.js';
-import {
-  computeBufferSha256,
-  decodeImageDataUrl,
-  ensurePossessionProofTable,
-  getCategoryPriceBenchmarks,
-  verifyAndConsumePossessionProof,
-} from './possessionProofService.js';
-import {
-  awardProgressionXp,
-  ensureProgressionTables,
-  getProgressionSnapshot,
-} from './progressionService.js';
-import { computeGarmentInventoryGrade } from '../src/shared/inventoryRarityEngine.js';
+import { ensurePossessionProofTable } from './possessionProofService.js';
+import { ensureProgressionTables } from './progressionService.js';
 import {
   consumeDistributedRateLimit,
   ensureScaleGuardTables,
