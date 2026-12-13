@@ -1682,3 +1682,20 @@ export function setAdminAttendanceStreak(streak: number): StageEconomyState {
     attendanceStreak: safeStreak,
   });
 }
+
+export {
+  PARALLAX_PLANE_SPEEDS,
+  STAGE_PARALLAX_IDS,
+  STAGE_PARALLAX_SPECS,
+  computeParallaxPlaneTransform,
+  getStageParallaxPlane,
+  getStageParallaxSpec,
+  isStageParallaxEnabledTier,
+  resolveFixtureParallaxPlane,
+  type StageParallaxPlaneRole,
+  type StageParallaxPlaneSpec,
+  type StageParallaxSpec,
+  type StageParallaxTier,
+  type StageParallaxTierLevel,
+} from './stageParallaxCatalog.ts';
+

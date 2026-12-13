@@ -1,0 +1,490 @@
+{
+  "s_palais_royal_outdoor": {
+    "id": "s_palais_royal_outdoor",
+    "tier": "S+",
+    "tierLevel": "4-plane-cinema",
+    "isOutdoor": true,
+    "planes": [
+      {
+        "role": "backdrop",
+        "src": "/assets/backgrounds/parallax/s_palais_royal_outdoor/l0-backdrop.webp",
+        "width": 896,
+        "height": 1200,
+        "bytes": 107272
+      },
+      {
+        "role": "midground",
+        "src": "/assets/backgrounds/parallax/s_palais_royal_outdoor/l1-midground.webp",
+        "width": 896,
+        "height": 1200,
+        "bytes": 130058
+      },
+      {
+        "role": "foreground",
+        "src": "/assets/backgrounds/parallax/s_palais_royal_outdoor/l2-foreground.webp",
+        "width": 896,
+        "height": 1200,
+        "bytes": 62770
+      }
+    ],
+    "depthMapUrl": "/assets/backgrounds/parallax/s_palais_royal_outdoor/depth.webp",
+    "depthBytes": 2538,
+    "qa": {
+      "passed": true,
+      "compositeMae": 15.26,
+      "totalBytes": 300100,
+      "depthBytes": 2538,
+      "layerStats": [
+        {
+          "file": "l0-backdrop.webp",
+          "bytes": 107272,
+          "opaqueRatio": 1,
+          "transparentRatio": 0,
+          "centerSafeOpaqueRatio": 1
+        },
+        {
+          "file": "l1-midground.webp",
+          "bytes": 130058,
+          "opaqueRatio": 0.2482,
+          "transparentRatio": 0.7518,
+          "centerSafeOpaqueRatio": 0.1782
+        },
+        {
+          "file": "l2-foreground.webp",
+          "bytes": 62770,
+          "opaqueRatio": 0.171,
+          "transparentRatio": 0.829,
+          "centerSafeOpaqueRatio": 0
+        }
+      ],
+      "issues": []
+    },
+    "generatedAt": "2026-12-13T11:07:54.898Z"
+  },
+  "s_cyber_megacity_plaza": {
+    "id": "s_cyber_megacity_plaza",
+    "tier": "S+",
+    "tierLevel": "4-plane-cinema",
+    "isOutdoor": true,
+    "planes": [
+      {
+        "role": "backdrop",
+        "src": "/assets/backgrounds/parallax/s_cyber_megacity_plaza/l0-backdrop.webp",
+        "width": 896,
+        "height": 1200,
+        "bytes": 69148
+      },
+      {
+        "role": "midground",
+        "src": "/assets/backgrounds/parallax/s_cyber_megacity_plaza/l1-midground.webp",
+        "width": 896,
+        "height": 1200,
+        "bytes": 71566
+      },
+      {
+        "role": "foreground",
+        "src": "/assets/backgrounds/parallax/s_cyber_megacity_plaza/l2-foreground.webp",
+        "width": 896,
+        "height": 1200,
+        "bytes": 35476
+      }
+    ],
+    "depthMapUrl": "/assets/backgrounds/parallax/s_cyber_megacity_plaza/depth.webp",
+    "depthBytes": 3306,
+    "qa": {
+      "passed": true,
+      "compositeMae": 12.66,
+      "totalBytes": 176190,
+      "depthBytes": 3306,
+      "layerStats": [
+        {
+          "file": "l0-backdrop.webp",
+          "bytes": 69148,
+          "opaqueRatio": 1,
+          "transparentRatio": 0,
+          "centerSafeOpaqueRatio": 1
+        },
+        {
+          "file": "l1-midground.webp",
+          "bytes": 71566,
+          "opaqueRatio": 0.2874,
+          "transparentRatio": 0.7126,
+          "centerSafeOpaqueRatio": 0.198
+        },
+        {
+          "file": "l2-foreground.webp",
+          "bytes": 35476,
+          "opaqueRatio": 0.1928,
+          "transparentRatio": 0.8072,
+          "centerSafeOpaqueRatio": 0.0142
+        }
+      ],
+      "issues": []
+    },
+    "generatedAt": "2026-12-13T11:08:09.715Z"
+  },
+  "s_grand_paris_atelier": {
+    "id": "s_grand_paris_atelier",
+    "tier": "S",
+    "tierLevel": "4-plane-cinema",
+    "isOutdoor": false,
+    "planes": [
+      {
+        "role": "backdrop",
+        "src": "/assets/backgrounds/parallax/s_grand_paris_atelier/l0-backdrop.webp",
+        "width": 896,
+        "height": 1200,
+        "bytes": 141800
+      },
+      {
+        "role": "midground",
+        "src": "/assets/backgrounds/parallax/s_grand_paris_atelier/l1-midground.webp",
+        "width": 896,
+        "height": 1200,
+        "bytes": 125466
+      },
+      {
+        "role": "foreground",
+        "src": "/assets/backgrounds/parallax/s_grand_paris_atelier/l2-foreground.webp",
+        "width": 896,
+        "height": 1200,
+        "bytes": 59638
+      }
+    ],
+    "depthMapUrl": "/assets/backgrounds/parallax/s_grand_paris_atelier/depth.webp",
+    "depthBytes": 6744,
+    "qa": {
+      "passed": true,
+      "compositeMae": 10.81,
+      "totalBytes": 326904,
+      "depthBytes": 6744,
+      "layerStats": [
+        {
+          "file": "l0-backdrop.webp",
+          "bytes": 141800,
+          "opaqueRatio": 1,
+          "transparentRatio": 0,
+          "centerSafeOpaqueRatio": 1
+        },
+        {
+          "file": "l1-midground.webp",
+          "bytes": 125466,
+          "opaqueRatio": 0.4529,
+          "transparentRatio": 0.5471,
+          "centerSafeOpaqueRatio": 0.2224
+        },
+        {
+          "file": "l2-foreground.webp",
+          "bytes": 59638,
+          "opaqueRatio": 0.1973,
+          "transparentRatio": 0.8027,
+          "centerSafeOpaqueRatio": 0
+        }
+      ],
+      "issues": []
+    },
+    "generatedAt": "2026-12-13T11:05:55.574Z"
+  },
+  "s_cyber_neon_atelier": {
+    "id": "s_cyber_neon_atelier",
+    "tier": "S",
+    "tierLevel": "4-plane-cinema",
+    "isOutdoor": false,
+    "planes": [
+      {
+        "role": "backdrop",
+        "src": "/assets/backgrounds/parallax/s_cyber_neon_atelier/l0-backdrop.webp",
+        "width": 896,
+        "height": 1200,
+        "bytes": 43418
+      },
+      {
+        "role": "midground",
+        "src": "/assets/backgrounds/parallax/s_cyber_neon_atelier/l1-midground.webp",
+        "width": 896,
+        "height": 1200,
+        "bytes": 46880
+      },
+      {
+        "role": "foreground",
+        "src": "/assets/backgrounds/parallax/s_cyber_neon_atelier/l2-foreground.webp",
+        "width": 896,
+        "height": 1200,
+        "bytes": 29784
+      }
+    ],
+    "depthMapUrl": "/assets/backgrounds/parallax/s_cyber_neon_atelier/depth.webp",
+    "depthBytes": 3996,
+    "qa": {
+      "passed": true,
+      "compositeMae": 5.72,
+      "totalBytes": 120082,
+      "depthBytes": 3996,
+      "layerStats": [
+        {
+          "file": "l0-backdrop.webp",
+          "bytes": 43418,
+          "opaqueRatio": 1,
+          "transparentRatio": 0,
+          "centerSafeOpaqueRatio": 1
+        },
+        {
+          "file": "l1-midground.webp",
+          "bytes": 46880,
+          "opaqueRatio": 0.1536,
+          "transparentRatio": 0.8464,
+          "centerSafeOpaqueRatio": 0.1248
+        },
+        {
+          "file": "l2-foreground.webp",
+          "bytes": 29784,
+          "opaqueRatio": 0.1351,
+          "transparentRatio": 0.8649,
+          "centerSafeOpaqueRatio": 0
+        }
+      ],
+      "issues": []
+    },
+    "generatedAt": "2026-12-13T11:08:14.200Z"
+  },
+  "a_sunset_rooftop": {
+    "id": "a_sunset_rooftop",
+    "tier": "A+",
+    "tierLevel": "3-plane-relight",
+    "isOutdoor": true,
+    "planes": [
+      {
+        "role": "backdrop",
+        "src": "/assets/backgrounds/parallax/a_sunset_rooftop/l0-backdrop.webp",
+        "width": 896,
+        "height": 1200,
+        "bytes": 66514
+      },
+      {
+        "role": "midground",
+        "src": "/assets/backgrounds/parallax/a_sunset_rooftop/l1-midground.webp",
+        "width": 896,
+        "height": 1200,
+        "bytes": 119294
+      }
+    ],
+    "depthMapUrl": "/assets/backgrounds/parallax/a_sunset_rooftop/depth.webp",
+    "depthBytes": 2610,
+    "qa": {
+      "passed": true,
+      "compositeMae": 7.46,
+      "totalBytes": 185808,
+      "depthBytes": 2610,
+      "layerStats": [
+        {
+          "file": "l0-backdrop.webp",
+          "bytes": 66514,
+          "opaqueRatio": 1,
+          "transparentRatio": 0,
+          "centerSafeOpaqueRatio": 1
+        },
+        {
+          "file": "l1-midground.webp",
+          "bytes": 119294,
+          "opaqueRatio": 0.1273,
+          "transparentRatio": 0.8727,
+          "centerSafeOpaqueRatio": 0.0618
+        }
+      ],
+      "issues": []
+    },
+    "generatedAt": "2026-12-13T11:08:55.703Z"
+  },
+  "a_hannam_terrace_outdoor": {
+    "id": "a_hannam_terrace_outdoor",
+    "tier": "A+",
+    "tierLevel": "3-plane-relight",
+    "isOutdoor": true,
+    "planes": [
+      {
+        "role": "backdrop",
+        "src": "/assets/backgrounds/parallax/a_hannam_terrace_outdoor/l0-backdrop.webp",
+        "width": 896,
+        "height": 1200,
+        "bytes": 120206
+      },
+      {
+        "role": "midground",
+        "src": "/assets/backgrounds/parallax/a_hannam_terrace_outdoor/l1-midground.webp",
+        "width": 896,
+        "height": 1200,
+        "bytes": 88882
+      }
+    ],
+    "depthMapUrl": "/assets/backgrounds/parallax/a_hannam_terrace_outdoor/depth.webp",
+    "depthBytes": 2494,
+    "qa": {
+      "passed": true,
+      "compositeMae": 6.98,
+      "totalBytes": 209088,
+      "depthBytes": 2494,
+      "layerStats": [
+        {
+          "file": "l0-backdrop.webp",
+          "bytes": 120206,
+          "opaqueRatio": 1,
+          "transparentRatio": 0,
+          "centerSafeOpaqueRatio": 1
+        },
+        {
+          "file": "l1-midground.webp",
+          "bytes": 88882,
+          "opaqueRatio": 0.2026,
+          "transparentRatio": 0.7974,
+          "centerSafeOpaqueRatio": 0.1818
+        }
+      ],
+      "issues": []
+    },
+    "generatedAt": "2026-12-13T11:09:19.742Z"
+  },
+  "a_cyber_neon_alley": {
+    "id": "a_cyber_neon_alley",
+    "tier": "A+",
+    "tierLevel": "3-plane-relight",
+    "isOutdoor": true,
+    "planes": [
+      {
+        "role": "backdrop",
+        "src": "/assets/backgrounds/parallax/a_cyber_neon_alley/l0-backdrop.webp",
+        "width": 896,
+        "height": 1200,
+        "bytes": 106202
+      },
+      {
+        "role": "midground",
+        "src": "/assets/backgrounds/parallax/a_cyber_neon_alley/l1-midground.webp",
+        "width": 896,
+        "height": 1200,
+        "bytes": 116594
+      }
+    ],
+    "depthMapUrl": "/assets/backgrounds/parallax/a_cyber_neon_alley/depth.webp",
+    "depthBytes": 3310,
+    "qa": {
+      "passed": true,
+      "compositeMae": 15.35,
+      "totalBytes": 222796,
+      "depthBytes": 3310,
+      "layerStats": [
+        {
+          "file": "l0-backdrop.webp",
+          "bytes": 106202,
+          "opaqueRatio": 1,
+          "transparentRatio": 0,
+          "centerSafeOpaqueRatio": 1
+        },
+        {
+          "file": "l1-midground.webp",
+          "bytes": 116594,
+          "opaqueRatio": 0.6146,
+          "transparentRatio": 0.3854,
+          "centerSafeOpaqueRatio": 0.398
+        }
+      ],
+      "issues": []
+    },
+    "generatedAt": "2026-12-13T11:10:00.534Z"
+  },
+  "a_hannam_flagship": {
+    "id": "a_hannam_flagship",
+    "tier": "A",
+    "tierLevel": "3-plane-relight",
+    "isOutdoor": false,
+    "planes": [
+      {
+        "role": "backdrop",
+        "src": "/assets/backgrounds/parallax/a_hannam_flagship/l0-backdrop.webp",
+        "width": 896,
+        "height": 1200,
+        "bytes": 61320
+      },
+      {
+        "role": "midground",
+        "src": "/assets/backgrounds/parallax/a_hannam_flagship/l1-midground.webp",
+        "width": 896,
+        "height": 1200,
+        "bytes": 34606
+      }
+    ],
+    "depthMapUrl": "/assets/backgrounds/parallax/a_hannam_flagship/depth.webp",
+    "depthBytes": 966,
+    "qa": {
+      "passed": true,
+      "compositeMae": 5.38,
+      "totalBytes": 95926,
+      "depthBytes": 966,
+      "layerStats": [
+        {
+          "file": "l0-backdrop.webp",
+          "bytes": 61320,
+          "opaqueRatio": 1,
+          "transparentRatio": 0,
+          "centerSafeOpaqueRatio": 1
+        },
+        {
+          "file": "l1-midground.webp",
+          "bytes": 34606,
+          "opaqueRatio": 0.2571,
+          "transparentRatio": 0.7429,
+          "centerSafeOpaqueRatio": 0.0406
+        }
+      ],
+      "issues": []
+    },
+    "generatedAt": "2026-12-13T11:10:16.765Z"
+  },
+  "a_cyber_arcade_lounge": {
+    "id": "a_cyber_arcade_lounge",
+    "tier": "A",
+    "tierLevel": "3-plane-relight",
+    "isOutdoor": false,
+    "planes": [
+      {
+        "role": "backdrop",
+        "src": "/assets/backgrounds/parallax/a_cyber_arcade_lounge/l0-backdrop.webp",
+        "width": 896,
+        "height": 1200,
+        "bytes": 126846
+      },
+      {
+        "role": "midground",
+        "src": "/assets/backgrounds/parallax/a_cyber_arcade_lounge/l1-midground.webp",
+        "width": 896,
+        "height": 1200,
+        "bytes": 78126
+      }
+    ],
+    "depthMapUrl": "/assets/backgrounds/parallax/a_cyber_arcade_lounge/depth.webp",
+    "depthBytes": 4684,
+    "qa": {
+      "passed": true,
+      "compositeMae": 12.11,
+      "totalBytes": 204972,
+      "depthBytes": 4684,
+      "layerStats": [
+        {
+          "file": "l0-backdrop.webp",
+          "bytes": 126846,
+          "opaqueRatio": 1,
+          "transparentRatio": 0,
+          "centerSafeOpaqueRatio": 1
+        },
+        {
+          "file": "l1-midground.webp",
+          "bytes": 78126,
+          "opaqueRatio": 0.2251,
+          "transparentRatio": 0.7749,
+          "centerSafeOpaqueRatio": 0.0767
+        }
+      ],
+      "issues": []
+    },
+    "generatedAt": "2026-12-13T11:10:13.759Z"
+  }
+}

@@ -1,0 +1,62 @@
+{
+  "id": "s_palais_royal_outdoor",
+  "tier": "S+",
+  "tierLevel": "4-plane-cinema",
+  "isOutdoor": true,
+  "planes": [
+    {
+      "role": "backdrop",
+      "src": "/assets/backgrounds/parallax/s_palais_royal_outdoor/l0-backdrop.webp",
+      "width": 896,
+      "height": 1200,
+      "bytes": 107272
+    },
+    {
+      "role": "midground",
+      "src": "/assets/backgrounds/parallax/s_palais_royal_outdoor/l1-midground.webp",
+      "width": 896,
+      "height": 1200,
+      "bytes": 130058
+    },
+    {
+      "role": "foreground",
+      "src": "/assets/backgrounds/parallax/s_palais_royal_outdoor/l2-foreground.webp",
+      "width": 896,
+      "height": 1200,
+      "bytes": 62770
+    }
+  ],
+  "depthMapUrl": "/assets/backgrounds/parallax/s_palais_royal_outdoor/depth.webp",
+  "depthBytes": 2538,
+  "qa": {
+    "passed": true,
+    "compositeMae": 15.26,
+    "totalBytes": 300100,
+    "depthBytes": 2538,
+    "layerStats": [
+      {
+        "file": "l0-backdrop.webp",
+        "bytes": 107272,
+        "opaqueRatio": 1,
+        "transparentRatio": 0,
+        "centerSafeOpaqueRatio": 1
+      },
+      {
+        "file": "l1-midground.webp",
+        "bytes": 130058,
+        "opaqueRatio": 0.2482,
+        "transparentRatio": 0.7518,
+        "centerSafeOpaqueRatio": 0.1782
+      },
+      {
+        "file": "l2-foreground.webp",
+        "bytes": 62770,
+        "opaqueRatio": 0.171,
+        "transparentRatio": 0.829,
+        "centerSafeOpaqueRatio": 0
+      }
+    ],
+    "issues": []
+  },
+  "generatedAt": "2026-12-13T11:07:54.898Z"
+}

@@ -274,7 +274,8 @@
   pointer-events: none !important;
 }
 
-.atelier-stage-environment-photo {
+.atelier-stage-environment-photo,
+.atelier-parallax-plane-photo {
   position: absolute;
   inset: 0;
   width: 100%;
@@ -285,6 +286,90 @@
   user-select: none;
   -webkit-user-drag: none;
   transition: filter 0.28s ease, opacity 0.28s ease;
+}
+
+.atelier-stage-environment-photo.is-parallax-superseded {
+  opacity: 0;
+  transition: filter 0.28s ease, opacity 0.24s ease 0.14s;
+}
+
+/* Nano Banana 3 Multi-Plane Stage Parallax (Grade A through S+ stages) */
+.atelier-parallax-plane {
+  position: absolute;
+  inset: 0;
+  pointer-events: none !important;
+  transform-origin: center center;
+  will-change: transform;
+}
+
+.atelier-parallax-plane--l0.is-active {
+  transform: translate3d(
+      calc(var(--stage-px, 0px) * 0.24),
+      calc(var(--stage-py, 0px) * 0.16),
+      0
+    )
+    scale(1.05);
+}
+
+.atelier-parallax-plane--l1.is-active {
+  transform: translate3d(
+      calc(var(--stage-px, 0px) * 0.62),
+      calc(var(--stage-py, 0px) * 0.42),
+      0
+    )
+    scale(1.05);
+}
+
+.atelier-parallax-plane--l2.is-active {
+  transform: translate3d(
+      calc(var(--stage-px, 0px) * 1.15),
+      calc(var(--stage-py, 0px) * 0.82),
+      0
+    )
+    scale(1.05);
+}
+
+.atelier-parallax-layer-img {
+  opacity: 0;
+  transition: filter 0.28s ease, opacity 0.24s ease;
+}
+
+.atelier-parallax-plane.is-active > .atelier-parallax-layer-img {
+  opacity: 1;
+}
+
+/* S / S+ Z-Sandwiched Foreground Framing Plane (z-index: 24 — strictly above avatar z-20..21 & below HUD z-42+) */
+.atelier-parallax-foreground-stage {
+  position: absolute;
+  inset: 0;
+  z-index: 24;
+  overflow: hidden;
+  pointer-events: none !important;
+  opacity: 0;
+  transition: opacity 0.24s ease;
+}
+
+.atelier-parallax-foreground-stage.is-ready {
+  opacity: 1;
+}
+
+.atelier-parallax-fg-tint-mask {
+  position: absolute;
+  inset: 0;
+  pointer-events: none !important;
+  background: var(--stage-light-tint, transparent);
+  mask-size: 100% 100%;
+  mask-repeat: no-repeat;
+  -webkit-mask-size: 100% 100%;
+  -webkit-mask-repeat: no-repeat;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .atelier-parallax-plane--l0.is-active,
+  .atelier-parallax-plane--l1.is-active,
+  .atelier-parallax-plane--l2.is-active {
+    transform: none !important;
+  }
 }
 
 .atelier-fixture-lights-layer {
@@ -930,31 +1015,38 @@
     0 0 18px 4px rgba(var(--fx-rgb, 0, 240, 255), 0.74);
 }
 
-.atelier-stage-backdrop.has-arch-backdrop.is-tod-day .atelier-stage-environment-photo {
+:is(.atelier-stage-backdrop, .atelier-parallax-foreground-stage).has-arch-backdrop.is-tod-day
+  :is(.atelier-stage-environment-photo, .atelier-parallax-plane-photo) {
   filter: brightness(1.01) contrast(1.01);
 }
 
-.atelier-stage-backdrop.has-arch-backdrop.is-dark.is-tod-day .atelier-stage-environment-photo {
+:is(.atelier-stage-backdrop, .atelier-parallax-foreground-stage).has-arch-backdrop.is-dark.is-tod-day
+  :is(.atelier-stage-environment-photo, .atelier-parallax-plane-photo) {
   filter: brightness(0.72) contrast(1.05);
 }
 
-.atelier-stage-backdrop.has-arch-backdrop.is-tod-sunrise .atelier-stage-environment-photo {
+:is(.atelier-stage-backdrop, .atelier-parallax-foreground-stage).has-arch-backdrop.is-tod-sunrise
+  :is(.atelier-stage-environment-photo, .atelier-parallax-plane-photo) {
   filter: brightness(0.97) saturate(1.05) sepia(0.08);
 }
 
-.atelier-stage-backdrop.has-arch-backdrop.is-dark.is-tod-sunrise .atelier-stage-environment-photo {
+:is(.atelier-stage-backdrop, .atelier-parallax-foreground-stage).has-arch-backdrop.is-dark.is-tod-sunrise
+  :is(.atelier-stage-environment-photo, .atelier-parallax-plane-photo) {
   filter: brightness(0.68) saturate(1.04) sepia(0.09);
 }
 
-.atelier-stage-backdrop.has-arch-backdrop.is-tod-sunset .atelier-stage-environment-photo {
+:is(.atelier-stage-backdrop, .atelier-parallax-foreground-stage).has-arch-backdrop.is-tod-sunset
+  :is(.atelier-stage-environment-photo, .atelier-parallax-plane-photo) {
   filter: brightness(0.92) saturate(1.08) sepia(0.14);
 }
 
-.atelier-stage-backdrop.has-arch-backdrop.is-dark.is-tod-sunset .atelier-stage-environment-photo {
+:is(.atelier-stage-backdrop, .atelier-parallax-foreground-stage).has-arch-backdrop.is-dark.is-tod-sunset
+  :is(.atelier-stage-environment-photo, .atelier-parallax-plane-photo) {
   filter: brightness(0.64) saturate(1.06) sepia(0.14);
 }
 
-.atelier-stage-backdrop.has-arch-backdrop.is-tod-night .atelier-stage-environment-photo {
+:is(.atelier-stage-backdrop, .atelier-parallax-foreground-stage).has-arch-backdrop.is-tod-night
+  :is(.atelier-stage-environment-photo, .atelier-parallax-plane-photo) {
   filter: brightness(0.56) contrast(1.06) saturate(0.92);
 }
 
@@ -1036,15 +1128,18 @@
     );
 }
 
-.atelier-stage-backdrop.is-indoor-ivory.has-arch-backdrop .atelier-stage-environment-photo {
+:is(.atelier-stage-backdrop, .atelier-parallax-foreground-stage).is-indoor-ivory.has-arch-backdrop
+  :is(.atelier-stage-environment-photo, .atelier-parallax-plane-photo) {
   filter: brightness(var(--stage-backdrop-brightness, 1.02)) saturate(1.03) sepia(0.06);
 }
 
-.atelier-stage-backdrop.is-indoor-ivory.is-dark.has-arch-backdrop .atelier-stage-environment-photo {
+:is(.atelier-stage-backdrop, .atelier-parallax-foreground-stage).is-indoor-ivory.is-dark.has-arch-backdrop
+  :is(.atelier-stage-environment-photo, .atelier-parallax-plane-photo) {
   filter: brightness(var(--stage-backdrop-brightness, 0.8)) contrast(1.04) saturate(1.03) sepia(0.08);
 }
 
-.atelier-stage-backdrop.is-outdoor-sky.has-dynamic-lighting .atelier-stage-environment-photo {
+:is(.atelier-stage-backdrop, .atelier-parallax-foreground-stage).is-outdoor-sky.has-dynamic-lighting
+  :is(.atelier-stage-environment-photo, .atelier-parallax-plane-photo) {
   filter: var(
     --stage-outdoor-photo-filter,
     brightness(var(--stage-backdrop-brightness, 1)) contrast(1.02)
@@ -1614,9 +1709,12 @@
 }
 
 /* Cyberpunk Neon Stages: crisp zero-sepia chromatic saturation & deep breaker-off contrast at 0% */
-.atelier-stage-backdrop.is-neon-scene.has-arch-backdrop .atelier-stage-environment-photo,
-.atelier-stage-backdrop.is-neon-scene.is-dark.has-arch-backdrop .atelier-stage-environment-photo,
-.atelier-stage-backdrop.is-neon-scene.is-outdoor-sky.has-dynamic-lighting .atelier-stage-environment-photo {
+:is(.atelier-stage-backdrop, .atelier-parallax-foreground-stage).is-neon-scene.has-arch-backdrop
+  :is(.atelier-stage-environment-photo, .atelier-parallax-plane-photo),
+:is(.atelier-stage-backdrop, .atelier-parallax-foreground-stage).is-neon-scene.is-dark.has-arch-backdrop
+  :is(.atelier-stage-environment-photo, .atelier-parallax-plane-photo),
+:is(.atelier-stage-backdrop, .atelier-parallax-foreground-stage).is-neon-scene.is-outdoor-sky.has-dynamic-lighting
+  :is(.atelier-stage-environment-photo, .atelier-parallax-plane-photo) {
   filter: brightness(var(--stage-backdrop-brightness, 1))
     contrast(1.06)
     saturate(var(--stage-backdrop-saturate, 1.12));

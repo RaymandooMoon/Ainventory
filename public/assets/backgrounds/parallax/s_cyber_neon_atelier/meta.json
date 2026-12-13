@@ -1,0 +1,62 @@
+{
+  "id": "s_cyber_neon_atelier",
+  "tier": "S",
+  "tierLevel": "4-plane-cinema",
+  "isOutdoor": false,
+  "planes": [
+    {
+      "role": "backdrop",
+      "src": "/assets/backgrounds/parallax/s_cyber_neon_atelier/l0-backdrop.webp",
+      "width": 896,
+      "height": 1200,
+      "bytes": 43418
+    },
+    {
+      "role": "midground",
+      "src": "/assets/backgrounds/parallax/s_cyber_neon_atelier/l1-midground.webp",
+      "width": 896,
+      "height": 1200,
+      "bytes": 46880
+    },
+    {
+      "role": "foreground",
+      "src": "/assets/backgrounds/parallax/s_cyber_neon_atelier/l2-foreground.webp",
+      "width": 896,
+      "height": 1200,
+      "bytes": 29784
+    }
+  ],
+  "depthMapUrl": "/assets/backgrounds/parallax/s_cyber_neon_atelier/depth.webp",
+  "depthBytes": 3996,
+  "qa": {
+    "passed": true,
+    "compositeMae": 5.72,
+    "totalBytes": 120082,
+    "depthBytes": 3996,
+    "layerStats": [
+      {
+        "file": "l0-backdrop.webp",
+        "bytes": 43418,
+        "opaqueRatio": 1,
+        "transparentRatio": 0,
+        "centerSafeOpaqueRatio": 1
+      },
+      {
+        "file": "l1-midground.webp",
+        "bytes": 46880,
+        "opaqueRatio": 0.1536,
+        "transparentRatio": 0.8464,
+        "centerSafeOpaqueRatio": 0.1248
+      },
+      {
+        "file": "l2-foreground.webp",
+        "bytes": 29784,
+        "opaqueRatio": 0.1351,
+        "transparentRatio": 0.8649,
+        "centerSafeOpaqueRatio": 0
+      }
+    ],
+    "issues": []
+  },
+  "generatedAt": "2026-12-13T11:08:14.200Z"
+}

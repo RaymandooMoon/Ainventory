@@ -1,0 +1,48 @@
+{
+  "id": "a_hannam_flagship",
+  "tier": "A",
+  "tierLevel": "3-plane-relight",
+  "isOutdoor": false,
+  "planes": [
+    {
+      "role": "backdrop",
+      "src": "/assets/backgrounds/parallax/a_hannam_flagship/l0-backdrop.webp",
+      "width": 896,
+      "height": 1200,
+      "bytes": 61320
+    },
+    {
+      "role": "midground",
+      "src": "/assets/backgrounds/parallax/a_hannam_flagship/l1-midground.webp",
+      "width": 896,
+      "height": 1200,
+      "bytes": 34606
+    }
+  ],
+  "depthMapUrl": "/assets/backgrounds/parallax/a_hannam_flagship/depth.webp",
+  "depthBytes": 966,
+  "qa": {
+    "passed": true,
+    "compositeMae": 5.38,
+    "totalBytes": 95926,
+    "depthBytes": 966,
+    "layerStats": [
+      {
+        "file": "l0-backdrop.webp",
+        "bytes": 61320,
+        "opaqueRatio": 1,
+        "transparentRatio": 0,
+        "centerSafeOpaqueRatio": 1
+      },
+      {
+        "file": "l1-midground.webp",
+        "bytes": 34606,
+        "opaqueRatio": 0.2571,
+        "transparentRatio": 0.7429,
+        "centerSafeOpaqueRatio": 0.0406
+      }
+    ],
+    "issues": []
+  },
+  "generatedAt": "2026-12-13T11:10:16.765Z"
+}

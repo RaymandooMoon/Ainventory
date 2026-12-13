@@ -153,9 +153,12 @@ import EditorialFlatLayBoard from './EditorialFlatLayBoard.jsx';
 import FittingAtelierBackdrop from './FittingAtelierBackdrop.tsx';
 import FittingStyleOptionsModal from './FittingStyleOptionsModal.jsx';
 import StageGroundDeck from './FittingWeatherGroundDeck.tsx';
+import StageParallaxForegroundPlane from './StageParallaxForegroundPlane.tsx';
 import StageStreetViewMapSheet from './StageStreetViewMapSheet.tsx';
 import StudioGarmentImage from './StudioGarmentImage.jsx';
 import WeatherCanvasOverlay from './WeatherCanvasOverlay.tsx';
+import { useStageParallaxRig } from '../hooks/useStageParallaxRig.ts';
+import { getStageParallaxSpec } from '../utils/stageParallaxCatalog.ts';
 import { shouldRenderWeatherOverlay } from '../utils/weatherCanvasPolicy.ts';
 import {
   isRainLikeWeather,
@@ -3953,6 +3956,21 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
     };
   }, [equippedCount, showAngleDock, stageMode, syncWornDockOverflow]);
 
+  const stageParallaxSpec = useMemo(
+    () => getStageParallaxSpec(resolvedBgItem?.id),
+    [resolvedBgItem?.id]
+  );
+  const [backdropParallaxReady, setBackdropParallaxReady] = useState(false);
+  const stageParallaxEnabled = Boolean(
+    stageParallaxSpec && !placeBackdrop?.active && embedVisible
+  );
+  useStageParallaxRig({
+    containerRef: viewerRootRef,
+    enabled: stageParallaxEnabled && backdropParallaxReady,
+    angleScrollDeg,
+    paused: !embedVisible,
+  });
+
   return (
     <div
       ref={(el) => { viewerRootRef.current = el; viewerContainerRef.current = el; }}
@@ -4022,6 +4040,7 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
         lightingPreset={normalizedLightingPreset}
         lightingIntensity={clampedLightingIntensity}
         placeBackdrop={placeBackdrop}
+        onParallaxActiveChange={setBackdropParallaxReady}
         heightCm={
           bodySpec?.heightCm ??
           resolvedAvatarSpec?.body?.heightCm ??
@@ -4811,6 +4830,33 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
         lang={resolvedLang}
         outfitSaveBar={outfitSaveBar}
       />
+
+      {/* Layer 2B (z-24): S / S+ Nano Banana 3 Z-Sandwiched Foreground Framing Plane (strictly above avatar, below HUD) */}
+      {stageParallaxSpec?.tierLevel === '4-plane-cinema' && (
+        <StageParallaxForegroundPlane
+          backgroundId={resolvedBgItem.id}
+          heightCm={
+            bodySpec?.heightCm ??
+            resolvedAvatarSpec?.body?.heightCm ??
+            user?.heightCm ??
+            172
+          }
+          isOutdoor={isStageOutdoor}
+          isNeonScene={Boolean(stageLightingFrame.isNeonScene || resolvedBgItem.lightingRig?.isNeonScene)}
+          theme={resolvedTheme}
+          timeOfDay={timeOfDay}
+          active={Boolean(
+            stageParallaxEnabled &&
+              backdropParallaxReady &&
+              stageMode === 'ai-vton' &&
+              !canReturnToCharacter &&
+              !effectiveCompareActive
+          )}
+          backdropBrightness={stageLightingFrame.backdropBrightness}
+          backdropSaturate={stageLightingFrame.backdropSaturate}
+          backdropTintRgba={stageLightingFrame.backdropTintRgba}
+        />
+      )}
 
       {/* Layer 3 (z-30): 2D foreground weather overlay — WebGL-lost fallback only; three.js owns weather otherwise */}
       {shouldRenderWeatherOverlay({ canReturnToCharacter: Boolean(canReturnToCharacter), threeStageAvailable }) && (
