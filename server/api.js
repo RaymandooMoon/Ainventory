@@ -1,6 +1,5 @@
 import express from 'express';
 import crypto from 'node:crypto';
-import fs from 'node:fs';
 import path from 'node:path';
 import {
   ACCESSORY_JEWELRY_CATALOG,
@@ -16,39 +15,21 @@ import {
 import db, {
   DATA_DIR,
   DB_DIALECT,
-  DB_PATH,
   OUTBOX_DIR,
-  SQLITE_DRIVER,
   computeVerificationHash,
   ensureSiteDemoAccount,
-  getServerProfileConfig,
   hashPassword,
   initDb,
-  isValidHandednessInput,
   normalizeHandednessConfig,
   saveServerProfileConfig,
-  seedIfEmpty,
   storage,
   verifyPassword,
 } from './db.js';
-import {
-  buildGoogleAuthorizationUrl,
-  createPkceChallenge,
-  exchangeGoogleAuthCode,
-  fetchGooglePeopleProfile,
-  resolveOAuthStateSecret,
-  resolveOrCreateGoogleUser,
-  resolvePublicOrigin,
-  sanitizeAppReturnTo,
-  signOAuthStateCookie,
-  verifyGoogleIdTokenJwks,
-  verifyOAuthStateCookie,
-} from './googleOAuthService.js';
+import { resolvePublicOrigin, verifyGoogleIdTokenJwks } from './googleOAuthService.js';
 import { classifyInBodyType } from '../src/shared/inbodyBodyType.js';
 import {
   STARTER_CAPSULE_NOTE_TAG,
   computeOnboardingSummary,
-  parseOnboardingStepsJson,
 } from '../src/shared/onboardingStarterCapsule.js';
 import { mountOnboardingRoutes } from './onboardingRoutes.js';
 import { mountClosetRoutes } from './closetRoutes.js';
@@ -67,22 +48,16 @@ import {
   getAdminContactEmail,
   getUserRbacContext,
   hasPermission,
-  listRbacOverview,
-  resetUserPermissionOverrides,
-  setUserPermissionOverrides,
-  updateRolePermissions,
 } from './rbac.js';
 import {
   normalizeAcquisitionType,
   normalizeOfficialMeasurementsPayload,
 } from '../src/shared/garmentAcquisition.js';
-import { resolveSafeWebhookUrl } from './newsletterNotifications.js';
 import {
   AGE_GROUPS,
   BODY_SHAPE_OPTIONS,
   WEAR_SLOTS,
   computeBodyMetrics,
-  generateStatisticalWardrobeForUser,
   normalizeAgeGroupKey,
   normalizeBodyShapeKey,
 } from './wardrobeStatsAndGenerator.js';
@@ -178,6 +153,9 @@ import { registerCalendarRoutes } from './routes/calendarRoutes.js';
 import { registerPackingListRoutes } from './routes/packingListRoutes.js';
 import { registerAuthEmailSignupRoutes } from './routes/authEmailSignupRoutes.js';
 import { registerAuthPasswordResetRoutes } from './routes/authPasswordResetRoutes.js';
+import { registerAuthOAuthRoutes } from './routes/authOAuthRoutes.js';
+import { registerAuthAccountProfileRoutes } from './routes/authAccountProfileRoutes.js';
+import { registerAdminCoreRoutes } from './routes/adminCoreRoutes.js';
 import {
   registerAnalyticsRoutes,
   registerWeatherRoutes,
@@ -274,13 +252,11 @@ const MIN_PASSWORD_LEN = 6;
 const MAX_PASSWORD_LEN = 128;
 
 let appleJwksCache = { fetchedAt: 0, keys: [] };
+let appleJwksInflight = null;
+let lastDistributedRateLimitWarnAt = 0;
 
 function isDevOtpPreviewAllowed() {
   return process.env.NODE_ENV !== 'production' && process.env.ALLOW_DEV_OTP_PREVIEW === 'true';
-}
-
-function isMockAppleAuthAllowed() {
-  return process.env.NODE_ENV !== 'production' && process.env.ALLOW_MOCK_APPLE_AUTH === 'true';
 }
 
 function sweepBoundedMap(map, ttlMs = WINDOW_MS) {
@@ -288,7 +264,8 @@ function sweepBoundedMap(map, ttlMs = WINDOW_MS) {
   if (map.size > 256) {
     for (const [k, v] of map.entries()) {
       const refTime = v?.windowStart ?? v?.createdAt ?? v?.lastSentAt ?? 0;
-      if (now - refTime > ttlMs) {
+      const entryTtlMs = v?.windowMs ?? ttlMs;
+      if (now - refTime > entryTtlMs) {
         map.delete(k);
       }
     }
@@ -300,16 +277,23 @@ function sweepBoundedMap(map, ttlMs = WINDOW_MS) {
   }
 }
 
-function checkRateLimit(bucketKey, maxCount) {
-  sweepBoundedMap(rateBuckets, WINDOW_MS);
+function checkRateLimit(bucketKey, maxCount, windowMs = WINDOW_MS) {
+  const effectiveWindowMs = Math.max(1000, Number(windowMs) || WINDOW_MS);
+  sweepBoundedMap(rateBuckets, effectiveWindowMs);
   const now = Date.now();
   const entry = rateBuckets.get(bucketKey);
-  if (!entry || now - entry.windowStart > WINDOW_MS) {
-    rateBuckets.set(bucketKey, { windowStart: now, count: 1, lastAt: now });
+  const activeWindowMs = entry?.windowMs ?? effectiveWindowMs;
+  if (!entry || now - entry.windowStart > activeWindowMs) {
+    rateBuckets.set(bucketKey, {
+      windowStart: now,
+      count: 1,
+      lastAt: now,
+      windowMs: effectiveWindowMs,
+    });
     return { allowed: true, remaining: maxCount - 1, retryAfterSec: 0 };
   }
   if (entry.count >= maxCount) {
-    const retryAfterSec = Math.max(1, Math.ceil((entry.windowStart + WINDOW_MS - now) / 1000));
+    const retryAfterSec = Math.max(1, Math.ceil((entry.windowStart + activeWindowMs - now) / 1000));
     return { allowed: false, remaining: 0, retryAfterSec };
   }
   entry.count += 1;
@@ -323,23 +307,31 @@ export async function checkDistributedRateLimit(bucketKey, maxCount, windowMs = 
   if (useDistributed) {
     try {
       return await consumeDistributedRateLimit(db, bucketKey, { maxCount, windowMs });
-    } catch {
-      // Safe fallback to in-memory limiter if DB bucket query fails
+    } catch (err) {
+      const now = Date.now();
+      if (now - lastDistributedRateLimitWarnAt >= 60_000) {
+        lastDistributedRateLimitWarnAt = now;
+        console.warn(
+          '[API] Distributed rate limit unavailable; falling back to in-memory limiter:',
+          err?.message || 'unknown_error'
+        );
+      }
     }
   }
-  return checkRateLimit(bucketKey, maxCount);
+  return checkRateLimit(bucketKey, maxCount, windowMs);
 }
 
 function peekRateLimitBlocked(bucketKey, maxCount) {
   const now = Date.now();
   const entry = rateBuckets.get(bucketKey);
-  if (!entry || now - entry.windowStart > WINDOW_MS) {
+  const activeWindowMs = entry?.windowMs ?? WINDOW_MS;
+  if (!entry || now - entry.windowStart > activeWindowMs) {
     return { blocked: false, retryAfterSec: 0 };
   }
   if (entry.count >= maxCount) {
     return {
       blocked: true,
-      retryAfterSec: Math.max(1, Math.ceil((entry.windowStart + WINDOW_MS - now) / 1000)),
+      retryAfterSec: Math.max(1, Math.ceil((entry.windowStart + activeWindowMs - now) / 1000)),
     };
   }
   return { blocked: false, retryAfterSec: 0 };
@@ -1267,8 +1259,12 @@ function blockIfSessionLacksPermission(permissionCode, customMessage) {
           });
         }
       }
-    } catch {
-      // Ignore lookup failure on public proxy check
+    } catch (err) {
+      console.error('[RBAC] Permission lookup failed in proxy guard:', err?.message || err);
+      return res.status(503).json({
+        error: '권한 확인 중 일시적인 오류가 발생했습니다.',
+        code: 'RBAC_UNAVAILABLE',
+      });
     }
     return next();
   };
@@ -1323,6 +1319,7 @@ function clearSessionCookie(req, res) {
 
 export function resetAppleJwksCacheForTest() {
   appleJwksCache = { fetchedAt: 0, keys: [] };
+  appleJwksInflight = null;
 }
 
 export async function verifyAppleIdentityToken(idToken, expectedClientId, options = {}) {
@@ -1362,15 +1359,23 @@ export async function verifyAppleIdentityToken(idToken, expectedClientId, option
   } else {
     if (!header.kid) throw new Error('Apple token missing key id');
     const refreshAppleJwks = async () => {
-      const res = await fetchImpl('https://appleid.apple.com/auth/keys', {
-        signal: AbortSignal.timeout(4500),
-      });
-      if (!res.ok) throw new Error(`Failed to fetch Apple JWKS (${res.status})`);
-      const body = await res.json();
-      appleJwksCache = {
-        fetchedAt: Date.now(),
-        keys: Array.isArray(body?.keys) ? body.keys : [],
-      };
+      if (!appleJwksInflight) {
+        appleJwksInflight = (async () => {
+          const res = await fetchImpl('https://appleid.apple.com/auth/keys', {
+            signal: AbortSignal.timeout(4500),
+          });
+          if (!res.ok) throw new Error(`Failed to fetch Apple JWKS (${res.status})`);
+          const body = await res.json();
+          appleJwksCache = {
+            fetchedAt: Date.now(),
+            keys: Array.isArray(body?.keys) ? body.keys : [],
+          };
+          return appleJwksCache.keys;
+        })().finally(() => {
+          appleJwksInflight = null;
+        });
+      }
+      return appleJwksInflight;
     };
 
     let refreshedInCall = false;
@@ -1438,9 +1443,6 @@ export function createApiRouter(options = {}) {
       },
     })
   );
-  const googleVerifier = options.verifyGoogleIdToken || verifyGoogleIdToken;
-  const googleCodeExchanger = options.exchangeGoogleAuthCode || exchangeGoogleAuthCode;
-  const googlePeopleFetcher = options.fetchGooglePeopleProfile || fetchGooglePeopleProfile;
   const mailerOptions = {
     ...(options.mailFetchImpl ? { fetchImpl: options.mailFetchImpl } : {}),
     outboxDir: options.outboxDir || OUTBOX_DIR,
@@ -2076,657 +2078,22 @@ export function createApiRouter(options = {}) {
     });
   });
 
-  // 4b. Sign in with Apple (Hardened against raw body / email auto-linking ATO)
-  router.post('/auth/apple', async (req, res) => {
-    const rate = checkRateLimit(`apple:${req.ip || 'local'}`, MAX_AUTH_ATTEMPTS_PER_WINDOW);
-    if (!rate.allowed) {
-      return res.status(429).json({
-        error: `요청이 너무 많습니다. ${rate.retryAfterSec}초 후 다시 시도해 주세요.`,
-        code: 'RATE_LIMITED',
-        retryAfterSec: rate.retryAfterSec,
-      });
-    }
-
-    const {
-      id_token = '',
-      idToken = '',
-      apple_sub = '',
-      appleSub = '',
-      email = '',
-      full_name = '',
-      fullName = '',
-    } = req.body || {};
-
-    const rawIdToken = String(id_token || idToken || '').trim();
-    const allowMockApple = isMockAppleAuthAllowed();
-    const appleClientId = String(process.env.APPLE_CLIENT_ID || '').trim();
-
-    let resolvedSub = '';
-    let resolvedEmail = '';
-
-    if (!allowMockApple) {
-      if (!appleClientId) {
-        return res.status(503).json({
-          error: 'Apple 로그인 서버 설정(APPLE_CLIENT_ID)이 구성되지 않았습니다.',
-          code: 'APPLE_AUTH_NOT_CONFIGURED',
-        });
-      }
-      if (!rawIdToken) {
-        return res.status(401).json({
-          error: '유효한 Apple Identity Token(id_token)이 필요합니다.',
-          code: 'APPLE_ID_TOKEN_REQUIRED',
-        });
-      }
-      try {
-        const claims = await verifyAppleIdentityToken(rawIdToken, appleClientId);
-        resolvedSub = String(claims.sub).trim();
-        resolvedEmail = claims.email ? String(claims.email).trim().toLowerCase() : '';
-      } catch {
-        return res.status(401).json({
-          error: '유효하지 않거나 만료된 Apple 인증 토큰입니다.',
-          code: 'INVALID_APPLE_TOKEN',
-        });
-      }
-    } else {
-      // Explicit non-production mock sandbox: isolate strictly to apple_sub, NEVER trust unverified email to link accounts!
-      if (rawIdToken && appleClientId) {
-        try {
-          const claims = await verifyAppleIdentityToken(rawIdToken, appleClientId);
-          resolvedSub = String(claims.sub).trim();
-          resolvedEmail = claims.email ? String(claims.email).trim().toLowerCase() : '';
-        } catch {
-          return res.status(401).json({
-            error: '유효하지 않은 Apple 인증 토큰입니다.',
-            code: 'INVALID_APPLE_TOKEN',
-          });
-        }
-      } else {
-        resolvedSub = String(apple_sub || appleSub || '').trim();
-        resolvedEmail = String(email || '').trim().toLowerCase();
-        if (!resolvedSub) {
-          return res.status(400).json({
-            error: 'Apple 고유 식별자(appleSub) 또는 인증 토큰이 필요합니다.',
-          });
-        }
-      }
-    }
-
-    if (!resolvedSub || resolvedSub.length > 128) {
-      return res.status(400).json({ error: '유효하지 않은 Apple 계정 식별자입니다.' });
-    }
-    if (!resolvedEmail) {
-      const subHash = crypto.createHash('sha256').update(resolvedSub).digest('hex').slice(0, 12);
-      resolvedEmail = `apple_${subHash}@privaterelay.appleid.com`;
-    }
-
-    // Strictly match ONLY Apple-authenticated accounts via user_identities or legacy apple_sub — NEVER auto-link by email!
-    const appleIdentity = await db
-      .prepare("SELECT user_id FROM user_identities WHERE provider = 'apple' AND provider_sub = ?")
-      .get(resolvedSub);
-    let user = appleIdentity
-      ? await db.prepare('SELECT * FROM users WHERE id = ?').get(appleIdentity.user_id)
-      : await db
-          .prepare("SELECT * FROM users WHERE apple_sub = ? AND auth_provider = 'apple'")
-          .get(resolvedSub);
-
-    if (user && !appleIdentity) {
-      await db
-        .prepare(
-          `INSERT OR IGNORE INTO user_identities (user_id, provider, provider_sub, provider_email, email_verified)
-           VALUES (?, 'apple', ?, ?, 1)`
-        )
-        .run(user.id, resolvedSub, resolvedEmail || user.email || null);
-    }
-
-    if (user && user.role === 'admin') {
-      return res.status(403).json({ error: '관리자 계정은 소셜 로그인 연동이 허용되지 않습니다.' });
-    }
-
-    if (!user) {
-      // Prevent claiming or colliding with an existing email-registered or admin user's email
-      const emailOwner = await db
-        .prepare('SELECT id, role, auth_provider FROM users WHERE lower(email) = ?')
-        .get(resolvedEmail);
-      if (emailOwner) {
-        return res.status(409).json({
-          error: '이미 다른 방식으로 가입된 이메일 계정입니다. 기존 로그인 방식을 이용해 주세요.',
-          code: 'ACCOUNT_EMAIL_CONFLICT',
-        });
-      }
-
-      const shortHash = crypto.createHash('sha256').update(resolvedSub).digest('hex').slice(0, 10);
-      let username = `apple_${shortHash}`;
-      for (let attempt = 0; attempt < 25; attempt += 1) {
-        const [uTaken, cTaken] = await Promise.all([
-          db.prepare('SELECT id FROM users WHERE username = ?').get(username),
-          isClosetKeyTaken(db, `closet_${username}`),
-        ]);
-        if (!uTaken && !cTaken) break;
-        username =
-          attempt < 24
-            ? `apple_${shortHash}_${crypto.randomInt(100, 9999)}`
-            : `apple_${shortHash}_${crypto.randomBytes(4).toString('hex')}`;
-      }
-      const displayName =
-        String(full_name || fullName || '').trim().slice(0, 60) || 'Apple 사용자';
-      const closetKey = `closet_${username}`;
-      const nowIso = new Date().toISOString();
-      const vHash = computeVerificationHash(username, resolvedEmail, nowIso);
-
-      user = await db.transaction(async () => {
-        const inserted = await db
-          .prepare(`
-            INSERT INTO users (
-              username, email, password_hash, display_name, role, default_closet,
-              closet_name, verified_at, verification_hash, profile_completed,
-              apple_sub, auth_provider
-            ) VALUES (?, ?, ?, ?, 'member', ?, ?, ?, ?, 1, ?, 'apple')
-          `)
-          .run(
-            username,
-            resolvedEmail,
-            hashPassword(crypto.randomBytes(24).toString('hex')),
-            displayName,
-            closetKey,
-            '내 옷장',
-            nowIso,
-            vHash,
-            resolvedSub
-          );
-        const createdId = Number(inserted?.lastInsertRowid || 0);
-        if (createdId > 0) {
-          await db
-            .prepare(
-              `INSERT OR IGNORE INTO user_identities (user_id, provider, provider_sub, provider_email, email_verified)
-               VALUES (?, 'apple', ?, ?, 1)`
-            )
-            .run(createdId, resolvedSub, resolvedEmail);
-          await assignUserRole(db, createdId, 'member');
-        }
-        return db
-          .prepare("SELECT * FROM users WHERE apple_sub = ? AND auth_provider = 'apple'")
-          .get(resolvedSub);
-      });
-    }
-
-    const token = await issueUserSession(req, res, user);
-    res.json({
-      ok: true,
-      token,
-      user: await formatUserPayload(user),
-    });
-  });
-
-  // 4c-0. Public Auth Provider Capabilities Discovery (never exposes secrets)
-  router.get('/auth/config', (_req, res) => {
-    res.setHeader('Cache-Control', 'no-store');
-    const googleClientId = String(
-      process.env.GOOGLE_CLIENT_ID || process.env.VITE_GOOGLE_CLIENT_ID || ''
-    ).trim();
-    const googleClientSecret = String(process.env.GOOGLE_CLIENT_SECRET || '').trim();
-    const appleClientId = String(process.env.APPLE_CLIENT_ID || '').trim();
-    const vapid = getVapidConfig();
-    res.json({
-      ok: true,
-      googleEnabled: Boolean(googleClientId),
-      googleClientId: googleClientId || null,
-      googleOAuthCodeFlowEnabled: Boolean(
-        googleClientId && (googleClientSecret || options.exchangeGoogleAuthCode)
-      ),
-      appleEnabled: Boolean(appleClientId || isMockAppleAuthAllowed()),
-      appleSignInConfigured: Boolean(appleClientId),
-      appleClientId: appleClientId || null,
-      webPushConfigured: vapid.configured,
-      vapidPublicKey: vapid.publicKey,
-      dbDialect: DB_DIALECT,
-      storageMode: storage.mode,
-    });
-  });
-
-  const OAUTH_STATE_COOKIE_NAME = 'ainv_google_oauth';
-
-  function getNamedCookie(req, name) {
-    const cookieHeader = String(req?.headers?.cookie || '');
-    if (!cookieHeader) return null;
-    const escaped = name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-    const match = cookieHeader.match(new RegExp(`(?:^|;\\s*)${escaped}=([^;]+)`));
-    if (!match) return null;
-    try {
-      return decodeURIComponent(match[1]);
-    } catch {
-      return null;
-    }
-  }
-
-  function clearGoogleOAuthStateCookie(req, res) {
-    const secureAttr = isHttpsRequest(req) ? '; Secure' : '';
-    appendSetCookieHeader(
-      res,
-      `${OAUTH_STATE_COOKIE_NAME}=; Path=/api/auth/google; HttpOnly; SameSite=Lax; Max-Age=0${secureAttr}`
-    );
-  }
-
-  function buildAuthRedirectUrl(basePath, paramName, paramValue) {
-    const safePath = sanitizeAppReturnTo(basePath, '/app');
-    const sep = safePath.includes('?') ? '&' : '?';
-    return `${safePath}${sep}${encodeURIComponent(paramName)}=${encodeURIComponent(paramValue)}`;
-  }
-
-  // 4c-1. Google OAuth 2.0 Authorization Code + PKCE (S256) Start
-  router.get('/auth/google/start', async (req, res) => {
-    res.setHeader('Cache-Control', 'no-store');
-    const rate = checkRateLimit(`google-start:${req.ip || 'local'}`, 30);
-    if (!rate.allowed) {
-      return res.status(429).json({
-        ok: false,
-        error: `요청이 너무 많습니다. ${rate.retryAfterSec}초 후 다시 시도해 주세요.`,
-        code: 'RATE_LIMITED',
-        retryAfterSec: rate.retryAfterSec,
-      });
-    }
-
-    const googleClientId = String(
-      process.env.GOOGLE_CLIENT_ID || process.env.VITE_GOOGLE_CLIENT_ID || ''
-    ).trim();
-    const googleClientSecret = String(process.env.GOOGLE_CLIENT_SECRET || '').trim();
-    const stateSecret = resolveOAuthStateSecret();
-
-    if (
-      !googleClientId ||
-      (!googleClientSecret && !options.exchangeGoogleAuthCode) ||
-      !stateSecret
-    ) {
-      return res.status(503).json({
-        ok: false,
-        error: 'google_sign_in_not_configured',
-        code: 'GOOGLE_AUTH_NOT_CONFIGURED',
-      });
-    }
-
-    const returnTo = sanitizeAppReturnTo(
-      typeof req.query?.returnTo === 'string' ? req.query.returnTo : '/app',
-      '/app'
-    );
-    const mode = String(req.query?.mode || '').trim().toLowerCase();
-    let linkUserId = null;
-
-    if (mode === 'link') {
-      const token = getAuthToken(req);
-      if (!token) {
-        return res.status(401).json({
-          ok: false,
-          error: '계정 연결을 위해 먼저 로그인해 주세요.',
-          code: 'AUTH_REQUIRED',
-        });
-      }
-      const session = await db
-        .prepare(`
-          SELECT s.expires_at, u.id, u.role, u.username
-          FROM sessions s
-          JOIN users u ON u.id = s.user_id
-          WHERE s.token = ?
-        `)
-        .get(token);
-      if (!session || new Date(session.expires_at) < new Date()) {
-        return res.status(401).json({
-          ok: false,
-          error: '로그인 세션이 만료되었습니다. 다시 로그인해 주세요.',
-          code: 'AUTH_REQUIRED',
-        });
-      }
-      if (session.role === 'admin') {
-        return res.status(403).json({
-          ok: false,
-          error: '관리자 계정은 소셜 로그인 연동이 허용되지 않습니다.',
-          code: 'ADMIN_SOCIAL_FORBIDDEN',
-        });
-      }
-      if (session.role === SITE_DEMO_ROLE_CODE || session.username === 'sample_guest') {
-        return res.status(403).json({
-          ok: false,
-          error: '데모 계정에는 Google 계정을 연결할 수 없습니다.',
-          code: 'DEMO_LINK_FORBIDDEN',
-        });
-      }
-      linkUserId = Number(session.id);
-    }
-
-    const state = crypto.randomBytes(24).toString('base64url');
-    const nonce = crypto.randomBytes(24).toString('base64url');
-    const { codeVerifier, codeChallenge } = createPkceChallenge();
-    const redirectUri = `${resolvePublicOrigin(req)}/api/auth/google/callback`;
-    const inviteCode = String(req.query?.inviteCode || req.query?.cbtInviteCode || '').trim().slice(0, 64);
-
-    const signedCookie = signOAuthStateCookie(
-      {
-        state,
-        nonce,
-        codeVerifier,
-        returnTo,
-        linkUserId,
-        redirectUri,
-        ...(inviteCode ? { inviteCode } : {}),
-      },
-      stateSecret
-    );
-    const secureAttr = isHttpsRequest(req) ? '; Secure' : '';
-    appendSetCookieHeader(
-      res,
-      `${OAUTH_STATE_COOKIE_NAME}=${encodeURIComponent(signedCookie)}; Path=/api/auth/google; HttpOnly; SameSite=Lax; Max-Age=600${secureAttr}`
-    );
-
-    const authorizationUrl = buildGoogleAuthorizationUrl({
-      clientId: googleClientId,
-      redirectUri,
-      state,
-      nonce,
-      codeChallenge,
-    });
-    return res.redirect(302, authorizationUrl);
-  });
-
-  async function resolveGoogleUserWithCbtGate(claims, { linkUserId = null, peopleProfile = null, inviteCode = '' } = {}) {
-    if (linkUserId || !isCbtGateEnabled()) {
-      return resolveOrCreateGoogleUser(db, claims, {
-        hashPassword,
-        computeVerificationHash,
-        assignUserRole,
-        linkUserId,
-        peopleProfile,
-      });
-    }
-
-    const resolvedSub = String(claims?.sub || '').trim();
-    const resolvedEmail = String(claims?.email || '').trim().toLowerCase();
-    const emailVerified = claims?.email_verified === true || claims?.email_verified === 'true';
-    const configuredChairmanEmail = String(
-      process.env.CHAIRMAN_EMAIL || 'raymond@ainvtry.com'
-    )
-      .trim()
-      .toLowerCase();
-    const isVerifiedChairmanClaim =
-      emailVerified && Boolean(resolvedEmail) && resolvedEmail === configuredChairmanEmail;
-
-    const existingIdentity = resolvedSub
-      ? await db
-          .prepare("SELECT user_id FROM user_identities WHERE provider = 'google' AND provider_sub = ?")
-          .get(resolvedSub)
-      : null;
-    const existingGoogleUser = existingIdentity
-      ? await db.prepare('SELECT id FROM users WHERE id = ?').get(existingIdentity.user_id)
-      : resolvedSub
-        ? await db
-            .prepare("SELECT id FROM users WHERE apple_sub = ? AND auth_provider = 'google'")
-            .get(resolvedSub)
-        : null;
-    const existingEmailUser = resolvedEmail
-      ? await db.prepare('SELECT id FROM users WHERE lower(email) = ?').get(resolvedEmail)
-      : null;
-
-    if (existingGoogleUser || existingEmailUser || isVerifiedChairmanClaim) {
-      return resolveOrCreateGoogleUser(db, claims, {
-        hashPassword,
-        computeVerificationHash,
-        assignUserRole,
-        linkUserId: null,
-        peopleProfile,
-      });
-    }
-
-    const gateCheck = await validateCbtAccess(db, { email: resolvedEmail, inviteCode });
-    if (!gateCheck.allowed) {
-      return {
-        ok: false,
-        status: gateCheck.status || 403,
-        code: gateCheck.code,
-        error: gateCheck.error,
-      };
-    }
-
-    try {
-      return await db.transaction(async () => {
-        if (gateCheck.matchedBy === 'invite_code') {
-          const redeemed = await redeemCbtInviteCode(db, gateCheck.inviteCode);
-          if (!redeemed.ok) {
-            const abortErr = new Error(redeemed.error);
-            abortErr.resolvedFailure = {
-              ok: false,
-              status: redeemed.status || 403,
-              code: redeemed.code,
-              error: redeemed.error,
-            };
-            throw abortErr;
-          }
-        }
-        const resolved = await resolveOrCreateGoogleUser(db, claims, {
-          hashPassword,
-          computeVerificationHash,
-          assignUserRole,
-          linkUserId: null,
-          peopleProfile,
-        });
-        if (!resolved.ok) {
-          const abortErr = new Error(resolved.error || 'google_auth_failed');
-          abortErr.resolvedFailure = resolved;
-          throw abortErr;
-        }
-        return resolved;
-      });
-    } catch (err) {
-      if (err?.resolvedFailure) {
-        return err.resolvedFailure;
-      }
-      throw err;
-    }
-  }
-
-  // 4c-2. Google OAuth 2.0 Authorization Code + PKCE Callback
-  router.get('/auth/google/callback', async (req, res) => {
-    res.setHeader('Cache-Control', 'no-store');
-    clearGoogleOAuthStateCookie(req, res);
-
-    const rate = checkRateLimit(`google-cb:${req.ip || 'local'}`, 30);
-    if (!rate.allowed) {
-      return res.redirect(302, buildAuthRedirectUrl('/app/login', 'auth_error', 'rate_limited'));
-    }
-
-    const oauthError = String(req.query?.error || '').trim();
-    if (oauthError) {
-      const normalizedErr = oauthError === 'access_denied' ? 'access_denied' : 'google_oauth_error';
-      return res.redirect(302, buildAuthRedirectUrl('/app/login', 'auth_error', normalizedErr));
-    }
-
-    const googleClientId = String(
-      process.env.GOOGLE_CLIENT_ID || process.env.VITE_GOOGLE_CLIENT_ID || ''
-    ).trim();
-    const googleClientSecret = String(process.env.GOOGLE_CLIENT_SECRET || '').trim();
-    const stateSecret = resolveOAuthStateSecret();
-
-    if (
-      !googleClientId ||
-      (!googleClientSecret && !options.exchangeGoogleAuthCode) ||
-      !stateSecret
-    ) {
-      return res.redirect(
-        302,
-        buildAuthRedirectUrl('/app/login', 'auth_error', 'google_not_configured')
-      );
-    }
-
-    const rawStateCookie = getNamedCookie(req, OAUTH_STATE_COOKIE_NAME);
-    const oauthState = verifyOAuthStateCookie(rawStateCookie, stateSecret);
-    if (!oauthState || !oauthState.state || !oauthState.nonce || !oauthState.codeVerifier) {
-      return res.redirect(
-        302,
-        buildAuthRedirectUrl('/app/login', 'auth_error', 'oauth_state_invalid')
-      );
-    }
-
-    const returnTo = sanitizeAppReturnTo(oauthState.returnTo, '/app');
-    const errorBasePath = oauthState.linkUserId ? returnTo : '/app/login';
-    const returnedState = String(req.query?.state || '').trim();
-    if (!timingSafeStringEquals(oauthState.state, returnedState)) {
-      return res.redirect(
-        302,
-        buildAuthRedirectUrl(errorBasePath, 'auth_error', 'oauth_state_mismatch')
-      );
-    }
-
-    const authCode = String(req.query?.code || '').trim();
-    if (!authCode || authCode.length > 2048) {
-      return res.redirect(
-        302,
-        buildAuthRedirectUrl(errorBasePath, 'auth_error', 'missing_auth_code')
-      );
-    }
-
-    let idToken;
-    let accessToken = '';
-    try {
-      const exchanged = await googleCodeExchanger({
-        code: authCode,
-        clientId: googleClientId,
-        clientSecret: googleClientSecret,
-        redirectUri: oauthState.redirectUri || `${resolvePublicOrigin(req)}/api/auth/google/callback`,
-        codeVerifier: oauthState.codeVerifier,
-      });
-      idToken = exchanged?.idToken;
-      accessToken = String(exchanged?.accessToken || '').trim();
-    } catch {
-      return res.redirect(
-        302,
-        buildAuthRedirectUrl(errorBasePath, 'auth_error', 'token_exchange_failed')
-      );
-    }
-
-    let claims;
-    try {
-      claims = await googleVerifier(idToken, googleClientId, {
-        expectedNonce: oauthState.nonce,
-      });
-    } catch {
-      return res.redirect(
-        302,
-        buildAuthRedirectUrl(errorBasePath, 'auth_error', 'invalid_google_token')
-      );
-    }
-
-    // Best-effort Google People API lookup (transient accessToken in memory only; never blocks sign-in)
-    const peopleProfile =
-      accessToken && !oauthState.linkUserId
-        ? await Promise.resolve(googlePeopleFetcher(accessToken)).catch(() => ({
-            gender: null,
-            age: null,
-            ageGroup: null,
-          }))
-        : null;
-
-    const resolved = await resolveGoogleUserWithCbtGate(claims, {
-      linkUserId: oauthState.linkUserId || null,
-      peopleProfile,
-      inviteCode: String(oauthState.inviteCode || ''),
-    });
-    if (!resolved.ok) {
-      return res.redirect(
-        302,
-        buildAuthRedirectUrl(
-          errorBasePath,
-          'auth_error',
-          String(resolved.code || 'google_auth_failed').toLowerCase()
-        )
-      );
-    }
-
-    await issueUserSession(req, res, resolved.user);
-    const resultTag = resolved.linked
-      ? 'google_linked'
-      : resolved.isNewUser
-        ? 'google_new'
-        : 'google_ok';
-    return res.redirect(302, buildAuthRedirectUrl(returnTo, 'auth_result', resultTag));
-  });
-
-  // 4c-3. Sign in with Google (GIS One Tap / Direct ID Token JWKS verification)
-  router.post('/auth/google', async (req, res) => {
-    const rate = checkRateLimit(`google:${req.ip || 'local'}`, MAX_AUTH_ATTEMPTS_PER_WINDOW);
-    if (!rate.allowed) {
-      return res.status(429).json({
-        success: false,
-        error: `요청이 너무 많습니다. ${rate.retryAfterSec}초 후 다시 시도해 주세요.`,
-        code: 'RATE_LIMITED',
-        retryAfterSec: rate.retryAfterSec,
-      });
-    }
-
-    const { credential = '' } = req.body || {};
-    const rawCredential = String(credential || '').trim();
-
-    if (!rawCredential || typeof rawCredential !== 'string') {
-      return res.status(400).json({
-        success: false,
-        error: '유효한 Google Credential(ID 토큰)이 필요합니다.',
-        code: 'INVALID_CREDENTIAL',
-      });
-    }
-
-    if (rawCredential.length > 4096 || rawCredential.split('.').length !== 3) {
-      return res.status(400).json({
-        success: false,
-        error: '잘못된 형식의 Google 인증 토큰입니다.',
-        code: 'MALFORMED_CREDENTIAL',
-      });
-    }
-
-    const googleClientId = String(
-      process.env.GOOGLE_CLIENT_ID || process.env.VITE_GOOGLE_CLIENT_ID || ''
-    ).trim();
-
-    if (!googleClientId) {
-      return res.status(503).json({
-        success: false,
-        error: 'google_sign_in_not_configured',
-        code: 'GOOGLE_AUTH_NOT_CONFIGURED',
-      });
-    }
-
-    let claims;
-    try {
-      claims = await googleVerifier(rawCredential, googleClientId);
-    } catch {
-      return res.status(401).json({
-        success: false,
-        error: '유효하지 않거나 만료된 Google 인증 토큰입니다.',
-        code: 'INVALID_GOOGLE_TOKEN',
-      });
-    }
-
-    const resolved = await resolveGoogleUserWithCbtGate(claims, {
-      inviteCode: extractInviteCode(req),
-    });
-    if (!resolved.ok) {
-      return res.status(resolved.status || 400).json({
-        success: false,
-        error: resolved.error,
-        code: resolved.code,
-      });
-    }
-
-    const token = await issueUserSession(req, res, resolved.user);
-    res.json({
-      ok: true,
-      token,
-      isNewUser: resolved.isNewUser,
-      user: await formatUserPayload(resolved.user),
-    });
-  });
-
-  router.post('/auth/logout', async (req, res) => {
-    const token = getAuthToken(req);
-    if (token) {
-      await db.prepare('DELETE FROM sessions WHERE token = ?').run(token);
-    }
-    clearSessionCookie(req, res);
-    res.json({ ok: true });
+  // Social OAuth (Apple Sign-In, Google OAuth 2.0 PKCE, One Tap), auth config & logout
+  registerAuthOAuthRoutes(router, {
+    checkRateLimit,
+    verifyAppleIdentityToken,
+    issueUserSession,
+    formatUserPayload,
+    isHttpsRequest,
+    appendSetCookieHeader,
+    getAuthToken,
+    timingSafeStringEquals,
+    extractInviteCode,
+    clearSessionCookie,
+    options,
+    limits: {
+      MAX_AUTH_ATTEMPTS_PER_WINDOW,
+    },
   });
 
   registerMapsRoutes(router, {
@@ -3537,696 +2904,29 @@ export function createApiRouter(options = {}) {
     });
   });
 
-  const handleChangePassword = async (req, res) => {
-    res.setHeader('Cache-Control', 'private, no-store');
-
-    if (req.user?.isSiteDemo || String(req.user?.username || '').toLowerCase() === 'site_demo') {
-      return res.status(403).json({
-        error: '사이트 데모 계정은 비밀번호를 변경할 수 없습니다.',
-        code: 'PERMISSION_DENIED',
-        requiredPermission: 'profile:write',
-      });
-    }
-
-    const rateKey = `pwchange:${req.ip || 'local'}:${req.user.id}`;
-    const blocked = peekRateLimitBlocked(rateKey, MAX_AUTH_ATTEMPTS_PER_WINDOW);
-    if (blocked.blocked) {
-      return res.status(429).json({
-        error: `비밀번호 변경 시도가 너무 많습니다. ${blocked.retryAfterSec}초 후 다시 시도해 주세요.`,
-        code: 'RATE_LIMITED',
-        retryAfterSec: blocked.retryAfterSec,
-      });
-    }
-
-    const { currentPassword, newPassword } = req.body || {};
-    if (
-      typeof currentPassword !== 'string' ||
-      currentPassword.length === 0 ||
-      currentPassword.length > MAX_PASSWORD_LEN
-    ) {
-      return res.status(400).json({
-        error: '현재 비밀번호를 입력해 주세요.',
-        code: 'INVALID_CURRENT_PASSWORD',
-      });
-    }
-
-    if (
-      typeof newPassword !== 'string' ||
-      newPassword.length < MIN_PASSWORD_LEN ||
-      newPassword.length > MAX_PASSWORD_LEN
-    ) {
-      return res.status(400).json({
-        error: `새 비밀번호는 ${MIN_PASSWORD_LEN}자 이상 ${MAX_PASSWORD_LEN}자 이하로 입력해 주세요.`,
-        code: 'INVALID_NEW_PASSWORD',
-      });
-    }
-
-    if (newPassword === currentPassword) {
-      return res.status(400).json({
-        error: '새 비밀번호는 현재 비밀번호와 다르게 설정해 주세요.',
-        code: 'SAME_PASSWORD',
-      });
-    }
-
-    const userRow = await db
-      .prepare('SELECT id, username, password_hash, role FROM users WHERE id = ?')
-      .get(req.user.id);
-    if (!userRow) {
-      return res.status(404).json({
-        error: '계정 정보를 찾을 수 없습니다.',
-        code: 'USER_NOT_FOUND',
-      });
-    }
-
-    if (!verifyPassword(currentPassword, userRow.password_hash)) {
-      const failRate = checkRateLimit(rateKey, MAX_AUTH_ATTEMPTS_PER_WINDOW);
-      if (!failRate.allowed) {
-        return res.status(429).json({
-          error: `비밀번호 변경 시도가 너무 많습니다. ${failRate.retryAfterSec}초 후 다시 시도해 주세요.`,
-          code: 'RATE_LIMITED',
-          retryAfterSec: failRate.retryAfterSec,
-        });
-      }
-      return res.status(401).json({
-        error: '현재 비밀번호가 일치하지 않습니다.',
-        code: 'INVALID_CURRENT_PASSWORD',
-      });
-    }
-
-    const nextHash = hashPassword(newPassword);
-    await db.transaction(async () => {
-      await db.prepare('UPDATE users SET password_hash = ? WHERE id = ?').run(nextHash, userRow.id);
-      await db.prepare('DELETE FROM sessions WHERE user_id = ?').run(userRow.id);
-    });
-
-    rateBuckets.delete(rateKey);
-
-    const token = await issueUserSession(req, res, userRow);
-    return res.json({ ok: true, token });
-  };
-
-  router.post(
-    '/auth/password',
+  // Password change, server profile config, permanent account erasure, closet/profile setup
+  registerAuthAccountProfileRoutes(router, {
     requireStrictUserAuth,
-    requirePermission('profile:write', '사이트 데모 계정은 비밀번호를 변경할 수 없습니다.'),
-    handleChangePassword
-  );
-  router.put(
-    '/auth/password',
-    requireStrictUserAuth,
-    requirePermission('profile:write', '사이트 데모 계정은 비밀번호를 변경할 수 없습니다.'),
-    handleChangePassword
-  );
-
-  // Server-side Profile Configuration (stores handedness, default: 'right')
-  router.get('/profile/config', async (req, res) => {
-    const readRate = checkRateLimit(
-      `profilecfg:read:${req.user?.id || req.ip || 'local'}`,
-      MAX_ANALYTICS_READS_PER_WINDOW
-    );
-    if (!readRate.allowed) {
-      return res.status(429).json({
-        error: `프로필 설정 조회 요청이 너무 많습니다. ${readRate.retryAfterSec}초 후 다시 시도해 주세요.`,
-        code: 'RATE_LIMITED',
-        retryAfterSec: readRate.retryAfterSec,
-      });
-    }
-
-    const userId =
-      req.user && !req.isSampleGuest && !req.isSampleDemo && req.user.id > 0 ? req.user.id : null;
-    const rawProfileKey = req.headers['x-profile-key'] || req.query?.profileKey || null;
-    const config = await getServerProfileConfig({ userId, profileKey: rawProfileKey });
-    res.setHeader('Cache-Control', 'private, no-store');
-    return res.json({ ok: true, config });
+    requirePermission,
+    peekRateLimitBlocked,
+    checkRateLimit,
+    rateBuckets,
+    issueUserSession,
+    clearSessionCookie,
+    unlinkUploadIfUnreferenced,
+    sanitizeOwnerPrefix,
+    sanitizeSafeSlug,
+    canWriteClosetOwner,
+    formatUserPayload,
+    limits: {
+      MAX_AUTH_ATTEMPTS_PER_WINDOW,
+      MIN_PASSWORD_LEN,
+      MAX_PASSWORD_LEN,
+      MAX_ANALYTICS_READS_PER_WINDOW,
+      MAX_GARMENT_WRITES_PER_WINDOW,
+      MAX_WARDROBE_REGEN_PER_WINDOW,
+    },
   });
-
-  const handleSaveProfileConfig = async (req, res) => {
-    const writeRate = checkRateLimit(
-      `profilecfg:write:${req.user?.id || req.ip || 'local'}`,
-      MAX_GARMENT_WRITES_PER_WINDOW
-    );
-    if (!writeRate.allowed) {
-      return res.status(429).json({
-        error: `프로필 설정 저장 요청이 너무 많습니다. ${writeRate.retryAfterSec}초 후 다시 시도해 주세요.`,
-        code: 'RATE_LIMITED',
-        retryAfterSec: writeRate.retryAfterSec,
-      });
-    }
-
-    const body = req.body;
-    if (!body || typeof body !== 'object' || Array.isArray(body)) {
-      return res.status(400).json({ error: '유효한 JSON 요청 본문이 필요합니다.' });
-    }
-
-    const rawHandedness =
-      body.handedness ?? body.dominantHand ?? body.dominant_hand;
-    if (rawHandedness === undefined || rawHandedness === null || rawHandedness === '') {
-      return res.status(400).json({
-        error: "손잡이 설정(handedness: 'right' | 'left') 값이 필요합니다.",
-      });
-    }
-    if (!isValidHandednessInput(rawHandedness)) {
-      return res.status(400).json({
-        error: "유효하지 않은 손잡이(handedness) 설정입니다. ('right' 또는 'left'만 허용)",
-      });
-    }
-
-    const userId =
-      req.user && !req.isSampleGuest && !req.isSampleDemo && req.user.id > 0 ? req.user.id : null;
-    const rawProfileKey =
-      req.headers['x-profile-key'] || body.profileKey || body.profile_key || null;
-    const config = await saveServerProfileConfig({
-      userId,
-      profileKey: rawProfileKey,
-      handedness: rawHandedness,
-    });
-    res.setHeader('Cache-Control', 'private, no-store');
-    return res.json({ ok: true, config });
-  };
-
-  const guardProfileConfigWrite = (req, res, next) => {
-    if (req.user?.role === SITE_DEMO_ROLE_CODE && !hasPermission(req.user, 'profile:write')) {
-      return res.status(403).json({
-        error: '사이트 데모 권한에서는 서버 프로필 설정을 변경할 수 없습니다.',
-        code: 'PERMISSION_DENIED',
-        requiredPermission: 'profile:write',
-        role: req.user.role,
-      });
-    }
-    return next();
-  };
-
-  router.put('/profile/config', guardProfileConfigWrite, handleSaveProfileConfig);
-  router.post('/profile/config', guardProfileConfigWrite, handleSaveProfileConfig);
-  router.patch('/profile/config', guardProfileConfigWrite, handleSaveProfileConfig);
-
-  // 4c. Immediate Account & Personal Data Permanent Purge (Requirement 10.a: App Store & Play Store compliance)
-  router.delete(
-    '/auth/account',
-    requireStrictUserAuth,
-    requirePermission('account:delete', '사이트 데모 계정은 삭제할 수 없습니다.'),
-    async (req, res) => {
-    if (req.body?.confirmPermanentDelete !== true) {
-      return res.status(400).json({
-        error: '계정 영구 삭제를 위해 확인 플래그(confirmPermanentDelete: true)가 필요합니다.',
-        code: 'CONFIRMATION_REQUIRED',
-      });
-    }
-
-    const userId = req.user.id;
-    const userRow = await db.prepare('SELECT * FROM users WHERE id = ?').get(userId);
-    if (!userRow) {
-      return res.status(404).json({ error: '계정을 찾을 수 없습니다.' });
-    }
-    if (
-      userRow.username === 'admin' ||
-      userRow.username === 'husband' ||
-      userRow.username === 'wife'
-    ) {
-      return res.status(400).json({ error: '기본 시스템 데모 계정은 삭제할 수 없습니다.' });
-    }
-
-    const closetKey = userRow.default_closet;
-    const wishlistKey = buildWishlistClosetKey(userId);
-
-    const deleteUserRowsSafe = async (sql, ...params) => {
-      try {
-        await db.prepare(sql).run(...params);
-      } catch (err) {
-        if (!/no such table|does not exist/i.test(String(err?.message || ''))) {
-          throw err;
-        }
-      }
-    };
-
-    const { isDedicatedCloset, uploadUrlsToCleanup } = await db.transaction(async () => {
-      let dedicated =
-        Boolean(closetKey) &&
-        closetKey !== 'husband' &&
-        closetKey !== 'wife' &&
-        closetKey !== 'sample';
-      if (dedicated) {
-        const [closetRow, otherDefaultUsers] = await Promise.all([
-          db
-            .prepare('SELECT id, closet_type, created_by_user_id FROM closets WHERE closet_key = ?')
-            .get(closetKey),
-          db
-            .prepare('SELECT COUNT(*) AS cnt FROM users WHERE default_closet = ? AND id != ?')
-            .get(closetKey, userId),
-        ]);
-        if (Number(otherDefaultUsers?.cnt || 0) > 0) {
-          dedicated = false;
-        } else if (closetRow) {
-          const otherMembers = await db
-            .prepare('SELECT COUNT(*) AS cnt FROM closet_members WHERE closet_id = ? AND user_id != ?')
-            .get(closetRow.id, userId);
-          const isPersonalOwned =
-            closetRow.closet_type === 'personal' &&
-            (!closetRow.created_by_user_id || Number(closetRow.created_by_user_id) === userId);
-          if (!isPersonalOwned || Number(otherMembers?.cnt || 0) > 0) {
-            dedicated = false;
-          }
-        }
-      }
-
-      const txUploads = new Set();
-      const closestsToPurge = [
-        ...(dedicated ? [closetKey] : []),
-        ...(wishlistKey ? [wishlistKey] : []),
-      ];
-      for (const purgeKey of closestsToPurge) {
-        const userGarments = await db
-          .prepare('SELECT image_url, back_image_url, original_front_url, receipt_image_url FROM garments WHERE closet_owner = ?')
-          .all(purgeKey);
-        const userChecks = await db
-          .prepare('SELECT image_url FROM shopping_checks WHERE closet_owner = ?')
-          .all(purgeKey);
-        for (const g of userGarments) {
-          for (const u of [g.image_url, g.back_image_url, g.original_front_url, g.receipt_image_url]) {
-            if (u && String(u).startsWith('/uploads/')) txUploads.add(u);
-          }
-        }
-        for (const c of userChecks) {
-          if (c.image_url && String(c.image_url).startsWith('/uploads/')) txUploads.add(c.image_url);
-        }
-      }
-
-      for (const purgeKey of closestsToPurge) {
-        await db.prepare('DELETE FROM garments WHERE closet_owner = ?').run(purgeKey);
-        await db.prepare('DELETE FROM outfits WHERE closet_owner = ?').run(purgeKey);
-        await db.prepare('DELETE FROM wear_logs WHERE closet_owner = ?').run(purgeKey);
-        await db.prepare('DELETE FROM shopping_checks WHERE closet_owner = ?').run(purgeKey);
-        await db.prepare('DELETE FROM packing_lists WHERE closet_owner = ?').run(purgeKey);
-      }
-      await db.prepare('DELETE FROM closet_invitations WHERE inviter_user_id = ?').run(userId);
-      await db.prepare('DELETE FROM closet_members WHERE user_id = ?').run(userId);
-      if (wishlistKey) {
-        await db.prepare('DELETE FROM closets WHERE closet_key = ?').run(wishlistKey);
-      }
-      if (dedicated) {
-        await db
-          .prepare("DELETE FROM closets WHERE closet_key = ? AND closet_type = 'personal'")
-          .run(closetKey);
-      }
-      // PIPA Atomic Erasure: purge Phase 1-3 possession, progression, AI credential, MCP & authenticity records
-      await deleteUserRowsSafe('DELETE FROM capture_proof_challenges WHERE user_id = ?', userId);
-      await deleteUserRowsSafe('DELETE FROM user_skill_allocations WHERE user_id = ?', userId);
-      await deleteUserRowsSafe('DELETE FROM user_progression_events WHERE user_id = ?', userId);
-      await deleteUserRowsSafe('DELETE FROM user_progression WHERE user_id = ?', userId);
-      await deleteUserRowsSafe('DELETE FROM user_ai_credentials WHERE user_id = ?', userId);
-      await deleteUserRowsSafe('DELETE FROM openrouter_pkce_states WHERE user_id = ?', userId);
-      await deleteUserRowsSafe('DELETE FROM ai_credit_ledger WHERE user_id = ?', userId);
-      await deleteUserRowsSafe('DELETE FROM closet_ai_messages WHERE user_id = ?', userId);
-      await deleteUserRowsSafe('DELETE FROM closet_ai_sessions WHERE user_id = ?', userId);
-      await deleteUserRowsSafe('DELETE FROM mcp_oauth_codes WHERE user_id = ?', userId);
-      await deleteUserRowsSafe('DELETE FROM mcp_oauth_tokens WHERE user_id = ?', userId);
-      await deleteUserRowsSafe('DELETE FROM authenticity_credit_ledger WHERE user_id = ?', userId);
-      await deleteUserRowsSafe('DELETE FROM authenticity_submissions WHERE user_id = ?', userId);
-      await deleteUserRowsSafe('DELETE FROM authenticity_payment_orders WHERE user_id = ?', userId);
-      await db.prepare('DELETE FROM user_identities WHERE user_id = ?').run(userId);
-      await db.prepare('DELETE FROM user_roles WHERE user_id = ?').run(userId);
-      await db.prepare('DELETE FROM user_permission_overrides WHERE user_id = ?').run(userId);
-      await db.prepare('DELETE FROM profile_configs WHERE user_id = ?').run(userId);
-      await db.prepare('DELETE FROM sessions WHERE user_id = ?').run(userId);
-      await db.prepare('DELETE FROM users WHERE id = ?').run(userId);
-      return { isDedicatedCloset: dedicated, uploadUrlsToCleanup: Array.from(txUploads) };
-    });
-
-    // Unlink physical uploaded photos on disk / GCS Zone B after DB commit (only if unreferenced)
-    for (const url of uploadUrlsToCleanup) {
-      await unlinkUploadIfUnreferenced(url);
-    }
-
-    // Purge user-scoped VTON cache artifacts (local disk + GCS Zone C scratch bucket)
-    if (isDedicatedCloset) {
-      const safeOwnerPrefix = sanitizeOwnerPrefix(closetKey);
-      try {
-        await storage.deleteVtonCacheByOwnerPrefix(safeOwnerPrefix);
-      } catch (err) {
-        console.warn('[AccountPurge] Failed to sweep storage vton-cache:', err?.message || err);
-      }
-      const vtonCacheDir = path.resolve(DATA_DIR, 'vton-cache');
-      try {
-        if (fs.existsSync(vtonCacheDir)) {
-          for (const entry of fs.readdirSync(vtonCacheDir)) {
-            if (entry.toLowerCase().startsWith(`${safeOwnerPrefix}-`)) {
-              const target = path.resolve(vtonCacheDir, entry);
-              if (target.startsWith(`${vtonCacheDir}${path.sep}`)) {
-                fs.rmSync(target, { force: true });
-              }
-            }
-          }
-        }
-      } catch (err) {
-        console.warn('[AccountPurge] Failed to sweep vton-cache:', err?.message || err);
-      }
-    }
-
-    // Remove verification outbox files matching both username and email local-part
-    const candidateSlugs = new Set([sanitizeSafeSlug(userRow.username, '')]);
-    if (userRow.email && String(userRow.email).includes('@')) {
-      candidateSlugs.add(sanitizeSafeSlug(String(userRow.email).split('@')[0], ''));
-    }
-    const outboxRoot = path.resolve(OUTBOX_DIR);
-    for (const slug of candidateSlugs) {
-      if (!slug) continue;
-      try {
-        const outboxFile = path.resolve(outboxRoot, `${slug}-verify.html`);
-        if (outboxFile.startsWith(`${outboxRoot}${path.sep}`) && fs.existsSync(outboxFile)) {
-          fs.unlinkSync(outboxFile);
-        }
-      } catch {
-        // ignore outbox unlink error
-      }
-    }
-
-    // Clear DB-backed OTP/reset tokens & rate limit state for email/user
-    if (userRow.email) {
-      const cleanEmail = String(userRow.email).trim().toLowerCase();
-      await db.prepare('DELETE FROM email_otp_codes WHERE email = ?').run(cleanEmail);
-      await db.prepare('DELETE FROM password_reset_tokens WHERE email = ?').run(cleanEmail);
-      rateBuckets.delete(`preotp:${cleanEmail}`);
-      rateBuckets.delete(`preotpfail:${cleanEmail}`);
-      rateBuckets.delete(`pwreset:${cleanEmail}`);
-    }
-    rateBuckets.delete(`resend:${userId}`);
-    rateBuckets.delete(`otpfail:${userId}`);
-
-    clearSessionCookie(req, res);
-    res.json({
-      ok: true,
-      purged: true,
-      deletedCloset: isDedicatedCloset ? closetKey : null,
-      timestamp: new Date().toISOString(),
-    });
-  });
-
-  // 5. First-login closet name setup (Requirement 8.a: keeps real user closet EMPTY unless starter explicitly imported!)
-  router.post(
-    '/auth/closet-setup',
-    requireStrictUserAuth,
-    requirePermission('profile:write'),
-    async (req, res) => {
-    const closetName = String(req.body?.closet_name || req.body?.closetName || '')
-      .trim()
-      .slice(0, 80);
-    const importStarter = req.body?.import_starter === true;
-    if (!closetName) {
-      return res.status(400).json({ error: '옷장 이름을 입력해 주세요.' });
-    }
-    if (importStarter && !hasPermission(req.user, 'closet:write')) {
-      return res.status(403).json({
-        error: '스타터 의류를 생성하려면 옷장 쓰기 권한이 필요합니다.',
-        code: 'PERMISSION_DENIED',
-        requiredPermission: 'closet:write',
-        role: req.user?.role || 'guest',
-        adminContactEmail: getAdminContactEmail(),
-      });
-    }
-
-    const updated = await db.transaction(async () => {
-      await db.prepare('UPDATE users SET closet_name = ? WHERE id = ?').run(closetName, req.user.id);
-      const u = await db.prepare('SELECT * FROM users WHERE id = ?').get(req.user.id);
-      if (importStarter && u && canWriteClosetOwner(req, u.default_closet)) {
-        await generateStatisticalWardrobeForUser(db, u.default_closet, u);
-      }
-      return u;
-    });
-
-    res.json({
-      ok: true,
-      user: await formatUserPayload(updated),
-    });
-  });
-
-  // 6. Styling Basic Info + Body Shapes + Personal Color setup (transactional + unlinks old uploads on regenerate)
-  const handleProfileSetup = async (req, res) => {
-    const body = req.body || {};
-    const regenerateWardrobe =
-      body.regenerate_wardrobe === true || body.regenerateWardrobe === true;
-    if (regenerateWardrobe) {
-      if (!hasPermission(req.user, 'closet:write')) {
-        return res.status(403).json({
-          error: '옷장을 재생성하려면 옷장 쓰기 권한이 필요합니다.',
-          code: 'PERMISSION_DENIED',
-          requiredPermission: 'closet:write',
-          role: req.user?.role || 'guest',
-          adminContactEmail: getAdminContactEmail(),
-        });
-      }
-      const regenRate = checkRateLimit(
-        `regen:${req.user?.id || req.ip || 'local'}`,
-        MAX_WARDROBE_REGEN_PER_WINDOW
-      );
-      if (!regenRate.allowed) {
-        return res.status(429).json({
-          error: `옷장 재생성 요청이 너무 많습니다. ${regenRate.retryAfterSec}초 후 다시 시도해 주세요.`,
-          code: 'RATE_LIMITED',
-          retryAfterSec: regenRate.retryAfterSec,
-        });
-      }
-    }
-
-    const parseOptNum = (v, min, max) => {
-      if (v === null || v === undefined || v === '') return null;
-      const n = Number(v);
-      if (Number.isNaN(n) || n <= 0) return null;
-      return Number(Math.max(min, Math.min(max, n)).toFixed(1));
-    };
-
-    const age = parseOptNum(body.age, 1, 110);
-    const ageGroup =
-      body.age_group || body.ageGroup
-        ? normalizeAgeGroupKey(body.age_group || body.ageGroup, age)
-        : age
-          ? normalizeAgeGroupKey(null, age)
-          : 'unspecified';
-
-    const rawHeightInput = body.height_cm ?? body.heightCm;
-    if (
-      req.path === '/auth/profile' &&
-      rawHeightInput !== undefined &&
-      rawHeightInput !== null
-    ) {
-      const trimmedHeight = String(rawHeightInput).trim();
-      const numericHeight = Number(trimmedHeight);
-      if (!trimmedHeight || !Number.isFinite(numericHeight)) {
-        return res.status(400).json({
-          error: '숫자 형식의 올바른 신장(cm)을 입력해 주세요. (100cm ~ 230cm)',
-        });
-      }
-      if (numericHeight < 100 || numericHeight > 230) {
-        return res.status(400).json({
-          error: '입력 가능한 신장 범위(100cm ~ 230cm)를 벗어났습니다.',
-        });
-      }
-    }
-
-    const heightCm = parseOptNum(rawHeightInput, 100, 230);
-    const weightKg = parseOptNum(body.weight_kg ?? body.weightKg, 30, 180);
-    const gender = String(body.gender || 'unspecified').trim().slice(0, 24);
-    const personalColor = String(body.personal_color || body.personalColor || 'autumn_warm')
-      .trim()
-      .slice(0, 40);
-    const skinToneHex = String(body.skin_tone_hex || body.skinToneHex || '#E2C6AE')
-      .trim()
-      .slice(0, 16);
-    const skinUndertoneLab =
-      body.skin_undertone_lab || body.skinUndertoneLab
-        ? JSON.stringify(body.skin_undertone_lab || body.skinUndertoneLab)
-        : null;
-
-    const rawBodyShape = body.body_shape ?? body.bodyShape;
-    const bodyShape = normalizeBodyShapeKey(rawBodyShape);
-    const bodyFatPct = parseOptNum(body.body_fat_pct ?? body.bodyFatPct, 4, 55);
-    const chestCm = parseOptNum(body.chest_cm ?? body.chestCm, 60, 150);
-    const waistCm = parseOptNum(body.waist_cm ?? body.waistCm, 48, 145);
-    const hipCm = parseOptNum(body.hip_cm ?? body.hipCm, 65, 150);
-    const headCm = parseOptNum(body.head_cm ?? body.headCm, 48, 66);
-
-    const rawHandednessInput =
-      body.handedness ?? body.dominantHand ?? body.dominant_hand;
-    if (
-      rawHandednessInput !== undefined &&
-      rawHandednessInput !== null &&
-      rawHandednessInput !== '' &&
-      !isValidHandednessInput(rawHandednessInput)
-    ) {
-      return res.status(400).json({
-        error: "유효하지 않은 손잡이(handedness) 설정입니다. ('right' 또는 'left'만 허용)",
-      });
-    }
-
-    const ownedUploadsToRemove = [];
-    const profileTxResult = await db.transaction(async () => {
-      const prevRow = (await db.prepare('SELECT * FROM users WHERE id = ?').get(req.user.id)) || {};
-      const requestedBinaryGender =
-        body.gender === 'male' || body.gender === 'female' ? body.gender : null;
-      const isMemberGenderLocked =
-        Boolean(prevRow.gender_locked) &&
-        prevRow.role !== 'admin' &&
-        prevRow.role !== 'site_demo' &&
-        prevRow.username !== 'husband' &&
-        prevRow.username !== 'wife';
-      if (
-        isMemberGenderLocked &&
-        requestedBinaryGender &&
-        prevRow.gender &&
-        requestedBinaryGender !== String(prevRow.gender).toLowerCase()
-      ) {
-        return {
-          errorStatus: 403,
-          error: '성별은 최초 확정 이후 변경할 수 없습니다.',
-          code: 'GENDER_LOCKED',
-        };
-      }
-
-      const nextAge = age !== null ? Math.round(age) : (prevRow.age ?? null);
-      const nextAgeGroup =
-        body.age_group || body.ageGroup || age !== null
-          ? ageGroup
-          : (prevRow.age_group || 'unspecified');
-      const nextHeightCm = heightCm !== null ? heightCm : (prevRow.height_cm ?? null);
-      const nextWeightKg = weightKg !== null ? weightKg : (prevRow.weight_kg ?? null);
-      const nextGender = isMemberGenderLocked
-        ? prevRow.gender
-        : body.gender !== undefined && body.gender !== null && String(body.gender).trim() !== ''
-          ? gender
-          : (prevRow.gender || 'male');
-      const nextPersonalColor =
-        body.personal_color || body.personalColor
-          ? personalColor
-          : (prevRow.personal_color || 'autumn_warm');
-      const nextSkinToneHex =
-        body.skin_tone_hex || body.skinToneHex
-          ? skinToneHex
-          : (prevRow.skin_tone_hex || '#DFBA9B');
-      const nextSkinLab = skinUndertoneLab !== null ? skinUndertoneLab : (prevRow.skin_undertone_lab ?? null);
-      const nextBodyShape = rawBodyShape !== undefined ? bodyShape : (prevRow.body_shape ?? null);
-      const nextBodyFat = bodyFatPct !== null ? bodyFatPct : (prevRow.body_fat_pct ?? null);
-      const nextChest = chestCm !== null ? chestCm : (prevRow.chest_cm ?? null);
-      const nextWaist = waistCm !== null ? waistCm : (prevRow.waist_cm ?? null);
-      const nextHip = hipCm !== null ? hipCm : (prevRow.hip_cm ?? null);
-      const nextHead = headCm !== null ? headCm : (prevRow.head_cm ?? null);
-      const nextHandedness =
-        rawHandednessInput !== undefined &&
-        rawHandednessInput !== null &&
-        rawHandednessInput !== ''
-          ? normalizeHandednessConfig(rawHandednessInput, 'right')
-          : normalizeHandednessConfig(prevRow.handedness, 'right');
-
-      const nextSteps = { ...parseOnboardingStepsJson(prevRow.onboarding_steps_json) };
-      if (body.personal_color || body.personalColor || body.skin_tone_hex || body.skinToneHex) {
-        nextSteps.photo_capture = nextSteps.photo_capture || 'season';
-      }
-      if (heightCm !== null || weightKg !== null || rawBodyShape !== undefined) {
-        nextSteps.identity_body = true;
-      }
-
-      await db
-        .prepare(`
-          UPDATE users
-          SET age_group = ?,
-              age = ?,
-              height_cm = ?,
-              weight_kg = ?,
-              gender = ?,
-              personal_color = ?,
-              skin_tone_hex = ?,
-              skin_undertone_lab = ?,
-              body_shape = ?,
-              body_fat_pct = ?,
-              chest_cm = ?,
-              waist_cm = ?,
-              hip_cm = ?,
-              head_cm = ?,
-              handedness = ?,
-              onboarding_steps_json = ?,
-              profile_completed = 1
-          WHERE id = ?
-        `)
-        .run(
-          nextAgeGroup,
-          nextAge,
-          nextHeightCm,
-          nextWeightKg,
-          nextGender,
-          nextPersonalColor,
-          nextSkinToneHex,
-          nextSkinLab,
-          nextBodyShape,
-          nextBodyFat,
-          nextChest,
-          nextWaist,
-          nextHip,
-          nextHead,
-          nextHandedness,
-          JSON.stringify(nextSteps),
-          req.user.id
-        );
-
-      await saveServerProfileConfig({
-        userId: req.user.id,
-        profileKey: req.headers['x-profile-key'] || body.profileKey || null,
-        handedness: nextHandedness,
-        skipUsersUpdate: true,
-      });
-
-      const userAfter = await db.prepare('SELECT * FROM users WHERE id = ?').get(req.user.id);
-      const closetKey = userAfter.default_closet;
-
-      let generated = null;
-      if (
-        regenerateWardrobe &&
-        closetKey &&
-        closetKey !== 'sample' &&
-        canWriteClosetOwner(req, closetKey)
-      ) {
-        const priorGarments = await db
-          .prepare("SELECT image_url FROM garments WHERE closet_owner = ? AND image_url LIKE '/uploads/%'")
-          .all(closetKey);
-        for (const g of priorGarments) {
-          if (g.image_url) ownedUploadsToRemove.push(g.image_url);
-        }
-        await db.prepare('DELETE FROM garments WHERE closet_owner = ?').run(closetKey);
-        generated = await generateStatisticalWardrobeForUser(db, closetKey, userAfter);
-      }
-
-      return { updated: userAfter, generatedWardrobe: generated };
-    });
-
-    if (profileTxResult.errorStatus) {
-      return res.status(profileTxResult.errorStatus).json({
-        ok: false,
-        error: profileTxResult.error,
-        code: profileTxResult.code,
-      });
-    }
-
-    const { updated, generatedWardrobe } = profileTxResult;
-
-    for (const url of ownedUploadsToRemove) {
-      await unlinkUploadIfUnreferenced(url);
-    }
-
-    res.json({
-      ok: true,
-      user: await formatUserPayload(updated),
-      generatedWardrobe,
-    });
-  };
-  router.post(
-    '/auth/profile-setup',
-    requireStrictUserAuth,
-    requirePermission('profile:write'),
-    handleProfileSetup
-  );
-  router.post(
-    '/auth/profile',
-    requireStrictUserAuth,
-    requirePermission('profile:write'),
-    handleProfileSetup
-  );
 
   mountOnboardingRoutes(router, {
     db,
@@ -4401,6 +3101,14 @@ export function createApiRouter(options = {}) {
   });
 
   router.put('/user/economy', requireStrictUserAuth, async (req, res) => {
+    if (req.user?.role === SITE_DEMO_ROLE_CODE) {
+      return res.status(403).json({
+        error: '사이트 데모 계정에서는 경제 상태를 변경할 수 없습니다.',
+        code: 'PERMISSION_DENIED',
+        requiredPermission: 'profile:write',
+        role: req.user.role,
+      });
+    }
     const merge = Boolean(req.body?.merge);
     const state = await upsertUserEconomyState(db, req.user.id, req.body || {}, { merge });
     res.json({ ok: true, state, economy: state });
@@ -4430,349 +3138,17 @@ export function createApiRouter(options = {}) {
     res.json({ ok: true, basket });
   });
 
-  // Admin routes
-  router.get('/admin/overview', requireStrictUserAuth, requireAdmin, async (_req, res) => {
-    const users = await db
-      .prepare(
-        'SELECT id, username, email, display_name, role, default_closet, closet_name, verified_at, personal_color, body_shape, created_at FROM users ORDER BY id ASC'
-      )
-      .all();
-    const [husbandRow, wifeRow, outfitsRow, wearLogsRow, checksRow] = await Promise.all([
-      db.prepare("SELECT COUNT(*) as c FROM garments WHERE closet_owner = 'husband'").get(),
-      db.prepare("SELECT COUNT(*) as c FROM garments WHERE closet_owner = 'wife'").get(),
-      db.prepare('SELECT COUNT(*) as c FROM outfits').get(),
-      db.prepare('SELECT COUNT(*) as c FROM wear_logs').get(),
-      db.prepare('SELECT COUNT(*) as c FROM shopping_checks').get(),
-    ]);
-    const counts = {
-      husbandGarments: Number(husbandRow?.c || 0),
-      wifeGarments: Number(wifeRow?.c || 0),
-      outfits: Number(outfitsRow?.c || 0),
-      wearLogs: Number(wearLogsRow?.c || 0),
-      shoppingChecks: Number(checksRow?.c || 0),
-    };
-
-    let dbSizeBytes = 0;
-    try {
-      if (DB_DIALECT !== 'postgres') {
-        dbSizeBytes = fs.statSync(DB_PATH).size;
-      }
-    } catch {
-      dbSizeBytes = 0;
-    }
-
-    // Omit hostname and server filesystem dbPath; expose sqliteDriver / dbDialect instead
-    res.json({
-      users,
-      counts,
-      system: {
-        nodeVersion: process.version,
-        platform: `${process.platform} (${process.arch})`,
-        sqliteDriver: SQLITE_DRIVER,
-        dbDialect: DB_DIALECT,
-        storageMode: storage.mode,
-        dbSizeKb: Math.round(dbSizeBytes / 1024),
-        uptimeSec: Math.round(process.uptime()),
-      },
-    });
-  });
-
-  router.post('/admin/users', requireStrictUserAuth, requireAdmin, async (req, res) => {
-    const {
-      username,
-      password,
-      display_name,
-      displayName,
-      email,
-      role = 'member',
-      default_closet,
-      defaultCloset,
-    } = req.body || {};
-    const resolvedDisplayName = String(display_name || displayName || '').trim();
-    if (!username || !password || !resolvedDisplayName) {
-      return res.status(400).json({ error: '아이디, 비밀번호, 이름을 모두 입력해 주세요.' });
-    }
-    const cleanU = sanitizeSafeSlug(username, '');
-    const pwStr = typeof password === 'string' ? password : String(password ?? '');
-    if (!cleanU || cleanU.length < 2) {
-      return res.status(400).json({ error: '유효한 아이디를 입력해 주세요.' });
-    }
-    if (pwStr.length < MIN_PASSWORD_LEN || pwStr.length > MAX_PASSWORD_LEN) {
-      return res.status(400).json({
-        error: `비밀번호는 ${MIN_PASSWORD_LEN}자 이상 ${MAX_PASSWORD_LEN}자 이하로 입력해 주세요.`,
-      });
-    }
-
-    const cleanDisplayName = resolvedDisplayName.slice(0, 60);
-    const assignedRole =
-      role === 'admin' ? 'admin' : role === 'site_demo' ? 'site_demo' : 'member';
-    if (assignedRole === 'admin' && !hasPermission(req.user, 'admin:manage_roles')) {
-      return res.status(403).json({
-        error: '관리자 역할을 부여하려면 역할·권한 관리(admin:manage_roles) 권한이 필요합니다.',
-        code: 'PERMISSION_DENIED',
-        requiredPermission: 'admin:manage_roles',
-        role: req.user?.role || 'guest',
-        adminContactEmail: getAdminContactEmail(),
-      });
-    }
-    const rawCloset = default_closet || defaultCloset;
-    const assignedCloset =
-      assignedRole === 'site_demo'
-        ? 'sample'
-        : rawCloset && String(rawCloset).trim()
-          ? String(rawCloset).trim()
-          : `closet_${cleanU}`;
-    if (assignedRole !== 'site_demo' && (await isClosetKeyTaken(db, assignedCloset))) {
-      return res.status(409).json({
-        error: '이미 사용 중이거나 시스템 예약된 옷장 키입니다.',
-        code: 'CLOSET_KEY_CONFLICT',
-      });
-    }
-    const userEmail = normalizeGateEmail(email) || `${cleanU}@ainventory.kr`;
-    const nowIso = new Date().toISOString();
-    const vHash = computeVerificationHash(cleanU, userEmail, nowIso);
-    try {
-      const inserted = await db
-        .prepare(`
-          INSERT INTO users (
-            username, email, password_hash, display_name, role, default_closet,
-            closet_name, verified_at, verification_hash
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-        `)
-        .run(
-          cleanU,
-          userEmail,
-          hashPassword(pwStr),
-          cleanDisplayName,
-          assignedRole,
-          assignedCloset,
-          `${cleanDisplayName}의 옷장`,
-          nowIso,
-          vHash
-        );
-      const insertedId = Number(inserted?.lastInsertRowid || 0);
-      if (insertedId > 0) {
-        await assignUserRole(db, insertedId, assignedRole);
-      }
-      res.status(201).json({
-        ok: true,
-        id: insertedId,
-        role: assignedRole,
-        user: {
-          id: insertedId,
-          username: cleanU,
-          email: userEmail,
-          display_name: cleanDisplayName,
-          displayName: cleanDisplayName,
-          role: assignedRole,
-          default_closet: assignedCloset,
-        },
-      });
-    } catch (err) {
-      const msg = String(err?.message || '');
-      if (err?.code === '23505' || /UNIQUE constraint failed|duplicate key value/i.test(msg)) {
-        res.status(409).json({ error: '이미 존재하는 아이디입니다.' });
-        return;
-      }
-      console.error('[Admin] Failed to create user:', msg);
-      res.status(500).json({ error: '사용자 생성 중 서버 오류가 발생했습니다.' });
-    }
-  });
-
-  // Admin RBAC Management Endpoints
-  router.get(
-    '/admin/roles',
-    requireStrictUserAuth,
-    requirePermission('admin:manage_roles', '권한 관리 접근 권한이 필요합니다.'),
-    async (_req, res) => {
-      res.setHeader('Cache-Control', 'private, no-store');
-      res.json(await listRbacOverview(db));
-    }
-  );
-
-  router.put(
-    '/admin/roles/:roleCode/permissions',
-    requireStrictUserAuth,
-    requirePermission('admin:manage_roles', '권한 관리 접근 권한이 필요합니다.'),
-    async (req, res) => {
-      const result = await updateRolePermissions(db, req.params.roleCode, req.body?.permissions);
-      if (!result.ok) {
-        return res.status(result.status || 400).json({ error: result.error });
-      }
-      return res.json({
-        ok: true,
-        roleCode: result.roleCode,
-        permissions: result.permissions,
-      });
-    }
-  );
-
-  router.put(
-    '/admin/users/:userId/role',
-    requireStrictUserAuth,
-    requirePermission('admin:manage_roles', '권한 관리 접근 권한이 필요합니다.'),
-    async (req, res) => {
-      const targetRole = req.body?.roleCode ?? req.body?.role;
-      const result = await assignUserRole(db, req.params.userId, targetRole);
-      if (!result.ok) {
-        return res.status(result.status || 400).json({ error: result.error });
-      }
-      return res.json({
-        ok: true,
-        userId: result.userId,
-        username: result.username,
-        role: result.roleCode,
-        permissions: result.permissions,
-      });
-    }
-  );
-
-  router.put(
-    '/admin/users/:userId/permissions',
-    requireStrictUserAuth,
-    requirePermission('admin:manage_roles', '권한 관리 접근 권한이 필요합니다.'),
-    async (req, res) => {
-      const result = await setUserPermissionOverrides(db, req.params.userId, req.body?.overrides);
-      if (!result.ok) {
-        return res.status(result.status || 400).json({ error: result.error });
-      }
-      return res.json({
-        ok: true,
-        userId: result.userId,
-        username: result.username,
-        role: result.role,
-        rolePermissions: result.rolePermissions,
-        overrides: result.overrides,
-        permissions: result.permissions,
-      });
-    }
-  );
-
-  router.delete(
-    '/admin/users/:userId/permissions',
-    requireStrictUserAuth,
-    requirePermission('admin:manage_roles', '권한 관리 접근 권한이 필요합니다.'),
-    async (req, res) => {
-      const result = await resetUserPermissionOverrides(db, req.params.userId);
-      if (!result.ok) {
-        return res.status(result.status || 400).json({ error: result.error });
-      }
-      return res.json({
-        ok: true,
-        userId: result.userId,
-        username: result.username,
-        role: result.role,
-        rolePermissions: result.rolePermissions,
-        overrides: result.overrides,
-        permissions: result.permissions,
-      });
-    }
-  );
-
-  router.post('/admin/reset-demo', requireStrictUserAuth, requireAdmin, async (_req, res) => {
-    await seedIfEmpty(true);
-    res.json({ ok: true });
-  });
-
-  router.get(
-    '/admin/newsletter/subscribers',
+  // Admin core routes (overview, users, RBAC, demo reset, newsletter subscribers)
+  registerAdminCoreRoutes(router, {
     requireStrictUserAuth,
     requireAdmin,
-    async (_req, res) => {
-    res.setHeader('Cache-Control', 'private, no-store');
-    const rows = await db
-      .prepare(
-        `SELECT id, email, lang, source, status, consent_at, verified_at, created_at, updated_at, unsubscribed_at
-         FROM newsletter_subscribers
-         ORDER BY created_at DESC, id DESC
-         LIMIT 500`
-      )
-      .all();
-    const activeCount = rows.filter((r) => r.status === 'subscribed').length;
-    const pendingCount = rows.filter((r) => r.status === 'pending').length;
-    const unsubscribedCount = rows.filter((r) => r.status === 'unsubscribed').length;
-    return res.json({
-      total: rows.length,
-      activeCount,
-      pendingCount,
-      unsubscribedCount,
-      emailConfigured: Boolean(String(process.env.RESEND_API_KEY || '').trim()),
-      webhookConfigured: Boolean(resolveSafeWebhookUrl(process.env.NEWSLETTER_WEBHOOK_URL)),
-      subscribers: rows,
-    });
+    requirePermission,
+    sanitizeSafeSlug,
+    limits: {
+      MIN_PASSWORD_LEN,
+      MAX_PASSWORD_LEN,
+    },
   });
-
-  router.patch(
-    '/admin/newsletter/subscribers/:id',
-    requireStrictUserAuth,
-    requireAdmin,
-    async (req, res) => {
-      res.setHeader('Cache-Control', 'private, no-store');
-      const id = Number(req.params.id);
-      if (!Number.isInteger(id) || id <= 0) {
-        return res.status(400).json({ error: '유효하지 않은 구독자 ID입니다.', code: 'INVALID_ID' });
-      }
-      const nextStatus = req.body?.status === 'unsubscribed' ? 'unsubscribed' : req.body?.status === 'subscribed' ? 'subscribed' : null;
-      if (!nextStatus) {
-        return res.status(400).json({
-          error: '상태 값은 subscribed 또는 unsubscribed여야 합니다.',
-          code: 'INVALID_STATUS',
-        });
-      }
-      const existing = await db
-        .prepare('SELECT id, email, status FROM newsletter_subscribers WHERE id = ?')
-        .get(id);
-      if (!existing) {
-        return res.status(404).json({ error: '구독자를 찾을 수 없습니다.', code: 'NOT_FOUND' });
-      }
-      if (nextStatus === 'unsubscribed') {
-        await db
-          .prepare(
-            `UPDATE newsletter_subscribers
-             SET status = 'unsubscribed', unsubscribed_at = datetime('now'),
-                 verification_code_hash = NULL, verification_token_hash = NULL, updated_at = datetime('now')
-             WHERE id = ?`
-          )
-          .run(id);
-      } else {
-        await db
-          .prepare(
-            `UPDATE newsletter_subscribers
-             SET status = 'subscribed', consent_at = datetime('now'),
-                 verified_at = COALESCE(verified_at, datetime('now')),
-                 unsubscribed_at = NULL, verification_code_hash = NULL, verification_token_hash = NULL,
-                 updated_at = datetime('now')
-             WHERE id = ?`
-          )
-          .run(id);
-      }
-      const updated = await db
-        .prepare(
-          `SELECT id, email, lang, source, status, consent_at, verified_at, created_at, updated_at, unsubscribed_at
-           FROM newsletter_subscribers WHERE id = ?`
-        )
-        .get(id);
-      return res.json({ ok: true, subscriber: updated });
-    }
-  );
-
-  router.delete(
-    '/admin/newsletter/subscribers/:id',
-    requireStrictUserAuth,
-    requireAdmin,
-    async (req, res) => {
-      res.setHeader('Cache-Control', 'private, no-store');
-      const id = Number(req.params.id);
-      if (!Number.isInteger(id) || id <= 0) {
-        return res.status(400).json({ error: '유효하지 않은 구독자 ID입니다.', code: 'INVALID_ID' });
-      }
-      const info = await db.prepare('DELETE FROM newsletter_subscribers WHERE id = ?').run(id);
-      if (Number(info?.changes || 0) === 0) {
-        return res.status(404).json({ error: '구독자를 찾을 수 없습니다.', code: 'NOT_FOUND' });
-      }
-      return res.json({ ok: true, deletedId: id });
-    }
-  );
 
   // Admin CBT Invite Code Gate CRUD
   router.get('/admin/cbt/invites', requireStrictUserAuth, requireAdmin, async (_req, res) => {
@@ -4919,6 +3295,9 @@ export function createApiRouter(options = {}) {
   });
 
   router.use((err, req, res, _next) => {
+    if (res.headersSent) {
+      return _next(err);
+    }
     const status = Number(err?.status || err?.statusCode) || 500;
     if (status === 400 && (err?.type === 'entity.parse.failed' || err instanceof SyntaxError)) {
       res.status(400).json({ error: '잘못된 JSON 요청 본문입니다.', code: 'INVALID_JSON' });
@@ -4933,8 +3312,9 @@ export function createApiRouter(options = {}) {
     }
     if (status >= 500) {
       const errCode = err?.code ? ` code=${err.code}` : '';
+      const safePath = String(req.originalUrl || req.path || '').split('?')[0];
       console.error(
-        `[API] Unhandled route error (${req.method} ${req.originalUrl || req.path}${errCode}):`,
+        `[API] Unhandled route error (${req.method} ${safePath}${errCode}):`,
         err?.message || err
       );
     }

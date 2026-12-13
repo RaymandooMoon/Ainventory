@@ -40,6 +40,25 @@ async function ensureLazy(db) {
   await ensureScaleGuardTables(db);
 }
 
+const RATE_LIMIT_ATOMIC_UPSERT_SQL = `INSERT INTO rate_limit_buckets (bucket_key, window_start_ms, count, expires_at_ms)
+  VALUES (?, ?, 1, ?)
+  ON CONFLICT(bucket_key) DO UPDATE SET
+    window_start_ms = CASE
+      WHEN rate_limit_buckets.expires_at_ms <= excluded.window_start_ms
+      THEN excluded.window_start_ms
+      ELSE rate_limit_buckets.window_start_ms
+    END,
+    count = CASE
+      WHEN rate_limit_buckets.expires_at_ms <= excluded.window_start_ms THEN 1
+      WHEN rate_limit_buckets.count > ? THEN rate_limit_buckets.count
+      ELSE rate_limit_buckets.count + 1
+    END,
+    expires_at_ms = CASE
+      WHEN rate_limit_buckets.expires_at_ms <= excluded.window_start_ms
+      THEN excluded.expires_at_ms
+      ELSE rate_limit_buckets.expires_at_ms
+    END`;
+
 /**
  * Atomically checks and increments a shared DB-backed fixed-window rate bucket.
  *
@@ -60,55 +79,24 @@ export async function consumeDistributedRateLimit(
   const currentMs = Number.isFinite(Number(nowMs)) ? Number(nowMs) : Date.now();
   const safeMax = Math.max(1, Math.floor(Number(maxCount) || 60));
   const safeWindow = Math.max(1000, Math.floor(Number(windowMs) || 60_000));
+  const expiresAt = currentMs + safeWindow;
 
   const work = async (txDb) => {
-    const existing = await txDb
+    await txDb.prepare(RATE_LIMIT_ATOMIC_UPSERT_SQL).run(key, currentMs, expiresAt, safeMax);
+    const row = await txDb
       .prepare('SELECT window_start_ms, count, expires_at_ms FROM rate_limit_buckets WHERE bucket_key = ?')
       .get(key);
 
-    if (!existing || currentMs >= Number(existing.expires_at_ms || 0)) {
-      const expiresAt = currentMs + safeWindow;
-      await txDb
-        .prepare(
-          `INSERT INTO rate_limit_buckets (bucket_key, window_start_ms, count, expires_at_ms)
-           VALUES (?, ?, 1, ?)
-           ON CONFLICT(bucket_key) DO UPDATE SET
-             window_start_ms = excluded.window_start_ms,
-             count = 1,
-             expires_at_ms = excluded.expires_at_ms`
-        )
-        .run(key, currentMs, expiresAt);
-      return {
-        allowed: true,
-        count: 1,
-        remaining: Math.max(0, safeMax - 1),
-        retryAfterSec: 0,
-      };
+    const rawCount = Number(row?.count || 1);
+    const rowExpiresAt = Number(row?.expires_at_ms || expiresAt);
+    if (rawCount > safeMax) {
+      const retryAfterSec = Math.max(1, Math.ceil((rowExpiresAt - currentMs) / 1000));
+      return { allowed: false, count: safeMax, remaining: 0, retryAfterSec };
     }
-
-    const currentCount = Number(existing.count || 0);
-    if (currentCount >= safeMax) {
-      const retryAfterSec = Math.max(
-        1,
-        Math.ceil((Number(existing.expires_at_ms) - currentMs) / 1000)
-      );
-      return {
-        allowed: false,
-        count: currentCount,
-        remaining: 0,
-        retryAfterSec,
-      };
-    }
-
-    const nextCount = currentCount + 1;
-    await txDb
-      .prepare('UPDATE rate_limit_buckets SET count = ? WHERE bucket_key = ?')
-      .run(nextCount, key);
-
     return {
       allowed: true,
-      count: nextCount,
-      remaining: Math.max(0, safeMax - nextCount),
+      count: rawCount,
+      remaining: Math.max(0, safeMax - rawCount),
       retryAfterSec: 0,
     };
   };

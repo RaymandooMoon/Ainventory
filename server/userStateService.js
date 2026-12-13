@@ -328,6 +328,29 @@ export async function getClosetLaundryBasket(db, closetOwner) {
   };
 }
 
+const MAX_PG_INT4 = 2_147_483_647;
+const MAX_LAUNDRY_TRACKED_IDS = 200;
+
+function isValidGarmentIntId(value) {
+  const num = Number(value);
+  return Number.isInteger(num) && num >= 1 && num <= MAX_PG_INT4;
+}
+
+async function resolveForeignGarmentIds(db, cleanCloset, candidateIds) {
+  if (candidateIds.length === 0) return new Set();
+  const placeholders = candidateIds.map(() => '?').join(', ');
+  const rows = await db
+    .prepare(`SELECT id, closet_owner FROM garments WHERE id IN (${placeholders})`)
+    .all(...candidateIds);
+  const foreignIds = new Set();
+  for (const row of rows) {
+    if (String(row.closet_owner || '') !== cleanCloset) {
+      foreignIds.add(Number(row.id));
+    }
+  }
+  return foreignIds;
+}
+
 export async function replaceClosetLaundryBasket(
   db,
   closetOwner,
@@ -338,27 +361,25 @@ export async function replaceClosetLaundryBasket(
   if (!cleanCloset) throw new Error('closetOwner required');
 
   const cleanIds = Array.from(
-    new Set(
-      (Array.isArray(garmentIds) ? garmentIds : [])
-        .map((v) => Number(v))
-        .filter((n) => Number.isFinite(n) && n > 0)
-    )
-  ).slice(0, 200);
-  const inBasketSet = new Set(cleanIds);
+    new Set((Array.isArray(garmentIds) ? garmentIds : []).map(Number).filter(isValidGarmentIntId))
+  ).slice(0, MAX_LAUNDRY_TRACKED_IDS);
 
   const cleanWashed = {};
   if (lastWashedByGarmentId && typeof lastWashedByGarmentId === 'object') {
     for (const [k, v] of Object.entries(lastWashedByGarmentId)) {
       const gid = Number(k);
-      if (Number.isFinite(gid) && gid > 0 && typeof v === 'string' && v.length >= 8) {
+      if (isValidGarmentIntId(gid) && typeof v === 'string' && v.length >= 8) {
         cleanWashed[String(gid)] = v.slice(0, 20);
       }
     }
   }
 
-  const allTrackedIds = Array.from(
+  const candidateIds = Array.from(
     new Set([...cleanIds, ...Object.keys(cleanWashed).map(Number)])
-  );
+  ).slice(0, MAX_LAUNDRY_TRACKED_IDS);
+  const foreignIds = await resolveForeignGarmentIds(db, cleanCloset, candidateIds);
+  const allTrackedIds = candidateIds.filter((gid) => !foreignIds.has(gid));
+  const inBasketSet = new Set(cleanIds.filter((gid) => !foreignIds.has(gid)));
   const nowIso = new Date().toISOString();
   const uid = Number.isFinite(Number(updatedByUserId)) ? Number(updatedByUserId) : null;
 
@@ -366,7 +387,6 @@ export async function replaceClosetLaundryBasket(
     await db
       .prepare('UPDATE laundry_basket_items SET in_basket = 0, updated_at = ? WHERE closet_owner = ?')
       .run(nowIso, cleanCloset);
-
     const upsert = db.prepare(
       `INSERT INTO laundry_basket_items (closet_owner, garment_id, in_basket, last_washed_date, updated_by_user_id, updated_at)
        VALUES (?, ?, ?, ?, ?, ?)
@@ -376,7 +396,6 @@ export async function replaceClosetLaundryBasket(
          updated_by_user_id = excluded.updated_by_user_id,
          updated_at = excluded.updated_at`
     );
-
     for (const gid of allTrackedIds) {
       await upsert.run(
         cleanCloset,

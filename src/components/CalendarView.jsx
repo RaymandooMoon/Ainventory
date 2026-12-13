@@ -110,7 +110,13 @@ export default function CalendarView({
 
   const reloadSeqRef = useRef(0);
   const icsRevokeTimerRef = useRef(null);
-  const isMemberAccount = Boolean(user && Number(user.id) > 0 && !user.isSampleDemo);
+  const isMemberAccount = Boolean(
+    user &&
+      Number(user.id) > 0 &&
+      !user.isSampleDemo &&
+      !user.isSiteDemo &&
+      user.role !== 'site_demo'
+  );
 
   useEffect(() => {
     const syncEconomy = (ev) => {
@@ -147,6 +153,7 @@ export default function CalendarView({
         if (shouldPushMergedEconomyToCloud(saved, remote)) {
           void apiFetch('/user/economy', {
             method: 'PUT',
+            headers: { 'X-Silent-Permission-Check': '1' },
             body: JSON.stringify(buildEconomyCloudPayload(saved, true)),
           }).catch(() => {});
         }

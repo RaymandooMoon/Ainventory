@@ -189,10 +189,15 @@ export const USER_PROCESS_MAP: readonly UserProcessJourney[] = Object.freeze([
       'src/components/LoginView.jsx',
       'src/utils/nativeBridge.ts',
       'server/googleOAuthService.js',
+      'server/routes/authOAuthRoutes.js',
     ],
     coverage: {
       e2e: ['tests/e2e/user-process-map-journeys.spec.ts'],
-      api: ['tests/api/googleAuth.test.ts', 'tests/api/wave4PushScaleAndAuth.test.ts'],
+      api: [
+        'tests/api/googleAuth.test.ts',
+        'tests/api/wave4PushScaleAndAuth.test.ts',
+        'tests/api/wave2AuthOAuthAndProfileHardening.test.ts',
+      ],
       unit: ['tests/unit/googleOAuthService.test.ts', 'tests/unit/wave4NativeAndSw.test.ts'],
     },
   },
@@ -1174,10 +1179,17 @@ export const USER_PROCESS_MAP: readonly UserProcessJourney[] = Object.freeze([
       outcomeKo: '퍼스널 컬러·체형 스펙 저장 및 아바타·피팅 스튜디오 동기화',
       apiEndpoints: ['POST /api/auth/profile', 'PUT /api/profile/config'],
     },
-    sourceFiles: ['src/components/SkinToneAnalysisModal.jsx', 'src/services/skinToneAnalyzer.ts'],
+    sourceFiles: [
+      'src/components/SkinToneAnalysisModal.jsx',
+      'src/services/skinToneAnalyzer.ts',
+      'server/routes/authAccountProfileRoutes.js',
+    ],
     coverage: {
       e2e: ['tests/e2e/mobile-flows.spec.ts', 'tests/e2e/inclusive-isometric-vton.spec.ts'],
-      api: ['tests/api/profileHandednessVton.test.ts'],
+      api: [
+        'tests/api/profileHandednessVton.test.ts',
+        'tests/api/wave2AuthOAuthAndProfileHardening.test.ts',
+      ],
       unit: ['tests/unit/monkSkinTone.test.ts', 'tests/unit/bodyAnthropometrics.test.ts'],
     },
   },
@@ -1324,7 +1336,11 @@ export const USER_PROCESS_MAP: readonly UserProcessJourney[] = Object.freeze([
       outcomeKo: '테마·투명도 전 화면 동기화 및 보안 설정 안전 업데이트',
       apiEndpoints: ['POST /api/auth/password', 'DELETE /api/auth/providers/google'],
     },
-    sourceFiles: ['src/components/AccountSettingsSheet.jsx', 'server/api.js'],
+    sourceFiles: [
+      'src/components/AccountSettingsSheet.jsx',
+      'server/api.js',
+      'server/routes/authAccountProfileRoutes.js',
+    ],
     coverage: {
       e2e: ['tests/e2e/mobile-flows.spec.ts'],
       api: ['tests/api/googleAuth.test.ts'],
@@ -1350,10 +1366,18 @@ export const USER_PROCESS_MAP: readonly UserProcessJourney[] = Object.freeze([
       outcomeKo: '계정 영구 삭제 완료 및 로그아웃/초기 화면 전환',
       apiEndpoints: ['DELETE /api/auth/account'],
     },
-    sourceFiles: ['src/components/AccountSettingsSheet.jsx', 'server/api.js', 'src/utils/offlineSync.ts'],
+    sourceFiles: [
+      'src/components/AccountSettingsSheet.jsx',
+      'server/api.js',
+      'server/routes/authAccountProfileRoutes.js',
+      'src/utils/offlineSync.ts',
+    ],
     coverage: {
       e2e: ['tests/e2e/mobile-flows.spec.ts'],
-      api: ['tests/api/cbtAuthAndFeedback.test.ts'],
+      api: [
+        'tests/api/cbtAuthAndFeedback.test.ts',
+        'tests/api/wave2AuthOAuthAndProfileHardening.test.ts',
+      ],
       unit: ['tests/unit/p0FrontendFixes.test.ts'],
     },
   },
@@ -1465,10 +1489,19 @@ export const USER_PROCESS_MAP: readonly UserProcessJourney[] = Object.freeze([
       selector: '[data-admin-subtab="analytics"]',
       apiEndpoints: ['GET /api/admin/roles', 'GET /api/admin/cbt-analytics'],
     },
-    sourceFiles: ['src/components/AdminManagementView.jsx', 'server/productAnalyticsService.js', 'server/cbtGateService.js'],
+    sourceFiles: [
+      'src/components/AdminManagementView.jsx',
+      'server/productAnalyticsService.js',
+      'server/cbtGateService.js',
+      'server/routes/adminCoreRoutes.js',
+    ],
     coverage: {
       e2e: ['tests/e2e/user-process-map-journeys.spec.ts'],
-      api: ['tests/api/wave2GrowthAndSync.test.ts', 'tests/api/rbacSiteDemo.test.ts'],
+      api: [
+        'tests/api/wave2GrowthAndSync.test.ts',
+        'tests/api/rbacSiteDemo.test.ts',
+        'tests/api/wave2AuthOAuthAndProfileHardening.test.ts',
+      ],
       unit: ['tests/unit/adminCbtPanels.test.ts'],
     },
   },
@@ -1632,6 +1665,7 @@ export const USER_PROCESS_MAP: readonly UserProcessJourney[] = Object.freeze([
       'server/devHqRouter.js',
       'server/devHqReportMailer.js',
       'server/googleOAuthService.js',
+      'server/routes/authOAuthRoutes.js',
       'worker/index.js',
     ],
     coverage: {

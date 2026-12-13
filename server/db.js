@@ -2250,6 +2250,9 @@ export function normalizeHandednessConfig(raw, fallback = 'right') {
   return fallback;
 }
 
+/**
+ * @param {{ userId?: number | null; profileKey?: string | null }} [params]
+ */
 export function resolveProfileConfigKey({ userId = null, profileKey = null } = {}) {
   const numericUserId = Number(userId);
   if (Number.isInteger(numericUserId) && numericUserId > 0) {
@@ -2259,7 +2262,11 @@ export function resolveProfileConfigKey({ userId = null, profileKey = null } = {
     .trim()
     .replace(/[^a-zA-Z0-9_:-]/g, '')
     .slice(0, 64);
-  return cleanedKey || 'default';
+  if (!cleanedKey) return 'default';
+  if (/^user:/i.test(cleanedKey)) {
+    return `guest:${cleanedKey}`.slice(0, 64);
+  }
+  return cleanedKey;
 }
 
 export async function getServerProfileConfig({ userId = null, profileKey = null } = {}) {
