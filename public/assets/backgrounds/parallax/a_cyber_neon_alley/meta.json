@@ -1,0 +1,48 @@
+{
+  "id": "a_cyber_neon_alley",
+  "tier": "A+",
+  "tierLevel": "3-plane-relight",
+  "isOutdoor": true,
+  "planes": [
+    {
+      "role": "backdrop",
+      "src": "/assets/backgrounds/parallax/a_cyber_neon_alley/l0-backdrop.webp",
+      "width": 896,
+      "height": 1200,
+      "bytes": 106202
+    },
+    {
+      "role": "midground",
+      "src": "/assets/backgrounds/parallax/a_cyber_neon_alley/l1-midground.webp",
+      "width": 896,
+      "height": 1200,
+      "bytes": 116594
+    }
+  ],
+  "depthMapUrl": "/assets/backgrounds/parallax/a_cyber_neon_alley/depth.webp",
+  "depthBytes": 3310,
+  "qa": {
+    "passed": true,
+    "compositeMae": 15.35,
+    "totalBytes": 222796,
+    "depthBytes": 3310,
+    "layerStats": [
+      {
+        "file": "l0-backdrop.webp",
+        "bytes": 106202,
+        "opaqueRatio": 1,
+        "transparentRatio": 0,
+        "centerSafeOpaqueRatio": 1
+      },
+      {
+        "file": "l1-midground.webp",
+        "bytes": 116594,
+        "opaqueRatio": 0.6146,
+        "transparentRatio": 0.3854,
+        "centerSafeOpaqueRatio": 0.398
+      }
+    ],
+    "issues": []
+  },
+  "generatedAt": "2026-12-13T11:10:00.534Z"
+}

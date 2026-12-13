@@ -1,0 +1,48 @@
+{
+  "id": "a_hannam_terrace_outdoor",
+  "tier": "A+",
+  "tierLevel": "3-plane-relight",
+  "isOutdoor": true,
+  "planes": [
+    {
+      "role": "backdrop",
+      "src": "/assets/backgrounds/parallax/a_hannam_terrace_outdoor/l0-backdrop.webp",
+      "width": 896,
+      "height": 1200,
+      "bytes": 120206
+    },
+    {
+      "role": "midground",
+      "src": "/assets/backgrounds/parallax/a_hannam_terrace_outdoor/l1-midground.webp",
+      "width": 896,
+      "height": 1200,
+      "bytes": 88882
+    }
+  ],
+  "depthMapUrl": "/assets/backgrounds/parallax/a_hannam_terrace_outdoor/depth.webp",
+  "depthBytes": 2494,
+  "qa": {
+    "passed": true,
+    "compositeMae": 6.98,
+    "totalBytes": 209088,
+    "depthBytes": 2494,
+    "layerStats": [
+      {
+        "file": "l0-backdrop.webp",
+        "bytes": 120206,
+        "opaqueRatio": 1,
+        "transparentRatio": 0,
+        "centerSafeOpaqueRatio": 1
+      },
+      {
+        "file": "l1-midground.webp",
+        "bytes": 88882,
+        "opaqueRatio": 0.2026,
+        "transparentRatio": 0.7974,
+        "centerSafeOpaqueRatio": 0.1818
+      }
+    ],
+    "issues": []
+  },
+  "generatedAt": "2026-12-13T11:09:19.742Z"
+}

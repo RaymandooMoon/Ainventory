@@ -1,0 +1,62 @@
+{
+  "id": "s_grand_paris_atelier",
+  "tier": "S",
+  "tierLevel": "4-plane-cinema",
+  "isOutdoor": false,
+  "planes": [
+    {
+      "role": "backdrop",
+      "src": "/assets/backgrounds/parallax/s_grand_paris_atelier/l0-backdrop.webp",
+      "width": 896,
+      "height": 1200,
+      "bytes": 141800
+    },
+    {
+      "role": "midground",
+      "src": "/assets/backgrounds/parallax/s_grand_paris_atelier/l1-midground.webp",
+      "width": 896,
+      "height": 1200,
+      "bytes": 125466
+    },
+    {
+      "role": "foreground",
+      "src": "/assets/backgrounds/parallax/s_grand_paris_atelier/l2-foreground.webp",
+      "width": 896,
+      "height": 1200,
+      "bytes": 59638
+    }
+  ],
+  "depthMapUrl": "/assets/backgrounds/parallax/s_grand_paris_atelier/depth.webp",
+  "depthBytes": 6744,
+  "qa": {
+    "passed": true,
+    "compositeMae": 10.81,
+    "totalBytes": 326904,
+    "depthBytes": 6744,
+    "layerStats": [
+      {
+        "file": "l0-backdrop.webp",
+        "bytes": 141800,
+        "opaqueRatio": 1,
+        "transparentRatio": 0,
+        "centerSafeOpaqueRatio": 1
+      },
+      {
+        "file": "l1-midground.webp",
+        "bytes": 125466,
+        "opaqueRatio": 0.4529,
+        "transparentRatio": 0.5471,
+        "centerSafeOpaqueRatio": 0.2224
+      },
+      {
+        "file": "l2-foreground.webp",
+        "bytes": 59638,
+        "opaqueRatio": 0.1973,
+        "transparentRatio": 0.8027,
+        "centerSafeOpaqueRatio": 0
+      }
+    ],
+    "issues": []
+  },
+  "generatedAt": "2026-12-13T11:05:55.574Z"
+}

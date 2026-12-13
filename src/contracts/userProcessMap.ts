@@ -884,6 +884,10 @@ export const USER_PROCESS_MAP: readonly UserProcessJourney[] = Object.freeze([
       'src/three/gacha/gachaSoundEngine.ts',
       'src/three/gacha/gachaCinematicDirector.ts',
       'src/utils/stageBackgroundCatalog.ts',
+      'src/utils/stageParallaxCatalog.ts',
+      'src/hooks/useStageParallaxRig.ts',
+      'src/components/FittingAtelierBackdrop.tsx',
+      'src/components/StageParallaxForegroundPlane.tsx',
       'src/services/economyCloudSync.ts',
       'server/userStateService.js',
       'server/api.js',
@@ -894,6 +898,7 @@ export const USER_PROCESS_MAP: readonly UserProcessJourney[] = Object.freeze([
       unit: [
         'tests/unit/storeAndAttendance.test.ts',
         'tests/unit/gachaV2CinematicAndSync.test.ts',
+        'tests/unit/stageParallaxRig.test.ts',
       ],
     },
   },

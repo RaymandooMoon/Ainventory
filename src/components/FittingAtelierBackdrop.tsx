@@ -23,6 +23,12 @@ import {
 import type { TimeOfDayPhase } from '../utils/tomorrowPromptPolicy.ts';
 import type { WeatherSurfaceState } from '../utils/weatherSurfaceTheme.ts';
 import { computePlaceBackdropOptics } from '../utils/placeBackdropOptics.ts';
+import {
+  getStageParallaxPlane,
+  getStageParallaxSpec,
+} from '../utils/stageParallaxCatalog.ts';
+import { scheduleAfterFirstPaint } from '../utils/resourcePriority.ts';
+import { isSaveDataEnabled } from '../hooks/useStageParallaxRig.ts';
 import MapsLiveBackdropLayer from './MapsLiveBackdropLayer.tsx';
 import OutdoorCelestialSkyLayer from './OutdoorCelestialSkyLayer.tsx';
 
@@ -171,6 +177,34 @@ const FittingAtelierBackdrop = memo(function FittingAtelierBackdrop({
 
   const isDark = theme === 'dark';
   const bgItem = getStageBackgroundById(backgroundId);
+  const parallaxSpec = useMemo(() => getStageParallaxSpec(bgItem.id), [bgItem.id]);
+  const [parallaxHydrated, setParallaxHydrated] = useState(false);
+  const [l0LoadedSrc, setL0LoadedSrc] = useState<string | null>(null);
+  const [l1LoadedSrc, setL1LoadedSrc] = useState<string | null>(null);
+  const [parallaxFailedBgId, setParallaxFailedBgId] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!parallaxSpec || hasActivePlaceBackdrop || isSaveDataEnabled()) return undefined;
+    return scheduleAfterFirstPaint(() => setParallaxHydrated(true));
+  }, [parallaxSpec, hasActivePlaceBackdrop]);
+
+  const l0Plane = useMemo(() => getStageParallaxPlane(parallaxSpec, 'backdrop'), [parallaxSpec]);
+  const l1Plane = useMemo(() => getStageParallaxPlane(parallaxSpec, 'midground'), [parallaxSpec]);
+  const l0Url = l0Plane ? withPublicBaseUrl(l0Plane.src) : null;
+  const l1Url = l1Plane ? withPublicBaseUrl(l1Plane.src) : null;
+  const shouldLoadParallax = Boolean(
+    parallaxHydrated &&
+      parallaxSpec &&
+      l0Url &&
+      l1Url &&
+      !hasActivePlaceBackdrop &&
+      !isSaveDataEnabled() &&
+      parallaxFailedBgId !== bgItem.id
+  );
+  const parallaxActive = Boolean(
+    shouldLoadParallax && l0LoadedSrc === l0Url && l1LoadedSrc === l1Url
+  );
+
   const resolvedOutdoor = typeof isOutdoor === 'boolean' ? isOutdoor : Boolean(bgItem.isOutdoor);
   const effectiveStageWeather = resolvedOutdoor ? effectiveWeather : 'clear';
   const isWarmSpring = resolvedOutdoor && scenarioKey === 'warm_spring';
@@ -538,12 +572,14 @@ const FittingAtelierBackdrop = memo(function FittingAtelierBackdrop({
       data-backdrop-weather={effectiveStageWeather}
       data-backdrop-scenario={resolvedOutdoor ? scenarioKey : 'indoor'}
       data-backdrop-tod={resolvedTod}
+      data-stage-parallax-level={parallaxSpec ? parallaxSpec.tierLevel : 'classic-2d'}
+      data-stage-parallax-active={parallaxActive ? 'true' : 'false'}
       aria-hidden="true"
     >
       {/* 0. Fallback Infinity-Cove Cyclorama Wall-to-Floor Sweep */}
       <div className="atelier-cyclorama-wall-cove" />
 
-      {/* 1. Height-Linked Camera Rig wrapping the 3:4 Architectural Room Photo */}
+      {/* 1. Height-Linked Camera Rig wrapping the 3:4 Architectural Room Photo (+ Grade A..S+ Nano Banana 3 L0/L1 Planes) */}
       <div className="atelier-stage-camera-rig" style={rigTransformStyle}>
         <div className="atelier-photo-cover-frame" style={coverBoxStyle}>
           <img
@@ -554,16 +590,50 @@ const FittingAtelierBackdrop = memo(function FittingAtelierBackdrop({
             decoding="async"
             fetchPriority={hasActivePlaceBackdrop ? 'low' : 'high'}
             onLoad={syncStageSize}
-            className="atelier-stage-environment-photo"
+            className={`atelier-stage-environment-photo ${parallaxActive ? 'is-parallax-superseded' : ''}`}
             data-stage-bg-id={bgItem.id}
             data-stage-bg-tier={bgItem.tier}
           />
-          {resolvedOutdoor && !hasActivePlaceBackdrop && celestialFrame && (
-            <OutdoorCelestialSkyLayer
-              frame={celestialFrame}
-              isDark={isDark}
-              variant="photo-locked"
-            />
+          <div
+            className={`atelier-parallax-plane atelier-parallax-plane--l0 ${parallaxActive ? 'is-active' : ''}`}
+            data-parallax-plane="l0"
+          >
+            {shouldLoadParallax && l0Url && (
+              <img
+                src={l0Url}
+                alt=""
+                draggable={false}
+                loading="lazy"
+                decoding="async"
+                onLoad={() => setL0LoadedSrc(l0Url)}
+                onError={() => setParallaxFailedBgId(bgItem.id)}
+                className="atelier-stage-environment-photo atelier-parallax-layer-img"
+              />
+            )}
+            {resolvedOutdoor && !hasActivePlaceBackdrop && celestialFrame && (
+              <OutdoorCelestialSkyLayer
+                frame={celestialFrame}
+                isDark={isDark}
+                variant="photo-locked"
+              />
+            )}
+          </div>
+          {shouldLoadParallax && l1Url && (
+            <div
+              className={`atelier-parallax-plane atelier-parallax-plane--l1 ${parallaxActive ? 'is-active' : ''}`}
+              data-parallax-plane="l1"
+            >
+              <img
+                src={l1Url}
+                alt=""
+                draggable={false}
+                loading="lazy"
+                decoding="async"
+                onLoad={() => setL1LoadedSrc(l1Url)}
+                onError={() => setParallaxFailedBgId(bgItem.id)}
+                className="atelier-stage-environment-photo atelier-parallax-layer-img"
+              />
+            </div>
           )}
         </div>
       </div>
@@ -768,7 +838,11 @@ const FittingAtelierBackdrop = memo(function FittingAtelierBackdrop({
               data-fixture-count={String(fixtureEmitters.length)}
             >
               <div className="atelier-photo-cover-frame" style={coverBoxStyle}>
-                <div className="atelier-fixture-lights-layer atelier-fixture-glow-layer">
+                <div
+                  className={`atelier-fixture-lights-layer atelier-fixture-glow-layer ${
+                    parallaxActive ? 'atelier-parallax-plane atelier-parallax-plane--l1 is-active' : ''
+                  }`}
+                >
                   {preparedEmitters.map(({ emitter, isLinear, glowOpacity, baseStyle }) => (
                     <div
                       key={`${emitter.id}-glow`}
@@ -839,7 +913,11 @@ const FittingAtelierBackdrop = memo(function FittingAtelierBackdrop({
               data-fixture-layer="core"
             >
               <div className="atelier-photo-cover-frame" style={coverBoxStyle}>
-                <div className="atelier-fixture-lights-layer atelier-fixture-core-layer">
+                <div
+                  className={`atelier-fixture-lights-layer atelier-fixture-core-layer ${
+                    parallaxActive ? 'atelier-parallax-plane atelier-parallax-plane--l1 is-active' : ''
+                  }`}
+                >
                   {preparedEmitters.map(({ emitter, isLinear, coreOpacity, baseStyle }) => (
                     <div
                       key={`${emitter.id}-core`}

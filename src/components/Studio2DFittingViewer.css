@@ -287,6 +287,82 @@
   transition: filter 0.28s ease, opacity 0.28s ease;
 }
 
+.atelier-stage-environment-photo.is-parallax-superseded {
+  opacity: 0;
+}
+
+/* Nano Banana 3 Multi-Plane Stage Parallax (Grade A through S+ stages) */
+.atelier-parallax-plane {
+  position: absolute;
+  inset: 0;
+  pointer-events: none !important;
+  transform-origin: center center;
+  will-change: transform;
+}
+
+.atelier-parallax-plane--l0.is-active {
+  transform: translate3d(
+      calc(var(--stage-px, 0px) * 0.24),
+      calc(var(--stage-py, 0px) * 0.16),
+      0
+    )
+    scale(1.05);
+}
+
+.atelier-parallax-plane--l1.is-active {
+  transform: translate3d(
+      calc(var(--stage-px, 0px) * 0.62),
+      calc(var(--stage-py, 0px) * 0.42),
+      0
+    )
+    scale(1.05);
+}
+
+.atelier-parallax-plane--l2.is-active {
+  transform: translate3d(
+      calc(var(--stage-px, 0px) * 1.15),
+      calc(var(--stage-py, 0px) * 0.82),
+      0
+    )
+    scale(1.05);
+}
+
+.atelier-parallax-layer-img {
+  opacity: 0;
+  transition: filter 0.28s ease, opacity 0.26s ease;
+}
+
+.atelier-parallax-plane.is-active > .atelier-parallax-layer-img {
+  opacity: 1;
+}
+
+/* S / S+ Z-Sandwiched Foreground Framing Plane (z-index: 24 — strictly above avatar z-20..21 & below HUD z-42+) */
+.atelier-parallax-foreground-stage {
+  position: absolute;
+  inset: 0;
+  z-index: 24;
+  overflow: hidden;
+  pointer-events: none !important;
+  opacity: 0;
+  transition: opacity 0.28s ease;
+}
+
+.atelier-parallax-foreground-stage.is-ready {
+  opacity: 1;
+}
+
+.atelier-parallax-fg-photo {
+  filter: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .atelier-parallax-plane--l0.is-active,
+  .atelier-parallax-plane--l1.is-active,
+  .atelier-parallax-plane--l2.is-active {
+    transform: none !important;
+  }
+}
+
 .atelier-fixture-lights-layer {
   position: absolute;
   inset: 0;

@@ -1,0 +1,48 @@
+{
+  "id": "a_cyber_arcade_lounge",
+  "tier": "A",
+  "tierLevel": "3-plane-relight",
+  "isOutdoor": false,
+  "planes": [
+    {
+      "role": "backdrop",
+      "src": "/assets/backgrounds/parallax/a_cyber_arcade_lounge/l0-backdrop.webp",
+      "width": 896,
+      "height": 1200,
+      "bytes": 126846
+    },
+    {
+      "role": "midground",
+      "src": "/assets/backgrounds/parallax/a_cyber_arcade_lounge/l1-midground.webp",
+      "width": 896,
+      "height": 1200,
+      "bytes": 78126
+    }
+  ],
+  "depthMapUrl": "/assets/backgrounds/parallax/a_cyber_arcade_lounge/depth.webp",
+  "depthBytes": 4684,
+  "qa": {
+    "passed": true,
+    "compositeMae": 12.11,
+    "totalBytes": 204972,
+    "depthBytes": 4684,
+    "layerStats": [
+      {
+        "file": "l0-backdrop.webp",
+        "bytes": 126846,
+        "opaqueRatio": 1,
+        "transparentRatio": 0,
+        "centerSafeOpaqueRatio": 1
+      },
+      {
+        "file": "l1-midground.webp",
+        "bytes": 78126,
+        "opaqueRatio": 0.2251,
+        "transparentRatio": 0.7749,
+        "centerSafeOpaqueRatio": 0.0767
+      }
+    ],
+    "issues": []
+  },
+  "generatedAt": "2026-12-13T11:10:13.759Z"
+}
