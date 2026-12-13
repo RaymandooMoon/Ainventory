@@ -219,9 +219,20 @@ export async function createEmailOtp(
   };
 }
 
-export async function consumeEmailOtp(db, email) {
+export async function consumeEmailOtp(db, email, expectedCodeHash = null, purpose = null) {
   const cleanEmail = normalizeGateEmail(email);
   if (!cleanEmail) return false;
+  if (expectedCodeHash) {
+    const cleanPurpose = purpose ? String(purpose).trim() : '';
+    const info = cleanPurpose
+      ? await db
+          .prepare('DELETE FROM email_otp_codes WHERE email = ? AND purpose = ? AND code_hash = ?')
+          .run(cleanEmail, cleanPurpose, String(expectedCodeHash))
+      : await db
+          .prepare('DELETE FROM email_otp_codes WHERE email = ? AND code_hash = ?')
+          .run(cleanEmail, String(expectedCodeHash));
+    return Number(info?.changes || 0) === 1;
+  }
   const info = await db.prepare('DELETE FROM email_otp_codes WHERE email = ?').run(cleanEmail);
   return Number(info?.changes || 0) > 0;
 }
@@ -279,9 +290,17 @@ export async function verifyEmailOtp(
 
   if (acceptAlreadyVerified && record.payload?.verified === true) {
     if (consume) {
-      await db.prepare('DELETE FROM email_otp_codes WHERE email = ?').run(cleanEmail);
+      const consumed = await consumeEmailOtp(db, cleanEmail, record.code_hash, cleanPurpose);
+      if (!consumed) {
+        return {
+          ok: false,
+          status: 400,
+          code: 'OTP_ALREADY_USED',
+          error: '이메일 인증코드가 이미 사용되었거나 만료되었습니다.',
+        };
+      }
     }
-    return { ok: true, email: cleanEmail, payload: record.payload };
+    return { ok: true, email: cleanEmail, payload: record.payload, codeHash: record.code_hash };
   }
 
   if (!cleanCode) {
@@ -314,7 +333,15 @@ export async function verifyEmailOtp(
   }
 
   if (consume) {
-    await db.prepare('DELETE FROM email_otp_codes WHERE email = ?').run(cleanEmail);
+    const consumed = await consumeEmailOtp(db, cleanEmail, candidateHash, cleanPurpose);
+    if (!consumed) {
+      return {
+        ok: false,
+        status: 400,
+        code: 'OTP_ALREADY_USED',
+        error: '이메일 인증코드가 이미 사용되었거나 만료되었습니다.',
+      };
+    }
   } else if (markVerified) {
     const nextPayload = { ...record.payload, verified: true, verifiedAt: new Date().toISOString() };
     const extendedExpiresAt = new Date(Date.now() + EMAIL_OTP_TTL_MS).toISOString();
@@ -323,10 +350,10 @@ export async function verifyEmailOtp(
         'UPDATE email_otp_codes SET payload_json = ?, attempts = 0, expires_at = ? WHERE email = ?'
       )
       .run(JSON.stringify(nextPayload), extendedExpiresAt, cleanEmail);
-    return { ok: true, email: cleanEmail, payload: nextPayload };
+    return { ok: true, email: cleanEmail, payload: nextPayload, codeHash: candidateHash };
   }
 
-  return { ok: true, email: cleanEmail, payload: record.payload };
+  return { ok: true, email: cleanEmail, payload: record.payload, codeHash: candidateHash };
 }
 
 // ===========================================================================
@@ -446,7 +473,17 @@ export async function verifyAndConsumePasswordResetToken(
     };
   }
 
-  await db.prepare('DELETE FROM password_reset_tokens WHERE email = ?').run(cleanEmail);
+  const consumed = await db
+    .prepare('DELETE FROM password_reset_tokens WHERE email = ? AND code_hash = ?')
+    .run(cleanEmail, candidateHash);
+  if (Number(consumed?.changes || 0) !== 1) {
+    return {
+      ok: false,
+      status: 400,
+      code: 'RESET_CODE_INVALID',
+      error: '유효하지 않거나 만료된 비밀번호 재설정 코드입니다.',
+    };
+  }
   return { ok: true, email: cleanEmail };
 }
 

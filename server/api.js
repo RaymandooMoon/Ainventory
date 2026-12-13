@@ -20,10 +20,7 @@ import db, {
   OUTBOX_DIR,
   SQLITE_DRIVER,
   computeVerificationHash,
-  ensureLuxuryStreetSeeds,
-  ensureNewSubcategoryMaterialSeeds,
   ensureSiteDemoAccount,
-  ensureUnderwearAndSocksSeeds,
   getServerProfileConfig,
   hashPassword,
   initDb,
@@ -75,19 +72,6 @@ import {
   updateRolePermissions,
 } from './rbac.js';
 import {
-  assembleWeatherRecommendationsResponse,
-  buildWeatherRecommendations,
-  fetchTomorrowWeather,
-  prepareWeatherRecommendationPlan,
-} from './engine.js';
-import {
-  curateDailyOutfitsWithDirector,
-  getPreviousDayCachedItemIds,
-  normalizeTpoCategory,
-} from './dailyOutfitDirectorService.js';
-import { shiftIsoDate } from '../src/shared/outfitStylingEngine.js';
-import { hasPremiumFeatureAccess } from '../src/shared/premiumFeatures.js';
-import {
   normalizeAcquisitionType,
   normalizeOfficialMeasurementsPayload,
 } from '../src/shared/garmentAcquisition.js';
@@ -101,20 +85,16 @@ import {
   normalizeAgeGroupKey,
   normalizeBodyShapeKey,
 } from './wardrobeStatsAndGenerator.js';
-import { sendPasswordResetEmail, sendVerificationOtpEmail } from './mailer.js';
+import { sendVerificationOtpEmail } from './mailer.js';
 import {
   EMAIL_OTP_COOLDOWN_MS,
-  PASSWORD_RESET_COOLDOWN_MS,
-  PASSWORD_RESET_TTL_MS,
   addCbtAllowlistEmail,
   consumeEmailOtp,
   createCbtInviteCode,
   createEmailOtp,
-  createPasswordResetToken,
   deleteCbtInviteCode,
   ensureCbtGateTables,
   getEmailOtpRecord,
-  getPasswordResetRecord,
   isCbtGateEnabled,
   listCbtAllowlistEmails,
   listCbtInviteCodes,
@@ -122,7 +102,6 @@ import {
   redeemCbtInviteCode,
   removeCbtAllowlistEmail,
   validateCbtAccess,
-  verifyAndConsumePasswordResetToken,
   verifyEmailOtp,
 } from './cbtGateService.js';
 import {
@@ -196,6 +175,12 @@ import { registerShoppingRoutes } from './routes/shoppingRoutes.js';
 import { registerOutfitRoutes } from './routes/outfitRoutes.js';
 import { registerCalendarRoutes } from './routes/calendarRoutes.js';
 import { registerPackingListRoutes } from './routes/packingListRoutes.js';
+import { registerAuthEmailSignupRoutes } from './routes/authEmailSignupRoutes.js';
+import { registerAuthPasswordResetRoutes } from './routes/authPasswordResetRoutes.js';
+import {
+  registerAnalyticsRoutes,
+  registerWeatherRoutes,
+} from './routes/wardrobeInsightsRoutes.js';
 import { ensureAiCredentialTables } from './aiCredentialService.js';
 import { ensureAuthenticityTables } from './authenticity/authenticityService.js';
 import { ensureMcpOAuthTables } from './mcpRemoteServer.js';
@@ -1494,291 +1479,25 @@ export function createApiRouter(options = {}) {
     checkRateLimit,
   });
 
-  // Pre-registration Email OTP Step 1: Send 6-digit OTP persisted in email_otp_codes via Resend
-  router.post('/auth/send-verification', async (req, res) => {
-    const cleanEmail = normalizeGateEmail(req.body?.email || '');
-    if (!cleanEmail) {
-      return res.status(400).json({ error: '유효한 이메일 주소를 입력해 주세요.' });
-    }
-
-    const ipRate = await checkDistributedRateLimit(
-      `preotpip:${req.ip || 'local'}`,
-      MAX_DISPATCH_PER_WINDOW * 3
-    );
-    if (!ipRate.allowed) {
-      return res.status(429).json({
-        error: `인증 요청이 너무 많습니다. ${ipRate.retryAfterSec}초 후 다시 시도해 주세요.`,
-        code: 'RATE_LIMITED',
-        retryAfterSec: ipRate.retryAfterSec,
-      });
-    }
-
-    const existingVerified = await db
-      .prepare('SELECT id FROM users WHERE lower(email) = ? AND verified_at IS NOT NULL')
-      .get(cleanEmail);
-    if (existingVerified) {
-      return res.status(409).json({ error: '이미 가입된 이메일 주소입니다.' });
-    }
-
-    const prevOtp = await getEmailOtpRecord(db, cleanEmail);
-    if (prevOtp?.created_at) {
-      const elapsedMs = Date.now() - Date.parse(prevOtp.created_at);
-      if (Number.isFinite(elapsedMs) && elapsedMs < RESEND_COOLDOWN_MS) {
-        const retryAfterSec = Math.max(1, Math.ceil((RESEND_COOLDOWN_MS - elapsedMs) / 1000));
-        return res.status(429).json({
-          error: `재발송 쿨타임 중입니다. ${retryAfterSec}초 후에 다시 요청해 주세요.`,
-          code: 'RESEND_COOLDOWN',
-          retryAfterSec,
-        });
-      }
-    }
-
-    const rate = await checkDistributedRateLimit(`preotp:${cleanEmail}`, MAX_DISPATCH_PER_WINDOW);
-    if (!rate.allowed) {
-      return res.status(429).json({
-        error: `인증 메일 발송 한도(10분당 ${MAX_DISPATCH_PER_WINDOW}회)를 초과했습니다. ${rate.retryAfterSec}초 후 다시 시도해 주세요.`,
-        code: 'RATE_LIMITED',
-        retryAfterSec: rate.retryAfterSec,
-      });
-    }
-
-    const verifyToken = crypto.randomBytes(24).toString('hex');
-    const created = await createEmailOtp(db, {
-      email: cleanEmail,
-      purpose: 'register',
-      payload: { token: verifyToken },
-      ttlMs: OTP_TTL_MS,
-    });
-    rateBuckets.delete(`preotpfail:${cleanEmail}`);
-
-    const lang = String(req.body?.lang || 'ko').trim().toLowerCase() === 'en' ? 'en' : 'ko';
-    const mailResult = await sendVerificationOtpEmail(
-      {
-        to: cleanEmail,
-        code: created.code,
-        lang,
-        expiresMinutes: Math.round(OTP_TTL_MS / 60_000),
-      },
-      mailerOptions
-    );
-    if (mailResult.provider === 'missing_key') {
-      console.error('[Auth Mailer] RESEND_API_KEY is missing in production (send-verification)');
-      return res.status(503).json({
-        ok: false,
-        error: '이메일 발송 서비스가 아직 구성되지 않았습니다.',
-        code: 'RESEND_API_KEY_NOT_CONFIGURED',
-      });
-    }
-
-    const payload = {
-      ok: true,
-      resendCooldownSec: 60,
-      cooldownSec: 60,
-      expiresInSec: Math.floor(OTP_TTL_MS / 1000),
-      remainingResends: rate.remaining,
-      delivered: mailResult.delivered,
-      mailProvider: mailResult.provider,
-    };
-    if (isDevOtpPreviewAllowed()) {
-      payload.devPreviewCode = created.code;
-      payload.devOtpCode = created.code;
-    }
-    res.json(payload);
-  });
-
-  // Pre-registration Email OTP Step 2: Verify 6-digit OTP persisted in email_otp_codes
-  router.post('/auth/verify-email-code', async (req, res) => {
-    const cleanEmail = normalizeGateEmail(req.body?.email || '');
-    const code = String(req.body?.code || '').trim();
-    if (!cleanEmail || !code) {
-      return res.status(400).json({ error: '이메일과 6자리 인증코드를 입력해 주세요.' });
-    }
-
-    const blockCheck = peekRateLimitBlocked(`preotpfail:${cleanEmail}`, MAX_VERIFY_FAILS_PER_WINDOW);
-    if (blockCheck.blocked) {
-      return res.status(429).json({
-        error: `인증번호 입력 실패 횟수(${MAX_VERIFY_FAILS_PER_WINDOW}회)를 초과했습니다. ${blockCheck.retryAfterSec}초 후 다시 시도해 주세요.`,
-        code: 'OTP_ATTEMPTS_EXCEEDED',
-        retryAfterSec: blockCheck.retryAfterSec,
-      });
-    }
-
-    const verified = await verifyEmailOtp(db, {
-      email: cleanEmail,
-      code,
-      purpose: 'register',
-      markVerified: true,
-      maxAttempts: MAX_VERIFY_FAILS_PER_WINDOW,
-    });
-    if (!verified.ok) {
-      if (verified.code === 'OTP_MISMATCH') {
-        checkRateLimit(`preotpfail:${cleanEmail}`, MAX_VERIFY_FAILS_PER_WINDOW);
-      }
-      return res.status(verified.status || 400).json({
-        error: verified.error,
-        code: verified.code,
-        ...(verified.remainingAttempts !== undefined
-          ? { remainingAttempts: verified.remainingAttempts }
-          : {}),
-      });
-    }
-
-    res.json({ ok: true, verified: true });
-  });
-
-  // Pre-registration Email OTP Step 3: Complete sign-up with EMPTY personal closet + CBT gate enforcement
-  router.post('/auth/register-email', async (req, res) => {
-    const ipRate = checkRateLimit(`regemail:${req.ip || 'local'}`, 12);
-    if (!ipRate.allowed) {
-      return res.status(429).json({
-        error: `가입 요청이 너무 많습니다. ${ipRate.retryAfterSec}초 후에 다시 시도해 주세요.`,
-        code: 'RATE_LIMITED',
-        retryAfterSec: ipRate.retryAfterSec,
-      });
-    }
-
-    const {
-      email = '',
-      code = '',
-      password = '',
-      displayName = '',
-      closetName = '',
-      gender = 'male',
-      heightCm: rawHeightCm,
-      height_cm: rawHeightSnake,
-      weightKg: rawWeightKg,
-      weight_kg: rawWeightSnake,
-      bodyShape: rawBodyShape,
-      body_shape: rawBodyShapeSnake,
-    } = req.body || {};
-
-    const cleanEmail = normalizeGateEmail(email);
-    const codeStr = String(code || '').trim();
-    const otpCheck = await verifyEmailOtp(db, {
-      email: cleanEmail,
-      code: codeStr,
-      purpose: 'register',
-      consume: false,
-      acceptAlreadyVerified: true,
-      maxAttempts: MAX_VERIFY_FAILS_PER_WINDOW,
-    });
-    if (!otpCheck.ok) {
-      if (otpCheck.code === 'OTP_MISMATCH') {
-        checkRateLimit(`preotpfail:${cleanEmail}`, MAX_VERIFY_FAILS_PER_WINDOW);
-      }
-      return res.status(otpCheck.status || 400).json({
-        error:
-          otpCheck.code === 'OTP_NOT_FOUND' || otpCheck.code === 'OTP_EXPIRED'
-            ? '이메일 인증코드가 만료되었거나 확인되지 않았습니다.'
-            : otpCheck.error,
-        code: otpCheck.code,
-      });
-    }
-
-    const pwStr = typeof password === 'string' ? password : String(password ?? '');
-    if (pwStr.length < MIN_PASSWORD_LEN || pwStr.length > MAX_PASSWORD_LEN) {
-      return res.status(400).json({
-        error: `비밀번호는 ${MIN_PASSWORD_LEN}자 이상 ${MAX_PASSWORD_LEN}자 이하로 입력해 주세요.`,
-      });
-    }
-
-    const existingEmail = await db
-      .prepare('SELECT id FROM users WHERE lower(email) = ?')
-      .get(cleanEmail);
-    if (existingEmail) {
-      return res.status(409).json({ error: '이미 가입된 이메일 주소입니다.' });
-    }
-
-    const inviteCode = extractInviteCode(req);
-    const gateCheck = await validateCbtAccess(db, { email: cleanEmail, inviteCode });
-    if (!gateCheck.allowed) {
-      return res.status(gateCheck.status || 403).json({
-        error: gateCheck.error,
-        code: gateCheck.code,
-      });
-    }
-
-    let baseUsername = sanitizeSafeSlug(cleanEmail.split('@')[0], 'member').slice(0, 20);
-    if (baseUsername.length < 2) baseUsername = `user_${baseUsername}`;
-    let cleanUsername = baseUsername;
-    while (await db.prepare('SELECT id FROM users WHERE username = ?').get(cleanUsername)) {
-      cleanUsername = `${baseUsername}_${crypto.randomInt(100, 9999)}`;
-    }
-
-    const parseSignupNum = (v, min, max) => {
-      if (v === null || v === undefined || v === '') return null;
-      const n = Number(v);
-      if (Number.isNaN(n) || n <= 0) return null;
-      return Number(Math.max(min, Math.min(max, n)).toFixed(1));
-    };
-
-    const cleanGender = gender === 'female' ? 'female' : 'male';
-    const cleanHeightCm = parseSignupNum(rawHeightCm ?? rawHeightSnake, 120, 220);
-    const cleanWeightKg = parseSignupNum(rawWeightKg ?? rawWeightSnake, 30, 180);
-    const cleanBodyShape = normalizeBodyShapeKey(rawBodyShape ?? rawBodyShapeSnake);
-
-    const cleanDisplayName = String(displayName || cleanUsername).trim().slice(0, 60);
-    const cleanClosetName = String(closetName || `${cleanDisplayName}의 옷장`).trim().slice(0, 80);
-    const closetKey = `closet_${cleanUsername}`;
-    const nowIso = new Date().toISOString();
-    const vHash = computeVerificationHash(cleanUsername, cleanEmail, nowIso);
-
-    let createdUser;
-    try {
-      createdUser = await db.transaction(async () => {
-        if (gateCheck.matchedBy === 'invite_code') {
-          const redeemed = await redeemCbtInviteCode(db, gateCheck.inviteCode);
-          if (!redeemed.ok) {
-            const gateErr = new Error(redeemed.error);
-            gateErr.status = redeemed.status || 403;
-            gateErr.code = redeemed.code;
-            throw gateErr;
-          }
-        }
-        const inserted = await db
-          .prepare(`
-            INSERT INTO users (
-              username, email, password_hash, display_name, role, default_closet,
-              closet_name, verification_token, verification_code, verified_at, verification_hash,
-              gender, height_cm, weight_kg, body_shape, profile_completed, auth_provider, verify_last_sent_at, verify_send_count, verify_fail_count
-            ) VALUES (?, ?, ?, ?, 'member', ?, ?, NULL, NULL, ?, ?, ?, ?, ?, ?, 1, 'email', ?, 1, 0)
-          `)
-          .run(
-            cleanUsername,
-            cleanEmail,
-            hashPassword(pwStr),
-            cleanDisplayName,
-            closetKey,
-            cleanClosetName,
-            nowIso,
-            vHash,
-            cleanGender,
-            cleanHeightCm,
-            cleanWeightKg,
-            cleanBodyShape,
-            nowIso
-          );
-        const createdId = Number(inserted?.lastInsertRowid || 0);
-        if (createdId > 0) {
-          await assignUserRole(db, createdId, 'member');
-        }
-        return db.prepare('SELECT * FROM users WHERE username = ?').get(cleanUsername);
-      });
-    } catch (err) {
-      if (err?.status === 403 && err?.code) {
-        return res.status(403).json({ error: err.message, code: err.code });
-      }
-      throw err;
-    }
-
-    await consumeEmailOtp(db, cleanEmail);
-    const sessionToken = await issueUserSession(req, res, createdUser);
-
-    res.status(201).json({
-      ok: true,
-      token: sessionToken,
-      user: await formatUserPayload(createdUser),
-    });
+  registerAuthEmailSignupRoutes(router, {
+    checkRateLimit,
+    checkDistributedRateLimit,
+    peekRateLimitBlocked,
+    rateBuckets,
+    sanitizeSafeSlug,
+    isDevOtpPreviewAllowed,
+    extractInviteCode,
+    mailerOptions,
+    issueUserSession,
+    formatUserPayload,
+    limits: {
+      MAX_DISPATCH_PER_WINDOW,
+      MAX_VERIFY_FAILS_PER_WINDOW,
+      MIN_PASSWORD_LEN,
+      MAX_PASSWORD_LEN,
+      OTP_TTL_MS,
+      RESEND_COOLDOWN_MS,
+    },
   });
 
   // 1. Email-verified registration (creates EMPTY personal closet_<username>, persists OTP in DB + sends Resend mail)
@@ -2257,162 +1976,17 @@ export function createApiRouter(options = {}) {
     });
   });
 
-  // 3b. Password Reset Step 1: Request 6-digit code via Resend (never leaks account existence in production)
-  router.post('/auth/password-reset/request', async (req, res) => {
-    res.setHeader('Cache-Control', 'no-store');
-    const cleanEmail = normalizeGateEmail(req.body?.email || '');
-    if (!cleanEmail) {
-      return res.status(400).json({ error: '유효한 이메일 주소를 입력해 주세요.', code: 'INVALID_EMAIL' });
-    }
-
-    const ipRate = checkRateLimit(`pwresetip:${req.ip || 'local'}`, MAX_DISPATCH_PER_WINDOW * 3);
-    if (!ipRate.allowed) {
-      return res.status(429).json({
-        error: `비밀번호 재설정 요청이 너무 많습니다. ${ipRate.retryAfterSec}초 후 다시 시도해 주세요.`,
-        code: 'RATE_LIMITED',
-        retryAfterSec: ipRate.retryAfterSec,
-      });
-    }
-
-    const emailRate = checkRateLimit(`pwreset:${cleanEmail}`, MAX_DISPATCH_PER_WINDOW);
-    if (!emailRate.allowed) {
-      return res.status(429).json({
-        error: `요청 한도를 초과했습니다. ${emailRate.retryAfterSec}초 후 다시 시도해 주세요.`,
-        code: 'RATE_LIMITED',
-        retryAfterSec: emailRate.retryAfterSec,
-      });
-    }
-
-    if (
-      String(process.env.NODE_ENV || '').trim().toLowerCase() === 'production' &&
-      !String(process.env.RESEND_API_KEY || '').trim()
-    ) {
-      return res.status(503).json({
-        ok: false,
-        error: '이메일 발송 서비스가 아직 구성되지 않았습니다.',
-        code: 'RESEND_API_KEY_NOT_CONFIGURED',
-      });
-    }
-
-    const prevToken = await getPasswordResetRecord(db, cleanEmail);
-    if (prevToken?.created_at) {
-      const elapsedMs = Date.now() - Date.parse(prevToken.created_at);
-      if (Number.isFinite(elapsedMs) && elapsedMs < PASSWORD_RESET_COOLDOWN_MS) {
-        const retryAfterSec = Math.max(1, Math.ceil((PASSWORD_RESET_COOLDOWN_MS - elapsedMs) / 1000));
-        return res.status(429).json({
-          error: `재발송 쿨타임 중입니다. ${retryAfterSec}초 후에 다시 요청해 주세요.`,
-          code: 'RESEND_COOLDOWN',
-          retryAfterSec,
-        });
-      }
-    }
-
-    const user = await db
-      .prepare('SELECT id, username, email, role FROM users WHERE lower(email) = ?')
-      .get(cleanEmail);
-
-    let devCode = null;
-    if (user && user.role !== SITE_DEMO_ROLE_CODE && user.username !== 'site_demo') {
-      const created = await createPasswordResetToken(db, {
-        email: cleanEmail,
-        ttlMs: PASSWORD_RESET_TTL_MS,
-      });
-      const lang = String(req.body?.lang || 'ko').trim().toLowerCase() === 'en' ? 'en' : 'ko';
-      await sendPasswordResetEmail(
-        {
-          to: cleanEmail,
-          code: created.code,
-          lang,
-          expiresMinutes: Math.round(PASSWORD_RESET_TTL_MS / 60_000),
-        },
-        mailerOptions
-      );
-      if (isDevOtpPreviewAllowed()) {
-        devCode = created.code;
-      }
-    }
-
-    const payload = {
-      ok: true,
-      cooldownSec: 60,
-      expiresInSec: Math.floor(PASSWORD_RESET_TTL_MS / 1000),
-      message: '비밀번호 재설정 안내를 발송했습니다. 이메일 받은편지함을 확인해 주세요.',
-    };
-    if (devCode && isDevOtpPreviewAllowed()) {
-      payload.devOtpCode = devCode;
-      payload.devPreviewCode = devCode;
-    }
-    return res.json(payload);
-  });
-
-  // 3c. Password Reset Step 2: Verify 6-digit code, update password hash, revoke all active sessions
-  router.post('/auth/password-reset/confirm', async (req, res) => {
-    res.setHeader('Cache-Control', 'no-store');
-    const ipRate = checkRateLimit(`pwresetconfirm:${req.ip || 'local'}`, MAX_AUTH_ATTEMPTS_PER_WINDOW);
-    if (!ipRate.allowed) {
-      return res.status(429).json({
-        error: `요청이 너무 많습니다. ${ipRate.retryAfterSec}초 후 다시 시도해 주세요.`,
-        code: 'RATE_LIMITED',
-        retryAfterSec: ipRate.retryAfterSec,
-      });
-    }
-
-    const cleanEmail = normalizeGateEmail(req.body?.email || '');
-    const code = String(req.body?.code || '').trim();
-    const rawNewPassword = req.body?.newPassword ?? req.body?.password ?? '';
-    const nextPassword = typeof rawNewPassword === 'string' ? rawNewPassword : String(rawNewPassword);
-
-    if (!cleanEmail || !code) {
-      return res.status(400).json({
-        error: '이메일과 6자리 재설정 코드를 입력해 주세요.',
-        code: 'RESET_CODE_REQUIRED',
-      });
-    }
-    if (nextPassword.length < MIN_PASSWORD_LEN || nextPassword.length > MAX_PASSWORD_LEN) {
-      return res.status(400).json({
-        error: `새 비밀번호는 ${MIN_PASSWORD_LEN}자 이상 ${MAX_PASSWORD_LEN}자 이하로 입력해 주세요.`,
-        code: 'INVALID_NEW_PASSWORD',
-      });
-    }
-
-    const tokenResult = await verifyAndConsumePasswordResetToken(db, {
-      email: cleanEmail,
-      code,
-    });
-    if (!tokenResult.ok) {
-      return res.status(tokenResult.status || 400).json({
-        error: tokenResult.error,
-        code: tokenResult.code,
-        ...(tokenResult.remainingAttempts !== undefined
-          ? { remainingAttempts: tokenResult.remainingAttempts }
-          : {}),
-      });
-    }
-
-    const user = await db
-      .prepare('SELECT id, username, email, role FROM users WHERE lower(email) = ?')
-      .get(cleanEmail);
-    if (!user || user.role === SITE_DEMO_ROLE_CODE || user.username === 'site_demo') {
-      return res.status(400).json({
-        error: '비밀번호를 재설정할 수 없는 계정입니다.',
-        code: 'RESET_NOT_ALLOWED',
-      });
-    }
-
-    const nextHash = hashPassword(nextPassword);
-    await db.transaction(async () => {
-      await db.prepare('UPDATE users SET password_hash = ? WHERE id = ?').run(nextHash, user.id);
-      await db.prepare('DELETE FROM sessions WHERE user_id = ?').run(user.id);
-    });
-
-    rateBuckets.delete(`login:${req.ip || 'local'}:${cleanEmail}`);
-    rateBuckets.delete(`login:${req.ip || 'local'}:${String(user.username || '').toLowerCase()}`);
-
-    return res.json({
-      ok: true,
-      sessionsRevoked: true,
-      message: '비밀번호가 재설정되었습니다. 새 비밀번호로 다시 로그인해 주세요.',
-    });
+  registerAuthPasswordResetRoutes(router, {
+    checkRateLimit,
+    rateBuckets,
+    isDevOtpPreviewAllowed,
+    mailerOptions,
+    limits: {
+      MAX_DISPATCH_PER_WINDOW,
+      MAX_AUTH_ATTEMPTS_PER_WINDOW,
+      MIN_PASSWORD_LEN,
+      MAX_PASSWORD_LEN,
+    },
   });
 
   // 4. Login by username OR email with brute-force rate limiting
@@ -4162,11 +3736,34 @@ export function createApiRouter(options = {}) {
 
     const closetKey = userRow.default_closet;
     const wishlistKey = buildWishlistClosetKey(userId);
-    const isDedicatedCloset =
+    let isDedicatedCloset =
       Boolean(closetKey) &&
       closetKey !== 'husband' &&
       closetKey !== 'wife' &&
       closetKey !== 'sample';
+    if (isDedicatedCloset) {
+      const [closetRow, otherDefaultUsers] = await Promise.all([
+        db
+          .prepare('SELECT id, closet_type, created_by_user_id FROM closets WHERE closet_key = ?')
+          .get(closetKey),
+        db
+          .prepare('SELECT COUNT(*) AS cnt FROM users WHERE default_closet = ? AND id != ?')
+          .get(closetKey, userId),
+      ]);
+      if (Number(otherDefaultUsers?.cnt || 0) > 0) {
+        isDedicatedCloset = false;
+      } else if (closetRow) {
+        const otherMembers = await db
+          .prepare('SELECT COUNT(*) AS cnt FROM closet_members WHERE closet_id = ? AND user_id != ?')
+          .get(closetRow.id, userId);
+        const isPersonalOwned =
+          closetRow.closet_type === 'personal' &&
+          (!closetRow.created_by_user_id || Number(closetRow.created_by_user_id) === userId);
+        if (!isPersonalOwned || Number(otherMembers?.cnt || 0) > 0) {
+          isDedicatedCloset = false;
+        }
+      }
+    }
 
     const uploadUrlsToCleanup = new Set();
     const closestsToPurge = [
@@ -4323,15 +3920,24 @@ export function createApiRouter(options = {}) {
     const closetName = String(req.body?.closet_name || req.body?.closetName || '')
       .trim()
       .slice(0, 80);
-    const importStarter = Boolean(req.body?.import_starter);
+    const importStarter = req.body?.import_starter === true;
     if (!closetName) {
       return res.status(400).json({ error: '옷장 이름을 입력해 주세요.' });
+    }
+    if (importStarter && !hasPermission(req.user, 'closet:write')) {
+      return res.status(403).json({
+        error: '스타터 의류를 생성하려면 옷장 쓰기 권한이 필요합니다.',
+        code: 'PERMISSION_DENIED',
+        requiredPermission: 'closet:write',
+        role: req.user?.role || 'guest',
+        adminContactEmail: getAdminContactEmail(),
+      });
     }
 
     const updated = await db.transaction(async () => {
       await db.prepare('UPDATE users SET closet_name = ? WHERE id = ?').run(closetName, req.user.id);
       const u = await db.prepare('SELECT * FROM users WHERE id = ?').get(req.user.id);
-      if (importStarter && u) {
+      if (importStarter && u && canWriteClosetOwner(req, u.default_closet)) {
         await generateStatisticalWardrobeForUser(db, u.default_closet, u);
       }
       return u;
@@ -4346,7 +3952,18 @@ export function createApiRouter(options = {}) {
   // 6. Styling Basic Info + Body Shapes + Personal Color setup (transactional + unlinks old uploads on regenerate)
   const handleProfileSetup = async (req, res) => {
     const body = req.body || {};
-    if (body.regenerate_wardrobe || body.regenerateWardrobe) {
+    const regenerateWardrobe =
+      body.regenerate_wardrobe === true || body.regenerateWardrobe === true;
+    if (regenerateWardrobe) {
+      if (!hasPermission(req.user, 'closet:write')) {
+        return res.status(403).json({
+          error: '옷장을 재생성하려면 옷장 쓰기 권한이 필요합니다.',
+          code: 'PERMISSION_DENIED',
+          requiredPermission: 'closet:write',
+          role: req.user?.role || 'guest',
+          adminContactEmail: getAdminContactEmail(),
+        });
+      }
       const regenRate = checkRateLimit(
         `regen:${req.user?.id || req.ip || 'local'}`,
         MAX_WARDROBE_REGEN_PER_WINDOW
@@ -4416,7 +4033,6 @@ export function createApiRouter(options = {}) {
     const waistCm = parseOptNum(body.waist_cm ?? body.waistCm, 48, 145);
     const hipCm = parseOptNum(body.hip_cm ?? body.hipCm, 65, 150);
     const headCm = parseOptNum(body.head_cm ?? body.headCm, 48, 66);
-    const regenerateWardrobe = Boolean(body.regenerate_wardrobe || body.regenerateWardrobe);
 
     const rawHandednessInput =
       body.handedness ?? body.dominantHand ?? body.dominant_hand;
@@ -4550,7 +4166,12 @@ export function createApiRouter(options = {}) {
       const closetKey = userAfter.default_closet;
 
       let generated = null;
-      if (regenerateWardrobe && closetKey && closetKey !== 'sample') {
+      if (
+        regenerateWardrobe &&
+        closetKey &&
+        closetKey !== 'sample' &&
+        canWriteClosetOwner(req, closetKey)
+      ) {
         const priorGarments = await db
           .prepare("SELECT image_url FROM garments WHERE closet_owner = ? AND image_url LIKE '/uploads/%'")
           .all(closetKey);
@@ -4696,174 +4317,11 @@ export function createApiRouter(options = {}) {
     canWriteClosetOwner,
   });
 
-  // Weather & AI Styling Recommendations (Requirement 7.b & 8.a)
-  router.get('/weather/recommendations', async (req, res) => {
-    const authz = resolveAuthorizedClosets(req, req.query.closet, { mode: 'read' });
-    if (!authz.ok) {
-      return res.status(authz.status).json({ error: authz.error });
-    }
-
-    const {
-      city = 'seoul',
-      scenario = 'live',
-      day_target = 'today',
-      lat,
-      lon,
-      location_label,
-      personal_color,
-      skin_tone_hex,
-      gender,
-      look1_style,
-      look2_style,
-      tpo_category,
-      weather_only,
-    } = req.query;
-    const resolvedDayTarget = String(day_target) === 'tomorrow' ? 'tomorrow' : 'today';
-    const isWeatherOnly = String(weather_only || '').trim() === '1' || String(weather_only || '').toLowerCase() === 'true';
-    const closetOwner = authz.primaryCloset;
-    const isSampleCloset = Boolean(req.isSampleDemo || closetOwner === 'sample');
-    const isPremiumAccess = Boolean(
-      req.isSampleDemo || hasPremiumFeatureAccess(req.user)
-    );
-    const tpoCategory = normalizeTpoCategory(tpo_category);
-    const isUnauthOrDemoSession = Boolean(req.isSampleDemo || req.user?.isSiteDemo || !req.user);
-
-    const customCoords =
-      lat !== undefined && lon !== undefined
-        ? { lat: Number(lat), lon: Number(lon), label: location_label || '현재 위치' }
-        : null;
-
-    if (isWeatherOnly) {
-      const weatherOnlyData = await fetchTomorrowWeather(
-        String(city),
-        String(scenario),
-        customCoords,
-        resolvedDayTarget
-      );
-      return res.json({
-        weather: weatherOnlyData,
-        weatherOnly: true,
-        isSampleDemo: isSampleCloset,
-        isPremiumAccess,
-        recommendations: [],
-      });
-    }
-
-    if (closetOwner === 'sample' || closetOwner === 'husband' || closetOwner === 'wife') {
-      await ensureNewSubcategoryMaterialSeeds(closetOwner);
-      await ensureLuxuryStreetSeeds(closetOwner);
-      await ensureUnderwearAndSocksSeeds(closetOwner);
-    }
-
-    const garments = (
-      await db.prepare('SELECT * FROM garments WHERE closet_owner = ?').all(closetOwner)
-    ).map(parseGarmentRow);
-
-    const baseOwnerUser =
-      closetOwner === 'sample'
-        ? req.userRow
-        : (await db.prepare('SELECT * FROM users WHERE default_closet = ?').get(closetOwner)) ||
-          req.userRow;
-
-    const ownerUser = {
-      ...(baseOwnerUser || {}),
-      ...(personal_color ? { personal_color: String(personal_color) } : {}),
-      ...(skin_tone_hex ? { skin_tone_hex: String(skin_tone_hex) } : {}),
-      ...(gender ? { gender: String(gender) } : {}),
-    };
-
-    const weather = await fetchTomorrowWeather(
-      String(city),
-      String(scenario),
-      customCoords,
-      resolvedDayTarget
-    );
-
-    const baseStyleOptions = {
-      look1Style: look1_style ? String(look1_style) : undefined,
-      look2Style: look2_style ? String(look2_style) : undefined,
-      closetOwner,
-      tpoCategory,
-      isPremium: isPremiumAccess,
-      gender: ownerUser?.gender ? String(ownerUser.gender) : undefined,
-    };
-
-    // Requirement 8.a: If a real user's personal closet is empty, do NOT silently inject seed items!
-    if (garments.length === 0) {
-      const emptyResult = buildWeatherRecommendations(weather, [], [], ownerUser, baseStyleOptions);
-      return res.json({
-        ...emptyResult,
-        isClosetEmpty: true,
-        isSampleDemo: isSampleCloset,
-        isPremiumAccess,
-        recommendations: [],
-      });
-    }
-
-    // Rolling 7-day wear & planned log window for all-slot D-1 hard gate + 7-day cooldown
-    const targetDateStr = weather?.date || null;
-    const cutoffDateStr = targetDateStr ? shiftIsoDate(targetDateStr, -7) : null;
-    const recentLogs = cutoffDateStr
-      ? await db
-          .prepare(
-            "SELECT * FROM wear_logs WHERE closet_owner = ? AND status IN ('worn', 'planned') AND worn_date >= ? ORDER BY worn_date DESC, id DESC LIMIT 20"
-          )
-          .all(closetOwner, cutoffDateStr)
-      : await db
-          .prepare(
-            "SELECT * FROM wear_logs WHERE closet_owner = ? AND status IN ('worn', 'planned') ORDER BY worn_date DESC, id DESC LIMIT 10"
-          )
-          .all(closetOwner);
-
-    // If no wear_log exists for D-1, check yesterday's cached daily director outfits so repeat visits stay fresh
-    const prevDateStr = targetDateStr ? shiftIsoDate(targetDateStr, -1) : null;
-    const hasD1WearLog = Boolean(
-      prevDateStr && recentLogs.some((log) => String(log?.worn_date || '').slice(0, 10) === prevDateStr)
-    );
-    const previousDayCachedIds =
-      !hasD1WearLog && prevDateStr
-        ? await getPreviousDayCachedItemIds(db, closetOwner, prevDateStr)
-        : [];
-
-    const plan = prepareWeatherRecommendationPlan(weather, garments, recentLogs, ownerUser, {
-      ...baseStyleOptions,
-      previousDayItemIds: previousDayCachedIds,
-    });
-
-    const directorRateBucket = req.user?.id
-      ? `director_live:u:${req.user.id}`
-      : `director_live:ip:${req.ip || 'local'}`;
-    const directorRate = await checkDistributedRateLimit(directorRateBucket, 20, 60_000);
-
-    const directorOut = await curateDailyOutfitsWithDirector({
-      db,
-      userId: req.user?.id ?? null,
-      closetOwner,
-      targetDate: plan.targetDateStr,
-      dayTarget: resolvedDayTarget,
-      look1Style: plan.look1StyleKey,
-      look2Style: plan.look2StyleKey,
-      look1Candidates: plan.look1Candidates,
-      look2Candidates: plan.look2Candidates,
-      weatherCtx: plan.weatherCtx,
-      tpoCategory: plan.tpoCategory,
-      locationLabel: location_label ? String(location_label) : weather.cityName,
-      personalColorKey: plan.personalColorKey,
-      personalColorLabel: plan.pcDisplayLabel,
-      bodyShapeShort: plan.bodyMetrics?.shapeShortKo || '',
-      garments,
-      previousDayIds: Array.from(plan.cooldownCtx.hardPreviousDayIds),
-      isSampleDemo: isUnauthOrDemoSession,
-      allowLiveLlm: Boolean(directorRate?.allowed),
-    });
-
-    const result = assembleWeatherRecommendationsResponse(plan, weather, ownerUser, directorOut);
-    res.json({
-      ...result,
-      isClosetEmpty: false,
-      isSampleDemo: isSampleCloset,
-      isPremiumAccess,
-    });
+  registerWeatherRoutes(router, {
+    resolveAuthorizedClosets,
+    parseGarmentRow,
+    checkDistributedRateLimit,
+    requirePermission,
   });
 
   registerOutfitRoutes(router, {
@@ -4897,116 +4355,15 @@ export function createApiRouter(options = {}) {
     canWriteClosetOwner,
   });
 
-  // Wardrobe Insights & CPW Dashboard (Requirement 7.c & 12.d)
-  router.get('/analytics', async (req, res) => {
-    const analyticsRate = checkRateLimit(
-      `analytics:${req.user?.id || req.ip || 'local'}`,
-      MAX_ANALYTICS_READS_PER_WINDOW
-    );
-    if (!analyticsRate.allowed) {
-      return res.status(429).json({
-        error: `통계 조회 요청이 너무 많습니다. ${analyticsRate.retryAfterSec}초 후 다시 시도해 주세요.`,
-        code: 'RATE_LIMITED',
-        retryAfterSec: analyticsRate.retryAfterSec,
-      });
-    }
-    const authz = resolveAuthorizedClosets(req, req.query.closet, { mode: 'read' });
-    if (!authz.ok) {
-      return res.status(authz.status).json({ error: authz.error });
-    }
-    const realOnlyClosets = authz.closets.filter((c) => !isWishlistClosetKey(c));
-    if (realOnlyClosets.length === 0) {
-      return res.status(400).json({ error: '통계는 보유 중인 옷장 기준으로만 집계됩니다.' });
-    }
-    const inSpec = buildClosetInClause(realOnlyClosets, 'closet_owner');
-    const garments = (
-      await db.prepare(`SELECT * FROM garments WHERE ${inSpec.clause}`).all(...inSpec.params)
-    ).map(parseGarmentRow);
-
-    const totalItems = garments.length;
-    const totalValue = garments.reduce((acc, g) => acc + (g.price || 0), 0);
-    const totalWears = garments.reduce((acc, g) => acc + (g.wear_count || 0), 0);
-    const avgCpw = totalWears > 0 ? Math.round(totalValue / totalWears) : 0;
-
-    const nowMs = Date.now();
-    const withDaysSinceWorn = garments.map((g) => {
-      const daysUnworn = g.last_worn_date
-        ? Math.max(0, Math.floor((nowMs - new Date(g.last_worn_date).getTime()) / 86400000))
-        : 999;
-      return { ...g, daysUnworn };
-    });
-
-    const cpwRanking = [...withDaysSinceWorn]
-      .filter((g) => g.price > 0)
-      .sort((a, b) => a.cpw - b.cpw);
-
-    const bestValueItems = cpwRanking.filter((g) => g.wear_count > 0).slice(0, 6);
-
-    const sleepingItems = [...withDaysSinceWorn]
-      .filter((g) => g.wear_count <= 2 || g.daysUnworn >= 45)
-      .sort((a, b) => a.wear_count - b.wear_count || b.daysUnworn - a.daysUnworn)
-      .slice(0, 12);
-
-    const categoryDist = {};
-    const colorDist = {};
-    for (const g of garments) {
-      categoryDist[g.category] = (categoryDist[g.category] || 0) + 1;
-      if (!colorDist[g.color_name]) {
-        colorDist[g.color_name] = { count: 0, hex: g.color_hex };
-      }
-      colorDist[g.color_name].count += 1;
-    }
-
-    const sortedColors = Object.entries(colorDist)
-      .map(([name, info]) => ({
-        name,
-        count: info.count,
-        hex: info.hex,
-        sharePct: totalItems > 0 ? Math.round((info.count / totalItems) * 100) : 0,
-      }))
-      .sort((a, b) => b.count - a.count);
-
-    const sortedCategories = Object.entries(categoryDist)
-      .map(([category, count]) => ({
-        category,
-        count,
-        sharePct: totalItems > 0 ? Math.round((count / totalItems) * 100) : 0,
-      }))
-      .sort((a, b) => b.count - a.count);
-
-    const passedChecks = await db
-      .prepare(
-        `SELECT * FROM shopping_checks WHERE ${inSpec.clause} AND LOWER(TRIM(COALESCE(decision, ''))) IN ('passed', 'skip')`
-      )
-      .all(...inSpec.params);
-    const savedMoney = passedChecks.reduce((acc, c) => acc + (c.price || 0), 0);
-
-    const wornItemsCount = garments.filter((g) => (Number(g.wear_count) || 0) > 0).length;
-    const repeatWornItemsCount = garments.filter((g) => (Number(g.wear_count) || 0) >= 3).length;
-
-    res.json({
-      totalItems,
-      totalValue,
-      totalWears,
-      avgCpw,
-      wornItemsCount,
-      utilizationRate: totalItems > 0 ? Math.round((wornItemsCount / totalItems) * 100) : 0,
-      repeatUtilizationRate:
-        totalItems > 0 ? Math.round((repeatWornItemsCount / totalItems) * 100) : 0,
-      cpwRanking: cpwRanking.slice(0, 20),
-      bestValueItems,
-      sleepingItems,
-      sleepingGarments: sleepingItems,
-      categoryDist,
-      sortedCategories,
-      categoryDistribution: sortedCategories,
-      colorDist: sortedColors,
-      colorDistribution: sortedColors,
-      topColorSharePct: sortedColors[0]?.sharePct || 0,
-      topColorName: sortedColors[0]?.name || '-',
-      savedMoney,
-      passedCount: passedChecks.length,
-    });
+  registerAnalyticsRoutes(router, {
+    resolveAuthorizedClosets,
+    buildClosetInClause,
+    parseGarmentRow,
+    checkRateLimit,
+    requirePermission,
+    limits: {
+      MAX_ANALYTICS_READS_PER_WINDOW,
+    },
   });
 
   // Wave 2: Product Telemetry Event Ingestion
@@ -5139,6 +4496,15 @@ export function createApiRouter(options = {}) {
     const cleanDisplayName = resolvedDisplayName.slice(0, 60);
     const assignedRole =
       role === 'admin' ? 'admin' : role === 'site_demo' ? 'site_demo' : 'member';
+    if (assignedRole === 'admin' && !hasPermission(req.user, 'admin:manage_roles')) {
+      return res.status(403).json({
+        error: '관리자 역할을 부여하려면 역할·권한 관리(admin:manage_roles) 권한이 필요합니다.',
+        code: 'PERMISSION_DENIED',
+        requiredPermission: 'admin:manage_roles',
+        role: req.user?.role || 'guest',
+        adminContactEmail: getAdminContactEmail(),
+      });
+    }
     const rawCloset = default_closet || defaultCloset;
     const assignedCloset =
       assignedRole === 'site_demo'
@@ -5146,6 +4512,24 @@ export function createApiRouter(options = {}) {
         : rawCloset && String(rawCloset).trim()
           ? String(rawCloset).trim()
           : `closet_${cleanU}`;
+    if (assignedRole !== 'site_demo') {
+      if (assignedCloset === 'sample' || assignedCloset === 'husband' || assignedCloset === 'wife') {
+        return res.status(409).json({
+          error: '시스템 기본 옷장 키는 신규 사용자 기본 옷장으로 지정할 수 없습니다.',
+          code: 'CLOSET_KEY_CONFLICT',
+        });
+      }
+      const [existingOwnerUser, existingClosetRow] = await Promise.all([
+        db.prepare('SELECT id FROM users WHERE default_closet = ?').get(assignedCloset),
+        db.prepare('SELECT id FROM closets WHERE closet_key = ?').get(assignedCloset),
+      ]);
+      if (existingOwnerUser || existingClosetRow) {
+        return res.status(409).json({
+          error: '이미 다른 사용자가 소유 중인 옷장 키입니다.',
+          code: 'CLOSET_KEY_CONFLICT',
+        });
+      }
+    }
     const userEmail = normalizeGateEmail(email) || `${cleanU}@ainventory.kr`;
     const nowIso = new Date().toISOString();
     const vHash = computeVerificationHash(cleanU, userEmail, nowIso);
