@@ -1,11 +1,15 @@
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
 import { describe, it } from 'node:test';
 import {
   ATTENDANCE_DAILY_REWARD_I,
   ATTENDANCE_STREAK_30_BONUS_I,
   ATTENDANCE_STREAK_7_BONUS_I,
+  DEFAULT_LIGHTING_INTENSITY,
   DEFAULT_NAV_OPACITY,
   DEFAULT_STAGE_BACKGROUND_ID,
+  DEMO_CYBERPUNK_LIGHTING_INTENSITY,
   DUPLICATE_REFUND_I,
   STAGE_BACKGROUNDS,
   STORE_DRAW_COST_I,
@@ -31,6 +35,16 @@ import {
   shiftDateKeyDays,
   tierToCssSlug,
 } from '../../src/utils/stageBackgroundCatalog.ts';
+import {
+  applyDemoStageBackgroundEquip,
+  applyDemoStageLightingPatch,
+  computeShowFreeDrawBubble,
+  formatStageEquippedToast,
+  isMemberEconomySyncEligible,
+  resolveInitialStudioEconomyState,
+  resolveStudioDefaultLightingIntensity,
+  toStoreSingleDrawResult,
+} from '../../src/components/studio/useStudioStageEconomy.ts';
 
 describe('Stage Background Catalog, Gacha & Attendance Economy', () => {
   it('assigns + tiers (S+, A+, B+) to all roofless outdoor backgrounds and base tiers to indoor ones summing to 100% family weight', () => {
@@ -508,5 +522,171 @@ describe('Stage Background Catalog, Gacha & Attendance Economy', () => {
     const checkInToday = claimDailyAttendance(drawToday.nextState);
     assert.equal(checkInToday.ok, true);
     assert.equal(checkInToday.dailyRewardI, ATTENDANCE_DAILY_REWARD_I);
+  });
+});
+
+const REPO_ROOT = path.resolve(import.meta.dirname, '..', '..');
+
+describe('useStudioStageEconomy hook helpers & OutfitStudioView wiring (Step 5-1)', () => {
+  it('resolves initial demo cyberpunk vs stored economy state and default lighting intensity', () => {
+    const base = createInitialEconomyState();
+    const demoState = resolveInitialStudioEconomyState(true, base);
+    assert.equal(demoState.equippedBackgroundId, 's_cyber_megacity_plaza');
+    assert.ok(demoState.unlockedIds.includes('s_cyber_megacity_plaza'));
+    assert.equal(demoState.lightingIntensity, DEMO_CYBERPUNK_LIGHTING_INTENSITY);
+    assert.equal(base.equippedBackgroundId, DEFAULT_STAGE_BACKGROUND_ID);
+
+    const normalState = resolveInitialStudioEconomyState(false, base);
+    assert.equal(normalState, base);
+    assert.equal(resolveStudioDefaultLightingIntensity(true), DEMO_CYBERPUNK_LIGHTING_INTENSITY);
+    assert.equal(resolveStudioDefaultLightingIntensity(false), DEFAULT_LIGHTING_INTENSITY);
+  });
+
+  it('enforces member-only cloud sync eligibility for /user/economy', () => {
+    assert.equal(isMemberEconomySyncEligible(null, false), false);
+    assert.equal(isMemberEconomySyncEligible(undefined, false), false);
+    assert.equal(isMemberEconomySyncEligible({ id: 0 }, false), false);
+    assert.equal(isMemberEconomySyncEligible({ id: 7, isSampleDemo: true }, false), false);
+    assert.equal(isMemberEconomySyncEligible({ id: 42, isSampleDemo: false }, true), false);
+    assert.equal(isMemberEconomySyncEligible({ id: 42, isSampleDemo: false }, false), true);
+    assert.equal(isMemberEconomySyncEligible({ id: '99' }, false), true);
+  });
+
+  it('suppresses free daily draw bubble during onboarding or when no garments/draw remain', () => {
+    assert.equal(
+      computeShowFreeDrawBubble({
+        freeDailyDrawAvailable: true,
+        hasGarments: true,
+        onboardingStatus: 'not_started',
+      }),
+      false
+    );
+    assert.equal(
+      computeShowFreeDrawBubble({
+        freeDailyDrawAvailable: true,
+        hasGarments: true,
+        onboardingStatus: 'in_progress',
+      }),
+      false
+    );
+    assert.equal(
+      computeShowFreeDrawBubble({
+        freeDailyDrawAvailable: true,
+        hasGarments: true,
+        onboardingStatus: 'deferred',
+      }),
+      false
+    );
+    assert.equal(
+      computeShowFreeDrawBubble({
+        freeDailyDrawAvailable: true,
+        hasGarments: false,
+        onboardingStatus: 'completed',
+      }),
+      false
+    );
+    assert.equal(
+      computeShowFreeDrawBubble({
+        freeDailyDrawAvailable: false,
+        hasGarments: true,
+        onboardingStatus: 'completed',
+      }),
+      false
+    );
+    assert.equal(
+      computeShowFreeDrawBubble({
+        freeDailyDrawAvailable: true,
+        hasGarments: true,
+        onboardingStatus: 'completed',
+      }),
+      true
+    );
+    assert.equal(
+      computeShowFreeDrawBubble({
+        freeDailyDrawAvailable: true,
+        hasGarments: true,
+        onboardingStatus: undefined,
+      }),
+      true
+    );
+  });
+
+  it('immutably updates demo showcase equip & lighting without mutating input state', () => {
+    const demoState = resolveInitialStudioEconomyState(true, createInitialEconomyState());
+    const equipped = applyDemoStageBackgroundEquip(demoState, 'c_atelier_plaster');
+    assert.notEqual(equipped, demoState);
+    assert.equal(equipped.equippedBackgroundId, 'c_atelier_plaster');
+    assert.equal(demoState.equippedBackgroundId, 's_cyber_megacity_plaza');
+
+    const lockedAttempt = applyDemoStageBackgroundEquip(demoState, 's_paris_haussmann_salon');
+    assert.equal(lockedAttempt, demoState);
+    assert.equal(lockedAttempt.equippedBackgroundId, 's_cyber_megacity_plaza');
+
+    const lit = applyDemoStageLightingPatch(demoState, {
+      lightingPreset: 'moonlight',
+      lightingIntensity: 72,
+    });
+    assert.notEqual(lit, demoState);
+    assert.equal(lit.lightingPreset, 'moonlight');
+    assert.equal(lit.lightingIntensity, 72);
+    assert.equal(demoState.lightingIntensity, DEMO_CYBERPUNK_LIGHTING_INTENSITY);
+
+    const partialLit = applyDemoStageLightingPatch(lit, { lightingPreset: 'daylight' });
+    assert.equal(partialLit.lightingPreset, 'daylight');
+    assert.equal(partialLit.lightingIntensity, 72);
+  });
+
+  it('maps single draw outcomes to StoreModal format and formats bilingual equipped toast copy', () => {
+    const fresh = createInitialEconomyState();
+    const firstRoll = rollBackgroundGacha(fresh, '2026-12-13', () => 0.01);
+    const firstMapped = toStoreSingleDrawResult(firstRoll);
+    assert.equal(firstMapped.drawnItem, firstRoll.background);
+    assert.equal(firstMapped.isDuplicate, !firstRoll.isNewUnlock);
+
+    const ownedState = normalizeEconomyState({
+      ...fresh,
+      iBalance: 50,
+      lastFreeDrawDate: '2026-12-13',
+      unlockedIds: [DEFAULT_STAGE_BACKGROUND_ID, 'c_atelier_plaster'],
+    });
+    const dupRoll = rollBackgroundGacha(ownedState, '2026-12-13', () => 0.56);
+    const dupMapped = toStoreSingleDrawResult(dupRoll);
+    assert.equal(dupRoll.isNewUnlock, false);
+    assert.equal(dupMapped.isDuplicate, true);
+    assert.equal(dupMapped.drawnItem.id, dupRoll.background.id);
+
+    const koToast = formatStageEquippedToast('s_cyber_megacity_plaza', 'ko');
+    const enToast = formatStageEquippedToast('s_cyber_megacity_plaza', 'en');
+    assert.match(koToast, /S\+등급/);
+    assert.match(koToast, /배경 적용됨/);
+    assert.match(enToast, /^Equipped S\+ · /);
+  });
+
+  it('wires useStudioStageEconomy cleanly into OutfitStudioView with permission gates intact', () => {
+    const hookSrc = fs.readFileSync(
+      path.join(REPO_ROOT, 'src/components/studio/useStudioStageEconomy.ts'),
+      'utf8'
+    );
+    const studioSrc = fs.readFileSync(
+      path.join(REPO_ROOT, 'src/components/OutfitStudioView.jsx'),
+      'utf8'
+    );
+
+    assert.ok(hookSrc.split('\n').length < 800, 'useStudioStageEconomy.ts must stay <800 lines');
+    assert.doesNotMatch(hookSrc, /from\s+['"]three(?:\/|['"])/);
+    assert.doesNotMatch(hookSrc, /StoreModal\.jsx/);
+    assert.match(hookSrc, /guardUserPermission\(user,\s*'btn:outfits:store'\)/);
+    assert.match(hookSrc, /guardUserPermission\(user,\s*'btn:outfits:stage_bg'\)/);
+    assert.match(hookSrc, /onRequestPremiumFeature\('place_backdrop'/);
+    assert.match(hookSrc, /export function useStudioStageEconomy/);
+
+    assert.match(
+      studioSrc,
+      /import\s*\{\s*useStudioStageEconomy\s*\}\s*from\s*'\.\/studio\/useStudioStageEconomy\.ts';/
+    );
+    assert.doesNotMatch(studioSrc, /from\s*'\.\.\/utils\/stageBackgroundCatalog\.ts'/);
+    assert.doesNotMatch(studioSrc, /from\s*'\.\.\/services\/economyCloudSync\.ts'/);
+    assert.match(studioSrc, /isEquippedStageOutdoor/);
+    assert.match(studioSrc, /<LazyStoreModalHost/);
   });
 });

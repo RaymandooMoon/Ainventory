@@ -57,27 +57,6 @@ import {
   readTomorrowPromptShownCount,
   shouldShowTomorrowOutfitPrompt,
 } from '../utils/tomorrowPromptPolicy.ts';
-import {
-  DEFAULT_LIGHTING_INTENSITY,
-  DEMO_CYBERPUNK_LIGHTING_INTENSITY,
-  ECONOMY_STATE_EVENT,
-  STORE_MULTI_DRAW_COUNT,
-  createDemoCyberpunkEconomyState,
-  consumeGuaranteedPrism,
-  equipStageBackground,
-  getStageBackgroundById,
-  hasFreeDailyDrawRemaining,
-  loadStoredEconomyState,
-  rollBackgroundGacha,
-  rollBackgroundGachaMulti,
-  saveStoredEconomyState,
-  updateStageLightingSettings,
-} from '../utils/stageBackgroundCatalog.ts';
-import {
-  buildEconomyCloudPayload,
-  mergeRemoteEconomyState,
-  shouldPushMergedEconomyToCloud,
-} from '../services/economyCloudSync.ts';
 import LazyStoreModalHost from './gacha/LazyStoreModalHost.tsx';
 import Studio25DCanvas from './Studio25DCanvas.jsx';
 import StudioUvSuggestionCard from './StudioUvSuggestionCard.jsx';
@@ -88,6 +67,7 @@ import StudioWardrobeDrawer from './studio/StudioWardrobeDrawer.tsx';
 import StudioWeatherIslandContent, {
   StudioWeatherCondIcon,
 } from './studio/StudioWeatherIslandContent.tsx';
+import { useStudioStageEconomy } from './studio/useStudioStageEconomy.ts';
 import {
   DEFAULT_CITIES,
   DEFAULT_SCENARIOS,
@@ -397,13 +377,34 @@ export default function OutfitStudioView({
     }, STUDIO_TIMING_MS.goldTitleAnimationMs);
   }, []);
 
-  const [economyState, setEconomyState] = useState(() =>
-    isDemoShowcaseAccount
-      ? createDemoCyberpunkEconomyState(loadStoredEconomyState())
-      : loadStoredEconomyState()
-  );
-  const [bgPickerOpen, setBgPickerOpen] = useState(false);
-  const [storeOpen, setStoreOpen] = useState(false);
+  const {
+    economyState,
+    equippedStageBg,
+    isEquippedStageOutdoor,
+    freeDailyDrawAvailable,
+    showFreeDrawBubble,
+    defaultLightingIntensity,
+    bgPickerOpen,
+    storeOpen,
+    handleOpenBackgroundPicker,
+    handleCloseBgPicker,
+    handleOpenStoreFromHeader,
+    handleOpenStoreFromBgPicker,
+    handleCloseStore,
+    handleSelectStageBackground,
+    handleUpdateStageLighting,
+    handlePerformStoreDraw,
+    handlePerformStoreMultiDraw,
+    handleConsumeGuaranteedPrism,
+  } = useStudioStageEconomy({
+    user,
+    isDemoShowcaseAccount,
+    hasGarments: garments.length > 0,
+    lang,
+    showToast,
+    onRequestPremiumFeature,
+  });
+
   const [placeBackdropPref, setPlaceBackdropPref] = useState(() => getStoredPlaceBackdropPref());
   const [placeBackdropData, setPlaceBackdropData] = useState(EMPTY_PLACE_BACKDROP_DATA);
   const [placeBackdropRefreshNonce, setPlaceBackdropRefreshNonce] = useState(0);
@@ -424,166 +425,6 @@ export default function OutfitStudioView({
       return next;
     });
   }, []);
-
-  useEffect(() => {
-    if (isDemoShowcaseAccount) {
-      setEconomyState((prev) => createDemoCyberpunkEconomyState(prev));
-    } else {
-      setEconomyState(loadStoredEconomyState());
-    }
-  }, [isDemoShowcaseAccount]);
-
-  useEffect(() => {
-    const syncEconomy = (ev) => {
-      const incoming = ev?.detail ? ev.detail : loadStoredEconomyState();
-      setEconomyState(
-        isDemoShowcaseAccount ? createDemoCyberpunkEconomyState(incoming) : incoming
-      );
-    };
-    window.addEventListener(ECONOMY_STATE_EVENT, syncEconomy);
-    window.addEventListener('storage', syncEconomy);
-    return () => {
-      window.removeEventListener(ECONOMY_STATE_EVENT, syncEconomy);
-      window.removeEventListener('storage', syncEconomy);
-    };
-  }, [isDemoShowcaseAccount]);
-
-  const freeDailyDrawAvailable = hasFreeDailyDrawRemaining(economyState, getLocalDateKey());
-  const equippedStageBg = useMemo(
-    () => getStageBackgroundById(economyState?.equippedBackgroundId),
-    [economyState?.equippedBackgroundId]
-  );
-  const isEquippedStageOutdoor = Boolean(equippedStageBg.isOutdoor);
-
-  const handleSelectStageBackground = useCallback(
-    (bgId) => {
-      if (isDemoShowcaseAccount) {
-        setEconomyState((prev) =>
-          prev.unlockedIds.includes(bgId) ? { ...prev, equippedBackgroundId: bgId } : prev
-        );
-      } else {
-        const next = equipStageBackground(bgId);
-        setEconomyState(next);
-      }
-      const item = getStageBackgroundById(bgId);
-      showToast?.(
-        tx(
-          lang,
-          `${item.tier}등급 '${item.nameKo}' 배경 적용됨`,
-          `Equipped ${item.tier} · ${item.nameEn}`
-        )
-      );
-    },
-    [isDemoShowcaseAccount, lang, showToast]
-  );
-
-  const handleUpdateStageLighting = useCallback(
-    (patch) => {
-      if (isDemoShowcaseAccount) {
-        setEconomyState((prev) => ({
-          ...prev,
-          ...(patch?.lightingPreset !== undefined ? { lightingPreset: patch.lightingPreset } : {}),
-          ...(patch?.lightingIntensity !== undefined
-            ? { lightingIntensity: patch.lightingIntensity }
-            : {}),
-        }));
-        return;
-      }
-      const next = updateStageLightingSettings(patch);
-      setEconomyState(next);
-    },
-    [isDemoShowcaseAccount]
-  );
-
-  const isMemberEconomyAccount = Boolean(
-    user && Number(user.id) > 0 && !user.isSampleDemo && !isDemoShowcaseAccount
-  );
-  const economyCloudHydratedRef = useRef(false);
-  const economyPutQueueRef = useRef(Promise.resolve());
-
-  useEffect(() => {
-    economyCloudHydratedRef.current = false;
-    if (!isMemberEconomyAccount) {
-      return undefined;
-    }
-    let cancelled = false;
-    (async () => {
-      try {
-        const res = await apiFetch('/user/economy');
-        const remote = res?.state || res?.economy;
-        if (cancelled) return;
-        if (remote) {
-          const local = loadStoredEconomyState();
-          const merged = mergeRemoteEconomyState(local, remote);
-          const saved = saveStoredEconomyState(merged);
-          if (!cancelled) setEconomyState(saved);
-          if (shouldPushMergedEconomyToCloud(saved, remote)) {
-            const payload = JSON.stringify(buildEconomyCloudPayload(saved, true));
-            economyPutQueueRef.current = economyPutQueueRef.current
-              .then(() => apiFetch('/user/economy', { method: 'PUT', body: payload }))
-              .catch(() => {});
-          }
-        }
-        economyCloudHydratedRef.current = true;
-      } catch {
-        // Offline fallback keeps local state; hydrated stays false so writes safely merge
-      }
-    })();
-    return () => {
-      cancelled = true;
-    };
-  }, [isMemberEconomyAccount, user?.id]);
-
-  const persistStudioEconomyChange = useCallback(
-    (nextEconomy) => {
-      const saved = saveStoredEconomyState(nextEconomy);
-      setEconomyState(saved);
-      if (isMemberEconomyAccount) {
-        const useSafeMerge = !economyCloudHydratedRef.current;
-        const payload = JSON.stringify(buildEconomyCloudPayload(saved, useSafeMerge));
-        economyPutQueueRef.current = economyPutQueueRef.current
-          .then(() => apiFetch('/user/economy', { method: 'PUT', body: payload }))
-          .catch(() => {});
-      }
-      return saved;
-    },
-    [isMemberEconomyAccount]
-  );
-
-  const handlePerformStoreDraw = useCallback(() => {
-    const outcome = rollBackgroundGacha(economyState, getLocalDateKey());
-    if (outcome.ok) {
-      persistStudioEconomyChange(outcome.nextState);
-    }
-    return {
-      ...outcome,
-      drawnItem: outcome.background,
-      isDuplicate: !outcome.isNewUnlock,
-    };
-  }, [economyState, persistStudioEconomyChange]);
-
-  const handlePerformStoreMultiDraw = useCallback(() => {
-    const outcome = rollBackgroundGachaMulti(economyState, STORE_MULTI_DRAW_COUNT);
-    if (outcome.ok) {
-      persistStudioEconomyChange(outcome.nextState);
-    }
-    return outcome;
-  }, [economyState, persistStudioEconomyChange]);
-
-  const handleConsumeGuaranteedPrism = useCallback(
-    (prismTier) => {
-      const outcome = consumeGuaranteedPrism(economyState, prismTier);
-      if (outcome.ok) {
-        persistStudioEconomyChange(outcome.nextState);
-      }
-      return {
-        ...outcome,
-        drawnItem: outcome.background,
-        isDuplicate: !outcome.isNewUnlock,
-      };
-    },
-    [economyState, persistStudioEconomyChange]
-  );
 
   const activeParentTab = useMemo(
     () => resolveParentFittingTab(activeSlotKey),
@@ -1277,10 +1118,10 @@ export default function OutfitStudioView({
   );
 
   const handleOpenMapAdjusterFromPicker = useCallback(() => {
-    setBgPickerOpen(false);
+    handleCloseBgPicker();
     handleUpdatePlaceBackdropPref({ enabled: true, sourceMode: 'street_view' });
     setMapAdjusterOpen(true);
-  }, [handleUpdatePlaceBackdropPref]);
+  }, [handleCloseBgPicker, handleUpdatePlaceBackdropPref]);
 
   // Low-priority background preload of sibling Street View headings (0°/90°/180°/270°) & next Place Photo
   // so changing viewing direction or cycling photos applies instantaneously (0ms blank flash).
@@ -2774,17 +2615,6 @@ export default function OutfitStudioView({
     }
   }, [effectiveTopTuckMode, lang, showToast]);
 
-  const handleOpenStoreFromHeader = () => {
-    if (!guardUserPermission(user, 'btn:outfits:store')) return;
-    triggerHaptic('selection');
-    setStoreOpen(true);
-  };
-
-  const handleOpenStoreFromBgPicker = () => {
-    if (!guardUserPermission(user, 'btn:outfits:store')) return;
-    setStoreOpen(true);
-  };
-
   const handleSelectSubSlotKey = (nextSlotKey) => {
     setSelectedInspectorId(null);
     setActiveSlotKey(nextSlotKey);
@@ -2887,13 +2717,6 @@ export default function OutfitStudioView({
       )
     );
   };
-
-  const showFreeDrawBubble =
-    freeDailyDrawAvailable &&
-    garments.length > 0 &&
-    user?.onboarding?.status !== 'not_started' &&
-    user?.onboarding?.status !== 'in_progress' &&
-    user?.onboarding?.status !== 'deferred';
 
   const resolvedOotdTitle =
     outfitTitle.trim() ||
@@ -3070,14 +2893,7 @@ export default function OutfitStudioView({
             onSelectPlaceMapSpot={handleSelectPlaceMapSpot}
             onChangePlaceBackdropHeading={handleChangePlaceBackdropHeading}
             onResetPlaceMapSpot={handleResetPlaceMapSpot}
-            onOpenBackgroundPicker={() => {
-              if (!guardUserPermission(user, 'btn:outfits:stage_bg')) return;
-              if (onRequestPremiumFeature) {
-                onRequestPremiumFeature('place_backdrop', () => setBgPickerOpen(true));
-                return;
-              }
-              setBgPickerOpen(true);
-            }}
+            onOpenBackgroundPicker={handleOpenBackgroundPicker}
             onRequestPremiumFeature={onRequestPremiumFeature}
             onOpenMobileDrawer={() => setMobileSheetOpen(true)}
             onOpenAddGarment={handleOpenAddGarment}
@@ -3214,7 +3030,7 @@ export default function OutfitStudioView({
         onDeclineTomorrowPrompt={handleDeclineTomorrowPrompt}
         onConfirmTomorrowPrompt={handleConfirmTomorrowPrompt}
         bgPickerOpen={bgPickerOpen}
-        onCloseBgPicker={() => setBgPickerOpen(false)}
+        onCloseBgPicker={handleCloseBgPicker}
         economyState={economyState}
         onSelectStageBackground={handleSelectStageBackground}
         onUpdateStageLighting={handleUpdateStageLighting}
@@ -3229,9 +3045,7 @@ export default function OutfitStudioView({
         onRefreshPlaceBackdrop={handleRefreshPlaceBackdrop}
         streetViewUnavailable={isLiveSvUnavailableForTarget}
         streetViewBillingRequired={liveSvBillingError}
-        defaultLightingIntensity={
-          isDemoShowcaseAccount ? DEMO_CYBERPUNK_LIGHTING_INTENSITY : DEFAULT_LIGHTING_INTENSITY
-        }
+        defaultLightingIntensity={defaultLightingIntensity}
         calendarSavedModal={calendarSavedModal}
         onDismissCalendarSavedModal={() => setCalendarSavedModal(null)}
         onCloseCalendarSavedModal={handleCloseCalendarSavedModal}
@@ -3253,7 +3067,7 @@ export default function OutfitStudioView({
       {/* In-App Stage Background Store & Tiered Gacha Modal (lazy-loaded on first open) */}
       <LazyStoreModalHost
         open={storeOpen}
-        onClose={() => setStoreOpen(false)}
+        onClose={handleCloseStore}
         lang={lang}
         economyState={economyState}
         onPerformDraw={handlePerformStoreDraw}

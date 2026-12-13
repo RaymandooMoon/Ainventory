@@ -840,6 +840,7 @@ export const USER_PROCESS_MAP: readonly UserProcessJourney[] = Object.freeze([
     },
     sourceFiles: [
       'src/components/OutfitStudioView.jsx',
+      'src/components/studio/useStudioStageEconomy.ts',
       'src/components/StoreModal.jsx',
       'src/components/BackgroundPickerModal.jsx',
       'src/components/gacha/GachaFullScreenPortal.tsx',
