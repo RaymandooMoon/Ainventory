@@ -21,7 +21,6 @@ import {
   resolveParentFittingTab,
 } from '../services/fittingRenderer.ts';
 import { SEASON_BEST_SWATCHES } from '../services/skinToneAnalyzer.ts';
-import { formatKoreanDistrictLocation } from '../services/vtonQualityControl.ts';
 import { VALID_LOOK_STYLE_KEYS } from '../shared/outfitStylingEngine.js';
 import { hasPremiumFeatureAccess } from '../shared/premiumFeatures.js';
 import {
@@ -68,6 +67,7 @@ import StudioWeatherIslandContent, {
   StudioWeatherCondIcon,
 } from './studio/StudioWeatherIslandContent.tsx';
 import { useStudioStageEconomy } from './studio/useStudioStageEconomy.ts';
+import { useStudioPlaceBackdrop } from './studio/useStudioPlaceBackdrop.ts';
 import {
   DEFAULT_CITIES,
   DEFAULT_SCENARIOS,
@@ -114,35 +114,10 @@ import {
   applyStylingDensityFilter,
   getStoredSelectedPlace,
   getStoredStylingPreference,
-  inferTpoFromPlaceTypes,
   saveStoredSelectedPlace,
   saveStoredStylingPreference,
 } from '../services/stylingPreferenceStore.ts';
-import {
-  autocompleteDestinationPlaces,
-  buildPlacePhotoProxyUrl,
-  buildStreetViewProxyUrl,
-  createPlacesSessionToken,
-  fetchDestinationPlaceDetails,
-  fetchPlaceBackdropBundle,
-  notifyGmpQuotaExceeded,
-  peekCachedPlaceBackdropBundle,
-  preloadBackdropImage,
-  searchDestinationPlacesWithLocation,
-} from '../services/mapsClientService.ts';
-import { filterPlacesByEyeLevelStreetView } from '../services/streetViewProbeService.ts';
-import {
-  EMPTY_PLACE_BACKDROP_DATA,
-  STREET_VIEW_HEADING_OPTIONS,
-  getStoredPlaceBackdropPref,
-  resolveActivePlaceBackdropVisual,
-  saveStoredPlaceBackdropPref,
-} from '../services/placeBackdropStore.ts';
-import {
-  PLACE_PHOTO_PROXY_MAX_HEIGHT,
-  PLACE_PHOTO_PROXY_MAX_WIDTH,
-  STREET_VIEW_PORTRAIT_PITCH,
-} from '../utils/placeBackdropOptics.ts';
+import { notifyGmpQuotaExceeded } from '../services/mapsClientService.ts';
 import '../styles/atelierTokens.css';
 import '../styles/sharedClosetWishlist.css';
 import './OutfitWardrobeDrawer.css';
@@ -289,22 +264,11 @@ export default function OutfitStudioView({
   const scenarioSnapshotsRef = useRef({});
   const ensuredSeedClosetsRef = useRef(new Set());
 
-  const [cityKey, setCityKey] = useState('seoul');
+  const [cityKey] = useState('seoul');
   const [scenarioKey, setScenarioKey] = useState('live');
   const [dayTarget, setDayTarget] = useState('today');
-  const [gpsCoords, setGpsCoords] = useState(null);
-  const [locatingGps, setLocatingGps] = useState(false);
+  const [gpsCoords] = useState(null);
   const [selectedPlace, setSelectedPlace] = useState(() => getStoredSelectedPlace());
-  const [placeQuery, setPlaceQuery] = useState('');
-  const [placeSuggestions, setPlaceSuggestions] = useState([]);
-  const [placeSearching, setPlaceSearching] = useState(false);
-  const [placePickingId, setPlacePickingId] = useState(null);
-  const [placeSearchError, setPlaceSearchError] = useState('');
-  const [streetViewOnlySearch, setStreetViewOnlySearch] = useState(true);
-  const [placeSearchFilteredOutCount, setPlaceSearchFilteredOutCount] = useState(0);
-  const placeSessionTokenRef = useRef(createPlacesSessionToken());
-  const placeSearchTimerRef = useRef(null);
-  const placeSearchSeqRef = useRef(0);
 
   const [stylingPref, setStylingPref] = useState(() => getStoredStylingPreference());
   const stylingPrefRef = useRef(stylingPref);
@@ -321,9 +285,6 @@ export default function OutfitStudioView({
     return () => {
       window.removeEventListener(STYLING_PREF_EVENT, syncPref);
       window.removeEventListener('storage', syncPref);
-      if (placeSearchTimerRef.current) {
-        clearTimeout(placeSearchTimerRef.current);
-      }
     };
   }, []);
 
@@ -404,27 +365,6 @@ export default function OutfitStudioView({
     showToast,
     onRequestPremiumFeature,
   });
-
-  const [placeBackdropPref, setPlaceBackdropPref] = useState(() => getStoredPlaceBackdropPref());
-  const [placeBackdropData, setPlaceBackdropData] = useState(EMPTY_PLACE_BACKDROP_DATA);
-  const [placeBackdropRefreshNonce, setPlaceBackdropRefreshNonce] = useState(0);
-  const [failedBackdropUrls, setFailedBackdropUrls] = useState(() => new Set());
-  const [liveSvUnavailableKey, setLiveSvUnavailableKey] = useState('');
-  const [liveSvBillingError, setLiveSvBillingError] = useState(false);
-  const [liveSvCopyright, setLiveSvCopyright] = useState(null);
-  const [mapAdjusterOpen, setMapAdjusterOpen] = useState(false);
-  const [customBackdropSpot, setCustomBackdropSpot] = useState(null);
-  const prevBackdropTargetKeyRef = useRef('');
-
-  const handleUpdatePlaceBackdropPref = useCallback((patch) => {
-    setPlaceBackdropPref((prev) => {
-      const next = saveStoredPlaceBackdropPref({ ...prev, ...patch });
-      if (!next.enabled) {
-        setMapAdjusterOpen(false);
-      }
-      return next;
-    });
-  }, []);
 
   const activeParentTab = useMemo(
     () => resolveParentFittingTab(activeSlotKey),
@@ -821,357 +761,41 @@ export default function OutfitStudioView({
     scenarioKey === 'rainy_cool' || weather?.isRainy || weather?.isRaining
   );
 
-  // Conditional Google Maps Real-Place Backdrop auto-refresh (strictly fetches ONLY when enabled)
-  const backdropTargetPlaceId = selectedPlace?.placeId || '';
-  const backdropTargetLat =
-    selectedPlace && Number.isFinite(selectedPlace.lat)
-      ? Number(selectedPlace.lat)
-      : Number.isFinite(Number(weather?.latitude))
-        ? Number(weather.latitude)
-        : null;
-  const backdropTargetLng =
-    selectedPlace && Number.isFinite(selectedPlace.lng)
-      ? Number(selectedPlace.lng)
-      : Number.isFinite(Number(weather?.longitude))
-        ? Number(weather.longitude)
-        : null;
-  const backdropTargetQuery = selectedPlace?.name || weather?.cityName || '';
-  const backdropTargetKey = `${backdropTargetPlaceId}|${backdropTargetLat ?? ''}|${backdropTargetLng ?? ''}|${backdropTargetQuery}`;
-
-  useEffect(() => {
-    if (!placeBackdropPref.enabled) {
-      return undefined;
-    }
-    if (!backdropTargetPlaceId && backdropTargetLat === null && !backdropTargetQuery) {
-      return undefined;
-    }
-
-    const targetChanged =
-      prevBackdropTargetKeyRef.current !== '' &&
-      prevBackdropTargetKeyRef.current !== backdropTargetKey;
-    prevBackdropTargetKeyRef.current = backdropTargetKey;
-
-    const controller = new AbortController();
-    let cancelled = false;
-
-    const loadBackdrop = async () => {
-      if (targetChanged) {
-        setPlaceBackdropPref((prev) =>
-          prev.selectedPhotoIndex === 0
-            ? prev
-            : saveStoredPlaceBackdropPref({ ...prev, selectedPhotoIndex: 0 })
-        );
-        setFailedBackdropUrls(new Set());
-      }
-
-      // Instant 0ms hydration when the destination was already loaded in this session
-      const cachedBundle =
-        placeBackdropRefreshNonce === 0
-          ? peekCachedPlaceBackdropBundle({
-              placeId: backdropTargetPlaceId || null,
-              lat: backdropTargetLat,
-              lng: backdropTargetLng,
-              query: backdropTargetQuery,
-              lang,
-            })
-          : null;
-      if (cachedBundle) {
-        setPlaceBackdropData({
-          ...cachedBundle,
-          loading: false,
-          error: null,
-          quotaExceeded: false,
-        });
-        return;
-      }
-
-      await Promise.resolve();
-      if (cancelled || controller.signal.aborted) return;
-
-      setPlaceBackdropData((prev) => ({
-        ...prev,
-        loading: true,
-        error: null,
-        quotaExceeded: false,
-      }));
-
-      try {
-        const bundle = await fetchPlaceBackdropBundle({
-          placeId: backdropTargetPlaceId || null,
-          lat: backdropTargetLat,
-          lng: backdropTargetLng,
-          query: backdropTargetQuery,
-          lang,
-          signal: controller.signal,
-          bypassCache: placeBackdropRefreshNonce > 0,
-        });
-        if (cancelled || controller.signal.aborted) return;
-        setPlaceBackdropData({
-          ...bundle,
-          loading: false,
-          error: null,
-          quotaExceeded: false,
-        });
-      } catch (err) {
-        if (cancelled || controller.signal.aborted) return;
-        const isQuota = err instanceof Error && err.message === 'QUOTA_EXCEEDED';
-        setPlaceBackdropData((prev) => ({
-          ...prev,
-          photos: [],
-          streetView: EMPTY_PLACE_BACKDROP_DATA.streetView,
-          loading: false,
-          quotaExceeded: isQuota,
-          error: isQuota
-            ? tx(
-                lang,
-                'Google Maps 할당량 한도에 도달해 기본 스튜디오 배경을 유지합니다.',
-                'Google Maps quota reached; keeping your default studio backdrop.'
-              )
-            : tx(
-                lang,
-                '장소 배경을 불러오지 못해 기본 스튜디오 배경을 유지합니다.',
-                'Unable to load place backdrop; keeping your studio backdrop.'
-              ),
-        }));
-      }
-    };
-
-    void loadBackdrop();
-    return () => {
-      cancelled = true;
-      controller.abort();
-    };
-  }, [
-    placeBackdropPref.enabled,
-    backdropTargetKey,
-    backdropTargetPlaceId,
-    backdropTargetLat,
-    backdropTargetLng,
-    backdropTargetQuery,
-    placeBackdropRefreshNonce,
-    lang,
-  ]);
-
-  const isLiveSvUnavailableForTarget = Boolean(
-    liveSvUnavailableKey && liveSvUnavailableKey === backdropTargetKey
-  );
-
-  const activeCustomSpot =
-    customBackdropSpot && customBackdropSpot.targetKey === backdropTargetKey
-      ? customBackdropSpot
-      : null;
-
-  const activePlaceBackdrop = useMemo(() => {
-    const initialLat =
-      typeof selectedPlace?.streetViewLat === 'number' && Number.isFinite(selectedPlace.streetViewLat)
-        ? selectedPlace.streetViewLat
-        : backdropTargetLat ?? 37.5636;
-    const initialLng =
-      typeof selectedPlace?.streetViewLng === 'number' && Number.isFinite(selectedPlace.streetViewLng)
-        ? selectedPlace.streetViewLng
-        : backdropTargetLng ?? 126.9826;
-    const resolvedLat = activeCustomSpot ? activeCustomSpot.lat : initialLat;
-    const resolvedLng = activeCustomSpot ? activeCustomSpot.lng : initialLng;
-
-    // When the user manually drags/taps a spot on the bottom Google Map adjuster,
-    // override Street View panoId immediately with zero extra Places API roundtrips.
-    const effectiveBackdropData = activeCustomSpot
-      ? {
-          ...placeBackdropData,
-          lat: activeCustomSpot.lat,
-          lng: activeCustomSpot.lng,
-          streetView: {
-            available: true,
-            panoId: activeCustomSpot.panoId,
-            copyright: activeCustomSpot.copyright || '© Google',
-            date: null,
-            reportProblemLink: `https://cbks0.googleapis.com/cbk?output=report&panoid=${encodeURIComponent(
-              activeCustomSpot.panoId
-            )}&cb_client=api&cbp=1,0,,0,0`,
-          },
-        }
-      : placeBackdropData;
-
-    const resolved = resolveActivePlaceBackdropVisual({
-      pref: placeBackdropPref,
-      data: effectiveBackdropData,
-      fallbackLat: resolvedLat,
-      fallbackLng: resolvedLng,
-      fallbackPlaceName: backdropTargetQuery || selectedPlace?.name || weather?.cityName || '',
-      fallbackStreetViewPanoId:
-        activeCustomSpot?.panoId || selectedPlace?.streetViewPanoId || null,
-      fallbackStreetViewCopyright:
-        activeCustomSpot?.copyright || selectedPlace?.streetViewCopyright || null,
-      liveStreetViewUnavailable: isLiveSvUnavailableForTarget || liveSvBillingError,
-      buildPhotoUrl: (photoName) =>
-        buildPlacePhotoProxyUrl(
-          photoName,
-          PLACE_PHOTO_PROXY_MAX_WIDTH,
-          PLACE_PHOTO_PROXY_MAX_HEIGHT
-        ),
-      buildStreetViewUrl: (panoId, heading) =>
-        buildStreetViewProxyUrl(panoId, heading, STREET_VIEW_PORTRAIT_PITCH),
-    });
-    const isBrokenImage = Boolean(resolved.imageUrl && failedBackdropUrls.has(resolved.imageUrl));
-    if (!resolved.active || (!resolved.imageUrl && !resolved.liveMapMode) || isBrokenImage) {
-      return { ...resolved, active: false, imageUrl: null, liveMapMode: null };
-    }
-    return {
-      ...resolved,
-      lat: resolvedLat,
-      lng: resolvedLng,
-      initialLat,
-      initialLng,
-      hasCustomSpot: Boolean(activeCustomSpot),
-      panoQuality: activeCustomSpot?.panoQuality || null,
-      streetViewPanoId:
-        activeCustomSpot?.panoId ||
-        placeBackdropData?.streetView?.panoId ||
-        selectedPlace?.streetViewPanoId ||
-        null,
-      streetViewCopyright:
-        activeCustomSpot?.copyright ||
-        liveSvCopyright ||
-        selectedPlace?.streetViewCopyright ||
-        resolved.streetViewCopyright,
-      onLiveStatusChange: (status) => {
-        if (status?.billingError || status?.authFailed) {
-          setLiveSvBillingError(true);
-          setLiveSvUnavailableKey('');
-          setLiveSvCopyright(null);
-        } else if (!status?.available) {
-          setLiveSvBillingError(false);
-          setLiveSvUnavailableKey(backdropTargetKey);
-          setLiveSvCopyright(null);
-        } else {
-          setLiveSvBillingError(false);
-          setLiveSvUnavailableKey('');
-          if (status.copyright) setLiveSvCopyright(status.copyright);
-        }
-      },
-      onImageError: () => {
-        const brokenUrl = resolved.imageUrl;
-        if (!brokenUrl) return;
-        setFailedBackdropUrls((prev) => {
-          const next = new Set(prev);
-          next.add(brokenUrl);
-          return next;
-        });
-        if (
-          resolved.sourceMode === 'place_photo' &&
-          placeBackdropData.photos.length > 1 &&
-          resolved.photoIndex + 1 < placeBackdropData.photos.length
-        ) {
-          handleUpdatePlaceBackdropPref({ selectedPhotoIndex: resolved.photoIndex + 1 });
-        }
-      },
-    };
-  }, [
-    activeCustomSpot,
-    placeBackdropPref,
-    placeBackdropData,
-    backdropTargetKey,
-    backdropTargetLat,
-    backdropTargetLng,
-    backdropTargetQuery,
-    selectedPlace?.name,
-    selectedPlace?.streetViewLat,
-    selectedPlace?.streetViewLng,
-    selectedPlace?.streetViewPanoId,
-    selectedPlace?.streetViewCopyright,
-    weather?.cityName,
-    isLiveSvUnavailableForTarget,
-    liveSvBillingError,
-    liveSvCopyright,
-    failedBackdropUrls,
-    handleUpdatePlaceBackdropPref,
-  ]);
-
-  const handleSelectPlaceMapSpot = useCallback(
-    (spot) => {
-      if (!spot?.panoId || !Number.isFinite(spot.lat) || !Number.isFinite(spot.lng)) return;
-      setCustomBackdropSpot({
-        targetKey: backdropTargetKey,
-        lat: spot.lat,
-        lng: spot.lng,
-        panoId: spot.panoId,
-        copyright: spot.copyright || '© Google',
-        panoQuality: spot.panoQuality || 'ground_street',
-      });
-      setLiveSvUnavailableKey('');
-      setLiveSvBillingError(false);
-      setLiveSvCopyright(spot.copyright || '© Google');
-      handleUpdatePlaceBackdropPref({ enabled: true, sourceMode: 'street_view' });
-    },
-    [backdropTargetKey, handleUpdatePlaceBackdropPref]
-  );
-
-  const handleResetPlaceMapSpot = useCallback(() => {
-    setCustomBackdropSpot(null);
+  const handleDestinationPlaceSelected = useCallback((nextPlace) => {
+    scenarioSnapshotsRef.current = {};
+    userModifiedSlotsRef.current = false;
+    forceAutoApplyWeatherRef.current = true;
+    setSelectedPlace(nextPlace);
+    saveStoredSelectedPlace(nextPlace);
   }, []);
 
-  const handleChangePlaceBackdropHeading = useCallback(
-    (nextHeading) => {
-      handleUpdatePlaceBackdropPref({ streetViewHeading: nextHeading });
-    },
-    [handleUpdatePlaceBackdropPref]
-  );
-
-  const handleOpenMapAdjusterFromPicker = useCallback(() => {
-    handleCloseBgPicker();
-    handleUpdatePlaceBackdropPref({ enabled: true, sourceMode: 'street_view' });
-    setMapAdjusterOpen(true);
-  }, [handleCloseBgPicker, handleUpdatePlaceBackdropPref]);
-
-  // Low-priority background preload of sibling Street View headings (0°/90°/180°/270°) & next Place Photo
-  // so changing viewing direction or cycling photos applies instantaneously (0ms blank flash).
-  useEffect(() => {
-    if (!placeBackdropPref.enabled || !activePlaceBackdrop?.active || !activePlaceBackdrop?.imageUrl) {
-      return undefined;
-    }
-    const timer = window.setTimeout(() => {
-      if (activePlaceBackdrop.sourceMode === 'street_view' && activePlaceBackdrop.streetViewPanoId) {
-        const currentHeading = activePlaceBackdrop.streetViewHeading ?? 0;
-        for (const opt of STREET_VIEW_HEADING_OPTIONS) {
-          if (opt.heading === currentHeading) continue;
-          preloadBackdropImage(
-            buildStreetViewProxyUrl(
-              activePlaceBackdrop.streetViewPanoId,
-              opt.heading,
-              STREET_VIEW_PORTRAIT_PITCH
-            )
-          );
-        }
-      } else if (
-        activePlaceBackdrop.sourceMode === 'place_photo' &&
-        Array.isArray(placeBackdropData.photos) &&
-        placeBackdropData.photos.length > 1
-      ) {
-        const nextIdx = (activePlaceBackdrop.photoIndex + 1) % placeBackdropData.photos.length;
-        const nextPhoto = placeBackdropData.photos[nextIdx];
-        if (nextPhoto?.photoName) {
-          preloadBackdropImage(
-            buildPlacePhotoProxyUrl(
-              nextPhoto.photoName,
-              PLACE_PHOTO_PROXY_MAX_WIDTH,
-              PLACE_PHOTO_PROXY_MAX_HEIGHT
-            )
-          );
-        }
-      }
-    }, STUDIO_TIMING_MS.streetViewPreloadDelayMs);
-
-    return () => window.clearTimeout(timer);
-  }, [
-    placeBackdropPref.enabled,
-    activePlaceBackdrop?.active,
-    activePlaceBackdrop?.imageUrl,
-    activePlaceBackdrop?.sourceMode,
-    activePlaceBackdrop?.streetViewPanoId,
-    activePlaceBackdrop?.streetViewHeading,
-    activePlaceBackdrop?.photoIndex,
-    placeBackdropData.photos,
-  ]);
+  const {
+    placeBackdropPref,
+    placeBackdropData,
+    backdropTargetQuery,
+    activePlaceBackdrop,
+    isLiveSvUnavailableForTarget,
+    liveSvBillingError,
+    mapAdjusterOpen,
+    handleUpdatePlaceBackdropPref,
+    handleUpdatePlaceBackdropBlur,
+    handleSelectPlaceMapSpot,
+    handleResetPlaceMapSpot,
+    handleChangePlaceBackdropHeading,
+    handleOpenMapAdjusterFromPicker,
+    handleTogglePlaceMapAdjuster,
+    handleClosePlaceMapAdjuster,
+    handleRefreshPlaceBackdrop,
+    handleSelectVerifiedStreetViewPlace,
+  } = useStudioPlaceBackdrop({
+    selectedPlace,
+    weather,
+    lang,
+    showToast,
+    onRequestPremiumFeature,
+    onCloseBgPicker: handleCloseBgPicker,
+    onDestinationPlaceSelected: handleDestinationPlaceSelected,
+  });
 
   // Auto-seed 5 material items ONLY for built-in showcase closets (`sample`, `husband`, `wife`) —
   // never pollute a real member's personal closet with unrequested accessories or underwear.
@@ -1641,198 +1265,6 @@ export default function OutfitStudioView({
     [selectedPlace, cityKey, gpsCoords, cities, weather, lang]
   );
 
-  const handleSelectCity = (nextCity) => {
-    scenarioSnapshotsRef.current = {};
-    userModifiedSlotsRef.current = false;
-    forceAutoApplyWeatherRef.current = true;
-    setManualRainUmbrellaCleared(false);
-    activeRecIdRef.current = null;
-    setActiveRecId(null);
-    setSelectedPlace(null);
-    saveStoredSelectedPlace(null);
-    setCityKey(nextCity);
-    triggerHaptic('selection');
-  };
-
-  const runDestinationPlaceSearch = (rawInput, onlyStreetView = streetViewOnlySearch) => {
-    setPlaceSearchError('');
-    if (placeSearchTimerRef.current) {
-      clearTimeout(placeSearchTimerRef.current);
-    }
-    const trimmed = String(rawInput || '').trim();
-    if (trimmed.length < 2) {
-      placeSearchSeqRef.current += 1;
-      setPlaceSuggestions([]);
-      setPlaceSearchFilteredOutCount(0);
-      setPlaceSearching(false);
-      return;
-    }
-    const reqSeq = ++placeSearchSeqRef.current;
-    setPlaceSearching(true);
-    placeSearchTimerRef.current = setTimeout(async () => {
-      try {
-        if (onlyStreetView) {
-          const candidates = await searchDestinationPlacesWithLocation({
-            input: trimmed,
-            lang,
-            lat: gpsCoords?.lat,
-            lng: gpsCoords?.lon,
-          });
-          if (placeSearchSeqRef.current !== reqSeq) return;
-          const verified = await filterPlacesByEyeLevelStreetView(candidates, {
-            onlySupported: true,
-          });
-          if (placeSearchSeqRef.current !== reqSeq) return;
-          setPlaceSuggestions(verified.places);
-          setPlaceSearchFilteredOutCount(verified.filteredOutCount);
-        } else {
-          const list = await autocompleteDestinationPlaces({
-            input: trimmed,
-            sessionToken: placeSessionTokenRef.current,
-            lang,
-            lat: gpsCoords?.lat,
-            lng: gpsCoords?.lon,
-          });
-          if (placeSearchSeqRef.current !== reqSeq) return;
-          setPlaceSuggestions(list);
-          setPlaceSearchFilteredOutCount(0);
-        }
-      } catch (err) {
-        if (placeSearchSeqRef.current !== reqSeq) return;
-        setPlaceSuggestions([]);
-        setPlaceSearchFilteredOutCount(0);
-        setPlaceSearchError(
-          err?.message ||
-            tx(lang, '장소 검색에 실패했습니다.', 'Failed to search places.')
-        );
-      } finally {
-        if (placeSearchSeqRef.current === reqSeq) {
-          setPlaceSearching(false);
-        }
-      }
-    }, STUDIO_TIMING_MS.placeSearchDebounceMs);
-  };
-
-  const handlePlaceQueryChange = (rawInput) => {
-    setPlaceQuery(rawInput);
-    runDestinationPlaceSearch(rawInput, streetViewOnlySearch);
-  };
-
-  const handleToggleStreetViewOnlySearch = (nextOnly) => {
-    triggerHaptic('selection');
-    setStreetViewOnlySearch(nextOnly);
-    if (placeQuery.trim().length >= 2) {
-      runDestinationPlaceSearch(placeQuery, nextOnly);
-    }
-  };
-
-  const applySelectedDestinationPlace = (nextPlace, { enableStreetViewBackdrop = false } = {}) => {
-    scenarioSnapshotsRef.current = {};
-    userModifiedSlotsRef.current = false;
-    forceAutoApplyWeatherRef.current = true;
-    setLiveSvUnavailableKey('');
-    setLiveSvBillingError(false);
-    setLiveSvCopyright(nextPlace.streetViewCopyright || null);
-    setCustomBackdropSpot(null);
-    setSelectedPlace(nextPlace);
-    saveStoredSelectedPlace(nextPlace);
-    setPlaceQuery('');
-    setPlaceSuggestions([]);
-    setPlaceSearchFilteredOutCount(0);
-    setPlaceBackdropRefreshNonce((n) => n + 1);
-    if (enableStreetViewBackdrop) {
-      handleUpdatePlaceBackdropPref({ enabled: true, sourceMode: 'street_view' });
-    }
-    triggerHaptic('medium');
-    showToast?.(
-      tx(
-        lang,
-        `${nextPlace.name} (${nextPlace.tpoLabelKo}) 기준 날씨와 눈높이 배경을 불러옵니다.`,
-        `Loading weather & eye-level backdrop for ${nextPlace.name} (${nextPlace.tpoLabelEn}).`
-      )
-    );
-  };
-
-  const handleSelectVerifiedStreetViewPlace = (candidate) => {
-    if (!candidate?.placeId || typeof candidate.lat !== 'number' || typeof candidate.lng !== 'number') {
-      return;
-    }
-    const tpo = inferTpoFromPlaceTypes(
-      candidate.primaryType,
-      candidate.types,
-      candidate.mainText || candidate.fullText
-    );
-    applySelectedDestinationPlace(
-      {
-        placeId: candidate.placeId,
-        name: candidate.mainText || candidate.fullText,
-        formattedAddress: candidate.formattedAddress || candidate.secondaryText || '',
-        lat: candidate.lat,
-        lng: candidate.lng,
-        primaryType: candidate.primaryType || '',
-        streetViewPanoId: candidate.streetViewPanoId || null,
-        streetViewLat:
-          typeof candidate.streetViewLat === 'number' ? candidate.streetViewLat : candidate.lat,
-        streetViewLng:
-          typeof candidate.streetViewLng === 'number' ? candidate.streetViewLng : candidate.lng,
-        streetViewCopyright: candidate.streetViewCopyright || '© Google',
-        ...tpo,
-      },
-      { enableStreetViewBackdrop: true }
-    );
-  };
-
-  const handlePickDestinationPlace = async (suggestion) => {
-    if (!suggestion?.placeId || placePickingId) return;
-    // Fast-path: candidates from eye-level Street View filtered search already carry verified coords & panoId
-    if (typeof suggestion.lat === 'number' && typeof suggestion.lng === 'number') {
-      handleSelectVerifiedStreetViewPlace(suggestion);
-      return;
-    }
-    setPlacePickingId(suggestion.placeId);
-    setPlaceSearchError('');
-    try {
-      const details = await fetchDestinationPlaceDetails({
-        placeId: suggestion.placeId,
-        sessionToken: placeSessionTokenRef.current,
-        lang,
-      });
-      placeSessionTokenRef.current = createPlacesSessionToken();
-      const tpo = inferTpoFromPlaceTypes(
-        details.primaryType,
-        details.types,
-        details.name || suggestion.mainText
-      );
-      applySelectedDestinationPlace({
-        placeId: details.placeId,
-        name: details.name || suggestion.mainText,
-        formattedAddress: details.formattedAddress || suggestion.secondaryText,
-        lat: details.lat,
-        lng: details.lng,
-        primaryType: details.primaryType,
-        ...tpo,
-      });
-    } catch (err) {
-      setPlaceSearchError(
-        err?.message ||
-          tx(lang, '장소 좌표를 불러오지 못했습니다.', 'Could not load place details.')
-      );
-    } finally {
-      setPlacePickingId(null);
-    }
-  };
-
-  const handleClearSelectedPlace = () => {
-    triggerHaptic('selection');
-    scenarioSnapshotsRef.current = {};
-    forceAutoApplyWeatherRef.current = true;
-    setSelectedPlace(null);
-    saveStoredSelectedPlace(null);
-    setPlaceQuery('');
-    setPlaceSuggestions([]);
-    setPlaceSearchFilteredOutCount(0);
-  };
-
   const handleSelectScenario = (nextScenario) => {
     if (!nextScenario || nextScenario === scenarioKey) return;
     if (Object.values(rawSlots).some(Boolean)) {
@@ -1913,62 +1345,6 @@ export default function OutfitStudioView({
     setActiveRecId(null);
     setDayTarget(normalized);
     triggerHaptic('selection');
-  };
-
-  const handleUseGpsLocation = () => {
-    if (typeof navigator === 'undefined' || !navigator.geolocation) {
-      showToast?.(tx(lang, '위치 정보를 사용할 수 없습니다.', 'Geolocation is unavailable.'));
-      return;
-    }
-    setLocatingGps(true);
-    navigator.geolocation.getCurrentPosition(
-      async (pos) => {
-        const lat = Number(pos.coords.latitude.toFixed(4));
-        const lon = Number(pos.coords.longitude.toFixed(4));
-        let geoJson = null;
-        const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
-        const timeoutId = controller
-          ? setTimeout(() => {
-              controller.abort();
-            }, STUDIO_TIMING_MS.reverseGeocodeTimeoutMs)
-          : null;
-        try {
-          const resp = await fetch(
-            `https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat=${lat}&lon=${lon}&accept-language=ko`,
-            controller ? { signal: controller.signal } : undefined
-          );
-          if (resp.ok) {
-            geoJson = await resp.json();
-          }
-        } catch {
-          // Fallback to closest city centroid if reverse geocoding times out or fails offline
-        } finally {
-          if (timeoutId) {
-            clearTimeout(timeoutId);
-          }
-        }
-        const resolvedLabel = formatKoreanDistrictLocation(geoJson, lat, lon, CITY_COORDS);
-        setLocatingGps(false);
-        setGpsCoords({
-          lat,
-          lon,
-          label: resolvedLabel,
-        });
-        scenarioSnapshotsRef.current = {};
-        userModifiedSlotsRef.current = false;
-        forceAutoApplyWeatherRef.current = true;
-        setManualRainUmbrellaCleared(false);
-        activeRecIdRef.current = null;
-        setActiveRecId(null);
-        setCityKey('gps');
-        setScenarioKey('live');
-      },
-      () => {
-        setLocatingGps(false);
-        showToast?.(tx(lang, '위치 권한을 확인해 주세요.', 'Please check location permissions.'));
-      },
-      { timeout: STUDIO_TIMING_MS.geolocationTimeoutMs }
-    );
   };
 
   const syncAutoOutfitTitleForRec = useCallback(
@@ -2680,12 +2056,6 @@ export default function OutfitStudioView({
     onNavigateTab?.('calendar');
   };
 
-  const handleRefreshPlaceBackdrop = () => {
-    setLiveSvUnavailableKey('');
-    setLiveSvBillingError(false);
-    setPlaceBackdropRefreshNonce((n) => n + 1);
-  };
-
   const handleSwapExplanationGarment = (slotKey, replacement) => {
     if (!replacement) return;
     const wearableOwned = garments.filter((g) => isWearableStudioGarment(g));
@@ -2876,20 +2246,10 @@ export default function OutfitStudioView({
             lightingPreset={economyState.lightingPreset}
             lightingIntensity={economyState.lightingIntensity}
             placeBackdrop={activePlaceBackdrop}
-            onUpdatePlaceBackdropBlur={(blurPx) => handleUpdatePlaceBackdropPref({ blurPx })}
+            onUpdatePlaceBackdropBlur={handleUpdatePlaceBackdropBlur}
             placeMapAdjusterOpen={mapAdjusterOpen}
-            onTogglePlaceMapAdjuster={() => {
-              if (mapAdjusterOpen) {
-                setMapAdjusterOpen(false);
-                return;
-              }
-              if (onRequestPremiumFeature) {
-                onRequestPremiumFeature('place_backdrop', () => setMapAdjusterOpen(true));
-                return;
-              }
-              setMapAdjusterOpen(true);
-            }}
-            onClosePlaceMapAdjuster={() => setMapAdjusterOpen(false)}
+            onTogglePlaceMapAdjuster={handleTogglePlaceMapAdjuster}
+            onClosePlaceMapAdjuster={handleClosePlaceMapAdjuster}
             onSelectPlaceMapSpot={handleSelectPlaceMapSpot}
             onChangePlaceBackdropHeading={handleChangePlaceBackdropHeading}
             onResetPlaceMapSpot={handleResetPlaceMapSpot}

@@ -777,6 +777,7 @@ export const USER_PROCESS_MAP: readonly UserProcessJourney[] = Object.freeze([
       'src/components/StageStreetViewMapSheet.tsx',
       'src/components/WeatherCanvasOverlay.tsx',
       'src/components/OutfitStudioView.jsx',
+      'src/components/studio/useStudioPlaceBackdrop.ts',
       'src/components/Studio25DCanvas.jsx',
       'src/components/Studio2DFittingViewer.jsx',
       'src/components/studio/OutfitExplanationPopup.tsx',

@@ -1,5 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
 
 import {
   isValidPlacePhotoName,
@@ -12,6 +14,7 @@ import {
   isOfficialGroundStreetViewMetadata,
 } from '../../server/mapsBackdropService.js';
 import {
+  EMPTY_PLACE_BACKDROP_DATA,
   clampPlaceBackdropBlurPx,
   resolveBlurPresetKey,
   sanitizePlaceBackdropPref,
@@ -27,6 +30,14 @@ import {
   STREET_VIEW_PORTRAIT_PITCH,
   computePlaceBackdropOptics,
 } from '../../src/utils/placeBackdropOptics.ts';
+import {
+  applyCustomSpotToBackdropData,
+  buildVerifiedDestinationTpoPlace,
+  collectBackdropPreloadUrls,
+  computeStudioActivePlaceBackdrop,
+  formatPlaceBackdropLoadError,
+  resolvePlaceBackdropTarget,
+} from '../../src/components/studio/useStudioPlaceBackdrop.ts';
 
 test('mapsBackdropService validators block SSRF / injection payloads and accept valid Google Maps IDs', () => {
   assert.equal(
@@ -437,4 +448,351 @@ test('classifyStreetViewPano and isOfficialGroundStreetViewMetadata distinguish 
   // Empty panoId
   assert.equal(classifyStreetViewPano({ panoId: '', copyright: '© 2026 Google' }), 'none');
   assert.equal(isOfficialGroundStreetViewMetadata('', '© 2026 Google'), false);
+});
+
+const REPO_ROOT = path.resolve(import.meta.dirname, '..', '..');
+
+test('resolvePlaceBackdropTarget prioritizes selectedPlace and handles missing weather coords cleanly', () => {
+  const fromPlace = resolvePlaceBackdropTarget(
+    {
+      placeId: 'ChIJ_seongsu',
+      name: '성수 카페거리',
+      formattedAddress: '서울 성동구',
+      lat: 37.5445,
+      lng: 127.056,
+      tpoCategory: 'cafe_casual',
+      tpoLabelKo: '카페 · 데일리 외출',
+      tpoLabelEn: 'Cafe · Casual Outing',
+    },
+    { latitude: 35.1796, longitude: 129.0756, cityName: '부산' }
+  );
+  assert.equal(fromPlace.placeId, 'ChIJ_seongsu');
+  assert.equal(fromPlace.lat, 37.5445);
+  assert.equal(fromPlace.lng, 127.056);
+  assert.equal(fromPlace.query, '성수 카페거리');
+  assert.equal(fromPlace.targetKey, 'ChIJ_seongsu|37.5445|127.056|성수 카페거리');
+
+  const fromWeather = resolvePlaceBackdropTarget(null, {
+    latitude: 37.5665,
+    longitude: 126.978,
+    cityName: '서울',
+  });
+  assert.equal(fromWeather.placeId, '');
+  assert.equal(fromWeather.lat, 37.5665);
+  assert.equal(fromWeather.lng, 126.978);
+  assert.equal(fromWeather.query, '서울');
+
+  const missingCoords = resolvePlaceBackdropTarget(null, { cityName: '서울' });
+  assert.equal(missingCoords.lat, null);
+  assert.equal(missingCoords.lng, null);
+  assert.equal(missingCoords.targetKey, '|||서울');
+});
+
+test('applyCustomSpotToBackdropData and computeStudioActivePlaceBackdrop apply matching custom map pin and ignore stale target pins', () => {
+  const target = resolvePlaceBackdropTarget(null, {
+    latitude: 37.5759,
+    longitude: 126.9768,
+    cityName: '광화문',
+  });
+  const baseData = {
+    ...EMPTY_PLACE_BACKDROP_DATA,
+    placeName: '광화문',
+    lat: 37.5759,
+    lng: 126.9768,
+    streetView: {
+      available: true,
+      panoId: 'server_verified_pano_1234',
+      copyright: '© Google',
+      date: '2026-05',
+      reportProblemLink: null,
+    },
+  };
+  const customSpot = {
+    targetKey: target.targetKey,
+    lat: 37.5761,
+    lng: 126.9772,
+    panoId: 'custom_pin_pano_98765432',
+    copyright: '© 2026 Google',
+    panoQuality: 'ground_street' as const,
+  };
+
+  const overridden = applyCustomSpotToBackdropData(baseData, customSpot);
+  assert.notEqual(overridden, baseData);
+  assert.equal(overridden.streetView.panoId, 'custom_pin_pano_98765432');
+  assert.match(String(overridden.streetView.reportProblemLink), /panoid=custom_pin_pano_98765432/);
+
+  const activeWithPin = computeStudioActivePlaceBackdrop({
+    pref: { enabled: true, sourceMode: 'street_view', blurPx: 8, selectedPhotoIndex: 0, streetViewHeading: 90 },
+    data: baseData,
+    target,
+    selectedPlace: null,
+    weatherCityName: '광화문',
+    customSpot,
+    liveSvUnavailableKey: '',
+    liveSvBillingError: false,
+    liveSvCopyright: null,
+    failedBackdropUrls: new Set(),
+    buildPhotoUrl: (n) => `/photo?n=${n}`,
+    buildStreetViewUrl: (p, h) => `/sv?pano=${p}&h=${h}`,
+  });
+  assert.equal(activeWithPin.active, true);
+  assert.equal(activeWithPin.hasCustomSpot, true);
+  assert.equal(activeWithPin.lat, 37.5761);
+  assert.equal(activeWithPin.lng, 126.9772);
+  assert.equal(activeWithPin.streetViewPanoId, 'custom_pin_pano_98765432');
+  assert.equal(activeWithPin.imageUrl, '/sv?pano=custom_pin_pano_98765432&h=90');
+
+  const staleTarget = resolvePlaceBackdropTarget(null, {
+    latitude: 35.1587,
+    longitude: 129.1604,
+    cityName: '해운대',
+  });
+  const activeWithStalePin = computeStudioActivePlaceBackdrop({
+    pref: { enabled: true, sourceMode: 'street_view', blurPx: 8, selectedPhotoIndex: 0, streetViewHeading: 0 },
+    data: baseData,
+    target: staleTarget,
+    selectedPlace: null,
+    weatherCityName: '해운대',
+    customSpot,
+    liveSvUnavailableKey: '',
+    liveSvBillingError: false,
+    liveSvCopyright: null,
+    failedBackdropUrls: new Set(),
+    buildPhotoUrl: (n) => `/photo?n=${n}`,
+    buildStreetViewUrl: (p, h) => `/sv?pano=${p}&h=${h}`,
+  });
+  assert.equal(activeWithStalePin.active, true);
+  assert.equal(activeWithStalePin.hasCustomSpot, false);
+  assert.equal(activeWithStalePin.streetViewPanoId, 'server_verified_pano_1234');
+});
+
+test('computeStudioActivePlaceBackdrop safely degrades on broken image URL, live SV unavailable, or billing error', () => {
+  const target = resolvePlaceBackdropTarget(null, {
+    latitude: 37.5445,
+    longitude: 127.056,
+    cityName: '성수동',
+  });
+  const noPanoData = {
+    ...EMPTY_PLACE_BACKDROP_DATA,
+    placeName: '성수동',
+    lat: 37.5445,
+    lng: 127.056,
+  };
+
+  const unavailableRes = computeStudioActivePlaceBackdrop({
+    pref: { enabled: true, sourceMode: 'street_view', blurPx: 8, selectedPhotoIndex: 0, streetViewHeading: 0 },
+    data: noPanoData,
+    target,
+    selectedPlace: null,
+    weatherCityName: '성수동',
+    customSpot: null,
+    liveSvUnavailableKey: target.targetKey,
+    liveSvBillingError: false,
+    liveSvCopyright: null,
+    failedBackdropUrls: new Set(),
+    buildPhotoUrl: (n) => `/photo?n=${n}`,
+    buildStreetViewUrl: (p, h) => `/sv?pano=${p}&h=${h}`,
+  });
+  assert.equal(unavailableRes.active, false);
+  assert.equal(unavailableRes.imageUrl, null);
+  assert.equal(unavailableRes.liveMapMode, null);
+  assert.equal('hasCustomSpot' in unavailableRes, false);
+
+  const billingRes = computeStudioActivePlaceBackdrop({
+    pref: { enabled: true, sourceMode: 'street_view', blurPx: 8, selectedPhotoIndex: 0, streetViewHeading: 0 },
+    data: noPanoData,
+    target,
+    selectedPlace: null,
+    weatherCityName: '성수동',
+    customSpot: null,
+    liveSvUnavailableKey: '',
+    liveSvBillingError: true,
+    liveSvCopyright: null,
+    failedBackdropUrls: new Set(),
+    buildPhotoUrl: (n) => `/photo?n=${n}`,
+    buildStreetViewUrl: (p, h) => `/sv?pano=${p}&h=${h}`,
+  });
+  assert.equal(billingRes.active, false);
+  assert.equal(billingRes.liveMapMode, null);
+
+  const brokenPhotoData = {
+    ...noPanoData,
+    photos: [{ photoName: 'places/p1/photos/ph1', widthPx: 800, heightPx: 1000, authorAttributions: [] }],
+  };
+  const brokenRes = computeStudioActivePlaceBackdrop({
+    pref: { enabled: true, sourceMode: 'place_photo', blurPx: 8, selectedPhotoIndex: 0, streetViewHeading: 0 },
+    data: brokenPhotoData,
+    target,
+    selectedPlace: null,
+    weatherCityName: '성수동',
+    customSpot: null,
+    liveSvUnavailableKey: '',
+    liveSvBillingError: false,
+    liveSvCopyright: null,
+    failedBackdropUrls: new Set(['/photo?n=places/p1/photos/ph1']),
+    buildPhotoUrl: (n) => `/photo?n=${n}`,
+    buildStreetViewUrl: (p, h) => `/sv?pano=${p}&h=${h}`,
+  });
+  assert.equal(brokenRes.active, false);
+  assert.equal(brokenRes.imageUrl, null);
+  assert.equal(brokenRes.liveMapMode, null);
+});
+
+test('buildVerifiedDestinationTpoPlace rejects invalid candidates and builds TPO-enriched SelectedTpoPlace', () => {
+  assert.equal(buildVerifiedDestinationTpoPlace(null), null);
+  assert.equal(buildVerifiedDestinationTpoPlace({ placeId: '', lat: 37.5, lng: 127.0 }), null);
+  assert.equal(buildVerifiedDestinationTpoPlace({ placeId: 'p1', lat: null, lng: 127.0 }), null);
+
+  const cafe = buildVerifiedDestinationTpoPlace({
+    placeId: 'ChIJ_seongsu_cafe',
+    mainText: '성수 블루보틀',
+    formattedAddress: '서울 성동구 아차산로 7',
+    lat: 37.5479,
+    lng: 127.0445,
+    primaryType: 'cafe',
+    types: ['cafe', 'coffee_shop'],
+    streetViewPanoId: 'verified_seongsu_pano',
+    streetViewLat: 37.548,
+    streetViewLng: 127.0446,
+    streetViewCopyright: '© 2026 Google',
+  });
+  assert.ok(cafe);
+  assert.equal(cafe.name, '성수 블루보틀');
+  assert.equal(cafe.tpoCategory, 'cafe_casual');
+  assert.equal(cafe.streetViewLat, 37.548);
+  assert.equal(cafe.streetViewLng, 127.0446);
+
+  const office = buildVerifiedDestinationTpoPlace({
+    placeId: 'ChIJ_yeouido_ifc',
+    fullText: '여의도 IFC 타워',
+    secondaryText: '서울 영등포구',
+    lat: 37.5252,
+    lng: 126.9255,
+    primaryType: 'corporate_office',
+  });
+  assert.ok(office);
+  assert.equal(office.tpoCategory, 'office');
+  assert.equal(office.streetViewLat, 37.5252);
+  assert.equal(office.streetViewLng, 126.9255);
+  assert.equal(office.streetViewCopyright, '© Google');
+});
+
+test('collectBackdropPreloadUrls preloads sibling Street View headings and cyclic next Place Photo only when imageUrl is active', () => {
+  const disabled = collectBackdropPreloadUrls({
+    enabled: false,
+    activeBackdrop: {
+      active: true,
+      imageUrl: '/sv?pano=p1&h=90',
+      sourceMode: 'street_view',
+      streetViewPanoId: 'p1',
+      streetViewHeading: 90,
+      photoIndex: 0,
+    },
+    photos: [],
+  });
+  assert.deepEqual(disabled, []);
+
+  const liveMapNoImage = collectBackdropPreloadUrls({
+    enabled: true,
+    activeBackdrop: {
+      active: true,
+      imageUrl: null,
+      sourceMode: 'street_view',
+      streetViewPanoId: 'p1',
+      streetViewHeading: 90,
+      photoIndex: 0,
+    },
+    photos: [],
+  });
+  assert.deepEqual(liveMapNoImage, []);
+
+  const siblingHeadings = collectBackdropPreloadUrls({
+    enabled: true,
+    activeBackdrop: {
+      active: true,
+      imageUrl: '/sv?pano=p1&h=90',
+      sourceMode: 'street_view',
+      streetViewPanoId: 'p1',
+      streetViewHeading: 90,
+      photoIndex: 0,
+    },
+    photos: [],
+    buildStreetViewUrl: (p, h) => `/sv?pano=${p}&h=${h}`,
+  });
+  assert.deepEqual(siblingHeadings, [
+    '/sv?pano=p1&h=0',
+    '/sv?pano=p1&h=180',
+    '/sv?pano=p1&h=270',
+  ]);
+
+  const cyclicPhoto = collectBackdropPreloadUrls({
+    enabled: true,
+    activeBackdrop: {
+      active: true,
+      imageUrl: '/photo?n=p2',
+      sourceMode: 'place_photo',
+      streetViewPanoId: null,
+      streetViewHeading: 0,
+      photoIndex: 2,
+    },
+    photos: [
+      { photoName: 'p0', widthPx: 800, heightPx: 1000, authorAttributions: [] },
+      { photoName: 'p1', widthPx: 800, heightPx: 1000, authorAttributions: [] },
+      { photoName: 'p2', widthPx: 800, heightPx: 1000, authorAttributions: [] },
+    ],
+    buildPhotoUrl: (n) => `/photo?n=${n}`,
+  });
+  assert.deepEqual(cyclicPhoto, ['/photo?n=p0']);
+});
+
+test('formatPlaceBackdropLoadError and OutfitStudioView wiring keep place backdrop hook isolated and clean dead place-search leftovers', () => {
+  const quotaKo = formatPlaceBackdropLoadError(new Error('QUOTA_EXCEEDED'), 'ko');
+  assert.equal(quotaKo.quotaExceeded, true);
+  assert.match(quotaKo.error, /할당량 한도/);
+
+  const genericEn = formatPlaceBackdropLoadError(new Error('network_down'), 'en');
+  assert.equal(genericEn.quotaExceeded, false);
+  assert.match(genericEn.error, /Unable to load place backdrop/);
+
+  const hookSrc = fs.readFileSync(
+    path.join(REPO_ROOT, 'src/components/studio/useStudioPlaceBackdrop.ts'),
+    'utf8'
+  );
+  const studioSrc = fs.readFileSync(
+    path.join(REPO_ROOT, 'src/components/OutfitStudioView.jsx'),
+    'utf8'
+  );
+
+  assert.ok(hookSrc.split('\n').length < 800, 'useStudioPlaceBackdrop.ts must stay <800 lines');
+  assert.doesNotMatch(hookSrc, /from\s+['"]three(?:\/|['"])/);
+  assert.doesNotMatch(hookSrc, /^import\s+(?!type\b).*\.tsx['"];/m);
+  assert.match(hookSrc, /export function useStudioPlaceBackdrop/);
+
+  assert.match(
+    studioSrc,
+    /import\s*\{\s*useStudioPlaceBackdrop\s*\}\s*from\s*'\.\/studio\/useStudioPlaceBackdrop\.ts';/
+  );
+  assert.match(
+    studioSrc,
+    /import\s*\{\s*notifyGmpQuotaExceeded\s*\}\s*from\s*'\.\.\/services\/mapsClientService\.ts';/
+  );
+  assert.doesNotMatch(studioSrc, /from\s*'\.\.\/services\/placeBackdropStore\.ts'/);
+  assert.doesNotMatch(studioSrc, /from\s*'\.\.\/utils\/placeBackdropOptics\.ts'/);
+  assert.doesNotMatch(studioSrc, /from\s*'\.\.\/services\/streetViewProbeService\.ts'/);
+  for (const deadSymbol of [
+    'runDestinationPlaceSearch',
+    'handlePlaceQueryChange',
+    'handleToggleStreetViewOnlySearch',
+    'handlePickDestinationPlace',
+    'handleClearSelectedPlace',
+    'handleSelectCity',
+    'handleUseGpsLocation',
+    'locatingGps',
+  ]) {
+    assert.doesNotMatch(
+      studioSrc,
+      new RegExp(`\\b${deadSymbol}\\b`),
+      `expected dead symbol ${deadSymbol} to be removed from OutfitStudioView.jsx`
+    );
+  }
 });
