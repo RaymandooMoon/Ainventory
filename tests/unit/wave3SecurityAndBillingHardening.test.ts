@@ -4,19 +4,16 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { afterEach, describe, it } from 'node:test';
+import { after, afterEach, before, describe, it } from 'node:test';
 import {
   getBillingProviderAdapter,
   verifyPortoneWebhookSignature,
 } from '../../server/billingService.js';
 import { createStorageAdapter } from '../../server/storageAdapter.js';
-import {
-  resetAppleJwksCacheForTest,
-  verifyAppleIdentityToken,
-} from '../../server/api.js';
 
 const SAVED_ENV = {
   NODE_ENV: process.env.NODE_ENV,
+  DATA_DIR: process.env.DATA_DIR,
   PORTONE_API_SECRET: process.env.PORTONE_API_SECRET,
   PORTONE_WEBHOOK_SECRET: process.env.PORTONE_WEBHOOK_SECRET,
   STRIPE_SECRET_KEY: process.env.STRIPE_SECRET_KEY,
@@ -26,6 +23,7 @@ const SAVED_ENV = {
 
 function restoreEnv() {
   for (const [key, value] of Object.entries(SAVED_ENV)) {
+    if (key === 'DATA_DIR') continue;
     if (value === undefined) delete process.env[key];
     else process.env[key] = value;
   }
@@ -51,11 +49,32 @@ function createSignedAppleJwt(privateKey: crypto.KeyObject, kid: string, aud: st
 
 describe('Unit: Wave 3 Security & Billing Hardening (B1, B2, B4, Storage, Apple JWKS)', () => {
   const origFetch = globalThis.fetch;
+  let isolatedDataDir = '';
+  let resetAppleJwksCacheForTest: () => void;
+  let verifyAppleIdentityToken: (
+    idToken: string,
+    expectedClientId: string,
+    options?: Record<string, unknown>
+  ) => Promise<Record<string, unknown>>;
+
+  before(async () => {
+    isolatedDataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'ainventory-w3-unit-'));
+    process.env.DATA_DIR = isolatedDataDir;
+    const apiMod = await import('../../server/api.js');
+    resetAppleJwksCacheForTest = apiMod.resetAppleJwksCacheForTest;
+    verifyAppleIdentityToken = apiMod.verifyAppleIdentityToken;
+  });
+
+  after(() => {
+    if (SAVED_ENV.DATA_DIR === undefined) delete process.env.DATA_DIR;
+    else process.env.DATA_DIR = SAVED_ENV.DATA_DIR;
+    if (isolatedDataDir) fs.rmSync(isolatedDataDir, { recursive: true, force: true });
+  });
 
   afterEach(() => {
     restoreEnv();
     globalThis.fetch = origFetch;
-    resetAppleJwksCacheForTest();
+    if (typeof resetAppleJwksCacheForTest === 'function') resetAppleJwksCacheForTest();
   });
 
   it('rejects unpaid, non-KRW, and mismatched-order PortOne V2 payments (B1)', async () => {
