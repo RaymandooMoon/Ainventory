@@ -422,4 +422,87 @@ describe('RBAC Permission Management & site_demo Account Security', () => {
     assert.ok(urls.includes('/seed/cyber-black-overknee-stockings.webp'));
     assert.ok(urls.includes('/seed/cyber-black-platform-walker-boots.webp'));
   });
+
+  it('requires admin:manage_roles to create admin accounts (H-01) and blocks foreign default_closet takeover with 409 (H-02)', async () => {
+    const adminHeaders = {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${adminToken}`,
+    };
+
+    // 1. Create a user manager member who ONLY gets admin:manage_users (NOT admin:manage_roles)
+    const createMgrRes = await fetch(`${baseUrl}/api/admin/users`, {
+      method: 'POST',
+      headers: adminHeaders,
+      body: JSON.stringify({
+        username: 'user_mgr_h01',
+        password: 'ManagerPassword123!',
+        displayName: 'User Manager',
+        role: 'member',
+      }),
+    });
+    assert.equal(createMgrRes.status, 201);
+    const mgrBody = (await createMgrRes.json()) as { id: number; user: { default_closet: string } };
+
+    const grantMgrPerm = await fetch(`${baseUrl}/api/admin/users/${mgrBody.id}/permissions`, {
+      method: 'PUT',
+      headers: adminHeaders,
+      body: JSON.stringify({ overrides: { 'admin:manage_users': 'grant' } }),
+    });
+    assert.equal(grantMgrPerm.status, 200);
+
+    const mgrLogin = await fetch(`${baseUrl}/api/auth/login`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ username: 'user_mgr_h01', password: 'ManagerPassword123!' }),
+    });
+    assert.equal(mgrLogin.status, 200);
+    const mgrToken = String(((await mgrLogin.json()) as { token?: string }).token || '');
+
+    // 2. H-01: Manager without admin:manage_roles MUST be blocked (403) from creating an admin
+    const escalateRes = await fetch(`${baseUrl}/api/admin/users`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${mgrToken}` },
+      body: JSON.stringify({
+        username: 'escalated_admin_h01',
+        password: 'EscalatePassword123!',
+        displayName: 'Escalated Admin',
+        role: 'admin',
+      }),
+    });
+    assert.equal(escalateRes.status, 403);
+    const escalateBody = (await escalateRes.json()) as {
+      code?: string;
+      requiredPermission?: string;
+    };
+    assert.equal(escalateBody.code, 'PERMISSION_DENIED');
+    assert.equal(escalateBody.requiredPermission, 'admin:manage_roles');
+
+    // Manager CAN still create a regular member
+    const memberOkRes = await fetch(`${baseUrl}/api/admin/users`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${mgrToken}` },
+      body: JSON.stringify({
+        username: 'regular_member_h01',
+        password: 'MemberPassword123!',
+        displayName: 'Regular Member',
+        role: 'member',
+      }),
+    });
+    assert.equal(memberOkRes.status, 201);
+
+    // 3. H-02: Creating a user with another user's existing default_closet MUST fail with 409
+    const hijackClosetRes = await fetch(`${baseUrl}/api/admin/users`, {
+      method: 'POST',
+      headers: adminHeaders,
+      body: JSON.stringify({
+        username: 'closet_hijacker_h02',
+        password: 'HijackPassword123!',
+        displayName: 'Hijacker',
+        role: 'member',
+        default_closet: mgrBody.user.default_closet,
+      }),
+    });
+    assert.equal(hijackClosetRes.status, 409);
+  });
 });
+

@@ -148,10 +148,12 @@ export async function getPreviousDayCachedItemIds(db, closetOwner, prevDateStr) 
  * Builds deterministic daily SHA-256 cache key scoped to closet, date, weather bucket,
  * styles, allowlisted TPO, personalColor, needOuter, candidate pool signatures, and D-1 exclusions.
  * Deliberately excludes free-form `locationLabel` to prevent unauthenticated cache-busting DoS.
- * @param {{ closetOwner?: string, targetDate?: string | null, dayTarget?: string, look1Style?: string, look2Style?: string, weatherCtx?: Record<string, any>, tpoCategory?: string, personalColorKey?: string, look1Candidates?: Array<Record<string, any>>, look2Candidates?: Array<Record<string, any>>, garments?: Array<Record<string, any>>, previousDayIds?: number[] }} params
+ * @param {{ closetOwner?: string, userId?: number | null, bodyShapeShort?: string, targetDate?: string | null, dayTarget?: string, look1Style?: string, look2Style?: string, weatherCtx?: Record<string, any>, tpoCategory?: string, personalColorKey?: string, look1Candidates?: Array<Record<string, any>>, look2Candidates?: Array<Record<string, any>>, garments?: Array<Record<string, any>>, previousDayIds?: number[] }} params
  */
 export function buildDailyDirectorCacheKey({
   closetOwner,
+  userId = null,
+  bodyShapeShort = '',
   targetDate,
   dayTarget = 'today',
   look1Style,
@@ -176,6 +178,9 @@ export function buildDailyDirectorCacheKey({
   const safeCityKey = sanitizeXmlSafeText(weatherCtx?.cityKey || 'seoul', 24).toLowerCase() || 'seoul';
   const safeTpo = normalizeTpoCategory(tpoCategory);
   const safePcKey = sanitizeXmlSafeText(personalColorKey || 'autumn_warm', 24).toLowerCase() || 'autumn_warm';
+  const safeBodyKey = sanitizeXmlSafeText(bodyShapeShort || '', 24).toLowerCase();
+  const safeRequesterKey =
+    Number.isInteger(Number(userId)) && Number(userId) > 0 ? `u${Number(userId)}` : 'guest';
 
   const wardrobeSig = (Array.isArray(garments) ? garments : [])
     .filter((g) => g && (!g.status || g.status === 'active'))
@@ -195,8 +200,10 @@ export function buildDailyDirectorCacheKey({
     .join(',');
 
   const rawKey = [
-    'v2',
+    'v3',
     String(closetOwner || 'sample'),
+    safeRequesterKey,
+    safeBodyKey,
     String(targetDate || 'nodate'),
     String(dayTarget || 'today'),
     String(look1Style || 'business_casual'),
@@ -520,6 +527,8 @@ export async function curateDailyOutfitsWithDirector({
 
   const cacheKey = buildDailyDirectorCacheKey({
     closetOwner,
+    userId,
+    bodyShapeShort,
     targetDate,
     dayTarget,
     look1Style,

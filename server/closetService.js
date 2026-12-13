@@ -146,6 +146,17 @@ export async function ensureClosetSchemaAndBackfill(db) {
   }
 }
 
+export async function isClosetKeyTaken(db, closetKey) {
+  const key = String(closetKey || '').trim();
+  if (!key) return true;
+  if (key === 'sample' || key === 'husband' || key === 'wife') return true;
+  const [ownerUser, closetRow] = await Promise.all([
+    db.prepare('SELECT id FROM users WHERE default_closet = ?').get(key),
+    db.prepare('SELECT id FROM closets WHERE closet_key = ?').get(key),
+  ]);
+  return Boolean(ownerUser || closetRow);
+}
+
 /**
  * Guarantees that every real (non-site-demo) user owns:
  *  1) Their personal real closet (`user.default_closet`)
@@ -179,12 +190,21 @@ export async function ensureUserPersonalAndWishlistClosets(db, userRow) {
       .get(personalKey);
 
     if (personalCloset) {
-      await db
-        .prepare(
-          `INSERT OR IGNORE INTO closet_members (closet_id, user_id, role, display_label)
-           VALUES (?, ?, 'owner', ?)`
-        )
-        .run(personalCloset.id, userId, displayName);
+      let canClaimOwner = Number(personalCloset.created_by_user_id) === userId;
+      if (!canClaimOwner && !personalCloset.created_by_user_id && personalCloset.closet_type === 'personal') {
+        const otherMembers = await db
+          .prepare('SELECT COUNT(*) AS cnt FROM closet_members WHERE closet_id = ? AND user_id != ?')
+          .get(personalCloset.id, userId);
+        canClaimOwner = Number(otherMembers?.cnt || 0) === 0;
+      }
+      if (canClaimOwner) {
+        await db
+          .prepare(
+            `INSERT OR IGNORE INTO closet_members (closet_id, user_id, role, display_label)
+             VALUES (?, ?, 'owner', ?)`
+          )
+          .run(personalCloset.id, userId, displayName);
+      }
     }
   }
 

@@ -1,0 +1,105 @@
+// Unit tests for fail-closed production billing verification & PortOne webhook HMAC (C-02)
+import assert from 'node:assert/strict';
+import crypto from 'node:crypto';
+import { afterEach, describe, it } from 'node:test';
+import {
+  getBillingProviderAdapter,
+  verifyPortoneWebhookSignature,
+} from '../../server/billingService.js';
+
+const SAVED_ENV = {
+  NODE_ENV: process.env.NODE_ENV,
+  PORTONE_WEBHOOK_SECRET: process.env.PORTONE_WEBHOOK_SECRET,
+  TOSS_SECRET_KEY: process.env.TOSS_SECRET_KEY,
+  PORTONE_API_SECRET: process.env.PORTONE_API_SECRET,
+  STRIPE_SECRET_KEY: process.env.STRIPE_SECRET_KEY,
+  ALLOW_BILLING_SANDBOX: process.env.ALLOW_BILLING_SANDBOX,
+};
+
+function restoreEnv() {
+  for (const [key, value] of Object.entries(SAVED_ENV)) {
+    if (value === undefined) {
+      delete process.env[key];
+    } else {
+      process.env[key] = value;
+    }
+  }
+}
+
+describe('Unit: Billing Webhook & Payment Verification Fail-Closed Policy (C-02)', () => {
+  afterEach(() => {
+    restoreEnv();
+  });
+
+  it('rejects unsigned or unconfigured PortOne webhooks in production (fail-closed)', () => {
+    process.env.NODE_ENV = 'production';
+    delete process.env.PORTONE_WEBHOOK_SECRET;
+    process.env.ALLOW_BILLING_SANDBOX = 'true';
+
+    const payload = { eventId: 'evt_prod_1', type: 'Transaction.Paid', orderId: 'invtry_1' };
+    assert.equal(verifyPortoneWebhookSignature(payload, ''), false);
+    assert.equal(verifyPortoneWebhookSignature(payload, 'fake-sig'), false);
+
+    // Valid secret + matching HMAC succeeds; mismatched HMAC fails
+    const secret = 'test-webhook-secret-value';
+    process.env.PORTONE_WEBHOOK_SECRET = secret;
+    const validHmac = crypto
+      .createHmac('sha256', secret)
+      .update(JSON.stringify(payload))
+      .digest('hex');
+    assert.equal(verifyPortoneWebhookSignature(payload, validHmac), true);
+    assert.equal(verifyPortoneWebhookSignature(payload, `sha256=${validHmac}`), true);
+    assert.equal(verifyPortoneWebhookSignature(payload, '0'.repeat(64)), false);
+  });
+
+  it('blocks sandbox payment approval in production unless ALLOW_BILLING_SANDBOX=true is explicitly enabled', async () => {
+    process.env.NODE_ENV = 'production';
+    delete process.env.TOSS_SECRET_KEY;
+    delete process.env.PORTONE_API_SECRET;
+    delete process.env.STRIPE_SECRET_KEY;
+    delete process.env.ALLOW_BILLING_SANDBOX;
+
+    const tossAdapter = getBillingProviderAdapter('toss_portone');
+    const tossBlocked = await tossAdapter.verifyPayment({
+      paymentKey: 'pay_fake',
+      orderId: 'invtry_prod_1',
+      amountKrw: 6900,
+    });
+    assert.equal(tossBlocked.ok, false);
+
+    const stripeAdapter = getBillingProviderAdapter('stripe');
+    const stripeBlocked = await stripeAdapter.verifyPayment({
+      paymentKey: 'pi_fake',
+      orderId: 'invtry_prod_2',
+      amountKrw: 6900,
+    });
+    assert.equal(stripeBlocked.ok, false);
+
+    // Explicit opt-in enables CBT sandbox verification in production
+    process.env.ALLOW_BILLING_SANDBOX = 'true';
+    const tossOptIn = await tossAdapter.verifyPayment({
+      paymentKey: 'pay_sbx',
+      orderId: 'invtry_prod_3',
+      amountKrw: 6900,
+    });
+    assert.equal(tossOptIn.ok, true);
+    assert.equal(tossOptIn.sandbox, true);
+  });
+
+  it('preserves sandbox verification and unconfigured webhook convenience in NODE_ENV=test', async () => {
+    process.env.NODE_ENV = 'test';
+    delete process.env.PORTONE_WEBHOOK_SECRET;
+    delete process.env.TOSS_SECRET_KEY;
+    delete process.env.PORTONE_API_SECRET;
+    delete process.env.ALLOW_BILLING_SANDBOX;
+
+    assert.equal(verifyPortoneWebhookSignature({ eventId: 'evt_test' }, ''), true);
+    const tossTest = await getBillingProviderAdapter('toss_portone').verifyPayment({
+      paymentKey: 'pay_test',
+      orderId: 'invtry_test_1',
+      amountKrw: 6900,
+    });
+    assert.equal(tossTest.ok, true);
+    assert.equal(tossTest.sandbox, true);
+  });
+});

@@ -241,6 +241,7 @@ describe('CBT Auth Mailer, DB-Backed OTP/Reset, Invite Gate, Admin Fixes & CBT F
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         email,
+        code: otpBody.devOtpCode,
         password: 'OldPassword123!',
         displayName: 'OTP 리셋 테스터',
         gender: 'female',

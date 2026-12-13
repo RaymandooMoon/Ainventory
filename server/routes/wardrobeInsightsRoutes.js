@@ -1,0 +1,352 @@
+/**
+ * server/routes/wardrobeInsightsRoutes.js
+ * ---------------------------------------------------------------------------
+ * Weather AI styling recommendations and wardrobe CPW analytics endpoints.
+ *
+ * Extracted from `server/api.js#createApiRouter` (Wave 1) with:
+ * - Requester body profile isolation on shared closets (H-05)
+ * - Granular RBAC guards `outfit:read` and `stats:read` (M-03)
+ * - Null-prototype safe distribution aggregation (M-12)
+ * Mounted in-place after `router.use(requireAuth)` with zero reverse imports.
+ */
+
+import db, {
+  ensureLuxuryStreetSeeds,
+  ensureNewSubcategoryMaterialSeeds,
+  ensureUnderwearAndSocksSeeds,
+} from '../db.js';
+import { isWishlistClosetKey } from '../closetService.js';
+import {
+  curateDailyOutfitsWithDirector,
+  getPreviousDayCachedItemIds,
+  normalizeTpoCategory,
+} from '../dailyOutfitDirectorService.js';
+import {
+  assembleWeatherRecommendationsResponse,
+  buildWeatherRecommendations,
+  fetchTomorrowWeather,
+  prepareWeatherRecommendationPlan,
+} from '../engine.js';
+import { shiftIsoDate } from '../../src/shared/outfitStylingEngine.js';
+import { hasPremiumFeatureAccess } from '../../src/shared/premiumFeatures.js';
+
+async function ensureDemoClosetSeeds(closetOwner) {
+  if (closetOwner !== 'sample' && closetOwner !== 'husband' && closetOwner !== 'wife') {
+    return;
+  }
+  await ensureNewSubcategoryMaterialSeeds(closetOwner);
+  await ensureLuxuryStreetSeeds(closetOwner);
+  await ensureUnderwearAndSocksSeeds(closetOwner);
+}
+
+function resolveRequesterStylingProfile(req, query) {
+  const { personal_color, skin_tone_hex, gender } = query;
+  return {
+    ...(req.userRow || {}),
+    ...(personal_color ? { personal_color: String(personal_color) } : {}),
+    ...(skin_tone_hex ? { skin_tone_hex: String(skin_tone_hex) } : {}),
+    ...(gender ? { gender: String(gender) } : {}),
+  };
+}
+
+function parseWeatherRequestParams(req, authz) {
+  const query = req.query || {};
+  const closetOwner = authz.primaryCloset;
+  const resolvedDayTarget = String(query.day_target || 'today') === 'tomorrow' ? 'tomorrow' : 'today';
+  const weatherOnlyFlag = String(query.weather_only || '').trim().toLowerCase();
+  const isWeatherOnly = weatherOnlyFlag === '1' || weatherOnlyFlag === 'true';
+  const customCoords =
+    query.lat !== undefined && query.lon !== undefined
+      ? { lat: Number(query.lat), lon: Number(query.lon), label: query.location_label || '현재 위치' }
+      : null;
+
+  return {
+    query,
+    city: String(query.city || 'seoul'),
+    scenario: String(query.scenario || 'live'),
+    resolvedDayTarget,
+    isWeatherOnly,
+    closetOwner,
+    isSampleCloset: Boolean(req.isSampleDemo || closetOwner === 'sample'),
+    isPremiumAccess: Boolean(req.isSampleDemo || hasPremiumFeatureAccess(req.user)),
+    isUnauthOrDemoSession: Boolean(req.isSampleDemo || req.user?.isSiteDemo || !req.user),
+    tpoCategory: normalizeTpoCategory(query.tpo_category),
+    customCoords,
+  };
+}
+
+async function loadWeatherCooldownHistory(closetOwner, targetDateStr) {
+  const cutoffDateStr = targetDateStr ? shiftIsoDate(targetDateStr, -7) : null;
+  const recentLogs = cutoffDateStr
+    ? await db
+        .prepare(
+          "SELECT * FROM wear_logs WHERE closet_owner = ? AND status IN ('worn', 'planned') AND worn_date >= ? ORDER BY worn_date DESC, id DESC LIMIT 20"
+        )
+        .all(closetOwner, cutoffDateStr)
+    : await db
+        .prepare(
+          "SELECT * FROM wear_logs WHERE closet_owner = ? AND status IN ('worn', 'planned') ORDER BY worn_date DESC, id DESC LIMIT 10"
+        )
+        .all(closetOwner);
+
+  const prevDateStr = targetDateStr ? shiftIsoDate(targetDateStr, -1) : null;
+  const hasD1WearLog = Boolean(
+    prevDateStr &&
+      recentLogs.some((log) => String(log?.worn_date || '').slice(0, 10) === prevDateStr)
+  );
+  const previousDayCachedIds =
+    !hasD1WearLog && prevDateStr
+      ? await getPreviousDayCachedItemIds(db, closetOwner, prevDateStr)
+      : [];
+
+  return { recentLogs, previousDayCachedIds };
+}
+
+async function curateWeatherPlanWithDirector(req, ctx, plan, garments, weather, deps) {
+  const directorRateBucket = req.user?.id
+    ? `director_live:u:${req.user.id}`
+    : `director_live:ip:${req.ip || 'local'}`;
+  const directorRate = await deps.checkDistributedRateLimit(directorRateBucket, 20, 60_000);
+
+  return curateDailyOutfitsWithDirector({
+    db,
+    userId: req.user?.id ?? null,
+    closetOwner: ctx.closetOwner,
+    targetDate: plan.targetDateStr,
+    dayTarget: ctx.resolvedDayTarget,
+    look1Style: plan.look1StyleKey,
+    look2Style: plan.look2StyleKey,
+    look1Candidates: plan.look1Candidates,
+    look2Candidates: plan.look2Candidates,
+    weatherCtx: plan.weatherCtx,
+    tpoCategory: plan.tpoCategory,
+    locationLabel: ctx.query.location_label ? String(ctx.query.location_label) : weather.cityName,
+    personalColorKey: plan.personalColorKey,
+    personalColorLabel: plan.pcDisplayLabel,
+    bodyShapeShort: plan.bodyMetrics?.shapeShortKo || '',
+    garments,
+    previousDayIds: Array.from(plan.cooldownCtx.hardPreviousDayIds),
+    isSampleDemo: ctx.isUnauthOrDemoSession,
+    allowLiveLlm: Boolean(directorRate?.allowed),
+  });
+}
+
+function buildWeatherStyleOptions(ctx, requesterProfile) {
+  return {
+    look1Style: ctx.query.look1_style ? String(ctx.query.look1_style) : undefined,
+    look2Style: ctx.query.look2_style ? String(ctx.query.look2_style) : undefined,
+    closetOwner: ctx.closetOwner,
+    tpoCategory: ctx.tpoCategory,
+    isPremium: ctx.isPremiumAccess,
+    gender: requesterProfile?.gender ? String(requesterProfile.gender) : undefined,
+  };
+}
+
+async function buildPopulatedWeatherRecommendations(req, ctx, weather, garments, requesterProfile, baseStyleOptions, deps) {
+  const { recentLogs, previousDayCachedIds } = await loadWeatherCooldownHistory(
+    ctx.closetOwner,
+    weather?.date || null
+  );
+  const plan = prepareWeatherRecommendationPlan(weather, garments, recentLogs, requesterProfile, {
+    ...baseStyleOptions,
+    previousDayItemIds: previousDayCachedIds,
+  });
+  const directorOut = await curateWeatherPlanWithDirector(req, ctx, plan, garments, weather, deps);
+  const result = assembleWeatherRecommendationsResponse(plan, weather, requesterProfile, directorOut);
+  return {
+    ...result,
+    isClosetEmpty: false,
+    isSampleDemo: ctx.isSampleCloset,
+    isPremiumAccess: ctx.isPremiumAccess,
+  };
+}
+
+async function handleWeatherRecommendations(req, res, deps) {
+  const authz = deps.resolveAuthorizedClosets(req, req.query.closet, { mode: 'read' });
+  if (!authz.ok) return res.status(authz.status).json({ error: authz.error });
+
+  const ctx = parseWeatherRequestParams(req, authz);
+  const weather = await fetchTomorrowWeather(
+    ctx.city,
+    ctx.scenario,
+    ctx.customCoords,
+    ctx.resolvedDayTarget
+  );
+  if (ctx.isWeatherOnly) {
+    return res.json({
+      weather,
+      weatherOnly: true,
+      isSampleDemo: ctx.isSampleCloset,
+      isPremiumAccess: ctx.isPremiumAccess,
+      recommendations: [],
+    });
+  }
+
+  await ensureDemoClosetSeeds(ctx.closetOwner);
+  const garments = (
+    await db.prepare('SELECT * FROM garments WHERE closet_owner = ?').all(ctx.closetOwner)
+  ).map(deps.parseGarmentRow);
+  const requesterProfile = resolveRequesterStylingProfile(req, ctx.query);
+  const baseStyleOptions = buildWeatherStyleOptions(ctx, requesterProfile);
+
+  if (garments.length === 0) {
+    const emptyResult = buildWeatherRecommendations(weather, [], [], requesterProfile, baseStyleOptions);
+    return res.json({
+      ...emptyResult,
+      isClosetEmpty: true,
+      isSampleDemo: ctx.isSampleCloset,
+      isPremiumAccess: ctx.isPremiumAccess,
+      recommendations: [],
+    });
+  }
+
+  return res.json(
+    await buildPopulatedWeatherRecommendations(
+      req, ctx, weather, garments, requesterProfile, baseStyleOptions, deps
+    )
+  );
+}
+
+function aggregateWardrobeDistributions(garments) {
+  const totalItems = garments.length;
+  const categoryDist = Object.create(null);
+  const colorDist = Object.create(null);
+
+  for (const g of garments) {
+    const catKey = String(g.category || 'unknown');
+    const colorKey = String(g.color_name || '기타');
+    categoryDist[catKey] = (categoryDist[catKey] || 0) + 1;
+    if (!colorDist[colorKey]) {
+      colorDist[colorKey] = { count: 0, hex: g.color_hex };
+    }
+    colorDist[colorKey].count += 1;
+  }
+
+  const sortedColors = Object.entries(colorDist)
+    .map(([name, info]) => ({
+      name,
+      count: info.count,
+      hex: info.hex,
+      sharePct: totalItems > 0 ? Math.round((info.count / totalItems) * 100) : 0,
+    }))
+    .sort((a, b) => b.count - a.count);
+
+  const sortedCategories = Object.entries(categoryDist)
+    .map(([category, count]) => ({
+      category,
+      count,
+      sharePct: totalItems > 0 ? Math.round((count / totalItems) * 100) : 0,
+    }))
+    .sort((a, b) => b.count - a.count);
+
+  return { categoryDist, sortedCategories, sortedColors };
+}
+
+function computeWardrobeRankings(garments) {
+  const nowMs = Date.now();
+  const withDaysSinceWorn = garments.map((g) => ({
+    ...g,
+    daysUnworn: g.last_worn_date
+      ? Math.max(0, Math.floor((nowMs - new Date(g.last_worn_date).getTime()) / 86400000))
+      : 999,
+  }));
+  const cpwRanking = [...withDaysSinceWorn]
+    .filter((g) => g.price > 0)
+    .sort((a, b) => a.cpw - b.cpw);
+  const bestValueItems = cpwRanking.filter((g) => g.wear_count > 0).slice(0, 6);
+  const sleepingItems = [...withDaysSinceWorn]
+    .filter((g) => g.wear_count <= 2 || g.daysUnworn >= 45)
+    .sort((a, b) => a.wear_count - b.wear_count || b.daysUnworn - a.daysUnworn)
+    .slice(0, 12);
+  return { cpwRanking, bestValueItems, sleepingItems };
+}
+
+function buildAnalyticsPayload(garments, passedChecks) {
+  const totalItems = garments.length;
+  const totalValue = garments.reduce((acc, g) => acc + (g.price || 0), 0);
+  const totalWears = garments.reduce((acc, g) => acc + (g.wear_count || 0), 0);
+  const avgCpw = totalWears > 0 ? Math.round(totalValue / totalWears) : 0;
+  const { cpwRanking, bestValueItems, sleepingItems } = computeWardrobeRankings(garments);
+  const { categoryDist, sortedCategories, sortedColors } = aggregateWardrobeDistributions(garments);
+  const savedMoney = passedChecks.reduce((acc, c) => acc + (c.price || 0), 0);
+  const wornItemsCount = garments.filter((g) => (Number(g.wear_count) || 0) > 0).length;
+  const repeatWornItemsCount = garments.filter((g) => (Number(g.wear_count) || 0) >= 3).length;
+
+  return {
+    totalItems,
+    totalValue,
+    totalWears,
+    avgCpw,
+    wornItemsCount,
+    utilizationRate: totalItems > 0 ? Math.round((wornItemsCount / totalItems) * 100) : 0,
+    repeatUtilizationRate:
+      totalItems > 0 ? Math.round((repeatWornItemsCount / totalItems) * 100) : 0,
+    cpwRanking: cpwRanking.slice(0, 20),
+    bestValueItems,
+    sleepingItems,
+    sleepingGarments: sleepingItems,
+    categoryDist,
+    sortedCategories,
+    categoryDistribution: sortedCategories,
+    colorDist: sortedColors,
+    colorDistribution: sortedColors,
+    topColorSharePct: sortedColors[0]?.sharePct || 0,
+    topColorName: sortedColors[0]?.name || '-',
+    savedMoney,
+    passedCount: passedChecks.length,
+  };
+}
+
+async function handleAnalytics(req, res, deps) {
+  const analyticsRate = deps.checkRateLimit(
+    `analytics:${req.user?.id || req.ip || 'local'}`,
+    deps.limits.MAX_ANALYTICS_READS_PER_WINDOW
+  );
+  if (!analyticsRate.allowed) {
+    return res.status(429).json({
+      error: `통계 조회 요청이 너무 많습니다. ${analyticsRate.retryAfterSec}초 후 다시 시도해 주세요.`,
+      code: 'RATE_LIMITED',
+      retryAfterSec: analyticsRate.retryAfterSec,
+    });
+  }
+
+  const authz = deps.resolveAuthorizedClosets(req, req.query.closet, { mode: 'read' });
+  if (!authz.ok) return res.status(authz.status).json({ error: authz.error });
+
+  const realOnlyClosets = authz.closets.filter((c) => !isWishlistClosetKey(c));
+  if (realOnlyClosets.length === 0) {
+    return res.status(400).json({ error: '통계는 보유 중인 옷장 기준으로만 집계됩니다.' });
+  }
+
+  const inSpec = deps.buildClosetInClause(realOnlyClosets, 'closet_owner');
+  const garments = (
+    await db.prepare(`SELECT * FROM garments WHERE ${inSpec.clause}`).all(...inSpec.params)
+  ).map(deps.parseGarmentRow);
+  const passedChecks = await db
+    .prepare(
+      `SELECT * FROM shopping_checks WHERE ${inSpec.clause} AND LOWER(TRIM(COALESCE(decision, ''))) IN ('passed', 'skip')`
+    )
+    .all(...inSpec.params);
+
+  return res.json(buildAnalyticsPayload(garments, passedChecks));
+}
+
+/**
+ * @param {import('express').Router} router
+ * @param {Record<string, any>} deps
+ */
+export function registerWeatherRoutes(router, deps) {
+  router.get('/weather/recommendations', deps.requirePermission('outfit:read'), (req, res) =>
+    handleWeatherRecommendations(req, res, deps)
+  );
+}
+
+/**
+ * @param {import('express').Router} router
+ * @param {Record<string, any>} deps
+ */
+export function registerAnalyticsRoutes(router, deps) {
+  router.get('/analytics', deps.requirePermission('stats:read'), (req, res) =>
+    handleAnalytics(req, res, deps)
+  );
+}

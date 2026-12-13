@@ -612,6 +612,7 @@ describe('[UPM-OPS-04] Wave 2 Admin CBT A2UI Triage & Analytics Diagnostic Brief
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         email: memberEmail,
+        code: otpBody.devOtpCode,
         password: 'MemberPass123!',
         displayName: '일반 테스터',
         gender: 'female',
