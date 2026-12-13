@@ -117,6 +117,72 @@ test.describe('[UPM-HQ-06] Mooncrew office in the executive suite', () => {
     await expect(page.getByTestId('casting-slot-2')).toBeVisible();
   });
 
+  test('[UPM-HQ-06] /hq/ step 3 tab commits draft AIs before showing confirmation and prevents duplicates', async ({ page }) => {
+    const agents: Array<{ id: string; displayName: string; toolKind: string; appearance: null; character: string | null }> = [];
+    let seq = 1;
+    let failNextCreate = true;
+    await page.route('**/api/hq/v1/**', async (route) => {
+      const url = new URL(route.request().url());
+      const method = route.request().method();
+      const json = (body: unknown, status = 200) => route.fulfill({ status, contentType: 'application/json', body: JSON.stringify(body) });
+      if (url.pathname.endsWith('/me')) return json({ workspaces: [{ id: 'ws1' }] });
+      if (url.pathname.endsWith('/agents') && method === 'GET') return json({ agents });
+      if (url.pathname.endsWith('/agents') && method === 'POST') {
+        expect(route.request().headers()['x-hq-request']).toBe('1');
+        if (failNextCreate) {
+          failNextCreate = false;
+          return json({ ok: false, error: 'HQ_AUTH_REQUIRED' }, 401);
+        }
+        const body = route.request().postDataJSON() as { displayName: string; toolKind: string };
+        const created = { id: `ag${seq++}`, displayName: body.displayName, toolKind: body.toolKind, appearance: null, character: null };
+        agents.push(created);
+        return json({ ok: true, agent: created }, 201);
+      }
+      const charMatch = /\/agents\/([^/]+)\/character$/.exec(url.pathname);
+      if (charMatch && method === 'PUT') {
+        const body = route.request().postDataJSON() as { character: string | null };
+        const found = agents.find((a) => a.id === charMatch[1]);
+        if (found) found.character = body.character;
+        return json({ ok: true, agentId: charMatch[1], character: body.character });
+      }
+      return json({ error: 'off' }, 503);
+    });
+
+    await page.goto('/hq/');
+    await page.getByTestId('hq-open-casting-studio').click();
+    const studio = page.getByTestId('avatar-casting-studio');
+    await expect(studio).toBeVisible();
+
+    // Add 2nd AI right from Step 1
+    await studio.getByTestId('casting-step1-add-slot').click();
+    await expect(studio.getByTestId('casting-slot-1')).toBeVisible();
+
+    // Clicking Step 3 tab directly must attempt commit; on 401 failure it must NOT advance to Step 3
+    await studio.getByTestId('casting-step-3').click();
+    await expect(studio.getByTestId('casting-enter-office')).toHaveCount(0);
+    await expect(studio.locator('.acs-notice.is-error')).toBeVisible();
+    expect(agents).toHaveLength(0);
+
+    // Retry clicking Step 3 tab -> commits both AIs and enters Step 3
+    await studio.getByTestId('casting-step-3').click();
+    await expect(studio.getByTestId('casting-enter-office')).toBeVisible();
+    expect(agents.map((a) => a.displayName)).toEqual(['Claude', 'Cursor']);
+
+    // Returning to Step 1 and adding a 3rd AI creates ONLY the 3rd AI (no duplicate POST)
+    await studio.getByTestId('casting-step-1').click();
+    await studio.getByTestId('casting-step1-add-slot').click();
+    await studio.getByTestId('casting-step-3').click();
+    await expect(studio.getByTestId('casting-enter-office')).toBeVisible();
+    expect(agents).toHaveLength(3);
+
+    // Closing Step 3 returns to /hq/ with all 3 AIs selectable
+    await studio.getByTestId('casting-done-connect-btn').click();
+    await expect(studio).toHaveCount(0);
+    await expect(page.getByTestId('hq-connect-agent-tabs')).toBeVisible();
+    await page.getByTestId('hq-connect-agent-tab-ag2').click();
+    await expect(page.getByTestId('hq-connect-agent')).toContainText('Cursor');
+  });
+
   test('[UPM-HQ-06] the default executive suite is unchanged without the flag', async ({ page }) => {
     await page.goto('/dev-slice/');
     await expect(page).not.toHaveTitle(/^Mooncrew/);

@@ -207,6 +207,13 @@ export interface CastingCommitDiff {
   readonly toUpdateCharacter: readonly { readonly agentId: string; readonly character: string | null }[];
 }
 
+export interface CommittedCastingAgent {
+  readonly id: string;
+  readonly displayName: string;
+  readonly toolKind: string;
+  readonly character?: string | null;
+}
+
 export function computeCastingDiff(slots: readonly CastingSlot[]): CastingCommitDiff {
   const toCreate: CastingSlot[] = [];
   const toUpdateCharacter: { agentId: string; character: string | null }[] = [];
@@ -218,6 +225,58 @@ export function computeCastingDiff(slots: readonly CastingSlot[]): CastingCommit
     }
   }
   return { toCreate, toUpdateCharacter };
+}
+
+export function hasUncommittedCastingChanges(slots: readonly CastingSlot[]): boolean {
+  const diff = computeCastingDiff(slots);
+  return diff.toCreate.length > 0 || diff.toUpdateCharacter.length > 0;
+}
+
+export function mergeCommittedCastingSlots(
+  slots: readonly CastingSlot[],
+  created: readonly CommittedCastingAgent[] = []
+): CastingSlot[] {
+  let createdIdx = 0;
+  return slots.map((slot) => {
+    if (!slot.agentId) {
+      const matched = created[createdIdx++];
+      if (matched?.id) {
+        return {
+          ...slot,
+          agentId: matched.id,
+          initialCharacter: slot.character,
+        };
+      }
+      return slot;
+    }
+    return {
+      ...slot,
+      initialCharacter: slot.character,
+    };
+  });
+}
+
+export function describeCastingCommitError(error: unknown, lang: 'ko' | 'en'): string {
+  const code = error instanceof Error ? error.message : '';
+  const isKo = lang === 'ko';
+  if (code.endsWith('_401')) {
+    return isKo
+      ? '로그인이 만료되었어요. 페이지를 새로고침하고 Google로 다시 로그인해 주세요.'
+      : 'Your sign-in session expired. Refresh the page and sign in with Google again.';
+  }
+  if (code.endsWith('_403')) {
+    return isKo
+      ? '권한이 없거나 AI 6명 자리를 모두 채웠어요.'
+      : 'You need workspace admin access, or all 6 AI seats are full.';
+  }
+  if (code.endsWith('_429')) {
+    return isKo
+      ? '요청이 잠시 몰렸어요. 1분 뒤에 다시 시도해 주세요.'
+      : 'Too many requests right now. Wait a minute and try again.';
+  }
+  return isKo
+    ? '저장하지 못했어요. 연결 상태를 확인한 뒤 다시 눌러 주세요.'
+    : 'Could not save changes. Check your connection and try again.';
 }
 
 export function effectiveSpriteKeyForSlot(slot: CastingSlot): ActorSpriteKey {

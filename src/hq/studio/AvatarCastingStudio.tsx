@@ -11,13 +11,17 @@ import {
   EXEC_DEFAULT_ITEMS,
   MAX_OFFICE_DESK_SLOTS,
   addNextCastingSlot,
+  describeCastingCommitError,
   effectiveSpriteKeyForSlot,
+  hasUncommittedCastingChanges,
+  mergeCommittedCastingSlots,
   removeDraftCastingSlot,
   resolveCastingPortraitUrl,
   seatLabelFor,
   updateCastingSlot,
   type CastingPose,
   type CastingSlot,
+  type CommittedCastingAgent,
   type CrewStyleCategory,
 } from './avatarCastingModel.ts';
 import './avatarCastingStudio.css';
@@ -28,7 +32,9 @@ export interface AvatarCastingStudioProps {
   readonly initialSlots: readonly CastingSlot[];
   readonly initialStep?: 1 | 2;
   readonly showConnectStepAfterCommit?: boolean;
-  readonly onCommit: (slots: readonly CastingSlot[]) => Promise<void> | void;
+  readonly onCommit: (
+    slots: readonly CastingSlot[]
+  ) => Promise<readonly CommittedCastingAgent[] | void> | readonly CommittedCastingAgent[] | void;
   readonly onResetExecutives?: () => void;
   readonly onClose: () => void;
 }
@@ -59,11 +65,15 @@ export const AvatarCastingStudio: React.FC<AvatarCastingStudioProps> = ({
   const [pose, setPose] = useState<CastingPose>('stand');
   const [category, setCategory] = useState<CrewStyleCategory>('all');
   const [saving, setSaving] = useState(false);
+  const [hasCommitted, setHasCommitted] = useState<boolean>(
+    () => initialSlots.length > 0 && initialSlots.every((s) => Boolean(s.agentId))
+  );
   const [notice, setNotice] = useState<{ text: string; isError?: boolean } | null>(null);
 
   const safeIndex = Math.min(activeIndex, Math.max(0, slots.length - 1));
   const activeSlot = slots[safeIndex] ?? slots[0];
   const canAddSlots = mode === 'mooncrew' && slots.length < MAX_OFFICE_DESK_SLOTS;
+  const hasUnsavedChanges = hasUncommittedCastingChanges(slots);
 
   const filteredCrew = useMemo(
     () => (category === 'all' ? CREW_CATALOG_ITEMS : CREW_CATALOG_ITEMS.filter((c) => c.category === category)),
@@ -92,23 +102,36 @@ export const AvatarCastingStudio: React.FC<AvatarCastingStudioProps> = ({
   };
 
   const handleCommit = async () => {
+    if (saving) return;
     setSaving(true);
     setNotice(null);
     try {
-      await onCommit(slots);
+      const committed = await onCommit(slots);
+      const created = Array.isArray(committed) ? committed : [];
+      setSlots((prev) => mergeCommittedCastingSlots(prev, created));
+      setHasCommitted(true);
       if (showConnectStepAfterCommit && mode === 'mooncrew') {
         setStep(3);
       } else {
         onClose();
       }
-    } catch {
+    } catch (err) {
       setNotice({
-        text: isKo ? '저장하지 못했어요. 권한이나 연결 상태를 확인한 뒤 다시 눌러 주세요.' : 'Could not save changes. Please check your permissions and try again.',
+        text: describeCastingCommitError(err, lang),
         isError: true,
       });
     } finally {
       setSaving(false);
     }
+  };
+
+  const handleSelectStepThree = () => {
+    if (saving) return;
+    if (!hasCommitted || hasUnsavedChanges) {
+      void handleCommit();
+      return;
+    }
+    setStep(3);
   };
 
   const primaryCtaLabel = () => {
@@ -136,14 +159,20 @@ export const AvatarCastingStudio: React.FC<AvatarCastingStudioProps> = ({
         <nav className="acs-stepper" aria-label={isKo ? '진행 단계' : 'Steps'}>
           {mode === 'mooncrew' ? (
             <>
-              <button type="button" className={step === 1 ? 'acs-step-btn is-active' : 'acs-step-btn'} onClick={() => setStep(1)}>
+              <button type="button" className={step === 1 ? 'acs-step-btn is-active' : 'acs-step-btn'} data-testid="casting-step-1" disabled={saving} onClick={() => setStep(1)}>
                 {isKo ? '1. 동료 구성' : '1. Roster'}
               </button>
-              <button type="button" className={step === 2 ? 'acs-step-btn is-active' : 'acs-step-btn'} onClick={() => setStep(2)}>
+              <button type="button" className={step === 2 ? 'acs-step-btn is-active' : 'acs-step-btn'} data-testid="casting-step-2" disabled={saving} onClick={() => setStep(2)}>
                 {isKo ? '2. 아바타 선택' : '2. Avatars'}
               </button>
               {showConnectStepAfterCommit ? (
-                <button type="button" className={step === 3 ? 'acs-step-btn is-active' : 'acs-step-btn'} onClick={() => setStep(3)}>
+                <button
+                  type="button"
+                  className={step === 3 ? 'acs-step-btn is-active' : 'acs-step-btn'}
+                  data-testid="casting-step-3"
+                  disabled={saving}
+                  onClick={handleSelectStepThree}
+                >
                   {isKo ? '3. 사무실 연결' : '3. Connect'}
                 </button>
               ) : null}
@@ -195,11 +224,23 @@ export const AvatarCastingStudio: React.FC<AvatarCastingStudioProps> = ({
                       </span>
                     </div>
                   </div>
-                  {activeSlot.agentId === null && slots.length > 1 ? (
-                    <button type="button" className="acs-pill-btn" onClick={handleRemoveDraft}>
-                      {isKo ? '이 자리 빼기' : 'Remove'}
-                    </button>
-                  ) : null}
+                  <div className="acs-strip-actions">
+                    {canAddSlots ? (
+                      <button
+                        type="button"
+                        className="acs-pill-btn is-on"
+                        data-testid="casting-step1-add-slot"
+                        onClick={handleAddSlot}
+                      >
+                        {isKo ? '+ 동료 추가' : '+ Add AI'}
+                      </button>
+                    ) : null}
+                    {activeSlot.agentId === null && slots.length > 1 ? (
+                      <button type="button" className="acs-pill-btn" onClick={handleRemoveDraft}>
+                        {isKo ? '이 자리 빼기' : 'Remove'}
+                      </button>
+                    ) : null}
+                  </div>
                 </div>
 
                 <div>
@@ -376,6 +417,10 @@ export const AvatarCastingStudio: React.FC<AvatarCastingStudioProps> = ({
             {step === 2 && mode === 'mooncrew' ? (
               <button type="button" className="acs-btn-secondary" onClick={() => setStep(1)}>
                 {isKo ? '이전' : 'Back'}
+              </button>
+            ) : step === 3 ? (
+              <button type="button" className="acs-btn-secondary" data-testid="casting-done-connect-btn" onClick={onClose}>
+                {isKo ? '닫고 연결 키 받기' : 'Done · Get key'}
               </button>
             ) : (
               <button type="button" className="acs-btn-secondary" onClick={onClose}>
