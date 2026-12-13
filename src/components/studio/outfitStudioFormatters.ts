@@ -99,6 +99,45 @@ export interface StudioCityDisplayInput {
   readonly lang: string;
 }
 
+function matchesDailyOccasion(formality: string, occasionRaw: string, blob: string): boolean {
+  if (formality === 'casual' || formality === 'sport') return true;
+  if (
+    occasionRaw.includes('daily') ||
+    occasionRaw.includes('데일리') ||
+    occasionRaw.includes('casual')
+  ) {
+    return true;
+  }
+  if (DAILY_KEYWORDS_RE.test(blob)) return true;
+  return !formality && !FORMAL_KEYWORDS_RE.test(blob);
+}
+
+function matchesOfficeOccasion(formality: string, occasionRaw: string, blob: string): boolean {
+  if (formality === 'smart') return true;
+  if (
+    occasionRaw.includes('office') ||
+    occasionRaw.includes('오피스') ||
+    occasionRaw.includes('business') ||
+    occasionRaw.includes('출근')
+  ) {
+    return true;
+  }
+  return OFFICE_KEYWORDS_RE.test(blob);
+}
+
+function matchesFormalOccasion(formality: string, occasionRaw: string, blob: string): boolean {
+  if (formality === 'formal') return true;
+  if (
+    occasionRaw.includes('formal') ||
+    occasionRaw.includes('포멀') ||
+    occasionRaw.includes('하객') ||
+    occasionRaw.includes('정장')
+  ) {
+    return true;
+  }
+  return FORMAL_KEYWORDS_RE.test(blob);
+}
+
 export function doesGarmentMatchOccasion(
   garment: StudioGarmentLike | null | undefined,
   occasionFilter?: string | null
@@ -123,45 +162,9 @@ export function doesGarmentMatchOccasion(
     .filter(Boolean)
     .join(' ');
 
-  if (occasionFilter === 'daily') {
-    if (formality === 'casual' || formality === 'sport') return true;
-    if (
-      occasionRaw.includes('daily') ||
-      occasionRaw.includes('데일리') ||
-      occasionRaw.includes('casual')
-    ) {
-      return true;
-    }
-    if (DAILY_KEYWORDS_RE.test(blob)) return true;
-    return !formality && !FORMAL_KEYWORDS_RE.test(blob);
-  }
-
-  if (occasionFilter === 'office') {
-    if (formality === 'smart') return true;
-    if (
-      occasionRaw.includes('office') ||
-      occasionRaw.includes('오피스') ||
-      occasionRaw.includes('business') ||
-      occasionRaw.includes('출근')
-    ) {
-      return true;
-    }
-    return OFFICE_KEYWORDS_RE.test(blob);
-  }
-
-  if (occasionFilter === 'formal') {
-    if (formality === 'formal') return true;
-    if (
-      occasionRaw.includes('formal') ||
-      occasionRaw.includes('포멀') ||
-      occasionRaw.includes('하객') ||
-      occasionRaw.includes('정장')
-    ) {
-      return true;
-    }
-    return FORMAL_KEYWORDS_RE.test(blob);
-  }
-
+  if (occasionFilter === 'daily') return matchesDailyOccasion(formality, occasionRaw, blob);
+  if (occasionFilter === 'office') return matchesOfficeOccasion(formality, occasionRaw, blob);
+  if (occasionFilter === 'formal') return matchesFormalOccasion(formality, occasionRaw, blob);
   return true;
 }
 

@@ -281,95 +281,48 @@ function isRawRecGenderSafe(
   return itemsSafe && variantsSafe;
 }
 
-function recordLook1CoreIds(
-  usedCoreIdsInLook1: Set<number>,
-  items: readonly (StudioGarmentLike | null | undefined)[] | null | undefined
-): void {
-  for (const it of items || []) {
-    if (it?.id != null) {
-      usedCoreIdsInLook1.add(Number(it.id));
-    }
-  }
+interface LocalFallbackLookParams {
+  readonly rawRec: StudioRecommendationLike | null;
+  readonly idx: number;
+  readonly styleKey: string;
+  readonly preset: LookPresetMeta;
+  readonly weatherCtx: StylingWeatherContext;
+  readonly wearable: readonly StudioGarmentLike[];
+  readonly clientCooldownCtx: ReturnType<typeof extractCooldownContext>;
+  readonly crossLookExcludeIds: ReadonlySet<number>;
+  readonly personalColorKey: string;
+  readonly closetOwner: string;
+  readonly tpoCategory: string;
+  readonly allowOutdoorUmbrella: boolean;
+  readonly isPremium: boolean;
 }
 
-function buildLocalFallbackLook(params: {
-  rawRec: StudioRecommendationLike | null;
-  idx: number;
-  styleKey: string;
-  preset: LookPresetMeta;
-  weatherCtx: StylingWeatherContext;
-  wearable: readonly StudioGarmentLike[];
-  clientCooldownCtx: ReturnType<typeof extractCooldownContext>;
-  usedCoreIdsInLook1: Set<number>;
-  personalColorKey: string;
-  closetOwner: string;
-  tpoCategory: string;
-  allowOutdoorUmbrella: boolean;
-  isPremium: boolean;
-}): CuratedStudioRecommendation {
-  const {
-    rawRec,
-    idx,
-    styleKey,
-    preset,
-    weatherCtx,
-    wearable,
-    clientCooldownCtx,
-    usedCoreIdsInLook1,
-    personalColorKey,
-    closetOwner,
-    tpoCategory,
-    allowOutdoorUmbrella,
-    isPremium,
-  } = params;
+function extractGarmentIdSet(
+  items: readonly (StudioGarmentLike | null | undefined)[] | null | undefined
+): ReadonlySet<number> {
+  const ids = (items || [])
+    .filter((it): it is StudioGarmentLike => Boolean(it && it.id != null))
+    .map((it) => Number(it.id));
+  return new Set(ids);
+}
 
-  const { candidates } = generateStyledLookCandidates({
-    weatherCtx,
-    garments: [...wearable],
-    presetKey: styleKey,
-    lookId: rawRec?.id || (idx === 0 ? 'commute' : 'daily'),
-    lookIdx: idx,
-    cooldownCtx: clientCooldownCtx,
-    crossLookExcludeIds: idx === 1 ? usedCoreIdsInLook1 : new Set(),
-    personalColorKey,
-    targetDateStr: weatherCtx.targetDateStr,
-    closetOwner,
-    tpoCategory,
-    maxCandidates: 8,
-  });
+function stripOutdoorUmbrella(
+  cand: StudioRecommendationVariant,
+  allowOutdoorUmbrella: boolean
+): StudioRecommendationVariant {
+  if (allowOutdoorUmbrella) return cand;
+  const nextSlotMap = { ...(cand.loadoutBySlot || {}), umbrella: null, acc_umbrella: null };
+  const nextItems = (cand.items || []).filter((g) => !isUmbrellaGarment(g));
+  return { ...cand, loadoutBySlot: nextSlotMap, items: nextItems };
+}
 
-  const selectedVariants = (
-    selectDistinctVariantsFromCandidates(candidates, {
-      targetDateStr: weatherCtx.targetDateStr,
-      closetOwner,
-      presetKey: styleKey,
-      cityKey: weatherCtx.cityKey,
-      count: 3,
-    }) as StudioRecommendationVariant[]
-  ).map((cand) => {
-    if (allowOutdoorUmbrella) return cand;
-    const nextSlotMap = { ...(cand.loadoutBySlot || {}), umbrella: null, acc_umbrella: null };
-    const nextItems = (cand.items || []).filter((g) => !isUmbrellaGarment(g));
-    return { ...cand, loadoutBySlot: nextSlotMap, items: nextItems };
-  });
-
-  const built = buildLookRecommendationPayload({
-    lookId: rawRec?.id || (idx === 0 ? 'commute' : 'daily'),
-    lookIdx: idx,
-    presetKey: styleKey,
-    selectedVariants,
-    weatherCtx,
-    personalColorKey,
-    pcDisplayLabel: personalColorKey,
-    bodyMetrics: null,
-    isPremium,
-  }) as CuratedStudioRecommendation | null;
-
-  if (built && idx === 0) {
-    recordLook1CoreIds(usedCoreIdsInLook1, built.items);
-  }
-  if (built) return built;
-
+function buildEmptyLookFallback(
+  rawRec: StudioRecommendationLike | null,
+  idx: number,
+  styleKey: string,
+  preset: LookPresetMeta,
+  isPremium: boolean
+): CuratedStudioRecommendation {
   return {
     ...(rawRec || {}),
     id: rawRec?.id || `look_${idx + 1}`,
@@ -386,19 +339,139 @@ function buildLocalFallbackLook(params: {
   };
 }
 
-export function curateStyledRecommendations({
-  rawRecs,
-  garments,
-  weather,
-  lookStyleConfig,
-  allowOutdoorUmbrella = true,
-  isPremium = true,
-  closetOwner = 'sample',
-  personalColorKey = 'autumn_warm',
-  tpoCategory = 'daily',
-  gender = null,
-}: CurateStyledRecommendationsInput): CuratedStudioRecommendation[] {
-  const safeRaw = Array.isArray(rawRecs) ? rawRecs : [];
+function buildEmptyClosetRecommendations(
+  safeRaw: readonly StudioRecommendationLike[],
+  lookStyles: readonly string[],
+  isPremium: boolean
+): CuratedStudioRecommendation[] {
+  return safeRaw.slice(0, 2).map((rec, idx) => {
+    const styleKey = lookStyles[idx] || DEFAULT_LOOK_STYLE_CONFIG.look1Style;
+    const preset = LOOK_STYLE_PRESETS.find((p) => p.key === styleKey) || LOOK_STYLE_PRESETS[0];
+    return {
+      ...rec,
+      id: rec?.id || `look_${idx + 1}`,
+      stylePreset: styleKey,
+      presetKey: styleKey,
+      styleKey,
+      presetLabelKo: preset.ko,
+      presetLabelEn: preset.en,
+      variants: normalizeServerVariants(rec, preset, isPremium),
+    };
+  });
+}
+
+function tryPreserveServerDirectorRec(
+  rawRec: StudioRecommendationLike | null,
+  idx: number,
+  styleKey: string,
+  preset: LookPresetMeta,
+  normalizedGender: 'female' | 'male' | null,
+  genderWearableCount: number,
+  isPremium: boolean
+): CuratedStudioRecommendation | null {
+  if (!rawRec || !Array.isArray(rawRec.items) || rawRec.items.length === 0) return null;
+  if (normalizeRecommendationPresetKey(rawRec, '') !== styleKey) return null;
+  if (!isRawRecGenderSafe(rawRec, normalizedGender, genderWearableCount)) return null;
+
+  const normalizedVariants = normalizeServerVariants(rawRec, preset, isPremium);
+  const hasHydratedPremiumVariants =
+    !isPremium ||
+    normalizedVariants.every((v, vIdx) => vIdx === 0 || !v.available || Array.isArray(v.items));
+  if (!hasHydratedPremiumVariants) return null;
+
+  return {
+    ...rawRec,
+    id: rawRec.id || (idx === 0 ? 'commute' : 'daily'),
+    stylePreset: styleKey,
+    presetKey: styleKey,
+    styleKey,
+    presetLabelKo: preset.ko,
+    presetLabelEn: preset.en,
+    variants: normalizedVariants,
+  };
+}
+
+function buildLocalFallbackLook(params: LocalFallbackLookParams): CuratedStudioRecommendation {
+  const { rawRec, idx, styleKey, preset, weatherCtx, wearable, isPremium } = params;
+  const lookId = rawRec?.id || (idx === 0 ? 'commute' : 'daily');
+
+  const { candidates } = generateStyledLookCandidates({
+    weatherCtx,
+    garments: [...wearable],
+    presetKey: styleKey,
+    lookId,
+    lookIdx: idx,
+    cooldownCtx: params.clientCooldownCtx,
+    crossLookExcludeIds: new Set(params.crossLookExcludeIds),
+    personalColorKey: params.personalColorKey,
+    targetDateStr: weatherCtx.targetDateStr,
+    closetOwner: params.closetOwner,
+    tpoCategory: params.tpoCategory,
+    maxCandidates: 8,
+  });
+
+  const selectedVariants = (
+    selectDistinctVariantsFromCandidates(candidates, {
+      targetDateStr: weatherCtx.targetDateStr,
+      closetOwner: params.closetOwner,
+      presetKey: styleKey,
+      cityKey: weatherCtx.cityKey,
+      count: 3,
+    }) as StudioRecommendationVariant[]
+  ).map((cand) => stripOutdoorUmbrella(cand, params.allowOutdoorUmbrella));
+
+  const built = buildLookRecommendationPayload({
+    lookId,
+    lookIdx: idx,
+    presetKey: styleKey,
+    selectedVariants,
+    weatherCtx,
+    personalColorKey: params.personalColorKey,
+    pcDisplayLabel: params.personalColorKey,
+    bodyMetrics: null,
+    isPremium,
+  }) as CuratedStudioRecommendation | null;
+
+  return built || buildEmptyLookFallback(rawRec, idx, styleKey, preset, isPremium);
+}
+
+function resolveCuratedLook(params: {
+  rawRec: StudioRecommendationLike | null;
+  idx: number;
+  styleKey: string;
+  normalizedGender: 'female' | 'male' | null;
+  genderWearableCount: number;
+  weatherCtx: StylingWeatherContext;
+  wearable: readonly StudioGarmentLike[];
+  clientCooldownCtx: ReturnType<typeof extractCooldownContext>;
+  crossLookExcludeIds: ReadonlySet<number>;
+  personalColorKey: string;
+  closetOwner: string;
+  tpoCategory: string;
+  allowOutdoorUmbrella: boolean;
+  isPremium: boolean;
+}): CuratedStudioRecommendation {
+  const preset = LOOK_STYLE_PRESETS.find((p) => p.key === params.styleKey) || LOOK_STYLE_PRESETS[0];
+  const preserved = tryPreserveServerDirectorRec(
+    params.rawRec,
+    params.idx,
+    params.styleKey,
+    preset,
+    params.normalizedGender,
+    params.genderWearableCount,
+    params.isPremium
+  );
+  return preserved || buildLocalFallbackLook({ ...params, preset });
+}
+
+function resolveWearableGarmentPool(
+  garments: readonly StudioGarmentLike[] | null | undefined,
+  gender: string | null | undefined
+): {
+  readonly normalizedGender: 'female' | 'male' | null;
+  readonly wearable: readonly StudioGarmentLike[];
+  readonly genderWearableCount: number;
+} {
   const normalizedGender =
     gender === 'female' ? 'female' : gender === 'male' ? 'male' : null;
   const rawWearable = (Array.isArray(garments) ? garments : []).filter(
@@ -407,85 +480,58 @@ export function curateStyledRecommendations({
   const genderWearable = normalizedGender
     ? rawWearable.filter((g) => doesGarmentMatchProfileGender(g, normalizedGender))
     : rawWearable;
-  const wearable = genderWearable.length > 0 ? genderWearable : rawWearable;
-  const lookStyles = [
-    lookStyleConfig?.look1Style || DEFAULT_LOOK_STYLE_CONFIG.look1Style,
-    lookStyleConfig?.look2Style || DEFAULT_LOOK_STYLE_CONFIG.look2Style,
-  ];
+  return {
+    normalizedGender,
+    wearable: genderWearable.length > 0 ? genderWearable : rawWearable,
+    genderWearableCount: genderWearable.length,
+  };
+}
 
+export function curateStyledRecommendations(
+  input: CurateStyledRecommendationsInput
+): CuratedStudioRecommendation[] {
+  const safeRaw = Array.isArray(input.rawRecs) ? input.rawRecs : [];
+  const isPremium = input.isPremium ?? true;
+  const lookStyles = [
+    input.lookStyleConfig?.look1Style || DEFAULT_LOOK_STYLE_CONFIG.look1Style,
+    input.lookStyleConfig?.look2Style || DEFAULT_LOOK_STYLE_CONFIG.look2Style,
+  ];
+  const { normalizedGender, wearable, genderWearableCount } = resolveWearableGarmentPool(
+    input.garments,
+    input.gender
+  );
   if (wearable.length === 0) {
-    return safeRaw.slice(0, 2).map((rec, idx) => {
-      const styleKey = lookStyles[idx] || DEFAULT_LOOK_STYLE_CONFIG.look1Style;
-      const preset = LOOK_STYLE_PRESETS.find((p) => p.key === styleKey) || LOOK_STYLE_PRESETS[0];
-      return {
-        ...rec,
-        id: rec?.id || `look_${idx + 1}`,
-        stylePreset: styleKey,
-        presetKey: styleKey,
-        styleKey,
-        presetLabelKo: preset.ko,
-        presetLabelEn: preset.en,
-        variants: normalizeServerVariants(rec, preset, isPremium),
-      };
-    });
+    return buildEmptyClosetRecommendations(safeRaw, lookStyles, isPremium);
   }
 
-  const weatherCtx = buildStylingWeatherContext(weather);
-  const usedCoreIdsInLook1 = new Set<number>();
-  const clientCooldownCtx = extractCooldownContext([], weatherCtx.targetDateStr);
-
-  return lookStyles.map((styleKey, idx) => {
-    const preset = LOOK_STYLE_PRESETS.find((p) => p.key === styleKey) || LOOK_STYLE_PRESETS[0];
-    const rawRec = safeRaw[idx] || null;
-    const rawPreset = rawRec ? normalizeRecommendationPresetKey(rawRec, '') : '';
-    const rawMatchedPreset = Boolean(
-      rawRec &&
-        rawPreset === styleKey &&
-        Array.isArray(rawRec.items) &&
-        rawRec.items.length > 0 &&
-        isRawRecGenderSafe(rawRec, normalizedGender, genderWearable.length)
-    );
-
-    if (rawMatchedPreset && rawRec) {
-      const normalizedVariants = normalizeServerVariants(rawRec, preset, isPremium);
-      const hasHydratedPremiumVariants =
-        !isPremium ||
-        normalizedVariants.every(
-          (v, vIdx) => vIdx === 0 || !v.available || Array.isArray(v.items)
-        );
-      if (hasHydratedPremiumVariants) {
-        if (idx === 0) {
-          recordLook1CoreIds(usedCoreIdsInLook1, rawRec.items);
-        }
-        return {
-          ...rawRec,
-          id: rawRec.id || (idx === 0 ? 'commute' : 'daily'),
-          stylePreset: styleKey,
-          presetKey: styleKey,
-          styleKey,
-          presetLabelKo: preset.ko,
-          presetLabelEn: preset.en,
-          variants: normalizedVariants,
-        };
-      }
-    }
-
-    return buildLocalFallbackLook({
-      rawRec,
-      idx,
-      styleKey,
-      preset,
-      weatherCtx,
-      wearable,
-      clientCooldownCtx,
-      usedCoreIdsInLook1,
-      personalColorKey,
-      closetOwner,
-      tpoCategory,
-      allowOutdoorUmbrella,
-      isPremium,
-    });
+  const weatherCtx = buildStylingWeatherContext(input.weather);
+  const shared = {
+    normalizedGender,
+    genderWearableCount,
+    weatherCtx,
+    wearable,
+    clientCooldownCtx: extractCooldownContext([], weatherCtx.targetDateStr),
+    personalColorKey: input.personalColorKey ?? 'autumn_warm',
+    closetOwner: input.closetOwner ?? 'sample',
+    tpoCategory: input.tpoCategory ?? 'daily',
+    allowOutdoorUmbrella: input.allowOutdoorUmbrella ?? true,
+    isPremium,
+  };
+  const look1 = resolveCuratedLook({
+    ...shared,
+    rawRec: safeRaw[0] || null,
+    idx: 0,
+    styleKey: lookStyles[0],
+    crossLookExcludeIds: new Set(),
   });
+  const look2 = resolveCuratedLook({
+    ...shared,
+    rawRec: safeRaw[1] || null,
+    idx: 1,
+    styleKey: lookStyles[1],
+    crossLookExcludeIds: extractGarmentIdSet(look1.items),
+  });
+  return [look1, look2];
 }
 
 export function computeIsActiveVariantCustomEdited({

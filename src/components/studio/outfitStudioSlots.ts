@@ -88,52 +88,56 @@ function resolveWearableGarment(
   return isWearableStudioGarment(candidate) ? candidate : null;
 }
 
-function assignBaseGarmentsFromSlotMap(
-  next: StudioSlotsMap,
+function buildBaseGarmentsSlots(
   slotMap: Readonly<Record<string, StudioGarmentLike | null | undefined>>,
   resolveItem: (raw: StudioGarmentLike | null | undefined) => StudioGarmentLike | null
-): void {
-  next.outer = resolveItem(slotMap.outer);
-  next.outer_mid = resolveItem(slotMap.outer_mid);
-  next.onepiece = resolveItem(slotMap.onepiece) || resolveItem(slotMap.dress);
-
+): StudioSlotsMap {
   const rawTop = resolveItem(slotMap.top);
-  if (!next.onepiece && rawTop && mapGarmentToFittingSlot(rawTop) === 'onepiece') {
-    next.onepiece = rawTop;
-  }
-
-  const hasNonSwimOnepiece = Boolean(next.onepiece && !isSwimwearGarment(next.onepiece));
-  next.top =
-    hasNonSwimOnepiece || (rawTop && mapGarmentToFittingSlot(rawTop) === 'onepiece')
-      ? null
-      : rawTop;
-  next.top_mid = hasNonSwimOnepiece ? null : resolveItem(slotMap.top_mid);
-  next.bottom = hasNonSwimOnepiece ? null : resolveItem(slotMap.bottom);
+  const initialOnepiece = resolveItem(slotMap.onepiece) || resolveItem(slotMap.dress);
+  const onepiece =
+    !initialOnepiece && rawTop && mapGarmentToFittingSlot(rawTop) === 'onepiece'
+      ? rawTop
+      : initialOnepiece;
+  const hasNonSwimOnepiece = Boolean(onepiece && !isSwimwearGarment(onepiece));
 
   const rawUnderwearTop = resolveItem(slotMap.underwear_top);
   const rawUnderwear = resolveItem(slotMap.underwear);
-  if (rawUnderwearTop) next.underwear_top = rawUnderwearTop;
+  let underwearTop = rawUnderwearTop;
+  let underwear: StudioGarmentLike | null = null;
   if (rawUnderwear) {
     const mappedUwSlot = mapGarmentToDefaultSubSlot(rawUnderwear);
-    if (mappedUwSlot === 'underwear_top' && !next.underwear_top) {
-      next.underwear_top = rawUnderwear;
-    } else if (
-      !next.underwear &&
-      (!next.underwear_top || Number(next.underwear_top.id) !== Number(rawUnderwear.id))
-    ) {
-      next.underwear = rawUnderwear;
+    if (mappedUwSlot === 'underwear_top' && !underwearTop) {
+      underwearTop = rawUnderwear;
+    } else if (!underwearTop || Number(underwearTop.id) !== Number(rawUnderwear.id)) {
+      underwear = rawUnderwear;
     }
   }
-  next.shoes = resolveItem(slotMap.shoes);
+
+  return {
+    ...EMPTY_STUDIO_SLOTS,
+    outer: resolveItem(slotMap.outer),
+    outer_mid: resolveItem(slotMap.outer_mid),
+    onepiece,
+    top:
+      hasNonSwimOnepiece || (rawTop && mapGarmentToFittingSlot(rawTop) === 'onepiece')
+        ? null
+        : rawTop,
+    top_mid: hasNonSwimOnepiece ? null : resolveItem(slotMap.top_mid),
+    bottom: hasNonSwimOnepiece ? null : resolveItem(slotMap.bottom),
+    underwear_top: underwearTop,
+    underwear,
+    shoes: resolveItem(slotMap.shoes),
+  };
 }
 
-function assignAccessoriesFromSlotMap(
-  next: StudioSlotsMap,
+function withAccessoriesFromSlotMap(
+  baseSlots: Readonly<StudioSlotsMap>,
   slotMap: Readonly<Record<string, StudioGarmentLike | null | undefined>>,
   allGarments: readonly StudioGarmentLike[],
   resolveItem: (raw: StudioGarmentLike | null | undefined) => StudioGarmentLike | null,
   flags: { allowOutdoorUmbrella: boolean; isChillyOrWindy: boolean; isRainyWeather: boolean }
-): void {
+): StudioSlotsMap {
+  const next: StudioSlotsMap = { ...baseSlots };
   const candidateAcc = resolveItem(slotMap.accessory);
   const candidateNeck = resolveItem(slotMap.neckwear) || resolveItem(slotMap.acc_neck);
   const candidateHead = resolveItem(slotMap.headwear) || resolveItem(slotMap.acc_head);
@@ -155,24 +159,20 @@ function assignAccessoriesFromSlotMap(
   if (candidateBelt && isBottomBeltAllowed(next.bottom) && !next.acc_belt) {
     next.acc_belt = candidateBelt;
   }
-  if (candidateNeck && !next.acc_neck) {
-    next.acc_neck = candidateNeck;
-  }
-  if (flags.isChillyOrWindy && candidateHead && !next.acc_head) {
-    next.acc_head = candidateHead;
-  }
-  if (candidateUmbrella) {
-    next.acc_umbrella = candidateUmbrella;
-  }
+  if (candidateNeck && !next.acc_neck) next.acc_neck = candidateNeck;
+  if (flags.isChillyOrWindy && candidateHead && !next.acc_head) next.acc_head = candidateHead;
+  if (candidateUmbrella) next.acc_umbrella = candidateUmbrella;
+  return next;
 }
 
-function assignRemainingRecItems(
-  next: StudioSlotsMap,
+function withRemainingRecItems(
+  baseSlots: Readonly<StudioSlotsMap>,
   items: readonly (StudioGarmentLike | null | undefined)[] | null | undefined,
   resolveItem: (raw: StudioGarmentLike | null | undefined) => StudioGarmentLike | null,
   allowOutdoorUmbrella: boolean
-): void {
-  if (!Array.isArray(items)) return;
+): StudioSlotsMap {
+  const next: StudioSlotsMap = { ...baseSlots };
+  if (!Array.isArray(items)) return next;
 
   const assignedGarmentIds = new Set(
     Object.values(next)
@@ -190,27 +190,26 @@ function assignRemainingRecItems(
     if (defaultKey === 'acc_umbrella' && !allowOutdoorUmbrella) continue;
     if (defaultKey === 'acc_belt' && !isBottomBeltAllowed(next.bottom)) continue;
 
-    if (defaultKey === 'onepiece') {
-      if (!next.onepiece) {
-        next.onepiece = item;
-        assignedGarmentIds.add(itemId);
-        if (!isSwimwearGarment(item)) {
-          next.top = null;
-          next.top_mid = null;
-          next.bottom = null;
-          next.acc_belt = null;
-        }
+    if (defaultKey === 'onepiece' && !next.onepiece) {
+      next.onepiece = item;
+      assignedGarmentIds.add(itemId);
+      if (!isSwimwearGarment(item)) {
+        next.top = null;
+        next.top_mid = null;
+        next.bottom = null;
+        next.acc_belt = null;
       }
     } else if (defaultKey === 'top' || defaultKey === 'top_mid' || defaultKey === 'bottom') {
       if (!next[defaultKey] && !(next.onepiece && !isSwimwearGarment(next.onepiece))) {
         next[defaultKey] = item;
         assignedGarmentIds.add(itemId);
       }
-    } else if (!next[defaultKey]) {
+    } else if (defaultKey !== 'onepiece' && !next[defaultKey]) {
       next[defaultKey] = item;
       assignedGarmentIds.add(itemId);
     }
   }
+  return next;
 }
 
 export function mapWeatherRecToSlots(
@@ -233,20 +232,17 @@ export function mapWeatherRecToSlots(
     weather?.isRainy || weather?.isRaining || weather?.scenarioKey === 'rainy_cool'
   );
 
-  const next: StudioSlotsMap = { ...EMPTY_STUDIO_SLOTS };
-  assignBaseGarmentsFromSlotMap(next, slotMap, resolveItem);
-  assignAccessoriesFromSlotMap(next, slotMap, safeGarments, resolveItem, {
+  const baseSlots = buildBaseGarmentsSlots(slotMap, resolveItem);
+  const withAcc = withAccessoriesFromSlotMap(baseSlots, slotMap, safeGarments, resolveItem, {
     allowOutdoorUmbrella,
     isChillyOrWindy,
     isRainyWeather,
   });
-  assignRemainingRecItems(next, rec?.items, resolveItem, allowOutdoorUmbrella);
+  const populated = withRemainingRecItems(withAcc, rec?.items, resolveItem, allowOutdoorUmbrella);
 
-  if (next.acc_belt && !isBottomBeltAllowed(next.bottom)) {
-    next.acc_belt = null;
-  }
-
-  return next;
+  return populated.acc_belt && !isBottomBeltAllowed(populated.bottom)
+    ? { ...populated, acc_belt: null }
+    : populated;
 }
 
 function findFirstForSlot(
