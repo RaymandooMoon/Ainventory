@@ -4,7 +4,7 @@
 > 새로운 운영 시크릿이 추가되어 `main`에 반영될 때마다 GitHub Actions([`pending-secrets-notify.yml`](../.github/workflows/pending-secrets-notify.yml))가 미등록 항목을 모아 대표님 이메일(`raymond@ainvtry.com`)로 자동 발송합니다.
 
 - **최종 갱신일**: `2026-12-12`
-- **미등록(대기) 항목**: **41건** (P0: 6건 · P1: 18건 · P2: 17건)
+- **미등록(대기) 항목**: **42건** (P0: 6건 · P1: 18건 · P2: 18건)
 - **체크리스트 내 완료 항목**: 11건
 - **GitHub Secrets 설정 경로**: https://github.com/RaymandooMoon/Ainventory/settings/secrets/actions
 - **GCP Secret Manager 경로**: https://console.cloud.google.com/security/secret-manager?project=ainventory-514018
@@ -101,6 +101,7 @@ iOS TestFlight 자동 업로드, 해외 Stripe 결제, AI 쿼터 커스터마이
 | ✅ 완료 | `HQ_CLIENT_IP_HOPS` | Cloud Run Env | HQ IP 한도(분당 300회)가 방문자 IP를 읽을 X-Forwarded-For 위치입니다. Cloud Run에 `HQ_CLIENT_IP_HOPS=2` 적용 완료(2026-12-12). | HQ_ENABLED=1과 함께 설정 |
 | ⬜ 미등록 | `MEANFLOW_PREVIEW_ENABLED / MEANFLOW_PREVIEW_URL / MEANFLOW_PREVIEW_API_KEY / MEANFLOW_PREVIEW_CANARY_PCT` | GCP Secret Manager (Cloud Run), Render Env | 2-Tier VTON 탐색 프리뷰(2-4 NFE Serverless GPU) 카나리 라우팅을 켭니다. 미설정 시 기존 Gemini Fast Preview / Flat-Lay 경로로 100% 무중단 폴백합니다. | Phase 0 월간 호출 3만 건 이상 및 Phase 1 FastGen PoC 게이트 통과 후 Modal/RunPod Serverless GPU HTTPS 엔드포인트와 베어러 키를 발급해 등록하세요. |
 | ⬜ 미등록 | `MEANFLOW_TURNAROUND_ENABLED / MEANFLOW_TURNAROUND_URL / MEANFLOW_TURNAROUND_API_KEY` | GCP Secret Manager (Cloud Run), Render Env | 0도/180도 마스터 앵커로 나머지 6각도를 RETA-MeanFlow 4-NFE 보간할 때 사용합니다. 미설정 시 현행 4x2 Gemini 시트 경로로 자동 동작합니다. | Phase 3 Track B RETA-MeanFlow 추론 컨테이너 배포 후 공개 HTTPS 엔드포인트와 베어러 키를 발급해 등록하세요. |
+| ⬜ 미등록 | `ALLOW_BILLING_SANDBOX` | Cloud Run Env, Render Env | 운영(NODE_ENV=production) 환경에서는 실결제 PG 시크릿 미설정 시 결제 검증이 자동 차단(fail-closed)됩니다. CBT 중 테스트 결제 승인을 의도적으로 열 때만 `true`로 명시 설정하세요. (PortOne 웹훅 서명은 운영 환경에서 항상 시크릿 필수) | 별도 발급 없이 CBT 샌드박스 결제가 필요한 운영 환경에만 `true`로 설정하고, 정식 결제 개시 시 제거하세요. |
 
 ---
 

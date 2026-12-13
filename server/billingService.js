@@ -160,6 +160,12 @@ export function getBillingProviderConfig() {
   };
 }
 
+function isBillingSandboxAllowed() {
+  const isProd = String(process.env.NODE_ENV || '').trim().toLowerCase() === 'production';
+  if (!isProd) return true;
+  return String(process.env.ALLOW_BILLING_SANDBOX || '').trim().toLowerCase() === 'true';
+}
+
 /**
  * Provider adapter registry: Toss Payments / PortOne primary + Stripe interface.
  */
@@ -171,6 +177,13 @@ export function getBillingProviderAdapter(provider = 'toss_portone') {
       async verifyPayment({ paymentKey, orderId, amountKrw }) {
         const secret = String(process.env.STRIPE_SECRET_KEY || '').trim();
         if (!secret) {
+          if (!isBillingSandboxAllowed()) {
+            return {
+              ok: false,
+              sandbox: false,
+              error: '운영 환경에서 Stripe 결제 검증 시크릿이 구성되지 않았습니다.',
+            };
+          }
           return {
             ok: true,
             sandbox: true,
@@ -247,6 +260,14 @@ export function getBillingProviderAdapter(provider = 'toss_portone') {
           sandbox: false,
           providerPaymentId: String(data?.id || paymentKey),
           amountKrw: paidAmount,
+        };
+      }
+
+      if (!isBillingSandboxAllowed()) {
+        return {
+          ok: false,
+          sandbox: false,
+          error: '운영 환경에서 결제 검증 시크릿이 구성되지 않았습니다.',
         };
       }
 
@@ -414,7 +435,10 @@ export async function confirmCheckoutPayment(
 
 export function verifyPortoneWebhookSignature(rawBody, signatureHeader) {
   const secret = String(process.env.PORTONE_WEBHOOK_SECRET || '').trim();
-  if (!secret) return true; // Sandbox / unconfigured secret bypasses strict HMAC in dev
+  const isProd = String(process.env.NODE_ENV || '').trim().toLowerCase() === 'production';
+  if (!secret) {
+    return !isProd; // Fail closed in production; allow dev/test webhook fixtures when unset
+  }
   if (!signatureHeader) return false;
   const expected = crypto
     .createHmac('sha256', secret)

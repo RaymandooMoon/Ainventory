@@ -178,7 +178,10 @@ export async function ensureUserPersonalAndWishlistClosets(db, userRow) {
       .prepare('SELECT * FROM closets WHERE closet_key = ?')
       .get(personalKey);
 
-    if (personalCloset) {
+    if (
+      personalCloset &&
+      (!personalCloset.created_by_user_id || Number(personalCloset.created_by_user_id) === userId)
+    ) {
       await db
         .prepare(
           `INSERT OR IGNORE INTO closet_members (closet_id, user_id, role, display_label)

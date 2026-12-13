@@ -146,10 +146,21 @@ export const USER_PROCESS_MAP: readonly UserProcessJourney[] = Object.freeze([
       apiEndpoints: ['POST /api/auth/send-verification', 'POST /api/auth/register-email', 'POST /api/auth/login'],
       telemetryEvent: 'signup',
     },
-    sourceFiles: ['src/components/LoginView.jsx', 'server/api.js', 'server/cbtGateService.js'],
+    sourceFiles: [
+      'src/components/LoginView.jsx',
+      'server/api.js',
+      'server/cbtGateService.js',
+      'server/routes/authEmailSignupRoutes.js',
+      'server/routes/authPasswordResetRoutes.js',
+    ],
     coverage: {
       e2e: ['tests/e2e/login-3d-silk.spec.ts', 'tests/e2e/mobile-flows.spec.ts'],
-      api: ['tests/api/cbtAuthAndFeedback.test.ts', 'tests/api/wave5LiveWiringAndLocks.test.ts'],
+      api: [
+        'tests/api/cbtAuthAndFeedback.test.ts',
+        'tests/api/wave5LiveWiringAndLocks.test.ts',
+        'tests/api/authEmailSignupBinding.test.ts',
+        'tests/api/authPasswordResetRace.test.ts',
+      ],
       unit: ['tests/unit/p0FrontendFixes.test.ts'],
     },
   },
@@ -821,6 +832,7 @@ export const USER_PROCESS_MAP: readonly UserProcessJourney[] = Object.freeze([
       'server/engine.js',
       'server/dailyOutfitDirectorService.js',
       'server/mapsBackdropService.js',
+      'server/routes/wardrobeInsightsRoutes.js',
     ],
     coverage: {
       e2e: [
@@ -829,7 +841,11 @@ export const USER_PROCESS_MAP: readonly UserProcessJourney[] = Object.freeze([
         'tests/e2e/vton-2d-viewer.spec.ts',
         'tests/e2e/a2ui-wave3-decision-sheets.spec.ts',
       ],
-      api: ['tests/api/garmentMetadataCrud.test.ts', 'tests/api/weatherLookVariantsPaywall.test.ts'],
+      api: [
+        'tests/api/garmentMetadataCrud.test.ts',
+        'tests/api/weatherLookVariantsPaywall.test.ts',
+        'tests/api/wardrobeInsights.test.ts',
+      ],
       unit: [
         'tests/unit/weatherDynamicIsland.test.ts',
         'tests/unit/liveWeatherResolution.test.ts',
@@ -1053,10 +1069,14 @@ export const USER_PROCESS_MAP: readonly UserProcessJourney[] = Object.freeze([
       apiEndpoints: ['GET /api/analytics', 'POST /api/garments'],
       telemetryEvent: 'gap_rec_clicked',
     },
-    sourceFiles: ['src/components/StatsView.jsx', 'src/services/wardrobeGapEngine.ts'],
+    sourceFiles: [
+      'src/components/StatsView.jsx',
+      'src/services/wardrobeGapEngine.ts',
+      'server/routes/wardrobeInsightsRoutes.js',
+    ],
     coverage: {
       e2e: ['tests/e2e/wave-commercial-flows.spec.ts', 'tests/e2e/a2ui-wave3-decision-sheets.spec.ts'],
-      api: ['tests/api/wave1RetentionCore.test.ts'],
+      api: ['tests/api/wave1RetentionCore.test.ts', 'tests/api/wardrobeInsights.test.ts'],
       unit: ['tests/unit/wave3GapEngineAndProUi.test.ts', 'tests/unit/a2uiWave3DecisionSurfaces.test.ts'],
     },
   },
