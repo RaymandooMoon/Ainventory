@@ -48,19 +48,9 @@ import {
 } from '../services/fittingRenderer.ts';
 import { SEASON_BEST_SWATCHES } from '../services/skinToneAnalyzer.ts';
 import { formatKoreanDistrictLocation } from '../services/vtonQualityControl.ts';
-import {
-  VALID_LOOK_STYLE_KEYS,
-  VARIANT_SLOT_META,
-  applyPaywallToRecommendations,
-  buildLookRecommendationPayload,
-  extractCooldownContext,
-  generateStyledLookCandidates,
-  normalizeRecommendationPresetKey,
-  selectDistinctVariantsFromCandidates,
-} from '../shared/outfitStylingEngine.js';
+import { VALID_LOOK_STYLE_KEYS } from '../shared/outfitStylingEngine.js';
 import { hasPremiumFeatureAccess } from '../shared/premiumFeatures.js';
 import {
-  doesGarmentMatchProfileGender,
   doesUnderwearMatchGender,
   evaluateUnderwearOuterInteraction,
   isSaggingEligibleBottom,
@@ -128,13 +118,11 @@ import OutfitExplanationPopup from './studio/OutfitExplanationPopup.tsx';
 import {
   ACCESSORY_BRANCH_GROUPS,
   DEFAULT_CITIES,
-  DEFAULT_LOOK_STYLE_CONFIG,
   DEFAULT_SCENARIOS,
   EMPTY_STUDIO_SLOTS,
   HANGUL_CHAR_RE,
   JEWELRY_BRANCH_GROUPS,
   LOOK_STYLE_PRESETS,
-  LOOK_STYLE_STORAGE_KEY,
   PARENT_CATEGORY_HEADER_LABELS,
   SHORT_SCENARIO_LABELS,
   STUDIO_DRAWER_BATCH_CONFIG,
@@ -163,7 +151,13 @@ import {
   readCachedInitialStudioSlots,
   writeCachedInitialStudioSlots,
 } from './studio/outfitStudioSlots.ts';
-import { buildOutfitExplanation } from '../shared/outfitExplanationBuilder.js';
+import {
+  buildStudioOutfitExplanation,
+  computeIsActiveVariantCustomEdited,
+  curateStyledRecommendations,
+  readStoredLookStyleConfig,
+  writeStoredLookStyleConfig,
+} from './studio/outfitStudioRecommendations.ts';
 import { matchesGarmentSearchQuery } from '../shared/garmentColorSearch.js';
 
 const AddGarmentModal = lazy(() => import('./AddGarmentModal.jsx'));
@@ -218,276 +212,6 @@ import { ResponsiveSheetModal, TopRightUtilityActions } from './common/AppUI.jsx
 import '../styles/atelierTokens.css';
 import '../styles/sharedClosetWishlist.css';
 import './OutfitWardrobeDrawer.css';
-
-function readStoredLookStyleConfig() {
-  if (typeof window === 'undefined' || !window.localStorage) {
-    return { ...DEFAULT_LOOK_STYLE_CONFIG };
-  }
-  try {
-    const raw = window.localStorage.getItem(LOOK_STYLE_STORAGE_KEY);
-    if (!raw) return { ...DEFAULT_LOOK_STYLE_CONFIG };
-    const parsed = JSON.parse(raw);
-    const look1Style = VALID_LOOK_STYLE_KEYS.has(parsed?.look1Style)
-      ? parsed.look1Style
-      : DEFAULT_LOOK_STYLE_CONFIG.look1Style;
-    const look2Style = VALID_LOOK_STYLE_KEYS.has(parsed?.look2Style)
-      ? parsed.look2Style
-      : DEFAULT_LOOK_STYLE_CONFIG.look2Style;
-    return { look1Style, look2Style };
-  } catch {
-    return { ...DEFAULT_LOOK_STYLE_CONFIG };
-  }
-}
-
-function writeStoredLookStyleConfig(nextConfig) {
-  if (typeof window === 'undefined' || !window.localStorage) return;
-  try {
-    window.localStorage.setItem(LOOK_STYLE_STORAGE_KEY, JSON.stringify(nextConfig));
-  } catch {
-    // ignore storage quota errors
-  }
-}
-
-function normalizeServerVariants(rawRec, preset, isPremium) {
-  const rawVariants = Array.isArray(rawRec?.variants) ? rawRec.variants : [];
-  if (rawVariants.length >= 3) {
-    return applyPaywallToRecommendations([{ ...rawRec, variants: rawVariants }], isPremium)[0].variants;
-  }
-  const primary = {
-    id: `${rawRec?.id || 'look'}_v1`,
-    variantIndex: 0,
-    slotNumber: 1,
-    available: Array.isArray(rawRec?.items) && rawRec.items.length > 0,
-    locked: false,
-    tagKo: VARIANT_SLOT_META[0].tagKo,
-    tagEn: VARIANT_SLOT_META[0].tagEn,
-    title: rawRec?.title || preset.ko,
-    titleEn: rawRec?.titleEn || preset.en,
-    directorTitleKo: rawRec?.directorTitleKo || null,
-    directorTitleEn: rawRec?.directorTitleEn || null,
-    items: Array.isArray(rawRec?.items) ? rawRec.items : [],
-    itemIds: (Array.isArray(rawRec?.items) ? rawRec.items : []).map((it) => Number(it.id)),
-    loadoutBySlot: rawRec?.loadoutBySlot || {},
-    rationale: rawRec?.rationale || '',
-  };
-  return VARIANT_SLOT_META.map((meta, idx) =>
-    idx === 0
-      ? primary
-      : rawVariants[idx]
-        ? { ...rawVariants[idx], locked: !isPremium }
-        : {
-            id: `${rawRec?.id || 'look'}_v${meta.slotNumber}`,
-            variantIndex: idx,
-            slotNumber: meta.slotNumber,
-            available: false,
-            locked: !isPremium,
-            tagKo: meta.tagKo,
-            tagEn: meta.tagEn,
-          }
-  );
-}
-
-function curateStyledRecommendations({
-  rawRecs,
-  garments,
-  weather,
-  lookStyleConfig,
-  allowOutdoorUmbrella = true,
-  isPremium = true,
-  closetOwner = 'sample',
-  personalColorKey = 'autumn_warm',
-  tpoCategory = 'daily',
-  gender = null,
-}) {
-  const safeRaw = Array.isArray(rawRecs) ? rawRecs : [];
-  const normalizedGender =
-    gender === 'female' ? 'female' : gender === 'male' ? 'male' : null;
-  const rawWearable = (Array.isArray(garments) ? garments : []).filter(
-    (g) => isWearableStudioGarment(g) && !isSwimwearGarment(g)
-  );
-  const genderWearable = normalizedGender
-    ? rawWearable.filter((g) => doesGarmentMatchProfileGender(g, normalizedGender))
-    : rawWearable;
-  const wearable = genderWearable.length > 0 ? genderWearable : rawWearable;
-  const lookStyles = [
-    lookStyleConfig?.look1Style || DEFAULT_LOOK_STYLE_CONFIG.look1Style,
-    lookStyleConfig?.look2Style || DEFAULT_LOOK_STYLE_CONFIG.look2Style,
-  ];
-
-  if (wearable.length === 0) {
-    return safeRaw.slice(0, 2).map((rec, idx) => {
-      const styleKey = lookStyles[idx] || DEFAULT_LOOK_STYLE_CONFIG.look1Style;
-      const preset = LOOK_STYLE_PRESETS.find((p) => p.key === styleKey) || LOOK_STYLE_PRESETS[0];
-      return {
-        ...rec,
-        id: rec?.id || `look_${idx + 1}`,
-        stylePreset: styleKey,
-        presetKey: styleKey,
-        styleKey,
-        presetLabelKo: preset.ko,
-        presetLabelEn: preset.en,
-        variants: normalizeServerVariants(rec, preset, isPremium),
-      };
-    });
-  }
-
-  const avgTemp =
-    typeof weather?.avgTemp === 'number' && Number.isFinite(weather.avgTemp)
-      ? weather.avgTemp
-      : typeof weather?.tempMin === 'number' && typeof weather?.tempMax === 'number'
-        ? Math.round(weather.tempMin * 0.45 + weather.tempMax * 0.55)
-        : 13;
-  const tempMin = typeof weather?.tempMin === 'number' ? weather.tempMin : avgTemp - 4;
-  const tempMax = typeof weather?.tempMax === 'number' ? weather.tempMax : avgTemp + 4;
-  const diurnalSwing = tempMax - tempMin;
-  const isRainy = Boolean(
-    weather?.isRainy || weather?.isRaining || weather?.scenarioKey === 'rainy_cool'
-  );
-  const isSnowy = Boolean(weather?.isSnowy || weather?.scenarioKey === 'snowy_winter');
-  const isWindy = Boolean(weather?.isWindy || weather?.scenarioKey === 'windy_gale');
-  const needOuter =
-    (tempMax < 23 && (avgTemp <= 19 || diurnalSwing >= 8)) || isRainy || isWindy || isSnowy;
-  const needWarmAcc = avgTemp <= 9 || (isWindy && avgTemp <= 15);
-  const targetDateStr = weather?.date || getLocalDateKey();
-
-  const weatherCtx = {
-    avgTemp,
-    tempMin,
-    tempMax,
-    diurnalSwing,
-    precipProb: Number(weather?.precipProb ?? (isRainy ? 70 : 10)),
-    windSpeed: Number(weather?.windSpeed ?? (isWindy ? 25 : 8)),
-    cityKey: weather?.cityKey || 'seoul',
-    cityName: weather?.cityName || '서울',
-    condition: weather?.condition || '맑음',
-    isRainy,
-    isSnowy,
-    isWindy,
-    needOuter,
-    needWarmAcc,
-    hasColdWindAlert: weather?.scenarioKey === 'windy_gale' || weather?.scenarioKey === 'winter_cold',
-    hasRainStormAlert: weather?.scenarioKey === 'rainy_cool',
-    hasSnowIceAlert: weather?.scenarioKey === 'snowy_winter',
-    hasExtremeHeatAlert: weather?.scenarioKey === 'summer_heatwave',
-  };
-
-  const usedCoreIdsInLook1 = new Set();
-  const clientCooldownCtx = extractCooldownContext([], targetDateStr);
-
-  return lookStyles.map((styleKey, idx) => {
-    const preset = LOOK_STYLE_PRESETS.find((p) => p.key === styleKey) || LOOK_STYLE_PRESETS[0];
-    const rawRec = safeRaw[idx] || null;
-    const rawPreset = rawRec ? normalizeRecommendationPresetKey(rawRec, '') : '';
-    const rawGenderSafe =
-      !normalizedGender ||
-      genderWearable.length === 0 ||
-      ((Array.isArray(rawRec?.items)
-        ? rawRec.items.every((it) => !it || doesGarmentMatchProfileGender(it, normalizedGender))
-        : true) &&
-        (Array.isArray(rawRec?.variants)
-          ? rawRec.variants.every(
-              (v) =>
-                !Array.isArray(v?.items) ||
-                v.items.every((it) => !it || doesGarmentMatchProfileGender(it, normalizedGender))
-            )
-          : true));
-    const rawMatchedPreset = Boolean(
-      rawRec &&
-        rawPreset === styleKey &&
-        Array.isArray(rawRec.items) &&
-        rawRec.items.length > 0 &&
-        rawGenderSafe
-    );
-
-    if (rawMatchedPreset) {
-      // Preserve server & LLM Director curated outfits (with 3 variants) without discarding!
-      const normalizedVariants = normalizeServerVariants(rawRec, preset, isPremium);
-      const hasHydratedPremiumVariants =
-        !isPremium ||
-        normalizedVariants.every((v, vIdx) => vIdx === 0 || !v.available || Array.isArray(v.items));
-      if (hasHydratedPremiumVariants) {
-        if (idx === 0) {
-          for (const it of rawRec.items) {
-            if (it?.id != null) usedCoreIdsInLook1.add(Number(it.id));
-          }
-        }
-        return {
-          ...rawRec,
-          id: rawRec.id || (idx === 0 ? 'commute' : 'daily'),
-          stylePreset: styleKey,
-          presetKey: styleKey,
-          styleKey,
-          presetLabelKo: preset.ko,
-          presetLabelEn: preset.en,
-          variants: normalizedVariants,
-        };
-      }
-    }
-
-    // Local shared-engine fallback (instant preview when switching dropdown before API response returns)
-    const { candidates } = generateStyledLookCandidates({
-      weatherCtx,
-      garments: wearable,
-      presetKey: styleKey,
-      lookId: rawRec?.id || (idx === 0 ? 'commute' : 'daily'),
-      lookIdx: idx,
-      cooldownCtx: clientCooldownCtx,
-      crossLookExcludeIds: idx === 1 ? usedCoreIdsInLook1 : new Set(),
-      personalColorKey,
-      targetDateStr,
-      closetOwner,
-      tpoCategory,
-      maxCandidates: 8,
-    });
-    const selectedVariants = selectDistinctVariantsFromCandidates(candidates, {
-      targetDateStr,
-      closetOwner,
-      presetKey: styleKey,
-      cityKey: weatherCtx.cityKey,
-      count: 3,
-    }).map((cand) => {
-      if (allowOutdoorUmbrella) return cand;
-      const nextSlotMap = { ...(cand.loadoutBySlot || {}), umbrella: null, acc_umbrella: null };
-      const nextItems = (cand.items || []).filter((g) => !isUmbrellaGarment(g));
-      return { ...cand, loadoutBySlot: nextSlotMap, items: nextItems };
-    });
-
-    const built = buildLookRecommendationPayload({
-      lookId: rawRec?.id || (idx === 0 ? 'commute' : 'daily'),
-      lookIdx: idx,
-      presetKey: styleKey,
-      selectedVariants,
-      weatherCtx,
-      personalColorKey,
-      pcDisplayLabel: personalColorKey,
-      bodyMetrics: null,
-      isPremium,
-    });
-
-    if (built && idx === 0) {
-      for (const it of built.items || []) {
-        if (it?.id != null) usedCoreIdsInLook1.add(Number(it.id));
-      }
-    }
-
-    if (built) return built;
-
-    return {
-      ...(rawRec || {}),
-      id: rawRec?.id || `look_${idx + 1}`,
-      title: preset.ko,
-      stylePreset: styleKey,
-      presetKey: styleKey,
-      styleKey,
-      presetLabelKo: preset.ko,
-      presetLabelEn: preset.en,
-      items: [],
-      itemIds: [],
-      loadoutBySlot: {},
-      variants: normalizeServerVariants(rawRec, preset, isPremium),
-    };
-  });
-}
 
 export default function OutfitStudioView({
   user,
@@ -2068,60 +1792,48 @@ export default function OutfitStudioView({
     );
   }, [activeVariantObj, garments, weather, isEquippedStageOutdoor, stylingPref]);
 
-  const isActiveVariantCustomEdited = useMemo(() => {
-    if (!userEditedFromRec || !effectiveActiveRec || originalVariantItemIds.size === 0) {
-      return false;
-    }
-    const currentIds = new Set(
-      Object.values(slots || {})
-        .filter(Boolean)
-        .map((g) => Number(g.id))
-        .filter((n) => Number.isFinite(n) && n > 0)
-    );
-    if (currentIds.size !== originalVariantItemIds.size) return true;
-    for (const id of currentIds) {
-      if (!originalVariantItemIds.has(id)) return true;
-    }
-    return false;
-  }, [userEditedFromRec, effectiveActiveRec, originalVariantItemIds, slots]);
+  const isActiveVariantCustomEdited = useMemo(
+    () =>
+      computeIsActiveVariantCustomEdited({
+        userEditedFromRec,
+        effectiveActiveRec,
+        originalVariantItemIds,
+        slots,
+      }),
+    [userEditedFromRec, effectiveActiveRec, originalVariantItemIds, slots]
+  );
 
-  const outfitExplanationData = useMemo(() => {
-    if (!explanationPopupOpen) return null;
-    const resolvedStyleKey =
-      effectiveActiveRec?.styleKey ||
-      effectiveActiveRec?.presetKey ||
-      effectiveActiveRec?.stylePreset ||
-      (activeLookIdx === 1 ? lookStyleConfig.look2Style : lookStyleConfig.look1Style);
-    return buildOutfitExplanation({
-      rec: effectiveActiveRec,
-      variant: activeVariantObj,
-      equippedSlots: slots,
+  const outfitExplanationData = useMemo(
+    () =>
+      buildStudioOutfitExplanation({
+        explanationPopupOpen,
+        effectiveActiveRec,
+        activeVariantObj,
+        slots,
+        weather,
+        activeLookIdx,
+        activeVariantIdx,
+        lookStyleConfig,
+        outfitTitle,
+        lang,
+        isActiveVariantCustomEdited,
+        originalVariantItemIds,
+      }),
+    [
+      explanationPopupOpen,
+      effectiveActiveRec,
+      activeVariantObj,
+      slots,
       weather,
-      lookIdx: activeLookIdx,
-      variantIdx: activeVariantIdx,
-      styleKey: resolvedStyleKey,
-      outfitTitle:
-        outfitTitle.trim() ||
-        localizeOutfitTitle(activeVariantObj?.title || effectiveActiveRec?.title, lang) ||
-        '',
-      isCustomEdited: isActiveVariantCustomEdited,
+      activeLookIdx,
+      activeVariantIdx,
+      lookStyleConfig,
+      outfitTitle,
+      lang,
+      isActiveVariantCustomEdited,
       originalVariantItemIds,
-    });
-  }, [
-    explanationPopupOpen,
-    effectiveActiveRec,
-    activeVariantObj,
-    slots,
-    weather,
-    activeLookIdx,
-    activeVariantIdx,
-    lookStyleConfig.look1Style,
-    lookStyleConfig.look2Style,
-    outfitTitle,
-    lang,
-    isActiveVariantCustomEdited,
-    originalVariantItemIds,
-  ]);
+    ]
+  );
 
   const resolvedCityDisplayLabel = useMemo(
     () =>
