@@ -9,6 +9,9 @@
  * Grade A+ / S / S+ delivers an unmistakable spatial-depth upgrade.
  */
 
+import { buildOutdoorPhotoFilterCss } from './outdoorCelestialSky.ts';
+import type { TimeOfDayPhase } from './tomorrowPromptPolicy.ts';
+
 export type StageParallaxTier = 'S+' | 'S' | 'A+' | 'A';
 export type StageParallaxTierLevel = '3-plane-relight' | '4-plane-cinema';
 export type StageParallaxPlaneRole = 'backdrop' | 'midground' | 'foreground';
@@ -52,13 +55,6 @@ const L0_FIXTURE_EMITTER_IDS = new Set<string>([
   'hannam_r1',
   'hannam_r2',
   'hannam_r3',
-]);
-
-/** Nearest foreground fixtures mounted on S/S+ L2 edge pilasters/walls */
-const L2_FIXTURE_EMITTER_IDS = new Set<string>([
-  'paris_sc_fl',
-  'paris_sc_fr',
-  'cyber_s_sign_l_outer',
 ]);
 
 function buildStageParallaxSpec(
@@ -143,8 +139,35 @@ export function getStageParallaxPlane(
 export function resolveFixtureParallaxPlane(emitterId?: string | null): StageParallaxPlaneRole {
   if (!emitterId) return 'midground';
   if (L0_FIXTURE_EMITTER_IDS.has(emitterId)) return 'backdrop';
-  if (L2_FIXTURE_EMITTER_IDS.has(emitterId)) return 'foreground';
   return 'midground';
+}
+
+export function buildForegroundLightingVarsStyle(params: {
+  isOutdoor: boolean;
+  isDark: boolean;
+  isNeonScene: boolean;
+  timeOfDay: TimeOfDayPhase;
+  backdropBrightness: number;
+  backdropSaturate: number;
+  backdropTintRgba: string;
+}): Record<string, string> {
+  const safeBright = Number.isFinite(params.backdropBrightness) ? params.backdropBrightness : 1;
+  const safeSat = Number.isFinite(params.backdropSaturate) ? params.backdropSaturate : 1;
+  const vars: Record<string, string> = {
+    '--stage-backdrop-brightness': safeBright.toFixed(3),
+    '--stage-backdrop-saturate': safeSat.toFixed(3),
+    '--stage-light-tint': params.backdropTintRgba || 'transparent',
+  };
+  if (params.isOutdoor) {
+    vars['--stage-outdoor-photo-filter'] = buildOutdoorPhotoFilterCss({
+      phase: params.timeOfDay,
+      baseBrightness: safeBright,
+      isDark: params.isDark,
+      isCyberNeon: params.isNeonScene,
+      baseSaturate: safeSat,
+    });
+  }
+  return vars;
 }
 
 export function computeParallaxPlaneTransform(

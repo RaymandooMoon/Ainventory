@@ -4,12 +4,23 @@
  * Patch M1 — S / S+ Foreground Framing Plane (`z-index: 24`, `pointer-events: none`).
  * Renders strictly ABOVE the RGBA avatar (`z-index: 20..21`) and BELOW HUD
  * controls (`z-index: 42+`), only after FittingAtelierBackdrop confirms L0+L1
- * are active (preventing any double-pillar ghosting). Mirrors FittingAtelierBackdrop's
- * exact TOD/dark/neon/outdoor filter classes, CSS vars, and masked atmospheric tint.
+ * are active (preventing double-pillar ghosting). Applies exact TOD/dark/neon/
+ * outdoor filter classes and inline CSS custom properties so lighting parity
+ * holds on the very first frame `active` becomes true (including compare toggles).
  */
 
-import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
+  type CSSProperties,
+  memo,
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
+import {
+  buildForegroundLightingVarsStyle,
   getStageParallaxPlane,
   getStageParallaxSpec,
 } from '../utils/stageParallaxCatalog.ts';
@@ -17,7 +28,6 @@ import {
   computeCoverPhotoFrame,
   computeHeightAwareStageFraming,
 } from '../utils/stageFramingEngine.ts';
-import { buildOutdoorPhotoFilterCss } from '../utils/outdoorCelestialSky.ts';
 import type { TimeOfDayPhase } from '../utils/tomorrowPromptPolicy.ts';
 import { withPublicBaseUrl } from '../utils/nativeBridge.ts';
 import { isSaveDataEnabled } from '../hooks/useStageParallaxRig.ts';
@@ -119,31 +129,27 @@ const StageParallaxForegroundPlane = memo(function StageParallaxForegroundPlane(
     [heightCm, stageSize.width, stageSize.height, isOutdoor]
   );
 
-  const safeBright = Number.isFinite(backdropBrightness) ? backdropBrightness : 1;
-  const safeSat = Number.isFinite(backdropSaturate) ? backdropSaturate : 1;
-  const outdoorPhotoFilterCss = useMemo(() => {
-    if (!isOutdoor) return '';
-    return buildOutdoorPhotoFilterCss({
-      phase: resolvedTod,
-      baseBrightness: safeBright,
+  const rootLightingVarsStyle = useMemo(
+    () =>
+      buildForegroundLightingVarsStyle({
+        isOutdoor,
+        isDark,
+        isNeonScene,
+        timeOfDay: resolvedTod,
+        backdropBrightness,
+        backdropSaturate,
+        backdropTintRgba,
+      }) as CSSProperties,
+    [
+      isOutdoor,
       isDark,
-      isCyberNeon: isNeonScene,
-      baseSaturate: safeSat,
-    });
-  }, [isOutdoor, resolvedTod, safeBright, isDark, isNeonScene, safeSat]);
-
-  useEffect(() => {
-    const el = rootRef.current;
-    if (!el) return;
-    el.style.setProperty('--stage-backdrop-brightness', safeBright.toFixed(3));
-    el.style.setProperty('--stage-backdrop-saturate', safeSat.toFixed(3));
-    el.style.setProperty('--stage-light-tint', backdropTintRgba);
-    if (outdoorPhotoFilterCss) {
-      el.style.setProperty('--stage-outdoor-photo-filter', outdoorPhotoFilterCss);
-    } else {
-      el.style.removeProperty('--stage-outdoor-photo-filter');
-    }
-  }, [safeBright, safeSat, backdropTintRgba, outdoorPhotoFilterCss]);
+      isNeonScene,
+      resolvedTod,
+      backdropBrightness,
+      backdropSaturate,
+      backdropTintRgba,
+    ]
+  );
 
   if (!shouldRender || !fgUrl || !spec) return null;
 
@@ -166,6 +172,7 @@ const StageParallaxForegroundPlane = memo(function StageParallaxForegroundPlane(
     <div
       ref={rootRef}
       className={stageClass}
+      style={rootLightingVarsStyle}
       data-stage-parallax-fg="true"
       data-stage-parallax-bg-id={spec.backgroundId}
       data-stage-parallax-tier={spec.tier}

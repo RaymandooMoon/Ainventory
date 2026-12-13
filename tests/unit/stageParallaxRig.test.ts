@@ -7,6 +7,7 @@ import {
   PARALLAX_PLANE_SPEEDS,
   STAGE_PARALLAX_IDS,
   STAGE_PARALLAX_SPECS,
+  buildForegroundLightingVarsStyle,
   computeParallaxPlaneTransform,
   getStageParallaxPlane,
   getStageParallaxSpec,
@@ -46,7 +47,7 @@ describe('[UPM-STUDIO-04] Patch M1: Nano Banana 3 Stage Parallax Catalog (Grade 
     }
   });
 
-  it('keeps speed multipliers strictly ordered L0 < L1 < L2, maps L0/L1/L2 fixture planes accurately, and applies edge-bleed scale > 1', () => {
+  it('keeps speed multipliers strictly ordered L0 < L1 < L2, maps L0/L1 fixture planes, and builds L2 inline lighting vars for outdoor night & indoor modes', () => {
     assert.ok(PARALLAX_PLANE_SPEEDS.backdrop.speedX < PARALLAX_PLANE_SPEEDS.midground.speedX);
     assert.ok(PARALLAX_PLANE_SPEEDS.midground.speedX < PARALLAX_PLANE_SPEEDS.foreground.speedX);
     assert.ok(PARALLAX_PLANE_SPEEDS.backdrop.edgeBleedScale > 1);
@@ -55,8 +56,32 @@ describe('[UPM-STUDIO-04] Patch M1: Nano Banana 3 Stage Parallax Catalog (Grade 
     assert.equal(resolveFixtureParallaxPlane('cyber_s_arch_back'), 'backdrop');
     assert.equal(resolveFixtureParallaxPlane('cyber_a_center_sign'), 'backdrop');
     assert.equal(resolveFixtureParallaxPlane('paris_ch_fl'), 'midground');
-    assert.equal(resolveFixtureParallaxPlane('paris_sc_fl'), 'foreground');
-    assert.equal(resolveFixtureParallaxPlane('cyber_s_sign_l_outer'), 'foreground');
+    assert.equal(resolveFixtureParallaxPlane('paris_sc_fl'), 'midground');
+
+    const outdoorNight = buildForegroundLightingVarsStyle({
+      isOutdoor: true,
+      isDark: true,
+      isNeonScene: false,
+      timeOfDay: 'night',
+      backdropBrightness: 0.72,
+      backdropSaturate: 0.9,
+      backdropTintRgba: 'rgba(166, 194, 255, 0.14)',
+    });
+    assert.equal(outdoorNight['--stage-backdrop-brightness'], '0.720');
+    assert.equal(outdoorNight['--stage-light-tint'], 'rgba(166, 194, 255, 0.14)');
+    assert.match(String(outdoorNight['--stage-outdoor-photo-filter']), /brightness\(/);
+
+    const indoorDay = buildForegroundLightingVarsStyle({
+      isOutdoor: false,
+      isDark: false,
+      isNeonScene: false,
+      timeOfDay: 'day',
+      backdropBrightness: 1.02,
+      backdropSaturate: 1.03,
+      backdropTintRgba: 'rgba(255, 244, 224, 0.08)',
+    });
+    assert.equal('--stage-outdoor-photo-filter' in indoorDay, false);
+    assert.equal(indoorDay['--stage-backdrop-brightness'], '1.020');
 
     const tf = computeParallaxPlaneTransform(10, -5, PARALLAX_PLANE_SPEEDS.midground);
     assert.equal(tf, 'translate3d(6.20px, -2.10px, 0) scale(1.050)');
