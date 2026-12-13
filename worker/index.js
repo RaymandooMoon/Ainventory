@@ -1850,6 +1850,30 @@ function isFullAppSpaPath(pathname) {
   return !/\.[a-zA-Z0-9]{2,8}$/.test(pathname);
 }
 
+const STATIC_ASSET_FILE_EXT_RE =
+  /\.(?:webp|png|jpe?g|gif|svg|avif|ico|json|css|m?js|woff2?|glb|wasm|map|txt|xml|pdf|mp4|webm|webmanifest)$/i;
+
+function isStaticAssetFilePath(pathname) {
+  return pathname.startsWith('/assets/') || STATIC_ASSET_FILE_EXT_RE.test(pathname);
+}
+
+function isHtmlNavigationRequest(request) {
+  if (request.method !== 'GET' && request.method !== 'HEAD') return false;
+  const accept = String(request.headers.get('accept') || '').toLowerCase();
+  return accept.includes('text/html');
+}
+
+function buildNotFoundPlainResponse(body = 'Not Found') {
+  return new Response(body, {
+    status: 404,
+    headers: {
+      'Content-Type': 'text/plain; charset=utf-8',
+      'Cache-Control': 'no-store',
+      'X-Content-Type-Options': 'nosniff',
+    },
+  });
+}
+
 export function createWorkerHandler(fetchImpl = fetch) {
   return {
     /**
@@ -2142,19 +2166,33 @@ export function createWorkerHandler(fetchImpl = fetch) {
             ? new Request(new URL(`/minigame/${url.search}`, url.origin), request)
             : request;
         const assetRes = await env.ASSETS.fetch(assetRequest);
+        const contentType = String(assetRes.headers.get('content-type') || '').toLowerCase();
         if (
-          url.pathname.startsWith('/assets/') &&
-          /\.(?:webp|png|jpe?g|gif|svg|avif|ico|json|css|m?js|woff2?|glb|wasm)$/i.test(url.pathname) &&
-          String(assetRes.headers.get('content-type') || '').toLowerCase().includes('text/html')
+          isStaticAssetFilePath(url.pathname) &&
+          (assetRes.status === 404 ||
+            (STATIC_ASSET_FILE_EXT_RE.test(url.pathname) && contentType.includes('text/html')))
         ) {
-          return new Response('Asset Not Found', {
-            status: 404,
-            headers: {
-              'Content-Type': 'text/plain; charset=utf-8',
-              'Cache-Control': 'no-store',
-              'X-Content-Type-Options': 'nosniff',
-            },
-          });
+          return buildNotFoundPlainResponse('Asset Not Found');
+        }
+        if (assetRes.status === 404) {
+          if (
+            url.pathname !== '/' &&
+            url.pathname !== '/index.html' &&
+            isHtmlNavigationRequest(request)
+          ) {
+            const spaRes = await env.ASSETS.fetch(new Request(new URL('/', url.origin), request));
+            if (spaRes.status !== 404) {
+              const headers = new Headers(spaRes.headers);
+              headers.set('X-Robots-Tag', 'noai, noimageai');
+              headers.set('Vary', 'User-Agent');
+              return new Response(spaRes.body, {
+                status: spaRes.status,
+                statusText: spaRes.statusText,
+                headers,
+              });
+            }
+          }
+          return buildNotFoundPlainResponse('Not Found');
         }
         if (isJsBundle || isMinigameEntry || url.pathname === '/' || url.pathname === '/index.html') {
           const headers = new Headers(assetRes.headers);
