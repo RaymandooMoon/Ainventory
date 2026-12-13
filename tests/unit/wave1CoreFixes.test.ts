@@ -117,11 +117,13 @@ describe('Wave 1 Non-UI Frontend & Offline Sync Core Fixes', () => {
   it('wires Store Quick Check -> Studio Try-On, 1-tap Worn Today, and Onboarding Step 4 live starter capsule preview', () => {
     const appSrc = readRepoFile('src/App.jsx');
     const studioSrc = readRepoFile('src/components/OutfitStudioView.jsx');
+    const studioSlotsSrc = readRepoFile('src/components/studio/outfitStudioSlots.ts');
     const flatLaySrc = readRepoFile('src/components/EditorialFlatLayBoard.jsx');
     const onboardingSrc = readRepoFile('src/components/onboarding/OnboardingWizardModal.tsx');
 
     assert.match(appSrc, /handleTryStoreCandidateInStudio/);
-    assert.match(studioSrc, /__pairingItems/);
+    assert.match(studioSrc, /buildInitialStudioSlots/);
+    assert.match(studioSlotsSrc, /__pairingItems/);
     assert.match(studioSrc, /handleLogWornToday/);
     assert.match(flatLaySrc, /data-studio-worn-today-btn="true"/);
     assert.match(onboardingSrc, /data-onboarding-live-preview="true"/);
