@@ -31,6 +31,16 @@ import {
   consumeDistributedRateLimit,
   releaseDistributedLock,
 } from './rateLimitStore.js';
+import {
+  VTON_TELEMETRY_FEATURES,
+  recordVtonTelemetryEvent,
+  summarizeVtonPhase0Metrics,
+} from './vtonTelemetryService.js';
+import {
+  resolveMeanflowPreviewConfig,
+  synthesizeFastPreviewWithFallback,
+} from './meanflowPreviewAdapter.js';
+import { resolveMeanflowTurnaroundConfig } from './meanflowTurnaroundAdapter.js';
 import { normalizeTopTuckMode } from '../src/shared/topTuckMode.js';
 
 const RATE_WINDOW_MS = 10 * 60 * 1000; // 10 minutes
@@ -177,6 +187,7 @@ function createRequireVtonSessionOrSample(targetDb = db) {
       .toLowerCase();
     const allowedRoute =
       (req.method === 'GET' && req.path === '/status') ||
+      (req.method === 'POST' && req.path === '/preview') ||
       (req.method === 'POST' && req.path === '/synthesize') ||
       (req.method === 'POST' && req.path === '/qc-failure-log');
 
@@ -283,8 +294,18 @@ export function createVtonRouter(options = {}) {
       return res.status(scopeCheck.status).json({ error: scopeCheck.error });
     }
 
+    const previewCfg = options.meanflowPreviewConfig || resolveMeanflowPreviewConfig();
+    const turnaroundCfg = options.meanflowTurnaroundConfig || resolveMeanflowTurnaroundConfig();
     res.setHeader('Cache-Control', 'no-store');
-    return res.status(200).json(getVtonServiceStatus());
+    return res.status(200).json({
+      ...getVtonServiceStatus(),
+      meanflow: {
+        previewConfigured: Boolean(previewCfg.configured),
+        previewCanaryPct: previewCfg.canaryPct,
+        previewNfe: previewCfg.nfe,
+        turnaroundConfigured: Boolean(turnaroundCfg.configured),
+      },
+    });
   });
 
   async function checkVtonRateLimit(bucketKey, maxCount) {
@@ -622,11 +643,110 @@ export function createVtonRouter(options = {}) {
     prepareVtonSynthesisParams,
     enforceVtonDailyQuota,
     vtonQualityControlMiddleware,
-    (_req, res) => {
+    (req, res) => {
+      const result = res.locals.vtonResult || {};
+      void recordVtonTelemetryEvent(targetDb, {
+        userId: req.vtonAuth?.userRow?.id ?? 0,
+        feature: VTON_TELEMETRY_FEATURES.finalize,
+        provider: result.provider || 'gemini-vton',
+        tier: 'final-360',
+        latencyMs: result.latencyMs || 0,
+        retried: Number(result.qcAttempts || 1) > 1,
+        fallbackReason: result.fallbackReason || null,
+      });
       res.setHeader('Cache-Control', 'private, no-store');
-      return res.status(200).json(res.locals.vtonResult);
+      return res.status(200).json(result);
     }
   );
+
+  router.post('/preview', requireVtonSessionOrSample, vtonJsonParser, async (req, res) => {
+    const ipRate = await checkVtonRateLimit(
+      `vton:preview:${resolveClientIp(req)}`,
+      MAX_SYNTHESES_PER_WINDOW
+    );
+    if (!ipRate.allowed) {
+      res.setHeader('Retry-After', String(ipRate.retryAfterSec));
+      return res.status(429).json({
+        error: `프리뷰 요청이 너무 많습니다. ${ipRate.retryAfterSec}초 후 다시 시도해 주세요.`,
+        code: 'RATE_LIMITED',
+        retryAfterSec: ipRate.retryAfterSec,
+      });
+    }
+    const body = req.body;
+    if (body !== undefined && body !== null && (typeof body !== 'object' || Array.isArray(body))) {
+      return res.status(400).json({ error: '유효한 JSON 요청 본문이 필요합니다.' });
+    }
+    const payload = body || {};
+    const requestedCloset = payload.closet ?? payload.closetOwner ?? req.query?.closet;
+    const scopeCheck = validateRequestedClosetScope(req.vtonAuth, requestedCloset);
+    if (!scopeCheck.ok) {
+      return res.status(scopeCheck.status).json({ error: scopeCheck.error });
+    }
+    const userKey = req.vtonAuth?.userRow?.id
+      ? `user:${req.vtonAuth.userRow.id}`
+      : `guest:${resolveClientIp(req)}`;
+    const outcome = await synthesizeFastPreviewWithFallback(
+      {
+        slots: payload.slots || {},
+        profile: payload.profile || {},
+        styleMode: payload.styleMode || 'photorealistic',
+        nfe: payload.nfe,
+        userKey,
+      },
+      {
+        config: options.meanflowPreviewConfig,
+        fetchImpl: options.meanflowFetchImpl,
+        geminiFastPreviewImpl: options.geminiFastPreviewImpl,
+      }
+    );
+    await recordVtonTelemetryEvent(targetDb, {
+      userId: req.vtonAuth?.userRow?.id ?? 0,
+      feature: VTON_TELEMETRY_FEATURES.preview,
+      provider: outcome.provider,
+      tier: outcome.tier,
+      latencyMs: outcome.latencyMs,
+      nfe: outcome.nfe,
+      retried: false,
+      fallbackReason: outcome.fallbackReason,
+      safetyMode: outcome.safetyMode,
+    });
+    res.setHeader('Cache-Control', 'private, no-store');
+    return res.status(200).json(outcome);
+  });
+
+  router.get('/metrics', requireVtonSessionOrSample, async (req, res, next) => {
+    if (!req.vtonAuth?.isAuthenticated) {
+      return res.status(401).json({ error: '로그인이 필요합니다.' });
+    }
+    const ipRate = checkIpRateLimit(`vton:metrics:${resolveClientIp(req)}`, MAX_STATUS_PER_WINDOW);
+    if (!ipRate.allowed) {
+      res.setHeader('Retry-After', String(ipRate.retryAfterSec));
+      return res.status(429).json({
+        error: `요청이 너무 많습니다. ${ipRate.retryAfterSec}초 후 다시 시도해 주세요.`,
+        code: 'RATE_LIMITED',
+        retryAfterSec: ipRate.retryAfterSec,
+      });
+    }
+    try {
+      const windowDays = Number(req.query?.windowDays) || 30;
+      const metrics = await summarizeVtonPhase0Metrics(targetDb, { windowDays });
+      const previewCfg = options.meanflowPreviewConfig || resolveMeanflowPreviewConfig();
+      const turnaroundCfg = options.meanflowTurnaroundConfig || resolveMeanflowTurnaroundConfig();
+      res.setHeader('Cache-Control', 'no-store');
+      return res.status(200).json({
+        ok: true,
+        metrics,
+        meanflow: {
+          previewConfigured: Boolean(previewCfg.configured),
+          previewCanaryPct: previewCfg.canaryPct,
+          previewNfe: previewCfg.nfe,
+          turnaroundConfigured: Boolean(turnaroundCfg.configured),
+        },
+      });
+    } catch (err) {
+      return next(err);
+    }
+  });
 
   // Wave 3 + Wave 5: Asynchronous VTON Job Queue (202 Accepted + Distributed Duplicate Lock + Auto Quota Refund)
   router.post(
