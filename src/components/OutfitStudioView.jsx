@@ -1,28 +1,4 @@
 import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import {
-  CalendarPlus,
-  Check,
-  ChevronLeft,
-  Cloud,
-  CloudRain,
-  CloudSun,
-  Filter,
-  Flame,
-  Loader2,
-  LocateFixed,
-  Lock,
-  MapPin,
-  Moon,
-  Plus,
-  RotateCcw,
-  Search,
-  Snowflake,
-  Store,
-  Sun,
-  Trash2,
-  Wind,
-  X,
-} from 'lucide-react';
 import { CARBON_DOM_CONTRACT } from '../contracts/carbonDesignContract.ts';
 import { applyStudioSlotSwap } from '../services/a2uiDecisionSurfaces.ts';
 import {
@@ -34,9 +10,7 @@ import {
   ALL_EQUIPPABLE_SLOT_KEYS,
   FITTING_SLOTS,
   JEWELRY_SUBTREE_SLOTS,
-  SUB_SLOT_META_BY_KEY,
   doesGarmentMatchSubSlot,
-  getOppositeSideSubSlot,
   isAccessorySlotKey,
   isJewelrySlotKey,
   isSwimwearGarment,
@@ -59,7 +33,6 @@ import { CITY_COORDS, apiFetch, isDemoVtonAccount } from '../utils/api.ts';
 import { guardUserPermission } from '../utils/accessControl.ts';
 import { fetchDirectOpenMeteoWeather } from '../utils/liveWeatherClient.ts';
 import {
-  describeWeatherSurfaceReason,
   getCurrentWeatherSurfaceState,
   previewScenarioWeatherSurface,
   subscribeWeatherSurface,
@@ -76,7 +49,6 @@ import { triggerHaptic, withPublicBaseUrl } from '../utils/nativeBridge.ts';
 import { trackProductEvent } from '../utils/productTelemetry.ts';
 import { computeNextVisibleBatch } from '../utils/resourcePriority.ts';
 import { buildAutoOutfitTitle } from '../utils/outfitTitleGenerator.ts';
-import ResaleListingKitModal from './ResaleListingKitModal.tsx';
 import {
   getLocalDateKey,
   incrementTomorrowPromptShownCount,
@@ -106,41 +78,31 @@ import {
   mergeRemoteEconomyState,
   shouldPushMergedEconomyToCloud,
 } from '../services/economyCloudSync.ts';
-import BackgroundPickerModal from './BackgroundPickerModal.jsx';
-import GarmentObject25D from './GarmentObject25D.jsx';
-import OutfitCategorySilhouetteRail from './OutfitCategorySilhouetteRail.tsx';
 import LazyStoreModalHost from './gacha/LazyStoreModalHost.tsx';
-import { prefetchStoreModal } from './gacha/storeModalLoader.ts';
 import Studio25DCanvas from './Studio25DCanvas.jsx';
 import StudioUvSuggestionCard from './StudioUvSuggestionCard.jsx';
 import WeatherDynamicIslandModal from './weather/WeatherDynamicIslandModal.tsx';
-import OutfitExplanationPopup from './studio/OutfitExplanationPopup.tsx';
+import StudioAuxiliaryDialogs from './studio/StudioAuxiliaryDialogs.tsx';
+import StudioTopHeaderBar from './studio/StudioTopHeaderBar.tsx';
+import StudioWardrobeDrawer from './studio/StudioWardrobeDrawer.tsx';
+import StudioWeatherIslandContent, {
+  StudioWeatherCondIcon,
+} from './studio/StudioWeatherIslandContent.tsx';
 import {
-  ACCESSORY_BRANCH_GROUPS,
   DEFAULT_CITIES,
   DEFAULT_SCENARIOS,
   EMPTY_STUDIO_SLOTS,
-  HANGUL_CHAR_RE,
-  JEWELRY_BRANCH_GROUPS,
-  LOOK_STYLE_PRESETS,
-  PARENT_CATEGORY_HEADER_LABELS,
   SHORT_SCENARIO_LABELS,
   STUDIO_DRAWER_BATCH_CONFIG,
-  STUDIO_OCCASION_TABS,
-  STUDIO_SEASON_FILTERS,
   STUDIO_TIMING_MS,
 } from './studio/outfitStudioConstants.ts';
 import {
   deduplicateSavedOutfits,
   doesGarmentMatchOccasion,
   parseSeasons,
-  resolveBagCarryBadge,
   resolveEffectiveStudioWeather,
   resolveGarmentDisplayName,
-  resolveGarmentInspectorSpecs,
-  resolveInspectorMaterialLabel,
   resolveStudioCityDisplayLabel,
-  sanitizeZeroHangulEn,
 } from './studio/outfitStudioFormatters.ts';
 import {
   buildInitialStudioSlots,
@@ -163,7 +125,6 @@ import { matchesGarmentSearchQuery } from '../shared/garmentColorSearch.js';
 const AddGarmentModal = lazy(() => import('./AddGarmentModal.jsx'));
 import {
   TOP_TUCK_MODES,
-  getTopTuckOptionMeta,
   isTopTuckEligible,
   normalizeTopTuckMode,
   resolveEffectiveTopTuckMode,
@@ -202,13 +163,6 @@ import {
   PLACE_PHOTO_PROXY_MAX_WIDTH,
   STREET_VIEW_PORTRAIT_PITCH,
 } from '../utils/placeBackdropOptics.ts';
-import {
-  classifyUvLevelClient,
-  formatUvLevelLabel,
-  getEffectiveFeelsLikeTemp,
-} from '../utils/uvSmartAccessory.ts';
-import AppHeaderBrand from './common/AppHeaderBrand.tsx';
-import { ResponsiveSheetModal, TopRightUtilityActions } from './common/AppUI.jsx';
 import '../styles/atelierTokens.css';
 import '../styles/sharedClosetWishlist.css';
 import './OutfitWardrobeDrawer.css';
@@ -354,8 +308,6 @@ export default function OutfitStudioView({
   const forceAutoApplyWeatherRef = useRef(false);
   const scenarioSnapshotsRef = useRef({});
   const ensuredSeedClosetsRef = useRef(new Set());
-  const desktopSearchInputRef = useRef(null);
-  const mobileSearchInputRef = useRef(null);
 
   const [cityKey, setCityKey] = useState('seoul');
   const [scenarioKey, setScenarioKey] = useState('live');
@@ -2771,42 +2723,6 @@ export default function OutfitStudioView({
     }
   }, []);
 
-  const renderSlotSearchBar = (inputRef) => (
-    <div className="studio-slot-search-wrap studio-clearable-input-wrap">
-      <Search size={15} className="studio-slot-search-icon" aria-hidden="true" />
-      <input
-        ref={inputRef}
-        type="text"
-        data-outfit-garment-search="true"
-        className="hig-native-input studio-slot-search-input has-clear-btn"
-        placeholder={tx(
-          lang,
-          '의류 이름 · 브랜드 · 색상 검색',
-          'Search item, brand, color...'
-        )}
-        aria-label={tx(lang, '코디 의류 검색', 'Search garments in slot')}
-        value={searchQuery}
-        onChange={(e) => setSearchQuery(e.target.value)}
-        maxLength={60}
-      />
-      {searchQuery.length > 0 && (
-        <button
-          type="button"
-          data-clear-outfit-search="true"
-          className="studio-input-clear-btn"
-          aria-label={tx(lang, '검색어 전체 지우기', 'Clear search text')}
-          onClick={() => {
-            triggerHaptic('selection');
-            setSearchQuery('');
-            inputRef?.current?.focus?.();
-          }}
-        >
-          <X size={15} />
-        </button>
-      )}
-    </div>
-  );
-
   const handleToggleSaggingFit = useCallback(() => {
     triggerHaptic('selection');
     const next = !effectiveSaggingFit;
@@ -2858,926 +2774,191 @@ export default function OutfitStudioView({
     }
   }, [effectiveTopTuckMode, lang, showToast]);
 
-  const renderFitToolsMicroBar = () => {
-    if (!topTuckEligible && !isBottomSaggingEligible && !underwearInteraction) return null;
-    const activeTuckMeta = getTopTuckOptionMeta(effectiveTopTuckMode);
-    const vplStatusLabel =
-      underwearInteraction?.riskLevel === 'high'
-        ? tx(lang, '비침·VPL 주의', 'VPL / Sheer')
-        : underwearInteraction?.riskLevel === 'medium'
-          ? tx(lang, '비침·VPL 미세', 'VPL Subtle')
-          : tx(lang, '비침·VPL 안정', 'VPL Clean');
-    return (
-      <div className="atelier-fit-micro-bar" data-fit-tools-micro-bar="true">
-        {topTuckEligible && (
-          <button
-            type="button"
-            data-top-tuck-micro-toggle="true"
-            data-top-tuck-mode={effectiveTopTuckMode}
-            aria-pressed={effectiveTopTuckMode !== 'auto'}
-            className={`atelier-fit-micro-btn ${effectiveTopTuckMode !== 'auto' ? 'is-active' : ''}`}
-            onClick={handleCycleTopTuckMode}
-          >
-            <span>
-              {tx(
-                lang,
-                `상의 · ${activeTuckMeta.shortKo}`,
-                `Top · ${activeTuckMeta.shortEn}`
-              )}
-            </span>
-          </button>
-        )}
-        {isBottomSaggingEligible && (
-          <button
-            type="button"
-            data-sagging-fit-toggle="true"
-            aria-pressed={effectiveSaggingFit}
-            className={`atelier-fit-micro-btn ${effectiveSaggingFit ? 'is-active' : ''}`}
-            onClick={handleToggleSaggingFit}
-          >
-            <span>
-              {effectiveSaggingFit
-                ? tx(lang, '새깅 핏 · ON', 'Sagging · ON')
-                : tx(lang, '새깅 핏 · OFF', 'Sagging · OFF')}
-            </span>
-          </button>
-        )}
-        {underwearInteraction && (
-          <button
-            type="button"
-            data-underwear-sim-trigger="true"
-            data-underwear-risk={underwearInteraction.riskLevel}
-            className={`atelier-fit-micro-btn ${
-              underwearInteraction.riskLevel === 'high' ? 'is-alert' : ''
-            }`}
-            onClick={() => {
-              triggerHaptic('selection');
-              setUnderwearSimModalOpen(true);
-            }}
-          >
-            <span>{vplStatusLabel}</span>
-          </button>
-        )}
-      </div>
+  const handleOpenStoreFromHeader = () => {
+    if (!guardUserPermission(user, 'btn:outfits:store')) return;
+    triggerHaptic('selection');
+    setStoreOpen(true);
+  };
+
+  const handleOpenStoreFromBgPicker = () => {
+    if (!guardUserPermission(user, 'btn:outfits:store')) return;
+    setStoreOpen(true);
+  };
+
+  const handleSelectSubSlotKey = (nextSlotKey) => {
+    setSelectedInspectorId(null);
+    setActiveSlotKey(nextSlotKey);
+  };
+
+  const handleResetDrawerFilters = () => {
+    setOccasionFilter('all');
+    setSeasonFilter('all');
+    setSearchQuery('');
+  };
+
+  const handleAcceptStreetSagging = () => {
+    triggerHaptic('selection');
+    setSaggingFit(true);
+    setStreetSaggingPrompt(false);
+    if (!slots.underwear) {
+      const preferred = findPreferredHipHopUnderwear(garments);
+      if (preferred) {
+        setSlots((prev) => ({ ...prev, underwear: preferred }));
+        setHasExplicitSlotState(true);
+      }
+    }
+    showToast?.(
+      tx(
+        lang,
+        '새깅 팬츠 핏 적용됨 — AI 피팅 생성 시 로우 드롭이 반영됩니다',
+        'Sagging Fit applied — will render on AI Try-On'
+      )
     );
   };
 
-  const renderSeasonFilterRail = () => (
-    <div className="studio-season-dropdown-row">
-      <select
-        data-outfit-season-select="true"
-        className="studio-dropdown-select"
-        aria-label={tx(lang, '계절 필터', 'Season Filter')}
-        value={seasonFilter}
-        onChange={(e) => {
-          triggerHaptic('selection');
-          setSeasonFilter(e.target.value);
-        }}
-      >
-        {STUDIO_SEASON_FILTERS.map((s) => (
-          <option key={s.key} value={s.key} data-outfit-season-filter={s.key}>
-            {tx(lang, s.ko, s.en)}
-          </option>
-        ))}
-      </select>
-    </div>
-  );
+  const handleDeclineStreetSagging = () => {
+    triggerHaptic('selection');
+    setSaggingFit(false);
+    setStreetSaggingPrompt(false);
+  };
 
-  const renderSubTreePanel = () => {
-    if (activeParentTab === 'top') {
-      const topStageValue = activeSlotKey === 'top_mid' ? 'top_mid' : 'top';
-      return (
-        <div
-          className="studio-subtree-panel"
-          data-layer-subtree="top"
-          role="region"
-          aria-label={tx(lang, '상의 레이어링 단계 선택', 'Top Layering Stage')}
-        >
-          <div className="studio-subtree-select-wrap">
-            <select
-              data-layer-stage-select="top"
-              className="studio-dropdown-select"
-              aria-label={tx(lang, '상의 단계 선택', 'Select Top Layer Stage')}
-              value={topStageValue}
-              onChange={(e) => {
-                triggerHaptic('selection');
-                setSelectedInspectorId(null);
-                setActiveSlotKey(e.target.value);
-              }}
-            >
-              <option value="top">
-                {tx(lang, '1단계 · 이너 상의 (티·셔츠·니트)', 'Stage 1 · Base Top (Tee · Shirt · Knit)')}
-              </option>
-              <option value="top_mid">
-                {tx(lang, '2단계 · 미드 레이어 (가디건·조끼)', 'Stage 2 · Mid Layer (Cardigan · Vest)')}
-              </option>
-            </select>
-          </div>
-        </div>
-      );
-    }
+  const handleChangeUnderwearFromSim = () => {
+    triggerHaptic('selection');
+    setUnderwearSimModalOpen(false);
+    handleSelectTopFittingTab('underwear');
+  };
 
-    if (activeParentTab === 'outer') {
-      const outerStageValue = activeSlotKey === 'outer_mid' ? 'outer_mid' : 'outer';
-      return (
-        <div
-          className="studio-subtree-panel"
-          data-layer-subtree="outer"
-          role="region"
-          aria-label={tx(lang, '외투 레이어링 단계 선택', 'Outerwear Layering Stage')}
-        >
-          <div className="studio-subtree-select-wrap">
-            <select
-              data-layer-stage-select="outer"
-              className="studio-dropdown-select"
-              aria-label={tx(lang, '외투 단계 선택', 'Select Outerwear Layer Stage')}
-              value={outerStageValue}
-              onChange={(e) => {
-                triggerHaptic('selection');
-                setSelectedInspectorId(null);
-                setActiveSlotKey(e.target.value);
-              }}
-            >
-              <option value="outer_mid">
-                {tx(lang, '1단계 · 미드 아우터 (블레이저·자켓)', 'Stage 1 · Mid Outer (Blazer · Jacket)')}
-              </option>
-              <option value="outer">
-                {tx(lang, '2단계 · 아우터 (코트·트렌치·패딩)', 'Stage 2 · Outer Coat (Coat · Trench · Puffer)')}
-              </option>
-            </select>
-          </div>
-        </div>
-      );
-    }
+  const handleDeclineTomorrowPrompt = () => {
+    triggerHaptic('selection');
+    setShowTomorrowPrompt(false);
+  };
 
-    if (activeParentTab === 'underwear') {
-      const underwearStageValue = activeSlotKey === 'underwear_top' ? 'underwear_top' : 'underwear';
-      return (
-        <div
-          className="studio-subtree-panel"
-          data-layer-subtree="underwear"
-          role="region"
-          aria-label={tx(lang, '언더웨어 멀티 착용 구성 선택', 'Underwear Multi-Wear View')}
-        >
-          <div className="studio-subtree-select-wrap">
-            <select
-              data-layer-stage-select="underwear"
-              className="studio-dropdown-select"
-              aria-label={tx(lang, '언더웨어 파트 선택', 'Select Underwear Part')}
-              value={underwearStageValue}
-              onChange={(e) => {
-                triggerHaptic('selection');
-                setSelectedInspectorId(null);
-                setActiveSlotKey(e.target.value);
-              }}
-            >
-              <option value="underwear">
-                {tx(
-                  lang,
-                  '전체 · 멀티 착용 (상의+하의 동시 선택)',
-                  'All · Multi-Wear (Top + Bottom)'
-                )}
-              </option>
-              <option value="underwear_top">
-                {tx(
-                  lang,
-                  '이너 상의만 보기 (누브라 · 이너탑)',
-                  'Inner Top Only (Nubra · Inner Top)'
-                )}
-              </option>
-            </select>
-          </div>
-        </div>
-      );
-    }
+  const handleConfirmTomorrowPrompt = () => {
+    triggerHaptic('medium');
+    setShowTomorrowPrompt(false);
+    handleSelectDayTarget('tomorrow');
+  };
 
-    const isAcc = activeParentTab === 'accessory';
-    const isJwl = activeParentTab === 'jewelry';
-    if (!isAcc && !isJwl) return null;
+  const handleCloseCalendarSavedModal = () => {
+    triggerHaptic('selection');
+    setCalendarSavedModal(null);
+  };
 
-    const branchGroups = isAcc ? ACCESSORY_BRANCH_GROUPS : JEWELRY_BRANCH_GROUPS;
+  const handleGoCalendarFromSavedModal = () => {
+    triggerHaptic('medium');
+    setCalendarSavedModal(null);
+    onNavigateTab?.('calendar');
+  };
 
-    return (
-      <div
-        className="studio-subtree-panel"
-        data-accessory-subtree={isAcc ? 'true' : undefined}
-        data-jewelry-subtree={isJwl ? 'true' : undefined}
-        role="region"
-        aria-label={
-          isAcc
-            ? tx(lang, '액세서리 부위별 착용 선택', 'Accessory Body-Part Selector')
-            : tx(lang, '주얼리 부위별 착용 선택', 'Jewelry Body-Part Selector')
-        }
-      >
-        <div className="studio-subtree-select-wrap">
-          <select
-            data-subtree-select={isAcc ? 'accessory' : 'jewelry'}
-            className="studio-dropdown-select"
-            aria-label={
-              isAcc
-                ? tx(lang, '액세서리 부위 선택', 'Select Accessory Part')
-                : tx(lang, '주얼리 부위 선택', 'Select Jewelry Part')
-            }
-            value={activeSlotKey}
-            onChange={(e) => {
-              triggerHaptic('selection');
-              setSelectedInspectorId(null);
-              setActiveSlotKey(e.target.value);
-            }}
-          >
-            {branchGroups.map((group) => (
-              <optgroup
-                key={group.branchKey}
-                label={lang === 'en' ? group.branchEn : group.branchKo}
-              >
-                {group.items.map((sub) => {
-                  const equippedInSub = Boolean(slots[sub.key]);
-                  const labelText = lang === 'en' ? sub.labelEn : sub.labelKo;
-                  return (
-                    <option key={sub.key} value={sub.key}>
-                      {equippedInSub ? `✓ ${labelText} (${tx(lang, '착용 중', 'Worn')})` : labelText}
-                    </option>
-                  );
-                })}
-              </optgroup>
-            ))}
-          </select>
-        </div>
-      </div>
+  const handleRefreshPlaceBackdrop = () => {
+    setLiveSvUnavailableKey('');
+    setLiveSvBillingError(false);
+    setPlaceBackdropRefreshNonce((n) => n + 1);
+  };
+
+  const handleSwapExplanationGarment = (slotKey, replacement) => {
+    if (!replacement) return;
+    const wearableOwned = garments.filter((g) => isWearableStudioGarment(g));
+    const precheck = applyStudioSlotSwap({}, slotKey, Number(replacement.id), wearableOwned);
+    if (!precheck.ok || !precheck.swappedGarment) return;
+    const ownedMatch = precheck.swappedGarment;
+    userModifiedSlotsRef.current = true;
+    setUserEditedFromRec(true);
+    setHasExplicitSlotState(true);
+    setActiveRecId(null);
+    triggerHaptic('selection');
+    setSlots((prev) => {
+      const applied = applyStudioSlotSwap(prev, slotKey, Number(ownedMatch.id), wearableOwned);
+      if (!applied.ok) return prev;
+      if (
+        (slotKey === 'top' || slotKey === 'top_mid' || slotKey === 'bottom') &&
+        applied.nextSlots.onepiece &&
+        !isSwimwearGarment(applied.nextSlots.onepiece)
+      ) {
+        return { ...applied.nextSlots, onepiece: null };
+      }
+      return applied.nextSlots;
+    });
+    showToast?.(
+      tx(
+        lang,
+        `${ownedMatch.name}(으)로 바로 교체했어요.`,
+        `Swapped to ${ownedMatch.name_en || ownedMatch.name}.`
+      )
     );
   };
 
-  const activeSlotCategoryTitle = useMemo(() => {
-    const parentPair = PARENT_CATEGORY_HEADER_LABELS[activeParentTab];
-    const parentLabel = parentPair
-      ? tx(lang, parentPair.ko, parentPair.en)
-      : tx(lang, '아이템 선택', 'Select Item');
-    const subMeta = SUB_SLOT_META_BY_KEY[activeSlotKey];
-    if (subMeta && activeSlotKey !== 'accessory') {
-      const subShort = lang === 'en' ? subMeta.shortEn : subMeta.shortKo;
-      return `${parentLabel} · ${subShort}`;
-    }
-    return parentLabel;
-  }, [activeSlotKey, activeParentTab, lang]);
+  const showFreeDrawBubble =
+    freeDailyDrawAvailable &&
+    garments.length > 0 &&
+    user?.onboarding?.status !== 'not_started' &&
+    user?.onboarding?.status !== 'in_progress' &&
+    user?.onboarding?.status !== 'deferred';
 
-  const focusedDrawerTitle = activeSlotCategoryTitle;
+  const resolvedOotdTitle =
+    outfitTitle.trim() ||
+    localizeOutfitTitle(activeRecommendation?.title, lang) ||
+    tx(lang, '오늘의 코디', 'Today Look');
 
-  const pinnedSlotInfo = useMemo(() => {
-    if (slots[activeSlotKey]) {
-      return {
-        item: slots[activeSlotKey],
-        slotKey: activeSlotKey,
-        isOnepieceFallback: false,
-      };
-    }
-    if (activeParentTab === 'top' && slots.onepiece) {
-      return {
-        item: slots.onepiece,
-        slotKey: 'onepiece',
-        isOnepieceFallback: true,
-      };
-    }
-    return null;
-  }, [slots, activeSlotKey, activeParentTab]);
+  const resolvedOotdWeatherLabel = weather?.condition
+    ? `${weather.condition}${typeof weather?.avgTemp === 'number' && Number.isFinite(weather.avgTemp) ? ` ${Math.round(weather.avgTemp)}°C` : ''}`
+    : '';
 
-  const hasActiveDrawerFilter =
-    occasionFilter !== 'all' || seasonFilter !== 'all' || searchQuery.trim().length > 0;
-
-  const renderDrawerHeader = (isMobileSheet, inputRef) => (
-    <>
-    <div className="atelier-drawer-header">
-      <div className="atelier-drawer-title-group">
-        <button
-          type="button"
-          className="atelier-drawer-nav-btn"
-          aria-label={
-            isMobileSheet
-              ? tx(lang, '옷장 서랍 닫기', 'Close wardrobe drawer')
-              : tx(lang, '이전 카테고리', 'Previous category')
-          }
-          onClick={() => {
-            if (isMobileSheet) {
-              triggerHaptic('selection');
-              setMobileSheetOpen(false);
-            } else {
-              handleStepPrevFittingTab();
-            }
-          }}
-        >
-          <ChevronLeft size={18} />
-        </button>
-        <button
-          type="button"
-          className={`atelier-drawer-focused-title is-search-trigger ${drawerSearchOpen ? 'is-open' : ''}`.trim()}
-          data-drawer-focused-title="true"
-          aria-expanded={drawerSearchOpen}
-          title={tx(lang, '눌러서 의류 검색', 'Tap to search garments')}
-          onClick={() => {
-            triggerHaptic('selection');
-            setDrawerSearchOpen((prev) => {
-              const next = !prev;
-              if (next) {
-                requestAnimationFrame(() => inputRef?.current?.focus?.());
-              }
-              return next;
-            });
-          }}
-        >
-          <span className="atelier-drawer-focused-title-label">{focusedDrawerTitle}</span>
-          <span className="atelier-drawer-search-hint">
-            {tx(lang, '눌러서 검색', 'Tap to search')}
-          </span>
-        </button>
-      </div>
-      <div className="flex items-center gap-1.5">
-        {wishlistGarments.length > 0 && (
-          <button
-            type="button"
-            data-studio-wishlist-toggle="true"
-            aria-pressed={includeWishlistInDrawer}
-            className={`sc-studio-wish-toggle ${includeWishlistInDrawer ? 'is-active' : ''}`}
-            onClick={() => {
-              triggerHaptic('selection');
-              setIncludeWishlistInDrawer((prev) => !prev);
-            }}
-          >
-            <Lock size={11} aria-hidden="true" />
-            <span>
-              {tx(
-                lang,
-                `사고 싶은 옷 (${wishlistGarments.length})`,
-                `Wishlist (${wishlistGarments.length})`
-              )}
-            </span>
-          </button>
-        )}
-        <button
-          type="button"
-          className={`atelier-drawer-filter-btn ${hasActiveDrawerFilter ? 'has-active-filter' : ''}`.trim()}
-          aria-label={tx(lang, '의류 검색 및 필터 포커스', 'Focus search and filters')}
-          title={tx(lang, '검색 및 필터', 'Search & Filters')}
-          onClick={() => {
-            triggerHaptic('selection');
-            setDrawerSearchOpen(true);
-            requestAnimationFrame(() => inputRef?.current?.focus?.());
-          }}
-        >
-          <Filter size={15} />
-          {hasActiveDrawerFilter && <span className="atelier-drawer-filter-dot" aria-hidden="true" />}
-        </button>
-      </div>
-    </div>
-    {equippedWishlistCount > 0 && (
-      <div className="px-3 pb-2">
-        <div className="sc-studio-wish-banner" role="status">
-          <span>
-            {tx(
-              lang,
-              `구매 예정 ${equippedWishlistCount}벌 착용 중 · 저장 시 나만 보기로 보관돼요`,
-              `Trying ${equippedWishlistCount} wishlist item(s) · Saved outfits stay private`
-            )}
-          </span>
-        </div>
-      </div>
-    )}
-    </>
-  );
-
-  const renderOccasionTabs = () => (
-    <div
-      className="atelier-occasion-tabs"
-      role="tablist"
-      aria-label={tx(lang, '무드 및 상황 필터', 'Mood & Occasion Filter')}
-    >
-      {STUDIO_OCCASION_TABS.map((tab) => {
-        const active = occasionFilter === tab.key;
-        return (
-          <button
-            key={tab.key}
-            type="button"
-            role="tab"
-            data-outfit-occasion-tab={tab.key}
-            aria-selected={active}
-            className={`atelier-occasion-tab ${active ? 'is-active' : ''}`.trim()}
-            onClick={() => {
-              triggerHaptic('selection');
-              setOccasionFilter(tab.key);
-            }}
-          >
-            <span>{tx(lang, tab.ko, tab.en)}</span>
-          </button>
-        );
-      })}
-    </div>
-  );
-
-  const renderPinnedEquippedCard = (closeOnPick = false) => {
-    const inspectedItem =
-      selectedInspectorId != null
-        ? slotGarments.find((g) => g.id === selectedInspectorId) || null
-        : null;
-
-    if (inspectedItem) {
-      const specs = resolveGarmentInspectorSpecs(inspectedItem, lang);
-      const oppositeSlotKey = getOppositeSideSubSlot(activeSlotKey);
-      const oppositeItem = oppositeSlotKey ? slots[oppositeSlotKey] : null;
-      const isEquippedOpposite = Boolean(oppositeItem && oppositeItem.id === inspectedItem.id);
-      const oppositeBadgeLabel = oppositeSlotKey?.endsWith('_left')
-        ? tx(lang, 'L 착용', 'Worn L')
-        : tx(lang, 'R 착용', 'Worn R');
-
-      return (
-        <div className="atelier-pinned-equipped-dock">
-          <div
-            className="atelier-inventory-spec-card is-pinned is-inspecting"
-            data-pinned-inspector-card={inspectedItem.id}
-            role="region"
-            aria-label={tx(lang, '선택한 아이템 상세 정보', 'Selected item details')}
-          >
-            <div className="atelier-spec-status-bar">
-              <div className="atelier-spec-status-left">
-                <span className="atelier-spec-status-pill is-selected">
-                  <span>{tx(lang, '선택됨', 'Selected')}</span>
-                </span>
-                {isEquippedOpposite && (
-                  <span className="atelier-spec-opposite-chip">{oppositeBadgeLabel}</span>
-                )}
-              </div>
-              <div className="atelier-spec-status-actions">
-                <button
-                  type="button"
-                  data-equip-inspector-btn="true"
-                  className="atelier-spec-equip-btn"
-                  onClick={() => {
-                    handleToggleEquip(inspectedItem);
-                    if (closeOnPick) setMobileSheetOpen(false);
-                  }}
-                >
-                  {tx(lang, '착용', 'Wear')}
-                </button>
-                <button
-                  type="button"
-                  className="atelier-spec-dismiss-btn"
-                  aria-label={tx(lang, '선택 닫기', 'Close preview')}
-                  onClick={() => {
-                    triggerHaptic('selection');
-                    setSelectedInspectorId(null);
-                  }}
-                >
-                  <X size={13} strokeWidth={2.4} aria-hidden="true" />
-                </button>
-              </div>
-            </div>
-
-            <div className="atelier-spec-main-row">
-              <div className="atelier-spec-info-col">
-                <span className="atelier-spec-item-name">{specs.displayName}</span>
-                <span className="atelier-spec-brand-line">
-                  {`${specs.brandLabel} · ${specs.subcategoryLabel}`}
-                </span>
-                <div className="atelier-spec-meta-pills">
-                  <span className="atelier-spec-meta-pill">
-                    <span
-                      className="atelier-spec-color-dot"
-                      style={{ backgroundColor: specs.colorHex }}
-                      aria-hidden="true"
-                    />
-                    <span>{specs.colorLabel}</span>
-                  </span>
-                  <span className="atelier-spec-meta-pill">{specs.materialLabel}</span>
-                  <span className="atelier-spec-meta-pill">{specs.seasonLabel}</span>
-                  {(() => {
-                    const bagBadge = resolveBagCarryBadge(inspectedItem, lang);
-                    if (!bagBadge) return null;
-                    return (
-                      <span
-                        className="atelier-spec-meta-pill"
-                        data-bag-strap-badge={bagBadge.strapBadge}
-                        data-bag-carry-style={bagBadge.carryStyle}
-                      >
-                        {bagBadge.label}
-                      </span>
-                    );
-                  })()}
-                </div>
-              </div>
-
-              <div className="atelier-spec-thumb-squircle">
-                <GarmentObject25D item={inspectedItem} alt={specs.displayName} padding="8%" />
-              </div>
-            </div>
-          </div>
-        </div>
-      );
-    }
-
-    if (activeParentTab === 'underwear') {
-      const equippedUnderwearCards = [
-        slots.underwear_top
-          ? {
-              slotKey: 'underwear_top',
-              item: slots.underwear_top,
-              statusLabel: tx(lang, '착용 중 · 이너 상의', 'Equipped · Inner Top'),
-            }
-          : null,
-        slots.underwear
-          ? {
-              slotKey: 'underwear',
-              item: slots.underwear,
-              statusLabel: tx(lang, '착용 중 · 이너 하의', 'Equipped · Underwear'),
-            }
-          : null,
-      ].filter(Boolean);
-
-      if (equippedUnderwearCards.length === 0) return null;
-
-      return (
-        <div className="atelier-pinned-equipped-dock flex flex-col gap-2">
-          {equippedUnderwearCards.map((entry) => {
-            const specs = resolveGarmentInspectorSpecs(entry.item, lang);
-            return (
-              <div
-                key={entry.slotKey}
-                className="atelier-inventory-spec-card is-pinned"
-                data-pinned-equipped-card={entry.item.id}
-                role="region"
-                aria-label={tx(lang, '현재 착용 중인 언더웨어', 'Currently equipped underwear')}
-              >
-                <div className="atelier-spec-status-bar">
-                  <span className="atelier-spec-status-pill is-equipped">
-                    <Check size={11} strokeWidth={2.8} aria-hidden="true" />
-                    <span>{entry.statusLabel}</span>
-                  </span>
-                  <button
-                    type="button"
-                    data-pinned-unequip-btn="true"
-                    className="atelier-spec-unequip-btn"
-                    onClick={() => handleUnequipSlot(entry.slotKey)}
-                  >
-                    {tx(lang, '해제', 'Remove')}
-                  </button>
-                </div>
-
-                <div className="atelier-spec-main-row">
-                  <div className="atelier-spec-info-col">
-                    <span className="atelier-spec-item-name">{specs.displayName}</span>
-                    <span className="atelier-spec-brand-line">
-                      {`${specs.brandLabel} · ${specs.subcategoryLabel}`}
-                    </span>
-                    <div className="atelier-spec-meta-pills">
-                      <span className="atelier-spec-meta-pill">
-                        <span
-                          className="atelier-spec-color-dot"
-                          style={{ backgroundColor: specs.colorHex }}
-                          aria-hidden="true"
-                        />
-                        <span>{specs.colorLabel}</span>
-                      </span>
-                      <span className="atelier-spec-meta-pill">{specs.materialLabel}</span>
-                      <span className="atelier-spec-meta-pill">{specs.seasonLabel}</span>
-                    </div>
-                  </div>
-
-                  <div className="atelier-spec-thumb-squircle">
-                    <GarmentObject25D item={entry.item} alt={specs.displayName} padding="8%" />
-                  </div>
-                </div>
-              </div>
-            );
-          })}
-        </div>
-      );
-    }
-
-    if (!pinnedSlotInfo?.item) return null;
-    const equippedItem = pinnedSlotInfo.item;
-    const specs = resolveGarmentInspectorSpecs(equippedItem, lang);
-    const statusLabel = pinnedSlotInfo.isOnepieceFallback
-      ? tx(lang, '착용 중 · 원피스', 'Equipped · Dress')
-      : tx(lang, '착용 중', 'Equipped');
-
-    return (
-      <div className="atelier-pinned-equipped-dock">
-        <div
-          className="atelier-inventory-spec-card is-pinned"
-          data-pinned-equipped-card={equippedItem.id}
-          role="region"
-          aria-label={tx(lang, '현재 착용 중인 아이템', 'Currently equipped item')}
-        >
-          <div className="atelier-spec-status-bar">
-            <span className="atelier-spec-status-pill is-equipped">
-              <Check size={11} strokeWidth={2.8} aria-hidden="true" />
-              <span>{statusLabel}</span>
-            </span>
-            <button
-              type="button"
-              data-pinned-unequip-btn="true"
-              className="atelier-spec-unequip-btn"
-              onClick={() => handleUnequipSlot(pinnedSlotInfo.slotKey)}
-            >
-              {tx(lang, '해제', 'Remove')}
-            </button>
-          </div>
-
-          <div className="atelier-spec-main-row">
-            <div className="atelier-spec-info-col">
-              <span className="atelier-spec-item-name">{specs.displayName}</span>
-              <span className="atelier-spec-brand-line">
-                {`${specs.brandLabel} · ${specs.subcategoryLabel}`}
-              </span>
-              <div className="atelier-spec-meta-pills">
-                <span className="atelier-spec-meta-pill">
-                  <span
-                    className="atelier-spec-color-dot"
-                    style={{ backgroundColor: specs.colorHex }}
-                    aria-hidden="true"
-                  />
-                  <span>{specs.colorLabel}</span>
-                </span>
-                <span className="atelier-spec-meta-pill">{specs.materialLabel}</span>
-                <span className="atelier-spec-meta-pill">{specs.seasonLabel}</span>
-                {(() => {
-                  const bagBadge = resolveBagCarryBadge(equippedItem, lang);
-                  if (!bagBadge) return null;
-                  return (
-                    <span
-                      className="atelier-spec-meta-pill"
-                      data-bag-strap-badge={bagBadge.strapBadge}
-                      data-bag-carry-style={bagBadge.carryStyle}
-                    >
-                      {bagBadge.label}
-                    </span>
-                  );
-                })()}
-              </div>
-            </div>
-
-            <div className="atelier-spec-thumb-squircle">
-              <GarmentObject25D item={equippedItem} alt={specs.displayName} padding="8%" />
-            </div>
-          </div>
-        </div>
-      </div>
-    );
-  };
-
-  const renderSlotInventoryGrid = () => {
-    const oppositeSlotKey = getOppositeSideSubSlot(activeSlotKey);
-    const oppositeItem = oppositeSlotKey ? slots[oppositeSlotKey] : null;
-    const showMaterialBadge =
-      isAccessorySlotKey(activeSlotKey) || isJewelrySlotKey(activeSlotKey);
-    const hasFilterOrSearch =
-      occasionFilter !== 'all' || seasonFilter !== 'all' || searchQuery.trim().length > 0;
-    const isFilterEmptyOnly = rawSlotGarmentCount > 0 && hasFilterOrSearch;
-
-    const hasEquippedInSlot =
-      activeParentTab === 'underwear'
-        ? Boolean(slots.underwear || slots.underwear_top)
-        : Boolean(slots[activeSlotKey]);
-    const hasOnlyEquippedInSlot =
-      slotGarments.length === 0 && hasEquippedInSlot && !hasFilterOrSearch;
-
-    if (hasOnlyEquippedInSlot) {
-      return (
-        <div className="studio-slot-equipped-only-note" data-slot-equipped-only="true">
-          <p className="studio-slot-empty-desc">
-            {tx(
-              lang,
-              '현재 착용 중인 아이템 외 추가 의류가 없습니다.',
-              'No other garments in this category besides the currently worn item.'
-            )}
-          </p>
-          <button
-            type="button"
-            data-empty-go-closet-btn="true"
-            className="studio-empty-cta-btn"
-            onClick={handleNavigateToCloset}
-          >
-            <Plus size={14} />
-            <span>{tx(lang, '옷장에서 의류 추가하기', 'Add Garments in Closet')}</span>
-          </button>
-        </div>
-      );
-    }
-
-    if (slotGarments.length === 0) {
-      return (
-        <div className="studio-slot-empty-state" data-slot-empty-state="true">
-          <p className="studio-slot-empty-title">
-            {isFilterEmptyOnly
-              ? tx(
-                  lang,
-                  '검색어 또는 필터 조건에 맞는 의류가 없습니다.',
-                  'No garments match the current search or filter.'
-                )
-              : totalWearableCount === 0
-                ? tx(
-                    lang,
-                    '아직 옷장에 등록된 의류가 없습니다.',
-                    'Your closet has no garments yet.'
-                  )
-                : tx(
-                    lang,
-                    '이 카테고리에 선택 가능한 의류가 없습니다.',
-                    'No selectable garments in this category yet.'
-                  )}
-          </p>
-          <p className="studio-slot-empty-desc">
-            {isFilterEmptyOnly
-              ? tx(
-                  lang,
-                  '필터를 초기화하면 이 카테고리의 전체 의류를 다시 확인할 수 있습니다.',
-                  'Reset filters to view all garments available in this slot.'
-                )
-              : tx(
-                  lang,
-                  '옷장에서 의류 사진을 등록하면 4각도 AI 가상 피팅과 날씨 코디에 즉시 활용됩니다.',
-                  'Add garments in your Closet to try them on across 4 angles and weather scenes.'
-                )}
-          </p>
-          {isFilterEmptyOnly ? (
-            <button
-              type="button"
-              data-reset-outfit-filters="true"
-              className="studio-empty-cta-btn"
-              onClick={() => {
-                triggerHaptic('selection');
-                setOccasionFilter('all');
-                setSeasonFilter('all');
-                setSearchQuery('');
-              }}
-            >
-              <RotateCcw size={14} />
-              <span>{tx(lang, '필터·검색 초기화', 'Reset Search & Filter')}</span>
-            </button>
-          ) : (
-            <button
-              type="button"
-              data-empty-go-closet-btn="true"
-              className="studio-empty-cta-btn is-primary"
-              onClick={handleNavigateToCloset}
-            >
-              <Plus size={15} />
-              <span>{tx(lang, '옷장에서 의류 추가하기', 'Add Garments in Closet')}</span>
-            </button>
-          )}
-        </div>
-      );
-    }
-
-    const visibleSlotGarments = slotGarments.slice(0, drawerVisibleCount);
-    const hasMoreDrawerItems = drawerVisibleCount < slotGarments.length;
-
-    return (
-      <div className="studio-mini-inventory-grid">
-        {visibleSlotGarments.map((item, idx) => {
-          const isExpanded = selectedInspectorId === item.id;
-          const isEquippedOpposite = Boolean(oppositeItem && oppositeItem.id === item.id);
-          const oppositeBadgeLabel = oppositeSlotKey?.endsWith('_left')
-            ? tx(lang, 'L 착용', 'Worn L')
-            : tx(lang, 'R 착용', 'Worn R');
-          const displayName = resolveGarmentDisplayName(item, lang);
-          return (
-            <button
-              key={item.id}
-              type="button"
-              data-slot-garment-id={item.id}
-              aria-expanded={isExpanded ? 'true' : 'false'}
-              className={`studio-mini-garment-card atelier-packshot-card${
-                isExpanded ? ' is-inspector-selected' : ''
-              }`}
-              onClick={() => {
-                triggerHaptic('selection');
-                setSelectedInspectorId((prev) => (prev === item.id ? null : item.id));
-              }}
-            >
-              <div className="studio-mini-squircle">
-                <GarmentObject25D
-                  item={item}
-                  alt={displayName}
-                  padding="10%"
-                  eager={idx < 4}
-                  fetchPriority={idx < 4 ? 'auto' : 'low'}
-                />
-                {item.is_wishlist && (
-                  <span className="sc-studio-wish-badge">
-                    {tx(lang, '구매 예정', 'Wish')}
-                  </span>
-                )}
-                {isExpanded && (
-                  <span className="atelier-packshot-selected-tag">
-                    {tx(lang, '선택', 'Pick')}
-                  </span>
-                )}
-                {isEquippedOpposite && (
-                  <span className="studio-opposite-side-badge">{oppositeBadgeLabel}</span>
-                )}
-              </div>
-              <span className="hig-garment-name atelier-packshot-tooltip" title={displayName}>
-                {displayName}
-              </span>
-              {showMaterialBadge && item.fabric && (
-                <span className="studio-mini-material-tag">
-                  {resolveInspectorMaterialLabel(item.fabric, lang)}
-                </span>
-              )}
-            </button>
-          );
-        })}
-        {hasMoreDrawerItems && (
-          <div
-            ref={drawerLoadMoreRef}
-            aria-hidden="true"
-            style={{ gridColumn: '1 / -1', height: 20 }}
-          />
-        )}
-      </div>
-    );
+  const sharedWardrobeDrawerProps = {
+    lang,
+    slots,
+    activeSlotKey,
+    activeParentTab,
+    equippedCountByParentTab,
+    slotGarments,
+    rawSlotGarmentCount,
+    totalWearableCount,
+    wishlistCount: wishlistGarments.length,
+    includeWishlistInDrawer,
+    equippedWishlistCount,
+    occasionFilter,
+    seasonFilter,
+    searchQuery,
+    drawerSearchOpen,
+    drawerVisibleCount,
+    drawerLoadMoreRef,
+    selectedInspectorId,
+    topTuckEligible,
+    effectiveTopTuckMode,
+    isBottomSaggingEligible,
+    effectiveSaggingFit,
+    underwearInteraction,
+    onSelectTopFittingTab: handleSelectTopFittingTab,
+    onStepPrevFittingTab: handleStepPrevFittingTab,
+    onSelectSubSlotKey: handleSelectSubSlotKey,
+    onToggleWishlistInDrawer: () => setIncludeWishlistInDrawer((prev) => !prev),
+    onSetDrawerSearchOpen: setDrawerSearchOpen,
+    onOccasionFilterChange: setOccasionFilter,
+    onSeasonFilterChange: setSeasonFilter,
+    onSearchQueryChange: setSearchQuery,
+    onResetFilters: handleResetDrawerFilters,
+    onCycleTopTuckMode: handleCycleTopTuckMode,
+    onToggleSaggingFit: handleToggleSaggingFit,
+    onOpenUnderwearSimModal: () => setUnderwearSimModalOpen(true),
+    onSelectInspectorId: setSelectedInspectorId,
+    onToggleEquip: handleToggleEquip,
+    onUnequipSlot: handleUnequipSlot,
+    onNavigateToCloset: handleNavigateToCloset,
   };
 
   return (
     <section className="hig-screen-container hig-outfits-screen" aria-label="Outfits">
-      <header id="hig-top-bar" className="hig-top-bar atelier-top-bar">
-        <div className="hig-top-bar-left">
-          {onToggleTheme && (
-            <button
-              type="button"
-              data-outfit-theme-toggle="true"
-              className="hig-circle-icon-btn is-subtle"
-              onClick={onToggleTheme}
-              aria-label={
-                theme === 'dark'
-                  ? tx(lang, '라이트 모드로 전환', 'Switch to Light Mode')
-                  : tx(lang, '다크 모드로 전환', 'Switch to Dark Mode')
-              }
-            >
-              {theme === 'dark' ? <Sun size={17} /> : <Moon size={17} />}
-            </button>
-          )}
-          <div className="store-header-btn-wrap">
-            <button
-              type="button"
-              data-open-store-btn="true"
-              className={`hig-circle-icon-btn is-subtle store-header-btn ${
-                freeDailyDrawAvailable ? 'has-free-draw' : ''
-              }`.trim()}
-              onPointerEnter={prefetchStoreModal}
-              onFocus={prefetchStoreModal}
-              onClick={() => {
-                if (!guardUserPermission(user, 'btn:outfits:store')) return;
-                triggerHaptic('selection');
-                setStoreOpen(true);
-              }}
-              title={tx(lang, '배경 스토어', 'Backdrop Store')}
-              aria-label={tx(lang, '배경 스토어 열기', 'Open Backdrop Store')}
-            >
-              <Store size={17} />
-              {freeDailyDrawAvailable && (
-                <span className="store-header-dot" aria-hidden="true" />
-              )}
-            </button>
-
-            {freeDailyDrawAvailable &&
-              garments.length > 0 &&
-              user?.onboarding?.status !== 'not_started' &&
-              user?.onboarding?.status !== 'in_progress' &&
-              user?.onboarding?.status !== 'deferred' && (
-              <button
-                type="button"
-                data-store-free-draw-bubble="true"
-                className="store-free-draw-bubble"
-                onClick={() => {
-                  if (!guardUserPermission(user, 'btn:outfits:store')) return;
-                  triggerHaptic('selection');
-                  setStoreOpen(true);
-                }}
-              >
-                <span>
-                  {tx(
-                    lang,
-                    '오늘의 무료 뽑기 상품이 남았어요!',
-                    'Free daily draw left!'
-                  )}
-                </span>
-              </button>
-            )}
-          </div>
-        </div>
-
-        <div className="hig-top-bar-titles">
-          <h1 className="sr-only">Outfits</h1>
-          <AppHeaderBrand effectiveTheme={theme} lang={lang} />
-        </div>
-
-        <div className="hig-top-bar-actions">
-          <TopRightUtilityActions
-            skinProfile={skinProfile}
-            lang={lang}
-            onOpenProfile={onOpenProfile}
-            onOpenAccount={onOpenAccount}
-          />
-        </div>
-      </header>
+      <StudioTopHeaderBar
+        theme={theme}
+        lang={lang}
+        skinProfile={skinProfile}
+        freeDailyDrawAvailable={freeDailyDrawAvailable}
+        showFreeDrawBubble={showFreeDrawBubble}
+        onToggleTheme={onToggleTheme}
+        onOpenStore={handleOpenStoreFromHeader}
+        onOpenProfile={onOpenProfile}
+        onOpenAccount={onOpenAccount}
+      />
 
       <div className="studio-25d-layout">
         {/* Ambient full-bleed stage backdrop behind both panes so the translucent right inventory drawer refracts live color & light */}
@@ -3945,65 +3126,13 @@ export default function OutfitStudioView({
         </div>
 
         {/* Right Side (>= 600px): 42% Dark Smoked-Glass Wardrobe Drawer */}
-        <aside id={CARBON_DOM_CONTRACT.studioSlotPickerId} className="studio-desktop-picker-col">
-          {renderDrawerHeader(false, desktopSearchInputRef)}
-
-          {renderOccasionTabs()}
-
-          <div className="atelier-filter-strip">
-            {(drawerSearchOpen || searchQuery.trim().length > 0) &&
-              renderSlotSearchBar(desktopSearchInputRef)}
-            {renderSeasonFilterRail()}
-            {renderFitToolsMicroBar()}
-          </div>
-
-          {renderSubTreePanel()}
-
-          <div className="atelier-drawer-body">
-            <OutfitCategorySilhouetteRail
-              activeParentTab={activeParentTab}
-              equippedCountByParentTab={equippedCountByParentTab}
-              lang={lang}
-              isDesktopDrawer={true}
-              onSelectTab={handleSelectTopFittingTab}
-            />
-            <div className="atelier-drawer-grid-col">
-              {renderPinnedEquippedCard(false)}
-              <div className="atelier-drawer-grid-scroll">{renderSlotInventoryGrid()}</div>
-            </div>
-          </div>
-
-          {uniqueSavedOutfits.length > 0 && (
-            <div className="studio-saved-looks-rail" aria-label="Saved Outfits">
-              {uniqueSavedOutfits.map((outfit) => {
-                const displayOutfitTitle = localizeOutfitTitle(outfit.title, lang);
-                return (
-                  <div key={outfit.id} className="studio-saved-look-chip">
-                    <button
-                      type="button"
-                      className="studio-saved-look-select"
-                      onClick={() => handleApplySavedOutfit(outfit)}
-                    >
-                      {displayOutfitTitle}
-                    </button>
-                    <button
-                      type="button"
-                      className="studio-saved-look-del"
-                      aria-label={
-                        lang === 'en'
-                          ? `Delete ${displayOutfitTitle}`
-                          : `${outfit.title} 삭제`
-                      }
-                      onClick={() => handleDeleteSavedOutfit(outfit.id)}
-                    >
-                      <Trash2 size={12} />
-                    </button>
-                  </div>
-                );
-              })}
-            </div>
-          )}
-        </aside>
+        <StudioWardrobeDrawer
+          {...sharedWardrobeDrawerProps}
+          variant="desktop"
+          uniqueSavedOutfits={uniqueSavedOutfits}
+          onApplySavedOutfit={handleApplySavedOutfit}
+          onDeleteSavedOutfit={handleDeleteSavedOutfit}
+        />
       </div>
 
       {/* Weather · Location · AI Look 1/2 In-Place Expanding Dynamic Island */}
@@ -4034,638 +3163,62 @@ export default function OutfitStudioView({
               ? `${Math.round(weather.avgTemp)}°C`
               : null
         }
-        headerIcon={
-          weather?.isRainy ? (
-            <CloudRain size={17} />
-          ) : weather?.isSnowy || scenarioKey === 'winter_cold' ? (
-            <Snowflake size={17} />
-          ) : scenarioKey === 'summer_heatwave' ? (
-            <Flame size={17} />
-          ) : scenarioKey === 'cloudy_overcast' ? (
-            <Cloud size={17} />
-          ) : weather?.isWindy ? (
-            <Wind size={17} />
-          ) : weather ? (
-            <CloudSun size={17} />
-          ) : (
-            <Sun size={17} />
-          )
-        }
+        headerIcon={<StudioWeatherCondIcon weather={weather} scenarioKey={scenarioKey} size={17} />}
       >
-        <div className="weather-popup-content">
-          {/* Today vs Tomorrow Forecast Target Toggle */}
-          <div className="weather-popup-day-toggle-row" role="group" aria-label={tx(lang, '날씨 기준일', 'Forecast Day')}>
-            <button
-              type="button"
-              data-weather-day-target="today"
-              aria-pressed={dayTarget === 'today'}
-              className={`weather-popup-day-btn ${dayTarget === 'today' ? 'is-active' : ''}`}
-              onClick={() => handleSelectDayTarget('today')}
-            >
-              {tx(lang, '오늘 날씨', 'Today')}
-            </button>
-            <button
-              type="button"
-              data-weather-day-target="tomorrow"
-              aria-pressed={dayTarget === 'tomorrow'}
-              className={`weather-popup-day-btn ${dayTarget === 'tomorrow' ? 'is-active' : ''}`}
-              onClick={() => handleSelectDayTarget('tomorrow')}
-            >
-              {tx(lang, '내일 날씨', 'Tomorrow')}
-            </button>
-          </div>
-
-          {/* 1) 오늘/내일의 날씨 정보 & 시뮬레이션 선택 */}
-          <div className="weather-popup-section">
-            <div className="weather-popup-summary-card">
-              <div className="weather-popup-summary-top">
-                <div className="weather-popup-temp-group">
-                  <span className="weather-popup-cond-icon" aria-hidden="true">
-                    {weather?.isRainy ? (
-                      <CloudRain size={18} />
-                    ) : weather?.isSnowy || scenarioKey === 'winter_cold' ? (
-                      <Snowflake size={18} />
-                    ) : scenarioKey === 'summer_heatwave' ? (
-                      <Flame size={18} />
-                    ) : scenarioKey === 'cloudy_overcast' ? (
-                      <Cloud size={18} />
-                    ) : weather?.isWindy ? (
-                      <Wind size={18} />
-                    ) : weather ? (
-                      <CloudSun size={18} />
-                    ) : (
-                      <Sun size={18} />
-                    )}
-                  </span>
-                  <div className="weather-popup-temp-texts">
-                    <div className="weather-popup-temp-row tabular-nums">
-                      <strong className="weather-popup-temp-main">
-                        {weather ? `${weather.tempMin}°/${weather.tempMax}°` : '9°/17°'}
-                      </strong>
-                      <span className="weather-popup-cond-badge">
-                        {SHORT_SCENARIO_LABELS[scenarioKey]
-                          ? lang === 'en'
-                            ? SHORT_SCENARIO_LABELS[scenarioKey].en
-                            : SHORT_SCENARIO_LABELS[scenarioKey].ko
-                          : tx(lang, '예보', 'Forecast')}
-                      </span>
-                    </div>
-                    <span className="weather-popup-env-meta tabular-nums">
-                      {(() => {
-                        const feelsC = getEffectiveFeelsLikeTemp(weather);
-                        const uvVal = Number(weather?.uvIndex);
-                        const uvText =
-                          Number.isFinite(uvVal) && uvVal > 0
-                            ? ` · UV ${Math.round(uvVal)} (${formatUvLevelLabel(
-                                classifyUvLevelClient(uvVal),
-                                lang
-                              )})`
-                            : '';
-                        const feelsText =
-                          feelsC !== null
-                            ? lang === 'en'
-                              ? ` · Feels ${feelsC}°C`
-                              : ` · 체감 ${feelsC}°C`
-                            : '';
-                        if (
-                          scenarioKey === 'live' &&
-                          dayTarget !== 'tomorrow' &&
-                          typeof weather?.currentTemp === 'number' &&
-                          Number.isFinite(weather.currentTemp)
-                        ) {
-                          return tx(
-                            lang,
-                            `현재 ${Math.round(weather.currentTemp)}°C${feelsText} · 강수 ${
-                              weather?.precipProb ?? (isRainyWeatherActive ? 80 : 10)
-                            }% · 풍속 ${Math.round(weather?.windSpeed ?? 8)}km/h${uvText}`,
-                            `Now ${Math.round(weather.currentTemp)}°C${feelsText} · Precip ${
-                              weather?.precipProb ?? (isRainyWeatherActive ? 80 : 10)
-                            }% · Wind ${Math.round(weather?.windSpeed ?? 8)}km/h${uvText}`
-                          );
-                        }
-                        return tx(
-                          lang,
-                          `평균 ${Math.round(weather?.avgTemp ?? 13)}°C${feelsText} · 강수 ${
-                            weather?.precipProb ?? (isRainyWeatherActive ? 80 : 10)
-                          }% · 풍속 ${Math.round(weather?.windSpeed ?? 8)}km/h${uvText}`,
-                          `Avg ${Math.round(weather?.avgTemp ?? 13)}°C${feelsText} · Precip ${
-                            weather?.precipProb ?? (isRainyWeatherActive ? 80 : 10)
-                          }% · Wind ${Math.round(weather?.windSpeed ?? 8)}km/h${uvText}`
-                        );
-                      })()}
-                    </span>
-                  </div>
-                </div>
-
-                <button
-                  type="button"
-                  id="log-tomorrow-outfit-btn"
-                  className="weather-popup-calendar-btn"
-                  disabled={loggingTomorrow || equippedItems.length === 0}
-                  onClick={handleLogTomorrowCalendar}
-                  title={tx(
-                    lang,
-                    dayTarget === 'tomorrow' ? '내일 캘린더에 기록' : '오늘 캘린더에 기록',
-                    dayTarget === 'tomorrow' ? 'Log to Tomorrow Calendar' : 'Log to Today Calendar'
-                  )}
-                  aria-label={tx(
-                    lang,
-                    dayTarget === 'tomorrow' ? '내일 캘린더에 기록' : '오늘 캘린더에 기록',
-                    dayTarget === 'tomorrow' ? 'Log to Tomorrow Calendar' : 'Log to Today Calendar'
-                  )}
-                >
-                  <CalendarPlus size={14} />
-                  <span>
-                    {tx(
-                      lang,
-                      dayTarget === 'tomorrow' ? '내일 캘린더에 기록' : '오늘 캘린더에 기록',
-                      dayTarget === 'tomorrow' ? 'Log Tomorrow' : 'Log Today'
-                    )}
-                  </span>
-                </button>
-              </div>
-
-              <p className="weather-popup-tip">
-                {weather?.weatherTip &&
-                (lang !== 'en' || !HANGUL_CHAR_RE.test(String(weather.weatherTip)))
-                  ? String(weather.weatherTip).trim()
-                  : tx(
-                      lang,
-                      isRainyWeatherActive
-                        ? '비 예보에 맞춰 생활 방수 아우터와 우산 코디를 우선 추천합니다.'
-                        : dayTarget === 'tomorrow'
-                          ? '일교차와 체감 온도를 고려해 레이어링 밸런스를 맞춘 내일 코디입니다.'
-                          : '일교차와 체감 온도를 고려해 레이어링 밸런스를 맞춘 오늘 코디입니다.',
-                      isRainyWeatherActive
-                        ? 'Water-resistant outerwear and umbrella styling prioritized for rain.'
-                        : dayTarget === 'tomorrow'
-                          ? 'Balanced layering curated for tomorrow’s temperature range.'
-                          : 'Balanced layering curated for today’s temperature range.'
-                    )}
-              </p>
-
-              {(() => {
-                const effectInfo = describeWeatherSurfaceReason(
-                  weatherSurfaceState,
-                  lang === 'en' ? 'en' : 'ko',
-                  scenarioKey
-                );
-                return (
-                  <p className="weather-popup-effect-reason" data-weather-surface-reason="true">
-                    <strong>
-                      {tx(
-                        lang,
-                        `배경 효과 · ${effectInfo.label}`,
-                        `Backdrop · ${effectInfo.label}`
-                      )}
-                    </strong>
-                    <span> — {effectInfo.reason}</span>
-                  </p>
-                );
-              })()}
-
-              <p className="weather-popup-source-caption" data-weather-source-caption="true">
-                {weather?.fallbackUsed && scenarioKey === 'live'
-                  ? tx(
-                      lang,
-                      '기상 정보: 오프라인 기본 예보 (네트워크 연결 확인 필요)',
-                      'Weather source: Offline fallback estimate (check network connection)'
-                    )
-                  : tx(
-                      lang,
-                      '기상 정보 출처: Open-Meteo 예보 API (기상청·글로벌 수치예보 연동)',
-                      'Weather source: Open-Meteo Forecast API (KMA & Global NWP)'
-                    )}
-              </p>
-            </div>
-
-            <div
-              className="weather-popup-scenario-row"
-              role="group"
-              aria-label={tx(lang, '날씨', 'Weather Conditions')}
-            >
-              <button
-                type="button"
-                data-weather-scenario="live"
-                aria-pressed={scenarioKey === 'live'}
-                className={`weather-popup-live-btn ${scenarioKey === 'live' ? 'is-active' : ''}`.trim()}
-                onClick={() => handleSelectScenario('live')}
-              >
-                {tx(lang, '예보', 'Live')}
-              </button>
-
-              <select
-                data-weather-scenario-select="true"
-                aria-label={tx(lang, '날씨 시뮬레이션 선택', 'Select Weather Simulation')}
-                className="weather-popup-scenario-select"
-                value={scenarioKey === 'live' ? '' : scenarioKey}
-                onChange={(e) => {
-                  if (e.target.value) handleSelectScenario(e.target.value);
-                }}
-              >
-                <option value="" disabled>
-                  {tx(
-                    lang,
-                    '날씨 시뮬레이션 (맑음·비·눈·한파...)',
-                    'Simulate Weather (Sunny, Rain, Snow...)'
-                  )}
-                </option>
-                {scenarios
-                  .filter((sc) => sc.key !== 'live')
-                  .map((sc) => {
-                    const pair = SHORT_SCENARIO_LABELS[sc.key];
-                    const shortLabel = pair
-                      ? lang === 'en'
-                        ? pair.en
-                        : pair.ko
-                      : sanitizeZeroHangulEn(localizeOutfitTitle(sc.label, lang), lang, sc.key);
-                    return (
-                      <option key={sc.key} value={sc.key} data-weather-scenario={sc.key}>
-                        {shortLabel}
-                      </option>
-                    );
-                  })}
-              </select>
-            </div>
-          </div>
-
-          {/* 2) AI 생성 코디 Look 1 · Look 2 설정 */}
-          <div className="weather-popup-section">
-            <div className="weather-popup-looks-stack">
-              {[0, 1].map((lookIdx) => {
-                const selectedStyleKey =
-                  lookIdx === 0 ? lookStyleConfig.look1Style : lookStyleConfig.look2Style;
-                const rec = recommendations[lookIdx] || null;
-                const isLookActive = Boolean(rec && activeRecId === rec.id);
-                const activeVarIdx = effectivePremiumAccess
-                  ? selectedVariantByLook[lookIdx] ?? 0
-                  : 0;
-                const variantsList = Array.isArray(rec?.variants) ? rec.variants : [];
-
-                return (
-                  <div
-                    key={`popup-look-card-${lookIdx + 1}`}
-                    data-weather-look-card={lookIdx + 1}
-                    className={`weather-popup-look-card weather-popup-look-row ${
-                      isLookActive ? 'is-active' : ''
-                    }`.trim()}
-                  >
-                    <div className="weather-popup-look-main-row">
-                      <span className="weather-popup-look-badge tabular-nums">
-                        {`Look ${lookIdx + 1}`}
-                      </span>
-
-                      <select
-                        data-look-style-select={String(lookIdx + 1)}
-                        aria-label={tx(
-                          lang,
-                          `Look ${lookIdx + 1} 스타일 선택`,
-                          `Look ${lookIdx + 1} style preset`
-                        )}
-                        className="weather-popup-look-select"
-                        value={selectedStyleKey}
-                        onChange={(e) => handleChangeLookStyle(lookIdx, e.target.value)}
-                      >
-                        {LOOK_STYLE_PRESETS.map((preset) => (
-                          <option key={preset.key} value={preset.key}>
-                            {lang === 'en' ? preset.en : preset.ko}
-                          </option>
-                        ))}
-                      </select>
-
-                      <button
-                        type="button"
-                        data-popup-apply-look={String(lookIdx)}
-                        aria-pressed={isLookActive}
-                        disabled={!rec}
-                        className={`weather-popup-apply-btn ${isLookActive ? 'is-applied' : ''}`.trim()}
-                        onClick={() => {
-                          if (rec) {
-                            handleApplyRecommendation(rec, activeVarIdx);
-                          }
-                        }}
-                      >
-                        {isLookActive && <Check size={12} strokeWidth={2.6} aria-hidden="true" />}
-                        <span>{tx(lang, '적용', 'Apply')}</span>
-                      </button>
-                    </div>
-
-                    <div
-                      className="weather-popup-variant-row"
-                      role="group"
-                      aria-label={tx(
-                        lang,
-                        `Look ${lookIdx + 1} 3가지 추천 조합`,
-                        `Look ${lookIdx + 1} outfit options`
-                      )}
-                    >
-                      <span className="weather-popup-variant-label">
-                        {tx(lang, '추천 조합', 'Options')}
-                      </span>
-                      <div className="weather-popup-variant-pills">
-                        {[0, 1, 2].map((vIdx) => {
-                          const variant = variantsList[vIdx] || null;
-                          const isLocked = vIdx > 0 && !effectivePremiumAccess;
-                          const isUnavailable = !isLocked && vIdx > 0 && variant?.available === false;
-                          const isSelectedVariant = isLookActive && activeVarIdx === vIdx && !isLocked;
-                          const isEnabledFirst = vIdx === 0 && !isLookActive && activeVarIdx === 0;
-                          const slotNum = vIdx + 1;
-
-                          return (
-                            <button
-                              key={`popup-look-${lookIdx + 1}-v-${slotNum}`}
-                              type="button"
-                              data-look-variant-btn={`${lookIdx + 1}-${slotNum}`}
-                              data-look-variant-locked={isLocked ? 'true' : 'false'}
-                              aria-pressed={isSelectedVariant}
-                              aria-label={
-                                isLocked
-                                  ? tx(
-                                      lang,
-                                      `Look ${lookIdx + 1}의 ${slotNum}번 코디, 프리미엄 업그레이드 필요`,
-                                      `Look ${lookIdx + 1}, Option ${slotNum}, Premium upgrade required`
-                                    )
-                                  : tx(
-                                      lang,
-                                      `Look ${lookIdx + 1}의 ${slotNum}번 코디 적용`,
-                                      `Apply Look ${lookIdx + 1}, Option ${slotNum}`
-                                    )
-                              }
-                              title={
-                                isLocked
-                                  ? tx(
-                                      lang,
-                                      '프리미엄에서 2, 3번 조합을 바로 비교할 수 있어요',
-                                      'Upgrade to Premium to compare Options 2 and 3'
-                                    )
-                                  : isUnavailable
-                                    ? tx(
-                                        lang,
-                                        '옷장에 옷을 더 등록하면 다른 조합이 열려요',
-                                        'Add more clothes to unlock another option'
-                                      )
-                                    : lang === 'en'
-                                      ? variant?.tagEn || `Option ${slotNum}`
-                                      : variant?.tagKo || `${slotNum}번 코디`
-                              }
-                              disabled={!rec || isUnavailable}
-                              className={`weather-popup-variant-btn tabular-nums ${
-                                isSelectedVariant ? 'is-selected' : ''
-                              } ${isEnabledFirst ? 'is-default-ready' : ''} ${
-                                isLocked ? 'is-locked' : ''
-                              }`.trim()}
-                              onClick={() => handleSelectLookVariant(lookIdx, vIdx)}
-                            >
-                              <span>{slotNum}</span>
-                              {isLocked && (
-                                <Lock size={10} strokeWidth={2.4} aria-hidden="true" />
-                              )}
-                            </button>
-                          );
-                        })}
-                      </div>
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
-
-            {!effectivePremiumAccess && (
-              <p className="weather-popup-variant-hint" data-look-variants-paywall-hint="true">
-                {tx(
-                  lang,
-                  '1번 코디는 무료로 바로 입어볼 수 있고, 2번과 3번은 프리미엄에서 열려요.',
-                  'Option 1 is included free every day. Options 2 and 3 unlock with Premium.'
-                )}
-              </p>
-            )}
-          </div>
-        </div>
+        <StudioWeatherIslandContent
+          lang={lang}
+          weather={weather}
+          weatherSurfaceState={weatherSurfaceState}
+          dayTarget={dayTarget}
+          scenarioKey={scenarioKey}
+          isRainyWeatherActive={isRainyWeatherActive}
+          scenarios={scenarios}
+          loggingTomorrow={loggingTomorrow}
+          hasEquippedItems={equippedItems.length > 0}
+          recommendations={recommendations}
+          activeRecId={activeRecId}
+          lookStyleConfig={lookStyleConfig}
+          selectedVariantByLook={selectedVariantByLook}
+          effectivePremiumAccess={effectivePremiumAccess}
+          onSelectDayTarget={handleSelectDayTarget}
+          onLogTomorrowCalendar={handleLogTomorrowCalendar}
+          onSelectScenario={handleSelectScenario}
+          onChangeLookStyle={handleChangeLookStyle}
+          onApplyRecommendation={handleApplyRecommendation}
+          onSelectLookVariant={handleSelectLookVariant}
+        />
       </WeatherDynamicIslandModal>
 
       {/* Mobile Narrow-Viewport (< 600px) Dark Smoked-Glass Wardrobe Sheet */}
-      <ResponsiveSheetModal
-        id="outfit-mobile-wardrobe-sheet"
-        open={mobileSheetOpen}
-        onClose={() => setMobileSheetOpen(false)}
-        lang={lang}
-        title={activeSlotCategoryTitle}
-        maxWidth={520}
-        expandable={true}
-      >
-        {renderDrawerHeader(true, mobileSearchInputRef)}
-        {renderOccasionTabs()}
-        <div className="atelier-filter-strip">
-          {(drawerSearchOpen || searchQuery.trim().length > 0) &&
-            renderSlotSearchBar(mobileSearchInputRef)}
-          {renderSeasonFilterRail()}
-          {renderFitToolsMicroBar()}
-        </div>
-        {renderSubTreePanel()}
-        <div className="atelier-drawer-body">
-          <OutfitCategorySilhouetteRail
-            activeParentTab={activeParentTab}
-            equippedCountByParentTab={equippedCountByParentTab}
-            lang={lang}
-            isDesktopDrawer={false}
-            onSelectTab={handleSelectTopFittingTab}
-          />
-          <div className="atelier-drawer-grid-col">
-            {renderPinnedEquippedCard(true)}
-            <div className="atelier-drawer-grid-scroll">{renderSlotInventoryGrid()}</div>
-          </div>
-        </div>
-      </ResponsiveSheetModal>
+      <StudioWardrobeDrawer
+        {...sharedWardrobeDrawerProps}
+        variant="mobile"
+        mobileOpen={mobileSheetOpen}
+        onCloseMobile={() => setMobileSheetOpen(false)}
+      />
 
-      {/* Non-blocking Street Look Sagging Fit Confirmation Modal */}
-      <ResponsiveSheetModal
-        id="street-sagging-prompt-modal"
-        open={Boolean(streetSaggingPrompt && isBottomSaggingEligible)}
-        onClose={() => setStreetSaggingPrompt(false)}
+      {/* Auxiliary Sheets, Background Picker, OOTD Share, and Explanation Modals */}
+      <StudioAuxiliaryDialogs
         lang={lang}
-        eyebrow={tx(lang, '스트릿 핏 옵션', 'Street Fit Option')}
-        title={tx(lang, '새깅 팬츠 핏을 적용할까요?', 'Apply Sagging Pants Fit?')}
-        maxWidth={380}
-      >
-        <div className="atelier-fit-modal-body" data-street-sagging-prompt="true">
-          <p className="atelier-fit-modal-desc">
-            {tx(
-              lang,
-              '스트릿 룩에 바지를 로우 드롭으로 내려 입어 언더웨어 밴드가 드러나는 새깅 핏을 연출할 수 있습니다.',
-              'Drop the waistband low on the hips to showcase the innerwear waistband for an authentic street sagging silhouette.'
-            )}
-          </p>
-          <div className="atelier-fit-modal-actions">
-            <button
-              type="button"
-              className="atelier-sagging-btn is-primary"
-              data-street-sagging-accept="true"
-              onClick={() => {
-                triggerHaptic('selection');
-                setSaggingFit(true);
-                setStreetSaggingPrompt(false);
-                if (!slots.underwear) {
-                  const preferred = findPreferredHipHopUnderwear(garments);
-                  if (preferred) {
-                    setSlots((prev) => ({ ...prev, underwear: preferred }));
-                    setHasExplicitSlotState(true);
-                  }
-                }
-                showToast?.(
-                  tx(
-                    lang,
-                    '새깅 팬츠 핏 적용됨 — AI 피팅 생성 시 로우 드롭이 반영됩니다',
-                    'Sagging Fit applied — will render on AI Try-On'
-                  )
-                );
-              }}
-            >
-              {tx(lang, '새깅 핏 적용', 'Apply Sagging Fit')}
-            </button>
-            <button
-              type="button"
-              className="atelier-sagging-btn"
-              data-street-sagging-decline="true"
-              onClick={() => {
-                triggerHaptic('selection');
-                setSaggingFit(false);
-                setStreetSaggingPrompt(false);
-              }}
-            >
-              {tx(lang, '기본 핏 유지', 'Keep Standard Fit')}
-            </button>
-          </div>
-        </div>
-      </ResponsiveSheetModal>
-
-      {/* Non-blocking Underwear Show-Through & VPL Simulation Detail Sheet */}
-      <ResponsiveSheetModal
-        id="underwear-vpl-sim-modal"
-        open={Boolean(underwearSimModalOpen && underwearInteraction)}
-        onClose={() => setUnderwearSimModalOpen(false)}
-        lang={lang}
-        eyebrow={tx(lang, '이너웨어 시뮬레이션', 'Innerwear Simulation')}
-        title={tx(lang, '속옷 비침 · 라인(VPL) 분석', 'Show-Through & VPL Analysis')}
-        maxWidth={400}
-      >
-        {underwearInteraction && (
-          <div
-            className="atelier-fit-modal-body"
-            data-underwear-sim-card="true"
-            data-underwear-risk={underwearInteraction.riskLevel}
-          >
-            <div className="atelier-fit-modal-metrics">
-              <span>
-                {tx(lang, '비침', 'Show-Through')}:{' '}
-                <strong>
-                  {underwearInteraction.showThroughLevel === 'visible'
-                    ? tx(lang, '보임', 'Visible')
-                    : underwearInteraction.showThroughLevel === 'subtle'
-                      ? tx(lang, '은은함', 'Subtle')
-                      : tx(lang, '없음', 'None')}
-                </strong>
-              </span>
-              <span aria-hidden="true">·</span>
-              <span>
-                {tx(lang, '속옷선(VPL)', 'VPL Line')}:{' '}
-                <strong>
-                  {underwearInteraction.vplLevel === 'visible'
-                    ? tx(lang, '도드라짐', 'Visible')
-                    : underwearInteraction.vplLevel === 'subtle'
-                      ? tx(lang, '미세함', 'Subtle')
-                      : tx(lang, '노라인', 'No-Show')}
-                </strong>
-              </span>
-            </div>
-            <p className="atelier-fit-modal-desc">
-              {lang === 'en' ? underwearInteraction.summaryEn : underwearInteraction.summaryKo}
-            </p>
-            {(underwearInteraction.tipKo || underwearInteraction.tipEn) && (
-              <p className="atelier-fit-modal-tip">
-                {lang === 'en' ? underwearInteraction.tipEn : underwearInteraction.tipKo}
-              </p>
-            )}
-            <div className="atelier-fit-modal-actions">
-              <button
-                type="button"
-                className="atelier-sagging-btn is-primary"
-                onClick={() => {
-                  triggerHaptic('selection');
-                  setUnderwearSimModalOpen(false);
-                  handleSelectTopFittingTab('underwear');
-                }}
-              >
-                {tx(lang, '언더웨어 변경하기', 'Change Underwear')}
-              </button>
-              <button
-                type="button"
-                className="atelier-sagging-btn"
-                onClick={() => setUnderwearSimModalOpen(false)}
-              >
-                {tx(lang, '닫기', 'Close')}
-              </button>
-            </div>
-          </div>
-        )}
-      </ResponsiveSheetModal>
-
-      {/* After-8-PM Tomorrow Outfit Setup Modal (up to 3 impressions when today's outfit was created) */}
-      <ResponsiveSheetModal
-        id="tomorrow-outfit-prompt-modal"
-        open={showTomorrowPrompt}
-        onClose={() => setShowTomorrowPrompt(false)}
-        lang={lang}
-        eyebrow={tx(lang, '내일 코디 안내', 'Tomorrow Outfit')}
-        title={tx(lang, '내일 코디를 설정할까요?', 'Set up tomorrow’s outfit?')}
-        maxWidth={400}
-      >
-        <div className="tomorrow-prompt-modal-body" data-tomorrow-outfit-modal="true">
-          <p className="tomorrow-prompt-modal-desc">
-            {tx(
-              lang,
-              '오늘 코디를 생성하셨네요. 내일 날씨 예보에 맞춘 내일 코디로 전환할까요?',
-              'Your outfit for today is ready. Switch the weather forecast to plan tomorrow’s look?'
-            )}
-          </p>
-          <div className="tomorrow-prompt-modal-actions">
-            <button
-              type="button"
-              data-tomorrow-prompt-no="true"
-              className="tomorrow-prompt-btn is-secondary"
-              onClick={() => {
-                triggerHaptic('selection');
-                setShowTomorrowPrompt(false);
-              }}
-            >
-              {tx(lang, '아니요', 'No, keep today')}
-            </button>
-            <button
-              type="button"
-              data-tomorrow-prompt-yes="true"
-              className="tomorrow-prompt-btn is-primary"
-              onClick={() => {
-                triggerHaptic('medium');
-                setShowTomorrowPrompt(false);
-                handleSelectDayTarget('tomorrow');
-              }}
-            >
-              {tx(lang, '예', 'Yes, switch to tomorrow')}
-            </button>
-          </div>
-        </div>
-      </ResponsiveSheetModal>
-      {/* Stage Background Selector Modal */}
-      <BackgroundPickerModal
-        open={bgPickerOpen}
-        onClose={() => setBgPickerOpen(false)}
-        lang={lang}
+        showToast={showToast}
+        streetSaggingPromptOpen={Boolean(streetSaggingPrompt && isBottomSaggingEligible)}
+        onCloseStreetSaggingPrompt={() => setStreetSaggingPrompt(false)}
+        onAcceptStreetSagging={handleAcceptStreetSagging}
+        onDeclineStreetSagging={handleDeclineStreetSagging}
+        underwearSimModalOpen={underwearSimModalOpen}
+        underwearInteraction={underwearInteraction}
+        onCloseUnderwearSimModal={() => setUnderwearSimModalOpen(false)}
+        onChangeUnderwearFromSim={handleChangeUnderwearFromSim}
+        showTomorrowPrompt={showTomorrowPrompt}
+        onCloseTomorrowPrompt={() => setShowTomorrowPrompt(false)}
+        onDeclineTomorrowPrompt={handleDeclineTomorrowPrompt}
+        onConfirmTomorrowPrompt={handleConfirmTomorrowPrompt}
+        bgPickerOpen={bgPickerOpen}
+        onCloseBgPicker={() => setBgPickerOpen(false)}
         economyState={economyState}
-        onSelectBackground={handleSelectStageBackground}
-        onUpdateLighting={handleUpdateStageLighting}
-        onOpenStore={() => {
-          if (!guardUserPermission(user, 'btn:outfits:store')) return;
-          setStoreOpen(true);
-        }}
+        onSelectStageBackground={handleSelectStageBackground}
+        onUpdateStageLighting={handleUpdateStageLighting}
+        onOpenStoreFromBgPicker={handleOpenStoreFromBgPicker}
         placeBackdropPref={placeBackdropPref}
         placeBackdropData={placeBackdropData}
         selectedPlaceName={backdropTargetQuery}
@@ -4673,16 +3226,28 @@ export default function OutfitStudioView({
         onSelectVerifiedPlace={handleSelectVerifiedStreetViewPlace}
         onUpdatePlaceBackdropPref={handleUpdatePlaceBackdropPref}
         onOpenMapAdjuster={handleOpenMapAdjusterFromPicker}
-        onRefreshPlaceBackdrop={() => {
-          setLiveSvUnavailableKey('');
-          setLiveSvBillingError(false);
-          setPlaceBackdropRefreshNonce((n) => n + 1);
-        }}
+        onRefreshPlaceBackdrop={handleRefreshPlaceBackdrop}
         streetViewUnavailable={isLiveSvUnavailableForTarget}
         streetViewBillingRequired={liveSvBillingError}
         defaultLightingIntensity={
           isDemoShowcaseAccount ? DEMO_CYBERPUNK_LIGHTING_INTENSITY : DEFAULT_LIGHTING_INTENSITY
         }
+        calendarSavedModal={calendarSavedModal}
+        onDismissCalendarSavedModal={() => setCalendarSavedModal(null)}
+        onCloseCalendarSavedModal={handleCloseCalendarSavedModal}
+        onGoCalendarFromSavedModal={handleGoCalendarFromSavedModal}
+        ootdShareOpen={ootdShareOpen}
+        onCloseOotdShare={() => setOotdShareOpen(false)}
+        equippedItems={equippedItems}
+        resolvedOotdTitle={resolvedOotdTitle}
+        resolvedOotdWeatherLabel={resolvedOotdWeatherLabel}
+        explanationPopupOpen={explanationPopupOpen}
+        outfitExplanationData={outfitExplanationData}
+        garments={garments}
+        weather={weather}
+        onCloseExplanationPopup={() => setExplanationPopupOpen(false)}
+        onRestoreActiveVariant={handleRestoreActiveVariant}
+        onSwapSlotGarment={handleSwapExplanationGarment}
       />
 
       {/* In-App Stage Background Store & Tiered Gacha Modal (lazy-loaded on first open) */}
@@ -4697,63 +3262,6 @@ export default function OutfitStudioView({
         onSelectBackground={handleSelectStageBackground}
         onGoCalendar={() => onNavigateTab?.('calendar')}
       />
-
-      {/* Outfit Saved -> Calendar Navigation Confirmation Modal */}
-      <ResponsiveSheetModal
-        id="outfit-saved-calendar-modal"
-        open={Boolean(calendarSavedModal)}
-        onClose={() => setCalendarSavedModal(null)}
-        lang={lang}
-        eyebrow={tx(lang, '저장 완료', 'Saved to Calendar')}
-        title={
-          calendarSavedModal
-            ? tx(
-                lang,
-                `${calendarSavedModal.monthNum}월 ${calendarSavedModal.dayNum}일 캘린더에 저장되었습니다`,
-                `Saved to Calendar (${calendarSavedModal.monthNum}/${calendarSavedModal.dayNum})`
-              )
-            : ''
-        }
-        maxWidth={400}
-      >
-        <div className="tomorrow-prompt-modal-body" data-outfit-saved-calendar-modal="true">
-          <p className="tomorrow-prompt-modal-desc">
-            {calendarSavedModal?.title
-              ? tx(
-                  lang,
-                  `‘${calendarSavedModal.title}’ 코디가 옷장 코디북과 ${calendarSavedModal.monthNum}월 ${calendarSavedModal.dayNum}일 캘린더에 함께 기록되었습니다.`,
-                  `“${calendarSavedModal.title}” has been saved to your lookbook and logged for ${calendarSavedModal.monthNum}/${calendarSavedModal.dayNum}.`
-                )
-              : ''}
-          </p>
-          <div className="tomorrow-prompt-modal-actions">
-            <button
-              type="button"
-              data-saved-calendar-close="true"
-              className="tomorrow-prompt-btn is-secondary"
-              onClick={() => {
-                triggerHaptic('selection');
-                setCalendarSavedModal(null);
-              }}
-            >
-              {tx(lang, '닫기', 'Close')}
-            </button>
-            <button
-              type="button"
-              data-saved-calendar-go="true"
-              className="tomorrow-prompt-btn is-primary"
-              onClick={() => {
-                triggerHaptic('medium');
-                setCalendarSavedModal(null);
-                onNavigateTab?.('calendar');
-              }}
-            >
-              <CalendarPlus size={15} />
-              <span>{tx(lang, '캘린더 보러가기', 'View Calendar')}</span>
-            </button>
-          </div>
-        </div>
-      </ResponsiveSheetModal>
 
       {addGarmentModalOpen && (
         <Suspense fallback={null}>
@@ -4772,76 +3280,6 @@ export default function OutfitStudioView({
           />
         </Suspense>
       )}
-
-      <ResaleListingKitModal
-        open={ootdShareOpen}
-        onClose={() => setOotdShareOpen(false)}
-        initialTab="ootd"
-        outfitGarments={equippedItems}
-        outfitTitle={
-          outfitTitle.trim() ||
-          localizeOutfitTitle(activeRecommendation?.title, lang) ||
-          tx(lang, '오늘의 코디', 'Today Look')
-        }
-        weatherLabel={
-          weather?.condition
-            ? `${weather.condition}${typeof weather?.avgTemp === 'number' && Number.isFinite(weather.avgTemp) ? ` ${Math.round(weather.avgTemp)}°C` : ''}`
-            : ''
-        }
-        lang={lang}
-        showToast={showToast}
-      />
-
-      <OutfitExplanationPopup
-        open={explanationPopupOpen}
-        data={outfitExplanationData}
-        garments={garments}
-        weather={weather}
-        lang={lang === 'en' ? 'en' : 'ko'}
-        onClose={() => setExplanationPopupOpen(false)}
-        onRestoreOriginal={handleRestoreActiveVariant}
-        onSwapSlotGarment={(slotKey, replacement) => {
-          if (!replacement) return;
-          const wearableOwned = garments.filter((g) => isWearableStudioGarment(g));
-          const precheck = applyStudioSlotSwap(
-            {},
-            slotKey,
-            Number(replacement.id),
-            wearableOwned
-          );
-          if (!precheck.ok || !precheck.swappedGarment) return;
-          const ownedMatch = precheck.swappedGarment;
-          userModifiedSlotsRef.current = true;
-          setUserEditedFromRec(true);
-          setHasExplicitSlotState(true);
-          setActiveRecId(null);
-          triggerHaptic('selection');
-          setSlots((prev) => {
-            const applied = applyStudioSlotSwap(
-              prev,
-              slotKey,
-              Number(ownedMatch.id),
-              wearableOwned
-            );
-            if (!applied.ok) return prev;
-            if (
-              (slotKey === 'top' || slotKey === 'top_mid' || slotKey === 'bottom') &&
-              applied.nextSlots.onepiece &&
-              !isSwimwearGarment(applied.nextSlots.onepiece)
-            ) {
-              return { ...applied.nextSlots, onepiece: null };
-            }
-            return applied.nextSlots;
-          });
-          showToast?.(
-            tx(
-              lang,
-              `${ownedMatch.name}(으)로 바로 교체했어요.`,
-              `Swapped to ${ownedMatch.name_en || ownedMatch.name}.`
-            )
-          );
-        }}
-      />
     </section>
   );
 }
