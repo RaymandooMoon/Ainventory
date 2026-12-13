@@ -40,6 +40,7 @@ import { getLocalDateKey } from '../../utils/tomorrowPromptPolicy.ts';
 export interface StudioEconomyUserLike {
   readonly id?: number | string | null;
   readonly isSampleDemo?: boolean;
+  readonly isSiteDemo?: boolean;
   readonly role?: string | null;
   readonly username?: string | null;
   readonly permissions?: string[] | null;
@@ -131,7 +132,14 @@ export function isMemberEconomySyncEligible(
   user: StudioEconomyUserLike | null | undefined,
   isDemoShowcaseAccount: boolean
 ): boolean {
-  return Boolean(user && Number(user.id) > 0 && !user.isSampleDemo && !isDemoShowcaseAccount);
+  return Boolean(
+    user &&
+      Number(user.id) > 0 &&
+      !user.isSampleDemo &&
+      !user.isSiteDemo &&
+      user.role !== 'site_demo' &&
+      !isDemoShowcaseAccount
+  );
 }
 
 export function computeShowFreeDrawBubble({
@@ -208,7 +216,13 @@ async function hydrateMemberEconomyFromCloud({
       if (shouldPushMergedEconomyToCloud(saved, remote)) {
         const payload = JSON.stringify(buildEconomyCloudPayload(saved, true));
         putQueueRef.current = putQueueRef.current
-          .then(() => apiFetch('/user/economy', { method: 'PUT', body: payload }))
+          .then(() =>
+            apiFetch('/user/economy', {
+              method: 'PUT',
+              headers: { 'X-Silent-Permission-Check': '1' },
+              body: payload,
+            })
+          )
           .catch(() => {});
       }
     }

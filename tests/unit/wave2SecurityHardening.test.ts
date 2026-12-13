@@ -331,4 +331,19 @@ describe('Unit: Wave 2 Security Hardening (M-01, H-06, M-08, L-03, L-05, M-14)',
       Date.now = origNow;
     }
   });
+
+  it('excludes session-based site_demo accounts from client economy cloud sync (M-11 UX)', async () => {
+    const { isMemberEconomySyncEligible } = await import(
+      '../../src/components/studio/useStudioStageEconomy.ts'
+    );
+    assert.equal(
+      isMemberEconomySyncEligible({ id: 9, isSiteDemo: true, role: 'site_demo' }, false),
+      false
+    );
+    assert.equal(isMemberEconomySyncEligible({ id: 9, role: 'site_demo' }, false), false);
+    assert.equal(
+      isMemberEconomySyncEligible({ id: 9, isSampleDemo: false, role: 'member' }, false),
+      true
+    );
+  });
 });

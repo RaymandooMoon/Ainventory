@@ -250,6 +250,8 @@ async function createAppleUserWithCbtGate(
     .prepare('SELECT id, role, auth_provider FROM users WHERE lower(email) = ?')
     .get(resolvedEmail);
   if (emailOwner) {
+    const racedUser = await findExistingAppleUser(resolvedSub, resolvedEmail);
+    if (racedUser && racedUser.role !== 'admin') return { ok: true, user: racedUser };
     return {
       ok: false,
       status: 409,
@@ -267,6 +269,8 @@ async function createAppleUserWithCbtGate(
       inviteCode: extractInviteCode(req),
     });
     if (!gateCheck.allowed) {
+      const racedUser = await findExistingAppleUser(resolvedSub, resolvedEmail);
+      if (racedUser && racedUser.role !== 'admin') return { ok: true, user: racedUser };
       return {
         ok: false,
         status: gateCheck.status || 403,
