@@ -56,9 +56,9 @@ export function spriteFramePaths(key: ActorSpriteKey, execRoot: string): Readonl
  */
 export function resolveCrewFrame(
   key: CrewSpriteKey,
-  pose: { seated: boolean; walking: boolean; deskId: string; stride: number; carrying: boolean }
+  pose: { seated: boolean; walking: boolean; deskId: string; stride: number; carrying: boolean; faceFront?: boolean }
 ): string {
-  if (pose.seated) return pose.deskId === 'ceo' ? `${key}-seated` : `${key}-seated-back`;
+  if (pose.seated) return pose.faceFront || pose.deskId === 'ceo' ? `${key}-seated` : `${key}-seated-back`;
   if (pose.walking && !pose.carrying) return pose.stride % 2 === 0 ? `${key}-walk` : `${key}-walk-handsfree`;
   if (pose.walking) return `${key}-walk`;
   return key;

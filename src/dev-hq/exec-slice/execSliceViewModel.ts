@@ -51,7 +51,7 @@ export function useSliceViewModel(
 
   const activePresets = activeRoomId === 'boardroom-suite' ? BOARDROOM_PRESETS : execPresets;
   const execCount = snapshot?.roomCounts['exec-suite'] ?? 3;
-  const boardroomCount = snapshot?.roomCounts['boardroom-suite'] ?? 0;
+  const boardroomCount = snapshot?.roomCounts['boardroom-suite'] ?? 1;
 
   const handleSwitchRoom = (roomId: RoomId) => {
     setActiveRoomId(roomId);
@@ -95,13 +95,22 @@ export function useSliceViewModel(
       );
       const fromId =
         matchedAgent?.id ||
-        (nick.toLowerCase().includes('mirror')
-          ? 'exec-aro'
-          : nick.toLowerCase().includes('forge')
-            ? 'exec-cto'
-            : 'exec-ceo');
+        (nick.toLowerCase().includes('prism')
+          ? 'dept-cto-stitch'
+          : nick.toLowerCase().includes('mirror')
+            ? 'exec-aro'
+            : nick.toLowerCase().includes('forge')
+              ? 'exec-cto'
+              : 'exec-ceo');
       const fromRoleKo =
-        fromId === 'exec-aro' ? 'ARO' : fromId === 'exec-cto' ? 'CTO' : 'CEO';
+        matchedAgent?.roleBadge ||
+        (fromId === 'dept-cto-stitch'
+          ? 'DESIGN'
+          : fromId === 'exec-aro'
+            ? 'ARO'
+            : fromId === 'exec-cto'
+              ? 'CTO'
+              : 'CEO');
       return {
         id: idx + 1,
         timeLabel: entry.timeLabel,
@@ -109,8 +118,8 @@ export function useSliceViewModel(
         fromName: nick,
         fromRoleKo,
         toId: 'all-hands',
-        toName: '임원실',
-        toRoleKo: '임원실',
+        toName: fromId === 'dept-cto-stitch' ? '대회의실' : '임원실',
+        toRoleKo: fromId === 'dept-cto-stitch' ? '대회의실' : '임원실',
         messageKo: entry.reasonKo,
         messageEn: entry.reasonKo,
         channel: 'OPS',
@@ -120,9 +129,27 @@ export function useSliceViewModel(
 
   const handleFocusActorFromAinTalk = (actorId: string) => {
     const normalized = actorId.toLowerCase();
+    const matchedActor = snapshot?.actors.find(
+      (a) => a.id.toLowerCase() === normalized || a.nickname.toLowerCase() === normalized
+    );
+    if (matchedActor) {
+      if (matchedActor.roomId !== activeRoomId) {
+        handleSwitchRoom(matchedActor.roomId);
+      }
+      setSelected(matchedActor);
+      ctrlRef.current?.setFollowActor(matchedActor.id);
+      if (typeof window !== 'undefined' && window.innerWidth < 960) {
+        setRightDrawer('none');
+      }
+      return;
+    }
+    if (normalized.includes('stitch') || normalized.includes('prism') || normalized.includes('design')) {
+      handleSwitchRoom('boardroom-suite');
+      return;
+    }
     if (normalized.includes('aro') || normalized.includes('audit') || normalized.includes('mirror')) {
       handlePreset('ARO');
-    } else if (normalized.includes('cto') || normalized.includes('forge') || normalized.includes('stitch')) {
+    } else if (normalized.includes('cto') || normalized.includes('forge')) {
       handlePreset('CTO');
     } else {
       handlePreset('CEO');

@@ -35,7 +35,16 @@ import {
   parseServerSlashDirective,
   renderPublicStatusBadgeSvg,
 } from './officePlatformSaasHelpers.js';
-import { ALLOWED_AGENT_BRAIN_MODELS, createAgentBrainRegistry } from './officeAgentBrainService.js';
+import {
+  ALLOWED_AGENT_BRAIN_MODELS,
+  createAgentBrainRegistry,
+  isSubscriptionOAuthModel,
+} from './officeAgentBrainService.js';
+import {
+  classifyAinTalkIntent,
+  constantTimeTokenMatch,
+  createOfficeWorkerCoordinator,
+} from './officeWorkerCoordinator.js';
 import { createRealProjectTelemetryService } from './realProjectTelemetryService.js';
 
 const ALLOWED_ACTIONS = new Set([
@@ -378,6 +387,11 @@ export function createOfficePlatformRouter(options = {}) {
   const apiKey = options.apiKey ?? env.OFFICE_PLATFORM_API_KEY ?? '';
   const hmacSecret = options.hmacSecret ?? env.OFFICE_PLATFORM_HMAC_SECRET ?? '';
   const readToken = options.readToken ?? env.OFFICE_PLATFORM_READ_TOKEN ?? '';
+  const workerToken = String(options.workerToken ?? env.DEV_HQ_WORKER_TOKEN ?? '').trim();
+  const workerChatWaitMs = Math.max(
+    400,
+    Math.min(30_000, Number(options.workerChatWaitMs ?? env.DEV_HQ_WORKER_CHAT_WAIT_MS ?? 22_000) || 22_000)
+  );
   const tenantTokens = parseTenantTokensMap(options.tenantTokens ?? env.OFFICE_PLATFORM_TENANT_TOKENS ?? '');
   const githubWebhookSecret = options.githubWebhookSecret ?? env.GITHUB_WEBHOOK_SECRET ?? '';
   const cloudflareWebhookSecret = options.cloudflareWebhookSecret ?? env.CLOUDFLARE_WEBHOOK_SECRET ?? '';
@@ -407,6 +421,7 @@ export function createOfficePlatformRouter(options = {}) {
   /** @type {Map<string, number[]>} */
   const briefRateLimits = new Map();
   const brainRegistry = createAgentBrainRegistry();
+  const workerCoordinator = createOfficeWorkerCoordinator({ db, env });
   let schemaReadyPromise = null;
 
   async function ensureDbSchema() {
@@ -438,6 +453,12 @@ export function createOfficePlatformRouter(options = {}) {
             read_token_hash TEXT,
             updated_at TEXT NOT NULL
           );
+          CREATE TABLE IF NOT EXISTS office_platform_approval_claims (
+            approval_id TEXT PRIMARY KEY,
+            tenant_id TEXT NOT NULL,
+            status TEXT NOT NULL,
+            claimed_at TEXT NOT NULL
+          );
         `);
       })().catch((err) => {
         schemaReadyPromise = null;
@@ -445,6 +466,50 @@ export function createOfficePlatformRouter(options = {}) {
       });
     }
     await schemaReadyPromise;
+  }
+
+  /** @type {Set<string>} */
+  const inFlightApprovalClaims = new Set();
+
+  async function acquireApprovalExecutionClaim(tenantId, approvalId) {
+    if (inFlightApprovalClaims.has(approvalId)) return false;
+    inFlightApprovalClaims.add(approvalId);
+    if (db && typeof db.prepare === 'function') {
+      try {
+        await ensureDbSchema();
+        const res = await db
+          .prepare(
+            `INSERT OR IGNORE INTO office_platform_approval_claims (approval_id, tenant_id, status, claimed_at)
+             VALUES (?, ?, 'executing', ?)`
+          )
+          .run(approvalId, tenantId, new Date().toISOString());
+        if (Number(res?.changes || 0) !== 1) {
+          inFlightApprovalClaims.delete(approvalId);
+          return false;
+        }
+      } catch (err) {
+        inFlightApprovalClaims.delete(approvalId);
+        throw err;
+      }
+    }
+    return true;
+  }
+
+  async function finalizeApprovalExecutionClaim(approvalId, succeeded) {
+    try {
+      if (db && typeof db.prepare === 'function') {
+        await ensureDbSchema();
+        if (succeeded) {
+          await db
+            .prepare(`UPDATE office_platform_approval_claims SET status = 'executed' WHERE approval_id = ?`)
+            .run(approvalId);
+        } else {
+          await db.prepare('DELETE FROM office_platform_approval_claims WHERE approval_id = ?').run(approvalId);
+        }
+      }
+    } finally {
+      inFlightApprovalClaims.delete(approvalId);
+    }
   }
 
   async function getStoredPackRecord(tenantId) {
@@ -539,6 +604,7 @@ export function createOfficePlatformRouter(options = {}) {
       'exec-ceo': { name: 'Julian Vance (Anchor)', role: 'CEO' },
       'exec-aro': { name: 'Claire Seo (Mirror)', role: 'ARO' },
       'exec-cto': { name: 'Marcus Han (Forge)', role: 'CTO' },
+      'dept-cto-stitch': { name: 'Director-CTO-01 (Prism)', role: 'DESIGN' },
     };
     const found = Array.isArray(pack?.agents) ? pack.agents.find((a) => a.id === agentId) : null;
     if (found) {
@@ -602,9 +668,59 @@ export function createOfficePlatformRouter(options = {}) {
     return base;
   }
 
-  async function getTenantStore(tenantId) {
-    let store = tenants.get(tenantId);
-    if (store) return store;
+  function mergeUniqueByKey(primaryList, secondaryList, keyFn, limit, { fromEnd = false } = {}) {
+    const map = new Map();
+    for (const item of Array.isArray(secondaryList) ? secondaryList : []) {
+      const k = keyFn(item);
+      if (k) map.set(k, item);
+    }
+    for (const item of Array.isArray(primaryList) ? primaryList : []) {
+      const k = keyFn(item);
+      if (k) map.set(k, item);
+    }
+    const merged = [...map.values()];
+    return fromEnd ? merged.slice(-limit) : merged.slice(0, limit);
+  }
+
+  function mergeApprovalsPreferSettled(localList, remoteList) {
+    const rank = (a) => {
+      if (!a) return 0;
+      if (a.executionStatus === 'executed') return 4;
+      if (a.status === 'approved' || a.status === 'rejected') return 3;
+      if (a.executionStatus === 'executing') return 2;
+      return 1;
+    };
+    const map = new Map();
+    for (const item of Array.isArray(remoteList) ? remoteList : []) {
+      if (item?.id) map.set(String(item.id), item);
+    }
+    for (const item of Array.isArray(localList) ? localList : []) {
+      if (!item?.id) continue;
+      const id = String(item.id);
+      const prev = map.get(id);
+      if (!prev || rank(item) >= rank(prev)) {
+        map.set(id, item);
+      }
+    }
+    return [...map.values()]
+      .sort((a, b) => String(b?.createdAtIso || '').localeCompare(String(a?.createdAtIso || '')))
+      .slice(0, 40);
+  }
+
+  function mergeAinTalkMessages(localList, remoteList) {
+    const keyOf = (m) => {
+      if (!m) return '';
+      if (m.workerJobId && m.workerPhase) return `wj:${m.workerJobId}:${m.workerPhase}`;
+      return `m:${m.roomId || ''}:${m.senderId || ''}:${m.createdAtMs || ''}:${String(m.bodyKo || '').slice(0, 80)}`;
+    };
+    const merged = mergeUniqueByKey(localList, remoteList, keyOf, 80, { fromEnd: true });
+    merged.sort((a, b) => Number(a?.createdAtMs || 0) - Number(b?.createdAtMs || 0));
+    return merged.slice(-80);
+  }
+
+  async function getTenantStore(tenantId, { fresh = false } = {}) {
+    const previousStore = tenants.get(tenantId);
+    if (previousStore && (!fresh || !db || typeof db.prepare !== 'function')) return previousStore;
 
     const packRec = await getStoredPackRecord(tenantId);
     const tenantRepo =
@@ -613,21 +729,30 @@ export function createOfficePlatformRouter(options = {}) {
       packRec?.pack?.tenant?.probeUrl ||
       (tenantId === 'invtry-hq' ? cloudflareProbeUrl : `https://${tenantId}.example/`);
 
-    store = createEmptyStore(tenantRepo, tenantSite);
+    const existingSubscribers = previousStore?.subscribers;
+    const store = createEmptyStore(tenantRepo, tenantSite);
+    store._dbUpdatedAt = null;
+    if (existingSubscribers instanceof Set) {
+      store.subscribers = existingSubscribers;
+    }
     if (db && typeof db.prepare === 'function') {
       try {
         await ensureDbSchema();
         const row = await db
-          .prepare('SELECT state_json FROM office_platform_tenants WHERE tenant_id = ?')
+          .prepare('SELECT state_json, updated_at FROM office_platform_tenants WHERE tenant_id = ?')
           .get(tenantId);
         if (row?.state_json) {
           const loaded = JSON.parse(String(row.state_json));
+          store._dbUpdatedAt = row.updated_at ? String(row.updated_at) : null;
           store.events = Array.isArray(loaded.events) ? loaded.events.slice(0, 60) : [];
           store.approvals = Array.isArray(loaded.approvals) ? loaded.approvals.slice(0, 40) : [];
           store.audit = Array.isArray(loaded.audit) ? loaded.audit.slice(0, 120) : [];
           store.ainTalkMessages = Array.isArray(loaded.ainTalkMessages) ? loaded.ainTalkMessages.slice(-80) : [];
           store.activityLog = Array.isArray(loaded.activityLog) ? loaded.activityLog.slice(0, 80) : [];
           if (loaded.roomControls) store.roomControls = loaded.roomControls;
+          if (loaded.agentBrains && typeof loaded.agentBrains === 'object') {
+            brainRegistry.hydrateProfiles(tenantId, loaded.agentBrains);
+          }
           store.integrations = mergeIntegrations(loaded.integrations, tenantRepo, tenantSite);
         }
         const cmdRows = await db
@@ -665,8 +790,16 @@ export function createOfficePlatformRouter(options = {}) {
             };
           });
         }
-      } catch {
-        // fallback cleanly if DB unavailable
+      } catch (err) {
+        // Reload-error safety: NEVER wipe cached tenant state with an empty store on transient DB/JSON failure
+        if (fresh) {
+          const reloadErr = new Error(
+            `Tenant state reload failed for ${tenantId}: ${err instanceof Error ? err.message : String(err)}`
+          );
+          reloadErr.code = 'TENANT_STATE_RELOAD_FAILED';
+          throw reloadErr;
+        }
+        if (previousStore) return previousStore;
       }
     } else if (dataDir) {
       const file = path.join(dataDir, `tenant-${tenantId}.json`);
@@ -680,6 +813,9 @@ export function createOfficePlatformRouter(options = {}) {
           store.ainTalkMessages = Array.isArray(loaded.ainTalkMessages) ? loaded.ainTalkMessages.slice(-80) : [];
           store.activityLog = Array.isArray(loaded.activityLog) ? loaded.activityLog.slice(0, 80) : [];
           if (loaded.roomControls) store.roomControls = loaded.roomControls;
+          if (loaded.agentBrains && typeof loaded.agentBrains === 'object') {
+            brainRegistry.hydrateProfiles(tenantId, loaded.agentBrains);
+          }
           store.integrations = mergeIntegrations(loaded.integrations, tenantRepo, tenantSite);
         } catch {
           // ignore corrupt disk cache
@@ -691,32 +827,71 @@ export function createOfficePlatformRouter(options = {}) {
   }
 
   async function persistTenant(tenantId, store, changedCommand = null) {
-    const nowIso = new Date().toISOString();
-    const statePayload = JSON.stringify({
-      events: store.events.slice(0, 60),
-      approvals: store.approvals.slice(0, 40),
-      commands: store.commands.slice(0, 40),
-      audit: store.audit.slice(0, 120),
-      ainTalkMessages: (store.ainTalkMessages || []).slice(-80),
-      activityLog: (store.activityLog || []).slice(0, 80),
-      roomControls: store.roomControls,
-      integrations: store.integrations,
+    const buildStateObj = (src) => ({
+      events: (src.events || []).slice(0, 60),
+      approvals: (src.approvals || []).slice(0, 40),
+      commands: (src.commands || []).slice(0, 40),
+      audit: (src.audit || []).slice(0, 120),
+      ainTalkMessages: (src.ainTalkMessages || []).slice(-80),
+      activityLog: (src.activityLog || []).slice(0, 80),
+      roomControls: src.roomControls,
+      agentBrains: brainRegistry.getProfiles(tenantId),
+      integrations: src.integrations,
     });
 
     if (db && typeof db.prepare === 'function') {
       try {
         await ensureDbSchema();
-        const existing = await db
-          .prepare('SELECT tenant_id FROM office_platform_tenants WHERE tenant_id = ?')
-          .get(tenantId);
-        if (existing) {
+        // H5: Optimistic compare-and-swap with concurrent state merge so multi-instance Cloud Run never overwrites replies/approvals
+        let persisted = false;
+        for (let attempt = 0; attempt < 3 && !persisted; attempt += 1) {
+          const stamp = `${new Date().toISOString()}#${crypto.randomUUID().slice(0, 6)}`;
+          const existing = await db
+            .prepare('SELECT state_json, updated_at FROM office_platform_tenants WHERE tenant_id = ?')
+            .get(tenantId);
+          if (existing) {
+            const remoteUpdatedAt = String(existing.updated_at || '');
+            if (remoteUpdatedAt && remoteUpdatedAt !== store._dbUpdatedAt && existing.state_json) {
+              try {
+                const remote = JSON.parse(String(existing.state_json));
+                store.events = mergeUniqueByKey(store.events, remote.events, (e) => e?.id, 60);
+                store.approvals = mergeApprovalsPreferSettled(store.approvals, remote.approvals);
+                store.audit = mergeUniqueByKey(store.audit, remote.audit, (a) => a?.id, 120);
+                store.ainTalkMessages = mergeAinTalkMessages(store.ainTalkMessages, remote.ainTalkMessages);
+                store.activityLog = mergeUniqueByKey(store.activityLog, remote.activityLog, (a) => a?.id, 80);
+              } catch {
+                // Keep local state if remote JSON is malformed
+              }
+            }
+            const statePayload = JSON.stringify(buildStateObj(store));
+            const res = await db
+              .prepare(
+                'UPDATE office_platform_tenants SET state_json = ?, updated_at = ? WHERE tenant_id = ? AND updated_at = ?'
+              )
+              .run(statePayload, stamp, tenantId, remoteUpdatedAt);
+            if (Number(res?.changes || 0) === 1) {
+              store._dbUpdatedAt = stamp;
+              persisted = true;
+            }
+          } else {
+            const statePayload = JSON.stringify(buildStateObj(store));
+            try {
+              await db
+                .prepare('INSERT INTO office_platform_tenants (tenant_id, state_json, updated_at) VALUES (?, ?, ?)')
+                .run(tenantId, statePayload, stamp);
+              store._dbUpdatedAt = stamp;
+              persisted = true;
+            } catch {
+              // Concurrent first insert -> loop will merge on retry
+            }
+          }
+        }
+        if (!persisted) {
+          const fallbackStamp = `${new Date().toISOString()}#${crypto.randomUUID().slice(0, 6)}`;
           await db
             .prepare('UPDATE office_platform_tenants SET state_json = ?, updated_at = ? WHERE tenant_id = ?')
-            .run(statePayload, nowIso, tenantId);
-        } else {
-          await db
-            .prepare('INSERT INTO office_platform_tenants (tenant_id, state_json, updated_at) VALUES (?, ?, ?)')
-            .run(tenantId, statePayload, nowIso);
+            .run(JSON.stringify(buildStateObj(store)), fallbackStamp, tenantId);
+          store._dbUpdatedAt = fallbackStamp;
         }
 
         if (changedCommand) {
@@ -773,7 +948,7 @@ export function createOfficePlatformRouter(options = {}) {
       try {
         fs.mkdirSync(dataDir, { recursive: true });
         const file = path.join(dataDir, `tenant-${tenantId}.json`);
-        fs.writeFileSync(file, statePayload);
+        fs.writeFileSync(file, JSON.stringify(buildStateObj(store)));
       } catch {
         // non-fatal disk persistence warning
       }
@@ -927,6 +1102,58 @@ export function createOfficePlatformRouter(options = {}) {
     }
     res.status(401).json({ ok: false, error: 'Unauthorized: valid x-office-read-token required' });
     return false;
+  }
+
+  async function isVerifiedPrivateReader(req, tenantId) {
+    if (await isVerifiedOperator(req)) return true;
+    const provided = String(
+      req.headers['x-office-read-token'] ||
+        req.headers['x-office-api-key'] ||
+        req.query?.token ||
+        ''
+    ).trim();
+    if (!provided) return false;
+    const packRec = await getStoredPackRecord(tenantId);
+    const tenantKey = tenantTokens[tenantId] || '';
+    const storedReadHash = packRec?.readTokenHash || '';
+    const storedApiKeyHash = packRec?.apiKeyHash || '';
+    if (tenantKey && constantTimeEquals(provided, tenantKey)) return true;
+    if (storedReadHash && constantTimeMatchesHash(provided, storedReadHash)) return true;
+    if (storedApiKeyHash && constantTimeMatchesHash(provided, storedApiKeyHash)) return true;
+    if (readToken && constantTimeEquals(provided, readToken)) return true;
+    if (apiKey && constantTimeEquals(provided, apiKey)) return true;
+    return false;
+  }
+
+  function authorizeWorker(req, res, tenantId) {
+    if (!workerCoordinator.isTenantAllowedForWorker(tenantId)) {
+      res.status(403).json({
+        ok: false,
+        code: 'WORKER_TENANT_NOT_ALLOWED',
+        error: '이 테넌트는 구독 OAuth 워커 브리지 대상이 아닙니다.',
+      });
+      return false;
+    }
+    if (!workerToken || (failClosedInProduction && workerToken.length < 16)) {
+      res.status(503).json({
+        ok: false,
+        code: 'DEV_HQ_WORKER_TOKEN_NOT_CONFIGURED',
+        error: 'DEV_HQ_WORKER_TOKEN이 설정되지 않아 구독 OAuth 워커 연결이 차단되었습니다.',
+      });
+      return false;
+    }
+    const authHeader = String(req.headers.authorization || '').trim();
+    const bearer = authHeader.toLowerCase().startsWith('bearer ') ? authHeader.slice(7).trim() : '';
+    const provided = String(req.headers['x-dev-hq-worker-token'] || bearer || '').trim();
+    if (!constantTimeTokenMatch(provided, workerToken)) {
+      res.status(401).json({
+        ok: false,
+        code: 'WORKER_UNAUTHORIZED',
+        error: 'Unauthorized: valid x-dev-hq-worker-token required',
+      });
+      return false;
+    }
+    return true;
   }
 
   function validateTenantParam(req, res) {
@@ -1229,7 +1456,7 @@ export function createOfficePlatformRouter(options = {}) {
     const tenantId = validateTenantParam(req, res);
     if (!tenantId) return;
     if (!(await authorizeRead(req, res, tenantId))) return;
-    const store = await getTenantStore(tenantId);
+    const store = await getTenantStore(tenantId, { fresh: true });
     res.setHeader('Cache-Control', 'no-store');
     res.json({
       ok: true,
@@ -1314,7 +1541,7 @@ export function createOfficePlatformRouter(options = {}) {
     const tenantId = validateTenantParam(req, res);
     if (!tenantId) return;
     if (!(await authorizeWrite(req, res, tenantId))) return;
-    const store = await getTenantStore(tenantId);
+    const store = await getTenantStore(tenantId, { fresh: true });
     const body = req.body || {};
     const kind = String(body.kind || 'message').toLowerCase();
     const agentId = sanitizeText(body.agentId || 'exec-ceo', 64);
@@ -1535,7 +1762,7 @@ export function createOfficePlatformRouter(options = {}) {
       return;
     }
 
-    const store = await getTenantStore(tenantId);
+    const store = await getTenantStore(tenantId, { fresh: true });
     const approvalId = sanitizeText(req.params.approvalId || '', 64);
     const item = store.approvals.find((a) => a.id === approvalId);
     if (!item) {
@@ -1570,7 +1797,18 @@ export function createOfficePlatformRouter(options = {}) {
       return;
     }
 
-    // Synchronous in-flight lock before async external execution to prevent concurrent double-execution
+    // Atomic cross-instance claim before async external execution to prevent concurrent double-execution
+    const claimedExec = await acquireApprovalExecutionClaim(tenantId, approvalId);
+    if (!claimedExec) {
+      res.status(409).json({
+        ok: false,
+        code: 'EXECUTION_IN_PROGRESS',
+        error: '동일 결재 항목이 이미 실행 중이거나 실행 완료되었습니다.',
+        approval: item,
+      });
+      return;
+    }
+
     item.executionStatus = 'executing';
     const actionType = String(body.actionType || item.actionType || 'standard').toLowerCase();
     let execResult;
@@ -1588,6 +1826,8 @@ export function createOfficePlatformRouter(options = {}) {
     } catch (err) {
       item.executionStatus = 'failed';
       execResult = { ok: false, code: 'EXECUTION_UNEXPECTED_ERROR', error: String(err?.message || 'Execution failed') };
+    } finally {
+      await finalizeApprovalExecutionClaim(approvalId, Boolean(execResult?.ok)).catch(() => {});
     }
 
     const nowIso = new Date().toISOString();
@@ -2142,22 +2382,27 @@ export function createOfficePlatformRouter(options = {}) {
     res.send(svg);
   });
 
-  // 16. Track 1 — Per-Agent Autonomous LLM Brain Profiles & Allowed Models
+  // 16. Track 1 — Per-Agent Autonomous LLM Brain Profiles, Subscription OAuth Engines & Worker Status
   router.get('/tenants/:tenantId/agent-brains', async (req, res) => {
     const tenantId = validateTenantParam(req, res);
     if (!tenantId) return;
     if (!(await authorizeRead(req, res, tenantId))) return;
+    await getTenantStore(tenantId);
     const profiles = brainRegistry.getProfiles(tenantId);
+    const workerStatus = workerCoordinator.isTenantAllowedForWorker(tenantId)
+      ? await workerCoordinator.getWorkerStatus(tenantId)
+      : { online: false, mode: 'disabled', engines: {}, lastHeartbeatIso: null };
     res.setHeader('Cache-Control', 'no-store');
     res.json({
       ok: true,
       tenantId,
       models: ALLOWED_AGENT_BRAIN_MODELS,
       profiles,
+      workerStatus,
     });
   });
 
-  // 17. Track 1 — Update Individual Agent Model / Persona / Autonomy Toggle
+  // 17. Track 1 — Update Individual Agent Model / Subscription Engine / Autonomy Toggle (DB-Persisted)
   router.put('/tenants/:tenantId/agent-brains/:agentId', async (req, res) => {
     const tenantId = validateTenantParam(req, res);
     if (!tenantId) return;
@@ -2167,9 +2412,10 @@ export function createOfficePlatformRouter(options = {}) {
       res.status(400).json({ ok: false, error: 'Invalid agentId format' });
       return;
     }
+    const store = await getTenantStore(tenantId, { fresh: true });
     const updated = brainRegistry.updateProfile(tenantId, agentId, req.body || {});
-    const store = await getTenantStore(tenantId);
     appendAudit(store, 'human-owner', 'AGENT_BRAIN_CONFIG', `${agentId} -> ${updated.modelId} (auto=${updated.autonomyEnabled})`);
+    await persistTenant(tenantId, store);
     res.json({
       ok: true,
       tenantId,
@@ -2249,13 +2495,13 @@ export function createOfficePlatformRouter(options = {}) {
     res.json({ ...result, activityEntry });
   });
 
-  // 19. AIN Talk Live Messenger Bridge (Tenant-Scoped, Gemini-Powered, Memory-Synced)
+  // 19. AIN Talk Live Messenger Bridge (Tenant-Scoped, Subscription-OAuth Worker First + Cloud Gemini Fallback)
   const AIN_TALK_ROOMS_SET = new Set(['all-hands', 'product', 'design', 'finance', 'audit', 'ceo-dm']);
   const AIN_TALK_PRIVATE_SET = new Set(['finance', 'audit', 'ceo-dm']);
   const AIN_TALK_ROOM_RESPONDER = {
     'all-hands': 'exec-ceo',
     product: 'exec-cto',
-    design: 'exec-aro',
+    design: 'dept-cto-stitch',
     finance: 'exec-ceo',
     audit: 'exec-aro',
     'ceo-dm': 'exec-ceo',
@@ -2282,6 +2528,7 @@ export function createOfficePlatformRouter(options = {}) {
       if (token === 'anchor' || token === 'ceo' || token === 'julian') return 'exec-ceo';
       if (token === 'mirror' || token === 'aro' || token === 'claire') return 'exec-aro';
       if (token === 'forge' || token === 'cto' || token === 'marcus') return 'exec-cto';
+      if (token === 'prism' || token === 'design' || token === 'stitch') return 'dept-cto-stitch';
       const dynamicMatch = Array.isArray(pack?.agents)
         ? pack.agents.find(
             (a) =>
@@ -2294,17 +2541,67 @@ export function createOfficePlatformRouter(options = {}) {
     return AIN_TALK_ROOM_RESPONDER[roomId] || 'exec-ceo';
   }
 
-  async function runTenantAinTalkTurn({ tenantId, roomId, rawBody, attachment, lang }) {
-    const [store, packRec] = await Promise.all([getTenantStore(tenantId), getStoredPackRecord(tenantId)]);
+  function appendAinTalkMessage(store, msg) {
+    if (!Array.isArray(store.ainTalkMessages)) store.ainTalkMessages = [];
+    if (msg.workerJobId && store.ainTalkMessages.some((m) => m.workerJobId === msg.workerJobId && m.workerPhase === msg.workerPhase)) {
+      return store.ainTalkMessages.find((m) => m.workerJobId === msg.workerJobId && m.workerPhase === msg.workerPhase);
+    }
+    const nextId =
+      store.ainTalkMessages.reduce((max, m) => (Number(m.id) > max ? Number(m.id) : max), 0) + 1;
+    const created = { id: nextId, ...msg };
+    store.ainTalkMessages.push(created);
+    if (store.ainTalkMessages.length > 80) {
+      store.ainTalkMessages = store.ainTalkMessages.slice(-80);
+    }
+    // H1: Never broadcast private rooms (finance, audit, ceo-dm) over unauthenticated SSE
+    if (!created.isPrivate) {
+      broadcastSse(store, 'ain_talk_message', created);
+    }
+    return created;
+  }
+
+  async function waitForWorkerJobResult(jobId, maxWaitMs) {
+    const deadline = Date.now() + maxWaitMs;
+    while (Date.now() < deadline) {
+      const latest = await workerCoordinator.getJob(jobId);
+      if (!latest) return null;
+      if (latest.status === 'completed' || latest.status === 'failed' || latest.status === 'cancelled') {
+        return latest;
+      }
+      await new Promise((resolve) => setTimeout(resolve, 250));
+    }
+    return workerCoordinator.getJob(jobId);
+  }
+
+  async function runTenantAinTalkTurn({
+    tenantId,
+    roomId,
+    rawBody,
+    attachment,
+    lang,
+    isChairmanOperator = false,
+  }) {
+    const [store, packRec] = await Promise.all([
+      getTenantStore(tenantId, { fresh: true }),
+      getStoredPackRecord(tenantId),
+    ]);
     if (!Array.isArray(store.ainTalkMessages)) store.ainTalkMessages = [];
     const targetAgentId = resolveAinTalkTargetAgent(rawBody, roomId, packRec?.pack);
     const nowMs = Date.now();
     const isPrivate = AIN_TALK_PRIVATE_SET.has(roomId);
-    const nextIdBase =
-      store.ainTalkMessages.reduce((max, m) => (Number(m.id) > max ? Number(m.id) : max), 0) + 1;
+    const intent = classifyAinTalkIntent(rawBody);
+    const workerAllowed = workerCoordinator.isTenantAllowedForWorker(tenantId);
 
-    const chairmanMessage = {
-      id: nextIdBase,
+    if (intent.kind === 'dev' && workerAllowed && !isChairmanOperator) {
+      return {
+        ok: false,
+        status: 403,
+        code: 'DEV_JOB_REQUIRES_CHAIRMAN_SESSION',
+        error: '실개발 및 Push 작업은 의장님 인증 세션에서만 지시할 수 있습니다.',
+      };
+    }
+
+    const chairmanMessage = appendAinTalkMessage(store, {
       roomId,
       senderId: 'chairman',
       senderName: '의장님',
@@ -2319,14 +2616,272 @@ export function createOfficePlatformRouter(options = {}) {
       attachmentMime: attachment.mime,
       createdAtMs: nowMs,
       createdAt: new Date(nowMs).toISOString(),
-    };
+    });
 
-    store.ainTalkMessages.push(chairmanMessage);
-    if (store.ainTalkMessages.length > 80) {
-      store.ainTalkMessages = store.ainTalkMessages.slice(-80);
+    const profiles = brainRegistry.getProfiles(tenantId);
+    const targetProfile = profiles[targetAgentId] || brainRegistry.updateProfile(tenantId, targetAgentId, {});
+    const assignedEngine = targetProfile.modelId;
+    const roomHistory = store.ainTalkMessages.filter((m) => m.roomId === roomId);
+    const workerStatus = workerAllowed ? await workerCoordinator.getWorkerStatus(tenantId) : { online: false };
+    const actorMeta = resolveAgentMeta(packRec?.pack, targetAgentId);
+
+    // Track A: Real Dev / Push pipeline via Subscription OAuth Worker (Chairman-only)
+    if (intent.kind === 'dev' && workerAllowed && isChairmanOperator) {
+      const devJob = await workerCoordinator.createJob({
+        tenantId,
+        kind: 'dev',
+        roomId,
+        agentId: targetAgentId,
+        assignedEngine,
+        promptText: intent.cleanPrompt,
+        payload: {
+          chairmanMessageId: chairmanMessage.id,
+          autoMergeRequested: intent.autoMergeRequested,
+          trigger: intent.trigger,
+          profiles,
+          roomHistory: roomHistory.slice(-6).map((m) => ({
+            senderName: m.senderName,
+            senderRoleKo: m.senderRoleKo,
+            bodyKo: sanitizeText(m.bodyKo || '', 240),
+          })),
+        },
+        nowMs,
+      });
+
+      const ackBodyKo = workerStatus.online
+        ? `실개발 파이프라인(${devJob.id})을 즉시 착수합니다. [CTO 구현 → ARO(Claude) 독립 감사 → 검증 → 브랜치 Push/머지 게이트] 순으로 진행 상황을 이 대화방에 실시간 보고하겠습니다.`
+        : `실개발 지시(${devJob.id})를 구독 OAuth 실행 큐에 등록했습니다. 워커(${workerStatus.hostLabel || '로컬/VM'})가 연결되는 즉시 착수해 이 방에 진행 보고를 올리겠습니다.`;
+      const ackBodyEn = workerStatus.online
+        ? `Starting real dev pipeline (${devJob.id}): CTO implement -> ARO (Claude) independent audit -> verify -> push/merge gate. Live progress will stream here.`
+        : `Queued dev directive (${devJob.id}) for the subscription OAuth worker. Execution will begin automatically once the worker is online.`;
+
+      const replyMs = Date.now();
+      const execReplyMessage = appendAinTalkMessage(store, {
+        roomId,
+        senderId: targetAgentId,
+        senderName: targetProfile.nickname || actorMeta.name,
+        senderRoleKo: targetProfile.role || actorMeta.role,
+        senderKind: 'employee',
+        recipientId: 'chairman',
+        bodyKo: ackBodyKo,
+        bodyEn: ackBodyEn,
+        isPrivate,
+        workerJobId: devJob.id,
+        workerPhase: 'queued',
+        createdAtMs: replyMs,
+        createdAt: new Date(replyMs).toISOString(),
+      });
+
+      const visualEvent = {
+        id: `evt_dev_${crypto.randomUUID().slice(0, 8)}`,
+        tenantId,
+        agentId: targetAgentId,
+        action: 'WORKING',
+        moveAction: 'WORK_FOCUS',
+        projectArea: 'codebase',
+        targetRef: devJob.id,
+        meaningKo: `구독 OAuth 실개발 착수 (${devJob.id})`,
+        sourceApp: 'oauth-worker',
+        title: isPrivate ? `비공개 실개발 착수 (${devJob.id})` : `실개발 착수 (${devJob.id})`,
+        workIntensity: 96,
+        deskProps: { notebook: true, tablet: true },
+        timestampIso: new Date(replyMs).toISOString(),
+      };
+      store.events.unshift(visualEvent);
+      if (store.events.length > 60) store.events.length = 60;
+      broadcastSse(store, 'office_event', visualEvent);
+      broadcastSse(store, 'worker_job_update', { jobId: devJob.id, status: devJob.status, kind: 'dev', agentId: targetAgentId });
+      appendAudit(store, `oauth-worker:${targetAgentId}`, 'WORKER_DEV_JOB_QUEUED', `${devJob.id} (${assignedEngine})`);
+      await persistTenant(tenantId, store);
+
+      return {
+        ok: true,
+        modelUsed: assignedEngine,
+        executionMode: workerStatus.online ? 'subscription-oauth-dev' : 'subscription-oauth-dev-queued',
+        aiPowered: true,
+        workerJobId: devJob.id,
+        approvalEmailSent: false,
+        officeDirective: {
+          moveAction: 'WORK_FOCUS',
+          projectArea: 'codebase',
+          targetRef: devJob.id,
+          meaningKo: `구독 OAuth 실개발 착수 (${devJob.id})`,
+          enqueueCommand: null,
+        },
+        message: chairmanMessage,
+        reply: execReplyMessage,
+      };
     }
 
-    const roomHistory = store.ainTalkMessages.filter((m) => m.roomId === roomId);
+    // Track B: Subscription OAuth Worker Chat/Review (Chairman-only + online worker + OAuth engine assigned)
+    if (isChairmanOperator && workerAllowed && workerStatus.online && isSubscriptionOAuthModel(assignedEngine)) {
+      const chatJob = await workerCoordinator.createJob({
+        tenantId,
+        kind: intent.kind === 'review' ? 'review' : 'chat',
+        roomId,
+        agentId: targetAgentId,
+        assignedEngine,
+        promptText: intent.cleanPrompt,
+        payload: {
+          chairmanMessageId: chairmanMessage.id,
+          lang,
+          profiles,
+          roomHistory: roomHistory.slice(-8).map((m) => ({
+            senderName: m.senderName,
+            senderRoleKo: m.senderRoleKo,
+            bodyKo: sanitizeText(m.bodyKo || '', 240),
+          })),
+        },
+        nowMs,
+      });
+      broadcastSse(store, 'worker_job_update', { jobId: chatJob.id, status: 'pending', kind: chatJob.kind, agentId: targetAgentId });
+
+      const buildSettledWorkerResponse = async (jobSnap) => {
+        const latestStore = await getTenantStore(tenantId, { fresh: true });
+        if (jobSnap.status === 'completed' && jobSnap.result?.replyKo) {
+          const replyMs = Date.now();
+          const engineUsed = sanitizeText(String(jobSnap.result.engineUsed || assignedEngine), 64);
+          const existingCompletedMsg = (latestStore.ainTalkMessages || []).find(
+            (m) => m.workerJobId === chatJob.id && m.workerPhase === 'completed'
+          );
+          const execReplyMessage =
+            existingCompletedMsg ||
+            appendAinTalkMessage(latestStore, {
+              roomId,
+              senderId: targetAgentId,
+              senderName: targetProfile.nickname || actorMeta.name,
+              senderRoleKo: targetProfile.role || actorMeta.role,
+              senderKind: 'employee',
+              recipientId: 'chairman',
+              bodyKo: sanitizeText(String(jobSnap.result.replyKo), 1400),
+              bodyEn: sanitizeText(String(jobSnap.result.replyEn || jobSnap.result.replyKo), 1400),
+              isPrivate,
+              workerJobId: chatJob.id,
+              workerPhase: 'completed',
+              createdAtMs: replyMs,
+              createdAt: new Date(replyMs).toISOString(),
+            });
+          brainRegistry.pushMemory(tenantId, targetAgentId, {
+            action: 'AIN_TALK_REPLY',
+            targetZone: roomId,
+            projectArea: 'codebase',
+            meaningKo: `구독 OAuth(${engineUsed}) 응답 완료`,
+            thought: `AIN Talk(${roomId}) 구독 OAuth 응답`,
+            speech: '',
+          });
+          await persistTenant(tenantId, latestStore);
+          return {
+            ok: true,
+            modelUsed: engineUsed,
+            executionMode: 'subscription-oauth-cli',
+            aiPowered: true,
+            workerJobId: chatJob.id,
+            approvalEmailSent: false,
+            officeDirective: {
+              moveAction: 'WORK_FOCUS',
+              projectArea: 'codebase',
+              targetRef: null,
+              meaningKo: `구독 OAuth(${engineUsed}) 응답 완료`,
+              enqueueCommand: null,
+            },
+            message: chairmanMessage,
+            reply: execReplyMessage,
+          };
+        }
+
+        if (jobSnap.status === 'failed') {
+          const replyMs = Date.now();
+          const engineUsed = sanitizeText(String(jobSnap.result?.engineUsed || assignedEngine), 64);
+          const existingErrMsg = (latestStore.ainTalkMessages || []).find(
+            (m) => m.workerJobId === chatJob.id && m.workerPhase === 'completed'
+          );
+          const errKo = sanitizeText(
+            String(jobSnap.result?.replyKo || '구독 OAuth 워커 응답 처리 중 일시 오류가 발생했습니다.'),
+            1400
+          );
+          const execReplyMessage =
+            existingErrMsg ||
+            appendAinTalkMessage(latestStore, {
+              roomId,
+              senderId: targetAgentId,
+              senderName: targetProfile.nickname || actorMeta.name,
+              senderRoleKo: targetProfile.role || actorMeta.role,
+              senderKind: 'employee',
+              recipientId: 'chairman',
+              bodyKo: errKo,
+              bodyEn: errKo,
+              isPrivate,
+              workerJobId: chatJob.id,
+              workerPhase: 'completed',
+              createdAtMs: replyMs,
+              createdAt: new Date(replyMs).toISOString(),
+            });
+          await persistTenant(tenantId, latestStore);
+          return {
+            ok: true,
+            modelUsed: engineUsed,
+            executionMode: 'subscription-oauth-failed',
+            aiPowered: false,
+            workerJobId: chatJob.id,
+            approvalEmailSent: false,
+            message: chairmanMessage,
+            reply: execReplyMessage,
+          };
+        }
+
+        if (jobSnap.status === 'claimed') {
+          const replyMs = Date.now();
+          const pendingKo = `${targetProfile.nickname || actorMeta.name} 담당자가 구독 OAuth 엔진(${assignedEngine})으로 코드베이스를 확인 중입니다. 완료되는 대로 이 대화방에 이어서 보고하겠습니다.`;
+          const pendingEn = `${targetProfile.nickname || actorMeta.name} is checking the codebase via subscription OAuth (${assignedEngine}) and will post the reply here shortly.`;
+          const execReplyMessage = appendAinTalkMessage(latestStore, {
+            roomId,
+            senderId: targetAgentId,
+            senderName: targetProfile.nickname || actorMeta.name,
+            senderRoleKo: targetProfile.role || actorMeta.role,
+            senderKind: 'employee',
+            recipientId: 'chairman',
+            bodyKo: pendingKo,
+            bodyEn: pendingEn,
+            isPrivate,
+            workerJobId: chatJob.id,
+            workerPhase: 'claimed',
+            createdAtMs: replyMs,
+            createdAt: new Date(replyMs).toISOString(),
+          });
+          await persistTenant(tenantId, latestStore);
+          return {
+            ok: true,
+            modelUsed: assignedEngine,
+            executionMode: 'subscription-oauth-async',
+            aiPowered: true,
+            workerJobId: chatJob.id,
+            approvalEmailSent: false,
+            message: chairmanMessage,
+            reply: execReplyMessage,
+          };
+        }
+
+        return null;
+      };
+
+      const settled = await waitForWorkerJobResult(chatJob.id, workerChatWaitMs);
+      if (settled && (settled.status === 'completed' || settled.status === 'failed' || settled.status === 'claimed')) {
+        const directReply = await buildSettledWorkerResponse(settled);
+        if (directReply) return directReply;
+      }
+
+      // Still pending after wait: atomically cancel BEFORE Cloud Run Gemini fallback so worker never double-replies!
+      const cancelled = await workerCoordinator.cancelPendingJob(chatJob.id);
+      if (!cancelled) {
+        const afterCancel = await workerCoordinator.getJob(chatJob.id);
+        if (afterCancel && (afterCancel.status === 'completed' || afterCancel.status === 'failed' || afterCancel.status === 'claimed')) {
+          const racedReply = await buildSettledWorkerResponse(afterCancel);
+          if (racedReply) return racedReply;
+        }
+      }
+    }
+
+    // Track C: Cloud Run Gemini Fallback (worker offline or cloud model selected)
     const geminiClient = getGeminiClient ? getGeminiClient() : null;
     const projectSnapshot = await projectTelemetry.collectSnapshot({
       integrations: store.integrations,
@@ -2367,8 +2922,7 @@ export function createOfficePlatformRouter(options = {}) {
       enqueueCommand: null,
     };
 
-    const execReplyMessage = {
-      id: nextIdBase + 1,
+    const execReplyMessage = appendAinTalkMessage(store, {
       roomId,
       senderId: targetAgentId,
       senderName: aiReply.responder?.name || targetAgentId,
@@ -2380,12 +2934,7 @@ export function createOfficePlatformRouter(options = {}) {
       isPrivate,
       createdAtMs: replyMs,
       createdAt: new Date(replyMs).toISOString(),
-    };
-
-    store.ainTalkMessages.push(execReplyMessage);
-    if (store.ainTalkMessages.length > 80) {
-      store.ainTalkMessages = store.ainTalkMessages.slice(-80);
-    }
+    });
 
     let queuedCmd = null;
     if (directive.enqueueCommand) {
@@ -2436,14 +2985,20 @@ export function createOfficePlatformRouter(options = {}) {
     if (store.events.length > 60) store.events.length = 60;
     broadcastSse(store, 'office_event', visualEvent);
 
-    const actorMeta = resolveAgentMeta(packRec?.pack, targetAgentId);
     const activityEntry = recordActivity(store, {
       agentId: targetAgentId,
       agentName: actorMeta.name,
       role: actorMeta.role,
       source: 'ain-talk',
       action: directive.moveAction !== 'NONE' ? directive.moveAction : 'WORK_FOCUS',
-      targetZone: directive.moveAction === 'BOARDROOM' ? 'boardroom' : directive.moveAction === 'WINDOW' ? 'window' : directive.moveAction === 'COFFEE' ? 'espresso' : 'desk',
+      targetZone:
+        directive.moveAction === 'BOARDROOM'
+          ? 'boardroom'
+          : directive.moveAction === 'WINDOW'
+            ? 'window'
+            : directive.moveAction === 'COFFEE'
+              ? 'espresso'
+              : 'desk',
       projectArea: directive.projectArea,
       targetRef: directive.targetRef,
       meaningKo: directive.meaningKo,
@@ -2456,6 +3011,7 @@ export function createOfficePlatformRouter(options = {}) {
     return {
       ok: true,
       modelUsed: aiReply.modelId,
+      executionMode: 'cloud-gemini-fallback',
       aiPowered: true,
       approvalEmailSent: false,
       officeDirective: directive,
@@ -2471,12 +3027,14 @@ export function createOfficePlatformRouter(options = {}) {
     const tenantId = validateTenantParam(req, res);
     if (!tenantId) return;
     if (!(await authorizeRead(req, res, tenantId))) return;
-    const store = await getTenantStore(tenantId);
-    const messages = Array.isArray(store.ainTalkMessages) ? store.ainTalkMessages : [];
+    const store = await getTenantStore(tenantId, { fresh: true });
+    const allowPrivate = !failClosedInProduction || (await isVerifiedPrivateReader(req, tenantId));
+    const rawMessages = Array.isArray(store.ainTalkMessages) ? store.ainTalkMessages : [];
+    const messages = allowPrivate ? rawMessages : rawMessages.filter((m) => !m?.isPrivate);
     res.json({
       ok: true,
       tenantId,
-      chairmanAuthenticated: true,
+      chairmanAuthenticated: allowPrivate,
       messages,
     });
   });
@@ -2501,7 +3059,15 @@ export function createOfficePlatformRouter(options = {}) {
       return;
     }
     const lang = String(req.body?.lang || '').trim().toLowerCase() === 'en' ? 'en' : 'ko';
-    const turn = await runTenantAinTalkTurn({ tenantId, roomId, rawBody, attachment, lang });
+    const isChairmanOperator = await isVerifiedOperator(req);
+    const turn = await runTenantAinTalkTurn({
+      tenantId,
+      roomId,
+      rawBody,
+      attachment,
+      lang,
+      isChairmanOperator,
+    });
     if (!turn.ok) {
       res.status(turn.status || 502).json({ ok: false, code: turn.code, error: turn.error });
       return;
@@ -2529,6 +3095,7 @@ export function createOfficePlatformRouter(options = {}) {
       return;
     }
     const lang = String(req.body?.lang || '').trim().toLowerCase() === 'en' ? 'en' : 'ko';
+    const isChairmanOperator = await isVerifiedOperator(req);
 
     res.status(200);
     res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
@@ -2544,7 +3111,14 @@ export function createOfficePlatformRouter(options = {}) {
 
     try {
       writeEvent('meta', { roomId, tenantId });
-      const turn = await runTenantAinTalkTurn({ tenantId, roomId, rawBody, attachment, lang });
+      const turn = await runTenantAinTalkTurn({
+        tenantId,
+        roomId,
+        rawBody,
+        attachment,
+        lang,
+        isChairmanOperator,
+      });
       if (!turn.ok) {
         writeEvent('error', { ok: false, code: turn.code, error: turn.error });
         res.end();
@@ -2603,6 +3177,288 @@ export function createOfficePlatformRouter(options = {}) {
       return;
     }
     res.json(preview);
+  });
+
+  // 21. Subscription-OAuth Worker Bridge (Dedicated DEV_HQ_WORKER_TOKEN, Allowlisted invtry-hq Only)
+  router.get('/tenants/:tenantId/worker/status', async (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    const tenantId = validateTenantParam(req, res);
+    if (!tenantId) return;
+    if (!(await authorizeRead(req, res, tenantId))) return;
+    const status = workerCoordinator.isTenantAllowedForWorker(tenantId)
+      ? await workerCoordinator.getWorkerStatus(tenantId)
+      : { online: false, mode: 'disabled', engines: {}, lastHeartbeatIso: null };
+    const recentJobs = workerCoordinator.isTenantAllowedForWorker(tenantId)
+      ? await workerCoordinator.listRecentJobs(tenantId, 10)
+      : [];
+    res.json({
+      ok: true,
+      tenantId,
+      workerStatus: status,
+      recentJobs: recentJobs.map((j) => ({
+        id: j.id,
+        kind: j.kind,
+        roomId: j.roomId,
+        agentId: j.agentId,
+        assignedEngine: j.assignedEngine,
+        status: j.status,
+        createdAtMs: j.createdAtMs,
+        updatedAtMs: j.updatedAtMs,
+      })),
+    });
+  });
+
+  router.post('/tenants/:tenantId/worker/heartbeat', async (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    const tenantId = validateTenantParam(req, res);
+    if (!tenantId) return;
+    if (!authorizeWorker(req, res, tenantId)) return;
+    const store = await getTenantStore(tenantId);
+    const workerStatus = await workerCoordinator.recordHeartbeat(tenantId, req.body || {});
+    broadcastSse(store, 'worker_status', workerStatus);
+    updateIntegration(store, {
+      id: 'antigravity',
+      status: 'active',
+      summary: `${workerStatus.hostLabel || 'OAuth Worker'} 연결됨`,
+      metric: Object.entries(workerStatus.engines || {})
+        .map(([k, v]) => `${k}:${v?.tier || '—'}`)
+        .join(' · ') || 'OAuth LIVE',
+    });
+    res.json({
+      ok: true,
+      tenantId,
+      workerStatus,
+      profiles: brainRegistry.getProfiles(tenantId),
+    });
+  });
+
+  router.post('/tenants/:tenantId/worker/claim', async (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    const tenantId = validateTenantParam(req, res);
+    if (!tenantId) return;
+    if (!authorizeWorker(req, res, tenantId)) return;
+    const workerId = sanitizeText(String(req.body?.workerId || 'worker-default'), 48);
+    const leaseMs = Number(req.body?.leaseMs || 0) || undefined;
+    const job = await workerCoordinator.claimNextJob(tenantId, workerId, { leaseMs });
+    if (job) {
+      const store = await getTenantStore(tenantId);
+      broadcastSse(store, 'worker_job_update', { jobId: job.id, status: 'claimed', kind: job.kind, agentId: job.agentId });
+    }
+    res.json({ ok: true, tenantId, job });
+  });
+
+  router.post('/tenants/:tenantId/worker/jobs/:jobId/progress', async (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    const tenantId = validateTenantParam(req, res);
+    if (!tenantId) return;
+    if (!authorizeWorker(req, res, tenantId)) return;
+    const jobId = sanitizeText(String(req.params.jobId || ''), 64);
+    const workerId = sanitizeText(String(req.body?.workerId || ''), 48);
+    const job = await workerCoordinator.getJob(jobId);
+    if (!job || job.tenantId !== tenantId) {
+      res.status(404).json({ ok: false, code: 'JOB_NOT_FOUND', error: 'Worker job not found' });
+      return;
+    }
+    if (job.status !== 'claimed') {
+      res.status(409).json({ ok: false, code: 'JOB_NOT_ACTIVE', error: 'Worker job is not actively claimed' });
+      return;
+    }
+    if (workerId && job.workerId && job.workerId !== workerId) {
+      res.status(409).json({ ok: false, code: 'JOB_OWNED_BY_OTHER_WORKER', error: 'Worker does not own this job' });
+      return;
+    }
+    if (job.workerId) {
+      await workerCoordinator.renewJobLease(tenantId, job.id, job.workerId).catch(() => {});
+    }
+    const store = await getTenantStore(tenantId, { fresh: true });
+    const packRec = await getStoredPackRecord(tenantId);
+    const agentId = sanitizeText(String(req.body?.agentId || job.agentId), 48);
+    const stepLabel = sanitizeText(String(req.body?.stepLabel || '진행 중'), 80);
+    const bodyKo = sanitizeText(String(req.body?.bodyKo || stepLabel), 600);
+    const bodyEn = sanitizeText(String(req.body?.bodyEn || bodyKo), 600);
+    const phase = sanitizeText(String(req.body?.phase || `step-${Date.now()}`), 48);
+    const actorMeta = resolveAgentMeta(packRec?.pack, agentId);
+    const profile = brainRegistry.getProfiles(tenantId)[agentId];
+    const nowMs = Date.now();
+    const isPrivate = AIN_TALK_PRIVATE_SET.has(job.roomId);
+
+    let message = null;
+    if (req.body?.postToAinTalk !== false) {
+      message = appendAinTalkMessage(store, {
+        roomId: job.roomId,
+        senderId: agentId,
+        senderName: profile?.nickname || actorMeta.name,
+        senderRoleKo: profile?.role || actorMeta.role,
+        senderKind: 'employee',
+        recipientId: 'chairman',
+        bodyKo,
+        bodyEn,
+        isPrivate,
+        workerJobId: job.id,
+        workerPhase: phase,
+        createdAtMs: nowMs,
+        createdAt: new Date(nowMs).toISOString(),
+      });
+    }
+
+    const ev = {
+      id: `evt_wprog_${crypto.randomUUID().slice(0, 8)}`,
+      tenantId,
+      agentId,
+      action: req.body?.action === 'MEETING' ? 'MEETING' : 'WORKING',
+      sourceApp: 'oauth-worker',
+      title: isPrivate ? `비공개 작업 진행 (${job.id})` : stepLabel,
+      meaningKo: isPrivate ? `비공개 작업 진행 (${job.id})` : stepLabel,
+      workIntensity: 94,
+      deskProps: { notebook: true, tablet: agentId === 'dept-cto-stitch' || agentId === 'exec-aro' },
+      timestampIso: new Date(nowMs).toISOString(),
+    };
+    store.events.unshift(ev);
+    if (store.events.length > 60) store.events.length = 60;
+    broadcastSse(store, 'office_event', ev);
+    await persistTenant(tenantId, store);
+
+    res.json({ ok: true, jobId: job.id, message, event: ev });
+  });
+
+  router.post('/tenants/:tenantId/worker/jobs/:jobId/complete', async (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    const tenantId = validateTenantParam(req, res);
+    if (!tenantId) return;
+    if (!authorizeWorker(req, res, tenantId)) return;
+    const jobId = sanitizeText(String(req.params.jobId || ''), 64);
+    const workerId = sanitizeText(String(req.body?.workerId || 'worker-default'), 48);
+    const status = req.body?.status === 'failed' ? 'failed' : 'completed';
+    const rawResult = req.body?.result && typeof req.body.result === 'object' ? req.body.result : {};
+    // Load tenant store BEFORE marking job complete so transient DB reload failures leave job retryable
+    const store = await getTenantStore(tenantId, { fresh: true });
+    const completion = await workerCoordinator.completeJob(tenantId, jobId, workerId, { status, result: rawResult });
+    if (!completion.ok) {
+      res.status(completion.statusCode || 400).json(completion);
+      return;
+    }
+
+    const job = completion.job;
+    const packRec = await getStoredPackRecord(tenantId);
+    const replyAgentId = sanitizeText(String(rawResult.agentId || job.agentId), 48);
+    const actorMeta = resolveAgentMeta(packRec?.pack, replyAgentId);
+    const profile = brainRegistry.getProfiles(tenantId)[replyAgentId];
+    const nowMs = Date.now();
+    let postedMessage = null;
+    let approval = null;
+
+    const alreadyPosted = (store.ainTalkMessages || []).some(
+      (m) => m.workerJobId === job.id && m.workerPhase === 'completed'
+    );
+    if (!completion.idempotent && !alreadyPosted && rawResult.replyKo) {
+      postedMessage = appendAinTalkMessage(store, {
+        roomId: job.roomId,
+        senderId: replyAgentId,
+        senderName: profile?.nickname || actorMeta.name,
+        senderRoleKo: profile?.role || actorMeta.role,
+        senderKind: 'employee',
+        recipientId: 'chairman',
+        bodyKo: sanitizeText(String(rawResult.replyKo), 1400),
+        bodyEn: sanitizeText(String(rawResult.replyEn || rawResult.replyKo), 1400),
+        isPrivate: AIN_TALK_PRIVATE_SET.has(job.roomId),
+        workerJobId: job.id,
+        workerPhase: 'completed',
+        createdAtMs: nowMs,
+        createdAt: new Date(nowMs).toISOString(),
+      });
+    }
+
+    // If sensitive files blocked auto-merge, worker requests a Chairman 1-click approval card (SoD: worker cannot execute it)
+    if (!completion.idempotent && rawResult.approvalRequest && typeof rawResult.approvalRequest === 'object') {
+      const reqApr = rawResult.approvalRequest;
+      const prUrl =
+        typeof reqApr.externalUrl === 'string' && /^https?:\/\//i.test(reqApr.externalUrl.trim())
+          ? reqApr.externalUrl.trim().slice(0, 320)
+          : null;
+      const pinnedRepo = sanitizeText(String(packRec?.pack?.tenant?.githubRepo || githubRepo), 96);
+      const headSha =
+        typeof reqApr.headSha === 'string' && /^[a-f0-9]{7,40}$/i.test(reqApr.headSha.trim())
+          ? reqApr.headSha.trim().toLowerCase()
+          : undefined;
+      approval = {
+        id: `apr_${crypto.randomUUID().slice(0, 10)}`,
+        tenantId,
+        agentId: replyAgentId,
+        sourceApp: 'oauth-worker',
+        actionType: reqApr.actionType === 'github_merge' ? 'github_merge' : 'standard',
+        externalKey: reqApr.pullNumber ? `pr:${Number(reqApr.pullNumber)}` : null,
+        meta: {
+          repo: pinnedRepo,
+          pullNumber: Number(reqApr.pullNumber || 0) || undefined,
+          branch: sanitizeText(String(reqApr.branch || ''), 96) || undefined,
+          headSha,
+          sensitiveFiles: Array.isArray(reqApr.sensitiveFiles) ? reqApr.sensitiveFiles.slice(0, 20) : [],
+          aroVerdict: sanitizeText(String(reqApr.aroVerdict || ''), 32) || undefined,
+        },
+        title: sanitizeText(String(reqApr.title || `PR #${reqApr.pullNumber || ''} 머지 승인 요청`), 140),
+        summary: sanitizeText(String(reqApr.summary || '민감 경로 변경이 포함되어 의장님 1-클릭 승인이 필요합니다.'), 240),
+        externalUrl: prUrl,
+        callbackUrl: null,
+        status: 'pending',
+        executionStatus: null,
+        executionResult: null,
+        createdAtIso: new Date(nowMs).toISOString(),
+        decidedAtIso: null,
+        decisionNote: null,
+      };
+      store.approvals.unshift(approval);
+      if (store.approvals.length > 40) store.approvals.length = 40;
+      broadcastSse(store, 'approval_update', approval);
+    }
+
+    if (!completion.idempotent) {
+      const doneEv = {
+        id: `evt_wdone_${crypto.randomUUID().slice(0, 8)}`,
+        tenantId,
+        agentId: replyAgentId,
+        action: status === 'failed' ? 'ALERT' : approval ? 'APPROVAL_REQUEST' : 'COMPLETE',
+        sourceApp: 'oauth-worker',
+        title: sanitizeText(String(rawResult.headlineKo || `구독 OAuth 작업 완료 (${job.id})`), 140),
+        externalUrl:
+          typeof rawResult.externalUrl === 'string' && /^https?:\/\//i.test(rawResult.externalUrl.trim())
+            ? rawResult.externalUrl.trim().slice(0, 320)
+            : null,
+        deskProps: { documents: Boolean(approval) },
+        timestampIso: new Date(nowMs).toISOString(),
+      };
+      store.events.unshift(doneEv);
+      if (store.events.length > 60) store.events.length = 60;
+      broadcastSse(store, 'office_event', doneEv);
+      broadcastSse(store, 'worker_job_update', { jobId: job.id, status: job.status, kind: job.kind, agentId: replyAgentId });
+      appendAudit(
+        store,
+        `oauth-worker:${replyAgentId}`,
+        status === 'failed' ? 'WORKER_JOB_FAILED' : 'WORKER_JOB_COMPLETED',
+        `${job.id} · ${sanitizeText(String(rawResult.engineUsed || job.assignedEngine), 48)}`
+      );
+      await persistTenant(tenantId, store);
+    }
+
+    res.json({
+      ok: true,
+      idempotent: completion.idempotent,
+      job,
+      message: postedMessage,
+      approval,
+    });
+  });
+
+  // eslint-disable-next-line no-unused-vars
+  router.use((err, _req, res, next) => {
+    if (err && err.code === 'TENANT_STATE_RELOAD_FAILED') {
+      res.status(503).json({
+        ok: false,
+        code: 'TENANT_STATE_RELOAD_FAILED',
+        error: '테넌트 상태 저장소 동기화에 일시 실패했습니다. 데이터 보호를 위해 요청을 중단했습니다.',
+      });
+      return;
+    }
+    next(err);
   });
 
   return router;

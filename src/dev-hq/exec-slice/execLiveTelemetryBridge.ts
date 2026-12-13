@@ -14,11 +14,12 @@ export interface LiveTelemetrySessionDto {
   readonly status?: string;
 }
 
-type CoreExecKey = 'exec-ceo' | 'exec-aro' | 'exec-cto';
+type CoreExecKey = 'exec-ceo' | 'exec-aro' | 'exec-cto' | 'dept-cto-stitch';
 
 function routeSessionToCoreExec(actorId: string): CoreExecKey | null {
   const id = String(actorId || '').trim().toLowerCase();
   if (!id) return null;
+  if (id === 'dept-cto-stitch' || id === 'prism') return 'dept-cto-stitch';
   if (id === 'exec-ceo' || id.startsWith('dept-ceo-') || id === 'anchor') return 'exec-ceo';
   if (id === 'exec-aro' || id.startsWith('dept-aro-') || id === 'mirror') return 'exec-aro';
   if (id === 'exec-cto' || id.startsWith('dept-cto-') || id === 'forge') return 'exec-cto';

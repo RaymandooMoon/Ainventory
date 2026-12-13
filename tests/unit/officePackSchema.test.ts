@@ -17,12 +17,18 @@ test('[UPM-OPS-06] OfficePackSchema: default Invtry manifest and public JSON pac
   assert.equal(pack.rooms[0].portal.targetRoomId, 'boardroom-suite');
   assert.equal(pack.rooms[1].id, 'boardroom-suite');
   assert.equal(pack.rooms[1].portal.targetRoomId, 'exec-suite');
-  assert.equal(pack.agents.length, 3);
+  assert.equal(pack.agents.length, 4);
+  assert.equal(pack.agents[3].id, 'dept-cto-stitch');
+  assert.equal(pack.agents[3].nickname, 'Prism');
+  assert.equal(pack.agents[3].slotType, 'boardroom-seat');
+  assert.equal(pack.agents[3].roomId, 'boardroom-suite');
 
   const invtryPath = path.resolve(import.meta.dirname, '../../public/office-packs/invtry-exec-pack.json');
   const invtryDisk = JSON.parse(fs.readFileSync(invtryPath, 'utf8'));
   assert.equal(validateOfficePackManifest(invtryDisk).valid, true);
   assert.equal(invtryDisk.rooms.length, 2);
+  assert.equal(invtryDisk.agents.length, 4);
+  assert.equal(invtryDisk.agents[3].id, 'dept-cto-stitch');
 
   // Zero-code white-label customer sample pack (`acme-ai-studio`, 4 dynamic agents)
   const acmePath = path.resolve(import.meta.dirname, '../../public/office-packs/acme-ai-studio-pack.json');
