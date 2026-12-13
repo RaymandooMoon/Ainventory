@@ -147,8 +147,10 @@ import {
   SEASON_DISPLAY_MAP,
   SEASON_TOKEN_ALIAS,
   SHORT_SCENARIO_LABELS,
+  STUDIO_DRAWER_BATCH_CONFIG,
   STUDIO_OCCASION_TABS,
   STUDIO_SEASON_FILTERS,
+  STUDIO_TIMING_MS,
   SUBCATEGORY_DISPLAY_MAP,
 } from './studio/outfitStudioConstants.ts';
 import { buildOutfitExplanation } from '../shared/outfitExplanationBuilder.js';
@@ -1101,7 +1103,9 @@ export default function OutfitStudioView({
   const [seasonFilter, setSeasonFilter] = useState('all');
   const [searchQuery, setSearchQuery] = useState('');
   const [drawerSearchOpen, setDrawerSearchOpen] = useState(false);
-  const [drawerVisibleCount, setDrawerVisibleCount] = useState(18);
+  const [drawerVisibleCount, setDrawerVisibleCount] = useState(
+    STUDIO_DRAWER_BATCH_CONFIG.initialCount
+  );
   const drawerLoadMoreRef = useRef(null);
   const [selectedInspectorId, setSelectedInspectorId] = useState(
     () => preEquippedGarment?.id ?? null
@@ -1229,7 +1233,7 @@ export default function OutfitStudioView({
     goldTitleTimerRef.current = setTimeout(() => {
       setIsGoldTitleWriting(false);
       goldTitleTimerRef.current = null;
-    }, 1250);
+    }, STUDIO_TIMING_MS.goldTitleAnimationMs);
   }, []);
 
   const [economyState, setEconomyState] = useState(() =>
@@ -2283,7 +2287,7 @@ export default function OutfitStudioView({
           );
         }
       }
-    }, 320);
+    }, STUDIO_TIMING_MS.streetViewPreloadDelayMs);
 
     return () => window.clearTimeout(timer);
   }, [
@@ -2548,7 +2552,7 @@ export default function OutfitStudioView({
   }, [slots]);
 
   useEffect(() => {
-    setDrawerVisibleCount(18);
+    setDrawerVisibleCount(STUDIO_DRAWER_BATCH_CONFIG.initialCount);
   }, [activeSlotKey, occasionFilter, seasonFilter, searchQuery, mobileSheetOpen]);
 
   useEffect(() => {
@@ -2561,10 +2565,12 @@ export default function OutfitStudioView({
     const observer = new IntersectionObserver(
       (entries) => {
         if (entries.some((entry) => entry.isIntersecting)) {
-          setDrawerVisibleCount((prev) => computeNextVisibleBatch(prev, slotGarments.length, 24));
+          setDrawerVisibleCount((prev) =>
+            computeNextVisibleBatch(prev, slotGarments.length, STUDIO_DRAWER_BATCH_CONFIG.pageSize)
+          );
         }
       },
-      { rootMargin: '280px 0px' }
+      { rootMargin: STUDIO_DRAWER_BATCH_CONFIG.rootMargin }
     );
     observer.observe(sentinel);
     return () => observer.disconnect();
@@ -2864,7 +2870,7 @@ export default function OutfitStudioView({
           setPlaceSearching(false);
         }
       }
-    }, 280);
+    }, STUDIO_TIMING_MS.placeSearchDebounceMs);
   };
 
   const handlePlaceQueryChange = (rawInput) => {
@@ -3084,7 +3090,7 @@ export default function OutfitStudioView({
         const timeoutId = controller
           ? setTimeout(() => {
               controller.abort();
-            }, 5000)
+            }, STUDIO_TIMING_MS.reverseGeocodeTimeoutMs)
           : null;
         try {
           const resp = await fetch(
@@ -3121,7 +3127,7 @@ export default function OutfitStudioView({
         setLocatingGps(false);
         showToast?.(tx(lang, '위치 권한을 확인해 주세요.', 'Please check location permissions.'));
       },
-      { timeout: 6000 }
+      { timeout: STUDIO_TIMING_MS.geolocationTimeoutMs }
     );
   };
 
@@ -3448,7 +3454,6 @@ export default function OutfitStudioView({
         personalColor: preset.personalColor,
       },
     });
-    setStudioSessionKey((k) => k + 1);
   };
 
   const handleLogTomorrowCalendar = async () => {
