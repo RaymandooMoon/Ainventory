@@ -1,0 +1,639 @@
+/**
+ * server/routes/authAccountProfileRoutes.js
+ * ---------------------------------------------------------------------------
+ * Authenticated password change, server profile config, permanent account
+ * erasure (PIPA/App Store), closet setup, and profile setup routes.
+ *
+ * Autonomous runner policy: BLOCKED (^server/routes/(?:auth|admin|maps|newsletter)[A-Za-z0-9_-]*\.js$).
+ */
+import fs from 'node:fs';
+import path from 'node:path';
+import db, {
+  DATA_DIR,
+  OUTBOX_DIR,
+  getServerProfileConfig,
+  hashPassword,
+  isValidHandednessInput,
+  normalizeHandednessConfig,
+  saveServerProfileConfig,
+  storage,
+  verifyPassword,
+} from '../db.js';
+import { buildWishlistClosetKey } from '../closetService.js';
+import { SITE_DEMO_ROLE_CODE, getAdminContactEmail, hasPermission } from '../rbac.js';
+import {
+  generateStatisticalWardrobeForUser,
+  normalizeAgeGroupKey,
+  normalizeBodyShapeKey,
+} from '../wardrobeStatsAndGenerator.js';
+import { parseOnboardingStepsJson } from '../../src/shared/onboardingStarterCapsule.js';
+
+const CLOSET_PURGE_TABLES = ['garments', 'outfits', 'wear_logs', 'shopping_checks', 'packing_lists'];
+
+const PIPA_OPTIONAL_USER_TABLES = [
+  'capture_proof_challenges',
+  'user_skill_allocations',
+  'user_progression_events',
+  'user_progression',
+  'user_ai_credentials',
+  'openrouter_pkce_states',
+  'ai_credit_ledger',
+  'closet_ai_messages',
+  'closet_ai_sessions',
+  'mcp_oauth_codes',
+  'mcp_oauth_tokens',
+  'authenticity_credit_ledger',
+  'authenticity_submissions',
+  'authenticity_payment_orders',
+  'user_economy_state',
+  'push_subscriptions',
+  'notification_prefs',
+];
+
+/**
+ * Runs an optional table DELETE/UPDATE inside a nested transaction (PostgreSQL SAVEPOINT)
+ * so missing optional tables (42P01 / "no such table") never abort the outer transaction,
+ * while genuine schema/column errors (e.g. 42703) propagate loudly.
+ */
+export async function deleteOptionalUserTableRow(dbConn, sql, ...params) {
+  try {
+    const execute = () => dbConn.prepare(sql).run(...params);
+    if (typeof dbConn.transaction === 'function') {
+      await dbConn.transaction(execute);
+    } else {
+      await execute();
+    }
+  } catch (err) {
+    const code = String(err?.code || '');
+    const msg = String(err?.message || '');
+    if (code === '42P01' || /no such table/i.test(msg)) return;
+    throw err;
+  }
+}
+
+function validatePasswordChangeInput(body, limits) {
+  const { currentPassword, newPassword } = body || {};
+  if (typeof currentPassword !== 'string' || currentPassword.length === 0 || currentPassword.length > limits.MAX_PASSWORD_LEN) {
+    return { ok: false, status: 400, body: { error: '현재 비밀번호를 입력해 주세요.', code: 'INVALID_CURRENT_PASSWORD' } };
+  }
+  if (typeof newPassword !== 'string' || newPassword.length < limits.MIN_PASSWORD_LEN || newPassword.length > limits.MAX_PASSWORD_LEN) {
+    return {
+      ok: false,
+      status: 400,
+      body: {
+        error: `새 비밀번호는 ${limits.MIN_PASSWORD_LEN}자 이상 ${limits.MAX_PASSWORD_LEN}자 이하로 입력해 주세요.`,
+        code: 'INVALID_NEW_PASSWORD',
+      },
+    };
+  }
+  if (newPassword === currentPassword) {
+    return { ok: false, status: 400, body: { error: '새 비밀번호는 현재 비밀번호와 다르게 설정해 주세요.', code: 'SAME_PASSWORD' } };
+  }
+  return { ok: true, currentPassword, newPassword };
+}
+
+async function handleChangePassword(req, res, deps) {
+  res.setHeader('Cache-Control', 'private, no-store');
+  if (req.user?.isSiteDemo || String(req.user?.username || '').toLowerCase() === 'site_demo') {
+    return res.status(403).json({
+      error: '사이트 데모 계정은 비밀번호를 변경할 수 없습니다.',
+      code: 'PERMISSION_DENIED',
+      requiredPermission: 'profile:write',
+    });
+  }
+  const rateKey = `pwchange:${req.ip || 'local'}:${req.user.id}`;
+  const blocked = deps.peekRateLimitBlocked(rateKey, deps.limits.MAX_AUTH_ATTEMPTS_PER_WINDOW);
+  if (blocked.blocked) {
+    return res.status(429).json({
+      error: `비밀번호 변경 시도가 너무 많습니다. ${blocked.retryAfterSec}초 후 다시 시도해 주세요.`,
+      code: 'RATE_LIMITED',
+      retryAfterSec: blocked.retryAfterSec,
+    });
+  }
+  const validated = validatePasswordChangeInput(req.body, deps.limits);
+  if (!validated.ok) return res.status(validated.status).json(validated.body);
+
+  const userRow = await db.prepare('SELECT id, username, password_hash, role FROM users WHERE id = ?').get(req.user.id);
+  if (!userRow) return res.status(404).json({ error: '계정 정보를 찾을 수 없습니다.', code: 'USER_NOT_FOUND' });
+
+  if (!verifyPassword(validated.currentPassword, userRow.password_hash)) {
+    const failRate = deps.checkRateLimit(rateKey, deps.limits.MAX_AUTH_ATTEMPTS_PER_WINDOW);
+    if (!failRate.allowed) {
+      return res.status(429).json({
+        error: `비밀번호 변경 시도가 너무 많습니다. ${failRate.retryAfterSec}초 후 다시 시도해 주세요.`,
+        code: 'RATE_LIMITED',
+        retryAfterSec: failRate.retryAfterSec,
+      });
+    }
+    return res.status(401).json({ error: '현재 비밀번호가 일치하지 않습니다.', code: 'INVALID_CURRENT_PASSWORD' });
+  }
+
+  const nextHash = hashPassword(validated.newPassword);
+  await db.transaction(async () => {
+    await db.prepare('UPDATE users SET password_hash = ? WHERE id = ?').run(nextHash, userRow.id);
+    await db.prepare('DELETE FROM sessions WHERE user_id = ?').run(userRow.id);
+  });
+  deps.rateBuckets.delete(rateKey);
+  return res.json({ ok: true, token: await deps.issueUserSession(req, res, userRow) });
+}
+
+function resolveEffectiveProfileUserId(req) {
+  return req.user && !req.isSampleGuest && !req.isSampleDemo && req.user.id > 0 ? req.user.id : null;
+}
+
+function guardProfileConfigWrite(req, res, next) {
+  if (req.user?.role === SITE_DEMO_ROLE_CODE && !hasPermission(req.user, 'profile:write')) {
+    return res.status(403).json({
+      error: '사이트 데모 권한에서는 서버 프로필 설정을 변경할 수 없습니다.',
+      code: 'PERMISSION_DENIED',
+      requiredPermission: 'profile:write',
+      role: req.user.role,
+    });
+  }
+  return next();
+}
+
+async function handleGetProfileConfig(req, res, deps) {
+  const readRate = deps.checkRateLimit(
+    `profilecfg:read:${req.user?.id || req.ip || 'local'}`,
+    deps.limits.MAX_ANALYTICS_READS_PER_WINDOW
+  );
+  if (!readRate.allowed) {
+    return res.status(429).json({
+      error: `프로필 설정 조회 요청이 너무 많습니다. ${readRate.retryAfterSec}초 후 다시 시도해 주세요.`,
+      code: 'RATE_LIMITED',
+      retryAfterSec: readRate.retryAfterSec,
+    });
+  }
+  const userId = resolveEffectiveProfileUserId(req);
+  const rawProfileKey = req.headers['x-profile-key'] || req.query?.profileKey || null;
+  const config = await getServerProfileConfig({ userId, profileKey: rawProfileKey });
+  res.setHeader('Cache-Control', 'private, no-store');
+  return res.json({ ok: true, config });
+}
+
+async function handleSaveProfileConfig(req, res, deps) {
+  const writeRate = deps.checkRateLimit(
+    `profilecfg:write:${req.user?.id || req.ip || 'local'}`,
+    deps.limits.MAX_GARMENT_WRITES_PER_WINDOW
+  );
+  if (!writeRate.allowed) {
+    return res.status(429).json({
+      error: `프로필 설정 저장 요청이 너무 많습니다. ${writeRate.retryAfterSec}초 후 다시 시도해 주세요.`,
+      code: 'RATE_LIMITED',
+      retryAfterSec: writeRate.retryAfterSec,
+    });
+  }
+  const body = req.body;
+  if (!body || typeof body !== 'object' || Array.isArray(body)) {
+    return res.status(400).json({ error: '유효한 JSON 요청 본문이 필요합니다.' });
+  }
+  const rawHandedness = body.handedness ?? body.dominantHand ?? body.dominant_hand;
+  if (rawHandedness === undefined || rawHandedness === null || rawHandedness === '') {
+    return res.status(400).json({ error: "손잡이 설정(handedness: 'right' | 'left') 값이 필요합니다." });
+  }
+  if (!isValidHandednessInput(rawHandedness)) {
+    return res.status(400).json({ error: "유효하지 않은 손잡이(handedness) 설정입니다. ('right' 또는 'left'만 허용)" });
+  }
+  const userId = resolveEffectiveProfileUserId(req);
+  const rawProfileKey = req.headers['x-profile-key'] || body.profileKey || body.profile_key || null;
+  const config = await saveServerProfileConfig({ userId, profileKey: rawProfileKey, handedness: rawHandedness });
+  res.setHeader('Cache-Control', 'private, no-store');
+  return res.json({ ok: true, config });
+}
+
+async function checkIsDedicatedCloset(closetKey, userId) {
+  const isCandidate = Boolean(closetKey) && closetKey !== 'husband' && closetKey !== 'wife' && closetKey !== 'sample';
+  if (!isCandidate) return false;
+  const [closetRow, otherDefaultUsers] = await Promise.all([
+    db.prepare('SELECT id, closet_type, created_by_user_id FROM closets WHERE closet_key = ?').get(closetKey),
+    db.prepare('SELECT COUNT(*) AS cnt FROM users WHERE default_closet = ? AND id != ?').get(closetKey, userId),
+  ]);
+  if (Number(otherDefaultUsers?.cnt || 0) > 0) return false;
+  if (!closetRow) return true;
+
+  const otherMembers = await db
+    .prepare('SELECT COUNT(*) AS cnt FROM closet_members WHERE closet_id = ? AND user_id != ?')
+    .get(closetRow.id, userId);
+  const isPersonalOwned =
+    closetRow.closet_type === 'personal' &&
+    (!closetRow.created_by_user_id || Number(closetRow.created_by_user_id) === userId);
+  return isPersonalOwned && Number(otherMembers?.cnt || 0) === 0;
+}
+
+async function collectClosetUploadUrls(closetsToPurge) {
+  const txUploads = new Set();
+  for (const purgeKey of closetsToPurge) {
+    const userGarments = await db
+      .prepare('SELECT image_url, back_image_url, original_front_url, receipt_image_url FROM garments WHERE closet_owner = ?')
+      .all(purgeKey);
+    const userChecks = await db.prepare('SELECT image_url FROM shopping_checks WHERE closet_owner = ?').all(purgeKey);
+    for (const g of userGarments) {
+      for (const u of [g.image_url, g.back_image_url, g.original_front_url, g.receipt_image_url]) {
+        if (u && String(u).startsWith('/uploads/')) txUploads.add(u);
+      }
+    }
+    for (const c of userChecks) {
+      if (c.image_url && String(c.image_url).startsWith('/uploads/')) txUploads.add(c.image_url);
+    }
+  }
+  return Array.from(txUploads);
+}
+
+async function purgeAccountTransactional(userId, closetKey, wishlistKey) {
+  return db.transaction(async () => {
+    const dedicated = await checkIsDedicatedCloset(closetKey, userId);
+    const closetsToPurge = [...(dedicated ? [closetKey] : []), ...(wishlistKey ? [wishlistKey] : [])];
+    const uploadUrlsToCleanup = await collectClosetUploadUrls(closetsToPurge);
+
+    for (const purgeKey of closetsToPurge) {
+      for (const table of CLOSET_PURGE_TABLES) {
+        await db.prepare(`DELETE FROM ${table} WHERE closet_owner = ?`).run(purgeKey);
+      }
+      await deleteOptionalUserTableRow(db, 'DELETE FROM laundry_basket_items WHERE closet_owner = ?', purgeKey);
+    }
+    await deleteOptionalUserTableRow(db, 'UPDATE laundry_basket_items SET updated_by_user_id = NULL WHERE updated_by_user_id = ?', userId);
+    await db.prepare('DELETE FROM closet_invitations WHERE inviter_user_id = ?').run(userId);
+    await db.prepare('DELETE FROM closet_members WHERE user_id = ?').run(userId);
+    if (wishlistKey) await db.prepare('DELETE FROM closets WHERE closet_key = ?').run(wishlistKey);
+    if (dedicated) {
+      await db.prepare("DELETE FROM closets WHERE closet_key = ? AND closet_type = 'personal'").run(closetKey);
+    }
+    for (const table of PIPA_OPTIONAL_USER_TABLES) {
+      await deleteOptionalUserTableRow(db, `DELETE FROM ${table} WHERE user_id = ?`, userId);
+    }
+    await db.prepare('DELETE FROM user_identities WHERE user_id = ?').run(userId);
+    await db.prepare('DELETE FROM user_roles WHERE user_id = ?').run(userId);
+    await db.prepare('DELETE FROM user_permission_overrides WHERE user_id = ?').run(userId);
+    await db.prepare('DELETE FROM profile_configs WHERE user_id = ?').run(userId);
+    await db.prepare('DELETE FROM sessions WHERE user_id = ?').run(userId);
+    await db.prepare('DELETE FROM users WHERE id = ?').run(userId);
+    return { isDedicatedCloset: dedicated, uploadUrlsToCleanup };
+  });
+}
+
+async function sweepAccountVtonCache(closetKey, sanitizeOwnerPrefix) {
+  const safeOwnerPrefix = sanitizeOwnerPrefix(closetKey);
+  try {
+    await storage.deleteVtonCacheByOwnerPrefix(safeOwnerPrefix);
+  } catch (err) {
+    console.warn('[AccountPurge] Failed to sweep storage vton-cache:', err?.message || err);
+  }
+  const vtonCacheDir = path.resolve(DATA_DIR, 'vton-cache');
+  try {
+    if (!fs.existsSync(vtonCacheDir)) return;
+    for (const entry of fs.readdirSync(vtonCacheDir)) {
+      if (entry.toLowerCase().startsWith(`${safeOwnerPrefix}-`)) {
+        const target = path.resolve(vtonCacheDir, entry);
+        if (target.startsWith(`${vtonCacheDir}${path.sep}`)) fs.rmSync(target, { force: true });
+      }
+    }
+  } catch (err) {
+    console.warn('[AccountPurge] Failed to sweep vton-cache:', err?.message || err);
+  }
+}
+
+async function cleanupAccountOutboxAndTokens(userRow, userId, rateBuckets, sanitizeSafeSlug) {
+  const candidateSlugs = new Set([sanitizeSafeSlug(userRow.username, '')]);
+  if (userRow.email && String(userRow.email).includes('@')) {
+    candidateSlugs.add(sanitizeSafeSlug(String(userRow.email).split('@')[0], ''));
+  }
+  const outboxRoot = path.resolve(OUTBOX_DIR);
+  for (const slug of candidateSlugs) {
+    if (!slug) continue;
+    try {
+      const outboxFile = path.resolve(outboxRoot, `${slug}-verify.html`);
+      if (outboxFile.startsWith(`${outboxRoot}${path.sep}`) && fs.existsSync(outboxFile)) {
+        fs.unlinkSync(outboxFile);
+      }
+    } catch {
+      // ignore outbox unlink error
+    }
+  }
+  if (userRow.email) {
+    const cleanEmail = String(userRow.email).trim().toLowerCase();
+    await db.prepare('DELETE FROM email_otp_codes WHERE email = ?').run(cleanEmail);
+    await db.prepare('DELETE FROM password_reset_tokens WHERE email = ?').run(cleanEmail);
+    rateBuckets.delete(`preotp:${cleanEmail}`);
+    rateBuckets.delete(`preotpfail:${cleanEmail}`);
+    rateBuckets.delete(`pwreset:${cleanEmail}`);
+  }
+  rateBuckets.delete(`resend:${userId}`);
+  rateBuckets.delete(`otpfail:${userId}`);
+}
+
+async function handleDeleteAccount(req, res, deps) {
+  if (req.body?.confirmPermanentDelete !== true) {
+    return res.status(400).json({
+      error: '계정 영구 삭제를 위해 확인 플래그(confirmPermanentDelete: true)가 필요합니다.',
+      code: 'CONFIRMATION_REQUIRED',
+    });
+  }
+  const userId = req.user.id;
+  const userRow = await db.prepare('SELECT * FROM users WHERE id = ?').get(userId);
+  if (!userRow) return res.status(404).json({ error: '계정을 찾을 수 없습니다.' });
+  if (userRow.username === 'admin' || userRow.username === 'husband' || userRow.username === 'wife') {
+    return res.status(400).json({ error: '기본 시스템 데모 계정은 삭제할 수 없습니다.' });
+  }
+
+  const closetKey = userRow.default_closet;
+  const { isDedicatedCloset, uploadUrlsToCleanup } = await purgeAccountTransactional(
+    userId,
+    closetKey,
+    buildWishlistClosetKey(userId)
+  );
+  for (const url of uploadUrlsToCleanup) await deps.unlinkUploadIfUnreferenced(url);
+  if (isDedicatedCloset) await sweepAccountVtonCache(closetKey, deps.sanitizeOwnerPrefix);
+  await cleanupAccountOutboxAndTokens(userRow, userId, deps.rateBuckets, deps.sanitizeSafeSlug);
+  deps.clearSessionCookie(req, res);
+
+  return res.json({
+    ok: true,
+    purged: true,
+    deletedCloset: isDedicatedCloset ? closetKey : null,
+    timestamp: new Date().toISOString(),
+  });
+}
+
+async function handleClosetSetup(req, res, deps) {
+  const closetName = String(req.body?.closet_name || req.body?.closetName || '').trim().slice(0, 80);
+  const importStarter = req.body?.import_starter === true;
+  if (!closetName) return res.status(400).json({ error: '옷장 이름을 입력해 주세요.' });
+  if (importStarter && !hasPermission(req.user, 'closet:write')) {
+    return res.status(403).json({
+      error: '스타터 의류를 생성하려면 옷장 쓰기 권한이 필요합니다.',
+      code: 'PERMISSION_DENIED',
+      requiredPermission: 'closet:write',
+      role: req.user?.role || 'guest',
+      adminContactEmail: getAdminContactEmail(),
+    });
+  }
+
+  const updated = await db.transaction(async () => {
+    await db.prepare('UPDATE users SET closet_name = ? WHERE id = ?').run(closetName, req.user.id);
+    const u = await db.prepare('SELECT * FROM users WHERE id = ?').get(req.user.id);
+    if (importStarter && u && deps.canWriteClosetOwner(req, u.default_closet)) {
+      await generateStatisticalWardrobeForUser(db, u.default_closet, u);
+    }
+    return u;
+  });
+  return res.json({ ok: true, user: await deps.formatUserPayload(updated) });
+}
+
+function parseOptNum(v, min, max) {
+  if (v === null || v === undefined || v === '') return null;
+  const n = Number(v);
+  if (Number.isNaN(n) || n <= 0) return null;
+  return Number(Math.max(min, Math.min(max, n)).toFixed(1));
+}
+
+function validateStrictProfileInputs(req, body) {
+  const rawHeightInput = body.height_cm ?? body.heightCm;
+  if (req.path === '/auth/profile' && rawHeightInput !== undefined && rawHeightInput !== null) {
+    const trimmedHeight = String(rawHeightInput).trim();
+    const numericHeight = Number(trimmedHeight);
+    if (!trimmedHeight || !Number.isFinite(numericHeight)) {
+      return { ok: false, status: 400, error: '숫자 형식의 올바른 신장(cm)을 입력해 주세요. (100cm ~ 230cm)' };
+    }
+    if (numericHeight < 100 || numericHeight > 230) {
+      return { ok: false, status: 400, error: '입력 가능한 신장 범위(100cm ~ 230cm)를 벗어났습니다.' };
+    }
+  }
+  const rawHandednessInput = body.handedness ?? body.dominantHand ?? body.dominant_hand;
+  if (
+    rawHandednessInput !== undefined &&
+    rawHandednessInput !== null &&
+    rawHandednessInput !== '' &&
+    !isValidHandednessInput(rawHandednessInput)
+  ) {
+    return { ok: false, status: 400, error: "유효하지 않은 손잡이(handedness) 설정입니다. ('right' 또는 'left'만 허용)" };
+  }
+  return { ok: true, rawHeightInput, rawHandednessInput };
+}
+
+function parseAndValidateProfileBody(req) {
+  const body = req.body || {};
+  const check = validateStrictProfileInputs(req, body);
+  if (!check.ok) return check;
+
+  const age = parseOptNum(body.age, 1, 110);
+  const ageGroup =
+    body.age_group || body.ageGroup
+      ? normalizeAgeGroupKey(body.age_group || body.ageGroup, age)
+      : age
+        ? normalizeAgeGroupKey(null, age)
+        : 'unspecified';
+  const rawBodyShape = body.body_shape ?? body.bodyShape;
+  return {
+    ok: true,
+    body,
+    age,
+    ageGroup,
+    heightCm: parseOptNum(check.rawHeightInput, 100, 230),
+    weightKg: parseOptNum(body.weight_kg ?? body.weightKg, 30, 180),
+    gender: String(body.gender || 'unspecified').trim().slice(0, 24),
+    personalColor: String(body.personal_color || body.personalColor || 'autumn_warm').trim().slice(0, 40),
+    skinToneHex: String(body.skin_tone_hex || body.skinToneHex || '#E2C6AE').trim().slice(0, 16),
+    skinUndertoneLab:
+      body.skin_undertone_lab || body.skinUndertoneLab
+        ? JSON.stringify(body.skin_undertone_lab || body.skinUndertoneLab)
+        : null,
+    rawBodyShape,
+    bodyShape: normalizeBodyShapeKey(rawBodyShape),
+    bodyFatPct: parseOptNum(body.body_fat_pct ?? body.bodyFatPct, 4, 55),
+    chestCm: parseOptNum(body.chest_cm ?? body.chestCm, 60, 150),
+    waistCm: parseOptNum(body.waist_cm ?? body.waistCm, 48, 145),
+    hipCm: parseOptNum(body.hip_cm ?? body.hipCm, 65, 150),
+    headCm: parseOptNum(body.head_cm ?? body.headCm, 48, 66),
+    rawHandednessInput: check.rawHandednessInput,
+  };
+}
+
+function isMemberGenderLockedRow(prevRow) {
+  return (
+    Boolean(prevRow.gender_locked) &&
+    prevRow.role !== 'admin' &&
+    prevRow.role !== 'site_demo' &&
+    prevRow.username !== 'husband' &&
+    prevRow.username !== 'wife'
+  );
+}
+
+function mergeNextProfileFields(prevRow, parsed) {
+  const { body } = parsed;
+  const requestedBinaryGender = body.gender === 'male' || body.gender === 'female' ? body.gender : null;
+  const locked = isMemberGenderLockedRow(prevRow);
+  if (locked && requestedBinaryGender && prevRow.gender && requestedBinaryGender !== String(prevRow.gender).toLowerCase()) {
+    return { errorStatus: 403, error: '성별은 최초 확정 이후 변경할 수 없습니다.', code: 'GENDER_LOCKED' };
+  }
+
+  const nextSteps = { ...parseOnboardingStepsJson(prevRow.onboarding_steps_json) };
+  if (body.personal_color || body.personalColor || body.skin_tone_hex || body.skinToneHex) {
+    nextSteps.photo_capture = nextSteps.photo_capture || 'season';
+  }
+  if (parsed.heightCm !== null || parsed.weightKg !== null || parsed.rawBodyShape !== undefined) {
+    nextSteps.identity_body = true;
+  }
+  const hasHand = parsed.rawHandednessInput !== undefined && parsed.rawHandednessInput !== null && parsed.rawHandednessInput !== '';
+
+  return {
+    nextAgeGroup: body.age_group || body.ageGroup || parsed.age !== null ? parsed.ageGroup : prevRow.age_group || 'unspecified',
+    nextAge: parsed.age !== null ? Math.round(parsed.age) : (prevRow.age ?? null),
+    nextHeightCm: parsed.heightCm ?? prevRow.height_cm ?? null,
+    nextWeightKg: parsed.weightKg ?? prevRow.weight_kg ?? null,
+    nextGender: locked
+      ? prevRow.gender
+      : body.gender !== undefined && body.gender !== null && String(body.gender).trim() !== ''
+        ? parsed.gender
+        : prevRow.gender || 'male',
+    nextPersonalColor: body.personal_color || body.personalColor ? parsed.personalColor : prevRow.personal_color || 'autumn_warm',
+    nextSkinToneHex: body.skin_tone_hex || body.skinToneHex ? parsed.skinToneHex : prevRow.skin_tone_hex || '#DFBA9B',
+    nextSkinLab: parsed.skinUndertoneLab ?? prevRow.skin_undertone_lab ?? null,
+    nextBodyShape: parsed.rawBodyShape !== undefined ? parsed.bodyShape : (prevRow.body_shape ?? null),
+    nextBodyFat: parsed.bodyFatPct ?? prevRow.body_fat_pct ?? null,
+    nextChest: parsed.chestCm ?? prevRow.chest_cm ?? null,
+    nextWaist: parsed.waistCm ?? prevRow.waist_cm ?? null,
+    nextHip: parsed.hipCm ?? prevRow.hip_cm ?? null,
+    nextHead: parsed.headCm ?? prevRow.head_cm ?? null,
+    nextHandedness: hasHand
+      ? normalizeHandednessConfig(parsed.rawHandednessInput, 'right')
+      : normalizeHandednessConfig(prevRow.handedness, 'right'),
+    nextStepsJson: JSON.stringify(nextSteps),
+  };
+}
+
+async function updateProfileRow(userId, f) {
+  await db
+    .prepare(`
+      UPDATE users
+      SET age_group = ?, age = ?, height_cm = ?, weight_kg = ?, gender = ?,
+          personal_color = ?, skin_tone_hex = ?, skin_undertone_lab = ?,
+          body_shape = ?, body_fat_pct = ?, chest_cm = ?, waist_cm = ?,
+          hip_cm = ?, head_cm = ?, handedness = ?, onboarding_steps_json = ?,
+          profile_completed = 1
+      WHERE id = ?
+    `)
+    .run(
+      f.nextAgeGroup, f.nextAge, f.nextHeightCm, f.nextWeightKg, f.nextGender,
+      f.nextPersonalColor, f.nextSkinToneHex, f.nextSkinLab, f.nextBodyShape,
+      f.nextBodyFat, f.nextChest, f.nextWaist, f.nextHip, f.nextHead,
+      f.nextHandedness, f.nextStepsJson, userId
+    );
+}
+
+async function updateProfileTransactional(req, parsed, regenerateWardrobe, canWriteClosetOwner) {
+  return db.transaction(async () => {
+    const ownedUploadsToRemove = [];
+    const prevRow = (await db.prepare('SELECT * FROM users WHERE id = ?').get(req.user.id)) || {};
+    const merged = mergeNextProfileFields(prevRow, parsed);
+    if (merged.errorStatus) return merged;
+
+    await updateProfileRow(req.user.id, merged);
+    await saveServerProfileConfig({
+      userId: req.user.id,
+      profileKey: req.headers['x-profile-key'] || parsed.body.profileKey || null,
+      handedness: merged.nextHandedness,
+      skipUsersUpdate: true,
+    });
+
+    const userAfter = await db.prepare('SELECT * FROM users WHERE id = ?').get(req.user.id);
+    const closetKey = userAfter.default_closet;
+    let generated = null;
+    if (regenerateWardrobe && closetKey && closetKey !== 'sample' && canWriteClosetOwner(req, closetKey)) {
+      const priorGarments = await db
+        .prepare("SELECT image_url FROM garments WHERE closet_owner = ? AND image_url LIKE '/uploads/%'")
+        .all(closetKey);
+      for (const g of priorGarments) {
+        if (g.image_url) ownedUploadsToRemove.push(g.image_url);
+      }
+      await db.prepare('DELETE FROM garments WHERE closet_owner = ?').run(closetKey);
+      generated = await generateStatisticalWardrobeForUser(db, closetKey, userAfter);
+    }
+    return { updated: userAfter, generatedWardrobe: generated, ownedUploadsToRemove };
+  });
+}
+
+function checkWardrobeRegenGuard(req, deps) {
+  if (!hasPermission(req.user, 'closet:write')) {
+    return {
+      ok: false,
+      status: 403,
+      body: {
+        error: '옷장을 재생성하려면 옷장 쓰기 권한이 필요합니다.',
+        code: 'PERMISSION_DENIED',
+        requiredPermission: 'closet:write',
+        role: req.user?.role || 'guest',
+        adminContactEmail: getAdminContactEmail(),
+      },
+    };
+  }
+  const regenRate = deps.checkRateLimit(`regen:${req.user?.id || req.ip || 'local'}`, deps.limits.MAX_WARDROBE_REGEN_PER_WINDOW);
+  if (!regenRate.allowed) {
+    return {
+      ok: false,
+      status: 429,
+      body: {
+        error: `옷장 재생성 요청이 너무 많습니다. ${regenRate.retryAfterSec}초 후 다시 시도해 주세요.`,
+        code: 'RATE_LIMITED',
+        retryAfterSec: regenRate.retryAfterSec,
+      },
+    };
+  }
+  return { ok: true };
+}
+
+async function handleProfileSetup(req, res, deps) {
+  const body = req.body || {};
+  const regenerateWardrobe = body.regenerate_wardrobe === true || body.regenerateWardrobe === true;
+  if (regenerateWardrobe) {
+    const guard = checkWardrobeRegenGuard(req, deps);
+    if (!guard.ok) return res.status(guard.status).json(guard.body);
+  }
+
+  const parsed = parseAndValidateProfileBody(req);
+  if (!parsed.ok) return res.status(parsed.status).json({ error: parsed.error });
+
+  const txResult = await updateProfileTransactional(req, parsed, regenerateWardrobe, deps.canWriteClosetOwner);
+  if (txResult.errorStatus) {
+    return res.status(txResult.errorStatus).json({ ok: false, error: txResult.error, code: txResult.code });
+  }
+  for (const url of txResult.ownedUploadsToRemove || []) {
+    await deps.unlinkUploadIfUnreferenced(url);
+  }
+  return res.json({
+    ok: true,
+    user: await deps.formatUserPayload(txResult.updated),
+    generatedWardrobe: txResult.generatedWardrobe,
+  });
+}
+
+export function registerAuthAccountProfileRoutes(router, deps) {
+  const pwMiddleware = [
+    deps.requireStrictUserAuth,
+    deps.requirePermission('profile:write', '사이트 데모 계정은 비밀번호를 변경할 수 없습니다.'),
+  ];
+  router.post('/auth/password', ...pwMiddleware, (req, res) => handleChangePassword(req, res, deps));
+  router.put('/auth/password', ...pwMiddleware, (req, res) => handleChangePassword(req, res, deps));
+
+  router.get('/profile/config', (req, res) => handleGetProfileConfig(req, res, deps));
+  router.put('/profile/config', guardProfileConfigWrite, (req, res) => handleSaveProfileConfig(req, res, deps));
+  router.post('/profile/config', guardProfileConfigWrite, (req, res) => handleSaveProfileConfig(req, res, deps));
+  router.patch('/profile/config', guardProfileConfigWrite, (req, res) => handleSaveProfileConfig(req, res, deps));
+
+  router.delete(
+    '/auth/account',
+    deps.requireStrictUserAuth,
+    deps.requirePermission('account:delete', '사이트 데모 계정은 삭제할 수 없습니다.'),
+    (req, res) => handleDeleteAccount(req, res, deps)
+  );
+  router.post(
+    '/auth/closet-setup',
+    deps.requireStrictUserAuth,
+    deps.requirePermission('profile:write'),
+    (req, res) => handleClosetSetup(req, res, deps)
+  );
+
+  const profileMiddleware = [deps.requireStrictUserAuth, deps.requirePermission('profile:write')];
+  router.post('/auth/profile-setup', ...profileMiddleware, (req, res) => handleProfileSetup(req, res, deps));
+  router.post('/auth/profile', ...profileMiddleware, (req, res) => handleProfileSetup(req, res, deps));
+}
