@@ -221,4 +221,64 @@ describe('API: Shared Closet Account Deletion Safety (H-03) & Profile Wardrobe M
     assert.equal(starterBody.code, 'PERMISSION_DENIED');
     assert.equal(starterBody.requiredPermission, 'closet:write');
   });
+
+  it('prevents a new signup with the same email local part from reclaiming a retained shared closet after creator deletion (P1)', async () => {
+    const creator = await registerMember('reclaim_owner@origin.example', 'OriginalOwner');
+    const partner = await registerMember('reclaim_partner@origin.example', 'SurvivingPartner');
+    const sharedKey = creator.defaultCloset;
+
+    await dbMod.default
+      .prepare(
+        `INSERT INTO garments (closet_owner, name, category, subcategory, color_name, color_hex, image_url, status)
+         VALUES (?, 'Partner Protected Trench', 'outer', 'coat', '베이지', '#C8B89A', '/seed/st-01-black-oversized-bomber.webp', 'active')`
+      )
+      .run(sharedKey);
+
+    const closetRow = await dbMod.default
+      .prepare('SELECT id FROM closets WHERE closet_key = ?')
+      .get(sharedKey);
+    assert.ok(closetRow?.id);
+    await dbMod.default
+      .prepare(
+        `INSERT OR IGNORE INTO closet_members (closet_id, user_id, role, display_label)
+         VALUES (?, ?, 'member', 'SurvivingPartner')`
+      )
+      .run(closetRow.id, partner.id);
+
+    // Creator deletes account -> shared closet & garment are preserved, created_by_user_id becomes NULL
+    const creatorDel = await fetch(`${baseUrl}/api/auth/account`, {
+      method: 'DELETE',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${creator.token}`,
+      },
+      body: JSON.stringify({ confirmPermanentDelete: true }),
+    });
+    assert.equal(creatorDel.status, 200);
+
+    // New unrelated user registers with same local-part email on another domain
+    const attacker = await registerMember('reclaim_owner@attacker.example', 'Attacker');
+    assert.notEqual(
+      attacker.defaultCloset,
+      sharedKey,
+      'New signup MUST NOT reuse a retained shared closet key'
+    );
+
+    // Attacker MUST be denied reading the surviving shared closet (403)
+    const snoopRes = await fetch(
+      `${baseUrl}/api/garments?closet=${encodeURIComponent(sharedKey)}`,
+      { headers: { Authorization: `Bearer ${attacker.token}` } }
+    );
+    assert.equal(snoopRes.status, 403);
+
+    // Surviving partner MUST still be able to read the protected garment (200)
+    const partnerRead = await fetch(
+      `${baseUrl}/api/garments?closet=${encodeURIComponent(sharedKey)}`,
+      { headers: { Authorization: `Bearer ${partner.token}` } }
+    );
+    assert.equal(partnerRead.status, 200);
+    const partnerBody = (await partnerRead.json()) as { garments?: Array<{ name?: string }> };
+    assert.ok(partnerBody.garments?.some((g) => g.name === 'Partner Protected Trench'));
+  });
 });
+

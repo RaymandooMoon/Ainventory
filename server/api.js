@@ -56,6 +56,7 @@ import {
   buildWishlistClosetKey,
   ensureUserPersonalAndWishlistClosets,
   getAuthorizedClosetsForUser,
+  isClosetKeyTaken,
   isWishlistClosetKey,
   normalizeOwnershipScope,
   normalizeWishlistPriority,
@@ -1563,7 +1564,10 @@ export function createApiRouter(options = {}) {
       });
     }
 
-    const closetKey = `closet_${cleanUsername}`;
+    let closetKey = `closet_${cleanUsername}`;
+    for (let attempt = 0; attempt < 25 && (await isClosetKeyTaken(db, closetKey)); attempt += 1) {
+      closetKey = `closet_${cleanUsername}_${crypto.randomBytes(4).toString('hex')}`;
+    }
     const verifyToken = crypto.randomBytes(24).toString('hex');
     const verificationCode = String(crypto.randomInt(100000, 1000000));
     const nowIso = new Date().toISOString();
@@ -2192,8 +2196,16 @@ export function createApiRouter(options = {}) {
 
       const shortHash = crypto.createHash('sha256').update(resolvedSub).digest('hex').slice(0, 10);
       let username = `apple_${shortHash}`;
-      while (await db.prepare('SELECT id FROM users WHERE username = ?').get(username)) {
-        username = `apple_${shortHash}_${crypto.randomInt(100, 999)}`;
+      for (let attempt = 0; attempt < 25; attempt += 1) {
+        const [uTaken, cTaken] = await Promise.all([
+          db.prepare('SELECT id FROM users WHERE username = ?').get(username),
+          isClosetKeyTaken(db, `closet_${username}`),
+        ]);
+        if (!uTaken && !cTaken) break;
+        username =
+          attempt < 24
+            ? `apple_${shortHash}_${crypto.randomInt(100, 9999)}`
+            : `apple_${shortHash}_${crypto.randomBytes(4).toString('hex')}`;
       }
       const displayName =
         String(full_name || fullName || '').trim().slice(0, 60) || 'Apple 사용자';
@@ -3736,60 +3748,6 @@ export function createApiRouter(options = {}) {
 
     const closetKey = userRow.default_closet;
     const wishlistKey = buildWishlistClosetKey(userId);
-    let isDedicatedCloset =
-      Boolean(closetKey) &&
-      closetKey !== 'husband' &&
-      closetKey !== 'wife' &&
-      closetKey !== 'sample';
-    if (isDedicatedCloset) {
-      const [closetRow, otherDefaultUsers] = await Promise.all([
-        db
-          .prepare('SELECT id, closet_type, created_by_user_id FROM closets WHERE closet_key = ?')
-          .get(closetKey),
-        db
-          .prepare('SELECT COUNT(*) AS cnt FROM users WHERE default_closet = ? AND id != ?')
-          .get(closetKey, userId),
-      ]);
-      if (Number(otherDefaultUsers?.cnt || 0) > 0) {
-        isDedicatedCloset = false;
-      } else if (closetRow) {
-        const otherMembers = await db
-          .prepare('SELECT COUNT(*) AS cnt FROM closet_members WHERE closet_id = ? AND user_id != ?')
-          .get(closetRow.id, userId);
-        const isPersonalOwned =
-          closetRow.closet_type === 'personal' &&
-          (!closetRow.created_by_user_id || Number(closetRow.created_by_user_id) === userId);
-        if (!isPersonalOwned || Number(otherMembers?.cnt || 0) > 0) {
-          isDedicatedCloset = false;
-        }
-      }
-    }
-
-    const uploadUrlsToCleanup = new Set();
-    const closestsToPurge = [
-      ...(isDedicatedCloset ? [closetKey] : []),
-      ...(wishlistKey ? [wishlistKey] : []),
-    ];
-    for (const purgeKey of closestsToPurge) {
-      const userGarments = await db
-        .prepare('SELECT image_url, back_image_url, original_front_url, receipt_image_url FROM garments WHERE closet_owner = ?')
-        .all(purgeKey);
-      const userChecks = await db
-        .prepare('SELECT image_url FROM shopping_checks WHERE closet_owner = ?')
-        .all(purgeKey);
-      for (const g of userGarments) {
-        for (const u of [g.image_url, g.back_image_url, g.original_front_url, g.receipt_image_url]) {
-          if (u && String(u).startsWith('/uploads/')) {
-            uploadUrlsToCleanup.add(u);
-          }
-        }
-      }
-      for (const c of userChecks) {
-        if (c.image_url && String(c.image_url).startsWith('/uploads/')) {
-          uploadUrlsToCleanup.add(c.image_url);
-        }
-      }
-    }
 
     const deleteUserRowsSafe = async (sql, ...params) => {
       try {
@@ -3801,7 +3759,58 @@ export function createApiRouter(options = {}) {
       }
     };
 
-    await db.transaction(async () => {
+    const { isDedicatedCloset, uploadUrlsToCleanup } = await db.transaction(async () => {
+      let dedicated =
+        Boolean(closetKey) &&
+        closetKey !== 'husband' &&
+        closetKey !== 'wife' &&
+        closetKey !== 'sample';
+      if (dedicated) {
+        const [closetRow, otherDefaultUsers] = await Promise.all([
+          db
+            .prepare('SELECT id, closet_type, created_by_user_id FROM closets WHERE closet_key = ?')
+            .get(closetKey),
+          db
+            .prepare('SELECT COUNT(*) AS cnt FROM users WHERE default_closet = ? AND id != ?')
+            .get(closetKey, userId),
+        ]);
+        if (Number(otherDefaultUsers?.cnt || 0) > 0) {
+          dedicated = false;
+        } else if (closetRow) {
+          const otherMembers = await db
+            .prepare('SELECT COUNT(*) AS cnt FROM closet_members WHERE closet_id = ? AND user_id != ?')
+            .get(closetRow.id, userId);
+          const isPersonalOwned =
+            closetRow.closet_type === 'personal' &&
+            (!closetRow.created_by_user_id || Number(closetRow.created_by_user_id) === userId);
+          if (!isPersonalOwned || Number(otherMembers?.cnt || 0) > 0) {
+            dedicated = false;
+          }
+        }
+      }
+
+      const txUploads = new Set();
+      const closestsToPurge = [
+        ...(dedicated ? [closetKey] : []),
+        ...(wishlistKey ? [wishlistKey] : []),
+      ];
+      for (const purgeKey of closestsToPurge) {
+        const userGarments = await db
+          .prepare('SELECT image_url, back_image_url, original_front_url, receipt_image_url FROM garments WHERE closet_owner = ?')
+          .all(purgeKey);
+        const userChecks = await db
+          .prepare('SELECT image_url FROM shopping_checks WHERE closet_owner = ?')
+          .all(purgeKey);
+        for (const g of userGarments) {
+          for (const u of [g.image_url, g.back_image_url, g.original_front_url, g.receipt_image_url]) {
+            if (u && String(u).startsWith('/uploads/')) txUploads.add(u);
+          }
+        }
+        for (const c of userChecks) {
+          if (c.image_url && String(c.image_url).startsWith('/uploads/')) txUploads.add(c.image_url);
+        }
+      }
+
       for (const purgeKey of closestsToPurge) {
         await db.prepare('DELETE FROM garments WHERE closet_owner = ?').run(purgeKey);
         await db.prepare('DELETE FROM outfits WHERE closet_owner = ?').run(purgeKey);
@@ -3814,7 +3823,7 @@ export function createApiRouter(options = {}) {
       if (wishlistKey) {
         await db.prepare('DELETE FROM closets WHERE closet_key = ?').run(wishlistKey);
       }
-      if (isDedicatedCloset) {
+      if (dedicated) {
         await db
           .prepare("DELETE FROM closets WHERE closet_key = ? AND closet_type = 'personal'")
           .run(closetKey);
@@ -3840,6 +3849,7 @@ export function createApiRouter(options = {}) {
       await db.prepare('DELETE FROM profile_configs WHERE user_id = ?').run(userId);
       await db.prepare('DELETE FROM sessions WHERE user_id = ?').run(userId);
       await db.prepare('DELETE FROM users WHERE id = ?').run(userId);
+      return { isDedicatedCloset: dedicated, uploadUrlsToCleanup: Array.from(txUploads) };
     });
 
     // Unlink physical uploaded photos on disk / GCS Zone B after DB commit (only if unreferenced)
@@ -4512,23 +4522,11 @@ export function createApiRouter(options = {}) {
         : rawCloset && String(rawCloset).trim()
           ? String(rawCloset).trim()
           : `closet_${cleanU}`;
-    if (assignedRole !== 'site_demo') {
-      if (assignedCloset === 'sample' || assignedCloset === 'husband' || assignedCloset === 'wife') {
-        return res.status(409).json({
-          error: '시스템 기본 옷장 키는 신규 사용자 기본 옷장으로 지정할 수 없습니다.',
-          code: 'CLOSET_KEY_CONFLICT',
-        });
-      }
-      const [existingOwnerUser, existingClosetRow] = await Promise.all([
-        db.prepare('SELECT id FROM users WHERE default_closet = ?').get(assignedCloset),
-        db.prepare('SELECT id FROM closets WHERE closet_key = ?').get(assignedCloset),
-      ]);
-      if (existingOwnerUser || existingClosetRow) {
-        return res.status(409).json({
-          error: '이미 다른 사용자가 소유 중인 옷장 키입니다.',
-          code: 'CLOSET_KEY_CONFLICT',
-        });
-      }
+    if (assignedRole !== 'site_demo' && (await isClosetKeyTaken(db, assignedCloset))) {
+      return res.status(409).json({
+        error: '이미 사용 중이거나 시스템 예약된 옷장 키입니다.',
+        code: 'CLOSET_KEY_CONFLICT',
+      });
     }
     const userEmail = normalizeGateEmail(email) || `${cleanU}@ainventory.kr`;
     const nowIso = new Date().toISOString();

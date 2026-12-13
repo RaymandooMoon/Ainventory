@@ -590,8 +590,18 @@ export async function resolveOrCreateGoogleUser(
 
   const shortHash = crypto.createHash('sha256').update(resolvedSub).digest('hex').slice(0, 10);
   let username = `google_${shortHash}`;
-  while (await db.prepare('SELECT id FROM users WHERE username = ?').get(username)) {
-    username = `google_${shortHash}_${crypto.randomInt(100, 999)}`;
+  for (let attempt = 0; attempt < 25; attempt += 1) {
+    const candidateCloset = `closet_${username}`;
+    const [uTaken, cTaken, dTaken] = await Promise.all([
+      db.prepare('SELECT id FROM users WHERE username = ?').get(username),
+      db.prepare('SELECT id FROM closets WHERE closet_key = ?').get(candidateCloset),
+      db.prepare('SELECT id FROM users WHERE default_closet = ?').get(candidateCloset),
+    ]);
+    if (!uTaken && !cTaken && !dTaken) break;
+    username =
+      attempt < 24
+        ? `google_${shortHash}_${crypto.randomInt(100, 9999)}`
+        : `google_${shortHash}_${crypto.randomBytes(4).toString('hex')}`;
   }
   const closetKey = `closet_${username}`;
   const nowIso = new Date().toISOString();

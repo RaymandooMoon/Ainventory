@@ -139,7 +139,7 @@ async function handlePasswordResetRequest(req, res, deps) {
   return res.json(payload);
 }
 
-async function confirmPasswordResetTx(cleanEmail, code, nextHash) {
+async function confirmPasswordResetTx(cleanEmail, code, nextPassword) {
   return db.transaction(async () => {
     const tokenResult = await verifyAndConsumePasswordResetToken(db, {
       email: cleanEmail,
@@ -170,6 +170,7 @@ async function confirmPasswordResetTx(cleanEmail, code, nextHash) {
       };
     }
 
+    const nextHash = hashPassword(nextPassword);
     await db.prepare('UPDATE users SET password_hash = ? WHERE id = ?').run(nextHash, user.id);
     await db.prepare('DELETE FROM sessions WHERE user_id = ?').run(user.id);
     return { ok: true, user };
@@ -224,7 +225,7 @@ async function handlePasswordResetConfirm(req, res, deps) {
   const outcome = await confirmPasswordResetTx(
     parsed.cleanEmail,
     parsed.code,
-    hashPassword(parsed.nextPassword)
+    parsed.nextPassword
   );
   if (!outcome.ok) return res.status(outcome.status).json(outcome.body);
 

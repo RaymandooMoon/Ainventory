@@ -12,6 +12,7 @@
 
 import crypto from 'node:crypto';
 import db, { computeVerificationHash, hashPassword } from '../db.js';
+import { isClosetKeyTaken } from '../closetService.js';
 import {
   consumeEmailOtp,
   createEmailOtp,
@@ -53,8 +54,11 @@ async function allocateUniqueUsername(cleanEmail, sanitizeSafeSlug) {
   if (baseUsername.length < 2) baseUsername = `user_${baseUsername}`;
   let cleanUsername = baseUsername;
   for (let attempt = 0; attempt < 25; attempt += 1) {
-    const taken = await db.prepare('SELECT id FROM users WHERE username = ?').get(cleanUsername);
-    if (!taken) return cleanUsername;
+    const [takenUser, takenCloset] = await Promise.all([
+      db.prepare('SELECT id FROM users WHERE username = ?').get(cleanUsername),
+      isClosetKeyTaken(db, `closet_${cleanUsername}`),
+    ]);
+    if (!takenUser && !takenCloset) return cleanUsername;
     cleanUsername = `${baseUsername}_${crypto.randomInt(100, 9999)}`;
   }
   return `${baseUsername}_${crypto.randomBytes(4).toString('hex')}`;
@@ -327,11 +331,15 @@ async function createEmailMemberTx(params) {
   const vHash = computeVerificationHash(cleanUsername, cleanEmail, nowIso);
 
   return db.transaction(async () => {
-    const duplicate = await db
-      .prepare('SELECT id FROM users WHERE lower(email) = ?')
-      .get(cleanEmail);
+    const [duplicate, closetTaken] = await Promise.all([
+      db.prepare('SELECT id FROM users WHERE lower(email) = ?').get(cleanEmail),
+      isClosetKeyTaken(db, closetKey),
+    ]);
     if (duplicate) {
       throw createHttpError(409, '이미 가입된 이메일 주소입니다.', 'EMAIL_ALREADY_REGISTERED');
+    }
+    if (closetTaken) {
+      throw createHttpError(409, '옷장 식별자 할당에 충돌이 발생했습니다. 다시 시도해 주세요.', 'CLOSET_KEY_CONFLICT');
     }
 
     const consumed = await consumeEmailOtp(db, cleanEmail, codeHash, 'register');

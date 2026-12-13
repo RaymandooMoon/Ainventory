@@ -350,5 +350,10 @@ describe('Daily Outfit Director Service — 1x/Day DB Cache, Allowlist Validatio
       }),
       'Different needOuter state must produce distinct cache keys'
     );
+    assert.notEqual(
+      buildDailyDirectorCacheKey({ ...baseKeyArgs, userId: 10, bodyShapeShort: '슬림 역삼각형' }),
+      buildDailyDirectorCacheKey({ ...baseKeyArgs, userId: 11, bodyShapeShort: '표준 밸런스형' }),
+      'Different shared-closet requesters or body profiles must produce distinct director cache keys'
+    );
   });
 });
