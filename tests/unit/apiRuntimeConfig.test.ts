@@ -112,4 +112,44 @@ describe('API Runtime Config & Static Standalone External Backend Resolution', (
       'deploy-pages.yml must never embed Gemini API keys into public static bundles'
     );
   });
+
+  it('forces same-origin /api on canonical Cloudflare Worker hosts (ainvtry.com / www.ainvtry.com) even if VITE_API_BASE_URL is leaked', () => {
+    for (const host of ['ainvtry.com', 'www.ainvtry.com', 'AINVTRY.COM']) {
+      const cfg = resolveApiRuntimeConfig(
+        {
+          VITE_API_BASE_URL: 'https://ainventory-api-2xrmog66nq-du.a.run.app',
+          VITE_STATIC_STANDALONE: '1',
+        },
+        { hostname: host }
+      );
+      assert.equal(cfg.apiBaseUrl, '/api');
+      assert.equal(cfg.apiOrigin, null);
+      assert.equal(cfg.hasExternalApiBase, false);
+      assert.equal(cfg.isStaticStandaloneWithoutApi, false);
+    }
+
+    // External static hosts (GitHub Pages) still honor VITE_API_BASE_URL
+    const ghPages = resolveApiRuntimeConfig(
+      {
+        VITE_API_BASE_URL: 'https://ainventory-api-2xrmog66nq-du.a.run.app',
+        VITE_STATIC_STANDALONE: '1',
+      },
+      { hostname: 'raymandoomoon.github.io' }
+    );
+    assert.equal(ghPages.apiBaseUrl, 'https://ainventory-api-2xrmog66nq-du.a.run.app/api');
+    assert.equal(ghPages.apiOrigin, 'https://ainventory-api-2xrmog66nq-du.a.run.app');
+    assert.equal(ghPages.hasExternalApiBase, true);
+  });
+
+  it('deploy-cloudflare-workers.yml keeps same-origin /api instead of injecting cross-origin VITE_API_BASE_URL', () => {
+    const workflow = fs.readFileSync(
+      path.join(ROOT, '.github/workflows/deploy-cloudflare-workers.yml'),
+      'utf8'
+    );
+    assert.doesNotMatch(
+      workflow,
+      /vars\.VITE_API_BASE_URL|secrets\.VITE_API_BASE_URL/,
+      'Cloudflare Workers /app enforces connect-src self CSP and first-party OAuth cookies; dist-site must use same-origin /api'
+    );
+  });
 });

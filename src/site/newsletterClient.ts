@@ -158,7 +158,7 @@ export function resolveNewsletterEndpoints(
     }
   }
 
-  const runtime = resolveApiRuntimeConfig(env);
+  const runtime = resolveApiRuntimeConfig(env, { hostname });
   const primarySubscribe = `${runtime.apiBaseUrl}/newsletter/subscribe`;
   const primaryVerify = `${runtime.apiBaseUrl}/newsletter/verify`;
   const primaryResend = `${runtime.apiBaseUrl}/newsletter/resend`;
