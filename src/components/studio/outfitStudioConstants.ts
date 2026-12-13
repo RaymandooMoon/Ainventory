@@ -314,3 +314,171 @@ export const DEFAULT_LOOK_STYLE_CONFIG: LookStyleConfig = Object.freeze({
   look1Style: 'business_casual',
   look2Style: 'comfortable_casual',
 });
+
+export interface InspectorMaterialRule extends BilingualLabel {
+  readonly pattern: RegExp;
+}
+
+export const INSPECTOR_MATERIAL_RULES: readonly InspectorMaterialRule[] = Object.freeze([
+  Object.freeze({ pattern: /gabardine|개버딘/, ko: '코튼 개버딘', en: 'Cotton Gabardine' }),
+  Object.freeze({ pattern: /supima|수피마/, ko: '수피마 코튼', en: 'Supima Cotton' }),
+  Object.freeze({ pattern: /poplin|포플린/, ko: '포플린 코튼', en: 'Cotton Poplin' }),
+  Object.freeze({ pattern: /oxford|옥스포드/, ko: '옥스포드 코튼', en: 'Oxford Cotton' }),
+  Object.freeze({ pattern: /denim|selvedge|데님|셀비지/, ko: '데님', en: 'Denim' }),
+  Object.freeze({ pattern: /linen|리넨|린넨/, ko: '린넨', en: 'Linen' }),
+  Object.freeze({ pattern: /merino|메리노/, ko: '메리노 울', en: 'Merino Wool' }),
+  Object.freeze({ pattern: /cashmere|캐시미어/, ko: '캐시미어', en: 'Cashmere' }),
+  Object.freeze({ pattern: /goose|down|구스|다운/, ko: '구스다운', en: 'Goose Down' }),
+  Object.freeze({ pattern: /suede|스웨이드/, ko: '스웨이드', en: 'Suede' }),
+  Object.freeze({ pattern: /modal|모달/, ko: '모달', en: 'Modal' }),
+  Object.freeze({ pattern: /nylon|나일론/, ko: '나일론', en: 'Nylon' }),
+  Object.freeze({ pattern: /cotton|코튼|면/, ko: '코튼', en: 'Cotton' }),
+]);
+
+export type DemoShowcaseSlotKey =
+  | 'outer'
+  | 'top'
+  | 'bottom'
+  | 'socks'
+  | 'shoes'
+  | 'acc_belt'
+  | 'jwl_neck';
+
+export const DEMO_SHOWCASE_SLOT_PATTERNS: Readonly<Record<DemoShowcaseSlotKey, readonly RegExp[]>> =
+  Object.freeze({
+    outer: Object.freeze([
+      /cyber-black-moto-jacket|크롭.*레더.*모토/i,
+      /(블랙|black).*(라이더|모토|레더.*자켓|moto|rider|leather)/i,
+      /(블랙|black).*(보머|자켓|bomber|jacket)/i,
+    ]),
+    top: Object.freeze([
+      /(블랙|black).*(메리노|하프.*터틀넥|터틀넥|모크넥|mockneck|turtleneck)/i,
+      /(차콜|블랙|black).*(모크넥|터틀넥|니트|turtleneck|knit|mock)/i,
+    ]),
+    bottom: Object.freeze([
+      /cyber-black-belted-pleated-skirt|버클.*벨티드.*플리츠.*미니/i,
+      /cyber-black-pleated-skirt|(블랙|black).*(플리츠.*미니|미니.*스커트|pleated.*mini)/i,
+      /(블랙|차콜|black).*(스커트|skirt)/i,
+      /(블랙|차콜|black).*(카고|팬츠|슬랙스|cargo|pants)/i,
+    ]),
+    socks: Object.freeze([
+      /cyber-black-sheer-stockings|(블랙|black).*(시어.*싸이하이|싸이하이.*스타킹|thigh.?high)/i,
+      /cyber-black-overknee-stockings|(블랙|black).*(오버니|스타킹|over.?knee|stocking)/i,
+      /(차콜|블랙|시어|나일론|black|sheer|charcoal)/i,
+    ]),
+    shoes: Object.freeze([
+      /cyber-black-combat-boots|(블랙|black).*(레이스업.*컴뱃|컴뱃.*부츠|combat.*boot)/i,
+      /cyber-black-platform-walker-boots|(블랙|black).*(플랫폼.*레이스업|워커.*부츠|walker.*boot)/i,
+      /(매트 블랙|블랙|black).*(청키|러그솔|첼시|부츠|boot)/i,
+      /부츠|boot/i,
+    ]),
+    acc_belt: Object.freeze([/(블랙|가죽|카프스킨|레더|black|leather).*벨트|belt/i]),
+    jwl_neck: Object.freeze([
+      /cyber-silver-chain-choker|(925.*실버|실버|silver).*(레이어드.*체인|초커|체인|choker|chain)/i,
+      /초커|체인|목걸이|choker|chain|necklace/i,
+    ]),
+  });
+
+export type ScenarioWeatherPresetKey =
+  | 'rainy_cool'
+  | 'winter_cold'
+  | 'snowy_winter'
+  | 'cloudy_overcast'
+  | 'windy_gale'
+  | 'summer_heatwave'
+  | 'crisp_autumn'
+  | 'warm_spring';
+
+export interface ScenarioWeatherDefaults {
+  readonly tempMin: number;
+  readonly tempMax: number;
+  readonly avgTemp: number;
+  readonly windSpeed?: number;
+}
+
+export interface ScenarioWeatherForcedFlags {
+  readonly isRainy: boolean;
+  readonly isRaining?: boolean;
+  readonly isSnowy: boolean;
+  readonly isWindy?: boolean;
+}
+
+export interface ScenarioWeatherPreset {
+  readonly defaults: ScenarioWeatherDefaults;
+  readonly forcedFlags: ScenarioWeatherForcedFlags;
+  readonly includeDayTarget?: boolean;
+}
+
+export const SCENARIO_WEATHER_PRESETS: Readonly<
+  Record<ScenarioWeatherPresetKey, ScenarioWeatherPreset>
+> = Object.freeze({
+  rainy_cool: Object.freeze({
+    defaults: Object.freeze({ tempMin: 9, tempMax: 13, avgTemp: 11 }),
+    forcedFlags: Object.freeze({ isRainy: true, isRaining: true, isSnowy: false }),
+    includeDayTarget: true,
+  }),
+  winter_cold: Object.freeze({
+    defaults: Object.freeze({ tempMin: -10, tempMax: -4, avgTemp: -7, windSpeed: 28 }),
+    forcedFlags: Object.freeze({ isRainy: false, isSnowy: false, isWindy: true }),
+  }),
+  snowy_winter: Object.freeze({
+    defaults: Object.freeze({ tempMin: -3, tempMax: 1, avgTemp: -1 }),
+    forcedFlags: Object.freeze({ isRainy: false, isSnowy: true }),
+  }),
+  cloudy_overcast: Object.freeze({
+    defaults: Object.freeze({ tempMin: 11, tempMax: 16, avgTemp: 13.5 }),
+    forcedFlags: Object.freeze({ isRainy: false, isSnowy: false }),
+  }),
+  windy_gale: Object.freeze({
+    defaults: Object.freeze({ tempMin: 6, tempMax: 14, avgTemp: 10, windSpeed: 31 }),
+    forcedFlags: Object.freeze({ isWindy: true, isRainy: false, isSnowy: false }),
+  }),
+  summer_heatwave: Object.freeze({
+    defaults: Object.freeze({ tempMin: 26, tempMax: 34, avgTemp: 31 }),
+    forcedFlags: Object.freeze({ isRainy: false, isSnowy: false }),
+  }),
+  crisp_autumn: Object.freeze({
+    defaults: Object.freeze({ tempMin: 8, tempMax: 17, avgTemp: 12.5 }),
+    forcedFlags: Object.freeze({ isRainy: false, isSnowy: false }),
+  }),
+  warm_spring: Object.freeze({
+    defaults: Object.freeze({ tempMin: 14, tempMax: 23, avgTemp: 18.5 }),
+    forcedFlags: Object.freeze({ isRainy: false, isSnowy: false }),
+  }),
+});
+
+export const LIVE_WEATHER_FALLBACK_DEFAULTS: ScenarioWeatherDefaults = Object.freeze({
+  tempMin: 9,
+  tempMax: 18,
+  avgTemp: 13,
+});
+
+export type BagCarryStyleKey =
+  | 'hand_only'
+  | 'shoulder'
+  | 'crossbody'
+  | 'backpack'
+  | 'convertible_hand_strap';
+
+export const BAG_CARRY_LABELS: Readonly<Record<BagCarryStyleKey, BilingualLabel>> = Object.freeze({
+  hand_only: Object.freeze({ ko: '끈 없음 · 핸드캐리', en: 'No Strap · Hand Carry' }),
+  shoulder: Object.freeze({ ko: '끈 있음 · 숄더', en: 'Strap · Shoulder' }),
+  crossbody: Object.freeze({ ko: '끈 있음 · 크로스', en: 'Strap · Crossbody' }),
+  backpack: Object.freeze({ ko: '끈 있음 · 백팩', en: 'Dual Straps · Backpack' }),
+  convertible_hand_strap: Object.freeze({ ko: '끈 있음 · 핸드/숄더', en: 'Strap · Convertible' }),
+});
+
+export const STUDIO_DRAWER_BATCH_CONFIG = Object.freeze({
+  initialCount: 18,
+  pageSize: 24,
+  rootMargin: '280px 0px',
+  maxUniqueSavedOutfits: 6,
+});
+
+export const STUDIO_TIMING_MS = Object.freeze({
+  goldTitleAnimationMs: 1250,
+  placeSearchDebounceMs: 280,
+  streetViewPreloadDelayMs: 320,
+  reverseGeocodeTimeoutMs: 5000,
+  geolocationTimeoutMs: 6000,
+});

@@ -1,0 +1,431 @@
+import type { GarmentRecord } from '../../contracts/carbonDesignContract.ts';
+import {
+  mapGarmentToFittingSlot,
+  resolveParentFittingTab,
+} from '../../services/fittingRenderer.ts';
+import { inferBagCarrySpec, isBagGarmentItem } from '../../shared/garmentTaxonomy.js';
+import {
+  localizeBrandName,
+  localizeColorName,
+  localizeGarmentName,
+  localizeMaterialLabel,
+  localizeOutfitTitle,
+  tx,
+} from '../../utils/i18n.ts';
+import {
+  BAG_CARRY_LABELS,
+  CITY_EN_NAMES,
+  DAILY_KEYWORDS_RE,
+  FORMAL_KEYWORDS_RE,
+  HANGUL_CHAR_RE,
+  INSPECTOR_MATERIAL_RULES,
+  LIVE_WEATHER_FALLBACK_DEFAULTS,
+  OFFICE_KEYWORDS_RE,
+  PARENT_CATEGORY_HEADER_LABELS,
+  SCENARIO_WEATHER_PRESETS,
+  SEASON_DISPLAY_MAP,
+  SEASON_TOKEN_ALIAS,
+  STUDIO_DRAWER_BATCH_CONFIG,
+  SUBCATEGORY_DISPLAY_MAP,
+  type BagCarryStyleKey,
+  type ScenarioWeatherPresetKey,
+  type StudioCityOption,
+} from './outfitStudioConstants.ts';
+
+export interface GarmentDetailsLike {
+  readonly belt_compatible?: boolean;
+  readonly waist_type?: string | null;
+}
+
+export interface StudioGarmentLike extends Partial<GarmentRecord> {
+  occasion?: string | null;
+  garment_details?: GarmentDetailsLike | null;
+  garment_details_json?: string | null;
+  has_strap?: boolean | number | string | null;
+  bag_carry_style?: string | null;
+  gender?: string | null;
+  target_gender?: string | null;
+  is_wishlist?: boolean | number;
+  __pairingItems?: readonly StudioGarmentLike[];
+}
+
+export interface GarmentInspectorSpecs {
+  readonly displayName: string;
+  readonly brandLabel: string;
+  readonly subcategoryLabel: string;
+  readonly colorHex: string;
+  readonly colorLabel: string;
+  readonly materialLabel: string;
+  readonly seasonLabel: string;
+}
+
+export interface BagCarryBadge {
+  readonly strapBadge: 'strap' | 'no-strap';
+  readonly carryStyle: BagCarryStyleKey;
+  readonly label: string;
+}
+
+export interface StudioWeatherData {
+  readonly cityKey?: string;
+  readonly cityName?: string;
+  readonly condition?: string;
+  readonly date?: string;
+  readonly dayTarget?: string;
+  readonly scenarioKey?: string;
+  readonly tempMin?: number;
+  readonly tempMax?: number;
+  readonly avgTemp?: number;
+  readonly precipProb?: number;
+  readonly windSpeed?: number;
+  readonly isRainy?: boolean;
+  readonly isRaining?: boolean;
+  readonly isSnowy?: boolean;
+  readonly isWindy?: boolean;
+  readonly latitude?: number;
+  readonly longitude?: number;
+  readonly [key: string]: unknown;
+}
+
+export interface StudioCityDisplayInput {
+  readonly selectedPlace?: {
+    readonly name?: string | null;
+    readonly tpoLabelKo?: string | null;
+    readonly tpoLabelEn?: string | null;
+  } | null;
+  readonly cityKey: string;
+  readonly gpsCoords?: { readonly label?: string | null } | null;
+  readonly cities: readonly StudioCityOption[];
+  readonly weather?: StudioWeatherData | null;
+  readonly lang: string;
+}
+
+function matchesDailyOccasion(formality: string, occasionRaw: string, blob: string): boolean {
+  if (formality === 'casual' || formality === 'sport') return true;
+  if (
+    occasionRaw.includes('daily') ||
+    occasionRaw.includes('데일리') ||
+    occasionRaw.includes('casual')
+  ) {
+    return true;
+  }
+  if (DAILY_KEYWORDS_RE.test(blob)) return true;
+  return !formality && !FORMAL_KEYWORDS_RE.test(blob);
+}
+
+function matchesOfficeOccasion(formality: string, occasionRaw: string, blob: string): boolean {
+  if (formality === 'smart') return true;
+  if (
+    occasionRaw.includes('office') ||
+    occasionRaw.includes('오피스') ||
+    occasionRaw.includes('business') ||
+    occasionRaw.includes('출근')
+  ) {
+    return true;
+  }
+  return OFFICE_KEYWORDS_RE.test(blob);
+}
+
+function matchesFormalOccasion(formality: string, occasionRaw: string, blob: string): boolean {
+  if (formality === 'formal') return true;
+  if (
+    occasionRaw.includes('formal') ||
+    occasionRaw.includes('포멀') ||
+    occasionRaw.includes('하객') ||
+    occasionRaw.includes('정장')
+  ) {
+    return true;
+  }
+  return FORMAL_KEYWORDS_RE.test(blob);
+}
+
+export function doesGarmentMatchOccasion(
+  garment: StudioGarmentLike | null | undefined,
+  occasionFilter?: string | null
+): boolean {
+  if (!occasionFilter || occasionFilter === 'all') return true;
+  if (!garment) return false;
+
+  const formality = String(garment.formality || '')
+    .trim()
+    .toLowerCase();
+  const occasionRaw = String(garment.occasion || '')
+    .trim()
+    .toLowerCase();
+  const blob = [
+    garment.occasion,
+    garment.subcategory,
+    garment.name,
+    garment.name_en,
+    garment.fabric,
+    garment.brand,
+  ]
+    .filter(Boolean)
+    .join(' ');
+
+  if (occasionFilter === 'daily') return matchesDailyOccasion(formality, occasionRaw, blob);
+  if (occasionFilter === 'office') return matchesOfficeOccasion(formality, occasionRaw, blob);
+  if (occasionFilter === 'formal') return matchesFormalOccasion(formality, occasionRaw, blob);
+  return true;
+}
+
+export function normalizeSeasonToken(raw: unknown): string {
+  const s = String(raw || '').trim();
+  if (!s) return '';
+  return SEASON_TOKEN_ALIAS[s.toLowerCase()] || s;
+}
+
+export function parseSeasons(rawSeasons: unknown): string[] {
+  if (Array.isArray(rawSeasons)) {
+    return rawSeasons.map(normalizeSeasonToken).filter(Boolean);
+  }
+  if (typeof rawSeasons === 'string') {
+    const trimmed = rawSeasons.trim();
+    if (!trimmed) return [];
+    if (trimmed.startsWith('[')) {
+      try {
+        const parsed: unknown = JSON.parse(trimmed);
+        if (Array.isArray(parsed)) {
+          return parsed.map(normalizeSeasonToken).filter(Boolean);
+        }
+      } catch {
+        // fall through to delimiter split
+      }
+    }
+    return trimmed
+      .split(/[,/|]+/)
+      .map(normalizeSeasonToken)
+      .filter(Boolean);
+  }
+  return [];
+}
+
+export function sanitizeZeroHangulEn(value: unknown, lang: string, fallbackEn = ''): string {
+  const str = String(value ?? '').trim();
+  if (!str) return fallbackEn;
+  if (lang !== 'en') return str;
+  if (!HANGUL_CHAR_RE.test(str)) return str;
+  const localized = localizeGarmentName(str, 'en');
+  if (localized && !HANGUL_CHAR_RE.test(localized)) return localized;
+  const stripped = str
+    .replace(/[\uAC00-\uD7A3\u3131-\u318E]+/g, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+  return stripped || fallbackEn;
+}
+
+export function resolveGarmentDisplayName(
+  item: StudioGarmentLike | null | undefined,
+  lang: string
+): string {
+  if (!item) return '';
+  if (lang === 'en' && typeof item.name_en === 'string' && item.name_en.trim()) {
+    const candidate = item.name_en.trim();
+    if (!HANGUL_CHAR_RE.test(candidate)) return candidate;
+  }
+  const localized = localizeGarmentName(item.name, lang);
+  return sanitizeZeroHangulEn(localized, lang, 'Wardrobe Item');
+}
+
+export function resolveInspectorSubcategoryLabel(
+  item: StudioGarmentLike | null | undefined,
+  lang: string
+): string {
+  const rawSub = String(item?.subcategory ?? '')
+    .trim()
+    .toLowerCase()
+    .replace(/[\s-]+/g, '_');
+  if (rawSub && SUBCATEGORY_DISPLAY_MAP[rawSub]) {
+    const pair = SUBCATEGORY_DISPLAY_MAP[rawSub];
+    return lang === 'en' ? pair.en : pair.ko;
+  }
+  const rawOriginal = String(item?.subcategory ?? '').trim();
+  if (rawOriginal) {
+    if (lang === 'en') {
+      if (!HANGUL_CHAR_RE.test(rawOriginal)) {
+        return rawOriginal.replace(/_/g, ' ').replace(/\b\w/g, (ch) => ch.toUpperCase());
+      }
+      return sanitizeZeroHangulEn(localizeGarmentName(rawOriginal, 'en'), 'en', 'Apparel');
+    }
+    return rawOriginal.replace(/_/g, ' ');
+  }
+  const slotKey = item ? mapGarmentToFittingSlot(item) : 'top';
+  const parentKey = resolveParentFittingTab(slotKey);
+  const parentPair = PARENT_CATEGORY_HEADER_LABELS[parentKey] || PARENT_CATEGORY_HEADER_LABELS.top;
+  return lang === 'en' ? parentPair.en : parentPair.ko;
+}
+
+export function resolveInspectorMaterialLabel(rawFabric: unknown, lang: string): string {
+  const s = String(rawFabric ?? '')
+    .trim()
+    .toLowerCase();
+  const isEn = lang === 'en';
+  if (!s) return isEn ? 'Cotton Blend' : '코튼 혼방';
+  for (const rule of INSPECTOR_MATERIAL_RULES) {
+    if (rule.pattern.test(s)) {
+      return isEn ? rule.en : rule.ko;
+    }
+  }
+  const fallback = localizeMaterialLabel(String(rawFabric ?? ''), lang);
+  return sanitizeZeroHangulEn(fallback, lang, 'Fabric');
+}
+
+export function resolveInspectorSeasonLabel(rawSeasons: unknown, lang: string): string {
+  const tokens = parseSeasons(rawSeasons);
+  const unique: string[] = [];
+  for (const tk of tokens) {
+    if (SEASON_DISPLAY_MAP[tk] && !unique.includes(tk)) {
+      unique.push(tk);
+    }
+  }
+  if (unique.length === 0 || unique.length >= 4) {
+    return tx(lang, '사계절', 'All Seasons');
+  }
+  const labels = unique.map((tk) =>
+    lang === 'en' ? SEASON_DISPLAY_MAP[tk].en : SEASON_DISPLAY_MAP[tk].ko
+  );
+  return lang === 'en' ? labels.join('/') : labels.join('·');
+}
+
+export function resolveGarmentInspectorSpecs(
+  item: StudioGarmentLike | null | undefined,
+  lang: string
+): GarmentInspectorSpecs {
+  const displayName = resolveGarmentDisplayName(item, lang);
+  const rawBrand = String(item?.brand ?? '').trim();
+  const brandLabel = rawBrand
+    ? sanitizeZeroHangulEn(localizeBrandName(rawBrand, lang), lang, 'Ainventory Closet')
+    : tx(lang, '개인 옷장', 'Ainventory Closet');
+  const subcategoryLabel = resolveInspectorSubcategoryLabel(item, lang);
+  const colorHex =
+    typeof item?.color_hex === 'string' && item.color_hex.trim()
+      ? item.color_hex.trim()
+      : '#8E8E93';
+  const rawColor = String(item?.color_name ?? '').trim();
+  const colorLabel = rawColor
+    ? sanitizeZeroHangulEn(localizeColorName(rawColor, lang), lang, 'Neutral')
+    : tx(lang, '뉴트럴', 'Neutral');
+  const materialLabel = resolveInspectorMaterialLabel(item?.fabric, lang);
+  const seasonLabel = resolveInspectorSeasonLabel(item?.seasons, lang);
+
+  return {
+    displayName,
+    brandLabel,
+    subcategoryLabel,
+    colorHex,
+    colorLabel,
+    materialLabel,
+    seasonLabel,
+  };
+}
+
+export function resolveBagCarryBadge(
+  item: StudioGarmentLike | null | undefined,
+  lang: string
+): BagCarryBadge | null {
+  if (!item || !isBagGarmentItem(item)) return null;
+  const carrySpec = inferBagCarrySpec(item);
+  const rawStyle = carrySpec.bag_carry_style;
+  const carryStyle: BagCarryStyleKey =
+    rawStyle && Object.prototype.hasOwnProperty.call(BAG_CARRY_LABELS, rawStyle)
+      ? (rawStyle as BagCarryStyleKey)
+      : 'hand_only';
+  const labelPair = BAG_CARRY_LABELS[carryStyle] || BAG_CARRY_LABELS.hand_only;
+  return {
+    strapBadge: carrySpec.has_strap ? 'strap' : 'no-strap',
+    carryStyle,
+    label: tx(lang, labelPair.ko, labelPair.en),
+  };
+}
+
+function isScenarioWeatherPresetKey(key: string): key is ScenarioWeatherPresetKey {
+  return Object.prototype.hasOwnProperty.call(SCENARIO_WEATHER_PRESETS, key);
+}
+
+export function resolveEffectiveStudioWeather(
+  rawWeather: StudioWeatherData | null | undefined,
+  scenarioKey: string,
+  dayTarget: string
+): StudioWeatherData {
+  const raw = rawWeather || null;
+  const rawMatchesScenario = Boolean(
+    raw && raw.scenarioKey === scenarioKey && (!raw.dayTarget || raw.dayTarget === dayTarget)
+  );
+
+  if (isScenarioWeatherPresetKey(scenarioKey)) {
+    const preset = SCENARIO_WEATHER_PRESETS[scenarioKey];
+    const base: StudioWeatherData =
+      rawMatchesScenario && raw
+        ? raw
+        : {
+            ...preset.defaults,
+            cityName: raw?.cityName || '서울',
+          };
+    return {
+      ...base,
+      scenarioKey,
+      ...(preset.includeDayTarget ? { dayTarget } : {}),
+      ...preset.forcedFlags,
+    };
+  }
+
+  if (!rawMatchesScenario || !raw) {
+    return {
+      cityName: raw?.cityName || '서울',
+      ...LIVE_WEATHER_FALLBACK_DEFAULTS,
+      condition: dayTarget === 'tomorrow' ? '내일 예보' : '오늘 예보',
+      dayTarget,
+      scenarioKey: 'live',
+      isRainy: false,
+      isRaining: false,
+      isSnowy: false,
+      isWindy: false,
+    };
+  }
+
+  return { ...raw, scenarioKey: 'live', dayTarget: raw.dayTarget || dayTarget };
+}
+
+export function resolveStudioCityDisplayLabel({
+  selectedPlace,
+  cityKey,
+  gpsCoords,
+  cities,
+  weather,
+  lang,
+}: StudioCityDisplayInput): string {
+  if (selectedPlace?.name) {
+    const tpoShort = lang === 'en' ? selectedPlace.tpoLabelEn : selectedPlace.tpoLabelKo;
+    return `${selectedPlace.name} · ${tpoShort}`;
+  }
+  if (cityKey === 'gps') {
+    return gpsCoords?.label || tx(lang, '내 위치', 'My Location');
+  }
+  const matched = cities.find((c) => c.key === cityKey);
+  if (matched?.name) {
+    const koName = String(matched.name).replace(/\s*·\s*/g, ' ').trim();
+    return lang === 'en'
+      ? CITY_EN_NAMES[matched.key] || localizeOutfitTitle(koName, 'en')
+      : koName;
+  }
+  if (weather?.cityName) {
+    const koName = String(weather.cityName).replace(/\s*·\s*/g, ' ').trim();
+    return lang === 'en' ? localizeOutfitTitle(koName, 'en') : koName;
+  }
+  return tx(lang, '서울 중구 명동', 'Seoul · Myeongdong, Jung-gu');
+}
+
+export function deduplicateSavedOutfits<T extends { readonly title?: string | null }>(
+  savedOutfits: readonly T[],
+  limit = STUDIO_DRAWER_BATCH_CONFIG.maxUniqueSavedOutfits
+): T[] {
+  const seen = new Set<string>();
+  const list: T[] = [];
+  for (const outfit of savedOutfits) {
+    const key = String(outfit.title || '').trim();
+    if (!key || seen.has(key)) continue;
+    seen.add(key);
+    list.push(outfit);
+    if (list.length >= limit) break;
+  }
+  return list;
+}

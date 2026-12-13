@@ -1,0 +1,505 @@
+import {
+  ALL_EQUIPPABLE_SLOT_KEYS,
+  doesGarmentMatchSubSlot,
+  getOppositeSideSubSlot,
+  isSwimwearGarment,
+  isUmbrellaGarment,
+  isWearableStudioGarment,
+  mapGarmentToDefaultSubSlot,
+  mapGarmentToFittingSlot,
+  type FittingSlotKey,
+} from '../../services/fittingRenderer.ts';
+import { doesGarmentMatchProfileGender } from '../../shared/underwearStylingEngine.js';
+import {
+  DEMO_SHOWCASE_SLOT_PATTERNS,
+  EMPTY_STUDIO_SLOTS,
+  INITIAL_LOOK_CACHE_KEY,
+  type DemoShowcaseSlotKey,
+} from './outfitStudioConstants.ts';
+import type {
+  GarmentDetailsLike,
+  StudioGarmentLike,
+  StudioWeatherData,
+} from './outfitStudioFormatters.ts';
+
+export type StudioSlotsMap = Record<FittingSlotKey, StudioGarmentLike | null>;
+
+export interface WeatherRecommendationLike {
+  readonly loadoutBySlot?: Readonly<Record<string, StudioGarmentLike | null | undefined>> | null;
+  readonly items?: readonly (StudioGarmentLike | null | undefined)[] | null;
+}
+
+export interface MapWeatherRecOptions {
+  readonly allowOutdoorUmbrella?: boolean;
+}
+
+export interface ToggledEquipResult {
+  readonly nextSlots: StudioSlotsMap;
+  readonly targetSlotKey: FittingSlotKey;
+  readonly isUnequipping: boolean;
+}
+
+export interface RestoredHistorySlotsResult {
+  readonly nextSlots: StudioSlotsMap;
+  readonly matchedCount: number;
+}
+
+const EQUIPPABLE_SLOT_KEY_SET: ReadonlySet<string> = new Set(ALL_EQUIPPABLE_SLOT_KEYS);
+
+function isEquippableSlotKey(key: string): key is FittingSlotKey {
+  return EQUIPPABLE_SLOT_KEY_SET.has(key);
+}
+
+function createGarmentLookupMap(
+  garments: readonly StudioGarmentLike[] | null | undefined
+): Map<number, StudioGarmentLike> {
+  return new Map((garments || []).map((g) => [Number(g.id), g]));
+}
+
+export function isBottomBeltAllowed(bottomItem: StudioGarmentLike | null | undefined): boolean {
+  if (!bottomItem || typeof bottomItem !== 'object') return false;
+  const rawDet = bottomItem.garment_details;
+  let det: GarmentDetailsLike | null = rawDet && typeof rawDet === 'object' ? rawDet : null;
+  if (
+    !det &&
+    typeof bottomItem.garment_details_json === 'string' &&
+    bottomItem.garment_details_json.trim()
+  ) {
+    try {
+      const parsed: unknown = JSON.parse(bottomItem.garment_details_json);
+      det = parsed && typeof parsed === 'object' ? (parsed as GarmentDetailsLike) : null;
+    } catch {
+      det = null;
+    }
+  }
+  if (det?.belt_compatible === false) return false;
+  if (det?.belt_compatible === true) return true;
+  const waistType = String(det?.waist_type || '').toLowerCase();
+  if (waistType === 'elastic' || waistType === 'drawstring') return false;
+  return true;
+}
+
+function resolveWearableGarment(
+  byId: ReadonlyMap<number, StudioGarmentLike>,
+  raw: StudioGarmentLike | null | undefined
+): StudioGarmentLike | null {
+  if (!raw) return null;
+  const candidate = byId.get(Number(raw.id)) || raw;
+  return isWearableStudioGarment(candidate) ? candidate : null;
+}
+
+function buildBaseGarmentsSlots(
+  slotMap: Readonly<Record<string, StudioGarmentLike | null | undefined>>,
+  resolveItem: (raw: StudioGarmentLike | null | undefined) => StudioGarmentLike | null
+): StudioSlotsMap {
+  const rawTop = resolveItem(slotMap.top);
+  const initialOnepiece = resolveItem(slotMap.onepiece) || resolveItem(slotMap.dress);
+  const onepiece =
+    !initialOnepiece && rawTop && mapGarmentToFittingSlot(rawTop) === 'onepiece'
+      ? rawTop
+      : initialOnepiece;
+  const hasNonSwimOnepiece = Boolean(onepiece && !isSwimwearGarment(onepiece));
+
+  const rawUnderwearTop = resolveItem(slotMap.underwear_top);
+  const rawUnderwear = resolveItem(slotMap.underwear);
+  let underwearTop = rawUnderwearTop;
+  let underwear: StudioGarmentLike | null = null;
+  if (rawUnderwear) {
+    const mappedUwSlot = mapGarmentToDefaultSubSlot(rawUnderwear);
+    if (mappedUwSlot === 'underwear_top' && !underwearTop) {
+      underwearTop = rawUnderwear;
+    } else if (!underwearTop || Number(underwearTop.id) !== Number(rawUnderwear.id)) {
+      underwear = rawUnderwear;
+    }
+  }
+
+  return {
+    ...EMPTY_STUDIO_SLOTS,
+    outer: resolveItem(slotMap.outer),
+    outer_mid: resolveItem(slotMap.outer_mid),
+    onepiece,
+    top:
+      hasNonSwimOnepiece || (rawTop && mapGarmentToFittingSlot(rawTop) === 'onepiece')
+        ? null
+        : rawTop,
+    top_mid: hasNonSwimOnepiece ? null : resolveItem(slotMap.top_mid),
+    bottom: hasNonSwimOnepiece ? null : resolveItem(slotMap.bottom),
+    underwear_top: underwearTop,
+    underwear,
+    shoes: resolveItem(slotMap.shoes),
+  };
+}
+
+function withAccessoriesFromSlotMap(
+  baseSlots: Readonly<StudioSlotsMap>,
+  slotMap: Readonly<Record<string, StudioGarmentLike | null | undefined>>,
+  allGarments: readonly StudioGarmentLike[],
+  resolveItem: (raw: StudioGarmentLike | null | undefined) => StudioGarmentLike | null,
+  flags: { allowOutdoorUmbrella: boolean; isChillyOrWindy: boolean; isRainyWeather: boolean }
+): StudioSlotsMap {
+  const next: StudioSlotsMap = { ...baseSlots };
+  const candidateAcc = resolveItem(slotMap.accessory);
+  const candidateNeck = resolveItem(slotMap.neckwear) || resolveItem(slotMap.acc_neck);
+  const candidateHead = resolveItem(slotMap.headwear) || resolveItem(slotMap.acc_head);
+  const candidateBelt = resolveItem(slotMap.acc_belt) || resolveItem(slotMap.belt);
+  const candidateUmbrella = flags.allowOutdoorUmbrella
+    ? resolveItem(slotMap.acc_umbrella) ||
+      resolveItem(slotMap.umbrella) ||
+      (flags.isRainyWeather
+        ? allGarments.find((g) => isWearableStudioGarment(g) && isUmbrellaGarment(g)) || null
+        : null)
+    : null;
+
+  if (candidateAcc) {
+    const mappedAccSlot = mapGarmentToDefaultSubSlot(candidateAcc);
+    if (mappedAccSlot !== 'acc_belt' || isBottomBeltAllowed(next.bottom)) {
+      next[mappedAccSlot] = candidateAcc;
+    }
+  }
+  if (candidateBelt && isBottomBeltAllowed(next.bottom) && !next.acc_belt) {
+    next.acc_belt = candidateBelt;
+  }
+  if (candidateNeck && !next.acc_neck) next.acc_neck = candidateNeck;
+  if (flags.isChillyOrWindy && candidateHead && !next.acc_head) next.acc_head = candidateHead;
+  if (candidateUmbrella) next.acc_umbrella = candidateUmbrella;
+  return next;
+}
+
+function withRemainingRecItems(
+  baseSlots: Readonly<StudioSlotsMap>,
+  items: readonly (StudioGarmentLike | null | undefined)[] | null | undefined,
+  resolveItem: (raw: StudioGarmentLike | null | undefined) => StudioGarmentLike | null,
+  allowOutdoorUmbrella: boolean
+): StudioSlotsMap {
+  const next: StudioSlotsMap = { ...baseSlots };
+  if (!Array.isArray(items)) return next;
+
+  const assignedGarmentIds = new Set(
+    Object.values(next)
+      .filter((g): g is StudioGarmentLike => Boolean(g && g.id != null))
+      .map((g) => Number(g.id))
+  );
+
+  for (const raw of items) {
+    const item = resolveItem(raw);
+    if (!item) continue;
+    const itemId = Number(item.id);
+    if (Number.isFinite(itemId) && assignedGarmentIds.has(itemId)) continue;
+
+    const defaultKey = mapGarmentToDefaultSubSlot(item);
+    if (defaultKey === 'acc_umbrella' && !allowOutdoorUmbrella) continue;
+    if (defaultKey === 'acc_belt' && !isBottomBeltAllowed(next.bottom)) continue;
+
+    if (defaultKey === 'onepiece' && !next.onepiece) {
+      next.onepiece = item;
+      assignedGarmentIds.add(itemId);
+      if (!isSwimwearGarment(item)) {
+        next.top = null;
+        next.top_mid = null;
+        next.bottom = null;
+        next.acc_belt = null;
+      }
+    } else if (defaultKey === 'top' || defaultKey === 'top_mid' || defaultKey === 'bottom') {
+      if (!next[defaultKey] && !(next.onepiece && !isSwimwearGarment(next.onepiece))) {
+        next[defaultKey] = item;
+        assignedGarmentIds.add(itemId);
+      }
+    } else if (defaultKey !== 'onepiece' && !next[defaultKey]) {
+      next[defaultKey] = item;
+      assignedGarmentIds.add(itemId);
+    }
+  }
+  return next;
+}
+
+export function mapWeatherRecToSlots(
+  rec: WeatherRecommendationLike | null | undefined,
+  allGarments: readonly StudioGarmentLike[] | null | undefined,
+  weather: StudioWeatherData | null | undefined,
+  options: MapWeatherRecOptions = {}
+): StudioSlotsMap {
+  const allowOutdoorUmbrella = options?.allowOutdoorUmbrella !== false;
+  const safeGarments = Array.isArray(allGarments) ? allGarments : [];
+  const byId = createGarmentLookupMap(safeGarments);
+  const resolveItem = (raw: StudioGarmentLike | null | undefined) =>
+    resolveWearableGarment(byId, raw);
+
+  const slotMap = rec?.loadoutBySlot || {};
+  const isChillyOrWindy = Boolean(
+    weather?.isWindy || (typeof weather?.avgTemp === 'number' && weather.avgTemp <= 11)
+  );
+  const isRainyWeather = Boolean(
+    weather?.isRainy || weather?.isRaining || weather?.scenarioKey === 'rainy_cool'
+  );
+
+  const baseSlots = buildBaseGarmentsSlots(slotMap, resolveItem);
+  const withAcc = withAccessoriesFromSlotMap(baseSlots, slotMap, safeGarments, resolveItem, {
+    allowOutdoorUmbrella,
+    isChillyOrWindy,
+    isRainyWeather,
+  });
+  const populated = withRemainingRecItems(withAcc, rec?.items, resolveItem, allowOutdoorUmbrella);
+
+  return populated.acc_belt && !isBottomBeltAllowed(populated.bottom)
+    ? { ...populated, acc_belt: null }
+    : populated;
+}
+
+function findFirstForSlot(
+  wearableList: readonly StudioGarmentLike[],
+  slotKey: FittingSlotKey
+): StudioGarmentLike | null {
+  return wearableList.find((g) => doesGarmentMatchSubSlot(g, slotKey)) || null;
+}
+
+function findFirstMatchingPattern(
+  wearableList: readonly StudioGarmentLike[],
+  slotKey: DemoShowcaseSlotKey
+): StudioGarmentLike | null {
+  const patterns = DEMO_SHOWCASE_SLOT_PATTERNS[slotKey];
+  for (const pattern of patterns) {
+    const matched = wearableList.find(
+      (g) =>
+        doesGarmentMatchSubSlot(g, slotKey) &&
+        pattern.test(
+          `${g.name || ''} ${g.name_en || ''} ${g.subcategory || ''} ${g.color_name || ''} ${g.image_url || ''}`
+        )
+    );
+    if (matched) return matched;
+  }
+  return null;
+}
+
+function buildPreEquippedStudioSlots(
+  wearableList: readonly StudioGarmentLike[],
+  preEquippedGarment: StudioGarmentLike
+): StudioSlotsMap {
+  const targetSlot = mapGarmentToDefaultSubSlot(preEquippedGarment);
+  const preIsNonSwimOnepiece = targetSlot === 'onepiece' && !isSwimwearGarment(preEquippedGarment);
+  const next: StudioSlotsMap = {
+    ...EMPTY_STUDIO_SLOTS,
+    top: preIsNonSwimOnepiece ? null : findFirstForSlot(wearableList, 'top'),
+    bottom: preIsNonSwimOnepiece ? null : findFirstForSlot(wearableList, 'bottom'),
+    shoes: findFirstForSlot(wearableList, 'shoes'),
+  };
+  const pairingItems = Array.isArray(preEquippedGarment.__pairingItems)
+    ? preEquippedGarment.__pairingItems
+    : [];
+  for (const pairItem of pairingItems) {
+    if (!pairItem) continue;
+    const resolvedPair =
+      wearableList.find((g) => Number(g.id) === Number(pairItem.id)) || pairItem;
+    if (resolvedPair && isWearableStudioGarment(resolvedPair)) {
+      const pairSlot = mapGarmentToDefaultSubSlot(resolvedPair);
+      if (pairSlot && pairSlot !== targetSlot) {
+        next[pairSlot] = resolvedPair;
+      }
+    }
+  }
+  next[targetSlot] = preEquippedGarment;
+  return next;
+}
+
+function buildDemoShowcaseSlots(wearableList: readonly StudioGarmentLike[]): StudioSlotsMap {
+  return {
+    ...EMPTY_STUDIO_SLOTS,
+    outer: findFirstMatchingPattern(wearableList, 'outer'),
+    top: findFirstMatchingPattern(wearableList, 'top') || findFirstForSlot(wearableList, 'top'),
+    bottom:
+      findFirstMatchingPattern(wearableList, 'bottom') || findFirstForSlot(wearableList, 'bottom'),
+    socks:
+      findFirstMatchingPattern(wearableList, 'socks') || findFirstForSlot(wearableList, 'socks'),
+    shoes:
+      findFirstMatchingPattern(wearableList, 'shoes') || findFirstForSlot(wearableList, 'shoes'),
+    acc_belt: findFirstMatchingPattern(wearableList, 'acc_belt'),
+    jwl_neck: findFirstMatchingPattern(wearableList, 'jwl_neck'),
+  };
+}
+
+export function buildInitialStudioSlots(
+  garments: readonly StudioGarmentLike[] | null | undefined,
+  preEquippedGarment: StudioGarmentLike | null | undefined,
+  preferDemoShowcaseLook = false,
+  profileGender: string | null = null
+): StudioSlotsMap {
+  const rawWearableList = (Array.isArray(garments) ? garments : []).filter((g) =>
+    isWearableStudioGarment(g)
+  );
+  const normalizedGender =
+    profileGender === 'female' ? 'female' : profileGender === 'male' ? 'male' : null;
+  const genderMatchedList =
+    !preEquippedGarment && !preferDemoShowcaseLook && normalizedGender
+      ? rawWearableList.filter((g) => doesGarmentMatchProfileGender(g, normalizedGender))
+      : rawWearableList;
+  const wearableList = genderMatchedList.length > 0 ? genderMatchedList : rawWearableList;
+
+  if (preEquippedGarment && isWearableStudioGarment(preEquippedGarment)) {
+    return buildPreEquippedStudioSlots(wearableList, preEquippedGarment);
+  }
+
+  if (preferDemoShowcaseLook && wearableList.length > 0) {
+    return buildDemoShowcaseSlots(wearableList);
+  }
+
+  if (wearableList.length > 0) {
+    const initialTop = findFirstForSlot(wearableList, 'top');
+    const initialBottom = findFirstForSlot(wearableList, 'bottom');
+    const initialOnepiece =
+      !initialTop && !initialBottom ? findFirstForSlot(wearableList, 'onepiece') : null;
+    return {
+      ...EMPTY_STUDIO_SLOTS,
+      top: initialTop,
+      bottom: initialBottom,
+      onepiece: initialOnepiece,
+      shoes: findFirstForSlot(wearableList, 'shoes'),
+    };
+  }
+
+  return { ...EMPTY_STUDIO_SLOTS };
+}
+
+export function readCachedInitialStudioSlots(
+  scopeKey: string | null | undefined,
+  garments: readonly StudioGarmentLike[] | null | undefined
+): StudioSlotsMap | null {
+  if (typeof window === 'undefined' || !window.localStorage || !scopeKey) return null;
+  if (!Array.isArray(garments) || garments.length === 0) return null;
+  try {
+    const raw = window.localStorage.getItem(INITIAL_LOOK_CACHE_KEY);
+    if (!raw) return null;
+    const parsed: unknown = JSON.parse(raw);
+    if (!parsed || typeof parsed !== 'object') return null;
+    const payload = parsed as { scopeKey?: unknown; slotIds?: Record<string, unknown> };
+    if (payload.scopeKey !== scopeKey || !payload.slotIds || typeof payload.slotIds !== 'object') {
+      return null;
+    }
+    const byId = createGarmentLookupMap(garments);
+    const hydrated: StudioSlotsMap = { ...EMPTY_STUDIO_SLOTS };
+    let matchedCount = 0;
+    for (const slotKey of ALL_EQUIPPABLE_SLOT_KEYS) {
+      const idNum = Number(payload.slotIds[slotKey]);
+      if (!Number.isFinite(idNum) || idNum <= 0) continue;
+      const found = byId.get(idNum);
+      if (found && isWearableStudioGarment(found)) {
+        hydrated[slotKey] = found;
+        matchedCount += 1;
+      }
+    }
+    if (matchedCount === 0 || (!hydrated.top && !hydrated.onepiece && !hydrated.bottom)) {
+      return null;
+    }
+    return hydrated;
+  } catch {
+    return null;
+  }
+}
+
+export function writeCachedInitialStudioSlots(
+  scopeKey: string | null | undefined,
+  slotsMap: Partial<StudioSlotsMap> | null | undefined
+): void {
+  if (typeof window === 'undefined' || !window.localStorage || !scopeKey || !slotsMap) return;
+  try {
+    const slotIds: Partial<Record<FittingSlotKey, number>> = {};
+    let count = 0;
+    for (const slotKey of ALL_EQUIPPABLE_SLOT_KEYS) {
+      const idNum = Number(slotsMap[slotKey]?.id);
+      if (Number.isFinite(idNum) && idNum > 0) {
+        slotIds[slotKey] = idNum;
+        count += 1;
+      }
+    }
+    if (count === 0) return;
+    window.localStorage.setItem(
+      INITIAL_LOOK_CACHE_KEY,
+      JSON.stringify({ scopeKey, slotIds, savedAt: Date.now() })
+    );
+  } catch {
+    // Ignore storage quota errors
+  }
+}
+
+export function computeToggledEquipSlots(
+  slots: StudioSlotsMap,
+  item: StudioGarmentLike,
+  activeSlotKey: FittingSlotKey
+): ToggledEquipResult {
+  const defaultSubSlot = mapGarmentToDefaultSubSlot(item);
+  const isUnderwearItem = defaultSubSlot === 'underwear' || defaultSubSlot === 'underwear_top';
+  const targetSlotKey: FittingSlotKey = isUnderwearItem
+    ? defaultSubSlot
+    : doesGarmentMatchSubSlot(item, activeSlotKey)
+      ? activeSlotKey
+      : defaultSubSlot;
+  const isUnequipping = slots[targetSlotKey]?.id === item.id;
+
+  const nextSlots: StudioSlotsMap = {
+    ...slots,
+    [targetSlotKey]: isUnequipping ? null : item,
+  };
+
+  if (!isUnequipping) {
+    if (targetSlotKey === 'onepiece' && !isSwimwearGarment(item)) {
+      nextSlots.top = null;
+      nextSlots.top_mid = null;
+      nextSlots.bottom = null;
+    } else if (
+      (targetSlotKey === 'top' || targetSlotKey === 'top_mid' || targetSlotKey === 'bottom') &&
+      nextSlots.onepiece &&
+      !isSwimwearGarment(nextSlots.onepiece)
+    ) {
+      nextSlots.onepiece = null;
+    }
+  }
+
+  return { nextSlots, targetSlotKey, isUnequipping };
+}
+
+export function buildSlotsFromSavedOutfit(
+  outfit: { readonly item_ids?: readonly (number | string)[] | null } | null | undefined,
+  garments: readonly StudioGarmentLike[]
+): StudioSlotsMap {
+  const byId = createGarmentLookupMap(garments);
+  const next: StudioSlotsMap = { ...EMPTY_STUDIO_SLOTS };
+  for (const rawId of outfit?.item_ids || []) {
+    const g = byId.get(Number(rawId));
+    if (!g || !isWearableStudioGarment(g)) continue;
+    const defaultKey = mapGarmentToDefaultSubSlot(g);
+    if (!next[defaultKey]) {
+      next[defaultKey] = g;
+    } else {
+      const oppKey = getOppositeSideSubSlot(defaultKey);
+      if (oppKey && !next[oppKey]) {
+        next[oppKey] = g;
+      }
+    }
+  }
+  if (next.onepiece && !isSwimwearGarment(next.onepiece)) {
+    next.top = null;
+    next.bottom = null;
+  }
+  return next;
+}
+
+export function buildSlotsFromHistoryIds(
+  slotGarmentIds: Readonly<Record<string, number | string | null | undefined>> | null | undefined,
+  garments: readonly StudioGarmentLike[]
+): RestoredHistorySlotsResult | null {
+  if (!slotGarmentIds || typeof slotGarmentIds !== 'object') return null;
+  const entries = Object.entries(slotGarmentIds);
+  if (entries.length === 0) return null;
+
+  const byId = createGarmentLookupMap(garments);
+  const next: StudioSlotsMap = { ...EMPTY_STUDIO_SLOTS };
+  let matchedCount = 0;
+  for (const [slotKey, rawId] of entries) {
+    const g = byId.get(Number(rawId));
+    if (!g || !isWearableStudioGarment(g)) continue;
+    if (isEquippableSlotKey(slotKey)) {
+      next[slotKey] = g;
+      matchedCount += 1;
+    }
+  }
+  if (matchedCount === 0) return null;
+  return { nextSlots: next, matchedCount };
+}

@@ -48,20 +48,9 @@ import {
 } from '../services/fittingRenderer.ts';
 import { SEASON_BEST_SWATCHES } from '../services/skinToneAnalyzer.ts';
 import { formatKoreanDistrictLocation } from '../services/vtonQualityControl.ts';
-import { inferBagCarrySpec, isBagGarmentItem } from '../shared/garmentTaxonomy.js';
-import {
-  VALID_LOOK_STYLE_KEYS,
-  VARIANT_SLOT_META,
-  applyPaywallToRecommendations,
-  buildLookRecommendationPayload,
-  extractCooldownContext,
-  generateStyledLookCandidates,
-  normalizeRecommendationPresetKey,
-  selectDistinctVariantsFromCandidates,
-} from '../shared/outfitStylingEngine.js';
+import { VALID_LOOK_STYLE_KEYS } from '../shared/outfitStylingEngine.js';
 import { hasPremiumFeatureAccess } from '../shared/premiumFeatures.js';
 import {
-  doesGarmentMatchProfileGender,
   doesUnderwearMatchGender,
   evaluateUnderwearOuterInteraction,
   isSaggingEligibleBottom,
@@ -78,10 +67,8 @@ import {
 } from '../utils/weatherSurfaceTheme.ts';
 import {
   localizeApiMessage,
-  localizeBrandName,
   localizeColorName,
   localizeGarmentName,
-  localizeMaterialLabel,
   localizeOutfitTitle,
   tx,
 } from '../utils/i18n.ts';
@@ -130,28 +117,47 @@ import WeatherDynamicIslandModal from './weather/WeatherDynamicIslandModal.tsx';
 import OutfitExplanationPopup from './studio/OutfitExplanationPopup.tsx';
 import {
   ACCESSORY_BRANCH_GROUPS,
-  CITY_EN_NAMES,
-  DAILY_KEYWORDS_RE,
   DEFAULT_CITIES,
-  DEFAULT_LOOK_STYLE_CONFIG,
   DEFAULT_SCENARIOS,
   EMPTY_STUDIO_SLOTS,
-  FORMAL_KEYWORDS_RE,
   HANGUL_CHAR_RE,
-  INITIAL_LOOK_CACHE_KEY,
   JEWELRY_BRANCH_GROUPS,
   LOOK_STYLE_PRESETS,
-  LOOK_STYLE_STORAGE_KEY,
-  OFFICE_KEYWORDS_RE,
   PARENT_CATEGORY_HEADER_LABELS,
-  SEASON_DISPLAY_MAP,
-  SEASON_TOKEN_ALIAS,
   SHORT_SCENARIO_LABELS,
+  STUDIO_DRAWER_BATCH_CONFIG,
   STUDIO_OCCASION_TABS,
   STUDIO_SEASON_FILTERS,
-  SUBCATEGORY_DISPLAY_MAP,
+  STUDIO_TIMING_MS,
 } from './studio/outfitStudioConstants.ts';
-import { buildOutfitExplanation } from '../shared/outfitExplanationBuilder.js';
+import {
+  deduplicateSavedOutfits,
+  doesGarmentMatchOccasion,
+  parseSeasons,
+  resolveBagCarryBadge,
+  resolveEffectiveStudioWeather,
+  resolveGarmentDisplayName,
+  resolveGarmentInspectorSpecs,
+  resolveInspectorMaterialLabel,
+  resolveStudioCityDisplayLabel,
+  sanitizeZeroHangulEn,
+} from './studio/outfitStudioFormatters.ts';
+import {
+  buildInitialStudioSlots,
+  buildSlotsFromHistoryIds,
+  buildSlotsFromSavedOutfit,
+  computeToggledEquipSlots,
+  mapWeatherRecToSlots,
+  readCachedInitialStudioSlots,
+  writeCachedInitialStudioSlots,
+} from './studio/outfitStudioSlots.ts';
+import {
+  buildStudioOutfitExplanation,
+  computeIsActiveVariantCustomEdited,
+  curateStyledRecommendations,
+  readStoredLookStyleConfig,
+  writeStoredLookStyleConfig,
+} from './studio/outfitStudioRecommendations.ts';
 import { matchesGarmentSearchQuery } from '../shared/garmentColorSearch.js';
 
 const AddGarmentModal = lazy(() => import('./AddGarmentModal.jsx'));
@@ -206,801 +212,6 @@ import { ResponsiveSheetModal, TopRightUtilityActions } from './common/AppUI.jsx
 import '../styles/atelierTokens.css';
 import '../styles/sharedClosetWishlist.css';
 import './OutfitWardrobeDrawer.css';
-
-function doesGarmentMatchOccasion(garment, occasionFilter) {
-  if (!occasionFilter || occasionFilter === 'all') return true;
-  if (!garment) return false;
-
-  const formality = String(garment.formality || '')
-    .trim()
-    .toLowerCase();
-  const occasionRaw = String(garment.occasion || '')
-    .trim()
-    .toLowerCase();
-  const blob = [
-    garment.occasion,
-    garment.subcategory,
-    garment.name,
-    garment.name_en,
-    garment.fabric,
-    garment.brand,
-  ]
-    .filter(Boolean)
-    .join(' ');
-
-  if (occasionFilter === 'daily') {
-    if (formality === 'casual' || formality === 'sport') return true;
-    if (occasionRaw.includes('daily') || occasionRaw.includes('데일리') || occasionRaw.includes('casual')) {
-      return true;
-    }
-    if (DAILY_KEYWORDS_RE.test(blob)) return true;
-    return !formality && !FORMAL_KEYWORDS_RE.test(blob);
-  }
-
-  if (occasionFilter === 'office') {
-    if (formality === 'smart') return true;
-    if (
-      occasionRaw.includes('office') ||
-      occasionRaw.includes('오피스') ||
-      occasionRaw.includes('business') ||
-      occasionRaw.includes('출근')
-    ) {
-      return true;
-    }
-    return OFFICE_KEYWORDS_RE.test(blob);
-  }
-
-  if (occasionFilter === 'formal') {
-    if (formality === 'formal') return true;
-    if (
-      occasionRaw.includes('formal') ||
-      occasionRaw.includes('포멀') ||
-      occasionRaw.includes('하객') ||
-      occasionRaw.includes('정장')
-    ) {
-      return true;
-    }
-    return FORMAL_KEYWORDS_RE.test(blob);
-  }
-
-  return true;
-}
-
-function normalizeSeasonToken(raw) {
-  const s = String(raw || '').trim();
-  if (!s) return '';
-  return SEASON_TOKEN_ALIAS[s.toLowerCase()] || s;
-}
-
-function parseSeasons(rawSeasons) {
-  if (Array.isArray(rawSeasons)) {
-    return rawSeasons.map(normalizeSeasonToken).filter(Boolean);
-  }
-  if (typeof rawSeasons === 'string') {
-    const trimmed = rawSeasons.trim();
-    if (!trimmed) return [];
-    if (trimmed.startsWith('[')) {
-      try {
-        const parsed = JSON.parse(trimmed);
-        if (Array.isArray(parsed)) {
-          return parsed.map(normalizeSeasonToken).filter(Boolean);
-        }
-      } catch {
-        // fall through to delimiter split
-      }
-    }
-    return trimmed
-      .split(/[,/|]+/)
-      .map(normalizeSeasonToken)
-      .filter(Boolean);
-  }
-  return [];
-}
-
-function sanitizeZeroHangulEn(value, lang, fallbackEn = '') {
-  const str = String(value ?? '').trim();
-  if (!str) return fallbackEn;
-  if (lang !== 'en') return str;
-  if (!HANGUL_CHAR_RE.test(str)) return str;
-  const localized = localizeGarmentName(str, 'en');
-  if (localized && !HANGUL_CHAR_RE.test(localized)) return localized;
-  const stripped = str
-    .replace(/[\uAC00-\uD7A3\u3131-\u318E]+/g, '')
-    .replace(/\s+/g, ' ')
-    .trim();
-  return stripped || fallbackEn;
-}
-
-function resolveGarmentDisplayName(item, lang) {
-  if (!item) return '';
-  if (lang === 'en' && typeof item.name_en === 'string' && item.name_en.trim()) {
-    const candidate = item.name_en.trim();
-    if (!HANGUL_CHAR_RE.test(candidate)) return candidate;
-  }
-  const localized = localizeGarmentName(item.name, lang);
-  return sanitizeZeroHangulEn(localized, lang, 'Wardrobe Item');
-}
-
-function resolveInspectorSubcategoryLabel(item, lang) {
-  const rawSub = String(item?.subcategory ?? '')
-    .trim()
-    .toLowerCase()
-    .replace(/[\s-]+/g, '_');
-  if (rawSub && SUBCATEGORY_DISPLAY_MAP[rawSub]) {
-    const pair = SUBCATEGORY_DISPLAY_MAP[rawSub];
-    return lang === 'en' ? pair.en : pair.ko;
-  }
-  const rawOriginal = String(item?.subcategory ?? '').trim();
-  if (rawOriginal) {
-    if (lang === 'en') {
-      if (!HANGUL_CHAR_RE.test(rawOriginal)) {
-        return rawOriginal
-          .replace(/_/g, ' ')
-          .replace(/\b\w/g, (ch) => ch.toUpperCase());
-      }
-      return sanitizeZeroHangulEn(localizeGarmentName(rawOriginal, 'en'), 'en', 'Apparel');
-    }
-    return rawOriginal.replace(/_/g, ' ');
-  }
-  const slotKey = item ? mapGarmentToFittingSlot(item) : 'top';
-  const parentKey = resolveParentFittingTab(slotKey);
-  const parentPair = PARENT_CATEGORY_HEADER_LABELS[parentKey] || PARENT_CATEGORY_HEADER_LABELS.top;
-  return lang === 'en' ? parentPair.en : parentPair.ko;
-}
-
-function resolveInspectorMaterialLabel(rawFabric, lang) {
-  const s = String(rawFabric ?? '').trim().toLowerCase();
-  const isEn = lang === 'en';
-  if (!s) return isEn ? 'Cotton Blend' : '코튼 혼방';
-  if (/gabardine|개버딘/.test(s)) return isEn ? 'Cotton Gabardine' : '코튼 개버딘';
-  if (/supima|수피마/.test(s)) return isEn ? 'Supima Cotton' : '수피마 코튼';
-  if (/poplin|포플린/.test(s)) return isEn ? 'Cotton Poplin' : '포플린 코튼';
-  if (/oxford|옥스포드/.test(s)) return isEn ? 'Oxford Cotton' : '옥스포드 코튼';
-  if (/denim|selvedge|데님|셀비지/.test(s)) return isEn ? 'Denim' : '데님';
-  if (/linen|리넨|린넨/.test(s)) return isEn ? 'Linen' : '린넨';
-  if (/merino|메리노/.test(s)) return isEn ? 'Merino Wool' : '메리노 울';
-  if (/cashmere|캐시미어/.test(s)) return isEn ? 'Cashmere' : '캐시미어';
-  if (/goose|down|구스|다운/.test(s)) return isEn ? 'Goose Down' : '구스다운';
-  if (/suede|스웨이드/.test(s)) return isEn ? 'Suede' : '스웨이드';
-  if (/modal|모달/.test(s)) return isEn ? 'Modal' : '모달';
-  if (/nylon|나일론/.test(s)) return isEn ? 'Nylon' : '나일론';
-  if (/cotton|코튼|면/.test(s)) return isEn ? 'Cotton' : '코튼';
-  const fallback = localizeMaterialLabel(rawFabric, lang);
-  return sanitizeZeroHangulEn(fallback, lang, 'Fabric');
-}
-
-function resolveInspectorSeasonLabel(rawSeasons, lang) {
-  const tokens = parseSeasons(rawSeasons);
-  const unique = [];
-  for (const tk of tokens) {
-    if (SEASON_DISPLAY_MAP[tk] && !unique.includes(tk)) {
-      unique.push(tk);
-    }
-  }
-  if (unique.length === 0 || unique.length >= 4) {
-    return tx(lang, '사계절', 'All Seasons');
-  }
-  const labels = unique.map((tk) =>
-    lang === 'en' ? SEASON_DISPLAY_MAP[tk].en : SEASON_DISPLAY_MAP[tk].ko
-  );
-  return lang === 'en' ? labels.join('/') : labels.join('·');
-}
-
-function resolveGarmentInspectorSpecs(item, lang) {
-  const displayName = resolveGarmentDisplayName(item, lang);
-  const rawBrand = String(item?.brand ?? '').trim();
-  const brandLabel = rawBrand
-    ? sanitizeZeroHangulEn(localizeBrandName(rawBrand, lang), lang, 'Ainventory Closet')
-    : tx(lang, '개인 옷장', 'Ainventory Closet');
-  const subcategoryLabel = resolveInspectorSubcategoryLabel(item, lang);
-  const colorHex =
-    typeof item?.color_hex === 'string' && item.color_hex.trim()
-      ? item.color_hex.trim()
-      : '#8E8E93';
-  const rawColor = String(item?.color_name ?? '').trim();
-  const colorLabel = rawColor
-    ? sanitizeZeroHangulEn(localizeColorName(rawColor, lang), lang, 'Neutral')
-    : tx(lang, '뉴트럴', 'Neutral');
-  const materialLabel = resolveInspectorMaterialLabel(item?.fabric, lang);
-  const seasonLabel = resolveInspectorSeasonLabel(item?.seasons, lang);
-
-  return {
-    displayName,
-    brandLabel,
-    subcategoryLabel,
-    colorHex,
-    colorLabel,
-    materialLabel,
-    seasonLabel,
-  };
-}
-
-function mapWeatherRecToSlots(rec, allGarments, weather, options = {}) {
-  const allowOutdoorUmbrella = options?.allowOutdoorUmbrella !== false;
-  const byId = new Map((allGarments || []).map((g) => [Number(g.id), g]));
-  const resolveItem = (raw) => {
-    if (!raw) return null;
-    const candidate = byId.get(Number(raw.id)) || raw;
-    return isWearableStudioGarment(candidate) ? candidate : null;
-  };
-
-  const slotMap = rec?.loadoutBySlot || {};
-  const isChillyOrWindy = Boolean(
-    weather?.isWindy || (typeof weather?.avgTemp === 'number' && weather.avgTemp <= 11)
-  );
-  const isRainyWeather = Boolean(
-    weather?.isRainy || weather?.isRaining || weather?.scenarioKey === 'rainy_cool'
-  );
-
-  const next = { ...EMPTY_STUDIO_SLOTS };
-
-  next.outer = resolveItem(slotMap.outer);
-  next.outer_mid = resolveItem(slotMap.outer_mid);
-  next.onepiece = resolveItem(slotMap.onepiece) || resolveItem(slotMap.dress);
-  const rawTop = resolveItem(slotMap.top);
-  if (!next.onepiece && rawTop && mapGarmentToFittingSlot(rawTop) === 'onepiece') {
-    next.onepiece = rawTop;
-  }
-
-  const hasNonSwimOnepiece = Boolean(next.onepiece && !isSwimwearGarment(next.onepiece));
-  next.top =
-    hasNonSwimOnepiece || (rawTop && mapGarmentToFittingSlot(rawTop) === 'onepiece')
-      ? null
-      : rawTop;
-  next.top_mid = hasNonSwimOnepiece ? null : resolveItem(slotMap.top_mid);
-  next.bottom = hasNonSwimOnepiece ? null : resolveItem(slotMap.bottom);
-  const rawUnderwearTop = resolveItem(slotMap.underwear_top);
-  const rawUnderwear = resolveItem(slotMap.underwear);
-  if (rawUnderwearTop) next.underwear_top = rawUnderwearTop;
-  if (rawUnderwear) {
-    const mappedUwSlot = mapGarmentToDefaultSubSlot(rawUnderwear);
-    if (mappedUwSlot === 'underwear_top' && !next.underwear_top) {
-      next.underwear_top = rawUnderwear;
-    } else if (
-      !next.underwear &&
-      (!next.underwear_top || Number(next.underwear_top.id) !== Number(rawUnderwear.id))
-    ) {
-      next.underwear = rawUnderwear;
-    }
-  }
-  next.shoes = resolveItem(slotMap.shoes);
-
-  const isBottomBeltAllowed = (bottomItem) => {
-    if (!bottomItem || typeof bottomItem !== 'object') return false;
-    const rawDet = bottomItem.garment_details;
-    let det = rawDet && typeof rawDet === 'object' ? rawDet : null;
-    if (!det && typeof bottomItem.garment_details_json === 'string' && bottomItem.garment_details_json.trim()) {
-      try {
-        det = JSON.parse(bottomItem.garment_details_json);
-      } catch {
-        det = null;
-      }
-    }
-    if (det?.belt_compatible === false) return false;
-    if (det?.belt_compatible === true) return true;
-    const waistType = String(det?.waist_type || '').toLowerCase();
-    if (waistType === 'elastic' || waistType === 'drawstring') return false;
-    return true;
-  };
-
-  const candidateAcc = resolveItem(slotMap.accessory);
-  const candidateNeck = resolveItem(slotMap.neckwear) || resolveItem(slotMap.acc_neck);
-  const candidateHead = resolveItem(slotMap.headwear) || resolveItem(slotMap.acc_head);
-  const candidateBelt = resolveItem(slotMap.acc_belt) || resolveItem(slotMap.belt);
-  const candidateUmbrella = allowOutdoorUmbrella
-    ? resolveItem(slotMap.acc_umbrella) ||
-      resolveItem(slotMap.umbrella) ||
-      (isRainyWeather
-        ? (allGarments || []).find((g) => isWearableStudioGarment(g) && isUmbrellaGarment(g)) || null
-        : null)
-    : null;
-
-  if (candidateAcc) {
-    const mappedAccSlot = mapGarmentToDefaultSubSlot(candidateAcc);
-    if (mappedAccSlot !== 'acc_belt' || isBottomBeltAllowed(next.bottom)) {
-      next[mappedAccSlot] = candidateAcc;
-    }
-  }
-  if (candidateBelt && isBottomBeltAllowed(next.bottom) && !next.acc_belt) {
-    next.acc_belt = candidateBelt;
-  }
-  if (candidateNeck && !next.acc_neck) {
-    next.acc_neck = candidateNeck;
-  }
-  if (isChillyOrWindy && candidateHead && !next.acc_head) {
-    next.acc_head = candidateHead;
-  }
-  if (candidateUmbrella) {
-    next.acc_umbrella = candidateUmbrella;
-  }
-
-  const assignedGarmentIds = new Set(
-    Object.values(next)
-      .filter((g) => g && g.id != null)
-      .map((g) => Number(g.id))
-  );
-
-  if (Array.isArray(rec?.items)) {
-    for (const raw of rec.items) {
-      const item = resolveItem(raw);
-      if (!item) continue;
-      const itemId = Number(item.id);
-      if (Number.isFinite(itemId) && assignedGarmentIds.has(itemId)) continue;
-      const defaultKey = mapGarmentToDefaultSubSlot(item);
-      if (defaultKey === 'acc_umbrella' && !allowOutdoorUmbrella) {
-        continue;
-      }
-      if (defaultKey === 'acc_belt' && !isBottomBeltAllowed(next.bottom)) {
-        continue;
-      }
-      if (defaultKey === 'onepiece') {
-        if (!next.onepiece) {
-          next.onepiece = item;
-          assignedGarmentIds.add(itemId);
-          if (!isSwimwearGarment(item)) {
-            next.top = null;
-            next.top_mid = null;
-            next.bottom = null;
-            next.acc_belt = null;
-          }
-        }
-      } else if (defaultKey === 'top' || defaultKey === 'top_mid' || defaultKey === 'bottom') {
-        if (!next[defaultKey] && !(next.onepiece && !isSwimwearGarment(next.onepiece))) {
-          next[defaultKey] = item;
-          assignedGarmentIds.add(itemId);
-        }
-      } else if (!next[defaultKey]) {
-        next[defaultKey] = item;
-        assignedGarmentIds.add(itemId);
-      }
-    }
-  }
-
-  if (next.acc_belt && !isBottomBeltAllowed(next.bottom)) {
-    next.acc_belt = null;
-  }
-
-  return next;
-}
-
-function buildInitialStudioSlots(
-  garments,
-  preEquippedGarment,
-  preferDemoShowcaseLook = false,
-  profileGender = null
-) {
-  const rawWearableList = (Array.isArray(garments) ? garments : []).filter((g) =>
-    isWearableStudioGarment(g)
-  );
-  const normalizedGender =
-    profileGender === 'female' ? 'female' : profileGender === 'male' ? 'male' : null;
-  const genderMatchedList =
-    !preEquippedGarment && !preferDemoShowcaseLook && normalizedGender
-      ? rawWearableList.filter((g) => doesGarmentMatchProfileGender(g, normalizedGender))
-      : rawWearableList;
-  const wearableList = genderMatchedList.length > 0 ? genderMatchedList : rawWearableList;
-  const findFirst = (slotKey) =>
-    wearableList.find((g) => doesGarmentMatchSubSlot(g, slotKey)) || null;
-  const findMatching = (slotKey, pattern) =>
-    wearableList.find(
-      (g) =>
-        doesGarmentMatchSubSlot(g, slotKey) &&
-        pattern.test(
-          `${g.name || ''} ${g.name_en || ''} ${g.subcategory || ''} ${g.color_name || ''} ${g.image_url || ''}`
-        )
-    ) || null;
-
-  if (preEquippedGarment && isWearableStudioGarment(preEquippedGarment)) {
-    const targetSlot = mapGarmentToDefaultSubSlot(preEquippedGarment);
-    const preIsNonSwimOnepiece =
-      targetSlot === 'onepiece' && !isSwimwearGarment(preEquippedGarment);
-    const next = {
-      ...EMPTY_STUDIO_SLOTS,
-      top: preIsNonSwimOnepiece ? null : findFirst('top'),
-      bottom: preIsNonSwimOnepiece ? null : findFirst('bottom'),
-      shoes: findFirst('shoes'),
-    };
-    const pairingItems = Array.isArray(preEquippedGarment.__pairingItems)
-      ? preEquippedGarment.__pairingItems
-      : [];
-    for (const pairItem of pairingItems) {
-      if (!pairItem) continue;
-      const resolvedPair =
-        wearableList.find((g) => Number(g.id) === Number(pairItem.id)) || pairItem;
-      if (resolvedPair && isWearableStudioGarment(resolvedPair)) {
-        const pairSlot = mapGarmentToDefaultSubSlot(resolvedPair);
-        if (pairSlot && pairSlot !== targetSlot) {
-          next[pairSlot] = resolvedPair;
-        }
-      }
-    }
-    next[targetSlot] = preEquippedGarment;
-    return next;
-  }
-
-  if (preferDemoShowcaseLook && wearableList.length > 0) {
-    const showcaseOuter =
-      findMatching('outer', /cyber-black-moto-jacket|크롭.*레더.*모토/i) ||
-      findMatching('outer', /(블랙|black).*(라이더|모토|레더.*자켓|moto|rider|leather)/i) ||
-      findMatching('outer', /(블랙|black).*(보머|자켓|bomber|jacket)/i);
-    const showcaseTop =
-      findMatching('top', /(블랙|black).*(메리노|하프.*터틀넥|터틀넥|모크넥|mockneck|turtleneck)/i) ||
-      findMatching('top', /(차콜|블랙|black).*(모크넥|터틀넥|니트|turtleneck|knit|mock)/i) ||
-      findFirst('top');
-    const showcaseBottom =
-      findMatching('bottom', /cyber-black-belted-pleated-skirt|버클.*벨티드.*플리츠.*미니/i) ||
-      findMatching('bottom', /cyber-black-pleated-skirt|(블랙|black).*(플리츠.*미니|미니.*스커트|pleated.*mini)/i) ||
-      findMatching('bottom', /(블랙|차콜|black).*(스커트|skirt)/i) ||
-      findMatching('bottom', /(블랙|차콜|black).*(카고|팬츠|슬랙스|cargo|pants)/i) ||
-      findFirst('bottom');
-    const showcaseSocks =
-      findMatching('socks', /cyber-black-sheer-stockings|(블랙|black).*(시어.*싸이하이|싸이하이.*스타킹|thigh.?high)/i) ||
-      findMatching('socks', /cyber-black-overknee-stockings|(블랙|black).*(오버니|스타킹|over.?knee|stocking)/i) ||
-      findMatching('socks', /(차콜|블랙|시어|나일론|black|sheer|charcoal)/i) ||
-      findFirst('socks');
-    const showcaseShoes =
-      findMatching('shoes', /cyber-black-combat-boots|(블랙|black).*(레이스업.*컴뱃|컴뱃.*부츠|combat.*boot)/i) ||
-      findMatching('shoes', /cyber-black-platform-walker-boots|(블랙|black).*(플랫폼.*레이스업|워커.*부츠|walker.*boot)/i) ||
-      findMatching('shoes', /(매트 블랙|블랙|black).*(청키|러그솔|첼시|부츠|boot)/i) ||
-      findMatching('shoes', /부츠|boot/i) ||
-      findFirst('shoes');
-    const showcaseBelt = findMatching(
-      'acc_belt',
-      /(블랙|가죽|카프스킨|레더|black|leather).*벨트|belt/i
-    );
-    const showcaseNeck =
-      findMatching('jwl_neck', /cyber-silver-chain-choker|(925.*실버|실버|silver).*(레이어드.*체인|초커|체인|choker|chain)/i) ||
-      findMatching('jwl_neck', /초커|체인|목걸이|choker|chain|necklace/i);
-    return {
-      ...EMPTY_STUDIO_SLOTS,
-      outer: showcaseOuter,
-      top: showcaseTop,
-      bottom: showcaseBottom,
-      socks: showcaseSocks,
-      shoes: showcaseShoes,
-      acc_belt: showcaseBelt,
-      jwl_neck: showcaseNeck,
-    };
-  }
-
-  if (wearableList.length > 0) {
-    const initialTop = findFirst('top');
-    const initialBottom = findFirst('bottom');
-    const initialOnepiece = !initialTop && !initialBottom ? findFirst('onepiece') : null;
-    return {
-      ...EMPTY_STUDIO_SLOTS,
-      top: initialTop,
-      bottom: initialBottom,
-      onepiece: initialOnepiece,
-      shoes: findFirst('shoes'),
-    };
-  }
-
-  return { ...EMPTY_STUDIO_SLOTS };
-}
-
-function readCachedInitialStudioSlots(scopeKey, garments) {
-  if (typeof window === 'undefined' || !window.localStorage || !scopeKey) return null;
-  if (!Array.isArray(garments) || garments.length === 0) return null;
-  try {
-    const raw = window.localStorage.getItem(INITIAL_LOOK_CACHE_KEY);
-    if (!raw) return null;
-    const parsed = JSON.parse(raw);
-    if (!parsed || parsed.scopeKey !== scopeKey || !parsed.slotIds || typeof parsed.slotIds !== 'object') {
-      return null;
-    }
-    const byId = new Map(garments.map((g) => [Number(g.id), g]));
-    const hydrated = { ...EMPTY_STUDIO_SLOTS };
-    let matchedCount = 0;
-    for (const slotKey of ALL_EQUIPPABLE_SLOT_KEYS) {
-      const idNum = Number(parsed.slotIds[slotKey]);
-      if (!Number.isFinite(idNum) || idNum <= 0) continue;
-      const found = byId.get(idNum);
-      if (found && isWearableStudioGarment(found)) {
-        hydrated[slotKey] = found;
-        matchedCount += 1;
-      }
-    }
-    if (matchedCount === 0 || (!hydrated.top && !hydrated.onepiece && !hydrated.bottom)) {
-      return null;
-    }
-    return hydrated;
-  } catch {
-    return null;
-  }
-}
-
-function writeCachedInitialStudioSlots(scopeKey, slotsMap) {
-  if (typeof window === 'undefined' || !window.localStorage || !scopeKey || !slotsMap) return;
-  try {
-    const slotIds = {};
-    let count = 0;
-    for (const slotKey of ALL_EQUIPPABLE_SLOT_KEYS) {
-      const idNum = Number(slotsMap[slotKey]?.id);
-      if (Number.isFinite(idNum) && idNum > 0) {
-        slotIds[slotKey] = idNum;
-        count += 1;
-      }
-    }
-    if (count === 0) return;
-    window.localStorage.setItem(
-      INITIAL_LOOK_CACHE_KEY,
-      JSON.stringify({ scopeKey, slotIds, savedAt: Date.now() })
-    );
-  } catch {
-    // Ignore storage quota errors
-  }
-}
-
-function readStoredLookStyleConfig() {
-  if (typeof window === 'undefined' || !window.localStorage) {
-    return { ...DEFAULT_LOOK_STYLE_CONFIG };
-  }
-  try {
-    const raw = window.localStorage.getItem(LOOK_STYLE_STORAGE_KEY);
-    if (!raw) return { ...DEFAULT_LOOK_STYLE_CONFIG };
-    const parsed = JSON.parse(raw);
-    const look1Style = VALID_LOOK_STYLE_KEYS.has(parsed?.look1Style)
-      ? parsed.look1Style
-      : DEFAULT_LOOK_STYLE_CONFIG.look1Style;
-    const look2Style = VALID_LOOK_STYLE_KEYS.has(parsed?.look2Style)
-      ? parsed.look2Style
-      : DEFAULT_LOOK_STYLE_CONFIG.look2Style;
-    return { look1Style, look2Style };
-  } catch {
-    return { ...DEFAULT_LOOK_STYLE_CONFIG };
-  }
-}
-
-function writeStoredLookStyleConfig(nextConfig) {
-  if (typeof window === 'undefined' || !window.localStorage) return;
-  try {
-    window.localStorage.setItem(LOOK_STYLE_STORAGE_KEY, JSON.stringify(nextConfig));
-  } catch {
-    // ignore storage quota errors
-  }
-}
-
-function normalizeServerVariants(rawRec, preset, isPremium) {
-  const rawVariants = Array.isArray(rawRec?.variants) ? rawRec.variants : [];
-  if (rawVariants.length >= 3) {
-    return applyPaywallToRecommendations([{ ...rawRec, variants: rawVariants }], isPremium)[0].variants;
-  }
-  const primary = {
-    id: `${rawRec?.id || 'look'}_v1`,
-    variantIndex: 0,
-    slotNumber: 1,
-    available: Array.isArray(rawRec?.items) && rawRec.items.length > 0,
-    locked: false,
-    tagKo: VARIANT_SLOT_META[0].tagKo,
-    tagEn: VARIANT_SLOT_META[0].tagEn,
-    title: rawRec?.title || preset.ko,
-    titleEn: rawRec?.titleEn || preset.en,
-    directorTitleKo: rawRec?.directorTitleKo || null,
-    directorTitleEn: rawRec?.directorTitleEn || null,
-    items: Array.isArray(rawRec?.items) ? rawRec.items : [],
-    itemIds: (Array.isArray(rawRec?.items) ? rawRec.items : []).map((it) => Number(it.id)),
-    loadoutBySlot: rawRec?.loadoutBySlot || {},
-    rationale: rawRec?.rationale || '',
-  };
-  return VARIANT_SLOT_META.map((meta, idx) =>
-    idx === 0
-      ? primary
-      : rawVariants[idx]
-        ? { ...rawVariants[idx], locked: !isPremium }
-        : {
-            id: `${rawRec?.id || 'look'}_v${meta.slotNumber}`,
-            variantIndex: idx,
-            slotNumber: meta.slotNumber,
-            available: false,
-            locked: !isPremium,
-            tagKo: meta.tagKo,
-            tagEn: meta.tagEn,
-          }
-  );
-}
-
-function curateStyledRecommendations({
-  rawRecs,
-  garments,
-  weather,
-  lookStyleConfig,
-  allowOutdoorUmbrella = true,
-  isPremium = true,
-  closetOwner = 'sample',
-  personalColorKey = 'autumn_warm',
-  tpoCategory = 'daily',
-  gender = null,
-}) {
-  const safeRaw = Array.isArray(rawRecs) ? rawRecs : [];
-  const normalizedGender =
-    gender === 'female' ? 'female' : gender === 'male' ? 'male' : null;
-  const rawWearable = (Array.isArray(garments) ? garments : []).filter(
-    (g) => isWearableStudioGarment(g) && !isSwimwearGarment(g)
-  );
-  const genderWearable = normalizedGender
-    ? rawWearable.filter((g) => doesGarmentMatchProfileGender(g, normalizedGender))
-    : rawWearable;
-  const wearable = genderWearable.length > 0 ? genderWearable : rawWearable;
-  const lookStyles = [
-    lookStyleConfig?.look1Style || DEFAULT_LOOK_STYLE_CONFIG.look1Style,
-    lookStyleConfig?.look2Style || DEFAULT_LOOK_STYLE_CONFIG.look2Style,
-  ];
-
-  if (wearable.length === 0) {
-    return safeRaw.slice(0, 2).map((rec, idx) => {
-      const styleKey = lookStyles[idx] || DEFAULT_LOOK_STYLE_CONFIG.look1Style;
-      const preset = LOOK_STYLE_PRESETS.find((p) => p.key === styleKey) || LOOK_STYLE_PRESETS[0];
-      return {
-        ...rec,
-        id: rec?.id || `look_${idx + 1}`,
-        stylePreset: styleKey,
-        presetKey: styleKey,
-        styleKey,
-        presetLabelKo: preset.ko,
-        presetLabelEn: preset.en,
-        variants: normalizeServerVariants(rec, preset, isPremium),
-      };
-    });
-  }
-
-  const avgTemp =
-    typeof weather?.avgTemp === 'number' && Number.isFinite(weather.avgTemp)
-      ? weather.avgTemp
-      : typeof weather?.tempMin === 'number' && typeof weather?.tempMax === 'number'
-        ? Math.round(weather.tempMin * 0.45 + weather.tempMax * 0.55)
-        : 13;
-  const tempMin = typeof weather?.tempMin === 'number' ? weather.tempMin : avgTemp - 4;
-  const tempMax = typeof weather?.tempMax === 'number' ? weather.tempMax : avgTemp + 4;
-  const diurnalSwing = tempMax - tempMin;
-  const isRainy = Boolean(
-    weather?.isRainy || weather?.isRaining || weather?.scenarioKey === 'rainy_cool'
-  );
-  const isSnowy = Boolean(weather?.isSnowy || weather?.scenarioKey === 'snowy_winter');
-  const isWindy = Boolean(weather?.isWindy || weather?.scenarioKey === 'windy_gale');
-  const needOuter =
-    (tempMax < 23 && (avgTemp <= 19 || diurnalSwing >= 8)) || isRainy || isWindy || isSnowy;
-  const needWarmAcc = avgTemp <= 9 || (isWindy && avgTemp <= 15);
-  const targetDateStr = weather?.date || getLocalDateKey();
-
-  const weatherCtx = {
-    avgTemp,
-    tempMin,
-    tempMax,
-    diurnalSwing,
-    precipProb: Number(weather?.precipProb ?? (isRainy ? 70 : 10)),
-    windSpeed: Number(weather?.windSpeed ?? (isWindy ? 25 : 8)),
-    cityKey: weather?.cityKey || 'seoul',
-    cityName: weather?.cityName || '서울',
-    condition: weather?.condition || '맑음',
-    isRainy,
-    isSnowy,
-    isWindy,
-    needOuter,
-    needWarmAcc,
-    hasColdWindAlert: weather?.scenarioKey === 'windy_gale' || weather?.scenarioKey === 'winter_cold',
-    hasRainStormAlert: weather?.scenarioKey === 'rainy_cool',
-    hasSnowIceAlert: weather?.scenarioKey === 'snowy_winter',
-    hasExtremeHeatAlert: weather?.scenarioKey === 'summer_heatwave',
-  };
-
-  const usedCoreIdsInLook1 = new Set();
-  const clientCooldownCtx = extractCooldownContext([], targetDateStr);
-
-  return lookStyles.map((styleKey, idx) => {
-    const preset = LOOK_STYLE_PRESETS.find((p) => p.key === styleKey) || LOOK_STYLE_PRESETS[0];
-    const rawRec = safeRaw[idx] || null;
-    const rawPreset = rawRec ? normalizeRecommendationPresetKey(rawRec, '') : '';
-    const rawGenderSafe =
-      !normalizedGender ||
-      genderWearable.length === 0 ||
-      ((Array.isArray(rawRec?.items)
-        ? rawRec.items.every((it) => !it || doesGarmentMatchProfileGender(it, normalizedGender))
-        : true) &&
-        (Array.isArray(rawRec?.variants)
-          ? rawRec.variants.every(
-              (v) =>
-                !Array.isArray(v?.items) ||
-                v.items.every((it) => !it || doesGarmentMatchProfileGender(it, normalizedGender))
-            )
-          : true));
-    const rawMatchedPreset = Boolean(
-      rawRec &&
-        rawPreset === styleKey &&
-        Array.isArray(rawRec.items) &&
-        rawRec.items.length > 0 &&
-        rawGenderSafe
-    );
-
-    if (rawMatchedPreset) {
-      // Preserve server & LLM Director curated outfits (with 3 variants) without discarding!
-      const normalizedVariants = normalizeServerVariants(rawRec, preset, isPremium);
-      const hasHydratedPremiumVariants =
-        !isPremium ||
-        normalizedVariants.every((v, vIdx) => vIdx === 0 || !v.available || Array.isArray(v.items));
-      if (hasHydratedPremiumVariants) {
-        if (idx === 0) {
-          for (const it of rawRec.items) {
-            if (it?.id != null) usedCoreIdsInLook1.add(Number(it.id));
-          }
-        }
-        return {
-          ...rawRec,
-          id: rawRec.id || (idx === 0 ? 'commute' : 'daily'),
-          stylePreset: styleKey,
-          presetKey: styleKey,
-          styleKey,
-          presetLabelKo: preset.ko,
-          presetLabelEn: preset.en,
-          variants: normalizedVariants,
-        };
-      }
-    }
-
-    // Local shared-engine fallback (instant preview when switching dropdown before API response returns)
-    const { candidates } = generateStyledLookCandidates({
-      weatherCtx,
-      garments: wearable,
-      presetKey: styleKey,
-      lookId: rawRec?.id || (idx === 0 ? 'commute' : 'daily'),
-      lookIdx: idx,
-      cooldownCtx: clientCooldownCtx,
-      crossLookExcludeIds: idx === 1 ? usedCoreIdsInLook1 : new Set(),
-      personalColorKey,
-      targetDateStr,
-      closetOwner,
-      tpoCategory,
-      maxCandidates: 8,
-    });
-    const selectedVariants = selectDistinctVariantsFromCandidates(candidates, {
-      targetDateStr,
-      closetOwner,
-      presetKey: styleKey,
-      cityKey: weatherCtx.cityKey,
-      count: 3,
-    }).map((cand) => {
-      if (allowOutdoorUmbrella) return cand;
-      const nextSlotMap = { ...(cand.loadoutBySlot || {}), umbrella: null, acc_umbrella: null };
-      const nextItems = (cand.items || []).filter((g) => !isUmbrellaGarment(g));
-      return { ...cand, loadoutBySlot: nextSlotMap, items: nextItems };
-    });
-
-    const built = buildLookRecommendationPayload({
-      lookId: rawRec?.id || (idx === 0 ? 'commute' : 'daily'),
-      lookIdx: idx,
-      presetKey: styleKey,
-      selectedVariants,
-      weatherCtx,
-      personalColorKey,
-      pcDisplayLabel: personalColorKey,
-      bodyMetrics: null,
-      isPremium,
-    });
-
-    if (built && idx === 0) {
-      for (const it of built.items || []) {
-        if (it?.id != null) usedCoreIdsInLook1.add(Number(it.id));
-      }
-    }
-
-    if (built) return built;
-
-    return {
-      ...(rawRec || {}),
-      id: rawRec?.id || `look_${idx + 1}`,
-      title: preset.ko,
-      stylePreset: styleKey,
-      presetKey: styleKey,
-      styleKey,
-      presetLabelKo: preset.ko,
-      presetLabelEn: preset.en,
-      items: [],
-      itemIds: [],
-      loadoutBySlot: {},
-      variants: normalizeServerVariants(rawRec, preset, isPremium),
-    };
-  });
-}
 
 export default function OutfitStudioView({
   user,
@@ -1101,7 +312,9 @@ export default function OutfitStudioView({
   const [seasonFilter, setSeasonFilter] = useState('all');
   const [searchQuery, setSearchQuery] = useState('');
   const [drawerSearchOpen, setDrawerSearchOpen] = useState(false);
-  const [drawerVisibleCount, setDrawerVisibleCount] = useState(18);
+  const [drawerVisibleCount, setDrawerVisibleCount] = useState(
+    STUDIO_DRAWER_BATCH_CONFIG.initialCount
+  );
   const drawerLoadMoreRef = useRef(null);
   const [selectedInspectorId, setSelectedInspectorId] = useState(
     () => preEquippedGarment?.id ?? null
@@ -1229,7 +442,7 @@ export default function OutfitStudioView({
     goldTitleTimerRef.current = setTimeout(() => {
       setIsGoldTitleWriting(false);
       goldTitleTimerRef.current = null;
-    }, 1250);
+    }, STUDIO_TIMING_MS.goldTitleAnimationMs);
   }, []);
 
   const [economyState, setEconomyState] = useState(() =>
@@ -1806,140 +1019,10 @@ export default function OutfitStudioView({
     initialLookCacheScopeKey,
   ]);
 
-  const weather = useMemo(() => {
-    const raw = weatherPayload?.weather || null;
-    const rawMatchesScenario = Boolean(
-      raw &&
-        raw.scenarioKey === scenarioKey &&
-        (!raw.dayTarget || raw.dayTarget === dayTarget)
-    );
-
-    if (scenarioKey === 'rainy_cool') {
-      return {
-        ...(rawMatchesScenario
-          ? raw
-          : {
-              tempMin: 9,
-              tempMax: 13,
-              avgTemp: 11,
-              cityName: raw?.cityName || '서울',
-            }),
-        scenarioKey: 'rainy_cool',
-        dayTarget,
-        isRainy: true,
-        isRaining: true,
-        isSnowy: false,
-      };
-    }
-    if (scenarioKey === 'winter_cold') {
-      return {
-        ...(rawMatchesScenario
-          ? raw
-          : {
-              tempMin: -10,
-              tempMax: -4,
-              avgTemp: -7,
-              windSpeed: 28,
-              cityName: raw?.cityName || '서울',
-            }),
-        scenarioKey: 'winter_cold',
-        isRainy: false,
-        isSnowy: false,
-        isWindy: true,
-      };
-    }
-    if (scenarioKey === 'snowy_winter') {
-      return {
-        ...(rawMatchesScenario
-          ? raw
-          : {
-              tempMin: -3,
-              tempMax: 1,
-              avgTemp: -1,
-              cityName: raw?.cityName || '서울',
-            }),
-        scenarioKey: 'snowy_winter',
-        isRainy: false,
-        isSnowy: true,
-      };
-    }
-    if (scenarioKey === 'cloudy_overcast') {
-      return {
-        ...(rawMatchesScenario
-          ? raw
-          : {
-              tempMin: 11,
-              tempMax: 16,
-              avgTemp: 13.5,
-              cityName: raw?.cityName || '서울',
-            }),
-        scenarioKey: 'cloudy_overcast',
-        isRainy: false,
-        isSnowy: false,
-      };
-    }
-    if (scenarioKey === 'windy_gale') {
-      return {
-        ...(rawMatchesScenario
-          ? raw
-          : {
-              tempMin: 6,
-              tempMax: 14,
-              avgTemp: 10,
-              windSpeed: 31,
-              cityName: raw?.cityName || '서울',
-            }),
-        scenarioKey: 'windy_gale',
-        isWindy: true,
-        isRainy: false,
-        isSnowy: false,
-      };
-    }
-    if (scenarioKey === 'summer_heatwave') {
-      return {
-        ...(rawMatchesScenario
-          ? raw
-          : {
-              tempMin: 26,
-              tempMax: 34,
-              avgTemp: 31,
-              cityName: raw?.cityName || '서울',
-            }),
-        scenarioKey: 'summer_heatwave',
-        isRainy: false,
-        isSnowy: false,
-      };
-    }
-    if (scenarioKey === 'crisp_autumn' || scenarioKey === 'warm_spring') {
-      return rawMatchesScenario
-        ? { ...raw, scenarioKey, isRainy: false, isSnowy: false }
-        : {
-            tempMin: scenarioKey === 'warm_spring' ? 14 : 8,
-            tempMax: scenarioKey === 'warm_spring' ? 23 : 17,
-            avgTemp: scenarioKey === 'warm_spring' ? 18.5 : 12.5,
-            cityName: raw?.cityName || '서울',
-            scenarioKey,
-            isRainy: false,
-            isSnowy: false,
-          };
-    }
-    if (!rawMatchesScenario) {
-      return {
-        cityName: raw?.cityName || '서울',
-        tempMin: 9,
-        tempMax: 18,
-        avgTemp: 13,
-        condition: dayTarget === 'tomorrow' ? '내일 예보' : '오늘 예보',
-        dayTarget,
-        scenarioKey: 'live',
-        isRainy: false,
-        isRaining: false,
-        isSnowy: false,
-        isWindy: false,
-      };
-    }
-    return { ...raw, scenarioKey: 'live', dayTarget: raw.dayTarget || dayTarget };
-  }, [weatherPayload, scenarioKey, dayTarget]);
+  const weather = useMemo(
+    () => resolveEffectiveStudioWeather(weatherPayload?.weather, scenarioKey, dayTarget),
+    [weatherPayload, scenarioKey, dayTarget]
+  );
 
   const isRainyWeatherActive = Boolean(
     scenarioKey === 'rainy_cool' || weather?.isRainy || weather?.isRaining
@@ -2283,7 +1366,7 @@ export default function OutfitStudioView({
           );
         }
       }
-    }, 320);
+    }, STUDIO_TIMING_MS.streetViewPreloadDelayMs);
 
     return () => window.clearTimeout(timer);
   }, [
@@ -2548,7 +1631,7 @@ export default function OutfitStudioView({
   }, [slots]);
 
   useEffect(() => {
-    setDrawerVisibleCount(18);
+    setDrawerVisibleCount(STUDIO_DRAWER_BATCH_CONFIG.initialCount);
   }, [activeSlotKey, occasionFilter, seasonFilter, searchQuery, mobileSheetOpen]);
 
   useEffect(() => {
@@ -2561,10 +1644,12 @@ export default function OutfitStudioView({
     const observer = new IntersectionObserver(
       (entries) => {
         if (entries.some((entry) => entry.isIntersecting)) {
-          setDrawerVisibleCount((prev) => computeNextVisibleBatch(prev, slotGarments.length, 24));
+          setDrawerVisibleCount((prev) =>
+            computeNextVisibleBatch(prev, slotGarments.length, STUDIO_DRAWER_BATCH_CONFIG.pageSize)
+          );
         }
       },
-      { rootMargin: '280px 0px' }
+      { rootMargin: STUDIO_DRAWER_BATCH_CONFIG.rootMargin }
     );
     observer.observe(sentinel);
     return () => observer.disconnect();
@@ -2619,18 +1704,7 @@ export default function OutfitStudioView({
     return mappedSlots;
   }, []);
 
-  const uniqueSavedOutfits = useMemo(() => {
-    const seen = new Set();
-    const list = [];
-    for (const outfit of savedOutfits) {
-      const key = String(outfit.title || '').trim();
-      if (!key || seen.has(key)) continue;
-      seen.add(key);
-      list.push(outfit);
-      if (list.length >= 6) break;
-    }
-    return list;
-  }, [savedOutfits]);
+  const uniqueSavedOutfits = useMemo(() => deduplicateSavedOutfits(savedOutfits), [savedOutfits]);
 
   const cities = weatherPayload?.cities?.length ? weatherPayload.cities : DEFAULT_CITIES;
   const scenarios = useMemo(() => {
@@ -2718,82 +1792,61 @@ export default function OutfitStudioView({
     );
   }, [activeVariantObj, garments, weather, isEquippedStageOutdoor, stylingPref]);
 
-  const isActiveVariantCustomEdited = useMemo(() => {
-    if (!userEditedFromRec || !effectiveActiveRec || originalVariantItemIds.size === 0) {
-      return false;
-    }
-    const currentIds = new Set(
-      Object.values(slots || {})
-        .filter(Boolean)
-        .map((g) => Number(g.id))
-        .filter((n) => Number.isFinite(n) && n > 0)
-    );
-    if (currentIds.size !== originalVariantItemIds.size) return true;
-    for (const id of currentIds) {
-      if (!originalVariantItemIds.has(id)) return true;
-    }
-    return false;
-  }, [userEditedFromRec, effectiveActiveRec, originalVariantItemIds, slots]);
+  const isActiveVariantCustomEdited = useMemo(
+    () =>
+      computeIsActiveVariantCustomEdited({
+        userEditedFromRec,
+        effectiveActiveRec,
+        originalVariantItemIds,
+        slots,
+      }),
+    [userEditedFromRec, effectiveActiveRec, originalVariantItemIds, slots]
+  );
 
-  const outfitExplanationData = useMemo(() => {
-    if (!explanationPopupOpen) return null;
-    const resolvedStyleKey =
-      effectiveActiveRec?.styleKey ||
-      effectiveActiveRec?.presetKey ||
-      effectiveActiveRec?.stylePreset ||
-      (activeLookIdx === 1 ? lookStyleConfig.look2Style : lookStyleConfig.look1Style);
-    return buildOutfitExplanation({
-      rec: effectiveActiveRec,
-      variant: activeVariantObj,
-      equippedSlots: slots,
+  const outfitExplanationData = useMemo(
+    () =>
+      buildStudioOutfitExplanation({
+        explanationPopupOpen,
+        effectiveActiveRec,
+        activeVariantObj,
+        slots,
+        weather,
+        activeLookIdx,
+        activeVariantIdx,
+        lookStyleConfig,
+        outfitTitle,
+        lang,
+        isActiveVariantCustomEdited,
+        originalVariantItemIds,
+      }),
+    [
+      explanationPopupOpen,
+      effectiveActiveRec,
+      activeVariantObj,
+      slots,
       weather,
-      lookIdx: activeLookIdx,
-      variantIdx: activeVariantIdx,
-      styleKey: resolvedStyleKey,
-      outfitTitle:
-        outfitTitle.trim() ||
-        localizeOutfitTitle(activeVariantObj?.title || effectiveActiveRec?.title, lang) ||
-        '',
-      isCustomEdited: isActiveVariantCustomEdited,
+      activeLookIdx,
+      activeVariantIdx,
+      lookStyleConfig,
+      outfitTitle,
+      lang,
+      isActiveVariantCustomEdited,
       originalVariantItemIds,
-    });
-  }, [
-    explanationPopupOpen,
-    effectiveActiveRec,
-    activeVariantObj,
-    slots,
-    weather,
-    activeLookIdx,
-    activeVariantIdx,
-    lookStyleConfig.look1Style,
-    lookStyleConfig.look2Style,
-    outfitTitle,
-    lang,
-    isActiveVariantCustomEdited,
-    originalVariantItemIds,
-  ]);
+    ]
+  );
 
-  const resolvedCityDisplayLabel = useMemo(() => {
-    if (selectedPlace?.name) {
-      const tpoShort = lang === 'en' ? selectedPlace.tpoLabelEn : selectedPlace.tpoLabelKo;
-      return `${selectedPlace.name} · ${tpoShort}`;
-    }
-    if (cityKey === 'gps') {
-      return gpsCoords?.label || tx(lang, '내 위치', 'My Location');
-    }
-    const matched = cities.find((c) => c.key === cityKey);
-    if (matched?.name) {
-      const koName = String(matched.name).replace(/\s*·\s*/g, ' ').trim();
-      return lang === 'en'
-        ? CITY_EN_NAMES[matched.key] || localizeOutfitTitle(koName, 'en')
-        : koName;
-    }
-    if (weather?.cityName) {
-      const koName = String(weather.cityName).replace(/\s*·\s*/g, ' ').trim();
-      return lang === 'en' ? localizeOutfitTitle(koName, 'en') : koName;
-    }
-    return tx(lang, '서울 중구 명동', 'Seoul · Myeongdong, Jung-gu');
-  }, [selectedPlace, cityKey, gpsCoords, cities, weather, lang]);
+  const resolvedCityDisplayLabel = useMemo(
+    () =>
+      resolveStudioCityDisplayLabel({
+        selectedPlace,
+        cityKey,
+        gpsCoords,
+        cities,
+        weather,
+        lang,
+      }),
+    [selectedPlace, cityKey, gpsCoords, cities, weather, lang]
+  );
 
   const handleSelectCity = (nextCity) => {
     scenarioSnapshotsRef.current = {};
@@ -2864,7 +1917,7 @@ export default function OutfitStudioView({
           setPlaceSearching(false);
         }
       }
-    }, 280);
+    }, STUDIO_TIMING_MS.placeSearchDebounceMs);
   };
 
   const handlePlaceQueryChange = (rawInput) => {
@@ -3084,7 +2137,7 @@ export default function OutfitStudioView({
         const timeoutId = controller
           ? setTimeout(() => {
               controller.abort();
-            }, 5000)
+            }, STUDIO_TIMING_MS.reverseGeocodeTimeoutMs)
           : null;
         try {
           const resp = await fetch(
@@ -3121,7 +2174,7 @@ export default function OutfitStudioView({
         setLocatingGps(false);
         showToast?.(tx(lang, '위치 권한을 확인해 주세요.', 'Please check location permissions.'));
       },
-      { timeout: 6000 }
+      { timeout: STUDIO_TIMING_MS.geolocationTimeoutMs }
     );
   };
 
@@ -3448,7 +2501,6 @@ export default function OutfitStudioView({
         personalColor: preset.personalColor,
       },
     });
-    setStudioSessionKey((k) => k + 1);
   };
 
   const handleLogTomorrowCalendar = async () => {
@@ -3499,14 +2551,11 @@ export default function OutfitStudioView({
   };
 
   const handleToggleEquip = (item) => {
-    const defaultSubSlot = mapGarmentToDefaultSubSlot(item);
-    const isUnderwearItem = defaultSubSlot === 'underwear' || defaultSubSlot === 'underwear_top';
-    const targetSlotKey = isUnderwearItem
-      ? defaultSubSlot
-      : doesGarmentMatchSubSlot(item, activeSlotKey)
-        ? activeSlotKey
-        : defaultSubSlot;
-    const isUnequipping = slots[targetSlotKey]?.id === item.id;
+    const { nextSlots, targetSlotKey, isUnequipping } = computeToggledEquipSlots(
+      slots,
+      item,
+      activeSlotKey
+    );
 
     setSelectedInspectorId(item?.id ?? null);
     userModifiedSlotsRef.current = true;
@@ -3519,28 +2568,6 @@ export default function OutfitStudioView({
       setManualRainUmbrellaCleared(isUnequipping);
     }
     triggerHaptic('selection');
-
-    const nextSlots = {
-      ...slots,
-      [targetSlotKey]: isUnequipping ? null : item,
-    };
-
-    if (!isUnequipping) {
-      if (targetSlotKey === 'onepiece' && !isSwimwearGarment(item)) {
-        // Non-swimwear dress/jumpsuit replaces top, top_mid & bottom cleanly
-        nextSlots.top = null;
-        nextSlots.top_mid = null;
-        nextSlots.bottom = null;
-      } else if (
-        (targetSlotKey === 'top' || targetSlotKey === 'top_mid' || targetSlotKey === 'bottom') &&
-        nextSlots.onepiece &&
-        !isSwimwearGarment(nextSlots.onepiece)
-      ) {
-        // Equipping top, top_mid, or bottom clears a non-swimwear dress (swimwear stays layerable!)
-        nextSlots.onepiece = null;
-      }
-    }
-
     setSlots(nextSlots);
   };
 
@@ -3692,25 +2719,7 @@ export default function OutfitStudioView({
   };
 
   const handleApplySavedOutfit = (outfit) => {
-    const byId = new Map(garments.map((g) => [Number(g.id), g]));
-    const next = { ...EMPTY_STUDIO_SLOTS };
-    for (const rawId of outfit.item_ids || []) {
-      const g = byId.get(Number(rawId));
-      if (!g || !isWearableStudioGarment(g)) continue;
-      const defaultKey = mapGarmentToDefaultSubSlot(g);
-      if (!next[defaultKey]) {
-        next[defaultKey] = g;
-      } else {
-        const oppKey = getOppositeSideSubSlot(defaultKey);
-        if (oppKey && !next[oppKey]) {
-          next[oppKey] = g;
-        }
-      }
-    }
-    if (next.onepiece && !isSwimwearGarment(next.onepiece)) {
-      next.top = null;
-      next.bottom = null;
-    }
+    const next = buildSlotsFromSavedOutfit(outfit, garments);
     userModifiedSlotsRef.current = true;
     setUserEditedFromRec(true);
     setActiveRecId(null);
@@ -3724,28 +2733,15 @@ export default function OutfitStudioView({
 
   const handleRestoreHistorySlots = useCallback(
     (slotGarmentIds) => {
-      if (!slotGarmentIds || typeof slotGarmentIds !== 'object') return false;
-      const entries = Object.entries(slotGarmentIds);
-      if (entries.length === 0) return false;
-      const byId = new Map(garments.map((g) => [Number(g.id), g]));
-      const next = { ...EMPTY_STUDIO_SLOTS };
-      let matchedCount = 0;
-      for (const [slotKey, rawId] of entries) {
-        const g = byId.get(Number(rawId));
-        if (!g || !isWearableStudioGarment(g)) continue;
-        if (ALL_EQUIPPABLE_SLOT_KEYS.includes(slotKey)) {
-          next[slotKey] = g;
-          matchedCount += 1;
-        }
-      }
-      if (matchedCount === 0) return false;
+      const restored = buildSlotsFromHistoryIds(slotGarmentIds, garments);
+      if (!restored) return false;
       userModifiedSlotsRef.current = true;
       setUserEditedFromRec(true);
       setActiveRecId(null);
       setHasExplicitSlotState(true);
-      setManualRainUmbrellaCleared(!next.acc_umbrella);
+      setManualRainUmbrellaCleared(!restored.nextSlots.acc_umbrella);
       triggerHaptic('selection');
-      setSlots(next);
+      setSlots(restored.nextSlots);
       return true;
     },
     [garments]
@@ -4350,22 +3346,16 @@ export default function OutfitStudioView({
                   </span>
                   <span className="atelier-spec-meta-pill">{specs.materialLabel}</span>
                   <span className="atelier-spec-meta-pill">{specs.seasonLabel}</span>
-                  {isBagGarmentItem(inspectedItem) && (() => {
-                    const carrySpec = inferBagCarrySpec(inspectedItem);
-                    const carryLabelMap = {
-                      hand_only: tx(lang, '끈 없음 · 핸드캐리', 'No Strap · Hand Carry'),
-                      shoulder: tx(lang, '끈 있음 · 숄더', 'Strap · Shoulder'),
-                      crossbody: tx(lang, '끈 있음 · 크로스', 'Strap · Crossbody'),
-                      backpack: tx(lang, '끈 있음 · 백팩', 'Dual Straps · Backpack'),
-                      convertible_hand_strap: tx(lang, '끈 있음 · 핸드/숄더', 'Strap · Convertible'),
-                    };
+                  {(() => {
+                    const bagBadge = resolveBagCarryBadge(inspectedItem, lang);
+                    if (!bagBadge) return null;
                     return (
                       <span
                         className="atelier-spec-meta-pill"
-                        data-bag-strap-badge={carrySpec.hasStrap ? 'strap' : 'no-strap'}
-                        data-bag-carry-style={carrySpec.carryStyle}
+                        data-bag-strap-badge={bagBadge.strapBadge}
+                        data-bag-carry-style={bagBadge.carryStyle}
                       >
-                        {carryLabelMap[carrySpec.carryStyle] || carryLabelMap.hand_only}
+                        {bagBadge.label}
                       </span>
                     );
                   })()}
@@ -4506,22 +3496,16 @@ export default function OutfitStudioView({
                 </span>
                 <span className="atelier-spec-meta-pill">{specs.materialLabel}</span>
                 <span className="atelier-spec-meta-pill">{specs.seasonLabel}</span>
-                {isBagGarmentItem(equippedItem) && (() => {
-                  const carrySpec = inferBagCarrySpec(equippedItem);
-                  const carryLabelMap = {
-                    hand_only: tx(lang, '끈 없음 · 핸드캐리', 'No Strap · Hand Carry'),
-                    shoulder: tx(lang, '끈 있음 · 숄더', 'Strap · Shoulder'),
-                    crossbody: tx(lang, '끈 있음 · 크로스', 'Strap · Crossbody'),
-                    backpack: tx(lang, '끈 있음 · 백팩', 'Dual Straps · Backpack'),
-                    convertible_hand_strap: tx(lang, '끈 있음 · 핸드/숄더', 'Strap · Convertible'),
-                  };
+                {(() => {
+                  const bagBadge = resolveBagCarryBadge(equippedItem, lang);
+                  if (!bagBadge) return null;
                   return (
                     <span
                       className="atelier-spec-meta-pill"
-                      data-bag-strap-badge={carrySpec.hasStrap ? 'strap' : 'no-strap'}
-                      data-bag-carry-style={carrySpec.carryStyle}
+                      data-bag-strap-badge={bagBadge.strapBadge}
+                      data-bag-carry-style={bagBadge.carryStyle}
                     >
-                      {carryLabelMap[carrySpec.carryStyle] || carryLabelMap.hand_only}
+                      {bagBadge.label}
                     </span>
                   );
                 })()}
