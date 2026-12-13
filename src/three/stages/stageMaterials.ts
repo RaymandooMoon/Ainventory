@@ -10,7 +10,7 @@
  */
 
 import * as THREE from 'three';
-import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
+import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { isIosSafariRuntime } from '../../utils/iosSafariCompat.ts';
 import type { MoodMode, ThemeMode } from '../ainvtryStageDirector.ts';
 

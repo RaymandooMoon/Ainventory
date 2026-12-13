@@ -122,7 +122,8 @@ import {
 import BackgroundPickerModal from './BackgroundPickerModal.jsx';
 import GarmentObject25D from './GarmentObject25D.jsx';
 import OutfitCategorySilhouetteRail from './OutfitCategorySilhouetteRail.tsx';
-import StoreModal from './StoreModal.jsx';
+import LazyStoreModalHost from './gacha/LazyStoreModalHost.tsx';
+import { prefetchStoreModal } from './gacha/storeModalLoader.ts';
 import Studio25DCanvas from './Studio25DCanvas.jsx';
 import StudioUvSuggestionCard from './StudioUvSuggestionCard.jsx';
 import WeatherDynamicIslandModal from './weather/WeatherDynamicIslandModal.tsx';
@@ -4736,6 +4737,8 @@ export default function OutfitStudioView({
               className={`hig-circle-icon-btn is-subtle store-header-btn ${
                 freeDailyDrawAvailable ? 'has-free-draw' : ''
               }`.trim()}
+              onPointerEnter={prefetchStoreModal}
+              onFocus={prefetchStoreModal}
               onClick={() => {
                 if (!guardUserPermission(user, 'btn:outfits:store')) return;
                 triggerHaptic('selection');
@@ -5698,8 +5701,8 @@ export default function OutfitStudioView({
         }
       />
 
-      {/* In-App Stage Background Store & Tiered Gacha Modal */}
-      <StoreModal
+      {/* In-App Stage Background Store & Tiered Gacha Modal (lazy-loaded on first open) */}
+      <LazyStoreModalHost
         open={storeOpen}
         onClose={() => setStoreOpen(false)}
         lang={lang}
