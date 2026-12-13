@@ -84,6 +84,7 @@ function isPlaceholderSecret(value) {
   if (/^process\.env\.[A-Za-z0-9_]+$/.test(v)) return true;
   if (/^import\.meta\.env\.[A-Za-z0-9_]+$/.test(v)) return true;
   if (/^\$\{[^}]*\}$/.test(v)) return true;
+  if (/^\{env:[A-Za-z0-9_]+\}$/.test(v)) return true;
   if (/^<[^<>]*>$/.test(v)) return true;
   if (
     /^(REPLACE_ME|CHANGE_?ME|YOUR[_-]?[A-Z0-9_-]*[_-]?(?:KEY|TOKEN|HERE)|API[_-]?KEY|SECRET|TOKEN|KEY|TODO|TBD|FIXME|XXX+)$/i.test(
