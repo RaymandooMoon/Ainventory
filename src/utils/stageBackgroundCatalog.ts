@@ -1691,6 +1691,7 @@ export {
   getStageParallaxPlane,
   getStageParallaxSpec,
   isStageParallaxEnabledTier,
+  resolveFixtureParallaxPlane,
   type StageParallaxPlaneRole,
   type StageParallaxPlaneSpec,
   type StageParallaxSpec,

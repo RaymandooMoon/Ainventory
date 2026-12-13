@@ -1,8 +1,9 @@
 /**
  * src/utils/stageParallaxCatalog.ts
  * ---------------------------------------------------------------------------
- * Patch M1 — Nano Banana 3 Parallax asset catalog & pure math helpers for
- * Ainventory's Grade A through S+ curated stage backgrounds (9 scenes).
+ * Patch M1 — Nano Banana 3 Parallax asset catalog, fixture-depth mapping,
+ * and pure transform math helpers for Ainventory's Grade A through S+
+ * curated stage backgrounds (9 scenes).
  *
  * Grade B+/B/C stages intentionally remain classic 2D stages so obtaining
  * Grade A+ / S / S+ delivers an unmistakable spatial-depth upgrade.
@@ -37,6 +38,28 @@ export const PARALLAX_PLANE_SPEEDS = Object.freeze({
 });
 
 const ELIGIBLE_PARALLAX_TIERS = new Set<string>(['S+', 'S', 'A+', 'A']);
+
+/** Physical fixtures baked onto L0 (far back wall / ceiling) rather than L1 midground walls */
+const L0_FIXTURE_EMITTER_IDS = new Set<string>([
+  'cyber_s_arch_back',
+  'cyber_a_center_sign',
+  'hannam_f1',
+  'hannam_f2',
+  'hannam_f3',
+  'hannam_m1',
+  'hannam_m2',
+  'hannam_m3',
+  'hannam_r1',
+  'hannam_r2',
+  'hannam_r3',
+]);
+
+/** Nearest foreground fixtures mounted on S/S+ L2 edge pilasters/walls */
+const L2_FIXTURE_EMITTER_IDS = new Set<string>([
+  'paris_sc_fl',
+  'paris_sc_fr',
+  'cyber_s_sign_l_outer',
+]);
 
 function buildStageParallaxSpec(
   backgroundId: string,
@@ -115,6 +138,13 @@ export function getStageParallaxPlane(
 ): StageParallaxPlaneSpec | null {
   if (!spec) return null;
   return spec.planes.find((plane) => plane.role === role) ?? null;
+}
+
+export function resolveFixtureParallaxPlane(emitterId?: string | null): StageParallaxPlaneRole {
+  if (!emitterId) return 'midground';
+  if (L0_FIXTURE_EMITTER_IDS.has(emitterId)) return 'backdrop';
+  if (L2_FIXTURE_EMITTER_IDS.has(emitterId)) return 'foreground';
+  return 'midground';
 }
 
 export function computeParallaxPlaneTransform(

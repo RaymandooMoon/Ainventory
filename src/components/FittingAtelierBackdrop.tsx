@@ -26,6 +26,7 @@ import { computePlaceBackdropOptics } from '../utils/placeBackdropOptics.ts';
 import {
   getStageParallaxPlane,
   getStageParallaxSpec,
+  resolveFixtureParallaxPlane,
 } from '../utils/stageParallaxCatalog.ts';
 import { scheduleAfterFirstPaint } from '../utils/resourcePriority.ts';
 import { isSaveDataEnabled } from '../hooks/useStageParallaxRig.ts';
@@ -80,6 +81,7 @@ export interface FittingAtelierBackdropProps {
   lightingIntensity?: number;
   heightCm?: number;
   placeBackdrop?: PlaceBackdropVisualProp | null;
+  onParallaxActiveChange?: (active: boolean) => void;
 }
 
 /**
@@ -107,6 +109,7 @@ const FittingAtelierBackdrop = memo(function FittingAtelierBackdrop({
   lightingIntensity = DEFAULT_LIGHTING_INTENSITY,
   heightCm = 172,
   placeBackdrop = null,
+  onParallaxActiveChange,
 }: FittingAtelierBackdropProps) {
   const rootRef = useRef<HTMLDivElement | null>(null);
   const [stageSize, setStageSize] = useState<{ width: number; height: number }>({
@@ -184,6 +187,12 @@ const FittingAtelierBackdrop = memo(function FittingAtelierBackdrop({
   const [parallaxFailedBgId, setParallaxFailedBgId] = useState<string | null>(null);
 
   useEffect(() => {
+    setL0LoadedSrc(null);
+    setL1LoadedSrc(null);
+    setParallaxFailedBgId(null);
+  }, [bgItem.id]);
+
+  useEffect(() => {
     if (!parallaxSpec || hasActivePlaceBackdrop || isSaveDataEnabled()) return undefined;
     return scheduleAfterFirstPaint(() => setParallaxHydrated(true));
   }, [parallaxSpec, hasActivePlaceBackdrop]);
@@ -204,6 +213,10 @@ const FittingAtelierBackdrop = memo(function FittingAtelierBackdrop({
   const parallaxActive = Boolean(
     shouldLoadParallax && l0LoadedSrc === l0Url && l1LoadedSrc === l1Url
   );
+
+  useEffect(() => {
+    onParallaxActiveChange?.(parallaxActive);
+  }, [onParallaxActiveChange, parallaxActive]);
 
   const resolvedOutdoor = typeof isOutdoor === 'boolean' ? isOutdoor : Boolean(bgItem.isOutdoor);
   const effectiveStageWeather = resolvedOutdoor ? effectiveWeather : 'clear';
@@ -600,6 +613,7 @@ const FittingAtelierBackdrop = memo(function FittingAtelierBackdrop({
           >
             {shouldLoadParallax && l0Url && (
               <img
+                key={l0Url}
                 src={l0Url}
                 alt=""
                 draggable={false}
@@ -607,7 +621,7 @@ const FittingAtelierBackdrop = memo(function FittingAtelierBackdrop({
                 decoding="async"
                 onLoad={() => setL0LoadedSrc(l0Url)}
                 onError={() => setParallaxFailedBgId(bgItem.id)}
-                className="atelier-stage-environment-photo atelier-parallax-layer-img"
+                className="atelier-parallax-plane-photo atelier-parallax-layer-img"
               />
             )}
             {resolvedOutdoor && !hasActivePlaceBackdrop && celestialFrame && (
@@ -624,6 +638,7 @@ const FittingAtelierBackdrop = memo(function FittingAtelierBackdrop({
               data-parallax-plane="l1"
             >
               <img
+                key={l1Url}
                 src={l1Url}
                 alt=""
                 draggable={false}
@@ -631,7 +646,7 @@ const FittingAtelierBackdrop = memo(function FittingAtelierBackdrop({
                 decoding="async"
                 onLoad={() => setL1LoadedSrc(l1Url)}
                 onError={() => setParallaxFailedBgId(bgItem.id)}
-                className="atelier-stage-environment-photo atelier-parallax-layer-img"
+                className="atelier-parallax-plane-photo atelier-parallax-layer-img"
               />
             </div>
           )}
@@ -838,71 +853,86 @@ const FittingAtelierBackdrop = memo(function FittingAtelierBackdrop({
               data-fixture-count={String(fixtureEmitters.length)}
             >
               <div className="atelier-photo-cover-frame" style={coverBoxStyle}>
-                <div
-                  className={`atelier-fixture-lights-layer atelier-fixture-glow-layer ${
-                    parallaxActive ? 'atelier-parallax-plane atelier-parallax-plane--l1 is-active' : ''
-                  }`}
-                >
-                  {preparedEmitters.map(({ emitter, isLinear, glowOpacity, baseStyle }) => (
+                {(
+                  [
+                    ['backdrop', 'atelier-parallax-plane--l0'],
+                    ['midground', 'atelier-parallax-plane--l1'],
+                    ['foreground', 'atelier-parallax-plane--l2'],
+                  ] as const
+                ).map(([planeRole, planeCls]) => {
+                  const planeItems = preparedEmitters.filter(
+                    ({ emitter }) => resolveFixtureParallaxPlane(emitter.id) === planeRole
+                  );
+                  if (planeItems.length === 0) return null;
+                  return (
                     <div
-                      key={`${emitter.id}-glow`}
-                      className={`atelier-fixture-emitter is-${emitter.kind} is-glow-pass${emitter.shadeOptics ? ` is-optics-${emitter.shadeOptics}` : ''}`}
-                      data-fixture-id={emitter.id}
-                      data-fixture-kind={emitter.kind}
-                      data-fixture-optics={emitter.shadeOptics || 'default'}
-                      style={{
-                        ...baseStyle,
-                        opacity: glowOpacity,
-                      }}
+                      key={`glow-plane-${planeRole}`}
+                      className={`atelier-fixture-lights-layer atelier-fixture-glow-layer ${
+                        parallaxActive ? `atelier-parallax-plane ${planeCls} is-active` : ''
+                      }`}
                     >
-                      {isLinear && emitter.kind === 'cove-strip' && (
-                        <span className="atelier-fixture-cove-wash" />
-                      )}
-                      {isLinear && emitter.kind === 'bar-sconce' && (
-                        <span className="atelier-fixture-bar-wash" />
-                      )}
-                      {isLinear && emitter.kind === 'neon-tube' && (
-                        <span className="atelier-fixture-neon-tube-bloom" />
-                      )}
-                      {!isLinear && emitter.kind === 'sconce' && (
-                        <>
-                          <span className="atelier-fixture-sconce-cone-up" />
-                          <span className="atelier-fixture-sconce-cone-down" />
-                          <span className="atelier-fixture-halo" />
-                          <span className="atelier-fixture-bulb-spill-top" />
-                          <span className="atelier-fixture-bulb-spill" />
-                        </>
-                      )}
-                      {!isLinear && emitter.kind === 'pendant' && (
-                        <>
-                          <span className="atelier-fixture-pendant-cone" />
-                          <span className="atelier-fixture-halo" />
-                        </>
-                      )}
-                      {!isLinear && emitter.kind === 'spot' && (
-                        <>
-                          <span className="atelier-fixture-spot-beam" />
-                          <span className="atelier-fixture-halo" />
-                        </>
-                      )}
-                      {!isLinear && emitter.kind === 'chandelier' && (
-                        <>
-                          <span className="atelier-fixture-halo" />
-                          <span className="atelier-fixture-chandelier-spark" />
-                        </>
-                      )}
-                      {!isLinear && emitter.kind === 'uplight' && (
-                        <span className="atelier-fixture-uplight-cone" />
-                      )}
-                      {!isLinear && emitter.kind === 'neon-sign' && (
-                        <>
-                          <span className="atelier-fixture-neon-sign-bloom" />
-                          <span className="atelier-fixture-halo" />
-                        </>
-                      )}
+                      {planeItems.map(({ emitter, isLinear, glowOpacity, baseStyle }) => (
+                        <div
+                          key={`${emitter.id}-glow`}
+                          className={`atelier-fixture-emitter is-${emitter.kind} is-glow-pass${emitter.shadeOptics ? ` is-optics-${emitter.shadeOptics}` : ''}`}
+                          data-fixture-id={emitter.id}
+                          data-fixture-kind={emitter.kind}
+                          data-fixture-optics={emitter.shadeOptics || 'default'}
+                          style={{
+                            ...baseStyle,
+                            opacity: glowOpacity,
+                          }}
+                        >
+                          {isLinear && emitter.kind === 'cove-strip' && (
+                            <span className="atelier-fixture-cove-wash" />
+                          )}
+                          {isLinear && emitter.kind === 'bar-sconce' && (
+                            <span className="atelier-fixture-bar-wash" />
+                          )}
+                          {isLinear && emitter.kind === 'neon-tube' && (
+                            <span className="atelier-fixture-neon-tube-bloom" />
+                          )}
+                          {!isLinear && emitter.kind === 'sconce' && (
+                            <>
+                              <span className="atelier-fixture-sconce-cone-up" />
+                              <span className="atelier-fixture-sconce-cone-down" />
+                              <span className="atelier-fixture-halo" />
+                              <span className="atelier-fixture-bulb-spill-top" />
+                              <span className="atelier-fixture-bulb-spill" />
+                            </>
+                          )}
+                          {!isLinear && emitter.kind === 'pendant' && (
+                            <>
+                              <span className="atelier-fixture-pendant-cone" />
+                              <span className="atelier-fixture-halo" />
+                            </>
+                          )}
+                          {!isLinear && emitter.kind === 'spot' && (
+                            <>
+                              <span className="atelier-fixture-spot-beam" />
+                              <span className="atelier-fixture-halo" />
+                            </>
+                          )}
+                          {!isLinear && emitter.kind === 'chandelier' && (
+                            <>
+                              <span className="atelier-fixture-halo" />
+                              <span className="atelier-fixture-chandelier-spark" />
+                            </>
+                          )}
+                          {!isLinear && emitter.kind === 'uplight' && (
+                            <span className="atelier-fixture-uplight-cone" />
+                          )}
+                          {!isLinear && emitter.kind === 'neon-sign' && (
+                            <>
+                              <span className="atelier-fixture-neon-sign-bloom" />
+                              <span className="atelier-fixture-halo" />
+                            </>
+                          )}
+                        </div>
+                      ))}
                     </div>
-                  ))}
-                </div>
+                  );
+                })}
               </div>
             </div>
 
@@ -913,59 +943,74 @@ const FittingAtelierBackdrop = memo(function FittingAtelierBackdrop({
               data-fixture-layer="core"
             >
               <div className="atelier-photo-cover-frame" style={coverBoxStyle}>
-                <div
-                  className={`atelier-fixture-lights-layer atelier-fixture-core-layer ${
-                    parallaxActive ? 'atelier-parallax-plane atelier-parallax-plane--l1 is-active' : ''
-                  }`}
-                >
-                  {preparedEmitters.map(({ emitter, isLinear, coreOpacity, baseStyle }) => (
+                {(
+                  [
+                    ['backdrop', 'atelier-parallax-plane--l0'],
+                    ['midground', 'atelier-parallax-plane--l1'],
+                    ['foreground', 'atelier-parallax-plane--l2'],
+                  ] as const
+                ).map(([planeRole, planeCls]) => {
+                  const planeItems = preparedEmitters.filter(
+                    ({ emitter }) => resolveFixtureParallaxPlane(emitter.id) === planeRole
+                  );
+                  if (planeItems.length === 0) return null;
+                  return (
                     <div
-                      key={`${emitter.id}-core`}
-                      className={`atelier-fixture-emitter is-${emitter.kind} is-core-pass${emitter.shadeOptics ? ` is-optics-${emitter.shadeOptics}` : ''}`}
-                      data-fixture-optics={emitter.shadeOptics || 'default'}
-                      style={{
-                        ...baseStyle,
-                        opacity: coreOpacity,
-                      }}
+                      key={`core-plane-${planeRole}`}
+                      className={`atelier-fixture-lights-layer atelier-fixture-core-layer ${
+                        parallaxActive ? `atelier-parallax-plane ${planeCls} is-active` : ''
+                      }`}
                     >
-                      {isLinear && emitter.kind === 'cove-strip' && (
-                        <span className="atelier-fixture-cove-bar" />
-                      )}
-                      {isLinear && emitter.kind === 'bar-sconce' && (
-                        <span className="atelier-fixture-bar-core" />
-                      )}
-                      {isLinear && emitter.kind === 'neon-tube' && (
-                        <span className="atelier-fixture-neon-tube-core" />
-                      )}
-                      {!isLinear && emitter.kind === 'sconce' && (
-                        <>
-                          <span className="atelier-fixture-shade-core" />
-                          <span className="atelier-fixture-bulb-filament" />
-                          <span className="atelier-fixture-shade-rim-hot" />
-                        </>
-                      )}
-                      {!isLinear && emitter.kind === 'pendant' && (
-                        <>
-                          <span className="atelier-fixture-pendant-core" />
-                          <span className="atelier-fixture-bulb-filament" />
-                          <span className="atelier-fixture-pendant-aperture-rim" />
-                        </>
-                      )}
-                      {!isLinear && emitter.kind === 'chandelier' && (
-                        <span className="atelier-fixture-chandelier-candles" />
-                      )}
-                      {!isLinear && emitter.kind === 'spot' && (
-                        <span className="atelier-fixture-pin-core" />
-                      )}
-                      {!isLinear && emitter.kind === 'uplight' && (
-                        <span className="atelier-fixture-uplight-base" />
-                      )}
-                      {!isLinear && emitter.kind === 'neon-sign' && (
-                        <span className="atelier-fixture-neon-sign-core" />
-                      )}
+                      {planeItems.map(({ emitter, isLinear, coreOpacity, baseStyle }) => (
+                        <div
+                          key={`${emitter.id}-core`}
+                          className={`atelier-fixture-emitter is-${emitter.kind} is-core-pass${emitter.shadeOptics ? ` is-optics-${emitter.shadeOptics}` : ''}`}
+                          data-fixture-optics={emitter.shadeOptics || 'default'}
+                          style={{
+                            ...baseStyle,
+                            opacity: coreOpacity,
+                          }}
+                        >
+                          {isLinear && emitter.kind === 'cove-strip' && (
+                            <span className="atelier-fixture-cove-bar" />
+                          )}
+                          {isLinear && emitter.kind === 'bar-sconce' && (
+                            <span className="atelier-fixture-bar-core" />
+                          )}
+                          {isLinear && emitter.kind === 'neon-tube' && (
+                            <span className="atelier-fixture-neon-tube-core" />
+                          )}
+                          {!isLinear && emitter.kind === 'sconce' && (
+                            <>
+                              <span className="atelier-fixture-shade-core" />
+                              <span className="atelier-fixture-bulb-filament" />
+                              <span className="atelier-fixture-shade-rim-hot" />
+                            </>
+                          )}
+                          {!isLinear && emitter.kind === 'pendant' && (
+                            <>
+                              <span className="atelier-fixture-pendant-core" />
+                              <span className="atelier-fixture-bulb-filament" />
+                              <span className="atelier-fixture-pendant-aperture-rim" />
+                            </>
+                          )}
+                          {!isLinear && emitter.kind === 'chandelier' && (
+                            <span className="atelier-fixture-chandelier-candles" />
+                          )}
+                          {!isLinear && emitter.kind === 'spot' && (
+                            <span className="atelier-fixture-pin-core" />
+                          )}
+                          {!isLinear && emitter.kind === 'uplight' && (
+                            <span className="atelier-fixture-uplight-base" />
+                          )}
+                          {!isLinear && emitter.kind === 'neon-sign' && (
+                            <span className="atelier-fixture-neon-sign-core" />
+                          )}
+                        </div>
+                      ))}
                     </div>
-                  ))}
-                </div>
+                  );
+                })}
               </div>
             </div>
         </>

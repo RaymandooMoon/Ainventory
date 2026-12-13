@@ -5,9 +5,9 @@
  * `NanoBananaParallaxViewport.tsx`.
  *
  * Writes CSS custom properties (`--stage-px`, `--stage-py`) onto a single
- * ancestor stage element so L0 backdrop, OutdoorCelestialSkyLayer, L1 midground,
- * pixel-locked `fixtureEmitters`, and S/S+ L2 foreground planes animate in
- * lockstep with zero React re-renders.
+ * ancestor stage element ONLY when values change (dirty-checked), keeping
+ * L0 backdrop, OutdoorCelestialSkyLayer, L1 midground, pixel-locked fixtures,
+ * and S/S+ L2 foreground planes in lockstep with zero React re-renders.
  */
 
 import { type RefObject, useEffect, useRef } from 'react';
@@ -46,6 +46,8 @@ interface ParallaxRuntimeState {
   gyroActive: boolean;
   curPx: number;
   curPy: number;
+  lastWrittenPx: number;
+  lastWrittenPy: number;
   reducedMotion: boolean;
 }
 
@@ -110,7 +112,13 @@ function attachParallaxListeners(
 
   const onReducedChange = (e: MediaQueryListEvent) => {
     state.reducedMotion = e.matches;
-    if (state.reducedMotion) resetStageVars(hostEl);
+    if (state.reducedMotion) {
+      state.curPx = 0;
+      state.curPy = 0;
+      state.lastWrittenPx = 0;
+      state.lastWrittenPy = 0;
+      resetStageVars(hostEl);
+    }
   };
   const onPointerMove = (e: PointerEvent) => {
     if (state.reducedMotion || e.pointerType === 'touch') return;
@@ -129,15 +137,18 @@ function attachParallaxListeners(
     state.gyroActive = true;
   };
 
+  const docEl = typeof document !== 'undefined' ? document.documentElement : null;
   mq?.addEventListener('change', onReducedChange);
   window.addEventListener('pointermove', onPointerMove, { passive: true });
-  window.addEventListener('pointerleave', onPointerLeave, { passive: true });
+  docEl?.addEventListener('mouseleave', onPointerLeave, { passive: true });
+  window.addEventListener('blur', onPointerLeave, { passive: true });
   window.addEventListener('deviceorientation', onOrientation, { passive: true });
 
   return () => {
     mq?.removeEventListener('change', onReducedChange);
     window.removeEventListener('pointermove', onPointerMove);
-    window.removeEventListener('pointerleave', onPointerLeave);
+    docEl?.removeEventListener('mouseleave', onPointerLeave);
+    window.removeEventListener('blur', onPointerLeave);
     window.removeEventListener('deviceorientation', onOrientation);
   };
 }
@@ -150,7 +161,7 @@ function startParallaxRafLoop(
   let rafId = 0;
   const startTs = performance.now();
   const tick = (now: number) => {
-    if (document.visibilityState !== 'hidden') {
+    if (!state.reducedMotion && document.visibilityState !== 'hidden') {
       const target = computeStageParallaxOffset({
         angleScrollDeg: angleRef.current,
         pointerNormX: state.pointerX,
@@ -165,8 +176,14 @@ function startParallaxRafLoop(
       });
       state.curPx += (target.px - state.curPx) * 0.1;
       state.curPy += (target.py - state.curPy) * 0.1;
-      hostEl.style.setProperty('--stage-px', `${state.curPx.toFixed(2)}px`);
-      hostEl.style.setProperty('--stage-py', `${state.curPy.toFixed(2)}px`);
+      const nextPx = Math.round(state.curPx * 100) / 100;
+      const nextPy = Math.round(state.curPy * 100) / 100;
+      if (nextPx !== state.lastWrittenPx || nextPy !== state.lastWrittenPy) {
+        state.lastWrittenPx = nextPx;
+        state.lastWrittenPy = nextPy;
+        hostEl.style.setProperty('--stage-px', `${nextPx.toFixed(2)}px`);
+        hostEl.style.setProperty('--stage-py', `${nextPy.toFixed(2)}px`);
+      }
     }
     rafId = window.requestAnimationFrame(tick);
   };
@@ -202,6 +219,8 @@ export function useStageParallaxRig({
       gyroActive: false,
       curPx: 0,
       curPy: 0,
+      lastWrittenPx: 0,
+      lastWrittenPy: 0,
       reducedMotion: false,
     };
     const detachListeners = attachParallaxListeners(state, hostEl);

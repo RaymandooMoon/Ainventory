@@ -11,6 +11,7 @@ import {
   getStageParallaxPlane,
   getStageParallaxSpec,
   isStageParallaxEnabledTier,
+  resolveFixtureParallaxPlane,
 } from '../../src/utils/stageParallaxCatalog.ts';
 import { computeStageParallaxOffset } from '../../src/hooks/useStageParallaxRig.ts';
 
@@ -45,10 +46,17 @@ describe('[UPM-STUDIO-04] Patch M1: Nano Banana 3 Stage Parallax Catalog (Grade 
     }
   });
 
-  it('keeps speed multipliers strictly ordered L0 < L1 < L2 with edge-bleed scale > 1', () => {
+  it('keeps speed multipliers strictly ordered L0 < L1 < L2, maps L0/L1/L2 fixture planes accurately, and applies edge-bleed scale > 1', () => {
     assert.ok(PARALLAX_PLANE_SPEEDS.backdrop.speedX < PARALLAX_PLANE_SPEEDS.midground.speedX);
     assert.ok(PARALLAX_PLANE_SPEEDS.midground.speedX < PARALLAX_PLANE_SPEEDS.foreground.speedX);
     assert.ok(PARALLAX_PLANE_SPEEDS.backdrop.edgeBleedScale > 1);
+
+    assert.equal(resolveFixtureParallaxPlane('hannam_f1'), 'backdrop');
+    assert.equal(resolveFixtureParallaxPlane('cyber_s_arch_back'), 'backdrop');
+    assert.equal(resolveFixtureParallaxPlane('cyber_a_center_sign'), 'backdrop');
+    assert.equal(resolveFixtureParallaxPlane('paris_ch_fl'), 'midground');
+    assert.equal(resolveFixtureParallaxPlane('paris_sc_fl'), 'foreground');
+    assert.equal(resolveFixtureParallaxPlane('cyber_s_sign_l_outer'), 'foreground');
 
     const tf = computeParallaxPlaneTransform(10, -5, PARALLAX_PLANE_SPEEDS.midground);
     assert.equal(tf, 'translate3d(6.20px, -2.10px, 0) scale(1.050)');

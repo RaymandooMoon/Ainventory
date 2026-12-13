@@ -3960,12 +3960,13 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
     () => getStageParallaxSpec(resolvedBgItem?.id),
     [resolvedBgItem?.id]
   );
+  const [backdropParallaxReady, setBackdropParallaxReady] = useState(false);
   const stageParallaxEnabled = Boolean(
     stageParallaxSpec && !placeBackdrop?.active && embedVisible
   );
   useStageParallaxRig({
     containerRef: viewerRootRef,
-    enabled: stageParallaxEnabled,
+    enabled: stageParallaxEnabled && backdropParallaxReady,
     angleScrollDeg,
     paused: !embedVisible,
   });
@@ -4039,6 +4040,7 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
         lightingPreset={normalizedLightingPreset}
         lightingIntensity={clampedLightingIntensity}
         placeBackdrop={placeBackdrop}
+        onParallaxActiveChange={setBackdropParallaxReady}
         heightCm={
           bodySpec?.heightCm ??
           resolvedAvatarSpec?.body?.heightCm ??
@@ -4840,13 +4842,19 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
             172
           }
           isOutdoor={isStageOutdoor}
+          isNeonScene={Boolean(stageLightingFrame.isNeonScene || resolvedBgItem.lightingRig?.isNeonScene)}
+          theme={resolvedTheme}
+          timeOfDay={timeOfDay}
           active={Boolean(
             stageParallaxEnabled &&
+              backdropParallaxReady &&
               stageMode === 'ai-vton' &&
-              !canReturnToCharacter
+              !canReturnToCharacter &&
+              !effectiveCompareActive
           )}
           backdropBrightness={stageLightingFrame.backdropBrightness}
           backdropSaturate={stageLightingFrame.backdropSaturate}
+          backdropTintRgba={stageLightingFrame.backdropTintRgba}
         />
       )}
 
