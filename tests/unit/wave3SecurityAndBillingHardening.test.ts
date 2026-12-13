@@ -13,7 +13,7 @@ import { createStorageAdapter } from '../../server/storageAdapter.js';
 
 const SAVED_ENV = {
   NODE_ENV: process.env.NODE_ENV,
-  DATA_DIR: process.env.DATA_DIR,
+  AINVENTORY_DB_PATH: process.env.AINVENTORY_DB_PATH,
   PORTONE_API_SECRET: process.env.PORTONE_API_SECRET,
   PORTONE_WEBHOOK_SECRET: process.env.PORTONE_WEBHOOK_SECRET,
   STRIPE_SECRET_KEY: process.env.STRIPE_SECRET_KEY,
@@ -23,7 +23,7 @@ const SAVED_ENV = {
 
 function restoreEnv() {
   for (const [key, value] of Object.entries(SAVED_ENV)) {
-    if (key === 'DATA_DIR') continue;
+    if (key === 'AINVENTORY_DB_PATH') continue;
     if (value === undefined) delete process.env[key];
     else process.env[key] = value;
   }
@@ -59,15 +59,15 @@ describe('Unit: Wave 3 Security & Billing Hardening (B1, B2, B4, Storage, Apple 
 
   before(async () => {
     isolatedDataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'ainventory-w3-unit-'));
-    process.env.DATA_DIR = isolatedDataDir;
+    process.env.AINVENTORY_DB_PATH = path.join(isolatedDataDir, 'w3-unit.sqlite');
     const apiMod = await import('../../server/api.js');
     resetAppleJwksCacheForTest = apiMod.resetAppleJwksCacheForTest;
     verifyAppleIdentityToken = apiMod.verifyAppleIdentityToken;
   });
 
   after(() => {
-    if (SAVED_ENV.DATA_DIR === undefined) delete process.env.DATA_DIR;
-    else process.env.DATA_DIR = SAVED_ENV.DATA_DIR;
+    if (SAVED_ENV.AINVENTORY_DB_PATH === undefined) delete process.env.AINVENTORY_DB_PATH;
+    else process.env.AINVENTORY_DB_PATH = SAVED_ENV.AINVENTORY_DB_PATH;
     if (isolatedDataDir) fs.rmSync(isolatedDataDir, { recursive: true, force: true });
   });
 
