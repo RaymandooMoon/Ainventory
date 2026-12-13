@@ -28,11 +28,39 @@ export const STAGE_IMAGE_URLS: Record<DevHqSkinMode, string> = {
   'clay-diorama': '/assets/dev-hq/stage-clay-empty-v2.webp?v=5',
 };
 
-export function getPortraitUrl(nickname: string, skin: DevHqSkinMode): string {
-  const slug = String(nickname || '')
+export const KNOWN_PORTRAIT_SLUGS: ReadonlySet<string> = new Set([
+  'aegis',
+  'anchor',
+  'bridge',
+  'canvas',
+  'conduit',
+  'forge',
+  'gavel',
+  'ledger',
+  'mirror',
+  'prism',
+  'pulse',
+  'runway',
+  'spark',
+  'vault',
+  'voxel',
+  'weaver',
+]);
+
+function normalizePortraitSlug(nickname: string): string {
+  return String(nickname || '')
     .trim()
     .toLowerCase()
     .replace(/[^a-z0-9]/g, '');
+}
+
+export function hasPortraitAsset(nickname: string): boolean {
+  const slug = normalizePortraitSlug(nickname);
+  return slug.length > 0 && KNOWN_PORTRAIT_SLUGS.has(slug);
+}
+
+export function getPortraitUrl(nickname: string, skin: DevHqSkinMode): string {
+  const slug = normalizePortraitSlug(nickname);
   const folder = skin === 'pixel-tycoon' ? 'pixel' : 'clay';
   return `/assets/dev-hq/portraits/${folder}/${slug || 'anchor'}.webp?v=7`;
 }

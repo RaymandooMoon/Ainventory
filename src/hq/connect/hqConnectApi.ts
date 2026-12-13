@@ -6,6 +6,7 @@ export interface HqAgentSummary {
   displayName: string;
   toolKind: string;
   appearance: Record<string, string> | null;
+  character?: string | null;
 }
 
 export type HqLoadState =

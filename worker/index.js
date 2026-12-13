@@ -1631,7 +1631,7 @@ async function handleNewsletterUnsubscribe(request, env, ctx, fetchImpl) {
   return buildJsonResponse({ ok: true, status: 'unsubscribed' }, 200, request, env);
 }
 
-const APP_FULL_CSP = [
+const APP_FULL_CSP_DIRECTIVES = [
   "default-src 'self'",
   "script-src 'self' 'wasm-unsafe-eval' blob: https://accounts.google.com/gsi/client",
   "style-src 'self' 'unsafe-inline' https://accounts.google.com/gsi/style",
@@ -1644,7 +1644,29 @@ const APP_FULL_CSP = [
   "object-src 'none'",
   "base-uri 'self'",
   "frame-ancestors 'none'",
-].join('; ');
+];
+
+const APP_FULL_CSP = APP_FULL_CSP_DIRECTIVES.join('; ');
+
+function resolveRealtimeSocketOrigin(env) {
+  const raw = String(env?.HQ_REALTIME_ORIGIN || '').trim();
+  if (!raw) return '';
+  try {
+    const parsed = new URL(raw);
+    if (parsed.protocol !== 'https:' || !parsed.host) return '';
+    return `wss://${parsed.host}`;
+  } catch {
+    return '';
+  }
+}
+
+function buildAppFullCsp(env) {
+  const wsOrigin = resolveRealtimeSocketOrigin(env);
+  if (!wsOrigin) return APP_FULL_CSP;
+  return APP_FULL_CSP_DIRECTIVES.map((directive) =>
+    directive.startsWith('connect-src ') ? `${directive} ${wsOrigin}` : directive
+  ).join('; ');
+}
 
 function copyMultiSetCookieHeaders(sourceHeaders, targetHeaders) {
   if (typeof sourceHeaders?.getSetCookie !== 'function') return;
@@ -1692,6 +1714,7 @@ async function proxyApiRequest(request, env, fetchImpl) {
   const isOpsOrAdminRoute =
     incomingUrl.pathname.startsWith('/api/admin/') || incomingUrl.pathname.startsWith('/api/ops/');
   const isDevHqRoute = incomingUrl.pathname.startsWith('/api/dev-hq/');
+  const isHqRoute = incomingUrl.pathname.startsWith('/api/hq/');
   const isMcpOrOAuthRoute = MCP_AND_OAUTH_EXACT_PATHS.has(incomingUrl.pathname);
   const allowedProxyHeaders = [
     'accept',
@@ -1709,6 +1732,7 @@ async function proxyApiRequest(request, env, fetchImpl) {
     'x-profile-key',
     ...(isOpsOrAdminRoute ? ['x-cbt-batch-token', 'x-ops-token'] : []),
     ...(isDevHqRoute ? ['x-chairman-token'] : []),
+    ...(isHqRoute ? ['x-hq-request'] : []),
   ];
   const forwardHeaders = buildForwardedProxyHeaders(request, incomingUrl, allowedProxyHeaders);
 
@@ -2070,7 +2094,7 @@ export function createWorkerHandler(fetchImpl = fetch) {
           headers.set('Cache-Control', 'no-store, no-cache, must-revalidate');
           headers.set('X-Frame-Options', 'DENY');
           headers.set('Cross-Origin-Opener-Policy', 'same-origin-allow-popups');
-          headers.set('Content-Security-Policy', APP_FULL_CSP);
+          headers.set('Content-Security-Policy', buildAppFullCsp(env));
           headers.set('X-Content-Type-Options', 'nosniff');
           headers.set('Referrer-Policy', 'strict-origin-when-cross-origin');
           headers.set('X-Robots-Tag', 'noindex, nofollow, noai, noimageai');
@@ -2094,7 +2118,7 @@ export function createWorkerHandler(fetchImpl = fetch) {
           headers.set('Cache-Control', 'no-store, no-cache, must-revalidate');
           headers.set('X-Frame-Options', 'DENY');
           headers.set('Cross-Origin-Opener-Policy', 'same-origin-allow-popups');
-          headers.set('Content-Security-Policy', APP_FULL_CSP);
+          headers.set('Content-Security-Policy', buildAppFullCsp(env));
           headers.set('X-Content-Type-Options', 'nosniff');
           headers.set('Referrer-Policy', 'strict-origin-when-cross-origin');
           headers.set('X-Robots-Tag', 'noindex, nofollow, noarchive, nosnippet, noai, noimageai');

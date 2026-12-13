@@ -17,6 +17,7 @@ const EN = {
   getKey: 'Get a key for this AI',
   copied: 'Copied',
   signIn: 'Sign in to connect an AI.',
+  signInGoogle: 'Sign in with Google',
   closed: 'The Mooncrew beta isn’t open yet.',
   noAgents: 'Add an AI first, then come back here.',
   addAgent: 'Add an AI',
@@ -28,6 +29,8 @@ const EN = {
   legalBack: 'Back to Mooncrew',
   legalLanguage: 'English',
   openOffice: 'See your office',
+  openCastingStudio: 'Avatar Studio (up to 3)',
+  firstHireCta: 'Add AI & pick avatars',
 } as const;
 
 export type HqCopyKey = keyof typeof EN;
@@ -43,6 +46,7 @@ const KO: Record<HqCopyKey, string> = {
   getKey: '이 AI의 키 받기',
   copied: '복사했습니다',
   signIn: 'AI를 연결하려면 로그인하세요.',
+  signInGoogle: 'Google로 로그인',
   closed: 'Mooncrew 베타는 아직 열리지 않았습니다.',
   noAgents: '먼저 AI를 추가한 뒤 다시 와 주세요.',
   addAgent: 'AI 추가',
@@ -54,6 +58,8 @@ const KO: Record<HqCopyKey, string> = {
   legalBack: 'Mooncrew로 돌아가기',
   legalLanguage: '한국어',
   openOffice: '내 사무실 보기',
+  openCastingStudio: '아바타 스튜디오 (최대 3명)',
+  firstHireCta: '동료 추가 · 아바타 고르기',
 };
 
 export const HQ_COPY: Readonly<Record<HqLang, Readonly<Record<HqCopyKey, string>>>> = Object.freeze({ en: EN, ko: KO });

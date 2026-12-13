@@ -23,6 +23,7 @@ import {
   DEFAULT_STAGE_FOCUS_U,
 } from './stageCameraMath.ts';
 import { seatedHeightScale } from './execCrewSprites.ts';
+import { SPATIAL_ZONE_HINT_KO, hitTestSpatialInteractiveZone } from './execSpatialHotspots.ts';
 import type { ExecScene } from './execSuiteScene.ts';
 
 /** Pointer, pinch and wheel input for the exec-suite renderer. */
@@ -104,7 +105,16 @@ export function createExecInput(s: ExecScene) {
         pt.y <= st.portalHitBox.y + st.portalHitBox.h;
       const rect = computeStageRect(pt.vpW, pt.vpH);
       const overProp = !overPortal && hitTestInteractiveDeskProp(pt.x, pt.y, rect) !== null;
-      canvas.style.cursor = overPortal || overProp ? 'pointer' : 'grab';
+      const hoverZone =
+        !overPortal && !overProp && rect.drawW > 0 && rect.drawH > 0
+          ? hitTestSpatialInteractiveZone(
+              st.activeRoomId,
+              (pt.x - rect.ox) / rect.drawW,
+              (pt.y - rect.oy) / rect.drawH
+            )
+          : null;
+      canvas.style.cursor = overPortal || overProp || hoverZone !== null ? 'pointer' : 'grab';
+      canvas.title = hoverZone ? SPATIAL_ZONE_HINT_KO[hoverZone] : '';
       return;
     }
 
@@ -259,8 +269,28 @@ export function createExecInput(s: ExecScene) {
         hit = ag;
       }
     }
-    st.selectedId = hit ? hit.bp.id : null;
-    options.onSelectActor?.(hit ? toActorState(hit) : null);
+    if (hit) {
+      st.selectedId = hit.bp.id;
+      options.onSelectActor?.(toActorState(hit));
+      return;
+    }
+
+    // 4. Spatial Direct Manipulation: click window (curtains), coffee bar (break), or Boardroom OLED (monitor)
+    if (rect.drawW > 0 && rect.drawH > 0) {
+      const zone = hitTestSpatialInteractiveZone(
+        st.activeRoomId,
+        (cx - rect.ox) / rect.drawW,
+        (cy - rect.oy) / rect.drawH
+      );
+      if (zone) {
+        soundscape.playCue(zone === 'coffee-bar' ? 'espresso' : 'command');
+        options.onClickSpatialZone?.(zone);
+        return;
+      }
+    }
+
+    st.selectedId = null;
+    options.onSelectActor?.(null);
   };
 
   const onCancel = (e: PointerEvent) => {

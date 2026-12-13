@@ -5,6 +5,12 @@ import './execSuiteSlice.css';
 import { fetchDirectOpenMeteoWeather } from '../../utils/liveWeatherClient.ts';
 import { type DeskPropId, type ExecId } from './execSuiteSceneData.ts';
 import { mountExecSuiteSlice, type PlatformBridgeVisualEvent } from './execSuiteRenderer.ts';
+import {
+  buildExecutiveStatusChips,
+  mapLiveTelemetrySessionsToExecUpdates,
+  type LiveTelemetrySessionDto,
+} from './execLiveTelemetryBridge.ts';
+import type { SpatialInteractiveZone } from './execSpatialHotspots.ts';
 import type { LiveIntegrationStatus } from './officeCanvasOverlays.ts';
 import { type PendingApprovalItem } from './ApprovalCommandInboxDrawer.tsx';
 import { type QueuedCommandItem } from './OfficeIntegrationsDrawer.tsx';
@@ -35,6 +41,10 @@ export function useSliceLiveEffects(s: ReturnType<typeof useSliceCoreState>) {
     setRightDrawer,
     setInboxInitialTab,
     hudHidden,
+    setChairmanAuthenticated,
+    liveTelemetryChips,
+    setLiveTelemetryChips,
+    setSpatialToast,
     setProjectSnapshot,
     setProjectRefreshing,
     setActivityLog,
@@ -56,11 +66,13 @@ export function useSliceLiveEffects(s: ReturnType<typeof useSliceCoreState>) {
     setProbing,
     setBrainModels,
     setAgentBrainProfiles,
+    brainThinkingAgentId,
     latestThinkContextRef,
     approvals,
     notifyIfEnabled,
     nextThinkAtByAgentRef,
     thinkingLockRef,
+    brainAutoDisabledRef,
     triggerAgentBrainThink,
     mooncrewMode,
     mooncrewBasePack,
@@ -84,6 +96,22 @@ export function useSliceLiveEffects(s: ReturnType<typeof useSliceCoreState>) {
           setInboxInitialTab('approvals');
           window.setTimeout(() => setApprovalHighlight(false), 2000);
         }
+      },
+      onClickSpatialZone: (zone: SpatialInteractiveZone) => {
+        if (zone === 'window') {
+          const nextClosed = !ctrlRef.current?.getSnapshot().curtainsClosed;
+          ctrlRef.current?.setCurtainsClosed(nextClosed);
+          setCurtainsClosed(nextClosed);
+          setSpatialToast(nextClosed ? '창문 커튼을 닫았어요.' : '창문 커튼을 열었어요.');
+        } else if (zone === 'coffee-bar') {
+          ctrlRef.current?.triggerAppEvent('espresso-break');
+          ctrlRef.current?.focusPreset('ESPRESSO');
+          setSpatialToast('커피바 휴식을 시작했어요.');
+        } else if (zone === 'oled-wall' && !mooncrewMode && !publicViewMode) {
+          setRightDrawer('monitor');
+          setSpatialToast('실시간 프로젝트 모니터를 열었어요.');
+        }
+        window.setTimeout(() => setSpatialToast(null), 2400);
       },
       onSnapshot: (snap) => {
         setSnapshot(snap);
@@ -129,6 +157,60 @@ export function useSliceLiveEffects(s: ReturnType<typeof useSliceCoreState>) {
     };
   }, [pack.tenant.tenantId, mooncrewMode]);
 
+  // Track A: Sync real Chairman session + live agent-pulse telemetry sessions onto `/dev` executives
+  useEffect(() => {
+    if (mooncrewMode) {
+      setChairmanAuthenticated(false);
+      return undefined;
+    }
+    let cancelled = false;
+    const syncDevHqLiveState = async () => {
+      try {
+        const res = await fetch('/api/dev-hq/state', { credentials: 'include', cache: 'no-store' });
+        if (!res.ok || cancelled) return;
+        const data = (await res.json()) as {
+          chairmanAuthenticated?: boolean;
+          liveOperations?: { activeSessions?: LiveTelemetrySessionDto[] };
+        };
+        if (cancelled) return;
+        const authed = Boolean(data?.chairmanAuthenticated);
+        setChairmanAuthenticated(authed);
+        if (authed) {
+          brainAutoDisabledRef.current = false;
+        }
+        const mapped = mapLiveTelemetrySessionsToExecUpdates(data?.liveOperations?.activeSessions);
+        setLiveTelemetryChips(mapped.chipsByExec);
+        for (const ev of mapped.events) {
+          ctrlRef.current?.handlePlatformBridgeEvent(ev);
+        }
+      } catch {
+        if (!cancelled) setChairmanAuthenticated(false);
+      }
+    };
+    void syncDevHqLiveState();
+    const timer = window.setInterval(() => void syncDevHqLiveState(), 15_000);
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+    };
+  }, [mooncrewMode, setChairmanAuthenticated, setLiveTelemetryChips, brainAutoDisabledRef]);
+
+  // Track C: Display overhead status chips on `/dev` executives (thinking > live pulse > approvals > activity)
+  useEffect(() => {
+    if (mooncrewMode || !snapshot) return;
+    const pendingByActor: Record<string, number> = {};
+    for (const ap of approvals) {
+      pendingByActor[ap.agentId] = (pendingByActor[ap.agentId] || 0) + 1;
+    }
+    const chips = buildExecutiveStatusChips({
+      actors: snapshot.actors,
+      telemetryChips: liveTelemetryChips,
+      pendingApprovalsByActor: pendingByActor,
+      thinkingAgentId: brainThinkingAgentId,
+    });
+    ctrlRef.current?.setActorStatusChips(chips);
+  }, [mooncrewMode, snapshot, approvals, liveTelemetryChips, brainThinkingAgentId]);
+
   // Independent per-agent free-will scheduler: each executive follows their own nextThinkSec rhythm
   useEffect(() => {
     if (publicViewMode || snapshot?.autonomousRoamEnabled === false) return undefined;
@@ -144,7 +226,7 @@ export function useSliceLiveEffects(s: ReturnType<typeof useSliceCoreState>) {
     }
 
     const pollIndependentWills = () => {
-      if (document.visibilityState !== 'visible' || thinkingLockRef.current) return;
+      if (document.visibilityState !== 'visible' || thinkingLockRef.current || brainAutoDisabledRef.current) return;
       const snap = ctrlRef.current?.getSnapshot();
       if (!snap || snap.actors.length === 0) return;
       const now = Date.now();

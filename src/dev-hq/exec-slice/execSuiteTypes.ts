@@ -30,6 +30,7 @@ import {
 } from './execSuiteSceneData.ts';
 import { type OledWarRoomTelemetry } from './officeCanvasOverlays.ts';
 import { type OfficeSoundCue } from './officeSoundscape.ts';
+import { type SpatialInteractiveZone } from './execSpatialHotspots.ts';
 
 export type SliceCameraPreset =
   | 'ALL'
@@ -217,6 +218,7 @@ export type ExecSuiteMountOptions = {
     officePack?: OfficePackManifest;
     onSelectActor?: (actor: ExecLiveActorState | null) => void;
     onClickDeskProp?: (actorId: ExecId, prop: DeskPropId) => void;
+    onClickSpatialZone?: (zone: SpatialInteractiveZone) => void;
     onPeerSpoke?: (event: {
       speakerId: ExecId;
       speakerNickname: string;

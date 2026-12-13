@@ -238,8 +238,8 @@
       "customColor": "#ffffff"
     }
   ],
-  "lastSyncTime": "2026-12-12T04:00:00.000Z",
-  "screenCount": 84,
+  "lastSyncTime": "2026-12-12T05:30:00.000Z",
+  "screenCount": 86,
   "screens": {
     "site-hero-variant-a": {
       "id": "576bdec0e56c4f099df84debd60440c4",
@@ -1679,6 +1679,164 @@
         "html": ".stitch/designs/hq-pix-parts-2-stitch.html"
       },
       "status": "awaiting-selection"
+    },
+    "wardrobe-empty-state-variant-a": {
+      "id": "74120c17d6f14175a161434cc6972490",
+      "sourceScreen": "projects/11505180160165595336/screens/74120c17d6f14175a161434cc6972490",
+      "variantLabel": "WardrobeView Empty States (3-Case) — Variant A (Quiet Editorial Atelier Focus)",
+      "title": "iNVTRY — 옷장 빈 화면 상태 비교 (Empty States)",
+      "screenType": "DESIGN",
+      "deviceType": "MOBILE",
+      "designSystem": "assets/98bc4c44edea4f0898f4a037ca720090",
+      "pair": "wardrobe-empty-state",
+      "direction": "A",
+      "screenLabel": "옷장(WardrobeView) 빈 상태 3종 · A안 (조용한 아틀리에 단일 포커스형)",
+      "width": 780,
+      "height": 2402,
+      "renderWidth": 780,
+      "renderHeight": 2402,
+      "localFiles": {
+        "html": ".stitch/designs/wardrobe-empty-state-variant-a.html",
+        "png": ".stitch/designs/wardrobe-empty-state-variant-a.png"
+      },
+      "syncedAt": "2026-12-12T05:30:00.000Z",
+      "status": "awaiting-selection"
+    },
+    "wardrobe-empty-state-variant-b": {
+      "id": "6fb96ce0410f4645bfe80afca570d98a",
+      "sourceScreen": "projects/11505180160165595336/screens/6fb96ce0410f4645bfe80afca570d98a",
+      "variantLabel": "WardrobeView Empty States (3-Case) — Variant B (Structured 3-State Segment + Action Bento)",
+      "title": "iNVTRY — 옷장 빈 상태 3종 벤토 (내 옷장 · 사고 싶은 옷 · 검색 결과 없음)",
+      "screenType": "DESIGN",
+      "deviceType": "MOBILE",
+      "designSystem": "assets/98bc4c44edea4f0898f4a037ca720090",
+      "pair": "wardrobe-empty-state",
+      "direction": "B",
+      "screenLabel": "옷장(WardrobeView) 빈 상태 3종 · B안 (3상태 세그먼트 + 퀵 액션 벤토형)",
+      "width": 780,
+      "height": 2456,
+      "renderWidth": 780,
+      "renderHeight": 2456,
+      "localFiles": {
+        "html": ".stitch/designs/wardrobe-empty-state-variant-b.html",
+        "png": ".stitch/designs/wardrobe-empty-state-variant-b.png"
+      },
+      "syncedAt": "2026-12-12T05:30:00.000Z",
+      "status": "awaiting-selection"
+    },
+    "mooncrew-office-panel-stitch-a": {
+      "id": "48c39c449afe4dad833346ddaece9d79",
+      "sourceScreen": "projects/11505180160165595336/screens/48c39c449afe4dad833346ddaece9d79",
+      "title": "Mooncrew AI HQ — Dark Monochrome Virtual Office (Variant A: Bottom-Right Collapsible Panel)",
+      "screenType": "DESIGN",
+      "deviceType": "DESKTOP",
+      "designSystem": "assets/98bc4c44edea4f0898f4a037ca720090",
+      "pair": "mooncrew-office-panel-polish",
+      "direction": "A",
+      "screenLabel": "UPM-HQ-06 · Mooncrew 패널 우하단 도킹 + 접기/펼치기 (좌하단 대회의실 이동 포털 비겹침)",
+      "width": 2560,
+      "height": 2048,
+      "files": {
+        "png": ".stitch/designs/mooncrew-office-panel-stitch-a.png",
+        "html": ".stitch/designs/mooncrew-office-panel-stitch-a.html"
+      },
+      "syncedAt": "2026-12-12T06:25:00.000Z",
+      "status": "selected"
+    },
+    "mooncrew-office-panel-stitch-b": {
+      "id": "f482c235ddbf4cebab82f5d52740decb",
+      "sourceScreen": "projects/11505180160165595336/screens/f482c235ddbf4cebab82f5d52740decb",
+      "title": "Mooncrew AI HQ — Dark Monochrome Virtual AI Office (Variant B: Top-Right Side Drawer)",
+      "screenType": "DESIGN",
+      "deviceType": "DESKTOP",
+      "designSystem": "assets/98bc4c44edea4f0898f4a037ca720090",
+      "pair": "mooncrew-office-panel-polish",
+      "direction": "B",
+      "screenLabel": "UPM-HQ-06 · Mooncrew 우상단 세로 사이드 드로어 시안",
+      "width": 2560,
+      "height": 2048,
+      "files": {
+        "png": ".stitch/designs/mooncrew-office-panel-stitch-b.png",
+        "html": ".stitch/designs/mooncrew-office-panel-stitch-b.html"
+      },
+      "syncedAt": "2026-12-12T06:25:00.000Z",
+      "status": "alternative"
+    },
+    "mooncrew-avatar-studio-stitch-a": {
+      "id": "1b7b2fe6ea9744618c7b6a67b50674f1",
+      "sourceScreen": "projects/11505180160165595336/screens/1b7b2fe6ea9744618c7b6a67b50674f1",
+      "title": "Mooncrew — 아바타 선택 및 캐릭터 캐스팅 스튜디오 (Desktop OLED Dark)",
+      "screenType": "DESIGN",
+      "deviceType": "DESKTOP",
+      "designSystem": "assets/98bc4c44edea4f0898f4a037ca720090",
+      "pair": "mooncrew-avatar-casting-phase0",
+      "direction": "A",
+      "screenLabel": "Phase 0 · 3D 클레이 13종 캐스팅 스튜디오 A안 (OLED Noir 2컬럼 워크벤치 · HIG A안 채택)",
+      "width": 2560,
+      "height": 2364,
+      "files": {
+        "png": ".stitch/designs/mooncrew-avatar-studio-stitch-a.png",
+        "html": ".stitch/designs/mooncrew-avatar-studio-stitch-a.html"
+      },
+      "syncedAt": "2026-12-12T06:40:00.000Z",
+      "status": "selected"
+    },
+    "mooncrew-avatar-studio-stitch-b": {
+      "id": "3e00bc372018431d9a5f239f1b45d090",
+      "sourceScreen": "projects/11505180160165595336/screens/3e00bc372018431d9a5f239f1b45d090",
+      "title": "Mooncrew — 2. 아바타 선택 (Atelier Daylight)",
+      "screenType": "DESIGN",
+      "deviceType": "DESKTOP",
+      "designSystem": "assets/98bc4c44edea4f0898f4a037ca720090",
+      "pair": "mooncrew-avatar-casting-phase0",
+      "direction": "B",
+      "screenLabel": "Phase 0 · 3D 클레이 13종 캐스팅 스튜디오 B안 (Atelier Daylight 에디토리얼 시트)",
+      "width": 2560,
+      "height": 3712,
+      "files": {
+        "png": ".stitch/designs/mooncrew-avatar-studio-stitch-b.png",
+        "html": ".stitch/designs/mooncrew-avatar-studio-stitch-b.html"
+      },
+      "syncedAt": "2026-12-12T06:40:00.000Z",
+      "status": "alternative"
+    },
+    "dev-exec-suite-hud-a": {
+      "id": "5328c6ceb318444cad6abb6553ebe4c2",
+      "sourceScreen": "projects/11505180160165595336/screens/5328c6ceb318444cad6abb6553ebe4c2",
+      "title": "iNVTRY (/dev) — Dark Monochrome OLED Executive AI HQ Dashboard",
+      "screenType": "DESIGN",
+      "deviceType": "DESKTOP",
+      "designSystem": "assets/98bc4c44edea4f0898f4a037ca720090",
+      "pair": "dev-exec-suite-hud-upgrade",
+      "direction": "A",
+      "screenLabel": "UPM-OPS-06 · /dev 2-티어 HUD 정제 + 임원 상태 칩 + 의장 관제",
+      "width": 2560,
+      "height": 2048,
+      "files": {
+        "png": ".stitch/designs/dev-exec-suite-hud-a.png",
+        "html": ".stitch/designs/dev-exec-suite-hud-a.html"
+      },
+      "syncedAt": "2026-12-12T06:55:00.000Z",
+      "status": "selected"
+    },
+    "dev-exec-suite-hud-b": {
+      "id": "45acda68598e4ea7adeac8a48c1a6236",
+      "sourceScreen": "projects/11505180160165595336/screens/45acda68598e4ea7adeac8a48c1a6236",
+      "title": "iNVTRY (/dev) — Spectator Showcase Mode (OLED Executive HQ)",
+      "screenType": "DESIGN",
+      "deviceType": "DESKTOP",
+      "designSystem": "assets/98bc4c44edea4f0898f4a037ca720090",
+      "pair": "dev-exec-suite-hud-upgrade",
+      "direction": "B",
+      "screenLabel": "UPM-OPS-06 · /dev 공개 감상 모드 + Mooncrew 쇼룸 전환 카드",
+      "width": 2560,
+      "height": 2048,
+      "files": {
+        "png": ".stitch/designs/dev-exec-suite-hud-b.png",
+        "html": ".stitch/designs/dev-exec-suite-hud-b.html"
+      },
+      "syncedAt": "2026-12-12T06:55:00.000Z",
+      "status": "selected"
     }
   },
   "metadata": {

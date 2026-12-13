@@ -1,0 +1,375 @@
+<!DOCTYPE html>
+
+<html class="dark" lang="ko"><head>
+<meta charset="utf-8"/>
+<meta content="width=device-width, initial-scale=1.0" name="viewport"/>
+<title>Mooncrew AI HQ</title>
+<script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+<link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&display=swap" rel="stylesheet"/>
+<link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&display=swap" rel="stylesheet"/>
+<link href="https://fonts.googleapis.com/css2?family=-apple-system,+BlinkMacSystemFont,+'SF+Pro+Display',+'Pretendard+Variable',+'Pretendard',+system-ui,+sans-serif:wght@100..900&display=swap" rel="stylesheet"/>
+<script id="tailwind-config">
+    tailwind.config = {
+      darkMode: "class",
+      theme: {
+        extend: {
+          "colors": {
+            "muted": "#6E6E73",
+            "primary-fixed": "#e4e2e4",
+            "surface-variant": "#e5e2e1",
+            "on-secondary-fixed": "#1b1b1e",
+            "info": "#1D4ED8",
+            "on-tertiary-fixed": "#1f1a19",
+            "inverse-primary": "#c8c6c8",
+            "tertiary": "#040302",
+            "surface-container-high": "#ebe7e7",
+            "success": "#065F46",
+            "outline-variant": "#c7c6ca",
+            "on-primary": "#ffffff",
+            "on-tertiary": "#ffffff",
+            "surface-container": "#f1edec",
+            "inverse-surface": "#313030",
+            "secondary-fixed": "#e4e2e5",
+            "on-tertiary-container": "#8c8382",
+            "dark-ink": "#F5F5F7",
+            "dark-muted": "#AEAEB2",
+            "atelier-obsidian": "#141413",
+            "danger-surface": "#FEF2F2",
+            "secondary-container": "#e1dfe2",
+            "success-surface": "#ECFDF5",
+            "atelier-ink-light": "#1D1C1A",
+            "on-secondary-container": "#626265",
+            "atelier-sand": "#D8C3A5",
+            "canvas": "#FAFBFD",
+            "on-background": "#1c1b1b",
+            "surface-container-highest": "#e5e2e1",
+            "background": "#fdf8f8",
+            "surface-container-lowest": "#ffffff",
+            "danger": "#B91C1C",
+            "on-primary-fixed": "#1b1b1d",
+            "atelier-cyclorama": "#F4F0E8",
+            "error": "#ba1a1a",
+            "tertiary-fixed": "#ebe0de",
+            "secondary-fixed-dim": "#c7c6c9",
+            "inverse-on-surface": "#f4f0ef",
+            "dark-elevated": "#1C1C1F",
+            "dark-canvas": "#000000",
+            "atelier-packshot": "#F7F7F5",
+            "secondary": "#5e5e61",
+            "primary-fixed-dim": "#c8c6c8",
+            "primary": "#030304",
+            "on-error": "#ffffff",
+            "on-tertiary-fixed-variant": "#4c4544",
+            "surface-container-low": "#f7f3f2",
+            "primary-container": "#1d1d1f",
+            "surface-tint": "#5f5e60",
+            "surface-bright": "#fdf8f8",
+            "surface-dim": "#ddd9d9",
+            "error-container": "#ffdad6",
+            "info-surface": "#EFF6FF",
+            "on-surface-variant": "#46464a",
+            "tertiary-container": "#211c1b",
+            "surface-tertiary": "#E8E8ED",
+            "tertiary-fixed-dim": "#cec4c2",
+            "on-secondary-fixed-variant": "#464649",
+            "dark-surface": "#161618",
+            "outline": "#77767b",
+            "surface": "#F5F5F7",
+            "on-error-container": "#93000a",
+            "on-secondary": "#ffffff",
+            "on-surface": "#1c1b1b",
+            "on-primary-fixed-variant": "#474649",
+            "on-primary-container": "#868587"
+          },
+          "borderRadius": {
+            "DEFAULT": "0.25rem",
+            "lg": "0.5rem",
+            "xl": "0.75rem",
+            "full": "9999px"
+          },
+          "spacing": {
+            "gutter": "16px",
+            "sm": "8px",
+            "space-xs": "4px",
+            "lg": "24px",
+            "xl": "32px",
+            "space-md": "16px",
+            "2xl": "40px",
+            "space-lg": "24px",
+            "touch": "48px",
+            "space-xl": "32px",
+            "space-2xl": "40px",
+            "margin": "24px",
+            "xs": "4px",
+            "space-sm": "8px",
+            "md": "16px"
+          },
+          "fontFamily": {
+            "caption": ["\"-apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Pretendard Variable', 'Pretendard', system-ui, sans-serif\""],
+            "label-md": ["\"-apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Pretendard Variable', 'Pretendard', system-ui, sans-serif\""],
+            "body-md": ["\"-apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Pretendard Variable', 'Pretendard', system-ui, sans-serif\""],
+            "hero": ["\"-apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Pretendard Variable', 'Pretendard', system-ui, sans-serif\""],
+            "headline": ["\"-apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Pretendard Variable', 'Pretendard', system-ui, sans-serif\""],
+            "screen-title": ["\"-apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Pretendard Variable', 'Pretendard', system-ui, sans-serif\""],
+            "mono-metric": ["\"'JetBrains Mono', 'SFMono-Regular', Menlo, Consolas, ui-monospace, monospace\""],
+            "kicker-caps": ["\"-apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Pretendard Variable', 'Pretendard', system-ui, sans-serif\""]
+          },
+          "fontSize": {
+            "caption": ["0.78rem", { "lineHeight": "1.42", "letterSpacing": "-0.008em", "fontWeight": "540" }],
+            "label-md": ["0.8125rem", { "lineHeight": "1.4", "letterSpacing": "-0.01em", "fontWeight": "640" }],
+            "body-md": ["0.9375rem", { "lineHeight": "1.48", "letterSpacing": "-0.014em", "fontWeight": "500" }],
+            "hero": ["2.25rem", { "lineHeight": "1.08", "letterSpacing": "-0.034em", "fontWeight": "750" }],
+            "headline": ["1.125rem", { "lineHeight": "1.24", "letterSpacing": "-0.022em", "fontWeight": "680" }],
+            "screen-title": ["1.75rem", { "lineHeight": "1.12", "letterSpacing": "-0.032em", "fontWeight": "740" }],
+            "mono-metric": ["0.8125rem", { "lineHeight": "1.3", "letterSpacing": "0em", "fontWeight": "600" }],
+            "kicker-caps": ["0.6875rem", { "lineHeight": "1.2", "letterSpacing": "0.085em", "fontWeight": "700" }]
+          }
+        }
+      }
+    }
+  </script>
+<style>
+    .material-symbols-outlined {
+      font-variation-settings: 'FILL' 0, 'wght' 400, 'GRAD' 0, 'opsz' 20;
+    }
+    .tabular-nums {
+      font-variant-numeric: tabular-nums;
+    }
+  </style>
+</head>
+<body class="bg-dark-canvas text-dark-ink antialiased selection:bg-dark-ink selection:text-dark-canvas overflow-hidden">
+<!-- Top Slim Header Bar -->
+<header class="fixed top-0 left-0 right-0 z-40 bg-surface dark:bg-dark-surface/85 backdrop-blur-xl shadow-sm dark:shadow-none">
+<div class="flex justify-between items-center w-full px-lg max-w-7xl mx-auto h-14">
+<div class="flex items-center gap-md">
+<span class="text-headline font-headline text-on-surface dark:text-dark-ink tracking-tight">Mooncrew AI HQ</span>
+<div class="inline-flex items-center gap-sm px-3 py-1 rounded-full bg-dark-elevated border border-dark-ink/15">
+<span class="relative flex h-2 w-2">
+<span class="animate-ping absolute inline-flex h-full w-full rounded-full bg-success-surface opacity-75"></span>
+<span class="relative inline-flex rounded-full h-2 w-2 bg-success-surface"></span>
+</span>
+<span class="font-label-md text-label-md text-dark-ink">LIVE · 내 AI 동료들</span>
+</div>
+</div>
+<div class="flex items-center gap-sm">
+<button aria-label="알림" class="inline-flex items-center justify-center min-h-[44px] px-3 rounded-full text-dark-muted hover:bg-dark-elevated hover:text-dark-ink transition-all duration-200 active:scale-95" type="button">
+<span class="material-symbols-outlined text-[20px]">notifications</span>
+</button>
+</div>
+</div>
+</header>
+<!-- Center Stage: Full-bleed 100vh Isometric Viewport -->
+<main class="relative w-screen h-screen bg-dark-canvas overflow-hidden flex items-center justify-center pt-14">
+<!-- Isometric Room Canvas -->
+<div class="relative w-full h-full flex items-center justify-center transition-transform duration-300 ease-out" id="viewport-stage" style="transform: scale(1);">
+<div class="relative max-w-[1200px] w-full aspect-[1376/768] flex items-center justify-center">
+<img alt="Mooncrew AI HQ Executive Suite" class="w-full h-full object-contain select-none pointer-events-none" src="https://lh3.googleusercontent.com/aida-public/AB6AXuCHjumMAUOSyUYpXjbsXyxRfCXR4Bcq4-gDgzZcQlqyBIOXcss1RwZk3xtVCpzneRGzQqu7a_MEtG8YI-7BgM7siKMhV8_5KQXKG4RkiU7NlX2rzAQDdItnuRdyLYQjHl7l2SIjn-aG3D7Z4cOtg8ot4pwCoy_20QAfCUd9xNBZGGwWGqm1wDQdRn-y5MCM8OmplBTXemPDEBxyrKiHFHNNpEDgrq54At5v6WT75cB6xn1dUpoxsAj0K-zwqi2914I"/>
+<!-- Frosted-glass pill button beside the automatic glass door at bottom-left of the isometric room -->
+<button class="absolute bottom-[18%] left-[18%] inline-flex items-center gap-sm min-h-[44px] px-5 py-2.5 rounded-full bg-atelier-obsidian/75 backdrop-blur-xl border border-dark-ink/20 text-dark-ink font-label-md text-label-md shadow-2xl hover:bg-dark-elevated/90 hover:border-dark-ink/35 transition-all duration-200 active:scale-95" type="button">
+<span>대회의실 이동</span>
+<span aria-hidden="true">→</span>
+</button>
+</div>
+</div>
+<!-- Bottom-Left Unobstructed Zoom Control Pill -->
+<div class="fixed bottom-lg left-lg z-30 inline-flex items-center rounded-full bg-atelier-obsidian/85 backdrop-blur-xl border border-dark-ink/15 p-1 shadow-2xl">
+<button aria-label="축소" class="inline-flex items-center justify-center min-w-[44px] min-h-[44px] rounded-full text-dark-ink hover:bg-dark-elevated transition-all duration-200 active:scale-95 font-headline text-headline" id="zoom-out" type="button">−</button>
+<span class="px-3 font-mono-metric text-mono-metric text-dark-ink tabular-nums select-none" id="zoom-value">100%</span>
+<button aria-label="확대" class="inline-flex items-center justify-center min-w-[44px] min-h-[44px] rounded-full text-dark-ink hover:bg-dark-elevated transition-all duration-200 active:scale-95 font-headline text-headline" id="zoom-in" type="button">+</button>
+</div>
+<!-- Top-Right Collapsible Side Drawer -->
+<aside class="fixed top-[72px] right-lg z-30 w-[360px] max-h-[calc(100vh-88px)] flex flex-col rounded-2xl bg-atelier-obsidian/85 backdrop-blur-xl border border-dark-ink/15 shadow-2xl overflow-hidden transition-all duration-300" id="side-drawer">
+<!-- Drawer Header -->
+<div class="flex items-center justify-between px-5 py-4 border-b border-dark-ink/10 shrink-0">
+<div class="flex items-center gap-sm">
+<h2 class="font-headline text-headline text-dark-ink tabular-nums">승인 요청 <span id="pending-count">2</span>건</h2>
+<span class="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-dark-elevated border border-dark-ink/15 font-caption text-caption text-dark-muted">
+<span class="w-1.5 h-1.5 rounded-full bg-success-surface"></span>
+            실시간
+          </span>
+</div>
+<button class="inline-flex items-center justify-center min-h-[44px] px-3 rounded-full font-label-md text-label-md text-dark-muted hover:text-dark-ink hover:bg-dark-elevated transition-all duration-200" id="drawer-toggle" type="button">
+          접기
+        </button>
+</div>
+<!-- Drawer Body -->
+<div class="flex-1 overflow-y-auto p-5 space-y-6" id="drawer-body">
+<!-- Upper Section: Pending Approvals -->
+<section aria-label="승인 요청 목록" class="space-y-3">
+<!-- Card 1 -->
+<div class="approval-card p-4 rounded-xl bg-dark-elevated/80 border border-dark-ink/10 space-y-3 transition-all duration-200">
+<div class="flex items-start justify-between gap-2">
+<div>
+<p class="font-label-md text-label-md text-dark-ink">Claude · 프로덕션 배포 승인</p>
+<p class="font-caption text-caption text-dark-muted mt-1">v2.4.1 핫픽스 릴리스 체크리스트 완료</p>
+</div>
+<span class="font-mono-metric text-mono-metric text-dark-muted tabular-nums shrink-0">방금 전</span>
+</div>
+<div class="flex items-center gap-sm pt-1">
+<button class="flex-1 min-h-[44px] rounded-full bg-dark-ink text-dark-canvas font-label-md text-label-md hover:opacity-90 transition-all duration-200 active:scale-95" onclick="handleApproval(this)" type="button">승인</button>
+<button class="flex-1 min-h-[44px] rounded-full bg-transparent border border-dark-ink/20 text-dark-ink font-label-md text-label-md hover:bg-dark-ink/10 transition-all duration-200 active:scale-95" onclick="handleApproval(this)" type="button">거절</button>
+</div>
+</div>
+<!-- Card 2 -->
+<div class="approval-card p-4 rounded-xl bg-dark-elevated/80 border border-dark-ink/10 space-y-3 transition-all duration-200">
+<div class="flex items-start justify-between gap-2">
+<div>
+<p class="font-label-md text-label-md text-dark-ink">Cursor · DB 마이그레이션 검토</p>
+<p class="font-caption text-caption text-dark-muted mt-1">users_sessions 인덱스 스키마 변경</p>
+</div>
+<span class="font-mono-metric text-mono-metric text-dark-muted tabular-nums shrink-0">3분 전</span>
+</div>
+<div class="flex items-center gap-sm pt-1">
+<button class="flex-1 min-h-[44px] rounded-full bg-dark-ink text-dark-canvas font-label-md text-label-md hover:opacity-90 transition-all duration-200 active:scale-95" onclick="handleApproval(this)" type="button">승인</button>
+<button class="flex-1 min-h-[44px] rounded-full bg-transparent border border-dark-ink/20 text-dark-ink font-label-md text-label-md hover:bg-dark-ink/10 transition-all duration-200 active:scale-95" onclick="handleApproval(this)" type="button">거절</button>
+</div>
+</div>
+</section>
+<!-- Divider -->
+<div class="h-px bg-dark-ink/10"></div>
+<!-- Lower Section: 캐릭터 고르기 -->
+<section aria-label="캐릭터 고르기" class="space-y-4">
+<div class="flex items-center justify-between">
+<h3 class="font-headline text-headline text-dark-ink">캐릭터 고르기</h3>
+</div>
+<!-- AI Selector Segmented Buttons -->
+<div class="grid grid-cols-2 p-1 rounded-full bg-dark-canvas/60 border border-dark-ink/10">
+<button class="ai-tab min-h-[44px] rounded-full bg-dark-elevated text-dark-ink font-label-md text-label-md transition-all duration-200" onclick="selectAI(this, 'Claude')" type="button">Claude</button>
+<button class="ai-tab min-h-[44px] rounded-full text-dark-muted hover:text-dark-ink font-label-md text-label-md transition-all duration-200" onclick="selectAI(this, 'Cursor')" type="button">Cursor</button>
+</div>
+<!-- Avatar Thumbnails Grid -->
+<div class="grid grid-cols-4 gap-sm">
+<!-- 자동 (Auto) -->
+<button class="avatar-btn group flex flex-col items-center justify-center min-h-[72px] p-2 rounded-xl bg-dark-elevated border-2 border-dark-ink text-dark-ink transition-all duration-200" onclick="selectAvatar(this)" type="button">
+<span class="material-symbols-outlined text-[22px] mb-1">auto_awesome</span>
+<span class="font-caption text-caption">자동</span>
+</button>
+<!-- Porcelain / Monochrome Avatar Options -->
+<button class="avatar-btn group flex flex-col items-center justify-center min-h-[72px] p-2 rounded-xl bg-dark-elevated/50 border border-dark-ink/10 hover:border-dark-ink/30 text-dark-muted hover:text-dark-ink transition-all duration-200" onclick="selectAvatar(this)" type="button">
+<div class="w-7 h-7 rounded-full bg-atelier-packshot border border-dark-ink/20 mb-1 flex items-center justify-center text-dark-canvas">
+<span class="material-symbols-outlined text-[16px]">face</span>
+</div>
+<span class="font-caption text-caption">포슬린</span>
+</button>
+<button class="avatar-btn group flex flex-col items-center justify-center min-h-[72px] p-2 rounded-xl bg-dark-elevated/50 border border-dark-ink/10 hover:border-dark-ink/30 text-dark-muted hover:text-dark-ink transition-all duration-200" onclick="selectAvatar(this)" type="button">
+<div class="w-7 h-7 rounded-full bg-dark-surface border border-dark-ink/25 mb-1 flex items-center justify-center text-dark-ink">
+<span class="material-symbols-outlined text-[16px]">smart_toy</span>
+</div>
+<span class="font-caption text-caption">모노</span>
+</button>
+<button class="avatar-btn group flex flex-col items-center justify-center min-h-[72px] p-2 rounded-xl bg-dark-elevated/50 border border-dark-ink/10 hover:border-dark-ink/30 text-dark-muted hover:text-dark-ink transition-all duration-200" onclick="selectAvatar(this)" type="button">
+<div class="w-7 h-7 rounded-full bg-atelier-sand/80 border border-dark-ink/20 mb-1 flex items-center justify-center text-dark-canvas">
+<span class="material-symbols-outlined text-[16px]">psychology</span>
+</div>
+<span class="font-caption text-caption">샌드</span>
+</button>
+<button class="avatar-btn group flex flex-col items-center justify-center min-h-[72px] p-2 rounded-xl bg-dark-elevated/50 border border-dark-ink/10 hover:border-dark-ink/30 text-dark-muted hover:text-dark-ink transition-all duration-200" onclick="selectAvatar(this)" type="button">
+<div class="w-7 h-7 rounded-full bg-dark-canvas border border-dark-ink/30 mb-1 flex items-center justify-center text-dark-ink">
+<span class="material-symbols-outlined text-[16px]">terminal</span>
+</div>
+<span class="font-caption text-caption">옵시디언</span>
+</button>
+<button class="avatar-btn group flex flex-col items-center justify-center min-h-[72px] p-2 rounded-xl bg-dark-elevated/50 border border-dark-ink/10 hover:border-dark-ink/30 text-dark-muted hover:text-dark-ink transition-all duration-200" onclick="selectAvatar(this)" type="button">
+<div class="w-7 h-7 rounded-full bg-atelier-cyclorama border border-dark-ink/20 mb-1 flex items-center justify-center text-dark-canvas">
+<span class="material-symbols-outlined text-[16px]">architecture</span>
+</div>
+<span class="font-caption text-caption">스튜디오</span>
+</button>
+<button class="avatar-btn group flex flex-col items-center justify-center min-h-[72px] p-2 rounded-xl bg-dark-elevated/50 border border-dark-ink/10 hover:border-dark-ink/30 text-dark-muted hover:text-dark-ink transition-all duration-200" onclick="selectAvatar(this)" type="button">
+<div class="w-7 h-7 rounded-full bg-dark-muted/30 border border-dark-ink/20 mb-1 flex items-center justify-center text-dark-ink">
+<span class="material-symbols-outlined text-[16px]">deployed_code</span>
+</div>
+<span class="font-caption text-caption">큐브</span>
+</button>
+<button class="avatar-btn group flex flex-col items-center justify-center min-h-[72px] p-2 rounded-xl bg-dark-elevated/50 border border-dark-ink/10 hover:border-dark-ink/30 text-dark-muted hover:text-dark-ink transition-all duration-200" onclick="selectAvatar(this)" type="button">
+<div class="w-7 h-7 rounded-full bg-dark-elevated border border-dark-ink/20 mb-1 flex items-center justify-center text-dark-ink">
+<span class="material-symbols-outlined text-[16px]">tune</span>
+</div>
+<span class="font-caption text-caption">커스텀</span>
+</button>
+</div>
+<!-- Footer Link -->
+<div class="pt-2 flex justify-end">
+<a class="inline-flex items-center gap-1 min-h-[44px] px-2 font-label-md text-label-md text-dark-muted hover:text-dark-ink transition-colors duration-200" href="#">
+<span>AI 연결 관리</span>
+<span class="material-symbols-outlined text-[16px]">chevron_right</span>
+</a>
+</div>
+</section>
+</div>
+</aside>
+</main>
+<script>
+    // Zoom Controls
+    let zoomLevel = 100;
+    const stage = document.getElementById('viewport-stage');
+    const zoomValue = document.getElementById('zoom-value');
+
+    document.getElementById('zoom-in').addEventListener('click', () => {
+      if (zoomLevel < 150) {
+        zoomLevel += 10;
+        updateZoom();
+      }
+    });
+
+    document.getElementById('zoom-out').addEventListener('click', () => {
+      if (zoomLevel > 60) {
+        zoomLevel -= 10;
+        updateZoom();
+      }
+    });
+
+    function updateZoom() {
+      stage.style.transform = `scale(${zoomLevel / 100})`;
+      zoomValue.textContent = `${zoomLevel}%`;
+    }
+
+    // Drawer Collapse Toggle
+    const drawerToggle = document.getElementById('drawer-toggle');
+    const drawerBody = document.getElementById('drawer-body');
+    let isCollapsed = false;
+
+    drawerToggle.addEventListener('click', () => {
+      isCollapsed = !isCollapsed;
+      if (isCollapsed) {
+        drawerBody.classList.add('hidden');
+        drawerToggle.textContent = '펼치기';
+      } else {
+        drawerBody.classList.remove('hidden');
+        drawerToggle.textContent = '접기';
+      }
+    });
+
+    // Approval Card Interaction
+    function handleApproval(btn) {
+      const card = btn.closest('.approval-card');
+      card.style.opacity = '0';
+      card.style.transform = 'translateX(12px)';
+      setTimeout(() => {
+        card.remove();
+        const remaining = document.querySelectorAll('.approval-card').length;
+        document.getElementById('pending-count').textContent = remaining;
+      }, 200);
+    }
+
+    // AI Segmented Control
+    function selectAI(btn) {
+      document.querySelectorAll('.ai-tab').forEach(tab => {
+        tab.classList.remove('bg-dark-elevated', 'text-dark-ink');
+        tab.classList.add('text-dark-muted');
+      });
+      btn.classList.add('bg-dark-elevated', 'text-dark-ink');
+      btn.classList.remove('text-dark-muted');
+    }
+
+    // Avatar Selection
+    function selectAvatar(btn) {
+      document.querySelectorAll('.avatar-btn').forEach(item => {
+        item.classList.remove('border-2', 'border-dark-ink', 'text-dark-ink', 'bg-dark-elevated');
+        item.classList.add('border', 'border-dark-ink/10', 'text-dark-muted', 'bg-dark-elevated/50');
+      });
+      btn.classList.remove('border', 'border-dark-ink/10', 'text-dark-muted', 'bg-dark-elevated/50');
+      btn.classList.add('border-2', 'border-dark-ink', 'text-dark-ink', 'bg-dark-elevated');
+    }
+  </script>
+</body></html>

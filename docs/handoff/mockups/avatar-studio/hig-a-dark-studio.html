@@ -1,0 +1,763 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <title>Mooncrew — 아바타 캐스팅 스튜디오 (Apple HIG A안 · OLED Noir)</title>
+  <style>
+    :root {
+      --bg: #000000;
+      --surface-1: #121214;
+      --surface-2: #1C1C1E;
+      --surface-3: #262629;
+      --ink: #F5F5F7;
+      --ink-2: #AEAEB2;
+      --ink-3: #8E8E93;
+      --hairline: rgba(245, 245, 247, 0.10);
+      --hairline-strong: rgba(245, 245, 247, 0.22);
+      --sand: #D8C3A5;
+      --sand-soft: rgba(216, 195, 165, 0.14);
+      --live: #4ADE80;
+      --font: -apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Pretendard Variable', 'Pretendard', Inter, system-ui, sans-serif;
+      --mono: ui-monospace, 'SF Mono', Menlo, monospace;
+    }
+    * { box-sizing: border-box; }
+    html, body {
+      margin: 0;
+      min-height: 100dvh;
+      background: var(--bg);
+      color: var(--ink);
+      font-family: var(--font);
+      -webkit-font-smoothing: antialiased;
+    }
+    button, input { font-family: inherit; }
+
+    /* Top bar: 8pt grid, 56px height */
+    .topbar {
+      position: sticky;
+      top: 0;
+      z-index: 30;
+      display: grid;
+      grid-template-columns: 1fr auto 1fr;
+      align-items: center;
+      gap: 16px;
+      height: 56px;
+      padding: 0 24px;
+      background: rgba(0, 0, 0, 0.84);
+      backdrop-filter: blur(20px) saturate(180%);
+      border-bottom: 1px solid var(--hairline);
+    }
+    .brand {
+      display: inline-flex;
+      align-items: center;
+      gap: 10px;
+      font-weight: 700;
+      font-size: 15px;
+      letter-spacing: -0.02em;
+    }
+    .brand-mark {
+      width: 24px;
+      height: 24px;
+      border-radius: 7px;
+      background: var(--ink);
+      color: #000;
+      display: grid;
+      place-items: center;
+      font-size: 11px;
+      font-weight: 800;
+    }
+    .stepper {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      padding: 4px;
+      border-radius: 999px;
+      background: var(--surface-1);
+      border: 1px solid var(--hairline);
+    }
+    .step-btn {
+      min-height: 36px;
+      padding: 0 14px;
+      border-radius: 999px;
+      border: 0;
+      background: transparent;
+      color: var(--ink-3);
+      font-size: 13px;
+      font-weight: 600;
+      font-variant-numeric: tabular-nums;
+      cursor: pointer;
+      transition: background 150ms ease, color 150ms ease;
+    }
+    .step-btn.is-active {
+      background: var(--ink);
+      color: #000;
+    }
+    .topbar-right {
+      display: flex;
+      justify-content: flex-end;
+      gap: 8px;
+    }
+    .ghost-pill {
+      min-height: 44px;
+      padding: 0 14px;
+      border-radius: 999px;
+      border: 1px solid var(--hairline);
+      background: transparent;
+      color: var(--ink-2);
+      font-size: 13px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    .ghost-pill:hover { border-color: var(--hairline-strong); color: var(--ink); }
+
+    /* Main 2-column studio workbench — desktop fits cleanly in 1 viewport */
+    .shell {
+      max-width: 1360px;
+      margin: 0 auto;
+      display: grid;
+      grid-template-columns: minmax(360px, 44%) minmax(0, 56%);
+      height: calc(100dvh - 56px);
+      overflow: hidden;
+    }
+
+    /* Left: Full-height Avatar Stage */
+    .stage-col {
+      position: relative;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: space-between;
+      padding: 20px 28px 24px;
+      border-right: 1px solid var(--hairline);
+      background:
+        radial-gradient(520px 360px at 50% 44%, rgba(216, 195, 165, 0.11), transparent 72%),
+        linear-gradient(180deg, #090A0D 0%, #000000 100%);
+    }
+    .seat-chip {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      padding: 8px 14px;
+      border-radius: 999px;
+      background: rgba(28, 28, 30, 0.85);
+      border: 1px solid var(--hairline);
+      font-size: 12px;
+      font-weight: 600;
+      color: var(--ink-2);
+      font-variant-numeric: tabular-nums;
+    }
+    .seat-dot {
+      width: 7px;
+      height: 7px;
+      border-radius: 50%;
+      background: var(--live);
+    }
+    .figure-stage {
+      position: relative;
+      display: grid;
+      place-items: center;
+      width: 100%;
+      flex: 1;
+      min-height: 240px;
+      margin: 4px 0;
+    }
+    .plinth {
+      position: absolute;
+      bottom: 24px;
+      width: 220px;
+      height: 44px;
+      border-radius: 50%;
+      background: radial-gradient(ellipse at center, rgba(216, 195, 165, 0.22) 0%, rgba(255, 255, 255, 0.04) 55%, transparent 74%);
+      border: 1px solid rgba(216, 195, 165, 0.18);
+    }
+    .figure-img {
+      position: relative;
+      z-index: 2;
+      height: min(290px, 38dvh);
+      width: auto;
+      object-fit: contain;
+      filter: drop-shadow(0 24px 36px rgba(0, 0, 0, 0.65));
+      transition: transform 180ms cubic-bezier(0.2, 0.8, 0.2, 1), opacity 180ms ease;
+    }
+    .stage-footer {
+      width: 100%;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 16px;
+    }
+    .pose-seg {
+      display: inline-flex;
+      gap: 4px;
+      padding: 4px;
+      border-radius: 999px;
+      background: var(--surface-2);
+      border: 1px solid var(--hairline);
+    }
+    .pose-btn {
+      min-height: 40px;
+      padding: 0 16px;
+      border-radius: 999px;
+      border: 0;
+      background: transparent;
+      color: var(--ink-2);
+      font-size: 13px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    .pose-btn.is-active {
+      background: var(--ink);
+      color: #000;
+    }
+    .stage-meta {
+      text-align: center;
+    }
+    .stage-name {
+      margin: 0;
+      font-size: 24px;
+      font-weight: 700;
+      letter-spacing: -0.025em;
+      text-wrap: balance;
+    }
+    .stage-desc {
+      margin: 6px 0 0;
+      font-size: 14px;
+      color: var(--ink-2);
+      text-wrap: pretty;
+    }
+    .seat-preview-row {
+      display: flex;
+      gap: 8px;
+      flex-wrap: wrap;
+      justify-content: center;
+      margin-top: 4px;
+    }
+    .seat-pill {
+      min-height: 36px;
+      padding: 0 12px;
+      border-radius: 10px;
+      border: 1px solid var(--hairline);
+      background: var(--surface-1);
+      color: var(--ink-3);
+      font-size: 12px;
+      font-weight: 600;
+      font-variant-numeric: tabular-nums;
+      cursor: pointer;
+    }
+    .seat-pill.is-active {
+      border-color: var(--sand);
+      background: var(--sand-soft);
+      color: var(--ink);
+    }
+
+    /* Right: Step Content + Controls */
+    .control-col {
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      padding: 20px 32px 20px;
+      gap: 16px;
+      min-height: 0;
+      overflow: hidden;
+    }
+    .panel-stack {
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+      min-height: 0;
+      flex: 1;
+      overflow-y: auto;
+      padding-right: 4px;
+    }
+    .ai-strip {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 14px 16px;
+      border-radius: 16px;
+      background: var(--surface-1);
+      border: 1px solid var(--hairline);
+    }
+    .ai-id {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      min-width: 0;
+    }
+    .ai-badge {
+      width: 40px;
+      height: 40px;
+      border-radius: 12px;
+      background: var(--surface-2);
+      border: 1px solid var(--hairline);
+      display: grid;
+      place-items: center;
+      font-weight: 700;
+      font-size: 14px;
+      flex: none;
+    }
+    .ai-id strong { display: block; font-size: 15px; letter-spacing: -0.015em; }
+    .ai-id span { display: block; font-size: 12px; color: var(--ink-3); }
+    .auto-btn {
+      min-height: 44px;
+      padding: 0 14px;
+      border-radius: 999px;
+      border: 1px solid var(--hairline-strong);
+      background: transparent;
+      color: var(--ink);
+      font-size: 13px;
+      font-weight: 600;
+      cursor: pointer;
+      white-space: nowrap;
+    }
+    .auto-btn.is-on {
+      border-color: var(--sand);
+      background: var(--sand-soft);
+      color: var(--sand);
+    }
+
+    .suggest-banner {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 12px 16px;
+      border-radius: 14px;
+      background: var(--surface-1);
+      border: 1px solid rgba(216, 195, 165, 0.32);
+    }
+    .suggest-banner p { margin: 0; font-size: 13px; color: var(--ink-2); }
+    .suggest-banner strong { color: var(--ink); }
+    .suggest-btn {
+      min-height: 40px;
+      padding: 0 14px;
+      border-radius: 999px;
+      border: 1px solid var(--sand);
+      background: var(--sand-soft);
+      color: var(--ink);
+      font-size: 12.5px;
+      font-weight: 600;
+      cursor: pointer;
+      white-space: nowrap;
+    }
+
+    .filters {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+    .filter-row {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+    }
+    .filter-chip {
+      min-height: 40px;
+      padding: 0 14px;
+      border-radius: 999px;
+      border: 1px solid var(--hairline);
+      background: var(--surface-1);
+      color: var(--ink-2);
+      font-size: 13px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    .filter-chip.is-active {
+      background: var(--ink);
+      color: #000;
+      border-color: var(--ink);
+    }
+    .count-label {
+      font-size: 12px;
+      color: var(--ink-3);
+      font-variant-numeric: tabular-nums;
+    }
+
+    .crew-grid {
+      display: grid;
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+      gap: 10px;
+    }
+    .crew-card {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 8px;
+      padding: 10px 8px 12px;
+      border-radius: 14px;
+      border: 1px solid var(--hairline);
+      background: var(--surface-1);
+      color: var(--ink);
+      cursor: pointer;
+      transition: transform 150ms cubic-bezier(0.2, 0.8, 0.2, 1), border-color 150ms ease, background 150ms ease;
+    }
+    .crew-card:hover { background: var(--surface-2); border-color: var(--hairline-strong); }
+    .crew-card:active { transform: scale(0.98); }
+    .crew-card.is-selected {
+      border-color: var(--ink);
+      background: var(--surface-2);
+      box-shadow: 0 0 0 1px var(--ink);
+    }
+    .crew-thumb {
+      width: 100%;
+      aspect-ratio: 1 / 1;
+      border-radius: 10px;
+      background: #18181B;
+      overflow: hidden;
+      display: grid;
+      place-items: center;
+    }
+    .crew-thumb img {
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+      display: block;
+    }
+    .crew-name { font-size: 13px; font-weight: 600; letter-spacing: -0.01em; }
+    .crew-sub { font-size: 11px; color: var(--ink-3); text-align: center; line-height: 1.3; }
+
+    /* Step 1 & Step 3 forms */
+    .step-panel[hidden] { display: none; }
+    .field-label { display: block; font-size: 13px; font-weight: 600; color: var(--ink-2); margin-bottom: 8px; }
+    .text-input {
+      width: 100%;
+      min-height: 48px;
+      padding: 0 16px;
+      border-radius: 12px;
+      border: 1px solid var(--hairline-strong);
+      background: var(--surface-1);
+      color: var(--ink);
+      font-size: 15px;
+    }
+    .text-input:focus { outline: none; border-color: var(--ink); }
+    .tool-grid {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 10px;
+      margin-top: 8px;
+    }
+    .tool-card {
+      min-height: 60px;
+      padding: 12px 14px;
+      border-radius: 14px;
+      border: 1px solid var(--hairline);
+      background: var(--surface-1);
+      color: var(--ink);
+      text-align: left;
+      cursor: pointer;
+    }
+    .tool-card.is-selected { border-color: var(--ink); background: var(--surface-2); }
+    .tool-card strong { display: block; font-size: 14px; }
+    .tool-card span { display: block; font-size: 12px; color: var(--ink-3); margin-top: 2px; }
+    .snippet-box {
+      padding: 16px;
+      border-radius: 14px;
+      background: var(--surface-1);
+      border: 1px solid var(--hairline);
+      font-family: var(--mono);
+      font-size: 12.5px;
+      color: var(--ink-2);
+      overflow-x: auto;
+    }
+
+    /* Footer action dock */
+    .action-bar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding-top: 16px;
+      border-top: 1px solid var(--hairline);
+    }
+    .btn-secondary {
+      min-height: 48px;
+      padding: 0 20px;
+      border-radius: 999px;
+      border: 1px solid var(--hairline-strong);
+      background: transparent;
+      color: var(--ink);
+      font-size: 14px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    .btn-primary {
+      min-height: 48px;
+      padding: 0 24px;
+      border-radius: 999px;
+      border: 1px solid var(--ink);
+      background: var(--ink);
+      color: #000;
+      font-size: 14px;
+      font-weight: 700;
+      cursor: pointer;
+    }
+    .btn-primary:focus-visible, .btn-secondary:focus-visible, .crew-card:focus-visible, .filter-chip:focus-visible, .pose-btn:focus-visible {
+      outline: 2px solid var(--sand);
+      outline-offset: 2px;
+    }
+
+    @media (max-width: 900px) {
+      .topbar { grid-template-columns: auto 1fr; padding: 0 12px; gap: 8px; }
+      .topbar-right { display: none; }
+      .brand span:last-child { font-size: 14px; }
+      .stepper { justify-self: end; }
+      .step-btn { padding: 0 8px; font-size: 11px; white-space: nowrap; }
+      .shell { grid-template-columns: 1fr; height: auto; overflow: visible; }
+      .stage-col { border-right: 0; border-bottom: 1px solid var(--hairline); padding: 16px; }
+      .figure-stage { min-height: 230px; }
+      .figure-img { height: 210px; }
+      .control-col { padding: 16px 16px 24px; overflow: visible; }
+      .panel-stack { overflow: visible; padding-right: 0; }
+      .crew-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+    }
+  </style>
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <span class="brand-mark" aria-hidden="true">M</span>
+      <span>Mooncrew</span>
+    </div>
+    <nav class="stepper" aria-label="온보딩 단계">
+      <button type="button" class="step-btn" data-step="1">1. 동료 등록</button>
+      <button type="button" class="step-btn is-active" data-step="2">2. 아바타 선택</button>
+      <button type="button" class="step-btn" data-step="3">3. 사무실 연결</button>
+    </nav>
+    <div class="topbar-right">
+      <button type="button" class="ghost-pill" id="closeBtn">닫기</button>
+    </div>
+  </header>
+
+  <main class="shell">
+    <section class="stage-col" aria-label="아바타 미리보기">
+      <div class="seat-chip">
+        <span class="seat-dot" aria-hidden="true"></span>
+        <span id="seatChipText">임원실 1번 책상 배치 · 3석 중 1석</span>
+      </div>
+
+      <div class="figure-stage">
+        <div class="plinth" aria-hidden="true"></div>
+        <img id="stageImg" class="figure-img" src="/assets/dev-hq/sprites/clay/pulse.webp?v=7" alt="선택한 아바타 전신 미리보기" />
+      </div>
+
+      <div class="stage-footer">
+        <div class="pose-seg" role="group" aria-label="포즈 전환">
+          <button type="button" class="pose-btn is-active" data-pose="stand">서 있기</button>
+          <button type="button" class="pose-btn" data-pose="walk">걷기</button>
+          <button type="button" class="pose-btn" data-pose="seated">책상에 앉기</button>
+        </div>
+        <div class="stage-meta">
+          <h1 class="stage-name" id="stageTitle">Pulse · 헤드폰</h1>
+          <p class="stage-desc" id="stageDesc">차분하게 몰입하는 빌더 분위기 · 전신 5포즈 지원</p>
+        </div>
+        <div class="seat-preview-row" role="group" aria-label="배치될 자리 미리보기">
+          <button type="button" class="seat-pill is-active" data-seat="임원실 1번 책상 배치 · 3석 중 1석">임원실 1번 책상</button>
+          <button type="button" class="seat-pill" data-seat="임원실 2번 책상 배치 · 3석 중 2석">임원실 2번 책상</button>
+          <button type="button" class="seat-pill" data-seat="임원실 3번 책상 배치 · 3석 중 3석">임원실 3번 책상</button>
+          <button type="button" class="seat-pill" data-seat="대회의실 자리 배치 · 4~6번째 AI">대회의실</button>
+        </div>
+      </div>
+    </section>
+
+    <section class="control-col">
+      <!-- STEP 1 -->
+      <div class="panel-stack step-panel" data-panel="1" hidden>
+        <div>
+          <h2 style="margin:0 0 6px;font-size:22px;letter-spacing:-0.02em;">함께 일할 AI를 등록하세요</h2>
+          <p style="margin:0;color:var(--ink-2);font-size:14px;">이름과 사용 중인 도구를 고르면 바로 사무실 자리를 마련해 드립니다.</p>
+        </div>
+        <div>
+          <label class="field-label" for="aiNameInput">AI 이름</label>
+          <input id="aiNameInput" class="text-input" type="text" value="Claude" placeholder="예: Claude, Cursor, Scout" />
+        </div>
+        <div>
+          <span class="field-label">사용 중인 도구</span>
+          <div class="tool-grid" id="toolGrid">
+            <button type="button" class="tool-card is-selected" data-tool="Claude Code"><strong>Claude Code</strong><span>터미널에서 명령어 한 번으로 연결</span></button>
+            <button type="button" class="tool-card" data-tool="Claude Desktop"><strong>Claude Desktop</strong><span>설정 파일에 붙여 넣어 연결</span></button>
+            <button type="button" class="tool-card" data-tool="Cursor"><strong>Cursor</strong><span>원클릭으로 바로 추가</span></button>
+            <button type="button" class="tool-card" data-tool="Antigravity"><strong>Antigravity</strong><span>워크스페이스 설정에 연결</span></button>
+          </div>
+        </div>
+      </div>
+
+      <!-- STEP 2 -->
+      <div class="panel-stack step-panel" data-panel="2">
+        <div class="ai-strip">
+          <div class="ai-id">
+            <div class="ai-badge" id="aiBadge">C</div>
+            <div>
+              <strong id="aiSummaryTitle">Claude · Claude Code</strong>
+              <span>임원실에 앉힐 3D 클레이 동료 모습을 골라 주세요</span>
+            </div>
+          </div>
+          <button type="button" class="auto-btn" id="autoPickBtn" aria-pressed="false">AI에게 맡기기</button>
+        </div>
+
+        <div class="suggest-banner" id="suggestBanner">
+          <p><strong>Claude</strong>가 <strong>Pulse · 헤드폰</strong> 모습을 추천했어요.</p>
+          <button type="button" class="suggest-btn" id="acceptSuggestBtn">추천 수락</button>
+        </div>
+
+        <div class="filters">
+          <div class="filter-row" role="group" aria-label="스타일 필터">
+            <button type="button" class="filter-chip is-active" data-cat="all">전체</button>
+            <button type="button" class="filter-chip" data-cat="formal">포멀</button>
+            <button type="button" class="filter-chip" data-cat="casual">캐주얼</button>
+            <button type="button" class="filter-chip" data-cat="creative">크리에이티브</button>
+          </div>
+          <span class="count-label" id="crewCount">13종 표시 중</span>
+        </div>
+
+        <div class="crew-grid" id="crewGrid" role="radiogroup" aria-label="크루 아바타 13종"></div>
+      </div>
+
+      <!-- STEP 3 -->
+      <div class="panel-stack step-panel" data-panel="3" hidden>
+        <div>
+          <h2 style="margin:0 0 6px;font-size:22px;letter-spacing:-0.02em;">사무실 연결 준비를 마쳤어요</h2>
+          <p style="margin:0;color:var(--ink-2);font-size:14px;">아래 명령을 한 번만 복사해 실행하면 선택한 아바타가 책상에 앉습니다.</p>
+        </div>
+        <div class="ai-strip">
+          <div class="ai-id">
+            <div class="ai-badge" style="overflow:hidden;padding:0;"><img id="summaryPortrait" src="/assets/dev-hq/portraits/clay/pulse.webp?v=7" alt="" style="width:100%;height:100%;object-fit:cover;" /></div>
+            <div>
+              <strong id="finalSummaryName">Claude · Pulse</strong>
+              <span id="finalSummarySeat">임원실 1번 책상 · 연결 대기 중</span>
+            </div>
+          </div>
+          <button type="button" class="auto-btn" id="copyCmdBtn">명령어 복사</button>
+        </div>
+        <div class="snippet-box" id="snippetBox">claude mcp add --transport http mooncrew https://ainvtry.com/api/hq/v1/mcp --header "Authorization: Bearer hqa_••••••••"</div>
+        <p style="margin:0;font-size:12.5px;color:var(--ink-3);">키는 처음 한 번만 보여 드립니다. 잃어버리면 AI 연결 관리 화면에서 새로 발급할 수 있습니다.</p>
+      </div>
+
+      <footer class="action-bar">
+        <button type="button" class="btn-secondary" id="prevBtn">이전</button>
+        <button type="button" class="btn-primary" id="nextBtn">이 아바타로 앉히기</button>
+      </footer>
+    </section>
+  </main>
+
+  <script>
+    const CREW = [
+      { id: 'aegis', name: 'Aegis', outfit: '올리브 재킷', cat: 'casual', desc: '단단하고 믿음직한 현장형 스타일' },
+      { id: 'bridge', name: 'Bridge', outfit: '스카프 블레이저', cat: 'formal', desc: '유연하게 팀을 잇는 세련된 오피스 룩' },
+      { id: 'canvas', name: 'Canvas', outfit: '스트라이프 조끼', cat: 'creative', desc: '감각적인 디테일의 스튜디오 스타일' },
+      { id: 'conduit', name: 'Conduit', outfit: '니트 스웨터', cat: 'casual', desc: '편안하고 안정감 있는 일상 오피스 룩' },
+      { id: 'gavel', name: 'Gavel', outfit: '핀스트라이프 조끼', cat: 'formal', desc: '정확하고 깔끔한 클래식 테일러드 룩' },
+      { id: 'ledger', name: 'Ledger', outfit: '크림 블레이저', cat: 'formal', desc: '차분하고 신뢰감 있는 밝은 포멀 룩' },
+      { id: 'prism', name: 'Prism', outfit: '롱 카디건', cat: 'creative', desc: '여유롭고 부드러운 아틀리에 감성' },
+      { id: 'pulse', name: 'Pulse', outfit: '헤드폰', cat: 'creative', desc: '차분하게 몰입하는 빌더 분위기' },
+      { id: 'runway', name: 'Runway', outfit: '네이비 정장', cat: 'formal', desc: '군더더기 없이 단정한 임원 정장 스타일' },
+      { id: 'spark', name: 'Spark', outfit: '포니테일', cat: 'creative', desc: '빠르고 경쾌하게 움직이는 아이디어 메이커' },
+      { id: 'vault', name: 'Vault', outfit: '블랙 집업', cat: 'casual', desc: '실용적이고 미니멀한 다크 테크 룩' },
+      { id: 'voxel', name: 'Voxel', outfit: '그레이 후디', cat: 'casual', desc: '편안하게 코딩에 몰입하는 캐주얼 룩' },
+      { id: 'weaver', name: 'Weaver', outfit: '레이어드 조끼', cat: 'creative', desc: '정돈된 레이어링의 모던 아틀리에 룩' },
+    ];
+
+    let state = { step: 2, aiName: 'Claude', tool: 'Claude Code', selectedId: 'pulse', pose: 'stand', cat: 'all', auto: false };
+
+    function spritePath(id, pose) {
+      const suffix = pose === 'walk' ? '-walk' : pose === 'seated' ? '-seated' : '';
+      return `/assets/dev-hq/sprites/clay/${id}${suffix}.webp?v=7`;
+    }
+    function portraitPath(id) {
+      return `/assets/dev-hq/portraits/clay/${id}.webp?v=7`;
+    }
+
+    function renderStage() {
+      const item = CREW.find(c => c.id === state.selectedId) || CREW[7];
+      document.getElementById('stageImg').src = spritePath(item.id, state.pose);
+      document.getElementById('stageTitle').textContent = state.auto ? `${item.name} · 자동 배정 미리보기` : `${item.name} · ${item.outfit}`;
+      document.getElementById('stageDesc').textContent = `${item.desc} · 전신 5포즈 지원`;
+      document.getElementById('summaryPortrait').src = portraitPath(item.id);
+      document.getElementById('aiBadge').textContent = (state.aiName || 'A').slice(0, 1).toUpperCase();
+      document.getElementById('aiSummaryTitle').textContent = `${state.aiName || 'AI'} · ${state.tool}`;
+      document.getElementById('finalSummaryName').textContent = `${state.aiName || 'AI'} · ${item.name} (${item.outfit})`;
+    }
+
+    function renderGrid() {
+      const grid = document.getElementById('crewGrid');
+      const items = state.cat === 'all' ? CREW : CREW.filter(c => c.cat === state.cat);
+      document.getElementById('crewCount').textContent = `${items.length}종 표시 중`;
+      grid.innerHTML = '';
+      for (const c of items) {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'crew-card' + (c.id === state.selectedId && !state.auto ? ' is-selected' : '');
+        btn.setAttribute('role', 'radio');
+        btn.setAttribute('aria-checked', String(c.id === state.selectedId && !state.auto));
+        btn.innerHTML = `
+          <span class="crew-thumb"><img src="${portraitPath(c.id)}" alt="${c.name}" loading="lazy" /></span>
+          <span class="crew-name">${c.name}</span>
+          <span class="crew-sub">${c.outfit}</span>
+        `;
+        btn.addEventListener('click', () => {
+          state.selectedId = c.id;
+          state.auto = false;
+          document.getElementById('autoPickBtn').classList.remove('is-on');
+          document.getElementById('autoPickBtn').setAttribute('aria-pressed', 'false');
+          renderStage();
+          renderGrid();
+        });
+        grid.appendChild(btn);
+      }
+    }
+
+    function setStep(next) {
+      state.step = Math.max(1, Math.min(3, next));
+      document.querySelectorAll('.step-btn').forEach(b => b.classList.toggle('is-active', Number(b.dataset.step) === state.step));
+      document.querySelectorAll('.step-panel').forEach(p => { p.hidden = Number(p.dataset.panel) !== state.step; });
+      document.getElementById('prevBtn').style.visibility = state.step === 1 ? 'hidden' : 'visible';
+      document.getElementById('nextBtn').textContent = state.step === 1 ? '다음 · 아바타 고르기' : state.step === 2 ? '이 아바타로 앉히기' : '내 사무실로 입장';
+      renderStage();
+    }
+
+    document.querySelectorAll('.step-btn').forEach(b => b.addEventListener('click', () => setStep(Number(b.dataset.step))));
+    document.getElementById('prevBtn').addEventListener('click', () => setStep(state.step - 1));
+    document.getElementById('nextBtn').addEventListener('click', () => setStep(state.step < 3 ? state.step + 1 : 2));
+    document.querySelectorAll('.pose-btn').forEach(b => b.addEventListener('click', () => {
+      state.pose = b.dataset.pose;
+      document.querySelectorAll('.pose-btn').forEach(x => x.classList.toggle('is-active', x === b));
+      renderStage();
+    }));
+    document.querySelectorAll('.filter-chip').forEach(b => b.addEventListener('click', () => {
+      state.cat = b.dataset.cat;
+      document.querySelectorAll('.filter-chip').forEach(x => x.classList.toggle('is-active', x === b));
+      renderGrid();
+    }));
+    document.querySelectorAll('.seat-pill').forEach(b => b.addEventListener('click', () => {
+      document.querySelectorAll('.seat-pill').forEach(x => x.classList.toggle('is-active', x === b));
+      document.getElementById('seatChipText').textContent = b.dataset.seat;
+      document.getElementById('finalSummarySeat').textContent = `${b.textContent} · 연결 대기 중`;
+    }));
+    document.getElementById('autoPickBtn').addEventListener('click', (e) => {
+      state.auto = !state.auto;
+      e.currentTarget.classList.toggle('is-on', state.auto);
+      e.currentTarget.setAttribute('aria-pressed', String(state.auto));
+      renderStage();
+      renderGrid();
+    });
+    document.getElementById('acceptSuggestBtn').addEventListener('click', () => {
+      state.selectedId = 'pulse';
+      state.auto = false;
+      document.getElementById('suggestBanner').innerHTML = '<p><strong>Pulse · 헤드폰</strong> 추천 모습을 적용했어요.</p>';
+      renderStage();
+      renderGrid();
+    });
+    document.getElementById('aiNameInput').addEventListener('input', (e) => { state.aiName = e.target.value; renderStage(); });
+    document.querySelectorAll('.tool-card').forEach(b => b.addEventListener('click', () => {
+      state.tool = b.dataset.tool;
+      document.querySelectorAll('.tool-card').forEach(x => x.classList.toggle('is-selected', x === b));
+      renderStage();
+    }));
+
+    renderGrid();
+    renderStage();
+  </script>
+</body>
+</html>

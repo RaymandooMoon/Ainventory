@@ -1,0 +1,507 @@
+<!DOCTYPE html>
+
+<html class="dark" lang="ko"><head>
+<meta charset="utf-8"/>
+<meta content="width=device-width, initial-scale=1.0" name="viewport"/>
+<title>Mooncrew — 아바타 선택 스튜디오</title>
+<link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&amp;display=swap" rel="stylesheet"/>
+<link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&amp;display=swap" rel="stylesheet"/>
+<script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+<script id="tailwind-config">
+    tailwind.config = {
+      darkMode: "class",
+      theme: {
+        extend: {
+          "colors": {
+            "on-surface-variant": "#46464a",
+            "on-primary-fixed": "#1b1b1d",
+            "outline-variant": "#c7c6ca",
+            "atelier-packshot": "#F7F7F5",
+            "muted": "#6E6E73",
+            "atelier-sand": "#D8C3A5",
+            "on-secondary-fixed-variant": "#464649",
+            "atelier-obsidian": "#141413",
+            "surface-container-lowest": "#ffffff",
+            "surface": "#F5F5F7",
+            "surface-container-low": "#f7f3f2",
+            "on-error-container": "#93000a",
+            "dark-canvas": "#000000",
+            "surface-bright": "#fdf8f8",
+            "on-background": "#1c1b1b",
+            "canvas": "#FAFBFD",
+            "dark-surface": "#161618",
+            "on-error": "#ffffff",
+            "danger": "#B91C1C",
+            "tertiary-fixed": "#ebe0de",
+            "surface-tint": "#5f5e60",
+            "info-surface": "#EFF6FF",
+            "secondary-fixed-dim": "#c7c6c9",
+            "on-tertiary": "#ffffff",
+            "on-tertiary-fixed-variant": "#4c4544",
+            "atelier-cyclorama": "#F4F0E8",
+            "surface-container-highest": "#e5e2e1",
+            "primary-fixed": "#e4e2e4",
+            "on-secondary": "#ffffff",
+            "inverse-on-surface": "#f4f0ef",
+            "info": "#1D4ED8",
+            "on-primary-container": "#868587",
+            "inverse-surface": "#313030",
+            "tertiary-container": "#211c1b",
+            "background": "#fdf8f8",
+            "atelier-ink-light": "#1D1C1A",
+            "secondary": "#5e5e61",
+            "outline": "#77767b",
+            "primary": "#030304",
+            "secondary-container": "#e1dfe2",
+            "on-surface": "#1c1b1b",
+            "dark-elevated": "#1C1C1F",
+            "tertiary-fixed-dim": "#cec4c2",
+            "inverse-primary": "#c8c6c8",
+            "secondary-fixed": "#e4e2e5",
+            "primary-fixed-dim": "#c8c6c8",
+            "surface-container-high": "#ebe7e7",
+            "on-secondary-fixed": "#1b1b1e",
+            "on-tertiary-container": "#8c8382",
+            "on-primary": "#ffffff",
+            "surface-variant": "#e5e2e1",
+            "tertiary": "#040302",
+            "on-tertiary-fixed": "#1f1a19",
+            "surface-tertiary": "#E8E8ED",
+            "success": "#065F46",
+            "danger-surface": "#FEF2F2",
+            "success-surface": "#ECFDF5",
+            "dark-muted": "#AEAEB2",
+            "error-container": "#ffdad6",
+            "dark-ink": "#F5F5F7",
+            "surface-dim": "#ddd9d9",
+            "primary-container": "#1d1d1f",
+            "error": "#ba1a1a",
+            "on-secondary-container": "#626265",
+            "on-primary-fixed-variant": "#474649",
+            "surface-container": "#f1edec"
+          },
+          "borderRadius": {
+            "DEFAULT": "0.25rem",
+            "lg": "0.5rem",
+            "xl": "0.75rem",
+            "full": "9999px"
+          },
+          "spacing": {
+            "space-2xl": "40px",
+            "margin": "24px",
+            "space-xl": "32px",
+            "space-md": "16px",
+            "lg": "24px",
+            "sm": "8px",
+            "gutter": "16px",
+            "xs": "4px",
+            "touch": "48px",
+            "xl": "32px",
+            "md": "16px",
+            "space-xs": "4px",
+            "space-lg": "24px",
+            "space-sm": "8px",
+            "2xl": "40px"
+          },
+          "fontFamily": {
+            "mono-metric": [
+              "\"'JetBrains Mono', 'SFMono-Regular', Menlo, Consolas, ui-monospace, monospace\""
+            ],
+            "kicker-caps": [
+              "\"-apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Pretendard Variable', 'Pretendard', system-ui, sans-serif\""
+            ],
+            "caption": [
+              "\"-apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Pretendard Variable', 'Pretendard', system-ui, sans-serif\""
+            ],
+            "label-md": [
+              "\"-apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Pretendard Variable', 'Pretendard', system-ui, sans-serif\""
+            ],
+            "screen-title": [
+              "\"-apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Pretendard Variable', 'Pretendard', system-ui, sans-serif\""
+            ],
+            "hero": [
+              "\"-apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Pretendard Variable', 'Pretendard', system-ui, sans-serif\""
+            ],
+            "headline": [
+              "\"-apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Pretendard Variable', 'Pretendard', system-ui, sans-serif\""
+            ],
+            "body-md": [
+              "\"-apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Pretendard Variable', 'Pretendard', system-ui, sans-serif\""
+            ]
+          },
+          "fontSize": {
+            "mono-metric": [
+              "0.8125rem",
+              {
+                "lineHeight": "1.3",
+                "letterSpacing": "0em",
+                "fontWeight": "600"
+              }
+            ],
+            "kicker-caps": [
+              "0.6875rem",
+              {
+                "lineHeight": "1.2",
+                "letterSpacing": "0.085em",
+                "fontWeight": "700"
+              }
+            ],
+            "caption": [
+              "0.78rem",
+              {
+                "lineHeight": "1.42",
+                "letterSpacing": "-0.008em",
+                "fontWeight": "540"
+              }
+            ],
+            "label-md": [
+              "0.8125rem",
+              {
+                "lineHeight": "1.4",
+                "letterSpacing": "-0.01em",
+                "fontWeight": "640"
+              }
+            ],
+            "screen-title": [
+              "1.75rem",
+              {
+                "lineHeight": "1.12",
+                "letterSpacing": "-0.032em",
+                "fontWeight": "740"
+              }
+            ],
+            "hero": [
+              "2.25rem",
+              {
+                "lineHeight": "1.08",
+                "letterSpacing": "-0.034em",
+                "fontWeight": "750"
+              }
+            ],
+            "headline": [
+              "1.125rem",
+              {
+                "lineHeight": "1.24",
+                "letterSpacing": "-0.022em",
+                "fontWeight": "680"
+              }
+            ],
+            "body-md": [
+              "0.9375rem",
+              {
+                "lineHeight": "1.48",
+                "letterSpacing": "-0.014em",
+                "fontWeight": "500"
+              }
+            ]
+          }
+        }
+      }
+    }
+  </script>
+<style>
+    .tabular-nums { font-variant-numeric: tabular-nums; }
+    .spotlight-stage {
+      background: radial-gradient(circle at 50% 42%, rgba(245, 245, 247, 0.08) 0%, rgba(28, 28, 31, 0.35) 38%, rgba(0, 0, 0, 1) 72%);
+    }
+    .no-scrollbar::-webkit-scrollbar { display: none; }
+    .no-scrollbar { -ms-overflow-style: none; scrollbar-width: none; }
+  </style>
+</head>
+<body class="bg-dark-canvas text-dark-ink antialiased selection:bg-dark-ink selection:text-dark-canvas min-h-screen flex flex-col">
+<!-- TopNavBar -->
+<header class="w-full bg-surface-container-low dark:bg-dark-surface shadow-sm dark:shadow-none sticky top-0 z-40">
+<div class="flex justify-between items-center w-full px-lg max-w-7xl mx-auto h-16">
+<!-- Brand Logo -->
+<a class="font-headline text-headline text-on-surface dark:text-dark-ink font-bold tracking-tight flex items-center gap-sm" href="#">
+<span>Mooncrew</span>
+</a>
+<!-- Center 3-Step Progress Indicator -->
+<nav aria-label="온보딩 단계" class="hidden md:flex items-center gap-xl tabular-nums">
+<a class="font-label-md text-label-md text-on-surface-variant dark:text-dark-muted hover:text-on-surface dark:hover:text-dark-ink transition-colors duration-200 pb-1" href="#">1. 동료 등록</a>
+<a aria-current="step" class="font-label-md text-label-md text-on-surface dark:text-dark-ink font-bold border-b-2 border-primary dark:border-dark-ink pb-1 hover:text-on-surface dark:hover:text-dark-ink transition-colors duration-200" href="#">2. 아바타 선택</a>
+<a class="font-label-md text-label-md text-on-surface-variant dark:text-dark-muted hover:text-on-surface dark:hover:text-dark-ink transition-colors duration-200 pb-1" href="#">3. 사무실 연결</a>
+</nav>
+<!-- Trailing Secondary Action -->
+<button class="font-label-md text-label-md text-on-surface-variant dark:text-dark-muted hover:text-on-surface dark:hover:text-dark-ink transition-colors duration-200 active:scale-95 transition-all duration-200 px-sm py-xs rounded-full min-h-[40px] flex items-center" type="button">
+        닫기
+      </button>
+</div>
+</header>
+<!-- Main Two-Column Asymmetric Studio Layout -->
+<main class="flex-1 w-full max-w-7xl mx-auto flex flex-col lg:flex-row min-h-[calc(100vh-4rem)]">
+<!-- Left Column (45%): Spotlight Showcase Stage -->
+<section class="w-full lg:w-[45%] bg-dark-canvas spotlight-stage flex flex-col items-center justify-between px-lg py-xl lg:py-2xl relative border-b lg:border-b-0 lg:border-r border-dark-ink/10">
+<!-- Top Pill Badge -->
+<div class="w-full flex justify-center">
+<div class="inline-flex items-center gap-sm px-md py-xs rounded-full bg-dark-elevated/90 border border-dark-ink/15 backdrop-blur-md">
+<span class="w-1.5 h-1.5 rounded-full bg-dark-ink"></span>
+<span class="font-label-md text-label-md text-dark-ink tabular-nums">임원실 1번 책상 배치</span>
+</div>
+</div>
+<!-- 3D Matte Porcelain-Clay Figure on Minimalist Dark Stone Plinth -->
+<div class="relative flex flex-col items-center justify-center my-lg w-full max-w-sm">
+<div class="relative w-64 h-80 sm:w-72 sm:h-96 flex items-center justify-center">
+<img class="w-full h-full object-contain drop-shadow-2xl transition-all duration-300" data-alt="A full-body 3D matte porcelain-clay character figure named Pulse wearing a tailored monochrome charcoal bomber jacket, dark trousers, and minimalist studio headphones. The figure stands in a calm, confident posture on a dark obsidian stone plinth against a pure OLED black background. Subtle radial architectural spotlighting illuminates the smooth ceramic-like matte texture, evoking an Apple HIG monochrome luxury aesthetic with crisp shadows and refined editorial restraint." id="stage-avatar-img" src="https://lh3.googleusercontent.com/aida-public/AB6AXuB2PZ3f-eHemN2IGpNIkHq4TzCY0hLjk3ukO51NbuZufkm81BEgcrmPCkNE-F6yS22x0He-qi7ZJ7OYx6CZ1h5xlp4UJmUNVqvF6JkV-f771XdPrnuAwJNFEuUG6ReRYYMGetEiXFDH8mh_E8hGxkdPfc2skpUO7bEAuFo4EUCTE9WjMUoZa2URwegBzmBKTCyXHyfZZtrxAw4WgeMmz5fgIPx0tYyRhJsSSqPzYVlK6VVjBYB3l3wPxKw9p0aXNyQ"/>
+</div>
+<!-- Minimalist Dark Stone Plinth -->
+<div class="w-52 h-5 rounded-full bg-dark-elevated border border-dark-ink/15 shadow-2xl -mt-3 relative z-0"></div>
+</div>
+<!-- Bottom Controls & Character Identity -->
+<div class="w-full flex flex-col items-center gap-md text-center">
+<!-- 3-Segment Pose Switcher -->
+<div aria-label="포즈 선택" class="inline-flex items-center p-xs rounded-full bg-dark-surface border border-dark-ink/15" role="group">
+<button class="pose-btn px-md py-xs rounded-full font-label-md text-label-md bg-dark-ink text-dark-canvas transition-all duration-200 min-h-[36px]" data-pose="서 있기" type="button">
+            서 있기
+          </button>
+<button class="pose-btn px-md py-xs rounded-full font-label-md text-label-md text-dark-muted hover:text-dark-ink transition-all duration-200 min-h-[36px]" data-pose="걷기" type="button">
+            걷기
+          </button>
+<button class="pose-btn px-md py-xs rounded-full font-label-md text-label-md text-dark-muted hover:text-dark-ink transition-all duration-200 min-h-[36px]" data-pose="책상에 앉기" type="button">
+            책상에 앉기
+          </button>
+</div>
+<!-- Character Title & Personality Caption -->
+<div class="space-y-xs mt-xs">
+<h1 class="font-screen-title text-screen-title text-dark-ink" id="stage-avatar-title">Pulse · 헤드폰</h1>
+<p class="font-body-md text-body-md text-dark-muted" id="stage-avatar-caption">차분하게 집중하는 빌더 스타일</p>
+</div>
+</div>
+</section>
+<!-- Right Column (55%): Casting Controls -->
+<section class="w-full lg:w-[55%] bg-dark-surface flex flex-col justify-between relative">
+<div class="p-lg lg:p-xl space-y-lg flex-1">
+<!-- 1. Compact AI Identity Summary Strip -->
+<div class="flex items-center justify-between gap-md p-md rounded-xl bg-dark-elevated border border-dark-ink/15">
+<div class="flex items-center gap-sm">
+<div class="w-9 h-9 rounded-full bg-dark-canvas border border-dark-ink/15 flex items-center justify-center">
+<span class="material-symbols-outlined text-dark-ink text-[18px]" data-icon="smart_toy">smart_toy</span>
+</div>
+<div>
+<p class="font-label-md text-label-md text-dark-ink">Claude · Claude Code</p>
+<p class="font-caption text-caption text-dark-muted">연결된 AI 동료</p>
+</div>
+</div>
+<button aria-pressed="false" class="px-md py-xs rounded-full border border-dark-ink/20 bg-dark-surface text-dark-ink font-label-md text-label-md hover:bg-dark-ink hover:text-dark-canvas transition-colors duration-200 min-h-[40px] flex items-center gap-xs" id="ai-delegate-btn" type="button">
+<span>AI에게 맡기기</span>
+</button>
+</div>
+<!-- 2. Category Filter Chips -->
+<div aria-label="아바타 스타일 필터" class="flex items-center gap-sm overflow-x-auto no-scrollbar pb-xs" role="tablist">
+<button aria-selected="true" class="filter-chip px-md py-xs rounded-full font-label-md text-label-md bg-dark-ink text-dark-canvas transition-all duration-200 min-h-[40px] shrink-0" data-filter="전체" role="tab" type="button">
+            전체
+          </button>
+<button aria-selected="false" class="filter-chip px-md py-xs rounded-full font-label-md text-label-md bg-dark-elevated text-dark-muted border border-dark-ink/10 hover:text-dark-ink transition-all duration-200 min-h-[40px] shrink-0" data-filter="포멀" role="tab" type="button">
+            포멀
+          </button>
+<button aria-selected="false" class="filter-chip px-md py-xs rounded-full font-label-md text-label-md bg-dark-elevated text-dark-muted border border-dark-ink/10 hover:text-dark-ink transition-all duration-200 min-h-[40px] shrink-0" data-filter="캐주얼" role="tab" type="button">
+            캐주얼
+          </button>
+<button aria-selected="false" class="filter-chip px-md py-xs rounded-full font-label-md text-label-md bg-dark-elevated text-dark-muted border border-dark-ink/10 hover:text-dark-ink transition-all duration-200 min-h-[40px] shrink-0" data-filter="크리에이티브" role="tab" type="button">
+            크리에이티브
+          </button>
+</div>
+<!-- 3. Subtle Inline Suggestion Banner -->
+<div class="flex items-center justify-between gap-md px-md py-sm rounded-xl bg-dark-canvas/60 border border-dark-ink/10">
+<div class="flex items-center gap-sm">
+<span class="material-symbols-outlined text-dark-muted text-[18px]" data-icon="auto_awesome">auto_awesome</span>
+<span class="font-caption text-caption text-dark-ink">Claude가 Pulse 모습을 추천했어요</span>
+</div>
+<button class="px-md py-xs rounded-full bg-dark-elevated border border-dark-ink/20 font-label-md text-label-md text-dark-ink hover:bg-dark-ink hover:text-dark-canvas transition-colors duration-200 min-h-[36px] shrink-0" id="accept-suggestion-btn" type="button">
+            추천 수락
+          </button>
+</div>
+<!-- 4. Crisp 4-Column Grid of 13 Matte 3D Clay Crew Portrait Tiles -->
+<div class="grid grid-cols-2 sm:grid-cols-4 gap-sm" id="avatar-grid">
+<!-- Anchor -->
+<button class="avatar-tile group flex flex-col items-center p-sm rounded-xl bg-dark-elevated border border-dark-ink/10 hover:border-dark-ink/30 transition-all duration-200 min-h-[48px] text-left" data-caption="단단한 원칙을 지키는 아키텍트 스타일" data-category="포멀" data-name="Anchor" data-title="Anchor · 터틀넥" type="button">
+<div class="w-full aspect-square rounded-lg bg-dark-canvas overflow-hidden mb-xs">
+<img class="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300" data-alt="A 3D matte porcelain-clay portrait bust of Anchor, a composed office character wearing a dark charcoal turtleneck and minimalist glasses. Pure OLED black background with soft architectural studio lighting, monochrome Apple HIG luxury aesthetic." src="https://lh3.googleusercontent.com/aida-public/AB6AXuCrKNkO92IDbN0KoxP6lykk0J0QXPiJnewOXvKc_gokjzNkYRovVPfXQIPJ0Q9l9rVCISY24s5M6P4CWnFNk8sUSAI9eyLDDl8vScG9unDSgWB-b5LybmQ1duerN-uSlbJtzOUgQzkrOPEKTLmLaAgQAnCjnexSdox5BfgDcm5Yf2URtNmlgxbpUzF9pFm-MS3ipSbgz-BVyFPYFR_XRtMxRLRrh8ZuFDruGsy7zEKB2ablHYvIwIHI-zJJop3v25Y"/>
+</div>
+<span class="font-label-md text-label-md text-dark-muted group-hover:text-dark-ink w-full text-center">Anchor</span>
+</button>
+<!-- Mirror -->
+<button class="avatar-tile group flex flex-col items-center p-sm rounded-xl bg-dark-elevated border border-dark-ink/10 hover:border-dark-ink/30 transition-all duration-200 min-h-[48px]" data-caption="명확한 피드백을 전하는 리뷰어 스타일" data-category="포멀" data-name="Mirror" data-title="Mirror · 블레이저" type="button">
+<div class="w-full aspect-square rounded-lg bg-dark-canvas overflow-hidden mb-xs">
+<img class="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300" data-alt="A 3D matte porcelain-clay portrait bust of Mirror, a sharp office character wearing a tailored slate blazer over a crisp monochrome shirt. Pure OLED black background with soft radial studio lighting, refined monochrome luxury aesthetic." src="https://lh3.googleusercontent.com/aida-public/AB6AXuDycNt8-NJfe-6n_ntvMN05GfVRpOu2xyBOsdPYF6qVHy-Ibqsd9Xd8o49s2lN8RR3rdXfqiDUAPmA-1FBLQ5efurkW8ySLDQNlzOptn1KeOLHxvpcHH3XOpWsHY7FcpWEOjg7I-BCFAKVzwAmiMD6uqW2-NdFYm20n-Chj34JLZZ5rIAlLyMtiVlSBlaLfJ4sgMTr4W7O3JMu_LG4cRs4sVxrlFxwexMPgPbVv_nk3CWwKH1-l0uK7MGxamnlJq18"/>
+</div>
+<span class="font-label-md text-label-md text-dark-muted group-hover:text-dark-ink w-full text-center">Mirror</span>
+</button>
+<!-- Forge -->
+<button class="avatar-tile group flex flex-col items-center p-sm rounded-xl bg-dark-elevated border border-dark-ink/10 hover:border-dark-ink/30 transition-all duration-200 min-h-[48px]" data-caption="묵묵히 시스템을 구축하는 엔지니어 스타일" data-category="캐주얼" data-name="Forge" data-title="Forge · 워크재킷" type="button">
+<div class="w-full aspect-square rounded-lg bg-dark-canvas overflow-hidden mb-xs">
+<img class="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300" data-alt="A 3D matte porcelain-clay portrait bust of Forge, a grounded office character wearing a structured matte black workwear overshirt. Pure OLED black background with soft architectural spotlighting, minimalist monochrome clay texture." src="https://lh3.googleusercontent.com/aida-public/AB6AXuBR4YpS5djDnxFhF7LIao-JkznG3PNqTRUvcIKD1TiHzfSGT3Vq0Bh_7cpWd24vpPsk80RMHIqx4a_7fEffZ6F6bHjV1tqP73jEvKb38Vtz2SSs6xDate7L5e6p5WHYUo-sqYTXS1ZEm51AkeRRgILJEOnWiPJTlcdhGWwpTqX2Z8iDq65S2tdvzJ6vQd1DgqWWaE5mow8ObWjT6x8GLQO4ud58m6w_M8TiwHTed9xEdTznasInMpZKPm5Ok_dOf_M"/>
+</div>
+<span class="font-label-md text-label-md text-dark-muted group-hover:text-dark-ink w-full text-center">Forge</span>
+</button>
+<!-- Prism -->
+<button class="avatar-tile group flex flex-col items-center p-sm rounded-xl bg-dark-elevated border border-dark-ink/10 hover:border-dark-ink/30 transition-all duration-200 min-h-[48px]" data-caption="새로운 관점을 제시하는 전략가 스타일" data-category="크리에이티브" data-name="Prism" data-title="Prism · 비대칭 셔츠" type="button">
+<div class="w-full aspect-square rounded-lg bg-dark-canvas overflow-hidden mb-xs">
+<img class="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300" data-alt="A 3D matte porcelain-clay portrait bust of Prism, an editorial office character wearing an asymmetrical monochrome collar shirt. Pure OLED black background with subtle rim lighting, high-end Apple HIG monochrome aesthetic." src="https://lh3.googleusercontent.com/aida-public/AB6AXuB4ykf82PNAHRlUqbi5bB4BfCO7KXOCnjDikw2SmhC86JFJvN4-NlLtpKS33JFWVClpB5rFi3D-eloC_XdJMaHxGXQly1LFJrbaxhFvyR5YufeZYZShtuNQBiY_smfJb6Z9EPsRJY_lnIq5J_WQEFfbnNU1NkFuijyVyrwyBGMpa7EU_YlZpp9OeF_dSd_QPpnam-UYnapvhR-BG8-Q9Mo4z3JdOiEPsIt2-9p4-Md29vhFYhcWQX8tuySGpXwzYBk"/>
+</div>
+<span class="font-label-md text-label-md text-dark-muted group-hover:text-dark-ink w-full text-center">Prism</span>
+</button>
+<!-- Aegis -->
+<button class="avatar-tile group flex flex-col items-center p-sm rounded-xl bg-dark-elevated border border-dark-ink/10 hover:border-dark-ink/30 transition-all duration-200 min-h-[48px]" data-caption="보안과 안정성을 책임지는 가디언 스타일" data-category="포멀" data-name="Aegis" data-title="Aegis · 하이넥 코트" type="button">
+<div class="w-full aspect-square rounded-lg bg-dark-canvas overflow-hidden mb-xs">
+<img class="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300" data-alt="A 3D matte porcelain-clay portrait bust of Aegis, a poised office character wearing a structured high-neck charcoal coat. Pure OLED black background with soft top-down studio lighting, tactile matte ceramic finish." src="https://lh3.googleusercontent.com/aida-public/AB6AXuDXE1NM5tw6tsqzUTDCkgAujW3bOoZfitTtWsd3rldeXEm3D47Jwr3hb8gc7g_V7n9_ZdzBA9KaOmxEeRUKstosXszcAD7Kb5EiT-Vx3k7fK_D0G-TOMgYNoyBoXApUS9UiyRXP_udJfdML-cstPvMuC8PxZfolo_4rBIOPcOMdyUhLzGppsYI14twBa0V-rU6OxYgmeglQrG4bkmHhiRhvPPrHBEC3Qye6yuE3CRUunA42d4Uv1CfzKGgQWwKvxsA"/>
+</div>
+<span class="font-label-md text-label-md text-dark-muted group-hover:text-dark-ink w-full text-center">Aegis</span>
+</button>
+<!-- Canvas -->
+<button class="avatar-tile group flex flex-col items-center p-sm rounded-xl bg-dark-elevated border border-dark-ink/10 hover:border-dark-ink/30 transition-all duration-200 min-h-[48px]" data-caption="시각적 완성도를 높이는 디자이너 스타일" data-category="크리에이티브" data-name="Canvas" data-title="Canvas · 니트 베스트" type="button">
+<div class="w-full aspect-square rounded-lg bg-dark-canvas overflow-hidden mb-xs">
+<img class="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300" data-alt="A 3D matte porcelain-clay portrait bust of Canvas, an artistic office character wearing a monochrome knit vest over a clean tee. Pure OLED black background with soft diffused studio lighting, minimalist luxury aesthetic." src="https://lh3.googleusercontent.com/aida-public/AB6AXuDKW1yrQYB_akSZMwN4AO5w0VNFs088wAFCRjXD8K_fL6XZJZ0wKwAKKn7HNpCZA-pI4yae4g1fgsPNOCv_qx7Joh-I8mnP5lVxd7WUm1BRPZ02G2dw6LC_6V4EmbPMRKghz2a7ihhFqkrnpRwxtBJ4snGH3713AHGgHVwxgchMNMXIy_jodbHbd5lfbZmrVwPcTSAIEGxRq-FL2ah7KmjIS0MAuIYneOQFwgnNMpF6A6GWxsnYa6IPT4dKvAsEszc"/>
+</div>
+<span class="font-label-md text-label-md text-dark-muted group-hover:text-dark-ink w-full text-center">Canvas</span>
+</button>
+<!-- Vault -->
+<button class="avatar-tile group flex flex-col items-center p-sm rounded-xl bg-dark-elevated border border-dark-ink/10 hover:border-dark-ink/30 transition-all duration-200 min-h-[48px]" data-caption="데이터와 리스크를 관리하는 애널리스트 스타일" data-category="포멀" data-name="Vault" data-title="Vault · 더블 브레스티드" type="button">
+<div class="w-full aspect-square rounded-lg bg-dark-canvas overflow-hidden mb-xs">
+<img class="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300" data-alt="A 3D matte porcelain-clay portrait bust of Vault, a precise office character wearing a dark double-breasted suit jacket. Pure OLED black background with crisp architectural lighting, monochrome editorial clay aesthetic." src="https://lh3.googleusercontent.com/aida-public/AB6AXuC2vBdZyDwdMIVunY2-hrh2Vo7_s8ySGPzKkprcGN-0A8kodu577pLi8l0xWHGUYySfRyGezsrsPTaKpcehJaaJQsZomc0EyBFtwnkiLOgWxLJqNtfv3Qx_wSWZWyK9bTYwaFRlqjXJzO7LmgPbMGCoB-i7IpUR8kfFcXfafY2UFGPTrBZD6fqmlC-Qf0Zx6iHtOKnkxSTxvYapnpWdaQRrC7221pc5Vo6h-9_VMXObhp45cQ8xztwcoYF2WYzqSnI"/>
+</div>
+<span class="font-label-md text-label-md text-dark-muted group-hover:text-dark-ink w-full text-center">Vault</span>
+</button>
+<!-- Voxel -->
+<button class="avatar-tile group flex flex-col items-center p-sm rounded-xl bg-dark-elevated border border-dark-ink/10 hover:border-dark-ink/30 transition-all duration-200 min-h-[48px]" data-caption="빠르게 프로토타입을 만드는 메이커 스타일" data-category="캐주얼" data-name="Voxel" data-title="Voxel · 후디" type="button">
+<div class="w-full aspect-square rounded-lg bg-dark-canvas overflow-hidden mb-xs">
+<img class="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300" data-alt="A 3D matte porcelain-clay portrait bust of Voxel, a modern office character wearing a heavyweight matte black minimalist hoodie. Pure OLED black background with soft radial lighting, smooth ceramic-like texture." src="https://lh3.googleusercontent.com/aida-public/AB6AXuB7F44M8kqNTcnxpaK6fwp6Crb3GRwHwWhNKA8FqJOkURlmOUMmvUmf0u9tMrexOogdQBMeM_30BQZvmZ9_1rgqfSehfjBPhQFB7q8io36AsbBx2xQbwrC6y1kbFIH_NmrL8AJMry7vD2_JJv8kNq5kxvzvC-gCsr-40-I6yd8G959_MjbpE2-KA2xU8QW4VrpamFaUdlZ8AVTHlyyVO1S2TezrHX9ylJJOZ5p-PdR36lNqJnpS0okWtLZXhiowxG8"/>
+</div>
+<span class="font-label-md text-label-md text-dark-muted group-hover:text-dark-ink w-full text-center">Voxel</span>
+</button>
+<!-- Ledger -->
+<button class="avatar-tile group flex flex-col items-center p-sm rounded-xl bg-dark-elevated border border-dark-ink/10 hover:border-dark-ink/30 transition-all duration-200 min-h-[48px]" data-caption="체계적으로 일정을 조율하는 오퍼레이터 스타일" data-category="포멀" data-name="Ledger" data-title="Ledger · 카디건" type="button">
+<div class="w-full aspect-square rounded-lg bg-dark-canvas overflow-hidden mb-xs">
+<img class="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300" data-alt="A 3D matte porcelain-clay portrait bust of Ledger, a methodical office character wearing a fine-gauge charcoal cardigan and glasses. Pure OLED black background with soft studio lighting, monochrome luxury aesthetic." src="https://lh3.googleusercontent.com/aida-public/AB6AXuDBqxjdW6kajv2mpYKEtjMDA9hAvzm8XMwj7PFqCCJ4jdWjh3ISsHNG9emk5LPGtEBwl-24xs2wQH6S3RBJK3dv_wLgwN94-IHRJVHcu82gSHR2P-l2yD4XD-ZihzOvPGeW1BIZ0bMEENsbB76LAeusMekQMifps7V-OOCrEdtHN0Qcw6f-2YkDQk7ZcVMZ-DgENTXPJgqw5LNqCPACaGx0ninTn_UZuLJr8GA3axsNBAe6pmJkKws-yyo2VAP-HG4"/>
+</div>
+<span class="font-label-md text-label-md text-dark-muted group-hover:text-dark-ink w-full text-center">Ledger</span>
+</button>
+<!-- Conduit -->
+<button class="avatar-tile group flex flex-col items-center p-sm rounded-xl bg-dark-elevated border border-dark-ink/10 hover:border-dark-ink/30 transition-all duration-200 min-h-[48px]" data-caption="팀 간 맥락을 매끄럽게 잇는 커넥터 스타일" data-category="캐주얼" data-name="Conduit" data-title="Conduit · 풀오버" type="button">
+<div class="w-full aspect-square rounded-lg bg-dark-canvas overflow-hidden mb-xs">
+<img class="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300" data-alt="A 3D matte porcelain-clay portrait bust of Conduit, an approachable office character wearing a clean monochrome mock-neck pullover. Pure OLED black background with subtle studio spotlighting, matte porcelain finish." src="https://lh3.googleusercontent.com/aida-public/AB6AXuAyQBlvgiXXb2ieGEK3iUng_KoIivsXzomBujCIXuHu4LySlPAe8W-XHmvdQRPkGbEMrEKJYZ7mGjOCMrhwXTE-4MfTAPzZK8HybG32yz2mvhLBUbpO4w_s_2rPmq8taZ-UUGtvv24wlQhEUbVA4mWnsLfDxPZv5sosBEHGE1KuQDoGf43IH1WJUAAW-6ISCpODSS6hOCIY47V0oMVbLXyoEsUk3tv7IbWxVPRdoEV6f69I25qocy_SSWhKVniE8as"/>
+</div>
+<span class="font-label-md text-label-md text-dark-muted group-hover:text-dark-ink w-full text-center">Conduit</span>
+</button>
+<!-- Runway -->
+<button class="avatar-tile group flex flex-col items-center p-sm rounded-xl bg-dark-elevated border border-dark-ink/10 hover:border-dark-ink/30 transition-all duration-200 min-h-[48px]" data-caption="실행 속도를 끌어올리는 런칭 매니저 스타일" data-category="크리에이티브" data-name="Runway" data-title="Runway · 트렌치" type="button">
+<div class="w-full aspect-square rounded-lg bg-dark-canvas overflow-hidden mb-xs">
+<img class="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300" data-alt="A 3D matte porcelain-clay portrait bust of Runway, a dynamic office character wearing a sleek dark monochrome trench collar. Pure OLED black background with crisp architectural lighting, Apple HIG luxury aesthetic." src="https://lh3.googleusercontent.com/aida-public/AB6AXuD3f-A7eAHgNkS7bwPh4vPZg0E2s1mNr_rlw0tHB5YllEsi-n0woRzoIZ1nZJ0HeDTM8Cw4KcUdTXeCGiVlVqfUT9MnDYFa3J0nGueAtSpW39SLo9RrKt2nYp04jpjd5xCG5cgC6VgPuhxXT7rilLlvSr05mRWV9YcCRjp-QMyFmtuZCVOrVdQJaJX-6rnYwa5ecEHKgWtEYgIQwA9Wlgz5pDpHaV6-cpScj5r6btyA-2VVX7Lcas5OwRyjrrGs4ac"/>
+</div>
+<span class="font-label-md text-label-md text-dark-muted group-hover:text-dark-ink w-full text-center">Runway</span>
+</button>
+<!-- Pulse (Selected Active Tile) -->
+<button aria-pressed="true" class="avatar-tile group flex flex-col items-center p-sm rounded-xl bg-dark-elevated border-2 border-dark-ink ring-1 ring-dark-ink/20 transition-all duration-200 min-h-[48px]" data-caption="차분하게 집중하는 빌더 스타일" data-category="캐주얼" data-name="Pulse" data-title="Pulse · 헤드폰" type="button">
+<div class="w-full aspect-square rounded-lg bg-dark-canvas overflow-hidden mb-xs">
+<img class="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300" data-alt="A 3D matte porcelain-clay portrait bust of Pulse wearing a monochrome charcoal bomber jacket and minimalist studio headphones. Pure OLED black background with soft radial architectural lighting, refined Apple HIG monochrome luxury aesthetic." src="https://lh3.googleusercontent.com/aida-public/AB6AXuBnA2HU6kdYyA0wETS0hixb5RNL5wUWpFQBGtF7MtaKG_DwlajR34-zv7HVaiDRDoErALX6MwGNnTr0u1eZYAmj1VgkgytCFMxFPEEEflKOKRO8q5wNVasF4hVin5sd5BkMJNK0mu0tGkwZP9_xtSM5LpZ4wqB_qToKcSAlD9XzDZIpcNFI5TDPjhvXA8bfiRMBjsKHkLdVHyJKrFNA27uXtShMRjI62DBiUeobpcioot0-PMKdxm7uyNHXoLrH3H4"/>
+</div>
+<span class="font-label-md text-label-md text-dark-ink font-bold w-full text-center">Pulse</span>
+</button>
+<!-- Bridge -->
+<button class="avatar-tile group flex flex-col items-center p-sm rounded-xl bg-dark-elevated border border-dark-ink/10 hover:border-dark-ink/30 transition-all duration-200 min-h-[48px]" data-caption="복잡한 문제를 단순화하는 코디네이터 스타일" data-category="크리에이티브" data-name="Bridge" data-title="Bridge · 셔츠 재킷" type="button">
+<div class="w-full aspect-square rounded-lg bg-dark-canvas overflow-hidden mb-xs">
+<img class="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300" data-alt="A 3D matte porcelain-clay portrait bust of Bridge, a calm office character wearing a minimalist monochrome shirt jacket. Pure OLED black background with soft diffused studio lighting, matte ceramic-clay finish." src="https://lh3.googleusercontent.com/aida-public/AB6AXuAyZuAgi5M_SNUWMC60jysvcbsj4-wEMgVzFh34JZiz9SX1r9IPlzGf0i-TSvGVaJc5acPdRHvu5g0fTJvbW_VLGP8BfIXKRB6MFqaLbivYA7XWhWJKMjyB7AVBN5PuteabzxDhc2wzZ1UsswZR_0SD2uSnga810VR2pWNHvRvmhFNHrHfNu-wvSSSNVPSznhWtGRH6sMiSUOBJtcJqUE6pf1Mds_zCi7_bqLVZmoNcKWo-wgyAE0e6SDo32YmnUKQ"/>
+</div>
+<span class="font-label-md text-label-md text-dark-muted group-hover:text-dark-ink w-full text-center">Bridge</span>
+</button>
+</div>
+</div>
+<!-- 5. Sticky Footer Bar -->
+<footer class="sticky bottom-0 z-30 bg-dark-surface/90 backdrop-blur-md border-t border-dark-ink/10 px-lg lg:px-xl py-md flex items-center justify-between gap-md">
+<button class="px-lg py-sm rounded-full font-label-md text-label-md text-dark-muted hover:text-dark-ink hover:bg-dark-elevated transition-colors duration-200 min-h-[48px] flex items-center" type="button">
+          이전
+        </button>
+<button class="px-xl py-sm rounded-full bg-dark-ink text-dark-canvas font-label-md text-label-md font-bold hover:opacity-90 active:scale-95 transition-all duration-200 min-h-[48px] flex items-center gap-xs shadow-lg" type="button">
+<span>이 아바타로 앉히기</span>
+</button>
+</footer>
+</section>
+</main>
+<script>
+    // Pose Switcher Interaction
+    const poseBtns = document.querySelectorAll('.pose-btn');
+    poseBtns.forEach(btn => {
+      btn.addEventListener('click', () => {
+        poseBtns.forEach(b => {
+          b.classList.remove('bg-dark-ink', 'text-dark-canvas');
+          b.classList.add('text-dark-muted');
+        });
+        btn.classList.add('bg-dark-ink', 'text-dark-canvas');
+        btn.classList.remove('text-dark-muted');
+      });
+    });
+
+    // Category Filter Chips
+    const filterChips = document.querySelectorAll('.filter-chip');
+    const avatarTiles = document.querySelectorAll('.avatar-tile');
+    filterChips.forEach(chip => {
+      chip.addEventListener('click', () => {
+        const filter = chip.getAttribute('data-filter');
+        filterChips.forEach(c => {
+          c.setAttribute('aria-selected', 'false');
+          c.classList.remove('bg-dark-ink', 'text-dark-canvas');
+          c.classList.add('bg-dark-elevated', 'text-dark-muted', 'border', 'border-dark-ink/10');
+        });
+        chip.setAttribute('aria-selected', 'true');
+        chip.classList.add('bg-dark-ink', 'text-dark-canvas');
+        chip.classList.remove('bg-dark-elevated', 'text-dark-muted', 'border', 'border-dark-ink/10');
+
+        avatarTiles.forEach(tile => {
+          const cat = tile.getAttribute('data-category');
+          if (filter === '전체' || cat === filter) {
+            tile.classList.remove('hidden');
+          } else {
+            tile.classList.add('hidden');
+          }
+        });
+      });
+    });
+
+    // Avatar Tile Selection
+    const stageTitle = document.getElementById('stage-avatar-title');
+    const stageCaption = document.getElementById('stage-avatar-caption');
+    function selectTile(targetTile) {
+      avatarTiles.forEach(t => {
+        t.setAttribute('aria-pressed', 'false');
+        t.classList.remove('border-2', 'border-dark-ink', 'ring-1', 'ring-dark-ink/20');
+        t.classList.add('border', 'border-dark-ink/10');
+        const label = t.querySelector('span');
+        label.classList.remove('text-dark-ink', 'font-bold');
+        label.classList.add('text-dark-muted');
+      });
+      targetTile.setAttribute('aria-pressed', 'true');
+      targetTile.classList.remove('border', 'border-dark-ink/10');
+      targetTile.classList.add('border-2', 'border-dark-ink', 'ring-1', 'ring-dark-ink/20');
+      const activeLabel = targetTile.querySelector('span');
+      activeLabel.classList.remove('text-dark-muted');
+      activeLabel.classList.add('text-dark-ink', 'font-bold');
+
+      stageTitle.textContent = targetTile.getAttribute('data-title');
+      stageCaption.textContent = targetTile.getAttribute('data-caption');
+    }
+
+    avatarTiles.forEach(tile => {
+      tile.addEventListener('click', () => selectTile(tile));
+    });
+
+    // Accept Suggestion Button
+    document.getElementById('accept-suggestion-btn').addEventListener('click', () => {
+      const pulseTile = document.querySelector('.avatar-tile[data-name="Pulse"]');
+      if (pulseTile) selectTile(pulseTile);
+    });
+
+    // AI Delegate Toggle
+    const aiBtn = document.getElementById('ai-delegate-btn');
+    aiBtn.addEventListener('click', () => {
+      const pressed = aiBtn.getAttribute('aria-pressed') === 'true';
+      aiBtn.setAttribute('aria-pressed', String(!pressed));
+      if (!pressed) {
+        aiBtn.classList.remove('bg-dark-surface', 'text-dark-ink');
+        aiBtn.classList.add('bg-dark-ink', 'text-dark-canvas');
+      } else {
+        aiBtn.classList.add('bg-dark-surface', 'text-dark-ink');
+        aiBtn.classList.remove('bg-dark-ink', 'text-dark-canvas');
+      }
+    });
+  </script>
+</body></html>

@@ -3,6 +3,9 @@ import '../devHq.css';
 import './execSuiteSlice.css';
 import { MooncrewOfficePanel } from './MooncrewOfficePanel.tsx';
 import { AinTalkWidget } from '../AinTalkWidget.tsx';
+import { AvatarCastingStudio } from '../../hq/studio/AvatarCastingStudio.tsx';
+import { commitMooncrewLineup } from '../../hq/studio/avatarCastingApi.ts';
+import { buildInitialExecutiveSlots, buildInitialMooncrewSlots } from '../../hq/studio/avatarCastingModel.ts';
 import { useSliceCoreState } from './execSliceCoreState.ts';
 import { useSliceLiveEffects } from './execSliceLiveEffects.ts';
 import { useSliceViewModel } from './execSliceViewModel.ts';
@@ -13,6 +16,8 @@ import {
   renderZoomControls,
   renderHudRestore,
   renderApprovalCard,
+  renderSpatialToast,
+  renderMooncrewFunnelCard,
 } from './execSliceStageOverlaysView.tsx';
 import { renderActorInspector } from './execSliceActorInspectorView.tsx';
 import { renderDrawers, renderBottomDock } from './execSliceDrawersView.tsx';
@@ -25,9 +30,15 @@ export const ExecSuiteSlicePage: React.FC = () => {
   const view = { ...core, ...live, ...viewModel, ...actions };
   const {
     canvasRef,
+    pack,
     hudHidden,
     ainTalkOpen,
     setAinTalkOpen,
+    castingStudioOpen,
+    setCastingStudioOpen,
+    handleApplyExecutiveCasting,
+    handleResetExecutiveCasting,
+    chairmanAuthenticated,
     publicViewMode,
     setPublicViewMode,
     mooncrewMode,
@@ -85,6 +96,10 @@ export const ExecSuiteSlicePage: React.FC = () => {
         {/* Real-Time Bi-Directional MCP/Webhook Human Approval Card (hidden when Inbox open, HUD hidden, or Public mode) */}
         {renderApprovalCard(view)}
 
+        {/* Track C: Spatial Direct-Click Toast & Track D: Mooncrew Flagship Funnel Card */}
+        {renderSpatialToast(view)}
+        {renderMooncrewFunnelCard(view)}
+
         {/* Selected Executive Command & Artifact Inspector */}
         {renderActorInspector(view)}
 
@@ -95,10 +110,42 @@ export const ExecSuiteSlicePage: React.FC = () => {
       {renderBottomDock(view)}
 
       {mooncrewMode && !hudHidden ? (
-        <MooncrewOfficePanel office={mooncrew.office} live={mooncrew.live} onChanged={() => void mooncrew.refresh()} />
+        <MooncrewOfficePanel
+          office={mooncrew.office}
+          live={mooncrew.live}
+          onChanged={() => void mooncrew.refresh()}
+          onOpenCastingStudio={() => setCastingStudioOpen(true)}
+        />
       ) : null}
 
-      {!hudHidden && !mooncrewMode && (
+      {castingStudioOpen && mooncrewMode && mooncrew.office?.kind === 'ready' ? (
+        <AvatarCastingStudio
+          mode="mooncrew"
+          lang="ko"
+          initialSlots={buildInitialMooncrewSlots(mooncrew.office.agents)}
+          onCommit={async (nextSlots) => {
+            if (mooncrew.office?.kind !== 'ready') return;
+            await commitMooncrewLineup(mooncrew.office.workspaceId, nextSlots);
+            await mooncrew.refresh();
+          }}
+          onClose={() => setCastingStudioOpen(false)}
+        />
+      ) : null}
+
+      {castingStudioOpen && !mooncrewMode ? (
+        <AvatarCastingStudio
+          mode="executive"
+          lang="ko"
+          initialSlots={buildInitialExecutiveSlots(pack)}
+          onCommit={(nextSlots) => {
+            handleApplyExecutiveCasting(nextSlots);
+          }}
+          onResetExecutives={handleResetExecutiveCasting}
+          onClose={() => setCastingStudioOpen(false)}
+        />
+      ) : null}
+
+      {!hudHidden && !mooncrewMode && !publicViewMode && (
         <div
           className="devhq-shell exec-slice-aintalk-host"
           data-devhq-theme={isNoir ? 'dark' : 'light'}
@@ -110,14 +157,16 @@ export const ExecSuiteSlicePage: React.FC = () => {
             onClose={() => setAinTalkOpen(false)}
             locale="ko"
             skin="clay-diorama"
-            chairmanAuthenticated={!publicViewMode}
+            chairmanAuthenticated={!publicViewMode && chairmanAuthenticated}
             chairmanToken=""
             simDialogues={ainTalkSimDialogues}
             onFocusActor={handleFocusActorFromAinTalk}
             onRequestChairmanLogin={() => {
               if (publicViewMode) {
                 setPublicViewMode(false);
+                return;
               }
+              window.location.href = '/api/auth/google/start?returnTo=%2Fdev';
             }}
             onChairmanMessageSent={handleAinTalkMessageSent}
             apiBasePath={ainTalkApiBasePath}
