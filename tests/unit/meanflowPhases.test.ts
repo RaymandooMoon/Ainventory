@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import {
   PHASE0_GO_GATE,
+  VTON_TELEMETRY_FEATURES,
   computePercentile,
   evaluatePhase0GoGate,
   summarizeVtonTelemetryRecords,
@@ -13,6 +14,7 @@ import {
   shouldRouteToMeanflowCanary,
   synthesizeFastPreviewWithFallback,
 } from '../../server/meanflowPreviewAdapter.js';
+import { sanitizePreviewPayload } from '../../server/vtonPreviewRoutes.js';
 import {
   ALL_TURNAROUND_ANGLES,
   interpolateTurnaroundAnglesWithMeanflow,
@@ -139,39 +141,88 @@ describe('MeanFlow Phase 1: 50-Garment Offline PoC Benchmark & Go/No-Go Harness'
 });
 
 describe('MeanFlow Phase 2: SSRF Guard, Canary Routing, VESFlow Safety & Fallback Chain', () => {
-  it('blocks SSRF/private/metadata/HTTP URLs and accepts clean public HTTPS endpoints', () => {
+  it('blocks SSRF/private/metadata/HTTP/trailing-dot/CGNAT/NAT64/6to4 URLs and accepts valid public HTTPS domains', () => {
     assert.equal(isSafeExternalMeanflowUrl('https://gpu.ainvtry.example/predict'), true);
+    assert.equal(isSafeExternalMeanflowUrl('https://fdroid.org/predict'), true);
+    assert.equal(isSafeExternalMeanflowUrl('https://fcm.googleapis.com/predict'), true);
     assert.equal(isSafeExternalMeanflowUrl('http://gpu.ainvtry.example/predict'), false);
+    assert.equal(isSafeExternalMeanflowUrl('https://localhost./predict'), false);
+    assert.equal(isSafeExternalMeanflowUrl('https://foo.localhost/predict'), false);
     assert.equal(isSafeExternalMeanflowUrl('https://169.254.169.254/latest/meta-data'), false);
     assert.equal(isSafeExternalMeanflowUrl('https://metadata.google.internal/computeMetadata'), false);
+    assert.equal(isSafeExternalMeanflowUrl('https://metadata.google.internal./computeMetadata'), false);
+    assert.equal(isSafeExternalMeanflowUrl('https://100.100.100.200/predict'), false);
+    assert.equal(isSafeExternalMeanflowUrl('https://198.18.0.1/predict'), false);
     assert.equal(isSafeExternalMeanflowUrl('https://127.0.0.1/predict'), false);
     assert.equal(isSafeExternalMeanflowUrl('https://10.0.0.15/predict'), false);
+    assert.equal(isSafeExternalMeanflowUrl('https://[fe90::1]/predict'), false);
+    assert.equal(isSafeExternalMeanflowUrl('https://[64:ff9b::a9fe:a9fe]/predict'), false);
+    assert.equal(isSafeExternalMeanflowUrl('https://[2002:7f00:1::]/predict'), false);
     assert.equal(isSafeExternalMeanflowUrl('https://user:pass@gpu.ainvtry.example/predict'), false);
   });
 
-  it('deterministically buckets canary traffic and activates VESFlow editorial modesty lock for underwear/swimwear', () => {
+  it('deterministically buckets canary traffic, avoids modesty false positives, and enforces VESFlow lock on real underwear/swimwear', () => {
     assert.equal(shouldRouteToMeanflowCanary('user:42', 0), false);
     assert.equal(shouldRouteToMeanflowCanary('user:42', 100), true);
     assert.equal(
       shouldRouteToMeanflowCanary('user:42', 35),
       shouldRouteToMeanflowCanary('user:42', 35)
     );
+    assert.notEqual(VTON_TELEMETRY_FEATURES.finalize, 'vton_synthesize');
 
-    const standard = evaluateVtonSafetyPolicy({ top: { name: 'Ivory Wool Knit' } });
-    assert.equal(standard.safetyMode, 'standard');
-    assert.equal(standard.vesflowGuidance.enabled, false);
+    // Regression checks for B4 false positives (브라운, 브라이트, Zebra)
+    const benign = evaluateVtonSafetyPolicy({
+      outer: { name: '브라운 울 코트' },
+      top: { name: '브라이트 블루 셔츠' },
+      bottom: { name: 'Zebra Print Skirt' },
+    });
+    assert.equal(benign.safetyMode, 'standard');
+    assert.equal(benign.vesflowGuidance.enabled, false);
 
     const modest = evaluateVtonSafetyPolicy({
       underwear: { name: 'Cotton Boxer Brief' },
+      top: { name: '스포츠 브라탑' },
       onepiece: { name: '비키니 수영복' },
     });
     assert.equal(modest.safetyMode, 'editorial_modesty_lock');
     assert.equal(modest.vesflowGuidance.enabled, true);
     assert.ok(modest.flaggedSlots.includes('underwear'));
+    assert.ok(modest.flaggedSlots.includes('top'));
     assert.ok(modest.flaggedSlots.includes('onepiece'));
+
+    const braWord = evaluateVtonSafetyPolicy({ top: { name: 'Silk Bra' } });
+    assert.equal(braWord.safetyMode, 'editorial_modesty_lock');
   });
 
-  it('executes MeanFlow -> Gemini Fast Preview -> Flat-Lay zero-downtime fallback chain', async () => {
+  it('strips portrait/PII fields via sanitizePreviewPayload and keeps default NFE when env/input is empty or null', () => {
+    const clean = sanitizePreviewPayload({
+      slots: {
+        top: { id: 7, name: 'Ivory Knit', extraSecret: 'drop-me' },
+      },
+      profile: {
+        heightCm: 175,
+        weightKg: 66,
+        portraitDataUrl: 'data:image/jpeg;base64,SENSITIVE_FACE',
+        personReferenceUrl: 'https://private.example/face.jpg',
+      },
+      styleMode: 'injected_mode',
+      nfe: null,
+    });
+    assert.equal(clean.styleMode, 'photorealistic');
+    assert.equal(clean.profile.heightCm, 175);
+    assert.equal('portraitDataUrl' in clean.profile, false);
+    assert.equal('personReferenceUrl' in clean.profile, false);
+    assert.equal('extraSecret' in (clean.slots as Record<string, Record<string, unknown>>).top, false);
+
+    const defaultCfg = resolveMeanflowPreviewConfig({
+      MEANFLOW_PREVIEW_NFE: '',
+      MEANFLOW_PREVIEW_TIMEOUT_MS: '',
+    });
+    assert.equal(defaultCfg.nfe, 4);
+    assert.equal(defaultCfg.timeoutMs, 1500);
+  });
+
+  it('executes MeanFlow -> Gemini Fast Preview -> Flat-Lay zero-downtime fallback chain with redirect:error', async () => {
     const cfg = resolveMeanflowPreviewConfig({
       MEANFLOW_PREVIEW_ENABLED: '1',
       MEANFLOW_PREVIEW_URL: 'https://gpu.ainvtry.example/predict',
@@ -181,24 +232,29 @@ describe('MeanFlow Phase 2: SSRF Guard, Canary Routing, VESFlow Safety & Fallbac
     });
     assert.equal(cfg.configured, true);
 
+    let capturedRedirect: string | undefined;
     const mfOk = await synthesizeFastPreviewWithFallback(
-      { slots: { top: { name: 'Trench Coat' } }, userKey: 'user:1' },
+      { slots: { top: { name: 'Trench Coat' } }, userKey: 'user:1', nfe: null },
       {
         config: cfg,
-        fetchImpl: async () =>
-          new Response(
+        fetchImpl: async (_url: string, init?: RequestInit) => {
+          capturedRedirect = init?.redirect;
+          return new Response(
             JSON.stringify({
               imageUrl: 'data:image/webp;base64,UklGRh4AAABXRUJQVlA4',
               nfe: 4,
               model: 'meanflow-fastgen-4nfe',
             }),
             { status: 200, headers: { 'Content-Type': 'application/json' } }
-          ),
+          );
+        },
       }
     );
+    assert.equal(capturedRedirect, 'error');
     assert.equal(mfOk.ok, true);
     assert.equal(mfOk.provider, 'meanflow-preview');
     assert.equal(mfOk.tier, 'fast-preview');
+    assert.equal(mfOk.nfe, 4);
 
     // Simulate MeanFlow timeout -> falls back to gemini-fast-preview
     const gemFallback = await synthesizeFastPreviewWithFallback(

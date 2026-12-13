@@ -2,10 +2,10 @@
  * server/meanflowPreviewAdapter.js
  * ---------------------------------------------------------------------------
  * Phase 2 Serverless GPU MeanFlow 2-4 NFE Fast Preview adapter with:
- *   - Strict SSRF-safe HTTPS endpoint validation (blocks private/metadata IPs)
- *   - Deterministic canary bucketing (0..100%)
- *   - Cold-start defense timeout (default 1500ms)
- *   - VESFlow-inspired underwear/swimwear editorial modesty safety guardrail
+ *   - Strict SSRF-safe HTTPS endpoint validation (trailing dots, CGNAT, RFC1918, IPv6-only ULA/NAT64/6to4)
+ *   - `redirect: 'error'` to prevent 307/308 credential/profile leakage
+ *   - Deterministic canary bucketing (0..100%) & cold-start timeout (default 1500ms)
+ *   - VESFlow-inspired underwear/swimwear editorial modesty safety guardrail (false-positive guarded)
  *   - Zero-downtime fallback chain: meanflow-preview -> gemini-fast-preview -> flatlay-lookbook
  */
 
@@ -22,21 +22,37 @@ export const MEANFLOW_PREVIEW_DEFAULTS = Object.freeze({
 
 const MODESTY_SLOT_KEYS = new Set(['underwear', 'underwear_top']);
 const MODESTY_KEYWORD_RE =
-  /swimwear|swimsuit|bikini|lingerie|underwear|bra\b|briefs|boxer|수영복|비키니|속옷|언더웨어|브라|팬티|란제리/i;
+  /\b(?:swimwear|swimsuit|bikini|lingerie|underwear|bra|briefs|boxer)\b|수영복|비키니|속옷|언더웨어|브래지어|브라탑|스포츠\s*브라|팬티|란제리/i;
 
-const PRIVATE_IPV4_PATTERNS = [
+const BLOCKED_IPV4_PATTERNS = [
   /^127\./,
   /^10\./,
   /^192\.168\./,
   /^169\.254\./,
   /^0\./,
   /^172\.(1[6-9]|2\d|3[01])\./,
+  /^100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\./,
+  /^198\.1[89]\./,
 ];
 
+const BLOCKED_EXACT_HOSTS = new Set([
+  'localhost',
+  'metadata',
+  'metadata.google.internal',
+  'instance-data',
+]);
+
 function clampInt(raw, fallback, min, max) {
+  if (raw === null || raw === undefined || String(raw).trim() === '') return fallback;
   const n = Number(raw);
   if (!Number.isFinite(n)) return fallback;
   return Math.max(min, Math.min(max, Math.round(n)));
+}
+
+function isBlockedIpv6Literal(rawHost) {
+  if (!rawHost.includes(':')) return false;
+  const clean = rawHost.replace(/^\[|\]$/g, '').toLowerCase();
+  return /^(::|fc|fd|fe[89ab]|64:ff9b:|2002:)/i.test(clean);
 }
 
 export function isSafeExternalMeanflowUrl(rawUrl, { allowLoopback = false } = {}) {
@@ -49,17 +65,16 @@ export function isSafeExternalMeanflowUrl(rawUrl, { allowLoopback = false } = {}
     return false;
   }
   if (parsed.username || parsed.password) return false;
-  const host = parsed.hostname.toLowerCase();
-  const isLoopback = host === 'localhost' || host === '127.0.0.1' || host === '::1';
+  const host = parsed.hostname.toLowerCase().replace(/\.+$/, '');
+  const isLoopback =
+    host === 'localhost' || host.endsWith('.localhost') || host === '127.0.0.1' || host === '[::1]';
   if (allowLoopback && isLoopback && (parsed.protocol === 'http:' || parsed.protocol === 'https:')) {
     return true;
   }
   if (parsed.protocol !== 'https:') return false;
-  if (isLoopback || host === 'metadata.google.internal' || host.endsWith('.internal')) {
-    return false;
-  }
-  if (PRIVATE_IPV4_PATTERNS.some((re) => re.test(host))) return false;
-  if (/^(::|fc|fd|fe80:)/i.test(host.replace(/^\[|\]$/g, ''))) return false;
+  if (isLoopback || BLOCKED_EXACT_HOSTS.has(host) || host.endsWith('.internal')) return false;
+  if (BLOCKED_IPV4_PATTERNS.some((re) => re.test(host))) return false;
+  if (isBlockedIpv6Literal(host)) return false;
   return true;
 }
 
@@ -102,8 +117,7 @@ export function shouldRouteToMeanflowCanary(userKey, canaryPct) {
     .update(String(userKey || 'guest'))
     .digest('hex')
     .slice(0, 8);
-  const bucket = parseInt(hashHex, 16) % 100;
-  return bucket < pct;
+  return parseInt(hashHex, 16) % 100 < pct;
 }
 
 export function evaluateVtonSafetyPolicy(slots) {
@@ -172,6 +186,7 @@ export async function requestMeanflowServerlessPreview(payload, config, deps = {
     const res = await fetchImpl(config.url, {
       method: 'POST',
       headers,
+      redirect: 'error',
       signal: controller.signal,
       body: JSON.stringify({
         slots: payload.slots || {},
@@ -183,10 +198,13 @@ export async function requestMeanflowServerlessPreview(payload, config, deps = {
     });
     const latencyMs = Date.now() - startedAt;
     if (!res.ok) return { ok: false, reason: `meanflow_http_${res.status}`, imageUrl: null, latencyMs };
-    const body = await res.json().catch(() => ({}));
+    const body = await res.json();
     return parseMeanflowPreviewResponse(body, config, latencyMs);
   } catch (err) {
-    const reason = err?.name === 'AbortError' ? 'meanflow_coldstart_timeout' : 'meanflow_network_error';
+    const reason =
+      err?.name === 'AbortError' || controller.signal.aborted
+        ? 'meanflow_coldstart_timeout'
+        : 'meanflow_network_error';
     return { ok: false, reason, imageUrl: null, latencyMs: Date.now() - startedAt };
   } finally {
     clearTimeout(timer);

@@ -750,6 +750,7 @@ export const USER_PROCESS_MAP: readonly UserProcessJourney[] = Object.freeze([
       'src/three/meanflowMotionEngine.ts',
       'src/components/Studio2DFittingViewer.jsx',
       'server/vtonRouter.js',
+      'server/vtonPreviewRoutes.js',
       'server/vtonTelemetryService.js',
       'server/meanflowPreviewAdapter.js',
       'server/meanflowTurnaroundAdapter.js',

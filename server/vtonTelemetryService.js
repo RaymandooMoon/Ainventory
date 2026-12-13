@@ -2,15 +2,15 @@
  * server/vtonTelemetryService.js
  * ---------------------------------------------------------------------------
  * Phase 0 MeanFlow Go/No-Go telemetry & 2-Tier VTON (explore preview vs final
- * 360° synthesis) metrics aggregator backed by `ai_usage_logs` with an
- * in-memory ring buffer fallback for zero-DB / guest sessions.
+ * 360° synthesis) metrics aggregator backed by `ai_usage_logs` with a cached
+ * DDL guard and an in-memory ring buffer fallback.
  */
 
 import { ensureAiQuotaTable } from './aiQuotaService.js';
 
 export const VTON_TELEMETRY_FEATURES = Object.freeze({
-  preview: 'vton_preview',
-  finalize: 'vton_synthesize',
+  preview: 'vton_preview_telemetry',
+  finalize: 'vton_finalize_telemetry',
 });
 
 export const PHASE0_GO_GATE = Object.freeze({
@@ -20,7 +20,17 @@ export const PHASE0_GO_GATE = Object.freeze({
 });
 
 const MAX_MEMORY_EVENTS = 500;
+const MAX_TELEMETRY_QUERY_ROWS = 50_000;
 const memoryTelemetryEvents = [];
+/** @type {WeakSet<object>} */
+const initializedTelemetryDbs = new WeakSet();
+
+async function ensureTelemetryTableOnce(targetDb) {
+  if (!targetDb || typeof targetDb.exec !== 'function') return;
+  if (initializedTelemetryDbs.has(targetDb)) return;
+  await ensureAiQuotaTable(targetDb);
+  initializedTelemetryDbs.add(targetDb);
+}
 
 function parseSafeMeta(rawMeta) {
   if (!rawMeta) return {};
@@ -46,22 +56,17 @@ export function computePercentile(values, pct) {
 export function evaluatePhase0GoGate({ exploreToFinalizeRatio, projectedMonthlyPreviewCalls }) {
   const blockers = [];
   if (exploreToFinalizeRatio < PHASE0_GO_GATE.minExploreToFinalizeRatio) {
-    blockers.push(
-      `explore_to_finalize_ratio_below_${PHASE0_GO_GATE.minExploreToFinalizeRatio}`
-    );
+    blockers.push(`explore_to_finalize_ratio_below_${PHASE0_GO_GATE.minExploreToFinalizeRatio}`);
   }
   if (projectedMonthlyPreviewCalls < PHASE0_GO_GATE.minProjectedMonthlyCalls) {
     blockers.push(
       `projected_monthly_preview_calls_below_${PHASE0_GO_GATE.minProjectedMonthlyCalls}`
     );
   }
-  return {
-    phase1Ready: blockers.length === 0,
-    blockers,
-  };
+  return { phase1Ready: blockers.length === 0, blockers };
 }
 
-function tallyTelemetryRows(records) {
+function tallyTelemetryRows(records, { excludeGuestRows = false } = {}) {
   const previewLatencies = [];
   const finalizeLatencies = [];
   /** @type {Record<string, number>} */
@@ -71,22 +76,28 @@ function tallyTelemetryRows(records) {
   let retriedCount = 0;
 
   for (const row of Array.isArray(records) ? records : []) {
+    if (excludeGuestRows && String(row?.user_id ?? '') === '0') continue;
     const feature = String(row?.feature || '').trim();
     const meta = parseSafeMeta(row?.meta ?? row?.meta_json);
+    const isPreview =
+      feature === VTON_TELEMETRY_FEATURES.preview || feature === 'vton_preview';
+    const isFinalize =
+      feature === VTON_TELEMETRY_FEATURES.finalize || feature === 'vton_synthesize';
+    if (!isPreview && !isFinalize) continue;
+
     const provider = String(
-      meta.provider || (feature === 'vton_preview' ? 'flatlay-lookbook' : 'gemini-vton')
+      meta.provider || (isPreview ? 'flatlay-lookbook' : 'gemini-vton')
     );
     const latencyMs = Number(meta.latencyMs);
     if (meta.retried) retriedCount += 1;
+    providers[provider] = (providers[provider] || 0) + 1;
 
-    if (feature === VTON_TELEMETRY_FEATURES.preview) {
+    if (isPreview) {
       totalPreviewCalls += 1;
       if (Number.isFinite(latencyMs) && latencyMs >= 0) previewLatencies.push(latencyMs);
-      providers[provider] = (providers[provider] || 0) + 1;
-    } else if (feature === VTON_TELEMETRY_FEATURES.finalize) {
+    } else {
       totalFinalizeCalls += 1;
       if (Number.isFinite(latencyMs) && latencyMs >= 0) finalizeLatencies.push(latencyMs);
-      providers[provider] = (providers[provider] || 0) + 1;
     }
   }
   return {
@@ -99,9 +110,12 @@ function tallyTelemetryRows(records) {
   };
 }
 
-export function summarizeVtonTelemetryRecords(records, { windowDays = 30 } = {}) {
+export function summarizeVtonTelemetryRecords(
+  records,
+  { windowDays = 30, excludeGuestRows = false } = {}
+) {
   const safeDays = Math.max(1, Math.min(90, Math.round(Number(windowDays) || 30)));
-  const stats = tallyTelemetryRows(records);
+  const stats = tallyTelemetryRows(records, { excludeGuestRows });
   const totalCalls = stats.totalPreviewCalls + stats.totalFinalizeCalls;
   const exploreToFinalizeRatio =
     stats.totalFinalizeCalls > 0
@@ -152,13 +166,13 @@ export async function recordVtonTelemetryEvent(targetDb, event) {
     safetyMode: String(event?.safetyMode || 'standard').slice(0, 40),
   };
 
-  pushMemoryEvent({ feature, user_id: userId, meta, created_at: createdAt });
+  pushMemoryEvent({ feature, user_id: String(userId), meta, created_at: createdAt });
 
   if (!targetDb || typeof targetDb.prepare !== 'function') {
     return { recorded: true, persisted: false };
   }
   try {
-    await ensureAiQuotaTable(targetDb);
+    await ensureTelemetryTableOnce(targetDb);
     await targetDb
       .prepare(
         `INSERT INTO ai_usage_logs (user_id, feature, units, status, meta_json, created_at)
@@ -177,16 +191,23 @@ export async function summarizeVtonPhase0Metrics(targetDb, { windowDays = 30 } =
 
   if (targetDb && typeof targetDb.prepare === 'function') {
     try {
-      await ensureAiQuotaTable(targetDb);
+      await ensureTelemetryTableOnce(targetDb);
       const rows = await targetDb
         .prepare(
-          `SELECT feature, meta_json, created_at
+          `SELECT user_id, feature, meta_json, created_at
            FROM ai_usage_logs
-           WHERE feature IN (?, ?) AND status = 'telemetry' AND created_at >= ?`
+           WHERE feature IN (?, ?) AND status = 'telemetry' AND user_id <> '0' AND created_at >= ?
+           ORDER BY created_at DESC
+           LIMIT ?`
         )
-        .all(VTON_TELEMETRY_FEATURES.preview, VTON_TELEMETRY_FEATURES.finalize, sinceIso);
+        .all(
+          VTON_TELEMETRY_FEATURES.preview,
+          VTON_TELEMETRY_FEATURES.finalize,
+          sinceIso,
+          MAX_TELEMETRY_QUERY_ROWS
+        );
       if (Array.isArray(rows)) {
-        return summarizeVtonTelemetryRecords(rows, { windowDays: safeDays });
+        return summarizeVtonTelemetryRecords(rows, { windowDays: safeDays, excludeGuestRows: true });
       }
     } catch {
       // Fall back to in-memory ring buffer if DB read fails transiently
@@ -194,5 +215,8 @@ export async function summarizeVtonPhase0Metrics(targetDb, { windowDays = 30 } =
   }
 
   const recentMemory = memoryTelemetryEvents.filter((ev) => ev.created_at >= sinceIso);
-  return summarizeVtonTelemetryRecords(recentMemory, { windowDays: safeDays });
+  return summarizeVtonTelemetryRecords(recentMemory, {
+    windowDays: safeDays,
+    excludeGuestRows: true,
+  });
 }

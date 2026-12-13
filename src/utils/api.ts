@@ -607,6 +607,7 @@ export async function apiFetch<T = Record<string, unknown>>(
     path === '/garments/studio-cutout' ||
     path === '/shopping/analyze' ||
     path === '/shopping-check' ||
+    path === '/vton/preview' ||
     path === '/vton/synthesize' ||
     path === '/vton/qc-failure-log';
 

@@ -25,6 +25,8 @@ export const PHASE1_POC_GO_GATE = Object.freeze({
   maxErrorRate: 0.01,
 });
 
+const LIVE_SAMPLE_TIMEOUT_MS = 2_500;
+
 const GARMENT_ARCHETYPES = Object.freeze([
   { slot: 'top', category: 'shirt', colors: ['ivory', 'sky_blue', 'charcoal', 'olive', 'black'] },
   { slot: 'top_mid', category: 'knit', colors: ['cream', 'camel', 'navy', 'oatmeal', 'grey'] },
@@ -63,7 +65,7 @@ export function evaluatePhase1PocBenchmark(samples) {
     if (s?.ok) {
       okCount += 1;
       if (Number.isFinite(Number(s.latencyMs))) latencies.push(Number(s.latencyMs));
-      if (s.categoryColorMatched) matchedCount += 1;
+      if (s.categoryColorMatched === true) matchedCount += 1;
     }
   }
 
@@ -99,7 +101,49 @@ export function evaluatePhase1PocBenchmark(samples) {
   };
 }
 
-export async function runOfflineBenchmark({ mode = 'mock', endpoint = '', nfe = 4 } = {}) {
+async function benchmarkLiveSample(item, { endpoint, nfe, apiKey, timeoutMs }) {
+  const slots = { [item.slot]: item };
+  const safetyPolicy = evaluateVtonSafetyPolicy(slots);
+  const startedAt = Date.now();
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  const headers = { 'Content-Type': 'application/json' };
+  if (apiKey) headers.Authorization = `Bearer ${apiKey}`;
+
+  try {
+    const res = await fetch(endpoint, {
+      method: 'POST',
+      headers,
+      redirect: 'error',
+      signal: controller.signal,
+      body: JSON.stringify({ slots, nfe, safetyPolicy }),
+    });
+    const body = await res.json().catch(() => ({}));
+    return {
+      id: item.id,
+      ok: Boolean(res.ok && body?.imageUrl),
+      latencyMs: Date.now() - startedAt,
+      categoryColorMatched: body?.categoryColorMatched === true,
+    };
+  } catch {
+    return {
+      id: item.id,
+      ok: false,
+      latencyMs: Date.now() - startedAt,
+      categoryColorMatched: false,
+    };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+export async function runOfflineBenchmark({
+  mode = 'mock',
+  endpoint = '',
+  nfe = 4,
+  apiKey = process.env.MEANFLOW_PREVIEW_API_KEY || '',
+  timeoutMs = LIVE_SAMPLE_TIMEOUT_MS,
+} = {}) {
   const wardrobe = buildSynthetic50GarmentWardrobe();
   const samples = [];
 
@@ -108,34 +152,14 @@ export async function runOfflineBenchmark({ mode = 'mock', endpoint = '', nfe = 
       throw new Error('Live benchmark requires a valid public HTTPS --endpoint URL.');
     }
     for (const item of wardrobe) {
-      const slots = { [item.slot]: item };
-      const safetyPolicy = evaluateVtonSafetyPolicy(slots);
-      const startedAt = Date.now();
-      try {
-        const res = await fetch(endpoint, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ slots, nfe, safetyPolicy }),
-        });
-        const body = await res.json().catch(() => ({}));
-        samples.push({
-          id: item.id,
-          ok: Boolean(res.ok && body?.imageUrl),
-          latencyMs: Date.now() - startedAt,
-          categoryColorMatched: Boolean(body?.categoryColorMatched ?? res.ok),
-        });
-      } catch {
-        samples.push({ id: item.id, ok: false, latencyMs: Date.now() - startedAt, categoryColorMatched: false });
-      }
+      samples.push(await benchmarkLiveSample(item, { endpoint, nfe, apiKey, timeoutMs }));
     }
   } else {
-    // Deterministic CPU-only contract verification simulation (explicitly marked simulated)
     for (const item of wardrobe) {
-      const simulatedMs = 360 + ((item.id * 37) % 420);
       samples.push({
         id: item.id,
         ok: true,
-        latencyMs: simulatedMs,
+        latencyMs: 360 + ((item.id * 37) % 420),
         categoryColorMatched: item.id % 11 !== 0,
       });
     }

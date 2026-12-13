@@ -34,13 +34,11 @@ import {
 import {
   VTON_TELEMETRY_FEATURES,
   recordVtonTelemetryEvent,
-  summarizeVtonPhase0Metrics,
 } from './vtonTelemetryService.js';
 import {
-  resolveMeanflowPreviewConfig,
-  synthesizeFastPreviewWithFallback,
-} from './meanflowPreviewAdapter.js';
-import { resolveMeanflowTurnaroundConfig } from './meanflowTurnaroundAdapter.js';
+  buildMeanflowCapabilityStatus,
+  createVtonPreviewRouteHandlers,
+} from './vtonPreviewRoutes.js';
 import { normalizeTopTuckMode } from '../src/shared/topTuckMode.js';
 
 const RATE_WINDOW_MS = 10 * 60 * 1000; // 10 minutes
@@ -294,17 +292,10 @@ export function createVtonRouter(options = {}) {
       return res.status(scopeCheck.status).json({ error: scopeCheck.error });
     }
 
-    const previewCfg = options.meanflowPreviewConfig || resolveMeanflowPreviewConfig();
-    const turnaroundCfg = options.meanflowTurnaroundConfig || resolveMeanflowTurnaroundConfig();
     res.setHeader('Cache-Control', 'no-store');
     return res.status(200).json({
       ...getVtonServiceStatus(),
-      meanflow: {
-        previewConfigured: Boolean(previewCfg.configured),
-        previewCanaryPct: previewCfg.canaryPct,
-        previewNfe: previewCfg.nfe,
-        turnaroundConfigured: Boolean(turnaroundCfg.configured),
-      },
+      meanflow: buildMeanflowCapabilityStatus(options),
     });
   });
 
@@ -659,94 +650,20 @@ export function createVtonRouter(options = {}) {
     }
   );
 
-  router.post('/preview', requireVtonSessionOrSample, vtonJsonParser, async (req, res) => {
-    const ipRate = await checkVtonRateLimit(
-      `vton:preview:${resolveClientIp(req)}`,
-      MAX_SYNTHESES_PER_WINDOW
-    );
-    if (!ipRate.allowed) {
-      res.setHeader('Retry-After', String(ipRate.retryAfterSec));
-      return res.status(429).json({
-        error: `프리뷰 요청이 너무 많습니다. ${ipRate.retryAfterSec}초 후 다시 시도해 주세요.`,
-        code: 'RATE_LIMITED',
-        retryAfterSec: ipRate.retryAfterSec,
-      });
-    }
-    const body = req.body;
-    if (body !== undefined && body !== null && (typeof body !== 'object' || Array.isArray(body))) {
-      return res.status(400).json({ error: '유효한 JSON 요청 본문이 필요합니다.' });
-    }
-    const payload = body || {};
-    const requestedCloset = payload.closet ?? payload.closetOwner ?? req.query?.closet;
-    const scopeCheck = validateRequestedClosetScope(req.vtonAuth, requestedCloset);
-    if (!scopeCheck.ok) {
-      return res.status(scopeCheck.status).json({ error: scopeCheck.error });
-    }
-    const userKey = req.vtonAuth?.userRow?.id
-      ? `user:${req.vtonAuth.userRow.id}`
-      : `guest:${resolveClientIp(req)}`;
-    const outcome = await synthesizeFastPreviewWithFallback(
-      {
-        slots: payload.slots || {},
-        profile: payload.profile || {},
-        styleMode: payload.styleMode || 'photorealistic',
-        nfe: payload.nfe,
-        userKey,
-      },
-      {
-        config: options.meanflowPreviewConfig,
-        fetchImpl: options.meanflowFetchImpl,
-        geminiFastPreviewImpl: options.geminiFastPreviewImpl,
-      }
-    );
-    await recordVtonTelemetryEvent(targetDb, {
-      userId: req.vtonAuth?.userRow?.id ?? 0,
-      feature: VTON_TELEMETRY_FEATURES.preview,
-      provider: outcome.provider,
-      tier: outcome.tier,
-      latencyMs: outcome.latencyMs,
-      nfe: outcome.nfe,
-      retried: false,
-      fallbackReason: outcome.fallbackReason,
-      safetyMode: outcome.safetyMode,
-    });
-    res.setHeader('Cache-Control', 'private, no-store');
-    return res.status(200).json(outcome);
+  const previewHandlers = createVtonPreviewRouteHandlers({
+    targetDb,
+    options,
+    requireVtonSessionOrSample,
+    requireVtonSynthesizePermission,
+    checkVtonRateLimit,
+    checkIpRateLimit,
+    resolveClientIp,
+    validateRequestedClosetScope,
+    maxSynthesesPerWindow: MAX_SYNTHESES_PER_WINDOW,
+    maxStatusPerWindow: MAX_STATUS_PER_WINDOW,
   });
-
-  router.get('/metrics', requireVtonSessionOrSample, async (req, res, next) => {
-    if (!req.vtonAuth?.isAuthenticated) {
-      return res.status(401).json({ error: '로그인이 필요합니다.' });
-    }
-    const ipRate = checkIpRateLimit(`vton:metrics:${resolveClientIp(req)}`, MAX_STATUS_PER_WINDOW);
-    if (!ipRate.allowed) {
-      res.setHeader('Retry-After', String(ipRate.retryAfterSec));
-      return res.status(429).json({
-        error: `요청이 너무 많습니다. ${ipRate.retryAfterSec}초 후 다시 시도해 주세요.`,
-        code: 'RATE_LIMITED',
-        retryAfterSec: ipRate.retryAfterSec,
-      });
-    }
-    try {
-      const windowDays = Number(req.query?.windowDays) || 30;
-      const metrics = await summarizeVtonPhase0Metrics(targetDb, { windowDays });
-      const previewCfg = options.meanflowPreviewConfig || resolveMeanflowPreviewConfig();
-      const turnaroundCfg = options.meanflowTurnaroundConfig || resolveMeanflowTurnaroundConfig();
-      res.setHeader('Cache-Control', 'no-store');
-      return res.status(200).json({
-        ok: true,
-        metrics,
-        meanflow: {
-          previewConfigured: Boolean(previewCfg.configured),
-          previewCanaryPct: previewCfg.canaryPct,
-          previewNfe: previewCfg.nfe,
-          turnaroundConfigured: Boolean(turnaroundCfg.configured),
-        },
-      });
-    } catch (err) {
-      return next(err);
-    }
-  });
+  router.post('/preview', ...previewHandlers.previewMiddleware);
+  router.get('/metrics', requireVtonSessionOrSample, previewHandlers.handleMetricsGet);
 
   // Wave 3 + Wave 5: Asynchronous VTON Job Queue (202 Accepted + Distributed Duplicate Lock + Auto Quota Refund)
   router.post(
@@ -791,10 +708,20 @@ export function createVtonRouter(options = {}) {
           params: synthParams,
           quotaUnits: Number(req.vtonQuotaUnitsConsumed || 0),
           executor: async (reportProgress) => {
+            const startedAt = Date.now();
             try {
               await reportProgress(60, 'AI 피팅 모델이 착장을 렌더링하고 있어요');
               const synthesized = await synthesizeLook(synthParams);
               await reportProgress(92, '배경과 조명을 자연스럽게 마무리하고 있어요');
+              await recordVtonTelemetryEvent(targetDb, {
+                userId: userId ?? 0,
+                feature: VTON_TELEMETRY_FEATURES.finalize,
+                provider: synthesized?.provider || 'gemini-vton',
+                tier: 'final-360',
+                latencyMs: Number(synthesized?.latencyMs) || Math.max(0, Date.now() - startedAt),
+                retried: Number(synthesized?.qcAttempts || 1) > 1,
+                fallbackReason: synthesized?.fallbackReason || null,
+              }).catch(() => {});
               return synthesized;
             } finally {
               await releaseDistributedLock(targetDb, lockKey, lockOwner).catch(() => {});

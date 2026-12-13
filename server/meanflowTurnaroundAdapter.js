@@ -21,6 +21,7 @@ const MIN_TIMEOUT_MS = 500;
 const MAX_TIMEOUT_MS = 12_000;
 
 function clampInt(raw, fallback, min, max) {
+  if (raw === null || raw === undefined || String(raw).trim() === '') return fallback;
   const n = Number(raw);
   if (!Number.isFinite(n)) return fallback;
   return Math.max(min, Math.min(max, Math.round(n)));
@@ -95,6 +96,17 @@ function buildTurnaroundFallback(reason, latencyMs = 0) {
   };
 }
 
+function buildTurnaroundRequestPayload(anchorCheck, params, config) {
+  return {
+    anchorFront: anchorCheck.front,
+    anchorBack: anchorCheck.back,
+    targetAngles: INTERPOLATED_ANGLES,
+    styleMode: params?.styleMode || 'photorealistic',
+    nfe: clampInt(params?.nfe, config.nfe, 1, 4),
+    safetyPolicy: params?.safetyPolicy || null,
+  };
+}
+
 export async function interpolateTurnaroundAnglesWithMeanflow(params, deps = {}) {
   const config = deps.config || resolveMeanflowTurnaroundConfig(deps.env || process.env);
   const fetchImpl = deps.fetchImpl || globalThis.fetch;
@@ -113,15 +125,9 @@ export async function interpolateTurnaroundAnglesWithMeanflow(params, deps = {})
     const res = await fetchImpl(config.url, {
       method: 'POST',
       headers,
+      redirect: 'error',
       signal: controller.signal,
-      body: JSON.stringify({
-        anchorFront: anchorCheck.front,
-        anchorBack: anchorCheck.back,
-        targetAngles: INTERPOLATED_ANGLES,
-        styleMode: params?.styleMode || 'photorealistic',
-        nfe: clampInt(params?.nfe, config.nfe, 1, 4),
-        safetyPolicy: params?.safetyPolicy || null,
-      }),
+      body: JSON.stringify(buildTurnaroundRequestPayload(anchorCheck, params, config)),
     });
     const latencyMs = Date.now() - startedAt;
     if (!res.ok) return buildTurnaroundFallback(`meanflow_turnaround_http_${res.status}`, latencyMs);

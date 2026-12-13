@@ -242,6 +242,10 @@ export class MeanFlowMotionEngine {
     };
   }
 
+  /**
+   * Additively applies current 1-step Euler deltas onto Three.js bone rotations.
+   * Callers MUST reset or animate bones from their rest pose each frame before invoking this method.
+   */
   applyToBoneMap(
     boneMap: Readonly<Partial<Record<CanonicalBoneName, ThreeEulerBoneLike>>>,
     weight = 1
