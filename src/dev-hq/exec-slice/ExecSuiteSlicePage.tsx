@@ -124,9 +124,10 @@ export const ExecSuiteSlicePage: React.FC = () => {
           lang="ko"
           initialSlots={buildInitialMooncrewSlots(mooncrew.office.agents)}
           onCommit={async (nextSlots) => {
-            if (mooncrew.office?.kind !== 'ready') return;
-            await commitMooncrewLineup(mooncrew.office.workspaceId, nextSlots);
+            if (mooncrew.office?.kind !== 'ready') return [];
+            const created = await commitMooncrewLineup(mooncrew.office.workspaceId, nextSlots);
             await mooncrew.refresh();
+            return created;
           }}
           onClose={() => setCastingStudioOpen(false)}
         />

@@ -11,6 +11,9 @@ import {
   buildInitialExecutiveSlots,
   buildInitialMooncrewSlots,
   computeCastingDiff,
+  describeCastingCommitError,
+  hasUncommittedCastingChanges,
+  mergeCommittedCastingSlots,
   removeDraftCastingSlot,
   resolveCastingSpriteUrl,
   updateCastingSlot,
@@ -108,5 +111,34 @@ describe('AvatarCastingStudio — 3-slot lineup model & persistence rules', () =
     assert.match(resolveCastingSpriteUrl('pulse', 'seated'), /\/sprites\/clay\/pulse-seated\.webp/);
     assert.match(resolveCastingSpriteUrl('anchor', 'stand'), /\/sprites-v2\/anchor-walk-0\.webp/);
     assert.match(resolveCastingSpriteUrl('anchor', 'seated'), /\/sprites-v2\/anchor-type-0\.webp/);
+  });
+
+  it('tracks uncommitted draft changes and stamps created agent IDs immutably to prevent duplicate creation', () => {
+    const fresh = buildInitialMooncrewSlots([]);
+    assert.equal(hasUncommittedCastingChanges(fresh), true);
+
+    const committed = mergeCommittedCastingSlots(fresh, [
+      { id: 'agt_1', displayName: 'Claude', toolKind: 'claude', character: 'pulse' },
+    ]);
+    assert.equal(fresh[0].agentId, null);
+    assert.equal(committed[0].agentId, 'agt_1');
+    assert.equal(committed[0].initialCharacter, 'pulse');
+    assert.equal(hasUncommittedCastingChanges(committed), false);
+
+    // Adding a 2nd desk after committing only marks the new desk for creation
+    const withSecond = addNextCastingSlot(committed);
+    assert.equal(hasUncommittedCastingChanges(withSecond), true);
+    const diff = computeCastingDiff(withSecond);
+    assert.equal(diff.toCreate.length, 1);
+    assert.equal(diff.toCreate[0].slotIndex, 1);
+    assert.equal(diff.toUpdateCharacter.length, 0);
+  });
+
+  it('maps HTTP commit errors to clear user-facing Korean and English messages', () => {
+    assert.match(describeCastingCommitError(new Error('HQ_AGENT_CREATE_401'), 'ko'), /로그인/);
+    assert.match(describeCastingCommitError(new Error('HQ_AGENT_CREATE_403'), 'ko'), /권한|6명/);
+    assert.match(describeCastingCommitError(new Error('HQ_CHARACTER_429'), 'ko'), /잠시|다시/);
+    assert.match(describeCastingCommitError(new Error('HQ_AGENT_CREATE_401'), 'en'), /session|sign in/i);
+    assert.match(describeCastingCommitError(new Error('NETWORK'), 'en'), /try again/i);
   });
 });

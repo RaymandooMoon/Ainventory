@@ -156,10 +156,11 @@
   border: 1px solid rgba(245, 245, 247, 0.10);
 }
 .acs-strip-left { display: flex; align-items: center; gap: 12px; min-width: 0; }
-.acs-strip-badge { width: 40px; height: 40px; border-radius: 12px; background: #1C1C1E; border: 1px solid rgba(245, 245, 247, 0.12); display: grid; place-items: center; font-weight: 700; font-size: 14px; flex: none; overflow: hidden; }
+.acs-strip-badge { width: 40px; height: 40px; border-radius: 12px; background: #1C1C1E; border: 1px solid rgba(245, 245, 247, 0.14); color: #F5F5F7; display: grid; place-items: center; font-weight: 700; font-size: 14px; font-variant-numeric: tabular-nums; flex: none; overflow: hidden; }
 .acs-strip-badge img { width: 100%; height: 100%; object-fit: cover; }
-.acs-strip-left strong { display: block; font-size: 14.5px; letter-spacing: -0.015em; }
-.acs-strip-left span { display: block; font-size: 12px; color: #8E8E93; }
+.acs-strip-left > div strong { display: block; font-size: 14.5px; letter-spacing: -0.015em; }
+.acs-strip-left > div span { display: block; font-size: 12px; color: #8E8E93; }
+.acs-strip-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; flex: none; }
 .acs-pill-btn { min-height: 44px; padding: 0 14px; border-radius: 999px; border: 1px solid rgba(245, 245, 247, 0.22); background: transparent; color: #F5F5F7; font-size: 13px; font-weight: 600; cursor: pointer; white-space: nowrap; }
 .acs-pill-btn.is-on { border-color: #D8C3A5; background: rgba(216, 195, 165, 0.14); color: #D8C3A5; }
 

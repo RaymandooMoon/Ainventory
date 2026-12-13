@@ -57,6 +57,7 @@ export function ConnectPage({ initialLang }: { initialLang?: HqLang }) {
   const lang = initialLang ?? resolveHqLang(typeof navigator === 'undefined' ? 'en' : navigator.language);
   const t = HQ_COPY[lang];
   const [state, setState] = useState<HqLoadState | null>(null);
+  const [selectedAgentId, setSelectedAgentId] = useState<string | null>(null);
   const [key, setKey] = useState<IssuedKey | null>(null);
   const [copiedTool, setCopiedTool] = useState<string | null>(null);
   const [studioOpen, setStudioOpen] = useState(false);
@@ -73,7 +74,8 @@ export function ConnectPage({ initialLang }: { initialLang?: HqLang }) {
     };
   }, []);
 
-  const agent = state?.kind === 'ready' ? state.agents[0] : undefined;
+  const agents = state?.kind === 'ready' ? state.agents : [];
+  const agent = agents.find((a) => a.id === selectedAgentId) ?? agents[0];
   const initialCastingSlots = useMemo(
     () => (state?.kind === 'ready' ? buildInitialMooncrewSlots(state.agents) : []),
     [state]
@@ -81,9 +83,10 @@ export function ConnectPage({ initialLang }: { initialLang?: HqLang }) {
 
   const handleCommitLineup = useCallback(
     async (slots: readonly CastingSlot[]) => {
-      if (state?.kind !== 'ready') return;
-      await commitMooncrewLineup(state.workspaceId, slots);
+      if (state?.kind !== 'ready') return [];
+      const created = await commitMooncrewLineup(state.workspaceId, slots);
       await reloadConnect();
+      return created;
     },
     [state, reloadConnect]
   );
@@ -123,6 +126,30 @@ export function ConnectPage({ initialLang }: { initialLang?: HqLang }) {
           >
             {t.signInGoogle}
           </a>
+        </div>
+      ) : null}
+      {agents.length > 1 ? (
+        <div className="hq-connect-agent-tabs" role="tablist" aria-label={t.title} data-testid="hq-connect-agent-tabs">
+          {agents.map((item) => {
+            const active = item.id === agent?.id;
+            return (
+              <button
+                key={item.id}
+                type="button"
+                role="tab"
+                aria-selected={active}
+                className={active ? 'hq-connect-agent-tab is-active' : 'hq-connect-agent-tab'}
+                data-testid={`hq-connect-agent-tab-${item.id}`}
+                onClick={() => {
+                  setSelectedAgentId(item.id);
+                  setKey(null);
+                  setCopiedTool(null);
+                }}
+              >
+                {item.displayName}
+              </button>
+            );
+          })}
         </div>
       ) : null}
       {agent ? <AgentCard agent={agent} lang={lang} /> : null}
