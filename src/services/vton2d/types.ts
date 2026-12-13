@@ -29,7 +29,13 @@ export interface Turnaround360RenderSpec {
   fullEn: string;
 }
 
-export type VtonProviderId = 'flatlay-lookbook' | 'gemini-vton';
+export type VtonProviderId =
+  | 'flatlay-lookbook'
+  | 'gemini-fast-preview'
+  | 'meanflow-preview'
+  | 'gemini-vton';
+
+export type VtonRenderTier = 'flatlay' | 'fast-preview' | 'final-360';
 
 export type VtonCacheLayer = 'memory' | 'indexeddb' | 'server' | 'fresh' | 'flatlay';
 

@@ -171,3 +171,17 @@ export {
   requestVtonViaAsyncQueue,
   resumeActiveVtonJobIfAny,
 } from './vton2d/asyncJobQueue.ts';
+export type {
+  VtonRenderTier,
+} from './vton2d/types.ts';
+export type {
+  VtonSafetyMode,
+  VtonPreviewRequest,
+  VtonPreviewOutcome,
+  VtonPhase0GateMetrics,
+  PreviewSynthesisDeps,
+} from './vton2d/previewSynthesis.ts';
+export {
+  resolveVtonRenderTier,
+  synthesizeFastVtonPreview,
+} from './vton2d/previewSynthesis.ts';

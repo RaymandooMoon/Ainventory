@@ -31,6 +31,14 @@ import {
   consumeDistributedRateLimit,
   releaseDistributedLock,
 } from './rateLimitStore.js';
+import {
+  VTON_TELEMETRY_FEATURES,
+  recordVtonTelemetryEvent,
+} from './vtonTelemetryService.js';
+import {
+  buildMeanflowCapabilityStatus,
+  createVtonPreviewRouteHandlers,
+} from './vtonPreviewRoutes.js';
 import { normalizeTopTuckMode } from '../src/shared/topTuckMode.js';
 
 const RATE_WINDOW_MS = 10 * 60 * 1000; // 10 minutes
@@ -177,6 +185,7 @@ function createRequireVtonSessionOrSample(targetDb = db) {
       .toLowerCase();
     const allowedRoute =
       (req.method === 'GET' && req.path === '/status') ||
+      (req.method === 'POST' && req.path === '/preview') ||
       (req.method === 'POST' && req.path === '/synthesize') ||
       (req.method === 'POST' && req.path === '/qc-failure-log');
 
@@ -284,7 +293,10 @@ export function createVtonRouter(options = {}) {
     }
 
     res.setHeader('Cache-Control', 'no-store');
-    return res.status(200).json(getVtonServiceStatus());
+    return res.status(200).json({
+      ...getVtonServiceStatus(),
+      meanflow: buildMeanflowCapabilityStatus(options),
+    });
   });
 
   async function checkVtonRateLimit(bucketKey, maxCount) {
@@ -622,11 +634,36 @@ export function createVtonRouter(options = {}) {
     prepareVtonSynthesisParams,
     enforceVtonDailyQuota,
     vtonQualityControlMiddleware,
-    (_req, res) => {
+    (req, res) => {
+      const result = res.locals.vtonResult || {};
+      void recordVtonTelemetryEvent(targetDb, {
+        userId: req.vtonAuth?.userRow?.id ?? 0,
+        feature: VTON_TELEMETRY_FEATURES.finalize,
+        provider: result.provider || 'gemini-vton',
+        tier: 'final-360',
+        latencyMs: result.latencyMs || 0,
+        retried: Number(result.qcAttempts || 1) > 1,
+        fallbackReason: result.fallbackReason || null,
+      });
       res.setHeader('Cache-Control', 'private, no-store');
-      return res.status(200).json(res.locals.vtonResult);
+      return res.status(200).json(result);
     }
   );
+
+  const previewHandlers = createVtonPreviewRouteHandlers({
+    targetDb,
+    options,
+    requireVtonSessionOrSample,
+    requireVtonSynthesizePermission,
+    checkVtonRateLimit,
+    checkIpRateLimit,
+    resolveClientIp,
+    validateRequestedClosetScope,
+    maxSynthesesPerWindow: MAX_SYNTHESES_PER_WINDOW,
+    maxStatusPerWindow: MAX_STATUS_PER_WINDOW,
+  });
+  router.post('/preview', ...previewHandlers.previewMiddleware);
+  router.get('/metrics', requireVtonSessionOrSample, previewHandlers.handleMetricsGet);
 
   // Wave 3 + Wave 5: Asynchronous VTON Job Queue (202 Accepted + Distributed Duplicate Lock + Auto Quota Refund)
   router.post(
@@ -671,10 +708,20 @@ export function createVtonRouter(options = {}) {
           params: synthParams,
           quotaUnits: Number(req.vtonQuotaUnitsConsumed || 0),
           executor: async (reportProgress) => {
+            const startedAt = Date.now();
             try {
               await reportProgress(60, 'AI 피팅 모델이 착장을 렌더링하고 있어요');
               const synthesized = await synthesizeLook(synthParams);
               await reportProgress(92, '배경과 조명을 자연스럽게 마무리하고 있어요');
+              await recordVtonTelemetryEvent(targetDb, {
+                userId: userId ?? 0,
+                feature: VTON_TELEMETRY_FEATURES.finalize,
+                provider: synthesized?.provider || 'gemini-vton',
+                tier: 'final-360',
+                latencyMs: Number(synthesized?.latencyMs) || Math.max(0, Date.now() - startedAt),
+                retried: Number(synthesized?.qcAttempts || 1) > 1,
+                fallbackReason: synthesized?.fallbackReason || null,
+              }).catch(() => {});
               return synthesized;
             } finally {
               await releaseDistributedLock(targetDb, lockKey, lockOwner).catch(() => {});

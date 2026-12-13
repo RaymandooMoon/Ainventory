@@ -1226,12 +1226,16 @@ export async function getCbtDailyHealthStats(db, { sinceIso = null } = {}) {
   if (await tableExists(db, 'ai_usage_logs')) {
     try {
       const usageRow = await db
-        .prepare('SELECT COUNT(*) AS cnt FROM ai_usage_logs WHERE created_at >= ?')
+        .prepare(
+          "SELECT COUNT(*) AS cnt FROM ai_usage_logs WHERE status <> 'telemetry' AND created_at >= ?"
+        )
         .get(resolvedSinceIso);
       aiUsage = { totalCallsSince: Number(usageRow?.cnt || 0) };
     } catch {
       try {
-        const usageRow = await db.prepare('SELECT COUNT(*) AS cnt FROM ai_usage_logs').get();
+        const usageRow = await db
+          .prepare("SELECT COUNT(*) AS cnt FROM ai_usage_logs WHERE status <> 'telemetry'")
+          .get();
         aiUsage = { totalCallsTotal: Number(usageRow?.cnt || 0) };
       } catch {
         aiUsage = null;
