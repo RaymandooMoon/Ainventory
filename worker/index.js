@@ -1714,6 +1714,7 @@ async function proxyApiRequest(request, env, fetchImpl) {
   const isOpsOrAdminRoute =
     incomingUrl.pathname.startsWith('/api/admin/') || incomingUrl.pathname.startsWith('/api/ops/');
   const isDevHqRoute = incomingUrl.pathname.startsWith('/api/dev-hq/');
+  const isOfficePlatformRoute = incomingUrl.pathname.startsWith('/api/office-platform/');
   const isHqRoute = incomingUrl.pathname.startsWith('/api/hq/');
   const isMcpOrOAuthRoute = MCP_AND_OAUTH_EXACT_PATHS.has(incomingUrl.pathname);
   const allowedProxyHeaders = [
@@ -1732,6 +1733,9 @@ async function proxyApiRequest(request, env, fetchImpl) {
     'x-profile-key',
     ...(isOpsOrAdminRoute ? ['x-cbt-batch-token', 'x-ops-token'] : []),
     ...(isDevHqRoute ? ['x-chairman-token'] : []),
+    ...(isOfficePlatformRoute
+      ? ['x-dev-hq-worker-token', 'x-office-api-key', 'x-office-read-token', 'x-chairman-token']
+      : []),
     ...(isHqRoute ? ['x-hq-request'] : []),
   ];
   const forwardHeaders = buildForwardedProxyHeaders(request, incomingUrl, allowedProxyHeaders);
@@ -1745,6 +1749,9 @@ async function proxyApiRequest(request, env, fetchImpl) {
     init.body = await request.arrayBuffer();
   }
 
+  const isLongOfficeCliRoute =
+    isOfficePlatformRoute &&
+    (incomingUrl.pathname.endsWith('/ain-talk/messages') || incomingUrl.pathname.endsWith('/think'));
   const proxyTimeoutMs =
     incomingUrl.pathname === '/api/vton/synthesize'
       ? VTON_UPSTREAM_TIMEOUT_MS
@@ -1754,7 +1761,8 @@ async function proxyApiRequest(request, env, fetchImpl) {
           incomingUrl.pathname === '/api/ai/closet-chat' ||
           incomingUrl.pathname === '/api/ai/closet-chat/stream' ||
           incomingUrl.pathname === '/api/dev-hq/ain-talk/stream' ||
-          incomingUrl.pathname === '/api/admin/cbt-feedback/a2ui-triage'
+          incomingUrl.pathname === '/api/admin/cbt-feedback/a2ui-triage' ||
+          isLongOfficeCliRoute
         ? AI_ANALYZE_UPSTREAM_TIMEOUT_MS
         : UPSTREAM_TIMEOUT_MS;
 
