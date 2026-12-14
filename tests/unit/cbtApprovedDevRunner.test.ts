@@ -245,6 +245,8 @@ describe('Antigravity autonomous dev runner safety guardrails and self-healing l
     assert.equal(isSafeEditableRepoFile('server/routes/adminCoreRoutes.js', REPO_ROOT), false);
     assert.equal(isSafeEditableRepoFile('server/garmentMediaHelpers.js', REPO_ROOT), false);
     assert.equal(isSafeEditableRepoFile('server/idempotencyStore.js', REPO_ROOT), false);
+    assert.equal(isSafeEditableRepoFile('server/economyLedgerService.js', REPO_ROOT), false);
+    assert.equal(isSafeEditableRepoFile('server/economyLedgerValidation.js', REPO_ROOT), false);
     assert.equal(isSafeEditableRepoFile('server/routes/authLegacyAndLoginRoutes.js', REPO_ROOT), false);
     assert.equal(isSafeEditableRepoFile('server/routes/authSessionAndUserStateRoutes.js', REPO_ROOT), false);
     assert.equal(isSafeEditableRepoFile('server/routes/garmentIngestRoutes.js', REPO_ROOT), true);

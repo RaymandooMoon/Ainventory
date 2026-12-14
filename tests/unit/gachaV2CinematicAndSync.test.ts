@@ -286,36 +286,46 @@ describe('Gacha V2 Tier Palette, Fake-out Rules, 18-Stage Biome Mapping, Directo
     assert.equal(payload.freeDrawDate, '2026-12-01');
     assert.equal(payload.merge, false);
 
-    // 1) Normal remote merge
+    // 1) Server-authoritative remote adoption (synced: true) never resurrects stale local balance/prisms
     const remote = {
       iBalance: 80,
-      attendanceStreak: 5,
-      attendanceDates: ['2026-12-01'],
+      attendanceStreak: 99, // ignored; derived strictly from attendanceDates
+      attendanceDates: ['2026-12-01', '2026-12-02'],
       ownedBackgroundIds: ['a_hannam_flagship'],
       ownedCounts: { c_atelier_plaster: 7, a_hannam_flagship: 2 },
       guaranteedPrisms: { B: 0, A: 2, S: 1 },
       freeDrawDate: '2026-12-02',
+      version: 4,
       synced: true,
     };
 
     const merged = mergeRemoteEconomyState(local, remote);
     assert.equal(merged.iBalance, 80);
-    assert.equal(merged.attendanceStreak, 5);
-    assert.equal(merged.unlockedIds.includes('b_seoul_cafe_terrace'), true);
+    assert.equal(merged.attendanceStreak, 2);
+    assert.equal(merged.lastAttendanceDate, '2026-12-02');
+    assert.equal(merged.version, 4);
     assert.equal(merged.unlockedIds.includes('a_hannam_flagship'), true);
+    assert.equal(merged.unlockedIds.includes('b_seoul_cafe_terrace'), false);
     assert.equal(merged.ownedCounts.c_atelier_plaster, 7);
-    assert.equal(merged.ownedCounts.b_seoul_cafe_terrace, 1);
     assert.equal(merged.ownedCounts.a_hannam_flagship, 2);
-    assert.deepEqual(merged.guaranteedPrisms, { B: 1, A: 2, S: 1 });
+    assert.deepEqual(merged.guaranteedPrisms, { B: 0, A: 2, S: 1 });
     assert.equal(merged.lastFreeDrawDate, '2026-12-02');
-    assert.equal(shouldPushMergedEconomyToCloud(merged, remote), true);
+    assert.equal(shouldPushMergedEconomyToCloud(merged, remote), false);
 
-    // 2) Up-to-date remote returns false from shouldPushMergedEconomyToCloud
-    const exactRemote = {
-      ...buildEconomyCloudPayload(merged, false),
-      synced: true,
+    // 2) Unsynced remote (brand-new account) preserves local state as lossless one-time migration seed
+    const unsyncedRemote = {
+      iBalance: 0,
+      attendanceDates: [],
+      ownedBackgroundIds: [],
+      ownedCounts: {},
+      guaranteedPrisms: { B: 0, A: 0, S: 0 },
+      version: 0,
+      synced: false,
     };
-    assert.equal(shouldPushMergedEconomyToCloud(merged, exactRemote), false);
+    const seeded = mergeRemoteEconomyState(local, unsyncedRemote);
+    assert.equal(seeded.iBalance, local.iBalance);
+    assert.equal(seeded.unlockedIds.includes('b_seoul_cafe_terrace'), true);
+    assert.equal(shouldPushMergedEconomyToCloud(seeded, unsyncedRemote), true);
 
     // 3) Legacy pre-V2 server row where ownedCounts is default '{}' backfills unlocked remote backgrounds to 1
     const legacyMerged = mergeRemoteEconomyState(createInitialEconomyState(), {
@@ -328,7 +338,7 @@ describe('Gacha V2 Tier Palette, Fake-out Rules, 18-Stage Biome Mapping, Directo
     assert.equal(legacyMerged.unlockedIds.includes('s_grand_paris_atelier'), true);
     assert.equal(legacyMerged.ownedCounts.s_grand_paris_atelier, 1);
 
-    // 4) Explicit post-synthesis 0 stack in local state is preserved when remote has explicit count map
+    // 4) Explicit post-synthesis 0 stack in remote state is preserved accurately
     const zeroLocal = normalizeEconomyState({
       unlockedIds: ['c_atelier_plaster'],
       ownedCounts: { c_atelier_plaster: 0 },

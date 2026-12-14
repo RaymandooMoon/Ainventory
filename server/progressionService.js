@@ -22,6 +22,7 @@ import {
   getUnlockedTitlesForLevel,
   resolveActiveAtelierTitle,
 } from '../src/shared/progressionEngine.js';
+import { creditSystemEconomyInTx, debitSystemEconomyInTx } from './economyLedgerService.js';
 import { ensureUserStateTables, getUserEconomyState } from './userStateService.js';
 
 const initializedDbs = new WeakSet();
@@ -162,6 +163,8 @@ export async function ensureRetroactiveBackfill(db, userId) {
 /**
  * Server-authoritative XP award with idempotency (`eventKey`), daily cap,
  * active skill multiplier (`Tactile Proof`), and automatic level-up `i` bonus.
+ * @param {any} db
+ * @param {{ userId: number; actionType: string; eventKey?: string; customXp?: number | null; meta?: Record<string, unknown> | null; nowMs?: number }} options
  */
 export async function awardProgressionXp(
   db,
@@ -238,15 +241,12 @@ export async function awardProgressionXp(
     let bonusIAwarded = 0;
     if (levelsGained > 0) {
       bonusIAwarded = levelsGained * LEVEL_UP_REWARD_I;
-      await db
-        .prepare(
-          `INSERT INTO user_economy_state (user_id, i_balance, updated_at)
-           VALUES (?, ?, ?)
-           ON CONFLICT(user_id) DO UPDATE SET
-             i_balance = user_economy_state.i_balance + excluded.i_balance,
-             updated_at = excluded.updated_at`
-        )
-        .run(uid, bonusIAwarded, nowIso);
+      await creditSystemEconomyInTx(db, uid, {
+        txId: `levelup:${uid}:${nextComputed.level}:${cleanEventKey.slice(0, 64)}`,
+        txType: 'level_up_reward',
+        amountI: bonusIAwarded,
+        payload: { prevLevel, nextLevel: nextComputed.level, levelsGained },
+      });
     }
 
     return {
@@ -395,17 +395,15 @@ export async function respecSkillPoints(db, { userId, costI = SKILL_RESPEC_COST_
     }
 
     const nowIso = new Date().toISOString();
-    const debitRes = await db
-      .prepare(
-        `UPDATE user_economy_state
-         SET i_balance = i_balance - ?, updated_at = ?
-         WHERE user_id = ? AND i_balance >= ?`
-      )
-      .run(costI, nowIso, uid, costI);
+    const debit = await debitSystemEconomyInTx(db, uid, {
+      txId: `respec:${uid}:${Date.now()}:${Math.random().toString(36).slice(2, 8)}`,
+      txType: 'skill_respec',
+      amountI: costI,
+      payload: { spentSkillCount: spent },
+    });
 
-    if (Number(debitRes?.changes ?? 0) === 0) {
-      const econ = await getUserEconomyState(db, uid);
-      const balance = Number(econ?.iBalance || 0);
+    if (!debit.ok) {
+      const balance = Number(debit.balance || 0);
       return {
         ok: false,
         status: 402,

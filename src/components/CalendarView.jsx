@@ -27,6 +27,7 @@ import {
 import { syncLiveWeatherSurface } from '../utils/weatherSurfaceTheme.ts';
 import {
   buildEconomyCloudPayload,
+  createEconomyTxId,
   mergeRemoteEconomyState,
   shouldPushMergedEconomyToCloud,
 } from '../services/economyCloudSync.ts';
@@ -110,6 +111,8 @@ export default function CalendarView({
 
   const reloadSeqRef = useRef(0);
   const icsRevokeTimerRef = useRef(null);
+  const attendanceClaimPendingRef = useRef(false);
+  const economyHydrationRef = useRef(Promise.resolve());
   const isMemberAccount = Boolean(
     user &&
       Number(user.id) > 0 &&
@@ -139,9 +142,12 @@ export default function CalendarView({
 
   // Cloud-sync user economy state (i balance, streak, attendance dates, stacks & prisms) on mount
   useEffect(() => {
-    if (!isMemberAccount) return undefined;
+    if (!isMemberAccount) {
+      economyHydrationRef.current = Promise.resolve();
+      return undefined;
+    }
     let cancelled = false;
-    (async () => {
+    const job = (async () => {
       try {
         const res = await apiFetch('/user/economy');
         const remote = res?.state || res?.economy;
@@ -151,16 +157,24 @@ export default function CalendarView({
         const saved = saveStoredEconomyState(merged);
         if (!cancelled) setEconomyState(saved);
         if (shouldPushMergedEconomyToCloud(saved, remote)) {
-          void apiFetch('/user/economy', {
+          const seeded = await apiFetch('/user/economy', {
             method: 'PUT',
             headers: { 'X-Silent-Permission-Check': '1' },
-            body: JSON.stringify(buildEconomyCloudPayload(saved, true)),
-          }).catch(() => {});
+            body: JSON.stringify(buildEconomyCloudPayload(saved, false)),
+          }).catch(() => null);
+          const seededRemote = seeded?.state || seeded?.economy;
+          if (!cancelled && seededRemote) {
+            const reconciled = saveStoredEconomyState(
+              mergeRemoteEconomyState(loadStoredEconomyState(), seededRemote)
+            );
+            setEconomyState(reconciled);
+          }
         }
       } catch {
         // Offline fallback keeps localStorage state
       }
     })();
+    economyHydrationRef.current = job;
     return () => {
       cancelled = true;
     };
@@ -168,50 +182,112 @@ export default function CalendarView({
 
   const attendanceClaimedToday = economyState.attendanceDates.includes(todayStr);
 
-  const handleClaimAttendance = useCallback(() => {
+  const showAttendanceToast = useCallback(
+    (reward) => {
+      triggerHaptic(reward.streak7BonusI > 0 || reward.streak30BonusI > 0 ? 'heavy' : 'medium');
+      if (reward.streak30BonusI > 0) {
+        showToast?.(
+          tx(
+            lang,
+            `30일 연속 출석 달성! +${reward.totalAwardedI} i (기본 ${reward.dailyRewardI} + 한 달 보너스 ${reward.streak30BonusI})`,
+            `30-Day Streak! +${reward.totalAwardedI} i awarded`
+          )
+        );
+      } else if (reward.streak7BonusI > 0) {
+        showToast?.(
+          tx(
+            lang,
+            `7일 연속 출석 달성! +${reward.totalAwardedI} i (기본 ${reward.dailyRewardI} + 주간 보너스 ${reward.streak7BonusI})`,
+            `7-Day Streak! +${reward.totalAwardedI} i awarded`
+          )
+        );
+      } else {
+        showToast?.(
+          tx(
+            lang,
+            `출석 체크 완료! +${reward.totalAwardedI} i 지급 (연속 ${reward.newStreak}일)`,
+            `Check-In Complete! +${reward.totalAwardedI} i (Streak ${reward.newStreak}d)`
+          )
+        );
+      }
+    },
+    [lang, showToast]
+  );
+
+  const handleClaimAttendance = useCallback(async () => {
     if (!guardUserPermission(user, 'btn:calendar:attendance')) return;
-    const res = claimDailyAttendance(economyState, todayStr);
-    if (!res.ok) {
-      triggerHaptic('warning');
-      showToast?.(tx(lang, '오늘의 출석 체크를 이미 완료했습니다.', 'Already checked in today.'));
+    if (attendanceClaimPendingRef.current) return;
+
+    if (!isMemberAccount) {
+      const res = claimDailyAttendance(economyState, todayStr);
+      if (!res.ok) {
+        triggerHaptic('warning');
+        showToast?.(tx(lang, '오늘의 출석 체크를 이미 완료했습니다.', 'Already checked in today.'));
+        return;
+      }
+      const saved = saveStoredEconomyState(res.nextState);
+      setEconomyState(saved);
+      showAttendanceToast(res);
       return;
     }
-    const saved = saveStoredEconomyState(res.nextState);
-    setEconomyState(saved);
-    if (isMemberAccount) {
-      void apiFetch('/user/economy', {
-        method: 'PUT',
-        body: JSON.stringify(buildEconomyCloudPayload(saved, true)),
-      }).catch(() => {});
-    }
-    triggerHaptic(res.streak7BonusI > 0 || res.streak30BonusI > 0 ? 'heavy' : 'medium');
 
-    if (res.streak30BonusI > 0) {
+    attendanceClaimPendingRef.current = true;
+    try {
+      await economyHydrationRef.current;
+      const latestLocal = loadStoredEconomyState();
+      if (latestLocal.attendanceDates.includes(todayStr)) {
+        triggerHaptic('warning');
+        showToast?.(tx(lang, '오늘의 출석 체크를 이미 완료했습니다.', 'Already checked in today.'));
+        return;
+      }
+      const res = await apiFetch('/user/economy/tx', {
+        method: 'POST',
+        body: JSON.stringify({
+          txId: createEconomyTxId('attendance'),
+          txType: 'attendance_claim',
+          eventDate: todayStr,
+          baseVersion: latestLocal.version,
+        }),
+      });
+      const remote = res?.state || res?.economy;
+      if (remote) {
+        const reconciled = saveStoredEconomyState(
+          mergeRemoteEconomyState(loadStoredEconomyState(), remote)
+        );
+        setEconomyState(reconciled);
+      }
+      if (res?.alreadyClaimed) {
+        triggerHaptic('warning');
+        showToast?.(tx(lang, '오늘의 출석 체크를 이미 완료했습니다.', 'Already checked in today.'));
+        return;
+      }
+      showAttendanceToast({
+        dailyRewardI: Number(res?.dailyRewardI) || ATTENDANCE_DAILY_REWARD_I,
+        streak7BonusI: Number(res?.streak7BonusI) || 0,
+        streak30BonusI: Number(res?.streak30BonusI) || 0,
+        totalAwardedI: Number(res?.totalAwardedI) || ATTENDANCE_DAILY_REWARD_I,
+        newStreak: Number(res?.newStreak) || 1,
+      });
+    } catch (err) {
+      const conflictRemote = err?.data?.state || err?.data?.economy;
+      if (conflictRemote) {
+        const reconciled = saveStoredEconomyState(
+          mergeRemoteEconomyState(loadStoredEconomyState(), conflictRemote)
+        );
+        setEconomyState(reconciled);
+      }
+      triggerHaptic('warning');
       showToast?.(
         tx(
           lang,
-          `30일 연속 출석 달성! +${res.totalAwardedI} i (기본 ${res.dailyRewardI} + 한 달 보너스 ${res.streak30BonusI})`,
-          `30-Day Streak! +${res.totalAwardedI} i awarded`
+          '네트워크 연결 후 출석 체크를 다시 시도해 주세요.',
+          'Please reconnect and try checking in again.'
         )
       );
-    } else if (res.streak7BonusI > 0) {
-      showToast?.(
-        tx(
-          lang,
-          `7일 연속 출석 달성! +${res.totalAwardedI} i (기본 ${res.dailyRewardI} + 주간 보너스 ${res.streak7BonusI})`,
-          `7-Day Streak! +${res.totalAwardedI} i awarded`
-        )
-      );
-    } else {
-      showToast?.(
-        tx(
-          lang,
-          `출석 체크 완료! +${res.totalAwardedI} i 지급 (연속 ${res.newStreak}일)`,
-          `Check-In Complete! +${res.totalAwardedI} i (Streak ${res.newStreak}d)`
-        )
-      );
+    } finally {
+      attendanceClaimPendingRef.current = false;
     }
-  }, [economyState, todayStr, lang, showToast, user, isMemberAccount]);
+  }, [economyState, todayStr, lang, showToast, user, isMemberAccount, showAttendanceToast]);
 
   const fetchCalendarData = useCallback(async () => {
     const q = encodeURIComponent(activeCloset || 'sample');

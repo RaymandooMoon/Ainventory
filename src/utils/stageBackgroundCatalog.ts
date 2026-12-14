@@ -1,3 +1,14 @@
+import {
+  ATTENDANCE_DAILY_REWARD_I as SHARED_ATTENDANCE_DAILY_REWARD_I,
+  ATTENDANCE_STREAK_30_BONUS_I as SHARED_ATTENDANCE_STREAK_30_BONUS_I,
+  ATTENDANCE_STREAK_7_BONUS_I as SHARED_ATTENDANCE_STREAK_7_BONUS_I,
+  computeAttendanceClaimReward,
+  computeAttendanceStreakFromDates,
+  deriveLastAttendanceDate,
+  normalizeAttendanceDates,
+  shiftDateKeyDays,
+} from '../shared/economyAttendance.js';
+
 export type BaseStageBackgroundTier = 'S' | 'A' | 'B' | 'C';
 export type StageBackgroundTier = 'S+' | 'S' | 'A+' | 'A' | 'B+' | 'B' | 'C';
 
@@ -220,9 +231,15 @@ export const DUPLICATE_REFUND_I = 0;
 export const SYNTHESIS_STACK_REQUIRED = 10;
 export type GuaranteedPrismTier = 'B' | 'A' | 'S';
 export const GUARANTEED_PRISM_TIERS: readonly GuaranteedPrismTier[] = ['B', 'A', 'S'] as const;
-export const ATTENDANCE_DAILY_REWARD_I = 10;
-export const ATTENDANCE_STREAK_7_BONUS_I = 50;
-export const ATTENDANCE_STREAK_30_BONUS_I = 200;
+export const ATTENDANCE_DAILY_REWARD_I = SHARED_ATTENDANCE_DAILY_REWARD_I;
+export const ATTENDANCE_STREAK_7_BONUS_I = SHARED_ATTENDANCE_STREAK_7_BONUS_I;
+export const ATTENDANCE_STREAK_30_BONUS_I = SHARED_ATTENDANCE_STREAK_30_BONUS_I;
+export {
+  computeAttendanceClaimReward,
+  computeAttendanceStreakFromDates,
+  deriveLastAttendanceDate,
+  shiftDateKeyDays,
+};
 
 export const DEFAULT_NAV_OPACITY = 0.5;
 export const MIN_NAV_OPACITY = 0.15;
@@ -846,6 +863,8 @@ export interface StageEconomyState {
   totalDraws: number;
   lightingPreset: StageLightingPresetId;
   lightingIntensity: number;
+  /** Server-authoritative monotonic economy ledger version (0 = unsynced/local) */
+  version?: number;
 }
 
 export function resolveSynthesisPrismTier(
@@ -890,6 +909,7 @@ export function createInitialEconomyState(): StageEconomyState {
     totalDraws: 0,
     lightingPreset: DEFAULT_LIGHTING_PRESET,
     lightingIntensity: DEFAULT_LIGHTING_INTENSITY,
+    version: 0,
   };
 }
 
@@ -973,15 +993,9 @@ export function normalizeEconomyState(
       ? raw.equippedBackgroundId
       : DEFAULT_STAGE_BACKGROUND_ID;
 
-  const attendanceDates = Array.isArray(raw?.attendanceDates)
-    ? Array.from(
-        new Set(
-          raw.attendanceDates.filter(
-            (d): d is string => typeof d === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(d)
-          )
-        )
-      ).sort()
-    : [];
+  const attendanceDates = normalizeAttendanceDates(raw?.attendanceDates);
+  const derivedLastAttendanceDate = deriveLastAttendanceDate(attendanceDates);
+  const derivedStreak = computeAttendanceStreakFromDates(attendanceDates);
 
   return {
     iBalance:
@@ -997,17 +1011,8 @@ export function normalizeEconomyState(
         ? raw.lastFreeDrawDate
         : null,
     attendanceDates,
-    lastAttendanceDate:
-      typeof raw?.lastAttendanceDate === 'string' &&
-      /^\d{4}-\d{2}-\d{2}$/.test(raw.lastAttendanceDate)
-        ? raw.lastAttendanceDate
-        : null,
-    attendanceStreak:
-      typeof raw?.attendanceStreak === 'number' &&
-      Number.isFinite(raw.attendanceStreak) &&
-      raw.attendanceStreak >= 0
-        ? Math.floor(raw.attendanceStreak)
-        : 0,
+    lastAttendanceDate: derivedLastAttendanceDate,
+    attendanceStreak: derivedStreak,
     totalDraws:
       typeof raw?.totalDraws === 'number' && Number.isFinite(raw.totalDraws) && raw.totalDraws >= 0
         ? Math.floor(raw.totalDraws)
@@ -1017,6 +1022,10 @@ export function normalizeEconomyState(
       raw?.lightingIntensity === undefined
         ? DEFAULT_LIGHTING_INTENSITY
         : clampLightingIntensity(raw.lightingIntensity),
+    version:
+      typeof raw?.version === 'number' && Number.isFinite(raw.version) && raw.version >= 0
+        ? Math.floor(raw.version)
+        : 0,
   };
 }
 
@@ -1447,29 +1456,16 @@ export interface AttendanceClaimOutcome {
   nextState: StageEconomyState;
 }
 
-export function shiftDateKeyDays(dateKey: string, deltaDays: number): string {
-  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(dateKey);
-  if (!m) return dateKey;
-  const dt = new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]));
-  dt.setDate(dt.getDate() + deltaDays);
-  const y = dt.getFullYear();
-  const mo = String(dt.getMonth() + 1).padStart(2, '0');
-  const d = String(dt.getDate()).padStart(2, '0');
-  return `${y}-${mo}-${d}`;
-}
-
 export function claimDailyAttendance(
   state: StageEconomyState,
   todayDateKey: string = getLocalTodayDateKey()
 ): AttendanceClaimOutcome {
   const normalized = normalizeEconomyState(state);
-  if (
-    normalized.lastAttendanceDate === todayDateKey ||
-    normalized.attendanceDates.includes(todayDateKey)
-  ) {
+  const reward = computeAttendanceClaimReward(normalized.attendanceDates, todayDateKey);
+  if (!reward.ok) {
     return {
       ok: false,
-      alreadyClaimed: true,
+      alreadyClaimed: reward.alreadyClaimed,
       dailyRewardI: 0,
       streak7BonusI: 0,
       streak30BonusI: 0,
@@ -1479,31 +1475,22 @@ export function claimDailyAttendance(
     };
   }
 
-  const yesterdayKey = shiftDateKeyDays(todayDateKey, -1);
-  const newStreak =
-    normalized.lastAttendanceDate === yesterdayKey ? normalized.attendanceStreak + 1 : 1;
-
-  const dailyRewardI = ATTENDANCE_DAILY_REWARD_I;
-  const streak7BonusI = newStreak > 0 && newStreak % 7 === 0 ? ATTENDANCE_STREAK_7_BONUS_I : 0;
-  const streak30BonusI = newStreak > 0 && newStreak % 30 === 0 ? ATTENDANCE_STREAK_30_BONUS_I : 0;
-  const totalAwardedI = dailyRewardI + streak7BonusI + streak30BonusI;
-
   const nextState: StageEconomyState = {
     ...normalized,
-    iBalance: normalized.iBalance + totalAwardedI,
-    attendanceDates: [...normalized.attendanceDates, todayDateKey].sort(),
-    lastAttendanceDate: todayDateKey,
-    attendanceStreak: newStreak,
+    iBalance: normalized.iBalance + reward.totalAwardedI,
+    attendanceDates: reward.nextAttendanceDates,
+    lastAttendanceDate: reward.lastAttendanceDate,
+    attendanceStreak: reward.newStreak,
   };
 
   return {
     ok: true,
     alreadyClaimed: false,
-    dailyRewardI,
-    streak7BonusI,
-    streak30BonusI,
-    totalAwardedI,
-    newStreak,
+    dailyRewardI: reward.dailyRewardI,
+    streak7BonusI: reward.streak7BonusI,
+    streak30BonusI: reward.streak30BonusI,
+    totalAwardedI: reward.totalAwardedI,
+    newStreak: reward.newStreak,
     nextState,
   };
 }

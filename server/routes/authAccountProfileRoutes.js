@@ -45,6 +45,7 @@ const PIPA_OPTIONAL_USER_TABLES = [
   'authenticity_credit_ledger',
   'authenticity_submissions',
   'authenticity_payment_orders',
+  'user_economy_transactions',
   'user_economy_state',
   'api_idempotency_keys',
   'push_subscriptions',

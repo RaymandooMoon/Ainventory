@@ -842,9 +842,16 @@ export async function apiFetch<T = Record<string, unknown>>(
     }
   }
 
-  // Write / Auth / Profile Config operations (POST / PUT / PATCH / DELETE)
+  // Write / Auth / Profile Config / Economy Ledger operations (POST / PUT / PATCH / DELETE)
+  const isEconomyEndpoint = path === '/user/economy' || path.startsWith('/user/economy/');
   if (isAiEndpoint && isBrowserOffline) {
     throw new ApiError('오프라인 상태에서는 AI 요청을 보낼 수 없습니다.', {
+      status: 0,
+      isBackendUnavailable: true,
+    });
+  }
+  if (isEconomyEndpoint && isBrowserOffline) {
+    throw new ApiError('오프라인 상태에서는 경제 거래를 처리할 수 없습니다.', {
       status: 0,
       isBackendUnavailable: true,
     });
@@ -867,7 +874,13 @@ export async function apiFetch<T = Record<string, unknown>>(
     ? { ...options, headers: { ...(options.headers || {}), 'X-Idempotency-Key': clientMutationId } }
     : options;
 
-  if (!isAuthEndpoint && !isProfileConfigEndpoint && !isAiEndpoint && isBrowserOffline) {
+  if (
+    !isAuthEndpoint &&
+    !isProfileConfigEndpoint &&
+    !isAiEndpoint &&
+    !isEconomyEndpoint &&
+    isBrowserOffline
+  ) {
     return coerceApiPayload<T>(
       await applyOptimisticLocalMutation(path, method, options.body, true, clientMutationId)
     );
@@ -880,7 +893,7 @@ export async function apiFetch<T = Record<string, unknown>>(
     const data = await rawNetworkFetch(path, writeOptions);
     return coerceApiPayload<T>(data);
   } catch (err) {
-    if (isAiEndpoint) {
+    if (isAiEndpoint || isEconomyEndpoint) {
       throw err;
     }
     if (isNetworkOrBackendUnavailable(err)) {

@@ -168,7 +168,7 @@ describe('Wave 2 Growth Telemetry, CBT Retention Analytics, Cloud Economy/Laundr
     assert.ok(digest.text.includes('[CBT 활성화 · 리텐션 요약 (최근 30일)]'));
   });
 
-  it('persists and safely merge-syncs user economy state including ownedCounts and guaranteedPrisms via GET/PUT /api/user/economy', async () => {
+  it('persists and CAS-syncs user economy state including ownedCounts and guaranteedPrisms via GET/PUT /api/user/economy', async () => {
     const user = await registerUser('wave2-econ@example.com', 'EconUser');
 
     const initialRes = await fetch(`${baseUrl}/api/user/economy`, {
@@ -179,6 +179,7 @@ describe('Wave 2 Growth Telemetry, CBT Retention Analytics, Cloud Economy/Laundr
       state: {
         iBalance: number;
         synced: boolean;
+        version: number;
         ownedCounts: Record<string, number>;
         guaranteedPrisms: { B: number; A: number; S: number };
       };
@@ -186,10 +187,11 @@ describe('Wave 2 Growth Telemetry, CBT Retention Analytics, Cloud Economy/Laundr
     };
     assert.equal(initialBody.state.iBalance, 0);
     assert.equal(initialBody.economy.synced, false);
+    assert.equal(initialBody.state.version, 0);
     assert.deepEqual(initialBody.state.ownedCounts, {});
     assert.deepEqual(initialBody.state.guaranteedPrisms, { B: 0, A: 0, S: 0 });
 
-    // Save initial balance, attendance dates, stacks & prisms
+    // One-time lossless seed migration on unsynced account (version 0 -> 1)
     const put1 = await fetch(`${baseUrl}/api/user/economy`, {
       method: 'PUT',
       headers: {
@@ -198,55 +200,54 @@ describe('Wave 2 Growth Telemetry, CBT Retention Analytics, Cloud Economy/Laundr
       },
       body: JSON.stringify({
         iBalance: 120,
-        attendanceStreak: 4,
+        attendanceStreak: 99, // derived strictly from attendanceDates (2 consecutive days)
         attendanceDates: ['2026-11-28', '2026-11-29'],
         ownedBackgroundIds: ['c_atelier_plaster', 'b_seoul_cafe_terrace'],
         ownedCounts: { c_atelier_plaster: 8, b_seoul_cafe_terrace: 2 },
-        guaranteedPrisms: { B: 2, A: 1, S: 0 },
-        merge: true,
+        guaranteedPrisms: { B: 2, A: 1, S: 1 },
+        merge: false,
       }),
     });
     assert.equal(put1.status, 200);
+    const seededBody = (await put1.json()) as {
+      state: {
+        iBalance: number;
+        version: number;
+        attendanceStreak: number;
+        lastAttendanceDate: string | null;
+        attendanceDates: string[];
+      };
+    };
+    assert.equal(seededBody.state.iBalance, 120);
+    assert.equal(seededBody.state.version, 1);
+    assert.equal(seededBody.state.attendanceStreak, 2);
+    assert.equal(seededBody.state.lastAttendanceDate, '2026-11-29');
 
-    // Second device sends older balance (50) + newer date + higher prism/stack counts with merge: true
-    const put2 = await fetch(`${baseUrl}/api/user/economy`, {
+    // Stale legacy merge: true request is rejected with 409 + authoritative server state (no Math.max!)
+    const putStaleMerge = await fetch(`${baseUrl}/api/user/economy`, {
       method: 'PUT',
       headers: {
         'Content-Type': 'application/json',
         Authorization: `Bearer ${user.token}`,
       },
       body: JSON.stringify({
-        iBalance: 50,
-        attendanceStreak: 2,
+        iBalance: 500,
         attendanceDates: ['2026-11-30'],
         ownedBackgroundIds: ['a_hannam_flagship'],
-        ownedCounts: { c_atelier_plaster: 3, a_hannam_flagship: 4 },
-        guaranteedPrisms: { B: 1, A: 0, S: 1 },
         merge: true,
       }),
     });
-    assert.equal(put2.status, 200);
-    const mergedBody = (await put2.json()) as {
-      state: {
-        iBalance: number;
-        attendanceStreak: number;
-        attendanceDates: string[];
-        ownedBackgroundIds: string[];
-        ownedCounts: Record<string, number>;
-        guaranteedPrisms: { B: number; A: number; S: number };
-      };
+    assert.equal(putStaleMerge.status, 409);
+    const staleBody = (await putStaleMerge.json()) as {
+      code: string;
+      state: { iBalance: number; version: number; attendanceDates: string[] };
     };
-    assert.equal(mergedBody.state.iBalance, 120);
-    assert.equal(mergedBody.state.attendanceStreak, 4);
-    assert.deepEqual(mergedBody.state.attendanceDates, ['2026-11-28', '2026-11-29', '2026-11-30']);
-    assert.ok(mergedBody.state.ownedBackgroundIds.includes('a_hannam_flagship'));
-    assert.ok(mergedBody.state.ownedBackgroundIds.includes('b_seoul_cafe_terrace'));
-    assert.equal(mergedBody.state.ownedCounts.c_atelier_plaster, 8);
-    assert.equal(mergedBody.state.ownedCounts.b_seoul_cafe_terrace, 2);
-    assert.equal(mergedBody.state.ownedCounts.a_hannam_flagship, 4);
-    assert.deepEqual(mergedBody.state.guaranteedPrisms, { B: 2, A: 1, S: 1 });
+    assert.equal(staleBody.code, 'ECONOMY_STALE_VERSION');
+    assert.equal(staleBody.state.iBalance, 120);
+    assert.equal(staleBody.state.version, 1);
+    assert.deepEqual(staleBody.state.attendanceDates, ['2026-11-28', '2026-11-29']);
 
-    // Explicit consumption / synthesis overwrite (merge: false) accurately decrements balance, stacks, and prisms
+    // Explicit CAS update with matching baseVersion accurately decrements balance, stacks, and prisms
     const putConsume = await fetch(`${baseUrl}/api/user/economy`, {
       method: 'PUT',
       headers: {
@@ -254,9 +255,8 @@ describe('Wave 2 Growth Telemetry, CBT Retention Analytics, Cloud Economy/Laundr
         Authorization: `Bearer ${user.token}`,
       },
       body: JSON.stringify({
+        baseVersion: 1,
         iBalance: 110,
-        attendanceStreak: 4,
-        attendanceDates: ['2026-11-28', '2026-11-29', '2026-11-30'],
         ownedBackgroundIds: ['c_atelier_plaster', 'b_seoul_cafe_terrace', 'a_hannam_flagship'],
         ownedCounts: { c_atelier_plaster: 0, b_seoul_cafe_terrace: 3, a_hannam_flagship: 4 },
         guaranteedPrisms: { B: 1, A: 1, S: 1 },
@@ -272,11 +272,13 @@ describe('Wave 2 Growth Telemetry, CBT Retention Analytics, Cloud Economy/Laundr
     const afterBody = (await getAfter.json()) as {
       state: {
         iBalance: number;
+        version: number;
         ownedCounts: Record<string, number>;
         guaranteedPrisms: { B: number; A: number; S: number };
       };
     };
     assert.equal(afterBody.state.iBalance, 110);
+    assert.equal(afterBody.state.version, 2);
     assert.equal(afterBody.state.ownedCounts.c_atelier_plaster, 0);
     assert.equal(afterBody.state.ownedCounts.b_seoul_cafe_terrace, 3);
     assert.deepEqual(afterBody.state.guaranteedPrisms, { B: 1, A: 1, S: 1 });
@@ -291,7 +293,28 @@ describe('Wave 2 Growth Telemetry, CBT Retention Analytics, Cloud Economy/Laundr
     });
     assert.equal(unauthPut.status, 401);
 
-    // Negative / NaN / oversized counts & invalid prism keys are safely clamped/stripped
+    // Synced PUT attempting to mint prisms (A: 1 -> 2, S: 1 -> 500000) is blocked with 409 ECONOMY_PRISM_INCREASE_FORBIDDEN
+    const putInflatePrism = await fetch(`${baseUrl}/api/user/economy`, {
+      method: 'PUT',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${user.token}`,
+      },
+      body: JSON.stringify({
+        baseVersion: 2,
+        iBalance: 110,
+        ownedBackgroundIds: ['c_atelier_plaster'],
+        guaranteedPrisms: { B: 1, A: 2, S: 500000 },
+        merge: false,
+      }),
+    });
+    assert.equal(putInflatePrism.status, 409);
+    assert.equal(
+      ((await putInflatePrism.json()) as { code: string }).code,
+      'ECONOMY_PRISM_INCREASE_FORBIDDEN'
+    );
+
+    // Negative / NaN / oversized counts & invalid prism keys are safely clamped/stripped on valid non-increasing PUT
     const putClamped = await fetch(`${baseUrl}/api/user/economy`, {
       method: 'PUT',
       headers: {
@@ -299,6 +322,7 @@ describe('Wave 2 Growth Telemetry, CBT Retention Analytics, Cloud Economy/Laundr
         Authorization: `Bearer ${user.token}`,
       },
       body: JSON.stringify({
+        baseVersion: 2,
         iBalance: 110,
         ownedBackgroundIds: ['c_atelier_plaster'],
         ownedCounts: {
@@ -309,26 +333,28 @@ describe('Wave 2 Growth Telemetry, CBT Retention Analytics, Cloud Economy/Laundr
           prototype: 50,
           toString: 12,
         },
-        guaranteedPrisms: { B: -3, A: 2, S: 500000, 'S+': 99 },
+        guaranteedPrisms: { B: -3, A: 1, S: 1, 'S+': 99 },
         merge: false,
       }),
     });
     assert.equal(putClamped.status, 200);
     const clampedBody = (await putClamped.json()) as {
       state: {
+        version: number;
         ownedCounts: Record<string, number>;
         guaranteedPrisms: Record<string, number>;
       };
     };
+    assert.equal(clampedBody.state.version, 3);
     assert.equal(clampedBody.state.ownedCounts.c_atelier_plaster, 0);
     assert.equal(clampedBody.state.ownedCounts.b_seoul_cafe_terrace, 100000);
     assert.equal(clampedBody.state.ownedCounts.bad_nan, undefined);
     assert.equal(Object.hasOwn(clampedBody.state.ownedCounts, 'constructor'), false);
     assert.equal(Object.hasOwn(clampedBody.state.ownedCounts, 'prototype'), false);
     assert.equal(Object.hasOwn(clampedBody.state.ownedCounts, 'toString'), false);
-    assert.deepEqual(clampedBody.state.guaranteedPrisms, { B: 0, A: 2, S: 100000 });
+    assert.deepEqual(clampedBody.state.guaranteedPrisms, { B: 0, A: 1, S: 1 });
 
-    // Legacy caller with merge: false omitting ownedCounts/guaranteedPrisms preserves existing DB maps
+    // Caller with merge: false & current baseVersion omitting ownedCounts/guaranteedPrisms preserves existing DB maps
     const putLegacy = await fetch(`${baseUrl}/api/user/economy`, {
       method: 'PUT',
       headers: {
@@ -336,6 +362,7 @@ describe('Wave 2 Growth Telemetry, CBT Retention Analytics, Cloud Economy/Laundr
         Authorization: `Bearer ${user.token}`,
       },
       body: JSON.stringify({
+        baseVersion: 3,
         iBalance: 105,
         ownedBackgroundIds: ['c_atelier_plaster'],
         merge: false,
@@ -345,13 +372,15 @@ describe('Wave 2 Growth Telemetry, CBT Retention Analytics, Cloud Economy/Laundr
     const legacyBody = (await putLegacy.json()) as {
       state: {
         iBalance: number;
+        version: number;
         ownedCounts: Record<string, number>;
         guaranteedPrisms: { B: number; A: number; S: number };
       };
     };
     assert.equal(legacyBody.state.iBalance, 105);
+    assert.equal(legacyBody.state.version, 4);
     assert.equal(legacyBody.state.ownedCounts.b_seoul_cafe_terrace, 100000);
-    assert.equal(legacyBody.state.guaranteedPrisms.A, 2);
+    assert.equal(legacyBody.state.guaranteedPrisms.A, 1);
   });
 
   it('syncs laundry basket across members of a shared closet via GET/PUT /api/laundry-basket', async () => {
