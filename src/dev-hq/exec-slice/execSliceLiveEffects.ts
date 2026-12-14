@@ -435,6 +435,7 @@ export function useSliceLiveEffects(s: ReturnType<typeof useSliceCoreState>) {
     setInitialProbeDone(false);
     setAllApprovals([]);
     setCommands([]);
+    setActivityLog([]);
     setIntegrations(
       createTenantDefaultIntegrations(
         pack.tenant.githubRepo || (tenantId === 'invtry-hq' ? 'RaymandooMoon/Ainventory' : `${tenantId}/workspace`),
@@ -454,6 +455,7 @@ export function useSliceLiveEffects(s: ReturnType<typeof useSliceCoreState>) {
             approvals?: PendingApprovalItem[];
             commands?: QueuedCommandItem[];
             integrations?: Record<string, LiveIntegrationStatus>;
+            activityLog?: ExecutiveActivityRecord[];
             events?: PlatformBridgeVisualEvent[];
           } | null
         ) => {
@@ -466,6 +468,9 @@ export function useSliceLiveEffects(s: ReturnType<typeof useSliceCoreState>) {
           }
           if (data.integrations) {
             setIntegrations((prev) => ({ ...prev, ...data.integrations }));
+          }
+          if (Array.isArray(data.activityLog)) {
+            setActivityLog(data.activityLog);
           }
           if (Array.isArray(data.events) && data.events.length > 0) {
             setLatestHeadline(`[${data.events[0].sourceApp || 'live'}] ${data.events[0].title}`);

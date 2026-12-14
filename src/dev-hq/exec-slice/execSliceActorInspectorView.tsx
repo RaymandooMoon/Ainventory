@@ -7,11 +7,31 @@ import type { useSliceLiveEffects } from './execSliceLiveEffects.ts';
 import type { useSliceViewModel } from './execSliceViewModel.ts';
 import type { createSliceCommandActions } from './execSliceCommandActions.ts';
 
+const VM_ACTION_LABELS_KO: Record<string, string> = {
+  VM_SESSION: '세션',
+  VM_CHAT: '응답',
+  VM_CODE: '구현',
+  VM_VERIFY: '검증',
+  VM_AUDIT: '감사',
+  VM_DONE: '완료',
+  VM_ERROR: '중단',
+};
+
+function formatVmClock(iso: string): string {
+  try {
+    const d = new Date(iso);
+    if (Number.isNaN(d.getTime())) return '--:--:--';
+    return d.toLocaleTimeString('ko-KR', { hour12: false, hour: '2-digit', minute: '2-digit', second: '2-digit' });
+  } catch {
+    return '--:--:--';
+  }
+}
+
 /** Selected executive command and artifact inspector. */
 export function renderActorInspector(
   v: ReturnType<typeof useSliceCoreState> & ReturnType<typeof useSliceLiveEffects> & ReturnType<typeof useSliceViewModel> & ReturnType<typeof createSliceCommandActions>,
 ) {
-  const { ctrlRef, hudHidden, publicViewMode, setSelected, snapshot, commandInput, setCommandInput, commandSending, commandFeedback, brainModels, agentBrainProfiles, workerStatus, brainThinkingAgentId, brainErrorByAgent, triggerAgentBrainThink, handleUpdateAgentBrain, sendDirectiveText, handleSendDirectCommand, isNoir, handleToggleFollow, selectedLive } = v;
+  const { ctrlRef, hudHidden, publicViewMode, setSelected, snapshot, activityLog, commandInput, setCommandInput, commandSending, commandFeedback, brainModels, agentBrainProfiles, workerStatus, brainThinkingAgentId, brainErrorByAgent, triggerAgentBrainThink, handleUpdateAgentBrain, sendDirectiveText, handleSendDirectCommand, isNoir, handleToggleFollow, selectedLive } = v;
   return (
 !hudHidden && !publicViewMode && selectedLive && (
           <aside
@@ -104,6 +124,13 @@ export function renderActorInspector(
               const isOAuthEngine = /^(opencode|codex|claude):/.test(prof.modelId);
               const engineKey = isOAuthEngine ? prof.modelId.split(':')[0] : null;
               const engineQuota = engineKey ? workerStatus?.engines?.[engineKey] : null;
+              const agentVmLogs = activityLog
+                .filter(
+                  (item) =>
+                    item.agentId === selectedLive.id &&
+                    (item.source === 'vm-session' || item.source === 'oauth-worker' || item.action.startsWith('VM_'))
+                )
+                .slice(0, 4);
               return (
                 <div
                   data-testid="slice-agent-brain-panel"
@@ -184,6 +211,59 @@ export function renderActorInspector(
                         : '구독 OAuth 워커 오프라인 · 채팅은 클라우드 Gemini로 응답'}
                     </div>
                   )}
+                  <div
+                    data-testid="slice-agent-vm-logs"
+                    style={{
+                      padding: '6px 7px',
+                      borderRadius: 8,
+                      background: isNoir ? 'rgba(0,0,0,0.28)' : 'rgba(24,24,27,0.04)',
+                      border: isNoir ? '1px solid rgba(255,255,255,0.08)' : '1px solid rgba(24,24,27,0.08)',
+                      display: 'flex',
+                      flexDirection: 'column',
+                      gap: 4,
+                    }}
+                  >
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: 10 }}>
+                      <span style={{ fontWeight: 700, opacity: 0.78 }}>VM 세션 로그</span>
+                      <span style={{ opacity: 0.62, fontVariantNumeric: 'tabular-nums' }}>
+                        {agentVmLogs.length > 0 ? `최근 ${agentVmLogs.length}건` : workerStatus?.online ? '실시간 대기' : '오프라인'}
+                      </span>
+                    </div>
+                    {agentVmLogs.length === 0 ? (
+                      <div style={{ fontSize: 10, opacity: 0.64, lineHeight: 1.38 }}>
+                        {workerStatus?.online
+                          ? '대기 중입니다. 지시를 보내면 VM 작업 내용이 여기에 실시간으로 표시됩니다.'
+                          : 'VM 워커가 연결되면 이 담당자의 작업 로그가 여기에 표시됩니다.'}
+                      </div>
+                    ) : (
+                      <div style={{ display: 'flex', flexDirection: 'column', gap: 3.5 }}>
+                        {agentVmLogs.map((log) => (
+                          <div
+                            key={log.id}
+                            data-testid="slice-agent-vm-log-item"
+                            style={{
+                              fontSize: 10,
+                              lineHeight: 1.36,
+                              display: 'flex',
+                              flexDirection: 'column',
+                              gap: 1,
+                              paddingTop: 2,
+                              borderTop: isNoir ? '1px solid rgba(255,255,255,0.06)' : '1px solid rgba(24,24,27,0.06)',
+                            }}
+                          >
+                            <div style={{ display: 'flex', justifyContent: 'space-between', gap: 6, opacity: 0.72 }}>
+                              <span style={{ fontWeight: 700 }}>
+                                {VM_ACTION_LABELS_KO[log.action] || '세션'}
+                                {log.modelId ? ` · ${log.modelId}` : ''}
+                              </span>
+                              <span style={{ fontVariantNumeric: 'tabular-nums' }}>{formatVmClock(log.timestampIso)}</span>
+                            </div>
+                            <div style={{ opacity: 0.92, wordBreak: 'break-word' }}>{log.meaningKo}</div>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
                   <button
                     type="button"
                     data-testid="slice-agent-think-now"

@@ -21,6 +21,7 @@ import {
   hasBinaryNumstat,
   parseAroAuditVerdict,
   parseNullSeparatedPaths,
+  sanitizeVmSessionLine,
   selectExecutableEngine,
 } from '../../scripts/dev-hq-exec-worker-lib.mjs';
 import { createDefaultInvtryOfficePack } from '../../src/office-platform/defaultInvtryPack.ts';
@@ -335,3 +336,56 @@ test('[UPM-OPS-06] Grand Boardroom 4th staff Prism stays stationed in boardroom-
   assert.equal(prism.roomId, 'boardroom-suite');
   assert.equal(prism.seatedInBoardroom, true);
 });
+
+test('[UPM-OPS-06] sanitizeVmSessionLine strips ANSI, drops noise, redacts credentials, and extracts safe repo paths', () => {
+  // Blank / spinner noise dropped
+  assert.equal(sanitizeVmSessionLine(''), null);
+  assert.equal(sanitizeVmSessionLine('   ⠋⠙⠹   '), null);
+  assert.equal(sanitizeVmSessionLine('---===---'), null);
+
+  // ANSI stripped + repo path extracted
+  const esc = String.fromCharCode(0x1b);
+  const ansiLine = sanitizeVmSessionLine(
+    `${esc}[32mUpdating${esc}[0m src/dev-hq/exec-slice/LiveProjectMonitorDrawer.tsx (ok)`
+  );
+  assert.ok(ansiLine);
+  assert.equal(ansiLine.text, 'Updating src/dev-hq/exec-slice/LiveProjectMonitorDrawer.tsx (ok)');
+  assert.equal(ansiLine.targetRef, 'src/dev-hq/exec-slice/LiveProjectMonitorDrawer.tsx');
+
+  // Path traversal rejected from targetRef
+  const trav = sanitizeVmSessionLine('Inspecting src/../server/secret.env for audit');
+  assert.ok(trav);
+  assert.equal(trav.targetRef, null);
+
+  // Synthetic credential patterns redacted
+  const fakeBearer = ['Bearer ', 'abc12345', 'def67890'].join('');
+  const fakeGh = ['ghp', '_fakeFixtureToken1234567890'].join('');
+  const fakeOauth = 'http://127.0.0.1:41499/oauth2callback?code=4/0AExampleOAuthCode123456&scope=openid';
+  const fakeCredUrl = 'https://alice:superpass123@example.com/repo.git';
+  const fakeKv = [['api', '_key='].join(''), 'myFixtureVal999 ', ['tok', 'en='].join(''), 'anotherFixture888'].join('');
+
+  const r1 = sanitizeVmSessionLine(`Auth ${fakeBearer} and ${fakeGh}`);
+  assert.ok(r1);
+  assert.doesNotMatch(r1.text, /abc12345|fakeFixtureToken/);
+  assert.match(r1.text, /\[REDACTED\]/);
+
+  const r2 = sanitizeVmSessionLine(fakeOauth);
+  assert.ok(r2);
+  assert.doesNotMatch(r2.text, /ExampleOAuthCode/);
+  assert.match(r2.text, /code=\[REDACTED\]/);
+
+  const r3 = sanitizeVmSessionLine(`Cloning ${fakeCredUrl}`);
+  assert.ok(r3);
+  assert.doesNotMatch(r3.text, /superpass123/);
+
+  const r4 = sanitizeVmSessionLine(fakeKv);
+  assert.ok(r4);
+  assert.doesNotMatch(r4.text, /myFixtureVal999|anotherFixture888/);
+
+  // Long line capped cleanly
+  const longLine = sanitizeVmSessionLine(`Checking server/officePlatformRouter.js ${'a'.repeat(200)}`, 60);
+  assert.ok(longLine);
+  assert.equal(longLine.text.length, 60);
+  assert.equal(longLine.targetRef, 'server/officePlatformRouter.js');
+});
+

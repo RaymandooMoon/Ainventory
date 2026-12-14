@@ -57,6 +57,7 @@ import {
   hasBinaryNumstat,
   parseAroAuditVerdict,
   parseNullSeparatedPaths,
+  sanitizeVmSessionLine,
   selectExecutableEngine,
 } from './dev-hq-exec-worker-lib.mjs';
 
@@ -246,7 +247,145 @@ function wrapCommandForUser(cmd, args, runAsUser) {
   return { cmd: 'sudo', args: ['-n', '-u', runAsUser, '--', cmd, ...args] };
 }
 
-function runTriQuotaEngine(engineSpec, { mode, prompt, cwd, timeoutSec = 180, allowStitch = false, runAsUser = '' }) {
+function createLineForwarder(onLine) {
+  if (typeof onLine !== 'function') {
+    return { push: () => {}, flush: () => {} };
+  }
+  let buf = '';
+  return {
+    push(chunkText) {
+      buf += chunkText;
+      const parts = buf.split(/\r\n|\n|\r/);
+      buf = parts.pop() ?? '';
+      for (const line of parts) {
+        if (line) onLine(line);
+      }
+      if (buf.length > 1024) {
+        onLine(buf);
+        buf = '';
+      }
+    },
+    flush() {
+      if (buf.trim()) {
+        onLine(buf);
+      }
+      buf = '';
+    },
+  };
+}
+
+function createSessionLogStreamer({
+  jobId,
+  agentId,
+  engineId,
+  action = 'VM_SESSION',
+  projectArea = 'codebase',
+  minIntervalMs = 2200,
+}) {
+  let lastSentAt = 0;
+  let lastSentText = '';
+  let pendingItem = null;
+  let timer = null;
+  let closed = false;
+  let chain = Promise.resolve();
+
+  const enqueuePost = (item) => {
+    if (!item || !item.text || item.text === lastSentText) return;
+    lastSentAt = Date.now();
+    lastSentText = item.text;
+    chain = chain
+      .then(() =>
+        workerApi(`/worker/jobs/${encodeURIComponent(jobId)}/progress`, {
+          workerId: WORKER_ID,
+          agentId: item.agentId || agentId,
+          phase: `vm-${Date.now().toString(36)}`,
+          stepLabel: item.stepLabel || item.text.slice(0, 76),
+          bodyKo: item.text,
+          postToAinTalk: false,
+          source: 'vm-session',
+          activityAction: item.action || action,
+          modelId: item.engineId || engineId,
+          projectArea: item.projectArea || projectArea,
+          targetRef: item.targetRef || null,
+        })
+      )
+      .catch(() => {
+        // Non-fatal: live VM log streaming never interrupts job execution
+      });
+  };
+
+  const drainPending = () => {
+    if (timer) {
+      clearTimeout(timer);
+      timer = null;
+    }
+    if (!pendingItem) return;
+    const item = pendingItem;
+    pendingItem = null;
+    enqueuePost(item);
+  };
+
+  return {
+    emit(rawLine, overrides = {}) {
+      if (closed) return;
+      const clean = sanitizeVmSessionLine(rawLine);
+      if (!clean) return;
+      const item = {
+        text: clean.text,
+        targetRef: overrides.targetRef ?? clean.targetRef,
+        stepLabel: overrides.stepLabel || clean.text.slice(0, 76),
+        agentId: overrides.agentId || agentId,
+        engineId: overrides.engineId || engineId,
+        action: overrides.action || action,
+        projectArea: overrides.projectArea || projectArea,
+      };
+      const elapsed = Date.now() - lastSentAt;
+      if (elapsed >= minIntervalMs) {
+        pendingItem = null;
+        if (timer) {
+          clearTimeout(timer);
+          timer = null;
+        }
+        enqueuePost(item);
+      } else {
+        pendingItem = item;
+        if (!timer) {
+          timer = setTimeout(drainPending, Math.max(250, minIntervalMs - elapsed));
+          timer.unref();
+        }
+      }
+    },
+    emitStatus(stepLabel, bodyKo, overrides = {}) {
+      if (closed) return;
+      const clean = sanitizeVmSessionLine(bodyKo || stepLabel);
+      if (!clean) return;
+      if (timer) {
+        clearTimeout(timer);
+        timer = null;
+      }
+      pendingItem = null;
+      enqueuePost({
+        text: clean.text,
+        targetRef: overrides.targetRef ?? clean.targetRef,
+        stepLabel: String(stepLabel || clean.text).slice(0, 76),
+        agentId: overrides.agentId || agentId,
+        engineId: overrides.engineId || engineId,
+        action: overrides.action || action,
+        projectArea: overrides.projectArea || projectArea,
+      });
+    },
+    async flush() {
+      drainPending();
+      closed = true;
+      await chain;
+    },
+  };
+}
+
+function runTriQuotaEngine(
+  engineSpec,
+  { mode, prompt, cwd, timeoutSec = 180, allowStitch = false, runAsUser = '', onStreamLine = null }
+) {
   return new Promise((resolve) => {
     const useTriQuota = !runAsUser && fs.existsSync(TRI_QUOTA_BIN);
     const tmpOut = useTriQuota
@@ -268,16 +407,22 @@ function runTriQuotaEngine(engineSpec, { mode, prompt, cwd, timeoutSec = 180, al
     let stdout = '';
     let stderr = '';
     let timedOut = false;
+    const outFwd = createLineForwarder(onStreamLine);
+    const errFwd = createLineForwarder(onStreamLine);
     const timer = setTimeout(() => {
       timedOut = true;
       child.kill('SIGTERM');
       setTimeout(() => child.kill('SIGKILL'), 3000).unref();
     }, Math.max(30, timeoutSec) * 1000);
     child.stdout.on('data', (c) => {
-      stdout += c.toString('utf8');
+      const chunk = c.toString('utf8');
+      stdout += chunk;
+      outFwd.push(chunk);
     });
     child.stderr.on('data', (c) => {
-      stderr += c.toString('utf8');
+      const chunk = c.toString('utf8');
+      stderr += chunk;
+      errFwd.push(chunk);
     });
     child.on('error', (err) => {
       clearTimeout(timer);
@@ -285,6 +430,8 @@ function runTriQuotaEngine(engineSpec, { mode, prompt, cwd, timeoutSec = 180, al
     });
     child.on('close', (code) => {
       clearTimeout(timer);
+      outFwd.flush();
+      errFwd.flush();
       let text = '';
       try {
         if (tmpOut && fs.existsSync(tmpOut)) {
@@ -309,7 +456,11 @@ function runTriQuotaEngine(engineSpec, { mode, prompt, cwd, timeoutSec = 180, al
   });
 }
 
-function runCommandAsync(cmd, args, { cwd, timeoutMs = 180_000, stripSecrets = false, trimStdout = true, runAsUser = '' } = {}) {
+function runCommandAsync(
+  cmd,
+  args,
+  { cwd, timeoutMs = 180_000, stripSecrets = false, trimStdout = true, runAsUser = '', onStreamLine = null } = {}
+) {
   return new Promise((resolve) => {
     const wrapped = wrapCommandForUser(cmd, args, runAsUser);
     const child = spawn(wrapped.cmd, wrapped.args, {
@@ -321,16 +472,22 @@ function runCommandAsync(cmd, args, { cwd, timeoutMs = 180_000, stripSecrets = f
     let stdout = '';
     let stderr = '';
     let timedOut = false;
+    const outFwd = createLineForwarder(onStreamLine);
+    const errFwd = createLineForwarder(onStreamLine);
     const timer = setTimeout(() => {
       timedOut = true;
       child.kill('SIGTERM');
       setTimeout(() => child.kill('SIGKILL'), 3000).unref();
     }, Math.max(5000, timeoutMs));
     child.stdout.on('data', (c) => {
-      stdout += c.toString('utf8');
+      const chunk = c.toString('utf8');
+      stdout += chunk;
+      outFwd.push(chunk);
     });
     child.stderr.on('data', (c) => {
-      stderr += c.toString('utf8');
+      const chunk = c.toString('utf8');
+      stderr += chunk;
+      errFwd.push(chunk);
     });
     child.on('error', (err) => {
       clearTimeout(timer);
@@ -338,6 +495,8 @@ function runCommandAsync(cmd, args, { cwd, timeoutMs = 180_000, stripSecrets = f
     });
     child.on('close', (code) => {
       clearTimeout(timer);
+      outFwd.flush();
+      errFwd.flush();
       const exitCode = timedOut ? 124 : (code ?? 1);
       resolve({
         ok: exitCode === 0,
@@ -366,6 +525,7 @@ async function handleChatOrReviewJob(job, engineStates) {
   };
   const meta = nicknameMap[job.agentId] || { nickname: job.agentId, role: 'AI' };
   const allowStitch = job.agentId === 'dept-cto-stitch' || job.agentId === 'exec-ceo';
+  const projectArea = job.agentId === 'dept-cto-stitch' ? 'stitch' : 'codebase';
   const prompt = buildChatPrompt({
     agentId: job.agentId,
     nickname: meta.nickname,
@@ -376,14 +536,28 @@ async function handleChatOrReviewJob(job, engineStates) {
   });
 
   emitAgentPulse('START', job.agentId, `AIN Talk 구독 OAuth 응답: ${job.promptText.slice(0, 48)}`);
+  let selected = selectExecutableEngine(job.assignedEngine, engineStates, { mode: job.kind === 'review' ? 'audit' : 'chat' });
+  const streamer = createSessionLogStreamer({
+    jobId: job.id,
+    agentId: job.agentId,
+    engineId: selected.engineId,
+    action: job.kind === 'review' ? 'VM_AUDIT' : 'VM_CHAT',
+    projectArea,
+  });
+
   try {
-    let selected = selectExecutableEngine(job.assignedEngine, engineStates, { mode: job.kind === 'review' ? 'audit' : 'chat' });
+    streamer.emitStatus(
+      `${meta.nickname} VM 세션 시작`,
+      `${meta.nickname}가 ${selected.label} 세션으로 요청을 확인 중입니다.`,
+      { engineId: selected.engineId }
+    );
     let run = await runTriQuotaEngine(selected, {
       mode: job.kind === 'review' ? 'review' : 'chat',
       prompt,
       cwd: REPO_ROOT,
       timeoutSec: 150,
       allowStitch,
+      onStreamLine: (line) => streamer.emit(line, { engineId: selected.engineId }),
     });
 
     // Immediate automatic fallback if first choice hit RED / out of credits
@@ -395,15 +569,23 @@ async function handleChatOrReviewJob(job, engineStates) {
       });
       if (retryEngine.engineId !== selected.engineId) {
         selected = retryEngine;
+        streamer.emitStatus(
+          `${meta.nickname} 엔진 폴백`,
+          `쿼터 한도로 ${selected.label} 세션으로 자동 전환해 재실행합니다.`,
+          { engineId: selected.engineId }
+        );
         run = await runTriQuotaEngine(selected, {
           mode: job.kind === 'review' ? 'review' : 'chat',
           prompt,
           cwd: REPO_ROOT,
           timeoutSec: 150,
           allowStitch,
+          onStreamLine: (line) => streamer.emit(line, { engineId: selected.engineId }),
         });
       }
     }
+
+    await streamer.flush();
 
     if (!run.ok || !run.text) {
       await workerApi(`/worker/jobs/${encodeURIComponent(job.id)}/complete`, {
@@ -433,6 +615,7 @@ async function handleChatOrReviewJob(job, engineStates) {
       },
     });
   } finally {
+    await streamer.flush().catch(() => {});
     emitAgentPulse('COMPLETE', job.agentId, `AIN Talk 응답 완료 (${job.id})`);
   }
 }
@@ -468,7 +651,13 @@ async function handleDevJob(job, engineStates) {
   const ctoAssigned = profiles['exec-cto']?.modelId || 'codex:gpt-6.3-astra';
   const aroAssigned = profiles['exec-aro']?.modelId || 'claude:sonnet';
 
-  const postProgress = async (agentId, phase, stepLabel, bodyKo) => {
+  const postProgress = async (
+    agentId,
+    phase,
+    stepLabel,
+    bodyKo,
+    { activityAction = 'VM_SESSION', modelId = null, projectArea = 'codebase', targetRef = null } = {}
+  ) => {
     try {
       await workerApi(`/worker/jobs/${encodeURIComponent(job.id)}/progress`, {
         workerId: WORKER_ID,
@@ -476,6 +665,11 @@ async function handleDevJob(job, engineStates) {
         phase,
         stepLabel,
         bodyKo,
+        source: 'vm-session',
+        activityAction,
+        modelId,
+        projectArea,
+        targetRef,
       });
     } catch {
       // non-fatal progress log
@@ -583,7 +777,8 @@ async function handleDevJob(job, engineStates) {
         'exec-cto',
         `implement-${attempt}`,
         `CTO 구현 #${attempt} (${implementerSpec.label})`,
-        `[${attempt}/2] Forge(CTO)가 ${implementerSpec.label} 엔진으로 격리 클론(\`${branchName}\`)에서 구현을 진행 중입니다.`
+        `[${attempt}/2] Forge(CTO)가 ${implementerSpec.label} 엔진으로 격리 클론(\`${branchName}\`)에서 구현을 진행 중입니다.`,
+        { activityAction: 'VM_CODE', modelId: implementerSpec.engineId }
       );
 
       const devPrompt = buildDevImplementationPrompt({
@@ -593,6 +788,13 @@ async function handleDevJob(job, engineStates) {
         promptText: job.promptText,
         feedbackFromAro: aroFeedback,
       });
+      const codeStreamer = createSessionLogStreamer({
+        jobId: job.id,
+        agentId: 'exec-cto',
+        engineId: implementerSpec.engineId,
+        action: 'VM_CODE',
+        projectArea: 'codebase',
+      });
       const codeRun = await runTriQuotaEngine(implementerSpec, {
         mode: 'code',
         prompt: devPrompt,
@@ -600,7 +802,9 @@ async function handleDevJob(job, engineStates) {
         timeoutSec: 420,
         allowStitch: false,
         runAsUser: CODER_USER,
+        onStreamLine: (line) => codeStreamer.emit(line),
       });
+      await codeStreamer.flush();
       ctoSummary = codeRun.text.slice(0, 400);
 
       // Run untrusted git add + diff extraction STRICTLY as CODER_USER with stripped env (worker never runs git with secrets in untrustedDir!)
@@ -641,13 +845,22 @@ async function handleDevJob(job, engineStates) {
         'exec-cto',
         `verify-${attempt}`,
         `정적/단위 검증 #${attempt}`,
-        `격리 환경에서 \`npm run verify:quick\` 및 \`verify:secrets\` 검증을 실행합니다.`
+        `격리 환경에서 \`npm run verify:quick\` 및 \`verify:secrets\` 검증을 실행합니다.`,
+        { activityAction: 'VM_VERIFY', modelId: implementerSpec.engineId }
       );
+      const verifyStreamer = createSessionLogStreamer({
+        jobId: job.id,
+        agentId: 'exec-cto',
+        engineId: implementerSpec.engineId,
+        action: 'VM_VERIFY',
+        projectArea: 'codebase',
+      });
       const verifyQuick = await runCommandAsync('npm', ['run', 'verify:quick'], {
         cwd: untrustedDir,
         timeoutMs: 180_000,
         stripSecrets: true,
         runAsUser: CODER_USER,
+        onStreamLine: (line) => verifyStreamer.emit(line),
       });
       verifyPassed = verifyQuick.ok;
       const verifySecrets = await runCommandAsync('npm', ['run', 'verify:secrets'], {
@@ -655,8 +868,10 @@ async function handleDevJob(job, engineStates) {
         timeoutMs: 60_000,
         stripSecrets: true,
         runAsUser: CODER_USER,
+        onStreamLine: (line) => verifyStreamer.emit(line),
       });
       secretsPassed = verifySecrets.ok;
+      await verifyStreamer.flush();
 
       // C4 Patch-Only Clean-Repo Handoff: rebuild a brand-new trusted clone from REPO_ROOT & apply ONLY the plain-text patch
       if (fs.existsSync(trustedDir)) {
@@ -733,7 +948,8 @@ async function handleDevJob(job, engineStates) {
         'exec-aro',
         `audit-${attempt}`,
         `ARO 독립 감사 #${attempt} (${auditorSpec.label})`,
-        `Mirror(ARO)가 격리 빈 디렉토리에서 ${auditorSpec.label}로 커밋 Diff(${actualDiffSha256.slice(0, 10)}) 독립 보안·품질 감사를 수행 중입니다.`
+        `Mirror(ARO)가 격리 빈 디렉토리에서 ${auditorSpec.label}로 커밋 Diff(${actualDiffSha256.slice(0, 10)}) 독립 보안·품질 감사를 수행 중입니다.`,
+        { activityAction: 'VM_AUDIT', modelId: auditorSpec.engineId, targetRef: changedFiles[0] || null }
       );
       const auditPrompt = buildAroAuditPrompt({
         jobId: job.id,
@@ -742,13 +958,22 @@ async function handleDevJob(job, engineStates) {
         diffText: trustedDiffRes.stdout,
         diffSha256: actualDiffSha256,
       });
+      const auditStreamer = createSessionLogStreamer({
+        jobId: job.id,
+        agentId: 'exec-aro',
+        engineId: auditorSpec.engineId,
+        action: 'VM_AUDIT',
+        projectArea: 'codebase',
+      });
       const auditRun = await runTriQuotaEngine(auditorSpec, {
         mode: 'audit',
         prompt: auditPrompt,
         cwd: emptyAuditDir,
         timeoutSec: 180,
         allowStitch: false,
+        onStreamLine: (line) => auditStreamer.emit(line),
       });
+      await auditStreamer.flush();
       aroAudit = parseAroAuditVerdict(auditRun.text, actualDiffSha256);
 
       if (verifyPassed && secretsPassed && aroAudit.verdict === 'PASS') {
