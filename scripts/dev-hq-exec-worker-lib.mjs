@@ -408,3 +408,52 @@ export function detectQuotaError(outputText) {
   const txt = String(outputText || '');
   return /out of credits|rate[ _-]?limit|429|RESOURCE_EXHAUSTED|quota exceeded/i.test(txt);
 }
+
+const ESC = String.fromCharCode(0x1b);
+const BEL = String.fromCharCode(0x07);
+const ANSI_OSC_RE = new RegExp(`${ESC}\\][^${BEL}]*(?:${BEL}|${ESC}\\\\)`, 'g');
+const ANSI_CSI_RE = new RegExp(`${ESC}\\[[0-9;?]*[ -/]*[@-~]`, 'g');
+const CTRL_CHAR_RE = new RegExp(`[${String.fromCharCode(0)}-${String.fromCharCode(8)}${String.fromCharCode(11)}-${String.fromCharCode(31)}${String.fromCharCode(127)}]`, 'g');
+const NOISE_LINE_RE = /^[-=_*•·⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏|/\\.:,~`+\s]+$/;
+const REPO_PATH_RE =
+  /(?<![A-Za-z0-9_/-])((?:src|server|scripts|docs|tests|\.stitch)\/[A-Za-z0-9._/-]+\.[A-Za-z0-9]{1,8}|package\.json|README\.md|AGENTS\.md)\b/;
+
+/**
+ * Sanitizes a single stdout/stderr line from an internal VM CLI session before
+ * streaming it to `/dev`: strips ANSI escapes, drops spinner/blank noise,
+ * redacts bearer/API/OAuth tokens & URL credentials, and extracts safe repo paths.
+ */
+export function sanitizeVmSessionLine(rawLine, maxLen = 132) {
+  const stripped = String(rawLine ?? '')
+    .replace(ANSI_OSC_RE, '')
+    .replace(ANSI_CSI_RE, '')
+    .replace(CTRL_CHAR_RE, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+
+  if (stripped.length < 4 || NOISE_LINE_RE.test(stripped)) {
+    return null;
+  }
+
+  const redacted = stripped
+    .replace(/(https?:\/\/)([^:@/\s]+):([^@/\s]+)@/gi, '$1[REDACTED]:[REDACTED]@')
+    .replace(/\b(Bearer\s+)[A-Za-z0-9._~+/=-]{8,}/gi, '$1[REDACTED]')
+    .replace(
+      /\b(?:gh[pousr]_[A-Za-z0-9_]{10,}|github_pat_[A-Za-z0-9_]{10,}|sk-(?:proj-|ant-)?[A-Za-z0-9_-]{12,}|AIza[0-9A-Za-z_-]{20,}|xox[baprs]-[0-9A-Za-z-]{10,}|re_[A-Za-z0-9_]{12,})\b/g,
+      '[REDACTED]'
+    )
+    .replace(
+      /((?:token|secret|password|passwd|api[_-]?key|access[_-]?token|refresh[_-]?token|authorization|client_secret|oauth[_-]?code)\s*[:=]\s*["']?)([^\s"'&;,]{6,})/gi,
+      '$1[REDACTED]'
+    )
+    .replace(/([?&]code=)(?:4\/[^\s&"']+|[^\s&"']{20,})/gi, '$1[REDACTED]');
+
+  const pathMatch = REPO_PATH_RE.exec(redacted);
+  const candidatePath = pathMatch ? pathMatch[1] : null;
+  const targetRef = candidatePath && !candidatePath.includes('..') ? candidatePath.slice(0, 96) : null;
+
+  const limit = Math.max(24, Math.min(140, Number(maxLen) || 132));
+  const text = redacted.length > limit ? `${redacted.slice(0, limit - 1)}…` : redacted;
+  return { text, targetRef };
+}
+

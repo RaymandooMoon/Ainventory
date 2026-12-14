@@ -33,7 +33,7 @@ done
 if [ "${#missing[@]}" -gt 0 ]; then
   echo "WARNING: Missing CLI(s): ${missing[*]}"
   echo "Install missing CLIs before running the worker:"
-  echo "  npm i -g @anthropic-ai/claude-code @openai/codex opencode-ai"
+  echo "  npm i -g @anthropic-ai/claude-code @openai/codex @opencode/cli"
 fi
 
 echo ""

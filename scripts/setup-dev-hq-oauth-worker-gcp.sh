@@ -41,20 +41,14 @@ fi
 
 # 2. Install base toolchain (Node 22, git, gh, tmux, jq)
 apt-get update -qq
-apt-get install -y -qq curl git tmux jq ca-certificates gnupg
+apt-get install -y -qq curl git gh tmux jq ca-certificates gnupg
 if ! command -v node >/dev/null 2>&1 || [ "$(node -v | cut -d. -f1 | tr -d v)" -lt 22 ]; then
   curl -fsSL https://deb.nodesource.com/setup_22.x | bash -
   apt-get install -y -qq nodejs
 fi
-if ! command -v gh >/dev/null 2>&1; then
-  curl -fsSL https://cli.github.com/packages/githubcli-archive-keyring.gpg | dd of=/usr/share/keyrings/githubcli-archive-keyring.gpg
-  chmod go+r /usr/share/keyrings/githubcli-archive-keyring.gpg
-  echo "deb [arch=$(dpkg --print-architecture) signed-by=/usr/share/keyrings/githubcli-archive-keyring.gpg] https://cli.github.com/packages/stable main" > /etc/apt/sources.list.d/github-cli.list
-  apt-get update -qq && apt-get install -y -qq gh
-fi
 
-# 3. Install official subscription CLIs globally
-npm i -g --no-audit --no-fund @anthropic-ai/claude-code @openai/codex opencode-ai
+# 3. Install official subscription CLIs globally (OpenCode v2 @opencode/cli supports Google AI Ultra plan)
+npm i -g --no-audit --no-fund @anthropic-ai/claude-code @openai/codex @opencode/cli
 
 # 4. Create dedicated non-root worker account (holds worker token + gh) AND isolated coder account (zero token read access)
 id -u ainvtry-worker >/dev/null 2>&1 || useradd -m -s /bin/bash ainvtry-worker

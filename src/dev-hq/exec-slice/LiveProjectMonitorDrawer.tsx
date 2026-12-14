@@ -131,7 +131,18 @@ const ACTION_LABELS_KO: Record<string, string> = {
   FREE_ROAM: '현장 점검 이동',
   COFFEE: '에스프레소 리프레시',
   TIDY_DESK: '책상 정돈',
+  VM_SESSION: 'VM 세션',
+  VM_CHAT: 'VM 응답',
+  VM_CODE: 'VM 구현',
+  VM_VERIFY: 'VM 검증',
+  VM_AUDIT: 'VM 감사',
+  VM_DONE: 'VM 완료',
+  VM_ERROR: 'VM 중단',
 };
+
+function isVmSessionRecord(item: ExecutiveActivityRecord): boolean {
+  return item.source === 'vm-session' || item.source === 'oauth-worker' || item.action.startsWith('VM_');
+}
 
 function isInspectableProjectPath(ref: string | null | undefined): boolean {
   if (!ref) return false;
@@ -171,12 +182,14 @@ export const LiveProjectMonitorDrawer: React.FC<LiveProjectMonitorDrawerProps> =
 }) => {
   const [activeTab, setActiveTab] = useState<'movements' | 'project'>('movements');
   const [actorFilter, setActorFilter] = useState<string>('ALL');
+  const [vmOnly, setVmOnly] = useState<boolean>(false);
   const [filePreview, setFilePreview] = useState<FilePreviewState | null>(null);
 
   const filteredActivity = useMemo(() => {
-    if (actorFilter === 'ALL') return activityLog.slice(0, 30);
-    return activityLog.filter((item) => item.agentId === actorFilter).slice(0, 30);
-  }, [activityLog, actorFilter]);
+    const byActor = actorFilter === 'ALL' ? activityLog : activityLog.filter((item) => item.agentId === actorFilter);
+    const list = vmOnly ? byActor.filter(isVmSessionRecord) : byActor;
+    return list.slice(0, 30);
+  }, [activityLog, actorFilter, vmOnly]);
 
   const handleInspectFile = async (relPath: string) => {
     setFilePreview({ loading: true, path: relPath, content: null, error: null });
@@ -438,6 +451,9 @@ export const LiveProjectMonitorDrawer: React.FC<LiveProjectMonitorDrawerProps> =
               const isMoving = actor.activity === 'WALKING';
               const isThinking = thinkingAgentId === actor.id;
               const inspectable = isInspectableProjectPath(actor.targetRef);
+              const latestVmLog = activityLog.find(
+                (item) => item.agentId === actor.id && isVmSessionRecord(item)
+              );
 
               return (
                 <div
@@ -491,6 +507,42 @@ export const LiveProjectMonitorDrawer: React.FC<LiveProjectMonitorDrawerProps> =
                   <div style={{ fontSize: 11.5, lineHeight: 1.42, fontWeight: 500 }}>
                     {actor.actionMeaningKo || actor.lastBrainThought || actor.statusKo}
                   </div>
+
+                  {latestVmLog && (
+                    <button
+                      type="button"
+                      data-testid={`monitor-actor-vm-log-${actor.id}`}
+                      onClick={() => {
+                        setActorFilter(actor.id);
+                        setVmOnly(true);
+                      }}
+                      style={{
+                        textAlign: 'left',
+                        padding: '4.5px 7px',
+                        borderRadius: 7,
+                        border: borderSubtle,
+                        background: isNoir ? 'rgba(0, 0, 0, 0.28)' : 'rgba(24, 24, 27, 0.04)',
+                        color: 'inherit',
+                        fontSize: 10,
+                        lineHeight: 1.35,
+                        cursor: 'pointer',
+                        display: 'flex',
+                        flexDirection: 'column',
+                        gap: 1.5,
+                      }}
+                    >
+                      <div style={{ display: 'flex', justifyContent: 'space-between', gap: 6, color: mutedText }}>
+                        <span style={{ fontWeight: 700 }}>
+                          {ACTION_LABELS_KO[latestVmLog.action] || 'VM 세션'}
+                          {latestVmLog.modelId ? ` · ${latestVmLog.modelId}` : ''}
+                        </span>
+                        <span style={{ fontVariantNumeric: 'tabular-nums' }}>
+                          {formatClock(latestVmLog.timestampIso)}
+                        </span>
+                      </div>
+                      <div style={{ opacity: 0.92, wordBreak: 'break-word' }}>{latestVmLog.meaningKo}</div>
+                    </button>
+                  )}
 
                   {/* Area + Clickable Target Artifact + Controls */}
                   <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 6, flexWrap: 'wrap' }}>
@@ -575,14 +627,15 @@ export const LiveProjectMonitorDrawer: React.FC<LiveProjectMonitorDrawerProps> =
 
           {/* Chronological Movement & Decision Audit Timeline */}
           <div style={{ display: 'flex', flexDirection: 'column', gap: 6, marginTop: 2 }}>
-            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 6 }}>
-              <span style={{ fontSize: 11, fontWeight: 700 }}>실시간 이동 · 판단 타임라인</span>
-              <div style={{ display: 'flex', gap: 3 }}>
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 6, flexWrap: 'wrap' }}>
+              <span style={{ fontSize: 11, fontWeight: 700 }}>실시간 이동 · VM 세션 로그</span>
+              <div style={{ display: 'flex', gap: 3, flexWrap: 'wrap' }}>
                 {[
                   { id: 'ALL', label: '전체' },
                   { id: 'exec-ceo', label: 'Anchor' },
                   { id: 'exec-aro', label: 'Mirror' },
                   { id: 'exec-cto', label: 'Forge' },
+                  { id: 'dept-cto-stitch', label: 'Prism' },
                 ].map((f) => (
                   <button
                     key={f.id}
@@ -602,6 +655,24 @@ export const LiveProjectMonitorDrawer: React.FC<LiveProjectMonitorDrawerProps> =
                     {f.label}
                   </button>
                 ))}
+                <button
+                  type="button"
+                  data-testid="monitor-vm-only-toggle"
+                  aria-pressed={vmOnly}
+                  onClick={() => setVmOnly((prev) => !prev)}
+                  style={{
+                    padding: '2px 6px',
+                    borderRadius: 6,
+                    border: borderSubtle,
+                    background: vmOnly ? (isNoir ? 'rgba(255,255,255,0.18)' : 'rgba(24,24,27,0.14)') : 'transparent',
+                    color: vmOnly ? 'inherit' : mutedText,
+                    fontSize: 10,
+                    fontWeight: 700,
+                    cursor: 'pointer',
+                  }}
+                >
+                  VM만
+                </button>
               </div>
             </div>
 
@@ -617,7 +688,9 @@ export const LiveProjectMonitorDrawer: React.FC<LiveProjectMonitorDrawerProps> =
                   textAlign: 'center',
                 }}
               >
-                임원진의 실무 판단이나 AIN Talk 지시가 발생하면 동작과 근거가 이곳에 실시간 기록됩니다.
+                {vmOnly
+                  ? '표시할 VM 세션 로그가 아직 없습니다. AIN Talk이나 직접 지시를 보내면 담당자별 로그가 기록됩니다.'
+                  : '임원진의 실무 판단이나 AIN Talk 지시가 발생하면 동작과 VM 세션 로그가 이곳에 실시간 기록됩니다.'}
               </div>
             ) : (
               <div style={{ display: 'flex', flexDirection: 'column', gap: 5, maxHeight: 230, overflowY: 'auto' }}>
@@ -625,6 +698,15 @@ export const LiveProjectMonitorDrawer: React.FC<LiveProjectMonitorDrawerProps> =
                   const actionKo = ACTION_LABELS_KO[item.action] || item.action;
                   const areaKo = AREA_LABELS_KO[item.projectArea] || item.projectArea;
                   const canPreview = isInspectableProjectPath(item.targetRef);
+                  const isVm = isVmSessionRecord(item);
+                  const sourceLabel =
+                    item.source === 'vm-session'
+                      ? 'VM 세션'
+                      : item.source === 'oauth-worker'
+                        ? 'OAuth 워커'
+                        : item.source === 'ain-talk'
+                          ? 'AIN Talk'
+                          : '자율';
                   return (
                     <div
                       key={item.id}
@@ -640,16 +722,31 @@ export const LiveProjectMonitorDrawer: React.FC<LiveProjectMonitorDrawerProps> =
                       }}
                     >
                       <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 6 }}>
-                        <div style={{ display: 'flex', alignItems: 'center', gap: 5, fontSize: 10.5 }}>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: 5, fontSize: 10.5, flexWrap: 'wrap' }}>
                           <strong>{item.agentName.split('(')[0].trim()}</strong>
-                          <span style={{ color: isNoir ? '#86EFAC' : '#166534', fontWeight: 700 }}>{actionKo}</span>
-                          <span style={{ color: mutedText }}>· {item.source === 'ain-talk' ? 'AIN Talk' : '자율'}</span>
+                          <span
+                            style={{
+                              color:
+                                item.action === 'VM_ERROR'
+                                  ? '#FBBF24'
+                                  : isNoir
+                                    ? '#86EFAC'
+                                    : '#166534',
+                              fontWeight: 700,
+                            }}
+                          >
+                            {actionKo}
+                          </span>
+                          <span style={{ color: mutedText }}>· {sourceLabel}</span>
                         </div>
-                        <span style={{ fontSize: 10, color: mutedText }}>{formatClock(item.timestampIso)}</span>
+                        <span style={{ fontSize: 10, color: mutedText, fontVariantNumeric: 'tabular-nums' }}>
+                          {formatClock(item.timestampIso)}
+                        </span>
                       </div>
-                      <div style={{ fontSize: 11, lineHeight: 1.38 }}>{item.meaningKo}</div>
-                      <div style={{ display: 'flex', alignItems: 'center', gap: 5, fontSize: 10, color: mutedText }}>
+                      <div style={{ fontSize: 11, lineHeight: 1.38, wordBreak: 'break-word' }}>{item.meaningKo}</div>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 5, fontSize: 10, color: mutedText, flexWrap: 'wrap' }}>
                         <span>#{areaKo}</span>
+                        {isVm && item.modelId && <span>· {item.modelId}</span>}
                         {item.targetRef &&
                           (canPreview ? (
                             <button

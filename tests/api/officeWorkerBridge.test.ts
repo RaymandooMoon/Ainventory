@@ -569,3 +569,184 @@ test('[UPM-OPS-06] WorkerBridge H5: multi-instance concurrent writes preserve ap
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
 });
+
+test('[UPM-OPS-06] Worker VM session progress records per-agent activityLog for public rooms and masks private rooms', async () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'ainvtry-worker-vmlog-'));
+  const dbPath = path.join(tmpDir, 'vmlog.sqlite');
+  const { db, closeAndFlush } = await createDatabaseAdapter({ dbPath, forceSqlJs: true });
+  const workerToken = crypto.randomBytes(24).toString('hex');
+  const officeApiKey = crypto.randomBytes(24).toString('hex');
+
+  const { server, baseUrl } = await startBridgeServer({
+    db,
+    apiKey: officeApiKey,
+    workerToken,
+    workerChatWaitMs: 650,
+    failClosedInProduction: true,
+    resolveOperatorSession: async (req: { headers?: Record<string, string> }) => ({
+      ok: req.headers?.['x-test-chairman'] === '1',
+      actor: 'chairman',
+    }),
+  });
+
+  try {
+    await fetch(`${baseUrl}/tenants/invtry-hq/worker/heartbeat`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-dev-hq-worker-token': workerToken },
+      body: JSON.stringify({
+        workerId: 'w-logs',
+        hostLabel: 'GCP Seoul 24/7 (OAuth)',
+        engines: {
+          opencode: { loggedIn: true, tier: 'GREEN' },
+          claude: { loggedIn: true, tier: 'GREEN' },
+          codex: { loggedIn: true, tier: 'RED' },
+        },
+      }),
+    });
+
+    // 1. Public room (product) dev job streams silent vm-session progress -> recorded in /state activityLog with targetRef & modelId
+    const pubDevRes = await fetch(`${baseUrl}/tenants/invtry-hq/ain-talk/messages`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-test-chairman': '1' },
+      body: JSON.stringify({ roomId: 'product', body: '/build 라이브 로그 패널 점검' }),
+    });
+    assert.equal(pubDevRes.status, 201);
+    const pubDevJson = (await pubDevRes.json()) as { workerJobId: string };
+
+    const pubClaim = (await (
+      await fetch(`${baseUrl}/tenants/invtry-hq/worker/claim`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'x-dev-hq-worker-token': workerToken },
+        body: JSON.stringify({ workerId: 'w-logs' }),
+      })
+    ).json()) as { job: { id: string } };
+    assert.equal(pubClaim.job.id, pubDevJson.workerJobId);
+
+    const vmProgRes = await fetch(`${baseUrl}/tenants/invtry-hq/worker/jobs/${pubClaim.job.id}/progress`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-dev-hq-worker-token': workerToken },
+      body: JSON.stringify({
+        workerId: 'w-logs',
+        agentId: 'exec-cto',
+        phase: 'vm-tick-1',
+        postToAinTalk: false,
+        source: 'vm-session',
+        activityAction: 'VM_CODE',
+        modelId: 'opencode:gemini-4-carbon',
+        projectArea: 'codebase',
+        targetRef: 'src/dev-hq/exec-slice/LiveProjectMonitorDrawer.tsx',
+        stepLabel: '모니터 컴포넌트 수정',
+        bodyKo: 'Editing src/dev-hq/exec-slice/LiveProjectMonitorDrawer.tsx',
+      }),
+    });
+    assert.equal(vmProgRes.status, 200);
+    const vmProgJson = (await vmProgRes.json()) as {
+      message: unknown;
+      activity: { agentId: string; source: string; action: string; targetRef: string; modelId: string; meaningKo: string };
+    };
+    assert.equal(vmProgJson.message, null, 'Silent vm-session progress must not spam AIN Talk messages');
+    assert.equal(vmProgJson.activity.agentId, 'exec-cto');
+    assert.equal(vmProgJson.activity.source, 'vm-session');
+    assert.equal(vmProgJson.activity.action, 'VM_CODE');
+    assert.equal(vmProgJson.activity.targetRef, 'src/dev-hq/exec-slice/LiveProjectMonitorDrawer.tsx');
+    assert.equal(vmProgJson.activity.modelId, 'opencode:gemini-4-carbon');
+    assert.match(vmProgJson.activity.meaningKo, /LiveProjectMonitorDrawer\.tsx/);
+
+    // Complete public job -> also appends VM_DONE activity
+    await fetch(`${baseUrl}/tenants/invtry-hq/worker/jobs/${pubClaim.job.id}/complete`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-dev-hq-worker-token': workerToken },
+      body: JSON.stringify({
+        workerId: 'w-logs',
+        status: 'completed',
+        result: {
+          agentId: 'exec-cto',
+          engineUsed: 'opencode:gemini-4-carbon',
+          replyKo: '구현 완료했습니다.',
+          headlineKo: 'Forge VM 구현 완료',
+        },
+      }),
+    });
+
+    // 2. Private room (audit) job MUST mask raw stdout, file paths, and headline in public activityLog & office_event
+    const privChatPromise = fetch(`${baseUrl}/tenants/invtry-hq/ain-talk/messages`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-test-chairman': '1' },
+      body: JSON.stringify({ roomId: 'audit', body: '비공개 내부 감사 보고해줘' }),
+    });
+    await new Promise((r) => setTimeout(r, 120));
+    const privClaim = (await (
+      await fetch(`${baseUrl}/tenants/invtry-hq/worker/claim`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'x-dev-hq-worker-token': workerToken },
+        body: JSON.stringify({ workerId: 'w-logs' }),
+      })
+    ).json()) as { job: { id: string } };
+    assert.ok(privClaim.job?.id);
+
+    const privProgRes = await fetch(`${baseUrl}/tenants/invtry-hq/worker/jobs/${privClaim.job.id}/progress`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-dev-hq-worker-token': workerToken },
+      body: JSON.stringify({
+        workerId: 'w-logs',
+        agentId: 'exec-aro',
+        phase: 'vm-priv-1',
+        postToAinTalk: false,
+        source: 'vm-session',
+        activityAction: 'VM_AUDIT',
+        modelId: 'claude:sonnet',
+        targetRef: 'server/secretAuditNotes.js',
+        stepLabel: 'CONFIDENTIAL_STEP_LEAK',
+        bodyKo: 'CONFIDENTIAL_AUDIT_STDOUT_DETAIL',
+      }),
+    });
+    assert.equal(privProgRes.status, 200);
+    const privProgJson = (await privProgRes.json()) as {
+      activity: { meaningKo: string; targetRef: string; agentId: string };
+    };
+    assert.equal(privProgJson.activity.agentId, 'exec-aro');
+    assert.equal(privProgJson.activity.targetRef, privClaim.job.id, 'Private room must not expose file paths');
+    assert.doesNotMatch(privProgJson.activity.meaningKo, /CONFIDENTIAL/);
+    assert.match(privProgJson.activity.meaningKo, /비공개 VM 세션/);
+
+    await fetch(`${baseUrl}/tenants/invtry-hq/worker/jobs/${privClaim.job.id}/complete`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-dev-hq-worker-token': workerToken },
+      body: JSON.stringify({
+        workerId: 'w-logs',
+        status: 'completed',
+        result: {
+          agentId: 'exec-aro',
+          engineUsed: 'claude:sonnet',
+          replyKo: '비공개 감사 결과입니다.',
+          headlineKo: 'CONFIDENTIAL_HEADLINE_LEAK',
+        },
+      }),
+    });
+    const privChatRes = await privChatPromise;
+    assert.equal(privChatRes.status, 201);
+
+    // Public /state activityLog contains public CTO log + redacted ARO log, zero CONFIDENTIAL strings
+    const stateJson = (await (await fetch(`${baseUrl}/tenants/invtry-hq/state`)).json()) as {
+      activityLog: Array<{ agentId: string; source: string; action: string; meaningKo: string; targetRef: string | null }>;
+    };
+    assert.ok(
+      stateJson.activityLog.some(
+        (a) => a.agentId === 'exec-cto' && a.action === 'VM_CODE' && a.targetRef === 'src/dev-hq/exec-slice/LiveProjectMonitorDrawer.tsx'
+      )
+    );
+    assert.ok(
+      stateJson.activityLog.some((a) => a.agentId === 'exec-aro' && a.action === 'VM_DONE' && /비공개 VM 세션/.test(a.meaningKo))
+    );
+    assert.equal(
+      stateJson.activityLog.some((a) => /CONFIDENTIAL|secretAuditNotes/.test(`${a.meaningKo} ${a.targetRef || ''}`)),
+      false,
+      'Private room stdout/paths/headlines must never leak to public /state activityLog'
+    );
+  } finally {
+    server.close();
+    closeAndFlush();
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+

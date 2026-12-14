@@ -1466,6 +1466,7 @@ export function createOfficePlatformRouter(options = {}) {
       approvals: store.approvals.slice(0, 25),
       commands: store.commands.slice(0, 20),
       integrations: store.integrations,
+      activityLog: Array.isArray(store.activityLog) ? store.activityLog.slice(0, 60) : [],
       audit: store.audit.slice(0, 30),
       connectedViewers: store.subscribers.size,
     });
@@ -3142,7 +3143,7 @@ export function createOfficePlatformRouter(options = {}) {
     const tenantId = validateTenantParam(req, res);
     if (!tenantId) return;
     if (!(await authorizeRead(req, res, tenantId))) return;
-    const store = await getTenantStore(tenantId);
+    const store = await getTenantStore(tenantId, { fresh: true });
     const forceRefresh = String(req.query?.refresh || '') === '1';
     const snapshot = await projectTelemetry.collectSnapshot({
       integrations: store.integrations,
@@ -3316,9 +3317,39 @@ export function createOfficePlatformRouter(options = {}) {
     store.events.unshift(ev);
     if (store.events.length > 60) store.events.length = 60;
     broadcastSse(store, 'office_event', ev);
+
+    const rawActivityAction = String(req.body?.activityAction || 'VM_SESSION')
+      .trim()
+      .toUpperCase()
+      .replace(/[^A-Z0-9_]/g, '')
+      .slice(0, 24);
+    const activityAction = rawActivityAction || 'VM_SESSION';
+    const activityModelId = sanitizeText(String(req.body?.modelId || job.assignedEngine || ''), 48) || null;
+    const activityArea = sanitizeText(
+      String(req.body?.projectArea || (agentId === 'dept-cto-stitch' ? 'stitch' : 'codebase')),
+      32
+    );
+    const safeTargetRef = isPrivate
+      ? job.id
+      : sanitizeText(String(req.body?.targetRef || job.id), 96) || job.id;
+    const safeMeaningKo = isPrivate
+      ? `비공개 VM 세션 진행 중 (${activityModelId || 'OAuth'})`
+      : sanitizeText(String(bodyKo || stepLabel), 140);
+    const activity = recordActivity(store, {
+      agentId,
+      agentName: profile?.nickname || actorMeta.name,
+      role: profile?.role || actorMeta.role,
+      source: req.body?.source === 'vm-session' ? 'vm-session' : 'oauth-worker',
+      action: activityAction,
+      targetZone: job.roomId,
+      projectArea: activityArea,
+      targetRef: safeTargetRef,
+      meaningKo: safeMeaningKo,
+      modelId: activityModelId,
+    });
     await persistTenant(tenantId, store);
 
-    res.json({ ok: true, jobId: job.id, message, event: ev });
+    res.json({ ok: true, jobId: job.id, message, event: ev, activity });
   });
 
   router.post('/tenants/:tenantId/worker/jobs/:jobId/complete', async (req, res) => {
@@ -3343,6 +3374,7 @@ export function createOfficePlatformRouter(options = {}) {
     const replyAgentId = sanitizeText(String(rawResult.agentId || job.agentId), 48);
     const actorMeta = resolveAgentMeta(packRec?.pack, replyAgentId);
     const profile = brainRegistry.getProfiles(tenantId)[replyAgentId];
+    const isPrivate = AIN_TALK_PRIVATE_SET.has(job.roomId);
     const nowMs = Date.now();
     let postedMessage = null;
     let approval = null;
@@ -3360,7 +3392,7 @@ export function createOfficePlatformRouter(options = {}) {
         recipientId: 'chairman',
         bodyKo: sanitizeText(String(rawResult.replyKo), 1400),
         bodyEn: sanitizeText(String(rawResult.replyEn || rawResult.replyKo), 1400),
-        isPrivate: AIN_TALK_PRIVATE_SET.has(job.roomId),
+        isPrivate,
         workerJobId: job.id,
         workerPhase: 'completed',
         createdAtMs: nowMs,
@@ -3412,15 +3444,19 @@ export function createOfficePlatformRouter(options = {}) {
     }
 
     if (!completion.idempotent) {
+      const doneModelId = sanitizeText(String(rawResult.engineUsed || job.assignedEngine || ''), 48) || null;
+      const safeDoneTitle = isPrivate
+        ? `비공개 VM 세션 ${status === 'failed' ? '중단' : '완료'} (${job.id})`
+        : sanitizeText(String(rawResult.headlineKo || `구독 OAuth 작업 완료 (${job.id})`), 140);
       const doneEv = {
         id: `evt_wdone_${crypto.randomUUID().slice(0, 8)}`,
         tenantId,
         agentId: replyAgentId,
         action: status === 'failed' ? 'ALERT' : approval ? 'APPROVAL_REQUEST' : 'COMPLETE',
         sourceApp: 'oauth-worker',
-        title: sanitizeText(String(rawResult.headlineKo || `구독 OAuth 작업 완료 (${job.id})`), 140),
+        title: safeDoneTitle,
         externalUrl:
-          typeof rawResult.externalUrl === 'string' && /^https?:\/\//i.test(rawResult.externalUrl.trim())
+          !isPrivate && typeof rawResult.externalUrl === 'string' && /^https?:\/\//i.test(rawResult.externalUrl.trim())
             ? rawResult.externalUrl.trim().slice(0, 320)
             : null,
         deskProps: { documents: Boolean(approval) },
@@ -3429,6 +3465,20 @@ export function createOfficePlatformRouter(options = {}) {
       store.events.unshift(doneEv);
       if (store.events.length > 60) store.events.length = 60;
       broadcastSse(store, 'office_event', doneEv);
+      recordActivity(store, {
+        agentId: replyAgentId,
+        agentName: profile?.nickname || actorMeta.name,
+        role: profile?.role || actorMeta.role,
+        source: 'vm-session',
+        action: status === 'failed' ? 'VM_ERROR' : 'VM_DONE',
+        targetZone: job.roomId,
+        projectArea: replyAgentId === 'dept-cto-stitch' ? 'stitch' : approval ? 'approvals' : 'codebase',
+        targetRef: job.id,
+        meaningKo: isPrivate
+          ? `비공개 VM 세션 ${status === 'failed' ? '중단' : '완료'} (${doneModelId || 'OAuth'})`
+          : safeDoneTitle,
+        modelId: doneModelId,
+      });
       broadcastSse(store, 'worker_job_update', { jobId: job.id, status: job.status, kind: job.kind, agentId: replyAgentId });
       appendAudit(
         store,
