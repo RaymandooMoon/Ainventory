@@ -251,7 +251,15 @@ export function createExecDraw(s: ExecScene) {
     if (isCrewSpriteKey(key)) {
       const walking = ag.activity === 'WALKING';
       const stride = Math.floor(ag.strideDist * 19);
-      spriteKey = resolveCrewFrame(key, { seated: isSeatedPose, walking, deskId: ag.bp.deskId, stride, carrying: ag.carryingLaptop });
+      const faceFront = ag.bp.deskId === 'ceo' || (ag.seatedInBoardroom && ag.v < 0.618);
+      spriteKey = resolveCrewFrame(key, {
+        seated: isSeatedPose,
+        walking,
+        deskId: ag.bp.deskId,
+        stride,
+        carrying: ag.carryingLaptop,
+        faceFront,
+      });
       flipX = isSeatedPose ? false : ag.facingLeft;
       bob = isSeatedPose
         ? Math.sin(ag.typingClock * 1.6) * (targetH * 0.004)

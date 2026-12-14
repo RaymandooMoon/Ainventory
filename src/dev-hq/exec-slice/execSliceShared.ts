@@ -25,16 +25,43 @@ export interface AgentBrainProfileState {
   readonly personaPrompt?: string;
 }
 
+export interface WorkerEngineQuotaState {
+  readonly loggedIn: boolean;
+  readonly tier: 'GREEN' | 'YELLOW' | 'RED' | 'UNPROBED' | 'OFFLINE';
+  readonly fiveHourRemainingPct: number | null;
+  readonly sevenDayRemainingPct: number | null;
+  readonly resetLabel: string | null;
+  readonly note: string | null;
+}
+
+export interface WorkerStatusState {
+  readonly online: boolean;
+  readonly workerId: string | null;
+  readonly hostLabel: string | null;
+  readonly mode: string;
+  readonly activeJobId: string | null;
+  readonly autoMergeEnabled: boolean;
+  readonly engines: Readonly<Record<string, WorkerEngineQuotaState>>;
+  readonly lastHeartbeatIso: string | null;
+}
+
 export const DEFAULT_BRAIN_MODELS: readonly AgentBrainModelOption[] = [
-  { id: 'gemini-4-hydrogen', label: 'Gemini 4 Hydrogen (균형 · 자율 의지)', tier: 'free-compatible' },
-  { id: 'gemini-3.1-flash-lite', label: 'Gemini 3.1 Flash Lite (초고속 · 저비용)', tier: 'free-compatible' },
-  { id: 'gemini-2.5-flash', label: 'Gemini 2.5 Flash (안정형)', tier: 'free-compatible' },
+  { id: 'opencode:gemini-4-neon', label: 'OpenCode Ultra · Gemini 4 Neon (구독 OAuth)', tier: 'subscription-oauth' },
+  { id: 'opencode:gemini-4-carbon', label: 'OpenCode Ultra · Gemini 4 Carbon + Stitch (구독 OAuth)', tier: 'subscription-oauth' },
+  { id: 'opencode:gemini-4-hydrogen', label: 'OpenCode Ultra · Gemini 4 Hydrogen (구독 OAuth)', tier: 'subscription-oauth' },
+  { id: 'codex:gpt-6.3-astra', label: 'Codex Business · GPT-6.3 Astra Fast (구독 OAuth)', tier: 'subscription-oauth' },
+  { id: 'claude:sonnet', label: 'Claude Pro · Sonnet (구독 OAuth)', tier: 'subscription-oauth' },
+  { id: 'claude:opus', label: 'Claude Pro · Opus (구독 OAuth)', tier: 'subscription-oauth' },
+  { id: 'gemini-4-hydrogen', label: 'Gemini 4 Hydrogen (클라우드 폴백 · 균형)', tier: 'free-compatible' },
+  { id: 'gemini-3.1-flash-lite', label: 'Gemini 3.1 Flash Lite (클라우드 폴백 · 초고속)', tier: 'free-compatible' },
+  { id: 'gemini-2.5-flash', label: 'Gemini 2.5 Flash (클라우드 폴백 · 안정형)', tier: 'free-compatible' },
 ];
 
 export const DEFAULT_BRAIN_PROFILES: Record<string, AgentBrainProfileState> = {
-  'exec-ceo': { agentId: 'exec-ceo', modelId: 'gemini-4-hydrogen', autonomyEnabled: true },
-  'exec-aro': { agentId: 'exec-aro', modelId: 'gemini-3.1-flash-lite', autonomyEnabled: true },
-  'exec-cto': { agentId: 'exec-cto', modelId: 'gemini-4-hydrogen', autonomyEnabled: true },
+  'exec-ceo': { agentId: 'exec-ceo', modelId: 'opencode:gemini-4-neon', autonomyEnabled: true },
+  'exec-aro': { agentId: 'exec-aro', modelId: 'claude:sonnet', autonomyEnabled: true },
+  'exec-cto': { agentId: 'exec-cto', modelId: 'codex:gpt-6.3-astra', autonomyEnabled: true },
+  'dept-cto-stitch': { agentId: 'dept-cto-stitch', modelId: 'opencode:gemini-4-carbon', autonomyEnabled: true },
 };
 
 export const STUDIO_PREVIEW_STORAGE_KEY = 'spatial_ai_hq_studio_pack_v1';

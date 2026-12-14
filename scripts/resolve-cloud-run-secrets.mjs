@@ -42,6 +42,7 @@ export const OPTIONAL_CLOUD_RUN_SECRETS = Object.freeze([
   { envName: 'VAPID_PUBLIC_KEY', secretName: 'AINVENTORY_VAPID_PUBLIC_KEY', version: 'latest' },
   { envName: 'VAPID_PRIVATE_KEY', secretName: 'AINVENTORY_VAPID_PRIVATE_KEY', version: 'latest' },
   { envName: 'DEV_HQ_AGENT_TELEMETRY_TOKEN', secretName: 'AINVENTORY_DEV_HQ_AGENT_TELEMETRY_TOKEN', version: 'latest' },
+  { envName: 'DEV_HQ_WORKER_TOKEN', secretName: 'AINVENTORY_DEV_HQ_WORKER_TOKEN', version: 'latest' },
   { envName: 'HQ_OAUTH_STATE_SECRET', secretName: 'AINVENTORY_HQ_OAUTH_STATE_SECRET', version: 'latest' },
   { envName: 'HQ_CREDENTIAL_ENC_KEY', secretName: 'AINVENTORY_HQ_CREDENTIAL_ENC_KEY', version: 'latest' },
   { envName: 'HQ_AUDIT_HASH_SALT', secretName: 'AINVENTORY_HQ_AUDIT_HASH_SALT', version: 'latest' },

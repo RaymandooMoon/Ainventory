@@ -181,6 +181,11 @@ export async function executeApprovedAction({
       };
     }
 
+    const expectedSha =
+      typeof (payload.headSha || approval?.meta?.headSha) === 'string' &&
+      /^[a-f0-9]{7,40}$/i.test(String(payload.headSha || approval?.meta?.headSha).trim())
+        ? String(payload.headSha || approval?.meta?.headSha).trim().toLowerCase()
+        : undefined;
     const ctrl = new AbortController();
     const timer = setTimeout(() => ctrl.abort(), 9000);
     try {
@@ -197,6 +202,7 @@ export async function executeApprovedAction({
             ? String(payload.mergeMethod || 'squash')
             : 'squash',
           commit_title: clean(`${approval?.title || `Merge PR #${pullNumber}`} [HQ:${approval?.id || 'exec'}]`, 120),
+          ...(expectedSha ? { sha: expectedSha } : {}),
         }),
         signal: ctrl.signal,
       });

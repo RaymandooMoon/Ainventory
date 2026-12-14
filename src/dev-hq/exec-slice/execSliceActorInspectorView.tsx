@@ -11,7 +11,7 @@ import type { createSliceCommandActions } from './execSliceCommandActions.ts';
 export function renderActorInspector(
   v: ReturnType<typeof useSliceCoreState> & ReturnType<typeof useSliceLiveEffects> & ReturnType<typeof useSliceViewModel> & ReturnType<typeof createSliceCommandActions>,
 ) {
-  const { ctrlRef, hudHidden, publicViewMode, setSelected, snapshot, commandInput, setCommandInput, commandSending, commandFeedback, brainModels, agentBrainProfiles, brainThinkingAgentId, brainErrorByAgent, triggerAgentBrainThink, handleUpdateAgentBrain, sendDirectiveText, handleSendDirectCommand, isNoir, handleToggleFollow, selectedLive } = v;
+  const { ctrlRef, hudHidden, publicViewMode, setSelected, snapshot, commandInput, setCommandInput, commandSending, commandFeedback, brainModels, agentBrainProfiles, workerStatus, brainThinkingAgentId, brainErrorByAgent, triggerAgentBrainThink, handleUpdateAgentBrain, sendDirectiveText, handleSendDirectCommand, isNoir, handleToggleFollow, selectedLive } = v;
   return (
 !hudHidden && !publicViewMode && selectedLive && (
           <aside
@@ -96,11 +96,14 @@ export function renderActorInspector(
             {(() => {
               const prof = agentBrainProfiles[selectedLive.id] ?? {
                 agentId: selectedLive.id,
-                modelId: 'gemini-4-hydrogen',
+                modelId: 'opencode:gemini-4-neon',
                 autonomyEnabled: true,
               };
               const isThinking = brainThinkingAgentId === selectedLive.id;
               const brainErr = brainErrorByAgent[selectedLive.id];
+              const isOAuthEngine = /^(opencode|codex|claude):/.test(prof.modelId);
+              const engineKey = isOAuthEngine ? prof.modelId.split(':')[0] : null;
+              const engineQuota = engineKey ? workerStatus?.engines?.[engineKey] : null;
               return (
                 <div
                   data-testid="slice-agent-brain-panel"
@@ -117,7 +120,7 @@ export function renderActorInspector(
                 >
                   <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6 }}>
                     <span style={{ fontSize: 10.5, fontWeight: 700, opacity: 0.78 }}>
-                      개별 AI 모델 브레인 (자율 행동)
+                      담당 AI 엔진 ({workerStatus?.online ? 'OAuth 연결됨' : '클라우드 폴백'})
                     </span>
                     <button
                       type="button"
@@ -167,6 +170,20 @@ export function renderActorInspector(
                       </option>
                     ))}
                   </select>
+                  {isOAuthEngine && (
+                    <div
+                      data-testid="slice-agent-oauth-status"
+                      style={{ fontSize: 10, opacity: 0.74, fontVariantNumeric: 'tabular-nums' }}
+                    >
+                      {workerStatus?.online
+                        ? `${workerStatus.hostLabel || 'OAuth 워커'} · ${engineQuota?.tier || 'READY'}${
+                            typeof engineQuota?.fiveHourRemainingPct === 'number'
+                              ? ` (5h ${engineQuota.fiveHourRemainingPct}% 남음)`
+                              : ''
+                          }`
+                        : '구독 OAuth 워커 오프라인 · 채팅은 클라우드 Gemini로 응답'}
+                    </div>
+                  )}
                   <button
                     type="button"
                     data-testid="slice-agent-think-now"
@@ -208,7 +225,7 @@ export function renderActorInspector(
             {/* Context Quick Command Chips + Direct Natural-Language Command Bar */}
             <form onSubmit={(e) => void handleSendDirectCommand(e)} style={{ marginTop: 9 }}>
               <div style={{ fontSize: 10.5, fontWeight: 700, opacity: 0.68, marginBottom: 4 }}>
-                직접 업무 지시 (Gemini 1차 브리핑 + 로컬 AI 큐)
+                직접 업무 지시 ({workerStatus?.online ? '구독 OAuth 워커 실행' : '작업 큐 등록 · 클라우드 안내'})
               </div>
               <div style={{ display: 'flex', flexWrap: 'wrap', gap: 4, marginBottom: 6 }}>
                 {QUICK_COMMAND_CHIPS.map((chip) => (

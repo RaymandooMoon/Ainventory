@@ -18,6 +18,7 @@ import { type ExecutiveActivityRecord, type RealProjectSnapshotDto } from './Liv
 import {
   AgentBrainModelOption,
   AgentBrainProfileState,
+  WorkerStatusState,
   createTenantDefaultIntegrations,
   mapOpenMeteoToSliceWeather,
 } from './execSliceShared.ts';
@@ -66,6 +67,7 @@ export function useSliceLiveEffects(s: ReturnType<typeof useSliceCoreState>) {
     setProbing,
     setBrainModels,
     setAgentBrainProfiles,
+    setWorkerStatus,
     brainThinkingAgentId,
     latestThinkContextRef,
     approvals,
@@ -127,33 +129,55 @@ export function useSliceLiveEffects(s: ReturnType<typeof useSliceCoreState>) {
     };
   }, [triggerAgentBrainThink]);
 
-  // Fetch per-agent LLM Brain profiles when tenant changes
+  // Fetch per-agent LLM Brain profiles + subscription OAuth worker status when tenant changes
   useEffect(() => {
-    if (mooncrewMode) return undefined;
+    if (mooncrewMode) {
+      setWorkerStatus(null);
+      return undefined;
+    }
     const tenantId = pack.tenant.tenantId || 'invtry-hq';
     let cancelled = false;
-    void fetch(`/api/office-platform/v1/tenants/${encodeURIComponent(tenantId)}/agent-brains`, { cache: 'no-store' })
-      .then((r) => (r.ok ? r.json() : null))
-      .then(
-        (
-          data: {
-            ok?: boolean;
-            models?: AgentBrainModelOption[];
-            profiles?: Record<string, AgentBrainProfileState>;
-          } | null
-        ) => {
-          if (cancelled || !data?.ok) return;
-          if (Array.isArray(data.models) && data.models.length > 0) {
-            setBrainModels(data.models);
+    setWorkerStatus(null);
+    const loadBrainsAndWorker = () =>
+      void fetch(`/api/office-platform/v1/tenants/${encodeURIComponent(tenantId)}/agent-brains`, { cache: 'no-store' })
+        .then((r) => (r.ok ? r.json() : null))
+        .then(
+          (
+            data: {
+              ok?: boolean;
+              models?: AgentBrainModelOption[];
+              profiles?: Record<string, AgentBrainProfileState>;
+              workerStatus?: WorkerStatusState;
+            } | null
+          ) => {
+            if (cancelled || !data?.ok) return;
+            if (Array.isArray(data.models) && data.models.length > 0) {
+              setBrainModels(data.models);
+            }
+            if (data.profiles && typeof data.profiles === 'object') {
+              setAgentBrainProfiles((prev) => ({ ...prev, ...data.profiles }));
+            }
+            if (data.workerStatus && typeof data.workerStatus === 'object') {
+              setWorkerStatus(data.workerStatus);
+            }
           }
-          if (data.profiles && typeof data.profiles === 'object') {
-            setAgentBrainProfiles((prev) => ({ ...prev, ...data.profiles }));
+        )
+        .catch(() => {});
+    loadBrainsAndWorker();
+    const timer = window.setInterval(() => {
+      if (cancelled) return;
+      void fetch(`/api/office-platform/v1/tenants/${encodeURIComponent(tenantId)}/worker/status`, { cache: 'no-store' })
+        .then((r) => (r.ok ? r.json() : null))
+        .then((data: { ok?: boolean; workerStatus?: WorkerStatusState } | null) => {
+          if (!cancelled && data?.ok && data.workerStatus) {
+            setWorkerStatus(data.workerStatus);
           }
-        }
-      )
-      .catch(() => {});
+        })
+        .catch(() => {});
+    }, 30_000);
     return () => {
       cancelled = true;
+      window.clearInterval(timer);
     };
   }, [pack.tenant.tenantId, mooncrewMode]);
 
@@ -521,6 +545,16 @@ export function useSliceLiveEffects(s: ReturnType<typeof useSliceCoreState>) {
           const entry = JSON.parse((msg as MessageEvent).data) as ExecutiveActivityRecord;
           if (entry?.id) {
             setActivityLog((prev) => [entry, ...prev.filter((a) => a.id !== entry.id)].slice(0, 80));
+          }
+        } catch {
+          // ignore
+        }
+      });
+      es.addEventListener('worker_status', (msg) => {
+        try {
+          const ws = JSON.parse((msg as MessageEvent).data) as WorkerStatusState;
+          if (ws && typeof ws === 'object') {
+            setWorkerStatus(ws);
           }
         } catch {
           // ignore

@@ -165,7 +165,7 @@ export function startExecController(
         if (t !== undefined) clearTimeout(t);
       }
       const cleanHeadline = headline.trim().slice(0, 42) || '실시간 이벤트 브리핑';
-      const cto = agents.find((a) => a.bp.id === 'exec-cto') ?? agents[agents.length - 1];
+      const cto = agents.find((a) => a.bp.id === 'exec-cto' || a.bp.deskId === 'cto') ?? agents[0];
       const aro = agents.find((a) => a.bp.id === 'exec-aro') ?? agents[Math.min(1, agents.length - 1)];
       const ceo = agents.find((a) => a.bp.id === 'exec-ceo') ?? agents[0];
 
@@ -267,7 +267,7 @@ export function startExecController(
     triggerAppEvent(kind) {
       const ceo = agents.find((a) => a.bp.id === 'exec-ceo') ?? agents[0];
       const aro = agents.find((a) => a.bp.id === 'exec-aro') ?? agents[Math.min(1, agents.length - 1)];
-      const cto = agents.find((a) => a.bp.id === 'exec-cto') ?? agents[agents.length - 1];
+      const cto = agents.find((a) => a.bp.id === 'exec-cto' || a.bp.deskId === 'cto') ?? agents[0];
 
       if (kind === 'boardroom-council') {
         triggerBoardroomCouncilAll(agents, navGrids, pushLog);
@@ -356,7 +356,7 @@ export function startExecController(
     handlePlatformBridgeEvent(ev) {
       const ag =
         agents.find((a) => a.bp.id === ev.agentId || a.bp.nickname.toLowerCase() === ev.agentId.toLowerCase()) ??
-        agents[agents.length - 1] ??
+        agents.find((a) => a.bp.deskId === 'cto') ??
         agents[0];
       if (!ag) return;
       const action = ev.action.toUpperCase();
@@ -499,7 +499,7 @@ export function startExecController(
       for (const ev of events) {
         const ag =
           agents.find((a) => a.bp.id === ev.agentId || a.bp.nickname.toLowerCase() === ev.agentId.toLowerCase()) ??
-          agents[agents.length - 1] ??
+          agents.find((a) => a.bp.deskId === 'cto') ??
           agents[0];
         if (!ag || seen.has(ag.bp.id)) continue;
         seen.add(ag.bp.id);

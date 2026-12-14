@@ -12,18 +12,21 @@ import {
 } from '../../src/dev-hq/exec-slice/execAssetPriority.ts';
 
 describe('Track A — Real-time /api/dev-hq/state telemetry bridge to /dev executive suite', () => {
-  it('routes department/executive active telemetry pulses to CEO/ARO/CTO with clean Korean chips', () => {
+  it('routes department/executive active telemetry pulses to CEO/ARO/CTO and boardroom Prism with clean Korean chips', () => {
     const mapped = mapLiveTelemetrySessionsToExecUpdates([
       { actorId: 'dept-cto-stitch', taskKo: 'Stitch 시안 검증 중', status: 'START' },
+      { actorId: 'dept-cto-backend', taskKo: 'Cloud Run API 점검', status: 'START' },
       { actorId: 'exec-aro', taskKo: 'UPM 품질 게이트 점검', status: 'START' },
       { actorId: 'dept-ceo-growth', taskKo: '런칭 지표 검토', status: 'START' },
       { actorId: 'unknown', taskKo: '', status: 'START' },
     ]);
+    assert.equal(mapped.chipsByExec['dept-cto-stitch']?.tone, 'working');
+    assert.match(mapped.chipsByExec['dept-cto-stitch']?.text || '', /Stitch 시안/);
     assert.equal(mapped.chipsByExec['exec-cto']?.tone, 'working');
-    assert.match(mapped.chipsByExec['exec-cto']?.text || '', /Stitch 시안/);
+    assert.match(mapped.chipsByExec['exec-cto']?.text || '', /Cloud Run API/);
     assert.equal(mapped.chipsByExec['exec-aro']?.tone, 'working');
     assert.equal(mapped.chipsByExec['exec-ceo']?.tone, 'working');
-    assert.equal(mapped.events.length, 3);
+    assert.equal(mapped.events.length, 4);
   });
 
   it('builds executive overhead status chips respecting thinking > live telemetry > approval > activity priority', () => {

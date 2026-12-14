@@ -17,23 +17,81 @@ import { GoogleGenAI, Type } from '@google/genai';
 
 export const ALLOWED_AGENT_BRAIN_MODELS = [
   {
+    id: 'opencode:gemini-4-neon',
+    label: 'OpenCode Ultra · Gemini 4 Neon (구독 OAuth)',
+    tier: 'subscription-oauth',
+    vendor: 'google',
+    cli: 'opencode',
+    cloudFallback: 'gemini-4-hydrogen',
+  },
+  {
+    id: 'opencode:gemini-4-carbon',
+    label: 'OpenCode Ultra · Gemini 4 Carbon + Stitch (구독 OAuth)',
+    tier: 'subscription-oauth',
+    vendor: 'google',
+    cli: 'opencode',
+    cloudFallback: 'gemini-4-hydrogen',
+  },
+  {
+    id: 'opencode:gemini-4-hydrogen',
+    label: 'OpenCode Ultra · Gemini 4 Hydrogen (구독 OAuth)',
+    tier: 'subscription-oauth',
+    vendor: 'google',
+    cli: 'opencode',
+    cloudFallback: 'gemini-4-hydrogen',
+  },
+  {
+    id: 'codex:gpt-6.3-astra',
+    label: 'Codex Business · GPT-6.3 Astra Fast (구독 OAuth)',
+    tier: 'subscription-oauth',
+    vendor: 'openai',
+    cli: 'codex',
+    cloudFallback: 'gemini-4-hydrogen',
+  },
+  {
+    id: 'claude:sonnet',
+    label: 'Claude Pro · Sonnet (구독 OAuth)',
+    tier: 'subscription-oauth',
+    vendor: 'anthropic',
+    cli: 'claude',
+    cloudFallback: 'gemini-3.1-flash-lite',
+  },
+  {
+    id: 'claude:opus',
+    label: 'Claude Pro · Opus (구독 OAuth)',
+    tier: 'subscription-oauth',
+    vendor: 'anthropic',
+    cli: 'claude',
+    cloudFallback: 'gemini-4-hydrogen',
+  },
+  {
     id: 'gemini-4-hydrogen',
-    label: 'Gemini 4 Hydrogen (균형 · 자율 의지)',
+    label: 'Gemini 4 Hydrogen (클라우드 폴백 · 균형)',
     tier: 'free-compatible',
+    vendor: 'google',
+    cli: null,
+    cloudFallback: 'gemini-4-hydrogen',
   },
   {
     id: 'gemini-3.1-flash-lite',
-    label: 'Gemini 3.1 Flash Lite (초고속 · 저비용)',
+    label: 'Gemini 3.1 Flash Lite (클라우드 폴백 · 초고속)',
     tier: 'free-compatible',
+    vendor: 'google',
+    cli: null,
+    cloudFallback: 'gemini-3.1-flash-lite',
   },
   {
     id: 'gemini-2.5-flash',
-    label: 'Gemini 2.5 Flash (안정형)',
+    label: 'Gemini 2.5 Flash (클라우드 폴백 · 안정형)',
     tier: 'free-compatible',
+    vendor: 'google',
+    cli: null,
+    cloudFallback: 'gemini-2.5-flash',
   },
 ];
 
-const ALLOWED_MODEL_SET = new Set(ALLOWED_AGENT_BRAIN_MODELS.map((m) => m.id));
+const ALLOWED_MODEL_MAP = new Map(ALLOWED_AGENT_BRAIN_MODELS.map((m) => [m.id, m]));
+const ALLOWED_MODEL_SET = new Set(ALLOWED_MODEL_MAP.keys());
 
 export const DEFAULT_AGENT_BRAIN_PROFILES = {
   'exec-ceo': {
@@ -41,7 +99,7 @@ export const DEFAULT_AGENT_BRAIN_PROFILES = {
     name: 'Julian Vance',
     nickname: 'Anchor',
     role: 'CEO',
-    modelId: 'gemini-4-hydrogen',
+    modelId: 'opencode:gemini-4-neon',
     autonomyEnabled: true,
     personaPrompt:
       '전략적 시야가 넓고 차분한 AI 사옥의 CEO. 혼자만의 리듬으로 집중 업무, 창밖 사색, 임원실 산책, 대회의실 전략 정리를 스스로 결정한다. 동료에게 말을 걸지 않고 조용히 행동으로 움직인다.',
@@ -51,20 +109,30 @@ export const DEFAULT_AGENT_BRAIN_PROFILES = {
     name: 'Claire Seo',
     nickname: 'Mirror',
     role: 'ARO',
-    modelId: 'gemini-3.1-flash-lite',
+    modelId: 'claude:sonnet',
     autonomyEnabled: true,
     personaPrompt:
-      '디테일과 공간 완성도에 예민한 감사·리소스 책임자(ARO). 책상 정돈, 조명·커튼 환경 조절, 창가 환기, 깊은 품질 점검을 스스로 판단해 조용히 실행한다.',
+      '디테일과 공간 완성도에 예민한 감사·리소스 책임자(ARO). 책상 정돈, 조명·커튼 환경 조절, 창가 환기, 깊은 품질·보안 독립 감사를 스스로 판단해 조용히 실행한다.',
   },
   'exec-cto': {
     agentId: 'exec-cto',
     name: 'Marcus Han',
     nickname: 'Forge',
     role: 'CTO',
-    modelId: 'gemini-4-hydrogen',
+    modelId: 'codex:gpt-6.3-astra',
     autonomyEnabled: true,
     personaPrompt:
-      '아키텍처와 시스템 성능에 몰입하는 엔지니어형 CTO. 깊은 코딩 몰입, 에스프레소 추출, 아이디어를 정리하며 임원실 곳곳을 자유롭게 거닐거나 대회의실로 이동하는 등 자신만의 의지로 움직인다.',
+      '아키텍처와 시스템 성능에 몰입하는 엔지니어형 CTO. 깊은 코딩 몰입, 테스트·검증 자동화, 에스프레소 추출, 대회의실 기술 점검을 자신만의 의지로 실행한다.',
+  },
+  'dept-cto-stitch': {
+    agentId: 'dept-cto-stitch',
+    name: 'Director-CTO-01',
+    nickname: 'Prism',
+    role: 'DESIGN',
+    modelId: 'opencode:gemini-4-carbon',
+    autonomyEnabled: true,
+    personaPrompt:
+      '대회의실 디자인 워룸에 상주하는 디자인 시스템부 부서장(Prism). Google Stitch MCP 시안 2종 선행 설계, Apple HIG 무채색 토큰, /humanizer 카피 교정을 전담한다.',
   },
 };
 
@@ -155,6 +223,23 @@ export function sanitizeBrainModelId(modelId, fallback = 'gemini-4-hydrogen') {
   return ALLOWED_MODEL_SET.has(candidate) ? candidate : fallback;
 }
 
+export function isSubscriptionOAuthModel(modelId) {
+  const meta = ALLOWED_MODEL_MAP.get(String(modelId || '').trim());
+  return Boolean(meta && meta.tier === 'subscription-oauth');
+}
+
+export function getBrainEngineVendor(modelId) {
+  const meta = ALLOWED_MODEL_MAP.get(String(modelId || '').trim());
+  return meta?.vendor || 'google';
+}
+
+export function resolveCloudGeminiModel(modelId, agentId = '') {
+  const clean = String(modelId || '').trim();
+  const meta = ALLOWED_MODEL_MAP.get(clean);
+  if (meta?.cloudFallback) return meta.cloudFallback;
+  return agentId === 'exec-aro' ? 'gemini-3.1-flash-lite' : 'gemini-4-hydrogen';
+}
+
 export function createAgentBrainRegistry() {
   /** @type {Map<string, Record<string, { agentId: string; name: string; nickname: string; role: string; modelId: string; autonomyEnabled: boolean; personaPrompt: string }>>} */
   const tenantProfiles = new Map();
@@ -173,6 +258,16 @@ export function createAgentBrainRegistry() {
       tenantProfiles.set(tenantId, map);
     }
     return map;
+  }
+
+  function hydrateProfiles(tenantId, persistedMap) {
+    const profiles = getProfiles(tenantId);
+    if (!persistedMap || typeof persistedMap !== 'object') return profiles;
+    for (const [agentId, raw] of Object.entries(persistedMap)) {
+      if (!raw || typeof raw !== 'object') continue;
+      updateProfile(tenantId, agentId, raw);
+    }
+    return getProfiles(tenantId);
   }
 
   function updateProfile(tenantId, agentId, patch = {}) {
@@ -513,10 +608,11 @@ export function createAgentBrainRegistry() {
       ],
     };
 
+    const cloudModelId = resolveCloudGeminiModel(modelId, agentId);
     try {
       const response = await Promise.race([
         ai.models.generateContent({
-          model: modelId,
+          model: cloudModelId,
           contents: userPrompt,
           config: {
             systemInstruction: isReply
@@ -537,7 +633,8 @@ export function createAgentBrainRegistry() {
       return {
         ok: true,
         mode: 'gemini-live',
-        modelId,
+        modelId: cloudModelId,
+        assignedEngine: modelId,
         agentId,
         decision,
         memory: updatedMemory,
@@ -546,7 +643,7 @@ export function createAgentBrainRegistry() {
       return {
         ok: false,
         code: 'GEMINI_BRAIN_ERROR',
-        modelId,
+        modelId: cloudModelId,
         agentId,
         error: cleanText(err?.message || '자율 모델 호출 중 오류가 발생했습니다.', 160),
         memory,
@@ -687,10 +784,11 @@ export function createAgentBrainRegistry() {
       required: ['replyKo', 'replyEn', 'moveAction', 'projectArea', 'targetRef', 'meaningKo', 'enqueueCommand'],
     };
 
+    const cloudModelId = resolveCloudGeminiModel(modelId, agentId);
     try {
       const response = await Promise.race([
         ai.models.generateContent({
-          model: modelId,
+          model: cloudModelId,
           contents: prompt,
           config: {
             systemInstruction:
@@ -710,7 +808,7 @@ export function createAgentBrainRegistry() {
         return {
           ok: false,
           code: 'EMPTY_AI_REPLY',
-          modelId,
+          modelId: cloudModelId,
           error: 'AI 응답이 비어 있습니다. 다시 시도해 주세요.',
         };
       }
@@ -735,7 +833,8 @@ export function createAgentBrainRegistry() {
 
       return {
         ok: true,
-        modelId,
+        modelId: cloudModelId,
+        assignedEngine: modelId,
         agentId,
         responder: {
           id: profile.agentId,
@@ -757,7 +856,7 @@ export function createAgentBrainRegistry() {
       return {
         ok: false,
         code: 'AIN_TALK_GEMINI_ERROR',
-        modelId,
+        modelId: cloudModelId,
         error: cleanText(err?.message || 'AIN Talk AI 응답 생성 중 오류가 발생했습니다.', 160),
       };
     }
@@ -765,8 +864,10 @@ export function createAgentBrainRegistry() {
 
   return {
     getProfiles,
+    hydrateProfiles,
     updateProfile,
     getMemory,
+    pushMemory,
     thinkForAgent,
     replyInAinTalk,
   };

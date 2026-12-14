@@ -15,6 +15,7 @@
 
 import {
   BOARDROOM_OUTSIDE_LANDING_UV,
+  BOARDROOM_WINDOW_CURTAIN_SPOT_UV,
   resolveBoardroomSeat,
   buildBoardroomWalkmaskGrid,
   type RoomId,
@@ -271,19 +272,23 @@ export function createAgentFromBlueprint(
     targetPeerId: null,
     lastBrainThought: null,
     lastBrainModel: null,
-    projectArea: idx === 0 ? 'secrets' : idx === 1 ? 'stitch' : 'codebase',
+    projectArea: bp.id === 'dept-cto-stitch' ? 'stitch' : idx === 0 ? 'secrets' : idx === 1 ? 'stitch' : 'codebase',
     targetRef:
-      idx === 0
-        ? 'docs/PRODUCTION_SECRETS_CHECKLIST.json'
-        : idx === 1
-          ? '.stitch/DESIGN.md'
-          : 'server/officePlatformRouter.js',
+      bp.id === 'dept-cto-stitch'
+        ? '.stitch/DESIGN.md'
+        : idx === 0
+          ? 'docs/PRODUCTION_SECRETS_CHECKLIST.json'
+          : idx === 1
+            ? '.stitch/DESIGN.md'
+            : 'server/officePlatformRouter.js',
     actionMeaningKo:
-      idx === 0
-        ? '운영 시크릿 준비율 및 전사 출시 지표 점검 중'
-        : idx === 1
-          ? 'Stitch 디자인 정합성 및 UPM 품질 게이트 검증 중'
-          : '최근 수정된 서버·프론트 코드베이스 및 CI 상태 점검 중',
+      bp.id === 'dept-cto-stitch'
+        ? '대회의실 디자인 워룸 · Stitch 시안 및 Apple HIG 토큰 검토 중'
+        : idx === 0
+          ? '운영 시크릿 준비율 및 전사 출시 지표 점검 중'
+          : idx === 1
+            ? 'Stitch 디자인 정합성 및 UPM 품질 게이트 검증 중'
+            : '최근 수정된 서버·프론트 코드베이스 및 CI 상태 점검 중',
     drives: {
       caffeineNeed: 32 + rng() * 36,
       fatigue: 18 + rng() * 28,
@@ -566,22 +571,30 @@ export function applyBrainDecisionToAgent(
       : Math.max(4.5, Math.min(18, Number(decision.nextThinkSec) ? Number(decision.nextThinkSec) * 0.35 : 7.0));
   const nextTimerSec = Math.max(12, Math.min(38, Number(decision.nextThinkSec) || 20));
 
+  const isBoardroomResident = agent.bp.slotType === 'boardroom-seat';
+
   if (decision.action === 'CURTAIN_TOGGLE') {
     const intent: AutonomousIntentKind = env.curtainsClosed ? 'CURTAIN_OPEN' : 'CURTAIN_CLOSE';
     dispatchExecutiveAction(
       agent,
       grids,
-      EXEC_WINDOW_CURTAIN_SPOT_UV,
+      isBoardroomResident ? BOARDROOM_WINDOW_CURTAIN_SPOT_UV : EXEC_WINDOW_CURTAIN_SPOT_UV,
       intent,
       '',
       thought ? thought.slice(0, 34) : intent === 'CURTAIN_OPEN' ? '자율 판단 · 창가 커튼 열기' : '자율 판단 · 창가 커튼 닫기',
-      { targetRoomId: 'exec-suite', holdSec: 2.4 }
+      { targetRoomId: isBoardroomResident ? 'boardroom-suite' : 'exec-suite', holdSec: 2.4 }
     );
     env.pushLog(agent.bp.nickname, `[자율 의지] ${thought || (intent === 'CURTAIN_OPEN' ? '커튼 열기 결정' : '커튼 닫기 결정')}`);
     return;
   }
 
   if (decision.action === 'TIDY_DESK') {
+    if (isBoardroomResident && agent.roomId === 'boardroom-suite' && agent.seatedInBoardroom) {
+      agent.statusKo = thought ? thought.slice(0, 34) : '대회의실 작업 노트 정돈 완료';
+      agent.timer = nextTimerSec;
+      env.pushLog(agent.bp.nickname, `[자율 의지] ${thought || '대회의실 자리 정돈 완료'}`);
+      return;
+    }
     if (agent.roomId === 'exec-suite' && agent.activity === 'SEATED') {
       agent.deskState = 'clean';
       agent.deskProps.notebook = false;
@@ -601,6 +614,13 @@ export function applyBrainDecisionToAgent(
   }
 
   if (decision.action === 'WORK_AT_DESK' || decision.action === 'WORK_FOCUS' || decision.action === 'RETURN_DESK') {
+    if (isBoardroomResident && agent.roomId === 'boardroom-suite' && agent.seatedInBoardroom) {
+      agent.statusKo = thought ? thought.slice(0, 34) : agent.bp.defaultStatusKo;
+      agent.drives.workIntensity = Math.min(96, Math.max(68, agent.drives.workIntensity + 14));
+      agent.timer = nextTimerSec;
+      env.pushLog(agent.bp.nickname, `[자율 의지] ${thought || '대회의실 집중 작업 유지'}`);
+      return;
+    }
     if (agent.roomId === 'exec-suite' && agent.activity === 'SEATED') {
       agent.statusKo = thought ? thought.slice(0, 34) : `${agent.bp.laptopModelKo} 자율 집중 작업 중`;
       agent.drives.workIntensity = Math.min(96, Math.max(68, agent.drives.workIntensity + 14));
@@ -618,6 +638,12 @@ export function applyBrainDecisionToAgent(
   }
 
   if (decision.action === 'BOARDROOM') {
+    if (isBoardroomResident && agent.roomId === 'boardroom-suite' && agent.seatedInBoardroom) {
+      agent.statusKo = thought ? thought.slice(0, 34) : agent.bp.defaultStatusKo;
+      agent.timer = Math.max(nextTimerSec, holdSec + 8);
+      env.pushLog(agent.bp.nickname, `[자율 의지] ${thought || '대회의실 근무 유지'}`);
+      return;
+    }
     dispatchExecutiveAction(
       agent,
       grids,
@@ -632,6 +658,12 @@ export function applyBrainDecisionToAgent(
   }
 
   if (decision.action === 'ESPRESSO' || decision.action === 'COFFEE') {
+    if (isBoardroomResident) {
+      agent.statusKo = thought ? thought.slice(0, 34) : '대회의실 짧은 휴식 및 작업 정리 중';
+      agent.timer = nextTimerSec;
+      env.pushLog(agent.bp.nickname, `[자율 의지] ${thought || '대회의실 자리 휴식'}`);
+      return;
+    }
     dispatchExecutiveAction(
       agent,
       grids,
@@ -646,8 +678,9 @@ export function applyBrainDecisionToAgent(
   }
 
   if (decision.action === 'WINDOW_GAZE' || decision.action === 'WINDOW') {
-    const dest = sampleRandomWalkablePoint(grids['exec-suite'], rng, {
-      nearUV: EXEC_WINDOW_CURTAIN_SPOT_UV,
+    const targetRoom: RoomId = isBoardroomResident ? 'boardroom-suite' : 'exec-suite';
+    const dest = sampleRandomWalkablePoint(grids[targetRoom], rng, {
+      nearUV: isBoardroomResident ? BOARDROOM_WINDOW_CURTAIN_SPOT_UV : EXEC_WINDOW_CURTAIN_SPOT_UV,
       maxRadius: 0.052,
       avoidExterior: true,
     });
@@ -658,7 +691,7 @@ export function applyBrainDecisionToAgent(
       'WINDOW_GAZE',
       '',
       thought ? thought.slice(0, 34) : '창가에서 생각 정리 중',
-      { targetRoomId: 'exec-suite', holdSec }
+      { targetRoomId: targetRoom, holdSec }
     );
     env.pushLog(agent.bp.nickname, `[자율 의지] ${thought || '창가 리프레시'}`);
     return;
@@ -672,24 +705,25 @@ export function applyBrainDecisionToAgent(
   }
 
   // Default / FREE_ROAM (also silently absorbs any legacy APPROACH_PEER):
-  // Unrestricted floor movement anywhere on the herringbone walkmask!
+  // Unrestricted floor movement inside the agent's home room!
+  const roamRoom: RoomId = isBoardroomResident ? 'boardroom-suite' : 'exec-suite';
   const rawZone = decision.targetZone;
   const knownZone =
-    rawZone && rawZone in EXEC_FREE_ROAM_ZONES
+    !isBoardroomResident && rawZone && rawZone in EXEC_FREE_ROAM_ZONES
       ? (rawZone as Exclude<FreeRoamZoneId, 'random'>)
       : null;
   const anchor = knownZone ? EXEC_FREE_ROAM_ZONES[knownZone] : undefined;
   const customFreeUV =
     typeof decision.freeU === 'number' &&
     typeof decision.freeV === 'number' &&
-    isGridCellWalkable(grids['exec-suite'], decision.freeU, decision.freeV)
+    isGridCellWalkable(grids[roamRoom], decision.freeU, decision.freeV)
       ? { u: decision.freeU, v: decision.freeV }
       : typeof decision.freeU === 'number' && typeof decision.freeV === 'number'
-        ? findNearestWalkableNear(grids['exec-suite'], { u: decision.freeU, v: decision.freeV }, 0.06, rng)
+        ? findNearestWalkableNear(grids[roamRoom], { u: decision.freeU, v: decision.freeV }, 0.06, rng)
         : null;
   const dest =
     customFreeUV ??
-    sampleRandomWalkablePoint(grids['exec-suite'], rng, {
+    sampleRandomWalkablePoint(grids[roamRoom], rng, {
       nearUV: anchor,
       maxRadius: anchor ? 0.072 : undefined,
       minDistFrom: { u: agent.u, v: agent.v },
@@ -702,8 +736,8 @@ export function applyBrainDecisionToAgent(
     dest,
     'FREE_ROAM',
     '',
-    thought ? thought.slice(0, 34) : `임원실 자유 산책 (${knownZone ?? '오피스'})`,
-    { targetRoomId: 'exec-suite', holdSec }
+    thought ? thought.slice(0, 34) : isBoardroomResident ? '대회의실 동선 점검 중' : `임원실 자유 산책 (${knownZone ?? '오피스'})`,
+    { targetRoomId: roamRoom, holdSec }
   );
   env.pushLog(
     agent.bp.nickname,
@@ -934,21 +968,9 @@ export function stepExecutiveAutonomousLife(
       ag.timer -= dt;
       if (ag.timer <= 0) {
         if (ag.bp.slotType === 'boardroom-seat' && ag.roomId === 'boardroom-suite' && ag.seatedInBoardroom) {
-          // Boardroom-resident agents mostly stay in war room, occasionally grabbing espresso in exec-suite
-          if (rng() < 0.35) {
-            dispatchExecutiveAction(
-              ag,
-              grids,
-              EXEC_ESPRESSO_SPOT_UV,
-              'ESPRESSO',
-              '',
-              '에스프레소 바 이동 중',
-              { targetRoomId: 'exec-suite', carryingLaptop: false }
-            );
-          } else {
-            ag.timer = 20 + rng() * 14;
-            ag.speech = null;
-          }
+          // Boardroom-resident staff stay stationed in the Grand Boardroom war room
+          ag.timer = 22 + rng() * 14;
+          ag.speech = null;
           continue;
         }
         if (ag.bp.slotType === 'lounge-roam' && ag.roomId === 'exec-suite' && ag.intent === 'NONE') {
@@ -1007,7 +1029,8 @@ export function triggerHuddleAll(
   pushLog: (nick: string, reason: string) => void
 ): void {
   const grids = resolveNavGrids(navInput);
-  agents.forEach((ag, i) => {
+  const execSuiteAgents = agents.filter((ag) => ag.bp.slotType !== 'boardroom-seat');
+  execSuiteAgents.forEach((ag, i) => {
     if (ag.roomId === 'boardroom-suite') {
       returnExecutiveToDesk(ag, grids, null, { carryingLaptop: true });
       return;
@@ -1018,11 +1041,11 @@ export function triggerHuddleAll(
       EXEC_HUDDLE_SPOTS[i % EXEC_HUDDLE_SPOTS.length] ?? EXEC_HUDDLE_SPOTS[0],
       'HUDDLE',
       '',
-      `전원(${agents.length}명) 스탠드업 허들 진행 중`,
+      `전원(${execSuiteAgents.length}명) 스탠드업 허들 진행 중`,
       { targetRoomId: 'exec-suite' }
     );
   });
-  pushLog(agents[0]?.bp.nickname ?? 'Anchor', `임원·에이전트 ${agents.length}명 중앙 스탠드업 허들 소집`);
+  pushLog(agents[0]?.bp.nickname ?? 'Anchor', `임원실 ${execSuiteAgents.length}명 중앙 스탠드업 허들 소집`);
 }
 
 export function triggerBoardroomCouncilAll(

@@ -216,6 +216,18 @@
           {
             "u": 0.486,
             "v": 0.618
+          },
+          {
+            "u": 0.635,
+            "v": 0.558
+          },
+          {
+            "u": 0.436,
+            "v": 0.682
+          },
+          {
+            "u": 0.528,
+            "v": 0.768
           }
         ]
       },
@@ -560,6 +572,18 @@
           {
             "u": 0.668,
             "v": 0.712
+          },
+          {
+            "u": 0.545,
+            "v": 0.415
+          },
+          {
+            "u": 0.488,
+            "v": 0.768
+          },
+          {
+            "u": 0.362,
+            "v": 0.51
           }
         ]
       },
@@ -706,6 +730,36 @@
       },
       "heightRatio": 0.138,
       "defaultStatusKo": "GitHub PR · 빌드 파이프라인 실시간 추적 중"
+    },
+    {
+      "id": "dept-cto-stitch",
+      "deskId": "none",
+      "roomId": "boardroom-suite",
+      "spriteKey": "prism",
+      "spriteBasePath": "/assets/dev-hq/sprites/clay",
+      "name": "Director-CTO-01",
+      "nickname": "Prism",
+      "roleBadge": "DESIGN",
+      "slotType": "boardroom-seat",
+      "roleKo": "디자인 시스템부 부서장 (Stitch)",
+      "roleEn": "Design System Studio Director",
+      "laptopModelKo": "실버 14\" 스튜디오북 (Stitch MCP)",
+      "hasDualMonitor": false,
+      "portraitSrc": "/assets/dev-hq/portraits/clay/prism.webp?v=7",
+      "seatUV": {
+        "u": 0.485,
+        "v": 0.538
+      },
+      "standUV": {
+        "u": 0.545,
+        "v": 0.415
+      },
+      "visitUV": {
+        "u": 0.545,
+        "v": 0.415
+      },
+      "heightRatio": 0.132,
+      "defaultStatusKo": "대회의실 디자인 워룸 · Stitch 시안 및 무채색 토큰 검토 중"
     }
   ]
 }

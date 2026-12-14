@@ -103,7 +103,10 @@ export function createExecStep(s: ExecScene) {
     } else {
       // Live-only operations mode: still advance any active walks/dispatched tasks & typing animation without random roaming!
       for (const ag of agents) {
-        if (ag.activity === 'SEATED' && ag.phase === 'IDLE') {
+        if (
+          (ag.activity === 'SEATED' && ag.phase === 'IDLE') ||
+          (ag.bp.slotType === 'boardroom-seat' && ag.seatedInBoardroom && ag.phase === 'AT_TARGET')
+        ) {
           ag.typingClock += dt * (ag.drives.workIntensity > 68 ? 4.4 : 2.1);
         } else {
           stepExecutiveAutonomousLife([ag], navGrids, dt, {
