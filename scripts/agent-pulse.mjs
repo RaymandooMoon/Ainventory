@@ -176,8 +176,7 @@ export async function emitAgentPulse({
 
 // CLI entrypoint: node scripts/agent-pulse.mjs --action START --session s1 --actors dept-cto-stitch --title "..."
 const isMain = process.argv[1] && path.resolve(process.argv[1]) === path.resolve(import.meta.filename);
-if (isMain) {
-  const args = process.argv.slice(2);
+export function parsePulseArgs(args) {
   const getArg = (flag, fallback = '') => {
     const idx = args.indexOf(flag);
     return idx >= 0 && idx + 1 < args.length ? args[idx + 1] : fallback;
@@ -190,14 +189,14 @@ if (isMain) {
     .filter(Boolean);
   const collaboratorId = getArg('--collab', '') || null;
   const source = getArg('--source', 'AGENT_TASK').toUpperCase();
-  const titlePublicKo = getArg('--title-ko', getArg('--title', getArg('--task', '부서 실무 작업 진행 중')));
+  const titlePublicKo = getArg('--title-ko', getArg('--title', getArg('--task-ko', getArg('--task', '부서 실무 작업 진행 중'))));
   const titlePublicEn = getArg('--title-en', 'Department live task in progress');
   const detailKo = getArg('--detail-ko', titlePublicKo);
   const detailEn = getArg('--detail-en', titlePublicEn);
   const externalUrl = getArg('--url', '');
   const ttlSec = Number(getArg('--ttl', '180')) || 180;
 
-  emitAgentPulse({
+  return {
     sessionId,
     action,
     actorIds,
@@ -209,7 +208,13 @@ if (isMain) {
     detailEn,
     externalUrl,
     ttlSec,
-  }).then((res) => {
+  };
+}
+
+if (isMain) {
+  emitAgentPulse(parsePulseArgs(process.argv.slice(2))).then((res) => {
     process.stdout.write(`${JSON.stringify(res)}\n`);
+  }).catch(() => {
+    // Telemetry must never fail the caller or print sensitive errors.
   });
 }

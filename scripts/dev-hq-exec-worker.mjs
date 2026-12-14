@@ -59,6 +59,7 @@ import {
   parseNullSeparatedPaths,
   sanitizeVmSessionLine,
   selectExecutableEngine,
+  startJobTelemetry,
 } from './dev-hq-exec-worker-lib.mjs';
 
 const REPO_ROOT = path.resolve(import.meta.dirname, '..');
@@ -152,24 +153,16 @@ function workerApi(subPath, body = null) {
   });
 }
 
-function emitAgentPulse(status, actors, taskKo) {
-  try {
-    execFileSync(
-      'node',
-      [
-        path.join(REPO_ROOT, 'scripts', 'agent-pulse.mjs'),
-        '--status',
-        status,
-        '--actors',
-        actors,
-        '--task-ko',
-        String(taskKo || '').slice(0, 120),
-      ],
-      { cwd: REPO_ROOT, stdio: 'ignore', timeout: 8000 }
-    );
-  } catch {
-    // Strictly fail-open
-  }
+// The claim loop executes one job at a time.
+let jobTelemetry = null;
+
+function emitAgentPulse(args) {
+  return new Promise((resolve) => {
+    const child = spawn(process.execPath, [path.join(REPO_ROOT, 'scripts', 'agent-pulse.mjs'), ...args],
+      { cwd: REPO_ROOT, stdio: 'ignore', timeout: 8000 });
+    child.once('error', resolve);
+    child.once('close', resolve);
+  });
 }
 
 function probeLocalAuthAndQuota() {
@@ -404,6 +397,7 @@ function runTriQuotaEngine(
       stdio: ['ignore', 'pipe', 'pipe'],
       shell: false,
     });
+    jobTelemetry?.track(child, mode);
     let stdout = '';
     let stderr = '';
     let timedOut = false;
@@ -469,6 +463,7 @@ function runCommandAsync(
       stdio: ['ignore', 'pipe', 'pipe'],
       shell: false,
     });
+    jobTelemetry?.track(child, cmd);
     let stdout = '';
     let stderr = '';
     let timedOut = false;
@@ -535,7 +530,6 @@ async function handleChatOrReviewJob(job, engineStates) {
     roomHistory: job.payload?.roomHistory || [],
   });
 
-  emitAgentPulse('START', job.agentId, `AIN Talk 구독 OAuth 응답: ${job.promptText.slice(0, 48)}`);
   let selected = selectExecutableEngine(job.assignedEngine, engineStates, { mode: job.kind === 'review' ? 'audit' : 'chat' });
   const streamer = createSessionLogStreamer({
     jobId: job.id,
@@ -545,6 +539,7 @@ async function handleChatOrReviewJob(job, engineStates) {
     projectArea,
   });
 
+  jobTelemetry = startJobTelemetry(job, emitAgentPulse);
   try {
     streamer.emitStatus(
       `${meta.nickname} VM 세션 시작`,
@@ -616,7 +611,8 @@ async function handleChatOrReviewJob(job, engineStates) {
     });
   } finally {
     await streamer.flush().catch(() => {});
-    emitAgentPulse('COMPLETE', job.agentId, `AIN Talk 응답 완료 (${job.id})`);
+    await jobTelemetry.complete();
+    jobTelemetry = null;
   }
 }
 
@@ -682,7 +678,7 @@ async function handleDevJob(job, engineStates) {
   }, 20_000);
   leaseHeartbeatTimer.unref();
 
-  emitAgentPulse('START', 'exec-cto,exec-aro', `구독 OAuth 실개발: ${job.promptText.slice(0, 48)}`);
+  jobTelemetry = startJobTelemetry(job, emitAgentPulse);
 
   try {
     // 1. Fetch latest main in REPO_ROOT and export a clean git bundle (zero .env/secrets) for the isolated coder
@@ -1137,6 +1133,8 @@ async function handleDevJob(job, engineStates) {
     }).catch(() => {});
   } finally {
     clearInterval(leaseHeartbeatTimer);
+    await jobTelemetry.complete();
+    jobTelemetry = null;
     if (CODER_USER && fs.existsSync(untrustedDir)) {
       await runCommandAsync('rm', ['-rf', untrustedDir], { cwd: untrustedBase, stripSecrets: true, runAsUser: CODER_USER });
     } else if (fs.existsSync(untrustedDir)) {
@@ -1148,7 +1146,6 @@ async function handleDevJob(job, engineStates) {
     if (fs.existsSync(emptyAuditDir)) {
       fs.rmSync(emptyAuditDir, { recursive: true, force: true });
     }
-    emitAgentPulse('COMPLETE', 'exec-cto,exec-aro', `구독 OAuth 실개발 종료 (${job.id})`);
   }
 }
 

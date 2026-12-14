@@ -12,6 +12,7 @@
  */
 
 import crypto from 'node:crypto';
+import { createInterface } from 'node:readline';
 
 export const SENSITIVE_CHILD_ENV_KEYS = Object.freeze([
   'DEV_HQ_WORKER_TOKEN',
@@ -457,3 +458,52 @@ export function sanitizeVmSessionLine(rawLine, maxLen = 132) {
   return { text, targetRef };
 }
 
+// Public titles and activity use fixed labels only. Even a single output line
+// can contain credentials, private conversation history or a full patch.
+export function startJobTelemetry(job, emit) {
+  const [ko, en] = job.kind === 'dev' ? ['구현 및 검증', 'Implementation and verification']
+    : job.kind === 'review' ? ['검토', 'Review'] : ['응답 작성', 'Preparing reply'];
+  const actors = job.kind === 'dev' ? 'exec-cto,exec-aro' : job.agentId;
+  const base = ['--session', job.id, '--actors', actors, '--title-ko', ko, '--title-en', en];
+  const startedAt = Date.now();
+  let lastOutputAt = null;
+  let lastActivity = '';
+  let lines = 0;
+  function track(child, stage = '') {
+    const label = ['code', 'audit', 'review', 'chat', 'git', 'npm', 'gh'].includes(stage) ? stage : 'worker';
+    for (const stream of ['stdout', 'stderr']) {
+      const reader = createInterface({ input: child[stream], crlfDelay: Infinity });
+      reader.on('line', () => {
+        lastOutputAt = Date.now();
+        lastActivity = `${label} ${stream}`;
+        lines += 1;
+      });
+      reader.on('error', () => reader.close());
+    }
+  }
+
+  // Serialize sends so a slow heartbeat cannot reopen a completed session.
+  let pending = Promise.resolve();
+  function pulse(status, details = []) {
+    pending = pending.then(() => emit(['--status', status, ...base, ...details])).catch(() => {
+      // Best effort, including synchronous spawn errors.
+    });
+    return pending;
+  }
+  pulse('START');
+  const timer = setInterval(() => {
+    const now = Date.now();
+    const elapsed = Math.floor((now - startedAt) / 1000);
+    const age = lastOutputAt === null ? null : Math.floor((now - lastOutputAt) / 1000);
+    pulse('HEARTBEAT', [
+      '--detail-ko', `${ko} · ${elapsed}초 경과 · ${age === null ? '출력 대기 중' : `${lines}줄 · ${lastActivity} ${age}초 전`}`,
+      '--detail-en', `${en} · ${elapsed}s elapsed · ${age === null ? 'Waiting for output' : `${lines} lines · ${lastActivity} ${age}s ago`}`,
+    ]);
+  }, 45_000);
+  timer.unref();
+  function complete() {
+    clearInterval(timer);
+    return pulse('COMPLETE');
+  }
+  return { track, complete };
+}

@@ -90,3 +90,12 @@ test('[UPM-OPS-06] agent-pulse tells a network error apart from an office-platfo
   const timedOut = await emitAgentPulse({ sessionId: 's5', actorIds: ['cto'], fetchImpl: hang, officeTimeoutMs: 20 });
   assert.deepEqual(timedOut.officePlatform, { ok: false, status: 0, reason: 'NETWORK_TIMEOUT' });
 });
+
+test('CLI accepts the legacy task title and preserves the explicit session', () => {
+  const args = ['--task-ko', '검증', '--session', 'wjob_123', '--status', 'heartbeat'];
+  const parsed = agentPulse.parsePulseArgs(args);
+  assert.equal(parsed.titlePublicKo, '검증');
+  assert.equal(parsed.sessionId, 'wjob_123');
+  assert.equal(parsed.action, 'HEARTBEAT');
+  assert.equal(agentPulse.parsePulseArgs([...args, '--title-ko', '구현']).titlePublicKo, '구현');
+});

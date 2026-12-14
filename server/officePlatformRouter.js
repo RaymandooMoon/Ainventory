@@ -2278,6 +2278,13 @@ export function createOfficePlatformRouter(options = {}) {
     if (!(await authorizeWrite(req, res, tenantId))) return;
 
     const normalized = mapAgentToolToOfficeEvent(req.body || {});
+    if (String(req.body?.phase || req.body?.action).toUpperCase() === 'HEARTBEAT') {
+      // Refresh integration state over SSE without appending a WORKING event on every tick.
+      const store = await getTenantStore(tenantId);
+      updateIntegration(store, normalized.integration);
+      await persistTenant(tenantId, store);
+      return res.status(202).json({ ok: true, adapter: normalized.integration.id, event: null, approval: null });
+    }
     const result = await ingestOfficeEvent(tenantId, normalized.event, normalized.integration);
     res.status(202).json({
       ok: true,

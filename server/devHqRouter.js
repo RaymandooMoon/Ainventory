@@ -1014,6 +1014,26 @@ export function registerDevHqRoutes(
     const detailChairmanEn =
       scrubTelemetryText(req.body?.detailEn || req.body?.titlePublicEn, 120) || titlePublicEn;
 
+    // A delayed heartbeat must never reopen a completed session or announce a new start.
+    if (action === 'HEARTBEAT') {
+      const result = await db.prepare(
+        `UPDATE dev_hq_live_sessions
+         SET updated_at_ms = ?, expires_at_ms = ?,
+             detail_chairman_ko = COALESCE(?, detail_chairman_ko),
+             detail_chairman_en = COALESCE(?, detail_chairman_en)
+         WHERE session_id = ? AND status = 'ACTIVE'`
+      ).run(
+        nowMs, expiresAtMs,
+        req.body?.detailKo ? detailChairmanKo : null,
+        req.body?.detailEn ? detailChairmanEn : null,
+        sessionId
+      );
+      if (!result.changes) return res.status(200).json({ ok: true, sessionId, status: 'INACTIVE' });
+      return res.status(200).json({
+        ok: true, sessionId, status: 'ACTIVE', actorIds, expiresAt: new Date(expiresAtMs).toISOString(),
+      });
+    }
+
     await db
       .prepare(
         `INSERT INTO dev_hq_live_sessions

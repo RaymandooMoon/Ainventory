@@ -1,4 +1,8 @@
 // [UPM-OPS-06] Subscription-OAuth 4-Engine Worker, SoD Auto-Merge Policy & Grand Boardroom Prism Residency Tests
+import { once } from 'node:events';
+import { PassThrough } from 'node:stream';
+import { parsePulseArgs } from '../../scripts/agent-pulse.mjs';
+import { startJobTelemetry } from '../../scripts/dev-hq-exec-worker-lib.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
@@ -389,3 +393,45 @@ test('[UPM-OPS-06] sanitizeVmSessionLine strips ANSI, drops noise, redacts crede
   assert.equal(longLine.targetRef, 'server/officePlatformRouter.js');
 });
 
+test('job pulses renew one session with only safe activity metadata and stop on completion', async (t) => {
+  t.mock.timers.enable({ apis: ['Date', 'setInterval'], now: 1000 });
+  const job = { id: 'wjob_123', kind: 'dev', promptText: 'private request', roomId: 'private-room' };
+  const pulses: string[][] = [];
+  const progress = startJobTelemetry(job, (args: string[]) => { pulses.push(args); });
+  const stdout = new PassThrough();
+  const stderr = new PassThrough();
+  progress.track({ stdout, stderr }, 'audit');
+  stdout.write('private');
+  stdout.write(' request\r\nsecond line\n');
+  stderr.end('Bearer hidden-value');
+  await once(stderr, 'end');
+  t.mock.timers.tick(45_000);
+  await progress.complete();
+  t.mock.timers.tick(45_000);
+  const parsed = pulses.map(parsePulseArgs);
+  assert.deepEqual(parsed.map(p => p.action), ['START', 'HEARTBEAT', 'COMPLETE']);
+  for (const args of pulses) {
+    assert.ok(args.includes('--title-ko') && args.includes('--title-en'));
+    assert.equal(parsePulseArgs(args).sessionId, job.id);
+    assert.doesNotMatch(args.join(' '), /private|hidden-value|Bearer|second line/);
+  }
+  assert.match(parsed[1].detailEn, /45s.*3 lines.*audit stderr.*45s/);
+  stdout.end();
+});
+
+test('quiet jobs keep pulsing after a telemetry failure without exposing room details', async (t) => {
+  t.mock.timers.enable({ apis: ['Date', 'setInterval'] });
+  const pulses: string[][] = [];
+  const job = { id: 'wjob_quiet', agentId: 'exec-ceo', kind: 'chat', promptText: 'private' };
+  const progress = startJobTelemetry(job, (args: string[]) => {
+    pulses.push(args);
+    if (pulses.length === 1) throw new Error('offline');
+  });
+  t.mock.timers.tick(90_000);
+  await progress.complete();
+  const parsed = pulses.map(parsePulseArgs);
+  assert.deepEqual(parsed.map(p => p.action), ['START', 'HEARTBEAT', 'HEARTBEAT', 'COMPLETE']);
+  assert.match(parsed[2].detailEn, /90s elapsed.*Waiting for output/);
+  assert.deepEqual(parsed[2].actorIds, [job.agentId]);
+  assert.doesNotMatch(JSON.stringify(pulses), /private/);
+});
