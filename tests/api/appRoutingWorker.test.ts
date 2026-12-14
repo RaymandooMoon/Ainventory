@@ -377,4 +377,54 @@ describe('Cloudflare Worker — ainvtry.com/app SPA, OAuth Reverse Proxy & Sandb
     assert.equal(nonHtmlRes.headers.get('x-content-type-options'), 'nosniff');
     assert.equal(nonHtmlRes.headers.get('cache-control'), 'no-store');
   });
+
+  it('forwards x-dev-hq-worker-token and office-platform headers only on /api/office-platform/ routes', async () => {
+    const seenHeaders: Array<{ url: string; workerTok: string | null; officeKey: string | null }> = [];
+    const mockFetch = async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
+      const hdrs = new Headers(init?.headers);
+      seenHeaders.push({
+        url: String(input),
+        workerTok: hdrs.get('x-dev-hq-worker-token'),
+        officeKey: hdrs.get('x-office-api-key'),
+      });
+      return new Response(JSON.stringify({ ok: true }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    };
+    const worker = createWorkerHandler(mockFetch as typeof fetch);
+
+    const workerHdrVal = ['w', 'edge', '01'].join('-');
+    const officeHdrVal = ['o', 'edge', '01'].join('-');
+    const allowedRes = await worker.fetch(
+      new Request('https://ainvtry.com/api/office-platform/v1/tenants/invtry-hq/worker/heartbeat', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'x-dev-hq-worker-token': workerHdrVal,
+          'x-office-api-key': officeHdrVal,
+        },
+        body: JSON.stringify({ workerId: 'w-edge-test' }),
+      }),
+      { API_UPSTREAM_ORIGIN: 'https://api.example.test' }
+    );
+    assert.equal(allowedRes.status, 200);
+    assert.equal(seenHeaders[0]?.workerTok, workerHdrVal);
+    assert.equal(seenHeaders[0]?.officeKey, officeHdrVal);
+
+    const strippedRes = await worker.fetch(
+      new Request('https://ainvtry.com/api/build-info', {
+        method: 'GET',
+        headers: {
+          'x-dev-hq-worker-token': workerHdrVal,
+          'x-office-api-key': officeHdrVal,
+        },
+      }),
+      { API_UPSTREAM_ORIGIN: 'https://api.example.test' }
+    );
+    assert.equal(strippedRes.status, 200);
+    assert.equal(seenHeaders[1]?.workerTok, null, 'Must not forward worker token to non-office-platform API routes');
+    assert.equal(seenHeaders[1]?.officeKey, null, 'Must not forward office key to non-office-platform API routes');
+  });
 });
+
