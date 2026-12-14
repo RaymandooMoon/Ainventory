@@ -1,0 +1,201 @@
+/**
+ * server/calendarStatsService.js
+ * ---------------------------------------------------------------------------
+ * Single transactional source of truth for garment & outfit wear statistics
+ * (`wear_count` atomic SQL deltas + `last_worn_date` reconciliation) across
+ * Calendar wear log create / edit / delete operations.
+ *
+ * Concurrency & Accuracy Invariants:
+ *  - Applies relative SQL deltas (`COALESCE(wear_count, 0) + ?`) in sorted ID
+ *    order inside the active transaction so concurrent mutations and manual
+ *    wears never overwrite each other on PostgreSQL READ COMMITTED.
+ *  - Tracks remaining worn log counts across all closets so same-day or newer
+ *    manual direct wears (`POST /garments/:id/wear`) are strictly preserved.
+ */
+
+export function dedupePositiveIntIds(rawIds) {
+  if (!Array.isArray(rawIds)) return [];
+  return Array.from(
+    new Set(rawIds.map((v) => Number(v)).filter((n) => Number.isSafeInteger(n) && n > 0))
+  );
+}
+
+export function parseLogItemIds(rawItemIds) {
+  if (Array.isArray(rawItemIds)) return dedupePositiveIntIds(rawItemIds);
+  if (typeof rawItemIds === 'string' && rawItemIds.trim()) {
+    try {
+      const parsed = JSON.parse(rawItemIds);
+      return dedupePositiveIntIds(parsed);
+    } catch {
+      return [];
+    }
+  }
+  return [];
+}
+
+/**
+ * Pure deterministic reconciliation for `last_worn_date`.
+ * @param {{
+ *   currentLastWorn?: string | null,
+ *   newWearCount?: number,
+ *   maxLogDate?: string | null,
+ *   remainingLogCount?: number,
+ *   prevContributedDate?: string | null,
+ * }} params
+ * @returns {string | null}
+ */
+export function reconcileLastWornDate({
+  currentLastWorn = null,
+  newWearCount = 0,
+  maxLogDate = null,
+  remainingLogCount = 0,
+  prevContributedDate = null,
+}) {
+  const cleanCurrent = currentLastWorn ? String(currentLastWorn).slice(0, 10) : null;
+  const cleanMax = maxLogDate ? String(maxLogDate).slice(0, 10) : null;
+  const cleanPrev = prevContributedDate ? String(prevContributedDate).slice(0, 10) : null;
+  const count = Number(newWearCount) || 0;
+  const calCount = Number(remainingLogCount) || 0;
+
+  if (count <= 0) return null;
+  if (cleanMax && (!cleanCurrent || cleanMax > cleanCurrent)) return cleanMax;
+  // Preserve manual/non-calendar wear date (including same-day manual wears) when wears exceed remaining calendar logs
+  if (count > calCount && cleanCurrent) return cleanCurrent;
+  if (cleanPrev && cleanCurrent === cleanPrev) return cleanMax || null;
+  return cleanCurrent || cleanMax || null;
+}
+
+async function scanRemainingWornLogs(db, targetGarmentIds, targetOutfitIds) {
+  const maxByGarment = new Map();
+  const countByGarment = new Map();
+  const maxByOutfit = new Map();
+  const countByOutfit = new Map();
+  if (targetGarmentIds.size === 0 && targetOutfitIds.size === 0) {
+    return { maxByGarment, countByGarment, maxByOutfit, countByOutfit };
+  }
+
+  const rows = await db
+    .prepare("SELECT worn_date, outfit_id, item_ids FROM wear_logs WHERE status = 'worn'")
+    .all();
+
+  for (const row of rows) {
+    const dt = row.worn_date ? String(row.worn_date).slice(0, 10) : '';
+    if (!dt) continue;
+    const oid = Number(row.outfit_id || 0);
+    if (oid > 0 && targetOutfitIds.has(oid)) {
+      countByOutfit.set(oid, (countByOutfit.get(oid) || 0) + 1);
+      const prev = maxByOutfit.get(oid);
+      if (!prev || dt > prev) maxByOutfit.set(oid, dt);
+    }
+    for (const gid of parseLogItemIds(row.item_ids)) {
+      if (!targetGarmentIds.has(gid)) continue;
+      countByGarment.set(gid, (countByGarment.get(gid) || 0) + 1);
+      const prev = maxByGarment.get(gid);
+      if (!prev || dt > prev) maxByGarment.set(gid, dt);
+    }
+  }
+  return { maxByGarment, countByGarment, maxByOutfit, countByOutfit };
+}
+
+function buildWearDeltas(prevLog, nextLog) {
+  const prevWorn = Boolean(prevLog && prevLog.status === 'worn');
+  const nextWorn = Boolean(nextLog && nextLog.status === 'worn');
+  const garmentDeltas = new Map();
+  const outfitDeltas = new Map();
+  const prevGarmentSet = new Set();
+  const prevOutfitSet = new Set();
+
+  if (prevWorn) {
+    for (const gid of parseLogItemIds(prevLog.item_ids)) {
+      prevGarmentSet.add(gid);
+      garmentDeltas.set(gid, (garmentDeltas.get(gid) || 0) - 1);
+    }
+    const prevOid = Number(prevLog.outfit_id || 0);
+    if (Number.isSafeInteger(prevOid) && prevOid > 0) {
+      prevOutfitSet.add(prevOid);
+      outfitDeltas.set(prevOid, (outfitDeltas.get(prevOid) || 0) - 1);
+    }
+  }
+  if (nextWorn) {
+    for (const gid of parseLogItemIds(nextLog.item_ids)) {
+      garmentDeltas.set(gid, (garmentDeltas.get(gid) || 0) + 1);
+    }
+    const nextOid = Number(nextLog.outfit_id || 0);
+    if (Number.isSafeInteger(nextOid) && nextOid > 0) {
+      outfitDeltas.set(nextOid, (outfitDeltas.get(nextOid) || 0) + 1);
+    }
+  }
+  return {
+    garmentDeltas,
+    outfitDeltas,
+    prevGarmentSet,
+    prevOutfitSet,
+    prevDate: prevWorn && prevLog.worn_date ? String(prevLog.worn_date).slice(0, 10) : null,
+  };
+}
+
+async function applyAtomicTableWearStats(db, { table, deltas, prevSet, prevDate, maxMap, countMap }) {
+  const sortedIds = Array.from(deltas.keys()).sort((a, b) => a - b);
+  if (sortedIds.length === 0) return;
+
+  const deltaStmt = db.prepare(
+    `UPDATE ${table}
+     SET wear_count = CASE WHEN COALESCE(wear_count, 0) + ? > 0 THEN COALESCE(wear_count, 0) + ? ELSE 0 END
+     WHERE id = ?`
+  );
+  const selectStmt = db.prepare(`SELECT wear_count, last_worn_date FROM ${table} WHERE id = ?`);
+  const dateStmt = db.prepare(`UPDATE ${table} SET last_worn_date = ? WHERE id = ?`);
+
+  for (const entityId of sortedIds) {
+    const delta = deltas.get(entityId) || 0;
+    if (delta !== 0) {
+      await deltaStmt.run(delta, delta, entityId);
+    }
+    const row = await selectStmt.get(entityId);
+    if (!row) continue;
+    const nextLastWorn = reconcileLastWornDate({
+      currentLastWorn: row.last_worn_date,
+      newWearCount: Number(row.wear_count || 0),
+      maxLogDate: maxMap.get(entityId) || null,
+      remainingLogCount: countMap.get(entityId) || 0,
+      prevContributedDate: prevSet.has(entityId) ? prevDate : null,
+    });
+    if (nextLastWorn !== (row.last_worn_date ?? null)) {
+      await dateStmt.run(nextLastWorn, entityId);
+    }
+  }
+}
+
+/**
+ * Reconciles garment & outfit `wear_count` and `last_worn_date` INSIDE an active
+ * `db.transaction` right after the `wear_logs` INSERT/UPDATE/DELETE statement.
+ */
+export async function reconcileCalendarMutationStatsInTx(db, { prevLog = null, nextLog = null }) {
+  const { garmentDeltas, outfitDeltas, prevGarmentSet, prevOutfitSet, prevDate } = buildWearDeltas(
+    prevLog,
+    nextLog
+  );
+  if (garmentDeltas.size === 0 && outfitDeltas.size === 0) return;
+
+  const scan = await scanRemainingWornLogs(
+    db,
+    new Set(garmentDeltas.keys()),
+    new Set(outfitDeltas.keys())
+  );
+  await applyAtomicTableWearStats(db, {
+    table: 'garments',
+    deltas: garmentDeltas,
+    prevSet: prevGarmentSet,
+    prevDate,
+    maxMap: scan.maxByGarment,
+    countMap: scan.countByGarment,
+  });
+  await applyAtomicTableWearStats(db, {
+    table: 'outfits',
+    deltas: outfitDeltas,
+    prevSet: prevOutfitSet,
+    prevDate,
+    maxMap: scan.maxByOutfit,
+    countMap: scan.countByOutfit,
+  });
+}

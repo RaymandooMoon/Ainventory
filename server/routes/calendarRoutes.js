@@ -11,6 +11,10 @@
  * CBT autonomous runner policy: EDITABLE domain router (scripts/cbt-approved-dev-runner.mjs).
  */
 
+import {
+  dedupePositiveIntIds,
+  reconcileCalendarMutationStatsInTx,
+} from '../calendarStatsService.js';
 import { isWishlistClosetKey } from '../closetService.js';
 import db from '../db.js';
 import { createIdempotencyMiddleware } from '../idempotencyStore.js';
@@ -158,6 +162,7 @@ export function registerCalendarRoutes(router, deps) {
     }
 
     // Filter item_ids to caller's authorized REAL garments (personal + shared, excluding wishlist)
+    resolvedIds = dedupePositiveIntIds(resolvedIds);
     if (resolvedIds.length > 0) {
       const allowedRealClosets = Array.from(
         new Set([targetCloset, ...(req.userClosetAuth?.realClosets || [])])
@@ -195,36 +200,16 @@ export function registerCalendarRoutes(router, deps) {
           resolvedStatus
         );
 
-      if (resolvedStatus === 'worn') {
-        if (resolvedIds.length > 0) {
-          const updateGarment = db.prepare(`
-            UPDATE garments
-            SET wear_count = wear_count + 1,
-                last_worn_date = CASE
-                  WHEN last_worn_date IS NULL OR last_worn_date < ? THEN ?
-                  ELSE last_worn_date
-                END
-            WHERE id = ? AND closet_owner = ?
-          `);
-          for (const gid of resolvedIds) {
-            await updateGarment.run(cleanDate, cleanDate, gid, targetCloset);
-          }
-        }
-
-        if (validOutfitId) {
-          await db
-            .prepare(`
-              UPDATE outfits
-              SET wear_count = wear_count + 1,
-                  last_worn_date = CASE
-                    WHEN last_worn_date IS NULL OR last_worn_date < ? THEN ?
-                    ELSE last_worn_date
-                  END
-              WHERE id = ? AND closet_owner = ?
-            `)
-            .run(cleanDate, cleanDate, validOutfitId, targetCloset);
-        }
-      }
+      await reconcileCalendarMutationStatsInTx(db, {
+        prevLog: null,
+        nextLog: {
+          closet_owner: targetCloset,
+          worn_date: cleanDate,
+          outfit_id: validOutfitId,
+          item_ids: resolvedIds,
+          status: resolvedStatus,
+        },
+      });
 
       return insert.lastInsertRowid;
     });
@@ -256,130 +241,78 @@ export function registerCalendarRoutes(router, deps) {
     requirePermission('calendar:write'),
     async (req, res) => {
     const id = Number(req.params.id);
-    const existing = await db.prepare('SELECT * FROM wear_logs WHERE id = ?').get(id);
-    if (!existing) return res.status(404).json({ error: '일정 기록을 찾을 수 없습니다.' });
-    if (!canWriteClosetOwner(req, existing.closet_owner)) {
+    const preCheck = await db.prepare('SELECT * FROM wear_logs WHERE id = ?').get(id);
+    if (!preCheck) return res.status(404).json({ error: '일정 기록을 찾을 수 없습니다.' });
+    if (!canWriteClosetOwner(req, preCheck.closet_owner)) {
       return res.status(403).json({ error: '다른 사용자의 일정 기록은 수정할 수 없습니다.' });
     }
 
     const body = req.body || {};
-    const nextStatus =
-      body.status === 'planned' || body.status === 'worn' ? body.status : existing.status || 'worn';
-    const nextDate =
-      body.worn_date !== undefined && /^\d{4}-\d{2}-\d{2}$/.test(String(body.worn_date))
-        ? String(body.worn_date)
-        : existing.worn_date;
-    const nextWeather =
-      body.weather_summary !== undefined
-        ? String(body.weather_summary || '').slice(0, 120)
-        : existing.weather_summary || '';
-    const nextTemp =
-      body.temp_c !== undefined
-        ? body.temp_c !== null && body.temp_c !== ''
-          ? Number(body.temp_c)
-          : null
-        : existing.temp_c;
-    const nextNote =
-      body.note !== undefined ? String(body.note || '').trim().slice(0, 500) : existing.note || '';
-
-    let nextOutfitId = existing.outfit_id ? Number(existing.outfit_id) : null;
+    let validatedOutfitId = undefined;
     if (body.outfit_id !== undefined) {
       if (body.outfit_id === null || body.outfit_id === '') {
-        nextOutfitId = null;
+        validatedOutfitId = null;
       } else {
         const outfitRow = await db.prepare('SELECT * FROM outfits WHERE id = ?').get(Number(body.outfit_id));
         if (!outfitRow) return res.status(404).json({ error: '선택한 코디를 찾을 수 없습니다.' });
         if (!canWriteClosetOwner(req, outfitRow.closet_owner)) {
           return res.status(403).json({ error: '다른 사용자의 코디는 연결할 수 없습니다.' });
         }
-        nextOutfitId = Number(body.outfit_id);
+        validatedOutfitId = Number(body.outfit_id);
       }
     }
 
-    const prevItemIds = safeParseJsonArray(existing.item_ids, [])
-      .map(Number)
-      .filter((n) => Number.isFinite(n) && n > 0);
-    let nextItemIds = prevItemIds;
+    let validatedItemIds = undefined;
     if (Array.isArray(body.item_ids)) {
-      const candidateIds = body.item_ids.map(Number).filter((n) => Number.isFinite(n) && n > 0);
+      const candidateIds = dedupePositiveIntIds(body.item_ids);
       if (candidateIds.length > 0) {
         const allowedRealClosets = Array.from(
-          new Set([existing.closet_owner, ...(req.userClosetAuth?.realClosets || [])])
+          new Set([preCheck.closet_owner, ...(req.userClosetAuth?.realClosets || [])])
         ).filter((c) => !isWishlistClosetKey(c));
         const realInSpec = buildClosetInClause(allowedRealClosets, 'closet_owner');
         const ownedRows = await db
           .prepare(`SELECT id FROM garments WHERE ${realInSpec.clause}`)
           .all(...realInSpec.params);
         const ownedGarments = new Set(ownedRows.map((r) => Number(r.id)));
-        nextItemIds = candidateIds.filter((gid) => ownedGarments.has(gid));
+        validatedItemIds = candidateIds.filter((gid) => ownedGarments.has(gid));
       } else {
-        nextItemIds = [];
+        validatedItemIds = [];
       }
     }
 
-    const updatedLog = await db.transaction(async () => {
-      const incGarment = db.prepare(`
-        UPDATE garments
-        SET wear_count = wear_count + 1,
-            last_worn_date = CASE
-              WHEN last_worn_date IS NULL OR last_worn_date < ? THEN ?
-              ELSE last_worn_date
-            END
-        WHERE id = ? AND closet_owner = ?
-      `);
-      const decGarment = db.prepare(`
-        UPDATE garments
-        SET wear_count = CASE WHEN wear_count > 0 THEN wear_count - 1 ELSE 0 END
-        WHERE id = ? AND closet_owner = ?
-      `);
+    const txResult = await db.transaction(async () => {
+      await db.prepare('UPDATE wear_logs SET status = status WHERE id = ?').run(id);
+      const existing = await db.prepare('SELECT * FROM wear_logs WHERE id = ?').get(id);
+      if (!existing) return null;
 
-      const wasWorn = existing.status === 'worn';
-      const willBeWorn = nextStatus === 'worn';
-
-      if (!wasWorn && willBeWorn) {
-        for (const gid of nextItemIds) {
-          await incGarment.run(nextDate, nextDate, gid, existing.closet_owner);
-        }
-        if (nextOutfitId) {
-          await db
-            .prepare(`
-              UPDATE outfits
-              SET wear_count = wear_count + 1,
-                  last_worn_date = CASE
-                    WHEN last_worn_date IS NULL OR last_worn_date < ? THEN ?
-                    ELSE last_worn_date
-                  END
-              WHERE id = ? AND closet_owner = ?
-            `)
-            .run(nextDate, nextDate, nextOutfitId, existing.closet_owner);
-        }
-      } else if (wasWorn && !willBeWorn) {
-        for (const gid of prevItemIds) {
-          await decGarment.run(gid, existing.closet_owner);
-        }
-        if (existing.outfit_id) {
-          await db
-            .prepare(`
-              UPDATE outfits
-              SET wear_count = CASE WHEN wear_count > 0 THEN wear_count - 1 ELSE 0 END
-              WHERE id = ? AND closet_owner = ?
-            `)
-            .run(Number(existing.outfit_id), existing.closet_owner);
-        }
-      } else if (wasWorn && willBeWorn) {
-        const prevSet = new Set(prevItemIds);
-        const nextSet = new Set(nextItemIds);
-        for (const gid of nextSet) {
-          if (!prevSet.has(gid)) {
-            await incGarment.run(nextDate, nextDate, gid, existing.closet_owner);
-          }
-        }
-        for (const gid of prevSet) {
-          if (!nextSet.has(gid)) {
-            await decGarment.run(gid, existing.closet_owner);
-          }
-        }
-      }
+      const nextStatus =
+        body.status === 'planned' || body.status === 'worn' ? body.status : existing.status || 'worn';
+      const nextDate =
+        body.worn_date !== undefined && /^\d{4}-\d{2}-\d{2}$/.test(String(body.worn_date))
+          ? String(body.worn_date)
+          : existing.worn_date;
+      const nextWeather =
+        body.weather_summary !== undefined
+          ? String(body.weather_summary || '').slice(0, 120)
+          : existing.weather_summary || '';
+      const nextTemp =
+        body.temp_c !== undefined
+          ? body.temp_c !== null && body.temp_c !== ''
+            ? Number(body.temp_c)
+            : null
+          : existing.temp_c;
+      const nextNote =
+        body.note !== undefined ? String(body.note || '').trim().slice(0, 500) : existing.note || '';
+      const nextOutfitId =
+        validatedOutfitId !== undefined
+          ? validatedOutfitId
+          : existing.outfit_id
+            ? Number(existing.outfit_id)
+            : null;
+      const nextItemIds =
+        validatedItemIds !== undefined
+          ? validatedItemIds
+          : dedupePositiveIntIds(safeParseJsonArray(existing.item_ids, []));
 
       await db
         .prepare(`
@@ -404,19 +337,25 @@ export function registerCalendarRoutes(router, deps) {
           id
         );
 
+      await reconcileCalendarMutationStatsInTx(db, {
+        prevLog: existing,
+        nextLog: {
+          closet_owner: existing.closet_owner,
+          worn_date: nextDate,
+          outfit_id: nextOutfitId,
+          item_ids: nextItemIds,
+          status: nextStatus,
+        },
+      });
+
       const rawUpdated = await db.prepare('SELECT * FROM wear_logs WHERE id = ?').get(id);
       if (!rawUpdated) return null;
-      let parsedItemIds = [];
-      try {
-        const parsed = JSON.parse(rawUpdated.item_ids || '[]');
-        if (Array.isArray(parsed)) parsedItemIds = parsed;
-      } catch {
-        parsedItemIds = [];
-      }
-      return { ...rawUpdated, item_ids: parsedItemIds };
+      const parsedItemIds = dedupePositiveIntIds(safeParseJsonArray(rawUpdated.item_ids, []));
+      return { status: nextStatus, log: { ...rawUpdated, item_ids: parsedItemIds } };
     });
 
-    res.json({ ok: true, id, status: nextStatus, log: updatedLog });
+    if (!txResult) return res.status(404).json({ error: '일정 기록을 찾을 수 없습니다.' });
+    res.json({ ok: true, id, status: txResult.status, log: txResult.log });
   });
 
   router.delete(
@@ -425,12 +364,22 @@ export function registerCalendarRoutes(router, deps) {
     requirePermission('calendar:write'),
     async (req, res) => {
     const id = Number(req.params.id);
-    const existing = await db.prepare('SELECT * FROM wear_logs WHERE id = ?').get(id);
-    if (!existing) return res.status(404).json({ error: '일정 기록을 찾을 수 없습니다.' });
-    if (!canWriteClosetOwner(req, existing.closet_owner)) {
+    const preCheck = await db.prepare('SELECT * FROM wear_logs WHERE id = ?').get(id);
+    if (!preCheck) return res.status(404).json({ error: '일정 기록을 찾을 수 없습니다.' });
+    if (!canWriteClosetOwner(req, preCheck.closet_owner)) {
       return res.status(403).json({ error: '다른 사용자의 일정 기록은 삭제할 수 없습니다.' });
     }
-    await db.prepare('DELETE FROM wear_logs WHERE id = ?').run(id);
+
+    const deleted = await db.transaction(async () => {
+      const existing = await db.prepare('SELECT * FROM wear_logs WHERE id = ?').get(id);
+      if (!existing) return false;
+      const del = await db.prepare('DELETE FROM wear_logs WHERE id = ?').run(id);
+      if (!Number(del?.changes)) return false;
+      await reconcileCalendarMutationStatsInTx(db, { prevLog: existing, nextLog: null });
+      return true;
+    });
+
+    if (!deleted) return res.status(404).json({ error: '일정 기록을 찾을 수 없습니다.' });
     res.json({ ok: true });
   });
 }

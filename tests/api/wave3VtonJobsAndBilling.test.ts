@@ -265,7 +265,7 @@ describe('Wave 3 Async VTON Queue, Auto Quota Refund, Tiered Quotas & Toss/PortO
     assert.equal(proQuota.vton.period, 'monthly');
     assert.equal(proQuota.vision.limit, 300);
 
-    // Cancel subscription reverts to free tier
+    // Cancel subscription schedules cancelAtPeriodEnd while preserving paid Pro until current_period_end
     const cancelRes = await fetch(`${baseUrl}/api/billing/cancel`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${buyer.token}` },
@@ -274,9 +274,14 @@ describe('Wave 3 Async VTON Queue, Auto Quota Refund, Tiered Quotas & Toss/PortO
     assert.equal(cancelRes.status, 200);
     const cancelBody = (await cancelRes.json()) as {
       ok: boolean;
-      user: { isPremium: boolean };
+      subscription: { status: string; cancelAtPeriodEnd: boolean; isPremium: boolean; expiresAt: string | null };
+      user: { isPremium: boolean; cancelAtPeriodEnd?: boolean };
     };
     assert.equal(cancelBody.ok, true);
-    assert.equal(cancelBody.user.isPremium, false);
+    assert.equal(cancelBody.subscription.status, 'canceled');
+    assert.equal(cancelBody.subscription.cancelAtPeriodEnd, true);
+    assert.equal(cancelBody.subscription.isPremium, true);
+    assert.equal(cancelBody.user.isPremium, true);
+    assert.equal(cancelBody.user.cancelAtPeriodEnd, true);
   });
 });

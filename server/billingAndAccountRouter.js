@@ -14,6 +14,7 @@ import {
   createCheckoutOrder,
   getBillingProviderConfig,
   getUserSubscriptionStatus,
+  resolveEffectiveSubscription,
 } from './billingService.js';
 import {
   deletePushSubscription,
@@ -53,12 +54,15 @@ export function registerBillingAndAccountRoutes(
   router.get('/auth/quota', requireStrictUserAuth, async (req, res) => {
     res.setHeader('Cache-Control', 'private, no-store');
     const userRow = await db
-      .prepare('SELECT id, role, subscription_tier FROM users WHERE id = ?')
+      .prepare(
+        'SELECT id, role, subscription_tier, subscription_source, premium_upgraded_at, subscription_expires_at FROM users WHERE id = ?'
+      )
       .get(req.user.id);
+    const effectiveSub = await resolveEffectiveSubscription(db, userRow || req.user.id);
     const snapshot = await getUserAiQuotaSnapshot(db, {
       userId: req.user.id,
       role: userRow?.role || req.user.role || 'member',
-      subscriptionTier: userRow?.subscription_tier || req.user.subscriptionTier || 'free',
+      subscriptionTier: effectiveSub.tier,
     });
     res.json({ ok: true, ...snapshot });
   });
@@ -209,7 +213,10 @@ export function registerBillingAndAccountRoutes(
         items: safeParseJsonArray(p.items_json, []),
       }));
     }
-    const notificationPrefs = await getNotificationPrefs(db, userId);
+    const [notificationPrefs, effectiveSub] = await Promise.all([
+      getNotificationPrefs(db, userId),
+      resolveEffectiveSubscription(db, userRow),
+    ]);
     const safeUser = {
       id: userRow.id,
       username: userRow.username || null,
@@ -220,7 +227,7 @@ export function registerBillingAndAccountRoutes(
       heightCm: userRow.height_cm ?? null,
       weightKg: userRow.weight_kg ?? null,
       personalColor: userRow.personal_color || null,
-      subscriptionTier: userRow.subscription_tier || 'free',
+      subscriptionTier: effectiveSub.tier,
       createdAt: userRow.created_at || null,
     };
 

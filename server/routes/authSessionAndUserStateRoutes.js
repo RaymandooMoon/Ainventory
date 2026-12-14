@@ -6,6 +6,7 @@
  *
  * Autonomous runner policy: BLOCKED (^server/routes/(?:auth|admin|maps|newsletter)[A-Za-z0-9_-]*\.js$).
  */
+import { resolveEffectiveSubscription } from '../billingService.js';
 import db, { storage } from '../db.js';
 import { SITE_DEMO_ROLE_CODE } from '../rbac.js';
 import {
@@ -44,15 +45,15 @@ async function handleCbtUpgradePremium(req, res, formatUserPayload) {
       error: '체험 계정에서는 프리미엄 업그레이드를 진행할 수 없어요. 로그인 후 이용해 주세요.',
     });
   }
-  const alreadyPremium =
-    existing.role === 'admin' ||
-    String(existing.subscription_tier || 'free').trim().toLowerCase() === 'premium';
+  const effectiveSub = await resolveEffectiveSubscription(db, existing);
+  const alreadyPremium = effectiveSub.isPremium;
   if (!alreadyPremium) {
     const nowIso = new Date().toISOString();
     await db
       .prepare(
         `UPDATE users
          SET subscription_tier = 'premium', subscription_source = 'cbt_free',
+             subscription_expires_at = NULL,
              premium_upgraded_at = COALESCE(premium_upgraded_at, ?)
          WHERE id = ?`
       )
