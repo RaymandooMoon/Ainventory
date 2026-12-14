@@ -45,6 +45,12 @@ import {
   constantTimeTokenMatch,
   createOfficeWorkerCoordinator,
 } from './officeWorkerCoordinator.js';
+import {
+  buildCommandAckFromJob,
+  buildCommandPayload,
+  describeDispatchForBrief,
+  planCommandDispatch,
+} from './officeCommandDispatch.js';
 import { createRealProjectTelemetryService } from './realProjectTelemetryService.js';
 
 const ALLOWED_ACTIONS = new Set([
@@ -778,11 +784,7 @@ export function createOfficePlatformRouter(options = {}) {
               agentId: String(r.agent_id),
               kind: String(r.kind),
               note: String(r.note),
-              approvalId: payload.approvalId ?? null,
-              externalUrl: payload.externalUrl ?? null,
-              aiBrief: payload.aiBrief ?? null,
-              briefMode: payload.briefMode ?? null,
-              briefedAtIso: payload.briefedAtIso ?? null,
+              ...buildCommandPayload(payload),
               status: String(r.status),
               createdAtIso: String(r.created_at),
               ackedAtIso: r.acked_at ? String(r.acked_at) : null,
@@ -898,13 +900,7 @@ export function createOfficePlatformRouter(options = {}) {
           const existingCmd = await db
             .prepare('SELECT id FROM office_platform_commands WHERE id = ?')
             .get(changedCommand.id);
-          const payloadJson = JSON.stringify({
-            approvalId: changedCommand.approvalId ?? null,
-            externalUrl: changedCommand.externalUrl ?? null,
-            aiBrief: changedCommand.aiBrief ?? null,
-            briefMode: changedCommand.briefMode ?? null,
-            briefedAtIso: changedCommand.briefedAtIso ?? null,
-          });
+          const payloadJson = JSON.stringify(buildCommandPayload(changedCommand));
           if (existingCmd) {
             await db
               .prepare(
@@ -1342,6 +1338,83 @@ export function createOfficePlatformRouter(options = {}) {
     return { command: cmd, event: ev };
   }
 
+  async function dispatchCommandToWorker(tenantId, store, cmd, { isOperator = false } = {}) {
+    const workerAllowed = workerCoordinator.isTenantAllowedForWorker(tenantId);
+    const profiles = brainRegistry.getProfiles(tenantId);
+    const assignedEngine = profiles[cmd.agentId]?.modelId || null;
+    const workerStatus = workerAllowed ? await workerCoordinator.getWorkerStatus(tenantId) : { online: false };
+    const plan = planCommandDispatch({
+      agentId: cmd.agentId,
+      note: cmd.note,
+      workerAllowed,
+      isOperator,
+      assignedEngine,
+      isOAuthEngine: isSubscriptionOAuthModel(assignedEngine),
+      workerOnline: Boolean(workerStatus.online),
+      workerHostLabel: workerStatus.hostLabel || null,
+    });
+    cmd.dispatchMode = plan.mode;
+    cmd.dispatchReason = plan.reason;
+    cmd.dispatchReasonKo = plan.reasonKo;
+    cmd.assignedEngine = assignedEngine;
+    cmd.workerOnlineAtDispatch = Boolean(workerStatus.online);
+    cmd.workerHostLabel = workerStatus.hostLabel || null;
+    cmd.roomId = plan.roomId;
+
+    if (plan.mode === 'oauth-worker') {
+      const job = await workerCoordinator.createJob({
+        tenantId,
+        kind: plan.jobKind,
+        roomId: plan.roomId,
+        agentId: cmd.agentId,
+        assignedEngine,
+        promptText: plan.promptText,
+        payload: {
+          commandId: cmd.id,
+          source: 'office-command',
+          autoMergeRequested: false,
+          trigger: 'office-command',
+          profiles,
+          roomHistory: [],
+        },
+      });
+      cmd.workerJobId = job.id;
+      cmd.workerJobKind = job.kind;
+      broadcastSse(store, 'worker_job_update', { jobId: job.id, status: job.status, kind: job.kind, agentId: cmd.agentId });
+      appendAudit(store, `oauth-worker:${cmd.agentId}`, 'COMMAND_DISPATCHED_TO_WORKER', `${cmd.id} -> ${job.id} (${assignedEngine})`);
+    } else {
+      appendAudit(store, `command:${cmd.agentId}`, 'COMMAND_LEFT_FOR_MCP_PULL', `${cmd.id}: ${plan.reason}`);
+    }
+    broadcastSse(store, 'command_update', cmd);
+    await persistTenant(tenantId, store, cmd);
+    return cmd;
+  }
+
+  async function syncCommandFromWorkerJob(tenantId, job, phase, { hostLabel = null } = {}) {
+    const commandId = job?.payload?.commandId;
+    if (!commandId) return null;
+    const store = await getTenantStore(tenantId, { fresh: true });
+    const cmd = store.commands.find((c) => c.id === commandId);
+    if (!cmd || cmd.status === 'completed' || cmd.status === 'failed') return null;
+    const packRec = await getStoredPackRecord(tenantId);
+    const profile = brainRegistry.getProfiles(tenantId)[job.agentId];
+    const agentName = profile?.nickname || resolveAgentMeta(packRec?.pack, job.agentId).name;
+    const next = buildCommandAckFromJob(job, phase, { agentName, hostLabel });
+    cmd.status = next.status;
+    cmd.ackResult = sanitizeText(next.ackResult, 220);
+    cmd.ackedAtIso = new Date().toISOString();
+    const pendingCount = store.commands.filter((c) => c.status === 'pending').length;
+    updateIntegration(store, {
+      id: 'antigravity',
+      status: next.status === 'failed' ? 'error' : 'active',
+      summary: cmd.ackResult,
+      metric: `명령 큐 ${pendingCount}건`,
+    });
+    broadcastSse(store, 'command_update', cmd);
+    await persistTenant(tenantId, store, cmd);
+    return cmd;
+  }
+
   // 1. Health & Protocol Discovery
   router.get('/health', (_req, res) => {
     res.json({
@@ -1643,9 +1716,14 @@ export function createOfficePlatformRouter(options = {}) {
         decomposedPlan: parsedSlash.decomposedPlan,
       };
 
-      // Track 2 (Hybrid): Immediate server-side Gemini first-pass persona briefing grounded in live 6-system telemetry
+      // Track 1: hand the directive to the subscription-OAuth worker when this tenant/session/engine allows it
       const packRec = await getStoredPackRecord(tenantId);
-      const persona = resolveAgentMeta(packRec?.pack, agentId);
+      await dispatchCommandToWorker(tenantId, store, queuedCommand, {
+        isOperator: await isVerifiedOperator(req),
+      });
+
+      // Track 2 (Hybrid): Immediate server-side Gemini first-pass persona briefing grounded in live 6-system telemetry
+      const persona = resolveAgentMeta(packRec?.pack, effectiveAgentId);
       const runBriefTask = async () => {
         try {
           const geminiClient = getGeminiClient ? getGeminiClient() : null;
@@ -1653,17 +1731,19 @@ export function createOfficePlatformRouter(options = {}) {
             geminiClient,
             tenantId,
             brandName: packRec?.pack?.tenant?.brandName || 'iNVTRY',
-            agentId,
+            agentId: effectiveAgentId,
             agentName: persona.name,
             agentRole: persona.role,
             directive: directiveText,
             integrations: store.integrations,
             recentEvents: store.events.slice(0, 5),
             rateLimitState: briefRateLimits,
+            dispatchSummary: describeDispatchForBrief(queuedCommand),
           });
           if (brief?.ok && brief.text) {
             queuedCommand.aiBrief = brief.text;
             queuedCommand.briefMode = brief.mode || 'gemini-live';
+            queuedCommand.briefFallbackReason = brief.fallbackReason ?? null;
             queuedCommand.briefedAtIso = new Date().toISOString();
             const briefEv = {
               id: `evt_${crypto.randomUUID().slice(0, 10)}`,
@@ -2020,7 +2100,7 @@ export function createOfficePlatformRouter(options = {}) {
         const includeAcked = Boolean(args.includeAcked);
         const limit = Math.max(1, Math.min(25, Number(args.limit || 10) || 10));
         const commands = store.commands
-          .filter((c) => (includeAcked ? true : c.status === 'pending'))
+          .filter((c) => (includeAcked ? true : c.status === 'pending' && c.dispatchMode !== 'oauth-worker'))
           .filter((c) => (!agentFilter ? true : c.agentId === agentFilter))
           .slice(0, limit);
         res.json({
@@ -3244,6 +3324,10 @@ export function createOfficePlatformRouter(options = {}) {
     if (job) {
       const store = await getTenantStore(tenantId);
       broadcastSse(store, 'worker_job_update', { jobId: job.id, status: 'claimed', kind: job.kind, agentId: job.agentId });
+      const workerStatus = await workerCoordinator.getWorkerStatus(tenantId).catch(() => null);
+      await syncCommandFromWorkerJob(tenantId, job, 'claimed', { hostLabel: workerStatus?.hostLabel || workerId }).catch(
+        () => null
+      );
     }
     res.json({ ok: true, tenantId, job });
   });
@@ -3487,6 +3571,7 @@ export function createOfficePlatformRouter(options = {}) {
         `${job.id} · ${sanitizeText(String(rawResult.engineUsed || job.assignedEngine), 48)}`
       );
       await persistTenant(tenantId, store);
+      await syncCommandFromWorkerJob(tenantId, job, status).catch(() => null);
     }
 
     res.json({

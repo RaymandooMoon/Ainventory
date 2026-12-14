@@ -47,14 +47,17 @@ export async function generateExecutiveQuickBrief({
   integrations = {},
   recentEvents = [],
   rateLimitState = new Map(),
+  dispatchSummary = '',
 } = {}) {
+  const dispatchLine = clean(dispatchSummary, 160) || '로컬 MCP(office_poll_commands) 수령을 기다립니다.';
   const now = Date.now();
   const prevHits = (rateLimitState.get(tenantId) || []).filter((ts) => now - ts < RATE_WINDOW_MS);
   if (prevHits.length >= MAX_BRIEFS_PER_MINUTE) {
     return {
       ok: true,
       mode: 'rate-limited-fallback',
-      text: `[1차 접수] "${clean(directive, 60)}" 명령을 Pull 큐에 적재했습니다. (분당 브리핑 한도 도달 · 로컬 AI 수령 대기 중)`,
+      fallbackReason: 'RATE_LIMITED',
+      text: `[1차 접수] "${clean(directive, 60)}" 접수. ${dispatchLine} (분당 브리핑 한도 도달)`,
     };
   }
   prevHits.push(now);
@@ -75,7 +78,8 @@ export async function generateExecutiveQuickBrief({
     return {
       ok: true,
       mode: 'live-context-fallback',
-      text: `[${agentName} 1차 확인] "${clean(directive, 68)}" 접수 완료. 현재 실황(${ghMetric} · ${cfMetric} · ${gcpMetric}) 기준으로 로컬 AI(Antigravity/Claude Code) 실행 큐에 연결했습니다.`,
+      fallbackReason: 'GEMINI_NOT_CONFIGURED',
+      text: `[${agentName} 접수] "${clean(directive, 68)}" · 실황(${ghMetric} · ${cfMetric} · ${gcpMetric}). ${dispatchLine}`,
     };
   }
 
@@ -86,10 +90,11 @@ export async function generateExecutiveQuickBrief({
     `Recent office events: ${recentSummary || 'None'}.`,
     `Reply in concise, executive Korean (2 short sentences, max 190 chars total):`,
     `1) Acknowledge the directive with exact live metric context above if relevant.`,
-    `2) State your immediate next step while local Antigravity/Claude Code picks up the queued execution.`,
+    `2) State your immediate next step. Actual execution status (state it truthfully, do not claim work started if it has not): ${dispatchLine}`,
     `Do NOT use markdown headers, bullet lists, or robotic filler.`,
   ].join('\n');
 
+  let fallbackReason = 'GEMINI_ERROR';
   try {
     const response = await Promise.race([
       geminiClient.models.generateContent({
@@ -109,10 +114,12 @@ export async function generateExecutiveQuickBrief({
         : response?.candidates?.[0]?.content?.parts?.map((p) => p?.text || '').join(' ') || '';
     const polished = clean(rawText, 240);
     if (polished) {
-      return { ok: true, mode: 'gemini-live', text: polished };
+      return { ok: true, mode: 'gemini-live', fallbackReason: null, text: polished };
     }
-  } catch {
+    fallbackReason = 'GEMINI_EMPTY_RESPONSE';
+  } catch (err) {
     // Fail-open cleanly to deterministic live telemetry brief
+    fallbackReason = err instanceof Error && err.message === 'GEMINI_BRIEF_TIMEOUT' ? 'GEMINI_TIMEOUT' : 'GEMINI_ERROR';
   }
 
   const ghMetric = integrations?.github?.metric || 'PR —';
@@ -121,7 +128,8 @@ export async function generateExecutiveQuickBrief({
   return {
     ok: true,
     mode: 'live-context-fallback',
-    text: `[${agentName} 1차 브리핑] "${clean(directive, 64)}" 확인했습니다. 현재 관제 지표(${ghMetric} · ${cfMetric} · ${gcpMetric}) 점검과 함께 로컬 AI 실행 큐에 전달했습니다.`,
+    fallbackReason,
+    text: `[${agentName} 접수] "${clean(directive, 64)}" · 관제 지표(${ghMetric} · ${cfMetric} · ${gcpMetric}). ${dispatchLine}`,
   };
 }
 

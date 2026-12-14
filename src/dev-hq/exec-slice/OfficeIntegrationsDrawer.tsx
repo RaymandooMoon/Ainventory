@@ -12,7 +12,17 @@ export interface QueuedCommandItem {
   readonly aiBrief?: string | null;
   readonly briefMode?: string | null;
   readonly briefedAtIso?: string | null;
+  readonly briefFallbackReason?: string | null;
   readonly externalUrl?: string | null;
+  readonly dispatchMode?: 'oauth-worker' | 'mcp-pull' | null;
+  readonly dispatchReason?: string | null;
+  readonly dispatchReasonKo?: string | null;
+  readonly workerJobId?: string | null;
+  readonly workerJobKind?: string | null;
+  readonly assignedEngine?: string | null;
+  readonly workerOnlineAtDispatch?: boolean | null;
+  readonly workerHostLabel?: string | null;
+  readonly roomId?: string | null;
 }
 
 interface OfficeIntegrationsDrawerProps {

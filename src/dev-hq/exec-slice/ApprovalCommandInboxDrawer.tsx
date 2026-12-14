@@ -1,5 +1,11 @@
 import React, { useEffect, useState } from 'react';
 import type { QueuedCommandItem } from './OfficeIntegrationsDrawer.tsx';
+import {
+  describeBriefSource,
+  describeCommandAgent,
+  describeCommandRoute,
+  describeCommandStatus,
+} from './commandDispatchStatus.ts';
 
 export type ApprovalActionType = 'github_merge' | 'github_workflow' | 'cbt_approve' | 'standard';
 
@@ -435,28 +441,12 @@ export const ApprovalCommandInboxDrawer: React.FC<ApprovalCommandInboxDrawerProp
                   lineHeight: 1.5,
                 }}
               >
-                아직 전송한 직접 지시가 없습니다. 임원을 선택하고 퀵 지시 칩이나 텍스트를 입력하면 서버 Gemini 1차 브리핑과 로컬 AI Pull 실행 내역이 여기에 쌓입니다.
+                아직 보낸 지시가 없습니다. 임원에게 지시를 보내면 담당자, 실행 경로(OAuth 워커 또는 MCP), 진행 상태가 여기에 표시됩니다.
               </div>
             ) : (
               commands.slice(0, 12).map((cmd) => {
-                const statusLabel =
-                  cmd.status === 'completed'
-                    ? '최종 완료'
-                    : cmd.status === 'running'
-                      ? '로컬 AI 실행 중'
-                      : cmd.status === 'failed'
-                        ? '실행 실패'
-                        : cmd.aiBrief
-                          ? '1차 브리핑 완료 · 로컬 대기'
-                          : 'Pull 큐 대기';
-                const statusColor =
-                  cmd.status === 'completed'
-                    ? '#4ADE80'
-                    : cmd.status === 'failed'
-                      ? '#F87171'
-                      : cmd.aiBrief || cmd.status === 'running'
-                        ? '#38BDF8'
-                        : '#FBBF24';
+                const { label: statusLabel, color: statusColor } = describeCommandStatus(cmd);
+                const routeLine = describeCommandRoute(cmd);
                 return (
                   <div
                     key={cmd.id}
@@ -473,11 +463,22 @@ export const ApprovalCommandInboxDrawer: React.FC<ApprovalCommandInboxDrawerProp
                   >
                     <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6 }}>
                       <span style={{ fontSize: 10.5, fontWeight: 700 }}>
-                        {cmd.agentId.replace('exec-', '').toUpperCase()}
+                        {describeCommandAgent(cmd.agentId)}
                       </span>
                       <span style={{ fontSize: 9.5, fontWeight: 700, color: statusColor }}>{statusLabel}</span>
                     </div>
                     <div style={{ fontSize: 11.5, fontWeight: 600, lineHeight: 1.38 }}>{cmd.note}</div>
+                    {routeLine && (
+                      <div
+                        data-testid="inbox-cmd-route"
+                        style={{ fontSize: 10, opacity: 0.72, lineHeight: 1.4, fontVariantNumeric: 'tabular-nums' }}
+                      >
+                        {routeLine}
+                        {cmd.status === 'pending' && cmd.dispatchReasonKo && (
+                          <div style={{ marginTop: 2 }}>{cmd.dispatchReasonKo}</div>
+                        )}
+                      </div>
+                    )}
                     {cmd.aiBrief && (
                       <div
                         data-testid="inbox-cmd-brief"
@@ -491,14 +492,14 @@ export const ApprovalCommandInboxDrawer: React.FC<ApprovalCommandInboxDrawerProp
                         }}
                       >
                         <div style={{ fontSize: 9.5, fontWeight: 700, color: '#38BDF8', marginBottom: 2 }}>
-                          ● 1차 페르소나 브리핑 ({cmd.briefMode === 'gemini-live' ? 'Gemini 2.5' : '실황 스냅샷'})
+                          ● 1차 브리핑 ({describeBriefSource(cmd)})
                         </div>
                         {cmd.aiBrief}
                       </div>
                     )}
                     {cmd.ackResult && (
-                      <div style={{ fontSize: 10.5, color: '#4ADE80', lineHeight: 1.4 }}>
-                        ✓ 로컬 AI 결과: {cmd.ackResult}
+                      <div style={{ fontSize: 10.5, color: statusColor, lineHeight: 1.4 }}>
+                        {cmd.status === 'failed' ? '✕' : cmd.status === 'running' ? '…' : '✓'} {cmd.ackResult}
                       </div>
                     )}
                   </div>
