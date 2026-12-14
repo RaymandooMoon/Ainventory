@@ -299,6 +299,8 @@ export function createVtonRouter(options = {}) {
     });
   });
 
+  let lastVtonRateLimitFallbackWarnAt = 0;
+
   async function checkVtonRateLimit(bucketKey, maxCount) {
     const useDistributed =
       targetDb?.dialect === 'postgres' || process.env.USE_DISTRIBUTED_RATE_LIMIT === '1';
@@ -308,8 +310,15 @@ export function createVtonRouter(options = {}) {
           maxCount,
           windowMs: RATE_WINDOW_MS,
         });
-      } catch {
-        // Safe in-memory fallback if DB bucket query fails transiently
+      } catch (err) {
+        const now = Date.now();
+        if (now - lastVtonRateLimitFallbackWarnAt >= 60_000) {
+          lastVtonRateLimitFallbackWarnAt = now;
+          console.warn(
+            '[VTON] Distributed rate limit unavailable; falling back to in-memory limiter:',
+            err?.message || 'unknown_error'
+          );
+        }
       }
     }
     return checkIpRateLimit(bucketKey, maxCount);

@@ -166,6 +166,67 @@ function isBillingSandboxAllowed() {
   return String(process.env.ALLOW_BILLING_SANDBOX || '').trim().toLowerCase() === 'true';
 }
 
+async function verifyTossPayment(tossSecret, { paymentKey, orderId, amountKrw }) {
+  const auth = Buffer.from(`${tossSecret}:`).toString('base64');
+  const res = await fetch('https://api.tosspayments.com/v1/payments/confirm', {
+    method: 'POST',
+    headers: { Authorization: `Basic ${auth}`, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ paymentKey, orderId, amount: amountKrw }),
+    signal: AbortSignal.timeout(10000),
+  });
+  if (!res.ok) {
+    const errText = await res.text().catch(() => '');
+    return { ok: false, error: `토스페이먼츠 승인 확인 실패 (${res.status}): ${errText.slice(0, 120)}` };
+  }
+  const data = await res.json();
+  const status = String(data?.status || '').trim().toUpperCase();
+  if (status !== 'DONE') {
+    return { ok: false, error: `토스 결제가 완료되지 않았습니다. (status: ${status || 'UNKNOWN'})` };
+  }
+  const currency = String(data?.currency || 'KRW').trim().toUpperCase();
+  if (currency !== 'KRW') return { ok: false, error: '지원하지 않는 결제 통화입니다.' };
+  if (String(data?.orderId || orderId) !== String(orderId)) {
+    return { ok: false, error: '토스 주문 번호가 일치하지 않습니다.' };
+  }
+  const totalAmount = Number(data?.totalAmount ?? 0);
+  if (totalAmount !== Number(amountKrw)) {
+    return { ok: false, error: '결제 금액이 주문 금액과 일치하지 않습니다.' };
+  }
+  return {
+    ok: true,
+    sandbox: false,
+    providerPaymentId: String(data?.paymentKey || paymentKey),
+    amountKrw: totalAmount,
+  };
+}
+
+async function verifyPortonePayment(portoneSecret, { paymentKey, orderId, amountKrw }) {
+  if (String(paymentKey) !== String(orderId)) {
+    return { ok: false, error: '결제 식별자가 주문 번호와 일치하지 않습니다.' };
+  }
+  const res = await fetch(
+    `https://api.portone.io/payments/${encodeURIComponent(String(paymentKey))}`,
+    { headers: { Authorization: `PortOne ${portoneSecret}` }, signal: AbortSignal.timeout(10000) }
+  );
+  if (!res.ok) return { ok: false, error: `PortOne 결제 검증 실패 (${res.status})` };
+  const data = await res.json();
+  const paymentStatus = String(data?.status || '').trim().toUpperCase();
+  if (paymentStatus !== 'PAID') {
+    return { ok: false, error: `결제가 완료되지 않았습니다. (status: ${paymentStatus || 'UNKNOWN'})` };
+  }
+  const paymentCurrency = String(data?.currency || 'KRW').trim().toUpperCase();
+  if (paymentCurrency !== 'KRW') return { ok: false, error: '지원하지 않는 결제 통화입니다.' };
+  const returnedId = String(data?.id || paymentKey);
+  if (returnedId !== String(orderId)) {
+    return { ok: false, error: 'PortOne 결제 번호가 주문 번호와 일치하지 않습니다.' };
+  }
+  const paidAmount = Number(data?.amount?.total ?? 0);
+  if (paidAmount !== Number(amountKrw)) {
+    return { ok: false, error: '결제 금액이 주문 금액과 일치하지 않습니다.' };
+  }
+  return { ok: true, sandbox: false, providerPaymentId: returnedId, amountKrw: paidAmount };
+}
+
 /**
  * Provider adapter registry: Toss Payments / PortOne primary + Stripe interface.
  */
@@ -176,8 +237,12 @@ export function getBillingProviderAdapter(provider = 'toss_portone') {
       provider: 'stripe',
       async verifyPayment({ paymentKey, orderId, amountKrw }) {
         const secret = String(process.env.STRIPE_SECRET_KEY || '').trim();
+        const hasOtherLivePg = Boolean(
+          String(process.env.TOSS_SECRET_KEY || '').trim() ||
+            String(process.env.PORTONE_API_SECRET || '').trim()
+        );
         if (!secret) {
-          if (!isBillingSandboxAllowed()) {
+          if (!isBillingSandboxAllowed() || hasOtherLivePg) {
             return {
               ok: false,
               sandbox: false,
@@ -192,76 +257,26 @@ export function getBillingProviderAdapter(provider = 'toss_portone') {
           };
         }
         return {
-          ok: Boolean(paymentKey),
+          ok: false,
           sandbox: false,
-          providerPaymentId: String(paymentKey || ''),
-          amountKrw,
+          error: 'Stripe 라이브 결제 검증이 아직 활성화되지 않았습니다.',
         };
       },
     };
   }
 
-  // Default: Toss Payments / PortOne V2 primary adapter
   return {
     provider: 'toss_portone',
     async verifyPayment({ paymentKey, orderId, amountKrw }) {
       const tossSecret = String(process.env.TOSS_SECRET_KEY || '').trim();
       const portoneSecret = String(process.env.PORTONE_API_SECRET || '').trim();
+      const cleanPaymentKey = String(paymentKey || '').trim();
 
-      if (tossSecret && paymentKey) {
-        const auth = Buffer.from(`${tossSecret}:`).toString('base64');
-        const res = await fetch('https://api.tosspayments.com/v1/payments/confirm', {
-          method: 'POST',
-          headers: {
-            Authorization: `Basic ${auth}`,
-            'Content-Type': 'application/json',
-          },
-          body: JSON.stringify({
-            paymentKey,
-            orderId,
-            amount: amountKrw,
-          }),
-          signal: AbortSignal.timeout(10000),
-        });
-        if (!res.ok) {
-          const errText = await res.text().catch(() => '');
-          return {
-            ok: false,
-            error: `토스페이먼츠 승인 확인 실패 (${res.status}): ${errText.slice(0, 120)}`,
-          };
-        }
-        const data = await res.json();
-        return {
-          ok: true,
-          sandbox: false,
-          providerPaymentId: String(data?.paymentKey || paymentKey),
-          amountKrw: Number(data?.totalAmount ?? amountKrw),
-        };
+      if ((tossSecret || portoneSecret) && !cleanPaymentKey) {
+        return { ok: false, sandbox: false, error: '결제 식별자(paymentKey)가 필요합니다.' };
       }
-
-      if (portoneSecret && paymentKey) {
-        const res = await fetch(
-          `https://api.portone.io/payments/${encodeURIComponent(String(paymentKey))}`,
-          {
-            headers: { Authorization: `PortOne ${portoneSecret}` },
-            signal: AbortSignal.timeout(10000),
-          }
-        );
-        if (!res.ok) {
-          return { ok: false, error: `PortOne 결제 검증 실패 (${res.status})` };
-        }
-        const data = await res.json();
-        const paidAmount = Number(data?.amount?.total ?? 0);
-        if (paidAmount !== Number(amountKrw)) {
-          return { ok: false, error: '결제 금액이 주문 금액과 일치하지 않습니다.' };
-        }
-        return {
-          ok: true,
-          sandbox: false,
-          providerPaymentId: String(data?.id || paymentKey),
-          amountKrw: paidAmount,
-        };
-      }
+      if (tossSecret) return verifyTossPayment(tossSecret, { paymentKey: cleanPaymentKey, orderId, amountKrw });
+      if (portoneSecret) return verifyPortonePayment(portoneSecret, { paymentKey: cleanPaymentKey, orderId, amountKrw });
 
       if (!isBillingSandboxAllowed()) {
         return {
@@ -270,17 +285,17 @@ export function getBillingProviderAdapter(provider = 'toss_portone') {
           error: '운영 환경에서 결제 검증 시크릿이 구성되지 않았습니다.',
         };
       }
-
-      // Sandbox / CBT Test Checkout mode when live PG secrets aren't provisioned yet
       return {
         ok: true,
         sandbox: true,
-        providerPaymentId: paymentKey || `toss_sbx_${crypto.randomBytes(6).toString('hex')}`,
+        providerPaymentId: cleanPaymentKey || `toss_sbx_${crypto.randomBytes(6).toString('hex')}`,
         amountKrw,
       };
     },
   };
 }
+
+const ALLOWED_BILLING_PROVIDERS = new Set(['toss_portone', 'stripe']);
 
 export async function createCheckoutOrder(
   db,
@@ -296,6 +311,9 @@ export async function createCheckoutOrder(
   const orderId = `invtry_${uid}_${Date.now()}_${crypto.randomBytes(4).toString('hex')}`;
   const nowIso = new Date().toISOString();
   const cleanProvider = String(provider || 'toss_portone').trim().toLowerCase();
+  if (!ALLOWED_BILLING_PROVIDERS.has(cleanProvider)) {
+    return { ok: false, status: 400, error: '지원하지 않는 결제 제공자입니다.' };
+  }
 
   await db
     .prepare(
@@ -323,7 +341,7 @@ export async function createCheckoutOrder(
 
 export async function confirmCheckoutPayment(
   db,
-  { userId, orderId, paymentKey = '', eventId = null, provider = 'toss_portone' }
+  { userId, orderId, paymentKey = '', eventId = null }
 ) {
   await ensureLazy(db);
   const uid = Number(userId);
@@ -346,7 +364,7 @@ export async function confirmCheckoutPayment(
   const existingEvent = await db
     .prepare('SELECT * FROM payment_events WHERE event_id = ?')
     .get(resolvedEventId);
-  if (existingEvent) {
+  if (existingEvent || subRow.status !== 'pending') {
     return {
       ok: true,
       idempotent: true,
@@ -355,7 +373,7 @@ export async function confirmCheckoutPayment(
   }
 
   const plan = BILLING_PLANS[subRow.plan_key] || BILLING_PLANS.pro_monthly;
-  const adapter = getBillingProviderAdapter(provider || subRow.provider);
+  const adapter = getBillingProviderAdapter(subRow.provider || 'toss_portone');
   const verification = await adapter.verifyPayment({
     paymentKey,
     orderId: cleanOrderId,
@@ -370,64 +388,120 @@ export async function confirmCheckoutPayment(
     };
   }
 
+  const providerPaymentId = verification.providerPaymentId
+    ? String(verification.providerPaymentId).trim()
+    : '';
+  if (providerPaymentId) {
+    const reusedOrder = await db
+      .prepare(
+        'SELECT id FROM subscriptions WHERE provider_subscription_id = ? AND order_id != ? LIMIT 1'
+      )
+      .get(providerPaymentId, cleanOrderId);
+    if (reusedOrder) {
+      return {
+        ok: false,
+        status: 400,
+        error: '이미 다른 주문에 사용된 결제 식별자입니다.',
+      };
+    }
+  }
+
   const nowMs = Date.now();
   const nowIso = new Date(nowMs).toISOString();
   const periodEndIso = new Date(
     nowMs + (plan.durationDays || 30) * 24 * 60 * 60 * 1000
   ).toISOString();
 
-  await db.transaction(async (txDb) => {
-    await txDb
-      .prepare(
-        `INSERT INTO payment_events (event_id, provider, event_type, user_id, order_id, amount_krw, status, payload_json, processed_at)
-         VALUES (?, ?, 'payment.confirmed', ?, ?, ?, 'processed', ?, ?)`
-      )
-      .run(
-        resolvedEventId,
-        adapter.provider,
-        Number(subRow.user_id),
-        cleanOrderId,
-        Number(verification.amountKrw || subRow.amount_krw),
-        JSON.stringify({
-          providerPaymentId: verification.providerPaymentId,
-          sandbox: Boolean(verification.sandbox),
-        }),
-        nowIso
-      );
+  let wasAlreadyProcessed = false;
+  let wasReusedPayment = false;
+  try {
+    await db.transaction(async (txDb) => {
+      if (providerPaymentId) {
+        const reusedInTx = await txDb
+          .prepare(
+            'SELECT id FROM subscriptions WHERE provider_subscription_id = ? AND order_id != ? LIMIT 1'
+          )
+          .get(providerPaymentId, cleanOrderId);
+        if (reusedInTx) {
+          const dupErr = new Error('REUSED_PAYMENT_ID');
+          dupErr.code = 'REUSED_PAYMENT_ID';
+          throw dupErr;
+        }
+      }
 
-    await txDb
-      .prepare(
-        `UPDATE subscriptions
-         SET status = 'active',
-             provider_subscription_id = ?,
-             current_period_start = ?,
-             current_period_end = ?,
-             canceled_at = NULL,
-             updated_at = ?
-         WHERE id = ?`
-      )
-      .run(verification.providerPaymentId || null, nowIso, periodEndIso, nowIso, subRow.id);
+      const subUpd = await txDb
+        .prepare(
+          `UPDATE subscriptions
+           SET status = 'active',
+               provider_subscription_id = ?,
+               current_period_start = ?,
+               current_period_end = ?,
+               canceled_at = NULL,
+               updated_at = ?
+           WHERE id = ? AND status = 'pending'`
+        )
+        .run(providerPaymentId || null, nowIso, periodEndIso, nowIso, subRow.id);
+      if (Number(subUpd?.changes || 0) === 0) {
+        const doneErr = new Error('ALREADY_PROCESSED');
+        doneErr.code = 'ALREADY_PROCESSED';
+        throw doneErr;
+      }
 
-    await txDb
-      .prepare(
-        `UPDATE users
-         SET subscription_tier = 'premium',
-             subscription_source = ?,
-             premium_upgraded_at = COALESCE(premium_upgraded_at, ?),
-             subscription_expires_at = ?
-         WHERE id = ?`
-      )
-      .run(
-        verification.sandbox ? `${adapter.provider}_sandbox` : adapter.provider,
-        nowIso,
-        periodEndIso,
-        Number(subRow.user_id)
-      );
-  });
+      await txDb
+        .prepare(
+          `INSERT INTO payment_events (event_id, provider, event_type, user_id, order_id, amount_krw, status, payload_json, processed_at)
+           VALUES (?, ?, 'payment.confirmed', ?, ?, ?, 'processed', ?, ?)`
+        )
+        .run(
+          resolvedEventId,
+          adapter.provider,
+          Number(subRow.user_id),
+          cleanOrderId,
+          Number(verification.amountKrw || subRow.amount_krw),
+          JSON.stringify({
+            providerPaymentId: providerPaymentId || null,
+            sandbox: Boolean(verification.sandbox),
+          }),
+          nowIso
+        );
+
+      await txDb
+        .prepare(
+          `UPDATE users
+           SET subscription_tier = 'premium',
+               subscription_source = ?,
+               premium_upgraded_at = COALESCE(premium_upgraded_at, ?),
+               subscription_expires_at = ?
+           WHERE id = ?`
+        )
+        .run(
+          verification.sandbox ? `${adapter.provider}_sandbox` : adapter.provider,
+          nowIso,
+          periodEndIso,
+          Number(subRow.user_id)
+        );
+    });
+  } catch (err) {
+    if (err?.code === 'ALREADY_PROCESSED') {
+      wasAlreadyProcessed = true;
+    } else if (err?.code === 'REUSED_PAYMENT_ID') {
+      wasReusedPayment = true;
+    } else {
+      throw err;
+    }
+  }
+
+  if (wasReusedPayment) {
+    return {
+      ok: false,
+      status: 400,
+      error: '이미 다른 주문에 사용된 결제 식별자입니다.',
+    };
+  }
 
   return {
     ok: true,
-    idempotent: false,
+    idempotent: wasAlreadyProcessed,
     sandbox: Boolean(verification.sandbox),
     subscription: await getUserSubscriptionStatus(db, Number(subRow.user_id)),
   };
@@ -445,8 +519,10 @@ export function verifyPortoneWebhookSignature(rawBody, signatureHeader) {
     .update(typeof rawBody === 'string' ? rawBody : JSON.stringify(rawBody || {}))
     .digest('hex');
   const provided = String(signatureHeader).replace(/^sha256=/i, '').trim();
-  if (expected.length !== provided.length) return false;
-  return crypto.timingSafeEqual(Buffer.from(expected), Buffer.from(provided));
+  const expectedBuf = Buffer.from(expected, 'utf8');
+  const providedBuf = Buffer.from(provided, 'utf8');
+  if (expectedBuf.length !== providedBuf.length) return false;
+  return crypto.timingSafeEqual(expectedBuf, providedBuf);
 }
 
 export async function processPortoneWebhookEvent(db, payload = {}) {

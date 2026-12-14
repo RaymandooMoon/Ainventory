@@ -303,13 +303,6 @@ async function validateRegisterEmailPreconditions(req, deps) {
     };
   }
 
-  const existingEmail = await db
-    .prepare('SELECT id FROM users WHERE lower(email) = ?')
-    .get(cleanEmail);
-  if (existingEmail) {
-    return { ok: false, status: 409, body: { error: '이미 가입된 이메일 주소입니다.' } };
-  }
-
   const gateCheck = await validateCbtAccess(db, {
     email: cleanEmail,
     inviteCode: deps.extractInviteCode(req),
@@ -320,6 +313,13 @@ async function validateRegisterEmailPreconditions(req, deps) {
       status: gateCheck.status || 403,
       body: { error: gateCheck.error, code: gateCheck.code },
     };
+  }
+
+  const existingEmail = await db
+    .prepare('SELECT id FROM users WHERE lower(email) = ?')
+    .get(cleanEmail);
+  if (existingEmail) {
+    return { ok: false, status: 409, body: { error: '이미 가입된 이메일 주소입니다.' } };
   }
   return { ok: true, body, cleanEmail, codeHash: otpResult.codeHash, pwStr, gateCheck };
 }

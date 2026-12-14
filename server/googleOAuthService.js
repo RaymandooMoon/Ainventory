@@ -526,12 +526,25 @@ export async function resolveOrCreateGoogleUser(
         error: '이 Google 계정은 이미 다른 iNVTRY 계정에 연결되어 있습니다.',
       };
     }
-    await db
+    const linkRes = await db
       .prepare(
         `INSERT OR IGNORE INTO user_identities (user_id, provider, provider_sub, provider_email, email_verified)
          VALUES (?, 'google', ?, ?, 1)`
       )
       .run(targetUser.id, resolvedSub, resolvedEmail || null);
+    if (Number(linkRes?.changes || 0) === 0) {
+      const ownerRow = await db
+        .prepare("SELECT user_id FROM user_identities WHERE provider = 'google' AND provider_sub = ?")
+        .get(resolvedSub);
+      if (ownerRow && Number(ownerRow.user_id) !== Number(targetUser.id)) {
+        return {
+          ok: false,
+          status: 409,
+          code: 'IDENTITY_ALREADY_LINKED',
+          error: '이 Google 계정은 이미 다른 iNVTRY 계정에 연결되어 있습니다.',
+        };
+      }
+    }
     return { ok: true, user: targetUser, isNewUser: false, linked: true };
   }
 
@@ -639,7 +652,7 @@ export async function resolveOrCreateGoogleUser(
     if (newUserId > 0) {
       await db
         .prepare(
-          `INSERT OR IGNORE INTO user_identities (user_id, provider, provider_sub, provider_email, email_verified)
+          `INSERT INTO user_identities (user_id, provider, provider_sub, provider_email, email_verified)
            VALUES (?, 'google', ?, ?, 1)`
         )
         .run(newUserId, resolvedSub, resolvedEmail || null);

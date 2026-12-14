@@ -256,10 +256,11 @@ export function createStorageAdapter({
           await file.delete({ ignoreNotFound: true });
           deletedCount += 1;
         }
-        // Backwards-compatible flat-prefix sweep for legacy keys starting with ownerPrefix
-        const [legacyFiles] = await bucket.getFiles({ prefix: `vton-cache/${cleanPrefix}` });
+        // Backwards-compatible flat-prefix sweep restricted strictly to exact or hyphen-delimited keys
+        const [legacyFiles] = await bucket.getFiles({ prefix: `vton-cache/${cleanPrefix}-` });
         for (const file of legacyFiles || []) {
           if (file.name.startsWith(`vton-cache/${cleanPrefix}/`)) continue;
+          if (!file.name.startsWith(`vton-cache/${cleanPrefix}-`)) continue;
           await file.delete({ ignoreNotFound: true });
           deletedCount += 1;
         }
@@ -267,8 +268,10 @@ export function createStorageAdapter({
 
       if (vtonCacheDir && fs.existsSync(vtonCacheDir)) {
         const cacheRoot = path.resolve(vtonCacheDir);
+        const lowerPrefix = cleanPrefix.toLowerCase();
         for (const entry of fs.readdirSync(cacheRoot)) {
-          if (entry !== cleanPrefix && !entry.includes(cleanPrefix)) continue;
+          const lowerEntry = entry.toLowerCase();
+          if (lowerEntry !== lowerPrefix && !lowerEntry.startsWith(`${lowerPrefix}-`)) continue;
           const target = path.resolve(cacheRoot, entry);
           if (target.startsWith(`${cacheRoot}${path.sep}`)) {
             fs.rmSync(target, { recursive: true, force: true });

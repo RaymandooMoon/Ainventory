@@ -598,19 +598,12 @@ export async function getPermissionsForRole(db, roleCode) {
   if (code === 'guest') {
     return [...SITE_DEMO_DEFAULT_PERMISSIONS];
   }
-  try {
-    const rows = await db
-      .prepare(
-        'SELECT permission_code FROM role_permissions WHERE role_code = ? ORDER BY permission_code ASC'
-      )
-      .all(code);
-    if (rows.length > 0) {
-      return rows.map((r) => String(r.permission_code));
-    }
-  } catch {
-    // Fallback to default matrix
-  }
-  return [...(DEFAULT_ROLE_PERMISSIONS[code] || [])];
+  const rows = await db
+    .prepare(
+      'SELECT permission_code FROM role_permissions WHERE role_code = ? ORDER BY permission_code ASC'
+    )
+    .all(code);
+  return rows.map((r) => String(r.permission_code));
 }
 
 export async function getUserPermissionOverrides(db, userId) {
@@ -633,8 +626,11 @@ export async function getUserPermissionOverrides(db, userId) {
       }
     }
     return map;
-  } catch {
-    return {};
+  } catch (err) {
+    if (err?.code === '42P01' || /no such table/i.test(String(err?.message || ''))) {
+      return {};
+    }
+    throw err;
   }
 }
 
