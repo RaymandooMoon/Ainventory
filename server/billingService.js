@@ -408,9 +408,7 @@ export async function confirmCheckoutPayment(
 
   const nowMs = Date.now();
   const nowIso = new Date(nowMs).toISOString();
-  const periodEndIso = new Date(
-    nowMs + (plan.durationDays || 30) * 24 * 60 * 60 * 1000
-  ).toISOString();
+  const durationMs = (plan.durationDays || 30) * 24 * 60 * 60 * 1000;
 
   let wasAlreadyProcessed = false;
   let wasReusedPayment = false;
@@ -429,6 +427,17 @@ export async function confirmCheckoutPayment(
         }
       }
 
+      const existingEndRow = await txDb
+        .prepare(
+          `SELECT MAX(current_period_end) AS max_end
+           FROM subscriptions
+           WHERE user_id = ? AND status IN ('active', 'canceled') AND current_period_end IS NOT NULL`
+        )
+        .get(Number(subRow.user_id));
+      const existingEndMs = parseIsoMs(existingEndRow?.max_end);
+      const periodAnchorMs = Number.isFinite(existingEndMs) && existingEndMs > nowMs ? existingEndMs : nowMs;
+      const periodEndIso = new Date(periodAnchorMs + durationMs).toISOString();
+
       const subUpd = await txDb
         .prepare(
           `UPDATE subscriptions
@@ -446,6 +455,14 @@ export async function confirmCheckoutPayment(
         doneErr.code = 'ALREADY_PROCESSED';
         throw doneErr;
       }
+
+      await txDb
+        .prepare(
+          `UPDATE subscriptions
+           SET status = 'superseded', updated_at = ?
+           WHERE user_id = ? AND status = 'active' AND id != ?`
+        )
+        .run(nowIso, Number(subRow.user_id), subRow.id);
 
       await txDb
         .prepare(
@@ -525,6 +542,59 @@ export function verifyPortoneWebhookSignature(rawBody, signatureHeader) {
   return crypto.timingSafeEqual(expectedBuf, providedBuf);
 }
 
+async function applyRefundWebhookRevocation(db, { subRow, eventId, eventType, payload }) {
+  const nowIso = new Date().toISOString();
+  const uid = Number(subRow.user_id);
+  await db.transaction(async (txDb) => {
+    await txDb
+      .prepare(
+        `UPDATE subscriptions
+         SET status = 'refunded', canceled_at = COALESCE(canceled_at, ?), updated_at = ?
+         WHERE id = ?`
+      )
+      .run(nowIso, nowIso, subRow.id);
+
+    await txDb
+      .prepare(
+        `INSERT INTO payment_events (event_id, provider, event_type, user_id, order_id, amount_krw, status, payload_json, processed_at)
+         VALUES (?, ?, ?, ?, ?, ?, 'processed', ?, ?)`
+      )
+      .run(
+        eventId,
+        subRow.provider || 'toss_portone',
+        eventType,
+        uid,
+        subRow.order_id,
+        Math.max(0, Number(payload.amountKrw || payload.amount || subRow.amount_krw || 0)),
+        JSON.stringify(payload).slice(0, 2000),
+        nowIso
+      );
+
+    const otherEntitled = await txDb
+      .prepare(
+        `SELECT current_period_end FROM subscriptions
+         WHERE user_id = ? AND id != ? AND status IN ('active', 'canceled') AND current_period_end > ?
+         ORDER BY current_period_end DESC LIMIT 1`
+      )
+      .get(uid, subRow.id, nowIso);
+
+    if (otherEntitled?.current_period_end) {
+      await txDb
+        .prepare("UPDATE users SET subscription_expires_at = ? WHERE id = ? AND role != 'admin'")
+        .run(otherEntitled.current_period_end, uid);
+    } else {
+      await txDb
+        .prepare(
+          `UPDATE users
+           SET subscription_tier = 'free', subscription_source = 'refunded', subscription_expires_at = NULL
+           WHERE id = ? AND role != 'admin'`
+        )
+        .run(uid);
+    }
+  });
+  return { ok: true, idempotent: false, refunded: true, subscription: await getUserSubscriptionStatus(db, uid) };
+}
+
 export async function processPortoneWebhookEvent(db, payload = {}) {
   await ensureLazy(db);
   const eventId = String(
@@ -544,6 +614,13 @@ export async function processPortoneWebhookEvent(db, payload = {}) {
   const eventType = String(payload.type || payload.eventType || 'Transaction.Paid').trim();
   const orderId = String(payload.orderId || payload.data?.orderId || '').trim();
   const paymentKey = String(payload.paymentId || payload.paymentKey || payload.data?.paymentId || '').trim();
+
+  if (orderId && /refund|cancel|revok|chargeback/i.test(eventType)) {
+    const subRow = await db.prepare('SELECT * FROM subscriptions WHERE order_id = ?').get(orderId);
+    if (subRow) {
+      return applyRefundWebhookRevocation(db, { subRow, eventId, eventType, payload });
+    }
+  }
 
   if (orderId && /paid|confirmed|completed/i.test(eventType)) {
     const subRow = await db.prepare('SELECT * FROM subscriptions WHERE order_id = ?').get(orderId);
@@ -575,10 +652,268 @@ export async function processPortoneWebhookEvent(db, payload = {}) {
   return { ok: true, idempotent: false };
 }
 
-export async function cancelUserSubscription(db, userId) {
+const SPECIAL_NON_PAID_SOURCES = new Set(['cbt_free', 'trial', 'promo', 'comp', 'gift', 'admin_grant', 'admin']);
+
+function formatSubscriptionRow(row) {
+  if (!row) return null;
+  return {
+    id: row.id,
+    planKey: row.plan_key,
+    billingCycle: row.billing_cycle,
+    provider: row.provider,
+    orderId: row.order_id,
+    status: row.status,
+    amountKrw: Number(row.amount_krw || 0),
+    currentPeriodStart: row.current_period_start || null,
+    currentPeriodEnd: row.current_period_end || null,
+    canceledAt: row.canceled_at || null,
+  };
+}
+
+function parseIsoMs(rawIso) {
+  if (!rawIso) return NaN;
+  return Date.parse(String(rawIso));
+}
+
+function selectPaidSubscriptions(paidRows, pendingOrder, nowMs) {
+  const byLatestEnd = (a, b) => parseIsoMs(b.current_period_end) - parseIsoMs(a.current_period_end);
+  const unexpiredActive = paidRows
+    .filter((row) => row.status === 'active' && parseIsoMs(row.current_period_end) > nowMs)
+    .sort(byLatestEnd);
+  const unexpiredCanceled = paidRows
+    .filter((row) => row.status === 'canceled' && parseIsoMs(row.current_period_end) > nowMs)
+    .sort(byLatestEnd);
+  // Prefer any live unexpired active subscription over a canceled grace row (H2)
+  const entitledSub = unexpiredActive[0] || unexpiredCanceled[0] || null;
+  const maxUnexpiredEnd = [...unexpiredActive, ...unexpiredCanceled].sort(byLatestEnd)[0]?.current_period_end || null;
+  return {
+    entitledSub,
+    effectiveExpiresAt: maxUnexpiredEnd,
+    latestPaidSub: paidRows[0] || null,
+    pendingOrder: pendingOrder || null,
+  };
+}
+
+async function syncExpiredEntitlementIfNeeded(db, userRow, paidRows, nowIso, nowMs) {
+  const uid = Number(userRow?.id || 0);
+  if (!uid || String(userRow?.role || '').trim().toLowerCase() === 'admin') return;
+  const hasActiveToExpire = paidRows.some(
+    (row) => row.status === 'active' && Number.isFinite(parseIsoMs(row.current_period_end)) && parseIsoMs(row.current_period_end) <= nowMs
+  );
+  if (hasActiveToExpire) {
+    await db
+      .prepare(
+        `UPDATE subscriptions
+         SET status = 'expired', updated_at = ?
+         WHERE user_id = ? AND status = 'active' AND current_period_end IS NOT NULL AND current_period_end <= ?`
+      )
+      .run(nowIso, uid, nowIso)
+      .catch(() => {});
+  }
+  const rawTier = String(userRow?.subscription_tier || 'free').trim().toLowerCase();
+  if (rawTier === 'premium' || rawTier === 'pro') {
+    // M4: Guard against overwriting a concurrent fresh grant or checkout confirmation
+    const seenExp = userRow?.subscription_expires_at ?? null;
+    await db
+      .prepare(
+        `UPDATE users
+         SET subscription_tier = 'free'
+         WHERE id = ? AND role != 'admin'
+           AND ((? IS NULL AND subscription_expires_at IS NULL) OR subscription_expires_at = ?)
+           AND NOT EXISTS (
+             SELECT 1 FROM subscriptions
+             WHERE user_id = ? AND status IN ('active', 'canceled') AND current_period_end > ?
+           )`
+      )
+      .run(uid, seenExp, seenExp, uid, nowIso)
+      .catch(() => {});
+  }
+}
+
+function buildNonPaidOrExpiredPayload({ userRow, latestPaidSub, baseFields, nowMs }) {
+  const rawTier = String(userRow?.subscription_tier || 'free').trim().toLowerCase();
+  const rawSource = String(userRow?.subscription_source || '').trim().toLowerCase();
+  const userExpiresAt = userRow?.subscription_expires_at || null;
+  const userExpiresMs = parseIsoMs(userExpiresAt);
+  const hasPremiumFlag = rawTier === 'premium' || rawTier === 'pro';
+  const hasUnexpiredUserDate = Number.isFinite(userExpiresMs) && userExpiresMs > nowMs;
+  const hasExpiredUserDate = Number.isFinite(userExpiresMs) && userExpiresMs <= nowMs;
+
+  if (hasPremiumFlag && SPECIAL_NON_PAID_SOURCES.has(rawSource) && !hasExpiredUserDate) {
+    return {
+      ...baseFields,
+      tier: 'premium',
+      isPremium: true,
+      entitlementSource: rawSource === 'cbt_free' ? 'cbt_free' : 'special',
+      activePlanKey: rawSource === 'cbt_free' ? 'cbt_free' : 'pro_monthly',
+      status: 'active',
+      cancelAtPeriodEnd: false,
+      canceledAt: null,
+      expiresAt: userExpiresAt,
+      isExpired: false,
+    };
+  }
+  if (
+    hasPremiumFlag &&
+    !latestPaidSub &&
+    (hasUnexpiredUserDate || (!userExpiresAt && rawSource !== 'canceled' && rawSource !== 'refunded'))
+  ) {
+    return {
+      ...baseFields,
+      tier: 'premium',
+      isPremium: true,
+      entitlementSource: rawSource ? 'paid' : 'special',
+      activePlanKey: 'pro_monthly',
+      status: 'active',
+      cancelAtPeriodEnd: false,
+      canceledAt: null,
+      expiresAt: userExpiresAt,
+      isExpired: false,
+    };
+  }
+  const expiredAt = latestPaidSub?.current_period_end || userExpiresAt || null;
+  const isExpired = Boolean(
+    hasExpiredUserDate ||
+      (latestPaidSub?.current_period_end && parseIsoMs(latestPaidSub.current_period_end) <= nowMs)
+  );
+  return {
+    ...baseFields,
+    tier: 'free',
+    isPremium: false,
+    entitlementSource: 'none',
+    activePlanKey: 'free',
+    status:
+      latestPaidSub?.status === 'refunded'
+        ? 'refunded'
+        : latestPaidSub?.status === 'canceled'
+          ? 'canceled'
+          : isExpired
+            ? 'expired'
+            : 'free',
+    cancelAtPeriodEnd: false,
+    canceledAt: latestPaidSub?.canceled_at || null,
+    expiresAt: expiredAt,
+    isExpired,
+  };
+}
+
+function buildEffectiveSubscriptionPayload({
+  userRow,
+  entitledSub,
+  effectiveExpiresAt,
+  latestPaidSub,
+  pendingOrder,
+  nowMs,
+}) {
+  const isAdmin = String(userRow?.role || '').trim().toLowerCase() === 'admin';
+  const userExpiresAt = userRow?.subscription_expires_at || null;
+  const baseFields = {
+    subscriptionSource: userRow?.subscription_source || (isAdmin ? 'admin' : null),
+    premiumUpgradedAt: userRow?.premium_upgraded_at || null,
+    latestSubscription: formatSubscriptionRow(entitledSub || latestPaidSub || pendingOrder),
+    activeSubscription: formatSubscriptionRow(entitledSub),
+    pendingOrder: formatSubscriptionRow(pendingOrder),
+  };
+
+  if (isAdmin) {
+    return {
+      ...baseFields,
+      tier: 'premium',
+      isPremium: true,
+      entitlementSource: 'admin',
+      activePlanKey: entitledSub?.plan_key || 'pro_monthly',
+      status: entitledSub?.status || 'active',
+      cancelAtPeriodEnd: Boolean(entitledSub?.status === 'canceled'),
+      canceledAt: entitledSub?.canceled_at || null,
+      expiresAt: effectiveExpiresAt || entitledSub?.current_period_end || userExpiresAt,
+      isExpired: false,
+    };
+  }
+  if (entitledSub) {
+    return {
+      ...baseFields,
+      tier: 'premium',
+      isPremium: true,
+      entitlementSource: 'paid',
+      activePlanKey: entitledSub.plan_key || 'pro_monthly',
+      status: entitledSub.status,
+      cancelAtPeriodEnd: entitledSub.status === 'canceled',
+      canceledAt: entitledSub.canceled_at || null,
+      expiresAt: effectiveExpiresAt || entitledSub.current_period_end || userExpiresAt,
+      isExpired: false,
+    };
+  }
+  return buildNonPaidOrExpiredPayload({ userRow, latestPaidSub, baseFields, nowMs });
+}
+
+/**
+ * Single authoritative source of truth for subscription entitlement, expiry
+ * boundary (`nowMs >= Date.parse(expiresAt)` -> `free`), cancel grace period,
+ * pending-order isolation, and admin/cbt_free grant separation.
+ */
+export async function resolveEffectiveSubscription(
+  db,
+  userRowOrId,
+  { nowMs = Date.now(), syncExpired = true } = {}
+) {
+  await ensureLazy(db);
+  const uid = typeof userRowOrId === 'object' && userRowOrId !== null
+    ? Number(userRowOrId.id || 0)
+    : Number(userRowOrId || 0);
+  const inputRow = typeof userRowOrId === 'object' && userRowOrId !== null ? userRowOrId : null;
+  let userRow = inputRow;
+  if (uid > 0 && (!userRow || userRow.subscription_expires_at === undefined)) {
+    const dbRow = await db
+      .prepare(
+        'SELECT id, role, subscription_tier, subscription_source, premium_upgraded_at, subscription_expires_at FROM users WHERE id = ?'
+      )
+      .get(uid);
+    // M5: Preserve caller RBAC role override when reloading missing columns from users
+    userRow = dbRow ? { ...dbRow, ...(inputRow?.role ? { role: inputRow.role } : {}) } : inputRow;
+  }
+  // M6: Query paid history and latest pending order separately so abandoned checkouts never hide active subs
+  const [paidRows, pendingOrder] = uid > 0
+    ? await Promise.all([
+        db
+          .prepare(
+            `SELECT * FROM subscriptions
+             WHERE user_id = ? AND status IN ('active', 'canceled', 'expired', 'refunded')
+             ORDER BY id DESC LIMIT 20`
+          )
+          .all(uid),
+        db
+          .prepare(
+            `SELECT * FROM subscriptions
+             WHERE user_id = ? AND status = 'pending'
+             ORDER BY id DESC LIMIT 1`
+          )
+          .get(uid),
+      ])
+    : [[], null];
+
+  const { entitledSub, effectiveExpiresAt, latestPaidSub } = selectPaidSubscriptions(
+    paidRows,
+    pendingOrder,
+    nowMs
+  );
+  const resolved = buildEffectiveSubscriptionPayload({
+    userRow,
+    entitledSub,
+    effectiveExpiresAt,
+    latestPaidSub,
+    pendingOrder,
+    nowMs,
+  });
+  if (syncExpired && !resolved.isPremium && resolved.isExpired) {
+    await syncExpiredEntitlementIfNeeded(db, userRow, paidRows, new Date(nowMs).toISOString(), nowMs);
+  }
+  return resolved;
+}
+
+export async function cancelUserSubscription(db, userId, { nowMs = Date.now() } = {}) {
   await ensureLazy(db);
   const uid = Number(userId);
-  const nowIso = new Date().toISOString();
+  const nowIso = new Date(nowMs).toISOString();
 
   await db.transaction(async (txDb) => {
     await txDb
@@ -591,59 +926,41 @@ export async function cancelUserSubscription(db, userId) {
       )
       .run(nowIso, nowIso, uid);
 
-    await txDb
+    const graceRow = await txDb
       .prepare(
-        `UPDATE users
-         SET subscription_tier = 'free',
-             subscription_source = 'canceled'
-         WHERE id = ? AND role != 'admin'`
+        `SELECT current_period_end
+         FROM subscriptions
+         WHERE user_id = ? AND status = 'canceled' AND current_period_end IS NOT NULL
+         ORDER BY current_period_end DESC
+         LIMIT 1`
       )
-      .run(uid);
+      .get(uid);
+
+    const graceEndIso = graceRow?.current_period_end || null;
+    if (graceEndIso && parseIsoMs(graceEndIso) > nowMs) {
+      await txDb
+        .prepare(
+          `UPDATE users
+           SET subscription_tier = 'premium',
+               subscription_expires_at = ?
+           WHERE id = ? AND role != 'admin'`
+        )
+        .run(graceEndIso, uid);
+    } else {
+      await txDb
+        .prepare(
+          `UPDATE users
+           SET subscription_tier = 'free',
+               subscription_source = 'canceled'
+           WHERE id = ? AND role != 'admin'`
+        )
+        .run(uid);
+    }
   });
 
-  return getUserSubscriptionStatus(db, uid);
+  return resolveEffectiveSubscription(db, uid, { nowMs, syncExpired: true });
 }
 
-export async function getUserSubscriptionStatus(db, userId) {
-  await ensureLazy(db);
-  const uid = Number(userId);
-  const userRow = await db
-    .prepare(
-      'SELECT id, role, subscription_tier, subscription_source, premium_upgraded_at, subscription_expires_at FROM users WHERE id = ?'
-    )
-    .get(uid);
-
-  const latestSub = await db
-    .prepare(
-      `SELECT * FROM subscriptions
-       WHERE user_id = ?
-       ORDER BY id DESC
-       LIMIT 1`
-    )
-    .get(uid);
-
-  const rawTier = String(userRow?.subscription_tier || 'free').trim().toLowerCase();
-  const isPro = userRow?.role === 'admin' || rawTier === 'premium' || rawTier === 'pro';
-
-  return {
-    tier: isPro ? 'premium' : 'free',
-    isPremium: isPro,
-    subscriptionSource: userRow?.subscription_source || null,
-    premiumUpgradedAt: userRow?.premium_upgraded_at || null,
-    expiresAt: userRow?.subscription_expires_at || latestSub?.current_period_end || null,
-    activePlanKey: isPro ? latestSub?.plan_key || 'pro_monthly' : 'free',
-    latestSubscription: latestSub
-      ? {
-          id: latestSub.id,
-          planKey: latestSub.plan_key,
-          billingCycle: latestSub.billing_cycle,
-          provider: latestSub.provider,
-          orderId: latestSub.order_id,
-          status: latestSub.status,
-          amountKrw: Number(latestSub.amount_krw || 0),
-          currentPeriodEnd: latestSub.current_period_end || null,
-          canceledAt: latestSub.canceled_at || null,
-        }
-      : null,
-  };
+export async function getUserSubscriptionStatus(db, userId, { nowMs = Date.now() } = {}) {
+  return resolveEffectiveSubscription(db, userId, { nowMs, syncExpired: true });
 }

@@ -51,6 +51,7 @@ interface BillingStatusResponse {
     activePlanKey: string;
     subscriptionSource?: string | null;
     expiresAt?: string | null;
+    cancelAtPeriodEnd?: boolean;
   };
 }
 
@@ -84,7 +85,12 @@ export default function ProSubscriptionModal({
   const [statusMessage, setStatusMessage] = useState<string>('');
   const [isNativeShell, setIsNativeShell] = useState<boolean>(false);
 
-  const isPro = Boolean(user?.isPremium || billingStatus?.subscription?.isPremium);
+  const isPro = billingStatus?.subscription
+    ? Boolean(billingStatus.subscription.isPremium)
+    : Boolean(user?.isPremium);
+  const cancelAtPeriodEnd = Boolean(
+    billingStatus?.subscription?.cancelAtPeriodEnd ?? user?.cancelAtPeriodEnd
+  );
   const cbtFreeAvailable =
     billingStatus?.providerConfig?.cbtFreeUpgradeAvailable ??
     user?.cbtFreeUpgradeAvailable !== false;
@@ -344,14 +350,31 @@ export default function ProSubscriptionModal({
     setStatusMessage('');
     try {
       // oxlint-disable-next-line typescript/no-explicit-any
-      const res = await apiFetch<{ ok?: boolean; user?: Record<string, any> }>('/billing/cancel', {
+      const res = await apiFetch<{
+        ok?: boolean;
+        user?: Record<string, any>;
+        subscription?: { cancelAtPeriodEnd?: boolean; expiresAt?: string | null };
+      }>('/billing/cancel', {
         method: 'POST',
         body: JSON.stringify({}),
       });
       if (res?.user) onUserUpdated?.(res.user);
       await loadSnapshot();
       triggerHaptic('selection');
-      const msg = tx(lang, 'Pro 구독 해지가 완료되었어요.', 'Your Pro plan has been canceled.');
+      const graceEnd = res?.subscription?.expiresAt
+        ? String(res.subscription.expiresAt).slice(0, 10)
+        : '';
+      const msg = res?.subscription?.cancelAtPeriodEnd
+        ? tx(
+            lang,
+            graceEnd
+              ? `구독 해지가 예약되었어요. ${graceEnd}까지 Pro 혜택을 계속 이용할 수 있어요.`
+              : '구독 해지가 예약되었어요. 이번 이용 기간 종료일까지 Pro 혜택을 계속 이용할 수 있어요.',
+            graceEnd
+              ? `Cancellation scheduled. Your Pro access continues through ${graceEnd}.`
+              : 'Cancellation scheduled. Your Pro access continues through the end of this billing period.'
+          )
+        : tx(lang, 'Pro 구독 해지가 완료되었어요.', 'Your Pro plan has been canceled.');
       setStatusMessage(msg);
       showToast?.(msg);
     } catch (err) {
@@ -710,11 +733,23 @@ export default function ProSubscriptionModal({
               type="button"
               className="pro-cta-secondary"
               data-pro-cancel-btn="true"
-              disabled={Boolean(busyAction)}
+              disabled={Boolean(busyAction) || cancelAtPeriodEnd}
               onClick={() => void handleCancelPlan()}
             >
               {busyAction === 'cancel' ? <Loader2 size={14} className="animate-spin" /> : null}
-              <span>{tx(lang, '구독 해지하기', 'Cancel Subscription')}</span>
+              <span>
+                {cancelAtPeriodEnd
+                  ? tx(
+                      lang,
+                      billingStatus?.subscription?.expiresAt
+                        ? `해지 예약됨 (${String(billingStatus.subscription.expiresAt).slice(0, 10)}까지 이용 가능)`
+                        : '구독 해지 예약됨',
+                      billingStatus?.subscription?.expiresAt
+                        ? `Cancellation Scheduled (Active through ${String(billingStatus.subscription.expiresAt).slice(0, 10)})`
+                        : 'Cancellation Scheduled'
+                    )
+                  : tx(lang, '구독 해지하기', 'Cancel Subscription')}
+              </span>
             </button>
           )}
 

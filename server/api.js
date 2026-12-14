@@ -82,6 +82,7 @@ import {
   ensureBillingTables,
   getBillingProviderConfig,
   processPortoneWebhookEvent,
+  resolveEffectiveSubscription,
   verifyPortoneWebhookSignature,
 } from './billingService.js';
 import {
@@ -386,9 +387,12 @@ export async function formatUserPayload(u) {
     }
   }
   const onboarding = computeOnboardingSummary(u);
-  const rawSubTier = String(u.subscription_tier || 'free').trim().toLowerCase();
-  const isPremium = rbac.roleCode === 'admin' || rawSubTier === 'premium' || rawSubTier === 'pro';
-  const subscriptionTier = isPremium ? 'premium' : 'free';
+  const effectiveSub = await resolveEffectiveSubscription(db, {
+    ...u,
+    role: rbac.roleCode,
+  });
+  const isPremium = effectiveSub.isPremium;
+  const subscriptionTier = effectiveSub.tier;
   const cbtFreeUpgradeAvailable = process.env.CBT_FREE_PREMIUM_UPGRADE !== '0';
 
   return {
@@ -404,7 +408,10 @@ export async function formatUserPayload(u) {
     isSiteDemo: rbac.roleCode === SITE_DEMO_ROLE_CODE,
     subscriptionTier,
     isPremium,
-    subscriptionSource: u.subscription_source || (rbac.roleCode === 'admin' ? 'admin' : null),
+    subscriptionSource: effectiveSub.subscriptionSource,
+    subscriptionExpiresAt: effectiveSub.expiresAt || null,
+    cancelAtPeriodEnd: Boolean(effectiveSub.cancelAtPeriodEnd),
+    activePlanKey: effectiveSub.activePlanKey,
     premiumUpgradedAt: u.premium_upgraded_at || null,
     cbtFreeUpgradeAvailable,
     authProvider: u.auth_provider || 'email',

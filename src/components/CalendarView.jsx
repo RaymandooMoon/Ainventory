@@ -326,20 +326,29 @@ export default function CalendarView({
     note,
   }) => {
     if (!guardUserPermission(user, 'btn:calendar:log_wear')) return;
+    const selectedItemIds = Array.isArray(item_ids)
+      ? Array.from(new Set(item_ids.map(Number).filter((n) => Number.isFinite(n) && n > 0)))
+      : [];
+    const hasOutfit = Number.isFinite(Number(outfit_id)) && Number(outfit_id) > 0;
+    if (selectedItemIds.length === 0 && !hasOutfit) {
+      showToast?.(
+        tx(
+          lang,
+          '착용한 옷이나 코디를 1개 이상 선택해 주세요.',
+          'Please select at least one item or outfit.'
+        )
+      );
+      return;
+    }
     setSaving(true);
     try {
-      const fallbackItemIds =
-        Array.isArray(item_ids) && item_ids.length > 0
-          ? item_ids
-          : garments.slice(0, 2).map((g) => Number(g.id));
-
       if (existingEntry) {
         await apiFetch(`/calendar/${existingEntry.id}`, {
           method: 'PATCH',
           body: JSON.stringify({
             worn_date,
-            outfit_id,
-            item_ids: fallbackItemIds,
+            outfit_id: hasOutfit ? Number(outfit_id) : null,
+            item_ids: selectedItemIds,
             status,
             weather_summary,
             temp_c,
@@ -352,8 +361,8 @@ export default function CalendarView({
           body: JSON.stringify({
             closet_owner: activeCloset || 'sample',
             worn_date,
-            outfit_id,
-            item_ids: fallbackItemIds,
+            outfit_id: hasOutfit ? Number(outfit_id) : null,
+            item_ids: selectedItemIds,
             status,
             weather_summary,
             temp_c,

@@ -181,8 +181,12 @@ describe('API: Wave 3 Hardening (Billing B1-B4, Auth A1-A3, Signed URL, Telemetr
     const statusAfterWh = await fetch(`${baseUrl}/api/billing/status`, {
       headers: { Authorization: `Bearer ${member.token}` },
     });
-    const statusJson = (await statusAfterWh.json()) as { subscription?: { tier?: string } };
-    assert.equal(statusJson.subscription?.tier, 'free');
+    const statusJson = (await statusAfterWh.json()) as {
+      subscription?: { tier?: string; status?: string; cancelAtPeriodEnd?: boolean };
+    };
+    assert.equal(statusJson.subscription?.status, 'canceled');
+    assert.equal(statusJson.subscription?.cancelAtPeriodEnd, true);
+    assert.equal(statusJson.subscription?.tier, 'premium');
 
     // Order 2 reusing Order 1's provider paymentKey must be rejected
     const co2 = await fetch(`${baseUrl}/api/billing/checkout`, {

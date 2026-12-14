@@ -20,6 +20,7 @@ import {
 } from './rbac.js';
 import { getAuthorizedClosetsForUser } from './closetService.js';
 import { checkAndConsumeAiQuota } from './aiQuotaService.js';
+import { resolveEffectiveSubscription } from './billingService.js';
 import {
   enqueueVtonJob,
   ensureVtonJobsTable,
@@ -155,7 +156,8 @@ function createRequireVtonSessionOrSample(targetDb = db) {
                u.body_shape,
                u.handedness,
                u.subscription_tier,
-               u.subscription_source
+               u.subscription_source,
+               u.subscription_expires_at
              FROM sessions s
              JOIN users u ON u.id = s.user_id
              WHERE s.token = ?`
@@ -597,10 +599,14 @@ export function createVtonRouter(options = {}) {
       const is360 = Boolean(req.vtonSynthesisParams?.turnaroundSheet);
       // Unified single-shot 4x2 VTON consumes 1 quota unit per fitting across all tiers.
       const units = 1;
+      const effectiveSub = await resolveEffectiveSubscription(targetDb, {
+        ...req.vtonAuth.userRow,
+        role: req.vtonAuth.roleCode || req.vtonAuth.userRow.role || 'member',
+      });
       const quota = await checkAndConsumeAiQuota(targetDb, {
         userId: req.vtonAuth.userRow.id,
         role: req.vtonAuth.roleCode || req.vtonAuth.userRow.role || 'member',
-        subscriptionTier: req.vtonAuth.userRow.subscription_tier || 'free',
+        subscriptionTier: effectiveSub.tier,
         feature: 'vton_synthesize',
         units,
         meta: {

@@ -29,6 +29,7 @@ import {
 } from './mcpA2uiBuilder.js';
 import { getCategoryPriceBenchmarks } from './possessionProofService.js';
 import { getProgressionSnapshot } from './progressionService.js';
+import { resolveEffectiveSubscription } from './billingService.js';
 import { SITE_DEMO_ROLE_CODE } from './rbac.js';
 
 export const MCP_PROTOCOL_VERSION = '2025-03-26';
@@ -749,9 +750,12 @@ export async function authenticateMcpBearerToken(
   if (!Number.isFinite(expiresAtMs) || expiresAtMs < nowMs) return null;
 
   const user = await db
-    .prepare('SELECT id, username, display_name, role, default_closet, subscription_tier FROM users WHERE id = ?')
+    .prepare(
+      'SELECT id, username, display_name, role, default_closet, subscription_tier, subscription_source, subscription_expires_at FROM users WHERE id = ?'
+    )
     .get(Number(row.user_id));
   if (!user || user.role === SITE_DEMO_ROLE_CODE) return null;
+  const effectiveSub = await resolveEffectiveSubscription(db, user, { nowMs });
 
   await db
     .prepare('UPDATE mcp_oauth_tokens SET last_used_at = ? WHERE token_id = ?')
@@ -764,7 +768,12 @@ export async function authenticateMcpBearerToken(
     scopes: String(row.scope || '')
       .split(/\s+/)
       .filter((s) => MCP_ALLOWED_SCOPES.includes(s)),
-    user,
+    user: {
+      ...user,
+      subscription_tier: effectiveSub.tier,
+      subscriptionTier: effectiveSub.tier,
+      isPremium: effectiveSub.isPremium,
+    },
   };
 }
 
