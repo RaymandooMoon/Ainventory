@@ -1,0 +1,264 @@
+/**
+ * server/idempotencyStore.js
+ * ---------------------------------------------------------------------------
+ * DB-backed per-(user_id, mutation_id) idempotency store for write mutations
+ * (`POST /calendar`, `/outfits`, `/garments`, `/garments/:id/wear`, `/packing-lists`).
+ * Ensures retries, multi-tab replays, and concurrent duplicate POSTs apply at
+ * most once while allowing distinct intentional actions on the same day.
+ *
+ * Compatible with SQLite (`node:sqlite` / `sql.js`) and PostgreSQL 16.
+ * Autonomous runner policy: BLOCKED.
+ */
+
+const initializedDbs = new WeakSet();
+const SAFE_MUTATION_ID_RE = /^[A-Za-z0-9_.:-]{8,128}$/;
+const POLL_INTERVAL_MS = 25;
+const MAX_POLL_ATTEMPTS = 80;
+const RETENTION_MS = 7 * 24 * 60 * 60 * 1000;
+
+export async function ensureIdempotencyTable(db) {
+  if (!db || typeof db.exec !== 'function') return;
+  await db.exec(`
+    CREATE TABLE IF NOT EXISTS api_idempotency_keys (
+      user_id INTEGER NOT NULL,
+      mutation_id TEXT NOT NULL,
+      route_key TEXT NOT NULL,
+      status_code INTEGER NOT NULL DEFAULT 0,
+      response_json TEXT NOT NULL DEFAULT '',
+      created_at TEXT NOT NULL DEFAULT (datetime('now')),
+      PRIMARY KEY (user_id, mutation_id)
+    )
+  `);
+  await db.exec(`
+    CREATE INDEX IF NOT EXISTS idx_api_idempotency_created_at
+      ON api_idempotency_keys (created_at)
+  `);
+  initializedDbs.add(db);
+}
+
+async function ensureLazy(db) {
+  if (db && typeof db === 'object' && initializedDbs.has(db)) return;
+  await ensureIdempotencyTable(db);
+}
+
+export function extractClientMutationId(req) {
+  const fromHeader = req?.headers?.['x-idempotency-key'] ?? req?.headers?.['X-Idempotency-Key'];
+  const raw = String(fromHeader || req?.body?.client_mutation_id || '').trim();
+  if (!raw || !SAFE_MUTATION_ID_RE.test(raw)) return null;
+  return raw;
+}
+
+function isUniqueConstraintViolation(err) {
+  const code = String(err?.code || '');
+  const msg = String(err?.message || '');
+  return (
+    code === '23505' ||
+    code === 'SQLITE_CONSTRAINT_PRIMARYKEY' ||
+    code === 'SQLITE_CONSTRAINT_UNIQUE' ||
+    /unique constraint failed|duplicate key value/i.test(msg)
+  );
+}
+
+async function waitForCompletedReservation(db, userId, mutationId) {
+  for (let attempt = 0; attempt < MAX_POLL_ATTEMPTS; attempt += 1) {
+    const row = await db
+      .prepare(
+        'SELECT route_key, status_code, response_json FROM api_idempotency_keys WHERE user_id = ? AND mutation_id = ?'
+      )
+      .get(userId, mutationId);
+    if (!row) return null;
+    if (Number(row.status_code) > 0) return row;
+    await new Promise((resolve) => setTimeout(resolve, POLL_INTERVAL_MS));
+  }
+  return { status_code: 0 };
+}
+
+async function pruneExpiredKeysBestEffort(db) {
+  if (Math.random() > 0.02) return;
+  try {
+    const cutoffIso = new Date(Date.now() - RETENTION_MS).toISOString();
+    await db.prepare('DELETE FROM api_idempotency_keys WHERE created_at < ?').run(cutoffIso);
+  } catch {
+    // Non-critical background prune
+  }
+}
+
+async function replayStoredResponse(res, row, routeKey) {
+  if (row.route_key && row.route_key !== routeKey) {
+    return res.status(409).json({
+      ok: false,
+      code: 'IDEMPOTENCY_KEY_CONFLICT',
+      error: '동일한 요청 ID가 다른 API 경로에 이미 사용되었습니다.',
+    });
+  }
+  let parsed = {};
+  try {
+    parsed = row.response_json ? JSON.parse(String(row.response_json)) : {};
+  } catch {
+    parsed = { ok: true };
+  }
+  res.setHeader('X-Idempotent-Replay', 'true');
+  return res.status(Number(row.status_code) || 200).json(parsed);
+}
+
+const STALE_PENDING_RESERVATION_MS = 60_000;
+
+const MAX_STORED_RESPONSE_BYTES = 64_000;
+
+async function deleteReservation(db, userId, mutationId) {
+  await db
+    .prepare('DELETE FROM api_idempotency_keys WHERE user_id = ? AND mutation_id = ?')
+    .run(userId, mutationId);
+}
+
+function serializeIdempotentBody(body) {
+  const full = JSON.stringify(body ?? {});
+  if (full.length <= MAX_STORED_RESPONSE_BYTES) return full;
+  const obj = body && typeof body === 'object' ? body : {};
+  const compact = {
+    ok: obj.ok ?? true,
+    ...(obj.id !== undefined ? { id: obj.id } : {}),
+    ...(obj.status !== undefined ? { status: obj.status } : {}),
+    ...(obj.garment?.id !== undefined ? { garment: { id: obj.garment.id } } : {}),
+    ...(obj.outfit?.id !== undefined ? { outfit: { id: obj.outfit.id } } : {}),
+    ...(obj.list?.id !== undefined ? { list: { id: obj.list.id } } : {}),
+    truncated: true,
+  };
+  return JSON.stringify(compact);
+}
+
+async function persistCompletedResponse(db, userId, mutationId, statusCode, body) {
+  const serialized = serializeIdempotentBody(body);
+  await db
+    .prepare(
+      'UPDATE api_idempotency_keys SET status_code = ?, response_json = ? WHERE user_id = ? AND mutation_id = ?'
+    )
+    .run(statusCode, serialized, userId, mutationId);
+}
+
+async function tryReserveMutation(db, userId, mutationId, routeKey) {
+  const nowIso = new Date().toISOString();
+  try {
+    await db
+      .prepare(
+        `INSERT INTO api_idempotency_keys (user_id, mutation_id, route_key, status_code, response_json, created_at)
+         VALUES (?, ?, ?, 0, '', ?)`
+      )
+      .run(userId, mutationId, routeKey, nowIso);
+    return true;
+  } catch (err) {
+    if (isUniqueConstraintViolation(err)) return false;
+    throw err;
+  }
+}
+
+async function acquireOrReplayReservation(db, { userId, mutationId, routeKey, res, attempt = 0 }) {
+  if (await tryReserveMutation(db, userId, mutationId, routeKey)) {
+    return { acquired: true };
+  }
+  const existing = await waitForCompletedReservation(db, userId, mutationId);
+  if (existing && Number(existing.status_code) > 0) {
+    await replayStoredResponse(res, existing, routeKey);
+    return { acquired: false };
+  }
+  if (!existing && attempt < 1) {
+    return acquireOrReplayReservation(db, { userId, mutationId, routeKey, res, attempt: attempt + 1 });
+  }
+  if (existing && attempt < 1) {
+    const staleRow = await db
+      .prepare('SELECT created_at FROM api_idempotency_keys WHERE user_id = ? AND mutation_id = ? AND status_code = 0')
+      .get(userId, mutationId);
+    const createdMs = staleRow?.created_at ? Date.parse(String(staleRow.created_at)) : NaN;
+    if (Number.isFinite(createdMs) && Date.now() - createdMs > STALE_PENDING_RESERVATION_MS) {
+      await db
+        .prepare(
+          'DELETE FROM api_idempotency_keys WHERE user_id = ? AND mutation_id = ? AND status_code = 0 AND created_at = ?'
+        )
+        .run(userId, mutationId, staleRow.created_at)
+        .catch(() => {});
+      return acquireOrReplayReservation(db, { userId, mutationId, routeKey, res, attempt: attempt + 1 });
+    }
+  }
+  res.status(409).json({
+    ok: false,
+    code: 'IDEMPOTENCY_IN_PROGRESS',
+    error: '동일한 요청을 처리 중입니다. 잠시 후 다시 확인해 주세요.',
+  });
+  return { acquired: false };
+}
+
+/**
+ * Wraps an Express route handler with per-(user_id, mutation_id) idempotency.
+ * `execute()` returns `{ status: number, body: Record<string, unknown> }`.
+ */
+export async function runIdempotentMutation(db, { req, res, routeKey, execute }) {
+  const mutationId = extractClientMutationId(req);
+  const userId = Number(req?.user?.id || 0);
+  if (!mutationId || !Number.isInteger(userId) || userId <= 0) {
+    const direct = await execute();
+    return res.status(direct.status).json(direct.body);
+  }
+  await ensureLazy(db);
+  void pruneExpiredKeysBestEffort(db);
+  const claim = await acquireOrReplayReservation(db, { userId, mutationId, routeKey, res });
+  if (!claim.acquired) return res;
+
+  try {
+    const result = await execute();
+    if (result.status >= 200 && result.status < 300) {
+      await persistCompletedResponse(db, userId, mutationId, result.status, result.body);
+    } else {
+      await deleteReservation(db, userId, mutationId).catch(() => {});
+    }
+    return res.status(result.status).json(result.body);
+  } catch (err) {
+    await deleteReservation(db, userId, mutationId).catch(() => {});
+    throw err;
+  }
+}
+
+/**
+ * Express middleware that enforces per-(user_id, mutation_id) idempotency on
+ * write POST endpoints. Persists only 2xx responses and releases reservations
+ * on non-2xx responses or handler errors so transient failures stay retryable.
+ */
+export function createIdempotencyMiddleware(db, routeKeyOrFn) {
+  return async function idempotencyMiddleware(req, res, next) {
+    const mutationId = extractClientMutationId(req);
+    const userId = Number(req?.user?.id || 0);
+    if (!mutationId || !Number.isInteger(userId) || userId <= 0) {
+      return next();
+    }
+    const routeKey = typeof routeKeyOrFn === 'function' ? String(routeKeyOrFn(req)) : String(routeKeyOrFn);
+    await ensureLazy(db);
+    void pruneExpiredKeysBestEffort(db);
+    const claim = await acquireOrReplayReservation(db, { userId, mutationId, routeKey, res });
+    if (!claim.acquired) return undefined;
+
+    let finalized = false;
+    const origJson = res.json.bind(res);
+    res.json = function interceptedIdempotentJson(body) {
+      if (finalized) return origJson(body);
+      finalized = true;
+      res.json = origJson;
+      const statusCode = Number(res.statusCode) || 200;
+      const settle =
+        statusCode >= 200 && statusCode < 300
+          ? persistCompletedResponse(db, userId, mutationId, statusCode, body)
+          : deleteReservation(db, userId, mutationId);
+      settle
+        .catch(() => deleteReservation(db, userId, mutationId).catch(() => {}))
+        .finally(() => {
+          if (!res.headersSent && !res.writableEnded) origJson(body);
+        });
+      return res;
+    };
+    res.once('finish', () => {
+      if (!finalized) {
+        finalized = true;
+        void deleteReservation(db, userId, mutationId).catch(() => {});
+      }
+    });
+    return next();
+  };
+}

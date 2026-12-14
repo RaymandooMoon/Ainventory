@@ -20,10 +20,17 @@ import {
   markLaundryItemsWashed,
   pushLaundryBasketToServer,
   removeFromLaundryBasket,
+  restoreLaundryBasketState,
   syncLaundryBasketWithServer,
   toggleLaundryBasketItem,
 } from '../services/laundryBasketStore.ts';
-import { apiFetch } from '../utils/api.ts';
+import {
+  apiFetch,
+  getStoredToken,
+  isCookieSessionActive,
+  isEffectivelyOffline,
+  isSampleDemoMode,
+} from '../utils/api.ts';
 import { resolveFabricCareGuide } from '../services/garmentCareAndExport.ts';
 import {
   extractRecentCalendarGarmentIds,
@@ -163,11 +170,38 @@ export default function SmartLaundryBasketModal({
   }, [activeCloset, garmentById, lang, showToast]);
 
   const handleCompleteCourse = useCallback(
-    (bucket) => {
+    async (bucket) => {
       const ids = bucket.items.map((entry) => Number(entry.garment.id));
+      const previous = loadLaundryBasket();
       const next = markLaundryItemsWashed(ids);
       setBasket(next);
-      void pushLaundryBasketToServer(activeCloset, next, apiFetch);
+
+      const isSample = isSampleDemoMode() || activeCloset === 'sample';
+      const hasSession = Boolean(getStoredToken() || isCookieSessionActive());
+      if (!isSample && hasSession && !isEffectivelyOffline()) {
+        const result = await pushLaundryBasketToServer(activeCloset, next, apiFetch);
+        if (!result.ok) {
+          setBasket(result.conflict ? result.state : restoreLaundryBasketState(previous));
+          showToast?.(
+            result.conflict
+              ? tx(
+                  lang,
+                  '다른 기기에서 세탁 바구니가 변경되어 최신 상태로 맞췄습니다. 다시 확인해 주세요.',
+                  'Your laundry basket changed on another device and was refreshed. Please try again.'
+                )
+              : tx(
+                  lang,
+                  result.error || '세탁 완료 기록을 서버에 저장하지 못했습니다. 다시 시도해 주세요.',
+                  'Could not save wash completion to the server. Please try again.'
+                )
+          );
+          return;
+        }
+        setBasket(result.state);
+      } else if (!isSample && hasSession) {
+        void pushLaundryBasketToServer(activeCloset, next, apiFetch);
+      }
+
       triggerHaptic('medium');
       showToast?.(
         tx(

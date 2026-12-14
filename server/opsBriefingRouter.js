@@ -352,7 +352,7 @@ export function registerOpsBriefingRoutes(
       }
     }
 
-    const payload = await buildHourlyCeoReportPayload({ env, now });
+    const payload = await buildHourlyCeoReportPayload({ env, now, fetchImpl });
     const delivery = await dispatchDualChannelReportEmail(payload, {
       env,
       fetchImpl,

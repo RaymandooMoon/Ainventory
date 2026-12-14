@@ -46,6 +46,7 @@ const PIPA_OPTIONAL_USER_TABLES = [
   'authenticity_submissions',
   'authenticity_payment_orders',
   'user_economy_state',
+  'api_idempotency_keys',
   'push_subscriptions',
   'notification_prefs',
 ];
@@ -251,6 +252,7 @@ async function purgeAccountTransactional(userId, closetKey, wishlistKey, userEma
         await db.prepare(`DELETE FROM ${table} WHERE closet_owner = ?`).run(purgeKey);
       }
       await deleteOptionalUserTableRow(db, 'DELETE FROM laundry_basket_items WHERE closet_owner = ?', purgeKey);
+      await deleteOptionalUserTableRow(db, 'DELETE FROM closet_laundry_meta WHERE closet_owner = ?', purgeKey);
     }
     await deleteOptionalUserTableRow(db, 'UPDATE laundry_basket_items SET updated_by_user_id = NULL WHERE updated_by_user_id = ?', userId);
     await db.prepare('DELETE FROM closet_invitations WHERE inviter_user_id = ?').run(userId);

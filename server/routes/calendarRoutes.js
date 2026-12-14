@@ -13,6 +13,7 @@
 
 import { isWishlistClosetKey } from '../closetService.js';
 import db from '../db.js';
+import { createIdempotencyMiddleware } from '../idempotencyStore.js';
 import { awardProgressionXp } from '../progressionService.js';
 import { SITE_DEMO_ROLE_CODE } from '../rbac.js';
 
@@ -112,6 +113,7 @@ export function registerCalendarRoutes(router, deps) {
     '/calendar',
     requireStrictUserAuth,
     requirePermission('calendar:write'),
+    createIdempotencyMiddleware(db, 'POST /calendar'),
     async (req, res) => {
     const todayStr = new Date().toISOString().slice(0, 10);
     const {

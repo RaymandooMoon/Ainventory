@@ -76,10 +76,10 @@ function collectLocalRecentCommits() {
   }
 }
 
-async function fetchGitHubJson(endpoint, token) {
+async function fetchGitHubJson(endpoint, token, fetchImpl = fetch) {
   if (!token) return null;
   try {
-    const res = await fetch(`https://api.github.com${endpoint}`, {
+    const res = await fetchImpl(`https://api.github.com${endpoint}`, {
       headers: {
         Accept: 'application/vnd.github+json',
         Authorization: `Bearer ${token}`,
@@ -95,12 +95,12 @@ async function fetchGitHubJson(endpoint, token) {
   }
 }
 
-async function fetchCbtFeedbackSummary(env) {
+async function fetchCbtFeedbackSummary(env, fetchImpl = fetch) {
   const baseUrl = String(env.CBT_API_BASE_URL || 'https://ainvtry.com').replace(/\/+$/, '');
   const batchToken = String(env.CBT_BATCH_API_TOKEN || '').trim();
   if (!batchToken) return null;
   try {
-    const res = await fetch(`${baseUrl}/api/cbt/feedback/health`, {
+    const res = await fetchImpl(`${baseUrl}/api/cbt/feedback/health`, {
       headers: {
         Accept: 'application/json',
         'X-CBT-Batch-Token': batchToken,
@@ -114,17 +114,25 @@ async function fetchCbtFeedbackSummary(env) {
   }
 }
 
-export async function buildHourlyCeoReportPayload({ env = process.env, now = new Date() } = {}) {
+export async function buildHourlyCeoReportPayload({
+  env = process.env,
+  now = new Date(),
+  fetchImpl = fetch,
+} = {}) {
   const repoSlug = String(env.GITHUB_REPOSITORY || 'RaymandooMoon/Ainventory').trim();
   const ghToken = String(env.GITHUB_TOKEN || '').trim();
   const kstLabel = formatKstHourLabel(now);
   const oneHourAgoIso = new Date(now.getTime() - 60 * 60 * 1000).toISOString();
 
   const [recentCommitsApi, runsApi, openPrsApi, cbtHealth] = await Promise.all([
-    fetchGitHubJson(`/repos/${repoSlug}/commits?since=${encodeURIComponent(oneHourAgoIso)}&per_page=5`, ghToken),
-    fetchGitHubJson(`/repos/${repoSlug}/actions/runs?per_page=8`, ghToken),
-    fetchGitHubJson(`/repos/${repoSlug}/pulls?state=open&per_page=5`, ghToken),
-    fetchCbtFeedbackSummary(env),
+    fetchGitHubJson(
+      `/repos/${repoSlug}/commits?since=${encodeURIComponent(oneHourAgoIso)}&per_page=5`,
+      ghToken,
+      fetchImpl
+    ),
+    fetchGitHubJson(`/repos/${repoSlug}/actions/runs?per_page=8`, ghToken, fetchImpl),
+    fetchGitHubJson(`/repos/${repoSlug}/pulls?state=open&per_page=5`, ghToken, fetchImpl),
+    fetchCbtFeedbackSummary(env, fetchImpl),
   ]);
 
   const irDeck = readJsonSafe('docs/ir-deck/ir-deck.data.json', {});

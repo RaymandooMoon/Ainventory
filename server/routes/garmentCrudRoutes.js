@@ -20,6 +20,7 @@ import db, {
   ensureNewSubcategoryMaterialSeeds,
   ensureUnderwearAndSocksSeeds,
 } from '../db.js';
+import { createIdempotencyMiddleware } from '../idempotencyStore.js';
 import {
   buildAuthoritativeOfficialGarmentData,
   resolveOfficialSnapshotForUser,
@@ -194,6 +195,7 @@ export function registerGarmentCrudRoutes(router, deps) {
     '/garments',
     requireStrictUserAuth,
     requirePermission('closet:write'),
+    createIdempotencyMiddleware(db, 'POST /garments'),
     async (req, res) => {
     const writeRate = checkRateLimit(
       `garmentwrite:${req.user?.id || req.ip || 'local'}`,

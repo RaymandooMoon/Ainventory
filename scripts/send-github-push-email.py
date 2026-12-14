@@ -280,18 +280,22 @@ def normalize_job_result(raw: str) -> tuple[str, str, str, str]:
 
 
 def compute_overall_ci_verdict(
-    web_res: str, android_res: str
+    web_res: str, android_res: str, e2e_res: str | None = None
 ) -> tuple[str, str, str, str]:
-    """Compute overall CI outcome from job results."""
+    """Compute overall CI outcome from web-verify, Playwright E2E, and Android job results."""
     w = (web_res or "").strip().lower()
     a = (android_res or "").strip().lower()
-    results = [w, a]
+    e = (e2e_res or "").strip().lower() if e2e_res is not None else None
+    results = [r for r in (w, e, a) if r is not None]
     if "failure" in results:
         return ("failure", "실패 ✗", "#dc2626", "#fef2f2")
     if "cancelled" in results:
         return ("cancelled", "취소됨 ⊘", "#d97706", "#fffbeb")
-    if w == "success" and a in ("success", "skipped"):
+    e2e_ok = e is None or e == "success"
+    if w == "success" and e2e_ok and a in ("success", "skipped"):
         return ("success", "성공 ✓", "#16a34a", "#f0fdf4")
+    if e is not None and e != "success":
+        return ("incomplete", f"검증 미완료 ({w}/{e}/{a})", "#d97706", "#fffbeb")
     return ("unknown", f"확인 필요 ({w}/{a})", "#4b5563", "#f9fafb")
 
 
@@ -475,12 +479,14 @@ def build_push_immediate_email(meta: dict[str, Any]) -> tuple[str, str, str]:
 def build_ci_summary_email(meta: dict[str, Any]) -> tuple[str, str, str]:
     repo_short = meta["repo"].split("/")[-1]
     web_raw = os.environ.get("WEB_VERIFY_RESULT", "unknown")
+    e2e_raw = os.environ.get("WEB_E2E_RESULT", "unknown")
     android_raw = os.environ.get("ANDROID_VERIFY_RESULT", "unknown")
 
     _, verdict_label, header_bg, card_tint = compute_overall_ci_verdict(
-        web_raw, android_raw
+        web_raw, android_raw, e2e_raw
     )
     _, web_label, web_bg, web_fg = normalize_job_result(web_raw)
+    _, e2e_label, e2e_bg, e2e_fg = normalize_job_result(e2e_raw)
     _, and_label, and_bg, and_fg = normalize_job_result(android_raw)
 
     subject = (
@@ -495,7 +501,8 @@ def build_ci_summary_email(meta: dict[str, Any]) -> tuple[str, str, str]:
         f"[{meta['repo']}] Push CI 검증 완료 요약 ({verdict_label})",
         "=" * 60,
         f"- 전체 결과 : {verdict_label}",
-        f"- Web 검증  : {web_label} (Lint, Typecheck, Build & Playwright E2E)",
+        f"- Web 검증  : {web_label} (Lint, Typecheck, Unit/API Tests & Build)",
+        f"- Web E2E   : {e2e_label} (Playwright Mobile WebGL 4 Shards)",
         f"- Android   : {and_label} (JVM Unit Tests, Debug APK & Firebase Test Lab)",
         f"- 브랜치    : {meta['ref_name']}",
         f"- 커밋      : {meta['short_sha']} — {meta['headline']}",
@@ -538,13 +545,19 @@ def build_ci_summary_email(meta: dict[str, Any]) -> tuple[str, str, str]:
         <div style="font-size:13px;font-weight:700;margin-bottom:10px;color:#111827;">Job별 실행 결과</div>
         <table style="width:100%;border-collapse:collapse;font-size:13px;">
           <tr>
-            <td style="padding:6px 0;color:#1f2937;font-weight:500;">1. Web Lint, Typecheck, Build &amp; E2E</td>
+            <td style="padding:6px 0;color:#1f2937;font-weight:500;">1. Web Lint, Typecheck, Unit/API Tests &amp; Build</td>
             <td style="padding:6px 0;text-align:right;">
               <span style="display:inline-block;padding:3px 10px;border-radius:999px;background:{web_bg};color:{web_fg};font-weight:700;font-size:12px;">{html.escape(web_label)}</span>
             </td>
           </tr>
           <tr>
-            <td style="padding:6px 0;color:#1f2937;font-weight:500;">2. Android Unit Tests, Debug APK &amp; FTL Robo</td>
+            <td style="padding:6px 0;color:#1f2937;font-weight:500;">2. Playwright Mobile WebGL E2E (4 Shards)</td>
+            <td style="padding:6px 0;text-align:right;">
+              <span style="display:inline-block;padding:3px 10px;border-radius:999px;background:{e2e_bg};color:{e2e_fg};font-weight:700;font-size:12px;">{html.escape(e2e_label)}</span>
+            </td>
+          </tr>
+          <tr>
+            <td style="padding:6px 0;color:#1f2937;font-weight:500;">3. Android Unit Tests, Debug APK &amp; FTL Robo</td>
             <td style="padding:6px 0;text-align:right;">
               <span style="display:inline-block;padding:3px 10px;border-radius:999px;background:{and_bg};color:{and_fg};font-weight:700;font-size:12px;">{html.escape(and_label)}</span>
             </td>
@@ -582,6 +595,51 @@ def build_ci_summary_email(meta: dict[str, Any]) -> tuple[str, str, str]:
 </body>
 </html>"""
 
+    return subject, plain_body, html_body
+
+
+def build_deploy_blocked_email(meta: dict[str, Any]) -> tuple[str, str, str]:
+    repo_short = meta["repo"].split("/")[-1]
+    target = os.environ.get("DEPLOY_TARGET", "Production").strip() or "Production"
+    target_sha = os.environ.get("DEPLOY_TARGET_SHA", "").strip() or meta["sha"]
+    short_target_sha = target_sha[:7] if target_sha else meta["short_sha"]
+    reason = os.environ.get("DEPLOY_BLOCK_REASON", "CI_NOT_SUCCESS").strip()
+    detail = (
+        os.environ.get("DEPLOY_BLOCK_DETAIL", "").strip()
+        or "동일 커밋의 필수 검증(웹 검증 + E2E)이 완료·성공하지 않아 배포를 중단했습니다."
+    )
+
+    subject = (
+        f"[{repo_short} Deploy Blocked] {target} 배포 차단 ({short_target_sha}) — {reason}"
+    )
+    plain_body = "\n".join(
+        [
+            f"[{meta['repo']}] 프로덕션 배포 차단 안내 ({target})",
+            "=" * 60,
+            f"- 대상 서비스: {target}",
+            f"- 대상 커밋  : {short_target_sha}",
+            f"- 차단 사유  : {reason}",
+            f"- 상세 내역  : {detail}",
+            f"- 확인 시각  : {meta['timestamp_str']}",
+            f"- Actions    : {meta['run_url']}",
+        ]
+    )
+    html_body = f"""<!DOCTYPE html>
+<html lang="ko">
+<body style="margin:0;padding:16px;background:#f3f4f6;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,'Noto Sans KR',sans-serif;color:#111827;">
+  <div style="max-width:640px;margin:0 auto;background:#ffffff;border:1px solid #fecaca;border-radius:12px;overflow:hidden;">
+    <div style="background:#b91c1c;color:#ffffff;padding:18px 22px;">
+      <div style="font-size:12px;opacity:0.92;letter-spacing:0.04em;text-transform:uppercase;">Production Release Gate Blocked</div>
+      <h2 style="margin:6px 0 0;font-size:18px;line-height:1.4;">{html.escape(target)} 배포가 차단되었습니다 ({html.escape(short_target_sha)})</h2>
+    </div>
+    <div style="padding:20px 22px;font-size:14px;line-height:1.6;">
+      <p style="margin:0 0 12px;"><strong>차단 사유:</strong> <code>{html.escape(reason)}</code></p>
+      <p style="margin:0 0 16px;padding:12px;background:#fef2f2;border:1px solid #fecaca;border-radius:8px;color:#7f1d1d;">{html.escape(detail)}</p>
+      <a href="{html.escape(meta['run_url'])}" style="display:inline-block;padding:10px 16px;background:#111827;color:#ffffff;text-decoration:none;border-radius:8px;font-size:13px;font-weight:600;">Actions 실행 로그 보기</a>
+    </div>
+  </div>
+</body>
+</html>"""
     return subject, plain_body, html_body
 
 
@@ -646,7 +704,7 @@ def main() -> int:
     )
     parser.add_argument(
         "--mode",
-        choices=("push_immediate", "ci_summary"),
+        choices=("push_immediate", "ci_summary", "deploy_blocked"),
         default=os.environ.get("EMAIL_MODE", "push_immediate").strip()
         or "push_immediate",
         help="Notification mode (default: env EMAIL_MODE or push_immediate)",
@@ -663,6 +721,8 @@ def main() -> int:
 
     if args.mode == "ci_summary":
         subject, plain_body, html_body = build_ci_summary_email(meta)
+    elif args.mode == "deploy_blocked":
+        subject, plain_body, html_body = build_deploy_blocked_email(meta)
     else:
         subject, plain_body, html_body = build_push_immediate_email(meta)
 

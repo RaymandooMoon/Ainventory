@@ -11,9 +11,11 @@ import {
   applyOptimisticLocalMutation,
   clearUserSessionOfflineCache,
   flushOfflineQueue,
+  generateClientMutationId,
   getQueuedMutationCount,
   readCachedResponse,
   setOfflineUserScope,
+  waitForOfflineSyncSettled,
   writeCachedResponse,
 } from './offlineSync.ts';
 import { resolveApiRuntimeConfig } from './apiRuntimeConfig.ts';
@@ -716,12 +718,16 @@ export async function apiFetch<T = Record<string, unknown>>(
       return coerceApiPayload<T>({ ...localData, _fromOfflineCache: true });
     }
     try {
-      // Flush any queued offline mutations BEFORE fetching & overwriting GET cache
-      // (skip in read-only live embed sessions so IndexedDB never stalls initial studio loading)
+      // Wait for any in-flight flush & drain queued offline mutations BEFORE fetching
+      // so post-reconnect GETs never read empty server state or clobber local cache.
+      let remainingQueuedAfterFlush = 0;
       if (!sampleDemo && !isLiveAppEmbedSession() && (getStoredToken() || isCookieSessionActive())) {
+        await waitForOfflineSyncSettled();
         const queuedCount = await getQueuedMutationCount().catch(() => 0);
         if (queuedCount > 0) {
           await flushPendingOfflineSync().catch(() => 0);
+          await waitForOfflineSyncSettled();
+          remainingQueuedAfterFlush = await getQueuedMutationCount().catch(() => 0);
         }
       }
       let data = await rawNetworkFetch(path, options);
@@ -736,7 +742,13 @@ export async function apiFetch<T = Record<string, unknown>>(
           fetchedAt: Date.now(),
         };
       }
-      if (!skipStaleIdbCache) {
+      if (!skipStaleIdbCache && remainingQueuedAfterFlush > 0) {
+        const pendingCached = await readCachedResponse<Record<string, unknown>>(cacheKey);
+        if (pendingCached) {
+          return coerceApiPayload<T>({ ...pendingCached, _fromOfflineCache: true });
+        }
+      }
+      if (!skipStaleIdbCache && remainingQueuedAfterFlush === 0) {
         writeCachedResponse(cacheKey, data).catch(() => {});
       }
       return coerceApiPayload<T>(data);
@@ -837,9 +849,27 @@ export async function apiFetch<T = Record<string, unknown>>(
       isBackendUnavailable: true,
     });
   }
+  const isIdempotentPost =
+    method === 'POST' &&
+    (path === '/calendar' ||
+      path === '/outfits' ||
+      path === '/garments' ||
+      path === '/packing-lists' ||
+      /^\/garments\/-?\d+\/wear$/.test(path));
+  const clientMutationId = isIdempotentPost
+    ? String(
+        options.headers?.['X-Idempotency-Key'] ||
+          options.headers?.['x-idempotency-key'] ||
+          generateClientMutationId()
+      )
+    : undefined;
+  const writeOptions: ApiRequestOptions = clientMutationId
+    ? { ...options, headers: { ...(options.headers || {}), 'X-Idempotency-Key': clientMutationId } }
+    : options;
+
   if (!isAuthEndpoint && !isProfileConfigEndpoint && !isAiEndpoint && isBrowserOffline) {
     return coerceApiPayload<T>(
-      await applyOptimisticLocalMutation(path, method, options.body, true)
+      await applyOptimisticLocalMutation(path, method, options.body, true, clientMutationId)
     );
   }
   if (isProfileConfigEndpoint && isBrowserOffline) {
@@ -847,7 +877,7 @@ export async function apiFetch<T = Record<string, unknown>>(
   }
 
   try {
-    const data = await rawNetworkFetch(path, options);
+    const data = await rawNetworkFetch(path, writeOptions);
     return coerceApiPayload<T>(data);
   } catch (err) {
     if (isAiEndpoint) {
@@ -866,7 +896,7 @@ export async function apiFetch<T = Record<string, unknown>>(
         return coerceApiPayload<T>(res);
       }
       return coerceApiPayload<T>(
-        await applyOptimisticLocalMutation(path, method, options.body, true)
+        await applyOptimisticLocalMutation(path, method, options.body, true, clientMutationId)
       );
     }
     throw err;
