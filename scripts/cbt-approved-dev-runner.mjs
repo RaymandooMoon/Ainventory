@@ -66,7 +66,7 @@ const BLOCKED_EDIT_PATTERNS = [
   /^\.env/,
   /^Dockerfile$/,
   /^wrangler\.jsonc$/,
-  /^server\/(api|start|cors|rbac|googleOAuthService|billingService|billingAndAccountRouter|cbtGateService|cbtFeedbackService|cbtApprovalService|opsBriefingRouter|storageAdapter|dbAdapter|db|garmentMediaHelpers|idempotencyStore)\.js$/,
+  /^server\/(api|start|cors|rbac|googleOAuthService|billingService|billingAndAccountRouter|cbtGateService|cbtFeedbackService|cbtApprovalService|opsBriefingRouter|storageAdapter|dbAdapter|db|garmentMediaHelpers|idempotencyStore|economyLedgerService|economyLedgerValidation)\.js$/,
   /^server\/routes\/(?:auth|admin|maps|newsletter)[A-Za-z0-9_-]*\.js$/,
   /^src\/utils\/accessControl\.ts$/,
   /secret|credential|private_key/i,

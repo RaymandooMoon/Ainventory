@@ -2,8 +2,10 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { Dispatch, MutableRefObject, SetStateAction } from 'react';
 import {
   buildEconomyCloudPayload,
+  createEconomyTxId,
   mergeRemoteEconomyState,
   shouldPushMergedEconomyToCloud,
+  type CloudEconomyRemoteState,
 } from '../../services/economyCloudSync.ts';
 import { guardUserPermission } from '../../utils/accessControl.ts';
 import { apiFetch } from '../../utils/api.ts';
@@ -92,14 +94,22 @@ export interface UseStudioStageEconomyResult {
 }
 
 interface EconomyCloudResponse {
-  readonly state?: Partial<StageEconomyState> | null;
-  readonly economy?: Partial<StageEconomyState> | null;
+  readonly state?: CloudEconomyRemoteState | null;
+  readonly economy?: CloudEconomyRemoteState | null;
+}
+
+interface EconomyTxPayloadSpec {
+  readonly txType: 'gacha_draw' | 'gacha_multi_draw' | 'prism_draw';
+  readonly usedFreeDraw?: boolean;
+  readonly eventDate?: string;
+  readonly drawCount?: number;
+  readonly prismTier?: GuaranteedPrismTier;
 }
 
 interface HydrateMemberEconomyParams {
   readonly isCancelled: () => boolean;
   readonly hydratedRef: MutableRefObject<boolean>;
-  readonly putQueueRef: MutableRefObject<Promise<unknown>>;
+  readonly latestVersionRef: MutableRefObject<number>;
   readonly setEconomyState: Dispatch<SetStateAction<StageEconomyState>>;
 }
 
@@ -198,10 +208,25 @@ export function toStoreSingleDrawResult(outcome: GachaRollOutcome): StoreSingleD
   };
 }
 
+function adoptAuthoritativeServerEconomy(
+  remote: CloudEconomyRemoteState | null | undefined,
+  latestVersionRef: MutableRefObject<number>,
+  setEconomyState: Dispatch<SetStateAction<StageEconomyState>>,
+  isCancelled: () => boolean = () => false
+): void {
+  if (!remote || isCancelled()) return;
+  const reconciled = mergeRemoteEconomyState(loadStoredEconomyState(), remote);
+  const saved = saveStoredEconomyState(reconciled);
+  if (typeof saved.version === 'number') {
+    latestVersionRef.current = saved.version;
+  }
+  if (!isCancelled()) setEconomyState(saved);
+}
+
 async function hydrateMemberEconomyFromCloud({
   isCancelled,
   hydratedRef,
-  putQueueRef,
+  latestVersionRef,
   setEconomyState,
 }: HydrateMemberEconomyParams): Promise<void> {
   try {
@@ -212,23 +237,26 @@ async function hydrateMemberEconomyFromCloud({
       const local = loadStoredEconomyState();
       const merged = mergeRemoteEconomyState(local, remote);
       const saved = saveStoredEconomyState(merged);
+      latestVersionRef.current = saved.version ?? 0;
       if (!isCancelled()) setEconomyState(saved);
       if (shouldPushMergedEconomyToCloud(saved, remote)) {
-        const payload = JSON.stringify(buildEconomyCloudPayload(saved, true));
-        putQueueRef.current = putQueueRef.current
-          .then(() =>
-            apiFetch('/user/economy', {
-              method: 'PUT',
-              headers: { 'X-Silent-Permission-Check': '1' },
-              body: payload,
-            })
-          )
-          .catch(() => {});
+        const payload = JSON.stringify(buildEconomyCloudPayload(saved, false));
+        const seeded = (await apiFetch('/user/economy', {
+          method: 'PUT',
+          headers: { 'X-Silent-Permission-Check': '1' },
+          body: payload,
+        }).catch(() => null)) as EconomyCloudResponse | null;
+        adoptAuthoritativeServerEconomy(
+          seeded?.state || seeded?.economy,
+          latestVersionRef,
+          setEconomyState,
+          isCancelled
+        );
       }
     }
     hydratedRef.current = true;
   } catch {
-    // Offline fallback keeps local state; hydrated stays false so writes safely merge
+    // Offline fallback keeps local state; hydrated stays false until next mount
   }
 }
 
@@ -266,40 +294,94 @@ function useEconomyStorageAndDemoSync(isDemoShowcaseAccount: boolean) {
 function useEconomyCloudSync(
   isMemberEconomyAccount: boolean,
   userId: number | string | null | undefined,
+  economyStateVersion: number | undefined,
+  lang: string,
+  showToast: ((message: string) => void) | undefined,
   setEconomyState: Dispatch<SetStateAction<StageEconomyState>>
 ) {
   const economyCloudHydratedRef = useRef(false);
+  const latestVersionRef = useRef(economyStateVersion ?? 0);
+  const queueEpochRef = useRef(0);
   const economyPutQueueRef = useRef<Promise<unknown>>(Promise.resolve());
 
   useEffect(() => {
+    if (typeof economyStateVersion === 'number' && economyStateVersion > latestVersionRef.current) {
+      latestVersionRef.current = economyStateVersion;
+    }
+  }, [economyStateVersion]);
+
+  useEffect(() => {
     economyCloudHydratedRef.current = false;
+    queueEpochRef.current += 1;
     if (!isMemberEconomyAccount) return undefined;
     let cancelled = false;
-    void hydrateMemberEconomyFromCloud({
-      isCancelled: () => cancelled,
-      hydratedRef: economyCloudHydratedRef,
-      putQueueRef: economyPutQueueRef,
-      setEconomyState,
-    });
+    economyPutQueueRef.current = economyPutQueueRef.current
+      .then(() =>
+        hydrateMemberEconomyFromCloud({
+          isCancelled: () => cancelled,
+          hydratedRef: economyCloudHydratedRef,
+          latestVersionRef,
+          setEconomyState,
+        })
+      )
+      .catch(() => {});
     return () => {
       cancelled = true;
     };
   }, [isMemberEconomyAccount, userId, setEconomyState]);
 
   const persistStudioEconomyChange = useCallback(
-    (nextEconomy: StageEconomyState): StageEconomyState => {
+    (nextEconomy: StageEconomyState, txSpec?: EconomyTxPayloadSpec): StageEconomyState => {
+      const prevSnapshot = loadStoredEconomyState();
       const saved = saveStoredEconomyState(nextEconomy);
       setEconomyState(saved);
-      if (isMemberEconomyAccount) {
-        const useSafeMerge = !economyCloudHydratedRef.current;
-        const payload = JSON.stringify(buildEconomyCloudPayload(saved, useSafeMerge));
+      if (isMemberEconomyAccount && txSpec) {
+        const txId = createEconomyTxId(txSpec.txType);
+        const enqueuedEpoch = queueEpochRef.current;
         economyPutQueueRef.current = economyPutQueueRef.current
-          .then(() => apiFetch('/user/economy', { method: 'PUT', body: payload }))
+          .then(async () => {
+            if (queueEpochRef.current !== enqueuedEpoch) return;
+            try {
+              const res = (await apiFetch('/user/economy/tx', {
+                method: 'POST',
+                body: JSON.stringify({
+                  txId,
+                  ...txSpec,
+                  baseVersion: latestVersionRef.current,
+                  ownedBackgroundIds: saved.unlockedIds,
+                  ownedCounts: saved.ownedCounts,
+                  guaranteedPrisms: saved.guaranteedPrisms,
+                }),
+              })) as EconomyCloudResponse | null;
+              adoptAuthoritativeServerEconomy(
+                res?.state || res?.economy,
+                latestVersionRef,
+                setEconomyState
+              );
+            } catch (err) {
+              queueEpochRef.current += 1;
+              const conflict = err as { status?: number; data?: EconomyCloudResponse };
+              const authoritative = conflict?.data?.state || conflict?.data?.economy;
+              if (conflict?.status === 409 && authoritative) {
+                adoptAuthoritativeServerEconomy(authoritative, latestVersionRef, setEconomyState);
+                return;
+              }
+              const rolledBack = saveStoredEconomyState(prevSnapshot);
+              setEconomyState(rolledBack);
+              showToast?.(
+                tx(
+                  lang,
+                  '네트워크 연결 후 다시 시도해 주세요.',
+                  'Please reconnect and try again.'
+                )
+              );
+            }
+          })
           .catch(() => {});
       }
       return saved;
     },
-    [isMemberEconomyAccount, setEconomyState]
+    [isMemberEconomyAccount, lang, showToast, setEconomyState]
   );
 
   return { persistStudioEconomyChange };
@@ -341,24 +423,44 @@ function useStudioStageEquipActions({
 
 function useStudioEconomyGachaActions(
   economyState: StageEconomyState,
-  persistStudioEconomyChange: (nextEconomy: StageEconomyState) => StageEconomyState
+  persistStudioEconomyChange: (
+    nextEconomy: StageEconomyState,
+    txSpec?: EconomyTxPayloadSpec
+  ) => StageEconomyState
 ) {
   const handlePerformStoreDraw = useCallback((): StoreSingleDrawResult => {
-    const outcome = rollBackgroundGacha(economyState, getLocalDateKey());
-    if (outcome.ok) persistStudioEconomyChange(outcome.nextState);
+    const todayKey = getLocalDateKey();
+    const outcome = rollBackgroundGacha(economyState, todayKey);
+    if (outcome.ok) {
+      persistStudioEconomyChange(outcome.nextState, {
+        txType: 'gacha_draw',
+        usedFreeDraw: outcome.usedFreeDraw,
+        eventDate: todayKey,
+      });
+    }
     return toStoreSingleDrawResult(outcome);
   }, [economyState, persistStudioEconomyChange]);
 
   const handlePerformStoreMultiDraw = useCallback((): MultiGachaRollOutcome => {
     const outcome = rollBackgroundGachaMulti(economyState, STORE_MULTI_DRAW_COUNT);
-    if (outcome.ok) persistStudioEconomyChange(outcome.nextState);
+    if (outcome.ok) {
+      persistStudioEconomyChange(outcome.nextState, {
+        txType: 'gacha_multi_draw',
+        drawCount: outcome.count,
+      });
+    }
     return outcome;
   }, [economyState, persistStudioEconomyChange]);
 
   const handleConsumeGuaranteedPrism = useCallback(
     (prismTier: GuaranteedPrismTier): StoreSingleDrawResult => {
       const outcome = consumeGuaranteedPrism(economyState, prismTier);
-      if (outcome.ok) persistStudioEconomyChange(outcome.nextState);
+      if (outcome.ok) {
+        persistStudioEconomyChange(outcome.nextState, {
+          txType: 'prism_draw',
+          prismTier,
+        });
+      }
       return toStoreSingleDrawResult(outcome);
     },
     [economyState, persistStudioEconomyChange]
@@ -426,6 +528,9 @@ export function useStudioStageEconomy({
   const { persistStudioEconomyChange } = useEconomyCloudSync(
     isMemberEconomyAccount,
     user?.id,
+    economyState.version,
+    lang,
+    showToast,
     setEconomyState
   );
   const equipActions = useStudioStageEquipActions({

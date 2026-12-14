@@ -1,7 +1,7 @@
 import zlib from 'node:zlib';
 import { expect, test } from '@playwright/test';
 import { CARBON_DOM_CONTRACT } from '../../src/contracts/carbonDesignContract.ts';
-import { loginAsLiveMember } from './helpers/liveAuth.ts';
+import { loginAsLiveMember, seedMemberEconomyForE2e } from './helpers/liveAuth.ts';
 
 /**
  * Generates a valid 64x64 PNG buffer (navy garment core on #F5F5F7 studio border)
@@ -1462,8 +1462,9 @@ test.describe('Apple HIG Inventory-First IA & 2.5D Pipeline E2E', () => {
     page,
   }, testInfo) => {
     test.setTimeout(120000);
+    const liveAccount = testInfo.project.name === 'android-foldable' ? 'wife' : 'husband';
     await loginAsLiveMember(page, {
-      account: testInfo.project.name === 'android-foldable' ? 'wife' : 'husband',
+      account: liveAccount,
     });
     await page.goto('/outfits');
 
@@ -1523,8 +1524,8 @@ test.describe('Apple HIG Inventory-First IA & 2.5D Pipeline E2E', () => {
 
     const drawBtn = storeModal.locator('[data-store-draw-btn="true"]');
     await expect(drawBtn).toContainText(/무료 뽑기|Free Daily Draw/);
-    const freeDrawPutPromise = page.waitForResponse(
-      (res) => res.url().includes('/api/user/economy') && res.request().method() === 'PUT',
+    const freeDrawTxPromise = page.waitForResponse(
+      (res) => res.url().includes('/api/user/economy/tx') && res.request().method() === 'POST',
       { timeout: 25000 }
     );
     await drawBtn.click();
@@ -1547,8 +1548,8 @@ test.describe('Apple HIG Inventory-First IA & 2.5D Pipeline E2E', () => {
     await expect(gachaPortal).toHaveAttribute('data-store-reveal-tier', /^[SABC]$/);
     await expect(gachaPortal.locator('[data-store-equip-drawn="true"]')).toBeVisible();
     await expect(gachaPortal.locator('[data-gacha-keep-btn="true"]')).toBeVisible();
-    const freePutRes = await freeDrawPutPromise;
-    expect(freePutRes.status()).toBe(200);
+    const freeTxRes = await freeDrawTxPromise;
+    expect(freeTxRes.status()).toBe(200);
     // Escape on Act 4 closes ONLY the fullscreen portal (keeping StoreModal open underneath)
     await page.keyboard.press('Escape');
     await expect(gachaPortal).toHaveCount(0);
@@ -1601,7 +1602,7 @@ test.describe('Apple HIG Inventory-First IA & 2.5D Pipeline E2E', () => {
     await expect(bgPickerModal).toHaveCount(0);
     await expect(studioCanvas).toHaveAttribute('data-stage-bg-id', 'c_atelier_plaster');
 
-    // 4) Calendar tab -> Attendance check-in awards +10 i, increments streak, and stamps today
+    // 4) Calendar tab -> Attendance check-in via server ledger awards +10 i, increments streak, and stamps today
     const econSyncPromise = page
       .waitForResponse((res) => res.url().includes('/api/user/economy'), { timeout: 10000 })
       .catch(() => null);
@@ -1614,7 +1615,13 @@ test.describe('Apple HIG Inventory-First IA & 2.5D Pipeline E2E', () => {
     const expectedPostAttendance = preAttendanceBalance + 10;
     const attendanceBtn = page.locator('[data-calendar-attendance-btn="true"]');
     await expect(attendanceBtn).toBeEnabled();
+    const attendanceTxPromise = page.waitForResponse(
+      (res) => res.url().includes('/api/user/economy/tx') && res.request().method() === 'POST',
+      { timeout: 25000 }
+    );
     await attendanceBtn.click();
+    const attendanceTxRes = await attendanceTxPromise;
+    expect(attendanceTxRes.status()).toBe(200);
 
     await expect(calBalanceEl).toHaveText(`${expectedPostAttendance} i`);
     await expect(page.locator('[data-calendar-streak="true"]')).toContainText(/1일|1d/);
@@ -1636,8 +1643,8 @@ test.describe('Apple HIG Inventory-First IA & 2.5D Pipeline E2E', () => {
     await expect(storeModal.locator('[data-store-draw-btn="true"]')).toBeEnabled();
     await expect(storeModal.locator('[data-store-draw-btn="true"]')).toContainText('10 i');
 
-    const paidDrawPutPromise = page.waitForResponse(
-      (res) => res.url().includes('/api/user/economy') && res.request().method() === 'PUT',
+    const paidDrawTxPromise = page.waitForResponse(
+      (res) => res.url().includes('/api/user/economy/tx') && res.request().method() === 'POST',
       { timeout: 25000 }
     );
     await storeModal.locator('[data-store-draw-btn="true"]').click();
@@ -1649,43 +1656,42 @@ test.describe('Apple HIG Inventory-First IA & 2.5D Pipeline E2E', () => {
     await expect(gachaPortal.locator('[data-store-draw-result="true"]')).toBeVisible();
     await expect(gachaPortal.locator('[data-store-equip-drawn="true"]')).toBeVisible();
     await expect(gachaPortal.locator('[data-gacha-keep-btn="true"]')).toBeVisible();
-    const paidPutRes = await paidDrawPutPromise;
-    expect(paidPutRes.status()).toBe(200);
+    const paidTxRes = await paidDrawTxPromise;
+    expect(paidTxRes.status()).toBe(200);
     await gachaPortal.locator('[data-gacha-keep-btn="true"]').click();
     await expect(gachaPortal).toHaveCount(0);
 
     const expectedPostPaidDraw = Math.max(0, expectedPostAttendance - 10);
     await expect(storeBalanceEl).toHaveText(`${expectedPostPaidDraw} i`);
 
-    // 6) Seed 9/10 stacks on both base B stages + 1 B-tier Guaranteed Prism + 10 i ->
-    //    deterministic 0 i B-prism draw triggers 9->10->0 synthesis crafting an A-tier prism!
+    // 6) Seed 9/10 stacks on both base B stages + 1 B-tier Guaranteed Prism + 10 i in E2E server DB ->
+    //    deterministic 0 i B-prism draw via real server ledger triggers 9->10->0 synthesis crafting an A-tier prism!
     const balanceForStep6 = expectedPostPaidDraw + 10;
-    await page.evaluate((bal) => {
+    const seededStep6 = await seedMemberEconomyForE2e(liveAccount, {
+      iBalance: balanceForStep6,
+      unlockedIds: ['c_atelier_plaster', 'b_seoul_cafe_terrace', 'b_minimal_loft_window'],
+      ownedCounts: {
+        c_atelier_plaster: 9,
+        b_seoul_cafe_terrace: 9,
+        b_minimal_loft_window: 9,
+      },
+      guaranteedPrisms: { B: 1, A: 0, S: 0 },
+    });
+    await page.evaluate((seed) => {
       const key = 'ainventory_stage_economy_v1';
       const raw = window.localStorage.getItem(key);
       const parsed = raw ? JSON.parse(raw) : {};
       const next = {
         ...parsed,
-        iBalance: bal,
-        unlockedIds: Array.from(
-          new Set([
-            ...(parsed.unlockedIds || []),
-            'c_atelier_plaster',
-            'b_seoul_cafe_terrace',
-            'b_minimal_loft_window',
-          ])
-        ),
-        ownedCounts: {
-          ...(parsed.ownedCounts || {}),
-          c_atelier_plaster: 9,
-          b_seoul_cafe_terrace: 9,
-          b_minimal_loft_window: 9,
-        },
-        guaranteedPrisms: { B: 1, A: 0, S: 0 },
+        iBalance: seed.iBalance,
+        unlockedIds: seed.unlockedIds,
+        ownedCounts: seed.ownedCounts,
+        guaranteedPrisms: seed.guaranteedPrisms,
+        version: seed.version,
       };
       window.localStorage.setItem(key, JSON.stringify(next));
       window.dispatchEvent(new CustomEvent('ainventory:economy-updated', { detail: next }));
-    }, balanceForStep6);
+    }, seededStep6);
 
     await expect(storeModal.locator('[data-store-stack-badge="c_atelier_plaster"]')).toHaveText(
       '×9'
@@ -1705,8 +1711,8 @@ test.describe('Apple HIG Inventory-First IA & 2.5D Pipeline E2E', () => {
     );
     await storeModal.locator('[data-store-filter="all"]').click();
 
-    const prismPutPromise = page.waitForResponse(
-      (res) => res.url().includes('/api/user/economy') && res.request().method() === 'PUT',
+    const prismTxPromise = page.waitForResponse(
+      (res) => res.url().includes('/api/user/economy/tx') && res.request().method() === 'POST',
       { timeout: 25000 }
     );
     await prismUseBtnB.click();
@@ -1729,8 +1735,8 @@ test.describe('Apple HIG Inventory-First IA & 2.5D Pipeline E2E', () => {
     );
     await expect(gachaPortal.locator('[data-gacha-redraw-btn="true"]')).toBeEnabled();
     await expect(gachaPortal.locator('[data-gacha-redraw-multi-btn="true"]')).toBeVisible();
-    const prismPutRes = await prismPutPromise;
-    expect(prismPutRes.status()).toBe(200);
+    const prismTxRes = await prismTxPromise;
+    expect(prismTxRes.status()).toBe(200);
 
     // Equip the newly synthesized 0-stack base B background permanently & close portal
     await gachaPortal.locator('[data-store-equip-drawn="true"]').click();
@@ -1749,19 +1755,20 @@ test.describe('Apple HIG Inventory-First IA & 2.5D Pipeline E2E', () => {
     await expect(multiDrawBtn).toContainText('90 i');
     await expect(multiDrawBtn).toBeDisabled();
 
-    await page.evaluate(() => {
+    const seededStep7 = await seedMemberEconomyForE2e(liveAccount, { iBalance: 180 });
+    await page.evaluate((seed) => {
       const key = 'ainventory_stage_economy_v1';
       const raw = window.localStorage.getItem(key);
       const parsed = raw ? JSON.parse(raw) : {};
-      const next = { ...parsed, iBalance: 180 };
+      const next = { ...parsed, iBalance: seed.iBalance, version: seed.version };
       window.localStorage.setItem(key, JSON.stringify(next));
       window.dispatchEvent(new CustomEvent('ainventory:economy-updated', { detail: next }));
-    });
+    }, seededStep7);
     await expect(storeBalanceEl).toHaveText('180 i');
     await expect(multiDrawBtn).toBeEnabled();
 
-    const multiPut1 = page.waitForResponse(
-      (res) => res.url().includes('/api/user/economy') && res.request().method() === 'PUT',
+    const multiTx1 = page.waitForResponse(
+      (res) => res.url().includes('/api/user/economy/tx') && res.request().method() === 'POST',
       { timeout: 25000 }
     );
     await multiDrawBtn.click();
@@ -1775,14 +1782,14 @@ test.describe('Apple HIG Inventory-First IA & 2.5D Pipeline E2E', () => {
     await expect(gachaPortal.locator('[data-gacha-multi-grid="true"] [data-gacha-multi-card-index]')).toHaveCount(10);
     await expect(gachaPortal.locator('[data-gacha-portal-balance="true"]')).toContainText('90 i');
     await expect(gachaPortal.locator('[data-gacha-balance-summary="true"]')).toContainText('90 i');
-    const multiRes1 = await multiPut1;
+    const multiRes1 = await multiTx1;
     expect(multiRes1.status()).toBe(200);
 
     // Trigger a consecutive 10x multi-draw directly inside Act 4 (90 i -> 0 i remaining)
     const inPortalMultiBtn = gachaPortal.locator('[data-gacha-redraw-multi-btn="true"]');
     await expect(inPortalMultiBtn).toBeEnabled();
-    const multiPut2 = page.waitForResponse(
-      (res) => res.url().includes('/api/user/economy') && res.request().method() === 'PUT',
+    const multiTx2 = page.waitForResponse(
+      (res) => res.url().includes('/api/user/economy/tx') && res.request().method() === 'POST',
       { timeout: 25000 }
     );
     await inPortalMultiBtn.click();
@@ -1793,7 +1800,7 @@ test.describe('Apple HIG Inventory-First IA & 2.5D Pipeline E2E', () => {
     await expect(gachaPortal.locator('[data-gacha-multi-grid="true"] [data-gacha-multi-card-index]')).toHaveCount(10);
     await expect(gachaPortal.locator('[data-gacha-portal-balance="true"]')).toContainText('0 i');
     await expect(inPortalMultiBtn).toBeDisabled();
-    const multiRes2 = await multiPut2;
+    const multiRes2 = await multiTx2;
     expect(multiRes2.status()).toBe(200);
 
     await gachaPortal.locator('[data-gacha-keep-btn="true"]').click();

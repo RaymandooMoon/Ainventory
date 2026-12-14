@@ -157,3 +157,119 @@ export async function loginAsLiveMember(
 
   return token;
 }
+
+export interface E2eEconomySeedPatch {
+  iBalance?: number;
+  unlockedIds?: string[];
+  ownedCounts?: Record<string, number>;
+  guaranteedPrisms?: { B: number; A: number; S: number };
+}
+
+/**
+ * Test-only helper that seeds `user_economy_state` directly in the local Playwright
+ * SQLite database so E2E specs for 10-stack prism synthesis and 10x multi-draw
+ * exercise the real server-authoritative `POST /api/user/economy/tx` ledger
+ * without exposing any production balance-minting API.
+ */
+export async function seedMemberEconomyForE2e(
+  account: LiveAccountKey,
+  patch: E2eEconomySeedPatch
+): Promise<{
+  iBalance: number;
+  unlockedIds: string[];
+  ownedCounts: Record<string, number>;
+  guaranteedPrisms: { B: number; A: number; S: number };
+  version: number;
+}> {
+  const remoteBase = process.env.PLAYWRIGHT_BASE_URL || '';
+  if (remoteBase && !/^https?:\/\/(127\.0\.0\.1|localhost)(:\d+)?(\/|$)/i.test(remoteBase)) {
+    throw new Error(`seedMemberEconomyForE2e only supports local E2E runs (got ${remoteBase})`);
+  }
+  const [{ default: fs }, { DatabaseSync }] = await Promise.all([
+    import('node:fs'),
+    import('node:sqlite'),
+  ]);
+  const dbPath = process.env.AINVENTORY_DB_PATH || '/tmp/ainventory-e2e.sqlite';
+  if (!fs.existsSync(dbPath)) {
+    throw new Error(`E2E SQLite database not found at ${dbPath}`);
+  }
+  const db = new DatabaseSync(dbPath);
+  try {
+    const userRow = db
+      .prepare('SELECT id FROM users WHERE username = ?')
+      .get(LIVE_ACCOUNTS[account].username) as { id?: number } | undefined;
+    const uid = Number(userRow?.id || 0);
+    if (!uid) throw new Error(`E2E user not found: ${account}`);
+
+    const existing = db
+      .prepare('SELECT * FROM user_economy_state WHERE user_id = ?')
+      .get(uid) as Record<string, unknown> | undefined;
+    const curBgs = existing?.owned_backgrounds_json
+      ? (JSON.parse(String(existing.owned_backgrounds_json)) as string[])
+      : ['c_atelier_plaster'];
+    const curCounts = existing?.owned_background_counts_json
+      ? (JSON.parse(String(existing.owned_background_counts_json)) as Record<string, number>)
+      : { c_atelier_plaster: 1 };
+    const curPrisms = existing?.guaranteed_prisms_json
+      ? (JSON.parse(String(existing.guaranteed_prisms_json)) as { B: number; A: number; S: number })
+      : { B: 0, A: 0, S: 0 };
+
+    const nextBalance =
+      patch.iBalance !== undefined ? patch.iBalance : Number(existing?.i_balance || 0);
+    const nextBgs = patch.unlockedIds
+      ? Array.from(new Set([...curBgs, ...patch.unlockedIds]))
+      : curBgs;
+    const nextCounts = patch.ownedCounts ? { ...curCounts, ...patch.ownedCounts } : curCounts;
+    const nextPrisms = patch.guaranteedPrisms ?? curPrisms;
+    const nextVersion = Math.max(1, Number(existing?.version || 0)) + 1;
+    const nowIso = new Date().toISOString();
+
+    if (existing) {
+      db.prepare(
+        `UPDATE user_economy_state
+            SET i_balance = ?,
+                owned_backgrounds_json = ?,
+                owned_background_counts_json = ?,
+                guaranteed_prisms_json = ?,
+                version = ?,
+                updated_at = ?
+          WHERE user_id = ?`
+      ).run(
+        nextBalance,
+        JSON.stringify(nextBgs),
+        JSON.stringify(nextCounts),
+        JSON.stringify(nextPrisms),
+        nextVersion,
+        nowIso,
+        uid
+      );
+    } else {
+      db.prepare(
+        `INSERT INTO user_economy_state (
+           user_id, i_balance, attendance_streak, attendance_dates_json,
+           owned_backgrounds_json, owned_background_counts_json, guaranteed_prisms_json,
+           version, migrated_at, updated_at
+         ) VALUES (?, ?, 0, '[]', ?, ?, ?, ?, ?, ?)`
+      ).run(
+        uid,
+        nextBalance,
+        JSON.stringify(nextBgs),
+        JSON.stringify(nextCounts),
+        JSON.stringify(nextPrisms),
+        nextVersion,
+        nowIso,
+        nowIso
+      );
+    }
+
+    return {
+      iBalance: nextBalance,
+      unlockedIds: nextBgs,
+      ownedCounts: nextCounts,
+      guaranteedPrisms: nextPrisms,
+      version: nextVersion,
+    };
+  } finally {
+    db.close();
+  }
+}

@@ -63,6 +63,7 @@ describe('server/dbAdapter.js — SQLite & PostgreSQL Dual Adapter', () => {
       'rate_limit_buckets',
       'distributed_locks',
       'user_economy_state',
+      'user_economy_transactions',
       'vton_jobs',
       'email_otp_codes',
       'password_reset_tokens',

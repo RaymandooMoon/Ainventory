@@ -17,6 +17,7 @@ import {
 } from '../wardrobeStatsAndGenerator.js';
 import { recordProductEvents } from '../productAnalyticsService.js';
 import {
+  applyEconomyLedgerTransaction,
   getClosetLaundryBasket,
   getUserEconomyState,
   replaceClosetLaundryBasket,
@@ -279,6 +280,18 @@ async function handleTelemetryEvents(req, res, checkDistributedRateLimit) {
   return res.status(202).json({ ok: true, ...result });
 }
 
+function sendEconomyErrorResponse(res, err) {
+  if (err?.status === 400 || err?.status === 409) {
+    return res.status(err.status).json({
+      ok: false,
+      error: err.message,
+      code: err.code,
+      ...(err.state ? { state: err.state, economy: err.state } : {}),
+    });
+  }
+  throw err;
+}
+
 async function handlePutUserEconomy(req, res) {
   if (req.user?.role === SITE_DEMO_ROLE_CODE) {
     return res.status(403).json({
@@ -288,10 +301,37 @@ async function handlePutUserEconomy(req, res) {
       role: req.user.role,
     });
   }
-  const state = await upsertUserEconomyState(db, req.user.id, req.body || {}, {
-    merge: Boolean(req.body?.merge),
-  });
-  return res.json({ ok: true, state, economy: state });
+  try {
+    const state = await upsertUserEconomyState(db, req.user.id, req.body || {}, {
+      merge: Boolean(req.body?.merge),
+    });
+    return res.json({ ok: true, state, economy: state });
+  } catch (err) {
+    return sendEconomyErrorResponse(res, err);
+  }
+}
+
+async function handlePostUserEconomyTx(req, res) {
+  if (req.user?.role === SITE_DEMO_ROLE_CODE) {
+    return res.status(403).json({
+      ok: false,
+      error: '사이트 데모 계정에서는 경제 거래를 기록할 수 없습니다.',
+      code: 'PERMISSION_DENIED',
+      requiredPermission: 'profile:write',
+      role: req.user.role,
+    });
+  }
+  try {
+    const result = await applyEconomyLedgerTransaction(db, req.user.id, req.body || {});
+    return res.json({
+      ...result,
+      ok: true,
+      state: result.state,
+      economy: result.state,
+    });
+  } catch (err) {
+    return sendEconomyErrorResponse(res, err);
+  }
 }
 
 async function handleGetLaundryBasket(req, res, resolveAuthorizedClosets) {
@@ -337,6 +377,7 @@ export function registerUserStateAndTelemetryRoutes(router, deps) {
     res.json({ ok: true, state, economy: state });
   });
   router.put('/user/economy', deps.requireStrictUserAuth, handlePutUserEconomy);
+  router.post('/user/economy/tx', deps.requireStrictUserAuth, handlePostUserEconomyTx);
   router.get('/laundry-basket', deps.requireStrictUserAuth, (req, res) =>
     handleGetLaundryBasket(req, res, deps.resolveAuthorizedClosets)
   );
