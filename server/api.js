@@ -147,6 +147,7 @@ import {
   ensureScaleGuardTables,
 } from './rateLimitStore.js';
 import { ensureClosetAiHistoryTables } from './closetAiHistoryRepository.js';
+import { ensureIdempotencyTable } from './idempotencyStore.js';
 
 export { safeParseJsonArray };
 
@@ -155,6 +156,7 @@ await ensureCbtGateTables(db);
 await ensureCbtFeedbackTable(db);
 await ensureProductAnalyticsTables(db);
 await ensureUserStateTables(db);
+await ensureIdempotencyTable(db);
 await ensureAiQuotaTable(db);
 await ensureVtonJobsTable(db);
 await ensureBillingTables(db);

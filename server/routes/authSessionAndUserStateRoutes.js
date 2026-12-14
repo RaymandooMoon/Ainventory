@@ -304,12 +304,25 @@ async function handlePutLaundryBasket(req, res, resolveAuthorizedClosets) {
   const closetTarget = req.body?.closet_owner || req.body?.closet || req.user.defaultCloset;
   const authz = resolveAuthorizedClosets(req, closetTarget, { mode: 'write' });
   if (!authz.ok) return res.status(authz.status).json({ error: authz.error });
-  const basket = await replaceClosetLaundryBasket(db, authz.primaryCloset, {
-    garmentIds: req.body?.garmentIds || [],
-    lastWashedByGarmentId: req.body?.lastWashedByGarmentId || {},
-    updatedByUserId: req.user.id,
-  });
-  return res.json({ ok: true, basket });
+  try {
+    const basket = await replaceClosetLaundryBasket(db, authz.primaryCloset, {
+      garmentIds: req.body?.garmentIds || [],
+      lastWashedByGarmentId: req.body?.lastWashedByGarmentId || {},
+      updatedByUserId: req.user.id,
+      baseVersion: req.body?.baseVersion,
+    });
+    return res.json({ ok: true, basket });
+  } catch (err) {
+    if (err?.status === 400 || err?.status === 409) {
+      return res.status(err.status).json({
+        ok: false,
+        error: err.message,
+        code: err.code,
+        ...(err.basket ? { basket: err.basket } : {}),
+      });
+    }
+    throw err;
+  }
 }
 
 export function registerUserStateAndTelemetryRoutes(router, deps) {

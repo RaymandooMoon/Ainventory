@@ -1,6 +1,13 @@
 name: Deploy Ainventory API to GCP Cloud Run (Seoul)
 
 on:
+  workflow_run:
+    workflows:
+      - 'CI Verify & Firebase Test Lab Robo'
+    types:
+      - completed
+    branches:
+      - main
   workflow_dispatch:
     inputs:
       min_instances:
@@ -11,27 +18,16 @@ on:
         options:
           - '0'
           - '1'
-  push:
-    branches:
-      - main
-    paths:
-      - 'Dockerfile'
-      - 'package.json'
-      - 'package-lock.json'
-      - 'server/**'
-      - 'src/contracts/**'
-      - 'src/services/**'
-      - 'src/shared/**'
-      - 'src/utils/**'
-      - 'scripts/resolve-cloud-run-secrets.mjs'
-      - 'scripts/send-founder-briefing-email.mjs'
-      - 'scripts/setup-gcp-scheduler.sh'
-      - 'docs/PRODUCTION_SECRETS_CHECKLIST.json'
-      - 'docs/user-process-map.summary.json'
-      - '.github/workflows/deploy-cloud-run.yml'
+      skip_ci_gate:
+        description: 'Emergency only: bypass CI/E2E verification gate (default false)'
+        required: false
+        default: false
+        type: boolean
 
 permissions:
   contents: read
+  actions: read
+  deployments: write
   id-token: write
 
 concurrency:
@@ -39,14 +35,72 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  release-gate:
+    name: Verify CI/E2E Release Gate (Cloud Run)
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    if: >-
+      vars.GCP_PROJECT_ID != '' &&
+      vars.GCP_WORKLOAD_IDENTITY_PROVIDER != '' &&
+      vars.GCP_CLOUD_RUN_DEPLOY_SA != '' &&
+      (github.event_name != 'workflow_run' ||
+       (github.event.workflow_run.event == 'push' &&
+        github.event.workflow_run.head_repository.full_name == github.repository))
+    outputs:
+      should_deploy: ${{ steps.gate.outputs.should_deploy }}
+      target_sha: ${{ steps.gate.outputs.target_sha }}
+      block_reason: ${{ steps.gate.outputs.block_reason }}
+    steps:
+      - name: Checkout verified commit
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.workflow_run.head_sha || github.sha }}
+          fetch-depth: 0
+
+      - name: Evaluate CI/E2E & deploy-order gate
+        id: gate
+        shell: bash
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          node scripts/verify-deploy-gate.mjs \
+            --target cloud-run \
+            --event-name "${{ github.event_name }}" \
+            --repo "${{ github.repository }}" \
+            --sha "${{ github.event.workflow_run.head_sha || github.sha }}" \
+            --ci-run-id "${{ github.event.workflow_run.id || '' }}" \
+            --ci-conclusion "${{ github.event.workflow_run.conclusion || '' }}" \
+            --ci-event "${{ github.event.workflow_run.event || github.event_name }}" \
+            --head-repo "${{ github.event.workflow_run.head_repository.full_name || github.repository }}" \
+            --head-branch "${{ github.event.workflow_run.head_branch || github.ref_name }}" \
+            --skip-ci-gate "${{ inputs.skip_ci_gate || 'false' }}"
+
+      - name: Notify blocked deployment when CI/E2E failed or cancelled
+        if: steps.gate.outputs.notify_blocked == 'true'
+        shell: bash
+        env:
+          EMAIL_MODE: deploy_blocked
+          DEPLOY_TARGET: GCP Cloud Run (Seoul asia-northeast3)
+          DEPLOY_TARGET_SHA: ${{ steps.gate.outputs.target_sha }}
+          DEPLOY_BLOCK_REASON: ${{ steps.gate.outputs.block_reason }}
+          DEPLOY_BLOCK_DETAIL: ${{ steps.gate.outputs.block_detail }}
+          GMAIL_USER: ${{ secrets.GMAIL_USER || vars.GMAIL_USER }}
+          GMAIL_APP_PASSWORD: ${{ secrets.GMAIL_APP_PASSWORD }}
+          NOTIFY_TO_EMAIL: ${{ secrets.NOTIFY_TO_EMAIL || vars.NOTIFY_TO_EMAIL }}
+        run: python3 scripts/send-github-push-email.py --mode deploy_blocked
+
   deploy:
     name: Build & Deploy API to Cloud Run (asia-northeast3)
+    needs: release-gate
     runs-on: ubuntu-latest
     timeout-minutes: 15
-    if: ${{ vars.GCP_PROJECT_ID != '' && vars.GCP_WORKLOAD_IDENTITY_PROVIDER != '' && vars.GCP_CLOUD_RUN_DEPLOY_SA != '' }}
+    if: ${{ needs.release-gate.outputs.should_deploy == 'true' && vars.GCP_PROJECT_ID != '' && vars.GCP_WORKLOAD_IDENTITY_PROVIDER != '' && vars.GCP_CLOUD_RUN_DEPLOY_SA != '' }}
     steps:
-      - name: Checkout repository
+      - name: Checkout exact verified commit
         uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.release-gate.outputs.target_sha }}
 
       - name: Authenticate to Google Cloud (Keyless WIF OIDC)
         uses: google-github-actions/auth@v2
@@ -69,9 +123,10 @@ jobs:
           GCP_REGION: ${{ vars.GCP_REGION || 'asia-northeast3' }}
           AR_REPO: ${{ vars.GCP_ARTIFACT_REGISTRY_REPO || 'ainventory' }}
           RUN_SERVICE: ${{ vars.GCP_CLOUD_RUN_SERVICE || 'ainventory-api' }}
+          TARGET_SHA: ${{ needs.release-gate.outputs.target_sha }}
         run: |
           set -euo pipefail
-          IMAGE_URI="${GCP_REGION}-docker.pkg.dev/${GCP_PROJECT_ID}/${AR_REPO}/${RUN_SERVICE}:${GITHUB_SHA}"
+          IMAGE_URI="${GCP_REGION}-docker.pkg.dev/${GCP_PROJECT_ID}/${AR_REPO}/${RUN_SERVICE}:${TARGET_SHA}"
           docker build --platform linux/amd64 -t "${IMAGE_URI}" .
           docker push "${IMAGE_URI}"
           echo "uri=${IMAGE_URI}" >> "${GITHUB_OUTPUT}"
@@ -169,6 +224,18 @@ jobs:
           echo ""
           curl -fsS --max-time 15 "${{ steps.deploy.outputs.url }}/api/auth/config"
           echo ""
+
+      - name: Record verified GitHub Deployment (production-cloud-run)
+        shell: bash
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          node scripts/verify-deploy-gate.mjs \
+            --record-deployment \
+            --target cloud-run \
+            --repo "${{ github.repository }}" \
+            --sha "${{ needs.release-gate.outputs.target_sha }}"
 
       - name: Sync GCP Cloud Scheduler exact-time jobs (08:00/18:00 KST briefing & 15m watchdog)
         env:

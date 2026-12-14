@@ -4,33 +4,87 @@
 name: Deploy Ainventory Web & /app to Cloudflare Workers
 
 on:
-  push:
+  workflow_run:
+    workflows:
+      - 'CI Verify & Firebase Test Lab Robo'
+    types:
+      - completed
     branches:
       - main
-    paths:
-      - 'src/**'
-      - 'site/**'
-      - 'public/**'
-      - 'worker/**'
-      - 'index.html'
-      - 'vite.site.config.ts'
-      - 'wrangler.jsonc'
-      - 'scripts/sync-site-seo.mjs'
-      - 'package.json'
-      - 'package-lock.json'
-      - '.github/workflows/deploy-cloudflare-workers.yml'
-  workflow_dispatch: {}
+  workflow_dispatch:
+    inputs:
+      skip_ci_gate:
+        description: 'Emergency only: bypass CI/E2E verification gate (default false)'
+        required: false
+        default: false
+        type: boolean
 
 permissions:
   contents: read
+  actions: read
+  deployments: write
 
 concurrency:
   group: cloudflare-workers-prod
   cancel-in-progress: false
 
 jobs:
+  release-gate:
+    name: Verify CI/E2E Release Gate (Workers)
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    if: >-
+      github.event_name != 'workflow_run' ||
+      (github.event.workflow_run.event == 'push' &&
+       github.event.workflow_run.head_repository.full_name == github.repository)
+    outputs:
+      should_deploy: ${{ steps.gate.outputs.should_deploy }}
+      target_sha: ${{ steps.gate.outputs.target_sha }}
+      block_reason: ${{ steps.gate.outputs.block_reason }}
+    steps:
+      - name: Checkout verified commit
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.workflow_run.head_sha || github.sha }}
+          fetch-depth: 0
+
+      - name: Evaluate CI/E2E & deploy-order gate
+        id: gate
+        shell: bash
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          node scripts/verify-deploy-gate.mjs \
+            --target workers \
+            --event-name "${{ github.event_name }}" \
+            --repo "${{ github.repository }}" \
+            --sha "${{ github.event.workflow_run.head_sha || github.sha }}" \
+            --ci-run-id "${{ github.event.workflow_run.id || '' }}" \
+            --ci-conclusion "${{ github.event.workflow_run.conclusion || '' }}" \
+            --ci-event "${{ github.event.workflow_run.event || github.event_name }}" \
+            --head-repo "${{ github.event.workflow_run.head_repository.full_name || github.repository }}" \
+            --head-branch "${{ github.event.workflow_run.head_branch || github.ref_name }}" \
+            --skip-ci-gate "${{ inputs.skip_ci_gate || 'false' }}"
+
+      - name: Notify blocked deployment when CI/E2E failed or cancelled
+        if: steps.gate.outputs.notify_blocked == 'true'
+        shell: bash
+        env:
+          EMAIL_MODE: deploy_blocked
+          DEPLOY_TARGET: Cloudflare Workers (ainvtry.com)
+          DEPLOY_TARGET_SHA: ${{ steps.gate.outputs.target_sha }}
+          DEPLOY_BLOCK_REASON: ${{ steps.gate.outputs.block_reason }}
+          DEPLOY_BLOCK_DETAIL: ${{ steps.gate.outputs.block_detail }}
+          GMAIL_USER: ${{ secrets.GMAIL_USER || vars.GMAIL_USER }}
+          GMAIL_APP_PASSWORD: ${{ secrets.GMAIL_APP_PASSWORD }}
+          NOTIFY_TO_EMAIL: ${{ secrets.NOTIFY_TO_EMAIL || vars.NOTIFY_TO_EMAIL }}
+        run: python3 scripts/send-github-push-email.py --mode deploy_blocked
+
   deploy:
     name: Build & Deploy dist-site to Cloudflare Workers
+    needs: release-gate
+    if: needs.release-gate.outputs.should_deploy == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -48,9 +102,11 @@ jobs:
             echo "::notice::CLOUDFLARE_API_TOKEN or CLOUDFLARE_ACCOUNT_ID is not set in GitHub Secrets. Skipping Cloudflare Workers deploy."
           fi
 
-      - name: Checkout repository
+      - name: Checkout exact verified commit
         if: steps.cf_check.outputs.configured == 'true'
         uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.release-gate.outputs.target_sha }}
 
       - name: Set up Node.js 22
         if: steps.cf_check.outputs.configured == 'true'
@@ -82,3 +138,16 @@ jobs:
           set -euo pipefail
           npm install --prefix /tmp/wrangler-cli --no-save wrangler@4
           /tmp/wrangler-cli/node_modules/.bin/wrangler deploy
+
+      - name: Record verified GitHub Deployment (production-workers)
+        if: steps.cf_check.outputs.configured == 'true'
+        shell: bash
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          node scripts/verify-deploy-gate.mjs \
+            --record-deployment \
+            --target workers \
+            --repo "${{ github.repository }}" \
+            --sha "${{ needs.release-gate.outputs.target_sha }}"

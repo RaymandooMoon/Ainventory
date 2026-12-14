@@ -4,6 +4,16 @@ const STORAGE_KEY = 'ainventory_laundry_basket_v1';
 export interface LaundryBasketState {
   garmentIds: number[];
   lastWashedByGarmentId: Record<string, string>;
+  version?: number;
+  initialized?: boolean;
+  updatedAt?: string | null;
+}
+
+export interface LaundryPushResult {
+  ok: boolean;
+  state: LaundryBasketState;
+  conflict?: boolean;
+  error?: string;
 }
 
 const DEFAULT_STATE: LaundryBasketState = {
@@ -31,9 +41,23 @@ function sanitizeState(raw: unknown): LaundryBasketState {
       }
     }
   }
+  const parsedVersion =
+    obj.version !== undefined && obj.version !== null && Number.isInteger(Number(obj.version))
+      ? Math.max(0, Number(obj.version))
+      : undefined;
+  const updatedAt = typeof obj.updatedAt === 'string' && obj.updatedAt ? obj.updatedAt : null;
+  const initialized =
+    typeof obj.initialized === 'boolean'
+      ? obj.initialized
+      : parsedVersion !== undefined
+        ? parsedVersion > 0
+        : undefined;
   return {
     garmentIds: ids,
     lastWashedByGarmentId: lastWashed,
+    ...(parsedVersion !== undefined ? { version: parsedVersion } : {}),
+    ...(initialized !== undefined ? { initialized } : {}),
+    ...(updatedAt !== null ? { updatedAt } : {}),
   };
 }
 
@@ -46,6 +70,10 @@ export function loadLaundryBasket(): LaundryBasketState {
   } catch {
     return { ...DEFAULT_STATE };
   }
+}
+
+export function restoreLaundryBasketState(next: LaundryBasketState): LaundryBasketState {
+  return persistLaundryBasket(next);
 }
 
 function persistLaundryBasket(next: LaundryBasketState): LaundryBasketState {
@@ -119,6 +147,7 @@ export function markLaundryItemsWashed(garmentIds: number[]): LaundryBasketState
     nextWashed[String(id)] = nowIso;
   }
   return persistLaundryBasket({
+    ...current,
     garmentIds: current.garmentIds.filter((id) => !removeSet.has(id)),
     lastWashedByGarmentId: nextWashed,
   });
@@ -130,6 +159,14 @@ export function clearLaundryBasket(): LaundryBasketState {
     ...current,
     garmentIds: [],
   });
+}
+
+function isRemoteAuthoritative(remote: LaundryBasketState | null): boolean {
+  if (!remote) return false;
+  if (remote.initialized === true) return true;
+  if ((remote.version ?? 0) > 0) return true;
+  if (remote.updatedAt) return true;
+  return remote.garmentIds.length > 0 || Object.keys(remote.lastWashedByGarmentId).length > 0;
 }
 
 export async function syncLaundryBasketWithServer(
@@ -144,11 +181,12 @@ export async function syncLaundryBasketWithServer(
       `/laundry-basket?closet=${encodeURIComponent(cleanKey)}`
     )) as { basket?: Partial<LaundryBasketState> };
     const remote = res?.basket ? sanitizeState(res.basket) : null;
-    if (remote && (remote.garmentIds.length > 0 || Object.keys(remote.lastWashedByGarmentId).length > 0)) {
+    if (isRemoteAuthoritative(remote) && remote) {
       return persistLaundryBasket(remote);
     }
     if (local.garmentIds.length > 0 || Object.keys(local.lastWashedByGarmentId).length > 0) {
-      await pushLaundryBasketToServer(cleanKey, local, fetcher);
+      const pushed = await pushLaundryBasketToServer(cleanKey, { ...local, version: 0 }, fetcher);
+      return pushed.state;
     }
   } catch {
     // Offline fallback: retain localStorage state
@@ -156,23 +194,66 @@ export async function syncLaundryBasketWithServer(
   return local;
 }
 
-export async function pushLaundryBasketToServer(
-  closetKey: string,
+const pendingPushByCloset = new Map<string, Promise<LaundryPushResult>>();
+
+async function executeLaundryBasketPush(
+  cleanKey: string,
   state: LaundryBasketState,
   fetcher: (path: string, init?: RequestInit) => Promise<unknown>
-): Promise<void> {
-  const cleanKey = String(closetKey || '').trim();
-  if (!cleanKey) return;
+): Promise<LaundryPushResult> {
+  const latestLocal = loadLaundryBasket();
+  const effectiveVersion =
+    latestLocal.version !== undefined &&
+    (state.version === undefined || latestLocal.version > state.version)
+      ? latestLocal.version
+      : state.version;
   try {
-    await fetcher('/laundry-basket', {
+    const res = (await fetcher('/laundry-basket', {
       method: 'PUT',
       body: JSON.stringify({
         closet_owner: cleanKey,
         garmentIds: state.garmentIds,
         lastWashedByGarmentId: state.lastWashedByGarmentId,
+        ...(effectiveVersion !== undefined ? { baseVersion: effectiveVersion } : {}),
       }),
-    });
-  } catch {
-    // Non-blocking background sync
+    })) as { ok?: boolean; basket?: Partial<LaundryBasketState> };
+    const persisted = res?.basket ? persistLaundryBasket(sanitizeState(res.basket)) : state;
+    return { ok: true, state: persisted };
+  } catch (err) {
+    const apiErr = err as { status?: number; message?: string; data?: { basket?: Partial<LaundryBasketState> } };
+    if (apiErr?.status === 409 && apiErr?.data?.basket) {
+      const serverBasket = persistLaundryBasket(sanitizeState(apiErr.data.basket));
+      return {
+        ok: false,
+        conflict: true,
+        state: serverBasket,
+        error: apiErr.message || '세탁 바구니가 다른 기기에서 이미 업데이트되었습니다.',
+      };
+    }
+    return {
+      ok: false,
+      state,
+      error: apiErr?.message || '세탁 바구니 저장에 실패했습니다.',
+    };
   }
+}
+
+export function pushLaundryBasketToServer(
+  closetKey: string,
+  state: LaundryBasketState,
+  fetcher: (path: string, init?: RequestInit) => Promise<unknown>
+): Promise<LaundryPushResult> {
+  const cleanKey = String(closetKey || '').trim();
+  if (!cleanKey) return Promise.resolve({ ok: true, state });
+  const prior = pendingPushByCloset.get(cleanKey) || Promise.resolve(null);
+  const nextJob = prior
+    .catch(() => null)
+    .then(() => executeLaundryBasketPush(cleanKey, state, fetcher))
+    .finally(() => {
+      if (pendingPushByCloset.get(cleanKey) === nextJob) {
+        pendingPushByCloset.delete(cleanKey);
+      }
+    });
+  pendingPushByCloset.set(cleanKey, nextJob);
+  return nextJob;
 }

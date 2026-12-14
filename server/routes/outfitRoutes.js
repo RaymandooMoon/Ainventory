@@ -13,6 +13,7 @@
 
 import { buildWishlistClosetKey, isWishlistClosetKey } from '../closetService.js';
 import db from '../db.js';
+import { createIdempotencyMiddleware } from '../idempotencyStore.js';
 
 /**
  * @param {import('express').Router} router
@@ -78,6 +79,7 @@ export function registerOutfitRoutes(router, deps) {
     '/outfits',
     requireStrictUserAuth,
     requirePermission('outfit:write'),
+    createIdempotencyMiddleware(db, 'POST /outfits'),
     async (req, res) => {
     const {
       closet_owner = req.user.defaultCloset,

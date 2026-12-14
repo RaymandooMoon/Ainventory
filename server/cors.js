@@ -1,6 +1,6 @@
 const ALLOWED_METHODS = 'GET, POST, PUT, PATCH, DELETE, OPTIONS';
 const ALLOWED_HEADERS =
-  'Authorization, Content-Type, Last-Event-ID, X-A2UI-Catalog, X-Demo-Mode, X-Profile-Key';
+  'Authorization, Content-Type, Last-Event-ID, X-A2UI-Catalog, X-Demo-Mode, X-Idempotency-Key, X-Profile-Key';
 
 export const CAPACITOR_MOBILE_ORIGINS = Object.freeze([
   'https://localhost',

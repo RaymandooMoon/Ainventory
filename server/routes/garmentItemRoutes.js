@@ -19,6 +19,7 @@ import {
   normalizeWishlistPriority,
 } from '../closetService.js';
 import db from '../db.js';
+import { createIdempotencyMiddleware } from '../idempotencyStore.js';
 
 /**
  * @param {import('express').Router} router
@@ -313,6 +314,7 @@ export function registerGarmentItemRoutes(router, deps) {
     '/garments/:id/wear',
     requireStrictUserAuth,
     requirePermission('closet:write'),
+    createIdempotencyMiddleware(db, (req) => `POST /garments/${req.params.id}/wear`),
     async (req, res) => {
     const id = Number(req.params.id);
     const existing = await db.prepare('SELECT * FROM garments WHERE id = ?').get(id);

@@ -17,6 +17,7 @@
 import { buildTravelPackingA2uiSurface } from '../a2uiDecisionBuilder.js';
 import db from '../db.js';
 import { buildTripPackingList } from '../engine.js';
+import { createIdempotencyMiddleware } from '../idempotencyStore.js';
 
 const ALLOWED_CLIMATES = new Set(['mild', 'cool', 'cold', 'warm', 'rainy']);
 const FORBIDDEN_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
@@ -242,6 +243,7 @@ export function registerPackingListRoutes(router, deps) {
     '/packing-lists',
     requireStrictUserAuth,
     requirePermission('packing:write'),
+    createIdempotencyMiddleware(db, 'POST /packing-lists'),
     async (req, res) => {
       if (!enforcePackingWriteRateLimit(req, res)) return;
       const {

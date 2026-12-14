@@ -6,19 +6,25 @@ on:
       - main
       - master
       - develop
-    paths-ignore:
-      - '**/*.md'
-      - 'docs/**'
-      - 'LICENSE'
+    paths:
+      - '**'
+      - '!**/*.md'
+      - '!docs/**'
+      - '!LICENSE'
+      - 'docs/PRODUCTION_SECRETS_CHECKLIST.json'
+      - 'docs/user-process-map.summary.json'
   pull_request:
     branches:
       - main
       - master
       - develop
-    paths-ignore:
-      - '**/*.md'
-      - 'docs/**'
-      - 'LICENSE'
+    paths:
+      - '**'
+      - '!**/*.md'
+      - '!docs/**'
+      - '!LICENSE'
+      - 'docs/PRODUCTION_SECRETS_CHECKLIST.json'
+      - 'docs/user-process-map.summary.json'
   workflow_dispatch: {}
 
 concurrency:
@@ -423,6 +429,7 @@ jobs:
           GMAIL_APP_PASSWORD: ${{ secrets.GMAIL_APP_PASSWORD }}
           NOTIFY_TO_EMAIL: ${{ secrets.NOTIFY_TO_EMAIL || vars.NOTIFY_TO_EMAIL }}
           WEB_VERIFY_RESULT: ${{ needs.web-verify.result }}
+          WEB_E2E_RESULT: ${{ needs.web-e2e.result }}
           ANDROID_VERIFY_RESULT: ${{ needs.firebase-test-lab.result }}
           FAILURE_LOGS_DIR: /tmp/ci-failure-logs
         run: python3 scripts/send-github-push-email.py --mode ci_summary

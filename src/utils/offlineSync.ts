@@ -53,8 +53,41 @@ interface CacheRow {
   updatedAt: number;
 }
 
+export type OfflineQueueWriteFailureReason = 'aborted' | 'error' | 'timeout' | 'storage_error';
+
+export class OfflineQueueWriteError extends Error {
+  readonly code = 'OFFLINE_QUEUE_WRITE_FAILED';
+  readonly reason: OfflineQueueWriteFailureReason;
+  readonly mutationId?: string;
+
+  constructor(
+    message: string,
+    reason: OfflineQueueWriteFailureReason,
+    mutationId?: string
+  ) {
+    super(message);
+    this.name = 'OfflineQueueWriteError';
+    this.reason = reason;
+    this.mutationId = mutationId;
+  }
+}
+
+export function generateClientMutationId(): string {
+  try {
+    if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+      return `mut_${crypto.randomUUID()}`;
+    }
+  } catch {
+    // Fallback below
+  }
+  const ts = Date.now().toString(36);
+  const rand = Math.random().toString(36).slice(2, 12);
+  return `mut_${ts}_${rand}`;
+}
+
 interface QueuedMutationRecord {
   id?: number;
+  mutationId?: string;
   path: string;
   method: string;
   body: Record<string, unknown>;
@@ -411,13 +444,136 @@ async function invalidateOptimisticCacheForPath(mutationPath: string): Promise<v
   }
 }
 
+async function hasQueuedMutationById(
+  idb: IDBDatabase,
+  mutationId: string
+): Promise<boolean> {
+  return withIdbTimeout<boolean>((finish) => {
+    const tx = idb.transaction(STORE_QUEUE, 'readonly');
+    const req = tx.objectStore(STORE_QUEUE).getAll();
+    req.onsuccess = () => {
+      const rows = (Array.isArray(req.result) ? req.result : []) as QueuedMutationRecord[];
+      finish(rows.some((r) => r.mutationId === mutationId));
+    };
+    req.onerror = () => finish(false);
+    tx.onabort = () => finish(false);
+  }, false);
+}
+
+async function writeQueueRecordToIdb(
+  idb: IDBDatabase,
+  record: QueuedMutationRecord,
+  timeoutMs = IDB_OP_TIMEOUT_MS,
+  op: 'add' | 'put' = 'add'
+): Promise<void> {
+  const outcome = await new Promise<'complete' | OfflineQueueWriteFailureReason>((resolve) => {
+    let settled = false;
+    const finish = (status: 'complete' | OfflineQueueWriteFailureReason) => {
+      if (settled) return;
+      settled = true;
+      if (timerId !== null) clearTimeout(timerId);
+      resolve(status);
+    };
+    const timerId = timeoutMs > 0 ? setTimeout(() => finish('timeout'), timeoutMs) : null;
+    try {
+      const tx = idb.transaction(STORE_QUEUE, 'readwrite');
+      const store = tx.objectStore(STORE_QUEUE);
+      const req = op === 'put' ? store.put(record) : store.add(record);
+      req.onerror = () => finish('error');
+      tx.oncomplete = () => finish('complete');
+      tx.onerror = () => finish('error');
+      tx.onabort = () => finish('aborted');
+    } catch {
+      finish('storage_error');
+    }
+  });
+
+  if (outcome === 'complete') return;
+  if (outcome === 'timeout' && record.mutationId) {
+    const committedLate = await hasQueuedMutationById(idb, record.mutationId).catch(() => false);
+    if (committedLate) return;
+  }
+  throw new OfflineQueueWriteError(
+    '오프라인 저장소에 변경사항을 기록하지 못했습니다. 저장 공간을 확인한 뒤 다시 시도해 주세요.',
+    outcome,
+    record.mutationId
+  );
+}
+
+function isRecordForActiveScope(recordScope: string | undefined, activeScope: string): boolean {
+  return !(
+    recordScope &&
+    recordScope !== 'default' &&
+    activeScope !== 'default' &&
+    recordScope !== activeScope
+  );
+}
+
+function mergeQueuedLaundryBody(
+  prevBody: Record<string, unknown>,
+  nextBody: Record<string, unknown>
+): Record<string, unknown> {
+  const prevWashed =
+    prevBody.lastWashedByGarmentId && typeof prevBody.lastWashedByGarmentId === 'object'
+      ? (prevBody.lastWashedByGarmentId as Record<string, unknown>)
+      : {};
+  const nextWashed =
+    nextBody.lastWashedByGarmentId && typeof nextBody.lastWashedByGarmentId === 'object'
+      ? (nextBody.lastWashedByGarmentId as Record<string, unknown>)
+      : {};
+  return {
+    ...nextBody,
+    lastWashedByGarmentId: { ...prevWashed, ...nextWashed },
+    ...(prevBody.baseVersion !== undefined ? { baseVersion: prevBody.baseVersion } : {}),
+  };
+}
+
+async function tryCoalesceLaundryMutation(
+  idb: IDBDatabase | null,
+  record: QueuedMutationRecord,
+  timeoutMs?: number
+): Promise<boolean> {
+  if (record.method !== 'PUT' || record.path !== '/laundry-basket') return false;
+  const closet = String(record.body?.closet_owner || '').trim();
+  if (!closet) return false;
+  const existing = await readAllQueueRecords(idb);
+  const match = existing.find(
+    (item) =>
+      item.id !== undefined &&
+      item.method === 'PUT' &&
+      item.path === '/laundry-basket' &&
+      item.userScope === record.userScope &&
+      String(item.body?.closet_owner || '').trim() === closet
+  );
+  if (!match || match.id === undefined) return false;
+  const mergedRecord: QueuedMutationRecord = {
+    ...match,
+    mutationId: record.mutationId,
+    body: mergeQueuedLaundryBody(match.body, record.body),
+    createdAt: record.createdAt,
+  };
+  if (!idb) {
+    memoryQueueStore.set(match.id, mergedRecord);
+    return true;
+  }
+  await writeQueueRecordToIdb(idb, mergedRecord, timeoutMs, 'put');
+  return true;
+}
+
 export async function enqueueOfflineMutation(entry: {
   path: string;
   method: string;
   body: Record<string, unknown>;
   tempId?: number;
-}): Promise<void> {
+  mutationId?: string;
+  timeoutMs?: number;
+}): Promise<string> {
+  const mutationId =
+    typeof entry.mutationId === 'string' && entry.mutationId.trim()
+      ? entry.mutationId.trim()
+      : generateClientMutationId();
   const record: QueuedMutationRecord = {
+    mutationId,
     path: entry.path,
     method: entry.method,
     body: entry.body,
@@ -428,34 +584,34 @@ export async function enqueueOfflineMutation(entry: {
   };
 
   const idb = await openOfflineDb();
-  if (!idb) {
-    const assignedId = memoryQueueAutoId;
-    memoryQueueAutoId += 1;
-    memoryQueueStore.set(assignedId, { ...record, id: assignedId });
-  } else {
-    await withIdbTimeout<void>((finish) => {
-      const tx = idb.transaction(STORE_QUEUE, 'readwrite');
-      tx.objectStore(STORE_QUEUE).add(record);
-      tx.oncomplete = () => finish();
-      tx.onerror = () => finish();
-      tx.onabort = () => finish();
-    }, undefined);
+  const coalesced = await tryCoalesceLaundryMutation(idb, record, entry.timeoutMs);
+  if (!coalesced) {
+    if (!idb) {
+      const assignedId = memoryQueueAutoId;
+      memoryQueueAutoId += 1;
+      memoryQueueStore.set(assignedId, { ...record, id: assignedId });
+    } else {
+      await writeQueueRecordToIdb(idb, record, entry.timeoutMs);
+    }
   }
   const count = await getQueuedMutationCount();
   const onlineNow = typeof navigator !== 'undefined' ? navigator.onLine !== false : true;
   notifySyncListeners({ isOnline: onlineNow, queuedCount: count });
+  return mutationId;
 }
 
 export async function getQueuedMutationCount(): Promise<number> {
+  const activeScope = getOfflineUserScope();
   const idb = await openOfflineDb();
-  if (!idb) return memoryQueueStore.size;
-  return withIdbTimeout<number>((finish) => {
-    const tx = idb.transaction(STORE_QUEUE, 'readonly');
-    const req = tx.objectStore(STORE_QUEUE).count();
-    req.onsuccess = () => finish(Number(req.result) || 0);
-    req.onerror = () => finish(0);
-    tx.onabort = () => finish(0);
-  }, 0);
+  if (!idb) {
+    let count = 0;
+    for (const item of memoryQueueStore.values()) {
+      if (isRecordForActiveScope(item.userScope, activeScope)) count += 1;
+    }
+    return count;
+  }
+  const rows = await readAllQueueRecords(idb);
+  return rows.filter((item) => isRecordForActiveScope(item.userScope, activeScope)).length;
 }
 
 function rewritePathWithIdMap(path: string, idMap: Map<number, number>): string {
@@ -564,136 +720,219 @@ async function putQueueRecord(idb: IDBDatabase | null, record: QueuedMutationRec
   }, undefined);
 }
 
-let flushing = false;
+let activeFlushPromise: Promise<number> | null = null;
+let purgeGeneration = 0;
+const MAX_FLUSH_DRAIN_PASSES = 5;
 
-export async function flushOfflineQueue(
+export function isOfflineSyncInFlight(): boolean {
+  return activeFlushPromise !== null;
+}
+
+export async function waitForOfflineSyncSettled(): Promise<void> {
+  while (activeFlushPromise) {
+    const current = activeFlushPromise;
+    try {
+      await current;
+    } catch {
+      // Flush errors are surfaced by the initiating caller
+    }
+    if (activeFlushPromise === current) break;
+  }
+}
+
+async function readAllQueueRecords(idb: IDBDatabase | null): Promise<QueuedMutationRecord[]> {
+  if (!idb) {
+    return Array.from(memoryQueueStore.values()).sort((a, b) => (a.id ?? 0) - (b.id ?? 0));
+  }
+  const rows = await withIdbTimeout<QueuedMutationRecord[]>((finish) => {
+    const tx = idb.transaction(STORE_QUEUE, 'readonly');
+    const req = tx.objectStore(STORE_QUEUE).getAll();
+    req.onsuccess = () =>
+      finish((Array.isArray(req.result) ? req.result : []) as QueuedMutationRecord[]);
+    req.onerror = () => finish([]);
+    tx.onabort = () => finish([]);
+  }, []);
+  return rows.sort((a, b) => (a.id ?? 0) - (b.id ?? 0));
+}
+
+async function persistRemainingIdRewrites(
+  idb: IDBDatabase | null,
+  items: QueuedMutationRecord[],
+  afterId: number,
+  idMap: Map<number, number>
+): Promise<void> {
+  if (idMap.size === 0) return;
+  for (const pendingItem of items) {
+    if (pendingItem.id === undefined || pendingItem.id <= afterId) continue;
+    const nextPath = rewritePathWithIdMap(pendingItem.path, idMap);
+    const nextBody = rewriteBodyWithIdMap(pendingItem.body, idMap) || pendingItem.body;
+    if (nextPath !== pendingItem.path || nextBody !== pendingItem.body) {
+      await putQueueRecord(idb, { ...pendingItem, path: nextPath, body: nextBody });
+    }
+  }
+}
+
+async function handleFlushItemError(
+  idb: IDBDatabase | null,
+  item: QueuedMutationRecord,
+  items: QueuedMutationRecord[],
+  resolvedPath: string,
+  resolvedBody: Record<string, unknown> | undefined,
+  idMap: Map<number, number>,
+  err: unknown,
+  gen: number
+): Promise<'dead_lettered' | 'retry_later' | 'aborted'> {
+  if (gen !== purgeGeneration) return 'aborted';
+  const status = Number((err as { status?: number })?.status || 0);
+  const errorCode = String((err as { data?: { code?: string }; code?: string })?.data?.code || (err as { code?: string })?.code || '');
+  const isIdempotencyInProgress = status === 409 && errorCode === 'IDEMPOTENCY_IN_PROGRESS';
+  const isBackendUnavailable = Boolean(
+    (err as { isBackendUnavailable?: boolean })?.isBackendUnavailable
+  );
+  const isPermanentClientError =
+    !isBackendUnavailable &&
+    !isIdempotencyInProgress &&
+    status >= 400 &&
+    status < 500 &&
+    status !== 401 &&
+    status !== 408 &&
+    status !== 429;
+  const nextRetryCount = isIdempotencyInProgress ? (item.retryCount ?? 0) : (item.retryCount ?? 0) + 1;
+  const exceededRetryCap =
+    !isBackendUnavailable &&
+    !isIdempotencyInProgress &&
+    status !== 401 &&
+    nextRetryCount >= MAX_MUTATION_RETRIES;
+
+  if ((isPermanentClientError || exceededRetryCap) && item.id !== undefined) {
+    const message = err instanceof Error ? err.message : String(err);
+    await appendDeadLetterMutation({ ...item, retryCount: nextRetryCount }, status, message);
+    if (gen !== purgeGeneration) return 'aborted';
+    await deleteQueueRecord(idb, item.id);
+    await invalidateOptimisticCacheForPath(resolvedPath);
+    emitStatusCapsule({
+      icon: 'alert',
+      haptic: 'warning',
+      message: '일부 오프라인 변경사항을 동기화하지 못해 서버 상태로 복구했습니다.',
+    });
+    return 'dead_lettered';
+  }
+
+  if (gen !== purgeGeneration) return 'aborted';
+  if (item.id !== undefined) {
+    await putQueueRecord(idb, {
+      ...item,
+      path: resolvedPath,
+      body: resolvedBody || item.body,
+      retryCount: nextRetryCount,
+    });
+  }
+  await persistRemainingIdRewrites(idb, items, item.id ?? 0, idMap);
+  return 'retry_later';
+}
+
+function buildFlushSendPayload(
+  item: QueuedMutationRecord,
+  resolvedBody: Record<string, unknown> | undefined
+): OfflineSendOptions {
+  const mutationId = item.mutationId;
+  const bodyObj =
+    resolvedBody && mutationId && !resolvedBody.client_mutation_id
+      ? { ...resolvedBody, client_mutation_id: mutationId }
+      : resolvedBody;
+  return {
+    method: item.method,
+    body: bodyObj ? JSON.stringify(bodyObj) : undefined,
+    ...(mutationId ? { headers: { 'X-Idempotency-Key': mutationId } } : {}),
+  };
+}
+
+async function runFlushQueuePass(
   sendFn: OfflineSendFn,
-  options: FlushQueueOptions = {}
+  options: FlushQueueOptions
 ): Promise<number> {
-  const isOffline = options.isOfflineFn ? options.isOfflineFn() : false;
-  if (flushing || isOffline) return 0;
-
+  const gen = purgeGeneration;
   const idb = await openOfflineDb();
-
-  flushing = true;
+  if (gen !== purgeGeneration) return 0;
   let flushed = 0;
   let deadLettered = 0;
   const idMap = new Map<number, number>();
   const activeScope = getOfflineUserScope();
+  const deferredIds = new Set<number>();
 
-  try {
-    const items = !idb
-      ? Array.from(memoryQueueStore.values()).sort((a, b) => (a.id ?? 0) - (b.id ?? 0))
-      : await withIdbTimeout<QueuedMutationRecord[]>((finish) => {
-          const tx = idb.transaction(STORE_QUEUE, 'readonly');
-          const req = tx.objectStore(STORE_QUEUE).getAll();
-          req.onsuccess = () =>
-            finish((Array.isArray(req.result) ? req.result : []) as QueuedMutationRecord[]);
-          req.onerror = () => finish([]);
-          tx.onabort = () => finish([]);
-        }, []);
+  for (let pass = 0; pass < MAX_FLUSH_DRAIN_PASSES; pass += 1) {
+    if (gen !== purgeGeneration || options.isOfflineFn?.()) break;
+    const items = await readAllQueueRecords(idb);
+    if (gen !== purgeGeneration) return flushed;
+    const eligible = items.filter(
+      (item) =>
+        !(item.id !== undefined && deferredIds.has(item.id)) &&
+        isRecordForActiveScope(item.userScope, activeScope)
+    );
+    if (eligible.length === 0) break;
 
-    for (const item of items) {
-      if (
-        item.userScope &&
-        item.userScope !== 'default' &&
-        activeScope !== 'default' &&
-        item.userScope !== activeScope
-      ) {
-        continue;
-      }
-
+    let hitRetryableError = false;
+    for (const item of eligible) {
+      if (gen !== purgeGeneration) return flushed;
       const resolvedPath = rewritePathWithIdMap(item.path, idMap);
       const resolvedBody = rewriteBodyWithIdMap(item.body, idMap);
-
       try {
-        const response = await sendFn(resolvedPath, {
-          method: item.method,
-          body: resolvedBody ? JSON.stringify(resolvedBody) : undefined,
-        });
-
+        const response = await sendFn(resolvedPath, buildFlushSendPayload(item, resolvedBody));
+        if (gen !== purgeGeneration) return flushed;
         const serverId = extractCreatedServerId(response);
-        if (item.tempId !== undefined && serverId !== null) {
-          idMap.set(Number(item.tempId), serverId);
-        }
-
-        if (item.id !== undefined) {
-          await deleteQueueRecord(idb, item.id);
-        }
+        if (item.tempId !== undefined && serverId !== null) idMap.set(Number(item.tempId), serverId);
+        if (item.id !== undefined) await deleteQueueRecord(idb, item.id);
         flushed += 1;
       } catch (err) {
-        const status = Number((err as { status?: number })?.status || 0);
-        const isBackendUnavailable = Boolean(
-          (err as { isBackendUnavailable?: boolean })?.isBackendUnavailable
+        const outcome = await handleFlushItemError(
+          idb,
+          item,
+          eligible,
+          resolvedPath,
+          resolvedBody,
+          idMap,
+          err,
+          gen
         );
-        const isPermanentClientError =
-          !isBackendUnavailable &&
-          status >= 400 &&
-          status < 500 &&
-          status !== 401 &&
-          status !== 408 &&
-          status !== 429;
-        const nextRetryCount = (item.retryCount ?? 0) + 1;
-        const exceededRetryCap =
-          !isBackendUnavailable && status !== 401 && nextRetryCount >= MAX_MUTATION_RETRIES;
-
-        if ((isPermanentClientError || exceededRetryCap) && item.id !== undefined) {
-          const message = err instanceof Error ? err.message : String(err);
-          await appendDeadLetterMutation(
-            { ...item, retryCount: nextRetryCount },
-            status,
-            message
-          );
-          await deleteQueueRecord(idb, item.id);
-          await invalidateOptimisticCacheForPath(resolvedPath);
+        if (outcome === 'aborted') return flushed;
+        if (outcome === 'dead_lettered') {
           deadLettered += 1;
-          emitStatusCapsule({
-            icon: 'alert',
-            haptic: 'warning',
-            message: '일부 오프라인 변경사항을 동기화하지 못해 서버 상태로 복구했습니다.',
-          });
           continue;
         }
-
-        if (item.id !== undefined) {
-          await putQueueRecord(idb, {
-            ...item,
-            path: resolvedPath,
-            body: resolvedBody || item.body,
-            retryCount: nextRetryCount,
-          });
-        }
-
-        // Persist any tempId->serverId rewrites onto remaining queued mutations before stopping
-        if (idMap.size > 0) {
-          for (const pendingItem of items) {
-            if (pendingItem.id === undefined || pendingItem.id <= (item.id ?? 0)) continue;
-            const nextPath = rewritePathWithIdMap(pendingItem.path, idMap);
-            const nextBody = rewriteBodyWithIdMap(pendingItem.body, idMap) || pendingItem.body;
-            if (nextPath !== pendingItem.path || nextBody !== pendingItem.body) {
-              await putQueueRecord(idb, {
-                ...pendingItem,
-                path: nextPath,
-                body: nextBody,
-              });
-            }
-          }
-        }
+        if (item.id !== undefined) deferredIds.add(item.id);
+        hitRetryableError = true;
         break;
       }
     }
-  } finally {
-    flushing = false;
+    if (hitRetryableError) break;
   }
 
+  if (gen !== purgeGeneration) return flushed;
   const remaining = await getQueuedMutationCount();
   notifySyncListeners({
-    isOnline: true,
+    isOnline: !(options.isOfflineFn?.() ?? false),
     queuedCount: remaining,
     flushed,
     ...(deadLettered > 0 ? { deadLettered } : {}),
   });
   return flushed;
+}
+
+export function flushOfflineQueue(
+  sendFn: OfflineSendFn,
+  options: FlushQueueOptions = {}
+): Promise<number> {
+  const isOffline = options.isOfflineFn ? options.isOfflineFn() : false;
+  if (isOffline) return Promise.resolve(0);
+  if (activeFlushPromise) return activeFlushPromise;
+
+  const job = runFlushQueuePass(sendFn, options).finally(() => {
+    if (activeFlushPromise === job) {
+      activeFlushPromise = null;
+    }
+  });
+  activeFlushPromise = job;
+  return job;
 }
 
 let tempIdSeq = 1;
@@ -727,7 +966,8 @@ export async function applyOptimisticLocalMutation(
   path: string,
   method: string,
   rawBody: unknown,
-  shouldQueue = true
+  shouldQueue = true,
+  mutationId?: string
 ): Promise<Record<string, unknown>> {
   const upperMethod = String(method || 'POST').toUpperCase();
   const body = parseBodyRecord(rawBody);
@@ -735,7 +975,7 @@ export async function applyOptimisticLocalMutation(
   const tempId = upperMethod === 'POST' ? nextTempNegativeId() : undefined;
 
   if (shouldQueue) {
-    await enqueueOfflineMutation({ path, method: upperMethod, body, tempId });
+    await enqueueOfflineMutation({ path, method: upperMethod, body, tempId, mutationId });
   }
 
   const cachePrefixKey = (subPath: string) => (isDemo ? `demo:${subPath}` : subPath);
@@ -1184,10 +1424,12 @@ export async function applyOptimisticLocalMutation(
  * `deleteDatabase` is temporarily blocked by another open handle, zero user data remains.
  */
 export async function purgeAllLocalUserData(): Promise<void> {
+  purgeGeneration += 1;
   memoryUserScope = 'default';
   memoryCacheStore.clear();
   memoryQueueStore.clear();
   memoryQueueAutoId = 1;
+  activeFlushPromise = null;
   try {
     const idb = await openOfflineDb();
     if (idb) {
@@ -1204,8 +1446,9 @@ export async function purgeAllLocalUserData(): Promise<void> {
         }
       });
       idb.close();
-      dbPromise = null;
     }
+    dbPromise = null;
+    idbUnavailableForSession = false;
     if (typeof indexedDB !== 'undefined') {
       await new Promise<void>((resolve) => {
         try {
@@ -1219,7 +1462,8 @@ export async function purgeAllLocalUserData(): Promise<void> {
       });
     }
   } catch {
-    // ignore IndexedDB delete error
+    dbPromise = null;
+    idbUnavailableForSession = false;
   }
 
   try {
