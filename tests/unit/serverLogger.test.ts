@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createServerLogger, scrubLogText } from '../../server/serverLogger.js';
+import { createServerLogger, isBenignDdlError, scrubLogText } from '../../server/serverLogger.js';
 
 test('scrubLogText removes tokens, keys and connection-string credentials', () => {
   const out = scrubLogText('Bearer abcdefghijklmnop token=supersecret postgres://u:p@db/x ghp_abcdefghijklmnopqrstu api_key: k3y-value-9');
@@ -29,4 +29,13 @@ test('logger writes one scrubbed JSON line with severity and error details', () 
 test('logger is muted under NODE_ENV=test unless explicitly enabled', () => {
   const log = createServerLogger('unit', { env: { NODE_ENV: 'test' } });
   log.error('should_not_throw');
+});
+
+test('isBenignDdlError accepts expected cross-dialect DDL failures and keeps real ones', () => {
+  assert.equal(isBenignDdlError(new Error('near "EXISTS": syntax error')), true);
+  assert.equal(isBenignDdlError(new Error('near "TYPE": syntax error')), true);
+  assert.equal(isBenignDdlError(new Error('duplicate column name: note')), true);
+  assert.equal(isBenignDdlError(new Error('relation "x" already exists')), true);
+  assert.equal(isBenignDdlError(new Error('permission denied for table users')), false);
+  assert.equal(isBenignDdlError(new Error('no such table: dev_hq_live_sessions')), false);
 });

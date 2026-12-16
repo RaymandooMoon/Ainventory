@@ -92,5 +92,7 @@ export function createServerLogger(scope, { env = process.env, sink = null } = {
 /** True for the expected "already applied" errors of idempotent DDL (ADD COLUMN / CREATE INDEX re-runs). */
 export function isBenignDdlError(err) {
   const msg = err instanceof Error ? err.message : String(err ?? '');
-  return /already exists|duplicate column|duplicate key name|syntax error at or near "IF"|near "IF": syntax error|cannot alter type of a column used|does not support|BIGSERIAL/i.test(msg);
+  // SQLite rejects Postgres-only DDL (`ADD COLUMN IF NOT EXISTS`, `ALTER COLUMN ... TYPE`) with
+  // `near "EXISTS"` / `near "TYPE"` syntax errors; those statements are optional there.
+  return /already exists|duplicate column|duplicate key name|syntax error at or near "IF"|near "(IF|EXISTS|TYPE|ALTER)": syntax error|cannot alter type of a column used|does not support|BIGSERIAL/i.test(msg);
 }
