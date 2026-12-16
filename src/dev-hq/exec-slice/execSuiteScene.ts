@@ -383,7 +383,10 @@ export function createExecScene(canvas: HTMLCanvasElement, options: ExecSuiteMou
   const sprites = new Map<string, HTMLImageElement>();
   function ensureSpriteFrames(key: ActorSpriteKey) {
     for (const [frame, url] of spriteFramePaths(key, bpRoot)) {
-      if (!sprites.has(frame)) sprites.set(frame, loadImg(url));
+      if (sprites.has(frame)) continue;
+      const image = loadImg(url);
+      if (frame.startsWith('v3-')) image.fetchPriority = 'low';
+      sprites.set(frame, image);
     }
   }
   for (const bp of EXEC_TRIUMVIRATE_BLUEPRINTS) ensureSpriteFrames(bp.spriteKey);

@@ -40,3 +40,16 @@ export function walkCycle(key: string, distance: number) {
   const lift = Math.sin(Math.PI * steps) ** 2;
   return { frame, lift };
 }
+
+// Namespaced keys let the original four poses stay available during decoding.
+const gaitKeys = (mode: string) => Array.from({ length: 8 }, (_, i) => `v3-anchor-${mode}-${i}`);
+const free = gaitKeys('walk');
+const loaded = gaitKeys('carry');
+export const ANCHOR_GAIT_KEYS = [...free, ...loaded] as const;
+
+export function anchorGaitFrame(distance: number, carrying: boolean, ready: (key: string) => boolean) {
+  const keys = carrying ? loaded : free;
+  if (!keys.every(ready)) return null;
+  const stride = distance / (2 * STEP_LENGTH);
+  return keys[Math.round(stride * keys.length) % keys.length];
+}

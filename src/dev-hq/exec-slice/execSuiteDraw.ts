@@ -32,7 +32,7 @@ import {
 } from './execSuiteSceneData.ts';
 import { type StageRect } from './stageCameraMath.ts';
 import { CEO_LAPTOP_LID_POLY, clamp01 } from './execSuiteHelpers.ts';
-import { walkCycle } from './execWalk.ts';
+import { anchorGaitFrame, walkCycle } from './execWalk.ts';
 import { crewFrameFlip, isCrewSpriteKey, resolveCrewFrame, seatedHeightScale } from './execCrewSprites.ts';
 import type { ExecScene } from './execSuiteScene.ts';
 
@@ -237,6 +237,11 @@ export function createExecDraw(s: ExecScene) {
     return ag.bp.heightRatio * rect.drawH * scale;
   }
 
+  function spriteReady(frame: string): boolean {
+    const image = sprites.get(frame);
+    return !!image && image.complete && image.naturalWidth > 0;
+  }
+
   function resolveExecutivePose(ag: SimExecutiveAgent, targetH: number): {
     spriteKey: string;
     flipX: boolean;
@@ -285,7 +290,8 @@ export function createExecDraw(s: ExecScene) {
       flipX = false; // Exact seated angle matches both exec-suite AND boardroom chairs!
     } else if (ag.activity === 'WALKING') {
       const cycle = walkCycle(key, ag.strideDist);
-      spriteKey = ag.carryingLaptop ? `${ag.bp.spriteKey}-carry` : `${ag.bp.spriteKey}-walk-${cycle.frame}`;
+      const gait = key === 'anchor' ? anchorGaitFrame(ag.strideDist, ag.carryingLaptop, spriteReady) : null;
+      spriteKey = gait ?? (ag.carryingLaptop ? `${key}-carry` : `${key}-walk-${cycle.frame}`);
       flipX = ag.facingLeft;
       bob = cycle.lift * targetH * 0.014;
     } else {

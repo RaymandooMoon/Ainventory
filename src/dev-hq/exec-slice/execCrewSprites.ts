@@ -1,3 +1,4 @@
+import { ANCHOR_GAIT_KEYS } from './execWalk.ts';
 import { HQ_CREW_CHARACTERS } from '../../shared/hqCrewCharacters.js';
 
 /**
@@ -46,7 +47,13 @@ export function seatedHeightScale(key: string): number {
 
 /** Image paths a sprite key needs, keyed by the frame name the renderer asks for. */
 export function spriteFramePaths(key: ActorSpriteKey, execRoot: string): ReadonlyArray<readonly [string, string]> {
-  if (isExecSpriteKey(key)) return EXEC_V2_FRAMES.map((f) => [`${key}-${f}`, `${execRoot}/sprites-v2/${key}-${f}.webp`] as const);
+  if (isExecSpriteKey(key)) {
+    const base = EXEC_V2_FRAMES.map((f) => [`${key}-${f}`, `${execRoot}/sprites-v2/${key}-${f}.webp`] as const);
+    if (key !== 'anchor') return base;
+    const gait = ANCHOR_GAIT_KEYS.map((frame) =>
+      [frame, `${execRoot}/sprites-v3/${frame.slice(3)}.webp`] as const);
+    return [...base, ...gait];
+  }
   return CREW_POSES.map((p) => [`${key}${p}`, `${CREW_SPRITE_ROOT}/${key}${p}.webp?v=${CREW_SPRITE_VERSION}`] as const);
 }
 
