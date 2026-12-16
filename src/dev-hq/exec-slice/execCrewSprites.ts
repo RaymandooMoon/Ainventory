@@ -59,9 +59,17 @@ export function resolveCrewFrame(
   pose: { seated: boolean; walking: boolean; deskId: string; stride: number; carrying: boolean; faceFront?: boolean }
 ): string {
   if (pose.seated) return pose.faceFront || pose.deskId === 'ceo' ? `${key}-seated` : `${key}-seated-back`;
-  if (pose.walking && !pose.carrying) return pose.stride % 2 === 0 ? `${key}-walk` : `${key}-walk-handsfree`;
+  // The two poses differ in inventory, not in gait phase.
+  if (pose.walking && !pose.carrying) return `${key}-walk-handsfree`;
   if (pose.walking) return `${key}-walk`;
   return key;
+}
+
+// These four laptop poses were captured facing left. Hands-free poses all face right.
+const LEFT_FACING_FRAMES = new Set(['conduit-walk', 'ledger-walk', 'pulse-walk', 'runway-walk']);
+
+export function crewFrameFlip(frame: string, facingLeft: boolean): boolean {
+  return facingLeft !== LEFT_FACING_FRAMES.has(frame);
 }
 
 /** Stable pick so the same AI always looks the same across reloads and devices. */

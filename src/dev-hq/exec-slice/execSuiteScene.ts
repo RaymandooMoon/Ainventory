@@ -63,7 +63,7 @@ import {
 import { buildWalkmaskGridFromPolys } from './officeCanvasOverlays.ts';
 import { createOfficeSoundscape } from './officeSoundscape.ts';
 import { computeIdealOverviewZoom, computeResponsiveStageRect, type StageRect } from './stageCameraMath.ts';
-import { loadImg, clamp01 } from './execSuiteHelpers.ts';
+import { EXEC_SLICE_ASSET_VER, loadImg, clamp01 } from './execSuiteHelpers.ts';
 import { createPriorityImageLoader } from './execAssetPriority.ts';
 import type {
   ExecLiveActorState,
@@ -220,7 +220,7 @@ export function createExecScene(canvas: HTMLCanvasElement, options: ExecSuiteMou
   // Priority / deferred loader: loads only active room + current solar lighting eagerly (~60% fewer initial requests)
   const bpRoot = '/assets/dev-hq/exec-slice';
   const brRoot = '/assets/dev-hq/boardroom-slice';
-  const assetQueue = createPriorityImageLoader(st.activeRoomId, st.solarHour, 'chair6');
+  const assetQueue = createPriorityImageLoader(st.activeRoomId, st.solarHour, EXEC_SLICE_ASSET_VER);
   const cancelIdleWarmup = assetQueue.scheduleIdleWarmup();
   const loadExec = (src: string, bucket: 'day' | 'golden' | 'noir' | 'shared') =>
     assetQueue.load(src, 'exec-suite', bucket);
@@ -229,7 +229,7 @@ export function createExecScene(canvas: HTMLCanvasElement, options: ExecSuiteMou
 
   const execAssets = {
     bg: {
-      day: loadExec(`${bpRoot}/suite-day-closed.webp`, 'day'),
+      day: loadExec(`${bpRoot}/suite-day-closed.webp`, 'shared'),
       golden: loadExec(`${bpRoot}/suite-golden-closed.webp`, 'golden'),
       noir: loadExec(`${bpRoot}/suite-noir-closed.webp`, 'noir'),
     },
@@ -332,7 +332,7 @@ export function createExecScene(canvas: HTMLCanvasElement, options: ExecSuiteMou
 
   const boardroomAssets = {
     bg: {
-      day: loadBr(`${brRoot}/boardroom-day-closed.webp`, 'day'),
+      day: loadBr(`${brRoot}/boardroom-day-closed.webp`, 'shared'),
       golden: loadBr(`${brRoot}/boardroom-golden-closed.webp`, 'golden'),
       noir: loadBr(`${brRoot}/boardroom-noir-closed.webp`, 'noir'),
     },

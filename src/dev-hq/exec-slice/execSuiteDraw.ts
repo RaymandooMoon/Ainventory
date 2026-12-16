@@ -32,7 +32,8 @@ import {
 } from './execSuiteSceneData.ts';
 import { type StageRect } from './stageCameraMath.ts';
 import { CEO_LAPTOP_LID_POLY, clamp01 } from './execSuiteHelpers.ts';
-import { isCrewSpriteKey, resolveCrewFrame, seatedHeightScale } from './execCrewSprites.ts';
+import { walkCycle } from './execWalk.ts';
+import { crewFrameFlip, isCrewSpriteKey, resolveCrewFrame, seatedHeightScale } from './execCrewSprites.ts';
 import type { ExecScene } from './execSuiteScene.ts';
 
 /** Crew figures borrow the seated shadow offsets of the executive whose desk orientation they share. */
@@ -250,21 +251,21 @@ export function createExecDraw(s: ExecScene) {
     const key = ag.bp.spriteKey;
     if (isCrewSpriteKey(key)) {
       const walking = ag.activity === 'WALKING';
-      const stride = Math.floor(ag.strideDist * 19);
+      const cycle = walkCycle(key, ag.strideDist);
       const faceFront = ag.bp.deskId === 'ceo' || (ag.seatedInBoardroom && ag.v < 0.618);
       spriteKey = resolveCrewFrame(key, {
         seated: isSeatedPose,
         walking,
         deskId: ag.bp.deskId,
-        stride,
+        stride: cycle.frame,
         carrying: ag.carryingLaptop,
         faceFront,
       });
-      flipX = isSeatedPose ? false : ag.facingLeft;
+      flipX = !isSeatedPose && crewFrameFlip(spriteKey, ag.facingLeft);
       bob = isSeatedPose
         ? Math.sin(ag.typingClock * 1.6) * (targetH * 0.004)
         : walking
-          ? Math.abs(Math.sin(ag.strideDist * 38 * (Math.PI * 0.5))) * (targetH * 0.028)
+          ? cycle.lift * targetH * 0.014
           : 0;
       return { spriteKey, flipX, bob, isSeatedPose };
     }
@@ -283,10 +284,10 @@ export function createExecDraw(s: ExecScene) {
       }
       flipX = false; // Exact seated angle matches both exec-suite AND boardroom chairs!
     } else if (ag.activity === 'WALKING') {
-      const strideFrame = Math.floor(ag.strideDist * 38) % 4;
-      spriteKey = ag.carryingLaptop ? `${ag.bp.spriteKey}-carry` : `${ag.bp.spriteKey}-walk-${strideFrame}`;
+      const cycle = walkCycle(key, ag.strideDist);
+      spriteKey = ag.carryingLaptop ? `${ag.bp.spriteKey}-carry` : `${ag.bp.spriteKey}-walk-${cycle.frame}`;
       flipX = ag.facingLeft;
-      bob = Math.abs(Math.sin(ag.strideDist * 38 * (Math.PI * 0.5))) * (targetH * 0.028);
+      bob = cycle.lift * targetH * 0.014;
     } else {
       spriteKey = ag.carryingLaptop ? `${ag.bp.spriteKey}-carry` : `${ag.bp.spriteKey}-walk-1`;
       flipX = ag.facingLeft;
@@ -438,9 +439,10 @@ export function createExecDraw(s: ExecScene) {
         ctx,
         spriteImg: sp,
         leftX: sx - drawW * 0.5,
+        // Keep the foot baseline fixed throughout the passing pose.
         topY: sy - bob - targetH,
         drawW,
-        targetH,
+        targetH: ag.activity === 'WALKING' ? targetH + bob : targetH,
         flipX,
         lighting,
         deskLampLit: st.activeRoomId === 'exec-suite' && isSeatedPose && (ag.deskLampActive || st.lightsMode === 'on'),

@@ -16,7 +16,7 @@
 
 import { type UVPoint } from './execSuiteSceneData.ts';
 
-export const EXEC_SLICE_ASSET_VER = 'chair6';
+export const EXEC_SLICE_ASSET_VER = 'suite7';
 
 /**
  * Seated sprites compress leg length into ~82-94% of standing height; scaling them by

@@ -13,6 +13,7 @@
  *   on the table, power ON the ultra-wide OLED presentation wall, and later walk back to their desk.
  */
 
+import { advanceWalk } from './execWalk.ts';
 import {
   BOARDROOM_OUTSIDE_LANDING_UV,
   BOARDROOM_WINDOW_CURTAIN_SPOT_UV,
@@ -824,145 +825,127 @@ export function stepExecutiveAutonomousLife(
         ag.activity = ag.bp.slotType === 'lounge-roam' ? 'ACTIVITY' : 'SEATED';
         continue;
       }
-      const du = pt.u - ag.u;
-      const dv = pt.v - ag.v;
-      const dist = Math.hypot(du, dv);
-      const speed = 0.086; // Natural human stride across rooms
-      if (Math.abs(du) > 0.001) {
-        ag.facingLeft = du < 0;
-      }
-      const step = Math.min(dist, speed * dt);
-      ag.strideDist += step;
+      if (advanceWalk(ag, dt)) {
+        // Cross-room portal handoff when exiting exec-suite -> entering boardroom-suite!
+        if (ag.phase === 'GOING_TARGET' && ag.roomId === 'exec-suite' && ag.targetRoomId === 'boardroom-suite') {
+          ag.roomId = 'boardroom-suite';
+          ag.u = BOARDROOM_OUTSIDE_LANDING_UV.u;
+          ag.v = BOARDROOM_OUTSIDE_LANDING_UV.v;
+          const seatSpec = getAgentBoardroomSeat(ag);
+          ag.path = findWalkmaskPath(grids['boardroom-suite'], BOARDROOM_OUTSIDE_LANDING_UV, seatSpec.standUV);
+          ag.pathIdx = 0;
+          ag.statusKo = '대회의실 자동문 통과 · 회의 좌석 착석 이동 중';
+          env.onRoomTransfer?.(ag, 'exec-suite', 'boardroom-suite');
+          continue;
+        }
 
-      if (dist <= speed * dt) {
-        ag.u = pt.u;
-        ag.v = pt.v;
-        ag.pathIdx += 1;
-        if (ag.pathIdx >= ag.path.length) {
-          // Cross-room portal handoff when exiting exec-suite -> entering boardroom-suite!
-          if (ag.phase === 'GOING_TARGET' && ag.roomId === 'exec-suite' && ag.targetRoomId === 'boardroom-suite') {
-            ag.roomId = 'boardroom-suite';
-            ag.u = BOARDROOM_OUTSIDE_LANDING_UV.u;
-            ag.v = BOARDROOM_OUTSIDE_LANDING_UV.v;
-            const seatSpec = getAgentBoardroomSeat(ag);
-            ag.path = findWalkmaskPath(grids['boardroom-suite'], BOARDROOM_OUTSIDE_LANDING_UV, seatSpec.standUV);
-            ag.pathIdx = 0;
-            ag.statusKo = '대회의실 자동문 통과 · 회의 좌석 착석 이동 중';
-            env.onRoomTransfer?.(ag, 'exec-suite', 'boardroom-suite');
-            continue;
-          }
+        // Cross-room portal handoff when exiting boardroom-suite -> returning to exec-suite!
+        if (ag.phase === 'RETURNING' && ag.roomId === 'boardroom-suite' && ag.targetRoomId === 'exec-suite') {
+          ag.roomId = 'exec-suite';
+          ag.u = EXEC_OUTSIDE_LANDING_UV.u;
+          ag.v = EXEC_OUTSIDE_LANDING_UV.v;
+          const destInExec =
+            ag.bp.slotType === 'lounge-roam'
+              ? EXEC_HUDDLE_SPOTS[ag.slotIndex % EXEC_HUDDLE_SPOTS.length] ?? ag.bp.standUV
+              : ag.bp.standUV;
+          ag.path = findWalkmaskPath(grids['exec-suite'], EXEC_OUTSIDE_LANDING_UV, destInExec);
+          ag.pathIdx = 0;
+          ag.statusKo = `${ag.bp.laptopModelKo} 들고 임원실 자리 복귀 중`;
+          env.onRoomTransfer?.(ag, 'boardroom-suite', 'exec-suite');
+          continue;
+        }
 
-          // Cross-room portal handoff when exiting boardroom-suite -> returning to exec-suite!
-          if (ag.phase === 'RETURNING' && ag.roomId === 'boardroom-suite' && ag.targetRoomId === 'exec-suite') {
-            ag.roomId = 'exec-suite';
-            ag.u = EXEC_OUTSIDE_LANDING_UV.u;
-            ag.v = EXEC_OUTSIDE_LANDING_UV.v;
-            const destInExec =
-              ag.bp.slotType === 'lounge-roam'
-                ? EXEC_HUDDLE_SPOTS[ag.slotIndex % EXEC_HUDDLE_SPOTS.length] ?? ag.bp.standUV
-                : ag.bp.standUV;
-            ag.path = findWalkmaskPath(grids['exec-suite'], EXEC_OUTSIDE_LANDING_UV, destInExec);
-            ag.pathIdx = 0;
-            ag.statusKo = `${ag.bp.laptopModelKo} 들고 임원실 자리 복귀 중`;
-            env.onRoomTransfer?.(ag, 'boardroom-suite', 'exec-suite');
-            continue;
-          }
-
-          if (ag.phase === 'RETURNING') {
-            const finishedIntent = ag.intent;
-            ag.roomId = 'exec-suite';
-            ag.seatedInBoardroom = false;
-            if (ag.bp.slotType === 'lounge-roam') {
-              const loungeSpot = EXEC_HUDDLE_SPOTS[ag.slotIndex % EXEC_HUDDLE_SPOTS.length] ?? ag.bp.standUV;
-              ag.u = loungeSpot.u;
-              ag.v = loungeSpot.v;
-              ag.activity = 'ACTIVITY';
-              ag.phase = 'AT_TARGET';
-              ag.intent = 'NONE';
-              ag.carryingCoffee = false;
-              ag.carryingLaptop = false;
-              ag.speech = null;
-              ag.statusKo = ag.bp.defaultStatusKo;
-              ag.timer = 9 + rng() * 8;
-            } else {
-              ag.u = ag.bp.seatUV.u;
-              ag.v = ag.bp.seatUV.v;
-              ag.activity = 'SEATED';
-              ag.phase = 'IDLE';
-              if (ag.carryingCoffee && isFixedDeskId(ag.bp.deskId)) {
-                setExecutiveDeskProp(ag, 'coffee', true);
-                ag.coffeeRemainingSec = 65;
-                ag.deskState = 'busy';
-                ag.drives.caffeineNeed = 12;
-                env.pushLog(ag.bp.nickname, '에스프레소 머그 책상 배치 (실시간 소품 추가)');
-              } else if (ag.carryingLaptop && isFixedDeskId(ag.bp.deskId)) {
-                ag.deskState = ag.drives.workIntensity > 60 ? 'busy' : 'clean';
-                ag.deskProps.notebook = true;
-                env.pushLog(ag.bp.nickname, '회의 복귀 → 노트북 거치 및 회의 노트 펼침');
-              } else if (finishedIntent === 'PEER_CHAT' && isFixedDeskId(ag.bp.deskId)) {
-                ag.deskProps.notebook = true;
-                ag.deskProps.tablet = true;
-              }
-              ag.carryingCoffee = false;
-              ag.carryingLaptop = false;
-              ag.intent = 'NONE';
-              ag.speech = null;
-              ag.statusKo =
-                ag.deskState === 'busy'
-                  ? `${ag.bp.laptopModelKo} 집중 작업 중`
-                  : ag.bp.defaultStatusKo;
-              ag.timer = 8 + rng() * 10;
-            }
-          } else {
-            // Arrived at target destination!
+        if (ag.phase === 'RETURNING') {
+          const finishedIntent = ag.intent;
+          ag.roomId = 'exec-suite';
+          ag.seatedInBoardroom = false;
+          if (ag.bp.slotType === 'lounge-roam') {
+            const loungeSpot = EXEC_HUDDLE_SPOTS[ag.slotIndex % EXEC_HUDDLE_SPOTS.length] ?? ag.bp.standUV;
+            ag.u = loungeSpot.u;
+            ag.v = loungeSpot.v;
             ag.activity = 'ACTIVITY';
             ag.phase = 'AT_TARGET';
-            if (ag.roomId === 'boardroom-suite' && (ag.intent === 'MEETING_LAPTOP_OUT' || ag.intent === 'BOARDROOM_COUNCIL')) {
-              const seat = getAgentBoardroomSeat(ag);
-              ag.u = seat.seatUV.u;
-              ag.v = seat.seatUV.v;
-              ag.seatedInBoardroom = true;
-              // Placed personal laptop onto the travertine conference table!
-              ag.carryingLaptop = false;
-              ag.speech = null;
-              ag.statusKo =
-                ag.bp.slotType === 'boardroom-seat'
-                  ? ag.bp.defaultStatusKo
-                  : '대회의실 착석 · OLED 스크린 집중 검토 중';
-              ag.timer = ag.boardroomHoldSec;
-              env.pushLog(ag.bp.nickname, '대회의실 착석 · 개인 노트북 거치 및 OLED 스크린 활성화');
-            } else if (ag.intent === 'CURTAIN_CLOSE') {
-              env.setCurtainsClosed(true);
-              ag.speech = null;
-              ag.statusKo = '커튼 닫기 완료';
-              ag.timer = 2.0;
-            } else if (ag.intent === 'CURTAIN_OPEN') {
-              env.setCurtainsClosed(false);
-              ag.speech = null;
-              ag.statusKo = '커튼 열기 완료';
-              ag.timer = 2.0;
-            } else if (ag.intent === 'ESPRESSO') {
-              ag.speech = null;
-              ag.statusKo = '에스프레소 추출 중';
-              ag.carryingCoffee = true;
-              ag.timer = 3.2;
-            } else if (ag.intent === 'FREE_ROAM') {
-              ag.speech = null;
-              ag.drives.fatigue = Math.max(8, ag.drives.fatigue - 16);
-              ag.timer = Math.max(4.2, Math.min(12.0, ag.boardroomHoldSec || 6.0));
-            } else if (ag.intent === 'WINDOW_GAZE') {
-              ag.speech = null;
-              ag.drives.fatigue = 12;
-              ag.timer = Math.max(4.0, Math.min(10.0, ag.boardroomHoldSec || 4.8));
-            } else {
-              ag.speech = null;
-              ag.timer = 4.2;
+            ag.intent = 'NONE';
+            ag.carryingCoffee = false;
+            ag.carryingLaptop = false;
+            ag.speech = null;
+            ag.statusKo = ag.bp.defaultStatusKo;
+            ag.timer = 9 + rng() * 8;
+          } else {
+            ag.u = ag.bp.seatUV.u;
+            ag.v = ag.bp.seatUV.v;
+            ag.activity = 'SEATED';
+            ag.phase = 'IDLE';
+            if (ag.carryingCoffee && isFixedDeskId(ag.bp.deskId)) {
+              setExecutiveDeskProp(ag, 'coffee', true);
+              ag.coffeeRemainingSec = 65;
+              ag.deskState = 'busy';
+              ag.drives.caffeineNeed = 12;
+              env.pushLog(ag.bp.nickname, '에스프레소 머그 책상 배치 (실시간 소품 추가)');
+            } else if (ag.carryingLaptop && isFixedDeskId(ag.bp.deskId)) {
+              ag.deskState = ag.drives.workIntensity > 60 ? 'busy' : 'clean';
+              ag.deskProps.notebook = true;
+              env.pushLog(ag.bp.nickname, '회의 복귀 → 노트북 거치 및 회의 노트 펼침');
+            } else if (finishedIntent === 'PEER_CHAT' && isFixedDeskId(ag.bp.deskId)) {
+              ag.deskProps.notebook = true;
+              ag.deskProps.tablet = true;
             }
+            ag.carryingCoffee = false;
+            ag.carryingLaptop = false;
+            ag.intent = 'NONE';
+            ag.speech = null;
+            ag.statusKo =
+              ag.deskState === 'busy'
+                ? `${ag.bp.laptopModelKo} 집중 작업 중`
+                : ag.bp.defaultStatusKo;
+            ag.timer = 8 + rng() * 10;
+          }
+        } else {
+          // Arrived at target destination!
+          ag.activity = 'ACTIVITY';
+          ag.phase = 'AT_TARGET';
+          if (ag.roomId === 'boardroom-suite' && (ag.intent === 'MEETING_LAPTOP_OUT' || ag.intent === 'BOARDROOM_COUNCIL')) {
+            const seat = getAgentBoardroomSeat(ag);
+            ag.u = seat.seatUV.u;
+            ag.v = seat.seatUV.v;
+            ag.seatedInBoardroom = true;
+            // Placed personal laptop onto the travertine conference table!
+            ag.carryingLaptop = false;
+            ag.speech = null;
+            ag.statusKo =
+              ag.bp.slotType === 'boardroom-seat'
+                ? ag.bp.defaultStatusKo
+                : '대회의실 착석 · OLED 스크린 집중 검토 중';
+            ag.timer = ag.boardroomHoldSec;
+            env.pushLog(ag.bp.nickname, '대회의실 착석 · 개인 노트북 거치 및 OLED 스크린 활성화');
+          } else if (ag.intent === 'CURTAIN_CLOSE') {
+            env.setCurtainsClosed(true);
+            ag.speech = null;
+            ag.statusKo = '커튼 닫기 완료';
+            ag.timer = 2.0;
+          } else if (ag.intent === 'CURTAIN_OPEN') {
+            env.setCurtainsClosed(false);
+            ag.speech = null;
+            ag.statusKo = '커튼 열기 완료';
+            ag.timer = 2.0;
+          } else if (ag.intent === 'ESPRESSO') {
+            ag.speech = null;
+            ag.statusKo = '에스프레소 추출 중';
+            ag.carryingCoffee = true;
+            ag.timer = 3.2;
+          } else if (ag.intent === 'FREE_ROAM') {
+            ag.speech = null;
+            ag.drives.fatigue = Math.max(8, ag.drives.fatigue - 16);
+            ag.timer = Math.max(4.2, Math.min(12.0, ag.boardroomHoldSec || 6.0));
+          } else if (ag.intent === 'WINDOW_GAZE') {
+            ag.speech = null;
+            ag.drives.fatigue = 12;
+            ag.timer = Math.max(4.0, Math.min(10.0, ag.boardroomHoldSec || 4.8));
+          } else {
+            ag.speech = null;
+            ag.timer = 4.2;
           }
         }
-      } else {
-        ag.u += (du / dist) * speed * dt;
-        ag.v += (dv / dist) * speed * dt;
       }
     } else if (ag.activity === 'ACTIVITY') {
       ag.timer -= dt;

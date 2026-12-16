@@ -118,13 +118,13 @@ export function createExecRender(
 
     // Layer 0: Smooth 3-stage pixel-locked solar background (Day -> Golden Hour -> OLED Noir)
     ctx.drawImage(roomBg.day, rect.ox, rect.oy, rect.drawW, rect.drawH);
-    if (solar.golden > 0.01 && roomBg.golden.complete) {
+    if (solar.golden > 0.01 && roomBg.golden.complete && roomBg.golden.naturalWidth > 0) {
       ctx.save();
       ctx.globalAlpha = solar.golden;
       ctx.drawImage(roomBg.golden, rect.ox, rect.oy, rect.drawW, rect.drawH);
       ctx.restore();
     }
-    if (solar.noir > 0.01 && roomBg.noir.complete) {
+    if (solar.noir > 0.01 && roomBg.noir.complete && roomBg.noir.naturalWidth > 0) {
       ctx.save();
       ctx.globalAlpha = solar.noir;
       ctx.drawImage(roomBg.noir, rect.ox, rect.oy, rect.drawW, rect.drawH);
