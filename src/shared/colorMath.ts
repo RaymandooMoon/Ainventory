@@ -1,14 +1,27 @@
-// @ts-check
 /**
  * Isomorphic LUT-Accelerated sRGB / Hex / CIELAB Color Math & Canonical Garment Palette
  * Shared across Node Express backend (`server/*`) and browser/WebWorker pipelines (`src/*`).
  */
 
-/**
- * @typedef {{ r: number, g: number, b: number }} RgbColor
- * @typedef {{ L: number, a: number, b: number }} CieLabColor
- * @typedef {{ name: string, hex: string, lab?: CieLabColor }} PaletteEntry
- */
+export interface RgbColor {
+  r: number;
+  g: number;
+  b: number;
+}
+
+export interface CieLabColor {
+  L: number;
+  a: number;
+  b: number;
+}
+
+export interface PaletteColorEntry {
+  name: string;
+  hex: string;
+  lab?: CieLabColor;
+}
+
+type PaletteEntry = PaletteColorEntry;
 
 const SRGB_TO_LINEAR_LUT = new Float32Array(256);
 for (let i = 0; i < 256; i += 1) {
@@ -16,8 +29,7 @@ for (let i = 0; i < 256; i += 1) {
   SRGB_TO_LINEAR_LUT[i] = s <= 0.04045 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4;
 }
 
-/** @type {PaletteEntry[]} */
-export const COLOR_PALETTE = [
+export const COLOR_PALETTE: PaletteEntry[] = [
   { name: '블랙', hex: '#1D1D1F' },
   { name: '차콜', hex: '#373A40' },
   { name: '그레이', hex: '#8E9299' },
@@ -41,7 +53,7 @@ export const COLOR_PALETTE = [
  * @param {string | null | undefined} [hex]
  * @returns {RgbColor}
  */
-export function hexToRgb(hex = '#8E9299') {
+export function hexToRgb(hex: string|null|undefined = '#8E9299'): RgbColor {
   const clean = String(hex || '#8E9299').replace('#', '').trim();
   const full =
     clean.length === 3
@@ -67,9 +79,9 @@ export function hexToRgb(hex = '#8E9299') {
  * @param {number} b
  * @returns {string}
  */
-export function rgbToHex(r, g, b) {
+export function rgbToHex(r: number, g: number, b: number): string {
   /** @param {number} v */
-  const clampByte = (v) => Math.max(0, Math.min(255, Math.round(Number(v) || 0)));
+  const clampByte = (v: number) => Math.max(0, Math.min(255, Math.round(Number(v) || 0)));
   return `#${[clampByte(r), clampByte(g), clampByte(b)]
     .map((x) => x.toString(16).padStart(2, '0'))
     .join('')
@@ -82,7 +94,7 @@ export function rgbToHex(r, g, b) {
  * @param {number} b
  * @returns {CieLabColor}
  */
-export function rgbToCieLab(r, g, b) {
+export function rgbToCieLab(r: number, g: number, b: number): CieLabColor {
   const ri = Math.max(0, Math.min(255, r | 0));
   const gi = Math.max(0, Math.min(255, g | 0));
   const bi = Math.max(0, Math.min(255, b | 0));
@@ -111,7 +123,7 @@ export function rgbToCieLab(r, g, b) {
  * @param {CieLabColor} lab2
  * @returns {number}
  */
-export function deltaE76(lab1, lab2) {
+export function deltaE76(lab1: CieLabColor, lab2: CieLabColor): number {
   const dL = lab1.L - lab2.L;
   const da = lab1.a - lab2.a;
   const db = lab1.b - lab2.b;
@@ -123,7 +135,7 @@ export function deltaE76(lab1, lab2) {
  * @param {string} hexB
  * @returns {number}
  */
-export function colorSimilarityScore(hexA, hexB) {
+export function colorSimilarityScore(hexA: string, hexB: string): number {
   const a = hexToRgb(hexA);
   const b = hexToRgb(hexB);
   const de = deltaE76(rgbToCieLab(a.r, a.g, a.b), rgbToCieLab(b.r, b.g, b.b));
@@ -131,7 +143,7 @@ export function colorSimilarityScore(hexA, hexB) {
 }
 
 /** @type {PaletteEntry[]} */
-const PALETTE_WITH_LAB = COLOR_PALETTE.map((entry) => {
+const PALETTE_WITH_LAB: PaletteEntry[] = COLOR_PALETTE.map((entry) => {
   const rgb = hexToRgb(entry.hex);
   return { ...entry, lab: rgbToCieLab(rgb.r, rgb.g, rgb.b) };
 });
@@ -141,7 +153,7 @@ const PALETTE_WITH_LAB = COLOR_PALETTE.map((entry) => {
  * @param {ReadonlyArray<PaletteEntry>} [palette]
  * @returns {{ name: string, hex: string }}
  */
-export function matchClosestPaletteColor(hexOrRgb, palette = PALETTE_WITH_LAB) {
+export function matchClosestPaletteColor(hexOrRgb: string|Partial<RgbColor>|null|undefined, palette: ReadonlyArray<PaletteEntry> = PALETTE_WITH_LAB): { name: string; hex: string; } {
   const rgb =
     typeof hexOrRgb === 'string'
       ? hexToRgb(hexOrRgb)

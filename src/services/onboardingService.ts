@@ -3,7 +3,7 @@ import {
   ONBOARDING_STEP_KEYS,
   normalizeOnboardingStepKey,
   type selectStarterCapsule6,
-} from '../shared/onboardingStarterCapsule.js';
+} from '../shared/onboardingStarterCapsule.ts';
 import { apiFetch, isSiteDemoUser } from '../utils/api.ts';
 
 export type OnboardingStepKey = 'photo_capture' | 'identity_body' | 'closet_seed' | 'first_tryon';

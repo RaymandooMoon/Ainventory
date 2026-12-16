@@ -21,7 +21,7 @@ import {
   resolveEntryItems,
   resolveEntryTitle,
   resolveWeatherVisual,
-} from './calendarHelpers.js';
+} from './calendarHelpers.ts';
 
 const MONTH_NAMES_EN = [
   'JANUARY',

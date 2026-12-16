@@ -7,9 +7,54 @@
  *   100% identical `outfitComboId` and server `comboHash` signatures.
  */
 
-export const TOP_TUCK_MODES = Object.freeze(['auto', 'tuck_out', 'tuck_in']);
+export type TopTuckMode = 'auto' | 'tuck_out' | 'tuck_in';
 
-export const TOP_TUCK_OPTIONS = Object.freeze([
+export interface TopTuckOptionMeta {
+  readonly key: TopTuckMode;
+  readonly labelKo: string;
+  readonly labelEn: string;
+  readonly shortKo: string;
+  readonly shortEn: string;
+  readonly descKo: string;
+  readonly descEn: string;
+}
+
+export interface TopTuckPromptDirectives {
+  mode: 'tuck_out' | 'tuck_in';
+  globalRule: string;
+  angleLock: string;
+  topPlacementCue: string;
+  bottomPlacementCue: string;
+  outerPlacementCue: string;
+  packshotTopHint: string;
+}
+
+/** The garment fields tuck styling reads; real garments carry many more. */
+export interface TuckGarmentLike {
+  colorName?: unknown;
+  color_name?: unknown;
+  subcategory?: unknown;
+  category?: unknown;
+  garmentDetails?: { tuck_in?: unknown } | null;
+  garment_details?: { tuck_in?: unknown } | null;
+}
+
+export type TopTuckSlots = Partial<Record<string, TuckGarmentLike | null>>;
+export interface TopTuckEligibilityOptions {
+  saggingFit?: boolean;
+}
+export interface TopTuckPromptContext extends TopTuckEligibilityOptions {
+  slots?: TopTuckSlots | null;
+  topItem?: TuckGarmentLike | null;
+  topMidItem?: TuckGarmentLike | null;
+  bottomItem?: TuckGarmentLike | null;
+  onepieceItem?: TuckGarmentLike | null;
+  dressItem?: TuckGarmentLike | null;
+}
+
+export const TOP_TUCK_MODES: readonly TopTuckMode[] = Object.freeze(['auto', 'tuck_out', 'tuck_in'] as TopTuckMode[]);
+
+export const TOP_TUCK_OPTIONS: readonly TopTuckOptionMeta[] = Object.freeze([
   Object.freeze({
     key: 'auto',
     labelKo: '자동',
@@ -39,7 +84,7 @@ export const TOP_TUCK_OPTIONS = Object.freeze([
   }),
 ]);
 
-export function normalizeTopTuckMode(raw) {
+export function normalizeTopTuckMode(raw?: unknown): TopTuckMode {
   const token = String(raw ?? '')
     .trim()
     .toLowerCase();
@@ -64,12 +109,15 @@ export function normalizeTopTuckMode(raw) {
   return 'auto';
 }
 
-export function getTopTuckOptionMeta(mode) {
+export function getTopTuckOptionMeta(mode?: unknown): TopTuckOptionMeta {
   const normalized = normalizeTopTuckMode(mode);
   return TOP_TUCK_OPTIONS.find((opt) => opt.key === normalized) || TOP_TUCK_OPTIONS[0];
 }
 
-export function isTopTuckEligible(slots, options = {}) {
+export function isTopTuckEligible(
+  slots?: TopTuckSlots | null,
+  options: TopTuckEligibilityOptions | null = {}
+): boolean {
   if (!slots || typeof slots !== 'object') return false;
   if (options?.saggingFit) return false;
   const hasOnepiece = Boolean(slots.onepiece || slots.dress);
@@ -79,7 +127,11 @@ export function isTopTuckEligible(slots, options = {}) {
   return hasTop && hasBottom;
 }
 
-export function resolveEffectiveTopTuckMode(rawMode, slots, options = {}) {
+export function resolveEffectiveTopTuckMode(
+  rawMode?: unknown,
+  slots?: TopTuckSlots | null,
+  options: TopTuckEligibilityOptions | null = {}
+): TopTuckMode {
   if (!isTopTuckEligible(slots, options)) return 'auto';
   return normalizeTopTuckMode(rawMode);
 }
@@ -88,7 +140,11 @@ export function resolveEffectiveTopTuckMode(rawMode, slots, options = {}) {
  * Returns the deterministic cache signature suffix for `topTuckMode`.
  * Strictly empty string for `'auto'` to preserve 100% cache compatibility.
  */
-export function resolveTopTuckHashToken(mode, slots, options = {}) {
+export function resolveTopTuckHashToken(
+  mode?: unknown,
+  slots?: TopTuckSlots | null,
+  options: TopTuckEligibilityOptions | null = {}
+): '' | 'tuck_out' | 'tuck_in' {
   const effective = slots
     ? resolveEffectiveTopTuckMode(mode, slots, options)
     : normalizeTopTuckMode(mode);
@@ -97,7 +153,7 @@ export function resolveTopTuckHashToken(mode, slots, options = {}) {
   return '';
 }
 
-function describeGarmentBrief(item, fallback) {
+function describeGarmentBrief(item: TuckGarmentLike | null | undefined, fallback: string): string {
   if (!item || typeof item !== 'object') return fallback;
   const color = String(item.colorName ?? item.color_name ?? '').trim();
   const sub = String(item.subcategory ?? item.category ?? '').trim();
@@ -109,8 +165,12 @@ function describeGarmentBrief(item, fallback) {
  * Builds structured anatomical & per-slot VTON prompt directives for top tuck styling.
  * Returns `null` when `'auto'` has no explicit garment-level hint.
  */
-export function buildTopTuckPromptDirectives(rawMode, context = {}) {
-  const slots = context.slots || {
+export function buildTopTuckPromptDirectives(
+  rawMode?: unknown,
+  rawContext: TopTuckPromptContext | null = {}
+): TopTuckPromptDirectives | null {
+  const context = rawContext || {};
+  const slots: TopTuckSlots = context.slots || {
     top: context.topItem || null,
     top_mid: context.topMidItem || null,
     bottom: context.bottomItem || null,

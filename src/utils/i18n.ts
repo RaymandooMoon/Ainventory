@@ -11,7 +11,7 @@ export function preloadCatalogTranslations(): Promise<void> {
   catalogLoadPromise = Promise.all([
     import('../shared/seasonal120Catalog.js'),
     import('../shared/accessoryJewelryCatalog.js'),
-    import('../shared/layered10Catalog.js'),
+    import('../shared/layered10Catalog.ts'),
     import('../shared/luxuryStreetCatalog.js'),
   ])
     .then(([seasonalMod, accessoryMod, layeredMod, streetMod]) => {

@@ -1,5 +1,5 @@
 /**
- * src/shared/economyAttendance.js
+ * src/shared/economyAttendance.ts
  * ---------------------------------------------------------------------------
  * Single-source pure attendance date & streak derivation shared between
  * frontend (`stageBackgroundCatalog.ts`, `economyCloudSync.ts`) and backend
@@ -21,7 +21,7 @@ const DATE_KEY_RE = /^(\d{4})-(\d{2})-(\d{2})$/;
  * @param {unknown} value
  * @returns {boolean}
  */
-export function isValidEconomyDateKey(value) {
+export function isValidEconomyDateKey(value: unknown): boolean {
   if (typeof value !== 'string') return false;
   const match = DATE_KEY_RE.exec(value);
   if (!match) return false;
@@ -43,7 +43,7 @@ export function isValidEconomyDateKey(value) {
  * @param {number} deltaDays
  * @returns {string}
  */
-export function shiftDateKeyDays(dateKey, deltaDays) {
+export function shiftDateKeyDays(dateKey: string, deltaDays: number): string {
   const match = DATE_KEY_RE.exec(String(dateKey || ''));
   if (!match) return String(dateKey || '');
   const dt = new Date(Date.UTC(Number(match[1]), Number(match[2]) - 1, Number(match[3]) + deltaDays));
@@ -58,9 +58,9 @@ export function shiftDateKeyDays(dateKey, deltaDays) {
  * @param {unknown} rawDates
  * @returns {string[]}
  */
-export function normalizeAttendanceDates(rawDates) {
+export function normalizeAttendanceDates(rawDates: unknown): string[] {
   if (!Array.isArray(rawDates)) return [];
-  const valid = new Set();
+  const valid = new Set<string>();
   for (const item of rawDates) {
     const trimmed = typeof item === 'string' ? item.trim() : '';
     if (isValidEconomyDateKey(trimmed)) {
@@ -78,7 +78,7 @@ export function normalizeAttendanceDates(rawDates) {
  * @param {readonly string[] | null | undefined} attendanceDates
  * @returns {string | null}
  */
-export function deriveLastAttendanceDate(attendanceDates) {
+export function deriveLastAttendanceDate(attendanceDates: readonly string[]|null|undefined): string|null {
   const normalized = normalizeAttendanceDates(attendanceDates);
   return normalized.length > 0 ? normalized[normalized.length - 1] : null;
 }
@@ -89,7 +89,7 @@ export function deriveLastAttendanceDate(attendanceDates) {
  * @param {string} targetDateKey
  * @returns {number}
  */
-export function computeStreakEndingAt(attendanceDates, targetDateKey) {
+export function computeStreakEndingAt(attendanceDates: readonly string[]|null|undefined, targetDateKey: string): number {
   if (!isValidEconomyDateKey(targetDateKey)) return 0;
   const dateSet = new Set(normalizeAttendanceDates(attendanceDates));
   let streak = 0;
@@ -106,7 +106,7 @@ export function computeStreakEndingAt(attendanceDates, targetDateKey) {
  * @param {readonly string[] | null | undefined} attendanceDates
  * @returns {number}
  */
-export function computeAttendanceStreakFromDates(attendanceDates) {
+export function computeAttendanceStreakFromDates(attendanceDates: readonly string[]|null|undefined): number {
   const normalized = normalizeAttendanceDates(attendanceDates);
   if (normalized.length === 0) return 0;
   return computeStreakEndingAt(normalized, normalized[normalized.length - 1]);
@@ -117,7 +117,7 @@ export function computeAttendanceStreakFromDates(attendanceDates) {
  * @param {readonly string[] | null | undefined} attendanceDates
  * @param {string} todayDateKey
  */
-export function computeAttendanceClaimReward(attendanceDates, todayDateKey) {
+export function computeAttendanceClaimReward(attendanceDates: readonly string[]|null|undefined, todayDateKey: string) {
   const normalized = normalizeAttendanceDates(attendanceDates);
   const currentStreak = computeAttendanceStreakFromDates(normalized);
   const currentLastDate = normalized.length > 0 ? normalized[normalized.length - 1] : null;

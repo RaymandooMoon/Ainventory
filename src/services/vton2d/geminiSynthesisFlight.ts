@@ -2,7 +2,7 @@
  * vton2d/geminiSynthesisFlight.ts — Single Gemini synthesis flight (server sheet request, slicing, pixel QC, persistence).
  * Extracted from the former monolithic src/services/vton2DService.ts, which now re-exports the public API.
  */
-import { normalizeTopTuckMode } from '../../shared/topTuckMode.js';
+import { normalizeTopTuckMode } from '../../shared/topTuckMode.ts';
 import { apiFetch, isStaticStandaloneWithoutApi } from '../../utils/api.ts';
 import { ensureTransparentCutout, removeModelBackgroundToPng } from '../cutoutService.ts';
 import {

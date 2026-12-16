@@ -23,7 +23,7 @@ import {
 } from '../services/fittingRenderer.ts';
 import { SEASON_BEST_SWATCHES } from '../services/skinToneAnalyzer.ts';
 import { VALID_LOOK_STYLE_KEYS } from '../shared/outfitStylingEngine.js';
-import { hasPremiumFeatureAccess } from '../shared/premiumFeatures.js';
+import { hasPremiumFeatureAccess } from '../shared/premiumFeatures.ts';
 import {
   doesUnderwearMatchGender,
   evaluateUnderwearOuterInteraction,
@@ -109,7 +109,7 @@ import {
   isTopTuckEligible,
   normalizeTopTuckMode,
   resolveEffectiveTopTuckMode,
-} from '../shared/topTuckMode.js';
+} from '../shared/topTuckMode.ts';
 import {
   STYLING_PREF_EVENT,
   applyStylingDensityFilter,

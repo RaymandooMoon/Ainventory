@@ -8,7 +8,7 @@ import {
   matchClosestPaletteColor,
   rgbToCieLab,
   rgbToHex,
-} from '../../src/shared/colorMath.js';
+} from '../../src/shared/colorMath.ts';
 
 describe('colorMath isomorphic color conversions', () => {
   it('parses 6-digit, 3-digit, and malformed hex strings safely', () => {

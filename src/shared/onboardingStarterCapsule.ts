@@ -75,7 +75,7 @@ const DEMOGRAPHIC_BODY_AVERAGES = Object.freeze({
  * @param {number | string | null} [rawAge=null]
  * @returns {'10s' | '20s' | '30s' | '40s' | '50s' | '60s' | null}
  */
-export function normalizeOnboardingAgeGroup(rawAgeGroup, rawAge = null) {
+export function normalizeOnboardingAgeGroup(rawAgeGroup: string|null|undefined, rawAge: number|string|null = null): '10s'|'20s'|'30s'|'40s'|'50s'|'60s'|null {
   const token = String(rawAgeGroup || '').trim().toLowerCase();
   if (token === 'under_10' || token === '10s') return '10s';
   if (token === '20s') return '20s';
@@ -101,7 +101,7 @@ export function normalizeOnboardingAgeGroup(rawAgeGroup, rawAge = null) {
  * @param {string | null | undefined} [ageGroup='30s']
  * @returns {{ heightCm: number; weightKg: number }}
  */
-export function getDefaultBodyStatsForDemographic(gender = 'male', ageGroup = '30s') {
+export function getDefaultBodyStatsForDemographic(gender: string|null|undefined = 'male', ageGroup: string|null|undefined = '30s'): { heightCm: number; weightKg: number; } {
   const g = gender === 'female' ? 'female' : 'male';
   const ag = normalizeOnboardingAgeGroup(ageGroup) || '30s';
   return { ...(DEMOGRAPHIC_BODY_AVERAGES[g][ag] || DEMOGRAPHIC_BODY_AVERAGES[g]['30s']) };
@@ -111,7 +111,7 @@ export function getDefaultBodyStatsForDemographic(gender = 'male', ageGroup = '3
  * @param {string | null | undefined} rawStep
  * @returns {'photo_capture' | 'identity_body' | 'closet_seed' | 'first_tryon'}
  */
-export function normalizeOnboardingStepKey(rawStep) {
+export function normalizeOnboardingStepKey(rawStep: string|null|undefined): 'photo_capture'|'identity_body'|'closet_seed'|'first_tryon' {
   const s = String(rawStep || '').trim();
   if (s === 'photo_capture' || s === 'skin_face') return 'photo_capture';
   if (s === 'identity_body' || s === 'closet_seed' || s === 'first_tryon') {
@@ -124,7 +124,7 @@ export function normalizeOnboardingStepKey(rawStep) {
  * @param {string | null | undefined} rawStatus
  * @returns {'not_started' | 'in_progress' | 'deferred' | 'completed'}
  */
-export function normalizeOnboardingStatus(rawStatus) {
+export function normalizeOnboardingStatus(rawStatus: string|null|undefined): 'not_started'|'in_progress'|'deferred'|'completed' {
   const s = String(rawStatus || '').trim();
   if (s === 'not_started' || s === 'in_progress' || s === 'deferred' || s === 'completed') {
     return s;
@@ -136,7 +136,7 @@ export function normalizeOnboardingStatus(rawStatus) {
  * @param {unknown} rawJson
  * @returns {Record<string, boolean | string>}
  */
-export function parseOnboardingStepsJson(rawJson) {
+export function parseOnboardingStepsJson(rawJson: unknown): Record<string,boolean|string> {
   if (!rawJson) return {};
   if (typeof rawJson === 'object' && !Array.isArray(rawJson)) return { ...rawJson };
   try {
@@ -158,7 +158,14 @@ export function parseOnboardingStepsJson(rawJson) {
  *   completedAt: string | null;
  * }}
  */
-export function computeOnboardingSummary(userRow) {
+export function computeOnboardingSummary(userRow: Record<string,any>|null|undefined): {
+status: 'not_started'|'in_progress'|'deferred'|'completed';
+currentStep: 'photo_capture'|'identity_body'|'closet_seed'|'first_tryon';
+steps: Record<string,boolean|string>;
+completedCount: number;
+totalSteps: number;
+completedAt: string|null;
+} {
   const status = normalizeOnboardingStatus(userRow?.onboarding_status ?? userRow?.onboardingStatus);
   const currentStep = normalizeOnboardingStepKey(userRow?.onboarding_step ?? userRow?.onboardingStep);
   const steps = parseOnboardingStepsJson(

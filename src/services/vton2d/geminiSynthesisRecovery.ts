@@ -2,7 +2,7 @@
  * vton2d/geminiSynthesisRecovery.ts — Gemini flight recovery paths: front-only fallback, per-angle repair and unpassed-QC rescue.
  * Extracted from the former monolithic src/services/vton2DService.ts, which now re-exports the public API.
  */
-import { normalizeTopTuckMode } from '../../shared/topTuckMode.js';
+import { normalizeTopTuckMode } from '../../shared/topTuckMode.ts';
 import { apiFetch } from '../../utils/api.ts';
 import { ensureTransparentCutout, removeModelBackgroundToPng } from '../cutoutService.ts';
 import { logVtonQcFailure } from '../vtonQualityControl.ts';

@@ -7,7 +7,7 @@ import {
   deriveLastAttendanceDate,
   isValidEconomyDateKey,
   shiftDateKeyDays,
-} from '../../src/shared/economyAttendance.js';
+} from '../../src/shared/economyAttendance.ts';
 import {
   claimDailyAttendance,
   createInitialEconomyState,

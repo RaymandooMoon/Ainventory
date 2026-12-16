@@ -10,7 +10,7 @@ import {
   isValidEconomyDateKey,
   normalizeAttendanceDates,
   shiftDateKeyDays,
-} from '../src/shared/economyAttendance.js';
+} from '../src/shared/economyAttendance.ts';
 
 export const ECONOMY_SINGLE_DRAW_COST_I = 10;
 export const ECONOMY_MULTI_DRAW_COUNT = 10;

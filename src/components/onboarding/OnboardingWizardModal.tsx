@@ -24,7 +24,7 @@ import {
   normalizeOnboardingAgeGroup,
   normalizeStarterStyleKey,
   selectStarterCapsule6,
-} from '../../shared/onboardingStarterCapsule.js';
+} from '../../shared/onboardingStarterCapsule.ts';
 import { type AvatarArchetypePreset, patchAvatarSpec } from '../../services/avatarSpecStore.ts';
 import { saveMemorizedFaceIdentity } from '../../services/faceMemoryStore.ts';
 import { findClosestMstFromHex, getMstSwatch } from '../../services/monkSkinTone.ts';

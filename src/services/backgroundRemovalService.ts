@@ -1,6 +1,6 @@
 import type { WardrobeCategoryKey } from '../contracts/carbonDesignContract.ts';
-import { matchClosestPaletteColor, rgbToHex } from '../shared/colorMath.js';
-import { isGeneratedCameraFilename } from '../shared/garmentMetadata.js';
+import { matchClosestPaletteColor, rgbToHex } from '../shared/colorMath.ts';
+import { isGeneratedCameraFilename } from '../shared/garmentMetadata.ts';
 
 export interface BackgroundRemovalOptions {
   targetSizePx?: number;

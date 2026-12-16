@@ -18,7 +18,7 @@ import {
   HQ_REALTIME_BUFFER_SIZE,
   HQ_REALTIME_PROTOCOL,
   HQ_REALTIME_RATE_PER_MIN,
-} from '../../../src/shared/hqRealtimeTicket.js';
+} from '../../../src/shared/hqRealtimeTicket.ts';
 import { realtimeRuntime } from './runtime.js';
 
 export const ROOM_MAX_SOCKETS = 50;

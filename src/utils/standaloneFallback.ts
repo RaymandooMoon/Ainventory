@@ -5,7 +5,7 @@
  */
 
 import type { GarmentRecord, UserProfile } from '../contracts/carbonDesignContract.ts';
-import { colorSimilarityScore } from '../shared/colorMath.js';
+import { colorSimilarityScore } from '../shared/colorMath.ts';
 import {
   ACCESSORY_JEWELRY_BY_SUBCATEGORY,
   ACCESSORY_JEWELRY_CATALOG,
@@ -14,7 +14,7 @@ import {
   getStudioSeedImageForGarment,
   resolveManifestSlotAndGlb,
 } from '../shared/garmentTaxonomy.js';
-import { LAYERED_10_CATALOG } from '../shared/layered10Catalog.js';
+import { LAYERED_10_CATALOG } from '../shared/layered10Catalog.ts';
 import { LUXURY_STREET_CATALOG } from '../shared/luxuryStreetCatalog.js';
 import {
   LOOK_STYLE_PRESETS,
@@ -24,7 +24,7 @@ import {
   resolveLookStylePresetKey,
   selectDistinctVariantsFromCandidates,
 } from '../shared/outfitStylingEngine.js';
-import { hasPremiumFeatureAccess } from '../shared/premiumFeatures.js';
+import { hasPremiumFeatureAccess } from '../shared/premiumFeatures.ts';
 import { SEASONAL_120_CATALOG } from '../shared/seasonal120Catalog.js';
 import {
   isValidHandednessToken,

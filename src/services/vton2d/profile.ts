@@ -7,7 +7,7 @@ import {
   getStudioSeedImageForGarment,
   resolveStudioSeedUrl,
 } from '../../shared/garmentTaxonomy.js';
-import { resolveTopTuckHashToken, type TopTuckMode } from '../../shared/topTuckMode.js';
+import { resolveTopTuckHashToken, type TopTuckMode } from '../../shared/topTuckMode.ts';
 import {
   bridgeLegacyPropsToAvatarSpec,
   computeAvatarConfigHash,

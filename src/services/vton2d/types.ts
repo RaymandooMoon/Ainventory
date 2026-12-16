@@ -2,7 +2,7 @@
  * vton2d/types.ts — Public VTON domain types and internal response/in-flight contracts.
  * Extracted from the former monolithic src/services/vton2DService.ts, which now re-exports the public API.
  */
-import type { TopTuckMode } from '../../shared/topTuckMode.js';
+import type { TopTuckMode } from '../../shared/topTuckMode.ts';
 import type { AvatarDominantHand, AvatarSpec } from '../avatarSpecStore.ts';
 import type { BodyShapeKey } from '../parametricAvatar3D.ts';
 import type { PersonalColorSeasonKey } from '../skinToneAnalyzer.ts';

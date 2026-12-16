@@ -63,7 +63,7 @@ import {
   GARMENT_MATERIAL_OPTIONS,
   WAIST_TYPE_OPTIONS,
   formatGarmentDetailsSummary,
-} from '../shared/garmentMetadata.js';
+} from '../shared/garmentMetadata.ts';
 import {
   formatMeasurementEntries,
   getAcquisitionBadgeLabel,

@@ -66,7 +66,7 @@ import {
   TOP_NECKLINE_OPTIONS,
   WAIST_TYPE_OPTIONS,
   computeTemperatureRange,
-} from '../shared/garmentMetadata.js';
+} from '../shared/garmentMetadata.ts';
 import {
   CompactPreviewBar,
   OfficialProductProposalCard,

@@ -1,7 +1,7 @@
 // [UPM-HQ-03] WebSocket tickets from /api/hq/v1 and signed event publishing to the realtime worker
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { verifyHqRealtimeEvent, verifyHqRealtimeTicket } from '../../src/shared/hqRealtimeTicket.js';
+import { verifyHqRealtimeEvent, verifyHqRealtimeTicket } from '../../src/shared/hqRealtimeTicket.ts';
 import { createHqRealtimePublisher } from '../../server/hq/hqRealtime.js';
 import { HQ_TEST_ENV, hqClient, mcpClient, startHqServer, toolCall } from './hqTestHarness.ts';
 

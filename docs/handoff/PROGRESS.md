@@ -50,7 +50,7 @@
 - 기존 실행기: 자사 테넌트(`OFFICE_PLATFORM_EXECUTOR_TENANTS`, 기본 `invtry-hq`) 외에는 github_merge·github_workflow·cbt_approve를 네트워크 호출 전에 거절.
 - `POST /api/hq/v1/mcp` (JSON-RPC, Bearer `hqa_` 토큰): office_choose_appearance(제안만 저장, 사용자가 수락), office_report_usage, office_request_approval, office_get_approval(자기 요청만 조회).
 - AI별 토큰 발급·재발급(이전 토큰 폐기), 승인 큐(에이전트당 대기 20건), 사용량 일별 집계, OpenAI·Anthropic 관리자 키 커넥터(AES-256-GCM 암호화, 목록은 마스킹), 사용량 수집기(Anthropic 금액은 센트 단위 → /100).
-- 아바타 파츠 카탈로그 `src/shared/hqAvatarCatalog.js` (몸 4·옷 8·머리 8·소품 6).
+- 아바타 파츠 카탈로그 `src/shared/hqAvatarCatalog.ts` (몸 4·옷 8·머리 8·소품 6).
 - `/hq/` 연결 화면: 시안 A 구현(D3), 5개 도구 스니펫. 로컬 서버 스크린샷 모바일·데스크톱 가로 넘침 없음, 콘솔 오류 0.
 - 테스트: API 8건(hqConnect), 단위 15건(수집기 5·카탈로그 3·스니펫 4·실행기 가드 3). verify:quick 820/820, upm:check PASS(42 여정).
 - security-reviewer: 1차 FAIL(사용량 PK에 workspace_id 없음 → 테넌트 간 덮어쓰기) → 수정 후 PASS. 지적 LOW: 기존 DB는 옛 PK를 유지함 → HQ DB가 아직 없으므로(플래그 미사용) 영향 없음, 운영 켜기 전 확인.

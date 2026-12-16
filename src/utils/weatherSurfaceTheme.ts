@@ -1,4 +1,4 @@
-import { hasStrictPremiumAccess } from '../shared/premiumFeatures.js';
+import { hasStrictPremiumAccess } from '../shared/premiumFeatures.ts';
 import { fetchDirectOpenMeteoWeather, type OpenMeteoAirQuality } from './liveWeatherClient.ts';
 
 /**

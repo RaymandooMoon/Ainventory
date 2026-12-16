@@ -1,5 +1,5 @@
 import { ANCHOR_GAIT_KEYS } from './execWalk.ts';
-import { HQ_CREW_CHARACTERS } from '../../shared/hqCrewCharacters.js';
+import { HQ_CREW_CHARACTERS } from '../../shared/hqCrewCharacters.ts';
 
 /**
  * Crew characters for the executive suite. The three executives (anchor, mirror, forge) have the

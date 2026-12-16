@@ -1,5 +1,5 @@
 import type { GarmentRecord } from '../contracts/carbonDesignContract.ts';
-import { COLOR_PALETTE } from '../shared/colorMath.js';
+import { COLOR_PALETTE } from '../shared/colorMath.ts';
 import {
   CATEGORIES,
   CITY_COORDS,

@@ -1,7 +1,7 @@
 // [UPM-HQ-02] Parts-avatar catalog shape (4 skins, 8 outfits, 8 hair, 6 accessories) and appearance validation
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { HQ_AVATAR_CATALOG, HQ_AVATAR_LAYERS, describeHqAvatarCatalogForAi, validateHqAppearance } from '../../src/shared/hqAvatarCatalog.js';
+import { HQ_AVATAR_CATALOG, HQ_AVATAR_LAYERS, describeHqAvatarCatalogForAi, validateHqAppearance } from '../../src/shared/hqAvatarCatalog.ts';
 
 test('[UPM-HQ-02] catalog matches the masterplan part counts with unique ids and KR/EN labels', () => {
   const counts = Object.fromEntries(HQ_AVATAR_LAYERS.map((l) => [l, HQ_AVATAR_CATALOG[l].length]));

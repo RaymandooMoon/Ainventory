@@ -5,7 +5,7 @@
  * OAuth 2.1; the tool contract below stays the same.
  */
 import { consumeDistributedRateLimit } from '../rateLimitStore.js';
-import { describeHqAvatarCatalogForAi, validateHqAppearance } from '../../src/shared/hqAvatarCatalog.js';
+import { describeHqAvatarCatalogForAi, validateHqAppearance } from '../../src/shared/hqAvatarCatalog.ts';
 import { HQ_BRAND } from './hqConfig.js';
 import { appendHqAudit } from './hqAuditLog.js';
 import { readBearerToken, resolveHqAgentToken } from './hqAgentTokens.js';

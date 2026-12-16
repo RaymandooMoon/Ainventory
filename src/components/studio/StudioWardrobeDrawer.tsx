@@ -14,7 +14,7 @@ import {
   type FittingSlotKey,
   type FittingTabKey,
 } from '../../services/fittingRenderer.ts';
-import { getTopTuckOptionMeta } from '../../shared/topTuckMode.js';
+import { getTopTuckOptionMeta } from '../../shared/topTuckMode.ts';
 import { localizeOutfitTitle, tx } from '../../utils/i18n.ts';
 import { triggerHaptic } from '../../utils/nativeBridge.ts';
 import { ResponsiveSheetModal } from '../common/AppUI.jsx';

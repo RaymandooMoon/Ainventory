@@ -17,7 +17,7 @@ import {
   computeAttendanceStreakFromDates,
   deriveLastAttendanceDate,
   normalizeAttendanceDates,
-} from '../src/shared/economyAttendance.js';
+} from '../src/shared/economyAttendance.ts';
 import {
   assertEventDateWithinServerWindow,
   buildCasUpdateFields,

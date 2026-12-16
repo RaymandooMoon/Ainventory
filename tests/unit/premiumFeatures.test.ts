@@ -7,7 +7,7 @@ import {
   getPremiumFeatureCopy,
   hasPremiumFeatureAccess,
   hasStrictPremiumAccess,
-} from '../../src/shared/premiumFeatures.js';
+} from '../../src/shared/premiumFeatures.ts';
 
 const FORBIDDEN_COPY_PATTERNS = [
   /누끼/,

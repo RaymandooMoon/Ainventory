@@ -1,6 +1,6 @@
 /**
  * Client view of the HQ parts-avatar catalog (masterplan D). The data lives in
- * src/shared/hqAvatarCatalog.js so the server's MCP validation and the client
+ * src/shared/hqAvatarCatalog.ts so the server's MCP validation and the client
  * compositor can never disagree; this module adds types and helpers.
  */
 import {
@@ -8,7 +8,7 @@ import {
   HQ_AVATAR_LAYERS as SHARED_LAYERS,
   HQ_AVATAR_POSES as SHARED_POSES,
   validateHqAppearance,
-} from '../../shared/hqAvatarCatalog.js';
+} from '../../shared/hqAvatarCatalog.ts';
 
 export type HqAvatarLayer = 'body' | 'outfit' | 'hair' | 'accessory';
 export type HqAvatarPose = 'idle' | 'walk' | 'typing' | 'laptop' | 'charm_happy' | 'charm_worried';

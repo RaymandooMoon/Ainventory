@@ -21,7 +21,7 @@ import { classifyInBodyType } from '../src/shared/inbodyBodyType.js';
 import {
   STARTER_CAPSULE_NOTE_TAG,
   computeOnboardingSummary,
-} from '../src/shared/onboardingStarterCapsule.js';
+} from '../src/shared/onboardingStarterCapsule.ts';
 import { mountOnboardingRoutes } from './onboardingRoutes.js';
 import { mountClosetRoutes } from './closetRoutes.js';
 import {

@@ -2,7 +2,7 @@
  * Which crew character an AI appears as in the Mooncrew office, chosen by an
  * owner/admin. One row per agent; no row means "pick automatically".
  */
-import { isHqCrewCharacter } from '../../src/shared/hqCrewCharacters.js';
+import { isHqCrewCharacter } from '../../src/shared/hqCrewCharacters.ts';
 import { ensureHqSchema } from './hqSchema.js';
 import { HqError } from './hqWorkspaceService.js';
 

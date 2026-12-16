@@ -107,7 +107,7 @@ import OnboardingResumeBanner from './components/onboarding/OnboardingResumeBann
 import DeviceFacePrivacyBanner from './components/common/DeviceFacePrivacyBanner.tsx';
 import PremiumCbtUpgradeModal from './components/common/PremiumCbtUpgradeModal.tsx';
 import ProSubscriptionModal from './components/ProSubscriptionModal.tsx';
-import { CBT_FREE_UPGRADE_COPY, hasPremiumFeatureAccess } from './shared/premiumFeatures.js';
+import { CBT_FREE_UPGRADE_COPY, hasPremiumFeatureAccess } from './shared/premiumFeatures.ts';
 import {
   clearOnboardingStarterCapsule,
   resetOnboardingFlow,

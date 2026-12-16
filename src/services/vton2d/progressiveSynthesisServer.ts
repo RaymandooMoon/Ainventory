@@ -2,7 +2,7 @@
  * vton2d/progressiveSynthesisServer.ts — Progressive VTON server calls: per-angle synthesizer and single-shot 4x2 sheet path.
  * Extracted from the former monolithic src/services/vton2DService.ts, which now re-exports the public API.
  */
-import { normalizeTopTuckMode } from '../../shared/topTuckMode.js';
+import { normalizeTopTuckMode } from '../../shared/topTuckMode.ts';
 import { apiFetch, isStaticStandaloneWithoutApi } from '../../utils/api.ts';
 import { ensureTransparentCutout, removeModelBackgroundToPng } from '../cutoutService.ts';
 import { logVtonQcFailure, type MasterAnchorLandmarks } from '../vtonQualityControl.ts';

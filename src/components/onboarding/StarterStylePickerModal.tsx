@@ -4,7 +4,7 @@ import {
   STARTER_STYLE_PRESETS,
   getStarterStyleMeta,
   selectStarterCapsule6,
-} from '../../shared/onboardingStarterCapsule.js';
+} from '../../shared/onboardingStarterCapsule.ts';
 import { type StarterStyleKey, formatStarterSlotLabel } from '../../services/onboardingService.ts';
 import { tx } from '../../utils/i18n.ts';
 import { triggerHaptic, withPublicBaseUrl } from '../../utils/nativeBridge.ts';

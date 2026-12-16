@@ -5,7 +5,37 @@ import {
   tx,
 } from '../../utils/i18n.ts';
 
-const WEATHER_KO_TO_EN = {
+/** Live weather snapshot fields the calendar reads (shape varies by provider). */
+export interface CalendarWeatherInput {
+  condition?: unknown;
+  label?: unknown;
+  weather_summary?: unknown;
+  summary?: unknown;
+  tempCurrent?: unknown;
+  temp_c?: unknown;
+  tempAvg?: unknown;
+  feelsLikeTemp?: unknown;
+  tempMax?: unknown;
+  tempMin?: unknown;
+}
+
+/** A calendar wear-log entry; `T` is the garment record type. */
+export interface CalendarEntryLike<T = unknown> {
+  weather_summary?: unknown;
+  note?: unknown;
+  temp_c?: unknown;
+  outfit_id?: unknown;
+  item_ids?: unknown;
+  items?: readonly (T | null | undefined)[] | null;
+}
+
+export interface CalendarOutfitLike {
+  id?: unknown;
+  item_ids?: unknown;
+  title?: unknown;
+}
+
+const WEATHER_KO_TO_EN: Record<string, string> = {
   맑음: 'Clear',
   쾌청: 'Sunny',
   '구름 조금': 'Partly Cloudy',
@@ -19,7 +49,7 @@ const WEATHER_KO_TO_EN = {
   포근함: 'Mild',
 };
 
-export function inferWeatherKey(rawSummary) {
+export function inferWeatherKey(rawSummary: unknown): string {
   const s = String(rawSummary || '').trim().toLowerCase();
   if (!s) return '';
   if (/비|소나기|rain|shower|drizzle/.test(s)) return 'rain';
@@ -30,7 +60,7 @@ export function inferWeatherKey(rawSummary) {
   return '';
 }
 
-export function resolveDefaultWeatherFields(liveWeather) {
+export function resolveDefaultWeatherFields(liveWeather: CalendarWeatherInput | null | undefined) {
   if (!liveWeather || typeof liveWeather !== 'object') {
     return { weatherKey: 'clear', tempInput: '' };
   }
@@ -38,7 +68,7 @@ export function resolveDefaultWeatherFields(liveWeather) {
     liveWeather.condition || liveWeather.label || liveWeather.weather_summary || liveWeather.summary
   );
   const weatherKey = inferred || 'clear';
-  let rawTemp =
+  let rawTemp: unknown =
     liveWeather.tempCurrent ??
     liveWeather.temp_c ??
     liveWeather.tempAvg ??
@@ -59,7 +89,7 @@ export function resolveDefaultWeatherFields(liveWeather) {
   return { weatherKey, tempInput };
 }
 
-export function parseIsoDateLocal(dateStr) {
+export function parseIsoDateLocal(dateStr: unknown): Date {
   const match = String(dateStr || '').match(/^(\d{4})-(\d{2})-(\d{2})$/);
   if (!match) {
     const now = new Date();
@@ -68,20 +98,20 @@ export function parseIsoDateLocal(dateStr) {
   return new Date(Number(match[1]), Number(match[2]) - 1, Number(match[3]));
 }
 
-export function formatIsoDateLocal(dt) {
+export function formatIsoDateLocal(dt: Date): string {
   const y = dt.getFullYear();
   const m = String(dt.getMonth() + 1).padStart(2, '0');
   const d = String(dt.getDate()).padStart(2, '0');
   return `${y}-${m}-${d}`;
 }
 
-export function shiftIsoDate(dateStr, deltaDays) {
+export function shiftIsoDate(dateStr: unknown, deltaDays: number): string {
   const dt = parseIsoDateLocal(dateStr);
   dt.setDate(dt.getDate() + deltaDays);
   return formatIsoDateLocal(dt);
 }
 
-export function shiftIsoMonth(dateStr, deltaMonths) {
+export function shiftIsoMonth(dateStr: unknown, deltaMonths: number): string {
   const dt = parseIsoDateLocal(dateStr);
   const targetDay = dt.getDate();
   const shifted = new Date(dt.getFullYear(), dt.getMonth() + deltaMonths, 1);
@@ -90,7 +120,7 @@ export function shiftIsoMonth(dateStr, deltaMonths) {
   return formatIsoDateLocal(shifted);
 }
 
-export function localizeWeatherText(rawSummary, lang = 'ko') {
+export function localizeWeatherText(rawSummary: unknown, lang = 'ko'): string {
   const raw = String(rawSummary || '').trim();
   if (!raw) return '';
   if (lang !== 'en') return raw;
@@ -100,7 +130,7 @@ export function localizeWeatherText(rawSummary, lang = 'ko') {
   return localizeCalendarNote(raw, 'en');
 }
 
-export function resolveWeatherVisual(entry, lang = 'ko') {
+export function resolveWeatherVisual(entry: CalendarEntryLike | null | undefined, lang = 'ko') {
   const rawSummary = String(entry?.weather_summary || '').trim();
   const rawNote = String(entry?.note || '').trim();
   const combined = `${rawSummary} ${rawNote}`.toLowerCase();
@@ -145,31 +175,41 @@ export function resolveWeatherVisual(entry, lang = 'ko') {
   };
 }
 
-export function resolveEntryItems(entry, outfits, garmentMap) {
+export function resolveEntryItems<T>(
+  entry: CalendarEntryLike<T> | null | undefined,
+  outfits: readonly CalendarOutfitLike[],
+  garmentMap: ReadonlyMap<number, T>
+): T[] {
   if (!entry) return [];
   const matchedOutfit = outfits.find((o) => Number(o.id) === Number(entry.outfit_id));
-  const rawIds =
+  const rawIds: unknown[] =
     Array.isArray(entry.item_ids) && entry.item_ids.length > 0
       ? entry.item_ids
       : Array.isArray(matchedOutfit?.item_ids)
         ? matchedOutfit.item_ids
         : [];
 
-  const fromMap = rawIds.map((id) => garmentMap.get(Number(id))).filter(Boolean);
+  const fromMap = rawIds
+    .map((id) => garmentMap.get(Number(id)))
+    .filter((item): item is T => Boolean(item));
   if (fromMap.length > 0) return fromMap;
 
   if (Array.isArray(entry.items) && entry.items.length > 0) {
-    return entry.items.filter(Boolean);
+    return entry.items.filter((item): item is T => Boolean(item));
   }
   return [];
 }
 
-export function resolveEntryTitle(entry, outfits, lang = 'ko') {
+export function resolveEntryTitle(
+  entry: CalendarEntryLike | null | undefined,
+  outfits: readonly CalendarOutfitLike[],
+  lang = 'ko'
+): string {
   if (!entry) return '';
   const matchedOutfit = outfits.find((o) => Number(o.id) === Number(entry.outfit_id));
   return (
-    localizeOutfitTitle(matchedOutfit?.title, lang) ||
-    localizeCalendarNote(entry.note, lang) ||
+    localizeOutfitTitle(matchedOutfit?.title as string | null | undefined, lang) ||
+    localizeCalendarNote(entry.note as string | null | undefined, lang) ||
     tx(lang, '데일리 룩', 'Daily Look')
   );
 }

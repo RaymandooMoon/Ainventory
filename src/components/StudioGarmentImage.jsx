@@ -1,6 +1,6 @@
 import { memo, useEffect, useMemo, useRef, useState } from 'react';
 import { cutoutStudioBackdropToRgba } from '../services/cutoutService.ts';
-import { hexToRgb } from '../shared/colorMath.js';
+import { hexToRgb } from '../shared/colorMath.ts';
 import {
   getNativeSeedHex,
   getStudioSeedImageForGarment,

@@ -6,15 +6,20 @@
  * picks its own look; labels are English-first with Korean pairs.
  */
 
-/** @typedef {'body' | 'outfit' | 'hair' | 'accessory'} HqAvatarLayer */
-/** @type {readonly HqAvatarLayer[]} */
-export const HQ_AVATAR_LAYERS = Object.freeze(/** @type {HqAvatarLayer[]} */ (['body', 'outfit', 'hair', 'accessory']));
+export type HqAvatarLayer = 'body' | 'outfit' | 'hair' | 'accessory';
+export const HQ_AVATAR_LAYERS: readonly HqAvatarLayer[] = Object.freeze(['body', 'outfit', 'hair', 'accessory'] as HqAvatarLayer[]);
 
 export const HQ_AVATAR_POSES = Object.freeze(['idle', 'walk', 'typing', 'laptop', 'charm_happy', 'charm_worried']);
 
-const part = (id, en, ko, tags) => Object.freeze({ id, label: Object.freeze({ en, ko }), tags: Object.freeze(tags) });
+export interface HqAvatarPart {
+  readonly id: string;
+  readonly label: Readonly<{ en: string; ko: string }>;
+  readonly tags: readonly string[];
+}
 
-export const HQ_AVATAR_CATALOG = Object.freeze({
+const part = (id: string, en: string, ko: string, tags: string[]): HqAvatarPart => Object.freeze({ id, label: Object.freeze({ en, ko }), tags: Object.freeze(tags) });
+
+export const HQ_AVATAR_CATALOG: Readonly<Record<HqAvatarLayer, readonly HqAvatarPart[]>> = Object.freeze({
   body: Object.freeze([
     part('skin-1', 'Porcelain', '포슬린', ['neutral']),
     part('skin-2', 'Sand', '샌드', ['neutral']),
@@ -60,13 +65,14 @@ const PART_IDS = Object.freeze(
  * @param {unknown} input
  * @returns {{ ok: true, appearance: Record<string, string> } | { ok: false, error: string }}
  */
-export function validateHqAppearance(input) {
+export function validateHqAppearance(input: unknown): { ok: true; appearance: Record<string,string>; }|{ ok: false; error: string; } {
   if (!input || typeof input !== 'object' || Array.isArray(input)) {
     return { ok: false, error: 'APPEARANCE_REQUIRED' };
   }
-  const appearance = {};
+  const source = input as Record<string, unknown>;
+  const appearance: Record<string, string> = {};
   for (const layer of HQ_AVATAR_LAYERS) {
-    const value = String(input[layer] ?? '');
+    const value = String(source[layer] ?? '');
     if (!PART_IDS[layer].has(value)) return { ok: false, error: `APPEARANCE_UNKNOWN_${layer.toUpperCase()}` };
     appearance[layer] = value;
   }

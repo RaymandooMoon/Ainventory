@@ -7,7 +7,7 @@ import {
   inferBagCarrySpec,
   resolveManifestSlotAndGlb,
 } from '../src/shared/garmentTaxonomy.js';
-import { LAYERED_10_CATALOG } from '../src/shared/layered10Catalog.js';
+import { LAYERED_10_CATALOG } from '../src/shared/layered10Catalog.ts';
 import { LUXURY_STREET_CATALOG } from '../src/shared/luxuryStreetCatalog.js';
 import { SEASONAL_120_CATALOG } from '../src/shared/seasonal120Catalog.js';
 import { createDatabaseAdapter } from './dbAdapter.js';

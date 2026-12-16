@@ -13,7 +13,7 @@ import {
   LAYERED_10_BY_IMAGE_URL,
   LAYERED_10_CATALOG,
   LAYERED_10_NATIVE_HEX_MAP,
-} from './layered10Catalog.js';
+} from './layered10Catalog.ts';
 import {
   LUXURY_STREET_BY_IMAGE_URL,
   LUXURY_STREET_CATALOG,

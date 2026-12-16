@@ -7,7 +7,7 @@ import {
   deriveLastAttendanceDate,
   normalizeAttendanceDates,
   shiftDateKeyDays,
-} from '../shared/economyAttendance.js';
+} from '../shared/economyAttendance.ts';
 
 export type BaseStageBackgroundTier = 'S' | 'A' | 'B' | 'C';
 export type StageBackgroundTier = 'S+' | 'S' | 'A+' | 'A' | 'B+' | 'B' | 'C';

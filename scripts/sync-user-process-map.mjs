@@ -414,9 +414,12 @@ function collectServerApiRoutes(rootDir) {
     }
     return '';
   };
-  // Route modules split out of a mounted router (e.g. server/officePlatform/*Routes.js registered by
+  // Route modules split out of a mounted router (e.g. server/officePlatform/*Routes.js, server/devHq/*Routes.js registered by
   // server/officePlatformRouter.js) share that router's mount prefix.
-  const splitRouterHosts = new Map([['officePlatform', 'officePlatformRouter.js']]);
+  const splitRouterHosts = new Map([
+    ['officePlatform', 'officePlatformRouter.js'],
+    ['devHq', 'devHqRouter.js'],
+  ]);
   const scanDirs = [
     serverDir,
     path.join(serverDir, 'routes'),

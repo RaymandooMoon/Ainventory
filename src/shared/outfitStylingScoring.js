@@ -5,7 +5,7 @@
  * Hard Gate) plus holistic palette, silhouette, and fabric contrast scoring.
  */
 
-import { hexToRgb } from './colorMath.js';
+import { hexToRgb } from './colorMath.ts';
 import {
   computePersonalColorBonus,
   computeStylePresetAffinityBonus,

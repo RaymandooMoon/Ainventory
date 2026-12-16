@@ -40,7 +40,7 @@ import {
   buildMeanflowCapabilityStatus,
   createVtonPreviewRouteHandlers,
 } from './vtonPreviewRoutes.js';
-import { normalizeTopTuckMode } from '../src/shared/topTuckMode.js';
+import { normalizeTopTuckMode } from '../src/shared/topTuckMode.ts';
 
 const RATE_WINDOW_MS = 10 * 60 * 1000; // 10 minutes
 const MAX_SYNTHESES_PER_WINDOW = 360;

@@ -11,7 +11,7 @@ import {
   deltaE76,
   hexToRgb,
   rgbToCieLab,
-} from './colorMath.js';
+} from './colorMath.ts';
 import { resolveMacroPersonalColor } from './garmentTaxonomy.js';
 
 export const LOOK_STYLE_PRESETS = Object.freeze({

@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { describe, it } from 'node:test';
-import { PREMIUM_FEATURE_CATALOG, PREMIUM_FEATURE_KEYS } from '../../src/shared/premiumFeatures.js';
+import { PREMIUM_FEATURE_CATALOG, PREMIUM_FEATURE_KEYS } from '../../src/shared/premiumFeatures.ts';
 import {
   buildOpenMeteoAirQualityUrl,
   parseOpenMeteoAirQualityPayload,

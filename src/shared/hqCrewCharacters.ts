@@ -3,7 +3,7 @@
  * (public/assets/dev-hq/sprites/clay). Shared by the server (character choice
  * validation) and the office renderer. Labels are English-first with Korean pairs.
  */
-const crew = (id, en, ko) => Object.freeze({ id, label: Object.freeze({ en, ko }) });
+const crew = (id: string, en: string, ko: string) => Object.freeze({ id, label: Object.freeze({ en, ko }) });
 
 export const HQ_CREW_CHARACTERS = Object.freeze([
   crew('aegis', 'Aegis · olive jacket', 'Aegis · 올리브 재킷'),
@@ -23,7 +23,6 @@ export const HQ_CREW_CHARACTERS = Object.freeze([
 
 export const HQ_CREW_CHARACTER_IDS = Object.freeze(HQ_CREW_CHARACTERS.map((c) => c.id));
 
-/** @param {unknown} id */
-export function isHqCrewCharacter(id) {
+export function isHqCrewCharacter(id: unknown): id is string {
   return typeof id === 'string' && HQ_CREW_CHARACTER_IDS.includes(id);
 }

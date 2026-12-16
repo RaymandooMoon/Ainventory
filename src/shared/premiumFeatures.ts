@@ -145,7 +145,7 @@ export const CBT_FREE_UPGRADE_COPY = Object.freeze({
  * @param {Record<string, any> | null | undefined} user
  * @returns {boolean}
  */
-export function hasPremiumFeatureAccess(user) {
+export function hasPremiumFeatureAccess(user: Record<string,any>|null|undefined): boolean {
   if (!user) return true;
   if (user.isSiteDemo || user.isSampleDemo) return true;
   if (user.role === 'admin') return true;
@@ -160,7 +160,7 @@ export function hasPremiumFeatureAccess(user) {
  * @param {Record<string, any> | null | undefined} user
  * @returns {boolean}
  */
-export function hasStrictPremiumAccess(user) {
+export function hasStrictPremiumAccess(user: Record<string,any>|null|undefined): boolean {
   if (!user || typeof user !== 'object') return false;
   const role = String(user.role || '').trim().toLowerCase();
   if (user.isSampleDemo || user.isSiteDemo || role === 'site_demo' || role === 'guest') {
@@ -176,9 +176,9 @@ export function hasStrictPremiumAccess(user) {
  * Resolves feature metadata safely for any feature key.
  * @param {string | null | undefined} key
  */
-export function getPremiumFeatureCopy(key) {
+export function getPremiumFeatureCopy(key: string|null|undefined) {
   if (key && Object.prototype.hasOwnProperty.call(PREMIUM_FEATURE_CATALOG, key)) {
-    return PREMIUM_FEATURE_CATALOG[key];
+    return PREMIUM_FEATURE_CATALOG[key as keyof typeof PREMIUM_FEATURE_CATALOG];
   }
   return PREMIUM_FEATURE_CATALOG.general;
 }

@@ -11,7 +11,7 @@ export {
   LAYERED_10_CATALOG,
   LAYERED_10_NATIVE_HEX_MAP,
   type Layered10CatalogItem,
-} from './layered10Catalog.js';
+} from './layered10Catalog.ts';
 export {
   LUXURY_STREET_BY_IMAGE_URL,
   LUXURY_STREET_CATALOG,

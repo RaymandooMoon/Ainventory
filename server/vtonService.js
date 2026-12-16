@@ -40,7 +40,7 @@ import {
   buildTopTuckPromptDirectives,
   normalizeTopTuckMode,
   resolveEffectiveTopTuckMode,
-} from '../src/shared/topTuckMode.js';
+} from '../src/shared/topTuckMode.ts';
 import { createServerLogger } from './serverLogger.js';
 
 const serverLog = createServerLogger('vtonService');

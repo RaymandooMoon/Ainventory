@@ -2,7 +2,7 @@
  * vton2d/geminiSynthesis.ts — Gemini multi-angle VTON dispatcher: cache lookup, in-flight dedupe and flight orchestration.
  * Extracted from the former monolithic src/services/vton2DService.ts, which now re-exports the public API.
  */
-import { normalizeTopTuckMode } from '../../shared/topTuckMode.js';
+import { normalizeTopTuckMode } from '../../shared/topTuckMode.ts';
 import { type AvatarDominantHand, patchAvatarSpec } from '../avatarSpecStore.ts';
 import { fetchServerProfileConfig } from '../profileConfigService.ts';
 import {

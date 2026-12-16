@@ -36,7 +36,7 @@ import {
 } from 'lucide-react';
 import { CARBON_DOM_CONTRACT } from '../contracts/carbonDesignContract.ts';
 import WeatherGlassDecorator from './ui/WeatherGlassDecorator.tsx';
-import { hasPremiumFeatureAccess } from '../shared/premiumFeatures.js';
+import { hasPremiumFeatureAccess } from '../shared/premiumFeatures.ts';
 import {
   bridgeLegacyPropsToAvatarSpec,
   computeAvatarConfigHash,
@@ -148,7 +148,7 @@ import {
   isTopTuckEligible,
   normalizeTopTuckMode,
   resolveEffectiveTopTuckMode,
-} from '../shared/topTuckMode.js';
+} from '../shared/topTuckMode.ts';
 import EditorialFlatLayBoard from './EditorialFlatLayBoard.jsx';
 import FittingAtelierBackdrop from './FittingAtelierBackdrop.tsx';
 import FittingStyleOptionsModal from './FittingStyleOptionsModal.jsx';

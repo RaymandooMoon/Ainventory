@@ -7,7 +7,7 @@ import {
   SLEEVE_LENGTH_OPTIONS,
   TOP_NECKLINE_OPTIONS,
   WAIST_TYPE_OPTIONS,
-} from '../shared/garmentMetadata.js';
+} from '../shared/garmentMetadata.ts';
 
 export type SupportedLang = 'ko' | 'en';
 

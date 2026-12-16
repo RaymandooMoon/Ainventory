@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { describe, it } from 'node:test';
 import { resolveCachePrefixForMutationPath } from '../../src/utils/offlineSync.ts';
-import { resolveDefaultWeatherFields } from '../../src/components/calendar/calendarHelpers.js';
+import { resolveDefaultWeatherFields } from '../../src/components/calendar/calendarHelpers.ts';
 
 function readRepoFile(relPath: string): string {
   return fs.readFileSync(path.resolve(import.meta.dirname, '../../', relPath), 'utf8');

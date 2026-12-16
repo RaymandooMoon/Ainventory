@@ -2,7 +2,7 @@
  * vton2d/progressiveSynthesis.ts — Single-shot 8-angle 4x2 VTON orchestrator.
  * Extracted from the former monolithic src/services/vton2DService.ts, which now re-exports the public API.
  */
-import { normalizeTopTuckMode } from '../../shared/topTuckMode.js';
+import { normalizeTopTuckMode } from '../../shared/topTuckMode.ts';
 import { isStaticStandaloneWithoutApi } from '../../utils/api.ts';
 import { fetchServerProfileConfig, getCachedServerHandedness } from '../profileConfigService.ts';
 import { isBagGarmentItem, normalizeHandedness } from '../vtonQualityControl.ts';

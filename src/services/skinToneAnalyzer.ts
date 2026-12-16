@@ -1,4 +1,4 @@
-import { hexToRgb, rgbToCieLab, rgbToHex } from '../shared/colorMath.js';
+import { hexToRgb, rgbToCieLab, rgbToHex } from '../shared/colorMath.ts';
 import {
   type MstLevel,
   type MstSwatch,

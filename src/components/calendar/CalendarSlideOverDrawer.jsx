@@ -32,7 +32,7 @@ import {
   resolveDefaultWeatherFields,
   resolveEntryItems,
   shiftIsoDate,
-} from './calendarHelpers.js';
+} from './calendarHelpers.ts';
 
 const WEATHER_PRESETS = [
   { key: 'clear', ko: '맑음', en: 'Clear', Icon: Sun },

@@ -1,7 +1,7 @@
 // [UPM-HQ-03] WorkspaceRoom Durable Object + hq-realtime worker router (no deploy; runtime faked)
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { signHqRealtimeEvent, signHqRealtimeTicket } from '../../src/shared/hqRealtimeTicket.js';
+import { signHqRealtimeEvent, signHqRealtimeTicket } from '../../src/shared/hqRealtimeTicket.ts';
 import { handleRealtimeRequest } from '../../workers/hq-realtime/src/router.js';
 import { FakeSocket, fakeNamespace, installFakeRuntime } from './hqRealtimeFakes.ts';
 

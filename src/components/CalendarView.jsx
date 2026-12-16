@@ -36,7 +36,7 @@ import {
   formatIsoDateLocal,
   shiftIsoDate,
   shiftIsoMonth,
-} from './calendar/calendarHelpers.js';
+} from './calendar/calendarHelpers.ts';
 import CalendarSlideOverDrawer from './calendar/CalendarSlideOverDrawer.jsx';
 import TravelPackingSheet from './TravelPackingSheet.tsx';
 import AppHeaderBrand from './common/AppHeaderBrand.tsx';

@@ -6,7 +6,7 @@ import {
   TOP_TUCK_OPTIONS,
   getTopTuckOptionMeta,
   normalizeTopTuckMode,
-} from '../shared/topTuckMode.js';
+} from '../shared/topTuckMode.ts';
 import '../styles/fittingStyleModal.css';
 
 export default function FittingStyleOptionsModal(props) {

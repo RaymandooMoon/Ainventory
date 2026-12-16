@@ -211,12 +211,29 @@ export function computeTemperatureRange(seasons = ['봄', '가을'], thickness =
   return { min_temp: Math.round(minT), max_temp: Math.round(maxT) };
 }
 
+/** Structured garment detail fields read by the summary formatter. */
+export interface GarmentDetailsLike {
+  waist_type?: unknown;
+  belt_compatible?: unknown;
+  rise?: unknown;
+  length_profile?: unknown;
+  neckline?: unknown;
+  sleeve_length?: unknown;
+  coat_length?: unknown;
+  closure_type?: unknown;
+  heel_height?: unknown;
+}
+
 /**
  * Formats structured garment details into a compact human-readable tag list.
  */
-export function formatGarmentDetailsSummary(details, category, lang = 'ko') {
+export function formatGarmentDetailsSummary(
+  details: GarmentDetailsLike | null | undefined,
+  category: string | null | undefined,
+  lang = 'ko'
+): string[] {
   if (!details || typeof details !== 'object') return [];
-  const tags = [];
+  const tags: string[] = [];
   const isEn = lang === 'en';
   if (category === 'bottom') {
     const waistOpt = WAIST_TYPE_OPTIONS.find((o) => o.key === details.waist_type);

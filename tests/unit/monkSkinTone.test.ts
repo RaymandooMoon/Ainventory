@@ -5,7 +5,7 @@ import {
   MST_UNDERTONES,
   computeAdaptiveMstShading,
 } from '../../src/services/monkSkinTone.ts';
-import { hexToRgb, rgbToCieLab } from '../../src/shared/colorMath.js';
+import { hexToRgb, rgbToCieLab } from '../../src/shared/colorMath.ts';
 
 describe('monkSkinTone inclusive MST 1-10 adaptive shading', () => {
   it('supports all 10 Monk Skin Tone levels and 4 undertones', () => {

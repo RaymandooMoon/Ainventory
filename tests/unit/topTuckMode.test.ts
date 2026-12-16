@@ -9,7 +9,7 @@ import {
   normalizeTopTuckMode,
   resolveEffectiveTopTuckMode,
   resolveTopTuckHashToken,
-} from '../../src/shared/topTuckMode.js';
+} from '../../src/shared/topTuckMode.ts';
 import { computeOutfitComboId } from '../../src/services/vton2DService.ts';
 import {
   buildCompositeLookParts,

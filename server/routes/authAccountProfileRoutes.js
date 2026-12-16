@@ -26,7 +26,7 @@ import {
   normalizeAgeGroupKey,
   normalizeBodyShapeKey,
 } from '../wardrobeStatsAndGenerator.js';
-import { parseOnboardingStepsJson } from '../../src/shared/onboardingStarterCapsule.js';
+import { parseOnboardingStepsJson } from '../../src/shared/onboardingStarterCapsule.ts';
 
 const CLOSET_PURGE_TABLES = ['garments', 'outfits', 'wear_logs', 'shopping_checks', 'packing_lists'];
 

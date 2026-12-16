@@ -12,7 +12,7 @@ import {
   normalizeStarterStyleKey,
   parseOnboardingStepsJson,
   selectStarterCapsule6,
-} from '../src/shared/onboardingStarterCapsule.js';
+} from '../src/shared/onboardingStarterCapsule.ts';
 import { checkAndConsumeAiQuota } from './aiQuotaService.js';
 import { normalizeHandednessConfig } from './db.js';
 import { getServerGeminiClient } from './geminiClient.js';

@@ -9,7 +9,7 @@ import {
   signHqRealtimeTicket,
   verifyHqRealtimeEvent,
   verifyHqRealtimeTicket,
-} from '../../src/shared/hqRealtimeTicket.js';
+} from '../../src/shared/hqRealtimeTicket.ts';
 
 const KEY = 'k'.repeat(40);
 const OTHER = 'o'.repeat(40);

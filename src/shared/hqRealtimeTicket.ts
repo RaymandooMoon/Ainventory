@@ -34,19 +34,19 @@ const encoder = new TextEncoder();
 const decoder = new TextDecoder();
 
 /** @param {unknown} key */
-export function isHqRealtimeKeyUsable(key) {
+export function isHqRealtimeKeyUsable(key: unknown) {
   return typeof key === 'string' && key.length >= HQ_REALTIME_MIN_KEY_LENGTH;
 }
 
 /** @param {Uint8Array} bytes */
-function toBase64Url(bytes) {
+function toBase64Url(bytes: Uint8Array) {
   let binary = '';
   for (const byte of bytes) binary += String.fromCharCode(byte);
   return btoa(binary).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
 }
 
 /** @param {string} text */
-function fromBase64Url(text) {
+function fromBase64Url(text: string) {
   if (!/^[A-Za-z0-9_-]+$/.test(text)) return null;
   const padded = text.replace(/-/g, '+').replace(/_/g, '/') + '='.repeat((4 - (text.length % 4)) % 4);
   try {
@@ -57,7 +57,7 @@ function fromBase64Url(text) {
 }
 
 /** @param {string} key */
-function importKey(key) {
+function importKey(key: string) {
   return crypto.subtle.importKey('raw', encoder.encode(key), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign', 'verify']);
 }
 
@@ -65,13 +65,13 @@ const TICKET_DOMAIN = 'hq.ticket.v1:';
 export const HQ_REALTIME_SIGNED_SCOPES = Object.freeze(['event', 'revoke']);
 
 /** @param {string} key @param {string} message */
-async function hmac(key, message) {
+async function hmac(key: string, message: string) {
   const signature = await crypto.subtle.sign('HMAC', await importKey(key), encoder.encode(message));
   return toBase64Url(new Uint8Array(signature));
 }
 
 /** Constant-time check through crypto.subtle.verify. @param {string} key @param {string} message @param {string} signature */
-async function hmacMatches(key, message, signature) {
+async function hmacMatches(key: string, message: string, signature: string) {
   const bytes = fromBase64Url(signature);
   if (!bytes) return false;
   return crypto.subtle.verify('HMAC', await importKey(key), bytes, encoder.encode(message));
@@ -86,7 +86,7 @@ function randomJti() {
  * @param {{ workspaceId: string, userId: string, role: string }} subject
  * @param {number} [now]
  */
-export async function signHqRealtimeTicket(key, subject, now = Date.now()) {
+export async function signHqRealtimeTicket(key: string, subject: { workspaceId: string; userId: string; role: string; }, now: number = Date.now()) {
   if (!isHqRealtimeKeyUsable(key)) throw new Error('HQ_REALTIME_KEY_UNUSABLE');
   const claims = { v: 1, ws: subject.workspaceId, sub: subject.userId, role: subject.role, jti: randomJti(), exp: now + HQ_REALTIME_TICKET_TTL_MS };
   const body = toBase64Url(encoder.encode(JSON.stringify(claims)));
@@ -94,9 +94,9 @@ export async function signHqRealtimeTicket(key, subject, now = Date.now()) {
 }
 
 /** @param {unknown} raw */
-function readClaims(raw) {
+function readClaims(raw: unknown) {
   if (!raw || typeof raw !== 'object') return null;
-  const c = /** @type {Record<string, unknown>} */ (raw);
+  const c = (raw as Record<string, unknown>);
   const valid =
     c.v === 1 &&
     typeof c.ws === 'string' && c.ws.length > 0 && c.ws.length <= 128 &&
@@ -105,7 +105,7 @@ function readClaims(raw) {
     typeof c.jti === 'string' && /^[A-Za-z0-9_-]{16,64}$/.test(c.jti) &&
     typeof c.exp === 'number' && Number.isFinite(c.exp);
   if (!valid) return null;
-  return { workspaceId: /** @type {string} */ (c.ws), userId: /** @type {string} */ (c.sub), role: /** @type {string} */ (c.role), jti: /** @type {string} */ (c.jti), exp: /** @type {number} */ (c.exp) };
+  return { workspaceId: (c.ws as string), userId: (c.sub as string), role: (c.role as string), jti: (c.jti as string), exp: (c.exp as number) };
 }
 
 /**
@@ -114,7 +114,7 @@ function readClaims(raw) {
  * @param {number} [now]
  * @returns {Promise<{ ok: true, claims: { workspaceId: string, userId: string, role: string, jti: string, exp: number }, reason?: undefined } | { ok: false, reason: string, claims?: undefined }>}
  */
-export async function verifyHqRealtimeTicket(key, ticket, now = Date.now()) {
+export async function verifyHqRealtimeTicket(key: string, ticket: string, now: number = Date.now()): Promise<{ ok: true; claims: { workspaceId: string; userId: string; role: string; jti: string; exp: number; }; reason?: undefined; }|{ ok: false; reason: string; claims?: undefined; }> {
   if (!isHqRealtimeKeyUsable(key)) return { ok: false, reason: 'TICKET_KEY_UNUSABLE' };
   if (typeof ticket !== 'string' || ticket.length > MAX_TICKET_LENGTH) return { ok: false, reason: 'TICKET_MALFORMED' };
   const parts = ticket.split('.');
@@ -134,18 +134,18 @@ export async function verifyHqRealtimeTicket(key, ticket, now = Date.now()) {
 }
 
 /** @param {{ timestamp: number, workspaceId: string, body: string, scope?: string }} input */
-function signedMessage({ timestamp, workspaceId, body, scope = 'event' }) {
+function signedMessage({ timestamp, workspaceId, body, scope = 'event' }: { timestamp: number; workspaceId: string; body: string; scope?: string; }) {
   if (!HQ_REALTIME_SIGNED_SCOPES.includes(scope)) throw new Error('HQ_REALTIME_SCOPE_UNKNOWN');
   return `hq.${scope}.v1:${timestamp}.${workspaceId}.${body}`;
 }
 
 /** @param {number} timestamp @param {number} now */
-export function isHqRealtimeTimestampFresh(timestamp, now = Date.now()) {
+export function isHqRealtimeTimestampFresh(timestamp: number, now: number = Date.now()) {
   return Number.isFinite(timestamp) && Math.abs(now - timestamp) <= HQ_REALTIME_EVENT_SKEW_MS;
 }
 
 /** @param {string} key @param {{ timestamp: number, workspaceId: string, body: string, scope?: string }} input */
-export async function signHqRealtimeEvent(key, input) {
+export async function signHqRealtimeEvent(key: string, input: { timestamp: number; workspaceId: string; body: string; scope?: string; }) {
   if (!isHqRealtimeKeyUsable(key)) throw new Error('HQ_REALTIME_KEY_UNUSABLE');
   return hmac(key, signedMessage(input));
 }
@@ -155,7 +155,7 @@ export async function signHqRealtimeEvent(key, input) {
  * @param {{ timestamp: number, workspaceId: string, body: string, signature: string, scope?: string }} input
  * @param {number} [now]
  */
-export async function verifyHqRealtimeEvent(key, input, now = Date.now()) {
+export async function verifyHqRealtimeEvent(key: string, input: { timestamp: number; workspaceId: string; body: string; signature: string; scope?: string; }, now: number = Date.now()) {
   if (!isHqRealtimeKeyUsable(key)) return 'EVENT_KEY_UNUSABLE';
   if (!isHqRealtimeTimestampFresh(input.timestamp, now)) return 'EVENT_STALE';
   if (typeof input.signature !== 'string') return 'EVENT_BAD_SIGNATURE';
@@ -166,13 +166,13 @@ export async function verifyHqRealtimeEvent(key, input, now = Date.now()) {
  * @param {unknown} raw
  * @returns {{ ok: true, event: { id: string, type: string, at: string, data: Record<string, unknown> } } | { ok: false, reason: string }}
  */
-export function normalizeHqRealtimeEvent(raw) {
+export function normalizeHqRealtimeEvent(raw: unknown): { ok: true; event: { id: string; type: string; at: string; data: Record<string,unknown>; }; }|{ ok: false; reason: string; } {
   if (!raw || typeof raw !== 'object') return { ok: false, reason: 'EVENT_INVALID' };
-  const e = /** @type {Record<string, unknown>} */ (raw);
+  const e = (raw as Record<string, unknown>);
   if (typeof e.id !== 'string' || !/^[A-Za-z0-9_:-]{1,64}$/.test(e.id)) return { ok: false, reason: 'EVENT_INVALID_ID' };
   if (typeof e.type !== 'string' || !HQ_REALTIME_EVENT_TYPES.includes(e.type)) return { ok: false, reason: 'EVENT_UNKNOWN_TYPE' };
   if (!e.data || typeof e.data !== 'object' || Array.isArray(e.data)) return { ok: false, reason: 'EVENT_INVALID_DATA' };
   if (encoder.encode(JSON.stringify(e.data)).length > HQ_REALTIME_EVENT_MAX_BYTES) return { ok: false, reason: 'EVENT_TOO_LARGE' };
   const at = typeof e.at === 'string' && !Number.isNaN(Date.parse(e.at)) ? e.at : new Date().toISOString();
-  return { ok: true, event: { id: e.id, type: e.type, at, data: /** @type {Record<string, unknown>} */ (e.data) } };
+  return { ok: true, event: { id: e.id, type: e.type, at, data: (e.data as Record<string, unknown>) } };
 }

@@ -14,7 +14,7 @@ import {
   isHqRealtimeKeyUsable,
   signHqRealtimeEvent,
   signHqRealtimeTicket,
-} from '../../src/shared/hqRealtimeTicket.js';
+} from '../../src/shared/hqRealtimeTicket.ts';
 import { isProductionRuntime } from '../authenticity/partnerRegistry.js';
 import { asyncRoute, loadWorkspace } from './hqHttp.js';
 import { HqError } from './hqWorkspaceService.js';

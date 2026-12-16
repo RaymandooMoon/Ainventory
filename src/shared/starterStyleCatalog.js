@@ -4,7 +4,7 @@
  * Relaxed Casual, Urban Street, and Hip-Hop — using crisp 640x800 RGBA studio WebP
  * packshots (`starter-*.webp`, `layer-*.webp`, `st-*.webp`) with zero low-res smudges.
  */
-import { LAYERED_10_CATALOG } from './layered10Catalog.js';
+import { LAYERED_10_CATALOG } from './layered10Catalog.ts';
 import { LUXURY_STREET_CATALOG } from './luxuryStreetCatalog.js';
 
 export const STARTER_STYLE_PRESETS = Object.freeze([

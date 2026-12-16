@@ -13,7 +13,7 @@ import {
 import {
   CBT_FREE_UPGRADE_COPY,
   getPremiumFeatureCopy,
-} from '../../shared/premiumFeatures.js';
+} from '../../shared/premiumFeatures.ts';
 import '../../styles/premiumCbtModal.css';
 
 export interface PremiumCbtUpgradeModalProps {

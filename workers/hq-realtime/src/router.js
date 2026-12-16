@@ -15,7 +15,7 @@ import {
   normalizeHqRealtimeEvent,
   verifyHqRealtimeEvent,
   verifyHqRealtimeTicket,
-} from '../../../src/shared/hqRealtimeTicket.js';
+} from '../../../src/shared/hqRealtimeTicket.ts';
 
 const MAX_EVENT_BODY_BYTES = 8192;
 const INTERNAL_PATH = /^\/internal\/workspaces\/([A-Za-z0-9_-]{1,128})\/(events|revoke)$/;

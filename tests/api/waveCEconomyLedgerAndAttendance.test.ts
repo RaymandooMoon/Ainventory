@@ -5,7 +5,7 @@ import path from 'node:path';
 import type http from 'node:http';
 import { after, before, describe, it } from 'node:test';
 import express from 'express';
-import { shiftDateKeyDays } from '../../src/shared/economyAttendance.js';
+import { shiftDateKeyDays } from '../../src/shared/economyAttendance.ts';
 
 const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'ainventory-wave-c-'));
 const dbFile = path.join(tempDir, 'wave-c.sqlite');

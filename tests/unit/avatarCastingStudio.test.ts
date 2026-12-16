@@ -18,7 +18,7 @@ import {
   resolveCastingSpriteUrl,
   updateCastingSlot,
 } from '../../src/hq/studio/avatarCastingModel.ts';
-import { HQ_CREW_CHARACTER_IDS } from '../../src/shared/hqCrewCharacters.js';
+import { HQ_CREW_CHARACTER_IDS } from '../../src/shared/hqCrewCharacters.ts';
 
 describe('AvatarCastingStudio — 3-slot lineup model & persistence rules', () => {
   it('exposes all 13 crew characters matching the server catalog without executives', () => {

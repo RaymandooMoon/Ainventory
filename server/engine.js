@@ -4,7 +4,7 @@ import {
   deltaE76,
   hexToRgb,
   rgbToCieLab,
-} from '../src/shared/colorMath.js';
+} from '../src/shared/colorMath.ts';
 import {
   CITY_COORDS as SHARED_CITY_COORDS,
   STUDIO_SEED_BY_SUBCATEGORY,

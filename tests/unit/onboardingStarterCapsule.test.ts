@@ -15,7 +15,7 @@ import {
   normalizeOnboardingAgeGroup,
   normalizeStarterStyleKey,
   selectStarterCapsule6,
-} from '../../src/shared/onboardingStarterCapsule.js';
+} from '../../src/shared/onboardingStarterCapsule.ts';
 import {
   resolveInitialOnboardingStep,
   resolveOnboardingPresentation,
