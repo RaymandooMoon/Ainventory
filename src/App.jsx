@@ -525,12 +525,15 @@ export default function App() {
     }
   }, []);
 
+  // Mount-time account snapshot for the one-shot weather surface bootstrap below
+  const mountUserRef = useRef(user);
+
   // Native shell + theme + nav bar opacity + live weather glass + offline sync listener
   useEffect(() => {
     void initNativeBackBridge();
     void initNativeDeepLinkListener();
     applyNavOpacityCss(getStoredNavOpacity());
-    void bootstrapLiveWeatherSurface({ user });
+    void bootstrapLiveWeatherSurface({ user: mountUserRef.current });
 
     const unsubTheme = subscribeThemeChange((effective) => {
       setResolvedTheme(effective);

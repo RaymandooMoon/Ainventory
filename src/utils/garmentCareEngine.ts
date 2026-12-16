@@ -475,7 +475,7 @@ export function formatDistanceMeters(meters: number | null | undefined): string 
  */
 export function sortLaundryBasket(
   garments: Record<string, any>[],
-  lang = 'ko'
+  _lang = 'ko'
 ): LaundrySortingPlan {
   const list = Array.isArray(garments) ? garments.filter(Boolean) : [];
   if (list.length === 0) {

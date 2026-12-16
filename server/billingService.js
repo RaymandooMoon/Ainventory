@@ -8,6 +8,9 @@
  */
 
 import crypto from 'node:crypto';
+import { createServerLogger, isBenignDdlError } from './serverLogger.js';
+
+const serverLog = createServerLogger('billingService');
 
 export const BILLING_PLANS = Object.freeze({
   free: Object.freeze({
@@ -124,7 +127,8 @@ export async function ensureBillingTables(db) {
 
   try {
     await db.exec(`ALTER TABLE users ADD COLUMN subscription_expires_at TEXT`);
-  } catch {
+  } catch (err) {
+    if (!isBenignDdlError(err)) serverLog.warn('ddl_failed', err);
     // Column already exists
   }
 

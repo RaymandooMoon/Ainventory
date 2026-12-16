@@ -21,6 +21,9 @@ import {
 } from '../src/shared/garmentAcquisition.js';
 import { inferGarmentCareProfile, sanitizeGarmentCareProfile } from '../src/utils/garmentCareEngine.ts';
 import { ensureColorInSearchSeed } from '../src/shared/garmentColorSearch.js';
+import { createServerLogger } from './serverLogger.js';
+
+const serverLog = createServerLogger('officialAcquisitionService');
 
 const MAX_TAG_IMAGE_BYTES = 5 * 1024 * 1024;
 const MAX_SCREENSHOT_BYTES = 5 * 1024 * 1024;
@@ -465,7 +468,7 @@ export function extractStructuredProductFromHtml(html, baseUrl) {
         imageCandidates.push(resolved);
       }
     } catch {
-      // ignore
+      // Scraped image src is not a valid URL: skip it
     }
   }
 
@@ -1102,7 +1105,8 @@ export async function ingestOnlineScreenshots({
       frontImageData = frontStudio.studioImageDataUrl;
       cutoutSource = 'ai_studio';
     }
-  } catch {
+  } catch (err) {
+    serverLog.warn('studio_extract_failed', err);
     // Graceful fallback: retain clean screenshot image if studio extraction is unavailable
   }
 
@@ -1118,7 +1122,8 @@ export async function ingestOnlineScreenshots({
       if (backStudio?.studioImageDataUrl) {
         backImageData = backStudio.studioImageDataUrl;
       }
-    } catch {
+    } catch (err) {
+      serverLog.warn('back_screenshot_extract_failed', err);
       // Keep original back screenshot fallback
     }
   }

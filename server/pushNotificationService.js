@@ -1,3 +1,6 @@
+import { createServerLogger } from './serverLogger.js';
+
+const serverLog = createServerLogger('pushNotificationService');
 /**
  * server/pushNotificationService.js
  * ---------------------------------------------------------------------------
@@ -246,7 +249,8 @@ export async function listDispatchCandidates(db, { kind = 'daily_weather' } = {}
         if (sleeper?.name) {
           sleeperByCloset.set(closetKey, String(sleeper.name).trim());
         }
-      } catch {
+      } catch (err) {
+        serverLog.warn('garments_lookup_failed', err);
         // Non-fatal if garments lookup fails
       }
     }

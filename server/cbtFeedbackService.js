@@ -10,6 +10,9 @@
 
 import crypto from 'node:crypto';
 import { sendCbtImmediateAlertEmail } from './mailer.js';
+import { createServerLogger } from './serverLogger.js';
+
+const serverLog = createServerLogger('cbtFeedbackService');
 
 export const FEEDBACK_CATEGORIES = new Set(['bug', 'improvement', 'other', 'crash']);
 export const FEEDBACK_SEVERITIES = new Set(['p0_crash', 'high', 'normal']);
@@ -1218,7 +1221,8 @@ export async function getCbtDailyHealthStats(db, { sinceIso = null } = {}) {
     ]);
     newUsersCount = Number(newUsersRow?.cnt || 0);
     totalUsersCount = Number(totalUsersRow?.cnt || 0);
-  } catch {
+  } catch (err) {
+    serverLog.warn('users_lookup_failed', err);
     // Non-fatal if users table is unavailable in isolated unit tests
   }
 

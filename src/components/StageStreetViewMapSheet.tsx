@@ -1,4 +1,5 @@
 import { memo, useCallback, useEffect, useRef, useState } from 'react';
+import { useResetOnChange } from '../hooks/useResetOnChange.ts';
 import {
   APIProvider,
   AdvancedMarker,
@@ -136,19 +137,19 @@ const StageStreetViewMapSheet = memo(function StageStreetViewMapSheet({
     };
   }, [open]);
 
-  useEffect(() => {
+  useResetOnChange([lat, lng], () => {
     if (Number.isFinite(lat) && Number.isFinite(lng)) {
       setPinPos({ lat, lng });
     }
-  }, [lat, lng]);
+  });
 
-  useEffect(() => {
+  useResetOnChange([panoQuality], () => {
     if (panoQuality === 'ground_street') {
       setStatusKind('ground_street');
     } else if (panoQuality === 'user_photosphere') {
       setStatusKind('user_photosphere');
     }
-  }, [panoQuality]);
+  });
 
   const snapAndApplyCoord = useCallback(
     async (targetLat: number, targetLng: number) => {

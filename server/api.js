@@ -149,6 +149,9 @@ import {
 } from './rateLimitStore.js';
 import { ensureClosetAiHistoryTables } from './closetAiHistoryRepository.js';
 import { ensureIdempotencyTable } from './idempotencyStore.js';
+import { createServerLogger } from './serverLogger.js';
+
+const serverLog = createServerLogger('api');
 
 export { safeParseJsonArray };
 
@@ -1499,7 +1502,8 @@ export function createApiRouter(options = {}) {
           if (hasPermission({ ...sessionUser, ...rbac }, 'admin:manage_users')) {
             return { ok: true, actor: sessionUser.email || sessionUser.username || 'admin' };
           }
-        } catch {
+        } catch (err) {
+          serverLog.warn('rbac_lookup_error', err);
           // ignore RBAC lookup error
         }
         return { ok: false };
@@ -1523,7 +1527,8 @@ export function createApiRouter(options = {}) {
         if (hasPermission({ ...sessionUser, ...rbac }, 'admin:manage_users')) {
           return { ok: true, email: sessionUser.email || sessionUser.username || 'admin' };
         }
-      } catch {
+      } catch (err) {
+        serverLog.warn('rbac_lookup_error', err);
         // Ignore RBAC lookup error
       }
       return { ok: false };

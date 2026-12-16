@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import * as THREE from 'three';
 import {
   DEFAULT_LIGHTING_INTENSITY,
@@ -377,7 +377,9 @@ export default function StudioThreeStageLayer({
 }: StudioThreeStageLayerProps) {
   const mountRef = useRef<HTMLDivElement | null>(null);
   const onWebGlAvailabilityChangeRef = useRef(onWebGlAvailabilityChange);
-  onWebGlAvailabilityChangeRef.current = onWebGlAvailabilityChange;
+  useLayoutEffect(() => {
+    onWebGlAvailabilityChangeRef.current = onWebGlAvailabilityChange;
+  });
 
   const lightingFrame = useMemo(() => {
     const mergedWeather: WeatherOpticalInput = {
@@ -431,24 +433,26 @@ export default function StudioThreeStageLayer({
     bottomRatio,
     mirrorX,
   });
-  propsRef.current = {
-    stageBackgroundId,
-    isOutdoor,
-    weatherMode,
-    timeOfDay,
-    auraTier,
-    theme,
-    angleScrollDeg,
-    paused,
-    hasCharacter,
-    lightingFrame,
-    stageFraming,
-    modelImageUrl,
-    soleStageTopPct,
-    topRatio,
-    bottomRatio,
-    mirrorX,
-  };
+  useLayoutEffect(() => {
+    propsRef.current = {
+      stageBackgroundId,
+      isOutdoor,
+      weatherMode,
+      timeOfDay,
+      auraTier,
+      theme,
+      angleScrollDeg,
+      paused,
+      hasCharacter,
+      lightingFrame,
+      stageFraming,
+      modelImageUrl,
+      soleStageTopPct,
+      topRatio,
+      bottomRatio,
+      mirrorX,
+    };
+  });
 
   const triggerWakeRef = useRef<(() => void) | null>(null);
   const syncCutoutTexRef = useRef<((url: string | null | undefined) => void) | null>(null);

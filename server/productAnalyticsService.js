@@ -1,3 +1,6 @@
+import { createServerLogger, isBenignDdlError } from './serverLogger.js';
+
+const serverLog = createServerLogger('productAnalyticsService');
 /**
  * server/productAnalyticsService.js
  * ---------------------------------------------------------------------------
@@ -62,7 +65,8 @@ export async function ensureProductAnalyticsTables(db) {
 
   try {
     await db.exec(`ALTER TABLE users ADD COLUMN last_active_at TEXT`);
-  } catch {
+  } catch (err) {
+    if (!isBenignDdlError(err)) serverLog.warn('ddl_failed', err);
     // Column already exists
   }
 
@@ -129,8 +133,8 @@ export async function recordProductEvents(
   if (uid && inserted > 0) {
     try {
       await db.prepare('UPDATE users SET last_active_at = ? WHERE id = ?').run(nowIso, uid);
-    } catch {
-      // Non-fatal
+    } catch (err) {
+      serverLog.warn('last_active_update_failed', err);
     }
   }
 
@@ -212,7 +216,8 @@ export async function computeCbtAnalyticsReport(db, { lookbackDays = 56 } = {}) 
       .prepare("SELECT DISTINCT user_id FROM ai_usage_logs WHERE feature = 'vton_synthesize'")
       .all();
     vtonUserIds = new Set(vtonRows.map((r) => String(r.user_id || '')));
-  } catch {
+  } catch (err) {
+    serverLog.warn('ai_usage_logs_read_failed', err);
     // ai_usage_logs may not exist yet on fresh DB
   }
 

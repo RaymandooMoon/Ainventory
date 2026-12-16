@@ -1,4 +1,4 @@
-import { StrictMode, Suspense, lazy } from 'react'
+import { StrictMode, Suspense } from 'react'
 import { isDevHqPathname, isDevOfficePathname } from './dev-hq/officeSimEngine.ts'
 import { isMinigamePathname } from './minigame/fruitBoxEngine.ts'
 import { applyIosSafariDocumentFlag } from './utils/iosSafariCompat.ts'
@@ -7,12 +7,8 @@ import { registerOfflineMinigameServiceWorker } from './utils/offlineGameBridge.
 import './index.css'
 import './styles/weatherGlassSurface.css'
 import App from './App.jsx'
+import { DevHqApp, ExecSuiteSlicePage, FruitBoxGamePage } from './lazyEntryPages.ts'
 
-const FruitBoxGamePage = lazy(() => import('./minigame/FruitBoxGamePage.tsx'))
-const DevHqApp = lazy(() => import('./dev-hq/DevHqApp.tsx'))
-const ExecSuiteSlicePage = lazy(() =>
-  import('./dev-hq/exec-slice/ExecSuiteSlicePage.tsx').then((m) => ({ default: m.ExecSuiteSlicePage }))
-)
 
 const PRELOAD_RELOAD_SESSION_KEY = 'ainventory_preload_reload_v1'
 

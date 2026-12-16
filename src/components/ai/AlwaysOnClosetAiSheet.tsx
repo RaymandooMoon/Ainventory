@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { extractRefinementChoicesFromMessages } from '../../a2ui/A2uiSurfaceRenderer.tsx';
+import { extractRefinementChoicesFromMessages } from '../../a2ui/a2uiRefinementChoices.ts';
 import type { A2uiActionEvent } from '../../a2ui/AtelierCatalog.tsx';
 import type { A2uiMessage } from '../../a2ui/index.ts';
 import {

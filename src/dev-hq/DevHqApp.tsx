@@ -25,9 +25,7 @@ import {
   conveneBoardVote,
   createInitialOfficeSimState,
   decorateActorDesk,
-  getCameraPresetForZone,
   injectChairmanDirective,
-  pickActorAtScreenPoint,
   stepOfficeSimulation,
   syncRealOperationsToSim,
 } from './officeSimEngine';
@@ -1230,7 +1228,7 @@ export const DevHqApp: React.FC = () => {
         onClose={() => setDevMonOpen(false)}
         locale={locale}
         chairmanAuthenticated={hqData.chairmanAuthenticated}
-        chairmanToken={chairmanTokenRef.current || chairmanToken}
+        chairmanToken={chairmanToken}
       />
 
       <AinTalkWidget
@@ -1240,7 +1238,7 @@ export const DevHqApp: React.FC = () => {
         locale={locale}
         skin={skin}
         chairmanAuthenticated={hqData.chairmanAuthenticated}
-        chairmanToken={chairmanTokenRef.current || chairmanToken}
+        chairmanToken={chairmanToken}
         simDialogues={uiSnapshot.dialogues}
         onFocusActor={handleFocusActorFromDialogue}
         onRequestChairmanLogin={() => setModalOpen(true)}

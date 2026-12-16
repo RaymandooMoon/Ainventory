@@ -17,7 +17,7 @@ export interface NewsletterSubscriberRow {
   readonly unsubscribed_at?: string | null;
 }
 
-const FORMULA_TRIGGER_RE = /^[\s\u0000-\u001f\u200b-\u200d]*[=+\-@\t\r]/;
+const FORMULA_TRIGGER_RE = /^[\s\p{Cc}\u200b-\u200d]*[=+\-@\t\r]/u;
 
 export function sanitizeCsvCell(value: unknown): string {
   const raw = value === null || value === undefined ? '' : String(value);

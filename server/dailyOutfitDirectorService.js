@@ -33,6 +33,9 @@ import {
   sanitizePromptText,
 } from './closetAiChatService.js';
 import { getServerGeminiApiKey } from './geminiClient.js';
+import { createServerLogger } from './serverLogger.js';
+
+const serverLog = createServerLogger('dailyOutfitDirectorService');
 
 const OPENROUTER_CHAT_URL = 'https://openrouter.ai/api/v1/chat/completions';
 const DIRECTOR_TIMEOUT_MS = 4500;
@@ -591,7 +594,8 @@ export async function curateDailyOutfitsWithDirector({
           };
         }
       }
-    } catch {
+    } catch (err) {
+      serverLog.warn('cache_read_failure', err);
       // Cache read failure must never break recommendations
     }
   }
@@ -625,7 +629,8 @@ export async function curateDailyOutfitsWithDirector({
         if (Number(countRow?.cnt || 0) >= cap) {
           allowServerGeminiCall = false;
         }
-      } catch {
+      } catch (err) {
+        serverLog.warn('quota_read_failure', err);
         // Non-fatal quota read failure
       }
     }
@@ -727,7 +732,8 @@ export async function curateDailyOutfitsWithDirector({
             )
             .run(cacheKey, String(closetOwner), String(targetDate), payload, providerUsed, modelUsed);
         }
-      } catch {
+      } catch (err) {
+        serverLog.warn('persistence_failure', err);
         // Non-fatal persistence failure
       }
     }

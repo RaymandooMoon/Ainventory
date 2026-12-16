@@ -9,6 +9,9 @@
  */
 
 import zlib from 'node:zlib';
+import { createServerLogger } from './serverLogger.js';
+
+const serverLog = createServerLogger('pngAlphaUtils');
 
 const PNG_SIG = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]);
 const CORNER_TRANSPARENT_ALPHA_MAX = 15;
@@ -303,7 +306,8 @@ export async function transcodePngToAlphaWebp(
         transcoded: true,
       };
     }
-  } catch {
+  } catch (err) {
+    serverLog.warn('png_alpha_process_failed', err);
     // Fail open to original PNG
   }
   return {

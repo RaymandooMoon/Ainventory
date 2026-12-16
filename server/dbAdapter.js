@@ -2,6 +2,9 @@ import { AsyncLocalStorage } from 'node:async_hooks';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
+import { createServerLogger } from './serverLogger.js';
+
+const serverLog = createServerLogger('dbAdapter');
 
 const UTC_NOW_PG_EXPR =
   "to_char(CURRENT_TIMESTAMP AT TIME ZONE 'UTC', 'YYYY-MM-DD HH24:MI:SS')";
@@ -213,7 +216,8 @@ function wrapSyncSqliteDriver(rawDb, driverName, closeSync) {
           try {
             rawDb.exec(`ROLLBACK TO SAVEPOINT ${spName};`);
             rawDb.exec(`RELEASE SAVEPOINT ${spName};`);
-          } catch {
+          } catch (err) {
+            serverLog.warn('savepoint_cleanup_error', err);
             // ignore savepoint cleanup error
           }
           throw err;
@@ -238,7 +242,8 @@ function wrapSyncSqliteDriver(rawDb, driverName, closeSync) {
         } catch (err) {
           try {
             rawDb.exec('ROLLBACK;');
-          } catch {
+          } catch (err) {
+            serverLog.warn('rollback_error', err);
             // ignore rollback error
           }
           throw err;
@@ -331,7 +336,8 @@ export function createPostgresAdapterFromPool(pool) {
           try {
             await existing.client.query(`ROLLBACK TO SAVEPOINT ${spName}`);
             await existing.client.query(`RELEASE SAVEPOINT ${spName}`);
-          } catch {
+          } catch (err) {
+            serverLog.warn('savepoint_rollback_error', err);
             // ignore savepoint rollback error
           }
           throw err;
@@ -349,7 +355,8 @@ export function createPostgresAdapterFromPool(pool) {
         } catch (err) {
           try {
             await client.query('ROLLBACK');
-          } catch {
+          } catch (err) {
+            serverLog.warn('rollback_error', err);
             // ignore rollback error
           }
           const pgCode = String(err?.code || '');
@@ -373,6 +380,9 @@ export function createPostgresAdapterFromPool(pool) {
       }
     },
   };
+
+  // Exposed (non-enumerable) so cross-instance features can open a dedicated LISTEN connection
+  Object.defineProperty(adapter, 'pgPool', { value: pool, enumerable: false });
 
   return {
     db: adapter,

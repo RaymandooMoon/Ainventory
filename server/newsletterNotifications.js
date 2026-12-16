@@ -1,3 +1,6 @@
+import { createServerLogger } from './serverLogger.js';
+
+const serverLog = createServerLogger('newsletterNotifications');
 /**
  * server/newsletterNotifications.js
  * ---------------------------------------------------------------------------
@@ -359,7 +362,8 @@ export async function dispatchNewsletterNotifications(event, env = process.env, 
         if (res.ok) {
           summary[flagKey] = true;
         }
-      } catch {
+      } catch (err) {
+        serverLog.warn('notification_send_failed', err);
         // Non-blocking notification failure must never disrupt subscription UX
       }
     };
@@ -429,7 +433,8 @@ export async function dispatchNewsletterNotifications(event, env = process.env, 
           if (res.ok) {
             summary.webhookSent = true;
           }
-        } catch {
+        } catch (err) {
+          serverLog.warn('webhook_failure', err);
           // Non-blocking webhook failure
         }
       })()

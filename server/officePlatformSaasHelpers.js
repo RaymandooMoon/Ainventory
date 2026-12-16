@@ -8,7 +8,7 @@
 
 export function escapeXml(raw) {
   return String(raw ?? '')
-    .replace(/[\u0000-\u001F\u007F]/g, ' ')
+    .replace(/\p{Cc}/gu, ' ')
     .replace(/&/g, '&amp;')
     .replace(/</g, '&lt;')
     .replace(/>/g, '&gt;')
@@ -18,7 +18,7 @@ export function escapeXml(raw) {
 
 function cleanPublicLabel(raw, maxLen = 36, fallback = 'AI HQ') {
   const cleaned = String(raw ?? '')
-    .replace(/[\u0000-\u001F\u007F]/g, ' ')
+    .replace(/\p{Cc}/gu, ' ')
     .trim()
     .slice(0, maxLen);
   return cleaned || fallback;

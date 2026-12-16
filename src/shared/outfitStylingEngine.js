@@ -8,28 +8,18 @@
 import {
   CLASSIC_FRINGE_SCARF_RE,
   LOOK_STYLE_PRESETS,
-  LOOK_STYLE_PRESET_LIST,
-  VALID_LOOK_STYLE_KEYS,
   VARIANT_SLOT_META,
   computePersonalColorBonus,
-  computeStylePresetAffinityBonus,
-  computeTpoAffinityBonus,
   deterministicUnitFloat,
-  extractCooldownContext,
   hashStringDeterministic,
   isBottomBeltCompatible,
-  normalizeRecommendationPresetKey,
-  parseGarmentDetails,
   resolveLookStylePresetKey,
-  shiftIsoDate,
 } from './outfitStylingPresets.js';
 import {
   SWIMWEAR_SUBS,
-  classifyItemThermalTier,
   computeFabricContrastScore,
   computePaletteBalanceScore,
   computeSilhouetteHarmonyScore,
-  resolveGarmentTempRange,
   scoreItemForPreset,
   selectSlotCandidatePool,
 } from './outfitStylingScoring.js';

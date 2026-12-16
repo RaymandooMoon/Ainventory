@@ -1,4 +1,5 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useMemo, useState } from 'react';
+import { useResetOnChange } from '../hooks/useResetOnChange.ts';
 import { ChevronLeft, ChevronRight, Eye, EyeOff, X } from 'lucide-react';
 import { buildLookTagPins } from '../utils/lookTagPins.ts';
 import { tx } from '../utils/i18n.ts';
@@ -25,10 +26,10 @@ export default function LookGarmentTagOverlay({
   );
 
   // Auto-close active detail card whenever rotation leaves 0°/180° or pins change
-  useEffect(() => {
+  useResetOnChange([viewAngleDeg, pins.length], () => {
     setActivePinIndex(null);
     setHoveredPinId(null);
-  }, [viewAngleDeg, pins.length]);
+  });
 
   if (pins.length === 0) return null;
 

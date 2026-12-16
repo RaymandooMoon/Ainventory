@@ -414,15 +414,27 @@ function collectServerApiRoutes(rootDir) {
     }
     return '';
   };
-  const scanDirs = [serverDir, path.join(serverDir, 'routes'), path.join(serverDir, 'hq')];
+  // Route modules split out of a mounted router (e.g. server/officePlatform/*Routes.js registered by
+  // server/officePlatformRouter.js) share that router's mount prefix.
+  const splitRouterHosts = new Map([['officePlatform', 'officePlatformRouter.js']]);
+  const scanDirs = [
+    serverDir,
+    path.join(serverDir, 'routes'),
+    path.join(serverDir, 'hq'),
+    ...[...splitRouterHosts.keys()].map((sub) => path.join(serverDir, sub)),
+  ];
+  const subdirPrefix = (subdir) => {
+    if (subdir === 'hq') return packagePrefix('hq');
+    const host = splitRouterHosts.get(subdir);
+    return host ? mountPrefixByFile.get(host) || '' : '';
+  };
   for (const dir of scanDirs) {
     if (!fs.existsSync(dir)) continue;
     const subdir = path.relative(serverDir, dir);
     for (const ent of fs.readdirSync(dir, { withFileTypes: true })) {
       if (!ent.isFile() || !ent.name.endsWith('.js') || ent.name.includes('.test.')) continue;
       const content = fs.readFileSync(path.join(dir, ent.name), 'utf8');
-      const mountPrefix =
-        dir === serverDir ? mountPrefixByFile.get(ent.name) || '' : subdir === 'hq' ? packagePrefix('hq') : '';
+      const mountPrefix = dir === serverDir ? mountPrefixByFile.get(ent.name) || '' : subdirPrefix(subdir);
       let m;
       while ((m = routeRe.exec(content)) !== null) {
         routes.add(normalizeRoute(m[1], m[2], m[3], mountPrefix));

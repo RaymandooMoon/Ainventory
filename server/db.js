@@ -24,6 +24,9 @@ import {
   getStudioSeedImageForGarment,
   seedWardrobeBenchmarks,
 } from './wardrobeStatsAndGenerator.js';
+import { createServerLogger, isBenignDdlError } from './serverLogger.js';
+
+const serverLog = createServerLogger('db');
 
 const SITE_DEMO_LOCKED_HASH = '!locked_site_demo_secret_unset!';
 
@@ -1379,7 +1382,8 @@ export async function initDb() {
   for (const stmt of alterStatements) {
     try {
       await db.exec(stmt);
-    } catch {
+    } catch (err) {
+      if (!isBenignDdlError(err)) serverLog.warn('ddl_failed', err);
       // Column already exists
     }
   }
@@ -1398,7 +1402,8 @@ export async function initDb() {
   for (const stmt of coreIndexStatements) {
     try {
       await db.exec(stmt);
-    } catch {
+    } catch (err) {
+      if (!isBenignDdlError(err)) serverLog.warn('ddl_failed', err);
       // Ignore if index already exists or backend rejects duplicate DDL
     }
   }
@@ -1411,14 +1416,16 @@ export async function initDb() {
       FROM users
       WHERE apple_sub IS NOT NULL AND apple_sub != '' AND auth_provider IN ('google', 'apple');
     `);
-  } catch {
+  } catch (err) {
+    serverLog.warn('backfill_warning', err);
     // ignore backfill warning
   }
 
   // Sweep expired sessions on startup
   try {
     await db.prepare('DELETE FROM sessions WHERE expires_at <= ?').run(new Date().toISOString());
-  } catch {
+  } catch (err) {
+    serverLog.warn('session_sweep_error', err);
     // ignore session sweep error
   }
 
@@ -1502,7 +1509,8 @@ export async function initDb() {
         '/seed/studio-muffler.jpg',
         '부드럽고 자연스럽게 떨어지는 퓨어 캐시미어 프린지 머플러',
       ]);
-    } catch {
+    } catch (err) {
+      if (!isBenignDdlError(err)) serverLog.warn('ddl_failed', err);
       // ignore migration error
     }
   }
@@ -1551,7 +1559,8 @@ export async function initDb() {
         }
       }
     }
-  } catch {
+  } catch (err) {
+    if (!isBenignDdlError(err)) serverLog.warn('ddl_failed', err);
     // ignore migration error
   }
 
@@ -1563,7 +1572,8 @@ export async function initDb() {
     if (DB_DIALECT === 'postgres') {
       try {
         await targetDb.prepare('SELECT pg_advisory_xact_lock(88421001)').get();
-      } catch {
+      } catch (err) {
+        serverLog.warn('advisory_lock_failed', err);
         // Non-fatal if advisory lock is unavailable
       }
     }

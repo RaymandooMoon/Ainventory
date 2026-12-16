@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react';
+import { useResetOnChange } from '../../hooks/useResetOnChange.ts';
 import { OFFICE_SKINS, type OfficeSkinId } from './officeSkins.ts';
 
 export type SaasDrawerTab = 'onboard' | 'share' | 'skins';
@@ -56,11 +57,11 @@ export const SaasOnboardingShareDrawer: React.FC<SaasOnboardingShareDrawerProps>
   const [publicStatus, setPublicStatus] = useState<PublicStatusSnapshot | null>(null);
   const [badgeNonce, setBadgeNonce] = useState<number>(() => Date.now());
 
-  useEffect(() => {
+  useResetOnChange([brandName, tenantId, githubRepo], () => {
     setDraftBrand(brandName);
     setDraftTenant(tenantId);
     setDraftRepo(githubRepo);
-  }, [brandName, tenantId, githubRepo]);
+  });
 
   useEffect(() => {
     if (tab !== 'share') return;

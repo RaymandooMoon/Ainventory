@@ -38,6 +38,9 @@ import {
   getRequiredAnglesForCategory,
   verifyPartnerWebhookSignature,
 } from './partnerRegistry.js';
+import { createServerLogger, isBenignDdlError } from '../serverLogger.js';
+
+const serverLog = createServerLogger('authenticityService');
 
 const ALLOWED_FINAL_VERDICTS = new Set([
   'authentic',
@@ -111,7 +114,8 @@ export async function ensureAuthenticityTables(db) {
   for (const stmt of submissionAlterStmts) {
     try {
       await db.exec(stmt);
-    } catch {
+    } catch (err) {
+      if (!isBenignDdlError(err)) serverLog.warn('ddl_failed', err);
       // Column already exists
     }
   }

@@ -1,6 +1,12 @@
 import { memo, useCallback, useEffect, useRef, useState } from 'react';
 import StudioGarmentImage from './StudioGarmentImage.jsx';
 
+/** True for user-owned image sources (inline data, uploads, blobs) that may show the original photo. */
+function isLocalPhotoSource(raw) {
+  const url = typeof raw === 'string' ? raw : '';
+  return url.startsWith('data:') || url.startsWith('/uploads/') || url.startsWith('blob:');
+}
+
 /**
  * 2.5D Sculptural Garment Object Viewer
  * - Renders background-removed garment cutouts with multi-layered soft drop shadows,
@@ -200,12 +206,7 @@ const GarmentObject25D = memo(function GarmentObject25D({
           alt={alt}
           eager={eager}
           fetchPriority={fetchPriority}
-          allowStorePhoto={Boolean(
-            (src || item?.image_url) &&
-              ((src || item?.image_url).startsWith('data:') ||
-                (src || item?.image_url).startsWith('/uploads/') ||
-                (src || item?.image_url).startsWith('blob:'))
-          )}
+          allowStorePhoto={isLocalPhotoSource(src || item?.image_url)}
           className="garment-25d-cutout"
           style={{
             width: '100%',

@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
+import { useResetOnChange } from '../hooks/useResetOnChange.ts';
 import { createPortal } from 'react-dom';
 import {
   Bookmark,
@@ -86,11 +87,11 @@ export default function GapAffiliateSheet({
   const [filterDrawerOpen, setFilterDrawerOpen] = useState(true);
   const [storesDrawerOpen, setStoresDrawerOpen] = useState(true);
 
-  useEffect(() => {
+  useResetOnChange([open, initialKey, recommendations], () => {
     if (!open) return;
     setSelectedKey(initialKey || recommendations[0]?.key || '');
     setFilter({ budget: 'all', focus: 'all' });
-  }, [open, initialKey, recommendations]);
+  });
 
   useEffect(() => {
     if (!open) return undefined;

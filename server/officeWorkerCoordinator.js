@@ -17,6 +17,9 @@
 
 import crypto from 'node:crypto';
 import { isPrivilegedExecutionAllowed } from './officePlatformExecutor.js';
+import { createServerLogger } from './serverLogger.js';
+
+const serverLog = createServerLogger('officeWorkerCoordinator');
 
 export const WORKER_ONLINE_TTL_MS = 45_000;
 export const DEFAULT_JOB_LEASE_MS = 5 * 60 * 1000;
@@ -46,7 +49,7 @@ const SENSITIVE_NAME_PATTERN = /(^|\/)(\.env($|\.)|.*(auth|secret|token|billing|
 
 function sanitizeShort(raw, maxLen = 180) {
   return String(raw ?? '')
-    .replace(/[\u0000-\u001F\u007F]/g, ' ')
+    .replace(/\p{Cc}/gu, ' ')
     .replace(/\s{2,}/g, ' ')
     .trim()
     .slice(0, maxLen);
@@ -392,7 +395,8 @@ export function createOfficeWorkerCoordinator({ db = null, env = process.env } =
             memHeartbeats.set(tenantId, hb);
           }
         }
-      } catch {
+      } catch (err) {
+        serverLog.warn('heartbeat_db_read_failed', err);
         // Fall back cleanly to in-memory heartbeat
       }
     }

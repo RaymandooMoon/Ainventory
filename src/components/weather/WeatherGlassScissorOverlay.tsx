@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import {
   type ActiveWeatherGlassState,
   IrregularLightningController,
@@ -306,7 +306,9 @@ export default function WeatherGlassScissorOverlay() {
   }, []);
 
   const stateRef = useRef<ActiveWeatherGlassState>(glassState);
-  stateRef.current = glassState;
+  useLayoutEffect(() => {
+    stateRef.current = glassState;
+  });
 
   useEffect(() => {
     const canvas = canvasRef.current;

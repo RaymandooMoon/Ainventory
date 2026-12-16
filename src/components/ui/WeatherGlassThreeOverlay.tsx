@@ -20,7 +20,7 @@ import {
  * + exact 4-corner CSS border-radius SDF clipping.
  */
 
-export const WEATHER_GLASS_PANE_SELECTOR = [
+const WEATHER_GLASS_PANE_SELECTOR = [
   // Compact Floating Glass Docks, Pills & Opacity-Synced Stage HUD (never covers garment picker or outer viewport)
   '#floating-glass-tabbar',
   '#floating-ai-chat-btn',

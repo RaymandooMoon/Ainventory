@@ -21,6 +21,9 @@ import db from '../db.js';
 import { analyzeShoppingCandidate } from '../engine.js';
 import { awardProgressionXp } from '../progressionService.js';
 import { SITE_DEMO_ROLE_CODE } from '../rbac.js';
+import { createServerLogger } from '../serverLogger.js';
+
+const serverLog = createServerLogger('shoppingRoutes');
 
 /**
  * @param {import('express').Router} router
@@ -158,7 +161,8 @@ export function registerShoppingRoutes(router, deps) {
             }
           }
         }
-      } catch {
+      } catch (err) {
+        serverLog.warn('shared_closet_lookup_failed', err);
         // Non-fatal if shared closet tables are unavailable in minimal DB setups
       }
 

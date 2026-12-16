@@ -1,4 +1,5 @@
-import { Suspense, useEffect, useMemo, useState } from 'react';
+import { Suspense, useMemo, useState } from 'react';
+import { useResetOnChange } from '../hooks/useResetOnChange.ts';
 import { Calendar, Check, Gem, Gift, Lock, Sparkles, Store } from 'lucide-react';
 import {
   GUARANTEED_PRISM_TIERS,
@@ -268,13 +269,13 @@ export default function StoreModal({
   const [lastOutcome, setLastOutcome] = useState(null);
   const [inventoryFilter, setInventoryFilter] = useState('all');
 
-  useEffect(() => {
+  useResetOnChange([open], () => {
     if (!open) {
       setPortalOpen(false);
       setActiveOutcome(null);
       setActiveBatch(null);
     }
-  }, [open]);
+  });
 
   const iBalance = economyState?.iBalance ?? 0;
   const freeAvailable = hasFreeDailyDrawRemaining(economyState);

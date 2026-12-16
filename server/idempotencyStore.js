@@ -1,3 +1,6 @@
+import { createServerLogger } from './serverLogger.js';
+
+const serverLog = createServerLogger('idempotencyStore');
 /**
  * server/idempotencyStore.js
  * ---------------------------------------------------------------------------
@@ -78,7 +81,8 @@ async function pruneExpiredKeysBestEffort(db) {
   try {
     const cutoffIso = new Date(Date.now() - RETENTION_MS).toISOString();
     await db.prepare('DELETE FROM api_idempotency_keys WHERE created_at < ?').run(cutoffIso);
-  } catch {
+  } catch (err) {
+    serverLog.warn('idempotency_prune_failed', err);
     // Non-critical background prune
   }
 }

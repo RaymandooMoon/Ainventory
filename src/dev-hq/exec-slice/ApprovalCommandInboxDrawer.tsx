@@ -1,4 +1,5 @@
-import React, { useEffect, useState } from 'react';
+import React, { useState } from 'react';
+import { useResetOnChange } from '../../hooks/useResetOnChange.ts';
 import type { QueuedCommandItem } from './OfficeIntegrationsDrawer.tsx';
 import {
   describeBriefSource,
@@ -76,9 +77,9 @@ export const ApprovalCommandInboxDrawer: React.FC<ApprovalCommandInboxDrawerProp
   onClose,
 }) => {
   const [tab, setTab] = useState<'approvals' | 'commands'>(initialTab);
-  useEffect(() => {
+  useResetOnChange([initialTab], () => {
     setTab(initialTab);
-  }, [initialTab]);
+  });
   const [confirmItem, setConfirmItem] = useState<PendingApprovalItem | null>(null);
   const [confirmNote, setConfirmNote] = useState<string>('');
   const [executing, setExecuting] = useState<boolean>(false);

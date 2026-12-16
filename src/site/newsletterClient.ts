@@ -96,7 +96,7 @@ const PUBLIC_SITE_HOSTS = new Set([
 
 export function normalizeClientEmail(raw: string): string | null {
   if (typeof raw !== 'string') return null;
-  if (/[\r\n\u0000-\u001f]/.test(raw)) return null;
+  if (/\p{Cc}/u.test(raw)) return null;
   const normalized = raw.trim().toLowerCase();
   if (!normalized || normalized.length > 254 || normalized.includes('..')) return null;
   if (!EMAIL_RE.test(normalized)) return null;

@@ -264,7 +264,7 @@ export default function CbtFloatingCloudWidget({
       window.removeEventListener('resize', syncPositionToViewport);
       window.removeEventListener('orientationchange', syncPositionToViewport);
     };
-  }, [isEmbedded, lang]);
+  }, [isEmbedded, lang, marginTop]);
 
   const openPreviewLightbox = useCallback((url: string, altText: string) => {
     setExpandedPreviewUrl(url);

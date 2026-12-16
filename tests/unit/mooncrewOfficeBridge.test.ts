@@ -168,10 +168,12 @@ describe('crew figures', () => {
       return new Response('{}', { status: 200 });
     }) as unknown as typeof fetch;
     await saveMooncrewCharacter('w 1', 'ag/1', null, fake);
-    assert.equal(seen!.url, '/api/hq/v1/workspaces/w%201/agents/ag%2F1/character');
-    assert.equal(seen!.init?.method, 'PUT');
-    assert.equal((seen!.init?.headers as Record<string, string>)['x-hq-request'], '1');
-    assert.equal(seen!.init?.body, JSON.stringify({ character: null }));
+    const call = seen as { url: string; init?: RequestInit } | null;
+    assert.ok(call?.init, 'fetch was called with init');
+    assert.equal(call.url, '/api/hq/v1/workspaces/w%201/agents/ag%2F1/character');
+    assert.equal(call.init.method, 'PUT');
+    assert.equal((call.init.headers as Record<string, string>)['x-hq-request'], '1');
+    assert.equal(call.init.body, JSON.stringify({ character: null }));
   });
 
   it('maps crew poses to the clay pose set and keeps executives on sprites-v2', () => {

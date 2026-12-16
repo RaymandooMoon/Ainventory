@@ -404,7 +404,9 @@ describe('MeanFlow Phase 3: Track B 360° Anchor Interpolation & Track C On-Devi
       );
     }
     const elapsedMs = performance.now() - t0;
-    assert.ok(elapsedMs < 50, `10 motion steps should complete well under 50ms, took ${elapsedMs}ms`);
+    // CI runners and coverage instrumentation (NODE_V8_COVERAGE) are several times slower than a dev machine
+    const budgetMs = process.env.CI || process.env.NODE_V8_COVERAGE ? 200 : 50;
+    assert.ok(elapsedMs < budgetMs, `10 motion steps should complete well under ${budgetMs}ms, took ${elapsedMs}ms`);
 
     const spineDelta = engine.getBoneDelta('Spine2');
     assert.ok(Math.abs(spineDelta.rx) <= MAX_BONE_DELTA_RAD);

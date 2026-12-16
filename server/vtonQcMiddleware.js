@@ -19,6 +19,9 @@ import {
   resolveTurnaroundSheetGridDecisionInBuffer,
   scrubCutoutArtifactsInBuffer,
 } from '../src/services/vton2DService.ts';
+import { createServerLogger } from './serverLogger.js';
+
+const serverLog = createServerLogger('vtonQcMiddleware');
 
 export const VISION_QC_MODEL = 'gemini-3.1-flash-lite';
 const VISION_QC_TIMEOUT_MS = 25000;
@@ -1656,7 +1659,8 @@ export function createVtonQcMiddleware({
         if (typeof invalidateCache === 'function' && result.cacheKey && !willPassSingleShotBudget) {
           try {
             invalidateCache(result.cacheKey);
-          } catch {
+          } catch (err) {
+            serverLog.warn('cache_invalidation_error', err);
             // ignore cache invalidation error
           }
         }

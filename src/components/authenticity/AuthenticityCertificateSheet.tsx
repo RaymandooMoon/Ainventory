@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
+import { useResetOnChange } from '../../hooks/useResetOnChange.ts';
 import { AlertTriangle, Award, Camera, Check, Copy, Info, RefreshCw, ShieldCheck, Sparkles, X } from 'lucide-react';
 import {
   fetchAuthenticityPartners,
@@ -72,11 +73,15 @@ export default function AuthenticityCertificateSheet({
     }
   }, [garment.id]);
 
-  useEffect(() => {
+  useResetOnChange([open, garment?.custom_rune_note], () => {
     if (!open) return;
     setInscriptionDraft(String(garment?.custom_rune_note || ''));
     setExtraCaptures({});
     setActiveExtraAngle(null);
+  });
+
+  useEffect(() => {
+    if (!open) return;
     void loadData();
   }, [open, garment?.custom_rune_note, loadData]);
 

@@ -1,3 +1,6 @@
+import { createServerLogger } from './serverLogger.js';
+
+const serverLog = createServerLogger('rbac');
 /**
  * Role-Based Access Control (RBAC) for Ainventory.
  * Defines canonical roles (`admin`, `member`, `site_demo`), granular permissions,
@@ -538,7 +541,8 @@ export async function resolveUserRoleCode(db, userRow) {
       if (mapped?.role_code) {
         return String(mapped.role_code);
       }
-    } catch {
+    } catch (err) {
+      serverLog.warn('rbac_role_lookup_failed', err);
       // Fall back to column value if table not yet initialized
     }
   }
@@ -565,7 +569,8 @@ export async function getRoleMetadata(db, roleCode) {
         isSystem: Boolean(row.is_system),
       };
     }
-  } catch {
+  } catch (err) {
+    serverLog.warn('rbac_catalog_lookup_failed', err);
     // Fallback to static catalog
   }
   const fallback = ROLE_DEFINITIONS.find((r) => r.code === code);

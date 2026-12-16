@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { mountNb3TilemapPrototype, type TilemapController } from './nb3TilemapEngine.ts';
 import { mountThreeJsHqPrototype, type ThreeHqController } from './threeJsHqEngine.ts';
 
@@ -22,11 +22,17 @@ export const DevHqComparePage: React.FC = () => {
   const threeHostRef = useRef<HTMLDivElement | null>(null);
   const tileCtrlRef = useRef<TilemapController | null>(null);
   const threeCtrlRef = useRef<ThreeHqController | null>(null);
+  // Remounts happen only on mode change; noir/preset are pushed live by their own effects
+  const viewInputsRef = useRef({ isNoir, activePreset });
+  useLayoutEffect(() => {
+    viewInputsRef.current = { isNoir, activePreset };
+  });
 
   useEffect(() => {
     if (mode !== 'threejs' && tileCanvasRef.current) {
-      const ctrl = mountNb3TilemapPrototype(tileCanvasRef.current, { initialNoir: isNoir });
-      ctrl.focusPreset(activePreset);
+      const view = viewInputsRef.current;
+      const ctrl = mountNb3TilemapPrototype(tileCanvasRef.current, { initialNoir: view.isNoir });
+      ctrl.focusPreset(view.activePreset);
       tileCtrlRef.current = ctrl;
       return () => {
         ctrl.destroy();
@@ -38,8 +44,9 @@ export const DevHqComparePage: React.FC = () => {
 
   useEffect(() => {
     if (mode !== 'tilemap' && threeHostRef.current) {
-      const ctrl = mountThreeJsHqPrototype(threeHostRef.current, { initialNoir: isNoir });
-      ctrl.focusPreset(activePreset);
+      const view = viewInputsRef.current;
+      const ctrl = mountThreeJsHqPrototype(threeHostRef.current, { initialNoir: view.isNoir });
+      ctrl.focusPreset(view.activePreset);
       threeCtrlRef.current = ctrl;
       return () => {
         ctrl.destroy();

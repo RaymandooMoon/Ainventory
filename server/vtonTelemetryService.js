@@ -7,6 +7,9 @@
  */
 
 import { ensureAiQuotaTable } from './aiQuotaService.js';
+import { createServerLogger } from './serverLogger.js';
+
+const serverLog = createServerLogger('vtonTelemetryService');
 
 export const VTON_TELEMETRY_FEATURES = Object.freeze({
   preview: 'vton_preview_telemetry',
@@ -209,7 +212,8 @@ export async function summarizeVtonPhase0Metrics(targetDb, { windowDays = 30 } =
       if (Array.isArray(rows)) {
         return summarizeVtonTelemetryRecords(rows, { windowDays: safeDays, excludeGuestRows: true });
       }
-    } catch {
+    } catch (err) {
+      serverLog.warn('db_read_fallback_to_memory', err);
       // Fall back to in-memory ring buffer if DB read fails transiently
     }
   }

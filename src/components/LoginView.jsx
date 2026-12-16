@@ -1,4 +1,5 @@
 import { Suspense, lazy, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useResetOnChange } from '../hooks/useResetOnChange.ts';
 import {
   AlertCircle,
   Check,
@@ -138,12 +139,12 @@ export default function LoginView({
     initialAuthMode === 'register' ? 'register' : 'login'
   ); // 'login' | 'register'
 
-  useEffect(() => {
+  useResetOnChange([pendingInviteToken, initialAuthMode], () => {
     if (pendingInviteToken) {
       setAuthStage('auth');
       setAuthMode(initialAuthMode === 'register' ? 'register' : 'login');
     }
-  }, [pendingInviteToken, initialAuthMode]);
+  });
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
 

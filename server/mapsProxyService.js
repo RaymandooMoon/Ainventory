@@ -98,6 +98,7 @@ async function fetchPlacesJson(url, options) {
 
 /**
  * Places API (New) Autocomplete
+ * @param {{ input?: string, sessionToken?: string, languageCode?: string, regionCode?: string, lat?: number | null, lng?: number | null }} params
  */
 export async function autocompletePlaces({
   input,
@@ -344,6 +345,7 @@ export async function searchNearbyCareShops({
 /**
  * Places API (New) Text Search returning up to 8 candidates WITH exact lat/lng coordinates
  * in a single call, enabling client-side real-time StreetViewService (OUTDOOR) filtering.
+ * @param {{ input?: string, languageCode?: string, regionCode?: string, lat?: number | null, lng?: number | null }} params
  */
 export async function searchPlacesWithLocation({
   input,

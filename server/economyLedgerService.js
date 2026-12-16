@@ -34,6 +34,9 @@ import {
   sanitizeFreeDrawDate,
   sanitizeTxId,
 } from './economyLedgerValidation.js';
+import { createServerLogger, isBenignDdlError } from './serverLogger.js';
+
+const serverLog = createServerLogger('economyLedgerService');
 
 function formatEconomyRow(uid, row) {
   if (!row) {
@@ -80,7 +83,8 @@ export async function ensureEconomyLedgerTables(db) {
   ]) {
     try {
       await db.exec(alterSql);
-    } catch {
+    } catch (err) {
+      if (!isBenignDdlError(err)) serverLog.warn('ddl_failed', err);
       // Column already exists on SQLite (PostgreSQL uses ADD COLUMN IF NOT EXISTS)
     }
   }

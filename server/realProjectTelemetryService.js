@@ -35,7 +35,7 @@ const BLOCKED_FILE_RE = /(?:^|\/)(?:\.env(?:\..+)?|.*\.(?:pem|key|p12|pfx|jks|sq
 
 function cleanStr(raw, maxLen = 160) {
   return String(raw ?? '')
-    .replace(/[\u0000-\u001F\u007F]/g, ' ')
+    .replace(/\p{Cc}/gu, ' ')
     .replace(/\s{2,}/g, ' ')
     .trim()
     .slice(0, maxLen);

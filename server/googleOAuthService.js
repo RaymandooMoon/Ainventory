@@ -47,7 +47,7 @@ export function sanitizeAppReturnTo(rawReturnTo, fallback = '/app') {
   if (typeof rawReturnTo !== 'string') return fallback;
   const trimmed = rawReturnTo.trim();
   if (!trimmed || trimmed.length > 256) return fallback;
-  if (/[\r\n\u0000-\u001f\\]/.test(trimmed)) return fallback;
+  if (/[\p{Cc}\\]/u.test(trimmed)) return fallback;
   if (trimmed.startsWith('//') || trimmed.includes('://')) return fallback;
   const isAppPath = trimmed === '/app' || trimmed.startsWith('/app/');
   const isDevHqPath =

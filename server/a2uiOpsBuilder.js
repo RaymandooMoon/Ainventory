@@ -61,7 +61,7 @@ function sanitizeSafeGithubUrl(rawUrl) {
  */
 function cleanText(raw, maxLen = 280) {
   return String(raw ?? '')
-    .replace(/[\x00-\x1f\x7f]/g, ' ')
+    .replace(/\p{Cc}/gu, ' ')
     .replace(/\s+/g, ' ')
     .trim()
     .slice(0, maxLen);

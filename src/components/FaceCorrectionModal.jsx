@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { useResetOnChange } from '../hooks/useResetOnChange.ts';
 import { Camera, Check, Crosshair, RotateCcw, Upload, Users } from 'lucide-react';
 import {
   clampNormalizedFaceBox,
@@ -65,13 +66,13 @@ export default function FaceCorrectionModal({
   const [dragging, setDragging] = useState(false);
   const [imageReadySeq, setImageReadySeq] = useState(0);
 
-  useEffect(() => {
+  useResetOnChange([open, initialFaceBox, detectedFaces, selectedFaceIndex, sourceImageUrl], () => {
     if (!open) return;
     setDraftBox(buildInitialBox(initialFaceBox, detectedFaces, selectedFaceIndex));
     setActiveCandidateIndex(
       typeof selectedFaceIndex === 'number' && selectedFaceIndex >= 0 ? selectedFaceIndex : null
     );
-  }, [open, initialFaceBox, detectedFaces, selectedFaceIndex, sourceImageUrl]);
+  });
 
   useEffect(() => {
     if (!open || !sourceImageUrl) {

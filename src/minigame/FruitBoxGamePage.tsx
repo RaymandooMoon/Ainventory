@@ -169,7 +169,8 @@ export default function FruitBoxGamePage({
     lastCount: number;
     lastSum: number;
   } | null>(null);
-  const timerStartRef = useRef<number | null>(autoStart ? performance.now() : null);
+  // Set by the playing-phase countdown effect (also on autoStart mount): no impure call during render
+  const timerStartRef = useRef<number | null>(null);
   const remainingSecRef = useRef<number>(CLASSIC_DURATION_SEC);
   const lastTimerSecRef = useRef<number>(CLASSIC_DURATION_SEC);
   const lastCountdownSecRef = useRef<number>(CLASSIC_DURATION_SEC);

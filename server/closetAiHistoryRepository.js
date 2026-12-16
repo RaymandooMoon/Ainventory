@@ -7,6 +7,9 @@
  */
 
 import crypto from 'node:crypto';
+import { createServerLogger, isBenignDdlError } from './serverLogger.js';
+
+const serverLog = createServerLogger('closetAiHistoryRepository');
 
 const MAX_SESSION_TITLE_LEN = 42;
 const MAX_SESSION_PREVIEW_LEN = 120;
@@ -54,7 +57,8 @@ export async function ensureClosetAiHistoryTables(db) {
 
   try {
     await db.exec(`ALTER TABLE closet_ai_messages ADD COLUMN a2ui_messages_json TEXT NOT NULL DEFAULT '[]'`);
-  } catch {
+  } catch (err) {
+    if (!isBenignDdlError(err)) serverLog.warn('ddl_failed', err);
     // Column already exists on migrated SQLite/PostgreSQL databases
   }
 

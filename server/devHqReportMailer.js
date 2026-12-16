@@ -60,7 +60,7 @@ export function validateDualChannelReportPayload(payload = {}) {
     };
   }
 
-  const stripCtl = (val) => String(val || '').replace(/[\r\n\u0000-\u001f]+/g, ' ').trim();
+  const stripCtl = (val) => String(val || '').replace(/\p{Cc}+/gu, ' ').trim();
   const headline = stripCtl(payload.headline);
   if (!headline || headline.length > 160) {
     return {

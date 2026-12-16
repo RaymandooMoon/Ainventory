@@ -1,5 +1,5 @@
 import { useMooncrewOfficeSource } from './useMooncrewOfficeSource.ts';
-import { useCallback, useEffect } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef } from 'react';
 import '../devHq.css';
 import './execSuiteSlice.css';
 import { fetchDirectOpenMeteoWeather } from '../../utils/liveWeatherClient.ts';
@@ -23,6 +23,9 @@ import {
   mapOpenMeteoToSliceWeather,
 } from './execSliceShared.ts';
 import type { useSliceCoreState } from './execSliceCoreState.ts';
+
+/** How often the office state is re-pulled while visible (covers missed SSE frames). */
+const TENANT_STATE_RESYNC_MS = 45_000;
 
 /** Renderer mount, live bridge, probes and project-snapshot effects. */
 export function useSliceLiveEffects(s: ReturnType<typeof useSliceCoreState>) {
@@ -82,14 +85,21 @@ export function useSliceLiveEffects(s: ReturnType<typeof useSliceCoreState>) {
   } = s;
 
   const mooncrew = useMooncrewOfficeSource({ enabled: mooncrewMode, basePack: mooncrewBasePack, ctrlRef, setPack, setLatestHeadline });
+  // Latest values for the canvas mount effect: read through a ref so a room/weather/flag change
+  // never remounts the WebGL canvas, while click handlers still see current mooncrew/public flags.
+  const mountInputsRef = useRef({ activeRoomId, solarHour, weather, pack, mooncrewMode, publicViewMode });
+  useLayoutEffect(() => {
+    mountInputsRef.current = { activeRoomId, solarHour, weather, pack, mooncrewMode, publicViewMode };
+  });
   useEffect(() => {
     const canvas = canvasRef.current;
     if (!canvas) return undefined;
+    const initial = mountInputsRef.current;
     const ctrl = mountExecSuiteSlice(canvas, {
-      initialRoomId: activeRoomId,
-      initialHour: solarHour,
-      initialWeather: weather,
-      officePack: pack,
+      initialRoomId: initial.activeRoomId,
+      initialHour: initial.solarHour,
+      initialWeather: initial.weather,
+      officePack: initial.pack,
       onSelectActor: (a) => setSelected(a),
       onClickDeskProp: (_actorId: ExecId, prop: DeskPropId) => {
         if (prop === 'documents') {
@@ -109,7 +119,11 @@ export function useSliceLiveEffects(s: ReturnType<typeof useSliceCoreState>) {
           ctrlRef.current?.triggerAppEvent('espresso-break');
           ctrlRef.current?.focusPreset('ESPRESSO');
           setSpatialToast('커피바 휴식을 시작했어요.');
-        } else if (zone === 'oled-wall' && !mooncrewMode && !publicViewMode) {
+        } else if (
+          zone === 'oled-wall' &&
+          !mountInputsRef.current.mooncrewMode &&
+          !mountInputsRef.current.publicViewMode
+        ) {
           setRightDrawer('monitor');
           setSpatialToast('실시간 프로젝트 모니터를 열었어요.');
         }
@@ -127,7 +141,19 @@ export function useSliceLiveEffects(s: ReturnType<typeof useSliceCoreState>) {
       ctrl.destroy();
       ctrlRef.current = null;
     };
-  }, [triggerAgentBrainThink]);
+  }, [
+    triggerAgentBrainThink,
+    canvasRef,
+    ctrlRef,
+    setSelected,
+    setCurtainsClosed,
+    setSnapshot,
+    setSpatialToast,
+    setApprovalHighlight,
+    setActiveRoomId,
+    setRightDrawer,
+    setInboxInitialTab,
+  ]);
 
   // Fetch per-agent LLM Brain profiles + subscription OAuth worker status when tenant changes
   useEffect(() => {
@@ -179,7 +205,7 @@ export function useSliceLiveEffects(s: ReturnType<typeof useSliceCoreState>) {
       cancelled = true;
       window.clearInterval(timer);
     };
-  }, [pack.tenant.tenantId, mooncrewMode]);
+  }, [pack.tenant.tenantId, mooncrewMode, setWorkerStatus, setBrainModels, setAgentBrainProfiles]);
 
   // Track A: Sync real Chairman session + live agent-pulse telemetry sessions onto `/dev` executives
   useEffect(() => {
@@ -217,7 +243,7 @@ export function useSliceLiveEffects(s: ReturnType<typeof useSliceCoreState>) {
       cancelled = true;
       window.clearInterval(timer);
     };
-  }, [mooncrewMode, setChairmanAuthenticated, setLiveTelemetryChips, brainAutoDisabledRef]);
+  }, [mooncrewMode, setChairmanAuthenticated, setLiveTelemetryChips, brainAutoDisabledRef, ctrlRef]);
 
   // Track C: Display overhead status chips on `/dev` executives (thinking > live pulse > approvals > activity)
   useEffect(() => {
@@ -233,7 +259,7 @@ export function useSliceLiveEffects(s: ReturnType<typeof useSliceCoreState>) {
       thinkingAgentId: brainThinkingAgentId,
     });
     ctrlRef.current?.setActorStatusChips(chips);
-  }, [mooncrewMode, snapshot, approvals, liveTelemetryChips, brainThinkingAgentId]);
+  }, [mooncrewMode, snapshot, approvals, liveTelemetryChips, brainThinkingAgentId, ctrlRef]);
 
   // Independent per-agent free-will scheduler: each executive follows their own nextThinkSec rhythm
   useEffect(() => {
@@ -278,33 +304,33 @@ export function useSliceLiveEffects(s: ReturnType<typeof useSliceCoreState>) {
     return () => {
       window.clearInterval(interval);
     };
-  }, [publicViewMode, snapshot?.autonomousRoamEnabled, triggerAgentBrainThink]);
+  }, [publicViewMode, snapshot?.autonomousRoamEnabled, triggerAgentBrainThink, ctrlRef, nextThinkAtByAgentRef, thinkingLockRef, latestThinkContextRef, brainAutoDisabledRef]);
 
   // Shift desktop camera slightly rightward when left Actor Inspector is open so name tags stay unobstructed
   useEffect(() => {
     ctrlRef.current?.setInspectorOpen(Boolean(!hudHidden && !publicViewMode && selected));
-  }, [hudHidden, publicViewMode, selected]);
+  }, [hudHidden, publicViewMode, selected, ctrlRef]);
 
   // Bind any dynamically loaded or switched `OfficePackManifest` 100% into the live canvas engine!
   useEffect(() => {
     ctrlRef.current?.applyOfficePack(pack);
-  }, [pack]);
+  }, [pack, ctrlRef]);
 
   useEffect(() => {
     ctrlRef.current?.setSolarHour(solarHour);
-  }, [solarHour]);
+  }, [solarHour, ctrlRef]);
 
   useEffect(() => {
     ctrlRef.current?.setWeather(weather);
-  }, [weather]);
+  }, [weather, ctrlRef]);
 
   useEffect(() => {
     ctrlRef.current?.setLightsMode(lightsMode);
-  }, [lightsMode]);
+  }, [lightsMode, ctrlRef]);
 
   useEffect(() => {
     ctrlRef.current?.setShowWalkmask(showWalkmask);
-  }, [showWalkmask]);
+  }, [showWalkmask, ctrlRef]);
 
   // Sync live 6-system telemetry directly into the Boardroom's ultra-wide OLED War-Room Wall!
   useEffect(() => {
@@ -316,7 +342,7 @@ export function useSliceLiveEffects(s: ReturnType<typeof useSliceCoreState>) {
       latestHeadline,
       integrations,
     });
-  }, [pack.tenant.brandName, pack.tenant.accentHex, approvals.length, commands, latestHeadline, integrations]);
+  }, [pack.tenant.brandName, pack.tenant.accentHex, approvals.length, commands, latestHeadline, integrations, ctrlRef]);
 
   // 1:1 Live Weather Sync driven by tenant's `OfficePackManifest` lat/lon
   useEffect(() => {
@@ -344,7 +370,7 @@ export function useSliceLiveEffects(s: ReturnType<typeof useSliceCoreState>) {
     return () => {
       active = false;
     };
-  }, [pack.tenant.cityKey, pack.tenant.cityNameKo, pack.tenant.lat, pack.tenant.lon]);
+  }, [pack.tenant.cityKey, pack.tenant.cityNameKo, pack.tenant.lat, pack.tenant.lon, setLiveWeatherBadge, setWeather]);
 
   // Live 6/6 Infrastructure Probe (Strictly Tenant-Isolated Repo & Probe URL)
   const handleRunLiveProbe = useCallback(async () => {
@@ -380,7 +406,7 @@ export function useSliceLiveEffects(s: ReturnType<typeof useSliceCoreState>) {
       setProbing(false);
       setInitialProbeDone(true);
     }
-  }, [pack.tenant.tenantId, pack.tenant.brandName, pack.tenant.githubRepo, pack.tenant.probeUrl]);
+  }, [pack.tenant.tenantId, pack.tenant.brandName, pack.tenant.githubRepo, pack.tenant.probeUrl, setProbing, setLatestHeadline, setInitialProbeDone, setIntegrations]);
 
   const loadRealProjectSnapshot = useCallback(
     async (forceRefresh = false) => {
@@ -413,7 +439,7 @@ export function useSliceLiveEffects(s: ReturnType<typeof useSliceCoreState>) {
         setProjectRefreshing(false);
       }
     },
-    [pack.tenant.tenantId, publicViewMode]
+    [pack.tenant.tenantId, publicViewMode, setProjectSnapshot, setActivityLog, setProjectRefreshing]
   );
 
   useEffect(() => {
@@ -443,7 +469,8 @@ export function useSliceLiveEffects(s: ReturnType<typeof useSliceCoreState>) {
       )
     );
 
-    void fetch(`/api/office-platform/v1/tenants/${encodeURIComponent(tenantId)}/state`, {
+    const syncTenantState = () =>
+      fetch(`/api/office-platform/v1/tenants/${encodeURIComponent(tenantId)}/state`, {
       cache: 'no-store',
       headers: readTok ? { 'x-office-read-token': readTok } : undefined,
     })
@@ -478,7 +505,15 @@ export function useSliceLiveEffects(s: ReturnType<typeof useSliceCoreState>) {
           }
         }
       )
-      .catch(() => {});
+      .catch(() => {
+        // Next resync (SSE reconnect or interval) retries; the bridge badge already shows disconnection
+      });
+
+    void syncTenantState();
+    // Safety net for events missed during an SSE reconnect or instance switch
+    const resyncTimer = window.setInterval(() => {
+      if (document.visibilityState === 'visible') void syncTenantState();
+    }, TENANT_STATE_RESYNC_MS);
 
     // Run 1 non-blocking initial live 6/6 infrastructure probe on mount / tenant switch
     void handleRunLiveProbe();
@@ -487,9 +522,13 @@ export function useSliceLiveEffects(s: ReturnType<typeof useSliceCoreState>) {
     try {
       const streamQs = readTok ? `?token=${encodeURIComponent(readTok)}` : '';
       es = new EventSource(`/api/office-platform/v1/tenants/${encodeURIComponent(tenantId)}/stream${streamQs}`);
+      let connectedOnce = false;
       es.addEventListener('connected', (msg) => {
         if (closed) return;
         setBridgeConnected(true);
+        // A reconnect may land on another server instance: pull state so nothing sent in between is lost
+        if (connectedOnce) void syncTenantState();
+        connectedOnce = true;
         try {
           const payload = JSON.parse((msg as MessageEvent).data) as {
             integrations?: Record<string, LiveIntegrationStatus>;
@@ -574,9 +613,10 @@ export function useSliceLiveEffects(s: ReturnType<typeof useSliceCoreState>) {
 
     return () => {
       closed = true;
+      window.clearInterval(resyncTimer);
       es?.close();
     };
-  }, [pack.tenant.tenantId, pack.tenant.brandName, pack.tenant.githubRepo, pack.tenant.probeUrl, handleRunLiveProbe, notifyIfEnabled, mooncrewMode]);
+  }, [pack.tenant.tenantId, pack.tenant.brandName, pack.tenant.githubRepo, pack.tenant.probeUrl, handleRunLiveProbe, notifyIfEnabled, mooncrewMode, setLatestHeadline, setCommands, setInitialProbeDone, setIntegrations, setActivityLog, setAllApprovals, ctrlRef, setWorkerStatus, setBridgeConnected]);
 
   return { handleRunLiveProbe, loadRealProjectSnapshot, mooncrew };
 }

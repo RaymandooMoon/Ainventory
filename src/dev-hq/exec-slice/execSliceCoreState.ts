@@ -1,5 +1,5 @@
 import { buildMooncrewOfficePack, isMooncrewOfficeSource } from './mooncrewOfficeBridge.ts';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import '../devHq.css';
 import './execSuiteSlice.css';
 import { createDefaultInvtryOfficePack } from '../../office-platform/defaultInvtryPack.ts';
@@ -149,16 +149,18 @@ export function useSliceCoreState() {
     publicViewMode: false,
   });
 
-  latestThinkContextRef.current = {
-    tenantId: pack.tenant.tenantId || 'invtry-hq',
-    brandName: pack.tenant.brandName,
-    solarHour,
-    weather,
-    curtainsClosed,
-    integrations,
-    profiles: agentBrainProfiles,
-    publicViewMode,
-  };
+  useLayoutEffect(() => {
+    latestThinkContextRef.current = {
+      tenantId: pack.tenant.tenantId || 'invtry-hq',
+      brandName: pack.tenant.brandName,
+      solarHour,
+      weather,
+      curtainsClosed,
+      integrations,
+      profiles: agentBrainProfiles,
+      publicViewMode,
+    };
+  });
 
   const approvals = useMemo(() => allApprovals.filter((a) => a.status === 'pending'), [allApprovals]);
   const activeSkin = useMemo(() => getOfficeSkin(officeSkinId), [officeSkinId]);

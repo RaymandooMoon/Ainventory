@@ -24,6 +24,9 @@ import {
   updateFeedbackTriage,
   verifyFeedbackApprovalToken,
 } from './cbtFeedbackService.js';
+import { createServerLogger } from './serverLogger.js';
+
+const serverLog = createServerLogger('cbtApprovalService');
 
 const GITHUB_API_BASE = 'https://api.github.com';
 const DEFAULT_GITHUB_REPO = 'RaymandooMoon/Ainventory';
@@ -314,7 +317,8 @@ export async function dispatchAntigravityDevWorkflow({
           body: JSON.stringify({ body: commentBody }),
         }
       );
-    } catch {
+    } catch (err) {
+      serverLog.warn('audit_comment_failed', err);
       // Non-fatal audit comment error
     }
   }

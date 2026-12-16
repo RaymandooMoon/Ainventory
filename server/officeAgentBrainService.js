@@ -212,7 +212,7 @@ function resolveServerGenAiClient(providedClient) {
 
 function cleanText(raw, maxLen = 120) {
   return String(raw ?? '')
-    .replace(/[\u0000-\u001F\u007F\r\n\t]+/g, ' ')
+    .replace(/\p{Cc}+/gu, ' ')
     .replace(/\s{2,}/g, ' ')
     .trim()
     .slice(0, maxLen);

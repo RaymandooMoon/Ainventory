@@ -31,6 +31,9 @@ import { getCategoryPriceBenchmarks } from './possessionProofService.js';
 import { getProgressionSnapshot } from './progressionService.js';
 import { resolveEffectiveSubscription } from './billingService.js';
 import { SITE_DEMO_ROLE_CODE } from './rbac.js';
+import { createServerLogger, isBenignDdlError } from './serverLogger.js';
+
+const serverLog = createServerLogger('mcpRemoteServer');
 
 export const MCP_PROTOCOL_VERSION = '2025-03-26';
 export const MCP_ALLOWED_SCOPES = Object.freeze(['closet:read', 'closet:style']);
@@ -215,7 +218,8 @@ export async function ensureMcpOAuthTables(db) {
   for (const stmt of tokenAlterStmts) {
     try {
       await db.exec(stmt);
-    } catch {
+    } catch (err) {
+      if (!isBenignDdlError(err)) serverLog.warn('ddl_failed', err);
       // Column already exists
     }
   }
@@ -996,8 +1000,8 @@ function isTrustedMcpHost(rawHost, isProd) {
   if (configured) {
     try {
       if (new URL(configured).host.toLowerCase() === host.toLowerCase()) return true;
-    } catch {
-      // ignore
+    } catch (err) {
+      serverLog.warn('public_origin_invalid', err);
     }
   }
   if (TRUSTED_MCP_HOST_PATTERNS.some((re) => re.test(host))) return true;

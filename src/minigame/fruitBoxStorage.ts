@@ -100,7 +100,7 @@ function toSafeNonNegInt(val: unknown, fallback = 0): number {
 
 export function sanitizePlayerName(raw: string): string {
   return String(raw || '')
-    .replace(/[\u0000-\u001F\u007F<>]/g, '')
+    .replace(/[\p{Cc}<>]/gu, '')
     .replace(/\s+/g, ' ')
     .trim()
     .slice(0, 16);

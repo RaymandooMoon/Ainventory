@@ -34,6 +34,9 @@ import {
 } from '../possessionProofService.js';
 import { awardProgressionXp, getProgressionSnapshot } from '../progressionService.js';
 import { SITE_DEMO_ROLE_CODE, hasPermission } from '../rbac.js';
+import { createServerLogger } from '../serverLogger.js';
+
+const serverLog = createServerLogger('garmentCrudRoutes');
 
 /**
  * @param {import('express').Router} router
@@ -634,7 +637,8 @@ export function registerGarmentCrudRoutes(router, deps) {
             })
           );
         }
-      } catch {
+      } catch (err) {
+        serverLog.warn('progression_xp_failed', err);
         // Progression XP is non-blocking for garment persistence
       }
     }

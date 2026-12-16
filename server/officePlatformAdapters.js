@@ -13,6 +13,9 @@
 
 import fs from 'node:fs';
 import path from 'node:path';
+import { createServerLogger } from './serverLogger.js';
+
+const serverLog = createServerLogger('officePlatformAdapters');
 
 export const INTEGRATION_IDS = Object.freeze([
   'github',
@@ -27,7 +30,7 @@ const REPO_SLUG_RE = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
 
 function clean(value, maxLen = 160) {
   if (typeof value !== 'string') return '';
-  return value.replace(/[\u0000-\u001F\u007F]/g, ' ').trim().slice(0, maxLen);
+  return value.replace(/\p{Cc}/gu, ' ').trim().slice(0, maxLen);
 }
 
 function safeHttpUrl(raw) {
@@ -680,7 +683,8 @@ export async function runLiveInfrastructureProbe({
       // Drain/cancel body cleanly so sockets are not leaked
       try {
         await brRes?.body?.cancel?.();
-      } catch {
+      } catch (err) {
+        serverLog.warn('cancel_error', err);
         // ignore cancel error
       }
       updates['gemini-browser'] = {
@@ -764,7 +768,8 @@ export async function collectLiveApprovalCandidates({
           }
         }
       }
-    } catch {
+    } catch (err) {
+      serverLog.warn('github_pr_sync_failure', err);
       // non-fatal GitHub PR sync failure
     } finally {
       clearTimeout(timer);
@@ -804,7 +809,8 @@ export async function collectLiveApprovalCandidates({
           });
         }
       }
-    } catch {
+    } catch (err) {
+      serverLog.warn('cbt_table_read_failed', err);
       // CBT table may not exist in isolated test databases
     }
   }

@@ -1,5 +1,6 @@
 import { Component, type CSSProperties, type ErrorInfo, type ReactNode } from 'react';
 import { resolveApiRuntimeConfig } from '../utils/apiRuntimeConfig.ts';
+import { isModuleLoadError } from '../utils/moduleLoadError.ts';
 
 export type RecoveryLang = 'ko' | 'en';
 export type RecoveryTheme = 'light' | 'dark';
@@ -9,16 +10,6 @@ export interface AppErrorBoundaryProps {
   readonly children: ReactNode;
   readonly onReset?: () => void;
   readonly compact?: boolean;
-}
-
-const MODULE_LOAD_ERROR_PATTERN =
-  /importing a module script failed|failed to fetch dynamically imported module|error loading dynamically imported module|loading (?:css )?chunk \S+ failed/i;
-
-export function isModuleLoadError(error: Error | null): boolean {
-  if (!error) return false;
-  const name = String(error.name || '');
-  const message = String(error.message || '');
-  return name === 'ChunkLoadError' || MODULE_LOAD_ERROR_PATTERN.test(message);
 }
 
 interface AppErrorBoundaryState {

@@ -16,6 +16,9 @@
 
 import crypto from 'node:crypto';
 import { DEFAULT_CATEGORY_PRICE_BENCHMARKS } from '../src/shared/inventoryRarityEngine.js';
+import { createServerLogger } from './serverLogger.js';
+
+const serverLog = createServerLogger('possessionProofService');
 
 export const CAPTURE_CHALLENGE_TTL_MS = 120 * 1000;
 export const POSSESSION_TOKEN_TTL_MS = 10 * 60 * 1000;
@@ -414,7 +417,8 @@ export async function verifyCaptureProof(
           spoofFlags.push(flag);
         }
       }
-    } catch {
+    } catch (err) {
+      serverLog.warn('vision_antispoof_hook_failed', err);
       // Non-fatal fallback if optional vision anti-spoof hook fails
     }
   }

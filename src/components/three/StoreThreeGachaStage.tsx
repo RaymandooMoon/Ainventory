@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import * as THREE from 'three';
 import { RectAreaLightUniformsLib } from 'three/addons/lights/RectAreaLightUniformsLib.js';
 import {
@@ -148,7 +148,9 @@ export default function StoreThreeGachaStage({
 }: StoreThreeGachaStageProps) {
   const mountRef = useRef<HTMLDivElement | null>(null);
   const propsRef = useRef({ phase, activeTier, isOutdoor, theme });
-  propsRef.current = { phase, activeTier, isOutdoor, theme };
+  useLayoutEffect(() => {
+    propsRef.current = { phase, activeTier, isOutdoor, theme };
+  });
 
   const wakeRenderRef = useRef<(() => void) | null>(null);
   const updatePreviewCardRef = useRef<((tier: StageTierCode, outdoor: boolean) => void) | null>(

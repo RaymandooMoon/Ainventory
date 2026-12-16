@@ -34,6 +34,9 @@ import {
 } from './devHqReportMailer.js';
 import { getServerGeminiClient } from './geminiClient.js';
 import { consumeDistributedRateLimit } from './rateLimitStore.js';
+import { createServerLogger, isBenignDdlError } from './serverLogger.js';
+
+const serverLog = createServerLogger('devHqRouter');
 
 const REPO_ROOT = path.resolve(import.meta.dirname, '..');
 const CHARTER_PATH = path.join(REPO_ROOT, 'ops', 'company', 'charter.json');
@@ -196,7 +199,7 @@ const ALLOWED_TELEMETRY_ACTIONS = new Set(['START', 'HEARTBEAT', 'COMPLETE']);
 
 function scrubTelemetryText(input, maxLen = 96) {
   return String(input || '')
-    .replace(/[\r\n\u0000-\u001f]+/g, ' ')
+    .replace(/\p{Cc}+/gu, ' ')
     .replace(/Bearer\s+[A-Za-z0-9._~+/=-]{8,}/gi, '[REDACTED]')
     .replace(/\b(?:sk|pk|re|ghp|gho|ghu|AIza)[A-Za-z0-9_-]{10,}\b/g, '[REDACTED]')
     .replace(/\/(?:home|Users|opt|etc|var)\/[^\s'"]+/g, '[workspace]')
@@ -247,7 +250,8 @@ async function collectRealCompanyOperations({ db, env, fetchImpl, isChairman }) 
           timestamp: new Date(Number(row.updated_at_ms || nowMs)).toISOString(),
         });
       }
-    } catch {
+    } catch (err) {
+      serverLog.warn('table_read_failed', err);
       // Safe fallback if table not yet created
     }
   }
@@ -345,7 +349,8 @@ async function collectRealCompanyOperations({ db, env, fetchImpl, isChairman }) 
           });
         }
       }
-    } catch {
+    } catch (err) {
+      serverLog.warn('table_read_failed', err);
       // ignore if table not ready
     }
 
@@ -365,8 +370,8 @@ async function collectRealCompanyOperations({ db, env, fetchImpl, isChairman }) 
           timestamp: new Date().toISOString(),
         });
       }
-    } catch {
-      // ignore
+    } catch (err) {
+      serverLog.warn('p0_feedback_status_failed', err);
     }
   }
 
@@ -445,21 +450,24 @@ export async function ensureDevHqTables(db) {
     } catch {
       try {
         await db.exec(`ALTER TABLE dev_hq_ain_talk_messages ADD COLUMN ${col}`);
-      } catch {
+      } catch (err) {
+        if (!isBenignDdlError(err)) serverLog.warn('ddl_failed', err);
         // Column already exists
       }
     }
   }
   try {
     await db.exec('ALTER TABLE dev_hq_live_sessions ADD COLUMN IF NOT EXISTS id BIGSERIAL');
-  } catch {
+  } catch (err) {
+    if (!isBenignDdlError(err)) serverLog.warn('ddl_failed', err);
     // SQLite ignores/rejects ADD COLUMN IF NOT EXISTS BIGSERIAL
   }
   try {
     await db.exec(
       'ALTER TABLE dev_hq_live_sessions ALTER COLUMN updated_at_ms TYPE BIGINT, ALTER COLUMN expires_at_ms TYPE BIGINT'
     );
-  } catch {
+  } catch (err) {
+    if (!isBenignDdlError(err)) serverLog.warn('ddl_failed', err);
     // SQLite ignores/rejects ALTER COLUMN TYPE and already uses 64-bit integers
   }
   initializedHqDbs.add(db);
@@ -835,7 +843,7 @@ export function registerDevHqRoutes(
     }
     const targetWing = rawWing;
     const directive = String(req.body?.directive || '')
-      .replace(/[\r\n\u0000-\u001f]+/g, ' ')
+      .replace(/\p{Cc}+/gu, ' ')
       .trim();
     const reportChannel = String(req.body?.reportChannel || 'CEO_DIRECT_REPORT').trim();
     const sendEmailNow = Boolean(req.body?.sendEmailNow);
@@ -1095,7 +1103,8 @@ export function registerDevHqRoutes(
           `Started: ${titlePublicEn}`,
           nowMs
         );
-    } catch {
+    } catch (err) {
+      serverLog.warn('message_log_failed', err);
       // Non-fatal if message log fails
     }
 
@@ -1466,8 +1475,8 @@ export function registerDevHqRoutes(
           nowMs,
           nowMs + 120_000
         );
-    } catch {
-      // Non-fatal
+    } catch (err) {
+      serverLog.warn('ain_talk_task_log_failed', err);
     }
 
     let approvalEmailSent = false;

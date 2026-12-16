@@ -11,6 +11,9 @@
 
 import crypto from 'node:crypto';
 import { SITE_DEMO_ROLE_CODE } from './rbac.js';
+import { createServerLogger, isBenignDdlError } from './serverLogger.js';
+
+const serverLog = createServerLogger('closetService');
 
 export const INVITATION_TTL_DAYS = 7;
 export const INVITATION_TTL_MS = INVITATION_TTL_DAYS * 24 * 60 * 60 * 1000;
@@ -131,7 +134,8 @@ export async function ensureClosetSchemaAndBackfill(db) {
   for (const stmt of alterColumns) {
     try {
       await db.exec(stmt);
-    } catch {
+    } catch (err) {
+      if (!isBenignDdlError(err)) serverLog.warn('ddl_failed', err);
       // Column already exists
     }
   }

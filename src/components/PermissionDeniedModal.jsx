@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { useResetOnChange } from '../hooks/useResetOnChange.ts';
 import { Check, Copy, Mail, ShieldAlert, X } from 'lucide-react';
 import {
   buildAdminInquiryMailto,
@@ -16,11 +17,12 @@ import { tx } from '../utils/i18n.ts';
 export default function PermissionDeniedModal({ open, detail, user, lang = 'ko', onClose }) {
   const [copied, setCopied] = useState(false);
 
+  useResetOnChange([open], () => {
+    if (!open) setCopied(false);
+  });
+
   useEffect(() => {
-    if (!open) {
-      setCopied(false);
-      return undefined;
-    }
+    if (!open) return undefined;
     const handleKey = (e) => {
       if (e.key === 'Escape') onClose?.();
     };

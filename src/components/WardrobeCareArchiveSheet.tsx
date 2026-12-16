@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
+import { useResetOnChange } from '../hooks/useResetOnChange.ts';
 import { createPortal } from 'react-dom';
 import {
   Check,
@@ -81,10 +82,9 @@ export default function WardrobeCareArchiveSheet({
   );
   const [exportingKind, setExportingKind] = useState<'json' | 'csv' | 'lookbook' | null>(null);
 
-  useEffect(() => {
-    if (!open) return;
-    setActiveTab(initialTab);
-  }, [open, initialTab]);
+  useResetOnChange([open, initialTab], () => {
+    if (open) setActiveTab(initialTab);
+  });
 
   useEffect(() => {
     if (!open) return undefined;

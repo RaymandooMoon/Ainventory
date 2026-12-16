@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { useResetOnChange } from '../hooks/useResetOnChange.ts';
 import {
   Award,
   Images,
@@ -103,7 +104,7 @@ export default function WardrobeView({
   onChangeWardrobeMode: _onChangeWardrobeMode,
   onSelectRealCloset,
   onOpenShareModal,
-  onTryInOutfits,
+  onTryInOutfits: _onTryInOutfits,
   onTryStoreCandidateInStudio,
   loading = false,
   theme = 'light',
@@ -305,9 +306,10 @@ export default function WardrobeView({
   const [visibleCount, setVisibleCount] = useState(WARDROBE_INITIAL_VISIBLE);
   const loadMoreSentinelRef = useRef(null);
 
-  useEffect(() => {
-    setVisibleCount(WARDROBE_INITIAL_VISIBLE);
-  }, [activeCategory, activeSubPart, rarityFilter, ownerFilter, searchQuery, sortBy, activeCloset, wardrobeMode]);
+  useResetOnChange(
+    [activeCategory, activeSubPart, rarityFilter, ownerFilter, searchQuery, sortBy, activeCloset, wardrobeMode],
+    () => setVisibleCount(WARDROBE_INITIAL_VISIBLE)
+  );
 
   const hasMoreGarments = visibleCount < filteredGarments.length;
 

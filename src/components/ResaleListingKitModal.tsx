@@ -1,4 +1,5 @@
 import { useEffect, useId, useMemo, useState } from 'react';
+import { useResetOnChange } from '../hooks/useResetOnChange.ts';
 import { createPortal } from 'react-dom';
 import { Check, Copy, Download, Share2, X } from 'lucide-react';
 import type { GarmentRecord } from '../contracts/carbonDesignContract.ts';
@@ -60,16 +61,14 @@ export default function ResaleListingKitModal({
   );
   const [editableCopy, setEditableCopy] = useState(generated.body);
 
-  useEffect(() => {
-    setEditableCopy(generated.body);
-  }, [generated.body]);
+  useResetOnChange([generated.body], () => setEditableCopy(generated.body));
 
-  useEffect(() => {
+  useResetOnChange([open, initialTab], () => {
     if (open) {
       setActiveTab(initialTab);
       setCopied(false);
     }
-  }, [open, initialTab]);
+  });
 
   useEffect(() => {
     if (!open) return undefined;

@@ -1,4 +1,5 @@
 import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useResetOnChange } from '../hooks/useResetOnChange.ts';
 import { CARBON_DOM_CONTRACT } from '../contracts/carbonDesignContract.ts';
 import { applyStudioSlotSwap } from '../services/a2uiDecisionSurfaces.ts';
 import {
@@ -1047,9 +1048,9 @@ export default function OutfitStudioView({
     };
   }, [slots]);
 
-  useEffect(() => {
-    setDrawerVisibleCount(STUDIO_DRAWER_BATCH_CONFIG.initialCount);
-  }, [activeSlotKey, occasionFilter, seasonFilter, searchQuery, mobileSheetOpen]);
+  useResetOnChange([activeSlotKey, occasionFilter, seasonFilter, searchQuery, mobileSheetOpen], () =>
+    setDrawerVisibleCount(STUDIO_DRAWER_BATCH_CONFIG.initialCount)
+  );
 
   useEffect(() => {
     if (drawerVisibleCount >= slotGarments.length) return undefined;

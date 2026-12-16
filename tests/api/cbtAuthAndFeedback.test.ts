@@ -16,6 +16,9 @@ delete process.env.CBT_BATCH_API_TOKEN;
 delete process.env.RESEND_API_KEY;
 delete process.env.RESEND_FROM_EMAIL;
 delete process.env.CLOSET_INVITE_FROM_EMAIL;
+// Keep the approval flow hermetic: a real GitHub token in the shell must never trigger a live workflow dispatch
+delete process.env.GITHUB_TOKEN;
+delete process.env.GITHUB_ACTIONS_DISPATCH_TOKEN;
 
 const [
   { default: express },

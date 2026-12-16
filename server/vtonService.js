@@ -41,6 +41,9 @@ import {
   normalizeTopTuckMode,
   resolveEffectiveTopTuckMode,
 } from '../src/shared/topTuckMode.js';
+import { createServerLogger } from './serverLogger.js';
+
+const serverLog = createServerLogger('vtonService');
 
 export const VTON_MODE = '2d-vton';
 export const VTON_STYLE_PRESET = 'photorealistic';
@@ -1996,7 +1999,8 @@ export function sweepLocalVtonDiskCache({
           if (nowMs - st.mtimeMs > 5 * 60 * 1000) {
             fs.unlinkSync(fullPath);
           }
-        } catch {
+        } catch (err) {
+          serverLog.warn('transient_tmp_cleanup_error', err);
           // ignore transient tmp cleanup error
         }
         continue;
@@ -2046,7 +2050,8 @@ export function sweepLocalVtonDiskCache({
     }
 
     summary.remaining = Math.max(0, jsonFiles.length - summary.removedOverflow);
-  } catch {
+  } catch (err) {
+    serverLog.warn('sweep_error', err);
     // ignore sweep error
   }
   return summary;
@@ -2114,7 +2119,8 @@ function setCacheEntry(cacheKey, { kind, model, dataUrl, nativeAlpha = false }) 
   } catch {
     try {
       if (fs.existsSync(tmpPath)) fs.unlinkSync(tmpPath);
-    } catch {
+    } catch (err) {
+      serverLog.warn('tmp_cleanup_failure', err);
       // ignore tmp cleanup failure
     }
   }
@@ -2150,7 +2156,8 @@ function countTotalCacheEntries() {
           }
         }
       }
-    } catch {
+    } catch (err) {
+      serverLog.warn('disk_read_failure', err);
       // ignore disk read failure
     }
   }

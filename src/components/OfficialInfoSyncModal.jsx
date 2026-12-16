@@ -1,4 +1,5 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useMemo, useState } from 'react';
+import { useResetOnChange } from '../hooks/useResetOnChange.ts';
 import { Check, ExternalLink, Globe, Image as ImageIcon, Sparkles, Wand2 } from 'lucide-react';
 import {
   applyOfficialSyncSelection,
@@ -26,14 +27,19 @@ export default function OfficialInfoSyncModal({
   const hasOfficialPhoto = Boolean(officialImageCutout || webMatch?.official_image_data);
   const officialPhotoSrc = officialImageCutout || webMatch?.official_image_data || null;
 
-  const [selectedKeys, setSelectedKeys] = useState(() => new Set());
-  const [syncPhoto, setSyncPhoto] = useState(true);
+  const shouldSeedSelection = Boolean(open && webMatch?.found);
+  const defaultSelectedKeys = () =>
+    new Set(fieldRows.filter((r) => r.defaultChecked).map((r) => r.key));
+  const [selectedKeys, setSelectedKeys] = useState(() =>
+    shouldSeedSelection ? defaultSelectedKeys() : new Set()
+  );
+  const [syncPhoto, setSyncPhoto] = useState(() => (shouldSeedSelection ? hasOfficialPhoto : true));
 
-  useEffect(() => {
-    if (!open || !webMatch?.found) return;
-    setSelectedKeys(new Set(fieldRows.filter((r) => r.defaultChecked).map((r) => r.key)));
-    setSyncPhoto(Boolean(officialImageCutout || webMatch?.official_image_data));
-  }, [open, webMatch, fieldRows, officialImageCutout]);
+  useResetOnChange([open, webMatch, fieldRows, officialImageCutout], () => {
+    if (!shouldSeedSelection) return;
+    setSelectedKeys(defaultSelectedKeys());
+    setSyncPhoto(hasOfficialPhoto);
+  });
 
   if (!webMatch?.found) return null;
 

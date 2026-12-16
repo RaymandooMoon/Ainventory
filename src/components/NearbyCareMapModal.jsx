@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useResetOnChange } from '../hooks/useResetOnChange.ts';
 import { APIProvider, AdvancedMarker, Map as GoogleMap, Pin } from '@vis.gl/react-google-maps';
 import {
   AlertCircle,
@@ -67,10 +68,9 @@ export default function NearbyCareMapModal({
   const [errorMsg, setErrorMsg] = useState('');
   const [selectedShopId, setSelectedShopId] = useState(null);
 
-  useEffect(() => {
-    if (!open) return;
-    setServiceType(defaultService);
-  }, [open, defaultService]);
+  useResetOnChange([open, defaultService], () => {
+    if (open) setServiceType(defaultService);
+  });
 
   useEffect(() => {
     if (!open) return undefined;

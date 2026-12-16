@@ -36,7 +36,7 @@ export async function ensureMinigameLeaderboardTable(database = db) {
 export function sanitizeLeaderboardName(raw) {
   if (typeof raw !== 'string') return '';
   return raw
-    .replace(/[\u0000-\u001F\u007F<>]/g, '')
+    .replace(/[\p{Cc}<>]/gu, '')
     .replace(/\s+/g, ' ')
     .trim()
     .slice(0, 16);

@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import type { DevHqLocale } from './devHqTypes';
 
 interface DevMonitorWorkflowRun {
@@ -85,7 +85,7 @@ export const ChairmanDevDashboard: React.FC<ChairmanDevDashboardProps> = ({
   const [data, setData] = useState<DevMonitorResponse | null>(null);
   const [loading, setLoading] = useState(false);
 
-  const loadMonitor = async () => {
+  const loadMonitor = useCallback(async () => {
     setLoading(true);
     try {
       const headers: Record<string, string> = { Accept: 'application/json' };
@@ -102,13 +102,13 @@ export const ChairmanDevDashboard: React.FC<ChairmanDevDashboardProps> = ({
     } finally {
       setLoading(false);
     }
-  };
+  }, [chairmanToken]);
 
   useEffect(() => {
     void loadMonitor();
     const timer = window.setInterval(loadMonitor, open ? 15000 : 30000);
     return () => window.clearInterval(timer);
-  }, [open, chairmanAuthenticated, chairmanToken]);
+  }, [open, chairmanAuthenticated, loadMonitor]);
 
   const runningCount = data?.summary.runningWorkflows || 0;
   const failedCount = data?.summary.failedWorkflows || 0;

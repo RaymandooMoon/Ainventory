@@ -14,6 +14,9 @@ import { HQ_AGENT_STATUSES, HQ_AGENT_STATUS_NOTE_MAX, setHqAgentStatus } from '.
 import { recordHqUsage } from './hqUsage.js';
 import { hqClientIpKey, resolveHqClientIp } from './hqHttp.js';
 import { HqError } from './hqWorkspaceService.js';
+import { createServerLogger } from '../serverLogger.js';
+
+const serverLog = createServerLogger('hqMcp');
 
 export const HQ_MCP_PROTOCOL_VERSION = '2025-06-18';
 const EVENTS_PER_MINUTE = 120;
@@ -119,7 +122,8 @@ function notifyRealtime(publish, agent, toolName, result) {
   if (!toEvent || result?.isError) return;
   try {
     void publish(agent.workspaceId, ...toEvent(agent, result));
-  } catch {
+  } catch (err) {
+    serverLog.warn('realtime_publish_failed', err);
     // Realtime is best effort; the tool call already succeeded.
   }
 }

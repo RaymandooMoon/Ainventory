@@ -70,9 +70,9 @@ jobs:
           # without it those routes fall back to the wardrobe app and officePlatform E2E cannot pass.
           npm run build:site 2>&1 | tee -a /tmp/web-verify.log
 
-          echo "=== [5/5] npm run test (unit + API) ===" | tee -a /tmp/web-verify.log
+          echo "=== [5/5] npm run test:coverage (unit + API, coverage floor enforced) ===" | tee -a /tmp/web-verify.log
           python3 -c "import PIL" 2>/dev/null || python3 -m pip install --quiet --break-system-packages pillow 2>&1 | tee -a /tmp/web-verify.log
-          npm run test 2>&1 | tee -a /tmp/web-verify.log
+          npm run test:coverage 2>&1 | tee -a /tmp/web-verify.log
 
       - name: Upload web-dist artifact
         if: success()
