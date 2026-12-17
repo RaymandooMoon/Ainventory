@@ -7,7 +7,7 @@ import {
   type WalkmaskNavGrid, type UVPoint,
 } from '../../src/dev-hq/exec-slice/execSuiteSceneData.ts';
 import {
-  BOARDROOM_OUTSIDE_LANDING_UV, BOARDROOM_HUDDLE_SPOTS, buildBoardroomWalkmaskGrid,
+  BOARDROOM_OUTSIDE_LANDING_UV, BOARDROOM_HUDDLE_SPOTS, BOARDROOM_INSIDE_FOYER_UV, BOARDROOM_WINDOW_CURTAIN_SPOT_UV, buildBoardroomWalkmaskGrid,
   isBoardroomPointWalkable, BOARDROOM_OBSTACLE_POLYS, BOARDROOM_DOORWAY_CORRIDOR_POLY,
   BOARDROOM_INTERIOR_FLOOR_POLY,
 } from '../../src/dev-hq/exec-slice/boardroomSceneData.ts';
@@ -60,8 +60,9 @@ test('default and manifest grids agree and every working position is reachable',
   for (const start of goals) {
     for (const end of goals) checkPath(suite, start, end, isPointWalkable);
   }
-  for (const seat of BOARDROOM_HUDDLE_SPOTS) {
+  for (const seat of [...BOARDROOM_HUDDLE_SPOTS, BOARDROOM_INSIDE_FOYER_UV, BOARDROOM_WINDOW_CURTAIN_SPOT_UV]) {
     checkPath(board, BOARDROOM_OUTSIDE_LANDING_UV, seat, isBoardroomPointWalkable);
+    checkPath(board, seat, BOARDROOM_OUTSIDE_LANDING_UV, isBoardroomPointWalkable);
   }
 });
 

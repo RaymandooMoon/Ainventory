@@ -70,8 +70,8 @@ export const BOARDROOM_WINDOW_GLASS_POLY: readonly UVPoint[] = [
 
 export const BOARDROOM_DOOR_THRESHOLD_UV: UVPoint = { u: 0.352, v: 0.742 };
 export const BOARDROOM_OUTSIDE_LANDING_UV: UVPoint = { u: 0.304, v: 0.782 };
-export const BOARDROOM_INSIDE_FOYER_UV: UVPoint = { u: 0.402, v: 0.712 };
-export const BOARDROOM_WINDOW_CURTAIN_SPOT_UV: UVPoint = { u: 0.376, v: 0.488 };
+export const BOARDROOM_INSIDE_FOYER_UV: UVPoint = { u: 0.402, v: 0.681 };
+export const BOARDROOM_WINDOW_CURTAIN_SPOT_UV: UVPoint = { u: 0.391, v: 0.501 };
 
 /**
  * Visually calibrated Boardroom seat & stand-up approach points (verified at 320% zoom):
