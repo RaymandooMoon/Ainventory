@@ -9,6 +9,7 @@
  * - Architectural cove lights, desk lamps, and Boardroom OLED war-room wall bounce
  */
 
+import { drawSpriteFrame } from './staffGait.ts';
 import type { RoomId } from './boardroomSceneData.ts';
 import type { SliceWeatherKind } from './execAutonomousLife.ts';
 import type { UVPoint, UVRect } from './execSuiteSceneData.ts';
@@ -46,6 +47,7 @@ export interface SceneLightingState {
   readonly ambientDarkenAlpha: number;
   readonly warmLampRimAlpha: number;
   readonly oledBounceAlpha: number;
+  readonly logoRim?: { alpha: number; rgb: string; fromRight: boolean };
 }
 
 function clamp01(v: number): number {
@@ -170,7 +172,7 @@ function getSilhouetteCanvas(spriteKey: string, img: HTMLImageElement): HTMLCanv
   if (!sctx) return null;
 
   sctx.clearRect(0, 0, w, h);
-  sctx.drawImage(img, 0, 0, w, h);
+  drawSpriteFrame(sctx, img, spriteKey, 0, 0, w, h);
   sctx.globalCompositeOperation = 'source-in';
   sctx.fillStyle = '#07090F';
   sctx.fillRect(0, 0, w, h);
@@ -344,9 +346,11 @@ export function drawRelitExecutiveSprite(params: {
   lighting: SceneLightingState;
   deskLampLit: boolean;
   boardroomOledLit: boolean;
+  spriteKey?: string;
 }) {
   const { ctx, spriteImg, leftX, topY, drawW, targetH, flipX, lighting, deskLampLit, boardroomOledLit } = params;
   const needsRelight =
+    !!lighting.logoRim ||
     lighting.ambientDarkenAlpha > 0.015 ||
     lighting.windowRimAlpha > 0.015 ||
     (deskLampLit && lighting.warmLampRimAlpha > 0.015) ||
@@ -360,7 +364,7 @@ export function drawRelitExecutiveSprite(params: {
     ctx.save();
     ctx.translate(leftX + drawW * 0.5, topY + targetH);
     if (flipX) ctx.scale(-1, 1);
-    ctx.drawImage(spriteImg, -drawW * 0.5, -targetH, drawW, targetH);
+    drawSpriteFrame(ctx, spriteImg, params.spriteKey ?? '', -drawW * 0.5, -targetH, drawW, targetH);
     ctx.restore();
     return;
   }
@@ -373,7 +377,7 @@ export function drawRelitExecutiveSprite(params: {
   sctx.clearRect(0, 0, pxW, pxH);
   sctx.translate(pxW * 0.5, pxH);
   if (flipX) sctx.scale(-1, 1);
-  sctx.drawImage(spriteImg, -pxW * 0.5, -pxH, pxW, pxH);
+  drawSpriteFrame(sctx, spriteImg, params.spriteKey ?? '', -pxW * 0.5, -pxH, pxW, pxH);
   sctx.restore();
 
   sctx.save();
@@ -394,6 +398,17 @@ export function drawRelitExecutiveSprite(params: {
     rimGrad.addColorStop(0.55, `rgba(${lighting.windowRimRgba}, ${lighting.windowRimAlpha * 0.22})`);
     rimGrad.addColorStop(1, `rgba(${lighting.windowRimRgba}, 0)`);
     sctx.fillStyle = rimGrad;
+    sctx.fillRect(0, 0, pxW, pxH);
+  }
+
+  if (lighting.logoRim) {
+    const { rgb, alpha, fromRight } = lighting.logoRim;
+    // Apply after mirroring, on the illuminated edge of the actual sprite only.
+    const edge = sctx.createLinearGradient(fromRight ? pxW : 0, 0, pxW * 0.5, pxH * 0.36);
+    edge.addColorStop(0, `rgba(${rgb}, ${alpha})`);
+    edge.addColorStop(0.6, `rgba(${rgb}, ${alpha * 0.28})`);
+    edge.addColorStop(1, `rgba(${rgb}, 0)`);
+    sctx.fillStyle = edge;
     sctx.fillRect(0, 0, pxW, pxH);
   }
 

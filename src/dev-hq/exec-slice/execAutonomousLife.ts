@@ -30,6 +30,7 @@ import {
   EXEC_WINDOW_CURTAIN_SPOT_UV,
   findNearestWalkableNear,
   findWalkmaskPath,
+  hasLineOfSight,
   isFixedDeskId,
   isGridCellWalkable,
   sampleRandomWalkablePoint,
@@ -314,6 +315,45 @@ function getStandOrigin(agent: SimExecutiveAgent): UVPoint {
   return { u: agent.u, v: agent.v };
 }
 
+// Keep the route tied to the walkmask on which it was planned. A pack switch can
+// replace the grid without replacing the actor, so replan before the next step.
+const plans = new WeakMap<SimExecutiveAgent, { grid: WalkmaskNavGrid; destination: UVPoint }>();
+
+function landing(room: RoomId): UVPoint {
+  return room === 'exec-suite' ? EXEC_OUTSIDE_LANDING_UV : BOARDROOM_OUTSIDE_LANDING_UV;
+}
+
+function beginRoute(agent: SimExecutiveAgent, grids: MultiRoomNavGrids, target: RoomId, destination: UVPoint): boolean {
+  const grid = grids[agent.roomId];
+  const crossing = agent.roomId !== target;
+  const path = findWalkmaskPath(grid, getStandOrigin(agent), crossing ? landing(agent.roomId) : destination);
+  if (!path.length) return false;
+  if (crossing) {
+    // A blocked portal must not turn into a teleport from the nearest available floor tile.
+    const exit = landing(agent.roomId);
+    const entry = landing(target);
+    if (!isGridCellWalkable(grid, exit.u, exit.v) || !isGridCellWalkable(grids[target], entry.u, entry.v)) return false;
+    if (!findWalkmaskPath(grids[target], entry, destination).length) return false;
+  }
+  plans.set(agent, { grid, destination });
+  agent.seatedInBoardroom = false;
+  agent.targetRoomId = target;
+  agent.u = path[0].u;
+  agent.v = path[0].v;
+  agent.path = path;
+  agent.pathIdx = 0;
+  agent.activity = 'WALKING';
+  return true;
+}
+
+function stopAtObstacle(agent: SimExecutiveAgent): void {
+  agent.activity = 'ACTIVITY';
+  agent.phase = 'AT_TARGET';
+  agent.intent = 'NONE';
+  agent.timer = 3;
+  agent.statusKo = '이동 경로 확인 중';
+}
+
 export function dispatchExecutiveAction(
   agent: SimExecutiveAgent,
   navInput: WalkmaskNavGrid | MultiRoomNavGrids,
@@ -334,30 +374,14 @@ export function dispatchExecutiveAction(
     options.targetRoomId ??
     (intent === 'MEETING_LAPTOP_OUT' || intent === 'BOARDROOM_COUNCIL' ? 'boardroom-suite' : 'exec-suite');
 
-  const startUV = getStandOrigin(agent);
-  agent.seatedInBoardroom = false;
-  agent.targetRoomId = targetRoom;
+  const meeting = intent === 'MEETING_LAPTOP_OUT' || intent === 'BOARDROOM_COUNCIL';
+  const destination = targetRoom === 'boardroom-suite' && meeting ? getAgentBoardroomSeat(agent).standUV : destUV;
+  if (!beginRoute(agent, grids, targetRoom, destination)) return;
   agent.targetPeerId = options.targetPeerId ?? null;
   if (typeof options.holdSec === 'number') {
     agent.boardroomHoldSec = options.holdSec;
   }
 
-  // If moving across rooms, first route to current room's exterior door landing!
-  const effectiveDest =
-    agent.roomId !== targetRoom
-      ? agent.roomId === 'exec-suite'
-        ? EXEC_OUTSIDE_LANDING_UV
-        : BOARDROOM_OUTSIDE_LANDING_UV
-      : targetRoom === 'boardroom-suite'
-        ? getAgentBoardroomSeat(agent).standUV
-        : destUV;
-
-  const route = findWalkmaskPath(grids[agent.roomId], startUV, effectiveDest);
-  agent.u = startUV.u;
-  agent.v = startUV.v;
-  agent.path = route;
-  agent.pathIdx = 0;
-  agent.activity = 'WALKING';
   agent.phase = 'GOING_TARGET';
   agent.intent = intent;
   agent.speech = null;
@@ -376,19 +400,10 @@ export function returnExecutiveToDesk(
   options: { carryingLaptop?: boolean; carryingCoffee?: boolean } = {}
 ): void {
   const grids = resolveNavGrids(navInput);
-  const startUV = getStandOrigin(agent);
-
   // Dynamic boardroom-resident agents (slots 4-6 with slotType === 'boardroom-seat') return to their boardroom seat!
   if (agent.bp.slotType === 'boardroom-seat') {
     const brSeat = getAgentBoardroomSeat(agent);
-    agent.seatedInBoardroom = false;
-    agent.targetRoomId = 'boardroom-suite';
-    agent.u = startUV.u;
-    agent.v = startUV.v;
-    const firstLegDest = agent.roomId === 'exec-suite' ? EXEC_OUTSIDE_LANDING_UV : brSeat.standUV;
-    agent.path = findWalkmaskPath(grids[agent.roomId], startUV, firstLegDest);
-    agent.pathIdx = 0;
-    agent.activity = 'WALKING';
+    if (!beginRoute(agent, grids, 'boardroom-suite', brSeat.standUV)) return;
     agent.phase = 'GOING_TARGET';
     agent.intent = 'BOARDROOM_COUNCIL';
     agent.boardroomHoldSec = 26;
@@ -399,21 +414,11 @@ export function returnExecutiveToDesk(
     return;
   }
 
-  agent.seatedInBoardroom = false;
-  agent.targetRoomId = 'exec-suite';
-  agent.u = startUV.u;
-  agent.v = startUV.v;
-
-  // If currently in Boardroom, walk out through Boardroom's automatic sliding door first!
   const execHomeUV =
     agent.bp.slotType === 'lounge-roam'
       ? EXEC_HUDDLE_SPOTS[agent.slotIndex % EXEC_HUDDLE_SPOTS.length] ?? agent.bp.standUV
       : agent.bp.standUV;
-  const firstLegDest = agent.roomId === 'boardroom-suite' ? BOARDROOM_OUTSIDE_LANDING_UV : execHomeUV;
-  const route = findWalkmaskPath(grids[agent.roomId], startUV, firstLegDest);
-  agent.path = route;
-  agent.pathIdx = 0;
-  agent.activity = 'WALKING';
+  if (!beginRoute(agent, grids, 'exec-suite', execHomeUV)) return;
   agent.phase = 'RETURNING';
   agent.speech = null;
   agent.carryingLaptop = Boolean(options.carryingLaptop || agent.roomId === 'boardroom-suite');
@@ -750,6 +755,11 @@ export function applyBrainDecisionToAgent(
  * Soft personal-space repulsion so freely-roaming agents sidestep each other
  * smoothly instead of walking through one another, while staying strictly inside the walkmask.
  */
+function safeSidestep(agent: SimExecutiveAgent, grid: WalkmaskNavGrid, point: UVPoint): boolean {
+  const next = agent.activity === 'WALKING' ? agent.path[agent.pathIdx] : null;
+  return hasLineOfSight(grid, agent, point) && (!next || hasLineOfSight(grid, point, next));
+}
+
 function applyAgentSeparation(agents: SimExecutiveAgent[], grids: MultiRoomNavGrids, dt: number): void {
   const minDist = 0.046;
   const strength = Math.min(1, dt * 4.5);
@@ -771,11 +781,11 @@ function applyAgentSeparation(agents: SimExecutiveAgent[], grids: MultiRoomNavGr
       const nextAV = a.v - ny * push;
       const nextBU = b.u + nx * push;
       const nextBV = b.v + ny * push;
-      if (isGridCellWalkable(grid, nextAU, nextAV)) {
+      if (safeSidestep(a, grid, { u: nextAU, v: nextAV })) {
         a.u = nextAU;
         a.v = nextAV;
       }
-      if (isGridCellWalkable(grid, nextBU, nextBV)) {
+      if (safeSidestep(b, grid, { u: nextBU, v: nextBV })) {
         b.u = nextBU;
         b.v = nextBV;
       }
@@ -820,49 +830,44 @@ export function stepExecutiveAutonomousLife(
     }
 
     if (ag.activity === 'WALKING') {
-      const pt = ag.path[ag.pathIdx];
-      if (!pt) {
-        ag.activity = ag.bp.slotType === 'lounge-roam' ? 'ACTIVITY' : 'SEATED';
+      const plan = plans.get(ag);
+      if (plan && plan.grid !== grids[ag.roomId] && !beginRoute(ag, grids, ag.targetRoomId, plan.destination)) {
+        stopAtObstacle(ag);
+        continue;
+      }
+      if (!ag.path[ag.pathIdx]) {
+        stopAtObstacle(ag);
         continue;
       }
       if (advanceWalk(ag, dt)) {
-        // Cross-room portal handoff when exiting exec-suite -> entering boardroom-suite!
-        if (ag.phase === 'GOING_TARGET' && ag.roomId === 'exec-suite' && ag.targetRoomId === 'boardroom-suite') {
-          ag.roomId = 'boardroom-suite';
-          ag.u = BOARDROOM_OUTSIDE_LANDING_UV.u;
-          ag.v = BOARDROOM_OUTSIDE_LANDING_UV.v;
-          const seatSpec = getAgentBoardroomSeat(ag);
-          ag.path = findWalkmaskPath(grids['boardroom-suite'], BOARDROOM_OUTSIDE_LANDING_UV, seatSpec.standUV);
+        if (ag.roomId !== ag.targetRoomId && plan) {
+          const from = ag.roomId;
+          const target = ag.targetRoomId;
+          const entry = landing(target);
+          const grid = grids[target];
+          const next = findWalkmaskPath(grid, entry, plan.destination);
+          if (!isGridCellWalkable(grid, entry.u, entry.v) || !next.length) {
+            stopAtObstacle(ag);
+            continue;
+          }
+          plans.set(ag, { grid, destination: plan.destination });
+          ag.roomId = target;
+          ag.u = entry.u;
+          ag.v = entry.v;
+          ag.path = next;
           ag.pathIdx = 0;
-          ag.statusKo = '대회의실 자동문 통과 · 회의 좌석 착석 이동 중';
-          env.onRoomTransfer?.(ag, 'exec-suite', 'boardroom-suite');
+          ag.statusKo = target === 'boardroom-suite'
+            ? '대회의실 자동문 통과 · 회의 좌석 착석 이동 중'
+            : '임원실 자동문 통과 · 이동 중';
+          env.onRoomTransfer?.(ag, from, target);
           continue;
         }
-
-        // Cross-room portal handoff when exiting boardroom-suite -> returning to exec-suite!
-        if (ag.phase === 'RETURNING' && ag.roomId === 'boardroom-suite' && ag.targetRoomId === 'exec-suite') {
-          ag.roomId = 'exec-suite';
-          ag.u = EXEC_OUTSIDE_LANDING_UV.u;
-          ag.v = EXEC_OUTSIDE_LANDING_UV.v;
-          const destInExec =
-            ag.bp.slotType === 'lounge-roam'
-              ? EXEC_HUDDLE_SPOTS[ag.slotIndex % EXEC_HUDDLE_SPOTS.length] ?? ag.bp.standUV
-              : ag.bp.standUV;
-          ag.path = findWalkmaskPath(grids['exec-suite'], EXEC_OUTSIDE_LANDING_UV, destInExec);
-          ag.pathIdx = 0;
-          ag.statusKo = `${ag.bp.laptopModelKo} 들고 임원실 자리 복귀 중`;
-          env.onRoomTransfer?.(ag, 'boardroom-suite', 'exec-suite');
-          continue;
-        }
-
+        plans.delete(ag);
         if (ag.phase === 'RETURNING') {
           const finishedIntent = ag.intent;
           ag.roomId = 'exec-suite';
           ag.seatedInBoardroom = false;
           if (ag.bp.slotType === 'lounge-roam') {
-            const loungeSpot = EXEC_HUDDLE_SPOTS[ag.slotIndex % EXEC_HUDDLE_SPOTS.length] ?? ag.bp.standUV;
-            ag.u = loungeSpot.u;
-            ag.v = loungeSpot.v;
             ag.activity = 'ACTIVITY';
             ag.phase = 'AT_TARGET';
             ag.intent = 'NONE';

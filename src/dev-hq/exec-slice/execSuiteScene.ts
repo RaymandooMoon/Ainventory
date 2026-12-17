@@ -13,6 +13,7 @@
  * 6. 24 Hollywood Chroma-Key Despilled Sprites + 2.5D depth-sorted foreground occlusion layers.
  */
 
+import { ensureStaffGait } from './staffGait.ts';
 import { spriteFramePaths, toActorSpriteKey, type ActorSpriteKey } from './execCrewSprites.ts';
 import type { OfficePackManifest } from '../../office-platform/officePackSchema.ts';
 import {
@@ -382,6 +383,7 @@ export function createExecScene(canvas: HTMLCanvasElement, options: ExecSuiteMou
 
   const sprites = new Map<string, HTMLImageElement>();
   function ensureSpriteFrames(key: ActorSpriteKey) {
+    ensureStaffGait(sprites, key, bpRoot);
     for (const [frame, url] of spriteFramePaths(key, bpRoot)) {
       if (sprites.has(frame)) continue;
       const image = loadImg(url);

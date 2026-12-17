@@ -157,12 +157,12 @@ export const EXEC_DOOR_THRESHOLD_UV: UVPoint = { u: 0.352, v: 0.738 };
 export const EXEC_OUTSIDE_LANDING_UV: UVPoint = { u: 0.304, v: 0.782 };
 export const EXEC_INSIDE_FOYER_UV: UVPoint = { u: 0.402, v: 0.708 };
 export const EXEC_ESPRESSO_SPOT_UV: UVPoint = { u: 0.678, v: 0.592 };
-export const EXEC_WINDOW_CURTAIN_SPOT_UV: UVPoint = { u: 0.398, v: 0.486 };
+export const EXEC_WINDOW_CURTAIN_SPOT_UV: UVPoint = { u: 0.412, v: 0.484 };
 
 export const EXEC_HUDDLE_SPOTS: readonly UVPoint[] = [
   { u: 0.500, v: 0.562 },
   { u: 0.545, v: 0.592 },
-  { u: 0.486, v: 0.618 },
+  { u: 0.487, v: 0.638 },
   { u: 0.635, v: 0.558 },
   { u: 0.436, v: 0.682 },
   { u: 0.528, v: 0.768 },
@@ -244,8 +244,8 @@ export const EXEC_TRIUMVIRATE_BLUEPRINTS: readonly ExecActorBlueprint[] = [
     hasDualMonitor: false,
     portraitSrc: '/assets/dev-hq/portraits/clay/mirror.webp?v=7',
     seatUV: { u: 0.402, v: 0.592 },
-    standUV: { u: 0.434, v: 0.658 },
-    visitUV: { u: 0.478, v: 0.612 },
+    standUV: { u: 0.426, v: 0.674 },
+    visitUV: { u: 0.493, v: 0.586 },
     heightRatio: 0.130,
     defaultStatusKo: '실시간 품질 게이트 및 독립 감사 모니터링 중',
   },
@@ -263,7 +263,7 @@ export const EXEC_TRIUMVIRATE_BLUEPRINTS: readonly ExecActorBlueprint[] = [
     hasDualMonitor: true,
     portraitSrc: '/assets/dev-hq/portraits/clay/forge.webp?v=7',
     seatUV: { u: 0.594, v: 0.713 },
-    standUV: { u: 0.638, v: 0.692 },
+    standUV: { u: 0.658, v: 0.679 },
     visitUV: { u: 0.532, v: 0.618 },
     heightRatio: 0.138,
     defaultStatusKo: 'GitHub PR · 빌드 파이프라인 실시간 추적 중',
@@ -291,43 +291,40 @@ export const SUITE_INTERIOR_FLOOR_POLY: readonly UVPoint[] = [
   { u: 0.498, v: 0.372 },
   { u: 0.675, v: 0.505 },
   { u: 0.752, v: 0.648 },
-  { u: 0.502, v: 0.838 },
-  { u: 0.285, v: 0.562 },
+  { u: 0.516, v: 0.838 },
+  { u: 0.293, v: 0.591 },
 ];
 
-/** Narrow corridor strip connecting interior foyer -> open automatic sliding door -> exterior landing */
+// Keep the diagonal crossing centered on the door; the broad floor mask ends at the inner wall.
 export const SUITE_DOORWAY_CORRIDOR_POLY: readonly UVPoint[] = [
-  { u: 0.338, v: 0.708 },
-  { u: 0.415, v: 0.692 },
-  { u: 0.402, v: 0.745 },
-  { u: 0.318, v: 0.808 },
-  { u: 0.278, v: 0.774 },
+  { u: 0.385, v: 0.651 },
+  { u: 0.411, v: 0.688 },
+  { u: 0.314, v: 0.808 },
+  { u: 0.286, v: 0.775 },
 ];
 
-/** Non-walkable baked furniture obstacle polygons (desks + espresso bar) */
+// Projected footprints in the 1344×756 floor plane, including the swept area of the rolling chairs.
 export const SUITE_OBSTACLE_POLYS: readonly (readonly UVPoint[])[] = [
-  // CEO Desk footprint (top-center)
   [
-    { u: 0.474, v: 0.450 },
-    { u: 0.520, v: 0.414 },
-    { u: 0.604, v: 0.498 },
-    { u: 0.562, v: 0.556 },
+    { u: 0.478, v: 0.471 },
+    { u: 0.552, v: 0.409 },
+    { u: 0.601, v: 0.487 },
+    { u: 0.561, v: 0.556 },
   ],
-  // ARO Desk footprint (mid-left)
   [
-    { u: 0.352, v: 0.542 },
-    { u: 0.398, v: 0.502 },
-    { u: 0.484, v: 0.586 },
-    { u: 0.436, v: 0.636 },
+    { u: 0.358, v: 0.544 },
+    { u: 0.394, v: 0.507 },
+    { u: 0.483, v: 0.593 },
+    { u: 0.436, v: 0.638 },
+    { u: 0.377, v: 0.607 },
   ],
-  // CTO Desk footprint (bottom-right)
   [
-    { u: 0.510, v: 0.672 },
-    { u: 0.598, v: 0.592 },
-    { u: 0.644, v: 0.638 },
-    { u: 0.556, v: 0.754 },
+    { u: 0.513, v: 0.694 },
+    { u: 0.601, v: 0.614 },
+    { u: 0.644, v: 0.650 },
+    { u: 0.618, v: 0.743 },
+    { u: 0.554, v: 0.754 },
   ],
-  // Espresso Bar counter (right wall)
   [
     { u: 0.668, v: 0.482 },
     { u: 0.720, v: 0.452 },
@@ -370,44 +367,88 @@ export interface WalkmaskNavGrid {
   readonly cells: Uint8Array;
 }
 
-export function buildSuiteWalkmaskGrid(): WalkmaskNavGrid {
+// The grid cells are 12px square. Keep the cell diagonal radius plus a shoe-width
+// between every walkable cell center and the nearest desk or chair edge.
+function nearFurniture(u: number, v: number, poly: readonly UVPoint[]): boolean {
+  if (pointInPolygon(u, v, poly)) return true;
+  for (let i = 0; i < poly.length; i++) {
+    const a = poly[i];
+    const b = poly[(i + 1) % poly.length];
+    const dx = (b.u - a.u) * EXEC_SUITE_W;
+    const dy = (b.v - a.v) * EXEC_SUITE_H;
+    const x = (u - a.u) * EXEC_SUITE_W;
+    const y = (v - a.v) * EXEC_SUITE_H;
+    const t = Math.min(1, Math.max(0, (x * dx + y * dy) / (dx * dx + dy * dy || 1)));
+    if ((x - t * dx) ** 2 + (y - t * dy) ** 2 < 18 ** 2) return true;
+  }
+  return false;
+}
+
+export function buildNavigationGrid(
+  floors: readonly (readonly UVPoint[])[],
+  obstacles: readonly (readonly UVPoint[])[],
+): WalkmaskNavGrid {
   const cells = new Uint8Array(NAV_GRID_COLS * NAV_GRID_ROWS);
   for (let r = 0; r < NAV_GRID_ROWS; r += 1) {
     const v = (r + 0.5) / NAV_GRID_ROWS;
     for (let c = 0; c < NAV_GRID_COLS; c += 1) {
       const u = (c + 0.5) / NAV_GRID_COLS;
-      cells[r * NAV_GRID_COLS + c] = isPointWalkable(u, v) ? 1 : 0;
+      // Check all four corners so smoothing cannot shave through the corridor wall.
+      const inside = (x: number, y: number) => floors.some(poly => pointInPolygon(x, y, poly));
+      const x = 0.5 / NAV_GRID_COLS;
+      const y = 0.5 / NAV_GRID_ROWS;
+      if (!inside(u, v) || !inside(u-x, v-y) || !inside(u+x, v-y) ||
+          !inside(u-x, v+y) || !inside(u+x, v+y)) continue;
+      if (!obstacles.some(poly => nearFurniture(u, v, poly))) cells[r * NAV_GRID_COLS + c] = 1;
     }
   }
   return { cols: NAV_GRID_COLS, rows: NAV_GRID_ROWS, cells };
+}
+
+export function buildSuiteWalkmaskGrid(): WalkmaskNavGrid {
+  return buildNavigationGrid([SUITE_INTERIOR_FLOOR_POLY, SUITE_DOORWAY_CORRIDOR_POLY], SUITE_OBSTACLE_POLYS);
 }
 
 function nearestWalkableCell(grid: WalkmaskNavGrid, u: number, v: number): [number, number] {
   const c0 = Math.max(0, Math.min(grid.cols - 1, Math.floor(u * grid.cols)));
   const r0 = Math.max(0, Math.min(grid.rows - 1, Math.floor(v * grid.rows)));
   if (grid.cells[r0 * grid.cols + c0] === 1) return [c0, r0];
-  for (let rad = 1; rad <= 12; rad += 1) {
-    for (let dr = -rad; dr <= rad; dr += 1) {
-      for (let dc = -rad; dc <= rad; dc += 1) {
-        const nc = c0 + dc;
-        const nr = r0 + dr;
-        if (nc < 0 || nc >= grid.cols || nr < 0 || nr >= grid.rows) continue;
-        if (grid.cells[nr * grid.cols + nc] === 1) return [nc, nr];
-      }
+  let best = Infinity;
+  let nearest: [number, number] = [c0, r0];
+  for (let i = 0; i < grid.cells.length; i++) {
+    if (!grid.cells[i]) continue;
+    const c = i % grid.cols;
+    const r = Math.floor(i / grid.cols);
+    const cost = (c + 0.5 - u * grid.cols) ** 2 + (r + 0.5 - v * grid.rows) ** 2;
+    if (cost < best) {
+      best = cost;
+      nearest = [c, r];
     }
   }
-  return [c0, r0];
+  return nearest;
 }
 
-function hasLineOfSight(grid: WalkmaskNavGrid, a: UVPoint, b: UVPoint): boolean {
-  const steps = Math.max(4, Math.ceil(Math.hypot((b.u - a.u) * grid.cols, (b.v - a.v) * grid.rows) * 2));
-  for (let i = 1; i < steps; i += 1) {
-    const t = i / steps;
-    const u = a.u + (b.u - a.u) * t;
-    const v = a.v + (b.v - a.v) * t;
-    const c = Math.max(0, Math.min(grid.cols - 1, Math.floor(u * grid.cols)));
-    const r = Math.max(0, Math.min(grid.rows - 1, Math.floor(v * grid.rows)));
-    if (grid.cells[r * grid.cols + c] === 0) return false;
+// Grid traversal visits every crossed cell, including both neighbours at a shared corner.
+export function hasLineOfSight(grid: WalkmaskNavGrid, a: UVPoint, b: UVPoint): boolean {
+  if (!isGridCellWalkable(grid, a.u, a.v) || !isGridCellWalkable(grid, b.u, b.v)) return false;
+  const x = a.u * grid.cols;
+  const y = a.v * grid.rows;
+  const dx = b.u * grid.cols - x;
+  const dy = b.v * grid.rows - y;
+  const sx = Math.sign(dx);
+  const sy = Math.sign(dy);
+  const endC = Math.floor(b.u * grid.cols);
+  const endR = Math.floor(b.v * grid.rows);
+  let c = Math.floor(x);
+  let r = Math.floor(y);
+  while (c !== endC || r !== endR) {
+    const tx = c === endC ? Infinity : (c + Number(sx > 0) - x) / dx;
+    const ty = r === endR ? Infinity : (r + Number(sy > 0) - y) / dy;
+    if (Math.abs(tx - ty) < 1e-10 &&
+        (!grid.cells[r * grid.cols + c + sx] || !grid.cells[(r + sy) * grid.cols + c])) return false;
+    if (tx <= ty) c += sx;
+    if (ty <= tx) r += sy;
+    if (!grid.cells[r * grid.cols + c]) return false;
   }
   return true;
 }
@@ -416,12 +457,16 @@ function hasLineOfSight(grid: WalkmaskNavGrid, a: UVPoint, b: UVPoint): boolean 
  * A* pathfinder with string-pulling line-of-sight smoothing strictly inside the baked Walkmask.
  */
 export function findWalkmaskPath(grid: WalkmaskNavGrid, from: UVPoint, to: UVPoint): UVPoint[] {
+  if (![from.u, from.v, to.u, to.v].every(Number.isFinite)) return [];
   const [sc, sr] = nearestWalkableCell(grid, from.u, from.v);
   const [gc, gr] = nearestWalkableCell(grid, to.u, to.v);
   const total = grid.cols * grid.rows;
   const startIdx = sr * grid.cols + sc;
   const goalIdx = gr * grid.cols + gc;
-  if (startIdx === goalIdx) return [from, to];
+  if (!grid.cells[startIdx] || !grid.cells[goalIdx]) return [];
+  const start = isGridCellWalkable(grid, from.u, from.v) ? from : { u: (sc + 0.5) / grid.cols, v: (sr + 0.5) / grid.rows };
+  const goal = isGridCellWalkable(grid, to.u, to.v) ? to : { u: (gc + 0.5) / grid.cols, v: (gr + 0.5) / grid.rows };
+  if (hasLineOfSight(grid, start, goal)) return [start, goal];
 
   const gScore = new Float32Array(total).fill(Infinity);
   const fScore = new Float32Array(total).fill(Infinity);
@@ -479,7 +524,7 @@ export function findWalkmaskPath(grid: WalkmaskNavGrid, from: UVPoint, to: UVPoi
     }
   }
 
-  if (cameFrom[goalIdx] === -1) return [from, to];
+  if (cameFrom[goalIdx] === -1) return [];
 
   const raw: UVPoint[] = [];
   let trace = goalIdx;
@@ -490,8 +535,8 @@ export function findWalkmaskPath(grid: WalkmaskNavGrid, from: UVPoint, to: UVPoi
     trace = cameFrom[trace];
   }
   raw.reverse();
-  raw[0] = from;
-  raw[raw.length - 1] = to;
+  raw.unshift(start);
+  raw.push(goal);
 
   const smoothed: UVPoint[] = [raw[0]];
   let anchor = 0;

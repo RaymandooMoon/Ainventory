@@ -4,7 +4,7 @@ import { EXEC_SUITE_H, EXEC_SUITE_W } from './execSuiteSceneData.ts';
 // Measure distance in stage widths. UV units have different lengths on the two axes.
 const HEIGHT_IN_WIDTHS = EXEC_SUITE_H / EXEC_SUITE_W;
 const SPEED = 0.075;
-const STEP_LENGTH = 0.036;
+export const STEP_LENGTH = 0.036;
 
 /** Consume the frame's travel budget across waypoints, stopping at room boundaries. */
 export function advanceWalk(agent: SimExecutiveAgent, dt: number): boolean {

@@ -4,9 +4,7 @@
  */
 
 import {
-  NAV_GRID_COLS,
-  NAV_GRID_ROWS,
-  pointInPolygon,
+  buildNavigationGrid,
   type UVPoint,
   type UVRect,
   type WalkmaskNavGrid,
@@ -73,18 +71,7 @@ export function buildWalkmaskGridFromPolys(
   walkablePolys: readonly (readonly UVPoint[])[],
   obstaclePolys: readonly (readonly UVPoint[])[]
 ): WalkmaskNavGrid {
-  const cells = new Uint8Array(NAV_GRID_COLS * NAV_GRID_ROWS);
-  for (let r = 0; r < NAV_GRID_ROWS; r += 1) {
-    const v = (r + 0.5) / NAV_GRID_ROWS;
-    for (let c = 0; c < NAV_GRID_COLS; c += 1) {
-      const u = (c + 0.5) / NAV_GRID_COLS;
-      const inFloor = walkablePolys.some((poly) => pointInPolygon(u, v, poly));
-      if (!inFloor) continue;
-      const blocked = obstaclePolys.some((obs) => pointInPolygon(u, v, obs));
-      cells[r * NAV_GRID_COLS + c] = blocked ? 0 : 1;
-    }
-  }
-  return { cols: NAV_GRID_COLS, rows: NAV_GRID_ROWS, cells };
+  return buildNavigationGrid(walkablePolys, obstaclePolys);
 }
 
 function cleanOledLine(raw: string | undefined, maxLen: number, fallback: string): string {

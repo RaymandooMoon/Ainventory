@@ -32,6 +32,7 @@ import {
 } from './execSuiteSceneData.ts';
 import { type StageRect } from './stageCameraMath.ts';
 import { CEO_LAPTOP_LID_POLY, clamp01 } from './execSuiteHelpers.ts';
+import { staffFrame } from './staffGait.ts';
 import { anchorGaitFrame, walkCycle } from './execWalk.ts';
 import { crewFrameFlip, isCrewSpriteKey, resolveCrewFrame, seatedHeightScale } from './execCrewSprites.ts';
 import type { ExecScene } from './execSuiteScene.ts';
@@ -254,6 +255,13 @@ export function createExecDraw(s: ExecScene) {
     let bob = 0;
 
     const key = ag.bp.spriteKey;
+    if (!isSeatedPose && ag.activity === 'WALKING' && key !== 'anchor') {
+      const frame = staffFrame(key, ag.strideDist, ag.carryingLaptop);
+      if (spriteReady(frame)) {
+        const lift = walkCycle(key, ag.strideDist).lift;
+        return { spriteKey: frame, flipX: ag.facingLeft, bob: lift * targetH * 0.014, isSeatedPose };
+      }
+    }
     if (isCrewSpriteKey(key)) {
       const walking = ag.activity === 'WALKING';
       const cycle = walkCycle(key, ag.strideDist);
@@ -444,6 +452,7 @@ export function createExecDraw(s: ExecScene) {
       drawRelitExecutiveSprite({
         ctx,
         spriteImg: sp,
+        spriteKey,
         leftX: sx - drawW * 0.5,
         // Keep the foot baseline fixed throughout the passing pose.
         topY: sy - bob - targetH,

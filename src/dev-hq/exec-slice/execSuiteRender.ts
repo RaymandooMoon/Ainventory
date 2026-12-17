@@ -13,6 +13,7 @@
  * 6. 24 Hollywood Chroma-Key Despilled Sprites + 2.5D depth-sorted foreground occlusion layers.
  */
 
+import { drawLogoReflection, drawLogoSpill, logoEmitter, logoRimAt } from './logoLighting.ts';
 import { drawActorStatusChip } from './execStatusChips.ts';
 import {
   BOARDROOM_CHAIR_BACKREST_UVS,
@@ -171,25 +172,36 @@ export function createExecRender(
       st.activePack?.tenant.customWallLogoText ||
       (st.activePack && st.activePack.tenant.brandName !== 'iNVTRY' ? st.activePack.tenant.brandName : '');
 
-    // Layer 0.2: Glowing baked `iNVTRY` wall logo halo OR zero-code White-Label Customer Isometric Wall Logo!
+    const logoImage = isBoardroom ? boardroomAssets.logoLight : execAssets.logoLight;
+    const logoReady = Boolean(customLogoText) || (logoImage.complete && logoImage.naturalWidth > 0);
+    // Lift the executive plaque to cover the upper serif of the baked lettering.
+    const logoUv = activeMeta.logoLightUV;
+    const customUv = customLogoText && !isBoardroom
+      ? { ...logoUv, v1: logoUv.v1 - 0.014, v2: logoUv.v2 - 0.014 }
+      : logoUv;
+    const accent = customLogoText ? st.activePack?.tenant.accentHex || '#38BDF8' : undefined;
+    const logo = logoEmitter({
+      uv: customUv, boardroom: isBoardroom, noir: solar.noir,
+      lights: logoReady ? st.lightsAlpha : 0, accent,
+    });
     if (customLogoText) {
-      renderCustomWallBrandLogo(ctx, activeMeta.logoLightUV, rect, {
+      drawLogoSpill(ctx, rect, logo);
+      renderCustomWallBrandLogo(ctx, customUv, rect, {
         brandText: customLogoText,
         subtext: st.activePack?.tenant.customWallLogoSubtext,
-        accentHex: st.activePack?.tenant.accentHex || '#38BDF8',
+        accentHex: accent || '#38BDF8',
         isNoirDom,
-        lightsAlpha: st.lightsAlpha,
+        lightsAlpha: logo.power,
         isBoardroom,
-        now,
+        now: s.prefersReducedMotion ? 0 : now,
       });
-    } else if (st.lightsAlpha > 0.02) {
-      const logoPulse = 0.88 + Math.sin(now * 0.0022) * 0.12;
-      drawPatch(
-        isBoardroom ? boardroomAssets.logoLight : execAssets.logoLight,
-        activeMeta.logoLightUV,
-        rect,
-        st.lightsAlpha * logoPulse * (0.45 + solar.noir * 0.55)
-      );
+    } else if (logo.power > 0.002) {
+      // The source includes some dark marble. Keep the daylight wall intact beneath it.
+      ctx.save();
+      ctx.globalCompositeOperation = 'lighten';
+      drawPatch(logoImage, activeMeta.logoLightUV, rect, logo.power);
+      ctx.restore();
+      drawLogoSpill(ctx, rect, logo);
     }
 
     // Layer 0.25: Ultra-wide Boardroom OLED Live War-Room Telemetry Wall (6 Real Production Systems!)
@@ -374,6 +386,7 @@ export function createExecRender(
             if (img.complete && img.naturalWidth > 0) {
               ctx.drawImage(img, rect.ox, rect.oy, rect.drawW, rect.drawH);
             }
+            if (occ.id === 'ceo-desk') drawLogoReflection(ctx, rect, logo);
             if (deskOwner) {
               renderDeskScreenAndSteamForAgent(deskOwner, rect, now);
             }
@@ -405,6 +418,7 @@ export function createExecRender(
           if (tableImg.complete && tableImg.naturalWidth > 0) {
             ctx.drawImage(tableImg, rect.ox, rect.oy, rect.drawW, rect.drawH);
           }
+          drawLogoReflection(ctx, rect, logo);
           // Render light-grounded shadow + bespoke laptop onto the cream travertine table for each seated executive!
           for (const ag of agents) {
             if (ag.roomId === 'boardroom-suite' && ag.seatedInBoardroom && isFixedDeskId(ag.bp.deskId)) {
@@ -437,20 +451,21 @@ export function createExecRender(
 
     const visibleAgents = agents.filter((a) => a.roomId === st.activeRoomId);
     for (const ag of visibleAgents) {
+      const actorLighting = { ...sceneLighting, logoRim: logoRimAt(logo, ag.u, ag.v) };
       queue.push({
         depthV: ag.v,
-        draw: () => renderExecutiveSprite(ag, rect, sceneLighting, floorClipPolys),
+        draw: () => renderExecutiveSprite(ag, rect, actorLighting, floorClipPolys),
       });
       if (!isBoardroom && ag.bp.spriteKey === 'anchor' && ag.activity === 'SEATED') {
         queue.push({
           depthV: 0.499,
-          draw: () => renderCeoHandsOverDesk(ag, rect, sceneLighting, false),
+          draw: () => renderCeoHandsOverDesk(ag, rect, actorLighting, false),
         });
       }
       if (isBoardroom && ag.bp.spriteKey === 'anchor' && ag.seatedInBoardroom) {
         queue.push({
           depthV: BOARDROOM_TABLE_OCCLUSION_DEPTH_V + 0.002,
-          draw: () => renderCeoHandsOverDesk(ag, rect, sceneLighting, true),
+          draw: () => renderCeoHandsOverDesk(ag, rect, actorLighting, true),
         });
       }
       if (isBoardroom && ag.seatedInBoardroom && ag.v >= 0.61) {
