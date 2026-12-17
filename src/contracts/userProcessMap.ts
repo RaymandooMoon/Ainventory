@@ -2014,6 +2014,7 @@ export const USER_PROCESS_MAP: readonly UserProcessJourney[] = Object.freeze([
       '좌우 스와이프나 위쪽 AI 목록으로 전환, 길게 누르면 인사 반응, 흔들면 놀람, 기울이면 시선 이동(iOS는 기울이기 켜기 버튼으로 권한 요청)',
       '승인 카드: 승인 또는 거절 → POST approvals/:id/decision(소유자·매니저만. 403·409·그 밖의 실패를 구분해 안내) 후 다시 불러오기. 나중에는 이 화면에서만 숨기고 서버 요청은 대기 그대로. 기다리는 동안 방울 터뜨리기',
       '두 손가락을 모으거나 사무실 전체 버튼 → 모든 AI 상태 그리드, 누르면 그 AI로 돌아옴',
+      '레벨·연속 일수: 감사 로그(7일 보관)로 센 값과 서버 누적 카운터(agents[].progress) 중 큰 값을 씀. 승인 요청·옷 제안은 일 1건, 사용량 보고는 활동한 날로 셈. 마지막 활동이 어제보다 이전이면 연속 일수는 0',
     ],
     exit: {
       outcomeKo: 'AI 상태와 승인을 한 손으로 확인·결정. 플래그가 꺼진 기본 빌드에서는 기존 /connect 동작 그대로',
@@ -2038,10 +2039,12 @@ export const USER_PROCESS_MAP: readonly UserProcessJourney[] = Object.freeze([
       'src/hq/charm/charmCopy.ts',
       'src/hq/charm/charmApi.ts',
       'src/hq/charm/charm.css',
+      'server/hq/hqAgentProgress.js',
+      'server/hq/hqMcp.js',
     ],
     coverage: {
       e2e: ['tests/e2e/hq-charm-flag.spec.ts'],
-      api: ['tests/api/hqConnect.test.ts', 'tests/api/hqAccounts.test.ts'],
+      api: ['tests/api/hqConnect.test.ts', 'tests/api/hqAccounts.test.ts', 'tests/api/hqAgentProgress.test.ts'],
       unit: ['tests/unit/hqCharmModel.test.ts', 'tests/unit/hqView.test.ts'],
     },
   },

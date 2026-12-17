@@ -170,7 +170,8 @@ describe('crew figures', () => {
     await saveMooncrewCharacter('w 1', 'ag/1', null, fake);
     assert.equal(seen!.url, '/api/hq/v1/workspaces/w%201/agents/ag%2F1/character');
     assert.equal(seen!.init?.method, 'PUT');
-    assert.equal((seen!.init?.headers as Record<string, string>)['x-hq-request'], '1');
+    const headers = (seen!.init?.headers ?? {}) as Record<string, string>;
+    assert.equal(headers['x-hq-request'], '1');
     assert.equal(seen!.init?.body, JSON.stringify({ character: null }));
   });
 

@@ -8,6 +8,7 @@ import { consumeDistributedRateLimit } from '../rateLimitStore.js';
 import { describeHqAvatarCatalogForAi, validateHqAppearance } from '../../src/shared/hqAvatarCatalog.js';
 import { HQ_BRAND } from './hqConfig.js';
 import { appendHqAudit } from './hqAuditLog.js';
+import { recordHqAgentActivity } from './hqAgentProgress.js';
 import { readBearerToken, resolveHqAgentToken } from './hqAgentTokens.js';
 import { clean, createHqApproval, getHqApprovalForAgent, listDecidedApprovalsForAgent } from './hqApprovals.js';
 import { HQ_AGENT_STATUSES, HQ_AGENT_STATUS_NOTE_MAX, setHqAgentStatus } from './hqAgentStatus.js';
@@ -86,16 +87,21 @@ async function chooseAppearance(db, agent, args) {
     .prepare('UPDATE hq_agents SET appearance_proposal_json = ?, appearance_proposal_reason = ? WHERE id = ? AND workspace_id = ?')
     .run(JSON.stringify(verdict.appearance), reason, agent.agentId, agent.workspaceId);
   await appendHqAudit(db, { workspaceId: agent.workspaceId, actor: agent.agentId, action: 'appearance.propose', meta: verdict.appearance });
+  await recordHqAgentActivity(db, { workspaceId: agent.workspaceId, agentId: agent.agentId, task: true });
   return textResult({ status: 'proposed', appearance: verdict.appearance, note: 'The user will confirm this look in the HQ app.' });
 }
 
 const TOOL_HANDLERS = Object.freeze({
   office_choose_appearance: chooseAppearance,
-  office_report_usage: async (db, agent, args) =>
-    textResult({ status: 'recorded', usage: await recordHqUsage(db, { workspaceId: agent.workspaceId, agentId: agent.agentId, source: 'self_report' }, args) }),
+  office_report_usage: async (db, agent, args) => {
+    const usage = await recordHqUsage(db, { workspaceId: agent.workspaceId, agentId: agent.agentId, source: 'self_report' }, args);
+    await recordHqAgentActivity(db, { workspaceId: agent.workspaceId, agentId: agent.agentId, task: false });
+    return textResult({ status: 'recorded', usage });
+  },
   office_request_approval: async (db, agent, args) => {
     const approval = await createHqApproval(db, { workspaceId: agent.workspaceId, agentId: agent.agentId, title: args?.title, detail: args?.detail });
     await appendHqAudit(db, { workspaceId: agent.workspaceId, actor: agent.agentId, action: 'approval.request', meta: { approvalId: approval.id } });
+    await recordHqAgentActivity(db, { workspaceId: agent.workspaceId, agentId: agent.agentId, task: true });
     return textResult({ status: 'pending', approval });
   },
   office_get_approval: async (db, agent, args) =>

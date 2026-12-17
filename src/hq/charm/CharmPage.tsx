@@ -77,7 +77,7 @@ function CharmStage({ data, lang, now, onChanged }: { data: CharmData; lang: HqL
   useEffect(() => {
     if (approvalId) void triggerHaptic('warning');
   }, [approvalId]);
-  const progress = useMemo(() => computeCharmProgress({ agentId: agent.id, audit: data.audit, usage: data.usage, now }), [agent.id, data, now]);
+  const progress = useMemo(() => computeCharmProgress({ agentId: agent.id, audit: data.audit, usage: data.usage, now, lifetime: agent.progress }), [agent.id, data, now]);
   const activity = useMemo(() => buildCharmActivity(data.audit, agent.id), [agent.id, data.audit]);
   const pick = (i: number) => {
     setIndex(i);

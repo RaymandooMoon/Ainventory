@@ -5,6 +5,7 @@
 import crypto from 'node:crypto';
 import { ensureHqSchema } from './hqSchema.js';
 import { HQ_MAX_OWNED_WORKSPACES } from './hqConfig.js';
+import { toHqAgentProgress } from './hqAgentProgress.js';
 import {
   canAddAgent,
   consumeAppearanceRechoose,
@@ -73,6 +74,7 @@ function toAgent(row) {
       : null,
     reportedStatus: toReportedStatus(row),
     character: row.character_value ? String(row.character_value) : null,
+    progress: toHqAgentProgress(row),
     createdAt: String(row.created_at),
   };
 }
@@ -137,9 +139,11 @@ export async function getEntitlements(db, workspaceId) {
 export async function listAgents(db, workspaceId) {
   const rows = await db
     .prepare(
-      `SELECT a.*, s.status AS status_value, s.note AS status_note, s.updated_at AS status_updated_at, c.character_key AS character_value
+      `SELECT a.*, s.status AS status_value, s.note AS status_note, s.updated_at AS status_updated_at, c.character_key AS character_value,
+              p.tasks_total AS progress_tasks, p.streak_days AS progress_streak, p.best_streak AS progress_best, p.last_active_day AS progress_day
        FROM hq_agents a LEFT JOIN hq_agent_status s ON s.agent_id = a.id AND s.workspace_id = a.workspace_id
        LEFT JOIN hq_agent_character c ON c.agent_id = a.id AND c.workspace_id = a.workspace_id
+       LEFT JOIN hq_agent_progress p ON p.agent_id = a.id AND p.workspace_id = a.workspace_id
        WHERE a.workspace_id = ? ORDER BY a.created_at ASC, a.id ASC`
     )
     .all(workspaceId);
