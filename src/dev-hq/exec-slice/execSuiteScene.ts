@@ -30,6 +30,7 @@ import {
 } from './boardroomSceneData.ts';
 import { createInitialChairEntities, loadChairSpriteBank } from './chairEntities.ts';
 import {
+  getAgentBoardroomSeat,
   createAgentFromBlueprint,
   createInitialExecutiveAgents,
   describeAgentActionLocationKo,
@@ -555,6 +556,7 @@ export function createExecScene(canvas: HTMLCanvasElement, options: ExecSuiteMou
       if (existing) {
         existing.slotIndex = idx;
         Object.assign(existing.bp, nextBp);
+        if (existing.seatedInBoardroom) Object.assign(existing, getAgentBoardroomSeat(existing).seatUV);
         if (existing.roomId === 'exec-suite' && existing.activity === 'SEATED' && safeSlotType === 'exec-desk') {
           existing.u = pSpec.seatUV.u;
           existing.v = pSpec.seatUV.v;

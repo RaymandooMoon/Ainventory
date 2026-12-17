@@ -13,13 +13,13 @@
  * 6. 24 Hollywood Chroma-Key Despilled Sprites + 2.5D depth-sorted foreground occlusion layers.
  */
 
-import { BOARDROOM_CEO_LAPTOP_LID_POLY, type RoomId } from './boardroomSceneData.ts';
+import { BOARDROOM_CEO_LAPTOP_LID_POLY, BOARDROOM_TABLE_LAPTOP_UVS, type RoomId } from './boardroomSceneData.ts';
 import {
   drawRelitExecutiveSprite,
   renderDynamicCharacterShadow,
   type SceneLightingState,
 } from './dynamicLightingShadows.ts';
-import { type SimExecutiveAgent } from './execAutonomousLife.ts';
+import { getAgentBoardroomSeat, type SimExecutiveAgent } from './execAutonomousLife.ts';
 import {
   DESK_PROP_IDS,
   EXEC_DESK_COFFEE_STEAM_UV,
@@ -265,7 +265,8 @@ export function createExecDraw(s: ExecScene) {
     if (isCrewSpriteKey(key)) {
       const walking = ag.activity === 'WALKING';
       const cycle = walkCycle(key, ag.strideDist);
-      const faceFront = ag.bp.deskId === 'ceo' || (ag.seatedInBoardroom && ag.v < 0.618);
+      const seat = ag.seatedInBoardroom ? getAgentBoardroomSeat(ag) : null;
+      const faceFront = seat ? !seat.backrest : ag.bp.deskId === 'ceo';
       spriteKey = resolveCrewFrame(key, {
         seated: isSeatedPose,
         walking,
@@ -274,7 +275,7 @@ export function createExecDraw(s: ExecScene) {
         carrying: ag.carryingLaptop,
         faceFront,
       });
-      flipX = !isSeatedPose && crewFrameFlip(spriteKey, ag.facingLeft);
+      flipX = isSeatedPose ? !!seat?.mirrorPose : crewFrameFlip(spriteKey, ag.facingLeft);
       bob = isSeatedPose
         ? Math.sin(ag.typingClock * 1.6) * (targetH * 0.004)
         : walking
@@ -334,7 +335,11 @@ export function createExecDraw(s: ExecScene) {
 
     ctx.save();
     // Clip out ONLY the upright back face of the silver laptop lid when Anchor's laptop is present
-    const lidPoly = inBoardroom ? BOARDROOM_CEO_LAPTOP_LID_POLY : CEO_LAPTOP_LID_POLY;
+    const laptop = inBoardroom ? getAgentBoardroomSeat(ag).laptopUV : null;
+    const lidPoly = laptop ? BOARDROOM_CEO_LAPTOP_LID_POLY.map(p => ({
+      u: p.u + laptop.u1 - BOARDROOM_TABLE_LAPTOP_UVS.ceo.u1,
+      v: p.v + laptop.v1 - BOARDROOM_TABLE_LAPTOP_UVS.ceo.v1,
+    })) : CEO_LAPTOP_LID_POLY;
     if (inBoardroom || ag.deskState !== 'nolaptop') {
       ctx.beginPath();
       ctx.rect(rect.ox, rect.oy, rect.drawW, rect.drawH);
@@ -368,7 +373,15 @@ export function createExecDraw(s: ExecScene) {
     // Clip Anchor's upper body + sleeves + typing hands over the desk/table while keeping
     // his lower jacket skirt & lap cleanly occluded behind the desk/table bevel!
     ctx.beginPath();
-    if (inBoardroom) {
+    if (inBoardroom && isCrewSpriteKey(ag.bp.spriteKey)) {
+      // The crew typing pose reaches farther down on the keyboard side.
+      ctx.moveTo(leftX, topY);
+      ctx.lineTo(leftX + drawW, topY);
+      ctx.lineTo(leftX + drawW, topY + targetH * 0.48);
+      ctx.lineTo(leftX + drawW * 0.69, topY + targetH * 0.556);
+      ctx.lineTo(leftX + drawW * 0.39, topY + targetH * 0.54);
+      ctx.lineTo(leftX, topY + targetH * 0.53);
+    } else if (inBoardroom) {
       // Follow the isometric diagonal back-edge of the travertine conference table cleanly,
       // dipping smoothly around his typing forearms & left hand onto the keyboard deck!
       ctx.moveTo(leftX - 2, topY - 2);

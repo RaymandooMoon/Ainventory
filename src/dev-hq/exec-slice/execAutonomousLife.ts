@@ -211,7 +211,7 @@ function createRng(seed: number): () => number {
   };
 }
 
-function getAgentBoardroomSeat(agent: SimExecutiveAgent) {
+export function getAgentBoardroomSeat(agent: SimExecutiveAgent) {
   return resolveBoardroomSeat(agent.bp.id, Math.max(0, agent.slotIndex - 3));
 }
 

@@ -83,28 +83,59 @@ export const BOARDROOM_WINDOW_CURTAIN_SPOT_UV: UVPoint = { u: 0.391, v: 0.501 };
 export interface BoardroomSeatSpec {
   readonly seatUV: UVPoint;
   readonly standUV: UVPoint;
+  readonly laptop: FixedDeskId;
+  readonly laptopUV: UVRect;
+  readonly backrest?: { asset: 'aro' | 'cto'; uv: UVRect };
+  readonly mirrorPose?: boolean;
 }
 
 export const BOARDROOM_SEATS: Record<CoreExecId, BoardroomSeatSpec> = {
   'exec-ceo': {
+    laptop: 'ceo', laptopUV: BOARDROOM_TABLE_LAPTOP_UVS.ceo,
     seatUV: { u: 0.555, v: 0.606 },
     standUV: { u: 0.619, v: 0.484 },
   },
   'exec-aro': {
+    laptop: 'aro', laptopUV: BOARDROOM_TABLE_LAPTOP_UVS.aro,
+    backrest: { asset: 'aro', uv: BOARDROOM_CHAIR_BACKREST_UVS.aro },
     seatUV: { u: 0.474, v: 0.665 },
     standUV: { u: 0.422, v: 0.702 },
   },
   'exec-cto': {
+    laptop: 'cto', laptopUV: BOARDROOM_TABLE_LAPTOP_UVS.cto,
+    backrest: { asset: 'cto', uv: BOARDROOM_CHAIR_BACKREST_UVS.cto },
     seatUV: { u: 0.601, v: 0.696 },
     standUV: { u: 0.668, v: 0.712 },
   },
 };
 
+// Pixel anchors on the 1344x756 room plate. Keep the prop, chair and actor in the same seat.
+function shifted(uv: UVRect, dx: number, dy: number): UVRect {
+  return { u1: uv.u1 + dx / BOARDROOM_W, u2: uv.u2 + dx / BOARDROOM_W,
+    v1: uv.v1 + dy / BOARDROOM_H, v2: uv.v2 + dy / BOARDROOM_H };
+}
+
 export const BOARDROOM_EXTRA_SEATS: readonly BoardroomSeatSpec[] = [
-  { seatUV: { u: 0.485, v: 0.538 }, standUV: { u: 0.545, v: 0.415 } },
-  { seatUV: { u: 0.530, v: 0.712 }, standUV: { u: 0.488, v: 0.768 } },
-  { seatUV: { u: 0.422, v: 0.502 }, standUV: { u: 0.367, v: 0.516 } },
+  {
+    seatUV: { u: 682 / BOARDROOM_W, v: 416 / BOARDROOM_H }, standUV: { u: 0.545, v: 0.415 },
+    laptop: 'ceo', laptopUV: shifted(BOARDROOM_TABLE_LAPTOP_UVS.ceo, -64, -35),
+  },
+  {
+    seatUV: { u: 696 / BOARDROOM_W, v: 537 / BOARDROOM_H }, standUV: { u: 0.53, v: 0.77 },
+    laptop: 'aro', laptopUV: shifted(BOARDROOM_TABLE_LAPTOP_UVS.aro, 63, 34),
+    backrest: { asset: 'aro', uv: shifted(BOARDROOM_CHAIR_BACKREST_UVS.aro, 71, 36) },
+    mirrorPose: true,
+  },
+  {
+    seatUV: { u: 812 / BOARDROOM_W, v: 486 / BOARDROOM_H }, standUV: { u: 0.68, v: 0.57 },
+    laptop: 'ceo', laptopUV: shifted(BOARDROOM_TABLE_LAPTOP_UVS.ceo, 66, 35),
+  },
 ];
+
+export function boardroomActorDepth(seat: BoardroomSeatSpec): number {
+  // At the right edge of the sloping tabletop the far sitter’s feet project below the table midpoint.
+  return seat.backrest ? seat.seatUV.v : Math.min(seat.seatUV.v, BOARDROOM_TABLE_OCCLUSION_DEPTH_V - 0.001);
+}
 
 export function resolveBoardroomSeat(agentId: string, fallbackIndex = 0): BoardroomSeatSpec {
   if (agentId in BOARDROOM_SEATS) {
@@ -114,14 +145,8 @@ export function resolveBoardroomSeat(agentId: string, fallbackIndex = 0): Boardr
   return BOARDROOM_EXTRA_SEATS[idx];
 }
 
-export const BOARDROOM_HUDDLE_SPOTS: readonly UVPoint[] = [
-  { u: 0.619, v: 0.484 },
-  { u: 0.422, v: 0.702 },
-  { u: 0.668, v: 0.712 },
-  { u: 0.545, v: 0.415 },
-  { u: 0.488, v: 0.768 },
-  { u: 0.367, v: 0.516 },
-];
+export const BOARDROOM_HUDDLE_SPOTS: readonly UVPoint[] =
+  [...Object.values(BOARDROOM_SEATS), ...BOARDROOM_EXTRA_SEATS].map(seat => seat.standUV);
 
 export const BOARDROOM_TABLE_OCCLUSION_DEPTH_V = 0.618;
 export const BOARDROOM_DOOR_OCCLUSION_DEPTH_V = 0.758;

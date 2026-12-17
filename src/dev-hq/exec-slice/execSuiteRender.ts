@@ -16,13 +16,12 @@
 import { drawLogoReflection, drawLogoSpill, logoEmitter, logoRimAt } from './logoLighting.ts';
 import { drawActorStatusChip } from './execStatusChips.ts';
 import {
-  BOARDROOM_CHAIR_BACKREST_UVS,
+  boardroomActorDepth,
   BOARDROOM_DOOR_OCCLUSION_DEPTH_V,
   BOARDROOM_DOORWAY_CORRIDOR_POLY,
   BOARDROOM_INTERIOR_FLOOR_POLY,
   BOARDROOM_OLED_PATCH_UV,
   BOARDROOM_OLED_SCREEN_QUAD,
-  BOARDROOM_TABLE_LAPTOP_UVS,
   BOARDROOM_TABLE_OCCLUSION_DEPTH_V,
 } from './boardroomSceneData.ts';
 import {
@@ -31,7 +30,7 @@ import {
   renderChairBaseLayer,
 } from './chairEntities.ts';
 import { computeSceneLighting, renderTabletopLaptopShadow } from './dynamicLightingShadows.ts';
-import { type SimExecutiveAgent } from './execAutonomousLife.ts';
+import { getAgentBoardroomSeat, type SimExecutiveAgent } from './execAutonomousLife.ts';
 import {
   EXEC_DESK_PATCH_UVS,
   EXEC_OCCLUSION_LAYERS,
@@ -421,10 +420,10 @@ export function createExecRender(
           drawLogoReflection(ctx, rect, logo);
           // Render light-grounded shadow + bespoke laptop onto the cream travertine table for each seated executive!
           for (const ag of agents) {
-            if (ag.roomId === 'boardroom-suite' && ag.seatedInBoardroom && isFixedDeskId(ag.bp.deskId)) {
-              const laptopUv = BOARDROOM_TABLE_LAPTOP_UVS[ag.bp.deskId];
+            if (ag.roomId === 'boardroom-suite' && ag.seatedInBoardroom) {
+              const { laptop, laptopUV: laptopUv } = getAgentBoardroomSeat(ag);
               renderTabletopLaptopShadow(ctx, laptopUv, sceneLighting, rect);
-              const laptopImg = boardroomAssets.tableLaptops[ag.bp.deskId];
+              const laptopImg = boardroomAssets.tableLaptops[laptop];
               drawPatch(laptopImg, laptopUv, rect, 1);
             }
           }
@@ -451,9 +450,10 @@ export function createExecRender(
 
     const visibleAgents = agents.filter((a) => a.roomId === st.activeRoomId);
     for (const ag of visibleAgents) {
+      const seat = isBoardroom && ag.seatedInBoardroom ? getAgentBoardroomSeat(ag) : null;
       const actorLighting = { ...sceneLighting, logoRim: logoRimAt(logo, ag.u, ag.v) };
       queue.push({
-        depthV: ag.v,
+        depthV: seat ? boardroomActorDepth(seat) : ag.v,
         draw: () => renderExecutiveSprite(ag, rect, actorLighting, floorClipPolys),
       });
       if (!isBoardroom && ag.bp.spriteKey === 'anchor' && ag.activity === 'SEATED') {
@@ -462,23 +462,22 @@ export function createExecRender(
           draw: () => renderCeoHandsOverDesk(ag, rect, actorLighting, false),
         });
       }
-      if (isBoardroom && ag.bp.spriteKey === 'anchor' && ag.seatedInBoardroom) {
+      if (seat && !seat.backrest) {
         queue.push({
           depthV: BOARDROOM_TABLE_OCCLUSION_DEPTH_V + 0.002,
           draw: () => renderCeoHandsOverDesk(ag, rect, actorLighting, true),
         });
       }
-      if (isBoardroom && ag.seatedInBoardroom && ag.v >= 0.61) {
+      if (seat?.backrest) {
+        const { asset, uv } = seat.backrest;
         queue.push({
           depthV: ag.v + 0.014,
           draw: () => {
-            if (ag.bp.deskId === 'aro' || ag.bp.deskId === 'cto') {
-              const pair = boardroomAssets.chairBackrests[ag.bp.deskId];
-              const img = isNoirDom ? pair.noir : pair.day;
-              if (img.complete && img.naturalWidth > 0) {
-                drawPatch(img, BOARDROOM_CHAIR_BACKREST_UVS[ag.bp.deskId], rect, 1);
-                return;
-              }
+            const pair = boardroomAssets.chairBackrests[asset];
+            const img = isNoirDom ? pair.noir : pair.day;
+            if (img.complete && img.naturalWidth > 0) {
+              drawPatch(img, uv, rect, 1);
+              return;
             }
             renderBoardroomFrontSeatBackrest(ctx, ag, rect, isNoirDom);
           },
@@ -498,8 +497,11 @@ export function createExecRender(
     // Crisp Apple HIG name tags (silent stage: zero speech bubbles above characters)
     const isNarrow = vpW < 520;
     const uiScale = isNarrow ? 0.72 : 1.0;
+    const rightSeatOccupied = visibleAgents.some(a => a.seatedInBoardroom && a.u > 0.59 && !getAgentBoardroomSeat(a).backrest);
     for (const ag of visibleAgents) {
-      const sx = rect.ox + ag.u * rect.drawW;
+      const offset = rightSeatOccupied && ag.seatedInBoardroom && getAgentBoardroomSeat(ag).backrest?.asset === 'cto'
+        ? Math.min(65 * rect.scale, 80 * uiScale) : 0;
+      const sx = rect.ox + ag.u * rect.drawW + offset;
       const sy = rect.oy + ag.v * rect.drawH;
       const targetH = getEffectiveAgentHeight(ag, rect);
       const badgeY = sy - targetH - 12 * uiScale;
