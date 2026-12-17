@@ -6,6 +6,7 @@ import crypto from 'node:crypto';
 import { ensureHqSchema } from './hqSchema.js';
 import { HQ_MAX_OWNED_WORKSPACES } from './hqConfig.js';
 import { toHqAgentProgress } from './hqAgentProgress.js';
+import { HQ_AVATAR_LAYERS, normalizeHqPartId } from '../../src/shared/hqAvatarCatalog.js';
 import {
   canAddAgent,
   consumeAppearanceRechoose,
@@ -62,15 +63,24 @@ function toReportedStatus(row) {
   return { status: String(row.status_value), note: row.status_note ? String(row.status_note) : null, updatedAt: String(row.status_updated_at) };
 }
 
+/** Parses a stored look and maps part ids renamed since it was saved. */
+function readStoredLook(json) {
+  const look = JSON.parse(String(json));
+  if (!look || typeof look !== 'object') return null;
+  return Object.fromEntries(
+    Object.entries(look).map(([layer, id]) => [layer, HQ_AVATAR_LAYERS.includes(layer) ? normalizeHqPartId(layer, String(id)) : id])
+  );
+}
+
 function toAgent(row) {
   return {
     id: String(row.id),
     displayName: String(row.display_name),
     toolKind: String(row.tool_kind),
-    appearance: row.appearance_json ? JSON.parse(String(row.appearance_json)) : null,
+    appearance: row.appearance_json ? readStoredLook(row.appearance_json) : null,
     appearanceReason: row.appearance_reason ? String(row.appearance_reason) : null,
     appearanceProposal: row.appearance_proposal_json
-      ? { appearance: JSON.parse(String(row.appearance_proposal_json)), reason: String(row.appearance_proposal_reason || '') }
+      ? { appearance: readStoredLook(row.appearance_proposal_json), reason: String(row.appearance_proposal_reason || '') }
       : null,
     reportedStatus: toReportedStatus(row),
     character: row.character_value ? String(row.character_value) : null,

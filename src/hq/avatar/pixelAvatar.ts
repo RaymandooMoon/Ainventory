@@ -12,6 +12,7 @@ import { outfitLayer } from './pixelOutfits.ts';
 import { hairLayer } from './pixelHair.ts';
 import { accessoryLayer, PIXEL_ACCESSORY_NO_OUTLINE } from './pixelAccessory.ts';
 import type { HqAppearance, HqAvatarPose } from './avatarCatalog.ts';
+import { normalizeHqPartId } from '../../shared/hqAvatarCatalog.js';
 
 export const DEFAULT_PIXEL_LOOK: Readonly<HqAppearance> = Object.freeze({
   body: 'skin-2',
@@ -24,7 +25,7 @@ export const DEFAULT_PIXEL_LOOK: Readonly<HqAppearance> = Object.freeze({
 export function toPixelLook(appearance: Record<string, string> | null | undefined): HqAppearance {
   return {
     body: appearance?.body || DEFAULT_PIXEL_LOOK.body,
-    outfit: appearance?.outfit || DEFAULT_PIXEL_LOOK.outfit,
+    outfit: normalizeHqPartId('outfit', appearance?.outfit || DEFAULT_PIXEL_LOOK.outfit),
     hair: appearance?.hair || DEFAULT_PIXEL_LOOK.hair,
     accessory: appearance?.accessory || DEFAULT_PIXEL_LOOK.accessory,
   };

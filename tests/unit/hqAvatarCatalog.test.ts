@@ -1,7 +1,7 @@
 // [UPM-HQ-02] Parts-avatar catalog shape (4 skins, 8 outfits, 8 hair, 6 accessories) and appearance validation
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { HQ_AVATAR_CATALOG, HQ_AVATAR_LAYERS, describeHqAvatarCatalogForAi, validateHqAppearance } from '../../src/shared/hqAvatarCatalog.js';
+import { HQ_AVATAR_CATALOG, HQ_AVATAR_LAYERS, describeHqAvatarCatalogForAi, validateHqAppearance, normalizeHqPartId } from '../../src/shared/hqAvatarCatalog.js';
 
 test('[UPM-HQ-02] catalog matches the masterplan part counts with unique ids and KR/EN labels', () => {
   const counts = Object.fromEntries(HQ_AVATAR_LAYERS.map((l) => [l, HQ_AVATAR_CATALOG[l].length]));
@@ -28,4 +28,14 @@ test('[UPM-HQ-02] the AI-facing catalog lists ids, English labels and tags only'
   const ai = describeHqAvatarCatalogForAi();
   assert.deepEqual(Object.keys(ai), [...HQ_AVATAR_LAYERS]);
   assert.deepEqual(Object.keys(ai.outfit[0]).sort(), ['id', 'label', 'tags']);
+});
+
+test('[UPM-HQ-02] renamed outfits (D8, 12/17) still validate and come back with the new id', () => {
+  const verdict = validateHqAppearance({ body: 'skin-1', outfit: 'knit', hair: 'bob', accessory: 'none' }) as { ok: boolean; appearance?: Record<string, string> };
+  assert.equal(verdict.ok, true);
+  assert.equal(verdict.appearance?.outfit, 'cardigan');
+  assert.equal(normalizeHqPartId('outfit', 'overalls'), 'apron');
+  assert.equal(normalizeHqPartId('outfit', 'track-jacket'), 'varsity');
+  assert.equal(normalizeHqPartId('outfit', 'shirt-tie'), 'flannel');
+  assert.equal(normalizeHqPartId('hair', 'bob'), 'bob');
 });

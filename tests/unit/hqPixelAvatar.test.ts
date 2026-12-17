@@ -80,5 +80,6 @@ describe('composePixelAvatar', () => {
   it('fills a missing or partial look with the default', () => {
     assert.deepEqual(toPixelLook(null), DEFAULT_PIXEL_LOOK);
     assert.deepEqual(toPixelLook({ hair: 'afro' }), { ...DEFAULT_PIXEL_LOOK, hair: 'afro' });
+    assert.equal(toPixelLook({ outfit: 'shirt-tie' }).outfit, 'flannel');
   });
 });
