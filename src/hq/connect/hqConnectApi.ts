@@ -1,5 +1,6 @@
 /** Thin fetch wrappers for /connect. Cookies carry the session; writes send the CSRF header. */
 import { HQ_CLIENT_BRAND } from '../hqBrand.ts';
+import type { MooncrewReportedStatus } from '../../dev-hq/exec-slice/mooncrewOfficeBridge.ts';
 
 export interface HqAgentSummary {
   id: string;
@@ -7,6 +8,9 @@ export interface HqAgentSummary {
   toolKind: string;
   appearance: Record<string, string> | null;
   character?: string | null;
+  reportedStatus?: MooncrewReportedStatus | null;
+  appearanceProposal?: unknown;
+  progress?: { lastActiveDay: string | null } | null;
 }
 
 export type HqLoadState =

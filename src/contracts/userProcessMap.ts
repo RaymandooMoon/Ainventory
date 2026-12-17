@@ -1914,6 +1914,7 @@ export const USER_PROCESS_MAP: readonly UserProcessJourney[] = Object.freeze([
       triggerLabelKo: 'HQ_ENABLED=1 워크스페이스 소유자가 AI별 MCP 토큰을 한 번 발급받아 Claude·Cursor 등에 붙여 넣음',
     },
     steps: [
+      '/hq/ 연결 화면은 퀘스트 3단계(D3 픽셀 시안 2): ① 도구 고르기(ChatGPT는 준비 중) → ② 키 받기 후 그 도구용 한 줄을 복사·열기 → ③ AI가 처음 상태를 알리거나 일을 하면 10초 안에 "출근 완료"로 바뀜',
       'POST /api/hq/v1/workspaces/:workspaceId/agents/:agentId/token → hqa_ 토큰 1회 표시(no-store), 재발급 시 이전 토큰 폐기',
       'AI가 POST /api/hq/v1/mcp (Bearer)로 office_choose_appearance 호출 → 파츠 카탈로그 검증 후 제안 저장 → 사용자가 POST /api/hq/v1/workspaces/:workspaceId/agents/:agentId/appearance/accept로 확정(첫 선택 무료, 무료 재선택 1회, 이후 잠김)',
       'office_report_usage(일별 누적·범위 검증) 또는 커넥터(POST /api/hq/v1/workspaces/:workspaceId/connectors, 관리자 키 AES-256-GCM 암호화)로 사용량 수집 → GET /api/hq/v1/workspaces/:workspaceId/usage',
@@ -1951,14 +1952,16 @@ export const USER_PROCESS_MAP: readonly UserProcessJourney[] = Object.freeze([
       'src/hq/connect/ConnectPage.tsx',
       'src/hq/connect/connectSnippets.ts',
       'src/hq/connect/hqConnectApi.ts',
+      'src/hq/connect/ConnectQuest.tsx',
+      'src/hq/connect/connectQuest.ts',
       'src/hq/hqCopy.ts',
       'src/hq/avatar/avatarCatalog.ts',
       'src/hq/avatar/avatarCompositor.ts',
     ],
     coverage: {
-      e2e: [],
+      e2e: ['tests/e2e/hq-connect-quest.spec.ts'],
       api: ['tests/api/hqConnect.test.ts', 'tests/api/hqAgentStatus.test.ts'],
-      unit: ['tests/unit/hqUsageCollectors.test.ts', 'tests/unit/hqAvatarCatalog.test.ts', 'tests/unit/officeExecutorTenantGuard.test.ts', 'tests/unit/hqConnectSnippets.test.ts', 'tests/unit/hqAvatarCompositor.test.ts'],
+      unit: ['tests/unit/hqConnectQuest.test.ts', 'tests/unit/hqUsageCollectors.test.ts', 'tests/unit/hqAvatarCatalog.test.ts', 'tests/unit/officeExecutorTenantGuard.test.ts', 'tests/unit/hqConnectSnippets.test.ts', 'tests/unit/hqAvatarCompositor.test.ts'],
     },
   },
   {
