@@ -2037,6 +2037,14 @@ export const USER_PROCESS_MAP: readonly UserProcessJourney[] = Object.freeze([
       'src/hq/charm/CharmPage.tsx',
       'src/hq/charm/charmViews.tsx',
       'src/hq/charm/CharmFigure.tsx',
+      'src/hq/avatar/PixelAvatar.tsx',
+      'src/hq/avatar/pixelAvatar.ts',
+      'src/hq/avatar/pixelCanvas.ts',
+      'src/hq/avatar/pixelRig.ts',
+      'src/hq/avatar/pixelBody.ts',
+      'src/hq/avatar/pixelOutfits.ts',
+      'src/hq/avatar/pixelHair.ts',
+      'src/hq/avatar/pixelAccessory.ts',
       'src/hq/charm/useCharmGestures.ts',
       'src/hq/charm/charmModel.ts',
       'src/hq/charm/charmCopy.ts',
@@ -2048,7 +2056,7 @@ export const USER_PROCESS_MAP: readonly UserProcessJourney[] = Object.freeze([
     coverage: {
       e2e: ['tests/e2e/hq-charm-flag.spec.ts'],
       api: ['tests/api/hqConnect.test.ts', 'tests/api/hqAccounts.test.ts', 'tests/api/hqAgentProgress.test.ts'],
-      unit: ['tests/unit/hqCharmModel.test.ts', 'tests/unit/hqView.test.ts'],
+      unit: ['tests/unit/hqCharmModel.test.ts', 'tests/unit/hqView.test.ts', 'tests/unit/hqPixelAvatar.test.ts'],
     },
   },
   {

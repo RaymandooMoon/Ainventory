@@ -9,7 +9,7 @@ import type { HqLang } from '../hqCopy.ts';
 import { charmDecisionError, decideCharmApproval, loadCharmData } from './charmApi.ts';
 import type { CharmData, CharmDecisionError, CharmLoadState } from './charmApi.ts';
 import { CHARM_COPY, charmBubble, charmStateLabel } from './charmCopy.ts';
-import { buildCharmActivity, computeCharmProgress, deriveCharmMood, outfitTone, wrapCharmIndex } from './charmModel.ts';
+import { buildCharmActivity, computeCharmProgress, deriveCharmMood, wrapCharmIndex } from './charmModel.ts';
 import type { CharmReaction } from './charmModel.ts';
 import { CharmFigure } from './CharmFigure.tsx';
 import { CharmActivity, CharmApprovalCard, CharmHeader, CharmLookCard, CharmOffice, CharmRoster } from './charmViews.tsx';
@@ -77,7 +77,7 @@ function CharmStage({ data, lang, now, onChanged }: { data: CharmData; lang: HqL
   useEffect(() => {
     if (approvalId) void triggerHaptic('warning');
   }, [approvalId]);
-  const progress = useMemo(() => computeCharmProgress({ agentId: agent.id, audit: data.audit, usage: data.usage, now, lifetime: agent.progress }), [agent.id, data, now]);
+  const progress = useMemo(() => computeCharmProgress({ agentId: agent.id, audit: data.audit, usage: data.usage, now, lifetime: agent.progress }), [agent.id, agent.progress, data, now]);
   const activity = useMemo(() => buildCharmActivity(data.audit, agent.id), [agent.id, data.audit]);
   const pick = (i: number) => {
     setIndex(i);
@@ -106,7 +106,7 @@ function CharmStage({ data, lang, now, onChanged }: { data: CharmData; lang: HqL
       <div className={`hq-charm-stage is-${mood.state.toLowerCase()}`} data-testid="hq-charm-stage" data-state={mood.state} {...gestures.stageHandlers}>
         <span className="hq-charm-chip">{charmStateLabel(lang, mood.state)}</span>
         <p className="hq-charm-speech" aria-live="polite">{charmBubble(lang, mood, reaction)}</p>
-        <CharmFigure pose={mood.pose} tone={outfitTone(agent.appearance)} gaze={gestures.gaze} reaction={reaction} costSpike={mood.costSpike} label={agent.displayName} />
+        <CharmFigure pose={mood.pose} appearance={agent.appearance} gaze={gestures.gaze} reaction={reaction} costSpike={mood.costSpike} label={agent.displayName} />
         {gestures.needsMotionPermission ? (
           <button type="button" className="hq-charm-pill-btn hq-charm-tilt" onClick={gestures.requestMotion}>{t.tiltOn}</button>
         ) : null}
