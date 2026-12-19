@@ -1,0 +1,92 @@
+// [UPM-HQ-04] Per-AI progress counter: level and streak survive the 7-day audit retention
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { hqClient, mcpClient, startHqServer, toolCall } from './hqTestHarness.ts';
+import type { Json } from './hqTestHarness.ts';
+import { recordHqAgentActivity } from '../../server/hq/hqAgentProgress.js';
+
+async function setupAgent(base: string) {
+  const call = hqClient(base);
+  const wsId = (await call('POST', '/auth/mock', { subject: 'owner' })).json.workspace.id as string;
+  const agent = (await call('POST', `/workspaces/${wsId}/agents`, { displayName: 'Claude', toolKind: 'claude' })).json.agent;
+  const token = (await call('POST', `/workspaces/${wsId}/agents/${agent.id}/token`, {})).json.token;
+  return { call, wsId, agentId: agent.id as string, mcp: mcpClient(base, token) };
+}
+
+const progressOf = async (call: ReturnType<typeof hqClient>, wsId: string) =>
+  ((await call('GET', `/workspaces/${wsId}/agents`)).json.agents as Json[])[0].progress;
+
+test('[UPM-HQ-04] approval requests count as tasks; usage reports mark an active day; status does not', async () => {
+  const hq = await startHqServer();
+  try {
+    const { call, wsId, mcp } = await setupAgent(hq.base);
+    assert.deepEqual(await progressOf(call, wsId), { tasksTotal: 0, streakDays: 0, bestStreak: 0, lastActiveDay: null });
+
+    await mcp('tools/call', toolCall('office_set_status', { status: 'working' }));
+    assert.equal((await progressOf(call, wsId)).lastActiveDay, null, 'a status update is not activity');
+
+    await mcp('tools/call', toolCall('office_report_usage', { tokensIn: 10, tokensOut: 5 }));
+    const afterUsage = await progressOf(call, wsId);
+    assert.equal(afterUsage.tasksTotal, 0);
+    assert.equal(afterUsage.streakDays, 1);
+
+    await mcp('tools/call', toolCall('office_request_approval', { title: 'Deploy?' }));
+    await mcp('tools/call', toolCall('office_request_approval', { title: 'Merge?' }));
+    const bad = await mcp('tools/call', toolCall('office_request_approval', { title: '' }));
+    assert.equal(bad.json.result.isError, true);
+    const after = await progressOf(call, wsId);
+    assert.equal(after.tasksTotal, 2, 'only successful calls count');
+    assert.equal(after.streakDays, 1);
+    assert.match(after.lastActiveDay, /^\d{4}-\d{2}-\d{2}$/);
+
+    const exported = (await call('GET', '/account/export')).json;
+    const ws = exported.export?.workspaces?.[0] ?? exported.workspaces?.[0];
+    assert.equal(ws.agentProgress[0].tasks_total, 2);
+  } finally {
+    await hq.close();
+  }
+});
+
+test('[UPM-HQ-04] the streak grows on consecutive days, resets after a gap and keeps the best', async () => {
+  const hq = await startHqServer();
+  try {
+    const { call, wsId, agentId } = await setupAgent(hq.base);
+    const at = (day: string) => new Date(`${day}T12:00:00.000Z`);
+    const record = (day: string, task = true) => recordHqAgentActivity(hq.db, { workspaceId: wsId, agentId, task }, at(day));
+
+    await record('2026-12-01');
+    await record('2026-12-01');
+    await record('2026-12-02', false);
+    await record('2026-12-03');
+    let p = await progressOf(call, wsId);
+    assert.deepEqual(p, { tasksTotal: 3, streakDays: 3, bestStreak: 3, lastActiveDay: '2026-12-03' });
+
+    await record('2026-12-02');
+    p = await progressOf(call, wsId);
+    assert.equal(p.streakDays, 3, 'a late, older event never breaks the streak');
+    assert.equal(p.lastActiveDay, '2026-12-03');
+    assert.equal(p.tasksTotal, 4);
+
+    await record('2026-12-10');
+    p = await progressOf(call, wsId);
+    assert.deepEqual(p, { tasksTotal: 5, streakDays: 1, bestStreak: 3, lastActiveDay: '2026-12-10' });
+  } finally {
+    await hq.close();
+  }
+});
+
+test('[UPM-HQ-04] a counter never moves to another workspace and is removed with the account', async () => {
+  const hq = await startHqServer();
+  try {
+    const { call, wsId, agentId } = await setupAgent(hq.base);
+    await recordHqAgentActivity(hq.db, { workspaceId: wsId, agentId, task: true });
+    await recordHqAgentActivity(hq.db, { workspaceId: 'ws_other', agentId, task: true });
+    assert.equal((await progressOf(call, wsId)).tasksTotal, 1);
+
+    assert.equal((await call('DELETE', '/account', { confirm: 'DELETE' })).status, 200);
+    const left = await hq.db.prepare('SELECT COUNT(*) AS n FROM hq_agent_progress').get();
+    assert.equal(Number(left.n), 0);
+  } finally {
+    await hq.close();
+  }
+});

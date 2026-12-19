@@ -1578,7 +1578,7 @@
       "files": {
         "jpg": ".stitch/designs/hq-pix-connect-1-stitch-art.jpg"
       },
-      "status": "awaiting-selection"
+      "status": "rejected"
     },
     "hq-pix-connect-1-stitch": {
       "id": "30051f1805f04ce0b8a1fc82cec7c033",
@@ -1595,7 +1595,7 @@
         "png": ".stitch/designs/hq-pix-connect-1-stitch.png",
         "html": ".stitch/designs/hq-pix-connect-1-stitch.html"
       },
-      "status": "awaiting-selection"
+      "status": "rejected"
     },
     "hq-pix-connect-2-stitch-art": {
       "id": "e95dbd00202449b4b67e6f79f105a75a",
@@ -1611,7 +1611,8 @@
       "files": {
         "jpg": ".stitch/designs/hq-pix-connect-2-stitch-art.jpg"
       },
-      "status": "awaiting-selection"
+      "status": "selected",
+      "selectionNote": "2026-12-17 의장님 선택: D3=2, D8=3+4 (3의 파츠 목록을 4의 레이어 구조로)"
     },
     "hq-pix-connect-2-stitch": {
       "id": "cc550b081e754785a88df3387e304f34",
@@ -1628,7 +1629,8 @@
         "png": ".stitch/designs/hq-pix-connect-2-stitch.png",
         "html": ".stitch/designs/hq-pix-connect-2-stitch.html"
       },
-      "status": "awaiting-selection"
+      "status": "selected",
+      "selectionNote": "2026-12-17 의장님 선택: D3=2, D8=3+4 (3의 파츠 목록을 4의 레이어 구조로)"
     },
     "hq-pix-parts-1-stitch": {
       "id": "82dcf00887f441dea295a909fee3eead",
@@ -1645,7 +1647,8 @@
         "png": ".stitch/designs/hq-pix-parts-1-stitch.png",
         "html": ".stitch/designs/hq-pix-parts-1-stitch.html"
       },
-      "status": "awaiting-selection"
+      "status": "selected",
+      "selectionNote": "2026-12-17 의장님 선택: D3=2, D8=3+4 (3의 파츠 목록을 4의 레이어 구조로)"
     },
     "hq-pix-parts-2-stitch-art": {
       "id": "a43e72b28c2c4467911361c14b3c5618",
@@ -1661,7 +1664,8 @@
       "files": {
         "jpg": ".stitch/designs/hq-pix-parts-2-stitch-art.jpg"
       },
-      "status": "awaiting-selection"
+      "status": "selected",
+      "selectionNote": "2026-12-17 의장님 선택: D3=2, D8=3+4 (3의 파츠 목록을 4의 레이어 구조로)"
     },
     "hq-pix-parts-2-stitch": {
       "id": "94a5e244d7854932a68abcd77d249d52",
@@ -1678,7 +1682,8 @@
         "png": ".stitch/designs/hq-pix-parts-2-stitch.png",
         "html": ".stitch/designs/hq-pix-parts-2-stitch.html"
       },
-      "status": "awaiting-selection"
+      "status": "selected",
+      "selectionNote": "2026-12-17 의장님 선택: D3=2, D8=3+4 (3의 파츠 목록을 4의 레이어 구조로)"
     },
     "wardrobe-empty-state-variant-a": {
       "id": "74120c17d6f14175a161434cc6972490",

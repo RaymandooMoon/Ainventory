@@ -1,6 +1,6 @@
 /** Fetch wrappers for the Charm view. Cookies carry the session; writes send the CSRF header. */
 import { HQ_CLIENT_BRAND } from '../hqBrand.ts';
-import type { CharmApproval, CharmAuditEntry, CharmReportedStatus, CharmUsageRow } from './charmModel.ts';
+import type { CharmApproval, CharmAuditEntry, CharmLifetimeProgress, CharmReportedStatus, CharmUsageRow } from './charmModel.ts';
 
 export interface CharmAgent {
   id: string;
@@ -9,6 +9,7 @@ export interface CharmAgent {
   appearance: Record<string, string> | null;
   appearanceReason: string | null;
   reportedStatus?: CharmReportedStatus | null;
+  progress?: CharmLifetimeProgress | null;
 }
 
 export interface CharmData {

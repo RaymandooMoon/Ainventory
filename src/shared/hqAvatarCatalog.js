@@ -24,12 +24,12 @@ export const HQ_AVATAR_CATALOG = Object.freeze({
   outfit: Object.freeze([
     part('hoodie', 'Hoodie', '후드티', ['relaxed', 'builder']),
     part('blazer', 'Blazer', '블레이저', ['formal', 'strategic']),
-    part('knit', 'Knit sweater', '니트', ['warm', 'thoughtful']),
-    part('overalls', 'Work overalls', '작업복', ['hands-on', 'maker']),
+    part('cardigan', 'Cardigan', '카디건', ['warm', 'thoughtful']),
+    part('apron', 'Work apron', '앞치마', ['hands-on', 'maker']),
     part('lab-coat', 'Lab coat', '실험 가운', ['analytical', 'research']),
     part('turtleneck', 'Turtleneck', '터틀넥', ['minimal', 'design']),
-    part('track-jacket', 'Track jacket', '트랙 재킷', ['fast', 'energetic']),
-    part('shirt-tie', 'Shirt and tie', '셔츠와 넥타이', ['precise', 'formal']),
+    part('varsity', 'Varsity jacket', '바시티 재킷', ['fast', 'energetic']),
+    part('flannel', 'Flannel shirt', '플란넬 셔츠', ['steady', 'rugged']),
   ]),
   hair: Object.freeze([
     part('buzz', 'Buzz cut', '버즈컷', ['direct']),
@@ -51,6 +51,24 @@ export const HQ_AVATAR_CATALOG = Object.freeze({
   ]),
 });
 
+/**
+ * Part ids renamed on 2026-12-17 (decision D8: mockup 3's outfit names). Looks
+ * saved or proposed with an old id still validate and come back with the new id.
+ */
+export const HQ_AVATAR_LEGACY_IDS = Object.freeze({
+  outfit: Object.freeze({ knit: 'cardigan', overalls: 'apron', 'track-jacket': 'varsity', 'shirt-tie': 'flannel' }),
+});
+
+/**
+ * Maps a renamed part id to its current id; other ids pass through unchanged.
+ * @param {HqAvatarLayer} layer
+ * @param {string} id
+ */
+export function normalizeHqPartId(layer, id) {
+  const legacy = /** @type {Record<string, Record<string, string>>} */ (HQ_AVATAR_LEGACY_IDS)[layer];
+  return (legacy && Object.hasOwn(legacy, id) ? legacy[id] : id);
+}
+
 const PART_IDS = Object.freeze(
   Object.fromEntries(HQ_AVATAR_LAYERS.map((layer) => [layer, new Set(HQ_AVATAR_CATALOG[layer].map((p) => p.id))]))
 );
@@ -66,7 +84,7 @@ export function validateHqAppearance(input) {
   }
   const appearance = {};
   for (const layer of HQ_AVATAR_LAYERS) {
-    const value = String(input[layer] ?? '');
+    const value = normalizeHqPartId(layer, String(input[layer] ?? ''));
     if (!PART_IDS[layer].has(value)) return { ok: false, error: `APPEARANCE_UNKNOWN_${layer.toUpperCase()}` };
     appearance[layer] = value;
   }

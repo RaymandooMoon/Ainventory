@@ -74,7 +74,7 @@ test('[UPM-HQ-02] AI proposes its own look; the user accepts; a free user re-cho
 
     await propose({ ...LOOK, outfit: 'blazer' });
     assert.equal((await accept()).json.verdict.reason, 'BETA_RECHOOSE');
-    await propose({ ...LOOK, outfit: 'knit' });
+    await propose({ ...LOOK, outfit: 'cardigan' });
     const locked = await accept();
     assert.equal(locked.status, 403);
     assert.equal(locked.json.error, 'HQ_APPEARANCE_LOCKED');

@@ -50,6 +50,13 @@ export interface CharmReportedStatus {
   updatedAt: string;
 }
 
+/** Server-side lifetime counter (`agents[].progress`); survives the 7-day audit retention. */
+export interface CharmLifetimeProgress {
+  tasksTotal: number;
+  streakDays: number;
+  lastActiveDay: string | null;
+}
+
 export interface CharmProgress {
   tasks: number;
   streakDays: number;
@@ -149,21 +156,30 @@ function streakEndingNow(activeDays: ReadonlySet<string>, now: Date): number {
   return streak;
 }
 
+/** A stored streak still counts if its last active day is today or yesterday. */
+function liveLifetimeStreak(lifetime: CharmLifetimeProgress | null | undefined, now: Date): number {
+  if (!lifetime?.lastActiveDay) return 0;
+  const yesterday = utcDay(new Date(now.getTime() - DAY_MS));
+  return lifetime.lastActiveDay >= yesterday ? lifetime.streakDays : 0;
+}
+
 export function computeCharmProgress(input: {
   agentId: string;
   audit: readonly CharmAuditEntry[];
   usage: readonly CharmUsageRow[];
   now: Date;
+  lifetime?: CharmLifetimeProgress | null;
 }): CharmProgress {
   const own = input.audit.filter((entry) => entry.actor === input.agentId);
   const activeDays = new Set([
     ...own.map((entry) => entry.at.slice(0, 10)),
     ...input.usage.filter((row) => row.agentId === input.agentId).map((row) => row.day),
   ]);
-  const streakDays = streakEndingNow(activeDays, input.now);
-  const level = computeLevelFromXp(own.length * XP_PER_TASK + streakDays * XP_PER_STREAK_DAY);
+  const streakDays = Math.max(streakEndingNow(activeDays, input.now), liveLifetimeStreak(input.lifetime, input.now));
+  const tasks = Math.max(own.length, input.lifetime?.tasksTotal ?? 0);
+  const level = computeLevelFromXp(tasks * XP_PER_TASK + streakDays * XP_PER_STREAK_DAY);
   return {
-    tasks: own.length,
+    tasks,
     streakDays,
     level: level.level,
     progressPct: level.progressPct,

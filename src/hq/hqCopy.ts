@@ -31,6 +31,19 @@ const EN = {
   openOffice: 'See your office',
   openCastingStudio: 'Avatar Studio (up to 3)',
   firstHireCta: 'Add AI & pick avatars',
+  beta: 'Beta',
+  onTheWay: 'Your AI is on its way',
+  questTitle: 'Quest: connect {name}',
+  stepPick: 'Pick your tool',
+  stepPaste: 'Paste this once',
+  stepHello: 'Say hi',
+  helloHint: 'Ask {tool}: “Clock in at Mooncrew.”',
+  helloDone: '{name} clocked in.',
+  toolSoon: 'soon',
+  legendWorking: 'Working',
+  legendBreak: 'Break',
+  legendBlocked: 'Blocked',
+  legendOffline: 'Offline',
 } as const;
 
 export type HqCopyKey = keyof typeof EN;
@@ -60,6 +73,19 @@ const KO: Record<HqCopyKey, string> = {
   openOffice: '내 사무실 보기',
   openCastingStudio: '아바타 스튜디오 (최대 3명)',
   firstHireCta: '동료 추가 · 아바타 고르기',
+  beta: '베타',
+  onTheWay: 'AI가 출근하는 중',
+  questTitle: '퀘스트: {name} 연결하기',
+  stepPick: '도구 고르기',
+  stepPaste: '이걸 한 번 붙여 넣기',
+  stepHello: '인사하기',
+  helloHint: '{tool}에게 “Mooncrew에 출근해”라고 말해 보세요.',
+  helloDone: '{name} 출근 완료.',
+  toolSoon: '준비 중',
+  legendWorking: '일하는 중',
+  legendBreak: '쉬는 중',
+  legendBlocked: '막힘',
+  legendOffline: '오프라인',
 };
 
 export const HQ_COPY: Readonly<Record<HqLang, Readonly<Record<HqCopyKey, string>>>> = Object.freeze({ en: EN, ko: KO });

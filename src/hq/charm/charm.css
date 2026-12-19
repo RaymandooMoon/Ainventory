@@ -44,13 +44,16 @@
 .is-alert .hq-charm-chip::before { background: var(--alert); }
 .is-working .hq-charm-chip::before { background: var(--ink); }
 .hq-charm-speech { position: absolute; top: 8px; right: 8px; max-width: 55%; margin: 0; padding: 12px 16px; border-radius: 16px 16px 4px 16px; background: var(--ink); color: #fff; font-size: 14px; }
-.hq-charm-figure { width: 200px; height: 300px; transition: transform 0.2s ease; }
+.hq-charm-figure { position: relative; display: inline-block; width: 192px; height: 288px; transition: transform 0.2s ease; }
+.hq-charm-figure-lean { transition: transform 0.2s ease; }
+.hq-pixel-avatar { display: block; image-rendering: pixelated; }
+.hq-charm-wallet { position: absolute; right: -12px; bottom: 48px; width: 40px; height: 32px; image-rendering: pixelated; }
 .hq-charm-figure.is-pet { transform: translateY(-8px); }
 .hq-charm-figure.is-shake { animation: hq-charm-jolt 0.3s ease 2; }
 .hq-charm-tilt { position: absolute; right: 8px; bottom: 8px; }
 @keyframes hq-charm-jolt { 25% { transform: translateX(-6px); } 75% { transform: translateX(6px); } }
 @media (prefers-reduced-motion: reduce) {
-  .hq-charm-figure, .hq-charm-figure.is-shake { transition: none; animation: none; }
+  .hq-charm-figure, .hq-charm-figure.is-shake, .hq-charm-figure-lean { transition: none; animation: none; }
 }
 
 .hq-charm-dots { display: flex; justify-content: center; gap: 8px; padding: 8px 0 16px; }
@@ -87,6 +90,7 @@
 .hq-charm-office-desk { width: 100%; padding: 16px 8px; border-radius: 20px; border: 1px solid var(--line); background: #fff; text-align: center; color: var(--ink); }
 .hq-charm-office-desk.is-alert { border-color: var(--alert); }
 .hq-charm-office-desk .hq-charm-figure { width: 96px; height: 144px; }
+.hq-charm-office-desk .hq-charm-wallet { right: -8px; bottom: 24px; width: 20px; height: 16px; }
 .hq-charm-office-desk strong, .hq-charm-office-desk small { display: block; }
 .hq-charm-office-desk small { color: var(--ink3); font-size: 12px; }
 .hq-charm-link { display: block; min-height: 44px; margin: 4px auto 0; padding: 0 16px; border: 0; background: none; color: var(--ink2); font-size: 14px; text-decoration: underline; text-underline-offset: 3px; }

@@ -102,6 +102,7 @@
 - 운영 변수 7개를 시크릿 체크리스트에 pending으로 올렸습니다(HQ GitHub·Google OAuth 4개, 가입 스위치 2개, `VITE_HQ_CHARM`).
 - 검증: verify:quick 876/876, HQ API·단위 49/49. security-reviewer PASS(MEDIUM 2·LOW 4 중 5건 반영, 1건 수용), pr-test-analyzer UPM-HQ-01 PASS(빠진 테스트 보강).
 - 주의: 참 뷰의 해금·연속 일수는 감사 로그로 계산하므로, 보관 기간 7일이 지나면 줄어듭니다. 공개 전에 AI별 누적 카운터를 따로 두어야 합니다.
+  → 2026-12-17 해결: AI별 누적 카운터 `hq_agent_progress`(일 누계·연속·최고 연속)를 MCP 도구 호출 때 갱신하고, 참 뷰는 감사 로그 값과 큰 쪽을 씁니다. 내보내기·계정 삭제에 포함.
 
 ### I — 법무·신뢰 (초안 완료, 게시 안 함)
 - `docs/legal/hq/`: 개인정보처리방침 한·영, 이용약관 한·영, Play 데이터 보안 양식 답변, 코드 기준 데이터 목록(README).
@@ -116,10 +117,14 @@
 - D7: 미리보기 수동 배포 워크플로(머지 뒤 실행).
 - D3·D8: Stitch 키 대기. D4·D5·D10: 이미 기본값.
 
+### 의장님 결정 반영 (12/17)
+- D3 시안 2: `/hq/` 연결 화면을 퀘스트 3단계(도구 고르기 → 붙여넣기 → AI 출근 인사)로. 단위 7개, E2E 2개 뷰포트 통과.
+- D8 시안 3+4: `src/hq/avatar/pixel*.ts`가 카탈로그 파츠(피부 4·의상 8·헤어 8·소품 6 × 포즈 6)를 32×48 레이어로 그리고, 참 뷰 캐릭터를 `PixelAvatar`로 교체.
+
 ## 다음 할 일
 1. PR #83 리뷰 후 머지(D2) → 완료 (PR #85까지 `main` 머지)
-2. Stitch 키가 생기면 /connect 시안 비교(D3)와 파츠 그림(D8) → 픽셀 시안 생성 완료, 선택 대기
-3. F 남은 일: 참 뷰 누적 카운터, 실제 파츠 그림, 실시간 연결
+2. Stitch 키가 생기면 /connect 시안 비교(D3)와 파츠 그림(D8) → 완료 (12/17 D3=시안 2 퀘스트형 /connect, D8=3+4 코드로 그린 32×48 픽셀 아바타)
+3. F 남은 일: 실시간 연결 (누적 카운터·픽셀 파츠 그림은 2026-12-17 완료)
 4. Mooncrew 실시간 워커(`workers/hq-realtime`) 배포 및 `HQ_REALTIME_ORIGIN` · `HQ_DO_INTERNAL_SIGNING_KEY` 양쪽 동기화 (Cloud Run 측 `HQ_ENABLED=1` · `HQ_CLIENT_IP_HOPS=2` · `HQ_PUBLIC_ORIGIN` 및 시크릿 4종은 2026-12-12 활성화 완료)
 5. GitHub Actions Variables에 `HQ_ENABLED=1` 등록(15분 정리 스케줄러 자동 생성용) 및 Google OAuth 리디렉션 URI(`https://ainvtry.com/api/hq/v1/auth/google/callback`) 확인
 

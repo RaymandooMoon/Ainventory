@@ -19,6 +19,7 @@ const WORKSPACE_CHILD_TABLES = Object.freeze([
   'hq_approvals',
   'hq_agent_status',
   'hq_agent_character',
+  'hq_agent_progress',
 ]);
 
 async function ownedWorkspaceIds(db, userId) {
@@ -38,15 +39,18 @@ async function exportWorkspace(db, workspaceId) {
   const connectors = await db
     .prepare('SELECT provider, masked_prefix, created_at FROM hq_connector_credentials WHERE workspace_id = ?')
     .all(workspaceId);
-  const [agentStatus, agentCharacters, approvals, members] = await Promise.all([
+  const [agentStatus, agentCharacters, agentProgress, approvals, members] = await Promise.all([
     db.prepare('SELECT agent_id, status, note, updated_at FROM hq_agent_status WHERE workspace_id = ?').all(workspaceId),
     db.prepare('SELECT agent_id, character_key, updated_at FROM hq_agent_character WHERE workspace_id = ?').all(workspaceId),
+    db
+      .prepare('SELECT agent_id, tasks_total, streak_days, best_streak, last_active_day, updated_at FROM hq_agent_progress WHERE workspace_id = ?')
+      .all(workspaceId),
     db
       .prepare('SELECT id, agent_id, title, detail, status, decision_note, created_at, decided_at FROM hq_approvals WHERE workspace_id = ? ORDER BY created_at ASC')
       .all(workspaceId),
     db.prepare('SELECT user_id, role, created_at FROM hq_members WHERE workspace_id = ?').all(workspaceId),
   ]);
-  return { workspace, agents, agentStatus, agentCharacters, approvals, members, entitlements, usage, audit, connectors };
+  return { workspace, agents, agentStatus, agentCharacters, agentProgress, approvals, members, entitlements, usage, audit, connectors };
 }
 
 export async function exportHqAccount(db, userId, now = new Date()) {
