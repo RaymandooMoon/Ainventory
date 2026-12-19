@@ -660,6 +660,8 @@ function drawIndependentIsoChair(
   ctx.restore();
 }
 
+let shellLayer: CanvasRenderingContext2D | null = null;
+
 function draw16TileLayer(
   ctx: CanvasRenderingContext2D,
   shellKey: string,
@@ -669,8 +671,40 @@ function draw16TileLayer(
   alpha: number
 ): void {
   if (alpha <= 0.005) return;
+  // Only translucent shells need isolation from their own preview and tile overlaps.
+  if (alpha < 1 && !shellLayer) {
+    shellLayer = ctx.canvas.ownerDocument?.createElement('canvas').getContext('2d') ?? null;
+  }
+  if (alpha >= 1 || !shellLayer || shellLayer.isContextLost?.()) {
+    ctx.save();
+    ctx.globalAlpha *= Math.min(1, alpha);
+    paintShellTiles(ctx, shellKey, tf, vpW, vpH);
+    ctx.restore();
+    return;
+  }
+  const layer = shellLayer.canvas;
+  if (layer.width !== ctx.canvas.width) layer.width = ctx.canvas.width;
+  if (layer.height !== ctx.canvas.height) layer.height = ctx.canvas.height;
+  shellLayer.resetTransform();
+  shellLayer.clearRect(0, 0, layer.width, layer.height);
+  // Rasterize with the caller’s DPR, then copy backing pixels 1:1 under its clip.
+  shellLayer.setTransform(ctx.getTransform());
+  paintShellTiles(shellLayer, shellKey, tf, vpW, vpH);
+
   ctx.save();
-  ctx.globalAlpha = Math.max(0, Math.min(1, alpha));
+  ctx.resetTransform();
+  ctx.globalAlpha *= alpha;
+  ctx.drawImage(layer, 0, 0);
+  ctx.restore();
+}
+
+function paintShellTiles(
+  ctx: CanvasRenderingContext2D,
+  shellKey: string,
+  tf: StageDrawTransform,
+  vpW: number,
+  vpH: number
+): void {
   ctx.imageSmoothingEnabled = true;
   ctx.imageSmoothingQuality = 'high';
 
@@ -692,7 +726,6 @@ function draw16TileLayer(
       ctx.drawImage(tileImg, tx, ty, tileW + 0.6, tileH + 0.6);
     }
   }
-  ctx.restore();
 }
 
 interface LabelRect {
@@ -978,7 +1011,7 @@ export function renderIsometricModularHqCanvas(
     ctx.arc(sx, sy, (2.1 + phase * 2.2) * tf.scale, 0, Math.PI * 2);
     ctx.fill();
   }
-  drawOfficeWeatherAndLightingOverlay(ctx, activeWeather, tf, vpW, vpH, state.elapsedSec);
+  drawOfficeWeatherAndLightingOverlay(ctx, activeWeather, tf, vpW, vpH, state.elapsedSec, noirAlpha > 0.005);
 
   // 4. Collision-Free Nameplates & Speech Bubbles
   const z = Math.max(0.78, Math.min(1.5, camera.zoom));

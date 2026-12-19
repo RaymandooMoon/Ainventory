@@ -910,6 +910,10 @@ export function pickActorOnStage(
 // Browser-side non-blocking image cache for Stage artworks + 32 Character Portraits
 const imageCache = new Map<string, HTMLImageElement>();
 
+export function usesLegacyStage(skin: DevHqSkinMode): boolean {
+  return skin !== 'pixel-tycoon' && skin !== 'clay-diorama';
+}
+
 export function getCachedStageImage(skin: DevHqSkinMode): HTMLImageElement | null {
   if (typeof Image === 'undefined') return null;
   const url = STAGE_IMAGE_URLS[skin];

@@ -13,6 +13,7 @@
  * 6. 24 Hollywood Chroma-Key Despilled Sprites + 2.5D depth-sorted foreground occlusion layers.
  */
 
+import { ensureStaffGait } from './staffGait.ts';
 import { spriteFramePaths, toActorSpriteKey, type ActorSpriteKey } from './execCrewSprites.ts';
 import type { OfficePackManifest } from '../../office-platform/officePackSchema.ts';
 import {
@@ -29,6 +30,7 @@ import {
 } from './boardroomSceneData.ts';
 import { createInitialChairEntities, loadChairSpriteBank } from './chairEntities.ts';
 import {
+  getAgentBoardroomSeat,
   createAgentFromBlueprint,
   createInitialExecutiveAgents,
   describeAgentActionLocationKo,
@@ -382,6 +384,7 @@ export function createExecScene(canvas: HTMLCanvasElement, options: ExecSuiteMou
 
   const sprites = new Map<string, HTMLImageElement>();
   function ensureSpriteFrames(key: ActorSpriteKey) {
+    ensureStaffGait(sprites, key, bpRoot);
     for (const [frame, url] of spriteFramePaths(key, bpRoot)) {
       if (sprites.has(frame)) continue;
       const image = loadImg(url);
@@ -553,6 +556,7 @@ export function createExecScene(canvas: HTMLCanvasElement, options: ExecSuiteMou
       if (existing) {
         existing.slotIndex = idx;
         Object.assign(existing.bp, nextBp);
+        if (existing.seatedInBoardroom) Object.assign(existing, getAgentBoardroomSeat(existing).seatUV);
         if (existing.roomId === 'exec-suite' && existing.activity === 'SEATED' && safeSlotType === 'exec-desk') {
           existing.u = pSpec.seatUV.u;
           existing.v = pSpec.seatUV.v;

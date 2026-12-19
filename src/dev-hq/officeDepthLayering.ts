@@ -239,10 +239,9 @@ export function drawStageFurnitureOccluder(
   ctx.closePath();
   ctx.clip();
 
-  ctx.imageSmoothingEnabled = true;
-  ctx.imageSmoothingQuality = 'high';
+  ctx.imageSmoothingEnabled = !isPixel;
+  if (!isPixel) ctx.imageSmoothingQuality = 'high';
   ctx.drawImage(stageImg, tf.drawX, tf.drawY, tf.drawW, tf.drawH);
-  void isPixel;
   ctx.restore();
 }
 
