@@ -349,7 +349,7 @@ describe('[UPM-AI-01] Wave 1 A2UI 1.0 Closet Surface Builder, Security Hardening
       assert.ok(lines < 800, `${rel} exceeded 800 lines (${lines})`);
     }
 
-    const appSrc = fs.readFileSync(path.join(ROOT, 'src/App.jsx'), 'utf8');
+    const appSrc = fs.readFileSync(path.join(ROOT, 'src/App.tsx'), 'utf8');
     assert.ok(appSrc.includes('handleTryOutfitInOutfits'));
     assert.ok(appSrc.includes('onEquipOutfitInStudio={handleTryOutfitInOutfits}'));
 

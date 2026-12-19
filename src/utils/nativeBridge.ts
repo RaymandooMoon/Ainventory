@@ -429,7 +429,7 @@ if (PUBLIC_BASE_PREFIX && typeof window !== 'undefined' && window.history) {
     const origReplaceState = window.history.replaceState.bind(window.history);
 
     // Allow direct subpath deep-links (e.g. /Ainventory/outfits?demo_vton=1 via 404.html)
-    // to match App.jsx's root-relative parseAppLocation() on initial mount, then restore prefix.
+    // to match App.tsx's root-relative parseAppLocation() on initial mount, then restore prefix.
     const initialPath = window.location.pathname || '/';
     if (initialPath.startsWith(`${PUBLIC_BASE_PREFIX}/`)) {
       const strippedPath = initialPath.slice(PUBLIC_BASE_PREFIX.length) || '/';

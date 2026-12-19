@@ -7,7 +7,7 @@
  * flagging `UPM_UPDATE_REQUIRED` ONLY when git diff introduces genuine new
  * user-facing process signals without updating `src/contracts/userProcessMap.ts`:
  *   1. New View / Modal / Sheet / Wizard / Overlay component under `src/components/`
- *   2. New app route/tab entry in `src/App.jsx` or `src/utils/appRouter.ts`
+ *   2. New app route/tab entry in `src/App.tsx` or `src/utils/appRouter.ts`
  *   3. New Express endpoint (`router.get|post|put|patch|delete`) in `server/*.js`
  *   4. New permission entry in `src/utils/accessControl.ts`
  *   5. New product telemetry event in `src/utils/productTelemetry.ts`
@@ -54,7 +54,7 @@ export function analyzeDiffForProcessSignals({
     const added = Array.isArray(lines) ? lines : [];
 
     // Signal 2: New app route or bottom tab
-    if (file === 'src/App.jsx' || file === 'src/utils/appRouter.ts') {
+    if (file === 'src/App.tsx' || file === 'src/utils/appRouter.ts') {
       for (const line of added) {
         if (/(?:activeTab\s*===\s*['"][a-z0-9_-]+['"]|path:\s*['"]\/[a-z0-9_/-]+['"])/i.test(line)) {
           signals.push({
@@ -137,7 +137,7 @@ function collectGitDiffData({ stagedOnly = true, baseRef = '' } = {}) {
 
   const watchFiles = [...addedFiles, ...modifiedFiles].filter(
     (f) =>
-      f === 'src/App.jsx' ||
+      f === 'src/App.tsx' ||
       f === 'src/utils/appRouter.ts' ||
       f === 'src/utils/accessControl.ts' ||
       f === 'src/utils/productTelemetry.ts' ||

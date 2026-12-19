@@ -58,7 +58,7 @@ describe('Wave 4 Native iOS/Android Packaging, Service Worker Push & Humanized N
     );
     assert.match(loginSrc, /appleAuth\.signIn\(\)/);
 
-    const appSrc = readRepoFile('src/App.jsx');
+    const appSrc = readRepoFile('src/App.tsx');
     assert.match(appSrc, /initNativeDeepLinkListener\(\)/);
   });
 

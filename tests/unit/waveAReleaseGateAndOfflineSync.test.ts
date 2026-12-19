@@ -233,7 +233,7 @@ describe('Wave A.1: CI/E2E Deploy Release Gate & Push Email Verdict', () => {
       },
       runJobs: allGreenJobs,
       priorDeployRuns: [],
-      changedFiles: ['src/App.jsx'],
+      changedFiles: ['src/App.tsx'],
       pathRules: DEPLOY_TARGET_PATHS.workers,
     });
     assert.equal(allowed.allow, true);
@@ -253,7 +253,7 @@ describe('Wave A.1: CI/E2E Deploy Release Gate & Push Email Verdict', () => {
       runJobs: allGreenJobs.map((j, idx) =>
         idx === 2 ? { ...j, conclusion: 'cancelled' } : j
       ),
-      changedFiles: ['src/App.jsx'],
+      changedFiles: ['src/App.tsx'],
       pathRules: DEPLOY_TARGET_PATHS.workers,
     });
     assert.equal(cancelledShard.allow, false);

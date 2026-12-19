@@ -29,7 +29,7 @@ export interface CbtFloatingCloudWidgetProps {
   lang?: 'ko' | 'en';
   theme?: 'light' | 'dark';
   activeTab?: string;
-  user?: { id?: string | number; email?: string; displayName?: string; role?: string } | null;
+  user?: { id?: string | number; email?: string | null; displayName?: string; role?: string } | null;
   marginTop?: number;
 }
 

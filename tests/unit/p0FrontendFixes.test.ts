@@ -115,9 +115,9 @@ function loadServiceWorkerSandbox(relPath: string) {
 }
 
 describe('P0 Frontend Stability, Privacy, PWA, CORS & Spec Hygiene', () => {
-  it('mounts root AppErrorBoundary in App.jsx and main.tsx with humanized KO/EN recovery and direct /api/cbt/feedback crash reporting', () => {
+  it('mounts root AppErrorBoundary in App.tsx and main.tsx with humanized KO/EN recovery and direct /api/cbt/feedback crash reporting', () => {
     const boundarySrc = readText('src/components/AppErrorBoundary.tsx');
-    const appSrc = readText('src/App.jsx');
+    const appSrc = readText('src/App.tsx');
     const mainSrc = readText('src/app/main.tsx');
 
     assert.match(boundarySrc, /localStorage\.getItem\('ainventory_lang_v1'\)/);
@@ -137,8 +137,8 @@ describe('P0 Frontend Stability, Privacy, PWA, CORS & Spec Hygiene', () => {
     assert.match(mainSrc, /<AppErrorBoundary>\s*<App \/>\s*<\/AppErrorBoundary>/);
   });
 
-  it('fixes empty-closet StatsView bug by passing activeCloset from App.jsx and prioritizing it over sample fallback', () => {
-    const appSrc = readText('src/App.jsx');
+  it('fixes empty-closet StatsView bug by passing activeCloset from App.tsx and prioritizing it over sample fallback', () => {
+    const appSrc = readText('src/App.tsx');
     const statsSrc = readText('src/components/StatsView.tsx');
 
     assert.match(appSrc, /<StatsView[\s\S]*?activeCloset=\{activeCloset\}/);

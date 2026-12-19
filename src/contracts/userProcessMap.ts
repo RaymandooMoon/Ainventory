@@ -229,7 +229,7 @@ export const USER_PROCESS_MAP: readonly UserProcessJourney[] = Object.freeze([
       apiEndpoints: ['GET /api/garments'],
     },
     sourceFiles: [
-      'src/App.jsx',
+      'src/App.tsx',
       'src/utils/accessControl.ts',
       'server/rbac.js',
       'server/routes/authLegacyAndLoginRoutes.js',

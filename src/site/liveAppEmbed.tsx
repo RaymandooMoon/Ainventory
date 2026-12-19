@@ -1,7 +1,7 @@
 import { StrictMode } from 'react';
 import '../index.css';
 import '../styles/weatherGlassSurface.css';
-import App from '../App.jsx';
+import App from '../App.tsx';
 import { setStoredLang } from '../utils/i18n.ts';
 import { applyIosSafariDocumentFlag } from '../utils/iosSafariCompat.ts';
 import { mountReactRoot } from '../utils/mountReactRoot.ts';

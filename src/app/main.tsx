@@ -4,7 +4,7 @@ import { mountReactRoot } from '../utils/mountReactRoot.ts';
 import AppErrorBoundary from '../components/AppErrorBoundary.tsx';
 import '../index.css';
 import '../styles/weatherGlassSurface.css';
-import App from '../App.jsx';
+import App from '../App.tsx';
 
 applyIosSafariDocumentFlag();
 

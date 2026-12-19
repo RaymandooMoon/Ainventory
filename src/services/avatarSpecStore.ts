@@ -2240,7 +2240,7 @@ export function useAvatarSpec(): UseAvatarSpecReturn {
 }
 
 /**
- * Bridges legacy `App.jsx` / E2E props (`skinProfile`, `bodySpec`, `user`, `personReferenceUrl`)
+ * Bridges legacy `App.tsx` / E2E props (`skinProfile`, `bodySpec`, `user`, `personReferenceUrl`)
  * with the stored `AvatarSpec` so both V2 Avatar Studio controls AND legacy actions
  * (signup `165cm / 53kg`, quick skin swatch `#8E5C40`, `#apply-body-spec-btn` `muscular`)
  * reflect 100% accurately.

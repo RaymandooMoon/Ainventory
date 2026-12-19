@@ -25,19 +25,19 @@ describe('Embedded Live Studio screen sync (Calendar tab regression guard)', () 
   });
 
   it('never remaps calendar to outfits when posting ainvtry-live-app-screen and accepts calendar in handleEmbedSync', () => {
-    const appSrc = readRepoFile('src/App.jsx');
+    const appSrc = readRepoFile('src/App.tsx');
 
     assert.ok(
       !appSrc.includes("target.key === 'calendar' || target.key === 'admin' ? 'outfits'"),
-      'App.jsx must NOT remap calendar tab to outfits when posting to parent frame'
+      'App.tsx must NOT remap calendar tab to outfits when posting to parent frame'
     );
     assert.ok(
       appSrc.includes("type: 'ainvtry-live-app-screen'") && appSrc.includes('screen: target.key'),
-      'App.jsx should post the exact target.key screen ID for embedded tabs'
+      'App.tsx should post the exact target.key screen ID for embedded tabs'
     );
     assert.ok(
       appSrc.includes("detail.screen === 'calendar'"),
-      'App.jsx handleEmbedSync must accept calendar screen sync'
+      'App.tsx handleEmbedSync must accept calendar screen sync'
     );
   });
 

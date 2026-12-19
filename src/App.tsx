@@ -1,4 +1,13 @@
-import { Suspense, lazy, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import {
+  Suspense,
+  lazy,
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 import { BarChart3, Calendar, Layers, LayoutGrid, ShieldCheck } from 'lucide-react';
 import { CARBON_DOM_CONTRACT } from './contracts/carbonDesignContract.ts';
 import { SampleImportSheet, StatusCapsule } from './components/common/AppUI.tsx';
@@ -23,10 +32,7 @@ import {
   saveStoredBodySpec,
 } from './services/parametricAvatar3D.ts';
 import { fetchServerProfileConfig } from './services/profileConfigService.ts';
-import {
-  getStoredSkinProfile,
-  saveStoredSkinProfile,
-} from './services/skinToneAnalyzer.ts';
+import { getStoredSkinProfile, saveStoredSkinProfile } from './services/skinToneAnalyzer.ts';
 import {
   FACE_MEMORY_EVENT,
   hasMemorizedFaceMetaSync,
@@ -82,10 +88,7 @@ import {
   triggerHaptic,
 } from './utils/nativeBridge.ts';
 import { subscribeOfflineSync } from './utils/offlineSync.ts';
-import {
-  clearPendingLogoFlight,
-  resolveInitialTabFromPath,
-} from './utils/logoTransition.ts';
+import { clearPendingLogoFlight, resolveInitialTabFromPath } from './utils/logoTransition.ts';
 import { applyNavOpacityCss, getStoredNavOpacity } from './utils/stageBackgroundCatalog.ts';
 import {
   bootstrapLiveWeatherSurface,
@@ -94,10 +97,7 @@ import {
   getCurrentWeatherSurfaceState,
   subscribeWeatherSurface,
 } from './utils/weatherSurfaceTheme.ts';
-import {
-  computeCircleRevealRadius,
-  runCircularThemeTransition,
-} from './utils/themeTransition.ts';
+import { computeCircleRevealRadius, runCircularThemeTransition } from './utils/themeTransition.ts';
 import {
   dismissDeviceFaceNotice,
   shouldShowFloatingDeviceFaceNotice,
@@ -123,11 +123,34 @@ import { canAccessAdminMegascansLab } from './three/megascans/megascansCatalog.t
 import './styles/inventoryRarity.css';
 import './styles/alwaysOnAi.css';
 import { fetchProgressionSnapshot } from './services/possessionCaptureService.ts';
-import { exchangeOpenRouterPkce, fetchMcpOAuthConsentRequest } from './services/alwaysOnAiService.ts';
+import {
+  exchangeOpenRouterPkce,
+  fetchMcpOAuthConsentRequest,
+} from './services/alwaysOnAiService.ts';
 import { clearCachedClosetAiHistory } from './services/closetAiHistoryStore.ts';
 import LevelUpToast from './components/progression/LevelUpToast.tsx';
 import WeatherGlassThreeHost from './components/ui/WeatherGlassThreeHost.tsx';
 import { lazyWithChunkRetry } from './utils/lazyWithChunkRetry.ts';
+import type { LooseRecord } from './types/records.ts';
+import type { UserProfile } from './contracts/carbonDesignContract.ts';
+import type { ClosetsOverview } from './services/closetService.ts';
+import type { AntiGravityCycleState, AntiGravityStateRef } from './services/antiGravityMotion.ts';
+import type { LoginPortalParticleWaveHandle } from './components/auth/LoginPortalParticleWave.tsx';
+import type { OnboardingStepKey } from './services/onboardingService.ts';
+import type { ProgressionSnapshot } from './services/possessionCaptureService.ts';
+import type { McpOAuthRequestParams } from './components/ai/McpOAuthConsentModal.tsx';
+import type { PersonalColorSeasonKey } from './services/skinToneAnalyzer.ts';
+import type { XpAwardSummary } from './services/possessionCaptureService.ts';
+import type { GarmentRecord } from './contracts/carbonDesignContract.ts';
+
+/** Signed-in account plus the loose profile fields the app reads (gender, body, contact). */
+type AppUser = UserProfile & LooseRecord;
+type AppGarment = GarmentRecord & LooseRecord;
+type TimerId = ReturnType<typeof setTimeout>;
+interface ProfileSaveOptions {
+  throwOnError?: boolean;
+}
+import { errorMessageOf } from './utils/errorDetails.ts';
 
 const LoginView = lazyWithChunkRetry(() => import('./components/LoginView.tsx'));
 const WardrobeView = lazyWithChunkRetry(() => import('./components/WardrobeView.tsx'));
@@ -141,7 +164,9 @@ const SkinToneAnalysisModal = lazyWithChunkRetry(
 const AccountSettingsSheet = lazyWithChunkRetry(
   () => import('./components/AccountSettingsSheet.tsx')
 );
-const AdminManagementView = lazyWithChunkRetry(() => import('./components/AdminManagementView.tsx'));
+const AdminManagementView = lazyWithChunkRetry(
+  () => import('./components/AdminManagementView.tsx')
+);
 const OnboardingWizardModal = lazyWithChunkRetry(
   () => import('./components/onboarding/OnboardingWizardModal.tsx')
 );
@@ -170,7 +195,7 @@ const McpOAuthConsentModal = lazyWithChunkRetry(
   () => import('./components/ai/McpOAuthConsentModal.tsx')
 );
 
-const DEFAULT_LOCAL_USER = {
+const DEFAULT_LOCAL_USER: AppUser = {
   id: 0,
   username: 'wardrobe',
   displayName: 'My Wardrobe',
@@ -300,7 +325,7 @@ export default function App() {
     return false;
   });
 
-  const [user, setUser] = useState(() =>
+  const [user, setUser] = useState<AppUser | null>(() =>
     shouldProbeSession || (isEmbedMode && initialLoc.showAuth) || isAppRouteMount
       ? null
       : DEFAULT_LOCAL_USER
@@ -311,14 +336,14 @@ export default function App() {
       !initialLoc.inviteToken &&
       (initialLoc.showAuth || (isAppRouteMount && !initialLoc.authResult))
   );
-  const [loginPortal, setLoginPortal] = useState(null);
+  const [loginPortal, setLoginPortal] = useState<LooseRecord | null>(null);
 
   const [activeTab, setActiveTab] = useState(initialLoc.tab);
   const [selectedItemId, setSelectedItemId] = useState(initialLoc.itemId);
-  const [preEquippedGarment, setPreEquippedGarment] = useState(null);
+  const [preEquippedGarment, setPreEquippedGarment] = useState<LooseRecord | null>(null);
   const [studioSessionKey, setStudioSessionKey] = useState(0);
 
-  const [closetsOverview, setClosetsOverview] = useState({
+  const [closetsOverview, setClosetsOverview] = useState<ClosetsOverview>({
     realClosets: [],
     wishlistCloset: {
       id: 0,
@@ -334,10 +359,10 @@ export default function App() {
   const [wardrobeMode, setWardrobeMode] = useState('real'); // 'real' | 'wishlist'
   const [sharedClosetModalOpen, setSharedClosetModalOpen] = useState(false);
 
-  const [garments, setGarments] = useState(() => getPrefetchedSampleGarments() || []);
-  const [wishlistGarments, setWishlistGarments] = useState([]);
+  const [garments, setGarments] = useState<AppGarment[]>(() => getPrefetchedSampleGarments() || []);
+  const [wishlistGarments, setWishlistGarments] = useState<AppGarment[]>([]);
   const [garmentsLoading, setGarmentsLoading] = useState(
-    () => !(getPrefetchedSampleGarments()?.length > 0)
+    () => !((getPrefetchedSampleGarments()?.length ?? 0) > 0)
   );
   const [refreshKey, setRefreshKey] = useState(0);
   const garmentsMutationSeqRef = useRef(0);
@@ -348,22 +373,27 @@ export default function App() {
   const [hasMemorizedFaceMeta, setHasMemorizedFaceMeta] = useState(() =>
     hasMemorizedFaceMetaSync()
   );
-  const [deviceFaceNoticeDismissedUserId, setDeviceFaceNoticeDismissedUserId] = useState(null);
+  const [deviceFaceNoticeDismissedUserId, setDeviceFaceNoticeDismissedUserId] = useState<
+    number | null
+  >(null);
   const [profileModalOpen, setProfileModalOpen] = useState(false);
   const [profileModalTab, setProfileModalTab] = useState('skin');
   const [onboardingOpen, setOnboardingOpen] = useState(false);
-  const [onboardingStep, setOnboardingStep] = useState('photo_capture');
+  const [onboardingStep, setOnboardingStep] = useState<OnboardingStepKey>('photo_capture');
 
   const [accountSheetOpen, setAccountSheetOpen] = useState(false);
   const [megascansLabOpen, setMegascansLabOpen] = useState(false);
   const [sampleImportOpen, setSampleImportOpen] = useState(false);
-  const [permissionDeniedDetail, setPermissionDeniedDetail] = useState(null);
-  const [premiumPrompt, setPremiumPrompt] = useState(null);
+  const [permissionDeniedDetail, setPermissionDeniedDetail] = useState<LooseRecord | null>(null);
+  const [premiumPrompt, setPremiumPrompt] = useState<LooseRecord | null>(null);
   const [proSubscriptionModalOpen, setProSubscriptionModalOpen] = useState(false);
-  const [careArchiveModal, setCareArchiveModal] = useState({ open: false, tab: 'care' });
+  const [careArchiveModal, setCareArchiveModal] = useState<{
+    open: boolean;
+    tab: 'care' | 'backup';
+  }>({ open: false, tab: 'care' });
   const [careArchiveMapOpen, setCareArchiveMapOpen] = useState(false);
   const [upgradingPremium, setUpgradingPremium] = useState(false);
-  const [premiumUpgradeError, setPremiumUpgradeError] = useState(null);
+  const [premiumUpgradeError, setPremiumUpgradeError] = useState<string | null>(null);
 
   const [lang, setLang] = useState(() => getStoredLang());
   const langRef = useRef(lang);
@@ -371,9 +401,9 @@ export default function App() {
     applyThemePreference(getStoredThemePreference())
   );
   const [gmpQuotaExceeded, setGmpQuotaExceeded] = useState(false);
-  const [progression, setProgression] = useState(null);
+  const [progression, setProgression] = useState<ProgressionSnapshot | null>(null);
   const [masterySheetOpen, setMasterySheetOpen] = useState(false);
-  const [recentXpAward, setRecentXpAward] = useState(null);
+  const [recentXpAward, setRecentXpAward] = useState<XpAwardSummary | null>(null);
 
   const refreshProgression = useCallback(async () => {
     if (!user || Number(user.id) <= 0 || user.isSampleDemo || isSiteDemoUser(user)) {
@@ -409,7 +439,7 @@ export default function App() {
     syncDocumentLang(lang);
   }, [lang]);
 
-  const showToast = useCallback((msg) => {
+  const showToast = useCallback((msg: string) => {
     if (msg) emitStatusCapsule(msg);
   }, []);
 
@@ -427,9 +457,13 @@ export default function App() {
   }, []);
 
   const [closetAiSheetOpen, setClosetAiSheetOpen] = useState(false);
-  const [closetAiDockMode, setClosetAiDockMode] = useState('compact');
-  const [mcpOAuthRequest, setMcpOAuthRequest] = useState(null);
-  const [liveWeatherSurface, setLiveWeatherSurface] = useState(() => getCurrentWeatherSurfaceState());
+  const [closetAiDockMode, setClosetAiDockMode] = useState<'compact' | 'expanded' | 'minimized'>(
+    'compact'
+  );
+  const [mcpOAuthRequest, setMcpOAuthRequest] = useState<McpOAuthRequestParams | null>(null);
+  const [liveWeatherSurface, setLiveWeatherSurface] = useState(() =>
+    getCurrentWeatherSurfaceState()
+  );
 
   // Phase 2 Track A & D: Handle OpenRouter PKCE callback & Remote MCP OAuth 2.1 consent redirect
   useEffect(() => {
@@ -453,12 +487,16 @@ export default function App() {
         try {
           await exchangeOpenRouterPkce(openRouterCode, openRouterState);
           showToast(
-            tx(langRef.current, 'OpenRouter 계정이 연결되었습니다.', 'OpenRouter account connected.')
+            tx(
+              langRef.current,
+              'OpenRouter 계정이 연결되었습니다.',
+              'OpenRouter account connected.'
+            )
           );
           setClosetAiSheetOpen(true);
         } catch (err) {
           showToast(
-            err?.message ||
+            errorMessageOf(err) ||
               tx(
                 langRef.current,
                 'OpenRouter 연결을 완료하지 못했습니다.',
@@ -498,21 +536,21 @@ export default function App() {
     }
   }, [user, showToast]);
 
-  const syncAccountToAvatar = useCallback((accountUser) => {
+  const syncAccountToAvatar = useCallback((accountUser: AppUser | null | undefined) => {
     if (!accountUser || accountUser.isSampleDemo) return;
     const accountGender = accountUser.gender === 'female' ? 'female' : 'male';
     const currentSkin = getStoredSkinProfile();
     const syncedSkin = saveStoredSkinProfile({
       ...currentSkin,
       skinToneHex: accountUser.skinToneHex || currentSkin.skinToneHex,
-      personalColor: accountUser.personalColor || currentSkin.personalColor,
+      personalColor: (accountUser.personalColor || currentSkin.personalColor) as
+        | PersonalColorSeasonKey
+        | undefined,
       gender: accountGender,
     });
     setSkinProfile(syncedSkin);
 
-    const syncedBody = saveStoredBodySpec(
-      deriveBodySpecFromUser(accountUser, getStoredBodySpec())
-    );
+    const syncedBody = saveStoredBodySpec(deriveBodySpecFromUser(accountUser, getStoredBodySpec()));
     setBodySpec(syncedBody);
 
     if (accountUser.handedness || accountUser.dominantHand) {
@@ -566,8 +604,7 @@ export default function App() {
             ? {
                 skinToneHex: snap.skinToneHex || currentSkin.skinToneHex,
                 personalColor: snap.personalColor || currentSkin.personalColor,
-                personalColorLabelKo:
-                  snap.personalColorLabelKo || currentSkin.personalColorLabelKo,
+                personalColorLabelKo: snap.personalColorLabelKo || currentSkin.personalColorLabelKo,
                 subTypeLabelKo: snap.subTypeLabelKo || currentSkin.subTypeLabelKo,
                 mstLevel: snap.mstLevel ?? currentSkin.mstLevel,
                 mstUndertone: snap.mstUndertone ?? currentSkin.mstUndertone,
@@ -629,7 +666,7 @@ export default function App() {
     if (!shouldProbeSession) return undefined;
 
     let cancelled = false;
-    apiFetch('/auth/me')
+    apiFetch<{ user?: AppUser }>('/auth/me')
       .then((data) => {
         if (cancelled) return;
         if (data?.user) {
@@ -800,14 +837,14 @@ export default function App() {
     stripBillingParams();
     if (!paymentKey || !orderId) return undefined;
 
-    apiFetch('/billing/confirm', {
+    apiFetch<{ user?: AppUser; [key: string]: unknown }>('/billing/confirm', {
       method: 'POST',
       body: JSON.stringify({ orderId, paymentKey, provider: 'toss_portone' }),
     })
       .then((res) => {
         if (cancelled) return;
         if (res?.user) {
-          setUser((prev) => ({ ...(prev || {}), ...res.user }));
+          setUser((prev) => ({ ...(prev || {}), ...res.user }) as AppUser);
         }
         triggerHaptic('success');
         emitStatusCapsule(
@@ -818,7 +855,7 @@ export default function App() {
         if (cancelled) return;
         triggerHaptic('warning');
         emitStatusCapsule(
-          localizeApiMessage(err?.message, lang) ||
+          localizeApiMessage(errorMessageOf(err), lang) ||
             tx(lang, '결제 승인 확인에 실패했어요.', 'Could not confirm payment.')
         );
       });
@@ -907,11 +944,11 @@ export default function App() {
         setActiveRealClosetKey((prev) => {
           const validKeys = new Set(overview.realClosets.map((c) => c.closetKey));
           if (prev && validKeys.has(prev)) return prev;
-          const stored = loadStoredRealClosetKey(user.id);
+          const stored = loadStoredRealClosetKey(user?.id);
           if (stored && validKeys.has(stored)) return stored;
           const firstShared = overview.realClosets.find((c) => c.closetType === 'shared');
           if (firstShared) return firstShared.closetKey;
-          return user.defaultCloset || overview.realClosets[0]?.closetKey || '';
+          return user?.defaultCloset || overview.realClosets[0]?.closetKey || '';
         });
       })
       .catch(() => {
@@ -1006,7 +1043,7 @@ export default function App() {
           settled = true;
           const activeLang = langRef.current;
           showToast(
-            localizeApiMessage(err?.message, activeLang) ||
+            localizeApiMessage(errorMessageOf(err), activeLang) ||
               tx(activeLang, '옷장을 불러오지 못했습니다.', 'Failed to load wardrobe.')
           );
         }
@@ -1049,7 +1086,7 @@ export default function App() {
   }, [garments, wishlistGarments, selectedItemId]);
 
   const handleApplySkinProfile = useCallback(
-    async (nextProfile, options = {}) => {
+    async (nextProfile: LooseRecord, options: ProfileSaveOptions = {}) => {
       const lockedUserGender =
         user?.genderLocked && (user.gender === 'female' || user.gender === 'male')
           ? user.gender
@@ -1099,14 +1136,17 @@ export default function App() {
       );
 
       if (user && !user.isSampleDemo) {
-        if (!hasUserPermission(user, 'btn:profile:edit') || !hasUserPermission(user, 'profile:write')) {
+        if (
+          !hasUserPermission(user, 'btn:profile:edit') ||
+          !hasUserPermission(user, 'profile:write')
+        ) {
           if (!isSiteDemoUser(user)) {
             guardUserPermission(user, 'btn:profile:edit');
             return;
           }
         } else {
           try {
-            const profileRes = await apiFetch('/auth/profile', {
+            const profileRes = await apiFetch<{ user?: AppUser }>('/auth/profile', {
               method: 'POST',
               body: JSON.stringify({
                 personal_color: saved.personalColor,
@@ -1116,7 +1156,9 @@ export default function App() {
               }),
             });
             if (profileRes?.user) {
-              setUser((prev) => (prev ? { ...prev, ...profileRes.user } : profileRes.user));
+              setUser((prev) =>
+                prev ? ({ ...prev, ...profileRes.user } as AppUser) : (profileRes.user ?? null)
+              );
             }
           } catch (err) {
             if (options?.throwOnError) throw err;
@@ -1134,15 +1176,13 @@ export default function App() {
   );
 
   const handleUpdateBodySpec = useCallback(
-    async (nextSpec, options = {}) => {
+    async (nextSpec: LooseRecord, options: ProfileSaveOptions = {}) => {
       const lockedUserGender =
         user?.genderLocked && (user.gender === 'female' || user.gender === 'male')
           ? user.gender
           : null;
       const explicitGender =
-        nextSpec?.gender === 'female' || nextSpec?.gender === 'male'
-          ? nextSpec.gender
-          : null;
+        nextSpec?.gender === 'female' || nextSpec?.gender === 'male' ? nextSpec.gender : null;
       const resolvedGender =
         lockedUserGender ??
         explicitGender ??
@@ -1181,14 +1221,17 @@ export default function App() {
       );
 
       if (user && !user.isSampleDemo) {
-        if (!hasUserPermission(user, 'btn:profile:edit') || !hasUserPermission(user, 'profile:write')) {
+        if (
+          !hasUserPermission(user, 'btn:profile:edit') ||
+          !hasUserPermission(user, 'profile:write')
+        ) {
           if (!isSiteDemoUser(user)) {
             guardUserPermission(user, 'btn:profile:edit');
             return;
           }
         } else {
           try {
-            const profileRes = await apiFetch('/auth/profile', {
+            const profileRes = await apiFetch<{ user?: AppUser }>('/auth/profile', {
               method: 'POST',
               body: JSON.stringify({
                 gender: resolvedGender,
@@ -1199,7 +1242,9 @@ export default function App() {
               }),
             });
             if (profileRes?.user) {
-              setUser((prev) => (prev ? { ...prev, ...profileRes.user } : profileRes.user));
+              setUser((prev) =>
+                prev ? ({ ...prev, ...profileRes.user } as AppUser) : (profileRes.user ?? null)
+              );
             }
           } catch (err) {
             if (options?.throwOnError) throw err;
@@ -1232,7 +1277,7 @@ export default function App() {
   }, [isAdminAccount, lang]);
 
   const navigateTab = useCallback(
-    (tabKey) => {
+    (tabKey: string) => {
       const target =
         visibleTabs.find((t) => t.key === tabKey) ||
         (tabKey === 'admin'
@@ -1297,7 +1342,8 @@ export default function App() {
 
   useEffect(() => {
     if (typeof window === 'undefined') return undefined;
-    const handleBrandNavigate = (event) => {
+    const handleBrandNavigate = (rawEvent: Event) => {
+      const event = rawEvent as CustomEvent<unknown>;
       const targetKey = typeof event?.detail === 'string' ? event.detail : 'outfits';
       navigateTab(targetKey);
     };
@@ -1308,8 +1354,8 @@ export default function App() {
   // Sync language, theme, and tab spotlight from parent showcase site when embedded
   useEffect(() => {
     if (!isEmbedMode || typeof window === 'undefined') return undefined;
-    const handleEmbedSync = (event) => {
-      const detail = event?.detail || {};
+    const handleEmbedSync = (event: Event) => {
+      const detail: LooseRecord = (event as CustomEvent<LooseRecord | null>).detail || {};
       if (detail.lang === 'ko' || detail.lang === 'en') {
         const normalized = setStoredLang(detail.lang);
         setLang(normalized);
@@ -1339,7 +1385,7 @@ export default function App() {
   }, [isEmbedMode, showAuthScreen]);
 
   const handleOpenGarmentDetail = useCallback(
-    (garment) => {
+    (garment: LooseRecord | null) => {
       if (!garment) return;
       setSelectedItemId(Number(garment.id));
       if (!isEmbedMode && typeof window !== 'undefined') {
@@ -1365,7 +1411,7 @@ export default function App() {
   }, [activeTab, appBasePath, isEmbedMode]);
 
   const handleTryInOutfits = useCallback(
-    (garment) => {
+    (garment: LooseRecord | null) => {
       if (!garment) return;
       setPreEquippedGarment(garment);
       setStudioSessionKey((k) => k + 1);
@@ -1379,13 +1425,13 @@ export default function App() {
   );
 
   const handleTryOutfitInOutfits = useCallback(
-    (garmentIds, outfitTitle) => {
+    (garmentIds: unknown[], outfitTitle?: string) => {
       if (!Array.isArray(garmentIds) || garmentIds.length === 0) return;
       const byId = new Map(
         (Array.isArray(garments) ? garments : []).map((g) => [Number(g?.id), g])
       );
-      const resolved = [];
-      const seen = new Set();
+      const resolved: LooseRecord[] = [];
+      const seen = new Set<number>();
       for (const rawId of garmentIds) {
         const id = Number(rawId);
         const found = byId.get(id);
@@ -1426,7 +1472,7 @@ export default function App() {
   );
 
   const handleTryStoreCandidateInStudio = useCallback(
-    (payload) => {
+    (payload: LooseRecord | null) => {
       const candidate = payload?.candidate;
       if (!candidate) return;
       const syntheticCandidate = {
@@ -1464,7 +1510,7 @@ export default function App() {
   );
 
   const handleToggleTheme = useCallback(
-    (event) => {
+    (event?: { clientX?: number; clientY?: number } | null) => {
       const next = resolvedTheme === 'dark' ? 'light' : 'dark';
       triggerHaptic('selection');
       runCircularThemeTransition({
@@ -1478,7 +1524,7 @@ export default function App() {
     [resolvedTheme]
   );
 
-  const handleChangeLang = useCallback((nextLang) => {
+  const handleChangeLang = useCallback((nextLang: string) => {
     const normalized = setStoredLang(nextLang);
     setLang(normalized);
   }, []);
@@ -1486,11 +1532,11 @@ export default function App() {
   // Choreographed 2-second Login -> App Portal Transition Refs
   // phase: 'flying' (0..880ms: app preloads underneath while logo glides to header)
   //      -> 'revealing' (GPU clip-path circle reveal frame-locked with fluid particle wave)
-  const appShellRef = useRef(null);
-  const portalOverlayRef = useRef(null);
-  const particleWaveRef = useRef(null);
-  const portalOriginRef = useRef(null);
-  const portalTimersRef = useRef([]);
+  const appShellRef = useRef<HTMLDivElement | null>(null);
+  const portalOverlayRef = useRef<HTMLDivElement | null>(null);
+  const particleWaveRef = useRef<LoginPortalParticleWaveHandle | null>(null);
+  const portalOriginRef = useRef<LooseRecord | null>(null);
+  const portalTimersRef = useRef<Array<TimerId | number>>([]);
 
   const clearPortalTimers = useCallback(() => {
     for (const id of portalTimersRef.current) {
@@ -1501,19 +1547,19 @@ export default function App() {
 
   useEffect(() => clearPortalTimers, [clearPortalTimers]);
 
-  const handlePortalTargetResolved = useCallback((origin) => {
+  const handlePortalTargetResolved = useCallback((origin: { x: number; y: number } | null) => {
     if (origin && Number.isFinite(origin.x) && Number.isFinite(origin.y)) {
       portalOriginRef.current = origin;
     }
   }, []);
 
   const startLoginPortalTransition = useCallback(
-    (commitAppState) => {
+    (commitAppState: () => void) => {
       clearPortalTimers();
       const reducedMotion = Boolean(
         typeof window !== 'undefined' &&
-          typeof window.matchMedia === 'function' &&
-          window.matchMedia('(prefers-reduced-motion: reduce)').matches
+        typeof window.matchMedia === 'function' &&
+        window.matchMedia('(prefers-reduced-motion: reduce)').matches
       );
 
       if (reducedMotion || isEmbedMode || typeof window === 'undefined') {
@@ -1557,8 +1603,9 @@ export default function App() {
             const curVw = Math.max(1, document.documentElement.clientWidth || window.innerWidth);
             const curVh = Math.max(1, window.innerHeight);
             const headerBrandEl =
-              document.querySelector('.hig-native-shell [data-header-brand-btn="true"] .hig-shell-brand-logo') ||
-              document.querySelector('.hig-native-shell [data-header-brand-btn="true"]');
+              document.querySelector(
+                '.hig-native-shell [data-header-brand-btn="true"] .hig-shell-brand-logo'
+              ) || document.querySelector('.hig-native-shell [data-header-brand-btn="true"]');
             let resolvedOrigin = portalOriginRef.current || {
               x: Math.round(curVw * 0.5),
               y: curVw <= 560 ? 42 : 44,
@@ -1572,7 +1619,12 @@ export default function App() {
                 };
               }
             }
-            const maxRadius = computeCircleRevealRadius(resolvedOrigin.x, resolvedOrigin.y, curVw, curVh);
+            const maxRadius = computeCircleRevealRadius(
+              resolvedOrigin.x,
+              resolvedOrigin.y,
+              curVw,
+              curVh
+            );
             triggerHaptic('medium');
             setLoginPortal({
               phase: 'revealing',
@@ -1618,14 +1670,14 @@ export default function App() {
     let rafId = 0;
     let cancelled = false;
 
-    const easePortalReveal = (t) => {
+    const easePortalReveal = (t: number) => {
       const sCurve = t < 0.5 ? 2 * t * t : 1 - Math.pow(-2 * t + 2, 2.35) / 2;
       return 0.14 * t + 0.86 * sCurve;
     };
 
-    const applyClipAt = (radiusPx) => {
+    const applyClipAt = (radiusPx: number) => {
       const clip = `circle(${radiusPx.toFixed(1)}px at ${origin.x}px ${origin.y}px)`;
-      shellEl.style.webkitClipPath = clip;
+      shellEl.style.setProperty('-webkit-clip-path', clip);
       shellEl.style.clipPath = clip;
     };
 
@@ -1633,7 +1685,7 @@ export default function App() {
     applyClipAt(0);
     particleWaveRef.current?.renderStep(0, 0, 0);
 
-    const step = (now) => {
+    const step = (now: number) => {
       if (cancelled) return;
       if (startMs === 0) {
         startMs = now;
@@ -1666,25 +1718,24 @@ export default function App() {
     return () => {
       cancelled = true;
       if (rafId) window.cancelAnimationFrame(rafId);
-      shellEl.style.webkitClipPath = '';
+      shellEl.style.removeProperty('-webkit-clip-path');
       shellEl.style.clipPath = '';
     };
   }, [loginPortal, clearPortalTimers]);
 
   // Shared mutable state ref for Zero-G Anti-Gravity calculation cycles (zero React re-renders)
-  const antiGravityStateRef = useRef(null);
-  const antiGravityEnabled =
-    authReady && (!showAuthScreen || loginPortal?.phase === 'revealing');
+  const antiGravityStateRef = useRef<AntiGravityCycleState | null>(null);
+  const antiGravityEnabled = authReady && (!showAuthScreen || loginPortal?.phase === 'revealing');
   const antiGravityModalPaused = Boolean(
     selectedItemId !== null ||
-      profileModalOpen ||
-      onboardingOpen ||
-      accountSheetOpen ||
-      megascansLabOpen ||
-      sampleImportOpen ||
-      sharedClosetModalOpen ||
-      Boolean(pendingInviteToken) ||
-      permissionDeniedDetail !== null
+    profileModalOpen ||
+    onboardingOpen ||
+    accountSheetOpen ||
+    megascansLabOpen ||
+    sampleImportOpen ||
+    sharedClosetModalOpen ||
+    Boolean(pendingInviteToken) ||
+    permissionDeniedDetail !== null
   );
   const antiGravityModalPausedRef = useRef(antiGravityModalPaused);
 
@@ -1696,7 +1747,7 @@ export default function App() {
       antiGravityStateRef.current = createAntiGravityState();
     }
     return attachAntiGravityField(shellEl, {
-      stateRef: antiGravityStateRef,
+      stateRef: antiGravityStateRef as AntiGravityStateRef,
       initialPaused: antiGravityModalPausedRef.current,
     });
   }, [antiGravityEnabled]);
@@ -1704,7 +1755,10 @@ export default function App() {
   useEffect(() => {
     antiGravityModalPausedRef.current = antiGravityModalPaused;
     if (!antiGravityEnabled) return;
-    syncAntiGravityExternalPause(antiGravityStateRef, antiGravityModalPaused);
+    syncAntiGravityExternalPause(
+      antiGravityStateRef as AntiGravityStateRef,
+      antiGravityModalPaused
+    );
   }, [antiGravityEnabled, antiGravityModalPaused]);
 
   const handleEnterSampleCloset = useCallback(() => {
@@ -1731,7 +1785,8 @@ export default function App() {
   }, [appBasePath, isEmbedMode, startLoginPortalTransition]);
 
   const handleLoginSuccess = useCallback(
-    (loggedInUser) => {
+    (rawLoggedInUser: LooseRecord | undefined) => {
+      const loggedInUser = rawLoggedInUser as AppUser | undefined;
       const demoAccount = isDemoVtonAccount(loggedInUser);
       const activePendingInvite = pendingInviteToken || loadPendingInviteToken();
       const presentation = resolveOnboardingPresentation(
@@ -1751,7 +1806,7 @@ export default function App() {
         if (!loggedInUser?.isOfflineFallback && !loggedInUser?.isSampleDemo) {
           setCookieSessionActive(true, loggedInUser?.id);
         }
-        setUser(loggedInUser);
+        setUser(loggedInUser ?? null);
         if (demoAccount) {
           const prefetched = getPrefetchedSampleGarments();
           if (prefetched && prefetched.length > 0) {
@@ -1768,9 +1823,7 @@ export default function App() {
         setActiveTab(activePendingInvite ? 'closet' : 'outfits');
         if (shouldAutoOnboard) {
           onboardingAutoPromptedRef.current = true;
-          setOnboardingStep(
-            resolveInitialOnboardingStep(loggedInUser, loggedInUser?.garmentCount)
-          );
+          setOnboardingStep(resolveInitialOnboardingStep(loggedInUser, loggedInUser?.garmentCount));
           setOnboardingOpen(true);
         }
         setRefreshKey((k) => k + 1);
@@ -1806,7 +1859,7 @@ export default function App() {
   );
 
   const handleOnboardingUserUpdated = useCallback(
-    (nextUser) => {
+    (nextUser: AppUser | null | undefined) => {
       if (!nextUser) return;
       setUser(nextUser);
       try {
@@ -1844,7 +1897,7 @@ export default function App() {
   );
 
   const handleOnboardingDeferred = useCallback(
-    (nextUser) => {
+    (nextUser?: AppUser | null) => {
       if (nextUser) setUser(nextUser);
       setOnboardingOpen(false);
       showToast(
@@ -1859,7 +1912,7 @@ export default function App() {
   );
 
   const handleOnboardingCompleted = useCallback(
-    ({ user: nextUser, nextAction }) => {
+    ({ user: nextUser, nextAction }: { user?: UserProfile; nextAction?: string }) => {
       if (nextUser) {
         setUser(nextUser);
         try {
@@ -1881,9 +1934,7 @@ export default function App() {
           window.history.replaceState({}, '', toAppPath('/', appBasePath));
         }
       }
-      showToast(
-        tx(lang, '아틀리에 초기 설정이 완료되었습니다', 'Your atelier setup is complete')
-      );
+      showToast(tx(lang, '아틀리에 초기 설정이 완료되었습니다', 'Your atelier setup is complete'));
     },
     [appBasePath, isEmbedMode, lang, showToast, syncAccountToAvatar]
   );
@@ -1902,7 +1953,7 @@ export default function App() {
       );
     } catch (err) {
       showToast(
-        localizeApiMessage(err?.message, lang) ||
+        localizeApiMessage(errorMessageOf(err), lang) ||
           tx(lang, '스타터 캡슐 정리에 실패했습니다', 'Failed to clear starter capsule')
       );
     }
@@ -1959,17 +2010,21 @@ export default function App() {
   }, [appBasePath, isEmbedMode, user?.id]);
 
   const handleGarmentRegistered = useCallback(
-    (created, isWishlistTarget = false, xpAwards = null) => {
+    (
+      created: LooseRecord | null,
+      isWishlistTarget: boolean = false,
+      xpAwards: LooseRecord | LooseRecord[] | null = null
+    ) => {
       if (created) {
         garmentsMutationSeqRef.current += 1;
         if (isWishlistTarget || created.is_wishlist) {
           setWishlistGarments((prev) => [
-            created,
+            created as AppGarment,
             ...prev.filter((g) => Number(g.id) !== Number(created.id)),
           ]);
         } else {
           setGarments((prev) => [
-            created,
+            created as AppGarment,
             ...prev.filter((g) => Number(g.id) !== Number(created.id)),
           ]);
         }
@@ -1984,7 +2039,10 @@ export default function App() {
             xpDelta: totalDelta,
             leveledUp: awarded.some((a) => a.leveledUp),
             levelsGained: awarded.reduce((sum, a) => sum + Number(a.levelsGained || 0), 0),
-            skillPointsGained: awarded.reduce((sum, a) => sum + Number(a.skillPointsGained || 0), 0),
+            skillPointsGained: awarded.reduce(
+              (sum, a) => sum + Number(a.skillPointsGained || 0),
+              0
+            ),
             bonusIAwarded: awarded.reduce((sum, a) => sum + Number(a.bonusIAwarded || 0), 0),
           });
           void refreshProgression();
@@ -1995,7 +2053,7 @@ export default function App() {
     [refreshProgression]
   );
 
-  const handleGarmentUpdated = useCallback((updated) => {
+  const handleGarmentUpdated = useCallback((updated: LooseRecord | null) => {
     if (!updated) return;
     garmentsMutationSeqRef.current += 1;
     if (updated.is_wishlist) {
@@ -2010,7 +2068,7 @@ export default function App() {
   }, []);
 
   const handleGarmentDeleted = useCallback(
-    (deletedId, wasWishlist = false) => {
+    (deletedId: number | string, wasWishlist: boolean = false) => {
       garmentsMutationSeqRef.current += 1;
       if (wasWishlist) {
         setWishlistGarments((prev) => prev.filter((g) => Number(g.id) !== Number(deletedId)));
@@ -2031,7 +2089,7 @@ export default function App() {
   );
 
   const handleGarmentPromotedToCloset = useCallback(
-    (promotedGarment, targetClosetKey) => {
+    (promotedGarment: LooseRecord | null, targetClosetKey?: string) => {
       if (!promotedGarment) return;
       garmentsMutationSeqRef.current += 1;
       setWishlistGarments((prev) =>
@@ -2039,7 +2097,7 @@ export default function App() {
       );
       if (targetClosetKey && targetClosetKey === activeCloset) {
         setGarments((prev) => [
-          promotedGarment,
+          promotedGarment as AppGarment,
           ...prev.filter((g) => Number(g.id) !== Number(promotedGarment.id)),
         ]);
       }
@@ -2050,7 +2108,7 @@ export default function App() {
   );
 
   const handleSelectRealCloset = useCallback(
-    (nextKey) => {
+    (nextKey: string) => {
       if (!nextKey) return;
       setActiveRealClosetKey(nextKey);
       saveStoredRealClosetKey(user?.id, nextKey);
@@ -2060,7 +2118,7 @@ export default function App() {
   );
 
   const handleClosetsOverviewUpdated = useCallback(
-    (nextOverview, switchToClosetKey) => {
+    (nextOverview: ClosetsOverview | null, switchToClosetKey?: string | null) => {
       if (nextOverview?.realClosets) {
         setClosetsOverview({
           realClosets: nextOverview.realClosets,
@@ -2078,7 +2136,7 @@ export default function App() {
   );
 
   const handleInviteAccepted = useCallback(
-    (res) => {
+    (res: LooseRecord | null) => {
       clearPendingInviteToken();
       setPendingInviteToken(null);
       if (res?.realClosets) {
@@ -2101,11 +2159,7 @@ export default function App() {
       const closetTitle = res?.closet?.name || tx(lang, '공유 옷장', 'Shared Closet');
       showToast(
         res?.mode === 'merge'
-          ? tx(
-              lang,
-              `${closetTitle}으로 옷장을 합쳤어요.`,
-              `Merged wardrobes into ${closetTitle}.`
-            )
+          ? tx(lang, `${closetTitle}으로 옷장을 합쳤어요.`, `Merged wardrobes into ${closetTitle}.`)
           : tx(lang, `${closetTitle}에 입장했어요.`, `Joined ${closetTitle}.`)
       );
     },
@@ -2158,10 +2212,13 @@ export default function App() {
     setMegascansLabOpen(false);
   }, []);
 
-  const handleSelfPermissionsChanged = useCallback((nextPermissions) => {
-    if (!Array.isArray(nextPermissions)) return;
-    setUser((prev) => (prev ? { ...prev, permissions: nextPermissions } : prev));
-  }, []);
+  const handleSelfPermissionsChanged = useCallback(
+    (nextPermissions: string[] | null | undefined) => {
+      if (!Array.isArray(nextPermissions)) return;
+      setUser((prev) => (prev ? { ...prev, permissions: nextPermissions } : prev));
+    },
+    []
+  );
 
   const handleCloseSampleImport = useCallback(() => {
     setSampleImportOpen(false);
@@ -2172,7 +2229,7 @@ export default function App() {
   }, [user]);
 
   const handleRequestPremiumFeature = useCallback(
-    (featureKey, onUnlocked) => {
+    (featureKey: string, onUnlocked?: () => void) => {
       const normalizedKey = String(featureKey || 'general');
       const hasAccess =
         normalizedKey === 'weather_glass_control'
@@ -2204,12 +2261,15 @@ export default function App() {
     setPremiumUpgradeError(null);
     const pendingCallback = premiumPrompt?.onUnlocked || null;
     try {
-      const res = await apiFetch('/auth/cbt-upgrade-premium', {
-        method: 'POST',
-        body: JSON.stringify({}),
-      });
+      const res = await apiFetch<{ user?: AppUser; [key: string]: unknown }>(
+        '/auth/cbt-upgrade-premium',
+        {
+          method: 'POST',
+          body: JSON.stringify({}),
+        }
+      );
       if (res?.user) {
-        setUser((prev) => ({ ...(prev || {}), ...res.user }));
+        setUser((prev) => ({ ...(prev || {}), ...res.user }) as AppUser);
       } else {
         setUser((prev) =>
           prev
@@ -2235,14 +2295,14 @@ export default function App() {
       }
     } catch (err) {
       const msg =
-        err instanceof Error && err.message
-          ? err.message
+        err instanceof Error && errorMessageOf(err)
+          ? errorMessageOf(err)
           : tx(
               lang,
               '업그레이드 처리 중 잠시 오류가 발생했어요. 다시 시도해 주세요.',
               'Could not complete the upgrade right now. Please try again.'
             );
-      setPremiumUpgradeError(msg);
+      setPremiumUpgradeError(msg ?? null);
     } finally {
       setUpgradingPremium(false);
     }
@@ -2252,7 +2312,9 @@ export default function App() {
     return <div className="hig-boot-screen" aria-busy="true" />;
   }
 
-  const isOnboardingLoginGate = Boolean(onboardingOpen && user && !showAuthScreen && !pendingInviteToken);
+  const isOnboardingLoginGate = Boolean(
+    onboardingOpen && user && !showAuthScreen && !pendingInviteToken
+  );
   const shouldRenderLogin = showAuthScreen || Boolean(loginPortal);
   const shouldRenderInviteOverlay = Boolean(pendingInviteToken && !showAuthScreen && !loginPortal);
   const shouldRenderAppShell =
@@ -2328,7 +2390,7 @@ export default function App() {
         </div>
       )}
 
-      {isOnboardingLoginGate && (
+      {isOnboardingLoginGate && user && (
         <Suspense fallback={<div className="hig-boot-screen" aria-busy="true" />}>
           <OnboardingWizardModal
             open={onboardingOpen}
@@ -2376,405 +2438,405 @@ export default function App() {
           )}
           <StatusCapsule />
 
-      <main className="hig-native-viewport">
-        <AppErrorBoundary
-          compact
-          key={`tab-boundary-${activeTab}`}
-          onReset={() => setRefreshKey((k) => k + 1)}
-        >
-        <Suspense
-          fallback={
-            <div
-              className="hig-screen-container"
-              aria-busy="true"
-              style={{
-                display: 'flex',
-                flexDirection: 'column',
-                alignItems: 'center',
-                justifyContent: 'center',
-                gap: '12px',
-                minHeight: '60vh',
-                color: 'var(--hig-text-secondary, #8e8e93)',
-                fontSize: '0.84rem',
-                fontWeight: 500,
-              }}
+          <main className="hig-native-viewport">
+            <AppErrorBoundary
+              compact
+              key={`tab-boundary-${activeTab}`}
+              onReset={() => setRefreshKey((k) => k + 1)}
             >
-              <div className="hig-spinner" aria-hidden="true" />
-              <span>{lang === 'en' ? 'Opening Studio...' : '스튜디오 준비 중...'}</span>
-            </div>
-          }
-        >
-          {(() => {
-            const showOnboardingResume =
-              !onboardingOpen &&
-              (activeTab === 'outfits' || activeTab === 'closet') &&
-              resolveOnboardingPresentation(user, garments.length, null) === 'banner';
+              <Suspense
+                fallback={
+                  <div
+                    className="hig-screen-container"
+                    aria-busy="true"
+                    style={{
+                      display: 'flex',
+                      flexDirection: 'column',
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                      gap: '12px',
+                      minHeight: '60vh',
+                      color: 'var(--hig-text-secondary, #8e8e93)',
+                      fontSize: '0.84rem',
+                      fontWeight: 500,
+                    }}
+                  >
+                    <div className="hig-spinner" aria-hidden="true" />
+                    <span>{lang === 'en' ? 'Opening Studio...' : '스튜디오 준비 중...'}</span>
+                  </div>
+                }
+              >
+                {(() => {
+                  const showOnboardingResume =
+                    !onboardingOpen &&
+                    (activeTab === 'outfits' || activeTab === 'closet') &&
+                    resolveOnboardingPresentation(user, garments.length, null) === 'banner';
 
-            if (showOnboardingResume) {
-              return (
-                <OnboardingResumeBanner
-                  user={user}
-                  garmentCount={garments.length}
-                  lang={lang}
-                  onResume={() => void handleOpenOnboardingGuide({ resetIfCompleted: false })}
-                />
-              );
-            }
-
-            const showDeviceFaceBanner =
-              (activeTab === 'outfits' || activeTab === 'closet') &&
-              shouldShowFloatingDeviceFaceNotice({
-                user,
-                hasLocalFacePhoto: Boolean(
-                  skinProfile?.portraitDataUrl ||
-                    getAvatarSpecSnapshot().spec?.appearance?.facePhotoUrl
-                ),
-                hasMemorizedFaceMeta,
-                faceMemoryChecked,
-                isEmbedMode,
-                onboardingOpen,
-                onboardingBannerVisible: showOnboardingResume,
-                dismissedInSession:
-                  deviceFaceNoticeDismissedUserId !== null &&
-                  String(deviceFaceNoticeDismissedUserId) === String(user?.id ?? ''),
-              });
-
-            if (!showDeviceFaceBanner) return null;
-
-            return (
-              <DeviceFacePrivacyBanner
-                lang={lang}
-                onRegisterFace={() => {
-                  if (user?.id) {
-                    dismissDeviceFaceNotice(user.id);
-                    setDeviceFaceNoticeDismissedUserId(user.id);
+                  if (showOnboardingResume) {
+                    return (
+                      <OnboardingResumeBanner
+                        user={user}
+                        garmentCount={garments.length}
+                        lang={lang}
+                        onResume={() => void handleOpenOnboardingGuide({ resetIfCompleted: false })}
+                      />
+                    );
                   }
-                  handleOpenProfileModal('skin');
-                }}
-                onDismiss={() => {
-                  if (user?.id) {
-                    dismissDeviceFaceNotice(user.id);
-                    setDeviceFaceNoticeDismissedUserId(user.id);
-                  }
-                }}
-              />
-            );
-          })()}
 
-          {activeTab === 'closet' && (
-            <WardrobeView
-              user={user}
-              activeCloset={activeCloset}
-              garments={garments}
-              wishlistGarments={wishlistGarments}
-              realClosets={closetsOverview.realClosets}
-              wishlistClosetKey={wishlistClosetKey}
-              wardrobeMode={wardrobeMode}
-              onChangeWardrobeMode={setWardrobeMode}
-              onSelectRealCloset={handleSelectRealCloset}
-              onOpenShareModal={() => setSharedClosetModalOpen(true)}
-              onTryInOutfits={handleTryInOutfits}
-              onTryStoreCandidateInStudio={handleTryStoreCandidateInStudio}
-              loading={garmentsLoading}
-              theme={resolvedTheme}
-              lang={lang}
-              skinProfile={skinProfile}
-              progression={progression}
-              onOpenMasterySheet={() => setMasterySheetOpen(true)}
-              onOpenClosetAi={
-                user && Number(user.id) > 0 && !user.isSampleDemo && !isSiteDemoUser(user)
-                  ? () => {
-                      setClosetAiDockMode('compact');
-                      setClosetAiSheetOpen(true);
+                  const showDeviceFaceBanner =
+                    (activeTab === 'outfits' || activeTab === 'closet') &&
+                    shouldShowFloatingDeviceFaceNotice({
+                      user,
+                      hasLocalFacePhoto: Boolean(
+                        skinProfile?.portraitDataUrl ||
+                        getAvatarSpecSnapshot().spec?.appearance?.facePhotoUrl
+                      ),
+                      hasMemorizedFaceMeta,
+                      faceMemoryChecked,
+                      isEmbedMode,
+                      onboardingOpen,
+                      onboardingBannerVisible: showOnboardingResume,
+                      dismissedInSession:
+                        deviceFaceNoticeDismissedUserId !== null &&
+                        String(deviceFaceNoticeDismissedUserId) === String(user?.id ?? ''),
+                    });
+
+                  if (!showDeviceFaceBanner) return null;
+
+                  return (
+                    <DeviceFacePrivacyBanner
+                      lang={lang}
+                      onRegisterFace={() => {
+                        if (user?.id) {
+                          dismissDeviceFaceNotice(user.id);
+                          setDeviceFaceNoticeDismissedUserId(user.id);
+                        }
+                        handleOpenProfileModal('skin');
+                      }}
+                      onDismiss={() => {
+                        if (user?.id) {
+                          dismissDeviceFaceNotice(user.id);
+                          setDeviceFaceNoticeDismissedUserId(user.id);
+                        }
+                      }}
+                    />
+                  );
+                })()}
+
+                {activeTab === 'closet' && (
+                  <WardrobeView
+                    user={user}
+                    activeCloset={activeCloset}
+                    garments={garments}
+                    wishlistGarments={wishlistGarments}
+                    realClosets={closetsOverview.realClosets}
+                    wishlistClosetKey={wishlistClosetKey}
+                    wardrobeMode={wardrobeMode}
+                    onChangeWardrobeMode={setWardrobeMode}
+                    onSelectRealCloset={handleSelectRealCloset}
+                    onOpenShareModal={() => setSharedClosetModalOpen(true)}
+                    onTryInOutfits={handleTryInOutfits}
+                    onTryStoreCandidateInStudio={handleTryStoreCandidateInStudio}
+                    loading={garmentsLoading}
+                    theme={resolvedTheme}
+                    lang={lang}
+                    skinProfile={skinProfile}
+                    progression={progression}
+                    onOpenMasterySheet={() => setMasterySheetOpen(true)}
+                    onOpenClosetAi={
+                      user && Number(user.id) > 0 && !user.isSampleDemo && !isSiteDemoUser(user)
+                        ? () => {
+                            setClosetAiDockMode('compact');
+                            setClosetAiSheetOpen(true);
+                          }
+                        : undefined
                     }
-                  : undefined
+                    onOpenProfile={handleOpenProfileModal}
+                    onOpenAccount={handleOpenAccountSheet}
+                    onSelectGarment={handleOpenGarmentDetail}
+                    onGarmentRegistered={handleGarmentRegistered}
+                    onRequestPremiumFeature={handleRequestPremiumFeature}
+                    onOpenCareArchive={(tab = 'care') =>
+                      setCareArchiveModal({ open: true, tab: tab === 'backup' ? 'backup' : 'care' })
+                    }
+                    showToast={showToast}
+                  />
+                )}
+
+                {activeTab === 'outfits' && (
+                  <OutfitStudioView
+                    key={studioSessionKey}
+                    user={user}
+                    activeCloset={activeCloset}
+                    garments={garments}
+                    wishlistGarments={wishlistGarments}
+                    theme={resolvedTheme}
+                    lang={lang}
+                    skinProfile={skinProfile}
+                    bodySpec={bodySpec}
+                    onUpdateSkinProfile={handleApplySkinProfile}
+                    onToggleTheme={handleToggleTheme}
+                    onOpenProfile={handleOpenProfileModal}
+                    onOpenAccount={handleOpenAccountSheet}
+                    onOpenSkinToneModal={handleOpenSkinToneModal}
+                    onOpenBodyProfile={handleOpenBodyProfileModal}
+                    preEquippedGarment={preEquippedGarment}
+                    onConsumePreEquipped={handleConsumePreEquipped}
+                    onClosetUpdated={handleClosetUpdated}
+                    onGarmentRegistered={handleGarmentRegistered}
+                    onNavigateTab={navigateTab}
+                    onRequestPremiumFeature={handleRequestPremiumFeature}
+                    showToast={showToast}
+                  />
+                )}
+
+                {activeTab === 'calendar' && (
+                  <CalendarView
+                    user={user}
+                    activeCloset={personalCalendarCloset}
+                    garments={garments}
+                    theme={resolvedTheme}
+                    lang={lang}
+                    skinProfile={skinProfile}
+                    onOpenProfile={handleOpenProfileModal}
+                    onOpenAccount={handleOpenAccountSheet}
+                    refreshKey={refreshKey}
+                    onClosetUpdated={handleClosetUpdated}
+                    onRequestPremiumFeature={handleRequestPremiumFeature}
+                    showToast={showToast}
+                  />
+                )}
+
+                {activeTab === 'stats' && (
+                  <StatsView
+                    user={user}
+                    activeCloset={activeCloset}
+                    garments={garments}
+                    theme={resolvedTheme}
+                    lang={lang}
+                    skinProfile={skinProfile}
+                    bodySpec={bodySpec}
+                    onOpenProfile={handleOpenProfileModal}
+                    onOpenSkinToneModal={handleOpenSkinToneModal}
+                    onToggleTheme={handleToggleTheme}
+                    onOpenAccount={handleOpenAccountSheet}
+                    onSelectGarment={handleOpenGarmentDetail}
+                    onStyleGarment={handleTryInOutfits}
+                    onOpenOutfits={() => navigateTab('outfits')}
+                    onRequestPremiumFeature={handleRequestPremiumFeature}
+                  />
+                )}
+
+                {activeTab === 'admin' && isAdminAccount && (
+                  <AdminManagementView
+                    user={user}
+                    theme={resolvedTheme}
+                    lang={lang}
+                    skinProfile={skinProfile}
+                    onOpenProfile={handleOpenProfileModal}
+                    onOpenAccount={handleOpenAccountSheet}
+                    onUserPermissionsChanged={handleSelfPermissionsChanged}
+                    showToast={showToast}
+                  />
+                )}
+              </Suspense>
+            </AppErrorBoundary>
+          </main>
+
+          {/* Unified Bottom-Center Floating Glassmorphism Tab Bar + Trailing AI Chat Button */}
+          <BottomTabBar
+            id={CARBON_DOM_CONTRACT.floatingTabBarId}
+            tabs={visibleTabs}
+            activeTab={activeTab}
+            lang={lang}
+            onSelectTab={navigateTab}
+            aiChatActive={closetAiSheetOpen}
+            onOpenAiChat={() => {
+              triggerHaptic('selection');
+              if (!isAuthenticatedMember) {
+                showToast(
+                  tx(
+                    lang,
+                    '로그인하면 내 옷장 기반 AI 채팅과 대화 기록을 이용할 수 있습니다.',
+                    'Sign in to chat with Closet AI and access your history.'
+                  )
+                );
+                handleOpenAccountSheet();
+                return;
               }
-              onOpenProfile={handleOpenProfileModal}
-              onOpenAccount={handleOpenAccountSheet}
-              onSelectGarment={handleOpenGarmentDetail}
-              onGarmentRegistered={handleGarmentRegistered}
-              onRequestPremiumFeature={handleRequestPremiumFeature}
-              onOpenCareArchive={(tab = 'care') =>
-                setCareArchiveModal({ open: true, tab })
-              }
-              showToast={showToast}
-            />
-          )}
-
-          {activeTab === 'outfits' && (
-            <OutfitStudioView
-              key={studioSessionKey}
-              user={user}
-              activeCloset={activeCloset}
-              garments={garments}
-              wishlistGarments={wishlistGarments}
-              theme={resolvedTheme}
-              lang={lang}
-              skinProfile={skinProfile}
-              bodySpec={bodySpec}
-              onUpdateSkinProfile={handleApplySkinProfile}
-              onToggleTheme={handleToggleTheme}
-              onOpenProfile={handleOpenProfileModal}
-              onOpenAccount={handleOpenAccountSheet}
-              onOpenSkinToneModal={handleOpenSkinToneModal}
-              onOpenBodyProfile={handleOpenBodyProfileModal}
-              preEquippedGarment={preEquippedGarment}
-              onConsumePreEquipped={handleConsumePreEquipped}
-              onClosetUpdated={handleClosetUpdated}
-              onGarmentRegistered={handleGarmentRegistered}
-              onNavigateTab={navigateTab}
-              onRequestPremiumFeature={handleRequestPremiumFeature}
-              showToast={showToast}
-            />
-          )}
-
-          {activeTab === 'calendar' && (
-            <CalendarView
-              user={user}
-              activeCloset={personalCalendarCloset}
-              garments={garments}
-              theme={resolvedTheme}
-              lang={lang}
-              skinProfile={skinProfile}
-              onOpenProfile={handleOpenProfileModal}
-              onOpenAccount={handleOpenAccountSheet}
-              refreshKey={refreshKey}
-              onClosetUpdated={handleClosetUpdated}
-              onRequestPremiumFeature={handleRequestPremiumFeature}
-              showToast={showToast}
-            />
-          )}
-
-          {activeTab === 'stats' && (
-            <StatsView
-              user={user}
-              activeCloset={activeCloset}
-              garments={garments}
-              theme={resolvedTheme}
-              lang={lang}
-              skinProfile={skinProfile}
-              bodySpec={bodySpec}
-              onOpenProfile={handleOpenProfileModal}
-              onOpenSkinToneModal={handleOpenSkinToneModal}
-              onToggleTheme={handleToggleTheme}
-              onOpenAccount={handleOpenAccountSheet}
-              onSelectGarment={handleOpenGarmentDetail}
-              onStyleGarment={handleTryInOutfits}
-              onOpenOutfits={() => navigateTab('outfits')}
-              onRequestPremiumFeature={handleRequestPremiumFeature}
-            />
-          )}
-
-          {activeTab === 'admin' && isAdminAccount && (
-            <AdminManagementView
-              user={user}
-              theme={resolvedTheme}
-              lang={lang}
-              skinProfile={skinProfile}
-              onOpenProfile={handleOpenProfileModal}
-              onOpenAccount={handleOpenAccountSheet}
-              onUserPermissionsChanged={handleSelfPermissionsChanged}
-              showToast={showToast}
-            />
-          )}
-        </Suspense>
-        </AppErrorBoundary>
-      </main>
-
-      {/* Unified Bottom-Center Floating Glassmorphism Tab Bar + Trailing AI Chat Button */}
-      <BottomTabBar
-        id={CARBON_DOM_CONTRACT.floatingTabBarId}
-        tabs={visibleTabs}
-        activeTab={activeTab}
-        lang={lang}
-        onSelectTab={navigateTab}
-        aiChatActive={closetAiSheetOpen}
-        onOpenAiChat={() => {
-          triggerHaptic('selection');
-          if (!isAuthenticatedMember) {
-            showToast(
-              tx(
-                lang,
-                '로그인하면 내 옷장 기반 AI 채팅과 대화 기록을 이용할 수 있습니다.',
-                'Sign in to chat with Closet AI and access your history.'
-              )
-            );
-            handleOpenAccountSheet();
-            return;
-          }
-          setClosetAiDockMode('minimized');
-          setClosetAiSheetOpen((prev) => !prev);
-        }}
-      />
-
-      {/* Interactive Viewport-Wide WebGL Scissor Weather Glass Overlay (clipped strictly to [data-weather-glass="true"]) */}
-      <Suspense fallback={null}>
-        <WeatherGlassScissorOverlay />
-      </Suspense>
-
-      {/* Item Detail Route Sheet (`/item/:id`) */}
-      {selectedGarment && (
-        <Suspense fallback={null}>
-          <ItemDetailSheet
-            user={user}
-            garment={selectedGarment}
-            realClosets={closetsOverview.realClosets}
-            activeRealClosetKey={activeCloset}
-            open={Boolean(selectedGarment)}
-            lang={lang}
-            onClose={handleCloseGarmentDetail}
-            onUpdated={handleGarmentUpdated}
-            onDeleted={handleGarmentDeleted}
-            onPromotedToCloset={handleGarmentPromotedToCloset}
-            onTryInOutfits={handleTryInOutfits}
-            onRequestPremiumFeature={handleRequestPremiumFeature}
-            onXpAwarded={(award) => setRecentXpAward(award)}
-            onProgressionUpdated={(nextProg) => setProgression(nextProg)}
-            showToast={showToast}
-          />
-        </Suspense>
-      )}
-
-      {/* Variant A Shared Closet Invite & Merge Management Sheet */}
-      {sharedClosetModalOpen && isAuthenticatedMember && activeRealClosetMeta && (
-        <Suspense fallback={null}>
-          <SharedClosetModal
-            open={sharedClosetModalOpen}
-            onClose={() => setSharedClosetModalOpen(false)}
-            user={user}
-            activeCloset={activeRealClosetMeta}
-            lang={lang}
-            onOverviewUpdated={handleClosetsOverviewUpdated}
-            showToast={showToast}
-          />
-        </Suspense>
-      )}
-
-      {/* Unified Portrait Skin-Tone Analyzer & Body Profile Modal */}
-      {profileModalOpen && (
-        <Suspense fallback={null}>
-          <SkinToneAnalysisModal
-            open={profileModalOpen}
-            initialTab={profileModalTab}
-            lang={lang}
-            onClose={handleCloseProfileModal}
-            user={user}
-            skinProfile={skinProfile}
-            bodySpec={bodySpec}
-            theme={resolvedTheme}
-            onApplySkinProfile={handleApplySkinProfile}
-            onApplyBodySpec={handleUpdateBodySpec}
-          />
-        </Suspense>
-      )}
-
-      {accountSheetOpen && (
-        <Suspense fallback={null}>
-          <AccountSettingsSheet
-            open={accountSheetOpen}
-            onClose={handleCloseAccountSheet}
-            user={user}
-            skinProfile={skinProfile}
-            bodySpec={bodySpec}
-            theme={resolvedTheme}
-            lang={lang}
-            onChangeLang={handleChangeLang}
-            onOpenProfile={handleOpenProfileModal}
-            onOpenOnboarding={() => void handleOpenOnboardingGuide({ resetIfCompleted: true })}
-            onClearStarterCapsule={handleClearStarterCapsule}
-            onOpenSampleImport={handleOpenSampleImport}
-            onOpenAdminPage={handleOpenAdminPage}
-            onOpenMegascansLab={canOpenMegascansLab ? handleOpenMegascansLab : undefined}
-            onRequestPremiumFeature={handleRequestPremiumFeature}
-            onOpenProSubscription={() => setProSubscriptionModalOpen(true)}
-            onOpenCareArchive={(tab = 'care') =>
-              setCareArchiveModal({ open: true, tab })
-            }
-            onOpenClosetAi={() => {
-              setClosetAiDockMode('compact');
-              setClosetAiSheetOpen(true);
+              setClosetAiDockMode('minimized');
+              setClosetAiSheetOpen((prev) => !prev);
             }}
-            onLogout={handleLogout}
-            onAccountDeleted={handleAccountDeleted}
           />
-        </Suspense>
-      )}
 
-      {megascansLabOpen && canOpenMegascansLab && (
-        <Suspense fallback={null}>
-          <AdminMegascansLabModal
-            open={megascansLabOpen}
-            onClose={handleCloseMegascansLab}
+          {/* Interactive Viewport-Wide WebGL Scissor Weather Glass Overlay (clipped strictly to [data-weather-glass="true"]) */}
+          <Suspense fallback={null}>
+            <WeatherGlassScissorOverlay />
+          </Suspense>
+
+          {/* Item Detail Route Sheet (`/item/:id`) */}
+          {selectedGarment && (
+            <Suspense fallback={null}>
+              <ItemDetailSheet
+                user={user}
+                garment={selectedGarment}
+                realClosets={closetsOverview.realClosets}
+                activeRealClosetKey={activeCloset}
+                open={Boolean(selectedGarment)}
+                lang={lang}
+                onClose={handleCloseGarmentDetail}
+                onUpdated={handleGarmentUpdated}
+                onDeleted={handleGarmentDeleted}
+                onPromotedToCloset={handleGarmentPromotedToCloset}
+                onTryInOutfits={handleTryInOutfits}
+                onRequestPremiumFeature={handleRequestPremiumFeature}
+                onXpAwarded={(award) => setRecentXpAward(award as XpAwardSummary)}
+                onProgressionUpdated={(nextProg) => setProgression(nextProg as ProgressionSnapshot)}
+                showToast={showToast}
+              />
+            </Suspense>
+          )}
+
+          {/* Variant A Shared Closet Invite & Merge Management Sheet */}
+          {sharedClosetModalOpen && isAuthenticatedMember && activeRealClosetMeta && (
+            <Suspense fallback={null}>
+              <SharedClosetModal
+                open={sharedClosetModalOpen}
+                onClose={() => setSharedClosetModalOpen(false)}
+                user={user}
+                activeCloset={activeRealClosetMeta}
+                lang={lang}
+                onOverviewUpdated={handleClosetsOverviewUpdated}
+                showToast={showToast}
+              />
+            </Suspense>
+          )}
+
+          {/* Unified Portrait Skin-Tone Analyzer & Body Profile Modal */}
+          {profileModalOpen && (
+            <Suspense fallback={null}>
+              <SkinToneAnalysisModal
+                open={profileModalOpen}
+                initialTab={profileModalTab}
+                lang={lang}
+                onClose={handleCloseProfileModal}
+                user={user}
+                skinProfile={skinProfile}
+                bodySpec={bodySpec}
+                theme={resolvedTheme}
+                onApplySkinProfile={handleApplySkinProfile}
+                onApplyBodySpec={handleUpdateBodySpec}
+              />
+            </Suspense>
+          )}
+
+          {accountSheetOpen && (
+            <Suspense fallback={null}>
+              <AccountSettingsSheet
+                open={accountSheetOpen}
+                onClose={handleCloseAccountSheet}
+                user={user}
+                skinProfile={skinProfile}
+                bodySpec={bodySpec}
+                theme={resolvedTheme}
+                lang={lang}
+                onChangeLang={handleChangeLang}
+                onOpenProfile={handleOpenProfileModal}
+                onOpenOnboarding={() => void handleOpenOnboardingGuide({ resetIfCompleted: true })}
+                onClearStarterCapsule={handleClearStarterCapsule}
+                onOpenSampleImport={handleOpenSampleImport}
+                onOpenAdminPage={handleOpenAdminPage}
+                onOpenMegascansLab={canOpenMegascansLab ? handleOpenMegascansLab : undefined}
+                onRequestPremiumFeature={handleRequestPremiumFeature}
+                onOpenProSubscription={() => setProSubscriptionModalOpen(true)}
+                onOpenCareArchive={(tab = 'care') => setCareArchiveModal({ open: true, tab })}
+                onOpenClosetAi={() => {
+                  setClosetAiDockMode('compact');
+                  setClosetAiSheetOpen(true);
+                }}
+                onLogout={handleLogout}
+                onAccountDeleted={handleAccountDeleted}
+              />
+            </Suspense>
+          )}
+
+          {megascansLabOpen && canOpenMegascansLab && (
+            <Suspense fallback={null}>
+              <AdminMegascansLabModal
+                open={megascansLabOpen}
+                onClose={handleCloseMegascansLab}
+                user={user}
+                theme={resolvedTheme}
+                lang={lang}
+              />
+            </Suspense>
+          )}
+
+          <SampleImportSheet
+            open={sampleImportOpen}
+            lang={lang}
+            onClose={handleCloseSampleImport}
+            targetOwner={activeCloset}
+            onImported={handleClosetUpdated}
+          />
+
+          <PermissionDeniedModal
+            open={Boolean(permissionDeniedDetail)}
+            detail={permissionDeniedDetail}
             user={user}
+            lang={lang}
+            onClose={() => setPermissionDeniedDetail(null)}
+          />
+
+          <PremiumCbtUpgradeModal
+            open={Boolean(premiumPrompt)}
+            featureKey={premiumPrompt?.featureKey || 'general'}
+            lang={lang}
             theme={resolvedTheme}
-            lang={lang}
+            upgrading={upgradingPremium}
+            errorMessage={premiumUpgradeError}
+            onConfirmUpgrade={handleConfirmCbtPremiumUpgrade}
+            onClose={handleClosePremiumPrompt}
           />
-        </Suspense>
-      )}
 
-      <SampleImportSheet
-        open={sampleImportOpen}
-        lang={lang}
-        onClose={handleCloseSampleImport}
-        targetOwner={activeCloset}
-        onImported={handleClosetUpdated}
-      />
-
-      <PermissionDeniedModal
-        open={Boolean(permissionDeniedDetail)}
-        detail={permissionDeniedDetail}
-        user={user}
-        lang={lang}
-        onClose={() => setPermissionDeniedDetail(null)}
-      />
-
-      <PremiumCbtUpgradeModal
-        open={Boolean(premiumPrompt)}
-        featureKey={premiumPrompt?.featureKey || 'general'}
-        lang={lang}
-        theme={resolvedTheme}
-        upgrading={upgradingPremium}
-        errorMessage={premiumUpgradeError}
-        onConfirmUpgrade={handleConfirmCbtPremiumUpgrade}
-        onClose={handleClosePremiumPrompt}
-      />
-
-      <ProSubscriptionModal
-        open={proSubscriptionModalOpen}
-        onClose={() => setProSubscriptionModalOpen(false)}
-        user={user}
-        lang={lang}
-        theme={resolvedTheme}
-        onUserUpdated={(updated) => setUser((prev) => ({ ...(prev || {}), ...updated }))}
-        showToast={showToast}
-      />
-
-      {careArchiveModal.open && (
-        <Suspense fallback={null}>
-          <WardrobeCareArchiveSheet
-            open={careArchiveModal.open}
-            initialTab={careArchiveModal.tab}
-            onClose={() => setCareArchiveModal((prev) => ({ ...prev, open: false }))}
+          <ProSubscriptionModal
+            open={proSubscriptionModalOpen}
+            onClose={() => setProSubscriptionModalOpen(false)}
             user={user}
-            garments={garments}
             lang={lang}
-            onOpenCareMap={() => setCareArchiveMapOpen(true)}
+            theme={resolvedTheme}
+            onUserUpdated={(updated) =>
+              setUser((prev) => ({ ...(prev || {}), ...updated }) as AppUser)
+            }
             showToast={showToast}
           />
-        </Suspense>
-      )}
 
-      {careArchiveMapOpen && (
-        <Suspense fallback={null}>
-          <NearbyCareMapModal
-            open={careArchiveMapOpen}
-            onClose={() => setCareArchiveMapOpen(false)}
-            garment={garments[0] || null}
-            initialServiceType="dry_clean"
-            lang={lang}
-          />
-        </Suspense>
-      )}
+          {careArchiveModal.open && (
+            <Suspense fallback={null}>
+              <WardrobeCareArchiveSheet
+                open={careArchiveModal.open}
+                initialTab={careArchiveModal.tab}
+                onClose={() => setCareArchiveModal((prev) => ({ ...prev, open: false }))}
+                user={user}
+                garments={garments}
+                lang={lang}
+                onOpenCareMap={() => setCareArchiveMapOpen(true)}
+                showToast={showToast}
+              />
+            </Suspense>
+          )}
+
+          {careArchiveMapOpen && (
+            <Suspense fallback={null}>
+              <NearbyCareMapModal
+                open={careArchiveMapOpen}
+                onClose={() => setCareArchiveMapOpen(false)}
+                garment={garments[0] || null}
+                initialServiceType="dry_clean"
+                lang={lang}
+              />
+            </Suspense>
+          )}
         </div>
       )}
 
@@ -2814,7 +2876,8 @@ export default function App() {
               liveWeatherSurface && liveWeatherSurface.tempC != null
                 ? {
                     tempC: liveWeatherSurface.tempC,
-                    condition: lang === 'en' ? liveWeatherSurface.labelEn : liveWeatherSurface.labelKo,
+                    condition:
+                      lang === 'en' ? liveWeatherSurface.labelEn : liveWeatherSurface.labelKo,
                   }
                 : null
             }
@@ -2848,7 +2911,11 @@ export default function App() {
                   'scope',
                   'state',
                 ].forEach((k) => cleanUrl.searchParams.delete(k));
-                window.history.replaceState({}, '', `${cleanUrl.pathname}${cleanUrl.search}${cleanUrl.hash}`);
+                window.history.replaceState(
+                  {},
+                  '',
+                  `${cleanUrl.pathname}${cleanUrl.search}${cleanUrl.hash}`
+                );
               }
             }}
           />

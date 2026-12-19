@@ -752,14 +752,14 @@ describe('[UPM-OPS-04] Wave 2 Admin CBT Triage & Analytics A2UI 1.0 Surfaces', (
             rootCauseKo: '고해상도 이미지 디코딩 지연',
             proposedFixKo: '워커 스레드 다운샘플링 적용',
             implementationSteps: ['프리패치 적용', '리사이징 워커 분리', '회귀 테스트 통과'],
-            targetFiles: ['src/App.jsx', '../etc/passwd'],
+            targetFiles: ['src/App.tsx', '../etc/passwd'],
             riskLevel: 'low',
           },
         },
         lang: 'ko',
       });
       assert.equal(plan.riskLevel, 'low');
-      assert.deepEqual(plan.targetFiles, ['src/App.jsx']);
+      assert.deepEqual(plan.targetFiles, ['src/App.tsx']);
       assertAllValidA2ui(a2uiMessages);
       const serverCard = a2uiMessages[0].createSurface.components.find(
         (c: { id?: string }) => c.id === 'cbt_approval_card'
@@ -847,7 +847,7 @@ describe('[UPM-OPS-04] Wave 2 Admin CBT Triage & Analytics A2UI 1.0 Surfaces', (
           rootCauseKo: '고해상도 디코딩 지연',
           proposedFixKo: '비동기 다운샘플링',
           implementationSteps: ['1단계', '2단계'],
-          targetFiles: ['src/App.jsx'],
+          targetFiles: ['src/App.tsx'],
           riskLevel: 'low',
         },
       },

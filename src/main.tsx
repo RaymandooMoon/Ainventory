@@ -6,7 +6,7 @@ import { mountReactRoot } from './utils/mountReactRoot.ts'
 import { registerOfflineMinigameServiceWorker } from './utils/offlineGameBridge.ts'
 import './index.css'
 import './styles/weatherGlassSurface.css'
-import App from './App.jsx'
+import App from './App.tsx'
 import { DevHqApp, ExecSuiteSlicePage, FruitBoxGamePage } from './lazyEntryPages.ts'
 
 

@@ -117,8 +117,8 @@ describe('Admin CBT Feedback & Gate Panels + App Shell Integration', () => {
     assert.ok(src.split('\n').length <= 800, 'AdminCbtGatePanel.tsx should stay <= 800 lines');
   });
 
-  it('mounts CbtFloatingCloudWidget lazily at root of App.jsx outside shouldRenderAppShell with !isEmbedMode guard', () => {
-    const appSrc = readText('src/App.jsx');
+  it('mounts CbtFloatingCloudWidget lazily at root of App.tsx outside shouldRenderAppShell with !isEmbedMode guard', () => {
+    const appSrc = readText('src/App.tsx');
 
     // Lazy import
     assert.match(

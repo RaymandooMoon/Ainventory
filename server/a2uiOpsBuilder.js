@@ -451,7 +451,7 @@ export function resolveOrSynthesizeCbtPlan(report) {
     ? ['src/dev-hq/DevHqApp.tsx']
     : route.startsWith('/admin')
       ? ['src/components/AdminManagementView.tsx']
-      : ['src/App.jsx'];
+      : ['src/App.tsx'];
 
   return {
     rootCauseKo: cleanText(
