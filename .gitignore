@@ -64,3 +64,6 @@ public/assets/megascans/
 public/assets/aistudio/
 site/public/assets/aistudio/
 
+
+# Conductor run logs, patches and bench results (local only)
+/.conductor/

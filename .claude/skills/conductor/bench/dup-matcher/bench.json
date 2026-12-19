@@ -1,0 +1,11 @@
+{
+  "id": "dup-matcher",
+  "taskFile": "task.md",
+  "hiddenTests": ["hidden.test.ts"],
+  "hiddenTestCount": 20,
+  "ownTestFile": "tests/unit/shoppingDuplicateMatcher.test.ts",
+  "allowedFiles": ["src/utils/shoppingDuplicateMatcher.ts", "tests/unit/shoppingDuplicateMatcher.test.ts"],
+  "engines": ["claude:opus", "codex", "gemini"],
+  "timeoutSec": 1800,
+  "judge": true
+}
