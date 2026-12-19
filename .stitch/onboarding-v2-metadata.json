@@ -7,7 +7,7 @@
   "status": "AWAITING_USER_SELECTION",
   "designSystem": "assets/98bc4c44edea4f0898f4a037ca720090",
   "promptSource": ".stitch/next-prompt.md",
-  "syncedAt": "2026-12-19T19:22:00Z",
+  "syncedAt": "2026-12-19T19:26:00Z",
   "variants": {
     "a": {
       "screenId": "46546d86c28a410fa30747f7ced9633c",
@@ -24,6 +24,24 @@
       "size": "2560x2048",
       "html": ".stitch/designs/onboarding-v2-stitch-b.html",
       "screenshot": ".stitch/designs/onboarding-v2-stitch-b.png"
+    },
+    "r2-a": {
+      "screenId": "2a4942e7a6f44cf88564bdc15518ddb9",
+      "title": "iNVTRY — 온보딩 2단계: 피부톤 찾기 (모바일)",
+      "deviceType": "MOBILE",
+      "modelId": "GEMINI_3_8_FLASH",
+      "size": "780x1768",
+      "html": ".stitch/designs/onboarding-v2-stitch-r2-a.html",
+      "screenshot": ".stitch/designs/onboarding-v2-stitch-r2-a.png"
+    },
+    "r2-b": {
+      "screenId": "f88cff044640482292fdc13e4c4312c7",
+      "title": "iNVTRY — 온보딩 Step 3: 첫 옷장 만들기 (Apple Store Configurator Split Modal)",
+      "deviceType": "DESKTOP",
+      "modelId": "GEMINI_3_8_FLASH",
+      "size": "2560x2048",
+      "html": ".stitch/designs/onboarding-v2-stitch-r2-b.html",
+      "screenshot": ".stitch/designs/onboarding-v2-stitch-r2-b.png"
     }
   }
 }

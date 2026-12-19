@@ -1,0 +1,349 @@
+<!DOCTYPE html>
+
+<html lang="ko"><head>
+<meta charset="utf-8"/>
+<meta content="width=device-width, initial-scale=1.0" name="viewport"/>
+<title>iNVTRY — 첫 옷장 설정</title>
+<link href="https://cdn.jsdelivr.net" rel="preconnect"/>
+<link href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/variable/pretendardvariable.min.css" rel="stylesheet"/>
+<link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&amp;display=swap" rel="stylesheet"/>
+<link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&amp;display=swap" rel="stylesheet"/>
+<script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+<script id="tailwind-config">
+    tailwind.config = {
+      darkMode: "class",
+      theme: {
+        extend: {
+          "colors": {
+            "on-tertiary-container": "#8c8382",
+            "dark-elevated": "#1C1C1F",
+            "error-container": "#ffdad6",
+            "primary-container": "#1d1d1f",
+            "on-tertiary-fixed-variant": "#4c4544",
+            "primary-fixed": "#e4e2e4",
+            "on-secondary": "#ffffff",
+            "primary-fixed-dim": "#c8c6c8",
+            "secondary-container": "#e1dfe2",
+            "surface-tint": "#5f5e60",
+            "atelier-sand": "#D8C3A5",
+            "atelier-packshot": "#F7F7F5",
+            "error": "#ba1a1a",
+            "on-secondary-container": "#626265",
+            "on-error": "#ffffff",
+            "info-surface": "#EFF6FF",
+            "on-primary-fixed-variant": "#474649",
+            "on-background": "#1c1b1b",
+            "atelier-ink-light": "#1D1C1A",
+            "on-surface": "#1c1b1b",
+            "tertiary-fixed-dim": "#cec4c2",
+            "outline-variant": "#c7c6ca",
+            "surface-container": "#f1edec",
+            "on-primary-container": "#868587",
+            "danger-surface": "#FEF2F2",
+            "dark-ink": "#F5F5F7",
+            "muted": "#6E6E73",
+            "inverse-on-surface": "#f4f0ef",
+            "background": "#fdf8f8",
+            "surface-container-highest": "#e5e2e1",
+            "on-primary-fixed": "#1b1b1d",
+            "outline": "#77767b",
+            "tertiary": "#040302",
+            "secondary-fixed": "#e4e2e5",
+            "inverse-surface": "#313030",
+            "tertiary-container": "#211c1b",
+            "on-secondary-fixed": "#1b1b1e",
+            "surface-bright": "#fdf8f8",
+            "dark-muted": "#AEAEB2",
+            "surface-tertiary": "#E8E8ED",
+            "success-surface": "#ECFDF5",
+            "secondary": "#5e5e61",
+            "canvas": "#FAFBFD",
+            "surface-container-high": "#ebe7e7",
+            "danger": "#B91C1C",
+            "surface-container-lowest": "#ffffff",
+            "secondary-fixed-dim": "#c7c6c9",
+            "dark-canvas": "#000000",
+            "surface": "#F5F5F7",
+            "surface-dim": "#ddd9d9",
+            "on-error-container": "#93000a",
+            "info": "#1D4ED8",
+            "on-tertiary-fixed": "#1f1a19",
+            "success": "#065F46",
+            "surface-container-low": "#f7f3f2",
+            "on-surface-variant": "#46464a",
+            "inverse-primary": "#c8c6c8",
+            "tertiary-fixed": "#ebe0de",
+            "on-primary": "#ffffff",
+            "atelier-obsidian": "#141413",
+            "surface-variant": "#e5e2e1",
+            "on-secondary-fixed-variant": "#464649",
+            "dark-surface": "#161618",
+            "atelier-cyclorama": "#F4F0E8",
+            "on-tertiary": "#ffffff",
+            "primary": "#030304"
+          },
+          "borderRadius": {
+            "DEFAULT": "0.25rem",
+            "lg": "0.5rem",
+            "xl": "0.75rem",
+            "full": "9999px"
+          },
+          "spacing": {
+            "touch": "48px",
+            "xs": "4px",
+            "space-md": "16px",
+            "md": "16px",
+            "sm": "8px",
+            "space-lg": "24px",
+            "2xl": "40px",
+            "space-xs": "4px",
+            "space-xl": "32px",
+            "xl": "32px",
+            "lg": "24px",
+            "gutter": "16px",
+            "margin": "24px",
+            "space-sm": "8px",
+            "space-2xl": "40px"
+          },
+          "fontFamily": {
+            "hero": [
+              "\"-apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Pretendard Variable', 'Pretendard', system-ui, sans-serif\""
+            ],
+            "label-md": [
+              "\"-apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Pretendard Variable', 'Pretendard', system-ui, sans-serif\""
+            ],
+            "headline": [
+              "\"-apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Pretendard Variable', 'Pretendard', system-ui, sans-serif\""
+            ],
+            "caption": [
+              "\"-apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Pretendard Variable', 'Pretendard', system-ui, sans-serif\""
+            ],
+            "body-md": [
+              "\"-apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Pretendard Variable', 'Pretendard', system-ui, sans-serif\""
+            ],
+            "screen-title": [
+              "\"-apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Pretendard Variable', 'Pretendard', system-ui, sans-serif\""
+            ],
+            "mono-metric": [
+              "\"'JetBrains Mono', 'SFMono-Regular', Menlo, Consolas, ui-monospace, monospace\""
+            ],
+            "kicker-caps": [
+              "\"-apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Pretendard Variable', 'Pretendard', system-ui, sans-serif\""
+            ]
+          },
+          "fontSize": {
+            "hero": [
+              "2.25rem",
+              {
+                "lineHeight": "1.08",
+                "letterSpacing": "-0.034em",
+                "fontWeight": "750"
+              }
+            ],
+            "label-md": [
+              "0.8125rem",
+              {
+                "lineHeight": "1.4",
+                "letterSpacing": "-0.01em",
+                "fontWeight": "640"
+              }
+            ],
+            "headline": [
+              "1.125rem",
+              {
+                "lineHeight": "1.24",
+                "letterSpacing": "-0.022em",
+                "fontWeight": "680"
+              }
+            ],
+            "caption": [
+              "0.78rem",
+              {
+                "lineHeight": "1.42",
+                "letterSpacing": "-0.008em",
+                "fontWeight": "540"
+              }
+            ],
+            "body-md": [
+              "0.9375rem",
+              {
+                "lineHeight": "1.48",
+                "letterSpacing": "-0.014em",
+                "fontWeight": "500"
+              }
+            ],
+            "screen-title": [
+              "1.75rem",
+              {
+                "lineHeight": "1.12",
+                "letterSpacing": "-0.032em",
+                "fontWeight": "740"
+              }
+            ],
+            "mono-metric": [
+              "0.8125rem",
+              {
+                "lineHeight": "1.3",
+                "letterSpacing": "0em",
+                "fontWeight": "600"
+              }
+            ],
+            "kicker-caps": [
+              "0.6875rem",
+              {
+                "lineHeight": "1.2",
+                "letterSpacing": "0.085em",
+                "fontWeight": "700"
+              }
+            ]
+          }
+        }
+      }
+    }
+  </script>
+<style>
+    .material-symbols-outlined {
+      font-variation-settings: 'FILL' 0, 'wght' 400, 'GRAD' 0, 'opsz' 24;
+    }
+  </style>
+</head>
+<body class="min-h-screen w-full bg-surface text-on-surface antialiased flex items-center justify-center p-lg overflow-hidden relative">
+<div class="fixed inset-0 bg-surface-container-high/70 backdrop-blur-xl pointer-events-none"></div>
+<main class="relative z-10 w-full max-w-[1200px] h-[780px] bg-surface-container-lowest rounded-[26px] shadow-[0_24px_64px_-12px_rgba(29,29,31,0.14)] overflow-hidden flex flex-row">
+<section class="w-[55%] h-full bg-atelier-cyclorama p-xl flex flex-col justify-between relative">
+<div class="flex items-center gap-sm">
+<svg class="text-primary-container shrink-0" fill="none" height="16" viewbox="0 0 20 16" width="20" xmlns="http://www.w3.org/2000/svg">
+<path d="M10 3.5C10 2.39543 10.8954 1.5 12 1.5C13.1046 1.5 14 2.39543 14 3.5C14 4.35 13.47 5.08 12.72 5.37L10 6.5M10 6.5L2.2 11.4C1.45 11.87 1.78 13 2.67 13H17.33C18.22 13 18.55 11.87 17.8 11.4L10 6.5Z" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.5"></path>
+</svg>
+<span class="font-headline text-headline tracking-tight text-primary-container">iNVTRY</span>
+</div>
+<div class="flex-1 flex flex-col items-center justify-center relative py-md transition-opacity duration-300" id="atelier-stage">
+<div class="relative flex flex-col items-center justify-center">
+<img class="h-[420px] w-auto object-contain relative z-10" data-alt="A full-body standing neutral fashion mannequin in a minimalist luxury studio against a soft warm linen backdrop. The mannequin is dressed in a tailored camel wool coat over a crisp white cotton t-shirt, straight-leg dark indigo denim jeans, and clean white leather sneakers. Soft diffused studio lighting, realistic fabric drape, Apple HIG monochrome aesthetic with color only in the garments." src="https://lh3.googleusercontent.com/aida-public/AB6AXuAdY6kSA2HzL_oPLJEuRp2JGrIuYM3wwxxsrMCp-WkY10ZjPI9sLnr0wAPNHvppWQipI1AcHE5AapL_dvlIWZ8uhCYWQx9ecP6IXoyZLv_sTSaO-eDU-yN0p5bGb7d7cHOxPyiMjrbDBiCq8bCCyviwFtB-_5hOghUT4FirWk6-HZqkPajkKDwIrIa-uV4FAXdJVAMnhaJ1y48AaiyuDwuXmu-TfFGH7QOYE1lu9_tuyzyl4oljA7j6jkxbtqPU6kc"/>
+<div class="w-44 h-4 bg-atelier-ink-light/10 rounded-full blur-md -mt-2"></div>
+</div>
+</div>
+<div class="w-full flex flex-col gap-sm">
+<div class="flex items-center justify-between px-xs">
+<span class="font-label-md text-label-md text-muted tabular-nums" id="wardrobe-count">6벌 준비됨</span>
+</div>
+<div class="grid grid-cols-6 gap-sm" id="packshot-shelf">
+<div class="bg-atelier-packshot rounded-[14px] p-sm aspect-square flex items-center justify-center">
+<img class="w-full h-full object-contain" data-alt="Minimalist flat-lay studio packshot of a tailored camel wool coat on a clean off-white background. Soft even lighting, crisp garment edges, high-end digital wardrobe aesthetic." src="https://lh3.googleusercontent.com/aida-public/AB6AXuAwz-2G3Pg0VgGngddUFphOreyfm9aXVs0kNyYaK-gztGxqm1nSbBWG16ZIMbQ89jDOmsXKwVra8f8tHz6saHicqAXAFUYAae6HnseGjRX0ZO1eja_Lu4GIZwgBH4IkwYeapBINLUFFunteHNJillj1YkKb1VwLk4KIhyLaMK7UjPKIpEzX2rC_YslgXHjvaZHQiSX4snIBaf38ZpxSyDOIylKhf5611wLA5hjbQS2mKRmx2bPBbmx5uFSzzvEOriM"/>
+</div>
+<div class="bg-atelier-packshot rounded-[14px] p-sm aspect-square flex items-center justify-center">
+<img class="w-full h-full object-contain" data-alt="Minimalist flat-lay studio packshot of a crisp heavyweight white crew-neck cotton t-shirt on a clean off-white background. Soft even lighting, subtle fabric texture, high-end digital wardrobe aesthetic." src="https://lh3.googleusercontent.com/aida-public/AB6AXuCwF9iaHZZN4Gbu_oWOmma8gksM-Lz7OL4KRiOcoUoQVxBq8QQCmjsL7qhS8bJRcWqzbmq3kTOLBSDg1f3LFiPktq0rsTnwc-QQ5isv1NRX1_ee-JNdKLK-xlgfKlxYxEGd1RCa0piwoanJu84cverbMJ6V4k9j6oxln949N-cXVJy8TpEYpcp-XxPlxOnzu3WV7TR8Y3VSdzHmcj0MRLGauR6Z0Gz2tIJ7QS-0w2ESufCrGnmjXa_98tBLxNT0n84"/>
+</div>
+<div class="bg-atelier-packshot rounded-[14px] p-sm aspect-square flex items-center justify-center">
+<img class="w-full h-full object-contain" data-alt="Minimalist flat-lay studio packshot of a classic navy and cream striped knit sweater on a clean off-white background. Soft even lighting, fine knit texture, high-end digital wardrobe aesthetic." src="https://lh3.googleusercontent.com/aida-public/AB6AXuBt846-SKdT-rH6gfcGXTMQMKLTGA3dR63ZoBN5iF6fnWmIFiqPPmrOY3s8mjNI-IiIlUtOsRi-EauKI90QsMvW9gY-IWMB1nbrI0tMQMuJDdI3zBQpcjsVBwTDJydEbov2jjzMid1kHJHDkNsgS3wjNXiZIaMt2_eTIFYsCalAqAfkwsb_Sfolk4W5DNEyVWOBgY9rzZiw8fl2Yj7wEghDtZCL7qogjYJVsAp2HyIV7R9eTm0bNMucYpYKPoRVT_M"/>
+</div>
+<div class="bg-atelier-packshot rounded-[14px] p-sm aspect-square flex items-center justify-center">
+<img class="w-full h-full object-contain" data-alt="Minimalist flat-lay studio packshot of straight-leg dark indigo raw denim jeans on a clean off-white background. Soft even lighting, clean silhouette, high-end digital wardrobe aesthetic." src="https://lh3.googleusercontent.com/aida-public/AB6AXuBxv70dOJ-TdX13KptdIlykKVCukSzIe0IBUFgUhTIUw1qJXnan-LHQZCT8fp7kUXSIX-Rn4mJek2w0ef7AmFmVxz0vKYiy0qODrFtznnde7xdWbgDOArTnFspiu8jtNIQU58mNqc5y7aBpa2KLQ1kW0zcFA1xcWjY7mho9Q7pYw32wPKU_1KYbA8cVkYU5s581fzKLb-mEYYJy7YWGlIpeUyB1XoIbCuxnbWnQU6_KpYmwQEneqNglITyh3kew8rI"/>
+</div>
+<div class="bg-atelier-packshot rounded-[14px] p-sm aspect-square flex items-center justify-center">
+<img class="w-full h-full object-contain" data-alt="Minimalist flat-lay studio packshot of tailored charcoal gray wide-leg wool slacks on a clean off-white background. Soft even lighting, sharp pleats, high-end digital wardrobe aesthetic." src="https://lh3.googleusercontent.com/aida-public/AB6AXuCcAqbSW7JqzLpEs5_K8-hnhTZ-ZdZ1qVHsGPvYyA8LQmkc1uaVueALc4IGWnuVXZ4INtuPPIcwxvdfc9Tg511ZV5bBg4davLd_hwEGF1BWket0DyeGWNvnwjIkAbQCR6DbdykBnKSnlFN7FDjgljm2O5kpJvSBnuKBOrlmx0i8mT73VRm2Vp3RmZIZ6_J1t6mFRGY2WwqYt14flmJ0tvNsqXD9Bl1jK6lRkThpHrjL4Ez84RhxOQsjLBce3h_WvXM"/>
+</div>
+<div class="bg-atelier-packshot rounded-[14px] p-sm aspect-square flex items-center justify-center">
+<img class="w-full h-full object-contain" data-alt="Minimalist studio packshot of clean low-top white leather sneakers on a clean off-white background. Soft even lighting, side profile view, high-end digital wardrobe aesthetic." src="https://lh3.googleusercontent.com/aida-public/AB6AXuCxGd5u-0rgFjpH0PFkRk5fbkB75IfmATrTyVcieYtAwRB2EGpw8GB6Y1fS7KFvuMDlS6gSEapMs0wJdrhNEioQF6e2jM9IVjAzM__UVW_YAA5yZqv4flFYaGLN7UBKacrR4YcRdaU6IAOXheoUGEdBjq7RULkUT8e3WJssu9pGlX_KdD5D4fdxvSd6jgizIUhTjFb6sy5Mb2-CH8G54gC3rE2vvyl2v6OTeYupTRDQQycjvoN3qGIxHicHJNmYFxg"/>
+</div>
+</div>
+</div>
+</section>
+<section class="w-[45%] h-full bg-surface-container-lowest p-xl flex flex-col justify-between">
+<div>
+<div class="flex items-center justify-between mb-lg">
+<button aria-label="뒤로 가기" class="w-touch h-touch -ml-3 rounded-full flex items-center justify-center text-primary-container hover:bg-surface-tertiary active:scale-95 transition-all duration-200" data-icon="arrow_back" type="button">
+<span class="material-symbols-outlined">arrow_back</span>
+</button>
+<button class="h-touch px-md -mr-2 rounded-full font-label-md text-label-md text-muted hover:text-primary-container hover:bg-surface-tertiary active:scale-95 transition-all duration-200" type="button">
+            나중에
+          </button>
+</div>
+<div class="grid grid-cols-4 gap-xs mb-md">
+<div class="h-1 rounded-full bg-primary-container"></div>
+<div class="h-1 rounded-full bg-primary-container"></div>
+<div class="h-1 rounded-full bg-primary-container"></div>
+<div class="h-1 rounded-full bg-surface-tertiary"></div>
+</div>
+<p class="font-label-md text-label-md text-muted tabular-nums mb-sm">3 / 4</p>
+<h1 class="font-screen-title text-screen-title text-primary-container mb-xl">
+          첫 옷장을 어떻게 시작할까요?
+        </h1>
+<div class="flex flex-col gap-md" id="option-list">
+<button class="option-card w-full text-left p-md rounded-xl border-2 border-primary-container bg-surface-container-lowest flex items-center justify-between gap-md transition-all duration-150" data-option="starter" type="button">
+<div class="flex flex-col gap-xs">
+<div class="flex items-center gap-sm">
+<span class="font-headline text-headline text-primary-container">추천 스타터 옷장</span>
+<span class="px-2 py-0.5 rounded-full bg-surface-tertiary font-caption text-caption text-primary-container">추천</span>
+</div>
+<span class="font-body-md text-body-md text-muted">기본 아이템 6벌로 바로 코디를 시작해요</span>
+</div>
+<span class="check-icon material-symbols-outlined text-primary-container shrink-0" style="font-variation-settings: 'FILL' 1;">check_circle</span>
+</button>
+<button class="option-card w-full text-left p-md rounded-xl border border-outline-variant/60 bg-surface-container-lowest hover:border-outline flex items-center justify-between gap-md transition-all duration-150" data-option="upload" type="button">
+<div class="flex flex-col gap-xs">
+<span class="font-headline text-headline text-primary-container">내 옷 사진 올리기</span>
+<span class="font-body-md text-body-md text-muted">배경은 자동으로 정리돼요</span>
+</div>
+<span class="check-icon material-symbols-outlined text-primary-container shrink-0 opacity-0" style="font-variation-settings: 'FILL' 1;">check_circle</span>
+</button>
+<button class="option-card w-full text-left p-md rounded-xl border border-outline-variant/60 bg-surface-container-lowest hover:border-outline flex items-center justify-between gap-md transition-all duration-150" data-option="empty" type="button">
+<div class="flex flex-col gap-xs">
+<span class="font-headline text-headline text-primary-container">빈 옷장으로 시작</span>
+<span class="font-body-md text-body-md text-muted">나중에 하나씩 추가할게요</span>
+</div>
+<span class="check-icon material-symbols-outlined text-primary-container shrink-0 opacity-0" style="font-variation-settings: 'FILL' 1;">check_circle</span>
+</button>
+</div>
+</div>
+<div class="flex flex-col items-center gap-sm pt-lg">
+<button class="w-full h-touch rounded-full bg-primary-container text-on-primary font-label-md text-label-md flex items-center justify-center hover:bg-primary active:scale-[0.99] transition-all duration-150" type="button">
+          이 옷장으로 시작하기
+        </button>
+<p class="font-caption text-caption text-muted">
+          언제든 옷장에서 바꿀 수 있어요
+        </p>
+</div>
+</section>
+</main>
+<script>
+    const optionCards = document.querySelectorAll('.option-card');
+    const wardrobeCount = document.getElementById('wardrobe-count');
+    const packshotShelf = document.getElementById('packshot-shelf');
+    const atelierStage = document.getElementById('atelier-stage');
+
+    const countMap = {
+      starter: '6벌 준비됨',
+      upload: '사진 업로드 대기',
+      empty: '0벌 준비됨'
+    };
+
+    optionCards.forEach(card => {
+      card.addEventListener('click', () => {
+        optionCards.forEach(c => {
+          c.classList.remove('border-2', 'border-primary-container');
+          c.classList.add('border', 'border-outline-variant/60');
+          c.querySelector('.check-icon').classList.add('opacity-0');
+        });
+
+        card.classList.remove('border', 'border-outline-variant/60');
+        card.classList.add('border-2', 'border-primary-container');
+        card.querySelector('.check-icon').classList.remove('opacity-0');
+
+        const mode = card.dataset.option;
+        wardrobeCount.textContent = countMap[mode];
+
+        if (mode === 'empty') {
+          packshotShelf.classList.add('opacity-30');
+          atelierStage.classList.add('opacity-40');
+        } else if (mode === 'upload') {
+          packshotShelf.classList.add('opacity-60');
+          atelierStage.classList.remove('opacity-40');
+        } else {
+          packshotShelf.classList.remove('opacity-30', 'opacity-60');
+          atelierStage.classList.remove('opacity-40');
+        }
+      });
+    });
+  </script>
+</body></html>
