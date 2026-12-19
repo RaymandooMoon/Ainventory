@@ -14,7 +14,7 @@ import {
   classifyColorFamily,
   detectColorFamilyInText,
   ensureColorInSearchSeed,
-} from '../src/shared/garmentColorSearch.js';
+} from '../src/shared/garmentColorSearch.ts';
 
 const MAX_ANALYZE_IMAGE_BYTES = 5 * 1024 * 1024;
 const MAX_REMOTE_HTML_BYTES = 400 * 1024;

@@ -5,7 +5,7 @@ import {
   computeHeightAwareStageFraming,
   computeThreeCameraLookAtForSolePct,
 } from '../../src/utils/stageFramingEngine.ts';
-import { inferBagCarrySpec } from '../../src/shared/garmentTaxonomy.js';
+import { inferBagCarrySpec } from '../../src/shared/garmentTaxonomy.ts';
 import {
   computeBagAssetPlacementBox,
   computeMasterLandmarkAlignment,

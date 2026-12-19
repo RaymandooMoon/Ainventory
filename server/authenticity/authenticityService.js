@@ -15,7 +15,7 @@
  */
 
 import crypto from 'node:crypto';
-import { computeGarmentInventoryGrade } from '../../src/shared/inventoryRarityEngine.js';
+import { computeGarmentInventoryGrade } from '../../src/shared/inventoryRarityEngine.ts';
 import { getCurrentPeriodYm } from '../aiCredentialService.js';
 import {
   ensureBillingTables,

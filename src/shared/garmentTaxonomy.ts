@@ -8,7 +8,7 @@ import {
   ACCESSORY_JEWELRY_BY_SUBCATEGORY,
   ACCESSORY_JEWELRY_CATALOG,
   ACCESSORY_JEWELRY_NATIVE_HEX_MAP,
-} from './accessoryJewelryCatalog.js';
+} from './accessoryJewelryCatalog.ts';
 import {
   LAYERED_10_BY_IMAGE_URL,
   LAYERED_10_CATALOG,
@@ -18,17 +18,84 @@ import {
   LUXURY_STREET_BY_IMAGE_URL,
   LUXURY_STREET_CATALOG,
   LUXURY_STREET_NATIVE_HEX_MAP,
-} from './luxuryStreetCatalog.js';
+} from './luxuryStreetCatalog.ts';
 import {
   SEASONAL_120_BY_IMAGE_URL,
   SEASONAL_120_BY_SEASON,
   SEASONAL_120_CATALOG,
   SEASONAL_120_NATIVE_HEX_MAP,
-} from './seasonal120Catalog.js';
+} from './seasonal120Catalog.ts';
 import {
   STARTER_HD_GARMENTS,
   STARTER_HD_NATIVE_HEX_MAP,
-} from './starterStyleCatalog.js';
+} from './starterStyleCatalog.ts';
+
+import type { PersonalColorMacroKey, WearSlotKey } from '../contracts/carbonDesignContract.ts';
+
+export interface WearSlotDefinition {
+  key: WearSlotKey;
+  code: string;
+  labelKo: string;
+  shortKo: string;
+  labelEn: string;
+  order: number;
+}
+
+export interface CategoryOption {
+  key: string;
+  value: string;
+  label: string;
+  labelEn: string;
+}
+
+export interface SubcategoryOption {
+  value: string;
+  label: string;
+}
+
+export interface ManifestSlotGlbSpec {
+  slotKey: WearSlotKey | 'top_mid';
+  baseGlb: string;
+  physicsPreset: string;
+}
+
+export type BagCarryStyle =
+  | 'hand_only'
+  | 'shoulder'
+  | 'crossbody'
+  | 'backpack'
+  | 'convertible_hand_strap';
+
+export interface BagCarryStyleMeta {
+  key: BagCarryStyle;
+  hasStrap: boolean;
+  labelKo: string;
+  labelEn: string;
+}
+
+export interface BagCarrySpec {
+  isBag: boolean;
+  has_strap: boolean;
+  bag_carry_style: BagCarryStyle | null;
+  labelKo: string;
+  labelEn: string;
+}
+
+/** Loose garment fields the bag heuristics read. */
+export interface BagLikeItem {
+  category?: string | null;
+  subcategory?: string | null;
+  name?: string | null;
+  name_en?: string | null;
+  notes?: string | null;
+  has_strap?: boolean | number | string | null;
+  bag_carry_style?: string | null;
+}
+
+function isBagCarryStyle(value: string): value is BagCarryStyle {
+  return Object.hasOwn(BAG_CARRY_STYLES, value);
+}
+
 
 export {
   ACCESSORY_JEWELRY_BY_SUBCATEGORY,
@@ -48,7 +115,7 @@ export {
   STARTER_HD_NATIVE_HEX_MAP,
 };
 
-export const WEAR_SLOTS_11 = [
+export const WEAR_SLOTS_11: ReadonlyArray<WearSlotDefinition> = [
   { key: 'headwear', code: '01', labelKo: '모자 · 헤드웨어', shortKo: '모자', labelEn: 'Headwear', order: 1 },
   { key: 'neckwear', code: '02', labelKo: '목도리 · 스카프 · 타이', shortKo: '넥웨어', labelEn: 'Neckwear', order: 2 },
   { key: 'outer', code: '03', labelKo: '아우터 · 코트 · 자켓', shortKo: '아우터', labelEn: 'Outerwear', order: 3 },
@@ -62,7 +129,7 @@ export const WEAR_SLOTS_11 = [
   { key: 'accessory', code: '11', labelKo: '가방 · 시계 · 액세서리', shortKo: '액세서리', labelEn: 'Accessories', order: 11 },
 ];
 
-export const CATEGORIES = [
+export const CATEGORIES: ReadonlyArray<CategoryOption> = [
   { key: 'all', value: 'all', label: '전체', labelEn: 'All' },
   { key: 'headwear', value: 'headwear', label: '모자·헤드웨어', labelEn: 'Headwear' },
   { key: 'neckwear', value: 'neckwear', label: '목도리·스카프·타이', labelEn: 'Neckwear' },
@@ -78,7 +145,7 @@ export const CATEGORIES = [
   { key: 'jewelry', value: 'jewelry', label: '주얼리', labelEn: 'Jewelry' },
 ];
 
-export const SUBCATEGORIES_BY_CAT = {
+export const SUBCATEGORIES_BY_CAT: Readonly<Record<string, ReadonlyArray<SubcategoryOption>>> = {
   headwear: [
     { value: 'headwear', label: '캐시미어 · 울 모자' },
     { value: 'beanie', label: '비니 · 니트모자' },
@@ -209,7 +276,7 @@ export const SUBCATEGORIES_BY_CAT = {
   ],
 };
 
-export const BAG_SUBCATEGORY_SET = new Set([
+export const BAG_SUBCATEGORY_SET: ReadonlySet<string> = new Set([
   'bag',
   'tote',
   'briefcase',
@@ -222,7 +289,7 @@ export const BAG_SUBCATEGORY_SET = new Set([
   'shoulder',
 ]);
 
-export const BAG_CARRY_STYLES = Object.freeze({
+export const BAG_CARRY_STYLES: Readonly<Record<BagCarryStyle, BagCarryStyleMeta>> = Object.freeze({
   hand_only: {
     key: 'hand_only',
     hasStrap: false,
@@ -255,7 +322,7 @@ export const BAG_CARRY_STYLES = Object.freeze({
   },
 });
 
-export function isBagGarmentItem(item) {
+export function isBagGarmentItem(item?: BagLikeItem | null): boolean {
   if (!item || typeof item !== 'object') return false;
   const cat = String(item.category || '').toLowerCase().trim();
   const sub = String(item.subcategory || '').toLowerCase().trim();
@@ -267,7 +334,7 @@ export function isBagGarmentItem(item) {
   return false;
 }
 
-export function inferBagCarrySpec(item) {
+export function inferBagCarrySpec(item?: BagLikeItem | null): BagCarrySpec {
   const isBag = isBagGarmentItem(item);
   if (!isBag) {
     return {
@@ -287,7 +354,7 @@ export function inferBagCarrySpec(item) {
     item?.has_strap === 1 ||
     item?.has_strap === 0;
 
-  let carryStyle = BAG_CARRY_STYLES[explicitStyle] ? explicitStyle : '';
+  let carryStyle: BagCarryStyle | '' = isBagCarryStyle(explicitStyle) ? explicitStyle : '';
   if (!carryStyle) {
     if (sub === 'backpack' || /백팩|배낭|데이팩|backpack|rucksack|daypack/i.test(name)) {
       carryStyle = 'backpack';
@@ -309,7 +376,7 @@ export function inferBagCarrySpec(item) {
   }
 
   let hasStrap = hasExplicitStrap
-    ? Boolean(Number(item.has_strap))
+    ? Boolean(Number(item?.has_strap))
     : BAG_CARRY_STYLES[carryStyle].hasStrap;
 
   // Enforce consistency: if user explicitly marked no strap, force hand_only unless backpack
@@ -330,16 +397,16 @@ export function inferBagCarrySpec(item) {
   };
 }
 
-export const FOUR_SEASONS = ['봄', '여름', '가을', '겨울'];
+export const FOUR_SEASONS: ReadonlyArray<string> = ['봄', '여름', '가을', '겨울'];
 
-export const SEASONS = [
+export const SEASONS: ReadonlyArray<CategoryOption> = [
   { key: 'spring', value: 'spring', label: '봄', labelEn: 'Spring' },
   { key: 'summer', value: 'summer', label: '여름', labelEn: 'Summer' },
   { key: 'autumn', value: 'autumn', label: '가을', labelEn: 'Autumn' },
   { key: 'winter', value: 'winter', label: '겨울', labelEn: 'Winter' },
 ];
 
-export const CITY_COORDS = [
+export const CITY_COORDS: ReadonlyArray<{ key: string; name: string; lat: number; lon: number }> = [
   { key: 'seoul', name: '서울 · 중구 명동', lat: 37.5665, lon: 126.978 },
   { key: 'gangnam_yeoksam', name: '서울 강남구 역삼동', lat: 37.5007, lon: 127.0366 },
   { key: 'mapo_yeonnam', name: '서울 마포구 연남동', lat: 37.5636, lon: 126.9254 },
@@ -356,7 +423,7 @@ export const CITY_COORDS = [
   { key: 'paris', name: '파리 마레', lat: 48.8566, lon: 2.3522 },
 ];
 
-export const STUDIO_SEED_BY_SUBCATEGORY = {
+export const STUDIO_SEED_BY_SUBCATEGORY: Readonly<Record<string, string>> = {
   trench: '/seed/beige-trench.jpg',
   blazer: '/seed/black-blazer.jpg',
   jacket: '/seed/olive-jacket.jpg',
@@ -459,7 +526,7 @@ export const STUDIO_SEED_BY_SUBCATEGORY = {
   accessory: '/seed/studio-bag.jpg',
 };
 
-export const STUDIO_SEED_BY_CATEGORY = {
+export const STUDIO_SEED_BY_CATEGORY: Readonly<Record<string, string>> = {
   headwear: '/seed/studio-beanie.jpg',
   neckwear: '/seed/studio-scarf.jpg',
   outer: '/seed/beige-trench.jpg',
@@ -541,7 +608,7 @@ const RAW_NATIVE_SEED_HEX = {
   ...STARTER_HD_NATIVE_HEX_MAP,
 };
 
-export function upgradeStudioSeedToWebp(url) {
+export function upgradeStudioSeedToWebp(url?: string | null): string {
   if (!url || typeof url !== 'string') return '';
   const trimmed = url.trim();
   if (!trimmed.startsWith('/seed/')) return trimmed;
@@ -554,20 +621,20 @@ export function upgradeStudioSeedToWebp(url) {
   return trimmed.replace(/\.(jpe?g|png)$/i, '.webp');
 }
 
-export const NATIVE_SEED_HEX = Object.freeze(
+export const NATIVE_SEED_HEX: Readonly<Record<string, string>> = Object.freeze(
   Object.entries(RAW_NATIVE_SEED_HEX).reduce((acc, [key, hex]) => {
     acc[key] = hex;
     acc[upgradeStudioSeedToWebp(key)] = hex;
     return acc;
-  }, {})
+  }, {} as Record<string, string>)
 );
 
-export function getNativeSeedHex(url) {
+export function getNativeSeedHex(url?: string | null): string | null {
   if (!url || typeof url !== 'string') return null;
   return NATIVE_SEED_HEX[url] || NATIVE_SEED_HEX[upgradeStudioSeedToWebp(url)] || null;
 }
 
-export function getStudioSeedImageForGarment(category = 'top', subcategory = 'knit') {
+export function getStudioSeedImageForGarment(category: string = 'top', subcategory: string = 'knit'): string {
   const subKey = String(subcategory || '').toLowerCase().trim();
   const catKey = String(category || 'top').toLowerCase().trim();
   if (STUDIO_SEED_BY_SUBCATEGORY[subKey]) {
@@ -579,7 +646,7 @@ export function getStudioSeedImageForGarment(category = 'top', subcategory = 'kn
   return '/seed/cream-knit.webp';
 }
 
-export function resolveStudioSeedUrl(itemOrUrl, category = 'top', subcategory = 'knit') {
+export function resolveStudioSeedUrl(itemOrUrl?: string | { image_url?: string; name?: string; category?: string; subcategory?: string } | null, category: string = 'top', subcategory: string = 'knit'): string {
   const rawUrl = typeof itemOrUrl === 'string' ? itemOrUrl : itemOrUrl?.image_url || '';
   const name = (typeof itemOrUrl === 'object' && itemOrUrl?.name) || '';
   const cat = (typeof itemOrUrl === 'object' && itemOrUrl?.category) || category || 'top';
@@ -613,7 +680,9 @@ export function resolveStudioSeedUrl(itemOrUrl, category = 'top', subcategory = 
   return upgradeStudioSeedToWebp(rawUrl);
 }
 
-export const PERSONAL_COLOR_CATALOG = {
+export const PERSONAL_COLOR_CATALOG: Readonly<
+  Record<string, { macro: PersonalColorMacroKey; ko: string; en: string }>
+> = {
   spring_warm: { macro: 'spring_warm', ko: '봄 웜톤', en: 'Spring Warm' },
   spring_light: { macro: 'spring_warm', ko: '봄 웜 라이트', en: 'Spring Light' },
   spring_bright: { macro: 'spring_warm', ko: '봄 웜 브라이트', en: 'Spring Bright' },
@@ -632,7 +701,7 @@ export const PERSONAL_COLOR_CATALOG = {
   winter_dark: { macro: 'winter_cool', ko: '겨울 쿨 다크', en: 'Winter Dark' },
 };
 
-export function resolveMacroPersonalColor(key) {
+export function resolveMacroPersonalColor(key?: string | null): PersonalColorMacroKey {
   const clean = String(key || '').toLowerCase().trim();
   if (PERSONAL_COLOR_CATALOG[clean]) return PERSONAL_COLOR_CATALOG[clean].macro;
   if (clean.startsWith('spring')) return 'spring_warm';
@@ -641,7 +710,11 @@ export function resolveMacroPersonalColor(key) {
   return 'autumn_warm';
 }
 
-export function getPersonalColorLabels(key) {
+export function getPersonalColorLabels(key?: string | null): {
+  ko: string | null;
+  en: string | null;
+  macro: PersonalColorMacroKey;
+} {
   const clean = String(key || '').toLowerCase().trim();
   if (!clean) return { ko: null, en: null, macro: 'autumn_warm' };
   const entry = PERSONAL_COLOR_CATALOG[clean];
@@ -650,7 +723,7 @@ export function getPersonalColorLabels(key) {
   return PERSONAL_COLOR_CATALOG[macro];
 }
 
-export const MANIFEST_SLOT_GLB_BY_SUB = {
+export const MANIFEST_SLOT_GLB_BY_SUB: Readonly<Record<string, ManifestSlotGlbSpec>> = {
   beanie: { slotKey: 'headwear', baseGlb: 'headwear_beanie', physicsPreset: 'rigid_fitted' },
   cap: { slotKey: 'headwear', baseGlb: 'headwear_cap', physicsPreset: 'rigid_fitted' },
   beret: { slotKey: 'headwear', baseGlb: 'headwear_beret', physicsPreset: 'rigid_fitted' },
@@ -741,7 +814,7 @@ export const MANIFEST_SLOT_GLB_BY_SUB = {
   brooch: { slotKey: 'accessory', baseGlb: 'accessory_watch', physicsPreset: 'rigid_fitted' },
 };
 
-export function resolveManifestSlotAndGlb(category = 'top', subcategory = 'knit') {
+export function resolveManifestSlotAndGlb(category: string = 'top', subcategory: string = 'knit'): ManifestSlotGlbSpec {
   const cat = String(category || 'top').toLowerCase().trim();
   const sub = String(subcategory || '').toLowerCase().trim();
   if (cat === 'outer' && sub === 'cardigan') {
@@ -750,7 +823,7 @@ export function resolveManifestSlotAndGlb(category = 'top', subcategory = 'knit'
   if (MANIFEST_SLOT_GLB_BY_SUB[sub]) {
     return MANIFEST_SLOT_GLB_BY_SUB[sub];
   }
-  const fallbackByCat = {
+  const fallbackByCat: Record<string, ManifestSlotGlbSpec> = {
     headwear: MANIFEST_SLOT_GLB_BY_SUB.beanie,
     neckwear: MANIFEST_SLOT_GLB_BY_SUB.scarf,
     outer: MANIFEST_SLOT_GLB_BY_SUB.coat,

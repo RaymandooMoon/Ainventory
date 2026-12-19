@@ -35,8 +35,7 @@ from PIL import Image, ImageDraw, ImageFilter
 ROOT_DIR = Path(__file__).resolve().parent.parent
 SEED_DIR = ROOT_DIR / "public" / "seed"
 DETAIL_DIR = ROOT_DIR / "public" / "textures" / "mannequin"
-CATALOG_JS_PATH = ROOT_DIR / "src" / "shared" / "accessoryJewelryCatalog.js"
-CATALOG_DTS_PATH = ROOT_DIR / "src" / "shared" / "accessoryJewelryCatalog.d.ts"
+CATALOG_TS_PATH = ROOT_DIR / "src" / "shared" / "accessoryJewelryCatalog.ts"
 
 OUT_W = 360
 OUT_H = 480
@@ -684,55 +683,50 @@ def main() -> None:
         " * whenever a newly created category or body-part sub-slot has zero existing items.",
         " */",
         "",
-        f"export const ACCESSORY_JEWELRY_CATALOG = Object.freeze({json.dumps(catalog_entries, ensure_ascii=False, indent=2)});",
+        'export interface AccessoryJewelryCatalogItem {',
+        '  key: string;',
+        '  idOffset: number;',
+        '  name: string;',
+        '  name_en: string;',
+        "  category: 'accessory' | 'jewelry';",
+        '  subcategory: string;',
+        '  fabric: string;',
+        '  material_key: string;',
+        '  color_name: string;',
+        '  color_hex: string;',
+        '  primary_season: string;',
+        '  seasons: string[];',
+        '  min_temp: number;',
+        '  max_temp: number;',
+        '  water_resistant: boolean;',
+        '  formality: string;',
+        '  brand: string;',
+        '  price: number;',
+        '  image_url: string;',
+        '  sleeveLength: string;',
+        '  hemLength: string;',
+        '  shoeExposure: string;',
+        '  layerOrder: number;',
+        '}',
         "",
-        "export const ACCESSORY_JEWELRY_NATIVE_HEX_MAP = Object.freeze(",
+        f"export const ACCESSORY_JEWELRY_CATALOG: ReadonlyArray<AccessoryJewelryCatalogItem> = Object.freeze({json.dumps(catalog_entries, ensure_ascii=False, indent=2)});",
+        "",
+        "export const ACCESSORY_JEWELRY_NATIVE_HEX_MAP: Readonly<Record<string, string>> = Object.freeze(",
         "  Object.fromEntries(ACCESSORY_JEWELRY_CATALOG.map((item) => [item.image_url, item.color_hex]))",
         ");",
         "",
-        "export const ACCESSORY_JEWELRY_BY_SUBCATEGORY = Object.freeze(",
+        "export const ACCESSORY_JEWELRY_BY_SUBCATEGORY: Readonly<Record<string, ReadonlyArray<AccessoryJewelryCatalogItem>>> = Object.freeze(",
         "  ACCESSORY_JEWELRY_CATALOG.reduce((acc, item) => {",
         "    if (!acc[item.subcategory]) acc[item.subcategory] = [];",
         "    acc[item.subcategory].push(item);",
         "    return acc;",
-        "  }, {})",
+        "  }, {} as Record<string, AccessoryJewelryCatalogItem[]>)",
         ");",
         "",
     ]
-    CATALOG_JS_PATH.write_text("\n".join(js_lines), encoding="utf-8")
+    CATALOG_TS_PATH.write_text("\n".join(js_lines), encoding="utf-8")
 
-    dts_content = """export interface AccessoryJewelryCatalogItem {
-  key: string;
-  idOffset: number;
-  name: string;
-  name_en: string;
-  category: 'accessory' | 'jewelry';
-  subcategory: string;
-  fabric: string;
-  material_key: string;
-  color_name: string;
-  color_hex: string;
-  primary_season: string;
-  seasons: string[];
-  min_temp: number;
-  max_temp: number;
-  water_resistant: boolean;
-  formality: string;
-  brand: string;
-  price: number;
-  image_url: string;
-  sleeveLength: string;
-  hemLength: string;
-  shoeExposure: string;
-  layerOrder: number;
-}
-
-export const ACCESSORY_JEWELRY_CATALOG: ReadonlyArray<AccessoryJewelryCatalogItem>;
-export const ACCESSORY_JEWELRY_NATIVE_HEX_MAP: Readonly<Record<string, string>>;
-export const ACCESSORY_JEWELRY_BY_SUBCATEGORY: Readonly<Record<string, ReadonlyArray<AccessoryJewelryCatalogItem>>>;
-"""
-    CATALOG_DTS_PATH.write_text(dts_content, encoding="utf-8")
-    print(f"Generated {len(catalog_entries)} studio cutouts and wrote {CATALOG_JS_PATH.name} + {CATALOG_DTS_PATH.name}!")
+    print(f"Generated {len(catalog_entries)} studio cutouts and wrote {CATALOG_TS_PATH.name}!")
 
 
 if __name__ == "__main__":

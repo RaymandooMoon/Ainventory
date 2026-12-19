@@ -23,7 +23,7 @@
  *     every error path (non-2xx, empty reply, timeout/abort, thrown error).
  */
 
-import { computeGarmentInventoryGrade } from '../src/shared/inventoryRarityEngine.js';
+import { computeGarmentInventoryGrade } from '../src/shared/inventoryRarityEngine.ts';
 import {
   consumeManagedAiCredit,
   decryptUserOpenRouterKey,

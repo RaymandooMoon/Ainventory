@@ -13,7 +13,7 @@ import {
   getStudioSeedImageForGarment,
   resolveMacroPersonalColor,
   resolveManifestSlotAndGlb,
-} from '../src/shared/garmentTaxonomy.js';
+} from '../src/shared/garmentTaxonomy.ts';
 import {
   LOOK_STYLE_PRESETS,
   applyPaywallToRecommendations,
@@ -24,8 +24,8 @@ import {
   parseGarmentDetails,
   resolveLookStylePresetKey,
   selectDistinctVariantsFromCandidates,
-} from '../src/shared/outfitStylingEngine.js';
-import { doesGarmentMatchProfileGender } from '../src/shared/underwearStylingEngine.js';
+} from '../src/shared/outfitStylingEngine.ts';
+import { doesGarmentMatchProfileGender } from '../src/shared/underwearStylingEngine.ts';
 import { computeBodyMetrics } from './wardrobeStatsAndGenerator.js';
 import {
   classifyUvLevel,

@@ -29,13 +29,13 @@ import {
   normalizeHandedness,
   resolveBagCarryAnatomy,
 } from '../src/services/vtonQualityControl.ts';
-import { inferBagCarrySpec } from '../src/shared/garmentTaxonomy.js';
-import { classifyInBodyType } from '../src/shared/inbodyBodyType.js';
+import { inferBagCarrySpec } from '../src/shared/garmentTaxonomy.ts';
+import { classifyInBodyType } from '../src/shared/inbodyBodyType.ts';
 import {
   buildSaggingVtonDirective,
   classifyUnderwearProfile,
   evaluateUnderwearOuterInteraction,
-} from '../src/shared/underwearStylingEngine.js';
+} from '../src/shared/underwearStylingEngine.ts';
 import {
   buildTopTuckPromptDirectives,
   normalizeTopTuckMode,

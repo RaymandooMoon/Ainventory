@@ -6,7 +6,7 @@ import type { GarmentRecord } from '../../contracts/carbonDesignContract.ts';
 import {
   getStudioSeedImageForGarment,
   resolveStudioSeedUrl,
-} from '../../shared/garmentTaxonomy.js';
+} from '../../shared/garmentTaxonomy.ts';
 import { resolveTopTuckHashToken, type TopTuckMode } from '../../shared/topTuckMode.ts';
 import {
   bridgeLegacyPropsToAvatarSpec,

@@ -11,13 +11,30 @@
  *   - AI VTON / Character Identity prompt generation
  */
 
-/**
- * @typedef {'athlete' | 'muscular' | 'muscular_slim' | 'slim' | 'lean' | 'slightly_lean' | 'balanced' | 'chubby' | 'skinny_fat' | 'obese'} InBodyTypeKey
- */
+export type InBodyTypeKey =
+  | 'athlete'
+  | 'muscular'
+  | 'muscular_slim'
+  | 'slim'
+  | 'lean'
+  | 'slightly_lean'
+  | 'balanced'
+  | 'chubby'
+  | 'skinny_fat'
+  | 'obese';
 
-/**
- * @typedef {'athlete' | 'chubby_top' | 'obese' | 'muscular' | 'balanced' | 'chubby_right' | 'muscular_slim' | 'slim' | 'skinny_fat' | 'lean' | 'slightly_lean'} InBodyCellId
- */
+export type InBodyCellId =
+  | 'athlete'
+  | 'chubby_top'
+  | 'obese'
+  | 'muscular'
+  | 'balanced'
+  | 'chubby_right'
+  | 'muscular_slim'
+  | 'slim'
+  | 'skinny_fat'
+  | 'lean'
+  | 'slightly_lean';
 
 export const INBODY_TYPE_KEYS = Object.freeze([
   'athlete',
@@ -294,7 +311,18 @@ export const INBODY_MATRIX_CELLS = Object.freeze([
  *   maxBmi: number;
  * }}
  */
-export function getInBodyThresholds(gender = 'male') {
+export function getInBodyThresholds(gender: string|null|undefined = 'male'): {
+lowBf: number;
+midBf: number;
+highBf: number;
+minBf: number;
+maxBf: number;
+lowBmi: number;
+midBmi: number;
+highBmi: number;
+minBmi: number;
+maxBmi: number;
+} {
   const isFemale = String(gender || '').toLowerCase() === 'female';
   return {
     lowBf: isFemale ? 18.0 : 10.0,
@@ -315,7 +343,7 @@ export function getInBodyThresholds(gender = 'male') {
  * @param {number} weightKg
  * @returns {number}
  */
-export function computeBmi(heightCm, weightKg) {
+export function computeBmi(heightCm: number, weightKg: number): number {
   const h = Math.max(100, Math.min(230, Number(heightCm) || 172));
   const w = Math.max(30, Math.min(180, Number(weightKg) || 66));
   return Number((w / (h / 100) ** 2).toFixed(1));
@@ -326,7 +354,7 @@ export function computeBmi(heightCm, weightKg) {
  * @param {string | null | undefined} [ageGroup='30s']
  * @returns {number}
  */
-export function getDefaultBodyFatPctForDemographic(gender = 'male', ageGroup = '30s') {
+export function getDefaultBodyFatPctForDemographic(gender: string|null|undefined = 'male', ageGroup: string|null|undefined = '30s'): number {
   const isFemale = String(gender || '').toLowerCase() === 'female';
   const ag = String(ageGroup || '30s').toLowerCase();
   if (isFemale) {
@@ -349,13 +377,13 @@ export function getDefaultBodyFatPctForDemographic(gender = 'male', ageGroup = '
  * @param {string | null | undefined} rawKey
  * @returns {InBodyTypeKey | null}
  */
-export function normalizeInBodyTypeKey(rawKey) {
+export function normalizeInBodyTypeKey(rawKey: string|null|undefined): InBodyTypeKey|null {
   const token = String(rawKey || '')
     .trim()
     .toLowerCase();
   if (!token) return null;
   if (Object.hasOwn(INBODY_TYPE_META, token)) {
-    return /** @type {InBodyTypeKey} */ (token);
+    return (token as InBodyTypeKey);
   }
   if (token === 'chubby_top' || token === 'chubby_right' || token === 'overweight') return 'chubby';
   if (token === 'standard_balanced' || token === 'standard' || token === 'normal') return 'balanced';
@@ -379,7 +407,7 @@ export function normalizeInBodyTypeKey(rawKey) {
  * @param {readonly [number, number, number, number, number]} stops
  * @returns {number}
  */
-function piecewiseMap(val, minVal, b1, b2, b3, maxVal, stops) {
+function piecewiseMap(val: number, minVal: number, b1: number, b2: number, b3: number, maxVal: number, stops: readonly [number,number,number,number,number]): number {
   const [s0, s1, s2, s3, s4] = stops;
   if (val <= minVal) return s0 + 2;
   if (val < b1) return s0 + ((val - minVal) / Math.max(0.01, b1 - minVal)) * (s1 - s0);
@@ -409,6 +437,13 @@ export function classifyInBodyType({
   bodyFatPct = null,
   ageGroup = '30s',
   explicitInBodyKey = null,
+}: {
+gender?: string|null;
+heightCm?: number|null;
+weightKg?: number|null;
+bodyFatPct?: number|string|null;
+ageGroup?: string|null;
+explicitInBodyKey?: string|null;
 } = {}) {
   const thresholds = getInBodyThresholds(gender);
   const bmi = computeBmi(heightCm ?? 174, weightKg ?? 74);
@@ -418,10 +453,8 @@ export function classifyInBodyType({
       : getDefaultBodyFatPctForDemographic(gender, ageGroup);
   const bf = Number(parsedBf.toFixed(1));
 
-  /** @type {InBodyCellId} */
-  let cellId = 'balanced';
-  /** @type {InBodyTypeKey} */
-  let key = 'balanced';
+  let cellId: InBodyCellId = 'balanced';
+  let key: InBodyTypeKey = 'balanced';
 
   if (bmi >= thresholds.highBmi) {
     if (bf < thresholds.midBf) {
@@ -477,7 +510,7 @@ export function classifyInBodyType({
     key = normalizedExplicit;
     const matchedCell = INBODY_MATRIX_CELLS.find((c) => c.key === key);
     if (matchedCell) {
-      cellId = /** @type {InBodyCellId} */ (matchedCell.id);
+      cellId = (matchedCell.id as InBodyCellId);
     }
   }
 
@@ -540,12 +573,12 @@ export function classifyInBodyType({
  * @param {number} [heightCm=174]
  * @returns {{ weightKg: number; bodyFatPct: number; key: InBodyTypeKey }}
  */
-export function getRepresentativeMetricsForInBodyCell(cellId, gender = 'male', heightCm = 174) {
+export function getRepresentativeMetricsForInBodyCell(cellId: string, gender: string|null|undefined = 'male', heightCm: number = 174): { weightKg: number; bodyFatPct: number; key: InBodyTypeKey; } {
   const t = getInBodyThresholds(gender);
   const hM = Math.max(1.0, Math.min(2.3, (Number(heightCm) || 174) / 100));
 
   /** @type {Record<string, { targetBmi: number; targetBf: number; key: InBodyTypeKey }>} */
-  const targets = {
+  const targets: Record<string,{ targetBmi: number; targetBf: number; key: InBodyTypeKey; }> = {
     athlete: { targetBmi: 26.2, targetBf: t.midBf - 3.5, key: 'athlete' },
     chubby_top: { targetBmi: 26.2, targetBf: (t.midBf + t.highBf) / 2, key: 'chubby' },
     obese: { targetBmi: 27.2, targetBf: t.highBf + 4.5, key: 'obese' },

@@ -3,7 +3,7 @@ import { afterEach, describe, it } from 'node:test';
 import type { BodyShapeKey } from '../../src/contracts/carbonDesignContract.ts';
 import { normalizeBodyShape } from '../../src/services/parametricAvatar3D.ts';
 import { ApiError, apiFetch } from '../../src/utils/api.ts';
-import { normalizeBodyShapeKey } from '../../src/utils/bodyAnthropometrics.js';
+import { normalizeBodyShapeKey } from '../../src/utils/bodyAnthropometrics.ts';
 import { pushBackHandler } from '../../src/utils/nativeBridge.ts';
 import {
   enqueueOfflineMutation,

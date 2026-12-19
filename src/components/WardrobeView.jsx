@@ -26,8 +26,8 @@ import {
   loadLaundryBasket,
   syncLaundryBasketWithServer,
 } from '../services/laundryBasketStore.ts';
-import { computeGarmentInventoryGrade } from '../shared/inventoryRarityEngine.js';
-import { matchesGarmentSearchQuery } from '../shared/garmentColorSearch.js';
+import { computeGarmentInventoryGrade } from '../shared/inventoryRarityEngine.ts';
+import { matchesGarmentSearchQuery } from '../shared/garmentColorSearch.ts';
 import { apiFetch, isSiteDemoUser } from '../utils/api.ts';
 import { guardUserPermission } from '../utils/accessControl.ts';
 import {

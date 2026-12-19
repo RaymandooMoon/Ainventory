@@ -11,7 +11,8 @@ import {
   computeStylePresetAffinityBonus,
   computeTpoAffinityBonus,
   deterministicUnitFloat,
-} from './outfitStylingPresets.js';
+} from './outfitStylingPresets.ts';
+import type { GarmentRecord, LooseRecord } from '../types/records.ts';
 
 export const SWIMWEAR_SUBS = new Set(['swimsuit', 'bikini', 'rashguard', 'swim_trunks']);
 const OPEN_SUMMER_SHOES = new Set(['flip_flops', 'slides', 'sandals']);
@@ -48,7 +49,7 @@ const NEUTRAL_COLOR_NAMES = new Set([
  * Resolves finite `[minTemp, maxTemp]` for any garment (even legacy/test records missing min_temp).
  * @param {Record<string, any>} item
  */
-export function resolveGarmentTempRange(item) {
+export function resolveGarmentTempRange(item: Record<string,any>) {
   const hasExplicitMin =
     item?.min_temp !== null &&
     item?.min_temp !== undefined &&
@@ -75,7 +76,7 @@ export function resolveGarmentTempRange(item) {
   let fallbackMax = 24;
 
   if (Number.isFinite(warmth) && warmth >= 1 && warmth <= 5) {
-    const byWarmth = {
+    const byWarmth: Record<number, { min: number; max: number }> = {
       1: { min: 18, max: 35 },
       2: { min: 12, max: 28 },
       3: { min: 5, max: 21 },
@@ -127,7 +128,7 @@ export function resolveGarmentTempRange(item) {
  * @param {Record<string, any>} weatherCtx
  * @returns {1 | 2 | 3 | 4}
  */
-export function classifyItemThermalTier(item, weatherCtx) {
+export function classifyItemThermalTier(item: Record<string,any>, weatherCtx: Record<string,any>): 1|2|3|4 {
   const avgTemp = Number(weatherCtx?.avgTemp ?? 14);
   const isRainy = Boolean(weatherCtx?.isRainy);
   const isSnowy = Boolean(weatherCtx?.isSnowy);
@@ -203,7 +204,7 @@ export function classifyItemThermalTier(item, weatherCtx) {
  * @param {string} presetKey
  * @param {{ allowTier3Fallback?: boolean }} [opts]
  */
-export function selectSlotCandidatePool(rawPool, weatherCtx, cooldownCtx, presetKey, opts = {}) {
+export function selectSlotCandidatePool(rawPool: Array<Record<string,any>>, weatherCtx: Record<string,any>, cooldownCtx: Record<string,any>, presetKey: string, opts: { allowTier3Fallback?: boolean; } = {}) {
   const list = Array.isArray(rawPool) ? rawPool : [];
   if (list.length === 0) {
     return { pool: [], thermalQualifiedPool: [], forcedRepeatDueToWeather: false };
@@ -260,12 +261,12 @@ export function selectSlotCandidatePool(rawPool, weatherCtx, cooldownCtx, preset
  * Individual item score within its climate-qualified slot pool.
  */
 export function scoreItemForPreset(
-  item,
-  presetSpec,
-  weatherCtx,
-  cooldownCtx,
-  personalColorKey,
-  tpoCategory = 'daily',
+  item: GarmentRecord,
+  presetSpec: LooseRecord,
+  weatherCtx: LooseRecord,
+  cooldownCtx: LooseRecord,
+  personalColorKey: string | null | undefined,
+  tpoCategory: string | null = 'daily',
   dailySeedPrefix = ''
 ) {
   const avgTemp = Number(weatherCtx?.avgTemp ?? 14);
@@ -350,7 +351,7 @@ export function scoreItemForPreset(
   return score;
 }
 
-function classifyColorBucket(item) {
+function classifyColorBucket(item: GarmentRecord) {
   const name = String(item?.color_name || '').trim();
   const rgb = hexToRgb(item?.color_hex);
   const maxC = Math.max(rgb.r, rgb.g, rgb.b);
@@ -368,7 +369,7 @@ function classifyColorBucket(item) {
 /**
  * Ensemble Color Palette Balance Score.
  */
-export function computePaletteBalanceScore(coreItems, presetKey) {
+export function computePaletteBalanceScore(coreItems: GarmentRecord[], presetKey: string) {
   const valid = (coreItems || []).filter(Boolean);
   if (valid.length < 3) return 0;
 
@@ -379,7 +380,7 @@ export function computePaletteBalanceScore(coreItems, presetKey) {
   const accentSet = new Set(buckets.filter((b) => b.startsWith('accent:')));
   const neutralCount = buckets.length - buckets.filter((b) => b.startsWith('accent:')).length;
   const uniqueFabrics = new Set(
-    valid.map((g) => String(g.fabric || '').trim().toLowerCase()).filter(Boolean)
+    valid.map((g: GarmentRecord) => String(g.fabric || '').trim().toLowerCase()).filter(Boolean)
   ).size;
 
   if (blackCount >= 4 || (valid.length >= 4 && darkMonoCount === valid.length && blackCount >= 3)) {
@@ -400,7 +401,7 @@ export function computePaletteBalanceScore(coreItems, presetKey) {
 /**
  * Ensemble Silhouette Proportion Score.
  */
-export function computeSilhouetteHarmonyScore(combo, presetKey) {
+export function computeSilhouetteHarmonyScore(combo: LooseRecord, presetKey: string) {
   let score = 0;
   const outerText = `${combo.outer?.subcategory || ''} ${combo.outer?.name || ''} ${combo.outer?.hemLength || ''}`.toLowerCase();
   const topText = `${combo.top?.subcategory || ''} ${combo.top?.name || ''}`.toLowerCase();
@@ -438,7 +439,7 @@ export function computeSilhouetteHarmonyScore(combo, presetKey) {
 /**
  * Ensemble Fabric Texture Contrast Score.
  */
-export function computeFabricContrastScore(combo) {
+export function computeFabricContrastScore(combo: LooseRecord) {
   const fabrics = [combo.outer?.fabric, combo.top?.fabric, combo.bottom?.fabric]
     .map((f) => String(f || '').trim().toLowerCase())
     .filter(Boolean);

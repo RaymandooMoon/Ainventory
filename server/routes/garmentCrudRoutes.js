@@ -7,8 +7,8 @@ import {
   getStudioSeedImageForGarment,
   inferBagCarrySpec,
   resolveManifestSlotAndGlb,
-} from '../../src/shared/garmentTaxonomy.js';
-import { computeGarmentInventoryGrade } from '../../src/shared/inventoryRarityEngine.js';
+} from '../../src/shared/garmentTaxonomy.ts';
+import { computeGarmentInventoryGrade } from '../../src/shared/inventoryRarityEngine.ts';
 import {
   isWishlistClosetKey,
   normalizeOwnershipScope,

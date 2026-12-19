@@ -7,7 +7,7 @@ import {
   doesUnderwearMatchGender,
   evaluateUnderwearOuterInteraction,
   isSaggingEligibleBottom,
-} from '../../src/shared/underwearStylingEngine.js';
+} from '../../src/shared/underwearStylingEngine.ts';
 import {
   FITTING_SLOTS,
   isUnderwearGarment,

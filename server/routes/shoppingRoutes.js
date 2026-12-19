@@ -14,7 +14,7 @@
 import {
   getStudioSeedImageForGarment,
   resolveManifestSlotAndGlb,
-} from '../../src/shared/garmentTaxonomy.js';
+} from '../../src/shared/garmentTaxonomy.ts';
 import { isWishlistClosetKey } from '../closetService.js';
 import { buildShoppingDecisionA2uiSurface } from '../a2uiDecisionBuilder.js';
 import db from '../db.js';

@@ -1,4 +1,4 @@
-import { classifyInBodyType } from '../shared/inbodyBodyType.js';
+import { classifyInBodyType } from '../shared/inbodyBodyType.ts';
 import { resolveBagCarryAnatomy, type DominantHand } from './vtonQualityControl.ts';
 
 export type WeatherMode =

@@ -5,7 +5,7 @@
  * Merge Flows, and Wishlist-to-Closet Promotion.
  */
 
-import { computeGarmentInventoryGrade } from '../src/shared/inventoryRarityEngine.js';
+import { computeGarmentInventoryGrade } from '../src/shared/inventoryRarityEngine.ts';
 import { sendClosetInviteEmail } from './closetInviteEmail.js';
 import {
   INVITATION_TTL_DAYS,

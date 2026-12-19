@@ -4,7 +4,33 @@
  * Consumed by both Node Express (`server/*`) and Vite Client (`src/*`).
  */
 
-export const SEASONAL_120_CATALOG = Object.freeze([
+export interface Seasonal120CatalogItem {
+  key: string;
+  idOffset: number;
+  name: string;
+  name_en: string;
+  category: string;
+  subcategory: string;
+  fabric: string;
+  color_name: string;
+  color_hex: string;
+  primary_season: '봄' | '여름' | '가을' | '겨울';
+  seasons: string[];
+  min_temp: number;
+  max_temp: number;
+  water_resistant: boolean;
+  formality: string;
+  brand: string;
+  price: number;
+  image_url: string;
+  sleeveLength: string;
+  hemLength: string;
+  shoeExposure: string;
+  layerOrder: number;
+}
+
+
+export const SEASONAL_120_CATALOG: ReadonlyArray<Seasonal120CatalogItem> = Object.freeze([
   {
     "key": "s4_spring_01_beige_trench",
     "idOffset": 1,
@@ -3426,17 +3452,22 @@ export const SEASONAL_120_CATALOG = Object.freeze([
   }
 ]);
 
-export const SEASONAL_120_NATIVE_HEX_MAP = Object.freeze(
+export const SEASONAL_120_NATIVE_HEX_MAP: Readonly<Record<string, string>> = Object.freeze(
   Object.fromEntries(SEASONAL_120_CATALOG.map((item) => [item.image_url, item.color_hex]))
 );
 
-export const SEASONAL_120_BY_SEASON = Object.freeze({
+export const SEASONAL_120_BY_SEASON: Readonly<{
+  봄: ReadonlyArray<Seasonal120CatalogItem>;
+  여름: ReadonlyArray<Seasonal120CatalogItem>;
+  가을: ReadonlyArray<Seasonal120CatalogItem>;
+  겨울: ReadonlyArray<Seasonal120CatalogItem>;
+}> = Object.freeze({
   봄: Object.freeze(SEASONAL_120_CATALOG.filter((item) => item.primary_season === '봄')),
   여름: Object.freeze(SEASONAL_120_CATALOG.filter((item) => item.primary_season === '여름')),
   가을: Object.freeze(SEASONAL_120_CATALOG.filter((item) => item.primary_season === '가을')),
   겨울: Object.freeze(SEASONAL_120_CATALOG.filter((item) => item.primary_season === '겨울')),
 });
 
-export const SEASONAL_120_BY_IMAGE_URL = Object.freeze(
+export const SEASONAL_120_BY_IMAGE_URL: Readonly<Record<string, Seasonal120CatalogItem>> = Object.freeze(
   Object.fromEntries(SEASONAL_120_CATALOG.map((item) => [item.image_url, item]))
 );

@@ -15,7 +15,7 @@ import {
   normalizeAvailableSizes,
   normalizeOfficialMeasurementsPayload,
   sanitizeOfficialSizeChart,
-} from '../../src/shared/garmentAcquisition.js';
+} from '../../src/shared/garmentAcquisition.ts';
 
 const ISOLATED_TEST_DB_PATH = path.join(
   os.tmpdir(),
@@ -539,7 +539,7 @@ describe('Express API live enforcement for Official-Locked Wishlist Acquisition'
       'src/components/NewAcquisitionWizard.jsx',
       'src/components/AddGarmentModal.jsx',
       'src/components/ItemDetailSheet.jsx',
-      'src/shared/garmentAcquisition.js',
+      'src/shared/garmentAcquisition.ts',
     ];
     for (const rel of uiFiles) {
       const text = fs.readFileSync(path.resolve(import.meta.dirname, '../../', rel), 'utf8');

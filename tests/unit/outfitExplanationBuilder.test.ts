@@ -4,7 +4,7 @@ import { describe, it } from 'node:test';
 import {
   buildItemSelectionReason,
   buildOutfitExplanation,
-} from '../../src/shared/outfitExplanationBuilder.js';
+} from '../../src/shared/outfitExplanationBuilder.ts';
 
 const FORBIDDEN_COPY_REGEX =
   /혁신적|압도적|차세대|누끼|파편화된|원천\s*차단|seamless|revolutionary|effortlessly|delve|tapestry/i;

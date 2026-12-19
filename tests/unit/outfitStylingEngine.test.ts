@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import { buildWeatherRecommendations } from '../../server/engine.js';
-import { LUXURY_STREET_CATALOG } from '../../src/shared/luxuryStreetCatalog.js';
+import { LUXURY_STREET_CATALOG } from '../../src/shared/luxuryStreetCatalog.ts';
 import {
   applyPaywallToRecommendations,
   buildLookRecommendationPayload,
@@ -11,7 +11,7 @@ import {
   generateStyledLookCandidates,
   selectDistinctVariantsFromCandidates,
   shiftIsoDate,
-} from '../../src/shared/outfitStylingEngine.js';
+} from '../../src/shared/outfitStylingEngine.ts';
 
 function makeGarment(overrides: Record<string, any>) {
   return {

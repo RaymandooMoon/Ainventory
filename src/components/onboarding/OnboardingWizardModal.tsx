@@ -15,7 +15,7 @@ import {
   classifyInBodyType,
   getDefaultBodyFatPctForDemographic,
   getRepresentativeMetricsForInBodyCell,
-} from '../../shared/inbodyBodyType.js';
+} from '../../shared/inbodyBodyType.ts';
 import {
   ONBOARDING_AGE_GROUP_OPTIONS,
   ONBOARDING_STEP_KEYS,

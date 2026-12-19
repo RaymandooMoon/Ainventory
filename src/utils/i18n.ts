@@ -9,10 +9,10 @@ let catalogLoadPromise: Promise<void> | null = null;
 export function preloadCatalogTranslations(): Promise<void> {
   if (catalogLoadPromise) return catalogLoadPromise;
   catalogLoadPromise = Promise.all([
-    import('../shared/seasonal120Catalog.js'),
-    import('../shared/accessoryJewelryCatalog.js'),
+    import('../shared/seasonal120Catalog.ts'),
+    import('../shared/accessoryJewelryCatalog.ts'),
     import('../shared/layered10Catalog.ts'),
-    import('../shared/luxuryStreetCatalog.js'),
+    import('../shared/luxuryStreetCatalog.ts'),
   ])
     .then(([seasonalMod, accessoryMod, layeredMod, streetMod]) => {
       for (const item of seasonalMod.SEASONAL_120_CATALOG || []) {

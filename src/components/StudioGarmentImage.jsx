@@ -5,7 +5,7 @@ import {
   getNativeSeedHex,
   getStudioSeedImageForGarment,
   resolveStudioSeedUrl,
-} from '../shared/garmentTaxonomy.js';
+} from '../shared/garmentTaxonomy.ts';
 import { localizeGarmentName } from '../utils/i18n.ts';
 import { supportsCanvasWebpEncode } from '../utils/iosSafariCompat.ts';
 import { withPublicBaseUrl } from '../utils/nativeBridge.ts';

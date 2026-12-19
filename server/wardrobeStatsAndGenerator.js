@@ -2,7 +2,7 @@ import {
   BODY_SHAPE_OPTIONS,
   normalizeBodyShapeKey,
   resolveAnatomicalProfile,
-} from '../src/utils/bodyAnthropometrics.js';
+} from '../src/utils/bodyAnthropometrics.ts';
 import {
   FOUR_SEASONS,
   STUDIO_SEED_BY_SUBCATEGORY,
@@ -11,7 +11,7 @@ import {
   getStudioSeedImageForGarment,
   resolveMacroPersonalColor,
   resolveManifestSlotAndGlb,
-} from '../src/shared/garmentTaxonomy.js';
+} from '../src/shared/garmentTaxonomy.ts';
 
 export {
   BODY_SHAPE_OPTIONS,

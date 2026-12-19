@@ -14,7 +14,7 @@ import {
   hashStringDeterministic,
   isBottomBeltCompatible,
   resolveLookStylePresetKey,
-} from './outfitStylingPresets.js';
+} from './outfitStylingPresets.ts';
 import {
   SWIMWEAR_SUBS,
   computeFabricContrastScore,
@@ -22,7 +22,9 @@ import {
   computeSilhouetteHarmonyScore,
   scoreItemForPreset,
   selectSlotCandidatePool,
-} from './outfitStylingScoring.js';
+} from './outfitStylingScoring.ts';
+import type { GarmentRecord, LooseRecord } from '../types/records.ts';
+import { isPresent } from '../types/records.ts';
 
 export {
   LOOK_STYLE_PRESETS, LOOK_STYLE_PRESET_LIST, VALID_LOOK_STYLE_KEYS, VARIANT_SLOT_META,
@@ -30,12 +32,12 @@ export {
   deterministicUnitFloat, extractCooldownContext, hashStringDeterministic,
   isBottomBeltCompatible, normalizeRecommendationPresetKey, parseGarmentDetails,
   resolveLookStylePresetKey, shiftIsoDate,
-} from './outfitStylingPresets.js';
+} from './outfitStylingPresets.ts';
 export {
   classifyItemThermalTier, computeFabricContrastScore, computePaletteBalanceScore,
   computeSilhouetteHarmonyScore, resolveGarmentTempRange, scoreItemForPreset,
   selectSlotCandidatePool,
-} from './outfitStylingScoring.js';
+} from './outfitStylingScoring.ts';
 
 const BAG_SUBS = new Set(['bag', 'tote', 'crossbody', 'briefcase', 'backpack', 'messenger', 'clutch', 'duffel', 'hobo']);
 const HEAD_SUBS = new Set(['headwear', 'cap', 'hat', 'beanie', 'beret', 'bucket_hat']);
@@ -43,11 +45,11 @@ const NECK_SUBS = new Set(['neckwear', 'scarf', 'muffler', 'tie', 'necktie']);
 const GLOVE_SUBS = new Set(['gloves', 'leather_gloves', 'mittens']);
 const MID_OUTER_SUBS = new Set(['blazer', 'jacket', 'denim_jacket', 'leather_jacket', 'field_jacket']);
 
-function isUmbrellaItem(g) {
+function isUmbrellaItem(g: GarmentRecord) {
   return String(g?.subcategory || '') === 'umbrella' || /우산|양산|umbrella|parasol/i.test(`${g?.name || ''} ${g?.name_en || ''}`);
 }
 
-function isBeltItem(g) {
+function isBeltItem(g: GarmentRecord) {
   return (
     String(g?.subcategory || '').toLowerCase() === 'belt' ||
     String(g?.slot_key || '').toLowerCase() === 'acc_belt' ||
@@ -55,14 +57,14 @@ function isBeltItem(g) {
   );
 }
 
-function isMidOuterSub(g) {
+function isMidOuterSub(g: GarmentRecord) {
   const sk = String(g?.slot_key || '').toLowerCase();
   if (sk === 'outer_mid') return true;
   if (sk === 'outer') return false;
   return MID_OUTER_SUBS.has(String(g?.subcategory || '').toLowerCase());
 }
 
-function isMidTopSub(g) {
+function isMidTopSub(g: GarmentRecord) {
   const sk = String(g?.slot_key || '').toLowerCase();
   if (sk === 'top_mid') return true;
   if (sk === 'top') return false;
@@ -70,26 +72,26 @@ function isMidTopSub(g) {
   return sub === 'cardigan' || sub === 'vest';
 }
 
-function buildCategorizedRawPools(activeGarments, avgTemp) {
-  const byCat = (cat) =>
+function buildCategorizedRawPools(activeGarments: GarmentRecord[], avgTemp: number) {
+  const byCat = (cat: string) =>
     activeGarments.filter(
-      (g) => g.category === cat && !(avgTemp < 29 && SWIMWEAR_SUBS.has(String(g.subcategory || '')))
+      (g: GarmentRecord) => g.category === cat && !(avgTemp < 29 && SWIMWEAR_SUBS.has(String(g.subcategory || '')))
     );
 
   const allOuterItems = byCat('outer');
-  const outerCoatItems = allOuterItems.filter((g) => !isMidOuterSub(g));
+  const outerCoatItems = allOuterItems.filter((g: GarmentRecord) => !isMidOuterSub(g));
   const outerMidItems = allOuterItems.filter(isMidOuterSub);
 
   const allTopItems = byCat('top');
-  const baseTopItems = allTopItems.filter((g) => !isMidTopSub(g));
+  const baseTopItems = allTopItems.filter((g: GarmentRecord) => !isMidTopSub(g));
   const midTopItems = allTopItems.filter(isMidTopSub);
 
   const pools = {
     headwear: byCat('headwear').concat(
-      activeGarments.filter((g) => g.category === 'accessory' && HEAD_SUBS.has(String(g.subcategory || '')))
+      activeGarments.filter((g: GarmentRecord) => g.category === 'accessory' && HEAD_SUBS.has(String(g.subcategory || '')))
     ),
     neckwear: byCat('neckwear').concat(
-      activeGarments.filter((g) => g.category === 'accessory' && NECK_SUBS.has(String(g.subcategory || '')))
+      activeGarments.filter((g: GarmentRecord) => g.category === 'accessory' && NECK_SUBS.has(String(g.subcategory || '')))
     ),
     outer: outerCoatItems.length > 0 ? outerCoatItems : allOuterItems,
     outer_mid: outerMidItems,
@@ -98,7 +100,7 @@ function buildCategorizedRawPools(activeGarments, avgTemp) {
     bottom: byCat('bottom'),
     dress: byCat('dress'),
     gloves: byCat('gloves').concat(
-      activeGarments.filter((g) => g.category === 'accessory' && GLOVE_SUBS.has(String(g.subcategory || '')))
+      activeGarments.filter((g: GarmentRecord) => g.category === 'accessory' && GLOVE_SUBS.has(String(g.subcategory || '')))
     ),
     underwear: byCat('underwear'),
     socks: byCat('socks'),
@@ -106,7 +108,7 @@ function buildCategorizedRawPools(activeGarments, avgTemp) {
     umbrella: activeGarments.filter(isUmbrellaItem),
     belt: activeGarments.filter(isBeltItem),
     accessory: byCat('accessory')
-      .filter((g) => !isUmbrellaItem(g) && !isBeltItem(g) && BAG_SUBS.has(String(g.subcategory || 'bag')))
+      .filter((g: GarmentRecord) => !isUmbrellaItem(g) && !isBeltItem(g) && BAG_SUBS.has(String(g.subcategory || 'bag')))
       .concat(byCat('bag')),
   };
 
@@ -124,6 +126,14 @@ function enumerateCoreCombos({
   lookIdx,
   crossLookExcludeIds,
   dailySeedPrefix,
+}: {
+  rankedPools: Record<string, GarmentRecord[]>;
+  needOuter: boolean;
+  scoreById: Map<number, number>;
+  preset: LooseRecord;
+  lookIdx: number;
+  crossLookExcludeIds: Set<number>;
+  dailySeedPrefix: string;
 }) {
   const outerTopK = needOuter
     ? (rankedPools.outer.length > 0 ? rankedPools.outer : rankedPools.outer_mid).slice(0, 5)
@@ -144,7 +154,7 @@ function enumerateCoreCombos({
     for (const outer of outerOptions) {
       for (const dress of dressOptions) {
         for (const shoes of shoesOptions) {
-          const core = [outer, dress, shoes].filter(Boolean);
+          const core = [outer, dress, shoes].filter(isPresent);
           if (core.length < 2) continue;
           const itemScoreSum = core.reduce((acc, g) => acc + (scoreById.get(Number(g.id)) ?? 50), 0);
           const coreSig = core.map((g) => Number(g.id)).sort((a, b) => a - b).join('-');
@@ -168,7 +178,7 @@ function enumerateCoreCombos({
       for (const top of topOptions) {
         for (const bottom of bottomOptions) {
           for (const shoes of shoesOptions) {
-            const core = [outer, top, bottom, shoes].filter(Boolean);
+            const core = [outer, top, bottom, shoes].filter(isPresent);
             if (core.length < 2) continue;
 
             const itemScoreSum = core.reduce((acc, g) => acc + (scoreById.get(Number(g.id)) ?? 50), 0);
@@ -213,7 +223,7 @@ function enumerateCoreCombos({
   return { enumerated, outerOptions, topOptions, bottomOptions, shoesOptions };
 }
 
-function selectDiverseCoresViaMmr(enumerated, slotLengths, maxCandidates) {
+function selectDiverseCoresViaMmr(enumerated: LooseRecord[], slotLengths: Record<string, number>, maxCandidates: number) {
   const selectedCores = [];
   const usedCoreSigs = new Set();
 
@@ -284,6 +294,19 @@ export function generateStyledLookCandidates({
   closetOwner = 'sample',
   tpoCategory = 'daily',
   maxCandidates = 8,
+}: {
+weatherCtx: Record<string,any>;
+garments: Array<Record<string,any>>;
+presetKey: string;
+lookId?: string;
+lookIdx?: number;
+cooldownCtx?: { hardPreviousDayIds?: Set<number>; virtualPreviousDayIds?: Set<number>; cooldown2To3Ids?: Set<number>; cooldown4To7Ids?: Set<number>; };
+crossLookExcludeIds?: Set<number>;
+personalColorKey?: string;
+targetDateStr?: string|null;
+closetOwner?: string;
+tpoCategory?: string|null;
+maxCandidates?: number;
 }) {
   const active = (Array.isArray(garments) ? garments : []).filter(
     (g) => g && (!g.status || g.status === 'active')
@@ -314,7 +337,7 @@ export function generateStyledLookCandidates({
   const CORE_SLOTS = new Set(['outer', 'top', 'bottom', 'shoes', 'dress']);
   const ESSENTIAL_SLOTS = new Set(['outer', 'top', 'bottom', 'shoes', 'dress', 'underwear', 'socks', 'umbrella']);
 
-  const rankedPools = {};
+  const rankedPools: Record<string, GarmentRecord[]> = {};
   const scoreById = new Map();
 
   for (const [slotKey, rawList] of Object.entries(rawPools)) {
@@ -403,9 +426,14 @@ export function generateStyledLookCandidates({
     maxCandidates
   );
 
-  const pickSecondary = (slotKey, candIdx, excludeId = null, extraFilter = null) => {
+  const pickSecondary = (
+    slotKey: string,
+    candIdx: number,
+    excludeId: number | string | null = null,
+    extraFilter: ((g: GarmentRecord) => boolean) | null = null
+  ) => {
     let pool = rankedPools[slotKey] || [];
-    if (excludeId !== null) pool = pool.filter((g) => Number(g.id) !== Number(excludeId));
+    if (excludeId !== null) pool = pool.filter((g: GarmentRecord) => Number(g.id) !== Number(excludeId));
     if (typeof extraFilter === 'function') pool = pool.filter(extraFilter);
     if (pool.length === 0) return null;
     return pool[candIdx % pool.length] || pool[0];
@@ -432,7 +460,7 @@ export function generateStyledLookCandidates({
     let chosenNeckwear = null;
     if (wantsNeckwear) {
       if (preset.key === 'hiphop') {
-        const nonClassicNeck = pickSecondary('neckwear', cIdx, null, (g) => {
+        const nonClassicNeck = pickSecondary('neckwear', cIdx, null, (g: GarmentRecord) => {
           const t = `${g.name || ''} ${g.name_en || ''} ${g.fabric || ''}`;
           return !CLASSIC_FRINGE_SCARF_RE.test(t);
         });
@@ -535,7 +563,7 @@ export function generateStyledLookCandidates({
  * @param {Array<Record<string, any>>} candidates
  * @param {{ count?: number, targetDateStr?: string | null, closetOwner?: string, presetKey?: string, cityKey?: string }} [opts]
  */
-export function selectDistinctVariantsFromCandidates(candidates, opts = {}) {
+export function selectDistinctVariantsFromCandidates(candidates: Array<Record<string,any>>, opts: { count?: number; targetDateStr?: string|null; closetOwner?: string; presetKey?: string; cityKey?: string; } = {}) {
   const list = Array.isArray(candidates) ? candidates : [];
   if (list.length === 0) return [];
   const count = Math.max(1, Math.min(3, Number(opts.count) || 3));
@@ -556,7 +584,7 @@ export function selectDistinctVariantsFromCandidates(candidates, opts = {}) {
   const chosen = [list[primaryIdx]];
   const chosenFullSigs = new Set([list[primaryIdx].fullSig]);
 
-  const sharedCoreCount = (candA, candB) => {
+  const sharedCoreCount = (candA: GarmentRecord, candB: GarmentRecord) => {
     const slots = ['outer', 'top', 'bottom', 'shoes'];
     let shared = 0;
     for (const s of slots) {
@@ -610,12 +638,12 @@ export function buildLookRecommendationPayload({
   bodyMetrics,
   isPremium = true,
   directorMeta = null,
-}) {
+}: { lookId: string; lookIdx: number; presetKey: string; selectedVariants: Array<Record<string,any>>; weatherCtx?: Record<string,any>; personalColorKey?: string; pcDisplayLabel?: string; bodyMetrics?: Record<string,any>|null; isPremium?: boolean; directorMeta?: Record<string,any>|null; }) {
   const preset = LOOK_STYLE_PRESETS[resolveLookStylePresetKey(presetKey)] || LOOK_STYLE_PRESETS.business_casual;
   const safeSelected = Array.isArray(selectedVariants) ? selectedVariants : [];
   if (safeSelected.length === 0) return null;
 
-  const buildRationale = (cand, variantIdx) => {
+  const buildRationale = (cand: GarmentRecord, variantIdx: number) => {
     if (cand.directorRationaleKo) return cand.directorRationaleKo;
     const reasons = [];
     const chosenOuter = cand.loadoutBySlot?.outer || null;
@@ -656,12 +684,12 @@ export function buildLookRecommendationPayload({
     return reasons.join(' ');
   };
 
-  const computePcSync = (items) =>
+  const computePcSync = (items: GarmentRecord[]) =>
     Math.min(
       99,
       Math.round(
         78 +
-          items.reduce((acc, it) => acc + computePersonalColorBonus(it.color_hex, personalColorKey), 0) /
+          items.reduce((acc: number, it: GarmentRecord) => acc + computePersonalColorBonus(it.color_hex, personalColorKey), 0) /
             Math.max(1, items.length)
       )
     );
@@ -711,7 +739,7 @@ export function buildLookRecommendationPayload({
       directorTitleKo: cand.directorTitleKo || null,
       directorTitleEn: cand.directorTitleEn || null,
       items: cand.items,
-      itemIds: cand.items.map((it) => Number(it.id)),
+      itemIds: cand.items.map((it: GarmentRecord) => Number(it.id)),
       loadoutBySlot: cand.loadoutBySlot,
       rationale: buildRationale(cand, vIdx),
       rationaleEn: cand.directorRationaleEn || null,
@@ -757,11 +785,11 @@ export function buildLookRecommendationPayload({
 /**
  * Applies Free vs Premium paywall masking to a recommendation list safely without mutating inputs.
  */
-export function applyPaywallToRecommendations(recommendations, isPremium) {
+export function applyPaywallToRecommendations(recommendations: LooseRecord[], isPremium: boolean) {
   if (!Array.isArray(recommendations)) return [];
   return recommendations.map((rec) => {
     if (!rec || !Array.isArray(rec.variants)) return rec;
-    const nextVariants = rec.variants.map((variant, idx) => {
+    const nextVariants = rec.variants.map((variant: LooseRecord, idx: number) => {
       if (idx === 0) return { ...variant, locked: false };
       if (isPremium) return { ...variant, locked: false };
       return {

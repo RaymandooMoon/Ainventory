@@ -7,7 +7,7 @@ import {
   resolveBenchmarkCategoryKey,
   resolveBrandHeritageTier,
   resolveCategoryPricePercentileBand,
-} from '../../src/shared/inventoryRarityEngine.js';
+} from '../../src/shared/inventoryRarityEngine.ts';
 import {
   ATELIER_TITLES,
   LEVEL_UP_REWARD_I,
@@ -18,7 +18,7 @@ import {
   computeActiveSkillPerks,
   computeLevelFromXp,
   xpRequiredForLevel,
-} from '../../src/shared/progressionEngine.js';
+} from '../../src/shared/progressionEngine.ts';
 import {
   computeFrameDivergenceScore,
   isVirtualCameraLabel,

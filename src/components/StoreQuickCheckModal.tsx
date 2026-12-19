@@ -16,7 +16,7 @@ import {
   prepareUploadPreview,
   runOnDeviceMlCutout,
 } from '../services/backgroundRemovalService.ts';
-import { resolveStudioSeedUrl } from '../shared/garmentTaxonomy.js';
+import { resolveStudioSeedUrl } from '../shared/garmentTaxonomy.ts';
 import { guardUserPermission } from '../utils/accessControl.ts';
 import { apiFetch, isSiteDemoUser } from '../utils/api.ts';
 import { localizeApiMessage, localizeGarmentName, tx } from '../utils/i18n.ts';

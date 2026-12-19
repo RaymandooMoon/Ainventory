@@ -6,7 +6,7 @@ import {
   normalizeBodyShapeKey,
   resolveAnatomicalProfile,
   suggestBodyShapeFromMetrics,
-} from '../../src/utils/bodyAnthropometrics.js';
+} from '../../src/utils/bodyAnthropometrics.ts';
 
 describe('bodyAnthropometrics profile & morph target resolution', () => {
   it('exposes all 7 canonical body shape presets', () => {

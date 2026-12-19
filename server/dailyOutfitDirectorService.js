@@ -24,7 +24,7 @@
 import crypto from 'node:crypto';
 import {
   selectDistinctVariantsFromCandidates,
-} from '../src/shared/outfitStylingEngine.js';
+} from '../src/shared/outfitStylingEngine.ts';
 import { decryptUserOpenRouterKey } from './aiCredentialService.js';
 import {
   extractGeminiReply,

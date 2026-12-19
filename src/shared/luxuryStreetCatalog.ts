@@ -8,7 +8,34 @@
  * - Luxury Streetwear Caps & Bags: 5 items (Chrome Hearts, Balenciaga, Prada, Louis Vuitton, Bottega Veneta)
  */
 
-export const LUXURY_STREET_CATALOG = Object.freeze([
+export interface LuxuryStreetCatalogItem {
+  key: string;
+  idOffset: number;
+  name: string;
+  name_en: string;
+  category: 'outer' | 'top' | 'bottom' | 'shoes' | 'headwear' | 'accessory';
+  subcategory: string;
+  slot_key: 'outer' | 'outer_mid' | 'top' | 'top_mid' | 'bottom' | 'shoes' | 'headwear' | 'accessory';
+  fabric: string;
+  color_name: string;
+  color_hex: string;
+  primary_season: string;
+  seasons: string[];
+  min_temp: number;
+  max_temp: number;
+  water_resistant: boolean;
+  formality: string;
+  brand: string;
+  price: number;
+  image_url: string;
+  sleeveLength: string;
+  hemLength: string;
+  shoeExposure: string;
+  layerOrder: number;
+}
+
+
+export const LUXURY_STREET_CATALOG: ReadonlyArray<LuxuryStreetCatalogItem> = Object.freeze([
   // ── 01–05: Streetwear Outer (`outer`) ──
   {
     key: 'st_01_black_bomber',
@@ -1147,10 +1174,10 @@ export const LUXURY_STREET_CATALOG = Object.freeze([
   },
 ]);
 
-export const LUXURY_STREET_NATIVE_HEX_MAP = Object.freeze(
+export const LUXURY_STREET_NATIVE_HEX_MAP: Readonly<Record<string, string>> = Object.freeze(
   Object.fromEntries(LUXURY_STREET_CATALOG.map((item) => [item.image_url, item.color_hex]))
 );
 
-export const LUXURY_STREET_BY_IMAGE_URL = Object.freeze(
+export const LUXURY_STREET_BY_IMAGE_URL: Readonly<Record<string, LuxuryStreetCatalogItem>> = Object.freeze(
   Object.fromEntries(LUXURY_STREET_CATALOG.map((item) => [item.image_url, item]))
 );

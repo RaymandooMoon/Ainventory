@@ -11,7 +11,7 @@ import type { GarmentRecord, PackingListItem, PackingListRecord } from '../contr
 import {
   getStudioSeedImageForGarment,
   resolveManifestSlotAndGlb,
-} from '../shared/garmentTaxonomy.js';
+} from '../shared/garmentTaxonomy.ts';
 import { emitStatusCapsule } from './nativeBridge.ts';
 
 const DB_NAME = 'ainventory_offline_v1';

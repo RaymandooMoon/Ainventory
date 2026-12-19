@@ -1,5 +1,5 @@
 /**
- * src/shared/inventoryRarityEngine.js
+ * src/shared/inventoryRarityEngine.ts
  * ---------------------------------------------------------------------------
  * Inflation-proof Diablo II-inspired Atelier Inventory Rarity & Authentic Frame
  * engine shared by server (Node ESM) and frontend (Vite/React).
@@ -9,8 +9,50 @@
  *  2. Category-Relative Price Percentile (P50 / P75 / P95 from dynamic category benchmarks)
  *  3. Verification & Wear Mastery (Live Possession, Authenticity Guard, Set Synergy, Crafted Mastery)
  */
+import type { GarmentRecord } from '../types/records.ts';
 
-export const INVENTORY_GRADE_ORDER = Object.freeze([
+export type InventoryGradeKey = 'normal' | 'magic' | 'rare' | 'set' | 'unique' | 'crafted';
+
+export type BrandHeritageTier = 'S' | 'A' | 'B';
+
+export type PricePercentileBand = 'p95' | 'p75' | 'p50' | 'base';
+
+export interface InventoryGradeVisualTokens {
+  readonly key: InventoryGradeKey;
+  readonly labelKo: string;
+  readonly labelEn: string;
+  readonly badgeKo: string;
+  readonly badgeEn: string;
+  readonly nameColorDark: string;
+  readonly nameColorLight: string;
+  readonly borderDark: string;
+  readonly borderLight: string;
+  readonly cssClass: string;
+}
+
+export interface CategoryPriceBenchmark {
+  readonly p50: number;
+  readonly p75: number;
+  readonly p95: number;
+}
+
+export interface ComputedGarmentInventoryGrade {
+  readonly tier: InventoryGradeKey;
+  readonly potentialTier: 'normal' | 'rare' | 'unique';
+  readonly isUnidentified: boolean;
+  readonly isAuthenticated: boolean;
+  readonly isPossessionVerified: boolean;
+  readonly brandTier: BrandHeritageTier;
+  readonly benchmarkCategory: string;
+  readonly pricePercentileBand: PricePercentileBand;
+  readonly setGroupKey: string | null;
+  readonly setOwnedCount: number;
+  readonly hasMastery: boolean;
+  readonly tokens: InventoryGradeVisualTokens;
+}
+
+
+export const INVENTORY_GRADE_ORDER: readonly InventoryGradeKey[] = Object.freeze([
   'normal',
   'magic',
   'rare',
@@ -19,7 +61,7 @@ export const INVENTORY_GRADE_ORDER = Object.freeze([
   'crafted',
 ]);
 
-export const INVENTORY_GRADE_TOKENS = Object.freeze({
+export const INVENTORY_GRADE_TOKENS: Readonly<Record<InventoryGradeKey, InventoryGradeVisualTokens>> = Object.freeze({
   normal: Object.freeze({
     key: 'normal',
     labelKo: '노멀',
@@ -189,7 +231,7 @@ const TIER_A_BRAND_ALIASES = new Set([
  * Designed to be dynamically refreshed from `category_price_benchmarks` in DB
  * so inflation and currency drift never break percentile tiering.
  */
-export const DEFAULT_CATEGORY_PRICE_BENCHMARKS = Object.freeze({
+export const DEFAULT_CATEGORY_PRICE_BENCHMARKS: Readonly<Record<string, CategoryPriceBenchmark>> = Object.freeze({
   outer: Object.freeze({ p50: 260000, p75: 680000, p95: 1800000 }),
   top: Object.freeze({ p50: 85000, p75: 240000, p95: 720000 }),
   bottom: Object.freeze({ p50: 95000, p75: 250000, p95: 680000 }),
@@ -247,12 +289,12 @@ const CANONICAL_BRAND_ALIAS_MAP = Object.freeze({
   '마르니': 'marni',
 });
 
-export function normalizeBrandKey(rawBrand) {
+export function normalizeBrandKey(rawBrand: string | null | undefined): string {
   const cleaned = String(rawBrand || '')
     .trim()
     .toLowerCase()
     .replace(/\s+/g, ' ');
-  return CANONICAL_BRAND_ALIAS_MAP[cleaned] || cleaned;
+  return (CANONICAL_BRAND_ALIAS_MAP as Readonly<Record<string, string>>)[cleaned] || cleaned;
 }
 
 /**
@@ -260,7 +302,7 @@ export function normalizeBrandKey(rawBrand) {
  * @param {string | null | undefined} brand
  * @returns {'S' | 'A' | 'B'}
  */
-export function resolveBrandHeritageTier(brand) {
+export function resolveBrandHeritageTier(brand: string | null | undefined): BrandHeritageTier {
   const key = normalizeBrandKey(brand);
   if (!key) return 'B';
   if (TIER_S_BRAND_ALIASES.has(key)) return 'S';
@@ -277,7 +319,7 @@ export function resolveBrandHeritageTier(brand) {
 /**
  * Normalize garment category to benchmark key (supports bag subcategory under accessory).
  */
-export function resolveBenchmarkCategoryKey(garment) {
+export function resolveBenchmarkCategoryKey(garment: Record<string, unknown> | null | undefined): string {
   const cat = String(garment?.category || '').trim().toLowerCase();
   const sub = String(garment?.subcategory || '').trim().toLowerCase();
   const slot = String(garment?.slot_key || '').trim().toLowerCase();
@@ -300,10 +342,10 @@ export function resolveBenchmarkCategoryKey(garment) {
  * @returns {'p95' | 'p75' | 'p50' | 'base'}
  */
 export function resolveCategoryPricePercentileBand(
-  categoryKey,
-  price,
-  benchmarks = DEFAULT_CATEGORY_PRICE_BENCHMARKS
-) {
+  categoryKey: string,
+  price: number,
+  benchmarks: Record<string, CategoryPriceBenchmark> = DEFAULT_CATEGORY_PRICE_BENCHMARKS
+): PricePercentileBand {
   const numericPrice = Number(price || 0);
   if (!Number.isFinite(numericPrice) || numericPrice <= 0) return 'base';
   const ref =
@@ -316,7 +358,7 @@ export function resolveCategoryPricePercentileBand(
   return 'base';
 }
 
-function computeDaysOwned(garment, nowMs = Date.now()) {
+function computeDaysOwned(garment: GarmentRecord | null | undefined, nowMs = Date.now()) {
   const dateStr = String(garment?.purchase_date || garment?.created_at || '').trim();
   if (!dateStr) return 0;
   const parsed = Date.parse(dateStr);
@@ -324,7 +366,7 @@ function computeDaysOwned(garment, nowMs = Date.now()) {
   return Math.floor((nowMs - parsed) / (24 * 60 * 60 * 1000));
 }
 
-function computeSetSynergyCount(garment, allClosetGarments, { extendedSeasonSet = false } = {}) {
+function computeSetSynergyCount(garment: GarmentRecord | null | undefined, allClosetGarments: ReadonlyArray<GarmentRecord>, { extendedSeasonSet = false } = {}) {
   const brandKey = normalizeBrandKey(garment?.brand);
   if (!brandKey) return { setGroupKey: null, setOwnedCount: 0 };
   const list = Array.isArray(allClosetGarments) ? allClosetGarments : [];
@@ -367,15 +409,19 @@ function computeSetSynergyCount(garment, allClosetGarments, { extendedSeasonSet 
  * }} [options]
  */
 export function computeGarmentInventoryGrade(
-  garment,
-  allClosetGarments = [],
-  options = {}
-) {
+  garment: Record<string, unknown> | null | undefined,
+  allClosetGarments: ReadonlyArray<Record<string, unknown>> = [],
+  options: {
+    benchmarks?: Record<string, CategoryPriceBenchmark>;
+    activePerks?: { runewordForging?: boolean; setResonance?: boolean };
+    nowMs?: number;
+  } = {}
+): ComputedGarmentInventoryGrade {
   const nowMs = Number.isFinite(Number(options.nowMs)) ? Number(options.nowMs) : Date.now();
   const benchmarks = options.benchmarks || DEFAULT_CATEGORY_PRICE_BENCHMARKS;
   const activePerks = options.activePerks || {};
 
-  const brandTier = resolveBrandHeritageTier(garment?.brand);
+  const brandTier = resolveBrandHeritageTier(garment?.brand == null ? null : String(garment.brand));
   const benchmarkCategory = resolveBenchmarkCategoryKey(garment);
   const pricePercentileBand = resolveCategoryPricePercentileBand(
     benchmarkCategory,
@@ -407,7 +453,7 @@ export function computeGarmentInventoryGrade(
 
   const isUnidentified = !isAuthenticated && potentialTier !== 'normal';
 
-  let tier = 'normal';
+  let tier: InventoryGradeKey = 'normal';
   if (isAuthenticated) {
     const canForgeCrafted =
       isOfficialLocked &&

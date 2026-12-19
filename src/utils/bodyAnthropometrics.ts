@@ -3,7 +3,120 @@
  * Shared between Client (3D Mannequin & Profile Modal) and Server (Engine & API)
  */
 
-export const BODY_SHAPE_OPTIONS = [
+
+export type CanonicalBodyShapeKey =
+  | 'ectomorph_thin'
+  | 'skinny_fat'
+  | 'standard_balanced'
+  | 'upper_developed'
+  | 'lower_developed'
+  | 'muscular_athletic'
+  | 'plus_curvy';
+
+export interface BodyShapePresetMorph {
+  shoulderScale: number;
+  chestScale: number;
+  waistScale: number;
+  bellyDepth: number;
+  hipScale: number;
+  thighScale: number;
+  calfScale: number;
+  armScale: number;
+  neckScale: number;
+}
+
+export interface ResolvedAnatomicalMorph extends BodyShapePresetMorph {
+  heightScale: number;
+  headScale: number;
+}
+
+export interface BodyShapeOption {
+  key: CanonicalBodyShapeKey;
+  labelKo: string;
+  labelEn: string;
+  shortKo: string;
+  badge: string;
+  summaryKo: string;
+  stylingAdviceKo: string;
+  defaultBodyFatMale: number;
+  defaultBodyFatFemale: number;
+  morph: BodyShapePresetMorph;
+}
+
+export interface SuggestBodyShapeMetricsInput {
+  heightCm?: number | string | null;
+  weightKg?: number | string | null;
+  gender?: string | null;
+  bodyFatPct?: number | string | null;
+  chestCm?: number | string | null;
+  waistCm?: number | string | null;
+  hipCm?: number | string | null;
+}
+
+export interface AnatomicalProfileInput {
+  gender?: string | null;
+  height_cm?: number | string | null;
+  heightCm?: number | string | null;
+  weight_kg?: number | string | null;
+  weightKg?: number | string | null;
+  body_shape?: string | null;
+  bodyShape?: string | null;
+  body_type?: string | null;
+  bodyType?: string | null;
+  body_fat_pct?: number | string | null;
+  bodyFatPct?: number | string | null;
+  chest_cm?: number | string | null;
+  chestCm?: number | string | null;
+  waist_cm?: number | string | null;
+  waistCm?: number | string | null;
+  hip_cm?: number | string | null;
+  hipCm?: number | string | null;
+  head_cm?: number | string | null;
+  headCm?: number | string | null;
+  [key: string]: unknown;
+}
+
+export interface ResolvedAnatomicalProfile {
+  gender: string;
+  heightCm: number;
+  weightKg: number;
+  bmi: number;
+  bmiCategory: string;
+  bodyShape: CanonicalBodyShapeKey;
+  recommendedShape: CanonicalBodyShapeKey;
+  shapeLabelKo: string;
+  shapeLabelEn: string;
+  shapeShortKo: string;
+  shapeBadge: string;
+  shapeSummaryKo: string;
+  stylingAdviceKo: string;
+  bodyFatPct: number;
+  chestCm: number;
+  waistCm: number;
+  hipCm: number;
+  headCm: number;
+  headToBodyRatio: number;
+  defaults: {
+    bodyShape: CanonicalBodyShapeKey;
+    bodyFatPct: number;
+    chestCm: number;
+    waistCm: number;
+    hipCm: number;
+    headCm: number;
+  };
+  sources: {
+    bodyShape: 'user' | 'default';
+    bodyFatPct: 'user' | 'default';
+    chestCm: 'user' | 'default';
+    waistCm: 'user' | 'default';
+    hipCm: 'user' | 'default';
+    headCm: 'user' | 'default';
+  };
+  morph: ResolvedAnatomicalMorph;
+}
+
+
+export const BODY_SHAPE_OPTIONS: ReadonlyArray<BodyShapeOption> = [
   {
     key: 'ectomorph_thin',
     labelKo: '초슬림 · 마른 체형',
@@ -160,14 +273,22 @@ export const BODY_SHAPE_OPTIONS = [
   },
 ];
 
-export const BODY_SHAPE_MAP = Object.fromEntries(BODY_SHAPE_OPTIONS.map((b) => [b.key, b]));
+export const BODY_SHAPE_MAP: Readonly<Record<string, BodyShapeOption | undefined>> = Object.fromEntries(BODY_SHAPE_OPTIONS.map((b) => [b.key, b]));
 
-function hasOwnShapeKey(key) {
+const DEFAULT_BODY_SHAPE_OPTION: BodyShapeOption =
+  BODY_SHAPE_OPTIONS.find((b) => b.key === 'standard_balanced') ?? BODY_SHAPE_OPTIONS[0];
+
+/** Look up a body shape option, falling back to the balanced preset. */
+function resolveBodyShapeOption(key: string | null | undefined): BodyShapeOption {
+  return (key ? BODY_SHAPE_MAP[key] : undefined) ?? DEFAULT_BODY_SHAPE_OPTION;
+}
+
+function hasOwnShapeKey(key: string | null | undefined): key is CanonicalBodyShapeKey {
   return typeof key === 'string' && Object.hasOwn(BODY_SHAPE_MAP, key);
 }
 
 // Legacy `body_type` (fit preference) and InBody matrix keys → 7 canonical body shape keys
-const BODY_SHAPE_ALIASES = {
+const BODY_SHAPE_ALIASES: Readonly<Record<string, CanonicalBodyShapeKey>> = {
   slim: 'ectomorph_thin',
   slim_lean: 'ectomorph_thin',
   slim_straight: 'ectomorph_thin',
@@ -199,7 +320,7 @@ const BODY_SHAPE_ALIASES = {
  * Normalize any stored/user-provided body shape value to one of the 7 keys.
  * Returns null when the value is empty/unknown (→ automatic default mode).
  */
-export function normalizeBodyShapeKey(raw) {
+export function normalizeBodyShapeKey(raw: unknown): CanonicalBodyShapeKey | null {
   if (raw === null || raw === undefined) return null;
   const key = String(raw).trim().toLowerCase();
   if (!key) return null;
@@ -218,7 +339,7 @@ export function suggestBodyShapeFromMetrics({
   chestCm = null,
   waistCm = null,
   hipCm = null,
-} = {}) {
+}: SuggestBodyShapeMetricsInput = {}): CanonicalBodyShapeKey {
   const h = Math.max(130, Math.min(215, Number(heightCm) || 172));
   const w = Math.max(32, Math.min(160, Number(weightKg) || 66));
   const bmi = w / ((h / 100) ** 2);
@@ -259,7 +380,7 @@ export function suggestBodyShapeFromMetrics({
   return 'standard_balanced';
 }
 
-export function resolveAnatomicalProfile(rawProfile = {}) {
+export function resolveAnatomicalProfile(rawProfile: AnatomicalProfileInput = {}): ResolvedAnatomicalProfile {
   const gender = rawProfile.gender || 'unspecified';
   const isFemale = gender === 'female';
   const isMale = gender === 'male';
@@ -291,10 +412,8 @@ export function resolveAnatomicalProfile(rawProfile = {}) {
   });
 
   const hasExplicitShape = Boolean(rawShape && hasOwnShapeKey(rawShape));
-  const bodyShape = hasExplicitShape ? rawShape : recommendedShape;
-  const shapeInfo =
-    (hasOwnShapeKey(bodyShape) ? BODY_SHAPE_MAP[bodyShape] : undefined) ||
-    BODY_SHAPE_MAP.standard_balanced;
+  const bodyShape = rawShape && hasOwnShapeKey(rawShape) ? rawShape : recommendedShape;
+  const shapeInfo = resolveBodyShapeOption(bodyShape);
 
   // Anthropometric baseline equations from height, BMI, gender, and bodyShape
   const heightRatio = heightCm / (isFemale ? 163 : 175);
@@ -325,7 +444,7 @@ export function resolveAnatomicalProfile(rawProfile = {}) {
     ).toFixed(1)
   );
 
-  const parseUserNum = (val, min, max) => {
+  const parseUserNum = (val: unknown, min: number, max: number) => {
     if (val === null || val === undefined || val === '') return null;
     const n = Number(val);
     if (Number.isNaN(n) || n <= 0) return null;
@@ -440,14 +559,11 @@ export function resolveAnatomicalProfile(rawProfile = {}) {
   };
 }
 
-export function getBodyShapeStylingAdvice(bodyShapeKey) {
+export function getBodyShapeStylingAdvice(bodyShapeKey?: string | null): string {
   const normalized = normalizeBodyShapeKey(bodyShapeKey);
-  const info =
-    (normalized && hasOwnShapeKey(normalized) ? BODY_SHAPE_MAP[normalized] : undefined) ||
-    BODY_SHAPE_MAP.standard_balanced;
-  return info.stylingAdviceKo;
+  return resolveBodyShapeOption(normalized).stylingAdviceKo;
 }
 
 // Backward-compatible aliases (pre-handoff names used by earlier builds)
-export const BODY_SHAPES = BODY_SHAPE_OPTIONS;
+export const BODY_SHAPES: ReadonlyArray<BodyShapeOption> = BODY_SHAPE_OPTIONS;
 export const recommendBodyShapeFromMetrics = suggestBodyShapeFromMetrics;

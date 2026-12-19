@@ -12,7 +12,7 @@ import {
   hexToRgb,
   rgbToCieLab,
 } from './colorMath.ts';
-import { resolveMacroPersonalColor } from './garmentTaxonomy.js';
+import { resolveMacroPersonalColor } from './garmentTaxonomy.ts';
 
 export const LOOK_STYLE_PRESETS = Object.freeze({
   business_casual: Object.freeze({
@@ -101,7 +101,7 @@ const PERSONAL_COLOR_HEXES = Object.freeze({
  * @param {string} input
  * @returns {number}
  */
-export function hashStringDeterministic(input) {
+export function hashStringDeterministic(input: string): number {
   const str = String(input || '');
   let hash = 2166136261;
   for (let i = 0; i < str.length; i += 1) {
@@ -115,7 +115,7 @@ export function hashStringDeterministic(input) {
  * @param {string} seed
  * @returns {number}
  */
-export function deterministicUnitFloat(seed) {
+export function deterministicUnitFloat(seed: string): number {
   return (hashStringDeterministic(seed) % 10000) / 10000;
 }
 
@@ -123,9 +123,14 @@ export function deterministicUnitFloat(seed) {
  * @param {string | null | undefined} rawKey
  * @param {string} [fallbackKey]
  */
-export function resolveLookStylePresetKey(rawKey, fallbackKey = 'business_casual') {
+export type LookStylePresetKey = keyof typeof LOOK_STYLE_PRESETS;
+
+export function resolveLookStylePresetKey<F extends string = LookStylePresetKey>(
+  rawKey: string | null | undefined,
+  fallbackKey: F = 'business_casual' as F
+): LookStylePresetKey | F {
   const normalized = String(rawKey || '').trim();
-  return Object.hasOwn(LOOK_STYLE_PRESETS, normalized) ? normalized : fallbackKey;
+  return Object.hasOwn(LOOK_STYLE_PRESETS, normalized) ? (normalized as LookStylePresetKey) : fallbackKey;
 }
 
 /**
@@ -133,16 +138,19 @@ export function resolveLookStylePresetKey(rawKey, fallbackKey = 'business_casual
  * @param {Record<string, any> | null | undefined} rec
  * @param {string} [fallbackKey]
  */
-export function normalizeRecommendationPresetKey(rec, fallbackKey = 'business_casual') {
+export function normalizeRecommendationPresetKey(
+  rec: Record<string, unknown> | null | undefined,
+  fallbackKey: LookStylePresetKey | '' = 'business_casual'
+): LookStylePresetKey | '' {
   const raw = rec?.presetKey || rec?.stylePreset || rec?.styleKey;
-  return resolveLookStylePresetKey(raw, fallbackKey);
+  return resolveLookStylePresetKey(raw ? String(raw) : null, fallbackKey);
 }
 
 /**
  * @param {Record<string, any> | null | undefined} item
  * @returns {Record<string, any>}
  */
-export function parseGarmentDetails(item) {
+export function parseGarmentDetails(item: Record<string,any>|null|undefined): Record<string,any> {
   if (!item || typeof item !== 'object') return {};
   if (
     item.garment_details &&
@@ -169,7 +177,7 @@ export function parseGarmentDetails(item) {
  * @param {Record<string, any> | null | undefined} bottomGarment
  * @returns {boolean}
  */
-export function isBottomBeltCompatible(bottomGarment) {
+export function isBottomBeltCompatible(bottomGarment: Record<string,any>|null|undefined): boolean {
   if (!bottomGarment || typeof bottomGarment !== 'object') return false;
   const details = parseGarmentDetails(bottomGarment);
   if (details.belt_compatible === false) return false;
@@ -190,7 +198,7 @@ export function isBottomBeltCompatible(bottomGarment) {
   return true;
 }
 
-function computeHexSimilarity(hexA, hexB) {
+function computeHexSimilarity(hexA: string, hexB: string) {
   const rgbA = hexToRgb(hexA);
   const rgbB = hexToRgb(hexB);
   const de = deltaE76(rgbToCieLab(rgbA.r, rgbA.g, rgbA.b), rgbToCieLab(rgbB.r, rgbB.g, rgbB.b));
@@ -201,7 +209,7 @@ function computeHexSimilarity(hexA, hexB) {
  * @param {string | null | undefined} itemHex
  * @param {string | null | undefined} personalColorKey
  */
-export function computePersonalColorBonus(itemHex, personalColorKey) {
+export function computePersonalColorBonus(itemHex: string|null|undefined, personalColorKey: string|null|undefined) {
   const macroKey = resolveMacroPersonalColor(personalColorKey);
   const bestHexes = PERSONAL_COLOR_HEXES[macroKey];
   if (!bestHexes || !itemHex) return 0;
@@ -219,7 +227,7 @@ export function computePersonalColorBonus(itemHex, personalColorKey) {
  * @param {number} deltaDays
  * @returns {string | null}
  */
-export function shiftIsoDate(dateStr, deltaDays) {
+export function shiftIsoDate(dateStr: string, deltaDays: number): string|null {
   const m = String(dateStr || '').trim().match(/^(\d{4})-(\d{2})-(\d{2})/);
   if (!m) return null;
   const dt = new Date(Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3]) + deltaDays));
@@ -227,7 +235,7 @@ export function shiftIsoDate(dateStr, deltaDays) {
   return dt.toISOString().slice(0, 10);
 }
 
-function diffIsoDays(targetDateStr, logDateStr) {
+function diffIsoDays(targetDateStr: string, logDateStr: string) {
   const mt = String(targetDateStr || '').trim().match(/^(\d{4})-(\d{2})-(\d{2})/);
   const ml = String(logDateStr || '').trim().match(/^(\d{4})-(\d{2})-(\d{2})/);
   if (!mt || !ml) return null;
@@ -242,15 +250,15 @@ function diffIsoDays(targetDateStr, logDateStr) {
  * @param {string | null | undefined} targetDateStr
  * @param {{ extraHardPrevIds?: Iterable<number>, virtualPrevIds?: Iterable<number> }} [extras]
  */
-export function extractCooldownContext(recentLogs = [], targetDateStr = null, extras = {}) {
-  const hardPreviousDayIds = new Set();
-  const cooldown2To3Ids = new Set();
-  const cooldown4To7Ids = new Set();
-  const virtualPreviousDayIds = new Set();
+export function extractCooldownContext(recentLogs: Array<Record<string,any>> = [], targetDateStr: string|null|undefined = null, extras: { extraHardPrevIds?: Iterable<number>; virtualPrevIds?: Iterable<number>; } = {}) {
+  const hardPreviousDayIds = new Set<number>();
+  const cooldown2To3Ids = new Set<number>();
+  const cooldown4To7Ids = new Set<number>();
+  const virtualPreviousDayIds = new Set<number>();
 
-  const parseIds = (raw) => {
+  const parseIds = (raw: unknown) => {
     try {
-      const arr = Array.isArray(raw) ? raw : JSON.parse(raw || '[]');
+      const arr = Array.isArray(raw) ? raw : JSON.parse(String(raw || '[]'));
       return Array.isArray(arr) ? arr.map(Number).filter((n) => Number.isFinite(n) && n > 0) : [];
     } catch {
       return [];
@@ -305,7 +313,7 @@ export function extractCooldownContext(recentLogs = [], targetDateStr = null, ex
  * @param {string} presetKey
  * @returns {number}
  */
-export function computeStylePresetAffinityBonus(item, presetKey) {
+export function computeStylePresetAffinityBonus(item: Record<string,any>, presetKey: string): number {
   const sub = String(item?.subcategory || '').toLowerCase();
   const formality = String(item?.formality || '').toLowerCase();
   const styleMood = String(item?.style_mood || '').trim().toLowerCase();
@@ -460,7 +468,7 @@ export function computeStylePresetAffinityBonus(item, presetKey) {
  * @param {Record<string, any>} item
  * @param {string | null | undefined} tpoCategory
  */
-export function computeTpoAffinityBonus(item, tpoCategory) {
+export function computeTpoAffinityBonus(item: Record<string,any>, tpoCategory: string|null|undefined) {
   if (!tpoCategory || tpoCategory === 'daily') return 0;
   const sub = String(item?.subcategory || '').toLowerCase();
   const formality = String(item?.formality || '').toLowerCase();

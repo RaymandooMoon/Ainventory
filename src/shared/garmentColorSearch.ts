@@ -1,10 +1,11 @@
 /**
- * src/shared/garmentColorSearch.js
+ * src/shared/garmentColorSearch.ts
  * ---------------------------------------------------------------------------
  * Pure ESM color-family classifier, colorway compatibility guard, and
  * bilingual synonym-aware garment search matcher shared between client
  * Wardrobe/OutfitStudio search filters and server official product lookup.
  */
+import type { GarmentRecord } from '../types/records.ts';
 
 const COLOR_FAMILY_ALIASES = Object.freeze({
   black: [
@@ -380,11 +381,11 @@ const GARMENT_SYNONYM_GROUPS = Object.freeze([
   ['속옷', '언더웨어', '팬티', '드로즈', '박서', 'underwear', 'boxer', 'briefs'],
 ]);
 
-function escapeRegExp(str) {
+function escapeRegExp(str: string) {
   return str.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }
 
-function containsAlias(textLower, alias, isAscii) {
+function containsAlias(textLower: string, alias: string, isAscii: boolean) {
   if (!textLower || !alias) return false;
   if (isAscii) {
     const re = new RegExp(`(?:^|[^a-z0-9])${escapeRegExp(alias)}(?:$|[^a-z0-9])`, 'i');
@@ -398,7 +399,7 @@ function containsAlias(textLower, alias, isAscii) {
  * @param {string | null | undefined} hex
  * @returns {string | null}
  */
-export function classifyColorFromHex(hex) {
+export function classifyColorFromHex(hex: string|null|undefined): string|null {
   const raw = String(hex || '').trim().replace(/^#/, '');
   if (!/^[0-9a-fA-F]{6}$/.test(raw)) return null;
   const r = parseInt(raw.slice(0, 2), 16) / 255;
@@ -460,7 +461,7 @@ export function classifyColorFromHex(hex) {
  * @param {string | null | undefined} [colorHex]
  * @returns {string | null}
  */
-export function classifyColorFamily(colorName, colorHex = '') {
+export function classifyColorFamily(colorName: string|null|undefined, colorHex: string|null|undefined = ''): string|null {
   const lower = String(colorName || '').trim().toLowerCase();
   if (lower) {
     for (const { family, alias, isAscii } of SORTED_COLOR_ALIAS_ENTRIES) {
@@ -478,7 +479,7 @@ export function classifyColorFamily(colorName, colorHex = '') {
  * @param {string | null | undefined} text
  * @returns {string | null}
  */
-export function detectColorFamilyInText(text) {
+export function detectColorFamilyInText(text: string|null|undefined): string|null {
   const lower = String(text || '').trim().toLowerCase();
   if (!lower) return null;
   for (const { family, alias, isAscii } of SORTED_COLOR_ALIAS_ENTRIES) {
@@ -498,13 +499,13 @@ export function detectColorFamilyInText(text) {
  * @param {{ candidateText?: string }} [options]
  * @returns {boolean}
  */
-export function areColorFamiliesCompatible(expectedFamily, candidateFamily, options = {}) {
+export function areColorFamiliesCompatible(expectedFamily: string|null|undefined, candidateFamily: string|null|undefined, options: { candidateText?: string; } = {}): boolean {
   const expected = String(expectedFamily || '').trim().toLowerCase();
   const candidate = String(candidateFamily || '').trim().toLowerCase();
   if (!expected || !candidate) return true;
   if (expected === candidate) return true;
 
-  const allowed = COMPATIBLE_COLOR_FAMILIES[expected];
+  const allowed = (COMPATIBLE_COLOR_FAMILIES as Readonly<Record<string, ReadonlySet<string>>>)[expected];
   if (allowed && allowed.has(candidate)) return true;
 
   // Allow charcoal/dark-gray labels only when searching for black (never white/ivory)
@@ -524,7 +525,7 @@ export function areColorFamiliesCompatible(expectedFamily, candidateFamily, opti
  * @param {string | null | undefined} colorName
  * @returns {string}
  */
-export function ensureColorInSearchSeed(searchSeed, colorName) {
+export function ensureColorInSearchSeed(searchSeed: string, colorName: string|null|undefined): string {
   const seed = String(searchSeed || '').trim();
   const cleanColor = String(colorName || '').trim();
   if (!seed || !cleanColor) return seed;
@@ -541,7 +542,7 @@ export function ensureColorInSearchSeed(searchSeed, colorName) {
     return seed;
   }
 
-  const enLabel = COLOR_FAMILY_ENGLISH_LABELS[expectedFamily] || '';
+  const enLabel = (COLOR_FAMILY_ENGLISH_LABELS as Readonly<Record<string, string>>)[expectedFamily] || '';
   const hasHangulSeed = /[\uAC00-\uD7A3]/.test(seed);
   const colorToken = hasHangulSeed ? cleanColor : enLabel || cleanColor;
   return `${seed} ${colorToken}`.trim().slice(0, 180);
@@ -551,7 +552,7 @@ export function ensureColorInSearchSeed(searchSeed, colorName) {
  * Strips common Korean particle suffixes from a single search token
  * (e.g. "검은색의", "목폴라가" -> "검은색", "목폴라") for color-token detection.
  */
-function stripTrailingKoreanColorSuffix(token) {
+function stripTrailingKoreanColorSuffix(token: string) {
   return String(token || '')
     .trim()
     .toLowerCase()
@@ -564,7 +565,7 @@ function stripTrailingKoreanColorSuffix(token) {
  * @param {string} rawToken
  * @returns {string | null}
  */
-export function resolveColorQueryToken(rawToken) {
+export function resolveColorQueryToken(rawToken: string): string|null {
   const token = String(rawToken || '').trim().toLowerCase();
   if (!token) return null;
   const compact = token.replace(/[\s_-]+/g, '');
@@ -578,7 +579,7 @@ export function resolveColorQueryToken(rawToken) {
   return null;
 }
 
-function expandGarmentSynonyms(token) {
+function expandGarmentSynonyms(token: string) {
   const lower = String(token || '').trim().toLowerCase();
   if (!lower) return [];
   const expanded = new Set([lower]);
@@ -590,7 +591,7 @@ function expandGarmentSynonyms(token) {
   return Array.from(expanded);
 }
 
-function parseDetailsNeckline(garment) {
+function parseDetailsNeckline(garment: GarmentRecord) {
   if (!garment) return '';
   if (garment.garment_details && typeof garment.garment_details === 'object') {
     return String(garment.garment_details.neckline || '');
@@ -621,7 +622,7 @@ function parseDetailsNeckline(garment) {
  * @param {{ localizedName?: string, localizedBrand?: string, localizedColor?: string }} [localized]
  * @returns {boolean}
  */
-export function matchesGarmentSearchQuery(garment, rawQuery, localized = {}) {
+export function matchesGarmentSearchQuery(garment: Record<string,any>, rawQuery: string, localized: { localizedName?: string; localizedBrand?: string; localizedColor?: string; } = {}): boolean {
   const cleanQuery = String(rawQuery || '').trim().toLowerCase();
   if (!cleanQuery) return true;
   if (!garment || typeof garment !== 'object') return false;

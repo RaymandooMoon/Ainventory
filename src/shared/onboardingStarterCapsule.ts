@@ -8,7 +8,7 @@ import {
   getStarterStyleMeta,
   normalizeStarterStyleKey,
   selectStarterCapsuleByStyle,
-} from './starterStyleCatalog.js';
+} from './starterStyleCatalog.ts';
 
 export {
   STARTER_HD_GARMENTS,

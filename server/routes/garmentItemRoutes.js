@@ -11,8 +11,8 @@
  * CBT autonomous runner policy: EDITABLE domain router (scripts/cbt-approved-dev-runner.mjs).
  */
 
-import { detectOfficialLockedPatchViolations } from '../../src/shared/garmentAcquisition.js';
-import { inferBagCarrySpec, resolveManifestSlotAndGlb } from '../../src/shared/garmentTaxonomy.js';
+import { detectOfficialLockedPatchViolations } from '../../src/shared/garmentAcquisition.ts';
+import { inferBagCarrySpec, resolveManifestSlotAndGlb } from '../../src/shared/garmentTaxonomy.ts';
 import {
   isWishlistClosetKey,
   normalizeOwnershipScope,

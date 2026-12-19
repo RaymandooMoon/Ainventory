@@ -28,7 +28,7 @@ import {
   extractSizeMeasurements,
   formatMeasurementEntries,
   getAcquisitionBadgeLabel,
-} from '../shared/garmentAcquisition.js';
+} from '../shared/garmentAcquisition.ts';
 import LivePossessionCamera from './camera/LivePossessionCamera.tsx';
 import '../styles/garmentAcquisition.css';
 

@@ -4,7 +4,7 @@
  * to draw. No AI reports a live status yet, so WORKING / BREAK come from how
  * recently the AI itself did something.
  */
-import { computeLevelFromXp } from '../../shared/progressionEngine.js';
+import { computeLevelFromXp } from '../../shared/progressionEngine.ts';
 import type { HqAvatarPose } from '../avatar/avatarCatalog.ts';
 
 export type CharmState = 'APPROVAL_REQUEST' | 'ALERT' | 'WORKING' | 'BREAK';

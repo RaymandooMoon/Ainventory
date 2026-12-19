@@ -22,13 +22,13 @@ import {
   resolveParentFittingTab,
 } from '../services/fittingRenderer.ts';
 import { SEASON_BEST_SWATCHES } from '../services/skinToneAnalyzer.ts';
-import { VALID_LOOK_STYLE_KEYS } from '../shared/outfitStylingEngine.js';
+import { VALID_LOOK_STYLE_KEYS } from '../shared/outfitStylingEngine.ts';
 import { hasPremiumFeatureAccess } from '../shared/premiumFeatures.ts';
 import {
   doesUnderwearMatchGender,
   evaluateUnderwearOuterInteraction,
   isSaggingEligibleBottom,
-} from '../shared/underwearStylingEngine.js';
+} from '../shared/underwearStylingEngine.ts';
 import { CITY_COORDS, apiFetch, isDemoVtonAccount } from '../utils/api.ts';
 import { guardUserPermission } from '../utils/accessControl.ts';
 import { fetchDirectOpenMeteoWeather } from '../utils/liveWeatherClient.ts';
@@ -101,7 +101,7 @@ import {
   readStoredLookStyleConfig,
   writeStoredLookStyleConfig,
 } from './studio/outfitStudioRecommendations.ts';
-import { matchesGarmentSearchQuery } from '../shared/garmentColorSearch.js';
+import { matchesGarmentSearchQuery } from '../shared/garmentColorSearch.ts';
 
 const AddGarmentModal = lazy(() => import('./AddGarmentModal.jsx'));
 import {

@@ -3,14 +3,35 @@
  * immutability policy used across both client UI and Express API enforcement.
  */
 
-export const ACQUISITION_TYPES = Object.freeze([
+export type AcquisitionType =
+  | 'existing'
+  | 'new_offline_tag'
+  | 'new_online_url'
+  | 'new_online_capture';
+
+export interface MeasurementEntry {
+  key: string;
+  label: string;
+  value: number;
+  unit: string;
+}
+
+export interface OfficialMeasurementsPayload {
+  unit: 'cm' | 'mm';
+  selected_size: string;
+  metrics: Record<string, number>;
+  size_chart: Record<string, Record<string, number>>;
+}
+
+
+export const ACQUISITION_TYPES: readonly AcquisitionType[] = Object.freeze([
   'existing',
   'new_offline_tag',
   'new_online_url',
   'new_online_capture',
 ]);
 
-export const OFFICIAL_LOCKED_FIELD_KEYS = Object.freeze([
+export const OFFICIAL_LOCKED_FIELD_KEYS: readonly string[] = Object.freeze([
   'name',
   'brand',
   'category',
@@ -46,7 +67,7 @@ export const OFFICIAL_LOCKED_FIELD_KEYS = Object.freeze([
   'bag_carry_style',
 ]);
 
-export const PERSONAL_EDITABLE_LOCKED_FIELDS = Object.freeze([
+export const PERSONAL_EDITABLE_LOCKED_FIELDS: readonly string[] = Object.freeze([
   'fit_note',
   'memo',
   'notes',
@@ -80,7 +101,7 @@ export const MEASUREMENT_KEY_META = Object.freeze([
   Object.freeze({ key: 'strap_length', ko: '끈길이', en: 'Strap', unit: 'cm' }),
 ]);
 
-const MEASUREMENT_KEY_SET = new Set(MEASUREMENT_KEY_META.map((m) => m.key));
+const MEASUREMENT_KEY_SET: ReadonlySet<string> = new Set(MEASUREMENT_KEY_META.map((m) => m.key));
 
 const MEASUREMENT_KEY_ALIASES = Object.freeze({
   length: 'total_length',
@@ -136,7 +157,7 @@ const MEASUREMENT_KEY_ALIASES = Object.freeze({
   스트랩: 'strap_length',
 });
 
-export function normalizeAcquisitionType(raw) {
+export function normalizeAcquisitionType(raw?: unknown): AcquisitionType {
   const token = String(raw ?? '')
     .trim()
     .toLowerCase();
@@ -150,11 +171,11 @@ export function normalizeAcquisitionType(raw) {
   return 'existing';
 }
 
-export function isOfficialAcquisitionType(raw) {
+export function isOfficialAcquisitionType(raw?: unknown): boolean {
   return normalizeAcquisitionType(raw) !== 'existing';
 }
 
-export function getAcquisitionBadgeLabel(type, lang = 'ko') {
+export function getAcquisitionBadgeLabel(type?: unknown, lang: string = 'ko'): string {
   const normalized = normalizeAcquisitionType(type);
   const isEn = lang === 'en';
   if (normalized === 'new_offline_tag') {
@@ -169,7 +190,7 @@ export function getAcquisitionBadgeLabel(type, lang = 'ko') {
   return isEn ? 'Owned item' : '기존 보유 의류';
 }
 
-export function normalizeBarcodeValue(raw) {
+export function normalizeBarcodeValue(raw?: unknown): string {
   const cleaned = String(raw ?? '')
     .trim()
     .replace(/\s+/g, '');
@@ -177,7 +198,7 @@ export function normalizeBarcodeValue(raw) {
   return cleaned.slice(0, 64);
 }
 
-export function normalizeSizeLabel(raw) {
+export function normalizeSizeLabel(raw?: unknown): string {
   const cleaned = String(raw ?? '')
     .trim()
     .replace(/\s+/g, ' ');
@@ -185,19 +206,20 @@ export function normalizeSizeLabel(raw) {
   return cleaned.slice(0, 32);
 }
 
-function normalizeMeasurementKey(rawKey) {
+function normalizeMeasurementKey(rawKey: unknown) {
   const raw = String(rawKey ?? '').trim();
   if (!raw) return '';
   const lower = raw.toLowerCase().replace(/[\s-]+/g, '_');
   if (MEASUREMENT_KEY_SET.has(lower)) return lower;
   const compact = lower.replace(/_/g, '');
-  if (MEASUREMENT_KEY_ALIASES[lower]) return MEASUREMENT_KEY_ALIASES[lower];
-  if (MEASUREMENT_KEY_ALIASES[compact]) return MEASUREMENT_KEY_ALIASES[compact];
-  if (MEASUREMENT_KEY_ALIASES[raw]) return MEASUREMENT_KEY_ALIASES[raw];
+  const aliases: Readonly<Record<string, string>> = MEASUREMENT_KEY_ALIASES;
+  if (aliases[lower]) return aliases[lower];
+  if (aliases[compact]) return aliases[compact];
+  if (aliases[raw]) return aliases[raw];
   return '';
 }
 
-function parseMeasurementNumber(rawVal) {
+function parseMeasurementNumber(rawVal: unknown) {
   if (typeof rawVal === 'number' && Number.isFinite(rawVal) && rawVal > 0 && rawVal < 500) {
     return Math.round(rawVal * 10) / 10;
   }
@@ -210,9 +232,9 @@ function parseMeasurementNumber(rawVal) {
   return Math.round(num * 10) / 10;
 }
 
-export function sanitizeSingleSizeMeasurements(raw) {
+export function sanitizeSingleSizeMeasurements(raw?: unknown): Record<string, number> {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {};
-  const clean = {};
+  const clean: Record<string, number> = {};
   for (const [k, v] of Object.entries(raw)) {
     const canonical = normalizeMeasurementKey(k);
     if (!canonical) continue;
@@ -224,9 +246,9 @@ export function sanitizeSingleSizeMeasurements(raw) {
   return clean;
 }
 
-export function sanitizeOfficialSizeChart(rawChart) {
+export function sanitizeOfficialSizeChart(rawChart?: unknown): Record<string, Record<string, number>> {
   if (!rawChart || typeof rawChart !== 'object' || Array.isArray(rawChart)) return {};
-  const result = {};
+  const result: Record<string, Record<string, number>> = {};
   for (const [rawSize, rawMetrics] of Object.entries(rawChart)) {
     const sizeKey = normalizeSizeLabel(rawSize);
     if (!sizeKey) continue;
@@ -238,10 +260,10 @@ export function sanitizeOfficialSizeChart(rawChart) {
   return result;
 }
 
-export function normalizeAvailableSizes(rawSizes, sizeChart = {}) {
-  const seen = new Set();
-  const out = [];
-  const push = (val) => {
+export function normalizeAvailableSizes(rawSizes?: unknown, sizeChart: Record<string, Record<string, number>> = {}): string[] {
+  const seen = new Set<string>();
+  const out: string[] = [];
+  const push = (val: unknown) => {
     const s = normalizeSizeLabel(val);
     if (!s) return;
     const key = s.toUpperCase();
@@ -258,7 +280,7 @@ export function normalizeAvailableSizes(rawSizes, sizeChart = {}) {
   return out.slice(0, 18);
 }
 
-export function extractSizeMeasurements(sizeChart, selectedSize) {
+export function extractSizeMeasurements(sizeChart?: Record<string, Record<string, number>>, selectedSize?: unknown): Record<string, number> {
   const cleanChart = sanitizeOfficialSizeChart(sizeChart);
   const target = normalizeSizeLabel(selectedSize);
   if (!target) return {};
@@ -270,9 +292,9 @@ export function extractSizeMeasurements(sizeChart, selectedSize) {
   return {};
 }
 
-export function normalizeOfficialMeasurementsPayload(raw) {
+export function normalizeOfficialMeasurementsPayload(raw?: unknown): OfficialMeasurementsPayload {
   if (!raw) return { unit: 'cm', selected_size: '', metrics: {}, size_chart: {} };
-  let obj = raw;
+  let obj: unknown = raw;
   if (typeof raw === 'string') {
     try {
       obj = JSON.parse(raw);
@@ -283,23 +305,24 @@ export function normalizeOfficialMeasurementsPayload(raw) {
   if (!obj || typeof obj !== 'object' || Array.isArray(obj)) {
     return { unit: 'cm', selected_size: '', metrics: {}, size_chart: {} };
   }
-  const sizeChart = sanitizeOfficialSizeChart(obj.size_chart || obj.sizeChart || {});
-  const selectedSize = normalizeSizeLabel(obj.selected_size || obj.selectedSize || '');
-  const directMetrics = sanitizeSingleSizeMeasurements(obj.metrics || obj);
+  const record = obj as Record<string, unknown>;
+  const sizeChart = sanitizeOfficialSizeChart(record.size_chart || record.sizeChart || {});
+  const selectedSize = normalizeSizeLabel(record.selected_size || record.selectedSize || '');
+  const directMetrics = sanitizeSingleSizeMeasurements(record.metrics || record);
   const metrics =
     Object.keys(directMetrics).length > 0
       ? directMetrics
       : extractSizeMeasurements(sizeChart, selectedSize);
 
   return {
-    unit: obj.unit === 'mm' ? 'mm' : 'cm',
+    unit: record.unit === 'mm' ? 'mm' : 'cm',
     selected_size: selectedSize,
     metrics,
     size_chart: sizeChart,
   };
 }
 
-export function formatMeasurementEntries(rawMeasurements, lang = 'ko') {
+export function formatMeasurementEntries(rawMeasurements?: unknown, lang: string = 'ko'): MeasurementEntry[] {
   const normalized = normalizeOfficialMeasurementsPayload(rawMeasurements);
   const metrics = normalized.metrics || {};
   const entries = [];
@@ -316,7 +339,7 @@ export function formatMeasurementEntries(rawMeasurements, lang = 'ko') {
   return entries;
 }
 
-function stableNormalizeCompareValue(field, value) {
+function stableNormalizeCompareValue(field: string, value: unknown) {
   if (value === undefined || value === null) return '';
   if (field === 'seasons') {
     const arr = Array.isArray(value)
@@ -357,7 +380,7 @@ function stableNormalizeCompareValue(field, value) {
  * `official_locked === 1` garment. Allows identical echo values (e.g. client echoing
  * current state while editing notes/price) and blocks any actual mutation.
  */
-export function detectOfficialLockedPatchViolations(existingRow, patchBody = {}) {
+export function detectOfficialLockedPatchViolations(existingRow?: Record<string, any> | null, patchBody: Record<string, any> | null = {}): string[] {
   if (!existingRow || Number(existingRow.official_locked || 0) !== 1) {
     return [];
   }
@@ -403,7 +426,7 @@ export function detectOfficialLockedPatchViolations(existingRow, patchBody = {})
       if (patchBody[field]) violations.push(field);
       continue;
     }
-    const prevNorm = stableNormalizeCompareValue(field, fieldToExisting[field]);
+    const prevNorm = stableNormalizeCompareValue(field, (fieldToExisting as Record<string, unknown>)[field]);
     const nextNorm = stableNormalizeCompareValue(field, patchBody[field]);
     if (prevNorm !== nextNorm) {
       violations.push(field);

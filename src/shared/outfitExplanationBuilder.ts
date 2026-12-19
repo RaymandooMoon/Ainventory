@@ -15,12 +15,13 @@ import {
   LOOK_STYLE_PRESETS,
   VARIANT_SLOT_META,
   resolveLookStylePresetKey,
-} from './outfitStylingPresets.js';
+} from './outfitStylingPresets.ts';
 import {
   classifyItemThermalTier,
   computePaletteBalanceScore,
   resolveGarmentTempRange,
-} from './outfitStylingScoring.js';
+} from './outfitStylingScoring.ts';
+import type { GarmentRecord } from '../types/records.ts';
 
 const DISPLAY_SLOT_ORDER = [
   'outer',
@@ -41,7 +42,7 @@ const DISPLAY_SLOT_ORDER = [
   'acc_umbrella',
 ];
 
-const SLOT_LABELS = {
+const SLOT_LABELS: Record<string, { ko: string; en: string }> = {
   outer: { ko: '아우터', en: 'OUTER' },
   outer_mid: { ko: '미드 아우터', en: 'MID OUTER' },
   onepiece: { ko: '원피스', en: 'ONE-PIECE' },
@@ -87,7 +88,7 @@ const STYLE_GRAMMAR_SUMMARIES = {
   },
 };
 
-function cleanShortColor(garment, isEn) {
+function cleanShortColor(garment: GarmentRecord, isEn: boolean) {
   const ko = String(garment?.color_name || '').trim();
   if (!isEn && ko) return ko;
   const map = {
@@ -114,9 +115,9 @@ function cleanShortColor(garment, isEn) {
   return isEn ? 'neutral' : ko || '뉴트럴';
 }
 
-function describeFabric(garment, isEn) {
+function describeFabric(garment: GarmentRecord, isEn: boolean) {
   const f = String(garment?.fabric || '').trim().toLowerCase();
-  const koMap = {
+  const koMap: Record<string, string> = {
     wool: '울',
     cashmere: '캐시미어',
     down: '다운 충전재',
@@ -132,7 +133,7 @@ function describeFabric(garment, isEn) {
     mesh: '메쉬',
     poly: '기능성 원단',
   };
-  const enMap = {
+  const enMap: Record<string, string> = {
     wool: 'wool',
     cashmere: 'cashmere',
     down: 'down fill',
@@ -154,8 +155,8 @@ function describeFabric(garment, isEn) {
   return '';
 }
 
-function getDistinctColorsSummary(items) {
-  const seen = [];
+function getDistinctColorsSummary(items: GarmentRecord[]) {
+  const seen: string[] = [];
   for (const it of items) {
     const c = String(it?.color_name || '').trim();
     if (c && !seen.includes(c)) seen.push(c);
@@ -176,6 +177,12 @@ function getDistinctColorsSummary(items) {
  *   directorNote?: { ko?: string, en?: string } | null,
  * }} params
  */
+/** Bilingual reason text for one chosen garment. */
+export interface ItemSelectionReason {
+  reasonKo: string;
+  reasonEn: string;
+}
+
 export function buildItemSelectionReason({
   garment,
   slotKey,
@@ -184,7 +191,15 @@ export function buildItemSelectionReason({
   allEquipped = [],
   isUserPicked = false,
   directorNote = null,
-}) {
+}: {
+garment: Record<string,any>;
+slotKey: string;
+weather?: Record<string,any>|null;
+styleKey?: string;
+allEquipped?: Array<Record<string,any>>;
+isUserPicked?: boolean;
+directorNote?: { ko?: string; en?: string; }|null;
+}): ItemSelectionReason {
   const avgTemp = typeof weather?.avgTemp === 'number' ? Math.round(weather.avgTemp) : 12;
   const diurnalSwing =
     typeof weather?.tempMax === 'number' && typeof weather?.tempMin === 'number'
@@ -215,7 +230,7 @@ export function buildItemSelectionReason({
       reasonEn: directorNote.en,
     };
   }
-  const mergeWithDirector = (fallback) => {
+  const mergeWithDirector = (fallback: ItemSelectionReason): ItemSelectionReason => {
     if (isUserPicked || !directorNote) return fallback;
     return {
       reasonKo: directorNote.ko || fallback.reasonKo,
@@ -223,7 +238,7 @@ export function buildItemSelectionReason({
     };
   };
 
-  const fallback = (() => {
+  const fallback = ((): ItemSelectionReason => {
   // If user swapped/added this item manually -> give live weather & harmony feedback
   if (isUserPicked) {
     if (tier >= 3 && avgTemp <= 6) {
@@ -431,6 +446,17 @@ export function buildOutfitExplanation({
   outfitTitle = '',
   isCustomEdited = false,
   originalVariantItemIds = null,
+}: {
+rec?: Record<string,any>|null;
+variant?: Record<string,any>|null;
+equippedSlots?: Record<string,any>|null;
+weather?: Record<string,any>|null;
+lookIdx?: number;
+variantIdx?: number;
+styleKey?: string;
+outfitTitle?: string;
+isCustomEdited?: boolean;
+originalVariantItemIds?: ReadonlySet<number>|null;
 }) {
   const safeStyleKey = resolveLookStylePresetKey(
     styleKey || rec?.styleKey || rec?.presetKey || rec?.stylePreset,
@@ -470,7 +496,7 @@ export function buildOutfitExplanation({
   const hasHeatRisk =
     avgTemp >= 26 &&
     Boolean(equippedSlots?.outer) &&
-    classifyItemThermalTier(equippedSlots.outer, { avgTemp, isRainy, isSnowy, isWindy }) >= 3;
+    classifyItemThermalTier(equippedSlots?.outer, { avgTemp, isRainy, isSnowy, isWindy }) >= 3;
 
   const styleGrammar = STYLE_GRAMMAR_SUMMARIES[safeStyleKey] || STYLE_GRAMMAR_SUMMARIES.business_casual;
   const directorItemNotes =

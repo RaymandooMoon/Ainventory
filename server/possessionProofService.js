@@ -15,7 +15,7 @@
  */
 
 import crypto from 'node:crypto';
-import { DEFAULT_CATEGORY_PRICE_BENCHMARKS } from '../src/shared/inventoryRarityEngine.js';
+import { DEFAULT_CATEGORY_PRICE_BENCHMARKS } from '../src/shared/inventoryRarityEngine.ts';
 import { createServerLogger } from './serverLogger.js';
 
 const serverLog = createServerLogger('possessionProofService');

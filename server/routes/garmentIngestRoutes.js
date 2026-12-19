@@ -11,7 +11,7 @@
  * CBT autonomous runner policy: EDITABLE domain router (scripts/cbt-approved-dev-runner.mjs).
  */
 
-import { resolveManifestSlotAndGlb } from '../../src/shared/garmentTaxonomy.js';
+import { resolveManifestSlotAndGlb } from '../../src/shared/garmentTaxonomy.ts';
 import { isWishlistClosetKey } from '../closetService.js';
 import db from '../db.js';
 import { analyzeShoppingCandidate } from '../engine.js';

@@ -6,7 +6,7 @@ import {
   SEASONS,
   SUBCATEGORIES_BY_CAT,
   getPersonalColorLabels,
-} from '../shared/garmentTaxonomy.js';
+} from '../shared/garmentTaxonomy.ts';
 import {
   applyOptimisticLocalMutation,
   clearUserSessionOfflineCache,

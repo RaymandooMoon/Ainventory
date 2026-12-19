@@ -2,12 +2,12 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { describe, it } from 'node:test';
-import { getNativeSeedHex } from '../../src/shared/garmentTaxonomy.js';
+import { getNativeSeedHex } from '../../src/shared/garmentTaxonomy.ts';
 import {
   INBODY_MATRIX_CELLS,
   classifyInBodyType,
   getRepresentativeMetricsForInBodyCell,
-} from '../../src/shared/inbodyBodyType.js';
+} from '../../src/shared/inbodyBodyType.ts';
 import {
   STARTER_STYLE_PRESETS,
   computeOnboardingSummary,

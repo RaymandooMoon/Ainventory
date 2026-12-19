@@ -16,7 +16,7 @@ import {
 import {
   getNativeSeedHex,
   resolveStudioSeedUrl,
-} from '../../src/shared/garmentTaxonomy.js';
+} from '../../src/shared/garmentTaxonomy.ts';
 import {
   getShowcaseDemoSheetUrl,
   getShowcaseDemoSliceUrls,

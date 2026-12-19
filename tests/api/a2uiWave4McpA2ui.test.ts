@@ -11,7 +11,7 @@
  *     `TextContent` + validated A2UI 1.0 `EmbeddedResource` (`application/a2ui+json`)
  *   - Strict `AtelierCatalog.tsx` prop alignment (`DuplicateVerdictCard` 3 tones:
  *     `skip`, `consider -> caution`, `buy`; zero raw DB PII/receipt/upload leaks)
- *   - `get_outfit_recommendation` runs real `outfitStylingEngine.js` + `categoryFallback`
+ *   - `get_outfit_recommendation` runs real `outfitStylingEngine.ts` + `categoryFallback`
  *     + strict `tempC`/`isRainy` parsing
  *   - `resolveMcpGarmentThumbnailUrl` fail-closed matrix (15m GCS signed URLs, clamped TTL,
  *     private/IP/untrusted HTTPS rejection, missing/failing/bad signer, traversal, control chars)

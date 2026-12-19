@@ -9,7 +9,7 @@ import {
   mapGarmentToFittingSlot,
   type FittingSlotKey,
 } from '../../services/fittingRenderer.ts';
-import { doesGarmentMatchProfileGender } from '../../shared/underwearStylingEngine.js';
+import { doesGarmentMatchProfileGender } from '../../shared/underwearStylingEngine.ts';
 import {
   DEMO_SHOWCASE_SLOT_PATTERNS,
   EMPTY_STUDIO_SLOTS,

@@ -11,7 +11,7 @@ import {
   resolveManifestSlotAndGlb,
   resolveStudioSeedUrl,
   upgradeStudioSeedToWebp,
-} from '../../src/shared/garmentTaxonomy.js';
+} from '../../src/shared/garmentTaxonomy.ts';
 import {
   ACCESSORY_SUBTREE_SLOTS,
   classifyAccessoryOrJewelryPart,

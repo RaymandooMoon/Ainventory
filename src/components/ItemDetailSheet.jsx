@@ -32,7 +32,7 @@ import {
   toggleLaundryBasketItem,
 } from '../services/laundryBasketStore.ts';
 import { verifyGarmentPossession } from '../services/possessionCaptureService.ts';
-import { computeGarmentInventoryGrade } from '../shared/inventoryRarityEngine.js';
+import { computeGarmentInventoryGrade } from '../shared/inventoryRarityEngine.ts';
 import LivePossessionCamera from './camera/LivePossessionCamera.tsx';
 import AuthenticityGuardModal from './authenticity/AuthenticityGuardModal.tsx';
 import AuthenticityCertificateSheet from './authenticity/AuthenticityCertificateSheet.tsx';
@@ -57,7 +57,7 @@ import {
   BAG_CARRY_STYLES,
   inferBagCarrySpec,
   resolveStudioSeedUrl,
-} from '../shared/garmentTaxonomy.js';
+} from '../shared/garmentTaxonomy.ts';
 import {
   FIT_OPTIONS,
   GARMENT_MATERIAL_OPTIONS,
@@ -67,7 +67,7 @@ import {
 import {
   formatMeasurementEntries,
   getAcquisitionBadgeLabel,
-} from '../shared/garmentAcquisition.js';
+} from '../shared/garmentAcquisition.ts';
 import GarmentObject25D from './GarmentObject25D.jsx';
 import NearbyCareMapModal from './NearbyCareMapModal.jsx';
 import ResaleListingKitModal from './ResaleListingKitModal.tsx';

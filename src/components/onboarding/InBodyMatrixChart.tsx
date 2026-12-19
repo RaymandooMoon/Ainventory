@@ -1,7 +1,7 @@
 import {
   INBODY_MATRIX_CELLS,
   classifyInBodyType,
-} from '../../shared/inbodyBodyType.js';
+} from '../../shared/inbodyBodyType.ts';
 import { tx } from '../../utils/i18n.ts';
 import { triggerHaptic } from '../../utils/nativeBridge.ts';
 

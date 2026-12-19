@@ -21,7 +21,7 @@ import {
   computeLevelFromXp,
   getUnlockedTitlesForLevel,
   resolveActiveAtelierTitle,
-} from '../src/shared/progressionEngine.js';
+} from '../src/shared/progressionEngine.ts';
 import { creditSystemEconomyInTx, debitSystemEconomyInTx } from './economyLedgerService.js';
 import { ensureUserStateTables, getUserEconomyState } from './userStateService.js';
 

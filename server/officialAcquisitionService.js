@@ -18,9 +18,9 @@ import {
   normalizeBarcodeValue,
   normalizeSizeLabel,
   sanitizeOfficialSizeChart,
-} from '../src/shared/garmentAcquisition.js';
+} from '../src/shared/garmentAcquisition.ts';
 import { inferGarmentCareProfile, sanitizeGarmentCareProfile } from '../src/utils/garmentCareEngine.ts';
-import { ensureColorInSearchSeed } from '../src/shared/garmentColorSearch.js';
+import { ensureColorInSearchSeed } from '../src/shared/garmentColorSearch.ts';
 import { createServerLogger } from './serverLogger.js';
 
 const serverLog = createServerLogger('officialAcquisitionService');

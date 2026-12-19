@@ -5,7 +5,7 @@ Deterministic Offline 4-Season 128-Item Photorealistic Garment Asset & Catalog G
 - Combines real studio packshot cutouts (`public/seed/*.webp`) + real fabric weave detail maps
   (`public/textures/mannequin/*_detail.jpg`) + silhouette tailoring for summer/winter specialty items
 - Enforces strict per-batch alpha hygiene gates (0% border residue, 8%-85% foreground coverage)
-- Emits `src/shared/seasonal120Catalog.js` and `src/shared/seasonal120Catalog.d.ts`
+- Emits typed `src/shared/seasonal120Catalog.ts`
 """
 
 from __future__ import annotations
@@ -22,8 +22,7 @@ from PIL import Image, ImageDraw, ImageFilter
 ROOT_DIR = Path(__file__).resolve().parent.parent
 SEED_DIR = ROOT_DIR / "public" / "seed"
 DETAIL_DIR = ROOT_DIR / "public" / "textures" / "mannequin"
-CATALOG_JS_PATH = ROOT_DIR / "src" / "shared" / "seasonal120Catalog.js"
-CATALOG_DTS_PATH = ROOT_DIR / "src" / "shared" / "seasonal120Catalog.d.ts"
+CATALOG_TS_PATH = ROOT_DIR / "src" / "shared" / "seasonal120Catalog.ts"
 
 OUT_W = 360
 OUT_H = 480
@@ -741,63 +740,57 @@ def main() -> None:
         " * Consumed by both Node Express (`server/*`) and Vite Client (`src/*`).",
         " */",
         "",
-        f"export const SEASONAL_120_CATALOG = Object.freeze({json.dumps(catalog_entries, ensure_ascii=False, indent=2)});",
+        'export interface Seasonal120CatalogItem {',
+        '  key: string;',
+        '  idOffset: number;',
+        '  name: string;',
+        '  name_en: string;',
+        '  category: string;',
+        '  subcategory: string;',
+        '  fabric: string;',
+        '  color_name: string;',
+        '  color_hex: string;',
+        "  primary_season: '봄' | '여름' | '가을' | '겨울';",
+        '  seasons: string[];',
+        '  min_temp: number;',
+        '  max_temp: number;',
+        '  water_resistant: boolean;',
+        '  formality: string;',
+        '  brand: string;',
+        '  price: number;',
+        '  image_url: string;',
+        '  sleeveLength: string;',
+        '  hemLength: string;',
+        '  shoeExposure: string;',
+        '  layerOrder: number;',
+        '}',
         "",
-        "export const SEASONAL_120_NATIVE_HEX_MAP = Object.freeze(",
+        f"export const SEASONAL_120_CATALOG: ReadonlyArray<Seasonal120CatalogItem> = Object.freeze({json.dumps(catalog_entries, ensure_ascii=False, indent=2)});",
+        "",
+        "export const SEASONAL_120_NATIVE_HEX_MAP: Readonly<Record<string, string>> = Object.freeze(",
         "  Object.fromEntries(SEASONAL_120_CATALOG.map((item) => [item.image_url, item.color_hex]))",
         ");",
         "",
-        "export const SEASONAL_120_BY_SEASON = Object.freeze({",
+        "export const SEASONAL_120_BY_SEASON: Readonly<{",
+        "  봄: ReadonlyArray<Seasonal120CatalogItem>;",
+        "  여름: ReadonlyArray<Seasonal120CatalogItem>;",
+        "  가을: ReadonlyArray<Seasonal120CatalogItem>;",
+        "  겨울: ReadonlyArray<Seasonal120CatalogItem>;",
+        "}> = Object.freeze({",
         "  봄: Object.freeze(SEASONAL_120_CATALOG.filter((item) => item.primary_season === '봄')),",
         "  여름: Object.freeze(SEASONAL_120_CATALOG.filter((item) => item.primary_season === '여름')),",
         "  가을: Object.freeze(SEASONAL_120_CATALOG.filter((item) => item.primary_season === '가을')),",
         "  겨울: Object.freeze(SEASONAL_120_CATALOG.filter((item) => item.primary_season === '겨울')),",
         "});",
         "",
-        "export const SEASONAL_120_BY_IMAGE_URL = Object.freeze(",
+        "export const SEASONAL_120_BY_IMAGE_URL: Readonly<Record<string, Seasonal120CatalogItem>> = Object.freeze(",
         "  Object.fromEntries(SEASONAL_120_CATALOG.map((item) => [item.image_url, item]))",
         ");",
         "",
     ]
-    CATALOG_JS_PATH.write_text("\n".join(js_lines), encoding="utf-8")
+    CATALOG_TS_PATH.write_text("\n".join(js_lines), encoding="utf-8")
 
-    dts_content = """export interface Seasonal120CatalogItem {
-  key: string;
-  idOffset: number;
-  name: string;
-  name_en: string;
-  category: string;
-  subcategory: string;
-  fabric: string;
-  color_name: string;
-  color_hex: string;
-  primary_season: '봄' | '여름' | '가을' | '겨울';
-  seasons: string[];
-  min_temp: number;
-  max_temp: number;
-  water_resistant: boolean;
-  formality: string;
-  brand: string;
-  price: number;
-  image_url: string;
-  sleeveLength: string;
-  hemLength: string;
-  shoeExposure: string;
-  layerOrder: number;
-}
-
-export const SEASONAL_120_CATALOG: ReadonlyArray<Seasonal120CatalogItem>;
-export const SEASONAL_120_NATIVE_HEX_MAP: Readonly<Record<string, string>>;
-export const SEASONAL_120_BY_SEASON: Readonly<{
-  봄: ReadonlyArray<Seasonal120CatalogItem>;
-  여름: ReadonlyArray<Seasonal120CatalogItem>;
-  가을: ReadonlyArray<Seasonal120CatalogItem>;
-  겨울: ReadonlyArray<Seasonal120CatalogItem>;
-}>;
-export const SEASONAL_120_BY_IMAGE_URL: Readonly<Record<string, Seasonal120CatalogItem>>;
-"""
-    CATALOG_DTS_PATH.write_text(dts_content, encoding="utf-8")
-    print(f"Successfully generated 128 RGBA WebP cutouts and wrote {CATALOG_JS_PATH.name} + {CATALOG_DTS_PATH.name}!")
+    print(f"Successfully generated 128 RGBA WebP cutouts and wrote {CATALOG_TS_PATH.name}!")
 
 
 if __name__ == "__main__":

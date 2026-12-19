@@ -3,7 +3,7 @@ import {
   mapGarmentToFittingSlot,
   resolveParentFittingTab,
 } from '../../services/fittingRenderer.ts';
-import { inferBagCarrySpec, isBagGarmentItem } from '../../shared/garmentTaxonomy.js';
+import { inferBagCarrySpec, isBagGarmentItem } from '../../shared/garmentTaxonomy.ts';
 import {
   localizeBrandName,
   localizeColorName,

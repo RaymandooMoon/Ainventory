@@ -56,7 +56,7 @@ function freezePalette(spec: GachaTierPalette): GachaTierPalette {
   return Object.freeze(spec);
 }
 
-/** Unified 7-Tier Rarity Color Spectrum aligned with `src/shared/inventoryRarityEngine.js`. */
+/** Unified 7-Tier Rarity Color Spectrum aligned with `src/shared/inventoryRarityEngine.ts`. */
 export const GACHA_TIER_PALETTES: Readonly<Record<StageBackgroundTier, GachaTierPalette>> =
   Object.freeze({
     C: freezePalette({

@@ -46,7 +46,7 @@ import {
   BAG_CARRY_STYLES,
   BAG_SUBCATEGORY_SET,
   inferBagCarrySpec,
-} from '../shared/garmentTaxonomy.js';
+} from '../shared/garmentTaxonomy.ts';
 import {
   BOTTOM_LENGTH_OPTIONS,
   FIT_OPTIONS,

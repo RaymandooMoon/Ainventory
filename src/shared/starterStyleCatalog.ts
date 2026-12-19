@@ -5,7 +5,7 @@
  * packshots (`starter-*.webp`, `layer-*.webp`, `st-*.webp`) with zero low-res smudges.
  */
 import { LAYERED_10_CATALOG } from './layered10Catalog.ts';
-import { LUXURY_STREET_CATALOG } from './luxuryStreetCatalog.js';
+import { LUXURY_STREET_CATALOG } from './luxuryStreetCatalog.ts';
 
 export const STARTER_STYLE_PRESETS = Object.freeze([
   {
@@ -371,7 +371,7 @@ export const STARTER_HD_NATIVE_HEX_MAP = Object.freeze(
   STARTER_HD_GARMENTS.reduce((acc, item) => {
     acc[item.image_url] = item.color_hex;
     return acc;
-  }, {})
+  }, {} as Record<string, string>)
 );
 
 // Unified high-res studio pool (all 640x800 / 512x640 / 768x768 editorial packshots)
@@ -404,17 +404,17 @@ const STYLE_ALIAS_MAP = Object.freeze({
  * @param {string | null | undefined} rawStyle
  * @returns {'business_casual' | 'formal_office' | 'minimal_daily' | 'relaxed_casual' | 'urban_street' | 'hiphop'}
  */
-export function normalizeStarterStyleKey(rawStyle) {
+export function normalizeStarterStyleKey(rawStyle: string|null|undefined): 'business_casual'|'formal_office'|'minimal_daily'|'relaxed_casual'|'urban_street'|'hiphop' {
   const token = String(rawStyle || '').trim().toLowerCase();
-  return STYLE_ALIAS_MAP[token] || 'business_casual';
+  return (STYLE_ALIAS_MAP as Readonly<Record<string, ReturnType<typeof normalizeStarterStyleKey>>>)[token] || 'business_casual';
 }
 
-export function getStarterStyleMeta(rawStyle) {
-  const key = normalizeStarterStyleKey(rawStyle);
+export function getStarterStyleMeta(rawStyle: unknown) {
+  const key = normalizeStarterStyleKey(rawStyle == null ? null : String(rawStyle));
   return STARTER_STYLE_PRESETS.find((s) => s.key === key) || STARTER_STYLE_PRESETS[0];
 }
 
-function isWarmTone(personalColor) {
+function isWarmTone(personalColor: string) {
   const pc = String(personalColor || '').toLowerCase();
   return pc.startsWith('spring') || pc.startsWith('autumn');
 }
@@ -423,7 +423,7 @@ function isWarmTone(personalColor) {
  * Curated 6-piece capsule recipes per style (always 1 outer, 2 top, 2 bottom, 1 shoes)
  * adapted for gender (`male` | `female`) and warm vs cool personal-color undertone.
  */
-function resolveStyleRecipeKeys(styleKey, gender, warm) {
+function resolveStyleRecipeKeys(styleKey: string, gender: string, warm: boolean) {
   const isFemale = gender === 'female';
 
   switch (styleKey) {

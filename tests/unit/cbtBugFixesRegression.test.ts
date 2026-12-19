@@ -9,7 +9,7 @@ import {
   classifyColorFromHex,
   ensureColorInSearchSeed,
   matchesGarmentSearchQuery,
-} from '../../src/shared/garmentColorSearch.js';
+} from '../../src/shared/garmentColorSearch.ts';
 import {
   buildCompositeLookParts,
   computeVtonHashes,

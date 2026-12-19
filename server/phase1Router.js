@@ -8,7 +8,7 @@
  *  - Diablo II-style Atelier Level-Up & 3-Branch Skill Tree (`/api/progression*`)
  */
 
-import { computeGarmentInventoryGrade } from '../src/shared/inventoryRarityEngine.js';
+import { computeGarmentInventoryGrade } from '../src/shared/inventoryRarityEngine.ts';
 import { getAuthorizedClosetsForUser, isWishlistClosetKey } from './closetService.js';
 import { SITE_DEMO_ROLE_CODE } from './rbac.js';
 import {

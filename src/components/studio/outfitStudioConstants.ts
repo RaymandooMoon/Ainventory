@@ -7,7 +7,7 @@ import {
   type JewelrySubSlotKey,
   type SubSlotTreeDefinition,
 } from '../../services/fittingRenderer.ts';
-import { LOOK_STYLE_PRESET_LIST } from '../../shared/outfitStylingEngine.js';
+import { LOOK_STYLE_PRESET_LIST } from '../../shared/outfitStylingEngine.ts';
 
 export interface BilingualLabel {
   readonly ko: string;

@@ -3,7 +3,7 @@ import {
   isUmbrellaGarment,
   isWearableStudioGarment,
 } from '../../services/fittingRenderer.ts';
-import { buildOutfitExplanation } from '../../shared/outfitExplanationBuilder.js';
+import { buildOutfitExplanation } from '../../shared/outfitExplanationBuilder.ts';
 import {
   VALID_LOOK_STYLE_KEYS,
   VARIANT_SLOT_META,
@@ -13,8 +13,8 @@ import {
   generateStyledLookCandidates,
   normalizeRecommendationPresetKey,
   selectDistinctVariantsFromCandidates,
-} from '../../shared/outfitStylingEngine.js';
-import { doesGarmentMatchProfileGender } from '../../shared/underwearStylingEngine.js';
+} from '../../shared/outfitStylingEngine.ts';
+import { doesGarmentMatchProfileGender } from '../../shared/underwearStylingEngine.ts';
 import { localizeOutfitTitle } from '../../utils/i18n.ts';
 import { getLocalDateKey } from '../../utils/tomorrowPromptPolicy.ts';
 import {

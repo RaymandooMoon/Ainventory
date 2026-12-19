@@ -5,8 +5,8 @@ import {
   ACCESSORY_JEWELRY_CATALOG,
   getPersonalColorLabels,
   resolveManifestSlotAndGlb,
-} from '../src/shared/garmentTaxonomy.js';
-import { SEASONAL_120_CATALOG } from '../src/shared/seasonal120Catalog.js';
+} from '../src/shared/garmentTaxonomy.ts';
+import { SEASONAL_120_CATALOG } from '../src/shared/seasonal120Catalog.ts';
 import db, {
   DATA_DIR,
   DB_DIALECT,
@@ -17,7 +17,7 @@ import db, {
   storage,
 } from './db.js';
 import { resolvePublicOrigin, verifyGoogleIdTokenJwks } from './googleOAuthService.js';
-import { classifyInBodyType } from '../src/shared/inbodyBodyType.js';
+import { classifyInBodyType } from '../src/shared/inbodyBodyType.ts';
 import {
   STARTER_CAPSULE_NOTE_TAG,
   computeOnboardingSummary,

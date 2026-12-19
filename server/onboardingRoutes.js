@@ -2,7 +2,7 @@ import {
   classifyInBodyType,
   getDefaultBodyFatPctForDemographic,
   normalizeInBodyTypeKey,
-} from '../src/shared/inbodyBodyType.js';
+} from '../src/shared/inbodyBodyType.ts';
 import {
   STARTER_CAPSULE_NOTE_TAG,
   getDefaultBodyStatsForDemographic,

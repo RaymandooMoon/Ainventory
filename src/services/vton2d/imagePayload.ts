@@ -3,7 +3,7 @@
  * Extracted from the former monolithic src/services/vton2DService.ts, which now re-exports the public API.
  */
 import type { GarmentRecord } from '../../contracts/carbonDesignContract.ts';
-import { inferBagCarrySpec } from '../../shared/garmentTaxonomy.js';
+import { inferBagCarrySpec } from '../../shared/garmentTaxonomy.ts';
 import {
   apiFetch,
   getStoredToken,

@@ -13,9 +13,9 @@ import {
   getPersonalColorLabels,
   getStudioSeedImageForGarment,
   resolveManifestSlotAndGlb,
-} from '../shared/garmentTaxonomy.js';
+} from '../shared/garmentTaxonomy.ts';
 import { LAYERED_10_CATALOG } from '../shared/layered10Catalog.ts';
-import { LUXURY_STREET_CATALOG } from '../shared/luxuryStreetCatalog.js';
+import { LUXURY_STREET_CATALOG } from '../shared/luxuryStreetCatalog.ts';
 import {
   LOOK_STYLE_PRESETS,
   buildLookRecommendationPayload,
@@ -23,9 +23,9 @@ import {
   generateStyledLookCandidates,
   resolveLookStylePresetKey,
   selectDistinctVariantsFromCandidates,
-} from '../shared/outfitStylingEngine.js';
+} from '../shared/outfitStylingEngine.ts';
 import { hasPremiumFeatureAccess } from '../shared/premiumFeatures.ts';
-import { SEASONAL_120_CATALOG } from '../shared/seasonal120Catalog.js';
+import { SEASONAL_120_CATALOG } from '../shared/seasonal120Catalog.ts';
 import {
   isValidHandednessToken,
   normalizeHandedness,

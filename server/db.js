@@ -6,10 +6,10 @@ import {
   ACCESSORY_JEWELRY_BY_SUBCATEGORY,
   inferBagCarrySpec,
   resolveManifestSlotAndGlb,
-} from '../src/shared/garmentTaxonomy.js';
+} from '../src/shared/garmentTaxonomy.ts';
 import { LAYERED_10_CATALOG } from '../src/shared/layered10Catalog.ts';
-import { LUXURY_STREET_CATALOG } from '../src/shared/luxuryStreetCatalog.js';
-import { SEASONAL_120_CATALOG } from '../src/shared/seasonal120Catalog.js';
+import { LUXURY_STREET_CATALOG } from '../src/shared/luxuryStreetCatalog.ts';
+import { SEASONAL_120_CATALOG } from '../src/shared/seasonal120Catalog.ts';
 import { createDatabaseAdapter } from './dbAdapter.js';
 import {
   SITE_DEMO_ROLE_CODE,

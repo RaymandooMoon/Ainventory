@@ -27,7 +27,7 @@ import {
   fetchTomorrowWeather,
   prepareWeatherRecommendationPlan,
 } from '../engine.js';
-import { shiftIsoDate } from '../../src/shared/outfitStylingEngine.js';
+import { shiftIsoDate } from '../../src/shared/outfitStylingEngine.ts';
 import { hasPremiumFeatureAccess } from '../../src/shared/premiumFeatures.ts';
 
 async function ensureDemoClosetSeeds(closetOwner) {

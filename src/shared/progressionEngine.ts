@@ -1,5 +1,5 @@
 /**
- * src/shared/progressionEngine.js
+ * src/shared/progressionEngine.ts
  * ---------------------------------------------------------------------------
  * Diablo II-inspired Atelier Level-Up (Lv.1-Lv.99) & 3-Branch Skill Tree
  * pure calculation engine shared by server (Node ESM) and frontend (React).
@@ -9,11 +9,83 @@
  * and verified authenticity milestones.
  */
 
-export const MAX_PROGRESSION_LEVEL = 99;
-export const SKILL_RESPEC_COST_I = 50;
-export const LEVEL_UP_REWARD_I = 15;
+export type SkillBranchId = 'curator' | 'archivist' | 'economist';
 
-export const ATELIER_TITLES = Object.freeze([
+export interface AtelierTitleSpec {
+  readonly id: string;
+  readonly minLevel: number;
+  readonly nameKo: string;
+  readonly nameEn: string;
+}
+
+export interface XpActionSpec {
+  readonly actionType: string;
+  readonly xp: number;
+  readonly dailyCap: number;
+  readonly labelKo: string;
+  readonly labelEn: string;
+}
+
+export interface SkillTreeBranchSpec {
+  readonly id: SkillBranchId;
+  readonly nameKo: string;
+  readonly nameEn: string;
+  readonly subtitleKo: string;
+  readonly subtitleEn: string;
+  readonly accentDark: string;
+  readonly accentLight: string;
+}
+
+export interface SkillTreeNodeSpec {
+  readonly id: string;
+  readonly branch: SkillBranchId;
+  readonly tier: 1 | 2 | 3 | 4;
+  readonly minLevel: number;
+  readonly requires: string | null;
+  readonly perkKey: string;
+  readonly phaseStatus: 'live' | 'phase2_ai' | 'phase3_auth';
+  readonly nameKo: string;
+  readonly nameEn: string;
+  readonly descKo: string;
+  readonly descEn: string;
+}
+
+export interface LevelProgressSnapshot {
+  readonly level: number;
+  readonly totalXp: number;
+  readonly currentLevelXp: number;
+  readonly nextLevelXp: number;
+  readonly xpIntoLevel: number;
+  readonly xpNeededForNext: number;
+  readonly progressPct: number;
+  readonly totalSkillPoints: number;
+  readonly isMaxLevel: boolean;
+}
+
+export interface ActiveSkillPerks {
+  readonly paletteEye: boolean;
+  readonly weatherOracle: boolean;
+  readonly aiSynergy: boolean;
+  readonly bonusMonthlyAiCredits: number;
+  readonly runwayMuse: boolean;
+  readonly tactileProof: boolean;
+  readonly possessionXpMultiplier: number;
+  readonly setResonance: boolean;
+  readonly masterAppraiser: boolean;
+  readonly runewordForging: boolean;
+  readonly cpwInsight: boolean;
+  readonly impulseShield: boolean;
+  readonly impulseRewardMultiplier: number;
+  readonly fabricAlchemist: boolean;
+  readonly vaultPatron: boolean;
+}
+
+
+export const MAX_PROGRESSION_LEVEL: number = 99;
+export const SKILL_RESPEC_COST_I: number = 50;
+export const LEVEL_UP_REWARD_I: number = 15;
+
+export const ATELIER_TITLES: readonly AtelierTitleSpec[] = Object.freeze([
   Object.freeze({ id: 'apprentice', minLevel: 1, nameKo: '어프렌티스', nameEn: 'Apprentice' }),
   Object.freeze({ id: 'stylist', minLevel: 5, nameKo: '스타일리스트', nameEn: 'Stylist' }),
   Object.freeze({ id: 'curator', minLevel: 12, nameKo: '큐레이터', nameEn: 'Curator' }),
@@ -22,7 +94,7 @@ export const ATELIER_TITLES = Object.freeze([
   Object.freeze({ id: 'grand_couturier', minLevel: 80, nameKo: '그랜드 쿠튀리에', nameEn: 'Grand Couturier' }),
 ]);
 
-export const XP_ACTION_REWARDS = Object.freeze({
+export const XP_ACTION_REWARDS: Readonly<Record<string, XpActionSpec>> = Object.freeze({
   garment_register: Object.freeze({
     actionType: 'garment_register',
     xp: 20,
@@ -109,7 +181,7 @@ export const XP_ACTION_REWARDS = Object.freeze({
   }),
 });
 
-export const SKILL_TREE_BRANCHES = Object.freeze([
+export const SKILL_TREE_BRANCHES: readonly SkillTreeBranchSpec[] = Object.freeze([
   Object.freeze({
     id: 'curator',
     nameKo: '큐레이터',
@@ -139,7 +211,7 @@ export const SKILL_TREE_BRANCHES = Object.freeze([
   }),
 ]);
 
-export const SKILL_TREE_NODES = Object.freeze([
+export const SKILL_TREE_NODES: readonly SkillTreeNodeSpec[] = Object.freeze([
   // Branch 1: Curator
   Object.freeze({
     id: 'curator_palette_eye',
@@ -303,7 +375,7 @@ export const SKILL_TREE_NODES = Object.freeze([
   }),
 ]);
 
-export const SKILL_NODE_BY_ID = Object.freeze(
+export const SKILL_NODE_BY_ID: Readonly<Record<string, SkillTreeNodeSpec>> = Object.freeze(
   Object.fromEntries(SKILL_TREE_NODES.map((node) => [node.id, node]))
 );
 
@@ -312,7 +384,7 @@ export const SKILL_NODE_BY_ID = Object.freeze(
  * @param {number} level
  * @returns {number}
  */
-export function xpRequiredForLevel(level) {
+export function xpRequiredForLevel(level: number): number {
   const lv = Math.max(1, Math.min(MAX_PROGRESSION_LEVEL, Math.floor(Number(level) || 1)));
   if (lv <= 1) return 0;
   const n = lv - 1;
@@ -323,7 +395,7 @@ export function xpRequiredForLevel(level) {
  * Resolve current level, progress toward next level, and total earned skill points from total XP.
  * @param {number} rawTotalXp
  */
-export function computeLevelFromXp(rawTotalXp) {
+export function computeLevelFromXp(rawTotalXp: number): LevelProgressSnapshot {
   const totalXp = Math.max(0, Math.floor(Number(rawTotalXp) || 0));
   let level = 1;
   while (level < MAX_PROGRESSION_LEVEL && totalXp >= xpRequiredForLevel(level + 1)) {
@@ -355,7 +427,7 @@ export function computeLevelFromXp(rawTotalXp) {
  * Return unlocked titles for a given level.
  * @param {number} level
  */
-export function getUnlockedTitlesForLevel(level) {
+export function getUnlockedTitlesForLevel(level: number): readonly AtelierTitleSpec[] {
   const lv = Math.max(1, Math.floor(Number(level) || 1));
   return ATELIER_TITLES.filter((t) => lv >= t.minLevel);
 }
@@ -365,7 +437,7 @@ export function getUnlockedTitlesForLevel(level) {
  * @param {number} level
  * @param {string | null | undefined} preferredTitleId
  */
-export function resolveActiveAtelierTitle(level, preferredTitleId) {
+export function resolveActiveAtelierTitle(level: number, preferredTitleId?: string | null): AtelierTitleSpec {
   const unlocked = getUnlockedTitlesForLevel(level);
   const cleanId = String(preferredTitleId || '').trim();
   const matched = unlocked.find((t) => t.id === cleanId);
@@ -381,7 +453,12 @@ export function resolveActiveAtelierTitle(level, preferredTitleId) {
  *   skillId: string;
  * }} params
  */
-export function canAllocateSkill({ level, totalSkillPoints, allocations = {}, skillId }) {
+export function canAllocateSkill({ level, totalSkillPoints, allocations = {}, skillId }: {
+  level: number;
+  totalSkillPoints: number;
+  allocations?: Record<string, number>;
+  skillId: string;
+}): { ok: boolean; code: string | null; reasonKo?: string; node?: SkillTreeNodeSpec } {
   const node = SKILL_NODE_BY_ID[String(skillId || '').trim()];
   if (!node) {
     return { ok: false, code: 'UNKNOWN_SKILL', reasonKo: '존재하지 않는 스킬입니다.' };
@@ -415,8 +492,8 @@ export function canAllocateSkill({ level, totalSkillPoints, allocations = {}, sk
  * Derive active gameplay/UI perks from allocated skill map.
  * @param {Record<string, number>} allocations
  */
-export function computeActiveSkillPerks(allocations = {}) {
-  const unlocked = (id) => Number(allocations?.[id] || 0) >= 1;
+export function computeActiveSkillPerks(allocations: Record<string, number> = {}): ActiveSkillPerks {
+  const unlocked = (id: string) => Number(allocations?.[id] || 0) >= 1;
   return {
     paletteEye: unlocked('curator_palette_eye'),
     weatherOracle: unlocked('curator_weather_oracle'),

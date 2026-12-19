@@ -11,12 +11,12 @@
  */
 
 import crypto from 'node:crypto';
-import { computeGarmentInventoryGrade } from '../src/shared/inventoryRarityEngine.js';
+import { computeGarmentInventoryGrade } from '../src/shared/inventoryRarityEngine.ts';
 import {
   LOOK_STYLE_PRESETS,
   generateStyledLookCandidates,
   selectDistinctVariantsFromCandidates,
-} from '../src/shared/outfitStylingEngine.js';
+} from '../src/shared/outfitStylingEngine.ts';
 import { analyzeShoppingCandidate } from './engine.js';
 import {
   MCP_A2UI_RESOURCES,

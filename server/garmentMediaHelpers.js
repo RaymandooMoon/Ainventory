@@ -13,8 +13,8 @@ import {
   getStudioSeedImageForGarment,
   inferBagCarrySpec,
   resolveManifestSlotAndGlb,
-} from '../src/shared/garmentTaxonomy.js';
-import { SEASONAL_120_BY_IMAGE_URL } from '../src/shared/seasonal120Catalog.js';
+} from '../src/shared/garmentTaxonomy.ts';
+import { SEASONAL_120_BY_IMAGE_URL } from '../src/shared/seasonal120Catalog.ts';
 import {
   isWishlistClosetKey,
   normalizeOwnershipScope,
@@ -23,7 +23,7 @@ import {
 import {
   normalizeAcquisitionType,
   normalizeOfficialMeasurementsPayload,
-} from '../src/shared/garmentAcquisition.js';
+} from '../src/shared/garmentAcquisition.ts';
 
 export const MAX_UPLOAD_BYTES = 5 * 1024 * 1024;
 const UPLOAD_UUID_SUFFIX_RE =
