@@ -33,6 +33,7 @@ import {
 } from './officeSimEngine';
 import {
   getCachedStageImage,
+  usesLegacyStage,
   resolveActorStageUV,
 } from './officeStageAssets';
 import {
@@ -335,7 +336,7 @@ export const DevHqApp: React.FC = () => {
     const found = simRef.current.actors.find((a) => a.id === actorId);
     if (!found) return;
     const isMobile = typeof window !== 'undefined' && window.innerWidth < 768;
-    if (getCachedStageImage(skinRef.current)) {
+    if (usesLegacyStage(skinRef.current) && getCachedStageImage(skinRef.current)) {
       const uv = resolveActorStageUV(found, simRef.current.actors, skinRef.current);
       const spanW = isMobile ? 540 : 1120;
       const spanH = isMobile ? 320 : 620;

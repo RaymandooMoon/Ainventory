@@ -1011,7 +1011,7 @@ export function renderIsometricModularHqCanvas(
     ctx.arc(sx, sy, (2.1 + phase * 2.2) * tf.scale, 0, Math.PI * 2);
     ctx.fill();
   }
-  drawOfficeWeatherAndLightingOverlay(ctx, activeWeather, tf, vpW, vpH, state.elapsedSec);
+  drawOfficeWeatherAndLightingOverlay(ctx, activeWeather, tf, vpW, vpH, state.elapsedSec, noirAlpha > 0.005);
 
   // 4. Collision-Free Nameplates & Speech Bubbles
   const z = Math.max(0.78, Math.min(1.5, camera.zoom));

@@ -32,6 +32,7 @@ import {
   getCachedOfficeChairImage,
   getCachedSpriteImage,
   getCachedStageImage,
+  usesLegacyStage,
   getCachedStageTileImage,
   resolveActorStagePose,
   stageUVToScreen,
@@ -1948,7 +1949,7 @@ export function renderOfficeSimulationCanvas(
 
   // Unified iNVTRY Dual-Shell (16-tile 2K / 8K UHD Day-White <-> OLED Noir) + Independent Stitch Furniture Engine
   // Powers BOTH Isometric Pixel and Isometric 3D Clay Diorama skins with 1:1 /app weather & shadow parity.
-  if (skin === 'pixel-tycoon' || skin === 'clay-diorama') {
+  if (!usesLegacyStage(skin)) {
     renderIsometricModularHqCanvas(ctx, state, camera, vpW, vpH, skin, locale, selectedActorId, weather);
     ctx.restore();
     return;

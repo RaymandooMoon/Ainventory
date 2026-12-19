@@ -54,7 +54,11 @@ export function computeShellNoirAlpha(weather: DevHqWeatherState, nowDate: Date 
   return 0.0;
 }
 
-export function computeSunShadowVector(weather: DevHqWeatherState): SunShadowVector {
+export function computeNightTintAlpha(noirShellActive: boolean): number {
+  return noirShellActive ? 0.30 * 0.35 : 0.30;
+}
+
+export function computeSunShadowVector(weather: DevHqWeatherState, noirShellActive = false): SunShadowVector {
   const nowHour = new Date().getHours() + new Date().getMinutes() / 60;
   const dayNorm = Math.max(-1, Math.min(1, (nowHour - 12.5) / 6.5));
   const s = weather.surface;
@@ -65,7 +69,7 @@ export function computeSunShadowVector(weather: DevHqWeatherState): SunShadowVec
       dy: 2.5,
       opacity: 0.28,
       shaftRgba: 'rgba(148, 163, 184, 0.06)',
-      tintRgba: 'rgba(15, 23, 42, 0.30)',
+      tintRgba: `rgba(15, 23, 42, ${computeNightTintAlpha(noirShellActive)})`,
     };
   }
   if (s === 'yellow_dust' || weather.dustOverlay === 'severe') {
@@ -184,9 +188,10 @@ export function drawOfficeWeatherAndLightingOverlay(
   tf: StageDrawTransform,
   vpW: number,
   vpH: number,
-  elapsedSec: number
+  elapsedSec: number,
+  noirShellActive = false
 ): void {
-  const sun = computeSunShadowVector(weather);
+  const sun = computeSunShadowVector(weather, noirShellActive);
   const s = weather.surface;
   ctx.save();
 
