@@ -45,10 +45,14 @@ import {
 } from './execSuiteSceneData.ts';
 import { renderBoardroomLiveOledWall, renderCustomWallBrandLogo } from './officeCanvasOverlays.ts';
 import { computeIdealOverviewZoom } from './stageCameraMath.ts';
-import { computeSolarWeights, blendHex } from './execSuiteHelpers.ts';
+import { computeSolarWeights, blendHex, solarBlendWeights, solarSourceOverAlpha } from './execSuiteHelpers.ts';
 import type { ExecScene } from './execSuiteScene.ts';
 import type { createExecInput } from './execSuiteInput.ts';
 import type { createExecDraw } from './execSuiteDraw.ts';
+
+export { solarBlendWeights };
+
+type SolarPair = Record<'day' | 'noir', HTMLImageElement>;
 
 /** Frame render for the exec-suite renderer. */
 export function createExecRender(
@@ -93,7 +97,21 @@ export function createExecRender(
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
 
     const solar = computeSolarWeights(st.solarHour);
-    const isNoirDom = solar.noir >= 0.5;
+    const weights = solarBlendWeights(solar.noir);
+    const isNoirDom = weights.noir >= weights.day; // Contrast for labels and controls.
+    const blend = (draw: (variant: keyof SolarPair, alpha: number) => void, opacity = 1) => {
+      const initial = ctx.globalAlpha;
+      const passes = solarSourceOverAlpha(weights, initial * opacity);
+      if (passes.day > 0) {
+        ctx.globalAlpha = passes.day;
+        draw('day', ctx.globalAlpha);
+      }
+      if (passes.noir > 0) {
+        ctx.globalAlpha = passes.noir;
+        draw('noir', ctx.globalAlpha);
+      }
+      ctx.globalAlpha = initial;
+    };
     const backdropColor = blendHex([241, 242, 237], [14, 15, 18], solar.noir);
     ctx.fillStyle = backdropColor;
     ctx.fillRect(0, 0, vpW, vpH);
@@ -113,7 +131,14 @@ export function createExecRender(
 
     const rect = computeStageRect(vpW, vpH);
     const isBoardroom = st.activeRoomId === 'boardroom-suite';
-    const roomBg = isBoardroom ? boardroomAssets.bg : execAssets.bg;
+    const assets = isBoardroom ? boardroomAssets : execAssets;
+    const roomBg = assets.bg;
+    const drawOccluder = (pair: SolarPair) => blend((variant) => {
+      const img = pair[variant];
+      if (img.complete && img.naturalWidth > 0) {
+        ctx.drawImage(img, rect.ox, rect.oy, rect.drawW, rect.drawH);
+      }
+    });
     if (!roomBg.day.complete || roomBg.day.naturalWidth === 0) return;
 
     // Layer 0: Smooth 3-stage pixel-locked solar background (Day -> Golden Hour -> OLED Noir)
@@ -205,10 +230,8 @@ export function createExecRender(
 
     // Layer 0.25: Ultra-wide Boardroom OLED Live War-Room Telemetry Wall (6 Real Production Systems!)
     if (isBoardroom && st.boardroomOledAlpha > 0.01) {
-      drawPatch(
-        isNoirDom ? boardroomAssets.oledActive.noir : boardroomAssets.oledActive.day,
-        BOARDROOM_OLED_PATCH_UV,
-        rect,
+      blend((variant, alpha) =>
+        drawPatch(boardroomAssets.oledActive[variant], BOARDROOM_OLED_PATCH_UV, rect, alpha),
         st.boardroomOledAlpha
       );
       renderBoardroomLiveOledWall(ctx, BOARDROOM_OLED_SCREEN_QUAD, rect, st.boardroomOledAlpha, st.oledTelemetry, now);
@@ -219,15 +242,10 @@ export function createExecRender(
 
     // Layer 0.4: Progressive Sliding Architectural Curtains
     if (st.curtainAlpha > 0.01) {
-      const curImg = isBoardroom
-        ? isNoirDom
-          ? boardroomAssets.curtain.noir
-          : boardroomAssets.curtain.day
-        : isNoirDom
-          ? execAssets.curtain.noir
-          : execAssets.curtain.day;
       const curUv = activeMeta.curtainPatchUV;
-      if (curImg.complete && curImg.naturalWidth > 0) {
+      blend((variant) => {
+        const curImg = assets.curtain[variant];
+        if (!curImg.complete || !curImg.naturalWidth) return;
         const cx = rect.ox + curUv.u1 * rect.drawW;
         const cy = rect.oy + curUv.v1 * rect.drawH;
         const cw = (curUv.u2 - curUv.u1) * rect.drawW;
@@ -240,7 +258,7 @@ export function createExecRender(
         ctx.clip();
         ctx.drawImage(curImg, cx, cy, cw, ch);
         ctx.restore();
-      }
+      });
     }
 
     // Layer 0.5 (`exec-suite` only): `nolaptop` empty-mat swap when carried out + individual warm desk lamps!
@@ -251,10 +269,12 @@ export function createExecRender(
         const dRect = EXEC_DESK_PATCH_UVS[did];
         const set = execAssets.deskPatches[did];
         if (ag.deskState === 'nolaptop') {
-          drawPatch(isNoirDom ? set.nolaptopNoir : set.nolaptopDay, dRect, rect, 1);
+          blend((variant, alpha) =>
+            drawPatch(variant === 'noir' ? set.nolaptopNoir : set.nolaptopDay, dRect, rect, alpha)
+          );
         }
-        if (st.lightsAlpha > 0.15 && (ag.deskLampActive || st.lightsMode === 'on') && isNoirDom) {
-          drawPatch(set.litNoir, dRect, rect, st.lightsAlpha * (ag.deskState === 'nolaptop' ? 0.25 : 0.65));
+        if (st.lightsAlpha > 0.15 && (ag.deskLampActive || st.lightsMode === 'on') && weights.noir > 0) {
+          drawPatch(set.litNoir, dRect, rect, weights.noir * st.lightsAlpha * (ag.deskState === 'nolaptop' ? 0.25 : 0.65));
         }
       }
     }
@@ -262,14 +282,7 @@ export function createExecRender(
     // Layer 0.7: Pixel-Locked Feathered Open Automatic Sliding Door Patch (per active room!)
     const activeDoorAlpha = doorOpenAlpha[st.activeRoomId];
     if (activeDoorAlpha > 0.01) {
-      const doorImg = isBoardroom
-        ? isNoirDom
-          ? boardroomAssets.doorOpen.noir
-          : boardroomAssets.doorOpen.day
-        : isNoirDom
-          ? execAssets.doorOpen.noir
-          : execAssets.doorOpen.day;
-      drawPatch(doorImg, activeMeta.doorPatchUV, rect, activeDoorAlpha);
+      blend((variant, alpha) => drawPatch(assets.doorOpen[variant], activeMeta.doorPatchUV, rect, alpha), activeDoorAlpha);
     }
 
     // Optional Walkmask & A* Route Debug Layer driven directly by active `OfficePackManifest`
@@ -350,41 +363,28 @@ export function createExecRender(
         st: DeskVisualState
       ) =>
         st === 'nolaptop'
-          ? isNoirDom
-            ? set.nolaptopNoir
-            : set.nolaptopDay
-          : isNoirDom
-            ? set.cleanNoir
-            : set.cleanDay;
+          ? { day: set.nolaptopDay, noir: set.nolaptopNoir }
+          : { day: set.cleanDay, noir: set.cleanNoir };
 
       for (const occ of EXEC_OCCLUSION_LAYERS) {
         queue.push({
           depthV: occ.depthV,
           draw: () => {
-            let img: HTMLImageElement;
+            let pair: SolarPair;
             let deskOwner: SimExecutiveAgent | null = null;
             if (occ.id === 'ceo-desk') {
-              img = pickDeskOcc(execAssets.occ.ceo, ceoAgent?.deskState ?? 'clean');
+              pair = pickDeskOcc(execAssets.occ.ceo, ceoAgent?.deskState ?? 'clean');
               deskOwner = ceoAgent;
             } else if (occ.id === 'aro-desk') {
-              img = pickDeskOcc(execAssets.occ.aro, aroAgent?.deskState ?? 'clean');
+              pair = pickDeskOcc(execAssets.occ.aro, aroAgent?.deskState ?? 'clean');
               deskOwner = aroAgent;
             } else if (occ.id === 'cto-desk') {
-              img = pickDeskOcc(execAssets.occ.cto, ctoAgent?.deskState ?? 'clean');
+              pair = pickDeskOcc(execAssets.occ.cto, ctoAgent?.deskState ?? 'clean');
               deskOwner = ctoAgent;
             } else {
-              img =
-                activeDoorAlpha > 0.35
-                  ? isNoirDom
-                    ? execAssets.occ.doorOpen.noir
-                    : execAssets.occ.doorOpen.day
-                  : isNoirDom
-                    ? execAssets.occ.doorClosed.noir
-                    : execAssets.occ.doorClosed.day;
+              pair = activeDoorAlpha > 0.35 ? execAssets.occ.doorOpen : execAssets.occ.doorClosed;
             }
-            if (img.complete && img.naturalWidth > 0) {
-              ctx.drawImage(img, rect.ox, rect.oy, rect.drawW, rect.drawH);
-            }
+            drawOccluder(pair);
             if (occ.id === 'ceo-desk') drawLogoReflection(ctx, rect, logo);
             if (deskOwner) {
               renderDeskScreenAndSteamForAgent(deskOwner, rect, now);
@@ -399,12 +399,12 @@ export function createExecRender(
         const dvOffset = ch.spec.pushVectorUV.dv * ch.pushOut;
         queue.push({
           depthV: ch.spec.baseDepthV + dvOffset,
-          draw: () => renderChairBaseLayer(ctx, ch, chairSprites, rect, isNoirDom),
+          draw: () => blend((variant) => renderChairBaseLayer(ctx, ch, chairSprites, rect, variant === 'noir')),
         });
         if (ch.spec.backrestDepthV !== null) {
           queue.push({
             depthV: ch.spec.backrestDepthV + dvOffset,
-            draw: () => renderChairBackrestLayer(ctx, ch, chairSprites, rect, isNoirDom),
+            draw: () => blend((variant) => renderChairBackrestLayer(ctx, ch, chairSprites, rect, variant === 'noir')),
           });
         }
       }
@@ -413,10 +413,7 @@ export function createExecRender(
       queue.push({
         depthV: BOARDROOM_TABLE_OCCLUSION_DEPTH_V,
         draw: () => {
-          const tableImg = isNoirDom ? boardroomAssets.occ.table.noir : boardroomAssets.occ.table.day;
-          if (tableImg.complete && tableImg.naturalWidth > 0) {
-            ctx.drawImage(tableImg, rect.ox, rect.oy, rect.drawW, rect.drawH);
-          }
+          drawOccluder(boardroomAssets.occ.table);
           drawLogoReflection(ctx, rect, logo);
           // Render light-grounded shadow + bespoke laptop onto the cream travertine table for each seated executive!
           for (const ag of agents) {
@@ -433,17 +430,7 @@ export function createExecRender(
       queue.push({
         depthV: BOARDROOM_DOOR_OCCLUSION_DEPTH_V,
         draw: () => {
-          const img =
-            activeDoorAlpha > 0.35
-              ? isNoirDom
-                ? boardroomAssets.occ.doorOpen.noir
-                : boardroomAssets.occ.doorOpen.day
-              : isNoirDom
-                ? boardroomAssets.occ.doorClosed.noir
-                : boardroomAssets.occ.doorClosed.day;
-          if (img.complete && img.naturalWidth > 0) {
-            ctx.drawImage(img, rect.ox, rect.oy, rect.drawW, rect.drawH);
-          }
+          drawOccluder(activeDoorAlpha > 0.35 ? boardroomAssets.occ.doorOpen : boardroomAssets.occ.doorClosed);
         },
       });
     }
@@ -474,12 +461,14 @@ export function createExecRender(
           depthV: ag.v + 0.014,
           draw: () => {
             const pair = boardroomAssets.chairBackrests[asset];
-            const img = isNoirDom ? pair.noir : pair.day;
-            if (img.complete && img.naturalWidth > 0) {
-              drawPatch(img, uv, rect, 1);
-              return;
-            }
-            renderBoardroomFrontSeatBackrest(ctx, ag, rect, isNoirDom);
+            blend((variant, alpha) => {
+              const img = pair[variant];
+              if (img.complete && img.naturalWidth > 0) {
+                drawPatch(img, uv, rect, alpha);
+              } else {
+                renderBoardroomFrontSeatBackrest(ctx, ag, rect, variant === 'noir');
+              }
+            });
           },
         });
       }

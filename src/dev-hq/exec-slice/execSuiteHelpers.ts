@@ -82,3 +82,16 @@ export function blendHex(a: [number, number, number], b: [number, number, number
   const bl = Math.round(a[2] + (b[2] - a[2]) * t);
   return `rgb(${r}, ${g}, ${bl})`;
 }
+
+export function solarBlendWeights(noir: number) {
+  const w = Math.min(1, Math.max(0, noir));
+  return { day: 1 - w, noir: w };
+}
+
+// Source-over attenuates the day pass by (1 - noir). Compensate so opaque
+// pixels retain the requested day/noir contributions even on a fading patch.
+export function solarSourceOverAlpha(weights: ReturnType<typeof solarBlendWeights>, opacity: number) {
+  const noir = opacity * weights.noir;
+  const day = weights.day === 0 ? 0 : opacity * weights.day / (1 - noir);
+  return { day, noir };
+}
