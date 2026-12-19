@@ -253,10 +253,10 @@ export function inferSuspectedFiles(report) {
     pushUnique('src/services/vton2d/profile.ts');
   }
   if (/calendar|캘린더|달력|일정/.test(combined)) {
-    pushUnique('src/components/CalendarView.jsx');
+    pushUnique('src/components/CalendarView.tsx');
   }
   if (/stats|통계|분석/.test(combined)) {
-    pushUnique('src/components/StatsView.jsx');
+    pushUnique('src/components/StatsView.tsx');
   }
   if (/addgarment|등록|업로드|옷\s*추가|garment/.test(combined)) {
     pushUnique('src/components/AddGarmentModal.jsx');

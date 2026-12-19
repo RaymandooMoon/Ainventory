@@ -1012,7 +1012,7 @@ export const USER_PROCESS_MAP: readonly UserProcessJourney[] = Object.freeze([
       apiEndpoints: ['GET /api/calendar', 'POST /api/calendar', 'PATCH /api/calendar/:id', 'DELETE /api/calendar/:id'],
       telemetryEvent: 'wear_logged',
     },
-    sourceFiles: ['src/components/CalendarView.jsx', 'src/components/calendar/CalendarSlideOverDrawer.jsx', 'server/api.js'],
+    sourceFiles: ['src/components/CalendarView.tsx', 'src/components/calendar/CalendarSlideOverDrawer.tsx', 'server/api.js'],
     coverage: {
       e2e: ['tests/e2e/user-process-map-journeys.spec.ts'],
       api: ['tests/api/wave1RetentionCore.test.ts'],
@@ -1042,7 +1042,7 @@ export const USER_PROCESS_MAP: readonly UserProcessJourney[] = Object.freeze([
       apiEndpoints: ['GET /api/user/economy', 'PUT /api/user/economy', 'POST /api/user/economy/tx'],
     },
     sourceFiles: [
-      'src/components/CalendarView.jsx',
+      'src/components/CalendarView.tsx',
       'src/utils/stageBackgroundCatalog.ts',
       'src/services/economyCloudSync.ts',
       'src/shared/economyAttendance.ts',
@@ -1088,7 +1088,7 @@ export const USER_PROCESS_MAP: readonly UserProcessJourney[] = Object.freeze([
     },
     sourceFiles: [
       'src/components/TravelPackingSheet.tsx',
-      'src/components/CalendarView.jsx',
+      'src/components/CalendarView.tsx',
       'src/services/a2uiDecisionSurfaces.ts',
       'src/styles/a2uiEditorialDecision.css',
       'src/a2ui/A2uiSurfaceRenderer.tsx',
@@ -1131,7 +1131,7 @@ export const USER_PROCESS_MAP: readonly UserProcessJourney[] = Object.freeze([
       telemetryEvent: 'gap_rec_clicked',
     },
     sourceFiles: [
-      'src/components/StatsView.jsx',
+      'src/components/StatsView.tsx',
       'src/services/wardrobeGapEngine.ts',
       'server/routes/wardrobeInsightsRoutes.js',
     ],
@@ -1165,7 +1165,7 @@ export const USER_PROCESS_MAP: readonly UserProcessJourney[] = Object.freeze([
     },
     sourceFiles: [
       'src/components/GapAffiliateSheet.tsx',
-      'src/components/StatsView.jsx',
+      'src/components/StatsView.tsx',
       'src/services/wardrobeGapEngine.ts',
       'src/services/a2uiDecisionSurfaces.ts',
       'src/styles/a2uiEditorialDecision.css',

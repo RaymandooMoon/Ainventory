@@ -1,6 +1,6 @@
 import { memo, useEffect, useMemo, useRef, useState } from 'react';
 import type { CSSProperties } from 'react';
-import type { GarmentRecord } from '../types/records.ts';
+import type { LooseGarment } from '../types/records.ts';
 
 type Rgb = { r: number; g: number; b: number };
 
@@ -12,7 +12,7 @@ interface FloodFillProfile {
 }
 
 export interface StudioGarmentImageProps {
-  item?: GarmentRecord | null;
+  item?: LooseGarment | null;
   src?: string | null;
   colorHex?: string | null;
   category?: string | null;

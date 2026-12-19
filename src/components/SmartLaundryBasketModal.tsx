@@ -42,16 +42,16 @@ import type { LooseRecord } from '../types/records.ts';
 import { localizeGarmentName, tx } from '../utils/i18n.ts';
 import { triggerHaptic } from '../utils/nativeBridge.ts';
 import { ResponsiveSheetModal } from './common/AppUI.tsx';
-import type { GarmentRecord } from '../types/records.ts';
+import type { LooseGarment } from '../types/records.ts';
 import type { LaundryBasketState } from '../services/laundryBasketStore.ts';
 
 export interface SmartLaundryBasketModalProps {
   open: boolean;
   onClose?: () => void;
   activeCloset?: string;
-  garments?: GarmentRecord[];
+  garments?: LooseGarment[];
   lang?: string;
-  onOpenCareMap: (garment: GarmentRecord | null, serviceType?: CareMapServiceType) => void;
+  onOpenCareMap: (garment: LooseGarment | null, serviceType?: CareMapServiceType) => void;
   onOpenCareArchive: (section: string) => void;
   showToast?: (message: string) => void;
 }
@@ -96,7 +96,7 @@ export default function SmartLaundryBasketModal({
   }, [open, activeCloset]);
 
   const garmentById = useMemo(() => {
-    const dict: Record<string, GarmentRecord> = {};
+    const dict: Record<string, LooseGarment> = {};
     for (const g of garments) {
       if (g?.id != null) dict[String(g.id)] = g;
     }

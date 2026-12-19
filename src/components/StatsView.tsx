@@ -30,6 +30,40 @@ import {
 import GapAffiliateSheet from './GapAffiliateSheet.tsx';
 import ResaleListingKitModal from './ResaleListingKitModal.tsx';
 import './stats/statsBento.css';
+import type { LooseRecord } from '../types/records.ts';
+import type { GarmentRecord } from '../contracts/carbonDesignContract.ts';
+import type { GapAffiliateSheetProps } from './GapAffiliateSheet.tsx';
+import type { HeaderUtilityNavProps } from './ui/HeaderNav.tsx';
+import type { WardrobeGapRecommendation } from '../services/wardrobeGapEngine.ts';
+
+type GarmentHandler = (garment: GarmentRecord) => void;
+
+export interface StatsViewProps {
+  user?: (Parameters<typeof guardUserPermission>[0] & LooseRecord) | null;
+  activeCloset?: string | null;
+  garments?: GarmentRecord[];
+  theme?: HeaderUtilityNavProps['theme'];
+  lang?: string;
+  skinProfile?: (NonNullable<GapAffiliateSheetProps['skinProfile']> & NonNullable<HeaderUtilityNavProps['skinProfile']>) | null;
+  bodySpec?: (NonNullable<GapAffiliateSheetProps['bodySpec']> & { chestCm?: number | null; waistCm?: number | null }) | null;
+  onOpenProfile?: HeaderUtilityNavProps['onOpenProfile'];
+  onOpenSkinToneModal?: () => void;
+  onToggleTheme?: HeaderUtilityNavProps['onToggleTheme'];
+  onOpenAccount?: () => void;
+  onSelectGarment?: GarmentHandler;
+  onStyleGarment?: GarmentHandler;
+  onOpenOutfits?: () => void;
+  onOpenResaleKit?: GarmentHandler;
+  onRequestPremiumFeature?: (featureKey: string, onGranted: () => void) => void;
+}
+
+/** The `/analytics` payload fields this view reads. */
+interface StatsAnalytics {
+  savedMoney?: number;
+  passedCount?: number;
+  sleepingGarments?: GarmentRecord[];
+  sleepingItems?: GarmentRecord[];
+}
 
 export default function StatsView({
   user,
@@ -48,12 +82,12 @@ export default function StatsView({
   onOpenOutfits,
   onOpenResaleKit,
   onRequestPremiumFeature,
-}) {
-  const handleGuardedSelectGarment = (garment) => {
+}: StatsViewProps) {
+  const handleGuardedSelectGarment = (garment: GarmentRecord) => {
     if (!guardUserPermission(user, 'btn:stats:detail')) return;
     onSelectGarment?.(garment);
   };
-  const handlePremiumSleeperSelect = (garment) => {
+  const handlePremiumSleeperSelect = (garment: GarmentRecord) => {
     if (!guardUserPermission(user, 'btn:stats:detail')) return;
     if (onRequestPremiumFeature) {
       onRequestPremiumFeature('wardrobe_analytics', () => onSelectGarment?.(garment));
@@ -63,12 +97,12 @@ export default function StatsView({
   };
   const [activeOutfitCount, setActiveOutfitCount] = useState(0);
   const [wearLogCount, setWearLogCount] = useState(0);
-  const [analytics, setAnalytics] = useState(null);
-  const [resaleGarment, setResaleGarment] = useState(null);
+  const [analytics, setAnalytics] = useState<StatsAnalytics | null>(null);
+  const [resaleGarment, setResaleGarment] = useState<GarmentRecord | null>(null);
   const [gapPanelOpen, setGapPanelOpen] = useState(true);
-  const [gapSheetKey, setGapSheetKey] = useState(null);
-  const [savedGapKeys, setSavedGapKeys] = useState({});
-  const [savingGapKey, setSavingGapKey] = useState(null);
+  const [gapSheetKey, setGapSheetKey] = useState<string | null>(null);
+  const [savedGapKeys, setSavedGapKeys] = useState<Record<string, boolean>>({});
+  const [savingGapKey, setSavingGapKey] = useState<string | null>(null);
 
   const closetOwner = activeCloset || garments[0]?.closet_owner || 'sample';
 
@@ -78,9 +112,9 @@ export default function StatsView({
     (async () => {
       try {
         const [outRes, calRes, analyticsRes] = await Promise.all([
-          apiFetch(`/outfits?closet=${q}`),
-          apiFetch(`/calendar?closet=${q}`),
-          apiFetch(`/analytics?closet=${q}`).catch(() => null),
+          apiFetch<{ outfits?: unknown[] }>(`/outfits?closet=${q}`),
+          apiFetch<{ logs?: unknown[] }>(`/calendar?closet=${q}`),
+          apiFetch<StatsAnalytics>(`/analytics?closet=${q}`).catch(() => null),
         ]);
         if (cancelled) return;
         setActiveOutfitCount(Array.isArray(outRes?.outfits) ? outRes.outfits.length : 0);
@@ -130,7 +164,7 @@ export default function StatsView({
     );
   }, [gapRecommendations, garments.length, lang]);
 
-  const handleSaveGapToWishlist = async (rec) => {
+  const handleSaveGapToWishlist = async (rec: WardrobeGapRecommendation) => {
     if (savingGapKey || savedGapKeys[rec.key]) return;
     trackProductEvent('gap_rec_clicked', {
       gapKey: rec.key,

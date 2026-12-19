@@ -19,8 +19,8 @@ describe('Wave 1 Non-UI Frontend & Offline Sync Core Fixes', () => {
     assert.equal(resolveCachePrefixForMutationPath('/outfits'), '/outfits');
   });
 
-  it('uses atomic PATCH /calendar/:id on edit and fetches liveWeather in CalendarView.jsx', () => {
-    const src = readRepoFile('src/components/CalendarView.jsx');
+  it('uses atomic PATCH /calendar/:id on edit and fetches liveWeather in CalendarView.tsx', () => {
+    const src = readRepoFile('src/components/CalendarView.tsx');
     assert.match(src, /await apiFetch\(`\/calendar\/\$\{existingEntry\.id\}`/);
     assert.match(src, /method:\s*'PATCH'/);
     assert.equal(
@@ -32,7 +32,7 @@ describe('Wave 1 Non-UI Frontend & Offline Sync Core Fixes', () => {
     assert.match(src, /liveWeather=\{liveWeather\}/);
   });
 
-  it('auto-populates liveWeather in CalendarSlideOverDrawer.jsx when logging new entries', () => {
+  it('auto-populates liveWeather in CalendarSlideOverDrawer.tsx when logging new entries', () => {
     assert.deepEqual(resolveDefaultWeatherFields(null), { weatherKey: 'clear', tempInput: '' });
     assert.deepEqual(resolveDefaultWeatherFields({ condition: '비 예보', tempCurrent: 13.4 }), {
       weatherKey: 'rain',
@@ -43,7 +43,7 @@ describe('Wave 1 Non-UI Frontend & Offline Sync Core Fixes', () => {
       tempInput: '13',
     });
 
-    const src = readRepoFile('src/components/calendar/CalendarSlideOverDrawer.jsx');
+    const src = readRepoFile('src/components/calendar/CalendarSlideOverDrawer.tsx');
     assert.match(src, /resolveDefaultWeatherFields/);
     assert.match(src, /liveWeather = null/);
     assert.match(src, /const defaultWeather = resolveDefaultWeatherFields\(liveWeather\)/);
@@ -101,10 +101,10 @@ describe('Wave 1 Non-UI Frontend & Offline Sync Core Fixes', () => {
   });
 
   it('implements Stitch UI-2 B Mindful Savings Bento & Horizontal Sleeper Gallery in StatsView and StatsEditorialRankings', () => {
-    const statsSrc = readRepoFile('src/components/StatsView.jsx');
+    const statsSrc = readRepoFile('src/components/StatsView.tsx');
     const rankingsSrc = readRepoFile('src/components/stats/StatsEditorialRankings.tsx');
 
-    assert.match(statsSrc, /apiFetch\(`\/analytics\?closet=\$\{q\}`\)/);
+    assert.match(statsSrc, /apiFetch(?:<[^>]+>)?\(`\/analytics\?closet=\$\{q\}`\)/);
     assert.match(statsSrc, /data-stats-mindful-bento="true"/);
     assert.match(statsSrc, /중복 방지 절약액/);
     assert.match(statsSrc, /옷장 활용률/);
@@ -132,7 +132,7 @@ describe('Wave 1 Non-UI Frontend & Offline Sync Core Fixes', () => {
   it('keeps all Wave 1 UI files free of forbidden Humanizer jargon', () => {
     const wave1UiFiles = [
       'src/components/BatchGarmentUploadSheet.tsx',
-      'src/components/StatsView.jsx',
+      'src/components/StatsView.tsx',
       'src/components/stats/StatsEditorialRankings.tsx',
       'src/components/NewAcquisitionWizard.jsx',
       'src/components/StoreQuickCheckModal.tsx',

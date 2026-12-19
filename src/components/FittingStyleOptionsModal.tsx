@@ -8,7 +8,7 @@ import {
   normalizeTopTuckMode,
 } from '../shared/topTuckMode.ts';
 import type { TopTuckMode } from '../shared/topTuckMode.ts';
-import type { GarmentRecord } from '../types/records.ts';
+import type { LooseGarment } from '../types/records.ts';
 import '../styles/fittingStyleModal.css';
 
 export interface FittingStyleOptionsModalProps {
@@ -16,8 +16,8 @@ export interface FittingStyleOptionsModalProps {
   lang?: string;
   theme?: 'light' | 'dark' | string;
   initialMode?: TopTuckMode | string;
-  topGarment?: GarmentRecord | null;
-  bottomGarment?: GarmentRecord | null;
+  topGarment?: LooseGarment | null;
+  bottomGarment?: LooseGarment | null;
   isRegenerateContext?: boolean;
   onConfirm?: (mode: TopTuckMode) => void;
   onClose?: () => void;

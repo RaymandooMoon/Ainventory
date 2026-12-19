@@ -26,6 +26,40 @@ import {
 import { pushBackHandler, triggerHaptic } from '../../utils/nativeBridge.ts';
 import GarmentObject25D from '../GarmentObject25D.tsx';
 import { StackedGarmentPreview } from './CalendarLookbookGrid.tsx';
+import type { FormEvent } from 'react';
+import { isPresent } from '../../types/records.ts';
+import type {
+  CalendarDrawerSharedProps,
+  CalendarEntryStatus,
+  CalendarLogEntry,
+  CalendarOutfit,
+} from './calendarTypes.ts';
+
+type DrawerPickerTab = 'outfits' | 'pieces';
+
+interface DrawerInitialState {
+  activeEntryKey: string;
+  status: CalendarEntryStatus;
+  weatherKey: string;
+  tempInput: string;
+  noteInput: string;
+  selectedOutfitId: string;
+  selectedItemIds: number[];
+  pickerTab: DrawerPickerTab;
+}
+
+type DrawerSessionProps = Required<
+  Pick<CalendarDrawerSharedProps, 'outfits' | 'garments' | 'lang' | 'saving'>
+> &
+  Omit<CalendarDrawerSharedProps, 'outfits' | 'garments' | 'lang' | 'saving'> & {
+    headingId: string;
+    dateEntries: CalendarLogEntry[];
+  };
+
+export interface CalendarSlideOverDrawerProps extends CalendarDrawerSharedProps {
+  open: boolean;
+  logs?: CalendarLogEntry[];
+}
 import {
   inferWeatherKey,
   parseIsoDateLocal,
@@ -45,7 +79,7 @@ const WEATHER_PRESETS = [
 const DOW_FULL_EN = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
 const DOW_FULL_KO = ['일요일', '월요일', '화요일', '수요일', '목요일', '금요일', '토요일'];
 
-function getCategoryDisplayLabel(rawCategory, lang = 'ko') {
+function getCategoryDisplayLabel(rawCategory: string | null | undefined, lang = 'ko') {
   const key = normalizeWardrobeCategoryKey(rawCategory);
   if (lang === 'en') {
     if (key === 'top') return 'Tops';
@@ -71,8 +105,19 @@ function buildInitialDrawerState({
   lang,
   todayStr,
   liveWeather,
-}) {
-  let targetEntry = null;
+}: Pick<
+  DrawerSessionProps,
+  | 'selectedDate'
+  | 'initialEntryId'
+  | 'dateEntries'
+  | 'outfits'
+  | 'garments'
+  | 'garmentMap'
+  | 'lang'
+  | 'todayStr'
+  | 'liveWeather'
+>): DrawerInitialState {
+  let targetEntry: CalendarLogEntry | null = null;
   if (initialEntryId !== null && initialEntryId !== undefined) {
     targetEntry = dateEntries.find((e) => Number(e.id) === Number(initialEntryId)) || null;
   }
@@ -145,7 +190,7 @@ function SlideOverDrawerSession({
   saving,
   onSaveEntry,
   onDeleteEntry,
-}) {
+}: DrawerSessionProps) {
   const initialState = useMemo(
     () =>
       buildInitialDrawerState({
@@ -173,20 +218,20 @@ function SlideOverDrawerSession({
   );
 
   const [activeEntryKey, setActiveEntryKey] = useState(initialState.activeEntryKey);
-  const [status, setStatus] = useState(initialState.status);
+  const [status, setStatus] = useState<CalendarEntryStatus>(initialState.status);
   const [weatherKey, setWeatherKey] = useState(initialState.weatherKey);
   const [tempInput, setTempInput] = useState(initialState.tempInput);
   const [noteInput, setNoteInput] = useState(initialState.noteInput);
   const [selectedOutfitId, setSelectedOutfitId] = useState(initialState.selectedOutfitId);
   const [selectedItemIds, setSelectedItemIds] = useState(initialState.selectedItemIds);
-  const [pickerTab, setPickerTab] = useState(initialState.pickerTab);
+  const [pickerTab, setPickerTab] = useState<DrawerPickerTab>(initialState.pickerTab);
 
   const activeEntry = useMemo(() => {
     if (activeEntryKey === 'new') return null;
     return dateEntries.find((e) => String(e.id) === String(activeEntryKey)) || null;
   }, [activeEntryKey, dateEntries]);
 
-  const selectExistingTab = (entry) => {
+  const selectExistingTab = (entry: CalendarLogEntry) => {
     triggerHaptic('selection');
     setActiveEntryKey(String(entry.id));
     setStatus(entry.status === 'planned' ? 'planned' : 'worn');
@@ -225,14 +270,14 @@ function SlideOverDrawerSession({
     }
   };
 
-  const handleChooseOutfit = (outfit) => {
+  const handleChooseOutfit = (outfit: CalendarOutfit) => {
     triggerHaptic('selection');
     setSelectedOutfitId(String(outfit.id));
     const ids = Array.isArray(outfit.item_ids) ? outfit.item_ids.map(Number) : [];
     setSelectedItemIds(ids);
   };
 
-  const handleToggleGarmentPiece = (garmentId) => {
+  const handleToggleGarmentPiece = (garmentId: number | string) => {
     triggerHaptic('selection');
     const numId = Number(garmentId);
     setSelectedOutfitId('');
@@ -242,7 +287,7 @@ function SlideOverDrawerSession({
   };
 
   const curatedGarments = useMemo(
-    () => selectedItemIds.map((id) => garmentMap.get(Number(id))).filter(Boolean),
+    () => selectedItemIds.map((id) => garmentMap.get(Number(id))).filter(isPresent),
     [garmentMap, selectedItemIds]
   );
 
@@ -252,7 +297,7 @@ function SlideOverDrawerSession({
     return `${selectedDate.replace(/-/g, '. ')} · ${dow}`;
   }, [lang, selectedDate]);
 
-  const handleSubmit = async (e) => {
+  const handleSubmit = async (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
     const chosenPreset = WEATHER_PRESETS.find((w) => w.key === weatherKey);
     const weatherSummary = chosenPreset ? (lang === 'en' ? chosenPreset.en : chosenPreset.ko) : '';
@@ -553,8 +598,8 @@ function SlideOverDrawerSession({
                 {outfits.map((outfit) => {
                   const isSelected = String(selectedOutfitId) === String(outfit.id);
                   const outfitItems = (Array.isArray(outfit.item_ids) ? outfit.item_ids : [])
-                    .map((id) => garmentMap.get(Number(id)))
-                    .filter(Boolean)
+                    .map((id: unknown) => garmentMap.get(Number(id)))
+                    .filter(isPresent)
                     .slice(0, 4);
                   return (
                     <button
@@ -683,11 +728,11 @@ export default function CalendarSlideOverDrawer({
   saving = false,
   onSaveEntry,
   onDeleteEntry,
-}) {
+}: CalendarSlideOverDrawerProps) {
   const headingId = useId();
   const onCloseRef = useRef(onClose);
-  const dialogRef = useRef(null);
-  const previousFocusRef = useRef(null);
+  const dialogRef = useRef<HTMLDivElement | null>(null);
+  const previousFocusRef = useRef<HTMLElement | null>(null);
 
   useEffect(() => {
     onCloseRef.current = onClose;
@@ -719,7 +764,7 @@ export default function CalendarSlideOverDrawer({
       onCloseRef.current?.();
       return true;
     });
-    const onKeyDown = (e) => {
+    const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         e.stopPropagation();
         onCloseRef.current?.();
@@ -729,7 +774,7 @@ export default function CalendarSlideOverDrawer({
         const container = dialogRef.current;
         if (!container) return;
         const focusable = Array.from(
-          container.querySelectorAll(
+          container.querySelectorAll<HTMLElement>(
             'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])'
           )
         ).filter(

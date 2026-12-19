@@ -4,7 +4,7 @@ import { normalizeWardrobeCategoryKey } from '../../contracts/carbonDesignContra
 import { formatKRW } from '../../utils/api.ts';
 import { localizeColorName, tx } from '../../utils/i18n.ts';
 import { triggerHaptic } from '../../utils/nativeBridge.ts';
-import type { GarmentRecord } from '../../types/records.ts';
+import type { GarmentRecord } from '../../contracts/carbonDesignContract.ts';
 
 const TONE_VARS = [
   'var(--stats-tone-0)',

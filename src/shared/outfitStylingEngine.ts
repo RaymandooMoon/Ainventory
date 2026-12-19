@@ -23,7 +23,7 @@ import {
   scoreItemForPreset,
   selectSlotCandidatePool,
 } from './outfitStylingScoring.ts';
-import type { GarmentRecord, LooseRecord } from '../types/records.ts';
+import type { LooseGarment, LooseRecord } from '../types/records.ts';
 import { isPresent } from '../types/records.ts';
 
 export {
@@ -45,11 +45,11 @@ const NECK_SUBS = new Set(['neckwear', 'scarf', 'muffler', 'tie', 'necktie']);
 const GLOVE_SUBS = new Set(['gloves', 'leather_gloves', 'mittens']);
 const MID_OUTER_SUBS = new Set(['blazer', 'jacket', 'denim_jacket', 'leather_jacket', 'field_jacket']);
 
-function isUmbrellaItem(g: GarmentRecord) {
+function isUmbrellaItem(g: LooseGarment) {
   return String(g?.subcategory || '') === 'umbrella' || /우산|양산|umbrella|parasol/i.test(`${g?.name || ''} ${g?.name_en || ''}`);
 }
 
-function isBeltItem(g: GarmentRecord) {
+function isBeltItem(g: LooseGarment) {
   return (
     String(g?.subcategory || '').toLowerCase() === 'belt' ||
     String(g?.slot_key || '').toLowerCase() === 'acc_belt' ||
@@ -57,14 +57,14 @@ function isBeltItem(g: GarmentRecord) {
   );
 }
 
-function isMidOuterSub(g: GarmentRecord) {
+function isMidOuterSub(g: LooseGarment) {
   const sk = String(g?.slot_key || '').toLowerCase();
   if (sk === 'outer_mid') return true;
   if (sk === 'outer') return false;
   return MID_OUTER_SUBS.has(String(g?.subcategory || '').toLowerCase());
 }
 
-function isMidTopSub(g: GarmentRecord) {
+function isMidTopSub(g: LooseGarment) {
   const sk = String(g?.slot_key || '').toLowerCase();
   if (sk === 'top_mid') return true;
   if (sk === 'top') return false;
@@ -72,26 +72,26 @@ function isMidTopSub(g: GarmentRecord) {
   return sub === 'cardigan' || sub === 'vest';
 }
 
-function buildCategorizedRawPools(activeGarments: GarmentRecord[], avgTemp: number) {
+function buildCategorizedRawPools(activeGarments: LooseGarment[], avgTemp: number) {
   const byCat = (cat: string) =>
     activeGarments.filter(
-      (g: GarmentRecord) => g.category === cat && !(avgTemp < 29 && SWIMWEAR_SUBS.has(String(g.subcategory || '')))
+      (g: LooseGarment) => g.category === cat && !(avgTemp < 29 && SWIMWEAR_SUBS.has(String(g.subcategory || '')))
     );
 
   const allOuterItems = byCat('outer');
-  const outerCoatItems = allOuterItems.filter((g: GarmentRecord) => !isMidOuterSub(g));
+  const outerCoatItems = allOuterItems.filter((g: LooseGarment) => !isMidOuterSub(g));
   const outerMidItems = allOuterItems.filter(isMidOuterSub);
 
   const allTopItems = byCat('top');
-  const baseTopItems = allTopItems.filter((g: GarmentRecord) => !isMidTopSub(g));
+  const baseTopItems = allTopItems.filter((g: LooseGarment) => !isMidTopSub(g));
   const midTopItems = allTopItems.filter(isMidTopSub);
 
   const pools = {
     headwear: byCat('headwear').concat(
-      activeGarments.filter((g: GarmentRecord) => g.category === 'accessory' && HEAD_SUBS.has(String(g.subcategory || '')))
+      activeGarments.filter((g: LooseGarment) => g.category === 'accessory' && HEAD_SUBS.has(String(g.subcategory || '')))
     ),
     neckwear: byCat('neckwear').concat(
-      activeGarments.filter((g: GarmentRecord) => g.category === 'accessory' && NECK_SUBS.has(String(g.subcategory || '')))
+      activeGarments.filter((g: LooseGarment) => g.category === 'accessory' && NECK_SUBS.has(String(g.subcategory || '')))
     ),
     outer: outerCoatItems.length > 0 ? outerCoatItems : allOuterItems,
     outer_mid: outerMidItems,
@@ -100,7 +100,7 @@ function buildCategorizedRawPools(activeGarments: GarmentRecord[], avgTemp: numb
     bottom: byCat('bottom'),
     dress: byCat('dress'),
     gloves: byCat('gloves').concat(
-      activeGarments.filter((g: GarmentRecord) => g.category === 'accessory' && GLOVE_SUBS.has(String(g.subcategory || '')))
+      activeGarments.filter((g: LooseGarment) => g.category === 'accessory' && GLOVE_SUBS.has(String(g.subcategory || '')))
     ),
     underwear: byCat('underwear'),
     socks: byCat('socks'),
@@ -108,7 +108,7 @@ function buildCategorizedRawPools(activeGarments: GarmentRecord[], avgTemp: numb
     umbrella: activeGarments.filter(isUmbrellaItem),
     belt: activeGarments.filter(isBeltItem),
     accessory: byCat('accessory')
-      .filter((g: GarmentRecord) => !isUmbrellaItem(g) && !isBeltItem(g) && BAG_SUBS.has(String(g.subcategory || 'bag')))
+      .filter((g: LooseGarment) => !isUmbrellaItem(g) && !isBeltItem(g) && BAG_SUBS.has(String(g.subcategory || 'bag')))
       .concat(byCat('bag')),
   };
 
@@ -127,7 +127,7 @@ function enumerateCoreCombos({
   crossLookExcludeIds,
   dailySeedPrefix,
 }: {
-  rankedPools: Record<string, GarmentRecord[]>;
+  rankedPools: Record<string, LooseGarment[]>;
   needOuter: boolean;
   scoreById: Map<number, number>;
   preset: LooseRecord;
@@ -337,7 +337,7 @@ maxCandidates?: number;
   const CORE_SLOTS = new Set(['outer', 'top', 'bottom', 'shoes', 'dress']);
   const ESSENTIAL_SLOTS = new Set(['outer', 'top', 'bottom', 'shoes', 'dress', 'underwear', 'socks', 'umbrella']);
 
-  const rankedPools: Record<string, GarmentRecord[]> = {};
+  const rankedPools: Record<string, LooseGarment[]> = {};
   const scoreById = new Map();
 
   for (const [slotKey, rawList] of Object.entries(rawPools)) {
@@ -430,10 +430,10 @@ maxCandidates?: number;
     slotKey: string,
     candIdx: number,
     excludeId: number | string | null = null,
-    extraFilter: ((g: GarmentRecord) => boolean) | null = null
+    extraFilter: ((g: LooseGarment) => boolean) | null = null
   ) => {
     let pool = rankedPools[slotKey] || [];
-    if (excludeId !== null) pool = pool.filter((g: GarmentRecord) => Number(g.id) !== Number(excludeId));
+    if (excludeId !== null) pool = pool.filter((g: LooseGarment) => Number(g.id) !== Number(excludeId));
     if (typeof extraFilter === 'function') pool = pool.filter(extraFilter);
     if (pool.length === 0) return null;
     return pool[candIdx % pool.length] || pool[0];
@@ -460,7 +460,7 @@ maxCandidates?: number;
     let chosenNeckwear = null;
     if (wantsNeckwear) {
       if (preset.key === 'hiphop') {
-        const nonClassicNeck = pickSecondary('neckwear', cIdx, null, (g: GarmentRecord) => {
+        const nonClassicNeck = pickSecondary('neckwear', cIdx, null, (g: LooseGarment) => {
           const t = `${g.name || ''} ${g.name_en || ''} ${g.fabric || ''}`;
           return !CLASSIC_FRINGE_SCARF_RE.test(t);
         });
@@ -584,7 +584,7 @@ export function selectDistinctVariantsFromCandidates(candidates: Array<Record<st
   const chosen = [list[primaryIdx]];
   const chosenFullSigs = new Set([list[primaryIdx].fullSig]);
 
-  const sharedCoreCount = (candA: GarmentRecord, candB: GarmentRecord) => {
+  const sharedCoreCount = (candA: LooseGarment, candB: LooseGarment) => {
     const slots = ['outer', 'top', 'bottom', 'shoes'];
     let shared = 0;
     for (const s of slots) {
@@ -643,7 +643,7 @@ export function buildLookRecommendationPayload({
   const safeSelected = Array.isArray(selectedVariants) ? selectedVariants : [];
   if (safeSelected.length === 0) return null;
 
-  const buildRationale = (cand: GarmentRecord, variantIdx: number) => {
+  const buildRationale = (cand: LooseGarment, variantIdx: number) => {
     if (cand.directorRationaleKo) return cand.directorRationaleKo;
     const reasons = [];
     const chosenOuter = cand.loadoutBySlot?.outer || null;
@@ -684,12 +684,12 @@ export function buildLookRecommendationPayload({
     return reasons.join(' ');
   };
 
-  const computePcSync = (items: GarmentRecord[]) =>
+  const computePcSync = (items: LooseGarment[]) =>
     Math.min(
       99,
       Math.round(
         78 +
-          items.reduce((acc: number, it: GarmentRecord) => acc + computePersonalColorBonus(it.color_hex, personalColorKey), 0) /
+          items.reduce((acc: number, it: LooseGarment) => acc + computePersonalColorBonus(it.color_hex, personalColorKey), 0) /
             Math.max(1, items.length)
       )
     );
@@ -739,7 +739,7 @@ export function buildLookRecommendationPayload({
       directorTitleKo: cand.directorTitleKo || null,
       directorTitleEn: cand.directorTitleEn || null,
       items: cand.items,
-      itemIds: cand.items.map((it: GarmentRecord) => Number(it.id)),
+      itemIds: cand.items.map((it: LooseGarment) => Number(it.id)),
       loadoutBySlot: cand.loadoutBySlot,
       rationale: buildRationale(cand, vIdx),
       rationaleEn: cand.directorRationaleEn || null,

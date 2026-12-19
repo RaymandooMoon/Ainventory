@@ -4,9 +4,12 @@ import { formatKRW } from '../../utils/api.ts';
 import { localizeBrandName, localizeGarmentName, tx } from '../../utils/i18n.ts';
 import { triggerHaptic } from '../../utils/nativeBridge.ts';
 import GarmentObject25D from '../GarmentObject25D.tsx';
-import type { GarmentRecord } from '../../types/records.ts';
+import type { GarmentRecord } from '../../contracts/carbonDesignContract.ts';
 
 type GarmentHandler = (garment: GarmentRecord) => void;
+
+/** A garment row from `/analytics` sleeper lists, which adds idle-time fields. */
+export type SleepingGarment = GarmentRecord & { daysUnworn?: number; created_at?: string | null };
 
 function computeEffectiveCpw(item: GarmentRecord | null | undefined) {
   if (Number(item?.cpw) > 0) return Math.round(Number(item?.cpw));
@@ -159,7 +162,7 @@ export function MostWornRankingCard({
   );
 }
 
-function estimateDaysUnworn(item: GarmentRecord | null | undefined) {
+function estimateDaysUnworn(item: SleepingGarment | null | undefined) {
   if (Number.isFinite(Number(item?.daysUnworn)) && Number(item?.daysUnworn) > 0) {
     return Math.round(Number(item?.daysUnworn));
   }
@@ -181,7 +184,7 @@ export function UnwornSleeperCard({
   bentoIndex = 5,
 }: {
   garments?: GarmentRecord[];
-  sleepingGarments?: GarmentRecord[];
+  sleepingGarments?: SleepingGarment[];
   lang?: string;
   onSelectGarment?: GarmentHandler;
   onStyleGarment?: GarmentHandler;

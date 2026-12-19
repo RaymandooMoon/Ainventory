@@ -2,7 +2,7 @@
  * Shared Underwear Show-Through / VPL Simulation & Hip-Hop/Street Sagging Pants Fit Engine
  * Pure ESM module usable by both React client UI and Node.js VTON server.
  */
-import type { GarmentRecord } from '../types/records.ts';
+import type { LooseGarment } from '../types/records.ts';
 
 const SAGGING_ELIGIBLE_SUBCATEGORIES = new Set([
   'jeans',
@@ -87,7 +87,7 @@ function isWarmNudeTone(hex: string) {
   return lum >= 0.52 && lum <= 0.86 && rgb.r >= rgb.g && rgb.g >= rgb.b && rgb.r - rgb.b >= 18;
 }
 
-function parseDetailsObject(garment: GarmentRecord) {
+function parseDetailsObject(garment: LooseGarment) {
   if (!garment) return {};
   if (garment.garment_details && typeof garment.garment_details === 'object') {
     return garment.garment_details;
@@ -108,7 +108,7 @@ function parseDetailsObject(garment: GarmentRecord) {
  * Eligible: jeans/denim, sweatpants/joggers/track pants, cargo/parachute/baggy/wide street pants.
  * Excluded: skirts, formal tailored suit slacks, leggings.
  */
-export function isSaggingEligibleBottom(garment: GarmentRecord) {
+export function isSaggingEligibleBottom(garment: LooseGarment) {
   if (!garment || typeof garment !== 'object') return false;
   const category = String(garment.category || '').trim().toLowerCase();
   if (category && category !== 'bottom' && category !== 'bottoms') return false;
@@ -151,7 +151,7 @@ const MALE_UNDERWEAR_NAME_RE =
  * Explicitly tagged items (`target_gender: 'male' | 'female'`) are strictly restricted;
  * untagged items fall back to subcategory/name heuristics while keeping true unisex thermal innerwear visible.
  */
-export function doesUnderwearMatchGender(garment: GarmentRecord, gender = 'male') {
+export function doesUnderwearMatchGender(garment: LooseGarment, gender = 'male') {
   if (!garment || typeof garment !== 'object') return false;
   const target = String(gender || 'male').trim().toLowerCase() === 'female' ? 'female' : 'male';
   const details = parseDetailsObject(garment);
@@ -219,7 +219,7 @@ const MALE_ONLY_GARMENT_NAME_RE = /남성용|남성\s*전용|\bmen'?s\s+only\b/i
  * while excluding opposite-gender-specific garments (e.g., thigh-high stockings, skirts,
  * dresses, blouses, pumps for male profiles; male boxers/explicit mens-only for female).
  */
-export function doesGarmentMatchProfileGender(garment: GarmentRecord, gender = 'male') {
+export function doesGarmentMatchProfileGender(garment: LooseGarment, gender = 'male') {
   if (!garment || typeof garment !== 'object') return false;
   const target = String(gender || 'male').trim().toLowerCase() === 'female' ? 'female' : 'male';
   const cat = String(garment.category || '').trim().toLowerCase();
@@ -265,7 +265,7 @@ export function doesGarmentMatchProfileGender(garment: GarmentRecord, gender = '
 /**
  * Classifies an underwear item's construction, waistband visibility, and seam profile.
  */
-export function classifyUnderwearProfile(underwear: GarmentRecord) {
+export function classifyUnderwearProfile(underwear: LooseGarment) {
   if (!underwear || typeof underwear !== 'object') return null;
   const sub = String(underwear.subcategory || '').trim().toLowerCase();
   const name = String(underwear.name || '').trim();

@@ -5,7 +5,7 @@
  * bilingual synonym-aware garment search matcher shared between client
  * Wardrobe/OutfitStudio search filters and server official product lookup.
  */
-import type { GarmentRecord } from '../types/records.ts';
+import type { LooseGarment } from '../types/records.ts';
 
 const COLOR_FAMILY_ALIASES = Object.freeze({
   black: [
@@ -591,7 +591,7 @@ function expandGarmentSynonyms(token: string) {
   return Array.from(expanded);
 }
 
-function parseDetailsNeckline(garment: GarmentRecord) {
+function parseDetailsNeckline(garment: LooseGarment) {
   if (!garment) return '';
   if (garment.garment_details && typeof garment.garment_details === 'object') {
     return String(garment.garment_details.neckline || '');

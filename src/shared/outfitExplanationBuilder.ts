@@ -21,7 +21,7 @@ import {
   computePaletteBalanceScore,
   resolveGarmentTempRange,
 } from './outfitStylingScoring.ts';
-import type { GarmentRecord } from '../types/records.ts';
+import type { LooseGarment } from '../types/records.ts';
 
 const DISPLAY_SLOT_ORDER = [
   'outer',
@@ -88,7 +88,7 @@ const STYLE_GRAMMAR_SUMMARIES = {
   },
 };
 
-function cleanShortColor(garment: GarmentRecord, isEn: boolean) {
+function cleanShortColor(garment: LooseGarment, isEn: boolean) {
   const ko = String(garment?.color_name || '').trim();
   if (!isEn && ko) return ko;
   const map = {
@@ -115,7 +115,7 @@ function cleanShortColor(garment: GarmentRecord, isEn: boolean) {
   return isEn ? 'neutral' : ko || '뉴트럴';
 }
 
-function describeFabric(garment: GarmentRecord, isEn: boolean) {
+function describeFabric(garment: LooseGarment, isEn: boolean) {
   const f = String(garment?.fabric || '').trim().toLowerCase();
   const koMap: Record<string, string> = {
     wool: '울',
@@ -155,7 +155,7 @@ function describeFabric(garment: GarmentRecord, isEn: boolean) {
   return '';
 }
 
-function getDistinctColorsSummary(items: GarmentRecord[]) {
+function getDistinctColorsSummary(items: LooseGarment[]) {
   const seen: string[] = [];
   for (const it of items) {
     const c = String(it?.color_name || '').trim();

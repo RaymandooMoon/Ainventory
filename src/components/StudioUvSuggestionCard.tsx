@@ -3,13 +3,13 @@ import { Check, Sun, X } from 'lucide-react';
 import { buildUvSmartSuggestion } from '../utils/uvSmartAccessory.ts';
 import { localizeGarmentName, tx } from '../utils/i18n.ts';
 import { triggerHaptic } from '../utils/nativeBridge.ts';
-import type { GarmentRecord, LooseRecord } from '../types/records.ts';
+import type { LooseGarment, LooseRecord } from '../types/records.ts';
 
 interface StudioUvSuggestionCardProps {
   weather?: LooseRecord | null;
-  garments?: GarmentRecord[] | null;
+  garments?: LooseGarment[] | null;
   slots?: LooseRecord | null;
-  onToggleAccessorySlot?: (slotKey: string, garment: GarmentRecord, isEquipped: boolean) => void;
+  onToggleAccessorySlot?: (slotKey: string, garment: LooseGarment, isEquipped: boolean) => void;
   lang?: string;
 }
 

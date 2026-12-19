@@ -78,14 +78,14 @@ describe('Wave B Unit: Wear-Date Reconciliation, CalendarView Guard & Subscripti
     );
   });
 
-  it('removes silent garments.slice(0, 2) auto-fallback from CalendarView.jsx', () => {
+  it('removes silent garments.slice(0, 2) auto-fallback from CalendarView.tsx', () => {
     const calendarSource = fs.readFileSync(
-      path.join(REPO_ROOT, 'src/components/CalendarView.jsx'),
+      path.join(REPO_ROOT, 'src/components/CalendarView.tsx'),
       'utf8'
     );
     assert.ok(
       !calendarSource.includes('garments.slice(0, 2)'),
-      'CalendarView.jsx must not silently fall back to first 2 wardrobe items on empty selection'
+      'CalendarView.tsx must not silently fall back to first 2 wardrobe items on empty selection'
     );
     assert.match(calendarSource, /착용한 옷이나 코디를 1개 이상 선택해 주세요/);
   });

@@ -240,7 +240,7 @@ function readGitMetadata(repoRoot) {
 
 /**
  * Code-truth 3-tier feature status for IR deck (C5 compliance).
- * - buy / weather / share (CalendarView.jsx) -> 출시
+ * - buy / weather / share (CalendarView.tsx) -> 출시
  * - scan (care_label_scan OCR implemented)   -> 베타
  * - care (pickup) / resale (commerce)        -> 개발 예정
  */

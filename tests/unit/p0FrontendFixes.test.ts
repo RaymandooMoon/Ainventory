@@ -139,7 +139,7 @@ describe('P0 Frontend Stability, Privacy, PWA, CORS & Spec Hygiene', () => {
 
   it('fixes empty-closet StatsView bug by passing activeCloset from App.jsx and prioritizing it over sample fallback', () => {
     const appSrc = readText('src/App.jsx');
-    const statsSrc = readText('src/components/StatsView.jsx');
+    const statsSrc = readText('src/components/StatsView.tsx');
 
     assert.match(appSrc, /<StatsView[\s\S]*?activeCloset=\{activeCloset\}/);
     assert.match(statsSrc, /export default function StatsView\(\{[\s\S]*?activeCloset,/);

@@ -271,7 +271,7 @@ describe('Wave 0 Quick-Win Bug Fixes Verification', () => {
     assert.ok(workerSrc.includes("'/api/ai/closet-chat/stream'"));
     assert.ok(workerSrc.includes("'last-event-id'"));
 
-    const calSrc = fs.readFileSync(path.join(REPO_ROOT, 'src/components/CalendarView.jsx'), 'utf8');
+    const calSrc = fs.readFileSync(path.join(REPO_ROOT, 'src/components/CalendarView.tsx'), 'utf8');
     assert.ok(calSrc.includes('weather_only=1'));
 
     const certSrc = fs.readFileSync(

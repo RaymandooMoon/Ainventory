@@ -12,7 +12,7 @@ import {
   computeTpoAffinityBonus,
   deterministicUnitFloat,
 } from './outfitStylingPresets.ts';
-import type { GarmentRecord, LooseRecord } from '../types/records.ts';
+import type { LooseGarment, LooseRecord } from '../types/records.ts';
 
 export const SWIMWEAR_SUBS = new Set(['swimsuit', 'bikini', 'rashguard', 'swim_trunks']);
 const OPEN_SUMMER_SHOES = new Set(['flip_flops', 'slides', 'sandals']);
@@ -261,7 +261,7 @@ export function selectSlotCandidatePool(rawPool: Array<Record<string,any>>, weat
  * Individual item score within its climate-qualified slot pool.
  */
 export function scoreItemForPreset(
-  item: GarmentRecord,
+  item: LooseGarment,
   presetSpec: LooseRecord,
   weatherCtx: LooseRecord,
   cooldownCtx: LooseRecord,
@@ -351,7 +351,7 @@ export function scoreItemForPreset(
   return score;
 }
 
-function classifyColorBucket(item: GarmentRecord) {
+function classifyColorBucket(item: LooseGarment) {
   const name = String(item?.color_name || '').trim();
   const rgb = hexToRgb(item?.color_hex);
   const maxC = Math.max(rgb.r, rgb.g, rgb.b);
@@ -369,7 +369,7 @@ function classifyColorBucket(item: GarmentRecord) {
 /**
  * Ensemble Color Palette Balance Score.
  */
-export function computePaletteBalanceScore(coreItems: GarmentRecord[], presetKey: string) {
+export function computePaletteBalanceScore(coreItems: LooseGarment[], presetKey: string) {
   const valid = (coreItems || []).filter(Boolean);
   if (valid.length < 3) return 0;
 
@@ -380,7 +380,7 @@ export function computePaletteBalanceScore(coreItems: GarmentRecord[], presetKey
   const accentSet = new Set(buckets.filter((b) => b.startsWith('accent:')));
   const neutralCount = buckets.length - buckets.filter((b) => b.startsWith('accent:')).length;
   const uniqueFabrics = new Set(
-    valid.map((g: GarmentRecord) => String(g.fabric || '').trim().toLowerCase()).filter(Boolean)
+    valid.map((g: LooseGarment) => String(g.fabric || '').trim().toLowerCase()).filter(Boolean)
   ).size;
 
   if (blackCount >= 4 || (valid.length >= 4 && darkMonoCount === valid.length && blackCount >= 3)) {

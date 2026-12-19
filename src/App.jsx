@@ -133,8 +133,8 @@ const LoginView = lazyWithChunkRetry(() => import('./components/LoginView.jsx'))
 const WardrobeView = lazyWithChunkRetry(() => import('./components/WardrobeView.jsx'));
 const ItemDetailSheet = lazyWithChunkRetry(() => import('./components/ItemDetailSheet.jsx'));
 const OutfitStudioView = lazyWithChunkRetry(() => import('./components/OutfitStudioView.jsx'));
-const CalendarView = lazyWithChunkRetry(() => import('./components/CalendarView.jsx'));
-const StatsView = lazyWithChunkRetry(() => import('./components/StatsView.jsx'));
+const CalendarView = lazyWithChunkRetry(() => import('./components/CalendarView.tsx'));
+const StatsView = lazyWithChunkRetry(() => import('./components/StatsView.tsx'));
 const SkinToneAnalysisModal = lazyWithChunkRetry(
   () => import('./components/SkinToneAnalysisModal.jsx')
 );

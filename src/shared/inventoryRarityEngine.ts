@@ -9,7 +9,7 @@
  *  2. Category-Relative Price Percentile (P50 / P75 / P95 from dynamic category benchmarks)
  *  3. Verification & Wear Mastery (Live Possession, Authenticity Guard, Set Synergy, Crafted Mastery)
  */
-import type { GarmentRecord } from '../types/records.ts';
+import type { LooseGarment } from '../types/records.ts';
 
 export type InventoryGradeKey = 'normal' | 'magic' | 'rare' | 'set' | 'unique' | 'crafted';
 
@@ -358,7 +358,7 @@ export function resolveCategoryPricePercentileBand(
   return 'base';
 }
 
-function computeDaysOwned(garment: GarmentRecord | null | undefined, nowMs = Date.now()) {
+function computeDaysOwned(garment: LooseGarment | null | undefined, nowMs = Date.now()) {
   const dateStr = String(garment?.purchase_date || garment?.created_at || '').trim();
   if (!dateStr) return 0;
   const parsed = Date.parse(dateStr);
@@ -366,7 +366,7 @@ function computeDaysOwned(garment: GarmentRecord | null | undefined, nowMs = Dat
   return Math.floor((nowMs - parsed) / (24 * 60 * 60 * 1000));
 }
 
-function computeSetSynergyCount(garment: GarmentRecord | null | undefined, allClosetGarments: ReadonlyArray<GarmentRecord>, { extendedSeasonSet = false } = {}) {
+function computeSetSynergyCount(garment: LooseGarment | null | undefined, allClosetGarments: ReadonlyArray<LooseGarment>, { extendedSeasonSet = false } = {}) {
   const brandKey = normalizeBrandKey(garment?.brand);
   if (!brandKey) return { setGroupKey: null, setOwnedCount: 0 };
   const list = Array.isArray(allClosetGarments) ? allClosetGarments : [];

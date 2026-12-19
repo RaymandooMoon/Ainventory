@@ -17,7 +17,7 @@ import {
 } from '../services/mapsClientService.ts';
 import type { NearbyCareShop } from '../services/mapsClientService.ts';
 import type { CareMapServiceType } from '../utils/garmentCareEngine.ts';
-import type { GarmentRecord } from '../types/records.ts';
+import type { LooseGarment } from '../types/records.ts';
 import { getStoredSelectedPlace } from '../services/stylingPreferenceStore.ts';
 import {
   formatDistanceMeters,
@@ -50,7 +50,7 @@ export default function NearbyCareMapModal({
 }: {
   open: boolean;
   onClose?: () => void;
-  garment?: GarmentRecord | null;
+  garment?: LooseGarment | null;
   initialServiceType?: CareMapServiceType | null;
   lang?: string;
 }) {

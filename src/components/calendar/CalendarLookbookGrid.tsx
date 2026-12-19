@@ -22,11 +22,8 @@ import {
   resolveEntryTitle,
   resolveWeatherVisual,
 } from './calendarHelpers.ts';
-import type { CalendarOutfitLike } from './calendarHelpers.ts';
-import type { GarmentRecord, LooseRecord } from '../../types/records.ts';
-
-/** A wear-log row as the calendar receives it from the API. */
-export type CalendarLogEntry = LooseRecord;
+import type { LooseGarment } from '../../types/records.ts';
+import type { CalendarLogEntry, CalendarOutfit } from './calendarTypes.ts';
 
 interface CalendarDayCell {
   dateStr: string;
@@ -47,8 +44,8 @@ interface CalendarWeekCell extends CalendarDayCell {
 
 export interface CalendarLookbookGridProps {
   logs?: CalendarLogEntry[];
-  outfits?: CalendarOutfitLike[];
-  garmentMap: ReadonlyMap<number, GarmentRecord>;
+  outfits?: CalendarOutfit[];
+  garmentMap: ReadonlyMap<number, LooseGarment>;
   lang?: string;
   viewMode?: 'month' | 'week' | string;
   onChangeViewMode?: (mode: 'month' | 'week') => void;
@@ -99,7 +96,7 @@ export function StackedGarmentPreview({
   lang = 'ko',
   large = false,
 }: {
-  items?: GarmentRecord[];
+  items?: LooseGarment[];
   lang?: string;
   large?: boolean;
 }) {

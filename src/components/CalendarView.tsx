@@ -37,13 +37,43 @@ import {
   shiftIsoDate,
   shiftIsoMonth,
 } from './calendar/calendarHelpers.ts';
-import CalendarSlideOverDrawer from './calendar/CalendarSlideOverDrawer.jsx';
+import CalendarSlideOverDrawer from './calendar/CalendarSlideOverDrawer.tsx';
 import TravelPackingSheet from './TravelPackingSheet.tsx';
 import AppHeaderBrand from './common/AppHeaderBrand.tsx';
 import { TopRightUtilityActions } from './common/AppUI.tsx';
 import './calendar/calendarEditorial.css';
+import type { GarmentRecord } from '../contracts/carbonDesignContract.ts';
+import type { LooseRecord } from '../types/records.ts';
+import { errorDataOf, errorMessageOf } from '../utils/errorDetails.ts';
+import type { AttendanceClaimOutcome, StageEconomyState } from '../utils/stageBackgroundCatalog.ts';
+import type { HeaderUtilityNavProps } from './ui/HeaderNav.tsx';
+import type {
+  CalendarLogEntry,
+  CalendarOutfit,
+  CalendarSaveEntryInput,
+} from './calendar/calendarTypes.ts';
 
-function escapeIcsField(value) {
+export interface CalendarViewProps {
+  user?: (Parameters<typeof guardUserPermission>[0] & LooseRecord) | null;
+  activeCloset?: string | null;
+  garments?: GarmentRecord[];
+  theme?: HeaderUtilityNavProps['theme'];
+  lang?: string;
+  skinProfile?: HeaderUtilityNavProps['skinProfile'];
+  onOpenProfile?: HeaderUtilityNavProps['onOpenProfile'];
+  onOpenAccount?: () => void;
+  refreshKey?: unknown;
+  onClosetUpdated?: () => void;
+  onRequestPremiumFeature?: (featureKey: string, onGranted: () => void) => void;
+  showToast?: (message: string) => void;
+}
+
+type AttendanceReward = Pick<
+  AttendanceClaimOutcome,
+  'dailyRewardI' | 'streak7BonusI' | 'streak30BonusI' | 'totalAwardedI' | 'newStreak'
+>;
+
+function escapeIcsField(value: unknown) {
   return String(value || '')
     .replace(/\\/g, '\\\\')
     .replace(/;/g, '\\;')
@@ -51,7 +81,7 @@ function escapeIcsField(value) {
     .replace(/\r?\n/g, '\\n');
 }
 
-function buildIcsText(logs, outfits, lang = 'ko') {
+function buildIcsText(logs: CalendarLogEntry[], outfits: CalendarOutfit[], lang = 'ko') {
   const dtStamp = new Date().toISOString().replace(/[-:]/g, '').replace(/\.\d{3}Z$/, 'Z');
   const lines = [
     'BEGIN:VCALENDAR',
@@ -93,24 +123,24 @@ export default function CalendarView({
   onClosetUpdated,
   onRequestPremiumFeature,
   showToast,
-}) {
-  const [logs, setLogs] = useState([]);
-  const [outfits, setOutfits] = useState([]);
+}: CalendarViewProps) {
+  const [logs, setLogs] = useState<CalendarLogEntry[]>([]);
+  const [outfits, setOutfits] = useState<CalendarOutfit[]>([]);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
 
   const [todayStr] = useState(() => formatIsoDateLocal(new Date()));
-  const [viewMode, setViewMode] = useState('month');
+  const [viewMode, setViewMode] = useState<'month' | 'week'>('month');
   const [cursorDate, setCursorDate] = useState(todayStr);
   const [selectedDate, setSelectedDate] = useState(todayStr);
-  const [drawerEntryId, setDrawerEntryId] = useState(null);
+  const [drawerEntryId, setDrawerEntryId] = useState<number | null>(null);
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [packingOpen, setPackingOpen] = useState(false);
-  const [liveWeather, setLiveWeather] = useState(null);
+  const [liveWeather, setLiveWeather] = useState<LooseRecord | null>(null);
   const [economyState, setEconomyState] = useState(() => loadStoredEconomyState());
 
   const reloadSeqRef = useRef(0);
-  const icsRevokeTimerRef = useRef(null);
+  const icsRevokeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const attendanceClaimPendingRef = useRef(false);
   const economyHydrationRef = useRef(Promise.resolve());
   const isMemberAccount = Boolean(
@@ -122,9 +152,10 @@ export default function CalendarView({
   );
 
   useEffect(() => {
-    const syncEconomy = (ev) => {
-      if (ev?.detail) {
-        setEconomyState(ev.detail);
+    const syncEconomy = (ev: Event) => {
+      const detail = (ev as CustomEvent<StageEconomyState | null>)?.detail;
+      if (detail) {
+        setEconomyState(detail);
       } else {
         setEconomyState(loadStoredEconomyState());
       }
@@ -183,7 +214,7 @@ export default function CalendarView({
   const attendanceClaimedToday = economyState.attendanceDates.includes(todayStr);
 
   const showAttendanceToast = useCallback(
-    (reward) => {
+    (reward: AttendanceReward) => {
       triggerHaptic(reward.streak7BonusI > 0 || reward.streak30BonusI > 0 ? 'heavy' : 'medium');
       if (reward.streak30BonusI > 0) {
         showToast?.(
@@ -269,7 +300,8 @@ export default function CalendarView({
         newStreak: Number(res?.newStreak) || 1,
       });
     } catch (err) {
-      const conflictRemote = err?.data?.state || err?.data?.economy;
+      const conflictData = errorDataOf(err);
+      const conflictRemote = conflictData?.state || conflictData?.economy;
       if (conflictRemote) {
         const reconciled = saveStoredEconomyState(
           mergeRemoteEconomyState(loadStoredEconomyState(), conflictRemote)
@@ -292,9 +324,11 @@ export default function CalendarView({
   const fetchCalendarData = useCallback(async () => {
     const q = encodeURIComponent(activeCloset || 'sample');
     const [calRes, outRes, weatherRes] = await Promise.all([
-      apiFetch(`/calendar?closet=${q}`),
-      apiFetch(`/outfits?closet=${q}`),
-      apiFetch(`/weather/recommendations?closet=${q}&day_target=today&weather_only=1`).catch(() => null),
+      apiFetch<{ logs?: CalendarLogEntry[] }>(`/calendar?closet=${q}`),
+      apiFetch<{ outfits?: CalendarOutfit[] }>(`/outfits?closet=${q}`),
+      apiFetch<{ weather?: LooseRecord | null }>(
+        `/weather/recommendations?closet=${q}&day_target=today&weather_only=1`
+      ).catch(() => null),
     ]);
     return {
       nextLogs: calRes.logs || [],
@@ -319,7 +353,7 @@ export default function CalendarView({
     } catch (err) {
       if (seq === reloadSeqRef.current) {
         showToast?.(
-          localizeApiMessage(err?.message, lang) ||
+          localizeApiMessage(errorMessageOf(err), lang) ||
             tx(lang, '캘린더를 불러오지 못했습니다.', 'Failed to load calendar.')
         );
       }
@@ -344,7 +378,7 @@ export default function CalendarView({
       } catch (err) {
         if (!cancelled && seq === reloadSeqRef.current) {
           showToast?.(
-            localizeApiMessage(err?.message, lang) ||
+            localizeApiMessage(errorMessageOf(err), lang) ||
               tx(lang, '캘린더를 불러오지 못했습니다.', 'Failed to load calendar.')
           );
         }
@@ -365,7 +399,7 @@ export default function CalendarView({
   );
 
   const handleNavigatePeriod = useCallback(
-    (direction) => {
+    (direction: number) => {
       setCursorDate((prev) =>
         viewMode === 'week' ? shiftIsoDate(prev, direction * 7) : shiftIsoMonth(prev, direction)
       );
@@ -378,14 +412,14 @@ export default function CalendarView({
     setSelectedDate(todayStr);
   }, [todayStr]);
 
-  const handleSelectDate = useCallback((dateStr, entryId = null) => {
+  const handleSelectDate = useCallback((dateStr: string, entryId: number | null = null) => {
     setSelectedDate(dateStr);
     setCursorDate(dateStr);
     setDrawerEntryId(entryId);
     setDrawerOpen(true);
   }, []);
 
-  const handleDrawerChangeDate = useCallback((nextDate) => {
+  const handleDrawerChangeDate = useCallback((nextDate: string) => {
     setSelectedDate(nextDate);
     setCursorDate(nextDate);
     setDrawerEntryId(null);
@@ -400,7 +434,7 @@ export default function CalendarView({
     weather_summary,
     temp_c,
     note,
-  }) => {
+  }: CalendarSaveEntryInput) => {
     if (!guardUserPermission(user, 'btn:calendar:log_wear')) return;
     const selectedItemIds = Array.isArray(item_ids)
       ? Array.from(new Set(item_ids.map(Number).filter((n) => Number.isFinite(n) && n > 0)))
@@ -454,7 +488,7 @@ export default function CalendarView({
       setDrawerOpen(false);
     } catch (err) {
       showToast?.(
-        localizeApiMessage(err?.message, lang) ||
+        localizeApiMessage(errorMessageOf(err), lang) ||
           tx(lang, '일정 저장에 실패했습니다.', 'Failed to save calendar entry.')
       );
     } finally {
@@ -462,7 +496,7 @@ export default function CalendarView({
     }
   };
 
-  const handleDeleteDrawerEntry = async (logId) => {
+  const handleDeleteDrawerEntry = async (logId: number) => {
     if (!guardUserPermission(user, 'btn:calendar:log_wear')) return;
     setSaving(true);
     try {
@@ -480,7 +514,7 @@ export default function CalendarView({
       }
     } catch (err) {
       showToast?.(
-        localizeApiMessage(err?.message, lang) ||
+        localizeApiMessage(errorMessageOf(err), lang) ||
           tx(lang, '삭제에 실패했습니다.', 'Failed to delete entry.')
       );
     } finally {
@@ -495,7 +529,7 @@ export default function CalendarView({
     if (token && lang !== 'en' && !isStaticStandaloneWithoutApi()) {
       try {
         const res = await fetch(
-          `${getConfiguredApiBaseUrl()}/calendar/ics?closet=${encodeURIComponent(activeCloset)}`,
+          `${getConfiguredApiBaseUrl()}/calendar/ics?closet=${encodeURIComponent(activeCloset || 'sample')}`,
           {
             headers: { Authorization: `Bearer ${token}` },
           }
