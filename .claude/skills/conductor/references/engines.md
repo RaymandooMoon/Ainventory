@@ -8,7 +8,13 @@
 
 On a local machine with real logins (ChatGPT Business OAuth for Codex, Google login for Gemini) the same commands
 work, with one caveat: the placeholder `OPENAI_API_KEY` makes Codex use API-key auth instead of a ChatGPT login.
-To use a subscription login locally, remove the placeholder env from `ENGINES.codex.command` in `conductor.mjs`.
+`conductor.mjs` now detects subscription logins and drops the placeholder: Codex when `~/.codex/auth.json` has
+`auth_mode: "chatgpt"` (`codex login --device-auth` works headless; needs `auth.openai.com` and `chatgpt.com`),
+Gemini when `~/.gemini/settings.json` selects `oauth-personal` and `oauth_creds.json` exists.
+
+- Codex `Your workspace is out of credits`: OAuth worked; the ChatGPT workspace needs credits or plan quota.
+- Gemini `This client is no longer supported for Gemini Code Assist for individuals`: personal Google OAuth is
+  refused for Gemini CLI. Use an API key, or a Google Cloud project with `GOOGLE_CLOUD_PROJECT` set.
 
 ## Symptoms
 

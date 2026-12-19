@@ -9,7 +9,7 @@
 // Exit codes: 0 ok, 1 usage or internal error, 3 a delegated patch failed verification.
 import { spawn, spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync, copyFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { homedir, tmpdir } from 'node:os';
 import path from 'node:path';
 
 const SKILL_DIR = path.dirname(new URL(import.meta.url).pathname);
@@ -34,7 +34,26 @@ function parseArgs(argv) {
 function cleanEnv(extra = {}) {
   const env = { ...process.env, ...extra };
   delete env.NODE_TEST_CONTEXT;
+  // An adapter sets a key to undefined to remove it (e.g. drop a placeholder API key for OAuth logins).
+  for (const k of Object.keys(env)) if (env[k] === undefined) delete env[k];
   return env;
+}
+
+function readJson(file) {
+  try { return JSON.parse(readFileSync(file, 'utf8')); } catch { return null; }
+}
+
+// Subscription (OAuth) logins win over the proxy placeholder key: a placeholder API key would force
+// API-key auth and hide the login. Real keys in the environment are still passed through.
+function codexUsesOAuth() {
+  const home = process.env.CODEX_HOME || path.join(homedir(), '.codex');
+  return readJson(path.join(home, 'auth.json'))?.auth_mode === 'chatgpt';
+}
+
+function geminiUsesOAuth() {
+  const dir = path.join(homedir(), '.gemini');
+  const type = readJson(path.join(dir, 'settings.json'))?.security?.auth?.selectedType;
+  return type === 'oauth-personal' && existsSync(path.join(dir, 'oauth_creds.json'));
 }
 
 function sh(cmd, args, opts = {}) {
@@ -126,6 +145,7 @@ const ENGINES = {
       else args.push('--sandbox', 'read-only');
       if (model) args.push('-m', model);
       args.push('-');
+      if (codexUsesOAuth()) return { args, env: { OPENAI_API_KEY: undefined, CODEX_API_KEY: undefined } };
       return { args, env: { OPENAI_API_KEY: process.env.OPENAI_API_KEY || PLACEHOLDER_KEY, CODEX_API_KEY: process.env.CODEX_API_KEY || PLACEHOLDER_KEY } };
     },
     parse(stdout, lastFile) {
@@ -152,6 +172,7 @@ const ENGINES = {
       const args = ['-p', 'Follow the instructions given above.', '-o', 'json', '--skip-trust'];
       args.push('--approval-mode', mode === 'build' ? 'yolo' : 'plan');
       if (model) args.push('-m', model);
+      if (geminiUsesOAuth()) return { args, env: { GEMINI_API_KEY: undefined, GOOGLE_API_KEY: undefined } };
       return { args, env: { GEMINI_API_KEY: process.env.GEMINI_API_KEY || PLACEHOLDER_KEY } };
     },
     parse(stdout) {
