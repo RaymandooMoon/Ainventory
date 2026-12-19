@@ -126,6 +126,23 @@ describe('computeCharmProgress', () => {
     assert.equal(stale.streakDays, 0);
   });
 
+  it('keeps lifetime totals after the audit log has been trimmed', () => {
+    const lifetime = { tasksTotal: 40, streakDays: 9, lastActiveDay: '2026-12-10' };
+    const progress = computeCharmProgress({ agentId: 'a1', audit: [], usage: [], now: NOW, lifetime });
+    assert.equal(progress.tasks, 40);
+    assert.equal(progress.streakDays, 9, 'a streak that ended yesterday still counts');
+    assert.ok(progress.level > computeCharmProgress({ agentId: 'a1', audit: [], usage: [], now: NOW }).level);
+  });
+
+  it('uses whichever is larger and drops a lifetime streak that already ended', () => {
+    const entries = [audit('a1', 'approval.request', '2026-12-11T09:00:00.000Z'), audit('a1', 'approval.request', '2026-12-11T10:00:00.000Z')];
+    const fresh = computeCharmProgress({ agentId: 'a1', audit: entries, usage: [], now: NOW, lifetime: { tasksTotal: 1, streakDays: 0, lastActiveDay: null } });
+    assert.equal(fresh.tasks, 2, 'the audit log wins before the counter has caught up');
+    const ended = computeCharmProgress({ agentId: 'a1', audit: [], usage: [], now: NOW, lifetime: { tasksTotal: 5, streakDays: 7, lastActiveDay: '2026-12-08' } });
+    assert.equal(ended.streakDays, 0);
+    assert.equal(ended.tasks, 5);
+  });
+
   it('starts at level 1 with nothing done', () => {
     const progress = computeCharmProgress({ agentId: 'a1', audit: [], usage: [], now: NOW });
     assert.deepEqual([progress.tasks, progress.streakDays, progress.level, progress.progressPct], [0, 0, 1, 0]);

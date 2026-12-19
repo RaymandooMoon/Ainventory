@@ -19,6 +19,7 @@ export const HQ_TABLES = Object.freeze([
   'hq_approvals',
   'hq_agent_status',
   'hq_agent_character',
+  'hq_agent_progress',
 ]);
 
 const HQ_SCHEMA_SQL = `
@@ -141,6 +142,16 @@ const HQ_SCHEMA_SQL = `
     updated_at TEXT NOT NULL
   );
   CREATE INDEX IF NOT EXISTS hq_agent_character_workspace_idx ON hq_agent_character (workspace_id);
+  CREATE TABLE IF NOT EXISTS hq_agent_progress (
+    agent_id TEXT PRIMARY KEY,
+    workspace_id TEXT NOT NULL,
+    tasks_total INTEGER NOT NULL DEFAULT 0,
+    streak_days INTEGER NOT NULL DEFAULT 0,
+    best_streak INTEGER NOT NULL DEFAULT 0,
+    last_active_day TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+  );
+  CREATE INDEX IF NOT EXISTS hq_agent_progress_workspace_idx ON hq_agent_progress (workspace_id);
   CREATE INDEX IF NOT EXISTS hq_approvals_workspace_idx ON hq_approvals (workspace_id, status);
   CREATE INDEX IF NOT EXISTS hq_agent_tokens_agent_idx ON hq_agent_tokens (agent_id);
   CREATE INDEX IF NOT EXISTS hq_members_user_idx ON hq_members (user_id);

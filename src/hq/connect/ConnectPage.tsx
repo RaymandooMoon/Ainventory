@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { HQ_COPY, HQ_TOOL_COPY, resolveHqLang } from '../hqCopy.ts';
+import { HQ_COPY, resolveHqLang } from '../hqCopy.ts';
 import type { HqLang } from '../hqCopy.ts';
 import { HQ_CLIENT_BRAND } from '../hqBrand.ts';
 import { AvatarCastingStudio } from '../studio/AvatarCastingStudio.tsx';
@@ -7,7 +7,9 @@ import { commitMooncrewLineup } from '../studio/avatarCastingApi.ts';
 import { buildInitialMooncrewSlots, type CastingSlot } from '../studio/avatarCastingModel.ts';
 import { buildConnectSnippets } from './connectSnippets.ts';
 import { signupNoticeFor } from './signupNotice.ts';
-import type { ConnectSnippet } from './connectSnippets.ts';
+import type { ConnectSnippet, ConnectToolId } from './connectSnippets.ts';
+import { agentHasCheckedIn, buildConnectQuest } from './connectQuest.ts';
+import { QuestCard, StatusLegend } from './ConnectQuest.tsx';
 import { issueAgentToken, loadConnectState } from './hqConnectApi.ts';
 import type { HqAgentSummary, HqLoadState } from './hqConnectApi.ts';
 import './connect.css';
@@ -18,27 +20,7 @@ interface IssuedKey {
   serverName: string;
 }
 
-function ToolRow({ snippet, lang, copied, onCopy }: { snippet: ConnectSnippet; lang: HqLang; copied: boolean; onCopy: (s: ConnectSnippet) => void }) {
-  const copy = HQ_TOOL_COPY[lang][snippet.tool];
-  const label = copied ? HQ_COPY[lang].copied : copy.button;
-  return (
-    <li className="hq-connect-row" data-hq-connect-tool={snippet.tool}>
-      <div className="hq-connect-logo" aria-hidden="true">{copy.name.split(' ').map((w) => w[0]).join('').slice(0, 2)}</div>
-      <div className="hq-connect-text">
-        <div className="hq-connect-name">{copy.name}</div>
-        <div className="hq-connect-how">{copy.how}</div>
-        {snippet.action === 'copy' && snippet.preview.includes(' ') ? <code className="hq-connect-code">{snippet.preview}</code> : null}
-      </div>
-      {snippet.action === 'open' ? (
-        <a className="hq-connect-btn" href={snippet.value}>{label}</a>
-      ) : (
-        <button type="button" className="hq-connect-btn" disabled={snippet.action === 'unavailable'} onClick={() => onCopy(snippet)}>
-          {label}
-        </button>
-      )}
-    </li>
-  );
-}
+const HELLO_POLL_MS = 10_000;
 
 function AgentCard({ agent, lang }: { agent: HqAgentSummary; lang: HqLang }) {
   return (
@@ -48,7 +30,11 @@ function AgentCard({ agent, lang }: { agent: HqAgentSummary; lang: HqLang }) {
         <strong>{agent.displayName}</strong>
         <small>{HQ_COPY[lang].newHire}</small>
       </div>
-      <span className="hq-connect-pill">{HQ_COPY[lang].waiting}</span>
+      {agentHasCheckedIn(agent) ? (
+        <span className="hq-connect-pill is-in">{HQ_COPY[lang].legendWorking}</span>
+      ) : (
+        <span className="hq-connect-pill">{HQ_COPY[lang].waiting}</span>
+      )}
     </div>
   );
 }
@@ -60,6 +46,7 @@ export function ConnectPage({ initialLang }: { initialLang?: HqLang }) {
   const [selectedAgentId, setSelectedAgentId] = useState<string | null>(null);
   const [key, setKey] = useState<IssuedKey | null>(null);
   const [copiedTool, setCopiedTool] = useState<string | null>(null);
+  const [tool, setTool] = useState<ConnectToolId>('claude-code');
   const [studioOpen, setStudioOpen] = useState(false);
 
   const reloadConnect = useCallback(async () => {
@@ -95,6 +82,17 @@ export function ConnectPage({ initialLang }: { initialLang?: HqLang }) {
     [key]
   );
 
+  const snippet = snippets.find((s) => s.tool === tool) ?? null;
+  const quest = buildConnectQuest({ tool, pasted: copiedTool === tool, agent: agent ?? null });
+  const waitingForHello = Boolean(key && agent && !agentHasCheckedIn(agent));
+
+  // After the key is out, look for the AI's first check-in so step 3 ticks by itself.
+  useEffect(() => {
+    if (!waitingForHello) return undefined;
+    const timer = setInterval(() => void reloadConnect(), HELLO_POLL_MS);
+    return () => clearInterval(timer);
+  }, [waitingForHello, reloadConnect]);
+
   const requestKey = async () => {
     if (state?.kind !== 'ready' || !agent) return;
     try {
@@ -103,9 +101,9 @@ export function ConnectPage({ initialLang }: { initialLang?: HqLang }) {
       setState({ kind: 'error' });
     }
   };
-  const copySnippet = async (snippet: ConnectSnippet) => {
-    await navigator.clipboard?.writeText(snippet.value);
-    setCopiedTool(snippet.tool);
+  const useSnippet = async (used: ConnectSnippet) => {
+    if (used.action === 'copy') await navigator.clipboard?.writeText(used.value);
+    setCopiedTool(used.tool);
   };
 
   const signupNotice = signupNoticeFor(typeof window === 'undefined' ? '' : window.location.search, lang);
@@ -113,9 +111,15 @@ export function ConnectPage({ initialLang }: { initialLang?: HqLang }) {
 
   return (
     <main className="hq-connect" data-testid="hq-connect-page" lang={lang}>
-      <p className="hq-connect-eyebrow">{t.eyebrow}</p>
-      <h1>{t.title}</h1>
-      <p className="hq-connect-lede">{t.lede}</p>
+      <header className="hq-connect-top">
+        <span className="hq-connect-brand"><span className="hq-connect-mark" aria-hidden="true">☾</span>{HQ_CLIENT_BRAND.productName}</span>
+        <span className="hq-connect-beta">{t.beta}</span>
+      </header>
+      <figure className="hq-connect-hero">
+        <img src="/assets/hq/connect/room.webp" alt="" width={480} height={456} />
+        <figcaption>{t.onTheWay}</figcaption>
+      </figure>
+      <h1 className="hq-connect-visually-hidden">{t.title}</h1>
       {message ? <p className="hq-connect-message" role="status">{message}</p> : null}
       {state?.kind === 'signed-out' ? (
         <div className="hq-connect-auth-actions">
@@ -153,20 +157,26 @@ export function ConnectPage({ initialLang }: { initialLang?: HqLang }) {
         </div>
       ) : null}
       {agent ? <AgentCard agent={agent} lang={lang} /> : null}
-      {agent && !key ? (
-        <button type="button" className="hq-connect-btn" data-testid="hq-connect-get-key" onClick={requestKey}>{t.getKey}</button>
+      {agent ? (
+        <QuestCard
+          lang={lang}
+          agentName={agent.displayName}
+          quest={quest}
+          tool={tool}
+          snippet={snippet}
+          copied={copiedTool === tool}
+          onPickTool={setTool}
+          onGetKey={requestKey}
+          onUse={useSnippet}
+        />
       ) : null}
       {key ? (
         <>
-          <ul className="hq-connect-list">
-            {snippets.map((s) => (
-              <ToolRow key={s.tool} snippet={s} lang={lang} copied={copiedTool === s.tool} onCopy={copySnippet} />
-            ))}
-          </ul>
           <p className="hq-connect-note">{t.keyNote}</p>
           <button type="button" className="hq-connect-btn is-ghost" onClick={requestKey}>{t.makeKey}</button>
         </>
       ) : null}
+      {agent ? <StatusLegend lang={lang} /> : null}
       {state?.kind === 'ready' ? (
         <div className="hq-connect-auth-actions">
           <button

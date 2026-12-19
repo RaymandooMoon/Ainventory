@@ -30,7 +30,7 @@ Effective date: {{EFFECTIVE_DATE}}
 
 | Data | Kept for |
 |---|---|
-| Account, workspaces, AI settings and last reported status, keys you added | Deleted immediately when you delete your account |
+| Account, workspaces, AI settings (including the chosen character) and last reported status, per-AI activity totals (task count and day streak), keys you added | Deleted immediately when you delete your account |
 | Usage, approval requests, activity log | 7 days (during the beta) |
 | Sign-in sessions | Expire after 30 days; expired ones are removed by a regular clean-up |
 | Refused sign-up records (provider name and reason codes only) | 7 days |

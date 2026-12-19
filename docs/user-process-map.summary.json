@@ -1,13 +1,12 @@
 {
   "total": 46,
-  "e2eCovered": 43,
+  "e2eCovered": 44,
   "apiOrUnitCovered": 46,
-  "e2ePct": 93,
+  "e2ePct": 96,
   "p0Total": 14,
   "p0E2eCovered": 14,
   "uncoveredE2eIds": [
     "UPM-HQ-01",
-    "UPM-HQ-02",
     "UPM-HQ-03"
   ],
   "byDomain": [
@@ -64,7 +63,7 @@
       "code": "G",
       "labelKo": "구독 · 계정 · 알림 · PIPA 삭제",
       "total": 11,
-      "e2eCovered": 8,
+      "e2eCovered": 9,
       "apiOrUnitCovered": 11
     },
     {

@@ -1,0 +1,50 @@
+/**
+ * Lifetime progress per AI for the Charm view: total tasks and the day streak.
+ * The audit log is kept for 7 days only, so level and streak would shrink without
+ * this counter. One row per agent, updated in a single upsert so parallel tool
+ * calls cannot lose an increment. Days are UTC (YYYY-MM-DD).
+ */
+import { ensureHqSchema } from './hqSchema.js';
+
+const DAY_MS = 86_400_000;
+const utcDay = (date) => date.toISOString().slice(0, 10);
+
+/** Same-day events keep the streak, the next day extends it, a gap restarts it; older days change nothing. */
+const NEXT_STREAK = `CASE
+  WHEN hq_agent_progress.last_active_day >= excluded.last_active_day THEN hq_agent_progress.streak_days
+  WHEN hq_agent_progress.last_active_day = ? THEN hq_agent_progress.streak_days + 1
+  ELSE 1 END`;
+
+/**
+ * @param {{ workspaceId: string, agentId: string, task: boolean }} activity
+ *   task=true for finished work (approval requests, appearance proposals); false marks an active day only.
+ */
+export async function recordHqAgentActivity(db, { workspaceId, agentId, task }, now = new Date()) {
+  await ensureHqSchema(db);
+  const today = utcDay(now);
+  const yesterday = utcDay(new Date(now.getTime() - DAY_MS));
+  await db
+    .prepare(
+      `INSERT INTO hq_agent_progress (agent_id, workspace_id, tasks_total, streak_days, best_streak, last_active_day, updated_at)
+       VALUES (?, ?, ?, 1, 1, ?, ?)
+       ON CONFLICT (agent_id) DO UPDATE SET
+         tasks_total = hq_agent_progress.tasks_total + excluded.tasks_total,
+         streak_days = ${NEXT_STREAK},
+         best_streak = CASE WHEN ${NEXT_STREAK} > hq_agent_progress.best_streak THEN ${NEXT_STREAK} ELSE hq_agent_progress.best_streak END,
+         last_active_day = CASE WHEN excluded.last_active_day > hq_agent_progress.last_active_day
+           THEN excluded.last_active_day ELSE hq_agent_progress.last_active_day END,
+         updated_at = excluded.updated_at
+       WHERE hq_agent_progress.workspace_id = excluded.workspace_id`
+    )
+    .run(agentId, workspaceId, task ? 1 : 0, today, now.toISOString(), yesterday, yesterday, yesterday);
+}
+
+/** Row → API shape; agents with no activity yet read as zeros. */
+export function toHqAgentProgress(row) {
+  return {
+    tasksTotal: Number(row?.progress_tasks || 0),
+    streakDays: Number(row?.progress_streak || 0),
+    bestStreak: Number(row?.progress_best || 0),
+    lastActiveDay: row?.progress_day ? String(row.progress_day) : null,
+  };
+}

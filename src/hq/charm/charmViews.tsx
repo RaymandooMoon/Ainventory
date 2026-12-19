@@ -164,7 +164,7 @@ export function CharmOffice({
       {agents.map((agent, i) => (
         <li key={agent.id}>
           <button type="button" className={`hq-charm-office-desk is-${moods[i].state.toLowerCase()}`} onClick={() => onPick(i)}>
-            <CharmFigure pose={moods[i].pose} tone={outfitTone(agent.appearance)} gaze={{ x: 0, y: 0 }} reaction={null} costSpike={moods[i].costSpike} label={agent.displayName} />
+            <CharmFigure pose={moods[i].pose} appearance={agent.appearance} gaze={{ x: 0, y: 0 }} reaction={null} costSpike={moods[i].costSpike} label={agent.displayName} scale={3} />
             <strong>{agent.displayName}</strong>
             <small>{charmStateLabel(lang, moods[i].state)}</small>
           </button>
