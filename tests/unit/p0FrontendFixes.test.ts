@@ -149,8 +149,8 @@ describe('P0 Frontend Stability, Privacy, PWA, CORS & Spec Hygiene', () => {
     );
   });
 
-  it('guards production Apple Sign-In, adds inline Forgot Password flow, and fetches conditional CBT gate status in LoginView.jsx', () => {
-    const loginSrc = readText('src/components/LoginView.jsx');
+  it('guards production Apple Sign-In, adds inline Forgot Password flow, and fetches conditional CBT gate status in LoginView.tsx', () => {
+    const loginSrc = readText('src/components/LoginView.tsx');
 
     // 1) Production Apple button guard
     assert.match(
@@ -162,12 +162,12 @@ describe('P0 Frontend Stability, Privacy, PWA, CORS & Spec Hygiene', () => {
     // 2) Inline Forgot Password flow
     assert.match(loginSrc, /비밀번호를 잊으셨나요\?/);
     assert.match(loginSrc, /Forgot password\?/);
-    assert.match(loginSrc, /apiFetch\('\/auth\/password-reset\/request'/);
-    assert.match(loginSrc, /apiFetch\('\/auth\/password-reset\/confirm'/);
+    assert.match(loginSrc, /apiFetch(?:<[^>]+>)?\(\s*'\/auth\/password-reset\/request'/);
+    assert.match(loginSrc, /apiFetch(?:<[^>]+>)?\(\s*'\/auth\/password-reset\/confirm'/);
     assert.match(loginSrc, /newPassword:\s*resetNewPassword/);
 
     // 3) Conditional CBT Invite Code via GET /api/cbt/gate-status
-    assert.match(loginSrc, /apiFetch\('\/cbt\/gate-status'/);
+    assert.match(loginSrc, /apiFetch(?:<[^>]+>)?\(\s*'\/cbt\/gate-status'/);
     assert.match(loginSrc, /setCbtGateStatus\(\{ gateEnabled: false, required: false \}\)/);
     assert.match(loginSrc, /CBT 초대 코드/);
     assert.match(loginSrc, /CBT Invite Code/);

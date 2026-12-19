@@ -147,7 +147,7 @@ export const USER_PROCESS_MAP: readonly UserProcessJourney[] = Object.freeze([
       telemetryEvent: 'signup',
     },
     sourceFiles: [
-      'src/components/LoginView.jsx',
+      'src/components/LoginView.tsx',
       'server/api.js',
       'server/cbtGateService.js',
       'server/routes/authEmailSignupRoutes.js',
@@ -189,7 +189,7 @@ export const USER_PROCESS_MAP: readonly UserProcessJourney[] = Object.freeze([
       apiEndpoints: ['GET /api/auth/google/start', 'POST /api/auth/apple'],
     },
     sourceFiles: [
-      'src/components/LoginView.jsx',
+      'src/components/LoginView.tsx',
       'src/utils/nativeBridge.ts',
       'server/googleOAuthService.js',
       'server/routes/authOAuthRoutes.js',

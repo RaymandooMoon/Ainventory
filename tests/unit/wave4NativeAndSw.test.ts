@@ -50,7 +50,7 @@ describe('Wave 4 Native iOS/Android Packaging, Service Worker Push & Humanized N
     assert.match(bridgeSrc, /export async function initNativeDeepLinkListener/);
     assert.match(bridgeSrc, /@capacitor\/browser/);
 
-    const loginSrc = readRepoFile('src/components/LoginView.jsx');
+    const loginSrc = readRepoFile('src/components/LoginView.tsx');
     assert.match(loginSrc, /openExternalOAuthUrl\(startUrl\)/);
     assert.match(
       loginSrc,

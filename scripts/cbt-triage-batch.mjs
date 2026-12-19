@@ -272,7 +272,7 @@ export function inferSuspectedFiles(report) {
     pushUnique('src/components/SmartLaundryBasketModal.tsx');
   }
   if (/login|auth|로그인|인증/.test(combined)) {
-    pushUnique('src/components/LoginView.jsx');
+    pushUnique('src/components/LoginView.tsx');
   }
   if (/account|settings|계정|설정|탈퇴/.test(combined)) {
     pushUnique('src/components/AccountSettingsSheet.tsx');

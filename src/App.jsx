@@ -129,7 +129,7 @@ import LevelUpToast from './components/progression/LevelUpToast.tsx';
 import WeatherGlassThreeHost from './components/ui/WeatherGlassThreeHost.tsx';
 import { lazyWithChunkRetry } from './utils/lazyWithChunkRetry.ts';
 
-const LoginView = lazyWithChunkRetry(() => import('./components/LoginView.jsx'));
+const LoginView = lazyWithChunkRetry(() => import('./components/LoginView.tsx'));
 const WardrobeView = lazyWithChunkRetry(() => import('./components/WardrobeView.tsx'));
 const ItemDetailSheet = lazyWithChunkRetry(() => import('./components/ItemDetailSheet.tsx'));
 const OutfitStudioView = lazyWithChunkRetry(() => import('./components/OutfitStudioView.tsx'));
