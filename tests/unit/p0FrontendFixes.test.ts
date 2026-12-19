@@ -198,7 +198,7 @@ describe('P0 Frontend Stability, Privacy, PWA, CORS & Spec Hygiene', () => {
 
   it('externalizes Google Maps mapId away from hardcoded DEMO_MAP_ID in StageStreetViewMapSheet and NearbyCareMapModal', () => {
     const svSrc = readText('src/components/StageStreetViewMapSheet.tsx');
-    const careSrc = readText('src/components/NearbyCareMapModal.jsx');
+    const careSrc = readText('src/components/NearbyCareMapModal.tsx');
 
     assert.ok(!svSrc.includes('DEMO_MAP_ID'), 'StageStreetViewMapSheet must not hardcode DEMO_MAP_ID');
     assert.ok(!careSrc.includes('DEMO_MAP_ID'), 'NearbyCareMapModal must not hardcode DEMO_MAP_ID');

@@ -102,7 +102,7 @@ describe('Wave 1 Non-UI Frontend & Offline Sync Core Fixes', () => {
 
   it('implements Stitch UI-2 B Mindful Savings Bento & Horizontal Sleeper Gallery in StatsView and StatsEditorialRankings', () => {
     const statsSrc = readRepoFile('src/components/StatsView.jsx');
-    const rankingsSrc = readRepoFile('src/components/stats/StatsEditorialRankings.jsx');
+    const rankingsSrc = readRepoFile('src/components/stats/StatsEditorialRankings.tsx');
 
     assert.match(statsSrc, /apiFetch\(`\/analytics\?closet=\$\{q\}`\)/);
     assert.match(statsSrc, /data-stats-mindful-bento="true"/);
@@ -133,7 +133,7 @@ describe('Wave 1 Non-UI Frontend & Offline Sync Core Fixes', () => {
     const wave1UiFiles = [
       'src/components/BatchGarmentUploadSheet.tsx',
       'src/components/StatsView.jsx',
-      'src/components/stats/StatsEditorialRankings.jsx',
+      'src/components/stats/StatsEditorialRankings.tsx',
       'src/components/NewAcquisitionWizard.jsx',
       'src/components/StoreQuickCheckModal.tsx',
     ];

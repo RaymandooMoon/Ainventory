@@ -69,7 +69,7 @@ import {
   getAcquisitionBadgeLabel,
 } from '../shared/garmentAcquisition.ts';
 import GarmentObject25D from './GarmentObject25D.tsx';
-import NearbyCareMapModal from './NearbyCareMapModal.jsx';
+import NearbyCareMapModal from './NearbyCareMapModal.tsx';
 import ResaleListingKitModal from './ResaleListingKitModal.tsx';
 import { ResponsiveSheetModal } from './common/AppUI.tsx';
 import '../styles/garmentAcquisition.css';

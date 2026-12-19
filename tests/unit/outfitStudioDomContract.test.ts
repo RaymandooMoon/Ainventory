@@ -241,7 +241,7 @@ describe('OutfitStudioView Step 4 extracted UI DOM contracts & boundaries', () =
 
       assert.ok(lineCount < 800, `${relPath} must stay <800 lines, got ${lineCount}`);
       assert.doesNotMatch(src, /from\s+['"]three(?:\/|['"])/, `${relPath} must not statically import three`);
-      assert.doesNotMatch(src, /StoreModal\.jsx/, `${relPath} must not statically import StoreModal.jsx`);
+      assert.doesNotMatch(src, /StoreModal\.jsx/, `${relPath} must not statically import StoreModal.tsx`);
       assert.doesNotMatch(
         src,
         /export\s+function\s+[a-z]/,

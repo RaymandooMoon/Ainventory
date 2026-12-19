@@ -31,7 +31,7 @@ import {
   mergeRemoteEconomyState,
   shouldPushMergedEconomyToCloud,
 } from '../services/economyCloudSync.ts';
-import CalendarLookbookGrid from './calendar/CalendarLookbookGrid.jsx';
+import CalendarLookbookGrid from './calendar/CalendarLookbookGrid.tsx';
 import {
   formatIsoDateLocal,
   shiftIsoDate,

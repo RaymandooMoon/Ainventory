@@ -17,6 +17,15 @@ import {
   isPlusTierEligibleForDraw,
   tierToCssSlug,
 } from '../utils/stageBackgroundCatalog.ts';
+import type {
+  BaseStageBackgroundTier,
+  GachaRollOutcome,
+  GuaranteedPrismTier,
+  MultiGachaRollOutcome,
+  StageBackgroundItem,
+  StageBackgroundTier,
+} from '../utils/stageBackgroundCatalog.ts';
+import type { StoreModalProps } from './gacha/storeModalLoader.ts';
 import { tx } from '../utils/i18n.ts';
 import { triggerHaptic, withPublicBaseUrl } from '../utils/nativeBridge.ts';
 import { lazyWithChunkRetry } from '../utils/lazyWithChunkRetry.ts';
@@ -56,7 +65,11 @@ const PRISM_SLOT_META = {
   },
 };
 
-function filterAndSortInventory(filterKey, unlockedSet, ownedCounts) {
+function filterAndSortInventory(
+  filterKey: string,
+  unlockedSet: ReadonlySet<string>,
+  ownedCounts: Record<string, number> | null | undefined
+): StageBackgroundItem[] {
   const withCounts = STAGE_BACKGROUNDS.map((bg, index) => ({
     bg,
     index,
@@ -84,7 +97,17 @@ function filterAndSortInventory(filterKey, unlockedSet, ownedCounts) {
   return withCounts.map((entry) => entry.bg);
 }
 
-function SynthesisPrismVault({ lang, guaranteedPrisms, disabled, onUsePrism }) {
+function SynthesisPrismVault({
+  lang,
+  guaranteedPrisms,
+  disabled,
+  onUsePrism,
+}: {
+  lang: string;
+  guaranteedPrisms: Record<GuaranteedPrismTier, number>;
+  disabled?: boolean;
+  onUsePrism: (tier: GuaranteedPrismTier) => void;
+}) {
   return (
     <section
       className="stage-prism-vault"
@@ -162,6 +185,14 @@ function StoreInventoryCard({
   isEquipped,
   isPlusLocked,
   onSelect,
+}: {
+  bg: StageBackgroundItem;
+  lang: string;
+  unlocked: boolean;
+  stackCount: number;
+  isEquipped: boolean;
+  isPlusLocked: boolean;
+  onSelect: () => void;
 }) {
   const title = lang === 'en' ? bg.nameEn : bg.nameKo;
   const baseTierLabel = getBaseStageTier(bg.tier);
@@ -262,11 +293,14 @@ export default function StoreModal({
   onConsumePrism,
   onSelectBackground,
   onGoCalendar,
-}) {
+}: StoreModalProps) {
   const [portalOpen, setPortalOpen] = useState(false);
-  const [activeOutcome, setActiveOutcome] = useState(null);
-  const [activeBatch, setActiveBatch] = useState(null);
-  const [lastOutcome, setLastOutcome] = useState(null);
+  const [activeOutcome, setActiveOutcome] = useState<GachaRollOutcome | null>(null);
+  const [activeBatch, setActiveBatch] = useState<Pick<
+    MultiGachaRollOutcome,
+    'results' | 'craftedPrismsSummary' | 'newUnlockCount'
+  > | null>(null);
+  const [lastOutcome, setLastOutcome] = useState<GachaRollOutcome | null>(null);
   const [inventoryFilter, setInventoryFilter] = useState('all');
 
   useResetOnChange([open], () => {
@@ -278,11 +312,11 @@ export default function StoreModal({
   });
 
   const iBalance = economyState?.iBalance ?? 0;
-  const freeAvailable = hasFreeDailyDrawRemaining(economyState);
+  const freeAvailable = economyState ? hasFreeDailyDrawRemaining(economyState) : false;
   const canPaidDraw = iBalance >= STORE_DRAW_COST_I;
   const canMultiDraw = iBalance >= STORE_MULTI_DRAW_COST_I;
   const unlockedSet = useMemo(
-    () => new Set(economyState?.unlockedIds || ['c_atelier_plaster']),
+    () => new Set<string>(economyState?.unlockedIds || ['c_atelier_plaster']),
     [economyState?.unlockedIds]
   );
   const equippedId = economyState?.equippedBackgroundId || 'c_atelier_plaster';
@@ -295,7 +329,7 @@ export default function StoreModal({
     [inventoryFilter, unlockedSet, economyState?.ownedCounts]
   );
 
-  const launchCinematicOutcome = (res) => {
+  const launchCinematicOutcome = (res: GachaRollOutcome | null | undefined) => {
     if (!res) return;
     if (!res.ok) {
       triggerHaptic('warning');
@@ -332,12 +366,12 @@ export default function StoreModal({
     setPortalOpen(true);
   };
 
-  const handleUsePrism = (prismTier) => {
+  const handleUsePrism = (prismTier: GuaranteedPrismTier) => {
     unlockGachaAudio();
     launchCinematicOutcome(onConsumePrism?.(prismTier));
   };
 
-  const handleEquipFromPortal = (backgroundId) => {
+  const handleEquipFromPortal = (backgroundId: string) => {
     triggerHaptic('selection');
     onSelectBackground?.(backgroundId);
     setPortalOpen(false);
@@ -481,9 +515,9 @@ export default function StoreModal({
 
             <div className="stage-store-action-footer">
               <div className="stage-store-odds-row tabular-nums" aria-label="Drop rates">
-                {(['S', 'A', 'B', 'C']).map((t) => {
+                {(['S', 'A', 'B', 'C'] as const).map((t: BaseStageBackgroundTier) => {
                   const plusEligible =
-                    t !== 'C' && isPlusTierEligibleForDraw(`${t}+`, unlockedSet);
+                    t !== 'C' && isPlusTierEligibleForDraw(`${t}+` as StageBackgroundTier, unlockedSet);
                   return (
                     <span key={t} className={`stage-odds-chip is-tier-${t.toLowerCase()}`}>
                       <strong>{plusEligible ? `${t}/${t}+` : t}</strong> {TIER_DROP_RATES[t]}%

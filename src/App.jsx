@@ -159,7 +159,7 @@ const CbtFloatingCloudWidget = lazy(() => import('./components/CbtFloatingCloudW
 const WardrobeCareArchiveSheet = lazyWithChunkRetry(
   () => import('./components/WardrobeCareArchiveSheet.tsx')
 );
-const NearbyCareMapModal = lazyWithChunkRetry(() => import('./components/NearbyCareMapModal.jsx'));
+const NearbyCareMapModal = lazyWithChunkRetry(() => import('./components/NearbyCareMapModal.tsx'));
 const AtelierMasterySheet = lazyWithChunkRetry(
   () => import('./components/progression/AtelierMasterySheet.tsx')
 );

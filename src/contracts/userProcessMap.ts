@@ -919,7 +919,7 @@ export const USER_PROCESS_MAP: readonly UserProcessJourney[] = Object.freeze([
     sourceFiles: [
       'src/components/OutfitStudioView.jsx',
       'src/components/studio/useStudioStageEconomy.ts',
-      'src/components/StoreModal.jsx',
+      'src/components/StoreModal.tsx',
       'src/components/BackgroundPickerModal.jsx',
       'src/components/gacha/GachaFullScreenPortal.tsx',
       'src/components/gacha/GachaPortalRevealHud.tsx',
@@ -1208,7 +1208,7 @@ export const USER_PROCESS_MAP: readonly UserProcessJourney[] = Object.freeze([
     },
     sourceFiles: [
       'src/components/ResaleListingKitModal.tsx',
-      'src/components/stats/StatsEditorialRankings.jsx',
+      'src/components/stats/StatsEditorialRankings.tsx',
       'src/utils/resaleListingKit.ts',
     ],
     coverage: {
@@ -1275,8 +1275,8 @@ export const USER_PROCESS_MAP: readonly UserProcessJourney[] = Object.freeze([
       apiEndpoints: ['GET /api/laundry-basket', 'PUT /api/laundry-basket'],
     },
     sourceFiles: [
-      'src/components/SmartLaundryBasketModal.jsx',
-      'src/components/NearbyCareMapModal.jsx',
+      'src/components/SmartLaundryBasketModal.tsx',
+      'src/components/NearbyCareMapModal.tsx',
       'src/utils/garmentCareEngine.ts',
       'server/routes/authSessionAndUserStateRoutes.js',
     ],

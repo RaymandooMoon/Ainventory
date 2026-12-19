@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
+import type { PointerEvent as ReactPointerEvent } from 'react';
 import { useResetOnChange } from '../hooks/useResetOnChange.ts';
 import { Camera, Check, Crosshair, RotateCcw, Upload, Users } from 'lucide-react';
 import {
@@ -8,8 +9,33 @@ import {
 import { tx } from '../utils/i18n.ts';
 import { triggerHaptic } from '../utils/nativeBridge.ts';
 import { ResponsiveSheetModal } from './common/AppUI.tsx';
+import type { NormalizedFaceBox } from '../utils/faceAnalysisDiagnostics.ts';
 
-function buildInitialBox(initialBox, detectedFaces, selectedFaceIndex) {
+/** A detected face as the analyser hands it over (`index` is its position in the photo). */
+export interface FaceCandidateBox extends NormalizedFaceBox {
+  index: number;
+  id?: string | number;
+  [field: string]: unknown;
+}
+
+export interface FaceCorrectionModalProps {
+  open: boolean;
+  lang?: string;
+  sourceImageUrl?: string;
+  detectedFaces?: FaceCandidateBox[];
+  initialFaceBox?: Partial<NormalizedFaceBox> | null;
+  selectedFaceIndex?: number | null;
+  onClose?: () => void;
+  onConfirmFace?: (selection: { manualFaceBox: NormalizedFaceBox; selectedFaceIndex: number | null }) => void;
+  onRequestUpload?: () => void;
+  onRequestCamera?: () => void;
+}
+
+function buildInitialBox(
+  initialBox: Partial<NormalizedFaceBox> | null | undefined,
+  detectedFaces: FaceCandidateBox[] | null | undefined,
+  selectedFaceIndex: number | null | undefined
+): NormalizedFaceBox {
   if (
     initialBox &&
     typeof initialBox.x === 'number' &&
@@ -17,7 +43,7 @@ function buildInitialBox(initialBox, detectedFaces, selectedFaceIndex) {
     typeof initialBox.w === 'number' &&
     typeof initialBox.h === 'number'
   ) {
-    return clampNormalizedFaceBox(initialBox);
+    return clampNormalizedFaceBox(initialBox as NormalizedFaceBox);
   }
   const activeCand =
     Array.isArray(detectedFaces) && detectedFaces.length > 0
@@ -51,16 +77,16 @@ export default function FaceCorrectionModal({
   onConfirmFace,
   onRequestUpload,
   onRequestCamera,
-}) {
-  const stageRef = useRef(null);
-  const previewCanvasRef = useRef(null);
+}: FaceCorrectionModalProps) {
+  const stageRef = useRef<HTMLDivElement | null>(null);
+  const previewCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const imgNaturalRef = useRef({ w: 0, h: 0 });
-  const loadedImgRef = useRef(null);
+  const loadedImgRef = useRef<HTMLImageElement | null>(null);
 
   const [draftBox, setDraftBox] = useState(() =>
     buildInitialBox(initialFaceBox, detectedFaces, selectedFaceIndex)
   );
-  const [activeCandidateIndex, setActiveCandidateIndex] = useState(() =>
+  const [activeCandidateIndex, setActiveCandidateIndex] = useState<number | null>(() =>
     typeof selectedFaceIndex === 'number' && selectedFaceIndex >= 0 ? selectedFaceIndex : null
   );
   const [dragging, setDragging] = useState(false);
@@ -138,7 +164,7 @@ export default function FaceCorrectionModal({
     [draftBox.w, draftBox.h]
   );
 
-  const repositionCenterFromPointer = (clientX, clientY) => {
+  const repositionCenterFromPointer = (clientX: number, clientY: number) => {
     const stage = stageRef.current;
     if (!stage) return;
     const rect = stage.getBoundingClientRect();
@@ -156,7 +182,7 @@ export default function FaceCorrectionModal({
     );
   };
 
-  const handleStagePointerDown = (e) => {
+  const handleStagePointerDown = (e: ReactPointerEvent<HTMLDivElement>) => {
     if (e.target instanceof HTMLElement && e.target.closest('[data-face-candidate-btn="true"]')) {
       return;
     }
@@ -165,19 +191,19 @@ export default function FaceCorrectionModal({
     repositionCenterFromPointer(e.clientX, e.clientY);
   };
 
-  const handleStagePointerMove = (e) => {
+  const handleStagePointerMove = (e: ReactPointerEvent<HTMLDivElement>) => {
     if (!dragging) return;
     repositionCenterFromPointer(e.clientX, e.clientY);
   };
 
-  const handleStagePointerUp = (e) => {
+  const handleStagePointerUp = (e: ReactPointerEvent<HTMLDivElement>) => {
     if (!dragging) return;
     e.currentTarget.releasePointerCapture?.(e.pointerId);
     setDragging(false);
     triggerHaptic('selection');
   };
 
-  const handleSelectCandidate = (cand) => {
+  const handleSelectCandidate = (cand: FaceCandidateBox) => {
     triggerHaptic('selection');
     setActiveCandidateIndex(cand.index);
     setDraftBox(
@@ -190,7 +216,7 @@ export default function FaceCorrectionModal({
     );
   };
 
-  const handleResizeBox = (nextPercent) => {
+  const handleResizeBox = (nextPercent: number | string) => {
     const clampedPct = Math.max(12, Math.min(72, Number(nextPercent) || 34)) / 100;
     setActiveCandidateIndex(null);
     setDraftBox((prev) => {

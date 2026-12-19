@@ -21,12 +21,12 @@ import { TopRightUtilityActions } from './common/AppUI.tsx';
 import {
   MostWornRankingCard,
   UnwornSleeperCard,
-} from './stats/StatsEditorialRankings.jsx';
+} from './stats/StatsEditorialRankings.tsx';
 import {
   ColorSpectrumWidget,
   InteractiveCompositionWidget,
   WardrobeHeroSummaryCard,
-} from './stats/StatsSvgWidgets.jsx';
+} from './stats/StatsSvgWidgets.tsx';
 import GapAffiliateSheet from './GapAffiliateSheet.tsx';
 import ResaleListingKitModal from './ResaleListingKitModal.tsx';
 import './stats/statsBento.css';

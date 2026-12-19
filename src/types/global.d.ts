@@ -56,4 +56,11 @@ declare global {
   }
 }
 
+declare module 'react' {
+  interface CSSProperties {
+    /** CSS custom properties (`--bento-idx`, `--sheet-drag-expand`, ...) in inline styles. */
+    [customProperty: `--${string}`]: string | number | undefined;
+  }
+}
+
 export {};

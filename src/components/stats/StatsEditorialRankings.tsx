@@ -4,9 +4,12 @@ import { formatKRW } from '../../utils/api.ts';
 import { localizeBrandName, localizeGarmentName, tx } from '../../utils/i18n.ts';
 import { triggerHaptic } from '../../utils/nativeBridge.ts';
 import GarmentObject25D from '../GarmentObject25D.tsx';
+import type { GarmentRecord } from '../../types/records.ts';
 
-function computeEffectiveCpw(item) {
-  if (Number(item?.cpw) > 0) return Math.round(Number(item.cpw));
+type GarmentHandler = (garment: GarmentRecord) => void;
+
+function computeEffectiveCpw(item: GarmentRecord | null | undefined) {
+  if (Number(item?.cpw) > 0) return Math.round(Number(item?.cpw));
   const price = Number(item?.price) || 0;
   const wears = Number(item?.wear_count) || 0;
   if (price <= 0) return 0;
@@ -18,6 +21,11 @@ export function MostWornRankingCard({
   lang = 'ko',
   onSelectGarment,
   bentoIndex = 4,
+}: {
+  garments?: GarmentRecord[];
+  lang?: string;
+  onSelectGarment?: GarmentHandler;
+  bentoIndex?: number;
 }) {
   const { rankedWorn, maxWears, isLowData } = useMemo(() => {
     const withWears = garments
@@ -151,9 +159,9 @@ export function MostWornRankingCard({
   );
 }
 
-function estimateDaysUnworn(item) {
-  if (Number.isFinite(Number(item?.daysUnworn)) && Number(item.daysUnworn) > 0) {
-    return Math.round(Number(item.daysUnworn));
+function estimateDaysUnworn(item: GarmentRecord | null | undefined) {
+  if (Number.isFinite(Number(item?.daysUnworn)) && Number(item?.daysUnworn) > 0) {
+    return Math.round(Number(item?.daysUnworn));
   }
   const refDate = item?.last_worn_date || item?.created_at;
   if (!refDate) return null;
@@ -171,6 +179,14 @@ export function UnwornSleeperCard({
   onStyleGarment,
   onOpenResaleKit,
   bentoIndex = 5,
+}: {
+  garments?: GarmentRecord[];
+  sleepingGarments?: GarmentRecord[];
+  lang?: string;
+  onSelectGarment?: GarmentHandler;
+  onStyleGarment?: GarmentHandler;
+  onOpenResaleKit?: GarmentHandler;
+  bentoIndex?: number;
 }) {
   const { sleepers, strictlyUnwornCount, estimatedRecoveryKrw } = useMemo(() => {
     const garmentById = new Map(garments.map((g) => [Number(g.id), g]));

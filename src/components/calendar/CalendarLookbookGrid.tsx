@@ -22,6 +22,44 @@ import {
   resolveEntryTitle,
   resolveWeatherVisual,
 } from './calendarHelpers.ts';
+import type { CalendarOutfitLike } from './calendarHelpers.ts';
+import type { GarmentRecord, LooseRecord } from '../../types/records.ts';
+
+/** A wear-log row as the calendar receives it from the API. */
+export type CalendarLogEntry = LooseRecord;
+
+interface CalendarDayCell {
+  dateStr: string;
+  dayNum: number;
+  dow: number;
+  isToday: boolean;
+  isSelected: boolean;
+  entries: CalendarLogEntry[];
+}
+
+interface CalendarMonthCell extends CalendarDayCell {
+  isCurrentMonth: boolean;
+}
+
+interface CalendarWeekCell extends CalendarDayCell {
+  monthIdx: number;
+}
+
+export interface CalendarLookbookGridProps {
+  logs?: CalendarLogEntry[];
+  outfits?: CalendarOutfitLike[];
+  garmentMap: ReadonlyMap<number, GarmentRecord>;
+  lang?: string;
+  viewMode?: 'month' | 'week' | string;
+  onChangeViewMode?: (mode: 'month' | 'week') => void;
+  cursorDate?: string;
+  selectedDate?: string | null;
+  todayStr: string;
+  attendanceDates?: string[];
+  onNavigatePeriod?: (direction: -1 | 1) => void;
+  onJumpToday?: () => void;
+  onSelectDate?: (dateStr: string, entryId?: number) => void;
+}
 
 const MONTH_NAMES_EN = [
   'JANUARY',
@@ -56,7 +94,15 @@ const SHORT_MONTH_EN = [
 const DOW_EN = ['SUN', 'MON', 'TUE', 'WED', 'THU', 'FRI', 'SAT'];
 const DOW_KO = ['일', '월', '화', '수', '목', '금', '토'];
 
-export function StackedGarmentPreview({ items = [], lang = 'ko', large = false }) {
+export function StackedGarmentPreview({
+  items = [],
+  lang = 'ko',
+  large = false,
+}: {
+  items?: GarmentRecord[];
+  lang?: string;
+  large?: boolean;
+}) {
   if (!items || items.length === 0) return null;
   const visible = items.slice(0, 3);
   const extraCount = Math.max(0, items.length - visible.length);
@@ -96,10 +142,10 @@ export default function CalendarLookbookGrid({
   onNavigatePeriod,
   onJumpToday,
   onSelectDate,
-}) {
-  const attendedSet = useMemo(() => new Set(attendanceDates || []), [attendanceDates]);
+}: CalendarLookbookGridProps) {
+  const attendedSet = useMemo(() => new Set<string>(attendanceDates || []), [attendanceDates]);
   const logsByDate = useMemo(() => {
-    const map = new Map();
+    const map = new Map<string, CalendarLogEntry[]>();
     for (const entry of logs) {
       const d = String(entry.worn_date || '').slice(0, 10);
       if (!d) continue;
@@ -121,7 +167,7 @@ export default function CalendarLookbookGrid({
     const totalCells = startDow + daysInMonth > 35 ? 42 : 35;
 
     const gridStart = new Date(year, month, 1 - startDow);
-    const cells = [];
+    const cells: CalendarMonthCell[] = [];
     for (let i = 0; i < totalCells; i += 1) {
       const dt = new Date(gridStart.getFullYear(), gridStart.getMonth(), gridStart.getDate() + i);
       const dateStr = formatIsoDateLocal(dt);
@@ -145,7 +191,7 @@ export default function CalendarLookbookGrid({
       cursorDt.getMonth(),
       cursorDt.getDate() - startOffset
     );
-    const cells = [];
+    const cells: CalendarWeekCell[] = [];
     for (let i = 0; i < 7; i += 1) {
       const dt = new Date(sunday.getFullYear(), sunday.getMonth(), sunday.getDate() + i);
       const dateStr = formatIsoDateLocal(dt);

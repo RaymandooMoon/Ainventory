@@ -269,7 +269,7 @@ export function inferSuspectedFiles(report) {
     pushUnique('src/components/SkinToneAnalysisModal.jsx');
   }
   if (/laundry|세탁|케어/.test(combined)) {
-    pushUnique('src/components/SmartLaundryBasketModal.jsx');
+    pushUnique('src/components/SmartLaundryBasketModal.tsx');
   }
   if (/login|auth|로그인|인증/.test(combined)) {
     pushUnique('src/components/LoginView.jsx');

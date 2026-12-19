@@ -15,6 +15,9 @@ import {
   fetchGoogleMapsBrowserKey,
   fetchNearbyCareShops,
 } from '../services/mapsClientService.ts';
+import type { NearbyCareShop } from '../services/mapsClientService.ts';
+import type { CareMapServiceType } from '../utils/garmentCareEngine.ts';
+import type { GarmentRecord } from '../types/records.ts';
 import { getStoredSelectedPlace } from '../services/stylingPreferenceStore.ts';
 import {
   formatDistanceMeters,
@@ -31,7 +34,7 @@ const GOOGLE_MAPS_MAP_ID =
     ? import.meta.env.VITE_GOOGLE_MAPS_MAP_ID.trim()
     : undefined;
 
-const CARE_SERVICE_TABS = [
+const CARE_SERVICE_TABS: ReadonlyArray<{ key: CareMapServiceType; ko: string; en: string }> = [
   { key: 'dry_clean', ko: '드라이클리닝', en: 'Dry Cleaning' },
   { key: 'laundry', ko: '일반 세탁', en: 'Laundry' },
   { key: 'alteration', ko: '옷 수선', en: 'Alteration' },
@@ -44,6 +47,12 @@ export default function NearbyCareMapModal({
   garment = null,
   initialServiceType = null,
   lang = 'ko',
+}: {
+  open: boolean;
+  onClose?: () => void;
+  garment?: GarmentRecord | null;
+  initialServiceType?: CareMapServiceType | null;
+  lang?: string;
 }) {
   const defaultService = useMemo(
     () => initialServiceType || inferDefaultCareServiceType(garment),
@@ -51,7 +60,7 @@ export default function NearbyCareMapModal({
   );
 
   const [serviceType, setServiceType] = useState(defaultService);
-  const [mapsApiKey, setMapsApiKey] = useState(null);
+  const [mapsApiKey, setMapsApiKey] = useState<string | null>(null);
   const [keyLoading, setKeyLoading] = useState(true);
   const [center, setCenter] = useState(() => {
     const storedPlace = getStoredSelectedPlace();
@@ -63,10 +72,10 @@ export default function NearbyCareMapModal({
     return storedPlace?.name || (lang === 'en' ? 'Seoul Center' : '서울 중심 기준');
   });
   const [locating, setLocating] = useState(false);
-  const [shops, setShops] = useState([]);
+  const [shops, setShops] = useState<NearbyCareShop[]>([]);
   const [loadingShops, setLoadingShops] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
-  const [selectedShopId, setSelectedShopId] = useState(null);
+  const [selectedShopId, setSelectedShopId] = useState<string | null>(null);
 
   useResetOnChange([open, defaultService], () => {
     if (open) setServiceType(defaultService);
@@ -95,7 +104,7 @@ export default function NearbyCareMapModal({
   }, [open]);
 
   const loadShops = useCallback(
-    async (coords, targetService) => {
+    async (coords: { lat: number; lng: number }, targetService: CareMapServiceType) => {
       setLoadingShops(true);
       setErrorMsg('');
       try {
@@ -111,7 +120,7 @@ export default function NearbyCareMapModal({
       } catch (err) {
         setShops([]);
         setSelectedShopId(null);
-        const msg = String(err?.message || '');
+        const msg = String((err as Error | null)?.message || '');
         if (msg === 'QUOTA_EXCEEDED') {
           setErrorMsg(
             tx(

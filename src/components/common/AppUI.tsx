@@ -133,6 +133,11 @@ export interface ResponsiveSheetModalProps {
   onClose?: () => void;
   title?: ReactNode;
   eyebrow?: ReactNode;
+  /**
+   * Accepted for callers that pass one, but not rendered yet: the sheet layout has no
+   * subtitle slot. Showing it is a pending design decision.
+   */
+  subtitle?: ReactNode;
   actions?: ReactNode;
   maxWidth?: number | string;
   lang?: string;
@@ -631,7 +636,7 @@ export function ResponsiveSheetModal({
           transform: computedTransform,
           transition: computedTransition,
           '--sheet-drag-expand': upwardExpandPx > 0 ? `${upwardExpandPx}px` : undefined,
-        } as CSSProperties}
+        }}
         onAnimationEnd={(e) => {
           if (e.target === e.currentTarget) {
             setHasEntered(true);

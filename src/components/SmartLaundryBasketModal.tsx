@@ -37,9 +37,24 @@ import {
   formatCareSummaryTokens,
   sortLaundryBasket,
 } from '../utils/garmentCareEngine.ts';
+import type { CareMapServiceType, LaundryBucket } from '../utils/garmentCareEngine.ts';
+import type { LooseRecord } from '../types/records.ts';
 import { localizeGarmentName, tx } from '../utils/i18n.ts';
 import { triggerHaptic } from '../utils/nativeBridge.ts';
 import { ResponsiveSheetModal } from './common/AppUI.tsx';
+import type { GarmentRecord } from '../types/records.ts';
+import type { LaundryBasketState } from '../services/laundryBasketStore.ts';
+
+export interface SmartLaundryBasketModalProps {
+  open: boolean;
+  onClose?: () => void;
+  activeCloset?: string;
+  garments?: GarmentRecord[];
+  lang?: string;
+  onOpenCareMap: (garment: GarmentRecord | null, serviceType?: CareMapServiceType) => void;
+  onOpenCareArchive: (section: string) => void;
+  showToast?: (message: string) => void;
+}
 
 export default function SmartLaundryBasketModal({
   open,
@@ -50,15 +65,15 @@ export default function SmartLaundryBasketModal({
   onOpenCareMap,
   onOpenCareArchive,
   showToast,
-}) {
+}: SmartLaundryBasketModalProps) {
   const [basket, setBasket] = useState(() => loadLaundryBasket());
   const [pickerOpen, setPickerOpen] = useState(false);
   const [pickerQuery, setPickerQuery] = useState('');
   const [importingCalendar, setImportingCalendar] = useState(false);
 
   useEffect(() => {
-    const sync = (ev) => {
-      setBasket(ev?.detail || loadLaundryBasket());
+    const sync = (ev: Event) => {
+      setBasket((ev as CustomEvent<LaundryBasketState | null>)?.detail || loadLaundryBasket());
     };
     window.addEventListener(LAUNDRY_BASKET_EVENT, sync);
     window.addEventListener('storage', sync);
@@ -81,7 +96,7 @@ export default function SmartLaundryBasketModal({
   }, [open, activeCloset]);
 
   const garmentById = useMemo(() => {
-    const dict = {};
+    const dict: Record<string, GarmentRecord> = {};
     for (const g of garments) {
       if (g?.id != null) dict[String(g.id)] = g;
     }
@@ -119,8 +134,8 @@ export default function SmartLaundryBasketModal({
     try {
       const q = encodeURIComponent(activeCloset || 'sample');
       const [calRes, outRes] = await Promise.all([
-        apiFetch(`/calendar?closet=${q}`),
-        apiFetch(`/outfits?closet=${q}`),
+        apiFetch<{ logs?: LooseRecord[] }>(`/calendar?closet=${q}`),
+        apiFetch<{ outfits?: LooseRecord[] }>(`/outfits?closet=${q}`),
       ]);
       const recentIds = extractRecentCalendarGarmentIds(
         calRes?.logs || [],
@@ -170,7 +185,7 @@ export default function SmartLaundryBasketModal({
   }, [activeCloset, garmentById, lang, showToast]);
 
   const handleCompleteCourse = useCallback(
-    async (bucket) => {
+    async (bucket: LaundryBucket) => {
       const ids = bucket.items.map((entry) => Number(entry.garment.id));
       const previous = loadLaundryBasket();
       const next = markLaundryItemsWashed(ids);

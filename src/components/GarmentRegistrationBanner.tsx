@@ -10,6 +10,47 @@ import {
 } from 'lucide-react';
 import { localizeColorName, tx } from '../utils/i18n.ts';
 import GarmentObject25D from './GarmentObject25D.tsx';
+import type { OfficialWebMatchLike } from '../utils/garmentRegistrationStepper.ts';
+
+type GarmentSide = 'front' | 'back';
+type VoidHandler = () => void;
+
+export interface CompactPreviewBarProps {
+  lang?: string;
+  activeSide: GarmentSide;
+  onChangeSide: (side: GarmentSide) => void;
+  showOriginal?: boolean;
+  onToggleOriginal?: VoidHandler;
+  frontOriginal?: string | null;
+  backOriginal?: string | null;
+  frontCutout?: { cutoutDataUrl?: string | null } | null;
+  backCutout?: { cutoutDataUrl?: string | null } | null;
+  officialImageCutout?: string | null;
+  usingOfficialPhoto?: boolean;
+  onToggleOfficialPhoto?: VoidHandler;
+  cutoutStatusFront?: string;
+  cutoutStatusBack?: string;
+  needsStudioFront?: boolean;
+  needsStudioBack?: boolean;
+  studioBusySide?: GarmentSide | null;
+  onRunStudioRefinement: (side: GarmentSide) => void;
+  category?: string;
+  colorHex?: string;
+  colorName?: string;
+  name?: string;
+  analysisStatus?: string;
+}
+
+export interface OfficialProductProposalCardProps {
+  lang?: string;
+  webLookupStatus?: string;
+  webMatch?: OfficialWebMatchLike | null;
+  onApplyAll?: VoidHandler;
+  onApplyInfoOnly?: VoidHandler;
+  onOpenSyncModal?: VoidHandler;
+  onDismiss?: VoidHandler;
+  onRunStudioInstead?: VoidHandler;
+}
 
 export function CompactPreviewBar({
   lang = 'ko',
@@ -35,7 +76,7 @@ export function CompactPreviewBar({
   colorName,
   name,
   analysisStatus,
-}) {
+}: CompactPreviewBarProps) {
   const isFront = activeSide === 'front';
   const currentCutout = isFront
     ? usingOfficialPhoto && officialImageCutout
@@ -206,7 +247,7 @@ export function OfficialProductProposalCard({
   onOpenSyncModal,
   onDismiss,
   onRunStudioInstead,
-}) {
+}: OfficialProductProposalCardProps) {
   if (webLookupStatus === 'searching') {
     return (
       <div className="hig-web-match-banner is-loading" role="status" aria-live="polite">
@@ -227,7 +268,7 @@ export function OfficialProductProposalCard({
   }
 
   const priceFormatted =
-    webMatch.retail_price_krw > 0
+    Number(webMatch.retail_price_krw) > 0
       ? `₩${Number(webMatch.retail_price_krw).toLocaleString('ko-KR')}`
       : '';
 

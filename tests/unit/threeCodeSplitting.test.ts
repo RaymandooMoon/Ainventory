@@ -60,7 +60,7 @@ describe('Three.js Code-Splitting & Zero-Three WebGL Capability Contracts', () =
     assert.match(scissorSrc, /webglCapabilities\.ts/);
 
     const studioSrc = readRepoFile('src/components/OutfitStudioView.jsx');
-    assert.doesNotMatch(studioSrc, /import\s+StoreModal\s+from\s+['"]\.\/StoreModal\.jsx['"]/);
+    assert.doesNotMatch(studioSrc, /import\s+StoreModal\s+from\s+['"]\.\/StoreModal\.(?:jsx|tsx)['"]/);
     assert.match(studioSrc, /LazyStoreModalHost/);
 
     const hostSrc = readRepoFile('src/components/gacha/LazyStoreModalHost.tsx');
@@ -69,12 +69,12 @@ describe('Three.js Code-Splitting & Zero-Three WebGL Capability Contracts', () =
 
     const loaderSrc = readRepoFile('src/components/gacha/storeModalLoader.ts');
     assert.doesNotMatch(loaderSrc, /from\s+['"]three(?:\/|['"])/);
-    assert.match(loaderSrc, /import\(['"]\.\.\/StoreModal\.jsx['"]\)/);
+    assert.match(loaderSrc, /import\(['"]\.\.\/StoreModal\.tsx['"]\)/);
 
     const fallbackSrc = readRepoFile('src/components/gacha/GachaPortalFallback2D.tsx');
     assert.doesNotMatch(fallbackSrc, /from\s+['"]three(?:\/|['"])/);
 
-    const storeSrc = readRepoFile('src/components/StoreModal.jsx');
+    const storeSrc = readRepoFile('src/components/StoreModal.tsx');
     assert.doesNotMatch(storeSrc, /import\s+GachaFullScreenPortal\s+from/);
     assert.doesNotMatch(storeSrc, /import\s+StoreThreeGachaStage\s+from/);
     assert.match(storeSrc, /unlockGachaAudio/);

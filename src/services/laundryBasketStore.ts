@@ -9,6 +9,12 @@ export interface LaundryBasketState {
   updatedAt?: string | null;
 }
 
+/** The request shape this store sends; satisfied by `apiFetch` and by test fakes. */
+export type LaundryBasketFetcher = (
+  path: string,
+  init?: { method?: string; body?: string; headers?: Record<string, string> }
+) => Promise<unknown>;
+
 export interface LaundryPushResult {
   ok: boolean;
   state: LaundryBasketState;
@@ -171,7 +177,7 @@ function isRemoteAuthoritative(remote: LaundryBasketState | null): boolean {
 
 export async function syncLaundryBasketWithServer(
   closetKey: string,
-  fetcher: (path: string, init?: RequestInit) => Promise<unknown>
+  fetcher: LaundryBasketFetcher
 ): Promise<LaundryBasketState> {
   const local = loadLaundryBasket();
   const cleanKey = String(closetKey || '').trim();
@@ -199,7 +205,7 @@ const pendingPushByCloset = new Map<string, Promise<LaundryPushResult>>();
 async function executeLaundryBasketPush(
   cleanKey: string,
   state: LaundryBasketState,
-  fetcher: (path: string, init?: RequestInit) => Promise<unknown>
+  fetcher: LaundryBasketFetcher
 ): Promise<LaundryPushResult> {
   const latestLocal = loadLaundryBasket();
   const effectiveVersion =
@@ -241,7 +247,7 @@ async function executeLaundryBasketPush(
 export function pushLaundryBasketToServer(
   closetKey: string,
   state: LaundryBasketState,
-  fetcher: (path: string, init?: RequestInit) => Promise<unknown>
+  fetcher: LaundryBasketFetcher
 ): Promise<LaundryPushResult> {
   const cleanKey = String(closetKey || '').trim();
   if (!cleanKey) return Promise.resolve({ ok: true, state });

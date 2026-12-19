@@ -4,6 +4,7 @@ import { normalizeWardrobeCategoryKey } from '../../contracts/carbonDesignContra
 import { formatKRW } from '../../utils/api.ts';
 import { localizeColorName, tx } from '../../utils/i18n.ts';
 import { triggerHaptic } from '../../utils/nativeBridge.ts';
+import type { GarmentRecord } from '../../types/records.ts';
 
 const TONE_VARS = [
   'var(--stats-tone-0)',
@@ -34,6 +35,12 @@ export function WardrobeHeroSummaryCard({
   wearLogCount = 0,
   lang = 'ko',
   bentoIndex = 0,
+}: {
+  garments?: GarmentRecord[];
+  activeOutfitCount?: number;
+  wearLogCount?: number;
+  lang?: string;
+  bentoIndex?: number;
 }) {
   const metrics = useMemo(() => {
     const totalItems = garments.length;
@@ -231,13 +238,17 @@ export function InteractiveCompositionWidget({
   garments = [],
   lang = 'ko',
   bentoIndex = 2,
+}: {
+  garments?: GarmentRecord[];
+  lang?: string;
+  bentoIndex?: number;
 }) {
   const [dimension, setDimension] = useState('category');
-  const [hoveredKey, setHoveredKey] = useState(null);
+  const [hoveredKey, setHoveredKey] = useState<string | null>(null);
 
   const series = useMemo(() => {
     if (dimension === 'category') {
-      const counts = { top: 0, bottom: 0, outer: 0, shoes: 0, accessory: 0 };
+      const counts: Record<string, number> = { top: 0, bottom: 0, outer: 0, shoes: 0, accessory: 0 };
       for (const g of garments) {
         const key = normalizeWardrobeCategoryKey(g.category);
         counts[key] = (counts[key] || 0) + 1;
@@ -257,7 +268,7 @@ export function InteractiveCompositionWidget({
       });
     }
 
-    const counts = { spring: 0, summer: 0, autumn: 0, winter: 0 };
+    const counts: Record<string, number> = { spring: 0, summer: 0, autumn: 0, winter: 0 };
     for (const g of garments) {
       const rawSeasons = Array.isArray(g.seasons) ? g.seasons : [];
       if (rawSeasons.length === 0) {
@@ -312,7 +323,7 @@ export function InteractiveCompositionWidget({
         acc.offset += rawLen;
         return acc;
       },
-      { list: [], offset: 0 }
+      { list: [] as Array<(typeof series)[number] & { dashArray: string; dashOffset: number }>, offset: 0 }
     ).list;
   }, [circumference, series, totalUnits]);
 
@@ -501,8 +512,12 @@ export function ColorSpectrumWidget({
   garments = [],
   lang = 'ko',
   bentoIndex = 3,
+}: {
+  garments?: GarmentRecord[];
+  lang?: string;
+  bentoIndex?: number;
 }) {
-  const [activeSwatchKey, setActiveSwatchKey] = useState(null);
+  const [activeSwatchKey, setActiveSwatchKey] = useState<string | null>(null);
 
   const swatches = useMemo(() => {
     if (garments.length === 0) return [];

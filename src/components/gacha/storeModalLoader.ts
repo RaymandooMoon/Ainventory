@@ -1,20 +1,26 @@
 import type { ComponentType } from 'react';
 import { lazyWithChunkRetry } from '../../utils/lazyWithChunkRetry.ts';
+import type {
+  GachaRollOutcome,
+  GuaranteedPrismTier,
+  MultiGachaRollOutcome,
+  StageEconomyState,
+} from '../../utils/stageBackgroundCatalog.ts';
 
 export interface StoreModalProps {
   open: boolean;
   onClose?: () => void;
   lang?: string;
-  economyState?: unknown;
-  onPerformDraw?: () => unknown;
-  onPerformMultiDraw?: () => unknown;
-  onConsumePrism?: (prismTier: string) => unknown;
+  economyState?: StageEconomyState | null;
+  onPerformDraw?: () => GachaRollOutcome | null | undefined;
+  onPerformMultiDraw?: () => MultiGachaRollOutcome | null | undefined;
+  onConsumePrism?: (prismTier: GuaranteedPrismTier) => GachaRollOutcome | null | undefined;
   onSelectBackground?: (backgroundId: string) => void;
   onGoCalendar?: () => void;
 }
 
 export function loadStoreModalModule(): Promise<{ default: ComponentType<StoreModalProps> }> {
-  return import('../StoreModal.jsx') as Promise<{ default: ComponentType<StoreModalProps> }>;
+  return import('../StoreModal.tsx') as Promise<{ default: ComponentType<StoreModalProps> }>;
 }
 
 export function createLazyStoreModal() {

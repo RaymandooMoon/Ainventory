@@ -79,7 +79,7 @@ import {
   PrimaryBodyAtelierSliders,
 } from './AvatarStudioControls.jsx';
 import Character25DMannequin from './Character25DMannequin.jsx';
-import FaceCorrectionModal from './FaceCorrectionModal.jsx';
+import FaceCorrectionModal from './FaceCorrectionModal.tsx';
 import FaceLandmarkMeshOverlay from './FaceLandmarkMeshOverlay.tsx';
 import { ResponsiveSheetModal } from './common/AppUI.tsx';
 import '../styles/atelierTokens.css';

@@ -70,7 +70,7 @@ import {
 import {
   CompactPreviewBar,
   OfficialProductProposalCard,
-} from './GarmentRegistrationBanner.jsx';
+} from './GarmentRegistrationBanner.tsx';
 import OfficialInfoSyncModal from './OfficialInfoSyncModal.tsx';
 import { ResponsiveSheetModal } from './common/AppUI.tsx';
 import { buildGarmentRegistrationStepperState } from '../utils/garmentRegistrationStepper.ts';
